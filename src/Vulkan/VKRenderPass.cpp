@@ -63,8 +63,31 @@ RenderPass::~RenderPass()
     pipeline_memo.Clear();
     pipeline_list.Clear();      // 非拥有索引：只断开关联
 
+    // 防御性去重：同一载荷绝不允许被删除两次。登记路径已保证「一个包装对象 ⇒
+    // 至多一个槽位」，此处再挡一次，避免任何未来回归把堆毒指针送进 delete。
     for (int i = 0; i < alive.GetCount(); ++i)
+    {
+        bool duplicate = false;
+
+        for (int j = 0; j < i; ++j)
+        {
+            if (alive[j] == alive[i])
+            {
+                duplicate = true;
+                break;
+            }
+        }
+
+        if (duplicate)
+        {
+            GLogError(u8"[RenderPass::~RenderPass] 槽表交出重复载荷 0x%llx，已跳过重复销毁"
+                        u8"（一个管线包装对象只能有一个登记槽位）",
+                      (unsigned long long)(uintptr_t)alive[i]);
+            continue;
+        }
+
         delete alive[i];
+    }
 
     if (close_result == decltype(pipeline_slots)::CloseResult::BlockedByUses)
     {
@@ -230,6 +253,21 @@ Pipeline *RenderPass::CreatePipelineForProgram(ShaderProgram *mtl,
 
     if(p)
     {
+        // 所有权唯一性前置判据（rh-close-handout 补）：`CreatePipeline` 内部的
+        // 「同 VkPipeline 复用」分支可能把一个**已在本通道登记过**的包装对象交回来
+        // （EDS 下不同 ShaderProgram 只要能解析到同一 VkPipeline 就复用同一个包装
+        // 对象）。包装对象的身份与物理生命周期同源、唯一归 `pipeline_slots`，同一
+        // 对象绝不能再拿第二个槽位：两个槽位 = 析构时同一指针被 delete 两次（首个
+        // delete 之后第二个槽位里只剩堆毒 0xfeeefeee）。
+        // 这正是 MaterialErrorFallback 关闭期 `~RenderPass` AV 的成因。
+        if(HandleOfPipeline(p).IsValid())
+        {
+            if(ULRE_DEBUG_ON(Pipeline))
+                LogDebug("[RenderPass::CreatePipeline] 复用已登记包装对象 '%s'（Pipeline*=0x%llx），不重复登记",
+                         p->GetName().c_str(), (unsigned long long)(uintptr_t)p);
+            return p;
+        }
+
         // 两阶段登记（rh2-registry-commit）：容器容量先备齐，身份预留 + 提交全部
         // 成功后才入表。失败时销毁管线并返回空，绝不留下「表里有管线、身份没发」
         // 的半登记。
