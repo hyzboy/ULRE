@@ -15,7 +15,11 @@
 // 正是宿主如何驱动这条链。无 Vulkan/窗口环境时记日志跳过并返回 0
 // （与 `TestBufferSnapshotGPU` 同口径）。
 #include <hgl/framework/AppFramework.h>
+#include <hgl/framework/WorkManager.h>
 #include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/graph/module/GeometryManager.h>
+#include <hgl/graph/geo/GeometryCreater.h>
+#include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKDeviceClose.h>
@@ -230,6 +234,52 @@ namespace
         return 0;
     }
 
+    bool pool_work_destroyed=false;
+    bool pool_alive_in_work_destructor=false;
+
+    class PoolWork final : public WorkObject
+    {
+        graph::VertexDataManager *pool=nullptr;
+
+    public:
+        bool Init() override
+        {
+            auto *manager=GetManager<graph::GeometryManager>();
+            if(!manager)
+                return false;
+
+            const graph::GeometryVertexFormat format{
+                {graph::VertexSemantic::Position,VF_V3F}};
+            pool=manager->CreateVertexDataManager(format);
+            if(!pool || !pool->Init(4096,4096,graph::IndexType::U32))
+                return false;
+
+            graph::GeometryCreater creater(pool);
+            graph::SharedCreaterScope scope(GetGeometryAssetRegistry(),&creater);
+            return GetGeometry("geo:builtin:cube")!=nullptr;
+        }
+
+        const bool IsDestroy() const override { return true; }
+
+        ~PoolWork() override
+        {
+            pool_work_destroyed=true;
+            pool_alive_in_work_destructor=pool && pool->GetIBO()
+                && GetDevice() && !GetDevice()->IsDeviceClosed();
+        }
+    };
+
+    int ProbeRunFrameworkSharedPool()
+    {
+        const int result=RunFramework<PoolWork>(
+            OS_TEXT("TestAppFrameworkClose-Pool"),0,nullptr,64,64);
+        if(!Check(result==0,"shared pool framework run closes successfully")
+           || !Check(pool_work_destroyed,"work object is destroyed before host shutdown")
+           || !Check(pool_alive_in_work_destructor,"shared pool and device outlive work object"))
+            return 5;
+        return 0;
+    }
+
     // P4：从未 Init 的框架 —— 合成终态，不是错误。放在最后：它不进 APP_FRAMEWORK_COUNT
     // 的配对（Init 未执行），会把计数压成负数，因此不能污染前面各阶段。
     int ProbeEmptyFramework()
@@ -271,6 +321,10 @@ int main()
     const int p3 = ProbeReinitAfterBottomLine();
     if (p3 != 0)
         return p3;
+
+    const int pool=ProbeRunFrameworkSharedPool();
+    if(pool!=0)
+        return pool;
 
     const int p4 = ProbeEmptyFramework();
     if (p4 != 0)

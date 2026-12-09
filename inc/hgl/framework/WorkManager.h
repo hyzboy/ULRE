@@ -85,6 +85,14 @@ namespace hgl
                     wm.Run(wo);
                 }
             }
+
+            const graph::DeviceCloseReport close_report=app.Close();
+            if(!close_report.IsTerminalSuccess())
+            {
+                GLogError(u8"[RunFramework] close failed: %s",close_report.ToString().c_str());
+                if(result==0)
+                    result=-3;
+            }
         }
 
         return result;
