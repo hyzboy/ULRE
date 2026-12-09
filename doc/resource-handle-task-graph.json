@@ -1230,7 +1230,8 @@
         "rh11-multiworld-close",
         "rh8-profile",
         "rh9-build-matrix"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh11-final-handoff",

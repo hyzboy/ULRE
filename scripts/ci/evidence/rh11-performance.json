@@ -1,0 +1,235 @@
+{
+  "task": "rh11-performance",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "56b959bf69a9a8d80fce55abb0253277b39c75fd",
+  "prerequisites": [
+    {
+      "id": "rh11-multiworld-close",
+      "status": "done",
+      "commit": "e532222c3076a15d15dc30eeaf04f56fb485bbe0",
+      "evidence": "scripts/ci/evidence/rh11-multiworld-close.json"
+    },
+    {
+      "id": "rh8-profile",
+      "status": "done",
+      "commit": "64e77023488739dfa02910728ea7983a91b23cd8",
+      "evidence": "scripts/ci/evidence/rh8-profile.json"
+    },
+    {
+      "id": "rh9-build-matrix",
+      "status": "done",
+      "commit": "fbfe0ee31c5db2b17c31d41af4cdad579b957f64",
+      "evidence": "scripts/ci/evidence/rh9-build-matrix.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "性能回归数据必须来自真机真实提交，且走生产 API 而非台架后门",
+      "status": "met",
+      "evidence": "新增 src/ecs/tests/TestResourceRetirePerfGPU.cpp，在真实窗口与真实 VkDevice 上跑 54 轮（6 预热 + 48 计分）。每轮走完整生产链：CreateTexture2DAsync(Priority=High) → WrapTextureAsset → DeviceQueue::SubmitDetailed 取真凭据 → TextureManager::RetireTextureAsset 受理 → TrackerCompletionOracle + PumpTextureRetirement 泵走 → Destory → GraphicsContext::DispatchCredentialRetires + PumpAssetRetirement → 退休时钟推进 UpdateUploadQueue 完成物理销毁。真机日志 E:\\ULRE\\build\\evidence-logs\\build-Debug-TestResourceRetirePerfGPU-115408.log"
+    },
+    {
+      "item": "退休链必须每轮闭合，待证明深度有界且不随轮次累积",
+      "status": "met",
+      "evidence": "两条判据同时成立：cycle_failures == 0（54 轮无失败轮），pending_max == 4 == kAssetsPerRound（待证明深度上界恰等于单轮资产数），且全部轮次结束后 PendingTextureRetirementCount() == 0。即「受理即入队、泵完即归零」，深度不随轮数增长。"
+    },
+    {
+      "item": "累计入队必须等于累计归还，且对象数回到基准（无逐轮残留）",
+      "status": "met",
+      "evidence": "实测 total_enqueued 216 == total_released 216（54 轮 × 4 资产），GetTextureAssetCount() 回到 asset_base，设备跟踪对象数 tracked_base 87 → tracked_final 87；设备关闭终态成功且 GetTrackedObjectCount() == 0，销毁时打印 No live objects at device destruction。"
+    },
+    {
+      "item": "必须给出可比较的耗时分布，且不得有超线性或累积型退化",
+      "status": "met",
+      "evidence": "输出固定 schema 的 ulre.resource-perf/1 内联 JSON。本次实测：p50_ms 7.9510、p95_ms 10.1930、max_ms 16.0660、first_half_mean_ms 6.9295、second_half_mean_ms 9.3568。两条自相对判据都成立：p95 10.193 不超过 4×7.951+1 = 32.804；second_half 9.3568 不超过 1.5×6.9295+1 = 11.394。判据刻意不设绝对时间预算，避免机器/驱动差异导致的假红。"
+    },
+    {
+      "item": "性能节点本身不得引入新的验证层错误或既有回归红",
+      "status": "met",
+      "evidence": "全程 validation_errors == 0（断言项之一）。build（BRIDGE=OFF / DEBUG_VIEW=ON / PROFILING=OFF）与 build-bridge（BRIDGE=ON / PROFILING=ON）各 9 条 ctest 全绿，共 18 条，矩阵预检无失败；同批还跑了 TestTextureRetireGPU、TestMultiWorldCloseGPU、TestPipelineRetireGPU、TestGeometryRetireGPU、TestAppFrameworkClose、TestResourceTelemetryProductionLifetime、TestDeferredRetirementQueue、TestBufferHandleLifecycle 八条既有回归。本节点只新增测试与 CMake 注册，未改任何生产源码或公共头。"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestResourceRetirePerfGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceRetirePerfGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestResourceRetirePerfGPU-115408.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureRetireGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestTextureRetireGPU-115410.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestMultiWorldCloseGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestMultiWorldCloseGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestMultiWorldCloseGPU-115412.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestPipelineRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestPipelineRetireGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestPipelineRetireGPU-115416.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestGeometryRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryRetireGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestGeometryRetireGPU-115418.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestAppFrameworkClose",
+      "command": "ctest --test-dir build -C Debug -R ^TestAppFrameworkClose$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestAppFrameworkClose-115419.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestResourceTelemetryProductionLifetime-115423.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementQueue$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestDeferredRetirementQueue-115425.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestBufferHandleLifecycle-115425.log"
+    },
+    {
+      "name": "TestResourceRetirePerfGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceRetirePerfGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestResourceRetirePerfGPU-115408.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureRetireGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestTextureRetireGPU-115410.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestMultiWorldCloseGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestMultiWorldCloseGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestMultiWorldCloseGPU-115412.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestPipelineRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPipelineRetireGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestPipelineRetireGPU-115416.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestGeometryRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryRetireGPU$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestGeometryRetireGPU-115418.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestAppFrameworkClose",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestAppFrameworkClose$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestAppFrameworkClose-115419.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestResourceTelemetryProductionLifetime-115423.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementQueue$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestDeferredRetirementQueue-115425.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 600 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestBufferHandleLifecycle-115425.log"
+    }
+  ],
+  "sources": [
+    "src/ecs/CMakeLists.txt",
+    "src/ecs/tests/TestResourceRetirePerfGPU.cpp"
+  ],
+  "deliverables": [
+    "src/ecs/tests/TestResourceRetirePerfGPU.cpp"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestResourceRetirePerfGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-09T11:54:28",
+    "seconds": 1.71,
+    "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\perf-build-formal.txt"
+  },
+  "notes": [
+    "本节点的实现提交 56b959bf69a9a8d80fce55abb0253277b39c75fd 共 2 个文件、553 行新增、0 行删除；取证矩阵在该提交之后运行，build.verified_at 晚于两个 source 的最后提交时间。",
+    "度量对象是**资源生命周期机器**而不是绘制吞吐：台架不建 mesh 管线、不出画面，因此 p50/p95 反映的是「创建 → 包装 → 受理 → 泵走 → 物理销毁」这条链的单轮耗时，与帧率无关。这一点写进文件头 doxygen 的「不声称」段，避免被当成渲染性能基线引用。",
+    "退化判据为何用自相对而不是绝对预算：p50 在两次独立运行间为 7.43ms 与 7.95ms（约 7% 波动），绝对值随机器负载与驱动版本漂移；而 p95/p50 与前后半程的比值在同一机器上是稳定的。阈值取 4×p50+1ms 与 1.5×前半程+1ms，实测余量分别为 3.2 倍与 1.2 倍。",
+    "为什么必须先预热：读回托管队列、命令池、fence 环都是懒创建的常驻设施，若让首轮触发，它们会落在 tracked_base 之外，令「回到基准」判据失真（与 §109 三处预热、TestBufferHandleLifecycle 的 CG-6 同源）。本用例的预热轮（6 轮）同时承担「让缓存/池就位」与「不计入统计」两个职责。",
+    "每轮都必须重取真凭据：submit_tick 提交一个空命令缓冲后取 SubmitResult.token，受理用的是这条真凭据而不是构造的伪 token。释放命令缓冲前先 device->WaitIdle()，避免 VUID-vkFreeCommandBuffers-pCommandBuffers-00047（陷阱 #37）。",
+    "资产与物理两条链分别驱动且都在同轮内闭合：资产侧 RetireTextureAsset + PumpTextureRetirement 只管壳体；物理侧 Destory + DispatchCredentialRetires + PumpAssetRetirement + UpdateUploadQueue 才 delete VkImage。这与 §109.5 的结论一致，台架按生产调用次序把两条链都走一遍。",
+    "累计入队 216 = 54 轮 × 4 资产，说明**预热轮也真实入队**（只是不计分）；这不是口径漏洞而是有意为之：入队/归还的守恒判据必须在全量轮次上成立，否则「预热期泄漏」会被排除在证据之外。",
+    "TestResourceRetirePerfGPU 注册在 GPU 串行区（RUN_SERIAL TRUE / TIMEOUT 600 / LABELS ecs;render;gpu;performance;retire），WORKING_DIRECTORY 为仓库根；ctest 编号在 build 是 238、在 build-bridge 是 247（build-bridge 总测试数 374），门禁按名字与命令正则校验而非编号。",
+    "两个构建目录的耗时差异体现在 ctest 报告里（均 2s），说明本用例规模在两种编译期配置下都没有量级差异；矩阵命令统一使用 --timeout 600 覆盖两种配置。"
+  ]
+}

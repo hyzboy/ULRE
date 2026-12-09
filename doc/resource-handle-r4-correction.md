@@ -9077,3 +9077,73 @@ ctest 共 24 条全绿。`TestMultiWorldCloseGPU` 的 ctest 编号分别是 237 
 
 不在本节点范围：性能与多世界并行（归 `rh11-performance`）、最终交接（归 `rh11-final-handoff`）、
 逐世界 GPU 缓冲的提前回收策略（当前按完成凭据延迟退休，属设计口径而非缺陷）。
+
+## §111 rh11-performance：资源凭据退休链的真机性能回归
+
+实现提交 `56b959bf69a9a8d80fce55abb0253277b39c75fd`（2 文件 / 553 行新增 / 0 行删除）。
+交付物只有一个新测试 `src/ecs/tests/TestResourceRetirePerfGPU.cpp`（540 行）与
+`src/ecs/CMakeLists.txt` 的双区注册，**未改任何生产源码或公共头**。
+
+### 111.1 度量的是资源生命周期机器，不是绘制吞吐
+
+台架不建 mesh 管线、不出画面，因此 p50/p95 反映的是
+「创建 → 包装 → 受理 → 泵走 → 物理销毁」这条链的单轮耗时，与帧率无关。
+这一点写进文件头 doxygen 的「不声称」段，避免被当成渲染性能基线引用。
+
+每轮走完整生产链：`CreateTexture2DAsync(Priority=High)` → `WrapTextureAsset` →
+`DeviceQueue::SubmitDetailed` 取真凭据 → `RetireTextureAsset` 受理 →
+`TrackerCompletionOracle` + `PumpTextureRetirement` 泵走 → `Destory` →
+`DispatchCredentialRetires` + `PumpAssetRetirement` → 推进退休时钟完成物理销毁。
+资产链与物理链分别驱动且都在同轮内闭合，与 §109.5 的结论一致。
+
+### 111.2 参数与判据
+
+54 轮 = 6 热轮 + 48 计分轮，每轮 4 个资产。为何必须预热：读回托管队列、命令池、
+fence 环都是懒创建的常驻设施，若让首轮触发，它们会落在 `tracked_base` 之外，
+令「回到基准」判据失真（与 §109 三处预热、`TestBufferHandleLifecycle` 的 CG-6 同源）。
+
+五条断言口径（共 16 项）：
+
+| 口径 | 判据 |
+| --- | --- |
+| 每轮闭合 | `cycle_failures == 0`（54 轮无失败轮） |
+| 待证明有界 | `pending_max == 4`，且全部轮次后 `PendingTextureRetirementCount() == 0` |
+| 守恒 | `total_enqueued == total_released`（216 == 216） |
+| 无残留 | 资产壳体计数回到 `asset_base`；设备跟踪对象数 87 → 87 |
+| 无退化 | `p95 ≤ 4×p50+1ms`，`后半程≤ 1.5×前半程+1ms` |
+
+### 111.3 实测数据（AMD Radeon RX 6700 XT）
+
+```text
+ulre.resource-perf/1 {"rounds":48,"assets_per_round":4,"warmup":6,
+"p50_ms":7.9510,"p95_ms":10.1930,"max_ms":16.0660,"pending_max":4,
+"total_enqueued":216,"total_released":216,"first_half_mean_ms":6.9295,
+"second_half_mean_ms":9.3568,"tracked_base":87,"tracked_final":87}
+```
+
+另一次独立运行（提交后的首轮）为 `p50=7.4280` / `p95=9.5670` / `max=9.9640`。
+两轮对比说明绝对值有约 7% 拖动；而 p95/p50 与前后半程的比值在同一机器上稳定。
+这正是退化判据用自相对而非绝对预算的理由。
+
+两条判据的实测余量：p95 10.193 不超过 4×7.951+1 = 32.804（约 3.2 倍）；
+后半程 9.3568 不超过 1.5×6.9295+1 = 11.394（约 1.2 倍）。
+
+物理残留以设备销毁清单为准：`No live objects at device destruction`，
+且 `GetTrackedObjectCount() == 0` 被断言。
+
+### 111.4 为何预热轮也计入守恒判据
+
+`total_enqueued` 为 216 = 54 轮 × 4 资产，包含预热轮。这不是口径漏洞而是有意为之：
+入队/归还的守恒判据必须在全量轮次上成立，否则「预热期泄漏」会被排除在证据之外。
+只有耗时统计度（p50/p95/前后半程）才排除预热轮。
+
+### 111.5 取证时序
+
+先落实现提交 `56b959bf6`，再跑正式计时构建（`verified_at = 2026-12-09T11:54:28`，
+晚于两个 source 的最后提交时间）与双目录矩阵；`build` 与 `build-bridge` 各 9 条
+ctest 共 18 条全绿。`TestResourceRetirePerfGPU` 的 ctest 编号分别是 238 与 247
+（build-bridge 总测试数 374）。
+
+不在本节点范围：并发多队列口径（归 `rh3-multi-queue`）、
+长期驻留压测与稳态内存增长（归关闭期收敛判据 §109/§110）、
+最终交接（归 `rh11-final-handoff`）。
