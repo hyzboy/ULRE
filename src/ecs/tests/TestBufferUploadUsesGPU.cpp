@@ -395,6 +395,8 @@ namespace
         // 内容镜像只允许在「整条分配」上声明：偏移 0 且范围恰为 count*stride。
         Check(ibo->IsWholeAllocation(),
               "独占 IBO 必须报告整条分配（否则捕获的局部字节会被当成全量）");
+        Check(ibo->GetContentSource().NextVersion() == 1,
+              "尚无内容时下一个版本必须是 1（0 永远不是合法版本）");
 
         DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder("UploadUsesIboSrc"),
                                                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,

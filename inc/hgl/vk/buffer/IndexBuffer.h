@@ -79,10 +79,20 @@ public:
 
 public:
 
-    void *  Map     (VkDeviceSize start,VkDeviceSize size)          {InvalidateContent(); return GetGPUBuffer()->Map(start*stride,size*stride);}
+    /// 映射成功才作废镜像：映射失败时缓冲内容没有被这次调用改变，保守作废只会
+    /// 无谓地丢掉本来仍可证明的镜像。
+    void *  Map     (VkDeviceSize start,VkDeviceSize size)
+    {
+        void *ptr = GetGPUBuffer()->Map(start*stride,size*stride);
+        if (ptr)
+            InvalidateContent();
+        return ptr;
+    }
     void    Unmap   ()                                              {GetGPUBuffer()->Unmap();}
-    void    Flush   (VkDeviceSize start,VkDeviceSize size)          {InvalidateContent(); GetGPUBuffer()->MarkDirty(start*stride,size*stride);}
-    void    Flush   (VkDeviceSize size)                             {InvalidateContent(); GetGPUBuffer()->MarkDirty(0,size*stride);}
+    /// MarkDirty 之后指针可能已被写过，因此在调用**之后**作废（调用本身不写数据，
+    /// 但把它之前的写入视为已发生）。
+    void    Flush   (VkDeviceSize start,VkDeviceSize size)          {GetGPUBuffer()->MarkDirty(start*stride,size*stride); InvalidateContent();}
+    void    Flush   (VkDeviceSize size)                             {GetGPUBuffer()->MarkDirty(0,size*stride); InvalidateContent();}
 
     /**
      * CPU 写入索引。
