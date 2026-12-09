@@ -728,6 +728,12 @@ namespace
 
         if (created)
         {
+            // 先给每个目标造一份“看起来可恢复”的镜像；GPU copy 之后它必须失效。
+            for (int i = 0; i < kN; ++i)
+                Check(targets[i]->CaptureContent(pattern, part,
+                        targets[i]->GetContentSource().NextVersion()),
+                      "前置：目标缓冲必须能捕获初始镜像");
+
             for (int i = 0; i < kN; ++i)
             {
                 const uint64_t id = upload.EnqueueBufferCopy(
@@ -754,6 +760,10 @@ namespace
                   "每个子任务终态都必须是 Completed");
             Check(upload.GetCurrentStagingMemory() == baseline,
                   "全部子任务完成后 staging 预算才归零（不得提前释放）");
+
+            for (int i = 0; i < kN; ++i)
+                Check(!targets[i]->GetContentSource().HasLatestContent(),
+                      "GPU 写入后目标镜像必须失效（不得恢复旧字节）");
         }
 
         // 调用方持有 staging（owns_staging=false），全部子任务完成后由这里回收。

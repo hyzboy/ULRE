@@ -1377,6 +1377,10 @@ namespace hgl::graph
             task->submit_queue     = queue;
             task->submit_cmd_buf   = cmd_buf;
 
+            // 目标字节已由 GPU copy 改写：任何已有的 CPU 镜像都不再是最新内容。
+            // 镜像只能由调用方按新内容重新捕获（含上传输入版本），不能沿用旧镜像。
+            task->target_buffer->InvalidateContent();
+
             if (lane_signal != 0)
             {
                 upload_lane_->CommitSignalValue(lane_signal);
@@ -1402,6 +1406,9 @@ namespace hgl::graph
             // Quarantined（绝不回滚成「未提交」）。staging 可能仍被 GPU 读取，
             // 因此**不在此销毁**：任务登记进在飞表并打不可判定标记，由 Update 保守
             // 收敛（终态回调照发，缓冲留到设备空闲证明之后随任务一起释放）。
+            // 不可判定：copy 可能已经执行，目标内容因此可能已变。
+            task->target_buffer->InvalidateContent();
+
             task->submit_unknown = true;
             task->submit_queue   = queue;
             task->submit_cmd_buf = cmd_buf;
