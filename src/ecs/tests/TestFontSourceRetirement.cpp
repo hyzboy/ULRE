@@ -177,9 +177,29 @@ namespace
         Check(holder->GetCharHeight() > 0, "R3 Closing 期间既有聚合体必须仍可工作");
 
         ResourceLifecycleSnapshotBuilder deferred_builder;
-        AppendFontSourceLifecycleSnapshot(deferred_builder);
-        Check(deferred_builder.CoverageOf(SnapshotSource::Lifecycle) == SnapshotCoverage::Sampled,
-              "R3 未列举借用中的已失效载荷时不得声称完整覆盖");
+        const uint32 deferred_rows = AppendFontSourceLifecycleSnapshot(deferred_builder);
+        Check(deferred_builder.CoverageOf(SnapshotSource::Lifecycle) == SnapshotCoverage::Complete,
+              "R3 已列举借用中的已失效载荷时必须声明完整覆盖");
+
+        const auto deferred_snap = deferred_builder.Build();
+        bool found_deferred = false;
+        for (int i = 0; i < deferred_snap.rows.GetCount(); ++i)
+        {
+            const ResourceLifecycleRow &row = deferred_snap.rows[i];
+
+            if (row.ref.Index() != first.Index() || row.ref.high != first.Domain())
+                continue;
+
+            found_deferred = true;
+            Check(row.lifecycle == ResourceState::WaitingUses,
+                  "R3 失效但等借用归还的载荷必须报 WaitingUses");
+            Check(row.borrows >= 1, "R3 该行必须带未归还借用数");
+            Check(row.blocked_reason &&
+                  hgl::strcmp(row.blocked_reason, "font-deferred-borrow") == 0,
+                  "R3 阻塞原因必须归因为推迟借用");
+        }
+        Check(deferred_rows >= 1 && found_deferred,
+              "R3 快照必须包含仍在推迟表中的已失效载荷");
 
         // 归还借用 → 泵动收割。
         holder = FontSourceLease();

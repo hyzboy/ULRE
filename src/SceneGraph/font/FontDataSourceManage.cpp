@@ -346,16 +346,9 @@ namespace hgl::graph
     {
         FontSourceCache &cache = GetFontSourceCache();
 
-        bool omitted_deferred = cache.slots.PendingReleaseCount() != 0;
-        cache.slots.VisitBorrowedSlots(
-            [&](const FontHandle, const FontDataSource *, const uint32,
-                const bool alive, const bool release_pending)
-            {
-                if (!alive && release_pending)
-                    omitted_deferred = true;
-            });
-        const SnapshotCoverage coverage = omitted_deferred ? SnapshotCoverage::Sampled
-                                                           : SnapshotCoverage::Complete;
+        // 身份已失效但载荷仍在推迟表里的源同样属于快照范围：它们是「已经被
+        // 请求释放、但借用尚未归还」的行。漏掉它们会把覆盖度降成 Sampled。
+        const SnapshotCoverage coverage = SnapshotCoverage::Complete;
 
         // 只声明真的观测到的源；持有份额/GPU 证据/字节未接线 ⇒ 保持 Absent。
         builder.SetCoverage(SnapshotSource::Lifecycle,    coverage);
@@ -394,6 +387,30 @@ namespace hgl::graph
 
             ++added;
         });
+
+        // 已失效但仍在等借用归还的行（推迟表）：身份不可再解析，但载荷未销毁。
+        cache.slots.VisitBorrowedSlots(
+            [&](const FontHandle handle, const FontDataSource *, const uint32 borrows,
+                const bool alive, const bool release_pending)
+            {
+                if (alive || !release_pending)
+                    return;
+
+                ResourceLifecycleRow row;
+                row.ref      = ResourceRef::Of(handle);
+                row.fields   = SnapshotField_Lifecycle | SnapshotField_Borrows |
+                               SnapshotField_Residency | SnapshotField_Retirement;
+                row.retiring  = true;
+                row.lifecycle = ResourceState::WaitingUses;
+                row.cpu       = CpuResidency::Resident;
+                row.gpu       = GpuResidency::Absent;
+                row.borrows   = borrows;
+                row.dependents = 0;
+                row.blocked_reason = "font-deferred-borrow";
+
+                if (builder.AddRow(row))
+                    ++added;
+            });
 
         return added;
     }
