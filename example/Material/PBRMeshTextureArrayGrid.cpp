@@ -359,16 +359,12 @@ private:
                 std::string name = "Sphere_M" + std::to_string(col)
                                  + "_R"       + std::to_string(row);
 
-                // T3c-3 对照：**(0,0) 那个球是静态实体**（其余全可动）。静态实体的 L2W 行号
-                // 是常量（`1 + slot`）⇒ 写者每帧重下发也不产生脏行（零重传）；可动实体则随帧槽轮转。
-                // 本行只作**行为对照**（位置/画面与其余球一致）；机理判据在探针里（纯数据）。
-                const Mobility mobility = (row == 0 && col == 0) ? Mobility::Static : Mobility::Movable;
                 const bool use_recipe_b = multibatch_enabled && (col >= GRID_SIZE / 2);
 
                 Entity *e = RenderableBuilder(ecs_world, name.c_str())
                     .WithTransform(glm::vec3(x, y, 0.0f),
                                    MakeRandomRotation(row, col),
-                                   glm::vec3(1.0f), mobility)
+                                   glm::vec3(1.0f), Mobility::Movable)
                     .WithPrimitiveAsset(
                         use_recipe_b ? &base_primitives_b[col] : &base_primitives[col])
                     .WithMaterialDataRow(
