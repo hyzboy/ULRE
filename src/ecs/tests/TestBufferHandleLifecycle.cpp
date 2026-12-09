@@ -704,7 +704,7 @@ namespace
               "BO-12 任务必须能表达「结果不可判定」且终态只通知一次");
 
         const char *dispatch_begin = "GpuUploadQueue::DispatchBufferToBuffer(GpuUploadTask *task)";
-        const char *dispatch_end   = "void GpuUploadQueue::ReportBufferTaskCompletion(GpuUploadTask *task)";
+        const char *dispatch_end   = "bool GpuUploadQueue::ReportBufferTaskCompletion(GpuUploadTask *task)";
         Check(strstr(upload_src.c_str(), dispatch_begin) != nullptr
               && strstr(upload_src.c_str(), dispatch_end) != nullptr,
               "BO-12 缓冲派发与完成回报两个函数必须都在");
@@ -765,8 +765,8 @@ namespace
               "BO-12 不可判定任务必须留在在飞表");
 
         // ── 完成判据只认真实凭据，且三条同步路径都要回报 ──
-        Check(strstr(upload_hdr.c_str(), "void ReportBufferTaskCompletion(GpuUploadTask *task);") != nullptr,
-              "BO-12 完成回报必须是队列的正式成员");
+        Check(strstr(upload_hdr.c_str(), "bool ReportBufferTaskCompletion(GpuUploadTask *task);") != nullptr,
+              "BO-12 完成回报必须是队列的正式成员，并能报告是否真的回报成功");
         Check(CountOccurrences(upload_src, "ReportBufferTaskCompletion(task);") == 3,
               "BO-12 Update / WaitTask / Immediate 三条同步路径都必须回报完成");
         Check(SegmentContains(upload_src, dispatch_end, "void GpuUploadQueue::Update()",
@@ -781,9 +781,25 @@ namespace
         Check(SegmentContains(upload_src, "void GpuUploadQueue::Update()",
                               "// 2. 按优先级由高到低调度就绪任务", "if (task->submit_unknown)"),
               "BO-12 Update 必须单独收敛不可判定任务");
-        Check(!SegmentContains(upload_src, "task->unknown_notified = true;", "bool done;",
-                               "delete task->staging_buffer"),
-              "BO-12 不可判定任务在 Update 里也不得销毁 staging");
+        const char *unknown_defer =
+            "驱动可能已发出但结果不可判定：既不能按水位猜完成";
+
+        Check(SegmentContains(upload_src, unknown_defer, "continue;", "终态推迟到"),
+              "BO-12 不可判定分支必须明确把终态推迟到设备空闲证明之后");
+        Check(!SegmentContains(upload_src, unknown_defer, "continue;", "ReleaseStagingBytes"),
+              "BO-12 不可判定任务在 Update 里不得退还 staging 预算（那等于宣称可再分配）");
+        Check(!SegmentContains(upload_src, unknown_defer, "continue;", "task->on_complete"),
+              "BO-12 不可判定任务不得在 Update 里提前发终态（否则 owner 会提前回收）");
+
+        // ── 终态必须等到设备级完成证明（WaitIdle）之后 ──
+        Check(strstr(upload_hdr.c_str(), "void Quiesce();") != nullptr,
+              "BO-12 队列必须提供设备空闲后的统一收敛入口");
+        Check(SegmentContains(upload_src, "void GpuUploadQueue::Quiesce()",
+                              "GpuUploadQueue::~GpuUploadQueue()", "device_->WaitIdle()"),
+              "BO-12 Quiesce 必须先证明设备空闲");
+        Check(SegmentContains(upload_src, "void GpuUploadQueue::Quiesce()",
+                              "GpuUploadQueue::~GpuUploadQueue()", "notify[i]->on_complete"),
+              "BO-12 Quiesce 必须在完成证明之后才发终态");
 
         // ── 无试点专用假 token / 无第二套提交器 ──
         Check(!SegmentContains(upload_src, dispatch_begin, dispatch_end, "GetSubmitCount()"),
