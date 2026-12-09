@@ -376,8 +376,6 @@ namespace
         const uint32_t kShadingGroup = 1u;
 
         TransformAccessor trans;
-        graph::mtl::MaterialPipelineConfig config{};
-
         ModelTemplateRenderItem item(
             entity->GetEntityID(),
             trans,
@@ -385,8 +383,6 @@ namespace
             kShadingGroup,
             kTemplateID,
             nullptr,
-            nullptr,
-            config,
             &context);
 
         if (item.GetEntity() != entity)
@@ -444,7 +440,7 @@ namespace
 
         TransformAccessor transform;
         ModelTemplateRenderItem item(id, transform, INVALID_MATERIAL_RUNTIME_ROW_ID,
-                                     1, 42, nullptr, nullptr, config_a, &context);
+                                     1, 42, nullptr, &context);
         if (item.GetPipeline(nullptr) != pipeline_b
             || item.GetPipelineConfig(nullptr) != config_b)
             return false;
@@ -452,7 +448,7 @@ namespace
         // 另一组登记不同管线/程序，与组 1 互不覆盖。
         table.Set(id, nullptr, pipeline_c, config_a, 2, program_b);
         ModelTemplateRenderItem item2(id, transform, INVALID_MATERIAL_RUNTIME_ROW_ID,
-                                      2, 42, nullptr, nullptr, config_a, &context);
+                                      2, 42, nullptr, &context);
         if (table.Get(id, nullptr, 1) != pipeline_b
             || item.GetPipeline(nullptr) != pipeline_b
             || item2.GetPipeline(nullptr) != pipeline_c
@@ -463,9 +459,15 @@ namespace
             || table.Get(id, nullptr, 0) != pipeline_a)
             return false;
 
+        table.Set(id, nullptr, pipeline_c, config_a, 1, program_b);
+        if (item.GetPipeline(nullptr) != pipeline_c
+            || item.GetPipelineConfig(nullptr) != config_a)
+            return false;
+
         table.Clear(id);
         return table.Get(id, nullptr, 0) == nullptr
             && table.Get(id, nullptr, 2) == nullptr
+            && item.GetPipeline(nullptr) == nullptr
             && table.Get(other_id, nullptr, 1) == pipeline_c;
     }
 

@@ -172,10 +172,6 @@ namespace hgl::ecs
                     break;
                 }
 
-                const auto cached_pipeline_config = current_render_pass
-                    ? world->RenderData().GetMaterialRuntimePipelineTable().GetConfig(entity_id, current_render_pass, group_idx)
-                    : graph::mtl::MaterialPipelineConfig{};
-
                 auto item = std::make_unique<ModelTemplateRenderItem>(
                     entity_id,
                     transform,
@@ -183,8 +179,6 @@ namespace hgl::ecs
                     group_idx,
                     model_ref->GetTemplateID(),
                     current_render_pass,
-                    cached_pipeline,
-                    cached_pipeline_config,
                     world);
 
                 item->UpdateWorldMatrix();

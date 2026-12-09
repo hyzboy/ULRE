@@ -165,7 +165,7 @@ namespace hgl::ecs
                 depth_prepass.config,g);
             auto item = std::make_unique<ModelTemplateRenderItem>(
                 entity_id, transform, row_id, g, model_ref->GetTemplateID(),
-                render_pass, pipeline, pipeline_config, world);
+                render_pass, world);
             item->UpdateWorldMatrix();
             cache.renderItems.push_back(std::move(item));
             cache.renderableCount++;
