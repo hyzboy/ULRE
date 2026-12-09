@@ -209,6 +209,122 @@ namespace
         Check(retry.pending_after == 0 && retry.book_pending == 0 && retry.Clean(),
               "D4 重试后必须完全收敛");
     }
+    // ── D7：最后份额归还 → 交接之间的交错不得丢责任 ─────────────────────
+    // 窗口：份额已归零、但图尚未进入 Closing。此间新份额必须被拒；新依赖仍可
+    // 登记（它是「既有依赖者」而非新持有者），并会在交接后阻塞退休、最终归还。
+    void TestLateDependentThenHandoff()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload target_payload, early_payload, late_payload, after_payload;
+        const Handle target = map.Acquire(&target_payload);
+        const Handle early  = map.Acquire(&early_payload);
+        const Handle late   = map.Acquire(&late_payload);
+        const Handle after  = map.Acquire(&after_payload);
+
+        Holders holders;
+        ResourceDependencyGraph graph;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D7 前置：退休簿必须绑定管理域");
+
+        Check(graph.Add(ResourceRef::Of(early), ResourceRef::Of(target), "early"),
+              "D7 前置：交接前依赖必须已登记");
+
+        {
+            ResourceHolderShare<GeometryAssetTag> share;
+            Check(holders.Acquire(target, share) == HolderAcquireStatus::Ok,
+                  "D7 前置：取得最后一份份额");
+        }
+
+        Check(holders.HasPendingReturn(target), "D7 前置：最后归还必须留下待交接身份");
+
+        // 窗口内：新份额被拒，但新依赖仍可登记。
+        {
+            ResourceHolderShare<GeometryAssetTag> probe;
+            Check(holders.Acquire(target, probe) == HolderAcquireStatus::Closing,
+                  "D7 待交接期间不得再取得新份额");
+        }
+        Check(graph.Add(ResourceRef::Of(late), ResourceRef::Of(target), "late"),
+              "D7 交接前新依赖仍可登记（尚未关闭准入）");
+
+        ExecCtx ctx;
+        ctx.map = &map;
+
+        const ResourceDrainReport first = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(first.handed_off == 1, "D7 待交接身份必须交给退休簿");
+        Check(first.retired == 0 && ctx.calls == 0, "D7 有依赖者时不得退休");
+        Check(first.book_pending == 1 && !first.Clean(), "D7 记录必须保留且不得报告干净");
+
+        // 交接后：新依赖与新份额都必须被拒，已有依赖者不受影响。
+        {
+            ResourceHolderShare<GeometryAssetTag> probe;
+            Check(holders.Acquire(target, probe) == HolderAcquireStatus::Closing,
+                  "D7 交接后不得再取得新份额");
+        }
+        Check(!graph.Add(ResourceRef::Of(after), ResourceRef::Of(target), "after"),
+              "D7 交接后不得再登记新依赖");
+
+        Check(graph.Remove(ResourceRef::Of(early), ResourceRef::Of(target), "early"),
+              "D7 前置：解除早期依赖");
+        Check(graph.Remove(ResourceRef::Of(late), ResourceRef::Of(target), "late"),
+              "D7 前置：解除窗口期依赖");
+
+        const ResourceDrainReport done = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(done.retired == 1 && ctx.calls == 1, "D7 依赖解除后必须自动完成退休");
+        Check(done.pending_after == 0 && done.book_pending == 0 && done.Clean(),
+              "D7 完成后不得留下待交接或准入关闭");
+        Check(!map.IsAlive(target), "D7 退休后目标身份必须失效");
+        Check(map.IsAlive(early) && map.IsAlive(late) && map.IsAlive(after),
+              "D7 不得误伤任何依赖方");
+    }
+
+    // ── D8：旧代待交接不得命中同槽新代 ───────────────────────────────────
+    void TestStaleGenerationDoesNotHitNewIdentity()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload old_payload, new_payload;
+        const Handle old_handle = map.Acquire(&old_payload);
+
+        Holders holders;
+        ResourceDependencyGraph graph;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D8 前置：退休簿必须绑定管理域");
+
+        {
+            ResourceHolderShare<GeometryAssetTag> share;
+            Check(holders.Acquire(old_handle, share) == HolderAcquireStatus::Ok,
+                  "D8 前置：取得旧代份额");
+        }
+        Check(holders.HasPendingReturn(old_handle), "D8 前置：旧代进入待交接");
+
+        // 其他路径让旧代先死，再把同槽发给新代。
+        Check(map.Release(old_handle) == &old_payload, "D8 前置：旧代身份失效");
+        const Handle new_handle = map.Acquire(&new_payload);
+        Check(new_handle.IsValid() && new_handle != old_handle,
+              "D8 前置：同槽新代必须是不同身份");
+
+        ExecCtx ctx;
+        ctx.map = &map;
+
+        const ResourceDrainReport report = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(report.handoff_stale == 1, "D8 旧代交接必须报为失效身份");
+        Check(report.pending_after == 0 && !holders.HasPendingReturn(old_handle),
+              "D8 旧代待交接必须被回收");
+        Check(ctx.calls == 0 && map.IsAlive(new_handle),
+              "D8 旧代退休不得触碰同槽新代");
+
+        ResourceHolderShare<GeometryAssetTag> new_share;
+        Check(holders.Acquire(new_handle, new_share) == HolderAcquireStatus::Ok,
+              "D8 新代必须能正常取得份额");
+    }
+
     // ── D6：在世份额不得被报告成「关闭干净」 ─────────────────────────────
     void TestLiveShareIsReported()
     {
@@ -250,6 +366,8 @@ int main()
     TestHandoffAndRetire();
     TestDependencyBlocksThenDrains();
     TestStalePendingIsReaped();
+    TestLateDependentThenHandoff();
+    TestStaleGenerationDoesNotHitNewIdentity();
     TestLiveShareIsReported();
 
     if (g_failed != 0)
