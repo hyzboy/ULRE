@@ -1,0 +1,657 @@
+/**
+ * rh11-gpu-pipeline：图形管线凭据退役的真机验收。
+ *
+ * 证明什么（全部在真实 VkDevice 上，经生产入口建出真实 VkPipeline）：
+ *   · 生产材质链（领域后端 + GLSL 现编 + pass-profile 选择 → AcquireShaderProgram
+ *     → RenderPass::CreatePipeline）建出的管线有存活身份，且跨通道身份隔离。
+ *   · `RenderPass::RetirePipeline` 的 fail-closed 负例：无效句柄拒绝、有活动 CPU
+ *     借用时拒绝（借用的延迟收割归 ReleasePipeline/DrainDeferredPipelines 独占）。
+ *   · 在飞受理：身份当场失效、通道存活数归零、退役记录恰好一条，但 `Pipeline`
+ *     包装对象**不销毁**——以设备跟踪对象数（物理 VkPipeline 是否已销毁）为判据。
+ *   · 无预言机时泵不动（fail-closed 保留），记录与物理对象都还在。
+ *   · 提交被证明完成后，通道级 / 管理器级 / 设备级三种泵各恰好释放一条，
+ *     物理对象数回落到建管线之前的水平（销毁恰好一次）。
+ *   · 生产帧泵 `GraphicsContext::PumpAssetRetirement` 能驱动同一条链。
+ *   · 关闭期收敛：已证明完成但未及泵动的退役记录，由 `GraphicsContext::Close`
+ *     的资产侧收敛泵在模块销毁之前兑现，不留到 `vkDestroyDevice`。
+ *   · 全程 0 Validation Error；设备终态关闭后被跟踪对象数为 0。
+ *
+ * 不声称什么（与 TestGeometryRetireGPU 同口径的诚实边界）：
+ *   · **不做真实 graphics draw**。本探针不建离屏渲染目标、不 BeginRendering、
+ *     不 vkCmdBindPipeline / 不绘制。在飞窗口由同一队列上的大块 `vkCmdFillBuffer`
+ *     制造，凭据是真实提交凭据，但 GPU 并未执行这根管线。因此本节点证明的是
+ *     「凭据 → 保活 → 证明 → 销毁」这条退役证据链，不是管线的 GPU 执行正确性。
+ *   · **不新增生产接线**。实读确认 `RenderPass::RetirePipeline` / `ReleasePipeline`
+ *     在生产代码中零调用点：图形管线当前是通道生命周期缓存，随 RenderPass 销毁。
+ *     这与同族的 `ShaderProgramManager::RetireShaderProgram` 现状同构（compute
+ *     管线是唯一已接入凭证簿派发的一类）。本节点只验证 rh7-pass-retire 建成的
+ *     机制在真机上成立，接线与否属设计决策，记录在案不在此处改变。
+ *   · 发行形态（ULRE_ENABLE_SHADER_PROGRAM_BUILD=0）无编译器，建不出真管线，
+ *     整个探针不编入，按跳过处理。
+ *
+ * 运行要求：工作目录必须为仓库根（GLSL 物理根与编译器插件加载都依赖它）。
+ * 无 Vulkan 设备/窗口时自行跳过，与其余 GPU 测试同口径；设备一旦就位，
+ * 其后任何失败一律判红，不再折算成跳过。
+ */
+
+#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/graph/module/RenderPassManager.h>
+#include <hgl/graph/module/ShaderProgramManager.h>
+#include <hgl/graph/geo/GeometryVertexFormat.h>
+#include <hgl/common/RenderOptions.h>
+#include <hgl/mtl/MaterialResolver.h>
+#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/mtl/PipelineConfig.h>
+#include <hgl/ShaderCompilerAPI.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+#include <hgl/platform/Window.h>
+#include <hgl/time/Time.h>
+#include <hgl/type/Smart.h>
+#include <hgl/type/String.h>
+#include <hgl/vk/DeferredRetirementQueue.h>
+#include <hgl/vk/DeviceQueueCompletionOracle.h>
+#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/VKDeviceCreater.h>
+#include <hgl/vk/VKInstance.h>
+#include <hgl/vk/VKObjectNameBuilder.h>
+#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/VKRenderPass.h>
+#include <hgl/vk/VKRenderbufferInfo.h>
+#include <hgl/vk/VKSubmissionFaults.h>
+#include <hgl/vk/VKSubmissionToken.h>
+#include <hgl/vk/VKSubmissionTracker.h>
+#include <hgl/vk/VKSubmitResult.h>
+#include <hgl/vk/buffer/IGPUBuffer.h>
+#include <hgl/vk/buffer/DeviceBuffer.h>
+
+#include "TestVKValidationCount.h"
+
+#if ULRE_ENABLE_SHADER_PROGRAM_BUILD
+namespace hgl::graph::mtl
+{
+    // 领域构建后端显式接线（定义在 ULRE.ShaderProgramBuild）。与 AppFramework 同款
+    // 前向声明：探针自行安装/复原，不依赖框架生命周期钩子。
+    void InstallDomainShaderBuildBackend();
+    void UninstallDomainShaderBuildBackend();
+}
+#endif
+
+using namespace hgl;
+using namespace hgl::graph;
+
+namespace
+{
+    int g_checks = 0;
+    int g_failed = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        ++g_checks;
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"[FAIL] %s", what);
+        }
+        return ok;
+    }
+
+    constexpr VkDeviceSize kFillBytes  = VkDeviceSize(128) * 1024 * 1024;
+    constexpr uint32       kFillRounds = 8;
+
+    struct Probe
+    {
+        Window                                          *win        = nullptr;
+        VulkanInstance                                  *inst       = nullptr;
+        VulkanDevice                                    *device     = nullptr;
+        DeviceQueue                                     *obs_queue  = nullptr;
+        vk_validation_test::ValidationCountOut          *validation = nullptr;
+        uint32_t                                         validation_errors = 0;
+
+        bool Setup()
+        {
+            InitNativeWindowSystem();
+
+            win = CreateRenderWindow(OS_TEXT("TestPipelineRetireGPU"));
+            if (!win || !win->Create(64, 64))
+                return false;
+
+            CreateInstanceLayerInfo cili{};
+            cili.lunarg.standard_validation = true;
+            cili.khronos.validation         = true;
+
+            InitVulkanInstanceProperties();
+
+            validation = new vk_validation_test::ValidationCountOut;
+            inst = CreateInstance(U8_TEXT("TestPipelineRetireGPU"), validation, &cili);
+            if (!inst)
+            {
+                delete validation;
+                validation = nullptr;
+                return false;
+            }
+
+            device = CreateRenderDevice(inst, win, nullptr);
+            if (!device)
+                return false;
+
+            obs_queue = device->CreateQueue(ObjectNameBuilder("PipeRetireObsQueue"), 4);
+            return obs_queue != nullptr;
+        }
+
+        void Teardown()
+        {
+            SubmissionFaults::Clear();
+
+            if (device)
+                device->WaitIdle();
+
+            if (obs_queue)
+            {
+                delete obs_queue;
+                obs_queue = nullptr;
+            }
+
+            if (device)
+            {
+                const DeviceCloseReport report = device->Close(DeviceClosePolicy::Default());
+                Check(report.IsTerminalSuccess(), "设备关闭必须终态成功");
+                Check(device->GetTrackedObjectCount() == 0, "设备关闭后不得残留被跟踪对象");
+                if (!report.IsTerminalSuccess())
+                    GLogError(u8"[CLOSE] %s", report.ToString().c_str());
+                delete device;
+                device = nullptr;
+            }
+            if (inst)
+            {
+                if (validation)
+                    validation_errors = validation->TotalErrors();
+                delete inst;
+                inst = nullptr;
+            }
+            if (win)
+            {
+                delete win;
+                win = nullptr;
+            }
+        }
+    };
+
+    bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
+    {
+        if (!token.IsValid())
+            return false;
+        for (int i = 0; i < 500; ++i)
+        {
+            if (queue.IsSubmissionComplete(token))
+                return true;
+            SleepSecond(0.01);
+        }
+        return false;
+    }
+
+#if ULRE_ENABLE_SHADER_PROGRAM_BUILD
+
+    /// 在飞窗口：同一队列上重复填充 128 MiB 设备缓冲，制造毫秒级的 Pending 区间。
+    /// 返回有效凭据；调用方负责 delete fill 与 cmd（cmd 必须在证明完成之后才删）。
+    struct InflightWindow
+    {
+        DeviceBuffer     *fill = nullptr;
+        RenderCmdBuffer  *cmd  = nullptr;
+        GpuSubmissionToken token;
+
+        /// 窗口自身（VkBuffer / VkDeviceMemory / 命令缓冲）同样是被跟踪对象，故「物理管线
+        /// 是否仍在」的基线必须取在窗口建好之后、受理之前，不能用建管线时的计数。
+        size_t objs_open = 0;
+
+        bool Open(Probe &p)
+        {
+            fill = p.device->CreateBuffer(ObjectNameBuilder("PipeRetireFill"),
+                                          VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                          kFillBytes, kFillBytes, nullptr,
+                                          BufferAllocPolicy::GPUDeviceLocal);
+            if (!Check(fill != nullptr, "在飞窗口的大块填充缓冲必须创建成功"))
+                return false;
+
+            cmd = p.device->CreateRenderCommandBuffer(ObjectNameBuilder("PipeRetireInflightCmd"));
+            if (!Check(cmd != nullptr, "在飞命令缓冲必须创建成功"))
+                return false;
+
+            const VkCommandBuffer cb = VkCommandBuffer(*cmd);
+            if (!Check(cmd->Begin(), "在飞命令缓冲必须可开始录制"))
+                return false;
+            for (uint32 i = 0; i < kFillRounds; ++i)
+                vkCmdFillBuffer(cb, fill->GetBuffer(), 0, kFillBytes, 0x5A5A5A5Au);
+            if (!Check(cmd->End(), "在飞命令缓冲必须可结束录制"))
+                return false;
+
+            const SubmitResult res = p.obs_queue->SubmitDetailed(cmd, nullptr, 0, nullptr, 0);
+            if (!Check(res.IsSubmitted(), "在飞提交必须成功"))
+                return false;
+            token = res.token;
+            if (!Check(token.IsValid(), "在飞提交必须产出有效凭据"))
+                return false;
+
+            DeviceQueueCompletionOracle oracle(p.obs_queue);
+            if (!Check(oracle.Query(token) == SubmissionCompletion::Pending,
+                       "大块填充仍在飞时凭据必须判 Pending"))
+                return false;
+
+            objs_open = p.device->GetTrackedObjectCount();
+            return true;
+        }
+
+        /// 在飞期间不得释放命令缓冲（VUID-vkFreeCommandBuffers-pCommandBuffers-00047）。
+        void Close(Probe &p, const bool proven)
+        {
+            if (!proven)
+                p.device->WaitIdle();
+            if (cmd) { delete cmd; cmd = nullptr; }
+            if (fill) { delete fill; fill = nullptr; }
+        }
+    };
+
+    /// 生产材质链建出的真管线。Build 失败时已自行收尾，调用方无需再 Cleanup。
+    struct PipelineFixture
+    {
+        ShaderProgram *program    = nullptr;
+        RenderPass    *pass       = nullptr;
+        Pipeline      *pipeline   = nullptr;
+        PipelineHandle ph;
+        bool           compiler_up = false;
+        bool           backend_up  = false;
+        size_t         objs_before = 0;   ///< 建管线之前的设备跟踪对象数
+        size_t         objs_after  = 0;   ///< 建管线之后的设备跟踪对象数
+
+        void Cleanup(RenderPassManager *rpm, ShaderProgramManager *spm)
+        {
+            if (pass && rpm)
+            {
+                rpm->ReleaseRenderPass(rpm->HandleOf(pass));
+                rpm->DrainDeferredDestroy();
+                pass = nullptr;
+            }
+            if (program && spm) { spm->Release(program); program = nullptr; }
+            if (backend_up) { mtl::UninstallDomainShaderBuildBackend(); backend_up = false; }
+            if (compiler_up) { CloseShaderCompiler(); compiler_up = false; }
+            pipeline = nullptr;
+        }
+
+        bool Build(GraphicsContext &gc, VulkanDevice &device)
+        {
+            RenderPassManager    *rpm = gc.GetRenderPassManager();
+            ShaderProgramManager *spm = gc.GetMaterialManager();
+            if (!Check(rpm != nullptr && spm != nullptr, "通道管理器与材质管理器必须就绪"))
+                return false;
+
+            compiler_up = InitShaderCompiler();
+            if (!Check(compiler_up, "GLSLCompiler 插件必须可加载（失败即缺陷，不算环境跳过）"))
+            {
+                Cleanup(rpm, spm);
+                return false;
+            }
+            mtl::InstallDomainShaderBuildBackend();
+            backend_up = true;
+
+            mtl::MaterialRecipe recipe;
+            recipe.domain = mtl::MaterialDomain::UnlitSolid;
+            mtl::NormalizeRecipe(recipe);
+
+            const GeometryVertexFormat gvf = GetStandardGeometryVertexFormat();
+
+            mtl::MaterialBuildRequest request;
+            request.recipe                 = recipe;
+            request.primitive_type         = PrimitiveType::Triangles;
+            request.geometry_vertex_format = &gvf;
+            request.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
+
+            mtl::ResolvedMaterial definition{};
+            if (!Check(mtl::ResolveMaterialFromRecipe(recipe, definition),
+                       "UnlitSolid 配方必须可解析（领域契约编译期内建，失败即缺陷）"))
+            {
+                Cleanup(rpm, spm);
+                return false;
+            }
+            if (!Check(SelectCurrentScenePassProfileRequest(definition, request, request.render_template_request),
+                       "ForwardColor pass-profile 选择必须成功（失败即缺陷）"))
+            {
+                Cleanup(rpm, spm);
+                return false;
+            }
+
+            program = spm->AcquireShaderProgram(request);
+            if (!Check(program != nullptr, "真机必须能现编出 UnlitSolid ShaderProgram（失败即缺陷）"))
+            {
+                Cleanup(rpm, spm);
+                return false;
+            }
+
+            RenderbufferInfo rbi(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_D32_SFLOAT);
+            pass = rpm->AcquireRenderPass(&rbi);
+            if (!Check(pass != nullptr, "真机必须能建 R8G8B8A8+D32 颜色通道（失败即缺陷）"))
+            {
+                Cleanup(rpm, spm);
+                return false;
+            }
+
+            objs_before = device.GetTrackedObjectCount();
+
+            mtl::MaterialPipelineConfig config;
+            pipeline = pass->CreatePipeline(program, config);
+            if (!Check(pipeline != nullptr, "真机必须能由 ShaderProgram 建出管线（失败即缺陷）"))
+            {
+                Cleanup(rpm, spm);
+                return false;
+            }
+
+            objs_after = device.GetTrackedObjectCount();
+            Check(objs_after > objs_before, "建管线必须让设备跟踪对象数上升（物理 VkPipeline 已创建）");
+
+            ph = pass->HandleOfPipeline(pipeline);
+            if (!Check(ph.IsValid() && pass->ResolvePipeline(ph) == pipeline,
+                       "真机管线必须有存活身份且可解析回原指针"))
+            {
+                Cleanup(rpm, spm);
+                return false;
+            }
+            Check(pass->GetPipelineLiveCount() == 1, "真机通道管线存活数必须为 1");
+            Check(pass->IsPipelineCurrent(ph, pipeline), "真机管线 IsPipelineCurrent 必须命中");
+            Check(pass->PendingPipelineRetirementCount() == 0, "新建通道不得有在飞退役记录");
+            return true;
+        }
+    };
+
+    /// 受理在飞退役并核对「身份失效但物理对象仍在」这一组不变量。
+    bool AcceptInflight(Probe &p, PipelineFixture &fx, InflightWindow &window)
+    {
+        if (!window.Open(p))
+            return false;
+
+        if (!Check(fx.pass->RetirePipeline(fx.ph, window.token, "gpu-pipeline-inflight"),
+                   "在飞凭据退役必须被受理"))
+            return false;
+
+        Check(fx.pass->ResolvePipeline(fx.ph) == nullptr, "受理即身份失效：句柄必须解析不到");
+        Check(!fx.pass->IsPipelineCurrent(fx.ph, fx.pipeline), "受理后 IsPipelineCurrent 必须判否");
+        Check(fx.pass->GetPipelineLiveCount() == 0, "受理后通道管线存活数必须归零");
+        Check(fx.pass->PendingPipelineRetirementCount() == 1, "受理后必须恰好一条在飞退役记录");
+        Check(p.device->GetTrackedObjectCount() == window.objs_open,
+              "受理不等于销毁：物理 VkPipeline 必须仍被设备跟踪");
+
+        const auto stats = fx.pass->GetPipelineRetirementStats();
+        Check(stats.pending_count == 1, "退役队列统计的待释放数必须为 1");
+        Check(stats.total_enqueued == 1, "退役队列统计的历史入队数必须为 1");
+        Check(stats.total_released == 0, "未证明完成前不得有任何释放");
+        return true;
+    }
+
+    // ── R1：fail-closed 负例 + 通道级泵 ────────────────────────────────────────
+    void RunChannelPumpRound(Probe &p, GraphicsContext &gc)
+    {
+        PipelineFixture fx;
+        if (!fx.Build(gc, *p.device))
+            return;
+
+        RenderPassManager    *rpm = gc.GetRenderPassManager();
+        ShaderProgramManager *spm = gc.GetMaterialManager();
+
+        // 负例 1：无效句柄必须被拒（无凭据可证明，永远不能销毁）。
+        const PipelineHandle invalid;
+        Check(!invalid.IsValid(), "默认构造的管线句柄必须无效");
+        Check(!fx.pass->RetirePipeline(invalid, GpuSubmissionToken{}, "gpu-pipeline-invalid"),
+              "无效句柄的凭据退役必须被拒");
+
+        // 负例 2：有活动 CPU 借用时必须被拒——借用的延迟收割归 ReleasePipeline 独占。
+        {
+            auto borrow = fx.pass->BorrowPipeline(fx.ph);
+            Check(borrow.IsValid(), "存活管线必须可借用");
+            Check(!fx.pass->RetirePipeline(fx.ph, GpuSubmissionToken{}, "gpu-pipeline-borrowed"),
+                  "有活动借用时凭据退役必须被拒");
+            Check(fx.pass->PendingPipelineRetirementCount() == 0, "被拒的退役不得留下记录");
+            borrow.Reset();
+        }
+        Check(fx.pass->ResolvePipeline(fx.ph) == fx.pipeline, "被拒之后身份必须仍然存活");
+
+        // 负例 3：跨通道身份隔离——它通道拿同一句柄必须拒绝。
+        RenderPass *other = rpm->AcquireDepthOnlyRenderPass(VK_FORMAT_D32_SFLOAT);
+        if (Check(other != nullptr, "对照用深度通道必须可建"))
+        {
+            Check(!other->HandleOfPipeline(fx.pipeline).IsValid(),
+                  "跨通道 HandleOfPipeline 必须隔离（它通道管线无身份）");
+            Check(!other->RetirePipeline(fx.ph, GpuSubmissionToken{}, "gpu-pipeline-foreign"),
+                  "它通道不得受理本通道管线的退役");
+            rpm->ReleaseRenderPass(rpm->HandleOf(other));
+            rpm->DrainDeferredDestroy();
+        }
+
+        InflightWindow window;
+        if (!AcceptInflight(p, fx, window))
+        {
+            window.Close(p, false);
+            fx.Cleanup(rpm, spm);
+            return;
+        }
+
+        // 无预言机 ⇒ 一律保留（fail-closed），记录与物理对象都还在。
+        Check(fx.pass->PumpPipelineRetirement(nullptr) == 0, "无预言机时泵不得释放任何记录");
+        Check(fx.pass->PendingPipelineRetirementCount() == 1, "无预言机泵动后记录必须仍在");
+        Check(p.device->GetTrackedObjectCount() == window.objs_open,
+              "无预言机泵动后物理 VkPipeline 必须仍在");
+
+        const bool proven = WaitProven(*p.obs_queue, window.token);
+        Check(proven, "在飞提交必须最终拿到完成证明");
+        window.Close(p, proven);
+        if (!proven)
+        {
+            fx.Cleanup(rpm, spm);
+            return;
+        }
+
+        DeviceQueueCompletionOracle oracle(p.obs_queue);
+        Check(fx.pass->PumpPipelineRetirement(&oracle) == 1, "证明完成后通道级泵必须恰好释放一条");
+        Check(fx.pass->PendingPipelineRetirementCount() == 0, "释放后在飞退役记录必须归零");
+        Check(fx.pass->GetPipelineRetirementStats().total_released == 1, "历史释放数必须为 1");
+        Check(p.device->GetTrackedObjectCount() == fx.objs_before,
+              "释放必须真的销毁物理 VkPipeline（跟踪对象数回到建管线之前）");
+
+        // 再泵一次不得重复销毁（幂等）。
+        Check(fx.pass->PumpPipelineRetirement(&oracle) == 0, "空队列再泵必须返回 0");
+        Check(p.device->GetTrackedObjectCount() == fx.objs_before, "重复泵动不得改变物理对象数");
+
+        fx.Cleanup(rpm, spm);
+    }
+
+    // ── R2：管理器级泵 + 设备级 oracle（任意提交队列）─────────────────────────
+    void RunManagerPumpRound(Probe &p, GraphicsContext &gc)
+    {
+        PipelineFixture fx;
+        if (!fx.Build(gc, *p.device))
+            return;
+
+        RenderPassManager    *rpm = gc.GetRenderPassManager();
+        ShaderProgramManager *spm = gc.GetMaterialManager();
+
+        InflightWindow window;
+        if (!AcceptInflight(p, fx, window))
+        {
+            window.Close(p, false);
+            fx.Cleanup(rpm, spm);
+            return;
+        }
+
+        Check(rpm->PendingPipelineRetirementCount() == 1, "管理器必须看得到通道里的在飞退役记录");
+        Check(rpm->PumpPipelineRetirements(nullptr) == 0, "管理器级泵无预言机时不得释放");
+        Check(rpm->PendingPipelineRetirementCount() == 1, "管理器级 fail-closed 泵动后记录必须仍在");
+
+        const bool proven = WaitProven(*p.obs_queue, window.token);
+        Check(proven, "管理器轮在飞提交必须最终拿到完成证明");
+        window.Close(p, proven);
+        if (!proven)
+        {
+            fx.Cleanup(rpm, spm);
+            return;
+        }
+
+        // 设备级 oracle：凭据来自探针自建队列，不在任何上传队列 wrapper 的登记表里，
+        // 只有按环身份现场绑定的设备级来源才判得出来（rh11-gpu-geometry 的修法 A）。
+        TrackerCompletionOracle oracle(p.device->GetSubmissionTracker());
+        Check(oracle.Query(window.token) == SubmissionCompletion::Complete,
+              "设备级 oracle 必须能证明自建队列的凭据");
+        Check(rpm->PumpPipelineRetirements(&oracle) == 1, "管理器级泵必须恰好释放一条");
+        Check(rpm->PendingPipelineRetirementCount() == 0, "管理器级释放后在飞记录必须归零");
+        Check(p.device->GetTrackedObjectCount() == fx.objs_before,
+              "管理器级释放必须真的销毁物理 VkPipeline");
+
+        fx.Cleanup(rpm, spm);
+    }
+
+    // ── R3：生产帧泵 ──────────────────────────────────────────────────────────
+    void RunFramePumpRound(Probe &p, GraphicsContext &gc)
+    {
+        PipelineFixture fx;
+        if (!fx.Build(gc, *p.device))
+            return;
+
+        RenderPassManager    *rpm = gc.GetRenderPassManager();
+        ShaderProgramManager *spm = gc.GetMaterialManager();
+
+        InflightWindow window;
+        if (!AcceptInflight(p, fx, window))
+        {
+            window.Close(p, false);
+            fx.Cleanup(rpm, spm);
+            return;
+        }
+
+        const bool proven = WaitProven(*p.obs_queue, window.token);
+        Check(proven, "帧泵轮在飞提交必须最终拿到完成证明");
+        window.Close(p, proven);
+        if (!proven)
+        {
+            fx.Cleanup(rpm, spm);
+            return;
+        }
+
+        // 生产帧边界驱动的就是这条入口（WorldRenderRunner 每帧调用）。
+        Check(gc.PumpAssetRetirement() >= 1, "生产资产帧泵必须释放已证明完成的管线退役");
+        Check(rpm->PendingPipelineRetirementCount() == 0, "帧泵后在飞退役记录必须归零");
+        Check(p.device->GetTrackedObjectCount() == fx.objs_before,
+              "帧泵释放必须真的销毁物理 VkPipeline");
+
+        fx.Cleanup(rpm, spm);
+    }
+
+    // ── R4：关闭期收敛（已证明完成但未及泵动）─────────────────────────────────
+    // 通道不手工归还：生产关闭顺序是「资产侧收敛泵 → 模块销毁」，
+    // 本探针要证的正是这条顺序能把在飞退役兑现，而不是靠调用方自己先泵干净。
+    bool RunCloseConvergenceRound(Probe &p, GraphicsContext &gc)
+    {
+        PipelineFixture fx;
+        if (!fx.Build(gc, *p.device))
+            return false;
+
+        InflightWindow window;
+        if (!AcceptInflight(p, fx, window))
+        {
+            window.Close(p, false);
+            fx.Cleanup(gc.GetRenderPassManager(), gc.GetMaterialManager());
+            return false;
+        }
+
+        const bool proven = WaitProven(*p.obs_queue, window.token);
+        Check(proven, "关闭轮在飞提交必须最终拿到完成证明");
+        window.Close(p, proven);
+        if (!proven)
+        {
+            fx.Cleanup(gc.GetRenderPassManager(), gc.GetMaterialManager());
+            return false;
+        }
+
+        Check(gc.GetRenderPassManager()->PendingPipelineRetirementCount() == 1,
+              "关闭前必须仍有一条未泵动的在飞退役记录");
+        const size_t objs_before_close = p.device->GetTrackedObjectCount();
+
+        // 材质程序与管线退役无关，照常归还；只有通道刻意不归还，交给上下文关闭路径。
+        gc.GetMaterialManager()->Release(fx.program);
+        fx.program = nullptr;
+        if (fx.backend_up) { mtl::UninstallDomainShaderBuildBackend(); fx.backend_up = false; }
+        if (fx.compiler_up) { CloseShaderCompiler(); fx.compiler_up = false; }
+        fx.pass = nullptr;
+
+        for (int attempt = 0; attempt < 3 && !gc.IsClosed(); ++attempt)
+            gc.Close();
+
+        if (!Check(gc.IsClosed(), "存在已证明的在飞管线退役时上下文关闭必须到达终态"))
+            return false;
+
+        Check(p.device->GetTrackedObjectCount() < objs_before_close,
+              "关闭期资产收敛泵必须在模块销毁前兑现在飞管线退役");
+        return true;
+    }
+
+#endif // ULRE_ENABLE_SHADER_PROGRAM_BUILD
+
+    void RunPipelineRetireGPU(Probe &p)
+    {
+#if ULRE_ENABLE_SHADER_PROGRAM_BUILD
+        hgl::AutoDelete<GraphicsContext> graphics{ new GraphicsContext(p.device) };
+
+        auto close_terminal = [&graphics]() -> bool {
+            for (int attempt = 0; attempt < 3 && !graphics->IsClosed(); ++attempt)
+                graphics->Close();
+            if (graphics->IsClosed())
+                return true;
+            const DeviceCloseReport &report = graphics->GetCloseReport();
+            GLogError(u8"上下文关闭未到终态：status=%d stage=%d，丢弃所有权以免中止套件",
+                      static_cast<int>(report.status), static_cast<int>(report.stage));
+            graphics.Discard();
+            return false;
+        };
+
+        if (!Check(graphics->Initialize(), "GraphicsContext 初始化必须完成（失败即缺陷，不算环境跳过）"))
+        {
+            close_terminal();
+            return;
+        }
+
+        RunChannelPumpRound(p, *graphics);
+        RunManagerPumpRound(p, *graphics);
+        RunFramePumpRound(p, *graphics);
+
+        if (RunCloseConvergenceRound(p, *graphics))
+            Check(graphics->IsClosed(), "关闭收敛轮之后上下文必须已关闭");
+        else
+            Check(close_terminal(), "GraphicsContext 关闭必须到达终态");
+#else
+        (void)p;
+        GLogWarning(u8"发行形态无 GLSL 编译器，建不出真管线，跳过图形管线退役真机验收");
+#endif
+    }
+} // namespace
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestPipelineRetireGPU"));
+
+    Probe p;
+    if (!p.Setup())
+    {
+        GLogWarning(u8"无可用 Vulkan 设备/窗口，跳过真机验收");
+        p.Teardown();
+        return 0;
+    }
+
+    RunPipelineRetireGPU(p);
+    p.Teardown();
+
+    Check(p.validation_errors == 0u, "0 Validation Error：验证层全程（含关闭路径）不得报任何错误");
+
+    if (g_failed == 0)
+    {
+        GLogInfo(u8"=== TestPipelineRetireGPU: %d 项全部通过（真实设备） ===", g_checks);
+        return 0;
+    }
+    GLogError(u8"=== TestPipelineRetireGPU: %d/%d 项失败 ===", g_failed, g_checks);
+    return 1;
+}
