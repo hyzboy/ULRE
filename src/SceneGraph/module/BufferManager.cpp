@@ -116,7 +116,8 @@ BufferHandle BufferManager::CreateIBO(const ObjectNameBuilder &name, IndexType i
 
     if (data && stride != 0)
     {
-        if (!buf->CaptureContent(data, uint64_t(stride) * uint64_t(count), 1))
+        if (!buf->CaptureContent(data, uint64_t(stride) * uint64_t(count),
+                                 buf->GetContentSource().NextVersion()))
             GLogWarning(u8"[BufferManager] IBO 内容镜像捕获失败，该缓冲不得无损卸载: count=%u stride=%u",
                         count, stride);
     }

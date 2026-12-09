@@ -458,6 +458,18 @@ namespace
             return false;
         }
 
+        // 真实内容来源：写入成功之后才捕获，版本取当前水位+1。此前 `CreateIBO`
+        // 是以 `nullptr` 建的（没有内容可捕获），若不在这里补上，这条真实路径
+        // 永远只能报 NoSource —— 也就不能声称「可无损卸载」。
+        {
+            const uint64 content_bytes = uint64_t(ibo->GetStride()) * uint64_t(header.indexCount);
+
+            if (content_bytes != 0 &&
+                !ibo->CaptureContent(idx.data(), content_bytes,
+                                     ibo->GetContentSource().NextVersion()))
+                MLogWarning(LoadGeometry,OS_TEXT("IBO content mirror capture failed: ") + filename);
+        }
+
         return true;
     }
 

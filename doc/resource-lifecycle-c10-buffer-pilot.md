@@ -76,7 +76,7 @@
 
 | 路径 | 创建入口（生产） | 创建时内容 | 后续写入者 | 所有权 |
 |---|---|---|---|---|
-| 几何 IBO（BufferManager 变体） | `GeometryDataPrivateBufferBM::CreateIBO`（`src/SceneGraph/geo/VKGeometryData.cpp:281`）→ `BufferManager::CreateIBO(..., nullptr, ...)` | **无**（传 `nullptr`） | `GeometryLoader::ReadIndicesData` 的 `ibo->Write(...)`（`src/SceneGraph/geo/GeometryLoader.cpp:455`）；`GeometryCreater` 的 `ibo->Write` | 句柄表（`ibo_handle`）+ 观察借用 |
+| 几何 IBO（BufferManager 变体） | `GeometryDataPrivateBufferBM::CreateIBO`（`src/SceneGraph/geo/VKGeometryData.cpp:281`）→ `BufferManager::CreateIBO(..., nullptr, ...)` | **无**（传 `nullptr`） | `GeometryLoader::ReadIndicesData` 的 `ibo->Write(...)`（`src/SceneGraph/geo/GeometryLoader.cpp:455`），写入成功后按 `NextVersion()` 捕获镜像；`GeometryCreater::WriteIBO` 仅在「整条缓冲一次写完」时捕获 | 句柄表（`ibo_handle`）+ 观察借用 |
 | 几何 IBO（device 直连变体） | `GeometryDataPrivateBuffer::CreateIBO`（`VKGeometryData.cpp:216`）→ `device->CreateIBO(..., nullptr, ...)` | **无** | 同上 | 原始指针，`DestroyIBO` 自行销毁 |
 | 顶点管理器 IBO | `VertexDataManager.cpp:159` → `device->CreateIBO(index_type, ibo_size)`（allocator 变体走 `CreateAllocatorIBO`） | **无** | 由使用方的写入路径决定 | 分配器句柄或原始指针 |
 | DeviceBuffer（句柄登记） | `BufferManager::RegisterDeviceBuffer`（`src/SceneGraph/module/BufferManager.cpp:486`） | 由调用方创建时决定 | 调用方写入（多为 GPU 计算写入） | 调用方持有 `DeviceBuffer*` + 句柄 |
@@ -103,6 +103,17 @@
 | 内容版本与可恢复来源 | IBO 创建后写入路径（`ReadIndicesData` → `Write`） | 内容权威在写入者，不在创建者 |
 
 这些落点**不要求**先完成 C11/C12/C20 的整类迁移，也不要求同一路径同时覆盖三项。
+
+### 7.4 内容版本已接入真实写入路径（c04-real-version）
+
+- `IndexBuffer::Write`/`Map`/`Flush` 成功后立即作废镜像：CPU 写入让旧镜像不再代表
+  缓冲区字节，不能拿它声称「可无损恢复」。作废保留版本水位，重捕获必须用更高版本。
+- `BufferContentSource::NextVersion()` 给调用方取版本，避免自行维护计数与水位脱节。
+- 真实捕获点在写入者处：`GeometryLoader::ReadIndicesData` 写完后捕获全量索引；
+  `GeometryCreater::WriteIBO` 只在「起始偏移 0 且写满整条」时捕获，分段写入保持
+  NoSource（局部捕获会让镜像看起来像全量）。
+- 门禁：`TestBufferRetireGPU` 新增内容写入轮（真实设备），验证写入即作废、版本前移、
+  旧版本不得重新入册、新版本可捕获且字节一致。
 
 ## 8. 正式选择（C10，C06 之后）
 

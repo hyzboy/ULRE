@@ -66,6 +66,11 @@ namespace hgl::graph
             return ability != BufferContentAbility::NoSource && version != 0 && bytes != 0;
         }
 
+        /// 下一个可被接受的版本号（尚无内容时为 1）。
+        ///
+        /// 调用方在捕获前用它取版本，避免自己维护一份版本计数而与作废水位脱节。
+        uint64 NextVersion() const noexcept { return version + 1; }
+
         /**
          * 捕获一份 CPU 镜像（覆盖旧镜像并推进版本）。
          *

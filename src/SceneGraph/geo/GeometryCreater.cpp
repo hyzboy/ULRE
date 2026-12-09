@@ -311,6 +311,18 @@ bool GeometryCreater::WriteIBO(const void *data,const uint32_t count)
     if (!ibo->Write(data, geometry_data->GetFirstIndex(), count))
         return false;
 
+    // 只有「整条缓冲一次写完」才能证明镜像是完整内容；分段写入时缓冲区里还存在
+    // 别的区段，局部捕获会让镜像看起来像全量，因此保持 NoSource（无损卸载被拒）。
+    if (geometry_data->GetFirstIndex() == 0 && count == static_cast<uint32_t>(index_number))
+    {
+        const uint64 content_bytes = uint64_t(ibo->GetStride()) * uint64_t(count);
+
+        if (content_bytes != 0 &&
+            !ibo->CaptureContent(data, content_bytes, ibo->GetContentSource().NextVersion()))
+            GLogWarning(u8"[GeometryCreater] IBO content mirror capture failed: %s",
+                        geometry_name.c_str());
+    }
+
     meshlet_indices.Clear();
     meshlet_indices.Add(static_cast<const uint32_t *>(data), static_cast<int>(count));
     return true;

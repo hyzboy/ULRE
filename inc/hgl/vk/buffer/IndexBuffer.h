@@ -63,13 +63,33 @@ public:
 
 public:
 
-    void *  Map     (VkDeviceSize start,VkDeviceSize size)          {return GetGPUBuffer()->Map(start*stride,size*stride);}
+    void *  Map     (VkDeviceSize start,VkDeviceSize size)          {InvalidateContent(); return GetGPUBuffer()->Map(start*stride,size*stride);}
     void    Unmap   ()                                              {GetGPUBuffer()->Unmap();}
-    void    Flush   (VkDeviceSize start,VkDeviceSize size)          {GetGPUBuffer()->MarkDirty(start*stride,size*stride);}
-    void    Flush   (VkDeviceSize size)                             {GetGPUBuffer()->MarkDirty(0,size*stride);}
+    void    Flush   (VkDeviceSize start,VkDeviceSize size)          {InvalidateContent(); GetGPUBuffer()->MarkDirty(start*stride,size*stride);}
+    void    Flush   (VkDeviceSize size)                             {InvalidateContent(); GetGPUBuffer()->MarkDirty(0,size*stride);}
 
-    bool    Write   (const void *ptr,uint32_t start,uint32_t size)  {return GetGPUBuffer()->Write(ptr,start*stride,size*stride);}
-    bool    Write   (const void *ptr,uint32_t size)                 {return GetGPUBuffer()->Write(ptr,0,size*stride);}
+    /**
+     * CPU 写入索引。
+     *
+     * 写入让已保存的 CPU 镜像变成**陈旧内容**：镜像代表的是上一次捕获时的字节，
+     * 不是现在缓冲区里的字节。因此成功写入后立即作废镜像，使「无损卸载」必须
+     * 等到调用方按新内容重新捕获（用 `GetContentSource().NextVersion()` 取版本）。
+     * 宁可拒绝一次无损声明，也不能把旧镜像当成最新内容恢复。
+     *
+     * `Map`/`Flush` 同样作废：映射出来的指针可能被写，读多写少无法证明，保守处理。
+     * 注意 `Map` 也可能是只读用途（例如取回索引做校验），那时同样会丢失镜像 ——
+     * 这是「不可证明则不宣称可恢复」的代价，调用方需要时重新捕获即可。
+     */
+    bool    Write   (const void *ptr,uint32_t start,uint32_t size)
+    {
+        if(!GetGPUBuffer()->Write(ptr,start*stride,size*stride))
+            return(false);
+
+        InvalidateContent();
+        return(true);
+    }
+
+    bool    Write   (const void *ptr,uint32_t size)                 {return Write(ptr,0,size);}
 
     /**
      * Returns the underlying VkBuffer handle for SSBO 顶点索引绑定（sbo_index 查表路径）。

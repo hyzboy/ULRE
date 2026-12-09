@@ -527,6 +527,72 @@ namespace
     }
 
     /**
+     * 内容来源的真实写入语义：CPU 写入后镜像必须作废，版本水位前移。
+     *
+     * 创建时以 nullptr 建 IBO（与几何生产路径一致）→ 捕获一次 → 用生产写入入口
+     * 改内容 → 镜像必须立即失效（旧镜像不得再声称可恢复）→ 用 NextVersion 重新
+     * 捕获必须成功。这条链不依赖卸载/恢复（属 C12）。
+     */
+    bool RunContentInvalidationRound(Fixture &f)
+    {
+        const uint32_t seed = 31415u;
+
+        uint32_t pattern[kSmallCount];
+        FillPattern(pattern, seed);
+
+        IndexBuffer *ibo = f.device->CreateIBO(ObjectNameBuilder("ContentWriteIBO"),
+                                               IndexType::U32, kSmallCount, nullptr,
+                                               BufferAllocPolicy::CPUVisible);
+        if (!Check(ibo != nullptr, "内容写入轮的 IBO 必须创建成功"))
+            return false;
+
+        if (!Check(ibo->Write(pattern, kSmallCount), "内容写入轮：写入必须成功"))
+        {
+            delete ibo;
+            return false;
+        }
+
+        // 真实写入会让镜像作废：这里先捕获，再写一次，验证作废确实发生。
+        if (!Check(ibo->CaptureContent(pattern, kSmallBytes,
+                                       ibo->GetContentSource().NextVersion()),
+                   "内容写入轮：写入后必须可以捕获镜像"))
+        {
+            delete ibo;
+            return false;
+        }
+
+        const uint64 captured_version = ibo->GetContentSource().GetVersion();
+
+        Check(ibo->GetContentSource().HasLatestContent(),
+              "内容写入轮：捕获后必须可声称可恢复");
+
+        uint32_t changed[kSmallCount];
+        FillPattern(changed, seed + 1u);
+
+        Check(ibo->Write(changed, kSmallCount), "内容写入轮：第二次写入必须成功");
+        Check(!ibo->GetContentSource().HasLatestContent(),
+              "内容写入轮：写入后旧镜像必须立即作废（不得冒充最新内容）");
+        Check(ibo->GetContentSource().NextVersion() == captured_version + 1,
+              "内容写入轮：作废后版本水位必须前移，重捕获才能用新版本");
+        Check(!ibo->CaptureContent(pattern, kSmallBytes, captured_version),
+              "内容写入轮：不得用旧版本把旧镜像重新入册");
+
+        Check(ibo->CaptureContent(changed, kSmallBytes,
+                                  ibo->GetContentSource().NextVersion()),
+              "内容写入轮：新内容必须可按新版本捕获");
+
+        uint8_t mirror[kSmallBytes];
+        uint64  version = 0;
+        Check(ibo->GetContentSource().CopyLatest(mirror, sizeof(mirror), 0, version) &&
+              version == captured_version + 1 &&
+              memcmp(mirror, changed, sizeof(mirror)) == 0,
+              "内容写入轮：镜像必须正好是第二次写入的字节");
+
+        delete ibo;
+        return true;
+    }
+
+    /**
      * 轮次 A：GPU 仍在飞时退休。
      *
      * 先证实 Pending + 资源存活，再退休；未证明完成时泵不动；证明完成后读回正确，
@@ -987,6 +1053,9 @@ int main()
 
         Check(RunContentMirrorRound(f, upload),
               "CPU 内容镜像必须与真实 GPU 字节一致（试点无损卸载的前提）");
+
+        Check(RunContentInvalidationRound(f),
+              "CPU 写入必须让内容镜像作废并前移版本水位");
 
         {
             RetireFixture rf;
