@@ -108,7 +108,7 @@ private:
     PrimitiveAsset base_primitives_b[GRID_SIZE]{};
     bool multibatch_enabled = false;
 
-    VertexDataManager * mesh_vdm = nullptr;
+    VertexDataManager * mesh_vdm = nullptr; // Borrowed from GeometryManager.
     Geometry *          builtin_geometries[GEOMETRY_VARIANT_COUNT]{};
     PrimitiveAsset      base_primitives[GEOMETRY_VARIANT_COUNT]{};
 
@@ -241,22 +241,21 @@ private:
 
     bool InitVDM()
     {
-        auto* buffer_manager = GetManager<BufferManager>();
-        if (!buffer_manager) {
-            printf("[ERROR] InitVDM: No buffer_manager\n");
+        auto *geometry_manager = GetManager<GeometryManager>();
+        if (!geometry_manager) {
+            GLogError(u8"[PBRGrid] InitVDM: no GeometryManager");
             return false;
         }
 
-        mesh_vdm = new VertexDataManager(
-            buffer_manager,
+        mesh_vdm = geometry_manager->CreateVertexDataManager(
             CreateStandardTextureArrayGeometryVertexFormat());
         if (!mesh_vdm) {
-            printf("[ERROR] InitVDM: Failed to create VertexDataManager\n");
+            GLogError(u8"[PBRGrid] InitVDM: failed to create shared vertex pool");
             return false;
         }
 
         if (!mesh_vdm->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32)) {
-            printf("[ERROR] InitVDM: Failed to init VertexDataManager\n");
+            GLogError(u8"[PBRGrid] InitVDM: failed to initialize shared vertex pool");
             return false;
         }
         return true;
@@ -469,15 +468,6 @@ private:
     }
 
 public:
-
-    ~PBRMeshTextureArrayGridApp()
-    {
-        // 共享顶点池的几何由 GeometryAssetRegistry 持有：先销毁几何，再销毁顶点池
-        if (auto *registry = GetGeometryAssetRegistry())
-            registry->Clear();
-
-        SAFE_CLEAR(mesh_vdm)
-    }
 
     bool OnInit() override
     {
