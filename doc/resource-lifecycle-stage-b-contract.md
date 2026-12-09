@@ -159,9 +159,10 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 `inc\hgl\core\ResourceResidency.h` 新增纯契约 `ResourceResidencyDesc` 与迁移函数：
 
 - 维度：`CpuResidency`（MetaOnly/Loading/Resident/Unloading/Failed）、`GpuResidency`（Absent/Uploading/Resident/Evicting/Failed）、`RebuildCapability`（Unknown/NotRebuildable/FromSource/Discardable）。
-- 版本：`source_version`、`cpu_mirror_version`、`gpu_payload_version` 均为 0 表示未知/不存在；`mirror_valid` 与版本分开；`gpu_contents_dirty` 表示 GPU 写入后镜像不再代表最新内容。
-- CPU 丢弃：必须 `FromSource` 且有源/版本，或显式 `Discardable`；否则 `Irrecoverable` 且状态不变。
-- GPU 卸载：镜像可信（且未脏）或源可重建才无损；否则 `WouldLoseData`，只有显式 `allow_lossy` 才放行；卸载后载荷版本归零。
+- 版本：`source_version`、`cpu_mirror_version`、`gpu_payload_version` 均为 0 表示未知/不存在；非零值属于同一内容版本域，相等必须代表内容一致；`mirror_valid` 与版本分开；`gpu_contents_dirty` 表示 GPU 写入后镜像不再代表最新内容。
+- CPU 丢弃：必须 `FromSource` 且源版本与有效 CPU 内容版本一致，或显式 `Discardable`；否则 `Irrecoverable` 且状态不变。
+- GPU 卸载：GPU 内容未写脏，且有效 CPU 镜像或可重建源与 GPU 载荷版本一致才无损；否则 `WouldLoseData`，只有显式 `allow_lossy` 才放行；卸载后载荷版本归零。CPU 重新加载不会抹除 GPU 写入的脏标记。
+- GPU 上传：开始时必须存在有效镜像或重建源，完成时载荷版本必须与当前有效镜像或重建源一致。调用方仍须保证上传内容、版本和操作完成凭据真实对应；该描述不固定上传输入，也不证明异步操作或 GPU 提交完成，输入在途变化可能导致完成被拒绝。
 - 非法迁移一律先判断后修改，测试以描述全字段比对拒绝无副作用。
 - 门禁为 `TestResourceResidency`；真实资源的驻留接线与 Buffer 卸载/恢复试点属于阶段 C。
 

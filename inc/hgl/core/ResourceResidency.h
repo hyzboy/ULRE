@@ -15,8 +15,8 @@
  * 硬规则：
  *   · **CPU 归零不等于可恢复**：丢弃 CPU 数据必须能由源重建，或显式允许丢弃；
  *     仅有 URI 不构成重建凭据（调用方必须给出 `has_source` 与 `source_version`）。
- *   · **GPU 卸载**：CPU 镜像有效且未被 GPU 写入覆盖，或源可重建，才是无损；
- *     否则必须显式 `allow_lossy`，并如实返回 `WouldLoseData`。
+ *   · **GPU 卸载**：载荷未被 GPU 写入且有效镜像或重建源的版本与载荷一致，才是
+ *     无损；否则必须显式 `allow_lossy`，并如实返回 `WouldLoseData`。
  *   · **GPU 写入后 CPU 镜像可能过期**：`MarkGpuContentsDirty` 之后不得再把镜像
  *     当作最新内容。
  *   · 非法迁移一律返回错误且不改变描述；不存在“先改了再失败”的路径。
@@ -112,8 +112,9 @@ namespace hgl
     /**
      * 驻留描述（POD）。
      *
-     * 版本为 0 表示“未知/不存在”，不能用 0 冒充最新版本。`mirror_valid` 与
-     * `cpu_mirror_version` 分开：有版本号不代表镜像内容完整（可能加载中断）。
+     * 版本为 0 表示“未知/不存在”，不能用 0 冒充最新版本。非零版本属于同一
+     * 内容版本域，相等表示内容一致；调用方不得给不同内容分配相同版本。
+     * `mirror_valid` 与版本分开：有版本号不代表镜像内容完整。
      */
     struct ResourceResidencyDesc
     {
@@ -146,19 +147,23 @@ namespace hgl
         if (desc.rebuild == RebuildCapability::Discardable)
             return true;
 
-        return ResidencyHasRebuildSource(desc);
+        return ResidencyHasRebuildSource(desc) && desc.mirror_valid &&
+               desc.cpu_mirror_version != 0 &&
+               desc.source_version == desc.cpu_mirror_version;
     }
 
-    /// GPU 内容能否被无损卸载（CPU 镜像可信或源可重建）。
+    /// GPU 内容能否被无损卸载（与载荷同版本的 CPU 镜像或源可恢复）。
     inline bool CanEvictGpuLosslessly(const ResourceResidencyDesc &desc) noexcept
     {
-        if (desc.gpu_contents_dirty)
-            return ResidencyHasRebuildSource(desc);
+        if (desc.gpu_contents_dirty || desc.gpu_payload_version == 0)
+            return false;
 
-        if (desc.mirror_valid && desc.cpu_mirror_version != 0)
+        if (desc.cpu == CpuResidency::Resident && desc.mirror_valid &&
+            desc.cpu_mirror_version == desc.gpu_payload_version)
             return true;
 
-        return ResidencyHasRebuildSource(desc);
+        return ResidencyHasRebuildSource(desc) &&
+               desc.source_version == desc.gpu_payload_version;
     }
 
     // ── CPU 迁移 ────────────────────────────────────────────────────────
@@ -184,7 +189,6 @@ namespace hgl
         desc.cpu                 = CpuResidency::Resident;
         desc.mirror_valid        = true;
         desc.cpu_mirror_version  = content_version;
-        desc.gpu_contents_dirty  = false;        // 新 CPU 内容与 GPU 载荷不再自动一致，由上传重置
         return ResidencyOutcome::Ok;
     }
 
@@ -229,8 +233,9 @@ namespace hgl
         if (desc.gpu != GpuResidency::Absent && desc.gpu != GpuResidency::Failed)
             return ResidencyOutcome::Illegal;
 
-        // 没有 CPU 内容也没有可重建来源 ⇒ 没有可上传的数据。
-        if (desc.cpu != CpuResidency::Resident && !ResidencyHasRebuildSource(desc))
+        const bool valid_mirror = desc.cpu == CpuResidency::Resident &&
+                                  desc.mirror_valid && desc.cpu_mirror_version != 0;
+        if (!valid_mirror && !ResidencyHasRebuildSource(desc))
             return ResidencyOutcome::Irrecoverable;
 
         desc.gpu = GpuResidency::Uploading;
@@ -244,6 +249,14 @@ namespace hgl
             return ResidencyOutcome::Illegal;
 
         if (payload_version == 0)
+            return ResidencyOutcome::Illegal;
+
+        const bool matching_mirror = desc.cpu == CpuResidency::Resident &&
+                                     desc.mirror_valid &&
+                                     desc.cpu_mirror_version == payload_version;
+        const bool matching_source = ResidencyHasRebuildSource(desc) &&
+                                     desc.source_version == payload_version;
+        if (!matching_mirror && !matching_source)
             return ResidencyOutcome::Illegal;
 
         desc.gpu                 = GpuResidency::Resident;

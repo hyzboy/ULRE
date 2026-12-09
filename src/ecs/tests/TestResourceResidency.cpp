@@ -46,6 +46,7 @@ namespace
     ResourceResidencyDesc ResidentCpu(const uint64 version)
     {
         ResourceResidencyDesc desc = Rebuildable();
+        desc.source_version = version;
         Check(BeginCpuLoad(desc) == ResidencyOutcome::Ok, "前置：CPU 加载必须可开始");
         Check(CompleteCpuLoad(desc, version) == ResidencyOutcome::Ok, "前置：CPU 加载必须可完成");
         return desc;
@@ -130,11 +131,60 @@ namespace
         Check(CompleteGpuEvict(dirty) == ResidencyOutcome::Ok, "P2 有损卸载必须可完成");
         Check(!dirty.gpu_contents_dirty, "P3 卸载完成后必须清除脏标记");
 
-        // 有源可重建：即使 GPU 脏也能无损卸载。
+        // GPU 写入后的内容不能由旧来源证明可重建。
         ResourceResidencyDesc rebuildable = ResidentGpu(2);
         Check(MarkGpuContentsDirty(rebuildable) == ResidencyOutcome::Ok, "P2 前置：必须可标脏");
-        Check(BeginGpuEvict(rebuildable) == ResidencyOutcome::Ok,
-              "P2 源可重建时 GPU 脏内容仍可无损卸载");
+        Check(BeginGpuEvict(rebuildable) == ResidencyOutcome::WouldLoseData,
+              "P2 有源也不得丢弃未证明能恢复的 GPU 写入");
+    }
+
+    void TestMismatchedVersions()
+    {
+        ResourceResidencyDesc cpu = ResidentCpu(5);
+        cpu.source_version = 4;
+        const ResourceResidencyDesc cpu_before = cpu;
+        Check(BeginCpuUnload(cpu) == ResidencyOutcome::Irrecoverable,
+              "旧源不能无损恢复较新的 CPU 内容");
+        Check(SameDesc(cpu_before, cpu), "拒绝 CPU 卸载不得改变状态");
+
+        ResourceResidencyDesc gpu = ResidentGpu(5);
+        gpu.source_version = 4;
+        gpu.cpu_mirror_version = 4;
+        const ResourceResidencyDesc gpu_before = gpu;
+        Check(BeginGpuEvict(gpu) == ResidencyOutcome::WouldLoseData,
+              "旧源和旧镜像不能无损恢复 GPU 内容");
+        Check(SameDesc(gpu_before, gpu), "拒绝 GPU 卸载不得改变状态");
+
+        ResourceResidencyDesc reload = ResidentGpu(5);
+        Check(MarkGpuContentsDirty(reload) == ResidencyOutcome::Ok, "前置：GPU 写入");
+        Check(BeginCpuUnload(reload) == ResidencyOutcome::Ok, "前置：丢弃旧 CPU 镜像");
+        Check(CompleteCpuUnload(reload) == ResidencyOutcome::Ok, "前置：完成丢弃");
+        Check(BeginCpuLoad(reload) == ResidencyOutcome::Ok, "前置：重新加载 CPU 内容");
+        Check(CompleteCpuLoad(reload, 5) == ResidencyOutcome::Ok, "前置：完成 CPU 加载");
+        Check(BeginGpuEvict(reload) == ResidencyOutcome::WouldLoseData,
+              "重新加载旧 CPU 内容不能清除 GPU 写入证据");
+
+        ResourceResidencyDesc upload = ResidentCpu(8);
+        Check(BeginGpuUpload(upload) == ResidencyOutcome::Ok, "前置：开始上传");
+        const ResourceResidencyDesc uploading = upload;
+        Check(CompleteGpuUpload(upload, 9) == ResidencyOutcome::Illegal,
+              "上传版本必须匹配有效输入");
+        Check(SameDesc(uploading, upload), "上传版本不匹配不得改变状态");
+        Check(CompleteGpuUpload(upload, 8) == ResidencyOutcome::Ok,
+              "匹配有效镜像的上传必须可完成");
+
+        ResourceResidencyDesc invalid = ResidentCpu(8);
+        invalid.rebuild = RebuildCapability::NotRebuildable;
+        Check(InvalidateCpuMirror(invalid) == ResidencyOutcome::Ok, "前置：镜像失效");
+        const ResourceResidencyDesc invalid_before = invalid;
+        Check(BeginGpuUpload(invalid) == ResidencyOutcome::Irrecoverable,
+              "无有效镜像或来源时不得上传");
+        Check(SameDesc(invalid_before, invalid), "拒绝上传不得改变状态");
+
+        ResourceResidencyDesc source = Rebuildable();
+        Check(BeginGpuUpload(source) == ResidencyOutcome::Ok, "有效来源可开始上传");
+        Check(CompleteGpuUpload(source, 7) == ResidencyOutcome::Ok,
+              "匹配重建源的上传必须可完成");
     }
 
     // ── P4：非法迁移不改状态 ────────────────────────────────────────────
@@ -218,6 +268,7 @@ int main()
     TestCapabilityIsAuthoritative();
     TestCpuUnloadRequiresRebuild();
     TestGpuEvictRules();
+    TestMismatchedVersions();
     TestIllegalTransitionsAreInert();
     TestOrthogonalDimensions();
 
