@@ -1,4 +1,5 @@
 #include<hgl/framework/WorkManager.h>
+#include "../Shared/ExampleBoundedRun.h"
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/graph/asset/GeometryPreset.h>
 #include<hgl/graph/geo/VertexDataManager.h>
@@ -102,6 +103,19 @@ private:
 
     std::vector<std::unique_ptr<MeshEntry>> meshes;
 
+    ulre_example::BoundedRun bounded_run_{"BLSD"};
+
+    void Tick(double delta) override
+    {
+        bounded_run_.TickFrame();
+        WorkObject::Tick(delta);
+    }
+
+    const bool IsDestroy() const override
+    {
+        return bounded_run_.ShouldExit() || WorkObject::IsDestroy();
+    }
+
 private:
 
     bool InitEnvironmentControl()
@@ -175,12 +189,12 @@ private:
 
     bool InitVDM()
     {
-        auto* buffer_manager = GetManager<BufferManager>();
-        if (!buffer_manager)
+        auto *geometry_manager = GetManager<GeometryManager>();
+        if (!geometry_manager)
             return false;
 
-        mesh_vdm = new VertexDataManager(
-            buffer_manager,
+        // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
+        mesh_vdm = geometry_manager->CreateVertexDataManager(
             CreateStandardGeometryVertexFormat());
         if (!mesh_vdm)
             return false;
@@ -387,15 +401,6 @@ private:
     }
 
 public:
-    ~BasicLitSunDirectionApp()
-    {
-        // 共享顶点池的几何由 GeometryAssetRegistry 持有：先销毁几何，再销毁顶点池
-        if (auto *registry = GetGeometryAssetRegistry())
-            registry->Clear();
-
-        SAFE_CLEAR(mesh_vdm)
-    }
-
     bool Init() override
     {
         SetClearColor(Color4f(0.10f, 0.12f, 0.16f, 1.0f));

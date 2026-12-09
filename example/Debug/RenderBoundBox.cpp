@@ -9,6 +9,7 @@
 // 5. CameraSystem配置为ViewModel控制模式
 
 #include<hgl/framework/WorkManager.h>
+#include "../Shared/ExampleBoundedRun.h"
 #include<hgl/graph/geo/VertexDataManager.h>
 #include<hgl/log/Log.h>
 #include<hgl/mtl/MaterialResolver.h>
@@ -103,11 +104,6 @@ private:
         hgl::ecs::TransformAccessor transform;
         hgl::ecs::GeometryData *primitive_comp = nullptr;
         int color_index = 0;
-
-        ~MeshEntry()
-        {
-            delete geometry;
-        }
     };
 
     struct BoundingBoxMesh
@@ -125,6 +121,8 @@ private:
     graph::mtl::MaterialRecipe wire_recipe{};
 
     VertexDataManager *mesh_vdm = nullptr;
+
+    ulre_example::BoundedRun bounded_run_{"RBB"};
 
     MeshEntry *floor_mesh = nullptr;           // floor
     std::vector<std::unique_ptr<MeshEntry>> render_mesh;
@@ -217,18 +215,18 @@ private:
 
     bool InitVDM()
     {
-        auto* buffer_manager = GetManager<BufferManager>();
-        if (!buffer_manager)
+        auto *geometry_manager = GetManager<GeometryManager>();
+        if (!geometry_manager)
             return false;
 
-        mesh_vdm = new VertexDataManager(
-            buffer_manager,
+        // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
+        mesh_vdm = geometry_manager->CreateVertexDataManager(
             CreateGizmo3DGeometryVertexFormat());
         if (!mesh_vdm)
             return false;
         if (!mesh_vdm->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
             return false;
-        return mesh_vdm != nullptr;
+        return true;
     }
 
     MeshEntry *CreateMeshEntry(Geometry *geometry,const int color)
@@ -499,20 +497,6 @@ private:
     }
 
 public:
-    ~RenderBoundBoxApp()
-    {
-        render_mesh.clear();
-        floor_mesh = nullptr;
-
-        // 几何由 GeometryAssetRegistry 持有：先销毁几何，再销毁顶点池
-        if (auto *registry = GetGeometryAssetRegistry())
-            registry->Clear();
-
-        bbox_geometry = nullptr;
-
-        SAFE_CLEAR(mesh_vdm)
-    }
-
     bool Init() override
     {
         selfcheck = getenv("RBB_SELFCHECK") != nullptr;
@@ -543,12 +527,17 @@ public:
         return true;
     }
 
+    const bool IsDestroy() const override
+    {
+        return bounded_run_.ShouldExit() || WorkObject::IsDestroy();
+    }
+
     void Tick(double delta_time) override
     {
+        bounded_run_.TickFrame();
         WorkObject::Tick(delta_time);
         if (!selfcheck)
-            return;
-        if (++selfcheck_frame >= 60u)
+            return;        if (++selfcheck_frame >= 60u)
         {
             GLogError(u8"[RBB] FAIL: wireframe self-check frame budget exhausted");
             exit(1);

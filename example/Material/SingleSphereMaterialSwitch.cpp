@@ -8,6 +8,7 @@
 // 3) Application/demo code should not manually own final material LOD decision logic.
 
 #include<hgl/framework/WorkManager.h>
+#include "../Shared/ExampleBoundedRun.h"
 #include<hgl/graph/geo/VertexDataManager.h>
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/graph/asset/GeometryPreset.h>
@@ -20,7 +21,7 @@
 #include<hgl/filesystem/Filename.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/graph/module/ShaderProgramManager.h>
-#include<hgl/graph/module/BufferManager.h>
+#include <hgl/graph/module/GeometryManager.h>
 #include<hgl/graph/module/TextureManager.h>
 #include<hgl/graph/ssbo/GlobalSSBOTypes.h>
 #include<hgl/graph/ssbo/MaterialDataRows.h>
@@ -165,16 +166,17 @@ private:
 
     bool InitGeometry()
     {
-        auto *buffer_manager = GetManager<BufferManager>();
-        if (!buffer_manager)
-            return LogFail("InitGeometry", "buffer manager is null");
+        auto *geometry_manager = GetManager<GeometryManager>();
+        if (!geometry_manager)
+            return LogFail("InitGeometry", "geometry manager is null");
 
-        mesh_vdm = new VertexDataManager(buffer_manager, CreateStandardGeometryVertexFormat());
+        // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
+        mesh_vdm = geometry_manager->CreateVertexDataManager(CreateStandardGeometryVertexFormat());
         if (!mesh_vdm)
-            return LogFail("InitGeometry", "failed to create vertex data manager");
+            return LogFail("InitGeometry", "failed to create shared vertex pool");
 
         if (!mesh_vdm->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
-            return LogFail("InitGeometry", "failed to init vertex data manager");
+            return LogFail("InitGeometry", "failed to init shared vertex pool");
 
         // 共享顶点池：几何写进 mesh_vdm，由 GeometryAssetRegistry 按 URI 取得
         GeometryCreater pc(mesh_vdm);
@@ -300,18 +302,6 @@ private:
     }
 
 public:
-
-    ~SingleSphereMaterialSwitchApp()
-    {
-        // 几何由 GeometryAssetRegistry 持有：先销毁几何，再销毁顶点池
-        sphere_geometry = nullptr;
-
-        if (auto *registry = GetGeometryAssetRegistry())
-            registry->Clear();
-
-        SAFE_CLEAR(mesh_vdm)
-    }
-
     bool Init() override
     {
         SetClearColor(Color4f(0.08f, 0.08f, 0.08f, 1.0f));
@@ -332,6 +322,7 @@ public:
 
     void Tick(double delta_time) override
     {
+        bounded_run_.TickFrame();
         elapsed_time += delta_time;
 
         if (sphere_transform.IsValid())
@@ -359,6 +350,14 @@ public:
 
         WorkObject::Tick(delta_time);
     }
+
+    const bool IsDestroy() const override
+    {
+        return bounded_run_.ShouldExit() || WorkObject::IsDestroy();
+    }
+
+private:
+    ulre_example::BoundedRun bounded_run_{"SSMS"};
 };
 
 int os_main(int argc, os_char **argv)

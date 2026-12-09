@@ -1,4 +1,5 @@
 #include <hgl/framework/WorkManager.h>
+#include "../Shared/ExampleBoundedRun.h"
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <hgl/vk/VKTexture.h>
@@ -8,6 +9,7 @@
 #include <hgl/graph/render/RenderTargetDesc.h>
 #include <hgl/graph/module/RenderTargetManager.h>
 #include <hgl/graph/module/BufferManager.h>
+#include <hgl/graph/module/GeometryManager.h>
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/graph/ssbo/GlobalSSBOTypes.h>
 #include <hgl/graph/module/EnvironmentManager.h>
@@ -140,6 +142,8 @@ private:
     std::shared_ptr<MainLightShadowSystem> main_light_shadow_system;
 
     VertexDataManager *vdm = nullptr;
+
+    ulre_example::BoundedRun bounded_run_{"ATS"};
 
     /// 材质授权统一走配方：纹理句柄由 `MaterialRecipeRegistry` 按配方文件里的
     /// `[[textures]]` 自动创建，示例不再持有 TextureAsset 指针。
@@ -487,18 +491,6 @@ private:
     }
 
 public:
-    ~AlphaTestShadowApp() override
-    {
-        // 共享顶点池的几何由 GeometryAssetRegistry 持有：先销毁几何，再销毁顶点池
-        if (auto *registry = GetGeometryAssetRegistry())
-            registry->Clear();
-
-        ground_geometry = nullptr;
-        cube_geometry = nullptr;
-
-        SAFE_CLEAR(vdm)
-    }
-
     bool InitMaterial()
     {
         const mtl::MaterialRecipe *alpha_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/AlphaTestShadow.Lit");
@@ -526,11 +518,13 @@ public:
 
     bool InitVDM()
     {
-        auto *buffer_manager = GetManager<BufferManager>();
-        if (!buffer_manager)
+        auto *geometry_manager = GetManager<GeometryManager>();
+        if (!geometry_manager)
             return false;
 
-        vdm = new VertexDataManager(buffer_manager, CreateStandardTextureArrayGeometryVertexFormat());
+        // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
+        vdm = geometry_manager->CreateVertexDataManager(
+            CreateStandardTextureArrayGeometryVertexFormat());
         if (!vdm || !vdm->Init(HGL_SIZE_1MB * 2, HGL_SIZE_1MB * 2, IndexType::U32))
             return false;
 
@@ -667,8 +661,14 @@ public:
     }
 
 public:
+    const bool IsDestroy() const override
+    {
+        return bounded_run_.ShouldExit() || WorkObject::IsDestroy();
+    }
+
     void Tick(double delta) override
     {
+        bounded_run_.TickFrame();
         WorkObject::Tick(delta);
 
         // ── 帧摘要自检（A6-d 判据重建；共用件 example/Shared/FrameDigest.h）──────────────

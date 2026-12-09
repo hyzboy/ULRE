@@ -91,16 +91,6 @@ private:
 
     graph::mtl::MaterialDataBlockAsset * matrix_data_block = nullptr;
 
-public:
-    ~PBRMatrixApp() override
-    {
-        // 共享顶点池的几何由 GeometryAssetRegistry 持有：先销毁几何，再销毁顶点池
-        if (auto *registry = GetGeometryAssetRegistry())
-            registry->Clear();
-
-        SAFE_CLEAR(mesh_vdm)
-    }
-
 private:
     bool InitMaterial()
     {
@@ -116,10 +106,10 @@ private:
 
     bool InitVDM()
     {
-        auto *buffer_manager = GetManager<BufferManager>();
-        if (!buffer_manager)
+        auto *geometry_manager = GetManager<GeometryManager>();
+        if (!geometry_manager)
         {
-            GLogError(u8"PBRMatrix: 无 BufferManager");
+            GLogError(u8"PBRMatrix: 无 GeometryManager");
             return false;
         }
 
@@ -130,16 +120,17 @@ private:
             {VertexSemantic::Normal,   VF_V3F},
         };
 
-        mesh_vdm = new VertexDataManager(buffer_manager, gvf);
+        // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
+        mesh_vdm = geometry_manager->CreateVertexDataManager(gvf);
         if (!mesh_vdm)
         {
-            GLogError(u8"PBRMatrix: VertexDataManager 创建失败");
+            GLogError(u8"PBRMatrix: 共享顶点池创建失败");
             return false;
         }
 
         if (!mesh_vdm->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
         {
-            GLogError(u8"PBRMatrix: VertexDataManager 初始化失败");
+            GLogError(u8"PBRMatrix: 共享顶点池初始化失败");
             return false;
         }
         return true;

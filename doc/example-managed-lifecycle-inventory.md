@@ -253,6 +253,25 @@
 | `Physics/01..04` 运行验证 | **阻塞（既有缺陷）** | 有界 clean-exit 可触发统一关闭，但进程在关闭期以 `0xC0000005` 退出；cdb 定位到 `std::unique_ptr<JPH::PhysicsSystem>::operator->` 读取已释放内存（`0xFEEEFEEE`）。回退 `PhysicsAppCommon.h` 的基线构建同样崩溃，故与本次生命周期改动无关 |
 | 其余 C1–C8 | 待迁移 | 见第 1、2 节 |
 
+### 8.1 C1 批次结果（共享池 + 注册表 Clear）
+
+| 示例 | 构建 | 12 帧 clean-exit | 证据 |
+| --- | --- | --- | --- |
+| BasicLitSunDirection | OK | exit 0，目标报警 0，`status=Closed` | `c1-BasicLitSunDirection.log` |
+| IBLEnvironment | OK | 同上 | `c1-IBLEnvironment.log` |
+| MixedBufferMeshes | OK | 同上 | `c1-MixedBufferMeshes.log` |
+| FullPrecisionLitMeshes | OK | 同上 | `c1-FullPrecisionLitMeshes.log` |
+| PBRAdvanced | OK | 同上 | `c1-PBRAdvanced.log` |
+| PBRMatrix | OK | 同上（迁移前为 1+1+4 条报警） | `c1-PBRMatrix.log` |
+| SingleSphereMaterialSwitch | OK | 同上 | `c1-SingleSphereMaterialSwitch.log` |
+| AlphaTestShadow | OK | 同上 | `c1-AlphaTestShadow.log` |
+| RenderBoundBox | OK | 同上；同时移除 `~MeshEntry` 的 `delete geometry` | `c1-RenderBoundBox.log` |
+| Physics01–04 | OK | **运行阻塞**：既有 Jolt 关闭期 UAF（见上表） | 未验证 |
+
+为使上述示例可自动验证，本轮给未继承 `ExampleAppBase` 的 6 个示例接入了
+`ExampleBoundedRun`（`BLSD_` / `MBM_` / `FPLM_` / `SSMS_` / `ATS_` / `RBB_` 前缀）。
+
+
 说明：Physics 示例原先没有定帧退出能力，无法自动走到统一关闭；本次新增
 `example/Shared/ExampleBoundedRun.h` 让非 `ExampleAppBase` 示例也能有界 clean-exit，
 正是它暴露了上述既有 Jolt 关闭期 UAF。该缺陷需单独修复，修复前 Physics 目标的运行证据
