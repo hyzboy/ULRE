@@ -296,20 +296,36 @@ namespace hgl
 
                 snapshot.rows.Add(row);
 
-                if (row.retiring)
+                for (uint32 source = 0; source < kSourceCount; ++source)
+                {
+                    if (snapshot.coverage[source] != SnapshotCoverage::Complete)
+                        continue;
+
+                    const SnapshotSource kind = static_cast<SnapshotSource>(source);
+                    if ((row.fields & SnapshotFieldsFor(kind)) == 0 ||
+                        (kind == SnapshotSource::Evidence &&
+                         row.evidence == SnapshotEvidence::NotObserved))
+                        snapshot.coverage[source] = SnapshotCoverage::Sampled;
+                }
+
+                if ((row.fields & SnapshotField_Retirement) && row.retiring)
                     ++snapshot.retiring_rows;
 
-                if (row.evidence == SnapshotEvidence::Pending)
+                if ((row.fields & SnapshotField_Evidence) &&
+                    row.evidence == SnapshotEvidence::Pending)
                     ++snapshot.evidence_pending;
 
-                if (row.evidence == SnapshotEvidence::Unknown)
+                if ((row.fields & SnapshotField_Evidence) &&
+                    row.evidence == SnapshotEvidence::Unknown)
                     ++snapshot.evidence_unknown;
 
                 if (row.blocked_reason && row.blocked_reason[0] != 0)
                     ++snapshot.blocked_rows;
 
-                snapshot.holders_total    += row.holders;
-                snapshot.dependents_total += row.dependents;
+                if (row.fields & SnapshotField_Holders)
+                    snapshot.holders_total += row.holders;
+                if (row.fields & SnapshotField_Dependents)
+                    snapshot.dependents_total += row.dependents;
             }
 
             return snapshot;

@@ -174,7 +174,7 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 - 行内以 `SnapshotField` 位掩码声明“真的观测到”的字段；未观测不得被读成 0 = 没有。
 - 每个数据源（生命周期/驻留/持有/借用/依赖/退休/证据/字节）有独立 `SnapshotCoverage`；只有全部 `Complete` 且无截断时 `IsComplete()` 为真。
 - 容量固定，超限显式计入 `rows_truncated`；不伪装已采集。
-- 聚合退休行、证据 Pending/Unknown、阻塞行、持有与依赖合计；`Describe` 输出覆盖度与截断标记。
+- 退休、证据、持有及依赖聚合仅计对应掩码已观测的字段；声称完整的来源若存在缺失字段或未观测证据，构建时降为 `Sampled`。阻塞行按显式原因计数；`Describe` 输出覆盖度与截断标记。
 - 字节保留 `bytes_estimated`，估算不冒充显存实测；不触发 GPU 等待或读回。
 - 与 `ResourceTelemetryLedger` 互补（账本按 kind 聚合，快照逐资源记录可行动状态）。
 - 门禁为 `TestResourceLifecycleSnapshot`，并与 B02/B03 组件组合验证；DebugBridge 协议与 `ulre-render` 展示属于阶段 E。

@@ -104,7 +104,14 @@ namespace
 
         ResourceLifecycleSnapshotBuilder complete_builder;
         SetAllComplete(complete_builder);
-        Check(complete_builder.AddRow(row), "D2 行必须可加入");
+        ResourceLifecycleRow complete_row = row;
+        complete_row.fields = SnapshotField_Lifecycle | SnapshotField_Residency |
+                              SnapshotField_Holders | SnapshotField_Borrows |
+                              SnapshotField_Dependents | SnapshotField_Retirement |
+                              SnapshotField_Evidence | SnapshotField_Bytes;
+        complete_row.lifecycle = ResourceState::Alive;
+        complete_row.evidence = SnapshotEvidence::Empty;
+        Check(complete_builder.AddRow(complete_row), "D2 行必须可加入");
         Check(complete_builder.Build().IsComplete(), "D2 全部 Complete 且无截断才可报完整");
 
         Check(row.bytes_estimated, "D5 估算标记必须默认保留");
@@ -160,6 +167,37 @@ namespace
         builder.SetCoverage(SnapshotSource::Evidence, SnapshotCoverage::Complete);
         Check(builder.Build().IsComplete(), "D2 恢复为 Complete 后必须报完整");
     }
+
+    void TestUnobservedFieldsNotAggregated()
+    {
+        ResourceLifecycleSnapshotBuilder builder;
+        SetAllComplete(builder);
+        ResourceLifecycleRow row;
+        row.fields = SnapshotField_Lifecycle;
+        row.retiring = true;
+        row.evidence = SnapshotEvidence::Pending;
+        row.holders = 11;
+        row.dependents = 12;
+        Check(builder.AddRow(row), "前置：加入部分观测行");
+
+        const auto snapshot = builder.Build();
+        Check(snapshot.retiring_rows == 0 && snapshot.evidence_pending == 0 &&
+              snapshot.holders_total == 0 && snapshot.dependents_total == 0,
+              "未观测字段不得参与聚合");
+        Check(snapshot.coverage[static_cast<uint32>(SnapshotSource::Retirement)] ==
+              SnapshotCoverage::Sampled, "缺少字段时不得报告该源完整");
+        Check(!snapshot.IsComplete(), "缺少字段时快照不得报告完整");
+
+        ResourceLifecycleSnapshotBuilder unknown_builder;
+        SetAllComplete(unknown_builder);
+        ResourceLifecycleRow unknown_row;
+        unknown_row.fields = SnapshotField_Evidence;
+        unknown_row.evidence = SnapshotEvidence::NotObserved;
+        Check(unknown_builder.AddRow(unknown_row), "前置：加入未观测证据");
+        const auto unknown = unknown_builder.Build();
+        Check(unknown.coverage[static_cast<uint32>(SnapshotSource::Evidence)] ==
+              SnapshotCoverage::Sampled, "NotObserved 不得视为完整证据");
+    }
 }//namespace
 
 int main()
@@ -169,6 +207,7 @@ int main()
     TestFieldMaskAndCoverage();
     TestCapacityAndEvidence();
     TestUnavailableSource();
+    TestUnobservedFieldsNotAggregated();
 
     if (g_failed != 0)
     {
