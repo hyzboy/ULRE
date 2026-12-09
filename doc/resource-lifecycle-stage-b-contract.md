@@ -94,8 +94,8 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 | 目标状态机 `ResourceState`/`ResourceFailure` | 契约与测试存在；生产资源基本未消费 | B02/B03/B08 |
 | 身份级卸载准入 | 仅 `GeometryAssetRegistry` 使用；其余注册表仍以各自条件判断 | B03/B08 |
 | 共享持有权（多使用者份额归还） | **B02 已提供** `ResourceHolderRegistry` / `ResourceHolderShare`：独立份额、最后一份判定、容量显式拒绝、身份作废与 fail-closed；尚未接入具体资源管理器 | B02 完成，接线见 B08 |
-| 可靠待退休请求（受理后持久重试） | `CredentialRetireBook` 仅六列、单线程、容量 4096；`Park*` 失败即非受理；无通用持久记录 | B03 |
-| 既有依赖者在退休后取得授权借用 | 无显式授权通道；当前依赖阻塞时整体拒绝 | B03 |
+| 可靠待退休请求（受理后持久重试） | **B03 已提供** `ResourceRetireBook`：受理即 Closing、依赖阻塞保留、自动重试、幂等与显式容量失败；`CredentialRetireBook` 仍是部分资源的凭据派发簿 | B03 完成，接线见 B08 |
+| 既有依赖者在退休后取得授权借用 | B03 保留身份与载荷，既有借用/租约可完成工作；新准入由管理器查询 `IsClosing` 拒绝 | B03 完成，接线见 B08 |
 | 命令单元用途与逐 token 证明 | `FrameSubmission`/`ResourceUseSet` 已完整实现并有大量 CPU 门禁 | B04 复用并验证生产接线 |
 | 无后续帧关闭泵 | 设备/上下文关闭贡献者存在，但无帧驱动依赖外部调用；部分泵只在帧边界 | B04 |
 | staging 终态归因 | 有 IO 与上传路径，缺分别归因的门禁 | B05 |
@@ -112,6 +112,16 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 - `Forget` 作废某身份的全部份额，旧份额归还得 `StaleShare`，不会误减同槽新代际；`Clear` 用于关闭期。
 - 注册表先于份额析构时，归还经存活信标 fail-closed，不解引用已析构对象。
 - 线程契约、容量语义与禁止用途见头文件；门禁为 `TestResourceHolderRights`。
+
+### 6.2 B03 可靠待退休组件
+
+`inc\hgl\core\ResourceRetireBook.h` 新增 `ResourceRetireBook<Tag>`：
+
+- `Request` 成功即保存记录并进入 `IsClosing`；重复受理为 `AlreadyPending`，容量/无效身份拒绝且不改变状态。
+- `Pump` 先用 `ResourceUnloadAdmission::PrepareSet` 做身份级依赖判定；仍有依赖者或无法判定依赖（未绑定图）时保留记录并分别归因，`Waiting` 也保留。
+- 执行器返回 `Retired / Waiting / RejectedStale`，不允许用 bool 压平；执行器在执行当帧取得真实凭据，本类不保存 token。
+- 身份代际保证旧请求不命中同槽新资源；`Clear` 只清账并如实报告未执行数量，不计成功。
+- 门禁为 `TestResourceRetireBook`；生产接线与关闭报告归入 B08/B09。
 
 ## 7. 禁止的兼容写法
 

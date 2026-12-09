@@ -1,0 +1,338 @@
+#pragma once
+
+/**
+ * ResourceRetireBook —— 可靠待退休请求（阶段 B03）。
+ *
+ * 解决的问题：现有退休路径在「仍有依赖者 / 借用 / 证据不足」时只能拒绝，拒绝之后
+ * 没有任何人继续负责那条请求；调用方把拒绝当成失败后，资源要么永久泄漏，要么被
+ * 提前复用。本类把「请求受理」与「物理释放」拆开：
+ *
+ *   受理 = 记录已可靠保存 + 该身份进入 Closing（禁止新持有者与新依赖）
+ *   释放 = 执行器在依赖解除且证据到位后恰好成功一次
+ *
+ * 关键语义：
+ *   · 受理后即使仍有依赖者/借用，记录也保留；`Pump` 自动重试，不要求业务方重试。
+ *   · 既有依赖者仍可完成工作并归还：本类**不失效身份、不摘载荷、不关闭槽位**，
+ *     只在执行器成功时把身份交给管理器既有的退休路径。
+ *   · 记录只存句柄与调用方上下文，**不存 GPU 提交 token**：token 由执行时刻的
+ *     真实提交派发，绝不复用事后组装或过期的凭据。
+ *   · 容量不足/无效身份 ⇒ 受理失败，不改变任何状态，所有权仍在调用方。
+ *   · 重复受理同一身份幂等（`AlreadyPending`），不会执行两次。
+ *   · 句柄带代际：旧请求不会误命中同槽新资源；执行器必须以 `RejectedStale` 报告
+ *     身份已消亡，本类据此移除记录而不计执行成功。
+ *
+ * 与现有组件的关系：
+ *   · 依赖判定复用 `ResourceUnloadAdmission` 的身份级快照（条数 + 指纹）；
+ *   · 执行器通常是管理器的 `RetireXXX(handle, token, reason)`；token 由执行器在
+ *     泵动当帧取得，本类不介入证据链；
+ *   · 新持有者准入：管理器在发行份额/借用前查询 `IsClosing()`，本类不自行拦截
+ *     外部调用。
+ *
+ * 线程契约：与 `ResourceControlStore` 一致，只在拥有者线程调用（单写者）。
+ * 本类不加锁；跨线程只允许投递请求，由拥有者线程执行受理与泵动。
+ *
+ * 容量：默认 1024 条。容量满 ⇒ `RejectedCapacity`，不产生半条记录。
+ *
+ * 严禁 STL：使用 `<hgl/type/ValueArray.h>`。
+ */
+
+#include <hgl/core/ResourceHandle.h>
+#include <hgl/core/ResourceUnloadAdmission.h>
+#include <hgl/type/ValueArray.h>
+
+namespace hgl
+{
+    /// 受理结论。
+    enum class RetireAcceptStatus : uint8
+    {
+        Accepted = 0,        ///< 已受理：记录已保存，身份进入 Closing
+        AlreadyPending,      ///< 幂等：同一身份已在待退休记录中
+        RejectedInvalid,     ///< 句柄结构无效：未受理
+        RejectedCapacity,    ///< 容量不足或扩容失败：未受理，状态不变
+    };
+
+    /// 执行器对一条待退休记录的处理结论。
+    enum class RetireExecuteStatus : uint8
+    {
+        Retired = 0,         ///< 已由管理器受理并完成逻辑退休（物理回收可由其既有路径继续）
+        Waiting = 1,         ///< 仍缺证据（借用/提交/IO）：保留记录，下次继续
+        RejectedStale = 2,   ///< 身份已消亡（代际失效/已由别处退休）：移除记录，不计执行成功
+    };
+
+    inline const char * GetRetireAcceptStatusName(const RetireAcceptStatus status) noexcept
+    {
+        switch (status)
+        {
+            case RetireAcceptStatus::Accepted:        return "Accepted";
+            case RetireAcceptStatus::AlreadyPending:  return "AlreadyPending";
+            case RetireAcceptStatus::RejectedInvalid: return "RejectedInvalid";
+            case RetireAcceptStatus::RejectedCapacity:return "RejectedCapacity";
+        }
+        return "Unknown";
+    }
+
+    inline const char * GetRetireExecuteStatusName(const RetireExecuteStatus status) noexcept
+    {
+        switch (status)
+        {
+            case RetireExecuteStatus::Retired:       return "Retired";
+            case RetireExecuteStatus::Waiting:       return "Waiting";
+            case RetireExecuteStatus::RejectedStale: return "RejectedStale";
+        }
+        return "Unknown";
+    }
+
+    /// 单条泵动结果（供诊断）。
+    enum class RetireAdvanceStatus : uint8
+    {
+        WaitingDependents = 0,   ///< 仍有依赖者/租约
+        WaitingEvidence,         ///< 依赖已清，执行器仍缺证据
+        Retired,                 ///< 本次恰好执行一次
+        RejectedStale,           ///< 身份已消亡，记录已移除
+    };
+
+    /**
+     * 待退休记录簿。
+     *
+     * 执行器用函数指针 + `void *` 上下文：不引入 `std::function`，也不把管理器
+     * 类型固化进基础组件。执行器必须在当前帧取得真实凭据，并显式返回
+     * `Retired / Waiting / RejectedStale`，不能用布尔值压平“仍缺证据”。
+     */
+    template<typename Tag>
+    class ResourceRetireBook
+    {
+    public:
+
+        using Handle      = ResourceHandle<Tag>;
+        using ExecuteFn   = RetireExecuteStatus (*)(void *owner, Handle handle, void *user);
+
+        static constexpr uint32 kDefaultCapacity = 1024;
+
+        struct Stats
+        {
+            uint32 pending            = 0;   ///< 当前待退休记录数
+            uint32 peak_pending       = 0;
+            uint32 waiting_dependents = 0;   ///< 最近一次泵动中因依赖阻塞的记录数
+            uint32 waiting_evidence   = 0;   ///< 最近一次泵动中因证据不足保留的记录数
+            uint32 waiting_unknown    = 0;   ///< 无法判定依赖（未绑定图/快照失效）而保留的记录数
+            uint64 accepted           = 0;
+            uint64 already_pending    = 0;
+            uint64 rejected_invalid   = 0;
+            uint64 rejected_capacity  = 0;
+            uint64 executed           = 0;
+            uint64 stale_removed      = 0;
+            uint64 pump_rounds        = 0;
+        };
+
+        struct Record
+        {
+            Handle handle;
+            void  *user = nullptr;
+        };
+
+    private:
+
+        struct Entry
+        {
+            Handle handle;
+            void  *user = nullptr;
+        };
+
+        ValueArray<Entry> records;
+        ResourceUnloadAdmission admission;
+
+        uint32 capacity_limit = kDefaultCapacity;
+        uint32 peak_pending   = 0;
+
+        mutable Stats stats;
+
+        int FindRecord(const Handle handle) const noexcept
+        {
+            for (int i = 0; i < records.GetCount(); ++i)
+            {
+                if (records[i].handle == handle)
+                    return i;
+            }
+
+            return -1;
+        }
+
+    public:
+
+        ResourceRetireBook() = default;
+
+        /// 绑定依赖图；未绑定时依赖判定一律视为“未知”，不得据此放行。
+        explicit ResourceRetireBook(ResourceDependencyGraph &graph)
+            : admission(graph) {}
+
+        void Bind(ResourceDependencyGraph &graph) noexcept { admission.Bind(graph); }
+
+        /**
+         * 受理一条退休请求。
+         *
+         * 成功受理后 `IsClosing(handle)` 为真，管理器必须拒绝为它发行新份额/新依赖；
+         * 已存在的依赖者可以继续工作并归还。受理不等于身份失效，也不等于释放。
+         */
+        RetireAcceptStatus Request(const Handle handle, void *user = nullptr)
+        {
+            if (!handle.IsValid())
+            {
+                ++stats.rejected_invalid;
+                return RetireAcceptStatus::RejectedInvalid;
+            }
+
+            if (FindRecord(handle) >= 0)
+            {
+                ++stats.already_pending;
+                return RetireAcceptStatus::AlreadyPending;
+            }
+
+            if (static_cast<uint32>(records.GetCount()) >= capacity_limit)
+            {
+                ++stats.rejected_capacity;
+                return RetireAcceptStatus::RejectedCapacity;
+            }
+
+            // 容量预留发生在任何状态变更之前。
+            try
+            {
+                records.Reserve(records.GetCount() + 1);
+            }
+            catch (...)
+            {
+                ++stats.rejected_capacity;
+                return RetireAcceptStatus::RejectedCapacity;
+            }
+
+            Entry entry;
+            entry.handle = handle;
+            entry.user   = user;
+
+            try
+            {
+                records.Add(entry);
+            }
+            catch (...)
+            {
+                ++stats.rejected_capacity;
+                return RetireAcceptStatus::RejectedCapacity;
+            }
+
+            ++stats.accepted;
+
+            if (static_cast<uint32>(records.GetCount()) > peak_pending)
+                peak_pending = static_cast<uint32>(records.GetCount());
+
+            return RetireAcceptStatus::Accepted;
+        }
+
+        /// 该身份是否已受理退休（新持有者/新依赖必须被拒绝）。
+        bool IsClosing(const Handle handle) const noexcept { return FindRecord(handle) >= 0; }
+
+        uint32 PendingCount() const noexcept { return static_cast<uint32>(records.GetCount()); }
+
+        const ValueArray<Entry> *GetRecords() const noexcept { return &records; }
+
+        /**
+         * 泵动全部待退休记录（每条最多处理一次）。
+         *
+         * 顺序：
+         *   ① 依赖身份级快照（条数 + 指纹）：仍有依赖者 ⇒ 保留，计 `WaitingDependents`；
+         *   ② 调用执行器取得完成证据并尝试退休；
+         *   ③ `Retired` / `RejectedStale` 移除记录，`Waiting` 保留。
+         *
+         * 倒序遍历：删除当前项不影响尚未处理的项。
+         * @return 本次真正执行成功的条数
+         */
+        uint32 Pump(void *owner, ExecuteFn execute)
+        {
+            ++stats.pump_rounds;
+
+            stats.waiting_dependents = 0;
+            stats.waiting_evidence   = 0;
+            stats.waiting_unknown    = 0;
+
+            if (!execute)
+                return 0;
+
+            uint32 retired = 0;
+
+            for (int i = records.GetCount() - 1; i >= 0; --i)
+            {
+                const Handle handle = records[i].handle;
+                void *const user    = records[i].user;
+
+                // 依赖判定：身份级快照，能识别等量替换。未绑定图/快照失效 ⇒ 不可放行。
+                UnloadAdmission dependent_state = UnloadAdmission::InvalidTarget;
+                const ResourceDependencyGraph::DependencySet snapshot =
+                    admission.PrepareSet(ResourceRef::Of(handle), dependent_state);
+
+                if (!snapshot.valid)
+                {
+                    ++stats.waiting_unknown;
+                    continue;
+                }
+
+                if (snapshot.count != 0)
+                {
+                    ++stats.waiting_dependents;
+                    continue;
+                }
+
+                const RetireExecuteStatus result = execute(owner, handle, user);
+
+                switch (result)
+                {
+                    case RetireExecuteStatus::Retired:
+                        records.Delete(i, 1);
+                        ++retired;
+                        ++stats.executed;
+                        break;
+
+                    case RetireExecuteStatus::RejectedStale:
+                        records.Delete(i, 1);
+                        ++stats.stale_removed;
+                        break;
+
+                    case RetireExecuteStatus::Waiting:
+                        ++stats.waiting_evidence;
+                        break;
+                }
+            }
+
+            return retired;
+        }
+
+        /**
+         * 关闭期清账：移除全部记录并返回其数量。
+         *
+         * 记录被移除不等于资源已释放；调用方必须把返回值计入关闭报告，并说明
+         * 这些身份仍未完成退休，而不是报成功。
+         */
+        uint32 Clear() noexcept
+        {
+            const uint32 count = static_cast<uint32>(records.GetCount());
+            records.Clear();
+            return count;
+        }
+
+        bool SetCapacityLimitForTesting(const uint32 limit) noexcept
+        {
+            if (limit < static_cast<uint32>(records.GetCount()))
+                return false;
+
+            capacity_limit = limit;
+            return true;
+        }
+
+        uint32 CapacityLimit() const noexcept { return capacity_limit; }
+
+        Stats GetStats() const noexcept
+        {
+            Stats snapshot = stats;
+            snapshot.pending      = static_cast<uint32>(records.GetCount());
+            snapshot.peak_pending = peak_pending;
+            return snapshot;
+        }
+    };//class ResourceRetireBook
+}//namespace hgl
