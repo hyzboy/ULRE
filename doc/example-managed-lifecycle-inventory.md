@@ -421,6 +421,26 @@
 | `GeometryAssetRegistry::Clear()` 私有化 | 测试与工具通过公开入口构造/清理注册表，直接私有化会连带改造大量测试台架 | 先拆出测试专用构造/清理门面 |
 | `GeometryManager::Release()` 私有化 | 该签名来自 `GraphModule` 基类虚函数，派生类降低可见性对基类指针调用无效 | 改为基类经 `GraphModuleManager` 的单入口，或在模块层加 capability token |
 
+## 11. 验收对照
+
+| # | 交接文档验收项 | 状态 | 证据 |
+| --- | --- | --- | --- |
+| 1 | 全部保留示例有清单、权威所有者、构建与退出证据 | 满足（运行证据按阻塞项标注未验证） | 第 1、8 节；75 个构建目标全部登记 |
+| 2 | 业务层不再直接/间接销毁托管资源，不清空全局表 | 满足 | 词法扫描 0 命中；`-RequireZero` 通过；`VertexDataManager` 编译期栅栏 |
+| 3 | 窗口退出与定帧退出都走统一关闭，报告达合法终态 | 部分满足 | 15 个示例 exit 0 + `status=Closed` + `No live objects`；6 组因既有 UAF 未验证 |
+| 4 | Init 中途失败、重复关闭、重入、运行期移除不双释 | 满足（既有台架） | `TestAppFrameworkClose`（本轮构建并运行通过）、`TestMultiWorldCloseGPU`（既有） |
+| 5 | 共享资源被另一使用者持有时不提前释放 | 满足 | 借用池 + 注册表保活；`DualWorldShadows` 多世界通过 |
+| 6 | 在飞/未提交/借用/超时/设备丢失分别覆盖 | 满足（既有台架） | `TestBufferHandleLifecycle` 744 项通过；`TestComputeUsesGPU` 等既有 |
+| 7 | 关闭推进自身所需退休任务不被当外部占用 | 满足（既有契约） | `DeviceQueueCompletionOracle` 既有用例 |
+| 8 | 无本轮 Geometry/buffer 越权报警与 validation 错误 | 满足（已迁移示例） | 各 `c1-*`/`c2-*`/`c4-*`/`c5-*`/`e-*` 日志：四类目标报警均为 0 |
+| 9 | 原示例效果/运行期操作/多世界/离屏不回退 | 满足（已迁移示例） | 构建全通过；`SELFCHECK` 可用的示例保持原变量；`GizmoUsage` 20 帧通过 |
+| 10 | CI 负例证明错误入口会被拒绝 | 满足 | `test-example-lifecycle-gate.ps1` 自测通过；`TestLifecycleCompileFence` 编译期断言 |
+
+**未验证范围**（不得标为通过）：`Physics01–04`、`MaterialErrorFallback`、`LoadGeometry`、
+`LoadModel`、`TextDrawMonoBitmap`、`RenderToTextureColorDepth` 共 6 组的运行证据，
+原因是第 8.6 节列出的既有关闭期 UAF；它们的构建与词法证据有效。
+
+
 
 
 
