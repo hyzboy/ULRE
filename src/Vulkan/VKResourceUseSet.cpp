@@ -1,4 +1,5 @@
 #include<hgl/vk/VKResourceUseSet.h>
+#include<hgl/vk/DeferredRetirementQueue.h>
 #include<hgl/sync/Atomic.h>
 
 namespace hgl::graph{
@@ -1109,6 +1110,39 @@ FrameDiag ResourceUseSet::CancelSubmitShared(const UseSetReservation &reservatio
 
 /* ── 完成证明 ─────────────────────────────────────────────────────────── */
 
+FrameDiag ResourceUseSet::PollCompletions(const SubmissionCompletionOracle &oracle)
+{
+    GpuSubmissionToken tokens[kResourceUseSetMaxSubmits];
+    uint32_t count=0u;
+    {
+        hgl::MutexLock lock(&state_lock);
+        if(frozen)
+            return RejectLocked(FrameSubmitStatus::Rejected,"frozen",owner.id);
+        for(const SubmitRecord &record:submits)
+            if(record.live)
+                tokens[count++]=record.token;
+    }
+
+    FrameDiag result;
+    for(uint32_t i=0u;i<count;++i)
+    {
+        const auto completion=oracle.Query(tokens[i]);
+        if(completion==SubmissionCompletion::Complete)
+        {
+            const FrameDiag diag=ReportCompletion(tokens[i].queue_instance,tokens[i].submit_serial,
+                                                   DependencyCompletion::Complete);
+            if(!diag.Ok())
+                return diag;
+        }
+        else if(result.Ok())
+            result=FrameDiag{FrameSubmitStatus::Blocked,
+                            completion==SubmissionCompletion::Pending
+                                ?"submission-pending":"submission-unproven",
+                            tokens[i].queue_instance};
+    }
+    return result;
+}
+
 FrameDiag ResourceUseSet::ReportCompletion(uint64_t queue_instance,uint64_t submit_serial,
                                            DependencyCompletion result)
 {
@@ -1264,6 +1298,29 @@ FrameDiag ResourceUseSet::ConfirmDiscard(const CommandOwner &command_owner,const
     return FrameDiag{};
 }
 
+FrameDiag ResourceUseSet::CheckResetLocked(const CommandOwner &command_owner) const
+{
+    if(frozen)
+        return FrameDiag{FrameSubmitStatus::Rejected,"frozen",owner.id};
+    if(state==ResourceUseSetState::Reset)
+        return FrameDiag{FrameSubmitStatus::Already,"already-reset",owner.id};
+    if(state==ResourceUseSetState::Invalid)
+        return FrameDiag{FrameSubmitStatus::Rejected,"not-open",owner.id};
+    if(state==ResourceUseSetState::DiscardPending)
+        return FrameDiag{FrameSubmitStatus::Rejected,"discard-pending",owner.id};
+    if(!has_owner || !SameOwner(command_owner,owner))
+        return FrameDiag{FrameSubmitStatus::Rejected,"not-command-owner",command_owner.id};
+    if(LiveSubmitCountLocked()>0u)
+        return FrameDiag{FrameSubmitStatus::Rejected,"in-flight-submission",owner.id};
+    return FrameDiag{};
+}
+
+FrameDiag ResourceUseSet::CheckReset(const CommandOwner &command_owner) const
+{
+    hgl::MutexLock lock(&state_lock);
+    return CheckResetLocked(command_owner);
+}
+
 FrameDiag ResourceUseSet::ConfirmReset(const CommandOwner &command_owner,const char *reason)
 {
     if(reason==nullptr)
@@ -1271,18 +1328,9 @@ FrameDiag ResourceUseSet::ConfirmReset(const CommandOwner &command_owner,const c
 
     hgl::MutexLock lock(&state_lock);
 
-    if(frozen)
-        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",owner.id);
-    if(state==ResourceUseSetState::Reset)
-        return RejectLocked(FrameSubmitStatus::Already,"already-reset",owner.id);
-    if(state==ResourceUseSetState::Invalid)
-        return RejectLocked(FrameSubmitStatus::Rejected,"not-open",owner.id);
-    if(state==ResourceUseSetState::DiscardPending)
-        return RejectLocked(FrameSubmitStatus::Rejected,"discard-pending",owner.id);
-    if(!has_owner || !SameOwner(command_owner,owner))
-        return RejectLocked(FrameSubmitStatus::Rejected,"not-command-owner",command_owner.id);
-    if(LiveSubmitCountLocked()>0u)
-        return RejectLocked(FrameSubmitStatus::Rejected,"in-flight-submission",owner.id);
+    const FrameDiag check=CheckResetLocked(command_owner);
+    if(check.status!=FrameSubmitStatus::Ok)
+        return RejectLocked(check.status,check.reason,check.identity);
 
     // 未提交的事务走既有丢弃协议（与 RT 槽位复用同一口径）。
     if(tx && tx->GetState()==FrameSubmissionState::Recorded)

@@ -7,6 +7,8 @@
 
 namespace hgl::graph{
 
+class SubmissionCompletionOracle;
+
 /*
  * R3 / rh3-recording-uses：命令单元级资源使用集合。
  *
@@ -225,6 +227,7 @@ private:
     void      SyncDispatchCensusLocked();
     void      DropDispatchCensusLocked();
     FrameDiag RejectLocked(FrameSubmitStatus status,const char *reason,uint64_t identity);
+    FrameDiag CheckResetLocked(const CommandOwner &command_owner) const;
     FrameDiag MergeUseLocked(const ResourceKey &key,ResourceUsage usage,bool from_dep,bool from_sec,
                              const ResourceKey *deps,uint32_t dep_count,int &out_index);
     bool      IsActiveKeyLocked(const ResourceKey &key) const;
@@ -332,6 +335,13 @@ public:
      */
     FrameDiag ReportCompletion(uint64_t queue_instance,uint64_t submit_serial,
                                DependencyCompletion result);
+
+    /// 非阻塞查询本命令单元的每条在飞凭据；只回报已证明完成的提交。
+    /// Pending/Unknown 保留原用途并返回非成功，不借用其它帧事务的依赖表。
+    FrameDiag PollCompletions(const SubmissionCompletionOracle &oracle);
+
+    /// 驱动重录前预检；不会释放上一段命令仍持有的用途。
+    FrameDiag CheckReset(const CommandOwner &command_owner) const;
 
     /* ── 关闭、重置与丢弃 ─────────────────────────────────────────── */
 

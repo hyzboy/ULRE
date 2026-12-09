@@ -351,11 +351,13 @@ namespace
         Check(SegmentContains(use_set_src, B_CFM, E_CFM, "state=ResourceUseSetState::DiscardConfirmed;"),
               "PT-3q 确认丢弃进入终态");
 
-        Check(SegmentContains(use_set_src, B_RST, E_RST, "\"in-flight-submission\""),
+        const char *B_CHECK = "FrameDiag ResourceUseSet::CheckResetLocked(";
+        Check(SegmentContains(use_set_src, B_CHECK, B_RST, "\"in-flight-submission\""),
               "PT-3r 仍有在飞提交时禁止重置");
-        Check(SegmentContains(use_set_src, B_RST, E_RST, "if(LiveSubmitCountLocked()>0u)"),
+        Check(SegmentContains(use_set_src, B_CHECK, B_RST, "if(LiveSubmitCountLocked()>0u)")
+              && SegmentContains(use_set_src, B_RST, E_RST, "CheckResetLocked(command_owner)"),
               "PT-3s 重置门以在飞提交计数为准");
-        Check(SegmentContains(use_set_src, B_RST, E_RST, "\"discard-pending\""),
+        Check(SegmentContains(use_set_src, B_CHECK, B_RST, "\"discard-pending\""),
               "PT-3t 丢弃待确认时禁止重置");
         Check(SegmentContains(use_set_src, B_RST, E_RST, "tx->RequestDiscard(\"command-reset\");"),
               "PT-3u 未提交事务的重置复用同一丢弃协议");

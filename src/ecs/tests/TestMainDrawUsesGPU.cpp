@@ -494,6 +494,30 @@ namespace
         Check(cleared.Clean(), "补报并确认 reset 后报告必须 Clean");
     }
 
+    bool PhaseAutomaticBeginConvergence(Fixture &f, IndirectMeshTaskBuffer *icb)
+    {
+        for(uint32_t i=0u;i<3u*kResourceUseSetMaxSubmits;++i)
+        {
+            if(!Check(f.cmd->Begin(),"automatic begin must settle the previous real token"))
+                return false;
+            Check(0u==Uses(f).GetLiveSubmitCount(),"automatic begin leaves no old live submissions");
+            Check(PipelineMaterialRenderer::RecordIndirectDrawUse(f.cmd,icb).Ok(),
+                  "automatic begin opens a new recording use set");
+            f.cmd->FillBuffer(icb->GetVkBuffer(),0,VK_WHOLE_SIZE,kMagic);
+            if(!Check(f.cmd->End(),"automatic convergence command ends"))
+                return false;
+            const SubmitResult result=f.queue->SubmitDetailed(f.cmd,nullptr,0,nullptr,0);
+            if(!Check(result.IsSubmitted(),"automatic convergence submit succeeds")
+               || !Check(WaitProven(*f.queue,result.token),"automatic convergence waits real fence"))
+                return false;
+            // 不人工 ReportCompletion/ConfirmUseReset；下一轮 Begin 必须自己查询 tracker。
+        }
+        if(!Check(f.cmd->Begin(),"last submitted use set converges on begin"))
+            return false;
+        Check(0u==Uses(f).GetActiveUseCount(),"driver reset releases previous uses");
+        return Check(f.cmd->End(),"last empty recording ends");
+    }
+
     // 一次性命令单元（use_resubmittable=false）：完成证明后必须**自动**收敛，
     // 不需要所有者确认 reset —— 这才是退休闸门可直接依赖的「证明即释放」路径。
     bool PhaseOneShotConverge(Fixture &f, IndirectMeshTaskBuffer *icb)
@@ -619,6 +643,7 @@ int main()
     }
 
     PhaseInFlightKeepsUses(f, icb, dst, bytes);
+    Check(PhaseAutomaticBeginConvergence(f,icb),"real command reuse must not exhaust use-set capacity");
 
     if (!Check(PhaseOneShotConverge(f, icb),
                "一次性命令单元：证明后必须自动释放用途并转 Retired"))

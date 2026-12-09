@@ -1,6 +1,7 @@
 ﻿#include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKDeviceAttribute.h>
+#include<hgl/vk/DeviceQueueCompletionOracle.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/VKSyncTrace.h>
 #endif
@@ -60,6 +61,12 @@ void VulkanCmdBuffer::DispatchIndirect(VkBuffer buf,VkDeviceSize offset)
     vkCmdDispatchIndirect(cmd_buf,buf,offset);
 }
 
+FrameDiag VulkanCmdBuffer::PollUseCompletions()
+{
+    const TrackerCompletionOracle oracle(dev_attr?dev_attr->submission_tracker:nullptr);
+    return use_set.PollCompletions(oracle);
+}
+
 bool VulkanCmdBuffer::Begin()
 {
     if(cmd_begin)
@@ -67,6 +74,18 @@ bool VulkanCmdBuffer::Begin()
         LogError("[CMD] vkBeginCommandBuffer rejected: command buffer already recording cmd=%p",
                  (void*)cmd_buf);
         return false;
+    }
+
+    if(use_set.GetState()!=ResourceUseSetState::Invalid)
+    {
+        const FrameDiag completion=PollUseCompletions();
+        const FrameDiag reset_check=use_set.CheckReset(use_owner);
+        if(!completion.Ok() || !reset_check.Ok())
+        {
+            LogError("[CMD] Begin rejected before driver cmd=%p reason=%s",
+                     (void*)cmd_buf,completion.Ok()?reset_check.reason:completion.reason);
+            return false;
+        }
     }
 
     CommandBufferBeginInfo cmd_buf_info;
@@ -84,16 +103,15 @@ bool VulkanCmdBuffer::Begin()
     cmd_begin=true;
     global_sets_bound=false;
 
-    // R3：重开命令缓冲即所有者确认重置，但**在飞提交未证明完成前不得重置**。
-    // 此时保留上一轮用途继续保活，本轮不开放新的用途录制（RecordResourceUse 会
-    // 以 not-recording 拒绝），既不静默丢弃证据，也不让旧资源被提前回收。
+    // 驱动已成功重置旧命令，此时才可归还旧用途；驱动失败时仍保留原用途。
     if(use_set.GetState()!=ResourceUseSetState::Invalid)
     {
         const FrameDiag reset_diag=use_set.ConfirmReset(use_owner,"cmd-begin");
         if(!reset_diag.Ok())
         {
-            LogWarning("[CMD] use-set keeps previous uses alive cmd=%p reason=%s",
+            LogError("[CMD] use-set reset failed after driver begin cmd=%p reason=%s",
                        (void*)cmd_buf,reset_diag.reason);
+            return false;
         }
     }
 
@@ -103,8 +121,12 @@ bool VulkanCmdBuffer::Begin()
        || use_set.GetState()==ResourceUseSetState::Retired)
     {
         ++use_owner.generation;
-        if(use_set.Open(use_owner,use_max_resources,use_resubmittable,"cmd"))
-            use_set.BeginRecording();
+        if(!use_set.Open(use_owner,use_max_resources,use_resubmittable,"cmd")
+           || !use_set.BeginRecording().Ok())
+        {
+            LogError("[CMD] use-set recording failed cmd=%p",(void*)cmd_buf);
+            return false;
+        }
     }
 
 #if ULRE_ENABLE_DEBUG_BRIDGE

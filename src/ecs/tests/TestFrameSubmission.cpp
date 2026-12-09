@@ -37,6 +37,7 @@
 #include<hgl/vk/VKSubmitResult.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKSubmissionFaults.h>
+#include<hgl/vk/DeferredRetirementQueue.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/thread/Thread.h>
@@ -1702,6 +1703,80 @@ static int ScenarioUseSetRepeatSubmit()
 }
 
 // 23 secondary/primary 关联：按值合并、幂等、代际校验、整体容量预检与执行计数。
+static int ScenarioUseSetPollCompletions()
+{
+    struct Oracle final:SubmissionCompletionOracle
+    {
+        ResourceUseSet &uses;
+        SubmissionCompletion write=SubmissionCompletion::Pending;
+        SubmissionCompletion compute=SubmissionCompletion::Unknown;
+
+        explicit Oracle(ResourceUseSet &s):uses(s){}
+        SubmissionCompletion Query(const GpuSubmissionToken &token) const override
+        {
+            // 重入只读查询也必须可行：外部 oracle 不能在用途锁内执行。
+            uses.GetState();
+            if(token.device_generation!=kDevGen)
+                return SubmissionCompletion::Unknown;
+            if(token.queue_instance==kQueueWrite)
+                return write;
+            if(token.queue_instance==kQueueCompute)
+                return compute;
+            return SubmissionCompletion::Unknown;
+        }
+    };
+
+    ResourceUseSet s;
+    const CommandOwner owner=MakeOwner(9020,1);
+    s.Open(owner,8,true,"uses-poll");
+    s.BeginRecording();
+    ResourceLease lease;
+    s.AddUse(MakeKey(550,1),ResourceUsage::Read,lease);
+    s.EndRecording();
+    expect(UseSubmitOnce(s,kQueueWrite,5501,0),"poll: first queue bound");
+    expect(UseSubmitOnce(s,kQueueCompute,5501,0),"poll: same serial in another queue bound");
+    Oracle oracle(s);
+    expect(!s.PollCompletions(oracle).Ok(),"poll: pending and unknown block reset");
+    expect(s.GetLiveSubmitCount()==2u,"poll: pending and unknown preserve both submissions");
+    expect(!s.CheckReset(owner).Ok(),"poll: reset precheck rejects live submissions");
+    oracle.write=SubmissionCompletion::Complete;
+    expect(!s.PollCompletions(oracle).Ok(),"poll: one complete does not cover another queue");
+    expect(s.GetLiveSubmitCount()==1u,"poll: only proven queue is settled");
+    oracle.compute=SubmissionCompletion::Complete;
+    expect(s.PollCompletions(oracle).Ok(),"poll: both queues proven");
+    expect(s.CheckReset(owner).Ok(),"poll: proven reset can be checked");
+    expect(s.GetActiveUseCount()==1u,"poll: precheck does not release executable uses");
+    expect(!s.CheckReset(MakeOwner(owner.id,2)).Ok(),"poll: foreign owner cannot reset");
+    expect(s.ConfirmReset(owner,"poll-test").Ok(),"poll: owner confirms actual reset");
+
+    for(uint32_t i=0u;i<3u*kResourceUseSetMaxSubmits;++i)
+    {
+        expect(s.Open(owner,8,true,"uses-poll-loop"),"poll: reopen");
+        s.BeginRecording();
+        s.AddUse(MakeKey(550,1),ResourceUsage::Read,lease);
+        s.EndRecording();
+        expect(UseSubmitOnce(s,kQueueWrite,5600+i,0),"poll: repeated frame submits");
+        expect(s.PollCompletions(oracle).Ok(),"poll: completed frame converges");
+        expect(s.ConfirmReset(owner,"poll-loop").Ok(),"poll: no capacity accumulation");
+    }
+
+    s.Open(owner,8,true,"uses-poll-invalid-device");
+    s.BeginRecording();
+    s.AddUse(MakeKey(550,1),ResourceUsage::Read,lease);
+    s.EndRecording();
+    UseSetReservation reservation;
+    s.PrepareSubmit(reservation);
+    GpuSubmissionToken wrong_device=MakeToken(kQueueWrite,5700,0);
+    ++wrong_device.device_generation;
+    s.CommitSubmit(reservation,wrong_device);
+    expect(!s.PollCompletions(oracle).Ok(),"poll: wrong device identity stays unproven");
+    expect(!s.CheckReset(owner).Ok(),"poll: wrong device cannot unlock reset");
+    // 测试清理：用途集合回报接口的人工证据不属于生产 oracle。
+    s.ReportCompletion(kQueueWrite,5700,DependencyCompletion::Complete);
+    s.ConfirmReset(owner,"poll-cleanup");
+    return 0;
+}
+
 static int ScenarioUseSetSecondaryPrimary()
 {
     ResourceLease l;
@@ -2496,6 +2571,7 @@ int main()
         { "useset_keepalive_unsubmitted", ScenarioUseSetKeepAliveUnsubmitted },
         { "useset_keepalive_resubmit",  ScenarioUseSetKeepAliveResubmit },
         { "useset_repeat_submit",       ScenarioUseSetRepeatSubmit },
+        { "useset_poll_completions",    ScenarioUseSetPollCompletions },
         { "useset_secondary_primary",   ScenarioUseSetSecondaryPrimary },
         { "useset_closing_rejects",     ScenarioUseSetClosingRejects },
         { "useset_capacity_driver",     ScenarioUseSetCapacityBeforeDriver },

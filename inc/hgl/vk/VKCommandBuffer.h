@@ -115,6 +115,7 @@ public:
     FrameDiag RequestUseDiscard(const char *reason){return use_set.RequestDiscard(reason);}
     FrameDiag ConfirmUseDiscard(const char *reason){return use_set.ConfirmDiscard(use_owner,reason);}
     FrameDiag ConfirmUseReset(const char *reason){return use_set.ConfirmReset(use_owner,reason);}
+    FrameDiag PollUseCompletions();
 
     bool global_sets_bound=false; ///< 本 cmd 已绑全局 Bindless 集（唯一集合）（GraphicsContext::BindGlobalDescriptorSets 守卫，每次 Begin 复位）
 
