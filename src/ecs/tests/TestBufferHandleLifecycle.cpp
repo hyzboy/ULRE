@@ -3279,12 +3279,31 @@ namespace
         Check(source.CopyLatest(out, sizeof(out), 2, version) && version == 2,
               "CS-5 新版本必须可取");
 
+        // 版本必须严格前移：同版本重传与版本回退都不能把内容「复活」。
+        const uint32 regress[2] = {7, 7};
+        Check(!source.Capture(regress, sizeof(regress), 2),
+              "CS-5b 同版本重传必须被拒");
+        Check(!source.Capture(regress, sizeof(regress), 1),
+              "CS-5b 版本回退必须被拒");
+        Check(source.GetVersion() == 2 && source.GetByteSize() == sizeof(newer),
+              "CS-5b 被拒的重传不得改变已记录的内容");
+
         source.Invalidate();
         Check(source.GetAbility() == BufferContentAbility::NoSource &&
-              !source.HasLatestContent() && source.GetVersion() == 0,
+              !source.HasLatestContent(),
               "CS-6 作废后不得再声称可无损恢复");
         Check(!source.CopyLatest(out, sizeof(out), 0, version),
               "CS-6 作废后不得拷出旧镜像");
+        Check(source.GetVersion() == 2,
+              "CS-6 作废必须保留版本水位，否则旧内容可用低版本重新入册");
+        Check(!source.Capture(regress, sizeof(regress), 2) &&
+              !source.Capture(regress, sizeof(regress), 1),
+              "CS-6 作废后同版本或更低版本仍不得重新捕获");
+        Check(source.Capture(newer, sizeof(newer), 3),
+              "CS-6 作废后更高版本必须可重新捕获");
+        Check(source.HasLatestContent() && source.GetVersion() == 3,
+              "CS-6 重新捕获后必须恢复可恢复状态");
+        source.Invalidate();
 
         // 载荷侧委托：BufferOwner 只转发，不另存一份状态。
         struct ContentProbe : BufferOwner

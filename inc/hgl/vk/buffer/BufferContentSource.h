@@ -16,6 +16,10 @@
  * 它不拥有 GPU 分配，不决定生命周期，也不参与退休判定。生命周期仍由句柄表与
  * 管理器掌握；本类只是「能不能无损卸载」这一问题的证据。
  *
+ * 成本：镜像按需分配（未捕获时为空），所以挂在 `BufferOwner` 上每份载荷只多出
+ * 一个空容器与几个计数；一旦捕获才按实际字节数占用内存，并在作废时保留容量以便
+ * 同尺寸重传不再分配。
+ *
  * 严禁 STL：使用 `<hgl/type/ValueArray.h>`。
  */
 
@@ -46,7 +50,7 @@ namespace hgl::graph
     class BufferContentSource
     {
         ValueArray<uint8>     mirror;
-        uint64                version = 0;
+        uint64                version = 0;  ///< 已观测到的最高内容版本（作废后保留，防止版本回退）
         uint64                bytes   = 0;
         BufferContentAbility  ability = BufferContentAbility::NoSource;
 
@@ -59,19 +63,23 @@ namespace hgl::graph
         /// 是否持有可恢复的最新内容（能力非 NoSource 且版本有效）。
         bool HasLatestContent() const noexcept
         {
-            return ability != BufferContentAbility::NoSource && version != 0;
+            return ability != BufferContentAbility::NoSource && version != 0 && bytes != 0;
         }
 
         /**
          * 捕获一份 CPU 镜像（覆盖旧镜像并推进版本）。
          *
-         * @return false = 参数无效或分配失败；**现有状态不变**
+         * 版本必须**严格大于**已观测到的最高版本：同版本重传无法区分内容是否相同，
+         * 更低的版本意味着调用方把旧内容当成了最新内容——两者都拒绝。作废后该水位
+         * 仍保留，所以「作废 → 用旧版本重新捕获」不会让陈旧内容变回可恢复状态。
+         *
+         * @return false = 参数无效、版本不前移或分配失败；**现有状态不变**
          */
         bool Capture(const void *data, const uint64 byte_size, const uint64 content_version) noexcept;
 
         /**
-         * 内容已变但镜像不可用（GPU 侧写入、外部重传失败等）：作废镜像。
-         * 之后 `HasLatestContent()` 为假，无损卸载必须被拒绝，直到再次捕获。
+         * 内容已变但镜像不可用（GPU 侧写入、外部重传失败等）：作废镜像并保留版本水位。
+         * 之后 `HasLatestContent()` 为假，无损卸载必须被拒绝，直到出现更高版本的内容。
          */
         void Invalidate() noexcept;
 
