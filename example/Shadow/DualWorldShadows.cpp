@@ -27,6 +27,7 @@
  */
 
 #include<hgl/framework/WorkManager.h>
+#include "../Shared/ExampleBoundedRun.h"
 #include<hgl/graph/asset/GeometryPreset.h>      // WorkObject / RunFramework
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
@@ -139,6 +140,13 @@ private:
     Sample s0, s1, s2;
 
 private:
+
+    ulre_example::BoundedRun bounded_run_{"DWS"};
+
+    const bool IsDestroy() const override
+    {
+        return bounded_run_.ShouldExit() || WorkObject::IsDestroy();
+    }
 
     // ─────────────────────────────────────────────────────────────
     // 世界级配置（光 / 阴影）—— 两个世界各调一次，各写**自己的**世界
@@ -651,6 +659,7 @@ public:
 
     void Tick(double delta_time) override
     {
+        bounded_run_.TickFrame();
         WorkObject::Tick(delta_time);
 
         // 同一 app 帧内先出离屏世界的帧（主世界随后：屏幕采样它的纹理 / 自检读回它）
@@ -701,9 +710,6 @@ public:
             return;
 
         // 几何由 GeometryAssetRegistry 持有，此处只清空观察指针
-        if (auto *registry = GetGeometryAssetRegistry())
-            registry->Clear();
-
         for (auto *&g : shape_geometry)
             g = nullptr;
         ground_geometry = nullptr;

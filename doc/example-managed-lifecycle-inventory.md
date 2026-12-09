@@ -271,6 +271,31 @@
 为使上述示例可自动验证，本轮给未继承 `ExampleAppBase` 的 6 个示例接入了
 `ExampleBoundedRun`（`BLSD_` / `MBM_` / `FPLM_` / `SSMS_` / `ATS_` / `RBB_` 前缀）。
 
+### 8.2 C2 批次结果（仅注册表 Clear / RAII 池）
+
+| 示例 | 构建 | 12 帧 clean-exit | 证据 |
+| --- | --- | --- | --- |
+| AtmosphereSkyAmbient | OK | exit 0，目标报警 0，`status=Closed` | `c2-AtmosphereSkyAmbient.log` |
+| SkyEnvironmentShowcase | OK | 同上 | `c2-SkyEnvironmentShowcase.log` |
+| RayPicking | OK | 同上 | `c2-RayPicking.log` |
+| DualWorldShadows | OK | 同上；子世界显式拆依赖保留，关闭报告 `closed=6` | `c2-DualWorldShadows.log` |
+| GPUInstancedDataRows | OK | 同上；`AutoDelete<VertexDataManager>` 改借用 | `c2-GPUInstancedDataRows.log` |
+| GPUInstancedMultiMesh | OK | 同上 | `c2-GPUInstancedMultiMesh.log` |
+| MaterialErrorFallback | OK | **运行阻塞**：既有 `~RenderPass` UAF | `c2-MaterialErrorFallback.log` |
+
+#### 已知阻塞 2：`~RenderPass` 关闭期 UAF（既有缺陷）
+
+`MaterialErrorFallback` 在有界 clean-exit 时以 `0xC0000005` 退出；cdb 定位到
+`hgl::graph::RenderPass::~RenderPass+0x334` 读取已释放内存（`0xFEEEFEEE`）。
+用**基线源码 + 仅接入 `ExampleBoundedRun`** 重建复测，崩溃点与退出码完全一致
+（基线同时还有 3 条几何析构拒绝、1 条退休已关、10 条静默未证明）。故：
+该 UAF 与本次生命周期迁移无关；迁移后目标报警已归零，但示例在 RenderPass 析构阶段
+仍崩溃，运行证据按“未验证”记录。
+
+基线原本靠 `EF_FRAMES` + `std::exit(0)` 硬退出，从不进入统一关闭，因此这两个既有缺陷
+（Jolt `PhysicsSystem` UAF、`RenderPass` UAF）此前不会被观察到。
+
+
 
 说明：Physics 示例原先没有定帧退出能力，无法自动走到统一关闭；本次新增
 `example/Shared/ExampleBoundedRun.h` 让非 `ExampleAppBase` 示例也能有界 clean-exit，

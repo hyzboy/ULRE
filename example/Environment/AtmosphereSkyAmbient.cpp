@@ -8,6 +8,7 @@
 // 就够了 —— 配方、几何体、顶点流、实体、provider 槽、SH9 兜底全由环境系统按
 // 统一天空资产的 `[atmosphere]` 段决定。本示例因此只保留"要哪个档位 / 放哪些物体"这一层。
 #include<hgl/framework/WorkManager.h>
+#include "../Shared/ExampleBoundedRun.h"
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/graph/asset/GeometryPreset.h>
 #include<hgl/graph/asset/GeometryAssetRegistry.h>
@@ -75,6 +76,19 @@ namespace
 class AtmosphereSkyAmbientApp : public WorkObject
 {
 private:
+
+    ulre_example::BoundedRun bounded_run_{"ASA"};
+
+    void Tick(double delta) override
+    {
+        bounded_run_.TickFrame();
+        WorkObject::Tick(delta);
+    }
+
+    const bool IsDestroy() const override
+    {
+        return bounded_run_.ShouldExit() || WorkObject::IsDestroy();
+    }
 
     ECSContext* ecs_context = nullptr;
     Entity* camera_entity = nullptr;
@@ -281,11 +295,8 @@ public:
 
     ~AtmosphereSkyAmbientApp()
     {
-        // 几何由 GeometryAssetRegistry 持有
+        // 只放弃示例侧观察引用；几何由 GeometryAssetRegistry 统一清理。
         meshes.clear();
-
-        if (auto *registry = GetGeometryAssetRegistry())
-            registry->Clear();
     }
 
     bool Init() override

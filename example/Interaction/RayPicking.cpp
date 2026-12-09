@@ -10,6 +10,7 @@
 // 5. 使用新的 ECS Camera 系统替代旧的 CameraControl
 
 #include<hgl/framework/WorkManager.h>
+#include "../Shared/ExampleBoundedRun.h"
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/graph/asset/GeometryPreset.h>
@@ -106,6 +107,13 @@ private:
     math::Ray           ray;
 
 private:
+
+    ulre_example::BoundedRun bounded_run_{"RKP"};
+
+    const bool IsDestroy() const override
+    {
+        return bounded_run_.ShouldExit() || WorkObject::IsDestroy();
+    }
 
     bool InitMaterialAndPipeline()
     {
@@ -251,13 +259,9 @@ private:
 public:
     ~RayPickingApp()
     {
-        // geom_plane_grid 由 GeometryAssetRegistry 持有，geom_line 由 GeometryManager 持有，
-        // 此处只销毁注册器里的那批几何（先于设备/模块析构）。
+        // 只清空观察指针：几何由 GeometryAssetRegistry 持有，线几何由 GeometryManager 持有。
         geom_plane_grid = nullptr;
         geom_line = nullptr;
-
-        if (auto *registry = GetGeometryAssetRegistry())
-            registry->Clear();
     }
 
     bool Init() override
@@ -279,6 +283,7 @@ public:
 
     void Tick(double delta) override
     {
+        bounded_run_.TickFrame();
         WorkObject::Tick(delta);
 
         // === 射线拾取逻辑 ===

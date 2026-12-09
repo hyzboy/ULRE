@@ -46,7 +46,7 @@ class GPUInstancedDataRowsApp final : public ulre_example::ExampleAppBase
 {
     ECSContext *world = nullptr;
     Entity *camera_entity = nullptr;
-    hgl::AutoDelete<VertexDataManager> mesh_vdm;
+    VertexDataManager *mesh_vdm = nullptr;
     Geometry *sphere_geometry = nullptr;
     PrimitiveAsset sphere_primitive{};
     PrimitiveAsset alternate_primitive{};
@@ -71,13 +71,6 @@ public:
         });
     }
 
-    ~GPUInstancedDataRowsApp() override
-    {
-        if (auto *registry = GetGeometryAssetRegistry())
-            registry->Clear();
-
-    }
-
 private:
     bool InitRecipe()
     {
@@ -95,8 +88,8 @@ private:
 
     bool InitGeometry()
     {
-        auto *buffer_manager = GetManager<BufferManager>();
-        if (!buffer_manager)
+        auto *geometry_manager = GetManager<GeometryManager>();
+        if (!geometry_manager)
             return false;
 
         GeometryVertexFormat gvf{
@@ -105,7 +98,8 @@ private:
             {VertexSemantic::Normal,   VF_V3F},
         };
 
-        mesh_vdm = new VertexDataManager(buffer_manager, gvf);
+        // 借用设备级共享顶点池：关闭时先清几何资产，再由 GeometryManager 释放池。
+        mesh_vdm = geometry_manager->CreateVertexDataManager(gvf);
         if (!mesh_vdm || !mesh_vdm->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, IndexType::U32))
             return false;
 

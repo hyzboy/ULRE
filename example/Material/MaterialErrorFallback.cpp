@@ -66,6 +66,7 @@
 // 都落到 UnknownMaterialDomain，连对照实体也会变橙）。
 
 #include<hgl/framework/WorkManager.h>
+#include "../Shared/ExampleBoundedRun.h"
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/graph/asset/GeometryPreset.h>
 #include<hgl/graph/asset/GeometryAssetRegistry.h>
@@ -233,6 +234,13 @@ private:
     uint32_t frame_seen  = 0;
 
 private:
+
+    ulre_example::BoundedRun bounded_run_{"MEF"};
+
+    const bool IsDestroy() const override
+    {
+        return bounded_run_.ShouldExit() || WorkObject::IsDestroy();
+    }
 
     /// 「材质要法线光照但顶点没有 NTB」演示所需的 PBR 数据行（StandardOpaque 的私有数据资源）。
     bool InitMaterialDataSSBO()
@@ -424,16 +432,6 @@ private:
 
 public:
 
-    ~MaterialErrorFallbackApp()
-    {
-        // geoms[] 由 GeometryAssetRegistry 持有，此处不再 delete，改为清空注册器。
-        for (int i = 0; i < kCaseCount; ++i)
-            geoms[i] = nullptr;
-
-        if (auto *registry = GetGeometryAssetRegistry())
-            registry->Clear();
-    }
-
     bool Init() override
     {
         SetClearColor(Color4f(0.06f, 0.06f, 0.07f, 1.0f));
@@ -460,6 +458,7 @@ public:
 
     void Tick(double delta_time) override
     {
+        bounded_run_.TickFrame();
         WorkObject::Tick(delta_time);
 
         if (exit_frames == 0)

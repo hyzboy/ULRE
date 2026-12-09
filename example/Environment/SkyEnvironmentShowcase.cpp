@@ -23,6 +23,7 @@
 // 且各自 `distinct >= 256`（抓"整帧只剩清屏色"）。任一不满足退出 1。
 // `SKYSHOW_MODE=<0..4>` 可指定起始模式（交互用），与自检互斥。
 #include<hgl/framework/WorkManager.h>
+#include "../Shared/ExampleBoundedRun.h"
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/graph/asset/GeometryPreset.h>
 #include<hgl/graph/asset/GeometryAssetRegistry.h>
@@ -182,6 +183,13 @@ private:
     uint32 cycle_frame = 0;
 
 private:
+
+    ulre_example::BoundedRun bounded_run_{"SES"};
+
+    const bool IsDestroy() const override
+    {
+        return bounded_run_.ShouldExit() || WorkObject::IsDestroy();
+    }
 
     bool InitMaterialDataSSBO()
     {
@@ -492,13 +500,6 @@ private:
 
 public:
 
-    ~SkyEnvironmentShowcaseApp() override
-    {
-        // 几何由 GeometryAssetRegistry 持有
-        if (auto * registry = GetGeometryAssetRegistry())
-            registry->Clear();
-    }
-
     bool Init() override
     {
         if (!InitMaterialDataSSBO())
@@ -521,6 +522,7 @@ public:
 
     void Tick(double delta_time) override
     {
+        bounded_run_.TickFrame();
         WorkObject::Tick(delta_time);
 
         if (!ecs_context)
