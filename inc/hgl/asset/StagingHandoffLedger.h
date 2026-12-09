@@ -22,13 +22,14 @@
  * 硬规则：
  *   · `CanReclaim` 只在 `CallbackDispatched / Cancelled / Released` 为真；
  *     `IoWriting` 与 `CancelPending` 期间 IO 线程仍可能写内存，**不得回收**；
- *   · `GpuInFlight` 期间不得 `Cancel`（需要 GPU 完成证据，由证据组件判定）；
+ *   · `GpuInFlight` 期间不得 `Cancel`，只能用提交凭据和完成预言机确认完成；
  *   · 终态 `Released / Cancelled` 幂等拒绝重复迁移，不静默覆盖；
  *   · 容量不足时 `Begin` 失败且不改变任何条目；
  *   · `LeakCount/LeakBytes` 只统计未到终态的条目，供关闭报告如实使用。
  *
- * 本类只是账本：不分配 buffer、不映射、不等待 IO 或 GPU。真实句柄由调用方
- * （streaming handler / 上传队列）持有；本类回答“何时可以安全回收”。
+ * 本类只是账本：不分配 buffer、不映射、不等待 IO 或 GPU。GPU 路径仅适用于
+ * 调用方已证明该 staging 的全部 GPU 使用属于同一次提交的情形；多次提交、
+ * 未决录制或其他用途必须另行汇合证据，不能仅凭本账本回收。
  *
  * 线程契约：主线程（回调派发与上传接管线程）。IO 线程不得直接推进本账本。
  *
@@ -37,6 +38,7 @@
 
 #include <hgl/type/ValueArray.h>
 #include <hgl/CoreType.h>
+#include <hgl/vk/DeferredRetirementQueue.h>
 
 namespace hgl::asset
 {
@@ -78,6 +80,9 @@ namespace hgl::asset
         Capacity,         ///< 容量不足（未改变状态）
         Illegal,          ///< 当前阶段不允许该迁移（未改变状态）
         AlreadyTerminal,  ///< 已 Released/Cancelled：重复完成/取消
+        InvalidSubmission,///< 无有效提交凭据
+        GpuPending,       ///< 提交尚未完成
+        GpuUnknown,       ///< 无法证明提交完成
     };
 
     inline const char * GetStagingHandoffResultName(const StagingHandoffResult result) noexcept
@@ -90,6 +95,9 @@ namespace hgl::asset
             case StagingHandoffResult::Capacity:        return "Capacity";
             case StagingHandoffResult::Illegal:         return "Illegal";
             case StagingHandoffResult::AlreadyTerminal: return "AlreadyTerminal";
+            case StagingHandoffResult::InvalidSubmission: return "InvalidSubmission";
+            case StagingHandoffResult::GpuPending:      return "GpuPending";
+            case StagingHandoffResult::GpuUnknown:      return "GpuUnknown";
         }
         return "Unknown";
     }
@@ -123,6 +131,7 @@ namespace hgl::asset
             uint64        id    = 0;
             uint64        bytes = 0;
             StagingPhase  phase = StagingPhase::Invalid;
+            graph::GpuSubmissionToken submission;
         };
 
     private:
@@ -280,30 +289,71 @@ namespace hgl::asset
             return result;
         }
 
-        /// 上传作业已提交 GPU 使用。
-        StagingHandoffResult Submit(const uint64 id)
+        /// 唯一 GPU 使用已提交；凭据必须来自实际成功的提交。
+        StagingHandoffResult Submit(const uint64 id, const graph::GpuSubmissionToken &submission)
         {
+            if (!submission.IsValid())
+                return StagingHandoffResult::InvalidSubmission;
+
             const StagingHandoffResult result =
                 Move(id, StagingPhase::UploadOwned, StagingPhase::UploadOwned,
                      StagingPhase::GpuInFlight);
 
             if (result == StagingHandoffResult::Ok)
+            {
+                entries[Find(id)].submission = submission;
                 ++stats.submitted;
+            }
 
             return result;
         }
 
-        /// 正常回收完成（含同步回退：`UploadOwned` 可直接完成）。
+        /// 未提交 GPU 使用的同步回收完成。
         StagingHandoffResult Complete(const uint64 id)
         {
             const StagingHandoffResult result =
-                Move(id, StagingPhase::UploadOwned, StagingPhase::GpuInFlight,
+                Move(id, StagingPhase::UploadOwned, StagingPhase::UploadOwned,
                      StagingPhase::Released);
 
             if (result == StagingHandoffResult::Ok)
                 ++stats.completed;
 
             return result;
+        }
+
+        /// 根据绑定的提交凭据确认 GPU 完成；Pending/Unknown 不改变状态。
+        StagingHandoffResult CompleteGpu(const uint64 id, const graph::SubmissionCompletionOracle &oracle)
+        {
+            const int index = Find(id);
+
+            if (index < 0)
+                return StagingHandoffResult::UnknownId;
+
+            Entry &entry = entries[index];
+
+            if (IsTerminal(entry.phase))
+            {
+                ++stats.rejected_terminal;
+                return StagingHandoffResult::AlreadyTerminal;
+            }
+
+            if (entry.phase != StagingPhase::GpuInFlight)
+            {
+                ++stats.rejected_illegal;
+                return StagingHandoffResult::Illegal;
+            }
+
+            switch (oracle.Query(entry.submission))
+            {
+                case graph::SubmissionCompletion::Pending: return StagingHandoffResult::GpuPending;
+                case graph::SubmissionCompletion::Unknown: return StagingHandoffResult::GpuUnknown;
+                case graph::SubmissionCompletion::Complete:
+                    entry.phase = StagingPhase::Released;
+                    ++stats.completed;
+                    return StagingHandoffResult::Ok;
+            }
+
+            return StagingHandoffResult::GpuUnknown;
         }
 
         /**

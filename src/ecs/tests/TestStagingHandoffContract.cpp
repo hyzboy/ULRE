@@ -27,11 +27,29 @@
 
 using namespace hgl;
 using namespace hgl::asset;
+using namespace hgl::graph;
 
 namespace
 {
     int g_passed = 0;
     int g_failed = 0;
+
+    struct TestCompletionOracle final : SubmissionCompletionOracle
+    {
+        GpuSubmissionToken expected;
+        SubmissionCompletion state = SubmissionCompletion::Pending;
+
+        SubmissionCompletion Query(const GpuSubmissionToken &token) const override
+        {
+            if (token.queue_instance != expected.queue_instance ||
+                token.device_generation != expected.device_generation ||
+                token.submit_serial != expected.submit_serial ||
+                token.fence_index != expected.fence_index)
+                return SubmissionCompletion::Unknown;
+
+            return state;
+        }
+    };
 
     bool Check(const bool ok, const char *what)
     {
@@ -115,8 +133,7 @@ namespace
             // 回调到达 = IO 已结束。随后按真实 Direct-to-Staging 顺序推进。
             Check(ledger->IoDone(ticket.id) == StagingHandoffResult::Ok, "S1 IO 结束必须可确认");
             Check(ledger->HandOff(ticket.id) == StagingHandoffResult::Ok, "S1 必须可移交上传");
-            Check(ledger->Submit(ticket.id) == StagingHandoffResult::Ok, "S1 必须可标记 GPU 在飞");
-            Check(ledger->Complete(ticket.id) == StagingHandoffResult::Ok, "S1 必须可正常完成");
+            Check(ledger->Complete(ticket.id) == StagingHandoffResult::Ok, "S1 同步路径必须可正常完成");
 
             loaded.fetch_add(1);
         }
@@ -255,12 +272,34 @@ namespace
         Check(ledger.Begin(2, 128) == StagingHandoffResult::Ok, "S4 前置：登记必须成功");
         Check(ledger.IoDone(2) == StagingHandoffResult::Ok, "S4 前置：IO 必须结束");
         Check(ledger.HandOff(2) == StagingHandoffResult::Ok, "S4 前置：必须可移交");
-        Check(ledger.Submit(2) == StagingHandoffResult::Ok, "S4 前置：必须可提交");
+        TestCompletionOracle oracle;
+        oracle.expected.queue_instance = 1;
+        oracle.expected.device_generation = 2;
+        oracle.expected.submit_serial = 3;
+        oracle.expected.fence_index = 1;
+        oracle.expected.submitted = 1;
+
+        Check(ledger.Submit(2, GpuSubmissionToken()) == StagingHandoffResult::InvalidSubmission,
+              "S4 无效凭据不得提交");
+        Check(ledger.Submit(2, oracle.expected) == StagingHandoffResult::Ok, "S4 前置：必须可提交");
         Check(!ledger.CanReclaim(2), "S4 GPU 在飞不得回收");
         Check(ledger.Cancel(2) == StagingHandoffResult::Illegal, "S4 GPU 在飞不得取消");
         Check(ledger.PhaseOf(2) == StagingPhase::GpuInFlight, "S4 拒绝不得改变阶段");
 
-        Check(ledger.Complete(2) == StagingHandoffResult::Ok, "S4 完成证据到位后必须可完成");
+        Check(ledger.Complete(2) == StagingHandoffResult::Illegal, "S4 不得绕过完成证据");
+        Check(ledger.CompleteGpu(2, oracle) == StagingHandoffResult::GpuPending,
+              "S4 Pending 不得回收");
+        oracle.state = SubmissionCompletion::Unknown;
+        Check(ledger.CompleteGpu(2, oracle) == StagingHandoffResult::GpuUnknown,
+              "S4 Unknown 不得回收");
+        Check(!ledger.CanReclaim(2), "S4 无证明时仍不得回收");
+        oracle.expected.fence_index = 2;
+        oracle.state = SubmissionCompletion::Complete;
+        Check(ledger.CompleteGpu(2, oracle) == StagingHandoffResult::GpuUnknown,
+              "S4 不匹配的提交凭据不得回收");
+        oracle.expected.fence_index = 1;
+        oracle.state = SubmissionCompletion::Complete;
+        Check(ledger.CompleteGpu(2, oracle) == StagingHandoffResult::Ok, "S4 完成证据到位后必须可完成");
         Check(ledger.CanReclaim(2), "S4 完成后必须可回收");
     }
 
