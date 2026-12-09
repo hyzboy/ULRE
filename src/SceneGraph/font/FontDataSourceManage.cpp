@@ -403,9 +403,13 @@ namespace hgl::graph
                 ResourceLifecycleRow row;
                 row.ref      = ResourceRef::Of(handle);
                 row.fields   = SnapshotField_Lifecycle | SnapshotField_Borrows |
+                               SnapshotField_Dependents |
                                SnapshotField_Residency | SnapshotField_Retirement;
                 row.retiring  = true;
-                row.lifecycle = ResourceState::WaitingUses;
+                // 仍有借用 ⇒ 在等借用归还；借用已归零却未结算 ⇒ 是入表失败的
+                // 滞留责任，不能伪装成“还在等借用”。
+                row.lifecycle = borrows != 0 ? ResourceState::WaitingUses
+                                             : ResourceState::Closing;
                 row.cpu       = CpuResidency::Resident;
                 row.gpu       = GpuResidency::Absent;
                 row.borrows   = borrows;
@@ -439,7 +443,7 @@ namespace hgl::graph
                 ResourceLifecycleRow row;
                 row.ref      = ResourceRef::Of(handle);
                 row.fields   = SnapshotField_Lifecycle | SnapshotField_Residency |
-                               SnapshotField_Retirement;
+                               SnapshotField_Dependents | SnapshotField_Retirement;
                 row.retiring  = true;
                 row.lifecycle = ResourceState::ReadyToDestroy;
                 row.cpu       = CpuResidency::Resident;
@@ -452,12 +456,15 @@ namespace hgl::graph
             }
         }
 
-        // 行被截断意味着有载荷没有被看见，覆盖度不能继续说 Complete。
+        // 行被截断意味着有载荷没有被看见：本采集器声明为 Complete 的每个来源
+        // 都必须一起降级，不能只降一部分而让 Residency/Dependencies 继续声称完整。
         if (builder.TruncatedCount() != truncated_before)
         {
-            builder.SetCoverage(SnapshotSource::Lifecycle, SnapshotCoverage::Sampled);
-            builder.SetCoverage(SnapshotSource::Retirement, SnapshotCoverage::Sampled);
-            builder.SetCoverage(SnapshotSource::Borrows, SnapshotCoverage::Sampled);
+            builder.SetCoverage(SnapshotSource::Lifecycle,    SnapshotCoverage::Sampled);
+            builder.SetCoverage(SnapshotSource::Residency,    SnapshotCoverage::Sampled);
+            builder.SetCoverage(SnapshotSource::Borrows,      SnapshotCoverage::Sampled);
+            builder.SetCoverage(SnapshotSource::Dependencies, SnapshotCoverage::Sampled);
+            builder.SetCoverage(SnapshotSource::Retirement,   SnapshotCoverage::Sampled);
         }
 
         return added;

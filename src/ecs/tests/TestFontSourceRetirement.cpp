@@ -233,6 +233,10 @@ namespace
               "R6 生命周期必须声明为 Complete");
         Check(builder.CoverageOf(SnapshotSource::Borrows) == SnapshotCoverage::Complete,
               "R6 借用必须声明为 Complete");
+        Check(builder.CoverageOf(SnapshotSource::Residency) == SnapshotCoverage::Complete,
+              "R6 驻留必须声明为 Complete");
+        Check(builder.CoverageOf(SnapshotSource::Dependencies) == SnapshotCoverage::Complete,
+              "R6 依赖（字体恒为 0）必须声明为 Complete");
         Check(builder.CoverageOf(SnapshotSource::Holders) == SnapshotCoverage::Absent,
               "R6 未接线的持有份额必须为 Absent");
         Check(builder.CoverageOf(SnapshotSource::Evidence) == SnapshotCoverage::Absent,
@@ -268,6 +272,22 @@ namespace
             const FontHandle replacement = AcquireFontSourceHandle(fnt);
             Check(replacement.IsValid() && replacement != live,
                   "R7 同名替换必须取得不同身份");
+
+            // 截断必须把本采集器声明过的**全部**来源一起降级：只降生命周期却让
+            // 驻留/依赖继续报 Complete，会让“完整快照”掩盖被漏掉的行。
+            {
+                ResourceLifecycleSnapshotBuilder small(1);
+                AppendFontSourceLifecycleSnapshot(small);
+
+                Check(small.TruncatedCount() > 0, "R7 截断前提：至少存在两行");
+
+                Check(small.CoverageOf(SnapshotSource::Lifecycle) == SnapshotCoverage::Sampled &&
+                      small.CoverageOf(SnapshotSource::Residency) == SnapshotCoverage::Sampled &&
+                      small.CoverageOf(SnapshotSource::Borrows) == SnapshotCoverage::Sampled &&
+                      small.CoverageOf(SnapshotSource::Dependencies) == SnapshotCoverage::Sampled &&
+                      small.CoverageOf(SnapshotSource::Retirement) == SnapshotCoverage::Sampled,
+                      "R7 截断必须把本采集器声明的每个来源都降为 Sampled");
+            }
 
             ResourceLifecycleSnapshotBuilder both_builder;
             AppendFontSourceLifecycleSnapshot(both_builder);
