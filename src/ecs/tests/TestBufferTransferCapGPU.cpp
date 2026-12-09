@@ -298,7 +298,7 @@ int main()
     {
         GLogWarning(u8"无可用 Vulkan 设备/窗口，跳过真机验收");
         f.Teardown();
-        return 0;
+        return 77;   // 环境缺失：CTest SKIP，绝不计通过
     }
 
     // 四条生产 policy 全覆盖：任何一条少一个能力位都会在这里被 validation 拒绝。

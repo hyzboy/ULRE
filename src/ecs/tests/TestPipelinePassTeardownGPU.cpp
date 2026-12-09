@@ -163,7 +163,7 @@ int main()
     {
         GLogWarning(u8"无可用 Vulkan 设备/窗口，跳过真机门禁");
         p.Teardown();
-        return 0;
+        return 77;   // 环境缺失：CTest SKIP，绝不计通过
     }
 
     RunPassTeardown(p);

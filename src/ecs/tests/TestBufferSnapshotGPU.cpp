@@ -332,7 +332,7 @@ int main()
         GLogWarning(u8"TestBufferSnapshotGPU: 无可用窗口/Vulkan 设备，跳过 GPU 验收");
         f.Teardown();
         hgl::debug::ClearOverrides();
-        return 0;
+        return 77;   // 环境缺失：CTest SKIP，绝不计通过
     }
 
     // ── 1. A 正确性：Producer.after_record 快照必须是 A ─────────────────────

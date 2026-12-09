@@ -520,7 +520,7 @@ int main()
         Skip("建不出真实 Vulkan 设备（窗口/实例/设备/队列任一环失败），性能回归链未验证");
         probe.Teardown();
         GLogInfo(u8"TestResourceRetirePerfGPU: 无可用设备，跳过");
-        return 0;
+        return 77;   // 环境缺失：CTest SKIP，绝不计通过
     }
 
     Run(probe);

@@ -290,7 +290,7 @@ int main(int, char **)
     {
         GLogWarning(u8"TestDeferredRetirementGPU: 无可用窗口/Vulkan 设备，跳过真机验收");
         f.Teardown();
-        return 0;
+        return 77;   // 环境缺失：CTest SKIP，绝不计通过
     }
 
     DeferredRetirementQueue      retirement;

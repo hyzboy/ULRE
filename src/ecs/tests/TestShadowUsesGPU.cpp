@@ -432,7 +432,7 @@ int main()
     {
         GLogWarning(u8"无可用 Vulkan 设备/窗口，跳过真机验收");
         probe.Teardown();
-        return 0;
+        return 77;   // 环境缺失：CTest SKIP，绝不计通过
     }
 
     // GraphicsContext 析构按 fail-fast 契约 abort：关闭未到终态宁可丢弃所有权，

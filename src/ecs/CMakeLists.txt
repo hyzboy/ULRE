@@ -1296,7 +1296,7 @@ if(BUILD_TESTING)
         set_tests_properties(TestBufferSnapshotQueue PROPERTIES LABELS "debug;capture;snapshot" TIMEOUT 60)
         add_test(NAME TestBufferSnapshotGPU COMMAND TestBufferSnapshotGPU
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
-        set_tests_properties(TestBufferSnapshotGPU PROPERTIES LABELS "debug;capture;snapshot;gpu" TIMEOUT 120)
+        set_tests_properties(TestBufferSnapshotGPU PROPERTIES LABELS "debug;capture;snapshot;gpu" TIMEOUT 120 SKIP_RETURN_CODE 77)
         add_test(NAME TestDebugBridgeLifecycle COMMAND TestDebugBridgeLifecycle
             WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
         set_tests_properties(TestDebugBridgeLifecycle PROPERTIES LABELS "debug;bridge" TIMEOUT 20)
@@ -1535,7 +1535,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestSubmissionEvidenceGPU
-        PROPERTIES LABELS "ecs;render;synchronization;gpu" TIMEOUT 180 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;synchronization;gpu" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # P3-2：延迟退役真机用例（与其它 GPU 用例串行，避免设备/窗口交错）
     add_test(
@@ -1544,7 +1544,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestDeferredRetirementGPU
-        PROPERTIES LABELS "ecs;render;synchronization;gpu;retirement" TIMEOUT 300 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;synchronization;gpu;retirement" TIMEOUT 300 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # P3-3：热卸载真机压力用例（同样串行）
     add_test(
@@ -1553,7 +1553,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestHotUnloadStressGPU
-        PROPERTIES LABELS "ecs;render;synchronization;gpu;retirement" TIMEOUT 600 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;synchronization;gpu;retirement" TIMEOUT 600 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rhp-buffer-transfer-cap：IBO transfer 能力真机用例（同样串行）
     add_test(
@@ -1562,7 +1562,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestBufferTransferCapGPU
-        PROPERTIES LABELS "ecs;render;gpu;buffer;transfer" TIMEOUT 180 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;gpu;buffer;transfer" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rhp-buffer-uses：生产上传队列证据交接真机用例（同样串行）
     add_test(
@@ -1571,7 +1571,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestBufferUploadUsesGPU
-        PROPERTIES LABELS "ecs;render;gpu;buffer;upload" TIMEOUT 180 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;gpu;buffer;upload" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rhp-buffer-retire：IBO 退休路径真机用例（同样串行）
     add_test(
@@ -1580,7 +1580,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestBufferRetireGPU
-        PROPERTIES LABELS "ecs;render;gpu;buffer;retire" TIMEOUT 180 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;gpu;buffer;retire" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rh11-gpu-geometry：几何资产凭据退休真机用例（同样串行）
     add_test(
@@ -1589,7 +1589,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestGeometryRetireGPU
-        PROPERTIES LABELS "ecs;render;gpu;geometry;retire" TIMEOUT 180 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;gpu;geometry;retire" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rh11-gpu-pipeline：图形管线凭据退休真机用例（同样串行）
     add_test(
@@ -1598,7 +1598,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestPipelineRetireGPU
-        PROPERTIES LABELS "ecs;render;gpu;pipeline;retire" TIMEOUT 180 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;gpu;pipeline;retire" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rh11-gpu-texture：纹理资产凭据退休真机用例（同样串行）
     add_test(
@@ -1616,7 +1616,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestMultiWorldCloseGPU
-        PROPERTIES LABELS "ecs;render;gpu;world;close" TIMEOUT 240 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;gpu;world;close" TIMEOUT 240 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rh11-performance：资源凭据退休链性能回归真机用例（同样串行）
     add_test(
@@ -1625,7 +1625,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestResourceRetirePerfGPU
-        PROPERTIES LABELS "ecs;render;gpu;performance;retire" TIMEOUT 600 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;gpu;performance;retire" TIMEOUT 600 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rh7-texture-row-retire：纹理配置行凭据退休真机用例（同样串行）
     add_test(
@@ -1680,7 +1680,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestMainDrawUsesGPU
-        PROPERTIES LABELS "ecs;render;gpu;buffer;indirect" TIMEOUT 180 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;gpu;buffer;indirect" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rh6-compute：compute 用途登记真机用例（建真实设备并提交，故串行执行）
     add_test(
@@ -1689,7 +1689,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestComputeUsesGPU
-        PROPERTIES LABELS "ecs;render;gpu;buffer;compute" TIMEOUT 180 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;gpu;buffer;compute" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rh6-model-indirect：模型数据缓冲读用途登记真机用例（建真实设备并提交，故串行执行）
     add_test(
@@ -1698,7 +1698,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestModelIndirectUsesGPU
-        PROPERTIES LABELS "ecs;render;gpu;buffer;indirect" TIMEOUT 180 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;gpu;buffer;indirect" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rh6-shadow：阴影附件写用途登记真机用例（建真实设备与离屏目标并提交，故串行执行）
     add_test(
@@ -1707,7 +1707,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestShadowUsesGPU
-        PROPERTIES LABELS "ecs;render;gpu;shadow;target" TIMEOUT 180 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;gpu;shadow;target" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rh6-offscreen：离屏完成回报与用途收敛真机用例（真实设备与离屏提交，故串行执行）
     add_test(
@@ -1716,7 +1716,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestOffscreenUsesGPU
-        PROPERTIES LABELS "ecs;render;gpu;target;offscreen" TIMEOUT 180 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;gpu;target;offscreen" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # 资源遥测账本（P4-1）
     add_test(
@@ -2237,7 +2237,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestPipelinePassTeardownGPU
-        PROPERTIES LABELS "ecs;render;gpu;pipeline;close" TIMEOUT 180 RUN_SERIAL TRUE)
+        PROPERTIES LABELS "ecs;render;gpu;pipeline;close" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # 模型模板行号句柄化（P2-3）
     add_test(

@@ -352,7 +352,7 @@ int main()
     if (p1 == 1)
     {
         GLogInfo(u8"TestMultiWorldCloseGPU: 无可用窗口/Vulkan 环境，跳过");
-        return 0;
+        return 77;   // 环境缺失：CTest SKIP，绝不计通过
     }
     if (p1 != 0)
         return p1;

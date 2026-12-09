@@ -670,7 +670,7 @@ int main()
     {
         GLogWarning(u8"无可用 Vulkan 设备/窗口，跳过真机验收");
         f.Teardown();
-        return 0;
+        return 77;   // 环境缺失：CTest SKIP，绝不计通过
     }
 
     // ICB 工厂固定带 INDIRECT_BUFFER_BIT；本用例还需要 TRANSFER_DST（GPU 填图案）与
