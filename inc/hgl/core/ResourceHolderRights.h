@@ -73,6 +73,33 @@ namespace hgl
         RejectedClosing,
     };
 
+    enum class HolderForgetStatus : uint8
+    {
+        Forgotten = 0,
+        InvalidHandle,
+        AuthorityUnavailable,
+        IdentityAlive,
+    };
+
+    struct HolderForgetResult
+    {
+        HolderForgetStatus status = HolderForgetStatus::InvalidHandle;
+        uint32 forgotten_shares = 0;
+        bool pending_removed = false;
+    };
+
+    inline const char * GetHolderForgetStatusName(const HolderForgetStatus status) noexcept
+    {
+        switch (status)
+        {
+            case HolderForgetStatus::Forgotten:            return "Forgotten";
+            case HolderForgetStatus::InvalidHandle:        return "InvalidHandle";
+            case HolderForgetStatus::AuthorityUnavailable: return "AuthorityUnavailable";
+            case HolderForgetStatus::IdentityAlive:         return "IdentityAlive";
+        }
+        return "Unknown";
+    }
+
     inline const char * GetHolderAcquireStatusName(const HolderAcquireStatus status) noexcept
     {
         switch (status)
@@ -519,11 +546,42 @@ namespace hgl
          * 管理器不得在仍需本表承担退休责任时调用本方法。
          *
          * 仍持有份额的对象在归还时得到 `StaleShare`，不会把新代际的份额减掉。
-         * @return 被作废的份额数
+         * 无法证明身份失效时保留全部份额与待交接记录。
          */
-        uint32 Forget(const Handle handle) noexcept
+        HolderForgetResult Forget(const Handle handle) noexcept
         {
-            uint32 cleared = 0;
+            HolderForgetResult result;
+            if (!handle.IsValid() || !handle.IsKindOfTag())
+                return result;
+
+            ResourceDomainInfo domain;
+            if (!GetResourceDomainRegistry().Query(handle.Domain(), domain))
+            {
+                result.status = HolderForgetStatus::AuthorityUnavailable;
+                return result;
+            }
+            if (domain.kind != handle.GetKind())
+                return result;
+            if (domain.state != ResourceDomainState::Closed)
+            {
+                if (domain.state != ResourceDomainState::Alive)
+                {
+                    result.status = HolderForgetStatus::AuthorityUnavailable;
+                    return result;
+                }
+                const SharedPtr<ResourceAuthority> authority =
+                    GetResourceAuthorityDirectory().Find(handle.Domain());
+                if (!authority || authority->Kind() != handle.GetKind())
+                {
+                    result.status = HolderForgetStatus::AuthorityUnavailable;
+                    return result;
+                }
+                if (authority->IsLiveRaw(handle.LowWord(), handle.HighWord()))
+                {
+                    result.status = HolderForgetStatus::IdentityAlive;
+                    return result;
+                }
+            }
 
             for (int i = 0; i < slots.GetCount(); ++i)
             {
@@ -533,27 +591,29 @@ namespace hgl
                 {
                     slot.pending_return = false;
                     --pending_returns;
+                    result.pending_removed = true;
                 }
 
                 if (!slot.alive || !(slot.handle == handle))
                     continue;
 
                 slot.alive = false;
-                ++cleared;
+                ++result.forgotten_shares;
 
                 if (live_shares > 0)
                     --live_shares;
             }
 
-            if (cleared != 0)
+            if (result.forgotten_shares != 0)
             {
-                stats.forgotten += cleared;
+                stats.forgotten += result.forgotten_shares;
 
                 if (live_identities > 0)
                     --live_identities;
             }
 
-            return cleared;
+            result.status = HolderForgetStatus::Forgotten;
+            return result;
         }
 
         /// 关闭新份额准入，返回仍在世的份额数；既有份额和待交接责任均保留。

@@ -142,18 +142,31 @@ namespace
     // ── H5：身份作废后旧份额不得影响新代际 ───────────────────────────────
     void TestForgetInvalidatesOldShares()
     {
+        GenerationalSlotMap<GeometryAssetTag, int> map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        int old_payload = 1;
+        int new_payload = 2;
         Registry registry;
 
-        const Handle old_handle = MakeHandle(8, 1);
-        const Handle new_handle = MakeHandle(8, 2);   // 同槽新代际
+        const Handle old_handle = map.Acquire(&old_payload);
 
         Share old_a, old_b;
         Check(registry.Acquire(old_handle, old_a) == HolderAcquireStatus::Ok, "H5 前置：旧份额必须取得");
         Check(registry.Acquire(old_handle, old_b) == HolderAcquireStatus::Ok, "H5 前置：旧份额必须取得");
 
-        Check(registry.Forget(old_handle) == 2, "H5 作废必须报告被作废的份额数");
+        Check(registry.Forget(old_handle).status == HolderForgetStatus::IdentityAlive &&
+              registry.Count(old_handle) == 2,
+              "H5 在世身份不得作废份额");
+        Check(map.Release(old_handle) == &old_payload, "H5 前置：旧身份确实失效");
+        const HolderForgetResult forgotten = registry.Forget(old_handle);
+        Check(forgotten.status == HolderForgetStatus::Forgotten && forgotten.forgotten_shares == 2,
+              "H5 作废必须报告被作废的份额数");
         Check(registry.Count(old_handle) == 0, "H5 作废后旧身份不得仍有份额");
 
+        const Handle new_handle = map.Acquire(&new_payload);
+        Check(new_handle.Index() == old_handle.Index() && new_handle != old_handle,
+              "H5 前置：同槽身份必须换代");
         Share fresh;
         Check(registry.Acquire(new_handle, fresh) == HolderAcquireStatus::Ok, "H5 新代际必须可取得");
         Check(registry.Count(new_handle) == 1, "H5 新代际份额必须为 1");
@@ -243,14 +256,18 @@ namespace
         Check(registry.HasPendingReturn(handle) && book.PendingCount() == 1,
               "上下文冲突不得丢失记录或重复登记");
         Check(registry.HasPendingReturn(handle), "登记后仍应阻止本表重新发行");
-        Check(registry.Forget(next) == 0 && registry.HasPendingReturn(handle),
+        Check(registry.Forget(next).status == HolderForgetStatus::Forgotten &&
+              registry.HasPendingReturn(handle),
               "不同代际不得移除待交接身份");
+        Check(registry.Forget(handle).status == HolderForgetStatus::IdentityAlive &&
+              registry.HasPendingReturn(handle),
+              "在世身份不得清除待交接责任");
         Check(map.Release(handle) == &payload, "前置：真实身份已失效");
         Check(registry.HandoffPendingReturn(handle, handle.Domain(), book) ==
               HolderHandoffStatus::StaleIdentity, "身份失效后不得重新交接");
         Check(registry.HasPendingReturn(handle), "身份校验失败不得丢失记录");
         Check(book.Clear() == 1, "身份失效后退休簿可清理旧记录");
-        registry.Forget(handle);
+        Check(registry.Forget(handle).pending_removed, "失效身份清账应报告待交接记录");
         Check(!registry.HasPendingReturn(handle), "身份失效后可清除待交接记录");
         Check(registry.Acquire(next, denied) == HolderAcquireStatus::Ok,
               "旧身份清除后容量可供新代际使用");
@@ -272,6 +289,8 @@ namespace
               HolderHandoffStatus::AuthorityUnavailable, "缺少权威后端时必须拒绝交接");
         Check(registry.HasPendingReturn(handle) && book.PendingCount() == 0,
               "权威不可用时必须保留责任");
+        Check(registry.Forget(handle).status == HolderForgetStatus::AuthorityUnavailable &&
+              registry.HasPendingReturn(handle), "权威不可用时不得清除待交接记录");
     }
 
     void TestClearRetainsEachIdentity()
