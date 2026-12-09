@@ -167,6 +167,12 @@ namespace
         Check(close_at != nullptr, "CP-2 Release 用原子关闭+移交回收 compute 管线");
         Check(close_at && module_at && close_at < module_at,
               "CP-2 管线必须先于 ShaderModule 回收");
+        const char *drain_at=release_at?strstr(release_at,"compute_pipeline_retirement_.Drain(pending)"):nullptr;
+        const char *quiesce_at=release_at?strstr(release_at,"!device->IsQuiesceProven()"):nullptr;
+        const char *device_check=release_at?strstr(release_at,"record.token.device_generation!=attr->device_generation"):nullptr;
+        Check(quiesce_at && device_check && drain_at && close_at
+              && quiesce_at<drain_at && device_check<drain_at && drain_at<close_at,
+              "CP-2 queued compute retirement drains only after quiesce and device identity checks");
 
         Check(SegmentContains(cpp, "bool ShaderProgramManager::DestroyComputePipeline(", "\n}",
                               "BorrowCountOf(handle) != 0"),

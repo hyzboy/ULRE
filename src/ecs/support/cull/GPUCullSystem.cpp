@@ -286,7 +286,7 @@ namespace hgl::ecs
         initialized_ = false;
 
         GLogInfo(u8"[GPUCullSystem] Shutdown 完成：compute pipeline %s，派发资源与缓冲已释放",
-                 had_pipeline ? u8"已销毁" : u8"无需销毁");
+                 had_pipeline ? u8"已解除引用，交由 ShaderProgramManager 回收" : u8"无持有引用");
     }
 
     GPUCullSystem::~GPUCullSystem()

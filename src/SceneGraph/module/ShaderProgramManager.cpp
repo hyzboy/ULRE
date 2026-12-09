@@ -4,6 +4,7 @@
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/vk/VKShaderModule.h>
 #include<hgl/vk/VKShaderModuleMap.h>
+#include<hgl/vk/pipeline/VKComputePipeline.h>
 #include<hgl/common/ShaderStageDef.h>
 // 生成器开关（`#if ULRE_ENABLE_SHADER_PROGRAM_BUILD`）的唯一定义处：ON 时头内默认 1，
 // OFF 时 CMake 全局下发 0。必须显式包含，不能靠间接包含 —— 否则开发形态会
@@ -296,12 +297,66 @@ void ShaderProgramManager::Release()
     // （宁可关停期泄漏，也不 UAF）。旧实现完全不管这些管线，等 VkDevice 销毁时
     // 由驱动报 VUID-05137。
     {
+        GLogVerbose(u8"[ShaderProgramManager] compute close live=%u pending=%u",
+                    GetComputePipelineLiveCount(),PendingComputePipelineRetirementCount());
+
+        // 已退役但仍在队列里排队的载荷，必须在关闭点兑现：队列只是函数指针回调，
+        // 而退役环析构只摘除授权登记、不销毁载荷 —— 不在这里回收就是永久泄漏。
+        // 越过「完成证明」的唯一授权是设备静默，且记录必须属于当前代设备。
+        // 任一前提不成立就整段 fail-closed 保留（宁漏不 UAF），但绝不能因此跳过
+        // 后续的槽表关闭：那会让仍在槽表里的管线失去唯一一次释放机会。
+        bool queued_settled=true;
+
+        if (compute_pipeline_retirement_.PendingCount()!=0
+            || compute_pipeline_retire_ring_.WaitingBorrowCount()!=0)
+        {
+            VulkanDevice *device=GetDevice();
+            const VulkanDevAttr *attr=device?device->GetDevAttr():nullptr;
+            ValueArray<DeferredRetirementQueue::Record> pending;
+
+            if (!device || !attr || !device->IsQuiesceProven())
+            {
+                GLogError(u8"[ShaderProgramManager] compute retirement retained: device quiesce not proven");
+                queued_settled=false;
+            }
+            else
+            {
+                for (const auto &record:compute_pipeline_retirement_.GetRecords())
+                {
+                    if (record.token.device_generation!=attr->device_generation)
+                    {
+                        GLogError(u8"[ShaderProgramManager] compute retirement retained: foreign device token");
+                        queued_settled=false;
+                        break;
+                    }
+                }
+
+                if (queued_settled && !compute_pipeline_retirement_.Drain(pending))
+                {
+                    GLogError(u8"[ShaderProgramManager] compute retirement retained: retirement pump is active");
+                    queued_settled=false;
+                }
+                else if (queued_settled)
+                {
+                    // Queue wrappers may already be gone. Device quiescence, not a
+                    // fabricated per-submission completion, authorizes these callbacks.
+                    for (const auto &record:pending)
+                        record.release(record.owner,record.payload);
+
+                    GLogNotice(u8"[ShaderProgramManager] released %d quiesced compute retirements",
+                               pending.GetCount());
+                }
+            }
+        }
+
         ComputePipelineSlotMap::CloseBlockers blockers;
         ValueArray<ComputePipeline *> alive;
 
         const ComputePipelineSlotMap::CloseResult result =
             compute_pipeline_slots.TryCloseAndTakeAlive(alive, nullptr, &blockers);
 
+        GLogVerbose(u8"[ShaderProgramManager] compute close result=%d alive=%d borrows=%u",
+                    (int)result,alive.GetCount(),blockers.borrow_slots);
         for (int i = 0; i < alive.GetCount(); ++i)
             delete alive[i];
 
@@ -313,6 +368,17 @@ void ShaderProgramManager::Release()
         }
 
         DrainDeferredComputePipelines();
+
+        // 队列兑现后，授权表里不该再有任何本环名下、未销毁的载荷；真有则说明
+        // 上面的路径漏了一类，直接回收比留给设备销毁更可归因。
+        if (queued_settled)
+        {
+            const int discarded=compute_pipeline_retire_ring_.DiscardAll();
+
+            if (discarded>0)
+                GLogWarning(u8"[ShaderProgramManager] compute close discarded %d unreclaimed retired pipelines",
+                            discarded);
+        }
     }
 
     ValueArray<ShaderModule *> shader_modules;
