@@ -1243,7 +1243,8 @@
         "rh5-wire-contract",
         "rh6-cull-diagnostic-lifecycle",
         "rh9-build-matrix"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh11-push-remotes",
