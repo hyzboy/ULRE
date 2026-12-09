@@ -39,7 +39,8 @@
 
 1. **可独立释放**的 GPU 分配（不是共享池内偏移），使“卸载→恢复”可观测且可对账；
 2. **可追溯的最新内容来源**：CPU 镜像，或可验证的重建输入，并带能区分本内容的版本；
-3. **明确的唯一 owner 与写权限**；若存在 GPU 侧写入，卸载必须 `allow_lossy` 或拒绝；
+3. **明确的物理 owner 与写权限**：只有一处可以物理释放；消费方以借用/用途集合/缓存份额记录，
+   而不是各自持可销毁指针。若存在 GPU 侧写入，卸载必须 `allow_lossy` 或拒绝；
 4. **窄而真实的消费方**，可验证重绑定，不牵动 C23 描述符或 C40 几何来源；
 5. 关闭路径有可复用的完成证据。
 
@@ -65,32 +66,47 @@
 - 为候选引入显式内容版本与“最近一次写入者/写入凭据”；
 - 或退回“单独分配的 DeviceBuffer + 调用方显式 CPU 镜像与版本”，并把“每帧重写”的路径排除在无损卸载范围外（只能 `allow_lossy`）。
 
-## 7. 正式选择（C10 结论）
+## 7. 候选复核（C06 前，正式选择仍待 C10）
 
-按当前代码事实核实后，选择 **几何 IBO 作为纵向试点**，并把「补内容来源」列为试点第一步。
+本节替换早先「正式选择几何 IBO」的结论。复核按**真实调用链**重新核对，结论是：
+**C06 前需要的「最小真实生产接线」不必由同一个资源类别同时提供**，因此不先宣布试点，
+只确定每条接线的落点；正式 Buffer 试点在 C06 之后由 C10 决定。
 
-| 候选 | 是否符合第 3 节 | 结论 |
+### 7.1 已核实的生产事实
+
+| 路径 | 创建入口（生产） | 创建时内容 | 后续写入者 | 所有权 |
+|---|---|---|---|---|
+| 几何 IBO（BufferManager 变体） | `GeometryDataPrivateBufferBM::CreateIBO`（`src/SceneGraph/geo/VKGeometryData.cpp:281`）→ `BufferManager::CreateIBO(..., nullptr, ...)` | **无**（传 `nullptr`） | `GeometryLoader::ReadIndicesData` 的 `ibo->Write(...)`（`src/SceneGraph/geo/GeometryLoader.cpp:455`）；`GeometryCreater` 的 `ibo->Write` | 句柄表（`ibo_handle`）+ 观察借用 |
+| 几何 IBO（device 直连变体） | `GeometryDataPrivateBuffer::CreateIBO`（`VKGeometryData.cpp:216`）→ `device->CreateIBO(..., nullptr, ...)` | **无** | 同上 | 原始指针，`DestroyIBO` 自行销毁 |
+| 顶点管理器 IBO | `VertexDataManager.cpp:159` → `device->CreateIBO(index_type, ibo_size)`（allocator 变体走 `CreateAllocatorIBO`） | **无** | 由使用方的写入路径决定 | 分配器句柄或原始指针 |
+| DeviceBuffer（句柄登记） | `BufferManager::RegisterDeviceBuffer`（`src/SceneGraph/module/BufferManager.cpp:486`） | 由调用方创建时决定 | 调用方写入（多为 GPU 计算写入） | 调用方持有 `DeviceBuffer*` + 句柄 |
+| 字体数据源 | `AcquireFontSourceHandle` → `FontSourceCache` | 字体对象 | 数据源自身 | 缓存长期保留身份；`FontSource` 聚合体借用，可多方共享 |
+
+### 7.2 被撤回的结论
+
+- **「DeviceBuffer 句柄路径没有生产调用方」不成立**：`RegisterDeviceBuffer` 在
+  `src/ecs/support/cull/` 有 33 处生产调用（`GPUCullSystem.cpp` 17、`ClusterCutProbe.cpp` 9、
+  `ClusterWorkItemGen.cpp` 6、`PartHistoryVisibilityBuffer.cpp` 1）。没有生产调用方的是
+  `BufferManager::CreateDeviceBuffer`（管理器侧创建），两者不是一回事。
+- **「几何 IBO 是唯一有生产调用方的句柄路径」不成立**：见上表，IBO 之外还有 33 处
+  `RegisterDeviceBuffer`；而且 IBO 自身有 3 条独立创建路径。
+- **「唯一 owner」不成立（作为试点判据）**：生产上 IBO 与 DeviceBuffer 都由一个管理器持句柄，
+  但消费方通过用途集合/借用读取；字体缓存则明确是「缓存保活 + 多方借用」。判定试点
+  不能只看「创建者唯一」，必须看真实消费方的记录方式。
+
+### 7.3 对 C06 的意义（拆成三条最小接线）
+
+| 需要的证据 | 落点 | 依据 |
 |---|---|---|
-| IBO（`BufferManager::CreateIBO` → `BufferHandle`） | 分配独立 ✔；有真实生产调用方 ✔；唯一 owner = `buffer_slots` ✔；**内容来源 ✘**（`IndexBuffer` 只留 type/stride/count） | **选定**：先补 CPU 镜像与版本 |
-| 独立 `DeviceBuffer`（`CreateDeviceBuffer` 句柄工厂） | 分配独立 ✔；但**当前没有任何生产调用方**（只有测试与工厂内部），且常见路径每帧重写 | 拒绝：为试点硬造消费方，等于先写一个新功能再验证机制 |
-| GlobalSSBO 模板行 | 共享池内偏移，非独立分配；内容版本为池级 | 拒绝（见 §1、§2 修订） |
-| VAB / StagedBuffer / ReBarBuffer | 池段复用未对账 | 拒绝：归 C16 |
+| 持有份额与最后归还事务 | 字体缓存 + `FontSource` 聚合体（缓存保活一份份额，聚合体各持一份借用/份额） | 真实多方共享，且已有借用/释放路径 |
+| 逐资源用途与队列完成 | 一条既有 `FrameSubmission`/`ResourceUseSet` 命令路径（上传队列已在使用） | 生产链路已存在，只需把资源键接上 |
+| 内容版本与可恢复来源 | IBO 创建后写入路径（`ReadIndicesData` → `Write`） | 内容权威在写入者，不在创建者 |
 
-### 试点必须先补的来源（C11/C12 的实施前提）
+这些落点**不要求**先完成 C11/C12/C20 的整类迁移，也不要求同一路径同时覆盖三项。
 
-1. 在 IBO 的 owner 载荷（或紧邻的 `BufferContentSource`）保存**创建时提交的索引字节**与 `content_version`；`CreateIBO(..., const void *data, ...)` 提供数据时捕获，缺数据时明确标为 `NoSource`。
-2. 任何后续写入/重传都必须推进版本；没有写入路径的 IBO 只读。
-3. `ContentSource` 与 GPU 载荷分开记账：卸载只丢 GPU 分配，CPU 镜像与版本保留；恢复用同一版本重传。
-4. 若上游几何能证明可确定性重建（C40），可把 `FromSource` 指向几何重建而不保留字节；这属于 C40 的证明，试点不预设。
+## 8. 正式选择（C10，C06 之后）
 
-### 明确不选的理由摘要
-
-- 不选 `DeviceBuffer`：句柄工厂在生产中无人调用，选它会把「验证生命周期机制」变成「新增一条生产路径」。
-- 不选模板行/池段：共享分配与池级版本无法支撑「同身份卸载→恢复最新内容」的判定。
-
-### 试点仍缺的证据（不得宣称已完成）
-
-- 真实 GPU 卸载/恢复与重绑定：C12。
-- 索引内容上游来源与几何重建能力：C40。
-- 多队列完成与无帧关闭：C11 + C03 的真实用途接线。
+C10 在 C06 完成后按下节条件重新比较并记录正式结论。当前**没有**正式试点：
+早先的「选择几何 IBO」只是在当时可见证据下的初步倾向，且「内容来源」一步已被证明
+不能靠创建期捕获解决（生产路径创建时传 `nullptr`）。
 
