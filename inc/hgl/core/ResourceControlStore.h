@@ -185,6 +185,7 @@ namespace hgl
         bool inject_acquire_failure = false;
         bool inject_free_reserve_failure = false;
         bool inject_pending_reserve_failure = false;
+        bool inject_pending_commit_failure = false;   ///< 模拟「已预留但入表失败」
 
         /// 最后一份借用归还并交出载荷时调用（在归还线程执行，不得分配）。
         /// 用于让所有者在「借用归还」这一事实发生时立即收割，不依赖后续帧。
@@ -357,14 +358,16 @@ namespace hgl
             return recorded == expected_device_generation;
         }
 
-        /// 测试专用故障注入（三个独立分配点）。传入 false 恢复。
+        /// 测试专用故障注入（各独立分配点）。传入 false 恢复。
         void SetFaultInjectionForTesting(const bool acquire_failure,
                                          const bool free_reserve_failure,
-                                         const bool pending_reserve_failure) noexcept
+                                         const bool pending_reserve_failure,
+                                         const bool pending_commit_failure = false) noexcept
         {
             inject_acquire_failure        = acquire_failure;
             inject_free_reserve_failure   = free_reserve_failure;
             inject_pending_reserve_failure = pending_reserve_failure;
+            inject_pending_commit_failure  = pending_commit_failure;
         }
 
         /**
@@ -984,6 +987,27 @@ namespace hgl
         }
 
         /**
+         * 身份已失效、释放已请求，但载荷仍挂在槽位上的数量（只读）。
+         *
+         * 这里包括「借用已全部归还、但载荷未能进入推迟表」的槽位：它既不在
+         * `live_count`（身份已失效）也不在 `pending_released`（还没入表），只有
+         * 这个计数能看见。关闭/重建存储前必须为 0，否则责任会被静默丢掉。
+         */
+        uint32 UnsettledReleaseCount() const noexcept
+        {
+            uint32 count = 0;
+
+            for (int i = 0; i < SlotCount(); ++i)
+            {
+                const Slot &slot = At(i);
+                if (!slot.alive && slot.release_pending)
+                    ++count;
+            }
+
+            return count;
+        }
+
+        /**
          * 指定身份当前未归还的借用数（0 = 未被借用，也包含「身份无效/已失效」）。
          *
          * 用途：所有者要在**不改变任何状态**的前提下判定「这条载荷能否物理销毁」。
@@ -1450,6 +1474,13 @@ namespace hgl
         /// @return false = 载荷未能入表，`release_pending` 与载荷原样保留
         bool CompletePendingRelease(Slot &slot, const uint32 index) noexcept
         {
+            if (inject_pending_commit_failure)
+            {
+                // 已预留容量却仍入表失败：槽位必须原样保留，等重试入口结算。
+                ++stats.reject_count;
+                return false;
+            }
+
             if (slot.payload)
             {
                 try

@@ -1080,6 +1080,23 @@ namespace
     // 换掉存储就会把仍在世的身份、未归还的借用或待取走的推迟载荷直接丢掉。
     void TestResetStoreRequiresQuiescence()
     {
+        // (0) 身份域还开着就不得换存储：旧域里仍在册的身份会失去唯一权威
+        {
+            GeoMap map; InitMap(map);
+            Payload payload;
+            const GeometryHandle handle = map.Acquire(&payload);
+
+            Payload *out = nullptr;
+            Check(map.ReleaseSlot(handle, out) == GeoMap::ReleaseResult::Released,
+                  "B23 前置：无借用时必须交出载荷");
+
+            Check(!map.ResetStore(), "B23 旧域仍在世时必须拒绝重建");
+
+            Check(GetResourceDomainRegistry().MarkClosed(map.GetDomain()),
+                  "B23 前置：关闭旧域");
+            Check(map.ResetStore(), "B23 旧域关闭且静默后必须允许重建");
+        }
+
         // (1) 借用未归还 / 仍有在世身份
         {
             GeoMap map; InitMap(map);
@@ -1095,6 +1112,9 @@ namespace
             Payload *out = nullptr;
             Check(map.ReleaseSlot(handle, out) == GeoMap::ReleaseResult::Released && out == &payload,
                   "B23 前置：无借用时必须交出载荷");
+
+            Check(GetResourceDomainRegistry().MarkClosed(map.GetDomain()),
+                  "B23 前置：关闭旧域");
 
             Check(map.ResetStore(), "B23 静默后必须允许重建");
             Check(map.BindDomain(GetResourceDomainRegistry().Allocate(
@@ -1122,7 +1142,52 @@ namespace
             Check(taken.GetCount() == 1 && taken[0] == &payload,
                   "B23 前置：取走的必须正是原载荷");
 
+            Check(GetResourceDomainRegistry().MarkClosed(map.GetDomain()),
+                  "B23 前置：关闭旧域");
+
             Check(map.ResetStore(), "B23 取走推迟载荷后必须允许重建");
+        }
+
+        // (3) 借用已全部归还、但载荷未能进入推迟表（入表失败）⇒ 不得重建
+        {
+            GeoMap map; InitMap(map);
+            Payload payload;
+            const GeometryHandle handle = map.Acquire(&payload);
+
+            {
+                GeoBorrow borrow(map, handle);
+
+                Payload *out = nullptr;
+                Check(map.ReleaseSlot(handle, out) == GeoMap::ReleaseResult::DeferredUses,
+                      "B23 前置：有借用时必须推迟释放");
+
+                map.SetFaultInjectionForTesting(false, false, false, true);  // 已预留但入表失败
+                borrow.Reset();                                            // 最后归还：入表失败
+                map.SetFaultInjectionForTesting(false, false, false, false);
+
+                Check(map.PendingReleaseCount() == 0,
+                      "B23 前置：入表失败时推迟表必须为空");
+                Check(map.UnsettledReleaseCount() == 1,
+                      "B23 入表失败的槽位必须被单独计数");
+                Check(map.GetStats().pending_release_stalled == 1,
+                      "B23 入表失败必须可诊断");
+            }
+
+            Check(GetResourceDomainRegistry().MarkClosed(map.GetDomain()),
+                  "B23 前置：关闭旧域");
+
+            Check(!map.ResetStore(),
+                  "B23 零借用但仍挂着载荷时必须拒绝重建（否则责任被静默丢掉）");
+
+            Check(map.RetryPendingReleases() == 1, "B23 重试必须把该载荷结算入表");
+            Check(map.UnsettledReleaseCount() == 0, "B23 重试后不得仍有未结算槽位");
+
+            ValueArray<Payload *> taken;
+            map.TakePendingReleased(taken);
+            Check(taken.GetCount() == 1 && taken[0] == &payload,
+                  "B23 重试结算的必须正是原载荷");
+
+            Check(map.ResetStore(), "B23 责任结清后必须允许重建");
         }
     }
 

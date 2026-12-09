@@ -351,10 +351,23 @@ namespace hgl
             {
                 const typename Store::Stats old_stats = store->GetStats();
 
+                // 旧域必须已经被判定关闭：身份域还开着就换存储，等于让仍在册的
+                // 身份失去唯一权威，之后既查不到也无法宣告失效。
+                const uint64 old_domain = store->GetDomain();
+
+                if (old_domain != 0)
+                {
+                    ResourceDomainInfo old_info;
+                    if (!GetResourceDomainRegistry().Query(old_domain, old_info) ||
+                        old_info.state != ResourceDomainState::Closed)
+                        return false;
+                }
+
                 if (old_stats.live_count != 0 ||
                     old_stats.borrowed_count != 0 ||
                     old_stats.reserved_count != 0 ||
                     store->PendingReleaseCount() != 0 ||
+                    store->UnsettledReleaseCount() != 0 ||   // 入表失败、零借用但仍挂着的载荷
                     PendingReleaseTaskCount() != 0)
                     return false;
             }
@@ -725,6 +738,9 @@ namespace hgl
         /// 是否仍有可结算但未交给所有者的工作（只读）。
         bool HasSettleableWork() const noexcept { return store->HasSettleableWork(); }
 
+        /// 身份已失效但载荷仍挂在槽位上的数量（含入表失败的重试项）。
+        uint32 UnsettledReleaseCount() const noexcept { return store->UnsettledReleaseCount(); }
+
         using PendingRelease = typename Store::PendingRelease;
 
         void TakePendingReleaseRecords(ValueArray<PendingRelease> &out)
@@ -796,11 +812,13 @@ namespace hgl
         /// 测试专用故障注入（委托控制存储）。
         void SetFaultInjectionForTesting(const bool acquire_failure,
                                          const bool free_reserve_failure,
-                                         const bool pending_reserve_failure) noexcept
+                                         const bool pending_reserve_failure,
+                                         const bool pending_commit_failure = false) noexcept
         {
             store->SetFaultInjectionForTesting(acquire_failure,
                                                free_reserve_failure,
-                                               pending_reserve_failure);
+                                               pending_reserve_failure,
+                                               pending_commit_failure);
         }
     };
 }//namespace hgl
