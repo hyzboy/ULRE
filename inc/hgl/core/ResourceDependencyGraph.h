@@ -620,6 +620,27 @@ namespace hgl
         }
 
         /**
+         * 与 `Add` 相同，但在**同一串行化边界内**返回本次登记后的变更序号。
+         *
+         * 用途：并发边界验证与诊断。`Add` 返回后再调 `MutationSequence()` 是两次
+         * 独立取锁，期间其他线程的边变更会插进来，调用方无法判断这次成功发生在
+         * 某个边界之前还是之后。本入口把登记结果与序号放在同一次持锁中取得，
+         * 于是 `out_mutation_seq > boundary` 当且仅当本次成功登记严格发生在边界之后。
+         *
+         * @return 与 `Add` 相同（幂等成功也算 true）
+         */
+        bool AddWithSequence(const ResourceRef dependent,
+                             const ResourceRef dependency,
+                             const char *reason,
+                             uint64 &out_mutation_seq) noexcept
+        {
+            hgl::MutexLock lock(&serial);
+            const int result = Register(dependent, dependency, reason, false);
+            out_mutation_seq = mutation_seq;
+            return result >= 0;
+        }
+
+        /**
          * 登记事务的依赖边**预检 + 容量预留**：一条边也不产生。
          *
          * `dependent` 允许是尚未提交的预留身份（它此刻还探不活），故只做结构、

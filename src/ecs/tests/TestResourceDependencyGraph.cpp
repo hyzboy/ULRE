@@ -918,12 +918,15 @@ namespace
         {
             while (stop->load() == 0)
             {
-                if (!graph->Add(dependent, dependency, "churn"))
+                // 登记结果与变更序号必须在**同一串行化边界**内取得。若像早先那样
+                // 先 Add 再 MutationSequence，两次取锁之间可能插入别的线程的边变更，
+                // 序号既可以虚高（误报违规）也可以被后续边界掩盖（漏报）。
+                uint64 committed = 0;
+
+                if (!graph->AddWithSequence(dependent, dependency, "churn", committed))
                     continue;
 
-                // 登记成功后再读变更序号：与 Add 同一边界内取到的值必然 ordering 正确。
-                const uint64 committed = graph->MutationSequence();
-                const uint64 claimed   = boundary->load();
+                const uint64 claimed = boundary->load();
 
                 if (claimed != 0 && committed > claimed)
                     violations->fetch_add(1);
@@ -942,6 +945,7 @@ namespace
         ResourceDependencyGraph graph;
 
         const ResourceRef tpl = f.Template();
+        const ResourceRef recipe = f.Recipe();
         const ResourceRef geo = f.Geometry();
 
         atom_uint stop {0};
@@ -949,9 +953,13 @@ namespace
         atom_uint violations {0};
         atom_uint successful {0};
 
-        ClaimRaceChurn churn(graph, tpl, geo, stop, boundary, violations, successful);
+        // 两个独立的抖动线程，制造真正的多写者交错：早先的「Add 后再取序号」
+        // 在单写者下只是碰巧成立，多写者会同时造成误报和漏报。
+        ClaimRaceChurn churn_a(graph, tpl, geo, stop, boundary, violations, successful);
+        ClaimRaceChurn churn_b(graph, recipe, geo, stop, boundary, violations, successful);
 
-        Check(churn.Start(), "P22 抖动线程必须启动");
+        Check(churn_a.Start(), "P22 抖动线程 A 必须启动");
+        Check(churn_b.Start(), "P22 抖动线程 B 必须启动");
         SleepSecond(0.02);
 
         uint64 serial = 0;
@@ -965,7 +973,8 @@ namespace
 
         SleepSecond(0.05);
         stop.store(1);
-        Check(churn.Join(30.0), "P22 抖动线程必须在限定时间内结束");
+        Check(churn_a.Join(30.0), "P22 抖动线程 A 必须在限定时间内结束");
+        Check(churn_b.Join(30.0), "P22 抖动线程 B 必须在限定时间内结束");
 
         Check(violations.load() == 0, "P22 受理关闭后不得再有任何依赖登记成功");
         Check(successful.load() > 0, "P22 前置：抖动必须真的登记过边");
