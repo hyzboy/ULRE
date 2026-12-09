@@ -642,6 +642,9 @@ add_ecs_test(TestBufferHandleLifecycle tests/TestBufferHandleLifecycle.cpp)
 # 生命周期编译期栅栏：共享顶点池不可被业务层构造/销毁，借用入口仍可用。
 add_ecs_test(TestLifecycleCompileFence tests/TestLifecycleCompileFence.cpp)
 
+# 生命周期顺序不变量（源码级门禁）：ECS 先拆实体后销系统、退休时钟先解绑再清队列。
+add_ecs_test(TestLifecycleOrderInvariants tests/TestLifecycleOrderInvariants.cpp)
+
 # 模型模板行号句柄化（P2-3）：ABA 防护 + 旧语义行号路径不变。
 add_ecs_test(TestModelTemplateHandleLifecycle tests/TestModelTemplateHandleLifecycle.cpp)
 
@@ -2114,6 +2117,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestBufferHandleLifecycle
         PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 60)
+
+    # 生命周期顺序不变量（源码级门禁，无设备）
+    add_test(
+        NAME TestLifecycleOrderInvariants
+        COMMAND TestLifecycleOrderInvariants
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestLifecycleOrderInvariants
+        PROPERTIES LABELS "ecs;lifecycle;order" TIMEOUT 60)
 
     # 模型模板行号句柄化（P2-3）
     add_test(

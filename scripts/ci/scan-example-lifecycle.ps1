@@ -113,6 +113,12 @@ $script:Categories = @(
         Note    = '业务层调用管理器销毁入口；模块由 GraphModuleManager 统一释放'
     }
     [pscustomobject]@{
+        Id      = 'geometry_add_of_registry_owned'
+        Pattern = '->Add\s*\('
+        Note    = '把 GetGeometry 返回的注册表持有几何又交给 GeometryManager::Add（双重所有权）'
+        Special = 'geometry_add'
+    }
+    [pscustomobject]@{
         Id      = 'geometry_delete'
         Pattern = '\bdelete\s*(\[\s*\])?\s*(geometry|geo)\b'
         Note    = '直接销毁几何对象；所有权应归 GeometryAssetRegistry'
@@ -217,12 +223,47 @@ foreach ($file in $sourceFiles) {
     $stripped = Remove-SourceComments $raw
     $lines = $stripped -split "`n"
 
+    # 本文件里「由 GetGeometry(...) 赋值」的表达式集合（用于 geometry_add 规则）
+    $registryOwned = @{}
+    foreach ($m in [regex]::Matches($stripped, '([A-Za-z_][\w.>\-]*)\s*=\s*GetGeometry\s*\(')) {
+        $registryOwned[$m.Groups[1].Value] = $true
+    }
+
     for ($i = 0; $i -lt $lines.Length; $i++) {
         $line = $lines[$i]
         if ([string]::IsNullOrWhiteSpace($line)) { continue }
 
         foreach ($cat in $script:Categories) {
             if ($cat.RequireRegistry -and ($line -notmatch 'Registry')) { continue }
+
+            if ($cat.Special -eq 'geometry_add') {
+                $add = [regex]::Match($line, '->Add\s*\(\s*([A-Za-z_][\w.>\-]*)\s*\)')
+                if (-not $add.Success) { continue }
+
+                $arg = $add.Groups[1].Value
+                $isRegistryOwned = $false
+                foreach ($expr in $registryOwned.Keys) {
+                    if ($arg -eq $expr -or $arg.EndsWith('.' + $expr) -or $expr.EndsWith('.' + $arg)) {
+                        $isRegistryOwned = $true
+                        break
+                    }
+                }
+                if (-not $isRegistryOwned) { continue }
+
+                $snippet = $line.Trim()
+                if ($snippet.Length -gt 180) { $snippet = $snippet.Substring(0, 180) + '…' }
+
+                $batch = if ($script:BatchMap.ContainsKey($rel)) { $script:BatchMap[$rel] } else { '' }
+                $findings.Add([pscustomobject]@{
+                        file     = $rel
+                        line     = $i + 1
+                        category = $cat.Id
+                        snippet  = $snippet
+                        batch    = $batch
+                        note     = $cat.Note
+                    })
+                continue
+            }
 
             $m = [regex]::Match($line, $cat.Pattern)
             if (-not $m.Success) { continue }
