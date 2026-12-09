@@ -45,16 +45,48 @@ namespace hgl
 
         ResourceDependencyGraph *graph = nullptr;
 
+        /**
+         * 图的寿命信标。裸指针无法回答「图是否已经析构」，而准入对象常常比
+         * 一次调用活得更久（管理器的成员），所以每次解引用前必须能证明图仍在世。
+         *
+         * 信标只覆盖**顺序**关系：图已析构 ⇒ 信标指针被置空 ⇒ 全部入口拒绝。
+         * 它不钉住图；若别的线程并发销毁图，仍须由外部寿命契约禁止
+         * （销毁图前先停止调用并等待使用者退出）。
+         */
+        SharedPtr<ResourceDependencyGraphCookie> lifetime;
+
+        bool GraphProvenAlive() const noexcept
+        {
+            return graph && lifetime && lifetime->graph == graph;
+        }
+
     public:
 
         ResourceUnloadAdmission() = default;
 
         explicit ResourceUnloadAdmission(ResourceDependencyGraph &dependency_graph)
-            : graph(&dependency_graph) {}
-
-        void Bind(ResourceDependencyGraph &dependency_graph) noexcept
         {
-            graph = &dependency_graph;
+            Bind(dependency_graph);
+        }
+
+        /**
+         * 绑定依赖图并取得寿命信标。
+         *
+         * @return false = 信标分配失败（或复用了别的图）：此时本对象保持未绑定，
+         *         全部入口 fail-closed，不会解引用未经验证的地址。
+         */
+        bool Bind(ResourceDependencyGraph &dependency_graph) noexcept
+        {
+            if (graph && graph != &dependency_graph)
+                return false;
+
+            SharedPtr<ResourceDependencyGraphCookie> shared = dependency_graph.ShareLifetime();
+            if (!shared)
+                return false;
+
+            graph    = &dependency_graph;
+            lifetime = shared;
+            return true;
         }
 
         /**
@@ -64,7 +96,7 @@ namespace hgl
          */
         uint32 Prepare(const ResourceRef target, UnloadAdmission &out_result) const noexcept
         {
-            if (!graph || !target.IsValid())
+            if (!GraphProvenAlive() || !target.IsValid())
             {
                 out_result = UnloadAdmission::InvalidTarget;
                 return 0;
@@ -92,7 +124,7 @@ namespace hgl
         UnloadAdmission Commit(const ResourceRef target,
                                const uint32 prepared_dependents) const noexcept
         {
-            if (!graph || !target.IsValid())
+            if (!GraphProvenAlive() || !target.IsValid())
                 return UnloadAdmission::InvalidTarget;
 
             const ResourceDependencyGraph::DependencySet snapshot = graph->SnapshotDependents(target);
@@ -116,7 +148,7 @@ namespace hgl
         ResourceDependencyGraph::DependencySet PrepareSet(const ResourceRef target,
                                                           UnloadAdmission &out_result) const noexcept
         {
-            if (!graph)
+            if (!GraphProvenAlive())
             {
                 out_result = UnloadAdmission::InvalidTarget;
                 return ResourceDependencyGraph::DependencySet();
@@ -144,7 +176,7 @@ namespace hgl
         UnloadAdmission CommitSet(const ResourceRef target,
                                   const ResourceDependencyGraph::DependencySet &prepared) const noexcept
         {
-            if (!graph || !prepared.valid)
+            if (!GraphProvenAlive() || !prepared.valid)
                 return UnloadAdmission::InvalidTarget;
 
             const ResourceDependencyGraph::DependencySet current =
@@ -163,7 +195,7 @@ namespace hgl
         /// 解除一条依赖后是否可重试：只剩 0 个依赖者才允许卸载。
         bool CanRetryAfterRelease(const ResourceRef target) const noexcept
         {
-            if (!graph || !target.IsValid())
+            if (!GraphProvenAlive() || !target.IsValid())
                 return false;
             const ResourceDependencyGraph::DependencySet snapshot = graph->SnapshotDependents(target);
             return snapshot.valid && snapshot.count == 0;
@@ -178,8 +210,9 @@ namespace hgl
          */
         bool TryClose() noexcept
         {
-            if (!graph)
-                return true;
+            // 未绑定或图已析构：不能解引用，也不能假装「可以关闭」。
+            if (!GraphProvenAlive())
+                return false;
 
             return graph->TryCloseAdmitted();
         }
@@ -196,7 +229,7 @@ namespace hgl
         {
             out.Clear();
 
-            if (!graph)
+            if (!GraphProvenAlive())
                 return 0;
 
             const ResourceDependencyGraph::Boundary boundary(graph);

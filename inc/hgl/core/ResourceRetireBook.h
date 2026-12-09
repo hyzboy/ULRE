@@ -29,9 +29,10 @@
  *
  * 线程契约：与 `ResourceControlStore` 一致，只在拥有者线程调用（单写者）。
  * 本类不加锁；跨线程只允许投递请求，由拥有者线程执行受理与泵动。
- * 寿命信标只证明「这一次调用期间图仍在世」：若图可以被别的线程并发销毁，
- * 本类的准入查询（内部 `ResourceUnloadAdmission` 持有自己的裸指针）仍会踩空。
- * 因此图的生命周期必须长于簿，且销毁图时不得与受理/泵动并发。
+ * 寿命契约：信标只能证明图**此刻尚未析构**（顺序关系），它不钉住图。
+ * 因此图的生命周期必须长于簿与准入对象，销毁图前必须先停止调用并等待使用者
+ * 退出；并发销毁图属于契约违背，不能靠本类检测。`ResourceUnloadAdmission`
+ * 同样持有信标，图的顺序析构会让它的全部入口 fail-closed。
  *
  * 容量：默认 1024 条。容量满 ⇒ `RejectedCapacity`，不产生半条记录。
  *
@@ -243,7 +244,10 @@ namespace hgl
             if (!shared)
                 return false;
 
-            admission.Bind(dependency_graph);
+            // 准入查询也要能证明图在世；它的信标分配失败同样按「无法证明」拒绝绑定。
+            if (!admission.Bind(dependency_graph))
+                return false;
+
             graph    = &dependency_graph;
             lifetime = shared;
             return true;

@@ -538,6 +538,44 @@ namespace
               "A15 登记成功数必须与并发轮数一致");
         Check(graph.GetStats().edge_count == 0, "A15 结束后不得残留边");
     }
+    // ── A16：图先析构后准入必须 fail-closed，不得解引用悬空指针 ───────────
+    void TestAdmissionRejectsDestroyedGraph()
+    {
+        Fixture f;
+        const ResourceRef geo = f.Geometry();
+
+        ResourceUnloadAdmission admission;
+
+        {
+            ResourceDependencyGraph graph;
+            Check(admission.Bind(graph), "A16 前置：绑定图并取得寿命信标");
+
+            UnloadAdmission alive_result = UnloadAdmission::InvalidTarget;
+            const ResourceDependencyGraph::DependencySet alive =
+                admission.PrepareSet(geo, alive_result);
+            Check(alive_result == UnloadAdmission::Allowed && alive.valid,
+                  "A16 前置：图在世时准入必须正常");
+        }
+
+        // 图已析构：信标里的指针被置空，所有入口必须拒绝而不是踩空。
+        UnloadAdmission result = UnloadAdmission::Allowed;
+        const ResourceDependencyGraph::DependencySet dead = admission.PrepareSet(geo, result);
+
+        Check(result == UnloadAdmission::InvalidTarget, "A16 图析构后准备阶段必须拒绝");
+        Check(!dead.valid, "A16 图析构后不得返回有效快照");
+        Check(admission.Commit(geo, 0) == UnloadAdmission::InvalidTarget,
+              "A16 图析构后提交必须拒绝");
+        Check(admission.CommitSet(geo, dead) == UnloadAdmission::InvalidTarget,
+              "A16 图析构后身份级提交必须拒绝");
+        Check(!admission.CanRetryAfterRelease(geo), "A16 图析构后不得报告可重试");
+        Check(!admission.TryClose(), "A16 图析构后不得假装可以关闭");
+
+        ValueArray<ResourceRef> order;
+        Check(admission.BuildUnloadOrder(order) == 0, "A16 图析构后不得给出卸载顺序");
+
+        ResourceDependencyGraph other;
+        Check(!admission.Bind(other), "A16 已绑定的准入不得改绑其他图");
+    }
 }//namespace
 
 int main()
@@ -558,6 +596,7 @@ int main()
     TestUnloadOrderIsExecutable();
     TestForcedTeardownIsAttributable();
     TestSnapshotIsAtomicUnderChurn();
+    TestAdmissionRejectsDestroyedGraph();
 
     if (g_failed != 0)
     {
