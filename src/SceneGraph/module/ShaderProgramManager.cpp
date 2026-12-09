@@ -1,4 +1,5 @@
 #include<hgl/graph/module/ShaderProgramManager.h>
+#include<hgl/graph/module/ComputePipelineRetirementClose.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKObjectNameBuilder.h>
 #include<hgl/vk/VKShaderProgram.h>
@@ -314,30 +315,28 @@ void ShaderProgramManager::Release()
             const VulkanDevAttr *attr=device?device->GetDevAttr():nullptr;
             ValueArray<DeferredRetirementQueue::Record> pending;
 
-            if (!device || !attr || !device->IsQuiesceProven())
-            {
-                GLogError(u8"[ShaderProgramManager] compute retirement retained: device quiesce not proven");
-                queued_settled=false;
-            }
-            else
-            {
-                for (const auto &record:compute_pipeline_retirement_.GetRecords())
-                {
-                    if (record.token.device_generation!=attr->device_generation)
-                    {
-                        GLogError(u8"[ShaderProgramManager] compute retirement retained: foreign device token");
-                        queued_settled=false;
-                        break;
-                    }
-                }
+            const detail::ComputeRetirementCloseDrainResult drain_result =
+                detail::DrainComputeRetirementQueueAtClose(
+                    compute_pipeline_retirement_,
+                    device && device->IsQuiesceProven(),
+                    attr ? attr->device_generation : 0,
+                    pending);
 
-                if (queued_settled && !compute_pipeline_retirement_.Drain(pending))
-                {
+            switch (drain_result)
+            {
+                case detail::ComputeRetirementCloseDrainResult::DeviceNotQuiesced:
+                    GLogError(u8"[ShaderProgramManager] compute retirement retained: device quiesce not proven");
+                    queued_settled=false;
+                    break;
+                case detail::ComputeRetirementCloseDrainResult::ForeignDeviceGeneration:
+                    GLogError(u8"[ShaderProgramManager] compute retirement retained: foreign device token");
+                    queued_settled=false;
+                    break;
+                case detail::ComputeRetirementCloseDrainResult::Pumping:
                     GLogError(u8"[ShaderProgramManager] compute retirement retained: retirement pump is active");
                     queued_settled=false;
-                }
-                else if (queued_settled)
-                {
+                    break;
+                case detail::ComputeRetirementCloseDrainResult::Drained:
                     // Queue wrappers may already be gone. Device quiescence, not a
                     // fabricated per-submission completion, authorizes these callbacks.
                     for (const auto &record:pending)
@@ -345,7 +344,7 @@ void ShaderProgramManager::Release()
 
                     GLogNotice(u8"[ShaderProgramManager] released %d quiesced compute retirements",
                                pending.GetCount());
-                }
+                    break;
             }
         }
 

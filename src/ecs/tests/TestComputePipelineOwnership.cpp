@@ -16,8 +16,10 @@
 // 运行：`TestComputePipelineOwnership`，退出码 0 = 全部通过；非零 = 失败阶段号。
 
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ManagedResource.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/graph/module/ComputePipelineRetirementClose.h>
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
@@ -131,6 +133,7 @@ namespace
 
     // ── CP-2 管理器与消费者契约 ─────────────────────────────────────────
     void TestManagerContract(const AnsiString &hdr, const AnsiString &cpp,
+                             const AnsiString &drain_helper,
                              const AnsiString &cull_cpp,
                              const AnsiString &probe_cpp,
                              const AnsiString &gen_cpp)
@@ -167,12 +170,14 @@ namespace
         Check(close_at != nullptr, "CP-2 Release 用原子关闭+移交回收 compute 管线");
         Check(close_at && module_at && close_at < module_at,
               "CP-2 管线必须先于 ShaderModule 回收");
-        const char *drain_at=release_at?strstr(release_at,"compute_pipeline_retirement_.Drain(pending)"):nullptr;
-        const char *quiesce_at=release_at?strstr(release_at,"!device->IsQuiesceProven()"):nullptr;
-        const char *device_check=release_at?strstr(release_at,"record.token.device_generation!=attr->device_generation"):nullptr;
-        Check(quiesce_at && device_check && drain_at && close_at
-              && quiesce_at<drain_at && device_check<drain_at && drain_at<close_at,
-              "CP-2 queued compute retirement drains only after quiesce and device identity checks");
+        Check(strstr(cpp.c_str(), "#include<hgl/vk/pipeline/VKComputePipeline.h>") != nullptr,
+              "CP-2 删除 ComputePipeline 前必须包含完整定义，确保执行其 Vulkan 析构");
+        Check(release_at && strstr(release_at, "device->IsQuiesceProven()")
+              && strstr(release_at, "DrainComputeRetirementQueueAtClose("),
+              "CP-2 close drain 必须绑定设备静默证明");
+        Check(strstr(drain_helper.c_str(), "record.token.device_generation != device_generation")
+              && strstr(drain_helper.c_str(), "queue.Drain(out)"),
+              "CP-2 drain helper 必须拒绝异代设备记录并在成功时才清队列");
 
         Check(SegmentContains(cpp, "bool ShaderProgramManager::DestroyComputePipeline(", "\n}",
                               "BorrowCountOf(handle) != 0"),
@@ -334,18 +339,78 @@ namespace
             Check(destroyed == 2, "CP-3 B 由独立收割销毁");
         }
     }
+
+    void TestComputeRetirementCloseDrainBehavior()
+    {
+        FakeRetireMap map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Pipeline)));
+        DeferredRetirementQueue queue;
+        FakeRetireRing ring(map, queue, false);
+
+        int destroyed = 0;
+        auto owner = ManagedResource<FakeRetireComputePipeline>::Create(&destroyed);
+        FakeRetireComputePipeline *payload = owner.Get();
+        const PipelineHandle handle = ring.Acquire(payload);
+        Check(handle.IsValid(), "CP-4 close drain 前置：退役环接管载荷");
+        if (!handle.IsValid())
+            return;
+
+        owner.Release();
+        const FakeRetireRing::RetireResult retire_result =
+            ring.RetireDetailed(handle, MakeComputeRetireToken(3), "close");
+        Check(retire_result == FakeRetireRing::RetireResult::Retired,
+              "CP-4 close drain 前置：真实载荷进入 deferred queue");
+        if (retire_result != FakeRetireRing::RetireResult::Retired)
+        {
+            ring.DiscardAll();
+            return;
+        }
+        Check(queue.PendingCount() == 1u && destroyed == 0,
+              "CP-4 queued payload 在 close drain 前仍存活");
+
+        ValueArray<DeferredRetirementQueue::Record> drained;
+        Check(detail::DrainComputeRetirementQueueAtClose(queue, false, 7u, drained)
+                  == detail::ComputeRetirementCloseDrainResult::DeviceNotQuiesced,
+              "CP-4 未证明设备静默必须拒绝 drain");
+        Check(queue.PendingCount() == 1u && drained.GetCount() == 0 && destroyed == 0,
+              "CP-4 静默未证明时记录和载荷均保留");
+
+        Check(detail::DrainComputeRetirementQueueAtClose(queue, true, 8u, drained)
+                  == detail::ComputeRetirementCloseDrainResult::ForeignDeviceGeneration,
+              "CP-4 异代设备凭据必须拒绝 drain");
+        Check(queue.PendingCount() == 1u && drained.GetCount() == 0 && destroyed == 0,
+              "CP-4 异代凭据拒绝不得清队列或销毁载荷");
+
+        Check(detail::DrainComputeRetirementQueueAtClose(queue, true, 7u, drained)
+                  == detail::ComputeRetirementCloseDrainResult::Drained,
+              "CP-4 同代且静默证明后允许 drain");
+        Check(queue.PendingCount() == 0u && drained.GetCount() == 1,
+              "CP-4 drain 应一次性取出唯一记录");
+        if (drained.GetCount() == 1 && drained[0].release)
+            drained[0].release(drained[0].owner, drained[0].payload);
+        Check(destroyed == 1, "CP-4 队列回调应恰好销毁一次");
+
+        ValueArray<DeferredRetirementQueue::Record> drained_again;
+        Check(detail::DrainComputeRetirementQueueAtClose(queue, true, 7u, drained_again)
+                  == detail::ComputeRetirementCloseDrainResult::Drained
+              && drained_again.GetCount() == 0 && destroyed == 1,
+              "CP-4 重复 drain 不得重复销毁");
+    }
 }//namespace
 
 int main(int, char **)
 {
     AnsiString hdr;
     AnsiString cpp;
+    AnsiString drain_helper;
     AnsiString cull_cpp;
     AnsiString probe_cpp;
     AnsiString gen_cpp;
 
     if (!ReadSource(OS_TEXT("inc/hgl/graph/module/ShaderProgramManager.h"), hdr)
         || !ReadSource(OS_TEXT("src/SceneGraph/module/ShaderProgramManager.cpp"), cpp)
+        || !ReadSource(OS_TEXT("inc/hgl/graph/module/ComputePipelineRetirementClose.h"), drain_helper)
         || !ReadSource(OS_TEXT("src/ecs/support/cull/GPUCullSystem.cpp"), cull_cpp)
         || !ReadSource(OS_TEXT("src/ecs/support/cull/ClusterCutProbe.cpp"), probe_cpp)
         || !ReadSource(OS_TEXT("src/ecs/support/cull/ClusterWorkItemGen.cpp"), gen_cpp))
@@ -355,9 +420,10 @@ int main(int, char **)
     }
 
     g_phase = 1; TestIdentityBorrowDeferral();
-    g_phase = 2; TestManagerContract(hdr, cpp, cull_cpp, probe_cpp, gen_cpp);
+    g_phase = 2; TestManagerContract(hdr, cpp, drain_helper, cull_cpp, probe_cpp, gen_cpp);
     g_phase = 3; TestComputeRetirementContract(hdr, cpp);
     g_phase = 4; TestComputeRetirementBehavior();
+    g_phase = 5; TestComputeRetirementCloseDrainBehavior();
 
     if (g_failed == 0)
     {
