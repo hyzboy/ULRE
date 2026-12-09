@@ -357,8 +357,13 @@ namespace hgl
 
                 if (old_domain != 0)
                 {
+                    // 必须查这个 Store 自己的权威后端：使用自定义 authority 的
+                    // Store 在全局表里根本查不到自己的域，旧实现会永远拒绝重建。
+                    const ResourceDomainRegistry *authority = store->GetDomainAuthority();
                     ResourceDomainInfo old_info;
-                    if (!GetResourceDomainRegistry().Query(old_domain, old_info) ||
+
+                    if (!authority ||
+                        !authority->Query(old_domain, old_info) ||
                         old_info.state != ResourceDomainState::Closed)
                         return false;
                 }

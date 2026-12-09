@@ -1164,6 +1164,37 @@ namespace
         map.SetBorrowReturnHook(nullptr, nullptr);
     }
 
+    // ── B26：重建必须查 Store 自己的权威，而不是全局域表 ────────────────
+    void TestResetStoreUsesStoreAuthority()
+    {
+        ResourceDomainRegistry authority;
+
+        GeoMap map;
+        Check(map.SetDomainAuthority(&authority), "B26 前置：设置自定义权威");
+        Check(map.BindDomain(authority.Allocate(
+                  ResourceDomainDesc::CpuOnly(ResourceKind::Geometry))),
+              "B26 前置：绑定自定义权威分配的域");
+
+        Payload payload;
+        const GeometryHandle handle = map.Acquire(&payload);
+        Check(handle.IsValid(), "B26 前置：登记必须成功");
+
+        Payload *out = nullptr;
+        Check(map.ReleaseSlot(handle, out) == GeoMap::ReleaseResult::Released && out == &payload,
+              "B26 前置：无借用时必须交出载荷");
+
+        // 旧域还开着：必须拒绝（这条在旧实现里也“碰巧”通过，因为全局表查不到）。
+        Check(!map.ResetStore(), "B26 自定义权威下旧域仍开时必须拒绝重建");
+
+        Check(authority.MarkClosed(map.GetDomain()), "B26 前置：关闭自定义权威的旧域");
+
+        // 旧实现查全局表恒失败 ⇒ 这里必然误拒；正确实现查 Store 自身权威。
+        Check(map.ResetStore(), "B26 必须按 Store 自身权威判定旧域已关闭");
+
+        const uint64 fresh = authority.Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        Check(fresh != 0 && map.BindDomain(fresh), "B26 重建后必须能绑定同一权威的新域");
+    }
+
     // ── B23：身份域重建必须可证明静默 ────────────────────────────────────
     // ResetStore 早先把「旧域已关闭、载荷已处置」当前置交给调用方自觉；一旦漏了，
     // 换掉存储就会把仍在世的身份、未归还的借用或待取走的推迟载荷直接丢掉。
@@ -1447,6 +1478,7 @@ int main()
     TestBorrowReturnHookConverges();
     TestDeepHookChainNeedsOwnerDrain();
     TestResetStoreRequiresQuiescence();
+    TestResetStoreUsesStoreAuthority();
     TestPendingReleaseVisitorSeesStalled();
 
     if (g_failed != 0)
