@@ -16,6 +16,10 @@ namespace hgl::graph
         if(!ptr)return;
 
         ref_object.Delete(ptr);
+
+        // 引用归零是退休阻塞解除的生产信号：自动推进，不要求业务方重试。
+        // 无待退休请求时立即返回（聚合体归还热路径）。
+        PumpFontSourceRetirement();
     }
 
     namespace

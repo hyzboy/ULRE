@@ -3,6 +3,8 @@
 #include<hgl/graph/font/FontSource.h>
 #include<hgl/log/Log.h>
 
+#include<hgl/core/ResourceDependencyGraph.h>
+
 namespace hgl::graph
 {
     FontDataSource *CreateFontSource(const Font &f);        //各平台独立提供
@@ -73,6 +75,33 @@ namespace hgl::graph
             static FontSourceCache cache;
             return cache;
         }
+
+        /**
+         * 字体退休状态（阶段 B08）。
+         *
+         * 依赖图只用于 `ResourceRetireBook` 的身份级准入；字体当前没有跨资源依赖边，
+         * 因此图内边数为 0，快照结论是“已观测且无依赖者”。
+         *
+         * 故意用函数内静态指针分配：缓存本身是进程级静态对象，聚合体归还
+         * （`RefRelease`）可能在静态析构阶段触发泵动；栈上静态的析构顺序不可控，
+         * 这里保留一个进程级对象以避免“图先死、簿后泵”的悬空。
+         */
+        struct FontRetireState
+        {
+            ResourceDependencyGraph graph;
+            ResourceRetireBook<FontSourceTag> book;
+
+            FontRetireState()
+            {
+                book.Bind(graph);
+            }
+        };
+
+        FontRetireState &GetFontRetireState()
+        {
+            static FontRetireState *state = new FontRetireState();
+            return *state;
+        }
     }//namespace
 
     FontHandle AcquireFontSourceHandle(const Font &f)
@@ -85,10 +114,12 @@ namespace hgl::graph
 
         if (cache.index.Get(f, cached))
         {
-            if (cache.slots.IsAlive(cached))
+            // Closing 的身份不再作为缓存命中：新持有者必须拿到新代际，
+            // 旧请求由待退休簿负责，不能靠“再命中一次”复活。
+            if (cache.slots.IsAlive(cached) && !IsFontSourceClosing(cached))
                 return cached;
 
-            // 已失效的身份（被释放/域已关）：摘掉后按 miss 重建。
+            // 已失效的身份（被释放/域已关/正在退休）：摘掉后按 miss 重建。
             cache.index.DeleteByKey(f);
         }
 
@@ -140,7 +171,10 @@ namespace hgl::graph
         if (!cache.index.Get(f, handle))
             return FontHandle();
 
-        return cache.slots.IsAlive(handle) ? handle : FontHandle();
+        if (!cache.slots.IsAlive(handle) || IsFontSourceClosing(handle))
+            return FontHandle();
+
+        return handle;
     }
 
     bool IsFontSourceHandleAlive(const FontHandle handle)
@@ -201,6 +235,128 @@ namespace hgl::graph
         GetFontSourceCache().DrainDeferred();
     }
 
+    // ── 阶段 B08：可靠退休 + 关闭准入 ────────────────────────────────────
+
+    bool IsFontSourceClosing(const FontHandle handle)
+    {
+        return handle.IsValid() && GetFontRetireState().book.IsClosing(handle);
+    }
+
+    namespace
+    {
+        /**
+         * 待退休执行器。
+         *
+         * - 身份已消亡 ⇒ `RejectedStale`（不误记完成）；
+         * - 仍被聚合体引用 ⇒ `Waiting`，记录保留，归还路径会再次触发；
+         * - 引用已归零 ⇒ 走既有 `ReleaseFontSource`：它是唯一的物理销毁权威，
+         *   借用阻塞时由其推迟表接管。
+         */
+        RetireExecuteStatus ExecuteFontSourceRetirement(void *, FontHandle handle, void *)
+        {
+            FontDataSource *current = ResolveFontSourceForDiagnostics(handle);
+
+            if (!current)
+                return RetireExecuteStatus::RejectedStale;
+
+            if (current->RefCount() > 0)
+                return RetireExecuteStatus::Waiting;
+
+            if (!ReleaseFontSource(handle))
+                return RetireExecuteStatus::Waiting;
+
+            return RetireExecuteStatus::Retired;
+        }
+    }//namespace
+
+    uint32 PumpFontSourceRetirement()
+    {
+        // 借用归还由槽表记录，但没有回调入口：每次泵动先收割已归还借用的载荷。
+        DrainFontSourceDestroy();
+
+        FontRetireState &state = GetFontRetireState();
+
+        if (state.book.PendingCount() == 0)
+            return 0;   // 聚合体归还热路径的零开销退出
+
+        const uint32 retired = state.book.Pump(nullptr, ExecuteFontSourceRetirement);
+
+        // 本次执行可能又产生推迟载荷（借用仍未归还则保留）。
+        DrainFontSourceDestroy();
+
+        return retired;
+    }
+
+    RetireAcceptStatus RequestReleaseFontSource(const FontHandle handle)
+    {
+        // 已消亡身份不是“待退休请求”：受理它只会留下一条永远无法执行的记录。
+        if (!IsFontSourceHandleAlive(handle))
+            return RetireAcceptStatus::RejectedInvalid;
+
+        const RetireAcceptStatus status = GetFontRetireState().book.Request(handle);
+
+        if (status == RetireAcceptStatus::Accepted ||
+            status == RetireAcceptStatus::AlreadyPending)
+            PumpFontSourceRetirement();
+
+        return status;
+    }
+
+    uint32 PendingFontSourceRetirementCount()
+    {
+        return GetFontRetireState().book.PendingCount();
+    }
+
+    uint32 AppendFontSourceLifecycleSnapshot(ResourceLifecycleSnapshotBuilder &builder)
+    {
+        FontSourceCache &cache = GetFontSourceCache();
+
+        // 只声明真的观测到的源；持有份额/GPU 证据/字节未接线 ⇒ 保持 Absent。
+        builder.SetCoverage(SnapshotSource::Lifecycle,    SnapshotCoverage::Complete);
+        builder.SetCoverage(SnapshotSource::Residency,    SnapshotCoverage::Complete);
+        builder.SetCoverage(SnapshotSource::Borrows,      SnapshotCoverage::Complete);
+        builder.SetCoverage(SnapshotSource::Dependencies, SnapshotCoverage::Complete);
+        builder.SetCoverage(SnapshotSource::Retirement,   SnapshotCoverage::Complete);
+
+        uint32 added = 0;
+
+        for (auto &kv : cache.index)
+        {
+            const FontHandle handle = kv.second;
+
+            if (!handle.IsValid() || !cache.slots.IsAlive(handle))
+                continue;
+
+            ResourceLifecycleRow row;
+            row.ref      = ResourceRef::Of(handle);
+            row.fields   = SnapshotField_Lifecycle | SnapshotField_Residency |
+                           SnapshotField_Borrows | SnapshotField_Dependents |
+                           SnapshotField_Retirement;
+            row.retiring = IsFontSourceClosing(handle);
+            row.lifecycle = row.retiring ? ResourceState::Closing : ResourceState::Alive;
+            row.cpu      = CpuResidency::Resident;
+            row.gpu      = GpuResidency::Absent;
+            row.borrows  = cache.slots.BorrowCountOf(handle);
+            row.dependents = 0;   // 字体当前没有登记跨资源依赖边
+
+            if (row.retiring)
+            {
+                const FontDataSource *current = cache.slots.PeekForDiagnostics(handle);
+                row.blocked_reason = (current && current->RefCount() > 0)
+                                   ? "font-refs" : "font-retire-pending";
+            }
+            else if (row.borrows != 0)
+                row.blocked_reason = "font-borrows";
+
+            if (!builder.AddRow(row))
+                break;
+
+            ++added;
+        }
+
+        return added;
+    }
+
     uint32 PendingFontSourceDestroyCount()
     {
         // 只读统计：不得用 TakePendingReleased 采集，否则会把未归还的载荷提前取走。
@@ -210,6 +366,9 @@ namespace hgl::graph
     FontSourceSlotMap::CloseResult CloseFontSourceCache(FontSourceSlotMap::CloseBlockers *out_blockers)
     {
         FontSourceCache &cache = GetFontSourceCache();
+
+        // 先推进已受理的退休请求：引用已归零的项在此完成，仍在用的保持等待。
+        PumpFontSourceRetirement();
 
         // 关闭前普查聚合体引用：`FontSource` 用 RefAcquire/RefRelease 登记，不进入
         // 槽表借用计数。若跳过这一步，关闭会删掉仍在被使用的数据源（悬垂），而
@@ -251,6 +410,13 @@ namespace hgl::graph
             delete handed[i];
 
         cache.DrainDeferred();
+
+        // 域已关闭：仍残留的请求只能指向已消亡身份，清账并如实上报。
+        const uint32 leftover = GetFontRetireState().book.Clear();
+
+        if (leftover != 0)
+            GLogWarning(u8"[FontSourceCache] 关闭时清掉 %u 条未完成的退休请求（身份已随域关闭）",
+                        leftover);
 
         return result;
     }

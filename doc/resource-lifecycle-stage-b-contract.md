@@ -93,7 +93,7 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 |---|---|---|
 | 目标状态机 `ResourceState`/`ResourceFailure` | 契约与测试存在；生产资源基本未消费 | B02/B03/B08 |
 | 身份级卸载准入 | 仅 `GeometryAssetRegistry` 使用；其余注册表仍以各自条件判断 | B03/B08 |
-| 共享持有权（多使用者份额归还） | **B02 已提供** `ResourceHolderRegistry` / `ResourceHolderShare`：独立份额、最后一份判定、容量显式拒绝、身份作废与 fail-closed；尚未接入具体资源管理器 | B02 完成，接线见 B08 |
+| 共享持有权（多使用者份额归还） | **B02 已提供** `ResourceHolderRegistry` / `ResourceHolderShare`：独立份额、最后一份判定、容量显式拒绝、身份作废与 fail-closed；字体路径以既有借用/聚合体表达使用，未额外叠加份额 | B02 完成 |
 | 可靠待退休请求（受理后持久重试） | **B03 已提供** `ResourceRetireBook`：受理即 Closing、依赖阻塞保留、自动重试、幂等与显式容量失败；`CredentialRetireBook` 仍是部分资源的凭据派发簿 | B03 完成，接线见 B08 |
 | 既有依赖者在退休后取得授权借用 | B03 保留身份与载荷，既有借用/租约可完成工作；新准入由管理器查询 `IsClosing` 拒绝 | B03 完成，接线见 B08 |
 | 命令单元用途与逐 token 证明 | `FrameSubmission`/`ResourceUseSet` 已完整实现并有大量 CPU 门禁；**B04 新增** `ResourceUseEvidence` 汇合跨队列证据（全部完成才放行，Unknown/Pending 保留） | B04 完成，接线见 B08 |
@@ -174,6 +174,21 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 - 字节保留 `bytes_estimated`，估算不冒充显存实测；不触发 GPU 等待或读回。
 - 与 `ResourceTelemetryLedger` 互补（账本按 kind 聚合，快照逐资源记录可行动状态）。
 - 门禁为 `TestResourceLifecycleSnapshot`，并与 B02/B03 组件组合验证；DebugBridge 协议与 `ulre-render` 展示属于阶段 E。
+
+### 6.7 B08 最小生产接线：字体数据源缓存
+
+`inc\hgl\graph\font\FontSource.h` + `src\SceneGraph\font\FontDataSourceManage.cpp` 接入新基础组件：
+
+- `RequestReleaseFontSource(handle)`：受理后进入可靠待退休簿；已消亡身份直接 `RejectedInvalid`，不产生无法执行的记录。
+- 泵执行器以既有 `ReleaseFontSource` 为**唯一物理销毁权威**：无借用当场释放；借用中由既有推迟表接管；失败保留待重试。
+- `PumpFontSourceRetirement()` 先收割已归还借用的推迟载荷，再推进待退休记录；`RequestReleaseFontSource` 受理后立即泵一次。
+- Closing 语义：`AcquireFontSourceHandle` 不再把 Closing 身份当作缓存命中（按未命中重建新代际），`FindFontSourceHandle` 不返回它；既有聚合体/借用仍可工作。
+- `CloseFontSourceCache` 先泵动，域关闭后清账并如实上报残留请求数。
+- `AppendFontSourceLifecycleSnapshot` 行级快照只声明已接线源（生命/驻留/借用/依赖/退休 Complete；持有/证据/字节 Absent），`IsComplete()` 为假是预期结果。
+
+门禁 `TestFontSourceRetirement`（真实进程级字体缓存）覆盖：受理即关闭新命中、既有聚合体可继续、新代际不复用旧身份、借用归还后收割、已消亡身份拒收、快照覆盖度与字段掩码。
+
+诚实边界：字体的 `RefAcquire/RefRelease` 目前不是阻塞来源；借用归还后的物理收割仍由既有 `DrainFontSourceDestroy`（泵动/关闭时）完成。GPU 证据与持有份额对字体不适用，未伪造。
 
 ## 7. 禁止的兼容写法
 

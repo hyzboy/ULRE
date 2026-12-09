@@ -1,0 +1,155 @@
+// TestFontSourceRetirement.cpp —— B08：字体缓存的可靠退休与关闭准入
+//
+// 以真实进程级字体缓存（有借用/身份/推迟销毁的既有机制）验证新基础组件的接线：
+//   R1 受理释放立即进入 Closing，不等待引用/借用；
+//   R2 Closing 身份不再作为缓存命中，新持有者拿到新代际；
+//   R3 既有聚合体/借用仍可完成工作，不被提前失效；
+//   R4 借用归还后泵动自动收割，旧载荷恰好回收一次；
+//   R5 已消亡身份不得被受理成“待退休”；
+//   R6 快照如实标注覆盖度：已接线源 Complete，未接线源 Absent，IsComplete 为假。
+//
+// 字体在本机不可用时明确跳过（退出码 0），不伪装通过。
+
+#include <hgl/graph/font/FontSource.h>
+#include <hgl/core/ResourceLifecycleSnapshot.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+
+using namespace hgl;
+using namespace hgl::graph;
+
+namespace
+{
+    int g_passed = 0;
+    int g_failed = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"TestFontSourceRetirement 失败: %s", what);
+        }
+        else
+        {
+            ++g_passed;
+        }
+
+        return ok;
+    }
+
+    void TestRetirePath()
+    {
+        constexpr const os_char *kFont = OS_TEXT("微软雅黑");
+        constexpr uint32 kSize = 35;
+
+        CloseFontSourceCache();
+
+        const Font fnt(kFont, 0, kSize);
+        const FontHandle first = AcquireFontSourceHandle(fnt);
+
+        if (!first.IsValid())
+        {
+            GLogWarning(u8"TestFontSourceRetirement 跳过：本机无法创建测试字体（%ls %u）",
+                        kFont, kSize);
+            return;
+        }
+
+        // 聚合体持有一份对缺省源的借用；它必须能在 Closing 期间继续工作。
+        FontSourceLease holder = CreateFontSource(kFont, kSize);
+        Check(holder && holder->GetCharHeight() > 0, "R3 前置：聚合体必须可用");
+
+        Check(PendingFontSourceRetirementCount() == 0, "R1 初始不得有待退休请求");
+
+        Check(FindFontSourceHandle(fnt) == first, "R1 前置：缓存必须命中同一身份");
+
+        const RetireAcceptStatus accept = RequestReleaseFontSource(first);
+
+        Check(accept == RetireAcceptStatus::Accepted, "R1 受理必须成功");
+
+        // 借用未归还：逻辑身份可先失效，载荷由既有推迟机制保留（不是“未受理”）。
+        Check(!IsFontSourceHandleAlive(first), "R1 借用中受理后身份必须失效");
+        Check(PendingFontSourceRetirementCount() == 0, "R1 已执行请求不得残留");
+        Check(!FindFontSourceHandle(fnt).IsValid(), "R2 已退休身份不得被按名命中");
+
+        // 新持有者必须拿到新代际，旧身份不会被复活。
+        const FontHandle second = AcquireFontSourceHandle(fnt);
+        Check(second.IsValid(), "R2 必须能为新持有者创建新身份");
+        Check(second != first, "R2 新代际不得复用已受理的旧身份");
+
+        // 既有聚合体仍在使用旧载荷。
+        Check(holder->GetCharHeight() > 0, "R3 Closing 期间既有聚合体必须仍可工作");
+
+        // 归还借用 → 泵动收割。
+        holder = FontSourceLease();
+        Check(PumpFontSourceRetirement() == 0, "R4 收割不计作新退休");
+        Check(PendingFontSourceDestroyCount() == 0, "R4 借用归还后载荷必须被收割");
+        Check(!IsFontSourceHandleAlive(first), "R4 旧身份必须保持失效");
+
+        // 已消亡身份不得被受理。
+        Check(RequestReleaseFontSource(first) == RetireAcceptStatus::RejectedInvalid,
+              "R5 已消亡身份不得受理为待退休");
+        Check(PendingFontSourceRetirementCount() == 0, "R5 拒绝不得留下记录");
+
+        // 无借用的正常退休。
+        Check(RequestReleaseFontSource(second) == RetireAcceptStatus::Accepted,
+              "R1 无借用时受理必须成功");
+        Check(!IsFontSourceHandleAlive(second), "R1 无借用时必须当场完成");
+        Check(PendingFontSourceDestroyCount() == 0, "R1 无借用不得遗留推迟载荷");
+        Check(PendingFontSourceRetirementCount() == 0, "R1 请求必须已收敛");
+
+        // 快照：只声明已接线的源。
+        const FontHandle live = AcquireFontSourceHandle(fnt);
+        Check(live.IsValid(), "R6 前置：必须有存活身份");
+
+        ResourceLifecycleSnapshotBuilder builder;
+        const uint32 rows = AppendFontSourceLifecycleSnapshot(builder);
+        Check(rows >= 1, "R6 必须追加存活资源行");
+        Check(builder.TruncatedCount() == 0, "R6 小样本不得截断");
+
+        const auto snap = builder.Build();
+        Check(builder.CoverageOf(SnapshotSource::Lifecycle) == SnapshotCoverage::Complete,
+              "R6 生命周期必须声明为 Complete");
+        Check(builder.CoverageOf(SnapshotSource::Borrows) == SnapshotCoverage::Complete,
+              "R6 借用必须声明为 Complete");
+        Check(builder.CoverageOf(SnapshotSource::Holders) == SnapshotCoverage::Absent,
+              "R6 未接线的持有份额必须为 Absent");
+        Check(builder.CoverageOf(SnapshotSource::Evidence) == SnapshotCoverage::Absent,
+              "R6 未接线的 GPU 证据必须为 Absent");
+        Check(!snap.IsComplete(), "R6 未接线源存在时不得报完整");
+
+        bool found_live = false;
+        for (int i = 0; i < snap.rows.GetCount(); ++i)
+        {
+            const ResourceLifecycleRow &row = snap.rows[i];
+
+            if (row.ref.high != live.Domain() || row.ref.Index() != live.Index())
+                continue;
+
+            found_live = true;
+            Check(row.fields & SnapshotField_Lifecycle, "R6 行必须声明生命周期已观测");
+            Check(row.lifecycle == ResourceState::Alive, "R6 存活身份必须报 Alive");
+            Check(row.cpu == CpuResidency::Resident && row.gpu == GpuResidency::Absent,
+                  "R6 字体必须报 CPU Resident / GPU Absent");
+        }
+        Check(found_live, "R6 快照必须包含刚取得的身份");
+
+        CloseFontSourceCache();
+    }
+}//namespace
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestFontSourceRetirement"));
+
+    TestRetirePath();
+
+    if (g_failed != 0)
+    {
+        GLogError(u8"=== TestFontSourceRetirement: %d 项失败 / %d 项检查 ===", g_failed, g_failed + g_passed);
+        return 1;
+    }
+
+    GLogInfo(u8"=== TestFontSourceRetirement: %d 项全部通过（或已明确跳过） ===", g_passed);
+    return 0;
+}

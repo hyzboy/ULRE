@@ -623,6 +623,9 @@ add_ulre_unit_test(TestResourceResidency tests/TestResourceResidency.cpp)
 # 生命周期快照（阶段 B07）：字段掩码、覆盖度、截断与证据统计。
 add_ulre_unit_test(TestResourceLifecycleSnapshot tests/TestResourceLifecycleSnapshot.cpp)
 
+# 字体缓存生产接线（阶段 B08）：可靠退休、关闭准入、自动收割与快照。
+add_ecs_test(TestFontSourceRetirement tests/TestFontSourceRetirement.cpp)
+
 # 唯一销毁授权（R2-2）：受管载荷在创建失败/替换/Clear/析构每条路径恰好销毁一次。
 add_ecs_test(TestManagedResource tests/TestManagedResource.cpp)
 
@@ -2129,6 +2132,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestResourceLifecycleSnapshot
         PROPERTIES LABELS "ecs;resource_handle;snapshot" TIMEOUT 120)
+
+    # 字体缓存生产接线（阶段 B08）
+    add_test(
+        NAME TestFontSourceRetirement
+        COMMAND TestFontSourceRetirement)
+    set_tests_properties(
+        TestFontSourceRetirement
+        PROPERTIES LABELS "ecs;resource_handle;production" TIMEOUT 120)
 
     # 持久依赖图（R2-2）
     add_test(

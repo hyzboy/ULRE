@@ -6,6 +6,8 @@
 #include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/core/ResourceBorrow.h>
 #include<hgl/core/ResourceDomain.h>
+#include<hgl/core/ResourceRetireBook.h>
+#include<hgl/core/ResourceLifecycleSnapshot.h>
 #include<hgl/graph/font/Font.h>
 #include<hgl/type/UnicodeBlocks.h>
 
@@ -307,6 +309,37 @@ namespace hgl::graph
 
     /// 关闭单条缓存项：身份立即失效；无借用当场销毁，有借用推迟到归还。
     bool ReleaseFontSource(const FontHandle handle);
+
+    /**
+     * 请求释放（阶段 B08）：受理后该身份进入 Closing。
+     *
+     * 与 `ReleaseFontSource` 的区别：仍在被聚合体引用（`RefCount()>0`）时也**受理**，
+     * 请求保留在可靠待退休簿中；引用归零后由泵自动完成，不需要业务方重试。
+     * Closing 期间：`AcquireFontSourceHandle` 不再返回旧身份（按未命中重建），
+     * `FindFontSourceHandle` 也不返回它；已有聚合体与借用者仍可完成工作。
+     *
+     * @return `Accepted/AlreadyPending/RejectedInvalid/RejectedCapacity`；
+     *         受理不等于已销毁，身份在泵执行成功前仍可被既有使用者解析。
+     */
+    RetireAcceptStatus RequestReleaseFontSource(const FontHandle handle);
+
+    /// 该身份是否已受理释放（新缓存命中必须被拒绝）。
+    bool IsFontSourceClosing(const FontHandle handle);
+
+    /// 泵一次待退休请求，返回本次完成数；由聚合体归还路径自动触发。
+    uint32 PumpFontSourceRetirement();
+
+    /// 尚未完成的待退休请求数（关闭报告用）。
+    uint32 PendingFontSourceRetirementCount();
+
+    /**
+     * 追加字体缓存的诊断快照（只读）。
+     *
+     * 覆盖度按真实观测设置：生命周期/驻留/借用/依赖/退休为 Complete，持有份额、
+     * GPU 证据与字节为 Absent（未接线）。因此 `IsComplete()` 为假是预期结果。
+     * @return 实际追加的行数；容量不足时返回 0 并由构建器记录截断。
+     */
+    uint32 AppendFontSourceLifecycleSnapshot(ResourceLifecycleSnapshotBuilder &builder);
 
     /// 取走借用已全部归还的推迟载荷并销毁。
     void DrainFontSourceDestroy();
