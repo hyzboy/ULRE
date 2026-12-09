@@ -2542,6 +2542,40 @@ static int ScenarioSharedTxFirstTakerAuthorization()
     return g_failures==0?0:1;
 }
 
+// 35 收据环溢出拒绝与保活契约：连续提交并重置超过 kResourceUseSetSettledReceipts (8项) 次后，对第1次提交做迟到回报。
+static int ScenarioUseSetSettledReceiptOverflow()
+{
+    ResourceUseSet s;
+
+    // 连续执行 9 次：Open -> 录制 -> 提交 -> 汇报完成 -> 确认重置
+    // 每次提交都会由 ConfirmReset 记入 settled_receipts（容量为 8）
+    for(uint32_t i=0;i<9;++i)
+    {
+        const CommandOwner owner=MakeOwner(9801,i+1);
+        expect(s.Open(owner,16,true,"uses-settled-overflow"),"使用集合 Open");
+        expect(s.BeginRecording().Ok(),"BeginRecording");
+        ResourceLease l;
+        expect(s.AddUse(MakeKey(6000ull+i,1),ResourceUsage::Write,l).Ok(),"AddUse");
+        expect(s.EndRecording().Ok(),"EndRecording");
+
+        const uint64_t serial=20001ull+i;
+        expect(UseSubmitOnce(s,kQueueWrite,serial,0),"提交");
+        expect(s.ReportCompletion(kQueueWrite,serial,DependencyCompletion::Complete).Ok(),"汇报完成");
+        expect(s.ConfirmReset(owner,"reset").Ok(),"重置");
+    }
+
+    // 此时第 1 次提交 (serial = 20001) 是已经证明并结算过的历史提交。
+    // 在当前固定 8 项环中，第 9 次 (serial = 20009) 已覆盖了索引 0 的位置，导致 20001 从环中丢失。
+    // 当外部（如 GpuUploadQueue 迟到派发）对 20001 做迟到回报时：
+    const FrameDiag diag=s.ReportCompletion(kQueueWrite,20001ull,DependencyCompletion::Complete);
+
+    // 契约断言：已结算的迟到提交回报必须被识别为 Already (already-settled)，不得被误判为 unknown-submission 拒绝
+    expect(diag.status==FrameSubmitStatus::Already,"收据环契约：已结算迟到回报必须为 Already，不得被误判为 unknown-submission 拒绝");
+    expect(StrEq(diag.reason,"already-settled"),"收据环契约：迟到回报原因必须为 already-settled");
+
+    return 0;
+}
+
 int main()
 {
     // 独立台架：自行初始化日志（Console+File 输出器），否则断言失败信息无处可见。
@@ -2584,6 +2618,7 @@ int main()
         { "useset_group_settlement",    ScenarioUseSetGroupSettlement },
         { "useset_group_single_parity", ScenarioUseSetGroupSingleParity },
         { "shared_tx_first_taker",      ScenarioSharedTxFirstTakerAuthorization },
+        { "useset_settled_overflow",    ScenarioUseSetSettledReceiptOverflow },
     };
 
     for(auto &c:cases)
