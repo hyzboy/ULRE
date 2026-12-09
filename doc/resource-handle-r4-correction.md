@@ -5584,6 +5584,13 @@ vcpkg `sndfile.lib` LNK1181 与 `z-applocal` exit 32。`src\ecs` 全部测试工
     `src\SceneGraph\module\ShaderProgramManager.cpp:660`）与
     `RenderPassManager::PumpPipelineRetirements`（`inc\hgl\graph\module\RenderPassManager.h:92` /
     `src\SceneGraph\module\RenderPassManager.cpp:330`）同样零生产驱动者，本清单原先未列。
+  - **补记管线受理侧的两个漏列入口（`rh11-gpu-pipeline` 实测，见 §108.2）**：
+    `RenderPass::RetirePipeline`（`inc\hgl\vk\VKRenderPass.h:150` / `src\Vulkan\VKRenderPass.cpp:417`）与
+    `RenderPass::ReleasePipeline`（`inc\hgl\vk\VKRenderPass.h:138` / `src\Vulkan\VKRenderPass.cpp:336`）
+    同样零生产调用点，本清单原先未列。同时上一条「`PumpPipelineRetirements` 零生产驱动者」已被
+    `rh7-production-retire-wiring` 补上：现由 `GraphicsContext.cpp:123` 的 `PumpAssetRetirement` 驱动，
+    帧边界 `WorldRenderRunner.cpp:2162`、关闭期 `GraphicsContext.cpp:1160`。
+    即图形管线缺的是**受理侧**，泵侧不缺，形态与 B 族一致。
   - **补记 B 族行回收泵已有生产驱动者**：`RenderCollectSystem.cpp:363 world->RenderData().CollectRetiredSSBORowPools()`
     → `WorldRenderData.cpp:237 registry->CollectRetiredRowPools(watermark, max_rows)`。
     B 族缺的是**受理侧**（`ReleaseByEvidence` 无生产调用者），不是泵；把「泵未接线」当成 B 族缺口是误判。
@@ -8705,3 +8712,105 @@ TransferSrcBuffer、8 个 Sampler、3 个 CmdBuf），随后逐条销毁。
 不在本节点范围：`rh11-gpu-pipeline` 与 `rh11-gpu-texture` 各自的真机验收、
 fixture 关闭崩溃（归 `rh11-multiworld-close`）。本次 oracle 修复很可能一并补上了
 它们的收敛缺口，但仍须各自取证，不得以本节点的绿代偿。
+
+## §108 rh11-gpu-pipeline：图形管线在飞退休的真机验收与受理侧缺口定性
+
+实现提交 `8d8f7b39d7da5de12fe7323f7148e94f2e61c913`（2 文件 / 670 行新增 / 0 行删除）。
+交付物只有一个新测试 `src/ecs/tests/TestPipelineRetireGPU.cpp`（656 行）与
+`src/ecs/CMakeLists.txt` 的双区注册，**未改任何生产源码或公共头**。
+
+### 108.1 用例造的是真管线，不是手搓 create info
+
+`PipelineFixture::Build` 逐字沿用 `TestResourceTelemetryProductionLifetime` 的 PL8 段配方：
+`InitShaderCompiler` → `InstallDomainShaderBuildBackend` → `UnlitSolid` recipe 经 `NormalizeRecipe`
+→ `GetStandardGeometryVertexFormat` → `MaterialBuildRequest{Triangles, ForwardColor}`
+→ `ResolveMaterialFromRecipe` → `SelectCurrentScenePassProfileRequest` → `AcquireShaderProgram`
+→ `RenderbufferInfo(VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_D32_SFLOAT)` → `AcquireRenderPass`
+→ `pass->CreatePipeline(program, config)`。建成即断言设备跟踪对象数上升，
+再取 `HandleOfPipeline` 做身份四断言与 `live_count == 1` / `pending_count == 0`。
+
+`RenderPass` / `RenderPassManager` / `OffscreenRenderTarget` 的构造函数都是 protected/private
+加 friend，测试不能直接 new，必须走管理器 acquire —— 这也是配方只能抄生产链的原因。
+
+### 108.2 范围决策：本节点不新增生产接线
+
+`git grep` 实测：`RenderPass::RetirePipeline` 与 `ReleasePipeline` 在生产侧**零调用点**，
+只有声明、定义与测试引用。同族对照：`ShaderProgramManager::RetireShaderProgram` 同样零生产调用点，
+而 compute 管线在 `GraphicsContext::DispatchCredentialRetires`（`:222`）里已被派发。
+即「图形管线未接线」与 shader program 同构，是既有普遍现状，不是本节点独有的新缺陷。
+
+引擎走 `BeginRendering` 动态渲染，图形管线是**通道生命周期缓存**（`pipeline_memo` + `pipeline_slots`），
+随通道销毁而非按帧退役。且 `GraphicsContext::Close` 在 `SAFE_CLEAR(module_manager)`（`:1190`）
+之前已有资产侧收敛泵（`:1150-1176`，`kAssetRetireClosePumpLimit` 循环），
+`RenderPassManager::Release` 的 fail-closed 告警只在真未证明时触发。
+故本节点只验证「在飞退役证据链本身成立」，把受理侧缺口写进 §80.2 补记，留给后续节点决定是否接线。
+
+### 108.3 在飞窗口：真凭据 + 可稳定观测的 Pending 区间
+
+`InflightWindow::Open` 在同一 `DeviceQueue` 上建 128 MiB `GPUDeviceLocal` TRANSFER_DST 缓冲，
+命令缓冲里录 8 轮 `vkCmdFillBuffer` 后 `SubmitDetailed`，断言 `IsSubmitted()`、凭据有效，
+并用 `DeviceQueueCompletionOracle` 断言该凭据判 `Pending`——**先证明窗口还在飞，再受理退役**。
+`Close` 未证明时先 `device->WaitIdle()`，然后 `delete cmd` 再 `delete fill`，
+避免 VUID-vkFreeCommandBuffers-pCommandBuffers-00047。
+
+### 108.4 四轮断言口径（152 项）
+
+| 轮次 | 被测面 | 关键断言 |
+|---|---|---|
+| R1 | 通道级泵 + 三类 fail-closed 负例 | 无效句柄拒 / 活动 CPU 借用期间拒且 `pending_count` 保持 0 / 它通道句柄拒；受理后身份失效但物理仍在；`Pump(nullptr)` 返回 0；证明后泵返回 1、对象数回落；再泵返回 0 |
+| R2 | 管理器级泵 | `PendingPipelineRetirementCount` 与通道口径一致；`PumpPipelineRetirements(nullptr)` 返回 0；设备级 `TrackerCompletionOracle` 判 `Complete` 后泵返回 1 |
+| R3 | 生产帧泵 | `GraphicsContext::PumpAssetRetirement() >= 1`，`pending_count` 归 0 且对象数回落 |
+| R4 | 关闭期收敛 | 已证明未泵动时只交给三次 `GraphicsContext::Close`；`IsClosed()` 为真且对象数低于关闭前 |
+
+「句柄已失效」必须用 `ResolvePipeline == nullptr` 或 `!IsValid()` 证明：
+`IsPipelineCurrent` 对无效句柄返回 `true`（`VKRenderPass.h:113`），单独取反不能作证。
+
+### 108.5 首轮 5 项失败的定性：台架基线错，不是生产缺陷
+
+首轮真机 5/152 失败，全部集中在 `GetTrackedObjectCount() == objs_after` 这一族
+（4 次「受理不等于销毁」+ 1 次「无预言机泵动后物理管线必须仍在」），
+而**释放后 `== objs_before` 的断言全部通过**。这个对照形态直接说明物理销毁本身是对的。
+
+根因：`InflightWindow` 自己创建的 `VkBuffer` / `VkDeviceMemory` / 命令缓冲同样是被设备跟踪的对象，
+在飞期间计数 = 建管线后计数 + 窗口自身对象数。修法是给窗口加 `objs_open`，
+在 `Open` 末尾（`Pending` 断言之后、受理之前）取基线，两处「物理仍在」断言改用它；
+`objs_after` 只保留 `Build` 里的上升断言。**教训：用设备跟踪对象数作物理销毁判据时，
+基线必须紧贴被测事件取，不能跨过一个会创建其它跟踪对象的步骤。**
+
+### 108.6 R4 的干扰信号：无关资源应照常归还
+
+R4 第一版把材质程序与通道都不归还，日志出现
+`[ShaderProgramManager] 关闭时仍有 1 个材质程序被借用`。材质程序与管线退役无关，
+改为照常 `Release`，只留通道给关闭路径，告警消失。
+关闭期用例要刻意保留的只有被测资源，否则会引入与被测点无关的 fail-closed 噪声。
+
+### 108.7 两处 API/路径实测纠正
+
+- `InitNativeWindowSystem()` 与 `InitVulkanInstanceProperties()`（`inc\hgl\vk\VKInstance.h:102`）
+  **都返回 `void`**，写成 `if (!InitNativeWindowSystem())` 报 C2171 / C2451。
+  兄弟测试 `TestGeometryRetireGPU` 用的是裸调用，已对齐。
+- include 路径不等于类名：`hgl/ObjectNameBuilder.h` 的真实路径是 `hgl/vk/VKObjectNameBuilder.h`，
+  `hgl/vk/VKDeviceBuffer.h` 的真实路径是 `hgl/vk/buffer/DeviceBuffer.h`，
+  `hgl/core/ResourceUsage.h` 与 `hgl/vk/GpuResourceUse.h` 并不存在。
+  C1083 一次只报第一个缺失头，故新测试的 include 清单应先抄同目录已编译通过的兄弟测试，
+  再用 `os.path.exists` 批量核验。
+
+### 108.8 取证结果与时序
+
+`build` 与 `build-bridge` 各 10 条 ctest 全绿，共 20 条。断言总数实测：
+`TestPipelineRetireGPU` **152**、`TestGeometryRetireGPU` 134、`TestProductionTokenContract` 199、
+`TestProductionRetireWiring` 89、`TestBufferHandleLifecycle` 741、`TestDeferredRetirementQueue` 444、
+`TestResourceTelemetryProductionLifetime` 111；`TestRenderPassOwnership` /
+`TestComputePipelineOwnership` / `TestShaderProgramOwnership` 三条源码契约测试同样 exit 0。
+真机日志末尾为 `No live objects at device destruction`，validation error 0 条。
+
+ctest 编号：`TestPipelineRetireGPU` 在 `build` 是 235、在 `build-bridge` 是 244。
+本节点未改公共头，不触发门禁的双配置强制规则，但仍主动提供了 `build-bridge` 的 10 条测试证据。
+注册在 GPU 串行区（`RUN_SERIAL TRUE` / `TIMEOUT 180`），`WORKING_DIRECTORY` 为仓库根；
+`ULRE_ENABLE_SHADER_PROGRAM_BUILD` 关闭时整段用例不编入，只打一条 `GLogWarning`。
+
+取证时序与 §107.8 同构：先落实现提交，再跑双配置矩阵，入库数据取自该轮，
+`build.verified_at` 晚于两个 source 的最后提交时间。
+
+不在本节点范围：图形管线受理侧的生产接线决策、`rh11-gpu-texture` 的真机验收、
+fixture 关闭崩溃（归 `rh11-multiworld-close`）。

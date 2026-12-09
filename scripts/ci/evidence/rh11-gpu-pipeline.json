@@ -1,0 +1,245 @@
+{
+  "task": "rh11-gpu-pipeline",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "8d8f7b39d7da5de12fe7323f7148e94f2e61c913",
+  "prerequisites": [
+    {
+      "id": "rh7-unpin-gate",
+      "status": "done",
+      "commit": "ca6d954940f7d528ef873c4fe42e8a6edaf9ef70",
+      "evidence": "scripts/ci/evidence/rh7-unpin-gate.json"
+    },
+    {
+      "id": "rh11-gpu-evidence-harness",
+      "status": "done",
+      "commit": "c89c83d3374c09850a7fba7d2acaf18ac15fc47d",
+      "evidence": "scripts/ci/evidence/rh11-gpu-evidence-harness.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "图形管线凭据的 scoped 退休在真机上完整收敛，设备销毁时零残留",
+      "status": "met",
+      "evidence": "新增 src/ecs/tests/TestPipelineRetireGPU.cpp，在真实 AMD Radeon RX 6700 XT 上跑四轮共 152 项断言，全部通过，validation 消息 0 条，vkDestroyDevice 前 undestroyed 对象 0 个，日志末尾为 No live objects at device destruction。管线不是手工拼 VkGraphicsPipelineCreateInfo，而是走生产材质链：InitShaderCompiler 加 InstallDomainShaderBuildBackend、UnlitSolid recipe 经 NormalizeRecipe、GetStandardGeometryVertexFormat、MaterialBuildRequest{Triangles, ForwardColor}、ResolveMaterialFromRecipe、SelectCurrentScenePassProfileRequest、AcquireShaderProgram、RenderbufferInfo(R8G8B8A8_UNORM, D32_SFLOAT)、AcquireRenderPass、CreatePipeline，配方与 TestResourceTelemetryProductionLifetime 的 PL8 段一致。真机日志 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\pipe-run2.txt"
+    },
+    {
+      "item": "在飞区间必须真实可观测，受理不等于销毁",
+      "status": "met",
+      "evidence": "InflightWindow 在同一 DeviceQueue 上建 128 MiB GPUDeviceLocal TRANSFER_DST 缓冲，命令缓冲里录 8 轮 vkCmdFillBuffer 后 SubmitDetailed，取回真凭据；受理前先用 DeviceQueueCompletionOracle 断言该凭据判 Pending，确保窗口确实还在飞。RetirePipeline 之后逐条断言 ResolvePipeline 返回 nullptr、IsPipelineCurrent 为假、通道 live_count 归 0、pending_count 为 1、GetPipelineRetirementStats 的 total_enqueued 为 1 且 total_released 为 0，而设备跟踪对象数保持不变，即句柄当场失效但物理 VkPipeline 仍被设备持有。"
+    },
+    {
+      "item": "三类 fail-closed 拒绝路径逐条钉住",
+      "status": "met",
+      "evidence": "R1 先跑三条负例：无效句柄直接拒；BorrowPipeline 持有活动 CPU 借用期间拒且 pending_count 保持 0，borrow.Reset() 之后句柄身份仍活；用 AcquireDepthOnlyRenderPass 造第二条通道，对它的 HandleOf 结果调用本通道退役同样被拒。三条都断言拒绝后通道 live_count 与 pending_count 不变，物理对象数不变。"
+    },
+    {
+      "item": "未证明完成一律保留，三级泵都能且只能兑现被证明的记录",
+      "status": "met",
+      "evidence": "R1 通道级：PumpPipelineRetirement(nullptr) 返回 0、pending_count 仍为 1、对象数不变；WaitProven 后关窗口，用 DeviceQueueCompletionOracle 泵动返回 1，pending_count 归 0、total_released 为 1、对象数回落到建管线之前，再泵一次返回 0 证明幂等。R2 管理器级：RenderPassManager::PendingPipelineRetirementCount 与通道口径一致，PumpPipelineRetirements(nullptr) 返回 0，改用设备级 TrackerCompletionOracle（device->GetSubmissionTracker()）先断言 Query 判 Complete，再泵返回 1 并回落。R3 生产帧泵：GraphicsContext::PumpAssetRetirement() 返回值不小于 1，pending_count 归 0 且对象数回落，证明生产帧边界路径确实覆盖图形管线这一路。"
+    },
+    {
+      "item": "关闭期收敛：已证明完成但未及泵动的记录必须在模块销毁前兑现",
+      "status": "met",
+      "evidence": "R4 受理后 WaitProven，断言 pending_count 仍为 1 并记下当时对象数，随后只归还材质程序、卸载着色器后端、CloseShaderCompiler，通道刻意不手工归还，直接调三次 GraphicsContext::Close。断言 IsClosed 为真且设备跟踪对象数低于关闭前，证明 Close 里位于 SAFE_CLEAR(module_manager) 之前的资产侧收敛泵（GraphicsContext.cpp 的 kAssetRetireClosePumpLimit 循环）先于模块销毁跑并兑现了该记录。RenderPassManager::Release 的 fail-closed 告警只在真未证明时触发，本轮日志未出现管线相关告警。"
+    },
+    {
+      "item": "既有管线与退休回归在两套编译期配置下全部保持绿",
+      "status": "met",
+      "evidence": "build（BRIDGE=OFF / DEBUG_VIEW=ON / PROFILING=OFF）与 build-bridge（BRIDGE=ON / PROFILING=ON）各 10 条 ctest 全绿，共 20 条。断言总数实测：TestPipelineRetireGPU 152、TestGeometryRetireGPU 134、TestProductionTokenContract 199、TestProductionRetireWiring 89、TestBufferHandleLifecycle 741、TestDeferredRetirementQueue 444、TestResourceTelemetryProductionLifetime 111；TestRenderPassOwnership、TestComputePipelineOwnership、TestShaderProgramOwnership 三条源码契约测试同样 exit 0。本节点只新增测试与 CMake 注册，未改任何生产源码或公共头。"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestPipelineRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestPipelineRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestPipelineRetireGPU-093407.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestRenderPassOwnership-093409.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build -C Debug -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestProductionTokenContract-093409.log"
+    },
+    {
+      "name": "TestGeometryRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestGeometryRetireGPU-093409.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestProductionRetireWiring",
+      "command": "ctest --test-dir build -C Debug -R ^TestProductionRetireWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestProductionRetireWiring-093410.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestBufferHandleLifecycle-093410.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestDeferredRetirementQueue-093410.log"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestComputePipelineOwnership-093410.log"
+    },
+    {
+      "name": "TestShaderProgramOwnership",
+      "command": "ctest --test-dir build -C Debug -R ^TestShaderProgramOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestShaderProgramOwnership-093410.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestResourceTelemetryProductionLifetime-093410.log"
+    },
+    {
+      "name": "TestPipelineRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPipelineRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestPipelineRetireGPU-093407.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestRenderPassOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestRenderPassOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestRenderPassOwnership-093408.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestProductionTokenContract-093409.log"
+    },
+    {
+      "name": "TestGeometryRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestGeometryRetireGPU-093409.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestProductionRetireWiring",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestProductionRetireWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestProductionRetireWiring-093410.log"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestBufferHandleLifecycle-093410.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestDeferredRetirementQueue-093410.log"
+    },
+    {
+      "name": "TestComputePipelineOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestComputePipelineOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestComputePipelineOwnership-093410.log"
+    },
+    {
+      "name": "TestShaderProgramOwnership",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestShaderProgramOwnership$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestShaderProgramOwnership-093410.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestResourceTelemetryProductionLifetime-093410.log"
+    }
+  ],
+  "sources": [
+    "src/ecs/CMakeLists.txt",
+    "src/ecs/tests/TestPipelineRetireGPU.cpp"
+  ],
+  "deliverables": [
+    "src/ecs/tests/TestPipelineRetireGPU.cpp"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestPipelineRetireGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-09T09:34:19",
+    "seconds": 5.73,
+    "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\pipe-build-final.txt"
+  },
+  "notes": [
+    "本节点的实现提交 8d8f7b39d7da5de12fe7323f7148e94f2e61c913 共 2 个文件、670 行新增、0 行删除；取证矩阵在该提交之后运行，build.verified_at 晚于两个 source 的最后提交时间。",
+    "范围决策：本节点不新增生产接线。git grep 确认 RenderPass::RetirePipeline 与 ReleasePipeline 在生产侧零调用点，同族的 ShaderProgramManager::RetireShaderProgram 同样零调用点，只有 compute 管线在 GraphicsContext::DispatchCredentialRetires 里被派发；引擎走 BeginRendering 动态渲染，图形管线是通道生命周期缓存，随通道销毁而非按帧退役。这不是本节点独有的新缺陷，故只验证证据链并把该现状记入文档 §108 与 §80.2 的补记。",
+    "首轮真机 5 项失败全部集中在 GetTrackedObjectCount 等于建管线后计数这一族，而释放后回落到建管线前计数的断言全部通过。这个对照形态直接说明物理销毁本身是对的，错的是台架基线：InflightWindow 自己创建的 VkBuffer、VkDeviceMemory 与命令缓冲同样是被设备跟踪的对象。修法是给窗口加 objs_open 字段，在 Open 末尾（Pending 断言之后、受理之前）取基线，两处物理仍在断言改用它；建管线后的计数只保留上升断言。",
+    "R4 第一版把材质程序与通道都不归还，日志出现 ShaderProgramManager 关闭时仍有 1 个材质程序被借用的 fail-closed 告警。材质程序与管线退役无关，改为照常 Release，只留通道给关闭路径，告警消失。这说明关闭期用例要刻意保留的只有被测资源，无关资源应照常归还以免引入干扰信号。",
+    "InitNativeWindowSystem 与 InitVulkanInstanceProperties 都返回 void，写成 if (!InitNativeWindowSystem()) 会报 C2171 与 C2451；兄弟测试 TestGeometryRetireGPU 用的是裸调用，已对齐。",
+    "新测试的 include 清单先抄同目录已编译通过的兄弟测试再用 os.path.exists 批量核验：hgl/ObjectNameBuilder.h 的真实路径是 hgl/vk/VKObjectNameBuilder.h，hgl/vk/VKDeviceBuffer.h 的真实路径是 hgl/vk/buffer/DeviceBuffer.h，hgl/core/ResourceUsage.h 与 hgl/vk/GpuResourceUse.h 并不存在。C1083 一次只报第一个缺失头，批量预检避免了多轮往返。",
+    "IsPipelineCurrent 对无效句柄返回 true，故证明句柄已失效必须用 ResolvePipeline 返回 nullptr 或 IsValid 为假，不能用 IsPipelineCurrent 取反单独作证。",
+    "delete cmd 一律排在 WaitProven 之后，未证明时先 device->WaitIdle()，避免 VUID-vkFreeCommandBuffers-pCommandBuffers-00047；窗口关闭后再取设备跟踪对象数，故释放后回落断言可以直接用建管线前的基线。",
+    "两个构建目录的 ctest 编号不同（TestPipelineRetireGPU 在 build 是 235、在 build-bridge 是 244），门禁按名字校验而非编号。本节点未改公共头，不触发门禁的双配置强制规则，但仍主动提供了 build-bridge 的 10 条测试证据。",
+    "TestPipelineRetireGPU 与 TestGeometryRetireGPU 一样注册在 GPU 串行区（RUN_SERIAL TRUE / TIMEOUT 180），WORKING_DIRECTORY 为仓库根；发行形态 ULRE_ENABLE_SHADER_PROGRAM_BUILD 关闭时整段用例不编入，只打一条 GLogWarning。"
+  ]
+}

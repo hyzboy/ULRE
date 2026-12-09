@@ -1208,7 +1208,8 @@
       "prerequisites": [
         "rh7-unpin-gate",
         "rh11-gpu-evidence-harness"
-      ]
+      ],
+      "status": "done"
     },
     {
       "id": "rh11-multiworld-close",
