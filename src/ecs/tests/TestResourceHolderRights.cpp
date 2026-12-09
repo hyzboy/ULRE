@@ -1,0 +1,203 @@
+// TestResourceHolderRights.cpp —— B02：共享持有份额的独立归还与最后一份判定
+//
+// 背景：句柄拷贝和借用都不表达「长期持有份额」。本门禁冻结以下结论：
+//   H1 同一身份多份份额互相独立；只有最后一份归还返回 ReleasedLast；
+//   H2 份额析构即归还，重复归还不重复减计；
+//   H3 移动是交换，归还义务不会凭空消失；
+//   H4 容量耗尽必须显式拒绝，且不改变已有份额；
+//   H5 身份作废（Forget）后旧份额归还得 StaleShare，不得影响新代际份额；
+//   H6 注册表先于份额销毁时归还 fail-closed，不访问已析构对象。
+//
+// 纯 CPU：不依赖设备。运行 `TestResourceHolderRights`，退出码 0 = 通过。
+
+#include <hgl/core/ResourceHolderRights.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+
+using namespace hgl;
+
+namespace
+{
+    using Registry = ResourceHolderRegistry<GeometryAssetTag>;
+    using Share    = ResourceHolderShare<GeometryAssetTag>;
+    using Handle   = GeometryHandle;
+
+    int g_passed = 0;
+    int g_failed = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"TestResourceHolderRights 失败: %s", what);
+        }
+        else
+        {
+            ++g_passed;
+        }
+
+        return ok;
+    }
+
+    Handle MakeHandle(const uint32 index, const uint32 generation)
+    {
+        return Handle::Make(7, Handle::SlotRef{index, generation});
+    }
+
+    // ── H1：多份份额互相独立，最后一份可判定 ─────────────────────────────
+    void TestIndependentShares()
+    {
+        Registry registry;
+        const Handle handle = MakeHandle(3, 1);
+
+        Share a, b;
+
+        Check(registry.Acquire(handle, a) == HolderAcquireStatus::Ok, "H1 第一份份额必须成功");
+        Check(registry.Acquire(handle, b) == HolderAcquireStatus::Ok, "H1 第二份份额必须成功");
+        Check(registry.Count(handle) == 2, "H1 同一身份必须计两份");
+        Check(registry.LiveShareCount() == 2, "H1 在世份额必须为 2");
+
+        Check(a.Release() == HolderReleaseStatus::Released, "H1 归还第一份不得报最后一份");
+        Check(registry.Count(handle) == 1, "H1 归还第一份后必须剩一份");
+
+        Check(b.Release() == HolderReleaseStatus::ReleasedLast, "H1 归还最后一份必须可判定");
+        Check(registry.Count(handle) == 0, "H1 全部归还后份额必须归零");
+        Check(!registry.HasAny(handle), "H1 全部归还后不得仍报有份额");
+    }
+
+    // ── H2：析构归还与重复归还 ───────────────────────────────────────────
+    void TestDestructorAndIdempotentRelease()
+    {
+        Registry registry;
+        const Handle handle = MakeHandle(4, 1);
+
+        Share share;
+        Check(registry.Acquire(handle, share) == HolderAcquireStatus::Ok, "H2 前置：份额必须取得");
+
+        {
+            Share inner(static_cast<Share &&>(share));
+            Check(registry.Count(handle) == 1, "H2 移动不得改变份额数");
+        }
+
+        Check(registry.Count(handle) == 0, "H2 析构必须归还份额");
+        Check(!share.IsValid(), "H2 移动后的源份额必须无效");
+
+        // 已归还的份额再归还：不得把计数减成负数。
+        Check(share.Release() == HolderReleaseStatus::AlreadyReleased, "H2 重复归还必须报 AlreadyReleased");
+        Check(registry.Count(handle) == 0, "H2 重复归还不能影响计数");
+        Check(registry.GetStats().live_shares == 0, "H2 重复归还不能减少在世份额");
+    }
+
+    // ── H3：移动是交换，归还义务不丢失 ───────────────────────────────────
+    void TestMoveSwapsObligations()
+    {
+        Registry registry;
+        const Handle first  = MakeHandle(5, 1);
+        const Handle second = MakeHandle(6, 1);
+
+        Share a, b;
+        Check(registry.Acquire(first, a) == HolderAcquireStatus::Ok, "H3 前置：a 必须取得");
+        Check(registry.Acquire(second, b) == HolderAcquireStatus::Ok, "H3 前置：b 必须取得");
+
+        a = static_cast<Share &&>(b);
+
+        Check(registry.Count(first) == 1, "H3 移动赋值不得丢失源对象的旧份额");
+        Check(registry.Count(second) == 1, "H3 移动赋值后目标必须持有多出的份额");
+        Check(a.GetHandle() == second, "H3 目标必须指向被移动的份额");
+        Check(b.GetHandle() == first, "H3 源必须接收旧份额而非悬空");
+
+        Check(a.Release() == HolderReleaseStatus::ReleasedLast, "H3 second 的最后一份必须可判定");
+        Check(b.Release() == HolderReleaseStatus::ReleasedLast, "H3 first 的最后一份必须可判定");
+    }
+
+    // ── H4：容量耗尽显式拒绝且状态不变 ───────────────────────────────────
+    void TestCapacityIsExplicit()
+    {
+        Registry registry;
+        Check(registry.SetCapacityLimitForTesting(1), "H4 上限必须可收缩");
+
+        Share a, b;
+        const Handle handle = MakeHandle(7, 1);
+
+        Check(registry.Acquire(handle, a) == HolderAcquireStatus::Ok, "H4 上限内必须成功");
+        Check(registry.Acquire(handle, b) == HolderAcquireStatus::Capacity, "H4 超限必须显式拒绝");
+        Check(registry.Count(handle) == 1, "H4 拒绝不得改变份额计数");
+        Check(!b.IsValid(), "H4 拒绝不得发行份额");
+        Check(registry.GetStats().rejected_capacity == 1, "H4 拒绝必须可归因");
+
+        // 出参仍有效时必须拒绝，且不得改动出参。
+        Share held;
+        Check(registry.SetCapacityLimitForTesting(2), "H4 放宽上限必须成功");
+        Check(registry.Acquire(handle, held) == HolderAcquireStatus::Ok, "H4 放宽后可再取得");
+        Check(registry.Acquire(handle, held) == HolderAcquireStatus::ShareBusy, "H4 出参有效必须拒绝");
+        Check(registry.Count(handle) == 2, "H4 ShareBusy 不得改变计数");
+    }
+
+    // ── H5：身份作废后旧份额不得影响新代际 ───────────────────────────────
+    void TestForgetInvalidatesOldShares()
+    {
+        Registry registry;
+
+        const Handle old_handle = MakeHandle(8, 1);
+        const Handle new_handle = MakeHandle(8, 2);   // 同槽新代际
+
+        Share old_a, old_b;
+        Check(registry.Acquire(old_handle, old_a) == HolderAcquireStatus::Ok, "H5 前置：旧份额必须取得");
+        Check(registry.Acquire(old_handle, old_b) == HolderAcquireStatus::Ok, "H5 前置：旧份额必须取得");
+
+        Check(registry.Forget(old_handle) == 2, "H5 作废必须报告被作废的份额数");
+        Check(registry.Count(old_handle) == 0, "H5 作废后旧身份不得仍有份额");
+
+        Share fresh;
+        Check(registry.Acquire(new_handle, fresh) == HolderAcquireStatus::Ok, "H5 新代际必须可取得");
+        Check(registry.Count(new_handle) == 1, "H5 新代际份额必须为 1");
+
+        Check(old_a.Release() == HolderReleaseStatus::StaleShare, "H5 第一份旧份额归还必须报 StaleShare");
+        Check(registry.Count(new_handle) == 1, "H5 旧份额归还不能减掉新代际份额");
+
+        Check(fresh.Release() == HolderReleaseStatus::ReleasedLast, "H5 新代际仍须能正常归还");
+        Check(old_b.Release() == HolderReleaseStatus::StaleShare, "H5 第二份旧份额归还必须报 StaleShare");
+
+        Check(registry.GetStats().stale_releases == 2, "H5 两次陈旧归还都必须可归因");
+    }
+
+    // ── H6：注册表先销毁时 fail-closed ───────────────────────────────────
+    void TestReleaseAfterRegistryDestroyed()
+    {
+        Share escaped;
+        const Handle handle = MakeHandle(9, 1);
+
+        {
+            Registry registry;
+            Check(registry.Acquire(handle, escaped) == HolderAcquireStatus::Ok,
+                  "H6 前置：份额必须取得");
+        }
+
+        // 注册表已析构；归还不能解引用它，只能确定失败。
+        Check(escaped.Release() == HolderReleaseStatus::StaleShare,
+              "H6 注册表析构后归还必须 fail-closed");
+        Check(!escaped.IsValid(), "H6 失败归还后份额必须失效");
+    }
+}//namespace
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestResourceHolderRights"));
+
+    TestIndependentShares();
+    TestDestructorAndIdempotentRelease();
+    TestMoveSwapsObligations();
+    TestCapacityIsExplicit();
+    TestForgetInvalidatesOldShares();
+    TestReleaseAfterRegistryDestroyed();
+
+    if (g_failed != 0)
+    {
+        GLogError(u8"=== TestResourceHolderRights: %d 项失败 / %d 项检查 ===", g_failed, g_failed + g_passed);
+        return 1;
+    }
+
+    GLogInfo(u8"=== TestResourceHolderRights: %d 项全部通过 ===", g_passed);
+    return 0;
+}

@@ -605,6 +605,9 @@ add_ulre_unit_test(TestResourceLifecycle tests/TestResourceLifecycle.cpp)
 # CPU 短借用（R2-1）：借用期内载荷不得交还，且必须恰好归还一次。
 add_ulre_unit_test(TestResourceBorrow tests/TestResourceBorrow.cpp)
 
+# 共享持有份额（阶段 B02）：独立归还、最后一份判定、容量与身份作废。
+add_ulre_unit_test(TestResourceHolderRights tests/TestResourceHolderRights.cpp)
+
 # 唯一销毁授权（R2-2）：受管载荷在创建失败/替换/Clear/析构每条路径恰好销毁一次。
 add_ecs_test(TestManagedResource tests/TestManagedResource.cpp)
 
@@ -2063,6 +2066,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestResourceBorrow
         PROPERTIES LABELS "ecs;resource_handle;borrow" TIMEOUT 120)
+
+    # 共享持有份额（阶段 B02）
+    add_test(
+        NAME TestResourceHolderRights
+        COMMAND TestResourceHolderRights)
+    set_tests_properties(
+        TestResourceHolderRights
+        PROPERTIES LABELS "ecs;resource_handle;ownership" TIMEOUT 120)
 
     # 持久依赖图（R2-2）
     add_test(

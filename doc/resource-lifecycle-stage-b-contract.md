@@ -93,7 +93,7 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 |---|---|---|
 | 目标状态机 `ResourceState`/`ResourceFailure` | 契约与测试存在；生产资源基本未消费 | B02/B03/B08 |
 | 身份级卸载准入 | 仅 `GeometryAssetRegistry` 使用；其余注册表仍以各自条件判断 | B03/B08 |
-| 共享持有权（多使用者份额归还） | 无通用实现；`ResourceRef` 只是身份，借用不增减持有份额 | B02 |
+| 共享持有权（多使用者份额归还） | **B02 已提供** `ResourceHolderRegistry` / `ResourceHolderShare`：独立份额、最后一份判定、容量显式拒绝、身份作废与 fail-closed；尚未接入具体资源管理器 | B02 完成，接线见 B08 |
 | 可靠待退休请求（受理后持久重试） | `CredentialRetireBook` 仅六列、单线程、容量 4096；`Park*` 失败即非受理；无通用持久记录 | B03 |
 | 既有依赖者在退休后取得授权借用 | 无显式授权通道；当前依赖阻塞时整体拒绝 | B03 |
 | 命令单元用途与逐 token 证明 | `FrameSubmission`/`ResourceUseSet` 已完整实现并有大量 CPU 门禁 | B04 复用并验证生产接线 |
@@ -101,6 +101,17 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 | staging 终态归因 | 有 IO 与上传路径，缺分别归因的门禁 | B05 |
 | CPU/GPU 驻留与内容版本 | 仅有 `MetaObject` 同步卸载与文档目标，无正交契约 | B06 |
 | 统一诊断快照 | 账本与来源账本存在，字段不含生命周期/驻留/阻塞覆盖度 | B07 |
+
+### 6.1 B02 共享份额组件
+
+`inc\hgl\core\ResourceHolderRights.h` 新增 `ResourceHolderRegistry<Tag>` 与 `ResourceHolderShare<Tag>`，只登记使用权益，不拥有载荷、不登记依赖、不保护物理存活、不证明 GPU 使用：
+
+- `Acquire` 为同一身份发行独立份额；失败（无效身份、容量、出参仍有效、注册表已失效）不改变计数与序号。
+- 份额析构即归还；重复归还报 `AlreadyReleased`；移动是交换，归还义务不会消失。
+- 只有最后一份归还返回 `ReleasedLast`；这只是“本表内无份额”，管理器仍须经依赖准入与证据路径申请全局退休。
+- `Forget` 作废某身份的全部份额，旧份额归还得 `StaleShare`，不会误减同槽新代际；`Clear` 用于关闭期。
+- 注册表先于份额析构时，归还经存活信标 fail-closed，不解引用已析构对象。
+- 线程契约、容量语义与禁止用途见头文件；门禁为 `TestResourceHolderRights`。
 
 ## 7. 禁止的兼容写法
 

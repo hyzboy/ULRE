@@ -1,0 +1,539 @@
+#pragma once
+
+/**
+ * ResourceHolderRegistry —— 共享使用者份额（阶段 B02）。
+ *
+ * 解决的问题：句柄拷贝、`ResourceBorrow` 和依赖租约都不表达「谁还持有一份使用
+ * 权益」。当多个消费者共享同一资源时，任一消费者归还都只能归还自己的那一份；
+ * 只有最后一份归还后，管理器才可以发起全局退休。仅靠借用计数或句柄拷贝会把
+ * 「读一下」与「长期持有」混在一起，也无法防止某一方多归还一次。
+ *
+ * 本类只登记**权益份额**：
+ *   · 不拥有载荷，不析构载荷，不是第二个销毁权威；
+ *   · 不登记依赖边（依赖用 `ResourceDependencyGraph`），不保护物理存活
+ *     （借用用 `ResourceBorrow`），不证明 GPU 使用（提交证据见 `FrameSubmission`）；
+ *   · `ReleasedLast` 只是「本表内该身份已无份额」的可判定结论，退休仍由管理器执行。
+ *
+ * 份额对象 `ResourceHolderShare`：
+ *   · 不可拷贝、可移动；析构即归还，重复归还报 `AlreadyReleased` 而不重复减计；
+ *   · 绑定发行序号，防止同一身份的两份份额互相冒领；
+ *   · 注册表先于份额销毁时，归还会因存活信标失效而被拒绝（fail-closed），
+ *     不会访问已析构的注册表。
+ *
+ * 线程契约：与 `ResourceControlStore` 一致，只在拥有者线程调用。本类不加锁，
+ * 也不提供跨线程投递；跨线程只允许投递请求，由拥有者线程执行。
+ *
+ * 容量：份额数有上限（默认 4096）。达到上限时 `Acquire` 返回 `Capacity`，且
+ * 不改变任何计数、不发行序号；不存在「先塞进去再截断」的路径。
+ *
+ * 严禁 STL：使用 `<hgl/type/ValueArray.h>`、`<hgl/type/Smart.h>`。
+ */
+
+#include <hgl/core/ResourceHandle.h>
+#include <hgl/type/ValueArray.h>
+#include <hgl/type/Smart.h>
+#include <hgl/sync/Atomic.h>
+
+namespace hgl
+{
+    /// `Acquire` 的结论。
+    enum class HolderAcquireStatus : uint8
+    {
+        Ok = 0,
+        InvalidHandle,   ///< 句柄结构无效：未登记任何份额
+        Capacity,        ///< 份额已达上限或扩容失败：计数与序号均未改变
+        ShareBusy,       ///< 出参份额仍有效：调用方必须先归还或移动走
+        RegistryClosed,  ///< 注册表已销毁（只能经残留份额观察到）
+    };
+
+    /// 份额归还的结论。
+    enum class HolderReleaseStatus : uint8
+    {
+        Released = 0,      ///< 已归还，该身份仍有其它份额
+        ReleasedLast,      ///< 已归还，该身份已无份额：管理器可据此申请全局退休
+        AlreadyReleased,   ///< 重复归还：计数不变
+        StaleShare,        ///< 份额已失效（身份被 Forget/Clear，或注册表已销毁）
+    };
+
+    inline const char * GetHolderAcquireStatusName(const HolderAcquireStatus status) noexcept
+    {
+        switch (status)
+        {
+            case HolderAcquireStatus::Ok:             return "Ok";
+            case HolderAcquireStatus::InvalidHandle:  return "InvalidHandle";
+            case HolderAcquireStatus::Capacity:       return "Capacity";
+            case HolderAcquireStatus::ShareBusy:      return "ShareBusy";
+            case HolderAcquireStatus::RegistryClosed: return "RegistryClosed";
+        }
+        return "Unknown";
+    }
+
+    inline const char * GetHolderReleaseStatusName(const HolderReleaseStatus status) noexcept
+    {
+        switch (status)
+        {
+            case HolderReleaseStatus::Released:        return "Released";
+            case HolderReleaseStatus::ReleasedLast:    return "ReleasedLast";
+            case HolderReleaseStatus::AlreadyReleased: return "AlreadyReleased";
+            case HolderReleaseStatus::StaleShare:      return "StaleShare";
+        }
+        return "Unknown";
+    }
+
+    /// 注册表存活信标：份额在注册表析构后归还时据此 fail-closed。
+    struct ResourceHolderCookie
+    {
+        atom_bool alive {true};
+    };
+
+    template<typename Tag> class ResourceHolderRegistry;
+
+    /**
+     * 一份可独立归还的使用权益。
+     *
+     * 只应由 `ResourceHolderRegistry::Acquire` 发行。移动是**交换**：被移动对象的
+     * 旧份额转交给目标，归还义务不会凭空消失。
+     */
+    template<typename Tag>
+    class ResourceHolderShare
+    {
+    public:
+
+        using Handle = ResourceHandle<Tag>;
+
+    private:
+
+        ResourceHolderRegistry<Tag> *owner  = nullptr;
+        WeakPtr<ResourceHolderCookie> cookie;
+        Handle                        handle;
+        uint64                        serial = 0;
+        uint32                        index  = 0;
+
+        friend class ResourceHolderRegistry<Tag>;
+
+        void ClearFields() noexcept
+        {
+            owner  = nullptr;
+            cookie = WeakPtr<ResourceHolderCookie>();
+            handle = Handle();
+            serial = 0;
+            index  = 0;
+        }
+
+    public:
+
+        ResourceHolderShare() = default;
+        ~ResourceHolderShare() { Release(); }
+
+        ResourceHolderShare(const ResourceHolderShare &) = delete;
+        ResourceHolderShare &operator=(const ResourceHolderShare &) = delete;
+
+        ResourceHolderShare(ResourceHolderShare &&other) noexcept
+            : owner(other.owner), cookie(other.cookie), handle(other.handle),
+              serial(other.serial), index(other.index)
+        {
+            other.ClearFields();
+        }
+
+        ResourceHolderShare &operator=(ResourceHolderShare &&other) noexcept
+        {
+            if (this == &other)
+                return *this;
+
+            // 交换而非覆盖：被移动对象的旧份额转交给源对象，归还义务不丢失。
+            ResourceHolderRegistry<Tag> *old_owner = owner;
+            const WeakPtr<ResourceHolderCookie> old_cookie = cookie;
+            const Handle old_handle = handle;
+            const uint64 old_serial = serial;
+            const uint32 old_index  = index;
+
+            owner  = other.owner;
+            cookie = other.cookie;
+            handle = other.handle;
+            serial = other.serial;
+            index  = other.index;
+
+            other.owner  = old_owner;
+            other.cookie = old_cookie;
+            other.handle = old_handle;
+            other.serial = old_serial;
+            other.index  = old_index;
+
+            return *this;
+        }
+
+        bool IsValid() const noexcept { return owner != nullptr && serial != 0; }
+
+        /// 本份额对应的资源身份；无效份额返回空句柄。
+        Handle GetHandle() const noexcept { return IsValid() ? handle : Handle(); }
+
+        /**
+         * 归还本份额（幂等）。
+         *
+         * `ReleasedLast` 表示该身份在本表中已无其它份额；调用方据此把全局退休交给
+         * 管理器的既有准入/退休路径，不得在此析构载荷。
+         */
+        HolderReleaseStatus Release() noexcept;
+    };
+
+    template<typename Tag>
+    class ResourceHolderRegistry
+    {
+    public:
+
+        using Handle = ResourceHandle<Tag>;
+        using Share  = ResourceHolderShare<Tag>;
+
+        static constexpr uint32 kDefaultCapacity = 4096;
+
+        struct Stats
+        {
+            uint32 live_shares        = 0;   ///< 当前在世份额数
+            uint32 live_identities    = 0;   ///< 当前仍有份额的资源身份数
+            uint32 peak_shares        = 0;   ///< 历史在世份额峰值
+            uint32 slot_count         = 0;   ///< 份额槽位数（含已归还）
+            uint64 total_acquired     = 0;
+            uint64 total_released     = 0;
+            uint64 released_last      = 0;   ///< 归还后该身份无份额的次数
+            uint64 rejected_invalid   = 0;
+            uint64 rejected_capacity  = 0;
+            uint64 rejected_busy      = 0;   ///< 出参份额仍有效
+            uint64 forgotten          = 0;   ///< 因身份失效被 Forget/Clear 的份额
+            uint64 stale_releases     = 0;   ///< 已失效份额的归还尝试
+            uint64 already_released   = 0;
+        };
+
+    private:
+
+        struct Slot
+        {
+            Handle handle;
+            uint64 serial = 0;
+            bool   alive  = false;
+        };
+
+        ValueArray<Slot>              slots;
+        SharedPtr<ResourceHolderCookie> cookie { new ResourceHolderCookie() };
+
+        uint32 capacity_limit  = kDefaultCapacity;
+        uint64 next_serial     = 0;
+        uint32 live_shares     = 0;
+        uint32 live_identities = 0;
+        uint32 peak_shares     = 0;
+
+        mutable Stats stats;
+
+        friend class ResourceHolderShare<Tag>;
+
+        /// 该身份当前在世份额数（只在拥有者线程调用）。
+        uint32 CountUnlocked(const Handle handle) const noexcept
+        {
+            if (!handle.IsValid())
+                return 0;
+
+            uint32 count = 0;
+
+            for (int i = 0; i < slots.GetCount(); ++i)
+            {
+                const Slot &slot = slots[i];
+
+                if (slot.alive && slot.handle == handle)
+                    ++count;
+            }
+
+            return count;
+        }
+
+        HolderReleaseStatus ReleaseShare(Share &share) noexcept
+        {
+            if (!share.IsValid())
+                return HolderReleaseStatus::AlreadyReleased;
+
+            // 注册表先于份额销毁：不得访问已析构对象。
+            SharedPtr<ResourceHolderCookie> alive = share.cookie.lock();
+
+            if (!alive || !alive->alive.load() || share.owner != this)
+            {
+                ++stats.stale_releases;
+                share.ClearFields();
+                return HolderReleaseStatus::StaleShare;
+            }
+
+            if (share.index >= static_cast<uint32>(slots.GetCount()))
+            {
+                ++stats.stale_releases;
+                share.ClearFields();
+                return HolderReleaseStatus::StaleShare;
+            }
+
+            Slot &slot = slots[static_cast<int>(share.index)];
+
+            if (!slot.alive || slot.serial != share.serial || !(slot.handle == share.handle))
+            {
+                ++stats.stale_releases;
+                share.ClearFields();
+                return HolderReleaseStatus::StaleShare;
+            }
+
+            const uint32 remaining = CountUnlocked(share.handle);
+
+            slot.alive = false;
+            if (live_shares > 0)
+                --live_shares;
+
+            if (live_identities > 0 && remaining <= 1)
+                --live_identities;
+
+            ++stats.total_released;
+
+            share.ClearFields();
+
+            if (remaining <= 1)
+            {
+                ++stats.released_last;
+                return HolderReleaseStatus::ReleasedLast;
+            }
+
+            return HolderReleaseStatus::Released;
+        }
+
+    public:
+
+        ResourceHolderRegistry() = default;
+
+        ~ResourceHolderRegistry()
+        {
+            // 遗留份额由调用方负责归还；注册表只是收回自己的登记能力。
+            // 先失效信标，使晚到的归还 fail-closed 而不是访问已析构对象。
+            cookie->alive.store(false);
+        }
+
+        ResourceHolderRegistry(const ResourceHolderRegistry &) = delete;
+        ResourceHolderRegistry &operator=(const ResourceHolderRegistry &) = delete;
+
+        /**
+         * 为同一身份发行一份新份额。
+         *
+         * 失败时 `out_share` 保持原状，份额计数、身份计数与发行序号都不会改变。
+         */
+        HolderAcquireStatus Acquire(const Handle handle, Share &out_share)
+        {
+            if (out_share.IsValid())
+            {
+                ++stats.rejected_busy;
+                return HolderAcquireStatus::ShareBusy;
+            }
+
+            if (!handle.IsValid())
+            {
+                ++stats.rejected_invalid;
+                return HolderAcquireStatus::InvalidHandle;
+            }
+
+            if (!cookie->alive.load())
+                return HolderAcquireStatus::RegistryClosed;
+
+            if (live_shares >= capacity_limit)
+            {
+                ++stats.rejected_capacity;
+                return HolderAcquireStatus::Capacity;
+            }
+
+            // 复用已归还的槽位；没有空闲槽才扩容，且扩容发生在任何状态变更之前。
+            int index = -1;
+
+            for (int i = 0; i < slots.GetCount(); ++i)
+            {
+                if (!slots[i].alive)
+                {
+                    index = i;
+                    break;
+                }
+            }
+
+            if (index < 0)
+            {
+                const int count = slots.GetCount();
+
+                try
+                {
+                    slots.Reserve(count + 1);
+                }
+                catch (...)
+                {
+                    ++stats.rejected_capacity;
+                    return HolderAcquireStatus::Capacity;
+                }
+
+                Slot fresh;
+                fresh.handle = handle;
+
+                try
+                {
+                    slots.Add(fresh);
+                }
+                catch (...)
+                {
+                    ++stats.rejected_capacity;
+                    return HolderAcquireStatus::Capacity;
+                }
+
+                index = count;
+            }
+
+            // 序号用尽时冻结，不重用旧序号：旧份额可能仍在世。
+            if (next_serial == UINT64_MAX)
+            {
+                ++stats.rejected_capacity;
+                return HolderAcquireStatus::Capacity;
+            }
+
+            const uint64 serial = ++next_serial;
+
+            Slot &slot = slots[index];
+
+            slot.handle = handle;
+            slot.serial = serial;
+            slot.alive  = true;
+
+            ++live_shares;
+
+            if (CountUnlocked(handle) == 1)
+                ++live_identities;
+
+            if (live_shares > peak_shares)
+                peak_shares = live_shares;
+
+            ++stats.total_acquired;
+
+            out_share.owner  = this;
+            out_share.cookie = WeakPtr<ResourceHolderCookie>(cookie);
+            out_share.handle = handle;
+            out_share.serial = serial;
+            out_share.index  = static_cast<uint32>(index);
+
+            return HolderAcquireStatus::Ok;
+        }
+
+        /// 该身份当前在世份额数（0 = 无份额或身份无效）。
+        uint32 Count(const Handle handle) const noexcept { return CountUnlocked(handle); }
+
+        bool HasAny(const Handle handle) const noexcept { return CountUnlocked(handle) != 0; }
+
+        uint32 LiveShareCount() const noexcept { return live_shares; }
+
+        /**
+         * 身份已失效（退休/关闭/设备换代）：作废该身份的全部份额。
+         *
+         * 仍持有份额的对象在归还时得到 `StaleShare`，不会把新代际的份额减掉。
+         * @return 被作废的份额数
+         */
+        uint32 Forget(const Handle handle) noexcept
+        {
+            uint32 cleared = 0;
+
+            for (int i = 0; i < slots.GetCount(); ++i)
+            {
+                Slot &slot = slots[i];
+
+                if (!slot.alive || !(slot.handle == handle))
+                    continue;
+
+                slot.alive = false;
+                ++cleared;
+
+                if (live_shares > 0)
+                    --live_shares;
+            }
+
+            if (cleared != 0)
+            {
+                stats.forgotten += cleared;
+
+                if (live_identities > 0)
+                    --live_identities;
+            }
+
+            return cleared;
+        }
+
+        /// 整表作废（关闭期）。返回被作废的份额数；不析构任何载荷。
+        uint32 Clear() noexcept
+        {
+            uint32 cleared = 0;
+
+            for (int i = 0; i < slots.GetCount(); ++i)
+            {
+                Slot &slot = slots[i];
+
+                if (!slot.alive)
+                    continue;
+
+                slot.alive = false;
+                ++cleared;
+            }
+
+            live_shares     = 0;
+            live_identities = 0;
+            stats.forgotten += cleared;
+
+            return cleared;
+        }
+
+        /// 诊断用无租约身份列举（只读，仅拥有者线程）。
+        template<typename Visitor>
+        void Visit(Visitor &&fn) const noexcept
+        {
+            for (int i = 0; i < slots.GetCount(); ++i)
+            {
+                const Slot &slot = slots[i];
+
+                if (slot.alive)
+                    fn(slot.handle, slot.serial);
+            }
+        }
+
+        Stats GetStats() const noexcept
+        {
+            Stats snapshot = stats;
+            snapshot.live_shares     = live_shares;
+            snapshot.live_identities = live_identities;
+            snapshot.peak_shares     = peak_shares;
+            snapshot.slot_count      = static_cast<uint32>(slots.GetCount());
+            return snapshot;
+        }
+
+        /// 测试/资源上限：只能收缩或扩大份额上限，不影响已有份额。
+        bool SetCapacityLimitForTesting(const uint32 limit) noexcept
+        {
+            if (limit < live_shares)
+                return false;
+
+            capacity_limit = limit;
+            return true;
+        }
+
+        uint32 CapacityLimit() const noexcept { return capacity_limit; }
+    };//class ResourceHolderRegistry
+
+    template<typename Tag>
+    inline HolderReleaseStatus ResourceHolderShare<Tag>::Release() noexcept
+    {
+        if (!IsValid())
+            return HolderReleaseStatus::AlreadyReleased;
+
+        // 先查存活信标，绝不能先解引用 owner：注册表可能已析构。
+        SharedPtr<ResourceHolderCookie> alive = cookie.lock();
+
+        if (!alive || !alive->alive.load())
+        {
+            ClearFields();
+            return HolderReleaseStatus::StaleShare;
+        }
+
+        ResourceHolderRegistry<Tag> *const registry = owner;
+
+        // ReleaseShare 会清空本份额；注册表指针已取出。
+        return registry->ReleaseShare(*this);
+    }
+}//namespace hgl
