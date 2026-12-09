@@ -218,6 +218,95 @@ namespace
         return -1;
     }
 
+    /// 失败路径的资源回收槽。
+    ///
+    /// 仍在飞的任务持有源/目标的裸指针，队列析构期还会回调调用方上下文；
+    /// 因此这些资源只能在**队列析构之后**销毁。本槽由 main 在队列作用域之前声明，
+    /// 因而比队列活得久。
+    struct DeferredBuffers
+    {
+        ValueArray<BufferOwner *> buffers;
+
+        void Add(BufferOwner *b) { if (b) buffers.Add(b); }
+        int  GetCount()    const { return buffers.GetCount(); }
+
+        void ReleaseAll()
+        {
+            for (int i = 0; i < buffers.GetCount(); ++i)
+                delete buffers[i];
+
+            buffers.Clear();
+        }
+
+        ~DeferredBuffers() { ReleaseAll(); }
+    };
+
+    /**
+     * 一轮上传的资源作用域。
+     *
+     * 判据成立时 `Release()` 立即归还；任何提前返回、超时或未证明路径都由析构
+     * 把资源转交 `DeferredBuffers`，等到队列析构之后才销毁。这样既不会让在飞任务
+     * 看到已释放的源/目标，也不会让队列析构期的回调写进已返回的栈帧。
+     *
+     * 入队成功后 staging 归队列所有（`owns_staging=true`），必须 `Disown` 后再退出，
+     * 否则会和 `~GpuUploadTask` 双重释放。
+     */
+    class RoundBuffers
+    {
+        DeferredBuffers          *sink = nullptr;
+        ValueArray<BufferOwner *> owned;
+        bool                      released = false;
+
+        void HandOff()
+        {
+            if (sink)
+            {
+                for (int i = 0; i < owned.GetCount(); ++i)
+                    sink->Add(owned[i]);
+            }
+
+            owned.Clear();
+            sink     = nullptr;
+            released = true;
+        }
+
+    public:
+
+        explicit RoundBuffers(DeferredBuffers &s) : sink(&s) {}
+        ~RoundBuffers() { if (!released) HandOff(); }
+
+        BufferOwner *Own(BufferOwner *b)
+        {
+            if (b)
+                owned.Add(b);
+
+            return b;
+        }
+
+        /// 所有权已转交队列：本作用域不再负责销毁，也不再交给回收槽。
+        void Disown(BufferOwner *b)
+        {
+            for (int i = 0; i < owned.GetCount(); ++i)
+            {
+                if (owned[i] == b)
+                {
+                    owned[i] = nullptr;
+                    return;
+                }
+            }
+        }
+
+        /// 证据已闭合：立即归还调用方持有的资源。
+        void Release()
+        {
+            for (int i = 0; i < owned.GetCount(); ++i)
+                delete owned[i];
+
+            owned.Clear();
+            released = true;
+        }
+    };
+
     bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
@@ -262,27 +351,25 @@ namespace
      * 一轮「正常优先级 + Update 驱动」的完整闭环。
      * 目标用 host-visible 缓冲，便于直接证明「命令真的写了目标」。
      */
-    bool RunUpdateRound(Fixture &f, GpuUploadQueue &upload, const uint32_t seed, const char *tag)
+    bool RunUpdateRound(Fixture &f, GpuUploadQueue &upload, DeferredBuffers &deferred,
+                        Completion &c, const uint32_t seed, const char *tag)
     {
         uint32_t pattern[kIndexCount];
         FillPattern(pattern, seed);
 
-        DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder(tag),
-                                                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                                       kBytes, kBytes, pattern,
-                                                       BufferAllocPolicy::CPUVisible);
+        RoundBuffers res(deferred);
+
+        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder(tag), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
         if (!Check(staging != nullptr, "staging 源缓冲必须创建成功"))
             return false;
 
-        DeviceBuffer *target = f.device->CreateBuffer(ObjectNameBuilder("UploadUsesTarget"),
-                                                      VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                                      kBytes, kBytes, nullptr,
-                                                      BufferAllocPolicy::Readback);
+        DeviceBuffer *target = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadUsesTarget"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
         if (!Check(target != nullptr, "目标缓冲必须创建成功"))
-        {
-            delete staging;
             return false;
-        }
 
         // 身份必须在登记之前就确定，且两块缓冲互不相同。
         const ResourceKey expect_src = staging->GetResourceKey();
@@ -292,17 +379,18 @@ namespace
 
         const uint64_t lane_before = upload.GetUploadLaneValue();
 
-        Completion c;
         const uint64_t id = upload.EnqueueBufferCopy(staging, 0, target, 0, kBytes,
                                                      UploadPriority::Normal, OnComplete, &c, true);
         if (!Check(id != 0, "生产入队必须返回有效任务号"))
-        {
-            delete target;
             return false;
-        }
 
-        const int iters = Drive(upload, [&c] { return c.calls > 0; });
-        Check(iters >= 0, "生产 Update 必须在有限步内收敛出完成回调");
+        // 入队成功 ⇒ staging 归队列所有：调用方既不销毁也不再转交回收槽。
+        res.Disown(staging);
+
+        if (!Check(Drive(upload, [&c] { return c.calls > 0; }) >= 0,
+                   "生产 Update 必须在有限步内收敛出完成回调"))
+            return false;   // 超时：任务仍可能在飞，源/目标交给 deferred，队列析构后才回收
+
         Check(c.calls == 1, "完成回调必须恰好一次");
         Check(c.state == UploadTaskState::Completed, "成功上传的终态必须是 Completed");
 
@@ -339,36 +427,38 @@ namespace
 
         const bool contents_ok = VerifyContents(*target, pattern, tag);
 
-        delete target;
+        res.Release();      // 证据闭合：立即归还调用方持有的目标缓冲
         return contents_ok;
     }
 
     /// Immediate 优先级：Enqueue 内部同步完成，证据同样必须交接。
-    bool RunImmediateRound(Fixture &f, GpuUploadQueue &upload)
+    bool RunImmediateRound(Fixture &f, GpuUploadQueue &upload, DeferredBuffers &deferred,
+                           Completion &c)
     {
         uint32_t pattern[kIndexCount];
         FillPattern(pattern, 77u);
 
-        DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder("UploadUsesImmSrc"),
-                                                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                                       kBytes, kBytes, pattern,
-                                                       BufferAllocPolicy::CPUVisible);
-        DeviceBuffer *target  = f.device->CreateBuffer(ObjectNameBuilder("UploadUsesImmDst"),
-                                                       VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                                       kBytes, kBytes, nullptr,
-                                                       BufferAllocPolicy::Readback);
-        if (!Check(staging != nullptr && target != nullptr, "Immediate 轮两块缓冲必须创建成功"))
-        {
-            if (staging) delete staging;
-            if (target)  delete target;
-            return false;
-        }
+        RoundBuffers res(deferred);
 
-        Completion c;
+        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadUsesImmSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
+        DeviceBuffer *target = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadUsesImmDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
+        if (!Check(staging != nullptr && target != nullptr, "Immediate 轮两块缓冲必须创建成功"))
+            return false;
+
         const uint64_t id = upload.EnqueueBufferCopy(staging, 0, target, 0, kBytes,
                                                      UploadPriority::Immediate, OnComplete, &c, true);
-        Check(id != 0, "Immediate 入队必须返回有效任务号");
-        Check(c.calls == 1, "Immediate 必须在 Enqueue 内同步回调恰好一次");
+        if (!Check(id != 0, "Immediate 入队必须返回有效任务号"))
+            return false;
+
+        res.Disown(staging);
+
+        if (!Check(c.calls == 1, "Immediate 必须在 Enqueue 内同步回调恰好一次"))
+            return false;   // 没有拿到终态：任务可能仍在飞，资源交给回收槽
+
         Check(c.state == UploadTaskState::Completed, "Immediate 终态必须是 Completed");
         Check(c.token.IsValid(), "Immediate 同样必须交出真实 token");
         Check(c.completion_reported, "Immediate 同步路径必须回报完成（否则 CB 重用会被拒）");
@@ -376,19 +466,22 @@ namespace
               "Immediate 的提交必须已证明完成");
 
         const bool ok = VerifyContents(*target, pattern, "Immediate");
-        delete target;
+
+        res.Release();
         return ok;
     }
 
     /// 真实几何 IBO 作为目标：生产上传写入后，用观测通道把内容搬出来核对。
-    bool RunIboRound(Fixture &f, GpuUploadQueue &upload)
+    bool RunIboRound(Fixture &f, GpuUploadQueue &upload, DeferredBuffers &deferred, Completion &c)
     {
         uint32_t pattern[kIndexCount];
         FillPattern(pattern, 4242u);
 
-        IndexBuffer *ibo = f.device->CreateIBO(ObjectNameBuilder("UploadUsesIBO"),
-                                               IndexType::U32, kIndexCount, pattern,
-                                               BufferAllocPolicy::GPUDeviceLocal);
+        RoundBuffers res(deferred);
+
+        IndexBuffer *ibo = static_cast<IndexBuffer *>(res.Own(f.device->CreateIBO(
+            ObjectNameBuilder("UploadUsesIBO"), IndexType::U32, kIndexCount, pattern,
+            BufferAllocPolicy::GPUDeviceLocal)));
         if (!Check(ibo != nullptr, "GPUDeviceLocal IBO 必须创建成功"))
             return false;
 
@@ -398,36 +491,33 @@ namespace
         Check(ibo->GetContentSource().NextVersion() == 1,
               "尚无内容时下一个版本必须是 1（0 永远不是合法版本）");
 
-        DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder("UploadUsesIboSrc"),
-                                                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                                       kBytes, kBytes, pattern,
-                                                       BufferAllocPolicy::CPUVisible);
+        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadUsesIboSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
         if (!Check(staging != nullptr, "IBO 轮的 staging 必须创建成功"))
-        {
-            delete ibo;
             return false;
-        }
 
-        Completion c;
         const uint64_t id = upload.EnqueueBufferCopy(staging, 0, ibo, 0, kBytes,
                                                      UploadPriority::Normal, OnComplete, &c, true);
-        Check(id != 0, "IBO 入队必须返回有效任务号");
-        Check(Drive(upload, [&c] { return c.calls > 0; }) >= 0, "IBO 上传必须收敛");
+        if (!Check(id != 0, "IBO 入队必须返回有效任务号"))
+            return false;
+
+        res.Disown(staging);
+
+        if (!Check(Drive(upload, [&c] { return c.calls > 0; }) >= 0, "IBO 上传必须收敛"))
+            return false;
+
         Check(c.state == UploadTaskState::Completed, "IBO 上传终态必须是 Completed");
         Check(c.dst_key.owner_id == ibo->GetResourceKey().owner_id,
               "登记的目标身份必须就是这块 IBO");
         Check(c.completion_reported, "IBO 上传必须回报完成");
 
         // 观测通道：IBO → host-visible，走生产 DeviceQueue 提交并证明完成。
-        DeviceBuffer *readback = f.device->CreateBuffer(ObjectNameBuilder("UploadUsesIboRead"),
-                                                        VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                                        kBytes, kBytes, nullptr,
-                                                        BufferAllocPolicy::Readback);
+        DeviceBuffer *readback = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadUsesIboRead"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
         if (!Check(readback != nullptr, "IBO 读回缓冲必须创建成功"))
-        {
-            delete ibo;
             return false;
-        }
 
         bool contents_ok = false;
         const VkCommandBuffer cb = VkCommandBuffer(*f.obs_cmd);
@@ -450,8 +540,7 @@ namespace
 
         Check(contents_ok, "生产上传必须把索引数据真的写进设备侧 IBO");
 
-        delete readback;
-        delete ibo;
+        res.Release();
         return contents_ok;
     }
 
@@ -460,35 +549,37 @@ namespace
      * 必须走 discard 协议、lane 信号不落地、staging 被安全销毁，
      * 且同一命令缓冲随后仍能正常上传（证明丢弃确实收口了）。
      */
-    bool RunNotSubmittedRound(Fixture &f, GpuUploadQueue &upload)
+    bool RunNotSubmittedRound(Fixture &f, GpuUploadQueue &upload, DeferredBuffers &deferred,
+                              Completion &c, Completion &after_discard)
     {
         uint32_t pattern[kIndexCount];
         FillPattern(pattern, 9u);
 
-        DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder("UploadUsesNsSrc"),
-                                                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                                       kBytes, kBytes, pattern,
-                                                       BufferAllocPolicy::CPUVisible);
-        DeviceBuffer *target  = f.device->CreateBuffer(ObjectNameBuilder("UploadUsesNsDst"),
-                                                       VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                                       kBytes, kBytes, nullptr,
-                                                       BufferAllocPolicy::Readback);
+        RoundBuffers res(deferred);
+
+        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadUsesNsSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
+        DeviceBuffer *target = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadUsesNsDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
         if (!Check(staging != nullptr && target != nullptr, "未提交轮两块缓冲必须创建成功"))
-        {
-            if (staging) delete staging;
-            if (target)  delete target;
             return false;
-        }
 
         const uint64_t lane_before = upload.GetUploadLaneValue();
 
         SubmissionFaults::Arm(kSubmissionFaultReserveOOM, 1);
 
-        Completion c;
         const uint64_t id = upload.EnqueueBufferCopy(staging, 0, target, 0, kBytes,
                                                      UploadPriority::Normal, OnComplete, &c, true);
-        Check(id != 0, "未提交轮入队必须返回有效任务号");
-        Check(Drive(upload, [&c] { return c.calls > 0; }) >= 0, "未提交任务必须收敛出终态回调");
+        if (!Check(id != 0, "未提交轮入队必须返回有效任务号"))
+            return false;
+
+        res.Disown(staging);
+
+        if (!Check(Drive(upload, [&c] { return c.calls > 0; }) >= 0,
+                   "未提交任务必须收敛出终态回调"))
+            return false;
 
         Check(SubmissionFaults::Hits(kSubmissionFaultReserveOOM) == 1u,
               "注入必须真的命中生产预留失败分支（命中 0 不得据此宣称通过）");
@@ -503,10 +594,11 @@ namespace
         SubmissionFaults::Clear();
 
         // 丢弃必须真的收口：同一命令缓冲紧接着还能成功上传。
-        const bool recovered = RunUpdateRound(f, upload, 10u, "UploadUsesAfterDiscard");
+        const bool recovered = RunUpdateRound(f, upload, deferred, after_discard,
+                                              10u, "UploadUsesAfterDiscard");
         Check(recovered, "未提交 discard 之后同一命令缓冲必须仍能正常上传");
 
-        delete target;
+        res.Release();
         return recovered;
     }
 
@@ -516,34 +608,33 @@ namespace
      * 终态回调照发（上层不能永久停在 Loading），任务留在在飞表保守保活；
      * 此后该命令单元拒绝「无证据上传」，诚实终态失败而不是静默无限重试。
      */
-    bool RunUnknownRound(Fixture &f, GpuUploadQueue &upload)
+    bool RunUnknownRound(Fixture &f, GpuUploadQueue &upload, DeferredBuffers &deferred,
+                         Completion &c, Completion &c2)
     {
         uint32_t pattern[kIndexCount];
         FillPattern(pattern, 5u);
 
-        DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder("UploadUsesUnkSrc"),
-                                                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                                       kBytes, kBytes, pattern,
-                                                       BufferAllocPolicy::CPUVisible);
-        DeviceBuffer *target  = f.device->CreateBuffer(ObjectNameBuilder("UploadUsesUnkDst"),
-                                                       VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                                       kBytes, kBytes, nullptr,
-                                                       BufferAllocPolicy::Readback);
+        RoundBuffers res(deferred);
+
+        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadUsesUnkSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
+        DeviceBuffer *target = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadUsesUnkDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
         if (!Check(staging != nullptr && target != nullptr, "不可判定轮两块缓冲必须创建成功"))
-        {
-            if (staging) delete staging;
-            if (target)  delete target;
             return false;
-        }
 
         const uint64_t lane_before = upload.GetUploadLaneValue();
 
         SubmissionFaults::Arm(kSubmissionFaultSubmitDriverFail, 1);
 
-        Completion c;
         const uint64_t id = upload.EnqueueBufferCopy(staging, 0, target, 0, kBytes,
                                                      UploadPriority::Normal, OnComplete, &c, true);
-        Check(id != 0, "不可判定轮入队必须返回有效任务号");
+        if (!Check(id != 0, "不可判定轮入队必须返回有效任务号"))
+            return false;
+
+        res.Disown(staging);
 
         // R1：不可判定提交不得在 Update 里提前发业务终态。调用方收到终态就会回收
         // 共享 staging / 目标载荷，而此时 GPU 可能仍在读写它们。
@@ -590,25 +681,26 @@ namespace
         SubmissionFaults::Clear();
 
         // 证据链已断 ⇒ 后续上传必须诚实终态失败，而不是无证据继续或无限重试。
-        DeviceBuffer *staging2 = f.device->CreateBuffer(ObjectNameBuilder("UploadUsesUnkSrc2"),
-                                                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                                        kBytes, kBytes, pattern,
-                                                        BufferAllocPolicy::CPUVisible);
+        DeviceBuffer *staging2 = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadUsesUnkSrc2"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
         if (Check(staging2 != nullptr, "隔离后的第二个 staging 必须创建成功"))
         {
-            Completion c2;
             const uint64_t id2 = upload.EnqueueBufferCopy(staging2, 0, target, 0, kBytes,
                                                           UploadPriority::Normal, OnComplete, &c2, true);
             Check(id2 != 0, "隔离后入队必须返回有效任务号");
+            if (id2 != 0)
+                res.Disown(staging2);
+
             Check(Drive(upload, [&c2] { return c2.calls > 0; }) >= 0,
                   "隔离后的上传必须终态失败而不是静默无限重试");
             Check(c2.state == UploadTaskState::Cancelled, "隔离后上传必须终态失败");
             Check(!c2.token.IsValid(), "隔离后不得交出任何 token");
         }
 
-        // staging 与目标由调用方持有所有权的部分在此归还；
-        // 不可判定任务的 staging 随队列析构（WaitIdle 之后）一起释放。
-        delete target;
+        // 不可判定任务会一直留在在飞表，直到队列析构才被释放：它引用的目标缓冲
+        // 只能交给回收槽，等队列析构之后再销毁。就地 delete 会让队列析构期
+        // 仍存活的 task->target_buffer 变成悬空指针。
         return true;
     }
     /**
@@ -728,17 +820,19 @@ namespace
             ++ctx->unknown;
     }
 
-    bool RunSharedStagingRound(Fixture &f, GpuUploadQueue &upload)
+    bool RunSharedStagingRound(Fixture &f, GpuUploadQueue &upload, DeferredBuffers &deferred,
+                               SharedStagingCtx &ctx)
     {
         const VkDeviceSize baseline = upload.GetCurrentStagingMemory();
 
         uint32_t pattern[kIndexCount];
         FillPattern(pattern, 99u);
 
-        DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder("UploadSharedSrc"),
-                                                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                                       kBytes, kBytes, pattern,
-                                                       BufferAllocPolicy::CPUVisible);
+        RoundBuffers res(deferred);
+
+        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadSharedSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
         if (!Check(staging != nullptr, "共享 staging 必须创建成功"))
             return false;
 
@@ -752,64 +846,135 @@ namespace
 
         for (int i = 0; i < kN; ++i)
         {
-            targets[i] = f.device->CreateBuffer(
+            targets[i] = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
                 ObjectNameBuilder("UploadSharedDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                part, part, nullptr, BufferAllocPolicy::Readback);
+                part, part, nullptr, BufferAllocPolicy::Readback)));
 
             if (!Check(targets[i] != nullptr, "共享 staging 的目标缓冲必须创建成功"))
                 created = false;
         }
 
-        SharedStagingCtx ctx;
+        if (!created)
+            return false;   // 未入队：源/目标仍归调用方，交给回收槽统一销毁
 
-        if (created)
-        {
-            // 先给每个目标造一份“看起来可恢复”的镜像；GPU copy 之后它必须失效。
-            for (int i = 0; i < kN; ++i)
-                Check(targets[i]->CaptureContent(pattern, part,
-                        targets[i]->GetContentSource().NextVersion()),
-                      "前置：目标缓冲必须能捕获初始镜像");
-
-            for (int i = 0; i < kN; ++i)
-            {
-                const uint64_t id = upload.EnqueueBufferCopy(
-                    staging, part * static_cast<VkDeviceSize>(i),
-                    targets[i], 0, part, UploadPriority::Normal,
-                    OnSharedStagingTask, &ctx, false);
-
-                Check(id != 0, "共享 staging 的每个子任务都必须入队成功");
-            }
-
-            Check(Drive(upload, [&ctx] { return ctx.calls >= kN; }) >= 0,
-                  "共享 staging 的子任务必须全部收敛");
-            Check(ctx.calls == kN, "每个子任务必须恰好一次回调（不得合并或重复）");
-            Check(ctx.completed == kN, "共享 staging 的子任务必须全部 Completed");
-            Check(ctx.unknown == 0, "正常路径不得出现不可判定提交");
-            Check(ctx.tokens[0].IsValid() && ctx.tokens[1].IsValid() && ctx.tokens[2].IsValid(),
-                  "每个子任务必须交出各自的真实凭据");
-            Check(!(ctx.tokens[0].submit_serial == ctx.tokens[1].submit_serial &&
-                    ctx.tokens[1].submit_serial == ctx.tokens[2].submit_serial),
-                  "同一 staging 的子任务凭据不得互相冒充");
-            Check(ctx.states[0] == UploadTaskState::Completed &&
-                  ctx.states[1] == UploadTaskState::Completed &&
-                  ctx.states[2] == UploadTaskState::Completed,
-                  "每个子任务终态都必须是 Completed");
-            Check(upload.GetCurrentStagingMemory() == baseline,
-                  "全部子任务完成后 staging 预算才归零（不得提前释放）");
-
-            for (int i = 0; i < kN; ++i)
-                Check(!targets[i]->GetContentSource().HasLatestContent(),
-                      "GPU 写入后目标镜像必须失效（不得恢复旧字节）");
-        }
-
-        // 调用方持有 staging（owns_staging=false），全部子任务完成后由这里回收。
-        delete staging;
+        // 先给每个目标造一份“看起来可恢复”的镜像；GPU copy 之后它必须失效。
+        for (int i = 0; i < kN; ++i)
+            Check(targets[i]->CaptureContent(pattern, part,
+                    targets[i]->GetContentSource().NextVersion()),
+                  "前置：目标缓冲必须能捕获初始镜像");
 
         for (int i = 0; i < kN; ++i)
-            delete targets[i];
+        {
+            const uint64_t id = upload.EnqueueBufferCopy(
+                staging, part * static_cast<VkDeviceSize>(i),
+                targets[i], 0, part, UploadPriority::Normal,
+                OnSharedStagingTask, &ctx, false);
 
-        return created;
+            if (!Check(id != 0, "共享 staging 的每个子任务都必须入队成功"))
+                return false;   // 部分已入队：源/目标仍在飞，只能延后回收
+        }
+
+        if (!Check(Drive(upload, [&ctx] { return ctx.calls >= kN; }) >= 0,
+                   "共享 staging 的子任务必须全部收敛"))
+            return false;
+
+        Check(ctx.calls == kN, "每个子任务必须恰好一次回调（不得合并或重复）");
+        Check(ctx.completed == kN, "共享 staging 的子任务必须全部 Completed");
+        Check(ctx.unknown == 0, "正常路径不得出现不可判定提交");
+        Check(ctx.tokens[0].IsValid() && ctx.tokens[1].IsValid() && ctx.tokens[2].IsValid(),
+              "每个子任务必须交出各自的真实凭据");
+        Check(!(ctx.tokens[0].submit_serial == ctx.tokens[1].submit_serial &&
+                ctx.tokens[1].submit_serial == ctx.tokens[2].submit_serial),
+              "同一 staging 的子任务凭据不得互相冒充");
+        Check(ctx.states[0] == UploadTaskState::Completed &&
+              ctx.states[1] == UploadTaskState::Completed &&
+              ctx.states[2] == UploadTaskState::Completed,
+              "每个子任务终态都必须是 Completed");
+        Check(upload.GetCurrentStagingMemory() == baseline,
+              "全部子任务完成后 staging 预算才归零（不得提前释放）");
+
+        for (int i = 0; i < kN; ++i)
+            Check(!targets[i]->GetContentSource().HasLatestContent(),
+                  "GPU 写入后目标镜像必须失效（不得恢复旧字节）");
+
+        // 调用方持有 staging（owns_staging=false）与目标：证据闭合后立即归还。
+        res.Release();
+        return true;
     }
+    /**
+     * 未终结任务的资源寿命门禁。
+     *
+     * 不可判定任务会一直留在在飞表，直到队列析构才被释放；调用方既等不到完成
+     * 证明，也不能就地销毁它引用的目标。这里故意不调 `Quiesce`、不释放目标，
+     * 而是把它交给**先于队列声明、因而晚于队列销毁**的回收槽，随后验证：
+     *   - 队列析构期的回调仍落在有效上下文上，且恰好一次；
+     *   - 目标缓冲在队列析构之后才被回收，不会出现「任务还活着、资源已没了」。
+     *
+     * 旧实现把回调上下文与目标都放在本函数栈上，队列析构期的回调会写进已返回的
+     * 栈帧 —— 这个门禁正是为那条路径设的。
+     */
+    bool RunAbandonedLifetimeRound(Fixture &f, Completion &c)
+    {
+        uint32_t pattern[kIndexCount];
+        FillPattern(pattern, 31u);
+
+        DeferredBuffers deferred;      // 比队列活得久：队列析构后才回收
+
+        {
+            GpuUploadQueue upload(f.device);
+
+            RoundBuffers res(deferred);
+
+            DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+                ObjectNameBuilder("UploadAbandonSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
+            DeviceBuffer *target = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+                ObjectNameBuilder("UploadAbandonDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
+
+            if (!Check(staging != nullptr && target != nullptr, "放弃轮两块缓冲必须创建成功"))
+                return false;
+
+            SubmissionFaults::Arm(kSubmissionFaultSubmitDriverFail, 1);
+
+            const uint64_t id = upload.EnqueueBufferCopy(staging, 0, target, 0, kBytes,
+                                                         UploadPriority::Normal, OnComplete, &c, true);
+            if (!Check(id != 0, "放弃轮入队必须返回有效任务号"))
+                return false;
+
+            res.Disown(staging);   // 随队列析构期的任务销毁一起释放
+
+            for (int i = 0; i < 5; ++i)
+                upload.Update();
+
+            Check(c.calls == 0, "放弃轮不得在 Update 里提前发终态");
+        }
+        // ↑ 队列在此析构：WaitIdle 之后对未终结任务恰好通知一次。
+
+        SubmissionFaults::Clear();
+
+        Check(c.calls == 1, "队列析构必须对未终结任务恰好通知一次");
+        Check(c.state == UploadTaskState::Cancelled, "未终结任务在队列析构期必须如实取消");
+        Check(deferred.GetCount() == 1,
+              "未终结任务引用的目标必须在队列析构之后才回收");
+
+        return c.calls == 1 && c.state == UploadTaskState::Cancelled;
+    }
+
+    /// 所有回调上下文都放在主作用域：队列析构时仍可能回调，
+    /// 若落在已返回的栈帧上就是 UAF。
+    struct UploadProbes
+    {
+        Completion       update[6];
+        Completion       immediate;
+        Completion       ibo;
+        Completion       not_submitted;
+        Completion       after_discard;
+        Completion       unknown;
+        Completion       unknown_after_quarantine;
+        Completion       abandoned;
+        SharedStagingCtx shared;
+    };
 }//namespace
 
 int main()
@@ -824,6 +989,11 @@ int main()
         return 77;   // 环境缺失：CTest SKIP，绝不计通过
     }
 
+    // 失败保留资源与回调上下文都必须活过队列析构：不可判定任务会留在在飞表里，
+    // 直到 GpuUploadQueue 析构才回调一次。放在队列作用域之前声明即可保证这一点。
+    DeferredBuffers deferred;
+    UploadProbes    probes;
+
     {
         GpuUploadQueue upload(f.device);
 
@@ -833,7 +1003,8 @@ int main()
         for (uint32_t round = 0; round < 6u; ++round)
         {
             const AnsiString tag = AnsiString("UploadUsesRound") + AnsiString::numberOf(round);
-            if (!RunUpdateRound(f, upload, round * 13u + 1u, tag.c_str()))
+            if (!RunUpdateRound(f, upload, deferred, probes.update[round],
+                                round * 13u + 1u, tag.c_str()))
                 reuse_ok = false;
         }
         Check(reuse_ok, "同一命令缓冲连续 6 轮上传必须全部闭环（超过提交槽上限）");
@@ -842,13 +1013,25 @@ int main()
               "DeviceBuffer 写入/映射必须让内容镜像失效");
         Check(RunStagedSourceWriteAuthority(f),
               "直接写 staged source 必须让所有者镜像失效");
-        Check(RunImmediateRound(f, upload), "Immediate 同步路径必须闭环并交接证据");
-        Check(RunIboRound(f, upload), "真实几何 IBO 目标必须被生产上传真的写入");
-        Check(RunSharedStagingRound(f, upload),
+        Check(RunImmediateRound(f, upload, deferred, probes.immediate),
+              "Immediate 同步路径必须闭环并交接证据");
+        Check(RunIboRound(f, upload, deferred, probes.ibo),
+              "真实几何 IBO 目标必须被生产上传真的写入");
+        Check(RunSharedStagingRound(f, upload, deferred, probes.shared),
               "共享 staging 的多个子任务必须各自闭环且预算最后归零");
-        Check(RunNotSubmittedRound(f, upload), "确定未提交必须走 discard 且可恢复");
-        Check(RunUnknownRound(f, upload), "结果不可判定必须保守保活并诚实失败");
+        Check(RunNotSubmittedRound(f, upload, deferred, probes.not_submitted,
+                                   probes.after_discard),
+              "确定未提交必须走 discard 且可恢复");
+        Check(RunUnknownRound(f, upload, deferred, probes.unknown,
+                              probes.unknown_after_quarantine),
+              "结果不可判定必须保守保活并诚实失败");
     }
+
+    // 队列已析构：到这里才允许回收为失败路径保留下来的源/目标。
+    deferred.ReleaseAll();
+
+    Check(RunAbandonedLifetimeRound(f, probes.abandoned),
+          "未终结任务引用的资源必须在队列析构之后才回收");
 
     f.Teardown();
 
