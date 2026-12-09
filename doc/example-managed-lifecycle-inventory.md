@@ -375,6 +375,19 @@
 | 12 帧 clean-exit | exit 0，目标报警 0，`No live objects`，`status=Closed` |
 | 证据 | `c5-ComputeIndirectCount.log` |
 
+### 8.9 C7 批次结果（`_Obsolete` 归档删除）
+
+按已批准方案登记后删除，避免“缩小扫描范围制造全部完成”：
+
+| 文件 | 原违规类别 | 处理 |
+| --- | --- | --- |
+| `example/ApiValidation/_Obsolete/ComputeAsteroidBelt.cpp` | 1 × 自建顶点池、16 × 手写 delete（含 compute 命令/缓冲/几何/池） | 删除；`ApiValidation/CMakeLists.txt` 注释更新为“正式弃用” |
+| `example/Geometry/_Obsolete/WallsFromPolyline.cpp` | 1 × 自建顶点池、1 × `SAFE_CLEAR(vdm)`、1 × 手写 delete | 删除；`Geometry/CMakeLists.txt` 注释更新 |
+| `example/Geometry/_Obsolete/ExtrudedPolygonTest.cpp` | 未命中，但同属已停放目录 | 删除，保持目录与清单一致 |
+
+删除后目录不再存在，后续扫描不会再命中；清单仍保留本节作为历史记录。
+
+
 
 
 
