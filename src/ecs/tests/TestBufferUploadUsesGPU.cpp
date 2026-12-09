@@ -883,9 +883,10 @@ namespace
         Check(ctx.unknown == 0, "正常路径不得出现不可判定提交");
         Check(ctx.tokens[0].IsValid() && ctx.tokens[1].IsValid() && ctx.tokens[2].IsValid(),
               "每个子任务必须交出各自的真实凭据");
-        Check(!(ctx.tokens[0].submit_serial == ctx.tokens[1].submit_serial &&
-                ctx.tokens[1].submit_serial == ctx.tokens[2].submit_serial),
-              "同一 staging 的子任务凭据不得互相冒充");
+        Check(ctx.tokens[0].submit_serial != ctx.tokens[1].submit_serial &&
+              ctx.tokens[1].submit_serial != ctx.tokens[2].submit_serial &&
+              ctx.tokens[0].submit_serial != ctx.tokens[2].submit_serial,
+              "同一 staging 的子任务凭据必须两两互不相同");
         Check(ctx.states[0] == UploadTaskState::Completed &&
               ctx.states[1] == UploadTaskState::Completed &&
               ctx.states[2] == UploadTaskState::Completed,
@@ -896,6 +897,19 @@ namespace
         for (int i = 0; i < kN; ++i)
             Check(!targets[i]->GetContentSource().HasLatestContent(),
                   "GPU 写入后目标镜像必须失效（不得恢复旧字节）");
+
+        for (int i = 0; i < kN; ++i)
+        {
+            void *mapped = targets[i]->Map(0, part);
+            Check(mapped != nullptr, "共享 staging 目标缓冲必须可映射读回");
+            if (mapped)
+            {
+                const uint8_t *expected = reinterpret_cast<const uint8_t *>(pattern) + (part * i);
+                Check(memcmp(mapped, expected, part) == 0,
+                      "目标缓冲读回内容必须与源 staging 对应分段完全一致");
+                targets[i]->Unmap();
+            }
+        }
 
         // 调用方持有 staging（owns_staging=false）与目标：证据闭合后立即归还。
         res.Release();

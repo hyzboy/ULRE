@@ -3357,6 +3357,48 @@ namespace
         Check(!probe.GetContentSource().HasLatestContent(), "CS-7 载荷必须能作废内容");
     }
 
+    // ── BO-37：多任务共享 staging 汇合与封口去重契约 ─────────────────────────
+    void TestStagedGeometryJobConvergenceContract()
+    {
+        AnsiString gl_src;
+        if (!ReadSource(OS_TEXT("src/SceneGraph/geo/GeometryLoader.cpp"), gl_src))
+        {
+            Check(false, "BO-37 GeometryLoader.cpp 必须可读");
+            return;
+        }
+
+        // 37a: 必须有子任务身份登记（禁止仅靠单个 int pending）
+        Check(SegmentContains(gl_src, "struct StagedGeometryJob", "FinalizeStagedGeometryJob",
+                              "subtasks") ||
+              SegmentContains(gl_src, "struct StagedGeometryJob", "FinalizeStagedGeometryJob",
+                              "task_ids"),
+              "BO-37 StagedGeometryJob 必须登记子任务身份集合（禁止仅靠裸 pending）");
+
+        // 37b: 必须有显式封口状态标记
+        Check(SegmentContains(gl_src, "struct StagedGeometryJob", "FinalizeStagedGeometryJob",
+                              "sealed"),
+              "BO-37 StagedGeometryJob 必须有 sealed 封口状态标记");
+
+        // 37c: OnStagedGeometryTaskDone 回调必须根据 task->task_id 核对已登记子任务
+        Check(SegmentContains(gl_src, "OnStagedGeometryTaskDone", "FinalizeStagedGeometryJob",
+                              "task->task_id"),
+              "BO-37 回调必须按 task_id 核对已登记子任务");
+
+        // 37d: 回调必须去重，禁止重复递减或虚假子任务冒充
+        Check(SegmentContains(gl_src, "OnStagedGeometryTaskDone", "FinalizeStagedGeometryJob",
+                              "already_settled") ||
+              SegmentContains(gl_src, "OnStagedGeometryTaskDone", "FinalizeStagedGeometryJob",
+                              "completed") ||
+              SegmentContains(gl_src, "OnStagedGeometryTaskDone", "FinalizeStagedGeometryJob",
+                              "settled"),
+              "BO-37 回调必须具备状态去重防止重复扣减");
+
+        // 37e: 必须在封口后且所有已登记子任务均终态时才允许 Finalize
+        Check(SegmentContains(gl_src, "OnStagedGeometryTaskDone", "FinalizeStagedGeometryJob",
+                              "job->sealed"),
+              "BO-37 必须在 job 封口后才允许 Finalize");
+    }
+
 }//namespace
 
 int main()
@@ -3401,6 +3443,7 @@ int main()
     TestShadowUseContract();
     TestOffscreenUseConvergeContract();
     TestChokeCoverageContract();
+    TestStagedGeometryJobConvergenceContract();
 
     if (g_failed != 0)
     {
