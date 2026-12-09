@@ -901,18 +901,16 @@ namespace
         ResourceRef dependent;
         ResourceRef dependency;
         atom_uint *stop;
-        atom_uint64 *boundary;
-        atom_uint *violations;
+        atom_uint64 *max_committed;
         atom_uint *successful;
 
     public:
 
         ClaimRaceChurn(ResourceDependencyGraph &g, const ResourceRef a, const ResourceRef b,
-                       atom_uint &stop_flag, atom_uint64 &boundary_seq,
-                       atom_uint &violation_count, atom_uint &success_count)
+                       atom_uint &stop_flag, atom_uint64 &max_commit_seq,
+                       atom_uint &success_count)
             : graph(&g), dependent(a), dependency(b), stop(&stop_flag),
-              boundary(&boundary_seq), violations(&violation_count),
-              successful(&success_count) {}
+              max_committed(&max_commit_seq), successful(&success_count) {}
 
         bool Execute() override
         {
@@ -926,10 +924,15 @@ namespace
                 if (!graph->AddWithSequence(dependent, dependency, "churn", committed))
                     continue;
 
-                const uint64 claimed = boundary->load();
+                // 只记录「成功登记时的序号上界」，判定留给 Join 之后做：线程侧先读
+                // 边界再比较会有一个窗口 —— ClaimClosing 返回后、边界发布前成功的登记
+                // 读到 0 就被跳过，恰好把要抓的违规漏掉。事后统一比较没有这个窗口。
+                uint64 previous = max_committed->load();
 
-                if (claimed != 0 && committed > claimed)
-                    violations->fetch_add(1);
+                while (committed > previous &&
+                       !max_committed->compare_exchange_weak(previous, committed))
+                {
+                }
 
                 successful->fetch_add(1);
                 graph->Remove(dependent, dependency, "churn");
@@ -949,14 +952,17 @@ namespace
         const ResourceRef geo = f.Geometry();
 
         atom_uint stop {0};
-        atom_uint64 boundary {0};
-        atom_uint violations {0};
+        atom_uint64 max_committed {0};
         atom_uint successful {0};
+
+        // 一条关闭前就存在、且涉及被关闭身份的稳定边：用于事后证明「幂等重登记
+        // 也不能绕过准入门」。它与抖动边的 reason 不同，抖动侧的 Remove 不会摘掉它。
+        Check(graph.Add(recipe, geo, "stable"), "P22 前置：关闭前登记稳定边");
 
         // 两个独立的抖动线程，制造真正的多写者交错：早先的「Add 后再取序号」
         // 在单写者下只是碰巧成立，多写者会同时造成误报和漏报。
-        ClaimRaceChurn churn_a(graph, tpl, geo, stop, boundary, violations, successful);
-        ClaimRaceChurn churn_b(graph, recipe, geo, stop, boundary, violations, successful);
+        ClaimRaceChurn churn_a(graph, tpl, geo, stop, max_committed, successful);
+        ClaimRaceChurn churn_b(graph, recipe, geo, stop, max_committed, successful);
 
         Check(churn_a.Start(), "P22 抖动线程 A 必须启动");
         Check(churn_b.Start(), "P22 抖动线程 B 必须启动");
@@ -966,7 +972,6 @@ namespace
         uint64 claim_boundary = 0;
         const ResourceDependencyGraph::ClosingClaim claim =
             graph.ClaimClosing(geo, serial, &claim_boundary);
-        boundary.store(claim_boundary);
 
         Check(claim == ResourceDependencyGraph::ClosingClaim::Accepted, "P22 准入关闭必须受理");
         Check(serial != 0 && claim_boundary != 0, "P22 必须回报序号与边界");
@@ -976,9 +981,19 @@ namespace
         Check(churn_a.Join(30.0), "P22 抖动线程 A 必须在限定时间内结束");
         Check(churn_b.Join(30.0), "P22 抖动线程 B 必须在限定时间内结束");
 
-        Check(violations.load() == 0, "P22 受理关闭后不得再有任何依赖登记成功");
+        // 关闭受理后新边不可能再登记成功，所以任何成功登记的序号都不该越过边界。
+        // 这里用「事后比较全部成功登记的最大序号」，不依赖线程当时是否已看到边界。
+        Check(max_committed.load() <= claim_boundary,
+              "P22 受理关闭后不得再有任何依赖登记成功");
+        Check(max_committed.load() != 0, "P22 前置：必须记录到成功登记的序号，否则该判定是空转");
         Check(successful.load() > 0, "P22 前置：抖动必须真的登记过边");
         Check(graph.GetStats().rejected_closing > 0, "P22 后续登记必须被归因为 closing");
+
+        // 幂等重登记也不能绕过准入门：关闭检查排在「已有同一条边就复用」之前，
+        // 因此对一条**已经存在**的边再登记一次也必须被拒，而不是返回成功。
+        uint64 again = 0;
+        Check(!graph.AddWithSequence(recipe, geo, "stable", again),
+              "P22 已存在边的幂等重登记同样必须被关闭门拒绝");
 
         Check(!graph.FinishClosing(geo, serial), "P22 身份失效前不得结束准入关闭");
     }
