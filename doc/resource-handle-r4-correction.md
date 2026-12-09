@@ -8814,3 +8814,135 @@ ctest 编号：`TestPipelineRetireGPU` 在 `build` 是 235、在 `build-bridge` 
 
 不在本节点范围：图形管线受理侧的生产接线决策、`rh11-gpu-texture` 的真机验收、
 fixture 关闭崩溃（归 `rh11-multiworld-close`）。
+
+## §109 rh11-gpu-texture：纹理资产在飞退休的真机验收与两套 Stats 口径
+
+实现提交 `0f0df1356f47799dd19c735143adeaf540d0dc24`（2 文件 / 662 行新增 / 0 行删除）。
+交付物只有一个新测试 `src/ecs/tests/TestTextureRetireGPU.cpp`（648 行）与
+`src/ecs/CMakeLists.txt` 的双区注册，**未改任何生产源码或公共头**。
+
+### 109.1 用例造的是真纹理，走生产上传链
+
+`make_asset` 不手工 `vkCreateImage`：用 `ColorTextureCreateInfo(PF_RGBA8UN, {16,16}, U8String(name))`
+填 `pixels` / `total_bytes = w*h*4` / `origin_mipmaps = 1` / `target_mipmaps = 1`（刻意不加
+`TRANSFER_SRC`，因为不做逐字节回读），像素按 `FillPattern` 写成确定图案，再
+`TextureManager::CreateTexture2DAsync(..., UploadPriority::High, 0, OnUpload, &rec)`，
+轮询到 `UploadTaskState::Completed` 且回调恰好触发一次后取得 `Texture*`，
+最后 `WrapTextureAsset` 拿到 `TextureHandle`。这条链与 `TestTextureUploadRetireGPU` 的造法一致，
+保证被退役的是生产意义的资产而不是台架仿造品。
+
+`Probe` 里 `retire_clock_queue` 取 `GetGraphicsQueue()`，缺失时退到 `GetTransferQueue()`，
+随后 `SetRetireClockQueue` 把它交给 `TextureManager`。`pump_retire(extra)` 就是
+`kTextureRetireEpochDelay + extra` 次 `tick_clock()` 加 `UpdateUploadQueue`，
+因为固定 3 次延迟本身不是完成证明，证明必须来自 `GpuSubmissionToken`。
+
+### 109.2 四轮设计
+
+- **R1 受理侧与负例**：取 `tracked_r1` / `assets_r1` / `stats_r1` 基线后造资产，
+  `ResolveTextureAsset` 非空、资产计数加一、`FindHandleByRequest` 回表有效；
+  随后打开在飞窗口，跑三条 fail-closed 负例，再断言身份、计数、待证明条目与队列级统计全不变；
+  清理在途标记后断言受理返回 true，`ResolveTextureAsset` 立即变空、反查失效、资产计数回落、
+  `PendingTextureRetirementCount()` 为 1，而 `GetTrackedObjectCount()` 仍等于 `win.objs_open`。
+  `PumpTextureRetirement(nullptr)` 在证明前必须返回 0；`WaitProven` 后关窗口，
+  用 `TrackerCompletionOracle(device->GetSubmissionTracker())` 泵返回 1、pending 归 0、
+  再泵返回 0，队列 `total_enqueued` 与 `total_released` 各加一；最后 `Destory` 加
+  `pump_retire(2)` 让资产计数回落到基线。
+- **R2 生产链**：`Destory(Texture*)` 之后断言 `CredentialRetireBook::PendingCount()` 加一、
+  `TextureAssetRequests()` 非空，而 `ResolveTextureAsset` 仍非空（泊入不等于受理）；
+  在飞窗口打开后 `GraphicsContext::DispatchCredentialRetires(token)` 返回不小于 1，
+  簿计数回落、句柄变空、pending 为 1；关窗口后 `PumpAssetRetirement()` 先 0 后不小于 1，
+  再泵返回 0。
+- **R3 时钟门**：受理后不推进退休时钟，只做六次 `WaitIdle` 加 `UpdateUploadQueue()`，
+  断言对象数仍等于 `pinned`；补两次 `pump_retire` 后回落到装纹理前基线。
+- **R4 关闭期**：受理后 `WaitProven` 并关窗口，既不手工泵也不 `Destory`，
+  直接 `close_terminal()` 并断言 `IsClosed()`，验证关闭段资产收敛泵先于
+  `SAFE_CLEAR(module_manager)` 兑现记录。关闭后不再查询 `TextureManager`。
+
+### 109.3 关键发现：同名统计字段属于两个不同 Stats 结构
+
+`ResourceRetirementRing<...>::Stats`（`inc/hgl/vk/ResourceRetirementRing.h:47-55`）的字段是
+`retire_rejected` / `rejected_stale` / `rejected_token` / `rejected_queue`，另有 `live`
+（`GetStats()` 回填 `slots->GetStats().live_count`）。
+`DeferredRetirementQueue::Stats` 用的是完全不同的十二个字段：
+`rejected_no_token` / `rejected_capacity` / `rejected_reservation` / `rejected_binding` /
+`rejected_commit_injected` / `rejected_no_release` / `rejected_foreign_queue` / `unknown_kept` /
+`total_enqueued` / `total_released` / `released_last_pump` / `pending_count`。
+
+生产暴露链只有队列那一套：`TextureManager::GetTextureRetirementStats()`
+（`src/SceneGraph/module/TextureManager.cpp:764-766`）→
+`TextureAssetTable::GetTextureRetirementStats()`
+（`inc/hgl/graph/module/TextureAssetTable.h:183` 内联 `return texture_retirement_.GetStats();`）。
+**环 Stats 没有任何公共出口**。
+
+`RetireTextureAsset` 的三类拒绝（无效句柄 / 无凭据 / 在途异步请求）都发生在环的
+`RetireDetailed`（`ResourceRetirementRing.h:274-290`）里，计的是环自有计数。
+因此「无凭据拒绝必须计入 rejected_no_token」这个断言在生产公共 API 面上不成立，
+本节点的首轮真机唯一失败正是它：判定为**台架口径错，非生产缺陷**。
+改法是把断言收窄为「环内拒绝不得让任何队列级计数变化」，同时钉住
+`total_enqueued`、`pending_count` 与五个 `rejected_*` 全等。
+
+顺带记一条次序差异：`RetireDetailed` 先判 `!slots->IsAlive`（stale）再判
+`!token.IsValid()`（no_token），而 `RetireQuiesced`（`:471-538`）次序相反。
+同名近义函数的拒绝次序不保证一致，断言不能跨入口套用。
+
+### 109.4 Destory 会自动泊入凭据簿
+
+`TextureManager::Destory(Texture*)`（`TextureManager.cpp:223-256`）依次：
+`ready_epoch = TextureRetireEpochFromSubmit(GetRetireSubmitSerial())` →
+bindless `UnregisterTexture(unique_id, ready_epoch)` → `pending_texture_deletes_.Add({tex, ready_epoch})` →
+**`FindHandleByTexture` 命中则 `credential_retire_book->ParkTextureAsset(handle)`** → `Release(tex)`
+（只从 `texture_set` / `image_set` / `by_id` 摘除，不 `delete`）。
+所以 R2 不需要手工泊入，直接验证从 `Destory` 到 `DispatchCredentialRetires` 到
+`PumpAssetRetirement` 的整条生产链。
+
+### 109.5 资产退役不等于物理销毁
+
+`TextureAsset.cpp:73-80` 的 `OnUnloadPayload()` 只做 `texture = nullptr`、
+`async_requested = false`、`async_request_id = 0`，**不销毁 VkImage**。
+物理销毁有两条路径：`UpdateUploadQueue`（`TextureManager.cpp:598-655`）里
+`TextureRetireEpochProven(ready, proven)` 为真才 `delete pending.texture`；
+以及 `TextureManager::Release()`（`:60-110`）里对 `texture_set` 的稳定快照逐个 `delete`。
+注意关闭期兜底在 `Release()` 而**不在 `~TextureManager()`**（析构只清
+`upload_queue` / `texture_queue` / `texture_cmd_buf`），这与陷阱 #90/#91 一致：
+HGL 管理器普遍是 `Release()` 加析构两段式，判断泄漏必须同时读两者。
+
+所以本用例的判据分两侧：句柄侧看 `ResolveTextureAsset` 与资产计数，
+物理侧看 `VKDevice::GetTrackedObjectCount()`。
+
+### 109.6 可构造性边界（写进文件头 doxygen 的「不声称」）
+
+1. **借用中负例不可经生产公共 API 构造**。`RetireTextureAsset` 的第四道拒绝是
+   `slot_map.BorrowCountOf(handle) > 0`，但 `TextureAssetTable` 没有公共 Borrow 入口，
+   `slot_map` 私有，`ResolveAsset` 走 `PeekForDiagnostics`。故只钉三类可构造负例。
+2. **不自建 bindless 管理器**。`UpdateUploadQueue` 需要非空 `BindlessTextureManager*`
+   才走 `ReclaimRetiredSlots` 分支，但 bindless 是能力型子系统，兄弟用例也不自建；
+   本用例传空指针，只验证非 bindless 路径的 epoch 门与回收。
+3. **不做逐字节回读**，因此创建信息不加 `TRANSFER_SRC`。
+
+### 109.7 排错记录
+
+- **C3861 `InitLogger` 未找到**：不是全局函数，正确写法是
+  `hgl::logger::InitLogger(OS_TEXT("TestTextureRetireGPU"))`，与 `TestPipelineRetireGPU.cpp:635` 一致。
+- **C2181 悬垂 else**：`GLogInfo` 宏展开自带 `if`，所以
+  `if (cond) GLogInfo(...); else GLogError(...);` 不合法。总结分支改成花括号加 early-return
+  （照抄 `TestPipelineRetireGPU.cpp:649-656`）。
+- **三处预热都必要**：`Probe` 里先造一次非空读回负载、先 `tick_clock()` 一次、
+  再开一个在飞窗口证明后关闭。这三步把观察队列的 fence 环、命令池、传输设施这些
+  懒创建对象建起来，否则第一次取 `GetTrackedObjectCount()` 会把它们算进基线，
+  导致「物理仍在」的断言假失败（陷阱 #71 / #89）。
+- **泄漏判读**：日志中段出现
+  `[BufferManager::Release] WARNING: Found tracked Vulkan objects still alive before cleanup`
+  与 `46 objects still alive at device destruction` 及分类清单，那是清理前的中间快照，
+  随后对象逐个析构；权威判据是 `=== VulkanDevice Destructor Called ===` 之后打印的
+  `No live objects at device destruction`。两套配置下该行都出现一次（陷阱 #42）。
+
+### 109.8 取证时序与不在范围
+
+取证时序与 §103.9 / §105.9 / §106.8 / §107 同构：先落实现提交
+`0f0df1356f47799dd19c735143adeaf540d0dc24`，再跑正式计时构建与双目录矩阵，
+入库数据取自该轮；`build.verified_at` 为 `2026-12-09T10:27:33`，晚于两个 source 的最后提交时间。
+`build` 与 `build-bridge` 各 10 条 ctest 共 20 条全绿，`TestTextureRetireGPU` 的 ctest 编号
+分别是 236 与 245（`build-bridge` 总测试数 372），门禁按名字校验而非编号。
+
+不在本节点范围：多世界关闭期的 fixture 崩溃（归 `rh11-multiworld-close`）、
+性能与多世界并行（归 `rh11-performance`）、最终交接（归 `rh11-final-handoff`）。

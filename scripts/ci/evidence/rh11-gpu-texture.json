@@ -1,0 +1,255 @@
+{
+  "task": "rh11-gpu-texture",
+  "kind": "implementation",
+  "status": "done",
+  "commit": "0f0df1356f47799dd19c735143adeaf540d0dc24",
+  "prerequisites": [
+    {
+      "id": "rh7-unpin-gate",
+      "status": "done",
+      "commit": "ca6d954940f7d528ef873c4fe42e8a6edaf9ef70",
+      "evidence": "scripts/ci/evidence/rh7-unpin-gate.json"
+    },
+    {
+      "id": "rh11-gpu-evidence-harness",
+      "status": "done",
+      "commit": "c89c83d3374c09850a7fba7d2acaf18ac15fc47d",
+      "evidence": "scripts/ci/evidence/rh11-gpu-evidence-harness.json"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "纹理资产凭据的 scoped 退休在真机上完整收敛，设备销毁时零残留",
+      "status": "met",
+      "evidence": "新增 src/ecs/tests/TestTextureRetireGPU.cpp，在真实 AMD Radeon RX 6700 XT 上跑四轮共 125 项断言，全部通过，validation 消息 0 条，vkDestroyDevice 处打印 No live objects at device destruction，关闭报告 status=Closed stage=DestroyDevice lost=0 rings=1 domains=2 records=24 leases=0 untracked=0 vk=0。纹理不是手工造 VkImage，而是走生产上传链：ColorTextureCreateInfo(PF_RGBA8UN, 16x16, origin_mipmaps=1, target_mipmaps=1) 填充确定图案后 CreateTexture2DAsync 配 UploadPriority::High 与 OnUpload 回调，轮询到 UploadTaskState::Completed 拿到 Texture*，再 WrapTextureAsset 取得 TextureHandle。真机日志 C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tex-run2.txt"
+    },
+    {
+      "item": "在飞区间必须真实可观测，资产退役受理不等于物理销毁",
+      "status": "met",
+      "evidence": "InflightWindow 在同一 DeviceQueue 上建 128 MiB GPUDeviceLocal TRANSFER_DST 缓冲，命令缓冲录 8 轮 vkCmdFillBuffer 后 SubmitDetailed 取回真凭据，并用 DeviceQueueCompletionOracle 断言受理前判 Pending。RetireTextureAsset 受理后逐条断言 ResolveTextureAsset 返回 nullptr、FindHandleByRequest 反查失效、资产计数回落、PendingTextureRetirementCount 为 1，而设备跟踪对象数仍等于窗口基线 win.objs_open，即句柄当场失效但物理 VkImage 仍被设备持有；关闭窗口并以 TrackerCompletionOracle 证明后，PumpTextureRetirement 返回 1、pending_count 归 0、total_enqueued 与 total_released 各加一，对象数回落到受理前基线，再泵一次返回 0 证明幂等。"
+    },
+    {
+      "item": "三类 fail-closed 拒绝路径逐条钉住，且拒绝不污染队列级统计",
+      "status": "met",
+      "evidence": "R1 三条负例：默认构造的 TextureHandle 无效直接拒；默认构造的 GpuSubmissionToken 无效（先断言 !token.IsValid()）拒；MarkTextureAssetAsyncRequested 标记在途的资产（request_id 非 0，回表 FindTextureAssetByRequest 命中）拒。三条断言后资产身份仍活、WrapTextureAsset 计数与 GetTextureAssetCount 不变、PendingTextureRetirementCount 不变。统计口径另起一段：RetireTextureAsset 的三类拒绝发生在 ResourceRetirementRing 内部，环自有 Stats 字段是 rejected_token 与 rejected_stale，而生产 API TextureManager::GetTextureRetirementStats 经 TextureAssetTable 暴露的是 DeferredRetirementQueue::Stats（rejected_no_token 等 12 个字段），两套口径不同且环 Stats 无公共出口，故断言收窄为拒绝不得让 total_enqueued、pending_count 与五个 rejected_* 任一变化。"
+    },
+    {
+      "item": "Destory 到凭据簿到帧级派发到管理器泵的生产链真机可走通",
+      "status": "met",
+      "evidence": "R2 先取 GraphicsContext::GetCredentialRetireBook 的 PendingCount 基线，TextureManager::Destory(Texture*) 之后断言簿计数加一、TextureAssetRequests 非空，而 ResolveTextureAsset 仍非空，证明泊入不等于受理；随后在飞窗口打开，GraphicsContext::DispatchCredentialRetires(token) 返回不小于 1，簿计数回落、ResolveTextureAsset 变空、PendingTextureRetirementCount 为 1，PumpAssetRetirement 在证明前返回 0；关闭并证明后 PumpAssetRetirement 返回不小于 1、pending 归零、再泵返回 0，对象数回落。Destory 内部经 FindHandleByTexture 自动 ParkTextureAsset 是本链成立的关键，台架不需要手工泊入。"
+    },
+    {
+      "item": "未推进退休时钟时物理回收绝不发生，且不制造永久泄漏",
+      "status": "met",
+      "evidence": "R3 受理退役后不 tick 退休时钟，只做六次 WaitIdle 加 UpdateUploadQueue，断言设备跟踪对象数仍等于受理前基线 pinned，PendingTextureRetirementCount 保持 1；随后补两次 pump_retire 推进 epoch 并断言对象数回落到装纹理前基线。刻意不用 SetRetireClockQueue(nullptr)：那会让 ready_epoch 变成 UINT64_MAX，条目永不被证明也不被丢弃，属于制造永久泄漏的假负例。"
+    },
+    {
+      "item": "关闭期收敛：已证明完成但未及回收的条目必须在模块销毁前兑现",
+      "status": "met",
+      "evidence": "R4 受理后 WaitProven 并关闭窗口，断言 PendingTextureRetirementCount 仍为 1，随后既不手工泵也不调用 Destory，直接 close_terminal 并断言 IsClosed 为真。物理纹理的关闭期兜底在 TextureManager::Release 的稳定快照遍历里，而 GraphicsContext 关闭段的资产收敛泵先于 SAFE_CLEAR(module_manager) 运行，两条路径合起来保证记录兑现；关闭后不再查询 TextureManager。"
+    },
+    {
+      "item": "既有纹理与退休回归在两套编译期配置下全部保持绿",
+      "status": "met",
+      "evidence": "build（BRIDGE=OFF / DEBUG_VIEW=ON / PROFILING=OFF）与 build-bridge（BRIDGE=ON / PROFILING=ON）各 10 条 ctest 全绿，共 20 条，矩阵预检无失败。断言总数实测：TestTextureRetireGPU 125（两目录一致）、TestTextureUploadRetireGPU 77、TestTextureHandleLifecycle 206、TestProductionTokenContract 199、TestProductionRetireWiring 89、TestPipelineRetireGPU 152、TestGeometryRetireGPU 134、TestBufferHandleLifecycle 741、TestDeferredRetirementQueue 444、TestResourceTelemetryProductionLifetime 111。本节点只新增测试与 CMake 注册，未改任何生产源码或公共头。"
+    }
+  ],
+  "tests": [
+    {
+      "name": "TestTextureRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestTextureRetireGPU-102743.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureUploadRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureUploadRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestTextureUploadRetireGPU-102744.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestTextureHandleLifecycle-102745.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build -C Debug -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestProductionTokenContract-102745.log"
+    },
+    {
+      "name": "TestProductionRetireWiring",
+      "command": "ctest --test-dir build -C Debug -R ^TestProductionRetireWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestProductionRetireWiring-102745.log"
+    },
+    {
+      "name": "TestPipelineRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestPipelineRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestPipelineRetireGPU-102745.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestGeometryRetireGPU",
+      "command": "ctest --test-dir build -C Debug -R ^TestGeometryRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestGeometryRetireGPU-102747.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestBufferHandleLifecycle-102748.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build -C Debug -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestDeferredRetirementQueue-102748.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build\\evidence-logs/build-Debug-TestResourceTelemetryProductionLifetime-102748.log"
+    },
+    {
+      "name": "TestTextureRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestTextureRetireGPU-102743.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureUploadRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureUploadRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestTextureUploadRetireGPU-102744.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestTextureHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestTextureHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestTextureHandleLifecycle-102745.log"
+    },
+    {
+      "name": "TestProductionTokenContract",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestProductionTokenContract$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestProductionTokenContract-102745.log"
+    },
+    {
+      "name": "TestProductionRetireWiring",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestProductionRetireWiring$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestProductionRetireWiring-102745.log"
+    },
+    {
+      "name": "TestPipelineRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestPipelineRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestPipelineRetireGPU-102745.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestGeometryRetireGPU",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestGeometryRetireGPU$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestGeometryRetireGPU-102747.log",
+      "device": "AMD Radeon RX 6700 XT"
+    },
+    {
+      "name": "TestBufferHandleLifecycle",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestBufferHandleLifecycle$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestBufferHandleLifecycle-102748.log"
+    },
+    {
+      "name": "TestDeferredRetirementQueue",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestDeferredRetirementQueue$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestDeferredRetirementQueue-102748.log"
+    },
+    {
+      "name": "TestResourceTelemetryProductionLifetime",
+      "command": "ctest --test-dir build-bridge -C Debug -R ^TestResourceTelemetryProductionLifetime$ --timeout 300 --output-on-failure -V",
+      "exit_code": 0,
+      "passed": true,
+      "skipped": false,
+      "log": "E:\\ULRE\\build-bridge\\evidence-logs/build-bridge-Debug-TestResourceTelemetryProductionLifetime-102748.log"
+    }
+  ],
+  "sources": [
+    "src/ecs/CMakeLists.txt",
+    "src/ecs/tests/TestTextureRetireGPU.cpp"
+  ],
+  "deliverables": [
+    "src/ecs/tests/TestTextureRetireGPU.cpp"
+  ],
+  "build": {
+    "config": "build",
+    "command": "cmake --build build --config Debug --target TestTextureRetireGPU",
+    "exit_code": 0,
+    "verified_at": "2026-12-09T10:27:33",
+    "seconds": 1.75,
+    "log": "C:\\Users\\hyzbo\\.copilot\\session-state\\5b1db998-c39e-42f5-ad5b-2771b93e3ae7\\files\\tex-build-formal.txt"
+  },
+  "notes": [
+    "本节点的实现提交 0f0df1356f47799dd19c735143adeaf540d0dc24 共 2 个文件、662 行新增、0 行删除；取证矩阵在该提交之后运行，build.verified_at 晚于两个 source 的最后提交时间。",
+    "范围决策一：资产退役不等于物理销毁。TextureAsset.cpp 的 OnUnloadPayload 只把 texture 指针置空并复位 async_requested 与 async_request_id，不销毁 VkImage；物理纹理的销毁在 TextureManager::UpdateUploadQueue 的 epoch 门之后 delete，以及在 TextureManager::Release 的快照遍历里兜底。用例因此分两条判据：句柄侧看 ResolveTextureAsset 与计数，物理侧看设备跟踪对象数。",
+    "范围决策二：借用中负例不可经生产公共 API 构造。RetireTextureAsset 的第四道拒绝是 slot_map.BorrowCountOf(handle) 大于零，但 TextureAssetTable 没有公共 Borrow 入口，slot_map 私有，ResolveAsset 走 PeekForDiagnostics，故本用例只钉三类可构造的负例，并在文件头 doxygen 里明确不声称覆盖借用负例。",
+    "范围决策三：不自建 bindless 管理器。TextureManager::UpdateUploadQueue 需要 BindlessTextureManager 才走 ReclaimRetiredSlots 分支，但 bindless 属于能力型子系统，兄弟用例 TestTextureUploadRetireGPU 也不自建，本用例传入空指针，只验证非 bindless 路径的 epoch 门与回收，并在文件头声明该边界。",
+    "关键发现：同名统计字段属于两个不同 Stats 结构。ResourceRetirementRing 的 Stats 用 reject_rejected 与 rejected_stale、rejected_token、rejected_queue 以及 live；DeferredRetirementQueue 的 Stats 用 rejected_no_token、rejected_capacity、rejected_reservation、rejected_binding、rejected_commit_injected、rejected_no_release、rejected_foreign_queue、unknown_kept、total_enqueued、total_released、released_last_pump、pending_count。生产链 TextureManager::GetTextureRetirementStats 经 TextureAssetTable::GetTextureRetirementStats 内联返回 texture_retirement_.GetStats()，只暴露队列 Stats；环 Stats 没有公共出口。首轮真机唯一失败就是把环内拒绝计数当成队列级 rejected_no_token 来断言，判定为台架口径错而非生产缺陷。",
+    "关键发现：TextureManager::Destory 会自动泊入凭据簿。Destory 在把纹理加入 pending_texture_deletes_ 之后，用 FindHandleByTexture 命中则调用 credential_retire_book->ParkTextureAsset，所以 R2 不需要手工泊入，直接验证 Destory 到派发的整条生产链。",
+    "首轮编译两处错误：InitLogger 不是全局函数，正确写法是 hgl::logger::InitLogger(OS_TEXT(\"TestTextureRetireGPU\"))；GLogInfo 宏展开自带 if，无花括号的 if/else 触发 C2181 悬垂 else，总结分支改花括号加 early-return 后消除。两处都照抄兄弟用例 TestPipelineRetireGPU 的既有写法。",
+    "三处预热都必要：读回队列要先造一次非空负载，tick_clock 要先跑一次，在飞窗口要先开一次证明一次再关一次，把观察队列的 fence 环与命令池这些懒创建设施建起来；否则第一次取设备跟踪对象数会把这些设施算进基线，导致物理仍在的断言假失败。",
+    "泄漏判读：日志中段出现 BufferManager::Release 的 WARNING 与 46 objects still alive at device destruction，那是清理前的中间快照，随后对象逐个析构；权威判据是 VulkanDevice Destructor Called 之后打印的 No live objects at device destruction。本节点两套配置下该行都出现一次。",
+    "两个构建目录的 ctest 编号不同（TestTextureRetireGPU 在 build 是 236、在 build-bridge 是 245，build-bridge 总测试数 372），门禁按名字与命令正则校验而非编号。新用例在 build-bridge 必须先跑一次真实构建触发 CMake 重配，否则 -N 里看不到该用例。",
+    "TestTextureRetireGPU 注册在 GPU 串行区（RUN_SERIAL TRUE / TIMEOUT 180 / LABELS ecs;render;gpu;texture;retire），WORKING_DIRECTORY 为仓库根；A 区用单行 add_ecs_test，B 区用多行 add_test 加 set_tests_properties，与该文件既有两区格式保持一致。"
+  ]
+}
