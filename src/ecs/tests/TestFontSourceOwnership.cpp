@@ -23,6 +23,7 @@
 #include <hgl/io/FileInputStream.h>
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
 
 namespace
 {
@@ -31,6 +32,8 @@ namespace
     int g_failed = 0;
     int g_passed = 0;
     int g_phase  = 0;
+    bool g_skipped = false;
+    bool g_real_font_ready = false;
 
     AnsiString g_fail_log;
 
@@ -246,7 +249,12 @@ namespace
 
         if (!source)
         {
-            // 字体不可用（无字体文件的运行环境）：不能假装通过，明确记为跳过原因。
+            if (g_real_font_ready)
+            {
+                Check(false, "F4 已证明字体可用，聚合体创建失败不得跳过");
+                return;
+            }
+            g_skipped = true;
             GLogWarning(u8"F4 跳过：本机无法创建测试字体（%ls %u）", kFont, kSize);
             return;
         }
@@ -285,9 +293,11 @@ namespace
 
         if (!handle.IsValid())
         {
+            g_skipped = true;
             GLogWarning(u8"F5 跳过：本机无法创建测试字体（%ls %u）", kFont, kSize);
             return;
         }
+        g_real_font_ready = true;
 
         Check(0 == PendingFontSourceDestroyCount(), "F5 初始推迟表必须为空");
 
@@ -297,14 +307,18 @@ namespace
 
             Check(ReleaseFontSource(handle), "F5 借用中释放必须被受理（推迟而非拒绝）");
             Check(!IsFontSourceHandleAlive(handle), "F5 释放后身份必须立即失效");
-            Check(1 == PendingFontSourceDestroyCount(), "F5 借用中释放必须进推迟表且恰好一条");
+            // 借用仍在世：载荷由借用租约持有，尚未交回推迟表。
+            Check(0 == PendingFontSourceDestroyCount(),
+                  "F5 借用未归还时载荷不得提前进入推迟表");
 
             // 借用未归还时收割不得销毁任何东西
             DrainFontSourceDestroy();
-            Check(1 == PendingFontSourceDestroyCount(), "F5 借用未归还时收割必须保留载荷");
+            Check(0 == PendingFontSourceDestroyCount(),
+                  "F5 借用未归还时收割不得提前销毁载荷");
         }
 
-        // 借用归还后收割：恰好销毁一次
+        // 借用归还后载荷才交回推迟表，收割恰好销毁一次。
+        Check(1 == PendingFontSourceDestroyCount(), "F5 借用归还后载荷必须进入推迟表");
         DrainFontSourceDestroy();
         Check(0 == PendingFontSourceDestroyCount(), "F5 借用归还后收割必须清空推迟表");
         Check(0 == GetFontSourceCount(), "F5 收割后不得再有存活数据源");
@@ -318,6 +332,7 @@ namespace
 
 int main(int, char **)
 {
+    hgl::logger::InitLogger(OS_TEXT("TestFontSourceOwnership"));
     AnsiString cpp;
     AnsiString hdr;
 
@@ -331,11 +346,16 @@ int main(int, char **)
     g_phase = 1; TestIdentityBorrowDeferral();
     g_phase = 2; TestCacheSourceContract(cpp);
     g_phase = 3; TestHeaderContract(hdr);
-    g_phase = 4; TestAggregateHoldsBorrow();
     g_phase = 5; TestDeferredDestroyByBorrow();
+    g_phase = 4; TestAggregateHoldsBorrow();
 
     if (g_failed == 0)
     {
+        if (g_skipped)
+        {
+            GLogWarning(u8"TestFontSourceOwnership 未完整执行：字体不可用");
+            return 77;
+        }
         GLogInfo(u8"TestFontSourceOwnership 全部通过：%d 项断言", g_passed);
         return 0;
     }

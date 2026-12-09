@@ -2139,7 +2139,7 @@ if(BUILD_TESTING)
         COMMAND TestFontSourceRetirement)
     set_tests_properties(
         TestFontSourceRetirement
-        PROPERTIES LABELS "ecs;resource_handle;production" TIMEOUT 120)
+        PROPERTIES LABELS "ecs;resource_handle;production" TIMEOUT 120 SKIP_RETURN_CODE 77)
 
     # 持久依赖图（R2-2）
     add_test(
@@ -2277,7 +2277,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestFontSourceOwnership
-        PROPERTIES LABELS "ecs;resource_handle;font" TIMEOUT 60)
+        PROPERTIES LABELS "ecs;resource_handle;font" TIMEOUT 60 SKIP_RETURN_CODE 77)
 
     # rh4-sampler-refs：采样器归还与预设语义（读源码做契约校验，需源码根）
     add_test(

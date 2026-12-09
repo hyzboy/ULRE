@@ -8,7 +8,7 @@
 //   R5 已消亡身份不得被受理成“待退休”；
 //   R6 快照如实标注覆盖度：已接线源 Complete，未接线源 Absent，IsComplete 为假。
 //
-// 字体在本机不可用时明确跳过（退出码 0），不伪装通过。
+// 字体在本机不可用时明确跳过（退出码 77），不伪装通过。
 
 #include <hgl/graph/font/FontSource.h>
 #include <hgl/core/ResourceLifecycleSnapshot.h>
@@ -22,6 +22,7 @@ namespace
 {
     int g_passed = 0;
     int g_failed = 0;
+    bool g_skipped = false;
 
     bool Check(const bool ok, const char *what)
     {
@@ -50,6 +51,7 @@ namespace
 
         if (!first.IsValid())
         {
+            g_skipped = true;
             GLogWarning(u8"TestFontSourceRetirement 跳过：本机无法创建测试字体（%ls %u）",
                         kFont, kSize);
             return;
@@ -185,6 +187,9 @@ int main()
         return 1;
     }
 
-    GLogInfo(u8"=== TestFontSourceRetirement: %d 项全部通过（或已明确跳过） ===", g_passed);
+    if (g_skipped)
+        return 77;
+
+    GLogInfo(u8"=== TestFontSourceRetirement: %d 项全部通过 ===", g_passed);
     return 0;
 }
