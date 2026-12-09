@@ -24,6 +24,7 @@
 #include <hgl/log/Logger.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/time/Time.h>
+#include <hgl/type/ManagedArray.h>
 
 using namespace hgl;
 using namespace hgl::asset;
@@ -97,6 +98,36 @@ namespace
 
     const uint8 MemoryByteSource::kBytes[MemoryByteSource::kSize] = {0xDE, 0xAD, 0xBE, 0xEF};
 
+    class BlockingByteSource final : public io::AsyncFileByteSource
+    {
+        OSString route = OS_TEXT("StagingHandoffBlockingSource");
+        atom_uint &entered;
+        atom_uint &resume;
+
+    public:
+        BlockingByteSource(atom_uint &read_entered, atom_uint &read_resume)
+            : entered(read_entered), resume(read_resume) {}
+
+        const OSString &GetRoutePath() const override { return route; }
+        int64 GetSize() override { return MemoryByteSource::kSize; }
+
+        int64 Read(uint8 *buffer, int64 length) override
+        {
+            if (length < MemoryByteSource::kSize)
+                return 0;
+            buffer[0] = MemoryByteSource::kBytes[0];
+            entered.store(1);
+            const PreciseTime start = GetTimeSec();
+            while (resume.load() == 0 && GetTimeSec() - start < 10.0)
+                SleepSecond(0.002);
+            if (resume.load() == 0)
+                return 0;
+            for (int i = 1; i < MemoryByteSource::kSize; ++i)
+                buffer[i] = MemoryByteSource::kBytes[i];
+            return MemoryByteSource::kSize;
+        }
+    };
+
     bool WaitFor(const atom_uint &counter, const uint32 expect, const double timeout = 10.0)
     {
         const PreciseTime begin = GetTimeSec();
@@ -126,6 +157,19 @@ namespace
 
         uint64 last_id = 0;
 
+        void CompleteUnsuccessfulIo(const FileLoadTicket &ticket)
+        {
+            if (!Check(ledger->IoDone(ticket.id) == StagingHandoffResult::Ok,
+                       "S2 失败或取消回调必须确认 IO 结束"))
+                return;
+            if (ledger->PhaseOf(ticket.id) == StagingPhase::CallbackDispatched)
+                Check(ledger->Cancel(ticket.id) == StagingHandoffResult::Ok,
+                      "S2 未预先取消时必须回收");
+            else
+                Check(ledger->PhaseOf(ticket.id) == StagingPhase::Cancelled,
+                      "S2 已请求取消时 IO 结束必须直接终结");
+        }
+
         void OnFileLoaded(const FileLoadTicket &ticket, LoadedFile *) override
         {
             last_id = ticket.id;
@@ -142,8 +186,7 @@ namespace
         {
             last_id = ticket.id;
 
-            Check(ledger->IoDone(ticket.id) == StagingHandoffResult::Ok, "S2 失败回调必须确认 IO 结束");
-            Check(ledger->Cancel(ticket.id) == StagingHandoffResult::Ok, "S2 失败必须走取消回收");
+            CompleteUnsuccessfulIo(ticket);
 
             failed.fetch_add(1);
         }
@@ -152,8 +195,7 @@ namespace
         {
             last_id = ticket.id;
 
-            Check(ledger->IoDone(ticket.id) == StagingHandoffResult::Ok, "S2 取消回调必须确认 IO 结束");
-            Check(ledger->Cancel(ticket.id) == StagingHandoffResult::Ok, "S2 取消必须走取消回收");
+            CompleteUnsuccessfulIo(ticket);
 
             cancelled.fetch_add(1);
         }
@@ -237,6 +279,50 @@ namespace
         Check(ledger.LeakCount() == 0, "S2 不得残留未终态 staging");
         Check(ledger.GetStats().completed == 0, "S2 不得误记为正常完成");
 
+        manager.Stop(thread::ShutdownMode::CancelPending);
+        manager.Collect();
+    }
+
+    void TestRealDirectCancellationDuringWrite()
+    {
+        LoadedFileManager manager;
+        StagingHandoffLedger ledger;
+        StagingHandler handler(&ledger);
+        atom_uint entered {0};
+        atom_uint resume {0};
+        uint8 staging[8] = {0};
+        ManagedArray<BlockingByteSource> source_owner;
+
+        if (!Check(manager.Start(1), "S8 管理器必须启动"))
+            return;
+        source_owner.Create(entered, resume);
+        const FileLoadId id = manager.SubmitDirect(
+            OS_TEXT("staging-handoff-cancel.bin"), staging, sizeof(staging), &handler,
+            io::AsyncFilePriority::Normal, nullptr, source_owner.DetachAt(0));
+        if (!Check(id != 0 && ledger.Begin(id, MemoryByteSource::kSize) == StagingHandoffResult::Ok,
+                   "S8 直读必须登记"))
+        {
+            resume.store(1);
+            manager.Stop(thread::ShutdownMode::CancelPending);
+            manager.Collect();
+            return;
+        }
+
+        const bool writing = WaitFor(entered, 1);
+        Check(writing, "S8 必须观察到 IO 正在写入");
+        Check(ledger.Cancel(id) == StagingHandoffResult::Ok &&
+              ledger.Cancel(id) == StagingHandoffResult::Ok &&
+              manager.Cancel(id), "S8 重复取消与真实 IO 取消必须受理");
+        manager.Pump(8);
+        Check(!ledger.CanReclaim(id) && handler.cancelled.load() == 0,
+              "S8 IO 尚未退出时不能回收或派发终态");
+        resume.store(1);
+        PumpUntil(manager, handler.cancelled, 1);
+        Check(handler.cancelled.load() == 1 && handler.loaded.load() == 0,
+              "S8 IO 退出后必须恰好派发一次取消");
+        Check(ledger.PhaseOf(id) == StagingPhase::Cancelled && ledger.CanReclaim(id) &&
+              ledger.GetStats().cancelled == 1,
+              "S8 确认取消后账本必须恰好结算一次");
         manager.Stop(thread::ShutdownMode::CancelPending);
         manager.Collect();
     }
@@ -350,6 +436,7 @@ int main()
     TestCapacityAndLeakAccounting();
     TestRealDirectSuccess();
     TestRealDirectFailure();
+    TestRealDirectCancellationDuringWrite();
 
     if (g_failed != 0)
     {
