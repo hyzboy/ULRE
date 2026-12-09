@@ -988,7 +988,14 @@ namespace
 
         borrow_a.Reset();   // 触发钩子；钩子内部再归还 B
 
-        Check(ctx.calls == 1, "B22 钩子内部归还不得递归触发钩子");
+        // 钩子内部归还 B 会产生新的待收割项。它不能递归进钩子，但也不能被静默
+        // 滞留到「永远没有下一次入口」，所以同一归还调用内有界重跑钩子。
+        Check(ctx.calls >= 2,
+              "B22 钩子内部产生的待收割载荷必须在本调用内再次通知所有者");
+        Check(ctx.calls <= static_cast<int>(GeoMap::kBorrowHookRounds),
+              "B22 重跑钩子必须有界，不得无限递归");
+        Check(map.GetStats().borrow_hook_backlog == 1,
+              "B22 钩子一直不收割时必须如实记录积压");
         Check(map.PendingReleaseCount() == 2,
               "B22 两次结算的载荷都必须入推迟表");
         Check(map.RetryPendingReleases() == 0,
@@ -1002,7 +1009,68 @@ namespace
               "B22 交出的必须正是两条原载荷");
 
         borrow_b.Reset();   // B 已结算：归还只清引用，不得再触发钩子
-        Check(ctx.calls == 1, "B22 已结算后的归还不得再次触发钩子");
+        Check(ctx.calls <= static_cast<int>(GeoMap::kBorrowHookRounds),
+              "B22 已结算后的归还不得再次触发钩子");
+
+        map.SetBorrowReturnHook(nullptr, nullptr);
+    }
+
+    // ── B22b：会收割的钩子必须在一次归还内收敛，不留积压 ─────────────────
+    struct DrainingHookCtx
+    {
+        GeoMap *map = nullptr;
+        GeometryHandle other;
+        int calls = 0;
+        int harvested = 0;
+    };
+
+    void DrainingHook(void *user)
+    {
+        DrainingHookCtx *ctx = static_cast<DrainingHookCtx *>(user);
+        ++ctx->calls;
+
+        if (ctx->calls == 1)
+            ctx->map->ReturnBorrow(ctx->other);
+
+        ValueArray<Payload *> taken;
+        ctx->map->TakePendingReleased(taken);
+        ctx->harvested += taken.GetCount();
+    }
+
+    void TestBorrowReturnHookConverges()
+    {
+        GeoMap map; InitMap(map);
+
+        Payload payload_a, payload_b;
+        const GeometryHandle ha = map.Acquire(&payload_a);
+        const GeometryHandle hb = map.Acquire(&payload_b);
+
+        GeoBorrow borrow_a(map, ha);
+        GeoBorrow borrow_b(map, hb);
+
+        Payload *out_a = nullptr;
+        Payload *out_b = nullptr;
+        Check(map.ReleaseSlot(ha, out_a) == GeoMap::ReleaseResult::DeferredUses,
+              "B22b 前置：A 有借用时必须推迟释放");
+        Check(map.ReleaseSlot(hb, out_b) == GeoMap::ReleaseResult::DeferredUses,
+              "B22b 前置：B 有借用时必须推迟释放");
+
+        DrainingHookCtx ctx;
+        ctx.map = &map;
+        ctx.other = hb;
+        map.SetBorrowReturnHook(DrainingHook, &ctx);
+
+        borrow_a.Reset();
+
+        Check(ctx.harvested == 2, "B22b 钩子必须把两次结算的载荷都收割掉");
+        Check(map.PendingReleaseCount() == 0, "B22b 收敛后不得残留推迟载荷");
+        Check(map.GetStats().borrow_hook_backlog == 0,
+              "B22b 真正收割干净的钩子不得报告积压");
+        Check(!map.HasSettleableWork(), "B22b 收敛后不得仍有可结算工作");
+
+        borrow_b.Reset();
+        Check(ctx.harvested == 2 && map.PendingReleaseCount() == 0,
+              "B22b 已收割的归还不得再产生载荷");
 
         map.SetBorrowReturnHook(nullptr, nullptr);
     }
@@ -1158,6 +1226,7 @@ int main()
     TestTableLifetimeIsDistinctFromStoreLifetime();
     TestCloseHandsOutPayloads();
     TestBorrowReturnHookReentrancy();
+    TestBorrowReturnHookConverges();
     TestResetStoreRequiresQuiescence();
 
     if (g_failed != 0)

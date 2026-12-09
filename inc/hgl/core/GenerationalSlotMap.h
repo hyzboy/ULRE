@@ -719,6 +719,12 @@ namespace hgl
         /// 重试未能入表的最后一次借用归还（所有者线程调用）。
         uint32 RetryPendingReleases() noexcept { return store->RetryPendingReleases(); }
 
+        /// 借用归还钩子在一次调用内最多重跑的轮数（诊断/门禁用）。
+        static constexpr uint32 kBorrowHookRounds = Store::kBorrowHookRounds;
+
+        /// 是否仍有可结算但未交给所有者的工作（只读）。
+        bool HasSettleableWork() const noexcept { return store->HasSettleableWork(); }
+
         using PendingRelease = typename Store::PendingRelease;
 
         void TakePendingReleaseRecords(ValueArray<PendingRelease> &out)

@@ -85,6 +85,9 @@ namespace hgl
         /// 借用归还钩子：最后一份借用归还且载荷已交回推迟表时调用。
         using BorrowReturnHook = void (*)(void *user);
 
+        /// 单次归还调用内最多重跑钩子的轮数（钩子内部产生的可结算工作不会丢给下一次入口）。
+        static constexpr uint32 kBorrowHookRounds = 4;
+
         /// 只读统计快照（供 `ResourceTelemetryLedger` 采集）
         struct Stats
         {
@@ -106,6 +109,8 @@ namespace hgl
             uint64 borrow_rejected_closing = 0; ///< 域关闭导致的拒绝
             uint64 blocked_release_count = 0;
             uint64 deferred_released     = 0;
+            uint64 pending_release_stalled = 0; ///< 最后一次借用已还但载荷未能入表，等重试
+            uint64 borrow_hook_backlog   = 0;   ///< 归还钩子跑满轮数仍有可结算工作
             uint64 unleased_peek_count   = 0;   ///< 无租约裸指针窥探次数（rh2-borrow 逃逸可归因）
 
             // ── 两阶段登记（rh2-registry-commit）──────────────────────────
@@ -238,6 +243,12 @@ namespace hgl
         /// 关闭槽表在世标志（facade 析构第一句，先于成员销毁）。
         void EndTableLifetime() noexcept
         {
+            // 所有者（钩子的 user）通常与槽表一同销毁：表结束之后归还的借用只会
+            // 打到存储本体，不能再回调一个可能已经不存在的所有者。因此在这里
+            // 卸掉钩子 —— 责任仍留在存储里，由所有者**在此之前**完成收割。
+            borrow_return_hook = nullptr;
+            borrow_return_user = nullptr;
+
             table_lifetime_open.store(false, std::memory_order_release);
         }
 
@@ -252,11 +263,16 @@ namespace hgl
          *
          * **钩子在「归还借用的那个线程」上同步执行**，不是由所有者择机调用。
          * 因此：安装者必须保证借用只在其所有者线程归还（与本类的线程契约一致）；
-         * 钩子只能做与该线程相符的事情，不能假装自己运行在别的线程上。
+         * 钩子只能做与该线程相符的事情，不能假装自己运行在别的线程上。钩子不得分配。
          *
          * 只在最后一份借用归还**且载荷确实进入推迟表**后触发；载荷未能入表时
          * （容量失败）责任保留，由 `RetryPendingReleases()` 在下次入口重试，
-         * 期间不误报“已可收割”。钩子内部再次归还借用不会递归触发钩子。
+         * 期间不误报“已可收割”。
+         *
+         * 钩子内部再归还借用不会递归触发，但那次归还会产生新的待收割项。为避免
+         * 「没有人再借用 ⇒ 永远没有下一次入口」的静默滞留，本方法在**一次归还调用内**
+         * 有界重跑钩子（`kBorrowHookRounds` 轮），直到 `HasSettleableWork()` 为假；
+         * 跑满仍有余量时计 `borrow_hook_backlog`，由所有者下一次入口继续。
          */
         void SetBorrowReturnHook(BorrowReturnHook hook, void *user) noexcept
         {
@@ -812,18 +828,61 @@ namespace hgl
             if (slot->borrow_count == 0 && slot->release_pending)
             {
                 if (!CompletePendingRelease(*slot, handle.Index()))
-                    return true;    // 载荷未能入表：责任保留，等下一次重试入口
+                {
+                    // 载荷未能入表：责任保留在槽位（`release_pending` + 载荷都还在），
+                    // 由下一次 `RetryPendingReleases()` 结算。借用本身确实已归还，
+                    // 所以返回 true，但**绝不能**在这里触发钩子假装已可收割。
+                    ++stats.pending_release_stalled;
+                    return true;
+                }
 
                 // 载荷已交回推迟表：通知所有者立即收割（无后续帧也能收敛）。
+                //
+                // 钩子内部可能又归还另一份借用（例如收割时销毁了别的载荷），
+                // 那次归还会因为重入标志而**不再**触发钩子。若就此收手，新产生的
+                // 待收割项要等到下一次外部入口才被处理 —— 没有后续帧时就是永远。
+                // 所以这里在受限轮数内重复调用，直到没有可结算的工作为止。
                 if (borrow_return_hook && !invoking_borrow_hook)
                 {
                     invoking_borrow_hook = true;
-                    borrow_return_hook(borrow_return_user);
+
+                    for (uint32 round = 0; round < kBorrowHookRounds; ++round)
+                    {
+                        borrow_return_hook(borrow_return_user);
+
+                        if (!HasSettleableWork())
+                            break;
+
+                        if (round + 1 == kBorrowHookRounds)
+                            ++stats.borrow_hook_backlog;
+                    }
+
                     invoking_borrow_hook = false;
                 }
             }
 
             return true;
+        }
+
+        /**
+         * 是否还有「可结算但尚未交给所有者」的工作：推迟表非空，或存在
+         * `release_pending && borrow_count == 0` 的槽位。
+         *
+         * 判定只读，不改动任何责任；用于让归还钩子知道自己是否真的收干净了。
+         */
+        bool HasSettleableWork() const noexcept
+        {
+            if (pending_released.GetCount() != 0)
+                return true;
+
+            for (int i = 0; i < SlotCount(); ++i)
+            {
+                const Slot &slot = At(i);
+                if (!slot.alive && slot.release_pending && slot.borrow_count == 0)
+                    return true;
+            }
+
+            return false;
         }
 
         /**
