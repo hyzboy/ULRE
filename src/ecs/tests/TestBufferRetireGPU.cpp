@@ -437,6 +437,96 @@ namespace
     }
 
     /**
+     * 内容来源轮（C11 试点前提）：CPU 镜像必须与真实 GPU 字节逐字节一致。
+     *
+     * 只验证「镜像真的代表这次提交的内容」：创建 IBO 后用与生产工厂同口径的
+     * `CaptureContent` 捕获，再从 GPU 真实 copy 读回比对。卸载/恢复本身属 C12。
+     */
+    bool RunContentMirrorRound(Fixture &f, GpuUploadQueue &upload)
+    {
+        const uint32_t seed = 90210u;
+
+        uint32_t pattern[kSmallCount];
+        FillPattern(pattern, seed);
+
+        // 创建期不直接带数据：GPU 上传必须经生产队列取得**完成证明**后再比对，
+        // 否则读回可能早于上传完成，比对结果无意义。
+        IndexBuffer *ibo = f.device->CreateIBO(ObjectNameBuilder("ContentMirrorIBO"),
+                                               IndexType::U32, kSmallCount, nullptr,
+                                               BufferAllocPolicy::GPUDeviceLocal);
+        if (!Check(ibo != nullptr, "内容镜像轮的 IBO 必须创建成功"))
+            return false;
+
+        Check(ibo->GetContentSource().GetAbility() == BufferContentAbility::NoSource,
+              "未捕获时 IBO 不得声称可无损恢复");
+
+        Completion c;
+        const GpuSubmissionToken token = UploadToIBO(f, upload, ibo, seed, "ContentMirrorSrc", c);
+        if (!Check(token.IsValid(), "内容镜像轮的上传必须取得真实提交凭据"))
+        {
+            delete ibo;
+            return false;
+        }
+
+        const bool captured = Check(ibo->CaptureContent(pattern, kSmallBytes, 1),
+                                    "与工厂同口径的内容捕获必须成功");
+        Check(ibo->GetContentSource().GetVersion() == 1,
+              "内容版本必须如实记录");
+
+        DeviceBuffer *rb = f.device->CreateBuffer(ObjectNameBuilder("ContentMirrorRead"),
+                                                  VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                                  kSmallBytes, kSmallBytes, nullptr,
+                                                  BufferAllocPolicy::Readback);
+        if (!Check(rb != nullptr, "内容镜像读回缓冲必须创建成功"))
+        {
+            delete ibo;
+            return false;
+        }
+
+        bool ok = captured;
+
+        VkBufferCopy region{};
+        region.size = kSmallBytes;
+
+        if (ObsCopy(f, ibo, *rb, &region, 1))
+        {
+            DeviceMemory *mem    = rb->GetMemory();
+            uint8_t      *mapped = mem ? static_cast<uint8_t *>(mem->Map(0, kSmallBytes)) : nullptr;
+
+            if (Check(mapped != nullptr, "内容镜像读回必须可映射"))
+            {
+                mem->InvalidateMapped();
+
+                uint8_t mirror[kSmallBytes];
+                uint64  version = 0;
+
+                const bool have_mirror =
+                    Check(ibo->GetContentSource().CopyLatest(mirror, sizeof(mirror), 1, version) &&
+                          version == 1,
+                          "最新版本镜像必须可拷出且版本一致");
+
+                ok = have_mirror &&
+                     Check(memcmp(mapped, mirror, sizeof(mirror)) == 0,
+                           "GPU 真实字节必须与 CPU 镜像逐字节一致");
+
+                mem->Unmap();
+            }
+            else
+            {
+                ok = false;
+            }
+        }
+        else
+        {
+            ok = false;
+        }
+
+        delete rb;
+        delete ibo;   // 未登记：所有权仍在本函数
+        return ok;
+    }
+
+    /**
      * 轮次 A：GPU 仍在飞时退休。
      *
      * 先证实 Pending + 资源存活，再退休；未证明完成时泵不动；证明完成后读回正确，
@@ -894,6 +984,9 @@ int main()
 
     {
         GpuUploadQueue upload(f.device);
+
+        Check(RunContentMirrorRound(f, upload),
+              "CPU 内容镜像必须与真实 GPU 字节一致（试点无损卸载的前提）");
 
         {
             RetireFixture rf;
