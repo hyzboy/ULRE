@@ -216,21 +216,62 @@ namespace
               "待交接身份必须占用容量");
 
         ResourceRetireBook<GeometryAssetTag> book;
+        Check(registry.HandoffPendingReturn(handle, handle.Domain(), book) ==
+              HolderHandoffStatus::WrongDomain, "未绑定管理域的退休簿不得受理交接");
+        Check(book.BindDomain(handle.Domain()), "前置：退休簿绑定管理域");
+        Check(!book.BindDomain(handle.Domain() + 1), "已绑定的退休簿不得改域");
+        Check(registry.HandoffPendingReturn(handle, handle.Domain() + 1, book) ==
+              HolderHandoffStatus::WrongDomain, "错误管理域不得交接");
+        Check(book.Request(Handle::Make(handle.Domain() + 1,
+              Handle::SlotRef{handle.Index(), handle.Generation()})) == RetireAcceptStatus::RejectedInvalid,
+              "已绑定退休簿不得直接受理其他域");
+        Check(book.PendingCount() == 0 && registry.HasPendingReturn(handle),
+              "错误管理域不得修改退休簿或丢失记录");
         Check(book.SetCapacityLimitForTesting(0), "前置：退休簿容量耗尽");
-        Check(book.Request(handle) == RetireAcceptStatus::RejectedCapacity, "退休登记应被拒绝");
+        Check(registry.HandoffPendingReturn(handle, handle.Domain(), book) ==
+              HolderHandoffStatus::RejectedCapacity, "退休登记应被拒绝");
         Check(registry.HasPendingReturn(handle), "退休登记失败不得丢失责任");
         Check(registry.Clear() == 0, "关闭清账无在世份额");
         Check(registry.HasPendingReturn(handle), "关闭清账不得丢失待交接身份");
         Check(book.SetCapacityLimitForTesting(1), "前置：恢复退休簿容量");
-        Check(book.Request(handle) == RetireAcceptStatus::Accepted, "恢复容量后可登记");
+        Check(registry.HandoffPendingReturn(handle, handle.Domain(), book) ==
+              HolderHandoffStatus::Accepted, "恢复容量后可登记");
+        Check(registry.HandoffPendingReturn(handle, handle.Domain(), book) ==
+              HolderHandoffStatus::AlreadyPending, "重复交接必须幂等");
+        int different_context = 0;
+        Check(registry.HandoffPendingReturn(handle, handle.Domain(), book, &different_context) ==
+              HolderHandoffStatus::ContextConflict, "不同上下文不得冒充已交接");
+        Check(registry.HasPendingReturn(handle) && book.PendingCount() == 1,
+              "上下文冲突不得丢失记录或重复登记");
         Check(registry.HasPendingReturn(handle), "登记后仍应阻止本表重新发行");
         Check(registry.Forget(next) == 0 && registry.HasPendingReturn(handle),
               "不同代际不得移除待交接身份");
         Check(map.Release(handle) == &payload, "前置：真实身份已失效");
+        Check(registry.HandoffPendingReturn(handle, handle.Domain(), book) ==
+              HolderHandoffStatus::StaleIdentity, "身份失效后不得重新交接");
+        Check(registry.HasPendingReturn(handle), "身份校验失败不得丢失记录");
         registry.Forget(handle);
         Check(!registry.HasPendingReturn(handle), "身份失效后可清除待交接记录");
         Check(registry.Acquire(next, denied) == HolderAcquireStatus::Ok,
               "旧身份清除后容量可供新代际使用");
+    }
+
+    void TestUnavailableAuthorityKeepsReturn()
+    {
+        Registry registry;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        const Handle handle = Handle::Make(domain, Handle::SlotRef{0, 1});
+        {
+            Share share;
+            Check(registry.Acquire(handle, share) == HolderAcquireStatus::Ok, "前置：取得份额");
+        }
+        ResourceRetireBook<GeometryAssetTag> book;
+        Check(book.BindDomain(domain), "前置：退休簿绑定管理域");
+        Check(registry.HandoffPendingReturn(handle, domain, book) ==
+              HolderHandoffStatus::AuthorityUnavailable, "缺少权威后端时必须拒绝交接");
+        Check(registry.HasPendingReturn(handle) && book.PendingCount() == 0,
+              "权威不可用时必须保留责任");
     }
 
     void TestClearRetainsEachIdentity()
@@ -265,6 +306,7 @@ int main()
     TestForgetInvalidatesOldShares();
     TestReleaseAfterRegistryDestroyed();
     TestLastReturnRetainsResponsibility();
+    TestUnavailableAuthorityKeepsReturn();
     TestClearRetainsEachIdentity();
 
     if (g_failed != 0)

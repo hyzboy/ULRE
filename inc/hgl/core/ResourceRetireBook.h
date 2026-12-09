@@ -143,6 +143,7 @@ namespace hgl
 
         uint32 capacity_limit = kDefaultCapacity;
         uint32 peak_pending   = 0;
+        uint64 bound_domain   = 0;
 
         mutable Stats stats;
 
@@ -167,6 +168,19 @@ namespace hgl
 
         void Bind(ResourceDependencyGraph &graph) noexcept { admission.Bind(graph); }
 
+        /// 可选地绑定唯一管理域；非空簿不能改变域，绑定不可撤销。
+        bool BindDomain(const uint64 domain) noexcept
+        {
+            if (domain == 0 || (bound_domain != 0 && bound_domain != domain))
+                return false;
+            if (bound_domain == 0 && !records.IsEmpty())
+                return false;
+            bound_domain = domain;
+            return true;
+        }
+
+        uint64 BoundDomain() const noexcept { return bound_domain; }
+
         /**
          * 受理一条退休请求。
          *
@@ -175,7 +189,7 @@ namespace hgl
          */
         RetireAcceptStatus Request(const Handle handle, void *user = nullptr)
         {
-            if (!handle.IsValid())
+            if (!handle.IsValid() || (bound_domain != 0 && handle.Domain() != bound_domain))
             {
                 ++stats.rejected_invalid;
                 return RetireAcceptStatus::RejectedInvalid;
@@ -228,6 +242,12 @@ namespace hgl
 
         /// 该身份是否已受理退休（新持有者/新依赖必须被拒绝）。
         bool IsClosing(const Handle handle) const noexcept { return FindRecord(handle) >= 0; }
+
+        bool PendingContextMatches(const Handle handle, const void *user) const noexcept
+        {
+            const int index = FindRecord(handle);
+            return index >= 0 && records[index].user == user;
+        }
 
         uint32 PendingCount() const noexcept { return static_cast<uint32>(records.GetCount()); }
 

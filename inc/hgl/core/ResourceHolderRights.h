@@ -30,6 +30,8 @@
  */
 
 #include <hgl/core/ResourceHandle.h>
+#include <hgl/core/ResourceAuthority.h>
+#include <hgl/core/ResourceRetireBook.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/Smart.h>
 #include <hgl/sync/Atomic.h>
@@ -54,6 +56,19 @@ namespace hgl
         ReleasedLast,      ///< 已归还并保留待交接身份：管理器负责申请全局退休
         AlreadyReleased,   ///< 重复归还：计数不变
         StaleShare,        ///< 份额已失效（身份被 Forget/Clear，或注册表已销毁）
+    };
+
+    enum class HolderHandoffStatus : uint8
+    {
+        Accepted = 0,
+        AlreadyPending,
+        NoPendingReturn,
+        WrongDomain,
+        AuthorityUnavailable,
+        StaleIdentity,
+        ContextConflict,
+        RejectedCapacity,
+        RejectedInvalid,
     };
 
     inline const char * GetHolderAcquireStatusName(const HolderAcquireStatus status) noexcept
@@ -453,6 +468,43 @@ namespace hgl
             for (int i = 0; i < slots.GetCount(); ++i)
                 if (slots[i].pending_return)
                     fn(slots[i].handle);
+        }
+
+        /**
+         * 向管理器的退休簿交接；待交接记录在身份实际失效前继续保留，以阻止新份额。
+         * 退休簿必须已绑定到管理器的 expected_domain。
+         */
+        HolderHandoffStatus HandoffPendingReturn(const Handle handle,
+                                                 const uint64 expected_domain,
+                                                 ResourceRetireBook<Tag> &book,
+                                                 void *user = nullptr)
+        {
+            if (!HasPendingReturn(handle))
+                return HolderHandoffStatus::NoPendingReturn;
+
+            if (expected_domain == 0 || handle.Domain() != expected_domain ||
+                book.BoundDomain() != expected_domain)
+                return HolderHandoffStatus::WrongDomain;
+
+            SharedPtr<ResourceAuthority> authority = GetResourceAuthorityDirectory().Find(expected_domain);
+            if (!authority)
+                return HolderHandoffStatus::AuthorityUnavailable;
+
+            if (authority->Kind() != handle.GetKind() ||
+                !authority->IsLiveRaw(handle.LowWord(), handle.HighWord()))
+                return HolderHandoffStatus::StaleIdentity;
+
+            switch (book.Request(handle, user))
+            {
+                case RetireAcceptStatus::Accepted:         return HolderHandoffStatus::Accepted;
+                case RetireAcceptStatus::AlreadyPending:
+                    return book.PendingContextMatches(handle, user)
+                        ? HolderHandoffStatus::AlreadyPending
+                        : HolderHandoffStatus::ContextConflict;
+                case RetireAcceptStatus::RejectedCapacity: return HolderHandoffStatus::RejectedCapacity;
+                case RetireAcceptStatus::RejectedInvalid:  return HolderHandoffStatus::RejectedInvalid;
+            }
+            return HolderHandoffStatus::RejectedInvalid;
         }
 
         /**
