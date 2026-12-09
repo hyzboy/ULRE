@@ -889,6 +889,38 @@ namespace
               "C01 Quiesce 状态契约：提取后查询任务状态必须为 Cancelled（不得误报为 Completed）");
     }
 
+    void TestWaitTaskLockBoundaryContract()
+    {
+        AnsiString queue_cpp;
+        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/GpuUploadQueue.cpp"), queue_cpp),
+                   "C01 WaitTask 源码契约：必须能读到 GpuUploadQueue.cpp"))
+            return;
+
+        const int wait_pos = queue_cpp.FindString(AnsiString("void GpuUploadQueue::WaitTask(uint64_t task_id)"));
+        if (!Check(wait_pos >= 0, "C01 WaitTask 源码契约：必须存在 WaitTask 函数实现"))
+            return;
+
+        const int next_func = queue_cpp.FindString(AnsiString("GpuUploadQueue::DispatchOutcome GpuUploadQueue::DispatchTask"));
+        const int wait_len = (next_func > wait_pos) ? (next_func - wait_pos) : 4000;
+        const AnsiString wait_body = queue_cpp.SubString(wait_pos, wait_len);
+
+        const int inflight_pos = wait_body.FindString(AnsiString("if (task->state == UploadTaskState::InFlight)"));
+        if (!Check(inflight_pos >= 0, "C01 WaitTask 源码契约：必须处理 InFlight 状态分支"))
+            return;
+
+        const AnsiString inflight_body = wait_body.SubString(inflight_pos, wait_body.Length() - inflight_pos);
+
+        // 必须在操作非线程安全的 task_scheduler / SettleTask 时加锁保护
+        Check(inflight_body.FindString(AnsiString("MutexLock")) >= 0,
+              "C01 WaitTask 锁边界契约：InFlight 结算与出在飞表分支必须持有内部互斥锁 MutexLock（防止与 Update/调度器并发读写容器崩溃）");
+
+        // 验证出在飞表时必须已经有锁保护
+        Check(OrderAfter(inflight_body, "if (task->state == UploadTaskState::InFlight)",
+                         "MutexLock",
+                         "task_scheduler.RemoveFromInFlight"),
+              "C01 WaitTask 顺序契约：必须先获取 MutexLock 临界区再调用 task_scheduler.RemoveFromInFlight");
+    }
+
     void TestUploadCallbackReclaimsTarget()
     {
         // 非 Completed 终态（取消/丢弃/失败）回到回调时，任务可能已带着建好的
@@ -1189,6 +1221,7 @@ int main()
     TestCancelledQueuedUploadReentrancyContract();
     TestCallbackLockBoundaryAndConcurrency();
     TestQuiesceExtractCompletedLifecycleContract();
+    TestWaitTaskLockBoundaryContract();
     TestUploadCallbackReclaimsTarget();
     TestMarkAsyncRequestedTransactional();
     TestSpriteTextureHandleSemantics();
