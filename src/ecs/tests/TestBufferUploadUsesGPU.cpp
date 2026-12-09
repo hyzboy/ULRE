@@ -612,6 +612,50 @@ namespace
         return true;
     }
     /**
+     * 直接注册为托管载荷的 DeviceBuffer：它自己的 Write/Map 就是写入权威。
+     * 写入成功之后镜像必须失效，否则无损卸载会恢复旧字节。
+     */
+    bool RunDeviceBufferWriteAuthority(Fixture &f)
+    {
+        uint32_t pattern[kIndexCount];
+        FillPattern(pattern, 1234u);
+
+        DeviceBuffer *buf = f.device->CreateBuffer(
+            ObjectNameBuilder("ContentAuthority"),
+            VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible);
+
+        if (!Check(buf != nullptr, "内容权威轮缓冲必须创建成功"))
+            return false;
+
+        const uint64 v1 = buf->GetContentSource().NextVersion();
+        Check(v1 == 1, "尚无内容时首个版本必须是 1");
+        Check(buf->CaptureContent(pattern, kBytes, v1), "必须能捕获初始内容");
+        Check(buf->GetContentSource().HasLatestContent(), "捕获后必须报告有最新内容");
+
+        Check(buf->Write(pattern, kBytes), "DeviceBuffer::Write 必须经真实写入路径成功");
+        Check(!buf->GetContentSource().HasLatestContent(),
+              "写入成功后镜像必须失效（不得恢复旧字节）");
+
+        const uint64 v2 = buf->GetContentSource().NextVersion();
+        Check(v2 == v1 + 1, "作废后下一个版本必须前移");
+        Check(buf->CaptureContent(pattern, kBytes, v2), "按新版本重新捕获必须成功");
+
+        void *mapped = buf->Map(0, kBytes);
+        Check(mapped != nullptr, "CPUVisible 缓冲必须可映射");
+
+        if (mapped)
+        {
+            Check(!buf->GetContentSource().HasLatestContent(),
+                  "映射成功即视为可能写入，镜像必须失效");
+            buf->Unmap();
+        }
+
+        delete buf;
+        return true;
+    }
+
+    /**
      * 一条 staging 被多个上传任务共享：每个子任务各有真实凭据、各自恰好一次回调，
      * staging 预算要等**全部**子任务完成才归零。任何一个子任务被当成“整体完成”
      * 都会让调用方提前回收源（或让另外两个任务写到已释放的目标）。
@@ -748,6 +792,8 @@ int main()
         }
         Check(reuse_ok, "同一命令缓冲连续 6 轮上传必须全部闭环（超过提交槽上限）");
 
+        Check(RunDeviceBufferWriteAuthority(f),
+              "DeviceBuffer 写入/映射必须让内容镜像失效");
         Check(RunImmediateRound(f, upload), "Immediate 同步路径必须闭环并交接证据");
         Check(RunIboRound(f, upload), "真实几何 IBO 目标必须被生产上传真的写入");
         Check(RunSharedStagingRound(f, upload),

@@ -17,18 +17,27 @@ DeviceBuffer::~DeviceBuffer()
 
 void *DeviceBuffer::Map()
 {
-    if(staged_source)
-        return staged_source->Map(0, staged_source->GetSize());
+    void *ptr = staged_source
+        ? staged_source->Map(0, staged_source->GetSize())
+        : (buf.memory ? buf.memory->Map() : nullptr);
 
-    return buf.memory ? buf.memory->Map() : nullptr;
+    // 映射成功 ⇒ 调用方可能写入：镜像不再代表最新内容。
+    if (ptr)
+        InvalidateContent();
+
+    return ptr;
 }
 
 void *DeviceBuffer::Map(VkDeviceSize start, VkDeviceSize size)
 {
-    if(staged_source)
-        return staged_source->Map(start, size);
+    void *ptr = staged_source
+        ? staged_source->Map(start, size)
+        : (buf.memory ? buf.memory->Map(start, size) : nullptr);
 
-    return buf.memory ? buf.memory->Map(start, size) : nullptr;
+    if (ptr)
+        InvalidateContent();
+
+    return ptr;
 }
 
 void DeviceBuffer::Unmap()
@@ -102,26 +111,40 @@ void DeviceBuffer::FlushRanges(const IGPUBuffer::DirtyRange *ranges, size_t coun
 
 bool DeviceBuffer::Write(const void *ptr, uint32_t start, uint32_t size)
 {
-    if(staged_source)
-        return staged_source->Write(ptr, (VkDeviceSize)start, (VkDeviceSize)size);
+    const bool ok = staged_source
+        ? staged_source->Write(ptr, (VkDeviceSize)start, (VkDeviceSize)size)
+        : (buf.memory ? buf.memory->Write(ptr, start, size) : false);
 
-    return buf.memory ? buf.memory->Write(ptr, start, size) : false;
+    // 直接注册为托管载荷的 DeviceBuffer（RegisterDeviceBuffer 路径）在这里就是
+    // 写入权威：成功后必须让镜像失效，否则“无损卸载”会恢复旧字节。
+    if (ok)
+        InvalidateContent();
+
+    return ok;
 }
 
 bool DeviceBuffer::Write(const void *ptr, uint32_t size)
 {
-    if(staged_source)
-        return staged_source->Write(ptr, 0, (VkDeviceSize)size);
+    const bool ok = staged_source
+        ? staged_source->Write(ptr, 0, (VkDeviceSize)size)
+        : (buf.memory ? buf.memory->Write(ptr, 0, size) : false);
 
-    return buf.memory ? buf.memory->Write(ptr, 0, size) : false;
+    if (ok)
+        InvalidateContent();
+
+    return ok;
 }
 
 bool DeviceBuffer::Write(const void *ptr)
 {
-    if(staged_source)
-        return staged_source->Write(ptr, 0, staged_source->GetSize());
+    const bool ok = staged_source
+        ? staged_source->Write(ptr, 0, staged_source->GetSize())
+        : (buf.memory ? buf.memory->Write(ptr) : false);
 
-    return buf.memory ? buf.memory->Write(ptr) : false;
+    if (ok)
+        InvalidateContent();
+
+    return ok;
 }
 
 }//namespace hgl::graph
