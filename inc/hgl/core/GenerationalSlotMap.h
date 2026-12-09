@@ -672,6 +672,13 @@ namespace hgl
             store->VisitBorrowedSlots(fn);
         }
 
+        /// 只读列举可解析的在世身份；回调不得修改本表。
+        template<typename Visitor>
+        void VisitAliveHandles(Visitor &&fn) const noexcept
+        {
+            store->VisitAliveHandles(fn);
+        }
+
         /// 指定身份的未归还借用数（0 = 未被借用/身份无效）。不改变任何状态。
         uint32 BorrowCountOf(const Handle handle) const noexcept { return store->BorrowCountOf(handle); }
 

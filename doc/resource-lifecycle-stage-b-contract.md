@@ -188,7 +188,7 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 - `PumpFontSourceRetirement()` 先收割已归还借用的推迟载荷，再推进待退休记录；`RequestReleaseFontSource` 受理后立即泵一次。
 - Closing 语义：`AcquireFontSourceHandle` 不再把 Closing 身份当作缓存命中（按未命中重建新代际），`FindFontSourceHandle` 不返回它；既有聚合体/借用仍可工作。
 - `CloseFontSourceCache` 先泵动，域关闭后清账并如实上报残留请求数。
-- `AppendFontSourceLifecycleSnapshot` 行级快照只声明已接线源（生命/驻留/借用/依赖/退休 Complete；持有/证据/字节 Absent），`IsComplete()` 为假是预期结果。
+- `AppendFontSourceLifecycleSnapshot` 从槽表枚举在世身份，不依赖按名字的缓存索引，因此同名替换不会遗漏仍在等待退休的旧身份。已失效但仍待借用归还或收割的载荷尚未列为行，出现时生命/驻留/借用/依赖/退休覆盖度降为 Sampled；持有/证据/字节仍为 Absent。
 
 门禁 `TestFontSourceRetirement`（真实进程级字体缓存）覆盖：受理即关闭新命中、既有聚合体可继续、新代际不复用旧身份、借用归还后收割、已消亡身份拒收、快照覆盖度与字段掩码。
 

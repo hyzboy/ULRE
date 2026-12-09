@@ -311,22 +311,28 @@ namespace hgl::graph
     {
         FontSourceCache &cache = GetFontSourceCache();
 
+        bool omitted_deferred = cache.slots.PendingReleaseCount() != 0;
+        cache.slots.VisitBorrowedSlots(
+            [&](const FontHandle, const FontDataSource *, const uint32,
+                const bool alive, const bool release_pending)
+            {
+                if (!alive && release_pending)
+                    omitted_deferred = true;
+            });
+        const SnapshotCoverage coverage = omitted_deferred ? SnapshotCoverage::Sampled
+                                                           : SnapshotCoverage::Complete;
+
         // 只声明真的观测到的源；持有份额/GPU 证据/字节未接线 ⇒ 保持 Absent。
-        builder.SetCoverage(SnapshotSource::Lifecycle,    SnapshotCoverage::Complete);
-        builder.SetCoverage(SnapshotSource::Residency,    SnapshotCoverage::Complete);
-        builder.SetCoverage(SnapshotSource::Borrows,      SnapshotCoverage::Complete);
-        builder.SetCoverage(SnapshotSource::Dependencies, SnapshotCoverage::Complete);
-        builder.SetCoverage(SnapshotSource::Retirement,   SnapshotCoverage::Complete);
+        builder.SetCoverage(SnapshotSource::Lifecycle,    coverage);
+        builder.SetCoverage(SnapshotSource::Residency,    coverage);
+        builder.SetCoverage(SnapshotSource::Borrows,      coverage);
+        builder.SetCoverage(SnapshotSource::Dependencies, coverage);
+        builder.SetCoverage(SnapshotSource::Retirement,   coverage);
 
         uint32 added = 0;
 
-        for (auto &kv : cache.index)
+        cache.slots.VisitAliveHandles([&](const FontHandle handle)
         {
-            const FontHandle handle = kv.second;
-
-            if (!handle.IsValid() || !cache.slots.IsAlive(handle))
-                continue;
-
             ResourceLifecycleRow row;
             row.ref      = ResourceRef::Of(handle);
             row.fields   = SnapshotField_Lifecycle | SnapshotField_Residency |
@@ -349,10 +355,10 @@ namespace hgl::graph
                 row.blocked_reason = "font-borrows";
 
             if (!builder.AddRow(row))
-                break;
+                return;
 
             ++added;
-        }
+        });
 
         return added;
     }

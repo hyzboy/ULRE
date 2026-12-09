@@ -80,6 +80,11 @@ namespace
         // 既有聚合体仍在使用旧载荷。
         Check(holder->GetCharHeight() > 0, "R3 Closing 期间既有聚合体必须仍可工作");
 
+        ResourceLifecycleSnapshotBuilder deferred_builder;
+        AppendFontSourceLifecycleSnapshot(deferred_builder);
+        Check(deferred_builder.CoverageOf(SnapshotSource::Lifecycle) == SnapshotCoverage::Sampled,
+              "R3 未列举借用中的已失效载荷时不得声称完整覆盖");
+
         // 归还借用 → 泵动收割。
         holder = FontSourceLease();
         Check(PumpFontSourceRetirement() == 0, "R4 收割不计作新退休");
@@ -133,6 +138,36 @@ namespace
                   "R6 字体必须报 CPU Resident / GPU Absent");
         }
         Check(found_live, "R6 快照必须包含刚取得的身份");
+
+        FontDataSource *source = ResolveFontSourceForDiagnostics(live);
+        Check(source != nullptr, "R7 前置：原数据源必须存在");
+        if (source)
+        {
+            int claimant = 0;
+            source->RefAcquire(&claimant);
+            Check(RequestReleaseFontSource(live) == RetireAcceptStatus::Accepted,
+                  "R7 有引用时退休请求必须保留");
+            Check(IsFontSourceHandleAlive(live) && IsFontSourceClosing(live),
+                  "R7 被引用的旧身份必须仍在世并等待");
+            const FontHandle replacement = AcquireFontSourceHandle(fnt);
+            Check(replacement.IsValid() && replacement != live,
+                  "R7 同名替换必须取得不同身份");
+
+            ResourceLifecycleSnapshotBuilder both_builder;
+            AppendFontSourceLifecycleSnapshot(both_builder);
+            const auto both = both_builder.Build();
+            bool old_seen = false;
+            bool new_seen = false;
+            for (int i = 0; i < both.rows.GetCount(); ++i)
+            {
+                if (both.rows[i].ref == ResourceRef::Of(live))
+                    old_seen = both.rows[i].retiring;
+                if (both.rows[i].ref == ResourceRef::Of(replacement))
+                    new_seen = true;
+            }
+            Check(old_seen && new_seen, "R7 快照必须同时包含待退休旧身份和同名新身份");
+            source->RefRelease(&claimant);
+        }
 
         CloseFontSourceCache();
     }

@@ -820,6 +820,23 @@ namespace hgl
             return count;
         }
 
+        /// 只读列举可解析的在世身份；回调不得修改本存储。
+        template<typename Visitor>
+        void VisitAliveHandles(Visitor &&fn) const noexcept
+        {
+            for (int i = 0; i < SlotCount(); ++i)
+            {
+                const Slot &slot = At(i);
+                if (!slot.alive || !slot.payload)
+                    continue;
+
+                const Handle handle = Handle::Make(domain,
+                    typename Handle::SlotRef{static_cast<uint32>(i), slot.generation});
+                if (IsAlive(handle))
+                    fn(handle);
+            }
+        }
+
         /// 诊断遍历当前仍有未归还借用的槽位（只读，不计入 unleased_peek）。
         template<typename Visitor>
         void VisitBorrowedSlots(Visitor &&fn) const noexcept
