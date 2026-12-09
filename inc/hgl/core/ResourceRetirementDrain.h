@@ -35,7 +35,8 @@ namespace hgl
     /// 一轮泵动的结果归因。字段都是「本轮实际发生」的计数，不是累计值。
     struct ResourceDrainReport
     {
-        uint32 pending_seen        = 0;   ///< 本轮枚举到的待交接身份数
+        uint32 pending_seen        = 0;   ///< 本轮实际复制/交接的身份数
+        uint32 pending_available   = 0;   ///< 进入收集时注册表报告的待交接身份数
         uint32 handed_off          = 0;   ///< 本轮成功交给退休簿的条数
         uint32 handoff_idempotent  = 0;   ///< 已由本簿持有同一请求（幂等）
         uint32 handoff_stale       = 0;   ///< 身份已失效：等待下一步按证明回收
@@ -45,11 +46,13 @@ namespace hgl
         uint32 book_pending        = 0;   ///< 泵动后退休簿仍持有的记录数
         uint32 pending_after       = 0;   ///< 泵动后注册表仍持有的待交接记录数
         uint32 live_shares         = 0;   ///< 泵动后仍未归还的使用份额（关闭报告须单列）
-        uint32 copy_failed         = 0;   ///< 待交接列表复制分配失败（1 = 本轮未完整收集）
+        uint32 copy_failed         = 0;   ///< 1 = 本轮收集不完整（未拿到全部待交接身份）
 
+        /// 本轮是否「可证明已经关干净」：不接受任何未观测或未收集的残留。
         bool Clean() const noexcept
         {
-            return copy_failed == 0 && handoff_rejected == 0 &&
+            return copy_failed == 0 && pending_seen == pending_available &&
+                   handoff_rejected == 0 &&
                    book_pending == 0 && pending_after == 0 && live_shares == 0;
         }
     };
@@ -82,25 +85,43 @@ namespace hgl
 
             const uint32 expected = holders.PendingReturnCount();
 
+            report.pending_available = expected;
+
             // ① 先收集：交接会改写注册表槽位，遍历期间不得直接修改。
+            //
+            // 只有 Reserve 会分配，也只有它会失败。把它单独放在 try 里，随后的
+            // 遍历就只需要往已预留的容量里追加，不会抛异常 —— 这样既不用 broad
+            // catch 掩盖「遍历/交接逻辑本身出错」，也不会在异常发生时留下半轮
+            // 「看起来跑过」的假象。
             ValueArray<Handle> pending;
+            bool collected = false;
 
             try
             {
                 pending.Reserve(static_cast<int>(expected));
+                collected = true;
+            }
+            catch (...)
+            {
+                // 分配失败不是责任丢失：未复制的条目仍留在注册表，下一轮重试。
+                report.copy_failed = 1;
+            }
+
+            if (collected)
+            {
                 holders.VisitPendingReturns([&pending](const Handle handle)
                 {
                     pending.Add(handle);
                 });
             }
-            catch (...)
-            {
-                // 分配失败不是责任丢失：未复制的条目仍留在注册表，下一轮重试。
-                // 已复制的条目照常交接，避免整轮空转。
-                ++report.copy_failed;
-            }
 
             report.pending_seen = static_cast<uint32>(pending.GetCount());
+
+            if (report.pending_seen != report.pending_available)
+            {
+                // 收集到的条数与进入时的普查不一致：不得把缺的部分当成「没有」。
+                report.copy_failed = 1;
+            }
 
             for (int i = 0; i < pending.GetCount(); ++i)
             {

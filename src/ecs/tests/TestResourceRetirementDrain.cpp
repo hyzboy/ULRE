@@ -96,8 +96,8 @@ namespace
         ctx.map = &map;
 
         const ResourceDrainReport first = Drains::Pump(holders, domain, book, &ctx, Execute);
-        Check(first.pending_seen == 1 && first.handed_off == 1,
-              "D1 待交接身份必须交给退休簿");
+        Check(first.pending_seen == 1 && first.pending_available == 1 && first.handed_off == 1,
+              "D1 待交接身份必须交给退休簿，且普查数与收集数一致");
         Check(first.pending_after == 0, "D1 收敛后注册表不得保留该身份");
         Check(!holders.HasPendingReturn(handle), "D1 收敛后不得仍报待交接");
         Check(first.reaped == 1, "D1 身份失效后必须回收待交接记录");
@@ -357,6 +357,61 @@ namespace
         Check(map.IsAlive(handle), "D6 在世身份必须保持有效");
     }
 
+    // ── D9：收集不完整时不得报告干净 ──────────────────────────────────────
+    void TestIncompleteCollectionIsNeverClean()
+    {
+        // 结构性判定：缺一条待交接身份就意味着「没看到」，而不是「没有」。
+        ResourceDrainReport incomplete;
+        incomplete.pending_available = 2;
+        incomplete.pending_seen      = 0;
+        incomplete.copy_failed       = 1;
+        Check(!incomplete.Clean(), "D9 收集不完整时不得报告干净");
+
+        ResourceDrainReport missing_without_flag;
+        missing_without_flag.pending_available = 2;
+        missing_without_flag.pending_seen      = 1;
+        Check(!missing_without_flag.Clean(),
+              "D9 副本条数少于普查数时同样不得报告干净");
+
+        ResourceDrainReport complete;
+        complete.pending_available = 1;
+        complete.pending_seen      = 1;
+        Check(complete.Clean(), "D9 完整收集且无残留时必须可以判定干净");
+
+        // 真实路径：报告必须把进入时的普查数与实际收集数一起给出，
+        // 否则调用方无法判断「空」到底是没有还是一份都没拿到。
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload payload;
+        const Handle handle = map.Acquire(&payload);
+
+        Holders holders;
+        ResourceDependencyGraph graph;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D9 前置：退休簿必须绑定管理域");
+
+        {
+            ResourceHolderShare<GeometryAssetTag> share;
+            Check(holders.Acquire(handle, share) == HolderAcquireStatus::Ok,
+                  "D9 前置：取得份额");
+        }
+
+        Check(holders.HasPendingReturn(handle),
+              "D9 前置：最后一份归还必须留下待交接身份");
+
+        ExecCtx ctx;
+        ctx.map = &map;
+
+        const ResourceDrainReport report = Drains::Pump(holders, domain, book, &ctx, Execute);
+
+        Check(report.pending_available == 1 && report.pending_seen == 1 && report.copy_failed == 0,
+              "D9 普查数与收集数必须一致且无失败标记");
+        Check(report.retired == 1 && report.Clean(), "D9 单条待交接必须照常收敛");
+    }
+
 }//namespace
 
 int main()
@@ -369,6 +424,7 @@ int main()
     TestLateDependentThenHandoff();
     TestStaleGenerationDoesNotHitNewIdentity();
     TestLiveShareIsReported();
+    TestIncompleteCollectionIsNeverClean();
 
     if (g_failed != 0)
     {
