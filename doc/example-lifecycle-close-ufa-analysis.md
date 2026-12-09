@@ -306,3 +306,54 @@ CreateTextLine(fs, ...) → text_comp->SetFontSource(fs);       // 只存裸指�
 虚函数，通过基类指针调用依然生效。若要收紧，只能改成
 **能力令牌 + 运行期准入**（`GraphModuleManager` 在调用前授予一次性令牌），
 这属于需要单独评审的接口变更，不应与本次示例迁移混在一起。
+
+## 9. 修复结果（2026-12-09）
+
+按第 7 节优先级落地了前三项，每项独立提交：
+
+| 提交 | 修复 | 涉及 |
+| --- | --- | --- |
+| `47b898254` | `ECSContext::Close` 先 `ClearEntities()`，再 `ShutdownSystems()` | `src/ecs/core/Context.cpp` |
+| `444859321` | `TextureManager::Release`/析构先解绑退休时钟；取消后再排空一次 `pending_texture_deletes_` | `src/SceneGraph/module/TextureManager.cpp` |
+| `254263795` | `TextDrawMonoBitmap` 的字体租约提升为应用成员 | `example/Text/TextDrawMonoBitmap.cpp` |
+
+### 9.1 回归矩阵（Debug/x64，各 12 帧 + `<PREFIX>_CLEAN_EXIT=1`）
+
+28 个受检示例，26 个达到 `exit 0 + status=Closed + No live objects`，无 `leaked objects`：
+
+```text
+BLSD IBLENV MBM FPLM PBRADV PBRM SSMS ATS RBB ASA SES RKP DWS GID GIMM
+BLM RTT TDMB CIC CSM PHYS01 PHYS02 PHYS03 PHYS04  ……全部 exit=0 closed=5~6 live=1 leak=0
+```
+
+仍有两组未通过：
+
+| 示例 | 现状 | 对应本文 |
+| --- | --- | --- |
+| `MaterialErrorFallback` | 仍 `0xC0000005`（`~RenderPass`） | 第 5 节（Pipeline 双重所有权） |
+| `RenderToTextureColorDepth` | 仍 `0xC0000005`（`rm_geometry` 悬垂条目） | 第 4 节（Geometry 多重权威） |
+
+`LoadGeometry` / `LoadModel` 不再崩溃且到达 `status=Closed`，但残留 4 个 staging 对象：
+两次被取消的在途上传各留下 1 个 `TransferSrcBuffer`（`VkBuffer` + `VkDeviceMemory`）。
+纹理本体已被回收；这部分属于取消路径的 staging 记账缺口，需要单独处理
+（`GpuUploadQueue` 的取消循环只通知 `on_complete`，不回收任务自带的 staging 缓冲）。
+
+### 9.2 回归台架
+
+| 台架 | 结果 |
+| --- | --- |
+| `TestAppFrameworkClose` | 通过（宿主关闭/幂等/重入/初始化边界/共享池寿命） |
+| `TestMultiWorldCloseGPU` | 55 项全部通过，跳过 0 项（真实设备） |
+| `TestBufferHandleLifecycle` | 744 项全部通过 |
+| `TestLifecycleCompileFence` | 编译期断言通过 |
+| `check-example-lifecycle.ps1 -RequireZero` | 通过（示例树 0 命中） |
+| `test-example-lifecycle-gate.ps1` | 通过（负例全部被拒） |
+
+### 9.3 剩余工作
+
+1. **`Geometry` 单一销毁权威**（第 4、8 节）：存活令牌 + 唯一 `Destroy` 入口；
+   之后才可能私有化析构。这是 `RenderToTextureColorDepth` 的根治路径。
+2. **`Pipeline` 双重所有权**（第 5 节）：`~RenderPass` 的 `alive` 快照按槽身份复核，
+   或让通道关闭期间禁止程序缓存回收同批管线。
+3. **取消上传的 staging 回收**：`GpuUploadQueue` 取消分支补回收任务自带 staging，
+   让 `LoadGeometry` / `LoadModel` 达到 `No live objects`。

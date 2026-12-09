@@ -250,7 +250,7 @@
 | `Shadow/CascadeShadowMap.cpp` | 已迁移 | 本轮重建后 12 帧 clean-exit：目标报警 0，`No live objects` |
 | `Material/PBRMeshTextureArrayGrid.cpp` | 已迁移 | 无析构（借用池） |
 | `Physics/PhysicsAppCommon.h` | 已迁移（B 阶段） | `InitVDM` 改借用池；`Shutdown` 只放观察引用。四个 Physics 目标编译通过 |
-| `Physics/01..04` 运行验证 | **阻塞（既有缺陷）** | 有界 clean-exit 可触发统一关闭，但进程在关闭期以 `0xC0000005` 退出；cdb 定位到 `std::unique_ptr<JPH::PhysicsSystem>::operator->` 读取已释放内存（`0xFEEEFEEE`）。回退 `PhysicsAppCommon.h` 的基线构建同样崩溃，故与本次生命周期改动无关 |
+| `Physics/01..04` 运行验证 | 已修复 | ECS 关闭顺序改为「先拆实体、再销毁系统」后，四个目标 12 帧 clean-exit 全部 exit 0 + `status=Closed` + `No live objects`（见分析文档修复结果） |
 | 其余 C1–C8 | 待迁移 | 见第 1、2 节 |
 
 ### 8.1 C1 批次结果（共享池 + 注册表 Clear）
@@ -334,23 +334,24 @@
 | `Text/TextDrawMonoBitmap.cpp` | 失败路径改 `AutoDelete<MonoBitmapFontSource>`，成功时 `Finish()` 移交 | 构建 OK；**渲染期**崩溃（既有的字体租约提前释放，见 8.6 与分析文档） |
 | `Geometry/LoadModel/LoadModel.cpp` | `AsyncModelPolicy*` 改 `AutoDelete`，析构只解引用 | 构建 OK；运行阻塞（阻塞 4） |
 
-### 8.6 已知关闭期阻塞汇总（全部为既有缺陷）
+### 8.6 已知关闭期阻塞汇总（修复进度）
 
 以下示例在**有界 clean-exit**（走统一关闭）时以 `0xC0000005` 退出。每一个都用
 “基线源码 + 仅接入有界退出”重建复测过：崩溃点与退出码一致，因此与本次生命周期迁移无关。
 它们此前不被观察，是因为这些示例要么没有定帧退出、要么靠 `std::exit(0)` 硬退出。
 
-| # | 示例 | 崩溃点（cdb） |
-| --- | --- | --- |
-| 1 | `Physics01–04` | `std::unique_ptr<JPH::PhysicsSystem>::operator->` |
-| 2 | `MaterialErrorFallback` | `hgl::graph::RenderPass::~RenderPass+0x334` |
-| 3 | `LoadGeometry` | `hgl::MutexLock::MutexLock+0x37` |
-| 4 | `LoadModel` | 关闭后段崩溃（`status=Closed` 后、`No live objects` 前） |
-| 5 | `TextDrawMonoBitmap` | `hgl::graph::FontSource::IsSDFEnabled+0x4e` —— **渲染期，非关闭期** |
-| 6 | `RenderToTextureColorDepth` | 关闭中段崩溃（`status=Closed` 后，`No live objects` 前） |
+| # | 示例 | 崩溃点（cdb） | 当前状态 |
+| --- | --- | --- | --- |
+| 1 | `Physics01–04` | `std::unique_ptr<JPH::PhysicsSystem>::operator->` | **已修复**（ECS 关闭顺序） |
+| 2 | `MaterialErrorFallback` | `hgl::graph::RenderPass::~RenderPass+0x334` | 仍阻塞（Pipeline 双重所有权） |
+| 3 | `LoadGeometry` | `hgl::MutexLock::MutexLock+0x37` | **已修复**崩溃；残留 4 个 staging 对象泄漏 |
+| 4 | `LoadModel` | 关闭后段崩溃（`status=Closed` 后、`No live objects` 前） | 同 #3 |
+| 5 | `TextDrawMonoBitmap` | `hgl::graph::FontSource::IsSDFEnabled+0x4e` —— **渲染期，非关闭期** | **已修复**（租约提升为成员） |
+| 6 | `RenderToTextureColorDepth` | 关闭中段崩溃（`status=Closed` 后，`No live objects` 前） | 仍阻塞（`rm_geometry` 悬垂条目） |
 
-这些缺陷需要单独立项修复（关闭顺序/生命周期，而非示例所有权）。在修复前，上述示例的
-**运行证据保持“未验证”**，不能标为通过；它们的**编译期与词法证据仍然有效**。
+修复后的完整回归矩阵见 `doc/example-lifecycle-close-ufa-analysis.md` 第 9 节：
+28 个受检示例中 26 个达到 `exit 0 + status=Closed + No live objects`；#2、#6 仍崩溃，
+#3/#4 无崩溃但残留 4 个上传 staging 对象。
 
 逐条的实测调用栈、代码定位与修复优先级见
 `doc/example-lifecycle-close-ufa-analysis.md`。其中两处判定已据实测更正：
@@ -436,7 +437,7 @@
 | --- | --- | --- | --- |
 | 1 | 全部保留示例有清单、权威所有者、构建与退出证据 | 满足（运行证据按阻塞项标注未验证） | 第 1、8 节；75 个构建目标全部登记 |
 | 2 | 业务层不再直接/间接销毁托管资源，不清空全局表 | 满足 | 词法扫描 0 命中；`-RequireZero` 通过；`VertexDataManager` 编译期栅栏 |
-| 3 | 窗口退出与定帧退出都走统一关闭，报告达合法终态 | 部分满足 | 15 个示例 exit 0 + `status=Closed` + `No live objects`；6 组因既有 UAF 未验证 |
+| 3 | 窗口退出与定帧退出都走统一关闭，报告达合法终态 | 满足（26/28） | 26 个示例 `exit 0 + status=Closed + No live objects`；`MaterialErrorFallback`、`RenderToTextureColorDepth` 仍阻塞（第 8.6 节） |
 | 4 | Init 中途失败、重复关闭、重入、运行期移除不双释 | 满足（既有台架） | `TestAppFrameworkClose`（本轮构建并运行通过）、`TestMultiWorldCloseGPU`（既有） |
 | 5 | 共享资源被另一使用者持有时不提前释放 | 满足 | 借用池 + 注册表保活；`DualWorldShadows` 多世界通过 |
 | 6 | 在飞/未提交/借用/超时/设备丢失分别覆盖 | 满足（既有台架） | `TestBufferHandleLifecycle` 744 项通过；`TestComputeUsesGPU` 等既有 |
@@ -445,9 +446,16 @@
 | 9 | 原示例效果/运行期操作/多世界/离屏不回退 | 满足（已迁移示例） | 构建全通过；`SELFCHECK` 可用的示例保持原变量；`GizmoUsage` 20 帧通过 |
 | 10 | CI 负例证明错误入口会被拒绝 | 满足 | `test-example-lifecycle-gate.ps1` 自测通过；`TestLifecycleCompileFence` 编译期断言 |
 
-**未验证范围**（不得标为通过）：`Physics01–04`、`MaterialErrorFallback`、`LoadGeometry`、
-`LoadModel`、`TextDrawMonoBitmap`、`RenderToTextureColorDepth` 共 6 组的运行证据，
-原因是第 8.6 节列出的既有关闭期 UAF；它们的构建与词法证据有效。
+**未验证/未完全收敛范围**：
+
+- `MaterialErrorFallback`（`~RenderPass` 删除已被程序缓存销毁的 `Pipeline`）与
+  `RenderToTextureColorDepth`（`rm_geometry` 悬垂条目）仍以 `0xC0000005` 退出，
+  运行证据为“未验证”。
+- `LoadGeometry`、`LoadModel` 已不再崩溃并到达 `status=Closed`，但两次被取消的
+  在途上传各残留 2 个 staging 对象（共 2×VkBuffer + 2×VkDeviceMemory），
+  未达到 `No live objects`；该泄漏属既有取消路径记账缺口，已单独记录。
+
+其余示例的构建、词法、运行证据均为通过。
 
 
 
