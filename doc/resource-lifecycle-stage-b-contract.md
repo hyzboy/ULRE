@@ -194,8 +194,10 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 - Closing 语义：`AcquireFontSourceHandle` 不再把 Closing 身份当作缓存命中（按未命中重建新代际），`FindFontSourceHandle` 不返回它；既有聚合体/借用仍可工作。
 - `CloseFontSourceCache` 先泵动，域关闭后清账并如实上报残留请求数。
 - `AppendFontSourceLifecycleSnapshot` 从槽表枚举在世身份，不依赖按名字的缓存索引，因此同名替换不会遗漏仍在等待退休的旧身份。已失效但仍待借用归还或收割的载荷尚未列为行，出现时生命/驻留/借用/依赖/退休覆盖度降为 Sampled；持有/证据/字节仍为 Absent。
+- 聚合体切换使用源时归还旧借用并立即收割（`DropActiveBorrow`），已受理退休的旧载荷不依赖后续帧或显式泵；选择源时跳过已失效身份，避免切回死句柄。
+- `CloseFontSourceCache` 之后缓存可重建：`BindDomainOnce` 检测到域已关闭时重建底层控制存储并绑定新域，旧域身份保持永久失效；重建失败显式报错且缓存不可用。
 
-门禁 `TestFontSourceRetirement`（真实进程级字体缓存）覆盖：受理即关闭新命中、既有聚合体可继续、新代际不复用旧身份、借用归还后收割、已消亡身份拒收、快照覆盖度与字段掩码。`TestFontSourceOwnership` 的推迟销毁用例先于整域关闭用例执行，避免关闭后新建身份失败而被静默跳过；两个门禁在字体不可用时返回 77，由 CTest 记为 SKIP，不冒充通过。
+门禁 `TestFontSourceRetirement`（真实进程级字体缓存）覆盖：受理即关闭新命中、既有聚合体可继续、新代际不复用旧身份、借用归还后收割、已消亡身份拒收、快照覆盖度与字段掩码、切换源自动收割、关闭后重建身份域。`TestFontSourceOwnership` 的推迟销毁用例先于整域关闭用例执行，避免关闭后新建身份失败而被静默跳过；两个门禁在字体不可用时返回 77，由 CTest 记为 SKIP，不冒充通过。
 
 诚实边界：字体的 `RefAcquire/RefRelease` 目前不是阻塞来源；借用归还后的物理收割仍由既有 `DrainFontSourceDestroy`（泵动/关闭时）完成。GPU 证据与持有份额对字体不适用，未伪造。
 

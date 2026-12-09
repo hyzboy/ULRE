@@ -325,6 +325,48 @@ namespace hgl
 
         uint64 GetDomain() const noexcept { return store->GetDomain(); }
 
+        /**
+         * 重建底层控制存储（关闭后重新开始生产用）。
+         *
+         * 前置：调用方已让旧域进入 Closed 并把载荷处置完毕；在途借用仍持旧存储的
+         * 强引用，归还时只会操作旧存储，不会串到新域。旧表寿命凭据在此关闭，
+         * 新存储以「表在世」状态打开，随后由 `BindDomain` 绑定新域。
+         *
+         * @return false = 新存储分配失败（旧存储保持可用）
+         */
+        bool ResetStore() noexcept
+        {
+            SharedPtr<Store> fresh;
+
+            try
+            {
+                fresh = SharedPtr<Store>(new Store());
+            }
+            catch (...)
+            {
+                return false;
+            }
+
+            if (!fresh)
+                return false;
+
+            UnregisterAuthority();
+
+            if (store)
+                store->EndTableLifetime();
+
+            store                  = fresh;
+            store->OpenTableLifetime();
+
+            authority            = SharedPtr<ResourceAuthority>();
+            authority_registered = false;
+            close_admitted       = false;
+            release_store        = WeakPtr<ReleaseContextStore>();
+            release_context_id   = 0;
+
+            return true;
+        }
+
         bool SetDomainAuthority(const ResourceDomainRegistry *authority) noexcept
         {
             return store->SetDomainAuthority(authority);

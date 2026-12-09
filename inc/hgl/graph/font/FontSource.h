@@ -226,6 +226,17 @@ namespace hgl::graph
 
         void RefreshMaxCharHeight();
 
+        /**
+         * 释放当前缓存的借用并立即推进物理回收。
+         *
+         * 借用归还只让载荷进入槽表推迟表，本身没有回调入口；聚合体切换源时
+         * 主动收割一次，使「最后一份借用归还后自动收敛」不依赖后续帧或显式泵。
+         */
+        void DropActiveBorrow() const;
+
+        /// 切换到指定身份：归还旧借用并收割，再取新借用。
+        void SwitchActiveBorrow(FontHandle handle) const;
+
     protected:
 
         FontDataSource *GetFontDataSource(const u32char &ch);

@@ -39,6 +39,61 @@ namespace
         return ok;
     }
 
+    void TestSwitchDrainsReleasedBorrow()
+    {
+        constexpr const os_char *kFont = OS_TEXT("微软雅黑");
+        constexpr uint32 kLatinSize = 32;
+        constexpr uint32 kCjkSize   = 36;
+
+        CloseFontSourceCache();
+
+        FontSourceLease holder = CreateFontSource(kFont, kLatinSize);
+
+        if (!holder)
+        {
+            g_skipped = true;
+            GLogWarning(u8"R8 跳过：本机无法创建测试字体（%ls %u）", kFont, kLatinSize);
+            return;
+        }
+
+        const FontHandle latin = FindFontSourceHandle(Font(kFont, 0, kLatinSize));
+        const FontHandle cjk = AcquireFontSourceHandle(Font(kFont, 0, kCjkSize));
+
+        if (!latin.IsValid() || !cjk.IsValid() || cjk == latin)
+        {
+            g_skipped = true;
+            GLogWarning(u8"R8 跳过：本机无法创建第二个测试字体（%ls %u）", kFont, kCjkSize);
+            return;
+        }
+
+        holder->AddCJK(cjk);
+
+        const u32char cjk_char = 0x4E2D;
+        const u32char latin_char = U'A';
+
+        if (!Check(holder->GetCLA(cjk_char) != nullptr, "R8 前置：CJK 字符必须可排版"))
+        {
+            CloseFontSourceCache();
+            return;
+        }
+
+        Check(RequestReleaseFontSource(cjk) == RetireAcceptStatus::Accepted,
+              "R8 聚合体借用期间必须受理释放");
+        Check(!IsFontSourceHandleAlive(cjk), "R8 受理后身份必须失效");
+        Check(PendingFontSourceDestroyCount() == 0,
+              "R8 借用未归还不能提前销毁载荷");
+
+        // 切换到另一个源：归还的借用立刻收割，不依赖后续帧或显式泵。
+        Check(holder->GetCLA(latin_char) != nullptr, "R8 必须能切换到仍存活的缺省源");
+        Check(PendingFontSourceDestroyCount() == 0,
+              "R8 切换源必须自动收割已归还借用的载荷");
+        Check(PendingFontSourceRetirementCount() == 0,
+              "R8 切换后不得残留未完成的退休请求");
+
+        holder = FontSourceLease();
+        CloseFontSourceCache();
+    }
+
     void TestRetirePath()
     {
         constexpr const os_char *kFont = OS_TEXT("微软雅黑");
@@ -67,6 +122,8 @@ namespace
 
         const RetireAcceptStatus accept = RequestReleaseFontSource(first);
 
+        if (accept != RetireAcceptStatus::Accepted)
+            GLogError(u8"R1 受理失败: %s", GetRetireAcceptStatusName(accept));
         Check(accept == RetireAcceptStatus::Accepted, "R1 受理必须成功");
 
         // 借用未归还：逻辑身份可先失效，载荷由既有推迟机制保留（不是“未受理”）。
@@ -172,6 +229,16 @@ namespace
         }
 
         CloseFontSourceCache();
+
+        // R9：关闭后必须能重建身份域（编辑器等进程内重新初始化）。
+        const FontHandle reopened = AcquireFontSourceHandle(fnt);
+        Check(reopened.IsValid(), "R9 关闭后必须能重建身份域");
+        Check(!IsFontSourceHandleAlive(first) && !IsFontSourceHandleAlive(live),
+              "R9 重建不得复活旧域身份");
+        Check(reopened != first && reopened != live, "R9 重建身份不得复用旧句柄");
+        Check(RequestReleaseFontSource(reopened) == RetireAcceptStatus::Accepted,
+              "R9 重建后的身份必须可正常退休");
+        CloseFontSourceCache();
     }
 }//namespace
 
@@ -179,6 +246,7 @@ int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestFontSourceRetirement"));
 
+    TestSwitchDrainsReleasedBorrow();
     TestRetirePath();
 
     if (g_failed != 0)

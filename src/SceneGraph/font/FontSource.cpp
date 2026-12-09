@@ -48,6 +48,32 @@ namespace hgl::graph
         adopted_direct = nullptr;
     }
 
+    void FontSource::DropActiveBorrow() const
+    {
+        if (!active_borrow)
+        {
+            active_handle = FontHandle();
+            return;
+        }
+
+        active_borrow = FontSourceBorrow();
+        active_handle = FontHandle();
+
+        // 归还只入推迟表：此处立即收割，关闭/切换不需要后续帧。
+        DrainFontSourceDestroy();
+    }
+
+    void FontSource::SwitchActiveBorrow(const FontHandle handle) const
+    {
+        DropActiveBorrow();
+
+        if (!handle.IsValid())
+            return;
+
+        active_handle = handle;
+        active_borrow = BorrowFontSource(handle);
+    }
+
     void FontSource::Add(UnicodeBlock ub, FontHandle fs)
     {
         if (ub < UnicodeBlock::BEGIN_RANGE
@@ -67,10 +93,7 @@ namespace hgl::graph
 
             // 被替换的源若是当前借用对象，必须让出借用（否则它会一直被扣住）
             if (old == active_handle)
-            {
-                active_borrow = FontSourceBorrow();
-                active_handle = FontHandle();
-            }
+                DropActiveBorrow();
         }
 
         // 高度要读一次实际数据源：借用是临时的，不改变当前缓存借用
@@ -108,10 +131,7 @@ namespace hgl::graph
         keys_cache_dirty = true;
 
         if (fh == active_handle)
-        {
-            active_borrow = FontSourceBorrow();
-            active_handle = FontHandle();
-        }
+            DropActiveBorrow();
 
         RefreshMaxCharHeight();
     }
@@ -147,10 +167,7 @@ namespace hgl::graph
         keys_cache_dirty = true;
 
         if (fs == active_handle)
-        {
-            active_borrow = FontSourceBorrow();
-            active_handle = FontHandle();
-        }
+            DropActiveBorrow();
 
         RefreshMaxCharHeight();
     }
@@ -202,7 +219,8 @@ namespace hgl::graph
                     continue;
 
                 FontHandle val;
-                if (source_map.Get(key, val) && val.IsValid())
+                if (source_map.Get(key, val) && val.IsValid() &&
+                    IsFontSourceHandleAlive(val))
                 {
                     target = val;
                     break;
@@ -217,8 +235,7 @@ namespace hgl::graph
         if (target == active_handle && active_borrow)
             return active_borrow.Get();
 
-        active_handle = target;
-        active_borrow = BorrowFontSource(target);
+        SwitchActiveBorrow(target);
 
         return active_borrow ? active_borrow.Get() : nullptr;
     }
@@ -255,10 +272,7 @@ namespace hgl::graph
             else if (default_handle.IsValid())
             {
                 if (default_handle != active_handle)
-                {
-                    active_handle = default_handle;
-                    active_borrow = BorrowFontSource(active_handle);
-                }
+                    SwitchActiveBorrow(default_handle);
 
                 s = active_borrow ? active_borrow.Get() : nullptr;
             }

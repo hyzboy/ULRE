@@ -31,7 +31,26 @@ namespace hgl::graph
             void BindDomainOnce()
             {
                 if (domain_bound)
-                    return;
+                {
+                    // 域在关闭后不会被复用：重建底层存储并绑定新域，
+                    // 否则关闭一次之后本进程再也无法创建字体数据源。
+                    ResourceDomainInfo info;
+
+                    const uint64 domain = slots.GetDomain();
+
+                    if (domain != 0 && GetResourceDomainRegistry().Query(domain, info) &&
+                        info.state != ResourceDomainState::Closed)
+                        return;
+
+                    if (!slots.ResetStore())
+                    {
+                        GLogError(u8"[FontSourceCache] 重建身份域失败，字体缓存不可用");
+                        return;
+                    }
+
+                    index.Clear();
+                    domain_bound = false;
+                }
 
                 slots.BindDomain(GetResourceDomainRegistry().Allocate(
                     ResourceDomainDesc::CpuOnly(ResourceKind::Font)));
