@@ -614,6 +614,9 @@ add_ulre_unit_test(TestResourceRetireBook tests/TestResourceRetireBook.cpp)
 # 跨队列使用证据（阶段 B04）：全部队列完成才放行，Unknown/Pending 保留。
 add_ulre_unit_test(TestResourceUseEvidence tests/TestResourceUseEvidence.cpp)
 
+# staging 阶段门禁（阶段 B05）：真实直读 IO + 阶段迁移纪律 + 泄漏归因。
+add_ecs_test(TestStagingHandoffContract tests/TestStagingHandoffContract.cpp)
+
 # 唯一销毁授权（R2-2）：受管载荷在创建失败/替换/Clear/析构每条路径恰好销毁一次。
 add_ecs_test(TestManagedResource tests/TestManagedResource.cpp)
 
@@ -2096,6 +2099,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestResourceUseEvidence
         PROPERTIES LABELS "ecs;resource_handle;evidence" TIMEOUT 120)
+
+    # staging 阶段门禁（阶段 B05）
+    add_test(
+        NAME TestStagingHandoffContract
+        COMMAND TestStagingHandoffContract)
+    set_tests_properties(
+        TestStagingHandoffContract
+        PROPERTIES LABELS "ecs;resource_handle;staging" TIMEOUT 180)
 
     # 持久依赖图（R2-2）
     add_test(

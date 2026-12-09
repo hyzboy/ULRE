@@ -98,7 +98,7 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 | 既有依赖者在退休后取得授权借用 | B03 保留身份与载荷，既有借用/租约可完成工作；新准入由管理器查询 `IsClosing` 拒绝 | B03 完成，接线见 B08 |
 | 命令单元用途与逐 token 证明 | `FrameSubmission`/`ResourceUseSet` 已完整实现并有大量 CPU 门禁；**B04 新增** `ResourceUseEvidence` 汇合跨队列证据（全部完成才放行，Unknown/Pending 保留） | B04 完成，接线见 B08 |
 | 无后续帧关闭泵 | 设备/上下文关闭贡献者与资产/缓冲泵已存在，关闭期有有界循环；B04 以 `ResourceUseEvidence` 证明“只重复泵动即可随证据推进收敛”，不新增帧驱动 | B04 完成，关闭对账见 B09 |
-| staging 终态归因 | 有 IO 与上传路径，缺分别归因的门禁 | B05 |
+| staging 终态归因 | **B05 已提供** `StagingHandoffLedger` 与真实直读门禁，分别观测 IO 写入、回调派发、上传接管、GPU 在飞与终态；历史残留根因尚未复现 | B05 完成（门禁），根因定位待真机接线 |
 | CPU/GPU 驻留与内容版本 | 仅有 `MetaObject` 同步卸载与文档目标，无正交契约 | B06 |
 | 统一诊断快照 | 账本与来源账本存在，字段不含生命周期/驻留/阻塞覆盖度 | B07 |
 
@@ -133,6 +133,24 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 - `PruneProven` 只在全部完成时生效；`Visit` 供诊断。
 - 与 `ResourceRetireBook` 组合即为无帧收敛路径：每轮泵动查询证据，Pending/Unknown 保留记录，Complete 后恰好退休一次。
 - 门禁为 `TestResourceUseEvidence`；现有 `FrameSubmission`/`ResourceUseSet` 仍是命令单元级的权威，本组件只做资源级汇合，不复制其状态。
+
+### 6.4 B05 staging 阶段账本与门禁
+
+`CMAssetsManage/inc/hgl/asset/StagingHandoffLedger.h` 新增纯账本 `StagingHandoffLedger`（不分配、不映射、不等待）：
+
+- 阶段：`IoWriting → CallbackDispatched → UploadOwned → GpuInFlight → Released`；取消路径 `IoWriting → CancelPending → Cancelled`。
+- `CanReclaim` 只在 `CallbackDispatched / Cancelled / Released` 为真：IO 可能仍在写或取消未确认时禁止回收。
+- `GpuInFlight` 期间 `Cancel` 一律 `Illegal`；重复终态/迟到回调不得覆盖；容量与重复编号显式拒绝。
+- `LeakCount/LeakBytes/BytesInPhase` 供关闭报告按未终态条目如实归因；`CompactTerminal` 只压缩已终态条目。
+
+门禁 `TestStagingHandoffContract` 用**真实** `LoadedFileManager::SubmitDirect` + 内存字节源覆盖：
+
+- 直读成功：字节写入调用方缓冲，终态恰好一次，无泄漏；
+- 容量不足：失败终态走取消回收，不计正常完成；
+- 阶段纪律：IO 未确认不可回收、GPU 在飞不可取消、迟到终态被拒；
+- 容量/重复编号/泄漏字节的显式归因。
+
+**定位状态（诚实边界）**：本门禁证明阶段契约与真实直读路径的终态唯一性，但**没有复现**历史 staging 残留，也没有确认其根因。复现需要真机下对 Geometry/Model streaming 的 `direct_all`、上传回调与 GPU 完成做同一账本接线；在此之前不得声称已定位或已修复。
 
 ## 7. 禁止的兼容写法
 
