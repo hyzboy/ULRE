@@ -452,9 +452,15 @@ namespace hgl
          * 返回的强引用与租约持有的是同一个信标：图析构时把其中的指针置空，于是
          * 持有者能安全判定「图是否仍在世」，而不必依赖析构顺序。分配失败返回空
          * 指针（调用方须按「无法证明」处理，不得解引用图）。
+         *
+         * 创建在串行化边界内完成：租约与退休簿可能在不同线程首次索取信标，若不加锁
+         * 会同时写同一个 `SharedPtr`（并发赋值不是原子的），既可能泄漏也可能让两个
+         * 持有者看到不同的信标。
          */
         SharedPtr<ResourceDependencyGraphCookie> ShareLifetime() noexcept
         {
+            hgl::MutexLock lock(&serial);
+
             if (!EnsureBeacon())
                 return SharedPtr<ResourceDependencyGraphCookie>();
 

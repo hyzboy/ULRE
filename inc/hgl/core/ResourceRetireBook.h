@@ -29,6 +29,9 @@
  *
  * 线程契约：与 `ResourceControlStore` 一致，只在拥有者线程调用（单写者）。
  * 本类不加锁；跨线程只允许投递请求，由拥有者线程执行受理与泵动。
+ * 寿命信标只证明「这一次调用期间图仍在世」：若图可以被别的线程并发销毁，
+ * 本类的准入查询（内部 `ResourceUnloadAdmission` 持有自己的裸指针）仍会踩空。
+ * 因此图的生命周期必须长于簿，且销毁图时不得与受理/泵动并发。
  *
  * 容量：默认 1024 条。容量满 ⇒ `RejectedCapacity`，不产生半条记录。
  *
@@ -168,14 +171,13 @@ namespace hgl
         /**
          * 解析仍可安全解引用的图。
          *
-         * · 有信标：返回信标内指针；图已析构则为 nullptr。
-         * · 无信标（绑定期分配失败）：无法判定，沿用绑定时记下的裸指针。
+         * **只有信标能证明图仍在世**。没有信标（绑定期创建失败）⇒ 返回 nullptr：
+         * 此时裸指针可能已经悬空，任何解引用都是在赌博。调用方按「无法证明」处理，
+         * 保守保留责任（fail-closed），而不是继续用未经验证的地址。
          */
         ResourceDependencyGraph *ResolveGraph() const noexcept
         {
-            if (lifetime)
-                return lifetime->graph;
-            return graph;
+            return lifetime ? lifetime->graph : nullptr;
         }
 
         /// 只有信标能证明图仍在世（解构路径用：无信标一律不清理）。
@@ -217,19 +219,38 @@ namespace hgl
                 Clear();
         }
 
-        /// 绑定依赖图；未绑定时不能受理退休请求。
+        /// 绑定依赖图；未绑定或无法取得寿命信标时不能受理退休请求。
         explicit ResourceRetireBook(ResourceDependencyGraph &graph)
-            : admission(graph), graph(&graph), lifetime(graph.ShareLifetime()) {}
+        {
+            Bind(graph);
+        }
 
+        /**
+         * 绑定依赖图。
+         *
+         * 绑定必须同时取得寿命信标：没有信标就无法证明图仍在世，析构与泵动都可能
+         * 解引用已释放的图。信标创建失败 ⇒ 返回 false 且**不改动任何已有绑定**，
+         * 于是 `Request`/`Pump`/`Clear` 全部按「无法证明」保守拒绝。
+         */
         bool Bind(ResourceDependencyGraph &dependency_graph) noexcept
         {
             if (graph && graph != &dependency_graph)
                 return false;
+
+            SharedPtr<ResourceDependencyGraphCookie> shared =
+                dependency_graph.ShareLifetime();
+
+            if (!shared)
+                return false;
+
             admission.Bind(dependency_graph);
             graph    = &dependency_graph;
-            lifetime = dependency_graph.ShareLifetime();
+            lifetime = shared;
             return true;
         }
+
+        /// 是否已取得可证明图在世（或已亡）的寿命信标。
+        bool HasLifetimeProof() const noexcept { return lifetime.valid(); }
 
         /// 可选地绑定唯一管理域；非空簿不能改变域，绑定不可撤销。
         bool BindDomain(const uint64 domain) noexcept

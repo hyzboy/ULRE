@@ -540,6 +540,46 @@ namespace
         Check(!book.IsClosing(handle), "R9 清账后不得仍报 Closing");
         Check(book.GetStats().executed == 0, "R9 清账不得计作执行成功");
     }
+    // ── R10：无法证明图寿命时 fail-closed ────────────────────────────────
+    void TestUnprovableGraphLifetimeFailsClosed()
+    {
+        GeoMap map; InitMap(map);
+        Payload payload, dependent_payload;
+        const Handle handle = map.Acquire(&payload);
+        const Handle dependent = map.Acquire(&dependent_payload);
+
+        ResourceDependencyGraph graph;
+
+        // 信标分配失败 ⇒ 没有任何东西能证明图是否仍在世。
+        graph.SetFaultInjectionForTesting(false, false, false, true, false);
+
+        Book book(graph);
+
+        Check(!book.HasLifetimeProof(), "R10 信标创建失败时不得声称已取得寿命证明");
+        Check(book.Request(handle) == RetireAcceptStatus::RejectedUnavailable,
+              "R10 无法证明图在世时不得受理退休");
+        Check(book.PendingCount() == 0, "R10 拒绝时不得留下记录");
+
+        // 拒绝必须发生在关闭准入之前：否则这条身份会被永久拒绝新依赖。
+        Check(graph.Add(ResourceRef::Of(dependent), ResourceRef::Of(handle), "after-reject"),
+              "R10 受理被拒不得留下准入关闭，既有依赖登记必须仍可用");
+
+        ExecCtx ctx(map);
+        Check(book.Pump(&ctx, Execute) == 0, "R10 无法证明图在世时不得执行");
+        Check(ctx.calls == 0, "R10 执行器不得被调用");
+        Check(book.Clear() == 0, "R10 无法证明图在世时清账必须不动图");
+
+        // 绑定同样必须失败，而不是「先绑上、以后再说」。
+        Book second(graph);
+        Check(!second.HasLifetimeProof(), "R10 构造期信标失败同样不得留下未经验证的绑定");
+
+        // 故障解除后可以正常绑定并受理。
+        graph.SetFaultInjectionForTesting(false, false, false, false, false);
+        Check(second.Bind(graph), "R10 故障解除后必须可以重新绑定并取得信标");
+        Check(second.Request(handle) == RetireAcceptStatus::Accepted,
+              "R10 取得寿命证明后必须可以受理");
+    }
+
 }//namespace
 
 int main()
@@ -559,6 +599,7 @@ int main()
     TestWaitingKeepsRecord();
     TestStaleRemoval();
     TestUnboundGraphFailsClosed();
+    TestUnprovableGraphLifetimeFailsClosed();
     TestClearReportsPending();
 
     if (g_failed != 0)
