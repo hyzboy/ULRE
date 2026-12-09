@@ -176,9 +176,8 @@ private:
 
     ///< 组件行（归世界；仅供 LS_TRACE 观察句柄状态；实体随世界销毁）
     hgl::ecs::ModelRefComponent *async_ref_ = nullptr;
-
     class AsyncModelPolicy;                  ///< 嵌套策略类；定义在本类体内后段
-    AsyncModelPolicy *async_policy_ = nullptr;
+    hgl::AutoDelete<AsyncModelPolicy> async_policy_;
 
     std::shared_ptr<hgl::ecs::EnvironmentSystem> environment_system;
     std::shared_ptr<hgl::ecs::LightSystem>       light_system;
@@ -610,11 +609,9 @@ private:
 public:
     ~LoadModelApp()
     {
-        // 策略对象归本类；组件行归世界。先解引用再释放，遵守 ModelLoadPolicy 生命期契约。
+        // 策略对象归本类；组件行归世界。先解引用，再由 RAII 在成员析构时释放。
         if (async_ref_)
             async_ref_->policy = nullptr;
-        delete async_policy_;
-        async_policy_ = nullptr;
         async_ref_ = nullptr;
 
         model_instance_.Release();

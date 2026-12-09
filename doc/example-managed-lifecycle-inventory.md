@@ -326,14 +326,30 @@
 | 12 帧 clean-exit | exit 0，目标报警 0，`No live objects`，`status=Closed` |
 | 证据 | `c4-BasicLitMeshes.log` |
 
+### 8.5 C6 批次结果（CPU 辅助对象）
 
+| 文件 | 改法 | 结果 |
+| --- | --- | --- |
+| `Texture/TextureFormat.cpp` | `VulkanInstance*` 改 `AutoDelete<VulkanInstance>` | 构建 OK；控制台工具退出码 0 |
+| `Text/TextDrawMonoBitmap.cpp` | 失败路径改 `AutoDelete<MonoBitmapFontSource>`，成功时 `Finish()` 移交 | 构建 OK；运行阻塞（阻塞 5） |
+| `Geometry/LoadModel/LoadModel.cpp` | `AsyncModelPolicy*` 改 `AutoDelete`，析构只解引用 | 构建 OK；运行阻塞（阻塞 4） |
 
+### 8.6 已知关闭期阻塞汇总（全部为既有缺陷）
 
+以下示例在**有界 clean-exit**（走统一关闭）时以 `0xC0000005` 退出。每一个都用
+“基线源码 + 仅接入有界退出”重建复测过：崩溃点与退出码一致，因此与本次生命周期迁移无关。
+它们此前不被观察，是因为这些示例要么没有定帧退出、要么靠 `std::exit(0)` 硬退出。
 
-说明：Physics 示例原先没有定帧退出能力，无法自动走到统一关闭；本次新增
-`example/Shared/ExampleBoundedRun.h` 让非 `ExampleAppBase` 示例也能有界 clean-exit，
-正是它暴露了上述既有 Jolt 关闭期 UAF。该缺陷需单独修复，修复前 Physics 目标的运行证据
-按“未验证”记录，不得标为通过。
+| # | 示例 | 崩溃点（cdb） |
+| --- | --- | --- |
+| 1 | `Physics01–04` | `std::unique_ptr<JPH::PhysicsSystem>::operator->` |
+| 2 | `MaterialErrorFallback` | `hgl::graph::RenderPass::~RenderPass+0x334` |
+| 3 | `LoadGeometry` | `hgl::MutexLock::MutexLock+0x37` |
+| 4 | `LoadModel` | 关闭后段崩溃（`status=Closed` 后、`No live objects` 前） |
+| 5 | `TextDrawMonoBitmap` | `hgl::graph::FontSource::IsSDFEnabled+0x4e` |
+
+这些缺陷需要单独立项修复（关闭顺序/生命周期，而非示例所有权）。在修复前，上述示例的
+**运行证据保持“未验证”**，不能标为通过；它们的**编译期与词法证据仍然有效**。
 
 
 

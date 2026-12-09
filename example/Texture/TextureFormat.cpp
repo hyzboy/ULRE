@@ -3,6 +3,7 @@
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKInstance.h>
+#include<hgl/type/Smart.h>
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -34,7 +35,7 @@ VulkanInstance *InitVulkanInstance()
 int main(int,char **)
 {
             Window *            win             =nullptr;
-            VulkanInstance *    inst            =nullptr;
+            AutoDelete<VulkanInstance> inst;
             VulkanDevice *         device          =nullptr;
     const   VulkanPhyDevice * physical_device =nullptr;
 
@@ -93,8 +94,6 @@ int main(int,char **)
 
         ++vf;
     }
-
-    delete inst;
 
     return 0;
 }

@@ -6,6 +6,8 @@
 #include<hgl/color/Color.h>
 #include<hgl/color/Color4ub.h>
 #include<hgl/framework/WorkManager.h>
+#include<hgl/type/Smart.h>
+#include "../Shared/ExampleBoundedRun.h"
 
 using namespace hgl;
 using namespace hgl::ecs;
@@ -41,16 +43,14 @@ private:
     */
     static FontSourceLease CreateMonoBitmapFontSource(const OSString &filename, const int width, const int height)
     {
-        MonoBitmapFontSource *ds=new MonoBitmapFontSource(width, height);
+        // 失败路径同样由 RAII 收尾；成功时用 Finish() 把所有权交给 FontSource。
+        AutoDelete<MonoBitmapFontSource> ds(new MonoBitmapFontSource(width, height));
 
         if(!ds->Init(filename))
-        {
-            delete ds;
             return FontSourceLease();
-        }
 
         // 非缓存数据源：由 FontSource 接管所有权，随租约一起销毁（AdoptDirectSourceTag 明确这条路径）
-        return FontSourceLease(new FontSource(ds, AdoptDirectSourceTag{}));
+        return FontSourceLease(new FontSource(ds.Finish(), AdoptDirectSourceTag{}));
     }
 
     bool CreateTextLine(FontSource *fs,const layout::CharStyle &cs,const os_char *text,const math::Vector2i &position)
@@ -162,6 +162,19 @@ public:
 
         return(true);
     }
+
+    void Tick(double delta) override
+    {
+        bounded_run_.TickFrame();
+        WorkObject::Tick(delta);
+    }
+
+    const bool IsDestroy() const override
+    {
+        return bounded_run_.ShouldExit() || WorkObject::IsDestroy();
+    }
+
+    ulre_example::BoundedRun bounded_run_{"TDMB"};
 };//class TextDrawMonoBitmapApp:public WorkObject
 
 int os_main(int argc,os_char **argv)
