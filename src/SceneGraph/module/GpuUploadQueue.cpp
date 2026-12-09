@@ -641,6 +641,7 @@ namespace hgl::graph
             // 同步等待只证明「队列空了」，不证明「本批次完成了」。证据未闭合时
             // 一律留在在飞表，由后续 Update 或关闭期的 Quiesce 收敛 —— 过去忽略
             // 回报结果会退预算、销毁 staging 并回调 Completed，属于提前回收。
+            MutexLock lock(&mutex_);
             if (SettleTask(task))
                 task_scheduler.RemoveFromInFlight(task);
             else
