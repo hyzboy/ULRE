@@ -1610,6 +1610,12 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
             if (!task || task->state != UploadTaskState::Completed)
                 job->failed = true;
 
+            // task_id == 0 ⇒ 队列在关机期当场拒绝、任务从未登记（也从未计入
+            // job->pending）。此时回调仍会到达，若也去减计数，pending 会变成负数，
+            // 让还在飞的其他任务共享的 job（及其 staging）被提前 finalize ⇒ UAF。
+            if (!task || task->task_id == 0)
+                return;
+
             --job->pending;
 
             if (!job->dispatching && job->pending <= 0)

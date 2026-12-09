@@ -352,6 +352,10 @@ namespace hgl::graph
         MutexLock lock(&mutex_);
 
         // 关机中：拒绝新任务，但仍以 Cancelled 回调通知调用方（否则上层拿不到终态）。
+        // 拒绝 = 所有权**从未转移**：任务还攥着调用方交给它的 staging（纹理缓冲、
+        // 几何 staging、tci 内的源缓冲）。只回调不销毁 ⇒ 这些设备对象既不在队列
+        // 也不在调用方手里，随进程退出无人释放（实测 LoadGeometry/LoadModel 残留
+        // 2×VkBuffer + 2×VkDeviceMemory）。~GpuUploadTask 是它们唯一的释放点。
         if (task_scheduler.IsShuttingDown())
         {
             if (task->on_complete)
@@ -359,7 +363,8 @@ namespace hgl::graph
                 task->state = UploadTaskState::Cancelled;
                 task->on_complete(task, task->user_data);
             }
-            LogWarning(u8"[GpuUploadQueue] Enqueue rejected during shutdown");
+            LogWarning(u8"[GpuUploadQueue] Enqueue rejected during shutdown（任务与其 staging 一并销毁）");
+            delete task;
             return 0;
         }
 
