@@ -1631,6 +1631,14 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
             if (!task || task->task_id == 0)
                 return;
 
+            // 多个子任务共享同一个作业：重复回调若被照减，会让仍然在飞的子任务
+            // 看到 pending==0 而提前 finalize —— 那等于在 GPU 还在读时销毁源与目标。
+            if (job->pending <= 0)
+            {
+                MLogError(LoadGeometry, OS_TEXT("staged geometry task reported more than once"));
+                return;
+            }
+
             --job->pending;
 
             if (!job->dispatching && job->pending <= 0)

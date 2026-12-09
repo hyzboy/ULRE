@@ -1207,6 +1207,25 @@ namespace hgl::graph
                      via_transfer ? u8"transfer" : u8"graphics");
             return DispatchOutcome::Failed;
         }
+        // 同一命令单元的用途账必须先由本队列回报完成，才能再次 Begin。
+        // `Begin` 内部的 `PollUseCompletions` 会先行证明并随后被 reset 清空提交
+        // 记账；若队列之后才回报，就会得到“未知提交”，任务永远无法终结
+        // （共享 staging 的多个上传任务正好会踩到）。
+        // 未知提交不参与此判据：它的终态由 Quiesce 统一给出。
+        for (int i = 0; i < task_scheduler.InFlightTasks().GetCount(); ++i)
+        {
+            GpuUploadTask *const other = task_scheduler.InFlightTasks()[i];
+
+            if (!other || other == task || other->submit_cmd_buf != cmd_buf)
+                continue;
+
+            if (other->uses_recorded && !other->completion_reported && !other->submit_unknown)
+            {
+                LogDebug(u8"[GpuUploadQueue] BufferToBuffer still holds unreported evidence; retry next update");
+                return DispatchOutcome::Deferred;
+            }
+        }
+
         if (!queue->WaitLastSubmitFence())
         {
             LogDebug(u8"[GpuUploadQueue] BufferToBuffer prior submission still in flight; retry next update");

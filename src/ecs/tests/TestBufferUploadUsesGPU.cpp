@@ -611,6 +611,115 @@ namespace
         delete target;
         return true;
     }
+    /**
+     * 一条 staging 被多个上传任务共享：每个子任务各有真实凭据、各自恰好一次回调，
+     * staging 预算要等**全部**子任务完成才归零。任何一个子任务被当成“整体完成”
+     * 都会让调用方提前回收源（或让另外两个任务写到已释放的目标）。
+     */
+    struct SharedStagingCtx
+    {
+        int               calls     = 0;
+        int               completed = 0;
+        int               unknown   = 0;
+        GpuSubmissionToken tokens[3];
+        UploadTaskState   states[3] = {
+            UploadTaskState::Queued, UploadTaskState::Queued, UploadTaskState::Queued };
+    };
+
+    void OnSharedStagingTask(GpuUploadTask *task, void *user)
+    {
+        SharedStagingCtx *ctx = static_cast<SharedStagingCtx *>(user);
+
+        if (!task || !ctx)
+            return;
+
+        if (ctx->calls < 3)
+        {
+            ctx->tokens[ctx->calls] = task->submission_token;
+            ctx->states[ctx->calls] = task->state;
+        }
+
+        ++ctx->calls;
+
+        if (task->state == UploadTaskState::Completed)
+            ++ctx->completed;
+
+        if (task->submit_unknown)
+            ++ctx->unknown;
+    }
+
+    bool RunSharedStagingRound(Fixture &f, GpuUploadQueue &upload)
+    {
+        const VkDeviceSize baseline = upload.GetCurrentStagingMemory();
+
+        uint32_t pattern[kIndexCount];
+        FillPattern(pattern, 99u);
+
+        DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder("UploadSharedSrc"),
+                                                       VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                                       kBytes, kBytes, pattern,
+                                                       BufferAllocPolicy::CPUVisible);
+        if (!Check(staging != nullptr, "共享 staging 必须创建成功"))
+            return false;
+
+        constexpr int kN = 3;
+        // vkCmdCopyBuffer 的偏移/长度必须 4 字节对齐，不能简单三等分。
+        const VkDeviceSize part = kBytes / 4u;
+
+        DeviceBuffer *targets[kN] = {};
+
+        bool created = true;
+
+        for (int i = 0; i < kN; ++i)
+        {
+            targets[i] = f.device->CreateBuffer(
+                ObjectNameBuilder("UploadSharedDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                part, part, nullptr, BufferAllocPolicy::Readback);
+
+            if (!Check(targets[i] != nullptr, "共享 staging 的目标缓冲必须创建成功"))
+                created = false;
+        }
+
+        SharedStagingCtx ctx;
+
+        if (created)
+        {
+            for (int i = 0; i < kN; ++i)
+            {
+                const uint64_t id = upload.EnqueueBufferCopy(
+                    staging, part * static_cast<VkDeviceSize>(i),
+                    targets[i], 0, part, UploadPriority::Normal,
+                    OnSharedStagingTask, &ctx, false);
+
+                Check(id != 0, "共享 staging 的每个子任务都必须入队成功");
+            }
+
+            Check(Drive(upload, [&ctx] { return ctx.calls >= kN; }) >= 0,
+                  "共享 staging 的子任务必须全部收敛");
+            Check(ctx.calls == kN, "每个子任务必须恰好一次回调（不得合并或重复）");
+            Check(ctx.completed == kN, "共享 staging 的子任务必须全部 Completed");
+            Check(ctx.unknown == 0, "正常路径不得出现不可判定提交");
+            Check(ctx.tokens[0].IsValid() && ctx.tokens[1].IsValid() && ctx.tokens[2].IsValid(),
+                  "每个子任务必须交出各自的真实凭据");
+            Check(!(ctx.tokens[0].submit_serial == ctx.tokens[1].submit_serial &&
+                    ctx.tokens[1].submit_serial == ctx.tokens[2].submit_serial),
+                  "同一 staging 的子任务凭据不得互相冒充");
+            Check(ctx.states[0] == UploadTaskState::Completed &&
+                  ctx.states[1] == UploadTaskState::Completed &&
+                  ctx.states[2] == UploadTaskState::Completed,
+                  "每个子任务终态都必须是 Completed");
+            Check(upload.GetCurrentStagingMemory() == baseline,
+                  "全部子任务完成后 staging 预算才归零（不得提前释放）");
+        }
+
+        // 调用方持有 staging（owns_staging=false），全部子任务完成后由这里回收。
+        delete staging;
+
+        for (int i = 0; i < kN; ++i)
+            delete targets[i];
+
+        return created;
+    }
 }//namespace
 
 int main()
@@ -641,6 +750,8 @@ int main()
 
         Check(RunImmediateRound(f, upload), "Immediate 同步路径必须闭环并交接证据");
         Check(RunIboRound(f, upload), "真实几何 IBO 目标必须被生产上传真的写入");
+        Check(RunSharedStagingRound(f, upload),
+              "共享 staging 的多个子任务必须各自闭环且预算最后归零");
         Check(RunNotSubmittedRound(f, upload), "确定未提交必须走 discard 且可恢复");
         Check(RunUnknownRound(f, upload), "结果不可判定必须保守保活并诚实失败");
     }
@@ -656,3 +767,4 @@ int main()
     GLogError(u8"=== TestBufferUploadUsesGPU: %d 项检查，%d 项失败 ===", g_checks, g_failed);
     return 1;
 }
+
