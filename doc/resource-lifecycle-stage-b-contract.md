@@ -1,0 +1,120 @@
+# 阶段 B01：生命周期基础契约冻结
+
+本文冻结阶段 B 后续任务（B02–B08）必须复用的权威、状态、结果和线程契约，并列出**已存在但尚未生产接线**的部分。依据当前源码核实，非实现完成报告。阶段 A 的清单与依赖图见 [阶段 A 基线](resource-lifecycle-stage-a.md)，总体阶段见 [路线图](resource-lifecycle-residency-roadmap.md)。
+
+## 1. 权威分层
+
+不要把下列任一层当成“资源生命周期的全部”；它们各自只拥有事实的一部分。
+
+| 层 | 拥有的权威 | 明确不拥有 |
+|---|---|---|
+| `ResourceHandle` / 域 | 域、kind、槽、代际组成的身份与设备代际校验 | 载荷、使用证据 |
+| `ResourceControlStore` | 槽状态、代际、借用计数、待交出载荷 | 载荷所有权；它从不析构载荷 |
+| `GenerationalSlotMap` | 表级关闭准入、借用/在途任务归因、`TryClose` | 依赖边真相；依赖由 `ResourceDependencyGraph` 提供 |
+| `ResourceDependencyGraph` | 依赖边、字段级租约、反查、成环拒绝、关闭准入 | 资源是否归档/销毁；不调度释放 |
+| `ResourceRegistryTransaction` | 名字→槽→边的两阶段登记与回滚 | 载荷所有权（准备失败时仍归调用方） |
+| `ResourceRetirementRing` / `DeferredRetirementQueue` | 凭据绑定的延迟物理销毁、票据与容量预留 | 依赖准入（环不自行放行 dependents）；完整资源域状态 |
+| `FrameSubmission` / `ResourceUseSet` | 命令单元用途、录制/提交/丢弃/不可判定状态、逐 token 完成证明 | 资源域的最终退休裁决 |
+| `SubmissionTracker` | 每物理队列的提交记录与完成/水位证明 | “某条提交曾使用过哪些资源” |
+| `GraphicsContext` / 设备关闭贡献者 | 退休泵、凭据派发、按阶段关闭的顺序 | 单个资源管理器内部的私有语义 |
+
+推论：生命周期状态只能有一个写入方；机制之间通过身份、显式查询和事务边界协作，不通过复制状态互相猜测。
+
+## 2. 状态模型
+
+`inc\hgl\core\ResourceLifecycle.h` 已定义目标状态机（契约头，纯函数、无分配）：
+
+```
+Invalid → Alive
+Alive → RetirePrepared → Closing
+RetirePrepared → Alive            （唯一允许的撤销）
+Closing → WaitingUses → ReadyToDestroy → Destroyed
+Alive/Closing/WaitingUses → Quarantined → Destroyed
+```
+
+约定：`Destroyed` 为终态；提交之后的退休不允许回到 `Alive`；`Quarantined` 只用于证据不可判定，不得与 `Pending` 混用。**该状态机目前只在测试中消费，生产资源尚未普遍接入**，B02/B03/B08 负责按资源接通，B06 负责补 CPU/GPU 驻留与内容版本维度，不修改本状态机的语义。
+
+驻留维度为**正交**，不得塞进下列枚举互相冒充：
+
+| 维度 | 建议枚举（B06 冻结实现名） | 约束 |
+|---|---|---|
+| 生命周期 | `ResourceState`（已存在） | 唯一写入方为 owner 线程 |
+| CPU 驻留 | `MetaOnly / Loading / Resident / Unloading / Failed` | `MetaOnly` 需保存足够重建信息 |
+| GPU 驻留 | `Absent / Uploading / Resident / Evicting / Failed` | 逻辑身份可以存活而 GPU 载荷不存在 |
+| 内容版本 | 源版本、CPU 镜像版本、GPU 载荷版本 | 分配存在 ≠ 内容就绪；GPU 写入后 CPU 镜像可能过期 |
+
+## 3. 结果与拒绝契约
+
+现有返回类型必须原样保留语义，不得新增“统一 bool”压平区别。
+
+| 接口 | 取值 | 含义与调用方义务 |
+|---|---|---|
+| `SlotReleaseResult` | `Released` | 身份已失效，载荷已交出，调用方负责按 owner 规则处置 |
+| | `DeferredUses` | 身份已失效，载荷等最后借用归还后交出 |
+| | `Failed` | **什么都没变**：资源仍 Alive、所有权不变 |
+| `BorrowStatus` | `Ok / StoreUnavailable / InvalidHandle / StaleIdentity / Closing / Released` | `Closing` 与 `StaleIdentity` 必须可区分；归还后不得再报 `Ok` |
+| `GenerationalSlotMap::CloseResult` | `Closed / BlockedByUses / BlockedByLeases / AlreadyClosed / Failed` | `BlockedBy*` 时域进入 Closing 但不销毁；`Failed` 不得谎报 Closing |
+| `RegistryPrepareResult` | `Ok / InvalidArgument / DuplicateName / NameCapacity / SlotCapacity / EdgeCapacity / NotAdmitted` | Prepare 失败必须逆序回滚，名字/槽/边不留残留 |
+| `ResourceRetirementRing::RetireResult` | `Retired / RetiredPendingUses / RejectedStale / RejectedNoToken / RejectedQueue / RejectedDependents` | 只有前两者表示“已受理”；拒绝一律不得改变状态 |
+| `SubmissionCompletion` | `Pending / Complete / Unknown` | 仅 `Complete` 允许物理释放 |
+| `RetireGateStatus` | `NotClosing / BlockedByUnprovenSubmit / BlockedByPendingCompletion / Ready / Quarantined` | `Ready` 才是全部依赖已证明 |
+| `ResourceFailure` | `None / InvalidHandle / WrongKind / WrongDomain / WrongDevice / WrongContext / Stale / Closing / AlreadyRetired / BlockedByDependents / BlockedByUses / PrepareFailed / Quarantined / IllegalTransition` | 以 `IsBlockedFailure` / `IsTransientFailure` / `IsTerminalFailure` 分类，不隐式转 bool |
+
+“已受理”的唯一定义：身份/代际已绑定、记录与责任已可靠保存、关闭新持有者和新依赖准入。`RetiredPendingUses` 与 `Retired` 都属于已受理；`RetiredPendingUses` 表示物理回收仍等待借用或提交证据，**不是失败**。
+
+## 4. 顺序与原子性（已实现，不得回退）
+
+1. **控制块先预留后变更**：`ReleaseSlot` 先预留空闲表；有借用时再预留推迟表。任一预留失败则回滚为 Alive，载荷与借用保持有效（`TestSlotMapCapacity` C6 覆盖三处注入）。
+2. **登记两阶段**：`ResourceRegistryTransaction` 按名字→槽→边准备，提交顺序为槽→边→名字；Prepare 失败按逆序回滚；提交期复检失败整批拒绝（`TestRegistryCommit`、`TestUnloadAdmission` A10）。
+3. **卸载准入身份级复检**：`ResourceUnloadAdmission::PrepareSet/CommitSet` 比对依赖集合条数与指纹，等量替换也拒绝；`Prepare/Commit` 只比条数，仅为兼容入口，新代码不得据其决定卸载。
+4. **退休先准备后失效**：`RetireDetailed` 在身份失效前完成票据、队列预留与等待表容量；任何失败返回拒绝且资源仍 Alive（`TestRetirementTransaction` T2/T10、`TestRetirementReservation` R11）。
+5. **票据绑定队列与资源身份**：`RetirementReservation` 绑定 `queue_id` 与槽 index/generation；跨队列/跨资源提交拒绝且不消费票据。
+6. **图关闭准入**：仍有边或在世租约时 `TryCloseAdmitted` 拒绝且一字不动；`Clear()` 不能绕过租约判据。
+7. **完成证明按队列**：`Complete` 只针对某条已提交 token；多队列、录制未提交、提交失败/丢弃、`Unknown` 各自保留资源。
+
+B02/B03 必须在此之上扩展，而不是另建竞争事实。
+
+## 5. 线程契约
+
+| 组件 | 已实现契约 |
+|---|---|
+| `ResourceControlStore` / `GenerationalSlotMap` | 拥有者线程分配、释放、借用发起与归还（头文件明示）；控制块独立寿命只保证借用归还可执行 |
+| `ResourceDependencyGraph` | 内部 `Mutex` 串行化；只读查询也计诊断并可能重建反向索引，不可假设无锁 |
+| `ResourceRetirementRing` / `DeferredRetirementQueue` | 主线程（录制期入队、帧末泵动） |
+| `ResourceUseSet` | 自身 `state_lock` → `FrameSubmission::state_lock`；绑定时用途与租约全部转发，禁止两层各自宣称成功 |
+| `SubmissionTracker` | 每物理队列同步域；记录与 fence 观察在其锁内 |
+| `ResourceLifecycle` | 状态写入仅 owner 线程；跨线程只投递请求；查询可任意线程读取 |
+
+阶段 B **不**引入通用的“任意线程操作资源”能力。跨线程只允许请求投递与有界交接；诊断快照遵循现有各自锁序，不持外部锁回调。
+
+## 6. 已有但未生产接线的能力
+
+| 能力 | 现状 | 归属任务 |
+|---|---|---|
+| 目标状态机 `ResourceState`/`ResourceFailure` | 契约与测试存在；生产资源基本未消费 | B02/B03/B08 |
+| 身份级卸载准入 | 仅 `GeometryAssetRegistry` 使用；其余注册表仍以各自条件判断 | B03/B08 |
+| 共享持有权（多使用者份额归还） | 无通用实现；`ResourceRef` 只是身份，借用不增减持有份额 | B02 |
+| 可靠待退休请求（受理后持久重试） | `CredentialRetireBook` 仅六列、单线程、容量 4096；`Park*` 失败即非受理；无通用持久记录 | B03 |
+| 既有依赖者在退休后取得授权借用 | 无显式授权通道；当前依赖阻塞时整体拒绝 | B03 |
+| 命令单元用途与逐 token 证明 | `FrameSubmission`/`ResourceUseSet` 已完整实现并有大量 CPU 门禁 | B04 复用并验证生产接线 |
+| 无后续帧关闭泵 | 设备/上下文关闭贡献者存在，但无帧驱动依赖外部调用；部分泵只在帧边界 | B04 |
+| staging 终态归因 | 有 IO 与上传路径，缺分别归因的门禁 | B05 |
+| CPU/GPU 驻留与内容版本 | 仅有 `MetaObject` 同步卸载与文档目标，无正交契约 | B06 |
+| 统一诊断快照 | 账本与来源账本存在，字段不含生命周期/驻留/阻塞覆盖度 | B07 |
+
+## 7. 禁止的兼容写法
+
+- 以 `bool`/裸指针为空同时表达“已受理但等待”和“失败”。
+- 在 owner 之外 `delete` 托管载荷，或用拥有型智能指针充当第二销毁权威。
+- 用 `ResourceRef` 拷贝、句柄拷贝或借用计数冒充共享持有份额。
+- 依赖阻塞时丢弃请求而不保留，或依赖解除后要求业务方手工重试。
+- 用固定帧数、最后渲染 token、单次 `WaitIdle` 或某队列水位代表全部用途完成。
+- 把 `MetaOnly`、GPU `Absent` 与生命周期 `Destroyed` 混为同一状态。
+- 把同步身份表（`SyncResourceRegistry`）当同步对象或底层资源 owner。
+- 将协议/诊断快照变成隐式 GPU 等待或强制读回。
+
+## 8. B01 验收
+
+- 以源码核对冻结了权威、状态、结果、顺序和线程契约；未修改引擎行为。
+- 明确区分“契约已存在”和“生产已接入”，后续任务据此复用或补齐。
+- 阶段 A 的未知项不因本文而变成已知；依赖真实性仍由各迁移任务逐路径核实。
