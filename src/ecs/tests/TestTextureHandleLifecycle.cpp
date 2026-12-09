@@ -30,6 +30,8 @@
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/DeferredRetirementQueue.h>
+#include <hgl/thread/Thread.h>
+#include <hgl/sync/Semaphore.h>
 
 #include <type_traits>
 #include <utility>
@@ -670,6 +672,169 @@ namespace
               "T4 在飞任务被撤销完成后必须先发终态回调，再进完成表");
     }
 
+    // ── C01 缺陷用例：就绪任务取消出队时序与持锁回调并发互斥检测 ───────────────
+    //
+    // 缺陷 1：队首 Cancelled 任务在 `Update()` 处理时，先调用 `on_complete`，
+    //        后执行 `task_scheduler.Unregister(task)`、`delete task`、`PopQueued`。
+    //        若回调中重入 `Update()`，由于任务仍在队首，内层会二次派发回调并 delete，
+    //        导致重复回调与 Double-Free 崩溃。
+    //
+    // 缺陷 2：`Update()` 全程持有 `mutex_` 派发 `on_complete` 回调。
+    //        回调执行期间外部线程尝试操作队列（如 Enqueue/Update）被互斥锁完全阻塞，
+    //        若回调等待外部线程则直接发生死锁。
+
+    struct ReentrantCancelProbe
+    {
+        GpuUploadQueue *queue = nullptr;
+        uint64_t        task_id = 0;
+        int             calls = 0;
+        bool            task_still_found_in_callback = false;
+        bool            task_still_in_flight_or_queued = false;
+    };
+
+    void ProbeCancelledReentrancy(GpuUploadTask *task, void *user_data)
+    {
+        auto *probe = static_cast<ReentrantCancelProbe *>(user_data);
+        if (!probe || !task)
+            return;
+
+        ++probe->calls;
+
+        if (probe->queue)
+        {
+            if (probe->queue->FindTask(probe->task_id) != nullptr)
+                probe->task_still_found_in_callback = true;
+
+            const UploadTaskState state = probe->queue->GetTaskState(probe->task_id);
+            if (state == UploadTaskState::Queued || state == UploadTaskState::Cancelled)
+                probe->task_still_in_flight_or_queued = true;
+        }
+    }
+
+    void TestCancelledQueuedUploadReentrancyContract()
+    {
+        GpuUploadQueue queue(nullptr);
+        ReentrantCancelProbe probe;
+        probe.queue = &queue;
+
+        GpuUploadTask *task = new GpuUploadTask();
+        task->priority = UploadPriority::Normal;
+        task->on_complete = ProbeCancelledReentrancy;
+        task->user_data = &probe;
+
+        const uint64_t id = queue.Enqueue(task);
+        if (!Check(id != 0, "C01 取消重入用例前提：入队必须成功"))
+            return;
+
+        probe.task_id = id;
+        Check(queue.CancelUpload(id), "C01 取消重入用例前提：就绪任务必须可撤销");
+
+        queue.Update();
+
+        Check(probe.calls == 1, "C01 取消终态必须回调一次");
+        Check(!probe.task_still_found_in_callback,
+              "C01 出队契约：终态回调执行期间任务必须已从就绪表注销（当前代码在回调后注销，重入会导致 Double-Free）");
+        Check(!probe.task_still_in_flight_or_queued,
+              "C01 状态契约：终态回调执行期间任务不得仍作为就绪任务留在队列中");
+
+        AnsiString src;
+        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/GpuUploadQueue.cpp"), src),
+                   "C01 源码契约：必须能读到 GpuUploadQueue 实现"))
+            return;
+
+        Check(OrderAfter(src, "task->state == UploadTaskState::Cancelled",
+                         "task_scheduler.PopQueued",
+                         "task->on_complete"),
+              "C01 源码契约：Cancelled 任务处理必须先弹出/注销再调用 on_complete");
+    }
+
+    struct CallbackConcurrencyTracker
+    {
+        GpuUploadQueue *queue = nullptr;
+        hgl::Semaphore enter_callback_sem{1};
+        hgl::Semaphore enqueued_sem{1};
+        atom_bool in_callback{false};
+        atom_bool enqueued_during_callback{false};
+        atom_bool worker_done{false};
+    };
+
+    class ConcurrentEnqueueWorker : public Thread
+    {
+        CallbackConcurrencyTracker *tracker_;
+
+    public:
+        ConcurrentEnqueueWorker(CallbackConcurrencyTracker *tracker)
+            : tracker_(tracker)
+        {}
+
+        bool Execute() override
+        {
+            if (!tracker_->enter_callback_sem.Acquire(2.0))
+                return false;
+
+            GpuUploadTask *task = new GpuUploadTask();
+            task->priority = UploadPriority::Low;
+            const uint64_t id = tracker_->queue->Enqueue(task);
+
+            if (id != 0 && tracker_->in_callback.load())
+            {
+                tracker_->enqueued_during_callback.store(true);
+            }
+
+            tracker_->enqueued_sem.Post();
+            tracker_->worker_done.store(true);
+            return false;
+        }
+    };
+
+    void ConcurrencyCallback(GpuUploadTask *task, void *user_data)
+    {
+        auto *tracker = static_cast<CallbackConcurrencyTracker *>(user_data);
+        if (!tracker)
+            return;
+
+        tracker->in_callback.store(true);
+        tracker->enter_callback_sem.Post();
+
+        // 限时等待工作线程完成入队（0.05 秒 = 50ms）。
+        // 若回调在锁外执行，工作线程可立即完成入队；若在锁内执行，工作线程将被互斥锁阻塞超时。
+        tracker->enqueued_sem.Acquire(0.05);
+
+        tracker->in_callback.store(false);
+    }
+
+    void TestCallbackLockBoundaryAndConcurrency()
+    {
+        GpuUploadQueue queue(nullptr);
+        CallbackConcurrencyTracker tracker;
+        tracker.queue = &queue;
+
+        ConcurrentEnqueueWorker worker(&tracker);
+        worker.Start();
+
+        GpuUploadTask *task = new GpuUploadTask();
+        task->priority = UploadPriority::Normal;
+        task->on_complete = ConcurrencyCallback;
+        task->user_data = &tracker;
+
+        const uint64_t id = queue.Enqueue(task);
+        if (!Check(id != 0, "C01 并发锁边界用例前提：入队必须成功"))
+        {
+            tracker.enter_callback_sem.Post();
+            worker.Join();
+            return;
+        }
+
+        Check(queue.CancelUpload(id), "C01 并发锁边界用例前提：就绪任务必须可撤销");
+
+        queue.Update();
+
+        Check(tracker.enqueued_during_callback.load(),
+              "C01 锁边界契约：on_complete 终态回调执行期间不得持有内部互斥锁（外部线程必须能并发 Enqueue）");
+
+        worker.Join();
+    }
+
     void TestUploadCallbackReclaimsTarget()
     {
         // 非 Completed 终态（取消/丢弃/失败）回到回调时，任务可能已带着建好的
@@ -967,6 +1132,8 @@ int main()
     TestUploadTaskIndexBehavior();
     TestCancelledQueuedUploadNotifies();
     TestDiscardedUploadNotifies();
+    TestCancelledQueuedUploadReentrancyContract();
+    TestCallbackLockBoundaryAndConcurrency();
     TestUploadCallbackReclaimsTarget();
     TestMarkAsyncRequestedTransactional();
     TestSpriteTextureHandleSemantics();
