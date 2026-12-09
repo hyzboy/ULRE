@@ -732,6 +732,12 @@ namespace hgl
         /// 重试未能入表的最后一次借用归还（所有者线程调用）。
         uint32 RetryPendingReleases() noexcept { return store->RetryPendingReleases(); }
 
+        /// 所有者入口主动收敛：重试入表并反复运行归还钩子，不依赖后续帧。
+        uint32 DrainSettleableWork() noexcept { return store->DrainSettleableWork(); }
+
+        /// 热路径是否留下了待收敛工作（只读）。
+        bool NeedsDrain() const noexcept { return store->NeedsDrain(); }
+
         /// 借用归还钩子在一次调用内最多重跑的轮数（诊断/门禁用）。
         static constexpr uint32 kBorrowHookRounds = Store::kBorrowHookRounds;
 

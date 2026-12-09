@@ -1075,6 +1075,95 @@ namespace
         map.SetBorrowReturnHook(nullptr, nullptr);
     }
 
+    // ── B25：深借用链必须由所有者入口收敛（热路径轮数不够不是丢失责任）────
+    // 热路径只跑 kBorrowHookRounds 轮；更深的链会留下待收敛标记，由关闭/泵动
+    // 等入口调用 DrainSettleableWork() 继续推进。若没有这个入口，深链就会
+    // 永远停在“还有可结算工作”，无后续帧时无人回收。
+    struct ChainHookCtx
+    {
+        GeoMap *map = nullptr;
+        GeoBorrow *borrows = nullptr;
+        int count = 0;
+        int next = 1;        ///< borrows[0] 由测试主动归还
+        int calls = 0;
+        int harvested = 0;
+    };
+
+    void ChainHook(void *user)
+    {
+        ChainHookCtx *ctx = static_cast<ChainHookCtx *>(user);
+        ++ctx->calls;
+
+        // 先收割上一轮产生的载荷：这样每轮结束时都还留着“可结算但未收割”的工作，
+        // 才能真实检验热路径轮数耗尽后的收敛入口（而不是靠钩子一口气跑完）。
+        ValueArray<Payload *> taken;
+        ctx->map->TakePendingReleased(taken);
+        ctx->harvested += taken.GetCount();
+
+        if (ctx->next < ctx->count)
+        {
+            ctx->borrows[ctx->next].Reset();
+            ++ctx->next;
+        }
+    }
+
+    void TestDeepHookChainNeedsOwnerDrain()
+    {
+        constexpr int kChain = 8;    // > kBorrowHookRounds(4)
+
+        GeoMap map; InitMap(map);
+
+        Payload payloads[kChain];
+        GeometryHandle handles[kChain];
+
+        for (int i = 0; i < kChain; ++i)
+        {
+            handles[i] = map.Acquire(&payloads[i]);
+            Check(handles[i].IsValid(), "B25 前置：登记必须成功");
+        }
+
+        GeoBorrow borrows[kChain];
+
+        for (int i = 0; i < kChain; ++i)
+        {
+            borrows[i] = GeoBorrow(map, handles[i]);
+            Check(borrows[i].IsValid(), "B25 前置：借用必须成功");
+
+            Payload *out = nullptr;
+            Check(map.ReleaseSlot(handles[i], out) == GeoMap::ReleaseResult::DeferredUses,
+                  "B25 前置：有借用时必须推迟释放");
+        }
+
+        ChainHookCtx ctx;
+        ctx.map     = &map;
+        ctx.borrows = borrows;
+        ctx.count   = kChain;
+
+        map.SetBorrowReturnHook(ChainHook, &ctx);
+
+        borrows[0].Reset();     // 触发钩子，钩子逐轮归还剩余借用
+
+        // 热路径有界：8 层链在 4 轮内跑不完，且每轮结束都还有可结算工作。
+        Check(ctx.calls == static_cast<int>(GeoMap::kBorrowHookRounds),
+              "B25 热路径必须跑满有界轮数后停止");
+        Check(map.NeedsDrain(), "B25 深链必须留下待收敛标记");
+        Check(map.HasSettleableWork(), "B25 深链不得被当成已收敛");
+        Check(map.GetStats().borrow_hook_backlog >= 1,
+              "B25 热路径未收敛必须如实计积压");
+
+        // 所有者入口（关闭/泵动）继续推进，无后续帧也必须收敛。
+        const uint32 rounds = map.DrainSettleableWork();
+
+        Check(rounds > 0, "B25 主动收敛必须实际运行钩子");
+        Check(!map.NeedsDrain(), "B25 收敛后不得仍要求继续");
+        Check(!map.HasSettleableWork(), "B25 收敛后不得仍有可结算工作");
+        Check(map.PendingReleaseCount() == 0, "B25 收敛后不得残留推迟载荷");
+        Check(ctx.harvested == kChain, "B25 全部载荷必须在收敛过程中被收割");
+        Check(ctx.next == kChain, "B25 钩子必须逐层归还完整条链");
+
+        map.SetBorrowReturnHook(nullptr, nullptr);
+    }
+
     // ── B23：身份域重建必须可证明静默 ────────────────────────────────────
     // ResetStore 早先把「旧域已关闭、载荷已处置」当前置交给调用方自觉；一旦漏了，
     // 换掉存储就会把仍在世的身份、未归还的借用或待取走的推迟载荷直接丢掉。
@@ -1356,6 +1445,7 @@ int main()
     TestCloseHandsOutPayloads();
     TestBorrowReturnHookReentrancy();
     TestBorrowReturnHookConverges();
+    TestDeepHookChainNeedsOwnerDrain();
     TestResetStoreRequiresQuiescence();
     TestPendingReleaseVisitorSeesStalled();
 

@@ -83,6 +83,10 @@ namespace hgl::graph
 
             void DrainDeferred()
             {
+                // 借用归还热路径只跑固定轮数；关闭/泵动入口必须继续把钩子内新增的
+                // 可结算工作推进到收敛，否则“没有下一次借用”就会永久滞留。
+                slots.DrainSettleableWork();
+
                 // 入表失败的责任不会自己回来：每个收割入口先重试一次。
                 slots.RetryPendingReleases();
 

@@ -85,8 +85,11 @@ namespace hgl
         /// 借用归还钩子：最后一份借用归还且载荷已交回推迟表时调用。
         using BorrowReturnHook = void (*)(void *user);
 
-        /// 单次归还调用内最多重跑钩子的轮数（钩子内部产生的可结算工作不会丢给下一次入口）。
+        /// 归还热路径单次最多重跑钩子的轮数；跑满后置待收敛标记，由所有者入口继续。
         static constexpr uint32 kBorrowHookRounds = 4;
+
+        /// 所有者主动收敛（关闭/泵动）单次最多运行的钩子轮数。
+        static constexpr uint32 kDrainRoundLimit = 64;
 
         /// 只读统计快照（供 `ResourceTelemetryLedger` 采集）
         struct Stats
@@ -195,6 +198,9 @@ namespace hgl
         /// 钩子重入保护：钩子内部又归还同一表的借用时，不得递归触发钩子。
         bool invoking_borrow_hook = false;
 
+        /// 热路径跑满轮数后仍有余量：所有者入口必须调用 DrainSettleableWork()。
+        bool drain_pending = false;
+
         mutable Stats stats;
 
         /**
@@ -270,10 +276,10 @@ namespace hgl
          * （容量失败）责任保留，由 `RetryPendingReleases()` 在下次入口重试，
          * 期间不误报“已可收割”。
          *
-         * 钩子内部再归还借用不会递归触发，但那次归还会产生新的待收割项。为避免
-         * 「没有人再借用 ⇒ 永远没有下一次入口」的静默滞留，本方法在**一次归还调用内**
-         * 有界重跑钩子（`kBorrowHookRounds` 轮），直到 `HasSettleableWork()` 为假；
-         * 跑满仍有余量时计 `borrow_hook_backlog`，由所有者下一次入口继续。
+         * 钩子内部再归还借用不会递归触发，但那次归还会产生新的待收割项。归还热路径
+         * 只重跑有界的 `kBorrowHookRounds` 轮；跑满仍有余量时计 `borrow_hook_backlog`
+         * 并置待收敛标记，由 `DrainSettleableWork()`（所有者入口/关闭路径）继续，
+         * 不依赖后续帧。
          */
         void SetBorrowReturnHook(BorrowReturnHook hook, void *user) noexcept
         {
@@ -857,7 +863,12 @@ namespace hgl
                             break;
 
                         if (round + 1 == kBorrowHookRounds)
+                        {
+                            // 热路径到此为止：标记待收敛，所有者下一次入口或关闭路径
+                            // 用 DrainSettleableWork() 继续，不把责任留给“下一帧”。
+                            drain_pending = true;
                             ++stats.borrow_hook_backlog;
+                        }
                     }
 
                     invoking_borrow_hook = false;
@@ -886,6 +897,55 @@ namespace hgl
             }
 
             return false;
+        }
+
+        /// 是否还有热路径没能收敛的工作（所有者入口应调用 DrainSettleableWork）。
+        bool NeedsDrain() const noexcept { return drain_pending; }
+
+        /**
+         * 由所有者主动收敛：重试入表失败，并反复运行归还钩子直到没有可结算工作。
+         *
+         * 供关闭/泵动等**不依赖后续帧**的路径使用。热路径只跑固定轮数，跑满后置
+         * 待收敛标记；本方法在 `kDrainRoundLimit` 内继续推进。重入调用（钩子内部）
+         * 只置标记并返回 0，不递归。
+         *
+         * @return 实际运行的钩子轮数；无待收敛工作或无钩子时为 0
+         */
+        uint32 DrainSettleableWork() noexcept
+        {
+            if (!HasSettleableWork())
+            {
+                drain_pending = false;
+                return 0;
+            }
+
+            if (!borrow_return_hook || invoking_borrow_hook)
+            {
+                drain_pending = true;
+                return 0;
+            }
+
+            invoking_borrow_hook = true;
+
+            uint32 rounds = 0;
+
+            for (; rounds < kDrainRoundLimit; ++rounds)
+            {
+                // 先给「入表失败」的槽位一次机会，再让所有者收割。
+                RetryPendingReleases();
+                borrow_return_hook(borrow_return_user);
+
+                if (!HasSettleableWork())
+                    break;
+            }
+
+            invoking_borrow_hook = false;
+            drain_pending = HasSettleableWork();
+
+            if (drain_pending)
+                ++stats.borrow_hook_backlog;
+
+            return rounds;
         }
 
         /**
