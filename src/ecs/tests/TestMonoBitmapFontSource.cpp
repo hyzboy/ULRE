@@ -17,15 +17,19 @@ namespace
 {
     bool TestVGA8_16()
     {
-        MonoBitmapFontSource fs16(8, 16);
-        EXPECT(fs16.Init(OS_TEXT("res/font/VGA8.F16")));
+        MonoBitmapFontSource *fs16 = new MonoBitmapFontSource(8, 16);
+        if (!fs16->Init(OS_TEXT("res/font/VGA8.F16")))
+        {
+            delete fs16;
+            EXPECT(false);
+        }
 
-        EXPECT(fs16.GetCharWidth() == 8);
-        EXPECT(fs16.GetCharHeight() == 16);
-        EXPECT(fs16.GetCharCount() == 256);
+        EXPECT(fs16->GetCharWidth() == 8);
+        EXPECT(fs16->GetCharHeight() == 16);
+        EXPECT(fs16->GetCharCount() == 256);
 
         // 'A' 有有效位图与度量
-        FontBitmap *bmp_A = fs16.GetCharBitmap('A');
+        FontBitmap *bmp_A = fs16->GetCharBitmap('A');
         EXPECT(bmp_A != nullptr);
         EXPECT(bmp_A->data != nullptr);
         EXPECT(bmp_A->metrics_info.w == 8);
@@ -34,36 +38,40 @@ namespace
         EXPECT(bmp_A->metrics_info.adv_x == 8);
 
         CharMetricsInfo cmi;
-        EXPECT(fs16.GetCharMetrics(cmi, 'A'));
+        EXPECT(fs16->GetCharMetrics(cmi, 'A'));
         EXPECT(cmi.w == 8 && cmi.h == 16);
 
         // 空格无位图
-        EXPECT(fs16.GetCharBitmap(' ') == nullptr);
-        EXPECT(!fs16.GetCharMetrics(cmi, ' '));
+        EXPECT(fs16->GetCharBitmap(' ') == nullptr);
+        EXPECT(!fs16->GetCharMetrics(cmi, ' '));
 
         // 越界码位
-        EXPECT(fs16.GetCharBitmap(256) == nullptr);
-        EXPECT(fs16.GetCharBitmap(1000) == nullptr);
+        EXPECT(fs16->GetCharBitmap(256) == nullptr);
+        EXPECT(fs16->GetCharBitmap(1000) == nullptr);
 
-        // FontSource 封装
-        FontSource font_source(&fs16);
-        EXPECT(font_source.GetCharHeight() == 16);
-        EXPECT(!font_source.IsSDFEnabled());
+        // FontSource 封装：非缓存源由聚合体接管所有权，随租约一起销毁
+        FontSourceLease font_source(new FontSource(fs16, AdoptDirectSourceTag{}));
+        EXPECT(font_source->GetCharHeight() == 16);
+        EXPECT(!font_source->IsSDFEnabled());
 
         return true;
     }
 
     bool TestFMT437_08()
     {
-        MonoBitmapFontSource fs8(8, 8);
-        EXPECT(fs8.Init(OS_TEXT("res/font/FM-T-437.F08")));
+        MonoBitmapFontSource *fs8 = new MonoBitmapFontSource(8, 8);
+        if (!fs8->Init(OS_TEXT("res/font/FM-T-437.F08")))
+        {
+            delete fs8;
+            EXPECT(false);
+        }
 
-        EXPECT(fs8.GetCharWidth() == 8);
-        EXPECT(fs8.GetCharHeight() == 8);
-        EXPECT(fs8.GetCharCount() == 256);
+        EXPECT(fs8->GetCharWidth() == 8);
+        EXPECT(fs8->GetCharHeight() == 8);
+        EXPECT(fs8->GetCharCount() == 256);
 
         // 'A' 有有效位图与度量
-        FontBitmap *bmp_A = fs8.GetCharBitmap('A');
+        FontBitmap *bmp_A = fs8->GetCharBitmap('A');
         EXPECT(bmp_A != nullptr);
         EXPECT(bmp_A->data != nullptr);
         EXPECT(bmp_A->metrics_info.w == 8);
@@ -72,21 +80,21 @@ namespace
         EXPECT(bmp_A->metrics_info.adv_x == 8);
 
         CharMetricsInfo cmi;
-        EXPECT(fs8.GetCharMetrics(cmi, 'A'));
+        EXPECT(fs8->GetCharMetrics(cmi, 'A'));
         EXPECT(cmi.w == 8 && cmi.h == 8);
 
         // 空格无位图
-        EXPECT(fs8.GetCharBitmap(' ') == nullptr);
-        EXPECT(!fs8.GetCharMetrics(cmi, ' '));
+        EXPECT(fs8->GetCharBitmap(' ') == nullptr);
+        EXPECT(!fs8->GetCharMetrics(cmi, ' '));
 
         // 越界码位
-        EXPECT(fs8.GetCharBitmap(256) == nullptr);
-        EXPECT(fs8.GetCharBitmap(500) == nullptr);
+        EXPECT(fs8->GetCharBitmap(256) == nullptr);
+        EXPECT(fs8->GetCharBitmap(500) == nullptr);
 
-        // FontSource 封装
-        FontSource font_source(&fs8);
-        EXPECT(font_source.GetCharHeight() == 8);
-        EXPECT(!font_source.IsSDFEnabled());
+        // FontSource 封装：非缓存源由聚合体接管所有权，随租约一起销毁
+        FontSourceLease font_source(new FontSource(fs8, AdoptDirectSourceTag{}));
+        EXPECT(font_source->GetCharHeight() == 8);
+        EXPECT(!font_source->IsSDFEnabled());
 
         return true;
     }
