@@ -12,7 +12,7 @@
  *   · 不拥有载荷，不析构载荷，不是第二个销毁权威；
  *   · 不登记依赖边（依赖用 `ResourceDependencyGraph`），不保护物理存活
  *     （借用用 `ResourceBorrow`），不证明 GPU 使用（提交证据见 `FrameSubmission`）；
- *   · `ReleasedLast` 只是「本表内该身份已无份额」的可判定结论，退休仍由管理器执行。
+ *   · 最后一份归还在原槽位保留待交接身份；退休仍由管理器执行。
  *
  * 份额对象 `ResourceHolderShare`：
  *   · 不可拷贝、可移动；析构即归还，重复归还报 `AlreadyReleased` 而不重复减计；
@@ -23,7 +23,7 @@
  * 线程契约：与 `ResourceControlStore` 一致，只在拥有者线程调用。本类不加锁，
  * 也不提供跨线程投递；跨线程只允许投递请求，由拥有者线程执行。
  *
- * 容量：份额数有上限（默认 4096）。达到上限时 `Acquire` 返回 `Capacity`，且
+ * 容量：在世份额与待交接身份共同占用上限（默认 4096）。达到上限时 `Acquire` 返回 `Capacity`，且
  * 不改变任何计数、不发行序号；不存在「先塞进去再截断」的路径。
  *
  * 严禁 STL：使用 `<hgl/type/ValueArray.h>`、`<hgl/type/Smart.h>`。
@@ -44,13 +44,14 @@ namespace hgl
         Capacity,        ///< 份额已达上限或扩容失败：计数与序号均未改变
         ShareBusy,       ///< 出参份额仍有效：调用方必须先归还或移动走
         RegistryClosed,  ///< 注册表已销毁（只能经残留份额观察到）
+        Closing,         ///< 最后一份已归还，待管理器接管退休
     };
 
     /// 份额归还的结论。
     enum class HolderReleaseStatus : uint8
     {
         Released = 0,      ///< 已归还，该身份仍有其它份额
-        ReleasedLast,      ///< 已归还，该身份已无份额：管理器可据此申请全局退休
+        ReleasedLast,      ///< 已归还并保留待交接身份：管理器负责申请全局退休
         AlreadyReleased,   ///< 重复归还：计数不变
         StaleShare,        ///< 份额已失效（身份被 Forget/Clear，或注册表已销毁）
     };
@@ -64,6 +65,7 @@ namespace hgl
             case HolderAcquireStatus::Capacity:       return "Capacity";
             case HolderAcquireStatus::ShareBusy:      return "ShareBusy";
             case HolderAcquireStatus::RegistryClosed: return "RegistryClosed";
+            case HolderAcquireStatus::Closing:        return "Closing";
         }
         return "Unknown";
     }
@@ -170,8 +172,8 @@ namespace hgl
         /**
          * 归还本份额（幂等）。
          *
-         * `ReleasedLast` 表示该身份在本表中已无其它份额；调用方据此把全局退休交给
-         * 管理器的既有准入/退休路径，不得在此析构载荷。
+         * `ReleasedLast` 表示该身份已保留在注册表的待交接槽中；管理器负责读取并
+         * 接管退休，不得在此析构载荷。析构归还也保留同样的记录。
          */
         HolderReleaseStatus Release() noexcept;
     };
@@ -190,6 +192,7 @@ namespace hgl
         {
             uint32 live_shares        = 0;   ///< 当前在世份额数
             uint32 live_identities    = 0;   ///< 当前仍有份额的资源身份数
+            uint32 pending_returns    = 0;   ///< 最后一份归还后待管理器处理的身份数
             uint32 peak_shares        = 0;   ///< 历史在世份额峰值
             uint32 slot_count         = 0;   ///< 份额槽位数（含已归还）
             uint64 total_acquired     = 0;
@@ -198,6 +201,7 @@ namespace hgl
             uint64 rejected_invalid   = 0;
             uint64 rejected_capacity  = 0;
             uint64 rejected_busy      = 0;   ///< 出参份额仍有效
+            uint64 rejected_closing   = 0;
             uint64 forgotten          = 0;   ///< 因身份失效被 Forget/Clear 的份额
             uint64 stale_releases     = 0;   ///< 已失效份额的归还尝试
             uint64 already_released   = 0;
@@ -210,6 +214,7 @@ namespace hgl
             Handle handle;
             uint64 serial = 0;
             bool   alive  = false;
+            bool   pending_return = false;
         };
 
         ValueArray<Slot>              slots;
@@ -219,6 +224,7 @@ namespace hgl
         uint64 next_serial     = 0;
         uint32 live_shares     = 0;
         uint32 live_identities = 0;
+        uint32 pending_returns = 0;
         uint32 peak_shares     = 0;
 
         mutable Stats stats;
@@ -290,6 +296,8 @@ namespace hgl
 
             if (remaining <= 1)
             {
+                slot.pending_return = true;
+                ++pending_returns;
                 ++stats.released_last;
                 return HolderReleaseStatus::ReleasedLast;
             }
@@ -333,7 +341,13 @@ namespace hgl
             if (!cookie->alive.load())
                 return HolderAcquireStatus::RegistryClosed;
 
-            if (live_shares >= capacity_limit)
+            if (HasPendingReturn(handle))
+            {
+                ++stats.rejected_closing;
+                return HolderAcquireStatus::Closing;
+            }
+
+            if (live_shares + pending_returns >= capacity_limit)
             {
                 ++stats.rejected_capacity;
                 return HolderAcquireStatus::Capacity;
@@ -344,7 +358,7 @@ namespace hgl
 
             for (int i = 0; i < slots.GetCount(); ++i)
             {
-                if (!slots[i].alive)
+                if (!slots[i].alive && !slots[i].pending_return)
                 {
                     index = i;
                     break;
@@ -395,6 +409,7 @@ namespace hgl
             slot.handle = handle;
             slot.serial = serial;
             slot.alive  = true;
+            slot.pending_return = false;
 
             ++live_shares;
 
@@ -422,8 +437,27 @@ namespace hgl
 
         uint32 LiveShareCount() const noexcept { return live_shares; }
 
+        bool HasPendingReturn(const Handle handle) const noexcept
+        {
+            for (int i = 0; i < slots.GetCount(); ++i)
+                if (slots[i].pending_return && slots[i].handle == handle)
+                    return true;
+            return false;
+        }
+
+        uint32 PendingReturnCount() const noexcept { return pending_returns; }
+
+        template<typename Visitor>
+        void VisitPendingReturns(Visitor &&fn) const noexcept
+        {
+            for (int i = 0; i < slots.GetCount(); ++i)
+                if (slots[i].pending_return)
+                    fn(slots[i].handle);
+        }
+
         /**
-         * 身份已失效（退休/关闭/设备换代）：作废该身份的全部份额。
+         * 身份已失效（退休/关闭/设备换代）：作废该身份的全部份额及待交接记录。
+         * 管理器不得在仍需本表承担退休责任时调用本方法。
          *
          * 仍持有份额的对象在归还时得到 `StaleShare`，不会把新代际的份额减掉。
          * @return 被作废的份额数
@@ -435,6 +469,12 @@ namespace hgl
             for (int i = 0; i < slots.GetCount(); ++i)
             {
                 Slot &slot = slots[i];
+
+                if (slot.pending_return && slot.handle == handle)
+                {
+                    slot.pending_return = false;
+                    --pending_returns;
+                }
 
                 if (!slot.alive || !(slot.handle == handle))
                     continue;
@@ -457,7 +497,7 @@ namespace hgl
             return cleared;
         }
 
-        /// 整表作废（关闭期）。返回被作废的份额数；不析构任何载荷。
+        /// 作废在世份额（关闭期），并为每个身份保留待交接记录；不析构载荷。
         uint32 Clear() noexcept
         {
             uint32 cleared = 0;
@@ -470,6 +510,11 @@ namespace hgl
                     continue;
 
                 slot.alive = false;
+                if (!HasPendingReturn(slot.handle))
+                {
+                    slot.pending_return = true;
+                    ++pending_returns;
+                }
                 ++cleared;
             }
 
@@ -498,6 +543,7 @@ namespace hgl
             Stats snapshot = stats;
             snapshot.live_shares     = live_shares;
             snapshot.live_identities = live_identities;
+            snapshot.pending_returns = pending_returns;
             snapshot.peak_shares     = peak_shares;
             snapshot.slot_count      = static_cast<uint32>(slots.GetCount());
             return snapshot;
@@ -506,7 +552,7 @@ namespace hgl
         /// 测试/资源上限：只能收缩或扩大份额上限，不影响已有份额。
         bool SetCapacityLimitForTesting(const uint32 limit) noexcept
         {
-            if (limit < live_shares)
+            if (limit < live_shares + pending_returns)
                 return false;
 
             capacity_limit = limit;

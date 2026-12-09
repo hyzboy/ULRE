@@ -11,6 +11,9 @@
 // 纯 CPU：不依赖设备。运行 `TestResourceHolderRights`，退出码 0 = 通过。
 
 #include <hgl/core/ResourceHolderRights.h>
+#include <hgl/core/ResourceRetireBook.h>
+#include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -60,6 +63,7 @@ namespace
 
         Check(a.Release() == HolderReleaseStatus::Released, "H1 归还第一份不得报最后一份");
         Check(registry.Count(handle) == 1, "H1 归还第一份后必须剩一份");
+        Check(!registry.HasPendingReturn(handle), "仍有份额时不得进入待交接");
 
         Check(b.Release() == HolderReleaseStatus::ReleasedLast, "H1 归还最后一份必须可判定");
         Check(registry.Count(handle) == 0, "H1 全部归还后份额必须归零");
@@ -81,6 +85,7 @@ namespace
         }
 
         Check(registry.Count(handle) == 0, "H2 析构必须归还份额");
+        Check(registry.HasPendingReturn(handle), "H2 析构归还必须保留待退休身份");
         Check(!share.IsValid(), "H2 移动后的源份额必须无效");
 
         // 已归还的份额再归还：不得把计数减成负数。
@@ -179,6 +184,74 @@ namespace
               "H6 注册表析构后归还必须 fail-closed");
         Check(!escaped.IsValid(), "H6 失败归还后份额必须失效");
     }
+
+    void TestLastReturnRetainsResponsibility()
+    {
+        Registry registry;
+        GenerationalSlotMap<GeometryAssetTag, int> map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+        int payload = 1;
+        const Handle handle = map.Acquire(&payload);
+        const Handle next = Handle::Make(handle.Domain(),
+            Handle::SlotRef{handle.Index(), handle.Generation() + 1});
+        Check(registry.SetCapacityLimitForTesting(1), "前置：限制容量");
+        {
+            Share share;
+            Check(registry.Acquire(handle, share) == HolderAcquireStatus::Ok, "前置：取得份额");
+        }
+
+        Check(registry.PendingReturnCount() == 1, "析构必须保留一条待交接身份");
+        uint32 visited = 0;
+        registry.VisitPendingReturns([&](const Handle item)
+        {
+            if (item == handle)
+                ++visited;
+        });
+        Check(visited == 1, "管理器必须能枚举待交接身份");
+        Share denied;
+        Check(registry.Acquire(handle, denied) == HolderAcquireStatus::Closing,
+              "最后归还后不得再次发行份额");
+        Check(registry.Acquire(next, denied) == HolderAcquireStatus::Capacity,
+              "待交接身份必须占用容量");
+
+        ResourceRetireBook<GeometryAssetTag> book;
+        Check(book.SetCapacityLimitForTesting(0), "前置：退休簿容量耗尽");
+        Check(book.Request(handle) == RetireAcceptStatus::RejectedCapacity, "退休登记应被拒绝");
+        Check(registry.HasPendingReturn(handle), "退休登记失败不得丢失责任");
+        Check(registry.Clear() == 0, "关闭清账无在世份额");
+        Check(registry.HasPendingReturn(handle), "关闭清账不得丢失待交接身份");
+        Check(book.SetCapacityLimitForTesting(1), "前置：恢复退休簿容量");
+        Check(book.Request(handle) == RetireAcceptStatus::Accepted, "恢复容量后可登记");
+        Check(registry.HasPendingReturn(handle), "登记后仍应阻止本表重新发行");
+        Check(registry.Forget(next) == 0 && registry.HasPendingReturn(handle),
+              "不同代际不得移除待交接身份");
+        Check(map.Release(handle) == &payload, "前置：真实身份已失效");
+        registry.Forget(handle);
+        Check(!registry.HasPendingReturn(handle), "身份失效后可清除待交接记录");
+        Check(registry.Acquire(next, denied) == HolderAcquireStatus::Ok,
+              "旧身份清除后容量可供新代际使用");
+    }
+
+    void TestClearRetainsEachIdentity()
+    {
+        Registry registry;
+        const Handle a = MakeHandle(11, 1);
+        const Handle b = MakeHandle(12, 1);
+        Share first, second, third;
+        Check(registry.Acquire(a, first) == HolderAcquireStatus::Ok &&
+              registry.Acquire(a, second) == HolderAcquireStatus::Ok &&
+              registry.Acquire(b, third) == HolderAcquireStatus::Ok, "前置：取得三份权益");
+        Check(registry.Clear() == 3, "关闭时必须作废全部在世份额");
+        Check(registry.PendingReturnCount() == 2 &&
+              registry.HasPendingReturn(a) && registry.HasPendingReturn(b),
+              "关闭时每个身份必须保留一条待交接记录");
+        Check(first.Release() == HolderReleaseStatus::StaleShare &&
+              second.Release() == HolderReleaseStatus::StaleShare &&
+              third.Release() == HolderReleaseStatus::StaleShare,
+              "被作废份额不得重复归还");
+        Check(registry.PendingReturnCount() == 2, "旧份额归还不得移除待交接记录");
+    }
 }//namespace
 
 int main()
@@ -191,6 +264,8 @@ int main()
     TestCapacityIsExplicit();
     TestForgetInvalidatesOldShares();
     TestReleaseAfterRegistryDestroyed();
+    TestLastReturnRetainsResponsibility();
+    TestClearRetainsEachIdentity();
 
     if (g_failed != 0)
     {
