@@ -216,19 +216,25 @@ namespace hgl
         // ── 阶段 DestroyDependents：拆除宿主拥有的对象，不再依赖成员析构顺序。
         report.stage = DeviceCloseStage::DestroyDependents;
 
-        GLogDebug("Step 3: Resetting RenderContext");
-        render_context.reset();
-
-        GLogDebug("Step 4: Deleting GraphicsContext");
-        SAFE_CLEAR(graphics_context);
-        sc_module = nullptr;   // 观测指针：所有权在 module_manager（随上一步销毁）
-
-        GLogDebug("Step 5: Deleting ECSContext");
+        // rh11-multiworld-close：销毁次序必须与依赖方向一致——ECSContext 借宿主
+        // 的 RenderContext 与 GraphicsContext（以及交换链 RenderTarget），所以先拆世界，
+        // 再放 RenderContext，最后删 GraphicsContext。旧次序（GC → ECS）会让世界析构
+        // 路径踩悬垂宿主指针：实测 AV @ 0xFEEEFEEE（ECSContext::~ECSContext →
+        // WorldRenderData::~WorldRenderData → WorldRenderData::Clear →
+        // WorldRenderEnvironment::GetGraphicsSubmitSerial）。
+        GLogDebug("Step 3: Deleting ECSContext (dependents first)");
         if (default_ecs_context)
         {
             delete default_ecs_context;
             default_ecs_context = nullptr;
         }
+
+        GLogDebug("Step 4: Resetting RenderContext");
+        render_context.reset();
+
+        GLogDebug("Step 5: Deleting GraphicsContext");
+        sc_module = nullptr;   // 观测指针：所有权在 module_manager（随下一步销毁）
+        SAFE_CLEAR(graphics_context);
 
         host_trees_destroyed_ = true;
 

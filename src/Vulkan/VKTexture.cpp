@@ -14,8 +14,13 @@ Texture::~Texture()
 
     const VkDevice vk_dev = owner ? owner->GetOwnerVkDevice() : VK_NULL_HANDLE;
 
-    if(data->image && vk_dev != VK_NULL_HANDLE && data->owns_image)
+    if(data->image && vk_dev != VK_NULL_HANDLE)
     {
+        // 登记对称：`TrackTexture` 在 `TextureManager::Add` 里对每个 Texture 都登记了
+        // VkImage，因此销毁时必须对称注销——包括 `owns_image=false` 的交换链 color 附件
+        //（它归 `VkSwapchain` 所有，由 vkDestroySwapchainKHR 统一销毁，wrapper 不销毁它，
+        // 但登记仍然挂在 wrapper 生命周期上）。此前只对 owns_image 注销，导致关闭报告里
+        // 恒有「与交换链图像数相同的 VkImage 存活」假阳性。
         VulkanDevice *owner = VulkanDevice::FromDevice(vk_dev);
         if (owner)
             owner->UntrackObject(VK_OBJECT_TYPE_IMAGE, (uint64_t)(uintptr_t)data->image);

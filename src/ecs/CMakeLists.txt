@@ -837,6 +837,10 @@ add_ecs_test(TestPipelineRetireGPU tests/TestPipelineRetireGPU.cpp)
 # rh11-gpu-texture：纹理资产凭据 scoped 退休的真机验收（句柄/凭据/在途三类 fail-closed
 # 负例、在飞受理不销毁、管理器泵与帧级合泵、Destory→凭据簿→派发的生产链、关闭期收敛）。
 add_ecs_test(TestTextureRetireGPU tests/TestTextureRetireGPU.cpp)
+
+# rh11-multiworld-close：多世界关闭期收敛的真机验收（三世界同设备、逆序/正序关闭、
+# 关闭后宿主借用解除 fail-closed、宿主 Blocked 保留依赖树后重试、关闭后析构零 AV）。
+add_ecs_test(TestMultiWorldCloseGPU tests/TestMultiWorldCloseGPU.cpp)
 # rh7-texture-row-retire：纹理配置行的凭据退休（记账取 max / 无凭据 fail-closed /
 # 阈值取触碰序号 / 到期才归还行号并推进分配代 / 陈旧与跨池分配拒绝）。
 add_ecs_test(TestTextureRowEvidenceRetire tests/TestTextureRowEvidenceRetire.cpp)
@@ -1564,6 +1568,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestTextureRetireGPU
         PROPERTIES LABELS "ecs;render;gpu;texture;retire" TIMEOUT 180 RUN_SERIAL TRUE)
+
+    # rh11-multiworld-close：多世界关闭期收敛真机用例（同样串行）
+    add_test(
+        NAME TestMultiWorldCloseGPU
+        COMMAND TestMultiWorldCloseGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestMultiWorldCloseGPU
+        PROPERTIES LABELS "ecs;render;gpu;world;close" TIMEOUT 240 RUN_SERIAL TRUE)
 
     # rh7-texture-row-retire：纹理配置行凭据退休真机用例（同样串行）
     add_test(

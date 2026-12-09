@@ -294,6 +294,19 @@ namespace hgl
                     close_dependency_context_->UnregisterCloseDependent(this);
                     close_dependency_context_ = nullptr;
                 }
+
+                // rh11-multiworld-close：终态之后世界不再借用宿主对象。
+                // 宿主 DestroyDependents 阶段与贡献者兜底路径都可能先销毁 RenderContext /
+                // GraphicsContext，而四个借用指针是裸指针；世界析构路径
+                //（~WorldRenderData → WorldRenderData::Clear）仍会取提交凭据序号，
+                // 悬垂 render_target 实测 AV @ 0xFEEEFEEE。
+                // 置空即 fail-closed：GetGraphicsSubmitSerial 返回 0，行表走
+                //「无凭据 ⇒ 永久 pin，关闭期静默收敛」的既有口径，不伪造凭据。
+                render_environment.SetRenderTarget(nullptr);
+                render_environment.SetRenderContext(nullptr);
+                render_environment.SetGraphicsContext(nullptr);
+                render_environment.SetGPUDevice(nullptr);
+
                 close_report_ = report;
                 in_close_ = false;
                 return close_report_;
