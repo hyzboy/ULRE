@@ -1587,15 +1587,21 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
             }
         };
 
+        struct StagedGeometrySubtask
+        {
+            uint64_t task_id = 0;
+            bool     settled = false;
+        };
+
         struct StagedGeometryJob
         {
-            Geometry            *geometry     = nullptr;   // DMA 目标几何（含 GPUDeviceLocal 缓冲）
-            DeviceBuffer        *staging      = nullptr;   // 移交所有权；finalize 时 Unmap+delete
-            int                  pending      = 0;         // 未完成的上传任务数
-            bool                 dispatching  = false;     // 入队阶段抑制过早 finalize
-            bool                 failed       = false;
-            GeometryLoadComplete on_complete  = nullptr;
-            void                *user_data    = nullptr;
+            Geometry                         *geometry     = nullptr;   // DMA 目标几何（含 GPUDeviceLocal 缓冲）
+            DeviceBuffer                     *staging      = nullptr;   // 移交所有权；finalize 时 Unmap+delete
+            ValueArray<StagedGeometrySubtask> subtasks;                 // 登记的子任务身份集合（禁止仅靠裸 pending）
+            bool                              sealed       = false;     // 封口标志：所有子任务派发完毕后置 true
+            bool                              failed       = false;
+            GeometryLoadComplete              on_complete  = nullptr;
+            void                             *user_data    = nullptr;
         };
 
         void FinalizeStagedGeometryJob(StagedGeometryJob *job)
@@ -1621,28 +1627,57 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
         void OnStagedGeometryTaskDone(GpuUploadTask *task, void *user_data)
         {
             StagedGeometryJob *job = static_cast<StagedGeometryJob *>(user_data);
-
-            if (!task || task->state != UploadTaskState::Completed)
-                job->failed = true;
-
-            // task_id == 0 ⇒ 队列在关机期当场拒绝、任务从未登记（也从未计入
-            // job->pending）。此时回调仍会到达，若也去减计数，pending 会变成负数，
-            // 让还在飞的其他任务共享的 job（及其 staging）被提前 finalize ⇒ UAF。
-            if (!task || task->task_id == 0)
+            if (!job)
                 return;
 
-            // 多个子任务共享同一个作业：重复回调若被照减，会让仍然在飞的子任务
-            // 看到 pending==0 而提前 finalize —— 那等于在 GPU 还在读时销毁源与目标。
-            if (job->pending <= 0)
+            if (!task || task->task_id == 0)
             {
-                MLogError(LoadGeometry, OS_TEXT("staged geometry task reported more than once"));
+                job->failed = true;
                 return;
             }
 
-            --job->pending;
+            // 根据 task->task_id 核对已登记子任务
+            StagedGeometrySubtask *found = nullptr;
+            for (int i = 0; i < job->subtasks.GetCount(); ++i)
+            {
+                if (job->subtasks[i].task_id == task->task_id)
+                {
+                    found = &job->subtasks[i];
+                    break;
+                }
+            }
 
-            if (!job->dispatching && job->pending <= 0)
-                FinalizeStagedGeometryJob(job);
+            if (!found)
+            {
+                MLogError(LoadGeometry, OS_TEXT("staged geometry task not recognized: %llu"),
+                          static_cast<unsigned long long>(task->task_id));
+                return;
+            }
+
+            // 状态去重：重复回调幂等忽略，禁止重复扣减（防止过早 finalize 导致 UAF）
+            if (found->settled)
+            {
+                MLogError(LoadGeometry, OS_TEXT("staged geometry task already settled: %llu"),
+                          static_cast<unsigned long long>(task->task_id));
+                return;
+            }
+
+            found->settled = true;
+
+            if (task->state != UploadTaskState::Completed)
+                job->failed = true;
+
+            // 必须在 job 封口后且所有已登记子任务均终态时才允许 Finalize
+            if (!job->sealed)
+                return;
+
+            for (int i = 0; i < job->subtasks.GetCount(); ++i)
+            {
+                if (!job->subtasks[i].settled)
+                    return;
+            }
+
+            FinalizeStagedGeometryJob(job);
         }
 
         // 判定 minipack 内容能否原样 DMA：每个 gvf 属性都要有语义匹配、格式精确一致、
@@ -1798,7 +1833,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
         job->staging     = staging;
         job->on_complete = on_complete;
         job->user_data   = user_data;
-        job->dispatching = true;    // 入队期间不允许 finalize
+        job->sealed      = false;    // 派发阶段未封口，禁止过早 finalize
 
         const uint8_t *base = static_cast<const uint8_t *>(bytes);
         const uint32_t gvf_attr_count = geometry_vertex_format.GetCount();
@@ -1838,7 +1873,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
                 job->failed = true;
                 break;
             }
-            ++job->pending;
+            job->subtasks.Add({id, false});
         }
 
         if (!job->failed && header.indexCount > 0)
@@ -1864,19 +1899,37 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
                 if (id == 0)
                     job->failed = true;
                 else
-                    ++job->pending;
+                    job->subtasks.Add({id, false});
             }
         }
 
         delete mpm;
 
-        job->dispatching = false;
-        if (job->pending <= 0)
+        job->sealed = true;
+
+        if (job->subtasks.IsEmpty())
         {
             job->failed = true;    // 一个任务都没挂上：视为失败，统一回滚
             FinalizeStagedGeometryJob(job);
             return;
         }
-        // 否则：等待最后一个上传任务回调 finalize
+
+        // 检查是否在封口前所有已登记子任务都已完成
+        bool all_settled = true;
+        for (int i = 0; i < job->subtasks.GetCount(); ++i)
+        {
+            if (!job->subtasks[i].settled)
+            {
+                all_settled = false;
+                break;
+            }
+        }
+
+        if (all_settled)
+        {
+            FinalizeStagedGeometryJob(job);
+            return;
+        }
+        // 否则：等待后续在途子任务回调以封口状态触发 Finalize
     }
 }//namespace hgl::graph
