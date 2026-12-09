@@ -841,10 +841,14 @@ void VulkanDevice::DumpTrackedObjects() const
         const ObjectKey &key = entry.first;
         const ObjectDebugRecord &record = entry.second;
 
-        GLogWarning("[LEAK] Type: 0x%x Handle: 0x%llx Name: %s",
+        // 归因：泄漏条目必须能指回创建点。没有 file:line 时只能看到通用对象名
+        // （如 `TransferSrcBuffer`），无法区分哪个 CreateBuffer 调用漏了释放。
+        GLogWarning("[LEAK] Type: 0x%x Handle: 0x%llx Name: %s CreateAt: %s(%u)",
                     (unsigned int)key.type,
                     (unsigned long long)key.handle,
-                    record.name.c_str());
+                    record.name.c_str(),
+                    record.file.empty() ? "<unknown>" : record.file.c_str(),
+                    (unsigned int)record.line);
     }
 
 }

@@ -364,6 +364,17 @@ namespace hgl::graph
                 task->on_complete(task, task->user_data);
             }
             LogWarning(u8"[GpuUploadQueue] Enqueue rejected during shutdown（任务与其 staging 一并销毁）");
+
+            // 调用方仍持有 staging（Direct-to-Staging）时先摘链，避免双重释放：
+            // 它会在收到 0 之后自己 delete 那副缓冲。
+            if (task->staging_reclaimed_by_caller_on_reject)
+            {
+                task->staging_buffer = nullptr;
+
+                if (task->tci)
+                    task->tci->buffer = nullptr;
+            }
+
             delete task;
             return 0;
         }

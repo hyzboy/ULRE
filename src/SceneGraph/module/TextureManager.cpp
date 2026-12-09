@@ -514,7 +514,8 @@ uint64_t TextureManager::CreateTexture2DAsync(TextureCreateInfo *tci,
                                              UploadPriority priority,
                                              uint32_t bindless_handle,
                                              void (*callback)(GpuUploadTask *, void *),
-                                             void *user_data)
+                                             void *user_data,
+                                             bool staging_reclaimed_by_caller)
 {
     if (!tci)
         return 0;
@@ -586,6 +587,7 @@ uint64_t TextureManager::CreateTexture2DAsync(TextureCreateInfo *tci,
     task->staging_bytes = tci->total_bytes > 0 ? tci->total_bytes : (tci->buffer ? tci->buffer->GetSize() : 0);
     task->on_complete = callback;
     task->user_data = user_data;
+    task->staging_reclaimed_by_caller_on_reject = staging_reclaimed_by_caller;
 
     return upload_queue->Enqueue(task);
 }

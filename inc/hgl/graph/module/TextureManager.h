@@ -103,7 +103,8 @@ public:
 
 public:     //Buffer
 
-    DeviceBuffer *CreateTransferSourceBuffer(const VkDeviceSize,const void *data_ptr=nullptr);
+    DeviceBuffer *CreateTransferSourceBuffer(const VkDeviceSize,const void *data_ptr=nullptr,
+                                             const std::source_location &loc=std::source_location::current());
 
 protected:
 
@@ -207,7 +208,8 @@ public: // Async Upload Queue
                                  UploadPriority priority = UploadPriority::Normal,
                                  uint32_t bindless_handle = 0,
                                  void (*callback)(GpuUploadTask *, void *) = nullptr,
-                                 void *user_data = nullptr);
+                                 void *user_data = nullptr,
+                                 bool staging_reclaimed_by_caller = false);
 
     bool CancelUpload(uint64_t task_id);
     UploadTaskState GetUploadState(uint64_t task_id);

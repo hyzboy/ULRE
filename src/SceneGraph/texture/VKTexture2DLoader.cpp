@@ -159,7 +159,9 @@ uint64 CreateTexture2DFromStagingAsync(TextureManager *tm,
     tci->mipmap_zero_total_bytes=mipmap_zero_bytes;
 
     // CreateTexture2DAsync 在所有路径都会消费 tci(失败时内部 Clear(tci) 已 delete tci,
-    // 但不会 delete tci->buffer)。返回 0 时 staging 未被接管，由调用方 delete。
-    return tm->CreateTexture2DAsync(tci,priority,bindless_handle,callback,user_data);
+    // 但不会 delete tci->buffer)。返回 0 时 staging 未被接管，由调用方 delete ——
+    // 这个契约必须显式告诉队列：拒绝分支不得顺手删掉 tci->buffer。
+    return tm->CreateTexture2DAsync(tci,priority,bindless_handle,callback,user_data,
+                                    /*staging_reclaimed_by_caller=*/true);
 }
 }//namespace hgl::graph

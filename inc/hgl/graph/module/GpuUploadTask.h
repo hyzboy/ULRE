@@ -121,6 +121,12 @@ namespace hgl::graph
         bool                submit_unknown   = false;        // 驱动可能已发出但结果不可判定 ⇒ 保守保活
         bool                unknown_notified = false;        // 不可判定任务的终态回调只发一次
 
+        // 拒绝期 staging 归属：true = staging 由调用方持有（入队返回 0 时调用方自行回收）。
+        // 典型场景是 Direct-to-Staging 纹理装载 —— 它把调用方预分配的映射缓冲塞进
+        // tci->buffer，并在 Enqueue 返回 0 时由调用方 delete。队列若在拒绝分支顺手
+        // 删掉 tci->buffer，就成了双重释放。
+        bool                staging_reclaimed_by_caller_on_reject = false;
+
         void (*on_complete)(GpuUploadTask *, void *) = nullptr;
         void *              user_data        = nullptr;
 
