@@ -449,7 +449,7 @@ public:
     }
 
 private:
-    OffscreenPass *offscreen = nullptr;
+    std::unique_ptr<OffscreenPass> offscreen;
 
     ECSContext *ecs_context = nullptr;
     Entity *camera_entity = nullptr;
@@ -588,7 +588,7 @@ private:
     bool CreateOffscreenRT()
     {
         LogStage("App::CreateOffscreenRT", "begin");
-        offscreen = new OffscreenPass();
+        offscreen = std::make_unique<OffscreenPass>();
         if (!offscreen)
             return LogStageFail("App::CreateOffscreenRT", "new OffscreenPass failed");
 
@@ -720,7 +720,8 @@ public:
         capture_buffer=nullptr;
         unavailable_capture_buffer=nullptr;
 #endif
-        SAFE_CLEAR(offscreen)
+        // 离屏世界由 OffscreenPass 自身的作用域关闭（DestroyDependents）收尾，
+        // offscreen 成员（unique_ptr）在此之后的成员析构阶段回收。
     }
 
     bool OnInit() override

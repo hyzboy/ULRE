@@ -347,9 +347,22 @@
 | 3 | `LoadGeometry` | `hgl::MutexLock::MutexLock+0x37` |
 | 4 | `LoadModel` | 关闭后段崩溃（`status=Closed` 后、`No live objects` 前） |
 | 5 | `TextDrawMonoBitmap` | `hgl::graph::FontSource::IsSDFEnabled+0x4e` |
+| 6 | `RenderToTextureColorDepth` | 关闭中段崩溃（`status=Closed` 后，`No live objects` 前） |
 
 这些缺陷需要单独立项修复（关闭顺序/生命周期，而非示例所有权）。在修复前，上述示例的
 **运行证据保持“未验证”**，不能标为通过；它们的**编译期与词法证据仍然有效**。
+
+### 8.7 C5 批次结果（离屏 / 子世界）
+
+| 示例 | 改法 | 构建 | 12 帧 clean-exit |
+| --- | --- | --- | --- |
+| `RenderToTexture` | `OffscreenPass*` + `SAFE_CLEAR` → `std::unique_ptr<OffscreenPass>` + `make_unique` | OK | exit 0，目标报警 0，`No live objects`，`status=Closed`（`closed=6`） |
+| `RenderToTextureColorDepth` | 同上；保留 DebugBridge 捕获注销 | OK | 目标报警 0；**运行阻塞（阻塞 6）** |
+| `DualWorldShadows` | 已在 C2 保留 `DestroyDependents` 显式拆依赖，移除此处的注册表清空 | 见 8.2 | 通过 |
+
+`OffscreenPass` 自身析构仍按既有协议先 `DestroyDependents` 再归还几何，`unique_ptr`
+只负责示例侧包装对象的作用域回收，不再使用 `SAFE_CLEAR`。
+
 
 
 

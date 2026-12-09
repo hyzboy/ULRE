@@ -361,7 +361,7 @@ public:
     }
 
 private:
-    OffscreenPass *offscreen = nullptr;
+    std::unique_ptr<OffscreenPass> offscreen;
 
     ECSContext *ecs_context = nullptr;
     Entity *camera_entity = nullptr;
@@ -405,7 +405,7 @@ private:
     bool CreateOffscreenRT()
     {
         LogStage("RenderToTextureApp::CreateOffscreenRT", "begin");
-        offscreen = new OffscreenPass();
+        offscreen = std::make_unique<OffscreenPass>();
         if (!offscreen)
             return LogStageFail("RenderToTextureApp::CreateOffscreenRT", "new OffscreenPass failed");
 
@@ -493,11 +493,6 @@ private:
         return true;
     }
 public:
-    ~RenderToTextureApp() override
-    {
-        SAFE_CLEAR(offscreen)
-    }
-
     bool OnInit() override
     {
         LogStage("RenderToTextureApp::Init", "begin");
