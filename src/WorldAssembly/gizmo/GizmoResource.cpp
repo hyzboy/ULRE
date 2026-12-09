@@ -11,6 +11,7 @@
 #include<hgl/graph/core/GraphicsContext.h>
 #include<hgl/graph/module/ShaderProgramManager.h>
 #include<hgl/graph/module/BufferManager.h>
+#include<hgl/graph/module/GeometryManager.h>
 #include<hgl/graph/module/SSBOBufferRegistry.h>
 #include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/graph/asset/PrimitiveAsset.h>
@@ -137,7 +138,6 @@ namespace hgl::graph
                 return(false);
 
             VulkanDevice *device=graphics_context->GetDevice();
-            auto *buffer_manager = graphics_context->GetBufferManager();
 
             if(!device)
                 return(false);
@@ -152,9 +152,12 @@ namespace hgl::graph
                 if(!InitColorSSBO(&gizmo_triangle))
                     return(false);
 
-                gizmo_triangle.vdm=new VertexDataManager(
-                    buffer_manager,
-                    gizmo_gvf);
+                // 借用设备级共享顶点池：寿命到图形关闭，由 GeometryManager 统一销毁。
+                auto *geometry_manager = graphics_context->GetGeometryManager();
+                if(!geometry_manager)
+                    return(false);
+
+                gizmo_triangle.vdm = geometry_manager->CreateVertexDataManager(gizmo_gvf);
 
                 if(!gizmo_triangle.vdm)
                     return(false);
@@ -269,7 +272,7 @@ namespace hgl::graph
             gr.Clear();
 
         SAFE_CLEAR(gizmo_triangle.prim_creater);
-        SAFE_CLEAR(gizmo_triangle.vdm);
+        gizmo_triangle.vdm = nullptr;   ///< 共享池由 GeometryManager 持有，这里只放弃借用
         for (auto &accessor : gizmo_triangle.color_row_accessors)
             accessor.Release();
 

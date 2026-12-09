@@ -7,6 +7,11 @@
 #include<hgl/type/BlockAllocator.h>
 #include<hgl/log/Logger.h>
 
+namespace hgl
+{
+    template<typename T> class ManagedArray;
+}
+
 namespace hgl::graph{
 
 /**
@@ -66,11 +71,18 @@ protected:
     BlockAllocator       vbo_data_chain; ///<数据链
     BlockAllocator       ibo_data_chain; ///<数据链
 
-public:
+private:
 
+    /// 共享顶点池只能由 `GeometryManager` 创建与销毁（构造/析构均不对外）。
+    /// 业务层通过 `GeometryManager::CreateVertexDataManager()` 取得借用指针。
     VertexDataManager(VulkanDevice *dev,const GeometryVertexFormat &gvf);
     VertexDataManager(VertexBufferAllocator *alloc,const GeometryVertexFormat &gvf);
     ~VertexDataManager();
+
+    friend class GeometryManager;
+    friend class hgl::ManagedArray<VertexDataManager>;
+
+public:
 
           VulkanDevice *GetDevice       ()const{return device;}                                     ///<取得GPU设备
     VertexBufferAllocator *GetAllocator()const{return allocator;}                                ///<取得缓冲分配器（可为空）

@@ -398,6 +398,30 @@
 当前状态：示例树命中 **0 条 / 0 个文件**，`check-example-lifecycle.ps1 -RequireZero` 通过，
 负例自测通过。
 
+## 10. 编译期栅栏（D3 首批）
+
+共享顶点池是本次问题的核心资源，因此先对它建立编译期约束：
+
+| 约束 | 实现 | 验证 |
+| --- | --- | --- |
+| 业务层不得构造 | `VertexDataManager` 构造函数转私有 | `TestLifecycleCompileFence` 的 `is_constructible` 静态断言 |
+| 业务层不得销毁 | 析构函数转私有 | 同文件 `!is_destructible` 静态断言 |
+| 引擎授权所有者仍可销毁 | `friend class GeometryManager`、`friend class hgl::ManagedArray<VertexDataManager>` | 引擎整体重建通过 |
+| 借用入口保持可用 | `GeometryManager::CreateVertexDataManager()` | 返回值类型静态断言 |
+| 引擎内既有自建者迁移 | `WorldAssembly/gizmo/GizmoResource.cpp` 改用借用池 | `GizmoUsage`（`GIZMO_FRAMES=20`）退出码 0；`CascadeShadowMap` 重建并运行通过 |
+
+`AutoDelete<VertexDataManager>` 无法在类型层面断言（其析构体惰性实例化），
+但真实使用会因私有析构直接编译失败，由门禁负例与代码评审覆盖。
+
+### 10.1 未纳入首批的类型与原因
+
+| 目标 | 原因 | 后续 |
+| --- | --- | --- |
+| `Geometry` 析构 | 由多个授权方销毁（`GeometryAssetRegistry` 清表、`GeometryManager` 对象表、退休执行器），需先统一为单一销毁入口 | 作为下一批：先收敛销毁入口，再私有化析构 |
+| `GeometryAssetRegistry::Clear()` 私有化 | 测试与工具通过公开入口构造/清理注册表，直接私有化会连带改造大量测试台架 | 先拆出测试专用构造/清理门面 |
+| `GeometryManager::Release()` 私有化 | 该签名来自 `GraphModule` 基类虚函数，派生类降低可见性对基类指针调用无效 | 改为基类经 `GraphModuleManager` 的单入口，或在模块层加 capability token |
+
+
 
 
 

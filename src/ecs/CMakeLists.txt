@@ -639,6 +639,9 @@ add_ecs_test(TestPrimitiveHandleLifecycle tests/TestPrimitiveHandleLifecycle.cpp
 # Buffer 句柄化（rhp-buffer-owner）：IBO 唯一所有权 + 失败不留半登记 + 借用阻塞准入关闭。
 add_ecs_test(TestBufferHandleLifecycle tests/TestBufferHandleLifecycle.cpp)
 
+# 生命周期编译期栅栏：共享顶点池不可被业务层构造/销毁，借用入口仍可用。
+add_ecs_test(TestLifecycleCompileFence tests/TestLifecycleCompileFence.cpp)
+
 # 模型模板行号句柄化（P2-3）：ABA 防护 + 旧语义行号路径不变。
 add_ecs_test(TestModelTemplateHandleLifecycle tests/TestModelTemplateHandleLifecycle.cpp)
 
