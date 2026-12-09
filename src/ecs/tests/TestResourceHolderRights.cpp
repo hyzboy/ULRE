@@ -215,7 +215,8 @@ namespace
         Check(registry.Acquire(next, denied) == HolderAcquireStatus::Capacity,
               "待交接身份必须占用容量");
 
-        ResourceRetireBook<GeometryAssetTag> book;
+        ResourceDependencyGraph graph;
+        ResourceRetireBook<GeometryAssetTag> book(graph);
         Check(registry.HandoffPendingReturn(handle, handle.Domain(), book) ==
               HolderHandoffStatus::WrongDomain, "未绑定管理域的退休簿不得受理交接");
         Check(book.BindDomain(handle.Domain()), "前置：退休簿绑定管理域");
@@ -250,6 +251,7 @@ namespace
         Check(registry.HandoffPendingReturn(handle, handle.Domain(), book) ==
               HolderHandoffStatus::StaleIdentity, "身份失效后不得重新交接");
         Check(registry.HasPendingReturn(handle), "身份校验失败不得丢失记录");
+        Check(book.Clear() == 1, "身份失效后退休簿可清理旧记录");
         registry.Forget(handle);
         Check(!registry.HasPendingReturn(handle), "身份失效后可清除待交接记录");
         Check(registry.Acquire(next, denied) == HolderAcquireStatus::Ok,

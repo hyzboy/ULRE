@@ -249,10 +249,11 @@ namespace
     {
         MapOracle *oracle = nullptr;
         ResourceUseEvidence *evidence = nullptr;
+        GenerationalSlotMap<GeometryAssetTag, Payload> *map = nullptr;
         int retire_calls = 0;
     };
 
-    RetireExecuteStatus ExecuteWithEvidence(void *owner, GeometryHandle, void *)
+    RetireExecuteStatus ExecuteWithEvidence(void *owner, GeometryHandle handle, void *)
     {
         PumpCtx *ctx = static_cast<PumpCtx *>(owner);
         ++ctx->retire_calls;
@@ -260,7 +261,8 @@ namespace
         switch (ctx->evidence->Query(*ctx->oracle))
         {
             case UseEvidenceState::Complete:
-                return RetireExecuteStatus::Retired;
+                return ctx->map->Release(handle) ? RetireExecuteStatus::Retired
+                                                 : RetireExecuteStatus::Waiting;
             case UseEvidenceState::Unknown:
             case UseEvidenceState::Pending:
             case UseEvidenceState::Empty:
@@ -290,6 +292,7 @@ namespace
 
         ctx.oracle   = &oracle;
         ctx.evidence = &evidence;
+        ctx.map      = &map;
 
         Check(book.Request(handle) == RetireAcceptStatus::Accepted, "E8 前置：退休必须受理");
         Check(book.Pump(&ctx, ExecuteWithEvidence) == 0, "E8 空证据不得退休");

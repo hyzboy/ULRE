@@ -410,19 +410,24 @@ namespace hgl::graph
         const FontSourceSlotMap::CloseResult result =
             cache.slots.TryCloseAndTakeAlive(handed, nullptr, out_blockers);
 
-        cache.index.Clear();
+        if (result != FontSourceSlotMap::CloseResult::Failed)
+            cache.index.Clear();
 
         for (int i = 0; i < handed.GetCount(); ++i)
             delete handed[i];
 
         cache.DrainDeferred();
 
-        // 域已关闭：仍残留的请求只能指向已消亡身份，清账并如实上报。
-        const uint32 leftover = GetFontRetireState().book.Clear();
+        // 仅清除权威证明已失效的身份；关闭被阻塞时其余请求仍由簿负责。
+        FontRetireState &retire_state = GetFontRetireState();
+        const uint32 cleared = retire_state.book.Clear();
+        const uint32 leftover = retire_state.book.PendingCount();
 
-        if (leftover != 0)
+        if (cleared != 0)
             GLogWarning(u8"[FontSourceCache] 关闭时清掉 %u 条未完成的退休请求（身份已随域关闭）",
-                        leftover);
+                        cleared);
+        if (leftover != 0)
+            GLogWarning(u8"[FontSourceCache] 关闭后仍有 %u 条未完成的退休请求", leftover);
 
         return result;
     }

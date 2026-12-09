@@ -69,6 +69,8 @@ namespace hgl
         ContextConflict,
         RejectedCapacity,
         RejectedInvalid,
+        RejectedUnavailable,
+        RejectedClosing,
     };
 
     inline const char * GetHolderAcquireStatusName(const HolderAcquireStatus status) noexcept
@@ -503,6 +505,9 @@ namespace hgl
                         : HolderHandoffStatus::ContextConflict;
                 case RetireAcceptStatus::RejectedCapacity: return HolderHandoffStatus::RejectedCapacity;
                 case RetireAcceptStatus::RejectedInvalid:  return HolderHandoffStatus::RejectedInvalid;
+                case RetireAcceptStatus::RejectedUnavailable: return HolderHandoffStatus::RejectedUnavailable;
+                case RetireAcceptStatus::RejectedStale: return HolderHandoffStatus::StaleIdentity;
+                case RetireAcceptStatus::RejectedClosing: return HolderHandoffStatus::RejectedClosing;
             }
             return HolderHandoffStatus::RejectedInvalid;
         }

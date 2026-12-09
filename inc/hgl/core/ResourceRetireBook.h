@@ -25,8 +25,7 @@
  *   · 依赖判定复用 `ResourceUnloadAdmission` 的身份级快照（条数 + 指纹）；
  *   · 执行器通常是管理器的 `RetireXXX(handle, token, reason)`；token 由执行器在
  *     泵动当帧取得，本类不介入证据链；
- *   · 新持有者准入：管理器在发行份额/借用前查询 `IsClosing()`，本类不自行拦截
- *     外部调用。
+ *   · 新依赖准入由依赖图按身份和本簿票据拦截；新持有者/借用仍须由管理器接线。
  *
  * 线程契约：与 `ResourceControlStore` 一致，只在拥有者线程调用（单写者）。
  * 本类不加锁；跨线程只允许投递请求，由拥有者线程执行受理与泵动。
@@ -49,6 +48,9 @@ namespace hgl
         AlreadyPending,      ///< 幂等：同一身份已在待退休记录中
         RejectedInvalid,     ///< 句柄结构无效：未受理
         RejectedCapacity,    ///< 容量不足或扩容失败：未受理，状态不变
+        RejectedUnavailable, ///< 依赖图或权威不可用
+        RejectedStale,       ///< 身份已失效或种类错误
+        RejectedClosing,     ///< 已由其他退休簿关闭准入
     };
 
     /// 执行器对一条待退休记录的处理结论。
@@ -67,6 +69,9 @@ namespace hgl
             case RetireAcceptStatus::AlreadyPending:  return "AlreadyPending";
             case RetireAcceptStatus::RejectedInvalid: return "RejectedInvalid";
             case RetireAcceptStatus::RejectedCapacity:return "RejectedCapacity";
+            case RetireAcceptStatus::RejectedUnavailable:return "RejectedUnavailable";
+            case RetireAcceptStatus::RejectedStale:   return "RejectedStale";
+            case RetireAcceptStatus::RejectedClosing: return "RejectedClosing";
         }
         return "Unknown";
     }
@@ -136,10 +141,13 @@ namespace hgl
         {
             Handle handle;
             void  *user = nullptr;
+            uint64 closing_serial = 0;
+            RetireExecuteStatus terminal = RetireExecuteStatus::Waiting;
         };
 
         ValueArray<Entry> records;
         ResourceUnloadAdmission admission;
+        ResourceDependencyGraph *graph = nullptr;
 
         uint32 capacity_limit = kDefaultCapacity;
         uint32 peak_pending   = 0;
@@ -161,12 +169,21 @@ namespace hgl
     public:
 
         ResourceRetireBook() = default;
+        ResourceRetireBook(const ResourceRetireBook &) = delete;
+        ResourceRetireBook &operator=(const ResourceRetireBook &) = delete;
 
-        /// 绑定依赖图；未绑定时依赖判定一律视为“未知”，不得据此放行。
+        /// 绑定依赖图；未绑定时不能受理退休请求。
         explicit ResourceRetireBook(ResourceDependencyGraph &graph)
-            : admission(graph) {}
+            : admission(graph), graph(&graph) {}
 
-        void Bind(ResourceDependencyGraph &graph) noexcept { admission.Bind(graph); }
+        bool Bind(ResourceDependencyGraph &dependency_graph) noexcept
+        {
+            if (graph && graph != &dependency_graph)
+                return false;
+            admission.Bind(dependency_graph);
+            graph = &dependency_graph;
+            return true;
+        }
 
         /// 可选地绑定唯一管理域；非空簿不能改变域，绑定不可撤销。
         bool BindDomain(const uint64 domain) noexcept
@@ -184,8 +201,8 @@ namespace hgl
         /**
          * 受理一条退休请求。
          *
-         * 成功受理后 `IsClosing(handle)` 为真，管理器必须拒绝为它发行新份额/新依赖；
-         * 已存在的依赖者可以继续工作并归还。受理不等于身份失效，也不等于释放。
+         * 成功受理后图内拒绝新依赖；管理器仍须拒绝新份额/借用。已存在的依赖者
+         * 可以继续工作并归还。受理不等于身份失效，也不等于释放。
          */
         RetireAcceptStatus Request(const Handle handle, void *user = nullptr)
         {
@@ -200,6 +217,9 @@ namespace hgl
                 ++stats.already_pending;
                 return RetireAcceptStatus::AlreadyPending;
             }
+
+            if (!graph)
+                return RetireAcceptStatus::RejectedUnavailable;
 
             if (static_cast<uint32>(records.GetCount()) >= capacity_limit)
             {
@@ -224,13 +244,45 @@ namespace hgl
 
             try
             {
-                records.Add(entry);
+                if (records.Add(entry) < 0)
+                {
+                    ++stats.rejected_capacity;
+                    return RetireAcceptStatus::RejectedCapacity;
+                }
             }
             catch (...)
             {
                 ++stats.rejected_capacity;
                 return RetireAcceptStatus::RejectedCapacity;
             }
+
+            uint64 closing_serial = 0;
+            const ResourceDependencyGraph::ClosingClaim claim =
+                graph->ClaimClosing(ResourceRef::Of(handle), closing_serial);
+            if (claim != ResourceDependencyGraph::ClosingClaim::Accepted)
+            {
+                records.Delete(records.GetCount() - 1, 1);
+                switch (claim)
+                {
+                    case ResourceDependencyGraph::ClosingClaim::AlreadyClosing:
+                        return RetireAcceptStatus::RejectedClosing;
+                    case ResourceDependencyGraph::ClosingClaim::Capacity:
+                        ++stats.rejected_capacity;
+                        return RetireAcceptStatus::RejectedCapacity;
+                    case ResourceDependencyGraph::ClosingClaim::Stale:
+                        return RetireAcceptStatus::RejectedStale;
+                    case ResourceDependencyGraph::ClosingClaim::Invalid:
+                        return RetireAcceptStatus::RejectedInvalid;
+                    case ResourceDependencyGraph::ClosingClaim::AuthorityUnavailable:
+                    case ResourceDependencyGraph::ClosingClaim::EvidenceUnavailable:
+                    case ResourceDependencyGraph::ClosingClaim::Closed:
+                        return RetireAcceptStatus::RejectedUnavailable;
+                    case ResourceDependencyGraph::ClosingClaim::Accepted:
+                        break;
+                }
+                return RetireAcceptStatus::RejectedUnavailable;
+            }
+            records[records.GetCount() - 1].closing_serial = closing_serial;
 
             ++stats.accepted;
 
@@ -259,7 +311,7 @@ namespace hgl
          * 顺序：
          *   ① 依赖身份级快照（条数 + 指纹）：仍有依赖者 ⇒ 保留，计 `WaitingDependents`；
          *   ② 调用执行器取得完成证据并尝试退休；
-         *   ③ `Retired` / `RejectedStale` 移除记录，`Waiting` 保留。
+         *   ③ 终态报告后复核身份失效；无法证明时保留记录且不重复调用执行器。
          *
          * 倒序遍历：删除当前项不影响尚未处理的项。
          * @return 本次真正执行成功的条数
@@ -281,35 +333,51 @@ namespace hgl
             {
                 const Handle handle = records[i].handle;
                 void *const user    = records[i].user;
+                const uint64 closing_serial = records[i].closing_serial;
 
-                // 依赖判定：身份级快照，能识别等量替换。未绑定图/快照失效 ⇒ 不可放行。
-                UnloadAdmission dependent_state = UnloadAdmission::InvalidTarget;
-                const ResourceDependencyGraph::DependencySet snapshot =
-                    admission.PrepareSet(ResourceRef::Of(handle), dependent_state);
-
-                if (!snapshot.valid)
+                RetireExecuteStatus result = records[i].terminal;
+                if (result == RetireExecuteStatus::Waiting)
                 {
-                    ++stats.waiting_unknown;
-                    continue;
-                }
+                    // 依赖判定：身份级快照，能识别等量替换。
+                    UnloadAdmission dependent_state = UnloadAdmission::InvalidTarget;
+                    const ResourceDependencyGraph::DependencySet snapshot =
+                        admission.PrepareSet(ResourceRef::Of(handle), dependent_state);
 
-                if (snapshot.count != 0)
-                {
-                    ++stats.waiting_dependents;
-                    continue;
-                }
+                    if (!snapshot.valid)
+                    {
+                        ++stats.waiting_unknown;
+                        continue;
+                    }
 
-                const RetireExecuteStatus result = execute(owner, handle, user);
+                    if (snapshot.count != 0)
+                    {
+                        ++stats.waiting_dependents;
+                        continue;
+                    }
+
+                    result = execute(owner, handle, user);
+                    records[i].terminal = result;
+                }
 
                 switch (result)
                 {
                     case RetireExecuteStatus::Retired:
+                        if (!graph->FinishClosing(ResourceRef::Of(handle), closing_serial))
+                        {
+                            ++stats.waiting_unknown;
+                            break;
+                        }
                         records.Delete(i, 1);
                         ++retired;
                         ++stats.executed;
                         break;
 
                     case RetireExecuteStatus::RejectedStale:
+                        if (!graph->FinishClosing(ResourceRef::Of(handle), closing_serial))
+                        {
+                            ++stats.waiting_unknown;
+                            break;
+                        }
                         records.Delete(i, 1);
                         ++stats.stale_removed;
                         break;
@@ -324,16 +392,35 @@ namespace hgl
         }
 
         /**
-         * 关闭期清账：移除全部记录并返回其数量。
-         *
-         * 记录被移除不等于资源已释放；调用方必须把返回值计入关闭报告，并说明
-         * 这些身份仍未完成退休，而不是报成功。
+         * 关闭期清账：只移除权威证明身份失效或域已关闭的记录。
+         * 返回移除数量；在世和无法判定的身份及其准入关闭仍保留。
          */
         uint32 Clear() noexcept
         {
-            const uint32 count = static_cast<uint32>(records.GetCount());
-            records.Clear();
-            return count;
+            uint32 removed = 0;
+            for (int i = records.GetCount() - 1; i >= 0; --i)
+            {
+                const Handle handle = records[i].handle;
+                ResourceDomainInfo domain;
+                if (!GetResourceDomainRegistry().Query(handle.Domain(), domain))
+                    continue;
+
+                bool stale = domain.state == ResourceDomainState::Closed;
+                if (domain.state == ResourceDomainState::Alive)
+                {
+                    const SharedPtr<ResourceAuthority> authority =
+                        GetResourceAuthorityDirectory().Find(handle.Domain());
+                    stale = authority && !authority->IsLiveRaw(handle.LowWord(), handle.HighWord());
+                }
+                if (!stale || !graph ||
+                    !graph->FinishClosing(ResourceRef::Of(handle), records[i].closing_serial))
+                    continue;
+
+                records.Delete(i, 1);
+                ++stats.stale_removed;
+                ++removed;
+            }
+            return removed;
         }
 
         bool SetCapacityLimitForTesting(const uint32 limit) noexcept

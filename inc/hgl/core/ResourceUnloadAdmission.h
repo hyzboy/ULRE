@@ -70,7 +70,13 @@ namespace hgl
                 return 0;
             }
 
-            const uint32 dependents = graph->DependentCount(target);
+            const ResourceDependencyGraph::DependencySet snapshot = graph->SnapshotDependents(target);
+            if (!snapshot.valid)
+            {
+                out_result = UnloadAdmission::InvalidTarget;
+                return 0;
+            }
+            const uint32 dependents = snapshot.count;
 
             out_result = dependents == 0 ? UnloadAdmission::Allowed
                                          : UnloadAdmission::BlockedByDependents;
@@ -89,7 +95,10 @@ namespace hgl
             if (!graph || !target.IsValid())
                 return UnloadAdmission::InvalidTarget;
 
-            const uint32 current = graph->DependentCount(target);
+            const ResourceDependencyGraph::DependencySet snapshot = graph->SnapshotDependents(target);
+            if (!snapshot.valid)
+                return UnloadAdmission::InvalidTarget;
+            const uint32 current = snapshot.count;
 
             if (current != prepared_dependents)
                 return UnloadAdmission::Revalidated;
@@ -154,7 +163,10 @@ namespace hgl
         /// 解除一条依赖后是否可重试：只剩 0 个依赖者才允许卸载。
         bool CanRetryAfterRelease(const ResourceRef target) const noexcept
         {
-            return graph && target.IsValid() && graph->DependentCount(target) == 0;
+            if (!graph || !target.IsValid())
+                return false;
+            const ResourceDependencyGraph::DependencySet snapshot = graph->SnapshotDependents(target);
+            return snapshot.valid && snapshot.count == 0;
         }
 
         /**

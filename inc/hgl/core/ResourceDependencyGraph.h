@@ -212,12 +212,17 @@ namespace hgl
         struct Stats
         {
             uint32 edge_count        = 0;
+            uint32 closing_count     = 0;
+            uint32 closing_unknown   = 0;
+            uint32 lost_dependencies = 0;
+            bool   lost_dependencies_overflow = false;
             uint64 total_added       = 0;
             uint64 total_removed     = 0;
             uint64 rejected_self     = 0;
             uint64 rejected_cycle    = 0;
             uint64 rejected_dead     = 0;   ///< 端点域不存在/已关闭、或具体槽位已失效
             uint64 rejected_policy   = 0;   ///< 跨设备/跨 world 且策略不允许
+            uint64 rejected_closing  = 0;   ///< 资源已进入退休准入关闭
             uint64 rejected_allocation = 0; ///< 边表扩容失败：失败不产生半条边
             uint64 rejected_closed   = 0;   ///< 图本身已关闭
             uint64 rejected_invalid  = 0;   ///< 句柄结构无效
@@ -251,6 +256,18 @@ namespace hgl
             bool   valid       = false;   ///< 目标结构有效且快照确实取自一次原子读
         };
 
+        enum class ClosingClaim : uint8
+        {
+            Accepted = 0,
+            AlreadyClosing,
+            Invalid,
+            AuthorityUnavailable,
+            EvidenceUnavailable,
+            Stale,
+            Closed,
+            Capacity,
+        };
+
     private:
 
         /// 环检测的三态结果：分配失败必须与「不成环」区分开，不能当成 false 放过。
@@ -271,6 +288,7 @@ namespace hgl
             Kind,
             Dead,
             Policy,
+            Closing,
         };
 
         /// 反向索引的一条链结点：指向权威边数组的下标 + 同桶下一条链。
@@ -284,6 +302,20 @@ namespace hgl
         static constexpr uint32 kReverseBucketCount = 1u << kReverseBucketBits;
 
         ValueArray<Edge> edges;
+
+        struct ClosingEntry
+        {
+            ResourceRef ref;
+            uint64 serial = 0;
+            bool evidence_lost = false;
+        };
+
+        ValueArray<ClosingEntry> closing_entries;
+        ValueArray<ResourceRef> lost_dependencies;
+        bool lost_dependencies_overflow = false;
+        uint32 lost_dependency_capacity = 4096;
+        uint64 next_closing_serial = 1;
+        uint32 closing_capacity = 4096;
 
         /// 串行化边界。只读查询也要持锁（它们会重建反向索引、累加诊断计数）。
         /// Windows 临界区 / pthread 互斥量的初始化都不走堆，构造仍保持零分配。
@@ -358,6 +390,98 @@ namespace hgl
         void LockBoundary() const noexcept { serial.Lock(); }
         void UnlockBoundary() const noexcept { serial.Unlock(); }
 
+        ClosingClaim ClaimClosing(const ResourceRef target, uint64 &out_serial)
+        {
+            out_serial = 0;
+            hgl::MutexLock lock(&serial);
+            if (closed)
+                return ClosingClaim::Closed;
+            if (!target.IsStructureValid())
+                return ClosingClaim::Invalid;
+            const SharedPtr<ResourceAuthority> authority =
+                GetResourceAuthorityDirectory().Find(target.high);
+            if (!authority)
+                return ClosingClaim::AuthorityUnavailable;
+            if (authority->Kind() != target.Kind() ||
+                !authority->IsLiveRaw(target.low, target.high))
+                return ClosingClaim::Stale;
+            if (lost_dependencies_overflow)
+                return ClosingClaim::EvidenceUnavailable;
+            for (int i = 0; i < lost_dependencies.GetCount(); ++i)
+                if (lost_dependencies[i] == target)
+                    return ClosingClaim::EvidenceUnavailable;
+            for (int i = 0; i < closing_entries.GetCount(); ++i)
+                if (closing_entries[i].ref == target)
+                    return ClosingClaim::AlreadyClosing;
+            if (static_cast<uint32>(closing_entries.GetCount()) >= closing_capacity ||
+                next_closing_serial == UINT64_MAX)
+                return ClosingClaim::Capacity;
+
+            try
+            {
+                closing_entries.Reserve(closing_entries.GetCount() + 1);
+                ClosingEntry entry;
+                entry.ref = target;
+                entry.serial = next_closing_serial;
+                if (closing_entries.Add(entry) < 0)
+                    return ClosingClaim::Capacity;
+            }
+            catch (...)
+            {
+                return ClosingClaim::Capacity;
+            }
+            out_serial = next_closing_serial++;
+            return ClosingClaim::Accepted;
+        }
+
+        /// 仅在真实退休或身份失效后撤销此份准入关闭。
+        bool FinishClosing(const ResourceRef target, const uint64 claim_serial) noexcept
+        {
+            hgl::MutexLock lock(&serial);
+            if (claim_serial == 0)
+                return false;
+            ResourceDomainInfo domain;
+            if (!GetResourceDomainRegistry().Query(target.high, domain))
+                return false;
+            if (domain.state != ResourceDomainState::Closed)
+            {
+                if (domain.state != ResourceDomainState::Alive)
+                    return false;
+                const SharedPtr<ResourceAuthority> authority =
+                    GetResourceAuthorityDirectory().Find(target.high);
+                if (!authority || authority->Kind() != target.Kind() ||
+                    authority->IsLiveRaw(target.low, target.high))
+                    return false;
+            }
+            for (int i = 0; i < closing_entries.GetCount(); ++i)
+            {
+                if (closing_entries[i].ref == target && closing_entries[i].serial == claim_serial)
+                {
+                    closing_entries.Delete(i);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        bool SetClosingCapacityForTesting(const uint32 limit) noexcept
+        {
+            hgl::MutexLock lock(&serial);
+            if (limit < static_cast<uint32>(closing_entries.GetCount()))
+                return false;
+            closing_capacity = limit;
+            return true;
+        }
+
+        bool SetLostDependencyCapacityForTesting(const uint32 limit) noexcept
+        {
+            hgl::MutexLock lock(&serial);
+            if (limit < static_cast<uint32>(lost_dependencies.GetCount()))
+                return false;
+            lost_dependency_capacity = limit;
+            return true;
+        }
+
         /**
          * 取某个被依赖方的身份级依赖快照（一次持锁内完成，零分配）。
          *
@@ -371,6 +495,18 @@ namespace hgl
                 return out;
 
             hgl::MutexLock lock(&serial);
+
+            if (closed)
+                return out;
+
+            if (lost_dependencies_overflow)
+                return out;
+            for (int i = 0; i < lost_dependencies.GetCount(); ++i)
+                if (lost_dependencies[i] == dependency)
+                    return out;
+            for (int i = 0; i < closing_entries.GetCount(); ++i)
+                if (closing_entries[i].ref == dependency && closing_entries[i].evidence_lost)
+                    return out;
 
             for (int i = 0; i < edges.GetCount(); ++i)
             {
@@ -790,6 +926,7 @@ namespace hgl
                 if (edges[i].dependency.high != domain)
                     continue;
 
+                MarkClosingEvidenceLost(edges[i].dependency);
                 stale += edges[i].leases;
                 edges.Delete(i);
                 ++removed;
@@ -830,6 +967,8 @@ namespace hgl
                 if (edges[i].dependent != dependent)
                     continue;
 
+                if (edges[i].leases != 0)
+                    MarkClosingEvidenceLost(edges[i].dependency);
                 stale += edges[i].leases;
                 edges.Delete(i);
                 ++removed;
@@ -861,6 +1000,7 @@ namespace hgl
                 if (edges[i].dependency != dependency)
                     continue;
 
+                MarkClosingEvidenceLost(edges[i].dependency);
                 stale += edges[i].leases;
                 edges.Delete(i);
                 ++removed;
@@ -970,6 +1110,13 @@ namespace hgl
 
             Stats snapshot = stats;
             snapshot.edge_count = static_cast<uint32>(edges.GetCount());
+            snapshot.closing_count = static_cast<uint32>(closing_entries.GetCount());
+            snapshot.closing_unknown = 0;
+            snapshot.lost_dependencies = static_cast<uint32>(lost_dependencies.GetCount());
+            snapshot.lost_dependencies_overflow = lost_dependencies_overflow;
+            for (int i = 0; i < closing_entries.GetCount(); ++i)
+                if (closing_entries[i].evidence_lost)
+                    ++snapshot.closing_unknown;
             return snapshot;
         }
 
@@ -1022,8 +1169,61 @@ namespace hgl
             return total;
         }
 
+        void MarkClosingEvidenceLost(const ResourceRef dependency) noexcept
+        {
+            for (int i = 0; i < closing_entries.GetCount(); ++i)
+                if (closing_entries[i].ref == dependency)
+                {
+                    closing_entries[i].evidence_lost = true;
+                    return;
+                }
+
+            if (lost_dependencies_overflow)
+                return;
+            for (int i = 0; i < lost_dependencies.GetCount(); ++i)
+                if (lost_dependencies[i] == dependency)
+                    return;
+
+            if (static_cast<uint32>(lost_dependencies.GetCount()) >= lost_dependency_capacity)
+            {
+                for (int i = lost_dependencies.GetCount() - 1; i >= 0; --i)
+                {
+                    const ResourceRef ref = lost_dependencies[i];
+                    ResourceDomainInfo domain;
+                    if (!GetResourceDomainRegistry().Query(ref.high, domain))
+                        continue;
+                    bool stale = domain.state == ResourceDomainState::Closed;
+                    if (domain.state == ResourceDomainState::Alive)
+                    {
+                        const SharedPtr<ResourceAuthority> authority =
+                            GetResourceAuthorityDirectory().Find(ref.high);
+                        stale = authority && authority->Kind() == ref.Kind() &&
+                            !authority->IsLiveRaw(ref.low, ref.high);
+                    }
+                    if (stale)
+                        lost_dependencies.Delete(i);
+                }
+            }
+            if (static_cast<uint32>(lost_dependencies.GetCount()) >= lost_dependency_capacity)
+            {
+                lost_dependencies_overflow = true;
+                return;
+            }
+            try
+            {
+                if (lost_dependencies.Add(dependency) < 0)
+                    lost_dependencies_overflow = true;
+            }
+            catch (...)
+            {
+                lost_dependencies_overflow = true;
+            }
+        }
+
         void ClearUnlocked() noexcept
         {
+            for (int i = 0; i < edges.GetCount(); ++i)
+                MarkClosingEvidenceLost(edges[i].dependency);
             edges.Clear();
             stats.edge_count = 0;
             OnEdgesChanged();
@@ -1537,6 +1737,10 @@ namespace hgl
             if (!dependent.HasDefinedKind() || !dependency.HasDefinedKind())
                 return EdgePrecheck::Kind;
 
+            for (int i = 0; i < closing_entries.GetCount(); ++i)
+                if (closing_entries[i].ref == dependency || closing_entries[i].ref == dependent)
+                    return EdgePrecheck::Closing;
+
             // 先按句柄自带的域 id 取域，再校验句柄自称的 kind 与域一致：不一致就是
             // 拿错了域的句柄。这一步必须在探活之前——探活本身是按 kind 路由的，
             // 用一个伪造的 kind 去探活只会得到「不存在」，把误用报成资源已死。
@@ -1573,6 +1777,7 @@ namespace hgl
                 case EdgePrecheck::Kind:    ++stats.rejected_kind;    break;
                 case EdgePrecheck::Dead:    ++stats.rejected_dead;    break;
                 case EdgePrecheck::Policy:  ++stats.rejected_policy;  break;
+                case EdgePrecheck::Closing: ++stats.rejected_closing; break;
                 default: break;
             }
         }
