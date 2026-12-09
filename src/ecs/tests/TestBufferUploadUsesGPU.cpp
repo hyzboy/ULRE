@@ -656,6 +656,42 @@ namespace
     }
 
     /**
+     * 绕过 IndexBuffer 包装层、直接写它的 staged source，也必须让所有者镜像失效。
+     * 这是 `GetGPUBuffer()->Write(...)` 这条真实调用路径的权威来源。
+     */
+    bool RunStagedSourceWriteAuthority(Fixture &f)
+    {
+        uint32_t pattern[kIndexCount];
+        FillPattern(pattern, 4321u);
+
+        IndexBuffer *ibo = f.device->CreateIBO(ObjectNameBuilder("ContentBypass"),
+                                               IndexType::U32, kIndexCount, pattern,
+                                               BufferAllocPolicy::CPUVisible);
+
+        if (!Check(ibo != nullptr, "绕过包装层轮 IBO 必须创建成功"))
+            return false;
+
+        if (!Check(ibo->GetGPUBuffer() != nullptr,
+                   "前置：CPUVisible IBO 必须带 staged source"))
+        {
+            delete ibo;
+            return false;
+        }
+
+        Check(ibo->CaptureContent(pattern, kBytes, ibo->GetContentSource().NextVersion()),
+              "前置：必须能捕获镜像");
+        Check(ibo->GetContentSource().HasLatestContent(), "前置：镜像必须有效");
+
+        Check(ibo->GetGPUBuffer()->Write(pattern, 0, kBytes),
+              "直接写 staged source 必须成功");
+        Check(!ibo->GetContentSource().HasLatestContent(),
+              "直接写 staged source 后所有者镜像必须失效");
+
+        delete ibo;
+        return true;
+    }
+
+    /**
      * 一条 staging 被多个上传任务共享：每个子任务各有真实凭据、各自恰好一次回调，
      * staging 预算要等**全部**子任务完成才归零。任何一个子任务被当成“整体完成”
      * 都会让调用方提前回收源（或让另外两个任务写到已释放的目标）。
@@ -804,6 +840,8 @@ int main()
 
         Check(RunDeviceBufferWriteAuthority(f),
               "DeviceBuffer 写入/映射必须让内容镜像失效");
+        Check(RunStagedSourceWriteAuthority(f),
+              "直接写 staged source 必须让所有者镜像失效");
         Check(RunImmediateRound(f, upload), "Immediate 同步路径必须闭环并交接证据");
         Check(RunIboRound(f, upload), "真实几何 IBO 目标必须被生产上传真的写入");
         Check(RunSharedStagingRound(f, upload),

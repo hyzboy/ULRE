@@ -145,6 +145,14 @@ protected:
 
     BufferOwner(VkDevice d, const DeviceBufferData &b) : device(d), buf(b) {}
 
+private:
+
+    static void OnStagedContentWritten(void *user) noexcept
+    {
+        if (user)
+            static_cast<BufferOwner *>(user)->InvalidateContent();
+    }
+
 public:
 
     virtual ~BufferOwner();
@@ -156,7 +164,22 @@ public:
     const   VkDescriptorBufferInfo     *GetBufferInfo() const { return &buf.info; }
             VkDeviceSize                GetSize      () const { return buf.info.range; }
 
-    void        SetStagedSource(IGPUBuffer *s)  { staged_source = s; }
+    /**
+     * 绑定上传实现，并注册「真实写入」通知：经 staged source 的 Write/Map/
+     * MarkDirty 都会让本载荷的内容镜像失效，避免绕过包装层直接写入后仍宣称
+     * 镜像是最新内容。
+     */
+    void        SetStagedSource(IGPUBuffer *s)
+    {
+        if (staged_source && staged_source != s)
+            staged_source->SetContentWrittenHook(nullptr, nullptr);
+
+        staged_source = s;
+
+        if (staged_source)
+            staged_source->SetContentWrittenHook(&OnStagedContentWritten, this);
+    }
+
     IGPUBuffer *GetStagedSource()         const { return staged_source; }
 
     IGPUBuffer       *GetGPUBuffer()       { return staged_source; }

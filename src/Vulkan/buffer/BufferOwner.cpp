@@ -13,6 +13,9 @@ BufferOwner::~BufferOwner()
 
     if(staged_source)
     {
+        // 先摘掉回指通知：staged source 的析构不得回调正在销毁的所有者。
+        staged_source->SetContentWrittenHook(nullptr, nullptr);
+
         // StagedBuffer or ReBarBuffer owns device_buffer and device_memory — it cleans them up.
         delete staged_source;
         staged_source = nullptr;

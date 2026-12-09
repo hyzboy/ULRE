@@ -75,7 +75,13 @@ void * StagedBuffer::Map()
 
     mapped_offset = 0;
     mapped_size   = buffer_size;
-    return staging_memory->Map();
+
+    void *ptr = staging_memory->Map();
+
+    if (ptr)
+        NotifyContentWritten();
+
+    return ptr;
 }
 
 void * StagedBuffer::Map(VkDeviceSize offset, VkDeviceSize size)
@@ -85,7 +91,13 @@ void * StagedBuffer::Map(VkDeviceSize offset, VkDeviceSize size)
 
     mapped_offset = offset;
     mapped_size   = size;
-    return staging_memory->Map(offset, size);
+
+    void *ptr = staging_memory->Map(offset, size);
+
+    if (ptr)
+        NotifyContentWritten();
+
+    return ptr;
 }
 
 void StagedBuffer::Unmap()
@@ -102,11 +114,13 @@ void StagedBuffer::Unmap()
 void StagedBuffer::MarkDirty(VkDeviceSize offset, VkDeviceSize size)
 {
     TrackDirtyRange(buffer_size, offset, size);
+    NotifyContentWritten();
 }
 
 void StagedBuffer::MarkDirtyRanges(const DirtyRange *ranges, size_t count)
 {
     TrackDirtyRanges(buffer_size, ranges, count);
+    NotifyContentWritten();
 }
 
 void StagedBuffer::CopyToDevice(VkCommandBuffer cmd)

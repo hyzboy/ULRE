@@ -52,12 +52,22 @@ public:
 
     bool Write(const void *data, VkDeviceSize offset, VkDeviceSize size) override
     {
-        return memory ? memory->Write(data, offset, size) : false;
+        const bool ok = memory ? memory->Write(data, offset, size) : false;
+
+        if (ok)
+            NotifyContentWritten();     // 真实字节已变：所有者镜像必须失效
+
+        return ok;
     }
 
     void *Map(VkDeviceSize offset, VkDeviceSize size) override
     {
-        return memory ? memory->Map(offset, size) : nullptr;
+        void *ptr = memory ? memory->Map(offset, size) : nullptr;
+
+        if (ptr)
+            NotifyContentWritten();     // 映射后可能被写
+
+        return ptr;
     }
 
     void Unmap() override

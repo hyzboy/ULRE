@@ -44,6 +44,25 @@ protected:
     explicit IGPUBuffer(const std::string &name) : buffer_name(name) {}
 
 protected:
+    /// 真实写入/标脏发生后通知所有者（例如让 CPU 内容镜像失效）。
+    using ContentWrittenHook = void (*)(void *user);
+
+    ContentWrittenHook content_written_hook = nullptr;
+    void *              content_written_user = nullptr;
+
+    /**
+     * 由派生类的**真实写入路径**调用：Map 成功、Write 成功、MarkDirty。
+     *
+     * 不在这里判断“是否外部写入”——所有能改变字节的入口都必须通知，
+     * 否则所有者的镜像会静默变成陈旧内容。
+     */
+    void NotifyContentWritten() noexcept
+    {
+        if (content_written_hook)
+            content_written_hook(content_written_user);
+    }
+
+protected:
     bool tracked_dirty = false;
     VkDeviceSize tracked_dirty_offset = 0;
     VkDeviceSize tracked_dirty_size = 0;
@@ -144,6 +163,13 @@ public:
     virtual ~IGPUBuffer() = default;
 
     const std::string &GetBufferName() const { return buffer_name; }
+
+    /// 设置写入通知（BufferOwner 用来让内容镜像失效）。user 必须在清除前有效。
+    void SetContentWrittenHook(ContentWrittenHook hook, void *user) noexcept
+    {
+        content_written_hook = hook;
+        content_written_user = user;
+    }
 
     // 写入数据（开发者调用）
     virtual bool   Write  (const void *data, VkDeviceSize offset, VkDeviceSize size) = 0;
