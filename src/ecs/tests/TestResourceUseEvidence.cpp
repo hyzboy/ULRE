@@ -210,6 +210,40 @@ namespace
         Check(evidence.Query(oracle) == UseEvidenceState::Empty, "E7 修剪后必须回到 Empty");
     }
 
+    void TestUnprovenRemoval()
+    {
+        MapOracle oracle;
+        ResourceUseEvidence evidence;
+        const GpuSubmissionToken first = MakeToken(42, 1);
+        const GpuSubmissionToken second = MakeToken(43, 1);
+        Check(evidence.Add(first) && evidence.Add(second), "前置：记录两条证据");
+
+        oracle.Set(42, 1, SubmissionCompletion::Complete);
+        oracle.Set(43, 1, SubmissionCompletion::Pending);
+        Check(!evidence.Remove(second, oracle), "未完成证据不得删除");
+        Check(!evidence.Clear(oracle), "仍有未完成证据时不得清空");
+        Check(evidence.Count() == 2, "拒绝删除和清空必须保留全部证据");
+
+        oracle.Set(43, 1, SubmissionCompletion::Unknown);
+        Check(!evidence.Remove(second, oracle), "未知证据不得删除");
+        Check(!evidence.Clear(oracle), "存在未知证据时不得清空");
+        Check(evidence.Count() == 2, "未知状态必须保留全部证据");
+
+        Check(evidence.Remove(first, oracle), "已完成证据可以单独删除");
+        Check(evidence.Count() == 1 && evidence.Has(second), "只删除已证明证据");
+        oracle.Set(43, 1, SubmissionCompletion::Complete);
+        Check(evidence.Clear(oracle), "全部完成时可以清空");
+        Check(evidence.Count() == 0, "清空后不得残留证据");
+        Check(evidence.Clear(oracle), "空集合清空必须幂等");
+
+        Check(evidence.Add(MakeToken(44, 1, 3)) &&
+              evidence.Add(MakeToken(45, 1, 4)), "前置：记录跨代际证据");
+        oracle.Set(44, 1, SubmissionCompletion::Complete);
+        oracle.Set(45, 1, SubmissionCompletion::Complete);
+        Check(!evidence.Clear(oracle), "跨代际汇合未知时不得清空");
+        Check(evidence.Count() == 2, "跨代际拒绝不得丢失证据");
+    }
+
     // ── E8/E9：无帧收敛与可靠退休组合 ───────────────────────────────────
     struct PumpCtx
     {
@@ -292,6 +326,7 @@ int main()
     TestDeviceGenerationMismatch();
     TestRejectionsAndDedup();
     TestPruneOnlyWhenComplete();
+    TestUnprovenRemoval();
     TestNoFrameConvergence();
 
     if (g_failed != 0)

@@ -130,7 +130,7 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 - `Add` 只接受有效 token，按 (queue_instance, device_generation, submit_serial) 去重；容量/无效 token 拒绝且不改变已有证据。
 - `Query(oracle)` 的优先级为 Empty → Unknown（跨代际或 oracle 判 Unknown）→ Pending → Complete；仅 `Complete` 允许回收。
 - 不使用某队列水位代表另一条队列；不组装 token、不等待 GPU、不读回。
-- `PruneProven` 只在全部完成时生效；`Visit` 供诊断。
+- `Remove` 必须用 oracle 证明该条记录完成；`Clear` 和 `PruneProven` 必须证明全部完成（空集合可幂等清空）。Pending、Unknown 和跨代际汇合未知时保留相关记录；`Visit` 供诊断。
 - 与 `ResourceRetireBook` 组合即为无帧收敛路径：每轮泵动查询证据，Pending/Unknown 保留记录，Complete 后恰好退休一次。
 - 门禁为 `TestResourceUseEvidence`；现有 `FrameSubmission`/`ResourceUseSet` 仍是命令单元级的权威，本组件只做资源级汇合，不复制其状态。
 

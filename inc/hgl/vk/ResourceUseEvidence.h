@@ -107,6 +107,9 @@ namespace hgl::graph
         explicit ResourceUseEvidence(const uint32 capacity)
             : capacity_limit(capacity == 0 ? kDefaultCapacity : capacity) {}
 
+        ResourceUseEvidence(const ResourceUseEvidence &) = delete;
+        ResourceUseEvidence &operator=(const ResourceUseEvidence &) = delete;
+
         /**
          * 记录一次提交。
          *
@@ -160,12 +163,15 @@ namespace hgl::graph
             return true;
         }
 
-        /// 已证明完成后的证据可以摘除（只影响后续查询，不改变已完成的结论归属）。
-        bool Remove(const GpuSubmissionToken &token)
+        /// 仅在 oracle 证明该条提交完成后摘除，Pending/Unknown 必须保留。
+        bool Remove(const GpuSubmissionToken &token, const SubmissionCompletionOracle &oracle)
         {
             const int index = Find(token);
 
             if (index < 0)
+                return false;
+
+            if (oracle.Query(entries[index].token) != SubmissionCompletion::Complete)
                 return false;
 
             entries.Delete(index, 1);
@@ -177,7 +183,17 @@ namespace hgl::graph
 
         uint32 Count() const noexcept { return static_cast<uint32>(entries.GetCount()); }
 
-        void Clear() noexcept { entries.Clear(); }
+        /// 仅在全部证据已证明完成或集合为空时清空。
+        bool Clear(const SubmissionCompletionOracle &oracle)
+        {
+            const UseEvidenceState state = Query(oracle);
+            if (state != UseEvidenceState::Complete && state != UseEvidenceState::Empty)
+                return false;
+
+            stats.removed += static_cast<uint32>(entries.GetCount());
+            entries.Clear();
+            return true;
+        }
 
         /**
          * 汇合当前全部证据。
