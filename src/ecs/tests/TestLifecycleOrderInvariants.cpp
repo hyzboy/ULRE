@@ -147,6 +147,31 @@ namespace
               "注册表头文件必须保留「不得再交给 GeometryManager::Add」的契约说明"
               "（这是双重所有权的权威出处）");
     }
+    // ── 4. 管线槽位唯一性：同一包装对象绝不允许登记两次 ────────────────────
+    void TestPipelineSlotRegistrationGuardedByOwnership()
+    {
+        AnsiString src;
+        if (!Check(ReadSource(OS_TEXT("src/Vulkan/VKRenderPass.cpp"), src), "读取 VKRenderPass.cpp"))
+            return;
+
+        // 登记前必须先用既有身份判据挡一次：`CreatePipeline` 的「同 VkPipeline 复用」
+        // 分支会把已登记的包装对象交回来，重复登记 ⇒ 析构时同一指针 delete 两次。
+        CheckOrderInSlice(src,
+                          "Pipeline *p = CreatePipeline(",
+                          "const auto pipeline_handle = tx.Commit();",
+                          "if(HandleOfPipeline(p).IsValid())",
+                          "tx.PrepareUnnamed(pipeline_slots,p)",
+                          "RenderPass::CreatePipelineForProgram：登记槽位前必须先确认包装对象尚无身份"
+                          "（重复登记 = 析构二次删除，MaterialErrorFallback 关闭期 AV）");
+
+        // 析构侧兜底：去重判据必须出现在 delete 之前。
+        CheckOrderInSlice(src,
+                          "RenderPass::~RenderPass()",
+                          "Pipelines cleared",
+                          "duplicate",
+                          "delete alive[i];",
+                          "~RenderPass：移交载荷必须先做重复判据再销毁（否则堆毒指针进 delete）");
+    }
 }//namespace
 
 int main()
@@ -156,6 +181,7 @@ int main()
     TestEcsClearEntitiesBeforeShutdownSystems();
     TestTextureClockUnboundBeforeQueueClear();
     TestGeometryRegistryOwnershipContract();
+    TestPipelineSlotRegistrationGuardedByOwnership();
 
     GLogInfo(u8"=== TestLifecycleOrderInvariants: %d 通过, %d 失败 ===", g_passed, g_failed);
 
