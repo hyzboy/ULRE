@@ -376,8 +376,8 @@ namespace hgl::asset
          * 请求取消或取消后回收。
          *
          * `IoWriting → CancelPending`（仍不可回收，重复取消幂等）；
-         * `CallbackDispatched/UploadOwned → Cancelled`；`GpuInFlight` 一律
-         * `Illegal`：必须先取得 GPU 完成证据。
+         * `CallbackDispatched → Cancelled`；`UploadOwned` 与 `GpuInFlight` 一律
+         * `Illegal`：所有权已交给上传作业 / 提交在飞，handler 不得单方面回收。
          */
         StagingHandoffResult Cancel(const uint64 id)
         {
@@ -397,16 +397,16 @@ namespace hgl::asset
             if (entry.phase == StagingPhase::CancelPending)
                 return StagingHandoffResult::Ok;
 
-            if (entry.phase == StagingPhase::GpuInFlight)
-            {
-                ++stats.rejected_illegal;
-                return StagingHandoffResult::Illegal;
-            }
-
             if (entry.phase == StagingPhase::IoWriting)
             {
                 entry.phase = StagingPhase::CancelPending;
                 return StagingHandoffResult::Ok;
+            }
+
+            if (entry.phase != StagingPhase::CallbackDispatched)
+            {
+                ++stats.rejected_illegal;
+                return StagingHandoffResult::Illegal;
             }
 
             entry.phase = StagingPhase::Cancelled;

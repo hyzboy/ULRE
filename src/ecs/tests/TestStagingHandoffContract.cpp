@@ -387,6 +387,22 @@ namespace
         oracle.state = SubmissionCompletion::Complete;
         Check(ledger.CompleteGpu(2, oracle) == StagingHandoffResult::Ok, "S4 完成证据到位后必须可完成");
         Check(ledger.CanReclaim(2), "S4 完成后必须可回收");
+
+        // S9：所有权已交给上传作业后，handler 不得单方面回收。
+        Check(ledger.Begin(3, 96) == StagingHandoffResult::Ok, "S9 前置：登记必须成功");
+        Check(ledger.IoDone(3) == StagingHandoffResult::Ok, "S9 前置：IO 必须结束");
+        Check(ledger.Cancel(3) == StagingHandoffResult::Ok &&
+              ledger.PhaseOf(3) == StagingPhase::Cancelled,
+              "S9 回调派发后 handler 仍可回收");
+        Check(ledger.Begin(4, 96) == StagingHandoffResult::Ok, "S9 前置：登记第二条");
+        Check(ledger.IoDone(4) == StagingHandoffResult::Ok, "S9 前置：IO 必须结束");
+        Check(ledger.HandOff(4) == StagingHandoffResult::Ok, "S9 前置：必须可移交上传");
+        Check(ledger.Cancel(4) == StagingHandoffResult::Illegal,
+              "S9 移交上传后 handler 不得取消");
+        Check(ledger.PhaseOf(4) == StagingPhase::UploadOwned && !ledger.CanReclaim(4),
+              "S9 拒绝取消不得把上传中的 staging 变成可回收");
+        Check(ledger.Complete(4) == StagingHandoffResult::Ok && ledger.CanReclaim(4),
+              "S9 上传作业完成后才可回收");
     }
 
     // ── S6/S7：容量与泄漏对账 ───────────────────────────────────────────
