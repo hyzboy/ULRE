@@ -620,6 +620,9 @@ add_ecs_test(TestStagingHandoffContract tests/TestStagingHandoffContract.cpp)
 # 驻留与内容版本（阶段 B06）：CPU/GPU 正交状态、可重建与有损卸载判定。
 add_ulre_unit_test(TestResourceResidency tests/TestResourceResidency.cpp)
 
+# 生命周期快照（阶段 B07）：字段掩码、覆盖度、截断与证据统计。
+add_ulre_unit_test(TestResourceLifecycleSnapshot tests/TestResourceLifecycleSnapshot.cpp)
+
 # 唯一销毁授权（R2-2）：受管载荷在创建失败/替换/Clear/析构每条路径恰好销毁一次。
 add_ecs_test(TestManagedResource tests/TestManagedResource.cpp)
 
@@ -2118,6 +2121,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestResourceResidency
         PROPERTIES LABELS "ecs;resource_handle;residency" TIMEOUT 120)
+
+    # 生命周期快照（阶段 B07）
+    add_test(
+        NAME TestResourceLifecycleSnapshot
+        COMMAND TestResourceLifecycleSnapshot)
+    set_tests_properties(
+        TestResourceLifecycleSnapshot
+        PROPERTIES LABELS "ecs;resource_handle;snapshot" TIMEOUT 120)
 
     # 持久依赖图（R2-2）
     add_test(

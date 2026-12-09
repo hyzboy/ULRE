@@ -100,7 +100,7 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 | 无后续帧关闭泵 | 设备/上下文关闭贡献者与资产/缓冲泵已存在，关闭期有有界循环；B04 以 `ResourceUseEvidence` 证明“只重复泵动即可随证据推进收敛”，不新增帧驱动 | B04 完成，关闭对账见 B09 |
 | staging 终态归因 | **B05 已提供** `StagingHandoffLedger` 与真实直读门禁，分别观测 IO 写入、回调派发、上传接管、GPU 在飞与终态；历史残留根因尚未复现 | B05 完成（门禁），根因定位待真机接线 |
 | CPU/GPU 驻留与内容版本 | **B06 已提供** `ResourceResidency`：CPU/GPU 正交状态、重建能力、源/镜像/载荷版本与有损判定；具体资源尚未接入 | B06 完成，接线见 B08 |
-| 统一诊断快照 | 账本与来源账本存在，字段不含生命周期/驻留/阻塞覆盖度 | B07 |
+| 统一诊断快照 | **B07 已提供** `ResourceLifecycleSnapshotBuilder`：逐资源行、字段掩码、数据源覆盖度、截断与证据统计；完整协议/UI 留阶段 E | B07 完成，接线见 B08 |
 
 ### 6.1 B02 共享份额组件
 
@@ -162,6 +162,18 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 - GPU 卸载：镜像可信（且未脏）或源可重建才无损；否则 `WouldLoseData`，只有显式 `allow_lossy` 才放行；卸载后载荷版本归零。
 - 非法迁移一律先判断后修改，测试以描述全字段比对拒绝无副作用。
 - 门禁为 `TestResourceResidency`；真实资源的驻留接线与 Buffer 卸载/恢复试点属于阶段 C。
+
+### 6.6 B07 生命周期快照组件
+
+`inc\hgl\core\ResourceLifecycleSnapshot.h` 新增 `ResourceLifecycleSnapshotBuilder`：
+
+- 行内以 `SnapshotField` 位掩码声明“真的观测到”的字段；未观测不得被读成 0 = 没有。
+- 每个数据源（生命周期/驻留/持有/借用/依赖/退休/证据/字节）有独立 `SnapshotCoverage`；只有全部 `Complete` 且无截断时 `IsComplete()` 为真。
+- 容量固定，超限显式计入 `rows_truncated`；不伪装已采集。
+- 聚合退休行、证据 Pending/Unknown、阻塞行、持有与依赖合计；`Describe` 输出覆盖度与截断标记。
+- 字节保留 `bytes_estimated`，估算不冒充显存实测；不触发 GPU 等待或读回。
+- 与 `ResourceTelemetryLedger` 互补（账本按 kind 聚合，快照逐资源记录可行动状态）。
+- 门禁为 `TestResourceLifecycleSnapshot`，并与 B02/B03 组件组合验证；DebugBridge 协议与 `ulre-render` 展示属于阶段 E。
 
 ## 7. 禁止的兼容写法
 
