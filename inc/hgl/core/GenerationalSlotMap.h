@@ -323,6 +323,12 @@ namespace hgl
             return RegisterAuthority();
         }
 
+        /// 安装借用归还钩子（转发到本表的控制存储）。
+        void SetBorrowReturnHook(typename Store::BorrowReturnHook hook, void *user) noexcept
+        {
+            store->SetBorrowReturnHook(hook, user);
+        }
+
         uint64 GetDomain() const noexcept { return store->GetDomain(); }
 
         /**

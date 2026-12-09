@@ -82,6 +82,9 @@ namespace hgl
 
         using Handle = ResourceHandle<Tag>;
 
+        /// 借用归还钩子：最后一份借用归还且载荷已交回推迟表时调用。
+        using BorrowReturnHook = void (*)(void *user);
+
         /// 只读统计快照（供 `ResourceTelemetryLedger` 采集）
         struct Stats
         {
@@ -178,6 +181,11 @@ namespace hgl
         bool inject_free_reserve_failure = false;
         bool inject_pending_reserve_failure = false;
 
+        /// 最后一份借用归还并交出载荷时调用（在归还线程执行，不得分配）。
+        /// 用于让所有者在「借用归还」这一事实发生时立即收割，不依赖后续帧。
+        BorrowReturnHook borrow_return_hook = nullptr;
+        void *borrow_return_user = nullptr;
+
         mutable Stats stats;
 
         /**
@@ -234,6 +242,18 @@ namespace hgl
         bool IsTableAlive() const noexcept
         {
             return table_lifetime_open.load(std::memory_order_acquire);
+        }
+
+        /**
+         * 设置借用归还钩子（owner 线程安装；在所有者的收割入口里执行）。
+         *
+         * 只表达「最后一份借用已归还、载荷进入推迟表」这一事实，不授予延迟释放
+         * 语义：钩子返回后载荷仍可能留在推迟表里（钩子可拒绝回收）。
+         */
+        void SetBorrowReturnHook(BorrowReturnHook hook, void *user) noexcept
+        {
+            borrow_return_hook = hook;
+            borrow_return_user = user;
         }
 
         bool BindDomain(const uint64 domain_id) noexcept
@@ -782,7 +802,13 @@ namespace hgl
                 --stats.borrowed_count;
 
             if (slot->borrow_count == 0 && slot->release_pending)
+            {
                 CompletePendingRelease(*slot, handle.Index());
+
+                // 载荷已交回推迟表：通知所有者立即收割（无后续帧也能收敛）。
+                if (borrow_return_hook)
+                    borrow_return_hook(borrow_return_user);
+            }
 
             return true;
         }

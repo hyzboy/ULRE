@@ -22,6 +22,8 @@ namespace hgl::graph
      */
     namespace
     {
+        void OnFontBorrowReturned(void *);
+
         struct FontSourceCache
         {
             FontSourceSlotMap                    slots;
@@ -54,6 +56,9 @@ namespace hgl::graph
 
                 slots.BindDomain(GetResourceDomainRegistry().Allocate(
                     ResourceDomainDesc::CpuOnly(ResourceKind::Font)));
+
+                // 借用归还即触发收割，使推迟载荷无需等待后续帧。
+                slots.SetBorrowReturnHook(OnFontBorrowReturned, nullptr);
 
                 domain_bound = true;
             }
@@ -120,6 +125,12 @@ namespace hgl::graph
         {
             static FontRetireState *state = new FontRetireState();
             return *state;
+        }
+
+        /// 借用归还即收割：字体载荷不依赖后续帧或显式泵。
+        void OnFontBorrowReturned(void *)
+        {
+            DrainFontSourceDestroy();
         }
     }//namespace
 

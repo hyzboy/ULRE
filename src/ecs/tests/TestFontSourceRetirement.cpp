@@ -94,6 +94,43 @@ namespace
         CloseFontSourceCache();
     }
 
+    void TestBorrowReturnDrainsImmediately()
+    {
+        constexpr const os_char *kFont = OS_TEXT("微软雅黑");
+        constexpr uint32 kSize = 34;
+
+        CloseFontSourceCache();
+
+        const FontHandle handle = AcquireFontSourceHandle(Font(kFont, 0, kSize));
+
+        if (!handle.IsValid())
+        {
+            g_skipped = true;
+            GLogWarning(u8"R10 跳过：本机无法创建测试字体（%ls %u）", kFont, kSize);
+            return;
+        }
+
+        {
+            FontSourceBorrow borrow = BorrowFontSource(handle);
+            if (!Check(borrow.IsValid(), "R10 前置：借用必须成功"))
+            {
+                CloseFontSourceCache();
+                return;
+            }
+
+            Check(ReleaseFontSource(handle), "R10 借用中释放必须受理");
+            Check(!IsFontSourceHandleAlive(handle), "R10 释放后身份必须失效");
+            Check(PendingFontSourceDestroyCount() == 0,
+                  "R10 借用未归还时不得提前销毁");
+        }
+
+        // 没有显式 Drain/Pump：归还本身就是收割信号。
+        Check(PendingFontSourceDestroyCount() == 0,
+              "R10 借用归还后必须当场收割，不依赖后续帧");
+
+        CloseFontSourceCache();
+    }
+
     void TestRetirePath()
     {
         constexpr const os_char *kFont = OS_TEXT("微软雅黑");
@@ -247,6 +284,7 @@ int main()
     hgl::logger::InitLogger(OS_TEXT("TestFontSourceRetirement"));
 
     TestSwitchDrainsReleasedBorrow();
+    TestBorrowReturnDrainsImmediately();
     TestRetirePath();
 
     if (g_failed != 0)

@@ -317,8 +317,8 @@ namespace
                   "F5 借用未归还时收割不得提前销毁载荷");
         }
 
-        // 借用归还后载荷才交回推迟表，收割恰好销毁一次。
-        Check(1 == PendingFontSourceDestroyCount(), "F5 借用归还后载荷必须进入推迟表");
+        // 借用归还即触发收割（槽表借用钩子）：载荷不应在推迟表里等待下一帧。
+        Check(0 == PendingFontSourceDestroyCount(), "F5 借用归还后必须当场收割");
         DrainFontSourceDestroy();
         Check(0 == PendingFontSourceDestroyCount(), "F5 借用归还后收割必须清空推迟表");
         Check(0 == GetFontSourceCount(), "F5 收割后不得再有存活数据源");
