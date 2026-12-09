@@ -390,9 +390,12 @@ namespace hgl
         void LockBoundary() const noexcept { serial.Lock(); }
         void UnlockBoundary() const noexcept { serial.Unlock(); }
 
-        ClosingClaim ClaimClosing(const ResourceRef target, uint64 &out_serial)
+        ClosingClaim ClaimClosing(const ResourceRef target, uint64 &out_serial,
+                                 uint64 *out_boundary_seq = nullptr)
         {
             out_serial = 0;
+            if (out_boundary_seq)
+                *out_boundary_seq = 0;
             hgl::MutexLock lock(&serial);
             if (closed)
                 return ClosingClaim::Closed;
@@ -431,7 +434,16 @@ namespace hgl
                 return ClosingClaim::Capacity;
             }
             out_serial = next_closing_serial++;
+            if (out_boundary_seq)
+                *out_boundary_seq = mutation_seq;
             return ClosingClaim::Accepted;
+        }
+
+        /// 当前边变更序号（任何边的增删都会递增；受串行化边界保护）。
+        uint64 MutationSequence() const noexcept
+        {
+            hgl::MutexLock lock(&serial);
+            return mutation_seq;
         }
 
         /// 仅在真实退休或身份失效后撤销此份准入关闭。

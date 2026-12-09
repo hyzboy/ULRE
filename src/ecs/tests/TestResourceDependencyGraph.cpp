@@ -32,6 +32,8 @@
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <hgl/thread/Thread.h>
+#include <hgl/time/Time.h>
 
 using namespace hgl;
 
@@ -892,6 +894,85 @@ namespace
         Check(0 == stale, "P21 无残留边时陈旧数仍须为 0");
         Check(0 == graph.GetStats().edge_count, "P21 全部清理后图内不应再有边");
     }
+    // ── P22：准入关闭与并发登记共用同一安全边界 ─────────────────────────────
+    class ClaimRaceChurn : public hgl::Thread
+    {
+        ResourceDependencyGraph *graph;
+        ResourceRef dependent;
+        ResourceRef dependency;
+        atom_uint *stop;
+        atom_uint64 *boundary;
+        atom_uint *violations;
+        atom_uint *successful;
+
+    public:
+
+        ClaimRaceChurn(ResourceDependencyGraph &g, const ResourceRef a, const ResourceRef b,
+                       atom_uint &stop_flag, atom_uint64 &boundary_seq,
+                       atom_uint &violation_count, atom_uint &success_count)
+            : graph(&g), dependent(a), dependency(b), stop(&stop_flag),
+              boundary(&boundary_seq), violations(&violation_count),
+              successful(&success_count) {}
+
+        bool Execute() override
+        {
+            while (stop->load() == 0)
+            {
+                if (!graph->Add(dependent, dependency, "churn"))
+                    continue;
+
+                // 登记成功后再读变更序号：与 Add 同一边界内取到的值必然 ordering 正确。
+                const uint64 committed = graph->MutationSequence();
+                const uint64 claimed   = boundary->load();
+
+                if (claimed != 0 && committed > claimed)
+                    violations->fetch_add(1);
+
+                successful->fetch_add(1);
+                graph->Remove(dependent, dependency, "churn");
+            }
+
+            return false;
+        }
+    };
+
+    void TestClosingClaimRace()
+    {
+        Fixture f;
+        ResourceDependencyGraph graph;
+
+        const ResourceRef tpl = f.Template();
+        const ResourceRef geo = f.Geometry();
+
+        atom_uint stop {0};
+        atom_uint64 boundary {0};
+        atom_uint violations {0};
+        atom_uint successful {0};
+
+        ClaimRaceChurn churn(graph, tpl, geo, stop, boundary, violations, successful);
+
+        Check(churn.Start(), "P22 抖动线程必须启动");
+        SleepSecond(0.02);
+
+        uint64 serial = 0;
+        uint64 claim_boundary = 0;
+        const ResourceDependencyGraph::ClosingClaim claim =
+            graph.ClaimClosing(geo, serial, &claim_boundary);
+        boundary.store(claim_boundary);
+
+        Check(claim == ResourceDependencyGraph::ClosingClaim::Accepted, "P22 准入关闭必须受理");
+        Check(serial != 0 && claim_boundary != 0, "P22 必须回报序号与边界");
+
+        SleepSecond(0.05);
+        stop.store(1);
+        Check(churn.Join(30.0), "P22 抖动线程必须在限定时间内结束");
+
+        Check(violations.load() == 0, "P22 受理关闭后不得再有任何依赖登记成功");
+        Check(successful.load() > 0, "P22 前置：抖动必须真的登记过边");
+        Check(graph.GetStats().rejected_closing > 0, "P22 后续登记必须被归因为 closing");
+
+        Check(!graph.FinishClosing(geo, serial), "P22 身份失效前不得结束准入关闭");
+    }
 }//namespace
 
 int main()
@@ -920,6 +1001,7 @@ int main()
     TestAllocationFailureInjection();
     TestReverseIndexConsistency();
     TestDomainCensus();
+    TestClosingClaimRace();
 
     if (g_failed != 0)
     {
