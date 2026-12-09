@@ -114,7 +114,8 @@ BufferHandle BufferManager::CreateIBO(const ObjectNameBuilder &name, IndexType i
     // 只在创建时确实提交了数据才捕获；未提交数据必须保持 NoSource，绝不假装可重建。
     const uint32 stride = buf->GetStride();
 
-    if (data && stride != 0)
+    // 共享池段（偏移非零或范围大于本缓冲）不得把区段字节当成整条分配的内容。
+    if (data && stride != 0 && buf->IsWholeAllocation())
     {
         if (!buf->CaptureContent(data, uint64_t(stride) * uint64_t(count),
                                  buf->GetContentSource().NextVersion()))

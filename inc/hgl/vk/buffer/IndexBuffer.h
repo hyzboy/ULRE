@@ -58,6 +58,22 @@ public:
     const uint          GetStride   ()const{return stride;}
     const uint32        GetCount    ()const{return count;}
 
+    /**
+     * 这条缓冲是否就是整条分配：偏移 0，且范围恰好等于 count*stride。
+     *
+     * 只有满足它，`CaptureContent` 的字节才可能代表「整条缓冲的最新内容」。
+     * 共享池段/子分配（偏移非 0 或范围更大）里捕获局部字节会被误当成全量，
+     * 恢复时静默丢掉其余区段 —— 那正是不可接受的“无损”假象。
+     */
+    bool                IsWholeAllocation()const
+    {
+        const VkDescriptorBufferInfo *info = GetBufferInfo();
+
+        return stride != 0 && count != 0 && info &&
+               info->offset == 0 &&
+               info->range == VkDeviceSize(stride) * VkDeviceSize(count);
+    }
+
     /// 实际建缓冲时用的 usage。三条创建路径都必须填准，否则能力位无法被核对。
     VkBufferUsageFlags  GetUsage    ()const{return buf.usage;}
 

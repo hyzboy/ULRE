@@ -311,9 +311,14 @@ bool GeometryCreater::WriteIBO(const void *data,const uint32_t count)
     if (!ibo->Write(data, geometry_data->GetFirstIndex(), count))
         return false;
 
-    // 只有「整条缓冲一次写完」才能证明镜像是完整内容；分段写入时缓冲区里还存在
-    // 别的区段，局部捕获会让镜像看起来像全量，因此保持 NoSource（无损卸载被拒）。
-    if (geometry_data->GetFirstIndex() == 0 && count == static_cast<uint32_t>(index_number))
+    // 只有「整条缓冲一次写完」才能证明镜像是完整内容；分段写入、共享池段或
+    // 偏移非零时缓冲区里还存在别的区段，局部捕获会让镜像看起来像全量，
+    // 因此保持 NoSource（无损卸载被拒）。几何索引数不等于底层容量，
+    // 必须核对实际分配范围。
+    if (geometry_data->GetFirstIndex() == 0 &&
+        count == static_cast<uint32_t>(index_number) &&
+        count == ibo->GetCount() &&
+        ibo->IsWholeAllocation())
     {
         const uint64 content_bytes = uint64_t(ibo->GetStride()) * uint64_t(count);
 

@@ -392,6 +392,10 @@ namespace
         if (!Check(ibo != nullptr, "GPUDeviceLocal IBO 必须创建成功"))
             return false;
 
+        // 内容镜像只允许在「整条分配」上声明：偏移 0 且范围恰为 count*stride。
+        Check(ibo->IsWholeAllocation(),
+              "独占 IBO 必须报告整条分配（否则捕获的局部字节会被当成全量）");
+
         DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder("UploadUsesIboSrc"),
                                                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                                        kBytes, kBytes, pattern,

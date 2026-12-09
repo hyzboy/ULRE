@@ -461,6 +461,9 @@ namespace
         // 真实内容来源：写入成功之后才捕获，版本取当前水位+1。此前 `CreateIBO`
         // 是以 `nullptr` 建的（没有内容可捕获），若不在这里补上，这条真实路径
         // 永远只能报 NoSource —— 也就不能声称「可无损卸载」。
+        //
+        // 只有整条分配才可捕获：共享池段/偏移非零时，这里的字节只是区段内容。
+        if (ibo->IsWholeAllocation() && ibo->GetCount() == header.indexCount)
         {
             const uint64 content_bytes = uint64_t(ibo->GetStride()) * uint64_t(header.indexCount);
 
