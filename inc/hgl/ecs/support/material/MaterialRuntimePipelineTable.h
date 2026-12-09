@@ -137,7 +137,7 @@ namespace hgl::ecs
         graph::Pipeline *Get(EntityID id, graph::RenderPass *pass, uint32_t shading_group = 0) const
         {
             const Entry *entry = FindEntry(id, pass, shading_group);
-            return entry ? ValidatePipeline(*entry, entry->pipeline_handle) : nullptr;
+            return entry ? ValidatePipeline(*entry, entry->pipeline_handle, entry->pipeline) : nullptr;
         }
 
         /// 取本实例在 `pass` 下的动态渲染状态；未登记 / pass 不匹配 ⇒ 默认配置
@@ -200,18 +200,16 @@ namespace hgl::ecs
         /// 让调用方重新解析，而不是把旧指针交给绘制。
         graph::Pipeline *ValidatePipeline(const Entry &entry,
                                           const PipelineHandle handle,
-                                          graph::Pipeline *cached = nullptr) const
+                                          graph::Pipeline *cached) const
         {
-            graph::Pipeline *value = cached ? cached : entry.pipeline;
-
             if (!handle.IsValid())
-                return value;   // 无句柄（未走通道登记的路径）：沿用改造前的直接读缓存
+                return cached;   // 无句柄（未走通道登记的路径）：沿用改造前的直接读缓存
 
             if (!entry.pass)
                 return nullptr;
 
             graph::Pipeline *resolved = entry.pass->ResolvePipeline(handle);
-            return (resolved == value) ? resolved : nullptr;
+            return (resolved == cached) ? resolved : nullptr;
         }
 
         const Entry *FindEntry(EntityID id, graph::RenderPass *pass, uint32_t shading_group) const

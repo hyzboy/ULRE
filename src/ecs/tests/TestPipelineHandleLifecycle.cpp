@@ -96,6 +96,13 @@ namespace
         Check(MaterialDepthPrepassRole::AlphaTestDepth == table.GetDepthPrepassRole(id, nullptr, 0),
               "P2-5 深度预通道角色必须原样可读");
 
+        table.SetDepthPrepass(id, nullptr, MaterialDepthPrepassRole::None,
+                              nullptr, nullptr, graph::mtl::MaterialPipelineConfig{}, 0);
+        Check(table.GetDepthPrepassPipeline(id, nullptr, 0) == nullptr,
+              "深度管线为空时不得返回主管线");
+        Check(table.Get(id, nullptr, 0) == fake_pipeline,
+              "清除深度管线不得改变主管线");
+
         table.Clear(id);
         Check(nullptr == table.Get(id, nullptr, 0), "P2-5 摘除后必须读不到");
     }
