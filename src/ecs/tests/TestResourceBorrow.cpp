@@ -1191,7 +1191,71 @@ namespace
         }
     }
 
-    // ── B21：准入关闭必须同时移交载荷（否则「关闭成功」与「全部泄漏」并存）────────
+    // ── B24：诊断遍历必须看见「零借用但仍挂着」的载荷 ─────────────────────
+    // 只遍历「有借用」的槽位会把入表失败的载荷漏掉：那种槽位借用已归零，
+    // 载荷却还在，正是最需要被诊断看见的责任。
+    void TestPendingReleaseVisitorSeesStalled()
+    {
+        GeoMap map; InitMap(map);
+
+        Payload borrowed_payload, stalled_payload;
+        const GeometryHandle hb = map.Acquire(&borrowed_payload);
+        const GeometryHandle hs = map.Acquire(&stalled_payload);
+
+        int seen = 0;
+        int seen_with_borrow = 0;
+        int seen_stalled = 0;
+
+        map.VisitPendingReleaseSlots([&](const GeometryHandle, const Payload *,
+                                         const uint32 borrows)
+        {
+            ++seen;
+            if (borrows != 0) ++seen_with_borrow; else ++seen_stalled;
+        });
+        Check(seen == 0, "B24 前置：没有待释放时不得报告任何行");
+
+        // 有借用：推迟释放，借用未归还
+        GeoBorrow borrow(map, hb);
+        Payload *out = nullptr;
+        Check(map.ReleaseSlot(hb, out) == GeoMap::ReleaseResult::DeferredUses,
+              "B24 前置：有借用时必须推迟释放");
+
+        // 无借用：借用归还时入表失败，载荷留在槽位
+        {
+            GeoBorrow borrow2(map, hs);
+            Check(map.ReleaseSlot(hs, out) == GeoMap::ReleaseResult::DeferredUses,
+                  "B24 前置：有借用时必须推迟释放");
+
+            map.SetFaultInjectionForTesting(false, false, false, true);
+            borrow2.Reset();
+            map.SetFaultInjectionForTesting(false, false, false, false);
+        }
+
+        map.VisitPendingReleaseSlots([&](const GeometryHandle, const Payload *,
+                                         const uint32 borrows)
+        {
+            ++seen;
+            if (borrows != 0) ++seen_with_borrow; else ++seen_stalled;
+        });
+
+        Check(seen == 2, "B24 两个待释放槽位都必须出现在诊断遍历中");
+        Check(seen_with_borrow == 1, "B24 仍有借用的行必须可见");
+        Check(seen_stalled == 1,
+              "B24 借用已归零但仍挂着载荷的行必须可见（只按借用过滤会漏）");
+        Check(map.UnsettledReleaseCount() == 2,
+              "B24 未结算计数必须与遍历口径一致");
+
+        ValueArray<Payload *> taken;
+        map.TakePendingReleased(taken);
+        Check(taken.GetCount() == 0,
+              "B24 借用未归还前推迟表不得含该载荷（它还没被交出来）");
+
+        borrow.Reset();
+        Check(map.PendingReleaseCount() == 1, "B24 借用归还后载荷必须进入推迟表");
+        Check(map.RetryPendingReleases() == 1, "B24 重试必须结算滞留载荷");
+        Check(map.UnsettledReleaseCount() == 0, "B24 结算后不得仍有未结算槽位");
+    }
+
     // 回归：`TryClose` 内部 InvalidateAll 会清掉无借用槽位的载荷指针，之后的
     // `TakeAllAlive` 恒为空 —— 任何「先 TryClose 再 TakeAllAlive」的所有者回收
     // 都会把载荷全部漏掉。本用例钉死原子接管入口的语义。
@@ -1293,6 +1357,7 @@ int main()
     TestBorrowReturnHookReentrancy();
     TestBorrowReturnHookConverges();
     TestResetStoreRequiresQuiescence();
+    TestPendingReleaseVisitorSeesStalled();
 
     if (g_failed != 0)
     {

@@ -741,6 +741,13 @@ namespace hgl
         /// 身份已失效但载荷仍挂在槽位上的数量（含入表失败的重试项）。
         uint32 UnsettledReleaseCount() const noexcept { return store->UnsettledReleaseCount(); }
 
+        /// 诊断遍历「身份已失效、载荷仍在槽位」的条目（只读，不按借用数过滤）。
+        template<typename Visitor>
+        void VisitPendingReleaseSlots(Visitor &&fn) const noexcept
+        {
+            store->VisitPendingReleaseSlots(fn);
+        }
+
         using PendingRelease = typename Store::PendingRelease;
 
         void TakePendingReleaseRecords(ValueArray<PendingRelease> &out)

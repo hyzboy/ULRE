@@ -357,6 +357,8 @@ namespace hgl::graph
         builder.SetCoverage(SnapshotSource::Dependencies, coverage);
         builder.SetCoverage(SnapshotSource::Retirement,   coverage);
 
+        const uint32 truncated_before = builder.TruncatedCount();
+
         uint32 added = 0;
 
         cache.slots.VisitAliveHandles([&](const FontHandle handle)
@@ -388,14 +390,12 @@ namespace hgl::graph
             ++added;
         });
 
-        // 已失效但仍在等借用归还的行（推迟表）：身份不可再解析，但载荷未销毁。
-        cache.slots.VisitBorrowedSlots(
-            [&](const FontHandle handle, const FontDataSource *, const uint32 borrows,
-                const bool alive, const bool release_pending)
+        // 已失效但载荷仍挂在槽位上：既包括「还有借用没归还」，也包括「借用已全部
+        // 归还、但载荷没能进入推迟表（入表失败，等重试）」。后者不是空想状态，
+        // 只遍历有借用的槽位会把它从快照里漏掉。
+        cache.slots.VisitPendingReleaseSlots(
+            [&](const FontHandle handle, const FontDataSource *, const uint32 borrows)
             {
-                if (alive || !release_pending)
-                    return;
-
                 ResourceLifecycleRow row;
                 row.ref      = ResourceRef::Of(handle);
                 row.fields   = SnapshotField_Lifecycle | SnapshotField_Borrows |
@@ -406,11 +406,55 @@ namespace hgl::graph
                 row.gpu       = GpuResidency::Absent;
                 row.borrows   = borrows;
                 row.dependents = 0;
-                row.blocked_reason = "font-deferred-borrow";
+                row.blocked_reason = borrows != 0 ? "font-deferred-borrow"
+                                                  : "font-settle-stalled";
 
                 if (builder.AddRow(row))
                     ++added;
             });
+
+        // 已进入推迟表、但所有者尚未取走的载荷：身份已失效、借用已归零，
+        // 责任现在挂在推迟表上。不同来源的键用记录里的槽位与代际还原。
+        const uint64 domain = cache.slots.GetDomain();
+
+        if (domain != 0)
+        {
+            const ValueArray<FontSourceSlotMap::PendingRelease> &pending =
+                cache.slots.PeekPendingReleases();
+
+            for (int i = 0; i < pending.GetCount(); ++i)
+            {
+                const FontSourceSlotMap::PendingRelease &record = pending[i];
+
+                if (!record.payload)
+                    continue;
+
+                const FontHandle handle = FontHandle::Make(domain,
+                    typename FontHandle::SlotRef{record.index, record.generation});
+
+                ResourceLifecycleRow row;
+                row.ref      = ResourceRef::Of(handle);
+                row.fields   = SnapshotField_Lifecycle | SnapshotField_Residency |
+                               SnapshotField_Retirement;
+                row.retiring  = true;
+                row.lifecycle = ResourceState::ReadyToDestroy;
+                row.cpu       = CpuResidency::Resident;
+                row.gpu       = GpuResidency::Absent;
+                row.dependents = 0;
+                row.blocked_reason = "font-pending-destroy";
+
+                if (builder.AddRow(row))
+                    ++added;
+            }
+        }
+
+        // 行被截断意味着有载荷没有被看见，覆盖度不能继续说 Complete。
+        if (builder.TruncatedCount() != truncated_before)
+        {
+            builder.SetCoverage(SnapshotSource::Lifecycle, SnapshotCoverage::Sampled);
+            builder.SetCoverage(SnapshotSource::Retirement, SnapshotCoverage::Sampled);
+            builder.SetCoverage(SnapshotSource::Borrows, SnapshotCoverage::Sampled);
+        }
 
         return added;
     }

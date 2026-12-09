@@ -977,6 +977,28 @@ namespace hgl
             }
         }
 
+        /**
+         * 诊断遍历「身份已失效、但载荷仍挂在槽位上」的条目（只读）。
+         *
+         * 这里**不再按借用数过滤**：借用已全部归还、载荷却因入表失败仍留在槽位
+         * 的情况，正是最需要被看见的责任；只遍历有借用的槽位会漏掉它。
+         *
+         * @param fn (Handle, Payload *, borrow_count)
+         */
+        template<typename Visitor>
+        void VisitPendingReleaseSlots(Visitor &&fn) const noexcept
+        {
+            for (int i = 0; i < SlotCount(); ++i)
+            {
+                const Slot &slot = At(i);
+                if (slot.alive || !slot.release_pending)
+                    continue;
+
+                Handle h = Handle::Make(domain, typename Handle::SlotRef{static_cast<uint32>(i), slot.generation});
+                fn(h, slot.payload, slot.borrow_count);
+            }
+        }
+
         /// 是否仍有借用未归还（`TryClose` 的准入判据）。
         bool HasOutstandingBorrows() const noexcept { return BorrowedSlotCount() != 0; }
 
