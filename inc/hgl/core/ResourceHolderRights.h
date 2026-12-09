@@ -230,6 +230,9 @@ namespace hgl
         using Handle = ResourceHandle<Tag>;
         using Share  = ResourceHolderShare<Tag>;
 
+        /// 最后一份归还时的同步交接钩子（true = 已受理退休请求）。
+        using LastReturnHook = bool (*)(void *user, Handle handle);
+
         static constexpr uint32 kDefaultCapacity = 4096;
 
         struct Stats
@@ -251,6 +254,9 @@ namespace hgl
             uint64 stale_releases     = 0;   ///< 已失效份额的归还尝试
             uint64 already_released   = 0;
             uint64 pending_reaped     = 0;   ///< 因身份已失效被清掉的待交接记录
+            uint64 last_return_handoff_ok       = 0;   ///< 最后归还当场完成准入关闭
+            uint64 last_return_handoff_failed   = 0;   ///< 当场交接失败：责任保留，泵动重试
+            uint64 last_return_handoff_deferred = 0;   ///< 未装钩子：只能由泵动交接
         };
 
     private:
@@ -265,6 +271,18 @@ namespace hgl
 
         ValueArray<Slot>              slots;
         SharedPtr<ResourceHolderCookie> cookie { new ResourceHolderCookie() };
+
+        /**
+         * 最后一份归还时的同步交接钩子。
+         *
+         * 返回 true = 退休请求已被受理（身份已进入 Closing），false = 未受理，
+         * 责任仍完全留在注册表（`pending_return` 保持），由泵动重试。
+         *
+         * 与借用归还钩子同理，这是「让机制自己保证」而不是靠调用方记得补一步：
+         * 少一次交接就会让已归还的身份在窗口内继续被新依赖者使用。
+         */
+        LastReturnHook last_return_hook = nullptr;
+        void          *last_return_user = nullptr;
 
         uint32 capacity_limit  = kDefaultCapacity;
         uint64 next_serial     = 0;
@@ -369,6 +387,24 @@ namespace hgl
                 slot.pending_return = true;
                 ++pending_returns;
                 ++stats.released_last;
+
+                // 最后一份归还与「关闭新持有/新依赖准入」必须是**同一步**：
+                // 只置 pending_return 只能挡住新份额，依赖登记仍能在交接前挤进来，
+                // 那会让已经决定退休的身份被新依赖者使用。钩子在本次调用内同步
+                // 把请求交给退休簿（受理即关闭图准入）；失败则责任仍在注册表，
+                // 由泵动重试，绝不视作完成。
+                if (last_return_hook)
+                {
+                    if (last_return_hook(last_return_user, slot.handle))
+                        ++stats.last_return_handoff_ok;
+                    else
+                        ++stats.last_return_handoff_failed;
+                }
+                else
+                {
+                    ++stats.last_return_handoff_deferred;
+                }
+
                 return HolderReleaseStatus::ReleasedLast;
             }
 
@@ -506,6 +542,21 @@ namespace hgl
         bool HasAny(const Handle handle) const noexcept { return CountUnlocked(handle) != 0; }
 
         uint32 LiveShareCount() const noexcept { return live_shares; }
+
+        /**
+         * 安装「最后一份归还」的同步交接钩子。
+         *
+         * 装上之后，最后一次归还会在**同一个调用里**把退休请求交给退休簿（受理
+         * 即关闭图准入），从而消除「已归还但还能被新依赖者登记」的窗口。
+         * 钩子返回 false 时责任仍完整留在注册表，泵动会重试；不允许把失败当成完成。
+         *
+         * 与借用归还钩子相同，只在拥有者线程安装与调用。
+         */
+        void SetLastReturnHook(LastReturnHook hook, void *user) noexcept
+        {
+            last_return_hook = hook;
+            last_return_user = user;
+        }
 
         bool HasPendingReturn(const Handle handle) const noexcept
         {

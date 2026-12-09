@@ -209,9 +209,9 @@ namespace
         Check(retry.pending_after == 0 && retry.book_pending == 0 && retry.Clean(),
               "D4 重试后必须完全收敛");
     }
-    // ── D7：最后份额归还 → 交接之间的交错不得丢责任 ─────────────────────
-    // 窗口：份额已归零、但图尚未进入 Closing。此间新份额必须被拒；新依赖仍可
-    // 登记（它是「既有依赖者」而非新持有者），并会在交接后阻塞退休、最终归还。
+    // ── D7：最后份额归还与准入关闭必须是同一事务 ─────────────────────────
+    // 装好同步交接钩子后，「份额归零」与「关闭新持有/新依赖准入」发生在同一次
+    // 归还调用内：不存在「已决定退休但还能被新依赖者登记」的窗口。
     void TestLateDependentThenHandoff()
     {
         Map map;
@@ -230,8 +230,12 @@ namespace
         Book book(graph);
         Check(book.BindDomain(domain), "D7 前置：退休簿必须绑定管理域");
 
+        LastReturnHandoff<GeometryAssetTag> handoff(holders, domain, book);
+        handoff.Install();
+
+        // 既有依赖者必须在归还之前登记：这才是「允许继续完成工作」的那类关系。
         Check(graph.Add(ResourceRef::Of(early), ResourceRef::Of(target), "early"),
-              "D7 前置：交接前依赖必须已登记");
+              "D7 前置：既有依赖必须已登记");
 
         {
             ResourceHolderShare<GeometryAssetTag> share;
@@ -239,38 +243,34 @@ namespace
                   "D7 前置：取得最后一份份额");
         }
 
-        Check(holders.HasPendingReturn(target), "D7 前置：最后归还必须留下待交接身份");
+        // 归还这一调用返回时，退休请求必须**已经**受理并关闭了准入。
+        Check(handoff.accepted == 1 && handoff.rejected == 0,
+              "D7 最后一次归还必须当场完成交接");
+        Check(holders.HasPendingReturn(target), "D7 待交接身份必须保留到身份失效");
+        Check(book.PendingCount() == 1 && book.IsClosing(target),
+              "D7 归还返回时退休簿必须已受理（受理即关闭准入）");
+        Check(holders.GetStats().last_return_handoff_ok == 1,
+              "D7 当场交接必须可诊断");
 
-        // 窗口内：新份额被拒，但新依赖仍可登记。
         {
             ResourceHolderShare<GeometryAssetTag> probe;
             Check(holders.Acquire(target, probe) == HolderAcquireStatus::Closing,
-                  "D7 待交接期间不得再取得新份额");
+                  "D7 归还后不得再取得新份额");
         }
-        Check(graph.Add(ResourceRef::Of(late), ResourceRef::Of(target), "late"),
-              "D7 交接前新依赖仍可登记（尚未关闭准入）");
+        Check(!graph.Add(ResourceRef::Of(late), ResourceRef::Of(target), "late"),
+              "D7 归还后不得再登记新依赖（窗口必须已关闭）");
 
         ExecCtx ctx;
         ctx.map = &map;
 
         const ResourceDrainReport first = Drains::Pump(holders, domain, book, &ctx, Execute);
-        Check(first.handed_off == 1, "D7 待交接身份必须交给退休簿");
+        Check(first.handoff_idempotent == 1,
+              "D7 泵动必须识别已当场交接的记录（幂等，不重复受理）");
         Check(first.retired == 0 && ctx.calls == 0, "D7 有依赖者时不得退休");
         Check(first.book_pending == 1 && !first.Clean(), "D7 记录必须保留且不得报告干净");
 
-        // 交接后：新依赖与新份额都必须被拒，已有依赖者不受影响。
-        {
-            ResourceHolderShare<GeometryAssetTag> probe;
-            Check(holders.Acquire(target, probe) == HolderAcquireStatus::Closing,
-                  "D7 交接后不得再取得新份额");
-        }
-        Check(!graph.Add(ResourceRef::Of(after), ResourceRef::Of(target), "after"),
-              "D7 交接后不得再登记新依赖");
-
         Check(graph.Remove(ResourceRef::Of(early), ResourceRef::Of(target), "early"),
-              "D7 前置：解除早期依赖");
-        Check(graph.Remove(ResourceRef::Of(late), ResourceRef::Of(target), "late"),
-              "D7 前置：解除窗口期依赖");
+              "D7 前置：解除既有依赖");
 
         const ResourceDrainReport done = Drains::Pump(holders, domain, book, &ctx, Execute);
         Check(done.retired == 1 && ctx.calls == 1, "D7 依赖解除后必须自动完成退休");
@@ -279,6 +279,52 @@ namespace
         Check(!map.IsAlive(target), "D7 退休后目标身份必须失效");
         Check(map.IsAlive(early) && map.IsAlive(late) && map.IsAlive(after),
               "D7 不得误伤任何依赖方");
+
+        handoff.Uninstall();
+    }
+
+    // ── D7b：当场交接失败必须保留责任并可由泵动补上 ───────────────────────
+    void TestHandoffHookFailureKeepsResponsibility()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload payload;
+        const Handle handle = map.Acquire(&payload);
+
+        Holders holders;
+        ResourceDependencyGraph graph;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D7b 前置：退休簿必须绑定管理域");
+
+        // 域不一致 ⇒ 当场交接必然被拒（WrongDomain），责任必须留在注册表。
+        LastReturnHandoff<GeometryAssetTag> wrong(holders, domain + 1000u, book);
+        wrong.Install();
+
+        {
+            ResourceHolderShare<GeometryAssetTag> share;
+            Check(holders.Acquire(handle, share) == HolderAcquireStatus::Ok,
+                  "D7b 前置：取得最后一份份额");
+        }
+
+        Check(wrong.rejected == 1 && wrong.accepted == 0,
+              "D7b 域不一致时当场交接必须失败");
+        Check(holders.GetStats().last_return_handoff_failed == 1,
+              "D7b 失败必须可诊断");
+        Check(holders.HasPendingReturn(handle) && book.PendingCount() == 0,
+              "D7b 失败不得丢掉待交接责任");
+        Check(!book.IsClosing(handle), "D7b 未受理时不得假装已关闭准入");
+
+        wrong.Uninstall();
+
+        ExecCtx ctx;
+        ctx.map = &map;
+        const ResourceDrainReport retry = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(retry.handed_off == 1 && retry.retired == 1 && retry.Clean(),
+              "D7b 泵动必须补上当场失败的交接并收敛");
+        Check(!map.IsAlive(handle), "D7b 补偿后身份必须失效");
     }
 
     // ── D8：旧代待交接不得命中同槽新代 ───────────────────────────────────
@@ -422,6 +468,7 @@ int main()
     TestDependencyBlocksThenDrains();
     TestStalePendingIsReaped();
     TestLateDependentThenHandoff();
+    TestHandoffHookFailureKeepsResponsibility();
     TestStaleGenerationDoesNotHitNewIdentity();
     TestLiveShareIsReported();
     TestIncompleteCollectionIsNeverClean();

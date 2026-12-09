@@ -159,4 +159,62 @@ namespace hgl
             return report;
         }
     };
+
+    /**
+     * 把「最后一份归还」同一步交接给退休簿的钩子上下文。
+     *
+     * 装上后 `ReleaseShare` 的最后一次归还就会同步调用 `HandoffPendingReturn`：
+     * 退休簿受理即关闭依赖图准入，因此「份额已归零」与「不再接受新依赖」之间
+     * 不再有窗口。未装钩子或钩子失败时，注册表照旧保留 `pending_return`，
+     * `ResourceRetirementDrain::Pump` 仍然会重试 —— 两条路径收敛到同一责任。
+     *
+     * 寿命：本对象必须比注册表的钩子安装期活得久（管理器的成员），卸载用
+     * `Uninstall()`；与注册表一致，只在拥有者线程使用。
+     */
+    template<typename Tag>
+    struct LastReturnHandoff
+    {
+        using Registry = ResourceHolderRegistry<Tag>;
+        using Book     = ResourceRetireBook<Tag>;
+        using Handle   = ResourceHandle<Tag>;
+
+        Registry &holders;
+        Book     &book;
+        uint64    domain = 0;
+
+        uint32 accepted = 0;                  ///< 当场受理（含幂等）的次数
+        uint32 rejected = 0;                  ///< 当场被拒、留给泵动重试的次数
+        HolderHandoffStatus last_rejected_status = HolderHandoffStatus::Accepted;
+
+        LastReturnHandoff(Registry &h, const uint64 d, Book &b)
+            : holders(h), book(b), domain(d) {}
+
+        LastReturnHandoff(const LastReturnHandoff &) = delete;
+        LastReturnHandoff &operator=(const LastReturnHandoff &) = delete;
+
+        static bool OnLastReturn(void *user, const Handle handle) noexcept
+        {
+            LastReturnHandoff *const self = static_cast<LastReturnHandoff *>(user);
+
+            if (!self)
+                return false;
+
+            const HolderHandoffStatus status =
+                self->holders.HandoffPendingReturn(handle, self->domain, self->book);
+
+            if (status == HolderHandoffStatus::Accepted ||
+                status == HolderHandoffStatus::AlreadyPending)
+            {
+                ++self->accepted;
+                return true;
+            }
+
+            ++self->rejected;
+            self->last_rejected_status = status;
+            return false;
+        }
+
+        void Install() noexcept { holders.SetLastReturnHook(&OnLastReturn, this); }
+        void Uninstall() noexcept { holders.SetLastReturnHook(nullptr, nullptr); }
+    };
 }//namespace hgl

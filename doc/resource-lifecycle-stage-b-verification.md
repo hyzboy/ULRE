@@ -21,7 +21,7 @@ C06 只冻结**前置门禁**（组件基线 + 最小真实生产接线）。真
 |---|---|---|---|
 | `ResourceDependencyGraph` | 依赖登记与退休准入共用同一串行化边界；准入关闭后不再登记成功 | `TestResourceDependencyGraph` 241 项；P22 用真实线程在受理关闭后继续抖动，违规为 0 且 `rejected_closing > 0` | 结构级；不证明任何具体资源已登记真实依赖 |
 | `ResourceUnloadAdmission` | 依赖判定按身份级快照（条数+指纹）；证据丢失不得当成无依赖 | `TestUnloadAdmission` 118 项 | 同上 |
-| `ResourceRetireBook` | 受理保存记录并关闭图准入；终态须权威确认身份失效才清账；孤儿准入可按证明回收；图先析构时不解引用 | `TestResourceRetireBook` 127 项（含容量失败、登记提交复检、强制摘边、失效复核、簿先死、图先死） | 泵动由管理器调度，组件不自带线程或帧钩子 || `ResourceHolderRegistry` | 最后一份归还保留待交接身份；关闭只关准入不作废在世份额；`Forget` 需权威证明；交接访问器允许分配失败上抛 | `TestResourceHolderRights` 103 项 | 首个生产持有者并入 C11；统一泵动入口见 `ResourceRetirementDrain` |
+| `ResourceRetireBook` | 受理保存记录并关闭图准入；终态须权威确认身份失效才清账；孤儿准入可按证明回收；图先析构时不解引用 | `TestResourceRetireBook` 127 项（含容量失败、登记提交复检、强制摘边、失效复核、簿先死、图先死） | 泵动由管理器调度，组件不自带线程或帧钩子 || `ResourceHolderRegistry` | 最后一份归还保留待交接身份；关闭只关准入不作废在世份额；`Forget` 需权威证明；交接访问器允许分配失败上抛；**最后归还可在同一次调用内交接退休簿**（`SetLastReturnHook`），使「份额归零」与「关闭新依赖准入」同一事务 | `TestResourceHolderRights` 103 项 + `TestResourceRetirementDrain` D7/D7b：归还返回时退休簿已受理、新依赖被拒；钩子失败时责任保留并由泵动补上 | 首个生产持有者并入 C11（需先选定真实共享路径） |
 | `ResourceRetirementDrain` | 待交接收集→交接→泵动→回收；收集分配失败不 terminate、责任保留；`Clean()` 要求无在世份额 | `TestResourceRetirementDrain` 68 项（含在世份额、交接交错、旧代不受影响） | 不产生生产接线，仅编排 |
 | `ResourceUseEvidence` | 跨队列证据全部完成才放行；Pending/Unknown/跨代际保留 | `TestResourceUseEvidence` 60 项（含无帧收敛组合） | `FrameSubmission`/`ResourceUseSet` 才是命令单元权威，资源级记录待逐类接入 |
 | `StagingHandoffLedger` | IO 未确认不可回收；GPU 在飞不可取消；编号严格递增且不复用 | `TestStagingHandoffContract` 80 项，含真实 `LoadedFileManager::SubmitDirect` 成功、容量失败、写入期取消与迟到终态 | GPU 完成仍用测试预言机；真实上传链未接 |
