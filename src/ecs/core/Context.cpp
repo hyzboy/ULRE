@@ -422,11 +422,16 @@ namespace hgl
             // 先标记 inactive，避免系统/组件在 Shutdown 过程中触发重入时再走完整清理路径
             active = false;
 
-            // Destroy all systems FIRST(before clearing materialBatches)
-            system_registry.ShutdownSystems();
-
-            // Destroy all entities
+            // 顺序不变量（与下面的非活跃分支一致）：**实体先于系统销毁**。
+            // 组件的 OnDetach 会回调它所属的系统（例如 RigidBodyComponent::OnDetach →
+            // JoltPhysicsSystem::DestroyBody），系统若先析构，回调就读到已释放的
+            // `unique_ptr<JPH::PhysicsSystem>`（实测 AV @ 0xFEEEFEEE）。
+            // 旧顺序把 ShutdownSystems 提前，本意只是让它早于 materialBatches，
+            // 但连带早于实体，违反了这条依赖方向。
             ClearEntities();
+
+            // 实体已全部拆除后再销毁系统（仍早于 materialBatches，保持原意图）。
+            system_registry.ShutdownSystems();
 
             ClearComponentPools();
             system_registry.ResetComponentDrivenGroups();
