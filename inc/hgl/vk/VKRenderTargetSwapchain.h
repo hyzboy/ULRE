@@ -81,6 +81,8 @@ class SwapchainRenderTarget : public IRenderTarget
     /// 颜色读回窗口状态：`NextFrame()` 成功后开启，`Submit()` 收尾（Present 之后）关闭。
     /// 只有在这个窗口里，交换链颜色图才是「已 acquire、未 present」⇒ 才可被访问。
     bool                acquire_window_open = false;
+    /// acquire 已安排 signal，但尚无成功提交等待它；只允许消费或重建，不能重复 acquire。
+    bool                acquire_wait_pending = false;
 
     /// 帧内回读钩子（一次性；见 SetInFrameReadbackHook）
     std::function<void()> in_frame_readback_hook;
@@ -125,10 +127,8 @@ class SwapchainRenderTarget : public IRenderTarget
     bool             TxConvergeForReuse(uint32_t slot);
     /// 用「本槽队列的 last-submit fence 已等待」证明依赖完成并退休引用（false ⇒ 须硬阻塞）
     bool             TxProveSubmitted(uint32_t slot,const char *why);
-    /// 复用前把该槽命令缓冲的**用途集合**同步清账（rh6-swapchain-use-set，第 7 类 choke）。
-    /// 事务已证明完成而用途集合仍挂未证明提交 ⇒ 资源退休被永久挡死；两套账必须同时收敛。
-    bool             TxConvergeUseSet(uint32_t slot,FrameSubmission &tx,RenderCmdBuffer *cmd,
-                                      const char *why);
+    /// 按 image 命令自身的 token 收敛，不能用独立推进的 sync slot 事务替代证据。
+    bool             TxConvergeUseSet(RenderCmdBuffer *cmd,const char *why);
     /// 全槽排空后顺手退休所有已提交槽（只动 Submitted，未提交的没有丢弃证据）
     void             TxRetireSubmittedSlots(const char *why);
     /// 让「本帧这张 image」上仍持有引用的其它槽先收敛（乱序 acquire 时必然需要）

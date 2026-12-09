@@ -308,10 +308,8 @@ namespace
     /// 所以这里钉住让它成立的**四段接线**：取值（scheduler 只读游标）→ 汇总
     /// （runner 取并集去重）→ 并账（swapchain 用注册表身份 AcquireResource）→
     /// 记账（两个提交点显式 AddConsumer）。任何一段被删空，覆盖率就会退回恒 0。
-    /// R7：交换链复用前的用途集合收敛（rh6-swapchain-use-set，第 7 类 choke）。
-    ///
-    /// 缺口：`TxConvergeForReuse` / `TxRetireAll` 只收敛事务引用，从未回报命令缓冲的
-    /// `ResourceUseSet`。事务已证明完成而用途集合仍挂未证明提交 ⇒ 资源退休被永久挡死。
+    /// image 命令与 sync slot 事务独立推进；命令只能按自身凭据收敛，
+    /// 不能从已退休、已清空依赖的事务推导命令的完成事实。
     bool TestSwapchainUseSetConvergence()
     {
         LoadedSource swap{ "src/Vulkan/VKSwapchainRenderTarget.cpp" };
@@ -327,33 +325,33 @@ namespace
         if (!Check(SegmentContains(swap.text,
                      "bool SwapchainRenderTarget::TxConvergeUseSet(",
                      "\n}",
-                     "us.GetReport(rep);"),
-                   "用途收敛必须读取用途集合报告（不凭事务自报）"))
+                     "cmd->PollUseCompletions()"),
+                   "用途收敛必须查询 image 命令自身的提交凭据"))
             ok = false;
         if (!Check(SegmentContains(swap.text,
                      "bool SwapchainRenderTarget::TxConvergeUseSet(",
                      "\n}",
-                     "ReportCompletion(qid"),
-                   "用途收敛必须按队列身份与提序号回报完成"))
+                     "if(!diag.Ok())"),
+                   "未证明用途完成时必须拒绝复用"))
             ok = false;
         if (!Check(SegmentContains(swap.text,
                      "bool SwapchainRenderTarget::TxConvergeUseSet(",
                      "\n}",
-                     "rep.submits_live>0u"),
-                   "用途收敛必须复核仍有在飞提交（两套账一致性）"))
+                     "return(false);"),
+                   "用途查询失败不得当作收敛"))
             ok = false;
         if (!Check(SegmentContains(swap.text,
-                     "bool SwapchainRenderTarget::TxConvergeForReuse(",
+                     "RenderCmdBuffer* SwapchainRenderTarget::BeginRender()",
                      "\n}",
-                     "TxConvergeUseSet(slot,tx,GetRenderCmdBuffer(),\"slot-reuse\")"),
-                   "槽复用前必须收敛本槽命令缓冲的用途集合"))
+                     "TxConvergeUseSet(cb,\"image-reuse\")"),
+                   "重录前必须收敛 acquire 到的 image 命令"))
             ok = false;
         // 收敛失败必须硬阻塞，不得当作可用。
         if (!Check(SegmentContains(swap.text,
-                     "bool SwapchainRenderTarget::TxConvergeForReuse(",
+                     "RenderCmdBuffer* SwapchainRenderTarget::BeginRender()",
                      "\n}",
-                     "用途集合未能收敛⇒硬阻塞该槽"),
-                   "用途收敛失败必须硬阻塞该槽"))
+                     "return fail_acquired_frame(\"command-uses-not-converged\")"),
+                   "用途收敛失败必须废帧并安排同步对象重建"))
             ok = false;
 
         return ok;

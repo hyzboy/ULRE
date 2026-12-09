@@ -243,56 +243,16 @@ bool SwapchainRenderTarget::TxProveSubmitted(uint32_t slot,const char *why)
     return TxRetireActiveRefs(tx,why);
 }
 
-bool SwapchainRenderTarget::TxConvergeUseSet(uint32_t slot,FrameSubmission &tx,RenderCmdBuffer *cmd,
-                                             const char *why)
+bool SwapchainRenderTarget::TxConvergeUseSet(RenderCmdBuffer *cmd,const char *why)
 {
-    // 没有命令单元就没有用途集合，无需收敛（与离屏 R3-C 同口径）。
     if(!cmd)
         return(true);
 
-    ResourceUseSet &us = cmd->GetUseSet();
-
-    ResourceUseSetReport rep;
-    us.GetReport(rep);
-
-    // 没有在飞提交 ⇒ 无需回报。三种情形都落在这里：从未接入用途的路径（零行为变化）、
-    // 提交已被证明完成、以及所有者已确认 reset/丢弃导致提交历史被清空。最后一种若仍按
-    // 事务凭据硬回报会得到 unknown-submission 并把 BeginRender 永久挡死——那不是
-    // fail-closed，是误锁。真正的 fail-closed 由下面的「回报被拒」与「仍有在飞」承担。
-    if(rep.submits_live==0u)
-        return(true);
-
-    const DeviceQueue *queue = sync_slots ? sync_slots[slot].queue : nullptr;
-    const uint64_t      qid   = queue ? queue->GetInstanceId() : 0u;
-
-    if(qid==0u)
+    const FrameDiag diag=cmd->PollUseCompletions();
+    if(!diag.Ok())
     {
-        LogError("[WSI] 用途收敛缺少队列身份 slot=%u (%s)",slot,why);
-        return(false);
-    }
-
-    hgl::ValueArray<DependencySnapshot> deps;
-    const int dep_count = tx.CollectDependencies(deps);
-
-    for(int i=0;i<dep_count;i++)
-    {
-        const FrameDiag rd = us.ReportCompletion(qid,deps[i].token.submit_serial,
-                                                 DependencyCompletion::Complete);
-        if(!rd.Ok())
-        {
-            LogError("[WSI] 用途完成回报被拒 slot=%u serial=%llu status=%s reason=%s (%s)",
-                     slot,(unsigned long long)deps[i].token.submit_serial,
-                     FrameSubmitStatusName(rd.status),rd.reason,why);
-            return(false);
-        }
-    }
-
-    // 事务已证明完成，用途集合却还挂着未证明的提交 ⇒ 两套账不一致，不能当作收敛。
-    us.GetReport(rep);
-    if(rep.submits_live>0u)
-    {
-        LogError("[WSI] 用途仍有未证明提交 slot=%u live=%u deps=%d (%s)",
-                 slot,rep.submits_live,dep_count,why);
+        LogError("[WSI] command uses not converged cmd=%p reason=%s (%s)",
+                 (void*)(VkCommandBuffer)*cmd,diag.reason,why);
         return(false);
     }
 
@@ -340,17 +300,6 @@ bool SwapchainRenderTarget::TxConvergeForReuse(uint32_t slot)
             AnsiString line;
             tx.AppendReportLine(line);
             LogError("[WSI] BeginRender 引用未能退休⇒硬阻塞该槽 slot=%u | %s",slot,line.c_str());
-            return(false);
-        }
-
-        // 第 7 类 choke（rh6-swapchain-use-set）：事务已证明完成，命令缓冲的用途集合也必须
-        // 同步清账。只收敛「即将被复用」的那个命令缓冲（= 本帧 acquire 到的 image 的缓冲），
-        // 不碰其它槽——它们在自己的 TxConvergeForReuse 里各自收敛。
-        if(!TxConvergeUseSet(slot,tx,GetRenderCmdBuffer(),"slot-reuse"))
-        {
-            AnsiString line;
-            tx.AppendReportLine(line);
-            LogError("[WSI] BeginRender 用途集合未能收敛⇒硬阻塞该槽 slot=%u | %s",slot,line.c_str());
             return(false);
         }
 
@@ -875,6 +824,10 @@ SwapchainRenderTarget::~SwapchainRenderTarget()
 
         TxRetireAll("rt-destroy");
     }
+    // 必须在 queue wrapper 注销凭据环之前查询全部 image 命令。
+    if(swapchain && swapchain->sc_image)
+        for(uint32_t image=0u;image<swapchain->image_count;++image)
+            TxConvergeUseSet(swapchain->sc_image[image].cmd_buf,"rt-destroy");
     TxDestroy();
 
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -915,6 +868,15 @@ bool SwapchainRenderTarget::NextFrame()
 #endif
         if(frame_submission_failed)
             frame_submission_failed(this,debug_capture_frame);
+        return false;
+    }
+
+    if(acquire_wait_pending)
+    {
+        acquire_window_open=false;
+        resize_required=true;
+        LogError("[WSI] NextFrame rejected unconsumed acquire slot=%u image=%u; recreate required",
+                 current_slot,acquired_image);
         return false;
     }
 
@@ -980,6 +942,7 @@ bool SwapchainRenderTarget::NextFrame()
                  (void*)swapchain->swap_chain);
         return false;
     }
+    acquire_wait_pending=true;
     if(acquired_image>=swapchain->image_count)
     {
         fatal_sync_error=true;
@@ -1253,6 +1216,8 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
         return false;
     }
 
+    // 成功提交已包含 image_available 的等待；下次 slot fence 完成后才可再次 signal。
+    acquire_wait_pending=false;
     const GpuSubmissionToken &submission_token = res.token;
 
     // 提交成功 ⇒ 车道值此刻才真正生效（timeline 信号已随本次提交发出）
@@ -1444,16 +1409,32 @@ RenderCmdBuffer* SwapchainRenderTarget::GetRenderCmdBuffer()
 
 RenderCmdBuffer* SwapchainRenderTarget::BeginRender()
 {
+    const auto fail_acquired_frame=[this](const char *reason)->RenderCmdBuffer*
+    {
+        acquire_window_open=false;
+        if(acquire_wait_pending)
+            resize_required=true;
+        LogError("[WSI] acquired frame abandoned slot=%u image=%u reason=%s",
+                 current_slot,acquired_image,reason);
+#if ULRE_ENABLE_DEBUG_BRIDGE
+        if(debug_capture_target)
+            DebugCaptureQueue::FailQueued(debug_capture_target,"recording_failed");
+#endif
+        if(frame_submission_failed)
+            frame_submission_failed(this,debug_capture_frame);
+        return nullptr;
+    };
+
     if(fatal_sync_error||!acquire_window_open||!swapchain||!swapchain->sc_image
        ||acquired_image>=swapchain->image_count)
     {
         LogError("[WSI] BeginRender without valid acquired image slot=%u image=%u acquired=%d",
                  current_slot,acquired_image,acquire_window_open?1:0);
-        return nullptr;
+        return fail_acquired_frame("invalid-acquired-image");
     }
 
     RenderCmdBuffer* cb = swapchain->sc_image[acquired_image].cmd_buf;
-    if (!cb) return nullptr;
+    if (!cb) return fail_acquired_frame("missing-command-buffer");
 
     /* R3-D：先建立/收敛本槽事务，再开始录制 —— 顺序是刻意的：
      *  - TxEnsure：槽数与 slot_count 对齐（换链后 slot_count 可能变化）；
@@ -1474,15 +1455,18 @@ RenderCmdBuffer* SwapchainRenderTarget::BeginRender()
         if(!TxConvergeForReuse(current_slot))
         {
             LogError("[WSI] BeginRender 事务未收敛⇒硬阻塞 slot=%u image=%u",current_slot,acquired_image);
-            return nullptr;
+            return fail_acquired_frame("transaction-not-converged");
         }
     }
+
+    if(!TxConvergeUseSet(cb,"image-reuse"))
+        return fail_acquired_frame("command-uses-not-converged");
 
     if(!cb->Begin())
     {
         LogError("[WSI] BeginRender failed slot=%u image=%u cmd=%p",
                  current_slot,acquired_image,(void*)(VkCommandBuffer)*cb);
-        return nullptr;
+        return fail_acquired_frame("command-begin-failed");
     }
 
     // vkBeginCommandBuffer 成功 = 上一段录制内容已重置且从未提交 ⇒ 待确认的丢弃成立

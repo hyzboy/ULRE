@@ -44,6 +44,11 @@
 #include <hgl/vk/buffer/IGPUBuffer.h>
 #include <hgl/vk/buffer/BufferMemory.h>
 #include <hgl/graph/module/BufferManager.h>
+#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/graph/module/SwapchainModule.h>
+#include <hgl/graph/module/RenderTargetManager.h>
+#include <hgl/graph/render/RenderTargetObserver.h>
+#include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
 #include <hgl/platform/Window.h>
 #include <hgl/time/Time.h>
@@ -515,7 +520,62 @@ namespace
         if(!Check(f.cmd->Begin(),"last submitted use set converges on begin"))
             return false;
         Check(0u==Uses(f).GetActiveUseCount(),"driver reset releases previous uses");
-        return Check(f.cmd->End(),"last empty recording ends");
+        return Check(f.cmd->End(),"last empty recording ends")
+            && Check(f.cmd->ConfirmUseReset("empty-test-recording").Ok(),"empty test recording closes");
+    }
+
+    void PhaseSwapchainAcquireFailure(Fixture &f)
+    {
+        struct Observer final:RenderTargetObserver
+        {
+            void OnSwapchainTargetChanged(IRenderTarget *) override {}
+            void OnRenderTargetResized(IRenderTarget *,uint32_t,uint32_t) override {}
+        } observer;
+        GraphicsContext graphics(f.device);
+        if(!Check(graphics.Initialize(),"WSI regression graphics context initializes"))
+            return;
+        {
+            RenderTargetManager targets(&graphics,&observer,graphics.GetTextureManager(),
+                                        graphics.GetRenderPassManager());
+            SwapchainModule swap(&graphics,&observer,graphics.GetTextureManager(),
+                                 &targets,graphics.GetRenderPassManager());
+            do
+            {
+                SwapchainRenderTarget *target=swap.GetRenderTarget();
+                if(!Check(target && target->NextFrame(),"WSI regression acquires an image"))
+                    break;
+                const VkExtent2D extent=target->GetExtent();
+                RenderCmdBuffer *cmd=target->GetRenderCmdBuffer();
+                if(!Check(cmd->Begin() && cmd->End(),"prepare unsubmitted image command"))
+                    break;
+                Check(cmd->RequestUseDiscard("wsi-begin-failure-test").Ok(),
+                      "pending discard blocks driver re-recording");
+                Check(!target->BeginRender(),"begin failure after acquire must be reported");
+                Check(target->NeedsResize() && !target->IsColorReadbackWindowOpen(),
+                      "failed begin closes window and requests recreation");
+                Check(!target->NextFrame(),"unconsumed acquire semaphore cannot be signaled twice");
+
+                swap.OnResize(extent);
+                target=swap.GetRenderTarget();
+                if(!Check(target && target->NextFrame(),"recreated sync objects allow another acquire")
+                   || !Check(target->BeginRender()!=nullptr,"recreated image can begin"))
+                    break;
+                target->EndRender();
+                SubmissionFaults::Arm(kSubmissionFaultRingFull,1u);
+                Check(!target->Submit(nullptr,0),"deterministic pre-driver submit failure is reported");
+                Check(SubmissionFaults::Hits(kSubmissionFaultRingFull)==1u,
+                      "submit failure injection hits production tracker");
+                SubmissionFaults::Clear();
+                Check(target->NeedsResize() && !target->NextFrame(),
+                      "unsubmitted acquire also requires recreation before another acquire");
+                swap.OnResize(extent);
+                target=swap.GetRenderTarget();
+                Check(target && target->NextFrame(),"second recreation restores acquire");
+            } while(false);
+            SubmissionFaults::Clear();
+        }
+        graphics.SetRenderTargetManager(nullptr);
+        Check(graphics.Close().IsTerminalSuccess(),"WSI regression context closes cleanly");
     }
 
     // 一次性命令单元（use_resubmittable=false）：完成证明后必须**自动**收敛，
@@ -653,6 +713,7 @@ int main()
     delete other;
     delete icb;
 
+    PhaseSwapchainAcquireFailure(f);
     f.Teardown();
     Check(0u == f.validation_errors, "全程不得出现 Vulkan validation 错误");
 

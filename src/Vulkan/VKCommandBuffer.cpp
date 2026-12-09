@@ -33,7 +33,19 @@ VulkanCmdBuffer::~VulkanCmdBuffer()
         owner->UntrackObject(VK_OBJECT_TYPE_COMMAND_BUFFER, (uint64_t)(uintptr_t)cmd_buf);
 
     if(cmd_pool)
+    {
+        const FrameDiag completion=PollUseCompletions();
         vkFreeCommandBuffers(dev_attr->device,cmd_pool,1,&cmd_buf);
+        if(use_set.GetState()!=ResourceUseSetState::Invalid)
+        {
+            const FrameDiag released=!completion.Ok()?completion:
+                (use_set.GetState()==ResourceUseSetState::DiscardPending
+                    ?ConfirmUseDiscard("cmd-free"):ConfirmUseReset("cmd-free"));
+            if(!released.Ok())
+                LogError("[CMD] freed command uses remain unproven cmd=%p reason=%s",
+                         (void*)cmd_buf,released.reason);
+        }
+    }
 }
 
 bool VulkanCmdBuffer::BindPipeline(ComputePipeline *p)
