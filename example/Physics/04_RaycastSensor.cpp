@@ -11,6 +11,7 @@
 // 拖动转视角时不会连发，仅起始瞬间可能顺带击中一枚，属演示可接受。
 
 #include "PhysicsAppCommon.h"
+#include "../Shared/ExampleBoundedRun.h"
 #include "../../src/ecs/tests/PhysicsScenarios.h"
 
 #include <hgl/framework/WorkManager.h>
@@ -50,6 +51,7 @@ namespace
 
         void Tick(double delta) override
         {
+            bounded_run_.TickFrame();
             auto input = GetECSContext()->GetSystem<ecs::InputSystem>();
             const bool left = (input != nullptr) && input->IsMouseButtonDown(io::MouseButton::Left);
             if(left && !prev_left_)
@@ -60,6 +62,11 @@ namespace
 
             UpdateSensorHighlight();
             WorkObject::Tick(delta);
+        }
+
+        const bool IsDestroy() const override
+        {
+            return bounded_run_.ShouldExit() || WorkObject::IsDestroy();
         }
 
     private:
@@ -98,6 +105,7 @@ namespace
         }
 
         example::PhysicsVisualKit kit_;
+        ulre_example::BoundedRun bounded_run_{"PHYS04"};
         std::shared_ptr<ecs::JoltPhysicsSystem> physics_;
         ecs::RaycastSensorScenario sc_;
         std::vector<ecs::Entity *> inside_;

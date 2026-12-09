@@ -204,9 +204,23 @@ namespace hgl::graph
          * `CreateGeometryFromSpec(creater,spec)` —— 此时**顶点布局由创建器决定**，
          * `format_override` 只影响句柄记录的 `GetVertexFormat()`。
          *
-         * 生命周期：本表**不拥有**创建器。创建器必须比它所创建的几何活得久；
-         * 卸载前调用 `SetSharedCreater(nullptr)` 只是解除绑定，不会回收已建的几何 ——
-         * 顺序应当是先 `Clear()`（销毁几何），再销毁创建器。
+         * 生命周期：本表**不拥有**创建器，创建器必须比它所创建的几何活得久。
+         * 共享模式下的正确做法是把创建器绑定到一个**设备级持有**的顶点池
+         * （`GeometryManager::CreateVertexDataManager`），并在创建几何后立刻用
+         * `SharedCreaterScope` 解除绑定：
+         *
+         * ```cpp
+         * VertexDataManager *pool = GetManager<GeometryManager>()->CreateVertexDataManager(fmt);
+         * GeometryCreater creater(pool);
+         * {
+         *     SharedCreaterScope scope(registry, &creater);
+         *     geo = GetGeometry("geo:builtin:cube");
+         * }
+         * ```
+         *
+         * 池由 `GeometryManager` 在关闭序列末尾销毁，几何先于它被清；因此业务层既不需要、
+         * 也不允许调用 `Clear()` 来「配合」池的销毁顺序。`SetSharedCreater(nullptr)` 只解除绑定，
+         * 不回收任何已建几何。
          */
         void            SetSharedCreater(GeometryCreater *c){shared_creater=c;}
         GeometryCreater *GetSharedCreater()const{return shared_creater;}

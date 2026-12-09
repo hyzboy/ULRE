@@ -230,5 +230,35 @@
   且 `DeviceCloseReport` 达终态；中间 `[LEAK]` 快照不作为终态结论。
 - 日志存会话 artifacts，不入库；本文档只登记可复核的路径与结论。
 
+## 7. 能力缺口结论（B 阶段）
+
+| 需求 | 结论 | 入口 |
+| --- | --- | --- |
+| 共享顶点池 | 已具备 | `GeometryManager::CreateVertexDataManager()`（借用，设备寿命） |
+| 几何所有权移交 | 已具备，无需新增引擎 API | 新建 `GeometryAsset` → `SetupFromMiniPackFile()` / `SetupFromSpec()` → `CommitAsyncGeometry()`（三态所有权）→ `RegisterOwnedAsset()`；该组合已在 `TestGeometryAssetOwnership` / `TestGeometryRetirement` 中有用例 |
+| 运行期回收共享池 | 不新增 | 池寿命到图形关闭；确有需要的示例单列回报，不扩 API |
+| 业务层清整表 | 禁止 | `Clear()` 只保留在 `GraphicsContext::Close` 关闭路径 |
+| 模块销毁 | 禁止从业务层触发 | `GraphModuleManager` 析构统一 `Release()` |
+
+`LoadGeometry` 这类「同步读盘得到裸 `Geometry*`」的示例，按上面的移交组合在示例侧封装一个
+薄助手（C3），不修改引擎所有权契约。
+
+## 8. 迁移进度与已知阻塞
+
+| 项 | 状态 | 证据 |
+| --- | --- | --- |
+| `Shadow/CascadeShadowMap.cpp` | 已迁移 | 本轮重建后 12 帧 clean-exit：目标报警 0，`No live objects` |
+| `Material/PBRMeshTextureArrayGrid.cpp` | 已迁移 | 无析构（借用池） |
+| `Physics/PhysicsAppCommon.h` | 已迁移（B 阶段） | `InitVDM` 改借用池；`Shutdown` 只放观察引用。四个 Physics 目标编译通过 |
+| `Physics/01..04` 运行验证 | **阻塞（既有缺陷）** | 有界 clean-exit 可触发统一关闭，但进程在关闭期以 `0xC0000005` 退出；cdb 定位到 `std::unique_ptr<JPH::PhysicsSystem>::operator->` 读取已释放内存（`0xFEEEFEEE`）。回退 `PhysicsAppCommon.h` 的基线构建同样崩溃，故与本次生命周期改动无关 |
+| 其余 C1–C8 | 待迁移 | 见第 1、2 节 |
+
+说明：Physics 示例原先没有定帧退出能力，无法自动走到统一关闭；本次新增
+`example/Shared/ExampleBoundedRun.h` 让非 `ExampleAppBase` 示例也能有界 clean-exit，
+正是它暴露了上述既有 Jolt 关闭期 UAF。该缺陷需单独修复，修复前 Physics 目标的运行证据
+按“未验证”记录，不得标为通过。
+
+
+
 
 

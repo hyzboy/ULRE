@@ -30,7 +30,19 @@ public:
     Geometry *  GetGeometry (const GeometryID &id  ){return rm_geometry.Get(id);}
     void        Release     (Geometry *        p   ){rm_geometry.Release(p);}
 
-    /// Returns a borrowed pool, released after geometry assets during graphics shutdown.
+    /**
+     * @brief 借用本模块持有的共享顶点池。
+     *
+     * 所有权归 `GeometryManager::vertex_data_managers`，寿命到图形关闭：关闭序列先清几何资产
+     * （`GraphicsContext::Close`），再由本模块 `Release()` 统一销毁池。调用方只持有借用指针：
+     *
+     * - 不得 `delete` / `SAFE_CLEAR`，也不得放进 `AutoDelete`（自动析构不算经过统一退休）；
+     * - 先在池里建几何，再把几何所有权交给 `GeometryAssetRegistry`（`GetOrLoad*` /
+     *   `RegisterOwnedAsset`），否则池销毁时几何仍持有池区间；
+     * - `Init()` 失败时由调用方按普通失败返回，池本身仍由本模块回收。
+     *
+     * 关闭期若设备静默未证明，`Release()` 会 fail-closed 保留池并记账，这是预期行为。
+     */
     VertexDataManager *CreateVertexDataManager(const GeometryVertexFormat &);
 
     void Release() override;

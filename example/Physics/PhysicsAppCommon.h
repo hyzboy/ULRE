@@ -19,6 +19,7 @@
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/geo/GeometryCreater.h>
 #include <hgl/graph/module/BufferManager.h>
+#include <hgl/graph/module/GeometryManager.h>
 #include <hgl/graph/ssbo/GlobalSSBOTypes.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/math/geometry/Ray.h>
@@ -185,20 +186,22 @@ namespace hgl::example
 
     inline bool PhysicsVisualKit::InitVDM()
     {
-        auto *buf_mgr = app_->GetManager<graph::BufferManager>();
-        if(buf_mgr == nullptr)
+        auto *geometry_manager = app_->GetManager<graph::GeometryManager>();
+        if(geometry_manager == nullptr)
         {
-            GLogError("[PhysicsKit] BufferManager unavailable");
+            GLogError("[PhysicsKit] GeometryManager unavailable");
             return false;
         }
-        vdm_ = new graph::VertexDataManager(buf_mgr,
+
+        // 借用设备级共享顶点池：由 GeometryManager 在几何资产清理之后统一销毁。
+        vdm_ = geometry_manager->CreateVertexDataManager(
             {
                 {graph::VertexSemantic::Position, VF_V3F},
                 {graph::VertexSemantic::Normal,   VF_V3F},
             });
         if(vdm_ == nullptr || !vdm_->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, graph::IndexType::U32))
         {
-            GLogError("[PhysicsKit] VertexDataManager init failed");
+            GLogError("[PhysicsKit] shared vertex pool init failed");
             return false;
         }
         return true;
@@ -427,16 +430,13 @@ namespace hgl::example
 
     inline void PhysicsVisualKit::Shutdown()
     {
+        // 仅放弃本 kit 的观察引用：几何由 GeometryAssetRegistry 持有、顶点池由
+        // GeometryManager 持有，两者的销毁由 GraphicsContext::Close 按依赖顺序执行。
         visuals_.clear();
         assets_.clear();
         cube_solid_ = capsule_solid_ = cube_wire_ = capsule_wire_ = nullptr;
-        // 几何归注册器所有：只清注册器缓存，不 delete Geometry
-        if(app_ != nullptr)
-        {
-            app_->GetGeometryAssetRegistry()->Clear();
-        }
         cube_geo_ = capsule_geo_ = bbox_geo_ = nullptr;
-        SAFE_CLEAR(vdm_);
+        vdm_ = nullptr;
         app_ = nullptr;
         ctx_ = nullptr;
     }

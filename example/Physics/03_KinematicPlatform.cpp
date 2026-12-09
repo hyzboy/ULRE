@@ -9,6 +9,7 @@
 // 保证平台位移与骑手推挤发生在同一帧。
 
 #include "PhysicsAppCommon.h"
+#include "../Shared/ExampleBoundedRun.h"
 #include "../../src/ecs/tests/PhysicsScenarios.h"
 
 #include <hgl/framework/WorkManager.h>
@@ -46,13 +47,20 @@ namespace
 
         void Tick(double delta) override
         {
+            bounded_run_.TickFrame();
             sim_time_ += static_cast<float>(delta);
             ecs::DriveKinematicPlatform(GetECSContext(), sc_, sim_time_);
             WorkObject::Tick(delta);
         }
 
+        const bool IsDestroy() const override
+        {
+            return bounded_run_.ShouldExit() || WorkObject::IsDestroy();
+        }
+
     private:
         example::PhysicsVisualKit kit_;
+        ulre_example::BoundedRun bounded_run_{"PHYS03"};
         std::shared_ptr<ecs::JoltPhysicsSystem> physics_;
         ecs::KinematicPlatformScenario sc_;
         float sim_time_ = 0.0f;

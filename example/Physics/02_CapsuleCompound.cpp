@@ -8,6 +8,7 @@
 // 视觉说明：胶囊用内建 capsule 非均匀缩放（端盖呈椭球，演示可接受）。
 
 #include "PhysicsAppCommon.h"
+#include "../Shared/ExampleBoundedRun.h"
 #include "../../src/ecs/tests/PhysicsScenarios.h"
 
 #include <hgl/framework/WorkManager.h>
@@ -46,6 +47,7 @@ namespace
 
         void Tick(double delta) override
         {
+            bounded_run_.TickFrame();
             auto input = GetECSContext()->GetSystem<ecs::InputSystem>();
             const bool space = (input != nullptr) && input->IsKeyDown(io::KeyboardButton::Space);
             if(space && !prev_space_)
@@ -54,6 +56,11 @@ namespace
             }
             prev_space_ = space;
             WorkObject::Tick(delta);
+        }
+
+        const bool IsDestroy() const override
+        {
+            return bounded_run_.ShouldExit() || WorkObject::IsDestroy();
         }
 
     private:
@@ -87,6 +94,7 @@ namespace
         }
 
         example::PhysicsVisualKit kit_;
+        ulre_example::BoundedRun bounded_run_{"PHYS02"};
         std::shared_ptr<ecs::JoltPhysicsSystem> physics_;
         ecs::CapsuleCompoundScenario sc_;
         bool prev_space_ = false;
