@@ -79,6 +79,7 @@ namespace hgl::graph
         GpuUploadKind       kind             = GpuUploadKind::BufferToImage;
 
         uint64_t            task_id          = 0;
+        uint32_t            owner_tag        = 0;   // 归属的流送系统（0 = 未标注；见 QuiesceOwner）
         UploadPriority      priority         = UploadPriority::Normal;
         UploadBackendType   backend          = UploadBackendType::Auto;
         UploadTaskState     state            = UploadTaskState::Queued;

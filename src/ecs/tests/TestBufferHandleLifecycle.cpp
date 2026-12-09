@@ -804,14 +804,24 @@ namespace
               "BO-12 不可判定任务不得在 Update 里提前发终态（否则 owner 会提前回收）");
 
         // ── 终态必须等到设备级完成证明（WaitIdle）之后 ──
-        Check(strstr(upload_hdr.c_str(), "void Quiesce();") != nullptr,
-              "BO-12 队列必须提供设备空闲后的统一收敛入口");
-        Check(SegmentContains(upload_src, "void GpuUploadQueue::Quiesce()",
-                              "GpuUploadQueue::~GpuUploadQueue()", "device_->WaitIdle()"),
+        Check(strstr(upload_hdr.c_str(), "QuiesceOutcome Quiesce();") != nullptr,
+              "BO-12 队列必须提供可区分结论的设备空闲收敛入口");
+        Check(SegmentContains(upload_src, "GpuUploadQueue::QuiesceOutcome GpuUploadQueue::QuiesceOwner(",
+                              "// 回调在锁外执行", "WaitIdleResult()"),
               "BO-12 Quiesce 必须先证明设备空闲");
-        Check(SegmentContains(upload_src, "void GpuUploadQueue::Quiesce()",
-                              "GpuUploadQueue::~GpuUploadQueue()", "notify[i]->on_complete"),
+        Check(SegmentContains(upload_src, "GpuUploadQueue::QuiesceOutcome GpuUploadQueue::QuiesceOwner(",
+                              "// 回调在锁外执行", "VK_ERROR_DEVICE_LOST"),
+              "BO-12 Quiesce 必须区分设备丢失与无法证明");
+        Check(SegmentContains(upload_src, "GpuUploadQueue::QuiesceOutcome GpuUploadQueue::QuiesceOwner(",
+                              "return wait == VK_ERROR_DEVICE_LOST", "notify[i]->on_complete"),
               "BO-12 Quiesce 必须在完成证明之后才发终态");
+        Check(SegmentContains(upload_src, "GpuUploadQueue::QuiesceOutcome GpuUploadQueue::QuiesceOwner(",
+                              "notify.Add(task);",
+                              "Quiesce could not reserve notification snapshot"),
+              "BO-12 通知快照必须在任何状态变更之前预留完毕");
+        Check(SegmentContains(upload_src, "GpuUploadQueue::QuiesceOutcome GpuUploadQueue::QuiesceOwner(",
+                              "notify.Add(task);", "task->owner_tag != owner_tag"),
+              "BO-12 单 owner 关闭只能结算自己的任务");
 
         // ── 无试点专用假 token / 无第二套提交器 ──
         Check(!SegmentContains(upload_src, dispatch_begin, dispatch_end, "GetSubmitCount()"),

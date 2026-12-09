@@ -81,5 +81,6 @@ namespace hgl::graph
                                       uint32 size,
                                       const OSString &debug_name,
                                       GeometryLoadComplete on_complete,
-                                      void *user_data);
+                                      void *user_data,
+                                      const uint32_t owner_tag = 0);
 }

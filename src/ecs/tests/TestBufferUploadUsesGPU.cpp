@@ -1134,6 +1134,86 @@ namespace
         return true;
     }
 
+    /**
+     * 关闭边界必须按 owner 收敛。
+     *
+     * 一个流送系统关闭时，队列上可能还有别的 owner 的上传。过去的 `Quiesce()`
+     * 会把整队列的在飞任务都标成 Cancelled —— 别人的加载凭空失败。这里用两条
+     * 已登记在飞的任务验证：按 owner 静默只结算自己那条，另一条保持原状。
+     */
+    bool RunQuiesceOwnerScope(Fixture &f, GpuUploadQueue &upload,
+                              DeferredBuffers &deferred,
+                              Completion &a, Completion &b)
+    {
+        const VkDeviceSize baseline = upload.GetCurrentStagingMemory();
+
+        uint32_t pattern[kIndexCount];
+        FillPattern(pattern, 81u);
+
+        RoundBuffers res(deferred);
+
+        DeviceBuffer *staging_a = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadScopeSrcA"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
+        DeviceBuffer *target_a = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadScopeDstA"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
+        DeviceBuffer *staging_b = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadScopeSrcB"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
+        DeviceBuffer *target_b = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("UploadScopeDstB"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
+
+        if (!Check(staging_a && target_a && staging_b && target_b,
+                   "归属轮四块缓冲必须创建成功"))
+            return false;
+
+        constexpr uint32_t kOwnerA = 101u;
+        constexpr uint32_t kOwnerB = 202u;
+
+        const uint64_t id_a = upload.EnqueueBufferCopy(staging_a, 0, target_a, 0, kBytes,
+                                                       UploadPriority::Normal, OnComplete, &a, true, kOwnerA);
+        const uint64_t id_b = upload.EnqueueBufferCopy(staging_b, 0, target_b, 0, kBytes,
+                                                       UploadPriority::Normal, OnComplete, &b, true, kOwnerB);
+
+        if (!Check(id_a != 0 && id_b != 0, "归属轮两条任务必须入队成功"))
+            return false;
+
+        res.Disown(staging_a);
+        res.Disown(staging_b);
+
+        // 不派发，直接置为在飞：这里验证的是关闭边界，不是提交路径。
+        if (!Check(upload.MarkTaskInFlightForTesting(id_a) &&
+                   upload.MarkTaskInFlightForTesting(id_b), "归属轮任务必须可置为在飞"))
+            return false;
+
+        const auto scoped = upload.QuiesceOwner(kOwnerA);
+        Check(scoped == GpuUploadQueue::QuiesceOutcome::Quiesced,
+              "按 owner 静默必须给出 Quiesced");
+        Check(a.calls == 1 && a.state == UploadTaskState::Cancelled,
+              "本 owner 的任务必须恰好取消一次");
+        Check(b.calls == 0, "别的 owner 的任务不得被取消");
+        Check(upload.FindTask(id_b) != nullptr, "别的 owner 的任务必须仍被跟踪");
+
+        const auto rest = upload.QuiesceOwner(kOwnerB);
+        Check(rest == GpuUploadQueue::QuiesceOutcome::Quiesced,
+              "其余 owner 的静默同样必须给出 Quiesced");
+        Check(b.calls == 1 && b.state == UploadTaskState::Cancelled,
+              "其余 owner 的任务必须恰好取消一次");
+
+        const auto again = upload.Quiesce();
+        Check(again == GpuUploadQueue::QuiesceOutcome::Empty,
+              "重复静默必须幂等并报告无可结算任务");
+        Check(a.calls == 1 && b.calls == 1, "重复静默不得重复回调");
+
+        Check(upload.GetCurrentStagingMemory() == baseline,
+              "静默结算不得破坏 staging 预算");
+
+        res.Release();
+        return true;
+    }
+
     /// 所有回调上下文都放在主作用域：队列析构时仍可能回调，
     /// 若落在已返回的栈帧上就是 UAF。
     struct UploadProbes
@@ -1148,6 +1228,8 @@ namespace
         Completion       abandoned;
         Completion       sync_a;
         Completion       sync_b;
+        Completion       quiesce_a;
+        Completion       quiesce_b;
         SharedStagingCtx shared;
     };
 }//namespace
@@ -1194,6 +1276,8 @@ int main()
               "真实几何 IBO 目标必须被生产上传真的写入");
         Check(RunSyncWaitAdvancesEvidence(f, upload, deferred, probes.sync_a, probes.sync_b),
               "同步等待必须推进前置证据并各结算一次");
+        Check(RunQuiesceOwnerScope(f, upload, deferred, probes.quiesce_a, probes.quiesce_b),
+              "关闭边界必须按 owner 收敛，不得取消别的 owner");
         Check(RunSharedStagingRound(f, upload, deferred, probes.shared),
               "共享 staging 的多个子任务必须各自闭环且预算最后归零");
         Check(RunNotSubmittedRound(f, upload, deferred, probes.not_submitted,

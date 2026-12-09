@@ -108,6 +108,17 @@ namespace hgl::graph
         bool SettleTask(GpuUploadTask *task);
 
     public:
+        /**
+         * 设备级静默结论（见 `Quiesce`）。
+         */
+        enum class QuiesceOutcome : uint8_t
+        {
+            Empty = 0,          ///< 没有需要结算的在飞任务
+            Quiesced,           ///< WaitIdle 成功：GPU 侧使用已全部结束
+            DeviceLostFinalized,///< 设备丢失：命令已被终结，不可能再完成
+            NotProven           ///< 等待失败/容量不足：不得通知、不得回收
+        };
+
         GpuUploadQueue(VulkanDevice *device);
         ~GpuUploadQueue();
 
@@ -125,13 +136,17 @@ namespace hgl::graph
          * target 需含 VK_BUFFER_USAGE_TRANSFER_DST_BIT（通常为 Device-Local 几何/SSBO 缓冲）。
          * owns_staging=true 时任务完成后销毁 staging（与零拷贝纹理所用约定一致）；
          * 共享/常驻 Staging 传 false，由调用方管理生命周期。
+         *
+         * `owner_tag` 标记这条上传归哪个流送系统所有，使单个 owner 关闭时只结算
+         * 自己的任务（见 `QuiesceOwner`）。0 = 未标注。
          */
         uint64_t EnqueueBufferCopy(DeviceBuffer *staging, VkDeviceSize src_offset,
                                    BufferOwner *target, VkDeviceSize dst_offset, VkDeviceSize size,
                                    UploadPriority priority = UploadPriority::Normal,
                                    void (*on_complete)(GpuUploadTask *, void *) = nullptr,
                                    void *user_data = nullptr,
-                                   bool owns_staging = true);
+                                   bool owns_staging = true,
+                                   uint32_t owner_tag = 0);
 
         /** 便捷入口：Staging -> Device-Local 缓冲（BufferOwner）多段区域拷贝（一次提交、一次完成回调） */
         uint64_t EnqueueBufferCopyRegions(DeviceBuffer *staging, BufferOwner *target,
@@ -139,7 +154,8 @@ namespace hgl::graph
                                    UploadPriority priority = UploadPriority::Normal,
                                    void (*on_complete)(GpuUploadTask *, void *) = nullptr,
                                    void *user_data = nullptr,
-                                   bool owns_staging = true);
+                                   bool owns_staging = true,
+                                   uint32_t owner_tag = 0);
 
         /**
          * 撤销指定任务。
@@ -176,12 +192,26 @@ namespace hgl::graph
          *
          * 不可判定（Unknown）提交无法靠队列水位或提交凭据证明完成，因此不得在
          * `Update` 里提前发终态：那会让共享 staging / 目标载荷的持有者误以为可以
-         * 回收，而 GPU 可能仍在使用它。本入口先 `WaitIdle`（设备级完成证明），
+         * 回收，而 GPU 可能仍在使用它。本入口先等设备空闲（设备级完成证明），
          * 再把剩余在飞任务各通知一次（Cancelled），此后调用方回收才是安全的。
          *
-         * 用于关闭路径与显式静默点；不销毁任务对象（其 staging 归属仍可能是调用方）。
+         * 返回值区分三种实际结果：设备真的空闲、设备丢失后终结、无法证明。
+         * 只有前两种会通知业务终态并结算预算；`NotProven` 保持原状由调用方处置。
+         * 通知（业务失败）与回收（预算/载荷归属）是两件事：任务对象不在这里销毁，
+         * 其 staging 仍可能是调用方持有的。
+         *
+         * 用于关闭路径与显式静默点。
          */
-        void Quiesce();
+        QuiesceOutcome Quiesce();
+
+        /**
+         * 只结算属于某个 owner 的在飞任务。
+         *
+         * 单个流送系统的关闭不能取消别的 owner 正在进行的上传：过去统一的
+         * `Quiesce()` 会把整队列的任务都标成 Cancelled。owner_tag 由入队方给出，
+         * 0 表示未标注（只有全队列关闭才会覆盖到）。
+         */
+        QuiesceOutcome QuiesceOwner(uint32_t owner_tag);
 
         /** 上传车道（nullptr = 未初始化）；主帧渲染提交前对 GetUploadLaneValue() 发起等待 */
         Semaphore *GetUploadLane() const { return upload_lane_; }

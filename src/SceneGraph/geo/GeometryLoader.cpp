@@ -1698,7 +1698,8 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
                                       uint32 size,
                                       const OSString &debug_name,
                                       GeometryLoadComplete on_complete,
-                                      void *user_data)
+                                      void *user_data,
+                                      const uint32_t owner_tag)
     {
         using namespace hgl::io::minipack;
 
@@ -1830,7 +1831,8 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
 
             const uint64_t id = queue->EnqueueBufferCopy(staging, src_offset, vab, 0, copy_size,
                                                          UploadPriority::Normal,
-                                                         OnStagedGeometryTaskDone, job, false);
+                                                         OnStagedGeometryTaskDone, job, false,
+                                                         owner_tag);
             if (id == 0)
             {
                 job->failed = true;
@@ -1857,7 +1859,8 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
                 const uint64_t id = queue->EnqueueBufferCopy(staging, src_offset, ibo, 0,
                                                              (VkDeviceSize)header.indexCount * 4,
                                                              UploadPriority::Normal,
-                                                             OnStagedGeometryTaskDone, job, false);
+                                                             OnStagedGeometryTaskDone, job, false,
+                                                             owner_tag);
                 if (id == 0)
                     job->failed = true;
                 else

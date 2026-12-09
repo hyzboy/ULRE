@@ -174,7 +174,8 @@ namespace hgl::ecs
                                                         static_cast<uint32>(staging->GetSize()),
                                                         file->GetFilename(),
                                                         OnGeometryUploadDone,
-                                                        ctx);
+                                                        ctx,
+                                                        owner->upload_owner_tag);
                 }
                 else
                 {
@@ -330,6 +331,12 @@ namespace hgl::ecs
         // 必须早于渲染收集（见头文件说明）。
         SetExecutionPhase(ExecutionPhase::RenderPreBeginFrame);
 
+        // 每个实例一个非零归属标记；0 保留给「未标注」（只有全队列关闭覆盖）。
+        static hgl::atom_uint32 next_owner_tag{1};
+        upload_owner_tag = next_owner_tag.fetch_add(1);
+        if (upload_owner_tag == 0)
+            upload_owner_tag = next_owner_tag.fetch_add(1);
+
         handler = new StreamHandler(this);
     }
 
@@ -360,8 +367,17 @@ namespace hgl::ecs
 
                 // 不可判定（Unknown）提交不会在 Update 里提前发终态：GPU 可能仍在读
                 // 共享 staging，提前通知会让作业在证据缺失时回收源与目标。这里用
-                // 设备级 WaitIdle 给出完成证明，再让队列恰好通知一次。
-                upload_queue->Quiesce();
+                // 设备级完成证明，再让队列结算**本系统**的任务 —— 不波及同一队列上
+                // 其他 owner 正在进行的上传。
+                const auto outcome = upload_queue->QuiesceOwner(upload_owner_tag);
+                if (outcome != graph::GpuUploadQueue::QuiesceOutcome::Quiesced
+                 && outcome != graph::GpuUploadQueue::QuiesceOutcome::DeviceLostFinalized
+                 && outcome != graph::GpuUploadQueue::QuiesceOutcome::Empty)
+                {
+                    GLogError(u8"[GeometryStreaming] upload queue could not prove device idle; "
+                                 u8"%d job(s) stay in flight and keep their staging",
+                              handler->GetInFlightUploadJobs());
+                }
             }
         }
 

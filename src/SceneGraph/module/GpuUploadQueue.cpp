@@ -235,49 +235,88 @@ namespace hgl::graph
         EnsureResources();
     }
 
-    void GpuUploadQueue::Quiesce()
+    GpuUploadQueue::QuiesceOutcome GpuUploadQueue::Quiesce()
+    {
+        return QuiesceOwner(0u);
+    }
+
+    GpuUploadQueue::QuiesceOutcome GpuUploadQueue::QuiesceOwner(const uint32_t owner_tag)
     {
         ValueArray<GpuUploadTask *> notify;
+
+        VkResult wait = VK_SUCCESS;
 
         {
             MutexLock lock(&mutex_);
 
-            if (device_)
-                device_->WaitIdle();
+            bool any = false;
 
             for (int i = 0; i < task_scheduler.InFlightTasks().GetCount(); ++i)
             {
                 GpuUploadTask *task = task_scheduler.InFlightTasks()[i];
 
-                if (!task || task->unknown_notified)
-                    continue;
-
-                // 设备已空闲 ⇒ 所有已发出批次的 GPU 使用均已结束。此处给出唯一
-                // 业务终态；证据缺口（不可判定提交或回报失败的)如实以 Cancelled 表达，
-                // 绝不由水位推导成 Completed。
-                if (task->staging_buffer)
-                    task_scheduler.ReleaseStagingBytes(task->staging_bytes);
-
-                task->state = UploadTaskState::Cancelled;
-                task->unknown_notified = true;
-                task->settled = true;   // 预算与终态已在此结算，Update/WaitTask 不得重复
-
-                try
+                if (task && !task->settled && (owner_tag == 0u || task->owner_tag == owner_tag))
                 {
-                    notify.Add(task);
-                }
-                catch (...)
-                {
-                    // 快照失败不丢责任：任务仍在在飞表，析构路径会再次通知。
+                    any = true;
                     break;
                 }
             }
+
+            if (!any)
+                return QuiesceOutcome::Empty;
+
+            // 设备级完成证明必须能区分「真的空闲」「设备丢失已终结」与「没证明到」。
+            // `WaitIdle()` 把 DeviceLost 合并成 true，不能拿它当回收依据。
+            wait = device_ ? device_->WaitIdleResult() : VK_ERROR_INITIALIZATION_FAILED;
+
+            if (wait != VK_SUCCESS && wait != VK_ERROR_DEVICE_LOST)
+            {
+                LogError(u8"[GpuUploadQueue] Quiesce could not prove device idle (vk=%d); "
+                            u8"leaving in-flight tasks unsettled",
+                         static_cast<int>(wait));
+                return QuiesceOutcome::NotProven;
+            }
+
+            // 通知快照必须在**任何状态变更之前**预留完毕：中途分配失败会留下
+            // 「已标已通知、却没人收到」的任务，之后也不会再重试。
+            if (!notify.Reserve(task_scheduler.InFlightTasks().GetCount()))
+            {
+                LogError(u8"[GpuUploadQueue] Quiesce could not reserve notification snapshot; "
+                            u8"leaving in-flight tasks unsettled");
+                return QuiesceOutcome::NotProven;
+            }
+
+            for (int i = 0; i < task_scheduler.InFlightTasks().GetCount(); ++i)
+            {
+                GpuUploadTask *task = task_scheduler.InFlightTasks()[i];
+
+                if (!task || task->settled)
+                    continue;
+
+                if (owner_tag != 0u && task->owner_tag != owner_tag)
+                    continue;
+
+                // 预算与终态在此一次结算；Update / WaitTask 看到 settled 不会重复。
+                // 业务终态一律如实记为 Cancelled：证据缺口绝不由水位推导成 Completed。
+                if (task->staging_buffer)
+                    task_scheduler.ReleaseStagingBytes(task->staging_bytes);
+
+                task->state            = UploadTaskState::Cancelled;
+                task->unknown_notified = true;
+                task->settled          = true;
+
+                notify.Add(task);
+            }
         }
 
-        // 回调在锁外执行：它可能重建/入队任务或访问队列统计。
+        // 回调在锁外执行：它可能重建/入队任务或访问队列统计。任务对象仍归队列所有
+        // （只在完成表提取或析构时销毁），所以快照指针在回调期间有效。
         for (int i = 0; i < notify.GetCount(); ++i)
             if (notify[i]->on_complete)
                 notify[i]->on_complete(notify[i], notify[i]->user_data);
+
+        return wait == VK_ERROR_DEVICE_LOST ? QuiesceOutcome::DeviceLostFinalized
+                                            : QuiesceOutcome::Quiesced;
     }
 
     GpuUploadQueue::~GpuUploadQueue()
@@ -1135,7 +1174,8 @@ namespace hgl::graph
 
     uint64_t GpuUploadQueue::EnqueueBufferCopyRegions(DeviceBuffer *staging, BufferOwner *target,
         const ValueArray<BufferCopyRegion> &regions, UploadPriority priority,
-        void (*on_complete)(GpuUploadTask *, void *), void *user_data, bool owns_staging)
+        void (*on_complete)(GpuUploadTask *, void *), void *user_data, bool owns_staging,
+        uint32_t owner_tag)
     {
         if (!staging || !target || regions.IsEmpty())
         {
@@ -1156,6 +1196,7 @@ namespace hgl::graph
         // TextureManager 里是显式赋值的）。
         task->on_complete    = on_complete;
         task->user_data      = user_data;
+        task->owner_tag      = owner_tag;
         for (int i = 0; i < regions.GetCount(); ++i)
             task->copy_regions.Add(regions[i]);
 
@@ -1169,7 +1210,8 @@ namespace hgl::graph
 
     uint64_t GpuUploadQueue::EnqueueBufferCopy(DeviceBuffer *staging, VkDeviceSize src_offset,
         BufferOwner *target, VkDeviceSize dst_offset, VkDeviceSize size, UploadPriority priority,
-        void (*on_complete)(GpuUploadTask *, void *), void *user_data, bool owns_staging)
+        void (*on_complete)(GpuUploadTask *, void *), void *user_data, bool owns_staging,
+        uint32_t owner_tag)
     {
         BufferCopyRegion region;
         region.src_offset = src_offset;
@@ -1178,7 +1220,8 @@ namespace hgl::graph
 
         ValueArray<BufferCopyRegion> regions;
         regions.Add(region);
-        return EnqueueBufferCopyRegions(staging, target, regions, priority, on_complete, user_data, owns_staging);
+        return EnqueueBufferCopyRegions(staging, target, regions, priority, on_complete, user_data,
+                                        owns_staging, owner_tag);
     }
 
     GpuUploadQueue::DispatchOutcome GpuUploadQueue::DispatchBufferToBuffer(GpuUploadTask *task)

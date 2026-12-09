@@ -72,6 +72,9 @@ namespace hgl::ecs
         graph::TextureManager *tex_manager = nullptr;           ///<借道其上传队列做 Direct-to-Staging
         graph::GpuUploadQueue *upload_queue = nullptr;          ///<BufferToBuffer DMA 队列(可空⇒经典路径)
 
+        /// 本系统上传任务的归属标记：关闭时只结算自己的任务，不取消别的 owner。
+        uint32_t upload_owner_tag = 0;
+
     private:
 
         bool EnsureManagers();                                  ///<惰性抓取上下文里的管理器
