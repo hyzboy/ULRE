@@ -645,6 +645,9 @@ add_ecs_test(TestLifecycleCompileFence tests/TestLifecycleCompileFence.cpp)
 # 生命周期顺序不变量（源码级门禁）：ECS 先拆实体后销系统、退休时钟先解绑再清队列。
 add_ecs_test(TestLifecycleOrderInvariants tests/TestLifecycleOrderInvariants.cpp)
 
+# 遥测发布者/来源生命周期（纯 CPU）：表销毁顺序、重复注销、Reset 后重登记都必须安全。
+add_ecs_test(TestTelemetryPublisherLifetime tests/TestTelemetryPublisherLifetime.cpp)
+
 # 模型模板行号句柄化（P2-3）：ABA 防护 + 旧语义行号路径不变。
 add_ecs_test(TestModelTemplateHandleLifecycle tests/TestModelTemplateHandleLifecycle.cpp)
 
@@ -2126,6 +2129,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestLifecycleOrderInvariants
         PROPERTIES LABELS "ecs;lifecycle;order" TIMEOUT 60)
+
+    # 遥测发布者/来源生命周期（纯 CPU）
+    add_test(
+        NAME TestTelemetryPublisherLifetime
+        COMMAND TestTelemetryPublisherLifetime
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestTelemetryPublisherLifetime
+        PROPERTIES LABELS "ecs;lifecycle;telemetry" TIMEOUT 60)
 
     # 模型模板行号句柄化（P2-3）
     add_test(
