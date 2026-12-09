@@ -699,6 +699,9 @@ namespace hgl
 
         void TakePendingReleased(ValueArray<Payload *> &out) { store->TakePendingReleased(out); }
 
+        /// 重试未能入表的最后一次借用归还（所有者线程调用）。
+        uint32 RetryPendingReleases() noexcept { return store->RetryPendingReleases(); }
+
         using PendingRelease = typename Store::PendingRelease;
 
         void TakePendingReleaseRecords(ValueArray<PendingRelease> &out)

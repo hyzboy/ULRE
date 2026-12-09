@@ -83,6 +83,9 @@ namespace hgl::graph
 
             void DrainDeferred()
             {
+                // 入表失败的责任不会自己回来：每个收割入口先重试一次。
+                slots.RetryPendingReleases();
+
                 ValueArray<FontDataSource *> pending;
                 slots.TakePendingReleased(pending);
 
@@ -127,7 +130,9 @@ namespace hgl::graph
             return *state;
         }
 
-        /// 借用归还即收割：字体载荷不依赖后续帧或显式泵。
+        /// 借用归还钩子：在**归还借用的线程**上同步执行，因此不得假设跨线程安全。
+        /// 字体借用全部在 FontSource 的成员函数（所有者线程）内创建与归还；若将来
+        /// 出现跨线程归还，必须改成投递请求，而不是在这里直接收割。
         void OnFontBorrowReturned(void *)
         {
             DrainFontSourceDestroy();

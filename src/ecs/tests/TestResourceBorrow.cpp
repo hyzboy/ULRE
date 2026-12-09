@@ -941,6 +941,72 @@ namespace
               "B20 干净收尾的析构不得计入违约关闭");
     }
 
+    // ── B22：借用归还钩子不得递归、不得漏结算 ────────────────────────────
+    // 钩子在归还线程上同步执行；若钩子内部又归还了同一表的另一个借用，
+    // 不得递归进入钩子（会无限递归/重入收割）。被嵌套归还的载荷仍然要入表，
+    // 只是不再次触发钩子，由所有者入口（RetryPendingReleases）对账。
+    struct HookCtx
+    {
+        GeoMap *map = nullptr;
+        GeometryHandle other;
+        int calls = 0;
+    };
+
+    void ReentrantHook(void *user)
+    {
+        HookCtx *ctx = static_cast<HookCtx *>(user);
+        ++ctx->calls;
+
+        if (ctx->calls == 1)
+            ctx->map->ReturnBorrow(ctx->other);
+    }
+
+    void TestBorrowReturnHookReentrancy()
+    {
+        GeoMap map; InitMap(map);
+
+        Payload payload_a, payload_b;
+        const GeometryHandle ha = map.Acquire(&payload_a);
+        const GeometryHandle hb = map.Acquire(&payload_b);
+        Check(ha.IsValid() && hb.IsValid(), "B22 前置：两条登记必须成功");
+
+        GeoBorrow borrow_a(map, ha);
+        GeoBorrow borrow_b(map, hb);
+        Check(borrow_a.IsValid() && borrow_b.IsValid(), "B22 前置：两条借用必须成功");
+
+        Payload *out_a = nullptr;
+        Payload *out_b = nullptr;
+        Check(map.ReleaseSlot(ha, out_a) == GeoMap::ReleaseResult::DeferredUses,
+              "B22 前置：A 有借用时必须推迟释放");
+        Check(map.ReleaseSlot(hb, out_b) == GeoMap::ReleaseResult::DeferredUses,
+              "B22 前置：B 有借用时必须推迟释放");
+
+        HookCtx ctx;
+        ctx.map = &map;
+        ctx.other = hb;
+        map.SetBorrowReturnHook(ReentrantHook, &ctx);
+
+        borrow_a.Reset();   // 触发钩子；钩子内部再归还 B
+
+        Check(ctx.calls == 1, "B22 钩子内部归还不得递归触发钩子");
+        Check(map.PendingReleaseCount() == 2,
+              "B22 两次结算的载荷都必须入推迟表");
+        Check(map.RetryPendingReleases() == 0,
+              "B22 已结算的槽位不得被重复结算");
+
+        ValueArray<Payload *> taken;
+        map.TakePendingReleased(taken);
+        Check(taken.GetCount() == 2, "B22 推迟表必须恰好交出两个载荷");
+        Check((taken[0] == &payload_a && taken[1] == &payload_b) ||
+              (taken[0] == &payload_b && taken[1] == &payload_a),
+              "B22 交出的必须正是两条原载荷");
+
+        borrow_b.Reset();   // B 已结算：归还只清引用，不得再触发钩子
+        Check(ctx.calls == 1, "B22 已结算后的归还不得再次触发钩子");
+
+        map.SetBorrowReturnHook(nullptr, nullptr);
+    }
+
     // ── B21：准入关闭必须同时移交载荷（否则「关闭成功」与「全部泄漏」并存）────────
     // 回归：`TryClose` 内部 InvalidateAll 会清掉无借用槽位的载荷指针，之后的
     // `TakeAllAlive` 恒为空 —— 任何「先 TryClose 再 TakeAllAlive」的所有者回收
@@ -1040,6 +1106,7 @@ int main()
     TestBreachCloseIsAttributableAndSafe();
     TestTableLifetimeIsDistinctFromStoreLifetime();
     TestCloseHandsOutPayloads();
+    TestBorrowReturnHookReentrancy();
 
     if (g_failed != 0)
     {

@@ -186,6 +186,9 @@ namespace hgl
         BorrowReturnHook borrow_return_hook = nullptr;
         void *borrow_return_user = nullptr;
 
+        /// 钩子重入保护：钩子内部又归还同一表的借用时，不得递归触发钩子。
+        bool invoking_borrow_hook = false;
+
         mutable Stats stats;
 
         /**
@@ -245,10 +248,15 @@ namespace hgl
         }
 
         /**
-         * 设置借用归还钩子（owner 线程安装；在所有者的收割入口里执行）。
+         * 设置借用归还钩子。
          *
-         * 只表达「最后一份借用已归还、载荷进入推迟表」这一事实，不授予延迟释放
-         * 语义：钩子返回后载荷仍可能留在推迟表里（钩子可拒绝回收）。
+         * **钩子在「归还借用的那个线程」上同步执行**，不是由所有者择机调用。
+         * 因此：安装者必须保证借用只在其所有者线程归还（与本类的线程契约一致）；
+         * 钩子只能做与该线程相符的事情，不能假装自己运行在别的线程上。
+         *
+         * 只在最后一份借用归还**且载荷确实进入推迟表**后触发；载荷未能入表时
+         * （容量失败）责任保留，由 `RetryPendingReleases()` 在下次入口重试，
+         * 期间不误报“已可收割”。钩子内部再次归还借用不会递归触发钩子。
          */
         void SetBorrowReturnHook(BorrowReturnHook hook, void *user) noexcept
         {
@@ -803,14 +811,43 @@ namespace hgl
 
             if (slot->borrow_count == 0 && slot->release_pending)
             {
-                CompletePendingRelease(*slot, handle.Index());
+                if (!CompletePendingRelease(*slot, handle.Index()))
+                    return true;    // 载荷未能入表：责任保留，等下一次重试入口
 
                 // 载荷已交回推迟表：通知所有者立即收割（无后续帧也能收敛）。
-                if (borrow_return_hook)
+                if (borrow_return_hook && !invoking_borrow_hook)
+                {
+                    invoking_borrow_hook = true;
                     borrow_return_hook(borrow_return_user);
+                    invoking_borrow_hook = false;
+                }
             }
 
             return true;
+        }
+
+        /**
+         * 重试「借用已全部归还、但载荷未能进入推迟表」的槽位。
+         *
+         * 只需在所有者线程调用。返回本次真正结算的槽数。没有这个入口时，一次
+         * 入表失败会让槽位永久停在 `release_pending && borrow_count == 0`，
+         * 既不会回收也不再触发归还钩子 —— 责任被静默扣住。
+         */
+        uint32 RetryPendingReleases() noexcept
+        {
+            uint32 settled = 0;
+
+            for (int i = 0; i < SlotCount(); ++i)
+            {
+                Slot &slot = At(i);
+                if (slot.alive || !slot.release_pending || slot.borrow_count != 0)
+                    continue;
+
+                if (CompletePendingRelease(slot, static_cast<uint32>(i)))
+                    ++settled;
+            }
+
+            return settled;
         }
 
         void TakePendingReleased(ValueArray<Payload *> &out)
@@ -1351,7 +1388,8 @@ namespace hgl
         }
 
         /// 最后一次借用归还：把载荷移入推迟释放表，并回收槽位。
-        void CompletePendingRelease(Slot &slot, const uint32 index) noexcept
+        /// @return false = 载荷未能入表，`release_pending` 与载荷原样保留
+        bool CompletePendingRelease(Slot &slot, const uint32 index) noexcept
         {
             if (slot.payload)
             {
@@ -1363,7 +1401,7 @@ namespace hgl
                 {
                     // 预留容量下不应发生；保留 release_pending 与载荷，宁可等待。
                     ++stats.reject_count;
-                    return;
+                    return false;
                 }
             }
 
@@ -1374,6 +1412,7 @@ namespace hgl
                 PushFreeSlot(index);
 
             ++stats.deferred_released;
+            return true;
         }
     };
 }//namespace hgl
