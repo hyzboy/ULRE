@@ -267,7 +267,8 @@ namespace hgl::graph
 
             // 设备级完成证明必须能区分「真的空闲」「设备丢失已终结」与「没证明到」。
             // `WaitIdle()` 把 DeviceLost 合并成 true，不能拿它当回收依据。
-            wait = device_ ? device_->WaitIdleResult() : VK_ERROR_INITIALIZATION_FAILED;
+            wait = device_ ? device_->WaitIdleResult()
+                           : (test_device_idle_ ? VK_SUCCESS : VK_ERROR_INITIALIZATION_FAILED);
 
             if (wait != VK_SUCCESS && wait != VK_ERROR_DEVICE_LOST)
             {

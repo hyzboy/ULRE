@@ -56,6 +56,7 @@ namespace hgl::graph
         uint64_t    upload_lane_value_ = 0;      ///< 已提交的最新信号值（0 = 从未派发）
 
         Mutex         mutex_;
+        bool          test_device_idle_  = false;
 
         /// 关机标记镜像：析构开始后拒绝新入队，避免 on_complete 回调里重建任务后无人回收。
         /// 真值在 `task_scheduler`（调度侧判据），这里保留名字以免调用点大面积改名。
@@ -180,6 +181,9 @@ namespace hgl::graph
          * 验证，而不是只对源码做字符串匹配。
          */
         bool MarkTaskInFlightForTesting(uint64_t task_id);
+
+        /** 测试专用：模拟设备级空闲证明（纯 CPU 单元测试中替代 VulkanDevice::WaitIdleResult） */
+        void MarkDeviceIdleForTesting(bool idle = true) { test_device_idle_ = idle; }
 
         /** 同步等待某个任务完成（通常用于 Immediate 任务） */
         void WaitTask(uint64_t task_id);

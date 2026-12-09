@@ -835,6 +835,60 @@ namespace
         worker.Join();
     }
 
+    void TestQuiesceExtractCompletedLifecycleContract()
+    {
+        // 1. 源码契约：Quiesce 结算在飞任务必须将其移出在飞队列并压入完成表
+        AnsiString queue_cpp;
+        if (Check(ReadSource(OS_TEXT("src/SceneGraph/module/GpuUploadQueue.cpp"), queue_cpp),
+                  "C01 Quiesce 源码契约：必须能读到 GpuUploadQueue.cpp"))
+        {
+            const int quiesce_pos = queue_cpp.FindString(AnsiString("GpuUploadQueue::QuiesceOwner"));
+            Check(quiesce_pos >= 0, "C01 Quiesce 源码契约：必须存在 QuiesceOwner");
+            if (quiesce_pos >= 0)
+            {
+                const AnsiString quiesce_body = queue_cpp.SubString(quiesce_pos, 2500);
+                Check(quiesce_body.FindString(AnsiString("task_scheduler.PushCompleted")) >= 0,
+                      "C01 Quiesce 源码契约：QuiesceOwner 结算在飞任务必须将其送入完成表 PushCompleted");
+                Check(quiesce_body.FindString(AnsiString("task_scheduler.RemoveInFlight")) >= 0 ||
+                      quiesce_body.FindString(AnsiString("task_scheduler.RemoveFromInFlight")) >= 0,
+                      "C01 Quiesce 源码契约：QuiesceOwner 结算在飞任务必须将其从在飞表摘除");
+            }
+        }
+
+        // 2. 可执行纯 CPU 契约：在飞任务经 Quiesce 结算后必须移出在飞表并能被 ExtractCompletedTasks 提取
+        GpuUploadQueue queue(nullptr);
+        queue.MarkDeviceIdleForTesting(true);
+
+        GpuUploadTask *task = new GpuUploadTask();
+        task->priority = UploadPriority::Normal;
+
+        const uint64_t id = queue.Enqueue(task);
+        if (!Check(id != 0, "C01 Quiesce 提取用例前提：入队必须成功"))
+            return;
+
+        Check(queue.MarkTaskInFlightForTesting(id), "C01 Quiesce 提取用例前提：必须能置为在飞");
+        Check(queue.GetTaskState(id) == UploadTaskState::InFlight, "C01 Quiesce 提取用例前提：状态必须是在飞");
+
+        const auto outcome = queue.Quiesce();
+        Check(outcome == GpuUploadQueue::QuiesceOutcome::Quiesced, "C01 Quiesce 执行结果必须为 Quiesced");
+
+        ValueArray<GpuUploadTask *> extracted;
+        queue.ExtractCompletedTasks(extracted);
+
+        Check(extracted.GetCount() == 1,
+              "C01 Quiesce 提取契约：经 Quiesce 结算的在飞任务必须进入完成表并能被 ExtractCompletedTasks 提取");
+
+        if (extracted.GetCount() > 0)
+        {
+            Check(extracted[0]->task_id == id, "C01 Quiesce 提取契约：提取的任务 ID 必须匹配");
+            Check(extracted[0]->state == UploadTaskState::Cancelled, "C01 Quiesce 提取契约：提取的任务状态必须为 Cancelled");
+            delete extracted[0];
+        }
+
+        Check(queue.GetTaskState(id) == UploadTaskState::Cancelled,
+              "C01 Quiesce 状态契约：提取后查询任务状态必须为 Cancelled（不得误报为 Completed）");
+    }
+
     void TestUploadCallbackReclaimsTarget()
     {
         // 非 Completed 终态（取消/丢弃/失败）回到回调时，任务可能已带着建好的
@@ -1134,6 +1188,7 @@ int main()
     TestDiscardedUploadNotifies();
     TestCancelledQueuedUploadReentrancyContract();
     TestCallbackLockBoundaryAndConcurrency();
+    TestQuiesceExtractCompletedLifecycleContract();
     TestUploadCallbackReclaimsTarget();
     TestMarkAsyncRequestedTransactional();
     TestSpriteTextureHandleSemantics();
