@@ -390,13 +390,69 @@ BLM RTT TDMB CIC CSM PHYS01 PHYS02 PHYS03 PHYS04  ……全部 exit=0 closed=5~6
 「顺序/唯一性/所有权」这一类错误，且已用变异验证（改坏一行即变红）；
 L2/L3 只用于必须驱动真机的少数据路径。
 
-### 9.4 剩余工作
+### 9.4 未结项拆解（2026-12-09 收尾分析）
 
-1. **`Geometry` 单一销毁权威**（第 4、8 节）：存活令牌 + 唯一 `Destroy` 入口；
-   之后才可能私有化析构。
-2. **`LoadGeometry` / `LoadModel` 的 4 对象 staging 残留**：`Enqueue` 拒绝分支与
-   几何 `pending` 计数已修，残留下一步需要按指针级证据定位发射点
-   （建议给 `CreateTransferSourceBuffer` 补调用点归因命名）。
-3. **L3 门禁补强**：`TestPipelinePassTeardownGPU` 目前只覆盖空通道形态；
-   覆盖「同一 `VkPipeline` 被两个 `ShaderProgram` 请求」需要在门禁里现编两套
-   等价 stage 的程序，作为下一轮门禁升级项。
+#### A. `LoadGeometry` / `LoadModel` 的 4 对象 staging 残留 —— 已定位到发射点
+
+泄漏报告补 `CreateAt` 归因后（`4fb1d881b`），4 个对象（2×`VkBuffer` + 2×`VkDeviceMemory`）
+全部指向同一处：
+
+```text
+[LEAK] Name: TransferSrcBuffer CreateAt: ...\streaming\TextureStreamingSystem.cpp(500)
+```
+
+配合 staging 生命周期日志（临时插桩，已移除）可确认：
+
+```text
+create vk=0x165  → loaded vk=0x165        （成对出现 = 正常闭环）
+create vk=0x167  → loaded vk=0x167
+create vk=0x16F  → （无 loaded / failed / cancelled / reclaimed 任何终态）
+create vk=0x171  → （同上）
+```
+
+即最后两副 Direct-to-Staging 映射缓冲是**关闭窗口内提交、随后没有任何终态回调**的请求：
+
+1. `[CLOSE] 定帧正常退出请求` 之后，`TextureStreamingSystem::Update → AcquireOneFrame`
+   仍会提交新的读盘请求（日志中确实出现在 clean-exit 之后又提交 #22/#23）；
+2. `TextureStreamingSystem::Shutdown()` 只做三件事：`Release()` handler、断
+   `committer`/`load_manager`/`tex_manager` 引用，**不排空也不取消在途请求**；
+3. 在途请求持有一份 handler 引用（`AddRef` 在提交时），所以 `Release()` 不会销毁
+   handler，`direct_all` 的析构兜底（会打 `in-flight staging buffer(s) reclaimed`）
+   根本没有机会执行；
+4. 读盘管理器随后被销毁/丢弃，不派发 `OnFileCancelled` ⇒ `TakeDirectBuffer` 也不会发生。
+
+对比：`GeometryStreamingSystem::Shutdown()` 会先 `Update()` 自旋排空（上限 3000 次）
+再放弃，所以几何直写路径不会残留这一对。
+
+修复方向（三条，按建议优先级）：
+
+1. `TextureStreamingSystem::Shutdown` 先取消本系统提交的全部在途读盘请求
+   （`load_manager->Cancel(id)` 一类入口），让 `OnFileCancelled` 走正常回收；
+2. 若管理器不提供取消，就在 Shutdown 里自旋 `Update()` 排空（与几何系统同款），
+   设上限并留下可归因日志；
+3. 兜底：Shutdown 主动遍历 handler 的 `direct_all` 回收，而不是等析构。
+   —— 该兜底必须在 `load_manager` 仍存活时执行，否则缓冲销毁会打到已死设备。
+
+#### B. `Geometry` 单一销毁权威（第 4、8 节，结构性问题）
+
+`Geometry` 目前有 8 条销毁权威，`GeometryManager::Release(Geometry*)` 只减引用计数、
+不出表、不删除。RTCD 的崩溃已通过「不再把注册表几何交给 `GeometryManager`」消除，
+但**机制上仍不唯一**：新增任何一条 `delete geometry` 都可能重开同类缺陷。
+彻底的路径是「存活令牌 + 唯一 `Destroy` 入口」，这属于 R4/R5 的公共基础设施改造，
+不宜在示例层继续打补丁。
+
+#### C. 门禁覆盖缺口
+
+`TestPipelinePassTeardownGPU` 当前只覆盖空通道形态；要覆盖「同一 `VkPipeline`
+被两个 `ShaderProgram` 请求」这一真实触发条件，需要在门禁里现编两套等价 stage 的
+程序（两份 SPIR-V 或同一 stage 的不同 program id），属于下一轮门禁升级项。
+在此之前，`53e422046` 的不变量由 L1 源码门禁守住（已做变异验证）。
+
+#### D. 已修但需要复核的契约
+
+`4fb1d881b` 发现并修掉了一处由 `dbd217d3b` 引入的隐患：Direct-to-Staging 纹理路径
+把调用方预分配的映射缓冲放进 `tci->buffer`，入队返回 0 时**调用方会自行 delete**；
+若队列在拒绝分支顺手删除 `tci->buffer`，就是双重释放。现在该类任务带
+`staging_reclaimed_by_caller_on_reject`，拒绝时先摘链再销毁任务。
+回归：`LoadGeometry`、`MaterialErrorFallback` 均 `exit 0` + `status=Closed`。
+
