@@ -38,7 +38,7 @@ constexpr uint32_t kResourceUseSetMaxUses      = kFrameSubmissionMaxRefs;  ///< 
 constexpr uint32_t kResourceUseSetDefaultUses  = kFrameSubmissionDefaultMaxRefs;
 constexpr uint32_t kResourceUseSetMaxDeps      = 4u;   ///< 单用途直接依赖键上限
 constexpr uint32_t kResourceUseSetMaxSubmits   = 4u;   ///< 单命令单元同时在飞提交上限
-constexpr uint32_t kResourceUseSetSettledReceipts = 8u; ///< 已结算凭据环形表容量（迟到回报幂等用）
+constexpr uint32_t kResourceUseSetSettledReceipts = 32u; ///< 已结算凭据环形表容量（扩充支持有界并发迟到回报）
 constexpr uint32_t kResourceUseSetMaxSecondary = 4u;   ///< 单 primary 关联的 secondary 上限
 constexpr uint32_t kResourceUseSetMaxGroup     = 8u;   ///< 一次驱动提交并入的命令单元上限（共享证据组定长）
 
@@ -188,8 +188,19 @@ public:
     struct SettledReceipt
     {
         GpuSubmissionToken token;
+        uint32_t           owner_generation = 0;
         bool               valid = false;
     };
+
+    /// 已结算队列历史水位（收据环溢出后的有界保活契约）
+    struct QueueSettledWatermark
+    {
+        uint64_t queue_instance = 0;
+        uint64_t min_serial     = 0;
+        uint64_t max_serial     = 0;
+        bool     valid          = false;
+    };
+    static constexpr uint32_t kMaxSettledQueues = 4u;
 
 private:
     Use           uses[kResourceUseSetMaxUses];
@@ -198,8 +209,9 @@ private:
     uint32_t      slot_epoch[kResourceUseSetMaxUses];   ///< 跨 Open 保留，旧租约永远判 stale
 
     /// 已结算凭据环形表（见 `SettledReceipt`）。
-    SettledReceipt settled_receipts[kResourceUseSetSettledReceipts];
-    uint32_t       settled_head = 0;
+    SettledReceipt        settled_receipts[kResourceUseSetSettledReceipts];
+    uint32_t              settled_head = 0;
+    QueueSettledWatermark queue_watermarks[kMaxSettledQueues];
 
     mutable hgl::Mutex state_lock;
 

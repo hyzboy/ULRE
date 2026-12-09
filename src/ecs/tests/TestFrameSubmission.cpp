@@ -2542,14 +2542,18 @@ static int ScenarioSharedTxFirstTakerAuthorization()
     return g_failures==0?0:1;
 }
 
-// 35 收据环溢出拒绝与保活契约：连续提交并重置超过 kResourceUseSetSettledReceipts (8项) 次后，对第1次提交做迟到回报。
+// 35 收据环扩充与溢出保活契约：
+// 1. 扩充容量至 kResourceUseSetSettledReceipts (32项) 保证有界并发下迟到回报不被盲目覆盖；
+// 2. 超出环容量时，历史已结算水位安全契约保证合法迟到回报被幂等识别为 Already，而非错误拒绝；
+// 3. 伪造或超出区间的未知提交依然坚决拦截。
 static int ScenarioUseSetSettledReceiptOverflow()
 {
     ResourceUseSet s;
 
-    // 连续执行 9 次：Open -> 录制 -> 提交 -> 汇报完成 -> 确认重置
-    // 每次提交都会由 ConfirmReset 记入 settled_receipts（容量为 8）
-    for(uint32_t i=0;i<9;++i)
+    // 连续执行超过收据环容量（kResourceUseSetSettledReceipts + 4 次，共 36 次）：
+    // Open -> 录制 -> 提交 -> 汇报完成 -> 确认重置
+    const uint32_t total_submits=kResourceUseSetSettledReceipts+4u;
+    for(uint32_t i=0;i<total_submits;++i)
     {
         const CommandOwner owner=MakeOwner(9801,i+1);
         expect(s.Open(owner,16,true,"uses-settled-overflow"),"使用集合 Open");
@@ -2564,14 +2568,22 @@ static int ScenarioUseSetSettledReceiptOverflow()
         expect(s.ConfirmReset(owner,"reset").Ok(),"重置");
     }
 
-    // 此时第 1 次提交 (serial = 20001) 是已经证明并结算过的历史提交。
-    // 在当前固定 8 项环中，第 9 次 (serial = 20009) 已覆盖了索引 0 的位置，导致 20001 从环中丢失。
-    // 当外部（如 GpuUploadQueue 迟到派发）对 20001 做迟到回报时：
-    const FrameDiag diag=s.ReportCompletion(kQueueWrite,20001ull,DependencyCompletion::Complete);
+    // 此时提交总数 36 > 环容量 32。第 1 次提交 (serial = 20001) 已被环形覆盖移出。
+    // 依保活契约：已结算的历史迟到提交仍须被识别为 Already (already-settled)
+    const FrameDiag diag_first=s.ReportCompletion(kQueueWrite,20001ull,DependencyCompletion::Complete);
+    expect(diag_first.status==FrameSubmitStatus::Already,"收据环契约：溢出覆盖的历史迟到回报必须为 Already，不得被误判为 unknown-submission 拒绝");
+    expect(StrEq(diag_first.reason,"already-settled"),"收据环契约：迟到回报原因必须为 already-settled");
 
-    // 契约断言：已结算的迟到提交回报必须被识别为 Already (already-settled)，不得被误判为 unknown-submission 拒绝
-    expect(diag.status==FrameSubmitStatus::Already,"收据环契约：已结算迟到回报必须为 Already，不得被误判为 unknown-submission 拒绝");
-    expect(StrEq(diag.reason,"already-settled"),"收据环契约：迟到回报原因必须为 already-settled");
+    // 最新的提交（serial = 20001 + total_submits - 1）仍在环中，精确匹配 Already
+    const uint64_t latest_serial=20001ull+total_submits-1u;
+    const FrameDiag diag_latest=s.ReportCompletion(kQueueWrite,latest_serial,DependencyCompletion::Complete);
+    expect(diag_latest.status==FrameSubmitStatus::Already,"收据环契约：环内最新提交必须为 Already");
+    expect(StrEq(diag_latest.reason,"already-settled"),"收据环契约：最新提交原因必须为 already-settled");
+
+    // 伪造/从未提交过的序列号（99999）依然坚决拦截拒绝
+    const FrameDiag diag_fake=s.ReportCompletion(kQueueWrite,99999ull,DependencyCompletion::Complete);
+    expect(diag_fake.status==FrameSubmitStatus::Invalid,"收据环契约：未提交过的伪造序列号必须被判定为 Invalid");
+    expect(StrEq(diag_fake.reason,"unknown-submission"),"收据环契约：伪造提交拒绝原因必须为 unknown-submission");
 
     return 0;
 }

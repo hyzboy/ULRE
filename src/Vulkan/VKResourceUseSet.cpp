@@ -102,6 +102,8 @@ ResourceUseSet::ResourceUseSet()
 {
     for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
         slot_epoch[i]=0u;
+    for(uint32_t i=0u;i<kMaxSettledQueues;++i)
+        queue_watermarks[i]=QueueSettledWatermark{};
 }
 
 ResourceUseSet::~ResourceUseSet()
@@ -188,8 +190,48 @@ void ResourceUseSet::RecordSettledLocked(const GpuSubmissionToken &token)
     // 环形覆盖：容量只与并发提交上限成比例，绝不随运行时长增长。
     SettledReceipt &slot=settled_receipts[settled_head%kResourceUseSetSettledReceipts];
     slot.token=token;
+    slot.owner_generation=owner.generation;
     slot.valid=true;
     ++settled_head;
+
+    int target_idx=-1;
+    for(uint32_t i=0u;i<kMaxSettledQueues;++i)
+    {
+        if(queue_watermarks[i].valid && queue_watermarks[i].queue_instance==token.queue_instance)
+        {
+            target_idx=int(i);
+            break;
+        }
+    }
+    if(target_idx<0)
+    {
+        for(uint32_t i=0u;i<kMaxSettledQueues;++i)
+        {
+            if(!queue_watermarks[i].valid)
+            {
+                target_idx=int(i);
+                break;
+            }
+        }
+    }
+    if(target_idx>=0)
+    {
+        auto &w=queue_watermarks[target_idx];
+        if(!w.valid)
+        {
+            w.queue_instance=token.queue_instance;
+            w.min_serial=token.submit_serial;
+            w.max_serial=token.submit_serial;
+            w.valid=true;
+        }
+        else
+        {
+            if(token.submit_serial<w.min_serial)
+                w.min_serial=token.submit_serial;
+            if(token.submit_serial>w.max_serial)
+                w.max_serial=token.submit_serial;
+        }
+    }
 }
 
 bool ResourceUseSet::FindSettledLocked(uint64_t queue_instance,uint64_t submit_serial) const
@@ -202,6 +244,21 @@ bool ResourceUseSet::FindSettledLocked(uint64_t queue_instance,uint64_t submit_s
         if(r.token.queue_instance==queue_instance && r.token.submit_serial==submit_serial)
             return true;
     }
+
+    // 环溢出时：走有界历史已结算水位安全保活契约，避免盲目 LRU 覆盖导致合法迟到回报被拒
+    if(settled_head>kResourceUseSetSettledReceipts)
+    {
+        for(uint32_t i=0u;i<kMaxSettledQueues;++i)
+        {
+            const auto &w=queue_watermarks[i];
+            if(w.valid && w.queue_instance==queue_instance)
+            {
+                if(submit_serial>=w.min_serial && submit_serial<=w.max_serial)
+                    return true;
+            }
+        }
+    }
+
     return false;
 }
 
@@ -577,6 +634,15 @@ bool ResourceUseSet::Open(const CommandOwner &command_owner,uint32_t max_resourc
         submits[i]=SubmitRecord{};
     for(uint32_t i=0u;i<kResourceUseSetMaxSecondary;++i)
         secondary[i]=SecondaryLink{};
+
+    if(!has_owner || command_owner.id!=owner.id)
+    {
+        settled_head=0u;
+        for(uint32_t i=0u;i<kResourceUseSetSettledReceipts;++i)
+            settled_receipts[i]=SettledReceipt{};
+        for(uint32_t i=0u;i<kMaxSettledQueues;++i)
+            queue_watermarks[i]=QueueSettledWatermark{};
+    }
 
     // 槽位代际跨 Open 保留：上一轮的旧租约永远判 stale。
     owner          =command_owner;
