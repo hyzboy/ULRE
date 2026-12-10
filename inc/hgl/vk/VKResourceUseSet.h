@@ -19,6 +19,8 @@ struct UseSetUseEvidence
     bool         frozen       = false;   ///< 集合已隔离：任何结论都不可判定
     bool         recording    = false;   ///< 仍在录制或已录制未提交
     bool         unproven     = false;   ///< 该用途存在永久不可证明的提交
+    bool         resubmittable= false;   ///< 本集合允许多次提交（用途跨提交保留）
+    bool         accepting_submits = false; ///< 仍可能产生**新的**提交（未关闭重提交且状态可提交）
     uint32_t     live_submits = 0;       ///< 仍未证明完成的提交数（集合级）
     ResourceUsage usage       = ResourceUsage::Read;
 };

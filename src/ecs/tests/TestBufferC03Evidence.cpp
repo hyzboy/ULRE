@@ -281,14 +281,41 @@ namespace
         Check(draw.set.ReportCompletion(2u, 1u, DependencyCompletion::Complete).Ok(),
               "C3 绘制完成证明必须被受理");
 
+        // 两条都是可重提交单元：提交完成 ≠「以后不会再提交」。用途仍须保活。
+        UseIndexReport pending_report;
+        Check(f.index.Query(payload->GetResourceIdentity(), pending_report) == UseIndexVerdict::Pending,
+              "C3 可重提交单元仍可再次提交时必须判 Pending");
+        Check(pending_report.resubmittable == 2u,
+              "C3 报告必须指出两条单元仍可重提交");
+
+        Check(f.manager->RetireIBO(handle, MakeToken(1u, 9u), "c03-resubmittable") !=
+                  BufferRetireRing::RetireResult::Retired,
+              "C3 可重提交单元未关闭重提交时不得退休");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C3 可重提交期间必须保留身份与载荷");
+
+        // 所有者关闭重提交（此后不会再产生新提交）⇒ 现有提交已全部完成，才可退休。
+        Check(upload.set.BeginClosing().Ok(), "C3 上传单元关闭重提交必须被受理");
+        Check(draw.set.BeginClosing().Ok(), "C3 绘制单元关闭重提交必须被受理");
+
+        UseIndexReport closed_report;
+        Check(f.index.Query(payload->GetResourceIdentity(), closed_report) == UseIndexVerdict::Complete,
+              "C3 关闭重提交且提交全部完成后必须判 Complete");
+
         // 全部完成 + 覆盖完整 ⇒ 允许用真实提交承载推迟队列。
         const BufferRetireRing::RetireResult result =
-            f.manager->RetireIBO(handle, MakeToken(1u, 9u), "c03-complete");
+            f.manager->RetireIBO(handle, MakeToken(1u, 10u), "c03-complete");
 
         Check(result == BufferRetireRing::RetireResult::Retired ||
               result == BufferRetireRing::RetireResult::RetiredPendingUses,
               "C3 证据齐全时必须受理退休");
         Check(!f.slots.IsAlive(handle), "C3 证据齐全后身份必须失效");
+
+        // 退休后必须回收覆盖声明与登记项，否则覆盖表会随身份换代耗尽。
+        UseIndexReport after_report;
+        Check(f.index.Query(payload->GetResourceIdentity(), after_report) == UseIndexVerdict::Unindexed,
+              "C3 退休后必须回收该身份的覆盖与登记");
+        Check(!after_report.fully_covered, "C3 退休后覆盖声明必须已摘除");
     }
 
     // ── C4：证据完整但未声明覆盖 ⇒ 保守等待 ────────────────────────────────
@@ -309,9 +336,12 @@ namespace
         Check(use.set.ReportCompletion(3u, 1u, DependencyCompletion::Complete).Ok(),
               "C4 完成证明必须被受理");
 
+        // 可重提交单元必须先关闭重提交，否则「以后可能再提交」未被排除。
+        Check(use.set.BeginClosing().Ok(), "C4 关闭重提交必须被受理");
+
         UseIndexReport report;
         Check(f.index.Query(payload->GetResourceIdentity(), report) == UseIndexVerdict::Complete,
-              "C4 结果应为 Complete");
+              "C4 关闭重提交后结果应为 Complete");
         Check(!report.fully_covered, "C4 未声明覆盖时不得声称完整");
 
         Check(f.manager->RetireIBO(handle, MakeToken(3u, 2u), "c04-uncovered") !=
@@ -370,8 +400,11 @@ namespace
               "C6 无用途索引时必须保留资源");
     }
 
-    // ── C7：设备级静默是更强的证据，可以回收 ──────────────────────────────
-    void TestQuiesceOverridesPending()
+    // ── C7：设备静默不得覆盖已登记的录制用途 ──────────────────────────────
+    //
+    // 静默只证明「此刻没有 GPU 工作」，不能证明「已录制单元以后不会再提交」。
+    // 原用例把静默当成更强证据直接回收，属于错误契约。
+    void TestQuiesceDoesNotOverrideRecording()
     {
         C03Fixture f;
 
@@ -382,13 +415,26 @@ namespace
         C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
         const BufferHandle handle = f.Register(payload);
 
+        Check(f.index.DeclareFullCoverage(payload->GetResourceIdentity()),
+              "C7 覆盖声明必须成功");
+
         RecordedUse use;
         Check(use.Begin(payload, 501u, &f.index), "C7 用途必须登记成功");
 
         f.manager->SetQuiesceProvenForTesting(true);
 
+        Check(f.manager->ReleaseIBO(handle) != BufferReleaseStatus::Released,
+              "C7 仍有录制用途时静默不得直接回收");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C7 仍有录制用途时必须保留身份与载荷");
+
+        // 所有者确认丢弃这条从未提交的录制，才允许静默回收。
+        Check(use.set.RequestDiscard("c7-owner-discard").Ok(), "C7 丢弃请求必须被受理");
+        Check(use.set.ConfirmDiscard(use.owner, "c7-owner-discard").Ok(),
+              "C7 丢弃必须由命令所有者确认");
+
         Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Released,
-              "C7 已证明静默时必须能回收");
+              "C7 录制确认丢弃后静默回收必须成功");
         Check(!f.slots.IsAlive(handle), "C7 静默回收后身份必须失效");
         Check(destroyed == 1, "C7 静默回收必须恰好销毁一次");
     }
@@ -428,6 +474,86 @@ namespace
         Check(f.slots.IsAlive(handle) && destroyed == 0,
               "C8 索引不完整时必须保留资源");
     }
+
+    // ── C9：漏账 + 已声明完整覆盖 ⇒ Unknown，静默也不得放行 ───────────────
+    //
+    // 完整覆盖声明说的是「所有使用路径都会登记」，登记失败意味着这条承诺被破坏。
+    // 此时「索引里没有这条用途」绝不能推出 Empty/Complete。
+    void TestCapacityWithCoverageIsUnknown()
+    {
+        ResourceUseIndex small(1);
+
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C9 夹具必须初始化成功"))
+            return;
+
+        f.manager->SetBufferUseIndexForTesting(&small);
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        Check(small.DeclareFullCoverage(payload->GetResourceIdentity()),
+              "C9 覆盖声明必须成功");
+
+        RecordedUse first;
+        Check(first.Begin(payload, 701u, &small), "C9 第一条用途登记成功");
+
+        RecordedUse second;
+        Check(second.Begin(payload, 702u, &small), "C9 第二条用途在集合侧仍应成立");
+
+        UseIndexReport report;
+        Check(small.Query(payload->GetResourceIdentity(), report) == UseIndexVerdict::Unknown,
+              "C9 漏账身份必须判 Unknown（不得 Empty/Complete）");
+        Check(report.coverage_lost, "C9 报告必须标注覆盖丢失");
+
+        f.manager->SetQuiesceProvenForTesting(true);
+
+        Check(f.manager->ReleaseIBO(handle) != BufferReleaseStatus::Released,
+              "C9 漏账时静默不得覆盖未知证据");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C9 漏账时必须保留身份与载荷");
+    }
+
+    // ── C10：Forget 必须同时摘除覆盖与登记（同址换代不得复用旧覆盖）────────
+    void TestForgetClearsCoverage()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C10 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        Check(f.index.DeclareFullCoverage(identity), "C10 覆盖声明必须成功");
+
+        RecordedUse use;
+        Check(use.Begin(payload, 801u, &f.index) && use.Submit(MakeToken(5u, 1u)),
+              "C10 用途必须登记并提交");
+        Check(use.set.ReportCompletion(5u, 1u, DependencyCompletion::Complete).Ok(),
+              "C10 完成证明必须被受理");
+        Check(use.set.BeginClosing().Ok(), "C10 关闭重提交必须被受理");
+
+        UseIndexReport report;
+        Check(f.index.Query(identity, report) == UseIndexVerdict::Complete, "C10 前置应为 Complete");
+
+        f.index.Forget(identity);
+
+        UseIndexReport after;
+        Check(f.index.Query(identity, after) == UseIndexVerdict::Unindexed,
+              "C10 Forget 后不得再判 Empty/Complete");
+        Check(!after.fully_covered, "C10 Forget 必须摘除覆盖声明");
+        Check(f.index.EntryCount() == 0u, "C10 Forget 必须摘除登记项");
+
+        // 身份被回收后重新声明不应命中「已覆盖」的旧记录。
+        Check(f.index.DeclareFullCoverage(identity), "C10 回收后允许重新声明");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C10 仅摘除索引不得影响身份或载荷");
+    }
 }
 
 int main()
@@ -440,8 +566,10 @@ int main()
     TestCompleteWithoutCoverageBlocks();
     TestFrozenUseBlocks();
     TestMissingIndexBlocks();
-    TestQuiesceOverridesPending();
+    TestQuiesceDoesNotOverrideRecording();
     TestIndexCapacityIsConservative();
+    TestCapacityWithCoverageIsUnknown();
+    TestForgetClearsCoverage();
 
     if (g_failed != 0)
     {

@@ -740,6 +740,15 @@ bool ResourceUseSet::QueryUseEvidence(const ResourceIdentity &key, UseSetUseEvid
     out.unproven =uses[idx].unproven;
     out.recording=(state==ResourceUseSetState::Recording
                    ||state==ResourceUseSetState::Recorded);
+
+    // 可重提交集合即使当前提交全部完成，也仍可能再次提交 ⇒ 不得据此宣告
+    // 「该本体已无后续使用」。只有所有者关闭重提交（BeginClosing）后，
+    // 这个可能性才消失；此时用途还在，由所有者的 reset/discard 释放。
+    out.resubmittable     =resubmittable;
+    out.accepting_submits =resubmittable && !closing && !frozen
+                           && (state==ResourceUseSetState::Recorded
+                               ||state==ResourceUseSetState::Submitted)
+                           && !pending_reservation.IsValid();
     return true;
 }
 

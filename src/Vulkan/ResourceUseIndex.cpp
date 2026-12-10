@@ -31,6 +31,43 @@ namespace hgl::graph
         return -1;
     }
 
+    int ResourceUseIndex::FindUnproven(const ResourceIdentity &key) const noexcept
+    {
+        for (int i = 0; i < unproven.GetCount(); ++i)
+        {
+            if (unproven[i].key == key)
+                return i;
+        }
+
+        return -1;
+    }
+
+    void ResourceUseIndex::MarkUnprovenLocked(const ResourceIdentity &key) noexcept
+    {
+        if (FindUnproven(key) >= 0)
+            return;
+
+        if (static_cast<int>(unproven.GetCount()) >= kUnprovenLimit)
+        {
+            // 连漏账键都记不住 ⇒ 无法判断哪个身份不完整，只能对所有身份保守。
+            coverage_incomplete = true;
+            return;
+        }
+
+        try
+        {
+            unproven.Reserve(unproven.GetCount() + 1);
+
+            Unproven entry;
+            entry.key = key;
+            unproven.Add(entry);
+        }
+        catch (...)
+        {
+            coverage_incomplete = true;
+        }
+    }
+
     bool ResourceUseIndex::Register(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch)
     {
         if (!set || !IsUsableResourceIdentity(key))
@@ -49,6 +86,9 @@ namespace hgl::graph
 
         if (static_cast<int>(entries.GetCount()) >= capacity_limit)
         {
+            // 登记失败 ≠ 没有用途：把这个身份永久标成「覆盖不完整」，
+            // 否则已声明完整覆盖时会被误判成 Empty/Complete。
+            MarkUnprovenLocked(key);
             ++stats.rejected_capacity;
             return false;
         }
@@ -59,6 +99,7 @@ namespace hgl::graph
         }
         catch (...)
         {
+            MarkUnprovenLocked(key);
             ++stats.rejected_capacity;
             return false;
         }
@@ -74,6 +115,7 @@ namespace hgl::graph
         }
         catch (...)
         {
+            MarkUnprovenLocked(key);
             ++stats.rejected_capacity;
             return false;
         }
@@ -129,6 +171,10 @@ namespace hgl::graph
         if (FindCoverage(key) >= 0)
             return true;
 
+        // 该身份已经漏账，再声明「全部用途都登记」自相矛盾：拒绝，保持保守。
+        if (FindUnproven(key) >= 0)
+            return false;
+
         if (static_cast<int>(coverage.GetCount()) >= kCoverageLimit)
             return false;
 
@@ -170,8 +216,15 @@ namespace hgl::graph
         if (cov >= 0)
             coverage.Delete(cov, 1);
 
+        for (int i = unproven.GetCount() - 1; i >= 0; --i)
+        {
+            if (unproven[i].key == key)
+                unproven.Delete(i, 1);
+        }
+
         stats.live_entries   = static_cast<uint32>(entries.GetCount());
         stats.coverage_entries = static_cast<uint32>(coverage.GetCount());
+        stats.unproven_entries = static_cast<uint32>(unproven.GetCount());
     }
 
     UseIndexVerdict ResourceUseIndex::Query(const ResourceIdentity &key, UseIndexReport &out) const
@@ -196,6 +249,19 @@ namespace hgl::graph
 
             ++stats.queries;
 
+            out.fully_covered = FindCoverage(key) >= 0;
+
+            // 漏账（登记失败）或漏账键表本身溢出 ⇒ 该身份的覆盖不完整。
+            // 声明过完整覆盖也不能把「没记上」当成「没有用途」。
+            if (coverage_incomplete || FindUnproven(key) >= 0)
+            {
+                out.coverage_lost = true;
+                ++stats.coverage_lost_queries;
+                ++stats.unknown_queries;
+                out.verdict = UseIndexVerdict::Unknown;
+                return out.verdict;
+            }
+
             for (int i = 0; i < entries.GetCount(); ++i)
             {
                 if (!(entries[i].key == key))
@@ -206,8 +272,6 @@ namespace hgl::graph
                 if (snapshot_count < kSnapshotLimit)
                     snapshot[snapshot_count++] = entries[i].set;
             }
-
-            out.fully_covered = FindCoverage(key) >= 0;
 
             if (total_matched > kSnapshotLimit)
             {
@@ -272,6 +336,15 @@ namespace hgl::graph
                 continue;
             }
 
+            // 可重提交集合：提交完成不等于「以后不会再提交」。只有所有者关闭
+            // 重提交（BeginClosing）后，这个可能性才消失。
+            if (evidence.accepting_submits)
+            {
+                ++out.resubmittable;
+                any_pending = true;
+                continue;
+            }
+
             if (!evidence.present)
                 continue;   // 本集合已不持有该身份，无证据可加
 
@@ -315,6 +388,7 @@ namespace hgl::graph
         snapshot.live_entries     = static_cast<uint32>(entries.GetCount());
         snapshot.capacity         = static_cast<uint32>(capacity_limit);
         snapshot.coverage_entries = static_cast<uint32>(coverage.GetCount());
+        snapshot.unproven_entries = static_cast<uint32>(unproven.GetCount());
         return snapshot;
     }
 

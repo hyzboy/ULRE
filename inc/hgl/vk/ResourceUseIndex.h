@@ -67,8 +67,10 @@ namespace hgl::graph
         uint32          live_submits     = 0;   ///< 命中集合中仍未证明完成的提交数
         uint32          unproven         = 0;   ///< 标记为永久不可证明的用途数
         uint32          recording        = 0;   ///< 命中该身份且仍在录制/已录制的集合数
+        uint32          resubmittable    = 0;   ///< 命中该身份且仍可能再次提交的集合数
         uint32          snapshot_overflow= 0;   ///< 命中集合数超过快照上限（⇒ Unknown）
         bool            fully_covered    = false; ///< 该身份是否声明为「全部用途都登记」
+        bool            coverage_lost    = false; ///< 该身份存在漏账（登记失败）⇒ 永不判 Empty/Complete
     };
 
     class ResourceUseIndex
@@ -78,12 +80,14 @@ namespace hgl::graph
         static constexpr int      kDefaultCapacity = 1024;  ///< 索引项上限
         static constexpr int      kSnapshotLimit   = 32;    ///< 单次查询最多询问的集合数
         static constexpr int      kCoverageLimit   = 1024;  ///< 覆盖声明上限
+        static constexpr int      kUnprovenLimit   = 1024;  ///< 漏账身份上限
 
         struct Stats
         {
             uint32 live_entries       = 0;
             uint32 capacity           = 0;
             uint32 coverage_entries   = 0;
+            uint32 unproven_entries   = 0;
             uint64 registered         = 0;
             uint64 deduplicated       = 0;
             uint64 unregistered       = 0;
@@ -95,6 +99,7 @@ namespace hgl::graph
             uint64 complete_queries   = 0;
             uint64 unknown_queries    = 0;
             uint64 overflow_queries   = 0;
+            uint64 coverage_lost_queries = 0;
         };
 
     private:
@@ -111,8 +116,18 @@ namespace hgl::graph
             ResourceIdentity key;
         };
 
+        /// 登记失败（容量/分配）留下的漏账身份：这些身份永远不得被判 Empty/Complete。
+        struct Unproven
+        {
+            ResourceIdentity key;
+        };
+
         ValueArray<Entry>    entries;
         ValueArray<Coverage> coverage;
+        ValueArray<Unproven> unproven;
+
+        /// 连漏账身份都记不下来（上限耗尽）⇒ 全局保守：任何查询都返回 Unknown。
+        bool coverage_incomplete = false;
 
         int capacity_limit = kDefaultCapacity;
 
@@ -121,6 +136,10 @@ namespace hgl::graph
 
         int FindEntry(const ResourceUseSet *set, const ResourceIdentity &key) const noexcept;
         int FindCoverage(const ResourceIdentity &key) const noexcept;
+        int FindUnproven(const ResourceIdentity &key) const noexcept;
+
+        /// 记录一条漏账身份。上限耗尽 ⇒ 置全局保守位（宁可不回收，不可误放行）。
+        void MarkUnprovenLocked(const ResourceIdentity &key) noexcept;
 
     public:
 

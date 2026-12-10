@@ -194,26 +194,41 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
 
     // C03：凭据必须覆盖**本体**的全部在飞用途，而不是「某一帧最近一次提交」。
     //   1) 索引按 BufferObjectHandle 汇合所有命令单元/队列的用途；
-    //   2) Pending/Unknown/Unindexed（含未接线路径）⇒ 只接受设备级静默；
-    //   3) Complete/Empty 且覆盖完整 ⇒ 才允许用当帧真实提交承载推迟队列。
-    // 这台设备当前没有任何生产路径声明「覆盖完整」（IBO/VAB 绘制用途尚未登记），
-    // 因此正常情况下只有静默点可以回收 —— 这正是本专项要求的 fail-closed。
+    //   2) 免静默只接受 Complete/Empty + 覆盖完整 + 当帧真实提交；
+    //   3) 静默已证明时也不得覆盖 Pending/Unknown：设备空闲只说明「此刻没有 GPU
+    //      工作」，不能说明某个已录制单元以后不会再提交。
     BufferOwner *payload = nullptr;
 
     if (self->InspectPayload(handle, BufferKind::Unknown, &payload) != PayloadCheck::Ok)
         payload = nullptr;
 
+    ResourceUseIndex *const index = self->GetBufferUseIndex();
     const ResourceIdentity identity = payload ? payload->GetResourceIdentity() : ResourceIdentity();
 
     UseIndexReport evidence;
     UseIndexVerdict verdict = UseIndexVerdict::Unindexed;
 
-    if (ResourceUseIndex *index = self->GetBufferUseIndex())
+    if (index && IsUsableResourceIdentity(identity))
+        verdict = index->Query(identity, evidence);
+    else if (index)
+        verdict = UseIndexVerdict::Unknown;
+
+    // 身份已不在表中（无载荷/错代）：不需要用途推理，交给环按 stale 处理。
+    if (!payload)
     {
-        if (IsUsableResourceIdentity(identity))
-            verdict = index->Query(identity, evidence);
-        else
-            verdict = UseIndexVerdict::Unknown;
+        switch (self->buffer_retire_ring->RetireQuiesced(handle, quiesce_proven,
+                                                         "buffer-lifecycle-no-payload"))
+        {
+            case BufferRetireRing::RetireResult::Retired:
+            case BufferRetireRing::RetireResult::RetiredPendingUses:
+                return BufferLifecycleExecute::Retired;
+
+            case BufferRetireRing::RetireResult::RejectedStale:
+                return BufferLifecycleExecute::Stale;
+
+            default:
+                return BufferLifecycleExecute::Waiting;
+        }
     }
 
     if (!quiesce_proven)
@@ -234,6 +249,8 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
         {
             case BufferRetireRing::RetireResult::Retired:
             case BufferRetireRing::RetireResult::RetiredPendingUses:
+                if (index && IsUsableResourceIdentity(identity))
+                    index->Forget(identity);
                 return BufferLifecycleExecute::Retired;
 
             case BufferRetireRing::RetireResult::RejectedStale:
@@ -244,10 +261,18 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
         }
     }
 
+    // 静默已证明：仍有登记证据表明「录制/未证明/漏账」时保持用途。
+    // 未接线路径（索引为空或身份无法映射）没有登记证据，只能由静默承载 ——
+    // 这是当前明确的过渡边界，由关闭报告的滞留计数暴露。
+    if (verdict == UseIndexVerdict::Pending || verdict == UseIndexVerdict::Unknown)
+        return BufferLifecycleExecute::Waiting;
+
     switch (self->buffer_retire_ring->RetireQuiesced(handle, true, "buffer-lifecycle-quiesced"))
     {
         case BufferRetireRing::RetireResult::Retired:
         case BufferRetireRing::RetireResult::RetiredPendingUses:
+            if (index && IsUsableResourceIdentity(identity))
+                index->Forget(identity);
             return BufferLifecycleExecute::Retired;
 
         case BufferRetireRing::RetireResult::RejectedStale:
