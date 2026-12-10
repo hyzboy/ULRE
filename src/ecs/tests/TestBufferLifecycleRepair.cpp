@@ -160,6 +160,7 @@ namespace
         ResourceHolderRegistry<BufferTag> holders;
         ResourceDependencyGraph     graph;
         BufferLifecycleBook         book;
+        ResourceUseIndex            use_index;   ///< C03 用途证据：旧路径同样需要它才能判定
         BufferManager              *manager = nullptr;
 
         uint64 domain = 0;
@@ -195,6 +196,7 @@ namespace
             manager->SetBufferRetireRing(&ring);
             manager->SetBufferHolders(&holders);
             manager->SetBufferLifecycle(&book);
+            manager->SetBufferUseIndexForTesting(&use_index);
             return true;
         }
 

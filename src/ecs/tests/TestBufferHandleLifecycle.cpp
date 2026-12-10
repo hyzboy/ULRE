@@ -2893,11 +2893,15 @@ namespace
         Check(CountOccurrences(src, "cmd->GetUseSet().RecordUse") == 0,
               "BO-32 不得绕过 RecordResourceUse 裸写用途集合");
 
-        // 32g：生产下发点必须真的消费登记结果（失败只记一次告警、不阻断绘制）。
+        // 32g：生产下发点必须真的消费登记结果（失败即放弃该命令）。
         Check(CountOccurrences(src, "const graph::FrameDiag use_diag = RecordIndirectDrawUse(cmd_buf,") == 1,
               "BO-32 批处理下发点必须经统一入口登记");
-        Check(CountOccurrences(src, "if (false == use_diag.Ok() && false == indirect_use_refused_logged_)") == 1,
-              "BO-32 登记失败必须被消费（告警一次且不跳过绘制）");
+        Check(CountOccurrences(src, "if (false == use_diag.Ok())") == 1,
+              "BO-32 登记失败必须被消费");
+        Check(SegmentContains(src, "if (false == use_diag.Ok())",
+                              "cmd_buf->DrawMeshTasksIndirect(",
+                              "return;"),
+              "BO-32 登记失败必须放弃该命令（身份已闭入时继续绘制即 use-after-free）");
     }
 
     // ── BO-33：compute（cull）用途登记与提交收敛契约（rh6-compute）──────────────
@@ -3114,15 +3118,19 @@ namespace
         Check(CountOccurrences(src, "\"model-indirect-uses-registered\"") == 1,
               "BO-34 全部成功必须返回 model-indirect-uses-registered");
 
-        // 34g：生产下发点必须在 PushRootAddresses 之前登记，并消费结果（告警一次、不阻断绘制）。
+        // 34g：生产下发点必须在 PushRootAddresses 之前登记，并消费结果（被拒即跳过本批）。
         Check(CountOccurrences(src, "RecordModelIndirectUses(cmd_buf, owner_batch, transform_buffer, &model_use_refused)") == 1,
               "BO-34 生产下发点必须经批级聚合入口登记");
         Check(SegmentContains(src, "uint32_t model_use_refused = 0;",
                               "owner_batch->material_data_index_rows_buffer",
                               "graph::PushRootAddresses("),
               "BO-34 登记必须先于根地址下发（下发即产生 GPU 读依赖）");
-        Check(CountOccurrences(src, "if (0 != model_use_refused && false == model_indirect_use_refused_logged_)") == 1,
-              "BO-34 登记失败必须被消费（告警一次且不跳过绘制）");
+        Check(CountOccurrences(src, "if (0 != model_use_refused)") == 1,
+              "BO-34 登记失败必须被消费");
+        Check(SegmentContains(src, "if (0 != model_use_refused)",
+                              "graph::PushRootAddresses(",
+                              "continue;"),
+              "BO-34 登记被拒必须跳过本批（不得按未登记的地址继续读）");
         Check(CountOccurrences(src, "model_indirect_use_refused_logged_ = true;") == 1,
               "BO-34 告警闩必须恰好置位一处");
     }
