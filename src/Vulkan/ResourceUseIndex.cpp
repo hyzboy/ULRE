@@ -306,10 +306,13 @@ namespace hgl::graph
     {
         hgl::MutexLock guard(&lock);
 
-        for (int i = entries.GetCount() - 1; i >= 0; --i)
+        // 身份「已死」的前提是没有任何集合仍登记该用途。若还有登记项，说明
+        // 某个命令单元仍持有它：此时抹掉登记 + 覆盖会让退休侧看到 Unindexed，
+        // 从而在静默下放行一个仍被引用的资源。这里直接放弃回收（保守）。
+        for (int i = 0; i < entries.GetCount(); ++i)
         {
             if (entries[i].key == key)
-                entries.Delete(i, 1);
+                return;
         }
 
         const int cov = FindCoverage(key);

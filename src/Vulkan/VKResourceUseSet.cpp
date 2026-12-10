@@ -719,6 +719,17 @@ FrameSubmission * ResourceUseSet::GetTransaction() const
 void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
 {
     hgl::MutexLock lock(&state_lock);
+
+    if(use_index==index)
+        return;
+
+    // 旧索引里的登记项指向本对象。只改指针会让它永久保留这个裸指针：
+    // 本对象析构时只会向**当前**索引 Detach，旧索引随后就是悬垂引用。
+    // 先在旧索引摘除，再让新索引接手当前仍存活的用途。
+    // 锁序：state_lock → index->lock，与查询/析构一致，不存在反向嵌套。
+    if(use_index)
+        use_index->UnregisterSet(this);
+
     use_index=index;
     SyncIndexLocked();
 }
