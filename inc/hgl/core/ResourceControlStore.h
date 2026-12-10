@@ -836,45 +836,61 @@ namespace hgl
             if (stats.borrowed_count > 0)
                 --stats.borrowed_count;
 
+            bool became_ready = false;
+
             if (slot->borrow_count == 0 && slot->release_pending)
             {
                 if (!CompletePendingRelease(*slot, handle.Index()))
                 {
-                    // 载荷未能入表：责任保留在槽位（`release_pending` + 载荷都还在），
-                    // 由下一次 `RetryPendingReleases()` 结算。借用本身确实已归还，
-                    // 所以返回 true，但**绝不能**在这里触发钩子假装已可收割。
+                    // 载荷未能入表：责任保留在槽位（`release_pending` + 载荷都还在）。
+                    // 借用本身确实已归还，所以返回 true，但**绝不能**在这里触发钩子
+                    // 假装已可收割。本次仍要继续尝试别的槽位（见下面的重试）。
                     ++stats.pending_release_stalled;
-                    return true;
                 }
-
-                // 载荷已交回推迟表：通知所有者立即收割（无后续帧也能收敛）。
-                //
-                // 钩子内部可能又归还另一份借用（例如收割时销毁了别的载荷），
-                // 那次归还会因为重入标志而**不再**触发钩子。若就此收手，新产生的
-                // 待收割项要等到下一次外部入口才被处理 —— 没有后续帧时就是永远。
-                // 所以这里在受限轮数内重复调用，直到没有可结算的工作为止。
-                if (borrow_return_hook && !invoking_borrow_hook)
+                else
                 {
-                    invoking_borrow_hook = true;
-
-                    for (uint32 round = 0; round < kBorrowHookRounds; ++round)
-                    {
-                        borrow_return_hook(borrow_return_user);
-
-                        if (!HasSettleableWork())
-                            break;
-
-                        if (round + 1 == kBorrowHookRounds)
-                        {
-                            // 热路径到此为止：标记待收敛，所有者下一次入口或关闭路径
-                            // 用 DrainSettleableWork() 继续，不把责任留给“下一帧”。
-                            drain_pending = true;
-                            ++stats.borrow_hook_backlog;
-                        }
-                    }
-
-                    invoking_borrow_hook = false;
+                    became_ready = true;
                 }
+            }
+
+            // 任何一次真实归还都是重试点：入表失败的槽位不能只等所有者显式调用
+            // `RetryPendingReleases()` —— 没有后续帧时就等于永久滞留。
+            // 从未发生过入表失败时不付这份代价（计数单调，只会漏掉「没失败过」）。
+            uint32 retried = 0;
+
+            if (stats.pending_release_stalled != 0)
+                retried = RetryPendingReleases();
+
+            if (!became_ready && retried == 0)
+                return true;
+
+            // 载荷已交回推迟表：通知所有者立即收割（无后续帧也能收敛）。
+            //
+            // 钩子内部可能又归还另一份借用（例如收割时销毁了别的载荷），
+            // 那次归还会因为重入标志而**不再**触发钩子。若就此收手，新产生的
+            // 待收割项要等到下一次外部入口才被处理 —— 没有后续帧时就是永远。
+            // 所以这里在受限轮数内重复调用，直到没有可结算的工作为止。
+            if (borrow_return_hook && !invoking_borrow_hook)
+            {
+                invoking_borrow_hook = true;
+
+                for (uint32 round = 0; round < kBorrowHookRounds; ++round)
+                {
+                    borrow_return_hook(borrow_return_user);
+
+                    if (!HasSettleableWork())
+                        break;
+
+                    if (round + 1 == kBorrowHookRounds)
+                    {
+                        // 热路径到此为止：标记待收敛，所有者下一次入口或关闭路径
+                        // 用 DrainSettleableWork() 继续，不把责任留给“下一帧”。
+                        drain_pending = true;
+                        ++stats.borrow_hook_backlog;
+                    }
+                }
+
+                invoking_borrow_hook = false;
             }
 
             return true;

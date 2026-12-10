@@ -146,13 +146,14 @@ namespace hgl
         {
             uint32 borrow_slots          = 0;   ///< 仍有借用未归还的槽位数
             uint32 pending_release_tasks = 0;   ///< 绑定释放上下文的在途任务数
+            uint32 unsettled_releases    = 0;   ///< 借用已归零但载荷没能入推迟表（责任仍挂在槽位）
             uint32 dependency_leases     = 0;   ///< 指向本域资源的在世依赖租约数
             uint32 dependency_edges      = 0;   ///< 指向本域资源的未解除依赖边数（含手动）
 
             bool Any() const noexcept
             {
                 return borrow_slots != 0 || pending_release_tasks != 0 ||
-                       dependency_leases != 0;
+                       unsettled_releases != 0 || dependency_leases != 0;
             }
         };
         using Authority = SlotMapAuthority<Tag, Payload>;
@@ -525,6 +526,7 @@ namespace hgl
             CloseBlockers blockers;
             blockers.borrow_slots          = BorrowedSlotCount();
             blockers.pending_release_tasks = PendingReleaseTaskCount();
+            blockers.unsettled_releases    = UnsettledReleaseCount();
             blockers.dependency_leases     = dependency_census::LiveLeasesOnDomainUnderBoundary(graph, domain);
             blockers.dependency_edges      = dependency_census::IncomingEdgesOnDomainUnderBoundary(graph, domain);
 
@@ -534,7 +536,8 @@ namespace hgl
             if (blockers.dependency_leases != 0)
                 return CloseResult::BlockedByLeases;
 
-            if (blockers.borrow_slots != 0 || blockers.pending_release_tasks != 0)
+            if (blockers.borrow_slots != 0 || blockers.pending_release_tasks != 0 ||
+                blockers.unsettled_releases != 0)
                 return CloseResult::BlockedByUses;
 
             if (!domain_registry->MarkClosed(domain))
@@ -597,6 +600,7 @@ namespace hgl
             CloseBlockers blockers;
             blockers.borrow_slots          = BorrowedSlotCount();
             blockers.pending_release_tasks = PendingReleaseTaskCount();
+            blockers.unsettled_releases    = UnsettledReleaseCount();
             blockers.dependency_leases     = dependency_census::LiveLeasesOnDomainUnderBoundary(graph, domain);
             blockers.dependency_edges      = dependency_census::IncomingEdgesOnDomainUnderBoundary(graph, domain);
 
@@ -606,7 +610,8 @@ namespace hgl
             if (blockers.dependency_leases != 0)
                 return CloseResult::BlockedByLeases;
 
-            if (blockers.borrow_slots != 0 || blockers.pending_release_tasks != 0)
+            if (blockers.borrow_slots != 0 || blockers.pending_release_tasks != 0 ||
+                blockers.unsettled_releases != 0)
                 return CloseResult::BlockedByUses;
 
             if (!domain_registry->MarkClosed(domain))
@@ -632,6 +637,7 @@ namespace hgl
             CloseBlockers blockers;
             blockers.borrow_slots          = BorrowedSlotCount();
             blockers.pending_release_tasks = PendingReleaseTaskCount();
+            blockers.unsettled_releases    = UnsettledReleaseCount();
             blockers.dependency_leases     = dependency_census::LiveLeasesOnDomainUnderBoundary(graph, domain);
             blockers.dependency_edges      = dependency_census::IncomingEdgesOnDomainUnderBoundary(graph, domain);
 

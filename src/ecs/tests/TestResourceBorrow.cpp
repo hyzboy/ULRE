@@ -1348,6 +1348,44 @@ namespace
         map.SetBorrowReturnHook(nullptr, nullptr);
     }
 
+    // ── B29：关闭必须把「未结算的释放责任」算作阻塞，而不是静默丢掉 ────────
+    void TestCloseReportsUnsettledRelease()
+    {
+        GeoMap map; InitMap(map);
+
+        Payload payload;
+        const GeometryHandle handle = map.Acquire(&payload);
+        Check(handle.IsValid(), "B29 前置：登记必须成功");
+
+        GeoBorrow borrow(map, handle);
+
+        Payload *out = nullptr;
+        Check(map.ReleaseSlot(handle, out) == GeoMap::ReleaseResult::DeferredUses,
+              "B29 前置：有借用时必须推迟释放");
+
+        // 最后归还时入表失败：载荷留在槽位上，借用已归零。
+        map.SetFaultInjectionForTesting(false, false, false, true);
+        borrow.Reset();
+        map.SetFaultInjectionForTesting(false, false, false, false);
+
+        Check(map.UnsettledReleaseCount() == 1,
+              "B29 前置：入表失败的槽位必须被单独计数");
+
+        // 关闭前的只读普查必须看得见这份责任。
+        const GeoMap::CloseBlockers blockers = map.PeekCloseBlockers();
+        Check(blockers.unsettled_releases == 1,
+              "B29 关闭普查必须报告未结算的释放责任");
+        Check(blockers.Any(), "B29 未结算责任必须让 Blockers 非空");
+        Check(blockers.borrow_slots == 0,
+              "B29 这不是借用阻塞，必须归因到未结算释放");
+
+        // 重试结算之后，普查才允许报告干净。
+        Check(map.RetryPendingReleases() == 1, "B29 重试必须结算该载荷");
+        Check(map.PeekCloseBlockers().unsettled_releases == 0,
+              "B29 结算后普查不得仍报告未结算责任");
+        Check(!map.PeekCloseBlockers().Any(), "B29 结算后不得再有关闭阻塞");
+    }
+
     // ── B26：重建必须查 Store 自己的权威，而不是全局域表 ────────────────
     void TestResetStoreUsesStoreAuthority()
     {
@@ -1576,8 +1614,13 @@ namespace
               "B24 借用未归还前推迟表不得含该载荷（它还没被交出来）");
 
         borrow.Reset();
-        Check(map.PendingReleaseCount() == 1, "B24 借用归还后载荷必须进入推迟表");
-        Check(map.RetryPendingReleases() == 1, "B24 重试必须结算滞留载荷");
+
+        // 这次真实归还同时是**重试点**：之前入表失败的滞留载荷会被一并结算，
+        // 因此推迟表里是两条，而不是「本次一条 + 滞留一条仍挂着」。
+        Check(map.PendingReleaseCount() == 2,
+              "B24 借用归还后载荷必须进入推迟表，且同时重试滞留载荷");
+        Check(map.RetryPendingReleases() == 0,
+              "B24 真实归还已重试过，不得再报告有待重试的滞留载荷");
         Check(map.UnsettledReleaseCount() == 0, "B24 结算后不得仍有未结算槽位");
     }
 
@@ -1685,6 +1728,7 @@ int main()
     TestDrainReportsBlockedAndRounds();
     TestResetStoreRequiresQuiescence();
     TestStalledReleaseRetriedByNextReturn();
+    TestCloseReportsUnsettledRelease();
     TestResetStoreUsesStoreAuthority();
     TestPendingReleaseVisitorSeesStalled();
 
