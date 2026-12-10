@@ -409,23 +409,29 @@ BufferReleaseStatus BufferManager::LegacyRelease(BufferHandle handle, const char
         return BufferReleaseStatus::Failed;
 
     // 未接线的兼容路径同样不能用「设备空闲」覆盖已登记的用途证据。
-    if (ResourceUseIndex *index = GetBufferUseIndex())
-    {
-        BufferOwner *payload = nullptr;
+    // 没有用途索引就等于没有权威：不能把「查不到」当成「没有用途」。
+    ResourceUseIndex *const index = GetBufferUseIndex();
 
-        if (InspectPayload(handle, BufferKind::Unknown, &payload) == PayloadCheck::Ok && payload)
-        {
-            const ResourceIdentity identity = payload->GetResourceIdentity();
+    if (!index)
+        return BufferReleaseStatus::Failed;
 
-            if (IsUsableResourceIdentity(identity))
-            {
-                UseIndexReport evidence;
+    BufferOwner *payload = nullptr;
 
-                if (index->Query(identity, evidence) == UseIndexVerdict::Unknown)
-                    return BufferReleaseStatus::Failed;
-            }
-        }
-    }
+    if (InspectPayload(handle, BufferKind::Unknown, &payload) != PayloadCheck::Ok || !payload)
+        return BufferReleaseStatus::Failed;
+
+    const ResourceIdentity identity = payload->GetResourceIdentity();
+
+    if (!IsUsableResourceIdentity(identity))
+        return BufferReleaseStatus::Failed;
+
+    UseIndexReport evidence;
+    const UseIndexVerdict verdict = index->Query(identity, evidence);
+
+    // Pending：仍有录制/在飞/仍可重提交/未由所有者没收的用途；Unknown：不可判定。
+    // 两者都不得由静默放行。Unindexed 保留为「尚未声明覆盖」的过渡边界。
+    if (verdict == UseIndexVerdict::Pending || verdict == UseIndexVerdict::Unknown)
+        return BufferReleaseStatus::Failed;
 
     switch (buffer_retire_ring->RetireQuiesced(handle, true, reason))
     {
@@ -571,26 +577,30 @@ BufferRetireRing::RetireResult BufferManager::RetireWithCredential(BufferHandle 
             return BufferRetireRing::RetireResult::RejectedDependents;
 
         // 本体用途证据：覆盖完整且无待处理用途才允许带着凭据退休。
-        if (ResourceUseIndex *index = GetBufferUseIndex())
-        {
-            BufferOwner *payload = nullptr;
+        // 没有索引 / 身份不可解析 / 覆盖未完整 一律视为证据不足（fail-closed），
+        // 不能把「查不到」当成「没有用途」。
+        ResourceUseIndex *const index = GetBufferUseIndex();
 
-            if (InspectPayload(handle, expected_kind, &payload) == PayloadCheck::Ok && payload)
-            {
-                const ResourceIdentity identity = payload->GetResourceIdentity();
+        if (!index)
+            return BufferRetireRing::RetireResult::RejectedEvidence;
 
-                if (IsUsableResourceIdentity(identity))
-                {
-                    UseIndexReport evidence;
-                    const UseIndexVerdict verdict = index->Query(identity, evidence);
+        BufferOwner *payload = nullptr;
 
-                    if ((verdict != UseIndexVerdict::Complete &&
-                         verdict != UseIndexVerdict::Empty) ||
-                        !evidence.fully_covered)
-                        return BufferRetireRing::RetireResult::RejectedEvidence;
-                }
-            }
-        }
+        if (InspectPayload(handle, expected_kind, &payload) != PayloadCheck::Ok || !payload)
+            return BufferRetireRing::RetireResult::RejectedEvidence;
+
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        if (!IsUsableResourceIdentity(identity))
+            return BufferRetireRing::RetireResult::RejectedEvidence;
+
+        UseIndexReport evidence;
+        const UseIndexVerdict verdict = index->Query(identity, evidence);
+
+        if ((verdict != UseIndexVerdict::Complete &&
+             verdict != UseIndexVerdict::Empty) ||
+            !evidence.fully_covered)
+            return BufferRetireRing::RetireResult::RejectedEvidence;
 
         return buffer_retire_ring->RetireDetailed(handle, token, reason);
     }
