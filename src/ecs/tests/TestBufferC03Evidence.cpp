@@ -108,6 +108,28 @@ namespace
         return new C03FakeBuffer(counter);
     }
 
+    /**
+     * 有界收尾工作线程；仍无法结束时硬终止测试进程。
+     *
+     * 夹具（管理器/簿/索引/槽表）在函数返回时析构。若工作线程还在访问它们，
+     * 继续往下跑就是「带着运行线程离开作用域」——真实 UAF，比测试失败更糟。
+     * 这里用 `_Exit` 直接结束进程：不跑静态析构，不回到可能已失效的栈。
+     */
+    void StopThreadOrExit(hgl::Thread &thread, const char *what)
+    {
+        thread.RequestStop();
+
+        if (thread.Join(10.0))
+            return;
+
+        if (thread.Join(10.0))
+            return;
+
+        GLogError(u8"%s：工作线程在限时内未能结束，硬终止测试进程以避免悬垂访问",
+                  what ? what : "unspecified");
+
+        ::_Exit(3);
+    }
     struct C03Fixture
     {
         BufferSlotMap               slots;
@@ -673,14 +695,7 @@ namespace
             // 在查询线程仍在读取该身份时析构：析构必须等查询退出。
         }
 
-        worker.RequestStop();
-
-        if (!Check(worker.Join(10.0), "C11 查询线程必须在限时内结束"))
-        {
-            // 限时失败已记为失败；再给一次有界机会收尾，绝不无限等待：若两次有界
-            // 等待都收不干净，说明查询/析构握手存在死锁，测试必须以失败结束。
-            worker.StopAndJoin(10.0);
-        }
+        StopThreadOrExit(worker, "C11 查询线程必须在限时内结束");
 
         Check(worker.queries > 0, "C11 查询线程必须实际执行过查询");
         Check(worker.premature_complete == 0,
@@ -1303,8 +1318,7 @@ namespace
         hgl::SleepSecond(0.02);
         worker.stop_requested = true;
 
-        if (!Check(worker.Join(10.0), "C24 查询线程必须在限时内结束"))
-            worker.StopAndJoin(10.0);
+        StopThreadOrExit(worker, "C24 查询线程必须在限时内结束");
 
         Check(worker.queries > 0, "C24 查询线程必须真的执行过查询");
         Check(f.index.EntryCount() == 0u, "C24 旧索引不得残留指向本集合的登记");
@@ -1459,7 +1473,7 @@ namespace
         if (!Check(parked.inside.load(), "C26 查询必须停在引用窗口"))
         {
             parked.release = true;
-            runner.StopAndJoin(10.0);
+            StopThreadOrExit(runner, "C26 查询线程收尾");
             f.index.SetQueryBarrierForTesting(nullptr, nullptr);
             return;
         }
@@ -1490,7 +1504,7 @@ namespace
         if (!Check(rebind.Start(), "C26 重绑定线程必须启动"))
         {
             parked.release = true;
-            runner.StopAndJoin(10.0);
+            StopThreadOrExit(runner, "C26 查询线程收尾");
             f.index.SetQueryBarrierForTesting(nullptr, nullptr);
             return;
         }
@@ -1510,11 +1524,8 @@ namespace
         // 放行查询：重绑定应当随即完成，且两边引用都归零。
         parked.release = true;
 
-        if (!Check(runner.Join(10.0), "C26 查询线程必须在限时内结束"))
-            runner.StopAndJoin(10.0);
-
-        if (!Check(rebind.Join(10.0), "C26 重绑定必须在查询结束后完成"))
-            rebind.StopAndJoin(10.0);
+        StopThreadOrExit(runner, "C26 查询线程必须在限时内结束");
+        StopThreadOrExit(rebind, "C26 重绑定必须在查询结束后完成");
 
         Check(rebind.done.load(), "C26 重绑定必须最终完成");
         Check(f.index.SetRefCount() == 0u,
@@ -1656,8 +1667,7 @@ namespace
 
         for (int i = 0; i < kObservers; ++i)
         {
-            if (!Check(observers[i].Join(10.0), "C27 观察者线程必须在限时内结束"))
-                observers[i].StopAndJoin(10.0);
+            StopThreadOrExit(observers[i], "C27 观察者线程必须在限时内结束");
 
             Check(observers[i].queries.load() > 0, "C27 观察者必须真的执行过询问");
         }
@@ -1722,8 +1732,7 @@ namespace
         if (!Check(issuer.Start(), "C28 越界发行线程必须启动"))
             return;
 
-        if (!Check(issuer.Join(10.0), "C28 越界发行线程必须在限时内结束"))
-            issuer.StopAndJoin(10.0);
+        StopThreadOrExit(issuer, "C28 越界发行线程必须在限时内结束");
 
         Check(!issuer.granted.load(), "C28 非拥有者线程不得取得份额");
         Check(!issuer.share_valid.load(), "C28 被拒的发行不得留下有效份额");
@@ -1877,8 +1886,7 @@ namespace
 
         for (int i = 0; i < kReaders; ++i)
         {
-            if (!Check(readers[i].Join(10.0), "C29 查询线程必须在限时内结束"))
-                readers[i].StopAndJoin(10.0);
+            StopThreadOrExit(readers[i], "C29 查询线程必须在限时内结束");
 
             Check(readers[i].queries.load() > 0, "C29 查询线程必须真的执行过查询");
         }

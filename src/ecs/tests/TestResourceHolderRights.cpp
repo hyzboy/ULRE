@@ -495,6 +495,54 @@ namespace
               "H7 拥有者线程归还必须成功");
         Check(registry.Count(handle) == 0, "H7 拥有者线程归还后份额归零");
     }
+
+    // ── H8：关闭准入期间的交接责任不得丢失 ─────────────────────────────────
+    //
+    // 关闭只是停止**新份额**，不改变已有待交接身份的责任。交接前后的失败/重试
+    // 必须幂等：重复交接不得重复登记，关闭也不得把待交接记录清掉。
+    void TestHandoffDuringCloseKeepsResponsibility()
+    {
+        Registry registry;
+        GenerationalSlotMap<GeometryAssetTag, int> map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        int payload = 1;
+        const Handle handle = map.Acquire(&payload);
+
+        {
+            Share share;
+            Check(registry.Acquire(handle, share) == HolderAcquireStatus::Ok,
+                  "H8 前置：取得份额");
+        }
+
+        Check(registry.HasPendingReturn(handle), "H8 前置：最后归还留下待交接");
+
+        ResourceDependencyGraph graph;
+        ResourceRetireBook<GeometryAssetTag> book(graph);
+        Check(book.BindDomain(handle.Domain()), "H8 前置：退休簿绑定管理域");
+        Check(registry.HandoffPendingReturn(handle, handle.Domain(), book) ==
+              HolderHandoffStatus::Accepted, "H8 首次交接必须受理");
+
+        Check(registry.BeginClose() == 0, "H8 关闭准入报告在世份额数（此时 0）");
+
+        Share denied;
+        Check(registry.Acquire(handle, denied) == HolderAcquireStatus::Closing,
+              "H8 关闭后不得发行新份额");
+        Check(registry.HandoffPendingReturn(handle, handle.Domain(), book) ==
+              HolderHandoffStatus::AlreadyPending,
+              "H8 关闭期间重复交接必须幂等，不得丢责任");
+        Check(registry.HasPendingReturn(handle), "H8 关闭不得清掉待交接记录");
+        Check(book.PendingCount() == 1, "H8 关闭不得重复登记");
+
+        Check(map.Release(handle) == &payload, "H8 前置：身份失效");
+        Check(registry.HandoffPendingReturn(handle, handle.Domain(), book) ==
+              HolderHandoffStatus::StaleIdentity,
+              "H8 已失效身份不得再交接新责任");
+        Check(registry.HasPendingReturn(handle), "H8 身份失效后仍由本表保留记录");
+        Check(registry.Forget(handle).pending_removed, "H8 失效身份清账可移除记录");
+        Check(!registry.HasPendingReturn(handle), "H8 清账后记录归零");
+    }
 }//namespace
 
 int main()
@@ -513,6 +561,7 @@ int main()
     TestClearRetainsEachIdentity();
     TestReapStalePendingReturns();
     TestOwnerThreadGuard();
+    TestHandoffDuringCloseKeepsResponsibility();
 
     if (g_failed != 0)
     {

@@ -2128,7 +2128,7 @@ if(BUILD_TESTING)
         COMMAND TestResourceHolderRights)
     set_tests_properties(
         TestResourceHolderRights
-        PROPERTIES LABELS "ecs;resource_handle;ownership" TIMEOUT 120)
+        PROPERTIES LABELS "ecs;resource_handle;ownership;fast" TIMEOUT 120)
 
     # 可靠待退休（阶段 B03）
     add_test(
