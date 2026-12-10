@@ -32,6 +32,7 @@
 
 using namespace hgl;
 using hgl::test::StopThreadOrExit;
+using hgl::test::WaitThreadOrExit;
 using namespace hgl::graph;
 
 namespace hgl::graph
@@ -1454,7 +1455,7 @@ namespace
         if (!Check(parked.inside.load(), "C26 查询必须停在引用窗口"))
         {
             parked.release = true;
-            StopThreadOrExit(runner, "C26 查询线程收尾");
+            WaitThreadOrExit(runner, "C26 查询线程收尾");
             f.index.SetQueryBarrierForTesting(nullptr, nullptr);
             return;
         }
@@ -1485,7 +1486,7 @@ namespace
         if (!Check(rebind.Start(), "C26 重绑定线程必须启动"))
         {
             parked.release = true;
-            StopThreadOrExit(runner, "C26 查询线程收尾");
+            WaitThreadOrExit(runner, "C26 查询线程收尾");
             f.index.SetQueryBarrierForTesting(nullptr, nullptr);
             return;
         }
@@ -1505,8 +1506,8 @@ namespace
         // 放行查询：重绑定应当随即完成，且两边引用都归零。
         parked.release = true;
 
-        StopThreadOrExit(runner, "C26 查询线程必须在限时内结束");
-        StopThreadOrExit(rebind, "C26 重绑定必须在查询结束后完成");
+        WaitThreadOrExit(runner, "C26 查询线程必须在限时内结束");
+        WaitThreadOrExit(rebind, "C26 重绑定必须在查询结束后完成");
 
         Check(rebind.done.load(), "C26 重绑定必须最终完成");
         Check(f.index.SetRefCount() == 0u,
@@ -1713,7 +1714,7 @@ namespace
         if (!Check(issuer.Start(), "C28 越界发行线程必须启动"))
             return;
 
-        StopThreadOrExit(issuer, "C28 越界发行线程必须在限时内结束");
+        WaitThreadOrExit(issuer, "C28 越界发行线程必须在限时内结束");
 
         Check(!issuer.granted.load(), "C28 非拥有者线程不得取得份额");
         Check(!issuer.share_valid.load(), "C28 被拒的发行不得留下有效份额");
@@ -2012,7 +2013,7 @@ namespace
         if (!Check(park.inside.load(), "C30 查询必须停在尾部窗口"))
         {
             park.release = true;
-            StopThreadOrExit(query, "C30 查询线程收尾");
+            WaitThreadOrExit(query, "C30 查询线程收尾");
             f.index.SetQueryTailBarrierForTesting(nullptr, nullptr);
             return;
         }
@@ -2027,7 +2028,7 @@ namespace
               "C30 关闭准入后新查询必须保守返回 Unknown");
 
         park.release = true;
-        StopThreadOrExit(query, "C30 查询线程必须返回");
+        WaitThreadOrExit(query, "C30 查询线程必须返回");
 
         Check(query.finished.load(), "C30 查询必须真正完成");
         Check(f.index.CloseQueryAdmissionAndWait(1.0),

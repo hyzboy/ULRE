@@ -23,7 +23,7 @@
 
 using namespace hgl;
 using namespace hgl::graph;
-using hgl::test::StopThreadOrExit;
+using hgl::test::WaitThreadOrExit;
 
 namespace
 {
@@ -270,7 +270,7 @@ int main()
         if (!Check(park.inside.load(), "U5 登记必须停在早期检查之后、索引登记之前"))
         {
             park.release = true;
-            StopThreadOrExit(adder, "U5 登记线程收尾");
+            WaitThreadOrExit(adder, "U5 登记线程收尾");
             use.set.SetPreRegisterBarrierForTesting(nullptr, nullptr);
         }
         else
@@ -279,7 +279,7 @@ int main()
             Check(index.CloseIdentity(main), "U5 窗口内闭入必须被记录");
 
             park.release = true;
-            StopThreadOrExit(adder, "U5 登记线程必须在限时内结束");
+            WaitThreadOrExit(adder, "U5 登记线程必须在限时内结束");
 
             Check(!adder.ok.load(), "U5 闭入与容量失败并存时必须整体拒绝");
             Check(!adder.lease_valid.load(), "U5 拒绝不得交付租约");

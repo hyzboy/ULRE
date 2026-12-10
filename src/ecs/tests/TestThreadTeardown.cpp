@@ -18,22 +18,25 @@
 #include "TestThreadTeardown.h"
 
 using namespace hgl;
+using hgl::test::WaitThreadOrExit;
+using hgl::test::StopThreadOrExit;
 
 namespace
 {
     int g_passed = 0;
     int g_failed = 0;
 
-    void Check(bool condition, const char *message)
+    bool Check(bool condition, const char *message)
     {
         if (condition)
         {
             ++g_passed;
-            return;
+            return true;
         }
 
         ++g_failed;
         GLogError(u8"[FAIL] %s", message);
+        return false;
     }
 
     /// 有界一次任务：跑满 limit 轮自然结束；一旦收到停止请求就提前收束
