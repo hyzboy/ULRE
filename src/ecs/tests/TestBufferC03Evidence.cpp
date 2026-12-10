@@ -1882,6 +1882,105 @@ namespace
         Check(f.book.RecordCount() == 0, "C29 收敛后不得残留记录条目");
     }
 
+    // ── C30：索引析构判据是「无在飞 Query」，不是「集合引用归零」─────────────
+    //
+    // Query 在 DropSetRef 之后仍要取索引锁写统计。因此 `DetachSetAndWait` 只能
+    // 证明集合可析构，不能证明索引可析构。这里用尾部同步点停住 Query，验证：
+    //  - 引用已归零但在飞计数仍为 1；
+    //  - 此时关闭准入并等待必须超时失败（不得据此 delete 索引）；
+    //  - 关闭后新查询保守返回 Unknown；
+    //  - Query 真正返回后才能关闭成功、在飞归零。
+    void TestIndexDestructionWaitsForQueryTail()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C30 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        RecordedUse use;
+
+        if (!Check(use.Begin(payload, 3001u, &f.index), "C30 用途必须登记成功"))
+            return;
+
+        struct Park
+        {
+            hgl::atom_bool inside{false};
+            hgl::atom_bool release{false};
+        };
+
+        Park park;
+
+        f.index.SetQueryTailBarrierForTesting(
+            [](void *user)
+            {
+                Park *const p = static_cast<Park *>(user);
+                p->inside = true;
+
+                for (int i = 0; i < 20000 && !p->release.load(); ++i)
+                    hgl::SleepSecond(0.0005);
+            }, &park);
+
+        struct TailQuery : public hgl::Thread
+        {
+            const ResourceUseIndex *index = nullptr;
+            ResourceIdentity        key;
+
+            hgl::atom_int verdict{0};
+            hgl::atom_bool finished{false};
+
+            bool Execute() override
+            {
+                UseIndexReport report;
+                verdict  = static_cast<int>(index->Query(key, report));
+                finished = true;
+                return false;
+            }
+        };
+
+        TailQuery query;
+        query.index = &f.index;
+        query.key   = identity;
+
+        if (!Check(query.Start(), "C30 查询线程必须启动"))
+            return;
+
+        for (int i = 0; i < 20000 && !park.inside.load(); ++i)
+            hgl::SleepSecond(0.0005);
+
+        if (!Check(park.inside.load(), "C30 查询必须停在尾部窗口"))
+        {
+            park.release = true;
+            StopThreadOrExit(query, "C30 查询线程收尾");
+            f.index.SetQueryTailBarrierForTesting(nullptr, nullptr);
+            return;
+        }
+
+        Check(f.index.SetRefCount() == 0u, "C30 前置：集合引用已归零");
+        Check(f.index.InFlightQueryCount() == 1u, "C30 尾部窗口仍必须算在飞");
+        Check(!f.index.CloseQueryAdmissionAndWait(0.05),
+              "C30 尾部未返回时不得允许析构索引");
+
+        UseIndexReport late;
+        Check(f.index.Query(identity, late) == UseIndexVerdict::Unknown,
+              "C30 关闭准入后新查询必须保守返回 Unknown");
+
+        park.release = true;
+        StopThreadOrExit(query, "C30 查询线程必须返回");
+
+        Check(query.finished.load(), "C30 查询必须真正完成");
+        Check(f.index.CloseQueryAdmissionAndWait(1.0),
+              "C30 尾部返回后必须允许析构");
+        Check(f.index.InFlightQueryCount() == 0u, "C30 在飞计数必须归零");
+
+        f.index.SetQueryTailBarrierForTesting(nullptr, nullptr);
+
+        Check(destroyed == 0, "C30 用途仍在时不得销毁载荷");
+    }
     // ── C22：依赖闭入时主用途必须整体回滚 ──────────────────────────────────
     //
     // 依赖闭包引入的键同样是「新用途」。任一依赖已闭入 ⇒ 整次操作失败，
@@ -1966,6 +2065,7 @@ int main()
     TestShareIssuanceRaceWithRetirement();
     TestShareForeignThreadIsRejected();
     TestLifecycleBookQueriesUnderConcurrentChurn();
+    TestIndexDestructionWaitsForQueryTail();
 
     if (g_failed != 0)
     {

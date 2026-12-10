@@ -174,13 +174,26 @@ namespace hgl::graph
         mutable ValueArray<SetRef> set_refs;
         mutable hgl::CondVar      ref_cond;
 
+        /// 在飞 Query 计数：覆盖整个 Query（含尾部统计段）。只有归零才能析构索引。
+        mutable uint32 in_flight_queries = 0;
+        mutable bool   query_admission_closed = false;
+        mutable hgl::CondVar query_drain_cond;
+
         /// 测试同步点（见 SetQueryBarrierForTesting）；生产恒为 nullptr。
         mutable void (*query_barrier)(void *) = nullptr;
         mutable void *query_barrier_user      = nullptr;
+
+        /// 测试同步点：停在「快照引用已释放、尾部统计尚未取锁」的窗口。
+        mutable void (*query_tail_barrier)(void *) = nullptr;
+        mutable void *query_tail_barrier_user      = nullptr;
         int capacity_limit = kDefaultCapacity;
 
         mutable hgl::Mutex lock;
         mutable Stats      stats;
+
+        /// 查询飞行登记：关闭准入后拒绝新查询（fail-closed）。
+        bool BeginQueryFlight() const noexcept;
+        void EndQueryFlight() const noexcept;
 
         int FindEntry(const ResourceUseSet *set, const ResourceIdentity &key) const noexcept;
         int FindCoverage(const ResourceIdentity &key) const noexcept;
@@ -291,5 +304,24 @@ namespace hgl::graph
          * nullptr），因此不改变任何语义。回调里**不得**再调用本索引的接口。
          */
         void SetQueryBarrierForTesting(void (*fn)(void *), void *user) const noexcept;
+
+        /**
+         * 测试假同步点：在「快照引用已释放、尾部统计尚未取锁」的窗口调用一次。
+         *
+         * 该窗口证明「集合引用归零 ≠ Query 已返回」：索引可以被析构的唯一判据是
+         * `InFlightQueryCount()==0`，不是 `SetRefCount()==0`。生产不设置。
+         */
+        void SetQueryTailBarrierForTesting(void (*fn)(void *), void *user) const noexcept;
+
+        /// 在飞 Query 数（含尾部统计段）。
+        uint32 InFlightQueryCount() const noexcept;
+
+        /**
+         * 关闭查询准入并等待在飞 Query 归零。
+         *
+         * 关闭后新查询返回 `Unknown`（保守，不放行）。返回 true 才表示索引可安全
+         * 析构；超时返回 false 时必须保留索引，不得 delete。
+         */
+        bool CloseQueryAdmissionAndWait(double timeout_sec) noexcept;
     };//class ResourceUseIndex
 }//namespace hgl::graph

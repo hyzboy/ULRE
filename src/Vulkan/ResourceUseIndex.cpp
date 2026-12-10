@@ -1,4 +1,4 @@
-﻿#include<hgl/vk/ResourceUseIndex.h>
+#include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/vk/VKResourceUseSet.h>
 #include<hgl/log/Log.h>
 
@@ -440,6 +440,24 @@ namespace hgl::graph
     {
         out = UseIndexReport();
 
+        // 整个 Query 都算「在飞」：尾部统计段仍会访问索引自身，因此集合引用归零
+        // 不代表索引可析构。准入关闭后新查询一律保守返回 Unknown。
+        if (!BeginQueryFlight())
+        {
+            out.verdict = UseIndexVerdict::Unknown;
+            return out.verdict;
+        }
+
+        struct QueryFlight
+        {
+            const ResourceUseIndex *self;
+
+            ~QueryFlight()
+            {
+                self->EndQueryFlight();
+            }
+        } query_flight{this};
+
         if (!IsUsableResourceIdentity(key))
         {
             hgl::MutexLock guard(&lock);
@@ -604,6 +622,10 @@ namespace hgl::graph
         for (int i = 0; i < snapshot_count; ++i)
             DropSetRef(snapshot[i]);
 
+        // 尾部窗口：集合引用已全部归还，但本函数仍要取索引锁写统计。
+        if (void (*const tail)(void *) = query_tail_barrier)
+            tail(query_tail_barrier_user);
+
         hgl::MutexLock guard(&lock);
 
         switch (out.verdict)
@@ -652,5 +674,54 @@ namespace hgl::graph
         hgl::MutexLock guard(&lock);
         query_barrier      = fn;
         query_barrier_user = user;
+    }
+
+    void ResourceUseIndex::SetQueryTailBarrierForTesting(void (*fn)(void *), void *user) const noexcept
+    {
+        hgl::MutexLock guard(&lock);
+        query_tail_barrier      = fn;
+        query_tail_barrier_user = user;
+    }
+
+    bool ResourceUseIndex::BeginQueryFlight() const noexcept
+    {
+        hgl::MutexLock guard(&lock);
+
+        if (query_admission_closed)
+            return false;
+
+        ++in_flight_queries;
+        return true;
+    }
+
+    void ResourceUseIndex::EndQueryFlight() const noexcept
+    {
+        hgl::MutexLock guard(&lock);
+
+        if (in_flight_queries > 0)
+            --in_flight_queries;
+
+        query_drain_cond.Broadcast();
+    }
+
+    uint32 ResourceUseIndex::InFlightQueryCount() const noexcept
+    {
+        hgl::MutexLock guard(&lock);
+        return in_flight_queries;
+    }
+
+    bool ResourceUseIndex::CloseQueryAdmissionAndWait(double timeout_sec) noexcept
+    {
+        hgl::MutexLock guard(&lock);
+
+        query_admission_closed = true;
+
+        while (in_flight_queries != 0)
+        {
+            if (!query_drain_cond.Wait(&lock, timeout_sec))
+                return false;
+        }
+
+        return true;
     }
 }//namespace hgl::graph
