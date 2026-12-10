@@ -1275,27 +1275,31 @@ namespace hgl::graph
         //
         // 但池的销毁必须以几何侧已无保留项为前提：`GeometryDataVDM` 持裸池指针，
         // 仍有被扣留/在途退休的几何时先清池，会让它们后续析构访问已亡的池。
-        const int geometry_retained = geometry_asset_registry_ready_
-                                          ? geometry_asset_registry_.GetRetainedCount()
-                                          : 0;
-
-        if (geometry_manager && device && device->IsQuiesceProven() && geometry_retained == 0)
-            geometry_manager->Release();
-
-        // ── Buffer 生命周期收敛（B1/B2/B6）────────────────────────────────
-        // 关闭即最终请求：仍为 Live 的缓冲一律转为 Closing（此后不再接受新份额），
-        // 再主动 drain。静默已证明 ⇒ 执行器可以免凭据退休；仍有份额/依赖/借用时
-        // 无法证明，只能**保留上下文并如实阻塞**，不能先 TryClose 再假装成功。
         //
-        // 必须在模块销毁之前：执行器（BufferManager）一亡，已受理的意图就再没有
-        // 人推进，唯一能做的只剩泄漏。
-        //
-        // 先释放**管理侧内部持有者**：共享顶点池（GeometryManager）长期持有 IBO
-        // 借用与 VAB 句柄，若等到 module_manager 销毁才归还，下面的收敛永远等不到
-        // 借用归零 —— 关闭会永久 Blocked，重试也不可能成功。此刻设备静默已证明，
-        // 释放顺序（先借用、后 VAB）由 VDM 自身保证。
+        // 注意不能用 `geometry_asset_registry_ready_` 做条件：上面的 Clear() 已经把
+        // 该标志置假，用它会让保留项永远读成 0，门禁形同虚设。注册表是值成员，
+        // Clear() 之后仍可安全查询「未清出去的保留项」。
+        const int geometry_retained = geometry_asset_registry_.GetRetainedCount();
+
+        if (geometry_retained != 0)
+        {
+            // 仍有几何侧保留项 ⇒ 池与模块都必须保留，整次关闭可重试。
+            report.status = DeviceCloseStatus::Blocked;
+            report.stage  = DeviceCloseStage::RetireResources;
+            report.reason = AnsiString("geometry retained by pool users: retained=") +
+                            AnsiString::numberOf(geometry_retained);
+
+            close_report_ = report;
+            in_close_     = false;
+
+            GLogWarning(u8"GraphicsContext::Close：仍有 %d 项几何保留在共享顶点池上，未释放池（可重试）",
+                        geometry_retained);
+            return close_report_;
+        }
+
         if (geometry_manager && device && device->IsQuiesceProven())
             geometry_manager->Release();
+
         {
             buffer_lifecycle_.BeginClose();
 
