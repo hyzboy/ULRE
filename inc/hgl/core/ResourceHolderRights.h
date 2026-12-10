@@ -54,6 +54,9 @@ namespace hgl
     {
         Released = 0,      ///< 已归还，该身份仍有其它份额
         ReleasedLast,      ///< 已归还并保留待交接身份：管理器负责申请全局退休
+        HandoffDeferred,   ///< 最后一份已归还，但当场交接**被拒**：准入未关闭，
+                           ///< 责任以 `pending_return` 完整保留，必须由泵动补交，
+                           ///< 不得当成已受理退休
         AlreadyReleased,   ///< 重复归还：计数不变
         StaleShare,        ///< 份额已失效（身份被 Forget/Clear，或注册表已销毁）
     };
@@ -120,6 +123,7 @@ namespace hgl
         {
             case HolderReleaseStatus::Released:        return "Released";
             case HolderReleaseStatus::ReleasedLast:    return "ReleasedLast";
+            case HolderReleaseStatus::HandoffDeferred: return "HandoffDeferred";
             case HolderReleaseStatus::AlreadyReleased: return "AlreadyReleased";
             case HolderReleaseStatus::StaleShare:      return "StaleShare";
         }
@@ -372,6 +376,9 @@ namespace hgl
             const uint32 remaining = CountUnlocked(share.handle);
             const bool   is_last   = remaining <= 1;
 
+            // 当场交接是否真的被受理：只有受理才算「归还与准入关闭同一边界」。
+            bool handoff_accepted = false;
+
             // 先关闭「新份额」准入，再清除份额本身：`Acquire` 一旦看到 pending
             // 就拒绝，所以不会有人在交接期间拿到新份额、随后拿它登记依赖。
             // 已经持有份额的消费者仍可继续工作并在之后归还 —— 这是契约允许的。
@@ -390,7 +397,10 @@ namespace hgl
                 if (last_return_hook)
                 {
                     if (last_return_hook(last_return_user, slot.handle))
+                    {
+                        handoff_accepted = true;
                         ++stats.last_return_handoff_ok;
+                    }
                     else
                         ++stats.last_return_handoff_failed;
                 }
@@ -414,6 +424,14 @@ namespace hgl
             if (is_last)
             {
                 ++stats.released_last;
+
+                // 装了钩子却被拒 ⇒ 这不是「已受理退休」，必须让调用方看见差异：
+                // 准入未关闭，责任以 `pending_return` 完整保留，等泵动补交。
+                // 未装钩子 ⇒ 责任按契约交给注册表（`pending_return`）承接，
+                // 与旧语义一致，返回 ReleasedLast。
+                if (last_return_hook && !handoff_accepted)
+                    return HolderReleaseStatus::HandoffDeferred;
+
                 return HolderReleaseStatus::ReleasedLast;
             }
 

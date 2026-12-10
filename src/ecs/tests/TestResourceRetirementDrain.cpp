@@ -283,6 +283,110 @@ namespace
         handoff.Uninstall();
     }
 
+    // ── D7c：当场交接被拒必须如实报告「未受理」，且责任与准入状态都保留 ──────
+    // 归还返回 ReleasedLast 时调用方可以认为「退休已受理、准入已关闭」；
+    // 钩子被拒时这个结论是假的，必须返回 HandoffDeferred，而不是把失败糊成成功。
+    void TestHandoffRejectedReportsDeferred()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload payload;
+        const Handle handle = map.Acquire(&payload);
+
+        Holders holders;
+        ResourceDependencyGraph graph;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D7c 前置：退休簿必须绑定管理域");
+
+        // 域不一致 ⇒ 钩子必然拒绝（WrongDomain）。
+        LastReturnHandoff<GeometryAssetTag> wrong(holders, domain + 7u, book);
+        wrong.Install();
+
+        {
+            ResourceHolderShare<GeometryAssetTag> share;
+            Check(holders.Acquire(handle, share) == HolderAcquireStatus::Ok,
+                  "D7c 前置：取得最后一份份额");
+
+            Check(share.Release() == HolderReleaseStatus::HandoffDeferred,
+                  "D7c 当场交接被拒必须返回 HandoffDeferred（不得冒充 ReleasedLast）");
+        }
+
+        Check(wrong.rejected == 1 && wrong.accepted == 0,
+              "D7c 钩子必须真的被拒");
+        Check(holders.HasPendingReturn(handle),
+              "D7c 责任必须以 pending_return 完整保留");
+        Check(!book.IsClosing(handle),
+              "D7c 未受理时不得假装准入已关闭");
+        Check(holders.GetStats().last_return_handoff_failed == 1,
+              "D7c 失败必须可诊断");
+
+        {
+            ResourceHolderShare<GeometryAssetTag> probe;
+            Check(holders.Acquire(handle, probe) == HolderAcquireStatus::Closing,
+                  "D7c 待交接身份不得再发放新份额");
+        }
+
+        // 说明（已知残余，见 c02-handoff-close-on-reject）：本边界关闭的是**份额准入**
+        // （pending_return 阻断新份额）。**依赖准入**的关闭点在退休簿受理时，因此钩子被拒
+        // 的那一刻依赖图仍可登记新依赖 —— 该缺口已单独立项，不在此处假装已闭合。
+
+        wrong.Uninstall();
+
+        ExecCtx ctx;
+        ctx.map = &map;
+        const ResourceDrainReport retry = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(retry.handed_off == 1 && retry.retired == 1 && retry.Clean(),
+              "D7c 泵动必须补交并收敛");
+        Check(!map.IsAlive(handle), "D7c 补交后身份必须失效");
+    }
+
+    // ── D7d：份额容量耗尽必须显式拒绝且不改变既有账 ─────────────────────────
+    void TestAcquireCapacityRejected()
+    {
+        Holders holders;
+
+        Check(holders.SetCapacityLimitForTesting(2), "D7d 前置：容量必须可设");
+
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload a_payload, b_payload, c_payload;
+        const Handle a = map.Acquire(&a_payload);
+        const Handle b = map.Acquire(&b_payload);
+        const Handle c = map.Acquire(&c_payload);
+
+        ResourceHolderShare<GeometryAssetTag> sa, sb, sc;
+        Check(holders.Acquire(a, sa) == HolderAcquireStatus::Ok, "D7d 第一份必须成功");
+        Check(holders.Acquire(b, sb) == HolderAcquireStatus::Ok, "D7d 第二份必须成功");
+
+        const Holders::Stats before = holders.GetStats();
+
+        Check(holders.Acquire(c, sc) == HolderAcquireStatus::Capacity,
+              "D7d 超出容量必须显式拒绝");
+        const Holders::Stats after = holders.GetStats();
+        Check(after.live_shares == before.live_shares,
+              "D7d 被拒不得改变在世份额数");
+        Check(after.rejected_capacity == before.rejected_capacity + 1,
+              "D7d 被拒必须可诊断");
+        Check(!sc.IsValid(), "D7d 被拒不得交出有效份额");
+
+        sa = ResourceHolderShare<GeometryAssetTag>();
+
+        // 归还最后一份后该身份进入**待交接**：责任仍在注册表上，因此仍占用一席。
+        // 容量不得因为「份额数暂时看起来少了一个」而凭空放宽。
+        Check(holders.Acquire(c, sc) == HolderAcquireStatus::Capacity,
+              "D7d 待交接身份必须继续占用容量（不得凭空放宽上限）");
+        Check(holders.GetStats().pending_returns == 1,
+              "D7d 待交接身份必须被计数");
+        Check(holders.GetStats().live_shares == 1,
+              "D7d 在世份额数必须如实减少");
+    }
+
     // ── D7b：当场交接失败必须保留责任并可由泵动补上 ───────────────────────
     void TestHandoffHookFailureKeepsResponsibility()
     {
@@ -469,6 +573,8 @@ int main()
     TestStalePendingIsReaped();
     TestLateDependentThenHandoff();
     TestHandoffHookFailureKeepsResponsibility();
+    TestHandoffRejectedReportsDeferred();
+    TestAcquireCapacityRejected();
     TestStaleGenerationDoesNotHitNewIdentity();
     TestLiveShareIsReported();
     TestIncompleteCollectionIsNeverClean();
