@@ -833,10 +833,12 @@ Windows 并行构建曾出现 `ULRE.Vulkan.lib` 损坏；改用 `/m:1` 只是规
 - 门与索引移入 `ResourceUseIndexControl`：所有者、acquire 窗口与访问租约各持
   一份引用，引用归零才销毁。
 - `~VulkanDevice` 在拆任何依赖前做非阻塞索引排空；未排空时整组保留（含
-  `VulkanDevAttr`），不摘设备表。
+  `VulkanDevAttr`），**但包装器本身已析构，必须先摘除设备表项**，否则
+  `FromDevice()` 会返回悬垂指针。被保留的 `attr` 以后若再进 `CloseVkObjects`，
+  命令池 `UntrackObject` 因找不到 owner 而跳过（只影响泄漏归因）。
 - `ResourceUseIndexAccess` 由控制块交付时持有控制块引用；直接以裸索引构造的
   兼容用法不变（调用方必须自行保证索引寿命）。
-- 用例：G3（真实 `~VulkanDevice` + 未释放租约）。
+- 用例：G3（真实 `~VulkanDevice` + 未释放租约 + 非空伪句柄验证设备表已摘除）。
 
 ### 14.2 关闭阶段的重试语义
 
@@ -855,12 +857,23 @@ Windows 并行构建曾出现 `ULRE.Vulkan.lib` 损坏；改用 `/m:1` 只是规
     tracker，`vkDestroyDevice` 对丢失设备合法）→ `DeviceLostFinalized`。
   - 排空失败 ⇒ 返回 `Blocked`、`device_lost=true`、原因写明 context retained；
     **不得**先拆依赖再发现索引不可销毁。
+  - 依赖拆除失败 ⇒ 返回 `DeviceLostLeaked`，整组上下文保留，**不调用**
+    `DestroyDeviceOnLost`；该状态不是终态成功（`IsTerminalSuccess()==false`）。
 - 仍无真实设备丢失用例；CPU 侧只由伪造钩子覆盖。硬件行为明确未验证。
 
 ### 14.4 份额责任的长寿命承接
 
 - `ResourceHolderShare` 持 `SharedPtr<ResourceHolderCookie>`；封口后的晚到
   归还/析构直接写入 `ResourceHolderOrphanLedger`（进程级、互斥保护）。
-- 注册表析构把未收割邮箱与 `pending_return` 槽位转入同一台账。
-- `ResourceDrainReport::abandoned_orphans` 报告台账残留（不参与 `Clean()`）。
-- 用例：H14（真实注册表析构 + 晚到显式归还/析构 + 显式泵动消费）。
+- 台账按注册表 `owner_id` 归因：`DrainFor(owner_id, out)` 只消费本实例的记录，
+  并带回身份供逐条日志；`Drain()` 仅用于进程收尾。台账上限 4096 条，溢出计数
+  仍如实非零。
+- 注册表析构（`SealAndTransferResponsibility`）把未收割邮箱与
+  `pending_return && !handed_off` 槽位转入同一台账；已交给退休簿的槽位不再
+  计为遗弃。
+- `GraphicsContext::Close` 成功终态后封口本上下文注册表并按 owner 消费、
+  逐条告警；`Blocked` 路径不消费。
+- `ResourceDrainReport::abandoned_orphans` 按本注册表 owner 统计，不参与
+  `Clean()`。
+- 用例：H14（真实析构 + 显式泵动）、H15（多注册表不串账）、H16（已交接
+  不记为遗弃）。

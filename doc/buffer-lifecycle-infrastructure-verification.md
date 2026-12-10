@@ -191,8 +191,41 @@ ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCo
   `Blocked` 分支只由伪造钩子验证。不得据此声明生产丢失行为已验证。
 - **`DestroyDeviceOnLost` 的真实 Vk 路径**：未在真实丢失设备上执行。
 - **跨注册表实例的孤儿台账消费策略**：台账只保留记录并由显式 `Drain()` 消费，
-  没有自动归因到新注册表（同一 handle 的旧 serial 不可安全退休）。这是有意的：
-  宁可留下可审计的未履行责任，也不把旧责任错误地施加到新代际。
+  没有自动归因到新注册表（同一 handle 的旧 serial 不可安全退休）。第三轮已补
+  `owner_id` 与 `DrainFor`，见 §3.3。
+
+## 3.3 第三轮审查修复（2026-12-11）
+
+### 3.3.1 改动
+
+| 领域 | 内容 |
+|---|---|
+| 设备表悬垂 | `~VulkanDevice` 保留分支先 `EraseDeviceMapEntry(this)`；G3 用非空伪句柄断言 `FromDevice()==nullptr` |
+| 台账归因 | 注册表 `owner_id`；`OrphanRecord` 带 owner；`PendingCountFor` / `DrainFor(owner,out)` 只消费本实例；`Drain()` 仅进程收尾 |
+| 台账有界 | 4096 条上限；满时 `overflow` 非零并记最后溢出 owner；`Drain` 清空 |
+| 台账接线 | `GraphicsContext::Close` 成功终态后 `SealAndTransferResponsibility()` + 按 owner 消费并逐条告警；`Blocked` 不消费 |
+| 遗弃精度 | 槽位 `handed_off`：`Accepted`/`AlreadyPending` 置位；复用/撤销/Forget/Reap 清零；析构只记未交接项 |
+| 丢失终态 | 依赖拆除失败 ⇒ `DeviceLostLeaked`，保留上下文、不调 `DestroyDeviceOnLost`、不算终态成功 |
+| 清理 | 台账进程生命周期（不参与静态析构）；注册表转交加拥有者线程守卫；`CreateForTesting` 收口到 `_DEBUG` |
+
+### 3.3.2 验证
+
+```text
+TestResourceHolderRights   494 项全部通过（含 H15/H16）
+TestBufferC03Evidence      2377 项全部通过（含 G3 设备表断言）
+ctest 13 项聚焦回归        100% tests passed out of 13
+```
+
+`check-thread-contract.ps1 -WithIntegration` 结果见 §3.3.3 之后的实际执行记录。
+
+### 3.3.3 本轮仍不覆盖
+
+- **真实设备丢失**：`DeviceLostLeaked`、`DeviceLostFinalized` 与 `Blocked`
+  分支仍只由伪造钩子验证，没有硬件夹具。
+- **`DestroyDeviceOnLost` 的真实 Vk 路径**：未在真实丢失设备上执行。
+- **台账溢出归因**：超过 4096 条后只保留“最后一个溢出 owner”，无法逐条归因；
+  这是有界存储的明确取舍。
+
 
 
 ## 4. 未覆盖 / 不在本阶段
@@ -225,11 +258,18 @@ ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCo
 4. 跨线程析构份额走发行时预留的交接格子；拥有者线程必须显式 `DrainOrphans()`
    （帧边界/关闭泵已接入），只读 `Count/HasAny/LiveShareCount/HasPendingReturn`
    在未泵动时返回保守值。注册表析构后仍可能有晚到份额析构：其责任进入
-   `ResourceHolderOrphanLedger`，由拥有者线程/进程收尾显式 `Drain()` 消费；
-   `ResourceDrainReport::abandoned_orphans` 非零表示这类无法再退休的责任仍存在。
+   `ResourceHolderOrphanLedger`，由 `GraphicsContext::Close` 按 `owner_id`
+   调用 `DrainFor` 消费并逐条告警；`Drain()` 只用于进程收尾。
+   `ResourceDrainReport::abandoned_orphans` 非零表示本注册表这类无法再退休的
+   责任仍存在。
 5. 未经 `Close()` 的 `VulkanDevice` 析构在索引仍有 acquire 窗口/访问租约时
-   **不会**拆除任何对象（依赖、tracker、VkDevice、`VulkanDevAttr` 全部保留且
-   不摘设备表，日志记录）；宿主的正确做法是修复关闭路径，而不是依赖析构兜底。
+   **不会**拆除任何对象（依赖、tracker、VkDevice、`VulkanDevAttr` 全部保留），
+   但包装器已析构 ⇒ 必须摘除设备表；被保留的 `attr` 后续 `CloseVkObjects`
+   会跳过命令池 `UntrackObject`。宿主的正确做法是修复关闭路径，而不是依赖
+   析构兜底。
 6. `DrainUseIndex` 失败返回的 `Blocked` 只保证「不再进一步销毁、重试不重复
    退休」：若报告带 `resources_retired`/`domains_closed`，说明退休/清域已在
    本次关闭中完成，调用方不得据此重新释放同一批资源。
+7. 丢失设备上依赖拆除失败返回 `DeviceLostLeaked`：整组上下文保留，
+   `DestroyDeviceOnLost` 不会被调用，且 `IsTerminalSuccess()` 为假。调用方不得
+   把它当成已释放；也不得继续按正常关闭流程使用该上下文。
