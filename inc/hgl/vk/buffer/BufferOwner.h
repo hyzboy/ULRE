@@ -102,6 +102,26 @@ enum class BufferKind : uint8
 };//enum class BufferKind
 
 /**
+ * 内容捕获范围证明（c04-range-coverage）。
+ *
+ * `CaptureContent` 的字节只有在**能证明覆盖了这条缓冲的逻辑全量**时，才可能代表
+ * 「整条缓冲的最新内容」。仅凭调用方给的 `byte_size` 无法区分：
+ *   - 整条独占分配（可以无损恢复）；
+ *   - 共享池段 / 子分配（偏移非 0 或范围更大）—— 捕获到的是局部，恢复时会把
+ *     其余区段静默丢掉，这正是不可接受的「无损假象」；
+ *   - 分配器 padding（DeviceMemory 比逻辑范围更大）—— padding 不属于内容。
+ *
+ * 因此载荷必须显式交出「内容范围 + 是否独占整条分配」，默认值（`exclusive=false`）
+ * 表示**没有证明**，捕获一律 fail-closed。
+ */
+struct BufferContentRange
+{
+    uint64_t offset    = 0;      ///< 逻辑内容在分配内的起点（通常 0）
+    uint64_t byte_size = 0;      ///< 逻辑内容字节数（不含分配器 padding）
+    bool     exclusive = false;  ///< 是否为「整条独占分配」的逻辑全量
+};//struct BufferContentRange
+
+/**
  * BufferOwner — thin base class for all GPU buffer types.
  *
  * Owns: VkBuffer + DeviceMemory + IGPUBuffer (upload path).
@@ -274,9 +294,26 @@ public:
     BufferContentSource       &GetContentSource()       noexcept { return content_source; }
     const BufferContentSource &GetContentSource() const noexcept { return content_source; }
 
-    /// 记录创建/重传时提交的最新字节与版本。失败不改变现有内容来源。
+    /**
+     * 内容范围证明。默认「没有证明」⇒ 捕获被拒（fail-closed）。
+     * 能证明自己独占整条分配的载荷必须覆盖此入口。
+     */
+    virtual BufferContentRange GetContentRange() const noexcept { return BufferContentRange{}; }
+
+    /**
+     * 记录创建/重传时提交的最新字节与版本 —— **唯一捕获入口**。
+     *
+     * 失败条件（任一即拒，且不改变现有内容来源）：
+     *   - 载荷没有给出「整条独占分配」的范围证明；
+     *   - 提交字节数不等于逻辑内容字节数（局部捕获不得冒充全量）。
+     */
     bool CaptureContent(const void *data, const uint64 byte_size, const uint64 content_version) noexcept
     {
+        const BufferContentRange range = GetContentRange();
+
+        if (!range.exclusive || range.byte_size == 0 || byte_size != range.byte_size)
+            return false;
+
         return content_source.Capture(data, byte_size, content_version);
     }
 

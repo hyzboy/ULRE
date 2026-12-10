@@ -37,6 +37,25 @@ public:
     VkDeviceSize GetBufferSize() const { return buf.size; }
     VkBufferUsageFlags GetUsage() const { return buf.usage; }
 
+    /**
+     * 内容范围证明：整条独占分配（逻辑范围 = 分配范围、偏移 0）才允许捕获内容。
+     * 子分配/偏移非 0/取值范围小于分配范围的缓冲一律不给证明 ⇒ 捕获 fail-closed；
+     * DeviceMemory padding 因 `range` 取逻辑范围而天然被排除在内容之外。
+     */
+    BufferContentRange GetContentRange() const noexcept override
+    {
+        const VkDescriptorBufferInfo *info = GetBufferInfo();
+
+        if (!info || buf.size == 0 || info->offset != 0 || info->range != buf.size)
+            return BufferContentRange{};
+
+        BufferContentRange range;
+        range.offset    = 0;
+        range.byte_size = uint64(info->range);
+        range.exclusive = true;
+        return range;
+    }
+
     // Transitional forwarders — route through staged_source when present.
     // TODO(Phase3c): Remove once VKMemoryAllocator is migrated or isolated.
     // NOTE: [[deprecated]] intentionally NOT on virtual overloads — MSVC changes

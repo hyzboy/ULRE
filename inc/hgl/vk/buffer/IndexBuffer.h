@@ -74,6 +74,19 @@ public:
                info->range == VkDeviceSize(stride) * VkDeviceSize(count);
     }
 
+    /// 内容范围证明：只有整条独占分配才能声称「捕获的字节就是全量内容」。
+    BufferContentRange  GetContentRange()const noexcept override
+    {
+        if (!IsWholeAllocation())
+            return BufferContentRange{};
+
+        BufferContentRange range;
+        range.offset    = 0;
+        range.byte_size = uint64(stride) * uint64(count);
+        range.exclusive = true;
+        return range;
+    }
+
     /// 实际建缓冲时用的 usage。三条创建路径都必须填准，否则能力位无法被核对。
     VkBufferUsageFlags  GetUsage    ()const{return buf.usage;}
 

@@ -3344,17 +3344,125 @@ namespace
         source.Invalidate();
 
         // 载荷侧委托：BufferOwner 只转发，不另存一份状态。
+        // 但「捕获」是唯一入口，必须先过内容范围证明（BO-38）。
         struct ContentProbe : BufferOwner
         {
+            BufferContentRange range;
+
             ContentProbe() { buffer_kind = BufferKind::Unknown; }
+
+            BufferContentRange GetContentRange() const noexcept override { return range; }
         };
 
         ContentProbe probe;
         Check(!probe.GetContentSource().HasLatestContent(), "CS-7 新载荷默认无内容来源");
-        Check(probe.CaptureContent(indices, sizeof(indices), 3), "CS-7 载荷必须能捕获内容");
+
+        // 没有范围证明 ⇒ 捕获必须被拒（不得把任意长度当成全量内容）。
+        Check(!probe.CaptureContent(indices, sizeof(indices), 3),
+              "CS-7 无内容范围证明的载荷不得捕获内容");
+        Check(!probe.GetContentSource().HasLatestContent(),
+              "CS-7 被拒的捕获不得留下内容来源");
+
+        probe.range.offset    = 0;
+        probe.range.byte_size = sizeof(indices);
+        probe.range.exclusive = true;
+
+        Check(probe.CaptureContent(indices, sizeof(indices), 3), "CS-7 证明齐全后必须能捕获内容");
         Check(probe.GetContentSource().GetVersion() == 3, "CS-7 载荷必须保留版本");
         probe.InvalidateContent();
         Check(!probe.GetContentSource().HasLatestContent(), "CS-7 载荷必须能作废内容");
+    }
+
+    // ── BO-38：内容捕获的范围证明（全量 / 独占 / 拒绝后保持旧状态）──────────
+    //
+    // 反例形态：共享池段（偏移非 0）、子分配（范围大于逻辑内容）、部分写入
+    // （提交字节数少于逻辑内容）。旧实现只看 `byte_size`，把局部字节当成整条
+    // 缓冲的最新内容 ⇒ 恢复时静默丢失其余区段。这里钉住「唯一入口必须 fail-closed」。
+    struct RangeProbe : BufferOwner
+    {
+        BufferContentRange range;
+
+        RangeProbe() { buffer_kind = BufferKind::Unknown; }
+
+        BufferContentRange GetContentRange() const noexcept override { return range; }
+    };
+
+    void TestContentRangeCoverageGate()
+    {
+        const uint32 whole[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+
+        // 38a：默认无证明 ⇒ 拒绝（与 CS-7 同一入口，防止有人另开旁路）。
+        {
+            RangeProbe bare;
+            Check(!bare.CaptureContent(whole, sizeof(whole), 1),
+                  "BO-38 未给出内容范围的载荷必须被拒（不得默认放行）");
+            Check(bare.GetContentRange().exclusive == false,
+                  "BO-38 默认范围证明必须是「无证明」");
+        }
+
+        // 38b：共享分配里的子段（偏移非 0）⇒ 拒绝。
+        {
+            RangeProbe shared;
+            shared.range.offset    = 64;
+            shared.range.byte_size = sizeof(whole);
+            shared.range.exclusive = false;
+
+            Check(!shared.CaptureContent(whole, sizeof(whole), 1),
+                  "BO-38 偏移非 0 的子段不得声称是整条缓冲的全量内容");
+        }
+
+        // 38c：部分写入（提交字节数 < 逻辑全量）⇒ 拒绝。
+        {
+            RangeProbe partial;
+            partial.range.offset    = 0;
+            partial.range.byte_size = sizeof(whole);
+            partial.range.exclusive = true;
+
+            Check(!partial.CaptureContent(whole, sizeof(whole) - 4, 1),
+                  "BO-38 只提交局部字节必须被拒（不得冒充全量内容）");
+            Check(!partial.GetContentSource().HasLatestContent(),
+                  "BO-38 被拒的局部捕获不得建立内容来源");
+        }
+
+        // 38d：超出逻辑全量同样拒绝（凭据不是越多越好）。
+        {
+            RangeProbe over;
+            over.range.offset    = 0;
+            over.range.byte_size = sizeof(whole);
+            over.range.exclusive = true;
+
+            Check(!over.CaptureContent(whole, sizeof(whole) + 4, 1),
+                  "BO-38 提交字节多于逻辑内容必须被拒");
+        }
+
+        // 38e：拒绝不得破坏既有镜像；随后按全量重传仍可推进版本。
+        {
+            RangeProbe stable;
+            stable.range.offset    = 0;
+            stable.range.byte_size = sizeof(whole);
+            stable.range.exclusive = true;
+
+            Check(stable.CaptureContent(whole, sizeof(whole), 5),
+                  "BO-38 整条独占分配的全量捕获必须成功");
+
+            const uint32 next[8] = {9, 9, 9, 9, 9, 9, 9, 9};
+            Check(!stable.CaptureContent(next, sizeof(next) - 4, 6),
+                  "BO-38 部分重传必须被拒");
+            Check(stable.GetContentSource().GetVersion() == 5 &&
+                  stable.GetContentSource().HasLatestContent(),
+                  "BO-38 被拒的捕获不得改变已记录的内容与版本");
+
+            uint8 out[sizeof(whole)] = {};
+            uint64 seen = 0;
+            Check(stable.GetContentSource().CopyLatest(out, sizeof(out), 5, seen) &&
+                  memcmp(out, whole, sizeof(whole)) == 0,
+                  "BO-38 被拒后旧镜像必须仍可无损取出");
+
+            Check(stable.CaptureContent(next, sizeof(next), 6),
+                  "BO-38 全量重传必须成功推进版本");
+            Check(stable.GetContentSource().GetVersion() == 6,
+                  "BO-38 全量重传必须推进到新版本");
+        }
     }
 
     // ── BO-37：多任务共享 staging 汇合与封口去重契约 ─────────────────────────
@@ -3444,6 +3552,7 @@ int main()
     TestOffscreenUseConvergeContract();
     TestChokeCoverageContract();
     TestStagedGeometryJobConvergenceContract();
+    TestContentRangeCoverageGate();
 
     if (g_failed != 0)
     {
