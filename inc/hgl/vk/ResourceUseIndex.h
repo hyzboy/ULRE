@@ -370,8 +370,8 @@ namespace hgl::graph
      *
      * 调用方**不得**跨调用保存裸 `ResourceUseIndex*`：索引所有者关闭时先封住
      * 新租约，再等待既有租约与在飞查询归零，只有成功后才销毁索引。租约为空
-     * 表示索引已关闭或不存在，调用方必须按保守结论处理（Query ⇒ `Unchanged`/
-     * `Unknown`，登记 ⇒ 拒绝）。
+     * 表示索引已关闭或不存在，调用方必须按保守结论处理（`Query` ⇒ `Unknown`，
+     * 登记 ⇒ 拒绝）。
      */
     class ResourceUseIndexAccess
     {

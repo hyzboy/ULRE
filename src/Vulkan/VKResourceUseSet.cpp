@@ -1023,6 +1023,8 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
     // 需要回滚已发出的 GPU 工作。
     if(use_index && use_index->IsIdentityClosed(key))
     {
+        registration_refused = true;
+
         if(tx && tx_lease.IsValid())
             tx->ReleaseResource(tx_lease);
         ++stat_rejected;
