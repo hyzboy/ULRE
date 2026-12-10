@@ -59,6 +59,17 @@ namespace
                 ++*destroy_counter;
         }
     };
+    /**
+     * 载荷所有权的**唯一**分配点。
+     *
+     * 生产侧 BufferManager 用 `delete` 销毁载荷（BufferOwner 所有权契约），
+     * 夹具必须同口径创建后移交。把分配收在这一个函数里，避免裸 `new` 扩散到
+     * 每个用例；除此之外测试代码不再直接分配或销毁载荷。
+     */
+    static CloseGateFakeBuffer * NewPayload(int *counter)
+    {
+        return new CloseGateFakeBuffer(counter);
+    }
 
     /// 一条仍在录制的命令单元（用途集合进入 Recording）。
     bool BeginRecordingUnit(ResourceUseSet &set, CommandOwner &owner, const uint64 owner_id)
@@ -137,7 +148,7 @@ namespace
             return;
 
         int destroyed = 0;
-        CloseGateFakeBuffer *const payload = new CloseGateFakeBuffer(&destroyed);
+        CloseGateFakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = CommitBufferRegistration(slots, payload);
 
         if (!Check(handle.IsValid(), "G1-d 身份必须登记成功"))

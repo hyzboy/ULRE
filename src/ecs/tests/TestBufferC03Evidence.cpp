@@ -1,4 +1,4 @@
-﻿// TestBufferC03Evidence.cpp —— Buffer 本体用途证据门（C03）行为用例
+// TestBufferC03Evidence.cpp —— Buffer 本体用途证据门（C03）行为用例
 //
 // 目标：退休不得再由「某一帧最近一次提交凭据」推断完成。
 //   · 录制未提交 / 已提交未证明 / 状态隔离 ⇒ 一律不得退休；
@@ -91,6 +91,17 @@ namespace
                 ++*destroy_counter;
         }
     };
+    /**
+     * 载荷所有权的**唯一**分配点。
+     *
+     * 生产侧 BufferManager 用 `delete` 销毁载荷（BufferOwner 所有权契约），
+     * 夹具必须同口径创建后移交。把分配收在这一个函数里，避免裸 `new` 扩散到
+     * 每个用例；除此之外测试代码不再直接分配或销毁载荷。
+     */
+    static C03FakeBuffer * NewPayload(int *counter)
+    {
+        return new C03FakeBuffer(counter);
+    }
 
     struct C03Fixture
     {
@@ -223,7 +234,7 @@ namespace
             return;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
 
         RecordedUse use;
@@ -251,7 +262,7 @@ namespace
             return;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
 
         RecordedUse use;
@@ -280,7 +291,7 @@ namespace
             return;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
         const ResourceIdentity identity = payload->GetResourceIdentity();
 
@@ -373,7 +384,7 @@ namespace
             return;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
 
         RecordedUse use;
@@ -413,7 +424,7 @@ namespace
             return;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
 
         RecordedUse use;
@@ -443,7 +454,7 @@ namespace
         f.manager->SetBufferUseIndexForTesting(nullptr);
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
 
         Check(f.manager->RetireIBO(handle, MakeToken(1u, 1u), "c06-no-index") !=
@@ -465,7 +476,7 @@ namespace
             return;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
 
         Check(f.index.DeclareFullCoverage(payload->GetResourceIdentity()),
@@ -505,7 +516,7 @@ namespace
         f.manager->SetBufferUseIndexForTesting(&small);
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
 
         RecordedUse first;
@@ -544,7 +555,7 @@ namespace
         f.manager->SetBufferUseIndexForTesting(&small);
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
 
         Check(small.DeclareFullCoverage(payload->GetResourceIdentity()),
@@ -578,7 +589,7 @@ namespace
             return;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
         const ResourceIdentity identity = payload->GetResourceIdentity();
 
@@ -623,7 +634,7 @@ namespace
             return;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
         const ResourceIdentity identity = payload->GetResourceIdentity();
 
@@ -688,7 +699,7 @@ namespace
             return;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
         const ResourceIdentity identity = payload->GetResourceIdentity();
 
@@ -731,7 +742,7 @@ namespace
             return;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
         const ResourceIdentity identity = payload->GetResourceIdentity();
 
@@ -773,7 +784,7 @@ namespace
         ResourceUseIndex second;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
         const ResourceIdentity identity = payload->GetResourceIdentity();
 
@@ -807,7 +818,7 @@ namespace
             return;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
         const ResourceIdentity identity = payload->GetResourceIdentity();
 
@@ -852,7 +863,7 @@ namespace
             return;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
         const ResourceIdentity identity = payload->GetResourceIdentity();
 
@@ -896,7 +907,7 @@ namespace
             return;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
         const ResourceIdentity identity = payload->GetResourceIdentity();
 
@@ -940,7 +951,7 @@ namespace
             return;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
         const ResourceIdentity identity = payload->GetResourceIdentity();
 
@@ -1005,7 +1016,7 @@ namespace
             return;
 
         int destroyed = 0;
-        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
         const ResourceIdentity identity = payload->GetResourceIdentity();
 

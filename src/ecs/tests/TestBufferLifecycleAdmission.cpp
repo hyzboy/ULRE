@@ -91,6 +91,17 @@ namespace
                 ++*destroy_counter;
         }
     };
+    /**
+     * 载荷所有权的**唯一**分配点。
+     *
+     * 生产侧 BufferManager 用 `delete` 销毁载荷（BufferOwner 所有权契约），
+     * 夹具必须同口径创建后移交。把分配收在这一个函数里，避免裸 `new` 扩散到
+     * 每个用例；除此之外测试代码不再直接分配或销毁载荷。
+     */
+    static AdmFakeBuffer * NewPayload(int *counter)
+    {
+        return new AdmFakeBuffer(counter);
+    }
 
     struct AdmFixture
     {
@@ -200,8 +211,8 @@ namespace
         int target_destroyed = 0;
         int dependent_destroyed = 0;
 
-        AdmFakeBuffer *const target    = new AdmFakeBuffer(&target_destroyed);
-        AdmFakeBuffer *const dependent = new AdmFakeBuffer(&dependent_destroyed);
+        AdmFakeBuffer *const target    = NewPayload(&target_destroyed);
+        AdmFakeBuffer *const dependent = NewPayload(&dependent_destroyed);
 
         const BufferHandle target_handle    = f.Register(target);
         const BufferHandle dependent_handle = f.Register(dependent);
@@ -243,7 +254,7 @@ namespace
             return;
 
         int destroyed = 0;
-        AdmFakeBuffer *const payload = new AdmFakeBuffer(&destroyed);
+        AdmFakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
 
         ResourceHolderShare<BufferTag> share;
@@ -283,7 +294,7 @@ namespace
             return;
 
         int destroyed = 0;
-        AdmFakeBuffer *const payload = new AdmFakeBuffer(&destroyed);
+        AdmFakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle foreign = other.Register(payload);
 
         Check(foreign.IsValid() && other.slots.IsAlive(foreign),
@@ -308,8 +319,8 @@ namespace
         int target_destroyed = 0;
         int dependent_destroyed = 0;
 
-        AdmFakeBuffer *const target    = new AdmFakeBuffer(&target_destroyed);
-        AdmFakeBuffer *const dependent = new AdmFakeBuffer(&dependent_destroyed);
+        AdmFakeBuffer *const target    = NewPayload(&target_destroyed);
+        AdmFakeBuffer *const dependent = NewPayload(&dependent_destroyed);
 
         // 绕过生命周期簿直接登记（模拟旧路径/外部直连槽表）。
         const BufferHandle target_handle    = CommitBufferRegistration(f.slots, target);
@@ -359,11 +370,11 @@ namespace
             return;
 
         int destroyed = 0;
-        AdmFakeBuffer *const payload = new AdmFakeBuffer(&destroyed);
+        AdmFakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle target = f.Register(payload);
 
         int dependent_destroyed = 0;
-        AdmFakeBuffer *const dependent_payload = new AdmFakeBuffer(&dependent_destroyed);
+        AdmFakeBuffer *const dependent_payload = NewPayload(&dependent_destroyed);
         const BufferHandle dependent = f.Register(dependent_payload);
 
         ResourceHolderShare<BufferTag> share;
@@ -406,7 +417,7 @@ namespace
                 return;
 
             int destroyed = 0;
-            AdmFakeBuffer *const payload = new AdmFakeBuffer(&destroyed);
+            AdmFakeBuffer *const payload = NewPayload(&destroyed);
             const BufferHandle handle = CommitBufferRegistration(f.slots, payload);
 
             Check(handle.IsValid(), "A7 旧路径登记必须成功");
@@ -435,7 +446,7 @@ namespace
             f.manager->SetBufferUseIndexForTesting(nullptr);
 
             int destroyed = 0;
-            AdmFakeBuffer *const payload = new AdmFakeBuffer(&destroyed);
+            AdmFakeBuffer *const payload = NewPayload(&destroyed);
             const BufferHandle handle = CommitBufferRegistration(f.slots, payload);
 
             Check(handle.IsValid(), "A8 旧路径登记必须成功");
@@ -463,7 +474,7 @@ namespace
                 return;
 
             int destroyed = 0;
-            AdmFakeBuffer *const payload = new AdmFakeBuffer(&destroyed);
+            AdmFakeBuffer *const payload = NewPayload(&destroyed);
             const BufferHandle handle = f.Register(payload);
 
             ResourceHolderShare<BufferTag> first;
@@ -505,7 +516,7 @@ namespace
         for (int i = 0; i < kCycles; ++i)
         {
             int destroyed = 0;
-            AdmFakeBuffer *const payload = new AdmFakeBuffer(&destroyed);
+            AdmFakeBuffer *const payload = NewPayload(&destroyed);
             const BufferHandle handle = f.Register(payload);
 
             if (!Check(handle.IsValid(), "A10 登记必须成功"))
@@ -535,8 +546,8 @@ namespace
         int a_destroyed = 0;
         int b_destroyed = 0;
 
-        AdmFakeBuffer *const a = new AdmFakeBuffer(&a_destroyed);
-        AdmFakeBuffer *const b = new AdmFakeBuffer(&b_destroyed);
+        AdmFakeBuffer *const a = NewPayload(&a_destroyed);
+        AdmFakeBuffer *const b = NewPayload(&b_destroyed);
 
         const BufferHandle a_handle = f.Register(a);
         const BufferHandle b_handle = f.Register(b);
@@ -563,9 +574,9 @@ namespace
         int worker_dep_destroyed = 0;
         int late_dep_destroyed = 0;
 
-        AdmFakeBuffer *const target = new AdmFakeBuffer(&target_destroyed);
-        AdmFakeBuffer *const worker_dep = new AdmFakeBuffer(&worker_dep_destroyed);
-        AdmFakeBuffer *const late_dep = new AdmFakeBuffer(&late_dep_destroyed);
+        AdmFakeBuffer *const target = NewPayload(&target_destroyed);
+        AdmFakeBuffer *const worker_dep = NewPayload(&worker_dep_destroyed);
+        AdmFakeBuffer *const late_dep = NewPayload(&late_dep_destroyed);
 
         const BufferHandle target_handle = f.Register(target);
         const BufferHandle worker_dep_handle = f.Register(worker_dep);
@@ -622,7 +633,7 @@ namespace
             return;
 
         int ibo_destroyed = 0;
-        AdmFakeBuffer *const payload = new AdmFakeBuffer(&ibo_destroyed);
+        AdmFakeBuffer *const payload = NewPayload(&ibo_destroyed);
         const BufferHandle ibo = f.Register(payload);
 
         Check(ibo.IsValid(), "A12 身份必须登记成功");
@@ -636,7 +647,7 @@ namespace
 
         // 外域：另一个管理上下文里的存活句柄。
         int foreign_destroyed = 0;
-        AdmFakeBuffer *const foreign_payload = new AdmFakeBuffer(&foreign_destroyed);
+        AdmFakeBuffer *const foreign_payload = NewPayload(&foreign_destroyed);
         const BufferHandle foreign = other.Register(foreign_payload);
 
         Check(f.manager->RetireIBO(foreign, MakeToken(1u, 1u), "a12-foreign") !=
@@ -653,7 +664,7 @@ namespace
               "A12 第三域必须可绑定");
 
         int unknown_destroyed = 0;
-        AdmFakeBuffer *const unknown_payload = new AdmFakeBuffer(&unknown_destroyed);
+        AdmFakeBuffer *const unknown_payload = NewPayload(&unknown_destroyed);
         const BufferHandle unknown = CommitBufferRegistration(unrelated_slots, unknown_payload);
 
         Check(unknown.IsValid(), "A12 第三域登记必须成功");
