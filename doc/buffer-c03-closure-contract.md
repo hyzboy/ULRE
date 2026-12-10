@@ -112,10 +112,12 @@
 - `BufferLifecycleBook::entries` 的全部访问都在 `entries_lock` 内完成
   （`d0a3816cb`），`Visit`/`Pump` 的回调与执行器都在锁外调用。这只说明**该类
   内部**的同步，不说明其调用方所在线程合法，也不说明其他组件已同步。
-- `ResourceHolderRegistry`（`inc/hgl/core/ResourceHolderRights.h`）**没有任何锁**：
-  `Acquire` / `Release` / `Count` / `WithdrawPendingReturn` / `ReapStalePendingReturns`
-  直接读写 `slots` 与计数。它当前的口径是「只在拥有者线程调用」，但**没有运行时
-  强制**；从别的线程归还份额会直接构成数据竞争。
+- `ResourceHolderRegistry`（`inc/hgl/core/ResourceHolderRights.h`）的**槽表**仍然
+  只在拥有者线程读写（不加锁）；跨线程析构走独立的交接邮箱：邮箱由 `cookie`
+  持有、发行时按槽位预留，发布/收割共用 `handoff_lock`，注册表析构用
+  `gate` 封住新发布并等待在飞发布退出。该锁**不进入**发行/归还热路径。
+  `Acquire` / `Release` / `Count` / `WithdrawPendingReturn` /
+  `ReapStalePendingReturns` 本身仍按拥有者线程契约调用。
 - `BufferManager::share_gate` 只串行「份额发行」与「退休执行」两段，执行器用
   `TryLock` 以避免嵌套泵动自锁。它**不覆盖** `ResourceHolderShare::Release`、
   `Count`、`WithdrawPendingReturn`——这三者不取该锁。
@@ -305,12 +307,10 @@
 - `ResourceUseSet` 析构**已经**先摘 `use_index` 再 `DetachSetAndWait`，且在锁外
   等待（`VKResourceUseSet.cpp:109-137`），因此「析构前解绑」不再是缺口。
 
-**仍开放**：
-
-- 查询快照只保证「对象寿命」，不保证「快照取出后**旧索引**不再被解引用」。
-  `BindUseIndex` 切换时对旧索引只调 `UnregisterSet`，不等待旧索引里已有的
-  `set_refs`；若旧索引先析构，在飞查询的 `DropSetRef` 会写已释放对象。
-  需要旧索引寿命握手（`p5-test-index-old-lifetime` / `p5-fix-index-old-lifetime`）。
+**仍开放**：无（索引外部寿命与重绑定交给租约协议，见 §12.5.1 与第 13 节）。
+原「查询快照只保证对象寿命」的缺口已由两层补齐：重绑定在锁外
+`DetachSetAndWait` 等旧索引引用归零（I6 用例），索引析构由访问租约 +
+`CloseQueryAdmissionAndWait` 统一裁决（I1–I4 用例）。
 
 ### 8.6 兼容入口（目标见 §5、§6）
 
@@ -470,7 +470,7 @@
 | # | 项 | 状态 | 证据 / 提交 |
 |---|---|---|---|
 | 1 | 用途/收据判据（8.1） | 已修复 | `62604732f`；红灯 `249498b2e` |
-| 2 | 重绑定与 `Forget` 回收（8.5） | 部分修复 | `5289d89d0`；重绑定在飞查询仍未证明 |
+| 2 | 重绑定与 `Forget` 回收（8.5） | 已修复 | `5289d89d0`；本阶段补 I5/I6 解绑/在飞重绑定用例（租约 + 锁内读屏障） |
 | 3 | 闭入探针同步边界（8.7） | 已修复 | `3847214be`；用例 `84608fb7a` |
 | 4 | 兼容入口与返回语义（8.6） | 已修复 | `59f7bdb5a`；红灯 `5ebc9c245` |
 | 5 | 关闭阶段闸门（8.2） | 已修复 | `c336031c4`；用例 `6d76384c2` |
@@ -480,6 +480,9 @@
 | 9 | 生产用途接线与覆盖声明（第 10 节） | **开放** | 身份可得已实证；ICB/模型被拒已阻断；几何 BDA 仍未接线 |
 | 10 | 共享设备其他上下文继续提交未覆盖 | **开放** | 缺真实设备并发用例 |
 | 11 | 设备阶段失败注入 / 几何保留项关闭用例 | **开放** | 可由受控夹具构造，缺用例 |
+| 12 | 份额责任交接（§7.2） | 已修复 | 发行时预留交接邮箱；H9/H10/H11；容量与在世份额同阶 |
+| 13 | 索引外部寿命与关闭排空（§12.5.1） | 已修复 | `ResourceUseIndexAccess` + 单一总预算关闭；I1–I4 |
+| 14 | 登记失败 fail-closed（§12.6） | 已修复 | U3/A6/A7、C8/C9、BO-35；登记拒绝闩阻断 dispatch/draw |
 
 「未闭合」不等于「已发生故障」。本表只声明证据充分性，不宣称已观察到具体崩溃；
 第 9 项不得因门禁变绿而改成闭合。
@@ -639,14 +642,23 @@ RetireDetailed / RetireQuiesced
 
 ### 12.6 用途登记失败必须阻断命令
 
-`ResourceUseSet::SyncIndexLocked()` 当前丢弃 `Register` 的返回值。改为：
+**状态：已实现（`fix/buffer-lifecycle-infra`，2026-12-11）。**
 
-1. `AddUseWithDeps` 在返回前检查索引结论；`Closed` 或登记失败 ⇒ 返回
-   `Rejected`/`Unknown` 并回滚本次用途槽；
-2. 绘制/compute/上传调用点在 `Ok()` 之外必须**放弃发出该命令**，而不是仅告警
-   继续（现有 `PipelineMaterialRenderer.cpp:230,417` 的行为必须改）；
-3. 覆盖声明（`DeclareFullCoverage`）与关闭共用同一把锁，避免「先声明后关闭」
-   的竞态。
+1. `SyncIndexLocked()` 返回 `Ok / IdentityClosed / RegistrationFailed`；
+   `AddUse` / `AddUseWithDeps` / `ExecuteSecondary` 在任一失败时返回 `Rejected`
+   （reason 分别为 `identity-closing-no-new-use` / `index-registration-failed`）
+   并整体回滚主用途、依赖闭包、事务租约与本次索引登记。
+2. 回滚路径不再留下永久 `unproven`：命令没有发出，未登记的用途不存在；留下漏账
+   只会让该身份永远无法退休。`Register` 的 `mark_unproven=false` 只用于可回滚
+   路径；重绑定（无回滚点）仍标不可证明。
+3. `ResourceUseSet` 记录「登记拒绝」闩；`Dispatch`/`DispatchIndirect` 与
+   `DrawMeshTasks*` 在证据不完整时不再发出命令。阴影 pass 的附件登记失败改为
+   放弃本 pass 绘制，不再只告警继续。
+4. 覆盖声明（`DeclareFullCoverage`）与关闭共用索引锁，避免「先声明后关闭」的
+   竞态（既有实现，本阶段复核保留）。
+
+验证：`TestUseEvidenceCore` U3/A6/A7/U5、`TestBufferC03Evidence` C8/C9、
+`TestBufferHandleLifecycle` BO-35。
 
 ### 12.7 静默的适用范围
 
@@ -731,3 +743,47 @@ Windows 并行构建曾出现 `ULRE.Vulkan.lib` 损坏；改用 `/m:1` 只是规
   「测试通过」「压力跑过」不是证据。
 - **启用条件**：若将来引入 `clang-cl` 或 TSan，应把 C03、份额、索引与关闭
   套件纳入动态检查，再补充机器可验证的结论。
+
+## 13. 生命周期基建交付（2026-12-11，`fix/buffer-lifecycle-infra`）
+
+本阶段只交付基建，不代替回读/线条/VDM/文本与整体 GPU 验收。
+
+### 13.1 份额责任
+
+- `ResourceHolderCookie` 持有与槽表同阶的交接邮箱；每份份额在 `Acquire` 时按
+  槽位索引预留一格。析构路径只写格子（`handoff_lock`），不分配、不访问槽表。
+- 注册表析构先 `SealForDestruction()`：封住新发布并等待在飞发布退出后再释放
+  `cookie`；`ResourceHolderShare` 的 `Release` / `ReleaseOnDestroy` 进入发布
+  临界区后才解引用注册表。
+- `orphan_pending` 改为原子；`HasOrphanOverflow()` 只表示交接邮箱不变量被破坏
+  （诊断位），不再是「64 项环满」的正常状态。
+- 用例：H9（单条越界析构）、H10（256 份超过原环容量）、H11（钩子失败重试）。
+
+### 13.2 索引外部寿命
+
+- `ResourceUseIndexAccess`：取指针与准入检查在同一临界区；关闭后返回空。
+- `CloseQueryAdmissionAndWait(timeout)` 使用**单一总预算**，同时排空访问租约与
+  在飞查询；虚假唤醒只消耗剩余预算；`timeout <= 0` 只做一次非阻塞检查。
+- `VulkanDevAttr` 隐藏裸索引指针；`CloseVkObjects` 在销毁 tracker/设备前等待
+  排空，失败返回 `Blocked` 并保留全部上下文；析构兜底路径未排空时泄漏索引对象。
+- `VulkanCmdBuffer` 在 `Begin` 取得租约并绑定集合，成员析构顺序保证集合先解绑；
+  `BufferManager` 的查询/声明/`Forget` 逐次取租约。
+- 用例：I1（取权未查询）、I2（非正超时）、I3（关闭后拒绝）、I4（在飞查询与
+  总预算）、I5/I6（解绑、同指针重绑定、在飞查询时重绑定）。
+
+### 13.3 登记事务
+
+- `SyncIndexLocked` 返回 `Ok / IdentityClosed / RegistrationFailed`；可回滚路径
+  不留下永久 `unproven`，重绑定路径保留不可证明标记。
+- `ResourceUseSet` 记录登记拒绝闩；`Dispatch`/`DispatchIndirect`/`DrawMeshTasks*`
+  在证据不完整时不再发出命令。
+- 用例：U3、U5、A6、A7、C8、C9、BO-35。
+
+### 13.4 未覆盖与前提
+
+- 非 Linux POSIX 的子进程探针未验证（`TestThreadTeardown` 如实 SKIPPED）。
+- 线程 ID 复用仍是守卫的已知限制。
+- 生产调用点仍须满足：命令单元 `Begin` 时设备索引可用（关闭后 `Begin` 会拒绝）；
+  阴影 pass 附件登记失败会放弃该 pass 绘制。
+- 回读满队提前释放、来源保活、线条、VDM 子区间、文本缓冲与最终 GPU 验收
+  **仍未完成**，不得由本阶段结论替代。
