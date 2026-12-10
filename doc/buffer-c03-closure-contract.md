@@ -563,3 +563,29 @@ StopAdmissions → StopProducers → 收敛命令所有者（录制/已录制/�
 
 Windows 并行构建曾出现 `ULRE.Vulkan.lib` 损坏；改用 `/m:1` 只是规避，根因未归因，
 不作为任何结论的依据。
+
+### 12.11 并发诊断工具现状与替代守卫
+
+本仓库当前的 Windows 构建链是 MSVC（VS18 2026），没有 `clang-cl`，工程也没有
+配置任何 sanitizer。因此：
+
+- **不可用**：Clang 的 `-Wthread-safety` 注解检查（`GUARDED_BY` 等）、
+  ThreadSanitizer、AddressSanitizer 的并发检测。MSVC 没有等价物。
+- **已实现的替代守卫**（可执行、可观察）：
+  1. `ResourceHolderRegistry` 拥有者线程守卫：越界发行/归还/计数返回
+     `WrongThread` 或保守值，`ForeignThreadCallCount()` 可断言；
+     由 `BufferManager::SetBufferHolders` 在生产与夹具同一入口启用。
+  2. `BufferLifecycleBook::entries_lock`：记录表内部同步，只读询问可跨线程。
+  3. `BufferManager::share_gate`：发行与退休执行互斥，执行器用 `TryLock`
+     避免嵌套泵动自锁。
+  4. 测试用可控同步点（`SetShareIssueBarrierForTesting`、
+     `SetQueryBarrierForTesting`）把交错变成确定事件，而不是靠 `Sleep` 撞时序。
+  5. 线程收尾：`StopThreadOrExit` 两次有界等待后 `_Exit(3)`，不带着运行线程
+     离开作用域析构夹具；硬终止分支本身需要子进程隔离才能自动覆盖。
+- **覆盖盲区**：守卫只能发现「线程越界」，不能发现同线程重入导致的逻辑错误；
+  不能证明锁序无环；未启用守卫的注册表（如字体）上的竞争仍在盲区；
+  `HasPendingReturnRef` 由图探针跨线程调用，其线程归属尚未审计。
+- **归因义务**：任何「无数据竞争」的结论都必须写明由哪条证据保证。
+  「测试通过」「压力跑过」不是证据。
+- **启用条件**：若将来引入 `clang-cl` 或 TSan，应把 C03、份额、索引与关闭
+  套件纳入动态检查，再补充机器可验证的结论。
