@@ -219,7 +219,7 @@ namespace
         const BufferHandle handle = f.Register(payload);
 
         Check(handle.IsValid() && f.book.IsRegistered(handle),
-              "R2 发布前必须建立生命周期记录");
+              "R2 句柄交付前必须建立生命周期记录");
         Check(f.slots.IsAlive(handle), "R2 登记后身份必须存活");
 
         ResourceHolderShare<BufferTag> first, second;
@@ -448,6 +448,43 @@ namespace
         Check(f.book.IsClean(), "R6 收敛后不得残留记录");
     }
 
+    // ── R8：份额发行失败必须可撤销，且不得留半状态 ──────────────────────────
+    void TestShareAcquireFailureRollback()
+    {
+        LifecycleFixture f;
+
+        if (!Check(f.Init(), "R8 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        LifecycleFakeBuffer *const payload =
+            new LifecycleFakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        // 让发行必然因容量失败：这正是几何创建后「取份额失败」的等价路径。
+        Check(f.holders.SetCapacityLimitForTesting(0),
+              "R8 前置：份额上限必须可收紧");
+
+        ResourceHolderShare<BufferTag> share;
+
+        Check(f.manager->AcquireBufferShare(handle, share) == false,
+              "R8 容量不足时发行必须失败");
+        Check(f.holders.LiveShareCount() == 0u,
+              "R8 发行失败不得改变任何计数");
+
+        // 创建方失败后必须能撤销：受理成功才允许丢弃句柄。
+        f.manager->SetQuiesceProvenForTesting(true);
+
+        Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Released,
+              "R8 创建撤销必须被受理并能收敛");
+        Check(destroyed == 1 && !f.slots.IsAlive(handle),
+              "R8 撤销必须恰好销毁一次");
+
+        Check(f.holders.SetCapacityLimitForTesting(
+                  ResourceHolderRegistry<BufferTag>::kDefaultCapacity),
+              "R8 事后必须能恢复份额上限");
+    }
+
     // ── R7：未登记的旧路径保持 fail-closed，不冒充已受理 ────────────────────
     void TestUnregisteredLegacyGate()
     {
@@ -489,6 +526,7 @@ int main()
     TestUnifiedEntryGates();
     TestDependencyBlocks();
     TestCloseKeepsLiveShares();
+    TestShareAcquireFailureRollback();
     TestUnregisteredLegacyGate();
 
     if (g_failed != 0)

@@ -93,7 +93,7 @@ private:
     /// 兼容旧路径（未在生命周期簿登记的载荷）：保持接线前的静默门控语义。
     BufferReleaseStatus LegacyRelease(BufferHandle handle, const char *reason);
 
-    /// 发布前登记生命周期记录；失败 ⇒ 不发布。
+    /// 先预留记录容量、提交后立即登记；失败 ⇒ 回滚且不交付句柄。
     BufferHandle CommitManagedRegistration(BufferOwner *payload);
 
     static uint32 LiveSharesThunk(void *owner, BufferHandle handle);

@@ -240,7 +240,8 @@ BufferHandle BufferManager::CommitManagedRegistration(BufferOwner *payload)
 
     if (buffer_lifecycle->Register(handle) != BufferLifecycleAccept::Accepted)
     {
-        // 记录未能建立 ⇒ 撤销刚提交的登记，调用方仍持有载荷并负责销毁。
+        // 记录未能建立 ⇒ 撤销刚提交的登记。句柄尚未交付给任何调用方，不存在
+        // 外部持有者；调用方仍持有载荷并负责销毁。
         BufferOwner *handed = nullptr;
         buffer_slots->ReleaseSlotGuaranteed(handle, handed);
         return BufferHandle();
