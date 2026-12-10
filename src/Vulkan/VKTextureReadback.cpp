@@ -277,7 +277,8 @@ namespace hgl::graph
             }
             else if(!res.IsDeterministicNotSubmitted())
             {
-                // Failed/Unknown：驱动调用可能已发生，禁止按未提交立即回收
+                // 与批量路径一致：空用途命令也须隔离，保留未知提交责任直到安全回收。
+                cmd->GetUseSet().MarkSubmitUnknown(res.reason);
                 GLogError("[TextureReadback] managed submit indeterminate (%s), retired", res.reason);
                 RetireReadbackResources(readback_queue, res.token, cmd, staging);
                 cmd = nullptr;
@@ -504,18 +505,13 @@ namespace hgl::graph
 
         if(!submitted)
         {
-            // 命令单元从未成功提交：所有者确认丢弃，关闭新用途并把派发窗计数归零。
-            // 若不这样做，Recorded/Submitted 的命令单元会一直算作「未收敛的派发窗」，
-            // 设备关闭在 DrainSubmitted 就被自己的读回残局挡住，永远到不了后续的
-            // 依赖释放阶段。资源本身仍按 indeterminate 规则交给退休队列保活。
-            if(cmd)
-            {
-                cmd->RequestUseDiscard("readback-not-submitted");
-                cmd->ConfirmUseDiscard("readback-not-submitted");
-            }
-
             if(indeterminate)
+            {
+                // 空用途集合会被提交组跳过，必须由内部所有者隔离并退休。
+                // Failed/Unknown 不能确认丢弃；隔离退出外部派发窗，但不释放用途或载荷。
+                cmd->GetUseSet().MarkSubmitUnknown("readback-submit-indeterminate");
                 RetireReadbackResources(readback_queue,token,cmd,staging);
+            }
             else
             {
                 delete cmd;

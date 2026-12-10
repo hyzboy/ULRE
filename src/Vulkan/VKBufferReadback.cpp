@@ -99,11 +99,9 @@ namespace hgl::graph
             }
             else if(!res.IsDeterministicNotSubmitted())
             {
-                // Failed/Unknown：驱动调用可能已发生，禁止按未提交立即回收。
-                // 但命令单元从未成功提交 ⇒ 所有者先确认丢弃，避免它把设备关闭
-                // 永久挡在 DrainSubmitted（资源仍由退休队列保活到证明完成）。
-                cmd->RequestUseDiscard("buffer-readback-not-submitted");
-                cmd->ConfirmUseDiscard("buffer-readback-not-submitted");
+                // 空用途集合不会参加队列提交组，仍需显式隔离：未知提交不是未提交。
+                // 命令与 staging 一起退休，不能保留外部 Recorded 占用或确认丢弃。
+                cmd->GetUseSet().MarkSubmitUnknown(res.reason);
                 GLogError("[BufferReadback] managed submit indeterminate (%s), retired", res.reason);
                 RetireReadbackResources(readback_queue, res.token, cmd, staging);
                 cmd = nullptr;
@@ -113,9 +111,7 @@ namespace hgl::graph
             else
             {
                 // 确定性未提交（含 device lost 前置拦截）：资源无在途引用，走统一回收路径。
-                // 同样必须确认丢弃，否则已录制的命令单元会阻塞设备关闭。
-                cmd->RequestUseDiscard("buffer-readback-rejected");
-                cmd->ConfirmUseDiscard("buffer-readback-rejected");
+                // 下方命令所有者析构会释放录制用途，不留下延迟退休的 Recorded 占用。
                 GLogError("[BufferReadback] managed submit rejected (%s)", res.reason);
                 ok = false;
             }
