@@ -249,6 +249,7 @@ namespace hgl::graph
         {
             Retired = 0,          ///< 已受理，载荷已入队（或已销毁 —— CPU-only）
             RetiredPendingUses,   ///< 已受理，仍等待 CPU 借用归还
+            RetirementAccepted,   ///< 退休意图已被管理侧可靠受理，但证据/份额未收敛：身份仍有效
             RejectedStale,        ///< 句柄无效/已失效：未做任何事
             RejectedNoToken,      ///< 没有可判定的完成凭据：未做任何事
             RejectedQueue,        ///< 队列预留失败：资源仍 Alive

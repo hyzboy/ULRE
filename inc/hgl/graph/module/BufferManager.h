@@ -97,6 +97,18 @@ private:
     /// 兼容旧路径（未在生命周期簿登记的载荷）：保持接线前的静默门控语义。
     BufferReleaseStatus LegacyRelease(BufferHandle handle, const char *reason);
 
+    /// 统一权威：一次性完成「句柄→载荷」的类型/存活复核，避免无租约窥探扩散。
+    enum class PayloadCheck : uint8
+    {
+        Ok = 0,
+        NotAlive,
+        NoPayload,
+        WrongKind,
+    };
+
+    PayloadCheck InspectPayload(BufferHandle handle, BufferKind expected_kind,
+                                BufferOwner **out_payload) const;
+
     /// 先预留记录容量、提交后立即登记；失败 ⇒ 回滚且不交付句柄。
     BufferHandle CommitManagedRegistration(BufferOwner *payload);
 

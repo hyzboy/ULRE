@@ -831,10 +831,17 @@ namespace hgl::graph
         const uint32 buffer_lifecycle_pending = buffer_lifecycle_.PendingCount();
         const uint32 buffer_live_shares       = buffer_holders_.LiveShareCount();
 
-        const BufferSlotMap::CloseResult buffer_result =
-            (buffer_domain_bound && buffer_lifecycle_pending == 0 && buffer_live_shares == 0)
-                ? buffer_slots_.TryClose(&resource_dependency_graph_, &buffer_blockers)
-                : BufferSlotMap::CloseResult::Failed;
+        // 未分配 Buffer 域（初始化未走到绑定）⇒ 本上下文没有 Buffer 域可关，
+        // 按 AlreadyClosed 处理。若仍报 Failed，关闭流程会为一个不存在的域
+        // 永久阻塞，且重试也不可能改变结论。
+        BufferSlotMap::CloseResult buffer_result = BufferSlotMap::CloseResult::AlreadyClosed;
+
+        if (buffer_domain_bound)
+        {
+            buffer_result = (buffer_lifecycle_pending == 0 && buffer_live_shares == 0)
+                                ? buffer_slots_.TryClose(&resource_dependency_graph_, &buffer_blockers)
+                                : BufferSlotMap::CloseResult::Failed;
+        }
 
         out.borrow_slots          += buffer_blockers.borrow_slots;
         out.pending_release_tasks += buffer_blockers.pending_release_tasks;
@@ -875,7 +882,7 @@ namespace hgl::graph
                         AnsiString::numberOf(blockers.dependency_leases);
         }
 
-        if (!buffer_closed)
+        if (!buffer_closed && buffer_domain_bound)
         {
             if (out.first_blocking_domain == 0)
                 out.first_blocking_domain = buffer_slots_.GetDomain();
