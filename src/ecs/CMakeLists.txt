@@ -617,6 +617,11 @@ add_ulre_unit_test(TestResourceRetirementDrain tests/TestResourceRetirementDrain
 # 跨队列使用证据（阶段 B04）：全部队列完成才放行，Unknown/Pending 保留。
 add_ulre_unit_test(TestResourceUseEvidence tests/TestResourceUseEvidence.cpp)
 
+# 用途证据核心（设备无关，快速回路）：闭入/登记失败/容量组合与回滚。
+# 只链 ULRE.Vulkan.UseEvidenceCore + CMCore：改核心状态机时无需重建引擎链。
+add_ulre_unit_test(TestUseEvidenceCore tests/TestUseEvidenceCore.cpp
+                   LIBS ULRE.Vulkan.UseEvidenceCore)
+
 # staging 阶段门禁（阶段 B05）：真实直读 IO + 阶段迁移纪律 + 泄漏归因。
 add_ecs_test(TestStagingHandoffContract tests/TestStagingHandoffContract.cpp)
 
@@ -2264,6 +2269,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestBufferLifecycleAdmission
         PROPERTIES LABELS "ecs;resource_handle;buffer;admission" TIMEOUT 120)
+
+    # 用途证据核心（设备无关快速回路）
+    add_test(
+        NAME TestUseEvidenceCore
+        COMMAND TestUseEvidenceCore
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestUseEvidenceCore
+        PROPERTIES LABELS "ecs;resource_handle;buffer;fast" TIMEOUT 60)
 
     # 关闭闸门（C03 关闭侧，纯 CPU）
     add_test(

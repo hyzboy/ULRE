@@ -246,6 +246,20 @@ SET(VK_SYNC_FILES               ${VK_INCLUDE_PATH}/VKSemaphore.h
 
 SOURCE_GROUP("Synchronization" FILES ${VK_SYNC_FILES})
 
+# ── 设备无关的用途证据核心（快速测试边界）──────────────────────────────────
+# 下面三个实现只做状态机/索引/证据汇合：不调用任何 vk* API，也不持有 VkDevice。
+# 抽成独立静态库后，针对性用例只需链接它 + CMCore，修改这部分状态机时不必重建
+# 并重新链接 SceneGraph / ECS / WorldAssembly 整条链。
+# 头文件仍留在 ${VK_SYNC_FILES}（仅供 IDE 视图），实现文件已从该清单移除。
+SET(VK_USE_EVIDENCE_CORE_FILES  VKFrameSubmission.cpp
+                                VKResourceUseSet.cpp
+                                ResourceUseIndex.cpp)
+
+list(REMOVE_ITEM VK_SYNC_FILES ${VK_USE_EVIDENCE_CORE_FILES})
+
+add_cm_library(ULRE.Vulkan.UseEvidenceCore "ULRE" ${VK_INCLUDE_PATH}
+                                ${VK_USE_EVIDENCE_CORE_FILES})
+
 # --- 13. Buffer Operations (Device Level) ---
 SET(VK_BUFFER_OPS_FILES         VKDeviceMemory.cpp
                                 VKDeviceSampler.cpp
@@ -396,6 +410,10 @@ if(TARGET Vulkan::Vulkan)
 elseif(WIN32)
     target_link_libraries(ULRE.Vulkan PUBLIC vulkan-1 ULRE.Debug ULRE.GraphicsContracts)
 endif()
+
+# 用途证据核心（设备无关状态机）作为 Vulkan 后端的一部分交付；PUBLIC 让所有既有
+# 消费者（SceneGraph/ECS/测试）继续通过 ULRE.Vulkan 取得这些符号。
+target_link_libraries(ULRE.Vulkan PUBLIC ULRE.Vulkan.UseEvidenceCore)
 
 # hgl/mtl/DebugViewMode.h（ULRE.ShaderMaterialData 拥有）：Vulkan 的调试视图桥
 # 与 DescriporSetType 等数据面类型来自该目标，显式声明这条边。

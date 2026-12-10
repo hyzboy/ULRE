@@ -1,0 +1,175 @@
+// TestUseEvidenceCore.cpp —— 用途证据核心（设备无关）快速用例
+//
+// 这组用例只链接 `ULRE.Vulkan.UseEvidenceCore` + CMCore：不建设备、不链
+// ULRE::Engine。核心状态机改动可在此秒级验证，不必重建 SceneGraph/ECS/WorldAssembly。
+//
+// 冻结以下结论：
+//   U1 主身份在登记前已闭入 ⇒ 整次用途被拒绝，且不留槽/租约；
+//   U2 闭入与登记失败可以同时发生 ⇒ 任一依赖已闭入即必须整体拒绝并回滚
+//      （不能因为登记失败就把闭入结果丢掉）；
+//   U3 仅登记失败（无闭入）⇒ 保持保守放行，但索引必须判 Unknown，
+//      退休侧不得据此销毁。
+
+#include <hgl/vk/ResourceUseIndex.h>
+#include <hgl/vk/VKResourceUseSet.h>
+#include <hgl/core/ResourceDomain.h>
+#include <hgl/core/ResourceHandle.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+
+using namespace hgl;
+using namespace hgl::graph;
+
+namespace
+{
+    int g_passed = 0;
+    int g_failed = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"TestUseEvidenceCore 失败: %s", what);
+        }
+        else
+        {
+            ++g_passed;
+        }
+
+        return ok;
+    }
+
+    uint64 g_domain = 0;
+
+    ResourceIdentity MakeKey(const uint32 slot, const uint32 generation = 1)
+    {
+        const BufferObjectHandle handle = BufferObjectHandle::Make(
+            g_domain, BufferObjectHandle::SlotRef{slot, generation});
+
+        return MakeResourceIdentity(handle);
+    }
+
+    /// 独立命令所有者的用途集合。
+    struct UseSet
+    {
+        ResourceUseSet set;
+        CommandOwner   owner{};
+
+        bool Open(ResourceUseIndex *index, const uint64 owner_id)
+        {
+            owner.id         = owner_id;
+            owner.generation = 1;
+
+            if (!set.Open(owner, 8u, true, "use-evidence-core"))
+                return false;
+
+            set.BindUseIndex(index);
+
+            return set.BeginRecording().Ok();
+        }
+    };
+}//namespace
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestUseEvidenceCore"));
+
+    g_domain = GetResourceDomainRegistry().Allocate(
+        ResourceDomainDesc::CpuOnly(ResourceKind::Buffer));
+
+    if (!Check(g_domain != 0, "U0 必须能分配 CPU 资源域"))
+    {
+        GLogError(u8"=== TestUseEvidenceCore: 域分配失败 ===");
+        return 1;
+    }
+
+    // ── U1：主身份在登记前已闭入 ⇒ 拒绝且不留状态 ───────────────────────────
+    {
+        ResourceUseIndex index;
+        UseSet use;
+
+        Check(use.Open(&index, 9101u), "U1 集合必须打开");
+
+        const ResourceIdentity main = MakeKey(1);
+
+        Check(index.CloseIdentity(main), "U1 闭入必须被记录");
+
+        ResourceLease lease;
+        const FrameDiag diag = use.set.AddUse(main, ResourceUsage::Read, lease);
+
+        Check(!diag.Ok(), "U1 已闭入的主身份必须拒绝");
+        Check(!lease.IsValid(), "U1 拒绝不得交付租约");
+        Check(use.set.GetActiveUseCount() == 0u, "U1 拒绝不得留下用途槽");
+        Check(index.EntryCount() == 0u, "U1 拒绝不得留下索引项");
+    }
+
+    // ── U2：依赖闭入 + 索引容量耗尽（两种失败同时发生）⇒ 整体拒绝 ───────────
+    {
+        // 容量 1：填充项占满后，本次登记必然因容量失败；闭入表独立，仍能带回
+        // “该依赖已闭入”。旧实现遇到 false 直接 continue，会把闭入结果丢掉，
+        // 让这次用途被接受 —— 这正是本用例要钉住的缺陷。
+        ResourceUseIndex index(1);
+        UseSet filler;
+        UseSet use;
+
+        Check(filler.Open(&index, 9201u), "U2 填充集合必须打开");
+        Check(use.Open(&index, 9202u), "U2 目标集合必须打开");
+
+        ResourceLease filler_lease;
+        Check(filler.set.AddUse(MakeKey(2), ResourceUsage::Read, filler_lease).Ok(),
+              "U2 填充用途必须登记成功");
+        Check(index.EntryCount() == 1u, "U2 索引容量必须已被占满");
+
+        const ResourceIdentity main = MakeKey(3);
+        const ResourceIdentity dep  = MakeKey(4);
+
+        Check(index.CloseIdentity(dep), "U2 依赖闭入必须被记录");
+
+        ResourceLease lease;
+        const FrameDiag diag =
+            use.set.AddUseWithDeps(main, ResourceUsage::Read, &dep, 1u, lease);
+
+        Check(!diag.Ok(), "U2 依赖已闭入时用途必须拒绝（登记失败不得掩盖闭入）");
+        Check(!lease.IsValid(), "U2 拒绝不得交付租约");
+        Check(use.set.GetActiveUseCount() == 0u, "U2 拒绝不得留下主键或依赖槽");
+        Check(index.EntryCount() == 1u, "U2 拒绝后又不得留下本次新增索引项");
+    }
+
+    // ── U3：仅登记失败（无闭入）⇒ 保守放行且索引判 Unknown ──────────────────
+    {
+        ResourceUseIndex index(1);
+        UseSet filler;
+        UseSet use;
+
+        Check(filler.Open(&index, 9301u), "U3 填充集合必须打开");
+        Check(use.Open(&index, 9302u), "U3 目标集合必须打开");
+
+        ResourceLease filler_lease;
+        Check(filler.set.AddUse(MakeKey(5), ResourceUsage::Read, filler_lease).Ok(),
+              "U3 填充用途必须登记成功");
+
+        const ResourceIdentity main = MakeKey(6);
+
+        ResourceLease lease;
+        const FrameDiag diag = use.set.AddUse(main, ResourceUsage::Read, lease);
+
+        Check(diag.Ok(), "U3 仅登记失败时必须保持保守放行");
+        Check(lease.IsValid(), "U3 放行时租约必须有效");
+
+        UseIndexReport report;
+        Check(index.Query(main, report) == UseIndexVerdict::Unknown,
+              "U3 漏账身份必须判 Unknown（退休侧不得据此销毁）");
+        Check(report.coverage_lost, "U3 报告必须标明覆盖已丢");
+    }
+
+    if (g_failed != 0)
+    {
+        GLogError(u8"=== TestUseEvidenceCore: %d 项失败 / %d 项检查 ===",
+                  g_failed, g_passed + g_failed);
+        return 1;
+    }
+
+    GLogInfo(u8"=== TestUseEvidenceCore: %d 项全部通过 ===", g_passed);
+    return 0;
+}
