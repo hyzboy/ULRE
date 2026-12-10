@@ -13,6 +13,7 @@
  *      身份不符（另一条队列 wrapper / 另一世代）一律 Rejected 且保留凭据；
  *   5. 一次性命令单元（SetUseResubmittable(false)）证明后自动收敛并转 Retired；
  *      可重提交命令单元证明后**保活**，直到所有者确认 reset。
+ *   6. 稀疏槽位跨过历史记录回收后仍可收敛；伪造槽位不能借已证明水位放行。
  *
  * 本用例不证明什么（诚实边界）：
  *   * 不执行 `vkCmdDispatch` 本身——那需要完整 bindless compute 管线（descriptor
@@ -43,6 +44,7 @@
 #include <hgl/ecs/support/cull/CullComputeUse.h>
 #include <hgl/platform/Window.h>
 #include <hgl/time/Time.h>
+#include <hgl/type/Smart.h>
 #include <hgl/type/String.h>
 #include <hgl/utf.h>
 #include <hgl/log/Log.h>
@@ -583,6 +585,67 @@ namespace
         delete other_cmd;
         delete other_queue;
     }
+
+    void PhaseRecycledSubmission(Fixture &f, DeviceBuffer *ssbo)
+    {
+        AutoDelete<ComputeCmdBuffer> churn(
+            f.device->CreateComputeCommandBuffer(ObjectNameBuilder("ComputeUsesRecordChurn")));
+        if (!Check(churn != nullptr, "record churn command buffer must be created")
+            || !Check(churn->Begin() && churn->End(), "record churn command must be executable"))
+            return;
+
+        for (uint32_t mode = 0; mode < 2; ++mode)
+        {
+            const bool wait = mode != 0u;
+            if (!Check(f.cmd->Begin(), "sparse cull slot must begin recording")
+                || !Check(ecs::RecordComputeUse(f.cmd, ssbo, ResourceUsage::Write).Ok(),
+                          "sparse cull slot must register its use")
+                || !Check(f.cmd->End(), "sparse cull slot must end recording"))
+                return;
+
+            const SubmitResult first = f.queue->SubmitDetailed(f.cmd, nullptr, 0, nullptr, 0);
+            if (!Check(first.IsSubmitted() && f.queue->WaitSubmissionComplete(first.token),
+                       "sparse cull submission must finish before record churn"))
+                return;
+
+            const VkCommandBuffer raw = VkCommandBuffer(*churn);
+            for (uint32_t i = 0; i < SubmissionTracker::kDefaultMaxRecordsPerRing; ++i)
+            {
+                const SubmitResult next = f.queue->SubmitDetailed(&raw, 1, nullptr, 0, nullptr, 0);
+                if (!Check(next.IsSubmitted() && f.queue->WaitSubmissionComplete(next.token),
+                           "other cull slots must continue submitting during sparse slot inactivity"))
+                    return;
+            }
+
+            auto *tracker = f.queue->GetSubmissionTracker();
+            if (!Check(tracker->QueryToken(first.token) == SubmissionQueryResult::Invalid,
+                       "sparse slot submission record must actually be recycled"))
+                return;
+            Check(tracker->ValidateTokenStructure(first.token),
+                  "recycled submission must still have a valid identity");
+            Check(tracker->GetProvenCompletedSerial(first.token.queue_instance) >= first.token.submit_serial,
+                  "authoritative completion watermark must cover the recycled submission");
+
+            GpuSubmissionToken forged = first.token;
+            forged.fence_index = (forged.fence_index + 1u) % f.queue->GetFenceCount();
+            const FrameDiag rejected = ecs::SettleComputeSubmission(f.cmd, f.queue, forged, wait);
+            Check(rejected.status == FrameSubmitStatus::Rejected
+                      && ReasonIs(rejected, "settle-proof-unavailable"),
+                  "forged fence slots must be rejected as unavailable proof, not a timeout");
+            Check(forged.IsValid() && Uses(f).GetActiveUseCount() > 0u,
+                  "rejected proof must preserve both token and resource uses");
+
+            GpuSubmissionToken token = first.token;
+            Check(ecs::SettleComputeSubmission(f.cmd, f.queue, token, wait).Ok(),
+                  "recycled completed submission must settle in polling and waiting modes");
+            Check(!token.IsValid(), "successful recycled submission settlement must clear its token");
+            Check(f.cmd->ConfirmUseReset("compute-recycled-proof").Ok(),
+                  "sparse cull command must be reusable after its record is recycled");
+            ResourceUseSetReport report{};
+            Uses(f).GetReport(report);
+            Check(report.Clean(), "sparse cull slot must retain no unresolved uses after reset");
+        }
+    }
 }//namespace
 
 int main()
@@ -643,6 +706,7 @@ int main()
         GLogError(u8"[rh6-compute] 一次性 compute 单元收敛未闭环");
 
     PhaseCrossQueue(f, ssbo);
+    PhaseRecycledSubmission(f, ssbo);
 
     delete dst;
     delete input;

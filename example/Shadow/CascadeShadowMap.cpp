@@ -9,7 +9,6 @@
 #include <hgl/graph/render/RenderTargetDesc.h>
 #include <hgl/graph/module/RenderTargetManager.h>
 #include <hgl/graph/module/GeometryManager.h>
-#include <hgl/graph/module/BufferManager.h>
 #include <hgl/graph/ssbo/GlobalSSBOTypes.h>
 #include <hgl/graph/ssbo/MaterialDataRows.h>
 #include <hgl/graph/module/EnvironmentManager.h>
@@ -161,7 +160,7 @@ private:
     std::shared_ptr<LightSystem>           light_system;
     std::shared_ptr<MainLightShadowSystem> main_light_shadow_system;
 
-    VertexDataManager *vdm = nullptr;
+    VertexDataManager *vdm = nullptr; // Borrowed from GeometryManager.
 
     /// 材质授权统一走配方：三张数组纹理的句柄由 `MaterialRecipeRegistry` 按配方文件
     /// 里的 `[[textures]]` 自动创建（`Resident`：数组层由 `texarray:` 规约一次性装配）。
@@ -859,14 +858,26 @@ private:
 
     bool InitVDM()
     {
-        auto *buffer_manager = GetManager<BufferManager>();
-        if (!buffer_manager)
+        auto *geometry_manager = GetManager<GeometryManager>();
+        if (!geometry_manager)
+        {
+            GLogError(u8"[CSM] InitVDM: no GeometryManager");
             return false;
+        }
 
-        vdm = new VertexDataManager(buffer_manager, CreateStandardTextureArrayGeometryVertexFormat());
-        if (!vdm || !vdm->Init(HGL_SIZE_1MB * 4, HGL_SIZE_1MB * 4, IndexType::U32))
+        vdm = geometry_manager->CreateVertexDataManager(
+            CreateStandardTextureArrayGeometryVertexFormat());
+        if (!vdm)
+        {
+            GLogError(u8"[CSM] InitVDM: failed to create shared vertex pool");
             return false;
+        }
 
+        if (!vdm->Init(HGL_SIZE_1MB * 4, HGL_SIZE_1MB * 4, IndexType::U32))
+        {
+            GLogError(u8"[CSM] InitVDM: failed to initialize shared vertex pool");
+            return false;
+        }
         return true;
     }
 
@@ -1364,15 +1375,6 @@ private:
     }
 
 public:
-    ~CascadeShadowMapApp() override
-    {
-        // 共享顶点池的几何由 GeometryAssetRegistry 持有：先销毁几何，再销毁顶点池
-        if (auto *registry = GetGeometryAssetRegistry())
-            registry->Clear();
-
-        SAFE_CLEAR(vdm)
-    }
-
     void OnTick(double delta) override
     {
         elapsed_time += delta;

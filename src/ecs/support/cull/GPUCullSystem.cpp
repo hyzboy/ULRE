@@ -2398,28 +2398,27 @@ namespace hgl::ecs
         if (!cull_cmd_submitted_[slot])
             return true;
 
-        if (!cull_queue_ || !cull_queue_->WaitFenceAt(cull_cmd_fence_slots_[slot]))
+        if (!cull_queue_ || !cull_cmds_[slot])
         {
-            GLogError(u8"[GPUCullSystem] cannot reuse cull slot=%u fence_slot=%u",
-                      slot, cull_cmd_fence_slots_[slot]);
+            GLogError(u8"[GPUCullSystem] cannot reuse cull slot=%u: queue or command buffer unavailable",
+                      slot);
             return false;
         }
 
-        // rh6-compute：槽位即将重录 / CPU 即将重写输入，上一轮的用途必须收敛。
-        // 上面的 WaitFenceAt 已保证该提交完成，因此非阻塞查询就能证明。
-        if (cull_cmds_[slot])
+        // 按该命令的确切 token 收敛：在飞提交有限等待，历史记录回收后由统一
+        // 完成判定器核验身份与已证明水位，不能仅凭当前 fence 槽状态判断历史提交。
+        const graph::FrameDiag settle = SettleComputeSubmission(cull_cmds_[slot],
+                                                               cull_queue_,
+                                                               cull_submit_tokens_[slot],
+                                                               true);
+        if(graph::FrameSubmitStatus::Ok!=settle.status
+           && graph::FrameSubmitStatus::Already!=settle.status)
         {
-            const graph::FrameDiag settle = SettleComputeSubmission(cull_cmds_[slot],
-                                                                   cull_queue_,
-                                                                   cull_submit_tokens_[slot],
-                                                                   false);
-            if(graph::FrameSubmitStatus::Ok!=settle.status
-               && graph::FrameSubmitStatus::Already!=settle.status)
-            {
-                GLogError(u8"[GPUCullSystem] cannot settle cull slot=%u use set: %s",
-                          slot,settle.reason);
-                return false;
-            }
+            GLogError(u8"[GPUCullSystem] cannot settle cull slot=%u fence_slot=%u submit=%llu: %s",
+                      slot, cull_cmd_fence_slots_[slot],
+                      static_cast<unsigned long long>(cull_submit_tokens_[slot].submit_serial),
+                      settle.reason);
+            return false;
         }
 
         cull_cmd_submitted_[slot] = false;

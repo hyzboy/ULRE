@@ -2,6 +2,7 @@
 
 #include <hgl/graph/module/BufferManager.h>
 #include <hgl/log/Log.h>
+#include <hgl/vk/DeviceQueueCompletionOracle.h>
 #include <hgl/vk/VKQueue.h>
 #include <hgl/vk/VKSubmissionToken.h>
 #include <hgl/vk/buffer/BufferOwner.h>
@@ -82,17 +83,27 @@ namespace hgl::ecs
             return graph::FrameDiag{graph::FrameSubmitStatus::Rejected,"settle-unknown-submission",0};
         }
 
-        if(!queue->IsSubmissionComplete(token))
+        // 稀疏更新的级联可能跨过记录回收周期；QueryToken 找不到旧记录不等于仍在飞。
+        // 统一判定器在身份校验后复用已证明水位，不为伪造 token 背书。
+        const graph::DeviceQueueCompletionOracle oracle(queue);
+        graph::SubmissionCompletion completion = oracle.Query(token);
+        if(completion==graph::SubmissionCompletion::Pending && wait_for_completion)
         {
-            if(!wait_for_completion || !queue->WaitSubmissionComplete(token))
-            {
-                // 关闭路径也证明不了 ⇒ 保留凭据，下次再收敛；不伪造完成。
-                const graph::FrameDiag diag{graph::FrameSubmitStatus::Rejected,
-                                            wait_for_completion?"settle-wait-failed":"settle-in-flight",0};
-                GLogWarning(u8"[CullComputeUse] compute 提交尚未证明完成（%s），队列=%p",
-                            diag.reason,(void*)queue);
-                return diag;
-            }
+            queue->WaitSubmissionComplete(token);
+            completion = oracle.Query(token);
+        }
+        if(completion!=graph::SubmissionCompletion::Complete)
+        {
+            const char *reason = completion==graph::SubmissionCompletion::Unknown
+                ? "settle-proof-unavailable"
+                : (wait_for_completion?"settle-wait-failed":"settle-in-flight");
+            const graph::FrameDiag diag{graph::FrameSubmitStatus::Rejected,reason,0};
+            GLogWarning(u8"[CullComputeUse] compute 提交尚未证明完成（%s），队列=%p ring=%llu gen=%llu submit=%llu fence_slot=%u",
+                        diag.reason,(void*)queue,
+                        static_cast<unsigned long long>(token.queue_instance),
+                        static_cast<unsigned long long>(token.device_generation),
+                        static_cast<unsigned long long>(token.submit_serial),token.fence_index);
+            return diag;
         }
 
         const graph::FrameDiag diag = use_set.ReportCompletion(token.queue_instance,

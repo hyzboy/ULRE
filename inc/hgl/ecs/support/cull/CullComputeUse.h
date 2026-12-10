@@ -70,10 +70,15 @@ namespace hgl::ecs
      *   * `token` 无效：本命令单元仍持有活跃用途 ⇒ `Invalid`，
      *     reason=`settle-token-missing`（说明提交凭据丢了，必须排查，不能静默放过）；
      *     无活跃用途 ⇒ `Ok`，reason=`settle-nothing`（幂等空操作）；
-     *   * `wait_for_completion=true`（关闭/析构路径）时有限等待该提交完成；
+     *   * 统一通过 `DeviceQueueCompletionOracle` 判定；历史记录已回收时，仅在身份
+     *     结构合法且已证明水位覆盖该提交后收敛，不把「记录缺失」误判为仍在飞；
+     *   * `wait_for_completion=true`（槽位复用/关闭路径）时有限等待该提交完成；
      *     `false`（热路径）时只查非阻塞状态；仍在飞 ⇒ `Rejected`，
-     *     reason=`settle-in-flight`，`token` 保留待下次收敛；
-     *   * 队列不认这个 token（设备丢失 / 身份不匹配）⇒ `Rejected`，
+     *     reason=`settle-in-flight`（等待超时则为 `settle-wait-failed`），
+     *     `token` 保留待下次收敛；
+     *   * 完成证据不可用（含伪造槽位/无权威/设备丢失）⇒ `Rejected`，
+     *     reason=`settle-proof-unavailable`，不得等待或释放用途；
+     *   * token 的队列身份或设备代际不匹配 ⇒ `Rejected`，
      *     reason=`settle-unknown-submission`，`token` 保留；
      *   * 其余交 `ResourceUseSet::ReportCompletion`，其去重/隔离语义原样返回。
      *
