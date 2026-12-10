@@ -700,7 +700,7 @@ namespace
         Check(book.BindDomain(domain), "D10 前置：退休簿必须绑定管理域");
 
         LastReturnHandoff<GeometryAssetTag> wrong(holders, domain + 11u, book);
-        wrong.Install();
+        wrong.Install(&graph);
 
         ResourceHolderShare<GeometryAssetTag> share;
         Check(holders.Acquire(handle, share) == HolderAcquireStatus::Ok,
@@ -733,7 +733,7 @@ namespace
         wrong.Uninstall();
 
         LastReturnHandoff<GeometryAssetTag> right(holders, domain, book);
-        right.Install();
+        right.Install(&graph);
 
         Check(share.Release() == HolderReleaseStatus::ReleasedLast,
               "D10 障碍解除后重试必须被受理为 ReleasedLast");
@@ -776,7 +776,7 @@ namespace
         Check(book.BindDomain(domain), "D11 前置：退休簿必须绑定管理域");
 
         LastReturnHandoff<GeometryAssetTag> wrong(holders, domain + 13u, book);
-        wrong.Install();
+        wrong.Install(&graph);
 
         {
             ResourceHolderShare<GeometryAssetTag> share;
@@ -829,7 +829,7 @@ namespace
         Check(book.BindDomain(domain), "D12 前置：退休簿必须绑定管理域");
 
         LastReturnHandoff<GeometryAssetTag> wrong(holders, domain + 17u, book);
-        wrong.Install();
+        wrong.Install(&graph);
 
         {
             ResourceHolderShare<GeometryAssetTag> share;

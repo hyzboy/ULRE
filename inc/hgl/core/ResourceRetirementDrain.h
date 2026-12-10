@@ -182,6 +182,9 @@ namespace hgl
         Book     &book;
         uint64    domain = 0;
 
+        /// 已安装外部闭入探针的图（不拥有；`Uninstall` 时撤销）。
+        ResourceDependencyGraph *probe_graph = nullptr;
+
         uint32 accepted = 0;                  ///< 当场受理（含幂等）的次数
         uint32 rejected = 0;                  ///< 当场被拒、留给泵动重试的次数
         HolderHandoffStatus last_rejected_status = HolderHandoffStatus::Accepted;
@@ -191,6 +194,13 @@ namespace hgl
 
         LastReturnHandoff(const LastReturnHandoff &) = delete;
         LastReturnHandoff &operator=(const LastReturnHandoff &) = delete;
+
+        /// 依赖图闭入探针：待交接身份（无论退休簿是否已受理）都不得再被登记依赖。
+        static bool ProbeClosing(void *user, const ResourceRef ref) noexcept
+        {
+            const LastReturnHandoff *const self = static_cast<const LastReturnHandoff *>(user);
+            return self && self->holders.HasPendingReturnRef(ref);
+        }
 
         static bool OnLastReturn(void *user, const Handle handle) noexcept
         {
@@ -214,7 +224,32 @@ namespace hgl
             return false;
         }
 
-        void Install() noexcept { holders.SetLastReturnHook(&OnLastReturn, this); }
-        void Uninstall() noexcept { holders.SetLastReturnHook(nullptr, nullptr); }
+        /**
+         * 安装钩子与依赖图闭入探针。
+         *
+         * 只装钩子时，被拒的交接不会关闭依赖准入；把图一并传入才能让
+         * 「最后一份已归还」立刻拒绝新依赖者，不必等退休簿受理。
+         */
+        void Install(ResourceDependencyGraph *graph = nullptr) noexcept
+        {
+            holders.SetLastReturnHook(&OnLastReturn, this);
+
+            if (graph)
+            {
+                probe_graph = graph;
+                probe_graph->SetExternalClosingProbe(&ProbeClosing, this);
+            }
+        }
+
+        void Uninstall() noexcept
+        {
+            holders.SetLastReturnHook(nullptr, nullptr);
+
+            if (probe_graph)
+            {
+                probe_graph->SetExternalClosingProbe(nullptr, nullptr);
+                probe_graph = nullptr;
+            }
+        }
     };
 }//namespace hgl

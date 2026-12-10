@@ -341,6 +341,19 @@ namespace hgl
         mutable ValueArray<ResourceRef> pending_scratch;
         mutable ValueArray<ResourceRef> visited_scratch;
 
+        /**
+         * 外部闭入探针：由管理器安装，用来表达「本图自身不知道、但已经进入待退休的
+         * 身份」。份额注册表在最后一份归还时就把身份记为待交接，而退休簿可能因为
+         * 域/容量等原因尚未受理；那段窗口里准入关闭不能只依赖 `closing_entries`。
+         *
+         * 探针在串行化边界内、于 `ValidateEndpoints` 中调用，因此必须无锁、无分配、
+         * 且只读；实现方（`LastReturnHandoff`）只查注册表槽位。
+         */
+        using ExternalClosingProbe = bool (*)(void *user, const ResourceRef ref);
+
+        ExternalClosingProbe external_closing_probe = nullptr;
+        void *                external_closing_user  = nullptr;
+
         bool inject_edge_growth    = false;
         bool inject_scratch_growth = false;
         bool inject_reverse_growth = false;
@@ -444,6 +457,20 @@ namespace hgl
         {
             hgl::MutexLock lock(&serial);
             return mutation_seq;
+        }
+
+        /**
+         * 安装/卸载「外部闭入探针」。
+         *
+         * 用途：身份已被份额注册表记为待交接、但退休簿尚未受理（域不匹配、容量耗尽
+         * 等）期间，登记新依赖仍必须被拒。探针在 `ValidateEndpoints` 内持锁调用，
+         * 实现必须无锁、无分配、只读，并保证其 `user` 活到卸载或图销毁。
+         */
+        void SetExternalClosingProbe(ExternalClosingProbe probe, void *user) noexcept
+        {
+            hgl::MutexLock lock(&serial);
+            external_closing_probe = probe;
+            external_closing_user  = probe ? user : nullptr;
         }
 
         /**
@@ -1843,6 +1870,13 @@ namespace hgl
             for (int i = 0; i < closing_entries.GetCount(); ++i)
                 if (closing_entries[i].ref == dependency || closing_entries[i].ref == dependent)
                     return EdgePrecheck::Closing;
+
+            // 退休簿尚未受理、但身份已被份额注册表记为待交接：同样必须关闭准入，
+            // 否则「最后一份已归还」之后仍能挂上新的依赖者。
+            if (external_closing_probe &&
+                (external_closing_probe(external_closing_user, dependent) ||
+                 external_closing_probe(external_closing_user, dependency)))
+                return EdgePrecheck::Closing;
 
             // 先按句柄自带的域 id 取域，再校验句柄自称的 kind 与域一致：不一致就是
             // 拿错了域的句柄。这一步必须在探活之前——探活本身是按 kind 路由的，

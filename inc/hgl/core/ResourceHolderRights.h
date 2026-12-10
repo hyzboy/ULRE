@@ -173,7 +173,7 @@ namespace hgl
     public:
 
         ResourceHolderShare() = default;
-        ~ResourceHolderShare() { Release(); }
+        ~ResourceHolderShare() { ReleaseOnDestroy(); }
 
         ResourceHolderShare(const ResourceHolderShare &) = delete;
         ResourceHolderShare &operator=(const ResourceHolderShare &) = delete;
@@ -224,6 +224,11 @@ namespace hgl
          * 接管退休，不得在此析构载荷。析构归还也保留同样的记录。
          */
         HolderReleaseStatus Release() noexcept;
+
+    private:
+
+        /// 析构专用：被拒时无法重试，责任交给注册表。
+        HolderReleaseStatus ReleaseOnDestroy() noexcept;
     };
 
     template<typename Tag>
@@ -344,6 +349,29 @@ namespace hgl
 
         HolderReleaseStatus ReleaseShare(Share &share) noexcept
         {
+            return ReleaseShare(share, false);
+        }
+
+        /// 析构归还：调用方没有重试机会，责任必须由注册表保留。
+        HolderReleaseStatus ReleaseShareOnDestroy(Share &share) noexcept
+        {
+            return ReleaseShare(share, true);
+        }
+
+    private:
+
+        /**
+         * 归还一份份额。
+         *
+         * `destroying` 区分两种来源：
+         *   · 显式归还被钩子拒绝 ⇒ **保留份额与唯一预留**，调用方可原地重试；
+         *   · 析构归还被拒 ⇒ 调用方已无法重试，只能清除份额并把责任留给泵动。
+         *
+         * 首次进入「最后一份」时建立 `pending_return` 预留；重试复用同一份预留，
+         * 不得重复累加（否则容量与快照都会被虚增）。
+         */
+        HolderReleaseStatus ReleaseShare(Share &share, const bool destroying) noexcept
+        {
             if (!share.IsValid())
                 return HolderReleaseStatus::AlreadyReleased;
 
@@ -387,14 +415,18 @@ namespace hgl
             // 于是「份额归零」与「不再接受新依赖」之间不存在先后窗口。
             if (is_last)
             {
-                slot.pending_return = true;
-                ++pending_returns;
+                // 预留只在首次「最后一份」时建立；被拒后的重试复用同一份预留。
+                const bool first_reservation = !slot.pending_return;
 
-                // 在计数归零之前把请求交给退休簿：受理即关闭图准入，因此
-                // 「最后份额已归还」与「不再接受新依赖」是同一步的结果。
-                // 失败时责任仍完整留在注册表（pending_return），由泵动重试，
-                // 绝不视作完成。
-                if (last_return_hook)
+                if (first_reservation)
+                {
+                    slot.pending_return = true;
+                    ++pending_returns;
+                }
+
+                // 析构归还时预留已经存在 ⇒ 责任已由注册表承担，不再重复触发钩子
+                // （重复触发只会让「被拒次数」虚增，并不能推进任何状态）。
+                if (last_return_hook && (!destroying || first_reservation))
                 {
                     if (last_return_hook(last_return_user, slot.handle))
                     {
@@ -402,9 +434,16 @@ namespace hgl
                         ++stats.last_return_handoff_ok;
                     }
                     else
+                    {
                         ++stats.last_return_handoff_failed;
+
+                        // 显式归还被拒：份额与预留都保留，调用方可以原地重试。
+                        // 此时不得清除份额，也不得假装已经归还。
+                        if (!destroying)
+                            return HolderReleaseStatus::HandoffDeferred;
+                    }
                 }
-                else
+                else if (!last_return_hook)
                 {
                     ++stats.last_return_handoff_deferred;
                 }
@@ -590,6 +629,26 @@ namespace hgl
             for (int i = 0; i < slots.GetCount(); ++i)
                 if (slots[i].pending_return && slots[i].handle == handle)
                     return true;
+            return false;
+        }
+
+        /// 该身份当前是否有待交接预留（供依赖图的外部闭入探针只读查询）。
+        bool HasPendingReturnRef(const ResourceRef &ref) const noexcept
+        {
+            if (!ref.IsValid())
+                return false;
+
+            for (int i = 0; i < slots.GetCount(); ++i)
+            {
+                const Slot &slot = slots[i];
+
+                if (!slot.pending_return)
+                    continue;
+
+                if (slot.handle.HighWord() == ref.high && slot.handle.LowWord() == ref.low)
+                    return true;
+            }
+
             return false;
         }
 
@@ -818,7 +877,27 @@ namespace hgl
 
         ResourceHolderRegistry<Tag> *const registry = owner;
 
-        // ReleaseShare 会清空本份额；注册表指针已取出。
+        // 显式归还：被拒时注册表会保留本份额，调用方可原地重试。
         return registry->ReleaseShare(*this);
+    }
+
+    template<typename Tag>
+    inline HolderReleaseStatus ResourceHolderShare<Tag>::ReleaseOnDestroy() noexcept
+    {
+        if (!IsValid())
+            return HolderReleaseStatus::AlreadyReleased;
+
+        SharedPtr<ResourceHolderCookie> alive = cookie.lock();
+
+        if (!alive || !alive->alive.load())
+        {
+            ClearFields();
+            return HolderReleaseStatus::StaleShare;
+        }
+
+        ResourceHolderRegistry<Tag> *const registry = owner;
+
+        // 析构没有重试机会：责任只能留给注册表，由泵动接管。
+        return registry->ReleaseShareOnDestroy(*this);
     }
 }//namespace hgl
