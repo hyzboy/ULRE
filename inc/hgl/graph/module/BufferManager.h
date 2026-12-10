@@ -170,10 +170,13 @@ public: //Release
      * 关闭该身份的新用途准入（闭入的线性化点）。
      *
      * 必须在受理退休之后调用：索引锁与用途登记共用，因此此后不会再出现
-     * 「既没被看见、也无法解释」的新用途。无索引/无本体身份时不做任何事
-     * （此时本来就没有可查询的证据，退休侧按保守处理）。
+     * 「既没被看见、也无法解释」的新用途。
+     *
+     * @return false = 关闭没有被记录（容量不足/分配失败）。调用方必须让该身份的
+     *         退休继续等待；无关身份不受影响，槽位释放后泵动会重试。无索引或
+     *         无本体身份时返回 true（没有可关闭的证据域，退休侧另有保守判据）。
      */
-    void CloseUseAdmission(BufferHandle handle);
+    bool CloseUseAdmission(BufferHandle handle);
 
     /// 诊断/测试：按本体身份汇合用途证据（不改变任何状态）。
     UseIndexVerdict QueryBufferUseEvidence(BufferHandle handle, UseIndexReport &out) const;

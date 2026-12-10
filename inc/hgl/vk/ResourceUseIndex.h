@@ -108,7 +108,7 @@ namespace hgl::graph
             uint64 coverage_lost_queries = 0;
             uint64 closed_identities    = 0;   ///< 当前已闭入的身份数
             uint64 closed_registrations = 0;   ///< 闭入后被拒绝的用途登记数
-            uint64 closed_overflow      = 0;   ///< 闭入表溢出导致的保守拒绝数
+            uint64 closed_overflow      = 0;   ///< 闭入容量不足导致本次关闭被拒的次数
         };
 
     private:
@@ -136,8 +136,11 @@ namespace hgl::graph
          *
          * 由受理退休在索引锁内写入，`Register` 在同一把锁内读取 ⇒「登记用途」与
          * 「关闭准入」有唯一先后，`Query` 的结论在关闭之后不再被新用途推翻。
-         * 上限耗尽 ⇒ `closed_overflow` 置位，任何 `Register` 都按「已关闭」处理
-         * （宁可拒绝一条命令，不可放过一个已受理身份）。
+         *
+         * 容量耗尽时**只拒绝这一次关闭**，不置任何全局位：关闭记不下来就无法
+         * 证明新用途不会插进来，因此该身份的退休必须保持等待，而无关身份照常
+         * 登记/退休。等待期间其他身份退休触发的 `Forget` 会释放槽位，恢复到
+         * 可关闭状态；若改成「全索引永久拒绝」，一次容量不足就会让整条管线停摆。
          */
         struct Closed
         {
@@ -149,7 +152,8 @@ namespace hgl::graph
         ValueArray<Unproven> unproven;
         ValueArray<Closed>   closed;
 
-        bool closed_overflow = false;
+        /// 闭入表容量。与索引容量分开：4096 项登记可能只有少数身份正在退休。
+        int closed_limit = kClosedLimit;
 
         /// 连漏账身份都记不下来（上限耗尽）⇒ 全局保守：任何查询都返回 Unknown。
         bool coverage_incomplete = false;
@@ -192,7 +196,8 @@ namespace hgl::graph
     public:
 
         ResourceUseIndex() = default;
-        explicit ResourceUseIndex(const int capacity);
+        explicit ResourceUseIndex(const int capacity,
+                                  const int closed_capacity = kClosedLimit);
 
         ResourceUseIndex(const ResourceUseIndex &) = delete;
         ResourceUseIndex &operator=(const ResourceUseIndex &) = delete;
@@ -217,8 +222,12 @@ namespace hgl::graph
          *  - 先登记、后关闭 ⇒ 该条目被后续 `Query` 看到（判 Pending，等待收敛）；
          *  - 先关闭、后登记 ⇒ `Register` 回填 `out_closed`，调用方必须放弃该命令。
          * 关闭只影响新用途，不撤销既有条目；幂等。
+         *
+         * @return false = 关闭**没有**被记录（容量不足/分配失败）。此时该身份
+         *         不能视为已闭入，调用方必须让对应退休保持等待，绝不可放行销毁；
+         *         无关身份不受影响，槽位可由其他身份的 `Forget` 释放后重试。
          */
-        void CloseIdentity(const ResourceIdentity &key);
+        bool CloseIdentity(const ResourceIdentity &key);
 
         /// 撤销一次**未产生任何用途**的关闭（登记回滚/创建失败）。仍有条目时拒绝。
         bool ReopenIdentity(const ResourceIdentity &key);
@@ -264,6 +273,8 @@ namespace hgl::graph
 
         Stats GetStats() const;
         int   GetCapacity() const noexcept { return capacity_limit; }
+        int   GetClosedCapacity() const noexcept { return closed_limit; }
         uint32 EntryCount() const;
+        uint32 ClosedCount() const;
     };//class ResourceUseIndex
 }//namespace hgl::graph

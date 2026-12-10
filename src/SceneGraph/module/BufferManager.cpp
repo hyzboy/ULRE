@@ -205,6 +205,12 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
     ResourceUseIndex *const index = self->GetBufferUseIndex();
     const ResourceIdentity identity = payload ? payload->GetResourceIdentity() : ResourceIdentity();
 
+    // 闭入必须已被记录。关闭因容量不足被拒时，该身份仍可能接受新用途，因此
+    // 任何「已收敛」的结论都不能作为销毁依据：保持 Waiting，等别的身份退休
+    // 触发 Forget 释放槽位后由泵动重试关闭。这里不降级成静默放行。
+    if (index && IsUsableResourceIdentity(identity) && !index->IsIdentityClosed(identity))
+        return BufferLifecycleExecute::Waiting;
+
     UseIndexReport evidence;
     UseIndexVerdict verdict = UseIndexVerdict::Unindexed;
 
@@ -321,25 +327,32 @@ bool BufferManager::DeclareFullUseCoverage(BufferHandle handle, const char *reas
     return declared;
 }
 
-void BufferManager::CloseUseAdmission(BufferHandle handle)
+bool BufferManager::CloseUseAdmission(BufferHandle handle)
 {
     if (!buffer_slots || !handle.IsValid())
-        return;
+        return true;
 
     ResourceUseIndex *const index = GetBufferUseIndex();
 
     if (!index)
-        return;
+        return true;
 
     BufferOwner *payload = nullptr;
 
     if (InspectPayload(handle, BufferKind::Unknown, &payload) != PayloadCheck::Ok || !payload)
-        return;
+        return true;
 
     if (!payload->HasObjectIdentity())
-        return;
+        return true;
 
-    index->CloseIdentity(payload->GetResourceIdentity());
+    if (index->CloseIdentity(payload->GetResourceIdentity()))
+        return true;
+
+    // 关闭没记下来 ⇒ 该身份仍可能接受新用途，退休必须保持等待。这里不降级成
+    // 「静默放行」，也不影响其他身份；泵动会重试，其他身份退休后释放槽位。
+    GLogError(u8"[BufferManager] 关闭用途准入失败（闭入表容量不足？）: handle=%u",
+              handle.Index());
+    return false;
 }
 
 UseIndexVerdict BufferManager::QueryBufferUseEvidence(BufferHandle handle, UseIndexReport &out) const

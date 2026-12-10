@@ -1041,6 +1041,91 @@ namespace
 
         Check(f.slots.IsAlive(handle) && destroyed == 0, "C19 全程不得销毁载荷");
     }
+
+    // ── C20：闭入容量不足只阻塞该身份，且可由其他退休释放槽位后恢复 ──────────
+    //
+    // 全索引永久拒绝是错的：一次容量不足就会让所有身份的新用途都被判「已关闭」，
+    // 整条管线停摆。正确语义是「这次关闭没记下来 ⇒ 这个身份不能退休」，无关
+    // 身份照常登记/退休，槽位由其他身份的 Forget 释放后自动重试。
+    void TestClosedCapacityIsRecoverable()
+    {
+        ResourceUseIndex small(8, 1);
+
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C20 夹具必须初始化成功"))
+            return;
+
+        f.manager->SetBufferUseIndexForTesting(&small);
+        f.manager->SetQuiesceProvenForTesting(true);
+
+        int destroyed_a = 0;
+        int destroyed_b = 0;
+        int destroyed_c = 0;
+
+        C03FakeBuffer *const pa = NewPayload(&destroyed_a);
+        C03FakeBuffer *const pb = NewPayload(&destroyed_b);
+        C03FakeBuffer *const pc = NewPayload(&destroyed_c);
+
+        const BufferHandle ha = f.Register(pa);
+        const BufferHandle hb = f.Register(pb);
+        const BufferHandle hc = f.Register(pc);
+
+        const ResourceIdentity ia = pa->GetResourceIdentity();
+        const ResourceIdentity ib = pb->GetResourceIdentity();
+        const ResourceIdentity ic = pc->GetResourceIdentity();
+
+        Check(small.DeclareFullCoverage(ia) && small.DeclareFullCoverage(ib) &&
+              small.DeclareFullCoverage(ic), "C20 覆盖声明必须成功");
+
+        // A 保留一份份额 ⇒ 受理后关闭槽位被占用、身份不失效。
+        ResourceHolderShare<BufferTag> share_a;
+        Check(f.manager->AcquireBufferShare(ha, share_a), "C20 A 份额必须取得");
+        Check(f.manager->ReleaseIBO(ha) == BufferReleaseStatus::Accepted,
+              "C20 A 退休请求必须被受理");
+        Check(small.IsIdentityClosed(ia), "C20 受理后必须记录闭入");
+        Check(small.ClosedCount() == 1u, "C20 必须占用唯一的闭入槽位");
+
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+        Check(f.slots.IsAlive(ha) && destroyed_a == 0, "C20 A 有份额时不得退休");
+
+        // B 申请退休：闭入槽位已满 ⇒ 关闭记不下来 ⇒ 不得退休，也不得假装成功。
+        Check(f.manager->ReleaseIBO(hb) == BufferReleaseStatus::Accepted,
+              "C20 容量不足仍须受理并保留责任");
+        Check(!small.IsIdentityClosed(ib), "C20 容量不足不得假装已闭入");
+
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+        Check(f.slots.IsAlive(hb) && destroyed_b == 0,
+              "C20 闭入未记录时不得退休（静默也不能放行）");
+
+        // 无关身份不得被牵连：仍可登记新用途并判 Pending。
+        RecordedUse unrelated;
+        Check(unrelated.Begin(pc, 2001u, &small), "C20 无关身份仍必须可以登记用途");
+        {
+            UseIndexReport cr;
+            Check(small.Query(ic, cr) == UseIndexVerdict::Pending,
+                  "C20 无全局拒绝：无关身份必须按正常证据判定");
+        }
+
+        // 释放 A 的份额 ⇒ A 可退休并 Forget，释放闭入槽位。
+        share_a.Release();
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(!f.slots.IsAlive(ha) && destroyed_a == 1, "C20 A 份额归还后必须收敛");
+        Check(small.ClosedCount() == 0u, "C20 A 退休后必须回收闭入槽位");
+
+        // 再泵一轮：B 的关闭重试成功并收敛。
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(!f.slots.IsAlive(hb) && destroyed_b == 1,
+              "C20 槽位释放后 B 必须可重试收敛");
+        Check(small.ClosedCount() == 0u, "C20 B 收敛后不得残留闭入项");
+        Check(destroyed_c == 0, "C20 无关身份不得被连带销毁");
+
+        Check(unrelated.set.RequestDiscard("c20-discard").Ok(), "C20 丢弃请求必须受理");
+        Check(unrelated.set.ConfirmDiscard(unrelated.owner, "c20-discard").Ok(),
+              "C20 丢弃必须由所有者确认");
+    }
 }
 
 int main()
@@ -1066,6 +1151,7 @@ int main()
     TestReregisterAfterReleaseIsPendingAgain();
     TestCloseIdentityIsLinearizationPoint();
     TestClosedIdentityReleasedByForget();
+    TestClosedCapacityIsRecoverable();
 
     if (g_failed != 0)
     {

@@ -4,8 +4,9 @@
 
 namespace hgl::graph
 {
-    ResourceUseIndex::ResourceUseIndex(const int capacity)
-        : capacity_limit(capacity > 0 ? capacity : kDefaultCapacity)
+    ResourceUseIndex::ResourceUseIndex(const int capacity, const int closed_capacity)
+        : capacity_limit(capacity > 0 ? capacity : kDefaultCapacity),
+          closed_limit(closed_capacity > 0 ? closed_capacity : kClosedLimit)
     {
     }
 
@@ -53,22 +54,22 @@ namespace hgl::graph
         return -1;
     }
 
-    void ResourceUseIndex::CloseIdentity(const ResourceIdentity &key)
+    bool ResourceUseIndex::CloseIdentity(const ResourceIdentity &key)
     {
         if (!IsUsableResourceIdentity(key))
-            return;
+            return false;
 
         hgl::MutexLock guard(&lock);
 
         if (FindClosed(key) >= 0)
-            return;
+            return true;
 
-        if (static_cast<int>(closed.GetCount()) >= kClosedLimit)
+        if (closed.GetCount() >= closed_limit)
         {
-            // 记不住「哪个身份已闭入」⇒ 只能对全部登记保守拒绝。
-            closed_overflow = true;
+            // 记不住「哪个身份已闭入」⇒ 只能拒绝这次关闭。绝不能置全局位：
+            // 那会让无关身份的新用途也被判已关闭，一次容量不足即停摆整条管线。
             ++stats.closed_overflow;
-            return;
+            return false;
         }
 
         try
@@ -81,12 +82,12 @@ namespace hgl::graph
         }
         catch (...)
         {
-            closed_overflow = true;
             ++stats.closed_overflow;
-            return;
+            return false;
         }
 
         stats.closed_identities = static_cast<uint64>(closed.GetCount());
+        return true;
     }
 
     bool ResourceUseIndex::ReopenIdentity(const ResourceIdentity &key)
@@ -113,7 +114,7 @@ namespace hgl::graph
     {
         hgl::MutexLock guard(&lock);
 
-        return closed_overflow || FindClosed(key) >= 0;
+        return FindClosed(key) >= 0;
     }
     int ResourceUseIndex::FindSetRef(const ResourceUseSet *set) const noexcept
     {
@@ -224,7 +225,7 @@ namespace hgl::graph
         // 闭入与登记共用这把锁 ⇒ 二者的先后唯一。闭入后**仍然登记**条目：丢弃会
         // 变成漏账（`unproven` ⇒ 永久 Unknown），而登记后由调用方放弃命令才是
         // 失败安全方向——即使调用方不理会返回值，这笔用途也还在账上。
-        const bool is_closed = closed_overflow || FindClosed(key) >= 0;
+        const bool is_closed = FindClosed(key) >= 0;
 
         if (out_closed && is_closed)
             *out_closed = true;
@@ -616,5 +617,11 @@ namespace hgl::graph
     {
         hgl::MutexLock guard(&lock);
         return static_cast<uint32>(entries.GetCount());
+    }
+
+    uint32 ResourceUseIndex::ClosedCount() const
+    {
+        hgl::MutexLock guard(&lock);
+        return static_cast<uint32>(closed.GetCount());
     }
 }//namespace hgl::graph
