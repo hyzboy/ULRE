@@ -87,6 +87,11 @@ private:
      * 表示同一时刻有人在发行，本次保持 Waiting，下一轮泵动再试。退休执行期间的
      * 嵌套调用（销毁载荷 → `Release` → 泵动 → 执行器）会拿不到锁而直接 Waiting，
      * 既不阻塞也不重入销毁。
+     *
+     * 本锁只解决「同一线程上发行与退休执行交错」。份额操作本身的归属仍按
+     * `ResourceHolderRegistry` 的拥有者线程契约：发行、归还、受理、泵动都在该线程；
+     * 本锁**不是**跨线程共享份额注册表的许可证（见
+     * `doc/buffer-c03-closure-contract.md` §7）。
      */
     mutable hgl::Mutex share_gate;
 

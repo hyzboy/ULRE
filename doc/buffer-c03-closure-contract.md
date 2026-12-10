@@ -108,7 +108,20 @@
   等待引用归零。序列化只覆盖「快照对象寿命」，**不覆盖**「快照取出后是否又产生
   新用途」；后者需要与登记/退休共享同一闭入边界才能证明。未证明项见 8.5。
 - 图闭入探针在 `ResourceDependencyGraph::serial` 内调用，必须无锁、无分配、只读；
-  `BufferLifecycleBook` 由拥有者线程写。
+  它只读独立维护的闭入快照（`closing_refs`），**不触碰** `BufferLifecycleBook::entries`。
+- `BufferLifecycleBook` 的线程契约是**分层**的，不是「整类归拥有者线程」：
+  - 变更（`Register` / `RequestRetirement` / `BeginClose` / `Pump` / `Forget`）
+    仍由拥有者线程发起（单写者语义）；
+  - 只读询问（`CanAcquireShare` / `IsRetireRequested` / `IsRegistered` /
+    `PendingCount` / `LiveCount` / `RecordCount`）可从任意消费线程调用，
+    由类内 `entries_lock` 串行化；
+  - 任何线程都不得直接遍历 `entries`，也不得在持有 `entries_lock` 时调用执行器
+    （执行器会销毁载荷并回调 `Release` → 嵌套泵动）。
+
+  历史教训：早期头文件写的是「只在拥有者线程调用」，但份额发行方实际会在其他
+  线程询问发行准入，实现又完全不加锁，导致 `C27` 在
+  `ValueArray::operator[]` 上越界崩溃。契约必须描述**真实调用面**，否则这类不一致
+  会被测试当成偶发崩溃而不是设计缺陷。
 
 ## 8. 实现与目标的偏差（开放项）
 
@@ -214,6 +227,12 @@
 锁序 `graph.serial → closing_lock`，写路径不持 `closing_lock` 取 `serial`；
 快照上限溢出时 fail-closed。注意：并发用例只验证受理后的最终结论，
 「不存在数据竞争」由独立同步边界证明，而非压测通过。
+
+**追加纠偏（`d0a3816cb`）：** 本节原先只纠正了探针，遗漏了同类问题的另一半——
+`BufferLifecycleBook::entries` 的**查询路径**同样没有同步，而
+`CanAcquireShare` / `IsRegistered` / `PendingCount` 会被份额发行方在任意消费线程
+调用。该缺陷已由 `entries_lock` 修复（`C29` 为回归用例，`C27` 为复现来源）。
+教训：只修「探针不读 entries」不等于「entries 的访问已经安全」，两者必须分开证明。
 
 `BufferLifecycleBook::ProbeClosing()`（`inc/hgl/graph/core/BufferLifecycleBook.h`）
 读取 `entries` 时不做同步，依赖「由拥有者线程写」的未验证前提；而
@@ -424,20 +443,27 @@ RetireDetailed / RetireQuiesced
 固定偏序，任何新增路径不得逆序：
 
 ```text
-ResourceDependencyGraph::serial
+BufferLifecycleBook::entries_lock
     → BufferLifecycleBook::closing_lock
+    → ResourceDependencyGraph::serial
         → ResourceUseIndex::lock
 ResourceUseSet::state_lock → ResourceUseIndex::lock
 ResourceUseIndex::lock  ──(必须先释放)──> 任意 state_lock / closing_lock / serial
 ```
 
-- 探针路径 `serial → closing_lock`（已实现，只读快照、无分配）。
+- 记录表路径 `entries_lock → closing_lock`（`RequestRetirement` /
+  `BeginClose` / `Pump` 在同一临界区内落地票据与记录状态）。
+- 探针路径 `serial → closing_lock`（已实现，只读快照、无分配、不碰 `entries`）。
+  它与上一条不构成环：探针不取 `entries_lock`。
 - 受理路径 `closing_lock → index.lock`（本轮新增的 `CloseIdentity`）。
 - 登记路径 `state_lock → index.lock`（已实现）。
 - 查询路径持 `index.lock` 只做快照，**释放后**才取 `state_lock`（已实现）。
   因此「`state_lock → index.lock`」与「`index.lock` 释放后取 `state_lock`」
   不构成环。
 - 禁止持 `index.lock` 调用驱动、分配大对象或等待条件变量。
+- 禁止持 `entries_lock` 调用执行器：执行器销毁载荷时会回调 `Release` →
+  嵌套 `Pump` → 再次申请 `entries_lock`。泵动因此一律「锁内拷贝记录、锁外执行、
+  按句柄重新定位回写」。
 
 ### 12.5 索引寿命与重绑定
 
