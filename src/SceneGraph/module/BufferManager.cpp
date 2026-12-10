@@ -564,8 +564,10 @@ BufferRetireRing::RetireResult BufferManager::RetireWithCredential(BufferHandle 
     // 推断本体用途已完成。权威缺失 ⇒ 保守拒绝并保留责任（fail-closed）。
     if (!buffer_lifecycle || !buffer_lifecycle->IsRegistered(handle))
     {
+        // 外域句柄不是「已死」：它可能正在别的上下文里被使用。报 stale 会让
+        // 调用方（凭据簿派发）直接摘条，从此再没有人负责它。
         if (handle.Domain() != (buffer_slots ? buffer_slots->GetDomain() : 0))
-            return BufferRetireRing::RetireResult::RejectedStale;
+            return BufferRetireRing::RetireResult::RejectedEvidence;
 
         if (!buffer_lifecycle || !buffer_lifecycle->IsBound())
             return BufferRetireRing::RetireResult::RejectedEvidence;
@@ -610,15 +612,21 @@ BufferRetireRing::RetireResult BufferManager::RetireWithCredential(BufferHandle 
         BufferOwner *payload = nullptr;
         const PayloadCheck check = InspectPayload(handle, expected_kind, &payload);
 
-        if (check == PayloadCheck::NoPayload || check == PayloadCheck::WrongKind)
+        // 槽位已无载荷 ⇒ 身份确实已死（幂等）。错类型不是：载荷还活着，
+        // 只是调用方用错了入口，责任必须保留给真正的所有者。
+        if (check == PayloadCheck::NoPayload)
             return BufferRetireRing::RetireResult::RejectedStale;
+
+        if (check != PayloadCheck::Ok)
+            return BufferRetireRing::RetireResult::RejectedEvidence;
     }
 
     const BufferLifecycleAccept accept = buffer_lifecycle->RequestRetirement(handle, this);
 
+    // 受理失败（未登记/外域/无效）同样不是「已死」：责任仍在调用方手里。
     if (accept != BufferLifecycleAccept::Accepted &&
         accept != BufferLifecycleAccept::AlreadyAccepted)
-        return BufferRetireRing::RetireResult::RejectedStale;
+        return BufferRetireRing::RetireResult::RejectedEvidence;
 
     const GpuSubmissionToken saved_token = pump_token;
     const bool saved_has_token = has_pump_token;
