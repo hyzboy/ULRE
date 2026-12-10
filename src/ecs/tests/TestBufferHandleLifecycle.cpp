@@ -3938,6 +3938,39 @@ namespace
         }
     }
 
+    // ── BO-40：用途索引只能经访问租约取用（p8 防再发）────────────────────────
+    void TestUseIndexAccessContract()
+    {
+        AnsiString attr_hdr, cmd_src, bm_src;
+
+        if (!ReadSource(OS_TEXT("inc/hgl/vk/VKDeviceAttribute.h"), attr_hdr) ||
+            !ReadSource(OS_TEXT("src/Vulkan/VKCommandBuffer.cpp"), cmd_src) ||
+            !ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        {
+            Check(false, "BO-40 索引相关源/头必须可读（请从仓库根运行）");
+            return;
+        }
+
+        Check(CountOccurrences(attr_hdr, "ResourceUseIndexAccess AcquireUseIndex") == 1,
+              "BO-40 设备必须只通过访问租约交出索引");
+        Check(CountOccurrences(attr_hdr, "ResourceUseIndex *                  use_index") == 1,
+              "BO-40 裸索引指针必须作为私有成员保留");
+        Check(strstr(attr_hdr.c_str(), "ResourceUseIndexAccess AcquireUseIndex") != nullptr,
+              "BO-40 索引入口必须返回 RAII 租约");
+
+        Check(CountOccurrences(cmd_src, "AcquireUseIndex()") == 1,
+              "BO-40 命令缓冲必须经租约取得索引");
+        Check(CountOccurrences(cmd_src, "attr->use_index") == 0,
+              "BO-40 命令缓冲不得直接读裸索引指针");
+
+        Check(CountOccurrences(bm_src, "AcquireBufferUseIndex()") >= 1,
+              "BO-40 BufferManager 必须经租约取用索引");
+        Check(CountOccurrences(bm_src, "GetBufferUseIndex") == 0,
+              "BO-40 不得恢复返回裸指针的旧入口");
+        Check(CountOccurrences(bm_src, "attr->use_index") == 0,
+              "BO-40 BufferManager 不得直接读裸索引指针");
+    }
+
 }//namespace
 
 int main()
@@ -3983,6 +4016,7 @@ int main()
     TestComputeUseContract();
     TestModelIndirectUseContract();
     TestShadowUseContract();
+    TestUseIndexAccessContract();
     TestOffscreenUseConvergeContract();
     TestChokeCoverageContract();
     TestStagedGeometryJobConvergenceContract();
