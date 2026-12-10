@@ -114,6 +114,8 @@ namespace hgl
             uint64 deferred_released     = 0;
             uint64 pending_release_stalled = 0; ///< 最后一次借用已还但载荷未能入表，等重试
             uint64 borrow_hook_backlog   = 0;   ///< 归还钩子跑满轮数仍有可结算工作
+            uint64 drain_blocked_no_hook = 0;   ///< 有可结算工作但无钩子/重入：阻塞保责，等所有者装钩子
+            uint64 drain_rounds_total    = 0;   ///< 所有者入口累计真正执行的钩子轮数
             uint64 unleased_peek_count   = 0;   ///< 无租约裸指针窥探次数（rh2-borrow 逃逸可归因）
 
             // ── 两阶段登记（rh2-registry-commit）──────────────────────────
@@ -909,7 +911,12 @@ namespace hgl
          * 待收敛标记；本方法在 `kDrainRoundLimit` 内继续推进。重入调用（钩子内部）
          * 只置标记并返回 0，不递归。
          *
-         * @return 实际运行的钩子轮数；无待收敛工作或无钩子时为 0
+         * 返回的是**真正执行过的钩子轮数**（不是「循环变量」）：只跑了一轮再退出
+         * 就必须返回 1，否则调用方无法区分「没干活」与「干了一点」。没有钩子或
+         * 处于重入时计 `drain_blocked_no_hook` 并保留 `NeedsDrain()`，即「明确报告
+         * 阻塞并保责」，绝不把责任静默丢掉，也不假装已经收敛。
+         *
+         * @return 实际运行的钩子轮数；无待收敛工作时为 0
          */
         uint32 DrainSettleableWork() noexcept
         {
@@ -921,7 +928,9 @@ namespace hgl
 
             if (!borrow_return_hook || invoking_borrow_hook)
             {
+                // 阻塞而非完成：责任仍在（HasSettleableWork 为真），标记留给 owner。
                 drain_pending = true;
+                ++stats.drain_blocked_no_hook;
                 return 0;
             }
 
@@ -929,11 +938,13 @@ namespace hgl
 
             uint32 rounds = 0;
 
-            for (; rounds < kDrainRoundLimit; ++rounds)
+            for (; rounds < kDrainRoundLimit; )
             {
                 // 先给「入表失败」的槽位一次机会，再让所有者收割。
                 RetryPendingReleases();
                 borrow_return_hook(borrow_return_user);
+
+                ++rounds;   // 这一轮真的跑过了，必须计入
 
                 if (!HasSettleableWork())
                     break;
@@ -941,6 +952,8 @@ namespace hgl
 
             invoking_borrow_hook = false;
             drain_pending = HasSettleableWork();
+
+            stats.drain_rounds_total += rounds;
 
             if (drain_pending)
                 ++stats.borrow_hook_backlog;

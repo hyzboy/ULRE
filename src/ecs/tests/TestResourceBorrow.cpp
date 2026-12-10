@@ -1110,7 +1110,6 @@ namespace
     void TestDeepHookChainNeedsOwnerDrain()
     {
         constexpr int kChain = 8;    // > kBorrowHookRounds(4)
-
         GeoMap map; InitMap(map);
 
         Payload payloads[kChain];
@@ -1160,6 +1159,119 @@ namespace
         Check(map.PendingReleaseCount() == 0, "B25 收敛后不得残留推迟载荷");
         Check(ctx.harvested == kChain, "B25 全部载荷必须在收敛过程中被收割");
         Check(ctx.next == kChain, "B25 钩子必须逐层归还完整条链");
+
+        map.SetBorrowReturnHook(nullptr, nullptr);
+    }
+
+    // ── B27：无后续帧的重试责任——阻塞必须显式，轮数必须如实（c02-retry-convergence）──
+    /// 重入探针：钩子内部再次调用所有者入口，必须被识别为阻塞而不是递归推进。
+    struct DrainReentrantCtx
+    {
+        GeoMap *map = nullptr;
+        bool    inner_progressed = false;
+    };
+
+    void DrainReentrantHook(void *user)
+    {
+        DrainReentrantCtx *ctx = static_cast<DrainReentrantCtx *>(user);
+        if (!ctx || !ctx->map)
+            return;
+
+        // 内部重入：必须返回 0（只置标记），不得真的再推进一轮。
+        if (ctx->map->DrainSettleableWork() != 0)
+            ctx->inner_progressed = true;
+    }
+
+    void TestDrainReportsBlockedAndRounds()
+    {
+        constexpr int kChain = 2;
+
+        GeoMap map; InitMap(map);
+
+        Payload payloads[kChain];
+        GeometryHandle handles[kChain];
+
+        for (int i = 0; i < kChain; ++i)
+        {
+            handles[i] = map.Acquire(&payloads[i]);
+            Check(handles[i].IsValid(), "B27 前置：登记必须成功");
+        }
+
+        GeoBorrow borrows[kChain];
+
+        for (int i = 0; i < kChain; ++i)
+        {
+            borrows[i] = GeoBorrow(map, handles[i]);
+            Check(borrows[i].IsValid(), "B27 前置：借用必须成功");
+
+            Payload *out = nullptr;
+            Check(map.ReleaseSlot(handles[i], out) == GeoMap::ReleaseResult::DeferredUses,
+                  "B27 前置：有借用时必须推迟释放");
+        }
+
+        // 27a：没有钩子 ⇒ 必须「明确报告阻塞并保责」，而不是静默返回 0 当成已收敛。
+        // 可结算工作的判据是「借用已归零 + 已请求释放」：最后一份借用归还后成立。
+        for (int i = 0; i < kChain; ++i)
+            borrows[i].Reset();
+
+        Check(map.HasSettleableWork(), "B27 前置：必须有可结算工作");
+
+        const uint64 blocked_before = map.GetStats().drain_blocked_no_hook;
+        Check(map.DrainSettleableWork() == 0, "B27 无钩子时不得报告已推进工作");
+        Check(map.GetStats().drain_blocked_no_hook == blocked_before + 1,
+              "B27 无钩子必须计入阻塞（可归因，不是静默）");
+        Check(map.NeedsDrain() && map.HasSettleableWork(),
+              "B27 阻塞时必须保留责任与待收敛标记");
+
+        // 27b：装上钩子后必须能真正推进，且轮数如实（跑了几轮就报几轮）。
+        ChainHookCtx ctx;
+        ctx.map     = &map;
+        ctx.borrows = borrows;
+        ctx.count   = kChain;
+
+        map.SetBorrowReturnHook(ChainHook, &ctx);
+
+        const uint64 rounds_before = map.GetStats().drain_rounds_total;
+        const uint32 rounds = map.DrainSettleableWork();
+
+        Check(rounds >= 1, "B27 装钩子后必须真的执行至少一轮（不得把一轮报成 0）");
+        Check(map.GetStats().drain_rounds_total == rounds_before + rounds,
+              "B27 累计轮数必须等于本次报告值");
+        Check(!map.NeedsDrain() && !map.HasSettleableWork(),
+              "B27 收敛后不得仍要求继续");
+        Check(map.PendingReleaseCount() == 0, "B27 收敛后不得残留推迟载荷");
+
+        // 27c：卸载钩子后再次出现责任 ⇒ 仍然阻塞保责（不得因为曾经收敛过就放过）。
+        Payload fresh_payload;
+        const GeometryHandle fresh = map.Acquire(&fresh_payload);
+        Check(fresh.IsValid(), "B27 前置：新身份必须可登记");
+
+        GeoBorrow fresh_borrow(map, fresh);
+        Check(fresh_borrow.IsValid(), "B27 前置：新身份必须可借用");
+
+        Payload *out = nullptr;
+
+        map.SetBorrowReturnHook(nullptr, nullptr);
+        Check(map.ReleaseSlot(fresh, out) == GeoMap::ReleaseResult::DeferredUses,
+              "B27 前置：有借用时必须推迟释放");
+
+        fresh_borrow.Reset();
+
+        Check(map.HasSettleableWork(), "B27 卸载钩子后必须仍有可结算工作");
+        Check(map.DrainSettleableWork() == 0, "B27 卸载钩子后不得报告已推进");
+        Check(map.NeedsDrain(), "B27 卸载钩子后必须保留待收敛标记");
+
+        // 27d：重入调用只置标记、不递归、不丢责任。
+        DrainReentrantCtx rctx;
+        rctx.map = &map;
+
+        map.SetBorrowReturnHook(DrainReentrantHook, &rctx);
+
+        const uint32 reentrant_rounds = map.DrainSettleableWork();
+
+        Check(!rctx.inner_progressed,
+              "B27 钩子内部重入 drain 必须被拒绝（不得递归推进）");
+        Check(reentrant_rounds >= 1, "B27 重入场景下外层仍必须执行轮次");
 
         map.SetBorrowReturnHook(nullptr, nullptr);
     }
@@ -1498,6 +1610,7 @@ int main()
     TestBorrowReturnHookReentrancy();
     TestBorrowReturnHookConverges();
     TestDeepHookChainNeedsOwnerDrain();
+    TestDrainReportsBlockedAndRounds();
     TestResetStoreRequiresQuiescence();
     TestResetStoreUsesStoreAuthority();
     TestPendingReleaseVisitorSeesStalled();
