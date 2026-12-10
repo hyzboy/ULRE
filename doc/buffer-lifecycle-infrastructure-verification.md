@@ -20,6 +20,8 @@
 | `f7bb0da16` | 设备关闭先排空索引；命令缓冲与 BufferManager 租约化 |
 | `1baff16a4` | 登记失败 fail-closed、原子回滚、无永久 `unproven` |
 | `47e6ae162` | 登记拒绝闩：dispatch/draw 不再发出、阴影 pass 放弃绘制 |
+| `9bb7efe9d` | 早期闭入检查命中同样阻断后续命令 |
+| `9fc14754b` | 设备级门覆盖「读指针 → 进入索引」窗口（G1 用例） |
 | `100abe5d4` | 契约、Book 注释与 §13 交付口径 |
 
 ## 2. 已执行验证
@@ -67,7 +69,9 @@ exit=0
 ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCore|TestThreadTeardown|TestBufferC03Evidence|TestBufferLifecycleAdmission|TestBufferLifecycleRepair|TestBufferHandleLifecycle|TestBufferCloseGate|TestResourceRetireBook|TestResourceRetirementDrain|TestManagedResource|TestResourceBorrow)$" --output-on-failure
 ```
 
-结果：`100% tests passed out of 12`（14.17 s）。
+结果：`100% tests passed out of 12`（13.87 s）。
+
+> 上述门禁在最终代码提交 `9fc14754b` 之后重新执行过一次，结果一致。
 
 关键用例计数：
 
@@ -76,7 +80,7 @@ ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCo
 | `TestResourceHolderRights` | 433 项全部通过（含 H10/H11） |
 | `TestUseEvidenceCore` | 118 项全部通过（含 I1–I6、U3/U5/A6/A7） |
 | `TestThreadTeardown` | 通过（T2 同步点、T7 启动失败、T8 父超时） |
-| `TestBufferC03Evidence` | 2344 项全部通过（C8/C9 fail-closed） |
+| `TestBufferC03Evidence` | 2351 项全部通过（C8/C9 fail-closed，G1 设备门） |
 | `TestBufferLifecycleAdmission` | 381 项全部通过 |
 | `TestBufferLifecycleRepair` | 84 项全部通过 |
 | `TestBufferHandleLifecycle` | 876 项全部通过（BO-35 fail-closed） |
@@ -92,7 +96,7 @@ ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCo
 |---|---|
 | 份额：跨线程析构、超容量、移动、最后/非最后、钩子失败 | `TestResourceHolderRights` H3/H8/H9/H10/H11 |
 | 份额并发：发布/收割/关闭、注册表析构 | H8/H9/H10 + `SealForDestruction` 发布封口 |
-| 索引：取权未查询、在飞查询、关闭中新入口、超时/重试、非正超时 | `TestUseEvidenceCore` I1–I4 |
+| 索引：取权未查询、在飞查询、关闭中新入口、超时/重试、非正超时 | `TestUseEvidenceCore` I1–I4；`TestBufferC03Evidence` G1（设备门） |
 | 重绑定：A→B→A、解绑、同指针、在飞查询 | I5/I6；R1 保留 |
 | 登记：容量、分配失败、依赖闭包、早期检查后闭入 | U3/U5/A6/A7；C8/C9 |
 | 线程收尾：自然完成、请求停止、部分启动失败、硬终止子进程 | `TestThreadTeardown` T1–T8 |
