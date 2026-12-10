@@ -423,6 +423,33 @@ void ResourceUseSet::ReleaseAllUsesLocked()
         use_index->UnregisterSet(this);
 }
 
+void ResourceUseSet::DropUnbackedIndexEntriesLocked(const Use *backup)
+{
+    if(!use_index||!backup)
+        return;
+
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    {
+        if(!uses[i].active)
+            continue;
+
+        bool existed=false;
+
+        for(uint32_t k=0u;k<kResourceUseSetMaxUses;++k)
+        {
+            if(backup[k].active&&backup[k].key==uses[i].key)
+            {
+                existed=true;
+                break;
+            }
+        }
+
+        // 快照里没有 ⇒ 这条登记是本次操作引入的，回滚后不得留在索引里。
+        if(!existed)
+            use_index->Unregister(this,uses[i].key);
+    }
+}
+
 bool ResourceUseSet::SyncIndexLocked()
 {
     if(!use_index)
@@ -745,7 +772,24 @@ void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
         use_index->UnregisterSet(this);
 
     use_index=index;
-    SyncIndexLocked();
+
+    if(SyncIndexLocked())
+        return;
+
+    // 新索引已把某些身份闭入：这批用途无法被如实登记。绝不能静默丢掉登记
+    // （退休侧会把「查不到」当成「没有用途」），因此把用途标成不可证明 ⇒
+    // 永久 Unknown，资源保留到所有者重建集合。
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    {
+        if(!uses[i].active)
+            continue;
+
+        uses[i].unproven=true;
+        ++stat_unproven;
+    }
+
+    GLogError(u8"[ResourceUseSet] 重绑定索引时有身份已闭入，用途标为不可证明: label=%s",
+              label?label:"");
 }
 
 ResourceUseIndex * ResourceUseSet::GetUseIndex() const
@@ -917,7 +961,13 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
         return RejectLocked(FrameSubmitStatus::Rejected,"identity-closing-no-new-use",key.LowWord());
     }
 
-    const bool key_already_active=IsActiveKeyLocked(key);
+    // 闭入回滚必须恢复到本次操作之前：主键、依赖闭包和事务租约共用一次快照。
+    // 只回滚主键会留下依赖项与已取得的租约，形成「报告拒绝却仍占用资源」。
+    Use backup[kResourceUseSetMaxUses];
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+        backup[i]=uses[i];
+    const uint32_t backup_acquired=stat_acquired;
+    const uint32_t backup_deps    =stat_deps;
 
     int idx=-1;
     FrameDiag d=MergeUseLocked(key,usage,false,false,deps,dep_count,idx);
@@ -929,6 +979,9 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
     }
 
     // 依赖闭包内尚未记录的键以 Read 用途引入（保活传递依赖）。
+    ResourceLease dep_tx_leases[kResourceUseSetMaxDeps];
+    uint32_t dep_tx_count=0u;
+
     for(uint32_t i=0u;i<dep_count;++i)
     {
         if(IsActiveKeyLocked(deps[i]))
@@ -939,6 +992,8 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
             const FrameDiag dd=tx->AcquireResource(deps[i],owner,ResourceUsage::Read,dep_tx_lease);
             if(!dd.Ok())
                 continue;   // 事务已持有该键的独占用途：保活由事务侧保证
+            if(dep_tx_count<kResourceUseSetMaxDeps)
+                dep_tx_leases[dep_tx_count++]=dep_tx_lease;
         }
         int dep_idx=-1;
         MergeUseLocked(deps[i],ResourceUsage::Read,true,false,nullptr,0u,dep_idx);
@@ -950,21 +1005,27 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
     RecomputeClosureLocked();
 
     // 索引登记是闭入的线性化点：`SyncIndexLocked()` 在索引锁内读到「已闭入」⇒
-    // 本次登记与受理退休的先后已被确定，必须放弃这次用途（包括刚建立的槽），
-    // 而不是留下一条「已受理之后才出现」的用途让退休无限等待。
+    // 本次登记与受理退休的先后已被确定，必须放弃这次用途（包括刚建立的槽与
+    // 依赖闭包），而不是留下一条「已受理之后才出现」的用途让退休无限等待。
     if(!SyncIndexLocked())
     {
-        if(!key_already_active && idx>=0 && uses[idx].active)
+        if(tx)
         {
-            if(tx && uses[idx].tx_lease.IsValid())
-                tx->ReleaseResource(uses[idx].tx_lease);
-
-            uses[idx]=Use{};
-            RecomputeClosureLocked();
-
-            if(use_index)
-                use_index->Unregister(this,key);
+            if(tx_lease.IsValid())
+                tx->ReleaseResource(tx_lease);
+            for(uint32_t i=0u;i<dep_tx_count;++i)
+                if(dep_tx_leases[i].IsValid())
+                    tx->ReleaseResource(dep_tx_leases[i]);
         }
+
+        DropUnbackedIndexEntriesLocked(backup);
+
+        for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+            uses[i]=backup[i];
+
+        stat_acquired=backup_acquired;
+        stat_deps    =backup_deps;
+        RecomputeClosureLocked();
 
         ++stat_rejected;
         out_lease.Clear();
@@ -1170,7 +1231,33 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
     stat_secondary_uses+=merged;
 
     RecomputeClosureLocked();
-    SyncIndexLocked();
+
+    // 合并后的用途同样要经索引登记：任一身份已闭入 ⇒ 这是一次新用途接纳，
+    // 必须整体拒绝并回滚，不能返回成功。
+    if(!SyncIndexLocked())
+    {
+        if(tx)
+            for(uint32_t k=0u;k<tx_acquired;++k)
+                if(tx_leases[k].IsValid())
+                    tx->ReleaseResource(tx_leases[k]);
+
+        DropUnbackedIndexEntriesLocked(backup);
+
+        for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+            uses[i]=backup[i];
+
+        stat_acquired=backup_acquired;
+        stat_deps    =backup_deps;
+
+        link.active=false;
+        link.merged_uses=0u;
+        stat_secondary_uses-=merged;
+        RecomputeClosureLocked();
+
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Rejected,"secondary-identity-closing",sec_owner.id);
+    }
+
     return FrameDiag{};
 }FrameDiag ResourceUseSet::ReleaseUse(const ResourceLease &lease)
 {

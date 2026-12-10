@@ -1126,6 +1126,116 @@ namespace
         Check(unrelated.set.ConfirmDiscard(unrelated.owner, "c20-discard").Ok(),
               "C20 丢弃必须由所有者确认");
     }
+
+    // ── C21：secondary 合并必须传播闭入 ────────────────────────────────────
+    //
+    // `ExecuteSecondary` 把对方的用途并进来之后才登记索引。若这些身份已闭入，
+    // 合并本身就已经是一次新的用途接纳：必须整体拒绝并回滚。原实现忽略
+    // `SyncIndexLocked()` 的结果，返回成功并留下已合并的用途。
+    void TestSecondaryMergeRejectsClosedIdentity()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C21 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        Check(f.index.DeclareFullCoverage(identity), "C21 覆盖声明必须成功");
+
+        // secondary 不绑定索引：它的用途本身合法，闭入只发生在目标索引上。
+        CommandOwner sec_owner{};
+        sec_owner.id         = 2101u;
+        sec_owner.generation = 1u;
+
+        ResourceUseSet secondary_set;
+        Check(secondary_set.Open(sec_owner, 8u, true, "c21-secondary"),
+              "C21 secondary 必须打开");
+        Check(secondary_set.BeginRecording().Ok(), "C21 secondary 必须进入录制");
+
+        ResourceLease sec_lease;
+        Check(secondary_set.AddUse(identity, ResourceUsage::Read, sec_lease).Ok(),
+              "C21 secondary 用途必须登记成功");
+        Check(secondary_set.EndRecording().Ok(), "C21 secondary 必须完成录制");
+
+        // 目标身份已闭入（受理退休）：此时合并等于接纳新用途。
+        Check(f.index.CloseIdentity(identity), "C21 闭入必须成功");
+
+        CommandOwner pri_owner{};
+        pri_owner.id         = 2102u;
+        pri_owner.generation = 1u;
+
+        ResourceUseSet primary_set;
+        Check(primary_set.Open(pri_owner, 8u, true, "c21-primary"),
+              "C21 primary 必须打开");
+        primary_set.BindUseIndex(&f.index);
+        Check(primary_set.BeginRecording().Ok(), "C21 primary 必须进入录制");
+
+        const FrameDiag diag = primary_set.ExecuteSecondary(secondary_set);
+
+        Check(!diag.Ok(), "C21 已闭入身份的 secondary 合并必须被拒绝");
+        Check(primary_set.GetActiveUseCount() == 0u,
+              "C21 被拒绝的合并不得留下任何用途");
+        Check(f.index.EntryCount() == 0u, "C21 被拒绝的合并不得留下索引项");
+        Check(f.slots.IsAlive(handle) && destroyed == 0, "C21 不得销毁载荷");
+
+        Check(secondary_set.RequestDiscard("c21-discard").Ok(), "C21 丢弃请求必须受理");
+        Check(secondary_set.ConfirmDiscard(sec_owner, "c21-discard").Ok(),
+              "C21 丢弃必须由所有者确认");
+    }
+
+    // ── C22：依赖闭入时主用途必须整体回滚 ──────────────────────────────────
+    //
+    // 依赖闭包引入的键同样是「新用途」。任一依赖已闭入 ⇒ 整次操作失败，
+    // 主键与已合并的依赖都必须撤销，不能只回滚主键。
+    void TestDependencyClosedRollsBackWholeUse()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C22 夹具必须初始化成功"))
+            return;
+
+        int destroyed_main = 0;
+        int destroyed_dep  = 0;
+
+        C03FakeBuffer *const main_payload = NewPayload(&destroyed_main);
+        C03FakeBuffer *const dep_payload  = NewPayload(&destroyed_dep);
+
+        Check(f.Register(main_payload).IsValid(), "C22 主载荷必须登记成功");
+        Check(f.Register(dep_payload).IsValid(), "C22 依赖载荷必须登记成功");
+
+        const ResourceIdentity main_identity = main_payload->GetResourceIdentity();
+        const ResourceIdentity dep_identity  = dep_payload->GetResourceIdentity();
+
+        Check(f.index.DeclareFullCoverage(main_identity) &&
+              f.index.DeclareFullCoverage(dep_identity), "C22 覆盖声明必须成功");
+
+        // 依赖已闭入，主键未闭入。
+        Check(f.index.CloseIdentity(dep_identity), "C22 依赖闭入必须成功");
+
+        CommandOwner owner{};
+        owner.id         = 2201u;
+        owner.generation = 1u;
+
+        ResourceUseSet set;
+        Check(set.Open(owner, 8u, true, "c22-deps"), "C22 集合必须打开");
+        set.BindUseIndex(&f.index);
+        Check(set.BeginRecording().Ok(), "C22 集合必须进入录制");
+
+        ResourceLease lease;
+        const FrameDiag diag =
+            set.AddUseWithDeps(main_identity, ResourceUsage::Read, &dep_identity, 1u, lease);
+
+        Check(!diag.Ok(), "C22 依赖已闭入时用途必须被拒绝");
+        Check(set.GetActiveUseCount() == 0u,
+              "C22 拒绝后不得留下主键或依赖用途槽");
+        Check(f.index.EntryCount() == 0u, "C22 拒绝后不得留下索引项");
+        Check(!lease.IsValid(), "C22 拒绝后不得交付有效租约");
+        Check(destroyed_main == 0 && destroyed_dep == 0, "C22 不得销毁载荷");
+    }
 }
 
 int main()
@@ -1152,6 +1262,8 @@ int main()
     TestCloseIdentityIsLinearizationPoint();
     TestClosedIdentityReleasedByForget();
     TestClosedCapacityIsRecoverable();
+    TestSecondaryMergeRejectsClosedIdentity();
+    TestDependencyClosedRollsBackWholeUse();
 
     if (g_failed != 0)
     {

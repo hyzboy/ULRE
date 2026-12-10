@@ -280,6 +280,8 @@ private:
     void      RecomputeClosureLocked();
     /// 把当前全部活动用途同步到索引（索引只是查询入口，失败 ⇒ 该身份保守判 Unindexed）。
     bool      SyncIndexLocked();
+    /// 撤销本次操作新引入、但不在快照里的索引登记（整体回滚用，调用方须持锁）。
+    void      DropUnbackedIndexEntriesLocked(const Use *backup);
     void      SettleCompletionLocked();
     void      SyncDispatchCensusLocked();
     void      DropDispatchCensusLocked();
