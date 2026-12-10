@@ -24,11 +24,83 @@ namespace hgl::graph
     {
         void OnFontBorrowReturned(void *);
 
+        /// 缓存 keeper 份额的最后一份归还：只受理退休请求，不在这里泵动
+        /// （泵动会在释放执行器内部重入，造成嵌套 Pump）。
+        bool OnFontKeeperLastReturn(void *user, FontHandle handle);
+
         struct FontSourceCache
         {
             FontSourceSlotMap                    slots;
             UnorderedMap<Font,FontHandle>        index;
             bool                                 domain_bound = false;
+
+            /// 共享使用权益：缓存保留 + 聚合体持有。份额不是完成证明、不拥有载荷。
+            ResourceHolderRegistry<FontSourceTag> holders;
+
+            static constexpr int kMaxKeeperShares = 256;
+            ResourceHolderShare<FontSourceTag> keeper_shares[kMaxKeeperShares];
+            FontHandle                         keeper_handles[kMaxKeeperShares];
+
+            /// 缓存保留份额：eviction/释放时归还，最后一份归还即请求全局退休。
+            bool AddKeeper(const FontHandle handle)
+            {
+                for (int i = 0; i < kMaxKeeperShares; ++i)
+                {
+                    if (keeper_shares[i].IsValid())
+                        continue;
+
+                    keeper_handles[i] = FontHandle();
+
+                    if (holders.Acquire(handle, keeper_shares[i]) != HolderAcquireStatus::Ok)
+                        return false;
+
+                    keeper_handles[i] = handle;
+                    return true;
+                }
+
+                return false;
+            }
+
+            void DropKeeper(const FontHandle handle)
+            {
+                for (int i = 0; i < kMaxKeeperShares; ++i)
+                {
+                    if (!keeper_shares[i].IsValid() || !(keeper_handles[i] == handle))
+                        continue;
+
+                    keeper_shares[i].Release();
+
+                    // 归还被拒（交接容量/域名不符）⇒ 份额与槽位都保留，下一次重试。
+                    if (!keeper_shares[i].IsValid())
+                        keeper_handles[i] = FontHandle();
+
+                    return;
+                }
+            }
+
+            uint32 KeeperCount() const
+            {
+                uint32 count = 0;
+
+                for (int i = 0; i < kMaxKeeperShares; ++i)
+                    if (keeper_shares[i].IsValid())
+                        ++count;
+
+                return count;
+            }
+
+            /// 放弃全部缓存保留份额（域关闭/重建前）：此后缓存不再声称「还留着它们」。
+            void ClearKeepers()
+            {
+                for (int i = 0; i < kMaxKeeperShares; ++i)
+                {
+                    if (keeper_shares[i].IsValid())
+                        keeper_shares[i].Release();
+
+                    if (!keeper_shares[i].IsValid())
+                        keeper_handles[i] = FontHandle();
+                }
+            }
 
             void BindDomainOnce()
             {
@@ -50,6 +122,8 @@ namespace hgl::graph
                         return;
                     }
 
+                    // 旧域已销毁：旧 keeper 份额不能再代表「缓存还留着它们」。
+                    ClearKeepers();
                     index.Clear();
                     domain_bound = false;
                 }
@@ -59,6 +133,9 @@ namespace hgl::graph
 
                 // 借用归还即触发收割，使推迟载荷无需等待后续帧。
                 slots.SetBorrowReturnHook(OnFontBorrowReturned, nullptr);
+
+                // 缓存 keeper 的最后一份归还 ⇒ 受理全局退休（不在此处泵动）。
+                holders.SetLastReturnHook(&OnFontKeeperLastReturn, nullptr);
 
                 domain_bound = true;
             }
@@ -147,6 +224,31 @@ namespace hgl::graph
         {
             DrainFontSourceDestroy();
         }
+
+        /**
+         * 缓存 keeper 份额的最后一份归还。
+         *
+         * 只**受理**退休请求，不调用 `PumpFontSourceRetirement`：后者会执行
+         * `ReleaseFontSource`，而该函数本身可能正处在份额归还调用栈内 —— 嵌套泵动
+         * 会让执行器重入自己。真正推进仍由既有归还/帧边界/关闭路径触发。
+         */
+        bool OnFontKeeperLastReturn(void *, FontHandle handle)
+        {
+            FontRetireState &state = GetFontRetireState();
+
+            if (!state.bound)
+                return false;   // 没有准入权威 ⇒ 责任留在注册表，等泵动重试
+
+            // 已受理（含正在执行中的那次）⇒ 本次归还只需清账，不能重复申请，
+            // 否则归还会被判 HandoffDeferred，份额反而迟迟交不出去。
+            if (IsFontSourceClosing(handle))
+                return true;
+
+            const RetireAcceptStatus status = state.book.Request(handle);
+
+            return status == RetireAcceptStatus::Accepted
+                || status == RetireAcceptStatus::AlreadyPending;
+        }
     }//namespace
 
     FontHandle AcquireFontSourceHandle(const Font &f)
@@ -204,6 +306,23 @@ namespace hgl::graph
             return existing_source ? existing : FontHandle();
         }
 
+        // 缓存保留份额：没有它，「缓存还留着这一项」就只是 index 里的一条记录，
+        // 谁也无法据此阻止全局退休。取不到份额 ⇒ 回滚本次登记，不留半个缓存项。
+        if (!cache.AddKeeper(handle))
+        {
+            GLogError(u8"[FontSourceCache] 缓存保留份额发行失败，撤销本次登记: size=%u", f.height);
+
+            cache.index.DeleteByKey(f);
+
+            FontDataSource *handed = nullptr;
+            cache.slots.ReleaseSlot(handle, handed);
+
+            if (handed)
+                delete handed;
+
+            return FontHandle();
+        }
+
         return handle;
     }
 
@@ -240,6 +359,16 @@ namespace hgl::graph
         return FontSourceBorrow::Borrow(GetFontSourceCache().slots, handle);
     }
 
+    bool AcquireFontSourceShare(const FontHandle handle, ResourceHolderShare<FontSourceTag> &out_share)
+    {
+        if (!handle.IsValid())
+            return false;
+
+        FontSourceCache &cache = GetFontSourceCache();
+
+        return cache.holders.Acquire(handle, out_share) == HolderAcquireStatus::Ok;
+    }
+
     bool ReleaseFontSource(const FontHandle handle)
     {
         if (!handle.IsValid())
@@ -247,13 +376,19 @@ namespace hgl::graph
 
         FontSourceCache &cache = GetFontSourceCache();
 
+        // 缓存保留份额先归还：显式释放/eviction 首先要放弃「缓存还留着它」。
+        // 归还最后一份会触发 keeper 钩子受理退休；执行器随后会再次进入本函数。
+        cache.DropKeeper(handle);
+
         // `FontSource` 聚合体只持裸 `FontDataSource*`，用 RefAcquire/RefRelease 登记引用，
         // 并不计入槽表借用。释放前必须单独核对：仍有聚合体在用时物理销毁就是悬垂指针。
+        // 消费者份额与引用是同一事实的两个来源（份额是新路径，引用保留兼容）。
         FontDataSource *current = cache.slots.PeekForDiagnostics(handle);
 
-        if (current && current->RefCount() > 0)
+        if (current && (current->RefCount() > 0 ||
+                        FontSourceRetirementBlockedByShares(&cache.holders, handle)))
         {
-            GLogWarning(u8"[FontSourceCache] 拒绝释放仍被 FontSource 引用的数据源（ref=%d）",
+            GLogWarning(u8"[FontSourceCache] 拒绝释放仍被 FontSource 持有的数据源（ref=%d）",
                         current->RefCount());
             return false;
         }
@@ -304,9 +439,9 @@ namespace hgl::graph
             if (!current)
                 return RetireExecuteStatus::RejectedStale;
 
-            if (current->RefCount() > 0)
-                return RetireExecuteStatus::Waiting;
-
+            // 谁仍在用由 `ReleaseFontSource` 一处裁决：它先归还缓存保留份额，
+            // 再核对聚合体引用与消费者份额。执行器自己再判一次会把 keeper 份额
+            // 误当成外部使用者，使显式退休永远等不到自己放弃保留。
             if (!ReleaseFontSource(handle))
                 return RetireExecuteStatus::Waiting;
 
@@ -535,7 +670,10 @@ namespace hgl::graph
             cache.slots.TryCloseAndTakeAlive(handed, nullptr, out_blockers);
 
         if (result != FontSourceSlotMap::CloseResult::Failed)
+        {
+            cache.ClearKeepers();
             cache.index.Clear();
+        }
 
         for (int i = 0; i < handed.GetCount(); ++i)
             delete handed[i];

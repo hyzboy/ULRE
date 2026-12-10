@@ -215,6 +215,31 @@ namespace
               "F2 兼容入口经身份层（裸指针仅作诊断解析）");
         Check(CountOccurrences(cpp, "slots.Acquire(") == 1,
               "F2 唯一身份发放点");
+
+        // F2（C02 font-shares）：缓存保留份额与消费者份额的接线
+        Check(strstr(cpp.c_str(), "ResourceHolderRegistry<FontSourceTag> holders;") != nullptr,
+              "F2 缓存必须持有共享权益注册表");
+        Check(strstr(cpp.c_str(), "holders.SetLastReturnHook(&OnFontKeeperLastReturn, nullptr);") != nullptr,
+              "F2 最后一份 keeper 归还必须受理退休请求");
+        Check(SegmentContains(cpp, "bool OnFontKeeperLastReturn(void *, FontHandle handle)",
+                              "\n        }",
+                              "state.book.Request(handle)"),
+              "F2 钩子只受理退休请求，不在其中嵌套泵动");
+        Check(SegmentContains(cpp, "bool ReleaseFontSource(const FontHandle handle)", "\n    }",
+                              "cache.DropKeeper(handle)"),
+              "F2 显式释放/eviction 必须先放弃缓存保留份额");
+        Check(SegmentContains(cpp, "bool ReleaseFontSource(const FontHandle handle)", "\n    }",
+                              "FontSourceRetirementBlockedByShares(&cache.holders, handle)"),
+              "F2 仍有消费者份额时不得物理销毁");
+        Check(SegmentContains(cpp, "RetireExecuteStatus ExecuteFontSourceRetirement(",
+                              "\n        }",
+                              "ReleaseFontSource(handle)"),
+              "F2 退休执行器必须由 ReleaseFontSource 一处裁决（不得把缓存保留份额当外部使用者）");
+        Check(SegmentContains(cpp, "if (!cache.AddKeeper(handle))", "return FontHandle();",
+                              "cache.index.DeleteByKey(f)"),
+              "F2 keeper 份额取得失败必须回滚整条缓存登记");
+        Check(SegmentContains(cpp, "void ClearKeepers()", "\n            }", "Release()"),
+              "F2 域关闭/重建前必须放弃全部 keeper 份额");
     }
 
     // ── F3 头文件契约 ───────────────────────────────────────────────────
@@ -234,6 +259,15 @@ namespace
               "F3 暴露整域关闭入口");
         Check(strstr(hdr.c_str(), "DrainFontSourceDestroy();") != nullptr,
               "F3 暴露推迟销毁收割入口");
+
+        Check(strstr(hdr.c_str(), "bool AcquireFontSourceShare(") != nullptr,
+              "F3 暴露消费者份额发行入口");
+        Check(strstr(hdr.c_str(), "FontSourceRetirementBlockedByShares(") != nullptr,
+              "F3 暴露份额准入判据（与借用、完成证据分离）");
+        Check(strstr(hdr.c_str(), "ResourceHolderShare<FontSourceTag> default_share;") != nullptr,
+              "F3 聚合体必须为默认源持使用份额");
+        Check(strstr(hdr.c_str(), "ResourceHolderShare<FontSourceTag> mapped_shares[") != nullptr,
+              "F3 聚合体必须为映射源分别持使用份额");
     }
     // ── F4 聚合体借用保活（行为，真实字体） ─────────────────────────────
     // 回归：聚合体只持句柄、不持裸指针后，「聚合体活着 ⇒ 数据源不可回收」必须由
@@ -328,6 +362,78 @@ namespace
         Check(0 == PendingFontSourceDestroyCount(), "F5 重复收割必须幂等");
         Check(0 == GetFontSourceCount(), "F5 重复收割不得改变存活数");
     }
+    // ── F6 使用权益与全局退休的区分（行为，真实字体） ───────────────────
+    // 缓存保留份额表达「缓存还留着它」；消费者份额表达「聚合体还在用」。
+    // 前者不阻止**显式**全局退休；后者使退休保持 Waiting，直到最后一份归还。
+    void TestHolderSharesGateRetirement()
+    {
+        using namespace hgl::graph;
+
+        constexpr const os_char *kFont = OS_TEXT("微软雅黑");
+        constexpr uint32_t       kSize = 40;
+
+        CloseFontSourceCache();
+
+        // ① 仅缓存保留份额：显式退休必须优先，不必等 eviction。
+        FontHandle first = AcquireFontSourceHandle(Font(kFont, 0, kSize));
+
+        if (!first.IsValid())
+        {
+            if (g_real_font_ready)
+            {
+                Check(false, "F6 已证明字体可用，身份获取失败不得跳过");
+                return;
+            }
+            g_skipped = true;
+            GLogWarning(u8"F6 跳过：本机无法创建测试字体（%ls %u）", kFont, kSize);
+            return;
+        }
+        g_real_font_ready = true;
+
+        Check(RequestReleaseFontSource(first) == RetireAcceptStatus::Accepted,
+              "F6 显式全局退休必须被受理");
+        PumpFontSourceRetirement();
+        Check(!IsFontSourceHandleAlive(first),
+              "F6 仅缓存保留份额不得阻止显式全局退休");
+        Check(0u == PendingFontSourceRetirementCount(),
+              "F6 无消费者份额时必须当场收敛");
+
+        // ② 消费者份额在世：退休保持 Waiting，最后一份归还后才收敛。
+        FontHandle second = AcquireFontSourceHandle(Font(kFont, 0, kSize + 4));
+        Check(second.IsValid(), "F6 第二轮身份必须获取成功");
+
+        ResourceHolderShare<FontSourceTag> consumer;
+        Check(AcquireFontSourceShare(second, consumer),
+              "F6 消费者份额必须发行成功");
+
+        Check(RequestReleaseFontSource(second) == RetireAcceptStatus::Accepted,
+              "F6 有消费者在用时显式退休仍应受理（转入 Waiting）");
+        PumpFontSourceRetirement();
+        Check(IsFontSourceHandleAlive(second),
+              "F6 消费者份额未归还不能让身份失效");
+        Check(1u == PendingFontSourceRetirementCount(),
+              "F6 消费者份额必须让退休请求保持挂起");
+
+        Check(consumer.Release() == HolderReleaseStatus::ReleasedLast,
+              "F6 最后一份消费者份额归还必须报告 ReleasedLast");
+        PumpFontSourceRetirement();
+        Check(!IsFontSourceHandleAlive(second),
+              "F6 最后一份份额归还后退休必须收敛");
+        Check(0u == PendingFontSourceRetirementCount(),
+              "F6 收敛后不得残留退休请求");
+
+        // ③ 关闭重建：关闭后仍能重新建域并再次关闭。
+        FontSourceSlotMap::CloseBlockers blockers;
+        Check(CloseFontSourceCache(&blockers) == FontSourceSlotMap::CloseResult::Closed,
+              "F6 缓存必须可关闭到终态");
+        Check(0u == GetFontSourceCount(), "F6 关闭后不得残留数据源");
+
+        FontHandle rebuilt = AcquireFontSourceHandle(Font(kFont, 0, kSize + 8));
+        Check(rebuilt.IsValid(), "F6 关闭后必须能重建字体缓存");
+        Check(CloseFontSourceCache(&blockers) == FontSourceSlotMap::CloseResult::Closed,
+              "F6 重建后的缓存必须能再次关闭");
+    }
+
 }//namespace
 
 int main(int, char **)
@@ -348,6 +454,7 @@ int main(int, char **)
     g_phase = 3; TestHeaderContract(hdr);
     g_phase = 5; TestDeferredDestroyByBorrow();
     g_phase = 4; TestAggregateHoldsBorrow();
+    g_phase = 6; TestHolderSharesGateRetirement();
 
     if (g_failed == 0)
     {

@@ -7,6 +7,7 @@
 #include<hgl/core/ResourceBorrow.h>
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/core/ResourceRetireBook.h>
+#include<hgl/core/ResourceHolderRights.h>
 #include<hgl/core/ResourceLifecycleSnapshot.h>
 #include<hgl/graph/font/Font.h>
 #include<hgl/type/UnicodeBlocks.h>
@@ -143,6 +144,18 @@ namespace hgl::graph
     /// 字体数据源借用：借用期内即使关闭缓存也不会提前析构已借出的数据源。
     using FontSourceBorrow = ResourceBorrow<FontSourceTag,FontDataSource>;
 
+    /**
+     * 全局退休的份额准入：仍有在世共享份额 ⇒ 不得整体退休。
+     *
+     * 份额回答「谁还在用」（缓存保留、聚合体持有），借用回答「此刻谁在访问」，
+     * 二者都不是完成证明或销毁授权。未挂注册表（旧行为）不阻塞。
+     */
+    inline bool FontSourceRetirementBlockedByShares(
+        const ResourceHolderRegistry<FontSourceTag> *holders,const FontHandle handle) noexcept
+    {
+        return holders && handle.IsValid() && holders->Count(handle) != 0;
+    }
+
     class FontSource;
 
     /**
@@ -214,6 +227,19 @@ namespace hgl::graph
         FontHandle default_handle;                                  ///<缺省源身份（无效 ⇒ 见 adopted_direct）
         FontDataSource *adopted_direct = nullptr;                    ///<非缓存、本对象独占的源
         UnorderedMap<UnicodeBlock,FontHandle> source_map;            ///<块 → 身份
+
+        /**
+         * 使用权益：默认源一份、每个映射源一份。与借用分工明确 ——
+         * 份额表达「本聚合体还在用，不得整体退休」，借用只保护实际访问期间。
+         * 份额不可拷贝，故用定长表按句柄登记；Remove 时归还对应份额。
+         */
+        static constexpr int kMaxMappedShares = 16;
+        ResourceHolderShare<FontSourceTag> default_share;
+        ResourceHolderShare<FontSourceTag> mapped_shares[kMaxMappedShares];
+        FontHandle                         mapped_handles[kMaxMappedShares];
+
+        bool AcquireMappedShare(FontHandle handle);
+        void ReleaseMappedShare(FontHandle handle);
 
         /// 当前缓存的借用（源切换时替换）；借用失败 ⇒ 不指向任何对象
         mutable FontHandle        active_handle;
@@ -317,6 +343,9 @@ namespace hgl::graph
 
     /// 生产解析入口：带租约借用，借用期内物理回收被推迟。
     FontSourceBorrow BorrowFontSource(const FontHandle handle);
+
+    /// 发行一份共享使用权益（缓存 keeper / 聚合体持有）。未挂注册表或身份待交接 ⇒ false。
+    bool AcquireFontSourceShare(const FontHandle handle,ResourceHolderShare<FontSourceTag> &out_share);
 
     /// 关闭单条缓存项：身份立即失效；无借用当场销毁，有借用推迟到归还。
     bool ReleaseFontSource(const FontHandle handle);

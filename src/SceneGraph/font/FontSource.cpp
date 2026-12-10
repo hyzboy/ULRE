@@ -1,4 +1,5 @@
 #include<hgl/graph/font/FontSource.h>
+#include<hgl/log/Log.h>
 #include<vector>
 
 namespace hgl::graph
@@ -26,6 +27,11 @@ namespace hgl::graph
     FontSource::FontSource(FontHandle dfs)
         : default_handle(dfs)
     {
+        // 使用权益与借用分工：份额表达「本聚合体还在用」，借用只保护访问期间。
+        // 份额取不到不是致命错误，但必须如实记录 —— 此时无法阻止该源被整体退休。
+        if (default_handle.IsValid() && !AcquireFontSourceShare(default_handle, default_share))
+            GLogWarning(u8"[FontSource] 默认源的使用份额取得失败，退休准入不受本对象保护");
+
         // 构造即借用缺省源并保持到析构：这条借用让「聚合体存活 ⇒ 数据源不可回收」
         // 成为槽表的**客观事实**（CloseFontSourceCache 因此返回 BlockedByUses），
         // 而不是靠调用方自觉。
@@ -33,6 +39,49 @@ namespace hgl::graph
         active_borrow = BorrowFontSource(active_handle);
 
         max_char_height = active_borrow ? active_borrow->GetCharHeight() : 0;
+    }
+
+    bool FontSource::AcquireMappedShare(FontHandle handle)
+    {
+        if (!handle.IsValid())
+            return false;
+
+        for (int i = 0; i < kMaxMappedShares; ++i)
+        {
+            if (mapped_shares[i].IsValid() && mapped_handles[i] == handle)
+                return true;    // 同一源注册到多个块时只持一份
+
+            if (!mapped_shares[i].IsValid())
+            {
+                mapped_handles[i] = FontHandle();
+
+                if (!AcquireFontSourceShare(handle, mapped_shares[i]))
+                    return false;
+
+                mapped_handles[i] = handle;
+                return true;
+            }
+        }
+
+        // 定长表满：拒绝登记比「登记了却没有权益」更安全（调用方仍可改用默认源）。
+        GLogWarning(u8"[FontSource] 映射源份额表已满，拒绝登记新源");
+        return false;
+    }
+
+    void FontSource::ReleaseMappedShare(FontHandle handle)
+    {
+        for (int i = 0; i < kMaxMappedShares; ++i)
+        {
+            if (!mapped_shares[i].IsValid() || !(mapped_handles[i] == handle))
+                continue;
+
+            mapped_shares[i].Release();
+
+            if (!mapped_shares[i].IsValid())
+                mapped_handles[i] = FontHandle();
+
+            return;
+        }
     }
 
     FontSource::FontSource(FontDataSource *adopted, AdoptDirectSourceTag)
@@ -94,6 +143,26 @@ namespace hgl::graph
             // 被替换的源若是当前借用对象，必须让出借用（否则它会一直被扣住）
             if (old == active_handle)
                 DropActiveBorrow();
+
+            // 旧源若已不再被任何块引用，其使用份额也随之归还。
+            bool still_mapped = false;
+
+            for (const auto &kv : source_map)
+                if (kv.second == old)
+                {
+                    still_mapped = true;
+                    break;
+                }
+
+            if (!still_mapped)
+                ReleaseMappedShare(old);
+        }
+
+        // 映射源的使用权益：没有它，携带该映射的聚合体无法阻止源被整体退休。
+        if (!AcquireMappedShare(fs))
+        {
+            GLogError(u8"[FontSource] 映射源使用份额取得失败，拒绝登记该块映射");
+            return;
         }
 
         // 高度要读一次实际数据源：借用是临时的，不改变当前缓存借用
@@ -133,6 +202,18 @@ namespace hgl::graph
         if (fh == active_handle)
             DropActiveBorrow();
 
+        bool still_mapped = false;
+
+        for (const auto &kv : source_map)
+            if (kv.second == fh)
+            {
+                still_mapped = true;
+                break;
+            }
+
+        if (!still_mapped)
+            ReleaseMappedShare(fh);
+
         RefreshMaxCharHeight();
     }
 
@@ -168,6 +249,8 @@ namespace hgl::graph
 
         if (fs == active_handle)
             DropActiveBorrow();
+
+        ReleaseMappedShare(fs);
 
         RefreshMaxCharHeight();
     }
