@@ -35,6 +35,7 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/sync/Mutex.h>
 #include <hgl/sync/CondVar.h>
+#include <hgl/time/Time.h>
 
 namespace hgl::graph
 {
@@ -200,6 +201,14 @@ namespace hgl::graph
         /// 测试同步点：停在「快照引用已释放、尾部统计尚未取锁」的窗口。
         mutable void (*query_tail_barrier)(void *) = nullptr;
         mutable void *query_tail_barrier_user      = nullptr;
+
+        /// 测试注入：预算时钟。生产恒为 nullptr ⇒ `GetMonotonicSec()`。
+        /// 只用于证明「等待预算取自单调时钟而不是系统墙钟」，不得用于生产。
+        mutable PreciseTime (*budget_clock)(void *) = nullptr;
+        mutable void          *budget_clock_user    = nullptr;
+
+        /// 本次预算的时间采样（单调时钟；测试可注入）。
+        PreciseTime BudgetNow() const noexcept;
         int capacity_limit = kDefaultCapacity;
 
         /// 测试注入：在登记路径的 try 块内抛出，走与真实分配失败相同的 catch 分支。
@@ -333,6 +342,15 @@ namespace hgl::graph
          * `InFlightQueryCount()==0`，不是 `SetRefCount()==0`。生产不设置。
          */
         void SetQueryTailBarrierForTesting(void (*fn)(void *), void *user) const noexcept;
+
+        /**
+         * 测试注入：替换关闭预算的时钟采样（生产必须保持 nullptr）。
+         *
+         * 用于证明总预算取自单调时钟：注入一个快速前进的时钟时，即使真实时间
+         * 远未到预算，等待也必须立即结束。不得注入会倒退的时钟——那只会延长
+         * 等待，本身就不是界内行为的证明。
+         */
+        void SetBudgetClockForTesting(PreciseTime (*fn)(void *), void *user) const noexcept;
 
         /// 在飞 Query 数（含尾部统计段）。
         uint32 InFlightQueryCount() const noexcept;

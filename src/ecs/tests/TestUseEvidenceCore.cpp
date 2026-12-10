@@ -16,6 +16,7 @@
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/thread/Thread.h>
 #include <hgl/time/Time.h>
+#include <hgl/io/FileInputStream.h>
 
 #include "TestThreadTeardown.h"
 #include <hgl/log/Log.h>
@@ -74,6 +75,22 @@ namespace
             return set.BeginRecording().Ok();
         }
     };
+
+    bool ReadSourceFile(const OSString &path, AnsiString &out_text)
+    {
+        hgl::io::OpenFileInputStream in(path);
+
+        if (!in || in->GetSize() <= 0)
+            return false;
+
+        char  chunk[4096];
+        int64 got;
+
+        while ((got = in->Read(chunk, static_cast<int64>(sizeof(chunk)))) > 0)
+            out_text.Strcat(chunk, static_cast<int>(got));
+
+        return true;
+    }
 }//namespace
 
 int main()
@@ -514,6 +531,71 @@ int main()
 
         access.Reset();
         Check(index.CloseQueryAdmissionAndWait(-1.0), "I2 已排空时负超时必须立即成功");
+    }
+
+    // ── I7：有界等待的预算必须取自单调时钟 ──────────────────────────────────
+    //
+    // 单调时钟的基本契约：非递减。随后用注入的快速时钟证明关闭预算确实按
+    // 「时间源采样」计算，而不是固定在墙钟上等待满额时间。
+    {
+        const uint64 monotonic_begin = GetMonotonicUs();
+        hgl::SleepSecond(0.005);
+        Check(GetMonotonicUs() >= monotonic_begin, "I7 单调时钟必须非递减");
+
+        ResourceUseIndex index(8);
+        ResourceUseIndexAccess access(&index);
+
+        struct FastClock
+        {
+            hgl::atom_uint64 calls{0};
+        };
+
+        FastClock fast_clock;
+
+        // 每次采样前进 1 秒：预算 0.05s 在第二次采样时必然已耗尽。
+        // 若实现仍按系统墙钟计算，这里会真实等待 0.05s。
+        index.SetBudgetClockForTesting(
+            [](void *user) -> PreciseTime
+            {
+                FastClock *const self = static_cast<FastClock *>(user);
+                return static_cast<PreciseTime>(self->calls.fetch_add(1)) + 1.0;
+            }, &fast_clock);
+
+        const PreciseTime begin = GetMonotonicSec();
+        Check(!index.CloseQueryAdmissionAndWait(0.05), "I7 持有租约时预算耗尽必须失败");
+        const PreciseTime elapsed = GetMonotonicSec() - begin;
+
+        Check(elapsed < 0.02, "I7 预算必须按单调时间源推进，不得退化为墙钟等待");
+        Check(fast_clock.calls.load() >= 2, "I7 预算必须实际采样单调时间源");
+
+        index.SetBudgetClockForTesting(nullptr, nullptr);
+        access.Reset();
+        Check(index.CloseQueryAdmissionAndWait(0.5), "I7 释放租约后重试必须成功");
+    }
+
+    // ── I8：预算时钟的源码契约（防回退到系统墙钟）───────────────────────────
+    {
+        AnsiString source;
+
+        if (Check(ReadSourceFile(OS_TEXT("src/Vulkan/ResourceUseIndex.cpp"), source),
+                  "I8 ResourceUseIndex.cpp 必须可读"))
+        {
+            Check(source.Contains("GetMonotonicSec"),
+                  "I8 索引关闭预算必须使用单调时钟");
+            Check(!source.Contains("GetTimeSec"),
+                  "I8 索引关闭预算不得使用系统墙钟");
+        }
+
+        source.Clear();
+
+        if (Check(ReadSourceFile(OS_TEXT("src/Vulkan/VKDeviceAttribute.cpp"), source),
+                  "I8 VKDeviceAttribute.cpp 必须可读"))
+        {
+            Check(source.Contains("GetMonotonicSec"),
+                  "I8 设备访问门预算必须使用单调时钟");
+            Check(!source.Contains("GetTimeSec"),
+                  "I8 设备访问门预算不得使用系统墙钟");
+        }
     }
 
     // ── I3：关闭后新租约必须为空，新查询保守 Unknown ──────────────────────

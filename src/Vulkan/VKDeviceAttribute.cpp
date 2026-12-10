@@ -91,8 +91,9 @@ bool VulkanDevAttr::ShutdownUseIndex(const double timeout_sec) noexcept
     if(!use_index)
         return true;
 
+    // 单调时钟：系统时间被回拨不得延长等待（与索引内部同一口径）。
     const bool   bounded  = timeout_sec > 0.0;
-    const double deadline = bounded ? hgl::GetTimeSec() + timeout_sec : 0.0;
+    const double deadline = bounded ? hgl::GetMonotonicSec() + timeout_sec : 0.0;
 
     // 1) 先封住「读指针 + 进入准入」的窗口。
     {
@@ -105,7 +106,7 @@ bool VulkanDevAttr::ShutdownUseIndex(const double timeout_sec) noexcept
             if (!bounded)
                 return false;   // 非正超时：只做一次非阻塞检查
 
-            const double remaining = deadline - hgl::GetTimeSec();
+            const double remaining = deadline - hgl::GetMonotonicSec();
 
             if (remaining <= 0.0)
                 return false;
@@ -115,7 +116,7 @@ bool VulkanDevAttr::ShutdownUseIndex(const double timeout_sec) noexcept
     }
 
     // 2) 再等索引自己的访问租约与在飞查询（共享同一总预算）。
-    const double remaining = bounded ? deadline - hgl::GetTimeSec() : 0.0;
+    const double remaining = bounded ? deadline - hgl::GetMonotonicSec() : 0.0;
 
     return use_index->CloseQueryAdmissionAndWait(bounded ? (remaining > 0.0 ? remaining : 0.0) : 0.0);
 }

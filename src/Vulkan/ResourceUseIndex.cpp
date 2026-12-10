@@ -746,6 +746,18 @@ namespace hgl::graph
             query_drain_cond.Broadcast();
     }
 
+    void ResourceUseIndex::SetBudgetClockForTesting(PreciseTime (*fn)(void *), void *user) const noexcept
+    {
+        budget_clock      = fn;
+        budget_clock_user = user;
+    }
+
+    PreciseTime ResourceUseIndex::BudgetNow() const noexcept
+    {
+        // 有界等待必须用单调时钟：系统墙钟被回拨会把 deadline 推远，预算遂失去界。
+        return budget_clock ? budget_clock(budget_clock_user) : GetMonotonicSec();
+    }
+
     bool ResourceUseIndex::CloseQueryAdmissionAndWait(double timeout_sec) noexcept
     {
         hgl::MutexLock guard(&lock);
@@ -754,7 +766,7 @@ namespace hgl::graph
 
         // 总预算只计算一次：每次唤醒都用剩余时间，虚假唤醒不会重置预算。
         const bool bounded = timeout_sec > 0.0;
-        const double deadline = bounded ? GetTimeSec() + timeout_sec : 0.0;
+        const double deadline = bounded ? BudgetNow() + timeout_sec : 0.0;
 
         for (;;)
         {
@@ -764,7 +776,7 @@ namespace hgl::graph
             if (!bounded)
                 return false;   // 非正超时：只做一次非阻塞检查
 
-            const double remaining = deadline - GetTimeSec();
+            const double remaining = deadline - BudgetNow();
 
             if (remaining <= 0.0)
                 return false;
