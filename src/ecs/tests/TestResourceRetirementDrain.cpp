@@ -972,6 +972,81 @@ namespace
         right.Uninstall();
     }
 
+    // ── D14：同一依赖图上多个份额注册表不得互相覆盖闭入探针 ────────────────
+    // 真实管理器里几何、图元、字体、SSBO 共享同一个依赖图，各自有自己的份额
+    // 注册表。若图只保存「最后一个」外部探针，那么后安装者会让先安装者的
+    // 「待交接即关闭准入」失效：该身份最后一份归还后仍能挂上新依赖。
+    void TestMultipleRegistriesKeepClosingAdmission()
+    {
+        using FontMap     = GenerationalSlotMap<FontSourceTag, Payload>;
+        using FontHolders = ResourceHolderRegistry<FontSourceTag>;
+        using FontBook    = ResourceRetireBook<FontSourceTag>;
+
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        Check(map.BindDomain(domain), "D14 前置：几何表必须绑定管理域");
+
+        FontMap font_map;
+        const uint64 font_domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Font));
+        Check(font_map.BindDomain(font_domain), "D14 前置：字体表必须绑定管理域");
+
+        Payload target_payload, late_payload, font_payload;
+        const Handle target = map.Acquire(&target_payload);
+        const Handle late   = map.Acquire(&late_payload);
+        const FontHandle font_handle = font_map.Acquire(&font_payload);
+
+        ResourceDependencyGraph graph;
+
+        Holders holders;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D14 前置：几何退休簿必须绑定管理域");
+
+        FontHolders font_holders;
+        FontBook font_book(graph);
+        Check(font_book.BindDomain(font_domain), "D14 前置：字体退休簿必须绑定管理域");
+
+        // 几何交接被拒（域错误）⇒ 只有它的闭入探针能关闭准入；
+        // 字体探针随后安装，不得把它覆盖掉。
+        LastReturnHandoff<GeometryAssetTag> geometry_handoff(holders, domain + 31u, book);
+        geometry_handoff.Install(&graph);
+
+        LastReturnHandoff<FontSourceTag> font_handoff(font_holders, font_domain, font_book);
+        font_handoff.Install(&graph);
+
+        // 字体身份取得一份真实份额并保持在世：证明后安装者是活着的注册表，
+        // 不是空占位。
+        ResourceHolderShare<FontSourceTag> font_share;
+        Check(font_holders.Acquire(font_handle, font_share) == HolderAcquireStatus::Ok,
+              "D14 字体份额必须可取得");
+
+        {
+            ResourceHolderShare<GeometryAssetTag> share;
+            Check(holders.Acquire(target, share) == HolderAcquireStatus::Ok,
+                  "D14 几何目标最后一份份额");
+            Check(share.Release() == HolderReleaseStatus::HandoffDeferred,
+                  "D14 几何交接必须被拒（域错误）");
+        }
+
+        Check(holders.PendingReturnCount() == 1,
+              "D14 几何责任必须保留");
+        Check(!book.IsClosing(target), "D14 被拒时退休簿不得声称已受理");
+
+        const uint64 rejected_before = graph.GetStats().rejected_closing;
+        Check(!graph.Add(ResourceRef::Of(late), ResourceRef::Of(target), "D14.late"),
+              "D14 几何待交接身份不得再获得新依赖");
+        Check(graph.GetStats().rejected_closing > rejected_before,
+              "D14 拒绝必须归因为 closing");
+
+        // 卸载后安装者不得顺带撤掉先安装者的探针。
+        font_handoff.Uninstall();
+        Check(!graph.Add(ResourceRef::Of(late), ResourceRef::Of(target), "D14.after-uninstall"),
+              "D14 卸载字体探针后几何准入必须仍然关闭");
+
+        geometry_handoff.Uninstall();
+    }
+
 }//namespace
 
 int main()
@@ -993,6 +1068,7 @@ int main()
     TestRejectedHandoffClosesDependencyAdmission();
     TestDestructorDeferredResponsibilityIsOwned();
     TestRightsRetireAggregateTransaction();
+    TestMultipleRegistriesKeepClosingAdmission();
 
     if (g_failed != 0)
     {
