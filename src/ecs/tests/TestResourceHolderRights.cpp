@@ -593,6 +593,126 @@ namespace
         Check(registry.Forget(handle).pending_removed, "H8 失效身份清账可移除记录");
         Check(!registry.HasPendingReturn(handle), "H8 清账后记录归零");
     }
+
+    // ── H10：远超原孤儿环容量的跨线程析构不得丢责 ──────────────────────────
+    //
+    // 原实现只有 64 项孤儿环，满后清空份额并置永久保守位：责任既不可定位
+    // 也不可能恢复。发行时预留交接能力后，容量与在世份额同阶，256 份同时
+    // 越界析构仍必须全部收回。
+    void TestOrphanCapacityScalesWithShares()
+    {
+        constexpr uint32 kThreads   = 8;
+        constexpr uint32 kPerThread = 32;
+        constexpr uint32 kTotal     = kThreads * kPerThread;
+
+        Registry registry;
+        const Handle handle = MakeHandle(21, 1);
+
+        // 守卫把"只在拥有者线程操作"从注释变成可执行事实：启用后，跨线程析构
+        // 才会走孤儿交接路径；未启用时是契约外用法（直接改槽表），不能用来
+        // 验证孤儿容量。
+        Check(registry.EnableOwnerThreadGuard(), "H10 必须能在拥有者线程启用守卫");
+
+        struct BatchDestroyer : public hgl::Thread
+        {
+            Share incoming[kPerThread];
+            hgl::atom_uint32 destroyed{0};
+
+            bool Execute() override
+            {
+                for (uint32 i = 0; i < kPerThread; ++i)
+                {
+                    {
+                        Share local = static_cast<Share &&>(incoming[i]);
+                    }
+
+                    destroyed.fetch_add(1);
+                }
+
+                return false;
+            }
+        };
+
+        Share shares[kTotal];
+
+        for (uint32 i = 0; i < kTotal; ++i)
+        {
+            if (!Check(registry.Acquire(handle, shares[i]) == HolderAcquireStatus::Ok,
+                       "H10 预设：必须发行全部份额"))
+                return;
+        }
+
+        Check(registry.Count(handle) == kTotal, "H10 前置：全部份额都在世");
+
+        BatchDestroyer workers[kThreads];
+        bool started = true;
+
+        for (uint32 t = 0; t < kThreads; ++t)
+        {
+            for (uint32 i = 0; i < kPerThread; ++i)
+                workers[t].incoming[i] = static_cast<Share &&>(shares[t * kPerThread + i]);
+
+            started = workers[t].Start() && started;
+        }
+
+        Check(started, "H10 越界析构线程必须全部启动");
+
+        uint32 destroyed = 0;
+
+        for (uint32 t = 0; t < kThreads; ++t)
+        {
+            if (!Check(workers[t].Join(30.0), "H10 越界析构线程必须在限时内结束"))
+                workers[t].StopAndJoin(10.0);
+
+            destroyed += workers[t].destroyed.load();
+        }
+
+        Check(destroyed == kTotal, "H10 每份份额都必须真的在越界线程析构");
+
+        // Count 是拥有者线程的收割入口：256 条责任必须全部收回。
+        Check(registry.Count(handle) == 0, "H10 全部跨线程析构后责任必须归零");
+        Check(!registry.HasOrphanOverflow(), "H10 预留容量不得触发溢出保守");
+        Check(registry.OrphanPendingCount() == 0, "H10 收割后不得残留孤儿责任");
+        Check(registry.HasPendingReturn(handle), "H10 最后一份必须留下待交接责任");
+    }
+
+    // ── H11：最后归还钩子失败必须保留责任并可原地重试 ──────────────────────
+    namespace
+    {
+        bool RejectLastReturnHandoff(void *, Handle) noexcept { return false; }
+        bool AcceptLastReturnHandoff(void *, Handle) noexcept { return true; }
+    }
+
+    void TestLastReturnHookFailureRetries()
+    {
+        Registry registry;
+        const Handle handle = MakeHandle(22, 1);
+
+        Share share;
+        Check(registry.Acquire(handle, share) == HolderAcquireStatus::Ok,
+              "H11 前置：取得唯一份额");
+
+        registry.SetLastReturnHook(&RejectLastReturnHandoff, nullptr);
+
+        Check(share.Release() == HolderReleaseStatus::HandoffDeferred,
+              "H11 钩子拒绝时必须返回 HandoffDeferred");
+        Check(share.IsValid(), "H11 钩子拒绝后份额必须仍然有效");
+        Check(registry.Count(handle) == 1, "H11 钩子拒绝后份额计数不得减少");
+        Check(registry.PendingReturnCount() == 1,
+              "H11 钩子拒绝必须保留一份待交接预留（不得重复累加）");
+
+        registry.SetLastReturnHook(&AcceptLastReturnHandoff, nullptr);
+
+        Check(share.Release() == HolderReleaseStatus::ReleasedLast,
+              "H11 恢复后原地重试必须完成最后归还");
+        Check(registry.Count(handle) == 0, "H11 重试成功后份额必须归零");
+        Check(registry.HasPendingReturn(handle), "H11 重试成功后仍须保留待交接责任");
+        Check(registry.PendingReturnCount() == 1, "H11 重试不得重复登记待交接");
+        Check(registry.GetStats().last_return_handoff_ok == 1,
+              "H11 成功交接必须可归因");
+
+        registry.SetLastReturnHook(nullptr, nullptr);
+    }
 }//namespace
 
 int main()
@@ -613,6 +733,8 @@ int main()
     TestOwnerThreadGuard();
     TestForeignThreadDestroyAdopts();
     TestHandoffDuringCloseKeepsResponsibility();
+    TestOrphanCapacityScalesWithShares();
+    TestLastReturnHookFailureRetries();
 
     if (g_failed != 0)
     {
