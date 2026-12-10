@@ -2217,6 +2217,28 @@ static int ScenarioCloseDeviceLostFinalize()
             return 434;
     }
 
+    /* 21e：依赖拆除失败 -> DeviceLostLeaked，不拆设备、不报终态成功 */
+    {
+        FakeCloseHooks hooks;
+        hooks.device_lost            = true;
+        hooks.fail_destroy_dependents = true;
+
+        DeviceCloseReport report;
+        const DeviceCloseStatus status = RunDeviceCloseStateMachine(hooks,policy,report);
+
+        if(!Check(status==DeviceCloseStatus::DeviceLostLeaked,
+                  "依赖拆除失败必须报告 DeviceLostLeaked"))
+            return 435;
+        if(!Check(!report.IsTerminalSuccess(),
+                  "DeviceLostLeaked 不得算终态成功"))
+            return 436;
+        if(!Check(hooks.destroy_dependents==1u && hooks.destroy_device==0u,
+                  "依赖没拆完不得继续拆设备"))
+            return 437;
+        if(!Check(!report.reason.IsEmpty(),"DeviceLostLeaked 必须有原因"))
+            return 438;
+    }
+
     return 0;
 }
 

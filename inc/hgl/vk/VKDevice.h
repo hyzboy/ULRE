@@ -127,11 +127,13 @@ private:
 
 public:
 
+#ifdef _DEBUG
     /**
      * 测试专用：用裸 `VulkanDevAttr` 构造设备实例，不执行任何 Vk 调用。
      * 生产路径必须经 `VulkanDeviceCreater`（它负责真实设备创建与登记）。
      */
     static VulkanDevice *CreateForTesting(VulkanDevAttr *da) { return new VulkanDevice(da); }
+#endif//_DEBUG
 
     virtual ~VulkanDevice();
 

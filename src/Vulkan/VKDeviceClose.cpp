@@ -11,6 +11,7 @@ const char * DeviceCloseStatusName(DeviceCloseStatus status)
     case DeviceCloseStatus::Closed:               return "Closed";
     case DeviceCloseStatus::Blocked:              return "Blocked";
     case DeviceCloseStatus::DeviceLostFinalized:  return "DeviceLostFinalized";
+    case DeviceCloseStatus::DeviceLostLeaked:     return "DeviceLostLeaked";
     case DeviceCloseStatus::Error:                break;
     }
     return "Error";
@@ -175,9 +176,19 @@ namespace
         if(!report.dependents_destroyed)
         {
             if(hooks.DestroyDependents(report))
+            {
                 report.dependents_destroyed = true;
+            }
             else
-                GLogWarning("[CLOSE] device-lost: DestroyDependents incomplete (%s)",report.reason.c_str());
+            {
+                // 依赖树没拆完 ⇒ 绝不能再拆设备（部分拆除会留下悬垂依赖），
+                // 也不能报终态成功：整组上下文保留，明确标注为泄漏。
+                EnsureReason(report,DeviceCloseStageName(report.stage));
+                report.status = DeviceCloseStatus::DeviceLostLeaked;
+                GLogError("[CLOSE] device-lost: DestroyDependents incomplete; context retained (%s)",
+                          report.reason.c_str());
+                return report.status;
+            }
         }
 
         report.stage = DeviceCloseStage::DestroyDevice;

@@ -2269,13 +2269,29 @@ namespace
             return;
         }
 
+        // 非空伪句柄：只为让工厂登记 g_device_map，不执行任何 Vk 调用。
+        attr->device = reinterpret_cast<VkDevice>(static_cast<uintptr_t>(0x1));
+
+        const VkDevice fake_device = attr->device;
+
         VulkanDevice *device = VulkanDevice::CreateForTesting(attr);
+
+        if (!Check(VulkanDevice::FromDevice(fake_device) == device,
+                   "G3 前置：伪句柄必须已登记设备表"))
+        {
+            attr->device = VK_NULL_HANDLE;
+            delete device;
+            delete attr;
+            return;
+        }
 
         ResourceUseIndexAccess lease = attr->AcquireUseIndex();
 
         if (!Check(lease.IsValid(), "G3 前置：必须取得访问租约"))
         {
+            attr->device = VK_NULL_HANDLE;
             delete device;
+            delete attr;
             return;
         }
 
@@ -2287,8 +2303,15 @@ namespace
         Check(attr->UseIndexAccessCount() == 1u, "G3 析构后租约必须仍被如实计数");
         Check(lease.IsValid(), "G3 析构后租约必须仍然可用");
 
+        // 包装器已析构：设备表不得再指向它，否则 FromDevice 返回悬垂指针。
+        Check(VulkanDevice::FromDevice(fake_device) == nullptr,
+              "G3 析构后设备表必须摘除指向已释放包装器的条目");
+
         // 门已关闭：新租约必须被拒绝，不能让析构后重新开放准入。
         Check(!attr->AcquireUseIndex().IsValid(), "G3 析构后新租约必须被拒绝");
+
+        // 伪句柄不得进入兜底 Vk 拆除。
+        attr->device = VK_NULL_HANDLE;
 
         lease.Reset();
 

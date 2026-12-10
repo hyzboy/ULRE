@@ -121,6 +121,12 @@ VulkanDevice::~VulkanDevice()
                     "保留依赖、tracker、VkDevice 与 VulkanDevAttr，不做任何部分拆除",
                   static_cast<unsigned long long>(attr?attr->device_generation:0ull),
                   attr->UseIndexAccessCount(),attr->UseIndexInFlightQueries());
+
+        // 包装器本身已经被析构：设备表必须立刻摘掉，否则 FromDevice 会返回
+        // 指向已释放包装器的悬垂指针（attr/VkDevice 被刻意保活时尤其危险）。
+        // 被保留的 attr 以后若再进 CloseVkObjects，命令池 UntrackObject 会因
+        // 找不到 owner 而跳过 —— 只影响泄漏归因，不影响 Vk 调用安全。
+        EraseDeviceMapEntry(this);
         return;
     }
 

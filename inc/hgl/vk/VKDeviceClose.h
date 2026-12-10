@@ -16,8 +16,8 @@ namespace hgl::graph{
  *    RunDeviceCloseStateMachine() 只做「按权威次序推进 + 判定能否继续」，
  *    不触碰任何 Vk 句柄，因此可在纯 CPU 台架中注入假副作用完整覆盖
  *    超时 / 错误 / 设备丢失 / 重试成功 四类路径。
- * 3. Blocked 与 DeviceLostFinalized 是出口，不是静默行为：两者都会在
- *    DeviceCloseReport 里带上阶段、身份与 tracker 采样依据。
+ * 3. Blocked / DeviceLostFinalized / DeviceLostLeaked 都是出口，不是静默行为：
+ *    都会在 DeviceCloseReport 里带上阶段、身份与 tracker 采样依据。
  */
 
 /// 关闭仲裁的终态。
@@ -27,6 +27,8 @@ enum class DeviceCloseStatus:uint8_t
     Blocked,                ///< 存在无法判定的证据：关闭被推迟，未销毁任何东西。
     DeviceLostFinalized,    ///< 设备已丢失：跳过静默点，走终态出口释放。
     Error,                  ///< 阶段失败且非设备丢失：保持依赖树，交由调用方决策。
+    DeviceLostLeaked,       ///< 设备已丢失且 CPU 索引已排空，但依赖树拆除未完成：
+                            ///< 整组上下文保留；**不是**终态成功，不得据此宣称已释放。
 };
 
 /// 关闭序列中的阶段（§3.1 权威次序）。
@@ -393,7 +395,10 @@ RingTeardownVerdict EvaluateRingTeardown(uint32_t registered_rings,uint32_t tota
  * 语义：
  * - 依次执行各阶段；任一阶段失败：
  *   * 若已确认设备丢失且 policy.finalize_on_device_lost 为真，走终态出口
- *     （显式销毁依赖 + DestroyDevice()），返回 DeviceLostFinalized；
+ *     （先排空 CPU 索引，再显式销毁依赖 + DestroyDeviceOnLost()）：
+ *     - 全部成功 ⇒ DeviceLostFinalized；
+ *     - 索引未排空 ⇒ Blocked（保留上下文，可重试）；
+ *     - 依赖拆除失败 ⇒ DeviceLostLeaked（保留上下文，设备/依赖都不再拆）；
  *   * 若失败发生在 DrainSubmitted 或 DrainUseIndex，返回 Blocked（可重试）；
  *   * 其余返回 Error。
  * - `DrainUseIndex` 位于 DestroyDependents 之前：索引仍有访问者时**任何**
