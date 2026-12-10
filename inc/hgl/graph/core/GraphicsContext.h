@@ -31,6 +31,7 @@
 #include <hgl/graph/asset/ModelAsset.h>
 #include <hgl/graph/asset/MaterialDataBlockRegistry.h>
 #include <hgl/vk/VertexBufferAllocator.h>
+#include <hgl/core/ResourceHolderRights.h>
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/graph/core/CredentialRetireBook.h>
 
@@ -168,6 +169,14 @@ namespace hgl::graph
          */
         BufferSlotMap buffer_slots_;
         bool buffer_slots_ready_ = false;
+
+        /**
+         * Buffer 共享使用权益注册表（C02 buffer-shares）。**非拥有者不可替代**：
+         * 它只登记「谁还在用」，不拥有载荷、不销毁、也不是完成证据；实际销毁仍由
+         * `buffer_retire_ring_` 与提交凭据裁决。声明在环之前 ⇒ 逆序析构时比环活得久，
+         * 环内若仍留有指向份额的查询也不会摸到已析构的注册表。
+         */
+        ResourceHolderRegistry<BufferTag> buffer_holders_;
 
         /**
          * IBO 退休基座（rhp-buffer-retire）。**声明顺序即寿命顺序**：环与队列都

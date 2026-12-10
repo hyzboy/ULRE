@@ -6,7 +6,8 @@
 #include<hgl/vk/VKFormat.h>
 
 namespace hgl::graph{
-GeometryDataBuffer::GeometryDataBuffer(const uint32_t c,IndexBuffer *ib,VertexDataManager *_vdm)
+GeometryDataBuffer::GeometryDataBuffer(const uint32_t c,IndexBuffer *ib,VertexDataManager *_vdm,
+                                       BufferHandle _ibo_handle)
 {
     vab_count=c;
 
@@ -15,6 +16,7 @@ GeometryDataBuffer::GeometryDataBuffer(const uint32_t c,IndexBuffer *ib,VertexDa
     vab_semantic=zero_new<VertexSemantic>(vab_count);
 
     ibo=ib;
+    ibo_handle=_ibo_handle;
     vdm=_vdm;
 }
 
@@ -83,7 +85,8 @@ Primitive *DirectCreatePrimitive(Geometry *geom,ShaderProgram *material,Pipeline
     const GeometryVertexFormat &gvf=geom->GetGeometryVertexFormat();
     const uint32_t attr_count=gvf.GetCount();
 
-    GeometryDataBuffer *geom_data_buffer=new GeometryDataBuffer(attr_count,geom->GetIBO(),geom->GetVDM());
+    GeometryDataBuffer *geom_data_buffer=new GeometryDataBuffer(attr_count,geom->GetIBO(),geom->GetVDM(),
+                                                                geom->GetIBOHandle());
     // S2：行号会进 GPU 表，只认「已发布」状态（不变量 I1）。
     geom_data_buffer->geometry_id = geom->GetPublishedGeometryID();
 
@@ -120,6 +123,7 @@ bool GeometryDataBuffer::Update(const Geometry *geom)
 
     geometry_id = geom->GetPublishedGeometryID();
     ibo=geom->GetIBO();
+    ibo_handle=geom->GetIBOHandle();   // 同址重建后句柄代际不同，比较不会误判为同一缓冲
     vdm=geom->GetVDM();
 
     for(uint i=0;i<vab_count;i++)

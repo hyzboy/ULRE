@@ -770,6 +770,11 @@ IndexBuffer *Geometry::GetIBO()const
     return geometry_data->GetIBO();
 }
 
+BufferHandle Geometry::GetIBOHandle()const
+{
+    return geometry_data ? geometry_data->GetIBOHandle() : BufferHandle();
+}
+
 const uint32_t Geometry::GetFirstIndex()const
 {
     return geometry_data->GetFirstIndex();

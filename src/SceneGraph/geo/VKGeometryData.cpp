@@ -4,6 +4,7 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/graph/geo/VertexDataManager.h>
 #include<hgl/graph/module/BufferManager.h>
+#include<hgl/core/ResourceHolderRights.h>
 
 namespace hgl::graph{
 
@@ -242,6 +243,7 @@ namespace
 
         BufferHandle ibo_handle;    ///<IBO 的拥有句柄（所有权在 BufferManager 的句柄表里）
         BufferBorrow ibo_borrow;    ///<带租约借用，保证基类的观察指针不悬空
+        ResourceHolderShare<BufferTag> ibo_share; ///<共享使用权益：仍在用 ⇒ 不得全局退休
 
     public:
 
@@ -283,10 +285,22 @@ namespace
             if(!ibo_handle.IsValid())
                 return(nullptr);
 
+            // 已挂共享权益注册表时，没有份额就不得认为「这块缓冲可以被全局退休」：
+            // 取得失败 ⇒ 撤销本次创建，而不是留一个无法被准入保护的句柄。
+            if(buffer_manager->GetBufferHolders()
+               &&!buffer_manager->AcquireBufferShare(ibo_handle,ibo_share))
+            {
+                buffer_manager->ReleaseIBO(ibo_handle);
+                ibo_handle=BufferHandle();
+                return(nullptr);
+            }
+
             ibo_borrow=buffer_manager->BorrowIBO(ibo_handle);
 
             return static_cast<IndexBuffer *>(ibo_borrow.Get());
         }
+
+        BufferHandle GetIBOHandle()const override{return ibo_handle;}
 
         /// 先归还借用再请求释放：次序颠倒会让 ReleaseSlot 只置失效并推迟销毁，
         /// 而基类的观察指针会在借用仍有效时被当成已销毁 —— 这正是要消除的缺陷。
@@ -297,6 +311,11 @@ namespace
         void DestroyIBO() override
         {
             ibo_borrow.Reset();
+
+            // 顺序即语义：先归还份额（关闭「仍在用」），再请求释放；份额最后一份的
+            // 归还只会留下待交接记录，真正的销毁仍由退休环与提交凭据裁决。
+            if(ibo_share.IsValid())
+                ibo_share.Release();
 
             if(buffer_manager && ibo_handle.IsValid())
             {

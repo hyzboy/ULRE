@@ -3762,6 +3762,98 @@ namespace
               "BO-37 必须在 job 封口后才允许 Finalize");
     }
 
+    // ── BO-38：Buffer 共享使用权益（C02 buffer-shares）───────────────────
+    //
+    // 份额回答的是「谁还在用」，不是「能不能销毁」：它只给全局退休加准入。
+    // 行为面在生产的 `ResourceHolderRegistry<BufferTag>` 上判定；接线面钉住
+    // BufferManager 的六个退休/释放入口都先看份额、几何 BM 路径确实持份额，
+    // 以及 Primitive 的 IBO 比较改用带代际的托管句柄。
+    void TestBufferHolderSharesContract()
+    {
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 7), "BO-38 域必须登记成功");
+
+        int         destroyed = 0;
+        FakeBuffer *payload   = new FakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle h  = Register(map, payload);
+        Check(h.IsValid(), "BO-38 载荷必须登记成功");
+
+        ResourceHolderRegistry<BufferTag> holders;
+        ResourceHolderShare<BufferTag>    first, second;
+
+        Check(holders.Count(h) == 0u, "BO-38 未发行时份额必须为 0（未接线的旧行为）");
+        Check(holders.Acquire(h, first) == HolderAcquireStatus::Ok,
+              "BO-38 第一份份额必须发行成功");
+        Check(holders.Acquire(h, second) == HolderAcquireStatus::Ok,
+              "BO-38 同一身份的份额必须可独立发行（不是全局单例）");
+        Check(holders.Count(h) == 2u, "BO-38 在世份额数必须如实累加");
+
+        Check(BufferRetirementBlockedByShares(&holders, h),
+              "BO-38 有份额时全局退休准入必须被挡下");
+        Check(!BufferRetirementBlockedByShares(nullptr, h),
+              "BO-38 未挂注册表（旧行为）不得阻塞退休");
+
+        Check(first.Release() == HolderReleaseStatus::Released,
+              "BO-38 非最后一份归还只报告 Released，不得宣告身份已归零");
+        Check(holders.Count(h) == 1u, "BO-38 归还一份后仍有在世份额");
+        Check(BufferRetirementBlockedByShares(&holders, h),
+              "BO-38 仍有份额 ⇒ 全局退休准入必须继续被挡下");
+
+        Check(second.Release() == HolderReleaseStatus::ReleasedLast,
+              "BO-38 最后一份归还必须报告 ReleasedLast");
+        Check(holders.Count(h) == 0u, "BO-38 最后一份归还后份额归零");
+        Check(!BufferRetirementBlockedByShares(&holders, h),
+              "BO-38 份额归零后准入放开（是否销毁仍由退休环裁决）");
+        Check(map.IsAlive(h), "BO-38 份额归零不等于身份失效（退休仍由管理器裁决）");
+        Check(destroyed == 0, "BO-38 份额归零绝不等于销毁载荷");
+
+        Check(holders.Count(BufferHandle()) == 0u, "BO-38 无效句柄不得有份额");
+
+        AnsiString bm_hdr, bm_src, ctx_hdr, ctx_src, geo_src, gdb_hdr, prim_src;
+        if (!ReadSource(OS_TEXT("inc/hgl/graph/module/BufferManager.h"), bm_hdr) ||
+            !ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src) ||
+            !ReadSource(OS_TEXT("inc/hgl/graph/core/GraphicsContext.h"), ctx_hdr) ||
+            !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx_src) ||
+            !ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometryData.cpp"), geo_src) ||
+            !ReadSource(OS_TEXT("inc/hgl/graph/mesh/GeometryDataBuffer.h"), gdb_hdr) ||
+            !ReadSource(OS_TEXT("src/SceneGraph/mesh/Primitive.cpp"), prim_src))
+        {
+            Check(false, "BO-38 必须能读到 Buffer 份额接线源码（请从仓库根运行）");
+            return;
+        }
+
+        Check(strstr(bm_hdr.c_str(), "SetBufferHolders(ResourceHolderRegistry<BufferTag> *holders)") != nullptr,
+              "BO-38 BufferManager 必须能挂接份额注册表（非拥有）");
+        Check(strstr(bm_hdr.c_str(), "bool AcquireBufferShare(") != nullptr
+                  && strstr(bm_hdr.c_str(), "bool HasLiveBufferShares(") != nullptr,
+              "BO-38 BufferManager 必须暴露发行与准入查询两个入口");
+        Check(CountOccurrences(bm_src, "if (HasLiveBufferShares(handle))") == 6,
+              "BO-38 IBO/VAB/DeviceBuffer 的 Release 与 Retire 六个入口都必须先看份额");
+
+        Check(strstr(ctx_hdr.c_str(), "ResourceHolderRegistry<BufferTag> buffer_holders_;") != nullptr,
+              "BO-38 份额注册表必须是上下文的寿命成员（不随模块析构）");
+        Check(strstr(ctx_src.c_str(), "buffer_manager->SetBufferHolders(&buffer_holders_);") != nullptr,
+              "BO-38 生产初始化必须把注册表挂接给 BufferManager");
+        Check(strstr(ctx_src.c_str(), "buffer_slots_.PeekCloseBlockers(&resource_dependency_graph_)") != nullptr,
+              "BO-38 Buffer 关闭普查必须把跨域依赖图纳入（仍只读、不改变任何状态）");
+
+        Check(strstr(geo_src.c_str(), "AcquireBufferShare(ibo_handle,ibo_share)") != nullptr,
+              "BO-38 几何 BM 路径必须在建出 IBO 后取得份额");
+        Check(OrderedBefore(geo_src, "ibo_share.Release();", "if(buffer_manager && ibo_handle.IsValid())"),
+              "BO-38 必须先归还份额再请求释放（次序颠倒会被自身份额挡下）");
+        Check(strstr(geo_src.c_str(), "GetIBOHandle()const override{return ibo_handle;}") != nullptr,
+              "BO-38 几何必须把托管句柄暴露出来（不由裸指针反推）");
+
+        Check(strstr(gdb_hdr.c_str(), "BufferHandle        ibo_handle;") != nullptr,
+              "BO-38 Primitive 侧必须持有托管 IBO 句柄");
+        Check(strstr(gdb_hdr.c_str(), "ibo_handle == other.ibo_handle") != nullptr,
+              "BO-38 两侧都有句柄时比较必须以句柄为准（同址重建不得误判相等）");
+        Check(strstr(prim_src.c_str(), "geom->GetIBOHandle()") != nullptr,
+              "BO-38 构造 GeometryDataBuffer 时必须传入托管句柄");
+        Check(strstr(prim_src.c_str(), "ibo_handle=geom->GetIBOHandle();") != nullptr,
+              "BO-38 Update 刷新观察指针时必须同步刷新托管句柄");
+    }
+
 }//namespace
 
 int main()
@@ -3782,6 +3874,7 @@ int main()
     TestTransferCapabilityContract();
     TestBufferUploadEvidenceContract();
     TestBufferRetireContract();
+    TestBufferHolderSharesContract();
     TestBindingIdentityFollowsLivenessToken();
     TestFactoryPurityContract();
     TestSelfValidatingAccessValues();

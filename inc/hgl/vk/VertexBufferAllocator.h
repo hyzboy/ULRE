@@ -6,6 +6,7 @@
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/core/ResourceBorrow.h>
+#include<hgl/core/ResourceHolderRights.h>
 #include<hgl/type/String.h>
 #include<cstdint>
 #include<source_location>
@@ -26,6 +27,19 @@ namespace hgl::graph
      */
     using BufferSlotMap = GenerationalSlotMap<BufferTag, BufferOwner>;
     using BufferBorrow  = ResourceBorrow<BufferTag, BufferOwner>;
+
+    /**
+     * 全局退休的份额准入：仍有在世共享份额 ⇒ 不得整体退休。
+     *
+     * 只回答问题「还有人在用吗」。份额不是完成证明、不是借用租约、也不是销毁
+     * 授权；清零只说明准入放开，真正能否销毁仍由退休环的借用计数与提交凭据裁决。
+     * 未挂注册表（旧行为）一律不阻塞。
+     */
+    inline bool BufferRetirementBlockedByShares(const ResourceHolderRegistry<BufferTag> *holders,
+                                               const BufferHandle handle) noexcept
+    {
+        return holders && handle.IsValid() && holders->Count(handle) != 0;
+    }
 
     /**
      * 缓冲登记事务的**唯一实现**：把已创建的载荷提交进 Buffer 句柄表，并把提交成功的

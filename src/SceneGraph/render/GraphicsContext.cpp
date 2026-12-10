@@ -437,6 +437,7 @@ namespace hgl::graph
 
             buffer_manager->SetBufferSlots(&buffer_slots_);
             buffer_manager->SetBufferRetireRing(&buffer_retire_ring_);
+            buffer_manager->SetBufferHolders(&buffer_holders_);
             buffer_slots_ready_ = true;
         }
 
@@ -739,8 +740,11 @@ namespace hgl::graph
         // 域在 Initialize 里才分配：初始化没走到那一步的上下文没有 Buffer 域，
         // 既不该报占用，也不该被算成一个「活着的域」。
         const bool buffer_domain_bound = buffer_slots_.GetDomain() != 0;
+        // 依赖图不是第二权威：它只让「指向 Buffer 域的在世租约/入边」进入同一份普查。
+        // 未绑定图的上下文（初始化早期失败）保持旧行为，不凭空声称没有依赖者。
         const BufferSlotMap::CloseBlockers buffer_blockers =
-            buffer_domain_bound ? buffer_slots_.PeekCloseBlockers() : BufferSlotMap::CloseBlockers();
+            buffer_domain_bound ? buffer_slots_.PeekCloseBlockers(&resource_dependency_graph_)
+                                : BufferSlotMap::CloseBlockers();
 
         out.borrow_slots          += buffer_blockers.borrow_slots;
         out.pending_release_tasks += buffer_blockers.pending_release_tasks;

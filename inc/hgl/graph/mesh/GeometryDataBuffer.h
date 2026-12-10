@@ -2,6 +2,7 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKVertexInputFormat.h>
+#include<hgl/core/ResourceHandle.h>
 
 namespace hgl::graph{
 
@@ -25,11 +26,22 @@ struct GeometryDataBuffer
 
     IndexBuffer *       ibo;
 
+    /**
+     * IBO 的托管访问身份（`BufferTag` 粒度）。与 `ibo` 裸指针同时存在，用途不同：
+     * 裸指针只用于立即取值；比较与「还是不是同一块缓冲」必须优先用句柄 ——
+     * 指针地址可能被复用，句柄含代际，不会把同址重建的新缓冲认成旧缓冲。
+     *
+     * VDM / device 直连等非托管路径没有句柄，此时保持无效并退回指针比较；
+     * 绝不能由裸指针反推句柄，也不能假设它与本体 `BufferObjectHandle` 相等。
+     */
+    BufferHandle        ibo_handle;
+
     VertexDataManager * vdm;             //只是用来区分和比较的，不实际使用
 
 public:
 
-    GeometryDataBuffer(const uint32_t,IndexBuffer *,VertexDataManager *_v=nullptr);
+    GeometryDataBuffer(const uint32_t,IndexBuffer *,VertexDataManager *_v=nullptr,
+                       BufferHandle _ibo_handle=BufferHandle());
     ~GeometryDataBuffer();
 
     std::strong_ordering operator<=>(const GeometryDataBuffer &geom_data_buffer)const
@@ -61,6 +73,21 @@ public:
         // Compare vab_offset arrays
         if(auto cmp = mem_compare(vab_offset, geom_data_buffer.vab_offset, vab_count); cmp != 0)
             return cmp <=> 0;
+
+        // 两侧都有托管身份 ⇒ 以句柄为准；代际不同即不同缓冲，哪怕地址相同。
+        if(ibo_handle.IsValid() && geom_data_buffer.ibo_handle.IsValid())
+        {
+            if(ibo_handle.Index() != geom_data_buffer.ibo_handle.Index())
+                return ibo_handle.Index() < geom_data_buffer.ibo_handle.Index()
+                       ? std::strong_ordering::less : std::strong_ordering::greater;
+
+            if(ibo_handle.Generation() != geom_data_buffer.ibo_handle.Generation())
+                return ibo_handle.Generation() < geom_data_buffer.ibo_handle.Generation()
+                       ? std::strong_ordering::less : std::strong_ordering::greater;
+
+            return std::strong_ordering::equal;
+        }
+
         // Compare ibo pointers
         return ibo <=> geom_data_buffer.ibo;
     }
@@ -91,6 +118,11 @@ public:
         // 比较 vab_offset 数组
         if(mem_compare(vab_offset, other.vab_offset, vab_count) != 0)
             return false;
+
+        // 两侧都有托管身份 ⇒ 句柄比较；否则退回观察指针（非托管路径）。
+        if(ibo_handle.IsValid() && other.ibo_handle.IsValid())
+            return ibo_handle == other.ibo_handle;
+
         // 比较 ibo 指针
         if(ibo != other.ibo)
             return false;

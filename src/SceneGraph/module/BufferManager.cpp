@@ -162,6 +162,14 @@ BufferSlotMap::ReleaseResult BufferManager::ReleaseIBO(BufferHandle handle)
     if (!buffer_slots || !buffer_retire_ring)
         return BufferSlotMap::ReleaseResult::Failed;
 
+    if (HasLiveBufferShares(handle))
+    {
+        // 仍有人持份额：这不是「可以销毁」。拒绝且一字未改，也不 park ——
+        // 份额归还会给出后续真实事件，park 只会让簿里堆满暂时无法受理的请求。
+        GLogWarning("[BufferManager::ReleaseIBO] refused: live holder shares remain; handle kept.");
+        return BufferSlotMap::ReleaseResult::Failed;
+    }
+
     VulkanDevice *device = GetDevice();
     const bool quiesce_proven = device && device->IsQuiesceProven();
 
@@ -197,6 +205,9 @@ BufferRetireRing::RetireResult BufferManager::RetireIBO(BufferHandle handle,
     if (!buffer_retire_ring)
         return BufferRetireRing::RetireResult::RejectedQueue;
 
+    if (HasLiveBufferShares(handle))
+        return BufferRetireRing::RetireResult::RejectedDependents;
+
     return buffer_retire_ring->RetireDetailed(handle, token, reason);
 }
 
@@ -204,6 +215,11 @@ uint32 BufferManager::PumpIBORetirement(const SubmissionCompletionOracle *oracle
 {
     if (!buffer_retire_ring)
         return 0;
+
+    // 份额已归还、身份也已被证明失效的待交接记录不再承担任何责任：顺手清掉，
+    // 避免长期占用注册表容量（容量满会让后续 Acquire 失败）。
+    if (buffer_holders)
+        buffer_holders->ReapStalePendingReturns();
 
     const int released = buffer_retire_ring->Pump(oracle);
 
@@ -223,6 +239,25 @@ uint32 BufferManager::WaitingIBOBorrowCount() const
 BufferRetireRing::Stats BufferManager::GetIBORetireStats() const
 {
     return buffer_retire_ring ? buffer_retire_ring->GetStats() : BufferRetireRing::Stats();
+}
+
+// ── 共享使用权益（阶段 C02 buffer-shares）──────────────────────────────────
+//
+// 份额只表达「谁还在用」，不拥有载荷、不销毁、也不是完成证据。它在这里唯一的作用
+// 是给**全局退休**加一道准入：仍有人在用的缓冲不得因为某一次 Release/Retire 请求
+// 就整体退休。真正能否物理销毁仍由退休环的借用计数与提交凭据裁决。
+
+bool BufferManager::AcquireBufferShare(BufferHandle handle, ResourceHolderShare<BufferTag> &out_share)
+{
+    if (!buffer_holders || !handle.IsValid())
+        return false;
+
+    return buffer_holders->Acquire(handle, out_share) == HolderAcquireStatus::Ok;
+}
+
+bool BufferManager::HasLiveBufferShares(BufferHandle handle) const
+{
+    return BufferRetirementBlockedByShares(buffer_holders, handle);
 }
 
 // ── VAB 句柄入口（与 IBO 共用同一张表和同一个退休环）─────────────────────
@@ -247,6 +282,12 @@ BufferSlotMap::ReleaseResult BufferManager::ReleaseVAB(BufferHandle handle)
 {
     if (!buffer_slots || !buffer_retire_ring)
         return BufferSlotMap::ReleaseResult::Failed;
+
+    if (HasLiveBufferShares(handle))
+    {
+        GLogWarning("[BufferManager::ReleaseVAB] refused: live holder shares remain; handle kept.");
+        return BufferSlotMap::ReleaseResult::Failed;
+    }
 
     VulkanDevice *device = GetDevice();
     const bool quiesce_proven = device && device->IsQuiesceProven();
@@ -279,6 +320,9 @@ BufferRetireRing::RetireResult BufferManager::RetireVAB(BufferHandle handle,
     if (!buffer_retire_ring)
         return BufferRetireRing::RetireResult::RejectedQueue;
 
+    if (HasLiveBufferShares(handle))
+        return BufferRetireRing::RetireResult::RejectedDependents;
+
     return buffer_retire_ring->RetireDetailed(handle, token, reason);
 }
 
@@ -304,6 +348,12 @@ BufferSlotMap::ReleaseResult BufferManager::ReleaseDeviceBuffer(BufferHandle han
 {
     if (!buffer_slots || !buffer_retire_ring)
         return BufferSlotMap::ReleaseResult::Failed;
+
+    if (HasLiveBufferShares(handle))
+    {
+        GLogWarning("[BufferManager::ReleaseDeviceBuffer] refused: live holder shares remain; handle kept.");
+        return BufferSlotMap::ReleaseResult::Failed;
+    }
 
     VulkanDevice *device = GetDevice();
     const bool quiesce_proven = device && device->IsQuiesceProven();
@@ -335,6 +385,9 @@ BufferRetireRing::RetireResult BufferManager::RetireDeviceBuffer(BufferHandle ha
 {
     if (!buffer_retire_ring)
         return BufferRetireRing::RetireResult::RejectedQueue;
+
+    if (HasLiveBufferShares(handle))
+        return BufferRetireRing::RetireResult::RejectedDependents;
 
     return buffer_retire_ring->RetireDetailed(handle, token, reason);
 }

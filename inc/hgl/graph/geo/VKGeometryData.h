@@ -3,6 +3,7 @@
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/buffer/BufferMemory.h>
+#include<hgl/core/ResourceHandle.h>
 #include<hgl/graph/geo/GeometryVertexFormat.h>
 #include <vector>
 
@@ -76,6 +77,16 @@ public:
             IndexBuffer *   InitIBO         (const int index_count,IndexType it,const AnsiString &name="IBO");
             IndexBuffer *   GetIBO          (){return ibo;}
             uint32_t        GetIndexCount   ()const{return index_count;}
+
+            /**
+             * 本 IBO 的托管句柄（没有托管身份时返回无效句柄）。
+             *
+             * 基类只观察裸指针；句柄是 `BufferTag` 粒度的访问身份，与本体
+             * `BufferObjectHandle` 不是同一个东西，也不能由裸指针反推。派生类
+             * 若通过句柄表持有所有权就覆写本方法，原始观察指针与托管身份因此
+             * 能同时被表达，而不用假设二者数值相等。
+             */
+            virtual BufferHandle GetIBOHandle()const{return BufferHandle();}
 
     virtual int32_t         GetVertexOffset ()const=0;                      ///<取得顶点偏移(注意是顶点不是字节)
     virtual uint32_t        GetFirstIndex   ()const=0;                      ///<取得第一个索引

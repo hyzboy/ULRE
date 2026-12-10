@@ -2,6 +2,7 @@
 
 #include<hgl/graph/module/GraphModule.h>
 #include<hgl/graph/core/CredentialRetireBook.h>
+#include<hgl/core/ResourceHolderRights.h>
 #include<hgl/vk/VertexBufferAllocator.h>
 #include<hgl/vk/ResourceRetirementRing.h>
 #include<hgl/vk/VKDevice.h>
@@ -35,6 +36,11 @@ private:
     /// `ReleaseXXX` 拒绝分支保持接线前行为（只拒绝，不留待办）。
     CredentialRetireBook *credential_retire_book = nullptr;
 
+    /// 共享使用权益注册表。**非拥有**：归 `GraphicsContext` 的值成员，寿命长于本模块。
+    /// 为空 ⇒ 不启用份额准入（接线前行为）。注册表只登记「谁还在用」，不是第二销毁
+    /// 权威；份额计数不代替借用与提交证据。
+    ResourceHolderRegistry<BufferTag> *buffer_holders = nullptr;
+
     // TODO: Split into specialized sub-managers (UBO/SSBO/VBO/IBO) while keeping BufferManager as the single entry point.
 
 private:
@@ -59,6 +65,17 @@ public: //Release
     /// 由 `GraphicsContext` 挂接凭据退休请求簿（簿归上下文所有）。
     void SetCredentialRetireBook(CredentialRetireBook *book) { credential_retire_book = book; }
     CredentialRetireBook *GetCredentialRetireBook() const { return credential_retire_book; }
+
+    /// 由 `GraphicsContext` 挂接共享权益注册表（表归上下文所有）。
+    void SetBufferHolders(ResourceHolderRegistry<BufferTag> *holders) { buffer_holders = holders; }
+    ResourceHolderRegistry<BufferTag> *GetBufferHolders() const { return buffer_holders; }
+
+    /// 发行一份共享使用权益。未挂注册表 / 句柄无效 / 容量不足 / 身份已待交接 ⇒ false，
+    /// 不改变任何计数（out_share 保持原状）。
+    bool AcquireBufferShare(BufferHandle handle, ResourceHolderShare<BufferTag> &out_share);
+
+    /// 该身份是否仍有在世份额（全局退休的准入判据）。未挂注册表 ⇒ false。
+    bool HasLiveBufferShares(BufferHandle handle) const;
 
     // ── VertexBufferAllocator（下层契约；见 inc/hgl/vk/VertexBufferAllocator.h）──
     // 方法名刻意与既有 CreateVAB/CreateIBO/Release 区分：本类同时继承 GraphModule

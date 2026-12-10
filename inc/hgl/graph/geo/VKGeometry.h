@@ -5,6 +5,7 @@
 #include<hgl/vk/VK.h>
 #include<hgl/log/Log.h>
 #include<hgl/graph/geo/GeometryVertexFormat.h>
+#include<hgl/core/ResourceHandle.h>
 #include<hgl/graph/geo/MeshletGeometryData.h>
 
 namespace hgl::graph{
@@ -219,8 +220,9 @@ public:
 
     const   int32_t         GetVertexOffset ()const;                        ///<取得顶点偏移(注意是顶点不是字节)
 
-    const   uint32_t        GetIndexCount   ()const;
+    const uint32_t        GetIndexCount   ()const;
             IndexBuffer *   GetIBO          ()const;
+            BufferHandle    GetIBOHandle    ()const;                          ///<托管句柄（无托管身份 ⇒ 无效）
     const   uint32_t        GetFirstIndex   ()const;                        ///<取得第一个索引
     const   GeometryVertexFormat &GetGeometryVertexFormat()const;
 

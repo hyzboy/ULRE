@@ -49,6 +49,7 @@ public:
             VAB *               GetVAB              (const int index)const{return geometry->GetVAB(index);}
             VAB *               GetVAB              (const VertexSemantic semantic)const{return geometry->GetVAB(semantic);}
             IndexBuffer *       GetIBO              (){return geometry->GetIBO();}
+            BufferHandle        GetIBOHandle        (){return geometry->GetIBOHandle();}
 
     virtual bool                UpdateGeometry      ();     ///<更新Geometry,一般用于Geometry改变数据后需要通知Mesh的情况
 
