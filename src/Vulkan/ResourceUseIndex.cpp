@@ -42,6 +42,72 @@ namespace hgl::graph
         return -1;
     }
 
+    int ResourceUseIndex::FindSetRef(const ResourceUseSet *set) const noexcept
+    {
+        if (!set)
+            return -1;
+
+        for (int i = 0; i < set_refs.GetCount(); ++i)
+        {
+            if (set_refs[i].set == set)
+                return i;
+        }
+
+        return -1;
+    }
+
+    bool ResourceUseIndex::AddSetRefLocked(const ResourceUseSet *set) const noexcept
+    {
+        if (!set)
+            return false;
+
+        const int index = FindSetRef(set);
+
+        if (index >= 0)
+        {
+            ++set_refs[index].refs;
+            return true;
+        }
+
+        try
+        {
+            set_refs.Reserve(set_refs.GetCount() + 1);
+
+            SetRef ref;
+            ref.set  = set;
+            ref.refs = 1;
+
+            if (set_refs.Add(ref) < 0)
+                return false;
+        }
+        catch (...)
+        {
+            return false;
+        }
+
+        return true;
+    }
+
+    void ResourceUseIndex::RemoveSetRefLocked(const ResourceUseSet *set) const noexcept
+    {
+        const int index = FindSetRef(set);
+
+        if (index < 0)
+            return;
+
+        if (set_refs[index].refs > 0)
+            --set_refs[index].refs;
+
+        if (set_refs[index].refs == 0)
+            ref_cond.Broadcast();
+    }
+
+    void ResourceUseIndex::DropSetRef(const ResourceUseSet *set) const noexcept
+    {
+        hgl::MutexLock guard(&lock);
+        RemoveSetRefLocked(set);
+    }
+
     void ResourceUseIndex::MarkUnprovenLocked(const ResourceIdentity &key) noexcept
     {
         if (FindUnproven(key) >= 0)
@@ -161,6 +227,41 @@ namespace hgl::graph
         stats.live_entries = static_cast<uint32>(entries.GetCount());
     }
 
+    void ResourceUseIndex::DetachSetAndWait(const ResourceUseSet *set)
+    {
+        if (!set)
+            return;
+
+        hgl::MutexLock guard(&lock);
+
+        for (int i = entries.GetCount() - 1; i >= 0; --i)
+        {
+            if (entries[i].set != set)
+                continue;
+
+            entries.Delete(i, 1);
+            ++stats.unregistered;
+        }
+
+        stats.live_entries = static_cast<uint32>(entries.GetCount());
+
+        // 等待所有在飞查询退出。查询释放引用时会通知；等待期间本锁被原子释放。
+        for (;;)
+        {
+            const int index = FindSetRef(set);
+
+            if (index < 0 || set_refs[index].refs == 0)
+                break;
+
+            ref_cond.Wait(&lock);
+        }
+
+        const int index = FindSetRef(set);
+
+        if (index >= 0)
+            set_refs.Delete(index, 1);
+    }
+
     bool ResourceUseIndex::DeclareFullCoverage(const ResourceIdentity &key)
     {
         if (!IsUsableResourceIdentity(key))
@@ -262,6 +363,8 @@ namespace hgl::graph
                 return out.verdict;
             }
 
+            bool ref_failed = false;
+
             for (int i = 0; i < entries.GetCount(); ++i)
             {
                 if (!(entries[i].key == key))
@@ -270,15 +373,28 @@ namespace hgl::graph
                 ++total_matched;
 
                 if (snapshot_count < kSnapshotLimit)
+                {
+                    // 引用在锁内取得：集合析构会先摘登记、再等这些引用归零，
+                    // 因此释放索引锁后解引用快照是安全的。
+                    if (!AddSetRefLocked(entries[i].set))
+                    {
+                        ref_failed = true;
+                        break;
+                    }
+
                     snapshot[snapshot_count++] = entries[i].set;
+                }
             }
 
-            if (total_matched > kSnapshotLimit)
+            if (ref_failed || total_matched > kSnapshotLimit)
             {
+                for (int i = 0; i < snapshot_count; ++i)
+                    RemoveSetRefLocked(snapshot[i]);
+
                 ++stats.overflow_queries;
                 ++stats.unknown_queries;
                 out.indexed_sets      = static_cast<uint32>(total_matched);
-                out.snapshot_overflow = static_cast<uint32>(total_matched - kSnapshotLimit);
+                out.snapshot_overflow = static_cast<uint32>(total_matched - snapshot_count);
                 out.verdict           = UseIndexVerdict::Unknown;
                 return out.verdict;
             }
@@ -366,6 +482,10 @@ namespace hgl::graph
             out.verdict = UseIndexVerdict::Complete;
         else
             out.verdict = UseIndexVerdict::Unindexed;   // 全部集合已不持有：无法证明覆盖
+
+        // 证据已取完：释放快照引用（析构方据此继续）。
+        for (int i = 0; i < snapshot_count; ++i)
+            DropSetRef(snapshot[i]);
 
         hgl::MutexLock guard(&lock);
 

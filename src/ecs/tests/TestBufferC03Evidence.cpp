@@ -25,6 +25,8 @@
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <hgl/thread/Thread.h>
+#include <hgl/time/Time.h>
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -183,6 +185,32 @@ namespace
 
             set.CommitSubmit(reservation, token);
             return true;
+        }
+    };
+
+    /// C11：并发查询的观察者。只读索引，不改变任何状态。
+    struct UseIndexQueryWorker : public hgl::Thread
+    {
+        ResourceUseIndex *index = nullptr;
+        ResourceIdentity  key;
+        hgl::atom_bool    stop_requested{false};
+
+        int premature_complete = 0;   ///< 未声明覆盖却判 Empty/Complete 的次数
+        int queries            = 0;
+
+        bool Execute() override
+        {
+            UseIndexReport report;
+            const UseIndexVerdict verdict = index->Query(key, report);
+
+            ++queries;
+
+            if (!report.fully_covered &&
+                (verdict == UseIndexVerdict::Empty || verdict == UseIndexVerdict::Complete))
+                ++premature_complete;
+
+            hgl::SleepSecond(0.0001);
+            return !stop_requested.load();
         }
     };
 
@@ -554,6 +582,66 @@ namespace
         Check(f.slots.IsAlive(handle) && destroyed == 0,
               "C10 仅摘除索引不得影响身份或载荷");
     }
+
+    // ── C11：查询与集合析构并发 ⇒ 不得悬垂访问、不得误判 ──────────────────
+    //
+    // 查询在释放索引锁后才询问集合，集合析构则可能同时发生。索引用查询引用
+    // + 析构等待保证寿命；本用例重复创建/销毁仍在使用该身份的集合，同时让
+    // 另一线程持续查询同一身份。
+    void TestConcurrentQueryAndSetDestroy()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C11 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        UseIndexQueryWorker worker;
+        worker.index = &f.index;
+        worker.key   = identity;
+
+        if (!Check(worker.Start(), "C11 查询线程必须启动"))
+            return;
+
+        constexpr int kCycles = 400;
+
+        for (int i = 0; i < kCycles; ++i)
+        {
+            ResourceUseSet set;
+            CommandOwner owner{};
+
+            owner.id         = static_cast<uint64>(9000 + i);
+            owner.generation = 1;
+
+            if (!Check(set.Open(owner, 8u, true, "c11-race"), "C11 集合必须可开"))
+                break;
+
+            set.BindUseIndex(&f.index);
+            Check(set.BeginRecording().Ok(), "C11 必须进入录制");
+
+            ResourceLease lease;
+            Check(set.AddUse(identity, ResourceUsage::Read, lease).Ok(),
+                  "C11 用途必须登记成功");
+
+            // 在查询线程仍在读取该身份时析构：析构必须等查询退出。
+        }
+
+        worker.RequestStop();
+        Check(worker.Join(10.0), "C11 查询线程必须在限时内结束");
+        Check(worker.queries > 0, "C11 查询线程必须实际执行过查询");
+        Check(worker.premature_complete == 0,
+              "C11 未声明覆盖时并发查询不得判 Empty/Complete");
+
+        f.manager->SetQuiesceProvenForTesting(true);
+        Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Released,
+              "C11 并发结束后静默回收必须成功");
+        Check(!f.slots.IsAlive(handle) && destroyed == 1,
+              "C11 必须恰好销毁一次");
+    }
 }
 
 int main()
@@ -570,6 +658,7 @@ int main()
     TestIndexCapacityIsConservative();
     TestCapacityWithCoverageIsUnknown();
     TestForgetClearsCoverage();
+    TestConcurrentQueryAndSetDestroy();
 
     if (g_failed != 0)
     {

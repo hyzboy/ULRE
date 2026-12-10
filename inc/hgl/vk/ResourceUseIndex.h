@@ -31,6 +31,7 @@
 #include <hgl/vk/ResourceIdentity.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/sync/Mutex.h>
+#include <hgl/sync/CondVar.h>
 
 namespace hgl::graph
 {
@@ -129,6 +130,21 @@ namespace hgl::graph
         /// 连漏账身份都记不下来（上限耗尽）⇒ 全局保守：任何查询都返回 Unknown。
         bool coverage_incomplete = false;
 
+        /**
+         * 查询在飞引用。
+         *
+         * 查询在释放索引锁之后才询问集合，因此必须保证快照里的集合在查询结束前
+         * 不被析构；集合析构则通过 `DetachSetAndWait` 等这些引用归零。两者都不
+         * 持有对方需要的锁（查询只在两段之间取集合锁），因此不会互等。
+         */
+        struct SetRef
+        {
+            const ResourceUseSet *set  = nullptr;
+            uint32                refs = 0;
+        };
+
+        mutable ValueArray<SetRef> set_refs;
+        mutable hgl::CondVar      ref_cond;
         int capacity_limit = kDefaultCapacity;
 
         mutable hgl::Mutex lock;
@@ -137,6 +153,12 @@ namespace hgl::graph
         int FindEntry(const ResourceUseSet *set, const ResourceIdentity &key) const noexcept;
         int FindCoverage(const ResourceIdentity &key) const noexcept;
         int FindUnproven(const ResourceIdentity &key) const noexcept;
+        int FindSetRef(const ResourceUseSet *set) const noexcept;
+
+        /// @return false = 引用表无法扩容 ⇒ 调用方不得把该集合放进快照。
+        bool AddSetRefLocked(const ResourceUseSet *set) const noexcept;
+        void RemoveSetRefLocked(const ResourceUseSet *set) const noexcept;
+        void DropSetRef(const ResourceUseSet *set) const noexcept;
 
         /// 记录一条漏账身份。上限耗尽 ⇒ 置全局保守位（宁可不回收，不可误放行）。
         void MarkUnprovenLocked(const ResourceIdentity &key) noexcept;
@@ -159,6 +181,14 @@ namespace hgl::graph
 
         /// 集合释放全部用途（重置/丢弃/终态）时注销自己的全部登记项。
         void UnregisterSet(const ResourceUseSet *set);
+
+        /**
+         * 集合析构前调用：摘除登记并等待所有在飞查询退出。
+         *
+         * 必须在**不持有集合自身锁**时调用 —— 在飞查询要取集合锁才能结束，
+         * 持锁等待会互等。返回后不再有查询可达该对象，可以安全析构。
+         */
+        void DetachSetAndWait(const ResourceUseSet *set);
 
         /// 注销单个身份（用途槽被显式释放时）。
         void Unregister(const ResourceUseSet *set, const ResourceIdentity &key);

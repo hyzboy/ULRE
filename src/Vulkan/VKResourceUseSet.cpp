@@ -109,25 +109,32 @@ ResourceUseSet::ResourceUseSet()
 
 ResourceUseSet::~ResourceUseSet()
 {
-    hgl::MutexLock lock(&state_lock);
+    ResourceUseIndex *detach_index = nullptr;
 
-    if(state!=ResourceUseSetState::Invalid
-       && state!=ResourceUseSetState::DiscardConfirmed
-       && state!=ResourceUseSetState::Reset
-       && state!=ResourceUseSetState::Retired)
     {
-        ResourceUseSetReport rep;
-        BuildReportLocked(rep);
-        if(!rep.Clean())
-            LogWarning(u8"销毁时仍未收敛:%s",rep.ToString().c_str());
+        hgl::MutexLock lock(&state_lock);
+
+        if(state!=ResourceUseSetState::Invalid
+           && state!=ResourceUseSetState::DiscardConfirmed
+           && state!=ResourceUseSetState::Reset
+           && state!=ResourceUseSetState::Retired)
+        {
+            ResourceUseSetReport rep;
+            BuildReportLocked(rep);
+            if(!rep.Clean())
+                LogWarning(u8"销毁时仍未收敛:%s",rep.ToString().c_str());
+        }
+
+        DropDispatchCensusLocked();
+
+        detach_index = use_index;
+        use_index    = nullptr;
     }
 
-    DropDispatchCensusLocked();
-
-    // 索引项不得指向已析构的集合；这里必须摘除。索引与集合同属拥有者线程，
-    // 因此不与并发查询竞争（查询方要么在设备存活期，要么已随设备一起收缩）。
-    if(use_index)
-        use_index->UnregisterSet(this);
+    // 索引项不得指向已析构的集合。这里必须在**不持集合锁**时等待在飞查询：
+    // 查询要取集合锁才能结束，持锁等待会互等。
+    if(detach_index)
+        detach_index->DetachSetAndWait(this);
 }
 
 /* ── 派发窗普查（调用方已持锁）─────────────────────────────────────────── */
