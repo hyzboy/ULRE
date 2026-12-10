@@ -86,6 +86,7 @@ namespace hgl::graph
         static constexpr int      kSnapshotLimit   = 32;    ///< 单次查询最多询问的集合数
         static constexpr int      kCoverageLimit   = 1024;  ///< 覆盖声明上限
         static constexpr int      kUnprovenLimit   = 1024;  ///< 漏账身份上限
+        static constexpr int      kClosedLimit     = 1024;  ///< 闭入身份上限
 
         struct Stats
         {
@@ -105,6 +106,9 @@ namespace hgl::graph
             uint64 unknown_queries    = 0;
             uint64 overflow_queries   = 0;
             uint64 coverage_lost_queries = 0;
+            uint64 closed_identities    = 0;   ///< 当前已闭入的身份数
+            uint64 closed_registrations = 0;   ///< 闭入后被拒绝的用途登记数
+            uint64 closed_overflow      = 0;   ///< 闭入表溢出导致的保守拒绝数
         };
 
     private:
@@ -127,9 +131,25 @@ namespace hgl::graph
             ResourceIdentity key;
         };
 
+        /**
+         * 已闭入身份：新用途准入已关闭。
+         *
+         * 由受理退休在索引锁内写入，`Register` 在同一把锁内读取 ⇒「登记用途」与
+         * 「关闭准入」有唯一先后，`Query` 的结论在关闭之后不再被新用途推翻。
+         * 上限耗尽 ⇒ `closed_overflow` 置位，任何 `Register` 都按「已关闭」处理
+         * （宁可拒绝一条命令，不可放过一个已受理身份）。
+         */
+        struct Closed
+        {
+            ResourceIdentity key;
+        };
+
         ValueArray<Entry>    entries;
         ValueArray<Coverage> coverage;
         ValueArray<Unproven> unproven;
+        ValueArray<Closed>   closed;
+
+        bool closed_overflow = false;
 
         /// 连漏账身份都记不下来（上限耗尽）⇒ 全局保守：任何查询都返回 Unknown。
         bool coverage_incomplete = false;
@@ -167,6 +187,8 @@ namespace hgl::graph
         /// 记录一条漏账身份。上限耗尽 ⇒ 置全局保守位（宁可不回收，不可误放行）。
         void MarkUnprovenLocked(const ResourceIdentity &key) noexcept;
 
+        int  FindClosed(const ResourceIdentity &key) const noexcept;
+
     public:
 
         ResourceUseIndex() = default;
@@ -180,8 +202,29 @@ namespace hgl::graph
          *
          * 由 `ResourceUseSet` 在用途槽新增成功后调用；重复登记同一个
          * (set,key,epoch) 幂等。容量不足 ⇒ false，调用方不得假设已可查询。
+         *
+         * @param out_closed 非空时回填「该身份已被 `CloseIdentity` 关闭」。此时条目
+         *        **仍然登记**（宁可多记，不可漏账），但调用方必须放弃对应的 GPU 命令
+         *        并释放这次用途。返回 false 只表示容量/分配失败。
          */
-        bool Register(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch);
+        bool Register(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,
+                      bool *out_closed = nullptr);
+
+        /**
+         * 关闭该身份的新用途准入（闭入的线性化点）。
+         *
+         * 与 `Register` 共用索引锁，因此「受理退休」与「登记用途」有唯一先后：
+         *  - 先登记、后关闭 ⇒ 该条目被后续 `Query` 看到（判 Pending，等待收敛）；
+         *  - 先关闭、后登记 ⇒ `Register` 回填 `out_closed`，调用方必须放弃该命令。
+         * 关闭只影响新用途，不撤销既有条目；幂等。
+         */
+        void CloseIdentity(const ResourceIdentity &key);
+
+        /// 撤销一次**未产生任何用途**的关闭（登记回滚/创建失败）。仍有条目时拒绝。
+        bool ReopenIdentity(const ResourceIdentity &key);
+
+        /// 该身份是否已关闭新用途准入（诊断与测试用）。
+        bool IsIdentityClosed(const ResourceIdentity &key) const noexcept;
 
         /// 集合释放全部用途（重置/丢弃/终态）时注销自己的全部登记项。
         void UnregisterSet(const ResourceUseSet *set);

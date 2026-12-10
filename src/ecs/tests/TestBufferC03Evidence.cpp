@@ -925,6 +925,111 @@ namespace
         Check(f.slots.IsAlive(handle) && destroyed == 0,
               "C14 仅迟到回报不得触发销毁");
     }
+    // ── C18：闭入是「受理退休」与「登记用途」的唯一线性化点 ────────────────
+    //
+    // 契约 §12.2/§12.3：受理之后关闭索引准入，此后登记用途必须被拒绝，因此
+    // `Query` 得到的结论不会再被新用途推翻。这里验证三条可观察事实：
+    //  1) 已闭入身份的新用途在集合侧被拒绝，且不留下用途槽；
+    //  2) 先登记、后关闭的用途仍然可见（不会被闭入抹掉）；
+    //  3) 全部用途释放后，闭入且已声明覆盖的身份稳定得到 Empty。
+    void TestCloseIdentityIsLinearizationPoint()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C18 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        Check(f.index.DeclareFullCoverage(identity), "C18 覆盖声明必须成功");
+
+        // ① 先登记、后关闭：既有用途必须仍然可见。
+        RecordedUse early;
+
+        if (!Check(early.Begin(payload, 1801u, &f.index), "C18 受理前用途必须登记成功"))
+            return;
+
+        f.index.CloseIdentity(identity);
+
+        Check(f.index.IsIdentityClosed(identity), "C18 关闭后必须报告已闭入");
+        {
+            UseIndexReport early_report;
+            Check(f.index.Query(identity, early_report) != UseIndexVerdict::Empty,
+                  "C18 先登记后关闭的用途不得被判 Empty");
+        }
+
+        // ② 关闭后再登记：必须被拒绝，且不得留下用途槽。
+        {
+            CommandOwner owner{};
+            owner.id         = 1802u;
+            owner.generation = 1;
+
+            ResourceUseSet late_set;
+            Check(late_set.Open(owner, 8u, true, "c18-late"), "C18 迟到集合必须打开");
+            late_set.BindUseIndex(&f.index);
+            Check(late_set.BeginRecording().Ok(), "C18 迟到集合必须进入录制");
+
+            ResourceLease lease;
+            const FrameDiag diag = late_set.AddUse(identity, ResourceUsage::Read, lease);
+
+            Check(!diag.Ok(), "C18 已闭入身份的新用途必须被拒绝");
+            Check(late_set.GetActiveUseCount() == 0u, "C18 被拒绝的用途不得留下用途槽");
+            Check(f.index.EntryCount() == 1u, "C18 迟到登记不得留下第二个索引项");
+        }
+
+        // ③ 全部用途由所有者释放后，闭入 + 完整覆盖 ⇒ 稳定 Empty。
+        Check(early.Submit(MakeToken(18u, 1u)), "C18 提交必须成功绑定");
+        Check(early.set.ReportCompletion(18u, 1u, DependencyCompletion::Complete).Ok(),
+              "C18 完成证明必须被受理");
+        Check(early.set.BeginClosing().Ok(), "C18 关闭重提交必须被受理");
+        Check(early.set.ConfirmReset(early.owner, "c18-reset").Ok(),
+              "C18 reset 必须由所有者确认");
+
+        UseIndexReport report;
+        const UseIndexVerdict verdict = f.index.Query(identity, report);
+
+        Check(verdict == UseIndexVerdict::Empty, "C18 用途释放后闭入身份必须稳定判 Empty");
+        Check(report.fully_covered, "C18 Empty 必须伴随覆盖完整");
+        Check(!report.coverage_lost, "C18 不得报告覆盖丢失");
+    }
+
+    // ── C19：闭入表不得无界增长（回收后仍可重新开放） ──────────────────────
+    void TestClosedIdentityReleasedByForget()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C19 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        f.index.CloseIdentity(identity);
+        Check(f.index.IsIdentityClosed(identity), "C19 关闭必须生效");
+
+        // 身份已死：Forget 必须同时回收闭入标记，否则累计到上限会让全部身份
+        // 的新用途都被判「已关闭」。
+        f.index.Forget(identity);
+        Check(!f.index.IsIdentityClosed(identity), "C19 Forget 必须回收闭入标记");
+
+        Check(f.index.DeclareFullCoverage(identity), "C19 回收后必须可以重新声明覆盖");
+
+        UseIndexReport report;
+        Check(f.index.Query(identity, report) == UseIndexVerdict::Empty,
+              "C19 回收后无用途且覆盖完整必须判 Empty");
+
+        // 未产生任何用途的关闭可以被撤销（登记回滚/创建失败路径）。
+        f.index.CloseIdentity(identity);
+        Check(f.index.ReopenIdentity(identity), "C19 无登记的关闭必须可以撤销");
+        Check(!f.index.IsIdentityClosed(identity), "C19 撤销后不得再报告已闭入");
+
+        Check(f.slots.IsAlive(handle) && destroyed == 0, "C19 全程不得销毁载荷");
+    }
 }
 
 int main()
@@ -948,6 +1053,8 @@ int main()
     TestRebindDetachesOldIndex();
     TestForgetKeepsLiveEntries();
     TestReregisterAfterReleaseIsPendingAgain();
+    TestCloseIdentityIsLinearizationPoint();
+    TestClosedIdentityReleasedByForget();
 
     if (g_failed != 0)
     {

@@ -423,19 +423,33 @@ void ResourceUseSet::ReleaseAllUsesLocked()
         use_index->UnregisterSet(this);
 }
 
-void ResourceUseSet::SyncIndexLocked()
+bool ResourceUseSet::SyncIndexLocked()
 {
     if(!use_index)
-        return;
+        return true;
+
+    bool any_closed=false;
 
     for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
     {
         if(!uses[i].active)
             continue;
 
-        // 登记失败（容量）⇒ 该身份在退休侧会判 Unindexed 并保守等待，不会误放行。
-        use_index->Register(this,uses[i].key,uses[i].epoch);
+        // 两种失败必须分开：
+        //  · 容量/分配失败 ⇒ 索引已把该身份记为漏账（`unproven`），退休侧永远判
+        //    Unknown，资源不会被释放，因此命令仍可安全发出，保持原行为；
+        //  · 身份已闭入 ⇒ 该资源正在受理退休，发出命令就是 use-after-free，
+        //    必须让调用方放弃这次用途。
+        bool closed=false;
+
+        if(!use_index->Register(this,uses[i].key,uses[i].epoch,&closed))
+            continue;
+
+        if(closed)
+            any_closed=true;
     }
+
+    return !any_closed;
 }
 
 void ResourceUseSet::RecomputeClosureLocked()
@@ -893,6 +907,18 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
         }
     }
 
+    // 闭入后的新用途必须在**登记之前**就被拒绝：此时还没有产生任何命令，放弃不
+    // 需要回滚已发出的 GPU 工作。
+    if(use_index && use_index->IsIdentityClosed(key))
+    {
+        if(tx && tx_lease.IsValid())
+            tx->ReleaseResource(tx_lease);
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Rejected,"identity-closing-no-new-use",key.LowWord());
+    }
+
+    const bool key_already_active=IsActiveKeyLocked(key);
+
     int idx=-1;
     FrameDiag d=MergeUseLocked(key,usage,false,false,deps,dep_count,idx);
     if(!d.Ok())
@@ -922,7 +948,28 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
 
     uses[idx].tx_lease=tx_lease;
     RecomputeClosureLocked();
-    SyncIndexLocked();
+
+    // 索引登记是闭入的线性化点：`SyncIndexLocked()` 在索引锁内读到「已闭入」⇒
+    // 本次登记与受理退休的先后已被确定，必须放弃这次用途（包括刚建立的槽），
+    // 而不是留下一条「已受理之后才出现」的用途让退休无限等待。
+    if(!SyncIndexLocked())
+    {
+        if(!key_already_active && idx>=0 && uses[idx].active)
+        {
+            if(tx && uses[idx].tx_lease.IsValid())
+                tx->ReleaseResource(uses[idx].tx_lease);
+
+            uses[idx]=Use{};
+            RecomputeClosureLocked();
+
+            if(use_index)
+                use_index->Unregister(this,key);
+        }
+
+        ++stat_rejected;
+        out_lease.Clear();
+        return RejectLocked(FrameSubmitStatus::Rejected,"identity-closing-no-new-use",key.LowWord());
+    }
 
     out_lease.slot =uint32_t(idx)+1u;
     out_lease.epoch=uses[idx].epoch;

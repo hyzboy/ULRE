@@ -42,6 +42,79 @@ namespace hgl::graph
         return -1;
     }
 
+    int ResourceUseIndex::FindClosed(const ResourceIdentity &key) const noexcept
+    {
+        for (int i = 0; i < closed.GetCount(); ++i)
+        {
+            if (closed[i].key == key)
+                return i;
+        }
+
+        return -1;
+    }
+
+    void ResourceUseIndex::CloseIdentity(const ResourceIdentity &key)
+    {
+        if (!IsUsableResourceIdentity(key))
+            return;
+
+        hgl::MutexLock guard(&lock);
+
+        if (FindClosed(key) >= 0)
+            return;
+
+        if (static_cast<int>(closed.GetCount()) >= kClosedLimit)
+        {
+            // 记不住「哪个身份已闭入」⇒ 只能对全部登记保守拒绝。
+            closed_overflow = true;
+            ++stats.closed_overflow;
+            return;
+        }
+
+        try
+        {
+            closed.Reserve(closed.GetCount() + 1);
+
+            Closed entry;
+            entry.key = key;
+            closed.Add(entry);
+        }
+        catch (...)
+        {
+            closed_overflow = true;
+            ++stats.closed_overflow;
+            return;
+        }
+
+        stats.closed_identities = static_cast<uint64>(closed.GetCount());
+    }
+
+    bool ResourceUseIndex::ReopenIdentity(const ResourceIdentity &key)
+    {
+        hgl::MutexLock guard(&lock);
+
+        const int index = FindClosed(key);
+
+        if (index < 0)
+            return true;    // 未关闭：目标状态已满足
+
+        // 已有人登记了该身份的用途 ⇒ 这份关闭已经产生了可观察后果，撤销会让
+        // 「已登记但被要求放弃」的用途失去唯一解释，保持关闭（保守）。
+        for (int i = 0; i < entries.GetCount(); ++i)
+            if (entries[i].key == key)
+                return false;
+
+        closed.Delete(index, 1);
+        stats.closed_identities = static_cast<uint64>(closed.GetCount());
+        return true;
+    }
+
+    bool ResourceUseIndex::IsIdentityClosed(const ResourceIdentity &key) const noexcept
+    {
+        hgl::MutexLock guard(&lock);
+
+        return closed_overflow || FindClosed(key) >= 0;
+    }
     int ResourceUseIndex::FindSetRef(const ResourceUseSet *set) const noexcept
     {
         if (!set)
@@ -134,8 +207,12 @@ namespace hgl::graph
         }
     }
 
-    bool ResourceUseIndex::Register(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch)
+    bool ResourceUseIndex::Register(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,
+                                    bool *out_closed)
     {
+        if (out_closed)
+            *out_closed = false;
+
         if (!set || !IsUsableResourceIdentity(key))
         {
             ++stats.rejected_capacity;
@@ -143,6 +220,14 @@ namespace hgl::graph
         }
 
         hgl::MutexLock guard(&lock);
+
+        // 闭入与登记共用这把锁 ⇒ 二者的先后唯一。闭入后**仍然登记**条目：丢弃会
+        // 变成漏账（`unproven` ⇒ 永久 Unknown），而登记后由调用方放弃命令才是
+        // 失败安全方向——即使调用方不理会返回值，这笔用途也还在账上。
+        const bool is_closed = closed_overflow || FindClosed(key) >= 0;
+
+        if (out_closed && is_closed)
+            *out_closed = true;
 
         if (FindEntry(set, key) >= 0)
         {
@@ -188,6 +273,10 @@ namespace hgl::graph
 
         ++stats.registered;
         stats.live_entries = static_cast<uint32>(entries.GetCount());
+
+        if (is_closed)
+            ++stats.closed_registrations;
+
         return true;
     }
 
@@ -326,9 +415,17 @@ namespace hgl::graph
                 unproven.Delete(i, 1);
         }
 
+        // 身份已死：闭入标记一并回收。否则闭入表只增不减，累计到上限会置
+        // `closed_overflow`，届时所有身份的新用途都被判「已关闭」，整条管线停摆。
+        const int cls = FindClosed(key);
+
+        if (cls >= 0)
+            closed.Delete(cls, 1);
+
         stats.live_entries   = static_cast<uint32>(entries.GetCount());
         stats.coverage_entries = static_cast<uint32>(coverage.GetCount());
         stats.unproven_entries = static_cast<uint32>(unproven.GetCount());
+        stats.closed_identities = static_cast<uint64>(closed.GetCount());
     }
 
     UseIndexVerdict ResourceUseIndex::Query(const ResourceIdentity &key, UseIndexReport &out) const

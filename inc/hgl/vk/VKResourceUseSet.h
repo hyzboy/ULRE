@@ -279,7 +279,7 @@ private:
     void      FreezeLocked(const char *reason);
     void      RecomputeClosureLocked();
     /// 把当前全部活动用途同步到索引（索引只是查询入口，失败 ⇒ 该身份保守判 Unindexed）。
-    void      SyncIndexLocked();
+    bool      SyncIndexLocked();
     void      SettleCompletionLocked();
     void      SyncDispatchCensusLocked();
     void      DropDispatchCensusLocked();

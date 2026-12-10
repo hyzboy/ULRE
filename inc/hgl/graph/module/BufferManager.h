@@ -166,6 +166,15 @@ public: //Release
      */
     bool DeclareFullUseCoverage(BufferHandle handle, const char *reason);
 
+    /**
+     * 关闭该身份的新用途准入（闭入的线性化点）。
+     *
+     * 必须在受理退休之后调用：索引锁与用途登记共用，因此此后不会再出现
+     * 「既没被看见、也无法解释」的新用途。无索引/无本体身份时不做任何事
+     * （此时本来就没有可查询的证据，退休侧按保守处理）。
+     */
+    void CloseUseAdmission(BufferHandle handle);
+
     /// 诊断/测试：按本体身份汇合用途证据（不改变任何状态）。
     UseIndexVerdict QueryBufferUseEvidence(BufferHandle handle, UseIndexReport &out) const;
 

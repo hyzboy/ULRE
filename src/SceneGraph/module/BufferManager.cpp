@@ -321,6 +321,27 @@ bool BufferManager::DeclareFullUseCoverage(BufferHandle handle, const char *reas
     return declared;
 }
 
+void BufferManager::CloseUseAdmission(BufferHandle handle)
+{
+    if (!buffer_slots || !handle.IsValid())
+        return;
+
+    ResourceUseIndex *const index = GetBufferUseIndex();
+
+    if (!index)
+        return;
+
+    BufferOwner *payload = nullptr;
+
+    if (InspectPayload(handle, BufferKind::Unknown, &payload) != PayloadCheck::Ok || !payload)
+        return;
+
+    if (!payload->HasObjectIdentity())
+        return;
+
+    index->CloseIdentity(payload->GetResourceIdentity());
+}
+
 UseIndexVerdict BufferManager::QueryBufferUseEvidence(BufferHandle handle, UseIndexReport &out) const
 {
     out = UseIndexReport();
@@ -484,6 +505,10 @@ BufferReleaseStatus BufferManager::RequestBufferRetirement(BufferHandle handle,
         return BufferReleaseStatus::Failed;
     }
 
+    // 受理之后、任何证据查询之前关闭新用途准入：索引锁是「登记用途」与「关闭准入」
+    // 的共同线性化点，因此此后 `Query` 得到的结论不会再被新用途推翻。
+    CloseUseAdmission(handle);
+
     // 受理后立即尝试一轮：份额已归零且设备已静默时当轮就能移交退休环；
     // 否则保持 Accepted，由帧边界/关闭泵继续推进。
     PumpBufferRetirement(nullptr, nullptr);
@@ -519,6 +544,15 @@ uint32 BufferManager::PumpBufferRetirement(const GpuSubmissionToken *token,
 
     if (buffer_lifecycle && buffer_lifecycle->IsBound())
     {
+        // 关闭中的身份在**任何证据查询之前**完成用途闭入。`BeginClose()` 直接改簿，
+        // 不经过 `RequestBufferRetirement`，因此这里统一补一次（幂等）：否则关闭期
+        // 仍可能有新用途在 `Query` 之后登记，收敛无法证明。
+        buffer_lifecycle->Visit([this](BufferHandle handle, const bool closing)
+        {
+            if (closing)
+                CloseUseAdmission(handle);
+        });
+
         const GpuSubmissionToken saved_token = pump_token;
         const bool saved_has_token = has_pump_token;
 
@@ -627,6 +661,9 @@ BufferRetireRing::RetireResult BufferManager::RetireWithCredential(BufferHandle 
     if (accept != BufferLifecycleAccept::Accepted &&
         accept != BufferLifecycleAccept::AlreadyAccepted)
         return BufferRetireRing::RetireResult::RejectedEvidence;
+
+    // 与 Release 路径同一条边界：受理之后先关闭新用途准入，再取证据。
+    CloseUseAdmission(handle);
 
     const GpuSubmissionToken saved_token = pump_token;
     const bool saved_has_token = has_pump_token;
