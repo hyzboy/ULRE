@@ -163,6 +163,38 @@ int main()
         Check(report.coverage_lost, "U3 报告必须标明覆盖已丢");
     }
 
+    // ── U4：主身份闭入 + 索引容量耗尽（同时发生）⇒ 拒绝 ─────────────────────
+    //
+    // 主身份在 `AddUse` 开头有一次提前闭入检查，但它与最终登记不是同一个临界区：
+    // 闭入可以发生在两者之间。最终登记同时带回「已闭入」与「容量失败」时，
+    // 仍必须拒绝 —— 这条用例用容量耗尽把「登记失败」固定住，只让闭入成为唯一
+    // 拒绝依据。
+    {
+        ResourceUseIndex index(1);
+        UseSet filler;
+        UseSet use;
+
+        Check(filler.Open(&index, 9401u), "U4 填充集合必须打开");
+        Check(use.Open(&index, 9402u), "U4 目标集合必须打开");
+
+        ResourceLease filler_lease;
+        Check(filler.set.AddUse(MakeKey(7), ResourceUsage::Read, filler_lease).Ok(),
+              "U4 填充用途必须登记成功");
+
+        const ResourceIdentity main = MakeKey(8);
+
+        Check(index.CloseIdentity(main), "U4 主身份闭入必须被记录");
+        Check(index.EntryCount() == 1u, "U4 容量必须已被占满");
+
+        ResourceLease lease;
+        const FrameDiag diag = use.set.AddUse(main, ResourceUsage::Read, lease);
+
+        Check(!diag.Ok(), "U4 主身份已闭入时用途必须拒绝（容量失败不得掩盖闭入）");
+        Check(!lease.IsValid(), "U4 拒绝不得交付租约");
+        Check(use.set.GetActiveUseCount() == 0u, "U4 拒绝不得留下用途槽");
+        Check(index.EntryCount() == 1u, "U4 拒绝不得增加索引项");
+    }
+
     if (g_failed != 0)
     {
         GLogError(u8"=== TestUseEvidenceCore: %d 项失败 / %d 项检查 ===",
