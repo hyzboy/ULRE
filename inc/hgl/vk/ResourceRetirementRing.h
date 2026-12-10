@@ -254,6 +254,7 @@ namespace hgl::graph
             RejectedNoToken,      ///< 没有可判定的完成凭据：未做任何事
             RejectedQueue,        ///< 队列预留失败：资源仍 Alive
             RejectedDependents,   ///< 仍有依赖者（由上层准入保证，本环不自行放行）
+            RejectedEvidence,     ///< 用途/覆盖证据不足或不可判定：未做任何事
         };
 
         /**

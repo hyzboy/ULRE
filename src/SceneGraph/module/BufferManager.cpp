@@ -261,10 +261,16 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
         }
     }
 
-    // 静默已证明：仍有登记证据表明「录制/未证明/漏账」时保持用途。
-    // 未接线路径（索引为空或身份无法映射）没有登记证据，只能由静默承载 ——
-    // 这是当前明确的过渡边界，由关闭报告的滞留计数暴露。
-    if (verdict == UseIndexVerdict::Pending || verdict == UseIndexVerdict::Unknown)
+    // 静默已证明：仍不得覆盖「有登记证据表明还有在飞/录制/不可证明」的身份。
+    // 仅剩「可重提交能力」时，关闭期由停止生产者与提交准入负责，不能无限等待；
+    // 未接线路径（索引为空或身份无法映射）同样只能由静默承载 —— 这是当前
+    // 明确的过渡边界，由关闭报告的滞留计数暴露。
+    const bool still_has_work = evidence.live_submits != 0u
+                                || evidence.recording != 0u
+                                || evidence.unproven != 0u;
+
+    if (verdict == UseIndexVerdict::Unknown ||
+        (verdict == UseIndexVerdict::Pending && still_has_work))
         return BufferLifecycleExecute::Waiting;
 
     switch (self->buffer_retire_ring->RetireQuiesced(handle, true, "buffer-lifecycle-quiesced"))
@@ -397,9 +403,32 @@ BufferReleaseStatus BufferManager::LegacyRelease(BufferHandle handle, const char
         return BufferReleaseStatus::Failed;
 
     // 设备静默只证明 GPU 空闲，不能替代 CPU 侧的依赖闭入：仍有依赖者时不得退休，
-    // 否则依赖者会拿到一个已被销毁的底层资源。图不可用同样保守拒绝。
-    if (buffer_lifecycle && buffer_lifecycle->HasDependents(handle))
+    // 否则依赖者会拿到一个已被销毁的底层资源。
+    //
+    // 更关键的是：**没有生命周期的权威就不能证明没有后续依赖**。簿缺失/未绑定
+    // 一律 fail-closed，绝不能因为「查不到」就当成「没有依赖者」。
+    if (!buffer_lifecycle || !buffer_lifecycle->IsBound() ||
+        buffer_lifecycle->HasDependents(handle))
         return BufferReleaseStatus::Failed;
+
+    // 未接线的兼容路径同样不能用「设备空闲」覆盖已登记的用途证据。
+    if (ResourceUseIndex *index = GetBufferUseIndex())
+    {
+        BufferOwner *payload = nullptr;
+
+        if (InspectPayload(handle, BufferKind::Unknown, &payload) == PayloadCheck::Ok && payload)
+        {
+            const ResourceIdentity identity = payload->GetResourceIdentity();
+
+            if (IsUsableResourceIdentity(identity))
+            {
+                UseIndexReport evidence;
+
+                if (index->Query(identity, evidence) == UseIndexVerdict::Unknown)
+                    return BufferReleaseStatus::Failed;
+            }
+        }
+    }
 
     switch (buffer_retire_ring->RetireQuiesced(handle, true, reason))
     {
@@ -528,18 +557,43 @@ BufferRetireRing::RetireResult BufferManager::RetireWithCredential(BufferHandle 
     if (!buffer_retire_ring)
         return BufferRetireRing::RetireResult::RejectedQueue;
 
-    // 未登记/未接入：保持旧的直接退休语义（仍由环的借用与凭据裁决）。
-    // 但必须补齐管理侧的两项 CPU 判定：域身份与依赖闭入。设备静默不能代替它们。
+    // 未登记/未接入的兼容路径：仍须满足管理侧全部 CPU 判定，且不得用一次凭据
+    // 推断本体用途已完成。权威缺失 ⇒ 保守拒绝并保留责任（fail-closed）。
     if (!buffer_lifecycle || !buffer_lifecycle->IsRegistered(handle))
     {
         if (handle.Domain() != (buffer_slots ? buffer_slots->GetDomain() : 0))
             return BufferRetireRing::RetireResult::RejectedStale;
 
-        if (buffer_lifecycle && buffer_lifecycle->HasDependents(handle))
+        if (!buffer_lifecycle || !buffer_lifecycle->IsBound())
+            return BufferRetireRing::RetireResult::RejectedEvidence;
+
+        if (buffer_lifecycle->HasDependents(handle))
             return BufferRetireRing::RetireResult::RejectedDependents;
 
         if (HasLiveBufferShares(handle))
             return BufferRetireRing::RetireResult::RejectedDependents;
+
+        // 本体用途证据：覆盖完整且无待处理用途才允许带着凭据退休。
+        if (ResourceUseIndex *index = GetBufferUseIndex())
+        {
+            BufferOwner *payload = nullptr;
+
+            if (InspectPayload(handle, expected_kind, &payload) == PayloadCheck::Ok && payload)
+            {
+                const ResourceIdentity identity = payload->GetResourceIdentity();
+
+                if (IsUsableResourceIdentity(identity))
+                {
+                    UseIndexReport evidence;
+                    const UseIndexVerdict verdict = index->Query(identity, evidence);
+
+                    if ((verdict != UseIndexVerdict::Complete &&
+                         verdict != UseIndexVerdict::Empty) ||
+                        !evidence.fully_covered)
+                        return BufferRetireRing::RetireResult::RejectedEvidence;
+                }
+            }
+        }
 
         return buffer_retire_ring->RetireDetailed(handle, token, reason);
     }

@@ -303,6 +303,50 @@ namespace
               out.dependency_leases == 0,
               "A5 未分配 Buffer 域时不得凭空产生占用计数");
     }
+
+    // ── A6：图关闭票据分配失败 ⇒ 受理仍然闭入，责任保留可重试 ───────────────
+    void TestAcceptClosesAdmissionWithoutTicket()
+    {
+        AdmFixture f;
+
+        if (!Check(f.Init(), "A6 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        AdmFakeBuffer *const payload = new AdmFakeBuffer(&destroyed);
+        const BufferHandle target = f.Register(payload);
+
+        int dependent_destroyed = 0;
+        AdmFakeBuffer *const dependent_payload = new AdmFakeBuffer(&dependent_destroyed);
+        const BufferHandle dependent = f.Register(dependent_payload);
+
+        ResourceHolderShare<BufferTag> share;
+        Check(f.manager->AcquireBufferShare(target, share), "A6 取得份额");
+
+        Check(f.graph.SetClosingCapacityForTesting(0), "A6 关闭票据容量必须可置零");
+
+        Check(f.book.RequestRetirement(target, f.manager) == BufferLifecycleAccept::Accepted,
+              "A6 票据容量不足时仍须受理");
+
+        Check(!f.graph.Add(ResourceRef::Of(dependent), ResourceRef::Of(target), "a6-no-ticket"),
+              "A6 票据分配失败时新依赖仍必须被拒绝");
+
+        Check(f.book.IsRetireRequested(target), "A6 受理状态必须保留");
+        Check(f.book.PendingCount() == 1u, "A6 责任必须保留");
+        Check(f.slots.IsAlive(target) && destroyed == 0, "A6 受理不等于失效");
+
+        Check(share.Release() == HolderReleaseStatus::ReleasedLast ||
+              share.Release() == HolderReleaseStatus::Released,
+              "A6 份额必须可归还");
+
+        f.manager->SetQuiesceProvenForTesting(true);
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(f.slots.IsAlive(target) && destroyed == 0,
+              "A6 无法取得关闭票据时不得销毁目标");
+        Check(f.slots.IsAlive(dependent) && dependent_destroyed == 0,
+              "A6 未受影响的依赖者不得被连带销毁");
+    }
 }
 
 int main()
@@ -314,6 +358,7 @@ int main()
     TestForeignDomainNotReportedReleased();
     TestLegacyPathHonoursDependencies();
     TestUnboundDomainCloseReason();
+    TestAcceptClosesAdmissionWithoutTicket();
 
     if (g_failed != 0)
     {

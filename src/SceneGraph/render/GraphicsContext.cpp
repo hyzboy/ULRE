@@ -167,8 +167,11 @@ namespace hgl::graph
                     continue;
                 }
 
+                // RetirementAccepted：生命周期簿已接管意图，簿里的条目不再是一次
+                // 待派发的请求。移除它不代表已销毁，只代表责任已有唯一承接者。
                 if (result == BufferRetireRing::RetireResult::Retired ||
-                    result == BufferRetireRing::RetireResult::RetiredPendingUses)
+                    result == BufferRetireRing::RetireResult::RetiredPendingUses ||
+                    result == BufferRetireRing::RetireResult::RetirementAccepted)
                 {
                     credential_retire_book_.RemoveIBOAt(i);
                     ++accepted;
@@ -189,7 +192,8 @@ namespace hgl::graph
                 }
 
                 if (result == BufferRetireRing::RetireResult::Retired ||
-                    result == BufferRetireRing::RetireResult::RetiredPendingUses)
+                    result == BufferRetireRing::RetireResult::RetiredPendingUses ||
+                    result == BufferRetireRing::RetireResult::RetirementAccepted)
                 {
                     credential_retire_book_.RemoveVABAt(i);
                     ++accepted;
@@ -210,7 +214,8 @@ namespace hgl::graph
                 }
 
                 if (result == BufferRetireRing::RetireResult::Retired ||
-                    result == BufferRetireRing::RetireResult::RetiredPendingUses)
+                    result == BufferRetireRing::RetireResult::RetiredPendingUses ||
+                    result == BufferRetireRing::RetireResult::RetirementAccepted)
                 {
                     credential_retire_book_.RemoveDeviceBufferAt(i);
                     ++accepted;
@@ -988,9 +993,44 @@ namespace hgl::graph
                 // can_retire 只说明「没有证据阻止关闭」，并不产生 IsQuiesceProven()
                 // 事实位；BufferManager::Release 等贡献者以该事实位为退休闸门，跳过
                 // 静默会让已静默的 SSBO 被拒绝退休，泄漏到 vkDestroyDevice（VUID-05137）。
-                device->CloseResolveRecorded(report);
-                device->CloseDrainSubmitted(policy, report);
-                device->CloseQuiesce(report);
+                // 外部持有者（录制中/已录制未提交）必须先由各自所有者收敛：
+                // 设备层明确不代确认丢弃，`vkDeviceWaitIdle` 也不能证明这些内容
+                // 以后不会再提交。此刻进入静默点会把「未提交」伪装成「已收敛」。
+                const int64_t recording_units = hgl::graph::UseSetAuditRecording();
+                const int64_t recorded_units  = hgl::graph::UseSetAuditRecorded();
+
+                if (recording_units != 0 || recorded_units != 0)
+                {
+                    report.status = DeviceCloseStatus::Blocked;
+                    report.stage  = DeviceCloseStage::StopProducers;
+                    report.reason = AnsiString("command units still recorded: recording=") +
+                                    AnsiString::numberOf(recording_units) +
+                                    AnsiString(" recorded=") +
+                                    AnsiString::numberOf(recorded_units);
+
+                    close_report_ = report;
+                    in_close_     = false;
+
+                    GLogWarning(u8"GraphicsContext::Close：仍有已录制命令单元，拒绝进入静默点（可重试）：%s",
+                                report.reason.c_str());
+                    return close_report_;
+                }
+
+                // 三个阶段的返回值都要检查：证据不足 / 排空超时 / 静默失败一律
+                // 不得继续，否则会带着未证明的提交进入资源退休。
+                if (!device->CloseResolveRecorded(report))
+                {
+                    GLogWarning(u8"GraphicsContext::Close：ResolveRecorded 阶段失败，不进入静默点");
+                }
+                else if (!device->CloseDrainSubmitted(policy, report))
+                {
+                    GLogWarning(u8"GraphicsContext::Close：DrainSubmitted 未完成，不进入静默点");
+                }
+                else if (!device->CloseQuiesce(report))
+                {
+                    GLogWarning(u8"GraphicsContext::Close：Quiesce 失败，不销毁 GPU 资源");
+                }
+
                 verdict = device->SampleRetireVerdict();
             }
 
@@ -1152,42 +1192,66 @@ namespace hgl::graph
         // `ReleaseXXX` 在「设备未证明静默」时 fail-closed 拒绝，并把句柄 park 进凭据
         // 退休请求簿，等下一个帧边界带真实 token 派发。关闭时没有下一帧：此前这里只
         // `Clear()` 簿，那些句柄就再没有第二个退休入口，载荷一路活到 vkDestroyDevice
-        // （VUID-05137）。此刻设备级静默已证明，按 quiesced 语义把它们送进退休环，
-        // 由紧接着的收敛泵统一销毁。未证明静默 ⇒ 一条不动（fail-closed），残留由
-        // 下面的对账如实上报。受理判据与 `DispatchCredentialRetires` 逐字一致。
-        if (device && device->IsQuiesceProven())
+        // （VUID-05137）。此刻设备级静默已证明，走**统一管理入口**（份额、依赖、
+        // 身份与用途证据同一条路径），不能直接调退休环绕过 CPU 准入。
+        // 未证明静默 ⇒ 一条不动（fail-closed），残留由下面的对账如实上报。
+        if (device && device->IsQuiesceProven() && buffer_manager)
         {
             auto drain_parked = [this](const ValueArray<BufferHandle> &requests,
+                                       BufferReleaseStatus (BufferManager::*release)(BufferHandle),
                                        void (CredentialRetireBook::*remove_at)(int),
                                        const char *reason)
             {
                 for (int i = requests.GetCount() - 1; i >= 0; --i)
                 {
-                    const BufferRetireRing::RetireResult result =
-                        buffer_retire_ring_.RetireQuiesced(requests[i], true, reason);
+                    const BufferReleaseStatus status = (buffer_manager->*release)(requests[i]);
 
-                    // RejectedStale：身份已由别处失效，再留在簿里就是永久残留。
-                    if (result == BufferRetireRing::RetireResult::RejectedStale)
+                    // Released：身份已失效；Accepted：责任已由生命周期簿接管。
+                    // 两者都表示簿里这条请求不再需要第二个派发者。Failed ⇒ 保留重试。
+                    if (status == BufferReleaseStatus::Released ||
+                        status == BufferReleaseStatus::Accepted)
                     {
                         (credential_retire_book_.*remove_at)(i);
                         continue;
                     }
 
-                    if (result == BufferRetireRing::RetireResult::Retired ||
-                        result == BufferRetireRing::RetireResult::RetiredPendingUses)
-                    {
-                        (credential_retire_book_.*remove_at)(i);
-                    }
+                    GLogWarning(u8"GraphicsContext::Close：%s 未被受理，责任保留（句柄仍活）",
+                                reason);
                 }
             };
 
             drain_parked(credential_retire_book_.IBORequests(),
+                         &BufferManager::ReleaseIBO,
                          &CredentialRetireBook::RemoveIBOAt, "close-parked-ibo");
             drain_parked(credential_retire_book_.VABRequests(),
+                         &BufferManager::ReleaseVAB,
                          &CredentialRetireBook::RemoveVABAt, "close-parked-vab");
             drain_parked(credential_retire_book_.DeviceBufferRequests(),
+                         &BufferManager::ReleaseDeviceBuffer,
                          &CredentialRetireBook::RemoveDeviceBufferAt, "close-parked-device-buffer");
         }
+
+        // ── Buffer 生命周期收敛（B1/B2/B6）────────────────────────────────
+        // 关闭即最终请求：仍为 Live 的缓冲一律转为 Closing（此后不再接受新份额），
+        // 再主动 drain。静默已证明 ⇒ 执行器可以免凭据退休；仍有份额/依赖/借用时
+        // 无法证明，只能**保留上下文并如实阻塞**，不能先 TryClose 再假装成功。
+        //
+        // 必须在模块销毁之前：执行器（BufferManager）一亡，已受理的意图就再没有
+        // 人推进，唯一能做的只剩泄漏。
+        //
+        // 先释放**管理侧内部持有者**：共享顶点池（GeometryManager）长期持有 IBO
+        // 借用与 VAB 句柄，若等到 module_manager 销毁才归还，下面的收敛永远等不到
+        // 借用归零 —— 关闭会永久 Blocked，重试也不可能成功。此刻设备静默已证明，
+        // 释放顺序（先借用、后 VAB）由 VDM 自身保证。
+        //
+        // 但池的销毁必须以几何侧已无保留项为前提：`GeometryDataVDM` 持裸池指针，
+        // 仍有被扣留/在途退休的几何时先清池，会让它们后续析构访问已亡的池。
+        const int geometry_retained = geometry_asset_registry_ready_
+                                          ? geometry_asset_registry_.GetRetainedCount()
+                                          : 0;
+
+        if (geometry_manager && device && device->IsQuiesceProven() && geometry_retained == 0)
+            geometry_manager->Release();
 
         // ── Buffer 生命周期收敛（B1/B2/B6）────────────────────────────────
         // 关闭即最终请求：仍为 Live 的缓冲一律转为 Closing（此后不再接受新份额），

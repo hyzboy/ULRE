@@ -188,9 +188,70 @@ namespace hgl::graph
                 stats.peak_live = stats.live;
         }
 
+        /**
+         * 依赖图闭入探针：已受理（closing）的身份立刻拒绝新依赖边。
+         *
+         * 不用等图关闭票据分配成功 —— 票据可能因容量/权威不可用而失败，
+         * 那段窗口里「已受理」仍必须等同于「已闭入」。探针在图的串行化边界内
+         * 调用，必须无锁、无分配；本簿由拥有者线程写，符合该约束。
+         */
+        static bool ProbeClosing(void *user, const ResourceRef ref) noexcept
+        {
+            const BufferLifecycleBook *const self =
+                static_cast<const BufferLifecycleBook *>(user);
+
+            if (!self || !ref.IsValid())
+                return false;
+
+            for (int i = 0; i < self->entries.GetCount(); ++i)
+            {
+                if (!self->entries[i].closing)
+                    continue;
+
+                if (ResourceRef::Of(self->entries[i].handle) == ref)
+                    return true;
+            }
+
+            return false;
+        }
+
+        /// 尽量在受理边界内取得图关闭票据；失败不撤销受理，由 Pump 重试。
+        void TryClaimClosing(Entry &entry) noexcept
+        {
+            if (entry.closing_claimed)
+                return;
+
+            ResourceDependencyGraph *const live_graph = ResolveGraph();
+
+            if (!live_graph)
+                return;
+
+            uint64 serial = 0;
+
+            if (live_graph->ClaimClosing(ResourceRef::Of(entry.handle), serial) ==
+                ResourceDependencyGraph::ClosingClaim::Accepted)
+            {
+                entry.closing_claimed = true;
+                entry.closing_serial  = serial;
+            }
+        }
+
+        void DetachProbe() noexcept
+        {
+            if (lifetime && lifetime->graph)
+                lifetime->graph->RemoveExternalClosingProbe(&ProbeClosing, this);
+        }
+
     public:
 
         BufferLifecycleBook() = default;
+
+        ~BufferLifecycleBook()
+        {
+            // 图若已先行析构，信标里的指针为空：此时探头随图一起消失，不得回访。
+            DetachProbe();
+        }
+
         BufferLifecycleBook(const BufferLifecycleBook &) = delete;
         BufferLifecycleBook &operator=(const BufferLifecycleBook &) = delete;
 
@@ -215,6 +276,10 @@ namespace hgl::graph
                 return false;
 
             if (!admission.Bind(dependency_graph))
+                return false;
+
+            // 闭入探针与受理同一边界：票据分配失败也不能让新依赖者挂上来。
+            if (!dependency_graph.AddExternalClosingProbe(&ProbeClosing, this))
                 return false;
 
             lifetime     = shared;
@@ -269,7 +334,6 @@ namespace hgl::graph
             {
                 return BufferLifecycleAccept::RejectedCapacity;
             }
-
             ++stats.registered;
             SyncStats();
             return BufferLifecycleAccept::Accepted;
@@ -323,6 +387,10 @@ namespace hgl::graph
 
             entry.closing = true;
             entry.user    = user;
+
+            // 受理即闭入：票据能拿就在同一调用里拿；拿不到也已经有闭入探针兜底，
+            // 新依赖者不会在这个窗口挂上来。
+            TryClaimClosing(entry);
 
             ++stats.accepted;
             SyncStats();
@@ -402,6 +470,7 @@ namespace hgl::graph
                     continue;
 
                 entries[i].closing = true;
+                TryClaimClosing(entries[i]);
                 ++marked;
             }
 

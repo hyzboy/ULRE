@@ -312,6 +312,10 @@ namespace hgl::graph
         /// 已就绪句柄数（诊断用）
         int GetResidentCount()const;
 
+        /// 仍需共享顶点池才能安全销毁的保留项（未清空的句柄 + 在途退休记录）。
+        /// 关闭序列据此判断能否释放池：池先亡会让 VDM 持有的裸指针悬垂。
+        int GetRetainedCount()const{return assets.GetCount() + retiring.GetCount();}
+
     public:     // 代际身份（rh4-geometry-owner）
 
         using HandleSlotMap = GenerationalSlotMap<GeometryAssetTag,GeometryAsset>;
