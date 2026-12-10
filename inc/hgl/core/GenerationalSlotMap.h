@@ -340,14 +340,32 @@ namespace hgl
 
         bool BindDomain(const uint64 domain_id, const AuthorityMode mode = AuthorityMode::Resolvable) noexcept
         {
-            identity_only_authority = (mode == AuthorityMode::IdentityOnly);
+            const bool requested_identity_only = (mode == AuthorityMode::IdentityOnly);
 
             // 幂等重复绑定：同一个域再次调用只补登记。
             if (store->GetDomain() == domain_id && domain_id != 0)
+            {
+                if (requested_identity_only != identity_only_authority)
+                {
+                    if (requested_identity_only)
+                        UnregisterAuthority();
+
+                    identity_only_authority = requested_identity_only;
+                }
+
                 return RegisterAuthority();
+            }
 
             if (!store->BindDomain(domain_id))
                 return false;
+
+            if (requested_identity_only != identity_only_authority)
+            {
+                if (requested_identity_only)
+                    UnregisterAuthority();
+
+                identity_only_authority = requested_identity_only;
+            }
 
             return RegisterAuthority();
         }

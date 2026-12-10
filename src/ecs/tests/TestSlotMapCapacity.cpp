@@ -288,6 +288,34 @@ namespace
         Check(not_released == &borrowed_payload, "C7 借用归还后必须交出原载荷");
     }
 
+    // IdentityOnly rebinding must remove a previously published live resolver.
+    void TestResolvableToIdentityOnlyTransition()
+    {
+        ResourceDomainRegistry &domains = GetResourceDomainRegistry();
+        const uint64 domain = NewDomain();
+
+        {
+            GeoMap map;
+            Check(map.BindDomain(domain), "C8 初次绑定必须默认可解析");
+
+            Payload payload;
+            const GeometryHandle handle = map.Acquire(&payload);
+            Check(handle.IsValid(), "C8 前置：可解析表必须能分配身份");
+            Check(ResolveLiveResource<GeometryAssetTag, Payload>(handle) == &payload,
+                  "C8 初次绑定必须登记活目录解析器");
+
+            Check(map.BindDomain(domain, GeoMap::AuthorityMode::IdentityOnly),
+                  "C8 同域切换到 IdentityOnly 必须成功");
+            Check(map.GetAuthorityMode() == GeoMap::AuthorityMode::IdentityOnly,
+                  "C8 切换后必须报告 IdentityOnly");
+            Check(ResolveLiveResource<GeometryAssetTag, Payload>(handle) == nullptr,
+                  "C8 IdentityOnly 切换必须注销旧活目录解析器");
+        }
+
+        domains.BeginClose(domain);
+        domains.MarkClosed(domain);
+    }
+
     // ── C6：三个分配点故障注入都必须「状态不变、不丢载荷」──────────────
     void TestAllocationFaultInjection()
     {
@@ -353,6 +381,7 @@ int main()
     TestInjectionCannotTouchLiveLease();
     TestAllocationFaultInjection();
     TestGuaranteedRelease();
+    TestResolvableToIdentityOnlyTransition();
 
     if (g_failed != 0)
     {
