@@ -562,6 +562,157 @@ int main()
         index.SetQueryBarrierForTesting(nullptr, nullptr);
     }
 
+    // ── I5：解绑后两侧不得残留条目，重绑必须重新登记 ────────────────────────
+    {
+        ResourceUseIndex index(8);
+        UseSet use;
+
+        Check(use.Open(&index, 9901u), "I5 集合必须打开");
+
+        const ResourceIdentity key = MakeKey(33);
+        ResourceLease lease;
+        Check(use.set.AddUse(key, ResourceUsage::Read, lease).Ok(), "I5 用途必须登记");
+        Check(index.EntryCount() == 1u, "I5 绑定后索引必须有一条登记");
+
+        use.set.BindUseIndex(nullptr);
+        Check(use.set.GetUseIndex() == nullptr, "I5 解绑后集合不得保留索引指针");
+        Check(index.EntryCount() == 0u, "I5 解绑必须摘除旧索引的全部条目");
+
+        UseIndexReport report;
+        Check(index.Query(key, report) == UseIndexVerdict::Unindexed,
+              "I5 解绑后不得把「查不到」当成已覆盖");
+
+        use.set.BindUseIndex(&index);
+        Check(index.EntryCount() == 1u, "I5 重绑必须重新登记当前用途");
+
+        // 同一指针重绑是生产热路径：必须是幂等 no-op，不得误排空自己。
+        use.set.BindUseIndex(&index);
+        Check(index.EntryCount() == 1u, "I5 同指针重绑必须幂等");
+        Check(index.Query(key, report) != UseIndexVerdict::Unindexed,
+              "I5 同指针重绑后查询必须仍能看到用途");
+    }
+
+    // ── I6：查询在飞时重绑定不得互等，旧索引排空后新登记仍在 ───────────────
+    {
+        ResourceUseIndex index_a(8);
+        ResourceUseIndex index_b(8);
+        UseSet use;
+
+        Check(use.Open(&index_a, 9902u), "I6 集合必须打开");
+
+        const ResourceIdentity key = MakeKey(34);
+        ResourceLease lease;
+        Check(use.set.AddUse(key, ResourceUsage::Read, lease).Ok(), "I6 用途必须登记");
+
+        struct Latch
+        {
+            hgl::atom_bool parked{false};
+            hgl::atom_bool release{false};
+            hgl::atom_bool done{false};
+
+            static void QueryBarrier(void *user) noexcept
+            {
+                Latch *const self = static_cast<Latch *>(user);
+                self->parked = true;
+
+                while (!self->release.load())
+                    hgl::SleepSecond(0.002);
+            }
+
+            static void DetachBarrier(void *user) noexcept
+            {
+                Latch *const self = static_cast<Latch *>(user);
+                self->done = true;
+
+                while (!self->release.load())
+                    hgl::SleepSecond(0.002);
+            }
+        };
+
+        Latch query_latch;
+        Latch detach_latch;
+
+        struct QueryThread : public hgl::Thread
+        {
+            ResourceUseIndex *index = nullptr;
+            ResourceIdentity key;
+
+            bool Execute() override
+            {
+                UseIndexReport report;
+                index->Query(key, report);
+                return false;
+            }
+        };
+
+        struct RebindThread : public hgl::Thread
+        {
+            ResourceUseSet *set = nullptr;
+            ResourceUseIndex *target = nullptr;
+            hgl::atom_bool finished{false};
+
+            bool Execute() override
+            {
+                set->BindUseIndex(target);
+                finished = true;
+                return false;
+            }
+        };
+
+        index_a.SetQueryBarrierForTesting(&Latch::QueryBarrier, &query_latch);
+        use.set.SetPreDetachBarrierForTesting(&Latch::DetachBarrier, &detach_latch);
+
+        QueryThread query;
+        query.index = &index_a;
+        query.key   = key;
+
+        RebindThread rebind;
+        rebind.set    = &use.set;
+        rebind.target = &index_b;
+
+        if (!Check(query.Start(), "I6 查询线程必须启动"))
+        {
+        }
+        else
+        {
+            const double query_deadline = GetTimeSec() + 10.0;
+
+            while (!query_latch.parked.load() && GetTimeSec() < query_deadline)
+                hgl::SleepSecond(0.002);
+
+            Check(query_latch.parked.load(), "I6 查询必须停在同步点");
+
+            if (!Check(rebind.Start(), "I6 重绑定线程必须启动"))
+            {
+            }
+            else
+            {
+                const double detach_deadline = GetTimeSec() + 10.0;
+
+                while (!detach_latch.done.load() && GetTimeSec() < detach_deadline)
+                    hgl::SleepSecond(0.002);
+
+                Check(detach_latch.done.load(),
+                      "I6 重绑定必须走到旧索引排空之前（不持集合锁）");
+                Check(!rebind.finished.load(),
+                      "I6 查询在飞时旧索引排空不得提前返回");
+
+                query_latch.release = true;
+                WaitThreadOrExit(query, "I6 查询线程收尾");
+
+                detach_latch.release = true;
+                WaitThreadOrExit(rebind, "I6 重绑定线程收尾");
+
+                Check(rebind.finished.load(), "I6 重绑定必须完成");
+                Check(index_b.EntryCount() == 1u, "I6 新索引必须保留重新登记");
+                Check(index_a.EntryCount() == 0u, "I6 旧索引不得残留登记");
+            }
+        }
+
+        index_a.SetQueryBarrierForTesting(nullptr, nullptr);
+        use.set.SetPreDetachBarrierForTesting(nullptr, nullptr);
+    }
+
     if (g_failed != 0)
     {
         GLogError(u8"=== TestUseEvidenceCore: %d 项失败 / %d 项检查 ===",                  g_failed, g_passed + g_failed);

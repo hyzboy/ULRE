@@ -784,6 +784,8 @@ void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
     hgl::MutexLock rebind_guard(&rebind_lock);
 
     ResourceUseIndex *previous = nullptr;
+    void (*detach_barrier)(void *) = nullptr;
+    void *detach_barrier_user      = nullptr;
 
     {
         hgl::MutexLock lock(&state_lock);
@@ -796,6 +798,11 @@ void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
         // 这里先记下旧索引，等释放集合锁之后再排空它。
         previous=use_index;
         use_index=index;
+
+        // 屏障指针与其它测试同步点一样在 `state_lock` 内读取：锁外读会与
+        // `SetPreDetachBarrierForTesting` 的写入构成数据竞争。
+        detach_barrier      = pre_detach_barrier;
+        detach_barrier_user = pre_detach_barrier_user;
 
         if(!SyncIndexLocked())
         {
@@ -819,8 +826,8 @@ void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
     // 必须在**不持集合锁**时排空旧索引：在飞查询要取集合锁才能结束，持锁等待会
     // 互等（这正是 §12.5 记录的窗口）。排空之后「重绑定返回 ⇒ 旧索引不再引用
     // 本对象」，调用方才能安全析构旧索引。
-    if(void (*const barrier)(void *)=pre_detach_barrier)
-        barrier(pre_detach_barrier_user);
+    if(detach_barrier)
+        detach_barrier(detach_barrier_user);
 
     if(previous)
         previous->DetachSetAndWait(this);
