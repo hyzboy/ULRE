@@ -663,6 +663,9 @@ add_ecs_test(TestPrimitiveHandleLifecycle tests/TestPrimitiveHandleLifecycle.cpp
 # Buffer 句柄化（rhp-buffer-owner）：IBO 唯一所有权 + 失败不留半登记 + 借用阻塞准入关闭。
 add_ecs_test(TestBufferHandleLifecycle tests/TestBufferHandleLifecycle.cpp)
 
+# Buffer 托管生命周期专项（B1–B7）：比较身份、统一退休准入、最后归还责任交接与关闭收敛。
+add_ecs_test(TestBufferLifecycleRepair tests/TestBufferLifecycleRepair.cpp)
+
 # 生命周期编译期栅栏：共享顶点池不可被业务层构造/销毁，借用入口仍可用。
 add_ecs_test(TestLifecycleCompileFence tests/TestLifecycleCompileFence.cpp)
 
@@ -2225,6 +2228,15 @@ if(BUILD_TESTING)
         NAME TestBufferHandleLifecycle
         COMMAND TestBufferHandleLifecycle
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+
+    # Buffer 托管生命周期专项（B1–B7）
+    add_test(
+        NAME TestBufferLifecycleRepair
+        COMMAND TestBufferLifecycleRepair
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestBufferLifecycleRepair
+        PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 120)
     set_tests_properties(
         TestBufferHandleLifecycle
         PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 60)
