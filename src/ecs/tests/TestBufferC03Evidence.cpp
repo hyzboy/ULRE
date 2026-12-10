@@ -2138,6 +2138,24 @@ namespace
         // 兜底关闭（force=true）：索引已排空，允许拆除；不含真实 Vk 句柄。
         DeviceCloseReport report;
         Check(attr.CloseVkObjects(report, true), "G1 已排空的兜底关闭必须成功");
+
+        // 兜底路径在索引仍有访问者时不得做部分拆除：只保留索引、继续销毁 tracker
+        // 与设备会让访问者踩到已被拆掉的上下文。
+        VulkanDevAttr guarded(nullptr, nullptr, nullptr);
+        ResourceUseIndexAccess guarded_lease = guarded.AcquireUseIndex();
+
+        if(!Check(guarded_lease.IsValid(), "G1 兜底前置：准入开放时必须能取得租约"))
+            return;
+
+        DeviceCloseReport fallback;
+        Check(!guarded.CloseVkObjects(fallback, true, 0.0),
+              "G1 兜底路径：索引未排空时关闭必须失败");
+        Check(!guarded.vk_closed,
+              "G1 兜底路径：未排空不得把设备标记为已拆除");
+        Check(fallback.use_index_leases == 1u,
+              "G1 兜底路径：必须报告仍未释放的索引租约");
+
+        guarded_lease.Reset();
     }
 }
 

@@ -28,6 +28,7 @@ const char * DeviceCloseStageName(DeviceCloseStage stage)
     case DeviceCloseStage::Quiesce:           return "Quiesce";
     case DeviceCloseStage::RetireResources:   return "RetireResources";
     case DeviceCloseStage::CloseDomains:      return "CloseDomains";
+    case DeviceCloseStage::DrainUseIndex:     return "DrainUseIndex";
     case DeviceCloseStage::DestroyDependents: return "DestroyDependents";
     case DeviceCloseStage::DestroyDevice:     return "DestroyDevice";
     }
@@ -95,6 +96,10 @@ AnsiString DeviceCloseReport::ToString() const
     s = s + AnsiString::numberOf(resource_blockage.domains_alive);
     s = s + "/";
     s = s + AnsiString::numberOf(resource_blockage.domains_closing);
+    s = s + " use_index=";
+    s = s + AnsiString::numberOf(use_index_leases);
+    s = s + "/";
+    s = s + AnsiString::numberOf(use_index_in_flight);
     s = s + " vk=";
     s = s + AnsiString::numberOf(static_cast<int>(vk_result));
 
@@ -299,6 +304,8 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
     report.reason.Clear();
     report.blockage = ShutdownBlockage();
     report.resource_blockage = ResourceCloseBlockage();
+    report.use_index_leases = 0u;
+    report.use_index_in_flight = 0u;
 
     /* ── StopAdmissions ─────────────────────────────────────────────── */
     report.stage = DeviceCloseStage::StopAdmissions;
@@ -438,6 +445,15 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
         EnsureReason(report,DeviceCloseStageName(report.stage));
         // 已过静默点：无法再退回 Blocked，只能作为 Error 上报（域由宿主保留）。
         return FailStage(hooks,policy,report,false);
+    }
+
+    /* ── DrainUseIndex（唯一可重试的 post-quiesce 阻塞点）───────────── */
+    report.stage = DeviceCloseStage::DrainUseIndex;
+    if(!hooks.DrainUseIndex(policy,report))
+    {
+        EnsureReason(report,DeviceCloseStageName(report.stage));
+        // 失败没有产生不可逆副作用：依赖/tracker/VkDevice 全部保留，允许幂等重试。
+        return FailStage(hooks,policy,report,true);
     }
 
     /* ── DestroyDependents ──────────────────────────────────────────── */

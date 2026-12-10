@@ -174,6 +174,123 @@ namespace
         Check(graphics.IsClosed(), "G1-d 成功后必须标记为已关闭");
     }
 
+    /**
+     * 关闭状态机的可控替身（纯 CPU）。
+     *
+     * `drain_fail` 模拟「用途索引仍有访问租约」：这一阶段失败必须是**可重试
+     * Blocked**，且在其之前不得销毁任何依赖或设备。
+     */
+    struct FakeCloseHooks final : IDeviceCloseHooks
+    {
+        bool drain_fail = false;
+        bool retire_fail = false;
+        bool drain_done = false;
+        bool dependents_destroyed = false;
+        bool device_destroyed = false;
+        int  drain_calls = 0;
+        int  dependents_calls = 0;
+
+        bool StopAdmissions     (DeviceCloseReport &) override { return true; }
+        bool StopProducers      (DeviceCloseReport &) override { return true; }
+        bool ResolveRecorded    (DeviceCloseReport &) override { return true; }
+        bool DrainSubmitted     (const DeviceClosePolicy &,DeviceCloseReport &) override { return true; }
+        bool Quiesce            (DeviceCloseReport &) override { return true; }
+        bool RetireResources    (DeviceCloseReport &io) override
+        {
+            if(!retire_fail)
+                return true;
+
+            io.reason = "fake retire failure";
+            return false;
+        }
+        bool CloseDomains       (DeviceCloseReport &) override { return true; }
+
+        bool DrainUseIndex      (const DeviceClosePolicy &,DeviceCloseReport &io) override
+        {
+            ++drain_calls;
+
+            if(drain_fail)
+            {
+                io.use_index_leases = 1u;
+                io.reason = "use-index not drained: leases=1 in_flight=0";
+                return false;
+            }
+
+            drain_done = true;
+            return true;
+        }
+
+        bool DestroyDependents  (DeviceCloseReport &) override
+        {
+            // 依赖销毁必须晚于索引排空：未排空就拆依赖正是本用例要钉住的缺陷。
+            ++dependents_calls;
+            dependents_destroyed = true;
+            return true;
+        }
+
+        bool DestroyDevice      (DeviceCloseReport &) override
+        {
+            device_destroyed = true;
+            return true;
+        }
+
+        bool IsDeviceLost       () const override { return false; }
+        void SampleResidual     (DeviceCloseReport &) const override {}
+    };
+
+    // ── G1-e：索引未排空 ⇒ 可重试 Blocked，且不销毁任何依赖/设备 ──────────
+    void TestUseIndexDrainBlocksBeforeDependents()
+    {
+        FakeCloseHooks hooks;
+        DeviceClosePolicy policy;
+        DeviceCloseReport report;
+
+        hooks.drain_fail = true;
+
+        const DeviceCloseStatus blocked = RunDeviceCloseStateMachine(hooks,policy,report);
+
+        Check(blocked == DeviceCloseStatus::Blocked,
+              "G1-e 索引未排空时关闭必须 Blocked（不得退化为 Error）");
+        Check(report.stage == DeviceCloseStage::DrainUseIndex,
+              "G1-e 阻塞阶段必须如实报告 DrainUseIndex");
+        Check(report.use_index_leases == 1u,
+              "G1-e 必须带出未释放的索引租约数");
+        Check(!report.reason.IsEmpty(), "G1-e Blocked 必须有可追溯原因");
+        Check(!hooks.dependents_destroyed && !hooks.device_destroyed,
+              "G1-e Blocked 不得销毁依赖或设备");
+        Check(hooks.dependents_calls == 0,
+              "G1-e DestroyDependents 一次都不得被调用");
+
+        // 租约释放后重试：同一状态机必须能推进到终态，且顺序正确。
+        hooks.drain_fail = false;
+
+        const DeviceCloseStatus closed = RunDeviceCloseStateMachine(hooks,policy,report);
+
+        Check(closed == DeviceCloseStatus::Closed, "G1-e 租约释放后重试必须成功");
+        Check(hooks.drain_done && hooks.dependents_destroyed && hooks.device_destroyed,
+              "G1-e 重试必须依次完成排空/拆依赖/拆设备");
+        Check(hooks.drain_calls == 2, "G1-e 每次 Close 都必须重新检查索引");
+    }
+
+    // ── G1-f：其它 post-quiesce 阶段失败仍必须是 Error（语义不得放宽）──────
+    void TestNonIndexPostQuiesceFailureStaysError()
+    {
+        FakeCloseHooks hooks;
+        DeviceClosePolicy policy;
+        DeviceCloseReport report;
+
+        hooks.retire_fail = true;
+
+        const DeviceCloseStatus status = RunDeviceCloseStateMachine(hooks,policy,report);
+
+        Check(status == DeviceCloseStatus::Error,
+              "G1-f 资源退休失败必须仍报告 Error");
+        Check(report.stage == DeviceCloseStage::RetireResources,
+              "G1-f 失败阶段必须是 RetireResources");
+        Check(!hooks.dependents_destroyed && !hooks.device_destroyed,
+              "G1-f Error 不得继续销毁依赖或设备");
+    }
+
     // ── G1-c：所有者确认丢弃后必须可以关闭，且恰好一次 ────────────────────
     void TestDiscardThenCloseSucceeds()
     {
@@ -212,6 +329,8 @@ int main()
     TestRecordedUnitBlocksClose();
     TestDiscardThenCloseSucceeds();
     TestPendingCredentialBookBlocksClose();
+    TestUseIndexDrainBlocksBeforeDependents();
+    TestNonIndexPostQuiesceFailureStaysError();
 
     if (g_failed != 0)
     {

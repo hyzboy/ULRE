@@ -234,6 +234,7 @@ public: //R2-B 关闭阶段实现（由 VulkanDeviceCloseHooks 转调；宿主�
                             bool                CloseQuiesce            (DeviceCloseReport &io);
                             bool                CloseRetireResources    (DeviceCloseReport &io);
                             bool                CloseCloseDomains       (DeviceCloseReport &io);
+                            bool                CloseDrainUseIndex      (const DeviceClosePolicy &policy,DeviceCloseReport &io);
                             bool                CloseDestroyDependents  (DeviceCloseReport &io);
                             bool                CloseDestroyDevice      (DeviceCloseReport &io);
 

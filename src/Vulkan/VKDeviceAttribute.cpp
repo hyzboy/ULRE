@@ -44,8 +44,15 @@ VulkanDevAttr::~VulkanDevAttr()
     GLogError(u8"[CLOSE] VulkanDevAttr 未经 Close 即析构（gen=%llu）：进入兜底终态拆除",
               (unsigned long long)device_generation);
 
+    // 非阻塞尝试：关闭准入并检查是否已无访问者。未排空 ⇒ 不拆除任何对象，
+    // 整组保留（索引/tracker/VkDevice）而不是留下仍有访问者的部分拆卸。
     DeviceCloseReport fallback;
-    CloseVkObjects(fallback,true);
+    if(!CloseVkObjects(fallback,true,0.0))
+    {
+        GLogError(u8"[CLOSE] 兜底关闭未完成（gen=%llu）：%s", 
+                  (unsigned long long)device_generation,
+                  fallback.reason.IsEmpty() ? AnsiString("unknown") : fallback.reason);
+    }
 }
 
 ResourceUseIndexAccess VulkanDevAttr::AcquireUseIndex() const noexcept
@@ -147,6 +154,9 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
             const uint32 leases   = use_index->AccessCount();
             const uint32 in_flight = use_index->InFlightQueryCount();
 
+            io.use_index_leases    = leases;
+            io.use_index_in_flight = in_flight;
+
             if(!force_tracker)
             {
                 // 保留索引与全部设备上下文：在飞查询可能仍在访问集合/锁。
@@ -161,10 +171,17 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
             }
 
             // 兜底路径（析构未经 Close）：不能等待，也绝不能 delete 仍有访问者的
-            // 索引；泄漏索引对象比悬垂访问安全。
+            // 索引。索引的访问者同时依赖集合/锁，而集合登记挂在命令单元/依赖树上；
+            // 只保留索引、继续拆 tracker 与 VkDevice 仍会制造悬垂访问，因此这里
+            // 整体保留（索引/tracker/VkDevice 一起泄漏），并以 vk_closed=false
+            // 如实报告「没有拆除」。
             GLogError(u8"[CLOSE] 兜底路径：用途索引仍未排空（leases=%u in_flight=%u），"
-                        "保留索引对象不销毁（gen=%llu）",
+                        "保留索引、tracker 与 VkDevice，不做部分拆除（gen=%llu）",
                       leases,in_flight,(unsigned long long)device_generation);
+            io.reason = AnsiString("destructor fallback: use-index not drained: leases=") +
+                        AnsiString::numberOf(leases) +
+                        AnsiString(" in_flight=") + AnsiString::numberOf(in_flight);
+            return false;
         }
     }
 

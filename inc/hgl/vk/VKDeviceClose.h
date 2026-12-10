@@ -42,6 +42,7 @@ enum class DeviceCloseStage:uint8_t
     Quiesce,            ///< 唯一的设备级静默点（含 WSI）。此后进入不可逆区。
     RetireResources,    ///< 退休所有 GPU 依赖。
     CloseDomains,       ///< 清域：资源句柄域走准入关闭（TryClose），不是违约兜底。
+    DrainUseIndex,      ///< 关闭用途索引入口并排空访问租约/在飞查询（唯一可重试的索引阻塞点）。
     DestroyDependents,  ///< 被拥有对象显式销毁。
     DestroyDevice,      ///< tracker 终态 + vkDestroyDevice。
 };
@@ -60,6 +61,11 @@ struct DeviceClosePolicy
     uint32_t    drain_attempts         = 4u;             ///< DrainSubmitted 最大重试次数。
     uint64_t    retry_sleep_us         = 1000ull;        ///< 重试间隔（微秒）；0 = 不让出 CPU。
     bool        finalize_on_device_lost= true;           ///< 设备丢失时是否走终态出口。
+
+    /// `DrainUseIndex` 的单次总预算：关闭索引入口后等待访问租约与在飞查询归零。
+    /// 该阶段是**唯一**允许返回可重试 Blocked 的 post-quiesce 阶段，因为它不销毁
+    /// 任何对象、只等待外部持有者（命令单元）释放租约。
+    uint64_t    use_index_timeout_ns   = 1000000000ull;
 
     /// 保守默认值：宁可 Blocked 也不销毁未证明的资源。
     static const DeviceClosePolicy & Default();
@@ -158,6 +164,11 @@ struct DeviceCloseReport
     /// R3-E：资源句柄域一侧的占用普查（与 blockage 互补，不重叠）。
     ResourceCloseBlockage resource_blockage;
 
+    // `DrainUseIndex` 侧的残余证据：仍持有用途索引访问租约的命令单元数，
+    // 以及索引内部仍在飞的查询数。非 0 = 索引不得销毁、依赖树不得拆除。
+    uint32_t    use_index_leases       = 0;
+    uint32_t    use_index_in_flight    = 0;
+
     AnsiString  reason;
 
     bool IsTerminalSuccess() const { return status==DeviceCloseStatus::Closed || status==DeviceCloseStatus::DeviceLostFinalized; }
@@ -196,6 +207,21 @@ public:
 
     /// 清域阶段：资源句柄域必须已走准入关闭。只读普查 + 纯函数判定，不做 Vk 调用。
     virtual bool CloseDomains       (DeviceCloseReport &io)=0;
+
+    /**
+     * 关闭用途索引访问准入并等待既有租约/在飞查询归零。
+     *
+     * 位于 `CloseDomains` 之后、`DestroyDependents` 之前：此时资源已退休，命令单元
+     * 不应再产生新用途；但所有依赖/ tracker / VkDevice 仍完整存活。
+     *
+     * - 成功 ⇒ 索引可被 DestroyDevice 安全销毁，调用方继续拆除依赖。
+     * - 失败 ⇒ 返回 false，状态机报告**可重试 Blocked**，且不得销毁任何依赖。
+     *   实现必须填写 `io.use_index_leases` / `io.use_index_in_flight` 与原因。
+     *
+     * 与其它阶段不同，本阶段失败**不是** Error：外部持有者（命令单元）释放租约后
+     * 同一 `Close()` 可幂等重试，且失败路径没有产生任何不可逆副作用。
+     */
+    virtual bool DrainUseIndex      (const DeviceClosePolicy &policy,DeviceCloseReport &io)=0;
 
     virtual bool DestroyDependents  (DeviceCloseReport &io)=0;
 
@@ -343,8 +369,10 @@ RingTeardownVerdict EvaluateRingTeardown(uint32_t registered_rings,uint32_t tota
  * - 依次执行各阶段；任一阶段失败：
  *   * 若已确认设备丢失且 policy.finalize_on_device_lost 为真，走终态出口
  *     （显式销毁依赖 + DestroyDevice()），返回 DeviceLostFinalized；
- *   * 若失败发生在 DrainSubmitted，返回 Blocked；
+ *   * 若失败发生在 DrainSubmitted 或 DrainUseIndex，返回 Blocked（可重试）；
  *   * 其余返回 Error。
+ * - `DrainUseIndex` 位于 DestroyDependents 之前：索引仍有访问者时**任何**
+ *   依赖/tracker/VkDevice 都不会被拆除，因此 Blocked 之后重试仍是安全且完整的。
  * - DrainSubmitted 按 policy.drain_attempts 有限重试，每次重试前重新采样证据；
  *   耗尽仍不达标返回 Blocked（Quiesce 及之后的阶段一次都不会被调用）。
  * - 只有 blockage 与 resource_blockage 都不阻塞关闭时才会进入 Quiesce

@@ -1841,6 +1841,7 @@ public:
     bool fail_resolve_recorded   = false;
     bool fail_retire_resources   = false;
     bool fail_close_domains      = false;   ///< R3-E：清域阶段拒绝
+    bool fail_drain_use_index    = false;   ///< 索引仍有访问租约（应报告可重试 Blocked）
     bool fail_destroy_dependents = false;
     bool fail_destroy_device     = false;
     bool silent_fail             = false;   ///< 失败时不填 reason（测状态机补默认值）
@@ -1856,7 +1857,7 @@ public:
 
     // 观测点
     uint32_t stop_admissions=0u, stop_producers=0u, resolve_recorded=0u;
-    uint32_t drain=0u, quiesce=0u, retire=0u, close_domains=0u;
+    uint32_t drain=0u, quiesce=0u, retire=0u, close_domains=0u, drain_use_index=0u;
     uint32_t destroy_dependents=0u, destroy_device=0u, sample_residual=0u;
     bool     drain_ok_happened=false;
     AnsiString order;
@@ -1951,6 +1952,19 @@ public:
         return false;
     }
 
+    bool DrainUseIndex(const DeviceClosePolicy &policy,DeviceCloseReport &io) override
+    {
+        (void)policy;
+        ++drain_use_index; Mark("I");
+
+        if(!fail_drain_use_index)
+            return true;
+
+        io.use_index_leases = 1u;
+        if(!silent_fail) io.reason = "fake use-index drain refusal";
+        return false;
+    }
+
     bool DestroyDependents(DeviceCloseReport &io) override
     {
         ++destroy_dependents; Mark("N");
@@ -2010,7 +2024,7 @@ static int ScenarioCloseHappyPath()
         return 395;
     if(!Check(report.attempts==1u,"首次退休尝试即成功"))
         return 396;
-    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>T>C>N>X>"),"阶段次序必须严格等于权威次序"))
+    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>T>C>I>N>X>"),"阶段次序必须严格等于权威次序"))
         return 397;
     if(!Check(hooks.quiesce==1u && hooks.retire==1u && hooks.destroy_dependents==1u
               && hooks.destroy_device==1u,"每阶段恰好执行一次，不得重复"))
@@ -2087,7 +2101,7 @@ static int ScenarioCloseBlockedAndRetry()
             return 414;
         if(!Check(report.attempts==2u && hooks.drain==2u,"成功时的尝试数应为 2"))
             return 415;
-        if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>D>S>Q>T>C>N>X>"),"重试后次序仍严格"))
+        if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>D>S>Q>T>C>I>N>X>"),"重试后次序仍严格"))
             return 416;
     }
 
@@ -3564,7 +3578,7 @@ static int ScenarioCloseDomainStageOrder()
     if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Closed,
               "干净场景必须关闭成功"))
         return 600;
-    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>T>C>N>X>"),"清域必须插在回收与销毁依赖之间"))
+    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>T>C>I>N>X>"),"清域与索引排空必须插在回收与销毁依赖之间"))
         return 601;
     if(!Check(hooks.close_domains==1u,"清域一次调用一次"))
         return 601;

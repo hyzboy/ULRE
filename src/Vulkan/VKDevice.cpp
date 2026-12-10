@@ -211,6 +211,8 @@ namespace
         bool Quiesce            (DeviceCloseReport &io) override { return dev->CloseQuiesce(io); }
         bool RetireResources    (DeviceCloseReport &io) override { return dev->CloseRetireResources(io); }
         bool CloseDomains       (DeviceCloseReport &io) override { return dev->CloseCloseDomains(io); }
+        bool DrainUseIndex      (const DeviceClosePolicy &p,DeviceCloseReport &io) override
+                                 { return dev->CloseDrainUseIndex(p,io); }
         bool DestroyDependents  (DeviceCloseReport &io) override { return dev->CloseDestroyDependents(io); }
         bool DestroyDevice      (DeviceCloseReport &io) override { return dev->CloseDestroyDevice(io); }
 
@@ -560,6 +562,34 @@ bool VulkanDevice::CloseCloseDomains(DeviceCloseReport &io)
     return false;
 }
 
+bool VulkanDevice::CloseDrainUseIndex(const DeviceClosePolicy &policy,DeviceCloseReport &io)
+{
+    if(!attr)
+    {
+        io.reason = "no VulkanDevAttr: no use index to drain";
+        return true;
+    }
+
+    const double budget = static_cast<double>(policy.use_index_timeout_ns) /
+                          static_cast<double>(1000000000ull);
+
+    if(attr->ShutdownUseIndex(budget))
+        return true;
+
+    // 失败没有任何不可逆副作用：索引、tracker、依赖与 VkDevice 全部保留。
+    // 因此这是 post-quiesce 唯一允许退回 Blocked（可重试）的阶段。
+    io.use_index_leases    = attr->UseIndexAccessCount();
+    io.use_index_in_flight = attr->UseIndexInFlightQueries();
+
+    io.reason = AnsiString("use-index not drained: leases=") +
+                AnsiString::numberOf(io.use_index_leases) +
+                AnsiString(" in_flight=") +
+                AnsiString::numberOf(io.use_index_in_flight);
+
+    GLogWarning("[CLOSE] DrainUseIndex: %s（依赖树与设备保留，可重试）",io.reason.c_str());
+    return false;
+}
+
 bool VulkanDevice::CloseDestroyDependents(DeviceCloseReport &io)
 {
     if(dependents_destroyed)
@@ -607,7 +637,9 @@ bool VulkanDevice::CloseDestroyDevice(DeviceCloseReport &io)
     }
 
     // force_tracker=false：tracker 未过可重试闸时不得销毁任何 Vk 句柄（§3.3-3）。
-    if(!attr->CloseVkObjects(io,false))
+    // 索引排空已由 DrainUseIndex 阶段完成；这里传 0.0 只做一次非阻塞复核，
+    // 不做第二次隐藏等待（设备丢失终态出口同样不需要等索引）。
+    if(!attr->CloseVkObjects(io,false,0.0))
         return false;
 
     // VkDevice 已不存在：摘表必须在这里发生，否则句柄键在 attr->device 清空后无法再定位。

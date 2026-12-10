@@ -122,9 +122,11 @@ public:
      * @note 幂等：已拆除时直接返回 true。
      * @note 前置约束：所有 DeviceQueue wrapper 必须先注销，故本阶段在仲裁里位于
      *       DestroyDependents 之后（tracker 销毁晚于 wrapper、早于 vkDestroyDevice）。
+     *       索引的准入关闭与排空**不**在这里做唯一决策：仲裁在 DestroyDependents
+     *       之前有独立的 DrainUseIndex 阶段，本方法只做幂等复核。
      * @note 用途索引未排空 ⇒ 返回 false 且不销毁任何对象（索引、tracker、Vk 设备
-     *       都保留），由关闭路径记录 Blocked 并允许幂等重试。兜底路径无法等待，
-     *       此时**泄漏索引对象**而不是在仍有访问者时 delete。
+     *       都保留）。兜底路径无法等待，此时**整组保留**（不 delete 索引，也不
+     *       继续拆 tracker/VkDevice），并以 `vk_closed=false` 如实报告未拆除。
      */
                 bool                CloseVkObjects      (DeviceCloseReport &io,bool force_tracker=false,
                                                          double use_index_timeout_sec=5.0);
