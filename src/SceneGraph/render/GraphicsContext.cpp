@@ -1352,14 +1352,20 @@ namespace hgl::graph
 
             if (book_pending != 0)
             {
-                // 簿只是**请求**清单，不持载荷。此刻静默已证明，各模块自己的关闭
-                // 释放路径会按 quiesced 语义销毁这些身份；残留请求必须清空，否则
-                // 旧域的句柄会跨设备代际派发到新域上。
-                GLogError(u8"GraphicsContext::Close：凭据退休请求簿残留 %d 条（交由关闭释放路径处理）",
-                          book_pending);
-            }
+                // 残留请求仍然持有责任：整体 Clear 会把它抹掉，等于用「清空清单」
+                // 冒充「逐条交接完成」。此处保守阻塞，宿主推进帧后可重试。
+                report.status = DeviceCloseStatus::Blocked;
+                report.stage  = DeviceCloseStage::RetireResources;
+                report.reason = AnsiString("credential retire book not drained: pending=") +
+                                AnsiString::numberOf(book_pending);
 
-            credential_retire_book_.Clear();
+                close_report_ = report;
+                in_close_     = false;
+
+                GLogWarning(u8"GraphicsContext::Close：凭据退休请求簿残留 %d 条，未销毁任何模块（可重试）",
+                            book_pending);
+                return close_report_;
+            }
         }
 
         // ── 阶段 DestroyDependents：GPU 依赖资源已退休，才可以销毁模块与池。
