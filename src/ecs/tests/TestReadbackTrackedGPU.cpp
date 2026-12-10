@@ -39,7 +39,7 @@
 #include <hgl/vk/buffer/DeviceBuffer.h>
 
 #include "TestVKValidationCount.h"
-#include "..\..\Vulkan\ReadbackRetirement.h"
+#include "../../Vulkan/ReadbackRetirement.h"
 
 #include <cstring>
 
