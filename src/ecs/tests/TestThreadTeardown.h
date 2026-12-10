@@ -20,19 +20,30 @@
 
 #include <hgl/thread/Thread.h>
 #include <hgl/log/Log.h>
+#include <hgl/time/Time.h>
+#include <hgl/type/String.h>
 #include <stdlib.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <unistd.h>
+#include <sys/wait.h>
+#include <signal.h>
+#endif
 
 namespace hgl
 {
     namespace test
     {
         /// 只等待自然结束；不改变停止请求状态。
-        inline void WaitThreadOrExit(hgl::Thread &thread, const char *what)
+        inline void WaitThreadOrExit(hgl::Thread &thread, const char *what,
+                                     const double &wait_seconds = 10.0)
         {
-            if (thread.Join(10.0))
+            if (thread.Join(wait_seconds))
                 return;
 
-            if (thread.Join(10.0))
+            if (thread.Join(wait_seconds))
                 return;
 
             GLogError(u8"%s：工作线程在限时内未能结束，硬终止测试进程以避免悬垂访问",
@@ -42,11 +53,120 @@ namespace hgl
         }
 
         /// 先请求协作式停止，再等待。仅用于检查停止标记的循环任务。
-        inline void StopThreadOrExit(hgl::Thread &thread, const char *what)
+        inline void StopThreadOrExit(hgl::Thread &thread, const char *what,
+                                     const double &wait_seconds = 10.0)
         {
             thread.RequestStop();
 
-            WaitThreadOrExit(thread, what);
+            WaitThreadOrExit(thread, what, wait_seconds);
+        }
+
+        /**
+         * 子进程隔离探针：只服务「线程无法结束」这类必须硬终止的负例。
+         *
+         * 在父进程里运行会杀死测试进程，因此只能在独立子进程里观察。
+         * 实现只做三件事：带参数重启自身、有界等待、超时按 PID 强制终止。
+         */
+        struct ChildProbeResult
+        {
+            bool launched  = false;   ///< 子进程是否成功创建
+            bool timed_out = false;   ///< 超时并被强制终止
+            int  exit_code = -1;      ///< 子进程退出码（timed_out 时无意义）
+        };
+
+        /// 以给定命令行参数重启当前测试可执行文件，并在有界时间内取回退出码。
+        inline ChildProbeResult RunSelfProbe(const char *argument, const double &timeout_sec)
+        {
+            ChildProbeResult result;
+
+#if defined(_WIN32)
+            char exe_path[MAX_PATH] = {};
+
+            if (::GetModuleFileNameA(nullptr, exe_path, MAX_PATH) == 0)
+                return result;
+
+            AnsiString cmdline(exe_path);
+            cmdline += " ";
+            cmdline += argument;
+
+            STARTUPINFOA si = {};
+            si.cb = sizeof(si);
+
+            PROCESS_INFORMATION pi = {};
+
+            if (!::CreateProcessA(nullptr, const_cast<char *>(cmdline.c_str()), nullptr, nullptr,
+                                  FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+                return result;
+
+            result.launched = true;
+
+            const DWORD wait_ms = static_cast<DWORD>(timeout_sec * 1000.0);
+
+            if (::WaitForSingleObject(pi.hProcess, wait_ms) == WAIT_TIMEOUT)
+            {
+                result.timed_out = true;
+                ::TerminateProcess(pi.hProcess, 4);   // 按 PID 终止，不用名称匹配
+                ::WaitForSingleObject(pi.hProcess, 5000);
+            }
+            else
+            {
+                DWORD code = 0;
+
+                if (::GetExitCodeProcess(pi.hProcess, &code))
+                    result.exit_code = static_cast<int>(code);
+            }
+
+            ::CloseHandle(pi.hThread);
+            ::CloseHandle(pi.hProcess);
+
+            return result;
+#else
+            char exe_path[4096] = {};
+
+            const ssize_t len = ::readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
+
+            if (len <= 0)
+                return result;
+
+            exe_path[len] = '\0';
+
+            const pid_t pid = ::fork();
+
+            if (pid < 0)
+                return result;
+
+            if (pid == 0)
+            {
+                ::execl(exe_path, exe_path, argument, static_cast<char *>(nullptr));
+                ::_exit(5);
+            }
+
+            result.launched = true;
+
+            const double deadline = GetTimeSec() + timeout_sec;
+
+            for (;;)
+            {
+                int status = 0;
+                const pid_t done = ::waitpid(pid, &status, WNOHANG);
+
+                if (done == pid)
+                {
+                    result.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+                    return result;
+                }
+
+                if (GetTimeSec() >= deadline)
+                {
+                    result.timed_out = true;
+                    ::kill(pid, SIGKILL);
+                    ::waitpid(pid, &status, 0);
+                    return result;
+                }
+
+                SleepSecond(0.01);
+            }
+#endif
         }
     }//namespace test
 }//namespace hgl

@@ -20,6 +20,10 @@
 using namespace hgl;
 using hgl::test::WaitThreadOrExit;
 using hgl::test::StopThreadOrExit;
+using hgl::test::RunSelfProbe;
+using hgl::test::ChildProbeResult;
+
+#include <string.h>
 
 namespace
 {
@@ -64,8 +68,34 @@ namespace
     };
 }//namespace
 
-int main()
+int main(int argc, char **argv)
 {
+    // 子进程探针模式：故意让工作线程无法结束，验证收尾助手会硬终止而非继续运行。
+    if (argc > 1 && argv[1] && strcmp(argv[1], "--probe-unstoppable-thread") == 0)
+    {
+        class UnstoppableThread : public hgl::Thread
+        {
+        public:
+            bool Execute() override
+            {
+                for (;;)
+                    hgl::SleepSecond(0.02);
+
+                return true;
+            }
+        };
+
+        static UnstoppableThread stuck;
+
+        if (!stuck.Start())
+            return 6;
+
+        // 有界等待按探针缩短：生产默认仍是 10 秒两次。
+        StopThreadOrExit(stuck, "探针：不可结束线程", 0.2);
+
+        return 7;   // 不可达：收尾助手必须先 _Exit(3)
+    }
+
     GLogInfo(u8"=== TestThreadTeardown ===");
 
     // ── T1：等待自然结束不得发停止请求，有界任务必须跑满 ─────────────────────
@@ -156,6 +186,17 @@ int main()
             Check(worker.iterations.load() == worker.limit,
                   "T5 重复等待不得重复执行工作体");
         }
+    }
+
+    // ── T6：硬终止分支必须在子进程内可观察（不污染本进程）───────────────────
+    {
+        const ChildProbeResult probe =
+            RunSelfProbe("--probe-unstoppable-thread", 60.0);
+
+        Check(probe.launched, "T6 必须能启动自身子进程");
+        Check(!probe.timed_out, "T6 子进程必须在父进程超时前自行结束");
+        Check(probe.exit_code == 3,
+              "T6 收尾助手必须在限时后以退出码 3 硬终止（避免悬垂访问）");
     }
 
     if (g_failed != 0)

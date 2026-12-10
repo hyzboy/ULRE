@@ -1593,7 +1593,16 @@ namespace
             observers[i].probe = probe;
 
             if (!Check(observers[i].Start(), "C27 观察者线程必须启动"))
+            {
+                // 部分启动失败：已启动的必须收干净，不能带着运行线程返回。
+                for (int j = 0; j < i; ++j)
+                {
+                    observers[j].RequestStop();
+                    StopThreadOrExit(observers[j], "C27 部分启动失败的清理");
+                }
+
                 return;
+            }
         }
 
         int acquired              = 0;
@@ -1809,7 +1818,16 @@ namespace
             readers[i].probe = probe;
 
             if (!Check(readers[i].Start(), "C29 查询线程必须启动"))
+            {
+                // 同上：部分启动失败的早退不得遗留活动线程。
+                for (int j = 0; j < i; ++j)
+                {
+                    readers[j].RequestStop();
+                    StopThreadOrExit(readers[j], "C29 部分启动失败的清理");
+                }
+
                 return;
+            }
         }
 
         // 销毁计数必须活到用例末尾：载荷可能在后续轮次才真正收敛。
