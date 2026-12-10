@@ -109,19 +109,29 @@
   新用途」；后者需要与登记/退休共享同一闭入边界才能证明。未证明项见 8.5。
 - 图闭入探针在 `ResourceDependencyGraph::serial` 内调用，必须无锁、无分配、只读；
   它只读独立维护的闭入快照（`closing_refs`），**不触碰** `BufferLifecycleBook::entries`。
-- `BufferLifecycleBook` 的线程契约是**分层**的，不是「整类归拥有者线程」：
-  - 变更（`Register` / `RequestRetirement` / `BeginClose` / `Pump` / `Forget`）
-    仍由拥有者线程发起（单写者语义）；
-  - 只读询问（`CanAcquireShare` / `IsRetireRequested` / `IsRegistered` /
-    `PendingCount` / `LiveCount` / `RecordCount`）可从任意消费线程调用，
-    由类内 `entries_lock` 串行化；
-  - 任何线程都不得直接遍历 `entries`，也不得在持有 `entries_lock` 时调用执行器
-    （执行器会销毁载荷并回调 `Release` → 嵌套泵动）。
-
-  历史教训：早期头文件写的是「只在拥有者线程调用」，但份额发行方实际会在其他
-  线程询问发行准入，实现又完全不加锁，导致 `C27` 在
-  `ValueArray::operator[]` 上越界崩溃。契约必须描述**真实调用面**，否则这类不一致
-  会被测试当成偶发崩溃而不是设计缺陷。
+- `BufferLifecycleBook::entries` 的全部访问都在 `entries_lock` 内完成
+  （`d0a3816cb`），`Visit`/`Pump` 的回调与执行器都在锁外调用。这只说明**该类
+  内部**的同步，不说明其调用方所在线程合法，也不说明其他组件已同步。
+- `ResourceHolderRegistry`（`inc/hgl/core/ResourceHolderRights.h`）**没有任何锁**：
+  `Acquire` / `Release` / `Count` / `WithdrawPendingReturn` / `ReapStalePendingReturns`
+  直接读写 `slots` 与计数。它当前的口径是「只在拥有者线程调用」，但**没有运行时
+  强制**；从别的线程归还份额会直接构成数据竞争。
+- `BufferManager::share_gate` 只串行「份额发行」与「退休执行」两段，执行器用
+  `TryLock` 以避免嵌套泵动自锁。它**不覆盖** `ResourceHolderShare::Release`、
+  `Count`、`WithdrawPendingReturn`——这三者不取该锁。
+- 已核实的生产调用面（第十一轮审计）：份额只在 `VKGeometryData.cpp` 的两处几何
+  创建取得，归还在几何对象/份额析构中完成；`BufferManager::Release*` 的调用方为
+  ECS 系统 `Tick`（`Context.cpp` 顺序循环，无并行系统）、`GraphicsContext` 关闭
+  与各模块析构。资产/材质异步车道与 `GpuUploadQueue` 不持有 `BufferManager`，
+  `MaterialAsyncLoadLane` 的工作线程只做 IO/解析、由调用线程泵提交，调试桥线程
+  只操作调试捕获队列。据此，**当前生产路径的份额变更位于主线程**；这是调用路径
+  证据，不是线程标识校验，也不排除工具/插件/后续代码越界。
+- 暂定契约：注册表与生命周期簿的**变更**归拥有者线程，跨线程只允许
+  `BufferLifecycleBook` 的只读询问。该契约需要可执行守卫（`p8-enforce-*`）；
+  守卫落地前不得把它当成已保证的事实。
+- 历史教训：早期头文件写「只在拥有者线程调用」，而 `C27`/`C28` 夹具曾在工作线程
+  调用发行入口，实现又完全不加锁。夹具的跨线程调用属于**未支持的用法**，不能用它
+  推出「生产份额发行来自任意线程」；也不能因为夹具改成串行就宣布线程问题已解决。
 
 ## 8. 实现与目标的偏差（开放项）
 
@@ -229,10 +239,12 @@
 「不存在数据竞争」由独立同步边界证明，而非压测通过。
 
 **追加纠偏（`d0a3816cb`）：** 本节原先只纠正了探针，遗漏了同类问题的另一半——
-`BufferLifecycleBook::entries` 的**查询路径**同样没有同步，而
-`CanAcquireShare` / `IsRegistered` / `PendingCount` 会被份额发行方在任意消费线程
-调用。该缺陷已由 `entries_lock` 修复（`C29` 为回归用例，`C27` 为复现来源）。
-教训：只修「探针不读 entries」不等于「entries 的访问已经安全」，两者必须分开证明。
+`BufferLifecycleBook::entries` 的**查询路径**同样没有同步。该缺陷已由
+`entries_lock` 修复（`C29` 为回归用例，`C27` 为当时的复现来源）。
+需要澄清两件事：其一，`entries_lock` 只保证该类内部访问不越界，不保证调用方所在
+线程合法；其二，`C27`/`C28` 的跨线程调用是夹具自行构造的**未支持用法**，不能作为
+「生产份额发行来自任意线程」的证据。生产调用面见 §7，当前证据是主线程。
+教训：只修「探针不读 entries」不等于「entries 的访问已经安全」。
 
 `BufferLifecycleBook::ProbeClosing()`（`inc/hgl/graph/core/BufferLifecycleBook.h`）
 读取 `entries` 时不做同步，依赖「由拥有者线程写」的未验证前提；而
@@ -438,32 +450,30 @@ RetireDetailed / RetireQuiesced
   `Query` 得到 `Pending`，只是多等一轮泵；不会误放行。
 - `CloseIdentity` 幂等；重复受理（`AlreadyAccepted`）不必重复关闭。
 
-### 12.4 锁序
+### 12.4 锁序（按路径记录，不是一条全局链）
 
-固定偏序，任何新增路径不得逆序：
+以下是**逐路径**实际观察到的持锁嵌套；它们不能拼接成一条连续链，也不证明不存在
+其他嵌套：
 
-```text
-BufferLifecycleBook::entries_lock
-    → BufferLifecycleBook::closing_lock
-    → ResourceDependencyGraph::serial
-        → ResourceUseIndex::lock
-ResourceUseSet::state_lock → ResourceUseIndex::lock
-ResourceUseIndex::lock  ──(必须先释放)──> 任意 state_lock / closing_lock / serial
-```
+| 路径 | 嵌套顺序 | 依据 |
+|---|---|---|
+| 份额发行 `AcquireBufferShare` | `share_gate → entries_lock` | `BufferManager.cpp:744-800` |
+| 退休执行 `ExecuteRetireThunk` | `share_gate → entries_lock` / `index.lock` / `graph.serial` | 执行器持 `share_gate`；载荷析构可回调 `Release → Pump` |
+| 受理 `RequestRetirement` | `entries_lock → closing_lock`；`entries_lock → graph.serial` | `BufferLifecycleBook.h:539-543` |
+| 图探针 `ProbeClosing` | `graph.serial → closing_lock`，不取 `entries_lock` | `BufferLifecycleBook.h:315-330` |
+| 用途登记 | `ResourceUseSet::state_lock → ResourceUseIndex::lock` | `VKResourceUseSet.cpp` |
+| 用途查询 | `index.lock` 取快照/引用 → 释放后取 `state_lock` → 尾部再取 `index.lock` 记统计 | `ResourceUseIndex.cpp:605-607` |
 
-- 记录表路径 `entries_lock → closing_lock`（`RequestRetirement` /
-  `BeginClose` / `Pump` 在同一临界区内落地票据与记录状态）。
-- 探针路径 `serial → closing_lock`（已实现，只读快照、无分配、不碰 `entries`）。
-  它与上一条不构成环：探针不取 `entries_lock`。
-- 受理路径 `closing_lock → index.lock`（本轮新增的 `CloseIdentity`）。
-- 登记路径 `state_lock → index.lock`（已实现）。
-- 查询路径持 `index.lock` 只做快照，**释放后**才取 `state_lock`（已实现）。
-  因此「`state_lock → index.lock`」与「`index.lock` 释放后取 `state_lock`」
-  不构成环。
+- **未观察到、也未证明不存在**：`graph.serial → entries_lock`、
+  `index.lock → entries_lock`、`index.lock → graph.serial`。新增路径若引入其中任一条，
+  必须重新论证是否成环；不得沿用本条目的表格当作已排除。
+- `Visit` / `Pump` 的回调与执行器都在锁外调用（`BufferLifecycleBook.h:836-870`），
+  因此 `entries_lock` 不与 `ResourceUseIndex::lock` 嵌套；`CloseUseAdmission`
+  由 `Visit` 回调触发，同样在锁外执行。
+- 执行器用 `TryLock` 而非阻塞取 `share_gate`：销毁载荷会回调 `Release → Pump`，
+  阻塞锁会在非递归互斥量上自锁；`TryLock` 失败即返回 `Waiting`。
 - 禁止持 `index.lock` 调用驱动、分配大对象或等待条件变量。
-- 禁止持 `entries_lock` 调用执行器：执行器销毁载荷时会回调 `Release` →
-  嵌套 `Pump` → 再次申请 `entries_lock`。泵动因此一律「锁内拷贝记录、锁外执行、
-  按句柄重新定位回写」。
+- 禁止持 `entries_lock` 调用执行器。
 
 ### 12.5 索引寿命与重绑定
 
@@ -474,8 +484,14 @@ ResourceUseIndex::lock  ──(必须先释放)──> 任意 state_lock / closi
 - 两阶段重绑定：`BindUseIndex(new)` 先在 `state_lock` 内摘除旧索引登记并置
   `index_migrating`，释放集合锁后等待旧索引在飞查询退出（`DetachSetAndWait`），
   再在新索引登记当前用途。禁止在持集合锁期间等待查询——查询需要集合锁才能结束。
-- 生产上 `BindUseIndex` 只在 `Open()` 内以同一个索引指针调用；若仍传入不同
-  索引，按「先解绑再绑定」处理并计入诊断计数，便于发现越界用法。
+- **`DetachSetAndWait` 保护的是集合对象，不是索引对象。** `ResourceUseIndex::Query`
+  在最后一次 `DropSetRef` 之后仍会再次取索引锁写统计
+  （`ResourceUseIndex.cpp:605-607`），所以「引用归零」不等于「整个 `Query` 已返回」。
+  索引自身的析构必须由索引所有者协调（阻止新查询 + 等所有在飞 `Query` 离开），
+  不能拿集合引用计数代替。
+- 生产上 `BindUseIndex` 只在 `VKCommandBuffer.cpp:146` 以设备属性里的**同一个**
+  索引指针调用（同指针即提前返回）；切换到另一个索引不是现存生产路径。若将来需要，
+  必须先有「旧索引无在飞查询」的可执行判据，再允许切换；A→B→A 属于未证明范围。
 - `Forget` 只能在 `CloseIdentity` 之后调用，且仍有登记项时拒绝；它摘的是
   「已死身份的覆盖与漏账记录」，不是「仍然活着的用途」。
 
