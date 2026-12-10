@@ -159,6 +159,23 @@ namespace hgl
     // ── 类型标签（只作编译期区分，不产生任何运行期实体）──
     struct GeometryAssetTag {};
     struct TextureAssetTag {};
+    /**
+     * 缓冲**本体（分配对象）**的身份标签。
+     *
+     * 与托管访问句柄（`BufferTag` 的 `BufferSlotMap`，负责借用/释放/退休表）
+     * 是不同职责：访问句柄回答「怎么安全借用这份分配」，本体句柄回答「这份分配是谁」。
+     * 用途账本只认本体身份，因此设备工厂直接创建的 staging/回读缓冲也有身份。
+     */
+    struct BufferObjectTag {};
+    /**
+     * 纹理**本体（图像分配）**的身份标签。
+     *
+     * 与 `TextureAssetTag` 同为 `ResourceKind::Texture`，但登记域不同：
+     * 资产句柄回答「材质引用了哪份资产」，本体句柄回答「这块图像分配是谁」。
+     * 二者粒度与寿命不同（资产可跨附件重建保留，本体随重建换代），
+     * 因此不能互相冒充，也不合并成同一权威。
+     */
+    struct TextureObjectTag {};
     struct MaterialRecipeTag {};
     struct ModelTemplateTag {};
     struct PipelineTag {};
@@ -177,6 +194,8 @@ namespace hgl
 
     template<> struct ResourceKindOf<GeometryAssetTag>   { static constexpr ResourceKind value = ResourceKind::Geometry; };
     template<> struct ResourceKindOf<TextureAssetTag>    { static constexpr ResourceKind value = ResourceKind::Texture; };
+    template<> struct ResourceKindOf<TextureObjectTag>   { static constexpr ResourceKind value = ResourceKind::Texture; };
+    template<> struct ResourceKindOf<BufferObjectTag>    { static constexpr ResourceKind value = ResourceKind::Buffer; };
     template<> struct ResourceKindOf<MaterialRecipeTag>  { static constexpr ResourceKind value = ResourceKind::MaterialRecipe; };
     template<> struct ResourceKindOf<ModelTemplateTag>   { static constexpr ResourceKind value = ResourceKind::ModelTemplate; };
     template<> struct ResourceKindOf<PipelineTag>        { static constexpr ResourceKind value = ResourceKind::Pipeline; };
@@ -362,6 +381,7 @@ namespace hgl
     // ── 常用强类型别名 ──
     using GeometryHandle        = ResourceHandle<GeometryAssetTag>;
     using TextureHandle         = ResourceHandle<TextureAssetTag>;
+    using TextureObjectHandle   = ResourceHandle<TextureObjectTag>;
     using MaterialRecipeHandle  = ResourceHandle<MaterialRecipeTag>;
     using ModelTemplateHandle   = ResourceHandle<ModelTemplateTag>;
     using PipelineHandle        = ResourceHandle<PipelineTag>;
@@ -370,6 +390,7 @@ namespace hgl
     using ModelAssetHandle      = ResourceHandle<ModelAssetTag>;
     using RenderPassHandle      = ResourceHandle<RenderPassTag>;
     using BufferHandle          = ResourceHandle<BufferTag>;
+    using BufferObjectHandle    = ResourceHandle<BufferObjectTag>;
     using SamplerHandle         = ResourceHandle<SamplerTag>;
     using RenderTargetHandle    = ResourceHandle<RenderTargetTag>;
     using ShaderProgramHandle   = ResourceHandle<ShaderProgramTag>;

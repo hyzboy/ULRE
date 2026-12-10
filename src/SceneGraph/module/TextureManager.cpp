@@ -1,4 +1,5 @@
 #include<hgl/graph/module/TextureManager.h>
+#include<hgl/core/ResourceDomain.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKQueue.h>
 #include<hgl/vk/VKCommandBuffer.h>
@@ -81,7 +82,7 @@ void TextureManager::Release()
 
     for(int i=0;i<pending_texture_deletes_.GetCount();++i)
         if(pending_texture_deletes_[i].texture)
-            delete pending_texture_deletes_[i].texture;
+            { ReleaseTextureIdentity(pending_texture_deletes_[i].texture); delete pending_texture_deletes_[i].texture; }
     pending_texture_deletes_.Clear();
 
     // T1（rh4-texture-owner）：顺序必须是「先排空上传队列，后释放句柄表」。
@@ -99,7 +100,7 @@ void TextureManager::Release()
     // 走到这里说明退休闸门已放行，直接物理销毁是安全的。
     for(int i=0;i<pending_texture_deletes_.GetCount();++i)
         if(pending_texture_deletes_[i].texture)
-            delete pending_texture_deletes_[i].texture;
+            { ReleaseTextureIdentity(pending_texture_deletes_[i].texture); delete pending_texture_deletes_[i].texture; }
     pending_texture_deletes_.Clear();
 
     // 纹理句柄表归本管理器所有：先按稳定快照逐个 Release + delete，再动纹理本体，
@@ -114,7 +115,7 @@ void TextureManager::Release()
             to_delete.Add(tex);
 
         for (int i = 0; i < to_delete.GetCount(); ++i)
-            delete to_delete[i];
+            { ReleaseTextureIdentity(to_delete[i]); delete to_delete[i]; }
 
         texture_set.Clear();
     }
@@ -133,6 +134,10 @@ void TextureManager::Release()
     // Clean up texture transfer resources (queue holds fences that need cleanup)
     SAFE_CLEAR(texture_queue);
     SAFE_CLEAR(texture_cmd_buf);
+
+    // 关闭本体身份域：此后任何遗留的 TextureObjectHandle 都必须确定解析失败，
+    // 而不是读到已释放槽位（同 `TextureAssetTable` 的关闭纪律）。
+    texture_object_slots.CloseDomain();
 }
 
 void TextureManager::OnGraphicsContextChanged(GraphicsContext *)
@@ -191,6 +196,58 @@ UploadLaneSignal TextureManager::GetUploadLaneSignal() const
     return lane;
 }
 
+TextureObjectHandle TextureManager::RegisterTextureIdentity(Texture *tex)
+{
+    if(!tex)
+        return TextureObjectHandle();
+
+    // 本表的域只在第一次登记时分配；此后所有纹理共享同一注册域。
+    if(texture_object_slots.GetDomain()==0)
+    {
+        const ResourceDomainId domain=
+            GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Texture));
+
+        if(domain==0||!texture_object_slots.BindDomain(domain))
+            return TextureObjectHandle();
+    }
+
+    if(!texture_object_slots.ReserveSlotCapacityForRegistration())
+        return TextureObjectHandle();
+
+    const TextureObjectSlotMap::RegistrationReservation reservation=
+        texture_object_slots.ReserveRegistration(tex);
+
+    if(!reservation.valid)
+        return TextureObjectHandle();
+
+    const TextureObjectHandle handle=texture_object_slots.CommitRegistration(reservation);
+
+    if(!handle.IsValid())
+    {
+        texture_object_slots.CancelRegistration(reservation);
+        return TextureObjectHandle();
+    }
+
+    if(!tex->BindHandle(handle))
+    {
+        // 载荷已绑定过别的句柄：不允许换绑，撤销本次登记，身份保持原值。
+        Texture *released=nullptr;
+        texture_object_slots.ReleaseSlot(handle,released);
+        return TextureObjectHandle();
+    }
+
+    return handle;
+}
+
+void TextureManager::ReleaseTextureIdentity(Texture *tex)
+{
+    if(!tex||!tex->HasHandle())
+        return;
+
+    Texture *released=nullptr;
+    texture_object_slots.ReleaseSlot(tex->GetHandle(),released);
+}
+
 const TextureID TextureManager::Add(Texture *tex)
 {
     if(!tex)
@@ -204,6 +261,9 @@ const TextureID TextureManager::Add(Texture *tex)
 
     texture_set.Add(tex);
     texture_by_id.Add(tex->GetID(),tex);
+
+    // 本体身份必须在这里（唯一登记点）建立：此后任何用途登记都能拿到稳定身份。
+    RegisterTextureIdentity(tex);
 
     VulkanDevice *dev = GetDevice();
     if (dev)
@@ -634,7 +694,7 @@ void TextureManager::UpdateUploadQueue(BindlessTextureManager *bindless_mgr)
         if(TextureRetireEpochProven(pending.ready_epoch,proven_epoch))
         {
             if(pending.texture)
-                delete pending.texture;
+                { ReleaseTextureIdentity(pending.texture); delete pending.texture; }
         }
         else
         {

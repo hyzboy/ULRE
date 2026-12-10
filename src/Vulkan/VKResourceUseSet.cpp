@@ -8,9 +8,9 @@ namespace{
 
 constexpr uint32_t kMaxClosureKeys = kResourceUseSetMaxUses + kResourceUseSetMaxDeps + 1u;
 
-bool SameKey(const ResourceKey &a,const ResourceKey &b)
+bool SameKey(const ResourceIdentity &a,const ResourceIdentity &b)
 {
-    return a.owner_id==b.owner_id && a.generation==b.generation;
+    return SameResourceIdentity(a,b);
 }
 
 bool SameOwner(const CommandOwner &a,const CommandOwner &b)
@@ -23,7 +23,7 @@ bool Exclusive(const ResourceUsage usage)
     return usage!=ResourceUsage::Read;
 }
 
-bool ContainsKey(const ResourceKey *list,uint32_t count,const ResourceKey &key)
+bool ContainsKey(const ResourceIdentity *list,uint32_t count,const ResourceIdentity &key)
 {
     for(uint32_t i=0u;i<count;++i)
         if(SameKey(list[i],key))
@@ -31,7 +31,7 @@ bool ContainsKey(const ResourceKey *list,uint32_t count,const ResourceKey &key)
     return false;
 }
 
-void PushKey(ResourceKey *list,uint32_t &count,const ResourceKey &key)
+void PushKey(ResourceIdentity *list,uint32_t &count,const ResourceIdentity &key)
 {
     if(count>=kMaxClosureKeys)
         return;
@@ -152,7 +152,7 @@ void ResourceUseSet::DropDispatchCensusLocked()
 
 /* ── 内部查找（调用方已持锁）───────────────────────────────────────────── */
 
-int ResourceUseSet::FindUseLocked(const ResourceKey &key) const
+int ResourceUseSet::FindUseLocked(const ResourceIdentity &key) const
 {
     for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
         if(uses[i].active && SameKey(uses[i].key,key))
@@ -308,7 +308,7 @@ uint32_t ResourceUseSet::LiveSubmitCountLocked() const
     return n;
 }
 
-bool ResourceUseSet::IsActiveKeyLocked(const ResourceKey &key) const
+bool ResourceUseSet::IsActiveKeyLocked(const ResourceIdentity &key) const
 {
     return FindUseLocked(key)>=0;
 }
@@ -353,7 +353,7 @@ bool ResourceUseSet::HasCycleLocked() const
                 continue;
             }
 
-            const ResourceKey dk=u.deps[edge[sp-1u]++];
+            const ResourceIdentity dk=u.deps[edge[sp-1u]++];
             const int di=FindUseLocked(dk);
             if(di<0)
                 continue;
@@ -418,15 +418,15 @@ void ResourceUseSet::RecomputeClosureLocked()
             continue;
         }
 
-        ResourceKey seen[kMaxClosureKeys];
+        ResourceIdentity seen[kMaxClosureKeys];
         uint32_t seen_count=0u;
-        ResourceKey queue[kMaxClosureKeys];
+        ResourceIdentity queue[kMaxClosureKeys];
         uint32_t qcount=0u,qhead=0u;
 
         PushKey(queue,qcount,u.key);
         while(qhead<qcount)
         {
-            const ResourceKey cur=queue[qhead++];
+            const ResourceIdentity cur=queue[qhead++];
             if(ContainsKey(seen,seen_count,cur))
                 continue;
             if(seen_count>=kMaxClosureKeys)
@@ -465,8 +465,8 @@ void ResourceUseSet::SettleCompletionLocked()
 
 /* ── 用途预检：容量/环/独占冲突全部在改动任何状态之前判定 ─────────────── */
 
-FrameSubmitStatus ResourceUseSet::PrecheckUseLocked(const ResourceKey &key,ResourceUsage usage,
-                                                    const ResourceKey *deps,uint32_t dep_count,
+FrameSubmitStatus ResourceUseSet::PrecheckUseLocked(const ResourceIdentity &key,ResourceUsage usage,
+                                                    const ResourceIdentity *deps,uint32_t dep_count,
                                                     uint32_t &out_new_count) const
 {
     out_new_count=0u;
@@ -496,9 +496,9 @@ FrameSubmitStatus ResourceUseSet::PrecheckUseLocked(const ResourceKey &key,Resou
     }
 
     // 从直接依赖出发传递展开闭包；回到 key 自身即成环。
-    ResourceKey seen[kMaxClosureKeys];
+    ResourceIdentity seen[kMaxClosureKeys];
     uint32_t seen_count=0u;
-    ResourceKey queue[kMaxClosureKeys];
+    ResourceIdentity queue[kMaxClosureKeys];
     uint32_t qcount=0u,qhead=0u;
 
     for(uint32_t i=0u;i<dep_count;++i)
@@ -506,7 +506,7 @@ FrameSubmitStatus ResourceUseSet::PrecheckUseLocked(const ResourceKey &key,Resou
 
     while(qhead<qcount)
     {
-        const ResourceKey cur=queue[qhead++];
+        const ResourceIdentity cur=queue[qhead++];
         if(ContainsKey(seen,seen_count,cur))
             continue;
         if(seen_count>=kMaxClosureKeys)
@@ -536,9 +536,9 @@ FrameSubmitStatus ResourceUseSet::PrecheckUseLocked(const ResourceKey &key,Resou
     return FrameSubmitStatus::Ok;
 }
 
-FrameDiag ResourceUseSet::MergeUseLocked(const ResourceKey &key,ResourceUsage usage,
+FrameDiag ResourceUseSet::MergeUseLocked(const ResourceIdentity &key,ResourceUsage usage,
                                          bool from_dep,bool from_sec,
-                                         const ResourceKey *deps,uint32_t dep_count,int &out_index)
+                                         const ResourceIdentity *deps,uint32_t dep_count,int &out_index)
 {
     out_index=-1;
 
@@ -575,7 +575,7 @@ FrameDiag ResourceUseSet::MergeUseLocked(const ResourceKey &key,ResourceUsage us
     if(free_idx<0)
     {
         ++stat_blocked;
-        return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.owner_id);
+        return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.LowWord());
     }
 
     Use &u=uses[free_idx];
@@ -724,45 +724,64 @@ FrameDiag ResourceUseSet::EndRecording()
 
 /* ── 用途记录 ─────────────────────────────────────────────────────────── */
 
-FrameDiag ResourceUseSet::AddUse(const ResourceKey &key,ResourceUsage usage,ResourceLease &out_lease)
+FrameDiag ResourceUseSet::AddUse(const ResourceIdentity &key,ResourceUsage usage,ResourceLease &out_lease)
 {
     return AddUseWithDeps(key,usage,nullptr,0u,out_lease);
 }
 
-FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceKey &key,ResourceUsage usage,
-                                         const ResourceKey *deps,uint32_t dep_count,
+FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsage usage,
+                                         const ResourceIdentity *deps,uint32_t dep_count,
                                          ResourceLease &out_lease)
 {
     out_lease.Clear();
     hgl::MutexLock lock(&state_lock);
 
     if(frozen)
-        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",key.owner_id);
+        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",key.LowWord());
     if(closing)
     {
         ++stat_rejected;
-        return RejectLocked(FrameSubmitStatus::Rejected,"closing-no-new-use",key.owner_id);
+        return RejectLocked(FrameSubmitStatus::Rejected,"closing-no-new-use",key.LowWord());
     }
     if(state!=ResourceUseSetState::Recording)
     {
         ++stat_rejected;
-        return RejectLocked(FrameSubmitStatus::Rejected,"not-recording",key.owner_id);
+        return RejectLocked(FrameSubmitStatus::Rejected,"not-recording",key.LowWord());
     }
-    if(key.owner_id==0u)
-        return RejectLocked(FrameSubmitStatus::Invalid,"zero-resource-owner",0u);
+
+    // 身份准入：主身份与全部依赖项都必须在任何状态改动之前通过结构校验
+    // （无域 / kind 未定义 / 代际 0 一律拒绝）。未登记资源因此无法占用用途槽。
+    {
+        const ResourceIdentityStatus id_status = ValidateResourceIdentity(key);
+        if(id_status!=ResourceIdentityStatus::Ok)
+        {
+            ++stat_rejected;
+            return RejectLocked(FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(id_status),key.LowWord());
+        }
+
+        for(uint32_t i=0u;i<dep_count;++i)
+        {
+            const ResourceIdentityStatus dep_status = ValidateResourceIdentity(deps[i]);
+            if(dep_status!=ResourceIdentityStatus::Ok)
+            {
+                ++stat_rejected;
+                return RejectLocked(FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(dep_status),deps[i].LowWord());
+            }
+        }
+    }
 
     uint32_t new_count=0u;
     const FrameSubmitStatus pre=PrecheckUseLocked(key,usage,deps,dep_count,new_count);
     if(pre==FrameSubmitStatus::Blocked)
     {
         ++stat_blocked;
-        return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.owner_id);
+        return RejectLocked(FrameSubmitStatus::Blocked,"use-capacity-exhausted",key.LowWord());
     }
     if(pre!=FrameSubmitStatus::Ok)
     {
         ++stat_rejected;
         return RejectLocked(pre,pre==FrameSubmitStatus::Rejected?"dependency-cycle-or-conflict":"precheck-failed",
-                            key.owner_id);
+                            key.LowWord());
     }
 
     // 先取得帧事务租约：事务拒绝则本类同样拒绝，绝不出现两层各自宣称成功。
@@ -776,7 +795,7 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceKey &key,ResourceUsage us
                 ++stat_blocked;
             else
                 ++stat_rejected;
-            return RejectLocked(d.status,d.reason,key.owner_id);
+            return RejectLocked(d.status,d.reason,key.LowWord());
         }
     }
 
@@ -870,9 +889,9 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
 
     struct SecUse
     {
-        ResourceKey   key;
+        ResourceIdentity   key;
         ResourceUsage usage;
-        ResourceKey   deps[kResourceUseSetMaxDeps];
+        ResourceIdentity   deps[kResourceUseSetMaxDeps];
         uint32_t      dep_count;
     };
     SecUse snapshot[kResourceUseSetMaxUses];
@@ -891,7 +910,7 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
     }
 
     // 整体预检：用途键与依赖键并成去重集合后一次核算容量，任何超限都在改动前拒绝。
-    ResourceKey incoming[kMaxClosureKeys];
+    ResourceIdentity incoming[kMaxClosureKeys];
     uint32_t incoming_count=0u;
     for(uint32_t i=0u;i<snap_count;++i)
     {
@@ -1032,14 +1051,14 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         if(!uses[i].active || i==idx)
             continue;
         if(ContainsKey(uses[i].deps,uses[i].dep_count,u.key))
-            return RejectLocked(FrameSubmitStatus::Rejected,"dependency-held",u.key.owner_id);
+            return RejectLocked(FrameSubmitStatus::Rejected,"dependency-held",u.key.LowWord());
     }
 
     if(tx && u.tx_lease.IsValid())
     {
         const FrameDiag d=tx->ReleaseResource(u.tx_lease);
         if(!d.Ok())
-            return RejectLocked(d.status,d.reason,u.key.owner_id);
+            return RejectLocked(d.status,d.reason,u.key.LowWord());
     }
 
     uses[idx].active=false;
@@ -1618,7 +1637,7 @@ bool ResourceUseSet::HasBoundSubmission(const ResourceLease &lease) const
     return u.submit_count>0u;
 }
 
-bool ResourceUseSet::QueryUse(const ResourceKey &key,ResourceUsage &out_usage,uint32_t &out_closure) const
+bool ResourceUseSet::QueryUse(const ResourceIdentity &key,ResourceUsage &out_usage,uint32_t &out_closure) const
 {
     hgl::MutexLock lock(&state_lock);
     const int idx=FindUseLocked(key);

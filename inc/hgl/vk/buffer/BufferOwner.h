@@ -1,9 +1,10 @@
-﻿#pragma once
+#pragma once
 
 #include<hgl/vk/buffer/BufferMemory.h>
 #include<hgl/vk/buffer/BufferPolicy.h>
 #include<hgl/vk/buffer/BufferContentSource.h>
 #include<hgl/vk/buffer/IGPUBuffer.h>
+#include<hgl/vk/buffer/BufferObjectRegistry.h>
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKFrameSubmission.h>
 #include<hgl/core/ResourceHandle.h>
@@ -182,6 +183,15 @@ protected:
     /// 由登记事务在槽位提交成功后写入一次（见 `BindHandle`），之后只读。
     BufferHandle handle_;
 
+    /**
+     * 本体（分配对象）身份：构造时由 `BufferObjectRegistry` 登记并绑定。
+     *
+     * 与 `handle_`（托管访问/借用表）是不同职责。用途账本只认这一份身份，
+     * 因此设备工厂直接创建的 staging / 回读缓冲同样有权威身份，不会因为
+     * 「没进 BufferManager」而被用途账本拒绝。
+     */
+    BufferObjectHandle object_handle_;
+
     /// 存活令牌：本对象存在期间一直持有强引用；外部只能取弱引用做存活复核。
     /// NSDMI 保证**所有**子类（含默认构造路径）都铸造独立令牌。
     hgl::SharedPtr<BufferLiveness> liveness_{new BufferLiveness};
@@ -189,9 +199,9 @@ protected:
     /// 内容来源（阶段 C11）：创建/重传提交的字节与版本，决定能否无损卸载。
     BufferContentSource content_source;
 
-    BufferOwner() = default;
+    BufferOwner() { RegisterBufferObjectIdentity(this); }
 
-    BufferOwner(VkDevice d, const DeviceBufferData &b) : device(d), buf(b) {}
+    BufferOwner(VkDevice d, const DeviceBufferData &b) : device(d), buf(b) { RegisterBufferObjectIdentity(this); }
 
 private:
 
@@ -270,6 +280,25 @@ public:
     /// 本载荷在句柄表里的句柄；未登记 ⇒ 无效句柄（`IsValid()==false`）。
     BufferHandle GetHandle() const { return handle_; }
     bool         HasHandle() const { return handle_.IsValid(); }
+
+    /**
+     * 绑定本体身份。**一次性**：同值幂等返回 true，换值直接拒绝
+     * （换绑会让旧身份的所有持有者静默指向另一份分配）。无效句柄一律拒绝。
+     */
+    bool BindObjectHandle(const BufferObjectHandle &handle)
+    {
+        if (!handle.IsValid())
+            return false;
+
+        if (object_handle_.IsValid())
+            return object_handle_ == handle;
+
+        object_handle_ = handle;
+        return true;
+    }
+
+    /// 本体身份句柄；登记失败时无效（调用方 fail-closed，不得退回计数器）。
+    BufferObjectHandle GetObjectHandle() const { return object_handle_; }
 
     /**
      * 盖入登记所在控制存储的弱引用。**只由登记事务调用**
@@ -361,13 +390,17 @@ public:
     /// 内容已变但镜像不可用（如 GPU 侧写入）：无损卸载必须被拒绝。
     void InvalidateContent() noexcept { content_source.Invalidate(); }
 
-    /// 用途集合资源键。generation = 槽位代际：同槽位复用必然换代际，旧键不再命中。
-    ResourceKey       GetResourceKey()               const
+    /**
+     * 用途账本的资源身份：**只**来自句柄表登记的那份分配（`handle_`）。
+     *
+     * 未登记（`handle_` 无效）⇒ 返回空身份，账本 fail-closed 拒绝。此前用
+     * `owner_id_`（独立进程计数器）+ `handle_.Generation()` 拼键，结果是
+     * 「同一资源两套身份、不同资源可能同键」。`owner_id_` 现在仅用于存活令牌的
+     * 视图绑定诊断，不再参与资源身份。
+     */
+    ResourceIdentity  GetResourceIdentity() const
     {
-        ResourceKey key;
-        key.owner_id   = owner_id_;
-        key.generation = handle_.Generation();
-        return key;
+        return MakeResourceIdentity(object_handle_);
     }
 
 };//class BufferOwner

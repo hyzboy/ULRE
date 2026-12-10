@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include<hgl/vk/VKSubmissionToken.h>
+#include<hgl/vk/ResourceIdentity.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/type/String.h>
@@ -154,12 +155,14 @@ struct DependencySnapshot
     GpuSubmissionToken token;
 };
 
-/// 被封锁资源的身份（拥有者 + 代际）；代际变化即视为不同资源。
-struct ResourceKey
-{
-    uint64_t owner_id   = 0;
-    uint32_t generation = 0;
-};
+/*
+ * 资源身份的唯一口径：核心 128 位 `hgl::ResourceRef`（注册域 + kind + 槽位 + 代际），
+ * 见 `hgl/vk/ResourceIdentity.h`。
+ *
+ * 旧 `(owner_id, generation)` 双字段键已删除：buffer 对象序号、纹理 unique_id、
+ * 同步注册表描述 id 三套计数器共用同一数字空间，键相等只比两个字段，跨来源碰撞
+ * 与同槽复用都无法区分（误去重、错误独占冲突、互相代替完成证明）。
+ */
 
 /// 命令缓冲/录制的所有者身份（`ConfirmDiscard` 的授权依据，§4.6）。
 struct CommandOwner
@@ -295,7 +298,7 @@ public:
     /// 单个资源代际的引用记录（POD，可放进 `ValueArray`）。
     struct ResourceRef
     {
-        ResourceKey        key;
+        ResourceIdentity   key;
         CommandOwner       acquirer;                    ///< 取得租约的组件（审计用）
         ResourceUsage      usage       = ResourceUsage::Read;
         uint32_t           epoch       = 0;             ///< 槽位代际（lease 校验）
@@ -359,7 +362,7 @@ public:
 
 private:
     // ── 内部：调用方必须已持锁 ──
-    int         FindSlotLocked(const ResourceKey &key) const;
+    int         FindSlotLocked(const ResourceIdentity &key) const;
     int         FindFreeSlotLocked() const;
     void        ReleaseSlotLocked(ResourceRef &ref);
     void        FreezeLocked(const char *reason);
@@ -402,7 +405,7 @@ public:
      *   - 该代际已 `BeginRetire`（`Closing`）⇒ `Rejected`，不得开始新录制；
      *   - 状态不在 `Open`/`Recording`（含 `frozen`）⇒ `Rejected`；槽位用满 ⇒ `Blocked`。
      */
-    FrameDiag AcquireResource(const ResourceKey &key,const CommandOwner &acquirer,
+    FrameDiag AcquireResource(const ResourceIdentity &key,const CommandOwner &acquirer,
                               ResourceUsage usage,ResourceLease &out_lease);
 
     /// 提交前主动释放引用（尚未进入提交路径才允许）。已绑定提交的引用只能由完成证明释放；
@@ -411,13 +414,13 @@ public:
 
     /// `BeginRetire`：请求退休该代际（对象销毁/registry 移除的时刻）。阻止与新租约获取竞态。
     /// 事务已冻结（Unknown/DeviceLost/未收敛关闭）⇒ `Rejected`，只能走终态协议。
-    FrameDiag BeginRetire(const ResourceKey &key);
+    FrameDiag BeginRetire(const ResourceIdentity &key);
 
     /// 退休门查询：能否物理释放 GPU 载荷。
     RetireGateResult QueryRetireGate(const ResourceLease &lease) const;
 
     /// 三个命名时刻中的最后一个：GPU 载荷物理释放（要求退休门已 `Ready`）。
-    FrameDiag ConfirmPayloadReleased(const ResourceKey &key);
+    FrameDiag ConfirmPayloadReleased(const ResourceIdentity &key);
 
     /* ── 提交边界（§4.6）─────────────────────────────────────────── */
 
@@ -504,7 +507,7 @@ public:
 
     /// 该资源键当前被本事务持有时的用途（未持有返回 false）。只读查询，供「建议性合并」
     /// 跳过已独占覆盖的键：对已独占持有的键重复请求只会得到 `exclusive-*`，那不是异常。
-    bool QueryReferenceUsage(const ResourceKey &key,ResourceUsage &out_usage) const;
+    bool QueryReferenceUsage(const ResourceIdentity &key,ResourceUsage &out_usage) const;
 
     void GetReport(FrameSubmissionReport &out) const;
     void AppendReportLine(AnsiString &out) const;

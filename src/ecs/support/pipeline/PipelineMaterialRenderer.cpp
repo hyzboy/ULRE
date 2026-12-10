@@ -1,4 +1,4 @@
-﻿/**
+/**
  * PipelineMaterialRenderer.cpp - ECS Pipeline材质渲染器实现
  *
  * 参照 PipelineMaterialRenderer 实现，但使用 ECS 版本的 Assignment Buffers
@@ -41,13 +41,13 @@ namespace hgl::ecs
                 return graph::FrameDiag{graph::FrameSubmitStatus::Rejected,
                                        graph::ResourceUseSetStateName(uses.GetState()),0};
 
-            const graph::ResourceKey key=owner->GetResourceKey();
+            const graph::ResourceIdentity key=owner->GetResourceIdentity();
             graph::ResourceUsage usage;
             uint32_t closure=0u;
             // 同命令的 compute 写已保活该代际，后续 draw 读不再申请第二份独占用途。
             if(uses.QueryUse(key,usage,closure) && usage==graph::ResourceUsage::Write)
                 return graph::FrameDiag{graph::FrameSubmitStatus::Already,
-                                       "read-covered-by-write",key.owner_id};
+                                       "read-covered-by-write",key.LowWord()};
 
             graph::ResourceLease lease;
             return cmd->RecordResourceUse(key,graph::ResourceUsage::Read,lease);

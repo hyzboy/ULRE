@@ -21,7 +21,7 @@ namespace hgl::ecs
 
         // 出参租约只是槽位值凭据（≠ 完成证明）；用途本身由集合保活，不需要跨帧持有它。
         graph::ResourceLease lease;
-        return cmd->RecordResourceUse(graph::MakeAttachmentResourceKey(attachment), usage, lease);
+        return cmd->RecordResourceUse(graph::MakeAttachmentResourceIdentity(attachment), usage, lease);
     }
 
     graph::FrameDiag RecordShadowTargetUses(graph::RenderCmdBuffer *cmd,

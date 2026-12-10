@@ -98,7 +98,7 @@ Semaphore *SwapchainRenderTarget::EnsureMainLane()
  *     （A3：已提交是既成事实）。
  */
 
-// 交换链附件与离屏附件共用同一身份规则：MakeAttachmentResourceKey（VKRenderTarget.h）。
+// 交换链附件与离屏附件共用同一身份规则：MakeAttachmentResourceIdentity（VKRenderTarget.h）。
 // rh6-shadow 之前这里另有一份同规则的私有副本，两份实现随时可能漂移。
 
 uint64_t SwapchainRenderTarget::PeekMainLaneSignalValue()
@@ -154,14 +154,14 @@ bool SwapchainRenderTarget::TxRetireActiveRefs(FrameSubmission &tx,const char *w
         if(!ref||!ref->active)
             continue;
 
-        const ResourceKey key = ref->key;
+        const ResourceIdentity key = ref->key;
 
         const FrameDiag bd = tx.BeginRetire(key);
         if(!bd.Ok())
         {
-            LogError("[WSI] TxRetireActiveRefs BeginRetire 失败 owner=%llu gen=%u "
+            LogError("[WSI] TxRetireActiveRefs BeginRetire 失败 domain=%llu kind=%u idx=%u gen=%u "
                      "status=%s reason=%s (%s)",
-                     (unsigned long long)key.owner_id,key.generation,
+                     (unsigned long long)key.HighWord(),(unsigned)key.Kind(),(unsigned)key.Index(),key.Generation(),
                      FrameSubmitStatusName(bd.status),bd.reason,why);
             return(false);
         }
@@ -173,9 +173,9 @@ bool SwapchainRenderTarget::TxRetireActiveRefs(FrameSubmission &tx,const char *w
         const RetireGateResult gate = tx.QueryRetireGate(lease);
         if(!gate.IsReady())
         {
-            LogError("[WSI] TxRetireActiveRefs 退休门未就绪 owner=%llu gen=%u "
+            LogError("[WSI] TxRetireActiveRefs 退休门未就绪 domain=%llu kind=%u idx=%u gen=%u "
                      "gate=%s reason=%s pending_deps=%u bound=%u first_serial=%llu (%s)",
-                     (unsigned long long)key.owner_id,key.generation,
+                     (unsigned long long)key.HighWord(),(unsigned)key.Kind(),(unsigned)key.Index(),key.Generation(),
                      RetireGateStatusName(gate.status),gate.reason,gate.pending_deps,gate.bound_count,
                      (unsigned long long)gate.first_pending_serial,why);
             return(false);
@@ -184,9 +184,9 @@ bool SwapchainRenderTarget::TxRetireActiveRefs(FrameSubmission &tx,const char *w
         const FrameDiag cd = tx.ConfirmPayloadReleased(key);
         if(!cd.Ok())
         {
-            LogError("[WSI] TxRetireActiveRefs ConfirmPayloadReleased 失败 owner=%llu "
+            LogError("[WSI] TxRetireActiveRefs ConfirmPayloadReleased 失败 domain=%llu kind=%u idx=%u "
                      "status=%s reason=%s (%s)",
-                     (unsigned long long)key.owner_id,FrameSubmitStatusName(cd.status),cd.reason,why);
+                     (unsigned long long)key.HighWord(),(unsigned)key.Kind(),(unsigned)key.Index(),FrameSubmitStatusName(cd.status),cd.reason,why);
             return(false);
         }
 
@@ -385,7 +385,7 @@ void SwapchainRenderTarget::TxOpen(uint32_t slot)
     if(img.color)
     {
         ResourceLease lease;
-        const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceKey(img.color),owner,
+        const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceIdentity(img.color),owner,
                                                 ResourceUsage::Present,lease);
         if(ad.Ok())
         {
@@ -404,7 +404,7 @@ void SwapchainRenderTarget::TxOpen(uint32_t slot)
     if(img.depth)
     {
         ResourceLease lease;
-        const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceKey(img.depth),owner,
+        const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceIdentity(img.depth),owner,
                                                 ResourceUsage::Write,lease);
         if(ad.Ok())
         {
@@ -470,7 +470,7 @@ int SwapchainRenderTarget::MergeAdvisoryLeases(Texture2D *const *textures,int co
             continue;
 
         ResourceLease lease;
-        const FrameDiag d = tx.AcquireResource(MakeAttachmentResourceKey(t),owner,
+        const FrameDiag d = tx.AcquireResource(MakeAttachmentResourceIdentity(t),owner,
                                               ResourceUsage::Read,lease);
         if(!d.Ok())
         {
@@ -529,12 +529,11 @@ int SwapchainRenderTarget::MergeAdvisoryBufferLeases(const SwapchainAdvisoryBuff
 
     for(int i=0;i<count;++i)
     {
-        const ResourceKey key = leases[i].key;
+        const ResourceIdentity key = leases[i].key;
 
-        // 键空间不相交：附件键的 generation 恒为 0（Texture 没有代际字段），注册表身份
-        // 恒 >=1（`desc.generation = ++slot.generation_counter`）。不满足就是上游算错了，
-        // 宁可不记，也不能让 buffer 引用冒充某个附件。
-        if(key.owner_id==0u||key.generation==0u)
+        // 身份必须结构有效（域非零、kind 已定义、代际非零）。不满足就是上游算错了，
+        // 宁可不记，也不能让另一类资源冒充这条 buffer 引用。
+        if(!IsUsableResourceIdentity(key))
             continue;
 
         // 同一帧内本函数会被多次调用（每个调度 pass 之后一次），而声明表是整帧累积的 ⇒
@@ -639,10 +638,10 @@ void SwapchainRenderTarget::TxYieldImageHolders()
         return;
 
     const SwapchainImage &img = swapchain->sc_image[acquired_image];
-    const ResourceKey color_key = MakeAttachmentResourceKey(img.color);
-    const ResourceKey depth_key = MakeAttachmentResourceKey(img.depth);
+    const ResourceIdentity color_key = MakeAttachmentResourceIdentity(img.color);
+    const ResourceIdentity depth_key = MakeAttachmentResourceIdentity(img.depth);
 
-    if(color_key.owner_id==0u && depth_key.owner_id==0u)
+    if(!IsUsableResourceIdentity(color_key) && !IsUsableResourceIdentity(depth_key))
         return;
 
     /* 独占租约的持有者可能不是本槽：image 索引与我们的槽号各自推进，上一帧可能把这张
@@ -665,8 +664,8 @@ void SwapchainRenderTarget::TxYieldImageHolders()
             if(!ref||!ref->active)
                 continue;
 
-            if((color_key.owner_id!=0u&&ref->key.owner_id==color_key.owner_id)||
-               (depth_key.owner_id!=0u&&ref->key.owner_id==depth_key.owner_id))
+            if((IsUsableResourceIdentity(color_key)&&SameResourceIdentity(ref->key,color_key))||
+               (IsUsableResourceIdentity(depth_key)&&SameResourceIdentity(ref->key,depth_key)))
             {
                 holds = true;
                 break;

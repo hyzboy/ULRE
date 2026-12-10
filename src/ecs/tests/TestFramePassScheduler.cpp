@@ -28,8 +28,7 @@ namespace
     // 用来钉死「buffer 覆盖增量」的取值口径（谁能解析到注册表身份、读写如何归一）。
     struct R4ProbeResult
     {
-        uint64_t named_id = 0;
-        uint32_t named_generation = 0;
+        ResourceIdentity named_identity;
     };
 
     bool R4ProbeSetup(hgl::ecs::FramePassScheduler &scheduler, void *user_data)
@@ -47,8 +46,7 @@ namespace
         if(desc == nullptr || !desc->alive || desc->generation == 0u)
             return false;
 
-        out.named_id = desc->id;
-        out.named_generation = desc->generation;
+        out.named_identity = desc->identity;
 
         const auto group = scheduler.TrackBufferGroup(0xC0FFEEu);
         if(!group.IsValid())
@@ -594,21 +592,20 @@ int main()
 
         for(uint32_t i = 0u; i < legacy_count; ++i)
         {
-            uint64_t owner_id = 1u;
-            uint32_t generation = 1u;
+            ResourceIdentity identity;
             bool is_write = true;
 
-            if(!scheduler.GetBufferUseIdentity(i,owner_id,generation,is_write))
+            if(!scheduler.GetBufferUseIdentity(i,identity,is_write))
             {
                 ++unlocated;
                 continue;
             }
 
-            if(!Check(owner_id != 0u && generation != 0u,
+            if(!Check(IsUsableResourceIdentity(identity),
                       "R4-pre-c: a located legacy use must carry a full registry identity"))
                 return 53;
 
-            if(owner_id == probe.named_id && generation == probe.named_generation && is_write)
+            if(SameResourceIdentity(identity,probe.named_identity) && is_write)
                 ++resolved_write;
         }
 
@@ -616,23 +613,20 @@ int main()
                   "R4-pre-c: registered buffer resolves, unregistered one stays unlocated"))
             return 54;
 
-        uint64_t shadow_owner = 0u;
-        uint32_t shadow_generation = 0u;
+        ResourceIdentity shadow_identity;
         bool shadow_write = true;
 
-        if(!Check(scheduler.GetShadowBufferUseIdentity(0u,shadow_owner,shadow_generation,shadow_write)
-                  && shadow_owner == probe.named_id
-                  && shadow_generation == probe.named_generation
+        if(!Check(scheduler.GetShadowBufferUseIdentity(0u,shadow_identity,shadow_write)
+                  && SameResourceIdentity(shadow_identity,probe.named_identity)
                   && !shadow_write,
                   "R4-pre-c: shadow use must resolve to the registered identity as a read"))
             return 55;
 
-        uint64_t stale_owner = 7u;
-        uint32_t stale_generation = 7u;
+        ResourceIdentity stale_identity;
         bool stale_write = true;
 
-        if(!Check(!scheduler.GetBufferUseIdentity(legacy_count,stale_owner,stale_generation,stale_write)
-                  && stale_owner == 0u && stale_generation == 0u && !stale_write,
+        if(!Check(!scheduler.GetBufferUseIdentity(legacy_count,stale_identity,stale_write)
+                  && !IsUsableResourceIdentity(stale_identity) && !stale_write,
                   "R4-pre-c: out-of-range cursor must fail and reset its outputs"))
             return 56;
 
@@ -640,14 +634,13 @@ int main()
 
         for(uint32_t i = 0u; i < legacy_count; ++i)
         {
-            uint64_t a = 0u, b = 0u;
-            uint32_t ga = 0u, gb = 0u;
+            ResourceIdentity a, b;
             bool wa = false, wb = false;
 
-            const bool ra = scheduler.GetBufferUseIdentity(i,a,ga,wa);
-            const bool rb = scheduler.GetBufferUseIdentity(i,b,gb,wb);
+            const bool ra = scheduler.GetBufferUseIdentity(i,a,wa);
+            const bool rb = scheduler.GetBufferUseIdentity(i,b,wb);
 
-            if(ra != rb || a != b || ga != gb || wa != wb)
+            if(ra != rb || !SameResourceIdentity(a,b) || wa != wb)
                 stable = false;
         }
 

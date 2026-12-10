@@ -113,8 +113,8 @@ namespace hgl::graph
         GpuSubmissionToken  submission_token;                // 本次提交的真实凭据
         DeviceQueue *       submit_queue     = nullptr;      // 发起提交的 wrapper（队列所有，寿命长于任务）
         TextureCmdBuffer *  submit_cmd_buf   = nullptr;      // 录制本次拷贝的命令单元（同上）
-        ResourceKey         src_key;                         // 暂存源身份
-        ResourceKey         dst_key;                         // 目标身份
+        ResourceIdentity src_key;                         // 暂存源身份
+        ResourceIdentity dst_key;                         // 目标身份
         ResourceLease       src_lease;                       // 源 Read 租约（值凭据，非资源租约）
         ResourceLease       dst_lease;                       // 目标 Write 租约
         bool                uses_recorded    = false;        // 已在命令单元登记源/目标用途

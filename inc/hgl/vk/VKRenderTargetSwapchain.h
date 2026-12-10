@@ -34,7 +34,7 @@ struct SwapchainFrameSync
  */
 struct SwapchainAdvisoryBufferLease
 {
-    ResourceKey    key;
+    ResourceIdentity    key;
     ResourceUsage  usage = ResourceUsage::Read;
 };
 

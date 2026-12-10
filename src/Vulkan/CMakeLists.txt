@@ -116,6 +116,7 @@ SET(VK_BUFFER_FILES     ${BUFFER_HEADER_PATH}/BufferOwner.h
                         ${BUFFER_HEADER_PATH}/ActiveRowView.h
                         ${BUFFER_HEADER_PATH}/ActiveRowLease.h
                         ${BUFFER_SOURCE_PATH}/BufferOwner.cpp
+                        ${BUFFER_SOURCE_PATH}/BufferObjectRegistry.cpp
                         ${BUFFER_SOURCE_PATH}/BufferMemory.cpp
                         ${BUFFER_HEADER_PATH}/BufferContentSource.h
                         ${BUFFER_SOURCE_PATH}/BufferContentSource.cpp

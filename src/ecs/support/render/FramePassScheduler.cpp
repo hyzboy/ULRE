@@ -1,4 +1,5 @@
 #include<hgl/ecs/support/render/FramePassScheduler.h>
+#include<hgl/core/ResourceDomain.h>
 #include<hgl/ecs/core/render/FixedSyncEdgeLedger.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/log/Log.h>
@@ -321,8 +322,21 @@ namespace hgl::ecs
         buffer_states.Clear();
     }
 
+    void FramePassScheduler::BindSyncIdentityDomainOnce()
+    {
+        // 每个调度器实例一份同步注册域：同类型的两张表（或表销毁后重建）必须得到
+        // 不同身份，否则跨表旧身份会静默命中别人的对象。
+        if(sync_registry.GetIdentityDomain()!=0)
+            return;
+
+        sync_registry.BindIdentityDomain(
+            GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::SyncResource)));
+    }
+
     graph::SyncResourceHandle FramePassScheduler::EnsureTextureHandle(const uint32_t texture_index)
     {
+        BindSyncIdentityDomainOnce();
+
         if(texture_index>=static_cast<uint32_t>(textures.GetCount()))
             return {};
 
@@ -361,6 +375,8 @@ namespace hgl::ecs
     graph::SyncResourceHandle FramePassScheduler::EnsureBufferHandle(const VkBuffer buffer,
                                                                      const uint64_t byte_size)
     {
+        BindSyncIdentityDomainOnce();
+
         if(buffer==VK_NULL_HANDLE)
             return {};
 
@@ -395,13 +411,11 @@ namespace hgl::ecs
 
     bool FramePassScheduler::BufferUseIdentity(const ValueArray<BufferUse> &uses,
                                                const uint32_t use_index,
-                                               uint64_t &owner_id,
-                                               uint32_t &generation,
+                                               graph::ResourceIdentity &out_identity,
                                                bool &is_write) const
     {
-        owner_id   = 0;
-        generation = 0;
-        is_write   = false;
+        out_identity = graph::ResourceIdentity();
+        is_write     = false;
 
         if(use_index>=(uint32_t)uses.GetCount())
             return false;
@@ -422,10 +436,14 @@ namespace hgl::ecs
         if(desc==nullptr || !desc->alive)
             return false;
 
-        owner_id   = desc->id;
-        generation = desc->generation;
+        // 只交同步登记时建立的那份身份；没建立（未绑定身份域）⇒ 游标失败，
+        // 调用方因此拿不到「临时拼出来的」身份。
+        if(!graph::IsUsableResourceIdentity(desc->identity))
+            return false;
+
+        out_identity = desc->identity;
         // 读写按写计：覆盖归并的用途是「谁可能改过这块内存」，保守一侧才有意义。
-        is_write   = (use.intent!=graph::SyncAccessIntent::Read);
+        is_write     = (use.intent!=graph::SyncAccessIntent::Read);
         return true;
     }
 

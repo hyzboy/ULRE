@@ -34,20 +34,21 @@ struct RenderingAttachment
 };
 
 /**
- * 附件的资源身份。Texture 没有代际字段（重建纹理会得到新的 unique_id_），
- * 因此 generation 恒为 0 —— 与 FillDebugAttachment 用 image_serial=0 同一理由。
+ * 附件的资源身份：**必须**来自纹理本体的登记句柄（`TextureObjectTag` 域）。
  *
- * rh6-shadow：本规则此前只存在于 VKRenderTargetData.cpp 的匿名 namespace，
- * 只有「事务引用」一套账在用。命令单元用途集合（RecordResourceUse）也要登记
- * 附件时，若各自另算一份键，同一个附件在两套账上就是两个身份，退休闸门无法对齐。
- * 故在此唯一导出，事务侧与用途侧共用同一实现。
+ * 旧实现以 `Texture::GetUniqueID()` 作 owner、generation 固定 0：那是一个进程内
+ * 计数器，不在任何注册域里，与 buffer 对象序号、同步描述 id 共用同一数字空间，
+ * 且代际 0 恰好是「无效身份」的保留值。现在改为：
+ *   - 纹理在创建时由 `TextureManager` 登记并绑定本体句柄；
+ *   - 未登记 ⇒ 返回**空身份**，账本与事务一律 fail-closed 拒绝（不会静默记账）；
+ *   - 重建（resize）得到新对象 ⇒ 新槽位/新代际 ⇒ 旧身份自然不命中。
  */
-inline ResourceKey MakeAttachmentResourceKey(Texture2D *tex)
+inline ResourceIdentity MakeAttachmentResourceIdentity(Texture2D *tex)
 {
-    ResourceKey key;
-    key.owner_id   = tex ? tex->GetUniqueID() : 0u;
-    key.generation = 0u;
-    return key;
+    if(!tex)
+        return ResourceIdentity();
+
+    return MakeResourceIdentity(tex->GetHandle());
 }
 
 class IRenderTarget

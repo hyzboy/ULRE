@@ -32,7 +32,7 @@
  *     写用途独占，同键再登记（读或写）在预检阶段返回 `Rejected`
  *     （`dependency-cycle-or-conflict`），既有写槽不变。
  *
- * 附件身份统一取 `graph::MakeAttachmentResourceKey`——与事务侧同一实现，
+ * 附件身份统一取 `graph::MakeAttachmentResourceIdentity`——与事务侧同一实现，
  * 不存在第二套附件键规则。
  */
 namespace hgl::ecs

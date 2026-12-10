@@ -179,19 +179,19 @@ namespace
 
     ResourceUseSet &Uses(Fixture &f) { return f.cmd->GetUseSet(); }
 
-    bool QueryHit(Fixture &f, const ResourceKey &key, ResourceUsage &out_usage)
+    bool QueryHit(Fixture &f, const ResourceIdentity &key, ResourceUsage &out_usage)
     {
         uint32_t closure = 0;
         return Uses(f).QueryUse(key, out_usage, closure);
     }
 
-    const ResourceUseSet::Use *FindUse(Fixture &f, const uint64_t owner_id)
+    const ResourceUseSet::Use *FindUse(Fixture &f, const ResourceIdentity &key)
     {
         ResourceUseSet &us = Uses(f);
         for (int i = 0; i < int(kResourceUseSetMaxUses); ++i)
         {
             const ResourceUseSet::Use *u = us.PeekUse(i);
-            if (u && u->key.owner_id == owner_id)
+            if (u && SameResourceIdentity(u->key,key))
                 return u;
         }
         return nullptr;
@@ -277,14 +277,14 @@ namespace
         Check(nullptr == tab.GetTransformDataBuffer(),
               "无 BufferManager 的 Transform 缓冲必须为空（本用例的缺省跳过前提）");
 
-        const ResourceKey keys[3] =
+        const ResourceIdentity keys[3] =
         {
-            batch.mesh_draw_params_buffer->GetResourceKey(),
-            batch.l2w_index_buffer->GetResourceKey(),
-            batch.material_data_index_rows_buffer->GetResourceKey()
+            batch.mesh_draw_params_buffer->GetResourceIdentity(),
+            batch.l2w_index_buffer->GetResourceIdentity(),
+            batch.material_data_index_rows_buffer->GetResourceIdentity()
         };
-        for (const ResourceKey &key : keys)
-            Check(0ULL != key.owner_id, "模型数据缓冲必须携带非零进程唯一身份");
+        for (const ResourceIdentity &key : keys)
+            Check(IsUsableResourceIdentity(key), "模型数据缓冲必须携带结构有效的登记身份");
 
         uint32_t refused = 9u;
         const FrameDiag first =
@@ -293,7 +293,7 @@ namespace
         Check(0u == refused, "首次聚合登记不得有被拒条目");
         Check(3u == us.GetActiveUseCount(), "三类数据缓冲必须各占一个用途槽");
 
-        for (const ResourceKey &key : keys)
+        for (const ResourceIdentity &key : keys)
         {
             ResourceUsage usage = ResourceUsage::Write;
             Check(QueryHit(f, key, usage), "按数据缓冲资源键必须查到用途");
@@ -307,8 +307,8 @@ namespace
         Check(0u == refused, "重复登记不得算作被拒");
         Check(3u == us.GetActiveUseCount(), "重复登记不得增加活跃用途数");
 
-        const ResourceUseSet::Use *u = FindUse(f, keys[0].owner_id);
-        Check(nullptr != u, "用途槽必须可按 owner_id 找回");
+        const ResourceUseSet::Use *u = FindUse(f, keys[0]);
+        Check(nullptr != u, "用途槽必须可按登记身份找回");
         Check(nullptr == u || u->reuse_count >= 1u, "重复登记必须累加复用计数");
         Check(nullptr == u || u->active, "Recording 期间的用途必须标记为活跃");
 
@@ -318,7 +318,7 @@ namespace
         Check(0u == rep.uses_rejected, "Recording 内不应有被拒登记");
 
         ResourceUsage dummy = ResourceUsage::Read;
-        Check(!QueryHit(f, unregistered->GetResourceKey(), dummy),
+        Check(!QueryHit(f, unregistered->GetResourceIdentity(), dummy),
               "未登记的数据缓冲资源键必须查不到用途");
 
         // 第四类（L2W 变换表）非空时走的是同一个单缓冲入口——这里单独钉住该入口的语义。
@@ -326,7 +326,7 @@ namespace
         Check(FrameSubmitStatus::Ok == single.status, "单缓冲入口登记必须 Ok");
         Check(4u == us.GetActiveUseCount(), "第四块缓冲登记后活跃用途数必须为 4");
         ResourceUsage fourth = ResourceUsage::Write;
-        Check(QueryHit(f, unregistered->GetResourceKey(), fourth), "第四块缓冲必须可按资源键查到");
+        Check(QueryHit(f, unregistered->GetResourceIdentity(), fourth), "第四块缓冲必须可按资源键查到");
         Check(ResourceUsage::Read == fourth, "单缓冲入口登记的也是读依赖");
     }
 
@@ -337,7 +337,7 @@ namespace
         const BufferOwner *owners[3]={batch.mesh_draw_params_buffer,batch.l2w_index_buffer,
                                       batch.material_data_index_rows_buffer};
         for(const BufferOwner *owner:owners)
-            Check(f.cmd->RecordDispatchUse(owner->GetResourceKey(),ResourceUsage::Write).Ok(),
+            Check(f.cmd->RecordDispatchUse(owner->GetResourceIdentity(),ResourceUsage::Write).Ok(),
                   "compute output write is registered first");
         uint32_t refused=9u;
         Check(PipelineMaterialRenderer::RecordModelIndirectUses(f.cmd,&batch,nullptr,&refused).Ok()
@@ -347,17 +347,26 @@ namespace
         for(const BufferOwner *owner:owners)
         {
             ResourceUsage usage=ResourceUsage::Read;
-            Check(QueryHit(f,owner->GetResourceKey(),usage) && usage==ResourceUsage::Write,
+            Check(QueryHit(f,owner->GetResourceIdentity(),usage) && usage==ResourceUsage::Write,
                   "draw consumption preserves the original write coverage");
         }
 
-        ResourceKey stale=other->GetResourceKey();
-        ++stale.generation;
-        Check(f.cmd->RecordDispatchUse(stale,ResourceUsage::Write).Ok(),"register another generation");
+        ResourceIdentity stale=other->GetResourceIdentity();
+
+        // 同槽位、下一代际：用真实构造入口得到「另一个代际」的身份（不得改字段拼出来）。
+        ResourceHandle<BufferTag>::SlotRef next_slot;
+        next_slot.index      = stale.Index();
+        next_slot.generation = static_cast<uint64>(stale.Generation())+1ull;
+        const ResourceIdentity other_generation =
+            ResourceIdentity::Of(ResourceHandle<BufferTag>::Make(stale.HighWord(),next_slot));
+
+        Check(IsUsableResourceIdentity(other_generation) && !SameResourceIdentity(other_generation,stale),
+              "下一代际身份必须结构有效且与原代际不同");
+        Check(f.cmd->RecordDispatchUse(other_generation,ResourceUsage::Write).Ok(),"register another generation");
         Check(PipelineMaterialRenderer::RecordModelIndirectUse(f.cmd,other).status==FrameSubmitStatus::Ok,
               "a different generation cannot cover this buffer read");
         ResourceUsage usage=ResourceUsage::Write;
-        Check(QueryHit(f,other->GetResourceKey(),usage) && usage==ResourceUsage::Read,
+        Check(QueryHit(f,other->GetResourceIdentity(),usage) && usage==ResourceUsage::Read,
               "the actual generation gets a separate read use");
         Check(f.cmd->End(),"write coverage ends");
         Check(PipelineMaterialRenderer::RecordModelIndirectUse(f.cmd,owners[0]).status
@@ -399,7 +408,7 @@ namespace
     {
         ResourceUseSet &us = Uses(f);
         DeviceBuffer *params = batch.mesh_draw_params_buffer;
-        const ResourceKey key = params->GetResourceKey();
+        const ResourceIdentity key = params->GetResourceIdentity();
 
         if (ResourceUseSetState::Recording != us.GetState())
         {
@@ -517,7 +526,7 @@ namespace
     {
         ResourceUseSet &us = Uses(f);
         DeviceBuffer *params = batch.mesh_draw_params_buffer;
-        const ResourceKey key = params->GetResourceKey();
+        const ResourceIdentity key = params->GetResourceIdentity();
 
         if (ResourceUseSetState::Recording != us.GetState())
         {
@@ -597,7 +606,7 @@ namespace
         one->SetUseResubmittable(false);
         ResourceUseSet   &us     = one->GetUseSet();
         DeviceBuffer     *params = batch.mesh_draw_params_buffer;
-        const ResourceKey key    = params->GetResourceKey();
+        const ResourceIdentity key    = params->GetResourceIdentity();
         bool              ok     = false;
 
         do
@@ -685,8 +694,8 @@ int main()
         return 1;
     }
 
-    Check(params->GetResourceKey().owner_id != l2w_index->GetResourceKey().owner_id &&
-          l2w_index->GetResourceKey().owner_id != data_rows->GetResourceKey().owner_id,
+    Check(!SameResourceIdentity(params->GetResourceIdentity(), l2w_index->GetResourceIdentity()) &&
+          !SameResourceIdentity(l2w_index->GetResourceIdentity(), data_rows->GetResourceIdentity()),
           "各数据缓冲的资源身份必须互不相同");
 
     // 生产同构的批对象：无 shader program ⇒ 不创建渲染器，只用作数据指针载体。

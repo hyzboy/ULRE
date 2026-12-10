@@ -183,20 +183,20 @@ namespace
 
     ResourceUseSet &Uses(Fixture &f) { return f.cmd->GetUseSet(); }
 
-    bool QueryHit(Fixture &f, const ResourceKey &key, ResourceUsage &out_usage)
+    bool QueryHit(Fixture &f, const ResourceIdentity &key, ResourceUsage &out_usage)
     {
         uint32_t closure = 0;
         return Uses(f).QueryUse(key, out_usage, closure);
     }
 
-    /// 按 owner_id 找回用途槽（取 reuse_count 等细节；查不到返回 nullptr）。
-    const ResourceUseSet::Use *FindUse(Fixture &f, const uint64_t owner_id)
+    /// 按登记身份找回用途槽（取 reuse_count 等细节；查不到返回 nullptr）。
+    const ResourceUseSet::Use *FindUse(Fixture &f, const ResourceIdentity &key)
     {
         ResourceUseSet &us = Uses(f);
         for (int i = 0; i < int(kResourceUseSetMaxUses); ++i)
         {
             const ResourceUseSet::Use *u = us.PeekUse(i);
-            if (u && u->key.owner_id == owner_id)
+            if (u && SameResourceIdentity(u->key,key))
                 return u;
         }
         return nullptr;
@@ -263,8 +263,8 @@ namespace
         Check(f.cmd->Begin(), "命令缓冲必须可开始录制");
         Check(ResourceUseSetState::Recording == us.GetState(), "Begin 后集合必须处于 Recording");
 
-        const ResourceKey key = icb->GetResourceKey();
-        Check(0ULL != key.owner_id, "ICB 必须携带非零进程唯一身份");
+        const ResourceIdentity key = icb->GetResourceIdentity();
+        Check(IsUsableResourceIdentity(key), "ICB 必须携带结构有效的登记身份");
 
         const FrameDiag first = PipelineMaterialRenderer::RecordIndirectDrawUse(f.cmd, icb);
         Check(FrameSubmitStatus::Ok == first.status, "首次登记必须 Ok");
@@ -279,8 +279,8 @@ namespace
         Check(FrameSubmitStatus::Already == second.status, "同键重复登记必须 Already");
         Check(1u == us.GetActiveUseCount(), "重复登记不得增加活跃用途数");
 
-        const ResourceUseSet::Use *u = FindUse(f, key.owner_id);
-        Check(nullptr != u, "用途槽必须可按 owner_id 找回");
+        const ResourceUseSet::Use *u = FindUse(f, key);
+        Check(nullptr != u, "用途槽必须可按登记身份找回");
         Check(nullptr == u || u->reuse_count >= 1u, "重复登记必须累加复用计数");
         Check(nullptr == u || u->active, "Recording 期间的用途必须标记为活跃");
 
@@ -291,7 +291,7 @@ namespace
 
         // 未登记的第二块 ICB：其资源键不得命中（防「同址即同资源」）。
         ResourceUsage dummy = ResourceUsage::Read;
-        Check(!QueryHit(f, other->GetResourceKey(), dummy),
+        Check(!QueryHit(f, other->GetResourceIdentity(), dummy),
               "未登记的 ICB 资源键必须查不到用途");
     }
 
@@ -300,7 +300,7 @@ namespace
                                 const uint32_t bytes)
     {
         ResourceUseSet &us = Uses(f);
-        const ResourceKey key = icb->GetResourceKey();
+        const ResourceIdentity key = icb->GetResourceIdentity();
 
         // 上一轮已收敛（Submitted→证明→Clean），重开录制即所有者确认重置，集合回到 Recording。
         if (ResourceUseSetState::Recording != us.GetState())
@@ -431,7 +431,7 @@ namespace
                                 const uint32_t bytes)
     {
         ResourceUseSet &us = Uses(f);
-        const ResourceKey key = icb->GetResourceKey();
+        const ResourceIdentity key = icb->GetResourceIdentity();
 
         if (ResourceUseSetState::Recording != us.GetState())
         {
@@ -528,7 +528,7 @@ namespace
     {
         if(!Check(f.cmd->Begin(),"ICB write coverage begins"))
             return;
-        Check(f.cmd->RecordDispatchUse(icb->GetResourceKey(),ResourceUsage::Write).Ok(),
+        Check(f.cmd->RecordDispatchUse(icb->GetResourceIdentity(),ResourceUsage::Write).Ok(),
               "compute writes ICB before draw consumption");
         Check(PipelineMaterialRenderer::RecordIndirectDrawUse(f.cmd,icb).status==FrameSubmitStatus::Already,
               "ICB draw reuses the same command write use");
@@ -609,7 +609,7 @@ namespace
 
         one->SetUseResubmittable(false);
         ResourceUseSet   &us  = one->GetUseSet();
-        const ResourceKey key = icb->GetResourceKey();
+        const ResourceIdentity key = icb->GetResourceIdentity();
         bool              ok  = false;
 
         do
@@ -705,7 +705,7 @@ int main()
           "ICB 命令长度必须是 mesh task 命令");
     Check(icb->GetTotalBytes() == kCmdCount * sizeof(VkDrawMeshTasksIndirectCommandEXT),
           "ICB 总字节必须等于条数 × 命令长度");
-    Check(icb->GetResourceKey().owner_id != other->GetResourceKey().owner_id,
+    Check(!SameResourceIdentity(icb->GetResourceIdentity(), other->GetResourceIdentity()),
           "两块 ICB 的资源身份必须互不相同");
 
     PhaseArgAndStateGate(f, icb);

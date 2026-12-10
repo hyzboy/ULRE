@@ -46,6 +46,7 @@ namespace hgl::graph
         desc.full_aspect       = full_aspect;
         desc.mip_count         = mip_count;
         desc.layer_count       = layer_count;
+        desc.identity          = MakeIdentity(index,desc.generation);
         desc.alive             = true;
         slot.desc = desc;
 
@@ -69,6 +70,7 @@ namespace hgl::graph
         desc.kind              = SyncResourceKind::Buffer;
         desc.native            = native;
         desc.byte_size         = byte_size;
+        desc.identity          = MakeIdentity(index,desc.generation);
         desc.alive             = true;
         slot.desc = desc;
 

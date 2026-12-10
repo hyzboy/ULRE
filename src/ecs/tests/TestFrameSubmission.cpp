@@ -1,4 +1,4 @@
-﻿// 方案 A / R3-A：FrameSubmission 纯 CPU 台架（§4.2 帧提交事务 + §4.5 资源引用租约）。
+// 方案 A / R3-A：FrameSubmission 纯 CPU 台架（§4.2 帧提交事务 + §4.5 资源引用租约）。
 //
 // 本类刻意设备无关，因此全部语义可在无 VkDevice/VkQueue/Fence 的条件下判定。
 // 覆盖点：
@@ -46,6 +46,7 @@
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 
+using namespace hgl;
 using namespace hgl::graph;
 using hgl::AnsiString;
 
@@ -85,12 +86,20 @@ static GpuSubmissionToken MakeToken(const uint64_t queue,const uint64_t serial,c
     return t;
 }
 
-static ResourceKey MakeKey(const uint64_t owner,const uint32_t generation)
+static constexpr uint64 kTestIdentityDomain = 0x5150A1ull;
+
+static ResourceIdentity MakeKey(const uint64_t owner,const uint32_t generation)
 {
-    ResourceKey k;
-    k.owner_id  = owner;
-    k.generation= generation;
-    return k;
+    // 台架用真实构造入口（`Make` 校验域/索引/代际），不直接拼两个数：
+    // 旧 `(owner_id, generation)` 双字段键已删除，身份必须 128 位且结构有效。
+    ResourceHandle<BufferTag>::SlotRef slot;
+    slot.index      = static_cast<uint32_t>(owner);
+    slot.generation = generation;
+
+    const ResourceHandle<BufferTag> handle =
+        ResourceHandle<BufferTag>::Make(kTestIdentityDomain,slot);
+
+    return ResourceIdentity::Of(handle);
 }
 
 static CommandOwner MakeOwner(const uint64_t id,const uint32_t generation)
@@ -132,7 +141,7 @@ static int ScenarioHappyPath()
 {
     FrameSubmission fs;
     const CommandOwner comp=MakeOwner(500,1);
-    const ResourceKey  key =MakeKey(900,1);
+    const ResourceIdentity  key =MakeKey(900,1);
 
     if(!expect(fs.Open(9001,7001,8,"happy"),"Open 建立事务")) return 101;
     expect(fs.GetState()==FrameSubmissionState::Open,"初始状态 Open");
@@ -355,7 +364,7 @@ static int ScenarioRecordedWithoutSubmit()
 {
     FrameSubmission fs;
     const CommandOwner comp=MakeOwner(530,1);
-    const ResourceKey  key =MakeKey(400,1);
+    const ResourceIdentity  key =MakeKey(400,1);
 
     if(!expect(fs.Open(9030,7030,8,"nosubmit"),"建立事务")) return 401;
 
@@ -393,7 +402,7 @@ static int ScenarioDiscardOwnership()
     FrameSubmission fs;
     const CommandOwner comp =MakeOwner(600,1);
     const CommandOwner other=MakeOwner(601,1);
-    const ResourceKey  key  =MakeKey(500,1);
+    const ResourceIdentity  key  =MakeKey(500,1);
 
     if(!expect(fs.Open(9040,7040,8,"discard"),"建立事务")) return 501;
 
@@ -455,7 +464,7 @@ static int ScenarioMultiSubmitMultiConsumer()
 {
     FrameSubmission fs;
     const CommandOwner comp=MakeOwner(540,1);
-    const ResourceKey  key =MakeKey(600,1);
+    const ResourceIdentity  key =MakeKey(600,1);
 
     if(!expect(fs.Open(9050,7050,8,"multi"),"建立事务")) return 601;
 
@@ -593,7 +602,7 @@ static int ScenarioUndecidable()
 {
     FrameSubmission fs;
     const CommandOwner comp=MakeOwner(560,1);
-    const ResourceKey  key =MakeKey(800,1);
+    const ResourceIdentity  key =MakeKey(800,1);
 
     // 8a 预留后结果不可判定（提交点崩溃/返回值无法解释）
     if(!expect(fs.Open(9080,9080,8,"unknown"),"建立事务")) return 801;
@@ -696,7 +705,7 @@ static int ScenarioReportLine()
 class RaceWorker:public hgl::Thread
 {
     FrameSubmission   *fs;
-    ResourceKey        key;
+    ResourceIdentity key;
     CommandOwner       self;
     const hgl::atom_int *gate;
 
@@ -950,7 +959,7 @@ static bool ConvergeSubmitted(FrameSubmission &fs,const uint64_t queue)
         if(!ref||!ref->active)
             continue;
 
-        const ResourceKey key=ref->key;
+        const ResourceIdentity key=ref->key;
         if(!fs.BeginRetire(key).Ok())
             return false;
 
@@ -1215,7 +1224,7 @@ static int ScenarioAdvisoryLeaseRefusal()
 static int ScenarioMergedSameKeyNotDoubleCounted()
 {
     const CommandOwner comp=MakeOwner(670,1);
-    const ResourceKey  key=MakeKey(980,1);
+    const ResourceIdentity  key=MakeKey(980,1);
 
     FrameSubmission fs; ResourceLease real,again;
 
@@ -1251,7 +1260,7 @@ static int ScenarioMergedSameKeyNotDoubleCounted()
 
     // 独占语义：主事务把彩色附件按 Present 取得后，任何后续同键取得（含 Read）一律被拒。
     // 这正是交换链「建议性租约合并」只会累加 tx_refused_leases、永不改变既有引用的根据。
-    const ResourceKey excl=MakeKey(981,1);
+    const ResourceIdentity excl=MakeKey(981,1);
     FrameSubmission gs; ResourceLease pres,pended;
     expect(gs.Open(7305,7305,8,"sc-excl"),"建立独占事务");
     gs.MarkRecording();
@@ -1276,8 +1285,8 @@ static int ScenarioMergedSameKeyNotDoubleCounted()
 static int ScenarioReferenceUsageQuery()
 {
     const CommandOwner comp=MakeOwner(675,1);
-    const ResourceKey  read_key =MakeKey(990,1);
-    const ResourceKey  write_key=MakeKey(991,1);
+    const ResourceIdentity  read_key =MakeKey(990,1);
+    const ResourceIdentity  write_key=MakeKey(991,1);
 
     FrameSubmission fs;
     expect(fs.Open(7306,7306,8,"sc-query"),"建立事务");
@@ -1339,7 +1348,7 @@ static int ScenarioFaultInjectionMatrix()
     /* A1：预留 OOM ⇒ 确定未提交 ⇒ 事务退回 Recorded，引用与退休门不变 */
     {
         FrameSubmission fs; ResourceLease lease; SubmitReservation res;
-        const ResourceKey key=MakeKey(990,1);
+        const ResourceIdentity key=MakeKey(990,1);
 
         expect(fs.Open(7401,7401,8,"fault-a1"),"A1 建立事务");
         fs.MarkRecording();
@@ -1385,7 +1394,7 @@ static int ScenarioFaultInjectionMatrix()
         const uint32_t bit=variant==0?kSubmissionFaultSubmitDriverFail:kSubmissionFaultSubmitUnknown;
 
         FrameSubmission fs; ResourceLease lease; SubmitReservation res;
-        const ResourceKey key=MakeKey(991,1);
+        const ResourceIdentity key=MakeKey(991,1);
 
         expect(fs.Open(7402,7402,8,"fault-a2"),"A2 建立事务");
         fs.MarkRecording();
@@ -1428,7 +1437,7 @@ static int ScenarioFaultInjectionMatrix()
     /* A4/A5：已录制未提交 + 丢弃需所有者确认（注入④的真机判据在 CPU 侧的等价事实） */
     {
         FrameSubmission fs; ResourceLease lease;
-        const ResourceKey key=MakeKey(992,1);
+        const ResourceIdentity key=MakeKey(992,1);
         const CommandOwner stranger=MakeOwner(691,1);
 
         expect(fs.Open(7403,7403,8,"fault-a45"),"A4/A5 建立事务");
@@ -1456,7 +1465,7 @@ static int ScenarioFaultInjectionMatrix()
     /* A6：N 次提交中夹一次注入失败 ⇒ 成功次数与消费者逐次计数，失败不吞掉既有绑定 */
     {
         FrameSubmission fs; ResourceLease lease;
-        const ResourceKey key=MakeKey(993,1);
+        const ResourceIdentity key=MakeKey(993,1);
 
         expect(fs.Open(7404,7404,8,"fault-a6"),"A6 建立事务");
         fs.MarkRecording();
@@ -1533,7 +1542,7 @@ static int ScenarioUseSetDedupClosure()
     expect(s.Open(MakeOwner(9001,1),16,true,"uses-dedup"),"使用集合 Open");
     expect(s.BeginRecording().Ok(),"进入 Recording");
 
-    const ResourceKey a=MakeKey(101,1),b=MakeKey(102,1),c=MakeKey(103,1);
+    const ResourceIdentity a=MakeKey(101,1),b=MakeKey(102,1),c=MakeKey(103,1);
     ResourceLease l1,l2,l3,lx;
 
     expect(s.AddUse(a,ResourceUsage::Read,l1).Ok(),"首次 Read 登记");
@@ -1548,7 +1557,7 @@ static int ScenarioUseSetDedupClosure()
            "Read 持有者拒绝独占用途");
     expect(s.GetActiveUseCount()==1u,"拒绝不改状态");
 
-    const ResourceKey deps[2]={a,c};
+    const ResourceIdentity deps[2]={a,c};
     expect(s.AddUseWithDeps(b,ResourceUsage::Write,deps,2,l3).Ok(),"带依赖登记");
     expect(s.GetActiveUseCount()==3u,"依赖键自动保活");
 
@@ -1558,17 +1567,17 @@ static int ScenarioUseSetDedupClosure()
     expect(closure==3u,"闭包 = {b,a,c}");
     expect(s.QueryUse(c,usage,closure) && usage==ResourceUsage::Read,"依赖键以 Read 引入");
 
-    const ResourceKey back[1]={b};
+    const ResourceIdentity back[1]={b};
     expect(s.AddUseWithDeps(a,ResourceUsage::Read,back,1,lx).status==FrameSubmitStatus::Rejected,
            "反向依赖成环被拒");
     expect(s.GetActiveUseCount()==3u,"环拒绝后状态不变");
 
-    const ResourceKey fresh=MakeKey(104,1);
-    const ResourceKey self_dep[1]={fresh};
+    const ResourceIdentity fresh=MakeKey(104,1);
+    const ResourceIdentity self_dep[1]={fresh};
     expect(s.AddUseWithDeps(fresh,ResourceUsage::Read,self_dep,1,lx).status==FrameSubmitStatus::Rejected,
            "自依赖成环被拒");
 
-    const ResourceKey many[5]={MakeKey(201,1),MakeKey(202,1),MakeKey(203,1),
+    const ResourceIdentity many[5]={MakeKey(201,1),MakeKey(202,1),MakeKey(203,1),
                                MakeKey(204,1),MakeKey(205,1)};
     expect(s.AddUseWithDeps(MakeKey(200,1),ResourceUsage::Read,many,5,lx).status==FrameSubmitStatus::Blocked,
            "超过 4 条依赖 Blocked");
@@ -1939,7 +1948,7 @@ static int ScenarioUseSetTransactionBinding()
     expect(fs.GetState()==FrameSubmissionState::Recording,"录制状态同步");
 
     ResourceLease l;
-    const ResourceKey key=MakeKey(3001,1);
+    const ResourceIdentity key=MakeKey(3001,1);
     expect(s.AddUse(key,ResourceUsage::Write,l).Ok(),"登记用途");
     ResourceUsage tx_usage;
     expect(fs.QueryReferenceUsage(key,tx_usage) && tx_usage==ResourceUsage::Write,

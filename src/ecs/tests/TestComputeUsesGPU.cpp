@@ -168,19 +168,19 @@ namespace
 
     ResourceUseSet &Uses(Fixture &f) { return f.cmd->GetUseSet(); }
 
-    bool QueryHit(Fixture &f, const ResourceKey &key, ResourceUsage &usage)
+    bool QueryHit(Fixture &f, const ResourceIdentity &key, ResourceUsage &usage)
     {
         uint32_t closure = 0u;
         return Uses(f).QueryUse(key, usage, closure);
     }
 
-    const ResourceUseSet::Use *FindUse(Fixture &f, uint64 owner_id)
+    const ResourceUseSet::Use *FindUse(Fixture &f, const ResourceIdentity &key)
     {
         ResourceUseSet &us = Uses(f);
         for (uint32 i = 0; i < kResourceUseSetMaxUses; ++i)
         {
             const ResourceUseSet::Use *u = us.PeekUse(i);
-            if (u && u->key.owner_id == owner_id)
+            if (u && SameResourceIdentity(u->key,key))
                 return u;
         }
         return nullptr;
@@ -259,8 +259,8 @@ namespace
         Check(f.cmd->Begin(), "compute 命令缓冲必须可开始录制");
         Check(ResourceUseSetState::Recording == us.GetState(), "Begin 后集合必须处于 Recording");
 
-        const ResourceKey key = ssbo->GetResourceKey();
-        Check(0ULL != key.owner_id, "缓冲必须携带非零进程唯一身份");
+        const ResourceIdentity key = ssbo->GetResourceIdentity();
+        Check(IsUsableResourceIdentity(key), "缓冲必须携带结构有效的登记身份");
 
         const FrameDiag first = ecs::RecordComputeUse(f.cmd, ssbo, ResourceUsage::Write);
         Check(FrameSubmitStatus::Ok == first.status, "首次登记写用途必须 Ok");
@@ -284,8 +284,8 @@ namespace
         Check(ReasonIs(read_same, "dependency-cycle-or-conflict"), "写独占覆盖读的 reason 必须一致");
         Check(1u == us.GetActiveUseCount(), "写独占覆盖读不得额外占槽");
 
-        const ResourceUseSet::Use *w = FindUse(f, key.owner_id);
-        Check(nullptr != w, "用途槽必须可按 owner_id 找回");
+        const ResourceUseSet::Use *w = FindUse(f, key);
+        Check(nullptr != w, "用途槽必须可按登记身份找回");
         Check(nullptr == w || ResourceUsage::Write == w->usage, "槽内保留的必须是先登记的写用途");
 
         // 另一块缓冲独立成槽（输入表与输出表不得互相顶替）。
@@ -294,7 +294,7 @@ namespace
         Check(2u == us.GetActiveUseCount(), "两块缓冲必须各占一个用途槽");
 
         ResourceUsage other_usage = ResourceUsage::Write;
-        Check(QueryHit(f, other->GetResourceKey(), other_usage), "第二块缓冲必须可按自己的键查到");
+        Check(QueryHit(f, other->GetResourceIdentity(), other_usage), "第二块缓冲必须可按自己的键查到");
         Check(ResourceUsage::Read == other_usage, "第二块缓冲登记的是读用途");
 
         // 读用途可共享：同键重复读登记 ⇒ Already + 复用计数累加（多张输入表读同一块的形态）。
@@ -303,12 +303,12 @@ namespace
         Check(ReasonIs(other_again, "read-reused"), "读复用的 reason 必须是 read-reused");
         Check(2u == us.GetActiveUseCount(), "读复用不得增加活跃用途数");
 
-        const ResourceUseSet::Use *r = FindUse(f, other->GetResourceKey().owner_id);
+        const ResourceUseSet::Use *r = FindUse(f, other->GetResourceIdentity());
         Check(nullptr != r && r->reuse_count >= 1u, "读复用必须累加复用计数");
 
         // 未登记的键不得命中。
         ResourceUsage probe = ResourceUsage::Read;
-        const ResourceKey absent{0xDEADBEEFULL, 0u};
+        const ResourceIdentity absent = ResourceIdentity::Of(ResourceHandle<BufferTag>::Make(0xABCDull,ResourceHandle<BufferTag>::SlotRef{0x123u,1u}));
         uint32_t closure = 0u;
         Check(!us.QueryUse(absent, probe, closure), "未登记的资源键不得命中");
 
@@ -322,7 +322,7 @@ namespace
     bool PhaseSubmitAndSettle(Fixture &f, DeviceBuffer *ssbo, DeviceBuffer *dst)
     {
         ResourceUseSet &us = Uses(f);
-        const ResourceKey key = ssbo->GetResourceKey();
+        const ResourceIdentity key = ssbo->GetResourceIdentity();
 
         if (ResourceUseSetState::Recording != us.GetState())
         {
@@ -501,7 +501,7 @@ namespace
                 break;
 
             ResourceUseSet &us = one->GetUseSet();
-            const ResourceKey key = ssbo->GetResourceKey();
+            const ResourceIdentity key = ssbo->GetResourceIdentity();
 
             Check(ecs::RecordComputeUse(one, ssbo, ResourceUsage::Write).Ok(), "一次性单元登记必须成功");
             one->FillBuffer(ssbo->GetBuffer(), 0, VK_WHOLE_SIZE, kMagic);
@@ -685,7 +685,7 @@ int main()
         return 1;
     }
 
-    Check(ssbo->GetResourceKey().owner_id != input->GetResourceKey().owner_id,
+    Check(!SameResourceIdentity(ssbo->GetResourceIdentity(), input->GetResourceIdentity()),
           "两块缓冲的资源身份必须互不相同");
 
     PhaseArgAndStateGate(f, ssbo);

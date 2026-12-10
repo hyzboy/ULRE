@@ -72,8 +72,8 @@ namespace
         bool                 uses_recorded      = false;
         bool                 completion_reported = false;
         bool                 submit_unknown     = false;
-        ResourceKey          src_key;
-        ResourceKey          dst_key;
+        ResourceIdentity    src_key;
+        ResourceIdentity    dst_key;
         ResourceUseSetReport report;
         bool                 report_valid       = false;
         // 依赖闭包必须按「目标用途的 deps 里真的有源」来证明：
@@ -118,13 +118,13 @@ namespace
             for (int i = 0; i < static_cast<int>(kResourceUseSetMaxUses); ++i)
             {
                 const ResourceUseSet::Use *u = us.PeekUse(i);
-                if (!u || !u->active || u->key.owner_id != c->dst_key.owner_id)
+                if (!u || !u->active || !SameResourceIdentity(u->key,c->dst_key))
                     continue;
 
                 c->dst_dep_count = u->dep_count;
                 for (uint32_t d = 0; d < u->dep_count; ++d)
                 {
-                    if (u->deps[d].owner_id == c->src_key.owner_id)
+                    if (SameResourceIdentity(u->deps[d],c->src_key))
                         c->dst_dep_has_src = true;
                 }
                 break;
@@ -372,10 +372,10 @@ namespace
             return false;
 
         // 身份必须在登记之前就确定，且两块缓冲互不相同。
-        const ResourceKey expect_src = staging->GetResourceKey();
-        const ResourceKey expect_dst = target->GetResourceKey();
-        Check(expect_src.owner_id != 0 && expect_dst.owner_id != 0, "BufferOwner 身份必须非零");
-        Check(expect_src.owner_id != expect_dst.owner_id, "不同缓冲的身份必须互不相同");
+        const ResourceIdentity expect_src = staging->GetResourceIdentity();
+        const ResourceIdentity expect_dst = target->GetResourceIdentity();
+        Check(IsUsableResourceIdentity(expect_src) && IsUsableResourceIdentity(expect_dst), "BufferOwner 身份必须结构有效");
+        Check(!SameResourceIdentity(expect_src,expect_dst), "不同缓冲的身份必须互不相同");
 
         const uint64_t lane_before = upload.GetUploadLaneValue();
 
@@ -399,8 +399,8 @@ namespace
         Check(c.completion_reported, "完成必须已按真实凭据回报给用途集合");
         Check(!c.submit_unknown, "成功提交不得被标成不可判定");
         Check(c.token.IsValid(), "成功提交必须交出有效 token（不是试点专用假 token）");
-        Check(c.src_key.owner_id == expect_src.owner_id, "登记的源身份必须就是 staging");
-        Check(c.dst_key.owner_id == expect_dst.owner_id, "登记的目标身份必须就是目标缓冲");
+        Check(SameResourceIdentity(c.src_key,expect_src), "登记的源身份必须就是 staging");
+        Check(SameResourceIdentity(c.dst_key,expect_dst), "登记的目标身份必须就是目标缓冲");
 
         if (Check(c.report_valid, "必须能取到命令单元的用途集合报告"))
         {
@@ -508,7 +508,7 @@ namespace
             return false;
 
         Check(c.state == UploadTaskState::Completed, "IBO 上传终态必须是 Completed");
-        Check(c.dst_key.owner_id == ibo->GetResourceKey().owner_id,
+        Check(SameResourceIdentity(c.dst_key,ibo->GetResourceIdentity()),
               "登记的目标身份必须就是这块 IBO");
         Check(c.completion_reported, "IBO 上传必须回报完成");
 
@@ -1190,13 +1190,13 @@ namespace
 
         ResourceLease src_lease;
         ResourceLease dst_lease;
-        const ResourceKey dep[1] = { src->GetResourceKey() };
+        const ResourceIdentity dep[1] = { src->GetResourceIdentity() };
 
-        if (!Check(f.obs_cmd->RecordResourceUse(src->GetResourceKey(), ResourceUsage::Read, src_lease).Ok(),
+        if (!Check(f.obs_cmd->RecordResourceUse(src->GetResourceIdentity(), ResourceUsage::Read, src_lease).Ok(),
                    "迟到回报轮源用途必须可登记"))
             return false;
 
-        if (!Check(f.obs_cmd->RecordResourceUseWithDeps(dst->GetResourceKey(), ResourceUsage::Write,
+        if (!Check(f.obs_cmd->RecordResourceUseWithDeps(dst->GetResourceIdentity(), ResourceUsage::Write,
                                                         dep, 1u, dst_lease).Ok(),
                    "迟到回报轮目标用途必须可登记"))
             return false;

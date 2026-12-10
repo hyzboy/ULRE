@@ -452,8 +452,8 @@ namespace
         if (!Check(SegmentContains(swap.text,
                      "int SwapchainRenderTarget::MergeAdvisoryBufferLeases",
                      "void SwapchainRenderTarget::TxMarkEnd",
-                     "key.generation==0u"),
-                   "附件键（generation 恒 0）必须被排除，防 buffer 引用冒充附件"))
+                     "IsUsableResourceIdentity(key)"),
+                   "结构无效身份必须被排除，防其它来源冒充 buffer 引用"))
             ok = false;
         if (!Check(SegmentContains(swap.text,
                      "int SwapchainRenderTarget::MergeAdvisoryBufferLeases",

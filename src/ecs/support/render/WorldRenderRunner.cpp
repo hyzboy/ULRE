@@ -1196,12 +1196,11 @@ namespace hgl::ecs
             const uint32_t count = (list == 0u) ? legacy_count : shadow_count;
             for(uint32_t i = 0u; i < count; ++i)
             {
-                uint64_t owner_id = 0u;
-                uint32_t generation = 0u;
+                graph::ResourceIdentity identity;
                 bool is_write = false;
                 const bool located = (list == 0u)
-                    ? frame_pass_scheduler.GetBufferUseIdentity(i,owner_id,generation,is_write)
-                    : frame_pass_scheduler.GetShadowBufferUseIdentity(i,owner_id,generation,is_write);
+                    ? frame_pass_scheduler.GetBufferUseIdentity(i,identity,is_write)
+                    : frame_pass_scheduler.GetShadowBufferUseIdentity(i,identity,is_write);
                 if(!located)
                     continue;
 
@@ -1210,8 +1209,7 @@ namespace hgl::ecs
                 bool duplicate = false;
                 for(int k = 0; k < buffer_leases.GetCount(); ++k)
                 {
-                    if(buffer_leases[k].key.owner_id == owner_id &&
-                       buffer_leases[k].key.generation == generation)
+                    if(graph::SameResourceIdentity(buffer_leases[k].key,identity))
                     {
                         duplicate = true;
                         break;
@@ -1221,8 +1219,7 @@ namespace hgl::ecs
                     continue;
 
                 graph::SwapchainAdvisoryBufferLease lease;
-                lease.key.owner_id = owner_id;
-                lease.key.generation = generation;
+                lease.key = identity;
                 // 声明里带写意图就记 Write；Write 与 Read 引用在退休语义上都算「事务持有该键」，
                 // 但 Write 更真实地描述当前访问。
                 lease.usage = is_write ? graph::ResourceUsage::Write : graph::ResourceUsage::Read;
