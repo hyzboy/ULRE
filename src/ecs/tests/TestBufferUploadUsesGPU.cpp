@@ -828,6 +828,142 @@ namespace
     }
 
     /**
+     * 上传失败必须是内容权威的一部分：调用方在**发出上传前**就已经为新字节
+     * 捕获了镜像（生产装载器就是在 `Write` 成功后按 `NextVersion()` 捕获的）。
+     * 若这次上传最终没有落定（预留失败 / 录制失败 / 不可判定），目标上的字节
+     * 仍是旧的，而镜像却声称「最新内容 = 新字节」—— 此时任何无损卸载/恢复都会
+     * 把错误的字节写回去。因此**任何非成功终态都必须撤销镜像**。
+     */
+    bool RunFailedUploadContentAuthority(Fixture &f, GpuUploadQueue &upload,
+                                         DeferredBuffers &deferred)
+    {
+        uint32_t old_pattern[kIndexCount];
+        uint32_t new_pattern[kIndexCount];
+        FillPattern(old_pattern, 909u);
+        FillPattern(new_pattern, 910u);
+
+        RoundBuffers res(deferred);
+
+        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("ContentFailSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            kBytes, kBytes, new_pattern, BufferAllocPolicy::CPUVisible)));
+        DeviceBuffer *target = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("ContentFailDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            kBytes, kBytes, old_pattern, BufferAllocPolicy::CPUVisible)));
+
+        if (!Check(staging != nullptr && target != nullptr,
+                   "失败内容权威轮两块缓冲必须创建成功"))
+            return false;
+
+        const uint64 v1 = target->GetContentSource().NextVersion();
+        if (!Check(target->CaptureContent(old_pattern, kBytes, v1),
+                   "失败内容权威轮必须能捕获初始内容"))
+            return false;
+
+        // 调用方发出上传前先按新字节捕获镜像（生产同一口径）。
+        const uint64 v2 = target->GetContentSource().NextVersion();
+        if (!Check(target->CaptureContent(new_pattern, kBytes, v2),
+                   "失败内容权威轮必须能捕获待上传内容"))
+            return false;
+
+        SubmissionFaults::Arm(kSubmissionFaultReserveOOM, 1);
+
+        Completion c;
+        const uint64_t id = upload.EnqueueBufferCopy(staging, 0, target, 0, kBytes,
+                                                     UploadPriority::Normal, OnComplete, &c, true);
+        if (!Check(id != 0, "失败内容权威轮入队必须返回有效任务号"))
+            return false;
+
+        res.Disown(staging);
+
+        if (!Check(Drive(upload, [&c] { return c.calls > 0; }) >= 0,
+                   "失败内容权威轮必须收敛出终态"))
+            return false;
+
+        Check(SubmissionFaults::Hits(kSubmissionFaultReserveOOM) == 1u,
+              "失败内容权威轮注入必须真的命中预留失败分支");
+        SubmissionFaults::Clear();
+
+        Check(c.state != UploadTaskState::Completed, "失败内容权威轮终态必须不是 Completed");
+        Check(!target->GetContentSource().HasLatestContent(),
+              "上传未落定时不得继续声称镜像是最新内容（否则恢复会写回错误字节）");
+        Check(target->GetContentSource().GetVersion() == v2,
+              "撤销镜像必须保留版本水位（防止旧版本重新入册）");
+
+        res.Release();
+        return true;
+    }
+
+    /**
+     * 真实最新内容的完整证据链（c04-versions 聚合验收）：
+     *   ① 写入权威：GPU copy 真的写进目标 ⇒ 旧镜像**必须**被撤销（不得凭旧镜像声称无损）；
+     *   ② 在途输入版本：撤销保留水位，重捕获必须严格前移，且字节与上传输入逐字节一致；
+     *   ③ 范围证据：只有整条独占分配 + 受管写入的载荷才允许捕获（此处即目标本身）。
+     */
+    bool RunSuccessfulUploadContentAuthority(Fixture &f, GpuUploadQueue &upload,
+                                             DeferredBuffers &deferred)
+    {
+        uint32_t old_pattern[kIndexCount];
+        uint32_t new_pattern[kIndexCount];
+        FillPattern(old_pattern, 1901u);
+        FillPattern(new_pattern, 1902u);
+
+        RoundBuffers res(deferred);
+
+        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("ContentOkSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            kBytes, kBytes, new_pattern, BufferAllocPolicy::CPUVisible)));
+        DeviceBuffer *target = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            ObjectNameBuilder("ContentOkDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            kBytes, kBytes, old_pattern, BufferAllocPolicy::CPUVisible)));
+
+        if (!Check(staging != nullptr && target != nullptr,
+                   "成功内容权威轮两块缓冲必须创建成功"))
+            return false;
+
+        const uint64 v1 = target->GetContentSource().NextVersion();
+        if (!Check(target->CaptureContent(old_pattern, kBytes, v1),
+                   "成功内容权威轮必须能捕获初始内容"))
+            return false;
+
+        Completion c;
+
+        const uint64_t id = upload.EnqueueBufferCopy(staging, 0, target, 0, kBytes,
+                                                     UploadPriority::Normal, OnComplete, &c, true);
+        if (!Check(id != 0, "成功内容权威轮入队必须返回有效任务号"))
+            return false;
+
+        res.Disown(staging);
+
+        if (!Check(Drive(upload, [&c] { return c.calls > 0; }) >= 0,
+                   "成功内容权威轮必须收敛"))
+            return false;
+
+        Check(c.state == UploadTaskState::Completed, "成功内容权威轮终态必须是 Completed");
+        Check(!target->GetContentSource().HasLatestContent(),
+              "GPU 已改写目标后旧镜像必须撤销（不得凭旧镜像声称无损）");
+        Check(target->GetContentSource().GetVersion() == v1,
+              "撤销不得推进版本水位（否则会凭空多出一个从未发布的内容版本）");
+
+        const uint64 v2 = target->GetContentSource().NextVersion();
+        Check(v2 == v1 + 1, "撤销后下一个版本必须严格前移一位");
+        Check(target->CaptureContent(new_pattern, kBytes, v2),
+              "上传成功且输入已知时必须能重新捕获（这才是可无损恢复的依据）");
+
+        uint8 out[kBytes] = {};
+        uint64 seen = 0;
+        Check(target->GetContentSource().CopyLatest(out, kBytes, v2, seen) &&
+              seen == v2 && memcmp(out, new_pattern, kBytes) == 0,
+              "重捕获的镜像必须是本次上传输入的原样字节");
+
+        Check(!target->GetContentSource().CopyLatest(out, kBytes, v1, seen),
+              "旧版本在重捕获后必须不再可取（镜像不是历史集合）");
+
+        res.Release();
+        return true;
+    }
+
+    /**
      * 一条 staging 被多个上传任务共享：每个子任务各有真实凭据、各自恰好一次回调，
      * staging 预算要等**全部**子任务完成才归零。任何一个子任务被当成“整体完成”
      * 都会让调用方提前回收源（或让另外两个任务写到已释放的目标）。
@@ -1328,6 +1464,10 @@ int main()
               "DeviceBuffer 写入/映射/MarkDirty 必须让内容镜像失效");
         Check(RunShaderWritableContentGate(f),
               "着色器可写缓冲必须被能力门禁拒绝无损声明");
+        Check(RunFailedUploadContentAuthority(f, upload, deferred),
+              "上传未落定时必须撤销内容镜像并保留版本水位");
+        Check(RunSuccessfulUploadContentAuthority(f, upload, deferred),
+              "上传成功后旧镜像必须撤销且重捕获必须是本次输入字节");
         Check(RunStagedSourceWriteAuthority(f),
               "直接写 staged source 必须让所有者镜像失效");
         Check(RunImmediateRound(f, upload, deferred, probes.immediate),

@@ -343,6 +343,12 @@ namespace hgl::graph
                     continue;
 
                 task->state = UploadTaskState::Cancelled;
+
+                // 与 FailTask 同口径：从未派发的任务绝不会把新字节写进目标，
+                // 调用方为此捕获的镜像必须撤销。
+                if (task->target_buffer)
+                    task->target_buffer->InvalidateContent();
+
                 if (task->on_complete)
                     task->on_complete(task, task->user_data);
             }
@@ -677,6 +683,13 @@ namespace hgl::graph
         LogError(u8"[GpuUploadQueue] task %llu failed permanently: %s",
                  static_cast<unsigned long long>(task->task_id),
                  reason ? reason : u8"unknown");
+
+        // 内容权威：调用方通常在**发出上传前**就为新字节捕获了镜像。这次上传既然
+        // 没有落定，目标上的字节就不是那份镜像 —— 必须撤销，否则无损卸载/恢复
+        // 会把「从未写进显存」的字节当成最新内容写回去。版本水位由 Invalidate 保留，
+        // 因此陈旧版本不会因为撤销而重新变得可入册。
+        if (task->target_buffer)
+            task->target_buffer->InvalidateContent();
 
         // 退还 staging 记账。只有真正挂上了 staging 缓冲的任务才被记过账
         // （各派发路径都在 staging 就位之后才 += staging_bytes）。
