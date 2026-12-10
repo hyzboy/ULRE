@@ -226,15 +226,23 @@ namespace hgl::ecs
             // rh6-main-draw：这条 multi-draw 实际读 ICB ⇒ 先把读用途登记进本命令单元的
             // 使用集合，提交时才可能绑定真实 token、退休时才可能拿到完成证据。
             // 一个 ICB 被全批共享 ⇒ 同键 Read 去重（Already），每帧每 CB 只占一个槽位。
-            // 登记失败只让本轮证据缺失，不影响本条命令有效性，故告警一次并继续绘制。
+            //
+            // 登记失败必须**放弃这条命令**：身份已闭入时继续绘制会读到正在受理退休的
+            // 缓冲（use-after-free）；其他失败（容量/漏账）虽然不会立即释放资源，但
+            // 会让「本帧读过它」这件事无账可查，同样不能假装已覆盖。
             const graph::FrameDiag use_diag = RecordIndirectDrawUse(cmd_buf,
                                                                     cur_owner_batch->buffer_manager,
                                                                     cur_owner_batch->icb_mesh_tasks_handle);
-            if (false == use_diag.Ok() && false == indirect_use_refused_logged_)
+            if (false == use_diag.Ok())
             {
-                indirect_use_refused_logged_ = true;
-                GLogWarning(u8"[IndirectMeshDraw] ICB use registration refused: status=%s reason=%s",
-                            graph::FrameSubmitStatusName(use_diag.status), use_diag.reason);
+                if (false == indirect_use_refused_logged_)
+                {
+                    indirect_use_refused_logged_ = true;
+                    GLogWarning(u8"[IndirectMeshDraw] ICB use registration refused, draw skipped: status=%s reason=%s",
+                                graph::FrameSubmitStatusName(use_diag.status), use_diag.reason);
+                }
+
+                return;
             }
 
             cmd_buf->DrawMeshTasksIndirect(
@@ -411,17 +419,25 @@ namespace hgl::ecs
                         hgl::shader::contract::DrawPassFlag::LateStream);
 
                 // rh6-model-indirect：mesh/task 阶段按下面这些根地址读本批模型数据缓冲，
-                // 先把读依赖登记进用途集合，让提交完成证据覆盖它们；被拒只告警一次，不阻断绘制。
+                // 先把读依赖登记进用途集合，让提交完成证据覆盖它们。
+                //
+                // 被拒必须跳过本批次的推送与绘制：身份已闭入说明对应缓冲正在受理退休，
+                // 继续按地址读取就是 use-after-free；其余失败也不允许「读了却无账」。
                 uint32_t model_use_refused = 0;
                 const graph::FrameDiag model_use_diag =
                     RecordModelIndirectUses(cmd_buf, owner_batch, transform_buffer, &model_use_refused);
-                if (0 != model_use_refused && false == model_indirect_use_refused_logged_)
+                if (0 != model_use_refused)
                 {
-                    model_indirect_use_refused_logged_ = true;
-                    GLogWarning(u8"[IndirectMeshDraw] model data use registration refused: count=%u status=%s reason=%s",
-                                model_use_refused,
-                                graph::FrameSubmitStatusName(model_use_diag.status),
-                                model_use_diag.reason);
+                    if (false == model_indirect_use_refused_logged_)
+                    {
+                        model_indirect_use_refused_logged_ = true;
+                        GLogWarning(u8"[IndirectMeshDraw] model data use registration refused, batch skipped: count=%u status=%s reason=%s",
+                                    model_use_refused,
+                                    graph::FrameSubmitStatusName(model_use_diag.status),
+                                    model_use_diag.reason);
+                    }
+
+                    continue;
                 }
 
                 graph::PushRootAddresses(

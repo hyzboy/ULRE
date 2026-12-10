@@ -1195,12 +1195,12 @@ namespace hgl::graph
         // 因此必须在模块（含 GlobalSSBOBufferRegistry / GeometryManager）销毁之前清空。
         // 上面的退休裁决已放行才会走到这里；各注册器内部仍会自检 `RetireAllowed()`，
         // 自检不过 ⇒ 保活并计数（不再出现「析构绕过闸门」的 D2 路径）。
+        //
+        // 注意**不要**在这里断开 targets 或清 ready 标志：`Clear()` 之后可能仍有被
+        // 借用扣留的载荷（延迟记录）或未走完的池退休记录，它们要靠注册表的池指针和
+        // 下一轮泵才能收敛。先清、再判残留；只有残留为零时才解绑。
         if (geometry_asset_registry_ready_)
-        {
             geometry_asset_registry_.Clear();
-            geometry_asset_registry_.SetTargets(nullptr, nullptr);
-            geometry_asset_registry_ready_ = false;
-        }
 
         // 材质数据块的句柄持有全局池的行区间租约，析构时要把行号还回去
         // ⇒ 必须在模块（含 GlobalSSBOBufferRegistry）销毁之前清空。
@@ -1295,6 +1295,14 @@ namespace hgl::graph
             GLogWarning(u8"GraphicsContext::Close：仍有 %d 项几何保留在共享顶点池上，未释放池（可重试）",
                         geometry_retained);
             return close_report_;
+        }
+
+        // 保留项归零 ⇒ 注册表与本上下文可以解绑。解绑必须放在残留检查**之后**：
+        // 提前解绑会让下一轮关闭既没有池指针、也不再进入 Clear/泵，重试永远无法收敛。
+        if (geometry_asset_registry_ready_)
+        {
+            geometry_asset_registry_.SetTargets(nullptr, nullptr);
+            geometry_asset_registry_ready_ = false;
         }
 
         if (geometry_manager && device && device->IsQuiesceProven())
