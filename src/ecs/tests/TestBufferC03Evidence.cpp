@@ -282,8 +282,9 @@ namespace
         int destroyed = 0;
         C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
         const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
 
-        f.index.DeclareFullCoverage(payload->GetResourceIdentity());
+        f.index.DeclareFullCoverage(identity);
 
         RecordedUse upload;
         RecordedUse draw;
@@ -322,17 +323,34 @@ namespace
         Check(f.slots.IsAlive(handle) && destroyed == 0,
               "C3 可重提交期间必须保留身份与载荷");
 
-        // 所有者关闭重提交（此后不会再产生新提交）⇒ 现有提交已全部完成，才可退休。
+        // 所有者关闭重提交（此后不会再产生新提交）。但用途仍由所有者持有：
+        // 关闭提交入口 ≠ 已确认没收，必须 reset/discard 才算责任结束。
         Check(upload.set.BeginClosing().Ok(), "C3 上传单元关闭重提交必须被受理");
         Check(draw.set.BeginClosing().Ok(), "C3 绘制单元关闭重提交必须被受理");
 
+        UseIndexReport closing_report;
+        Check(f.index.Query(identity, closing_report) == UseIndexVerdict::Pending,
+              "C3 仅关闭重提交、未 reset/discard 时必须仍判 Pending");
+
+        Check(f.manager->RetireIBO(handle, MakeToken(1u, 10u), "c03-closing-only") !=
+                  BufferRetireRing::RetireResult::Retired,
+              "C3 用途未由所有者没收时不得退休");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C3 用途未没收时必须保留身份与载荷");
+
+        // 所有者确认 reset（释放用途）之后，才允许退休。
+        Check(upload.set.ConfirmReset(upload.owner, "c3-owner-reset").Ok(),
+              "C3 上传单元 reset 必须被所有者确认");
+        Check(draw.set.ConfirmReset(draw.owner, "c3-owner-reset").Ok(),
+              "C3 绘制单元 reset 必须被所有者确认");
+
         UseIndexReport closed_report;
-        Check(f.index.Query(payload->GetResourceIdentity(), closed_report) == UseIndexVerdict::Complete,
-              "C3 关闭重提交且提交全部完成后必须判 Complete");
+        Check(f.index.Query(identity, closed_report) == UseIndexVerdict::Empty,
+              "C3 所有者 reset 且覆盖完整时必须判 Empty");
 
         // 全部完成 + 覆盖完整 ⇒ 允许用真实提交承载推迟队列。
         const BufferRetireRing::RetireResult result =
-            f.manager->RetireIBO(handle, MakeToken(1u, 10u), "c03-complete");
+            f.manager->RetireIBO(handle, MakeToken(1u, 11u), "c03-complete");
 
         Check(result == BufferRetireRing::RetireResult::Retired ||
               result == BufferRetireRing::RetireResult::RetiredPendingUses,
@@ -341,7 +359,7 @@ namespace
 
         // 退休后必须回收覆盖声明与登记项，否则覆盖表会随身份换代耗尽。
         UseIndexReport after_report;
-        Check(f.index.Query(payload->GetResourceIdentity(), after_report) == UseIndexVerdict::Unindexed,
+        Check(f.index.Query(identity, after_report) == UseIndexVerdict::Unindexed,
               "C3 退休后必须回收该身份的覆盖与登记");
         Check(!after_report.fully_covered, "C3 退休后覆盖声明必须已摘除");
     }
@@ -364,12 +382,19 @@ namespace
         Check(use.set.ReportCompletion(3u, 1u, DependencyCompletion::Complete).Ok(),
               "C4 完成证明必须被受理");
 
-        // 可重提交单元必须先关闭重提交，否则「以后可能再提交」未被排除。
+        // 可重提交单元必须先关闭重提交，且由所有者确认 reset，才排除「以后可能再提交」。
         Check(use.set.BeginClosing().Ok(), "C4 关闭重提交必须被受理");
 
+        UseIndexReport closing_report;
+        Check(f.index.Query(payload->GetResourceIdentity(), closing_report) == UseIndexVerdict::Pending,
+              "C4 仅关闭重提交、未 reset 时必须仍判 Pending");
+
+        Check(use.set.ConfirmReset(use.owner, "c4-owner-reset").Ok(),
+              "C4 reset 必须由所有者确认");
+
         UseIndexReport report;
-        Check(f.index.Query(payload->GetResourceIdentity(), report) == UseIndexVerdict::Complete,
-              "C4 关闭重提交后结果应为 Complete");
+        Check(f.index.Query(payload->GetResourceIdentity(), report) == UseIndexVerdict::Unindexed,
+              "C4 用途释放后未声明覆盖必须判 Unindexed");
         Check(!report.fully_covered, "C4 未声明覆盖时不得声称完整");
 
         Check(f.manager->RetireIBO(handle, MakeToken(3u, 2u), "c04-uncovered") !=
@@ -565,9 +590,11 @@ namespace
         Check(use.set.ReportCompletion(5u, 1u, DependencyCompletion::Complete).Ok(),
               "C10 完成证明必须被受理");
         Check(use.set.BeginClosing().Ok(), "C10 关闭重提交必须被受理");
+        Check(use.set.ConfirmReset(use.owner, "c10-owner-reset").Ok(),
+              "C10 reset 必须由所有者确认");
 
         UseIndexReport report;
-        Check(f.index.Query(identity, report) == UseIndexVerdict::Complete, "C10 前置应为 Complete");
+        Check(f.index.Query(identity, report) == UseIndexVerdict::Empty, "C10 前置应为 Empty");
 
         f.index.Forget(identity);
 
@@ -631,7 +658,14 @@ namespace
         }
 
         worker.RequestStop();
-        Check(worker.Join(10.0), "C11 查询线程必须在限时内结束");
+
+        if (!Check(worker.Join(10.0), "C11 查询线程必须在限时内结束"))
+        {
+            // 限时失败已记为失败；线程对象此刻仍可能运行，析构它会进入未定义行为。
+            // 停止标记已置，再做一次无限等待把线程收干净（失败证据已经保留）。
+            worker.Join(0);
+        }
+
         Check(worker.queries > 0, "C11 查询线程必须实际执行过查询");
         Check(worker.premature_complete == 0,
               "C11 未声明覆盖时并发查询不得判 Empty/Complete");
@@ -641,6 +675,127 @@ namespace
               "C11 并发结束后静默回收必须成功");
         Check(!f.slots.IsAlive(handle) && destroyed == 1,
               "C11 必须恰好销毁一次");
+    }
+
+    // ── C12：存在提交预留 ⇒ 仍可能产生新提交，不得判 Complete ──────────────
+    //
+    // 预留即「下一次提交已占位」。把它当成「没有在飞工作」会放行提前退休。
+    void TestPendingReservationIsNotComplete()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C12 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        Check(f.index.DeclareFullCoverage(identity), "C12 覆盖声明必须成功");
+
+        RecordedUse use;
+        Check(use.Begin(payload, 1201u, &f.index) && use.Submit(MakeToken(11u, 1u)),
+              "C12 首次提交必须成功");
+        Check(use.set.ReportCompletion(11u, 1u, DependencyCompletion::Complete).Ok(),
+              "C12 首次完成证明必须被受理");
+
+        UseSetReservation second;
+        Check(use.set.PrepareSubmit(second).Ok(), "C12 第二次提交预留必须成功");
+
+        UseIndexReport report;
+        Check(f.index.Query(identity, report) == UseIndexVerdict::Pending,
+              "C12 存在提交预留时必须判 Pending");
+
+        Check(f.manager->RetireIBO(handle, MakeToken(11u, 2u), "c12-reserved") !=
+                  BufferRetireRing::RetireResult::Retired,
+              "C12 存在提交预留时不得退休");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C12 存在提交预留时必须保留身份与载荷");
+
+        use.set.CancelSubmit(second, "c12-cancel");
+        Check(use.set.BeginClosing().Ok(), "C12 关闭重提交必须被受理");
+        Check(use.set.ConfirmReset(use.owner, "c12-reset").Ok(),
+              "C12 reset 必须由所有者确认");
+    }
+
+    // ── C13：设备静默不得替代「所有者没收用途」 ────────────────────────────
+    //
+    // 静默只证明此刻无 GPU 工作；用途仍由所有者持有（未 reset/discard）时，
+    // 「以后不会再提交」没有被证明。
+    void TestQuiesceDoesNotBypassOwnerClosure()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C13 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        Check(f.index.DeclareFullCoverage(identity), "C13 覆盖声明必须成功");
+
+        RecordedUse use;
+        Check(use.Begin(payload, 1301u, &f.index) && use.Submit(MakeToken(13u, 1u)),
+              "C13 提交必须成功");
+        Check(use.set.ReportCompletion(13u, 1u, DependencyCompletion::Complete).Ok(),
+              "C13 完成证明必须被受理");
+        Check(use.set.BeginClosing().Ok(), "C13 关闭重提交必须被受理");
+
+        f.manager->SetQuiesceProvenForTesting(true);
+
+        Check(f.manager->ReleaseIBO(handle) != BufferReleaseStatus::Released,
+              "C13 静默不得替代所有者没收未 reset 的用途");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C13 未没收用途时必须保留身份与载荷");
+
+        Check(use.set.ConfirmReset(use.owner, "c13-reset").Ok(),
+              "C13 reset 必须由所有者确认");
+        Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Released,
+              "C13 所有者没收后静默回收必须成功");
+        Check(!f.slots.IsAlive(handle) && destroyed == 1,
+              "C13 必须恰好销毁一次");
+    }
+
+    // ── C14：reset 后的迟到回报不得复活用途或改变取证结论 ──────────────────
+    void TestLateReceiptAfterResetStaysIdempotent()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C14 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        Check(f.index.DeclareFullCoverage(identity), "C14 覆盖声明必须成功");
+
+        RecordedUse use;
+        Check(use.Begin(payload, 1401u, &f.index) && use.Submit(MakeToken(14u, 1u)),
+              "C14 提交必须成功");
+        Check(use.set.ReportCompletion(14u, 1u, DependencyCompletion::Complete).Ok(),
+              "C14 完成证明必须被受理");
+        Check(use.set.BeginClosing().Ok(), "C14 关闭重提交必须被受理");
+        Check(use.set.ConfirmReset(use.owner, "c14-reset").Ok(),
+              "C14 reset 必须由所有者确认");
+
+        // 迟到/重复回报：必须按已结算幂等处理，既不判为未知提交，也不重新占用用途。
+        const FrameDiag late = use.set.ReportCompletion(14u, 1u, DependencyCompletion::Complete);
+        Check(late.status == FrameSubmitStatus::Already,
+              "C14 迟到回报必须按已结算幂等处理");
+
+        UseIndexReport report;
+        const UseIndexVerdict verdict = f.index.Query(identity, report);
+        Check(verdict != UseIndexVerdict::Pending && verdict != UseIndexVerdict::Unknown,
+              "C14 迟到回报不得把结论拉回 Pending/Unknown");
+        Check(use.set.GetActiveUseCount() == 0u,
+              "C14 迟到回报不得重新占用用途");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C14 仅迟到回报不得触发销毁");
     }
 }
 
@@ -659,6 +814,9 @@ int main()
     TestCapacityWithCoverageIsUnknown();
     TestForgetClearsCoverage();
     TestConcurrentQueryAndSetDestroy();
+    TestPendingReservationIsNotComplete();
+    TestQuiesceDoesNotBypassOwnerClosure();
+    TestLateReceiptAfterResetStaysIdempotent();
 
     if (g_failed != 0)
     {

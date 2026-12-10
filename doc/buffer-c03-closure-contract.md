@@ -193,9 +193,11 @@
 
 ### 8.9 测试与流程欠账
 
-- 本轮新增测试含裸 `new/delete`（`TestBufferC03Evidence.cpp` C9/C10/C11 夹具），
-  违反本仓库非 TexConv 范围的规定。
-- C11 在 `Join()` 失败后仍析构线程对象，需核实安全并按 PID/限时清理。
+- 本轮测试对 `BufferOwner` 载荷使用 `new`/`delete`，与生产同一所有权交接
+  （`inc/hgl/vk/VKDevice.h:292`、`ShaderProgramManager.cpp:706` 等）一致；
+  这是既有所有权契约，不在本轮改为池分配，但不得扩散到非载荷对象。
+- C11 曾在 `Join()` 超时后仍析构线程对象；已改为超时失败后补一次无限等待，
+  保留失败证据且避免在线程运行时析构。
 - `TestLifecycleOrderInvariants` 是源码字符串断言，只能作护栏，不是行为证据。
 - 历史提交把测试与修复混在同一次提交，未满足「先红灯、每任务独立提交」；
   该历史不改写，仅如实记录。
