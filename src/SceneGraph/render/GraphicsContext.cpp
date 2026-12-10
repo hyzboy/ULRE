@@ -1419,6 +1419,31 @@ namespace hgl::graph
             close_contributor_registered_ = false;
         }
 
+        // 关闭已走到终态：封口本上下文的份额注册表，把仍存在的待交接/孤儿责任
+        // 转入持久台账，并按本注册表 owner 消费、逐条记录（这些身份已不可能再退休）。
+        if (!report.device_lost)
+        {
+            buffer_holders_.SealAndTransferResponsibility();
+
+            ValueArray<ResourceHolderOrphanLedger<BufferTag>::OrphanRecord> orphans;
+            const uint32 abandoned =
+                ResourceHolderOrphanLedger<BufferTag>::Instance().DrainFor(
+                    buffer_holders_.OwnerID(), &orphans);
+
+            for (int i = 0; i < orphans.GetCount(); ++i)
+            {
+                GLogWarning(u8"[CLOSE] 孤儿份额责任无法再退休：handle=%llu/%llu serial=%llu index=%u",
+                            static_cast<unsigned long long>(orphans[i].handle.LowWord()),
+                            static_cast<unsigned long long>(orphans[i].handle.HighWord()),
+                            static_cast<unsigned long long>(orphans[i].serial),
+                            orphans[i].index);
+            }
+
+            if (abandoned != 0)
+                GLogWarning(u8"[CLOSE] 已按 owner 消费 %u 条孤儿份额责任（注册表已封口）",
+                            abandoned);
+        }
+
         report.status = (report.device_lost || (GetDevAttr() && GetDevAttr()->vk_closed))
                             ? DeviceCloseStatus::DeviceLostFinalized
                             : DeviceCloseStatus::Closed;

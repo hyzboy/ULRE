@@ -938,6 +938,115 @@ namespace
               "H14 注册表析构后的份额析构也必须落账");
         Check(Ledger::Instance().Drain() == 1, "H14 第二次泵动必须消费");
     }
+
+    // ── H15：台账按注册表 owner 分域，互不串账 ─────────────────────────────
+    void TestOrphanLedgerIsOwnerScoped()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        const Handle h1 = MakeHandle(40, 1);
+        const Handle h2 = MakeHandle(41, 1);
+
+        uint64 owner1 = 0;
+        uint64 owner2 = 0;
+
+        Share a, b;
+
+        {
+            Registry registry;
+            Check(registry.EnableOwnerThreadGuard(), "H15 第一个注册表必须启用守卫");
+            owner1 = registry.OwnerID();
+            Check(registry.Acquire(h1, a) == HolderAcquireStatus::Ok, "H15 前置：第一份份额");
+        }
+
+        {
+            Registry registry;
+            Check(registry.EnableOwnerThreadGuard(), "H15 第二个注册表必须启用守卫");
+            owner2 = registry.OwnerID();
+            Check(registry.Acquire(h2, b) == HolderAcquireStatus::Ok, "H15 前置：第二份份额");
+        }
+
+        Check(owner1 != owner2, "H15 不同注册表实例必须有不同的 owner_id");
+
+        Check(a.Release() == HolderReleaseStatus::StaleShare, "H15 第一个晚到归还必须 fail-closed");
+        Check(b.Release() == HolderReleaseStatus::StaleShare, "H15 第二个晚到归还必须 fail-closed");
+        Check(Ledger::Instance().PendingCount() == 2, "H15 两份责任必须都落账");
+
+        ValueArray<Ledger::OrphanRecord> out;
+        Check(Ledger::Instance().DrainFor(owner1, &out) == 1,
+              "H15 按 owner 消费只能拿到本注册表的一条");
+        Check(out.GetCount() == 1 && out[0].handle == h1,
+              "H15 消费结果必须带回正确身份");
+        Check(Ledger::Instance().PendingCountFor(owner2) == 1,
+              "H15 消费第一个 owner 不得影响第二个");
+        Check(Ledger::Instance().PendingCountFor(owner1) == 0,
+              "H15 第一个 owner 消费后必须归零");
+
+        Check(Ledger::Instance().DrainFor(owner2) == 1, "H15 第二个 owner 必须仍可单独消费");
+        Check(Ledger::Instance().PendingCount() == 0, "H15 全部消费后不得残留");
+    }
+
+    // ── H16：已交给退休簿的待交接身份不得被记为“遗弃” ──────────────────────
+    void TestHandedOffResponsibilityIsNotAbandoned()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        GenerationalSlotMap<GeometryAssetTag, int> map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        int payload = 1;
+        int payload2 = 2;
+
+        const Handle handed = map.Acquire(&payload);
+        const Handle loose  = map.Acquire(&payload2);
+
+        ResourceDependencyGraph graph;
+        ResourceRetireBook<GeometryAssetTag> book(graph);
+        Check(book.BindDomain(handed.Domain()), "H16 前置：退休簿绑定管理域");
+
+        uint64 handed_owner = 0;
+
+        {
+            Registry registry;
+            Check(registry.EnableOwnerThreadGuard(), "H16 交接场景必须启用守卫");
+            handed_owner = registry.OwnerID();
+
+            Share share;
+            Check(registry.Acquire(handed, share) == HolderAcquireStatus::Ok,
+                  "H16 前置：取得待交接份额");
+            Check(share.Release() == HolderReleaseStatus::ReleasedLast,
+                  "H16 前置：最后一份归还必须进入待交接");
+            Check(registry.HandoffPendingReturn(handed, handed.Domain(), book) ==
+                  HolderHandoffStatus::Accepted, "H16 前置：退休簿必须受理交接");
+        }
+
+        Check(Ledger::Instance().PendingCountFor(handed_owner) == 0,
+              "H16 已交给退休簿的待交接身份不得被记为遗弃");
+
+        uint64 loose_owner = 0;
+
+        {
+            Registry registry;
+            Check(registry.EnableOwnerThreadGuard(), "H16 未交接场景必须启用守卫");
+            loose_owner = registry.OwnerID();
+
+            Share share;
+            Check(registry.Acquire(loose, share) == HolderAcquireStatus::Ok,
+                  "H16 前置：取得未交接份额");
+            Check(share.Release() == HolderReleaseStatus::ReleasedLast,
+                  "H16 前置：未交接身份进入待交接");
+        }
+
+        Check(Ledger::Instance().PendingCountFor(loose_owner) == 1,
+              "H16 从未交接的 pending_return 必须被记为遗弃");
+        Check(Ledger::Instance().DrainFor(loose_owner) == 1,
+              "H16 未交接责任必须可按 owner 消费");
+    }
 }//namespace
 
 int main()
@@ -963,6 +1072,8 @@ int main()
     TestDestroyHandoffPublishesOnce();
     TestSealDuringDestroyHandoffKeepsResponsibility();
     TestResponsibilitySurvivesRegistryDestruction();
+    TestOrphanLedgerIsOwnerScoped();
+    TestHandedOffResponsibilityIsNotAbandoned();
 
     if (g_failed != 0)
     {

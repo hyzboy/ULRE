@@ -46,7 +46,7 @@ namespace hgl
         uint32 book_pending        = 0;   ///< 泵动后退休簿仍持有的记录数
         uint32 pending_after       = 0;   ///< 泵动后注册表仍持有的待交接记录数
         uint32 live_shares         = 0;   ///< 泵动后仍未归还的使用份额（关闭报告须单列）
-        uint32 abandoned_orphans   = 0;   ///< 已随注册表析构、只剩持久台账记录的责任数
+        uint32 abandoned_orphans   = 0;   ///< 本注册表实例已随析构转交、只剩持久台账记录的责任数
         uint32 copy_failed         = 0;   ///< 1 = 本轮收集不完整（未拿到全部待交接身份）
 
         /// 本轮是否「可证明已经关干净」：不接受任何未观测或未收集的残留。
@@ -167,9 +167,10 @@ namespace hgl
             report.live_shares   = holders.LiveShareCount();
 
             // 已随旧注册表析构、只存在于持久台账的责任：不消费（没有注册表可以
-            // 履行它），但必须让本轮报告看得见，而不是被「Clean」掩盖。
+            // 履行它），但必须让本轮报告看得见，而不是被「Clean」掩盖。只统计
+            // 本注册表实例（owner_id），不把同 Tag 的其它注册表算进来。
             report.abandoned_orphans =
-                ResourceHolderOrphanLedger<Tag>::Instance().PendingCount();
+                ResourceHolderOrphanLedger<Tag>::Instance().PendingCountFor(holders.OwnerID());
 
             return report;
         }
