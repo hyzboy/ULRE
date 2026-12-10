@@ -390,9 +390,14 @@ namespace
         Check(OrderedAfter(ctx_src, "constexpr int kBufferRetireClosePumpLimit = 1024;",
                            "PumpAssetRetirement()", "SAFE_CLEAR(module_manager)"),
               "PW-5a2 资产收敛早于模块销毁（上传队列一亡凭据身份就查不到）");
+        // 语义已收紧：残留请求必须阻塞关闭，不得整体清空冒充逐条交接。
         Check(OrderedAfter(ctx_src, "constexpr int kBufferRetireClosePumpLimit = 1024;",
-                           "credential_retire_book_.Clear();", "SAFE_CLEAR(module_manager)"),
-              "PW-5a3 残留请求在模块销毁前对账清空");
+                           "credential retire book not drained", "SAFE_CLEAR(module_manager)"),
+              "PW-5a3 残留请求必须在模块销毁前阻塞关闭");
+        Check(SegmentLacks(ctx_src, "constexpr int kAssetRetireClosePumpLimit = 1024;",
+                           "report.stage = DeviceCloseStage::DestroyDependents;",
+                           "credential_retire_book_.Clear();"),
+              "PW-5a3b 关闭期不得用 Clear 冒充逐条交接");
         Check(OrderedAfter(ctx_src, "constexpr int kBufferRetireClosePumpLimit = 1024;",
                            "PumpBufferRetirement();", "PumpAssetRetirement()"),
               "PW-5a4 IBO 收敛仍在资产收敛之前（既有顺序不变）");
