@@ -76,6 +76,24 @@ private:
     GpuSubmissionToken pump_token;
     bool               has_pump_token = false;
 
+    /**
+     * 份额发行与退休执行的共同边界。
+     *
+     * 发行路径是「准入判定 → 撤销待交接占位 → 实际发行 → 复查受理」，退休路径是
+     * 「数在世份额 → 判据 → 销毁」。两者若各自判定，就会出现「数到 0 → 发行成功 →
+     * 销毁」的窗口：消费者拿到一份份额，缓冲却已被销毁。
+     *
+     * 因此发行侧**阻塞**持有本锁走完整个序列；退休执行侧用 `TryLock`：拿不到就
+     * 表示同一时刻有人在发行，本次保持 Waiting，下一轮泵动再试。退休执行期间的
+     * 嵌套调用（销毁载荷 → `Release` → 泵动 → 执行器）会拿不到锁而直接 Waiting，
+     * 既不阻塞也不重入销毁。
+     */
+    mutable hgl::Mutex share_gate;
+
+    /// 测试同步点（见 `SetShareIssueBarrierForTesting`）；生产恒为 nullptr。
+    void (*share_issue_barrier)(void *) = nullptr;
+    void *share_issue_barrier_user      = nullptr;
+
     BufferLifecycleReport last_lifecycle_report;
 
     friend struct BufferManagerTestAccess;
@@ -186,6 +204,18 @@ public: //Release
     {
         quiesce_proven_for_testing = proven;
         quiesce_override_active    = true;
+    }
+
+    /**
+     * 测试专用同步点：份额发行在「准入通过、尚未实际发行」之间调用一次。
+     *
+     * 这正是「发行与退休」可能交错的唯一窗口。生产不设置（默认 nullptr），
+     * 不改变任何语义。回调里**不得**再调用本管理器。
+     */
+    void SetShareIssueBarrierForTesting(void (*fn)(void *), void *user)
+    {
+        share_issue_barrier      = fn;
+        share_issue_barrier_user = user;
     }
 
     /// 发行一份共享使用权益。未挂注册表 / 句柄无效 / 容量不足 / 身份已待交接 ⇒ false，

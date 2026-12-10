@@ -186,6 +186,24 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
     if (!self || !self->buffer_retire_ring)
         return BufferLifecycleExecute::Waiting;
 
+    // 与份额发行共用同一边界。拿不到锁 ⇒ 此刻有人正在发行份额，本次不动手：
+    // 直接返回 Waiting，下一轮泵动重新数份额。绝不能在发行中途数份额/销毁。
+    // 用 TryLock 而非阻塞：销毁载荷会回调 `Release` → 嵌套泵动 → 本函数，
+    // 阻塞锁在非递归互斥量上会自锁。
+    if (!self->share_gate.TryLock())
+        return BufferLifecycleExecute::Waiting;
+
+    struct GateGuard
+    {
+        hgl::Mutex *mutex = nullptr;
+
+        ~GateGuard()
+        {
+            if (mutex)
+                mutex->Unlock();
+        }
+    } gate_guard{&self->share_gate};
+
     // 簿已判过一次；这里再确认，避免「查询与执行之间」被同线程重入改动。
     if (self->HasLiveBufferShares(handle))
         return BufferLifecycleExecute::Waiting;
@@ -728,9 +746,17 @@ bool BufferManager::AcquireBufferShare(BufferHandle handle, ResourceHolderShare<
     if (!buffer_holders || !buffer_lifecycle || !handle.IsValid())
         return false;
 
+    // 发行必须与退休执行互斥：否则「退休数到 0 份额 → 本地发行成功 → 退休销毁」
+    // 会让消费者持有一份指向已销毁载荷的份额。锁只覆盖这一个短序列。
+    hgl::MutexLock gate(&share_gate);
+
     // 管理侧权威是唯一准入：未登记 / 已受理退休 / 域不匹配一律拒绝。
     if (!buffer_lifecycle->CanAcquireShare(handle))
         return false;
+
+    // 测试同步点：把发行停在「准入已通过、尚未实际发行」的窗口。生产恒为空。
+    if (share_issue_barrier)
+        share_issue_barrier(share_issue_barrier_user);
 
     // 上一次「最后一份归还」可能留下一个没有退休意图的占位；它只表示
     // 「已全部归还」，不表示这个身份要退休。撤销后重新发行，避免一个仍存活、

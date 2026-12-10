@@ -78,6 +78,7 @@ namespace
     struct C03FakeBuffer : BufferOwner
     {
         int *destroy_counter = nullptr;
+        hgl::atom_int *destroy_atomic = nullptr;
 
         C03FakeBuffer(int *counter)
             : destroy_counter(counter)
@@ -89,6 +90,9 @@ namespace
         {
             if (destroy_counter)
                 ++*destroy_counter;
+
+            if (destroy_atomic)
+                destroy_atomic->fetch_add(1);
         }
     };
     /**
@@ -1551,6 +1555,253 @@ namespace
         Check(f.slots.IsAlive(handle) && destroyed == 0, "C26 不得销毁载荷");
     }
 
+    // ── C27：发行与退休必须互斥（破坏性碰撞压力）────────────────────────────
+    //
+    // 「数到 0 份额 → 发行成功 → 销毁」会让消费者拿着一份指向已销毁载荷的份额。
+    // 判据用可观察事实：**任何一次成功发行，其身份在当时都必须仍存活**。该事实
+    // 与实现无关，不依赖内部计数。
+    //
+    // 说明：这是**辅助**压力用例，不是本缺陷的证据来源。实测：在去掉互斥边界的旧
+    // 实现上也未命中（窗口只有数条指令），因此它不能证明已修复；权威证据是 C28 的
+    // 确定性同步点。这里保留它只为长期回归观察。
+    void TestShareIssuanceRaceWithRetirement()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C27 夹具必须初始化成功"))
+            return;
+
+        constexpr int kRounds = 12;
+
+        int destroyed[kRounds] = {};
+
+        struct Sweep : public hgl::Thread
+        {
+            BufferManager  *manager = nullptr;
+            BufferSlotMap  *slots = nullptr;
+
+            hgl::atom_int   acquired{0};
+            hgl::atom_int   acquired_after_death{0};
+            hgl::atom_uint64 published_low{0};
+            hgl::atom_uint64 published_high{0};
+            hgl::atom_int   round_destroyed{0};
+
+            bool Execute() override
+            {
+                const BufferHandle current =
+                    BufferHandle::FromRaw(published_low.load(), published_high.load());
+
+                if (!current.IsValid())
+                    return !IsStopRequested();
+
+                ResourceHolderShare<BufferTag> share;
+
+                if (manager->AcquireBufferShare(current, share))
+                {
+                    acquired += 1;
+
+                    // 全部观察都用原子量：这是「成功发行的身份必须仍存活」的唯一
+                    // 无竞争证据，不读非线程安全的槽表。
+                    if (round_destroyed.load() != 0)
+                        acquired_after_death += 1;
+                }
+
+                share.Release();
+                return !IsStopRequested();
+            }
+        };
+
+        Sweep sweep;
+        sweep.manager = f.manager;
+        sweep.slots   = &f.slots;
+
+        // 每轮一个「已销毁」原子标志；数组必须在整个用例期间存活。
+        hgl::atom_int round_flags[kRounds];
+
+        for (int i = 0; i < kRounds; ++i)
+            round_flags[i] = 0;
+
+        if (!Check(sweep.Start(), "C27 消费者线程必须启动"))
+            return;
+
+        f.manager->SetQuiesceProvenForTesting(true);
+
+        for (int round = 0; round < kRounds; ++round)
+        {
+            C03FakeBuffer *const payload = NewPayload(&destroyed[round]);
+            payload->destroy_atomic = &round_flags[round];
+
+            const BufferHandle handle = f.Register(payload);
+
+            if (!Check(handle.IsValid(), "C27 载荷必须登记成功"))
+                break;
+
+            // 原子发布：先清「本轮已销毁」标志，再发布句柄。消费者只读原子量。
+            sweep.round_destroyed = 0;
+            sweep.published_low   = handle.LowWord();
+            sweep.published_high  = handle.HighWord();
+
+            // 让消费者至少成功发行一次，避免整轮空跑。
+            const int before = sweep.acquired.load();
+
+            for (int i = 0; i < 2000 && sweep.acquired.load() == before; ++i)
+                hgl::SleepSecond(0.0002);
+
+            // 在消费者持续发行/归还的同一时刻受理退休并立即尝试收敛。
+            f.manager->ReleaseIBO(handle);
+            f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+            // 等到该身份确实收敛后进入下一轮。
+            for (int i = 0; i < 2000 && f.slots.IsAlive(handle); ++i)
+            {
+                f.manager->PumpBufferRetirement(nullptr, nullptr);
+                hgl::SleepSecond(0.0002);
+            }
+        }
+
+        sweep.RequestStop();
+
+        // 消费者停止后再补一次收敛，确保没有身份被永久挂起。
+        sweep.published_low  = 0;
+        sweep.published_high = 0;
+
+        for (int i = 0; i < 2000 && sweep.IsRunning(); ++i)
+            hgl::SleepSecond(0.0002);
+
+        if (!Check(sweep.Join(10.0), "C27 消费者线程必须在限时内结束"))
+            sweep.StopAndJoin(10.0);
+
+        Check(sweep.acquired_after_death.load() == 0,
+              "C27 成功发行时身份必须仍存活（发行与退休必须互斥）");
+        Check(sweep.acquired.load() > 0, "C27 消费者必须成功发行过份额");
+
+        int destroyed_total = 0;
+
+        for (int round = 0; round < kRounds; ++round)
+            destroyed_total += destroyed[round];
+
+        Check(f.book.IsClean(), "C27 全部轮次收敛后生命周期簿不得残留记录");
+        Check(destroyed_total > 0, "C27 必须至少完成过一次销毁");
+    }
+
+    // ── C28：发行与退休必须共享一个线性化边界 ──────────────────────────────
+    //
+    // 把发行停在「准入已通过、尚未实际发行」的窗口，主线程在此刻受理退休并尝试
+    // 收敛。判据：
+    //  - 正确实现：退休与发行互斥，退休只能等到发行结束，因此不得在窗口内销毁；
+    //    发行随后被复查拒绝（不留份额），最终由下一次泵动收敛。
+    //  - 缺陷实现：退休在窗口内完成销毁，发行随后在已死身份上成功。
+    void TestShareIssuanceIsSerializedWithRetirement()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C28 夹具必须初始化成功"))
+            return;
+
+
+        struct Park
+        {
+            hgl::atom_bool inside{false};
+            hgl::atom_bool release{false};
+        };
+
+        Park park;
+
+        int destroyed = 0;
+        hgl::atom_int destroy_flag{0};
+
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
+        payload->destroy_atomic = &destroy_flag;
+        const BufferHandle handle = f.Register(payload);
+
+        f.manager->SetQuiesceProvenForTesting(true);
+        f.manager->SetShareIssueBarrierForTesting(
+            [](void *user)
+            {
+                Park *const p = static_cast<Park *>(user);
+                p->inside = true;
+
+                for (int i = 0; i < 400 && !p->release.load(); ++i)
+                    hgl::SleepSecond(0.005);
+            }, &park);
+
+        struct Issuer : public hgl::Thread
+        {
+            BufferManager *manager = nullptr;
+            BufferHandle    handle;
+            Park           *park = nullptr;
+
+            hgl::atom_bool  granted{false};
+            hgl::atom_bool  granted_after_death{false};
+
+            bool Execute() override
+            {
+                ResourceHolderShare<BufferTag> share;
+
+                if (manager->AcquireBufferShare(handle, share))
+                {
+                    granted = true;
+
+                    if (park->release.load() && !share.IsValid())
+                        granted_after_death = false;
+                }
+
+
+                share.Release();
+                return false;
+            }
+        };
+
+        Issuer issuer;
+        issuer.manager = f.manager;
+        issuer.handle  = handle;
+        issuer.park    = &park;
+
+        if (!Check(issuer.Start(), "C28 发行线程必须启动"))
+            return;
+
+
+        for (int i = 0; i < 400 && !park.inside.load(); ++i)
+            hgl::SleepSecond(0.005);
+
+        if (!Check(park.inside.load(), "C28 发行必须停在准入与发行之间"))
+        {
+            park.release = true;
+            issuer.StopAndJoin(10.0);
+            f.manager->SetShareIssueBarrierForTesting(nullptr, nullptr);
+            return;
+        }
+
+        // 窗口内受理退休并尝试收敛。
+        f.manager->ReleaseIBO(handle);
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(f.slots.IsAlive(handle),
+              "C28 发行窗口内不得销毁身份（退休必须与发行互斥）");
+        Check(destroy_flag.load() == 0,
+              "C28 发行窗口内不得销毁载荷");
+        Check(!issuer.granted.load(),
+              "C28 停在窗口的发行此刻尚未完成（用例前提）");
+
+        // 放行发行：它必须在复查阶段被拒绝，不得留下份额。
+        park.release = true;
+
+        if (!Check(issuer.Join(10.0), "C28 发行线程必须在限时内结束"))
+            issuer.StopAndJoin(10.0);
+
+        Check(!issuer.granted.load(),
+              "C28 已受理退休的身份不得向停在窗口的消费者发行份额");
+
+        f.manager->SetShareIssueBarrierForTesting(nullptr, nullptr);
+
+        // 发行结束后，退休必须能收敛且恰好销毁一次。
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(!f.slots.IsAlive(handle), "C28 发行结束后身份必须收敛");
+        Check(destroyed == 1, "C28 必须恰好销毁一次");
+        Check(f.book.IsClean(), "C28 收敛后生命周期簿不得残留记录");
+    }
+
     // ── C22：依赖闭入时主用途必须整体回滚 ──────────────────────────────────
     //
     // 依赖闭包引入的键同样是「新用途」。任一依赖已闭入 ⇒ 整次操作失败，
@@ -1632,7 +1883,8 @@ int main()
     TestRebindWithInflightQuery();
     TestShareIssuanceVersusRetirement();
     TestRebindDrainsOldIndexReferences();
-
+    TestShareIssuanceRaceWithRetirement();
+    TestShareIssuanceIsSerializedWithRetirement();
     if (g_failed != 0)
     {
         GLogError(u8"=== TestBufferC03Evidence: %d 项失败 / %d 项检查 ===",
