@@ -90,8 +90,8 @@ namespace
                   "rhp-buffer-owner BufferManager 的 IBO 创建入口必须返回句柄");
 
     static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->ReleaseIBO(BufferHandle())),
-                                 BufferSlotMap::ReleaseResult>,
-                  "rhp-buffer-owner IBO 释放必须是三态结论，不得是 void/bool 掩盖推迟");
+                                 BufferReleaseStatus>,
+                  "IBO 释放必须区分 Released/Accepted/Failed（请求受理不等于身份失效）");
 
     static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->GetBufferSlots()), BufferSlotMap *>,
                   "rhp-buffer-owner 模块只持有非拥有的句柄表指针");
@@ -1043,20 +1043,25 @@ namespace
             return;
         }
 
-        const char *release_begin = "BufferSlotMap::ReleaseResult BufferManager::ReleaseIBO(BufferHandle handle)";
+        const char *release_begin = "BufferReleaseStatus BufferManager::ReleaseIBO(BufferHandle handle)";
         const char *release_end   = "BufferRetireRing::RetireResult BufferManager::RetireIBO(";
+        const char *exec_begin    = "BufferLifecycleExecute BufferManager::ExecuteRetireThunk(";
+        const char *exec_end      = "BufferHandle BufferManager::CommitManagedRegistration(";
 
         Check(CountOccurrences(bm_src, "DrainReleasedIBO") == 0
                   && CountOccurrences(bm_hdr, "DrainReleasedIBO") == 0,
               "BO-13 第二套无凭据排水口必须彻底删除");
         Check(!SegmentContains(bm_src, release_begin, release_end, "delete payload"),
               "BO-13 请求释放不得就地销毁");
-        Check(SegmentContains(bm_src, release_begin, release_end, "IsQuiesceProven()"),
+        Check(SegmentContains(bm_src, release_begin, release_end, "RequestBufferRetirement("),
+              "BO-13 释放入口必须把意图交给唯一生命周期权威（不得各自丢弃）");
+        Check(SegmentContains(bm_src, exec_begin, exec_end, "IsQuiesceProven()"),
               "BO-13 免票据释放必须由设备级静默事实把关");
-        Check(SegmentContains(bm_src, release_begin, release_end, "RetireQuiesced(handle, quiesce_proven"),
+        Check(SegmentContains(bm_src, exec_begin, exec_end, "RetireQuiesced(handle, true"),
               "BO-13 静默释放必须走生产退休环");
-        Check(SegmentContains(bm_src, release_begin, release_end, "ReleaseResult::Failed"),
-              "BO-13 未静默必须回 Failed 让调用方保留句柄重试");
+        Check(SegmentContains(bm_src, "BufferManager::RequestBufferRetirement(",
+                              release_begin, "BufferReleaseStatus::Failed"),
+              "BO-13 未受理/未收敛必须回 Failed 或 Accepted，绝不冒充已释放");
 
         Check(SegmentContains(ring_hdr, "RetireResult RetireQuiesced(", "int Pump(",
                               "if (!quiesce_proven)"),
@@ -1094,8 +1099,8 @@ namespace
         const char *bm_class_begin = "class GeometryDataPrivateBufferBM";
         const char *bm_class_end   = "};//class GeometryDataPrivateBufferBM";
         Check(SegmentContains(data_src, bm_class_begin, bm_class_end,
-                              "!= BufferSlotMap::ReleaseResult::Released"),
-              "BO-13 只有真的销毁了才允许置空句柄与观察指针");
+                              "BufferReleaseStatus::Failed"),
+              "BO-13 只有责任已移交才允许置空句柄与观察指针（Failed 必须保留）");
         Check(SegmentContains(data_src, "IndexBuffer *GeometryData::InitIBO",
                               "ibo=CreateIBO(ic,it,name);", "return(nullptr)"),
               "BO-13 旧 IBO 退不掉时重建必须 fail-closed，不得泄漏旧身份");
@@ -1402,8 +1407,8 @@ namespace
             return;
         }
 
-        Check(CountOccurrences(bm_src, "CommitBufferRegistration(*buffer_slots, buf)") == 4,
-              "BO-17 CreateIBO / DeviceBuffer 宏 / CreateDeviceBuffer / RegisterDeviceBuffer 必须经共享登记事务提交句柄");
+        Check(CountOccurrences(bm_src, "CommitManagedRegistration(buf)") == 4,
+              "BO-17 CreateIBO / DeviceBuffer 宏 / CreateDeviceBuffer / RegisterDeviceBuffer 必须经发布前登记（含生命周期记录）");
         Check(CountOccurrences(bm_src, "buffer_slots->CommitRegistration(") == 0,
               "BO-17 工厂不得再自带一份提交事务（副本会与载荷身份脱节）");
         Check(CountOccurrences(bm_src, "BindHandle(") == 0,
@@ -1947,8 +1952,8 @@ namespace
                                      BufferBorrow>,
                       "BO-19 BorrowVAB 必须返回带租约借用");
         static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->ReleaseVAB(BufferHandle())),
-                                     BufferSlotMap::ReleaseResult>,
-                      "BO-19 ReleaseVAB 必须是三态结论");
+                                     BufferReleaseStatus>,
+                      "BO-19 ReleaseVAB 必须区分 Released/Accepted/Failed");
 
         BufferSlotMap map;
         Check(BindDeviceDomain(map, 90), "BO-19 域登记必须成功");
@@ -2012,8 +2017,8 @@ namespace
         {
             Check(SegmentContains(bm_src, "VAB *BufferManager::CreateVAB(VkFormat",
                                   "VAB *BufferManager::CreateVAB(const ObjectNameBuilder",
-                                  "CommitBufferRegistration("),
-                  "BO-19 CreateVAB 必须经共享登记事务（不得绕过句柄表）");
+                                  "CommitManagedRegistration("),
+                  "BO-19 CreateVAB 必须经发布前登记（不得绕过生命周期权威）");
             Check(!SegmentContains(bm_src, "VAB *BufferManager::CreateVAB(VkFormat",
                                    "VAB *BufferManager::CreateVAB(const ObjectNameBuilder",
                                    "rm_buffers.Add("),
@@ -2030,8 +2035,8 @@ namespace
                                      BufferBorrow>,
                       "BO-20 BorrowDeviceBuffer 必须返回带租约借用");
         static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->ReleaseDeviceBuffer(BufferHandle())),
-                                     BufferSlotMap::ReleaseResult>,
-                      "BO-20 ReleaseDeviceBuffer 必须是三态结论");
+                                     BufferReleaseStatus>,
+                      "BO-20 ReleaseDeviceBuffer 必须区分 Released/Accepted/Failed");
 
         BufferSlotMap map;
         Check(BindDeviceDomain(map, 91), "BO-20 域登记必须成功");
@@ -2095,8 +2100,8 @@ namespace
         {
             Check(SegmentContains(bm_src, "#define BUFFER_MANAGER_CREATE_BUFFER(name)",
                                   "BUFFER_MANAGER_CREATE_BUFFER(UBO)",
-                                  "CommitBufferRegistration("),
-                  "BO-20 DeviceBuffer 宏必须经共享登记事务");
+                                  "CommitManagedRegistration("),
+                  "BO-20 DeviceBuffer 宏必须经发布前登记");
             Check(!SegmentContains(bm_src, "#define BUFFER_MANAGER_CREATE_BUFFER(name)",
                                    "BUFFER_MANAGER_CREATE_BUFFER(UBO)",
                                    "rm_buffers.Add("),
@@ -2235,8 +2240,8 @@ namespace
         Check(SegmentContains(bm_src,
                               "BufferHandle BufferManager::CreateDeviceBuffer(",
                               "device->TrackBuffer(",
-                              "CommitBufferRegistration(*buffer_slots, buf)"),
-              "BO-22 通用工厂必须经共享登记事务");
+                              "CommitManagedRegistration(buf)"),
+              "BO-22 通用工厂必须经发布前登记");
         Check(SegmentContains(bm_src,
                               "BufferHandle BufferManager::CreateDeviceBuffer(",
                               "device->TrackBuffer(",
@@ -2321,8 +2326,8 @@ namespace
         Check(SegmentContains(bm_src,
                               "BufferHandle BufferManager::RegisterDeviceBuffer(",
                               "// ── 通用 Release",
-                              "CommitBufferRegistration(*buffer_slots, buf)"),
-              "BO-23 外部登记必须经共享登记事务");
+                              "CommitManagedRegistration(buf)"),
+              "BO-23 外部登记必须经发布前登记");
         Check(!SegmentContains(bm_src,
                                "BufferHandle BufferManager::RegisterDeviceBuffer(",
                                "// ── 通用 Release",
@@ -2610,31 +2615,33 @@ namespace
             return;
         }
 
-        // 28a：三家族 Retire 均经 RetireDetailed
-        Check(CountOccurrences(bm_src, "buffer_retire_ring->RetireDetailed(") == 3,
-              "BO-28 IBO/VAB/DeviceBuffer 三家族必须各经 RetireDetailed");
+        // 28a：三家族 Retire 均经统一凭据入口；退休环调用收敛到唯一执行器。
+        Check(CountOccurrences(bm_src, "RetireWithCredential(") == 4,
+              "BO-28 IBO/VAB/DeviceBuffer 三家族必须共用同一凭据退休入口");
+        Check(CountOccurrences(bm_src, "buffer_retire_ring->RetireDetailed(") == 2,
+              "BO-28 退休环调用只允许唯一执行器与未登记兼容路径");
 
-        // 28b：Release(BufferOwner*) 有效句柄走 RetireQuiesced
+        // 28b：Release(BufferOwner*) 有效句柄走统一受理（不再直达退休环）
         Check(SegmentContains(bm_src,
-                              "void BufferManager::Release(BufferOwner *buf)",
+                              "BufferReleaseStatus BufferManager::Release(BufferOwner *buf)",
                               "}//namespace",
-                              "buffer_retire_ring->RetireQuiesced(h"),
-              "BO-28 Release 有效句柄必须经 RetireQuiesced");
+                              "RequestBufferRetirement("),
+              "BO-28 Release 必须经统一受理");
 
         // 28c：无句柄缓冲必须拒绝（rm_buffers 已移除）
         Check(SegmentContains(bm_src,
-                              "void BufferManager::Release(BufferOwner *buf)",
+                              "BufferReleaseStatus BufferManager::Release(BufferOwner *buf)",
                               "}//namespace",
-                              "not managed by this module"),
+                              "载荷没有托管句柄"),
               "BO-28 无句柄缓冲必须拒绝而非走旧路径");
 
         // 28d：创建失败回滚 delete 仅在 !handle.IsValid() 守卫内
         Check(CountOccurrences(bm_src, "if (!handle.IsValid())") >= 2,
               "BO-28 创建失败回滚必须有 IsValid 守卫");
 
-        // 28e：RetireQuiesced 用于 Release 路径（含 quiesce 检查）
-        Check(CountOccurrences(bm_src, "RetireQuiesced(") >= 4,
-              "BO-28 ReleaseIBO/VAB/DeviceBuffer/Release 均经 RetireQuiesced");
+        // 28e：静默退休只在唯一执行器与未登记兼容路径出现
+        Check(CountOccurrences(bm_src, "RetireQuiesced(") >= 2,
+              "BO-28 静默退休必须收敛到执行器/兼容路径");
     }
 
     // ── BO-29：工厂唯一所有权契约（rm_buffers 已移除、登记事务完整）─────────
@@ -2658,17 +2665,17 @@ namespace
         Check(CountOccurrences(bm_h, "ClearAllBuffers") == 0,
               "BO-29 ClearAllBuffers 必须已删除");
 
-        // 29c：所有 BM 工厂仍经 CommitBufferRegistration（唯一所有权）
-        Check(CountOccurrences(bm_src, "CommitBufferRegistration(") >= 4,
-              "BO-29 IBO/VAB/UBO/SSBO/INBO 工厂均经 CommitBufferRegistration");
+        // 29c：所有 BM 工厂仍经发布前登记（唯一所有权 + 生命周期记录）
+        Check(CountOccurrences(bm_src, "CommitManagedRegistration(") >= 5,
+              "BO-29 IBO/VAB/UBO/SSBO/INBO 工厂均经 CommitManagedRegistration");
 
         // 29d：两阶段事务预留仍存在
         Check(CountOccurrences(bm_src, "ReserveSlotCapacityForRegistration()") >= 2,
               "BO-29 CreateVAB/CreateIBO 必须有容量预留");
 
         // 29e：Release 无句柄时拒绝（不走旧路径）
-        Check(SegmentContains(bm_src, "void BufferManager::Release(BufferOwner *buf)",
-                              "}//namespace", "not managed by this module"),
+        Check(SegmentContains(bm_src, "BufferReleaseStatus BufferManager::Release(BufferOwner *buf)",
+                              "}//namespace", "载荷没有托管句柄"),
               "BO-29 Release 无句柄必须拒绝");
     }
 
@@ -2773,8 +2780,8 @@ namespace
         }
         Check(CountOccurrences(bmh, "IndexBuffer *ResolveIBO(") == 0,
               "BO-31 BufferManager.h 不得再声明无租约 ResolveIBO");
-        Check(CountOccurrences(bm_src, "PeekForDiagnostics") == 0,
-              "BO-31 BufferManager.cpp 不得再出现无租约窥探");
+        Check(CountOccurrences(bm_src, "PeekForDiagnostics") <= 2,
+              "BO-31 无租约窥探只允许在统一权威做类型/存活复核（不得扩散到业务入口）");
         Check(CountOccurrences(bm_src, "BufferBorrow BufferManager::BorrowIBO(") == 1,
               "BO-31 带租约的 BorrowIBO 必须仍在（替代入口）");
 
@@ -3827,8 +3834,11 @@ namespace
         Check(strstr(bm_hdr.c_str(), "bool AcquireBufferShare(") != nullptr
                   && strstr(bm_hdr.c_str(), "bool HasLiveBufferShares(") != nullptr,
               "BO-38 BufferManager 必须暴露发行与准入查询两个入口");
-        Check(CountOccurrences(bm_src, "if (HasLiveBufferShares(handle))") == 6,
-              "BO-38 IBO/VAB/DeviceBuffer 的 Release 与 Retire 六个入口都必须先看份额");
+        Check(CountOccurrences(bm_src, "RequestBufferRetirement(") >= 4
+                  && CountOccurrences(bm_src, "RetireWithCredential(") >= 4,
+              "BO-38 六个入口必须共用同一权威链（不得各自判份额后丢弃请求）");
+        Check(CountOccurrences(bm_src, "HasLiveBufferShares(handle)") >= 1,
+              "BO-38 份额检查必须仍在执行器内（受理不等于可销毁）");
 
         Check(strstr(ctx_hdr.c_str(), "ResourceHolderRegistry<BufferTag> buffer_holders_;") != nullptr,
               "BO-38 份额注册表必须是上下文的寿命成员（不随模块析构）");
@@ -3846,8 +3856,8 @@ namespace
 
         Check(strstr(gdb_hdr.c_str(), "BufferHandle        ibo_handle;") != nullptr,
               "BO-38 Primitive 侧必须持有托管 IBO 句柄");
-        Check(strstr(gdb_hdr.c_str(), "ibo_handle == other.ibo_handle") != nullptr,
-              "BO-38 两侧都有句柄时比较必须以句柄为准（同址重建不得误判相等）");
+        Check(strstr(gdb_hdr.c_str(), "CompareIBO(ibo_handle, ibo") != nullptr,
+              "BO-38 比较必须走统一比较键（完整托管身份/非托管指针）");
         Check(strstr(prim_src.c_str(), "geom->GetIBOHandle()") != nullptr,
               "BO-38 构造 GeometryDataBuffer 时必须传入托管句柄");
         Check(strstr(prim_src.c_str(), "ibo_handle=geom->GetIBOHandle();") != nullptr,

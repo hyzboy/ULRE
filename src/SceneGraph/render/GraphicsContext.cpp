@@ -97,9 +97,22 @@ namespace hgl::graph
         // 裸指针 ⇒ 没有「登记期间来源必须活」的约束。环不在册仍一律 Unknown。
         TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);
 
-        const int released = buffer_retire_ring_.Pump(&oracle);
+        // 无凭据泵：生命周期簿只接受「设备级静默已证明」作为免凭据依据。
+        if (buffer_manager)
+            return buffer_manager->PumpBufferRetirement(nullptr, &oracle);
 
+        const int released = buffer_retire_ring_.Pump(&oracle);
         return released > 0 ? static_cast<uint32>(released) : 0;
+    }
+
+    uint32 GraphicsContext::PumpBufferRetirement(const GpuSubmissionToken &token)
+    {
+        TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);
+
+        if (buffer_manager)
+            return buffer_manager->PumpBufferRetirement(&token, &oracle);
+
+        return 0;
     }
 
     uint32 GraphicsContext::PumpAssetRetirement()
@@ -203,6 +216,10 @@ namespace hgl::graph
                     ++accepted;
                 }
             }
+
+            // 受理过的 Buffer 退休意图在本帧**真实提交**凭据下推进。此前只有关闭期
+            // 会泵 Buffer 退休环，正常帧里已受理的意图永远等不到下一个事件。
+            PumpBufferRetirement(token);
         }
 
         // compute / texture 的受理入口只返回 bool（被拒与已失效不可区分），
@@ -435,9 +452,15 @@ namespace hgl::graph
             if (device_generation == 0 || !buffer_slots_.BindDeviceGeneration(device_generation))
                 return false;
 
+            // 生命周期簿必须在任何缓冲发布前绑定：未绑定 ⇒ 创建 fail-closed。
+            // 它需要依赖图（关闭票据 + 依赖普查）与同一个管理域。
+            if (!buffer_lifecycle_.Bind(resource_dependency_graph_, domain))
+                return false;
+
             buffer_manager->SetBufferSlots(&buffer_slots_);
             buffer_manager->SetBufferRetireRing(&buffer_retire_ring_);
             buffer_manager->SetBufferHolders(&buffer_holders_);
+            buffer_manager->SetBufferLifecycle(&buffer_lifecycle_);
             buffer_slots_ready_ = true;
         }
 
@@ -758,6 +781,12 @@ namespace hgl::graph
 
         out.pending_release_tasks += buffer_retire_residual;
 
+        // 生命周期簿里尚未收敛的受理意图，以及仍在世的消费者份额，都是**外部持有
+        // 者占用**：`TryClose` 只看借用与依赖租约，看不见它们，漏计会让关闭在消费
+        // 者仍以为资源可用时报告成功。
+        out.pending_release_tasks += buffer_lifecycle_.PendingCount();
+        out.pending_release_tasks += buffer_holders_.LiveShareCount();
+
         if (buffer_domain_bound && !buffer_slots_.ClosedViaAdmission())
         {
             out.domains_alive += 1u;
@@ -796,9 +825,16 @@ namespace hgl::graph
         if (buffer_domain_bound)
             PumpBufferRetirement();
 
+        // 生命周期簿仍有受理意图、或仍有在世份额时**不得**调用 TryClose：
+        // `TryClose` 会先 `InvalidateAll`，让这些身份在责任尚未移交前失效，之后
+        // 既无法再推进也无法再解析。此时保持域原状并如实报告阻塞。
+        const uint32 buffer_lifecycle_pending = buffer_lifecycle_.PendingCount();
+        const uint32 buffer_live_shares       = buffer_holders_.LiveShareCount();
+
         const BufferSlotMap::CloseResult buffer_result =
-            buffer_domain_bound ? buffer_slots_.TryClose(nullptr,&buffer_blockers)
-                                : BufferSlotMap::CloseResult::AlreadyClosed;
+            (buffer_domain_bound && buffer_lifecycle_pending == 0 && buffer_live_shares == 0)
+                ? buffer_slots_.TryClose(&resource_dependency_graph_, &buffer_blockers)
+                : BufferSlotMap::CloseResult::Failed;
 
         out.borrow_slots          += buffer_blockers.borrow_slots;
         out.pending_release_tasks += buffer_blockers.pending_release_tasks;
@@ -808,6 +844,8 @@ namespace hgl::graph
         // 没销毁时报告成功。
         out.pending_release_tasks +=
             buffer_retire_ring_.PendingRetirementCount() + buffer_retire_ring_.WaitingBorrowCount();
+        out.pending_release_tasks += buffer_lifecycle_pending;
+        out.pending_release_tasks += buffer_live_shares;
 
         const bool primitive_closed = (result == HandleSlotMap::CloseResult::Closed ||
                                        result == HandleSlotMap::CloseResult::AlreadyClosed);
@@ -849,6 +887,10 @@ namespace hgl::graph
                         AnsiString::numberOf(buffer_blockers.borrow_slots) +
                         AnsiString(" release_tasks=") +
                         AnsiString::numberOf(buffer_blockers.pending_release_tasks) +
+                        AnsiString(" lifecycle=") +
+                        AnsiString::numberOf(buffer_lifecycle_pending) +
+                        AnsiString(" shares=") +
+                        AnsiString::numberOf(buffer_live_shares) +
                         AnsiString(" dep_leases=") +
                         AnsiString::numberOf(buffer_blockers.dependency_leases);
         }
@@ -1140,29 +1182,51 @@ namespace hgl::graph
                          &CredentialRetireBook::RemoveDeviceBufferAt, "close-parked-device-buffer");
         }
 
-        // ── IBO 退休收敛（rhp-buffer-retire）──────────────────────────────
-        // 静默已证明 ⇒ 「无需 GPU 凭据」的等待项此刻可以兑现；带凭据的记录用
-        // 真实完成预言机泵。**必须在模块销毁之前**：上传队列一亡，它名下的
-        // 凭据身份就再也查不到，那些记录只能永久保留（fail-closed，不销毁）。
+        // ── Buffer 生命周期收敛（B1/B2/B6）────────────────────────────────
+        // 关闭即最终请求：仍为 Live 的缓冲一律转为 Closing（此后不再接受新份额），
+        // 再主动 drain。静默已证明 ⇒ 执行器可以免凭据退休；仍有份额/依赖/借用时
+        // 无法证明，只能**保留上下文并如实阻塞**，不能先 TryClose 再假装成功。
+        //
+        // 必须在模块销毁之前：执行器（BufferManager）一亡，已受理的意图就再没有
+        // 人推进，唯一能做的只剩泄漏。
         {
+            buffer_lifecycle_.BeginClose();
+
             constexpr int kBufferRetireClosePumpLimit = 1024;
 
             for (int i = 0; i < kBufferRetireClosePumpLimit; ++i)
             {
                 PumpBufferRetirement();
 
-                if (buffer_retire_ring_.PendingRetirementCount() == 0 &&
+                if (buffer_lifecycle_.IsClean() &&
+                    buffer_holders_.LiveShareCount() == 0 &&
+                    buffer_retire_ring_.PendingRetirementCount() == 0 &&
                     buffer_retire_ring_.WaitingBorrowCount() == 0)
                     break;
             }
 
-            const uint32 retire_pending = buffer_retire_ring_.PendingRetirementCount();
-            const uint32 retire_waiting = buffer_retire_ring_.WaitingBorrowCount();
+            const uint32 lifecycle_pending = buffer_lifecycle_.PendingCount();
+            const uint32 live_shares       = buffer_holders_.LiveShareCount();
+            const uint32 retire_pending    = buffer_retire_ring_.PendingRetirementCount();
+            const uint32 retire_waiting    = buffer_retire_ring_.WaitingBorrowCount();
 
-            if (retire_pending != 0 || retire_waiting != 0)
+            if (lifecycle_pending != 0 || live_shares != 0 ||
+                retire_pending != 0 || retire_waiting != 0)
             {
-                GLogError(u8"GraphicsContext::Close：IBO 退休未收敛（待完成 %u，待借用 %u）",
-                          retire_pending, retire_waiting);
+                report.status = DeviceCloseStatus::Blocked;
+                report.stage  = DeviceCloseStage::RetireResources;
+                report.reason = AnsiString("buffer lifecycle not converged: pending=") +
+                                AnsiString::numberOf(lifecycle_pending) +
+                                AnsiString(" shares=") + AnsiString::numberOf(live_shares) +
+                                AnsiString(" retire_pending=") + AnsiString::numberOf(retire_pending) +
+                                AnsiString(" retire_waiting=") + AnsiString::numberOf(retire_waiting);
+
+                close_report_ = report;
+                in_close_     = false;
+
+                GLogWarning(u8"GraphicsContext::Close：Buffer 生命周期未收敛，未销毁任何模块（可重试）：%s",
+                            report.reason.c_str());
+                return close_report_;
             }
         }
 

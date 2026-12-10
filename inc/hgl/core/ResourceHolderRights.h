@@ -263,6 +263,7 @@ namespace hgl
             uint64 stale_releases     = 0;   ///< 已失效份额的归还尝试
             uint64 already_released   = 0;
             uint64 pending_reaped     = 0;   ///< 因身份已失效被清掉的待交接记录
+            uint64 pending_withdrawn  = 0;   ///< 管理器确认「无退休意图」后撤销的待交接占位
             uint64 last_return_handoff_ok       = 0;   ///< 最后归还当场完成准入关闭
             uint64 last_return_handoff_failed   = 0;   ///< 当场交接失败：责任保留，泵动重试
             uint64 last_return_handoff_deferred = 0;   ///< 未装钩子：只能由泵动交接
@@ -629,6 +630,44 @@ namespace hgl
             for (int i = 0; i < slots.GetCount(); ++i)
                 if (slots[i].pending_return && slots[i].handle == handle)
                     return true;
+            return false;
+        }
+
+        /**
+         * 撤销一个「没有退休意图」的待交接占位。
+         *
+         * 最后一份份额归还只应让**已有受理退休请求**的身份进入退休；其余身份
+         * 仍要允许后续再次发行份额。但归还本身会派生 `pending_return` 占位，
+         * 而 `Acquire` 看到占位就拒绝 —— 若不撤销，一个仍存活、可复用的缓冲会
+         * 永久无法再取得份额。
+         *
+         * 调用方必须先经管理侧权威确认该身份**没有**已受理的退休请求；同一
+         * 拥有者线程内调用，不存在与 `Request` 的并发窗口。已有退休请求时撤销
+         * 会丢责任，因此本方法只清除占位，不改变任何在世份额。
+         *
+         * @return true = 确实撤销了一条占位
+         */
+        bool WithdrawPendingReturn(const Handle handle) noexcept
+        {
+            if (!handle.IsValid())
+                return false;
+
+            for (int i = 0; i < slots.GetCount(); ++i)
+            {
+                Slot &slot = slots[i];
+
+                if (!slot.pending_return || !(slot.handle == handle))
+                    continue;
+
+                slot.pending_return = false;
+
+                if (pending_returns > 0)
+                    --pending_returns;
+
+                ++stats.pending_withdrawn;
+                return true;
+            }
+
             return false;
         }
 

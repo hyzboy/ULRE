@@ -59,7 +59,11 @@ namespace hgl::graph
             ibo = nullptr;
             if (ibo_handle.IsValid())
             {
-                allocator->ReleaseAllocatorIBO(ibo_handle);
+                // 析构是最后一次请求；未被受理（无权威）时如实记录，不把
+                // 「调用过释放」当成「责任已移交」。
+                if (!allocator->ReleaseAllocatorIBO(ibo_handle))
+                    LogError(u8"VertexDataManager: IBO 释放未被受理，责任未能移交");
+
                 ibo_handle = BufferHandle();
             }
 

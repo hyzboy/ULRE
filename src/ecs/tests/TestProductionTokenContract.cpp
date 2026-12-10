@@ -521,8 +521,9 @@ namespace
         Check(SegmentContains(buffer_hdr, "BufferRetireRing::RetireResult RetireDeviceBuffer(BufferHandle handle,",
                               "BufferAddress::Resolve()", "const GpuSubmissionToken &token,"),
               "PT-6a4 RetireDeviceBuffer 要求凭据");
-        Check(ContainsToken(buffer_hdr, "uint32 PumpIBORetirement(const SubmissionCompletionOracle *oracle);"),
-              "PT-6a5 IBO 收割只经完成预言机");
+        Check(ContainsToken(buffer_hdr, "uint32 PumpBufferRetirement(const GpuSubmissionToken *token,")
+                  && ContainsToken(buffer_hdr, "const SubmissionCompletionOracle *oracle);"),
+              "PT-6a5 Buffer 收割必须同时接受真实凭据与完成预言机");
 
         Check(SegmentContains(program_hdr, "bool RetireShaderProgram(ShaderProgram *mtl,",
                               "int PumpShaderProgramRetirement(", "const GpuSubmissionToken &token,"),

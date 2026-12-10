@@ -44,6 +44,55 @@ public:
                        BufferHandle _ibo_handle=BufferHandle());
     ~GeometryDataBuffer();
 
+    /**
+     * IBO 的**唯一**比较键。
+     *
+     * 先区分托管 / 非托管：托管按完整身份 `(域名, 槽位, 代际)` 比较，非托管按
+     * 观察指针的地址比较。两类**永不**因为地址相同而相等 —— 否则「托管 A = 非托管
+     * P」「非托管 P = 托管 B」会让等价关系传递到 A = B，而两者的完整身份并不相同。
+     *
+     * 指针比较先转成 `uintptr_t`：对指向不同对象的指针使用 `<=>` 只有实现定义的
+     * 偏序，不能作为容器排序的严格全序依据。
+     */
+    static std::strong_ordering CompareIBO(const BufferHandle &left_handle,
+                                           const IndexBuffer *left_pointer,
+                                           const BufferHandle &right_handle,
+                                           const IndexBuffer *right_pointer)
+    {
+        const bool left_managed  = left_handle.IsValid();
+        const bool right_managed = right_handle.IsValid();
+
+        if(left_managed != right_managed)
+            return left_managed ? std::strong_ordering::greater
+                                : std::strong_ordering::less;
+
+        if(left_managed)
+        {
+            if(left_handle.Domain() != right_handle.Domain())
+                return left_handle.Domain() < right_handle.Domain()
+                       ? std::strong_ordering::less : std::strong_ordering::greater;
+
+            if(left_handle.Index() != right_handle.Index())
+                return left_handle.Index() < right_handle.Index()
+                       ? std::strong_ordering::less : std::strong_ordering::greater;
+
+            if(left_handle.Generation() != right_handle.Generation())
+                return left_handle.Generation() < right_handle.Generation()
+                       ? std::strong_ordering::less : std::strong_ordering::greater;
+
+            return std::strong_ordering::equal;
+        }
+
+        const uintptr_t left_address  = reinterpret_cast<uintptr_t>(left_pointer);
+        const uintptr_t right_address = reinterpret_cast<uintptr_t>(right_pointer);
+
+        if(left_address != right_address)
+            return left_address < right_address
+                   ? std::strong_ordering::less : std::strong_ordering::greater;
+
+        return std::strong_ordering::equal;
+    }
+
     std::strong_ordering operator<=>(const GeometryDataBuffer &geom_data_buffer)const
     {
         if(auto cmp = geometry_id <=> geom_data_buffer.geometry_id; cmp != 0)
@@ -74,22 +123,8 @@ public:
         if(auto cmp = mem_compare(vab_offset, geom_data_buffer.vab_offset, vab_count); cmp != 0)
             return cmp <=> 0;
 
-        // 两侧都有托管身份 ⇒ 以句柄为准；代际不同即不同缓冲，哪怕地址相同。
-        if(ibo_handle.IsValid() && geom_data_buffer.ibo_handle.IsValid())
-        {
-            if(ibo_handle.Index() != geom_data_buffer.ibo_handle.Index())
-                return ibo_handle.Index() < geom_data_buffer.ibo_handle.Index()
-                       ? std::strong_ordering::less : std::strong_ordering::greater;
-
-            if(ibo_handle.Generation() != geom_data_buffer.ibo_handle.Generation())
-                return ibo_handle.Generation() < geom_data_buffer.ibo_handle.Generation()
-                       ? std::strong_ordering::less : std::strong_ordering::greater;
-
-            return std::strong_ordering::equal;
-        }
-
-        // Compare ibo pointers
-        return ibo <=> geom_data_buffer.ibo;
+        return CompareIBO(ibo_handle, ibo,
+                          geom_data_buffer.ibo_handle, geom_data_buffer.ibo);
     }
 
 
@@ -119,15 +154,7 @@ public:
         if(mem_compare(vab_offset, other.vab_offset, vab_count) != 0)
             return false;
 
-        // 两侧都有托管身份 ⇒ 句柄比较；否则退回观察指针（非托管路径）。
-        if(ibo_handle.IsValid() && other.ibo_handle.IsValid())
-            return ibo_handle == other.ibo_handle;
-
-        // 比较 ibo 指针
-        if(ibo != other.ibo)
-            return false;
-
-        return true;
+        return CompareIBO(ibo_handle, ibo, other.ibo_handle, other.ibo) == 0;
     }
 
     /**
