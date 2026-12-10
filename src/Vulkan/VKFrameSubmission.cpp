@@ -1,4 +1,4 @@
-﻿#include<hgl/vk/VKFrameSubmission.h>
+#include<hgl/vk/VKFrameSubmission.h>
 #include<hgl/sync/Atomic.h>
 
 namespace hgl::graph{
@@ -23,9 +23,9 @@ uint64_t TxAuditNextOwnerId()
 
 namespace{
 
-bool SameResourceKey(const ResourceKey &a,const ResourceKey &b)
+bool SameIdentity(const ResourceIdentity &a,const ResourceIdentity &b)
 {
-    return a.owner_id==b.owner_id && a.generation==b.generation;
+    return SameResourceIdentity(a,b);
 }
 
 bool SameCommandOwner(const CommandOwner &a,const CommandOwner &b)
@@ -43,9 +43,14 @@ bool SameSubmitIdentity(const GpuSubmissionToken &a,const GpuSubmissionToken &b)
     return SameSubmitIdentity(a,b.queue_instance,b.submit_serial);
 }
 
+/**
+ * 诊断标量：只取身份低位字（kind|slot|generation），供日志/拒绝归因阅读。
+ * 域在高位字里，**不参与折叠** —— 本函数产出的是给人看的数，不是身份，
+ * 任何比较都必须用 `SameResourceIdentity` 走完整 128 位。
+ */
 uint64_t LeaseIdentity(const FrameSubmission::ResourceRef &ref)
 {
-    return (uint64_t(ref.key.generation)<<40)^ref.key.owner_id;
+    return ref.key.LowWord();
 }
 
 bool Exclusive(ResourceUsage usage)
@@ -217,18 +222,27 @@ void FrameSubmission::Close()
 
 /* ── 资源引用租约 ───────────────────────────────────────────────────────── */
 
-FrameDiag FrameSubmission::AcquireResource(const ResourceKey &key,const CommandOwner &acquirer,
+FrameDiag FrameSubmission::AcquireResource(const ResourceIdentity &key,const CommandOwner &acquirer,
                                            ResourceUsage usage,ResourceLease &out_lease)
 {
     out_lease.Clear();
 
     hgl::MutexLock lock(&state_lock);
 
+    // 身份准入：结构无效（无域 / kind 未定义 / 代际 0）一律拒绝，且在任何状态改动之前。
+    // 未登记资源因此不会被记成「某个真实资源」，也不会静默占用引用槽。
+    const ResourceIdentityStatus id_status = ValidateResourceIdentity(key);
+    if(id_status!=ResourceIdentityStatus::Ok)
+    {
+        ++stat_rejected;
+        return RejectLocked(FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(id_status),key.LowWord());
+    }
+
     if(frozen)
-        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",key.owner_id);
+        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",key.LowWord());
 
     if(state!=FrameSubmissionState::Open && state!=FrameSubmissionState::Recording)
-        return RejectLocked(FrameSubmitStatus::Rejected,"state-not-acquirable",key.owner_id);
+        return RejectLocked(FrameSubmitStatus::Rejected,"state-not-acquirable",key.LowWord());
 
     ResourceRef *data = refs.GetData();
     const int      n  = refs.GetCount();
@@ -273,7 +287,7 @@ FrameDiag FrameSubmission::AcquireResource(const ResourceKey &key,const CommandO
         // 硬阻塞：池满时不分配、不替换、不静默丢引用；调用方因此不会走到 vkQueueSubmit*。
         ++stat_rejected;
         ++stat_blocked;
-        return RejectLocked(FrameSubmitStatus::Blocked,"ref-capacity-exhausted",key.owner_id);
+        return RejectLocked(FrameSubmitStatus::Blocked,"ref-capacity-exhausted",key.LowWord());
     }
 
     ResourceRef &ref = data[free_idx];
@@ -328,18 +342,22 @@ FrameDiag FrameSubmission::ReleaseResource(const ResourceLease &lease)
     return FrameDiag{};
 }
 
-FrameDiag FrameSubmission::BeginRetire(const ResourceKey &key)
+FrameDiag FrameSubmission::BeginRetire(const ResourceIdentity &key)
 {
     hgl::MutexLock lock(&state_lock);
 
+    const ResourceIdentityStatus id_status = ValidateResourceIdentity(key);
+    if(id_status!=ResourceIdentityStatus::Ok)
+        return RejectLocked(FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(id_status),key.LowWord());
+
     if(frozen)
-        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",key.owner_id);
+        return RejectLocked(FrameSubmitStatus::Rejected,"frozen",key.LowWord());
 
     if(state==FrameSubmissionState::DiscardPending || state==FrameSubmissionState::DiscardConfirmed)
-        return RejectLocked(FrameSubmitStatus::Rejected,"discarding",key.owner_id);
+        return RejectLocked(FrameSubmitStatus::Rejected,"discarding",key.LowWord());
 
     const int idx=FindSlotLocked(key);
-    if(idx<0) return RejectLocked(FrameSubmitStatus::Invalid,"no-active-ref",key.owner_id);
+    if(idx<0) return RejectLocked(FrameSubmitStatus::Invalid,"no-active-ref",key.LowWord());
 
     ResourceRef &ref=refs.GetData()[idx];
     if(ref.closing)
@@ -423,14 +441,18 @@ RetireGateResult FrameSubmission::QueryRetireGate(const ResourceLease &lease) co
     return gate;
 }
 
-FrameDiag FrameSubmission::ConfirmPayloadReleased(const ResourceKey &key)
+FrameDiag FrameSubmission::ConfirmPayloadReleased(const ResourceIdentity &key)
 {
     hgl::MutexLock lock(&state_lock);
 
-    if(frozen) return RejectLocked(FrameSubmitStatus::Rejected,"frozen",key.owner_id);
+    const ResourceIdentityStatus id_status = ValidateResourceIdentity(key);
+    if(id_status!=ResourceIdentityStatus::Ok)
+        return RejectLocked(FrameSubmitStatus::Invalid,GetResourceIdentityStatusName(id_status),key.LowWord());
+
+    if(frozen) return RejectLocked(FrameSubmitStatus::Rejected,"frozen",key.LowWord());
 
     const int idx=FindSlotLocked(key);
-    if(idx<0) return RejectLocked(FrameSubmitStatus::Invalid,"no-active-ref",key.owner_id);
+    if(idx<0) return RejectLocked(FrameSubmitStatus::Invalid,"no-active-ref",key.LowWord());
 
     ResourceRef &ref=refs.GetData()[idx];
     if(!ref.closing) return RejectLocked(FrameSubmitStatus::Rejected,"not-closing",LeaseIdentity(ref));
@@ -993,7 +1015,7 @@ bool FrameSubmission::HasBoundSubmission(const ResourceLease &lease) const
     return data[idx].active && data[idx].epoch==lease.epoch && data[idx].bound_count>0u;
 }
 
-bool FrameSubmission::QueryReferenceUsage(const ResourceKey &key,ResourceUsage &out_usage) const
+bool FrameSubmission::QueryReferenceUsage(const ResourceIdentity &key,ResourceUsage &out_usage) const
 {
     out_usage = ResourceUsage::Read;
 
@@ -1058,12 +1080,12 @@ AnsiString FrameSubmissionReport::ToString() const
 
 /* ── 内部（调用方必须已持锁）─────────────────────────────────────────── */
 
-int FrameSubmission::FindSlotLocked(const ResourceKey &key) const
+int FrameSubmission::FindSlotLocked(const ResourceIdentity &key) const
 {
     const ResourceRef *data=refs.GetData();
     for(int i=0;i<refs.GetCount();++i)
     {
-        if(data[i].active && SameResourceKey(data[i].key,key)) return i;
+        if(data[i].active && SameIdentity(data[i].key,key)) return i;
     }
     return -1;
 }

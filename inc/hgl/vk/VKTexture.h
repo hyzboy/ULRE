@@ -8,6 +8,7 @@
 #include<hgl/vk/VKTextureCreateInfo.h>
 #include<hgl/sync/Atomic.h>
 #include<hgl/vk/VKTextureOwner.h>
+#include<hgl/core/ResourceHandle.h>
 namespace hgl::graph{
 
 using TextureID=int;
@@ -21,11 +22,40 @@ protected:
 
     TextureData *data;
 
+    /**
+     * 本纹理**图像分配**在纹理槽表里的句柄（`TextureObjectTag` 域）。
+     *
+     * 未登记保持无效句柄：此时它没有权威身份，用途账本必须 fail-closed 拒绝，
+     * 而不是退回某个计数器冒充身份。登记由 `TextureManager` 在创建时一次性绑定。
+     */
+    TextureObjectHandle handle_;
+
 public:
 
     TextureOwner *              GetOwner            ()      {return owner;}
     const TextureID             GetID               ()const noexcept {return texture_id;}
     uint64_t                    GetUniqueID         ()const noexcept {return unique_id_;}
+
+    /**
+     * 绑定本纹理的图像分配句柄。**一次性**：同值重复调用幂等返回 true，
+     * 换值重绑直接拒绝 —— 允许换绑会让旧句柄的所有持有者静默指向另一块图像。
+     * 无效句柄一律拒绝，避免把「未登记」写进对象。
+     */
+    bool                        BindHandle(const TextureObjectHandle &handle) noexcept
+    {
+        if(!handle.IsValid())
+            return false;
+
+        if(handle_.IsValid())
+            return handle_==handle;
+
+        handle_=handle;
+        return true;
+    }
+
+    /// 未登记 ⇒ 无效句柄（调用方必须 fail-closed，不得退回 `unique_id_`）。
+    TextureObjectHandle         GetHandle           ()const noexcept {return handle_;}
+    bool                        HasHandle           ()const noexcept {return handle_.IsValid();}
 
     TextureData *               GetData             ()      {return data;}
 

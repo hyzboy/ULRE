@@ -19,7 +19,7 @@ namespace hgl::ecs
         if(nullptr == owner)
             return graph::FrameDiag{graph::FrameSubmitStatus::Invalid,"compute-use-owner-null",0};
 
-        return cmd->RecordDispatchUse(owner->GetResourceKey(),usage);
+        return cmd->RecordDispatchUse(owner->GetResourceIdentity(),usage);
     }
 
     graph::FrameDiag RecordComputeUse(graph::VulkanCmdBuffer *cmd,

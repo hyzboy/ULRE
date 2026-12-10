@@ -1,4 +1,4 @@
-﻿/**
+/**
  * PipelineMaterialRenderer.h - ECS Pipeline材质渲染器
  *
  * 参照 PipelineMaterialRenderer 设计，但支持 ECS 版本的 Assignment Buffers
@@ -137,7 +137,7 @@ namespace hgl::ecs
 
         /**
          * 同一登记逻辑的身份入口：调用方已经持有 `BufferOwner`（真机测试、或已自行借用的路径）
-         * 时直接用它取 `GetResourceKey()`，省掉一次句柄借用。
+         * 时直接用它取 `GetResourceIdentity()`，省掉一次句柄借用。
          *
          * 拆成两层是为了让「身份 → 用途」这段可在没有 `BufferManager`（即没有
          * `GraphicsContext`）的环境下被真实命令缓冲验证；上面那个入口只负责

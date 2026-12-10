@@ -8,6 +8,7 @@
 #include<hgl/type/RectScope.h>
 #include<hgl/graph/data/ImageRegion.h>
 #include<hgl/vk/VKTexture.h>
+#include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/graph/asset/TextureAsset.h>
 #include<hgl/graph/module/GpuUploadTask.h>
 #include<hgl/graph/module/GpuUploadQueue.h>
@@ -48,6 +49,24 @@ private:
     /// 纹理句柄表（**资产查找与 RenderTarget 绑定**域；不含纹理创建/上传）。
     /// 按文件名 / 数组 URI / (target,attachment) 三种口径去重，明细见该类。
     TextureAssetTable texture_asset_table{this};
+
+    /**
+     * 纹理**本体（图像分配）**身份槽表。
+     *
+     * 与 `texture_asset_table` 是两个不同粒度的权威：
+     *   - 资产句柄：材质引用了哪份资产，可跨附件重建保留；
+     *   - 本体句柄（本表）：这块图像分配是谁，随重建换代。
+     * Vulkan 用途账本只认本体句柄（见 `MakeAttachmentResourceIdentity`）。
+     */
+    using TextureObjectSlotMap = GenerationalSlotMap<TextureObjectTag, Texture>;
+
+    TextureObjectSlotMap texture_object_slots;
+
+    /// 在 `Add` 时为纹理登记本体身份并回填（一次性）。失败 ⇒ 无效句柄，账本 fail-closed。
+    TextureObjectHandle RegisterTextureIdentity(Texture *tex);
+
+    /// 物理销毁纹理前释放本体槽位；未登记或无槽位时无操作。
+    void ReleaseTextureIdentity(Texture *tex);
 
     /// 凭据退休请求簿（**非拥有**，归 `GraphicsContext` 的值成员）。为空 ⇒ `Destory`
     /// 只处理纹理本体，壳体仍等 `ReleaseAll()`（接线前行为）。

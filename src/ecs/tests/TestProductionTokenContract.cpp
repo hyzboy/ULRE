@@ -130,7 +130,7 @@ namespace
         const char *E_BEG  = "FrameDiag ResourceUseSet::EndRecording()";
         const char *B_END  = "FrameDiag ResourceUseSet::EndRecording()";
         const char *E_END  = "FrameDiag ResourceUseSet::AddUse(";
-        const char *B_DISP = "FrameDiag RecordDispatchUse(const ResourceKey &key,ResourceUsage usage)";
+        const char *B_DISP = "FrameDiag RecordDispatchUse(const ResourceIdentity &key,ResourceUsage usage)";
         const char *E_DISP = "bool global_sets_bound=false;";
 
         Check(SegmentContains(use_set_src, B_BEG, E_BEG, "if(state!=ResourceUseSetState::Open)"),
@@ -152,8 +152,8 @@ namespace
               "PT-1h 非录制期声明用途判 Rejected");
         Check(SegmentContains(use_set_src, B_ADD, E_ADD, "\"closing-no-new-use\""),
               "PT-1i 关闭中不得新增用途");
-        Check(SegmentContains(use_set_src, B_ADD, E_ADD, "\"zero-resource-owner\""),
-              "PT-1j 零身份资源键判 Invalid");
+        Check(SegmentContains(use_set_src, B_ADD, E_ADD, "GetResourceIdentityStatusName(id_status)"),
+              "PT-1j 结构无效身份按具体原因判 Invalid");
         Check(SegmentContains(use_set_src, B_ADD, E_ADD, "\"use-capacity-exhausted\""),
               "PT-1k 定长用途容量不足判 Blocked");
         Check(SegmentContains(use_set_src, B_ADD, E_ADD, "\"dependency-cycle-or-conflict\""),
@@ -182,8 +182,8 @@ namespace
         Check(SegmentContains(use_set_src, B_SEC, E_SEC, "hgl::MutexLock guard_first(lock_first);"),
               "PT-1u 双集合按地址定序加锁，避免互锁");
 
-        Check(SegmentContains(cb_hdr, B_DISP, E_DISP, "\"dispatch-use-key-invalid\""),
-              "PT-1v RecordDispatchUse 拒绝零身份键");
+        Check(SegmentContains(cb_hdr, B_DISP, E_DISP, "GetResourceIdentityStatusName(id_status)"),
+              "PT-1v RecordDispatchUse 拒绝结构无效身份");
         Check(SegmentContains(cb_hdr, B_DISP, E_DISP,
                               "if(ResourceUseSetState::Recording!=use_set.GetState())"),
               "PT-1w RecordDispatchUse 的状态门在转发之前");

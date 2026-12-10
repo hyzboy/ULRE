@@ -685,15 +685,14 @@ namespace
             return;
         }
 
-        // ── 资源身份：与 Texture 同一套约定，不是第二套试点注册表 ──
-        Check(strstr(owner_hdr.c_str(), "NextBufferOwnerID()") != nullptr,
-              "BO-12 BufferOwner 必须有进程唯一的身份发号器");
-        Check(strstr(owner_hdr.c_str(), "uint64_t owner_id_ = NextBufferOwnerID();") != nullptr,
-              "BO-12 身份必须在成员初始化处取得（覆盖全部构造函数）");
-        Check(strstr(owner_hdr.c_str(), "GetResourceKey()") != nullptr,
-              "BO-12 BufferOwner 必须能直接交出 ResourceKey");
-        Check(strstr(owner_hdr.c_str(), "key.generation = handle_.Generation();") != nullptr,
-              "BO-12 Buffer 代际必须取自槽位代际，未登记载荷才为 0");
+        // ── 资源身份：唯一权威是本体注册表（设备工厂创建的缓冲同样有身份）──
+        Check(strstr(owner_hdr.c_str(), "return MakeResourceIdentity(object_handle_);") != nullptr,
+              "BO-12 BufferOwner 的资源身份必须只来自本体登记句柄");
+        Check(!SegmentContains(owner_hdr, "ResourceIdentity  GetResourceIdentity() const",
+                              "};//class BufferOwner", "owner_id_"),
+              "BO-12 资源身份函数不得再引用对象计数器（计数器只服务存活令牌诊断）");
+        Check(strstr(owner_hdr.c_str(), "key.generation = handle_.Generation();") == nullptr,
+              "BO-12 不得再用「计数器 + 代际」拼出双字段键");
 
         // ── 任务侧证据字段 ──
         Check(strstr(task_hdr.c_str(), "submission_token;") != nullptr
@@ -711,10 +710,10 @@ namespace
 
         // ── 用途登记：源 Read + 目标 Write，且目标把源纳入依赖闭包 ──
         Check(SegmentContains(upload_src, dispatch_begin, dispatch_end,
-                              "task->src_key = task->staging_buffer->GetResourceKey();"),
+                              "task->src_key = task->staging_buffer->GetResourceIdentity();"),
               "BO-12 源身份必须取自真实 staging 缓冲");
         Check(SegmentContains(upload_src, dispatch_begin, dispatch_end,
-                              "task->dst_key = task->target_buffer->GetResourceKey();"),
+                              "task->dst_key = task->target_buffer->GetResourceIdentity();"),
               "BO-12 目标身份必须取自真实目标缓冲");
         Check(SegmentContains(upload_src, dispatch_begin, dispatch_end,
                               "RecordResourceUse(task->src_key, ResourceUsage::Read, task->src_lease)"),
@@ -1334,8 +1333,9 @@ namespace
               "BO-17 提交成功的句柄必须回填给载荷");
         Check(raw->GetBufferVersion() != 0u && raw->GetBufferVersion() == h.Generation(),
               "BO-17 载荷自报代际必须等于登记槽位的代际");
-        Check(raw->GetResourceKey().generation == h.Generation(),
-              "BO-17 资源键的代际必须随登记一起建立");
+        Check(IsUsableResourceIdentity(raw->GetResourceIdentity()) &&
+              SameResourceIdentity(raw->GetResourceIdentity(),MakeResourceIdentity(raw->GetObjectHandle())),
+              "BO-17 资源身份必须随本体登记一起建立，且与本体句柄逐位一致");
 
         {
             // 注意：lock() 拿到的是强引用，持有它本身就会让令牌续命 ⇒ 用完立即出作用域。
@@ -2751,7 +2751,7 @@ namespace
               "BO-33 必须声明身份入口与句柄入口两个登记函数");
         Check(CountOccurrences(hdr, "graph::FrameDiag SettleComputeSubmission(graph::VulkanCmdBuffer *cmd,") == 1,
               "BO-33 必须声明唯一的提交收敛入口");
-        Check(CountOccurrences(src, "return cmd->RecordDispatchUse(owner->GetResourceKey(),usage);") == 1,
+        Check(CountOccurrences(src, "return cmd->RecordDispatchUse(owner->GetResourceIdentity(),usage);") == 1,
               "BO-33 身份→用途登记必须只有一处（compute 走 RecordDispatchUse）");
         Check(CountOccurrences(src, "return RecordComputeUse(cmd,borrow.Get(),usage);") == 1,
               "BO-33 句柄入口必须委托身份入口（不得存在两套登记语义）");
@@ -2976,19 +2976,19 @@ namespace
         }
 
         // 35a：附件身份只有一份实现，事务侧两处调用方都用它（不得再有私有副本）。
-        Check(CountOccurrences(key_hdr, "inline ResourceKey MakeAttachmentResourceKey(Texture2D *tex)") == 1,
+        Check(CountOccurrences(key_hdr, "inline ResourceIdentity MakeAttachmentResourceIdentity(Texture2D *tex)") == 1,
               "BO-35 附件身份必须只有一处导出实现");
-        Check(SegmentContains(key_hdr, "inline ResourceKey MakeAttachmentResourceKey(Texture2D *tex)",
+        Check(SegmentContains(key_hdr, "inline ResourceIdentity MakeAttachmentResourceIdentity(Texture2D *tex)",
                               "class IRenderTarget",
-                              "key.owner_id   = tex ? tex->GetUniqueID() : 0u;"),
-              "BO-35 附件身份必须取纹理唯一 ID（空纹理归零键）");
-        Check(CountOccurrences(rtd, "MakeAttachmentResourceKey(") == 2,
+                              "return MakeResourceIdentity(tex->GetHandle());"),
+              "BO-35 附件身份必须取纹理本体登记句柄（未登记 ⇒ 空身份，fail-closed）");
+        Check(CountOccurrences(rtd, "MakeAttachmentResourceIdentity(") == 2,
               "BO-35 离屏事务必须对颜色与深度各用一次统一身份");
         Check(CountOccurrences(rtd, "MakeAttachmentKey(") == 0,
               "BO-35 离屏侧不得保留私有附件键副本");
         Check(CountOccurrences(sc, "MakeSwapchainAttachmentKey") == 0,
               "BO-35 交换链侧不得保留私有附件键副本");
-        Check(CountOccurrences(sc, "MakeAttachmentResourceKey(") == 5,
+        Check(CountOccurrences(sc, "MakeAttachmentResourceIdentity(") == 5,
               "BO-35 交换链事务必须全部改用统一身份");
 
         // 35b：两个入口（单附件身份 / 目标聚合）+ 生产告警闩，不多不少。
@@ -3034,7 +3034,7 @@ namespace
               "BO-35 状态门拒绝的 reason 必须是当前状态名");
 
         // 35e：身份→用途登记只有一处，且与事务侧同一身份实现。
-        Check(CountOccurrences(use_src, "cmd->RecordResourceUse(graph::MakeAttachmentResourceKey(attachment), usage, lease)") == 1,
+        Check(CountOccurrences(use_src, "cmd->RecordResourceUse(graph::MakeAttachmentResourceIdentity(attachment), usage, lease)") == 1,
               "BO-35 身份→用途登记必须只有一处，且用统一附件身份");
         Check(CountOccurrences(use_src, "RecordShadowAttachmentUse(cmd, color, graph::ResourceUsage::Write)") == 1,
               "BO-35 颜色附件必须逐槽委托单附件入口且口径为 Write");
@@ -3228,7 +3228,7 @@ namespace
               "CG-2 剔除用途登记必须只有一份实现");
 
         // CG-3：渲染目标家族走事务引用取得（不是 RecordResourceUse），计数同样钉死。
-        Check(CountOccurrences(rtd, "tx.AcquireResource(MakeAttachmentResourceKey(") == 2,
+        Check(CountOccurrences(rtd, "tx.AcquireResource(MakeAttachmentResourceIdentity(") == 2,
               "CG-3 离屏颜色/深度附件各一处 Write 引用取得");
         Check(CountOccurrences(sc, "tx.AcquireResource(") == 4,
               "CG-3 交换链四处引用取得（颜色/深度/present 读/复用租约）现状固定");

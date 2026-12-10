@@ -1354,8 +1354,8 @@ namespace hgl::graph
             return DispatchOutcome::Deferred;
         }
 
-        task->src_key = task->staging_buffer->GetResourceKey();
-        task->dst_key = task->target_buffer->GetResourceKey();
+        task->src_key = task->staging_buffer->GetResourceIdentity();
+        task->dst_key = task->target_buffer->GetResourceIdentity();
 
         const FrameDiag src_diag = cmd_buf->RecordResourceUse(task->src_key, ResourceUsage::Read, task->src_lease);
         if (!src_diag.Ok())
@@ -1369,7 +1369,7 @@ namespace hgl::graph
             return DispatchOutcome::Failed;
         }
 
-        const ResourceKey copy_deps[1] = { task->src_key };
+        const ResourceIdentity copy_deps[1] = { task->src_key };
         const FrameDiag dst_diag = cmd_buf->RecordResourceUseWithDeps(
             task->dst_key, ResourceUsage::Write, copy_deps, 1u, task->dst_lease);
         if (!dst_diag.Ok())

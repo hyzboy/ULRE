@@ -139,7 +139,7 @@ public:
     /// 单个资源代际的用途记录（POD）。
     struct Use
     {
-        ResourceKey   key;
+        ResourceIdentity key;
         ResourceUsage usage          = ResourceUsage::Read;
         uint32_t      epoch          = 0;      ///< 槽代际（防 ABA）
         uint32_t      reuse_count    = 0;      ///< Read 复用次数
@@ -150,7 +150,7 @@ public:
         bool          from_dependency= false;  ///< 由依赖闭包引入
         bool          from_secondary = false;  ///< 由 secondary 关联并入
         bool          unproven       = false;  ///< 存在不可证明的提交 ⇒ 永不放行
-        ResourceKey   deps[kResourceUseSetMaxDeps];
+        ResourceIdentity deps[kResourceUseSetMaxDeps];
         ResourceLease tx_lease;                ///< 绑定事务时对应的帧事务租约（未绑定则无效）
     };
 
@@ -247,7 +247,7 @@ private:
     ResourceUseSet & operator=(const ResourceUseSet &)=delete;
 
     // ── 内部：调用方必须已持锁 ──
-    int       FindUseLocked(const ResourceKey &key) const;
+    int       FindUseLocked(const ResourceIdentity &key) const;
     int       FindFreeUseLocked() const;
     int       FindSubmitLocked(uint64_t queue_instance,uint64_t submit_serial) const;
     int       FindFreeSubmitLocked() const;
@@ -263,13 +263,13 @@ private:
     void      DropDispatchCensusLocked();
     FrameDiag RejectLocked(FrameSubmitStatus status,const char *reason,uint64_t identity);
     FrameDiag CheckResetLocked(const CommandOwner &command_owner) const;
-    FrameDiag MergeUseLocked(const ResourceKey &key,ResourceUsage usage,bool from_dep,bool from_sec,
-                             const ResourceKey *deps,uint32_t dep_count,int &out_index);
-    bool      IsActiveKeyLocked(const ResourceKey &key) const;
+    FrameDiag MergeUseLocked(const ResourceIdentity &key,ResourceUsage usage,bool from_dep,bool from_sec,
+                             const ResourceIdentity *deps,uint32_t dep_count,int &out_index);
+    bool      IsActiveKeyLocked(const ResourceIdentity &key) const;
     bool      HasCycleLocked() const;
     bool      HasAnySubmitRecordLocked() const;
-    FrameSubmitStatus PrecheckUseLocked(const ResourceKey &key,ResourceUsage usage,
-                                        const ResourceKey *deps,uint32_t dep_count,
+    FrameSubmitStatus PrecheckUseLocked(const ResourceIdentity &key,ResourceUsage usage,
+                                        const ResourceIdentity *deps,uint32_t dep_count,
                                         uint32_t &out_new_count) const;
     void      BuildReportLocked(ResourceUseSetReport &out) const;
 
@@ -315,7 +315,7 @@ public:
      *   - 已 `Closing`/冻结 ⇒ `Rejected`；不在 `Recording` ⇒ `Rejected`；
      *   - 槽位用满 ⇒ `Blocked`（**不改动任何状态**）。
      */
-    FrameDiag AddUse(const ResourceKey &key,ResourceUsage usage,ResourceLease &out_lease);
+    FrameDiag AddUse(const ResourceIdentity &key,ResourceUsage usage,ResourceLease &out_lease);
 
     /**
      * 记录用途并登记直接依赖键，依赖闭包内的键一并保活。
@@ -324,8 +324,8 @@ public:
      * **先整体核算闭包规模与环，再决定接受或拒绝**：超容量 ⇒ `Blocked`，
      * 有环 ⇒ `Rejected`，两者都不留下半个闭包。
      */
-    FrameDiag AddUseWithDeps(const ResourceKey &key,ResourceUsage usage,
-                             const ResourceKey *deps,uint32_t dep_count,
+    FrameDiag AddUseWithDeps(const ResourceIdentity &key,ResourceUsage usage,
+                             const ResourceIdentity *deps,uint32_t dep_count,
                              ResourceLease &out_lease);
 
     /**
@@ -426,7 +426,7 @@ public:
     bool HasBoundSubmission(const ResourceLease &lease) const;
 
     /// 按资源键查用途（未持有返回 false）。
-    bool QueryUse(const ResourceKey &key,ResourceUsage &out_usage,uint32_t &out_closure) const;
+    bool QueryUse(const ResourceIdentity &key,ResourceUsage &out_usage,uint32_t &out_closure) const;
 
     void GetReport(ResourceUseSetReport &out) const;
     void AppendReportLine(AnsiString &out) const;

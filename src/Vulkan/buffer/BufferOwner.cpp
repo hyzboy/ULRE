@@ -7,6 +7,9 @@ namespace hgl::graph{
 
 BufferOwner::~BufferOwner()
 {
+    // 身份先于载荷退场：此后任何残留句柄都必须解析失败，而不是读到已释放槽位。
+    ReleaseBufferObjectIdentity(this);
+
     // 令牌先于任何成员销毁而失效：此后所有视图/长期缓存的存活复核立刻判死，
     // 关掉「载荷已在析构、令牌仍被认成可用」的窗口（弱引用锁不住 ⇒ 门自然拒绝）。
     liveness_ = nullptr;

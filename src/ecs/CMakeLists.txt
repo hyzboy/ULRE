@@ -727,6 +727,10 @@ add_ecs_test(TestDeferredRetirementQueue tests/TestDeferredRetirementQueue.cpp)
 add_ulre_unit_test(TestSyncPlan tests/TestSyncPlan.cpp LIBS ULRE.Vulkan)
 # rh5-wire-contract / WC-C：SyncResourceHandle↔统一句柄显式映射。纯 CPU 契约测试。
 add_ulre_unit_test(TestSyncResourceHandleMapping tests/TestSyncResourceHandleMapping.cpp LIBS ULRE.Vulkan)
+
+# 资源身份统一：跨来源/跨登记实例不得互相冒充，未登记身份 fail-closed。
+# 纯 CPU（链接 ULRE.Vulkan 取账本与同步注册表实现，无设备）。
+add_ulre_unit_test(TestResourceIdentityUnification tests/TestResourceIdentityUnification.cpp LIBS ULRE.Vulkan)
 # 方案 A / R1-A：提交追踪器（证据租约 + 物理队列同步域）纯 CPU 台架。
 # 语义不依赖 ULRE_ENABLE_DEBUG_BRIDGE，故不加门控。
 add_ulre_unit_test(TestSubmissionTracker tests/TestSubmissionTracker.cpp LIBS ULRE.Vulkan)
@@ -2637,6 +2641,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSyncResourceHandleMapping
         PROPERTIES LABELS "ecs;render;synchronization;handle" TIMEOUT 60)
+
+    add_test(
+        NAME TestResourceIdentityUnification
+        COMMAND TestResourceIdentityUnification
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestResourceIdentityUnification
+        PROPERTIES LABELS "ecs;render;synchronization;handle;identity" TIMEOUT 60)
 endif()
 
 endif()  # BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS

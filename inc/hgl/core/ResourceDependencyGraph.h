@@ -79,6 +79,10 @@ namespace hgl
 
         bool IsValid() const noexcept { return high != 0; }
 
+        /// 原始双字读取（与 `ResourceHandle::LowWord/HighWord` 同一线格式）。
+        uint64 LowWord() const noexcept { return low; }
+        uint64 HighWord() const noexcept { return high; }
+
         // ── 裸字读取：布局由 ResourceLineView 单点定义（句柄与图键共用）──
 
         uint32 KindField() const noexcept { return static_cast<uint32>(ResourceLineView::KindOf(low)); }

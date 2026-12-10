@@ -1,5 +1,5 @@
-﻿#include<hgl/vk/VKRenderTargetData.h>
-#include<hgl/vk/VKRenderTarget.h>     // MakeAttachmentResourceKey：事务与用途共用的附件身份
+#include<hgl/vk/VKRenderTargetData.h>
+#include<hgl/vk/VKRenderTarget.h>     // MakeAttachmentResourceIdentity：事务与用途共用的附件身份
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKSemaphore.h>
 #include<hgl/vk/VKFramebuffer.h>
@@ -31,7 +31,7 @@ int64_t RenderTargetData::GetAuditResourceRefs()     { return TxAuditRefs(); }
 int64_t RenderTargetData::GetAuditPendingDiscards()  { return TxAuditDiscards(); }
 int64_t RenderTargetData::GetAuditLiveTransactions() { return TxAuditLive(); }
 
-// 附件身份规则已上移到 VKRenderTarget.h 的 MakeAttachmentResourceKey：
+// 附件身份规则已上移到 VKRenderTarget.h 的 MakeAttachmentResourceIdentity：
 // 事务引用与命令单元用途集合必须用同一套附件键（rh6-shadow）。
 
 bool RenderTargetData::Submit(const SemaphoreSubmit *extra_waits,const uint32_t extra_wait_count,
@@ -200,14 +200,14 @@ bool RenderTargetData::TxRetireActiveRefs(FrameSubmission &tx,const char *why)
         if(!ref||!ref->active)
             continue;
 
-        const ResourceKey key = ref->key;
+        const ResourceIdentity key = ref->key;
 
         const FrameDiag bd = tx.BeginRetire(key);
         if(!bd.Ok())
         {
-            LogError("[RenderTargetData] TxRetireActiveRefs BeginRetire 失败 owner=%llu gen=%u "
+            LogError("[RenderTargetData] TxRetireActiveRefs BeginRetire 失败 domain=%llu kind=%u idx=%u gen=%u "
                      "status=%s reason=%s (%s)",
-                     (unsigned long long)key.owner_id,key.generation,
+                     (unsigned long long)key.HighWord(),(unsigned)key.Kind(),(unsigned)key.Index(),key.Generation(),
                      FrameSubmitStatusName(bd.status),bd.reason,why);
             return(false);
         }
@@ -219,9 +219,9 @@ bool RenderTargetData::TxRetireActiveRefs(FrameSubmission &tx,const char *why)
         const RetireGateResult gate = tx.QueryRetireGate(lease);
         if(!gate.IsReady())
         {
-            LogError("[RenderTargetData] TxRetireActiveRefs 退休门未就绪 owner=%llu gen=%u "
+            LogError("[RenderTargetData] TxRetireActiveRefs 退休门未就绪 domain=%llu kind=%u idx=%u gen=%u "
                      "gate=%s reason=%s pending_deps=%u bound=%u first_serial=%llu (%s)",
-                     (unsigned long long)key.owner_id,key.generation,
+                     (unsigned long long)key.HighWord(),(unsigned)key.Kind(),(unsigned)key.Index(),key.Generation(),
                      RetireGateStatusName(gate.status),gate.reason,gate.pending_deps,gate.bound_count,
                      (unsigned long long)gate.first_pending_serial,why);
             return(false);
@@ -230,9 +230,9 @@ bool RenderTargetData::TxRetireActiveRefs(FrameSubmission &tx,const char *why)
         const FrameDiag cd = tx.ConfirmPayloadReleased(key);
         if(!cd.Ok())
         {
-            LogError("[RenderTargetData] TxRetireActiveRefs ConfirmPayloadReleased 失败 owner=%llu "
+            LogError("[RenderTargetData] TxRetireActiveRefs ConfirmPayloadReleased 失败 domain=%llu kind=%u idx=%u "
                      "status=%s reason=%s (%s)",
-                     (unsigned long long)key.owner_id,FrameSubmitStatusName(cd.status),cd.reason,why);
+                     (unsigned long long)key.HighWord(),(unsigned)key.Kind(),(unsigned)key.Index(),FrameSubmitStatusName(cd.status),cd.reason,why);
             return(false);
         }
 
@@ -465,7 +465,7 @@ void RenderTargetData::TxOpen(uint32_t slot)
                 continue;
 
             ResourceLease lease;
-            const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceKey(color_textures[i]),owner,
+            const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceIdentity(color_textures[i]),owner,
                                                     ResourceUsage::Write,lease);
             if(ad.Ok())
             {
@@ -486,7 +486,7 @@ void RenderTargetData::TxOpen(uint32_t slot)
     if(depth_texture)
     {
         ResourceLease lease;
-        const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceKey(depth_texture),owner,
+        const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceIdentity(depth_texture),owner,
                                                 ResourceUsage::Write,lease);
         if(ad.Ok())
         {

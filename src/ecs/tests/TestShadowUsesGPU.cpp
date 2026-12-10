@@ -1,7 +1,7 @@
 // TestShadowUsesGPU.cpp — rh6-shadow：阴影 pass 附件写用途登记真机验收
 //
 // 被测实现：`hgl::ecs::RecordShadowAttachmentUse` / `hgl::ecs::RecordShadowTargetUses`
-//           与 `graph::MakeAttachmentResourceKey`（跑生产同一份代码，不是复刻语义）。
+//           与 `graph::MakeAttachmentResourceIdentity`（跑生产同一份代码，不是复刻语义）。
 //
 // 背景：阴影 pass 把级联深度图当附件写。此前只有 RenderTargetData 的**事务引用**一套账
 // 认识这些附件，命令单元的用途集合（RecordResourceUse）里一条都没有 ⇒ 提交完成证据覆盖
@@ -13,7 +13,7 @@
 //      集合非 Recording 一律 Rejected 且 reason 如实取当前状态名；被拒登记不占用途槽；
 //      `refused_count` 只数「真的尝试过登记但被拒」的附件，参数门失败不计数；
 //   2. 目标聚合登记：真实离屏深度目标（与 CSM 级联同一种 desc）登记一条 Write；
-//      颜色+深度目标登记两条；身份键与 `Texture2D::GetUniqueID()` 一致且 generation 恒 0；
+//      颜色+深度目标登记两条；身份键来自纹理本体登记句柄（`TextureObjectTag` 域），未登记 ⇒ 空身份；
 //   3. 两个入口共用同一身份：聚合入口登记过的附件，再用单附件入口登记必定撞同一个槽
 //      （Write 独占 ⇒ Rejected），而不是各记一份；未登记的键不得命中；
 //   4. 空槽容忍与容量门：颜色槽位取不到纹理时跳过且不计失败；集合容量耗尽如实 Blocked；
@@ -199,7 +199,7 @@ namespace
         return false;
     }
 
-    bool QueryHit(ResourceUseSet &us, const ResourceKey &key, ResourceUsage &usage)
+    bool QueryHit(ResourceUseSet &us, const ResourceIdentity &key, ResourceUsage &usage)
     {
         uint32_t closure = 0;
         return us.QueryUse(key, usage, closure);
@@ -290,7 +290,7 @@ namespace
             Check(1u == us.GetActiveUseCount(), "SH-4 空槽目标只应登记 1 条写用途");
 
             ResourceUsage usage = ResourceUsage::Read;
-            Check(QueryHit(us, MakeAttachmentResourceKey(color_tex), usage) &&
+            Check(QueryHit(us, MakeAttachmentResourceIdentity(color_tex), usage) &&
                   ResourceUsage::Write == usage,
                   "SH-4 颜色附件必须以 Write 命中");
 
@@ -308,7 +308,7 @@ namespace
                   "SH-4 容量耗尽必须 Blocked/use-capacity-exhausted");
             Check(1u == refused, "SH-4 容量耗尽必须恰好计 1 条被拒");
             Check(2u == us.GetActiveUseCount(), "SH-4 被拒登记不得膨胀槽位");
-            Check(!QueryHit(us, MakeAttachmentResourceKey(shadow_depth_tex), usage),
+            Check(!QueryHit(us, MakeAttachmentResourceIdentity(shadow_depth_tex), usage),
                   "SH-4 被拒的键不得命中（身份不混叠）");
 
             ok = true;
@@ -345,15 +345,16 @@ namespace
                    "SH-3 深度-only 阴影目标必须登记成功且无被拒条目"))
             return false;
 
-        const ResourceKey key = MakeAttachmentResourceKey(depth_tex);
-        Check(key.owner_id == depth_tex->GetUniqueID() && 0u == key.generation,
-              "SH-3 附件身份必须取纹理 unique_id 且 generation 恒 0");
+        const ResourceIdentity key = MakeAttachmentResourceIdentity(depth_tex);
+        Check(IsUsableResourceIdentity(key) &&
+              SameResourceIdentity(key,MakeResourceIdentity(depth_tex->GetHandle())),
+              "SH-3 附件身份必须取纹理本体登记句柄（不是进程计数器）");
         Check(1u == us.GetActiveUseCount(), "SH-3 深度-only 目标必须恰好登记 1 条用途");
 
         ResourceUsage usage = ResourceUsage::Read;
         Check(QueryHit(us, key, usage) && ResourceUsage::Write == usage,
               "SH-3 阴影深度附件必须以 Write 命中");
-        Check(!QueryHit(us, MakeAttachmentResourceKey(unregistered), usage),
+        Check(!QueryHit(us, MakeAttachmentResourceIdentity(unregistered), usage),
               "SH-3 未登记的附件键不得命中");
 
         // 同键 Write 独占：聚合入口与单附件入口必须撞同一个槽，而不是各记一份。
@@ -491,11 +492,11 @@ int main()
         Texture2D *color_tex    = color_rt->GetColorTexture(0);
         Texture2D *color_depth  = color_rt->GetDepthTexture();
 
-        Check(MakeAttachmentResourceKey(shadow_depth).owner_id !=
-              MakeAttachmentResourceKey(color_depth).owner_id,
+        Check(!SameResourceIdentity(MakeAttachmentResourceIdentity(shadow_depth),
+                                    MakeAttachmentResourceIdentity(color_depth)),
               "不同附件的资源身份必须互不相同");
-        Check(0u == MakeAttachmentResourceKey(nullptr).owner_id,
-              "空附件的身份必须为零 owner（交由集合的 zero-resource-owner 门拒绝）");
+        Check(!IsUsableResourceIdentity(MakeAttachmentResourceIdentity(nullptr)),
+              "空附件的身份必须为空（交由集合的身份门拒绝）");
 
         PhaseGates(probe, shadow_rt.get(), shadow_depth);
         PhaseShapeAndCapacity(probe, color_tex, color_depth, shadow_depth);
@@ -512,9 +513,9 @@ int main()
                       "SH-2 颜色+深度目标必须登记 2 条写用途");
 
                 ResourceUsage usage = ResourceUsage::Read;
-                Check(QueryHit(cmd->GetUseSet(), MakeAttachmentResourceKey(color_tex), usage) &&
+                Check(QueryHit(cmd->GetUseSet(), MakeAttachmentResourceIdentity(color_tex), usage) &&
                       ResourceUsage::Write == usage, "SH-2 颜色附件必须以 Write 命中");
-                Check(QueryHit(cmd->GetUseSet(), MakeAttachmentResourceKey(color_depth), usage) &&
+                Check(QueryHit(cmd->GetUseSet(), MakeAttachmentResourceIdentity(color_depth), usage) &&
                       ResourceUsage::Write == usage, "SH-2 深度附件必须以 Write 命中");
 
                 color_rt->EndRender();
