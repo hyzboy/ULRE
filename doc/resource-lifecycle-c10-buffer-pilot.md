@@ -38,7 +38,13 @@
 正式选择需同时满足：
 
 1. **可独立释放**的 GPU 分配（不是共享池内偏移），使“卸载→恢复”可观测且可对账；
-2. **可追溯的最新内容来源**：CPU 镜像，或可验证的重建输入，并带能区分本内容的版本；
+2. **可追溯的最新内容来源**：CPU 镜像，或可验证的重建输入，并带能区分本内容的版本。
+   捕获入口（`BufferOwner::CaptureContent`）现为 fail-closed 的唯一权威，必须同时满足：
+   ① 载荷能证明内容是**整条独占分配**的逻辑全量（`BufferContentRange`，含偏移 0 与精确字节数，
+   分配器 padding 不计入内容）；② 载荷声明**写入全部受管**（`BufferContentWriteAuthority::CpuManaged`）。
+   可能被着色器/原始指针写的缓冲（带 `STORAGE_BUFFER` 能力位的通用 `DeviceBuffer`）一律拒绝，
+   不靠调用方记得手工 `InvalidateContent()`；`ReBarBuffer::MarkDirty/MarkDirtyRanges` 也会通知
+   所有者失效，持久映射写入不再被忽略；
 3. **明确的物理 owner 与写权限**：只有一处可以物理释放；消费方以借用/用途集合/缓存份额记录，
    而不是各自持可销毁指针。若存在 GPU 侧写入，卸载必须 `allow_lossy` 或拒绝；
 4. **窄而真实的消费方**，可验证重绑定，不牵动 C23 描述符或 C40 几何来源；

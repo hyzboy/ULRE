@@ -56,6 +56,18 @@ public:
         return range;
     }
 
+    /**
+     * 内容写入权威：通用 DeviceBuffer 常被当作 SSBO/材质块，**着色器可直接写**，
+     * 引擎没有任何可观测回调。只要能力位允许 `STORAGE_BUFFER`，就不得声明无损；
+     * 仅当它明确不是存储缓冲（UBO/纯传输目标等）时才认为写入全部受管。
+     */
+    BufferContentWriteAuthority GetContentWriteAuthority() const noexcept override
+    {
+        return (buf.usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0
+                   ? BufferContentWriteAuthority::ShaderWritable
+                   : BufferContentWriteAuthority::CpuManaged;
+    }
+
     // Transitional forwarders — route through staged_source when present.
     // TODO(Phase3c): Remove once VKMemoryAllocator is migrated or isolated.
     // NOTE: [[deprecated]] intentionally NOT on virtual overloads — MSVC changes

@@ -704,8 +704,11 @@ namespace
         return true;
     }
     /**
-     * 直接注册为托管载荷的 DeviceBuffer：它自己的 Write/Map 就是写入权威。
+     * 直接注册为托管载荷的 DeviceBuffer：它自己的 Write/Map/Flush 就是写入权威。
      * 写入成功之后镜像必须失效，否则无损卸载会恢复旧字节。
+     *
+     * 缓冲刻意不含 `STORAGE_BUFFER` 能力位：带该位的载荷可能被着色器写，
+     * 那属于「未知写入」，能力门禁会拒绝它的无损声明（见下面的 gate 轮）。
      */
     bool RunDeviceBufferWriteAuthority(Fixture &f)
     {
@@ -714,7 +717,7 @@ namespace
 
         DeviceBuffer *buf = f.device->CreateBuffer(
             ObjectNameBuilder("ContentAuthority"),
-            VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible);
 
         if (!Check(buf != nullptr, "内容权威轮缓冲必须创建成功"))
@@ -743,7 +746,48 @@ namespace
             buf->Unmap();
         }
 
+        // ReBar 持久映射路径：指针由**先前**一次 Map 取得，之后反复经该指针写入，
+        // 只有 MarkDirty/Flush 能表达「这段字节变了」。MarkDirty 若为空实现，
+        // 镜像会静默保留旧字节并继续宣称可无损恢复 —— 那是最典型的假无损。
+        const uint64 v3 = buf->GetContentSource().NextVersion();
+        if (Check(buf->CaptureContent(pattern, kBytes, v3), "前置：MarkDirty 前必须能重新捕获"))
+        {
+            Check(buf->GetContentSource().HasLatestContent(), "前置：重捕获后镜像必须有效");
+
+            buf->Flush(0, kBytes);
+
+            Check(!buf->GetContentSource().HasLatestContent(),
+                  "MarkDirty/Flush 之后镜像必须失效（持久映射写入不得被忽略）");
+        }
+
         delete buf;
+        return true;
+    }
+
+    /**
+     * 能力门禁：可能被**着色器写**的缓冲（`STORAGE_BUFFER` 能力位）没有可观测的
+     * 写入回调，因此不得声明「无损/可恢复」；任何捕获都必须被自动拒绝，而不是
+     * 靠调用方记得手工 `InvalidateContent()`。
+     */
+    bool RunShaderWritableContentGate(Fixture &f)
+    {
+        uint32_t pattern[kIndexCount];
+        FillPattern(pattern, 777u);
+
+        DeviceBuffer *ssbo = f.device->CreateBuffer(
+            ObjectNameBuilder("ContentGateShaderWritable"),
+            VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+            kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible);
+
+        if (!Check(ssbo != nullptr, "能力门禁轮 SSBO 缓冲必须创建成功"))
+            return false;
+
+        Check(!ssbo->CaptureContent(pattern, kBytes, ssbo->GetContentSource().NextVersion()),
+              "着色器可写缓冲必须被能力门禁拒绝无损声明");
+        Check(!ssbo->GetContentSource().HasLatestContent(),
+              "被拒的捕获不得建立内容来源");
+
+        delete ssbo;
         return true;
     }
 
@@ -1281,7 +1325,9 @@ int main()
         Check(reuse_ok, "同一命令缓冲连续 6 轮上传必须全部闭环（超过提交槽上限）");
 
         Check(RunDeviceBufferWriteAuthority(f),
-              "DeviceBuffer 写入/映射必须让内容镜像失效");
+              "DeviceBuffer 写入/映射/MarkDirty 必须让内容镜像失效");
+        Check(RunShaderWritableContentGate(f),
+              "着色器可写缓冲必须被能力门禁拒绝无损声明");
         Check(RunStagedSourceWriteAuthority(f),
               "直接写 staged source 必须让所有者镜像失效");
         Check(RunImmediateRound(f, upload, deferred, probes.immediate),

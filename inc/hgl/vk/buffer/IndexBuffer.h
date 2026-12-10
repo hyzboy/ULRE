@@ -87,6 +87,16 @@ public:
         return range;
     }
 
+    /**
+     * 索引缓冲是**只读输入**：绘制管线按索引取顶点，引擎契约不允许着色器写它。
+     * 因此本载荷的写入全部经受管入口（Write/Map/Flush/上传完成），
+     * CPU 镜像可以代表最新内容。
+     */
+    BufferContentWriteAuthority GetContentWriteAuthority()const noexcept override
+    {
+        return BufferContentWriteAuthority::CpuManaged;
+    }
+
     /// 实际建缓冲时用的 usage。三条创建路径都必须填准，否则能力位无法被核对。
     VkBufferUsageFlags  GetUsage    ()const{return buf.usage;}
 

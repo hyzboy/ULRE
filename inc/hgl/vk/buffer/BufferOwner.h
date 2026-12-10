@@ -122,6 +122,34 @@ struct BufferContentRange
 };//struct BufferContentRange
 
 /**
+ * 内容写入权威（c04-write-authority）。
+ *
+ * 「能不能声明无损/可恢复」不只取决于镜像是否覆盖全量，还取决于**有没有未知写入**：
+ *  - `CpuManaged`：所有会改变字节的入口都在受管路径上（`Write`/`Map`/`Flush`/
+ *    `MarkDirty`/上传完成回调都会让镜像失效），因此镜像可以代表最新内容；
+ *  - `ShaderWritable`：该缓冲可能被**着色器或原始路径**直接写，引擎没有任何
+ *    可观测回调。此时镜像随时可能陈旧，任何「无损」声明都必须被自动拒绝——
+ *    而不是靠调用方记得手工 `InvalidateContent()`。
+ *
+ * 默认取最保守的一档：没有显式声明就按「可能被未知写入」处理。
+ */
+enum class BufferContentWriteAuthority : uint8
+{
+    ShaderWritable = 0,  ///< 可能被着色器/原始指针写：不得声明无损
+    CpuManaged,          ///< 写入全部经受管入口：镜像可代表最新内容
+};
+
+inline const char *GetBufferContentWriteAuthorityName(const BufferContentWriteAuthority value) noexcept
+{
+    switch (value)
+    {
+        case BufferContentWriteAuthority::CpuManaged:     return "CpuManaged";
+        case BufferContentWriteAuthority::ShaderWritable: return "ShaderWritable";
+    }
+    return "Unknown";
+}
+
+/**
  * BufferOwner — thin base class for all GPU buffer types.
  *
  * Owns: VkBuffer + DeviceMemory + IGPUBuffer (upload path).
@@ -301,14 +329,27 @@ public:
     virtual BufferContentRange GetContentRange() const noexcept { return BufferContentRange{}; }
 
     /**
+     * 内容写入权威。默认「可能被未知写入」⇒ 捕获被拒（fail-closed）。
+     * 写入全部经受管入口的载荷必须覆盖此入口。
+     */
+    virtual BufferContentWriteAuthority GetContentWriteAuthority() const noexcept
+    {
+        return BufferContentWriteAuthority::ShaderWritable;
+    }
+
+    /**
      * 记录创建/重传时提交的最新字节与版本 —— **唯一捕获入口**。
      *
      * 失败条件（任一即拒，且不改变现有内容来源）：
      *   - 载荷没有给出「整条独占分配」的范围证明；
-     *   - 提交字节数不等于逻辑内容字节数（局部捕获不得冒充全量）。
+     *   - 提交字节数不等于逻辑内容字节数（局部捕获不得冒充全量）；
+     *   - 载荷可能被未知写入（着色器/原始指针）⇒ 镜像无法代表最新内容。
      */
     bool CaptureContent(const void *data, const uint64 byte_size, const uint64 content_version) noexcept
     {
+        if (GetContentWriteAuthority() != BufferContentWriteAuthority::CpuManaged)
+            return false;
+
         const BufferContentRange range = GetContentRange();
 
         if (!range.exclusive || range.byte_size == 0 || byte_size != range.byte_size)

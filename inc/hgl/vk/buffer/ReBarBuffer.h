@@ -75,10 +75,17 @@ public:
         if(memory) memory->Unmap();
     }
 
-    // ReBAR memory is HOST_COHERENT: writes are always GPU-visible.
-    // Dirty tracking is a no-op — CopyToDevice() never needs to be called.
-    void MarkDirty (VkDeviceSize = 0, VkDeviceSize = VK_WHOLE_SIZE) override {}
-    void MarkDirtyRanges(const DirtyRange *, size_t) override {}
+    // ReBAR memory is HOST_COHERENT: writes are always GPU-visible, so dirty
+    // tracking needs no upload. It is **not** a reason to stay silent, though:
+    // MarkDirty is how a caller reports bytes written through a previously
+    // obtained persistent mapping. Skipping the notification would leave the
+    // owner's CPU mirror looking fresh while the bytes actually changed.
+    void MarkDirty (VkDeviceSize, VkDeviceSize = VK_WHOLE_SIZE) override { NotifyContentWritten(); }
+    void MarkDirtyRanges(const DirtyRange *, size_t count) override
+    {
+        if (count != 0)
+            NotifyContentWritten();
+    }
     bool IsDirty   () const override { return false; }
     void ClearDirty() override {}
 

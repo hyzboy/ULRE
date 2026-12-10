@@ -3344,7 +3344,7 @@ namespace
         source.Invalidate();
 
         // 载荷侧委托：BufferOwner 只转发，不另存一份状态。
-        // 但「捕获」是唯一入口，必须先过内容范围证明（BO-38）。
+        // 但「捕获」是唯一入口，必须先过内容范围证明（BO-38）与写入权威门禁（BO-39）。
         struct ContentProbe : BufferOwner
         {
             BufferContentRange range;
@@ -3352,6 +3352,10 @@ namespace
             ContentProbe() { buffer_kind = BufferKind::Unknown; }
 
             BufferContentRange GetContentRange() const noexcept override { return range; }
+            BufferContentWriteAuthority GetContentWriteAuthority() const noexcept override
+            {
+                return BufferContentWriteAuthority::CpuManaged;
+            }
         };
 
         ContentProbe probe;
@@ -3371,6 +3375,21 @@ namespace
         Check(probe.GetContentSource().GetVersion() == 3, "CS-7 载荷必须保留版本");
         probe.InvalidateContent();
         Check(!probe.GetContentSource().HasLatestContent(), "CS-7 载荷必须能作废内容");
+
+        // CS-8：版本水位耗尽时不得回绕成「旧内容重新变成最新」。
+        {
+            BufferContentSource exhaust;
+
+            Check(exhaust.Capture(indices, sizeof(indices), UINT64_MAX),
+                  "CS-8 允许捕获到水位上限");
+            Check(exhaust.GetVersion() == UINT64_MAX, "CS-8 水位必须如实记录");
+            Check(exhaust.NextVersion() == 0,
+                  "CS-8 水位耗尽时下一个版本必须是 0（非法值）");
+            Check(!exhaust.Capture(indices, sizeof(indices), exhaust.NextVersion()),
+                  "CS-8 水位耗尽后不得再接受任何捕获（回绕会把旧镜像当最新）");
+            Check(exhaust.GetVersion() == UINT64_MAX && exhaust.HasLatestContent(),
+                  "CS-8 被拒的捕获不得改变已记录的水位与内容");
+        }
     }
 
     // ── BO-38：内容捕获的范围证明（全量 / 独占 / 拒绝后保持旧状态）──────────
@@ -3380,11 +3399,13 @@ namespace
     // 缓冲的最新内容 ⇒ 恢复时静默丢失其余区段。这里钉住「唯一入口必须 fail-closed」。
     struct RangeProbe : BufferOwner
     {
-        BufferContentRange range;
+        BufferContentRange      range;
+        BufferContentWriteAuthority authority = BufferContentWriteAuthority::CpuManaged;
 
         RangeProbe() { buffer_kind = BufferKind::Unknown; }
 
         BufferContentRange GetContentRange() const noexcept override { return range; }
+        BufferContentWriteAuthority GetContentWriteAuthority() const noexcept override { return authority; }
     };
 
     void TestContentRangeCoverageGate()
@@ -3465,6 +3486,76 @@ namespace
         }
     }
 
+    // ── BO-39：内容写入权威门禁（未知写入不得声明无损）──────────────────────
+    //
+    // 反例形态：SSBO 等缓冲可被**着色器直接写**，引擎没有任何可观测回调。
+    // 旧实现只要调用方递上字节就建立「可无损恢复」的镜像，之后卸载-恢复会
+    // 静默回滚掉着色器写入。正确语义：没有显式声明「写入全部受管」的载荷，
+    // 一律拒绝捕获（fail-closed），不靠调用方记得手工 InvalidateContent()。
+    void TestContentWriteAuthorityGate()
+    {
+        const uint32 bytes[4] = {3, 1, 4, 1};
+
+        // 39a：默认（未声明）必须按「可能被未知写入」处理。
+        // 只覆盖范围证明、刻意不覆盖写入权威 —— 用来验证基类默认值就是最保守档。
+        struct DefaultAuthorityProbe : BufferOwner
+        {
+            BufferContentRange range;
+
+            DefaultAuthorityProbe() { buffer_kind = BufferKind::Unknown; }
+
+            BufferContentRange GetContentRange() const noexcept override { return range; }
+        };
+
+        {
+            DefaultAuthorityProbe bare;
+            bare.range.offset    = 0;
+            bare.range.byte_size = sizeof(bytes);
+            bare.range.exclusive = true;      // 范围证明齐全，唯一缺的是写入权威
+
+            Check(bare.GetContentWriteAuthority() ==
+                  BufferContentWriteAuthority::ShaderWritable,
+                  "BO-39 默认写入权威必须是 ShaderWritable（最保守）");
+            Check(!bare.CaptureContent(bytes, sizeof(bytes), 1),
+                  "BO-39 未声明受管写入的载荷即便范围齐全也必须被拒");
+            Check(!bare.GetContentSource().HasLatestContent(),
+                  "BO-39 被拒后不得建立内容来源");
+        }
+
+        // 39b：显式声明受管写入后才允许捕获。
+        {
+            RangeProbe managed;
+            managed.range.offset    = 0;
+            managed.range.byte_size = sizeof(bytes);
+            managed.range.exclusive = true;
+            managed.authority       = BufferContentWriteAuthority::CpuManaged;
+
+            Check(managed.CaptureContent(bytes, sizeof(bytes), 1),
+                  "BO-39 声明受管写入 + 全量范围证明必须可捕获");
+            Check(managed.GetContentSource().HasLatestContent(),
+                  "BO-39 捕获成功后必须报告有最新内容");
+        }
+
+        // 39c：着色器可写声明优先于范围证明（两者独立的门，谁不满足都拒）。
+        {
+            RangeProbe shader_writable;
+            shader_writable.range.offset    = 0;
+            shader_writable.range.byte_size = sizeof(bytes);
+            shader_writable.range.exclusive = true;
+            shader_writable.authority       = BufferContentWriteAuthority::ShaderWritable;
+
+            Check(!shader_writable.CaptureContent(bytes, sizeof(bytes), 1),
+                  "BO-39 着色器可写声明必须压过范围证明");
+        }
+
+        // 39d：真实类型的契约——索引/顶点属性受管；带 STORAGE 位的通用缓冲不受管。
+        static_assert(std::is_same_v<decltype(((IndexBuffer *)nullptr)->GetContentWriteAuthority()),
+                                     BufferContentWriteAuthority>,
+                      "BO-39 写入权威必须有可查询的返回类型");
+        Check(GetBufferContentWriteAuthorityName(BufferContentWriteAuthority::CpuManaged) != nullptr &&
+              GetBufferContentWriteAuthorityName(BufferContentWriteAuthority::ShaderWritable) != nullptr,
+              "BO-39 两个权威档位都必须有稳定名字（诊断可归因）");
+    }
     // ── BO-37：多任务共享 staging 汇合与封口去重契约 ─────────────────────────
     void TestStagedGeometryJobConvergenceContract()
     {
@@ -3553,6 +3644,7 @@ int main()
     TestChokeCoverageContract();
     TestStagedGeometryJobConvergenceContract();
     TestContentRangeCoverageGate();
+    TestContentWriteAuthorityGate();
 
     if (g_failed != 0)
     {

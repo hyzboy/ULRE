@@ -55,6 +55,28 @@ public:
 
     const VkDeviceSize GetTotalBytes()const { return stride*count; }
 
+    /// 内容范围证明：整条独占分配（偏移 0 且范围恰为 stride*count）。
+    BufferContentRange GetContentRange()const noexcept override
+    {
+        const VkDescriptorBufferInfo *info = GetBufferInfo();
+
+        if (stride == 0 || count == 0 || !info ||
+            info->offset != 0 || info->range != VkDeviceSize(stride) * VkDeviceSize(count))
+            return BufferContentRange{};
+
+        BufferContentRange range;
+        range.offset    = 0;
+        range.byte_size = uint64(stride) * uint64(count);
+        range.exclusive = true;
+        return range;
+    }
+
+    /// 顶点属性是只读输入：引擎契约不允许着色器写它 ⇒ 写入全在受管路径上。
+    BufferContentWriteAuthority GetContentWriteAuthority()const noexcept override
+    {
+        return BufferContentWriteAuthority::CpuManaged;
+    }
+
 public:
 
     void *  Map     (VkDeviceSize start,VkDeviceSize size)          {return GetGPUBuffer()->Map(start*stride,size*stride);}
