@@ -11,9 +11,8 @@
 //      A 同步纹理读回：生产上传链落图 → ReadbackTexture 逐字节一致 → 零挂账；
 //      B buffer 读回：host 可见 buffer 写图样 → ReadbackBuffer 逐字节一致 → 零挂账；
 //      C 批量读回：同一纹理两条目 → ReadbackTextureBatch 内容一致 → 零挂账；
-//      D 失败注入（kSubmissionFaultSubmitDriverFail）：批量提交判 Failed → 残局挂账
-//        （count==1、reject 原因稳定）→ 清障后批量链仍可用 → Close 后挂账清零、
-//        设备追踪对象归零、验证层 0 错误。
+//      D/F 两条入口分别注入 NotSubmitted / Failed / Unknown，检查中间状态与实际对象保活，
+//        清障后内容恢复，重复收割不提前回收，正式 Close 清空四组未知残局。
 //
 // 运行：仓库根目录（ctest 已注册 WORKING_DIRECTORY），退出码 0 = 全部通过或仅环境跳过。
 
@@ -40,6 +39,7 @@
 #include <hgl/vk/buffer/DeviceBuffer.h>
 
 #include "TestVKValidationCount.h"
+#include "..\..\Vulkan\ReadbackRetirement.h"
 
 #include <cstring>
 
@@ -266,6 +266,113 @@ namespace
         }
     };
 
+    void CheckRetiredFailure(DeviceQueue *queue, uint32_t expected)
+    {
+        auto &state = ReadbackRetirement();
+        MutexLock lock(&state.lock);
+        Check(state.count == expected, "F indeterminate readback retains exactly one cmd/staging pair");
+        for (uint32_t i = 0; i < state.count; ++i)
+        {
+            const auto &entry = state.entries[i];
+            Check(entry.queue == queue && entry.cmd && entry.staging && !entry.token.IsValid(),
+                  "F unknown submission retains its owner and payload without inventing a token");
+            if (!entry.cmd)
+                continue;
+
+            auto &uses = entry.cmd->GetUseSet();
+            if (Check(uses.IsFrozen() && uses.GetState() == ResourceUseSetState::Quarantined,
+                      "F possibly issued command must be quarantined, not confirmed discarded"))
+            {
+                Check(entry.cmd->RequestUseDiscard("readback-regression").status == FrameSubmitStatus::Rejected
+                          && entry.cmd->ConfirmUseDiscard("readback-regression").status == FrameSubmitStatus::Rejected,
+                      "F missing submission evidence must not authorize discard");
+            }
+        }
+    }
+
+    void TestReadbackFailureStates(VulkanDevice *device, Texture *texture,
+                                   DeviceBuffer *source, const uint32_t *pixels)
+    {
+        DeviceQueue *queue = device->GetReadbackQueue();
+        if (!Check(queue != nullptr, "F readback queue must exist"))
+            return;
+
+        const uint32_t faults[] = {
+            kSubmissionFaultReserveOOM,
+            kSubmissionFaultSubmitDriverFail,
+            kSubmissionFaultSubmitUnknown
+        };
+        uint32_t retired = GetPendingReadbackRetirementCount();
+        Check(retired == 0u, "F fault rounds must start without retired readbacks");
+        for (int buffer_path = 0; buffer_path < 2; ++buffer_path)
+        {
+            for (const uint32_t fault : faults)
+            {
+                const int64_t recording = UseSetAuditRecording();
+                const int64_t recorded = UseSetAuditRecorded();
+                const size_t tracked = device->GetTrackedObjectCount();
+                const uint64_t submits = queue->GetSubmitCount();
+                uint32_t output[16 * 16]{};
+                ValueArray<uint8_t> pool;
+                pool.Add(0xABu);
+                TextureBatchReadbackItem item;
+                item.texture = texture;
+                const char *error = nullptr;
+
+                SubmissionFaults::Arm(fault, 1);
+                const bool ok = buffer_path
+                    ? ReadbackBuffer(device, source->GetBuffer(), 0, sizeof(output), output)
+                    : ReadbackTextureBatch(device, &item, 1, pool,
+                                           16ull * 1024 * 1024, 5000, &error);
+                const uint32_t hits = SubmissionFaults::Hits(fault);
+                SubmissionFaults::Clear();
+                GLogInfo(u8"[readback-fault] path=%s fault=%s hits=%u",
+                         buffer_path ? "buffer" : "batch", SubmissionFaults::FaultName(fault), hits);
+                Check(hits == 1u && !ok, "F production fault must be consumed exactly once and reject readback");
+                Check(queue->GetSubmitCount() == submits, "F failed attempt must not publish a successful submission");
+                if (buffer_path)
+                {
+                    uint32_t untouched[16 * 16]{};
+                    Check(std::memcmp(output, untouched, sizeof(output)) == 0,
+                          "F failed buffer readback must not publish bytes");
+                }
+                else
+                {
+                    Check(pool.GetCount() == 0 && error
+                              && std::strcmp(error, "readback_submit_failed") == 0
+                              && item.error && std::strcmp(item.error, error) == 0,
+                          "F failed batch must clear output and report submission failure");
+                }
+
+                Check(UseSetAuditRecording() == recording && UseSetAuditRecorded() == recorded,
+                      "F internally retired commands must not remain in the external dispatch window");
+                if (fault == kSubmissionFaultReserveOOM)
+                {
+                    Check(GetPendingReadbackRetirementCount() == retired
+                              && device->GetTrackedObjectCount() == tracked,
+                          "F deterministic rejection must reclaim cmd/staging immediately");
+                }
+                else
+                {
+                    ++retired;
+                    Check(device->GetTrackedObjectCount() > tracked,
+                          "F indeterminate rejection must keep actual Vulkan objects alive");
+                    CheckRetiredFailure(queue, retired);
+                }
+                Check(RetirePendingReadbacks() == 0u && RetirePendingReadbacks() == 0u
+                          && GetPendingReadbackRetirementCount() == retired,
+                      "F repeated harvesting without completion evidence must retain every pair");
+            }
+        }
+
+        uint32_t output[16 * 16]{};
+        Check(ReadbackBuffer(device, source->GetBuffer(), 0, sizeof(output), output)
+                  && std::memcmp(output, pixels, sizeof(output)) == 0,
+              "F clearing injection must restore real buffer readback and bytes");
+        Check(GetPendingReadbackRetirementCount() == retired,
+              "F a later successful submission must not settle an unknown earlier attempt");
+    }
+
     void TestReadbackTracked()
     {
         DeviceProbe probe;
@@ -413,29 +520,27 @@ namespace
                   "C 批量成功路径不得留下退休挂账");
         }
 
-        // ── D 失败注入：Failed ⇒ 残局挂账；清障后队列仍可用；Close 后挂账清零 ──
+        // ── D/F 失败注入：分辨提交事实、派发窗归属与回收责任 ──
         {
-            const size_t tracked0 = device->GetTrackedObjectCount();
-
             TextureBatchReadbackItem items[1];
             items[0].texture = rec.texture;
 
             ValueArray<uint8_t> pool;
             const char *err = nullptr;
-            SubmissionFaults::Arm(kSubmissionFaultSubmitDriverFail, 1);
-            const uint32_t hits_before = SubmissionFaults::Hits(kSubmissionFaultSubmitDriverFail);
-            const bool first = ReadbackTextureBatch(device, items, 1, pool,
-                                                    16ull * 1024 * 1024, 5000, &err);
-            const uint32_t hits_after = SubmissionFaults::Hits(kSubmissionFaultSubmitDriverFail);
-            SubmissionFaults::Clear();   // Clear 会清零 hits，必须先读后清
-
-            Check(hits_after > hits_before,
-                  "D 注入点必须真实命中（批量提交走了托管路径）");
-            Check(!first, "D 驱动失败时批量读回必须拒绝");
-            Check(err != nullptr && std::strcmp(err, "readback_submit_failed") == 0,
-                  "D 失败原因必须保持稳定字符串 readback_submit_failed");
-            Check(GetPendingReadbackRetirementCount() == 1u,
-                  "D 可能已发出的失败残局必须整体挂账（禁止立即回收）");
+            {
+                constexpr VkDeviceSize bytes = 16 * 16 * sizeof(uint32_t);
+                AutoDelete<DeviceBuffer> source(device->CreateBuffer(
+                    ObjectNameBuilder(AnsiString("ReadbackFailureSrc")),
+                    VK_BUFFER_USAGE_TRANSFER_SRC_BIT, bytes, bytes, nullptr,
+                    BufferAllocPolicy::Readback, SharingMode::Exclusive));
+                if (Check(source && source->GetGPUBuffer(), "F fault probe source must exist"))
+                {
+                    source->GetGPUBuffer()->Write(px, 0, bytes);
+                    source->Flush(0, bytes);
+                    TestReadbackFailureStates(device, rec.texture, source, px);
+                    // Faults short-circuit before the driver; the successful retry also waits its token.
+                }
+            }
 
             // 清障后同参数重试：一次性失败不得打坏读回链。
             pool.Clear();
@@ -448,11 +553,10 @@ namespace
                   "D 清障后批量读回必须恢复可用且内容正确");
 
             // 挂账条目持有 Invalid token（Failed 无法证明完成）：正常收割不回收，
-            // 必须靠关闭路径 DiscardAllRetiredReadbacks 清空 ⇒ 此处仍应恰为 1。
-            Check(RetirePendingReadbacks() >= 0u, "D 收割调用必须安全");
-            Check(GetPendingReadbackRetirementCount() == 1u,
+            // 必须靠关闭路径 DiscardAllRetiredReadbacks 清空 ⇒ 此处仍应恰为 4。
+            Check(RetirePendingReadbacks() == 0u, "D 收割不得伪造完成证明");
+            Check(GetPendingReadbackRetirementCount() == 4u,
                   "D Failed 残局在完成无法证明时必须持续挂账（不得提前回收）");
-            (void)tracked0;
 
             tm->Destory(rec.texture);
             for (int i = 0; i < 4; ++i)
