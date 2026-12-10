@@ -67,6 +67,10 @@ private:
      */
     mutable hgl::atom_uint32            lifetime_refs{1};
 
+    /// 提交追踪器的销毁互斥：`WithTracker` 与 `CloseVkObjects` 之外的任意
+    /// 跨线程访问共用。销毁追踪器必须持有它。
+    mutable hgl::Mutex                  context_lock;
+
     /// 由 `VulkanDevice` 构造时置位：只有它拥有的属性才允许由引用计数删除。
     bool                                heap_owned = false;
 
@@ -163,6 +167,37 @@ public:
      * 调用方必须按保守结论处理，不得自行保存裸指针。
      */
                 ResourceUseIndexAccess AcquireUseIndex () const noexcept;
+
+                /**
+                 * 取得用途索引的**寿命引脚**（不计入关闭等待）。内部持有者
+                 * （命令单元的使用集合）用它保证析构时索引仍可安全注销。
+                 */
+                ResourceUseIndexPin PinUseIndex (bool require_open=true) const noexcept;
+
+                /**
+                 * 管理侧证据访问（退休专用）：外部准入关闭后仍可用，用于身份
+                 * 闭入、查询与 `Forget`。仍计入索引在飞访问，最终销毁前必须归还。
+                 */
+                ResourceUseIndexAccess AcquireUseIndexForRetirement () const noexcept;
+
+                /**
+                 * 在设备上下文锁内访问提交追踪器。
+                 *
+                 * 追踪器在关闭阶段被销毁；调用方若可能在其它线程访问它，必须
+                 * 走本入口，与销毁互斥。追踪器不存在（已销毁或未创建）时返回
+                 * false 且不调用回调。
+                 */
+    template<typename Fn>
+                bool                WithTracker         (Fn &&fn) const noexcept
+                {
+                    hgl::MutexLock guard(&context_lock);
+
+                    if(!submission_tracker)
+                        return false;
+
+                    fn(submission_tracker);
+                    return true;
+                }
 
     /// 关闭索引访问准入并等待既有租约/在飞查询归零。返回 false = 不得销毁索引。
                 bool                ShutdownUseIndex    (double timeout_sec) noexcept;

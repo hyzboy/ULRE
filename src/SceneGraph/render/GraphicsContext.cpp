@@ -955,11 +955,63 @@ namespace hgl::graph
             }
         }
 
+        // 本 owner 已有的未履行责任：上一轮封口后仍没人履行。任何销毁都不会
+        // 让它被履行，因此必须在销毁前阻塞并保留现状。查询本身失败同样不可
+        // 判定，按阻塞处理。
+        {
+            uint32 own_pending = 0;
+
+            if (!ResourceHolderOrphanLedger<BufferTag>::Instance()
+                     .SnapshotFor(buffer_holders_.OwnerID(), nullptr, &own_pending))
+            {
+                DeviceCloseReport blocked;
+                blocked.status = DeviceCloseStatus::Blocked;
+                blocked.stage  = DeviceCloseStage::StopAdmissions;
+                blocked.reason = "orphan ledger snapshot unavailable before close";
+
+                close_report_ = blocked;
+                return close_report_;
+            }
+
+            if (own_pending != 0)
+            {
+                DeviceCloseReport blocked;
+                blocked.status = DeviceCloseStatus::Blocked;
+                blocked.stage  = DeviceCloseStage::StopAdmissions;
+                blocked.reason = AnsiString("unfulfilled share responsibility before close: ") +
+                                 AnsiString::numberOf(own_pending);
+
+                close_report_ = blocked;
+                return close_report_;
+            }
+        }
+
         in_close_ = true;
 
         DeviceCloseReport report;
         if (const VulkanDevAttr *attr = GetDevAttr())
             report.device_identity = attr->device_generation;
+
+        // ── 预检门：本上下文拥有缓冲退休路径，排空必须早于任何退休/销毁。
+        // 高层的宿主关闭已经调用过（幂等）；这里覆盖「单独关闭 GraphicsContext」
+        // 的路径，避免它在设备仍在记录访问者时就退休资源。
+        if (device)
+        {
+            const DeviceCloseReport gate_report = device->PrepareCloseGate(policy);
+
+            // 预检门成功只产生 `GatePrepared`（非终态）；它不代表设备已静默。
+            if (gate_report.status != DeviceCloseStatus::GatePrepared)
+            {
+                report.stage  = DeviceCloseStage::DrainUseIndex;
+                report.status = gate_report.status;
+                report.reason = gate_report.reason;
+                report.use_index_leases    = gate_report.use_index_leases;
+                report.use_index_in_flight = gate_report.use_index_in_flight;
+                in_close_ = false;
+                close_report_ = report;
+                return close_report_;
+            }
+        }
 
         shutdown_started_ = true;
 
@@ -1440,11 +1492,12 @@ namespace hgl::graph
         }
 
         // 关闭已走到终态：封口本上下文的份额注册表，把仍存在的待交接/孤儿责任
-        // 转入持久台账，并按本注册表 owner 消费、逐条记录（这些身份已不可能再退休）。
-        //
-        // 这次消费只覆盖「封口前已经落账」的责任。封口之后才析构的份额仍会写进
-        // 台账（同一 owner），因此它不是最终消费者：宿主的收尾会再遍历一次所有
-        // 台账（`DrainAllRegisteredOrphanLedgers`），把晚到责任同样逐条报告。
+        // 转入持久台账，并**只读快照**本 owner 尚未履行的责任。台账不是退休：
+        // 记录必须留在台账里，直到管理侧真的履行了那份归还义务。
+        uint32 own_orphans = 0;
+        uint32 unknown_orphans = 0;
+        bool   orphan_query_ok = true;
+
         if (!report.device_lost)
         {
             buffer_holders_.SealAndTransferResponsibility();
@@ -1452,11 +1505,11 @@ namespace hgl::graph
             auto &ledger = ResourceHolderOrphanLedger<BufferTag>::Instance();
 
             ValueArray<ResourceHolderOrphanLedger<BufferTag>::OrphanRecord> orphans;
-            const uint32 abandoned = ledger.DrainFor(buffer_holders_.OwnerID(), &orphans);
+            orphan_query_ok = ledger.SnapshotFor(buffer_holders_.OwnerID(), &orphans, &own_orphans);
 
             for (int i = 0; i < orphans.GetCount(); ++i)
             {
-                GLogWarning(u8"[CLOSE] 孤儿份额责任无法再退休（owner=%llu）："
+                GLogError(u8"[CLOSE] 未履行的份额归还责任（owner=%llu）："
                             u8"handle=%llu/%llu serial=%llu index=%u",
                             static_cast<unsigned long long>(buffer_holders_.OwnerID()),
                             static_cast<unsigned long long>(orphans[i].handle.LowWord()),
@@ -1465,25 +1518,44 @@ namespace hgl::graph
                             orphans[i].index);
             }
 
-            if (abandoned != 0)
-                GLogWarning(u8"[CLOSE] 已按 owner 消费 %u 条孤儿份额责任（注册表已封口，"
-                            u8"不代表资源已退休）", abandoned);
+            if (!orphan_query_ok)
+                GLogError(u8"[CLOSE] 孤儿台账快照失败：责任状态不可判定，不得判定干净");
+
+            if (own_orphans != 0)
+                GLogError(u8"[CLOSE] 本上下文仍有 %u 条份额归还责任无人履行"
+                          u8"（注册表已封口，资源已退休也不能据此判定干净）", own_orphans);
 
             // 关闭入口已拒绝「存在无法归因溢出」的上下文；这里再采一次是因为
-            // 关闭过程本身可能产生新的晚到溢出。它已无法阻止本次销毁，但必须
-            // 如实进日志，不能当成干净。
-            const uint32 unknown = ledger.UnattributedCount();
+            // 关闭过程本身可能产生新的晚到溢出。
+            unknown_orphans = ledger.UnattributedCount();
 
-            if (unknown != 0)
+            if (unknown_orphans != 0)
                 GLogError(u8"[CLOSE] 孤儿台账在关闭期间出现无法归因的溢出 %u 条"
-                          u8"（已销毁的资源不受影响，但这些责任没有承接者）", unknown);
+                          u8"（这些责任没有承接者）", unknown_orphans);
         }
 
-        report.status = (report.device_lost || (GetDevAttr() && GetDevAttr()->vk_closed))
-                            ? DeviceCloseStatus::DeviceLostFinalized
-                            : DeviceCloseStatus::Closed;
-        report.stage = DeviceCloseStage::DestroyDependents;
-        report.reason.Clear();
+        if (!orphan_query_ok || own_orphans != 0 || unknown_orphans != 0)
+        {
+            // 不可恢复的遗留责任：不得报告终态成功。资源已退休的事实由调用方
+            // 另行审计，关闭结果必须如实说明责任没有履行完。
+            report.status = DeviceCloseStatus::Error;
+            report.stage  = DeviceCloseStage::DestroyDependents;
+            report.reason = orphan_query_ok
+                ? (AnsiString("unfulfilled share responsibility: own=") +
+                   AnsiString::numberOf(own_orphans) +
+                   AnsiString(" unattributed=") +
+                   AnsiString::numberOf(unknown_orphans))
+                : AnsiString("orphan ledger snapshot unavailable; responsibility not decidable");
+        }
+        else
+        {
+            report.status = (report.device_lost || (GetDevAttr() && GetDevAttr()->vk_closed))
+                                ? DeviceCloseStatus::DeviceLostFinalized
+                                : DeviceCloseStatus::Closed;
+            report.stage = DeviceCloseStage::DestroyDependents;
+            report.reason.Clear();
+        }
+
         close_report_ = report;
         in_close_ = false;
 

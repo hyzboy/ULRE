@@ -49,8 +49,12 @@ protected:
     // 完成证明到达前保活；重置/丢弃必须由所有者（本对象）显式确认。
     //
     // 索引访问租约必须先于集合声明：成员按逆序析构 ⇒ `use_set` 先解绑旧索引，
-    // 租约随后释放，索引不会在集合仍持有登记时被销毁。
-    ResourceUseIndexAccess use_index_access;
+    // 引脚随后释放，索引不会在集合仍持有登记时被销毁。
+    //
+    // 这里刻意用**寿命引脚**而不是准入租约：引脚不计入关闭等待，否则「关闭等
+    // 命令单元释租约」与「命令单元是依赖树、只能在关闭成功后拆除」会互等。
+    // 新录制仍由 `PinUseIndex(true)` 在关闭后拒绝。
+    ResourceUseIndexPin use_index_pin;
     ResourceUseSet use_set;
     CommandOwner   use_owner;                 ///< id 进程唯一，generation 每次成功 Begin 递增
     uint32_t       use_max_resources = kResourceUseSetDefaultUses;

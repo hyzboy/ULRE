@@ -52,6 +52,7 @@ namespace hgl
     {
         Accepted = 0,        ///< 已受理：记录已保存，身份进入 Closing
         AlreadyPending,      ///< 幂等：同一身份已在待退休记录中
+        ContextConflict,     ///< 同一身份已由不同 `user`/owner 受理：未修改任何状态
         RejectedInvalid,     ///< 句柄结构无效：未受理
         RejectedCapacity,    ///< 容量不足或扩容失败：未受理，状态不变
         RejectedUnavailable, ///< 依赖图或权威不可用
@@ -73,6 +74,7 @@ namespace hgl
         {
             case RetireAcceptStatus::Accepted:        return "Accepted";
             case RetireAcceptStatus::AlreadyPending:  return "AlreadyPending";
+            case RetireAcceptStatus::ContextConflict: return "ContextConflict";
             case RetireAcceptStatus::RejectedInvalid: return "RejectedInvalid";
             case RetireAcceptStatus::RejectedCapacity:return "RejectedCapacity";
             case RetireAcceptStatus::RejectedUnavailable:return "RejectedUnavailable";
@@ -128,6 +130,7 @@ namespace hgl
             uint32 waiting_unknown    = 0;   ///< 无法判定依赖（未绑定图/快照失效）而保留的记录数
             uint64 accepted           = 0;
             uint64 already_pending    = 0;
+            uint64 context_conflicts  = 0;   ///< 同一身份不同 user/owner 的冲突次数
             uint64 rejected_invalid   = 0;
             uint64 rejected_capacity  = 0;
             uint64 executed           = 0;
@@ -150,6 +153,9 @@ namespace hgl
             uint64 closing_serial = 0;
             /// 受理该请求的份额注册表实例：簿先于请求消亡时据此把责任转回台账。
             uint64 owner_id = 0;
+            /// 该记录持有台账责任容量（由份额注册表随责任转入）。
+            /// 退休/失效时归还；簿先消亡时由 `Record` 消费。
+            bool   holds_reservation = false;
             RetireExecuteStatus terminal = RetireExecuteStatus::Waiting;
         };
 
@@ -201,6 +207,16 @@ namespace hgl
             return -1;
         }
 
+        /// 记录被真正移除时归还它持有的台账容量预留（恰好一次）。
+        void ReleaseRecordReservation(Entry &entry) noexcept
+        {
+            if (!entry.holds_reservation)
+                return;
+
+            entry.holds_reservation = false;
+            ResourceHolderOrphanLedger<Tag>::Instance().ReleaseReservation();
+        }
+
     public:
 
         ResourceRetireBook() = default;
@@ -232,7 +248,8 @@ namespace hgl
             for (int i = 0; i < records.GetCount(); ++i)
                 if (records[i].owner_id != 0)
                     ResourceHolderOrphanLedger<Tag>::Instance().Record(
-                        records[i].owner_id, records[i].handle, 0, 0);
+                        records[i].owner_id, records[i].handle, 0, 0,
+                        records[i].holds_reservation);
         }
 
         /// 绑定依赖图；未绑定或无法取得寿命信标时不能受理退休请求。
@@ -289,9 +306,13 @@ namespace hgl
          *
          * 成功受理后图内拒绝新依赖；管理器仍须拒绝新份额/借用。已存在的依赖者
          * 可以继续工作并归还。受理不等于身份失效，也不等于释放。
+         *
+         * `holds_reservation` 表示调用方随责任一起转入一份台账容量预留；
+         * 簿在记录被真正移除时归还它，簿先析构时由 `Record` 消费。
          */
         RetireAcceptStatus Request(const Handle handle, void *user = nullptr,
-                                   const uint64 owner_id = 0)
+                                   const uint64 owner_id = 0,
+                                   const bool holds_reservation = false)
         {
             if (!handle.IsValid() || (bound_domain != 0 && handle.Domain() != bound_domain))
             {
@@ -301,7 +322,30 @@ namespace hgl
 
             if (FindRecord(handle) >= 0)
             {
+                Entry &existing = records[FindRecord(handle)];
+
                 ++stats.already_pending;
+
+                // 事务式接管：先判定，再（必要时）绑定。冲突时任何字段都不改，
+                // 否则「返回 ContextConflict」却已经写坏 owner，责任归属就错了。
+                if (existing.user != user)
+                {
+                    ++stats.context_conflicts;
+                    return RetireAcceptStatus::ContextConflict;
+                }
+
+                if (existing.owner_id != 0 && owner_id != 0 && existing.owner_id != owner_id)
+                {
+                    ++stats.context_conflicts;
+                    return RetireAcceptStatus::ContextConflict;
+                }
+
+                if (existing.owner_id == 0 && owner_id != 0)
+                    existing.owner_id = owner_id;
+
+                if (holds_reservation && !existing.holds_reservation)
+                    existing.holds_reservation = true;
+
                 return RetireAcceptStatus::AlreadyPending;
             }
 
@@ -330,6 +374,7 @@ namespace hgl
             entry.handle   = handle;
             entry.user     = user;
             entry.owner_id = owner_id;
+            entry.holds_reservation = holds_reservation;
 
             try
             {
@@ -384,10 +429,21 @@ namespace hgl
         /// 该身份是否已受理退休（新持有者/新依赖必须被拒绝）。
         bool IsClosing(const Handle handle) const noexcept { return FindRecord(handle) >= 0; }
 
-        bool PendingContextMatches(const Handle handle, const void *user) const noexcept
+        bool PendingContextMatches(const Handle handle, const void *user,
+                                   const uint64 owner_id = 0) const noexcept
         {
             const int index = FindRecord(handle);
-            return index >= 0 && records[index].user == user;
+
+            if (index < 0 || records[index].user != user)
+                return false;
+
+            // 已绑定了明确 owner 的记录不能被另一个 owner 冒名承接；owner 为零
+            // 表示「由直接调用 Request 的使用方受理」，此时允许份额注册表接管。
+            if (records[index].owner_id != 0 && owner_id != 0 &&
+                records[index].owner_id != owner_id)
+                return false;
+
+            return true;
         }
 
         uint32 PendingCount() const noexcept { return static_cast<uint32>(records.GetCount()); }
@@ -465,6 +521,7 @@ namespace hgl
                             ++stats.waiting_unknown;
                             break;
                         }
+                        ReleaseRecordReservation(records[i]);
                         records.Delete(i, 1);
                         ++retired;
                         ++stats.executed;
@@ -476,6 +533,7 @@ namespace hgl
                             ++stats.waiting_unknown;
                             break;
                         }
+                        ReleaseRecordReservation(records[i]);
                         records.Delete(i, 1);
                         ++stats.stale_removed;
                         break;
@@ -516,6 +574,7 @@ namespace hgl
                     !live_graph->FinishClosing(ResourceRef::Of(handle), records[i].closing_serial))
                     continue;
 
+                ReleaseRecordReservation(records[i]);
                 records.Delete(i, 1);
                 ++stats.stale_removed;
                 ++removed;

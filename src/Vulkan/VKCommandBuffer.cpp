@@ -101,8 +101,25 @@ void VulkanCmdBuffer::DispatchIndirect(VkBuffer buf,VkDeviceSize offset)
 
 FrameDiag VulkanCmdBuffer::PollUseCompletions()
 {
-    const TrackerCompletionOracle oracle(dev_attr?dev_attr->submission_tracker:nullptr);
-    return use_set.PollCompletions(oracle);
+    // 追踪器在关闭阶段被销毁。命令单元即使持有属性令牌，也不能在锁外直接读
+    // `dev_attr->submission_tracker`；`WithTracker` 与销毁互斥，追踪器已消失
+    // 时按保守结论（未完成）上报，绝不假装已证明。
+    FrameDiag diag;
+
+    const bool ran = dev_attr && dev_attr->WithTracker(
+        [this,&diag](SubmissionTracker *tracker)
+        {
+            const TrackerCompletionOracle oracle(tracker);
+            diag = use_set.PollCompletions(oracle);
+        });
+
+    if (!ran)
+    {
+        diag.status = FrameSubmitStatus::Unknown;
+        diag.reason = "submission tracker unavailable";
+    }
+
+    return diag;
 }
 
 bool VulkanCmdBuffer::Begin()
@@ -112,6 +129,35 @@ bool VulkanCmdBuffer::Begin()
         LogError("[CMD] vkBeginCommandBuffer rejected: command buffer already recording cmd=%p",
                  (void*)cmd_buf);
         return false;
+    }
+
+    // ── 录制准入：每次 Begin 都独立取得，不能用长期引脚代替 ──────────────
+    //
+    // 引脚只保证「索引对象还能安全解绑」，不表达「现在允许开始新用途」。若用
+    // 已有引脚跳过准入，设备封门后同一命令缓冲仍能重启录制。
+    // 短期租约覆盖本函数的关键窗口：读门 → 驱动 begin → 录制状态发布，
+    // 返回时归还；关闭的 `DrainUseIndex` 因此能等到这次 Begin 越过发布点。
+    ResourceUseIndexAccess admit;
+
+    if(dev_attr)
+    {
+        admit = dev_attr->AcquireUseIndex();
+
+        if(!admit.IsValid())
+        {
+            LogError("[CMD] Begin rejected: use-index admission closed cmd=%p",(void*)cmd_buf);
+            return false;
+        }
+
+        // 寿命引脚：只负责集合绑定期间索引对象的存活与最终解绑。
+        if(!use_index_pin.IsValid())
+            use_index_pin = dev_attr->PinUseIndex(false);
+
+        if(!use_index_pin.IsValid())
+        {
+            LogError("[CMD] Begin rejected: use-index unavailable for binding cmd=%p",(void*)cmd_buf);
+            return false;
+        }
     }
 
     if(use_set.GetState()!=ResourceUseSetState::Invalid)
@@ -124,17 +170,6 @@ bool VulkanCmdBuffer::Begin()
                      (void*)cmd_buf,completion.Ok()?reset_check.reason:completion.reason);
             return false;
         }
-    }
-
-    // 索引租约与录制同边界：取得访问权之后才允许写索引；关闭后新租约为空，
-    // 必须拒绝开始录制（fail-closed），而不是录一批无法登记的用途。
-    if(dev_attr && !use_index_access.IsValid())
-        use_index_access = dev_attr->AcquireUseIndex();
-
-    if(dev_attr && !use_index_access.IsValid())
-    {
-        LogError("[CMD] Begin rejected: use-index admission closed cmd=%p",(void*)cmd_buf);
-        return false;
     }
 
     CommandBufferBeginInfo cmd_buf_info;
@@ -180,7 +215,7 @@ bool VulkanCmdBuffer::Begin()
         // C03：把本命令单元的用途登记进设备级索引，使退休侧能按本体身份
         // 汇合「还有谁在用」。设备无索引（早期失败/纯 CPU 台架）⇒ 空租约，
         // 退休侧据此保守等待。
-        use_set.BindUseIndex(use_index_access.Get());
+        use_set.BindUseIndex(use_index_pin.Get());
     }
 
 #if ULRE_ENABLE_DEBUG_BRIDGE

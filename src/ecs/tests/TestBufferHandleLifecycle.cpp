@@ -3951,8 +3951,11 @@ namespace
             return;
         }
 
-        Check(CountOccurrences(attr_hdr, "ResourceUseIndexAccess AcquireUseIndex") == 1,
-              "BO-40 设备必须只通过访问租约交出索引");
+        Check(CountOccurrences(attr_hdr, "ResourceUseIndexAccess AcquireUseIndex") == 2 &&
+              strstr(attr_hdr.c_str(), "AcquireUseIndexForRetirement") != nullptr,
+              "BO-40 设备必须只通过访问租约交出索引（准入 + 管理侧退休访问）");
+        Check(CountOccurrences(attr_hdr, "ResourceUseIndexPin PinUseIndex") == 1,
+              "BO-40 内部持有者必须经寿命引脚取得索引");
         Check(strstr(attr_hdr.c_str(), "ResourceUseIndexControl *") != nullptr &&
               strstr(attr_hdr.c_str(), "use_index_control") != nullptr,
               "BO-40 门与索引必须由私有控制块持有，不得暴露裸索引指针");
@@ -3962,7 +3965,9 @@ namespace
               "BO-40 索引入口必须返回 RAII 租约");
 
         Check(CountOccurrences(cmd_src, "AcquireUseIndex()") == 1,
-              "BO-40 命令缓冲必须经租约取得索引");
+              "BO-40 命令缓冲必须在 Begin 取得短期录制准入");
+        Check(CountOccurrences(cmd_src, "PinUseIndex(") >= 1,
+              "BO-40 命令缓冲必须另有寿命引脚用于绑定与解绑");
         Check(CountOccurrences(cmd_src, "attr->use_index") == 0,
               "BO-40 命令缓冲不得直接读裸索引指针");
 

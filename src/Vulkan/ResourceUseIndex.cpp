@@ -764,6 +764,18 @@ namespace hgl::graph
 
         query_admission_closed = true;
 
+        return DrainAccessAndQueriesLocked(timeout_sec);
+    }
+
+    bool ResourceUseIndex::DrainAccessAndQueries(double timeout_sec) noexcept
+    {
+        hgl::MutexLock guard(&lock);
+
+        return DrainAccessAndQueriesLocked(timeout_sec);
+    }
+
+    bool ResourceUseIndex::DrainAccessAndQueriesLocked(double timeout_sec) noexcept
+    {
         // 总预算只计算一次：每次唤醒都用剩余时间，虚假唤醒不会重置预算。
         const bool bounded = timeout_sec > 0.0;
         const double deadline = bounded ? BudgetNow() + timeout_sec : 0.0;

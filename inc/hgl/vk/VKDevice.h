@@ -58,6 +58,8 @@ class VulkanDevice
     /// 跨重试保留的前序阶段事实：Blocked 之后重试不得假装这些阶段尚未发生。
     bool resources_retired    = false;
     bool domains_closed       = false;
+    /// 预检门（`PrepareCloseGate`）已完成：后续完整关闭不再重复静默/排空。
+    bool use_index_gate_done_ = false;
     hgl::atom_bool device_lost_flag{false};
     hgl::atom_bool admissions_open_flag{true};
 
@@ -184,8 +186,18 @@ public: //R2-B 设备关闭仲裁（方案 A §4.4 / §4.6）
      */
                 DeviceCloseReport   Close               (const DeviceClosePolicy &policy = DeviceClosePolicy::Default());
 
+                /**
+                 * 预检门：只推进到「用途索引准入关闭 + CPU 访问者排空」为止，不退休资源、
+                 * 不清域、不拆依赖。
+                 *
+                 * 宿主必须在退休资源与拆除依赖树**之前**调用它：失败时关闭的全部后续阶段
+                 * 都没有发生，满足「排空失败即零销毁」；成功后完整 `Close()` 跳过重复静默。
+                 */
+                DeviceCloseReport   PrepareCloseGate    (const DeviceClosePolicy &policy = DeviceClosePolicy::Default());
+
     const       DeviceCloseReport & GetCloseReport      ()const {return close_report_;}
                 bool                IsDeviceClosed      ()const {return close_report_.IsTerminalSuccess();}
+                bool                IsUseIndexGatePrepared()const{return use_index_gate_done_;}
 
     /// 设备丢失事实位：由队列/等待路径在拿到 `VK_ERROR_DEVICE_LOST` 时置位（幂等）。
                 void                NotifyDeviceLost    (VkResult res);

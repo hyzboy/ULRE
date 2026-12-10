@@ -110,7 +110,7 @@ ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCo
 
 | 提交 | 内容 |
 |---|---|
-| `76cf96e49` | `DrainUseIndex` 阶段（CloseDomains → DrainUseIndex → DestroyDependents）：索引未排空 ⇒ 可重试 `Blocked`，零销毁；析构兜底整组保留 |
+| `76cf96e49` | `DrainUseIndex` 阶段（第五轮起位于 `RetireResources`/`CloseDomains` 之前）：索引未排空 ⇒ 可重试 `Blocked` 且零副作用；析构兜底整组保留 |
 | `8d076bf0b` | 析构交接复用单次发布资格；移除只读查询的隐式收割，改为显式 `DrainOrphans()` + 保守结果 |
 | `d446a54bf` | CMCore 指针推进到 `91ab806`：`GetMonotonicUs/Sec`；设备门与索引排空共用单调 deadline |
 | `2083a5cb2` | G2：暂停「已读指针、acquiring 已登记、租约未构造」窗口，验证关闭必须等待 |
@@ -256,6 +256,80 @@ TestSubmissionTracker      通过
 - 跨线程注册表析构在拥有者线程**同时**修改槽表时的竞争：镜像本身受锁保护，
   但槽表仍按单线程契约使用，未做并发压力测试。
 
+## 3.5 第五轮审查修复（2026-12-11）
+
+### 3.5.1 改动
+
+| 领域 | 内容 |
+|---|---|
+| 索引寿命 | 索引/准入拆分：内部持有者用 `ResourceUseIndexPin`（只保寿命、不计关闭等待），准入租约仍计入；消除「关闭等依赖树释租约」的循环 |
+| 门指针 | `VulkanDevAttr::use_index_control` 在属性寿命内恒定，所有者引用只在 `~VulkanDevAttr` 归还；关闭不再置空指针 |
+| tracker 访问 | `VulkanDevAttr::WithTracker()` 与追踪器销毁互斥；`PollUseCompletions()` 走该入口，追踪器已消失时返回 `Unknown` |
+| 析构兜底 | 无访问者的未关闭设备在析构时执行一次真正的兜底拆除，不再泄漏 tracker/VkDevice/属性；仍有访问者时整组保留 |
+| 关闭次序 | `DrainUseIndex` 提到 `RetireResources`/`CloseDomains` 之前，失败即零副作用；新增 `PrepareCloseGate()` 预检门 + `use_index_gate_drained` |
+| 宿主接线 | `AppFramework::Close` 在 ECS/GC 退休前先跑预检门；`GraphicsContext::Close` 单独关闭时也先跑 |
+| 责任镜像 | 发行时同时预留镜像与台账容量；失败拒绝发行（`Capacity`），不再事后丢责 |
+| 台账去重 | `Record()` 按 `(owner, handle, serial)` 去重；封口与晚到归还不会重复计数 |
+| 台账事务 | `DrainFor()` 先复制/交出快照、失败不改台账；删除只做原地移位 |
+| 台账不是退休 | `DrainAllRegisteredOrphanLedgers()`/`PendingAll()` 只报告不消费；`GraphicsContext` 用 `SnapshotFor()`；残留 ⇒ 报告 `Error` |
+| 判干净 | `ResourceDrainReport::Clean()` 纳入本 owner 的 `abandoned_orphans` |
+| 退休簿归属 | `Request()` 在 `AlreadyPending` 时补登记 owner；`PendingContextMatches()` 核对 owner，拒绝跨 owner 冒名 |
+
+### 3.5.2 验证
+
+```text
+TestResourceHolderRights    544 项全部通过（新增 H21 去重、H22 发行前拒绝）
+TestBufferC03Evidence       2388 项全部通过（新增 G5 门指针恒定）
+TestBufferCloseGate         通过（新增 G1-h 预检门；G1-g 改为零副作用）
+TestSubmissionTracker       通过（权威阶段次序更新为 Q>I>T>C>N>X）
+TestAppFrameworkClose       通过（P1/P3/P4，含预检门）
+TestResourceRetirementDrain / TestResourceRetireBook / TestUseEvidenceCore /
+TestBufferLifecycleRepair / TestBufferLifecycleAdmission /
+TestBufferHandleLifecycle / TestProductionRetireWiring / TestDeferredDrainWiring /
+TestGeometryRetirement / TestRetirementCredentialClock / TestResourceUseEvidence /
+TestFrameSubmission / TestSubmissionEvidenceChain  全部通过
+```
+
+### 3.5.3 本轮仍不覆盖
+
+- 真实设备丢失路径（无硬件夹具）；只用伪造钩子覆盖状态机分支。
+- 真实 GPU 上的命令缓冲跨关闭存活与 `DrainUseIndex` 早于退休的端到端时序。
+- 台账容量耗尽后的「逐条身份」恢复：溢出只保留按 owner 的计数与全局未知计数，
+  不保留逐条 handle/serial；该情形按未收敛处理（阻塞/非成功报告）。
+- 跨线程注册表析构与拥有者线程同时改槽表的压力测试。
+
+## 3.6 第六轮审查修复（2026-12-11）
+
+### 3.6.1 改动
+
+| 领域 | 内容 |
+|---|---|
+| 预检语义 | 新增非终态 `DeviceCloseStatus::GatePrepared`；预检不再伪装成 `Closed` |
+| 静默事实 | 预检完成后完整关闭**仍执行** `Quiesce`；`use_index_gate_drained` 与 `quiesce_proven` 分开报告 |
+| 录制准入 | `Begin` 每次取短期准入租约（覆盖驱动调用与状态发布），长期引脚只保寿命；已有引脚不再绕过封门 |
+| 管理证据访问 | `AcquireUseIndexForRetirement()` / `AcquireBufferUseIndexForRetirement()`：关门后仍可闭入/查询/遗忘，计入在飞访问 |
+| 证据降级 | `Unindexed` 仅限「从未接线」；设备存在但取不到索引 ⇒ `Unknown`，不得静默退休 |
+| 控制块析构 | `CloseQueryAdmissionAndWait(0)` 失败时记错并保留索引，不把「关不上」当「已关上」 |
+| 预留所有权 | 非最后份额归还释放自身预留；最后份额的预留随责任转移给退休簿，完成时归还、簿亡由台账消费 |
+| owner 事务化 | `Request` 先校验 `user`/owner 再绑定；新增 `ContextConflict`，冲突不改字段、不转移预留 |
+| 查询可见性 | `PendingAll`/`SnapshotFor` 返回显式成功或不可判定；台账注册失败置全局不完整事实 |
+
+### 3.6.2 验证
+
+```text
+TestResourceHolderRights    568 项全部通过（新增 H23 预留不累积、H24 owner 冲突、
+                                          H25 查询失败可见）
+TestBufferC03Evidence       2394 项全部通过（新增 G6 关门后管理访问）
+TestBufferCloseGate         65 项全部通过（G1-h 预检非终态、G1-i 预检后仍静默）
+TestBufferHandleLifecycle   887 项全部通过（BO-40 准入 + 引脚双入口）
+```
+
+### 3.6.3 本轮仍不覆盖
+
+- 真实 GPU 上「预检 → 完整关闭」的端到端静默时序；用伪造钩子覆盖状态机分支。
+- 真实设备丢失；命令缓冲在真实驱动上的跨关闭存活。
+- 台账注册失败路径只在代码层 fail-closed，未做进程级注入。
+
 
 
 ## 4. 未覆盖 / 不在本阶段
@@ -280,9 +354,10 @@ TestSubmissionTracker      通过
 
 1. 命令单元 `Begin` 时必须能取得设备用途索引租约；设备关闭后 `Begin` 返回
    false（fail-closed），不得强行录制。
-2. 设备关闭要求所有命令缓冲在 `DrainUseIndex` 阶段前释放租约；未排空时返回
-   可重试 `Blocked` 并保留索引/tracker/全部依赖，调用方可幂等重试。宿主必须在
-   资源退休（`RetireResources`）时销毁或重置持有租约的命令缓冲，否则关闭无法推进。
+2. 设备关闭的 `DrainUseIndex` 只等待**准入租约**与在飞查询；内部持有者（命令
+   单元使用集合）用寿命引脚保活索引，不再阻塞关闭。未排空时返回可重试
+   `Blocked`，且此时没有任何资源被退休、没有域被清，依赖/tracker/VkDevice
+   全部保留，调用方可幂等重试。
 3. 用途登记被闭入或索引失败时，命令单元会拒绝后续 dispatch/draw；调用方不得
    忽略 `FrameDiag`。
 4. 跨线程析构份额走发行时预留的交接格子；拥有者线程必须显式 `DrainOrphans()`
@@ -295,11 +370,16 @@ TestSubmissionTracker      通过
 5. 未经 `Close()` 的 `VulkanDevice` 析构在索引仍有 acquire 窗口/访问租约时
    **不会**拆除任何对象（依赖、tracker、VkDevice、`VulkanDevAttr` 全部保留），
    但包装器已析构 ⇒ 必须摘除设备表；被保留的 `attr` 后续 `CloseVkObjects`
-   会跳过命令池 `UntrackObject`。宿主的正确做法是修复关闭路径，而不是依赖
-   析构兜底。
-6. `DrainUseIndex` 失败返回的 `Blocked` 只保证「不再进一步销毁、重试不重复
-   退休」：若报告带 `resources_retired`/`domains_closed`，说明退休/清域已在
-   本次关闭中完成，调用方不得据此重新释放同一批资源。
+   会跳过命令池 `UntrackObject`。**没有**访问者时，析构兜底会真正执行一次拆除
+   （不再只归还寿命引用而让整组泄漏）。宿主的正确做法是修复关闭路径，而不是
+   依赖析构兜底。
+6. `DrainUseIndex` 现在位于 `RetireResources` / `CloseDomains` **之前**：失败
+   返回的 `Blocked` 是**零副作用**的（没有资源被退休、没有域被清、依赖未拆）。
+   宿主应在退休资源前调用 `VulkanDevice::PrepareCloseGate()`；完整 `Close()`
+   随后跳过重复静默/排空。
 7. 丢失设备上依赖拆除失败返回 `DeviceLostLeaked`：整组上下文保留，
    `DestroyDeviceOnLost` 不会被调用，且 `IsTerminalSuccess()` 为假。调用方不得
    把它当成已释放；也不得继续按正常关闭流程使用该上下文。
+8. 台账**不是**退休：`DrainAllRegisteredOrphanLedgers()` 只报告不消费；存在
+   残留时关闭报告为非终态成功。`DrainFor(owner)` 仅用于测试与显式进程收尾，
+   生产关闭路径不得用它冒充「已清理」。

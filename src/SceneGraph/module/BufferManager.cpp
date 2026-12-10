@@ -8,6 +8,10 @@ namespace hgl::graph{
 
 GRAPH_MODULE_CONSTRUCT(BufferManager)
 {
+    // 创建边界：设备仍存活。取得属性寿命令牌后，本模块后续读取用途索引门
+    // 不再依赖「设备恰好还没删属性」。
+    if (VulkanDevice *dev = GetDevice())
+        dev_attr_lifetime = VulkanDevAttrAccess(dev->GetDevAttr());
 }
 
 VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *data, BufferAllocPolicy policy, SharingMode sharing_mode, const std::source_location &loc)
@@ -220,7 +224,9 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
     if (self->InspectPayload(handle, BufferKind::Unknown, &payload) != PayloadCheck::Ok)
         payload = nullptr;
 
-    ResourceUseIndexAccess index_access = self->AcquireBufferUseIndex();
+    // 退休侧必须使用**管理侧证据访问**：外部准入关闭后仍需能闭入/查询/遗忘，
+    // 否则「关掉了门」会被误读成「没有用途证据」。
+    ResourceUseIndexAccess index_access = self->AcquireBufferUseIndexForRetirement();
     ResourceUseIndex *const index = index_access.Get();
     const ResourceIdentity identity = payload ? payload->GetResourceIdentity() : ResourceIdentity();
 
@@ -231,12 +237,15 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
         return BufferLifecycleExecute::Waiting;
 
     UseIndexReport evidence;
-    UseIndexVerdict verdict = UseIndexVerdict::Unindexed;
 
-    if (index && IsUsableResourceIdentity(identity))
-        verdict = index->Query(identity, evidence);
-    else if (index)
-        verdict = UseIndexVerdict::Unknown;
+    // `Unindexed` 只表示「从未接线」（无设备且无注入索引）。设备/管理入口存在
+    // 但取不到索引 ⇒ 证据不可判定，必须 `Unknown`，静默路径不得据此放行。
+    UseIndexVerdict verdict = self->HasUseIndexWiring() ? UseIndexVerdict::Unknown
+                                                       : UseIndexVerdict::Unindexed;
+
+    if (index)
+        verdict = IsUsableResourceIdentity(identity) ? index->Query(identity, evidence)
+                                                     : UseIndexVerdict::Unknown;
 
     // 身份已不在表中（无载荷/错代）：不需要用途推理，交给环按 stale 处理。
     if (!payload)
@@ -318,9 +327,28 @@ ResourceUseIndexAccess BufferManager::AcquireBufferUseIndex() const
 
     // 生产：索引随设备实例，命令单元 Begin 时绑定同一个指针。调用方持有租约
     // 期间索引所有者不得析构；租约为空表示设备关闭或不可用。
-    VulkanDevAttr *attr = GetDevAttr();
+    //
+    // 走构造时取得的寿命令牌，而不是现取 `GetDevAttr()` 裸指针：后者在「读到
+    // 指针」与「加寿命引用」之间存在设备关闭的窗口，令牌把那一段窗口一并覆盖。
+    return dev_attr_lifetime ? dev_attr_lifetime->AcquireUseIndex()
+                             : ResourceUseIndexAccess();
+}
 
-    return attr ? attr->AcquireUseIndex() : ResourceUseIndexAccess();
+ResourceUseIndexAccess BufferManager::AcquireBufferUseIndexForRetirement() const
+{
+    if (buffer_use_index)
+        return ResourceUseIndexAccess(buffer_use_index);
+
+    // 管理侧证据访问：不受外部准入 `closing` 限制。退休必须能在关门之后
+    // 继续闭入/查询/遗忘，否则「关掉了门」会被误读成「没有在飞用途」。
+    // 它仍计入索引的在飞访问，最终销毁控制块前必须全部归还。
+    return dev_attr_lifetime ? dev_attr_lifetime->AcquireUseIndexForRetirement()
+                             : ResourceUseIndexAccess();
+}
+
+bool BufferManager::HasUseIndexWiring() const
+{
+    return buffer_use_index != nullptr || static_cast<bool>(dev_attr_lifetime);
 }
 
 bool BufferManager::DeclareFullUseCoverage(BufferHandle handle, const char *reason)
@@ -353,7 +381,8 @@ bool BufferManager::CloseUseAdmission(BufferHandle handle)
     if (!buffer_slots || !handle.IsValid())
         return true;
 
-    ResourceUseIndexAccess index_access = AcquireBufferUseIndex();
+    // 闭入是退休流程的一部分：外部准入关闭后仍必须能用管理侧证据访问完成。
+    ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
     ResourceUseIndex *const index = index_access.Get();
 
     if (!index)
@@ -389,11 +418,11 @@ UseIndexVerdict BufferManager::QueryBufferUseEvidence(BufferHandle handle, UseIn
     if (!payload->HasObjectIdentity())
         return UseIndexVerdict::Unknown;
 
-    ResourceUseIndexAccess index_access = AcquireBufferUseIndex();
+    ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
     ResourceUseIndex *index = index_access.Get();
 
     if (!index)
-        return UseIndexVerdict::Unindexed;
+        return HasUseIndexWiring() ? UseIndexVerdict::Unknown : UseIndexVerdict::Unindexed;
 
     return index->Query(payload->GetResourceIdentity(), out);
 }

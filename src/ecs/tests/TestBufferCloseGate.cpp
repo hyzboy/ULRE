@@ -185,18 +185,24 @@ namespace
         bool drain_fail = false;
         bool retire_fail = false;
         bool drain_done = false;
+        bool gate_done_state = false;
         bool dependents_destroyed = false;
         bool device_destroyed = false;
         int  drain_calls = 0;
         int  dependents_calls = 0;
+        int  retire_calls = 0;
+        int  quiesce_calls = 0;
 
         bool StopAdmissions     (DeviceCloseReport &) override { return true; }
         bool StopProducers      (DeviceCloseReport &) override { return true; }
         bool ResolveRecorded    (DeviceCloseReport &) override { return true; }
         bool DrainSubmitted     (const DeviceClosePolicy &,DeviceCloseReport &) override { return true; }
-        bool Quiesce            (DeviceCloseReport &) override { return true; }
+        bool Quiesce            (DeviceCloseReport &) override { ++quiesce_calls; return true; }
+        bool GateAlreadyDrained () const override { return gate_done_state; }
         bool RetireResources    (DeviceCloseReport &io) override
         {
+            ++retire_calls;
+
             if(!retire_fail)
                 return true;
 
@@ -272,8 +278,8 @@ namespace
         Check(hooks.drain_calls == 2, "G1-e 每次 Close 都必须重新检查索引");
     }
 
-    // ── G1-g：索引排空失败前已完成的退休/清域必须如实报告，重试不得重复 ──
-    void TestDrainBlockedAfterRetirementReportsProgress()
+    // ── G1-g：排空失败必须发生在任何退休/清域之前（零副作用）───────────────
+    void TestDrainBlockedBeforeRetirementHasNoSideEffects()
     {
         FakeCloseHooks hooks;
         DeviceClosePolicy policy;
@@ -283,20 +289,91 @@ namespace
 
         Check(RunDeviceCloseStateMachine(hooks,policy,report) == DeviceCloseStatus::Blocked,
               "G1-g 前置：索引未排空必须 Blocked");
-        Check(report.resources_retired && report.domains_closed,
-              "G1-g Blocked 必须如实报告已完成的退休/清域，而不是声称零副作用");
-        Check(report.reason.Contains("post-quiesce retire/domain already complete"),
-              "G1-g 原因必须说明重试不会重复退休");
+        Check(!report.resources_retired && !report.domains_closed,
+              "G1-g 排空失败前不得退休资源或清域");
+        Check(hooks.retire_calls == 0,
+              "G1-g RetireResources 一次都不得被调用");
         Check(!report.dependents_destroyed && !hooks.dependents_destroyed,
-              "G1-g Blocked 仍不得拆除依赖");
+              "G1-g Blocked 不得拆除依赖");
 
         hooks.drain_fail = false;
 
         Check(RunDeviceCloseStateMachine(hooks,policy,report) == DeviceCloseStatus::Closed,
               "G1-g 租约释放后重试必须成功");
         Check(report.resources_retired && report.domains_closed,
-              "G1-g 重试仍必须保留前序阶段事实");
+              "G1-g 重试后退休/清域必须完成");
+        Check(hooks.retire_calls == 1, "G1-g 资源只能退休一次");
         Check(hooks.dependents_calls == 1, "G1-g 依赖只能销毁一次");
+    }
+
+    // ── G1-h：预检门只排空 CPU 访问者，不退休/不清域/不拆依赖 ──────────────
+    void TestPrepareGateOnlyDrainsUseIndex()
+    {
+        FakeCloseHooks hooks;
+        DeviceClosePolicy policy;
+        DeviceCloseReport report;
+
+        policy.prepare_gate_only = true;
+
+        Check(RunDeviceCloseStateMachine(hooks,policy,report) == DeviceCloseStatus::GatePrepared,
+              "G1-h 预检门成功必须报告 GatePrepared（非终态）");
+        Check(!report.IsTerminalSuccess(),
+              "G1-h 预检门不得被当成设备已关闭");
+        Check(report.quiesce_proven == false,
+              "G1-h 预检不得声称已通过 GPU 静默点");
+        Check(report.use_index_gate_drained,
+              "G1-h 必须标记索引门已完成");
+        Check(hooks.drain_done, "G1-h 必须真的排空索引");
+        Check(hooks.retire_calls == 0 && hooks.dependents_calls == 0 && !hooks.device_destroyed,
+              "G1-h 预检门不得退休、拆依赖或拆设备");
+        Check(!report.resources_retired && !report.domains_closed,
+              "G1-h 预检门不得标记资源/域已完成");
+
+        // 预检门失败同样必须零副作用。
+        FakeCloseHooks failing;
+        DeviceCloseReport blocked;
+        failing.drain_fail = true;
+
+        Check(RunDeviceCloseStateMachine(failing,policy,blocked) == DeviceCloseStatus::Blocked,
+              "G1-h 预检门排空失败必须 Blocked");
+        Check(failing.retire_calls == 0 && failing.dependents_calls == 0,
+              "G1-h 预检门失败不得产生任何销毁副作用");
+    }
+
+    // ── G1-i：预检完成后的完整关闭仍必须真实静默，且只跳过索引排空 ──────────
+    void TestFullCloseStillQuiescesAfterPreparedGate()
+    {
+        FakeCloseHooks hooks;
+        DeviceClosePolicy preflight;
+        DeviceCloseReport prepared;
+
+        preflight.prepare_gate_only = true;
+
+        Check(RunDeviceCloseStateMachine(hooks, preflight, prepared) ==
+                  DeviceCloseStatus::GatePrepared,
+              "G1-i 前置：预检门必须报告 GatePrepared");
+        Check(hooks.quiesce_calls == 0, "G1-i 预检不得进入 GPU 静默点");
+
+        // 同一设备上的完整关闭：静默必须真实发生，索引排空不重复。
+        const int drain_calls_before = hooks.drain_calls;
+
+        hooks.gate_done_state = true;
+
+        DeviceClosePolicy full;
+        DeviceCloseReport closed;
+
+        Check(RunDeviceCloseStateMachine(hooks, full, closed) == DeviceCloseStatus::Closed,
+              "G1-i 预检之后完整关闭必须成功");
+        Check(hooks.quiesce_calls == 1,
+              "G1-i 完整关闭必须执行一次真实静默（预检不能代替）");
+        Check(closed.quiesce_proven,
+              "G1-i 报告必须带上独立的静默事实");
+        Check(closed.use_index_gate_drained,
+              "G1-i 报告必须保留索引门已完成的事实");
+        Check(hooks.drain_calls == drain_calls_before,
+              "G1-i 预检已排空时不得重复排空索引");
+        Check(hooks.retire_calls == 1 && hooks.dependents_calls == 1,
+              "G1-i 退休与拆依赖各一次");
     }
 
     // ── G1-f：其它 post-quiesce 阶段失败仍必须是 Error（语义不得放宽）──────
@@ -357,7 +434,9 @@ int main()
     TestDiscardThenCloseSucceeds();
     TestPendingCredentialBookBlocksClose();
     TestUseIndexDrainBlocksBeforeDependents();
-    TestDrainBlockedAfterRetirementReportsProgress();
+    TestDrainBlockedBeforeRetirementHasNoSideEffects();
+    TestPrepareGateOnlyDrainsUseIndex();
+    TestFullCloseStillQuiescesAfterPreparedGate();
     TestNonIndexPostQuiesceFailureStaysError();
 
     if (g_failed != 0)

@@ -68,6 +68,15 @@ private:
     /// 测试/无设备注入的用途索引（**非拥有**）。为空时从设备属性取生产索引。
     ResourceUseIndex *buffer_use_index = nullptr;
 
+    /**
+     * 设备属性的寿命令牌：模块在构造时（设备仍存活）取得。
+     *
+     * 用途索引的访问入口原先每次现取 `GetDevAttr()` 裸指针再加引用：设备在
+     * 「取指针」与「加引用」之间关闭时，那段窗口没有任何寿命保证。持有令牌后，
+     * `AcquireUseIndex()` 读到的控制块指针在整个模块寿命内都有效。
+     */
+    mutable VulkanDevAttrAccess dev_attr_lifetime;
+
     /// 测试专用：替代设备级静默事实位（生产始终读 `VulkanDevice::IsQuiesceProven()`）。
     bool quiesce_proven_for_testing = false;
     bool quiesce_override_active    = false;
@@ -190,6 +199,17 @@ public: //Release
      * 保守等待。调用方不得跨调用保存 `Get()` 返回的指针。
      */
     ResourceUseIndexAccess AcquireBufferUseIndex() const;
+
+    /**
+     * 管理侧证据访问（退休专用）。
+     *
+     * 与 `AcquireBufferUseIndex` 的区别：外部准入关闭后仍可用，用于身份闭入、
+     * 查询与 `Forget`。仍计入索引在飞访问，控制块销毁前必须归还。
+     */
+    ResourceUseIndexAccess AcquireBufferUseIndexForRetirement() const;
+
+    /// 本模块是否接过用途索引（设备或注入）。未接线才允许 `Unindexed`。
+    bool HasUseIndexWiring() const;
 
     /**
      * 声明该缓冲的全部用途都经过用途登记（覆盖完整）。

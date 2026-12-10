@@ -2024,7 +2024,7 @@ static int ScenarioCloseHappyPath()
         return 395;
     if(!Check(report.attempts==1u,"首次退休尝试即成功"))
         return 396;
-    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>T>C>I>N>X>"),"阶段次序必须严格等于权威次序"))
+    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>I>T>C>N>X>"),"阶段次序必须严格等于权威次序"))
         return 397;
     if(!Check(hooks.quiesce==1u && hooks.retire==1u && hooks.destroy_dependents==1u
               && hooks.destroy_device==1u,"每阶段恰好执行一次，不得重复"))
@@ -2101,7 +2101,7 @@ static int ScenarioCloseBlockedAndRetry()
             return 414;
         if(!Check(report.attempts==2u && hooks.drain==2u,"成功时的尝试数应为 2"))
             return 415;
-        if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>D>S>Q>T>C>I>N>X>"),"重试后次序仍严格"))
+        if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>D>S>Q>I>T>C>N>X>"),"重试后次序仍严格"))
             return 416;
     }
 
@@ -3036,10 +3036,10 @@ static int ScenarioContributorCloseContract()
     return 0;
 }
 
-/* 25e：索引排空失败后重试 —— 已退休贡献者不得被再次退休，依赖只拆一次。
+/* 25e：索引排空失败后重试 —— 退休一次都没发生，重试才退休且只退休一次。
  *
- * 这是「DrainUseIndex 位于退休之后」的判别点：Blocked 之前退休/清域已经发生，
- * 重试必须证明不会重复副作用，且报告如实保留前序阶段事实。 */
+ * 这是「DrainUseIndex 位于退休之前」的判别点：Blocked 时零副作用（没有贡献者
+ * 被退休、没有域被清），重试推进后依赖与设备各拆除一次。 */
 static int ScenarioDrainRetryDoesNotRepeatRetirement()
 {
     DeviceClosePolicy policy;
@@ -3059,10 +3059,10 @@ static int ScenarioDrainRetryDoesNotRepeatRetirement()
     if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Blocked,
               "索引未排空必须 Blocked"))
         return 632;
-    if(!Check(tree.retire_calls==1u,"第一次推进必须退休一次"))
+    if(!Check(tree.retire_calls==0u,"排空失败前不得退休任何贡献者"))
         return 633;
-    if(!Check(report.resources_retired && report.domains_closed,
-              "Blocked 必须如实报告已完成退休/清域"))
+    if(!Check(!report.resources_retired && !report.domains_closed,
+              "Blocked 不得报告已退休/已清域（零副作用）"))
         return 634;
     if(!Check(hooks.destroy_dependents==0u && hooks.destroy_device==0u,
               "Blocked 时不得拆除依赖或设备"))
@@ -3684,7 +3684,7 @@ static int ScenarioCloseDomainStageOrder()
     if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Closed,
               "干净场景必须关闭成功"))
         return 600;
-    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>T>C>I>N>X>"),"清域与索引排空必须插在回收与销毁依赖之间"))
+    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>I>T>C>N>X>"),"清域与索引排空必须插在回收与销毁依赖之间"))
         return 601;
     if(!Check(hooks.close_domains==1u,"清域一次调用一次"))
         return 601;

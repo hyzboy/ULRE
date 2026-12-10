@@ -131,6 +131,20 @@ namespace hgl
         // ── 幂等：整棵树拆完才算终态；只重放到设备终态时仍要继续拆宿主对象 ──
         if (close_attempted_ && host_trees_destroyed_ && close_report_.IsTerminalSuccess())
         {
+            // 关闭之后才析构的份额仍会写进长寿命台账。缓存报告不能因此永久
+            // 声称干净：重放时再对账一次，发现残留或无法判定就降级为非成功。
+            uint32 late_residue = 0;
+            const bool late_ok = DrainAllRegisteredOrphanLedgers(late_residue);
+
+            if (!late_ok || late_residue != 0)
+            {
+                close_report_.status = DeviceCloseStatus::Error;
+                close_report_.reason = late_ok
+                    ? (AnsiString("late unfulfilled share responsibility: ") +
+                       AnsiString::numberOf(late_residue))
+                    : AnsiString("late orphan ledger query unavailable; responsibility not decidable");
+            }
+
             GLogVerbose(u8"[AppFramework] 已关闭，重放缓存报告：%s",
                         close_report_.ToString().c_str());
             return close_report_;
@@ -193,6 +207,19 @@ namespace hgl
 
         if (graphics_context)
             graphics_context->StopAsyncProducers();
+
+        // ── 预检门：在任何资源退休 / 清域 / 拆依赖发生之前排空 CPU 访问者。
+        // 失败 ⇒ 本方法立即返回，资源、域与依赖树一个都没动（真正可重试的
+        // Blocked）。成功后完整设备关闭会跳过重复静默。
+        if (device)
+        {
+            report.stage = DeviceCloseStage::DrainUseIndex;
+            const DeviceCloseReport gate_report = device->PrepareCloseGate(policy);
+
+            // 预检门只证明 CPU 访问者已排空：它不是终态，也不代表设备已静默。
+            if (gate_report.status != DeviceCloseStatus::GatePrepared)
+                return retain_and_report(gate_report, "VulkanDevice.PrepareCloseGate");
+        }
 
         // ── 阶段 RetireResources（宿主驱动次序）：先 ECS，后 GraphicsContext。
         // ECSContext 借 GraphicsContext 的 BufferManager 与资产树，必须先于它退休。
@@ -263,14 +290,22 @@ namespace hgl
 
         SAFE_CLEAR(inst);
 
-        // 宿主收尾：遍历所有 Tag 的份额责任台账，把「注册表/退休簿都已消亡、
-        // 责任再也不可能被履行」的记录逐条报告后清空。这是封口后晚到份额的
-        // 最终消费者 —— 没有它，责任只进不出，也无法与「已退休」区分。
-        const uint32 orphan_residue = DrainAllRegisteredOrphanLedgers();
+        // 宿主收尾：遍历所有 Tag 的份额责任台账，**只报告**仍然未履行的责任。
+        // 台账记录不在这里清空：清空会把「没人履行」变成「看起来干净」，也会让
+        // 之后晚到的责任重新变成只进不出。台账是长寿命承接者，不是日志缓冲。
+        uint32 orphan_residue = 0;
+        const bool orphan_query_ok = DrainAllRegisteredOrphanLedgers(orphan_residue);
 
-        if (orphan_residue != 0)
-            GLogError(u8"[AppFramework] 收尾消费 %u 条未履行的份额责任（资源未退休，"
+        if (!orphan_query_ok)
+        {
+            GLogError(u8"[AppFramework] 收尾时孤儿台账无法完整查询：责任状态不可判定，"
+                      u8"不得据此宣称干净");
+        }
+        else if (orphan_residue != 0)
+        {
+            GLogError(u8"[AppFramework] 收尾发现 %u 条未履行的份额责任（资源未退休，"
                       u8"仅已逐条上报；不得据此宣称干净）", orphan_residue);
+        }
 
         // 终态报告以设备仲裁结果为准（携带 status/device_lost/各类残留计数）；
         // 本就没有设备时沿用宿主报告（ECS/GC 空树路径给出的终态）。
@@ -283,6 +318,17 @@ namespace hgl
             if (report.reason.IsEmpty())
                 report.reason = AnsiString("no vulkan device to arbitrate");
             close_report_ = report;
+        }
+
+        // 未履行的责任优先于设备仲裁结果：关闭不得报告终态成功，即使设备侧
+        // 各阶段都已推进完成。查询不可判定同样不得报告干净。
+        if (!orphan_query_ok || orphan_residue != 0)
+        {
+            close_report_.status = DeviceCloseStatus::Error;
+            close_report_.reason = orphan_query_ok
+                ? (AnsiString("unfulfilled share responsibility: ") +
+                   AnsiString::numberOf(orphan_residue))
+                : AnsiString("orphan ledger query unavailable; responsibility not decidable");
         }
 
         close_report_.stage = DeviceCloseStage::DestroyDevice;

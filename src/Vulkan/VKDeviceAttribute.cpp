@@ -89,7 +89,20 @@ void VulkanDevAttr::ReleaseLifetime() const noexcept
 
 ResourceUseIndexAccess VulkanDevAttr::AcquireUseIndex() const noexcept
 {
+    // 控制块指针在本对象寿命内**恒定**：所有者引用只在本对象析构时归还。
+    // 因此这里读到的一定是有效控制块；关闭后 `Acquire()` 自己返回空租约。
     return use_index_control ? use_index_control->Acquire() : ResourceUseIndexAccess();
+}
+
+ResourceUseIndexPin VulkanDevAttr::PinUseIndex(const bool require_open) const noexcept
+{
+    return use_index_control ? use_index_control->Pin(require_open) : ResourceUseIndexPin();
+}
+
+ResourceUseIndexAccess VulkanDevAttr::AcquireUseIndexForRetirement() const noexcept
+{
+    return use_index_control ? use_index_control->AcquireForRetirement()
+                             : ResourceUseIndexAccess();
 }
 
 void VulkanDevAttr::SetUseIndexAcquireBarrierForTesting(void (*fn)(void *),void *user) noexcept
@@ -222,21 +235,20 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
             GLogInfo(u8"设备销毁时 %u 个提交环已注销，记录/fence 由追踪器保活至设备销毁（非泄漏）",ring_verdict.kept_alive);
         }
 
-        delete submission_tracker;
-        submission_tracker=nullptr;
-    }
-
-    if(use_index_control)
-    {
-        // 索引与门由控制块持有：已排空时可随控制块一起销毁，仍在飞则由
-        // 最后一个租约归还时销毁。这里绝不再单独 delete 索引 —— 那正是让
-        // 门与索引寿命分离、访问者踩到已析构锁的来源。
-        if(use_index_drained)
+        // 追踪器可能被其它线程读取（`VulkanDevAttr::WithTracker`）：销毁必须与
+        // 那些读取互斥，不能只依赖「命令单元一定先于设备拆除」的约定。
         {
-            use_index_control->ReleaseOwner();
-            use_index_control=nullptr;
+            hgl::MutexLock guard(&context_lock);
+            delete submission_tracker;
+            submission_tracker=nullptr;
         }
     }
+
+    // 控制块的所有者引用**不在这里**归还：只有属性对象析构时才归还。原因是
+    // 调用方先读 `use_index_control` 指针、之后才进入控制块的门；若这里把指针
+    // 置空并释放所有者引用，读到旧指针的线程会踩到已销毁的门与索引。指针在
+    // 本对象寿命内恒定后，关闭只是让 `Acquire()`/`Pin()` 返回空值。
+    // 索引对象本身由寿命引用保活到最后一个访问租约/引脚归还。
 
 #ifdef _DEBUG
     if(debug_utils)

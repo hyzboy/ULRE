@@ -9,6 +9,7 @@ const char * DeviceCloseStatusName(DeviceCloseStatus status)
     switch(status)
     {
     case DeviceCloseStatus::Closed:               return "Closed";
+    case DeviceCloseStatus::GatePrepared:         return "GatePrepared";
     case DeviceCloseStatus::Blocked:              return "Blocked";
     case DeviceCloseStatus::DeviceLostFinalized:  return "DeviceLostFinalized";
     case DeviceCloseStatus::DeviceLostLeaked:     return "DeviceLostLeaked";
@@ -211,7 +212,7 @@ namespace
     DeviceCloseStatus FailStage(IDeviceCloseHooks &hooks,const DeviceClosePolicy &policy,
                                 DeviceCloseReport &report,bool blocked_allowed)
     {
-        if(policy.finalize_on_device_lost && hooks.IsDeviceLost())
+        if(policy.finalize_on_device_lost && !policy.prepare_gate_only && hooks.IsDeviceLost())
             return FinalizeDeviceLost(hooks,policy,report);
 
         if(hooks.IsDeviceLost())
@@ -357,6 +358,30 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
     report.resource_blockage = ResourceCloseBlockage();
     report.use_index_leases = 0u;
     report.use_index_in_flight = 0u;
+    report.use_index_gate_drained = false;
+    report.quiesce_proven = false;
+
+    /* ── 预检门：只做 CPU 访问排空 ─────────────────────────────────────── */
+    // 宿主必须在退休资源、清域、拆依赖之前调用它。这里刻意**不**跑静默、
+    // 不跑提交排空、不跑资源占用闸：那些闸门的证据（借用/录制）有一部分正是
+    // 由后续退休释放的，放进预检会形成「等退休 → 退休等闸门」的循环。
+    // 预检只回答一件事：还有没有 CPU 访问者停留在用途索引里。
+    if(policy.prepare_gate_only)
+    {
+        report.stage = DeviceCloseStage::DrainUseIndex;
+
+        if(!hooks.DrainUseIndex(policy,report))
+        {
+            EnsureReason(report,DeviceCloseStageName(report.stage));
+            return FailStage(hooks,policy,report,true);
+        }
+
+        report.use_index_gate_drained = true;
+        report.status = DeviceCloseStatus::GatePrepared;
+        if(report.reason.IsEmpty())
+            report.reason = "gate prepared: use-index drained; device not quiesced, nothing retired or destroyed";
+        return report.status;
+    }
 
     /* ── StopAdmissions ─────────────────────────────────────────────── */
     report.stage = DeviceCloseStage::StopAdmissions;
@@ -392,7 +417,7 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
         report.attempts = a+1u;
         hooks.SampleResidual(report);
 
-        if(policy.finalize_on_device_lost && hooks.IsDeviceLost())
+        if(policy.finalize_on_device_lost && !policy.prepare_gate_only && hooks.IsDeviceLost())
             return FinalizeDeviceLost(hooks,policy,report);
 
         if(hooks.DrainSubmitted(policy,report))
@@ -422,7 +447,7 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
 
     if(tracker_blocks || resource_blocks)
     {
-        if(policy.finalize_on_device_lost && hooks.IsDeviceLost())
+        if(policy.finalize_on_device_lost && !policy.prepare_gate_only && hooks.IsDeviceLost())
             return FinalizeDeviceLost(hooks,policy,report);
 
         report.status = DeviceCloseStatus::Blocked;
@@ -460,10 +485,14 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
     }
 
     /* ── Quiesce（唯一设备级静默点，进入即不可中断）───────────────────── */
+    // 预检门**不能**代替静默：`use_index_gate_drained` 只说明 CPU 访问者已
+    // 排空，与 GPU 完成证明是两件事。预检完成时只跳过索引排空这一步。
+    const bool gate_done = hooks.GateAlreadyDrained();
+
     if(hooks.IsDeviceLost())
     {
         // 已丢失就不进静默点：`vkDeviceWaitIdle` 在丢失设备上的返回时机不是规范保证。
-        if(policy.finalize_on_device_lost)
+        if(policy.finalize_on_device_lost && !policy.prepare_gate_only)
             return FinalizeDeviceLost(hooks,policy,report);
 
         report.device_lost = true;
@@ -478,6 +507,30 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
     {
         EnsureReason(report,DeviceCloseStageName(report.stage));
         return FailStage(hooks,policy,report,false);
+    }
+
+    report.quiesce_proven = true;
+
+    if(gate_done)
+    {
+        // 同一设备上预检门已经排空过 CPU 访问者：不重复排空，但静默仍必须
+        // 真实发生（上面刚做）。报告如实保留两道事实互相独立。
+        report.use_index_gate_drained = true;
+    }
+    else
+    {
+        /* ── DrainUseIndex（唯一可重试的 post-quiesce 阻塞点）───────────── */
+        // 必须在 RetireResources / CloseDomains **之前**：这两阶段会退休资源、
+        // 摘除贡献者，而仍在索引里的 CPU 访问者可能依赖它们。放在前面，失败时
+        // 一个资源都没退休、一个域都没清。
+        report.stage = DeviceCloseStage::DrainUseIndex;
+        if(!hooks.DrainUseIndex(policy,report))
+        {
+            EnsureReason(report,DeviceCloseStageName(report.stage));
+            return FailStage(hooks,policy,report,true);
+        }
+
+        report.use_index_gate_drained = true;
     }
 
     /* ── RetireResources ────────────────────────────────────────────── */
@@ -499,21 +552,6 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
         return FailStage(hooks,policy,report,false);
     }
     report.domains_closed = true;
-
-    /* ── DrainUseIndex（唯一可重试的 post-quiesce 阻塞点）───────────── */
-    report.stage = DeviceCloseStage::DrainUseIndex;
-    if(!hooks.DrainUseIndex(policy,report))
-    {
-        EnsureReason(report,DeviceCloseStageName(report.stage));
-
-        // 前序退休/清域可能已经成功：Blocked 只保证「不再进一步销毁、重试不会
-        // 重复退休」，不保证本次调用零副作用。报告必须如实说明。
-        if(report.resources_retired || report.domains_closed)
-            report.reason = report.reason +
-                "; post-quiesce retire/domain already complete (retry does not repeat them)";
-
-        return FailStage(hooks,policy,report,true);
-    }
 
     /* ── DestroyDependents ──────────────────────────────────────────── */
     report.stage = DeviceCloseStage::DestroyDependents;

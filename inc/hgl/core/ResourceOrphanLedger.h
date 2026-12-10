@@ -41,8 +41,9 @@ namespace hgl
         return next.fetch_add(1);
     }
 
-    /// 宿主收尾时调用的台账泵动函数（返回被消费的责任条数）。
-    using OrphanLedgerDrainFn = uint32 (*)(void *user);
+    /// 宿主收尾时调用的台账泵动函数。
+    /// 返回 true 表示本次查询完整；false = 无法判定（不得当成「没有责任」）。
+    using OrphanLedgerDrainFn = bool (*)(void *user, uint32 &residue);
 
     /**
      * 所有 `ResourceHolderOrphanLedger<Tag>` 的进程级索引。
@@ -61,6 +62,8 @@ namespace hgl
 
         mutable hgl::Mutex lock;
         ValueArray<Entry>  entries;
+        /// 有台账未能登记（扩容失败）⇒ 遍历结果不完整，调用方不得判定干净。
+        bool               registration_incomplete = false;
 
     public:
 
@@ -91,18 +94,25 @@ namespace hgl
             }
             catch (...)
             {
-                // 注册失败只影响「进程收尾自动遍历」这一条便利路径；显式
-                // `DrainFor` 仍然可用，且责任本身没有丢失。
+                // 注册失败会让「遍历所有 Tag」漏掉整本台账：这必须作为不可判定
+                // 事实传出去，而不是静默少查一个 Tag 后报告干净。
+                registration_incomplete = true;
             }
         }
 
-        /// 遍历所有已注册台账并逐条记录后清空；返回被消费的责任总数。
-        uint32 DrainAll() noexcept
+        /// 遍历所有已注册台账并逐条**报告**未履行的责任（不消费）。
+        /// @return false = 结果不可判定（注册不完整或快照失败），此时 out 无意义。
+        bool PendingAll(uint32 &out) noexcept
         {
+            out = 0;
+
             ValueArray<Entry> snapshot;
 
             {
                 hgl::MutexLock guard(&lock);
+
+                if (registration_incomplete)
+                    return false;
 
                 try
                 {
@@ -110,21 +120,24 @@ namespace hgl
                 }
                 catch (...)
                 {
-                    return 0;   // 不复制就不消费，责任保留可重试
+                    return false;   // 复制失败不可判定，不得上报 0
                 }
             }
-
-            uint32 total = 0;
 
             for (int i = 0; i < snapshot.GetCount(); ++i)
             {
                 if (!snapshot[i].fn)
                     continue;
 
-                total += snapshot[i].fn(snapshot[i].user);
+                uint32 residue = 0;
+
+                if (!snapshot[i].fn(snapshot[i].user, residue))
+                    return false;
+
+                out += residue;
             }
 
-            return total;
+            return true;
         }
     };
 
@@ -160,9 +173,21 @@ namespace hgl
         }
 
         void Record(const uint64 owner_id, const Handle handle,
-                    const uint64 serial, const uint32 index) noexcept
+                    const uint64 serial, const uint32 index,
+                    const bool consume_reservation = true) noexcept
         {
             hgl::MutexLock guard(&lock);
+
+            // 同一责任可能从两条路径到达（封口扫描与封口后晚到的份额归还各
+            // 记一次）。它们描述的是同一份义务，不是两份：按 owner+handle+serial
+            // 去重，避免把「恰好一次」放大成「两次未履行」。
+            for (int i = 0; i < records.GetCount(); ++i)
+            {
+                if (records[i].owner_id == owner_id &&
+                    records[i].serial == serial &&
+                    records[i].handle == handle)
+                    return;
+            }
 
             if (records.GetCount() >= kMaxRecords)
             {
@@ -178,11 +203,60 @@ namespace hgl
                 item.serial   = serial;
                 item.index    = index;
                 records.Add(item);
+
+                // 该记录占用了随责任转入的一份预留；没有预留的路径不得冒领
+                // 别人的容量（只在确有余额时递减，且由调用方声明）。
+                if (consume_reservation && reserved_records > 0)
+                    --reserved_records;
             }
             catch (...)
             {
                 NoteOverflow(owner_id);
             }
+        }
+
+        /**
+         * 为一条**将来可能产生**的责任预留台账容量。
+         *
+         * 发行份额 / 建立待交接身份之前调用；返回 false 表示台账已满或分配失败，
+         * 调用方必须拒绝发行，而不是先发行再赌「以后还能记下来」。
+         * 预留只是容量保证，不产生记录；`Record` 成功写到新记录时自动消费一份，
+         * 身份若最终无需记录则由 `ReleaseReservation()` 归还。
+         */
+        bool ReserveResponsibility() noexcept
+        {
+            hgl::MutexLock guard(&lock);
+
+            if (records.GetCount() + reserved_records >= kMaxRecords)
+                return false;
+
+            try
+            {
+                records.Reserve(static_cast<int>(records.GetCount() + reserved_records) + 1);
+            }
+            catch (...)
+            {
+                return false;
+            }
+
+            ++reserved_records;
+            return true;
+        }
+
+        /// 归还一份没有用掉的预留（身份最终没有留下责任）。
+        void ReleaseReservation() noexcept
+        {
+            hgl::MutexLock guard(&lock);
+
+            if (reserved_records > 0)
+                --reserved_records;
+        }
+
+        /// 当前预留但尚未落账的责任条数（诊断）。
+        uint32 ReservedCount() const noexcept
+        {
+            hgl::MutexLock guard(&lock);
+            return reserved_records;
         }
 
         /// 尚未被消费的孤儿责任数（含溢出的上界）。
@@ -222,6 +296,17 @@ namespace hgl
         {
             hgl::MutexLock guard(&lock);
             return overflow_unattributed;
+        }
+
+        /**
+         * 测试注入：让下一次快照/报告路径走「无法查询」分支。
+         *
+         * 用来证明「查询失败」不会退化成「责任为零」。生产不得开启。
+         */
+        void SetSnapshotFailureForTesting(const bool on) noexcept
+        {
+            hgl::MutexLock guard(&lock);
+            inject_snapshot_failure = on;
         }
 
         bool HasOverflow() const noexcept
@@ -308,91 +393,146 @@ namespace hgl
         {
             hgl::MutexLock guard(&lock);
 
+            // 事务化：先把要交付的记录复制出来并写给出参，任何一步可能失败时
+            // 台账**一字未改**。此前的顺序先删溢出桶、再整体替换台账，最后才
+            // 写 out —— 出参分配失败会返回 0，却在内部把责任删掉了。
+            ValueArray<OrphanRecord> taken;
+
             try
             {
-                ValueArray<OrphanRecord> keep;
-                ValueArray<OrphanRecord> taken;
-
-                keep.Reserve(records.GetCount());
+                taken.Reserve(static_cast<int>(records.GetCount()));
 
                 for (int i = 0; i < records.GetCount(); ++i)
-                {
-                    const OrphanRecord &rec = records[i];
-
-                    if (rec.owner_id != owner_id)
-                        keep.Add(rec);
-                    else
-                        taken.Add(rec);
-                }
-
-                const int bucket = FindOverflowBucket(owner_id);
-                uint32 overflow_taken = 0;
-
-                if (bucket >= 0)
-                {
-                    overflow_taken = overflow_owners[bucket].count;
-                    RemoveOverflowBucket(bucket);
-                }
-
-                // 先落台账再交身份：即便调用方随后的记录失败，也不会在台账里
-                // 留下「已被消费」的假象而身份却没人看见。
-                records = keep;
+                    if (records[i].owner_id == owner_id)
+                        taken.Add(records[i]);
 
                 if (out)
                     *out = taken;
-
-                return static_cast<uint32>(taken.GetCount()) + overflow_taken;
             }
             catch (...)
             {
                 // 分配失败不消费任何责任；台账原样保留，下一轮可重试。
                 return 0;
             }
+
+            const int bucket = FindOverflowBucket(owner_id);
+            uint32 overflow_taken = 0;
+
+            if (bucket >= 0)
+                overflow_taken = overflow_owners[bucket].count;
+
+            // 以下只做原地删除/移位，不再分配，因此不会在「已交付」之后失败。
+            for (int i = records.GetCount() - 1; i >= 0; --i)
+                if (records[i].owner_id == owner_id)
+                    records.Delete(i, 1);
+
+            if (bucket >= 0)
+                RemoveOverflowBucket(bucket);
+
+            return static_cast<uint32>(taken.GetCount()) + overflow_taken;
         }
 
-        /// 宿主收尾：逐条记录后被消费；返回条数。
-        uint32 DrainAndReport() noexcept
+        /**
+         * 只读快照：枚举某 owner 尚未履行的责任，**不消费**。
+         *
+         * 关闭对账用这个入口：日志/快照不是退休证据，记录必须留在台账里，
+         * 直到责任真的被管理侧履行。
+         *
+         * @return false = 无法完整枚举（分配失败）；调用方按不可判定处理。
+         */
+        bool SnapshotFor(const uint64 owner_id, ValueArray<OrphanRecord> *out = nullptr,
+                         uint32 *count_out = nullptr) const noexcept
         {
-            ValueArray<OrphanRecord> taken;
+            hgl::MutexLock guard(&lock);
+
+            if (inject_snapshot_failure)
+                return false;
+
+            uint32 count = 0;
+
+            try
+            {
+                if (out)
+                {
+                    out->Reserve(static_cast<int>(records.GetCount()));
+
+                    for (int i = 0; i < records.GetCount(); ++i)
+                        if (records[i].owner_id == owner_id)
+                            out->Add(records[i]);
+                }
+
+                for (int i = 0; i < records.GetCount(); ++i)
+                    if (records[i].owner_id == owner_id)
+                        ++count;
+
+                const int bucket = FindOverflowBucket(owner_id);
+
+                if (bucket >= 0)
+                    count += overflow_owners[bucket].count;
+            }
+            catch (...)
+            {
+                // 枚举失败不可判定：不得把「查不到」返回成 0。
+                return false;
+            }
+
+            if (count_out)
+                *count_out = count;
+
+            return true;
+        }
+
+        /// 宿主收尾：**只报告**未履行的责任，不消费（台账不是退休）。
+        /// @return false = 无法完整查询（快照复制失败），不得当成「没有责任」。
+        bool PendingAndReport(uint32 &out) const noexcept
+        {
+            out = 0;
+
+            ValueArray<OrphanRecord> snapshot;
             uint32 overflow_total = 0;
+            uint32 total = 0;
 
             {
                 hgl::MutexLock guard(&lock);
 
                 if (records.GetCount() == 0 && PendingCountLocked() == 0)
-                    return 0;
+                    return true;
+
+                if (inject_snapshot_failure)
+                    return false;
 
                 try
                 {
-                    taken = records;
+                    snapshot = records;
                 }
                 catch (...)
                 {
-                    return 0;   // 不复制就不消费
+                    return false;   // 复制失败不可判定
                 }
 
-                overflow_total = PendingCountLocked() - static_cast<uint32>(records.GetCount());
-
-                records.Clear();
-                overflow_owner_count  = 0;
-                overflow_unattributed = 0;
+                overflow_total = PendingCountLocked() - static_cast<uint32>(snapshot.GetCount());
             }
+
+            total = static_cast<uint32>(snapshot.GetCount()) + overflow_total;
+            out = total;
 
             if (overflow_total != 0)
                 GLogError(u8"[CLOSE] 孤儿份额台账溢出 %u 条（无身份明细）："
                           u8"它们同样未被履行，必须按未收敛处理", overflow_total);
 
-            for (int i = 0; i < taken.GetCount(); ++i)
+            for (int i = 0; i < snapshot.GetCount(); ++i)
                 GLogWarning(u8"[CLOSE] 未履行的份额归还责任（注册表已消亡，无法再退休）："
                             u8"owner=%llu handle=%llu/%llu serial=%llu index=%u",
-                            static_cast<unsigned long long>(taken[i].owner_id),
-                            static_cast<unsigned long long>(taken[i].handle.LowWord()),
-                            static_cast<unsigned long long>(taken[i].handle.HighWord()),
-                            static_cast<unsigned long long>(taken[i].serial),
-                            taken[i].index);
+                            static_cast<unsigned long long>(snapshot[i].owner_id),
+                            static_cast<unsigned long long>(snapshot[i].handle.LowWord()),
+                            static_cast<unsigned long long>(snapshot[i].handle.HighWord()),
+                            static_cast<unsigned long long>(snapshot[i].serial),
+                            snapshot[i].index);
 
-            return static_cast<uint32>(taken.GetCount()) + overflow_total;
+            return true;
         }
+
+        /// 已登记但尚未履行的责任总数（只读，不消费）。
 
     private:
 
@@ -410,9 +550,10 @@ namespace hgl
             return ledger;
         }
 
-        static uint32 DrainThunk(void *user) noexcept
+        static bool DrainThunk(void *user, uint32 &residue) noexcept
         {
-            return user ? static_cast<ResourceHolderOrphanLedger *>(user)->DrainAndReport() : 0u;
+            return user ? static_cast<const ResourceHolderOrphanLedger *>(user)->PendingAndReport(residue)
+                        : false;
         }
 
         void NoteOverflow(const uint64 owner_id) noexcept
@@ -469,14 +610,28 @@ namespace hgl
         mutable hgl::Mutex lock;
         ValueArray<OrphanRecord> records;
 
+        /// 已由发行方预留、尚未被记录消费的容量（不参与「未履行」计数）。
+        uint32 reserved_records = 0;
+
+        /// 测试注入：快照/报告路径强制失败。
+        bool inject_snapshot_failure = false;
+
         OwnerOverflow overflow_owners[kMaxOwnerBuckets];
         int           overflow_owner_count  = 0;
         uint32        overflow_unattributed = 0;
     };
 
-    /// 宿主收尾：遍历所有 Tag 的台账并逐条记录后清空。
-    inline uint32 DrainAllRegisteredOrphanLedgers() noexcept
+    /**
+     * 宿主收尾：遍历所有 Tag 的台账，**只报告**尚未履行的责任（不消费）。
+     *
+     * 这是「台账不是退休」的直接体现：关闭时能做的只有如实发现与上报，
+     * 清空记录会让晚到的责任重新变成「只进不出」，也会让报告看起来干净。
+     *
+     * @return false = 无法完整查询（注册不完整或快照失败）：调用方必须按
+     *         不可判定/未收敛处理，不得当成「没有残留」。
+     */
+    inline bool DrainAllRegisteredOrphanLedgers(uint32 &residue) noexcept
     {
-        return OrphanLedgerDrainRegistry::Instance().DrainAll();
+        return OrphanLedgerDrainRegistry::Instance().PendingAll(residue);
     }
 }//namespace hgl

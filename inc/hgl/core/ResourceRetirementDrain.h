@@ -52,15 +52,15 @@ namespace hgl
 
         /// 本轮是否「可证明已经关干净」：不接受任何未观测或未收集的残留。
         ///
-        /// `abandoned_orphans` 不参与判定：它属于**已析构**的注册表，本轮的
-        /// 注册表既无法也不应该替它履行退休。它是关闭报告的独立告警，避免把
-        /// 「别处的责任没人收」伪装成本轮 clean。
+        /// `abandoned_orphans` 属于本注册表实例已经消亡的身份（封口时的残留），
+        /// 本轮注册表确实无法替它履行退休 —— 但「无法履行」不是「干净」：
+        /// 只要还有一份责任没人履行，关闭结果就必须是非成功。
         bool Clean() const noexcept
         {
             return copy_failed == 0 && pending_seen == pending_available &&
                    handoff_rejected == 0 &&
                    book_pending == 0 && pending_after == 0 && live_shares == 0 &&
-                   abandoned_unknown == 0;
+                   abandoned_orphans == 0 && abandoned_unknown == 0;
         }
     };
 

@@ -2417,6 +2417,69 @@ namespace
         // 最后一个令牌释放 ⇒ 属性对象析构（vk_closed 已置位，不做 Vk 调用）。
         held.Reset();
     }
+
+    // ── G5：关闭后控制块指针恒定，寿命引脚与新准入分离 ──────────────────────
+    //
+    // 旧实现把「读门指针」和「控制块释放」交给同一次关闭：关闭线程可以释放
+    // 控制块并置空指针，而读到旧指针的线程随后进入已销毁的门。现在指针只在
+    // 属性析构时失效，关闭只影响准入。
+    void TestDeviceGatePointerStableAcrossClose()
+    {
+        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+
+        attr->MarkHeapOwned();
+        attr->device    = VK_NULL_HANDLE;
+        attr->vk_closed = true;
+
+        Check(attr->HasUseIndex(), "G5 前置：属性必须持有用途索引");
+
+        Check(attr->ShutdownUseIndex(0.0), "G5 无访问者时必须能关闭准入");
+        Check(!attr->AcquireUseIndex().IsValid(), "G5 关闭后新准入租约必须为空");
+
+        // 关闭不是「释放控制块」：内部持有者仍需要索引对象来注销自己的登记。
+        Check(attr->HasUseIndex(), "G5 关闭后索引对象必须仍由属性持有");
+
+        {
+            ResourceUseIndexPin pin = attr->PinUseIndex(false);
+
+            Check(pin.IsValid(), "G5 内部持有者必须仍能取得寿命引脚");
+            Check(!attr->PinUseIndex(true).IsValid(),
+                  "G5 关闭后不得再取得新准入的引脚");
+
+            pin.Reset();
+        }
+
+        // 关闭并交还主人引用后，属性与索引一起释放，不留悬垂控制块。
+        attr->ReleaseLifetime();
+    }
+
+    // ── G6：关门后管理侧仍能取得退休证据，外部准入仍被拒绝 ──────────────────
+    void TestRetirementAccessSurvivesAdmissionClose()
+    {
+        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+
+        attr->MarkHeapOwned();
+        attr->device    = VK_NULL_HANDLE;
+        attr->vk_closed = true;
+
+        Check(attr->ShutdownUseIndex(0.0), "G6 前置：无访问者时必须能关闭准入");
+        Check(!attr->AcquireUseIndex().IsValid(), "G6 外部准入必须已关闭");
+
+        {
+            ResourceUseIndexAccess retire = attr->AcquireUseIndexForRetirement();
+
+            Check(retire.IsValid(), "G6 管理侧必须仍能取得退休证据访问");
+            Check(retire.Get() != nullptr, "G6 管理访问必须指向同一权威索引");
+
+            // 管理访问计入在飞访问：关闭复核此时不得声称可销毁。
+            Check(!attr->ShutdownUseIndex(0.0),
+                  "G6 管理访问在飞时排空必须失败（不得声称已静默）");
+        }
+
+        Check(attr->ShutdownUseIndex(0.0), "G6 管理访问归还后必须能排空");
+
+        attr->ReleaseLifetime();
+    }
 }
 
 int main()
@@ -2458,6 +2521,8 @@ int main()
     TestDeviceUseIndexAcquireWindow();
     TestDeviceDestructorRetainsUseIndexOwner();
     TestDeviceAttrLifetimeTokenCoversAcquireWindow();
+    TestDeviceGatePointerStableAcrossClose();
+    TestRetirementAccessSurvivesAdmissionClose();
 
     if (g_failed != 0)
     {

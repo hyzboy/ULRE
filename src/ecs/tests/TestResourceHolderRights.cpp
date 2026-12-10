@@ -1272,10 +1272,246 @@ namespace
         Check(later.Release() == HolderReleaseStatus::StaleShare,
               "H20 第二个注册表封口后归还必须 fail-closed");
 
-        Check(DrainAllRegisteredOrphanLedgers() >= 1u,
-              "H20 进程收尾必须消费晚到的孤儿责任");
-        Check(Ledger::Instance().PendingCount() == 0u,
-              "H20 进程收尾后台账必须清空");
+        uint32 late_residue = 0;
+        Check(DrainAllRegisteredOrphanLedgers(late_residue) && late_residue >= 1u,
+              "H20 进程收尾必须能发现晚到的孤儿责任");
+        Check(Ledger::Instance().PendingCount() >= 1u,
+              "H20 收尾只报告、不消费：台账记录必须保留到责任真正被履行");
+        Check(Ledger::Instance().PendingCountFor(owner) == 0u,
+              "H20 已按 owner 消费过的记录不得重新出现");
+    }
+    // ── H21：同一责任从两条路径到达时只记一条 ──────────────────────────────
+    //
+    // 封口扫描与封口后晚到的份额归还可能各记一次；它们描述同一份义务。
+    void TestOrphanLedgerDeduplicatesIdentity()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        const uint64 owner = 9101;
+        const Handle handle = MakeHandle(61, 1);
+
+        Ledger::Instance().Record(owner, handle, 7, 3);
+        Ledger::Instance().Record(owner, handle, 7, 3);
+
+        Check(Ledger::Instance().PendingCountFor(owner) == 1u,
+              "H21 同一身份的重复记录必须去重为一条责任");
+
+        // 不同 serial = 不同代际 = 另一份责任，不能被合并。
+        Ledger::Instance().Record(owner, handle, 8, 4);
+
+        Check(Ledger::Instance().PendingCountFor(owner) == 2u,
+              "H21 不同代际的责任必须分别计数");
+
+        Ledger::Instance().Drain();
+    }
+
+    // ── H22：台账容量不足时必须在发行前拒绝，而不是事后丢责任 ───────────────
+    void TestIssuanceRefusedWhenLedgerIsFull()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        const uint64 owner = 9102;
+
+        for (int i = 0; i < Ledger::kMaxRecords; ++i)
+            Ledger::Instance().Record(owner, MakeHandle(static_cast<uint32>(10000 + i), 1),
+                                      static_cast<uint64>(i + 1), static_cast<uint32>(i));
+
+        Check(Ledger::Instance().PendingCountFor(owner) ==
+                  static_cast<uint32>(Ledger::kMaxRecords),
+              "H22 前置：台账必须已满");
+
+        Registry registry;
+        Check(registry.EnableOwnerThreadGuard(), "H22 必须能启用拥有者线程守卫");
+
+        Share share;
+        const Handle handle = MakeHandle(62, 1);
+
+        Check(registry.Acquire(handle, share) == HolderAcquireStatus::Capacity,
+              "H22 台账无法预留责任时发行必须被拒绝");
+        Check(!share.IsValid(), "H22 被拒绝的发行不得留下份额");
+
+        const Registry::Stats stats = registry.GetStats();
+        Check(stats.live_shares == 0u && stats.live_identities == 0u,
+              "H22 被拒绝的发行不得改变任何计数");
+
+        // 释放台账后同一路径必须能正常发行：拒绝是可用性收缩，不是永久失效。
+        Ledger::Instance().Drain();
+
+        Check(registry.Acquire(handle, share) == HolderAcquireStatus::Ok,
+              "H22 台账恢复容量后发行必须成功");
+        Check(share.Release() == HolderReleaseStatus::ReleasedLast,
+              "H22 恢复后的份额必须能正常归还");
+
+        Ledger::Instance().Drain();
+    }
+
+    // ── H23：非最后份额归还必须归还自己的预留（不得随循环累积）──────────────
+    void TestReservationReleasedOnNonLastRelease()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        Registry registry;
+        Check(registry.EnableOwnerThreadGuard(), "H23 必须能启用拥有者线程守卫");
+
+        // 必须与长期份额同身份：`is_last` 按身份判定，不同身份每次都是最后一份。
+        const Handle handle = MakeHandle(70, 1);
+
+        Share keep;
+        Check(registry.Acquire(handle, keep) == HolderAcquireStatus::Ok,
+              "H23 前置：长期份额必须发行成功");
+
+        const uint32 baseline = Ledger::Instance().ReservedCount();
+
+        bool all_ok = true;
+
+        // 超过台账容量（4096），证明预留不随「发行-归还」循环增长。
+        for (int i = 0; i < 5000; ++i)
+        {
+            Share temp;
+
+            if (registry.Acquire(handle, temp) != HolderAcquireStatus::Ok)
+            {
+                all_ok = false;
+                break;
+            }
+
+            if (temp.Release() != HolderReleaseStatus::Released)
+            {
+                all_ok = false;
+                break;
+            }
+
+            if (Ledger::Instance().ReservedCount() != baseline)
+            {
+                all_ok = false;
+                break;
+            }
+        }
+
+        Check(all_ok, "H23 循环发行/归还 5000 次且预留不得增长");
+        Check(Ledger::Instance().ReservedCount() == baseline,
+              "H23 循环结束后预留必须回到基线");
+
+        Check(keep.Release() == HolderReleaseStatus::ReleasedLast,
+              "H23 最后一份归还必须进入待交接");
+        Check(Ledger::Instance().ReservedCount() == baseline,
+              "H23 最后份额的责任保留其预留直到被履行");
+
+        // 清理：封口把责任落账，再显式清空台账，避免污染后续用例。
+        registry.SealAndTransferResponsibility();
+        Ledger::Instance().Drain();
+    }
+
+    // ── H25：查询失败必须表现为「不可判定」，不得冒充「没有责任」────────────
+    void TestLedgerQueryFailureIsVisible()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        const uint64 owner = 9201;
+        Ledger::Instance().Record(owner, MakeHandle(80, 1), 1, 0);
+
+        uint32 count = 0;
+        Check(Ledger::Instance().SnapshotFor(owner, nullptr, &count) && count == 1u,
+              "H25 前置：正常快照必须成功且计数正确");
+
+        Ledger::Instance().SetSnapshotFailureForTesting(true);
+
+        count = 0;
+        Check(!Ledger::Instance().SnapshotFor(owner, nullptr, &count),
+              "H25 快照失败必须返回不可判定");
+        Check(!DrainAllRegisteredOrphanLedgers(count),
+              "H25 全局泵动查询失败必须返回不可判定");
+
+        Ledger::Instance().SetSnapshotFailureForTesting(false);
+
+        Check(DrainAllRegisteredOrphanLedgers(count) && count >= 1u,
+              "H25 恢复后必须能重新查询到责任");
+
+        Ledger::Instance().Drain();
+    }
+
+    // ── H24：上下文冲突不得先改写 owner / 预留 / 交接标志 ──────────────────
+    void TestOwnerConflictIsTransactional()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        GenerationalSlotMap<GeometryAssetTag, int> map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        int payload = 1;
+        const Handle handle = map.Acquire(&payload);
+
+        ResourceDependencyGraph graph;
+
+        Registry registry;
+        Check(registry.EnableOwnerThreadGuard(), "H24 必须能启用拥有者线程守卫");
+
+        const uint64 owner = registry.OwnerID();
+
+        Share share;
+        Check(registry.Acquire(handle, share) == HolderAcquireStatus::Ok,
+              "H24 前置：取得唯一份额");
+        Check(share.Release() == HolderReleaseStatus::ReleasedLast,
+              "H24 前置：最后一份归还进入待交接");
+
+        const uint32 reserved_before = Ledger::Instance().ReservedCount();
+
+        {
+            ResourceRetireBook<GeometryAssetTag> book(graph);
+            Check(book.BindDomain(handle.Domain()), "H24 前置：退休簿绑定管理域");
+
+            // 直接以 user A 受理（owner 为零）。
+            int user_a = 1;
+            int user_b = 2;
+
+            Check(book.Request(handle, &user_a) == RetireAcceptStatus::Accepted,
+                  "H24 前置：直接受理必须成功");
+
+            // user B 交接：上下文冲突，且任何字段都不许被改写。
+            Check(registry.HandoffPendingReturn(handle, handle.Domain(), book, &user_b) ==
+                      HolderHandoffStatus::ContextConflict,
+                  "H24 不同 user 的交接必须报告 ContextConflict");
+
+            const auto *records = book.GetRecords();
+
+            Check(records && records->GetCount() == 1 &&
+                      (*records)[0].owner_id == 0 &&
+                      (*records)[0].holds_reservation == false,
+                  "H24 冲突不得改写 owner 或预留归属");
+            Check(Ledger::Instance().ReservedCount() == reserved_before,
+                  "H24 冲突不得释放或转移预留");
+            Check(registry.HasPendingReturn(handle),
+                  "H24 冲突后待交接责任必须原样保留");
+
+            // user A 接管：绑定 owner 并转移预留。
+            Check(registry.HandoffPendingReturn(handle, handle.Domain(), book, &user_a) ==
+                      HolderHandoffStatus::AlreadyPending,
+                  "H24 相容上下文必须幂等接管");
+            Check((*records)[0].owner_id == owner,
+                  "H24 接管必须补登记 owner");
+            Check((*records)[0].holds_reservation,
+                  "H24 接管必须转移预留归属");
+            Check(Ledger::Instance().ReservedCount() == reserved_before,
+                  "H24 转移不得归还台账容量");
+
+            // 簿在此析构：未完成记录必须按 owner 落账。
+        }
+
+        Check(Ledger::Instance().PendingCountFor(owner) == 1u,
+              "H24 簿先析构必须把责任转回台账");
+
+        Ledger::Instance().Drain();
     }
 }//namespace
 
@@ -1308,6 +1544,12 @@ int main()
     TestOrphanLedgerOverflowIsAttributed();
     TestRetireBookDestructionReturnsResponsibility();
     TestLateResponsibilityAfterSealIsStillVisible();
+    TestOrphanLedgerDeduplicatesIdentity();
+    TestReservationReleasedOnNonLastRelease();
+    TestOwnerConflictIsTransactional();
+    TestLedgerQueryFailureIsVisible();
+
+    TestIssuanceRefusedWhenLedgerIsFull();
 
     if (g_failed != 0)
     {

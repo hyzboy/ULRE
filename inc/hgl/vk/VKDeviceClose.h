@@ -24,6 +24,8 @@ namespace hgl::graph{
 enum class DeviceCloseStatus:uint8_t
 {
     Closed,                 ///< 走完全部阶段，Vk 设备已销毁。
+    GatePrepared,           ///< 只完成了 CPU 访问预检门（索引准入关闭 + 访问者排空）：
+                            ///< **不是**终态，设备未静默、未退休、未销毁。
     Blocked,                ///< 存在无法判定的证据：关闭被推迟，未销毁任何东西。
     DeviceLostFinalized,    ///< 设备已丢失：跳过静默点，走终态出口释放。
     Error,                  ///< 阶段失败且非设备丢失：保持依赖树，交由调用方决策。
@@ -71,6 +73,15 @@ struct DeviceClosePolicy
 
     /// 保守默认值：宁可 Blocked 也不销毁未证明的资源。
     static const DeviceClosePolicy & Default();
+
+    /**
+     * 只推进到 `DrainUseIndex` 完成为止（预检门）。
+     *
+     * 宿主用它把「排空 CPU 访问者」提到资源退休/清域/拆依赖之前：一旦预检失败，
+     * 后续阶段一个都没有发生，关闭可以真正保证「零销毁」。设备丢失时预检
+     * **不**走终态拆除（那会先拆依赖树，宿主随后还要退休它们）。
+     */
+    bool        prepare_gate_only      = false;
 };
 
 /**
@@ -181,6 +192,12 @@ struct DeviceCloseReport
     bool        domains_closed         = false;
     bool        dependents_destroyed   = false;
 
+    /// 用途索引的准入已关闭且访问者已排空（预检门完成）。
+    bool        use_index_gate_drained = false;
+
+    /// 真实设备级静默点已越过（与 `use_index_gate_drained` 是彼此独立的事实）。
+    bool        quiesce_proven          = false;
+
     AnsiString  reason;
 
     bool IsTerminalSuccess() const { return status==DeviceCloseStatus::Closed || status==DeviceCloseStatus::DeviceLostFinalized; }
@@ -256,6 +273,15 @@ public:
     virtual bool DestroyDeviceOnLost(DeviceCloseReport &io) { return DestroyDevice(io); }
 
     virtual bool IsDeviceLost       () const=0;
+
+    /**
+     * 用途索引的预检门是否已经完成。
+     *
+     * 宿主可以在退休资源之前先跑一次 `prepare_gate_only` 的关闭（见
+     * `DeviceClosePolicy::prepare_gate_only`）。完成后再走完整关闭时，状态机
+     * 不得重复静默/排空：设备可能已被上层拆到只剩关闭需要的那部分上下文。
+     */
+    virtual bool GateAlreadyDrained () const { return false; }
 
     /// 只读采样 tracker 残留证据（含 ShutdownBlockage）。
     virtual void SampleResidual     (DeviceCloseReport &io) const=0;

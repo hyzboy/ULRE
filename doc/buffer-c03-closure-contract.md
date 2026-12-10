@@ -97,9 +97,11 @@
    `GeometryManager::Release()`；仍有保留项时保留池与协调器并如实阻塞。
    所有释放入口都受同一判据约束，不存在第二条无条件释放路径。当前偏差见 8.3。
 6. `BeginClose()` → 有界泵 Buffer 退休 → 对账；残留 ⇒ `Blocked`、可重试。
-7. 设备层 `VulkanDevice::Close` 在 `CloseDomains` 之后有独立的 `DrainUseIndex`
-   阶段：失败 ⇒ 可重试 `Blocked`，不拆依赖/tracker/VkDevice；但退休/清域可能
-   已经完成，报告用 `resources_retired` / `domains_closed` 如实标注（§14.2）。
+7. 设备层 `VulkanDevice::Close` 把 `DrainUseIndex` 放在 `RetireResources` /
+   `CloseDomains` **之前**：排空失败 ⇒ 可重试 `Blocked`，且**零副作用**
+   （一个资源都没退休、一个域都没清、依赖/tracker/VkDevice 都保留）。宿主
+   在退休资源前通过 `VulkanDevice::PrepareCloseGate()` 先跑同一预检门，因此
+   高层关闭同样满足该性质（§14.2）。
 8. 设备丢失走独立语义，不伪装成静默成功；终态出口仍必须先排空 CPU 侧用途
    索引，未排空 ⇒ `Blocked` 并保留全部上下文（§14.3）。
 
@@ -233,6 +235,23 @@
   收尾显式 `Drain()` 消费，并作为 `ResourceDrainReport::abandoned_orphans` 暴露。
   因此「责任随注册表/cookie 消失」不再是可接受的泄漏边界：它可能永远无法再被
   退休，但绝不会静默蒸发（H14）。
+- **台账不是退休（第五轮修订）**：
+  - 宿主收尾（`DrainAllRegisteredOrphanLedgers(uint32&)`）**只报告、不消费**，
+    并返回显式成功/不可判定；查询失败不得当成「没有责任」。关闭发现残留或
+    无法判定时报告降级为非终态成功。记录保留到责任真的被履行。
+  - `ResourceDrainReport::Clean()` 把本 owner 的 `abandoned_orphans` 也算作
+    不干净。
+  - `Record()` 按 `(owner, handle, serial)` 去重：封口扫描与封口后晚到归还是
+    同一份义务，不得放大成两条。
+  - `DrainFor()` 事务化：先复制并写给出参，失败时台账一字未改；删除只用原地
+    移位，不再分配。
+  - **预留所有权（第六轮修订）**：预留按份额槽位唯一归属。非最后份额归还即
+    归还自己的预留；最后份额的预留随责任**转移**给退休簿
+    （`Entry::holds_reservation`），簿真正移除记录时归还，簿先析构时由
+    `Record` 消费。受理本身不释放预留。发行前无法预留 ⇒ 拒绝发行。
+  - **owner 事务化（第六轮修订）**：`ResourceRetireBook::Request` 先校验
+    `user`/owner 再绑定；冲突返回 `RetireAcceptStatus::ContextConflict` 且不改
+    任何字段、不转移预留。
 - 线程身份复用：守卫基于线程 ID，新线程可能继承旧 ID 而通过校验。孤儿登记
   不改变这一限制，只能降低丢责概率；跨线程析构仍属契约外用法，需在文档声明。
 
@@ -653,17 +672,38 @@ RetireDetailed / RetireQuiesced
   2. 再以**同一总预算**的剩余值调用
      `ResourceUseIndex::CloseQueryAdmissionAndWait()`，等待访问租约与在飞查询；
   3. 只有两步都成功才允许销毁索引；引用归零由控制块负责。
-- **关闭状态机**：新增 `DeviceCloseStage::DrainUseIndex`，位于
-  `CloseDomains` 之后、`DestroyDependents` 之前。失败报告**专用可重试
-  `Blocked`**（其它 post-quiesce 失败仍为 `Error`），且**任何**依赖 / tracker /
-  VkDevice 都不会被拆除；外部持有者释放租约后同一 `Close()` 可幂等重试。
-  `DestroyDevice` 里的 `CloseVkObjects` 只做非阻塞复核，不再承担排空决策。
-  由于退休/清域在本阶段之前，报告用 `resources_retired` / `domains_closed`
-  如实标注「重试不会重复退休，但本次调用并非零副作用」。
+- **关闭状态机**：`DeviceCloseStage::DrainUseIndex` 位于 **`RetireResources` /
+  `CloseDomains` 之前**、`DestroyDependents` 之前。失败报告**专用可重试
+  `Blocked`**（其它 post-quiesce 失败仍为 `Error`），且**零副作用**：没有任何
+  资源被退休、没有域被清、任何依赖 / tracker / VkDevice 都不会被拆除；外部
+  持有者释放租约后同一 `Close()` 可幂等重试。`DestroyDevice` 里的
+  `CloseVkObjects` 只做非阻塞复核，不再承担排空决策。
+- **预检门**：`VulkanDevice::PrepareCloseGate()`（`DeviceClosePolicy::prepare_gate_only`）
+  只推进到 `DrainUseIndex` 完成为止，返回**非终态** `DeviceCloseStatus::GatePrepared`。
+  宿主在退休资源/拆依赖树之前先调用它，因此高层关闭也具备「排空失败即零销毁」。
+  `use_index_gate_drained` 与 `quiesce_proven` 是**彼此独立**的事实：预检完成
+  只跳过 `DrainUseIndex`，完整关闭**始终**执行 `Quiesce`（或复用同一设备上仍
+  有效的静默证明）。
+- **索引寿命与准入分离**：内部持有者（命令单元的使用集合）用
+  `PinUseIndex()` / `ResourceUseIndexPin` 只延长索引寿命、**不**计入关闭等待；
+  每次 `Begin` 另取短期准入租约（`AcquireUseIndex()`）覆盖「读门 → 驱动
+  `vkBeginCommandBuffer` → 发布 Recording」的关键窗口，返回即归还。只有准入
+  租约与在飞查询参与排空。已有引脚**不能**代替准入：封门后 `Begin` 必须失败。
+  关闭只封外部准入（`closing`），查询准入在控制块真正析构时才永久关闭。
+- **管理侧证据访问**：`AcquireUseIndexForRetirement()`（`BufferManager::
+  AcquireBufferUseIndexForRetirement`）不受 `closing` 限制，用于身份闭入、查询与
+  `Forget`，仍计入在飞访问；控制块销毁前必须归还。`Unindexed` 只表示「从未
+  接线」（无设备且无注入索引）；设备存在但取不到索引 ⇒ `Unknown`，静默路径
+  不得据此退休。
 - **析构兜底**：`~VulkanDevice` 在销毁任何依赖之前先做一次非阻塞索引排空；
   若 `acquiring` 窗口或访问租约仍在，**整组保留**（依赖、tracker、VkDevice 与
   `VulkanDevAttr` 本身都不销毁、不摘表），并如实报告。不得只保留控制块却
   删除 `VulkanDevAttr` —— 调用者可能仍持有它的门/索引，`this` 会悬垂。
+  无访问者时，未经 `Close()` 的析构会执行一次真正的兜底拆除，而不是把
+  tracker/VkDevice/属性一起泄漏。
+- **门指针恒定**：`VulkanDevAttr::use_index_control` 在整个属性寿命内不变，
+  所有者引用只在 `~VulkanDevAttr` 归还。关闭只影响准入，不再把指针置空 ——
+  「读到指针、尚未进入门」的调用者因此不会读到已释放的控制块。
 - **时间源**：设备门与索引排空共用基于 `GetMonotonicSec()` 的单一 deadline；
   系统墙钟回拨不得延长等待（I7/I8）。
 - **与集合的关系不变**：`BindUseIndex` 的迁移只在拥有者约定下串行执行；
@@ -842,13 +882,15 @@ Windows 并行构建曾出现 `ULRE.Vulkan.lib` 损坏；改用 `/m:1` 只是规
 
 ### 14.2 关闭阶段的重试语义
 
-- 保持 `RetireResources → CloseDomains → DrainUseIndex → DestroyDependents`
-  的次序；`DrainUseIndex` 失败仍是 post-quiesce 唯一可重试 `Blocked`。
-- 报告新增 `resources_retired` / `domains_closed` / `dependents_destroyed`，
-  `VulkanDevice::Close` 跨重试保留这些事实。`Blocked` 的契约因此明确为
-  「不再进一步销毁、重试不重复退休」，而不是「本次调用零副作用」。
+- **第五轮修订**：次序改为 `DrainUseIndex → RetireResources → CloseDomains →
+  DestroyDependents → DestroyDevice`；`DrainUseIndex` 失败仍是 post-quiesce
+  唯一可重试 `Blocked`，且现在是**零副作用**（没有资源被退休、没有域被清）。
+- `VulkanDevice::PrepareCloseGate()`（`prepare_gate_only`）让宿主在退休资源与
+  拆依赖树之前先完成同一道 CPU 排空门；完整 `Close()` 随后跳过重复静默/排空。
+- 报告新增 `resources_retired` / `domains_closed` / `dependents_destroyed` /
+  `use_index_gate_drained`，`VulkanDevice::Close` 跨重试保留这些事实。
 - 真实 `CloseRetireResources` 在成功退休后摘除贡献者，重试不会再次退休；
-  由 `ScenarioDrainRetryDoesNotRepeatRetirement` 与 G1-g 钉住。
+  由 `ScenarioDrainRetryDoesNotRepeatRetirement`、G1-e/G1-g/G1-h 钉住。
 
 ### 14.3 设备丢失终态出口
 

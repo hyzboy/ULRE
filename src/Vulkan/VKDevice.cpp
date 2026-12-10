@@ -153,6 +153,20 @@ VulkanDevice::~VulkanDevice()
     // 阶段就摘掉了，这里只是幂等地扫一遍。
     EraseDeviceMapEntry(this);
 
+    // 未经 Close() 的设备也必须真正拆除 Vk 上下文：此前只归还属性寿命引用，
+    // 而 `ReleaseLifetime` 在 `vk_closed==false` 时拒绝析构，结果 tracker、
+    // VkDevice 与属性全部泄漏。这里在**本线程**（设备所有者线程，Vk 调用的
+    // 合法线程）做一次非阻塞兜底拆除；仍有人持租约/在飞查询时会整体保留。
+    if(!attr->vk_closed)
+    {
+        DeviceCloseReport fallback;
+
+        if(!attr->CloseVkObjects(fallback,true,0.0))
+            GLogError(u8"[CLOSE] VulkanDevice 析构兜底拆除未完成（gen=%llu）：%s",
+                      static_cast<unsigned long long>(attr->device_generation),
+                      fallback.reason.IsEmpty()?AnsiString("unknown"):fallback.reason);
+    }
+
     // 在设备销毁前，输出所有未销毁的对象以检测泄漏
     LogInfo("\n=== VulkanDevice Destructor Called ===");
 
@@ -246,6 +260,7 @@ namespace
         bool CloseDomains       (DeviceCloseReport &io) override { return dev->CloseCloseDomains(io); }
         bool DrainUseIndex      (const DeviceClosePolicy &p,DeviceCloseReport &io) override
                                  { return dev->CloseDrainUseIndex(p,io); }
+        bool GateAlreadyDrained () const override { return dev->IsUseIndexGatePrepared(); }
         bool DestroyDependents  (DeviceCloseReport &io) override { return dev->CloseDestroyDependents(io); }
         bool DestroyDevice      (DeviceCloseReport &io) override { return dev->CloseDestroyDevice(io); }
         bool DestroyDeviceOnLost(DeviceCloseReport &io) override { return dev->CloseDestroyDeviceOnLost(io); }
@@ -794,8 +809,46 @@ DeviceCloseReport VulkanDevice::Close(const DeviceClosePolicy &policy)
     resources_retired    = close_report_.resources_retired;
     domains_closed       = close_report_.domains_closed;
     dependents_destroyed = close_report_.dependents_destroyed;
+    use_index_gate_done_ = close_report_.use_index_gate_drained;
 
     return close_report_;
+}
+
+DeviceCloseReport VulkanDevice::PrepareCloseGate(const DeviceClosePolicy &policy)
+{
+    DeviceCloseReport report;
+
+    if(!attr)
+    {
+        report.status = DeviceCloseStatus::Error;
+        report.stage  = DeviceCloseStage::None;
+        report.reason = "VulkanDevice has no VulkanDevAttr";
+        return report;
+    }
+
+    if(use_index_gate_done_)
+    {
+        report.status = DeviceCloseStatus::GatePrepared;
+        report.stage  = DeviceCloseStage::DrainUseIndex;
+        report.use_index_gate_drained = true;
+        report.reason = "gate already prepared";
+        return report;
+    }
+
+    report.device_identity      = attr->device_generation;
+    report.resources_retired    = resources_retired;
+    report.domains_closed       = domains_closed;
+    report.dependents_destroyed = dependents_destroyed;
+
+    DeviceClosePolicy gate_policy = policy;
+    gate_policy.prepare_gate_only = true;
+
+    VulkanDeviceCloseHooks hooks(this);
+    RunDeviceCloseStateMachine(hooks,gate_policy,report);
+
+    use_index_gate_done_ = report.use_index_gate_drained;
+
+    return report;
 }
 
 void VulkanDevice::RegisterGPUBuffer(IGPUBuffer *buf)

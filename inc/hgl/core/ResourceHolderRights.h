@@ -542,6 +542,7 @@ namespace hgl
             bool   alive  = false;
             bool   pending_return = false;
             bool   handed_off     = false;   ///< 退休簿已受理该待交接身份
+            bool   reserved       = false;   ///< 本槽位已在台账预留一份责任容量
         };
 
         ValueArray<Slot>              slots;
@@ -730,6 +731,10 @@ namespace hgl
                 if (slots[i].pending_return && slots[i].handle == handle)
                 {
                     slots[i].handed_off = true;
+
+                    // 责任已由退休簿承接：预留随记录一起转移，由簿在完成或
+                    // 消亡时处理（受理本身不等于释放）。
+                    TransferResponsibilityReservation(slots[i]);
                     break;
                 }
             }
@@ -763,10 +768,62 @@ namespace hgl
             }
             catch (...)
             {
-                // 镜像分配失败：由 cookie 的交接邮箱/台账兜底，并在封口时由
-                // `handoff_invariant_broken` 让报告保持非零。
+                // 发行时已为每个槽位预留镜像容量（`MirrorReserveForOne`），
+                // 正常路径不会走到这里。真到这一步说明预留被破坏，必须让
+                // 封口报告保持非零，而不是把责任当成已转交。
                 cookie->handoff_invariant_broken.store(true);
             }
+        }
+
+        /// 发行前为「该槽位将来可能产生的待交接责任」预留镜像容量。
+        bool MirrorReserveForOne() noexcept
+        {
+            hgl::MutexLock guard(&pending_mirror_lock);
+
+            try
+            {
+                pending_mirror.Reserve(pending_mirror.GetCount() + 1);
+                return true;
+            }
+            catch (...)
+            {
+                return false;
+            }
+        }
+
+        /// 责任已交给退休簿 / 身份已死：归还发行时为该槽位预留的台账容量。
+        void ReleaseResponsibilityReservation(Slot &slot) noexcept
+        {
+            if (!slot.reserved)
+                return;
+
+            slot.reserved = false;
+            ResourceHolderOrphanLedger<Tag>::Instance().ReleaseReservation();
+        }
+
+        /**
+         * 责任随记录转交给退休簿：预留**不**归还台账，只把归属交给簿。
+         *
+         * 不能因为「簿受理了」就释放预留：簿可能在完成前析构，那时 `Record`
+         * 需要这份容量把责任落回台账。归还发生在簿真正移除记录之后。
+         */
+        bool TransferResponsibilityReservation(Slot &slot) noexcept
+        {
+            if (!slot.reserved)
+                return false;
+
+            slot.reserved = false;
+            return true;
+        }
+
+        /// 该待交接身份当前是否持有台账预留（无锁：仅拥有者线程）。
+        bool PendingSlotReserved(const Handle handle) const noexcept
+        {
+            for (int i = 0; i < slots.GetCount(); ++i)
+                if (slots[i].pending_return && slots[i].handle == handle)
+                    return slots[i].reserved;
+
+            return false;
         }
 
         /// 镜像：该身份的责任已交给退休簿（退休簿消亡时会转回台账）。
@@ -927,6 +984,10 @@ namespace hgl
                     {
                         handoff_accepted = true;
                         ++stats.last_return_handoff_ok;
+
+                        // 责任已由退休簿承接：预留随记录转移（簿完成或消亡时
+                        // 释放/消费），这里不能直接归还。
+                        TransferResponsibilityReservation(slot);
                     }
                     else
                     {
@@ -947,6 +1008,12 @@ namespace hgl
             slot.alive = false;
             if (live_shares > 0)
                 --live_shares;
+
+            // 非最后份额：这个槽位将来不会产生待交接责任，发行时预留的台账
+            // 容量必须现在就归还。否则长期保留一份份额、反复发行/归还其他
+            // 份额会把有限预留耗尽。
+            if (!is_last)
+                ReleaseResponsibilityReservation(slot);
 
             if (live_identities > 0 && is_last)
                 --live_identities;
@@ -1212,6 +1279,16 @@ namespace hgl
                 return HolderAcquireStatus::Capacity;
             }
 
+            // 身份一旦发行，将来可能产生一条需要长期承接的责任。镜像与台账的
+            // 容量必须在发行**之前**就绪：失败时拒绝发行，而不是等到封口/析构
+            // 才发现「记不下来」——那时已经没有拒绝的机会，只能丢责任。
+            if (!MirrorReserveForOne() ||
+                !ResourceHolderOrphanLedger<Tag>::Instance().ReserveResponsibility())
+            {
+                ++stats.rejected_capacity;
+                return HolderAcquireStatus::Capacity;
+            }
+
             const uint64 serial = ++next_serial;
 
             Slot &slot = slots[index];
@@ -1221,6 +1298,7 @@ namespace hgl
             slot.alive  = true;
             slot.pending_return = false;
             slot.handed_off     = false;
+            slot.reserved       = true;
 
             ++live_shares;
 
@@ -1348,6 +1426,7 @@ namespace hgl
                     --pending_returns;
 
                 MirrorClear(handle);
+                ReleaseResponsibilityReservation(slot);
 
                 ++stats.pending_withdrawn;
                 return true;
@@ -1441,20 +1520,25 @@ namespace hgl
                 !authority->IsLiveRaw(handle.LowWord(), handle.HighWord()))
                 return HolderHandoffStatus::StaleIdentity;
 
-            // 把 owner 一并登记：退休簿若先于请求消亡，会按 owner 把未完成记录
-            // 转回持久台账，而不是随簿一起丢弃。
-            switch (book.Request(handle, user, cookie->owner_id))
+            // 把 owner 与预留一并登记：退休簿若先于请求消亡，会按 owner 把未
+            // 完成记录转回持久台账，并消费随责任转入的容量预留。
+            const bool holds_reservation = PendingSlotReserved(handle);
+
+            switch (book.Request(handle, user, cookie->owner_id, holds_reservation))
             {
                 case RetireAcceptStatus::Accepted:
                     MarkPendingHandedOff(handle);
                     return HolderHandoffStatus::Accepted;
 
                 case RetireAcceptStatus::AlreadyPending:
-                    if (!book.PendingContextMatches(handle, user))
+                    if (!book.PendingContextMatches(handle, user, cookie->owner_id))
                         return HolderHandoffStatus::ContextConflict;
 
                     MarkPendingHandedOff(handle);
                     return HolderHandoffStatus::AlreadyPending;
+
+                case RetireAcceptStatus::ContextConflict:
+                    return HolderHandoffStatus::ContextConflict;
 
                 case RetireAcceptStatus::RejectedCapacity: return HolderHandoffStatus::RejectedCapacity;
                 case RetireAcceptStatus::RejectedInvalid:  return HolderHandoffStatus::RejectedInvalid;
@@ -1525,6 +1609,7 @@ namespace hgl
                     result.pending_removed = true;
 
                     MirrorClear(handle);
+                    ReleaseResponsibilityReservation(slot);
                 }
 
                 if (!slot.alive || !(slot.handle == handle))
@@ -1595,6 +1680,7 @@ namespace hgl
                 ++removed;
 
                 MirrorClear(slot.handle);
+                ReleaseResponsibilityReservation(slot);
             }
 
             stats.pending_reaped += removed;

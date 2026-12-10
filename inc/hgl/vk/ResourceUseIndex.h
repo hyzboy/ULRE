@@ -37,6 +37,7 @@
 #include <hgl/sync/CondVar.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/time/Time.h>
+#include <hgl/log/Log.h>
 
 namespace hgl::graph
 {
@@ -225,6 +226,9 @@ namespace hgl::graph
         bool BeginQueryFlight() const noexcept;
         void EndQueryFlight() const noexcept;
 
+        /// 调用方必须已持 `lock`。
+        bool DrainAccessAndQueriesLocked(double timeout_sec) noexcept;
+
         int FindEntry(const ResourceUseSet *set, const ResourceIdentity &key) const noexcept;
         int FindCoverage(const ResourceIdentity &key) const noexcept;
         int FindUnproven(const ResourceIdentity &key) const noexcept;
@@ -374,6 +378,16 @@ namespace hgl::graph
         bool CloseQueryAdmissionAndWait(double timeout_sec) noexcept;
 
         /**
+         * 等待访问租约与在飞 `Query` 归零，但**不**永久关闭查询准入。
+         *
+         * 用于「外部准入已由控制块封住，退休侧仍需要按身份查询证据」的分阶段
+         * 关闭：`ResourceUseIndexControl` 的 `closing` 位拒绝新的外部租约，
+         * 本方法只负责证明此刻没有外部访问者停留在索引里。真正销毁索引时
+         * 才用 `CloseQueryAdmissionAndWait`。
+         */
+        bool DrainAccessAndQueries(double timeout_sec) noexcept;
+
+        /**
          * 测试注入：让下一次 `Register` 在分配路径上走失败分支。
          *
          * 容量耗尽在 `Register` 里是**另一个**分支（先判 `capacity_limit`），
@@ -385,6 +399,63 @@ namespace hgl::graph
             inject_allocation_failure = on;
         }
     };//class ResourceUseIndex
+
+    /**
+     * 用途索引的**寿命引脚**：只延长控制块/索引的寿命，不计入关闭等待。
+     *
+     * 与 `ResourceUseIndexAccess` 的区别是关闭语义：
+     *   · `ResourceUseIndexAccess` 是一份「准入租约」，关闭必须等它归零；
+     *   · 本引脚只表示「内部持有者（命令单元的使用集合）仍持有索引裸指针，
+     *     析构时必须能安全向它注销」，因此只占寿命引用。
+     *
+     * 为什么必须分开：内部持有者的寿命由依赖树决定，而依赖树只能在排空成功
+     * 之后才拆除。若引脚也计入准入，关闭就会出现「等依赖树释放 → 依赖树等
+     * 关闭成功」的循环，实际结果只能是永久阻塞或部分拆除。
+     */
+    class ResourceUseIndexPin
+    {
+        friend class ResourceUseIndexControl;
+
+        ResourceUseIndex *             index = nullptr;
+        const ResourceUseIndexControl *owner = nullptr;
+
+    public:
+
+        ResourceUseIndexPin() = default;
+        ResourceUseIndexPin(const ResourceUseIndexPin &) = delete;
+        ResourceUseIndexPin &operator=(const ResourceUseIndexPin &) = delete;
+
+        ResourceUseIndexPin(ResourceUseIndexPin &&other) noexcept
+            : index(other.index), owner(other.owner)
+        {
+            other.index = nullptr;
+            other.owner = nullptr;
+        }
+
+        ResourceUseIndexPin &operator=(ResourceUseIndexPin &&other) noexcept
+        {
+            if (this == &other)
+                return *this;
+
+            Reset();
+            index = other.index;
+            owner = other.owner;
+            other.index = nullptr;
+            other.owner = nullptr;
+            return *this;
+        }
+
+        ~ResourceUseIndexPin() { Reset(); }
+
+        /// 定义在控制块之后：归还寿命引用可能在归零时销毁控制块。
+        void Reset() noexcept;
+
+        bool IsValid() const noexcept { return index != nullptr; }
+        explicit operator bool() const noexcept { return index != nullptr; }
+
+        ResourceUseIndex * Get() const noexcept { return index; }
+        ResourceUseIndex * operator->() const noexcept { return index; }
+    };
 
     /**
      * 用途索引控制块：把「设备级访问门 + 索引对象寿命」放进一个可被访问者
@@ -423,6 +494,18 @@ namespace hgl::graph
 
         ~ResourceUseIndexControl()
         {
+            // 真正销毁时才永久封住查询准入。若仍有访问者/查询未退出（理论上
+            // 引用计数应已归零），删除索引会让它们踩到已释放对象，因此
+            // 记错并**保留**索引，不把「关不上」当成「已关上」。
+            if (index && !index->CloseQueryAdmissionAndWait(0.0))
+            {
+                GLogError(u8"[CLOSE] 用途索引在控制块析构时仍有访问者：保留索引对象"
+                            "（access=%u in_flight=%u），拒绝以删除冒充关闭",
+                          index->AccessCount(), index->InFlightQueryCount());
+                index = nullptr;   // 所有权随之放弃：宁可泄漏，也不制造悬垂访问
+                return;
+            }
+
             delete index;
             index = nullptr;
         }
@@ -461,6 +544,25 @@ namespace hgl::graph
 
         /// 取得访问租约；关闭后返回空租约（且不持有额外引用）。
         ResourceUseIndexAccess Acquire() const noexcept;
+
+        /**
+         * 管理侧证据访问（退休专用）：**不受** `closing` 限制。
+         *
+         * 外部准入关闭只表示「不再接受新的录制/查询」，不能剥夺管理侧取得退休
+         * 证据的能力。本租约仍计入索引在飞访问（`AccessCount`），因此控制块
+         * 真正销毁前必须全部归还；未归还不允许销毁，调用方按超时/阻塞处理。
+         */
+        ResourceUseIndexAccess AcquireForRetirement() const noexcept;
+
+        /**
+         * 取得**寿命引脚**：只保证控制块/索引在引脚归零前不会被销毁，不计入
+         * `IsQuiescent()` / `Shutdown()` 的等待条件。关闭开始后仍允许已有内部
+         * 持有者补取（它们持有的是同一份寿命需求），但会拒绝为新用途登记。
+         *
+         * @param require_open true ⇒ 关闭开始后返回空引脚（用于「申请新准入」）；
+         *                     false ⇒ 只要索引仍在就交付（用于内部持有者补取）。
+         */
+        ResourceUseIndexPin Pin(bool require_open = true) const noexcept;
     };
 
     /**
@@ -633,11 +735,11 @@ namespace hgl::graph
         }
 
         if (!bounded)
-            return index->CloseQueryAdmissionAndWait(0.0);
+            return index->DrainAccessAndQueries(0.0);
 
         const double remaining = deadline - hgl::GetMonotonicSec();
 
-        return index->CloseQueryAdmissionAndWait(remaining > 0.0 ? remaining : 0.0);
+        return index->DrainAccessAndQueries(remaining > 0.0 ? remaining : 0.0);
     }
 
     inline ResourceUseIndexAccess ResourceUseIndexControl::Acquire() const noexcept
@@ -678,5 +780,64 @@ namespace hgl::graph
             access.Reset();   // acquire 窗口已退出，可以安全归还引用
 
         return access;
+    }
+
+    inline ResourceUseIndexAccess ResourceUseIndexControl::AcquireForRetirement() const noexcept
+    {
+        ResourceUseIndex *target = nullptr;
+
+        {
+            hgl::MutexLock guard(&gate);
+
+            if (!index)
+                return ResourceUseIndexAccess();
+
+            // 不经 `closing`：关门只是停止外部准入，管理侧仍需取得退休证据。
+            // 引用与访问计数都在门内取得，控制块不会在本调用期间被析构。
+            RetainLease();
+            target = index;
+        }
+
+        ResourceUseIndexAccess access(this, target);
+
+        if (!access.IsValid())
+            access.Reset();
+
+        return access;
+    }
+
+    inline ResourceUseIndexPin ResourceUseIndexControl::Pin(const bool require_open) const noexcept
+    {
+        ResourceUseIndexPin pin;
+
+        hgl::MutexLock guard(&gate);
+
+        if (!index)
+            return pin;
+
+        if (require_open && closing)
+            return pin;
+
+        // 与 Acquire 同一把门：所有者只能在门内释放自己的引用，因此这里
+        // 取到的引用一定覆盖本指针的剩余寿命。
+        RetainLease();
+
+        pin.index = index;
+        pin.owner = this;
+        return pin;
+    }
+
+    inline void ResourceUseIndexPin::Reset() noexcept
+    {
+        if (owner)
+        {
+            const ResourceUseIndexControl *const control = owner;
+            owner = nullptr;
+            index = nullptr;
+            control->ReleaseLease();
+            return;
+        }
+
+        index = nullptr;
     }
 }//namespace hgl::graph
