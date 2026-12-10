@@ -76,22 +76,30 @@
      `VAB/IBO` 没有本体身份，属于 C 类，必须显式阻断或迁移，不得声明覆盖。
 
 
-### 5. 线条 / 简单线条（A，未接线）
+### 5. 线条 / 简单线条（A，待迁移后接线）
 
 `LineRenderPipeline.cpp:732-742`、`SimpleLineRenderPipeline.cpp:676-687` 把
-`geometry->GetVAB(semantic)` 的地址写进行。它们由管线自持 `line_buffer_.geometry`，
-CPU 明确知道用了哪些 VAB ⇒ 可逐命令登记；但当前没有任何 `RecordResourceUse`。
+`geometry->GetVAB(semantic)` 的地址写进行。它们由管线自持
+`line_buffer_.geometry`，CPU 明确知道用了哪些 VAB ⇒ **本可**逐命令登记。
 
-### 6. 文本（A，未接线）
+**但当前无法直接接线：** 这些几何由 `LineBufferCandidate::Create(dev, ...)`
+走 `GeometryDataPrivateBuffer`（device 直连）创建，VAB/IBO 没有
+`BufferManager` 本体身份，既不能登记用途也拿不到份额。因此顺序必须是
+**先把这个几何迁移到托管创建路径**（`GeometryDataPrivateBufferBM` 或 VDM 池），
+迁移完成后在发命令前按已知 VAB 登记 Read 用途、失败即不发命令。在此之前
+不得把它算作已覆盖路径。
 
-`TextRenderPipeline.cpp:1000-1007` 写地址行，同上。
+### 6. 文本（A，待迁移后接线）
 
-### 7. 回读（C + A 混合，未接线）
+`TextRenderPipeline.cpp:1000-1007` 写地址行，与线条同因：几何来自未托管创建
+路径，必须先迁移再登记。
+
+### 7. 回读（C + A 混合，待隔离）
 
 `VKBufferReadback.cpp:83` 接受裸 `VkBuffer`，无法得到本体身份；暂存缓冲由
 `device->CreateBuffer` 直接创建（非托管）。因其在提交前 `WaitQueue()` 且
-同步等待完成，风险窗口有限，但仍须：托管来源的缓冲走句柄入口并登记；原生
-入口在诊断中显式标注「未覆盖」，不得计入完整覆盖。
+同步等待完成，风险窗口有限，但正确做法仍是：托管来源的缓冲走句柄入口并登记；
+原生入口显式标「未覆盖」并计入诊断，不得计入完整覆盖。
 
 ### 8. 间接缓冲 / DeviceBuffer（A，已接线）
 
