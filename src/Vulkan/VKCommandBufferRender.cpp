@@ -570,6 +570,13 @@ void RenderCmdBuffer::DrawMeshTasks(const uint32_t group_count_x,const uint32_t 
     if(!dev_attr||!dev_attr->cmd_draw_mesh_tasks)
         return;
 
+    if(use_set.HasRegistrationRefusal())
+    {
+        if(use_set.ShouldLogRegistrationRefusal())
+            GLogError(u8"[CMD] draw skipped: use registration refused cmd=%p",(void*)cmd_buf);
+        return;
+    }
+
     dev_attr->cmd_draw_mesh_tasks(cmd_buf,group_count_x,group_count_y,group_count_z);
 }
 
@@ -577,6 +584,13 @@ void RenderCmdBuffer::DrawMeshTasksIndirect(VkBuffer buffer,VkDeviceSize offset,
 {
     if(!dev_attr||!dev_attr->cmd_draw_mesh_tasks_indirect)
         return;
+
+    if(use_set.HasRegistrationRefusal())
+    {
+        if(use_set.ShouldLogRegistrationRefusal())
+            GLogError(u8"[CMD] draw-indirect skipped: use registration refused cmd=%p",(void*)cmd_buf);
+        return;
+    }
 
     // 多命令直发——引擎设备创建强制 multiDrawIndirect（VKDeviceCreater VHRC_F10），
     // 无逐条退化路径（零兼容：必用不留分支）
@@ -593,6 +607,13 @@ void RenderCmdBuffer::DrawMeshTasksIndirectCount(VkBuffer buffer,VkDeviceSize of
 {
     if(!dev_attr||!dev_attr->cmd_draw_mesh_tasks_indirect_count)
         return;
+
+    if(use_set.HasRegistrationRefusal())
+    {
+        if(use_set.ShouldLogRegistrationRefusal())
+            GLogError(u8"[CMD] draw-indirect-count skipped: use registration refused cmd=%p",(void*)cmd_buf);
+        return;
+    }
 
     InsertMarker("mesh tasks indirect-count");
 

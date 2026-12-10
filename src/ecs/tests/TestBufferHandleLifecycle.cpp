@@ -3241,15 +3241,22 @@ namespace
                               "*refused_count = 0;"),
               "BO-35 出参必须先清零（参数门失败时不得留残值）");
 
-        // 35g：生产接线必须在 RenderDrawOnly 之前登记，并消费结果（告警一次、不阻断绘制）。
+        // 35g：生产接线必须在 RenderDrawOnly 之前登记，并消费结果（fail-closed：
+        // 登记失败放弃本 pass 绘制，不得只告警继续）。
         Check(CountOccurrences(runner, "RecordShadowTargetUses(render_core->GetRenderCmd(), current_target, &shadow_use_refused)") == 1,
               "BO-35 生产下发点必须经目标聚合入口登记");
         Check(SegmentContains(runner, "if (req.is_shadow_pass)",
-                              "RenderDrawOnly(render_core->GetRenderCmd(), req.delta_time);",
+                              "if (shadow_uses_ok)",
                               "RecordShadowTargetUses("),
               "BO-35 登记必须只在阴影 pass 且先于绘制下发");
-        Check(CountOccurrences(runner, "if (!shadow_use_diag.Ok() && !shadow_use_refused_logged_)") == 1,
-              "BO-35 登记失败必须被消费（告警一次且不跳过绘制）");
+        Check(CountOccurrences(runner, "if (!shadow_use_diag.Ok())") == 1,
+              "BO-35 登记失败必须被消费（不得只告警）");
+        Check(CountOccurrences(runner, "shadow_uses_ok = false;") == 1,
+              "BO-35 登记失败必须清除本 pass 的绘制许可");
+        Check(SegmentContains(runner, "if (shadow_uses_ok)",
+                              "const uint64_t probe_submit_start",
+                              "RenderDrawOnly("),
+              "BO-35 只有在用途登记成功时才允许 RenderDrawOnly");
         Check(CountOccurrences(runner, "shadow_use_refused_logged_ = true;") == 1,
               "BO-35 告警闩必须恰好置位一处");
     }

@@ -1854,27 +1854,36 @@ namespace hgl::ecs
 
             // rh6-shadow：阴影 pass 的写入端附件用途登记。命令缓冲刚 Begin（全新 use_set），
             // 此处把本 pass 要写的颜色/深度附件记成 Write，使阴影深度图在用途账上也被保活；
-            // 此前它只有事务引用、用途集合恒空。登记失败只告警不阻断绘制：用途账缺一条
-            // 记录是证据缺口，不该让画面消失。dirty-rect 多 strip 各自 Begin，互不自冲突。
+            // 此前它只有事务引用、用途集合恒空。登记失败必须**放弃本 pass 的绘制**：
+            // 证据缺口不能靠"只告警"补上（契约 §12.6）。
+            bool shadow_uses_ok = true;
+
             if (req.is_shadow_pass)
             {
                 uint32_t shadow_use_refused = 0;
                 const graph::FrameDiag shadow_use_diag =
                     RecordShadowTargetUses(render_core->GetRenderCmd(), current_target, &shadow_use_refused);
 
-                if (!shadow_use_diag.Ok() && !shadow_use_refused_logged_)
+                if (!shadow_use_diag.Ok())
                 {
-                    shadow_use_refused_logged_ = true;
-                    GLogWarning("[WorldRenderRunner::RenderTo] 阴影附件用途登记被拒 %u 条："
-                                "status=%s reason=%s（阴影深度图在命令单元用途账上缺记录，"
-                                "退休门禁看不到这部分保活；本进程只告警一次）",
-                                shadow_use_refused,
-                                graph::FrameSubmitStatusName(shadow_use_diag.status), shadow_use_diag.reason);
+                    shadow_uses_ok = false;
+
+                    if (!shadow_use_refused_logged_)
+                    {
+                        shadow_use_refused_logged_ = true;
+                        GLogWarning("[WorldRenderRunner::RenderTo] 阴影附件用途登记被拒 %u 条："
+                                    "status=%s reason=%s（放弃本 pass 绘制，避免无账命令）",
+                                    shadow_use_refused,
+                                    graph::FrameSubmitStatusName(shadow_use_diag.status), shadow_use_diag.reason);
+                    }
                 }
             }
 
             const uint64_t probe_draw_start = (probe_t0 != 0) ? PrepassTimingNow() : 0;
-            RenderDrawOnly(render_core->GetRenderCmd(), req.delta_time);
+
+            if (shadow_uses_ok)
+                RenderDrawOnly(render_core->GetRenderCmd(), req.delta_time);
+
             if (probe_draw_start != 0)
                 probe_draw_ns = PrepassTimingNow() - probe_draw_start;
 

@@ -62,6 +62,14 @@ void VulkanCmdBuffer::Dispatch(uint32_t group_count_x,uint32_t group_count_y,uin
     if(!CanRecordCompute("Dispatch"))
         return;
 
+    // 本次命令单元出现闭入/索引登记失败 ⇒ 证据不完整，必须放弃发出命令。
+    if(use_set.HasRegistrationRefusal())
+    {
+        if(use_set.ShouldLogRegistrationRefusal())
+            LogError("[CMD] dispatch skipped: use registration refused cmd=%p",(void*)cmd_buf);
+        return;
+    }
+
     vkCmdDispatch(cmd_buf,group_count_x,group_count_y,group_count_z);
 }
 
@@ -69,6 +77,13 @@ void VulkanCmdBuffer::DispatchIndirect(VkBuffer buf,VkDeviceSize offset)
 {
     if(!CanRecordCompute("DispatchIndirect"))
         return;
+
+    if(use_set.HasRegistrationRefusal())
+    {
+        if(use_set.ShouldLogRegistrationRefusal())
+            LogError("[CMD] dispatch-indirect skipped: use registration refused cmd=%p",(void*)cmd_buf);
+        return;
+    }
 
     vkCmdDispatchIndirect(cmd_buf,buf,offset);
 }
