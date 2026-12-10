@@ -60,6 +60,11 @@ private:
     mutable uint32       use_index_acquiring = 0;   ///< 已读指针、正在进入准入的调用者
     mutable bool         use_index_closing   = false;
 
+    /// 测试同步点：停在「已登记 acquiring、已释放设备门、访问租约尚未构造」处。
+    /// 生产恒为 nullptr。
+    mutable void (*use_index_acquire_barrier)(void *) = nullptr;
+    mutable void *use_index_acquire_barrier_user      = nullptr;
+
 public:
     /// R2-B：Vk 设备级对象是否已由 `CloseVkObjects()` 拆除。
     /// 析构只在它为 false 时走兜底路径（§5：析构不作安全机制，只作审计兜底）。
@@ -141,6 +146,15 @@ public:
 
     /// 关闭索引访问准入并等待既有租约/在飞查询归零。返回 false = 不得销毁索引。
                 bool                ShutdownUseIndex    (double timeout_sec) noexcept;
+
+    /**
+     * 测试专用同步点：`AcquireUseIndex` 在「指针已读、acquiring 已登记、
+     * 租约尚未构造」处暂停一次。
+     *
+     * 该窗口是设备级访问门唯一的保护对象：若只在租约构造之后等待，关闭仍可能
+     * 在指针已交付、租约尚未建立时销毁索引。生产不得设置。
+     */
+                void                SetUseIndexAcquireBarrierForTesting(void (*fn)(void *),void *user) noexcept;
 
                 uint32              UseIndexInFlightQueries() const noexcept;
                 uint32              UseIndexAccessCount() const noexcept;

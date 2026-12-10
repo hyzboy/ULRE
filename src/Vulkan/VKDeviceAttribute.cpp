@@ -71,6 +71,11 @@ ResourceUseIndexAccess VulkanDevAttr::AcquireUseIndex() const noexcept
         index = use_index;
     }
 
+    // 测试同步点：此处已登记 acquiring 且已释放设备门，但访问租约尚未构造。
+    // 关闭必须等待这一窗口退出，否则指针仍可能被解引用时索引就被销毁。
+    if(use_index_acquire_barrier)
+        use_index_acquire_barrier(use_index_acquire_barrier_user);
+
     ResourceUseIndexAccess access(index);
 
     {
@@ -84,6 +89,12 @@ ResourceUseIndexAccess VulkanDevAttr::AcquireUseIndex() const noexcept
     }
 
     return access;
+}
+
+void VulkanDevAttr::SetUseIndexAcquireBarrierForTesting(void (*fn)(void *),void *user) noexcept
+{
+    use_index_acquire_barrier      = fn;
+    use_index_acquire_barrier_user = user;
 }
 
 bool VulkanDevAttr::ShutdownUseIndex(const double timeout_sec) noexcept

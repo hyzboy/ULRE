@@ -2157,6 +2157,101 @@ namespace
 
         guarded_lease.Reset();
     }
+
+    // ── G2：关闭必须等待「已读指针、acquiring 已登记、租约未构造」的窗口 ────
+    //
+    // G1 只覆盖「租约已取得后」的等待；真正危险的是设备门读出裸索引指针之后、
+    // 访问租约构造之前。关闭若在这个窗口放行，索引就会被销毁而调用方仍持有
+    // 已读取的指针。
+    void TestDeviceUseIndexAcquireWindow()
+    {
+        VulkanDevAttr attr(nullptr, nullptr, nullptr);
+
+        struct AcquireWindow
+        {
+            hgl::Mutex   lock;
+            hgl::CondVar cond;
+            bool entered  = false;
+            bool released = false;
+        };
+
+        AcquireWindow window;
+
+        attr.SetUseIndexAcquireBarrierForTesting(
+            [](void *user)
+            {
+                AcquireWindow *const w = static_cast<AcquireWindow *>(user);
+
+                hgl::MutexLock guard(&w->lock);
+
+                w->entered = true;
+                w->cond.Broadcast();
+
+                while (!w->released)
+                    w->cond.Wait(&w->lock, 1.0);
+            }, &window);
+
+        struct AcquireThread : public hgl::Thread
+        {
+            VulkanDevAttr *attr = nullptr;
+            ResourceUseIndexAccess lease;
+
+            bool Execute() override
+            {
+                lease = attr->AcquireUseIndex();
+                return false;
+            }
+        };
+
+        AcquireThread acquirer;
+        acquirer.attr = &attr;
+
+        if (!Check(acquirer.Start(), "G2 取租约线程必须启动"))
+            return;
+
+        {
+            hgl::MutexLock guard(&window.lock);
+            const double deadline = GetMonotonicSec() + 10.0;
+
+            while (!window.entered && GetMonotonicSec() < deadline)
+                window.cond.Wait(&window.lock, 0.05);
+
+            Check(window.entered,
+                  "G2 必须暂停在 acquiring 已登记、访问租约尚未构造的窗口");
+        }
+
+        Check(attr.UseIndexAccessCount() == 0u,
+              "G2 前置：此刻还没有任何访问租约");
+        Check(attr.HasUseIndex(), "G2 前置：索引必须仍然存在");
+
+        const double t0 = GetMonotonicSec();
+        Check(!attr.ShutdownUseIndex(0.05),
+              "G2 关闭必须等待 acquiring 窗口，不得在租约未建立时放行");
+        Check(GetMonotonicSec() - t0 >= 0.03, "G2 关闭必须真的等待该窗口");
+        Check(attr.HasUseIndex(), "G2 未排空时索引不得被销毁");
+
+        {
+            hgl::MutexLock guard(&window.lock);
+            window.released = true;
+            window.cond.Broadcast();
+        }
+
+        WaitThreadOrExit(acquirer, "G2 取租约线程必须结束");
+
+        Check(acquirer.lease.IsValid(),
+              "G2 窗口结束后必须交付有效租约（不得因关闭被误判为空）");
+        Check(attr.UseIndexAccessCount() == 1u, "G2 交付后必须计入访问租约");
+
+        acquirer.lease.Reset();
+
+        Check(attr.ShutdownUseIndex(0.5), "G2 租约释放后关闭必须成功");
+        Check(!attr.AcquireUseIndex().IsValid(), "G2 关闭后新租约必须为空");
+
+        attr.SetUseIndexAcquireBarrierForTesting(nullptr, nullptr);
+
+        DeviceCloseReport report;
+        Check(attr.CloseVkObjects(report, true), "G2 已排空的兜底关闭必须成功");
+    }
 }
 
 int main()
@@ -2195,6 +2290,7 @@ int main()
     TestIndexDestructionWaitsForQueryTail();
     TestIndexRebindKeepsRegistrations();
     TestDeviceUseIndexGate();
+    TestDeviceUseIndexAcquireWindow();
 
     if (g_failed != 0)
     {
