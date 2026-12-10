@@ -60,8 +60,7 @@ IndexBuffer *VulkanDevice::CreateIBO(const ObjectNameBuilder &name, IndexType in
 
         IndexBuffer *ibo = new IndexBuffer(attr->device,buf,index_type,count);
         ibo->SetUpdateClass(update_class == BufferUpdateClass::Default ? BufferUpdateClass::MeshStatic : update_class);
-        TrackBuffer(ibo, name, loc);
-        return ibo;
+        return AdmitBufferPayload(ibo, name, loc);
     }
 
     if(policy==BufferAllocPolicy::StagedUpload||policy==BufferAllocPolicy::GPUOnly)
@@ -85,8 +84,7 @@ IndexBuffer *VulkanDevice::CreateIBO(const ObjectNameBuilder &name, IndexType in
         IndexBuffer *ibo = new IndexBuffer(attr->device,buf,index_type,count);
         ibo->SetStagedSource(staged);
         ibo->SetUpdateClass(update_class == BufferUpdateClass::Default ? BufferUpdateClass::MeshStatic : update_class);
-        TrackBuffer(ibo, name, loc);
-        return ibo;
+        return AdmitBufferPayload(ibo, name, loc);
     }
 
     MemoryUsage mem_usage=MemoryUsage::CPUOnly;
@@ -111,8 +109,7 @@ IndexBuffer *VulkanDevice::CreateIBO(const ObjectNameBuilder &name, IndexType in
     IndexBuffer *ibo = new IndexBuffer(attr->device,buf,index_type,count);
     ibo->SetStagedSource(rebar);
     ibo->SetUpdateClass(update_class == BufferUpdateClass::Default ? BufferUpdateClass::MeshStatic : update_class);
-    TrackBuffer(ibo, name, loc);
-    return ibo;
+    return AdmitBufferPayload(ibo, name, loc);
 }
 
 IndexBuffer *VulkanDevice::CreateIBO(IndexType index_type,uint32_t count,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)

@@ -127,8 +127,7 @@ DeviceBuffer *VulkanDevice::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSi
 
         DeviceBuffer *dev_buf = new DeviceBuffer(attr->device,buf);
         dev_buf->SetStagedSource(staged);
-        TrackBuffer(dev_buf, ObjectNameBuilder(buffer_type), loc);
-        return dev_buf;
+        return AdmitBufferPayload(dev_buf, ObjectNameBuilder(buffer_type), loc);
     }
 
     MemoryUsage mem_usage=MemoryUsage::CPUOnly;
@@ -157,8 +156,7 @@ DeviceBuffer *VulkanDevice::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSi
     ReBarBuffer *rebar = new ReBarBuffer(std::string(buffer_type), attr->device, buf.buffer, buf.memory, size);
     DeviceBuffer *dev_buf = new DeviceBuffer(attr->device,buf);
     dev_buf->SetStagedSource(rebar);
-    TrackBuffer(dev_buf, ObjectNameBuilder(buffer_type), loc);
-    return dev_buf;
+    return AdmitBufferPayload(dev_buf, ObjectNameBuilder(buffer_type), loc);
 }
 
 DeviceBuffer *VulkanDevice::CreateBuffer(const ObjectNameBuilder &name,
@@ -196,8 +194,7 @@ DeviceBuffer *VulkanDevice::CreateBuffer(const ObjectNameBuilder &name,
         DeviceBuffer *dev_buf = new DeviceBuffer(attr->device,buf);
         dev_buf->SetStagedSource(staged);
         dev_buf->SetUpdateClass(update_class);
-        TrackBuffer(dev_buf, name, loc);
-        return dev_buf;
+        return AdmitBufferPayload(dev_buf, name, loc);
     }
 
     MemoryUsage mem_usage=MemoryUsage::CPUOnly;
@@ -221,8 +218,7 @@ DeviceBuffer *VulkanDevice::CreateBuffer(const ObjectNameBuilder &name,
     DeviceBuffer *dev_buf = new DeviceBuffer(attr->device,buf);
     dev_buf->SetStagedSource(rebar);
     dev_buf->SetUpdateClass(update_class);
-    TrackBuffer(dev_buf, name, loc);
-    return dev_buf;
+    return AdmitBufferPayload(dev_buf, name, loc);
 }
 
 DeviceBuffer *VulkanDevice::CreateArenaBuffer(const AnsiString &name,VkDeviceSize size,SharingMode sharing_mode, const std::source_location &loc)
@@ -283,8 +279,7 @@ DeviceBuffer *VulkanDevice::CreateArenaBuffer(const AnsiString &name,VkDeviceSiz
 
         DeviceBuffer *dev_buf = new DeviceBuffer(attr->device,buf);
         dev_buf->SetStagedSource(rebar);
-        TrackBuffer(dev_buf, obj_name, loc);
-        return dev_buf;
+        return AdmitBufferPayload(dev_buf, obj_name, loc);
     }
 
     delete dm;

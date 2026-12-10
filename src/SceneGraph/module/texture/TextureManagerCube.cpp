@@ -18,7 +18,13 @@ TextureCube *TextureManager::CreateTextureCube(TextureData *tex_data)
 
     TextureCube *tex=new TextureCube(this,AcquireID(),tex_data);
 
-    Add(tex);
+    if(Add(tex)<0)
+    {
+        // 身份登记失败：不发布。GPU 资源所有权留在调用方（见 Texture2D 同路径）。
+        delete tex->DetachData();
+        delete tex;
+        return(nullptr);
+    }
 
     return tex;
 }

@@ -37,8 +37,7 @@ VAB *VulkanDevice::CreateVAB(VkFormat format,uint32_t count,const void *data,Buf
 
         VertexAttribBuffer *vab = new VertexAttribBuffer(attr->device,buf,format,stride,count);
         vab->SetUpdateClass(update_class == BufferUpdateClass::Default ? BufferUpdateClass::MeshStatic : update_class);
-        TrackBuffer(vab, ObjectNameBuilder("VAB"), loc);
-        return vab;
+        return AdmitBufferPayload(vab, ObjectNameBuilder("VAB"), loc);
     }
 
     if(policy==BufferAllocPolicy::StagedUpload||policy==BufferAllocPolicy::GPUOnly)
@@ -61,8 +60,7 @@ VAB *VulkanDevice::CreateVAB(VkFormat format,uint32_t count,const void *data,Buf
         VertexAttribBuffer *vab = new VertexAttribBuffer(attr->device,buf,format,stride,count);
         vab->SetStagedSource(staged);
         vab->SetUpdateClass(update_class == BufferUpdateClass::Default ? BufferUpdateClass::MeshStatic : update_class);
-        TrackBuffer(vab, ObjectNameBuilder("VAB"), loc);
-        return vab;
+        return AdmitBufferPayload(vab, ObjectNameBuilder("VAB"), loc);
     }
 
     MemoryUsage mem_usage=MemoryUsage::CPUOnly;
@@ -80,8 +78,7 @@ VAB *VulkanDevice::CreateVAB(VkFormat format,uint32_t count,const void *data,Buf
     VertexAttribBuffer *vab = new VertexAttribBuffer(attr->device,buf,format,stride,count);
     vab->SetStagedSource(rebar);
     vab->SetUpdateClass(update_class == BufferUpdateClass::Default ? BufferUpdateClass::MeshStatic : update_class);
-    TrackBuffer(vab, ObjectNameBuilder("VAB"), loc);
-    return vab;
+    return AdmitBufferPayload(vab, ObjectNameBuilder("VAB"), loc);
 }
 VAB *VulkanDevice::CreateVAB(const ObjectNameBuilder &name,
                              VkFormat format,
@@ -122,8 +119,7 @@ VAB *VulkanDevice::CreateVAB(const ObjectNameBuilder &name,
 
         VertexAttribBuffer *vab = new VertexAttribBuffer(attr->device,buf,format,stride,count);
         vab->SetUpdateClass(update_class == BufferUpdateClass::Default ? BufferUpdateClass::MeshStatic : update_class);
-        TrackBuffer(vab, name, loc);
-        return vab;
+        return AdmitBufferPayload(vab, name, loc);
     }
 
     if(policy==BufferAllocPolicy::StagedUpload||policy==BufferAllocPolicy::GPUOnly)
@@ -145,8 +141,7 @@ VAB *VulkanDevice::CreateVAB(const ObjectNameBuilder &name,
         VertexAttribBuffer *vab = new VertexAttribBuffer(attr->device,buf,format,stride,count);
         vab->SetStagedSource(staged);
         vab->SetUpdateClass(update_class == BufferUpdateClass::Default ? BufferUpdateClass::MeshStatic : update_class);
-        TrackBuffer(vab, name, loc);
-        return vab;
+        return AdmitBufferPayload(vab, name, loc);
     }
 
     MemoryUsage mem_usage=MemoryUsage::CPUOnly;
@@ -170,8 +165,7 @@ VAB *VulkanDevice::CreateVAB(const ObjectNameBuilder &name,
     VertexAttribBuffer *vab = new VertexAttribBuffer(attr->device,buf,format,stride,count);
     vab->SetStagedSource(rebar);
     vab->SetUpdateClass(update_class == BufferUpdateClass::Default ? BufferUpdateClass::MeshStatic : update_class);
-    TrackBuffer(vab, name, loc);
-    return vab;
+    return AdmitBufferPayload(vab, name, loc);
 }
 
 }//namespace hgl::graph

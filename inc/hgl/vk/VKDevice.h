@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2：HGL_VK_DESCRIPTOR_POOL_FALLBACK）
 #include<hgl/type/ValueArray.h>
@@ -266,6 +266,36 @@ public: //R2-B 关闭阶段实现（由 VulkanDeviceCloseHooks 转调；宿主�
                 void                DumpTrackedObjects  ()const;
 
                 void                TrackBuffer         (BufferOwner *buf, const ObjectNameBuilder &name, const std::source_location &loc = std::source_location::current());
+
+                /**
+                 * 缓冲载荷的**交付门**：没有本体身份的载荷不得出厂。
+                 *
+                 * 身份在 `BufferOwner` 构造时登记；失败只可能来自域耗尽/容量/内存不足。
+                 * 此时若把对象交给调用方，它会被用途账本按 `identity-empty` 拒绝，
+                 * 表现成「上传/compute/间接绘制整条静默失效」，比创建直接失败更难查。
+                 * 因此这里在登记设备台账之前判定：失败即销毁载荷（含 staged/rebar
+                 * 资源，由 `BufferOwner` 析构完成）并返回 nullptr。
+                 *
+                 * 所有返回 `BufferOwner` 派生的工厂都必须经本函数出厂。
+                 */
+                template<typename T>
+                T *AdmitBufferPayload(T *payload, const ObjectNameBuilder &name,
+                                      const std::source_location &loc = std::source_location::current())
+                {
+                    if (!payload)
+                        return nullptr;
+
+                    if (!payload->HasObjectIdentity())
+                    {
+                        GLogError("[VulkanDevice] 缓冲本体身份登记失败，拒绝出厂：%s",
+                                  name.base_name[0] ? name.base_name : "Buffer");
+                        delete payload;
+                        return nullptr;
+                    }
+
+                    TrackBuffer(payload, name, loc);
+                    return payload;
+                }
                 void                TrackTexture        (Texture *tex, const ObjectNameBuilder &name, const std::source_location &loc = std::source_location::current());
 
 public: //ShaderModule 内容 hash 注册表（pipeline 缓存键身份，禁用手柄值——见 D2）
@@ -463,8 +493,7 @@ public: //Buffer相关
     DeviceBuffer *CreateUBO(const AnsiString &name, VkDeviceSize size, void *data, BufferAllocPolicy policy, SharingMode sm, BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current())
     {
         DeviceBuffer *buf = CreateUBO(size, data, policy, sm, update_class);
-        TrackBuffer(buf, name, loc);
-        return buf;
+        return AdmitBufferPayload(buf, name, loc);
     }
 
     DeviceBuffer *CreateUBO(const AnsiString &name, VkDeviceSize size, void *data, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())
@@ -480,8 +509,7 @@ public: //Buffer相关
     DeviceBuffer *CreateSSBO(const AnsiString &name, VkDeviceSize size, void *data, BufferAllocPolicy policy, SharingMode sm, BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current())
     {
         DeviceBuffer *buf = CreateSSBO(size, data, policy, sm, update_class);
-        TrackBuffer(buf, name, loc);
-        return buf;
+        return AdmitBufferPayload(buf, name, loc);
     }
 
     DeviceBuffer *CreateSSBO(const AnsiString &name, VkDeviceSize size, void *data, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())
@@ -510,8 +538,7 @@ public: //Buffer相关
     DeviceBuffer *CreateINBO(const AnsiString &name, VkDeviceSize size, void *data, BufferAllocPolicy policy, SharingMode sm, BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current())
     {
         DeviceBuffer *buf = CreateINBO(size, data, policy, sm, update_class);
-        TrackBuffer(buf, name, loc);
-        return buf;
+        return AdmitBufferPayload(buf, name, loc);
     }
 
     DeviceBuffer *CreateINBO(const AnsiString &name, VkDeviceSize size, void *data, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())
