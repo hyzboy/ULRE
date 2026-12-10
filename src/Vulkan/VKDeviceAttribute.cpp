@@ -1,4 +1,4 @@
-﻿#include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2：HGL_VK_DESCRIPTOR_POOL_FALLBACK）
+#include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2：HGL_VK_DESCRIPTOR_POOL_FALLBACK）
 #include<hgl/vk/VKDeviceAttribute.h>
 #include<hgl/vk/VKPhysicalDevice.h>
 #include<hgl/vk/VKImageView.h>
@@ -51,6 +51,19 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker)
 {
     if(vk_closed)
         return true;                                        // 幂等：已拆除
+
+    // 用途索引随本实例销毁。按 §5 护栏，关闭/析构都不等待在飞查询；但走到这里时
+    // 命令所有者应当已按关闭契约结束，仍有在飞查询就是契约违反。这里只记录事实，
+    // 不阻塞关闭（真正的析构门禁由索引所有者在需要并发查询时调用
+    // `CloseQueryAdmissionAndWait`）。
+    if(use_index)
+    {
+        const uint32 in_flight=use_index->InFlightQueryCount();
+
+        if(in_flight!=0)
+            GLogError(u8"[CLOSE] VulkanDevAttr 关闭时仍有在飞用途查询：count=%u（析构不等待）",
+                      in_flight);
+    }
 
     // 必须最先处理：tracker 析构会释放各环移交的 fence（vkDestroyFence 需要活着的
     // VkDevice），因此只能晚于全部 DeviceQueue wrapper 注销、早于 vkDestroyDevice。
