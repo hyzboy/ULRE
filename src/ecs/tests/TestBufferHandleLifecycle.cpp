@@ -30,6 +30,8 @@
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/thread/Thread.h>
+
+#include "TestThreadTeardown.h"
 #include <hgl/type/ValueArray.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -38,6 +40,7 @@
 #include <new>
 
 using namespace hgl;
+using hgl::test::StopThreadOrExit;
 using namespace hgl::graph;
 
 namespace
@@ -1552,7 +1555,7 @@ namespace
             if (Check(started == kThreads, "BO-22 前置：并发churn线程必须全部启动"))
             {
                 for (int i = 0; i < kThreads; ++i)
-                    workers[i].Join();
+                    StopThreadOrExit(workers[i], "BO-22 并发churn线程必须在限时内结束");
             }
 
             int finished = 0;
@@ -1905,7 +1908,7 @@ namespace
             Check(thread.Start(), "BO-18 压力线程必须启动成功");
 
             delete host;   // 与主线程「登记线程销毁载荷」最接近的时序
-            Check(thread.StopAndJoin(), "BO-18 压力线程必须正常收束");
+            StopThreadOrExit(thread, "BO-18 压力线程必须正常收束");
 
             Check(thread.GetChecks() > 0, "BO-18 压力线程确实反复过生死门");
             Check(thread.GetAlive() <= thread.GetChecks(), "BO-18 计数自洽");

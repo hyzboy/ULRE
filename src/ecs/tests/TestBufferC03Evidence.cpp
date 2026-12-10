@@ -26,9 +26,12 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/thread/Thread.h>
+
+#include "TestThreadTeardown.h"
 #include <hgl/time/Time.h>
 
 using namespace hgl;
+using hgl::test::StopThreadOrExit;
 using namespace hgl::graph;
 
 namespace hgl::graph
@@ -108,28 +111,6 @@ namespace
         return new C03FakeBuffer(counter);
     }
 
-    /**
-     * 有界收尾工作线程；仍无法结束时硬终止测试进程。
-     *
-     * 夹具（管理器/簿/索引/槽表）在函数返回时析构。若工作线程还在访问它们，
-     * 继续往下跑就是「带着运行线程离开作用域」——真实 UAF，比测试失败更糟。
-     * 这里用 `_Exit` 直接结束进程：不跑静态析构，不回到可能已失效的栈。
-     */
-    void StopThreadOrExit(hgl::Thread &thread, const char *what)
-    {
-        thread.RequestStop();
-
-        if (thread.Join(10.0))
-            return;
-
-        if (thread.Join(10.0))
-            return;
-
-        GLogError(u8"%s：工作线程在限时内未能结束，硬终止测试进程以避免悬垂访问",
-                  what ? what : "unspecified");
-
-        ::_Exit(3);
-    }
     struct C03Fixture
     {
         BufferSlotMap               slots;

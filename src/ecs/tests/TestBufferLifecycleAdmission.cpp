@@ -26,9 +26,12 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/thread/Thread.h>
+
+#include "TestThreadTeardown.h"
 #include <hgl/time/Time.h>
 
 using namespace hgl;
+using hgl::test::StopThreadOrExit;
 using namespace hgl::graph;
 
 namespace hgl::graph
@@ -605,8 +608,7 @@ namespace
                            "a11-after-accept"),
               "A11 受理后新依赖必须被拒绝");
 
-        if (!Check(worker.StopAndJoin(10.0), "A11 并发登记线程必须在限时内结束"))
-            worker.Join(0);   // 已记为失败；避免在线程运行时析构对象
+        StopThreadOrExit(worker, "A11 并发登记线程必须在限时内结束");
 
         Check(worker.ops.load() > 0, "A11 并发线程必须实际执行过登记");
         Check(f.slots.IsAlive(target_handle) && target_destroyed == 0,

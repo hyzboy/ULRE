@@ -14,12 +14,15 @@
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/thread/Thread.h>
+
+#include "TestThreadTeardown.h"
 #include <hgl/time/Time.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
 using namespace hgl;
+using hgl::test::StopThreadOrExit;
 
 namespace
 {
@@ -495,7 +498,7 @@ namespace
         graph->Close();
         Check(graph->IsClosed(), "D9 强制关闭后必须报告已关闭");
 
-        Check(worker.Join(), "D9 工作线程必须能正常退出");
+        StopThreadOrExit(worker, "D9 工作线程必须能正常退出");
 
         const int accepted_at_close = ctx.accepted.load();
 
