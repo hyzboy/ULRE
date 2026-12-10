@@ -1187,6 +1187,132 @@ namespace
               "C21 丢弃必须由所有者确认");
     }
 
+    // ── C23：查询引用表不得随「见过的集合数」无界增长 ──────────────────────
+    //
+    // `set_refs` 只为「在飞查询」保命。查询结束后若仍保留零引用条目，长时间运行
+    // 会持续增长，最终让 `AddSetRefLocked` 反复扩容甚至失败（fail-closed 但泄漏）。
+    void TestQueryReferenceIsReclaimed()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C23 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        Check(f.index.DeclareFullCoverage(identity), "C23 覆盖声明必须成功");
+
+        // 同一集合反复查询：引用必须在每次查询结束后归零并回收条目。
+        RecordedUse use;
+        Check(use.Begin(payload, 2301u, &f.index), "C23 用途必须登记成功");
+
+        for (int i = 0; i < 8; ++i)
+        {
+            UseIndexReport report;
+            Check(f.index.Query(identity, report) == UseIndexVerdict::Pending,
+                  "C23 查询结论必须稳定为 Pending");
+            Check(f.index.SetRefCount() == 0u,
+                  "C23 查询结束后不得残留引用条目");
+        }
+
+        // 换 40 个不同的集合查询：条目数仍不得累积。
+        for (int i = 0; i < 40; ++i)
+        {
+            CommandOwner owner{};
+            owner.id         = 2400u + static_cast<uint64>(i);
+            owner.generation = 1u;
+
+            ResourceUseSet ephemeral;
+            Check(ephemeral.Open(owner, 4u, true, "c23-ephemeral"),
+                  "C23 临时集合必须打开");
+            ephemeral.BindUseIndex(&f.index);
+            Check(ephemeral.BeginRecording().Ok(), "C23 临时集合必须进入录制");
+
+            ResourceLease lease;
+            Check(ephemeral.AddUse(identity, ResourceUsage::Read, lease).Ok(),
+                  "C23 临时用途必须登记成功");
+
+            UseIndexReport report;
+            f.index.Query(identity, report);
+            Check(f.index.SetRefCount() == 0u,
+                  "C23 不同集合查询后引用条目必须回收");
+        }
+
+        Check(f.slots.IsAlive(handle) && destroyed == 0, "C23 全程不得销毁载荷");
+    }
+
+    // ── C24：有在飞查询时重绑定索引不得留下悬垂/丢失登记 ────────────────────
+    void TestRebindWithInflightQuery()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C24 夹具必须初始化成功"))
+            return;
+
+        ResourceUseIndex target;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        Check(f.index.DeclareFullCoverage(identity) && target.DeclareFullCoverage(identity),
+              "C24 覆盖声明必须成功");
+
+        RecordedUse use;
+        Check(use.Begin(payload, 2410u, &f.index), "C24 用途必须登记成功");
+        Check(f.index.EntryCount() == 1u, "C24 原索引必须有一条登记");
+
+        struct RebindQueryWorker : public hgl::Thread
+        {
+            ResourceUseIndex *index = nullptr;
+            ResourceIdentity  key;
+            hgl::atom_bool    stop_requested{false};
+            int               queries = 0;
+
+            bool Execute() override
+            {
+                UseIndexReport report;
+                index->Query(key, report);
+                ++queries;
+                hgl::SleepSecond(0.0001);
+                return !stop_requested.load();
+            }
+        };
+
+        RebindQueryWorker worker;
+        worker.index = &f.index;
+        worker.key   = identity;
+
+        if (!Check(worker.Start(), "C24 查询线程必须启动"))
+            return;
+
+        hgl::SleepSecond(0.02);
+
+        // 有在飞查询时切换索引：旧索引摘登记，新索引接手。
+        use.set.BindUseIndex(&target);
+
+        hgl::SleepSecond(0.02);
+        worker.stop_requested = true;
+
+        if (!Check(worker.Join(10.0), "C24 查询线程必须在限时内结束"))
+            worker.StopAndJoin(10.0);
+
+        Check(worker.queries > 0, "C24 查询线程必须真的执行过查询");
+        Check(f.index.EntryCount() == 0u, "C24 旧索引不得残留指向本集合的登记");
+        Check(target.EntryCount() == 1u, "C24 新索引必须接手既有用途");
+        Check(f.index.SetRefCount() == 0u && target.SetRefCount() == 0u,
+              "C24 重绑定与查询结束后不得残留引用条目");
+
+        UseIndexReport report;
+        Check(target.Query(identity, report) == UseIndexVerdict::Pending,
+              "C24 新索引必须仍能看到该用途");
+        Check(f.slots.IsAlive(handle) && destroyed == 0, "C24 不得销毁载荷");
+    }
+
     // ── C22：依赖闭入时主用途必须整体回滚 ──────────────────────────────────
     //
     // 依赖闭包引入的键同样是「新用途」。任一依赖已闭入 ⇒ 整次操作失败，
@@ -1264,6 +1390,8 @@ int main()
     TestClosedCapacityIsRecoverable();
     TestSecondaryMergeRejectsClosedIdentity();
     TestDependencyClosedRollsBackWholeUse();
+    TestQueryReferenceIsReclaimed();
+    TestRebindWithInflightQuery();
 
     if (g_failed != 0)
     {

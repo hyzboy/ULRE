@@ -180,6 +180,13 @@ namespace hgl::graph
     {
         hgl::MutexLock guard(&lock);
         RemoveSetRefLocked(set);
+
+        // refs 归零的条目不再有用。保留它会让 `set_refs` 随进程寿命无界增长
+        // （每见过一个集合就留一项）。删除后下一次查询按需重新登记。
+        const int index = FindSetRef(set);
+
+        if (index >= 0 && set_refs[index].refs == 0)
+            set_refs.Delete(index, 1);
     }
 
     void ResourceUseIndex::MarkUnprovenLocked(const ResourceIdentity &key) noexcept
@@ -623,5 +630,11 @@ namespace hgl::graph
     {
         hgl::MutexLock guard(&lock);
         return static_cast<uint32>(closed.GetCount());
+    }
+
+    uint32 ResourceUseIndex::SetRefCount() const
+    {
+        hgl::MutexLock guard(&lock);
+        return static_cast<uint32>(set_refs.GetCount());
     }
 }//namespace hgl::graph

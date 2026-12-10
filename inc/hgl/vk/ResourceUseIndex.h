@@ -276,5 +276,8 @@ namespace hgl::graph
         int   GetClosedCapacity() const noexcept { return closed_limit; }
         uint32 EntryCount() const;
         uint32 ClosedCount() const;
+
+        /// 在飞查询引用表当前条目数（诊断/测试：不得随已见集合数无界增长）。
+        uint32 SetRefCount() const;
     };//class ResourceUseIndex
 }//namespace hgl::graph
