@@ -121,10 +121,16 @@ namespace hgl::graph
         {
             ResourceDependencyGraph graph;
             ResourceRetireBook<FontSourceTag> book;
+            bool bound = false;
 
             FontRetireState()
             {
-                book.Bind(graph);
+                // 绑定失败必须**传播出去**：没有寿命信标就没有准入权威，
+                // 此时继续受理退休等于在没有准入关闭的情况下摘身份。
+                bound = book.Bind(graph);
+
+                if (!bound)
+                    GLogError(u8"[FontRetire] 依赖图寿命信标绑定失败：退休受理将 fail-closed");
             }
         };
 
@@ -332,7 +338,13 @@ namespace hgl::graph
         if (!IsFontSourceHandleAlive(handle))
             return RetireAcceptStatus::RejectedInvalid;
 
-        const RetireAcceptStatus status = GetFontRetireState().book.Request(handle);
+        FontRetireState &state = GetFontRetireState();
+
+        // 绑定失败的退休簿没有准入权威：受理等于在「不关准入」的情况下摘身份。
+        if (!state.bound)
+            return RetireAcceptStatus::RejectedUnavailable;
+
+        const RetireAcceptStatus status = state.book.Request(handle);
 
         if (status == RetireAcceptStatus::Accepted ||
             status == RetireAcceptStatus::AlreadyPending)

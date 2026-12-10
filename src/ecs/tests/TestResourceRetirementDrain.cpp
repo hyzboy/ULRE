@@ -13,6 +13,8 @@
 #include <hgl/core/ResourceDependencyGraph.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/thread/Thread.h>
+#include <hgl/time/Time.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -387,6 +389,122 @@ namespace
               "D7d 在世份额数必须如实减少");
     }
 
+    // ── D9：并发关闭契约——先停新调用、再关图，绝不「边用边拆」 ─────────────
+    //
+    // 反例形态：工作线程还在 Add/Remove，主线程直接销毁图 ⇒ UAF。
+    // 生产契约是：① 关图（`TryCloseAdmitted`/`Close`）之后所有新调用 fail-closed；
+    // ② 使用者必须退出（线程 join）之后才允许析构图。本用例按此顺序执行，
+    // 并验证关闭期间的多线程调用不会破坏账目。
+    struct GraphWorkerCtx
+    {
+        ResourceDependencyGraph *graph = nullptr;
+        Handle dependent;
+        Handle dependency;
+        int    attempts   = 0;
+        int    accepted   = 0;
+        int    rejected   = 0;
+        int    iterations = 0;
+    };
+
+    class GraphWorker final : public Thread
+    {
+        GraphWorkerCtx *ctx = nullptr;
+
+    public:
+
+        explicit GraphWorker(GraphWorkerCtx *c) : ctx(c) {}
+
+        bool Execute() override
+        {
+            if (!ctx || !ctx->graph)
+                return false;
+
+            for (int i = 0; i < 4000; ++i)
+            {
+                ++ctx->iterations;
+
+                const char *reason = "concurrent";
+
+                if (ctx->graph->Add(ResourceRef::Of(ctx->dependent),
+                                    ResourceRef::Of(ctx->dependency), reason))
+                {
+                    ++ctx->accepted;
+                    ctx->graph->Remove(ResourceRef::Of(ctx->dependent),
+                                       ResourceRef::Of(ctx->dependency), reason);
+                }
+                else
+                    ++ctx->rejected;
+
+                ++ctx->attempts;
+            }
+
+            return false;   // Execute 返回 false 才表示线程结束（否则会被反复调用）
+        }
+    };
+
+    void TestConcurrentCloseStopsNewCalls()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload dependent_payload, dependency_payload;
+        const Handle dependent  = map.Acquire(&dependent_payload);
+        const Handle dependency = map.Acquire(&dependency_payload);
+
+        // 图活在堆上，且**只在线程 join 之后**销毁 —— 这就是生产契约的顺序。
+        ResourceDependencyGraph *graph = new ResourceDependencyGraph();
+
+        GraphWorkerCtx ctx;
+        ctx.graph      = graph;
+        ctx.dependent  = dependent;
+        ctx.dependency = dependency;
+
+        GraphWorker worker(&ctx);
+        Check(worker.Start(), "D9 前置：工作线程必须能启动");
+
+        // 先让工作线程跑一段，证明关闭前的登记确实会被接受。
+        for (int spin = 0; spin < 400 && ctx.attempts < 200; ++spin)
+            SleepSecond(0.001);
+
+        Check(ctx.attempts > 0 && ctx.accepted > 0,
+              "D9 前置：关闭前的并发登记必须真的发生并被接受");
+
+        // ① 关闭准入：边还在 ⇒ 必须先被拒；工作线程可能仍在跑。
+        uint32 edges = 0;
+        const bool admitted_first = graph->TryCloseAdmitted(&edges, nullptr);
+        Check(admitted_first || edges > 0,
+              "D9 关闭准入若被拒必须如实报告仍有依赖边（不得无归因拒绝）");
+
+        // ② 强制关闭：此后任何新调用都必须 fail-closed。
+        graph->Close();
+        Check(graph->IsClosed(), "D9 强制关闭后必须报告已关闭");
+
+        Check(worker.Join(), "D9 工作线程必须能正常退出");
+
+        const int accepted_at_close = ctx.accepted;
+
+        // ③ 关闭后主线程再调用：必须全部被拒，且账目不变。
+        const uint64 rejected_before = graph->GetStats().rejected_closed;
+
+        Check(!graph->Add(ResourceRef::Of(dependent), ResourceRef::Of(dependency), "after-close"),
+              "D9 关闭后的新登记必须失败");
+        Check(graph->GetStats().rejected_closed > rejected_before,
+              "D9 关闭后的拒绝必须可诊断");
+        Check(ctx.accepted >= accepted_at_close,
+              "D9 关闭不得让已接受的登记凭空消失（计数只增）");
+
+        // ④ 线程已退出 ⇒ 现在才允许销毁图；信标必须随之失效。
+        WeakPtr<ResourceDependencyGraphCookie> beacon(graph->ShareLifetime());
+        Check(bool(beacon.lock()), "D9 前置：销毁前信标必须可升级");
+
+        delete graph;
+        graph = nullptr;
+
+        Check(!beacon.lock(), "D9 图销毁后寿命信标必须锁不住（晚到调用 fail-closed）");
+    }
+
     // ── D7b：当场交接失败必须保留责任并可由泵动补上 ───────────────────────
     void TestHandoffHookFailureKeepsResponsibility()
     {
@@ -575,6 +693,7 @@ int main()
     TestHandoffHookFailureKeepsResponsibility();
     TestHandoffRejectedReportsDeferred();
     TestAcquireCapacityRejected();
+    TestConcurrentCloseStopsNewCalls();
     TestStaleGenerationDoesNotHitNewIdentity();
     TestLiveShareIsReported();
     TestIncompleteCollectionIsNeverClean();
