@@ -231,6 +231,11 @@ private:
 
     mutable hgl::Mutex state_lock;
 
+    /// 重绑定串行化：`BindUseIndex` 的「切换 + 登记 + 旧索引摘除排空」必须是
+    /// 一个整体，否则 A→B 的排空与 B→A 的登记交错时，旧操作会删掉新登记。
+    /// 只在重绑定（生产恒为同一指针，提前返回）上争用，查询/登记不受影响。
+    mutable hgl::Mutex rebind_lock;
+
     ResourceUseSetState state = ResourceUseSetState::Invalid;
     CommandOwner  owner;
     bool          has_owner       = false;
@@ -259,6 +264,11 @@ private:
     /// 只允许操作索引（索引锁与集合锁无嵌套关系）。生产恒为 nullptr。
     void (*pre_register_barrier)(void *) = nullptr;
     void *pre_register_barrier_user      = nullptr;
+
+    /// 测试同步点：在「已切到新索引、尚未对旧索引摘除排空」的窗口调用一次。
+    /// 回调不持任何集合锁，**不得**调用本集合接口；只用于制造重绑定交错。
+    void (*pre_detach_barrier)(void *) = nullptr;
+    void *pre_detach_barrier_user      = nullptr;
 
     uint32_t stat_acquired=0, stat_rejected=0, stat_blocked=0, stat_released=0;
     uint32_t stat_unproven=0, stat_deps=0, stat_closure_max=0;
@@ -342,6 +352,9 @@ public:
 
     /// 测试同步点（见成员注释）：在用途合并后、索引登记前调用；生产不设置。
     void SetPreRegisterBarrierForTesting(void (*fn)(void *),void *user);
+
+    /// 测试同步点（见成员注释）：在切换新索引后、旧索引排空前调用；生产不设置。
+    void SetPreDetachBarrierForTesting(void (*fn)(void *),void *user);
     ResourceUseIndex * GetUseIndex() const;
 
     /// 该身份的用途证据快照（只读，不释放任何用途）。

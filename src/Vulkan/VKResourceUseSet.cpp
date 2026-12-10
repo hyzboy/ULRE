@@ -769,8 +769,20 @@ void ResourceUseSet::SetPreRegisterBarrierForTesting(void (*fn)(void *),void *us
     pre_register_barrier_user = user;
 }
 
+void ResourceUseSet::SetPreDetachBarrierForTesting(void (*fn)(void *),void *user)
+{
+    hgl::MutexLock lock(&state_lock);
+    pre_detach_barrier      = fn;
+    pre_detach_barrier_user = user;
+}
+
 void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
 {
+    // 整个重绑定（切换 → 登记 → 旧索引摘除排空）必须串行：否则 A→B 的排空
+    // 与 B→A 的登记交错时，前者会把后者刚写入的条目删掉，留下「已切换但无登记」
+    // 的静默漏账。查询不取此锁，因此不影响并发查询。
+    hgl::MutexLock rebind_guard(&rebind_lock);
+
     ResourceUseIndex *previous = nullptr;
 
     {
@@ -807,6 +819,9 @@ void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
     // 必须在**不持集合锁**时排空旧索引：在飞查询要取集合锁才能结束，持锁等待会
     // 互等（这正是 §12.5 记录的窗口）。排空之后「重绑定返回 ⇒ 旧索引不再引用
     // 本对象」，调用方才能安全析构旧索引。
+    if(void (*const barrier)(void *)=pre_detach_barrier)
+        barrier(pre_detach_barrier_user);
+
     if(previous)
         previous->DetachSetAndWait(this);
 }

@@ -330,6 +330,107 @@ int main()
               "A6 恢复分配后同一身份必须可以重新登记");
     }
 
+    // ── R1：并发重绑定必须串行，旧索引排空不得删除新登记 ────────────────────
+    //
+    // A→B 在「已切到 B、尚未排空 A」时被 B→A 追上：若不串行，B→A 会把条目重新
+    // 登记进 A，随后 A→B 的排空又把这条新登记删掉 —— 最终「已切回 A 但 A 里没有
+    // 任何登记」，退休侧看到 Unindexed 而静默放行。
+    {
+        ResourceUseIndex index_a;
+        ResourceUseIndex index_b;
+        UseSet use;
+
+        Check(use.Open(&index_a, 9701u), "R1 集合必须打开");
+
+        const ResourceIdentity key = MakeKey(31);
+
+        ResourceLease lease;
+        Check(use.set.AddUse(key, ResourceUsage::Read, lease).Ok(), "R1 初始用途必须登记");
+
+        struct Park
+        {
+            hgl::atom_bool inside{false};
+            hgl::atom_bool release{false};
+        };
+
+        Park park;
+
+        use.set.SetPreDetachBarrierForTesting(
+            [](void *user)
+            {
+                Park *const p = static_cast<Park *>(user);
+                p->inside = true;
+
+                for (int i = 0; i < 20000 && !p->release.load(); ++i)
+                    hgl::SleepSecond(0.0005);
+            }, &park);
+
+        struct Binder : public hgl::Thread
+        {
+            ResourceUseSet   *set    = nullptr;
+            ResourceUseIndex *target = nullptr;
+
+            hgl::atom_bool started{false};
+            hgl::atom_bool done{false};
+
+            bool Execute() override
+            {
+                started = true;
+                set->BindUseIndex(target);
+                done = true;
+                return false;
+            }
+        };
+
+        Binder to_b;
+        to_b.set    = &use.set;
+        to_b.target = &index_b;
+
+        Check(to_b.Start(), "R1 A→B 重绑定线程必须启动");
+
+        for (int i = 0; i < 20000 && !park.inside.load(); ++i)
+            hgl::SleepSecond(0.0005);
+
+        if (!Check(park.inside.load(), "R1 A→B 必须停在旧索引排空之前"))
+        {
+            park.release = true;
+            WaitThreadOrExit(to_b, "R1 A→B 线程收尾");
+            use.set.SetPreDetachBarrierForTesting(nullptr, nullptr);
+        }
+        else
+        {
+            Binder to_a;
+            to_a.set    = &use.set;
+            to_a.target = &index_a;
+
+            Check(to_a.Start(), "R1 B→A 重绑定线程必须启动");
+
+            // 观察窗：第一次排空未完成时，第二次重绑定不得返回。200ms 只是
+            // 「未被串行化」的判定上界；被串行的实现会一直阻塞到放行。
+            for (int i = 0; i < 400 && !to_a.done.load(); ++i)
+                hgl::SleepSecond(0.0005);
+
+            Check(!to_a.done.load(),
+                  "R1 旧索引排空未完成时第二次重绑定不得返回（必须串行）");
+
+            park.release = true;
+
+            WaitThreadOrExit(to_b, "R1 A→B 必须结束");
+            WaitThreadOrExit(to_a, "R1 B→A 必须结束");
+
+            Check(to_b.done.load() && to_a.done.load(), "R1 两次重绑定都必须完成");
+            Check(index_a.EntryCount() == 1u,
+                  "R1 最终 A 索引必须保留该集合的登记（旧排空不得删除新登记）");
+            Check(index_b.EntryCount() == 0u, "R1 最终 B 索引不得残留登记");
+
+            UseIndexReport report;
+            Check(index_a.Query(key, report) != UseIndexVerdict::Unindexed,
+                  "R1 最终查询必须仍能看到该用途");
+
+            use.set.SetPreDetachBarrierForTesting(nullptr, nullptr);
+        }
+    }
+
     if (g_failed != 0)
     {
         GLogError(u8"=== TestUseEvidenceCore: %d 项失败 / %d 项检查 ===",                  g_failed, g_passed + g_failed);
