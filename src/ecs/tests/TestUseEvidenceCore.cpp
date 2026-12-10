@@ -14,11 +14,16 @@
 #include <hgl/vk/VKResourceUseSet.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/core/ResourceHandle.h>
+#include <hgl/thread/Thread.h>
+#include <hgl/time/Time.h>
+
+#include "TestThreadTeardown.h"
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
 using namespace hgl;
 using namespace hgl::graph;
+using hgl::test::StopThreadOrExit;
 
 namespace
 {
@@ -195,6 +200,99 @@ int main()
         Check(index.EntryCount() == 1u, "U4 拒绝不得增加索引项");
     }
 
+    // ── U5：早期闭入检查通过后、登记前才被受理 + 容量耗尽 ⇒ 整体拒绝 ─────────
+    //
+    // 这是 U4 未覆盖的窗口：AddUse 的早期 `IsIdentityClosed` 检查已经通过，
+    // 退休随后被受理，等到 SyncIndexLocked 登记时才发现闭入（且容量也满）。
+    // 用登记前同步点把这段窗口变成确定事件。判据：拒绝、无用途槽、无租约、
+    // 索引不新增条目，且该身份因容量失败被标为不可证明（Unknown）。
+    {
+        ResourceUseIndex index(1);
+        UseSet filler;
+        UseSet use;
+
+        Check(filler.Open(&index, 9501u), "U5 填充集合必须打开");
+        Check(use.Open(&index, 9502u), "U5 目标集合必须打开");
+
+        ResourceLease filler_lease;
+        Check(filler.set.AddUse(MakeKey(17), ResourceUsage::Read, filler_lease).Ok(),
+              "U5 填充用途必须登记成功");
+        Check(index.EntryCount() == 1u, "U5 容量必须已被占满");
+
+        struct Park
+        {
+            hgl::atom_bool inside{false};
+            hgl::atom_bool release{false};
+        };
+
+        Park park;
+
+        use.set.SetPreRegisterBarrierForTesting(
+            [](void *user)
+            {
+                Park *const p = static_cast<Park *>(user);
+                p->inside = true;
+
+                for (int i = 0; i < 20000 && !p->release.load(); ++i)
+                    hgl::SleepSecond(0.0005);
+            }, &park);
+
+        const ResourceIdentity main = MakeKey(18);
+
+        struct Adder : public hgl::Thread
+        {
+            ResourceUseSet *set = nullptr;
+            ResourceIdentity key;
+
+            hgl::atom_bool   ok{true};
+            hgl::atom_bool   lease_valid{true};
+
+            bool Execute() override
+            {
+                ResourceLease lease;
+                const FrameDiag diag = set->AddUse(key, ResourceUsage::Read, lease);
+
+                ok          = diag.Ok();
+                lease_valid = lease.IsValid();
+                return false;
+            }
+        };
+
+        Adder adder;
+        adder.set = &use.set;
+        adder.key = main;
+
+        Check(adder.Start(), "U5 登记线程必须启动");
+
+        for (int i = 0; i < 20000 && !park.inside.load(); ++i)
+            hgl::SleepSecond(0.0005);
+
+        if (!Check(park.inside.load(), "U5 登记必须停在早期检查之后、索引登记之前"))
+        {
+            park.release = true;
+            StopThreadOrExit(adder, "U5 登记线程收尾");
+            use.set.SetPreRegisterBarrierForTesting(nullptr, nullptr);
+        }
+        else
+        {
+            // 窗口内受理退休：早期检查已经通过，登记时才会看到闭入。
+            Check(index.CloseIdentity(main), "U5 窗口内闭入必须被记录");
+
+            park.release = true;
+            StopThreadOrExit(adder, "U5 登记线程必须在限时内结束");
+
+            Check(!adder.ok.load(), "U5 闭入与容量失败并存时必须整体拒绝");
+            Check(!adder.lease_valid.load(), "U5 拒绝不得交付租约");
+            Check(use.set.GetActiveUseCount() == 0u, "U5 拒绝不得留下用途槽");
+            Check(index.EntryCount() == 1u, "U5 拒绝不得增加索引项");
+
+            UseIndexReport report;
+            Check(index.Query(main, report) == UseIndexVerdict::Unknown,
+                  "U5 容量失败必须把该身份标为不可证明");
+
+            use.set.SetPreRegisterBarrierForTesting(nullptr, nullptr);
+        }
+    }
     if (g_failed != 0)
     {
         GLogError(u8"=== TestUseEvidenceCore: %d 项失败 / %d 项检查 ===",

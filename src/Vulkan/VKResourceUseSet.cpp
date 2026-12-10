@@ -762,6 +762,13 @@ FrameSubmission * ResourceUseSet::GetTransaction() const
     return tx;
 }
 
+void ResourceUseSet::SetPreRegisterBarrierForTesting(void (*fn)(void *),void *user)
+{
+    hgl::MutexLock lock(&state_lock);
+    pre_register_barrier      = fn;
+    pre_register_barrier_user = user;
+}
+
 void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
 {
     ResourceUseIndex *previous = nullptr;
@@ -1019,6 +1026,9 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
     // 索引登记是闭入的线性化点：`SyncIndexLocked()` 在索引锁内读到「已闭入」⇒
     // 本次登记与受理退休的先后已被确定，必须放弃这次用途（包括刚建立的槽与
     // 依赖闭包），而不是留下一条「已受理之后才出现」的用途让退休无限等待。
+    if(void (*const barrier)(void *)=pre_register_barrier)
+        barrier(pre_register_barrier_user);
+
     if(!SyncIndexLocked())
     {
         if(tx)

@@ -252,6 +252,14 @@ private:
     /// 集合只在登记成功后写入索引；索引不持有 token，也不推进本集合状态。
     ResourceUseIndex * use_index = nullptr;
 
+    /// 测试同步点：在「用途已合并、索引尚未登记」的窗口调用一次。
+    ///
+    /// 该窗口正是「主身份早期检查通过 → 退休被受理 → 登记前容量耗尽」的交错点。
+    /// 回调在持有 `state_lock` 时执行，**不得**再调用本集合的任何接口；
+    /// 只允许操作索引（索引锁与集合锁无嵌套关系）。生产恒为 nullptr。
+    void (*pre_register_barrier)(void *) = nullptr;
+    void *pre_register_barrier_user      = nullptr;
+
     uint32_t stat_acquired=0, stat_rejected=0, stat_blocked=0, stat_released=0;
     uint32_t stat_unproven=0, stat_deps=0, stat_closure_max=0;
     uint32_t stat_bound=0, stat_submit_blocked=0;
@@ -331,6 +339,9 @@ public:
      * 侧能按本体身份汇合全部在飞用途。索引只是查询入口，不改变本集合语义。
      */
     void BindUseIndex(ResourceUseIndex *index);
+
+    /// 测试同步点（见成员注释）：在用途合并后、索引登记前调用；生产不设置。
+    void SetPreRegisterBarrierForTesting(void (*fn)(void *),void *user);
     ResourceUseIndex * GetUseIndex() const;
 
     /// 该身份的用途证据快照（只读，不释放任何用途）。
