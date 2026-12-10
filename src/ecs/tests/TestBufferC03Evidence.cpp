@@ -18,6 +18,8 @@
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/vk/ResourceUseIndex.h>
 #include <hgl/vk/VKResourceUseSet.h>
+#include <hgl/vk/VKDeviceAttribute.h>
+#include <hgl/time/Time.h>
 #include <hgl/graph/core/BufferLifecycleBook.h>
 #include <hgl/graph/module/BufferManager.h>
 #include <hgl/core/ResourceHandle.h>
@@ -2112,6 +2114,31 @@ namespace
         Check(!lease.IsValid(), "C22 拒绝后不得交付有效租约");
         Check(destroyed_main == 0 && destroyed_dep == 0, "C22 不得销毁载荷");
     }
+
+    // ── G1：设备级访问门覆盖「已读指针、尚未进入索引」的窗口 ────────────────
+    void TestDeviceUseIndexGate()
+    {
+        VulkanDevAttr attr(nullptr, nullptr, nullptr);
+
+        Check(attr.HasUseIndex(), "G1 设备必须持有用途索引");
+
+        ResourceUseIndexAccess lease = attr.AcquireUseIndex();
+        Check(lease.IsValid(), "G1 准入开放时必须交付访问租约");
+
+        const double t0 = GetTimeSec();
+        Check(!attr.ShutdownUseIndex(0.05), "G1 持有租约时关闭必须失败");
+        Check(GetTimeSec() - t0 >= 0.03, "G1 关闭必须真的等待租约");
+
+        lease.Reset();
+        Check(attr.ShutdownUseIndex(0.5), "G1 释放租约后幂等重试必须成功");
+
+        ResourceUseIndexAccess denied = attr.AcquireUseIndex();
+        Check(!denied.IsValid(), "G1 关闭后新访问租约必须为空");
+
+        // 兜底关闭（force=true）：索引已排空，允许拆除；不含真实 Vk 句柄。
+        DeviceCloseReport report;
+        Check(attr.CloseVkObjects(report, true), "G1 已排空的兜底关闭必须成功");
+    }
 }
 
 int main()
@@ -2149,6 +2176,7 @@ int main()
     TestLifecycleBookQueriesUnderConcurrentChurn();
     TestIndexDestructionWaitsForQueryTail();
     TestIndexRebindKeepsRegistrations();
+    TestDeviceUseIndexGate();
 
     if (g_failed != 0)
     {

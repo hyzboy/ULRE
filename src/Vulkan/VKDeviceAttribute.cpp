@@ -8,6 +8,7 @@
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/sync/Atomic.h>
+#include<hgl/time/Time.h>
 #include<iostream>
 
 namespace hgl::graph{
@@ -47,6 +48,86 @@ VulkanDevAttr::~VulkanDevAttr()
     CloseVkObjects(fallback,true);
 }
 
+ResourceUseIndexAccess VulkanDevAttr::AcquireUseIndex() const noexcept
+{
+    ResourceUseIndex *index = nullptr;
+
+    {
+        hgl::MutexLock guard(&use_index_gate);
+
+        if(use_index_closing || !use_index)
+            return ResourceUseIndexAccess();
+
+        // 先把「已读指针、准备进入准入」的调用者计入：关闭必须等这批人
+        // 完成或失败，不能在指针仍可能被解引用时销毁索引。
+        ++use_index_acquiring;
+        index = use_index;
+    }
+
+    ResourceUseIndexAccess access(index);
+
+    {
+        hgl::MutexLock guard(&use_index_gate);
+
+        if(use_index_acquiring > 0)
+            --use_index_acquiring;
+
+        if(use_index_acquiring == 0)
+            use_index_acquire_cond.Broadcast();
+    }
+
+    return access;
+}
+
+bool VulkanDevAttr::ShutdownUseIndex(const double timeout_sec) noexcept
+{
+    if(!use_index)
+        return true;
+
+    const bool   bounded  = timeout_sec > 0.0;
+    const double deadline = bounded ? hgl::GetTimeSec() + timeout_sec : 0.0;
+
+    // 1) 先封住「读指针 + 进入准入」的窗口。
+    {
+        hgl::MutexLock guard(&use_index_gate);
+
+        use_index_closing = true;
+
+        while (use_index_acquiring != 0)
+        {
+            if (!bounded)
+                return false;   // 非正超时：只做一次非阻塞检查
+
+            const double remaining = deadline - hgl::GetTimeSec();
+
+            if (remaining <= 0.0)
+                return false;
+
+            use_index_acquire_cond.Wait(&use_index_gate, remaining);
+        }
+    }
+
+    // 2) 再等索引自己的访问租约与在飞查询（共享同一总预算）。
+    const double remaining = bounded ? deadline - hgl::GetTimeSec() : 0.0;
+
+    return use_index->CloseQueryAdmissionAndWait(bounded ? (remaining > 0.0 ? remaining : 0.0) : 0.0);
+}
+
+uint32 VulkanDevAttr::UseIndexInFlightQueries() const noexcept
+{
+    return use_index ? use_index->InFlightQueryCount() : 0u;
+}
+
+uint32 VulkanDevAttr::UseIndexAccessCount() const noexcept
+{
+    return use_index ? use_index->AccessCount() : 0u;
+}
+
+bool VulkanDevAttr::HasUseIndex() const noexcept
+{
+    return use_index != nullptr;
+}
+
 bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
                                    double use_index_timeout_sec)
 {
@@ -59,8 +140,7 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
 
     if(use_index)
     {
-        use_index_drained = use_index->CloseQueryAdmissionAndWait(
-            force_tracker ? 0.0 : use_index_timeout_sec);
+        use_index_drained = ShutdownUseIndex(force_tracker ? 0.0 : use_index_timeout_sec);
 
         if(!use_index_drained)
         {

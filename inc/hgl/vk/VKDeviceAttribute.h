@@ -52,6 +52,14 @@ struct VulkanDevAttr
     /// 绕过准入持有跨调用指针。
 private:
     ResourceUseIndex *                  use_index          = nullptr;
+
+    /// 设备级访问门：把「读指针 + 进入索引准入」与「关闭后置 closing」串起来。
+    /// 索引自身的访问计数只保护已进入的调用者，无法保护「已读指针、尚未进入」。
+    mutable hgl::Mutex   use_index_gate;
+    mutable hgl::CondVar use_index_acquire_cond;
+    mutable uint32       use_index_acquiring = 0;   ///< 已读指针、正在进入准入的调用者
+    mutable bool         use_index_closing   = false;
+
 public:
     /// R2-B：Vk 设备级对象是否已由 `CloseVkObjects()` 拆除。
     /// 析构只在它为 false 时走兜底路径（§5：析构不作安全机制，只作审计兜底）。
@@ -124,30 +132,17 @@ public:
     /**
      * 取得用途索引的访问租约。
      *
-     * 索引关闭后返回空租约：调用方必须按保守结论处理，不得自行保存裸指针。
+     * 在设备级门内完成「读指针 + 进入索引准入」：关闭开始后返回空租约，
+     * 调用方必须按保守结论处理，不得自行保存裸指针。
      */
-                ResourceUseIndexAccess AcquireUseIndex () const noexcept
-                {
-                    return ResourceUseIndexAccess(use_index);
-                }
+                ResourceUseIndexAccess AcquireUseIndex () const noexcept;
 
     /// 关闭索引访问准入并等待既有租约/在飞查询归零。返回 false = 不得销毁索引。
-                bool                ShutdownUseIndex    (double timeout_sec) noexcept
-                {
-                    return !use_index || use_index->CloseQueryAdmissionAndWait(timeout_sec);
-                }
+                bool                ShutdownUseIndex    (double timeout_sec) noexcept;
 
-                uint32              UseIndexInFlightQueries() const noexcept
-                {
-                    return use_index ? use_index->InFlightQueryCount() : 0u;
-                }
-
-                uint32              UseIndexAccessCount() const noexcept
-                {
-                    return use_index ? use_index->AccessCount() : 0u;
-                }
-
-                bool                HasUseIndex         () const noexcept { return use_index != nullptr; }
+                uint32              UseIndexInFlightQueries() const noexcept;
+                uint32              UseIndexAccessCount() const noexcept;
+                bool                HasUseIndex         () const noexcept;
                 bool                IsVkClosed          ()const {return vk_closed;}
 
     int GetMemoryType(uint32_t typeBits,VkMemoryPropertyFlags properties) const;
