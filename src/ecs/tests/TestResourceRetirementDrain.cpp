@@ -1047,6 +1047,112 @@ namespace
         geometry_handoff.Uninstall();
     }
 
+    // ── D15：退休簿容量不足时必须保住份额并可在原地重试 ──────────────────
+    void TestHandoffCapacityFailureKeepsShare()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload target_payload, late_payload;
+        const Handle target = map.Acquire(&target_payload);
+        const Handle late   = map.Acquire(&late_payload);
+
+        Holders holders;
+        ResourceDependencyGraph graph;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D15 前置：退休簿必须绑定管理域");
+        Check(book.SetCapacityLimitForTesting(0), "D15 前置：必须能把簿容量压到 0");
+
+        LastReturnHandoff<GeometryAssetTag> handoff(holders, domain, book);
+        Check(handoff.Install(&graph), "D15 探针必须安装成功");
+
+        ResourceHolderShare<GeometryAssetTag> share;
+        Check(holders.Acquire(target, share) == HolderAcquireStatus::Ok,
+              "D15 前置：取得最后一份份额");
+
+        Check(share.Release() == HolderReleaseStatus::HandoffDeferred,
+              "D15 容量不足必须报 HandoffDeferred");
+        Check(share.IsValid() && holders.Count(target) == 1,
+              "D15 容量不足后调用方必须仍持有份额");
+        Check(holders.PendingReturnCount() == 1,
+              "D15 责任必须恰好保留一份");
+        Check(book.PendingCount() == 0, "D15 容量不足时不得凭空产生退休记录");
+        Check(!book.IsClosing(target), "D15 未受理时不得声称准入已关闭");
+
+        const uint64 rejected_before = graph.GetStats().rejected_closing;
+        Check(!graph.Add(ResourceRef::Of(late), ResourceRef::Of(target), "D15.late"),
+              "D15 待交接身份不得再获得新依赖");
+        Check(graph.GetStats().rejected_closing > rejected_before,
+              "D15 拒绝必须归因为 closing");
+
+        // 清障后同一份额原地重试：必须被受理，不得要求换一条通道。
+        Check(book.SetCapacityLimitForTesting(1), "D15 前置：恢复簿容量");
+        Check(share.Release() == HolderReleaseStatus::ReleasedLast,
+              "D15 容量恢复后重试必须被受理");
+        Check(!share.IsValid() && holders.Count(target) == 0,
+              "D15 受理后份额必须归零");
+
+        ExecCtx ctx;
+        ctx.map = &map;
+        const ResourceDrainReport report = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(report.retired == 1 && report.Clean(), "D15 容量恢复后必须完成退休");
+        Check(!map.IsAlive(target), "D15 退休后目标身份必须失效");
+
+        handoff.Uninstall();
+    }
+
+    // ── D16：未安装钩子时责任仍由注册表承接，之后可由泵动接管 ────────────
+    void TestNoHookKeepsResponsibilityForPump()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload target_payload;
+        const Handle target = map.Acquire(&target_payload);
+
+        Holders holders;
+        ResourceDependencyGraph graph;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D16 前置：退休簿必须绑定管理域");
+
+        {
+            ResourceHolderShare<GeometryAssetTag> share;
+            Check(holders.Acquire(target, share) == HolderAcquireStatus::Ok,
+                  "D16 前置：取得最后一份份额");
+            Check(share.Release() == HolderReleaseStatus::ReleasedLast,
+                  "D16 无钩子时最后归还报 ReleasedLast（责任交给注册表）");
+            Check(!share.IsValid(), "D16 归还后份额必须失效");
+        }
+
+        Check(holders.Count(target) == 0, "D16 份额必须归零");
+        Check(holders.PendingReturnCount() == 1, "D16 责任必须完整保留");
+        Check(book.PendingCount() == 0, "D16 未安装钩子时不得假装已受理");
+        Check(!book.IsClosing(target), "D16 未受理时不得声称准入已关闭");
+
+        {
+            ResourceHolderShare<GeometryAssetTag> probe;
+            Check(holders.Acquire(target, probe) == HolderAcquireStatus::Closing,
+                  "D16 待交接身份不得发放新份额");
+        }
+
+        // 管理侧随后安装钩子并泵动：同一责任必须能被接管，不允许已丢。
+        LastReturnHandoff<GeometryAssetTag> handoff(holders, domain, book);
+        Check(handoff.Install(&graph), "D16 后装探针必须成功");
+
+        ExecCtx ctx;
+        ctx.map = &map;
+        const ResourceDrainReport report = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(report.handed_off == 1 && report.retired == 1 && report.Clean(),
+              "D16 后装钩子的泵动必须接管并完成退休");
+        Check(!map.IsAlive(target), "D16 退休后目标身份必须失效");
+
+        handoff.Uninstall();
+    }
+
 }//namespace
 
 int main()
@@ -1069,6 +1175,8 @@ int main()
     TestDestructorDeferredResponsibilityIsOwned();
     TestRightsRetireAggregateTransaction();
     TestMultipleRegistriesKeepClosingAdmission();
+    TestHandoffCapacityFailureKeepsShare();
+    TestNoHookKeepsResponsibilityForPump();
 
     if (g_failed != 0)
     {
