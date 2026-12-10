@@ -504,6 +504,16 @@ namespace hgl::graph
 
         if(!submitted)
         {
+            // 命令单元从未成功提交：所有者确认丢弃，关闭新用途并把派发窗计数归零。
+            // 若不这样做，Recorded/Submitted 的命令单元会一直算作「未收敛的派发窗」，
+            // 设备关闭在 DrainSubmitted 就被自己的读回残局挡住，永远到不了后续的
+            // 依赖释放阶段。资源本身仍按 indeterminate 规则交给退休队列保活。
+            if(cmd)
+            {
+                cmd->RequestUseDiscard("readback-not-submitted");
+                cmd->ConfirmUseDiscard("readback-not-submitted");
+            }
+
             if(indeterminate)
                 RetireReadbackResources(readback_queue,token,cmd,staging);
             else
