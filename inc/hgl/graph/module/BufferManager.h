@@ -186,9 +186,10 @@ public: //Release
     void SetBufferUseIndexForTesting(ResourceUseIndex *index) { buffer_use_index = index; }
 
     /**
-     * 当前用途索引（C03）。无设备且未注入 ⇒ nullptr，退休侧据此保守等待。
+     * 当前用途索引的访问租约（C03）。无设备且未注入 ⇒ 空租约，退休侧据此
+     * 保守等待。调用方不得跨调用保存 `Get()` 返回的指针。
      */
-    ResourceUseIndex *GetBufferUseIndex() const;
+    ResourceUseIndexAccess AcquireBufferUseIndex() const;
 
     /**
      * 声明该缓冲的全部用途都经过用途登记（覆盖完整）。

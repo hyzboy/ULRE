@@ -220,7 +220,8 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
     if (self->InspectPayload(handle, BufferKind::Unknown, &payload) != PayloadCheck::Ok)
         payload = nullptr;
 
-    ResourceUseIndex *const index = self->GetBufferUseIndex();
+    ResourceUseIndexAccess index_access = self->AcquireBufferUseIndex();
+    ResourceUseIndex *const index = index_access.Get();
     const ResourceIdentity identity = payload ? payload->GetResourceIdentity() : ResourceIdentity();
 
     // 闭入必须已被记录。关闭因容量不足被拒时，该身份仍可能接受新用途，因此
@@ -310,15 +311,16 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
     }
 }
 
-ResourceUseIndex *BufferManager::GetBufferUseIndex() const
+ResourceUseIndexAccess BufferManager::AcquireBufferUseIndex() const
 {
     if (buffer_use_index)
-        return buffer_use_index;
+        return ResourceUseIndexAccess(buffer_use_index);
 
-    // 生产：索引随设备实例，命令单元 Begin 时绑定同一个指针。
+    // 生产：索引随设备实例，命令单元 Begin 时绑定同一个指针。调用方持有租约
+    // 期间索引所有者不得析构；租约为空表示设备关闭或不可用。
     VulkanDevAttr *attr = GetDevAttr();
 
-    return attr ? attr->use_index : nullptr;
+    return attr ? attr->AcquireUseIndex() : ResourceUseIndexAccess();
 }
 
 bool BufferManager::DeclareFullUseCoverage(BufferHandle handle, const char *reason)
@@ -331,7 +333,8 @@ bool BufferManager::DeclareFullUseCoverage(BufferHandle handle, const char *reas
     if (!payload || !payload->HasObjectIdentity())
         return false;
 
-    ResourceUseIndex *index = GetBufferUseIndex();
+    ResourceUseIndexAccess index_access = AcquireBufferUseIndex();
+    ResourceUseIndex *index = index_access.Get();
 
     if (!index)
         return false;
@@ -350,7 +353,8 @@ bool BufferManager::CloseUseAdmission(BufferHandle handle)
     if (!buffer_slots || !handle.IsValid())
         return true;
 
-    ResourceUseIndex *const index = GetBufferUseIndex();
+    ResourceUseIndexAccess index_access = AcquireBufferUseIndex();
+    ResourceUseIndex *const index = index_access.Get();
 
     if (!index)
         return true;
@@ -385,7 +389,8 @@ UseIndexVerdict BufferManager::QueryBufferUseEvidence(BufferHandle handle, UseIn
     if (!payload->HasObjectIdentity())
         return UseIndexVerdict::Unknown;
 
-    ResourceUseIndex *index = GetBufferUseIndex();
+    ResourceUseIndexAccess index_access = AcquireBufferUseIndex();
+    ResourceUseIndex *index = index_access.Get();
 
     if (!index)
         return UseIndexVerdict::Unindexed;
@@ -462,7 +467,8 @@ BufferReleaseStatus BufferManager::LegacyRelease(BufferHandle handle, const char
 
     // 未接线的兼容路径同样不能用「设备空闲」覆盖已登记的用途证据。
     // 没有用途索引就等于没有权威：不能把「查不到」当成「没有用途」。
-    ResourceUseIndex *const index = GetBufferUseIndex();
+    ResourceUseIndexAccess index_access = AcquireBufferUseIndex();
+    ResourceUseIndex *const index = index_access.Get();
 
     if (!index)
         return BufferReleaseStatus::Failed;
@@ -646,7 +652,8 @@ BufferRetireRing::RetireResult BufferManager::RetireWithCredential(BufferHandle 
         // 本体用途证据：覆盖完整且无待处理用途才允许带着凭据退休。
         // 没有索引 / 身份不可解析 / 覆盖未完整 一律视为证据不足（fail-closed），
         // 不能把「查不到」当成「没有用途」。
-        ResourceUseIndex *const index = GetBufferUseIndex();
+        ResourceUseIndexAccess index_access = AcquireBufferUseIndex();
+        ResourceUseIndex *const index = index_access.Get();
 
         if (!index)
             return BufferRetireRing::RetireResult::RejectedEvidence;

@@ -13,6 +13,7 @@
 #include<hgl/mtl/PipelineConfig.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VKResourceUseSet.h>
+#include<hgl/vk/ResourceUseIndex.h>
 namespace hgl::graph{
 class IRenderTarget;
 
@@ -36,6 +37,10 @@ protected:
     //
     // 本命令缓冲录制期间读写的资源代际在此登记，提交时与真实 token 绑定，
     // 完成证明到达前保活；重置/丢弃必须由所有者（本对象）显式确认。
+    //
+    // 索引访问租约必须先于集合声明：成员按逆序析构 ⇒ `use_set` 先解绑旧索引，
+    // 租约随后释放，索引不会在集合仍持有登记时被销毁。
+    ResourceUseIndexAccess use_index_access;
     ResourceUseSet use_set;
     CommandOwner   use_owner;                 ///< id 进程唯一，generation 每次成功 Begin 递增
     uint32_t       use_max_resources = kResourceUseSetDefaultUses;

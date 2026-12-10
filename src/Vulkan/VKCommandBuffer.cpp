@@ -100,6 +100,17 @@ bool VulkanCmdBuffer::Begin()
         }
     }
 
+    // 索引租约与录制同边界：取得访问权之后才允许写索引；关闭后新租约为空，
+    // 必须拒绝开始录制（fail-closed），而不是录一批无法登记的用途。
+    if(dev_attr && !use_index_access.IsValid())
+        use_index_access = dev_attr->AcquireUseIndex();
+
+    if(dev_attr && !use_index_access.IsValid())
+    {
+        LogError("[CMD] Begin rejected: use-index admission closed cmd=%p",(void*)cmd_buf);
+        return false;
+    }
+
     CommandBufferBeginInfo cmd_buf_info;
 
     cmd_buf_info.pInheritanceInfo = nullptr;
@@ -141,9 +152,9 @@ bool VulkanCmdBuffer::Begin()
         }
 
         // C03：把本命令单元的用途登记进设备级索引，使退休侧能按本体身份
-        // 汇合「还有谁在用」。设备无索引（早期失败/纯 CPU 台架）⇒ 空指针，
+        // 汇合「还有谁在用」。设备无索引（早期失败/纯 CPU 台架）⇒ 空租约，
         // 退休侧据此保守等待。
-        use_set.BindUseIndex(dev_attr?dev_attr->use_index:nullptr);
+        use_set.BindUseIndex(use_index_access.Get());
     }
 
 #if ULRE_ENABLE_DEBUG_BRIDGE

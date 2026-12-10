@@ -47,22 +47,45 @@ VulkanDevAttr::~VulkanDevAttr()
     CloseVkObjects(fallback,true);
 }
 
-bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker)
+bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
+                                   double use_index_timeout_sec)
 {
     if(vk_closed)
         return true;                                        // 幂等：已拆除
 
-    // 用途索引随本实例销毁。按 §5 护栏，关闭/析构都不等待在飞查询；但走到这里时
-    // 命令所有者应当已按关闭契约结束，仍有在飞查询就是契约违反。这里只记录事实，
-    // 不阻塞关闭（真正的析构门禁由索引所有者在需要并发查询时调用
-    // `CloseQueryAdmissionAndWait`）。
+    // 用途索引先封准入再排空：新租约/新查询从此刻起一律保守失败。只有访问租约
+    // 与在飞查询都归零，集合、锁、tracker 与设备才不再被查询依赖。
+    bool use_index_drained = true;
+
     if(use_index)
     {
-        const uint32 in_flight=use_index->InFlightQueryCount();
+        use_index_drained = use_index->CloseQueryAdmissionAndWait(
+            force_tracker ? 0.0 : use_index_timeout_sec);
 
-        if(in_flight!=0)
-            GLogError(u8"[CLOSE] VulkanDevAttr 关闭时仍有在飞用途查询：count=%u（析构不等待）",
-                      in_flight);
+        if(!use_index_drained)
+        {
+            const uint32 leases   = use_index->AccessCount();
+            const uint32 in_flight = use_index->InFlightQueryCount();
+
+            if(!force_tracker)
+            {
+                // 保留索引与全部设备上下文：在飞查询可能仍在访问集合/锁。
+                io.reason = AnsiString("use-index not drained: leases=") +
+                            AnsiString::numberOf(leases) +
+                            AnsiString(" in_flight=") +
+                            AnsiString::numberOf(in_flight);
+
+                GLogError(u8"[CLOSE] 用途索引未排空（gen=%llu）：%s；保留索引与设备上下文",
+                          (unsigned long long)device_generation,io.reason.c_str());
+                return false;
+            }
+
+            // 兜底路径（析构未经 Close）：不能等待，也绝不能 delete 仍有访问者的
+            // 索引；泄漏索引对象比悬垂访问安全。
+            GLogError(u8"[CLOSE] 兜底路径：用途索引仍未排空（leases=%u in_flight=%u），"
+                        "保留索引对象不销毁（gen=%llu）",
+                      leases,in_flight,(unsigned long long)device_generation);
+        }
     }
 
     // 必须最先处理：tracker 析构会释放各环移交的 fence（vkDestroyFence 需要活着的
@@ -120,7 +143,10 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker)
 
     if(use_index)
     {
-        delete use_index;
+        // 只有确认没有任何租约/在飞查询时才销毁；兜底路径未排空则故意泄漏。
+        if(use_index_drained)
+            delete use_index;
+
         use_index=nullptr;
     }
 

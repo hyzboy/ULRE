@@ -4,6 +4,7 @@
 #include<hgl/vk/VKInstance.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKDeviceClose.h>   // R2-B：CloseVkObjects() 用 DeviceCloseReport
+#include<hgl/vk/ResourceUseIndex.h>
 
 #ifdef _DEBUG
 #include<hgl/vk/VKDebugUtils.h>
@@ -45,7 +46,13 @@ struct VulkanDevAttr
     /// C03：按资源本体身份聚合在飞用途的索引（非证据权威，只是可查询的索引）。
     /// 与设备同生命周期；命令单元在 Begin 时绑定它，退休侧据此证明「没有别的
     /// 命令单元/队列仍在用这份buffer」。
+    ///
+    /// **不得**直接取用：索引寿命由 `AcquireUseIndex()` 的访问租约与
+    /// `ShutdownUseIndex()` 的关闭排空共同保证。裸指针私有，避免调用方
+    /// 绕过准入持有跨调用指针。
+private:
     ResourceUseIndex *                  use_index          = nullptr;
+public:
     /// R2-B：Vk 设备级对象是否已由 `CloseVkObjects()` 拆除。
     /// 析构只在它为 false 时走兜底路径（§5：析构不作安全机制，只作审计兜底）。
     bool                                vk_closed         =false;
@@ -102,11 +109,45 @@ public:
      * @param force_tracker 仅供析构兜底使用：tracker 未通过可重试关闭闸（§4.6 修订）
      *                      时仍强行进入终态。`VulkanDevice::Close()` 必须传 false，
      *                      这样 Blocked/Error 路径下 Vk 句柄一个都不销毁（§3.3-3）。
+     * @param use_index_timeout_sec 用途索引排空的总预算（秒）；非正数只做一次
+     *                      非阻塞检查。仅在 `force_tracker=false` 时允许返回 false。
      * @note 幂等：已拆除时直接返回 true。
      * @note 前置约束：所有 DeviceQueue wrapper 必须先注销，故本阶段在仲裁里位于
      *       DestroyDependents 之后（tracker 销毁晚于 wrapper、早于 vkDestroyDevice）。
+     * @note 用途索引未排空 ⇒ 返回 false 且不销毁任何对象（索引、tracker、Vk 设备
+     *       都保留），由关闭路径记录 Blocked 并允许幂等重试。兜底路径无法等待，
+     *       此时**泄漏索引对象**而不是在仍有访问者时 delete。
      */
-                bool                CloseVkObjects      (DeviceCloseReport &io,bool force_tracker=false);
+                bool                CloseVkObjects      (DeviceCloseReport &io,bool force_tracker=false,
+                                                         double use_index_timeout_sec=5.0);
+
+    /**
+     * 取得用途索引的访问租约。
+     *
+     * 索引关闭后返回空租约：调用方必须按保守结论处理，不得自行保存裸指针。
+     */
+                ResourceUseIndexAccess AcquireUseIndex () const noexcept
+                {
+                    return ResourceUseIndexAccess(use_index);
+                }
+
+    /// 关闭索引访问准入并等待既有租约/在飞查询归零。返回 false = 不得销毁索引。
+                bool                ShutdownUseIndex    (double timeout_sec) noexcept
+                {
+                    return !use_index || use_index->CloseQueryAdmissionAndWait(timeout_sec);
+                }
+
+                uint32              UseIndexInFlightQueries() const noexcept
+                {
+                    return use_index ? use_index->InFlightQueryCount() : 0u;
+                }
+
+                uint32              UseIndexAccessCount() const noexcept
+                {
+                    return use_index ? use_index->AccessCount() : 0u;
+                }
+
+                bool                HasUseIndex         () const noexcept { return use_index != nullptr; }
                 bool                IsVkClosed          ()const {return vk_closed;}
 
     int GetMemoryType(uint32_t typeBits,VkMemoryPropertyFlags properties) const;
