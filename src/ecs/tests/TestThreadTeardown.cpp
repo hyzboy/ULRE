@@ -21,6 +21,7 @@ using namespace hgl;
 using hgl::test::WaitThreadOrExit;
 using hgl::test::StopThreadOrExit;
 using hgl::test::RunSelfProbe;
+using hgl::test::RunProbeExecutable;
 using hgl::test::ChildProbeResult;
 
 #include <string.h>
@@ -45,23 +46,45 @@ namespace
 
     /// 有界一次任务：跑满 limit 轮自然结束；一旦收到停止请求就提前收束
     /// （这正是「用错收尾助手会假绿」的可观察行为）。
+    ///
+    /// `park_before_first` 是可选的确定性同步点：工作线程在首轮前停下等 `gate`，
+    /// 父线程因此可以在**任何一轮执行之前**发出停止请求，不需要靠睡眠窗口
+    /// 与 500 轮赛跑。
     class BoundedLoop : public hgl::Thread
     {
     public:
         int limit = 500;
+
+        atom_bool park_before_first{false};
+        atom_bool parked{false};
+        atom_bool gate{false};
 
         atom_int  iterations{0};
         atom_bool stop_observed{false};
 
         bool Execute() override
         {
-            const int n = iterations.fetch_add(1) + 1;
+            if (IsStopRequested())
+            {
+                stop_observed = true;
+                return false;
+            }
+
+            if (park_before_first.load() && !parked.load())
+            {
+                parked = true;
+
+                while (!gate.load())
+                    hgl::SleepSecond(0.002);
+            }
 
             if (IsStopRequested())
             {
                 stop_observed = true;
                 return false;
             }
+
+            const int n = iterations.fetch_add(1) + 1;
 
             return n < limit;
         }
@@ -121,20 +144,37 @@ int main(int argc, char **argv)
     }
 
     // ── T2：请求停止的语义必须能截断循环任务（对照 T1，证明两者不同）─────────
+    //
+    // 确定性交错：工作线程在首轮前停在 `gate` 上，父线程此时请求停止并开门。
+    // 若换成"起跑后立刻 RequestStop"，500 轮可能在请求到达前就跑完 —— 那是
+    // 时序碰运气，不是语义证明。
     {
         BoundedLoop worker;
         worker.limit = 500;
+        worker.park_before_first = true;
 
         if (!Check(worker.Start(), "T2 循环任务线程必须启动"))
         {
         }
         else
         {
-            StopThreadOrExit(worker, "T2 循环任务必须在限时内收束");
+            const double deadline = GetTimeSec() + 10.0;
+
+            while (!worker.parked.load() && GetTimeSec() < deadline)
+                hgl::SleepSecond(0.002);
+
+            Check(worker.parked.load(), "T2 工作线程必须停在首轮之前（同步点）");
+
+            worker.RequestStop();
+            worker.gate = true;
+
+            WaitThreadOrExit(worker, "T2 循环任务必须在限时内收束");
 
             Check(worker.stop_observed.load(), "T2 请求停止必须被工作体观察到");
             Check(worker.iterations.load() < worker.limit,
                   "T2 请求停止后循环任务必须提前收束（与 T1 形成对照）");
+            Check(worker.iterations.load() == 0,
+                  "T2 同步点之前的停止请求不得执行任何一轮");
             Check(worker.IsStopRequested(), "T2 停止标记必须已设置");
         }
     }
@@ -188,7 +228,12 @@ int main(int argc, char **argv)
         }
     }
 
-    // ── T6：硬终止分支必须在子进程内可观察（不污染本进程）───────────────────
+    // ── T6/T8：子进程负例（硬终止与父进程超时终止）────────────────────────
+    //
+    // 只在本机验证过的平台运行：Linux（/proc/self/exe）、macOS
+    // （_NSGetExecutablePath）、Windows（GetModuleFileNameA）。其它 POSIX
+    // 平台没有可靠的自身可执行路径来源，如实 SKIPPED，不假装通过。
+#if defined(_WIN32) || defined(__linux__) || defined(__APPLE__)
     {
         const ChildProbeResult probe =
             RunSelfProbe("--probe-unstoppable-thread", 60.0);
@@ -198,6 +243,41 @@ int main(int argc, char **argv)
         Check(probe.exit_code == 3,
               "T6 收尾助手必须在限时后以退出码 3 硬终止（避免悬垂访问）");
     }
+
+    // ── T8：父进程超时分支必须真的强制终止并回收 ───────────────────────────
+    {
+        // 探针内部按 0.2s 等待后才硬终止；父进程只给 0.05s，必然先走超时路径。
+        const ChildProbeResult probe =
+            RunSelfProbe("--probe-unstoppable-thread", 0.05);
+
+        Check(probe.launched, "T8 必须能启动自身子进程");
+        Check(probe.timed_out, "T8 父进程超时必须捕获并终止子进程");
+    }
+
+    // ── T7：启动失败必须与"子进程已结束"区分 ──────────────────────────────
+    {
+#if defined(_WIN32)
+        const ChildProbeResult probe =
+            RunProbeExecutable("Z:\\ulre-nonexistent-probe\\missing.exe",
+                               "--probe-unstoppable-thread", 5.0);
+
+        Check(!probe.launched, "T7 不存在的可执行文件必须报告启动失败");
+        Check(!probe.timed_out, "T7 启动失败不得被当成超时");
+        Check(probe.exit_code == -1, "T7 启动失败不得伪造退出码");
+#else
+        // POSIX fork 成功后由子进程 exec 失败以 5 退出：这是可观察的启动失败，
+        // 与"父进程无法创建子进程"分开断言。
+        const ChildProbeResult probe =
+            RunProbeExecutable("/nonexistent/ulre-probe", "--probe-unstoppable-thread", 5.0);
+
+        Check(probe.launched, "T7 POSIX 必须先 fork 成功才能观察 exec 失败");
+        Check(!probe.timed_out, "T7 exec 失败不得被当成超时");
+        Check(probe.exit_code == 5, "T7 exec 失败必须由子进程以 5 退出");
+#endif
+    }
+#else
+    GLogWarning(u8"T6/T7/T8 SKIPPED：当前 POSIX 平台没有已验证的自身可执行路径来源");
+#endif
 
     if (g_failed != 0)
     {

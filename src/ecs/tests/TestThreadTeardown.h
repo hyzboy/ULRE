@@ -30,7 +30,13 @@
 #include <unistd.h>
 #include <sys/wait.h>
 #include <signal.h>
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <limits.h>
 #endif
+#endif
+
+#include <string.h>
 
 namespace hgl
 {
@@ -74,27 +80,45 @@ namespace hgl
             int  exit_code = -1;      ///< 子进程退出码（timed_out 时无意义）
         };
 
-        /// 以给定命令行参数重启当前测试可执行文件，并在有界时间内取回退出码。
-        inline ChildProbeResult RunSelfProbe(const char *argument, const double &timeout_sec)
+        /**
+         * 用**显式可执行文件路径**启动探针（测试启动失败分支时使用）。
+         *
+         * 与 `RunSelfProbe` 相同的等待与终止语义；路径不存在时必须返回
+         * `launched=false`，不得把启动失败当成子进程已退出。
+         */
+        inline ChildProbeResult RunProbeExecutable(const char *exe_path, const char *argument,
+                                                   const double &timeout_sec)
         {
             ChildProbeResult result;
 
-#if defined(_WIN32)
-            char exe_path[MAX_PATH] = {};
-
-            if (::GetModuleFileNameA(nullptr, exe_path, MAX_PATH) == 0)
+            if (!exe_path || !*exe_path || !argument)
                 return result;
 
-            AnsiString cmdline(exe_path);
-            cmdline += " ";
-            cmdline += argument;
+#if defined(_WIN32)
+            // 路径必须加引号：未加引号的空格会被 CreateProcess 拆成两个参数，
+            // 测试在含空格的构建目录下会直接启动失败。arg 同样加引号以防后续
+            // 参数含空格；本探针的参数不含空格，但契约按通用形式保留。
+            AnsiString cmdline_text("\"");
+            cmdline_text += exe_path;
+            cmdline_text += "\" \"";
+            cmdline_text += argument;
+            cmdline_text += "\"";
+
+            char cmdline[32768] = {};
+
+            const size_t cmd_len = strlen(cmdline_text.c_str());
+
+            if (cmd_len == 0 || cmd_len >= sizeof(cmdline))
+                return result;
+
+            memcpy(cmdline, cmdline_text.c_str(), cmd_len + 1);
 
             STARTUPINFOA si = {};
             si.cb = sizeof(si);
 
             PROCESS_INFORMATION pi = {};
 
-            if (!::CreateProcessA(nullptr, const_cast<char *>(cmdline.c_str()), nullptr, nullptr,
+            if (!::CreateProcessA(nullptr, cmdline, nullptr, nullptr,
                                   FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
                 return result;
 
@@ -106,7 +130,10 @@ namespace hgl
             {
                 result.timed_out = true;
                 ::TerminateProcess(pi.hProcess, 4);   // 按 PID 终止，不用名称匹配
-                ::WaitForSingleObject(pi.hProcess, 5000);
+
+                // 终止必须被确认：未回收的子进程会继续占用测试资源。
+                if (::WaitForSingleObject(pi.hProcess, 5000) != WAIT_OBJECT_0)
+                    GLogError(u8"子进程探针超时后未能在限时内终止");
             }
             else
             {
@@ -121,15 +148,6 @@ namespace hgl
 
             return result;
 #else
-            char exe_path[4096] = {};
-
-            const ssize_t len = ::readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
-
-            if (len <= 0)
-                return result;
-
-            exe_path[len] = '\0';
-
             const pid_t pid = ::fork();
 
             if (pid < 0)
@@ -167,6 +185,63 @@ namespace hgl
                 SleepSecond(0.01);
             }
 #endif
+        }
+
+        /**
+         * 当前测试可执行文件的路径。
+         *
+         * Linux 用 `/proc/self/exe`；macOS 用 `_NSGetExecutablePath`；其它 POSIX
+         * 平台**未验证**，返回空（测试应报告 SKIPPED，而不是假装通过）。
+         */
+        inline bool GetSelfExecutablePath(char *out_path, const size_t out_size)
+        {
+            if (!out_path || out_size == 0)
+                return false;
+
+#if defined(_WIN32)
+            return ::GetModuleFileNameA(nullptr, out_path, static_cast<DWORD>(out_size)) != 0;
+#elif defined(__APPLE__)
+            uint32_t size = static_cast<uint32_t>(out_size);
+
+            if (::_NSGetExecutablePath(out_path, &size) != 0)
+                return false;
+
+            char resolved[4096] = {};
+
+            if (!::realpath(out_path, resolved))
+                return false;
+
+            const size_t len = strlen(resolved);
+
+            if (len + 1 > out_size)
+                return false;
+
+            memcpy(out_path, resolved, len + 1);
+            return true;
+#elif defined(__linux__)
+            const ssize_t len = ::readlink("/proc/self/exe", out_path, out_size - 1);
+
+            if (len <= 0)
+                return false;
+
+            out_path[len] = '\0';
+            return true;
+#else
+            (void)out_path;
+            (void)out_size;
+            return false;
+#endif
+        }
+
+        /// 以给定命令行参数重启当前测试可执行文件，并在有界时间内取回退出码。
+        inline ChildProbeResult RunSelfProbe(const char *argument, const double &timeout_sec)
+        {
+            char exe_path[4096] = {};
+
+            if (!GetSelfExecutablePath(exe_path, sizeof(exe_path)))
+                return ChildProbeResult();
+
+            return RunProbeExecutable(exe_path, argument, timeout_sec);
         }
     }//namespace test
 }//namespace hgl
