@@ -397,14 +397,19 @@ namespace hgl::ecs
 
             if(sync_registry.IsValid(handle) && known_size==byte_size)
             {
-                // 已登记且尺寸一致：只有「此前身份未知、这次能证明」才需要重建，
-                // 让覆盖口径从未知收敛到本体身份。已收敛的身份不换绑。
+                // 已登记且尺寸一致：未知身份可在获得生产者证据后收敛；若证据与
+                // 已登记身份不同，则 native handle 已进入新的本体生命周期，必须重建。
                 const graph::SyncResourceDesc *desc = sync_registry.Get(handle);
 
                 const bool known_authority =
                     desc && graph::IsUsableResourceIdentity(desc->authority_identity);
+                const bool incoming_authority =
+                    graph::IsUsableResourceIdentity(authority_identity);
 
-                if(known_authority || !graph::IsUsableResourceIdentity(authority_identity))
+                if((known_authority
+                        && (!incoming_authority
+                            || graph::SameResourceIdentity(desc->authority_identity,authority_identity)))
+                   || (!known_authority && !incoming_authority))
                     return handle;
 
                 sync_registry.Destroy(handle);

@@ -4,6 +4,10 @@
 
 namespace
 {
+    using hgl::graph::IsUsableResourceIdentity;
+    using hgl::graph::ResourceIdentity;
+    using hgl::graph::SameResourceIdentity;
+
     bool Check(const bool condition,const char *message)
     {
         if(condition)
@@ -38,15 +42,14 @@ namespace
         const VkBuffer named = reinterpret_cast<VkBuffer>(static_cast<uintptr_t>(0x5A5A0001ull));
         const VkBuffer anonymous = reinterpret_cast<VkBuffer>(static_cast<uintptr_t>(0x5A5A0002ull));
 
-        const auto handle = scheduler.EnsureBufferHandle(named,128);
+        const auto handle = scheduler.EnsureBufferHandle(named,128,out.named_identity);
         if(!scheduler.GetSyncRegistry().IsValid(handle))
             return false;
 
         const auto *desc = scheduler.GetSyncRegistry().Get(handle);
-        if(desc == nullptr || !desc->alive || desc->generation == 0u)
+        if(desc == nullptr || !desc->alive || desc->generation == 0u
+           || !SameResourceIdentity(desc->authority_identity,out.named_identity))
             return false;
-
-        out.named_identity = desc->identity;
 
         const auto group = scheduler.TrackBufferGroup(0xC0FFEEu);
         if(!group.IsValid())
@@ -574,6 +577,13 @@ int main()
     // ── R4-pre-c：buffer use 身份游标（覆盖增量的取值口径） ────────────────────
     {
         R4ProbeResult probe;
+        const uint64_t authority_domain = hgl::GetResourceDomainRegistry().Allocate(
+            hgl::ResourceDomainDesc::CpuOnly(hgl::ResourceKind::Buffer));
+        hgl::ResourceHandle<hgl::BufferObjectTag>::SlotRef probe_slot{};
+        probe_slot.index = 2u;
+        probe_slot.generation = 1u;
+        probe.named_identity = ResourceIdentity::Of(
+            hgl::ResourceHandle<hgl::BufferObjectTag>::Make(authority_domain,probe_slot));
         FramePassScheduler scheduler;
 
         if(!Check(scheduler.AddComputePass("r4_identity_probe",R4ProbeSetup,R4ProbeRecord,&probe),
@@ -649,9 +659,60 @@ int main()
                   && scheduler.GetShadowBufferUseCount() == shadow_count,
                   "R4-pre-c: identity cursors must be side-effect free"))
             return 57;
+
+        hgl::GetResourceDomainRegistry().BeginClose(authority_domain);
+        hgl::GetResourceDomainRegistry().MarkClosed(authority_domain);
     }
 
     GLogInfo("[TestFramePassScheduler] R4-pre-c buffer identity cursor contracts passed");
     GLogInfo("[TestFramePassScheduler] R7 sync-trace identity resolver lifetime contracts passed");
+
+    // Same native handle and size can denote a new buffer lifetime after Vulkan recycles it.
+    {
+        hgl::ResourceDomainRegistry &domains = hgl::GetResourceDomainRegistry();
+        const uint64_t authority_domain = domains.Allocate(
+            hgl::ResourceDomainDesc::CpuOnly(hgl::ResourceKind::Buffer));
+
+        hgl::ResourceHandle<hgl::BufferObjectTag>::SlotRef slot_a{};
+        slot_a.index = 3u;
+        slot_a.generation = 1u;
+        const hgl::graph::ResourceIdentity authority_a = hgl::graph::ResourceIdentity::Of(
+            hgl::ResourceHandle<hgl::BufferObjectTag>::Make(authority_domain,slot_a));
+
+        hgl::ResourceHandle<hgl::BufferObjectTag>::SlotRef slot_b{};
+        slot_b.index = 3u;
+        slot_b.generation = 2u;
+        const hgl::graph::ResourceIdentity authority_b = hgl::graph::ResourceIdentity::Of(
+            hgl::ResourceHandle<hgl::BufferObjectTag>::Make(authority_domain,slot_b));
+
+        if(!Check(authority_domain != 0u
+                  && IsUsableResourceIdentity(authority_a)
+                  && IsUsableResourceIdentity(authority_b),
+                  "buffer handle reuse test identities must be valid"))
+            return 58;
+
+        FramePassScheduler scheduler;
+        const VkBuffer reused_native =
+            reinterpret_cast<VkBuffer>(static_cast<uintptr_t>(0xB0FF3Eull));
+        const auto first = scheduler.EnsureBufferHandle(reused_native,256u,authority_a);
+        const auto *first_desc = scheduler.GetSyncRegistry().Get(first);
+
+        if(!Check(first_desc
+                  && SameResourceIdentity(first_desc->authority_identity,authority_a),
+                  "first native buffer lifetime must retain its authority identity"))
+            return 59;
+
+        const auto second = scheduler.EnsureBufferHandle(reused_native,256u,authority_b);
+        const auto *second_desc = scheduler.GetSyncRegistry().Get(second);
+
+        if(!Check(second_desc
+                  && SameResourceIdentity(second_desc->authority_identity,authority_b),
+                  "reused native handle must replace the stale authority identity"))
+            return 60;
+
+        domains.BeginClose(authority_domain);
+        domains.MarkClosed(authority_domain);
+    }
+
     return 0;
 }

@@ -337,8 +337,9 @@ namespace hgl::ecs
          * **本体身份**。只持有原生 `VkBuffer` 的声明传空 ⇒ 该资源身份未知，覆盖
          * 游标会拒绝它，不会被同步规划身份顶替。
          *
-         * 已是合法登记且尺寸一致时，只在「此前未知、这次能证明」的情况下升级身份；
-         * 不会把已收敛的身份降级或换绑。
+         * 已是合法登记且尺寸一致时，未知身份可在获得生产者证据后升级；若本体身份
+         * 与已有证据不同，则重建同步登记，以处理 native handle 复用后的新生命周期。
+         * 没有新证据时不会把已知身份降级。
          */
         graph::SyncResourceHandle EnsureBufferHandle(VkBuffer buffer, uint64_t byte_size,
                                                      const graph::ResourceIdentity &authority_identity = graph::ResourceIdentity());
