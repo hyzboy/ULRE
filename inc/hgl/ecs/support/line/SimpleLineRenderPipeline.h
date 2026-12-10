@@ -102,6 +102,7 @@ namespace hgl::ecs
             void Clear();
             bool EnsureCapacity(uint32_t needed,
                                 graph::VulkanDevice*     dev,
+                                graph::BufferManager*    bm,
                                 uint32_t                 frame_serial,
                                 uint32_t                 frame_slot);
             bool AddSegment(const hgl::math::Vector3f& from,

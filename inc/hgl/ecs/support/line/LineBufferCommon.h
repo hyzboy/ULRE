@@ -22,7 +22,9 @@ namespace hgl
     namespace graph
     {
         class VulkanDevice;
+        class BufferManager;
         class Geometry;
+        class RenderCmdBuffer;
         class GeometryVertexFormat;
         struct GeometryDataBuffer;
         struct GeometryDrawRange;
@@ -89,7 +91,11 @@ namespace hgl::ecs::detail
 
         /// 按 `capacity_lines` 行（= `capacity_lines * 2` 顶点）建立候补三元组
         /// @param log_tag 失败日志前缀（`"[LineRenderPipeline]"` / `"[SimpleLineRenderPipeline]"`）
+        ///
+        /// @param bm 非空时经 `BufferManager` 托管创建（VAB/IBO 有本体身份，可登记用途
+        ///        与持有份额）；为空则退回 device 直连路径（无托管身份、不可声明覆盖）。
         bool Create(graph::VulkanDevice *dev,
+                    graph::BufferManager *bm,
                     const graph::GeometryVertexFormat &format,
                     const AnsiString &name,
                     uint32_t capacity_lines,
@@ -102,4 +108,16 @@ namespace hgl::ecs::detail
                      graph::GeometryDataBuffer *&out_data_buffer,
                      graph::GeometryDrawRange *&out_draw_range);
     };
+
+    /**
+     * @brief 在发绘制命令前登记该几何全部 VAB 的 Read 用途。
+     *
+     * 线条把顶点缓冲的设备地址写进行参数，GPU 按 BDA 直接寻址；因此这些缓冲必须在
+     * 命令单元里有可查的用途，退休侧才不会在命令仍可能被读取时回收。
+     *
+     * @return false 表示**已托管**的某个 VAB 登记被拒 —— 调用方必须放弃本次绘制，
+     *         绝不发出依赖该用途的命令。未托管（无本体身份）的缓冲没有可登记的
+     *         证据域，保持接线前行为。
+     */
+    bool RecordGeometryReadUses(graph::RenderCmdBuffer *cmd, const graph::Geometry *geometry);
 }//namespace hgl::ecs::detail

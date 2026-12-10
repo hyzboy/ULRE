@@ -110,6 +110,7 @@ namespace hgl::ecs
     bool LineRenderPipeline::LineBuffer::EnsureCapacity(
         uint32_t needed,
         graph::VulkanDevice*     dev,
+        graph::BufferManager*    bm,
         uint32_t                 frame_serial,
         uint32_t                 frame_slot)
     {
@@ -174,7 +175,9 @@ namespace hgl::ecs
         };
 
         detail::LineBufferCandidate candidate;
+
         if (!candidate.Create(dev,
+                              bm,
                               CreateLineGeometryVertexFormat(),
                               AnsiString("LineBuffer:Slot") + AnsiString::numberOf(frame_slot),
                               new_cap,
@@ -334,6 +337,16 @@ namespace hgl::ecs
         if (!data_buffer || !draw_range || !geometry || !material)
         {
             GLogWarning("[LineRenderPipeline] Draw skipped: data_buffer/draw_range/geometry/material null while line_count=%u", line_count);
+            return;
+        }
+
+        // 发命令前登记几何 VAB 的 Read 用途：登记被拒即放弃本次绘制，绝不发出
+        // 依赖未登记用途的 GPU 工作。
+        if (!detail::RecordGeometryReadUses(cmd, geometry))
+        {
+            LinePeriodicLog(s_line_log_ticks[2],
+                            "[LineRenderPipeline] 用途登记失败，跳过本次绘制：line_count=%u",
+                            line_count);
             return;
         }
 
@@ -634,7 +647,15 @@ namespace hgl::ecs
         const uint32_t frame_serial = context_
             ? context_->Runner().FrameCache().frame_serial
             : 0;
-        if (!line_buffer_.EnsureCapacity(expected_total, device_, frame_serial, context_->Runner().GetFrameIndex()))
+
+        // 托管创建：VAB 有本体身份才能登记用途/持有份额；无 GraphicsContext 时退回
+        // device 直连（该路径仍不可声明覆盖）。
+        graph::GraphicsContext *const line_gc =
+            context_ ? context_->Environment().GetGraphicsContext() : nullptr;
+        graph::BufferManager *const line_bm = line_gc ? line_gc->GetBufferManager() : nullptr;
+
+        if (!line_buffer_.EnsureCapacity(expected_total, device_, line_bm, frame_serial,
+                                         context_->Runner().GetFrameIndex()))
         {
             LinePeriodicLog(s_line_log_ticks[10],
                             "[LineRenderPipeline] EnsureCapacity failed: need=%u cap=%u",

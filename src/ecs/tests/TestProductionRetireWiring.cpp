@@ -436,6 +436,51 @@ namespace
                               "entry.second.RetireByEvidence()"),
               "PW-6b4 世界清理逐条走同一兜底");
     }
+
+    /**
+     * PW-7：线条几何必须走托管创建，且发绘制前登记 VAB 用途。
+     *
+     * 这两条是源码契约（线条管线需要真实设备与 ECS 上下文，`src/ecs/tests` 下没有）。
+     * 它们保证：几何创建点把 BufferManager 传进去（否则 VAB 没有本体身份，
+     * 既不能登记用途也拿不到份额），并且两个 Draw 入口都在发命令前调用登记、
+     * 失败即 return（不得只告警后继续画）。
+     */
+    void TestLineGeometryWiring(const AnsiString &line_common_src,
+                                const AnsiString &line_src,
+                                const AnsiString &simple_line_src)
+    {
+        Check(SegmentContains(line_common_src, "bool LineBufferCandidate::Create",
+                              "GeometryDataBuffer *", "graph::BufferManager *bm"),
+              "PW-7a1 候补创建必须接收 BufferManager");
+        Check(SegmentContains(line_common_src, "bool LineBufferCandidate::Create",
+                              "GeometryDataBuffer::Update", "bm,"),
+              "PW-7a2 几何创建必须把 BufferManager 传给 CreateGeometry（托管路径）");
+        Check(SegmentContains(line_common_src, "bool RecordGeometryReadUses",
+                              "}//namespace hgl::ecs::detail",
+                              "IsUsableResourceIdentity"),
+              "PW-7b1 用途登记必须先判身份可用");
+        Check(SegmentContains(line_common_src, "bool RecordGeometryReadUses",
+                              "}//namespace hgl::ecs::detail",
+                              "RecordResourceUse(key, graph::ResourceUsage::Read, lease)"),
+              "PW-7b2 必须以 Read 用途登记 VAB");
+
+        Check(SegmentContains(line_src, "void LineRenderPipeline::LineBuffer::Draw",
+                              "cmd->DrawMeshTasks(",
+                              "RecordGeometryReadUses(cmd, geometry)"),
+              "PW-7c1 Line 发命令前必须登记几何用途");
+        Check(SegmentContains(line_src, "void LineRenderPipeline::LineBuffer::Draw",
+                              "cmd->DrawMeshTasks(",
+                              "return;"),
+              "PW-7c2 Line 登记失败必须放弃绘制");
+        Check(SegmentContains(simple_line_src, "void SimpleLineRenderPipeline::LineBuffer::Draw",
+                              "cmd->DrawMeshTasks(",
+                              "RecordGeometryReadUses(cmd, geometry)"),
+              "PW-7d1 SimpleLine 发命令前必须登记几何用途");
+        Check(SegmentContains(simple_line_src, "void SimpleLineRenderPipeline::LineBuffer::Draw",
+                              "cmd->DrawMeshTasks(",
+                              "return;"),
+              "PW-7d2 SimpleLine 登记失败必须放弃绘制");
+    }
 }//namespace
 
 int main(int, char **)
@@ -446,6 +491,7 @@ int main(int, char **)
 
     AnsiString buffer_src, program_src, texture_src, table_hdr, book_hdr;
     AnsiString ctx_src, ctx_hdr, runner_src, material_src, row_table_hdr;
+    AnsiString line_common_src, line_src, simple_line_src;
 
     if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), buffer_src)
         || !ReadSource(OS_TEXT("src/SceneGraph/module/ShaderProgramManager.cpp"), program_src)
@@ -456,7 +502,10 @@ int main(int, char **)
         || !ReadSource(OS_TEXT("inc/hgl/graph/core/GraphicsContext.h"), ctx_hdr)
         || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderRunner.cpp"), runner_src)
         || !ReadSource(OS_TEXT("src/SceneGraph/asset/MaterialDataBlockAsset.cpp"), material_src)
-        || !ReadSource(OS_TEXT("inc/hgl/ecs/support/storage/InstanceCustomDataRowTable.h"), row_table_hdr))
+        || !ReadSource(OS_TEXT("inc/hgl/ecs/support/storage/InstanceCustomDataRowTable.h"), row_table_hdr)
+        || !ReadSource(OS_TEXT("src/ecs/support/line/LineBufferCommon.cpp"), line_common_src)
+        || !ReadSource(OS_TEXT("src/ecs/support/line/LineRenderPipeline.cpp"), line_src)
+        || !ReadSource(OS_TEXT("src/ecs/support/line/SimpleLineRenderPipeline.cpp"), simple_line_src))
     {
         GLogError(u8"TestProductionRetireWiring: 源文件必须可读（从仓库根运行本测试）");
         return 1;
@@ -467,6 +516,7 @@ int main(int, char **)
     TestFrameBoundaryDriver(runner_src);
     TestCloseConvergence(ctx_src);
     TestRowEvidenceFallback(material_src, row_table_hdr);
+    TestLineGeometryWiring(line_common_src, line_src, simple_line_src);
 
     if (g_failed == 0)
     {

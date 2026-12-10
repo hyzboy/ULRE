@@ -5,6 +5,8 @@
 #include <hgl/graph/mesh/GeometryDataBuffer.h>
 #include <hgl/graph/mesh/GeometryDrawRange.h>
 #include <hgl/vk/VKDevice.h>
+#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/ResourceIdentity.h>
 #include <hgl/log/Log.h>
 #include <hgl/common/DebugChannel.h>
 
@@ -67,6 +69,7 @@ namespace hgl::ecs::detail
     }
 
     bool LineBufferCandidate::Create(graph::VulkanDevice *dev,
+                                     graph::BufferManager *bm,
                                      const graph::GeometryVertexFormat &format,
                                      const AnsiString &name,
                                      uint32_t capacity_lines,
@@ -78,7 +81,7 @@ namespace hgl::ecs::detail
                                          capacity_lines * 2u,
                                          0,
                                          graph::IndexType::AUTO,
-                                         nullptr,
+                                         bm,
                                          graph::BufferAllocPolicy::StagedUpload);
         if (!geometry)
         {
@@ -130,5 +133,40 @@ namespace hgl::ecs::detail
         geometry    = nullptr;
         data_buffer = nullptr;
         draw_range  = nullptr;
+    }
+
+    bool RecordGeometryReadUses(graph::RenderCmdBuffer *cmd, const graph::Geometry *geometry)
+    {
+        if (!cmd || !geometry)
+            return true;
+
+        const uint32_t vab_count = geometry->GetVABCount();
+
+        for (uint32_t i = 0; i < vab_count; ++i)
+        {
+            graph::VAB *const vab = geometry->GetVAB(static_cast<int>(i));
+
+            if (!vab)
+                continue;
+
+            const graph::ResourceIdentity key = vab->GetResourceIdentity();
+
+            // 未托管缓冲没有可登记的身份：保持接线前行为，不把「查不到」当成已登记。
+            if (!graph::IsUsableResourceIdentity(key))
+                continue;
+
+            graph::ResourceLease lease;
+            const graph::FrameDiag diag =
+                cmd->RecordResourceUse(key, graph::ResourceUsage::Read, lease);
+
+            if (!diag.Ok() && diag.status != graph::FrameSubmitStatus::Already)
+            {
+                GLogError("[LineBuffer] VAB 用途登记被拒(%s)，放弃本次绘制",
+                          diag.reason ? diag.reason : "unknown");
+                return false;
+            }
+        }
+
+        return true;
     }
 }//namespace hgl::ecs::detail
