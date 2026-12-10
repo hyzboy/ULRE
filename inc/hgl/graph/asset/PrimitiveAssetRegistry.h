@@ -6,6 +6,7 @@
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDependencyGraph.h>
+#include <hgl/core/ResourceUnloadAdmission.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/ValueArray.h>
@@ -69,6 +70,12 @@ namespace hgl::graph
         /// 跨域依赖图（rh4-pc-3）。不拥有；nullptr = 不登记依赖边（接入前行为）。
         ResourceDependencyGraph *               dependency_graph = nullptr;
 
+        /// 图寿命证明：没有它就解引用图等于赌博（登记边会被别的线程关闭/析构打断）。
+        ResourceUnloadAdmission                  graph_admission;
+
+        /// 调用方**要求**过接入（无论成功与否）：区分「从未接入」与「接入失败」。
+        bool                                     admission_required = false;
+
         hgl::ValueArray<Entry *> entries;
 
         /// 代际句柄槽表（P2-2）：跨帧引用图元资产必须持句柄，不得持裸指针。
@@ -120,8 +127,35 @@ namespace hgl::graph
          *
          * 必须在装配任何条目**之前**绑定：已入表的条目不会补登记边。
          * 图由 `GraphicsContext` 持有，寿命长于本表与几何表。
+         *
+         * @return false = 已要求绑定但没能取得图寿命信标：本表保持未绑定并记下
+         *         「准入已被要求」，后续装配不得在没有准入权威的情况下登记边。
+         *         调用方必须据此报告，不能把它当成「不需要依赖边」。
          */
-        void SetDependencyGraph(ResourceDependencyGraph *graph){dependency_graph=graph;}
+        bool SetDependencyGraph(ResourceDependencyGraph *graph)
+        {
+            if(!graph)
+            {
+                dependency_graph  = nullptr;
+                admission_required = false;
+                return true;
+            }
+
+            admission_required = true;
+            dependency_graph   = nullptr;
+
+            if(!graph_admission.Bind(*graph))
+                return false;
+
+            dependency_graph = graph;
+            return true;
+        }
+
+        /// 是否已取得可证明的依赖图寿命（未绑定或绑定失败均为 false）。
+        bool HasDependencyAdmission()const{return dependency_graph&&graph_admission.IsBound();}
+
+        /// 是否被要求接入依赖准入却没拿到证明。
+        bool IsDependencyAdmissionRequired()const{return admission_required;}
 
         ResourceDependencyGraph *GetDependencyGraph()const{return dependency_graph;}
 

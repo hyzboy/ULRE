@@ -781,8 +781,8 @@ namespace
         Check(SegmentContains(geo_src, begin_retire, "asset->DetachGeometryForRetire()",
                               "InvalidateAssetIdentity(asset)"),
               "PC3 身份失效必须排在移交之前");
-        Check(ContainsToken(geo_hdr, "void SetDependencyGraph(ResourceDependencyGraph *graph)"),
-              "PC3 几何表必须暴露依赖图接线入口");
+        Check(ContainsToken(geo_hdr, "bool SetDependencyGraph(ResourceDependencyGraph *graph)"),
+              "PC3 几何表必须暴露依赖图接线入口，并可报告绑定失败");
 
         // 宿主：图必须比两张表活得久（声明在前 ⇒ 逆序析构时最后亡）
         Check(OrderedBefore(ctx_hdr, "ResourceDependencyGraph resource_dependency_graph_;",
@@ -1212,6 +1212,66 @@ namespace
                               "registry->GetOrLoad(asset_path)"),
               "IC 关卡图元资产必须经注册表装载后进装配器（句柄路径在场性契约）");
     }
+    // ── PC4：绑定失败必须 fail-closed 并向上报告，不得留下「以为接好了」的表 ──
+    // 图寿命信标拿不到时，裸指针不能保留：否则后续卸载普查/边登记会解引用一个
+    // 没有寿命证明的地址。三种状态必须可区分：从未接入 / 接入失败 / 接入成功。
+    void TestDependencyBindFailureIsReported()
+    {
+        ResourceDependencyGraph graph;
+
+        hgl::graph::GeometryAssetRegistry geo;
+        hgl::graph::PrimitiveAssetRegistry prim;
+
+        // 从未接入：保持接入前行为，不要求准入。
+        Check(!geo.IsDependencyAdmissionRequired() && !geo.HasDependencyAdmission(),
+              "PC4 几何表未接入时不得声称有准入证明");
+        Check(!prim.IsDependencyAdmissionRequired() && !prim.HasDependencyAdmission(),
+              "PC4 图元表未接入时不得声称有准入证明");
+
+        // 注入信标分配失败 ⇒ 绑定必须失败，并且不得保留裸指针。
+        graph.SetFaultInjectionForTesting(false, false, false, true);
+
+        Check(!geo.SetDependencyGraph(&graph),
+              "PC4 几何表绑定失败必须返回 false（不得静默成功）");
+        Check(geo.IsDependencyAdmissionRequired() && !geo.HasDependencyAdmission(),
+              "PC4 几何表绑定失败必须记为「已要求但无证明」");
+        Check(geo.GetDependencyGraph() == nullptr,
+              "PC4 几何表绑定失败不得保留没有寿命证明的裸指针");
+
+        Check(!prim.SetDependencyGraph(&graph),
+              "PC4 图元表绑定失败必须返回 false（不得静默成功）");
+        Check(prim.IsDependencyAdmissionRequired() && !prim.HasDependencyAdmission(),
+              "PC4 图元表绑定失败必须记为「已要求但无证明」");
+        Check(prim.GetDependencyGraph() == nullptr,
+              "PC4 图元表绑定失败不得保留没有寿命证明的裸指针");
+
+        // 失败之后，几何卸载普查必须拒绝，而不是当成「没有依赖者」。
+        hgl::graph::GeometryAsset *asset =
+            new hgl::graph::GeometryAsset(&geo, nullptr, nullptr);
+
+        if (!Check(geo.RegisterOwnedAsset(asset), "PC4 无设备入表必须成功"))
+            return;
+
+        Check(geo.ProbeUnloadAdmission(asset) == UnloadAdmission::InvalidTarget,
+              "PC4 准入已要求但无证明时卸载普查必须拒绝");
+
+        // 故障解除后必须能重新接入并恢复正常判定。
+        graph.SetFaultInjectionForTesting(false, false, false, false);
+
+        Check(geo.SetDependencyGraph(&graph), "PC4 故障解除后几何表必须可以重新接入");
+        Check(geo.HasDependencyAdmission(), "PC4 重新接入后必须取得寿命证明");
+        Check(geo.ProbeUnloadAdmission(asset) == UnloadAdmission::Allowed,
+              "PC4 重新接入且无依赖者时必须放行");
+
+        Check(prim.SetDependencyGraph(&graph), "PC4 故障解除后图元表必须可以重新接入");
+        Check(prim.HasDependencyAdmission(), "PC4 重新接入后图元表必须取得寿命证明");
+
+        // 显式解绑回到接入前行为：不再要求准入，也不报告证明。
+        Check(geo.SetDependencyGraph(nullptr), "PC4 显式解绑必须成功");
+        Check(!geo.IsDependencyAdmissionRequired() && !geo.HasDependencyAdmission(),
+              "PC4 解绑后不得仍要求准入证明");
+    }
+
 }//namespace
 
 int main()
@@ -1237,6 +1297,7 @@ int main()
     TestVariantSelfOwnership();
     TestVariantOwnershipSourceContract();
     TestInlineCallerBindingContract();
+    TestDependencyBindFailureIsReported();
 
     if (g_failed != 0)
     {

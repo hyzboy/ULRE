@@ -7,6 +7,7 @@
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/core/ResourceUnloadAdmission.h>
+#include <hgl/log/Log.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/VKSubmissionToken.h>
@@ -133,6 +134,9 @@ namespace hgl::graph
         // 不拥有；nullptr = 未接入依赖图，普查恒放行（接入前行为，逐字不变）。
         ResourceDependencyGraph *dependency_graph = nullptr;
         ResourceUnloadAdmission  unload_admission;          ///<绑到上面那张图；未绑定时恒 InvalidTarget
+
+        /// 调用方**要求**过接入（无论成功与否）：用于区分「从未接入」和「接入失败」。
+        bool admission_required = false;
 
         hgl::atom_uint32 refuse_dependents {0};             ///<因仍有依赖者而被拒的单资产卸载次数
 
@@ -347,14 +351,40 @@ namespace hgl::graph
          *
          * 图由 `GraphicsContext` 持有，寿命长于本表与图元表。必须在任何卸载请求
          * 之前绑定，否则那段时间里的卸载没有依赖普查。
+         *
+         * @return false = 已要求绑定但没能取得图寿命信标：本表保持未绑定并记下
+         *         「准入已被要求」，随后的普查一律 `InvalidTarget`（fail-closed）。
+         *         调用方必须据此报告或中止接入，**不能**把它当成「没有依赖者」。
          */
-        void SetDependencyGraph(ResourceDependencyGraph *graph)
+        bool SetDependencyGraph(ResourceDependencyGraph *graph)
         {
-            dependency_graph=graph;
+            if (!graph)
+            {
+                // 显式解绑：恢复接入前行为。
+                dependency_graph  = nullptr;
+                admission_required = false;
+                return true;
+            }
 
-            if(graph)
-                unload_admission.Bind(*graph);
+            admission_required = true;
+            dependency_graph   = nullptr;
+
+            if (!unload_admission.Bind(*graph))
+            {
+                // 没有寿命证明就不保留裸指针：留着只会让调用方以为接入成功。
+                GLogError(u8"[GeometryAssetRegistry] 依赖图寿命信标绑定失败：卸载准入将 fail-closed");
+                return false;
+            }
+
+            dependency_graph = graph;
+            return true;
         }
+
+        /// 是否已取得可证明的依赖图寿命（未绑定或绑定失败均为 false）。
+        bool HasDependencyAdmission()const{return dependency_graph&&unload_admission.IsBound();}
+
+        /// 是否被要求接入依赖准入却没拿到证明：此时普查必须拒绝。
+        bool IsDependencyAdmissionRequired()const{return admission_required;}
 
         ResourceDependencyGraph *GetDependencyGraph()const{return dependency_graph;}
 
@@ -371,6 +401,10 @@ namespace hgl::graph
          */
         hgl::UnloadAdmission ProbeUnloadAdmission(const GeometryAsset *asset)const
         {
+            // 已要求接入准入却没拿到图寿命证明：不能当成「没有依赖者」。
+            if(admission_required&&!HasDependencyAdmission())
+                return hgl::UnloadAdmission::InvalidTarget;
+
             if(!dependency_graph||!asset)
                 return hgl::UnloadAdmission::Allowed;
 

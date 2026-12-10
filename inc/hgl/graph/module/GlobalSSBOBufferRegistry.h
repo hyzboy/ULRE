@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/log/Log.h>
+#include <hgl/core/ResourceUnloadAdmission.h>
 #include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/graph/module/GraphModule.h>
 #include <hgl/graph/ssbo/GlobalSSBOTypes.h>
@@ -246,6 +247,12 @@ private:
     /// R5-c3）；绑定后它变成图事实：模板在世期间几何退休普查恒 `BlockedByDependents`。
     /// 为 nullptr ⇒ 完全不触碰依赖图，行为与接入前逐字一致。
     ResourceDependencyGraph *dependency_graph = nullptr;
+
+    /// 图寿命证明：登记/摘除模板→几何边之前必须能证明图仍在世。
+    ResourceUnloadAdmission   graph_admission;
+
+    /// 调用方**要求**过接入（无论成功与否）：区分「从未接入」与「接入失败」。
+    bool                      admission_required = false;
 
     /// 摘掉某个模板身份登记的全部出边（定义在 .cpp：需要依赖图的完整类型）。
     void RemoveModelTemplateGeometryEdges(const ModelTemplateHandle &handle);
@@ -510,7 +517,33 @@ public:
     /// `PrimitiveAssetRegistry::SetDependencyGraph` 一致：由 `GraphicsContext` 在创建
     /// 本注册表之后立刻绑定那张进程内唯一的图。**必须在构建任何模板之前绑定**，
     /// 已建成的模板不会被补登记（与图元表的约定同源）。传 nullptr = 解绑。
-    void SetDependencyGraph(ResourceDependencyGraph *graph) { dependency_graph = graph; }
+    ///
+    /// @return false = 已要求绑定但没能取得图寿命信标：本注册表保持未绑定并记下
+    ///         「准入已被要求」，模板边登记必须拒绝而不是解引用未经验证的地址。
+    bool SetDependencyGraph(ResourceDependencyGraph *graph)
+    {
+        if (!graph)
+        {
+            dependency_graph   = nullptr;
+            admission_required = false;
+            return true;
+        }
+
+        admission_required = true;
+        dependency_graph   = nullptr;
+
+        if (!graph_admission.Bind(*graph))
+            return false;
+
+        dependency_graph = graph;
+        return true;
+    }
+
+    /// 是否已取得可证明的依赖图寿命（未绑定或绑定失败均为 false）。
+    bool HasDependencyAdmission() const { return dependency_graph && graph_admission.IsBound(); }
+
+    /// 是否被要求接入依赖准入却没拿到证明。
+    bool IsDependencyAdmissionRequired() const { return admission_required; }
 
     /// 当前绑定的依赖图（未绑定返回 nullptr）。
     ResourceDependencyGraph *GetDependencyGraph() const { return dependency_graph; }

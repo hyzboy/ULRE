@@ -469,14 +469,26 @@ namespace hgl::graph
         // rh4-pc-3：跨域依赖图先于任何装配绑定给两张表 —— 图元条目入表时登记
         // `图元 → 几何` 持久边，几何侧卸载/退休前据此普查依赖者。晚绑就会漏掉
         // 那段时间里装配的条目，它们的几何将没有依赖保护。
-        geometry_asset_registry_.SetDependencyGraph(&resource_dependency_graph_);
-        primitive_asset_registry_.SetDependencyGraph(&resource_dependency_graph_);
+        //
+        // 绑定必须能取得图寿命信标；拿不到就拒绝继续初始化，而不是留一张
+        // 「以为接好了」的表（那会让卸载普查退化成没有依赖者）。
+        const bool geo_graph_bound =
+            geometry_asset_registry_.SetDependencyGraph(&resource_dependency_graph_);
+        const bool primitive_graph_bound =
+            primitive_asset_registry_.SetDependencyGraph(&resource_dependency_graph_);
 
         // rh7-geometry-retire（R5-c3 图强制）：同一张图也绑给 SSBO 注册表。模板行把
         // geometry_id 烘进 VRAM 却不持几何强引用，原先「模板先注销、几何后退休」只是
         // 调用顺序上的默契；绑定后模板在世期间几何退休普查恒被依赖图挡下。
         // 必须紧跟上面两行 —— 晚绑会让那段时间构建的模板漏登记出边（同 rh4-pc-3 口径）。
-        global_ssbo_registry->SetDependencyGraph(&resource_dependency_graph_);
+        const bool ssbo_graph_bound =
+            global_ssbo_registry->SetDependencyGraph(&resource_dependency_graph_);
+
+        if (!geo_graph_bound || !primitive_graph_bound || !ssbo_graph_bound)
+        {
+            GLogError("[GraphicsContext] 跨域依赖图寿命信标绑定失败：拒绝以无准入权威的状态继续初始化");
+            return false;
+        }
 
         // 图元资产绑定表：几何来自上面的句柄表，配方来自本上下文的配方注册器。
         primitive_asset_registry_.SetSources(&geometry_asset_registry_,
