@@ -25,6 +25,8 @@
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <hgl/thread/Thread.h>
+#include <hgl/time/Time.h>
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -167,6 +169,23 @@ namespace
             lease.Clear();
 
             return set.AddUse(payload->GetResourceIdentity(), ResourceUsage::Read, lease).Ok();
+        }
+    };
+
+    /// A11：并发登记依赖的观察者。只调用生产 `Add`，不做任何判定。
+    struct DepAddWorker : public hgl::Thread
+    {
+        ResourceDependencyGraph *graph = nullptr;
+        ResourceRef dependent;
+        ResourceRef target;
+        hgl::atom<int> ops{0};
+
+        bool Execute() override
+        {
+            graph->Add(dependent, target, "a11-race");
+            ops.store(ops.load() + 1);
+            hgl::SleepSecond(0.0001);
+            return true;
         }
     };
 
@@ -467,6 +486,125 @@ namespace
             Check(!f.slots.IsAlive(handle) && destroyed == 1,
                   "A9 份额归还后必须恰好销毁一次");
     }
+
+    // ── A10：闭入快照随受理生效，且回收后不得残留导致溢出 ──────────────────
+    //
+    // 快照按身份保存「已闭入」。若退休/回滚时不撤销，条目会随身份换代累积，
+    // 越过上限后探针将对**所有**引用都答「已闭入」，等于冻结整张依赖图。
+    void TestClosingSnapshotDoesNotLeak()
+    {
+        AdmFixture f;
+
+        if (!Check(f.Init(), "A10 夹具必须初始化成功"))
+            return;
+
+        constexpr int kCycles = 300;   // > BufferLifecycleBook 的闭入快照上限
+
+        int retired = 0;
+
+        for (int i = 0; i < kCycles; ++i)
+        {
+            int destroyed = 0;
+            AdmFakeBuffer *const payload = new AdmFakeBuffer(&destroyed);
+            const BufferHandle handle = f.Register(payload);
+
+            if (!Check(handle.IsValid(), "A10 登记必须成功"))
+                return;
+
+            const BufferReleaseStatus status = f.manager->ReleaseIBO(handle);
+
+            // 静默已证明且无用途/依赖 ⇒ 可能当场退休（Released）；否则先受理。
+            if (status != BufferReleaseStatus::Accepted &&
+                status != BufferReleaseStatus::Released)
+            {
+                Check(false, "A10 释放必须被受理或当场退休");
+                return;
+            }
+
+            f.manager->SetQuiesceProvenForTesting(true);
+            f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+            if (!f.slots.IsAlive(handle) && destroyed == 1)
+                ++retired;
+        }
+
+        Check(retired == kCycles, "A10 每一轮必须恰好退休一次");
+
+        // 全部回收后，两个与历史无关的新身份必须仍能建立依赖：
+        // 否则说明闭入快照已溢出，探针在无差别拒绝所有新依赖。
+        int a_destroyed = 0;
+        int b_destroyed = 0;
+
+        AdmFakeBuffer *const a = new AdmFakeBuffer(&a_destroyed);
+        AdmFakeBuffer *const b = new AdmFakeBuffer(&b_destroyed);
+
+        const BufferHandle a_handle = f.Register(a);
+        const BufferHandle b_handle = f.Register(b);
+
+        Check(a_handle.IsValid() && b_handle.IsValid(), "A10 新身份必须登记成功");
+        Check(f.graph.Add(ResourceRef::Of(b_handle), ResourceRef::Of(a_handle), "a10-fresh"),
+              "A10 回收后新身份之间必须仍可建立依赖（快照不得溢出）");
+        Check(a_destroyed == 0 && b_destroyed == 0,
+              "A10 建立依赖不得销毁载荷");
+    }
+
+    // ── A11：受理之后的新依赖在任何交错下都必须被拒绝 ──────────────────────
+    //
+    // 说明：本用例只验证「受理后的最终结论」，并用有限轮次观察并发；它不能证明
+    // 探针与受理之间不存在数据竞争 —— 该结论由闭入快照的独立同步边界提供。
+    void TestAcceptClosesAdmissionUnderContention()
+    {
+        AdmFixture f;
+
+        if (!Check(f.Init(), "A11 夹具必须初始化成功"))
+            return;
+
+        int target_destroyed = 0;
+        int worker_dep_destroyed = 0;
+        int late_dep_destroyed = 0;
+
+        AdmFakeBuffer *const target = new AdmFakeBuffer(&target_destroyed);
+        AdmFakeBuffer *const worker_dep = new AdmFakeBuffer(&worker_dep_destroyed);
+        AdmFakeBuffer *const late_dep = new AdmFakeBuffer(&late_dep_destroyed);
+
+        const BufferHandle target_handle = f.Register(target);
+        const BufferHandle worker_dep_handle = f.Register(worker_dep);
+        const BufferHandle late_dep_handle = f.Register(late_dep);
+
+        if (!Check(target_handle.IsValid() && worker_dep_handle.IsValid() &&
+                       late_dep_handle.IsValid(),
+                   "A11 身份必须登记成功"))
+            return;
+
+        DepAddWorker worker;
+        worker.graph     = &f.graph;
+        worker.dependent = ResourceRef::Of(worker_dep_handle);
+        worker.target    = ResourceRef::Of(target_handle);
+
+        if (!Check(worker.Start(), "A11 并发登记线程必须启动"))
+            return;
+
+        hgl::SleepSecond(0.01);
+
+        Check(f.manager->ReleaseIBO(target_handle) == BufferReleaseStatus::Accepted,
+              "A11 释放必须被受理");
+
+        // 受理之后引入一个此前未登记的依赖者：必须被拒绝。
+        Check(!f.graph.Add(ResourceRef::Of(late_dep_handle), ResourceRef::Of(target_handle),
+                           "a11-after-accept"),
+              "A11 受理后新依赖必须被拒绝");
+
+        if (!Check(worker.StopAndJoin(10.0), "A11 并发登记线程必须在限时内结束"))
+            worker.Join(0);   // 已记为失败；避免在线程运行时析构对象
+
+        Check(worker.ops.load() > 0, "A11 并发线程必须实际执行过登记");
+        Check(f.slots.IsAlive(target_handle) && target_destroyed == 0,
+              "A11 受理后目标必须仍然存活");
+        Check(f.slots.IsAlive(worker_dep_handle) && worker_dep_destroyed == 0,
+              "A11 并发依赖者不得被连带销毁");
+        Check(f.slots.IsAlive(late_dep_handle) && late_dep_destroyed == 0,
+              "A11 被拒依赖者不得被连带销毁");
+    }
 }
 
 int main()
@@ -482,6 +620,8 @@ int main()
     TestLegacyPathRejectsLiveUses();
     TestLegacyPathWithoutIndexIsClosed();
     TestAcceptRejectsNewShares();
+    TestClosingSnapshotDoesNotLeak();
+    TestAcceptClosesAdmissionUnderContention();
 
     if (g_failed != 0)
     {
