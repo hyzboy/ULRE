@@ -34,6 +34,14 @@
 | 同步规划 buffer | `SyncResourceTag` 身份（每注册表实例一个域） | `SyncResourceRegistry::Register*` + `BindIdentityDomain` | `desc.identity` 为空 ⇒ 游标失败 |
 | 资产 / 托管访问句柄 | `TextureAssetTag` / `BufferTag` 槽表 | 资产表 / `CommitBufferRegistration` | 与上面是**不同职责**，不得互相冒充 |
 
+**已知未收敛点（必须记录，不得当作已完成）**：`FramePassScheduler` 只持有原生
+`VkBuffer` 数值，拿不到 `BufferOwner` 的对象身份，因此同步规划的身份
+（`SyncResourceTag`）与用途账本的对象身份（`BufferObjectTag`）对同一 buffer 仍是
+两个身份。两者当前只影响**建议性覆盖记账**（交换链 tx 的 advisory 合并），
+不决定该 buffer 是否可销毁（销毁走凭据退休簿的真实提交 token）。真正的收敛需要
+把生产者身份沿 `UseBufferGroup` 传进同步登记；在此之前不得声称「同一 buffer 只有
+一个身份」。
+
 `TextureAsset` 句柄回答「材质引用了哪份资产」，可跨附件重建保留；
 `TextureObjectHandle` 回答「这块图像分配是谁」，随重建换代。二者粒度与寿命不同。
 
@@ -52,7 +60,24 @@
 - 主身份与全部依赖项都做同一校验；被拒请求不占用途槽、不占引用槽。
 - `FrameDiag::identity` 只是诊断标量（低位字），不是身份，任何比较都不得用它。
 
-## 5. 已验证的边界
+## 5. 生产闭环证据
+
+身份只是前提；能否回收由完成证据决定。当前生产闭环由两条既有机制承担：
+
+| 路径 | 证据来源 | 收敛判据 |
+|---|---|---|
+| 命令单元（上传 / compute / 间接绘制） | `DeviceQueue::SubmitDetailed` → `UseSetSubmitGroup::Commit(token)` 绑定真实 token | `ResourceUseSet` 的每条提交都被证明完成后才释放用途 |
+| 渲染目标帧事务 | `FrameSubmission::PrepareSubmit/CommitSubmitted(token)` + 依赖项逐条证明 | `QueryRetireGate` 要求全部依赖完成；`AddConsumer` 记录多队列消费者 |
+
+因此以下两个设施**当前生产不使用**，且不得被当成第二权威：
+
+- `ResourceUseSet::BindTransaction`（`BindUseTransaction`）：把用途租约镜像进帧事务。
+  当前上传/compute 命令缓冲是独立的提交车道，不隶属于某个渲染帧事务，绑定没有语义
+  基础；一旦启用必须与事务同锁域，禁止两侧各自宣称成功。
+- `ResourceUseEvidence`：跨队列证据汇合器。当前多队列收敛由 `FrameSubmission` 的
+  依赖表承担，二者不可同时作为权威。
+
+## 6. 已验证的边界
 
 - 两个独立 `SyncResourceRegistry` 的同号描述不再互相冒充（回归：
   `TestResourceIdentityUnification`）。

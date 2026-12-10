@@ -22,6 +22,7 @@
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
+#include<hgl/io/FileInputStream.h>
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -278,6 +279,55 @@ namespace
 
         return true;
     }
+    // ── 6. 旧身份机制不得回流 ──────────────────────────────────────────────
+    bool ReadText(const OSString &path,AnsiString &out)
+    {
+        hgl::io::OpenFileInputStream in(path);
+
+        if(!in)
+            return false;
+
+        out.Clear();
+
+        char buf[4096];
+        int64 n = 0;
+
+        while((n=in->Read(buf,sizeof(buf))) > 0)
+            out.Strcat(buf,static_cast<int>(n));
+
+        return true;
+    }
+
+    bool TestLegacyIdentityGone()
+    {
+        struct Probe
+        {
+            const OSString path;
+            const char    *forbidden;
+            const char    *what;
+        };
+
+        const Probe probes[] =
+        {
+            {OS_TEXT("inc/hgl/vk/VKFrameSubmission.h"),"struct ResourceKey","帧事务不得再有旧双字段键"},
+            {OS_TEXT("inc/hgl/vk/VKRenderTarget.h"),"MakeAttachmentResourceKey","附件不得再导出旧键构造"},
+            {OS_TEXT("inc/hgl/vk/buffer/BufferOwner.h"),"ResourceKey       GetResource","BufferOwner 不得再交出旧键"},
+        };
+
+        for(const Probe &probe:probes)
+        {
+            AnsiString text;
+
+            if(!Check(ReadText(probe.path,text),
+                      "前置：契约头必须可读（工作目录应为仓库根）"))
+                return false;
+
+            if(!Check(text.FindString(probe.forbidden)<0,probe.what))
+                return false;
+        }
+
+        return true;
+    }
 }//namespace
 
 int main()
@@ -289,6 +339,7 @@ int main()
     Check(TestLedgerKeepsDistinctDomains(),"账本按域区分身份");
     Check(TestFailClosedIdentities(),"身份 fail-closed");
     Check(TestAttachmentIdentityRequiresRegistration(),"附件身份必须来自登记");
+    Check(TestLegacyIdentityGone(),"旧身份机制不得回流");
 
     if(g_failures>0)
     {
