@@ -576,6 +576,48 @@ namespace
         ResourceDependencyGraph other;
         Check(!admission.Bind(other), "A16 已绑定的准入不得改绑其他图");
     }
+    // ── A17：绑定时信标分配失败必须 fail-closed，且故障解除后可重绑 ──────
+    // 准入对象是管理器的成员，绑定失败后它没有寿命证明；此时任何准备/提交都必须
+    // 拒绝，不能把「拿不到信标」当成「没有依赖者」。
+    void TestAdmissionBindFailureIsClosed()
+    {
+        Fixture f;
+        const ResourceRef geo = f.Geometry();
+
+        ResourceDependencyGraph graph;
+
+        // 只注入信标创建失败：其余分配点保持正常。
+        graph.SetFaultInjectionForTesting(false, false, false, true);
+
+        ResourceUnloadAdmission admission;
+        Check(!admission.Bind(graph), "A17 信标分配失败时绑定必须返回 false");
+
+        UnloadAdmission result = UnloadAdmission::Allowed;
+        const ResourceDependencyGraph::DependencySet snapshot =
+            admission.PrepareSet(geo, result);
+
+        Check(result == UnloadAdmission::InvalidTarget,
+              "A17 未取得寿命证明时准备阶段必须拒绝");
+        Check(!snapshot.valid, "A17 未取得寿命证明时不得返回有效快照");
+        Check(admission.Commit(geo, 0) == UnloadAdmission::InvalidTarget,
+              "A17 未取得寿命证明时提交必须拒绝");
+        Check(admission.CommitSet(geo, snapshot) == UnloadAdmission::InvalidTarget,
+              "A17 未取得寿命证明时身份级提交必须拒绝");
+        Check(!admission.CanRetryAfterRelease(geo),
+              "A17 未取得寿命证明时不得报告可重试");
+        Check(!admission.TryClose(), "A17 未取得寿命证明时不得假装可以关闭");
+
+        // 故障解除后必须能重新绑定：失败不得把准入对象钉死。
+        graph.SetFaultInjectionForTesting(false, false, false, false);
+        Check(admission.Bind(graph), "A17 故障解除后必须可以重新绑定");
+
+        UnloadAdmission alive_result = UnloadAdmission::InvalidTarget;
+        const ResourceDependencyGraph::DependencySet alive =
+            admission.PrepareSet(geo, alive_result);
+        Check(alive_result == UnloadAdmission::Allowed && alive.valid,
+              "A17 重绑后准入必须恢复正常");
+    }
+
 }//namespace
 
 int main()
@@ -597,6 +639,7 @@ int main()
     TestForcedTeardownIsAttributable();
     TestSnapshotIsAtomicUnderChurn();
     TestAdmissionRejectsDestroyedGraph();
+    TestAdmissionBindFailureIsClosed();
 
     if (g_failed != 0)
     {

@@ -15,6 +15,7 @@
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/thread/Thread.h>
 #include <hgl/time/Time.h>
+#include <hgl/sync/Atomic.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -400,10 +401,15 @@ namespace
         ResourceDependencyGraph *graph = nullptr;
         Handle dependent;
         Handle dependency;
-        int    attempts   = 0;
-        int    accepted   = 0;
-        int    rejected   = 0;
-        int    iterations = 0;
+
+        // 跨线程共享的计数器必须是原子的：主线程读取它们做断言，与工作线程
+        // 的写入并发。之前的普通 int 构成数据竞争，断言结果不可信。
+        atom<int>  attempts{0};
+        atom<int>  accepted{0};
+        atom<int>  rejected{0};
+        atom<int>  iterations{0};
+        atom_bool warmed{false};   ///< 主线程可开始关闭的确定性信号
+        atom_bool stop{false};     ///< 主线程要求工作线程退出
     };
 
     class GraphWorker final : public Thread
@@ -421,6 +427,9 @@ namespace
 
             for (int i = 0; i < 4000; ++i)
             {
+                if (ctx->stop.load())
+                    break;
+
                 ++ctx->iterations;
 
                 const char *reason = "concurrent";
@@ -435,9 +444,14 @@ namespace
                 else
                     ++ctx->rejected;
 
-                ++ctx->attempts;
+                const int attempts = ++ctx->attempts;
+
+                // 已经证明「关闭前的并发登记确实被接受」⇒ 放主线程前进。
+                if (ctx->accepted.load() > 0 && attempts >= 200)
+                    ctx->warmed.store(true);
             }
 
+            ctx->warmed.store(true);   // 无论正常结束还是提前退出，都不让主线程空等
             return false;   // Execute 返回 false 才表示线程结束（否则会被反复调用）
         }
     };
@@ -464,11 +478,11 @@ namespace
         GraphWorker worker(&ctx);
         Check(worker.Start(), "D9 前置：工作线程必须能启动");
 
-        // 先让工作线程跑一段，证明关闭前的登记确实会被接受。
-        for (int spin = 0; spin < 400 && ctx.attempts < 200; ++spin)
+        // 有界等待一个确定性信号，而不是「睡一会儿再看计数」。
+        for (int spin = 0; spin < 2000 && !ctx.warmed.load(); ++spin)
             SleepSecond(0.001);
 
-        Check(ctx.attempts > 0 && ctx.accepted > 0,
+        Check(ctx.attempts.load() > 0 && ctx.accepted.load() > 0,
               "D9 前置：关闭前的并发登记必须真的发生并被接受");
 
         // ① 关闭准入：边还在 ⇒ 必须先被拒；工作线程可能仍在跑。
@@ -483,7 +497,7 @@ namespace
 
         Check(worker.Join(), "D9 工作线程必须能正常退出");
 
-        const int accepted_at_close = ctx.accepted;
+        const int accepted_at_close = ctx.accepted.load();
 
         // ③ 关闭后主线程再调用：必须全部被拒，且账目不变。
         const uint64 rejected_before = graph->GetStats().rejected_closed;
@@ -492,7 +506,7 @@ namespace
               "D9 关闭后的新登记必须失败");
         Check(graph->GetStats().rejected_closed > rejected_before,
               "D9 关闭后的拒绝必须可诊断");
-        Check(ctx.accepted >= accepted_at_close,
+        Check(ctx.accepted.load() >= accepted_at_close,
               "D9 关闭不得让已接受的登记凭空消失（计数只增）");
 
         // ④ 线程已退出 ⇒ 现在才允许销毁图；信标必须随之失效。
