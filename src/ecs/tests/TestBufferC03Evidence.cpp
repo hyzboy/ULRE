@@ -759,6 +759,134 @@ namespace
               "C13 必须恰好销毁一次");
     }
 
+    // ── C15：重绑定用途索引必须摘旧登记并登记到新索引 ──────────────────────
+    //
+    // 只改 use_index 指针会把登记项永久留在旧索引里：集合析构时只会向新索引
+    // Detach，旧索引仍持有一个已析构集合的裸指针。
+    void TestRebindDetachesOldIndex()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C15 夹具必须初始化成功"))
+            return;
+
+        ResourceUseIndex second;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        RecordedUse use;
+        Check(use.Begin(payload, 1501u, &f.index), "C15 用途必须登记成功");
+        Check(f.index.EntryCount() == 1u, "C15 首个索引必须有登记项");
+
+        use.set.BindUseIndex(&second);
+
+        Check(f.index.EntryCount() == 0u,
+              "C15 重绑定后旧索引不得残留登记（否则析构后是悬垂指针）");
+        Check(second.EntryCount() == 1u,
+              "C15 重绑定后新索引必须接手登记");
+
+        UseIndexReport report;
+        Check(second.Query(identity, report) == UseIndexVerdict::Pending,
+              "C15 重绑定后新索引仍必须判 Pending");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C15 重绑定不得影响身份或载荷");
+    }
+
+    // ── C16：仍有登记用途时 Forget 不得把身份变成「未使用」 ────────────────
+    //
+    // Forget 的设计用途是「身份已死、无人再用」时回收覆盖表。若在集合仍持有
+    // 用途时调用，把登记一并抹掉会让退休侧看到 Unindexed 并在静默下放行。
+    void TestForgetKeepsLiveEntries()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C16 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        Check(f.index.DeclareFullCoverage(identity), "C16 覆盖声明必须成功");
+
+        RecordedUse use;
+        Check(use.Begin(payload, 1601u, &f.index), "C16 用途必须登记成功");
+
+        UseIndexReport report;
+        Check(f.index.Query(identity, report) == UseIndexVerdict::Pending,
+              "C16 前置必须判 Pending");
+
+        f.index.Forget(identity);
+
+        UseIndexReport after;
+        Check(f.index.Query(identity, after) == UseIndexVerdict::Pending,
+              "C16 仍有登记用途时 Forget 不得判 Unindexed/Empty");
+        Check(f.index.EntryCount() == 1u,
+              "C16 Forget 不得摘除仍由集合持有的登记项");
+
+        // 集合真正释放用途之后，Forget 才能完成回收。
+        Check(use.set.ConfirmReset(use.owner, "c16-reset").Ok(),
+              "C16 reset 必须由所有者确认");
+        Check(f.index.EntryCount() == 0u, "C16 reset 后登记项必须消失");
+
+        f.index.Forget(identity);
+
+        UseIndexReport reclaimed;
+        Check(f.index.Query(identity, reclaimed) == UseIndexVerdict::Unindexed,
+              "C16 释放用途后 Forget 必须完成回收");
+        Check(!reclaimed.fully_covered, "C16 回收后覆盖声明必须已摘除");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C16 仅索引操作不得影响身份或载荷");
+    }
+
+    // ── C17：释放后再次登记必须重新判 Pending（不得沿用旧结论）─────────────
+    void TestReregisterAfterReleaseIsPendingAgain()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C17 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        Check(f.index.DeclareFullCoverage(identity), "C17 覆盖声明必须成功");
+
+        RecordedUse use;
+        Check(use.Begin(payload, 1701u, &f.index), "C17 用途必须登记成功");
+
+        UseIndexReport report;
+        Check(f.index.Query(identity, report) == UseIndexVerdict::Pending,
+              "C17 首次登记必须判 Pending");
+
+        Check(use.set.ConfirmReset(use.owner, "c17-reset").Ok(),
+              "C17 reset 必须由所有者确认");
+
+        UseIndexReport released;
+        Check(f.index.Query(identity, released) == UseIndexVerdict::Empty,
+              "C17 释放后覆盖完整必须判 Empty");
+
+        // 同一集合重新开启、录制并登记：结论必须立刻回到 Pending。
+        Check(use.set.Open(use.owner, 8u, true, "c17-reopen"),
+              "C17 必须可以重新开启命令单元");
+        Check(use.set.BeginRecording().Ok(), "C17 必须可以重新进入录制");
+        ResourceLease lease;
+        Check(use.set.AddUse(identity, ResourceUsage::Read, lease).Ok(),
+              "C17 重新登记必须成功");
+
+        UseIndexReport again;
+        Check(f.index.Query(identity, again) == UseIndexVerdict::Pending,
+              "C17 重新登记必须立即判 Pending（不得沿用旧结论）");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C17 重新登记不得影响身份或载荷");
+    }
+
     // ── C14：reset 后的迟到回报不得复活用途或改变取证结论 ──────────────────
     void TestLateReceiptAfterResetStaysIdempotent()
     {
@@ -817,6 +945,9 @@ int main()
     TestPendingReservationIsNotComplete();
     TestQuiesceDoesNotBypassOwnerClosure();
     TestLateReceiptAfterResetStaysIdempotent();
+    TestRebindDetachesOldIndex();
+    TestForgetKeepsLiveEntries();
+    TestReregisterAfterReleaseIsPendingAgain();
 
     if (g_failed != 0)
     {
