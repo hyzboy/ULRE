@@ -11,6 +11,7 @@
 
 namespace hgl::graph{
 class SubmissionTracker;
+class ResourceUseIndex;
 struct VulkanDevAttr
 {
     VulkanInstance *                    instance        =nullptr;
@@ -41,6 +42,10 @@ struct VulkanDevAttr
     /// fence 环所有权与物理队列同步域的唯一权威。与 device 同生命周期，
     /// 创建于设备成功创建之后，销毁于 vkDestroyDevice 之前（wrapper 必须先注销）。
     SubmissionTracker *                 submission_tracker = nullptr;
+    /// C03：按资源本体身份聚合在飞用途的索引（非证据权威，只是可查询的索引）。
+    /// 与设备同生命周期；命令单元在 Begin 时绑定它，退休侧据此证明「没有别的
+    /// 命令单元/队列仍在用这份buffer」。
+    ResourceUseIndex *                  use_index          = nullptr;
     /// R2-B：Vk 设备级对象是否已由 `CloseVkObjects()` 拆除。
     /// 析构只在它为 false 时走兜底路径（§5：析构不作安全机制，只作审计兜底）。
     bool                                vk_closed         =false;

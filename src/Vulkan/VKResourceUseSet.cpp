@@ -1,5 +1,6 @@
 #include<hgl/vk/VKResourceUseSet.h>
 #include<hgl/vk/DeferredRetirementQueue.h>
+#include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/sync/Atomic.h>
 
 namespace hgl::graph{
@@ -122,6 +123,11 @@ ResourceUseSet::~ResourceUseSet()
     }
 
     DropDispatchCensusLocked();
+
+    // 索引项不得指向已析构的集合；这里必须摘除。索引与集合同属拥有者线程，
+    // 因此不与并发查询竞争（查询方要么在设备存活期，要么已随设备一起收缩）。
+    if(use_index)
+        use_index->UnregisterSet(this);
 }
 
 /* ── 派发窗普查（调用方已持锁）─────────────────────────────────────────── */
@@ -404,6 +410,25 @@ void ResourceUseSet::ReleaseAllUsesLocked()
     }
     for(uint32_t i=0u;i<kResourceUseSetMaxSecondary;++i)
         secondary[i].active=false;
+
+    // 用途已全部释放 ⇒ 索引里不得再留下「本集合仍在使用」的项。
+    if(use_index)
+        use_index->UnregisterSet(this);
+}
+
+void ResourceUseSet::SyncIndexLocked()
+{
+    if(!use_index)
+        return;
+
+    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+    {
+        if(!uses[i].active)
+            continue;
+
+        // 登记失败（容量）⇒ 该身份在退休侧会判 Unindexed 并保守等待，不会误放行。
+        use_index->Register(this,uses[i].key,uses[i].epoch);
+    }
 }
 
 void ResourceUseSet::RecomputeClosureLocked()
@@ -644,6 +669,11 @@ bool ResourceUseSet::Open(const CommandOwner &command_owner,uint32_t max_resourc
             queue_watermarks[i]=QueueSettledWatermark{};
     }
 
+    // 上一轮用途即使没有走 ReleaseAllUses 也必须从索引摘除，否则新身份会
+    // 看到已不存在的旧用途（或旧项泄漏到索引里）。
+    if(use_index)
+        use_index->UnregisterSet(this);
+
     // 槽位代际跨 Open 保留：上一轮的旧租约永远判 stale。
     owner          =command_owner;
     has_owner      =true;
@@ -677,6 +707,40 @@ FrameSubmission * ResourceUseSet::GetTransaction() const
 {
     hgl::MutexLock lock(&state_lock);
     return tx;
+}
+
+void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
+{
+    hgl::MutexLock lock(&state_lock);
+    use_index=index;
+    SyncIndexLocked();
+}
+
+ResourceUseIndex * ResourceUseSet::GetUseIndex() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return use_index;
+}
+
+bool ResourceUseSet::QueryUseEvidence(const ResourceIdentity &key, UseSetUseEvidence &out) const
+{
+    out=UseSetUseEvidence{};
+
+    hgl::MutexLock lock(&state_lock);
+
+    out.frozen       =frozen;
+    out.live_submits =LiveSubmitCountLocked();
+
+    const int idx=FindUseLocked(key);
+    if(idx<0)
+        return true;    // 本集合不持有该身份：没有任何证据可加
+
+    out.present  =true;
+    out.usage    =uses[idx].usage;
+    out.unproven =uses[idx].unproven;
+    out.recording=(state==ResourceUseSetState::Recording
+                   ||state==ResourceUseSetState::Recorded);
+    return true;
 }
 
 FrameDiag ResourceUseSet::BeginRecording()
@@ -828,6 +892,7 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
 
     uses[idx].tx_lease=tx_lease;
     RecomputeClosureLocked();
+    SyncIndexLocked();
 
     out_lease.slot =uint32_t(idx)+1u;
     out_lease.epoch=uses[idx].epoch;
@@ -1028,6 +1093,7 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
     stat_secondary_uses+=merged;
 
     RecomputeClosureLocked();
+    SyncIndexLocked();
     return FrameDiag{};
 }FrameDiag ResourceUseSet::ReleaseUse(const ResourceLease &lease)
 {

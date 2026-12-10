@@ -139,6 +139,11 @@ bool VulkanCmdBuffer::Begin()
             LogError("[CMD] use-set recording failed cmd=%p",(void*)cmd_buf);
             return false;
         }
+
+        // C03：把本命令单元的用途登记进设备级索引，使退休侧能按本体身份
+        // 汇合「还有谁在用」。设备无索引（早期失败/纯 CPU 台架）⇒ 空指针，
+        // 退休侧据此保守等待。
+        use_set.BindUseIndex(dev_attr?dev_attr->use_index:nullptr);
     }
 
 #if ULRE_ENABLE_DEBUG_BRIDGE

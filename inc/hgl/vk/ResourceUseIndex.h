@@ -1,0 +1,173 @@
+#pragma once
+
+/**
+ * ResourceUseIndex —— 按**资源本体身份**聚合在飞用途的索引（C03 证据门）。
+ *
+ * 解决的问题：用途证据原本只存在于各条命令单元的 `ResourceUseSet` 里，
+ * 退休侧无法回答「这份本体现在还有没有被别的命令单元/队列用着」。只拿一次
+ * 提交凭据当完成证明，会把「另一个队列仍在读」「本次录制尚未提交」误判成
+ * 可以回收。
+ *
+ * 本类**不是第二套证据权威**，只是索引：
+ *   · 登记项只保存 `ResourceUseSet*` 与槽代际，不复制 token、不推进状态；
+ *   · `Query()` 把状态判定原样交给各集合（`QueryUseEvidence`），多集合汇合时
+ *     取最保守结论；
+ *   · 集合释放用途/重置/丢弃时由集合自己注销，索引不替它释放任何用途。
+ *
+ * 结论语义：
+ *   Unindexed  该身份没有被本索引覆盖（未接线路径）⇒ 调用方必须保守等待
+ *   Empty      覆盖完整且当前没有任何用途 ⇒ 可以视为无在飞工作
+ *   Pending    仍有录制未提交、或仍有未证明完成的提交
+ *   Complete   覆盖完整且相关提交全部已证明完成
+ *   Unknown    状态不可判定（冻结/隔离/索引快照溢出）⇒ 保留资源
+ *
+ * 线程契约：与 `ResourceUseSet` 一致——集合侧在持有自身 `state_lock` 时登记；
+ * 查询侧**先释放索引锁再询问集合**，因此锁序恒为「集合锁 → 索引锁」，不存在
+ * 反向嵌套。跨线程只做只读查询。
+ *
+ * 严禁 STL：使用 `<hgl/type/ValueArray.h>`、`<hgl/sync/Mutex.h>`。
+ */
+
+#include <hgl/vk/ResourceIdentity.h>
+#include <hgl/type/ValueArray.h>
+#include <hgl/sync/Mutex.h>
+
+namespace hgl::graph
+{
+    class ResourceUseSet;
+
+    /// 单个身份的证据汇合结论。`Unindexed` 与 `Empty` 必须严格区分。
+    enum class UseIndexVerdict : uint8
+    {
+        Unindexed = 0,
+        Empty,
+        Pending,
+        Complete,
+        Unknown,
+    };
+
+    inline const char * GetUseIndexVerdictName(const UseIndexVerdict verdict) noexcept
+    {
+        switch (verdict)
+        {
+            case UseIndexVerdict::Unindexed: return "Unindexed";
+            case UseIndexVerdict::Empty:     return "Empty";
+            case UseIndexVerdict::Pending:   return "Pending";
+            case UseIndexVerdict::Complete:  return "Complete";
+            case UseIndexVerdict::Unknown:   return "Unknown";
+        }
+        return "Unknown";
+    }
+
+    /// 一次查询的归因（诊断与测试核对用）。
+    struct UseIndexReport
+    {
+        UseIndexVerdict verdict          = UseIndexVerdict::Unindexed;
+        uint32          indexed_sets     = 0;   ///< 命中该身份的集合数
+        uint32          live_submits     = 0;   ///< 命中集合中仍未证明完成的提交数
+        uint32          unproven         = 0;   ///< 标记为永久不可证明的用途数
+        uint32          recording        = 0;   ///< 命中该身份且仍在录制/已录制的集合数
+        uint32          snapshot_overflow= 0;   ///< 命中集合数超过快照上限（⇒ Unknown）
+        bool            fully_covered    = false; ///< 该身份是否声明为「全部用途都登记」
+    };
+
+    class ResourceUseIndex
+    {
+    public:
+
+        static constexpr int      kDefaultCapacity = 1024;  ///< 索引项上限
+        static constexpr int      kSnapshotLimit   = 32;    ///< 单次查询最多询问的集合数
+        static constexpr int      kCoverageLimit   = 1024;  ///< 覆盖声明上限
+
+        struct Stats
+        {
+            uint32 live_entries       = 0;
+            uint32 capacity           = 0;
+            uint32 coverage_entries   = 0;
+            uint64 registered         = 0;
+            uint64 deduplicated       = 0;
+            uint64 unregistered       = 0;
+            uint64 rejected_capacity  = 0;
+            uint64 queries            = 0;
+            uint64 unindexed_queries  = 0;
+            uint64 empty_queries      = 0;
+            uint64 pending_queries    = 0;
+            uint64 complete_queries   = 0;
+            uint64 unknown_queries    = 0;
+            uint64 overflow_queries   = 0;
+        };
+
+    private:
+
+        struct Entry
+        {
+            ResourceIdentity key;
+            ResourceUseSet *  set        = nullptr;
+            uint32            slot_epoch = 0;
+        };
+
+        struct Coverage
+        {
+            ResourceIdentity key;
+        };
+
+        ValueArray<Entry>    entries;
+        ValueArray<Coverage> coverage;
+
+        int capacity_limit = kDefaultCapacity;
+
+        mutable hgl::Mutex lock;
+        mutable Stats      stats;
+
+        int FindEntry(const ResourceUseSet *set, const ResourceIdentity &key) const noexcept;
+        int FindCoverage(const ResourceIdentity &key) const noexcept;
+
+    public:
+
+        ResourceUseIndex() = default;
+        explicit ResourceUseIndex(const int capacity);
+
+        ResourceUseIndex(const ResourceUseIndex &) = delete;
+        ResourceUseIndex &operator=(const ResourceUseIndex &) = delete;
+
+        /**
+         * 登记一条「集合正在使用该身份」。
+         *
+         * 由 `ResourceUseSet` 在用途槽新增成功后调用；重复登记同一个
+         * (set,key,epoch) 幂等。容量不足 ⇒ false，调用方不得假设已可查询。
+         */
+        bool Register(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch);
+
+        /// 集合释放全部用途（重置/丢弃/终态）时注销自己的全部登记项。
+        void UnregisterSet(const ResourceUseSet *set);
+
+        /// 注销单个身份（用途槽被显式释放时）。
+        void Unregister(const ResourceUseSet *set, const ResourceIdentity &key);
+
+        /**
+         * 声明某身份的全部用途都经过登记（覆盖完整）。
+         *
+         * 只有生产者能证明「该缓冲的所有使用路径都会 RecordResourceUse」时才可
+         * 声明。未声明 ⇒ 无登记项时返回 `Unindexed`，退休侧保守等待，绝不把
+         * 「索引里没有」当成「没有被使用」。
+         */
+        bool DeclareFullCoverage(const ResourceIdentity &key);
+
+        bool IsFullCoverage(const ResourceIdentity &key) const noexcept;
+
+        /// 身份已死（载荷销毁）时摘除登记与覆盖声明，避免键被长期占用。
+        void Forget(const ResourceIdentity &key);
+
+        /**
+         * 汇合该身份当前的全部用途证据。
+         *
+         * 无登记项且未声明覆盖完整 ⇒ `Unindexed`（保守）；无登记项且覆盖完整
+         * ⇒ `Empty`。任一命中集合报告冻结/隔离/不可证明 ⇒ `Unknown`。
+         */
+        UseIndexVerdict Query(const ResourceIdentity &key, UseIndexReport &out) const;
+
+        Stats GetStats() const;
+        int   GetCapacity() const noexcept { return capacity_limit; }
+        uint32 EntryCount() const;
+    };//class ResourceUseIndex
+}//namespace hgl::graph

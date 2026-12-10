@@ -343,6 +343,27 @@ namespace hgl::graph
             return index >= 0 && !entries[index].closing;
         }
 
+        /**
+         * 该身份当前是否仍被别的资源依赖（只读普查）。
+         *
+         * 供未登记/兼容路径在退休前做同一份依赖判定，避免设备静默替代 CPU 闭入。
+         * 图不可用或查询失败 ⇒ 返回 true（保守：不得据此放行）。
+         */
+        bool HasDependents(const Handle handle) const
+        {
+            if (!GraphProvenAlive())
+                return true;
+
+            UnloadAdmission state = UnloadAdmission::InvalidTarget;
+            const ResourceDependencyGraph::DependencySet snapshot =
+                admission.PrepareSet(ResourceRef::Of(handle), state);
+
+            if (!snapshot.valid)
+                return true;
+
+            return snapshot.count != 0;
+        }
+
         bool IsRegistered(const Handle handle) const noexcept { return Find(handle) >= 0; }
 
         uint32 PendingCount() const noexcept
@@ -390,11 +411,11 @@ namespace hgl::graph
         }
 
         /**
-         * 推进一轮：份额 → 关闭票据 → 依赖者 → 执行器。
+         * 推进一轮：关闭票据 → 份额 → 依赖者 → 执行器。
          *
-         * 顺序不可交换：份额未归零时不得关闭图准入（会让既有消费者无法完成
-         * 依赖登记）；图票据未取得时无法阻止新依赖；依赖者未清零时执行器不得
-         * 销毁。任一步无法证明都保留记录（fail-closed）。
+         * 关闭票据必须**先于**份额判定：受理即关闭新依赖，否则「仍有份额」的窗口里
+         * 还能挂上新依赖者，退休永远收敛不了。份额、依赖、证据任一未证明都保留记录
+         * （fail-closed），只是仍在等份额时不再重复领取票据。
          */
         BufferLifecycleReport Pump(const BufferLifecycleDriver &driver)
         {
@@ -422,17 +443,8 @@ namespace hgl::graph
 
                 ++report.closing;
 
-                const uint32 shares = driver.live_shares
-                                        ? driver.live_shares(driver.owner, entry.handle)
-                                        : 0;
-
-                if (shares != 0)
-                {
-                    ++report.waiting_shares;
-                    ++stats.waited_shares;
-                    continue;
-                }
-
+                // 闭入必须与「受理」同一边界：一旦受理就立刻取得图关闭票据，
+                // 否则仍有份额期间新依赖者还能挂上来，退休将永远等不到收敛。
                 if (!entry.closing_claimed)
                 {
                     if (!live_graph)
@@ -463,6 +475,17 @@ namespace hgl::graph
                             ++stats.waited_unknown;
                             continue;
                     }
+                }
+
+                const uint32 shares = driver.live_shares
+                                        ? driver.live_shares(driver.owner, entry.handle)
+                                        : 0;
+
+                if (shares != 0)
+                {
+                    ++report.waiting_shares;
+                    ++stats.waited_shares;
+                    continue;
                 }
 
                 UnloadAdmission dependent_state = UnloadAdmission::InvalidTarget;

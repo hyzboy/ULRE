@@ -240,6 +240,7 @@ SET(VK_SYNC_FILES               ${VK_INCLUDE_PATH}/VKSemaphore.h
                                 VKSubmissionTracker.cpp
                                 VKFrameSubmission.cpp
                                 VKResourceUseSet.cpp
+                                ResourceUseIndex.cpp
                                 VKSubmissionFaults.cpp
                                 VKDeviceClose.cpp)
 

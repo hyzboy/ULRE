@@ -1,5 +1,6 @@
 #include<hgl/graph/module/BufferManager.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VKDeviceAttribute.h>
 #include<hgl/log/Log.h>
 #include <cstdint>
 
@@ -189,9 +190,47 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
     if (self->HasLiveBufferShares(handle))
         return BufferLifecycleExecute::Waiting;
 
-    if (self->IsQuiesceProven())
+    const bool quiesce_proven = self->IsQuiesceProven();
+
+    // C03：凭据必须覆盖**本体**的全部在飞用途，而不是「某一帧最近一次提交」。
+    //   1) 索引按 BufferObjectHandle 汇合所有命令单元/队列的用途；
+    //   2) Pending/Unknown/Unindexed（含未接线路径）⇒ 只接受设备级静默；
+    //   3) Complete/Empty 且覆盖完整 ⇒ 才允许用当帧真实提交承载推迟队列。
+    // 这台设备当前没有任何生产路径声明「覆盖完整」（IBO/VAB 绘制用途尚未登记），
+    // 因此正常情况下只有静默点可以回收 —— 这正是本专项要求的 fail-closed。
+    BufferOwner *payload = nullptr;
+
+    if (self->InspectPayload(handle, BufferKind::Unknown, &payload) != PayloadCheck::Ok)
+        payload = nullptr;
+
+    const ResourceIdentity identity = payload ? payload->GetResourceIdentity() : ResourceIdentity();
+
+    UseIndexReport evidence;
+    UseIndexVerdict verdict = UseIndexVerdict::Unindexed;
+
+    if (ResourceUseIndex *index = self->GetBufferUseIndex())
     {
-        switch (self->buffer_retire_ring->RetireQuiesced(handle, true, "buffer-lifecycle-quiesced"))
+        if (IsUsableResourceIdentity(identity))
+            verdict = index->Query(identity, evidence);
+        else
+            verdict = UseIndexVerdict::Unknown;
+    }
+
+    if (!quiesce_proven)
+    {
+        if (verdict != UseIndexVerdict::Complete && verdict != UseIndexVerdict::Empty)
+            return BufferLifecycleExecute::Waiting;
+
+        if (!evidence.fully_covered)
+            return BufferLifecycleExecute::Waiting;
+
+        // 没有静默证明时只接受**当帧真实提交**的凭据来承载推迟队列；
+        // 证据本身来自用途索引，token 只用于让退休队列可被证明完成。
+        if (!self->has_pump_token)
+            return BufferLifecycleExecute::Waiting;
+
+        switch (self->buffer_retire_ring->RetireDetailed(handle, self->pump_token,
+                                                         "buffer-lifecycle-index-complete"))
         {
             case BufferRetireRing::RetireResult::Retired:
             case BufferRetireRing::RetireResult::RetiredPendingUses:
@@ -205,12 +244,7 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
         }
     }
 
-    // 没有静默证明时只接受**当帧真实提交**的凭据；无效/缺失一律等待。
-    if (!self->has_pump_token)
-        return BufferLifecycleExecute::Waiting;
-
-    switch (self->buffer_retire_ring->RetireDetailed(handle, self->pump_token,
-                                                     "buffer-lifecycle-credential"))
+    switch (self->buffer_retire_ring->RetireQuiesced(handle, true, "buffer-lifecycle-quiesced"))
     {
         case BufferRetireRing::RetireResult::Retired:
         case BufferRetireRing::RetireResult::RetiredPendingUses:
@@ -222,6 +256,61 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
         default:
             return BufferLifecycleExecute::Waiting;
     }
+}
+
+ResourceUseIndex *BufferManager::GetBufferUseIndex() const
+{
+    if (buffer_use_index)
+        return buffer_use_index;
+
+    // 生产：索引随设备实例，命令单元 Begin 时绑定同一个指针。
+    VulkanDevAttr *attr = GetDevAttr();
+
+    return attr ? attr->use_index : nullptr;
+}
+
+bool BufferManager::DeclareFullUseCoverage(BufferHandle handle, const char *reason)
+{
+    if (!buffer_slots || !handle.IsValid())
+        return false;
+
+    BufferOwner *const payload = buffer_slots->PeekForDiagnostics(handle);
+
+    if (!payload || !payload->HasObjectIdentity())
+        return false;
+
+    ResourceUseIndex *index = GetBufferUseIndex();
+
+    if (!index)
+        return false;
+
+    const bool declared = index->DeclareFullCoverage(payload->GetResourceIdentity());
+
+    if (!declared)
+        GLogError(u8"[BufferManager] 声明用途覆盖失败（索引容量？）: %s",
+                  reason ? reason : "unspecified");
+
+    return declared;
+}
+
+UseIndexVerdict BufferManager::QueryBufferUseEvidence(BufferHandle handle, UseIndexReport &out) const
+{
+    out = UseIndexReport();
+
+    BufferOwner *payload = nullptr;
+
+    if (InspectPayload(handle, BufferKind::Unknown, &payload) != PayloadCheck::Ok || !payload)
+        return UseIndexVerdict::Unknown;
+
+    if (!payload->HasObjectIdentity())
+        return UseIndexVerdict::Unknown;
+
+    ResourceUseIndex *index = GetBufferUseIndex();
+
+    if (!index)
+        return UseIndexVerdict::Unindexed;
+
+    return index->Query(payload->GetResourceIdentity(), out);
 }
 
 BufferHandle BufferManager::CommitManagedRegistration(BufferOwner *payload)
@@ -250,9 +339,41 @@ BufferHandle BufferManager::CommitManagedRegistration(BufferOwner *payload)
     return handle;
 }
 
+BufferManager::PayloadCheck BufferManager::InspectPayload(BufferHandle handle,
+                                                          BufferKind expected_kind,
+                                                          BufferOwner **out_payload) const
+{
+    if (out_payload)
+        *out_payload = nullptr;
+
+    if (!buffer_slots || !handle.IsValid())
+        return PayloadCheck::NoPayload;
+
+    if (!buffer_slots->IsAlive(handle))
+        return PayloadCheck::NotAlive;
+
+    BufferOwner *const payload = buffer_slots->PeekForDiagnostics(handle);
+
+    if (!payload)
+        return PayloadCheck::NoPayload;
+
+    if (expected_kind != BufferKind::Unknown && payload->GetBufferKind() != expected_kind)
+        return PayloadCheck::WrongKind;
+
+    if (out_payload)
+        *out_payload = payload;
+
+    return PayloadCheck::Ok;
+}
+
 BufferReleaseStatus BufferManager::LegacyRelease(BufferHandle handle, const char *reason)
 {
     if (!buffer_retire_ring || HasLiveBufferShares(handle) || !IsQuiesceProven())
+        return BufferReleaseStatus::Failed;
+
+    // 设备静默只证明 GPU 空闲，不能替代 CPU 侧的依赖闭入：仍有依赖者时不得退休，
+    // 否则依赖者会拿到一个已被销毁的底层资源。图不可用同样保守拒绝。
+    if (buffer_lifecycle && buffer_lifecycle->HasDependents(handle))
         return BufferReleaseStatus::Failed;
 
     switch (buffer_retire_ring->RetireQuiesced(handle, true, reason))
@@ -274,17 +395,23 @@ BufferReleaseStatus BufferManager::RequestBufferRetirement(BufferHandle handle,
     if (!buffer_slots || !buffer_retire_ring || !handle.IsValid())
         return BufferReleaseStatus::Failed;
 
+    // 域身份先于一切：本表不认识的身份（含另一个上下文的存活句柄）绝不能因为
+    // 本表恰好没这个槽位就报告「已释放」——那会让调用方丢掉唯一的退休责任。
+    if (handle.Domain() != buffer_slots->GetDomain())
+        return BufferReleaseStatus::Failed;
+
     if (!buffer_slots->IsAlive(handle))
-        return BufferReleaseStatus::Released;   // 幂等：身份已失效，责任已结束
+        return BufferReleaseStatus::Released;   // 幂等：本域身份已失效，责任已结束
 
     // 错类型不得按别的家族退休（否则下游 static_cast 是类型混淆）。
-    BufferOwner *const payload = buffer_slots->PeekForDiagnostics(handle);
+    BufferOwner *payload = nullptr;
 
-    if (!payload)
-        return BufferReleaseStatus::Failed;
-
-    if (expected_kind != BufferKind::Unknown && payload->GetBufferKind() != expected_kind)
-        return BufferReleaseStatus::Failed;
+    switch (InspectPayload(handle, expected_kind, &payload))
+    {
+        case PayloadCheck::NotAlive: return BufferReleaseStatus::Released;  // 幂等
+        case PayloadCheck::Ok:       break;
+        default:                     return BufferReleaseStatus::Failed;
+    }
 
     // 未登记（外部直连槽表/旧路径）保持接线前的静默门控语义。
     if (!buffer_lifecycle || !buffer_lifecycle->IsRegistered(handle))
@@ -377,15 +504,27 @@ BufferRetireRing::RetireResult BufferManager::RetireWithCredential(BufferHandle 
         return BufferRetireRing::RetireResult::RejectedQueue;
 
     // 未登记/未接入：保持旧的直接退休语义（仍由环的借用与凭据裁决）。
+    // 但必须补齐管理侧的两项 CPU 判定：域身份与依赖闭入。设备静默不能代替它们。
     if (!buffer_lifecycle || !buffer_lifecycle->IsRegistered(handle))
-        return buffer_retire_ring->RetireDetailed(handle, token, reason);
-
-    if (buffer_slots && buffer_slots->IsAlive(handle))
     {
-        BufferOwner *const payload = buffer_slots->PeekForDiagnostics(handle);
+        if (handle.Domain() != (buffer_slots ? buffer_slots->GetDomain() : 0))
+            return BufferRetireRing::RetireResult::RejectedStale;
 
-        if (!payload || (expected_kind != BufferKind::Unknown &&
-                         payload->GetBufferKind() != expected_kind))
+        if (buffer_lifecycle && buffer_lifecycle->HasDependents(handle))
+            return BufferRetireRing::RetireResult::RejectedDependents;
+
+        if (HasLiveBufferShares(handle))
+            return BufferRetireRing::RetireResult::RejectedDependents;
+
+        return buffer_retire_ring->RetireDetailed(handle, token, reason);
+    }
+
+    if (buffer_slots)
+    {
+        BufferOwner *payload = nullptr;
+        const PayloadCheck check = InspectPayload(handle, expected_kind, &payload);
+
+        if (check == PayloadCheck::NoPayload || check == PayloadCheck::WrongKind)
             return BufferRetireRing::RetireResult::RejectedStale;
     }
 
@@ -414,11 +553,9 @@ BufferRetireRing::RetireResult BufferManager::RetireWithCredential(BufferHandle 
     if (buffer_slots && !buffer_slots->IsAlive(handle))
         return BufferRetireRing::RetireResult::Retired;
 
-    if (last_lifecycle_report.waiting_shares != 0 ||
-        last_lifecycle_report.waiting_dependencies != 0)
-        return BufferRetireRing::RetireResult::RejectedDependents;
-
-    return BufferRetireRing::RetireResult::RejectedQueue;
+    // 已受理但仍在等份额/依赖/证据：这是「责任已接管、身份仍有效」，不是
+    // 「什么都没发生」。用独立结论表达，避免调用方按拒绝语义继续使用资源。
+    return BufferRetireRing::RetireResult::RetirementAccepted;
 }
 
 uint32 BufferManager::PendingIBORetirementCount() const

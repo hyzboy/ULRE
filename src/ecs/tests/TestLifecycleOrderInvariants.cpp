@@ -172,6 +172,25 @@ namespace
                           "delete alive[i];",
                           "~RenderPass：移交载荷必须先做重复判据再销毁（否则堆毒指针进 delete）");
     }
+    // ── 5. 关闭顺序：共享顶点池必须先释放内部 IBO 借用/VAB 句柄 ─────────────
+    void TestGeometryPoolsReleasedBeforeBufferConvergence()
+    {
+        AnsiString src;
+        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), src),
+                   "读取 GraphicsContext.cpp"))
+            return;
+
+        // VDM 长期持有 IBO 借用（BufferBorrow）与 VAB 句柄；它们只在池销毁时归还。
+        // 若等到 module_manager 销毁，Buffer 收敛会永远等不到借用归零 ⇒ 永久 Blocked
+        // 且重试无效。因此池释放必须发生在 BeginClose 之前。
+        CheckOrderInSlice(src,
+                          "// ── Buffer 生命周期收敛",
+                          "constexpr int kBufferRetireClosePumpLimit",
+                          "geometry_manager->Release();",
+                          "buffer_lifecycle_.BeginClose();",
+                          "GraphicsContext::Close：共享顶点池必须先于 Buffer 收敛释放"
+                          "（否则内部借用永不归零，关闭永久 Blocked）");
+    }
 }//namespace
 
 int main()
@@ -182,6 +201,7 @@ int main()
     TestTextureClockUnboundBeforeQueueClear();
     TestGeometryRegistryOwnershipContract();
     TestPipelineSlotRegistrationGuardedByOwnership();
+    TestGeometryPoolsReleasedBeforeBufferConvergence();
 
     GLogInfo(u8"=== TestLifecycleOrderInvariants: %d 通过, %d 失败 ===", g_passed, g_failed);
 

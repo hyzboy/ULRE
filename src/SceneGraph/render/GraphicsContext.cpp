@@ -831,10 +831,17 @@ namespace hgl::graph
         const uint32 buffer_lifecycle_pending = buffer_lifecycle_.PendingCount();
         const uint32 buffer_live_shares       = buffer_holders_.LiveShareCount();
 
-        const BufferSlotMap::CloseResult buffer_result =
-            (buffer_domain_bound && buffer_lifecycle_pending == 0 && buffer_live_shares == 0)
-                ? buffer_slots_.TryClose(&resource_dependency_graph_, &buffer_blockers)
-                : BufferSlotMap::CloseResult::Failed;
+        // 未分配 Buffer 域（初始化未走到绑定）⇒ 本上下文没有 Buffer 域可关，
+        // 按 AlreadyClosed 处理。若仍报 Failed，关闭流程会为一个不存在的域
+        // 永久阻塞，且重试也不可能改变结论。
+        BufferSlotMap::CloseResult buffer_result = BufferSlotMap::CloseResult::AlreadyClosed;
+
+        if (buffer_domain_bound)
+        {
+            buffer_result = (buffer_lifecycle_pending == 0 && buffer_live_shares == 0)
+                                ? buffer_slots_.TryClose(&resource_dependency_graph_, &buffer_blockers)
+                                : BufferSlotMap::CloseResult::Failed;
+        }
 
         out.borrow_slots          += buffer_blockers.borrow_slots;
         out.pending_release_tasks += buffer_blockers.pending_release_tasks;
@@ -875,7 +882,7 @@ namespace hgl::graph
                         AnsiString::numberOf(blockers.dependency_leases);
         }
 
-        if (!buffer_closed)
+        if (!buffer_closed && buffer_domain_bound)
         {
             if (out.first_blocking_domain == 0)
                 out.first_blocking_domain = buffer_slots_.GetDomain();
@@ -1189,6 +1196,13 @@ namespace hgl::graph
         //
         // 必须在模块销毁之前：执行器（BufferManager）一亡，已受理的意图就再没有
         // 人推进，唯一能做的只剩泄漏。
+        //
+        // 先释放**管理侧内部持有者**：共享顶点池（GeometryManager）长期持有 IBO
+        // 借用与 VAB 句柄，若等到 module_manager 销毁才归还，下面的收敛永远等不到
+        // 借用归零 —— 关闭会永久 Blocked，重试也不可能成功。此刻设备静默已证明，
+        // 释放顺序（先借用、后 VAB）由 VDM 自身保证。
+        if (geometry_manager && device && device->IsQuiesceProven())
+            geometry_manager->Release();
         {
             buffer_lifecycle_.BeginClose();
 
