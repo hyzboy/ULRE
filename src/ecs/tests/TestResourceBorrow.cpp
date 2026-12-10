@@ -1276,6 +1276,78 @@ namespace
         map.SetBorrowReturnHook(nullptr, nullptr);
     }
 
+    // ── B28：入表失败的责任必须被**真实归还事件**重新推进 ────────────────
+    // 「下一次 `RetryPendingReleases()`」在旧实现里只有所有者显式入口才会发生；
+    // 若此后没有任何人调用 drain/关闭，责任就永久扣在槽位上。真实生产里另一次
+    // 借用归还是必然发生的事件，它必须同时成为重试点 —— 不需要任何人手工补调用。
+    struct HarvestCtx
+    {
+        GeoMap *map = nullptr;
+        int     harvested = 0;
+    };
+
+    void HarvestHook(void *user)
+    {
+        HarvestCtx *ctx = static_cast<HarvestCtx *>(user);
+        if (!ctx || !ctx->map)
+            return;
+
+        ValueArray<Payload *> taken;
+        ctx->map->TakePendingReleased(taken);
+        ctx->harvested += taken.GetCount();
+    }
+
+    void TestStalledReleaseRetriedByNextReturn()
+    {
+        GeoMap map; InitMap(map);
+
+        Payload stalled_payload, other_payload;
+        const GeometryHandle h_stalled = map.Acquire(&stalled_payload);
+        const GeometryHandle h_other   = map.Acquire(&other_payload);
+
+        Check(h_stalled.IsValid() && h_other.IsValid(), "B28 前置：登记必须成功");
+
+        GeoBorrow b_stalled(map, h_stalled);
+        GeoBorrow b_other(map, h_other);
+
+        Check(b_stalled.IsValid() && b_other.IsValid(), "B28 前置：借用必须成功");
+
+        Payload *out = nullptr;
+
+        Check(map.ReleaseSlot(h_stalled, out) == GeoMap::ReleaseResult::DeferredUses,
+              "B28 前置：stalled 槽位必须推迟释放");
+        Check(map.ReleaseSlot(h_other, out) == GeoMap::ReleaseResult::DeferredUses,
+              "B28 前置：other 槽位必须推迟释放");
+
+        HarvestCtx ctx;
+        ctx.map = &map;
+        map.SetBorrowReturnHook(HarvestHook, &ctx);
+
+        // 第一次真实归还：入表失败，责任留在槽位（旧实现的已知行为）。
+        map.SetFaultInjectionForTesting(false, false, false, true);
+        b_stalled.Reset();
+        map.SetFaultInjectionForTesting(false, false, false, false);
+
+        Check(map.GetStats().pending_release_stalled == 1,
+              "B28 前置：入表失败必须被诊断");
+        Check(map.UnsettledReleaseCount() == 2,
+              "B28 前置：已请求释放的槽位（含仍被借用者）都必须可见");
+        Check(ctx.harvested == 0, "B28 入表失败时不得假装已可收割");
+
+        // 第二次真实归还（另一个身份）：必须同时把上次失败的那份重新推进。
+        // 这里**不调用** RetryPendingReleases / DrainSettleableWork。
+        b_other.Reset();
+
+        Check(map.UnsettledReleaseCount() == 0,
+              "B28 下一次真实归还必须重试上次入表失败的槽位（不得等所有者显式入口）");
+        Check(map.PendingReleaseCount() == 0,
+              "B28 重试成功后必须由钩子当场收割，不得留在推迟表");
+        Check(ctx.harvested == 2,
+              "B28 两份载荷都必须被收割（失败的那份不得被漏掉）");
+
+        map.SetBorrowReturnHook(nullptr, nullptr);
+    }
+
     // ── B26：重建必须查 Store 自己的权威，而不是全局域表 ────────────────
     void TestResetStoreUsesStoreAuthority()
     {
@@ -1612,6 +1684,7 @@ int main()
     TestDeepHookChainNeedsOwnerDrain();
     TestDrainReportsBlockedAndRounds();
     TestResetStoreRequiresQuiescence();
+    TestStalledReleaseRetriedByNextReturn();
     TestResetStoreUsesStoreAuthority();
     TestPendingReleaseVisitorSeesStalled();
 
