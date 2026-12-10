@@ -22,6 +22,7 @@
 | `47e6ae162` | 登记拒绝闩：dispatch/draw 不再发出、阴影 pass 放弃绘制 |
 | `9bb7efe9d` | 早期闭入检查命中同样阻断后续命令 |
 | `9fc14754b` | 设备级门覆盖「读指针 → 进入索引」窗口（G1 用例） |
+| `7cc515427` | BO-40 源码门禁：索引只能经访问租约取用 |
 | `100abe5d4` | 契约、Book 注释与 §13 交付口径 |
 
 ## 2. 已执行验证
@@ -83,7 +84,7 @@ ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCo
 | `TestBufferC03Evidence` | 2351 项全部通过（C8/C9 fail-closed，G1 设备门） |
 | `TestBufferLifecycleAdmission` | 381 项全部通过 |
 | `TestBufferLifecycleRepair` | 84 项全部通过 |
-| `TestBufferHandleLifecycle` | 876 项全部通过（BO-35 fail-closed） |
+| `TestBufferHandleLifecycle` | 884 项全部通过（BO-35 fail-closed、BO-40 租约门禁） |
 | `TestBufferCloseGate` | 28 项全部通过 |
 | `TestResourceRetireBook` | 137 项全部通过 |
 | `TestResourceRetirementDrain` | 221 项全部通过 |
@@ -101,6 +102,7 @@ ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCo
 | 登记：容量、分配失败、依赖闭包、早期检查后闭入 | U3/U5/A6/A7；C8/C9 |
 | 线程收尾：自然完成、请求停止、部分启动失败、硬终止子进程 | `TestThreadTeardown` T1–T8 |
 | 门禁：零测试、构建失败、测试失败、跳过/不支持 | `check-thread-contract.ps1`（本地执行；未接入远端 CI） |
+| 防再发：索引不得绕过租约 | BO-40（源码级） |
 
 ## 4. 未覆盖 / 不在本阶段
 
