@@ -49,7 +49,7 @@ VulkanDevAttr::~VulkanDevAttr()
     DeviceCloseReport fallback;
     if(!CloseVkObjects(fallback,true,0.0))
     {
-        GLogError(u8"[CLOSE] 兜底关闭未完成（gen=%llu）：%s", 
+        GLogError(u8"[CLOSE] 兜底关闭未完成（gen=%llu）：%s",
                   (unsigned long long)device_generation,
                   fallback.reason.IsEmpty() ? AnsiString("unknown") : fallback.reason);
     }
