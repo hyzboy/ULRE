@@ -490,8 +490,23 @@ RetireDetailed / RetireQuiesced
   索引自身的析构必须由索引所有者协调（阻止新查询 + 等所有在飞 `Query` 离开），
   不能拿集合引用计数代替。
 - 生产上 `BindUseIndex` 只在 `VKCommandBuffer.cpp:146` 以设备属性里的**同一个**
-  索引指针调用（同指针即提前返回）；切换到另一个索引不是现存生产路径。若将来需要，
-  必须先有「旧索引无在飞查询」的可执行判据，再允许切换；A→B→A 属于未证明范围。
+  索引指针调用（同指针即提前返回）；切换到另一个索引不是现存生产路径。
+- 允许的切换契约（已由 C26/C31 覆盖）：新索引先登记当前用途 → 释放集合锁 →
+  对旧索引 `DetachSetAndWait`（摘条目并等在飞引用归零）→ 再允许旧索引析构。
+  A→B→A 必须重新登记，不得因「曾经登记过」跳过；解绑后两侧都不得残留条目。
+- **索引析构的判据是在飞查询数，不是集合引用数。** `Query` 在 `DropSetRef` 之后
+  仍取索引锁写统计（`ResourceUseIndex.cpp`），因此提供：
+  - `InFlightQueryCount()`：整个 `Query`（含尾部统计段）的在飞计数；
+  - `CloseQueryAdmissionAndWait(timeout)`：关闭查询准入并等在飞归零，超时返回
+    false，调用方不得析构；关闭后新查询保守返回 `Unknown`；
+  - `SetQueryTailBarrierForTesting`：停在「引用已释放、尾部统计未取锁」的窗口。
+  C30 证明「引用归零 ≠ Query 返回」。
+- 设备侧：`VulkanDevAttr::CloseVkObjects` 在拆除前读取在飞计数，非零只记录契约
+  违反、不阻塞关闭（§5：关闭/析构不作安全机制）。真正的析构门禁由需要并发查询
+  的索引所有者显式调用 `CloseQueryAdmissionAndWait`。
+- 测试同步点补充：`ResourceUseSet::SetPreRegisterBarrierForTesting` 停在
+  「用途已合并、索引尚未登记」，用于钉住「早期闭入检查通过后才受理退休 + 容量
+  耗尽」的交错（U5）；回调持 `state_lock`，只允许操作索引。
 - `Forget` 只能在 `CloseIdentity` 之后调用，且仍有登记项时拒绝；它摘的是
   「已死身份的覆盖与漏账记录」，不是「仍然活着的用途」。
 
