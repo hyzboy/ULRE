@@ -1196,6 +1196,13 @@ namespace hgl::graph
         //
         // 必须在模块销毁之前：执行器（BufferManager）一亡，已受理的意图就再没有
         // 人推进，唯一能做的只剩泄漏。
+        //
+        // 先释放**管理侧内部持有者**：共享顶点池（GeometryManager）长期持有 IBO
+        // 借用与 VAB 句柄，若等到 module_manager 销毁才归还，下面的收敛永远等不到
+        // 借用归零 —— 关闭会永久 Blocked，重试也不可能成功。此刻设备静默已证明，
+        // 释放顺序（先借用、后 VAB）由 VDM 自身保证。
+        if (geometry_manager && device && device->IsQuiesceProven())
+            geometry_manager->Release();
         {
             buffer_lifecycle_.BeginClose();
 
