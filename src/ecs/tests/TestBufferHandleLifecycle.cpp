@@ -3854,6 +3854,62 @@ namespace
               "BO-38 Update 刷新观察指针时必须同步刷新托管句柄");
     }
 
+    // ── BO-39：本体身份与托管访问身份不得互换（c03k-association）───────────
+    //
+    // `BufferObjectTag` 与 `BufferTag` 只是编译期标签：两者 `ResourceKind` 同为
+    // Buffer，运行时只能靠**域 + 槽位 + 代际**区分。因此「把两个句柄互相转换」
+    // 或「用数字相等推断同一对象」都不成立；唯一合法的关联是经载荷
+    // `GetObjectHandle()` 取得本体身份。
+    void TestBodyManagedIdentitySeparation()
+    {
+        static_assert(!std::is_convertible_v<BufferHandle, BufferObjectHandle>,
+                      "托管访问句柄与本体句柄不得隐式转换");
+        static_assert(!std::is_convertible_v<BufferObjectHandle, BufferHandle>,
+                      "本体句柄与托管访问句柄不得隐式转换");
+        static_assert(ResourceKindOf<BufferTag>::value ==
+                          ResourceKindOf<BufferObjectTag>::value,
+                      "两个标签的 ResourceKind 同为 Buffer：kind 不能区分本体与托管");
+
+        constexpr uint64 kManagedDomain = 0x3901ull;
+        constexpr uint64 kObjectDomain  = 0x3902ull;
+
+        BufferHandle::SlotRef slot;
+        slot.index      = 7u;
+        slot.generation = 3u;
+
+        BufferObjectHandle::SlotRef body_slot;
+        body_slot.index      = 7u;
+        body_slot.generation = 3u;
+
+        const BufferHandle managed = BufferHandle::Make(kManagedDomain, slot);
+        const BufferObjectHandle body = BufferObjectHandle::Make(kObjectDomain, body_slot);
+
+        Check(managed.IsValid() && body.IsValid(), "BO-39 两种身份都必须结构有效");
+
+        // 同一槽位+代际：域不同 ⇒ 身份不同（不能按数值相等推断同一对象）。
+        Check(ResourceRef::Of(managed) != ResourceRef::Of(body),
+              "BO-39 同槽位不同域的本体/托管身份必须不同");
+
+        // 「域+槽位+代际」才是运行时身份全部内容；标签不参与比较。
+        const BufferObjectHandle body_same_domain = BufferObjectHandle::Make(kManagedDomain, body_slot);
+        Check(ResourceRef::Of(managed) == ResourceRef::Of(body_same_domain),
+              "BO-39 运行时身份只由域/槽位/代际决定，标签不提供额外区分");
+
+        AnsiString owner_hdr;
+
+        if (ReadSource(OS_TEXT("inc/hgl/vk/buffer/BufferOwner.h"), owner_hdr))
+        {
+            Check(strstr(owner_hdr.c_str(), "BufferObjectHandle GetObjectHandle() const") != nullptr,
+                  "BO-39 本体身份只能经载荷访问器取得");
+            Check(strstr(owner_hdr.c_str(), "bool BindObjectHandle(") != nullptr,
+                  "BO-39 本体身份由载荷在登记时绑定（不是另行分配第二身份）");
+        }
+        else
+        {
+            Check(false, "BO-39 必须能读到 BufferOwner 头文件（请从仓库根运行）");
+        }
+    }
+
 }//namespace
 
 int main()
@@ -3875,6 +3931,7 @@ int main()
     TestBufferUploadEvidenceContract();
     TestBufferRetireContract();
     TestBufferHolderSharesContract();
+    TestBodyManagedIdentitySeparation();
     TestBindingIdentityFollowsLivenessToken();
     TestFactoryPurityContract();
     TestSelfValidatingAccessValues();
