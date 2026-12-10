@@ -419,7 +419,6 @@ namespace hgl::graph
 
         bool any_pending = false;
         bool any_unknown = false;
-        bool any_present_complete = false;
 
         for (int i = 0; i < snapshot_count; ++i)
         {
@@ -452,8 +451,8 @@ namespace hgl::graph
                 continue;
             }
 
-            // 可重提交集合：提交完成不等于「以后不会再提交」。只有所有者关闭
-            // 重提交（BeginClosing）后，这个可能性才消失。
+            // 可重提交集合：提交完成不等于「以后不会再提交」。关闭提交入口
+            // 也不释放用途，因此这里仍判 Pending。
             if (evidence.accepting_submits)
             {
                 ++out.resubmittable;
@@ -471,15 +470,16 @@ namespace hgl::graph
                 continue;
             }
 
-            any_present_complete = true;
+            // 用途槽仍然活着 ⇒ 所有者尚未 reset/discard 没收这次使用。
+            // 提交全部完成、关闭提交入口都不等于没收，故仍是待处理用途。
+            ++out.held;
+            any_pending = true;
         }
 
         if (any_unknown)
             out.verdict = UseIndexVerdict::Unknown;
         else if (any_pending)
             out.verdict = UseIndexVerdict::Pending;
-        else if (any_present_complete)
-            out.verdict = UseIndexVerdict::Complete;
         else
             out.verdict = UseIndexVerdict::Unindexed;   // 全部集合已不持有：无法证明覆盖
 

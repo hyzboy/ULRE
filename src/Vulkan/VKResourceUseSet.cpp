@@ -749,13 +749,16 @@ bool ResourceUseSet::QueryUseEvidence(const ResourceIdentity &key, UseSetUseEvid
                    ||state==ResourceUseSetState::Recorded);
 
     // 可重提交集合即使当前提交全部完成，也仍可能再次提交 ⇒ 不得据此宣告
-    // 「该本体已无后续使用」。只有所有者关闭重提交（BeginClosing）后，
-    // 这个可能性才消失；此时用途还在，由所有者的 reset/discard 释放。
+    // 「该本体已无后续使用」。用途本身由所有者持有：关闭提交入口
+    // （BeginClosing）只是拒绝新提交，不释放用途；只有所有者确认
+    // reset/discard 才真正没收这次使用。
     out.resubmittable     =resubmittable;
-    out.accepting_submits =resubmittable && !closing && !frozen
+
+    // 只要有提交预留，就说明下一次提交已经占位；它和「可提交」同属
+    // 「仍可能产生新提交」，不得因为存在预留反而报告为不可提交。
+    out.accepting_submits =resubmittable && !frozen
                            && (state==ResourceUseSetState::Recorded
-                               ||state==ResourceUseSetState::Submitted)
-                           && !pending_reservation.IsValid();
+                               ||state==ResourceUseSetState::Submitted);
     return true;
 }
 

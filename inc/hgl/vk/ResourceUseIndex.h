@@ -16,10 +16,13 @@
  *
  * 结论语义：
  *   Unindexed  该身份没有被本索引覆盖（未接线路径）⇒ 调用方必须保守等待
- *   Empty      覆盖完整且当前没有任何用途 ⇒ 可以视为无在飞工作
- *   Pending    仍有录制未提交、或仍有未证明完成的提交
- *   Complete   覆盖完整且相关提交全部已证明完成
- *   Unknown    状态不可判定（冻结/隔离/索引快照溢出）⇒ 保留资源
+ *   Empty      覆盖完整且当前没有任何登记用途 ⇒ 可以视为无在飞工作
+ *   Pending    仍有登记用途：录制未提交、提交未证明完成、仍可能再次提交，
+ *              或用途槽仍由所有者持有（未 reset/discard 没收）
+ *   Complete   保留：本次收紧后，仍持有用途一律判 Pending；只有所有者完成
+ *              reset/discard（用途槽消失）才会得到 Empty。该值不再由受限用途
+ *              路径产生，读侧仍按「可退休」兼容处理
+ *   Unknown    状态不可判定（冻结/隔离/索引快照溢出/漏账）⇒ 保留资源
  *
  * 线程契约：与 `ResourceUseSet` 一致——集合侧在持有自身 `state_lock` 时登记；
  * 查询侧**先释放索引锁再询问集合**，因此锁序恒为「集合锁 → 索引锁」，不存在
@@ -69,6 +72,7 @@ namespace hgl::graph
         uint32          unproven         = 0;   ///< 标记为永久不可证明的用途数
         uint32          recording        = 0;   ///< 命中该身份且仍在录制/已录制的集合数
         uint32          resubmittable    = 0;   ///< 命中该身份且仍可能再次提交的集合数
+        uint32          held             = 0;   ///< 命中该身份且用途槽仍由所有者持有的集合数
         uint32          snapshot_overflow= 0;   ///< 命中集合数超过快照上限（⇒ Unknown）
         bool            fully_covered    = false; ///< 该身份是否声明为「全部用途都登记」
         bool            coverage_lost    = false; ///< 该身份存在漏账（登记失败）⇒ 永不判 Empty/Complete

@@ -261,16 +261,13 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
         }
     }
 
-    // 静默已证明：仍不得覆盖「有登记证据表明还有在飞/录制/不可证明」的身份。
-    // 仅剩「可重提交能力」时，关闭期由停止生产者与提交准入负责，不能无限等待；
-    // 未接线路径（索引为空或身份无法映射）同样只能由静默承载 —— 这是当前
-    // 明确的过渡边界，由关闭报告的滞留计数暴露。
-    const bool still_has_work = evidence.live_submits != 0u
-                                || evidence.recording != 0u
-                                || evidence.unproven != 0u;
-
-    if (verdict == UseIndexVerdict::Unknown ||
-        (verdict == UseIndexVerdict::Pending && still_has_work))
+    // 静默已证明：仍不得覆盖任何未经所有者没收的用途。
+    // 静默只说明「此刻没有 GPU 工作」，不能替代 reset/discard；
+    // 只有「索引里已无任何登记用途」（Empty/Unindexed）才可由静默承载，
+    // 其余 Pending/Unknown 一律继续等待。未接线路径（未声明覆盖）因此
+    // 保持原有的静默边界，不会被这条收紧误伤。
+    if (verdict != UseIndexVerdict::Complete && verdict != UseIndexVerdict::Empty
+        && verdict != UseIndexVerdict::Unindexed)
         return BufferLifecycleExecute::Waiting;
 
     switch (self->buffer_retire_ring->RetireQuiesced(handle, true, "buffer-lifecycle-quiesced"))
