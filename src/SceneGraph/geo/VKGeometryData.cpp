@@ -290,7 +290,20 @@ namespace
                     {
                         if(vab_shares[i].IsValid()
                            && vab_shares[i].GetHandle()==vab->GetHandle())
-                            vab_shares[i].Release();
+                        {
+                            const HolderReleaseStatus st=vab_shares[i].Release();
+
+                            // 非拥有者线程的显式归还仍是契约违反（责任保留在份额里），
+                            // 但析构路径会把责任记入孤儿环；两者都必须可诊断，不能静默。
+                            if(st==HolderReleaseStatus::WrongThread)
+                            {
+                                GLogError(u8"[GeometryDataPrivateBufferBM] VAB 份额归还越界，责任仍在份额中");
+                            }
+                            else if(st==HolderReleaseStatus::Orphaned)
+                            {
+                                GLogWarning(u8"[GeometryDataPrivateBufferBM] VAB 份额已由孤儿环接管");
+                            }
+                        }
                     }
 
                     // 析构是最后一次请求：`Failed` 表示责任仍在调用方，必须显式
@@ -333,7 +346,18 @@ namespace
             {
                 // 借用失败：份额与句柄都必须在这里明确回滚，不能留半状态。
                 if(ibo_share.IsValid())
-                    ibo_share.Release();
+                {
+                    const HolderReleaseStatus st=ibo_share.Release();
+
+                    if(st==HolderReleaseStatus::WrongThread)
+                    {
+                        GLogError(u8"[GeometryDataPrivateBufferBM] IBO 回滚归还越界，责任仍在份额中");
+                    }
+                    else if(st==HolderReleaseStatus::Orphaned)
+                    {
+                        GLogWarning(u8"[GeometryDataPrivateBufferBM] IBO 回滚归还已由孤儿环接管");
+                    }
+                }
 
                 if(buffer_manager->ReleaseIBO(ibo_handle)!=BufferReleaseStatus::Failed)
                     ibo_handle=BufferHandle();
@@ -364,6 +388,15 @@ namespace
                 // 显式归还被拒 ⇒ 份额仍有效、责任仍在本对象，不能继续摘句柄。
                 if(share_status==HolderReleaseStatus::HandoffDeferred)
                     return;
+
+                if(share_status==HolderReleaseStatus::WrongThread)
+                {
+                    GLogError(u8"[GeometryDataPrivateBufferBM] IBO 份额归还越界，保留句柄与观察指针");
+                    return;
+                }
+
+                if(share_status==HolderReleaseStatus::Orphaned)
+                    GLogWarning(u8"[GeometryDataPrivateBufferBM] IBO 份额已由孤儿环接管");
             }
 
             if(buffer_manager && ibo_handle.IsValid())

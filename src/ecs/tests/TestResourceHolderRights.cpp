@@ -496,6 +496,56 @@ namespace
         Check(registry.Count(handle) == 0, "H7 拥有者线程归还后份额归零");
     }
 
+    // ── H9：非拥有者线程析构份额不得丢责（孤儿归还）──────────────────────────
+    //
+    // 显式归还被拒时份额还在、调用方可重试；析构归还被拒则对象消失，责任会永久
+    // 丢失。这里让份额移交给越界线程并在该线程析构，判据：
+    //   · 拥有者线程的 Count 必须归零（责任已被收割，不是留在槽里）；
+    //   · 最后一份归还必须留下待交接占位（HasPendingReturn），供管理侧受理退休；
+    //   · 计数不得退化为保守值（说明没有溢出）。
+    void TestForeignThreadDestroyAdopts() 
+    {
+        Registry registry;
+        const Handle handle = MakeHandle(11, 1);
+
+        Check(registry.EnableOwnerThreadGuard(), "H9 必须能在拥有者线程启用守卫");
+
+        Share owner_share;
+        Check(registry.Acquire(handle, owner_share) == HolderAcquireStatus::Ok,
+              "H9 拥有者线程必须取得份额");
+        Check(registry.Count(handle) == 1, "H9 前置：在世份额为 1");
+
+        struct ForeignDestroyer : public hgl::Thread
+        {
+            Share *incoming = nullptr;
+            hgl::atom_bool destroyed{false};
+
+            bool Execute() override
+            {
+                Share local = std::move(*incoming);   // 责任随份额转交本线程
+                destroyed = true;
+                return false;                          // local 在本线程析构
+            }
+        };
+
+        ForeignDestroyer worker;
+        worker.incoming = &owner_share;
+
+        Check(worker.Start(), "H9 越界析构线程必须启动");
+
+        if (!Check(worker.Join(10.0), "H9 越界析构线程必须在限时内结束"))
+            worker.StopAndJoin(10.0);
+
+        Check(worker.destroyed.load(), "H9 份额必须真的在越界线程析构");
+        Check(!owner_share.IsValid(), "H9 移动后源份额必须失效");
+
+        const uint32 count = registry.Count(handle);
+        Check(count == 0, "H9 越界析构后拥有者线程必须收割责任，份额归零");
+        Check(registry.HasPendingReturn(handle),
+              "H9 最后一份归还必须留下待交接占位（否则退休永不建立）");
+        Check(!registry.HasOrphanOverflow(), "H9 单条孤儿收养不得触发溢出保守");
+    }
+
     // ── H8：关闭准入期间的交接责任不得丢失 ─────────────────────────────────
     //
     // 关闭只是停止**新份额**，不改变已有待交接身份的责任。交接前后的失败/重试
@@ -561,6 +611,7 @@ int main()
     TestClearRetainsEachIdentity();
     TestReapStalePendingReturns();
     TestOwnerThreadGuard();
+    TestForeignThreadDestroyAdopts();
     TestHandoffDuringCloseKeepsResponsibility();
 
     if (g_failed != 0)

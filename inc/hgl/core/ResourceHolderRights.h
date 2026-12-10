@@ -68,6 +68,7 @@ namespace hgl
         AlreadyReleased,   ///< 重复归还：计数不变
         StaleShare,        ///< 份额已失效（身份被 Forget/Clear，或注册表已销毁）
         WrongThread,       ///< 非拥有者线程：份额与责任均未改变，必须由拥有者线程重试
+        Orphaned,          ///< 非拥有者线程析构：责任已记入孤儿环，等待拥有者收割
     };
 
     enum class HolderHandoffStatus : uint8
@@ -139,6 +140,7 @@ namespace hgl
             case HolderReleaseStatus::AlreadyReleased: return "AlreadyReleased";
             case HolderReleaseStatus::StaleShare:      return "StaleShare";
             case HolderReleaseStatus::WrongThread:     return "WrongThread";
+            case HolderReleaseStatus::Orphaned:        return "Orphaned";
         }
         return "Unknown";
     }
@@ -318,6 +320,33 @@ namespace hgl
         mutable Stats stats;
 
         /**
+         * 孤儿归还环：非拥有者线程析构份额时，责任不能随对象一起消失。
+         *
+         * 只在异常路径争用（独立小锁），不进入发行/归还热路径。拥有者线程在
+         * 下一次公开发行/归还/计数入口先收割：按 `serial` 校验后复用正常归还
+         * 逻辑（含最后一份钩子与 `pending_return`）。
+         *
+         * 满环时置 `orphan_overflow`，使计数类查询保守化（宁可等待，不误放行）。
+         */
+        static constexpr uint32 kOrphanCapacity = 64;
+
+        struct OrphanReturn
+        {
+            Handle handle;
+            uint64 serial = 0;
+            uint32 index  = 0;
+            bool   used   = false;
+        };
+
+        mutable hgl::Mutex     orphan_lock;
+        OrphanReturn           orphans[kOrphanCapacity];
+        mutable uint32         orphan_pending = 0;
+        mutable atom_bool      orphan_overflow{false};
+        mutable uint64         orphans_recorded = 0;
+        mutable uint64         orphans_reaped   = 0;
+        mutable bool           draining_orphans = false;
+
+        /**
          * 拥有者线程守卫（可选启用）。
          *
          * 注册表本身**不加锁**：`slots` 与计数只在拥有者线程读写。守卫用于把这条
@@ -352,6 +381,99 @@ namespace hgl
         }
 
         friend class ResourceHolderShare<Tag>;
+
+        /// 记录一条非拥有者线程的析构归还；失败（环满）置保守标志。
+        bool RecordOrphanReturn(const Share &share) noexcept
+        {
+            hgl::MutexLock guard(&orphan_lock);
+
+            for (uint32 i = 0; i < kOrphanCapacity; ++i)
+            {
+                if (orphans[i].used)
+                    continue;
+
+                orphans[i].handle = share.handle;
+                orphans[i].serial = share.serial;
+                orphans[i].index  = share.index;
+                orphans[i].used   = true;
+
+                ++orphan_pending;
+                ++orphans_recorded;
+                return true;
+            }
+
+            orphan_overflow.store(true);
+
+            GLogError(u8"[ResourceHolderRegistry] 孤儿归还环已满(%u)，本次析构归还责任无法登记，计数转入保守",
+                      kOrphanCapacity);
+            return false;
+        }
+
+        /// 拥有者线程收割孤儿：按 serial 校验后复用正常归还路径。
+        /// const 查询入口经 const_cast 触发收割：这是逻辑上可变的簿记副作用，
+        /// 且全部调用者都在拥有者线程。
+        bool DrainOrphansOnOwner() const noexcept
+        {
+            if (draining_orphans)
+                return false;
+
+            if (orphan_pending == 0)
+                return false;
+
+            if (!AdmitOwnerCall("DrainOrphans"))
+                return false;
+
+            return const_cast<ResourceHolderRegistry *>(this)->DrainOrphansMutable();
+        }
+
+        bool DrainOrphansMutable() noexcept
+        {
+            draining_orphans = true;
+
+            for (;;)
+            {
+                OrphanReturn item;
+
+                {
+                    hgl::MutexLock guard(&orphan_lock);
+
+                    uint32 picked = kOrphanCapacity;
+
+                    for (uint32 i = 0; i < kOrphanCapacity; ++i)
+                    {
+                        if (!orphans[i].used)
+                            continue;
+
+                        picked = i;
+                        break;
+                    }
+
+                    if (picked == kOrphanCapacity)
+                    {
+                        orphan_pending = 0;
+                        break;
+                    }
+
+                    item = orphans[picked];
+                    orphans[picked] = OrphanReturn();
+                    --orphan_pending;
+                    ++orphans_reaped;
+                }
+
+                // 复用正常归还：serial 不匹配会判 StaleShare，不会重复减计。
+                Share adopted;
+                adopted.owner  = this;
+                adopted.cookie = cookie;
+                adopted.handle = item.handle;
+                adopted.serial = item.serial;
+                adopted.index  = item.index;
+
+                ReleaseShare(adopted, true);
+            }
+
+            draining_orphans = false;
+            return true;
+        }
 
         /// 权威证明该身份已不可能再复活（域已关闭，或活着但句柄已失效）。
         static bool IsIdentityProvablyDead(const Handle handle) noexcept
@@ -421,7 +543,22 @@ namespace hgl
         HolderReleaseStatus ReleaseShare(Share &share, const bool destroying) noexcept
         {
             if (!AdmitOwnerCall("ReleaseShare"))
-                return HolderReleaseStatus::WrongThread;
+            {
+                if (!destroying)
+                    return HolderReleaseStatus::WrongThread;
+
+                // 析构没有重试机会：对象即将消失，责任必须留在能被拥有者收回之处。
+                // 只改孤儿环（独立小锁），不碰槽表，避免在非拥有者线程产生竞争。
+                const bool recorded = RecordOrphanReturn(share);
+
+                share.ClearFields();
+
+                return recorded ? HolderReleaseStatus::Orphaned
+                                : HolderReleaseStatus::WrongThread;
+            }
+
+            // 拥有者线程：先收割越界析构留下的责任，再处理本次归还。
+            DrainOrphansOnOwner();
 
             if (!share.IsValid())
                 return HolderReleaseStatus::AlreadyReleased;
@@ -563,6 +700,12 @@ namespace hgl
         bool IsOwnerThreadGuardEnabled() const noexcept { return owner_thread_guard.load(); }
         uint32 ForeignThreadCallCount() const noexcept { return foreign_thread_calls.load(); }
 
+        /// 待收割的越界析构归还数（诊断）。
+        uint32 OrphanPendingCount() const noexcept { return orphan_pending; }
+
+        /// 孤儿环是否曾溢出（溢出后计数保持保守，不接受「已归零」结论）。
+        bool HasOrphanOverflow() const noexcept { return orphan_overflow.load(); }
+
         /**
          * 为同一身份发行一份新份额。
          *
@@ -572,6 +715,8 @@ namespace hgl
         {
             if (!AdmitOwnerCall("Acquire"))
                 return HolderAcquireStatus::WrongThread;
+
+            DrainOrphansOnOwner();
 
             if (out_share.IsValid())
             {
@@ -683,12 +828,23 @@ namespace hgl
             if (!AdmitOwnerCall("Count"))
                 return UINT32_MAX;   // 保守：让退休判定认为仍有份额，而不是误判为零
 
+            DrainOrphansOnOwner();
+
+            // 孤儿环溢出 ⇒ 有一份归还责任无法定位，任何「份额已归零」的结论都不成立。
+            if (orphan_overflow.load())
+                return UINT32_MAX;
+
             return CountUnlocked(handle);
         }
 
         bool HasAny(const Handle handle) const noexcept
         {
             if (!AdmitOwnerCall("HasAny"))
+                return true;
+
+            DrainOrphansOnOwner();
+
+            if (orphan_overflow.load())
                 return true;
 
             return CountUnlocked(handle) != 0;
@@ -698,6 +854,8 @@ namespace hgl
         {
             if (!AdmitOwnerCall("LiveShareCount"))
                 return UINT32_MAX;
+
+            DrainOrphansOnOwner();
 
             return live_shares;
         }
@@ -725,6 +883,11 @@ namespace hgl
             if (!AdmitOwnerCall("HasPendingReturn"))
                 return true;   // 保守：当作仍有待交接，拒绝新份额
 
+            DrainOrphansOnOwner();
+
+            if (orphan_overflow.load())
+                return true;
+
             for (int i = 0; i < slots.GetCount(); ++i)
                 if (slots[i].pending_return && slots[i].handle == handle)
                     return true;
@@ -749,6 +912,8 @@ namespace hgl
         {
             if (!AdmitOwnerCall("WithdrawPendingReturn"))
                 return false;
+
+            DrainOrphansOnOwner();
 
             if (!handle.IsValid())
                 return false;
