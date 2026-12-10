@@ -133,6 +133,42 @@
   调用发行入口，实现又完全不加锁。夹具的跨线程调用属于**未支持的用法**，不能用它
   推出「生产份额发行来自任意线程」；也不能因为夹具改成串行就宣布线程问题已解决。
 
+### 7.1 份额线程与寿命复核（p9-thread-audit，2026-12-11）
+
+**发行面（已核对）**
+- 生产只有两处：`VKGeometryData.cpp:323`（IBO）与 `:403`（VAB），都在几何创建路径。
+- `BufferManager::AcquireBufferShare`（`BufferManager.cpp:744`）在 `share_gate`
+  内做 `CanAcquireShare` → 撤销 pending → `Acquire` → 发行后复查。
+
+**归还面（已核对，存在缺陷）**
+- `VKGeometryData.cpp:293`：析构时按句柄归还装配期 VAB 份额，**丢弃返回值**。
+- `VKGeometryData.cpp:336`：借用失败回滚归还 IBO 份额，**丢弃返回值**。
+- `VKGeometryData.cpp:362`：`DestroyIBO` 只看 `HandoffDeferred`，未处理 `WrongThread`。
+- 结论：这三处一旦在非拥有者线程析构，`ReleaseOnDestroy`/`Release` 返回
+  `WrongThread`（`ResourceHolderRights.h:421-424`），随后份额对象本身被销毁，
+  而注册表槽位仍是 `alive`：**责任既没有归还也没有交接**。槽位永久占用容量，
+  且该身份的待退休记录永不建立。这是确定缺陷，不是理论风险。
+- 触发前提（尚需生产证据）：几何/VDM 对象在非拥有者线程析构。当前生产调用面
+  证据指向主线程，但没有运行时校验，且 `vdm` 共享池、模块析构顺序未被审计到
+  线程级。守卫只把问题从「数据竞争」变成「静默丢责」，不能算安全。
+
+**守卫绑定（已核对）**
+- `BufferManager::SetBufferHolders`（`BufferManager.h:172-177`）在挂接时调用
+  `EnableOwnerThreadGuard()`，绑定**首次调用线程**；返回值被忽略。
+- 若 `SetBufferHolders` 在非渲染线程、或寄存器在份额发行前未挂接，绑定线程与
+  实际合法调用者不一致，守卫会把正确调用判成越界。当前证据：`Context.cpp` 在
+  主线程挂接，且 `TestGeometryRetireGPU` 全绿只能说明所覆盖场景一致。
+- 线程身份复用：`owner_thread_id` 是线程 ID；线程结束后同 ID 可被新线程复用，
+  守卫会把新线程当成拥有者。已知限制，需在契约中声明。
+
+**未审计面**
+- `ResourceRetirementDrain.h:205` 的 `HasPendingReturnRef` 由图探针跨线程调用，
+  不属于 `BufferManager` 的守卫范围；字体等其他 `ResourceHolderRegistry` 使用方
+  未启用守卫，其线程归属仍未审计。
+- 结论：**撤回**「生产份额操作均已由守卫证明在主线程」。当前可声明的是
+  「已知调用面指向主线程，守卫只在 BufferManager 挂接后对本注册表生效，且
+  非拥有者线程的析构归还仍会丢责」。
+
 ## 8. 实现与目标的偏差（开放项）
 
 以下各项均已按当前源码复核。未标「已闭合」者不得计入完成。
