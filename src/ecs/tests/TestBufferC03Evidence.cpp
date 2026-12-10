@@ -1882,6 +1882,63 @@ namespace
         Check(f.book.RecordCount() == 0, "C29 收敛后不得残留记录条目");
     }
 
+    // ── C31：重复重绑定（A→B→A）不得丢登记，也不得在旧索引留残项 ────────────
+    //
+    // 契约：允许在无在飞查询时切换索引；切换必须「新索引登记 + 旧索引摘除并排空」。
+    // 判据只看可观察状态：每次切换后两个索引的条目数、查询结论，以及集合销毁后
+    // 两侧都不得残留指向本集合的登记。
+    void TestIndexRebindKeepsRegistrations()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C31 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        ResourceUseIndex second;
+
+        RecordedUse use;
+
+        if (!Check(use.Begin(payload, 3101u, &f.index), "C31 用途必须登记到首个索引"))
+            return;
+
+        Check(f.index.EntryCount() == 1u, "C31 首次登记后 A 索引有 1 条");
+        Check(second.EntryCount() == 0u, "C31 首次登记不得写入 B 索引");
+
+        use.set.BindUseIndex(&second);
+
+        Check(f.index.EntryCount() == 0u, "C31 切到 B 后 A 索引必须摘除");
+        Check(second.EntryCount() == 1u, "C31 切到 B 后 B 索引必须有登记");
+
+        UseIndexReport in_b;
+        Check(second.Query(identity, in_b) != UseIndexVerdict::Unindexed,
+              "C31 切到 B 后查询必须能看到该用途");
+        UseIndexReport in_a;
+        Check(f.index.Query(identity, in_a) == UseIndexVerdict::Unindexed,
+              "C31 切走后 A 索引不得再看到该用途");
+
+        // A→B→A：回到原索引必须重新登记，不得因为「曾经登记过」而跳过。
+        use.set.BindUseIndex(&f.index);
+
+        Check(second.EntryCount() == 0u, "C31 切回 A 后 B 索引必须摘除");
+        Check(f.index.EntryCount() == 1u, "C31 切回 A 后 A 索引必须重新登记");
+
+        UseIndexReport back_a;
+        Check(f.index.Query(identity, back_a) != UseIndexVerdict::Unindexed,
+              "C31 切回后查询必须仍能看到该用途");
+
+        // 解绑后两侧都不得残留。
+        use.set.BindUseIndex(nullptr);
+
+        Check(f.index.EntryCount() == 0u && second.EntryCount() == 0u,
+              "C31 解绑后两侧索引都不得残留登记");
+
+        Check(destroyed == 0, "C31 用途仍存活时不得销毁载荷");
+    }
     // ── C30：索引析构判据是「无在飞 Query」，不是「集合引用归零」─────────────
     //
     // Query 在 DropSetRef 之后仍要取索引锁写统计。因此 `DetachSetAndWait` 只能
@@ -2066,6 +2123,7 @@ int main()
     TestShareForeignThreadIsRejected();
     TestLifecycleBookQueriesUnderConcurrentChurn();
     TestIndexDestructionWaitsForQueryTail();
+    TestIndexRebindKeepsRegistrations();
 
     if (g_failed != 0)
     {
