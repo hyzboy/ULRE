@@ -102,6 +102,13 @@ AnsiString DeviceCloseReport::ToString() const
     s = s + AnsiString::numberOf(use_index_in_flight);
     s = s + " vk=";
     s = s + AnsiString::numberOf(static_cast<int>(vk_result));
+    // 第三轮：跨重试的阶段事实。Blocked 不等于零副作用，必须一眼可见。
+    s = s + " retired=";
+    s = s + (resources_retired ? "1" : "0");
+    s = s + " domains_closed=";
+    s = s + (domains_closed ? "1" : "0");
+    s = s + " dep_destroyed=";
+    s = s + (dependents_destroyed ? "1" : "0");
 
     if(!reason.IsEmpty())
         s = s + " reason=" + reason;
@@ -129,19 +136,52 @@ namespace
         SleepSecond(static_cast<PreciseTime>(policy.retry_sleep_us)/static_cast<PreciseTime>(1000000ull));
     }
 
-    /// 设备丢失终态出口：跳过静默点，显式销毁依赖与设备本身。
-    DeviceCloseStatus FinalizeDeviceLost(IDeviceCloseHooks &hooks,DeviceCloseReport &report)
+    /// 设备丢失终态出口：跳过 GPU 静默，但**不**跳过 CPU 侧索引访问者排空。
+    DeviceCloseStatus FinalizeDeviceLost(IDeviceCloseHooks &hooks,const DeviceClosePolicy &policy,
+                                        DeviceCloseReport &report)
     {
         report.device_lost = true;
 
-        // 设备已丢失，这两步是 best-effort：失败不改变「已丢失」这一事实，
+        // 丢失只免除「等待 GPU 完成证明」，不免除「等待 CPU 线程退出索引」。
+        // 仍有 acquire 窗口/访问租约时，销毁依赖或属性会让它们踩到悬垂对象。
+        if(report.stage != DeviceCloseStage::DrainUseIndex)
+        {
+            report.stage = DeviceCloseStage::DrainUseIndex;
+
+            if(!hooks.DrainUseIndex(policy,report))
+            {
+                EnsureReason(report,DeviceCloseStageName(report.stage));
+                report.status = DeviceCloseStatus::Blocked;
+                report.reason = AnsiString("device lost: CPU use-index users not drained; context retained: ") +
+                                report.reason;
+                GLogWarning("[CLOSE] %s",report.ToString().c_str());
+                return report.status;
+            }
+        }
+        else
+        {
+            // 本次调用已经在 DrainUseIndex 失败；终态出口不得把同一失败当成可拆除。
+            EnsureReason(report,DeviceCloseStageName(report.stage));
+            report.status = DeviceCloseStatus::Blocked;
+            report.reason = AnsiString("device lost: CPU use-index users not drained; context retained: ") +
+                            report.reason;
+            GLogWarning("[CLOSE] %s",report.ToString().c_str());
+            return report.status;
+        }
+
+        // 设备已丢失，拆除是 best-effort：失败不改变「已丢失」这一事实，
         // 但必须留下阶段与原因，供 O1=leak_and_report 的宿主决策使用。
         report.stage = DeviceCloseStage::DestroyDependents;
-        if(!hooks.DestroyDependents(report))
-            GLogWarning("[CLOSE] device-lost: DestroyDependents incomplete (%s)",report.reason.c_str());
+        if(!report.dependents_destroyed)
+        {
+            if(hooks.DestroyDependents(report))
+                report.dependents_destroyed = true;
+            else
+                GLogWarning("[CLOSE] device-lost: DestroyDependents incomplete (%s)",report.reason.c_str());
+        }
 
         report.stage = DeviceCloseStage::DestroyDevice;
-        if(!hooks.DestroyDevice(report))
+        if(!hooks.DestroyDeviceOnLost(report))
         {
             GLogError("[CLOSE] device-lost finalize failed: %s",report.reason.c_str());
             report.status = DeviceCloseStatus::Error;
@@ -161,7 +201,7 @@ namespace
                                 DeviceCloseReport &report,bool blocked_allowed)
     {
         if(policy.finalize_on_device_lost && hooks.IsDeviceLost())
-            return FinalizeDeviceLost(hooks,report);
+            return FinalizeDeviceLost(hooks,policy,report);
 
         if(hooks.IsDeviceLost())
         {
@@ -342,7 +382,7 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
         hooks.SampleResidual(report);
 
         if(policy.finalize_on_device_lost && hooks.IsDeviceLost())
-            return FinalizeDeviceLost(hooks,report);
+            return FinalizeDeviceLost(hooks,policy,report);
 
         if(hooks.DrainSubmitted(policy,report))
         {
@@ -372,7 +412,7 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
     if(tracker_blocks || resource_blocks)
     {
         if(policy.finalize_on_device_lost && hooks.IsDeviceLost())
-            return FinalizeDeviceLost(hooks,report);
+            return FinalizeDeviceLost(hooks,policy,report);
 
         report.status = DeviceCloseStatus::Blocked;
         if(report.reason.IsEmpty())
@@ -413,7 +453,7 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
     {
         // 已丢失就不进静默点：`vkDeviceWaitIdle` 在丢失设备上的返回时机不是规范保证。
         if(policy.finalize_on_device_lost)
-            return FinalizeDeviceLost(hooks,report);
+            return FinalizeDeviceLost(hooks,policy,report);
 
         report.device_lost = true;
         report.reason = "device lost before quiesce; finalize_on_device_lost=false refuses the terminal exit";
@@ -437,6 +477,7 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
         // 已过静默点：无法再退回 Blocked，只能作为 Error 上报（依赖树由宿主保留）。
         return FailStage(hooks,policy,report,false);
     }
+    report.resources_retired = true;
 
     /* ── CloseDomains（清域：资源句柄域走准入关闭，不是违约兜底）──────── */
     report.stage = DeviceCloseStage::CloseDomains;
@@ -446,13 +487,20 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
         // 已过静默点：无法再退回 Blocked，只能作为 Error 上报（域由宿主保留）。
         return FailStage(hooks,policy,report,false);
     }
+    report.domains_closed = true;
 
     /* ── DrainUseIndex（唯一可重试的 post-quiesce 阻塞点）───────────── */
     report.stage = DeviceCloseStage::DrainUseIndex;
     if(!hooks.DrainUseIndex(policy,report))
     {
         EnsureReason(report,DeviceCloseStageName(report.stage));
-        // 失败没有产生不可逆副作用：依赖/tracker/VkDevice 全部保留，允许幂等重试。
+
+        // 前序退休/清域可能已经成功：Blocked 只保证「不再进一步销毁、重试不会
+        // 重复退休」，不保证本次调用零副作用。报告必须如实说明。
+        if(report.resources_retired || report.domains_closed)
+            report.reason = report.reason +
+                "; post-quiesce retire/domain already complete (retry does not repeat them)";
+
         return FailStage(hooks,policy,report,true);
     }
 
@@ -463,6 +511,7 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
         EnsureReason(report,DeviceCloseStageName(report.stage));
         return FailStage(hooks,policy,report,false);
     }
+    report.dependents_destroyed = true;
 
     /* ── DestroyDevice ──────────────────────────────────────────────── */
     report.stage = DeviceCloseStage::DestroyDevice;

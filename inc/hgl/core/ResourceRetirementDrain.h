@@ -46,9 +46,14 @@ namespace hgl
         uint32 book_pending        = 0;   ///< 泵动后退休簿仍持有的记录数
         uint32 pending_after       = 0;   ///< 泵动后注册表仍持有的待交接记录数
         uint32 live_shares         = 0;   ///< 泵动后仍未归还的使用份额（关闭报告须单列）
+        uint32 abandoned_orphans   = 0;   ///< 已随注册表析构、只剩持久台账记录的责任数
         uint32 copy_failed         = 0;   ///< 1 = 本轮收集不完整（未拿到全部待交接身份）
 
         /// 本轮是否「可证明已经关干净」：不接受任何未观测或未收集的残留。
+        ///
+        /// `abandoned_orphans` 不参与判定：它属于**已析构**的注册表，本轮的
+        /// 注册表既无法也不应该替它履行退休。它是关闭报告的独立告警，避免把
+        /// 「别处的责任没人收」伪装成本轮 clean。
         bool Clean() const noexcept
         {
             return copy_failed == 0 && pending_seen == pending_available &&
@@ -160,6 +165,12 @@ namespace hgl
             report.book_pending = book.PendingCount();
             report.pending_after = holders.PendingReturnCount();
             report.live_shares   = holders.LiveShareCount();
+
+            // 已随旧注册表析构、只存在于持久台账的责任：不消费（没有注册表可以
+            // 履行它），但必须让本轮报告看得见，而不是被「Clean」掩盖。
+            report.abandoned_orphans =
+                ResourceHolderOrphanLedger<Tag>::Instance().PendingCount();
+
             return report;
         }
     };

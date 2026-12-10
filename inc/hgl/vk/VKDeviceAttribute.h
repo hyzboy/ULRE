@@ -50,20 +50,11 @@ struct VulkanDevAttr
     /// **不得**直接取用：索引寿命由 `AcquireUseIndex()` 的访问租约与
     /// `ShutdownUseIndex()` 的关闭排空共同保证。裸指针私有，避免调用方
     /// 绕过准入持有跨调用指针。
+    ///
+    /// 门与索引放在独立控制块（`ResourceUseIndexControl`）里：本对象析构
+    /// 不再能销毁仍被 acquire 窗口/访问租约使用的锁与索引。
 private:
-    ResourceUseIndex *                  use_index          = nullptr;
-
-    /// 设备级访问门：把「读指针 + 进入索引准入」与「关闭后置 closing」串起来。
-    /// 索引自身的访问计数只保护已进入的调用者，无法保护「已读指针、尚未进入」。
-    mutable hgl::Mutex   use_index_gate;
-    mutable hgl::CondVar use_index_acquire_cond;
-    mutable uint32       use_index_acquiring = 0;   ///< 已读指针、正在进入准入的调用者
-    mutable bool         use_index_closing   = false;
-
-    /// 测试同步点：停在「已登记 acquiring、已释放设备门、访问租约尚未构造」处。
-    /// 生产恒为 nullptr。
-    mutable void (*use_index_acquire_barrier)(void *) = nullptr;
-    mutable void *use_index_acquire_barrier_user      = nullptr;
+    ResourceUseIndexControl *           use_index_control  = nullptr;
 
 public:
     /// R2-B：Vk 设备级对象是否已由 `CloseVkObjects()` 拆除。
@@ -159,6 +150,16 @@ public:
                 uint32              UseIndexInFlightQueries() const noexcept;
                 uint32              UseIndexAccessCount() const noexcept;
                 bool                HasUseIndex         () const noexcept;
+
+                /**
+                 * 索引是否已可安全销毁：没有 acquire 窗口、访问租约或在飞查询。
+                 *
+                 * 供宿主在析构兜底时判定「能否删除本属性对象」。为 false 时
+                 * 仍可能有调用者持有门/索引的控制块引用，销毁设备属性本身会把
+                 * 它自己变成悬垂 `this` —— 只能整组保留并如实报告。
+                 */
+                bool                IsUseIndexQuiescent () const noexcept;
+
                 bool                IsVkClosed          ()const {return vk_closed;}
 
     int GetMemoryType(uint32_t typeBits,VkMemoryPropertyFlags properties) const;

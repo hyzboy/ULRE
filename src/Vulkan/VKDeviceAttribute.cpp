@@ -31,120 +31,75 @@ VulkanDevAttr::VulkanDevAttr(VulkanInstance *inst,const VulkanPhyDevice *pd,Vulk
     submission_tracker=new SubmissionTracker(device_generation);
 
     // C03 用途索引：与设备实例同生命周期。缺失 ⇒ 退休侧一律保守等待（fail-closed）。
-    use_index=new ResourceUseIndex();
+    // 门与索引放在独立控制块：设备属性析构后，仍持有 acquire 窗口/访问租约的
+    // 调用者继续使用有效状态，而不是踩到已析构的锁。
+    use_index_control=new ResourceUseIndexControl(new ResourceUseIndex());
 }
 
 VulkanDevAttr::~VulkanDevAttr()
 {
     // 方案 A §5 护栏：析构不作安全机制。走到这里意味着宿主没有把 Close() 推到终态，
     // 因此只记一条错误并走「兜底终态拆除」，不做任何等待或补救。
-    if(vk_closed)
-        return;
-
-    GLogError(u8"[CLOSE] VulkanDevAttr 未经 Close 即析构（gen=%llu）：进入兜底终态拆除",
-              (unsigned long long)device_generation);
-
-    // 非阻塞尝试：关闭准入并检查是否已无访问者。未排空 ⇒ 不拆除任何对象，
-    // 整组保留（索引/tracker/VkDevice）而不是留下仍有访问者的部分拆卸。
-    DeviceCloseReport fallback;
-    if(!CloseVkObjects(fallback,true,0.0))
+    if(!vk_closed)
     {
-        GLogError(u8"[CLOSE] 兜底关闭未完成（gen=%llu）：%s",
-                  (unsigned long long)device_generation,
-                  fallback.reason.IsEmpty() ? AnsiString("unknown") : fallback.reason);
+        GLogError(u8"[CLOSE] VulkanDevAttr 未经 Close 即析构（gen=%llu）：进入兜底终态拆除",
+                  (unsigned long long)device_generation);
+
+        // 非阻塞尝试：关闭准入并检查是否已无访问者。未排空 ⇒ 不拆除任何对象，
+        // 整组保留（索引/tracker/VkDevice）而不是留下仍有访问者的部分拆卸。
+        DeviceCloseReport fallback;
+        if(!CloseVkObjects(fallback,true,0.0))
+        {
+            GLogError(u8"[CLOSE] 兜底关闭未完成（gen=%llu）：%s",
+                      (unsigned long long)device_generation,
+                      fallback.reason.IsEmpty() ? AnsiString("unknown") : fallback.reason);
+        }
+    }
+
+    // 只交还所有者引用：控制块可能仍被 acquire 窗口/访问租约持有，销毁由
+    // 最后一个引用负责。这里既不能等待，也不能把「索引泄漏」当成保活 ——
+    // 门、锁与索引必须在同一个控制块里一起存活。
+    if(use_index_control)
+    {
+        use_index_control->ReleaseOwner();
+        use_index_control=nullptr;
     }
 }
 
 ResourceUseIndexAccess VulkanDevAttr::AcquireUseIndex() const noexcept
 {
-    ResourceUseIndex *index = nullptr;
-
-    {
-        hgl::MutexLock guard(&use_index_gate);
-
-        if(use_index_closing || !use_index)
-            return ResourceUseIndexAccess();
-
-        // 先把「已读指针、准备进入准入」的调用者计入：关闭必须等这批人
-        // 完成或失败，不能在指针仍可能被解引用时销毁索引。
-        ++use_index_acquiring;
-        index = use_index;
-    }
-
-    // 测试同步点：此处已登记 acquiring 且已释放设备门，但访问租约尚未构造。
-    // 关闭必须等待这一窗口退出，否则指针仍可能被解引用时索引就被销毁。
-    if(use_index_acquire_barrier)
-        use_index_acquire_barrier(use_index_acquire_barrier_user);
-
-    ResourceUseIndexAccess access(index);
-
-    {
-        hgl::MutexLock guard(&use_index_gate);
-
-        if(use_index_acquiring > 0)
-            --use_index_acquiring;
-
-        if(use_index_acquiring == 0)
-            use_index_acquire_cond.Broadcast();
-    }
-
-    return access;
+    return use_index_control ? use_index_control->Acquire() : ResourceUseIndexAccess();
 }
 
 void VulkanDevAttr::SetUseIndexAcquireBarrierForTesting(void (*fn)(void *),void *user) noexcept
 {
-    use_index_acquire_barrier      = fn;
-    use_index_acquire_barrier_user = user;
+    if(use_index_control)
+        use_index_control->SetAcquireBarrierForTesting(fn,user);
 }
 
 bool VulkanDevAttr::ShutdownUseIndex(const double timeout_sec) noexcept
 {
-    if(!use_index)
-        return true;
-
-    // 单调时钟：系统时间被回拨不得延长等待（与索引内部同一口径）。
-    const bool   bounded  = timeout_sec > 0.0;
-    const double deadline = bounded ? hgl::GetMonotonicSec() + timeout_sec : 0.0;
-
-    // 1) 先封住「读指针 + 进入准入」的窗口。
-    {
-        hgl::MutexLock guard(&use_index_gate);
-
-        use_index_closing = true;
-
-        while (use_index_acquiring != 0)
-        {
-            if (!bounded)
-                return false;   // 非正超时：只做一次非阻塞检查
-
-            const double remaining = deadline - hgl::GetMonotonicSec();
-
-            if (remaining <= 0.0)
-                return false;
-
-            use_index_acquire_cond.Wait(&use_index_gate, remaining);
-        }
-    }
-
-    // 2) 再等索引自己的访问租约与在飞查询（共享同一总预算）。
-    const double remaining = bounded ? deadline - hgl::GetMonotonicSec() : 0.0;
-
-    return use_index->CloseQueryAdmissionAndWait(bounded ? (remaining > 0.0 ? remaining : 0.0) : 0.0);
+    return use_index_control ? use_index_control->Shutdown(timeout_sec) : true;
 }
 
 uint32 VulkanDevAttr::UseIndexInFlightQueries() const noexcept
 {
-    return use_index ? use_index->InFlightQueryCount() : 0u;
+    return use_index_control ? use_index_control->InFlightQueryCount() : 0u;
 }
 
 uint32 VulkanDevAttr::UseIndexAccessCount() const noexcept
 {
-    return use_index ? use_index->AccessCount() : 0u;
+    return use_index_control ? use_index_control->AccessCount() : 0u;
 }
 
 bool VulkanDevAttr::HasUseIndex() const noexcept
 {
-    return use_index != nullptr;
+    return use_index_control && use_index_control->HasIndex();
+}
+
+bool VulkanDevAttr::IsUseIndexQuiescent() const noexcept
+{
+    return !use_index_control || use_index_control->IsQuiescent();
 }
 
 bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
@@ -157,14 +112,14 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
     // 与在飞查询都归零，集合、锁、tracker 与设备才不再被查询依赖。
     bool use_index_drained = true;
 
-    if(use_index)
+    if(use_index_control)
     {
         use_index_drained = ShutdownUseIndex(force_tracker ? 0.0 : use_index_timeout_sec);
 
         if(!use_index_drained)
         {
-            const uint32 leases   = use_index->AccessCount();
-            const uint32 in_flight = use_index->InFlightQueryCount();
+            const uint32 leases   = UseIndexAccessCount();
+            const uint32 in_flight = UseIndexInFlightQueries();
 
             io.use_index_leases    = leases;
             io.use_index_in_flight = in_flight;
@@ -250,13 +205,16 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
         submission_tracker=nullptr;
     }
 
-    if(use_index)
+    if(use_index_control)
     {
-        // 只有确认没有任何租约/在飞查询时才销毁；兜底路径未排空则故意泄漏。
+        // 索引与门由控制块持有：已排空时可随控制块一起销毁，仍在飞则由
+        // 最后一个租约归还时销毁。这里绝不再单独 delete 索引 —— 那正是让
+        // 门与索引寿命分离、访问者踩到已析构锁的来源。
         if(use_index_drained)
-            delete use_index;
-
-        use_index=nullptr;
+        {
+            use_index_control->ReleaseOwner();
+            use_index_control=nullptr;
+        }
     }
 
 #ifdef _DEBUG

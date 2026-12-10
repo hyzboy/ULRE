@@ -272,6 +272,33 @@ namespace
         Check(hooks.drain_calls == 2, "G1-e 每次 Close 都必须重新检查索引");
     }
 
+    // ── G1-g：索引排空失败前已完成的退休/清域必须如实报告，重试不得重复 ──
+    void TestDrainBlockedAfterRetirementReportsProgress()
+    {
+        FakeCloseHooks hooks;
+        DeviceClosePolicy policy;
+        DeviceCloseReport report;
+
+        hooks.drain_fail = true;
+
+        Check(RunDeviceCloseStateMachine(hooks,policy,report) == DeviceCloseStatus::Blocked,
+              "G1-g 前置：索引未排空必须 Blocked");
+        Check(report.resources_retired && report.domains_closed,
+              "G1-g Blocked 必须如实报告已完成的退休/清域，而不是声称零副作用");
+        Check(report.reason.Contains("post-quiesce retire/domain already complete"),
+              "G1-g 原因必须说明重试不会重复退休");
+        Check(!report.dependents_destroyed && !hooks.dependents_destroyed,
+              "G1-g Blocked 仍不得拆除依赖");
+
+        hooks.drain_fail = false;
+
+        Check(RunDeviceCloseStateMachine(hooks,policy,report) == DeviceCloseStatus::Closed,
+              "G1-g 租约释放后重试必须成功");
+        Check(report.resources_retired && report.domains_closed,
+              "G1-g 重试仍必须保留前序阶段事实");
+        Check(hooks.dependents_calls == 1, "G1-g 依赖只能销毁一次");
+    }
+
     // ── G1-f：其它 post-quiesce 阶段失败仍必须是 Error（语义不得放宽）──────
     void TestNonIndexPostQuiesceFailureStaysError()
     {
@@ -330,6 +357,7 @@ int main()
     TestDiscardThenCloseSucceeds();
     TestPendingCredentialBookBlocksClose();
     TestUseIndexDrainBlocksBeforeDependents();
+    TestDrainBlockedAfterRetirementReportsProgress();
     TestNonIndexPostQuiesceFailureStaysError();
 
     if (g_failed != 0)

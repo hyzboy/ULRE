@@ -35,11 +35,14 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/sync/Mutex.h>
 #include <hgl/sync/CondVar.h>
+#include <hgl/sync/Atomic.h>
 #include <hgl/time/Time.h>
 
 namespace hgl::graph
 {
     class ResourceUseSet;
+    class ResourceUseIndexAccess;
+    class ResourceUseIndexControl;
 
     /// 单个身份的证据汇合结论。`Unindexed` 与 `Empty` 必须严格区分。
     enum class UseIndexVerdict : uint8
@@ -384,16 +387,97 @@ namespace hgl::graph
     };//class ResourceUseIndex
 
     /**
+     * 用途索引控制块：把「设备级访问门 + 索引对象寿命」放进一个可被访问者
+     * 独立持有的一层，而不是挂在 `VulkanDevAttr` 的成员上。
+     *
+     * 为什么必须独立：`VulkanDevAttr` 的析构（及其互斥量/条件变量）不受访问者
+     * 控制。只要还有「已读控制指针、正在进入准入」的调用者或已交付的访问租约，
+     * 销毁控制块就会让它们踩到已析构的锁。因此：
+     *   · 所有者（设备属性）持一份引用；每个 acquire 窗口与每个访问租约各持一份；
+     *   · 引用归零才销毁索引与门；
+     *   · `ReleaseOwner()` 先封准入，再释放所有者引用；剩余引用由访问者归还。
+     *
+     * 这不是新的证据权威：它只延长「门 + 索引」的寿命，不放宽任何用途判定。
+     * `ResourceUseIndexAccess` 由本控制块交付时即持有这份引用。
+     */
+    class ResourceUseIndexControl
+    {
+        mutable hgl::atom_uint32 refs{1};
+        ResourceUseIndex *index = nullptr;
+
+        mutable hgl::Mutex   gate;
+        mutable hgl::CondVar acquire_cond;
+        mutable uint32       acquiring = 0;
+        mutable bool         closing   = false;
+
+        mutable void (*acquire_barrier)(void *) = nullptr;
+        mutable void *acquire_barrier_user      = nullptr;
+
+    public:
+
+        explicit ResourceUseIndexControl(ResourceUseIndex *target) noexcept
+            : index(target) {}
+
+        ResourceUseIndexControl(const ResourceUseIndexControl &) = delete;
+        ResourceUseIndexControl &operator=(const ResourceUseIndexControl &) = delete;
+
+        ~ResourceUseIndexControl()
+        {
+            delete index;
+            index = nullptr;
+        }
+
+        /// 访问者持有一份引用：必须在门内成功取得后才调用。
+        void RetainLease() const noexcept { refs.fetch_add(1); }
+
+        /// 归还一份引用；归零时销毁控制块与索引。
+        void ReleaseLease() const noexcept
+        {
+            if (refs.fetch_sub(1) == 1)
+                delete const_cast<ResourceUseIndexControl *>(this);
+        }
+
+        /// 所有者析构：封住新准入并交还自己的引用（不得等待访问者）。
+        void ReleaseOwner() noexcept;
+
+        bool HasIndex() const noexcept;
+        bool IsClosing() const noexcept;
+
+        /// 是否已无 acquire 窗口、访问租约与在飞查询（可安全销毁）。
+        bool IsQuiescent() const noexcept;
+
+        uint32 AccessCount() const noexcept;
+        uint32 InFlightQueryCount() const noexcept;
+
+        /// 封准入 → 等 acquire 窗口 → 关查询准入 → 等租约/在飞查询。
+        /// 返回 false ⇒ 索引仍有访问者，**不得**销毁；调用方必须保留上下文。
+        bool Shutdown(double timeout_sec) noexcept;
+
+        void SetAcquireBarrierForTesting(void (*fn)(void *), void *user) noexcept
+        {
+            acquire_barrier      = fn;
+            acquire_barrier_user = user;
+        }
+
+        /// 取得访问租约；关闭后返回空租约（且不持有额外引用）。
+        ResourceUseIndexAccess Acquire() const noexcept;
+    };
+
+    /**
      * 索引访问租约：取得指针与准入检查在同一临界区内完成。
      *
      * 调用方**不得**跨调用保存裸 `ResourceUseIndex*`：索引所有者关闭时先封住
      * 新租约，再等待既有租约与在飞查询归零，只有成功后才销毁索引。租约为空
      * 表示索引已关闭或不存在，调用方必须按保守结论处理（`Query` ⇒ `Unknown`，
      * 登记 ⇒ 拒绝）。
+     *
+     * 由 `ResourceUseIndexControl` 交付的租约同时持有控制块引用：即使设备属性
+     * 先析构，门与索引仍存活到本租约归零。
      */
     class ResourceUseIndexAccess
     {
         ResourceUseIndex *index = nullptr;
+        const ResourceUseIndexControl *owner = nullptr;
 
     public:
 
@@ -406,13 +490,27 @@ namespace hgl::graph
                 index = nullptr;
         }
 
+        /**
+         * 由控制块交付：`owner` 的引用已由调用方在门内 `RetainLease()`。
+         * 准入失败时租约为空，但引用仍由本对象持有，直到 `Reset()` ——
+         * 这样控制块不会在调用方尚未退出 acquire 窗口时被销毁。
+         */
+        ResourceUseIndexAccess(const ResourceUseIndexControl *const control,
+                               ResourceUseIndex *const target) noexcept
+            : index(target), owner(control)
+        {
+            if (index && !index->BeginAccess())
+                index = nullptr;
+        }
+
         ResourceUseIndexAccess(const ResourceUseIndexAccess &) = delete;
         ResourceUseIndexAccess &operator=(const ResourceUseIndexAccess &) = delete;
 
         ResourceUseIndexAccess(ResourceUseIndexAccess &&other) noexcept
-            : index(other.index)
+            : index(other.index), owner(other.owner)
         {
             other.index = nullptr;
+            other.owner = nullptr;
         }
 
         ResourceUseIndexAccess &operator=(ResourceUseIndexAccess &&other) noexcept
@@ -422,7 +520,9 @@ namespace hgl::graph
 
             Reset();
             index = other.index;
+            owner = other.owner;
             other.index = nullptr;
+            other.owner = nullptr;
             return *this;
         }
 
@@ -433,11 +533,18 @@ namespace hgl::graph
 
         void Reset() noexcept
         {
-            if (!index)
-                return;
+            if (index)
+            {
+                index->EndAccess();
+                index = nullptr;
+            }
 
-            index->EndAccess();
-            index = nullptr;
+            if (owner)
+            {
+                const ResourceUseIndexControl *const control = owner;
+                owner = nullptr;
+                control->ReleaseLease();
+            }
         }
 
         bool IsValid() const noexcept { return index != nullptr; }
@@ -446,4 +553,130 @@ namespace hgl::graph
         ResourceUseIndex * Get() const noexcept { return index; }
         ResourceUseIndex * operator->() const noexcept { return index; }
     };
+
+    inline void ResourceUseIndexControl::ReleaseOwner() noexcept
+    {
+        bool dead = false;
+
+        {
+            hgl::MutexLock guard(&gate);
+
+            closing = true;
+
+            dead = (refs.fetch_sub(1) == 1);
+        }
+
+        if (dead)
+            delete this;
+    }
+
+    inline bool ResourceUseIndexControl::HasIndex() const noexcept
+    {
+        hgl::MutexLock guard(&gate);
+        return index != nullptr;
+    }
+
+    inline bool ResourceUseIndexControl::IsClosing() const noexcept
+    {
+        hgl::MutexLock guard(&gate);
+        return closing;
+    }
+
+    inline bool ResourceUseIndexControl::IsQuiescent() const noexcept
+    {
+        hgl::MutexLock guard(&gate);
+
+        if (acquiring != 0)
+            return false;
+
+        if (!index)
+            return true;
+
+        return index->AccessCount() == 0 && index->InFlightQueryCount() == 0;
+    }
+
+    inline uint32 ResourceUseIndexControl::AccessCount() const noexcept
+    {
+        return index ? index->AccessCount() : 0u;
+    }
+
+    inline uint32 ResourceUseIndexControl::InFlightQueryCount() const noexcept
+    {
+        return index ? index->InFlightQueryCount() : 0u;
+    }
+
+    inline bool ResourceUseIndexControl::Shutdown(const double timeout_sec) noexcept
+    {
+        if (!index)
+            return true;
+
+        const bool   bounded  = timeout_sec > 0.0;
+        const double deadline = bounded ? hgl::GetMonotonicSec() + timeout_sec : 0.0;
+
+        {
+            hgl::MutexLock guard(&gate);
+
+            closing = true;
+
+            while (acquiring != 0)
+            {
+                if (!bounded)
+                    return false;   // 非正超时：只做一次非阻塞检查
+
+                const double remaining = deadline - hgl::GetMonotonicSec();
+
+                if (remaining <= 0.0)
+                    return false;
+
+                acquire_cond.Wait(&gate, remaining);
+            }
+        }
+
+        if (!bounded)
+            return index->CloseQueryAdmissionAndWait(0.0);
+
+        const double remaining = deadline - hgl::GetMonotonicSec();
+
+        return index->CloseQueryAdmissionAndWait(remaining > 0.0 ? remaining : 0.0);
+    }
+
+    inline ResourceUseIndexAccess ResourceUseIndexControl::Acquire() const noexcept
+    {
+        ResourceUseIndex *target = nullptr;
+
+        {
+            hgl::MutexLock guard(&gate);
+
+            if (closing || !index)
+                return ResourceUseIndexAccess();
+
+            ++acquiring;
+
+            // 在门内取引用：所有者只能在门内释放自己的引用，因此这里不会
+            // 出现「刚检查完、控制块就被销毁」的窗口。
+            RetainLease();
+            target = index;
+        }
+
+        // 测试同步点：已登记 acquiring 且已释放门，租约尚未构造。
+        if (acquire_barrier)
+            acquire_barrier(acquire_barrier_user);
+
+        ResourceUseIndexAccess access(this, target);
+
+        {
+            hgl::MutexLock guard(&gate);
+
+            if (acquiring > 0)
+                --acquiring;
+
+            if (acquiring == 0)
+                acquire_cond.Broadcast();
+        }
+
+        if (!access.IsValid())
+            access.Reset();   // acquire 窗口已退出，可以安全归还引用
+
+        return access;
+    }
 }//namespace hgl::graph

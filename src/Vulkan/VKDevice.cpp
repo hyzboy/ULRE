@@ -109,6 +109,21 @@ VulkanDevice::~VulkanDevice()
                   GetCloseContributorCount(),static_cast<int>(close_report_.status));
     }
 
+    // 设备/属性析构兜底：先在门内做一次**非阻塞**排空。仍有 acquire 窗口或
+    // 访问租约时，连 attr 本身都不能销毁：调用者可能正持有 attr 的门/索引，
+    // 销毁它会让「控制块还活着」变成一句空话（`this` 已经悬垂）。
+    // 因此这里整组保留并如实报告，绝不把「只泄漏索引」当成保活。
+    const bool use_index_quiescent = (attr==nullptr) || attr->ShutdownUseIndex(0.0);
+
+    if(!use_index_quiescent)
+    {
+        GLogError(u8"[CLOSE] VulkanDevice 析构时用途索引未排空（gen=%llu leases=%u in_flight=%u）："
+                    "保留依赖、tracker、VkDevice 与 VulkanDevAttr，不做任何部分拆除",
+                  static_cast<unsigned long long>(attr?attr->device_generation:0ull),
+                  attr->UseIndexAccessCount(),attr->UseIndexInFlightQueries());
+        return;
+    }
+
     // R2-B：原先写死在析构里的依赖销毁块，改为幂等的关闭阶段（CloseDestroyDependents）。
     // 未经 Close() 就析构的宿主在此被记为错误 —— 析构只作兜底，不承担仲裁
     // （§5 护栏：析构不得作为安全机制；仲裁的唯一入口是 VulkanDevice::Close()）。
@@ -136,6 +151,7 @@ VulkanDevice::~VulkanDevice()
     LogInfo("=== End VulkanDevice Destructor ===");
 
     delete attr;
+    attr=nullptr;
 }
 
 VulkanDevice *VulkanDevice::FromDevice(VkDevice device)
@@ -215,6 +231,7 @@ namespace
                                  { return dev->CloseDrainUseIndex(p,io); }
         bool DestroyDependents  (DeviceCloseReport &io) override { return dev->CloseDestroyDependents(io); }
         bool DestroyDevice      (DeviceCloseReport &io) override { return dev->CloseDestroyDevice(io); }
+        bool DestroyDeviceOnLost(DeviceCloseReport &io) override { return dev->CloseDestroyDeviceOnLost(io); }
 
         bool IsDeviceLost       () const override { return dev->IsDeviceLost(); }
         void SampleResidual     (DeviceCloseReport &io) const override { dev->CloseSampleResidual(io); }
@@ -517,6 +534,8 @@ bool VulkanDevice::CloseRetireResources(DeviceCloseReport &io)
 
     CloseSampleResidual(io);
 
+    resources_retired = true;
+
     // 过静默点后仍留有记录并不等于泄漏：tracker 会自行回收 fence 槽位与记录。
     // 因此这里只留证据、不设闸门（真正的资源退休已由上面的贡献者执行）。
     // 但「留存」必须逐条归因，不能靠静默成功推断：AuditRecords 给出终态分布，
@@ -554,7 +573,10 @@ bool VulkanDevice::CloseCloseDomains(DeviceCloseReport &io)
         EvaluateDomainClose(io.resource_blockage,IsQuiesceProven(),IsDeviceLost());
 
     if(verdict.can_close)
+    {
+        domains_closed = true;
         return true;
+    }
 
     io.device_lost = verdict.device_lost;
     io.reason      = verdict.reason;
@@ -638,11 +660,30 @@ bool VulkanDevice::CloseDestroyDevice(DeviceCloseReport &io)
 
     // force_tracker=false：tracker 未过可重试闸时不得销毁任何 Vk 句柄（§3.3-3）。
     // 索引排空已由 DrainUseIndex 阶段完成；这里传 0.0 只做一次非阻塞复核，
-    // 不做第二次隐藏等待（设备丢失终态出口同样不需要等索引）。
+    // 不做第二次隐藏等待（设备丢失终态出口走 CloseDestroyDeviceOnLost）。
     if(!attr->CloseVkObjects(io,false,0.0))
         return false;
 
     // VkDevice 已不存在：摘表必须在这里发生，否则句柄键在 attr->device 清空后无法再定位。
+    EraseDeviceMapEntry(this);
+    return true;
+}
+
+bool VulkanDevice::CloseDestroyDeviceOnLost(DeviceCloseReport &io)
+{
+    if(!attr)
+    {
+        io.reason = "no VulkanDevAttr to destroy";
+        return true;
+    }
+
+    // 丢失设备不再可能完成任何在飞工作：vkDestroyDevice 对丢失设备仍是合法调用，
+    // 因此允许强制关闭 tracker。用途索引已在终态出口的 DrainUseIndex 排空；
+    // 这里传 0.0 只做非阻塞复核 —— 若仍有访问者，返回 false 让状态机保留上下文，
+    // 绝不部分拆除。
+    if(!attr->CloseVkObjects(io,true,0.0))
+        return false;
+
     EraseDeviceMapEntry(this);
     return true;
 }
@@ -724,10 +765,19 @@ DeviceCloseReport VulkanDevice::Close(const DeviceClosePolicy &policy)
     }
 
     close_report_ = DeviceCloseReport();
-    close_report_.device_identity = attr->device_generation;
+    close_report_.device_identity      = attr->device_generation;
+    close_report_.resources_retired    = resources_retired;
+    close_report_.domains_closed       = domains_closed;
+    close_report_.dependents_destroyed = dependents_destroyed;
 
     VulkanDeviceCloseHooks hooks(this);
     RunDeviceCloseStateMachine(hooks,policy,close_report_);
+
+    // 状态机只看到本次调用；把这些事实留在设备上，下一次重试继续如实报告。
+    resources_retired    = close_report_.resources_retired;
+    domains_closed       = close_report_.domains_closed;
+    dependents_destroyed = close_report_.dependents_destroyed;
+
     return close_report_;
 }
 

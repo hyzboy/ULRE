@@ -885,6 +885,59 @@ namespace
               "H13 封口期间完成的交接责任不得丢失");
         Check(!registry.HasOrphanOverflow(), "H13 不得触发交接不变量破坏");
     }
+    // ── H14：注册表/cookie 真实析构后，责任由持久台账承接 ───────────────────
+    //
+    // H13 只证明「封口期间能写邮箱」，但真实析构会连同邮箱一起销毁。本用例
+    // 跨越注册表析构：晚到的归还/析构必须把责任写入更长寿命的台账，并由
+    // 显式泵动消费 —— 而不是随 cookie 消失。
+    void TestResponsibilitySurvivesRegistryDestruction()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        const Handle handle = MakeHandle(33, 1);
+
+        Share escaped;
+
+        {
+            Registry registry;
+            Check(registry.EnableOwnerThreadGuard(), "H14 必须能启用拥有者线程守卫");
+            Check(registry.Acquire(handle, escaped) == HolderAcquireStatus::Ok,
+                  "H14 前置：取得唯一份额");
+        }
+
+        Check(Ledger::Instance().PendingCount() == 0,
+              "H14 仍有在世份额时不得把责任当成已交接");
+
+        // 注册表已析构：显式归还仍按 fail-closed 报告，但责任必须落账。
+        Check(escaped.Release() == HolderReleaseStatus::StaleShare,
+              "H14 注册表已死时归还仍须 fail-closed");
+        Check(Ledger::Instance().PendingCount() == 1,
+              "H14 责任必须由持久台账承接，不得随注册表/cookie 消失");
+        Check(!Ledger::Instance().HasOverflow(), "H14 台账不得溢出");
+
+        Check(Ledger::Instance().Drain() == 1, "H14 显式泵动必须消费孤儿责任");
+        Check(Ledger::Instance().PendingCount() == 0, "H14 泵动后不得残留");
+
+        // 另一条路径：份额析构（而非显式归还）发生在注册表析构之后。
+        Share late;
+
+        {
+            Registry registry;
+            Check(registry.EnableOwnerThreadGuard(), "H14(析构) 必须能启用拥有者线程守卫");
+            Check(registry.Acquire(handle, late) == HolderAcquireStatus::Ok,
+                  "H14(析构) 前置：取得份额");
+        }
+
+        {
+            Share local(static_cast<Share &&>(late));
+        }
+
+        Check(Ledger::Instance().PendingCount() == 1,
+              "H14 注册表析构后的份额析构也必须落账");
+        Check(Ledger::Instance().Drain() == 1, "H14 第二次泵动必须消费");
+    }
 }//namespace
 
 int main()
@@ -909,6 +962,7 @@ int main()
     TestLastReturnHookFailureRetries();
     TestDestroyHandoffPublishesOnce();
     TestSealDuringDestroyHandoffKeepsResponsibility();
+    TestResponsibilitySurvivesRegistryDestruction();
 
     if (g_failed != 0)
     {

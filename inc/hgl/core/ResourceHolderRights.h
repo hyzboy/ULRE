@@ -149,10 +149,101 @@ namespace hgl
     }
 
     /**
+     * 越界析构责任的**持久承接者**。
+     *
+     * 交接邮箱属于注册表 cookie；注册表析构后仍可能有份额在别的线程析构，而
+     * cookie 本身也会随最后一个强引用消失。若责任只写在一个即将销毁的邮箱里，
+     * 计数会随对象一起蒸发 —— 这正是「封口测试通过、真实析构却丢责」的缺口。
+     *
+     * 本台账在 cookie 析构时把仍未被拥有者收割的交接格子转入进程级记录：责任
+     * 不再依赖任何注册表/设备对象而存续，直到拥有者线程（或进程收尾）显式
+     * `Drain()` 把它作为「注册表已死、不可能再退休」的孤儿责任消费。
+     *
+     * 这不是第二套退休权威：记录只证明「这里还有一份未履行的归还责任」，
+     * 不替任何人执行退休。线程安全：内部互斥，任意线程可 Record；Drain 应由
+     * 拥有者线程或进程收尾调用。
+     */
+    template<typename Tag>
+    class ResourceHolderOrphanLedger
+    {
+    public:
+
+        using Handle = ResourceHandle<Tag>;
+
+        struct OrphanRecord
+        {
+            Handle handle;
+            uint64 serial = 0;
+            uint32 index  = 0;
+        };
+
+        static ResourceHolderOrphanLedger &Instance() noexcept
+        {
+            static ResourceHolderOrphanLedger ledger;
+            return ledger;
+        }
+
+        void Record(const Handle handle, const uint64 serial, const uint32 index) noexcept
+        {
+            hgl::MutexLock guard(&lock);
+
+            try
+            {
+                OrphanRecord item;
+                item.handle = handle;
+                item.serial = serial;
+                item.index  = index;
+                records.Add(item);
+            }
+            catch (...)
+            {
+                // 连台账都分配不出来：不能把它当成已收敛。overflow 让计数继续
+                // 如实非零，直到收尾方显式 Drain 并记录异常。
+                ++overflow;
+            }
+        }
+
+        /// 尚未被消费的孤儿责任数（含无法分配记录的溢出上界）。
+        uint32 PendingCount() const noexcept
+        {
+            hgl::MutexLock guard(&lock);
+            return static_cast<uint32>(records.GetCount()) + overflow;
+        }
+
+        bool HasOverflow() const noexcept
+        {
+            hgl::MutexLock guard(&lock);
+            return overflow != 0;
+        }
+
+        /// 显式泵动：消费并返回孤儿责任数。调用方负责记录这些身份已无法退休。
+        uint32 Drain() noexcept
+        {
+            hgl::MutexLock guard(&lock);
+
+            const uint32 count = static_cast<uint32>(records.GetCount()) + overflow;
+
+            records.Clear();
+            overflow = 0;
+            return count;
+        }
+
+    private:
+
+        mutable hgl::Mutex lock;
+        ValueArray<OrphanRecord>  records;
+        uint32              overflow = 0;
+    };
+
+    /**
      * 注册表存活信标：份额在注册表析构后归还时据此 fail-closed。
      *
      * 交接邮箱也放在这里：份额持强引用即可安全发布，不再在析构路径访问
      * 可能已经销毁的注册表对象。
+     *
+     * 强引用语义：份额持 `SharedPtr` 到 cookie，因此注册表析构后 cookie 仍
+     * 存活到最后一个份额归还；邮格子在此转入 `ResourceHolderOrphanLedger`，
+     * 责任不会随注册表一起消失。
      */
     template<typename Tag>
     struct ResourceHolderCookie
@@ -169,6 +260,9 @@ namespace hgl
         };
 
         atom_bool alive {true};
+
+        /// 注册表析构已封口：此后只允许把责任写进邮箱，不允许再触碰槽表/发布门。
+        atom_bool sealed {false};
 
         /// 发布/析构封口：注册表析构先封住新发布，再等在飞发布退出。
         mutable hgl::Mutex   gate;
@@ -264,6 +358,7 @@ namespace hgl
         {
             hgl::MutexLock guard(&gate);
 
+            sealed.store(true);
             accepting.store(false);
             alive.store(false);
 
@@ -336,6 +431,52 @@ namespace hgl
 
             return published;
         }
+
+        /**
+         * 封口后的越界析构责任：槽表与发布门都已不可用，直接转入持久台账。
+         *
+         * 与 `PublishHandoffWhilePublished` 的区别：这里不写邮箱、不计
+         * `orphan_pending`，也不再假装还有拥有者线程会来收割 —— 注册表已经
+         * 析构，唯一的收敛方式是台账的显式泵动。
+         */
+        void RecordSealedOrphan(const Handle handle, const uint64 serial,
+                                const uint32 index) noexcept
+        {
+            ResourceHolderOrphanLedger<Tag>::Instance().Record(handle, serial, index);
+        }
+
+        /**
+         * 把仍未被收割的邮箱格子转入持久台账。
+         *
+         * 注册表析构（封口之后）与 cookie 析构都会调用：前者让责任尽快脱离
+         * 已死的注册表，后者作为最后兜底，保证「邮箱随对象销毁」不再等于
+         * 「责任消失」。
+         */
+        void FlushMailboxToLedger() noexcept
+        {
+            hgl::MutexLock guard(&handoff_lock);
+
+            for (int i = 0; i < handoff.GetCount(); ++i)
+            {
+                if (!handoff[i].used)
+                    continue;
+
+                ResourceHolderOrphanLedger<Tag>::Instance().Record(
+                    handoff[i].handle, handoff[i].serial, handoff[i].index);
+
+                handoff[i] = HandoffCell();
+            }
+
+            orphan_pending.store(0);
+        }
+
+        ~ResourceHolderCookie()
+        {
+            // 最后一个份额可能在本对象之后才析构；那时没有发布门可进，
+            // 责任由 `RecordSealedOrphan` 直接写台账，因此这里只处理
+            // 封口前已写入、尚未被拥有者收割的格子。
+            FlushMailboxToLedger();
+        }
     };
 
     template<typename Tag> class ResourceHolderRegistry;
@@ -356,7 +497,9 @@ namespace hgl
     private:
 
         ResourceHolderRegistry<Tag> *owner  = nullptr;
-        WeakPtr<ResourceHolderCookie<Tag>> cookie;
+        /// 强引用：注册表析构后，邮箱/封口状态必须存活到最后一个份额归还，
+        /// 否则晚到的析构只能把责任丢掉（弱引用会让 cookie 随注册表一起死）。
+        SharedPtr<ResourceHolderCookie<Tag>> cookie;
         Handle                        handle;
         uint64                        serial = 0;
         uint32                        index  = 0;
@@ -366,7 +509,7 @@ namespace hgl
         void ClearFields() noexcept
         {
             owner  = nullptr;
-            cookie = WeakPtr<ResourceHolderCookie<Tag>>();
+            cookie = SharedPtr<ResourceHolderCookie<Tag>>();
             handle = Handle();
             serial = 0;
             index  = 0;
@@ -394,7 +537,7 @@ namespace hgl
 
             // 交换而非覆盖：被移动对象的旧份额转交给源对象，归还义务不丢失。
             ResourceHolderRegistry<Tag> *old_owner = owner;
-            const WeakPtr<ResourceHolderCookie<Tag>> old_cookie = cookie;
+            const SharedPtr<ResourceHolderCookie<Tag>> old_cookie = cookie;
             const Handle old_handle = handle;
             const uint64 old_serial = serial;
             const uint32 old_index  = index;
@@ -705,7 +848,7 @@ namespace hgl
                 return HolderReleaseStatus::AlreadyReleased;
 
             // 注册表先于份额销毁：不得访问已析构对象。
-            SharedPtr<ResourceHolderCookie<Tag>> alive = share.cookie.lock();
+            SharedPtr<ResourceHolderCookie<Tag>> alive = share.cookie;
 
             if (!alive || !alive->alive.load() || share.owner != this)
             {
@@ -817,6 +960,21 @@ namespace hgl
             // 进入发布临界区，它会先把责任写进 cookie 邮箱后才放行析构；晚到的
             // 归还会因 accepting/alive 失效而 fail-closed，不会访问已析构对象。
             cookie->SealForDestruction();
+
+            // 封口后残留的邮箱责任已不可能再由本注册表收割：转入持久台账，
+            // 由拥有者线程/进程收尾显式消费。绝不把「随注册表一起消失」当作收敛。
+            cookie->FlushMailboxToLedger();
+
+            // 已归还但仍是 pending_return 的身份：没有任何在世份额会再回调归还，
+            // 若不留存，责任会随注册表一起消失。仍在世的份额会由自己的析构路径
+            // 在封口 cookie 上直接写台账，因此这里只收 pending_return 槽位。
+            for (int i = 0; i < slots.GetCount(); ++i)
+            {
+                const Slot &slot = slots[i];
+
+                if (slot.pending_return && !slot.alive)
+                    cookie->RecordSealedOrphan(slot.handle, slot.serial, static_cast<uint32>(i));
+            }
         }
 
         ResourceHolderRegistry(const ResourceHolderRegistry &) = delete;
@@ -1021,7 +1179,7 @@ namespace hgl
             ++stats.total_acquired;
 
             out_share.owner  = this;
-            out_share.cookie = WeakPtr<ResourceHolderCookie<Tag>>(cookie);
+            out_share.cookie = cookie;
             out_share.handle = handle;
             out_share.serial = serial;
             out_share.index  = static_cast<uint32>(index);
@@ -1421,9 +1579,9 @@ namespace hgl
             return HolderReleaseStatus::AlreadyReleased;
 
         // 先查存活信标，绝不能先解引用 owner：注册表可能已析构。
-        SharedPtr<ResourceHolderCookie<Tag>> alive = cookie.lock();
+        SharedPtr<ResourceHolderCookie<Tag>> alive = cookie;
 
-        if (!alive || !alive->alive.load())
+        if (!alive)
         {
             ClearFields();
             return HolderReleaseStatus::StaleShare;
@@ -1431,8 +1589,11 @@ namespace hgl
 
         // 非拥有者线程的显式归还在注册表内被拒绝并计数；这里先进入发布临界区，
         // 保证注册表在调用期间不会被析构（析构会等待在飞发布退出）。
-        if (!alive->BeginPublish())
+        if (!alive->alive.load() || !alive->BeginPublish())
         {
+            // 注册表已封口/析构：显式归还也无法再进槽表。责任转入持久台账，
+            // 而不是随 cookie 一起消失；返回值仍按 fail-closed 语义报告。
+            alive->RecordSealedOrphan(handle, serial, index);
             ClearFields();
             return HolderReleaseStatus::StaleShare;
         }
@@ -1452,21 +1613,23 @@ namespace hgl
         if (!IsValid())
             return HolderReleaseStatus::AlreadyReleased;
 
-        SharedPtr<ResourceHolderCookie<Tag>> alive = cookie.lock();
+        SharedPtr<ResourceHolderCookie<Tag>> alive = cookie;
 
-        if (!alive || !alive->alive.load())
+        if (!alive)
         {
             ClearFields();
             return HolderReleaseStatus::StaleShare;
         }
 
-        // 析构没有重试机会：责任只能留给注册表，由泵动接管。
+        // 析构没有重试机会：责任只能留给注册表，由泵动接管；注册表已封口时
+        // 则直接转入持久台账 —— 两种去向都不允许「责任随对象消失」。
         // 发布临界区同时承担两件事：注册表寿命（析构等待在飞发布）与越界
         // 析构责任（注册表把内容写进发行时预留的交接格子）。
-        if (!alive->BeginPublish())
+        if (!alive->alive.load() || !alive->BeginPublish())
         {
+            alive->RecordSealedOrphan(handle, serial, index);
             ClearFields();
-            return HolderReleaseStatus::StaleShare;
+            return HolderReleaseStatus::Orphaned;
         }
 
         ResourceHolderRegistry<Tag> *const registry = owner;

@@ -19,6 +19,7 @@
 #include <hgl/vk/ResourceUseIndex.h>
 #include <hgl/vk/VKResourceUseSet.h>
 #include <hgl/vk/VKDeviceAttribute.h>
+#include <hgl/vk/VKDevice.h>
 #include <hgl/time/Time.h>
 #include <hgl/graph/core/BufferLifecycleBook.h>
 #include <hgl/graph/module/BufferManager.h>
@@ -2252,6 +2253,51 @@ namespace
         DeviceCloseReport report;
         Check(attr.CloseVkObjects(report, true), "G2 已排空的兜底关闭必须成功");
     }
+
+    // ── G3：真实 VulkanDevice 析构不得销毁仍有访问者的门/索引 ─────────────
+    //
+    // G1/G2 只直接调用属性上的关闭；真正危险的入口是宿主析构设备。若析构
+    // 「只保留索引」却删除 attr（含门锁），仍持有租约或在飞 acquire 的线程
+    // 会踩到已析构对象。本用例走真实 ~VulkanDevice。
+    void TestDeviceDestructorRetainsUseIndexOwner()
+    {
+        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+
+        if (!Check(attr->HasUseIndex(), "G3 前置：属性必须持有用途索引"))
+        {
+            delete attr;
+            return;
+        }
+
+        VulkanDevice *device = VulkanDevice::CreateForTesting(attr);
+
+        ResourceUseIndexAccess lease = attr->AcquireUseIndex();
+
+        if (!Check(lease.IsValid(), "G3 前置：必须取得访问租约"))
+        {
+            delete device;
+            return;
+        }
+
+        // 真实析构路径：索引未排空 ⇒ 必须保留依赖、attr 与其门，而不是
+        // 只保留索引却把 attr（含锁）析构掉。
+        delete device;
+
+        Check(attr->HasUseIndex(), "G3 析构后属性与索引必须仍然存活");
+        Check(attr->UseIndexAccessCount() == 1u, "G3 析构后租约必须仍被如实计数");
+        Check(lease.IsValid(), "G3 析构后租约必须仍然可用");
+
+        // 门已关闭：新租约必须被拒绝，不能让析构后重新开放准入。
+        Check(!attr->AcquireUseIndex().IsValid(), "G3 析构后新租约必须被拒绝");
+
+        lease.Reset();
+
+        Check(attr->ShutdownUseIndex(0.5), "G3 租约释放后必须能排空");
+        Check(attr->IsUseIndexQuiescent(), "G3 排空后索引必须静默");
+
+        // 兜底路径刻意保留了 attr：由测试显式收尾，避免把泄漏留给进程。
+        delete attr;
+    }
 }
 
 int main()
@@ -2291,6 +2337,7 @@ int main()
     TestIndexRebindKeepsRegistrations();
     TestDeviceUseIndexGate();
     TestDeviceUseIndexAcquireWindow();
+    TestDeviceDestructorRetainsUseIndexOwner();
 
     if (g_failed != 0)
     {

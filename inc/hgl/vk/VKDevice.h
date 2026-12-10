@@ -55,6 +55,9 @@ class VulkanDevice
      */
     DeviceCloseReport close_report_;
     bool dependents_destroyed = false;
+    /// 跨重试保留的前序阶段事实：Blocked 之后重试不得假装这些阶段尚未发生。
+    bool resources_retired    = false;
+    bool domains_closed       = false;
     hgl::atom_bool device_lost_flag{false};
     hgl::atom_bool admissions_open_flag{true};
 
@@ -123,6 +126,12 @@ private:
     VulkanDevice(VulkanDevAttr *da);
 
 public:
+
+    /**
+     * 测试专用：用裸 `VulkanDevAttr` 构造设备实例，不执行任何 Vk 调用。
+     * 生产路径必须经 `VulkanDeviceCreater`（它负责真实设备创建与登记）。
+     */
+    static VulkanDevice *CreateForTesting(VulkanDevAttr *da) { return new VulkanDevice(da); }
 
     virtual ~VulkanDevice();
 
@@ -237,6 +246,8 @@ public: //R2-B 关闭阶段实现（由 VulkanDeviceCloseHooks 转调；宿主�
                             bool                CloseDrainUseIndex      (const DeviceClosePolicy &policy,DeviceCloseReport &io);
                             bool                CloseDestroyDependents  (DeviceCloseReport &io);
                             bool                CloseDestroyDevice      (DeviceCloseReport &io);
+                            /// 设备丢失终态出口：允许强制关闭 tracker，但仍要求索引已排空。
+                            bool                CloseDestroyDeviceOnLost(DeviceCloseReport &io);
 
                             void                CloseSampleResidual     (DeviceCloseReport &io) const;
 

@@ -3953,8 +3953,11 @@ namespace
 
         Check(CountOccurrences(attr_hdr, "ResourceUseIndexAccess AcquireUseIndex") == 1,
               "BO-40 设备必须只通过访问租约交出索引");
-        Check(CountOccurrences(attr_hdr, "ResourceUseIndex *                  use_index") == 1,
-              "BO-40 裸索引指针必须作为私有成员保留");
+        Check(strstr(attr_hdr.c_str(), "ResourceUseIndexControl *") != nullptr &&
+              strstr(attr_hdr.c_str(), "use_index_control") != nullptr,
+              "BO-40 门与索引必须由私有控制块持有，不得暴露裸索引指针");
+        Check(strstr(attr_hdr.c_str(), "ResourceUseIndex *                  use_index") == nullptr,
+              "BO-40 不得恢复裸索引成员");
         Check(strstr(attr_hdr.c_str(), "ResourceUseIndexAccess AcquireUseIndex") != nullptr,
               "BO-40 索引入口必须返回 RAII 租约");
 

@@ -2151,7 +2151,10 @@ static int ScenarioCloseDeviceLostFinalize()
         if(!Check(hooks.destroy_dependents==1u && hooks.destroy_device==1u,
                   "终态出口必须销毁依赖再销毁设备"))
             return 424;
-        if(!Check(hooks.order==AnsiString("A>P>R>S>N>X>"),"丢失出口次序固定"))
+        if(!Check(hooks.drain_use_index==1u,
+                  "终态出口必须先排空 CPU 侧用途索引，再拆依赖"))
+            return 424;
+        if(!Check(hooks.order==AnsiString("A>P>R>S>I>N>X>"),"丢失出口次序固定"))
             return 425;
     }
 
@@ -2189,6 +2192,29 @@ static int ScenarioCloseDeviceLostFinalize()
         if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::DeviceLostFinalized,
                   "过闸后发现丢失也要改走终态出口"))
             return 430;
+    }
+
+    /* 21d：设备丢失但 CPU 索引用户未退出 -> Blocked，保留上下文，不得先拆依赖 */
+    {
+        FakeCloseHooks hooks;
+        hooks.device_lost          = true;
+        hooks.fail_drain_use_index = true;
+
+        DeviceCloseReport report;
+        const DeviceCloseStatus status = RunDeviceCloseStateMachine(hooks,policy,report);
+
+        if(!Check(status==DeviceCloseStatus::Blocked,
+                  "丢失且索引未排空时必须 Blocked，而不是终态成功"))
+            return 431;
+        if(!Check(report.device_lost && report.stage==DeviceCloseStage::DrainUseIndex,
+                  "必须记录丢失事实与真正阻塞的阶段"))
+            return 432;
+        if(!Check(hooks.destroy_dependents==0u && hooks.destroy_device==0u,
+                  "索引未排空时终态出口不得部分拆除"))
+            return 433;
+        if(!Check(report.reason.Contains("context retained"),
+                  "必须明确写出上下文被保留"))
+            return 434;
     }
 
     return 0;
@@ -2825,6 +2851,10 @@ public:
     IDeviceCloseContributor *trees[3]={nullptr,nullptr,nullptr};
     uint32_t                 tree_count=0u;
 
+    /// 模拟生产实现：成功退休的贡献者被摘除，重试不得再次退休。
+    bool                     retire_once=false;
+    bool                     retired[3]={false,false,false};
+
     void Add(IDeviceCloseContributor *c) { if(tree_count<3u) trees[tree_count++]=c; }
 
     bool StopProducers(DeviceCloseReport &io) override
@@ -2850,8 +2880,16 @@ public:
 
         for(uint32_t i=0u;i<tree_count;++i)
         {
+            if(retire_once && retired[i])
+                continue;
+
             AnsiString reason;
-            if(trees[i]->ContributorRetireResources(reason)) continue;
+            if(trees[i]->ContributorRetireResources(reason))
+            {
+                if(retire_once)
+                    retired[i]=true;
+                continue;
+            }
 
             if(reason.IsEmpty()) reason="contributor refused without reason";
             io.reason=AnsiString(trees[i]->CloseContributorName())+AnsiString(": ")+reason;
@@ -2972,6 +3010,52 @@ static int ScenarioContributorCloseContract()
         if(!Check(a.stop_calls==2u&&a.retire_calls==1u,"重试会再停一次，但只退休一次"))
             return 469;
     }
+
+    return 0;
+}
+
+/* 25e：索引排空失败后重试 —— 已退休贡献者不得被再次退休，依赖只拆一次。
+ *
+ * 这是「DrainUseIndex 位于退休之后」的判别点：Blocked 之前退休/清域已经发生，
+ * 重试必须证明不会重复副作用，且报告如实保留前序阶段事实。 */
+static int ScenarioDrainRetryDoesNotRepeatRetirement()
+{
+    DeviceClosePolicy policy;
+    policy.drain_attempts = 1u;
+    policy.retry_sleep_us = 0ull;
+
+    ContributorCloseHooks hooks;
+    hooks.retire_once = true;
+
+    BenchTreeContributor tree;
+    tree.name = "TreeA";
+    hooks.Add(&tree);
+
+    hooks.fail_drain_use_index = true;
+
+    DeviceCloseReport report;
+    if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Blocked,
+              "索引未排空必须 Blocked"))
+        return 632;
+    if(!Check(tree.retire_calls==1u,"第一次推进必须退休一次"))
+        return 633;
+    if(!Check(report.resources_retired && report.domains_closed,
+              "Blocked 必须如实报告已完成退休/清域"))
+        return 634;
+    if(!Check(hooks.destroy_dependents==0u && hooks.destroy_device==0u,
+              "Blocked 时不得拆除依赖或设备"))
+        return 634;
+
+    hooks.fail_drain_use_index = false;
+
+    if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Closed,
+              "排空成功后重试必须 Closed"))
+        return 635;
+    if(!Check(tree.retire_calls==1u,"重试不得重复退休同一贡献者"))
+        return 636;
+    if(!Check(hooks.destroy_dependents==1u && hooks.destroy_device==1u,
+              "整个流程依赖与设备各拆除一次"))
+        return 636;
 
     return 0;
 }
@@ -3916,6 +4000,7 @@ int main()
         { "abandon_scope",         ScenarioAbandonScope },
         { "proven_completed_serial", ScenarioProvenCompletedSerial },
         { "contributor_close",     ScenarioContributorCloseContract },
+        { "drain_retry_retirement", ScenarioDrainRetryDoesNotRepeatRetirement },
         { "fault_injection",       ScenarioFaultInjection },
         { "ring_teardown_verdict", ScenarioRingTeardownVerdict },
         { "record_audit",          ScenarioRecordAudit },

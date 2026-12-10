@@ -169,6 +169,16 @@ struct DeviceCloseReport
     uint32_t    use_index_leases       = 0;
     uint32_t    use_index_in_flight    = 0;
 
+    /* 已完成的阶段事实（由状态机与调用方跨重试保留）。
+     *
+     * `RetireResources` / `CloseDomains` 位于 `DrainUseIndex` 之前：一旦它们
+     * 成功，资源和域**已经**被处理。此时索引排空失败返回的 `Blocked` 表示
+     * 「不会再有进一步销毁」，而不是「本次调用零副作用」。这两个位让报告
+     * 如实说明重试不会重复退休，也避免把 Blocked 误读成「一切尚未开始」。 */
+    bool        resources_retired      = false;
+    bool        domains_closed         = false;
+    bool        dependents_destroyed   = false;
+
     AnsiString  reason;
 
     bool IsTerminalSuccess() const { return status==DeviceCloseStatus::Closed || status==DeviceCloseStatus::DeviceLostFinalized; }
@@ -219,7 +229,12 @@ public:
      *   实现必须填写 `io.use_index_leases` / `io.use_index_in_flight` 与原因。
      *
      * 与其它阶段不同，本阶段失败**不是** Error：外部持有者（命令单元）释放租约后
-     * 同一 `Close()` 可幂等重试，且失败路径没有产生任何不可逆副作用。
+     * 同一 `Close()` 可幂等重试。注意前序 `RetireResources` / `CloseDomains`
+     * 可能已经成功（见 `DeviceCloseReport::resources_retired`）：重试不会重复
+     * 退休，但 Blocked **不**等于本次调用零副作用。
+     *
+     * 设备丢失终态出口同样必须先调用本阶段：丢失只免除 GPU 静默，不免除 CPU
+     * 侧访问者的排空；未排空时终态出口返回 `Blocked` 并保留全部上下文。
      */
     virtual bool DrainUseIndex      (const DeviceClosePolicy &policy,DeviceCloseReport &io)=0;
 
@@ -227,6 +242,16 @@ public:
 
     /// 内部必须先通过 tracker 的可重试关闭闸，否则返回 false（§3.3-3）。
     virtual bool DestroyDevice      (DeviceCloseReport &io)=0;
+
+    /**
+     * 设备丢失终态出口的拆除：丢失设备不再可能完成任何在飞工作，因此允许
+     * 强制关闭 tracker（`vkDestroyDevice` 对丢失设备仍是合法调用）。
+     *
+     * 默认转调 `DestroyDevice()`，保持既有纯 CPU 替身无需改动；真实设备实现
+     * 覆盖为强制拆除。任何实现都**必须**先确认用途索引已排空 —— 这由状态机
+     * 在调用本方法之前完成，未排空时不会走到这里。
+     */
+    virtual bool DestroyDeviceOnLost(DeviceCloseReport &io) { return DestroyDevice(io); }
 
     virtual bool IsDeviceLost       () const=0;
 
@@ -373,6 +398,11 @@ RingTeardownVerdict EvaluateRingTeardown(uint32_t registered_rings,uint32_t tota
  *   * 其余返回 Error。
  * - `DrainUseIndex` 位于 DestroyDependents 之前：索引仍有访问者时**任何**
  *   依赖/tracker/VkDevice 都不会被拆除，因此 Blocked 之后重试仍是安全且完整的。
+ *   但它在 `RetireResources` / `CloseDomains` 之后，这两阶段可能已经成功：
+ *   Blocked 的含义是「不再有进一步销毁且重试不会重复退休」，不是「本次调用
+ *   零副作用」。报告用 `resources_retired` / `domains_closed` 如实标出。
+ * - 设备丢失终态出口同样先排空用途索引；CPU 侧访问者未退出时返回 Blocked
+ *   并保留全部上下文，绝不先拆依赖再发现索引不可销毁。
  * - DrainSubmitted 按 policy.drain_attempts 有限重试，每次重试前重新采样证据；
  *   耗尽仍不达标返回 Blocked（Quiesce 及之后的阶段一次都不会被调用）。
  * - 只有 blockage 与 resource_blockage 都不阻塞关闭时才会进入 Quiesce

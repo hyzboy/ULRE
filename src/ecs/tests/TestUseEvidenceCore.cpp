@@ -588,13 +588,22 @@ int main()
 
         source.Clear();
 
+        if (Check(ReadSourceFile(OS_TEXT("inc/hgl/vk/ResourceUseIndex.h"), source),
+                  "I8 ResourceUseIndex.h 必须可读"))
+        {
+            Check(source.Contains("GetMonotonicSec"),
+                  "I8 设备访问门预算必须使用单调时钟（控制块）");
+            Check(!source.Contains("GetTimeSec"),
+                  "I8 设备访问门预算不得使用系统墙钟");
+        }
+
+        source.Clear();
+
         if (Check(ReadSourceFile(OS_TEXT("src/Vulkan/VKDeviceAttribute.cpp"), source),
                   "I8 VKDeviceAttribute.cpp 必须可读"))
         {
-            Check(source.Contains("GetMonotonicSec"),
-                  "I8 设备访问门预算必须使用单调时钟");
             Check(!source.Contains("GetTimeSec"),
-                  "I8 设备访问门预算不得使用系统墙钟");
+                  "I8 设备属性不得自行改用系统墙钟");
         }
     }
 
