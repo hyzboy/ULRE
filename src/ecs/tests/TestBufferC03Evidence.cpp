@@ -1555,15 +1555,19 @@ namespace
         Check(f.slots.IsAlive(handle) && destroyed == 0, "C26 不得销毁载荷");
     }
 
-    // ── C27：发行与退休必须互斥（破坏性碰撞压力）────────────────────────────
+    // ── C27：发行/归还/退休在拥有者线程交替，跨线程只做只读询问 ──────────────
     //
-    // 「数到 0 份额 → 发行成功 → 销毁」会让消费者拿着一份指向已销毁载荷的份额。
-    // 判据用可观察事实：**任何一次成功发行，其身份在当时都必须仍存活**。该事实
-    // 与实现无关，不依赖内部计数。
+    // 定稿的份额线程契约（plan.md 第九轮审计 B）：
+    //   · 发行、归还、受理、泵动一律在**拥有者线程**；
+    //   · 跨线程只允许 `BufferLifecycleBook` 的**只读**询问。
     //
-    // 说明：这是**辅助**压力用例，不是本缺陷的证据来源。实测：在去掉互斥边界的旧
-    // 实现上也未命中（窗口只有数条指令），因此它不能证明已修复；权威证据是 C28 的
-    // 确定性同步点。这里保留它只为长期回归观察。
+    // 旧版本让工作线程直接调用 `AcquireBufferShare`（越出契约），并读一个从未被
+    // 析构写入的原子标志 —— 既不能证明互斥，又会与记录表删除竞争而崩溃。
+    // 现在把「发行 → 归还 → 受理 → 泵动」留在主线程交替执行，另起观察者线程只做
+    // 只读询问，压力落在真实路径：读取期间记录表被增删/扩容穿过。
+    //
+    // 判据：每次成功发行时身份必须仍存活且未被受理退休；受理后再发行必须失败；
+    // 每轮收敛后载荷恰好销毁一次；观察者确实执行过询问；收尾记录表清空。
     void TestShareIssuanceRaceWithRetirement()
     {
         C03Fixture f;
@@ -1571,117 +1575,126 @@ namespace
         if (!Check(f.Init(), "C27 夹具必须初始化成功"))
             return;
 
-        constexpr int kRounds = 12;
+        f.manager->SetQuiesceProvenForTesting(true);
+
+        constexpr int kRounds    = 12;
+        constexpr int kObservers = 2;
 
         int destroyed[kRounds] = {};
 
-        struct Sweep : public hgl::Thread
-        {
-            BufferManager  *manager = nullptr;
-            BufferSlotMap  *slots = nullptr;
+        // 已收敛的探针句柄：查不到 ⇒ 只读询问必须走完整张表，正是被并发删除
+        // 穿过的那条路径。
+        int probe_destroyed = 0;
+        const BufferHandle probe = f.Register(NewPayload(&probe_destroyed));
 
-            hgl::atom_int   acquired{0};
-            hgl::atom_int   acquired_after_death{0};
-            hgl::atom_uint64 published_low{0};
-            hgl::atom_uint64 published_high{0};
-            hgl::atom_int   round_destroyed{0};
+        if (!Check(probe.IsValid(), "C27 探针身份必须登记成功"))
+            return;
+
+        f.manager->ReleaseIBO(probe);
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        if (!Check(!f.slots.IsAlive(probe) && probe_destroyed == 1,
+                   "C27 探针身份必须先收敛，供并发询问使用"))
+            return;
+
+        struct Observer : public hgl::Thread
+        {
+            const BufferLifecycleBook *book = nullptr;
+            BufferHandle               probe;
+
+            hgl::atom_int queries{0};
 
             bool Execute() override
             {
-                const BufferHandle current =
-                    BufferHandle::FromRaw(published_low.load(), published_high.load());
+                book->CanAcquireShare(probe);
+                book->IsRegistered(probe);
+                book->PendingCount();
+                book->LiveCount();
+                book->RecordCount();
 
-                if (!current.IsValid())
-                    return !IsStopRequested();
-
-                ResourceHolderShare<BufferTag> share;
-
-                if (manager->AcquireBufferShare(current, share))
-                {
-                    acquired += 1;
-
-                    // 全部观察都用原子量：这是「成功发行的身份必须仍存活」的唯一
-                    // 无竞争证据，不读非线程安全的槽表。
-                    if (round_destroyed.load() != 0)
-                        acquired_after_death += 1;
-                }
-
-                share.Release();
+                queries += 1;
                 return !IsStopRequested();
             }
         };
 
-        Sweep sweep;
-        sweep.manager = f.manager;
-        sweep.slots   = &f.slots;
+        Observer observers[kObservers];
 
-        // 每轮一个「已销毁」原子标志；数组必须在整个用例期间存活。
-        hgl::atom_int round_flags[kRounds];
+        for (int i = 0; i < kObservers; ++i)
+        {
+            observers[i].book  = &f.book;
+            observers[i].probe = probe;
 
-        for (int i = 0; i < kRounds; ++i)
-            round_flags[i] = 0;
+            if (!Check(observers[i].Start(), "C27 观察者线程必须启动"))
+                return;
+        }
 
-        if (!Check(sweep.Start(), "C27 消费者线程必须启动"))
-            return;
-
-        f.manager->SetQuiesceProvenForTesting(true);
+        int acquired              = 0;
+        int issued_after_death    = 0;
+        int issued_while_retiring = 0;
+        int rounds_converged      = 0;
 
         for (int round = 0; round < kRounds; ++round)
         {
-            C03FakeBuffer *const payload = NewPayload(&destroyed[round]);
-            payload->destroy_atomic = &round_flags[round];
-
-            const BufferHandle handle = f.Register(payload);
+            const BufferHandle handle = f.Register(NewPayload(&destroyed[round]));
 
             if (!Check(handle.IsValid(), "C27 载荷必须登记成功"))
                 break;
 
-            // 原子发布：先清「本轮已销毁」标志，再发布句柄。消费者只读原子量。
-            sweep.round_destroyed = 0;
-            sweep.published_low   = handle.LowWord();
-            sweep.published_high  = handle.HighWord();
+            // 拥有者线程发行：此刻身份必须仍存活，销毁计数必须仍为 0。
+            ResourceHolderShare<BufferTag> share;
 
-            // 让消费者至少成功发行一次，避免整轮空跑。
-            const int before = sweep.acquired.load();
+            const bool granted = f.manager->AcquireBufferShare(handle, share);
 
-            for (int i = 0; i < 2000 && sweep.acquired.load() == before; ++i)
-                hgl::SleepSecond(0.0002);
+            if (!Check(granted, "C27 存活身份必须可以发行份额"))
+                break;
 
-            // 在消费者持续发行/归还的同一时刻受理退休并立即尝试收敛。
-            f.manager->ReleaseIBO(handle);
-            f.manager->PumpBufferRetirement(nullptr, nullptr);
+            ++acquired;
 
-            // 等到该身份确实收敛后进入下一轮。
-            for (int i = 0; i < 2000 && f.slots.IsAlive(handle); ++i)
+            if (!f.slots.IsAlive(handle) || destroyed[round] != 0)
+                ++issued_after_death;
+
+            // 归还 → 受理 → 泵动，全部在拥有者线程交替。
+            share.Release();
+
+            if (!Check(f.manager->ReleaseIBO(handle) != BufferReleaseStatus::Failed,
+                       "C27 退休请求必须被受理或已完成"))
+                break;
+
+            // 已受理退休的身份不得再发行新份额。
+            ResourceHolderShare<BufferTag> late_share;
+
+            if (f.manager->AcquireBufferShare(handle, late_share))
+                ++issued_while_retiring;
+
+            for (int spin = 0; spin < 2000 && f.slots.IsAlive(handle); ++spin)
             {
                 f.manager->PumpBufferRetirement(nullptr, nullptr);
                 hgl::SleepSecond(0.0002);
             }
+
+            if (!f.slots.IsAlive(handle) && destroyed[round] == 1)
+                ++rounds_converged;
         }
 
-        sweep.RequestStop();
+        for (int i = 0; i < kObservers; ++i)
+            observers[i].RequestStop();
 
-        // 消费者停止后再补一次收敛，确保没有身份被永久挂起。
-        sweep.published_low  = 0;
-        sweep.published_high = 0;
+        for (int i = 0; i < kObservers; ++i)
+        {
+            if (!Check(observers[i].Join(10.0), "C27 观察者线程必须在限时内结束"))
+                observers[i].StopAndJoin(10.0);
 
-        for (int i = 0; i < 2000 && sweep.IsRunning(); ++i)
-            hgl::SleepSecond(0.0002);
+            Check(observers[i].queries.load() > 0, "C27 观察者必须真的执行过询问");
+        }
 
-        if (!Check(sweep.Join(10.0), "C27 消费者线程必须在限时内结束"))
-            sweep.StopAndJoin(10.0);
-
-        Check(sweep.acquired_after_death.load() == 0,
-              "C27 成功发行时身份必须仍存活（发行与退休必须互斥）");
-        Check(sweep.acquired.load() > 0, "C27 消费者必须成功发行过份额");
-
-        int destroyed_total = 0;
-
-        for (int round = 0; round < kRounds; ++round)
-            destroyed_total += destroyed[round];
-
+        Check(issued_after_death == 0,
+              "C27 成功发行时身份必须仍存活且未销毁");
+        Check(issued_while_retiring == 0,
+              "C27 已受理退休的身份不得再发行份额");
+        Check(acquired > 0, "C27 必须至少成功发行过一次份额");
+        Check(rounds_converged == acquired,
+              "C27 每轮都必须收敛且载荷恰好销毁一次");
         Check(f.book.IsClean(), "C27 全部轮次收敛后生命周期簿不得残留记录");
-        Check(destroyed_total > 0, "C27 必须至少完成过一次销毁");
     }
 
     // ── C28：发行与退休必须共享一个线性化边界 ──────────────────────────────
