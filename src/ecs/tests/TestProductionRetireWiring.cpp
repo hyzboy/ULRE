@@ -202,36 +202,35 @@ namespace
         Check(full.PendingCount() == 0, "PW-1c5 Clear 清空全部列");
     }
 
-    // ── PW-2：生产端只在拒绝分支内 park，原返回值与日志不变 ──────────────────
+    // ── PW-2：Buffer 释放由不可丢的受理承接；其他资源类别仍走凭据 park ──────
     void TestProducerPark(const AnsiString &buffer_src, const AnsiString &program_src,
                           const AnsiString &texture_src, const AnsiString &table_hdr,
                           const AnsiString &book_hdr)
     {
-        const char *E_IBO = "BufferSlotMap::ReleaseResult BufferManager::ReleaseVAB(";
-        const char *E_VAB = "BufferSlotMap::ReleaseResult BufferManager::ReleaseDeviceBuffer(";
+        const char *E_IBO = "BufferReleaseStatus BufferManager::ReleaseVAB(";
+        const char *E_VAB = "BufferReleaseStatus BufferManager::ReleaseDeviceBuffer(";
         const char *E_DEV = "\n}//namespace";
+        const char *EXEC_BEGIN = "BufferLifecycleExecute BufferManager::ExecuteRetireThunk(";
+        const char *EXEC_END   = "BufferHandle BufferManager::CommitManagedRegistration(";
 
-        Check(SegmentContains(buffer_src, "BufferSlotMap::ReleaseResult BufferManager::ReleaseIBO(",
-                              E_IBO, "credential_retire_book->ParkIBO(handle);"),
-              "PW-2a1 ReleaseIBO 拒绝分支 park 句柄");
-        Check(SegmentContains(buffer_src, "BufferSlotMap::ReleaseResult BufferManager::ReleaseVAB(",
-                              E_VAB, "credential_retire_book->ParkVAB(handle);"),
-              "PW-2a2 ReleaseVAB 拒绝分支 park 句柄");
-        Check(SegmentContains(buffer_src, "BufferSlotMap::ReleaseResult BufferManager::ReleaseDeviceBuffer(",
-                              E_DEV, "credential_retire_book->ParkDeviceBuffer(handle);"),
-              "PW-2a3 ReleaseDeviceBuffer 拒绝分支 park 句柄");
+        Check(SegmentContains(buffer_src, "BufferReleaseStatus BufferManager::ReleaseIBO(",
+                              E_IBO, "RequestBufferRetirement("),
+              "PW-2a1 ReleaseIBO 必须把意图交给不可丢的统一受理");
+        Check(SegmentContains(buffer_src, "BufferReleaseStatus BufferManager::ReleaseVAB(",
+                              E_VAB, "RequestBufferRetirement("),
+              "PW-2a2 ReleaseVAB 必须把意图交给不可丢的统一受理");
+        Check(SegmentContains(buffer_src, "BufferReleaseStatus BufferManager::ReleaseDeviceBuffer(",
+                              E_DEV, "RequestBufferRetirement("),
+              "PW-2a3 ReleaseDeviceBuffer 必须把意图交给不可丢的统一受理");
 
-        // park 必须发生在拒绝日志/返回值**之前**，且不得改写它们。
-        Check(OrderedAfter(buffer_src, "credential_retire_book->ParkIBO(handle);",
-                           "GLogWarning(\"[BufferManager::ReleaseIBO] refused",
-                           "return BufferSlotMap::ReleaseResult::Failed;"),
-              "PW-2a4 park 早于拒绝日志与拒绝返回（返回值仍是 Failed）");
-        Check(SegmentContains(buffer_src, "BufferSlotMap::ReleaseResult BufferManager::ReleaseIBO(",
-                              E_IBO, "refused: device quiesce not proven; handle kept for retry."),
-              "PW-2a5 拒绝日志一字未改");
-        Check(SegmentContains(buffer_src, "BufferSlotMap::ReleaseResult BufferManager::ReleaseIBO(",
-                              E_IBO, "buffer_retire_ring->RetireQuiesced(handle, quiesce_proven, \"ibo-quiesced-release\");"),
-              "PW-2a6 静默已证明的正常路径一字未改");
+        Check(SegmentContains(buffer_src, EXEC_BEGIN, EXEC_END, "IsQuiesceProven()"),
+              "PW-2a4 免票据依据只能是设备级静默事实或当帧真实凭据");
+        Check(SegmentContains(buffer_src, EXEC_BEGIN, EXEC_END, "RetireQuiesced(handle, true"),
+              "PW-2a5 静默退休必须经唯一授权的退休环");
+        Check(!ContainsToken(buffer_src, "ParkIBO(")
+                  && !ContainsToken(buffer_src, "ParkVAB(")
+                  && !ContainsToken(buffer_src, "ParkDeviceBuffer("),
+              "PW-2a6 Buffer 释放不得再依赖可失败的临时 park（记录在发布前已建立）");
 
         Check(SegmentContains(program_src, "bool ShaderProgramManager::DestroyComputePipeline(",
                               "\n}", "credential_retire_book->ParkComputePipeline(handle)"),

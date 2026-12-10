@@ -1,4 +1,4 @@
-﻿#include<hgl/graph/module/BufferManager.h>
+#include<hgl/graph/module/BufferManager.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/log/Log.h>
 #include <cstdint>
@@ -23,7 +23,7 @@ VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *data,
     if (!vb)
         return nullptr;
 
-    const BufferHandle handle = CommitBufferRegistration(*buffer_slots, vb);
+    const BufferHandle handle = CommitManagedRegistration(vb);
 
     if (!handle.IsValid())
     {
@@ -48,7 +48,7 @@ VAB *BufferManager::CreateVAB(const ObjectNameBuilder &name, VkFormat format, ui
     if (!vb)
         return nullptr;
 
-    const BufferHandle handle = CommitBufferRegistration(*buffer_slots, vb);
+    const BufferHandle handle = CommitManagedRegistration(vb);
 
     if (!handle.IsValid())
     {
@@ -66,7 +66,7 @@ VAB *BufferManager::CreateVAB(const ObjectNameBuilder &name, VkFormat format, ui
                                                   if (!buffer_slots->ReserveSlotCapacityForRegistration()) return(nullptr);    \
                                                   DeviceBuffer *buf = device->Create##name(buf_name, size, data, BufferAllocPolicy::Auto, sharing_mode, BufferUpdateClass::Default, loc);   \
                                                   if (!buf) return(nullptr);    \
-                                                  const BufferHandle handle = CommitBufferRegistration(*buffer_slots, buf);    \
+                                                  const BufferHandle handle = CommitManagedRegistration(buf);    \
                                                   if (!handle.IsValid()) { delete buf; return(nullptr); }    \
                                                   device->TrackBuffer(buf, #name ":" + buf_name, loc);    \
                                                   return(buf);    \
@@ -101,7 +101,7 @@ BufferHandle BufferManager::CreateIBO(const ObjectNameBuilder &name, IndexType i
 
     // 登记事务（含把提交成功的句柄回填给载荷）统一走 CommitBufferRegistration ——
     // 工厂与测试用的是同一份代码，句柄身份与载荷身份不会各说各话。
-    const BufferHandle handle = CommitBufferRegistration(*buffer_slots, buf);
+    const BufferHandle handle = CommitManagedRegistration(buf);
 
     if (!handle.IsValid())
     {
@@ -157,61 +157,172 @@ BufferHandle BufferManager::HandleOfIBO(const IndexBuffer *buf) const
     return buffer_slots->FindHandle(buf);
 }
 
-BufferSlotMap::ReleaseResult BufferManager::ReleaseIBO(BufferHandle handle)
-{
-    if (!buffer_slots || !buffer_retire_ring)
-        return BufferSlotMap::ReleaseResult::Failed;
+// ── 统一退休准入：份额 / 依赖 / 证据各司其职 ────────────────────────────────
+//
+// 旧实现让六个专用入口各自判份额、通用 Release 与关闭路径绕过份额门，且在有份额
+// 时直接丢弃请求。现在所有入口只做两件事：把意图交给生命周期簿（受理即关闭新份额），
+// 然后由同一份执行器在「份额归零 + 依赖清零 + 证据可用」后退休。
 
-    if (HasLiveBufferShares(handle))
-    {
-        // 仍有人持份额：这不是「可以销毁」。拒绝且一字未改，也不 park ——
-        // 份额归还会给出后续真实事件，park 只会让簿里堆满暂时无法受理的请求。
-        GLogWarning("[BufferManager::ReleaseIBO] refused: live holder shares remain; handle kept.");
-        return BufferSlotMap::ReleaseResult::Failed;
-    }
+bool BufferManager::IsQuiesceProven()
+{
+    if (quiesce_override_active)
+        return quiesce_proven_for_testing;
 
     VulkanDevice *device = GetDevice();
-    const bool quiesce_proven = device && device->IsQuiesceProven();
+    return device && device->IsQuiesceProven();
+}
 
-    if (!quiesce_proven)
+uint32 BufferManager::LiveSharesThunk(void *owner, BufferHandle handle)
+{
+    const BufferManager *self = static_cast<const BufferManager *>(owner);
+    return (self && self->buffer_holders) ? self->buffer_holders->Count(handle) : 0;
+}
+
+BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHandle handle, void *)
+{
+    BufferManager *self = static_cast<BufferManager *>(owner);
+
+    if (!self || !self->buffer_retire_ring)
+        return BufferLifecycleExecute::Waiting;
+
+    // 簿已判过一次；这里再确认，避免「查询与执行之间」被同线程重入改动。
+    if (self->HasLiveBufferShares(handle))
+        return BufferLifecycleExecute::Waiting;
+
+    if (self->IsQuiesceProven())
     {
-        // 设备还在飞：此刻 delete 就是 GPU 使用中的资源被提前销毁。
-        // 拒绝且一字未改 —— 调用方保留句柄，等静默点重试（或改走 RetireIBO）。
-        // rh7-production-retire-wiring：拒绝之后不再无人接管 —— park 进凭据退休请求簿，
-        // 由 GraphicsContext 在真实提交成功的帧边界带 token 调 RetireIBO。
-        // 未挂簿 / 容量满时 park 失败，行为与接线前完全一致（仍只拒绝）。
-        if (credential_retire_book)
-            credential_retire_book->ParkIBO(handle);
+        switch (self->buffer_retire_ring->RetireQuiesced(handle, true, "buffer-lifecycle-quiesced"))
+        {
+            case BufferRetireRing::RetireResult::Retired:
+            case BufferRetireRing::RetireResult::RetiredPendingUses:
+                return BufferLifecycleExecute::Retired;
 
-        GLogWarning("[BufferManager::ReleaseIBO] refused: device quiesce not proven; handle kept for retry.");
-        return BufferSlotMap::ReleaseResult::Failed;
+            case BufferRetireRing::RetireResult::RejectedStale:
+                return BufferLifecycleExecute::Stale;
+
+            default:
+                return BufferLifecycleExecute::Waiting;
+        }
     }
 
-    const BufferRetireRing::RetireResult result =
-        buffer_retire_ring->RetireQuiesced(handle, quiesce_proven, "ibo-quiesced-release");
+    // 没有静默证明时只接受**当帧真实提交**的凭据；无效/缺失一律等待。
+    if (!self->has_pump_token)
+        return BufferLifecycleExecute::Waiting;
 
-    switch (result)
+    switch (self->buffer_retire_ring->RetireDetailed(handle, self->pump_token,
+                                                     "buffer-lifecycle-credential"))
     {
-        case BufferRetireRing::RetireResult::Retired:            return BufferSlotMap::ReleaseResult::Released;
-        case BufferRetireRing::RetireResult::RetiredPendingUses: return BufferSlotMap::ReleaseResult::DeferredUses;
-        default:                                                 return BufferSlotMap::ReleaseResult::Failed;
+        case BufferRetireRing::RetireResult::Retired:
+        case BufferRetireRing::RetireResult::RetiredPendingUses:
+            return BufferLifecycleExecute::Retired;
+
+        case BufferRetireRing::RetireResult::RejectedStale:
+            return BufferLifecycleExecute::Stale;
+
+        default:
+            return BufferLifecycleExecute::Waiting;
     }
+}
+
+BufferHandle BufferManager::CommitManagedRegistration(BufferOwner *payload)
+{
+    if (!buffer_slots || !buffer_lifecycle)
+        return BufferHandle();
+
+    // 先预留记录容量，再发布身份：受理退休时不再分配，析构失败也不会丢责任。
+    if (!buffer_lifecycle->Reserve())
+        return BufferHandle();
+
+    const BufferHandle handle = CommitBufferRegistration(*buffer_slots, payload);
+
+    if (!handle.IsValid())
+        return handle;
+
+    if (buffer_lifecycle->Register(handle) != BufferLifecycleAccept::Accepted)
+    {
+        // 记录未能建立 ⇒ 撤销刚提交的登记，调用方仍持有载荷并负责销毁。
+        BufferOwner *handed = nullptr;
+        buffer_slots->ReleaseSlotGuaranteed(handle, handed);
+        return BufferHandle();
+    }
+
+    return handle;
+}
+
+BufferReleaseStatus BufferManager::LegacyRelease(BufferHandle handle, const char *reason)
+{
+    if (!buffer_retire_ring || HasLiveBufferShares(handle) || !IsQuiesceProven())
+        return BufferReleaseStatus::Failed;
+
+    switch (buffer_retire_ring->RetireQuiesced(handle, true, reason))
+    {
+        case BufferRetireRing::RetireResult::Retired:
+        case BufferRetireRing::RetireResult::RetiredPendingUses:
+        case BufferRetireRing::RetireResult::RejectedStale:   // 身份已死 = 责任已结束
+            return BufferReleaseStatus::Released;
+
+        default:
+            return BufferReleaseStatus::Failed;
+    }
+}
+
+BufferReleaseStatus BufferManager::RequestBufferRetirement(BufferHandle handle,
+                                                          BufferKind expected_kind,
+                                                          const char *reason)
+{
+    if (!buffer_slots || !buffer_retire_ring || !handle.IsValid())
+        return BufferReleaseStatus::Failed;
+
+    if (!buffer_slots->IsAlive(handle))
+        return BufferReleaseStatus::Released;   // 幂等：身份已失效，责任已结束
+
+    // 错类型不得按别的家族退休（否则下游 static_cast 是类型混淆）。
+    BufferOwner *const payload = buffer_slots->PeekForDiagnostics(handle);
+
+    if (!payload)
+        return BufferReleaseStatus::Failed;
+
+    if (expected_kind != BufferKind::Unknown && payload->GetBufferKind() != expected_kind)
+        return BufferReleaseStatus::Failed;
+
+    // 未登记（外部直连槽表/旧路径）保持接线前的静默门控语义。
+    if (!buffer_lifecycle || !buffer_lifecycle->IsRegistered(handle))
+        return LegacyRelease(handle, reason);
+
+    const BufferLifecycleAccept accept = buffer_lifecycle->RequestRetirement(handle, this);
+
+    if (accept != BufferLifecycleAccept::Accepted &&
+        accept != BufferLifecycleAccept::AlreadyAccepted)
+    {
+        GLogError("[BufferManager] retirement intent rejected: status=%s",
+                  GetBufferLifecycleAcceptName(accept));
+        return BufferReleaseStatus::Failed;
+    }
+
+    // 受理后立即尝试一轮：份额已归零且设备已静默时当轮就能移交退休环；
+    // 否则保持 Accepted，由帧边界/关闭泵继续推进。
+    PumpBufferRetirement(nullptr, nullptr);
+
+    if (!buffer_slots->IsAlive(handle))
+        return BufferReleaseStatus::Released;
+
+    return BufferReleaseStatus::Accepted;
+}
+
+BufferReleaseStatus BufferManager::ReleaseIBO(BufferHandle handle)
+{
+    return RequestBufferRetirement(handle, BufferKind::Index, "ibo-release");
 }
 
 BufferRetireRing::RetireResult BufferManager::RetireIBO(BufferHandle handle,
                                                         const GpuSubmissionToken &token,
                                                         const char *reason)
 {
-    if (!buffer_retire_ring)
-        return BufferRetireRing::RetireResult::RejectedQueue;
-
-    if (HasLiveBufferShares(handle))
-        return BufferRetireRing::RetireResult::RejectedDependents;
-
-    return buffer_retire_ring->RetireDetailed(handle, token, reason);
+    return RetireWithCredential(handle, BufferKind::Index, token, reason);
 }
 
-uint32 BufferManager::PumpIBORetirement(const SubmissionCompletionOracle *oracle)
+uint32 BufferManager::PumpBufferRetirement(const GpuSubmissionToken *token,
+                                           const SubmissionCompletionOracle *oracle)
 {
     if (!buffer_retire_ring)
         return 0;
@@ -221,9 +332,92 @@ uint32 BufferManager::PumpIBORetirement(const SubmissionCompletionOracle *oracle
     if (buffer_holders)
         buffer_holders->ReapStalePendingReturns();
 
+    if (buffer_lifecycle && buffer_lifecycle->IsBound())
+    {
+        const GpuSubmissionToken saved_token = pump_token;
+        const bool saved_has_token = has_pump_token;
+
+        pump_token     = token ? *token : GpuSubmissionToken();
+        has_pump_token = token && token->IsValid();
+
+        BufferLifecycleDriver driver;
+        driver.owner       = this;
+        driver.live_shares = &LiveSharesThunk;
+        driver.execute     = &ExecuteRetireThunk;
+
+        last_lifecycle_report = buffer_lifecycle->Pump(driver);
+
+        pump_token     = saved_token;
+        has_pump_token = saved_has_token;
+
+        // 没有退休意图的最后归还只留下 pending_return 占位：撤销它，否则这个
+        // 仍存活、可复用的身份再也拿不到新份额。
+        if (buffer_holders)
+        {
+            buffer_lifecycle->Visit([this](BufferHandle handle, const bool closing)
+            {
+                if (!closing && buffer_holders->HasPendingReturn(handle))
+                    buffer_holders->WithdrawPendingReturn(handle);
+            });
+        }
+    }
+
     const int released = buffer_retire_ring->Pump(oracle);
 
     return released > 0 ? static_cast<uint32>(released) : 0;
+}
+
+BufferRetireRing::RetireResult BufferManager::RetireWithCredential(BufferHandle handle,
+                                                                   BufferKind expected_kind,
+                                                                   const GpuSubmissionToken &token,
+                                                                   const char *reason)
+{
+    if (!buffer_retire_ring)
+        return BufferRetireRing::RetireResult::RejectedQueue;
+
+    // 未登记/未接入：保持旧的直接退休语义（仍由环的借用与凭据裁决）。
+    if (!buffer_lifecycle || !buffer_lifecycle->IsRegistered(handle))
+        return buffer_retire_ring->RetireDetailed(handle, token, reason);
+
+    if (buffer_slots && buffer_slots->IsAlive(handle))
+    {
+        BufferOwner *const payload = buffer_slots->PeekForDiagnostics(handle);
+
+        if (!payload || (expected_kind != BufferKind::Unknown &&
+                         payload->GetBufferKind() != expected_kind))
+            return BufferRetireRing::RetireResult::RejectedStale;
+    }
+
+    const BufferLifecycleAccept accept = buffer_lifecycle->RequestRetirement(handle, this);
+
+    if (accept != BufferLifecycleAccept::Accepted &&
+        accept != BufferLifecycleAccept::AlreadyAccepted)
+        return BufferRetireRing::RetireResult::RejectedStale;
+
+    const GpuSubmissionToken saved_token = pump_token;
+    const bool saved_has_token = has_pump_token;
+
+    pump_token     = token;
+    has_pump_token = token.IsValid();
+
+    BufferLifecycleDriver driver;
+    driver.owner       = this;
+    driver.live_shares = &LiveSharesThunk;
+    driver.execute     = &ExecuteRetireThunk;
+
+    last_lifecycle_report = buffer_lifecycle->Pump(driver);
+
+    pump_token     = saved_token;
+    has_pump_token = saved_has_token;
+
+    if (buffer_slots && !buffer_slots->IsAlive(handle))
+        return BufferRetireRing::RetireResult::Retired;
+
+    if (last_lifecycle_report.waiting_shares != 0 ||
+        last_lifecycle_report.waiting_dependencies != 0)
+        return BufferRetireRing::RetireResult::RejectedDependents;
+
+    return BufferRetireRing::RetireResult::RejectedQueue;
 }
 
 uint32 BufferManager::PendingIBORetirementCount() const
@@ -249,8 +443,23 @@ BufferRetireRing::Stats BufferManager::GetIBORetireStats() const
 
 bool BufferManager::AcquireBufferShare(BufferHandle handle, ResourceHolderShare<BufferTag> &out_share)
 {
-    if (!buffer_holders || !handle.IsValid())
+    if (!buffer_holders || !buffer_lifecycle || !handle.IsValid())
         return false;
+
+    // 管理侧权威是唯一准入：未登记 / 已受理退休 / 域不匹配一律拒绝。
+    if (!buffer_lifecycle->CanAcquireShare(handle))
+        return false;
+
+    // 上一次「最后一份归还」可能留下一个没有退休意图的占位；它只表示
+    // 「已全部归还」，不表示这个身份要退休。撤销后重新发行，避免一个仍存活、
+    // 可复用的缓冲永久无法再取得份额。
+    if (buffer_holders->HasPendingReturn(handle))
+    {
+        if (buffer_lifecycle->IsRetireRequested(handle))
+            return false;
+
+        buffer_holders->WithdrawPendingReturn(handle);
+    }
 
     return buffer_holders->Acquire(handle, out_share) == HolderAcquireStatus::Ok;
 }
@@ -278,52 +487,16 @@ BufferBorrow BufferManager::BorrowVAB(BufferHandle handle)
     return borrow;
 }
 
-BufferSlotMap::ReleaseResult BufferManager::ReleaseVAB(BufferHandle handle)
+BufferReleaseStatus BufferManager::ReleaseVAB(BufferHandle handle)
 {
-    if (!buffer_slots || !buffer_retire_ring)
-        return BufferSlotMap::ReleaseResult::Failed;
-
-    if (HasLiveBufferShares(handle))
-    {
-        GLogWarning("[BufferManager::ReleaseVAB] refused: live holder shares remain; handle kept.");
-        return BufferSlotMap::ReleaseResult::Failed;
-    }
-
-    VulkanDevice *device = GetDevice();
-    const bool quiesce_proven = device && device->IsQuiesceProven();
-
-    if (!quiesce_proven)
-    {
-        // 同 ReleaseIBO：拒绝分支内 park，返回值与日志不变。
-        if (credential_retire_book)
-            credential_retire_book->ParkVAB(handle);
-
-        GLogWarning("[BufferManager::ReleaseVAB] refused: device quiesce not proven; handle kept for retry.");
-        return BufferSlotMap::ReleaseResult::Failed;
-    }
-
-    const BufferRetireRing::RetireResult result =
-        buffer_retire_ring->RetireQuiesced(handle, quiesce_proven, "vab-quiesced-release");
-
-    switch (result)
-    {
-        case BufferRetireRing::RetireResult::Retired:            return BufferSlotMap::ReleaseResult::Released;
-        case BufferRetireRing::RetireResult::RetiredPendingUses: return BufferSlotMap::ReleaseResult::DeferredUses;
-        default:                                                 return BufferSlotMap::ReleaseResult::Failed;
-    }
+    return RequestBufferRetirement(handle, BufferKind::VertexAttrib, "vab-release");
 }
 
 BufferRetireRing::RetireResult BufferManager::RetireVAB(BufferHandle handle,
                                                         const GpuSubmissionToken &token,
                                                         const char *reason)
 {
-    if (!buffer_retire_ring)
-        return BufferRetireRing::RetireResult::RejectedQueue;
-
-    if (HasLiveBufferShares(handle))
-        return BufferRetireRing::RetireResult::RejectedDependents;
-
-    return buffer_retire_ring->RetireDetailed(handle, token, reason);
+    return RetireWithCredential(handle, BufferKind::VertexAttrib, token, reason);
 }
 
 // ── DeviceBuffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同一张表和同一个退休环）──
@@ -344,52 +517,16 @@ BufferBorrow BufferManager::BorrowDeviceBuffer(BufferHandle handle)
     return borrow;
 }
 
-BufferSlotMap::ReleaseResult BufferManager::ReleaseDeviceBuffer(BufferHandle handle)
+BufferReleaseStatus BufferManager::ReleaseDeviceBuffer(BufferHandle handle)
 {
-    if (!buffer_slots || !buffer_retire_ring)
-        return BufferSlotMap::ReleaseResult::Failed;
-
-    if (HasLiveBufferShares(handle))
-    {
-        GLogWarning("[BufferManager::ReleaseDeviceBuffer] refused: live holder shares remain; handle kept.");
-        return BufferSlotMap::ReleaseResult::Failed;
-    }
-
-    VulkanDevice *device = GetDevice();
-    const bool quiesce_proven = device && device->IsQuiesceProven();
-
-    if (!quiesce_proven)
-    {
-        // 同 ReleaseIBO：拒绝分支内 park，返回值与日志不变。
-        if (credential_retire_book)
-            credential_retire_book->ParkDeviceBuffer(handle);
-
-        GLogWarning("[BufferManager::ReleaseDeviceBuffer] refused: device quiesce not proven; handle kept for retry.");
-        return BufferSlotMap::ReleaseResult::Failed;
-    }
-
-    const BufferRetireRing::RetireResult result =
-        buffer_retire_ring->RetireQuiesced(handle, quiesce_proven, "device-buffer-quiesced-release");
-
-    switch (result)
-    {
-        case BufferRetireRing::RetireResult::Retired:            return BufferSlotMap::ReleaseResult::Released;
-        case BufferRetireRing::RetireResult::RetiredPendingUses: return BufferSlotMap::ReleaseResult::DeferredUses;
-        default:                                                 return BufferSlotMap::ReleaseResult::Failed;
-    }
+    return RequestBufferRetirement(handle, BufferKind::Device, "device-buffer-release");
 }
 
 BufferRetireRing::RetireResult BufferManager::RetireDeviceBuffer(BufferHandle handle,
                                                                  const GpuSubmissionToken &token,
                                                                  const char *reason)
 {
-    if (!buffer_retire_ring)
-        return BufferRetireRing::RetireResult::RejectedQueue;
-
-    if (HasLiveBufferShares(handle))
-        return BufferRetireRing::RetireResult::RejectedDependents;
-
-    return buffer_retire_ring->RetireDetailed(handle, token, reason);
+    return RetireWithCredential(handle, BufferKind::Device, token, reason);
 }
 
 // ── Device 家族门控访问面 ─────────────────────────────────────────────────────
@@ -527,7 +664,7 @@ BufferHandle BufferManager::CreateDeviceBuffer(const ObjectNameBuilder &name,
     if (!buf)
         return BufferHandle();
 
-    const BufferHandle handle = CommitBufferRegistration(*buffer_slots, buf);
+    const BufferHandle handle = CommitManagedRegistration(buf);
     if (!handle.IsValid())
     {
         delete buf;
@@ -546,53 +683,34 @@ BufferHandle BufferManager::RegisterDeviceBuffer(BufferOwner *buf)
     if (!buffer_slots->ReserveSlotCapacityForRegistration())
         return BufferHandle();
 
-    return CommitBufferRegistration(*buffer_slots, buf);
+    return CommitManagedRegistration(buf);
 }
 
-// ── 通用 Release：有句柄走静默门控，无句柄拒绝（所有 BM 创建的缓冲均已登记）──
+// ── 通用 Release：与专用入口共用同一条权威链 ─────────────────────────────────
+//
+// 旧实现静默时直接 RetireQuiesced、未静默时只 park 不判份额，于是通用入口能绕过
+// 份额门、并在 park 失败时丢掉唯一责任。现在所有入口只做「受理意图 + 统一泵动」。
 
-void BufferManager::Release(BufferOwner *buf)
+BufferReleaseStatus BufferManager::Release(BufferOwner *buf)
 {
     if (!buf)
-        return;
+        return BufferReleaseStatus::Failed;
 
-    const BufferHandle h = buf->GetHandle();
+    const BufferHandle handle = buf->GetHandle();
 
-    if (h.IsValid() && buffer_slots && buffer_retire_ring)
+    if (!handle.IsValid())
     {
-        VulkanDevice *device = GetDevice();
-        const bool quiesce_proven = device && device->IsQuiesceProven();
-
-        if (quiesce_proven)
-        {
-            buffer_retire_ring->RetireQuiesced(h, true, "buffer-quiesced-release");
-        }
-        else
-        {
-            // 与 ReleaseIBO/ReleaseVAB/ReleaseDeviceBuffer 同规格：拒绝之后必须有人接管。
-            // 通用入口此前只告警不 park —— 几何在飞退休时 `~GeometryData` 走的就是这里，
-            // 那些 VAB 句柄于是再没有第二个退休入口，一路活到 vkDestroyDevice（VUID-05137）。
-            // 句柄位布局里没有子类字段，故按载荷判别位分列 park，不做类型擦除。
-            // 未挂簿时行为与接线前完全一致（仍只拒绝，绝不裸销毁）。
-            if (credential_retire_book)
-            {
-                switch (buf->GetBufferKind())
-                {
-                    case BufferKind::Index:        credential_retire_book->ParkIBO(h);          break;
-                    case BufferKind::VertexAttrib: credential_retire_book->ParkVAB(h);          break;
-                    case BufferKind::Device:
-                    case BufferKind::Indirect:     credential_retire_book->ParkDeviceBuffer(h); break;
-                    default: break;   // Unknown：未纳入句柄表所有权语义，保持原行为
-                }
-            }
-
-            GLogWarning("[BufferManager::Release] device quiesce not proven; buffer kept in handle map for later pump.");
-        }
+        GLogError(u8"[BufferManager::Release] 载荷没有托管句柄，拒绝释放；责任仍在调用方");
+        return BufferReleaseStatus::Failed;
     }
-    else
-    {
-        GLogWarning("[BufferManager::Release] buffer has no valid handle; not managed by this module.");
-    }
+
+    const BufferReleaseStatus status =
+        RequestBufferRetirement(handle, buf->GetBufferKind(), "buffer-release");
+
+    if (status == BufferReleaseStatus::Failed)
+        GLogError(u8"[BufferManager::Release] 释放请求未被受理，句柄仍由调用方承担");
+
+    return status;
 }
 
 }//namespace hgl::graph

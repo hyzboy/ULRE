@@ -10,12 +10,35 @@
 #include <hgl/graph/mesh/Primitive.h>
 #include <hgl/graph/mesh/GeometryDataBuffer.h>
 #include <hgl/vk/buffer/IndexBuffer.h>
+#include <hgl/vk/buffer/BufferOwner.h>
+#include <hgl/vk/VertexBufferAllocator.h>
+#include <hgl/vk/DeferredRetirementQueue.h>
+#include <hgl/vk/ResourceRetirementRing.h>
+#include <hgl/graph/core/BufferLifecycleBook.h>
+#include <hgl/graph/module/BufferManager.h>
 #include <hgl/core/ResourceHandle.h>
+#include <hgl/core/ResourceHolderRights.h>
+#include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
 using namespace hgl;
 using namespace hgl::graph;
+
+namespace hgl::graph
+{
+    /// 测试访问器：只用于构造/析构模块并走生产的「发布前登记」事务。
+    struct BufferManagerTestAccess
+    {
+        static BufferManager *Create(GraphicsContext *gc) { return new BufferManager(gc); }
+        static void Destroy(BufferManager *manager) { delete manager; }
+
+        static BufferHandle RegisterManaged(BufferManager *manager, BufferOwner *payload)
+        {
+            return manager->CommitManagedRegistration(payload);
+        }
+    };
+}
 
 namespace
 {
@@ -110,6 +133,350 @@ namespace
         Check(!(p1 == p3), "R1 两个非托管异址缓冲不得相等");
         Check((p1 <=> p3) != 0, "R1 两个非托管异址缓冲全序必须为不等");
     }
+
+    // ── 生命周期行为夹具（纯 CPU，生产槽表/份额/退休环/生命周期簿）──────────
+    struct LifecycleFakeBuffer : BufferOwner
+    {
+        int *destroy_counter = nullptr;
+
+        LifecycleFakeBuffer(const BufferKind kind, int *counter)
+            : destroy_counter(counter)
+        {
+            buffer_kind = kind;
+        }
+
+        ~LifecycleFakeBuffer() override
+        {
+            if (destroy_counter)
+                ++*destroy_counter;
+        }
+    };
+
+    struct LifecycleFixture
+    {
+        BufferSlotMap               slots;
+        DeferredRetirementQueue     retirement_queue;
+        BufferRetireRing            ring;
+        ResourceHolderRegistry<BufferTag> holders;
+        ResourceDependencyGraph     graph;
+        BufferLifecycleBook         book;
+        BufferManager              *manager = nullptr;
+
+        uint64 domain = 0;
+
+        LifecycleFixture()
+            : ring(slots, retirement_queue, false)
+        {
+        }
+
+        ~LifecycleFixture()
+        {
+            if (manager)
+                BufferManagerTestAccess::Destroy(manager);
+        }
+
+        bool Init()
+        {
+            domain = GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::Buffer));
+
+            if (domain == 0 || !slots.BindDomain(domain))
+                return false;
+
+            if (!book.Bind(graph, domain))
+                return false;
+
+            manager = BufferManagerTestAccess::Create(nullptr);
+
+            if (!manager)
+                return false;
+
+            manager->SetBufferSlots(&slots);
+            manager->SetBufferRetireRing(&ring);
+            manager->SetBufferHolders(&holders);
+            manager->SetBufferLifecycle(&book);
+            return true;
+        }
+
+        BufferHandle Register(BufferOwner *payload)
+        {
+            return BufferManagerTestAccess::RegisterManaged(manager, payload);
+        }
+    };
+
+    // ── R2：请求受理后不随调用者消失；份额门对所有入口一致 ─────────────────
+    void TestRetirementIntentSurvives()
+    {
+        LifecycleFixture f;
+
+        if (!Check(f.Init(), "R2 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+
+        LifecycleFakeBuffer *const payload =
+            new LifecycleFakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        Check(handle.IsValid() && f.book.IsRegistered(handle),
+              "R2 发布前必须建立生命周期记录");
+        Check(f.slots.IsAlive(handle), "R2 登记后身份必须存活");
+
+        ResourceHolderShare<BufferTag> first, second;
+
+        Check(f.manager->AcquireBufferShare(handle, first),
+              "R2 第一个消费者必须能取得份额");
+        Check(f.manager->AcquireBufferShare(handle, second),
+              "R2 第二个消费者必须能独立取得份额");
+
+        // 仍有份额时请求释放：必须**受理**（而不是丢弃），身份不得立即失效。
+        Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Accepted,
+              "R2 仍有份额时释放必须被受理为 Accepted");
+        Check(f.book.IsRetireRequested(handle), "R2 受理后必须关闭新份额准入");
+        Check(f.slots.IsAlive(handle), "R2 受理不等于身份失效");
+        Check(destroyed == 0, "R2 受理绝不销毁载荷");
+
+        ResourceHolderShare<BufferTag> late;
+
+        Check((f.manager->AcquireBufferShare(handle, late) == false),
+              "R2 受理后新消费者必须被拒绝");
+        Check(!f.book.IsRetireRequested(late.GetHandle()),
+              "R2 被拒的发行不得产生任何记录");
+
+        // 消费一份：仍不足以免除责任。
+        Check(first.Release() == HolderReleaseStatus::Released,
+              "R2 非最后一份归还只归还自己的份额");
+
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(f.slots.IsAlive(handle), "R2 仍有份额时泵动不得失效身份");
+        Check(destroyed == 0, "R2 仍有份额时不得销毁");
+        Check(f.book.PendingCount() == 1u, "R2 责任必须留在生命周期簿内");
+
+        // 最后一份归还；未证明静默且无凭据 ⇒ 只能等待，绝不销毁。
+        Check(second.Release() == HolderReleaseStatus::ReleasedLast,
+              "R2 最后一份归还必须报告 ReleasedLast");
+
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "R2 无静默/无凭据时执行器必须保留责任");
+        Check(f.book.PendingCount() == 1u, "R2 证据不足时记录不得丢失");
+
+        // 设备级静默已证明 ⇒ 当轮收敛，且恰好销毁一次。
+        f.manager->SetQuiesceProvenForTesting(true);
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(!f.slots.IsAlive(handle), "R2 证据到齐后身份必须失效");
+        Check(destroyed == 1, "R2 证据到齐后必须恰好销毁一次");
+        Check(f.book.IsClean(), "R2 收敛后生命周期簿不得残留记录");
+
+        // 幂等：重复释放不得再销毁。
+        Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Released,
+              "R2 已失效身份的重复释放是幂等成功");
+        Check(destroyed == 1, "R2 重复释放不得二次销毁");
+    }
+
+    // ── R3：最后一份归还≠退休；没有请求时必须允许再次发行 ──────────────────
+    void TestLastReturnDoesNotRetire()
+    {
+        LifecycleFixture f;
+
+        if (!Check(f.Init(), "R3 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        LifecycleFakeBuffer *const payload =
+            new LifecycleFakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        {
+            ResourceHolderShare<BufferTag> share;
+            Check(f.manager->AcquireBufferShare(handle, share),
+                  "R3 初始消费者必须取得份额");
+        }
+
+        // 通用归还（无退休请求）只留下 pending_return 占位。
+        Check(f.holders.HasPendingReturn(handle),
+              "R3 最后一份归还必须留下待交接占位");
+        Check(!f.book.IsRetireRequested(handle),
+              "R3 仅归还份额不得自动产生退休意图");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "R3 仅归还份额绝不销毁");
+
+        // 仍存活、可复用 ⇒ 必须能重新取得份额，而不是被占位永久挡住。
+        ResourceHolderShare<BufferTag> again;
+
+        Check(f.manager->AcquireBufferShare(handle, again),
+              "R3 没有退休意图时最后归还不得阻止再次发行");
+        Check(!f.holders.HasPendingReturn(handle),
+              "R3 再次发行必须撤销无效的待交接占位");
+
+        // 真正请求退休后，才允许在证据到齐时收敛。
+        again.Release();
+        Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Accepted,
+              "R3 显式退休请求必须被受理");
+
+        f.manager->SetQuiesceProvenForTesting(true);
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(destroyed == 1 && !f.slots.IsAlive(handle),
+              "R3 已请求退休的身份必须最终收敛且恰好销毁一次");
+    }
+
+    // ── R4：通用入口同样受份额与类型门约束 ─────────────────────────────────
+    void TestUnifiedEntryGates()
+    {
+        LifecycleFixture f;
+
+        if (!Check(f.Init(), "R4 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        LifecycleFakeBuffer *const payload =
+            new LifecycleFakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        ResourceHolderShare<BufferTag> share;
+        Check(f.manager->AcquireBufferShare(handle, share),
+              "R4 取得份额");
+
+        // 通用入口不再绕过份额门：受理意图，但不得当轮销毁。
+        Check(f.manager->Release(payload) == BufferReleaseStatus::Accepted,
+              "R4 通用 Release 必须同样受理意图");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "R4 通用 Release 不得绕过份额门");
+
+        // 错类型入口拒绝，且一字未改。
+        Check(f.manager->ReleaseVAB(handle) == BufferReleaseStatus::Failed,
+              "R4 IBO 句柄不得从 VAB 入口退休");
+        Check(f.manager->ReleaseDeviceBuffer(handle) == BufferReleaseStatus::Failed,
+              "R4 IBO 句柄不得从 Device 入口退休");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "R4 错类型拒绝必须一字未改");
+
+        // 没有托管句柄的载荷必须拒绝，而不是假装受理。
+        LifecycleFakeBuffer orphan(BufferKind::Index, &destroyed);
+        Check(f.manager->Release(&orphan) == BufferReleaseStatus::Failed,
+              "R4 未托管载荷的释放必须拒绝");
+
+        share.Release();
+        f.manager->SetQuiesceProvenForTesting(true);
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(destroyed == 1, "R4 证据到齐后必须恰好销毁一次");
+    }
+
+    // ── R5：依赖者未解除时不得退休；解除后自动收敛 ──────────────────────────
+    void TestDependencyBlocks()
+    {
+        LifecycleFixture f;
+
+        if (!Check(f.Init(), "R5 夹具必须初始化成功"))
+            return;
+
+        int target_destroyed = 0;
+        int dependent_destroyed = 0;
+
+        LifecycleFakeBuffer *const target =
+            new LifecycleFakeBuffer(BufferKind::Index, &target_destroyed);
+        LifecycleFakeBuffer *const dependent =
+            new LifecycleFakeBuffer(BufferKind::Index, &dependent_destroyed);
+
+        const BufferHandle target_handle    = f.Register(target);
+        const BufferHandle dependent_handle = f.Register(dependent);
+
+        Check(f.graph.Add(ResourceRef::Of(dependent_handle), ResourceRef::Of(target_handle),
+                          "lifecycle-repair-test"),
+              "R5 依赖边必须登记成功");
+
+        Check(f.manager->ReleaseIBO(target_handle) == BufferReleaseStatus::Accepted,
+              "R5 有依赖者时仍必须受理退休意图");
+
+        f.manager->SetQuiesceProvenForTesting(true);
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(f.slots.IsAlive(target_handle) && target_destroyed == 0,
+              "R5 依赖未解除时不得失效/销毁");
+
+        Check(f.graph.Remove(ResourceRef::Of(dependent_handle), ResourceRef::Of(target_handle)),
+              "R5 依赖边必须可撤销");
+
+        // 依赖者的身份本身仍存活；仅解除边即可让目标收敛。
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(!f.slots.IsAlive(target_handle) && target_destroyed == 1,
+              "R5 依赖解除后目标必须收敛且恰好销毁一次");
+
+        Check(f.manager->ReleaseIBO(dependent_handle) == BufferReleaseStatus::Released,
+              "R5 依赖者自身可独立退休");
+        Check(dependent_destroyed == 1, "R5 依赖者必须恰好销毁一次");
+        Check(f.book.IsClean(), "R5 全部收敛后不得残留记录");
+    }
+
+    // ── R6：关闭期不得提前失效仍有份额的身份；归还后收敛 ────────────────────
+    void TestCloseKeepsLiveShares()
+    {
+        LifecycleFixture f;
+
+        if (!Check(f.Init(), "R6 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        LifecycleFakeBuffer *const payload =
+            new LifecycleFakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        ResourceHolderShare<BufferTag> share;
+        Check(f.manager->AcquireBufferShare(handle, share),
+              "R6 取得份额");
+
+        f.manager->SetQuiesceProvenForTesting(true);
+        f.book.BeginClose();
+
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "R6 关闭中仍有消费者时不得失效/销毁");
+        Check(f.book.PendingCount() == 1u, "R6 关闭阻塞必须保留责任");
+
+        share.Release();
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(!f.slots.IsAlive(handle) && destroyed == 1,
+              "R6 消费者归还后关闭必须收敛");
+        Check(f.book.IsClean(), "R6 收敛后不得残留记录");
+    }
+
+    // ── R7：未登记的旧路径保持 fail-closed，不冒充已受理 ────────────────────
+    void TestUnregisteredLegacyGate()
+    {
+        LifecycleFixture f;
+
+        if (!Check(f.Init(), "R7 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        LifecycleFakeBuffer *const payload =
+            new LifecycleFakeBuffer(BufferKind::Index, &destroyed);
+
+        // 绕过生命周期簿直接登记（模拟旧路径/外部直连槽表）。
+        const BufferHandle handle = CommitBufferRegistration(f.slots, payload);
+
+        Check(handle.IsValid() && !f.book.IsRegistered(handle),
+              "R7 前置：旧路径身份不在生命周期簿内");
+
+        Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Failed,
+              "R7 未证明静默时旧路径必须拒绝且不接管");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "R7 拒绝后必须一字未改");
+
+        f.manager->SetQuiesceProvenForTesting(true);
+
+        Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Released,
+              "R7 静默已证明时旧路径可按既有语义释放");
+        Check(destroyed == 1, "R7 旧路径释放必须恰好销毁一次");
+    }
 }//namespace
 
 int main()
@@ -117,6 +484,12 @@ int main()
     hgl::logger::InitLogger(OS_TEXT("TestBufferLifecycleRepair"));
 
     TestIBOComparisonIdentity();
+    TestRetirementIntentSurvives();
+    TestLastReturnDoesNotRetire();
+    TestUnifiedEntryGates();
+    TestDependencyBlocks();
+    TestCloseKeepsLiveShares();
+    TestUnregisteredLegacyGate();
 
     if (g_failed != 0)
     {
@@ -128,3 +501,4 @@ int main()
     GLogInfo(u8"=== TestBufferLifecycleRepair: %d 项全部通过 ===", g_passed);
     return 0;
 }
+

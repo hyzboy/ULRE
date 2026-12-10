@@ -269,7 +269,12 @@ namespace
             for(VAB *&vab:vab_list)
             {
                 if(vab && buffer_manager)
-                    buffer_manager->Release(vab);
+                {
+                    // 析构是最后一次请求：`Failed` 表示责任仍在调用方，必须显式
+                    // 记录，不能假装已释放。
+                    if(buffer_manager->Release(vab)==BufferReleaseStatus::Failed)
+                        GLogError(u8"[GeometryDataPrivateBufferBM] VAB 释放未被受理，责任仍在本对象");
+                }
                 vab = nullptr;
             }
 
@@ -287,15 +292,30 @@ namespace
 
             // 已挂共享权益注册表时，没有份额就不得认为「这块缓冲可以被全局退休」：
             // 取得失败 ⇒ 撤销本次创建，而不是留一个无法被准入保护的句柄。
+            //
+            // 撤销同样受「责任唯一」约束：只有释放请求被受理（Released/Accepted）
+            // 才能清空句柄；`Failed` 表示一字未改，句柄必须留下，由析构/下一次
+            // 重建继续承担，绝不能顺手丢掉唯一的退休入口。
             if(buffer_manager->GetBufferHolders()
                &&!buffer_manager->AcquireBufferShare(ibo_handle,ibo_share))
             {
-                buffer_manager->ReleaseIBO(ibo_handle);
-                ibo_handle=BufferHandle();
+                if(buffer_manager->ReleaseIBO(ibo_handle)!=BufferReleaseStatus::Failed)
+                    ibo_handle=BufferHandle();
                 return(nullptr);
             }
 
             ibo_borrow=buffer_manager->BorrowIBO(ibo_handle);
+
+            if(!ibo_borrow.IsValid())
+            {
+                // 借用失败：份额与句柄都必须在这里明确回滚，不能留半状态。
+                if(ibo_share.IsValid())
+                    ibo_share.Release();
+
+                if(buffer_manager->ReleaseIBO(ibo_handle)!=BufferReleaseStatus::Failed)
+                    ibo_handle=BufferHandle();
+                return(nullptr);
+            }
 
             return static_cast<IndexBuffer *>(ibo_borrow.Get());
         }
@@ -315,11 +335,21 @@ namespace
             // 顺序即语义：先归还份额（关闭「仍在用」），再请求释放；份额最后一份的
             // 归还只会留下待交接记录，真正的销毁仍由退休环与提交凭据裁决。
             if(ibo_share.IsValid())
-                ibo_share.Release();
+            {
+                const HolderReleaseStatus share_status=ibo_share.Release();
+
+                // 显式归还被拒 ⇒ 份额仍有效、责任仍在本对象，不能继续摘句柄。
+                if(share_status==HolderReleaseStatus::HandoffDeferred)
+                    return;
+            }
 
             if(buffer_manager && ibo_handle.IsValid())
             {
-                if(buffer_manager->ReleaseIBO(ibo_handle) != BufferSlotMap::ReleaseResult::Released)
+                const BufferReleaseStatus status=buffer_manager->ReleaseIBO(ibo_handle);
+
+                // Failed = 一字未改（未登记/无权威）：保留句柄与观察指针，
+                // 让仍存活的对象在静默点或下一次重建时重试；绝不当成已释放。
+                if(status==BufferReleaseStatus::Failed)
                     return;
             }
 

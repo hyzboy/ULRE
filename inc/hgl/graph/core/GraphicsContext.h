@@ -33,6 +33,7 @@
 #include <hgl/vk/VertexBufferAllocator.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/vk/ResourceRetirementRing.h>
+#include <hgl/graph/core/BufferLifecycleBook.h>
 #include <hgl/graph/core/CredentialRetireBook.h>
 
 namespace hgl
@@ -177,6 +178,15 @@ namespace hgl::graph
          * 环内若仍留有指向份额的查询也不会摸到已析构的注册表。
          */
         ResourceHolderRegistry<BufferTag> buffer_holders_;
+
+        /**
+         * Buffer 生命周期簿（B1/B2/B3）：唯一退休意图权威。
+         *
+         * 记录在资源发布前建立，受理退休只改状态不再分配 ⇒ 业务对象析构时不会
+         * 因容量/图票据失败而丢责任。声明在份额注册表之后、退休环之前：逆序析构
+         * 时比环与模块活得久，泵动不会摸到已析构的权威。
+         */
+        BufferLifecycleBook buffer_lifecycle_;
 
         /**
          * IBO 退休基座（rhp-buffer-retire）。**声明顺序即寿命顺序**：环与队列都
@@ -370,6 +380,9 @@ namespace hgl::graph
          * （fail-closed 保留，不销毁）。
          */
         uint32 PumpBufferRetirement();
+
+        /// 带本帧真实提交凭据泵动 Buffer 生命周期与退休环（帧边界调用）。
+        uint32 PumpBufferRetirement(const GpuSubmissionToken &token);
 
         /// 凭据退休请求簿（本上下文拥有；各管理器只拿非拥有指针）。
         CredentialRetireBook *GetCredentialRetireBook() { return &credential_retire_book_; }

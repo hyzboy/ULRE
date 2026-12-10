@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include<hgl/graph/module/GraphModule.h>
+#include<hgl/graph/core/BufferLifecycleBook.h>
 #include<hgl/graph/core/CredentialRetireBook.h>
 #include<hgl/core/ResourceHolderRights.h>
 #include<hgl/vk/VertexBufferAllocator.h>
@@ -16,8 +17,25 @@
 
 namespace hgl::graph{
 
+/// 测试访问器：只用于构造/析构模块（构造函数是私有的）。
+struct BufferManagerTestAccess;
+
 /// IBO 退休环：与句柄表同一对 Tag/Payload，直接绑上下文的值成员，无需适配层。
 using BufferRetireRing = ResourceRetirementRing<BufferTag, BufferOwner>;
+
+/**
+ * 释放请求的管理侧结论。
+ *
+ * `Accepted` 是旧三态无法表达的一态：**请求已被可靠受理**，但身份仍有效
+ * （份额/依赖/GPU 证据尚未收敛）。调用方不得重试、也不得把它当成失败；
+ * 真正的销毁由泵动推进。
+ */
+enum class BufferReleaseStatus : uint8
+{
+    Released = 0,   ///< 身份已失效，载荷所有权已交给退休环（物理销毁可能仍等借用/证据）
+    Accepted,       ///< 退休意图已可靠受理，身份仍有效，禁止新份额，等待泵动收敛
+    Failed,         ///< 什么都没变：责任仍在调用方（未登记/无权威/重试仍可能成功）
+};
 
 GRAPH_MODULE_CLASS(BufferManager), public VertexBufferAllocator
 {
@@ -41,6 +59,46 @@ private:
     /// 权威；份额计数不代替借用与提交证据。
     ResourceHolderRegistry<BufferTag> *buffer_holders = nullptr;
 
+    /// 唯一的退休意图权威。**非拥有**：归 `GraphicsContext` 的值成员。
+    /// 为空 ⇒ 所有受管缓冲的创建与退休一律拒绝（fail-closed）：没有权威就无法保证
+    /// 析构后仍有人负责，绝不假装已释放。
+    BufferLifecycleBook *buffer_lifecycle = nullptr;
+
+    /// 测试专用：替代设备级静默事实位（生产始终读 `VulkanDevice::IsQuiesceProven()`）。
+    bool quiesce_proven_for_testing = false;
+    bool quiesce_override_active    = false;
+
+    /// 本轮泵动的真实提交凭据（只在 `PumpBufferRetirement`/`RetireXXX` 期间有效）。
+    GpuSubmissionToken pump_token;
+    bool               has_pump_token = false;
+
+    BufferLifecycleReport last_lifecycle_report;
+
+    friend struct BufferManagerTestAccess;
+
+private:
+
+    bool IsQuiesceProven();
+
+    /// 统一释放入口：受理意图 → 立即泵一轮 → 按身份是否失效判定结论。
+    BufferReleaseStatus RequestBufferRetirement(BufferHandle handle, BufferKind expected_kind,
+                                                const char *reason);
+
+    /// 带真实凭据的退休：同样先受理意图，再由统一执行器在当前帧凭据下推进。
+    BufferRetireRing::RetireResult RetireWithCredential(BufferHandle handle,
+                                                        BufferKind expected_kind,
+                                                        const GpuSubmissionToken &token,
+                                                        const char *reason);
+
+    /// 兼容旧路径（未在生命周期簿登记的载荷）：保持接线前的静默门控语义。
+    BufferReleaseStatus LegacyRelease(BufferHandle handle, const char *reason);
+
+    /// 发布前登记生命周期记录；失败 ⇒ 不发布。
+    BufferHandle CommitManagedRegistration(BufferOwner *payload);
+
+    static uint32 LiveSharesThunk(void *owner, BufferHandle handle);
+    static BufferLifecycleExecute ExecuteRetireThunk(void *owner, BufferHandle handle, void *user);
+
     // TODO: Split into specialized sub-managers (UBO/SSBO/VBO/IBO) while keeping BufferManager as the single entry point.
 
 private:
@@ -52,7 +110,9 @@ private:
 
 public: //Release
 
-    void            Release(BufferOwner *buf);
+    /// 通用释放入口：受理退休意图。`Accepted` ⇒ 责任已移交，调用方不得再次请求；
+    /// `Failed` ⇒ 一字未改，责任仍在调用方（可重试）。
+    BufferReleaseStatus Release(BufferOwner *buf);
 
     /// 由 `GraphicsContext` 在模块创建后挂接句柄表（表归上下文所有）。
     void SetBufferSlots(BufferSlotMap *slots) { buffer_slots = slots; }
@@ -69,6 +129,17 @@ public: //Release
     /// 由 `GraphicsContext` 挂接共享权益注册表（表归上下文所有）。
     void SetBufferHolders(ResourceHolderRegistry<BufferTag> *holders) { buffer_holders = holders; }
     ResourceHolderRegistry<BufferTag> *GetBufferHolders() const { return buffer_holders; }
+
+    /// 由 `GraphicsContext` 挂接生命周期簿（簿归上下文所有，寿命长于本模块）。
+    void SetBufferLifecycle(BufferLifecycleBook *book) { buffer_lifecycle = book; }
+    BufferLifecycleBook *GetBufferLifecycle() const { return buffer_lifecycle; }
+
+    /// 测试专用：显式设定「设备级静默已证明」事实位。生产代码不得调用。
+    void SetQuiesceProvenForTesting(const bool proven)
+    {
+        quiesce_proven_for_testing = proven;
+        quiesce_override_active    = true;
+    }
 
     /// 发行一份共享使用权益。未挂注册表 / 句柄无效 / 容量不足 / 身份已待交接 ⇒ false，
     /// 不改变任何计数（out_share 保持原状）。
@@ -98,8 +169,10 @@ public: //Release
 
     BufferBorrow BorrowAllocatorIBO(BufferHandle handle) override { return BorrowIBO(handle); }
 
+    /// true = 责任已移交（Released/Accepted），调用方可以放弃句柄；
+    /// false = 一字未改，句柄仍由调用方承担（不得静默丢弃）。
     bool ReleaseAllocatorIBO(BufferHandle handle) override
-    { return ReleaseIBO(handle) == BufferSlotMap::ReleaseResult::Released; }
+    { return ReleaseIBO(handle) != BufferReleaseStatus::Failed; }
 
     void ReleaseAllocatedBuffer(BufferOwner *buffer) override
     {
@@ -135,6 +208,17 @@ public:
             {
                 GLogWarning("[BufferManager::Release] WARNING: %u retirement records and %u borrow waits remain unconverged.",
                             pending, waiting_borrow);
+            }
+        }
+
+        if (buffer_lifecycle)
+        {
+            const uint32 lifecycle_pending = buffer_lifecycle->PendingCount();
+
+            if (lifecycle_pending != 0)
+            {
+                GLogWarning("[BufferManager::Release] WARNING: %u lifecycle retirement intents remain unconverged.",
+                            lifecycle_pending);
             }
         }
 
@@ -191,19 +275,16 @@ public: // Index Buffer creation（句柄入口）
     BufferHandle HandleOfIBO(const IndexBuffer *buf) const;
 
     /**
-     * 静默点释放（**唯一**的无凭据入口）。
+     * 无凭据释放入口。
      *
-     * 只有设备级静默已被证明（`VulkanDevice::IsQuiesceProven()`）才允许销毁：
-     * 那时不可能还有 GPU 在读这块缓冲。未静默 ⇒ 返回 `Failed` 且**一字未改**
-     * （句柄仍活、载荷仍在），调用方可以稍后重试；绝不提前 delete。
+     * 与旧实现的区别：**不再因份额/未静默而丢弃请求**。请求先被生命周期簿可靠
+     * 受理，随后尝试当轮执行；执行需要设备级静默证明或真实提交凭据，两者都没有
+     * 时保持 `Accepted`（身份仍有效、禁止新份额），由帧边界/关闭泵推进。
      *
-     * 三态：Released=已交出并经授权表恰好销毁一次；DeferredUses=身份已失效但
-     * 仍有 CPU 借用，载荷在最后一次归还后由 `PumpIBORetirement()` 销毁；
-     * Failed=什么都没变。
-     *
-     * 带 GPU 凭据的退休请走 `RetireIBO`，不要指望本接口在飞行中释放。
+     * `Released` = 身份已失效并把载荷交给退休环（物理销毁可能仍等借用/证据）；
+     * `Accepted` = 已受理、身份仍有效；`Failed` = 一字未改，责任仍在调用方。
      */
-    BufferSlotMap::ReleaseResult ReleaseIBO(BufferHandle handle);
+    BufferReleaseStatus ReleaseIBO(BufferHandle handle);
 
     /**
      * 带提交凭据的退休：身份立即失效，载荷等 GPU 完成证明后由授权表销毁。
@@ -215,8 +296,20 @@ public: // Index Buffer creation（句柄入口）
                                              const GpuSubmissionToken &token,
                                              const char *reason = nullptr);
 
-    /// 泵一次退休环（IBO/VAB 共用）：先收「借用已归还」的载荷，再销毁已证明完成的载荷。返回销毁条数。
-    uint32 PumpIBORetirement(const SubmissionCompletionOracle *oracle);
+    /**
+     * 泵一次生命周期簿与退休环（IBO/VAB/Device 共用）。
+     *
+     * 顺序：先清死身份的待交接记录 → 推进生命周期簿（份额/依赖/证据）→ 泵退休环。
+     * `token` 可为空：为空时执行器只接受「设备级静默已证明」这一种免凭据依据。
+     *
+     * @return 本次物理销毁条数（不是受理条数）
+     */
+    uint32 PumpBufferRetirement(const GpuSubmissionToken *token,
+                                const SubmissionCompletionOracle *oracle);
+
+    /// 兼容入口：无凭据泵（关闭期/模块析构使用）。
+    uint32 PumpIBORetirement(const SubmissionCompletionOracle *oracle)
+    { return PumpBufferRetirement(nullptr, oracle); }
 
     /// 仍在等 GPU 完成证明的退休记录数（本环来源）。
     uint32 PendingIBORetirementCount() const;
@@ -232,8 +325,8 @@ public: // VAB 句柄入口（与 IBO 共用同一张表和同一个退休环）
     /// 取带租约的 VAB 借用（RAII）。句柄失效 / 载荷不是 VAB ⇒ 空借用。
     BufferBorrow BorrowVAB(BufferHandle handle);
 
-    /// 静默点释放 VAB（语义同 ReleaseIBO：未静默 ⇒ Failed 且一字未改）。
-    BufferSlotMap::ReleaseResult ReleaseVAB(BufferHandle handle);
+    /// 释放 VAB（语义同 ReleaseIBO：受理意图优先，证据不足时保持 Accepted）。
+    BufferReleaseStatus ReleaseVAB(BufferHandle handle);
 
     /// 带提交凭据的 VAB 退休（语义同 RetireIBO）。
     BufferRetireRing::RetireResult RetireVAB(BufferHandle handle,
@@ -245,8 +338,8 @@ public: // DeviceBuffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同�
     /// 取带租约的 DeviceBuffer 借用（RAII）。句柄失效 / 载荷不是 Device ⇒ 空借用。
     BufferBorrow BorrowDeviceBuffer(BufferHandle handle);
 
-    /// 静默点释放 DeviceBuffer（语义同 ReleaseIBO：未静默 ⇒ Failed 且一字未改）。
-    BufferSlotMap::ReleaseResult ReleaseDeviceBuffer(BufferHandle handle);
+    /// 释放 DeviceBuffer（语义同 ReleaseIBO：受理意图优先，证据不足时保持 Accepted）。
+    BufferReleaseStatus ReleaseDeviceBuffer(BufferHandle handle);
 
     /// 带提交凭据的 DeviceBuffer 退休（语义同 RetireIBO）。
     BufferRetireRing::RetireResult RetireDeviceBuffer(BufferHandle handle,
