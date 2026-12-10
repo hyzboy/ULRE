@@ -152,6 +152,15 @@ namespace
         }
     };
 
+    /**
+     * 载荷所有权的唯一分配点（同 C03 夹具）：生产侧用 `delete` 销毁 BufferOwner，
+     * 夹具必须同口径创建后移交。受管销毁钩子的替换见 p5-fix-destroy-hook。
+     */
+    static LifecycleFakeBuffer * NewLifecyclePayload(const BufferKind kind, int *counter)
+    {
+        return new LifecycleFakeBuffer(kind, counter);
+    }
+
     struct LifecycleFixture
     {
         BufferSlotMap               slots;
@@ -217,7 +226,7 @@ namespace
         int destroyed = 0;
 
         LifecycleFakeBuffer *const payload =
-            new LifecycleFakeBuffer(BufferKind::Index, &destroyed);
+            NewLifecyclePayload(BufferKind::Index, &destroyed);
         const BufferHandle handle = f.Register(payload);
 
         Check(handle.IsValid() && f.book.IsRegistered(handle),
@@ -289,7 +298,7 @@ namespace
 
         int destroyed = 0;
         LifecycleFakeBuffer *const payload =
-            new LifecycleFakeBuffer(BufferKind::Index, &destroyed);
+            NewLifecyclePayload(BufferKind::Index, &destroyed);
         const BufferHandle handle = f.Register(payload);
 
         {
@@ -336,7 +345,7 @@ namespace
 
         int destroyed = 0;
         LifecycleFakeBuffer *const payload =
-            new LifecycleFakeBuffer(BufferKind::Index, &destroyed);
+            NewLifecyclePayload(BufferKind::Index, &destroyed);
         const BufferHandle handle = f.Register(payload);
 
         ResourceHolderShare<BufferTag> share;
@@ -381,9 +390,9 @@ namespace
         int dependent_destroyed = 0;
 
         LifecycleFakeBuffer *const target =
-            new LifecycleFakeBuffer(BufferKind::Index, &target_destroyed);
+            NewLifecyclePayload(BufferKind::Index, &target_destroyed);
         LifecycleFakeBuffer *const dependent =
-            new LifecycleFakeBuffer(BufferKind::Index, &dependent_destroyed);
+            NewLifecyclePayload(BufferKind::Index, &dependent_destroyed);
 
         const BufferHandle target_handle    = f.Register(target);
         const BufferHandle dependent_handle = f.Register(dependent);
@@ -426,7 +435,7 @@ namespace
 
         int destroyed = 0;
         LifecycleFakeBuffer *const payload =
-            new LifecycleFakeBuffer(BufferKind::Index, &destroyed);
+            NewLifecyclePayload(BufferKind::Index, &destroyed);
         const BufferHandle handle = f.Register(payload);
 
         ResourceHolderShare<BufferTag> share;
@@ -460,7 +469,7 @@ namespace
 
         int destroyed = 0;
         LifecycleFakeBuffer *const payload =
-            new LifecycleFakeBuffer(BufferKind::Index, &destroyed);
+            NewLifecyclePayload(BufferKind::Index, &destroyed);
         const BufferHandle handle = f.Register(payload);
 
         // 让发行必然因容量失败：这正是几何创建后「取份额失败」的等价路径。
@@ -497,7 +506,7 @@ namespace
 
         int destroyed = 0;
         LifecycleFakeBuffer *const payload =
-            new LifecycleFakeBuffer(BufferKind::Index, &destroyed);
+            NewLifecyclePayload(BufferKind::Index, &destroyed);
 
         // 绕过生命周期簿直接登记（模拟旧路径/外部直连槽表）。
         const BufferHandle handle = CommitBufferRegistration(f.slots, payload);

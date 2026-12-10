@@ -94,9 +94,10 @@ namespace
     /**
      * 载荷所有权的**唯一**分配点。
      *
-     * 生产侧 BufferManager 用 `delete` 销毁载荷（BufferOwner 所有权契约），
-     * 夹具必须同口径创建后移交。把分配收在这一个函数里，避免裸 `new` 扩散到
-     * 每个用例；除此之外测试代码不再直接分配或销毁载荷。
+     * 生产侧 BufferManager/退休环用 `delete` 销毁 BufferOwner 载荷，这是既有的
+     * 所有权契约；夹具必须同口径创建后移交，否则销毁路径会字段不一致。把分配
+     * 收在这一个函数里，使「换成受管所有权」只需改这一处（见 p5-fix-destroy-hook：
+     * 该契约本身仍是仓库禁止裸 `new/delete` 规范的例外，尚未消除）。
      */
     static C03FakeBuffer * NewPayload(int *counter)
     {
@@ -672,9 +673,9 @@ namespace
 
         if (!Check(worker.Join(10.0), "C11 查询线程必须在限时内结束"))
         {
-            // 限时失败已记为失败；线程对象此刻仍可能运行，析构它会进入未定义行为。
-            // 停止标记已置，再做一次无限等待把线程收干净（失败证据已经保留）。
-            worker.Join(0);
+            // 限时失败已记为失败；再给一次有界机会收尾，绝不无限等待：若两次有界
+            // 等待都收不干净，说明查询/析构握手存在死锁，测试必须以失败结束。
+            worker.StopAndJoin(10.0);
         }
 
         Check(worker.queries > 0, "C11 查询线程必须实际执行过查询");
