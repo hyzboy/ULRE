@@ -11,8 +11,8 @@
 //      A 同步纹理读回：生产上传链落图 → ReadbackTexture 逐字节一致 → 零挂账；
 //      B buffer 读回：host 可见 buffer 写图样 → ReadbackBuffer 逐字节一致 → 零挂账；
 //      C 批量读回：同一纹理两条目 → ReadbackTextureBatch 内容一致 → 零挂账；
-//      D/F 两条入口分别注入 NotSubmitted / Failed / Unknown，检查中间状态与实际对象保活，
-//        清障后内容恢复，重复收割不提前回收，正式 Close 清空四组未知残局。
+//      D/F 三条入口分别注入 NotSubmitted / Failed / Unknown，检查中间状态与实际对象保活，
+//        清障后内容恢复，重复收割不提前回收，正式 Close 清空六组未知残局。
 //
 // 运行：仓库根目录（ctest 已注册 WORKING_DIRECTORY），退出码 0 = 全部通过或仅环境跳过。
 
@@ -304,7 +304,8 @@ namespace
         };
         uint32_t retired = GetPendingReadbackRetirementCount();
         Check(retired == 0u, "F fault rounds must start without retired readbacks");
-        for (int buffer_path = 0; buffer_path < 2; ++buffer_path)
+        const char *paths[] = { "batch", "buffer", "texture" };
+        for (int path = 0; path < 3; ++path)
         {
             for (const uint32_t fault : faults)
             {
@@ -317,31 +318,41 @@ namespace
                 pool.Add(0xABu);
                 TextureBatchReadbackItem item;
                 item.texture = texture;
+                TextureReadbackInfo info;
                 const char *error = nullptr;
 
                 SubmissionFaults::Arm(fault, 1);
-                const bool ok = buffer_path
-                    ? ReadbackBuffer(device, source->GetBuffer(), 0, sizeof(output), output)
-                    : ReadbackTextureBatch(device, &item, 1, pool,
-                                           16ull * 1024 * 1024, 5000, &error);
+                bool ok = false;
+                if (path == 0)
+                    ok = ReadbackTextureBatch(device, &item, 1, pool,
+                                               16ull * 1024 * 1024, 5000, &error);
+                else if (path == 1)
+                    ok = ReadbackBuffer(device, source->GetBuffer(), 0, sizeof(output), output);
+                else
+                    ok = ReadbackTexture(device, texture, pool, &info);
                 const uint32_t hits = SubmissionFaults::Hits(fault);
                 SubmissionFaults::Clear();
                 GLogInfo(u8"[readback-fault] path=%s fault=%s hits=%u",
-                         buffer_path ? "buffer" : "batch", SubmissionFaults::FaultName(fault), hits);
+                         paths[path], SubmissionFaults::FaultName(fault), hits);
                 Check(hits == 1u && !ok, "F production fault must be consumed exactly once and reject readback");
                 Check(queue->GetSubmitCount() == submits, "F failed attempt must not publish a successful submission");
-                if (buffer_path)
+                if (path == 1)
                 {
                     uint32_t untouched[16 * 16]{};
                     Check(std::memcmp(output, untouched, sizeof(output)) == 0,
                           "F failed buffer readback must not publish bytes");
                 }
-                else
+                else if (path == 0)
                 {
                     Check(pool.GetCount() == 0 && error
                               && std::strcmp(error, "readback_submit_failed") == 0
                               && item.error && std::strcmp(item.error, error) == 0,
                           "F failed batch must clear output and report submission failure");
+                }
+                else
+                {
+                    Check(pool.GetCount() == 0 && !info.valid,
+                          "F failed texture readback must not publish pixels or a valid description");
                 }
 
                 Check(UseSetAuditRecording() == recording && UseSetAuditRecorded() == recorded,
@@ -369,6 +380,12 @@ namespace
         Check(ReadbackBuffer(device, source->GetBuffer(), 0, sizeof(output), output)
                   && std::memcmp(output, pixels, sizeof(output)) == 0,
               "F clearing injection must restore real buffer readback and bytes");
+        ValueArray<uint8_t> pool;
+        TextureReadbackInfo info;
+        Check(ReadbackTexture(device, texture, pool, &info) && info.valid
+                  && pool.GetCount() == sizeof(output)
+                  && std::memcmp(pool.GetData(), pixels, sizeof(output)) == 0,
+              "F clearing injection must restore real texture readback and bytes");
         Check(GetPendingReadbackRetirementCount() == retired,
               "F a later successful submission must not settle an unknown earlier attempt");
     }
@@ -553,9 +570,9 @@ namespace
                   "D 清障后批量读回必须恢复可用且内容正确");
 
             // 挂账条目持有 Invalid token（Failed 无法证明完成）：正常收割不回收，
-            // 必须靠关闭路径 DiscardAllRetiredReadbacks 清空 ⇒ 此处仍应恰为 4。
+            // 必须靠关闭路径 DiscardAllRetiredReadbacks 清空 ⇒ 此处仍应恰为 6。
             Check(RetirePendingReadbacks() == 0u, "D 收割不得伪造完成证明");
-            Check(GetPendingReadbackRetirementCount() == 4u,
+            Check(GetPendingReadbackRetirementCount() == 6u,
                   "D Failed 残局在完成无法证明时必须持续挂账（不得提前回收）");
 
             tm->Destory(rec.texture);
