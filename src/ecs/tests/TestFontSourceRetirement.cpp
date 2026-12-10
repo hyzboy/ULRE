@@ -237,6 +237,12 @@ namespace
               "R6 驻留必须声明为 Complete");
         Check(builder.CoverageOf(SnapshotSource::Dependencies) == SnapshotCoverage::Complete,
               "R6 依赖（字体恒为 0）必须声明为 Complete");
+
+        // 声明完整还不够：行必须把对应字段都交出来，否则 Build 会自我降级。
+        Check(snap.coverage[static_cast<uint32>(SnapshotSource::Borrows)] == SnapshotCoverage::Complete,
+              "R6 所有行都带借用字段时 Borrows 覆盖度不得自我降级");
+        Check(snap.coverage[static_cast<uint32>(SnapshotSource::Lifecycle)] == SnapshotCoverage::Complete,
+              "R6 生命周期覆盖度不得自我降级");
         Check(builder.CoverageOf(SnapshotSource::Holders) == SnapshotCoverage::Absent,
               "R6 未接线的持有份额必须为 Absent");
         Check(builder.CoverageOf(SnapshotSource::Evidence) == SnapshotCoverage::Absent,

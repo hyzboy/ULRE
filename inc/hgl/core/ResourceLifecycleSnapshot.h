@@ -196,15 +196,32 @@ namespace hgl
 
         ValueArray<ResourceLifecycleRow> rows;
         SnapshotCoverage coverage[kSourceCount];
+        bool             coverage_assigned[kSourceCount];
         uint32 capacity_limit = kDefaultCapacity;
         uint32 truncated_rows = 0;
+
+        /// 覆盖度好坏次序：Complete 最好、Absent 最差。汇合只会取更差者。
+        static uint8 CoverageRank(const SnapshotCoverage value) noexcept
+        {
+            switch (value)
+            {
+                case SnapshotCoverage::Complete:    return 3;
+                case SnapshotCoverage::Sampled:     return 2;
+                case SnapshotCoverage::Unavailable: return 1;
+                case SnapshotCoverage::Absent:      return 0;
+                default:                            return 0;
+            }
+        }
 
     public:
 
         ResourceLifecycleSnapshotBuilder()
         {
             for (uint32 i = 0; i < kSourceCount; ++i)
-                coverage[i] = SnapshotCoverage::Absent;
+            {
+                coverage[i]          = SnapshotCoverage::Absent;
+                coverage_assigned[i] = false;
+            }
         }
 
         explicit ResourceLifecycleSnapshotBuilder(const uint32 capacity)
@@ -213,12 +230,32 @@ namespace hgl
             capacity_limit = capacity == 0 ? kDefaultCapacity : capacity;
         }
 
-        /// 设置某数据源本次的覆盖度。
+        /**
+         * 设置某数据源本次的覆盖度 —— **保守汇合**。
+         *
+         * 同一数据源可能被多个采集器分别观测（例如两个字体源都报告借用），
+         * 因此后一次声明**不得**把已降级的来源抬回更完整：
+         *   - 首次设置给出本次基线（允许从初值 Absent 抬到一个真实结论）；
+         *   - 之后只许降到更差的等级（Complete > Sampled > Unavailable > Absent）。
+         *
+         * 这防止「采集器 A 如实降级、采集器 B 随后声称完整」把快照粉饰成完整。
+         * 需要开始新一轮采集时请新建 builder（它按快照构造，不是跨帧累加器）。
+         */
         void SetCoverage(const SnapshotSource source, const SnapshotCoverage value) noexcept
         {
             const uint32 index = static_cast<uint32>(source);
 
-            if (index < kSourceCount)
+            if (index >= kSourceCount)
+                return;
+
+            if (!coverage_assigned[index])
+            {
+                coverage[index]          = value;
+                coverage_assigned[index] = true;
+                return;
+            }
+
+            if (CoverageRank(value) < CoverageRank(coverage[index]))
                 coverage[index] = value;
         }
 

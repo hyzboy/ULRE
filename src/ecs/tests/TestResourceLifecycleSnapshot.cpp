@@ -155,7 +155,7 @@ namespace
         Check(second.Build().evidence_unknown == 1, "D4 Unknown 必须单独计数");
     }
 
-    // ── D2：源不可用不得报完整 ─────────────────────────────────────────
+    // ── D2：源不可用不得报完整，且已降级不得被后来的采集器抬回 ───────────
     void TestUnavailableSource()
     {
         ResourceLifecycleSnapshotBuilder builder;
@@ -164,8 +164,61 @@ namespace
 
         Check(!builder.Build().IsComplete(), "D2 数据源不可用时不得报完整");
 
+        // 保守汇合：降级之后不得被另一个采集器抬回 Complete。
         builder.SetCoverage(SnapshotSource::Evidence, SnapshotCoverage::Complete);
-        Check(builder.Build().IsComplete(), "D2 恢复为 Complete 后必须报完整");
+        Check(builder.CoverageOf(SnapshotSource::Evidence) == SnapshotCoverage::Unavailable,
+              "D2 已降级的来源不得被抬回 Complete（保守汇合）");
+        Check(!builder.Build().IsComplete(), "D2 抬回尝试不得让快照报完整");
+    }
+
+    // ── D7：多采集器对同一数据源的覆盖度必须保守汇合 ──────────────────────
+    //
+    // 反例形态：采集器 A 已如实降级为 Sampled/Unavailable，采集器 B 随后
+    // 声明 Complete —— 旧实现直接覆盖，快照于是谎称「完整」。正确语义是
+    // 「首次设置给出本次基线，之后只许降不许升」。
+    void TestMultiCollectorCoverageMerge()
+    {
+        // 7a：先完整后降级 ⇒ 取降级。
+        {
+            ResourceLifecycleSnapshotBuilder builder;
+            builder.SetCoverage(SnapshotSource::Borrows, SnapshotCoverage::Complete);
+            builder.SetCoverage(SnapshotSource::Borrows, SnapshotCoverage::Sampled);
+            Check(builder.CoverageOf(SnapshotSource::Borrows) == SnapshotCoverage::Sampled,
+                  "D7 后续降级必须覆盖先前声明的完整");
+        }
+
+        // 7b：先降级后完整 ⇒ 保持降级（不得抬升）。
+        {
+            ResourceLifecycleSnapshotBuilder builder;
+            builder.SetCoverage(SnapshotSource::Borrows, SnapshotCoverage::Sampled);
+            builder.SetCoverage(SnapshotSource::Borrows, SnapshotCoverage::Complete);
+            Check(builder.CoverageOf(SnapshotSource::Borrows) == SnapshotCoverage::Sampled,
+                  "D7 已降级的来源不得被抬回完整");
+        }
+
+        // 7c：Unavailable 与 Sampled 之间同样取更差者。
+        {
+            ResourceLifecycleSnapshotBuilder builder;
+            builder.SetCoverage(SnapshotSource::Evidence, SnapshotCoverage::Sampled);
+            builder.SetCoverage(SnapshotSource::Evidence, SnapshotCoverage::Unavailable);
+            Check(builder.CoverageOf(SnapshotSource::Evidence) == SnapshotCoverage::Unavailable,
+                  "D7 不可用必须压过采样");
+
+            builder.SetCoverage(SnapshotSource::Evidence, SnapshotCoverage::Sampled);
+            Check(builder.CoverageOf(SnapshotSource::Evidence) == SnapshotCoverage::Unavailable,
+                  "D7 采样不得把不可用抬回");
+        }
+
+        // 7d：重复声明同一值必须幂等，且不改变其他来源。
+        {
+            ResourceLifecycleSnapshotBuilder builder;
+            builder.SetCoverage(SnapshotSource::Lifecycle, SnapshotCoverage::Complete);
+            builder.SetCoverage(SnapshotSource::Lifecycle, SnapshotCoverage::Complete);
+            Check(builder.CoverageOf(SnapshotSource::Lifecycle) == SnapshotCoverage::Complete,
+                  "D7 重复声明 Complete 必须幂等");
+            Check(builder.CoverageOf(SnapshotSource::Holders) == SnapshotCoverage::Absent,
+                  "D7 汇合不得波及其他未声明来源");
+        }
     }
 
     void TestUnobservedFieldsNotAggregated()
@@ -207,6 +260,7 @@ int main()
     TestFieldMaskAndCoverage();
     TestCapacityAndEvidence();
     TestUnavailableSource();
+    TestMultiCollectorCoverageMerge();
     TestUnobservedFieldsNotAggregated();
 
     if (g_failed != 0)

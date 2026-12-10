@@ -180,6 +180,7 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 
 - 行内以 `SnapshotField` 位掩码声明“真的观测到”的字段；未观测不得被读成 0 = 没有。
 - 每个数据源（生命周期/驻留/持有/借用/依赖/退休/证据/字节）有独立 `SnapshotCoverage`；只有全部 `Complete` 且无截断时 `IsComplete()` 为真。
+- 覆盖度**保守汇合**：同一数据源可被多个采集器观测，首次 `SetCoverage` 给出本轮基线，之后**只许降到更差等级**（`Complete > Sampled > Unavailable > Absent`），后到的 `Complete` 不得把已降级的来源抬回。需要新一轮采集请新建 builder。
 - 容量固定，超限显式计入 `rows_truncated`；不伪装已采集。
 - 退休、证据、持有及依赖聚合仅计对应掩码已观测的字段；声称完整的来源若存在缺失字段或未观测证据，构建时降为 `Sampled`。阻塞行按显式原因计数；`Describe` 输出覆盖度与截断标记。
 - 字节保留 `bytes_estimated`，估算不冒充显存实测；不触发 GPU 等待或读回。
@@ -196,7 +197,7 @@ B02/B03 必须在此之上扩展，而不是另建竞争事实。
 - Closing 语义：`AcquireFontSourceHandle` 不再把 Closing 身份当作缓存命中（按未命中重建新代际），`FindFontSourceHandle` 不返回它；既有聚合体/借用仍可工作。
 - `CloseFontSourceCache` 先泵动，域关闭后清账并如实上报残留请求数。
 - 槽表支持「借用归还钩子」（`SetBorrowReturnHook`）：最后一份借用归还且载荷进入推迟表时回调所有者，使推迟载荷无需后续帧即可收割。
-- `AppendFontSourceLifecycleSnapshot` 从槽表枚举在世身份，不依赖按名字的缓存索引，因此同名替换不会遗漏仍在等待退休的旧身份。已失效但仍待借用归还或收割的载荷尚未列为行，出现时生命/驻留/借用/依赖/退休覆盖度降为 Sampled；持有/证据/字节仍为 Absent。
+- `AppendFontSourceLifecycleSnapshot` 从槽表枚举在世身份，不依赖按名字的缓存索引，因此同名替换不会遗漏仍在等待退休的旧身份。已失效但仍待借用归还或收割的载荷尚未列为行，出现时生命/驻留/借用/依赖/退休覆盖度降为 Sampled；持有/证据/字节仍为 Absent。推迟表里的行（借用已全部归还、等待所有者收割）必须同时声明借用字段且借用数为观测到的 0，否则本采集器声明的 `Borrows=Complete` 会被自己的行推翻。
 - 聚合体切换使用源时归还旧借用并立即收割（`DropActiveBorrow`），已受理退休的旧载荷不依赖后续帧或显式泵；选择源时跳过已失效身份，避免切回死句柄。字体缓存安装借用归还钩子，外部借用归还即触发收割。
 - `CloseFontSourceCache` 之后缓存可重建：`BindDomainOnce` 检测到域已关闭时重建底层控制存储并绑定新域，旧域身份保持永久失效；重建失败显式报错且缓存不可用。
 

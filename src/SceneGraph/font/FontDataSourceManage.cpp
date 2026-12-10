@@ -443,11 +443,16 @@ namespace hgl::graph
                 ResourceLifecycleRow row;
                 row.ref      = ResourceRef::Of(handle);
                 row.fields   = SnapshotField_Lifecycle | SnapshotField_Residency |
+                               SnapshotField_Borrows |
                                SnapshotField_Dependents | SnapshotField_Retirement;
                 row.retiring  = true;
                 row.lifecycle = ResourceState::ReadyToDestroy;
                 row.cpu       = CpuResidency::Resident;
                 row.gpu       = GpuResidency::Absent;
+                // 能进入推迟表的前提就是「借用已全部归还」⇒ 借用数是观测到的事实 0，
+                // 必须连同字段一起声明；漏掉字段会让本采集器声明的 Borrows=Complete
+                // 被自己的行推翻（快照静默降级成 Sampled）。
+                row.borrows   = 0;
                 row.dependents = 0;
                 row.blocked_reason = "font-pending-destroy";
 
