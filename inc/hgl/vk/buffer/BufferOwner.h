@@ -301,6 +301,15 @@ public:
     BufferObjectHandle GetObjectHandle() const { return object_handle_; }
 
     /**
+     * 本体身份是否已建立。
+     *
+     * 未登记 ⇒ 这张分配没有权威身份，用途账本必然拒绝它（上传/compute/间接绘制
+     * 会整条静默失效）。因此**工厂不得把这种对象交给调用方**：VulkanDevice 的
+     * 交付门（`AdmitBufferPayload`）据此拒绝出厂。
+     */
+    bool HasObjectIdentity() const noexcept { return object_handle_.IsValid(); }
+
+    /**
      * 盖入登记所在控制存储的弱引用。**只由登记事务调用**
      * （生产路径见 `hgl::graph::CommitBufferRegistration`，与 `BindHandle` 同处提交点）。
      *

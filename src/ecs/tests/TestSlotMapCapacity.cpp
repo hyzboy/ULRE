@@ -237,6 +237,57 @@ namespace
               "C4 归还后必须完成推迟释放");
     }
 
+    // ── C7：物理销毁前的「必须失效」释放 —— 不分配、不悬空 ─────────────
+    void TestGuaranteedRelease()
+    {
+        GeoMap map; InitMap(map);
+        Payload payload;
+
+        const GeometryHandle handle = map.Acquire(&payload);
+        Check(handle.IsValid(), "C7 前置：分配必须成功");
+
+        // 空闲表预留失败：常规 ReleaseSlot 会回滚成 Alive（载荷已销毁就成悬空），
+        // 保证释放必须改为封存槽位并把载荷交出。
+        map.SetFaultInjectionForTesting(false, true, false);
+
+        Payload *released = nullptr;
+        Check(map.ReleaseSlotGuaranteed(handle, released) == GeoMap::ReleaseResult::Released,
+              "C7 空闲表预留失败时保证释放仍必须成功");
+        Check(released == &payload, "C7 保证释放必须交出载荷");
+        Check(!map.IsAlive(handle), "C7 保证释放后身份必须失效");
+
+        GeoMap::Stats s = map.GetStats();
+        Check(s.live_count == 0, "C7 保证释放必须清除存活计数");
+        Check(s.sealed_count == 1, "C7 空闲表收不下时必须封存槽位");
+        Check(s.total_released == 1, "C7 保证释放必须只计一次释放");
+
+        map.SetFaultInjectionForTesting(false, false, false);
+
+        // 封存槽不得被复用：后续分配必须换槽，且旧句柄仍然失效。
+        Payload other;
+        const GeometryHandle next = map.Acquire(&other);
+        Check(next.IsValid() && next.Index() != handle.Index(),
+              "C7 封存槽绝不能被再次分配");
+        Check(nullptr == map.PeekForDiagnostics(handle), "C7 旧身份必须保持失效");
+
+        // 有借用时不得交出载荷：调用方必须保留所有权。
+        Payload borrowed_payload;
+        const GeometryHandle borrowed = map.Acquire(&borrowed_payload);
+        GeoBorrow borrow(map, borrowed);
+        Check(borrow.IsValid(), "C7 前置：借用必须成功");
+
+        Payload *not_released = nullptr;
+        Check(map.ReleaseSlotGuaranteed(borrowed, not_released) == GeoMap::ReleaseResult::DeferredUses,
+              "C7 仍有借用时必须返回 DeferredUses");
+        Check(not_released == nullptr, "C7 有借用时不得交出载荷");
+        Check(map.IsAlive(borrowed), "C7 有借用时身份不得被单方面失效");
+
+        borrow.Reset();
+        Check(map.ReleaseSlotGuaranteed(borrowed, not_released) == GeoMap::ReleaseResult::Released,
+              "C7 借用归还后保证释放必须成功");
+        Check(not_released == &borrowed_payload, "C7 借用归还后必须交出原载荷");
+    }
+
     // ── C6：三个分配点故障注入都必须「状态不变、不丢载荷」──────────────
     void TestAllocationFaultInjection()
     {
@@ -301,6 +352,7 @@ int main()
     TestSealedSlotIsNotFree();
     TestInjectionCannotTouchLiveLease();
     TestAllocationFaultInjection();
+    TestGuaranteedRelease();
 
     if (g_failed != 0)
     {

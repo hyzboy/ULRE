@@ -1460,6 +1460,170 @@ namespace
         uint64 GetAlive() const { return alive_; }
     };
 
+    // 进程级本体身份注册表的并发churn：每个线程反复建/毁替身载荷。
+    // 失败必须可归因（不是直接崩），并由主线程核对计数与泄漏。
+    class ObjectRegistryChurnThread : public hgl::Thread
+    {
+        const int rounds_;
+        int finished_ = 0;
+        int identity_failures_ = 0;
+
+    public:
+        ValueArray<ResourceIdentity> identities;
+
+        explicit ObjectRegistryChurnThread(const int rounds) : rounds_(rounds) {}
+
+        bool Execute() override
+        {
+            int destroyed = 0;
+
+            for (int i = 0; i < rounds_; ++i)
+            {
+                FakeBuffer *probe = new FakeBuffer(BufferKind::Device, &destroyed);
+
+                const ResourceIdentity identity = probe->GetResourceIdentity();
+
+                if (!IsUsableResourceIdentity(identity))
+                    ++identity_failures_;
+                else
+                    identities.Add(identity);
+
+                delete probe;
+                ++finished_;
+            }
+
+            return false;   // 一次性任务：本轮跑完即退出
+        }
+
+        int GetFinished() const { return finished_; }
+        int GetIdentityFailures() const { return identity_failures_; }
+    };
+
+    // ── BO-22：本体身份注册表的并发、唯一性与释放责任 ──────────────────────
+    void TestObjectIdentityRegistryContract()
+    {
+        const uint32 baseline_live  = GetBufferObjectIdentityLiveCount();
+        const BufferObjectRegistryStats baseline_stats = GetBufferObjectRegistryStats();
+
+        // 22a. 登记成功即给出可用身份，且本表是 IdentityOnly 域（不可按句柄反查）。
+        {
+            int destroyed = 0;
+            FakeBuffer probe(BufferKind::Device, &destroyed);
+
+            const BufferObjectHandle object_handle = probe.GetObjectHandle();
+
+            Check(object_handle.IsValid(), "BO-22 载荷构造必须登记出本体身份");
+            Check(IsUsableResourceIdentity(probe.GetResourceIdentity()),
+                  "BO-22 本体身份必须结构有效");
+            Check(GetBufferObjectIdentityDomain() != 0, "BO-22 身份域必须已绑定");
+            Check(GetBufferObjectIdentityLiveCount() == baseline_live + 1,
+                  "BO-22 登记必须让在世身份数 +1");
+
+            // IdentityOnly：不向活目录暴露槽位读入口。
+            Check(ResolveLiveResource<BufferObjectTag, BufferOwner>(object_handle) == nullptr,
+                  "BO-22 本体身份域不得向活目录暴露可解析载荷（只发身份）");
+        }
+
+        // 22b. 析构必须让身份失效：没有泄漏的活槽。
+        Check(GetBufferObjectIdentityLiveCount() == baseline_live,
+              "BO-22 载荷销毁后必须释放本体身份");
+
+        // 22c. 并发登记/释放：不崩、不产生重复身份、不泄漏。
+        {
+            constexpr int kThreads  = 4;
+            constexpr int kRounds   = 64;
+
+            ObjectRegistryChurnThread workers[kThreads] = {
+                ObjectRegistryChurnThread(kRounds), ObjectRegistryChurnThread(kRounds),
+                ObjectRegistryChurnThread(kRounds), ObjectRegistryChurnThread(kRounds)
+            };
+
+            int started = 0;
+
+            for (int i = 0; i < kThreads; ++i)
+                if (workers[i].Start())
+                    ++started;
+
+            if (Check(started == kThreads, "BO-22 前置：并发churn线程必须全部启动"))
+            {
+                for (int i = 0; i < kThreads; ++i)
+                    workers[i].Join();
+            }
+
+            int finished = 0;
+            int failures = 0;
+            int identity_count = 0;
+
+            for (int i = 0; i < kThreads; ++i)
+            {
+                finished += workers[i].GetFinished();
+                failures += workers[i].GetIdentityFailures();
+                identity_count += workers[i].identities.GetCount();
+            }
+
+            Check(started == kThreads, "BO-22 并发churn必须全部启动");
+            Check(finished == kThreads * kRounds, "BO-22 并发churn必须全部完成");
+            Check(failures == 0, "BO-22 并发登记不得产生无身份载荷");
+            Check(identity_count == kThreads * kRounds, "BO-22 每条载荷都必须拿到身份");
+
+            // 全量唯一性：同槽复用必须换代际，跨线程不得撞号。
+            bool unique = true;
+
+            for (int a = 0; a < kThreads && unique; ++a)
+                for (int i = 0; i < workers[a].identities.GetCount() && unique; ++i)
+                    for (int j = i + 1; j < workers[a].identities.GetCount(); ++j)
+                        if (SameResourceIdentity(workers[a].identities[i], workers[a].identities[j]))
+                        {
+                            unique = false;
+                            break;
+                        }
+
+            for (int a = 0; a < kThreads && unique; ++a)
+                for (int b = a + 1; b < kThreads && unique; ++b)
+                    for (int i = 0; i < workers[a].identities.GetCount() && unique; ++i)
+                        for (int j = 0; j < workers[b].identities.GetCount(); ++j)
+                            if (SameResourceIdentity(workers[a].identities[i], workers[b].identities[j]))
+                            {
+                                unique = false;
+                                break;
+                            }
+
+            Check(unique, "BO-22 并发登记的身份必须全量唯一（含同槽复用换代际）");
+            Check(GetBufferObjectIdentityLiveCount() == baseline_live,
+                  "BO-22 并发churn结束后不得留下在世身份");
+        }
+
+        // 22d. 失败必须可观察：注入破坏绑定（同一载荷重复登记）不得静默吞掉。
+        {
+            const BufferObjectRegistryStats before = GetBufferObjectRegistryStats();
+
+            int destroyed = 0;
+            FakeBuffer *probe = new FakeBuffer(BufferKind::Device, &destroyed);
+
+            const BufferObjectHandle first = probe->GetObjectHandle();
+
+            // 直接调用注册函数：载荷已绑定身份 ⇒ 必须拒绝且撤销本次登记。
+            const BufferObjectHandle second = RegisterBufferObjectIdentity(probe);
+
+            Check(!second.IsValid() && probe->GetObjectHandle() == first,
+                  "BO-22 重复登记必须被拒且不换绑身份");
+            Check(GetBufferObjectRegistryStats().registration_failures
+                      == before.registration_failures + 1,
+                  "BO-22 登记失败必须计入可观察计数");
+            Check(GetBufferObjectIdentityLiveCount() == baseline_live + 1,
+                  "BO-22 被拒的重复登记不得留下额外活槽");
+
+            delete probe;
+            Check(GetBufferObjectIdentityLiveCount() == baseline_live,
+                  "BO-22 探针销毁后不得留下在世身份");
+        }
+
+        Check(GetBufferObjectRegistryStats().release_failures == baseline_stats.release_failures,
+              "BO-22 正常路径不得出现释放失败");
+        Check(GetBufferObjectRegistryStats().release_deferred == baseline_stats.release_deferred,
+              "BO-22 正常路径不得出现推迟释放");
+    }
+
     void TestViewAccessContract()
     {
         alignas(16) uint32 store[16] = {};
@@ -3622,6 +3786,7 @@ int main()
     TestFactoryPurityContract();
     TestSelfValidatingAccessValues();
     TestProductionTransactionBindsIdentity();
+    TestObjectIdentityRegistryContract();
     TestViewAccessContract();
     TestVABFamilyContract();
     TestDeviceFamilyContract();

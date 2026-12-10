@@ -167,6 +167,9 @@ namespace hgl
         SharedPtr<ResourceAuthority> authority;
         bool authority_registered = false;
 
+        /// 见 `AuthorityMode`：true = 只发身份，不登记活目录。
+        bool identity_only_authority = false;
+
         /**
          * 可选的释放上下文：关闭时必须把「仍在途的回收任务」也算作占用。
          *
@@ -275,6 +278,10 @@ namespace hgl
 
         bool RegisterAuthority() noexcept
         {
+            // IdentityOnly：本表不向可跨线程的活目录暴露槽位读入口，没有可登记项。
+            if (identity_only_authority)
+                return true;
+
             if (authority_registered)
                 return true;
 
@@ -312,8 +319,29 @@ namespace hgl
         /// 需要「表还在世」的判据请看 `ResourceControlStore::IsTableAlive()`。
         SharedPtr<Store> ShareControlStore() const noexcept { return store; }
 
-        bool BindDomain(const uint64 domain_id) noexcept
+        /**
+         * 域的可解析性。
+         *
+         * `Resolvable`（默认）：绑定域时把控制存储登记进进程级活目录，句柄可经
+         * `ResolveLiveResource` 解析到载荷 —— 解析读的是槽位，因此仍受拥有者线程
+         * 契约约束。
+         *
+         * `IdentityOnly`：本表**只**发放身份，不登记活目录。适用于「全局身份铸造、
+         * 载荷由别处拥有」的注册表（例如 buffer/纹理本体身份）：这类表不需要被任何
+         * 线程按句柄反查，因此不把它暴露给可跨线程调用的活目录，避免槽位读与登记写
+         * 在不同线程上交错。代价是 `ResolveLiveResource` 对这种句柄一律返回空，
+         * 与「结构有效 ≠ 存活」的契约一致。
+         */
+        enum class AuthorityMode : uint8
         {
+            Resolvable = 0,
+            IdentityOnly,
+        };
+
+        bool BindDomain(const uint64 domain_id, const AuthorityMode mode = AuthorityMode::Resolvable) noexcept
+        {
+            identity_only_authority = (mode == AuthorityMode::IdentityOnly);
+
             // 幂等重复绑定：同一个域再次调用只补登记。
             if (store->GetDomain() == domain_id && domain_id != 0)
                 return RegisterAuthority();
@@ -322,6 +350,11 @@ namespace hgl
                 return false;
 
             return RegisterAuthority();
+        }
+
+        AuthorityMode GetAuthorityMode() const noexcept
+        {
+            return identity_only_authority ? AuthorityMode::IdentityOnly : AuthorityMode::Resolvable;
         }
 
         /// 安装借用归还钩子（转发到本表的控制存储）。
@@ -816,6 +849,18 @@ namespace hgl
         ReleaseResult ReleaseSlot(const Handle handle, Payload *&out_payload) noexcept
         {
             return store->ReleaseSlot(handle, out_payload);
+        }
+
+        /**
+         * 物理销毁前的「必须失效」释放（不分配内存）。
+         *
+         * 与 `ReleaseSlot` 的差异见 `ResourceControlStore::ReleaseSlotGuaranteed`：
+         * 空闲表收不下时封存槽位而不是让身份重新变活。仅当调用方已经确认载荷可以
+         * 销毁时使用；`DeferredUses` 表示仍有借用，**不得**销毁载荷。
+         */
+        ReleaseResult ReleaseSlotGuaranteed(const Handle handle, Payload *&out_payload) noexcept
+        {
+            return store->ReleaseSlotGuaranteed(handle, out_payload);
         }
 
         /// 兼容包装：只在真正交出载荷时返回它。
