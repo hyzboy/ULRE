@@ -970,6 +970,32 @@ namespace hgl::graph
         report.stage = DeviceCloseStage::Quiesce;
         bool retire_open = false;
 
+        // 外部持有者（录制中/已录制未提交）必须先由各自所有者收敛：
+        // 设备层明确不代确认丢弃，`vkDeviceWaitIdle` 也不能证明这些内容以后不会再
+        // 提交。这一步与设备是否存在无关 —— 空上下文同样可能有录制中的命令单元，
+        // 把它们当成「没有 GPU 就无需处理」会掩盖未收敛的用途。
+        {
+            const int64_t recording_units = hgl::graph::UseSetAuditRecording();
+            const int64_t recorded_units  = hgl::graph::UseSetAuditRecorded();
+
+            if (recording_units != 0 || recorded_units != 0)
+            {
+                report.status = DeviceCloseStatus::Blocked;
+                report.stage  = DeviceCloseStage::StopProducers;
+                report.reason = AnsiString("command units still recorded: recording=") +
+                                AnsiString::numberOf(recording_units) +
+                                AnsiString(" recorded=") +
+                                AnsiString::numberOf(recorded_units);
+
+                close_report_ = report;
+                in_close_     = false;
+
+                GLogWarning(u8"GraphicsContext::Close：仍有已录制命令单元，拒绝进入静默点（可重试）：%s",
+                            report.reason.c_str());
+                return close_report_;
+            }
+        }
+
         if (!device)
         {
             // 空上下文（单元测试用）：没有任何 GPU 依赖，退休天然可放行。
@@ -993,9 +1019,7 @@ namespace hgl::graph
                 // can_retire 只说明「没有证据阻止关闭」，并不产生 IsQuiesceProven()
                 // 事实位；BufferManager::Release 等贡献者以该事实位为退休闸门，跳过
                 // 静默会让已静默的 SSBO 被拒绝退休，泄漏到 vkDestroyDevice（VUID-05137）。
-                // 外部持有者（录制中/已录制未提交）必须先由各自所有者收敛：
-                // 设备层明确不代确认丢弃，`vkDeviceWaitIdle` 也不能证明这些内容
-                // 以后不会再提交。此刻进入静默点会把「未提交」伪装成「已收敛」。
+                // 录制/已录制普查已在进入本分支之前完成（与设备是否存在无关）。
                 const int64_t recording_units = hgl::graph::UseSetAuditRecording();
                 const int64_t recorded_units  = hgl::graph::UseSetAuditRecorded();
 
@@ -1017,18 +1041,23 @@ namespace hgl::graph
                 }
 
                 // 三个阶段的返回值都要检查：证据不足 / 排空超时 / 静默失败一律
-                // 不得继续，否则会带着未证明的提交进入资源退休。
-                if (!device->CloseResolveRecorded(report))
+                // 直接终止本次关闭。不能只记日志再重新采样 —— 采样只看「此刻有没有
+                // 证据阻止退休」，无法表达某阶段已经失败；继续下去等于用失败前的
+                // 状态为失败后的退休放行。
+                if (!device->CloseResolveRecorded(report) ||
+                    !device->CloseDrainSubmitted(policy, report) ||
+                    !device->CloseQuiesce(report))
                 {
-                    GLogWarning(u8"GraphicsContext::Close：ResolveRecorded 阶段失败，不进入静默点");
-                }
-                else if (!device->CloseDrainSubmitted(policy, report))
-                {
-                    GLogWarning(u8"GraphicsContext::Close：DrainSubmitted 未完成，不进入静默点");
-                }
-                else if (!device->CloseQuiesce(report))
-                {
-                    GLogWarning(u8"GraphicsContext::Close：Quiesce 失败，不销毁 GPU 资源");
+                    if (report.reason.IsEmpty())
+                        report.reason = "device close stage failed before quiesce";
+                    report.status = DeviceCloseStatus::Blocked;
+
+                    close_report_ = report;
+                    in_close_     = false;
+
+                    GLogWarning(u8"GraphicsContext::Close：设备关闭阶段失败，不进入资源退休（可重试）：%s",
+                                report.reason.c_str());
+                    return close_report_;
                 }
 
                 verdict = device->SampleRetireVerdict();

@@ -349,9 +349,24 @@ namespace hgl
                 if (!verdict.can_retire && !verdict.device_lost
                     && !device->IsQuiesceProven() && device->AreAdmissionsOpen())
                 {
-                    device->CloseResolveRecorded(report);
-                    device->CloseDrainSubmitted(policy, report);
-                    device->CloseQuiesce(report);
+                    // 任一阶段失败都必须终止本次关闭：重新采样只会回答「此刻有没有
+                    // 证据阻止退休」，无法表达「刚才那一阶段已经失败」。
+                    if (!device->CloseResolveRecorded(report) ||
+                        !device->CloseDrainSubmitted(policy, report) ||
+                        !device->CloseQuiesce(report))
+                    {
+                        if (report.reason.IsEmpty())
+                            report.reason = "device close stage failed before quiesce";
+                        report.status = DeviceCloseStatus::Blocked;
+
+                        close_report_ = report;
+                        in_close_     = false;
+
+                        GLogWarning(u8"ECSContext::Close：设备关闭阶段失败，不进入资源退休（可重试）：%s",
+                                    report.reason.c_str());
+                        return close_report_;
+                    }
+
                     verdict = device->SampleRetireVerdict();
                 }
 
