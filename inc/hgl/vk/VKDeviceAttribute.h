@@ -5,6 +5,7 @@
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKDeviceClose.h>   // R2-B：CloseVkObjects() 用 DeviceCloseReport
 #include<hgl/vk/ResourceUseIndex.h>
+#include<hgl/sync/Atomic.h>
 
 #ifdef _DEBUG
 #include<hgl/vk/VKDebugUtils.h>
@@ -55,6 +56,34 @@ struct VulkanDevAttr
     /// 不再能销毁仍被 acquire 窗口/访问租约使用的锁与索引。
 private:
     ResourceUseIndexControl *           use_index_control  = nullptr;
+
+    /**
+     * 对象寿命引用计数（owner + 每个 `VulkanDevAttrAccess` 令牌各一份）。
+     *
+     * 为什么不能只给「门 + 索引」加引用：调用方在 `AcquireUseIndex()` 里先读
+     * `use_index_control` 这个**位于本对象内部**的指针。若本对象先被 delete，
+     * 读到的是已释放内存 —— 控制块活得再久也救不了这一次读取。因此调用方必须
+     * 在本对象**仍然存活**的创建边界取得令牌，令牌把整个属性对象保活。
+     */
+    mutable hgl::atom_uint32            lifetime_refs{1};
+
+    /// 由 `VulkanDevice` 构造时置位：只有它拥有的属性才允许由引用计数删除。
+    bool                                heap_owned = false;
+
+public:
+    /// `VulkanDevice` 专用：声明本属性由设备堆分配并拥有主人引用。
+    void MarkHeapOwned() noexcept { heap_owned = true; }
+
+    /// 取得一份寿命引用（必须在本对象已被证明存活时调用，通常是创建边界）。
+    void RetainLifetime() const noexcept { lifetime_refs.fetch_add(1); }
+
+    /**
+     * 归还一份寿命引用；归零时若本对象由设备拥有且 Vk 上下文已拆除，则析构。
+     *
+     * 未拆除时**不**析构：`~VulkanDevAttr` 会进入兜底 Vk 拆除，不能在任意线程
+     * （可能是最后一个份额的析构线程）执行 Vk 调用。此时如实记录「整组保留」。
+     */
+    void ReleaseLifetime() const noexcept;
 
 public:
     /// R2-B：Vk 设备级对象是否已由 `CloseVkObjects()` 拆除。
@@ -172,5 +201,65 @@ public:
         return instance->GetDeviceProc<T>(device,name);
     }
 };//class VulkanDevAttr
+
+    /**
+     * 设备属性的稳定寿命令牌。
+     *
+     * 持有者在**创建边界**（设备已存活、确实能开始使用这份上下文时）取得它，
+     * 之后所有对本属性内部状态（含用途索引门指针）的访问都不再依赖裸指针的
+     * 偶然有效。设备关闭会先封住索引准入，因此晚到的 `AcquireUseIndex()` 仍是
+     * 空租约 —— 保活不等于重新开放准入。
+     */
+    class VulkanDevAttrAccess
+    {
+        const VulkanDevAttr *attr = nullptr;
+
+    public:
+
+        VulkanDevAttrAccess() = default;
+
+        explicit VulkanDevAttrAccess(const VulkanDevAttr *a) noexcept
+            : attr(a)
+        {
+            if (attr)
+                attr->RetainLifetime();
+        }
+
+        VulkanDevAttrAccess(const VulkanDevAttrAccess &) = delete;
+        VulkanDevAttrAccess &operator=(const VulkanDevAttrAccess &) = delete;
+
+        VulkanDevAttrAccess(VulkanDevAttrAccess &&other) noexcept
+            : attr(other.attr)
+        {
+            other.attr = nullptr;
+        }
+
+        VulkanDevAttrAccess &operator=(VulkanDevAttrAccess &&other) noexcept
+        {
+            if (this == &other)
+                return *this;
+
+            Reset();
+            attr       = other.attr;
+            other.attr = nullptr;
+            return *this;
+        }
+
+        ~VulkanDevAttrAccess() { Reset(); }
+
+        void Reset() noexcept
+        {
+            if (!attr)
+                return;
+
+            const VulkanDevAttr *const releasing = attr;
+            attr = nullptr;
+            releasing->ReleaseLifetime();
+        }
+
+        const VulkanDevAttr *Get() const noexcept { return attr; }
+        const VulkanDevAttr *operator->() const noexcept { return attr; }
+        explicit operator bool() const noexcept { return attr != nullptr; }
+    };
 }//namespace hgl::graph
 

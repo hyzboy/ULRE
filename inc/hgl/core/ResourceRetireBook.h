@@ -40,6 +40,7 @@
  */
 
 #include <hgl/core/ResourceHandle.h>
+#include <hgl/core/ResourceOrphanLedger.h>
 #include <hgl/core/ResourceUnloadAdmission.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/Smart.h>
@@ -147,6 +148,8 @@ namespace hgl
             Handle handle;
             void  *user = nullptr;
             uint64 closing_serial = 0;
+            /// 受理该请求的份额注册表实例：簿先于请求消亡时据此把责任转回台账。
+            uint64 owner_id = 0;
             RetireExecuteStatus terminal = RetireExecuteStatus::Waiting;
         };
 
@@ -218,6 +221,18 @@ namespace hgl
         {
             if (GraphProvenAlive())
                 Clear();
+
+            // 仍有未完成记录：责任不能随簿一起消失。此时身份可能仍然存活、图也
+            // 可能先亡，因此不假装「已无责任」，而是按受理时的 owner 转回持久
+            // 台账，由宿主收尾逐条报告。这样「槽位标记已交接」不再依赖布尔位
+            // 的运气 —— 簿消亡时责任有确定去处。
+            //
+            // 只有经份额注册表受理（`owner_id != 0`）的记录才是「谁欠一份归还」；
+            // 直接调用 `Request()` 的使用方没有份额责任，转回台账只会制造假阳性。
+            for (int i = 0; i < records.GetCount(); ++i)
+                if (records[i].owner_id != 0)
+                    ResourceHolderOrphanLedger<Tag>::Instance().Record(
+                        records[i].owner_id, records[i].handle, 0, 0);
         }
 
         /// 绑定依赖图；未绑定或无法取得寿命信标时不能受理退休请求。
@@ -275,7 +290,8 @@ namespace hgl
          * 成功受理后图内拒绝新依赖；管理器仍须拒绝新份额/借用。已存在的依赖者
          * 可以继续工作并归还。受理不等于身份失效，也不等于释放。
          */
-        RetireAcceptStatus Request(const Handle handle, void *user = nullptr)
+        RetireAcceptStatus Request(const Handle handle, void *user = nullptr,
+                                   const uint64 owner_id = 0)
         {
             if (!handle.IsValid() || (bound_domain != 0 && handle.Domain() != bound_domain))
             {
@@ -311,8 +327,9 @@ namespace hgl
             }
 
             Entry entry;
-            entry.handle = handle;
-            entry.user   = user;
+            entry.handle   = handle;
+            entry.user     = user;
+            entry.owner_id = owner_id;
 
             try
             {

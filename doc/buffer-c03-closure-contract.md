@@ -866,14 +866,21 @@ Windows 并行构建曾出现 `ULRE.Vulkan.lib` 损坏；改用 `/m:1` 只是规
 - `ResourceHolderShare` 持 `SharedPtr<ResourceHolderCookie>`；封口后的晚到
   归还/析构直接写入 `ResourceHolderOrphanLedger`（进程级、互斥保护）。
 - 台账按注册表 `owner_id` 归因：`DrainFor(owner_id, out)` 只消费本实例的记录，
-  并带回身份供逐条日志；`Drain()` 仅用于进程收尾。台账上限 4096 条，溢出计数
-  仍如实非零。
-- 注册表析构（`SealAndTransferResponsibility`）把未收割邮箱与
-  `pending_return && !handed_off` 槽位转入同一台账；已交给退休簿的槽位不再
-  计为遗弃。
+  并带回身份供逐条日志；`Drain()` 仅用于进程收尾。台账上限 4096 条；溢出不
+  再合并到“最后一个 owner”，而是按 owner 独立计数（有界桶），桶满后单列
+  `unattributed`，任何 owner 的 `DrainFor` 都不得消费它。
+- 注册表析构（`SealAndTransferResponsibility`）**不读取槽表**，而是读取每次
+  `pending_return` 变化时维护的、独立加锁的责任镜像。因此注册表在非拥有者
+  线程析构也能完整转交；不会再出现“先置完成位、再因线程不符返回”而丢责。
+- 槽位 `handed_off` 只表示“责任当前由某退休簿持有”。`~ResourceRetireBook`
+  会把仍未完成的记录按 `owner_id` 转回台账，因此簿先于请求消亡时责任仍有
+  确定去处，而不是依赖一个布尔位的运气。
 - `GraphicsContext::Close` 成功终态后封口本上下文注册表并按 owner 消费、
-  逐条告警；`Blocked` 路径不消费。
-- `ResourceDrainReport::abandoned_orphans` 按本注册表 owner 统计，不参与
-  `Clean()`。
+  逐条告警；`Blocked` 路径不消费。宿主收尾的
+  `DrainAllRegisteredOrphanLedgers()` 是所有 Tag 的最后消费者，负责报告封口
+  之后才到达的晚到责任。
+- 无法归因的溢出在 `GraphicsContext::Close` 入口直接 `Blocked`（零销毁）；
+  `ResourceDrainReport::abandoned_unknown` 使 `Clean()` 无法成立。
 - 用例：H14（真实析构 + 显式泵动）、H15（多注册表不串账）、H16（已交接
-  不记为遗弃）。
+  不记为遗弃）、H17（非拥有者封口仍转交）、H18（溢出按 owner 归因 +
+  未知残留）、H19（退休簿先消亡转回台账）、H20（封口后晚到责任由收尾消费）。

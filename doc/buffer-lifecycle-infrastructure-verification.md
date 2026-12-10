@@ -202,11 +202,11 @@ ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCo
 |---|---|
 | 设备表悬垂 | `~VulkanDevice` 保留分支先 `EraseDeviceMapEntry(this)`；G3 用非空伪句柄断言 `FromDevice()==nullptr` |
 | 台账归因 | 注册表 `owner_id`；`OrphanRecord` 带 owner；`PendingCountFor` / `DrainFor(owner,out)` 只消费本实例；`Drain()` 仅进程收尾 |
-| 台账有界 | 4096 条上限；满时 `overflow` 非零并记最后溢出 owner；`Drain` 清空 |
-| 台账接线 | `GraphicsContext::Close` 成功终态后 `SealAndTransferResponsibility()` + 按 owner 消费并逐条告警；`Blocked` 不消费 |
+| 台账有界 | 4096 条上限；溢出按 owner 归因桶记录（每 owner 独立计数），桶满后单列 `unattributed`，不再合并到“最后一个 owner”；`Drain` 清空 |
+| 台账接线 | `GraphicsContext::Close` 成功终态后 `SealAndTransferResponsibility()` + 按 owner 消费并逐条告警；宿主收尾 `DrainAllRegisteredOrphanLedgers()` 消费封口后的晚到责任 |
 | 遗弃精度 | 槽位 `handed_off`：`Accepted`/`AlreadyPending` 置位；复用/撤销/Forget/Reap 清零；析构只记未交接项 |
 | 丢失终态 | 依赖拆除失败 ⇒ `DeviceLostLeaked`，保留上下文、不调 `DestroyDeviceOnLost`、不算终态成功 |
-| 清理 | 台账进程生命周期（不参与静态析构）；注册表转交加拥有者线程守卫；`CreateForTesting` 收口到 `_DEBUG` |
+| 清理 | 台账进程生命周期（不参与静态析构）；注册表转交读取独立加锁的报告镜像（非拥有者析构也可安全转交）；测试构造入口改为友元测试访问器，Debug/Release 一致 |
 
 ### 3.3.2 验证
 
@@ -223,8 +223,38 @@ ctest 13 项聚焦回归        100% tests passed out of 13
 - **真实设备丢失**：`DeviceLostLeaked`、`DeviceLostFinalized` 与 `Blocked`
   分支仍只由伪造钩子验证，没有硬件夹具。
 - **`DestroyDeviceOnLost` 的真实 Vk 路径**：未在真实丢失设备上执行。
-- **台账溢出归因**：超过 4096 条后只保留“最后一个溢出 owner”，无法逐条归因；
-  这是有界存储的明确取舍。
+- **台账溢出明细**：超过 4096 条后按 owner 计数归因，但不再保留逐条身份；
+  归因桶（32 个 owner）满后单列 `unattributed`。这是有界存储的明确取舍。
+
+## 3.4 第四轮审查修复（2026-12-11）
+
+### 3.4.1 改动
+
+| 领域 | 内容 |
+|---|---|
+| 测试构建 | 移除 `#ifdef _DEBUG` 的 `CreateForTesting`，改为友元测试访问器；Debug/Release 类定义一致，Release 测试目标可构建 |
+| 属性寿命 | `VulkanDevAttr` 增加引用计数；令牌 `VulkanDevAttrAccess` 在创建边界取得，覆盖“读门指针 → 进入索引”的窗口；关闭后属性延迟析构（`vk_closed` 才删） |
+| 命令单元 | `VulkanCmdBuffer` 持令牌，析构时若设备已拆除则跳过 Vk 调用并记录，而不是使用悬空 `dev_attr` |
+| 封口语义 | `SealAndTransferResponsibility` 读取独立加锁的待交接镜像，不再读槽表；非拥有者线程析构同样完成转交，且不再提前置不可逆完成位 |
+| 溢出归因 | 每 owner 独立溢出桶；桶满后 `unattributed`；`DrainFor` 不得消费未知残留 |
+| 晚到责任 | 宿主收尾 `DrainAllRegisteredOrphanLedgers()` 遍历所有 Tag；`GraphicsContext::Close` 入口对 `unattributed` 直接 `Blocked` |
+| 交接存续 | `~ResourceRetireBook` 按 `owner_id` 把未完成记录转回台账；`handed_off` 不再是“免死金牌” |
+
+### 3.4.2 验证
+
+```text
+TestResourceHolderRights   534 项全部通过（含 H17–H20）
+TestBufferC03Evidence      2382 项全部通过（含 G4 寿命令牌）
+TestResourceRetirementDrain 221 项全部通过
+TestResourceRetireBook     137 项全部通过
+TestSubmissionTracker      通过
+```
+
+### 3.4.3 本轮仍不覆盖
+
+- 真实 Vulkan 设备上的命令缓冲跨关闭存活行为（无硬件夹具）。
+- 跨线程注册表析构在拥有者线程**同时**修改槽表时的竞争：镜像本身受锁保护，
+  但槽表仍按单线程契约使用，未做并发压力测试。
 
 
 

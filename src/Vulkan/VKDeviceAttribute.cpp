@@ -66,6 +66,27 @@ VulkanDevAttr::~VulkanDevAttr()
     }
 }
 
+void VulkanDevAttr::ReleaseLifetime() const noexcept
+{
+    if (lifetime_refs.fetch_sub(1) != 1)
+        return;
+
+    if (!heap_owned)
+        return;                 // 栈/宿主自有对象由创建方负责，引用计数不越权删除
+
+    if (!vk_closed)
+    {
+        // 仍有 Vk 上下文：此处可能是任意线程（最后一个令牌的析构线程），
+        // 不能进入兜底 Vk 拆除。整组保留并如实记录，而不是制造跨线程 Vk 调用。
+        GLogError(u8"[CLOSE] VulkanDevAttr 寿命归零但 Vk 上下文未拆除（gen=%llu）："
+                    "整组保留，交由创建方处置",
+                  (unsigned long long)device_generation);
+        return;
+    }
+
+    delete const_cast<VulkanDevAttr *>(this);
+}
+
 ResourceUseIndexAccess VulkanDevAttr::AcquireUseIndex() const noexcept
 {
     return use_index_control ? use_index_control->Acquire() : ResourceUseIndexAccess();

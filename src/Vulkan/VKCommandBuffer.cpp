@@ -15,6 +15,7 @@ namespace hgl::graph{
 static hgl::atom<uint64_t> g_cmd_owner_seq{0u};
 
 VulkanCmdBuffer::VulkanCmdBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb,VkCommandPool pool)
+    : attr_lifetime(attr)
 {
     dev_attr=attr;
     cmd_pool=pool?pool:(attr?attr->cmd_pool:VK_NULL_HANDLE);
@@ -28,6 +29,16 @@ VulkanCmdBuffer::VulkanCmdBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb,Vk
 
 VulkanCmdBuffer::~VulkanCmdBuffer()
 {
+    // 设备已关闭/已拆除时不能再用 Vk 句柄：属性对象由令牌保活，但 `device`
+    // 已被清空。此时释放命令缓冲只会制造无效 Vk 调用；如实记录而不是静默。
+    if (!dev_attr || dev_attr->device == VK_NULL_HANDLE)
+    {
+        if (cmd_pool)
+            LogError("[CMD] command buffer outlived its Vulkan device; Vk teardown skipped cmd=%p",
+                     (void*)cmd_buf);
+        return;
+    }
+
     VulkanDevice *owner = VulkanDevice::FromDevice(dev_attr->device);
     if (owner)
         owner->UntrackObject(VK_OBJECT_TYPE_COMMAND_BUFFER, (uint64_t)(uintptr_t)cmd_buf);

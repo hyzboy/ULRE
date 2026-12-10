@@ -36,6 +36,7 @@
 
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceAuthority.h>
+#include <hgl/core/ResourceOrphanLedger.h>
 #include <hgl/core/ResourceRetireBook.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/Smart.h>
@@ -148,189 +149,7 @@ namespace hgl
         return "Unknown";
     }
 
-    /**
-     * 注册表实例的进程单调身份：台账按它归因与消费。
-     *
-     * 不能退化成「按 Tag 全局一份」：同一进程可能有多个同 Tag 的注册表，
-     * 任一方消费全局台账都会把别处尚未履行的责任吞掉。
-     */
-    inline uint64 NextHolderOwnerID() noexcept
-    {
-        static atom_uint64 next{1};
-        return next.fetch_add(1);
-    }
-
-    /**
-     * 越界析构责任的**持久承接者**。
-     *
-     * 交接邮箱属于注册表 cookie；注册表析构后仍可能有份额在别的线程析构，而
-     * cookie 本身也会随最后一个强引用消失。若责任只写在一个即将销毁的邮箱里，
-     * 计数会随对象一起蒸发 —— 这正是「封口测试通过、真实析构却丢责」的缺口。
-     *
-     * 本台账在 cookie 析构时把仍未被拥有者收割的交接格子转入进程级记录：责任
-     * 不再依赖任何注册表/设备对象而存续，直到拥有者线程（或进程收尾）显式
-     * `DrainFor(owner_id)` / `Drain()` 把它作为「注册表已死、不可能再退休」的
-     * 孤儿责任消费。记录带 `owner_id`，避免同 Tag 的多个注册表互相串账。
-     *
-     * 这不是第二套退休权威：记录只证明「这里还有一份未履行的归还责任」，
-     * 不替任何人执行退休。线程安全：内部互斥，任意线程可 Record；Drain 应由
-     * 拥有者线程或进程收尾调用。
-     */
-    template<typename Tag>
-    class ResourceHolderOrphanLedger
-    {
-    public:
-
-        using Handle = ResourceHandle<Tag>;
-
-        /// 台账上限：责任可能永远无法退休，不能让记录无界增长。
-        static constexpr int kMaxRecords = 4096;
-
-        struct OrphanRecord
-        {
-            Handle handle;
-            uint64 owner_id = 0;
-            uint64 serial   = 0;
-            uint32 index    = 0;
-        };
-
-        static ResourceHolderOrphanLedger &Instance() noexcept
-        {
-            // 进程生命周期：cookie 可能在进程收尾阶段才析构，因此故意不让它
-            // 参与函数内静态对象的析构顺序（静态析构晚于 cookie 会 UAF）。
-            static ResourceHolderOrphanLedger *ledger = new ResourceHolderOrphanLedger();
-            return *ledger;
-        }
-
-        void Record(const uint64 owner_id, const Handle handle,
-                    const uint64 serial, const uint32 index) noexcept
-        {
-            hgl::MutexLock guard(&lock);
-
-            // 上限满：责任不能当成已收敛。overflow 让计数继续如实非零，
-            // 并记住最后一个溢出者，便于关闭报告归因。
-            if (records.GetCount() >= kMaxRecords)
-            {
-                ++overflow;
-                overflow_owner = owner_id;
-                return;
-            }
-
-            try
-            {
-                OrphanRecord item;
-                item.owner_id = owner_id;
-                item.handle   = handle;
-                item.serial   = serial;
-                item.index    = index;
-                records.Add(item);
-            }
-            catch (...)
-            {
-                ++overflow;
-                overflow_owner = owner_id;
-            }
-        }
-
-        /// 尚未被消费的孤儿责任数（含无法分配记录的溢出上界）。
-        uint32 PendingCount() const noexcept
-        {
-            hgl::MutexLock guard(&lock);
-            return static_cast<uint32>(records.GetCount()) + overflow;
-        }
-
-        /// 某个注册表实例尚未被消费的责任数（溢出只按最后溢出者归因）。
-        uint32 PendingCountFor(const uint64 owner_id) const noexcept
-        {
-            hgl::MutexLock guard(&lock);
-
-            uint32 count = (overflow_owner == owner_id) ? overflow : 0u;
-
-            for (int i = 0; i < records.GetCount(); ++i)
-                if (records[i].owner_id == owner_id)
-                    ++count;
-
-            return count;
-        }
-
-        bool HasOverflow() const noexcept
-        {
-            hgl::MutexLock guard(&lock);
-            return overflow != 0;
-        }
-
-        /// 进程收尾显式泵动：消费全部孤儿责任并返回条数。
-        uint32 Drain() noexcept
-        {
-            hgl::MutexLock guard(&lock);
-
-            const uint32 count = static_cast<uint32>(records.GetCount()) + overflow;
-
-            records.Clear();
-            overflow = 0;
-            overflow_owner = 0;
-            return count;
-        }
-
-        /**
-         * 按注册表实例显式泵动：只消费该 owner 的记录并返回条数。
-         *
-         * @param out 非空时带回被消费的身份，调用方必须逐条记录（这些身份已
-         *            不可能再由该注册表退休）。分配失败时保留台账，返回 0。
-         */
-        uint32 DrainFor(const uint64 owner_id, ValueArray<OrphanRecord> *out = nullptr) noexcept
-        {
-            hgl::MutexLock guard(&lock);
-
-            try
-            {
-                ValueArray<OrphanRecord> keep;
-                keep.Reserve(records.GetCount());
-
-                uint32 consumed = 0;
-
-                for (int i = 0; i < records.GetCount(); ++i)
-                {
-                    const OrphanRecord &rec = records[i];
-
-                    if (rec.owner_id != owner_id)
-                    {
-                        keep.Add(rec);
-                        continue;
-                    }
-
-                    if (out)
-                        out->Add(rec);
-
-                    ++consumed;
-                }
-
-                records.Clear();
-                records = keep;
-
-                if (overflow_owner == owner_id)
-                {
-                    consumed += overflow;
-                    overflow = 0;
-                    overflow_owner = 0;
-                }
-
-                return consumed;
-            }
-            catch (...)
-            {
-                // 分配失败不消费任何责任；台账原样保留，下一轮可重试。
-                return 0;
-            }
-        }
-
-    private:
-
-        mutable hgl::Mutex lock;
-        ValueArray<OrphanRecord> records;
-        uint32 overflow       = 0;
-        uint64 overflow_owner = 0;
-    };
+    // 孤儿责任台账与 owner 身份见 <hgl/core/ResourceOrphanLedger.h>（退休簿析构也需要它）。
 
     /**
      * 注册表存活信标：份额在注册表析构后归还时据此 fail-closed。
@@ -762,8 +581,26 @@ namespace hgl
 
         /// 责任转交只执行一次（析构与显式封口可能都调用）。
         atom_bool responsibility_transferred{false};
-        /// 非拥有者线程执行转交：槽表未读，责任仍留在槽表。
-        mutable atom_bool transfer_owner_violation{false};
+
+        /**
+         * 待交接责任镜像（独立加锁，任意线程可安全读取）。
+         *
+         * 槽表只允许拥有者线程访问；但注册表**可能在其他线程析构**（最后一个
+         * 宿主引用消失的地方）。若析构时才去读槽表，要么产生数据竞争，要么只能
+         * 放弃转交、让责任随对象消失。因此每次 `pending_return` 变化都在这里留
+         * 一份带锁副本，析构/封口只读镜像 —— 责任去向不再依赖「析构恰好发生在
+         * 拥有者线程」。
+         */
+        struct PendingMirror
+        {
+            Handle handle;
+            uint64 serial     = 0;
+            uint32 index      = 0;
+            bool   handed_off = false;
+        };
+
+        mutable hgl::Mutex        pending_mirror_lock;
+        ValueArray<PendingMirror> pending_mirror;
 
         /**
          * 拥有者线程守卫（可选启用）。
@@ -893,9 +730,72 @@ namespace hgl
                 if (slots[i].pending_return && slots[i].handle == handle)
                 {
                     slots[i].handed_off = true;
-                    return;
+                    break;
                 }
             }
+
+            MirrorMarkHandedOff(handle);
+        }
+
+        /// 镜像：新增/更新一条待交接责任（拥有者线程调用，镜像自身加锁）。
+        void MirrorPending(const Handle handle, const uint64 serial, const uint32 index) noexcept
+        {
+            hgl::MutexLock guard(&pending_mirror_lock);
+
+            try
+            {
+                for (int i = 0; i < pending_mirror.GetCount(); ++i)
+                {
+                    if (pending_mirror[i].handle == handle &&
+                        pending_mirror[i].serial == serial)
+                    {
+                        pending_mirror[i].index      = index;
+                        pending_mirror[i].handed_off = false;
+                        return;
+                    }
+                }
+
+                PendingMirror item;
+                item.handle = handle;
+                item.serial = serial;
+                item.index  = index;
+                pending_mirror.Add(item);
+            }
+            catch (...)
+            {
+                // 镜像分配失败：由 cookie 的交接邮箱/台账兜底，并在封口时由
+                // `handoff_invariant_broken` 让报告保持非零。
+                cookie->handoff_invariant_broken.store(true);
+            }
+        }
+
+        /// 镜像：该身份的责任已交给退休簿（退休簿消亡时会转回台账）。
+        void MirrorMarkHandedOff(const Handle handle) noexcept
+        {
+            hgl::MutexLock guard(&pending_mirror_lock);
+
+            for (int i = 0; i < pending_mirror.GetCount(); ++i)
+                if (pending_mirror[i].handle == handle)
+                {
+                    pending_mirror[i].handed_off = true;
+                    return;
+                }
+        }
+
+        /// 镜像：责任已被撤销/清除。
+        void MirrorClear(const Handle handle) noexcept
+        {
+            hgl::MutexLock guard(&pending_mirror_lock);
+
+            for (int i = pending_mirror.GetCount() - 1; i >= 0; --i)
+                if (pending_mirror[i].handle == handle)
+                    pending_mirror.Delete(i, 1);
+        }
+
+        void MirrorClearAll() noexcept
+        {
+            hgl::MutexLock guard(&pending_mirror_lock);
+            pending_mirror.Clear();
         }
 
         /// 该身份当前在世份额数（只在拥有者线程调用）。
@@ -1014,6 +914,9 @@ namespace hgl
                     slot.pending_return = true;
                     slot.handed_off     = false;
                     ++pending_returns;
+
+                    // 独立加锁的责任镜像：注册表若在其他线程析构，仍能转交这份责任。
+                    MirrorPending(slot.handle, slot.serial, share.index);
                 }
 
                 // 析构归还时预留已经存在 ⇒ 责任已由注册表承担，不再重复触发钩子
@@ -1103,31 +1006,29 @@ namespace hgl
             // 由拥有者线程/进程收尾显式消费。绝不把「随注册表一起消失」当作收敛。
             cookie->FlushMailboxToLedger();
 
-            // 非拥有者线程不能安全读槽表：责任仍在槽表里，只置可诊断标志，
-            // 不伪造「已遗弃」。
-            if (!AdmitOwnerCall("SealAndTransferResponsibility"))
+            // 只读独立加锁的镜像，不在析构线程触碰槽表：注册表可能在任意线程
+            // 析构，槽表读取既可能竞争也可能被迫放弃转交。
+            //
+            // 已交给退休簿的责任不在此处落账：退休簿析构时会把未完成记录按
+            // owner 转回台账（见 `~ResourceRetireBook`），因此「已交接」仍是有
+            // 确定承接者的状态，而不是一个靠布尔位赌运气的豁免。
             {
-                transfer_owner_violation.store(true);
-                return;
-            }
+                hgl::MutexLock guard(&pending_mirror_lock);
 
-            // 已归还但仍是 pending_return、且从未成功交给退休簿的身份：没有任何
-            // 在世份额会再回调归还，若不留存，责任会随注册表一起消失。已交接的
-            // 槽位由退休簿承接；仍在世的份额会由自己的析构路径直接写台账。
-            for (int i = 0; i < slots.GetCount(); ++i)
-            {
-                const Slot &slot = slots[i];
+                for (int i = 0; i < pending_mirror.GetCount(); ++i)
+                {
+                    const PendingMirror &item = pending_mirror[i];
 
-                if (slot.pending_return && !slot.alive && !slot.handed_off)
-                    cookie->RecordSealedOrphan(slot.handle, slot.serial, static_cast<uint32>(i));
+                    if (!item.handed_off)
+                        cookie->RecordSealedOrphan(item.handle, item.serial, item.index);
+                }
+
+                pending_mirror.Clear();
             }
         }
 
         /// 本注册表实例的台账归因身份。
         uint64 OwnerID() const noexcept { return cookie->owner_id; }
-
-        /// 注册表析构/转交发生在非拥有者线程（责任仍在槽表，未伪造遗弃）。
-        bool TransferOwnerViolation() const noexcept { return transfer_owner_violation.load(); }
 
         ResourceHolderRegistry(const ResourceHolderRegistry &) = delete;
         ResourceHolderRegistry &operator=(const ResourceHolderRegistry &) = delete;
@@ -1446,6 +1347,8 @@ namespace hgl
                 if (pending_returns > 0)
                     --pending_returns;
 
+                MirrorClear(handle);
+
                 ++stats.pending_withdrawn;
                 return true;
             }
@@ -1538,7 +1441,9 @@ namespace hgl
                 !authority->IsLiveRaw(handle.LowWord(), handle.HighWord()))
                 return HolderHandoffStatus::StaleIdentity;
 
-            switch (book.Request(handle, user))
+            // 把 owner 一并登记：退休簿若先于请求消亡，会按 owner 把未完成记录
+            // 转回持久台账，而不是随簿一起丢弃。
+            switch (book.Request(handle, user, cookie->owner_id))
             {
                 case RetireAcceptStatus::Accepted:
                     MarkPendingHandedOff(handle);
@@ -1618,6 +1523,8 @@ namespace hgl
                     slot.handed_off     = false;
                     --pending_returns;
                     result.pending_removed = true;
+
+                    MirrorClear(handle);
                 }
 
                 if (!slot.alive || !(slot.handle == handle))
@@ -1686,6 +1593,8 @@ namespace hgl
                 slot.handed_off     = false;
                 --pending_returns;
                 ++removed;
+
+                MirrorClear(slot.handle);
             }
 
             stats.pending_reaped += removed;

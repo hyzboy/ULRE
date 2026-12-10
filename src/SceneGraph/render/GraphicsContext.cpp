@@ -935,6 +935,26 @@ namespace hgl::graph
             return close_report_;
         }
 
+        // 台账中无法归因的溢出是全局未知残留：此时没有任何 owner 能履行它，
+        // 也不能把它算到别的 owner 头上。必须在销毁任何东西之前阻塞，让收尾方
+        // 先处理；否则关闭会带着未对账的责任走到「成功」。
+        {
+            const uint32 unknown =
+                ResourceHolderOrphanLedger<BufferTag>::Instance().UnattributedCount();
+
+            if (unknown != 0)
+            {
+                DeviceCloseReport blocked;
+                blocked.status = DeviceCloseStatus::Blocked;
+                blocked.stage  = DeviceCloseStage::StopAdmissions;
+                blocked.reason = AnsiString("orphan ledger has unattributed overflow: ") +
+                                 AnsiString::numberOf(unknown);
+
+                close_report_ = blocked;
+                return close_report_;
+            }
+        }
+
         in_close_ = true;
 
         DeviceCloseReport report;
@@ -1421,18 +1441,24 @@ namespace hgl::graph
 
         // 关闭已走到终态：封口本上下文的份额注册表，把仍存在的待交接/孤儿责任
         // 转入持久台账，并按本注册表 owner 消费、逐条记录（这些身份已不可能再退休）。
+        //
+        // 这次消费只覆盖「封口前已经落账」的责任。封口之后才析构的份额仍会写进
+        // 台账（同一 owner），因此它不是最终消费者：宿主的收尾会再遍历一次所有
+        // 台账（`DrainAllRegisteredOrphanLedgers`），把晚到责任同样逐条报告。
         if (!report.device_lost)
         {
             buffer_holders_.SealAndTransferResponsibility();
 
+            auto &ledger = ResourceHolderOrphanLedger<BufferTag>::Instance();
+
             ValueArray<ResourceHolderOrphanLedger<BufferTag>::OrphanRecord> orphans;
-            const uint32 abandoned =
-                ResourceHolderOrphanLedger<BufferTag>::Instance().DrainFor(
-                    buffer_holders_.OwnerID(), &orphans);
+            const uint32 abandoned = ledger.DrainFor(buffer_holders_.OwnerID(), &orphans);
 
             for (int i = 0; i < orphans.GetCount(); ++i)
             {
-                GLogWarning(u8"[CLOSE] 孤儿份额责任无法再退休：handle=%llu/%llu serial=%llu index=%u",
+                GLogWarning(u8"[CLOSE] 孤儿份额责任无法再退休（owner=%llu）："
+                            u8"handle=%llu/%llu serial=%llu index=%u",
+                            static_cast<unsigned long long>(buffer_holders_.OwnerID()),
                             static_cast<unsigned long long>(orphans[i].handle.LowWord()),
                             static_cast<unsigned long long>(orphans[i].handle.HighWord()),
                             static_cast<unsigned long long>(orphans[i].serial),
@@ -1440,8 +1466,17 @@ namespace hgl::graph
             }
 
             if (abandoned != 0)
-                GLogWarning(u8"[CLOSE] 已按 owner 消费 %u 条孤儿份额责任（注册表已封口）",
-                            abandoned);
+                GLogWarning(u8"[CLOSE] 已按 owner 消费 %u 条孤儿份额责任（注册表已封口，"
+                            u8"不代表资源已退休）", abandoned);
+
+            // 关闭入口已拒绝「存在无法归因溢出」的上下文；这里再采一次是因为
+            // 关闭过程本身可能产生新的晚到溢出。它已无法阻止本次销毁，但必须
+            // 如实进日志，不能当成干净。
+            const uint32 unknown = ledger.UnattributedCount();
+
+            if (unknown != 0)
+                GLogError(u8"[CLOSE] 孤儿台账在关闭期间出现无法归因的溢出 %u 条"
+                          u8"（已销毁的资源不受影响，但这些责任没有承接者）", unknown);
         }
 
         report.status = (report.device_lost || (GetDevAttr() && GetDevAttr()->vk_closed))

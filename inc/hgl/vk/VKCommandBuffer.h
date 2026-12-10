@@ -14,6 +14,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/vk/VKResourceUseSet.h>
 #include<hgl/vk/ResourceUseIndex.h>
+#include<hgl/vk/VKDeviceAttribute.h>
 namespace hgl::graph{
 class IRenderTarget;
 
@@ -24,6 +25,15 @@ public:
     OBJECT_LOGGER
 
 protected:
+
+    /**
+     * 设备属性的寿命令牌：声明在最前 ⇒ 逆序析构时最后释放。
+     *
+     * `dev_attr` 是裸指针，命令单元在构造时（设备仍存活）取得令牌，之后
+     * `AcquireUseIndex()` 读取属性内部的索引门指针时不再依赖「设备恰好还没删
+     * 属性」。设备关闭会先封准入，晚到的 acquire 仍是空租约。
+     */
+    VulkanDevAttrAccess attr_lifetime;
 
     const VulkanDevAttr *dev_attr;
 

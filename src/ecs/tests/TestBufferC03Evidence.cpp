@@ -40,6 +40,12 @@ using namespace hgl::graph;
 
 namespace hgl::graph
 {
+    /// 借用 `VulkanDevice` 的友元声明取得私有构造；只存在于测试编译单元。
+    struct VulkanDeviceTestAccess
+    {
+        static VulkanDevice *Create(VulkanDevAttr *attr) { return new VulkanDevice(attr); }
+    };
+
     struct BufferManagerTestAccess
     {
         static BufferManager *Create(GraphicsContext *gc) { return new BufferManager(gc); }
@@ -2274,7 +2280,7 @@ namespace
 
         const VkDevice fake_device = attr->device;
 
-        VulkanDevice *device = VulkanDevice::CreateForTesting(attr);
+        VulkanDevice *device = VulkanDeviceTestAccess::Create(attr);
 
         if (!Check(VulkanDevice::FromDevice(fake_device) == device,
                    "G3 前置：伪句柄必须已登记设备表"))
@@ -2321,6 +2327,96 @@ namespace
         // 兜底路径刻意保留了 attr：由测试显式收尾，避免把泄漏留给进程。
         delete attr;
     }
+
+    // ── G4：属性寿命令牌覆盖「读门指针之前」的窗口 ───────────────────────
+    //
+    // G1/G2 都在 `AcquireUseIndex()` 内部（已登记 acquiring 之后）。真正的
+    // 缺口更早：调用方先读 `attr->use_index_control` 这个**位于属性内部**的
+    // 指针，然后才进入控制块。若设备在这两步之间删掉属性，控制块活得再久也
+    // 救不了这次读取。因此调用方必须在本对象仍存活时取得令牌。
+    void TestDeviceAttrLifetimeTokenCoversAcquireWindow()
+    {
+        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+
+        attr->MarkHeapOwned();
+        attr->device   = VK_NULL_HANDLE;
+        attr->vk_closed = true;         // 关闭已完成：析构不做任何 Vk 调用
+
+        Check(attr->ShutdownUseIndex(0.0), "G4 前置：无访问者时应能关闭准入");
+
+        struct AcquireWaiter
+        {
+            hgl::Mutex   lock;
+            hgl::CondVar cond;
+            bool         go      = false;
+            bool         entered = false;
+        };
+
+        AcquireWaiter waiter;
+
+        struct Holder : public hgl::Thread
+        {
+            const VulkanDevAttr *attr = nullptr;
+            AcquireWaiter *waiter = nullptr;
+            ResourceUseIndexAccess lease;
+
+            bool Execute() override
+            {
+                {
+                    hgl::MutexLock guard(&waiter->lock);
+
+                    waiter->entered = true;
+                    waiter->cond.Broadcast();
+
+                    while (!waiter->go)
+                        waiter->cond.Wait(&waiter->lock, 1.0);
+                }
+
+                // 所有者引用可能已经交还：仍必须能安全读取门指针。
+                lease = attr->AcquireUseIndex();
+                return false;
+            }
+        };
+
+        // 创建边界：令牌把整个属性对象保活。
+        VulkanDevAttrAccess held(attr);
+
+        Holder holder;
+        holder.attr   = attr;
+        holder.waiter = &waiter;
+
+        if (!Check(holder.Start(), "G4 取租约线程必须启动"))
+        {
+            // 失败路径不手工 delete：仍有主人引用，令牌析构只会交还自己那一份。
+            return;
+        }
+
+        {
+            hgl::MutexLock guard(&waiter.lock);
+            const double deadline = GetMonotonicSec() + 10.0;
+
+            while (!waiter.entered && GetMonotonicSec() < deadline)
+                waiter.cond.Wait(&waiter.lock, 0.05);
+
+            Check(waiter.entered, "G4 线程必须已就绪");
+        }
+
+        // 设备交还主人引用（等价于 ~VulkanDevice 的 ReleaseLifetime）。此刻若
+        // 没有令牌，属性即可被析构，线程下一步读取就是悬空访问。
+        attr->ReleaseLifetime();
+
+        {
+            hgl::MutexLock guard(&waiter.lock);
+            waiter.go = true;
+            waiter.cond.Broadcast();
+        }
+
+        Check(holder.Join(10.0), "G4 取租约线程必须在限时内结束");
+        Check(!holder.lease.IsValid(), "G4 所有者引用交还后的 acquire 必须为空租约");
+
+        // 最后一个令牌释放 ⇒ 属性对象析构（vk_closed 已置位，不做 Vk 调用）。
+        held.Reset();
+    }
 }
 
 int main()
@@ -2361,6 +2457,7 @@ int main()
     TestDeviceUseIndexGate();
     TestDeviceUseIndexAcquireWindow();
     TestDeviceDestructorRetainsUseIndexOwner();
+    TestDeviceAttrLifetimeTokenCoversAcquireWindow();
 
     if (g_failed != 0)
     {

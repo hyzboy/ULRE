@@ -8,6 +8,7 @@
 #include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <hgl/graph/module/RenderTargetManager.h>
 #include <hgl/graph/render/RenderContext.h>
+#include <hgl/core/ResourceOrphanLedger.h>
 #include <hgl/ecs/core/DefaultSystems.h>
 #include <hgl/log/Logger.h>
 #include <stdlib.h>
@@ -261,6 +262,15 @@ namespace hgl
         }
 
         SAFE_CLEAR(inst);
+
+        // 宿主收尾：遍历所有 Tag 的份额责任台账，把「注册表/退休簿都已消亡、
+        // 责任再也不可能被履行」的记录逐条报告后清空。这是封口后晚到份额的
+        // 最终消费者 —— 没有它，责任只进不出，也无法与「已退休」区分。
+        const uint32 orphan_residue = DrainAllRegisteredOrphanLedgers();
+
+        if (orphan_residue != 0)
+            GLogError(u8"[AppFramework] 收尾消费 %u 条未履行的份额责任（资源未退休，"
+                      u8"仅已逐条上报；不得据此宣称干净）", orphan_residue);
 
         // 终态报告以设备仲裁结果为准（携带 status/device_lost/各类残留计数）；
         // 本就没有设备时沿用宿主报告（ECS/GC 空树路径给出的终态）。

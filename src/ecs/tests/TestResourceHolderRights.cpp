@@ -1047,6 +1047,236 @@ namespace
         Check(Ledger::Instance().DrainFor(loose_owner) == 1,
               "H16 未交接责任必须可按 owner 消费");
     }
+
+    // ── H17：非拥有者线程封口也必须把责任转入台账 ──────────────────────────
+    //
+    // 旧实现先置「已转交」位，再因线程不符返回：责任既没落账，拥有者也无法
+    // 重试，注册表析构后槽表连同责任一起消失。现在转交读取独立加锁的镜像，
+    // 任意线程都能完成。
+    void TestSealOffOwnerThreadKeepsResponsibility()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        const Handle handle = MakeHandle(52, 1);
+
+        Registry *registry = new Registry();
+        Check(registry->EnableOwnerThreadGuard(), "H17 必须能启用拥有者线程守卫");
+
+        const uint64 owner = registry->OwnerID();
+
+        Share share;
+        Check(registry->Acquire(handle, share) == HolderAcquireStatus::Ok,
+              "H17 前置：取得唯一份额");
+        Check(share.Release() == HolderReleaseStatus::ReleasedLast,
+              "H17 前置：最后一份归还进入待交接");
+
+        struct ForeignSealer : public hgl::Thread
+        {
+            Registry *registry = nullptr;
+            hgl::atom_bool done{false};
+
+            bool Execute() override
+            {
+                registry->SealAndTransferResponsibility();
+                done = true;
+                return false;
+            }
+        };
+
+        ForeignSealer sealer;
+        sealer.registry = registry;
+
+        Check(sealer.Start(), "H17 非拥有者封口线程必须启动");
+
+        if (!Check(sealer.Join(10.0), "H17 封口线程必须在限时内结束"))
+            sealer.StopAndJoin(1.0);
+
+        Check(sealer.done.load(), "H17 封口必须执行完成");
+
+        Check(Ledger::Instance().PendingCountFor(owner) == 1,
+              "H17 非拥有者线程封口必须把待交接责任转入台账");
+
+        // 拥有者线程随后的析构是幂等的，不得重复落账。
+        delete registry;
+
+        Check(Ledger::Instance().PendingCountFor(owner) == 1,
+              "H17 析构重复封口不得重复记录同一责任");
+        Check(Ledger::Instance().DrainFor(owner) == 1,
+              "H17 责任必须可按 owner 消费");
+    }
+
+    // ── H18：台账溢出必须按 owner 归因，无法归因的部分单列 ──────────────────
+    void TestOrphanLedgerOverflowIsAttributed()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        const uint64 owner_a = 9001;
+        const uint64 owner_b = 9002;
+
+        auto record_for = [](const uint64 owner, const uint32 index)
+        {
+            Ledger::Instance().Record(owner, MakeHandle(index, 1), index + 1, index);
+        };
+
+        for (int i = 0; i < Ledger::kMaxRecords; ++i)
+            record_for(owner_a, static_cast<uint32>(i));
+
+        Check(Ledger::Instance().PendingCountFor(owner_a) ==
+                  static_cast<uint32>(Ledger::kMaxRecords),
+              "H18 前置：主记录必须全部计入 owner A");
+
+        // 两个不同 owner 的溢出不得合并到「最后一个」名下。
+        record_for(owner_a, 70001);
+        record_for(owner_b, 70002);
+
+        Check(Ledger::Instance().PendingCountFor(owner_a) ==
+                  static_cast<uint32>(Ledger::kMaxRecords) + 1u,
+              "H18 owner A 的溢出必须仍归 owner A");
+        Check(Ledger::Instance().PendingCountFor(owner_b) == 1u,
+              "H18 owner B 的溢出不得被并入 owner A");
+        Check(Ledger::Instance().UnattributedCount() == 0,
+              "H18 未超出归因桶上限时不得产生未知残留");
+
+        Check(Ledger::Instance().DrainFor(owner_b) == 1u,
+              "H18 只消费本 owner 的溢出");
+        Check(Ledger::Instance().PendingCountFor(owner_b) == 0u,
+              "H18 owner B 消费后必须归零");
+        Check(Ledger::Instance().PendingCountFor(owner_a) ==
+                  static_cast<uint32>(Ledger::kMaxRecords) + 1u,
+              "H18 消费 owner B 不得影响 owner A");
+
+        Ledger::Instance().Drain();
+
+        // 归因桶也满：剩余责任必须成为全局未知残留，不得冒名归给某个 owner。
+        for (int i = 0; i < Ledger::kMaxRecords; ++i)
+            record_for(owner_a, static_cast<uint32>(i));
+
+        for (int i = 0; i <= Ledger::kMaxOwnerBuckets; ++i)
+            record_for(100000 + static_cast<uint64>(i), 80000 + static_cast<uint32>(i));
+
+        Check(Ledger::Instance().UnattributedCount() == 1u,
+              "H18 归因桶溢出必须单列为无法归因的残留");
+        Check(Ledger::Instance().PendingCountFor(owner_a) ==
+                  static_cast<uint32>(Ledger::kMaxRecords),
+              "H18 无法归因的残留不得计入任一 owner");
+
+        for (int i = 0; i < Ledger::kMaxOwnerBuckets; ++i)
+            Ledger::Instance().DrainFor(100000 + static_cast<uint64>(i));
+
+        Check(Ledger::Instance().UnattributedCount() == 1u,
+              "H18 按 owner 消费不得吞掉无法归因的残留");
+
+        Check(Ledger::Instance().Drain() ==
+                  static_cast<uint32>(Ledger::kMaxRecords) + 1u,
+              "H18 只有全局泵动能消费剩余责任");
+        Check(Ledger::Instance().PendingCount() == 0u, "H18 全局泵动后不得残留");
+    }
+
+    // ── H19：退休簿先于请求消亡时，责任必须转回台账 ────────────────────────
+    //
+    // H16 只覆盖「退休簿仍活着」的情况。若簿先析构，旧实现只留下槽位上的
+    // `handed_off` 布尔位，责任随簿一起消失。现在簿析构时按 owner 转回台账。
+    void TestRetireBookDestructionReturnsResponsibility()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        GenerationalSlotMap<GeometryAssetTag, int> map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        int payload = 1;
+        const Handle handle = map.Acquire(&payload);
+
+        ResourceDependencyGraph graph;
+
+        uint64 owner = 0;
+
+        Registry registry;
+        Check(registry.EnableOwnerThreadGuard(), "H19 必须能启用拥有者线程守卫");
+        owner = registry.OwnerID();
+
+        {
+            ResourceRetireBook<GeometryAssetTag> book(graph);
+            Check(book.BindDomain(handle.Domain()), "H19 前置：退休簿绑定管理域");
+
+            Share share;
+            Check(registry.Acquire(handle, share) == HolderAcquireStatus::Ok,
+                  "H19 前置：取得唯一份额");
+            Check(share.Release() == HolderReleaseStatus::ReleasedLast,
+                  "H19 前置：最后一份归还进入待交接");
+            Check(registry.HandoffPendingReturn(handle, handle.Domain(), book) ==
+                  HolderHandoffStatus::Accepted, "H19 前置：退休簿受理交接");
+
+            Check(Ledger::Instance().PendingCountFor(owner) == 0u,
+                  "H19 簿受理期间责任不得同时算作孤儿");
+        }
+
+        Check(Ledger::Instance().PendingCountFor(owner) == 1u,
+              "H19 退休簿消亡必须把未完成责任转回台账");
+
+        Check(Ledger::Instance().DrainFor(owner) == 1u,
+              "H19 转回的责任必须可按 owner 消费");
+    }
+
+    // ── H20：封口并消费之后晚到的责任仍必须可被发现 ────────────────────────
+    //
+    // `GraphicsContext::Close` 只在封口时消费一次；其后释放的份额仍会写台账。
+    // 旧实现没有任何后续消费者，责任只进不出。
+    void TestLateResponsibilityAfterSealIsStillVisible()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        const Handle handle = MakeHandle(55, 1);
+
+        Registry registry;
+        Check(registry.EnableOwnerThreadGuard(), "H20 必须能启用拥有者线程守卫");
+
+        const uint64 owner = registry.OwnerID();
+
+        Share late;
+        Check(registry.Acquire(handle, late) == HolderAcquireStatus::Ok,
+              "H20 前置：取得唯一份额");
+
+        registry.SealAndTransferResponsibility();
+
+        Check(Ledger::Instance().DrainFor(owner) == 0u,
+              "H20 封口时仍无待交接责任");
+
+        // 封口后才归还：责任只能进入台账，且必须仍可按 owner 发现。
+        Check(late.Release() == HolderReleaseStatus::StaleShare,
+              "H20 封口后的归还必须 fail-closed");
+
+        Check(Ledger::Instance().PendingCountFor(owner) == 1u,
+              "H20 晚到责任必须可由本 owner 发现");
+        Check(Ledger::Instance().DrainFor(owner) == 1u,
+              "H20 晚到责任必须可消费");
+
+        // 进程级收尾是最后的消费者：再次晚到时也能被发现并清空。
+        Share later;
+        {
+            Registry second;
+            Check(second.EnableOwnerThreadGuard(), "H20 第二个注册表必须可启用守卫");
+            Check(second.Acquire(MakeHandle(56, 1), later) == HolderAcquireStatus::Ok,
+                  "H20 第二个注册表必须发份额");
+            second.SealAndTransferResponsibility();
+        }
+
+        Check(later.Release() == HolderReleaseStatus::StaleShare,
+              "H20 第二个注册表封口后归还必须 fail-closed");
+
+        Check(DrainAllRegisteredOrphanLedgers() >= 1u,
+              "H20 进程收尾必须消费晚到的孤儿责任");
+        Check(Ledger::Instance().PendingCount() == 0u,
+              "H20 进程收尾后台账必须清空");
+    }
 }//namespace
 
 int main()
@@ -1074,6 +1304,10 @@ int main()
     TestResponsibilitySurvivesRegistryDestruction();
     TestOrphanLedgerIsOwnerScoped();
     TestHandedOffResponsibilityIsNotAbandoned();
+    TestSealOffOwnerThreadKeepsResponsibility();
+    TestOrphanLedgerOverflowIsAttributed();
+    TestRetireBookDestructionReturnsResponsibility();
+    TestLateResponsibilityAfterSealIsStillVisible();
 
     if (g_failed != 0)
     {

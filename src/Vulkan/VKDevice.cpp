@@ -88,6 +88,10 @@ VulkanDevice::VulkanDevice(VulkanDevAttr *da)
 {
     attr=da;
 
+    // 本设备以堆对象拥有属性：引用计数归零时才真正析构（见 ~VulkanDevice）。
+    if(attr)
+        attr->MarkHeapOwned();
+
     if(attr && attr->device)
         g_device_map[attr->device] = this;
 }
@@ -156,8 +160,15 @@ VulkanDevice::~VulkanDevice()
 
     LogInfo("=== End VulkanDevice Destructor ===");
 
-    delete attr;
-    attr=nullptr;
+    // 归还主人引用：仍有 `VulkanDevAttrAccess` 令牌时属性对象继续存活（Vk 上下文
+    // 已在关闭阶段拆除），最后一个令牌归还时才析构。这样「读到门指针、尚未进入
+    // 索引准入」的访问者不会踩到已释放的属性对象。
+    if(attr)
+    {
+        VulkanDevAttr *const releasing=attr;
+        attr=nullptr;
+        releasing->ReleaseLifetime();
+    }
 }
 
 VulkanDevice *VulkanDevice::FromDevice(VkDevice device)

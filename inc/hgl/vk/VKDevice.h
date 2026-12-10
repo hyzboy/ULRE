@@ -127,13 +127,14 @@ private:
 
 public:
 
-#ifdef _DEBUG
     /**
-     * 测试专用：用裸 `VulkanDevAttr` 构造设备实例，不执行任何 Vk 调用。
-     * 生产路径必须经 `VulkanDeviceCreater`（它负责真实设备创建与登记）。
+     * 测试访问器：由测试目标在自己的编译单元定义，借用友元取得私有构造。
+     *
+     * 不再提供 `#ifdef _DEBUG` 的公开工厂：那会让 Debug/Release 的类定义不同
+     * （ODR 不一致），并让 Release 测试目标直接编译失败。生产代码看不到任何
+     * 可调用的构造入口。
      */
-    static VulkanDevice *CreateForTesting(VulkanDevAttr *da) { return new VulkanDevice(da); }
-#endif//_DEBUG
+    friend struct VulkanDeviceTestAccess;
 
     virtual ~VulkanDevice();
 
