@@ -1,5 +1,6 @@
 #include<hgl/graph/module/BufferManager.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VKDeviceAttribute.h>
 #include<hgl/log/Log.h>
 #include <cstdint>
 
@@ -189,9 +190,46 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
     if (self->HasLiveBufferShares(handle))
         return BufferLifecycleExecute::Waiting;
 
-    if (self->IsQuiesceProven())
+    const bool quiesce_proven = self->IsQuiesceProven();
+
+    // C03：凭据必须覆盖**本体**的全部在飞用途，而不是「某一帧最近一次提交」。
+    //   1) 索引按 BufferObjectHandle 汇合所有命令单元/队列的用途；
+    //   2) Pending/Unknown/Unindexed（含未接线路径）⇒ 只接受设备级静默；
+    //   3) Complete/Empty 且覆盖完整 ⇒ 才允许用当帧真实提交承载推迟队列。
+    // 这台设备当前没有任何生产路径声明「覆盖完整」（IBO/VAB 绘制用途尚未登记），
+    // 因此正常情况下只有静默点可以回收 —— 这正是本专项要求的 fail-closed。
+    BufferOwner *const payload = self->buffer_slots
+                                     ? self->buffer_slots->PeekForDiagnostics(handle)
+                                     : nullptr;
+
+    const ResourceIdentity identity = payload ? payload->GetResourceIdentity() : ResourceIdentity();
+
+    UseIndexReport evidence;
+    UseIndexVerdict verdict = UseIndexVerdict::Unindexed;
+
+    if (ResourceUseIndex *index = self->GetBufferUseIndex())
     {
-        switch (self->buffer_retire_ring->RetireQuiesced(handle, true, "buffer-lifecycle-quiesced"))
+        if (IsUsableResourceIdentity(identity))
+            verdict = index->Query(identity, evidence);
+        else
+            verdict = UseIndexVerdict::Unknown;
+    }
+
+    if (!quiesce_proven)
+    {
+        if (verdict != UseIndexVerdict::Complete && verdict != UseIndexVerdict::Empty)
+            return BufferLifecycleExecute::Waiting;
+
+        if (!evidence.fully_covered)
+            return BufferLifecycleExecute::Waiting;
+
+        // 没有静默证明时只接受**当帧真实提交**的凭据来承载推迟队列；
+        // 证据本身来自用途索引，token 只用于让退休队列可被证明完成。
+        if (!self->has_pump_token)
+            return BufferLifecycleExecute::Waiting;
+
+        switch (self->buffer_retire_ring->RetireDetailed(handle, self->pump_token,
+                                                         "buffer-lifecycle-index-complete"))
         {
             case BufferRetireRing::RetireResult::Retired:
             case BufferRetireRing::RetireResult::RetiredPendingUses:
@@ -205,12 +243,7 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
         }
     }
 
-    // 没有静默证明时只接受**当帧真实提交**的凭据；无效/缺失一律等待。
-    if (!self->has_pump_token)
-        return BufferLifecycleExecute::Waiting;
-
-    switch (self->buffer_retire_ring->RetireDetailed(handle, self->pump_token,
-                                                     "buffer-lifecycle-credential"))
+    switch (self->buffer_retire_ring->RetireQuiesced(handle, true, "buffer-lifecycle-quiesced"))
     {
         case BufferRetireRing::RetireResult::Retired:
         case BufferRetireRing::RetireResult::RetiredPendingUses:
@@ -222,6 +255,61 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
         default:
             return BufferLifecycleExecute::Waiting;
     }
+}
+
+ResourceUseIndex *BufferManager::GetBufferUseIndex() const
+{
+    if (buffer_use_index)
+        return buffer_use_index;
+
+    // 生产：索引随设备实例，命令单元 Begin 时绑定同一个指针。
+    VulkanDevAttr *attr = GetDevAttr();
+
+    return attr ? attr->use_index : nullptr;
+}
+
+bool BufferManager::DeclareFullUseCoverage(BufferHandle handle, const char *reason)
+{
+    if (!buffer_slots || !handle.IsValid())
+        return false;
+
+    BufferOwner *const payload = buffer_slots->PeekForDiagnostics(handle);
+
+    if (!payload || !payload->HasObjectIdentity())
+        return false;
+
+    ResourceUseIndex *index = GetBufferUseIndex();
+
+    if (!index)
+        return false;
+
+    const bool declared = index->DeclareFullCoverage(payload->GetResourceIdentity());
+
+    if (!declared)
+        GLogError(u8"[BufferManager] 声明用途覆盖失败（索引容量？）: %s",
+                  reason ? reason : "unspecified");
+
+    return declared;
+}
+
+UseIndexVerdict BufferManager::QueryBufferUseEvidence(BufferHandle handle, UseIndexReport &out) const
+{
+    out = UseIndexReport();
+
+    if (!buffer_slots || !handle.IsValid())
+        return UseIndexVerdict::Unknown;
+
+    BufferOwner *const payload = buffer_slots->PeekForDiagnostics(handle);
+
+    if (!payload || !payload->HasObjectIdentity())
+        return UseIndexVerdict::Unknown;
+
+    ResourceUseIndex *index = GetBufferUseIndex();
+
+    if (!index)
+        return UseIndexVerdict::Unindexed;
+
+    return index->Query(payload->GetResourceIdentity(), out);
 }
 
 BufferHandle BufferManager::CommitManagedRegistration(BufferOwner *payload)
