@@ -194,25 +194,34 @@
 在**析构**时不是——份额对象随之消失，拒绝等于永久丢责。因此析构路径必须
 提供一条「即使本线程无权操作，也能把责任留在可被拥有者收回之处」的通道。
 
-**选定方案：孤儿登记（deferred adoption）+ 有界容量 + 保守标志**
+**选定方案：发行时预留交接格子 + 单次发布事务 + 显式收割（已实现）**
 
 - 析构归还遇到 `WrongThread`：不碰槽表（无锁），把
-  `(handle, serial, slot_index)` 写入注册表内的**有界孤儿环**。该环由独立
-  `Mutex` 保护，只在异常路径上争用，不进入正常发行/归还快路径。
-- 拥有者线程在下一次 `Acquire` / `Release` / `Count` / 泵动入口时先
-  **收割孤儿**：按 `serial` 校验槽位仍归属这份份额后，走与正常归还相同的
-  逻辑（含最后一份的 `last_return_hook`、`pending_return`、计数）。
-  `serial` 不匹配 ⇒ 视为已被处理，不重复减计。
-- 容量：孤儿环满时置 `orphan_overflow` 标志并记录日志。该标志使
-  `Count()` 返回保守值、`HasPendingReturn()` 返回 true（与既有越界查询口径
-  一致），直到拥有者成功收割后清除。目标是「宁可多等，绝不误放行」。
-  - **实现现状（2026-12-11）**：当前实现**没有任何清除 `orphan_overflow` 的
-    路径**，且满环时会清空份额而只留下一个全局保守位，无法定位丢失的责任。
-    因此该表述与实现不一致，**不得**作为已完成结论。
-  - **选定替换（本阶段）**：改为发行时预留交接格子（§7.1.1），容量与槽表
-    同阶，析构路径不分配；`orphan_overflow` 退化为内部不变量破坏的诊断位，
-    出现即 fail-closed（拒绝新发行并保留全部已发行责任），不以永久保守冒充
-    收敛。
+  `(handle, serial, slot_index)` 写入**发行时已预留**的交接格子。格子与槽位
+  索引一一对应、容量与槽表同阶，由独立 `Mutex` 保护，只在异常路径争用。
+- **发布事务只允许一次**：`ReleaseOnDestroy()` 先 `BeginPublish()` 取得发布
+  资格（保证注册表在调用期间不被析构），越界交接复用该资格
+  （`PublishHandoffWhilePublished`），**不得再次 `BeginPublish()`**。否则注册表
+  恰在两次准入之间封口时第二次会失败，而调用方已无法重试，份额被清空、责任
+  丢失。注册表析构的 `SealForDestruction()` 会等待在飞发布退出，因此已进入
+  发布的交接一定能把责任写完。
+- 拥有者线程**显式**收割：`DrainOrphans()`（`Acquire` / `Release` /
+  `WithdrawPendingReturn` / `ReapStalePendingReturns` / 帧边界与关闭泵）。
+  按 `serial` 校验槽位后走正常归还逻辑（含 `last_return_hook`、
+  `pending_return`、计数）；`serial` 不匹配 ⇒ 视为已处理，不重复减计。
+- **只读查询不再隐式收割**：`Count` / `HasAny` / `LiveShareCount` /
+  `HasPendingReturn` / `HasPendingReturnRef` 均为 `const`，不得经
+  `const_cast` 改写槽表。存在未收割责任时它们返回保守结果
+  （`UINT32_MAX` / `true`），由拥有者显式泵动收敛。`PendingReturnCount()`
+  返回「已生效 + 待收割」的上界，避免收集端 `Reserve` 被 `UINT32_MAX` 误伤。
+- 容量：交接格子不会「满」；`handoff_invariant_broken` 只表示内部不变量被
+  破坏（格子越界/同一格被不同责任覆盖），出现即 fail-closed 并保留责任，
+  **不再**用「环满清空份额」或永久保守位冒充诊断。
+  - **历史记录（旧实现，已替换）**：固定 64 项孤儿环满时会清空份额并只置全局
+    保守位，且没有任何清除路径，无法定位丢失的责任。
+  - **当前实现（2026-12-11，`8d076bf0b`）**：改为发行时预留交接格子，容量与
+    槽表同阶、析构路径不分配；`handoff_invariant_broken` 退化为内部不变量破坏
+    的诊断位，出现即 fail-closed（拒绝新发行并保留全部已发行责任）。
 - 注册表先销毁：`cookie` 信标已失效，孤儿环随注册表一起消失；这是可接受的
   泄漏边界（对象都已不存在），但必须记录，不能宣称已归还。
 - 线程身份复用：守卫基于线程 ID，新线程可能继承旧 ID 而通过校验。孤儿登记
@@ -224,8 +233,9 @@
 - 只禁止跨线程析构：不可执行。析构由对象所有者触发，无法在编译期约束，也
   无法在运行期拒绝后仍保留责任（正是当前缺陷）。
 
-**验收**：越界析构后 `Count(handle)` 必须归零或进入 `pending_return`；
-孤儿环满时必须保守且可诊断；拥有者收割后容量恢复、退休可正常受理。
+**验收**：显式 `DrainOrphans()` 后 `Count(handle)` 必须归零或进入
+`pending_return`；未泵动时只读查询必须保守；封口恰发生在析构交接期间时责任
+不得丢失；一次析构交接只进入发布门一次（H9/H10/H12/H13）。
 
 ## 8. 实现与目标的偏差（开放项）
 
@@ -480,8 +490,8 @@
 | 9 | 生产用途接线与覆盖声明（第 10 节） | **开放** | 身份可得已实证；ICB/模型被拒已阻断；几何 BDA 仍未接线 |
 | 10 | 共享设备其他上下文继续提交未覆盖 | **开放** | 缺真实设备并发用例 |
 | 11 | 设备阶段失败注入 / 几何保留项关闭用例 | **开放** | 可由受控夹具构造，缺用例 |
-| 12 | 份额责任交接（§7.2） | 已修复 | 发行时预留交接邮箱；H9/H10/H11；容量与在世份额同阶 |
-| 13 | 索引外部寿命与关闭排空（§12.5.1） | 已修复 | `ResourceUseIndexAccess` + 单一总预算关闭；I1–I4 |
+| 12 | 份额责任交接（§7.2） | 已修复 | 发行时预留交接邮箱 + 单次发布事务；H9/H10/H11/H12/H13；显式 `DrainOrphans` |
+| 13 | 索引外部寿命与关闭排空（§12.5.1） | 已修复 | `ResourceUseIndexAccess` + `DrainUseIndex` 可重试 Blocked + 单调总预算；I1–I8、G1/G2、G1-e/G1-f |
 | 14 | 登记失败 fail-closed（§12.6） | 已修复 | U3/A6/A7、C8/C9、BO-35；登记拒绝闩阻断 dispatch/draw |
 
 「未闭合」不等于「已发生故障」。本表只声明证据充分性，不宣称已观察到具体崩溃；
@@ -606,7 +616,7 @@ RetireDetailed / RetireQuiesced
 - `Forget` 只能在 `CloseIdentity` 之后调用，且仍有登记项时拒绝；它摘的是
   「已死身份的覆盖与漏账记录」，不是「仍然活着的用途」。
 
-### 12.5.1 索引外部寿命协议（p9-index-design，待实现）
+### 12.5.1 索引外部寿命协议（p9-index-design，已实现）
 
 内部在飞计数只覆盖「已经进入 `Query` 的调用者」。仍有两类访问它无法保护：
 
@@ -614,31 +624,43 @@ RetireDetailed / RetireQuiesced
 2. 关闭开始后才走到取指针的调用者。
 
 因此**索引寿命不能只靠索引自身计数**，必须由所有者把「取指针」与「准入」合并
-成一步。设计与顺序固定为：
+成一步。当前实现（`fix/buffer-lifecycle-infra`，2026-12-11）：
 
-- **所有者**：`VulkanDevAttr`（与设备同寿命）。索引只由它创建、只由它销毁。
-- **唯一取用入口**：`VulkanDevice::AcquireUseIndex()` 返回 RAII
-  `UseIndexLease`；在设备级 `query_gate`（Mutex）内完成
-  「若 closing 则返回空；否则 ++in_flight 并交出指针」。调用方**不得**再直接
-  持有裸 `ResourceUseIndex*` 跨调用使用。
-- **关闭顺序**：`CloseVkObjects` → `ShutdownUseIndexQueries(timeout)`：
-  1. 取 `query_gate`，置 `closing=true`（此后 `AcquireUseIndex` 一律返回空）；
-  2. 在不持 `query_gate` 的情况下等待 `in_flight` 归零，超时/失败返回
-     `false` 并保留索引不销毁，由关闭路径记录为契约违反；
-  3. 只有第 2 步成功才允许 `delete use_index`；否则泄漏索引对象而不是悬垂访问。
-- **失败语义**：关闭超时时**不得继续销毁设备上下文**（集合、锁、tracker 与设备
-  都可能仍被在飞查询访问）。关闭路径返回 `Blocked`，保留索引与全部依赖，允许
-  幂等重试；只有排空成功后才允许 `delete use_index` 并继续 DestroyDependents。
-  「先保留索引、继续销毁设备」的旧表述不可作为安全方案（2026-12-11 复核）。
-- **关闭顺序**：先封入口（`AcquireUseIndex` 返回空）→ 收敛命令所有者/依赖并
-  释放租约 → 以单一总预算等待租约与在飞查询归零 → 成功才销毁索引与设备依赖。
+- **所有者**：`VulkanDevAttr`（与设备同寿命）。索引指针私有，只由它创建、
+  只由它销毁。
+- **唯一取用入口**：`VulkanDevAttr::AcquireUseIndex()` 返回 RAII
+  `ResourceUseIndexAccess`。设备级 `use_index_gate` 内完成三步：
+  1. `closing`/索引为空 ⇒ 返回空租约；
+  2. 否则 `++use_index_acquiring`（把「已读指针、尚未进入索引」的调用者计入）
+     并读出指针，**释放门锁**；
+  3. 在门内构造 `ResourceUseIndexAccess`（索引锁内准入），随后再取门锁
+     `--use_index_acquiring` 并唤醒关闭。
+  调用方**不得**直接持有裸 `ResourceUseIndex*` 跨调用使用。
+- **关闭协议**：`VulkanDevAttr::ShutdownUseIndex(timeout)`：
+  1. 取 `use_index_gate`，置 `use_index_closing=true`（此后新租约为空），
+     等待 `use_index_acquiring` 归零；
+  2. 再以**同一总预算**的剩余值调用
+     `ResourceUseIndex::CloseQueryAdmissionAndWait()`，等待访问租约与在飞查询；
+  3. 只有两步都成功才允许 `delete use_index`。
+- **关闭状态机**：新增 `DeviceCloseStage::DrainUseIndex`，位于
+  `CloseDomains` 之后、`DestroyDependents` 之前。失败报告**专用可重试
+  `Blocked`**（其它 post-quiesce 失败仍为 `Error`），且**任何**依赖 / tracker /
+  VkDevice 都不会被拆除；外部持有者释放租约后同一 `Close()` 可幂等重试。
+  `DestroyDevice` 里的 `CloseVkObjects` 只做非阻塞复核，不再承担排空决策。
+- **析构兜底**：未经 `Close()` 的 `~VulkanDevAttr` 以非阻塞方式封入口；若索引
+  仍有访问者，**整组保留**（索引、tracker、VkDevice 一起泄漏）并以
+  `vk_closed=false` 如实报告「没有拆除」，禁止「只留索引、继续拆 tracker 与
+  设备」的部分拆除。
+- **时间源**：设备门与索引排空共用基于 `GetMonotonicSec()` 的单一 deadline；
+  系统墙钟回拨不得延长等待（I7/I8）。
 - **与集合的关系不变**：`BindUseIndex` 的迁移只在拥有者约定下串行执行；
   允许切换时按 §12.5 的顺序（新索引登记 → 释放集合锁 → 旧索引摘除并排空）。
 - **禁止**：把 `CloseQueryAdmissionAndWait` 当成「返回即可安全析构」的充分条件；
-  它只证明已进入计数的查询退出，不证明没有调用者正持有指针。必须先封入口。
+  它只证明已进入计数的查询与租约退出，不证明没有调用者正停在「已读指针」窗口。
+  必须先封设备门。
 
-实现与行为验证见 `p9-index-test` / `p9-index-fix`；在此之前，设备关闭仍只记录
-在飞计数，不得宣称索引寿命已闭环。
+验证：`TestUseEvidenceCore` I1–I8；`TestBufferC03Evidence` G1/G2；
+`TestBufferCloseGate` G1-e/G1-f；`TestSubmissionTracker` 关闭阶段顺序。
 
 ### 12.6 用途登记失败必须阻断命令
 

@@ -104,6 +104,65 @@ ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCo
 | 门禁：零测试、构建失败、测试失败、跳过/不支持 | `check-thread-contract.ps1`（本地执行；未接入远端 CI） |
 | 防再发：索引不得绕过租约 | BO-40（源码级） |
 
+## 3.1 第二轮：四项审查结论的修复（2026-12-11）
+
+本节只记录本轮实际改动与已执行验证；上一节的提交与计数保持不变。
+
+| 提交 | 内容 |
+|---|---|
+| `76cf96e49` | `DrainUseIndex` 阶段（CloseDomains → DrainUseIndex → DestroyDependents）：索引未排空 ⇒ 可重试 `Blocked`，零销毁；析构兜底整组保留 |
+| `8d076bf0b` | 析构交接复用单次发布资格；移除只读查询的隐式收割，改为显式 `DrainOrphans()` + 保守结果 |
+| `d446a54bf` | CMCore 指针推进到 `91ab806`：`GetMonotonicUs/Sec`；设备门与索引排空共用单调 deadline |
+| `2083a5cb2` | G2：暂停「已读指针、acquiring 已登记、租约未构造」窗口，验证关闭必须等待 |
+| `0cdf360dc` | 去掉语句行尾空格（无行为变化） |
+
+### 3.1.1 已执行验证
+
+```powershell
+pwsh -NoProfile -File scripts/ci/check-thread-contract.ps1
+pwsh -NoProfile -File scripts/ci/check-thread-contract.ps1 -WithIntegration
+```
+
+结果：
+
+```text
+[FAST       ] PASS        ctest -L fast
+[INTEGRATION] PASS        TestBufferC03Evidence
+[INTEGRATION] PASS        TestBufferLifecycleAdmission
+[INTEGRATION] PASS        TestBufferLifecycleRepair
+[INTEGRATION] PASS        TestBufferHandleLifecycle
+[DIAGNOSTIC ] UNSUPPORTED 无 clang/clang-cl：无 TSan；MSVC 仅提供 ASan，本仓库未配置
+[ThreadContract] 选中层全部通过
+```
+
+相邻回归（ctest，13 项）：
+
+```powershell
+ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCore|TestThreadTeardown|TestBufferC03Evidence|TestBufferLifecycleAdmission|TestBufferLifecycleRepair|TestBufferHandleLifecycle|TestBufferCloseGate|TestResourceRetireBook|TestResourceRetirementDrain|TestManagedResource|TestResourceBorrow|TestSubmissionTracker)$" --output-on-failure
+```
+
+结果：`100% tests passed out of 13`。
+
+新增/变更用例：
+
+| 用例 | 结果 |
+|---|---|
+| `TestResourceHolderRights` H9/H10/H12/H13 | 全部通过（含保守只读、单次发布准入、封口与交接交错） |
+| `TestUseEvidenceCore` I7/I8 | 全部通过（单调时钟契约、预算时钟注入、源码防回退） |
+| `TestBufferC03Evidence` G1 + G2 | 全部通过（兜底不部分拆除、acquire 窗口等待） |
+| `TestBufferCloseGate` G1-e/G1-f | 全部通过（索引阻塞为 Blocked、其它 post-quiesce 仍 Error） |
+| `TestSubmissionTracker` 阶段序 | 全部通过（`...>C>I>N>X`） |
+
+### 3.1.2 本轮仍不覆盖
+
+- **设备丢失终态出口**：`FinalizeDeviceLost` 不执行 `DrainUseIndex`；索引仍有
+  租约时 `CloseVkObjects` 的非阻塞复核失败，整次关闭如实报告 `Error` 并保留
+  全部对象。该路径无真实丢失设备用例，仅由代码审阅确认。
+- **CMCore 非 Windows 平台**：新增单调时钟使用 `std::chrono::steady_clock`，
+  只在本机 Windows 验证；未在 Linux/macOS 构建。
+- **子模块指针**：`d446a54bf` 依赖 CMCore 提交 `91ab806`；推送前必须先推
+  CMCore，否则远端无法解析该指针。
+
 ## 4. 未覆盖 / 不在本阶段
 
 - **非 Linux POSIX**：`TestThreadTeardown` 的自身可执行路径仅实现 Linux/macOS；
@@ -126,9 +185,14 @@ ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCo
 
 1. 命令单元 `Begin` 时必须能取得设备用途索引租约；设备关闭后 `Begin` 返回
    false（fail-closed），不得强行录制。
-2. 设备关闭（`CloseVkObjects`）要求所有命令缓冲先释放租约；未排空时返回
-   `blocked` 并保留索引/tracker/设备，调用方可幂等重试。
+2. 设备关闭要求所有命令缓冲在 `DrainUseIndex` 阶段前释放租约；未排空时返回
+   可重试 `Blocked` 并保留索引/tracker/全部依赖，调用方可幂等重试。宿主必须在
+   资源退休（`RetireResources`）时销毁或重置持有租约的命令缓冲，否则关闭无法推进。
 3. 用途登记被闭入或索引失败时，命令单元会拒绝后续 dispatch/draw；调用方不得
    忽略 `FrameDiag`。
-4. 跨线程析构份额走预留交接邮箱；拥有者线程必须在下一次 `Acquire/Release/
-   Count/泵动` 入口收割，注册表析构前不得仍有未归还份额（否则按泄漏边界记录）。
+4. 跨线程析构份额走发行时预留的交接格子；拥有者线程必须显式 `DrainOrphans()`
+   （帧边界/关闭泵已接入），只读 `Count/HasAny/LiveShareCount/HasPendingReturn`
+   在未泵动时返回保守值。注册表析构前不得仍有未归还份额（否则按泄漏边界记录）。
+5. 未经 `Close()` 的 `VulkanDevAttr` 析构在索引仍有访问者时**不会**拆除任何
+   对象（`vk_closed=false` 且日志记录）；宿主的正确做法是修复关闭路径，而不是
+   依赖析构兜底。
