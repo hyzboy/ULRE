@@ -229,16 +229,25 @@ namespace hgl
          *
          * 只装钩子时，被拒的交接不会关闭依赖准入；把图一并传入才能让
          * 「最后一份已归还」立刻拒绝新依赖者，不必等退休簿受理。
+         *
+         * @return false = 探针无法登记（分配失败）。此时钩子已回滚，调用方不得
+         *         把依赖准入当成已受保护。
          */
-        void Install(ResourceDependencyGraph *graph = nullptr) noexcept
+        bool Install(ResourceDependencyGraph *graph = nullptr) noexcept
         {
             holders.SetLastReturnHook(&OnLastReturn, this);
 
-            if (graph)
+            if (!graph)
+                return true;
+
+            if (!graph->AddExternalClosingProbe(&ProbeClosing, this))
             {
-                probe_graph = graph;
-                probe_graph->SetExternalClosingProbe(&ProbeClosing, this);
+                holders.SetLastReturnHook(nullptr, nullptr);
+                return false;
             }
+
+            probe_graph = graph;
+            return true;
         }
 
         void Uninstall() noexcept
@@ -247,7 +256,7 @@ namespace hgl
 
             if (probe_graph)
             {
-                probe_graph->SetExternalClosingProbe(nullptr, nullptr);
+                probe_graph->RemoveExternalClosingProbe(&ProbeClosing, this);
                 probe_graph = nullptr;
             }
         }

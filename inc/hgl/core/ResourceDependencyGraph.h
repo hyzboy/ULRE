@@ -352,11 +352,20 @@ namespace hgl
          *
          * 探针在串行化边界内、于 `ValidateEndpoints` 中调用，因此必须无锁、无分配、
          * 且只读；实现方（`LastReturnHandoff`）只查注册表槽位。
+         *
+         * 同一张图会被多个资源类别共享（几何 / 图元 / 字体 / SSBO 各有自己的份额
+         * 注册表），所以这里保存**全部**探针而不是最后一个：只留一个会让后安装者
+         * 静默解除先安装者的准入关闭。
          */
         using ExternalClosingProbe = bool (*)(void *user, const ResourceRef ref);
 
-        ExternalClosingProbe external_closing_probe = nullptr;
-        void *                external_closing_user  = nullptr;
+        struct ExternalClosingProbeEntry
+        {
+            ExternalClosingProbe probe = nullptr;
+            void *               user  = nullptr;
+        };
+
+        ValueArray<ExternalClosingProbeEntry> external_closing_probes;
 
         bool inject_edge_growth    = false;
         bool inject_scratch_growth = false;
@@ -464,17 +473,72 @@ namespace hgl
         }
 
         /**
-         * 安装/卸载「外部闭入探针」。
+         * 安装「外部闭入探针」。
          *
          * 用途：身份已被份额注册表记为待交接、但退休簿尚未受理（域不匹配、容量耗尽
          * 等）期间，登记新依赖仍必须被拒。探针在 `ValidateEndpoints` 内持锁调用，
          * 实现必须无锁、无分配、只读，并保证其 `user` 活到卸载或图销毁。
+         *
+         * 同一张图可被多个资源类别共享，因此每个注册表各装一条；返回 false 表示
+         * 无法登记探针（分配失败），调用方应按「准入无法证明关闭」fail-closed，
+         * 不得当成安装成功。
          */
-        void SetExternalClosingProbe(ExternalClosingProbe probe, void *user) noexcept
+        bool AddExternalClosingProbe(ExternalClosingProbe probe, void *user) noexcept
         {
+            if (!probe)
+                return false;
+
             hgl::MutexLock lock(&serial);
-            external_closing_probe = probe;
-            external_closing_user  = probe ? user : nullptr;
+
+            for (int i = 0; i < external_closing_probes.GetCount(); ++i)
+                if (external_closing_probes[i].probe == probe &&
+                    external_closing_probes[i].user == user)
+                    return true;
+
+            try
+            {
+                external_closing_probes.Reserve(external_closing_probes.GetCount() + 1);
+            }
+            catch (...)
+            {
+                return false;
+            }
+
+            ExternalClosingProbeEntry entry;
+            entry.probe = probe;
+            entry.user  = user;
+
+            try
+            {
+                external_closing_probes.Add(entry);
+            }
+            catch (...)
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        /// 只撤销本次安装的那一条；其它注册表的探针保持不变。
+        bool RemoveExternalClosingProbe(ExternalClosingProbe probe, void *user) noexcept
+        {
+            if (!probe)
+                return false;
+
+            hgl::MutexLock lock(&serial);
+
+            for (int i = 0; i < external_closing_probes.GetCount(); ++i)
+            {
+                if (external_closing_probes[i].probe == probe &&
+                    external_closing_probes[i].user == user)
+                {
+                    external_closing_probes.Delete(i, 1);
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         /**
@@ -1876,11 +1940,17 @@ namespace hgl
                     return EdgePrecheck::Closing;
 
             // 退休簿尚未受理、但身份已被份额注册表记为待交接：同样必须关闭准入，
-            // 否则「最后一份已归还」之后仍能挂上新的依赖者。
-            if (external_closing_probe &&
-                (external_closing_probe(external_closing_user, dependent) ||
-                 external_closing_probe(external_closing_user, dependency)))
-                return EdgePrecheck::Closing;
+            // 否则「最后一份已归还」之后仍能挂上新的依赖者。图可能被多个资源类别
+            // 共享，每条探针都要问一次；任何一条报告待交接即拒绝。
+            for (int i = 0; i < external_closing_probes.GetCount(); ++i)
+            {
+                const ExternalClosingProbeEntry &entry = external_closing_probes[i];
+
+                if (entry.probe &&
+                    (entry.probe(entry.user, dependent) ||
+                     entry.probe(entry.user, dependency)))
+                    return EdgePrecheck::Closing;
+            }
 
             // 先按句柄自带的域 id 取域，再校验句柄自称的 kind 与域一致：不一致就是
             // 拿错了域的句柄。这一步必须在探活之前——探活本身是按 kind 路由的，

@@ -1010,10 +1010,10 @@ namespace
         // 几何交接被拒（域错误）⇒ 只有它的闭入探针能关闭准入；
         // 字体探针随后安装，不得把它覆盖掉。
         LastReturnHandoff<GeometryAssetTag> geometry_handoff(holders, domain + 31u, book);
-        geometry_handoff.Install(&graph);
+        Check(geometry_handoff.Install(&graph), "D14 几何探针必须安装成功");
 
         LastReturnHandoff<FontSourceTag> font_handoff(font_holders, font_domain, font_book);
-        font_handoff.Install(&graph);
+        Check(font_handoff.Install(&graph), "D14 字体探针必须安装成功");
 
         // 字体身份取得一份真实份额并保持在世：证明后安装者是活着的注册表，
         // 不是空占位。
