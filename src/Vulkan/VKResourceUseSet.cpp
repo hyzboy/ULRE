@@ -450,38 +450,42 @@ void ResourceUseSet::DropUnbackedIndexEntriesLocked(const Use *backup)
     }
 }
 
-bool ResourceUseSet::SyncIndexLocked()
+UseSetIndexSyncResult ResourceUseSet::SyncIndexLocked(const bool rollback_on_failure)
 {
     if(!use_index)
-        return true;
+        return UseSetIndexSyncResult::Ok;
 
     bool any_closed=false;
+    bool any_failed=false;
 
     for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
     {
         if(!uses[i].active)
             continue;
 
-        // 两种失败必须分开：
-        //  · 容量/分配失败 ⇒ 索引已把该身份记为漏账（`unproven`），退休侧永远判
-        //    Unknown，资源不会被释放，因此命令仍可安全发出，保持原行为；
-        //  · 身份已闭入 ⇒ 该资源正在受理退休，发出命令就是 use-after-free，
-        //    必须让调用方放弃这次用途。
-        //
-        // 二者**不是互斥状态**：闭入表与登记表容量互相独立，登记因容量/分配失败
-        // 返回 false 时仍可能在 `out_closed` 里带回「已闭入」。先处理闭入再决定
-        // 是否继续，否则闭入结果被失败掩盖，调用方会接受一次本该放弃的用途。
+        // 闭入与登记失败是不同原因，但都意味着这条命令**不能发出**：
+        //  · 身份已闭入 ⇒ 发出就是 use-after-free；
+        //  · 登记失败   ⇒ 这次用途无法被退休侧看见，只能放弃命令。
+        // 回滚路径（rollback_on_failure=true）不会留永久漏账：命令不发出，
+        // 未登记的用途根本不存在；留下 unproven 只会让该身份永远无法退休。
         bool closed=false;
-        const bool registered=use_index->Register(this,uses[i].key,uses[i].epoch,&closed);
+        const bool registered=use_index->Register(this,uses[i].key,uses[i].epoch,
+                                                 &closed,!rollback_on_failure);
 
         if(closed)
             any_closed=true;
 
         if(!registered)
-            continue;
+            any_failed=true;
     }
 
-    return !any_closed;
+    if(any_closed)
+        return UseSetIndexSyncResult::IdentityClosed;
+
+    if(any_failed)
+        return UseSetIndexSyncResult::RegistrationFailed;
+
+    return UseSetIndexSyncResult::Ok;
 }
 
 void ResourceUseSet::RecomputeClosureLocked()
@@ -739,6 +743,8 @@ bool ResourceUseSet::Open(const CommandOwner &command_owner,uint32_t max_resourc
     state              =ResourceUseSetState::Open;
     closing            =false;
     discard_requested  =false;
+    registration_refused       =false;
+    registration_refusal_logged=false;
     pending_reservation.Clear();
     tx_reservation.Clear();
 
@@ -804,11 +810,15 @@ void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
         detach_barrier      = pre_detach_barrier;
         detach_barrier_user = pre_detach_barrier_user;
 
-        if(!SyncIndexLocked())
+        const UseSetIndexSyncResult index_sync=SyncIndexLocked(false);
+
+        if(index_sync!=UseSetIndexSyncResult::Ok)
         {
-            // 新索引已把某些身份闭入：这批用途无法被如实登记。绝不能静默丢掉登记
-            // （退休侧会把「查不到」当成「没有用途」），因此把用途标成不可证明 ⇒
-            // 永久 Unknown，资源保留到所有者重建集合。
+            // 重绑定没有回滚点：这批用途无法被如实登记。退休侧会把「查不到」
+            // 当成「没有用途」，因此把用途标成不可证明 ⇒ 永久 Unknown；同时
+            // 本命令单元的证据已不完整，后续 dispatch/draw 必须放弃发出。
+            registration_refused = true;
+
             for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
             {
                 if(!uses[i].active)
@@ -818,8 +828,8 @@ void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
                 ++stat_unproven;
             }
 
-            GLogError(u8"[ResourceUseSet] 重绑定索引时有身份已闭入，用途标为不可证明: label=%s",
-                      label?label:"");
+            GLogError(u8"[ResourceUseSet] 重绑定索引未能登记全部用途(%s)，用途标为不可证明: label=%s",
+                      UseSetIndexSyncResultName(index_sync),label?label:"");
         }
     }
 
@@ -837,6 +847,23 @@ ResourceUseIndex * ResourceUseSet::GetUseIndex() const
 {
     hgl::MutexLock lock(&state_lock);
     return use_index;
+}
+
+bool ResourceUseSet::HasRegistrationRefusal() const
+{
+    hgl::MutexLock lock(&state_lock);
+    return registration_refused;
+}
+
+bool ResourceUseSet::ShouldLogRegistrationRefusal()
+{
+    hgl::MutexLock lock(&state_lock);
+
+    if(!registration_refused || registration_refusal_logged)
+        return false;
+
+    registration_refusal_logged=true;
+    return true;
 }
 
 bool ResourceUseSet::QueryUseEvidence(const ResourceIdentity &key, UseSetUseEvidence &out) const
@@ -1045,14 +1072,19 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
     uses[idx].tx_lease=tx_lease;
     RecomputeClosureLocked();
 
-    // 索引登记是闭入的线性化点：`SyncIndexLocked()` 在索引锁内读到「已闭入」⇒
-    // 本次登记与受理退休的先后已被确定，必须放弃这次用途（包括刚建立的槽与
-    // 依赖闭包），而不是留下一条「已受理之后才出现」的用途让退休无限等待。
+    // 索引登记是闭入的线性化点：`SyncIndexLocked()` 在索引锁内读到「已闭入」
+    // 或登记失败 ⇒ 本次登记与退休受理/证据覆盖的先后已被确定，必须放弃这次
+    // 用途（包括刚建立的槽与依赖闭包），而不是留下一条「已受理之后才出现」的
+    // 用途让退休无限等待。
     if(void (*const barrier)(void *)=pre_register_barrier)
         barrier(pre_register_barrier_user);
 
-    if(!SyncIndexLocked())
+    const UseSetIndexSyncResult index_sync=SyncIndexLocked(true);
+
+    if(index_sync!=UseSetIndexSyncResult::Ok)
     {
+        registration_refused = true;
+
         if(tx)
         {
             if(tx_lease.IsValid())
@@ -1073,7 +1105,11 @@ FrameDiag ResourceUseSet::AddUseWithDeps(const ResourceIdentity &key,ResourceUsa
 
         ++stat_rejected;
         out_lease.Clear();
-        return RejectLocked(FrameSubmitStatus::Rejected,"identity-closing-no-new-use",key.LowWord());
+        return RejectLocked(FrameSubmitStatus::Rejected,
+                            index_sync==UseSetIndexSyncResult::IdentityClosed
+                                ? "identity-closing-no-new-use"
+                                : "index-registration-failed",
+                            key.LowWord());
     }
 
     out_lease.slot =uint32_t(idx)+1u;
@@ -1276,10 +1312,14 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
 
     RecomputeClosureLocked();
 
-    // 合并后的用途同样要经索引登记：任一身份已闭入 ⇒ 这是一次新用途接纳，
-    // 必须整体拒绝并回滚，不能返回成功。
-    if(!SyncIndexLocked())
+    // 合并后的用途同样要经索引登记：任一身份已闭入或登记失败 ⇒ 这是一次
+    // 新用途接纳，必须整体拒绝并回滚，不能返回成功。
+    const UseSetIndexSyncResult index_sync=SyncIndexLocked(true);
+
+    if(index_sync!=UseSetIndexSyncResult::Ok)
     {
+        registration_refused = true;
+
         if(tx)
             for(uint32_t k=0u;k<tx_acquired;++k)
                 if(tx_leases[k].IsValid())
@@ -1299,7 +1339,11 @@ FrameDiag ResourceUseSet::ExecuteSecondary(const ResourceUseSet &secondary_set)
         RecomputeClosureLocked();
 
         ++stat_rejected;
-        return RejectLocked(FrameSubmitStatus::Rejected,"secondary-identity-closing",sec_owner.id);
+        return RejectLocked(FrameSubmitStatus::Rejected,
+                            index_sync==UseSetIndexSyncResult::IdentityClosed
+                                ? "secondary-identity-closing"
+                                : "secondary-index-registration-failed",
+                            sec_owner.id);
     }
 
     return FrameDiag{};

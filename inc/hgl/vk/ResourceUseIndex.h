@@ -246,9 +246,12 @@ namespace hgl::graph
          * @param out_closed 非空时回填「该身份已被 `CloseIdentity` 关闭」。此时条目
          *        **仍然登记**（宁可多记，不可漏账），但调用方必须放弃对应的 GPU 命令
          *        并释放这次用途。返回 false 只表示容量/分配失败。
+         * @param mark_unproven 失败时是否把身份记为永久漏账。调用方会整体回滚
+         *        （命令不发出）时必须传 false：这次用途不存在，留下的漏账只会
+         *        让该身份永久无法退休。
          */
         bool Register(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,
-                      bool *out_closed = nullptr);
+                      bool *out_closed = nullptr, bool mark_unproven = true);
 
         /**
          * 关闭该身份的新用途准入（闭入的线性化点）。

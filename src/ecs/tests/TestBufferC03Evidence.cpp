@@ -512,7 +512,7 @@ namespace
         Check(destroyed == 1, "C7 静默回收必须恰好销毁一次");
     }
 
-    // ── C8：索引容量耗尽 ⇒ 不得把「没登记上」当成没有用途 ─────────────────
+    // ── C8：索引容量耗尽 ⇒ 第二条用途必须 fail-closed，不得当作已登记 ──────
     void TestIndexCapacityIsConservative()
     {
         ResourceUseIndex small(1);
@@ -531,27 +531,31 @@ namespace
         RecordedUse first;
         Check(first.Begin(payload, 601u, &small), "C8 第一条用途登记成功");
 
-        // 第二条用途在索引容量耗尽时登记失败；不得因此放行退休。
+        // 第二条用途在索引容量耗尽时登记失败：命令不得发出，集合必须拒绝。
         RecordedUse second;
-        Check(second.Begin(payload, 602u, &small), "C8 第二条用途在集合侧仍应成立");
+        Check(!second.Begin(payload, 602u, &small),
+              "C8 索引容量耗尽时第二条用途必须 fail-closed 拒绝");
 
         UseIndexReport report;
         const UseIndexVerdict verdict = small.Query(payload->GetResourceIdentity(), report);
 
-        Check(verdict != UseIndexVerdict::Empty,
-              "C8 索引容量耗尽不得判 Empty");
+        Check(verdict != UseIndexVerdict::Empty && verdict != UseIndexVerdict::Complete,
+              "C8 索引仍有在飞用途时不得判 Empty/Complete");
+        Check(!report.coverage_lost,
+              "C8 回滚后不得留下永久 unproven（未发出的用途不存在）");
 
         Check(f.manager->RetireIBO(handle, MakeToken(1u, 1u), "c08-capacity") !=
                   BufferRetireRing::RetireResult::Retired,
-              "C8 索引不完整时不得退休");
+              "C8 仍有在飞用途时不得退休");
         Check(f.slots.IsAlive(handle) && destroyed == 0,
-              "C8 索引不完整时必须保留资源");
+              "C8 不得提前销毁资源");
     }
 
-    // ── C9：漏账 + 已声明完整覆盖 ⇒ Unknown，静默也不得放行 ───────────────
+    // ── C9：容量耗尽 + 已声明完整覆盖 ⇒ 必须拒绝且不得留永久漏账 ───────────
     //
     // 完整覆盖声明说的是「所有使用路径都会登记」，登记失败意味着这条承诺被破坏。
-    // 此时「索引里没有这条用途」绝不能推出 Empty/Complete。
+    // fail-closed 回滚后，命令没有发出，索引里只剩已登记的第一条用途 ⇒ Pending，
+    // 不是 Empty/Complete，也不是永久 Unknown。
     void TestCapacityWithCoverageIsUnknown()
     {
         ResourceUseIndex small(1);
@@ -574,19 +578,21 @@ namespace
         Check(first.Begin(payload, 701u, &small), "C9 第一条用途登记成功");
 
         RecordedUse second;
-        Check(second.Begin(payload, 702u, &small), "C9 第二条用途在集合侧仍应成立");
+        Check(!second.Begin(payload, 702u, &small),
+              "C9 容量耗尽时第二条用途必须 fail-closed 拒绝");
 
         UseIndexReport report;
-        Check(small.Query(payload->GetResourceIdentity(), report) == UseIndexVerdict::Unknown,
-              "C9 漏账身份必须判 Unknown（不得 Empty/Complete）");
-        Check(report.coverage_lost, "C9 报告必须标注覆盖丢失");
+        Check(small.Query(payload->GetResourceIdentity(), report) != UseIndexVerdict::Empty &&
+              report.verdict != UseIndexVerdict::Complete,
+              "C9 有在飞用途时必须 Pending，不得误判 Empty/Complete");
+        Check(!report.coverage_lost, "C9 回滚后覆盖不得被标记为丢失");
 
         f.manager->SetQuiesceProvenForTesting(true);
 
         Check(f.manager->ReleaseIBO(handle) != BufferReleaseStatus::Released,
-              "C9 漏账时静默不得覆盖未知证据");
+              "C9 仍有在飞用途时静默不得回收");
         Check(f.slots.IsAlive(handle) && destroyed == 0,
-              "C9 漏账时必须保留身份与载荷");
+              "C9 必须保留身份与载荷");
     }
 
     // ── C10：Forget 必须同时摘除覆盖与登记（同址换代不得复用旧覆盖）────────

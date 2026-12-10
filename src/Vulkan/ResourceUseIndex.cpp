@@ -217,7 +217,7 @@ namespace hgl::graph
     }
 
     bool ResourceUseIndex::Register(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch,
-                                    bool *out_closed)
+                                    bool *out_closed, const bool mark_unproven)
     {
         if (out_closed)
             *out_closed = false;
@@ -248,7 +248,8 @@ namespace hgl::graph
         {
             // 登记失败 ≠ 没有用途：把这个身份永久标成「覆盖不完整」，
             // 否则已声明完整覆盖时会被误判成 Empty/Complete。
-            MarkUnprovenLocked(key);
+            if (mark_unproven)
+                MarkUnprovenLocked(key);
             ++stats.rejected_capacity;
             return false;
         }
@@ -263,7 +264,8 @@ namespace hgl::graph
         }
         catch (...)
         {
-            MarkUnprovenLocked(key);
+            if (mark_unproven)
+                MarkUnprovenLocked(key);
             ++stats.rejected_capacity;
             return false;
         }
@@ -279,7 +281,8 @@ namespace hgl::graph
         }
         catch (...)
         {
-            MarkUnprovenLocked(key);
+            if (mark_unproven)
+                MarkUnprovenLocked(key);
             ++stats.rejected_capacity;
             return false;
         }

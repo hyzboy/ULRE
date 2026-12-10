@@ -93,6 +93,25 @@ inline const char * ResourceUseSetStateName(const ResourceUseSetState state)
     return "Unknown";
 }
 
+/// 用途索引同步结论。闭入与登记失败是**不同原因**，但都必须阻断命令。
+enum class UseSetIndexSyncResult:uint8_t
+{
+    Ok = 0,
+    IdentityClosed,       ///< 有身份已闭入：本次用途与退休受理冲突
+    RegistrationFailed,   ///< 索引容量/分配失败：本次用途无法被登记
+};
+
+inline const char * UseSetIndexSyncResultName(const UseSetIndexSyncResult result)
+{
+    switch(result)
+    {
+        case UseSetIndexSyncResult::Ok:                 return "Ok";
+        case UseSetIndexSyncResult::IdentityClosed:     return "IdentityClosed";
+        case UseSetIndexSyncResult::RegistrationFailed: return "RegistrationFailed";
+    }
+    return "Unknown";
+}
+
 /// 提交预留凭据：`PrepareSubmit` 成功后交给 `CommitSubmit`/`CancelSubmit`。
 struct UseSetReservation
 {
@@ -251,6 +270,11 @@ private:
     bool discard_requested = false;
     bool closing           = false;
 
+    /// 本次用途登记被闭入/索引失败拒绝：命令单元的证据已不完整，后续 dispatch/draw
+    /// 必须放弃发出。由 Open 清零。
+    bool registration_refused        = false;
+    bool registration_refusal_logged  = false;
+
     FrameSubmission * tx = nullptr;   ///< 绑定的帧事务（可为空：纯命令单元台架）
 
     /// 按本体身份聚合的用途索引（**非拥有**，可为空：台架/未接线路径）。
@@ -296,8 +320,11 @@ private:
     void      ReleaseAllUsesLocked();
     void      FreezeLocked(const char *reason);
     void      RecomputeClosureLocked();
-    /// 把当前全部活动用途同步到索引（索引只是查询入口，失败 ⇒ 该身份保守判 Unindexed）。
-    bool      SyncIndexLocked();
+    /// 把当前全部活动用途同步到索引。
+    /// `rollback_on_failure=true`：调用方会整体回滚本次操作，登记失败不得留下
+    /// 永久 `unproven`（命令不会发出，未登记的用途不存在）；false：无法回滚的
+    /// 路径（重绑定）必须把身份标成不可证明。
+    UseSetIndexSyncResult SyncIndexLocked(bool rollback_on_failure);
     /// 撤销本次操作新引入、但不在快照里的索引登记（整体回滚用，调用方须持锁）。
     void      DropUnbackedIndexEntriesLocked(const Use *backup);
     void      SettleCompletionLocked();
@@ -359,6 +386,17 @@ public:
 
     /// 该身份的用途证据快照（只读，不释放任何用途）。
     bool QueryUseEvidence(const ResourceIdentity &key, UseSetUseEvidence &out) const;
+
+    /**
+     * 本次命令单元是否发生过「闭入/索引登记失败」的用途拒绝。
+     *
+     * 一旦为 true，命令单元的证据已不完整：所有者必须放弃后续 dispatch/draw。
+     * 由 `Open` 清零。
+     */
+    bool HasRegistrationRefusal() const;
+
+    /// 第一次观察到拒绝时返回 true（用于只记录一次诊断）。
+    bool ShouldLogRegistrationRefusal();
 
     /// `Open → Recording`：命令缓冲 Begin 成功（幂等）。
     FrameDiag BeginRecording();

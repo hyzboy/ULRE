@@ -7,8 +7,8 @@
 //   U1 主身份在登记前已闭入 ⇒ 整次用途被拒绝，且不留槽/租约；
 //   U2 闭入与登记失败可以同时发生 ⇒ 任一依赖已闭入即必须整体拒绝并回滚
 //      （不能因为登记失败就把闭入结果丢掉）；
-//   U3 仅登记失败（无闭入）⇒ 保持保守放行，但索引必须判 Unknown，
-//      退休侧不得据此销毁。
+//   U3 仅登记失败（无闭入）⇒ 同样 fail-closed：拒绝、整体回滚、不留永久
+//      `unproven`；恢复容量后同一身份可重新登记。
 
 #include <hgl/vk/ResourceUseIndex.h>
 #include <hgl/vk/VKResourceUseSet.h>
@@ -141,9 +141,14 @@ int main()
         Check(index.EntryCount() == 1u, "U2 拒绝后又不得留下本次新增索引项");
     }
 
-    // ── U3：仅登记失败（无闭入）⇒ 保守放行且索引判 Unknown ──────────────────
+    // ── U3：仅登记失败（无闭入）⇒ fail-closed：拒绝并整体回滚 ───────────────
+    //
+    // 契约 §12.6：登记失败意味着这次用途无法被退休侧看见，命令不得发出。
+    // 回滚后不得留下永久 unproven：命令没发出，未登记的用途不存在；留下的
+    // 漏账只会让该身份永远无法退休。
     {
         ResourceUseIndex index(1);
+        ResourceUseIndex recovered(8);
         UseSet filler;
         UseSet use;
 
@@ -159,13 +164,25 @@ int main()
         ResourceLease lease;
         const FrameDiag diag = use.set.AddUse(main, ResourceUsage::Read, lease);
 
-        Check(diag.Ok(), "U3 仅登记失败时必须保持保守放行");
-        Check(lease.IsValid(), "U3 放行时租约必须有效");
+        Check(!diag.Ok(), "U3 仅登记失败时用途必须拒绝（fail-closed）");
+        Check(!lease.IsValid(), "U3 拒绝不得交付租约");
+        Check(use.set.GetActiveUseCount() == 0u, "U3 拒绝不得留下用途槽");
+        Check(index.EntryCount() == 1u, "U3 拒绝不得增加索引项");
 
         UseIndexReport report;
-        Check(index.Query(main, report) == UseIndexVerdict::Unknown,
-              "U3 漏账身份必须判 Unknown（退休侧不得据此销毁）");
-        Check(report.coverage_lost, "U3 报告必须标明覆盖已丢");
+        Check(index.Query(main, report) != UseIndexVerdict::Unknown,
+              "U3 回滚后不得留下永久 unproven（否则该身份永远无法退休）");
+        Check(!report.coverage_lost, "U3 回滚后覆盖不得被标记为丢失");
+
+        // 恢复后可正常使用：换到有容量的索引重新绑定，同一身份必须能登记。
+        use.set.BindUseIndex(&recovered);
+        Check(recovered.EntryCount() == 0u, "U3 回滚后的集合不得残留登记");
+
+        ResourceLease retry_lease;
+        Check(use.set.AddUse(main, ResourceUsage::Read, retry_lease).Ok(),
+              "U3 恢复容量后同一身份必须可以重新登记");
+        Check(retry_lease.IsValid(), "U3 恢复后必须交付租约");
+        Check(recovered.EntryCount() == 1u, "U3 恢复后登记必须落入新索引");
     }
 
     // ── U4：主身份闭入 + 索引容量耗尽（同时发生）⇒ 拒绝 ─────────────────────
@@ -287,21 +304,20 @@ int main()
             Check(index.EntryCount() == 1u, "U5 拒绝不得增加索引项");
 
             UseIndexReport report;
-            Check(index.Query(main, report) == UseIndexVerdict::Unknown,
-                  "U5 容量失败必须把该身份标为不可证明");
+            Check(index.Query(main, report) == UseIndexVerdict::Unindexed,
+                  "U5 回滚后不得留下永久 unproven（未登记用途不存在）");
+            Check(!report.coverage_lost, "U5 回滚后覆盖不得被标记为丢失");
 
             use.set.SetPreRegisterBarrierForTesting(nullptr, nullptr);
         }
     }
 
-    // ── A6：登记分配失败（异常分支）必须把身份标为不可证明 ──────────────────
+    // ── A6：登记分配失败（异常分支）必须 fail-closed 并回滚 ──────────────────
     //
     // 容量耗尽与分配失败在 Register 里是**两个不同分支**：前者先判 capacity_limit，
-    // 后者在 Reserve/Add 抛异常。用容量用例无法证明异常路径的标记。
-    //
-    // 契约（VKResourceUseSet.cpp:453-478）：容量/分配失败**不让命令失败**，而是把
-    // 该身份记为漏账 ⇒ 退休侧永远 Unknown ⇒ 资源保留。因此本用例断言的是「标记
-    // 生效且不留下索引项」，不是「拒绝本次用途」。
+    // 后者在 Reserve/Add 抛异常。用容量用例无法证明异常分支，因此这里用注入。
+    // 契约 §12.6：两条分支都必须拒绝本次用途并整体回滚；命令不发出，回滚后
+    // 不得留下永久 unproven（否则该身份永远无法退休）。
     {
         ResourceUseIndex index(8);
         UseSet use;
@@ -315,19 +331,52 @@ int main()
         ResourceLease lease;
         const FrameDiag diag = use.set.AddUse(key, ResourceUsage::Read, lease);
 
-        Check(diag.Ok(), "A6 分配失败不得让已录制的命令失败（靠漏账标记保守化）");
-        Check(lease.IsValid(), "A6 命令用途仍须交付租约");
+        Check(!diag.Ok(), "A6 分配失败必须拒绝本次用途（fail-closed）");
+        Check(!lease.IsValid(), "A6 拒绝不得交付租约");
+        Check(use.set.GetActiveUseCount() == 0u, "A6 拒绝不得留下用途槽");
         Check(index.EntryCount() == 0u, "A6 分配失败不得留下索引项");
 
         UseIndexReport report;
-        Check(index.Query(key, report) == UseIndexVerdict::Unknown,
-              "A6 分配失败必须把该身份标为不可证明（不能被当成 Empty）");
+        Check(index.Query(key, report) != UseIndexVerdict::Unknown,
+              "A6 回滚后不得留下永久 unproven");
+        Check(!report.coverage_lost, "A6 回滚后覆盖不得被标记为丢失");
 
         index.SetAllocationFailureForTesting(false);
 
         ResourceLease retry_lease;
         Check(use.set.AddUse(key, ResourceUsage::Read, retry_lease).Ok(),
               "A6 恢复分配后同一身份必须可以重新登记");
+        Check(index.EntryCount() == 1u, "A6 恢复后登记必须成功");
+    }
+
+    // ── A7：依赖闭包中的登记失败同样必须整体回滚 ────────────────────────────
+    {
+        ResourceUseIndex index(1);
+        UseSet filler;
+        UseSet use;
+
+        Check(filler.Open(&index, 9602u), "A7 填充集合必须打开");
+        Check(use.Open(&index, 9603u), "A7 目标集合必须打开");
+
+        ResourceLease filler_lease;
+        Check(filler.set.AddUse(MakeKey(22), ResourceUsage::Read, filler_lease).Ok(),
+              "A7 填充用途必须登记成功");
+
+        const ResourceIdentity main = MakeKey(23);
+        const ResourceIdentity dep  = MakeKey(24);
+
+        ResourceLease lease;
+        const FrameDiag diag =
+            use.set.AddUseWithDeps(main, ResourceUsage::Read, &dep, 1u, lease);
+
+        Check(!diag.Ok(), "A7 依赖闭包登记失败必须拒绝");
+        Check(!lease.IsValid(), "A7 拒绝不得交付租约");
+        Check(use.set.GetActiveUseCount() == 0u, "A7 拒绝不得留下主键或依赖槽");
+        Check(index.EntryCount() == 1u, "A7 拒绝不得增加索引项");
+
+        UseIndexReport report;
+        Check(index.Query(dep, report) != UseIndexVerdict::Unknown,
+              "A7 回滚后不得把依赖身份留成永久 unproven");
     }
 
     // ── R1：并发重绑定必须串行，旧索引排空不得删除新登记 ────────────────────
