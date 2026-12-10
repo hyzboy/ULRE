@@ -467,13 +467,18 @@ bool ResourceUseSet::SyncIndexLocked()
         //    Unknown，资源不会被释放，因此命令仍可安全发出，保持原行为；
         //  · 身份已闭入 ⇒ 该资源正在受理退休，发出命令就是 use-after-free，
         //    必须让调用方放弃这次用途。
+        //
+        // 二者**不是互斥状态**：闭入表与登记表容量互相独立，登记因容量/分配失败
+        // 返回 false 时仍可能在 `out_closed` 里带回「已闭入」。先处理闭入再决定
+        // 是否继续，否则闭入结果被失败掩盖，调用方会接受一次本该放弃的用途。
         bool closed=false;
-
-        if(!use_index->Register(this,uses[i].key,uses[i].epoch,&closed))
-            continue;
+        const bool registered=use_index->Register(this,uses[i].key,uses[i].epoch,&closed);
 
         if(closed)
             any_closed=true;
+
+        if(!registered)
+            continue;
     }
 
     return !any_closed;
