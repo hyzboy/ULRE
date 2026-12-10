@@ -15,6 +15,9 @@
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/thread/Thread.h>
+#include <hgl/sync/Mutex.h>
+#include <hgl/sync/CondVar.h>
+#include <hgl/time/Time.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -539,8 +542,13 @@ namespace
         Check(worker.destroyed.load(), "H9 份额必须真的在越界线程析构");
         Check(!owner_share.IsValid(), "H9 移动后源份额必须失效");
 
-        const uint32 count = registry.Count(handle);
-        Check(count == 0, "H9 越界析构后拥有者线程必须收割责任，份额归零");
+        // 只读查询不再隐式收割：未泵动前必须给保守结果。
+        Check(registry.Count(handle) == UINT32_MAX,
+              "H9 未显式泵动时 Count 必须保守，不得把未收割责任当成已归零");
+        Check(registry.OrphanPendingCount() == 1, "H9 前置：必须有一条待收割责任");
+
+        Check(registry.DrainOrphans(), "H9 拥有者线程显式泵动必须收割责任");
+        Check(registry.Count(handle) == 0, "H9 越界析构后拥有者线程必须收割责任，份额归零");
         Check(registry.HasPendingReturn(handle),
               "H9 最后一份归还必须留下待交接占位（否则退休永不建立）");
         Check(!registry.HasOrphanOverflow(), "H9 单条孤儿收养不得触发溢出保守");
@@ -669,7 +677,14 @@ namespace
 
         Check(destroyed == kTotal, "H10 每份份额都必须真的在越界线程析构");
 
-        // Count 是拥有者线程的收割入口：256 条责任必须全部收回。
+        // 只读查询不再隐式收割：256 条责任在泵动前必须保守。
+        Check(registry.Count(handle) == UINT32_MAX,
+              "H10 未泵动时 256 条未收割责任必须让 Count 保守");
+        Check(registry.OrphanPendingCount() == kTotal,
+              "H10 每份越界析构都必须留下可定位责任");
+
+        // 显式泵动（拥有者线程）：256 条责任必须全部收回。
+        Check(registry.DrainOrphans(), "H10 显式泵动必须收割全部交接责任");
         Check(registry.Count(handle) == 0, "H10 全部跨线程析构后责任必须归零");
         Check(!registry.HasOrphanOverflow(), "H10 预留容量不得触发溢出保守");
         Check(registry.OrphanPendingCount() == 0, "H10 收割后不得残留孤儿责任");
@@ -713,6 +728,163 @@ namespace
 
         registry.SetLastReturnHook(nullptr, nullptr);
     }
+
+    // ── H12：一次越界析构交接只允许进入发布门一次 ───────────────────────────
+    //
+    // 析构归还已经先取得发布资格；若「写交接格子」再进入一次发布门，注册表
+    // 可能恰在两次准入之间封口，第二次失败会让份额被清空而责任丢失。
+    void TestDestroyHandoffPublishesOnce()
+    {
+        Registry registry;
+        const Handle handle = MakeHandle(31, 1);
+
+        Check(registry.EnableOwnerThreadGuard(), "H12 必须能启用拥有者线程守卫");
+
+        Share share;
+        Check(registry.Acquire(handle, share) == HolderAcquireStatus::Ok,
+              "H12 前置：取得唯一份额");
+
+        struct ForeignDestroyer : public hgl::Thread
+        {
+            Share *incoming = nullptr;
+
+            bool Execute() override
+            {
+                Share local = static_cast<Share &&>(*incoming);
+                return false;                      // local 在本线程析构
+            }
+        };
+
+        const uint64 before = registry.PublishEntryCount();
+
+        ForeignDestroyer worker;
+        worker.incoming = &share;
+
+        Check(worker.Start(), "H12 越界析构线程必须启动");
+
+        if (!Check(worker.Join(10.0), "H12 越界析构线程必须在限时内结束"))
+            worker.StopAndJoin(10.0);
+
+        Check(registry.PublishEntryCount() == before + 1,
+              "H12 一次越界析构交接必须只进入发布门一次");
+        Check(registry.OrphanPendingCount() == 1,
+              "H12 交接责任必须写入预留格子");
+        Check(registry.DrainOrphans(), "H12 显式泵动必须收割责任");
+        Check(registry.Count(handle) == 0, "H12 泵动后份额必须归零");
+    }
+
+    // ── H13：封口恰发生在析构交接期间，责任仍必须保留 ───────────────────────
+    struct PublishBarrier
+    {
+        hgl::Mutex   lock;
+        hgl::CondVar cond;
+        bool entered  = false;
+        bool released = false;
+    };
+
+    void PublishBarrierEnter(void *user)
+    {
+        PublishBarrier *const barrier = static_cast<PublishBarrier *>(user);
+
+        hgl::MutexLock guard(&barrier->lock);
+
+        barrier->entered = true;
+        barrier->cond.Broadcast();
+
+        while (!barrier->released)
+            barrier->cond.Wait(&barrier->lock, 1.0);
+    }
+
+    void TestSealDuringDestroyHandoffKeepsResponsibility()
+    {
+        Registry registry;
+        const Handle handle = MakeHandle(32, 1);
+
+        Check(registry.EnableOwnerThreadGuard(), "H13 必须能启用拥有者线程守卫");
+
+        PublishBarrier barrier;
+        registry.SetPublishBarrierForTesting(&PublishBarrierEnter, &barrier);
+
+        Share share;
+        Check(registry.Acquire(handle, share) == HolderAcquireStatus::Ok,
+              "H13 前置：取得唯一份额");
+
+        struct ForeignDestroyer : public hgl::Thread
+        {
+            Share *incoming = nullptr;
+
+            bool Execute() override
+            {
+                Share local = static_cast<Share &&>(*incoming);
+                return false;
+            }
+        };
+
+        ForeignDestroyer worker;
+        worker.incoming = &share;
+
+        Check(worker.Start(), "H13 越界析构线程必须启动");
+
+        // 等待交接暂停在「已持有发布资格、尚未写格子」处。
+        {
+            hgl::MutexLock guard(&barrier.lock);
+            const double deadline = GetTimeSec() + 10.0;
+
+            while (!barrier.entered && GetTimeSec() < deadline)
+                barrier.cond.Wait(&barrier.lock, 0.05);
+
+            Check(barrier.entered, "H13 交接必须暂停到可控同步点");
+        }
+
+        struct Sealer : public hgl::Thread
+        {
+            Registry *registry = nullptr;
+            hgl::atom_bool started{false};
+            hgl::atom_bool sealed{false};
+
+            bool Execute() override
+            {
+                started = true;
+                registry->SealForTesting();
+                sealed = true;
+                return false;
+            }
+        };
+
+        Sealer sealer;
+        sealer.registry = &registry;
+
+        Check(sealer.Start(), "H13 封口线程必须启动");
+
+        {
+            const double deadline = GetTimeSec() + 10.0;
+
+            while (!sealer.started.load() && GetTimeSec() < deadline)
+                SleepSecond(0.001);
+        }
+
+        SleepSecond(0.05);
+
+        // 封口必须等在飞发布退出：这正是旧实现二次准入会失败的窗口。
+        Check(!sealer.sealed.load(), "H13 注册表封口必须等待在飞析构交接退出");
+
+        {
+            hgl::MutexLock guard(&barrier.lock);
+            barrier.released = true;
+            barrier.cond.Broadcast();
+        }
+
+        Check(worker.Join(10.0), "H13 越界析构线程必须在限时内结束");
+
+        if (!Check(sealer.Join(10.0), "H13 封口线程必须在限时内结束"))
+            sealer.StopAndJoin(1.0);
+
+        registry.SetPublishBarrierForTesting(nullptr, nullptr);
+
+        Check(registry.OrphanPendingCount() == 1,
+              "H13 封口期间完成的交接责任不得丢失");
+        Check(!registry.HasOrphanOverflow(), "H13 不得触发交接不变量破坏");
+    }
 }//namespace
 
 int main()
@@ -735,6 +907,8 @@ int main()
     TestHandoffDuringCloseKeepsResponsibility();
     TestOrphanCapacityScalesWithShares();
     TestLastReturnHookFailureRetries();
+    TestDestroyHandoffPublishesOnce();
+    TestSealDuringDestroyHandoffKeepsResponsibility();
 
     if (g_failed != 0)
     {

@@ -186,6 +186,13 @@ namespace hgl
         atom_uint32 orphan_pending {0};
         atom_bool   handoff_invariant_broken {false};
 
+        /// 成功进入发布门的累计次数（诊断/测试：一次析构交接必须只准入一次）。
+        atom_uint64 publish_entries {0};
+
+        /// 测试同步点：写交接格子之前调用（生产恒为 nullptr）。
+        void (*publish_barrier)(void *) = nullptr;
+        void          *publish_barrier_user = nullptr;
+
         /// 注册失败（邮箱扩容/不变量破坏）时拒绝发行，而不是丢掉责任。
         bool EnsureHandoffCapacity(const int count) noexcept
         {
@@ -237,6 +244,7 @@ namespace hgl
                 return false;
 
             ++publishers;
+            publish_entries.fetch_add(1);
             return true;
         }
 
@@ -268,6 +276,30 @@ namespace hgl
         {
             if (!BeginPublish())
                 return false;
+
+            const bool published = PublishHandoffWhilePublished(handle, serial, index);
+
+            EndPublish();
+            return published;
+        }
+
+        /**
+         * 在**已持有发布资格**的前提下发布一条越界析构责任。
+         *
+         * 析构归还已经先进入发布门（保证注册表不在调用期间析构），随后才判定
+         * 是否越界线程。若这里再次 `BeginPublish()`，注册表可能恰在两次准入
+         * 之间封口：第二次失败会让调用方清空份额，责任随之丢失。因此复核路径
+         * 复用外层资格，只做一次发布事务。
+         *
+         * @pre 调用方已在同一 cookie 上成功 `BeginPublish()`，且在返回前不释放。
+         */
+        bool PublishHandoffWhilePublished(const Handle handle, const uint64 serial,
+                                          const uint32 index) noexcept
+        {
+            // 测试同步点：允许在「已持有发布资格、尚未写格子」处暂停，用来验证
+            // 注册表封口必须等待这次交接完成（生产恒为 nullptr）。
+            if (publish_barrier)
+                publish_barrier(publish_barrier_user);
 
             bool published = false;
 
@@ -302,7 +334,6 @@ namespace hgl
                 }
             }
 
-            EndPublish();
             return published;
         }
     };
@@ -522,32 +553,20 @@ namespace hgl
         friend class ResourceHolderShare<Tag>;
 
         /// 记录一条非拥有者线程的析构归还：写入发行时预留的格子。
-        bool RecordOrphanReturn(const Share &share) noexcept
+        /// `publish_held` 表示调用方已持有发布资格（析构路径），不得二次准入。
+        bool RecordOrphanReturn(const Share &share, const bool publish_held) noexcept
         {
-            if (cookie->PublishHandoff(share.handle, share.serial, share.index))
+            const bool published = publish_held
+                ? cookie->PublishHandoffWhilePublished(share.handle, share.serial, share.index)
+                : cookie->PublishHandoff(share.handle, share.serial, share.index);
+
+            if (published)
                 return true;
 
             GLogError(u8"[ResourceHolderRegistry] 越界析构责任无法写入预留交接格子"
                         "（index=%u serial=%llu），拒绝把丢失当成已交接",
                       share.index, (unsigned long long)share.serial);
             return false;
-        }
-
-        /// 拥有者线程收割孤儿：按 serial 校验后复用正常归还路径。
-        /// const 查询入口经 const_cast 触发收割：这是逻辑上可变的簿记副作用，
-        /// 且全部调用者都在拥有者线程。
-        bool DrainOrphansOnOwner() const noexcept
-        {
-            if (draining_orphans)
-                return false;
-
-            if (cookie->orphan_pending.load() == 0)
-                return false;
-
-            if (!AdmitOwnerCall("DrainOrphans"))
-                return false;
-
-            return const_cast<ResourceHolderRegistry *>(this)->DrainOrphansMutable();
         }
 
         bool DrainOrphansMutable() noexcept
@@ -638,13 +657,14 @@ namespace hgl
 
         HolderReleaseStatus ReleaseShare(Share &share) noexcept
         {
-            return ReleaseShare(share, false);
+            return ReleaseShare(share, false, false);
         }
 
         /// 析构归还：调用方没有重试机会，责任必须由注册表保留。
+        /// `publish_held` 恒为 true：份额析构已先进入发布门。
         HolderReleaseStatus ReleaseShareOnDestroy(Share &share) noexcept
         {
-            return ReleaseShare(share, true);
+            return ReleaseShare(share, true, true);
         }
 
     private:
@@ -659,7 +679,8 @@ namespace hgl
          * 首次进入「最后一份」时建立 `pending_return` 预留；重试复用同一份预留，
          * 不得重复累加（否则容量与快照都会被虚增）。
          */
-        HolderReleaseStatus ReleaseShare(Share &share, const bool destroying) noexcept
+        HolderReleaseStatus ReleaseShare(Share &share, const bool destroying,
+                                         const bool publish_held = false) noexcept
         {
             if (!AdmitOwnerCall("ReleaseShare"))
             {
@@ -667,8 +688,9 @@ namespace hgl
                     return HolderReleaseStatus::WrongThread;
 
                 // 析构没有重试机会：对象即将消失，责任必须留在能被拥有者收回之处。
-                // 只改孤儿环（独立小锁），不碰槽表，避免在非拥有者线程产生竞争。
-                const bool recorded = RecordOrphanReturn(share);
+                // 只改交接邮箱（独立小锁），不碰槽表，避免在非拥有者线程产生竞争。
+                // `publish_held` 时复用外层发布资格，避免二次准入在封口处失败。
+                const bool recorded = RecordOrphanReturn(share, publish_held);
 
                 share.ClearFields();
 
@@ -677,7 +699,7 @@ namespace hgl
             }
 
             // 拥有者线程：先收割越界析构留下的责任，再处理本次归还。
-            DrainOrphansOnOwner();
+            DrainOrphans();
 
             if (!share.IsValid())
                 return HolderReleaseStatus::AlreadyReleased;
@@ -832,6 +854,56 @@ namespace hgl
         /// 交接邮箱不变量是否被破坏（正常路径恒为 false；出现即 fail-closed）。
         bool HasOrphanOverflow() const noexcept { return cookie->handoff_invariant_broken.load(); }
 
+        /// 成功进入发布门的累计次数（诊断/测试：一次析构交接必须只准入一次）。
+        uint64 PublishEntryCount() const noexcept { return cookie->publish_entries.load(); }
+
+        /** 测试同步点：写交接格子之前暂停（生产必须保持 nullptr）。 */
+        void SetPublishBarrierForTesting(void (*fn)(void *), void *user) noexcept
+        {
+            cookie->publish_barrier      = fn;
+            cookie->publish_barrier_user = user;
+        }
+
+        /**
+         * 模拟注册表析构封口（测试用）。
+         *
+         * 封口后不再接受新的发布/发行，但**已进入发布门**的析构交接必须仍能把
+         * 责任写进预留格子 —— 这正是封口竞态的判别点。
+         */
+        void SealForTesting() noexcept
+        {
+            cookie->SealForDestruction();
+        }
+
+        /**
+         * 显式收割跨线程析构留下的责任（**只能在拥有者线程**）。
+         *
+         * 为什么不再是查询的隐式副作用：`const` 查询代表「读」，让它经
+         * `const_cast` 改写槽表/计数，既违反 const 契约，也让「谁负责收敛」
+         * 无从审计。需要收敛的调用方必须在拥有者线程显式泵动：
+         *   · 帧边界/关闭泵（`BufferManager::PumpBufferRetirement`）；
+         *   · 退休推进会（`ResourceRetirementDrain::Pump`）；
+         *   · `Acquire` / `Release` / `WithdrawPendingReturn` 等可变入口。
+         *
+         * 未泵动时，只读查询对「可能有未收割责任」一律给保守结果。
+         *
+         * @return true = 至少处理了一轮（可能没有条目）；false = 无待收割项、
+         *         重入或调用线程不是拥有者。
+         */
+        bool DrainOrphans() noexcept
+        {
+            if (draining_orphans)
+                return false;
+
+            if (cookie->orphan_pending.load() == 0)
+                return false;
+
+            if (!AdmitOwnerCall("DrainOrphans"))
+                return false;
+
+            return DrainOrphansMutable();
+        }
+
         /**
          * 为同一身份发行一份新份额。
          *
@@ -842,7 +914,7 @@ namespace hgl
             if (!AdmitOwnerCall("Acquire"))
                 return HolderAcquireStatus::WrongThread;
 
-            DrainOrphansOnOwner();
+            DrainOrphans();
 
             if (out_share.IsValid())
             {
@@ -963,10 +1035,9 @@ namespace hgl
             if (!AdmitOwnerCall("Count"))
                 return UINT32_MAX;   // 保守：让退休判定认为仍有份额，而不是误判为零
 
-            DrainOrphansOnOwner();
-
-            // 孤儿环溢出 ⇒ 有一份归还责任无法定位，任何「份额已归零」的结论都不成立。
-            if (HasOrphanOverflow())
+            // 只读查询不隐式收割：还有未收割的跨线程析构责任 ⇒ 任何
+            // 「份额已归零」的结论都不成立，必须由拥有者显式 DrainOrphans()。
+            if (HasOrphanOverflow() || cookie->orphan_pending.load() != 0)
                 return UINT32_MAX;
 
             return CountUnlocked(handle);
@@ -977,9 +1048,7 @@ namespace hgl
             if (!AdmitOwnerCall("HasAny"))
                 return true;
 
-            DrainOrphansOnOwner();
-
-            if (HasOrphanOverflow())
+            if (HasOrphanOverflow() || cookie->orphan_pending.load() != 0)
                 return true;
 
             return CountUnlocked(handle) != 0;
@@ -990,7 +1059,9 @@ namespace hgl
             if (!AdmitOwnerCall("LiveShareCount"))
                 return UINT32_MAX;
 
-            DrainOrphansOnOwner();
+            // 未收割的越界析构责任仍算「在世」：保守返回不可判定值。
+            if (HasOrphanOverflow() || cookie->orphan_pending.load() != 0)
+                return UINT32_MAX;
 
             return live_shares;
         }
@@ -1018,9 +1089,7 @@ namespace hgl
             if (!AdmitOwnerCall("HasPendingReturn"))
                 return true;   // 保守：当作仍有待交接，拒绝新份额
 
-            DrainOrphansOnOwner();
-
-            if (HasOrphanOverflow())
+            if (HasOrphanOverflow() || cookie->orphan_pending.load() != 0)
                 return true;
 
             for (int i = 0; i < slots.GetCount(); ++i)
@@ -1048,7 +1117,7 @@ namespace hgl
             if (!AdmitOwnerCall("WithdrawPendingReturn"))
                 return false;
 
-            DrainOrphansOnOwner();
+            DrainOrphans();
 
             if (!handle.IsValid())
                 return false;
@@ -1080,6 +1149,11 @@ namespace hgl
             if (!AdmitOwnerCall("HasPendingReturnRef"))
                 return true;
 
+            // 未收割的越界析构责任可能就是该身份的最后一份：按「仍有待交接」保守作答，
+            // 否则依赖图会把新依赖边接到一个已归还的身份上。
+            if (HasOrphanOverflow() || cookie->orphan_pending.load() != 0)
+                return true;
+
             if (!ref.IsValid())
                 return false;
 
@@ -1102,7 +1176,10 @@ namespace hgl
             if (!AdmitOwnerCall("PendingReturnCount"))
                 return UINT32_MAX;
 
-            return pending_returns;
+            // 每格未收割责任最多产出一条 `pending_return`，因此「已生效 + 待收割」
+            // 是上界；泵动收完之后即为精确值。不能返回 UINT32_MAX：那会让收集
+            // 端的 Reserve 直接失败，把可收敛的情况误报成无法收敛。
+            return pending_returns + cookie->orphan_pending.load();
         }
 
         /**
@@ -1272,6 +1349,10 @@ namespace hgl
         {
             if (!AdmitOwnerCall("ReapStalePendingReturns"))
                 return 0;
+
+            // 先收割，否则「跨线程析构留下的最后一份」永远进不了待交接表，
+            // 清理逻辑也就看不到它。这是显式泵动入口之一。
+            DrainOrphans();
 
             uint32 removed = 0;
 

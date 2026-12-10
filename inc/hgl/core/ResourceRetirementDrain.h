@@ -83,6 +83,10 @@ namespace hgl
         {
             ResourceDrainReport report;
 
+            // 显式泵动入口：先把跨线程析构留下的责任收进槽表，再统计待交接数。
+            // 只读查询不再隐式收割，收敛职责集中在这里（帧边界/关闭泵同口径）。
+            holders.DrainOrphans();
+
             const uint32 expected = holders.PendingReturnCount();
 
             report.pending_available = expected;
