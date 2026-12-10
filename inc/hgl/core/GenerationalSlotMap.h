@@ -379,6 +379,13 @@ namespace hgl
 
             SharedPtr<Store> fresh;
 
+            // 必须**继承旧存储的权威后端**：使用自定义 authority 的 Store 一旦换成
+            // 默认全局表，新域会被登记进全局表、后续存活判定也查全局表 ⇒ 新域上
+            // 的身份全部判死（登记/借用全部失败）。仅在旧存储确实用了自定义权威时
+            // 才改写，默认路径保持零成本。
+            const ResourceDomainRegistry *previous_authority =
+                store ? store->GetDomainAuthority() : nullptr;
+
             try
             {
                 fresh = SharedPtr<Store>(new Store());
@@ -390,6 +397,12 @@ namespace hgl
 
             if (!fresh)
                 return false;
+
+            if (previous_authority && previous_authority != &GetResourceDomainRegistry())
+            {
+                if (!fresh->SetDomainAuthority(previous_authority))
+                    return false;   // 旧存储保持可用：不换、不改任何状态
+            }
 
             UnregisterAuthority();
 

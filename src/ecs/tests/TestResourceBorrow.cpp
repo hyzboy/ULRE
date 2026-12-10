@@ -1193,6 +1193,27 @@ namespace
 
         const uint64 fresh = authority.Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
         Check(fresh != 0 && map.BindDomain(fresh), "B26 重建后必须能绑定同一权威的新域");
+
+        // 重建后的存储必须**继承旧存储的自定义权威**：否则新域被登记进全局表，
+        // 后续每次登记/解析都会拿全局表判存活（查不到 ⇒ 判死），身份根本不可用。
+        Check(map.GetDomainAuthority() == &authority,
+              "B26 重建后必须继承原 Store 的自定义权威（不得回落全局表）");
+
+        ResourceDomainInfo fresh_info;
+        Check(authority.Query(fresh, fresh_info) &&
+              fresh_info.state == ResourceDomainState::Alive,
+              "B26 新域必须登记在继承来的权威里且处于 Alive");
+
+        Payload second;
+        const GeometryHandle h2 = map.Acquire(&second);
+        Check(h2.IsValid(), "B26 重建后登记必须成功（权威必须认识新域）");
+        Check(map.FindHandle(&second) == h2,
+              "B26 重建后载荷→句柄反查必须命中");
+
+        GeoBorrow borrow(map, h2);
+        Check(bool(borrow) && borrow.Get() == &second,
+              "B26 重建后借用必须可用（存活判定必须走继承的权威）");
+        borrow.Reset();
     }
 
     // ── B23：身份域重建必须可证明静默 ────────────────────────────────────
