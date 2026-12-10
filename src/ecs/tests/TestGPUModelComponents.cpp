@@ -447,8 +447,8 @@ namespace
         graph::mtl::MaterialPipelineConfig config;
         config.wireframe = true;
         auto &pipelines = ctx.RenderData().GetMaterialRuntimePipelineTable();
-        pipelines.Set(first_id, nullptr, nullptr, config);
-        pipelines.Set(second_id, nullptr, nullptr, config);
+        pipelines.Set(first_id, nullptr, nullptr, nullptr, config);
+        pipelines.Set(second_id, nullptr, nullptr, nullptr, config);
         EXPECT(pipelines.GetConfig(first_id, nullptr).wireframe);
         EXPECT(pipelines.GetConfig(second_id, nullptr).wireframe);
 
