@@ -573,6 +573,12 @@ RetireDetailed / RetireQuiesced
   违反、不阻塞关闭（§5：关闭/析构不作安全机制）。真正的析构门禁由需要并发查询
   的索引所有者显式调用 `CloseQueryAdmissionAndWait`。
 
+- 测试同步点补充：`ResourceUseSet::SetPreRegisterBarrierForTesting` 停在
+  「用途已合并、索引尚未登记」，用于钉住「早期闭入检查通过后才受理退休 + 容量
+  耗尽」的交错（U5）；回调持 `state_lock`，只允许操作索引。
+- `Forget` 只能在 `CloseIdentity` 之后调用，且仍有登记项时拒绝；它摘的是
+  「已死身份的覆盖与漏账记录」，不是「仍然活着的用途」。
+
 ### 12.5.1 索引外部寿命协议（p9-index-design，待实现）
 
 内部在飞计数只覆盖「已经进入 `Query` 的调用者」。仍有两类访问它无法保护：
@@ -602,11 +608,6 @@ RetireDetailed / RetireQuiesced
 
 实现与行为验证见 `p9-index-test` / `p9-index-fix`；在此之前，设备关闭仍只记录
 在飞计数，不得宣称索引寿命已闭环。
-- 测试同步点补充：`ResourceUseSet::SetPreRegisterBarrierForTesting` 停在
-  「用途已合并、索引尚未登记」，用于钉住「早期闭入检查通过后才受理退休 + 容量
-  耗尽」的交错（U5）；回调持 `state_lock`，只允许操作索引。
-- `Forget` 只能在 `CloseIdentity` 之后调用，且仍有登记项时拒绝；它摘的是
-  「已死身份的覆盖与漏账记录」，不是「仍然活着的用途」。
 
 ### 12.6 用途登记失败必须阻断命令
 

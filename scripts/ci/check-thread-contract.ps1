@@ -32,6 +32,7 @@ param(
     [string]$RepoRoot = ".",
     [string]$BuildDir = "build",
     [string]$Config   = "Debug",
+    [string]$FastLabel = "fast",
     [switch]$WithIntegration
 )
 
@@ -52,7 +53,7 @@ function Add-Result([string]$Layer, [string]$Status, [string]$Detail) {
 }
 
 # ── 1. FAST：设备无关契约 ─────────────────────────────────────────────────────
-$fastTargets = @("TestUseEvidenceCore", "TestResourceHolderRights")
+$fastTargets = @("TestUseEvidenceCore", "TestResourceHolderRights", "TestThreadTeardown")
 
 foreach ($t in $fastTargets) {
     & cmake --build $build --config $Config --target $t -- /m:1 | Out-Null
@@ -63,13 +64,19 @@ foreach ($t in $fastTargets) {
 }
 
 if (-not $failed) {
-    & ctest --test-dir $build -C $Config -L fast --output-on-failure | Out-Null
+    # 未匹配到任何测试必须报错：否则「零测试」会被 CTest 当成成功。
+    $fastLog = Join-Path $env:TEMP "thread-contract-fast.log"
+
+    & ctest --test-dir $build -C $Config -L $FastLabel --no-tests=error --output-on-failure 2>&1 |
+        Tee-Object -FilePath $fastLog | Out-Null
+
     if ($LASTEXITCODE -ne 0) {
-        Add-Result "FAST" "FAIL" "ctest -L fast 未通过"
+        Add-Result "FAST" "FAIL" "ctest -L $FastLabel 未通过（详见 $fastLog）"
+        Get-Content -LiteralPath $fastLog -Tail 20 | ForEach-Object { Write-Host "    $_" }
         $failed = $true
     }
     else {
-        Add-Result "FAST" "PASS" "ctest -L fast"
+        Add-Result "FAST" "PASS" "ctest -L $FastLabel"
     }
 }
 
@@ -123,10 +130,10 @@ $clangCl = Get-Command clang-cl -ErrorAction SilentlyContinue
 $clang   = Get-Command clang   -ErrorAction SilentlyContinue
 
 if ($null -eq $clangCl -and $null -eq $clang) {
-    Add-Result "DIAGNOSTIC" "UNSUPPORTED" "无 clang/clang-cl：MSVC 无 -Wthread-safety 与 TSan 等价物"
+    Add-Result "DIAGNOSTIC" "UNSUPPORTED" "无 clang/clang-cl：无 TSan；MSVC 仅提供 ASan(/fsanitize=address)，本仓库未配置"
 }
 else {
-    Add-Result "DIAGNOSTIC" "UNSUPPORTED" "检测到 clang，但工程未配置 sanitizer 目标；需先加 -fsanitize=thread 构建"
+    Add-Result "DIAGNOSTIC" "UNSUPPORTED" "检测到 clang，但工程未配置 sanitizer 目标；需单独加 -fsanitize=thread 构建（与 ASan 不同，不能互相替代）"
 }
 
 # ── 汇总 ─────────────────────────────────────────────────────────────────────
