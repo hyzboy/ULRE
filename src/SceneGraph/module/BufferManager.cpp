@@ -743,7 +743,20 @@ bool BufferManager::AcquireBufferShare(BufferHandle handle, ResourceHolderShare<
         buffer_holders->WithdrawPendingReturn(handle);
     }
 
-    return buffer_holders->Acquire(handle, out_share) == HolderAcquireStatus::Ok;
+    if (buffer_holders->Acquire(handle, out_share) != HolderAcquireStatus::Ok)
+        return false;
+
+    // `CanAcquireShare` 与 `Acquire` 之间存在窗口：退休可能在两者之间被受理。
+    // 拿到份额后必须再确认一次；已受理就立刻归还这份刚发行的权益并拒绝，绝不让
+    // 新消费者在已闭入的身份上开始使用。归还若成为最后一份，留下的占位会由
+    // 退休泵动作废（因为此时确实有退休意图），不会阻塞收敛。
+    if (buffer_lifecycle->IsRetireRequested(handle))
+    {
+        out_share.Release();
+        return false;
+    }
+
+    return true;
 }
 
 bool BufferManager::HasLiveBufferShares(BufferHandle handle) const

@@ -1314,6 +1314,94 @@ namespace
         Check(f.slots.IsAlive(handle) && destroyed == 0, "C24 不得销毁载荷");
     }
 
+    // ── C25：份额发行与退休受理交错时不得销毁仍在使用的身份 ────────────────
+    //
+    // 发行路径分「准入判定」与「实际发行」两段，退休可能落在两段之间。代码侧在
+    // 发行成功后重新确认受理状态并立即归还，这里验证边界：只要消费者仍持有一份
+    // 成功取得的份额，身份就不得失效/销毁；消费者全部归还且证据到齐后必须收敛。
+    void TestShareIssuanceVersusRetirement()
+    {
+        struct ShareRaceWorker : public hgl::Thread
+        {
+            BufferManager *manager = nullptr;
+            BufferSlotMap *slots = nullptr;
+            BufferHandle    handle;
+            hgl::atom_int   acquired{0};
+            hgl::atom_int   destroyed_while_held{0};
+
+            bool Execute() override
+            {
+                ResourceHolderShare<BufferTag> share;
+
+                if (manager->AcquireBufferShare(handle, share))
+                {
+                    acquired += 1;
+
+                    // 持有期间身份必须仍然有效：这正是份额存在的意义。
+                    if (!slots->IsAlive(handle))
+                        destroyed_while_held += 1;
+                }
+
+                share.Release();
+
+                hgl::SleepSecond(0.0002);
+                return !IsStopRequested();
+            }
+        };
+
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C25 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        ShareRaceWorker worker;
+        worker.manager = f.manager;
+        worker.slots   = &f.slots;
+        worker.handle  = handle;
+
+        if (!Check(worker.Start(), "C25 消费者线程必须启动"))
+            return;
+
+        // 先等消费者真正取得过份额，避免「退休先受理、消费者一次都没拿到」让用例
+        // 变成空跑。有界等待，取得即继续。
+        for (int i = 0; i < 2000 && worker.acquired.load() == 0; ++i)
+            hgl::SleepSecond(0.0005);
+
+        Check(worker.acquired.load() > 0, "C25 消费者必须先取得份额");
+
+        // 消费者正在反复取用/归还时受理退休。
+        Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Accepted,
+              "C25 竞争期间退休请求必须被受理");
+
+        hgl::SleepSecond(0.05);
+
+        worker.RequestStop();
+
+        if (!Check(worker.Join(10.0), "C25 消费者线程必须在限时内结束"))
+            worker.StopAndJoin(10.0);
+
+        Check(worker.acquired.load() > 0, "C25 消费者必须实际取得过份额");
+        Check(worker.destroyed_while_held.load() == 0,
+              "C25 持有有效份额期间身份不得失效");
+
+        // 全部份额归还且证据到齐 ⇒ 必须收敛并恰好销毁一次。
+        f.manager->SetQuiesceProvenForTesting(true);
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(!f.slots.IsAlive(handle), "C25 份额归零后必须收敛");
+        Check(destroyed == 1, "C25 必须恰好销毁一次");
+        Check(f.book.IsClean(), "C25 收敛后生命周期簿不得残留记录");
+
+        // 收敛后不得再发行份额。
+        ResourceHolderShare<BufferTag> late;
+        Check(!f.manager->AcquireBufferShare(handle, late),
+              "C25 已收敛身份不得再发行份额");
+    }
+
     // ── C22：依赖闭入时主用途必须整体回滚 ──────────────────────────────────
     //
     // 依赖闭包引入的键同样是「新用途」。任一依赖已闭入 ⇒ 整次操作失败，
@@ -1393,6 +1481,7 @@ int main()
     TestDependencyClosedRollsBackWholeUse();
     TestQueryReferenceIsReclaimed();
     TestRebindWithInflightQuery();
+    TestShareIssuanceVersusRetirement();
 
     if (g_failed != 0)
     {
