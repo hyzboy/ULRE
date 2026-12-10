@@ -97,7 +97,11 @@
    `GeometryManager::Release()`；仍有保留项时保留池与协调器并如实阻塞。
    所有释放入口都受同一判据约束，不存在第二条无条件释放路径。当前偏差见 8.3。
 6. `BeginClose()` → 有界泵 Buffer 退休 → 对账；残留 ⇒ `Blocked`、可重试。
-7. 设备丢失走独立语义，不伪装成静默成功。
+7. 设备层 `VulkanDevice::Close` 在 `CloseDomains` 之后有独立的 `DrainUseIndex`
+   阶段：失败 ⇒ 可重试 `Blocked`，不拆依赖/tracker/VkDevice；但退休/清域可能
+   已经完成，报告用 `resources_retired` / `domains_closed` 如实标注（§14.2）。
+8. 设备丢失走独立语义，不伪装成静默成功；终态出口仍必须先排空 CPU 侧用途
+   索引，未排空 ⇒ `Blocked` 并保留全部上下文（§14.3）。
 
 ## 7. 线程与锁序
 
@@ -222,8 +226,13 @@
   - **当前实现（2026-12-11，`8d076bf0b`）**：改为发行时预留交接格子，容量与
     槽表同阶、析构路径不分配；`handoff_invariant_broken` 退化为内部不变量破坏
     的诊断位，出现即 fail-closed（拒绝新发行并保留全部已发行责任）。
-- 注册表先销毁：`cookie` 信标已失效，孤儿环随注册表一起消失；这是可接受的
-  泄漏边界（对象都已不存在），但必须记录，不能宣称已归还。
+- **注册表先销毁（第三轮修订）**：`cookie` 现在由份额持**强引用**，因此注册表
+  析构后它仍存活到最后一个份额归还；封口后的晚到归还不写入槽表，而是直接进入
+  进程级 `ResourceHolderOrphanLedger`。注册表析构时也会把「已归还但仍是
+  `pending_return`」以及邮箱里未收割的格子转入同一台账。台账由拥有者线程/进程
+  收尾显式 `Drain()` 消费，并作为 `ResourceDrainReport::abandoned_orphans` 暴露。
+  因此「责任随注册表/cookie 消失」不再是可接受的泄漏边界：它可能永远无法再被
+  退休，但绝不会静默蒸发（H14）。
 - 线程身份复用：守卫基于线程 ID，新线程可能继承旧 ID 而通过校验。孤儿登记
   不改变这一限制，只能降低丢责概率；跨线程析构仍属契约外用法，需在文档声明。
 
@@ -624,33 +633,37 @@ RetireDetailed / RetireQuiesced
 2. 关闭开始后才走到取指针的调用者。
 
 因此**索引寿命不能只靠索引自身计数**，必须由所有者把「取指针」与「准入」合并
-成一步。当前实现（`fix/buffer-lifecycle-infra`，2026-12-11）：
+成一步。当前实现（`fix/buffer-lifecycle-infra`，2026-12-11，第三轮修订）：
 
-- **所有者**：`VulkanDevAttr`（与设备同寿命）。索引指针私有，只由它创建、
-  只由它销毁。
-- **唯一取用入口**：`VulkanDevAttr::AcquireUseIndex()` 返回 RAII
-  `ResourceUseIndexAccess`。设备级 `use_index_gate` 内完成三步：
+- **所有者**：`VulkanDevAttr` 持有一个**独立控制块** `ResourceUseIndexControl`
+  的所有者引用；控制块同时持有「设备级门 + 索引对象」。索引指针私有，只由控制块
+  创建与销毁。`VulkanDevAttr` 析构只交还所有者引用，**不能**销毁仍被 acquire
+  窗口/访问租约使用的门锁与索引。
+- **唯一取用入口**：`VulkanDevAttr::AcquireUseIndex()` 委托控制块返回 RAII
+  `ResourceUseIndexAccess`。控制块门内完成三步：
   1. `closing`/索引为空 ⇒ 返回空租约；
-  2. 否则 `++use_index_acquiring`（把「已读指针、尚未进入索引」的调用者计入）
-     并读出指针，**释放门锁**；
-  3. 在门内构造 `ResourceUseIndexAccess`（索引锁内准入），随后再取门锁
-     `--use_index_acquiring` 并唤醒关闭。
+  2. 否则 `++acquiring`（把「已读指针、尚未进入索引」的调用者计入）并为该窗口
+     `RetainLease()`，读出索引指针，**释放门锁**；
+  3. 构造 `ResourceUseIndexAccess`（索引锁内准入，同时持有控制块引用），随后
+     再取门锁 `--acquiring` 并唤醒关闭。
   调用方**不得**直接持有裸 `ResourceUseIndex*` 跨调用使用。
-- **关闭协议**：`VulkanDevAttr::ShutdownUseIndex(timeout)`：
-  1. 取 `use_index_gate`，置 `use_index_closing=true`（此后新租约为空），
-     等待 `use_index_acquiring` 归零；
+- **关闭协议**：`VulkanDevAttr::ShutdownUseIndex(timeout)` → 控制块
+  `Shutdown(timeout)`：
+  1. 取门，置 `closing=true`（此后新租约为空），等待 `acquiring` 归零；
   2. 再以**同一总预算**的剩余值调用
      `ResourceUseIndex::CloseQueryAdmissionAndWait()`，等待访问租约与在飞查询；
-  3. 只有两步都成功才允许 `delete use_index`。
+  3. 只有两步都成功才允许销毁索引；引用归零由控制块负责。
 - **关闭状态机**：新增 `DeviceCloseStage::DrainUseIndex`，位于
   `CloseDomains` 之后、`DestroyDependents` 之前。失败报告**专用可重试
   `Blocked`**（其它 post-quiesce 失败仍为 `Error`），且**任何**依赖 / tracker /
   VkDevice 都不会被拆除；外部持有者释放租约后同一 `Close()` 可幂等重试。
   `DestroyDevice` 里的 `CloseVkObjects` 只做非阻塞复核，不再承担排空决策。
-- **析构兜底**：未经 `Close()` 的 `~VulkanDevAttr` 以非阻塞方式封入口；若索引
-  仍有访问者，**整组保留**（索引、tracker、VkDevice 一起泄漏）并以
-  `vk_closed=false` 如实报告「没有拆除」，禁止「只留索引、继续拆 tracker 与
-  设备」的部分拆除。
+  由于退休/清域在本阶段之前，报告用 `resources_retired` / `domains_closed`
+  如实标注「重试不会重复退休，但本次调用并非零副作用」。
+- **析构兜底**：`~VulkanDevice` 在销毁任何依赖之前先做一次非阻塞索引排空；
+  若 `acquiring` 窗口或访问租约仍在，**整组保留**（依赖、tracker、VkDevice 与
+  `VulkanDevAttr` 本身都不销毁、不摘表），并如实报告。不得只保留控制块却
+  删除 `VulkanDevAttr` —— 调用者可能仍持有它的门/索引，`this` 会悬垂。
 - **时间源**：设备门与索引排空共用基于 `GetMonotonicSec()` 的单一 deadline；
   系统墙钟回拨不得延长等待（I7/I8）。
 - **与集合的关系不变**：`BindUseIndex` 的迁移只在拥有者约定下串行执行；
@@ -659,8 +672,9 @@ RetireDetailed / RetireQuiesced
   它只证明已进入计数的查询与租约退出，不证明没有调用者正停在「已读指针」窗口。
   必须先封设备门。
 
-验证：`TestUseEvidenceCore` I1–I8；`TestBufferC03Evidence` G1/G2；
-`TestBufferCloseGate` G1-e/G1-f；`TestSubmissionTracker` 关闭阶段顺序。
+验证：`TestUseEvidenceCore` I1–I8；`TestBufferC03Evidence` G1/G2/G3（G3 走
+真实 `~VulkanDevice`）；`TestBufferCloseGate` G1-e/G1-f/G1-g；
+`TestSubmissionTracker` 关闭阶段顺序与丢失出口。
 
 ### 12.6 用途登记失败必须阻断命令
 
@@ -809,3 +823,44 @@ Windows 并行构建曾出现 `ULRE.Vulkan.lib` 损坏；改用 `/m:1` 只是规
   阴影 pass 附件登记失败会放弃该 pass 绘制。
 - 回读满队提前释放、来源保活、线条、VDM 子区间、文本缓冲与最终 GPU 验收
   **仍未完成**，不得由本阶段结论替代。
+
+## 14. 第三轮复核修正（2026-12-11，`fix/buffer-lifecycle-infra`）
+
+本轮只处理四条复核结论；不扩展生产路径覆盖。
+
+### 14.1 设备/属性寿命
+
+- 门与索引移入 `ResourceUseIndexControl`：所有者、acquire 窗口与访问租约各持
+  一份引用，引用归零才销毁。
+- `~VulkanDevice` 在拆任何依赖前做非阻塞索引排空；未排空时整组保留（含
+  `VulkanDevAttr`），不摘设备表。
+- `ResourceUseIndexAccess` 由控制块交付时持有控制块引用；直接以裸索引构造的
+  兼容用法不变（调用方必须自行保证索引寿命）。
+- 用例：G3（真实 `~VulkanDevice` + 未释放租约）。
+
+### 14.2 关闭阶段的重试语义
+
+- 保持 `RetireResources → CloseDomains → DrainUseIndex → DestroyDependents`
+  的次序；`DrainUseIndex` 失败仍是 post-quiesce 唯一可重试 `Blocked`。
+- 报告新增 `resources_retired` / `domains_closed` / `dependents_destroyed`，
+  `VulkanDevice::Close` 跨重试保留这些事实。`Blocked` 的契约因此明确为
+  「不再进一步销毁、重试不重复退休」，而不是「本次调用零副作用」。
+- 真实 `CloseRetireResources` 在成功退休后摘除贡献者，重试不会再次退休；
+  由 `ScenarioDrainRetryDoesNotRepeatRetirement` 与 G1-g 钉住。
+
+### 14.3 设备丢失终态出口
+
+- `FinalizeDeviceLost` 先执行 `DrainUseIndex`：
+  - 排空成功 ⇒ `DestroyDependents` → `DestroyDeviceOnLost`（允许强制关闭
+    tracker，`vkDestroyDevice` 对丢失设备合法）→ `DeviceLostFinalized`。
+  - 排空失败 ⇒ 返回 `Blocked`、`device_lost=true`、原因写明 context retained；
+    **不得**先拆依赖再发现索引不可销毁。
+- 仍无真实设备丢失用例；CPU 侧只由伪造钩子覆盖。硬件行为明确未验证。
+
+### 14.4 份额责任的长寿命承接
+
+- `ResourceHolderShare` 持 `SharedPtr<ResourceHolderCookie>`；封口后的晚到
+  归还/析构直接写入 `ResourceHolderOrphanLedger`（进程级、互斥保护）。
+- 注册表析构把未收割邮箱与 `pending_return` 槽位转入同一台账。
+- `ResourceDrainReport::abandoned_orphans` 报告台账残留（不参与 `Clean()`）。
+- 用例：H14（真实注册表析构 + 晚到显式归还/析构 + 显式泵动消费）。

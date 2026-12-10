@@ -155,13 +155,45 @@ ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCo
 
 ### 3.1.2 本轮仍不覆盖
 
-- **设备丢失终态出口**：`FinalizeDeviceLost` 不执行 `DrainUseIndex`；索引仍有
-  租约时 `CloseVkObjects` 的非阻塞复核失败，整次关闭如实报告 `Error` 并保留
-  全部对象。该路径无真实丢失设备用例，仅由代码审阅确认。
+- **设备丢失终态出口（第三轮已修正，见 §3.2）**：原实现不执行 `DrainUseIndex`，
+  本轮改为「先排空 CPU 索引、再拆依赖/设备」；仍无真实丢失设备用例，只由
+  伪造钩子覆盖，硬件行为明确未验证。
 - **CMCore 非 Windows 平台**：新增单调时钟使用 `std::chrono::steady_clock`，
   只在本机 Windows 验证；未在 Linux/macOS 构建。
 - **子模块指针**：`d446a54bf` 依赖 CMCore 提交 `91ab806`；推送前必须先推
   CMCore，否则远端无法解析该指针。
+
+## 3.2 第三轮：四条复核结论的修复（2026-12-11）
+
+### 3.2.1 改动
+
+| 领域 | 内容 |
+|---|---|
+| 设备/属性寿命 | 新增 `ResourceUseIndexControl`：所有者、acquire 窗口、访问租约各持引用；`~VulkanDevice` 在拆依赖前非阻塞排空，未排空时整组保留（含 `VulkanDevAttr`），不摘设备表 |
+| 关闭重试语义 | `DeviceCloseReport` 新增 `resources_retired` / `domains_closed` / `dependents_destroyed`；`VulkanDevice::Close` 跨重试保留；`Blocked` 原因明确写出「退休/清域已完成、重试不重复」 |
+| 设备丢失 | `FinalizeDeviceLost` 先 `DrainUseIndex`；失败 ⇒ `Blocked` + `context retained`；成功 ⇒ `DestroyDependents` + `DestroyDeviceOnLost`（允许强制关闭 tracker） |
+| 份额责任 | 份额持 `SharedPtr<cookie>`；封口后晚到归还/析构直接写 `ResourceHolderOrphanLedger`；注册表析构把未收割邮箱与 `pending_return` 槽位转入台账；`ResourceDrainReport::abandoned_orphans` 可见 |
+
+### 3.2.2 新增/变更用例
+
+| 用例 | 结果 |
+|---|---|
+| `TestBufferC03Evidence` G3 | 真实 `~VulkanDevice` + 未释放租约：析构后属性/门/索引仍存活，新租约被拒，释放后可排空 |
+| `TestBufferCloseGate` G1-g | 退休/清域完成后索引阻塞：报告如实标注、依赖零销毁、重试只拆一次 |
+| `TestSubmissionTracker` 21d | 设备丢失 + 索引未排空 ⇒ `Blocked`，不拆依赖/设备，原因含 context retained |
+| `TestSubmissionTracker` `drain_retry_retirement` | 索引排空失败后重试：贡献者只退休一次，依赖/设备各拆一次 |
+| `TestResourceHolderRights` H14 | 真实注册表析构后的显式归还与份额析构都进入持久台账，显式泵动消费 |
+| `TestSubmissionTracker` 丢失出口次序 | 更新为 `A>P>R>S>I>N>X>`（索引排空先于依赖/设备） |
+
+### 3.2.3 本轮仍不覆盖
+
+- **真实设备丢失**：没有可确定触发的硬件夹具；`DeviceLostFinalized` 与
+  `Blocked` 分支只由伪造钩子验证。不得据此声明生产丢失行为已验证。
+- **`DestroyDeviceOnLost` 的真实 Vk 路径**：未在真实丢失设备上执行。
+- **跨注册表实例的孤儿台账消费策略**：台账只保留记录并由显式 `Drain()` 消费，
+  没有自动归因到新注册表（同一 handle 的旧 serial 不可安全退休）。这是有意的：
+  宁可留下可审计的未履行责任，也不把旧责任错误地施加到新代际。
+
 
 ## 4. 未覆盖 / 不在本阶段
 
@@ -192,7 +224,12 @@ ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCo
    忽略 `FrameDiag`。
 4. 跨线程析构份额走发行时预留的交接格子；拥有者线程必须显式 `DrainOrphans()`
    （帧边界/关闭泵已接入），只读 `Count/HasAny/LiveShareCount/HasPendingReturn`
-   在未泵动时返回保守值。注册表析构前不得仍有未归还份额（否则按泄漏边界记录）。
-5. 未经 `Close()` 的 `VulkanDevAttr` 析构在索引仍有访问者时**不会**拆除任何
-   对象（`vk_closed=false` 且日志记录）；宿主的正确做法是修复关闭路径，而不是
-   依赖析构兜底。
+   在未泵动时返回保守值。注册表析构后仍可能有晚到份额析构：其责任进入
+   `ResourceHolderOrphanLedger`，由拥有者线程/进程收尾显式 `Drain()` 消费；
+   `ResourceDrainReport::abandoned_orphans` 非零表示这类无法再退休的责任仍存在。
+5. 未经 `Close()` 的 `VulkanDevice` 析构在索引仍有 acquire 窗口/访问租约时
+   **不会**拆除任何对象（依赖、tracker、VkDevice、`VulkanDevAttr` 全部保留且
+   不摘设备表，日志记录）；宿主的正确做法是修复关闭路径，而不是依赖析构兜底。
+6. `DrainUseIndex` 失败返回的 `Blocked` 只保证「不再进一步销毁、重试不重复
+   退休」：若报告带 `resources_retired`/`domains_closed`，说明退休/清域已在
+   本次关闭中完成，调用方不得据此重新释放同一批资源。
