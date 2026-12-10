@@ -1183,8 +1183,10 @@ namespace hgl::ecs
          *
          * 取的是 `UseBufferGroup` 与影子通道声明的**并集**：两者都对应真实的 GPU 访问，
          * 只取一半会让活跃帧的覆盖率取决于调用方用了哪套 API，而不是资源是否被碰过。
-         * 身份必须来自 `SyncResourceRegistry`：拿不到身份 = 这个 buffer 从没被同步系统记账，
-         * 硬凑一个键只会污染覆盖口径（见 FramePassScheduler 游标的口径说明）。 */
+         * 身份必须是**生产者的本体身份**（`BufferOwner` 沿声明传进同步登记的
+         * `authority_identity`）：只拿原生 `VkBuffer` 的声明保持未知，覆盖游标据此
+         * 返回 false，本函数就不覆盖它 —— 用同步规划身份或硬凑一个键都会让同一个
+         * buffer 在账本里出现第二种身份，污染覆盖口径。 */
         const uint32_t legacy_count = frame_pass_scheduler.GetBufferUseCount();
         const uint32_t shadow_count = frame_pass_scheduler.GetShadowBufferUseCount();
         if(legacy_count == 0u && shadow_count == 0u)

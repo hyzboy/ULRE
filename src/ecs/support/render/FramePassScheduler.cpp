@@ -60,8 +60,13 @@ namespace hgl::ecs
     FramePassScheduler::~FramePassScheduler()
     {
 #if ULRE_ENABLE_DEBUG_BRIDGE
+        // 顺序：先撤销按本表解析的 trace 绑定，再关域（否则解析器会读到已关闭的表）。
         DetachSyncTraceIdentity();
 #endif
+
+        // 关域：旧同步身份必须确定失效，域名录条目可回收。不关会让「创建/销毁世界
+        // 调度器」按次数稳定消耗 4096 条域名录，长期运行最终无法再分配任何域。
+        sync_registry.ReleaseIdentityDomain();
     }
 
     void FramePassScheduler::AttachSyncTraceIdentity()
@@ -373,7 +378,8 @@ namespace hgl::ecs
     }
 
     graph::SyncResourceHandle FramePassScheduler::EnsureBufferHandle(const VkBuffer buffer,
-                                                                     const uint64_t byte_size)
+                                                                     const uint64_t byte_size,
+                                                                     const graph::ResourceIdentity &authority_identity)
     {
         BindSyncIdentityDomainOnce();
 
@@ -390,16 +396,30 @@ namespace hgl::ecs
             buffer_sizes.Get(key,known_size);
 
             if(sync_registry.IsValid(handle) && known_size==byte_size)
-                return handle;
+            {
+                // 已登记且尺寸一致：只有「此前身份未知、这次能证明」才需要重建，
+                // 让覆盖口径从未知收敛到本体身份。已收敛的身份不换绑。
+                const graph::SyncResourceDesc *desc = sync_registry.Get(handle);
 
-            // 尺寸变化或身份已作废：重建身份，避免用旧范围做校验。
-            if(sync_registry.IsValid(handle))
+                const bool known_authority =
+                    desc && graph::IsUsableResourceIdentity(desc->authority_identity);
+
+                if(known_authority || !graph::IsUsableResourceIdentity(authority_identity))
+                    return handle;
+
                 sync_registry.Destroy(handle);
+            }
+            else if(sync_registry.IsValid(handle))
+            {
+                // 尺寸变化或身份已作废：重建身份，避免用旧范围做校验。
+                sync_registry.Destroy(handle);
+            }
         }
 
         handle = sync_registry.RegisterBuffer(
             static_cast<uint64_t>(reinterpret_cast<uintptr_t>(buffer)),
-            byte_size);
+            byte_size,
+            authority_identity);
 
         if(!handle.IsValid())
             return {};
@@ -436,12 +456,14 @@ namespace hgl::ecs
         if(desc==nullptr || !desc->alive)
             return false;
 
-        // 只交同步登记时建立的那份身份；没建立（未绑定身份域）⇒ 游标失败，
-        // 调用方因此拿不到「临时拼出来的」身份。
-        if(!graph::IsUsableResourceIdentity(desc->identity))
+        // 只交**生产者给出的本体身份**：同步规划身份（desc->identity）回答的是
+        // 「这是哪条同步登记」，与用途账本的对象身份不是同一权威，拿它顶替会让
+        // 同一个 buffer 在账本里出现两种身份。身份未知 ⇒ 游标失败，调用方据此
+        // 把它记为「覆盖未知」，不得伪造。
+        if(!graph::IsUsableResourceIdentity(desc->authority_identity))
             return false;
 
-        out_identity = desc->identity;
+        out_identity = desc->authority_identity;
         // 读写按写计：覆盖归并的用途是「谁可能改过这块内存」，保守一侧才有意义。
         is_write     = (use.intent!=graph::SyncAccessIntent::Read);
         return true;
@@ -665,7 +687,9 @@ namespace hgl::ecs
         const VkBuffer native = buffer->GetBuffer();
         const uint64_t byte_size = static_cast<uint64_t>(buffer->GetBufferSize());
 
-        EnsureBufferHandle(native,byte_size);
+        // 生产者身份沿声明传入：这是同一 buffer 在用途账本与同步路径上收敛的唯一来源。
+        EnsureBufferHandle(native,byte_size,
+                           graph::MakeResourceIdentity(buffer->GetObjectHandle()));
 
         return UseBufferGroup(group,native,offset,size,stage,access);
     }
@@ -843,6 +867,11 @@ namespace hgl::ecs
             GLogError("[FramePassScheduler] Invalid shadow buffer declaration");
             return false;
         }
+
+        // 先按生产者身份登记同步条目，再走原生重载（它只做声明、不覆盖身份）。
+        EnsureBufferHandle(buffer->GetBuffer(),
+                           static_cast<uint64_t>(buffer->GetBufferSize()),
+                           graph::MakeResourceIdentity(buffer->GetObjectHandle()));
 
         return DeclareShadowBuffer(buffer->GetBuffer(),
                                    static_cast<uint64_t>(buffer->GetBufferSize()),
@@ -1598,6 +1627,11 @@ namespace hgl::ecs
             GLogError("[FramePassScheduler] Invalid shadow buffer read declaration");
             return false;
         }
+
+        // 同 DeclareShadowBuffer：先按生产者身份登记，再走原生重载做声明。
+        EnsureBufferHandle(buffer->GetBuffer(),
+                           static_cast<uint64_t>(buffer->GetBufferSize()),
+                           graph::MakeResourceIdentity(buffer->GetObjectHandle()));
 
         return DeclareShadowBufferRead(buffer->GetBuffer(),
                                        static_cast<uint64_t>(buffer->GetBufferSize()),

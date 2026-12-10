@@ -176,6 +176,120 @@ int main()
               "域记录必须各自报告正确的设备代际"))
         return 23;
 
+    // ── 6. 本体身份（authority_identity）必须来自生产者，不得由规划身份顶替 ───
+    {
+        SyncResourceRegistry local;
+        const uint64 sync_domain = domains.Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::SyncResource));
+
+        if(!Check(sync_domain != 0 && local.BindIdentityDomain(sync_domain),
+                  "前置：局部同步域必须绑定成功"))
+            return 24;
+
+        // 6a. 未提供本体身份 ⇒ 保持空身份（未知），规划身份照旧。
+        const SyncResourceHandle unknown = local.RegisterBuffer(0x5000,512);
+        const SyncResourceDesc *unknown_desc = local.Get(unknown);
+        if(!Check(unknown_desc != nullptr,"前置：新登记必须可查询"))
+            return 25;
+        if(!Check(IsUsableResourceIdentity(unknown_desc->identity)
+               && !IsUsableResourceIdentity(unknown_desc->authority_identity),
+                  "只有规划身份时，本体身份必须保持未知（不得顶替）"))
+            return 31;
+
+        // 6b. 提供本体身份 ⇒ 逐位一致；且与规划身份不同（两种权威不混同）。
+        const uint64 authority_domain = domains.Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Buffer));
+
+        ResourceHandle<BufferObjectTag>::SlotRef slot;
+        slot.index      = 3u;
+        slot.generation = 5u;
+
+        const ResourceIdentity authority =
+            ResourceIdentity::Of(ResourceHandle<BufferObjectTag>::Make(authority_domain,slot));
+
+        if(!Check(authority_domain != 0 && IsUsableResourceIdentity(authority),
+                  "前置：本体身份必须可构造"))
+            return 26;
+
+        const SyncResourceHandle with_authority = local.RegisterBuffer(0x6000,256,authority);
+        const SyncResourceDesc *authority_desc = local.Get(with_authority);
+
+        if(!Check(authority_desc != nullptr,"登记本体身份后必须可查询"))
+            return 27;
+        if(!Check(SameResourceIdentity(authority_desc->authority_identity,authority),
+                  "本体身份必须逐位保留（不截断、不哈希）"))
+            return 28;
+        if(!Check(!SameResourceIdentity(authority_desc->authority_identity,authority_desc->identity),
+                  "本体身份不得与同步规划身份混同"))
+            return 29;
+
+        // 6c. 结构无效的「本体身份」一律留空：不接受伪造值。
+        const SyncResourceHandle forged = local.RegisterBuffer(0x7000,256,ResourceIdentity());
+        const SyncResourceDesc *forged_desc = local.Get(forged);
+        if(!Check(forged_desc != nullptr
+               && !IsUsableResourceIdentity(forged_desc->authority_identity),
+                  "空/无效本体身份必须按未知处理"))
+            return 30;
+    }
+
+    // ── 7. 身份域的生命周期：释放后可回收，重绑必须换域（不复活旧身份）─────────
+    {
+        // 身份域必须来自**进程级权威目录**：`ReleaseIdentityDomain` 通过它关闭域
+        // （生产路径同样由 `GetResourceDomainRegistry()` 分配）。
+        ResourceDomainRegistry &global_domains = GetResourceDomainRegistry();
+
+        const uint64 domain_a = global_domains.Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::SyncResource));
+        const uint64 domain_b = global_domains.Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::SyncResource));
+
+        if(!Check(domain_a != 0 && domain_b != 0 && domain_a != domain_b,
+                  "前置：两个同步身份域必须各自分配成功"))
+            return 32;
+
+        SyncResourceRegistry lifecycle;
+        if(!Check(lifecycle.BindIdentityDomain(domain_a)
+               && lifecycle.GetIdentityDomain() == domain_a,
+                  "前置：身份域绑定必须成功"))
+            return 33;
+
+        const SyncResourceHandle before = lifecycle.RegisterBuffer(0x8000,128);
+        const SyncResourceDesc *before_desc = lifecycle.Get(before);
+        if(!Check(before_desc != nullptr && IsUsableResourceIdentity(before_desc->identity),
+                  "前置：绑域后登记必须带统一身份"))
+            return 34;
+
+        const ResourceIdentity old_identity = before_desc->identity;
+
+        lifecycle.ReleaseIdentityDomain();
+        if(!Check(lifecycle.GetIdentityDomain() == 0,
+                  "释放身份域后本实例必须回到「未绑定」"))
+            return 35;
+
+        ResourceDomainInfo closed_info;
+        if(!Check(global_domains.Query(domain_a,closed_info)
+               && closed_info.state == ResourceDomainState::Closed,
+                  "释放身份域必须把域名录条目置为 Closed（可回收）"))
+            return 36;
+
+        // 幂等：重复释放不得改动新绑定或再次关闭别人的域。
+        lifecycle.ReleaseIdentityDomain();
+
+        if(!Check(lifecycle.BindIdentityDomain(domain_b)
+               && lifecycle.GetIdentityDomain() == domain_b,
+                  "释放后必须可以绑定新域"))
+            return 37;
+
+        const SyncResourceHandle after = lifecycle.RegisterBuffer(0x9000,128);
+        const SyncResourceDesc *after_desc = lifecycle.Get(after);
+        if(!Check(after_desc != nullptr
+               && !SameResourceIdentity(after_desc->identity,old_identity),
+                  "重绑新域后旧身份不得复用（域 id 永不复用）"))
+            return 38;
+
+        lifecycle.ReleaseIdentityDomain();
+    }
+
     GLogInfo("[TestSyncResourceHandleMapping] PASS");
     return 0;
 }
