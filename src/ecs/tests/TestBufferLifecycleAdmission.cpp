@@ -1,0 +1,327 @@
+// TestBufferLifecycleAdmission.cpp —— 退休受理的准入、返回契约与域身份
+//
+// 覆盖审查发现的三类问题（均通过生产 BufferManager / 依赖图 / 槽表到达）：
+//   A1 受理退休后，新依赖者不得再挂到该身份（闭入必须与受理同一边界）；
+//   A2 带凭据入口在“已受理但仍在等份额”时不得返回“未改变状态”的拒绝码；
+//   A3 其他管理域的存活句柄不得被本域报告成已释放；
+//   A4 未登记的兼容路径不得绕过依赖闭入；
+//   A5 未分配 Buffer 域时，关域原因不得谎称 Buffer 域被占用阻塞。
+//
+// 纯 CPU：不创建 GPU 设备。
+
+#include <hgl/graph/mesh/Primitive.h>
+#include <hgl/vk/buffer/IndexBuffer.h>
+#include <hgl/vk/buffer/BufferOwner.h>
+#include <hgl/vk/VertexBufferAllocator.h>
+#include <hgl/vk/DeferredRetirementQueue.h>
+#include <hgl/vk/ResourceRetirementRing.h>
+#include <hgl/vk/ResourceUseIndex.h>
+#include <hgl/graph/core/BufferLifecycleBook.h>
+#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/graph/module/BufferManager.h>
+#include <hgl/core/ResourceHandle.h>
+#include <hgl/core/ResourceHolderRights.h>
+#include <hgl/core/ResourceDomain.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+
+using namespace hgl;
+using namespace hgl::graph;
+
+namespace hgl::graph
+{
+    struct BufferManagerTestAccess
+    {
+        static BufferManager *Create(GraphicsContext *gc) { return new BufferManager(gc); }
+        static void Destroy(BufferManager *manager) { delete manager; }
+
+        static BufferHandle RegisterManaged(BufferManager *manager, BufferOwner *payload)
+        {
+            return manager->CommitManagedRegistration(payload);
+        }
+    };
+}
+
+namespace
+{
+    int g_failed = 0;
+    int g_passed = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"TestBufferLifecycleAdmission 失败: %s", what);
+        }
+        else
+        {
+            ++g_passed;
+        }
+
+        return ok;
+    }
+
+    GpuSubmissionToken MakeToken(const uint64 queue_instance, const uint64 serial)
+    {
+        GpuSubmissionToken token;
+        token.queue_instance    = queue_instance;
+        token.device_generation = 1;
+        token.submit_serial     = serial;
+        token.submitted         = 1;
+        return token;
+    }
+
+    struct AdmFakeBuffer : BufferOwner
+    {
+        int *destroy_counter = nullptr;
+
+        AdmFakeBuffer(int *counter)
+            : destroy_counter(counter)
+        {
+            buffer_kind = BufferKind::Index;
+        }
+
+        ~AdmFakeBuffer() override
+        {
+            if (destroy_counter)
+                ++*destroy_counter;
+        }
+    };
+
+    struct AdmFixture
+    {
+        BufferSlotMap               slots;
+        DeferredRetirementQueue     retirement_queue;
+        BufferRetireRing            ring;
+        ResourceHolderRegistry<BufferTag> holders;
+        ResourceDependencyGraph     graph;
+        BufferLifecycleBook         book;
+        ResourceUseIndex            index;
+        BufferManager              *manager = nullptr;
+
+        uint64 domain = 0;
+
+        AdmFixture()
+            : ring(slots, retirement_queue, false)
+        {
+        }
+
+        ~AdmFixture()
+        {
+            if (manager)
+                BufferManagerTestAccess::Destroy(manager);
+        }
+
+        bool Init()
+        {
+            domain = GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::Buffer));
+
+            if (domain == 0 || !slots.BindDomain(domain))
+                return false;
+
+            if (!book.Bind(graph, domain))
+                return false;
+
+            manager = BufferManagerTestAccess::Create(nullptr);
+
+            if (!manager)
+                return false;
+
+            manager->SetBufferSlots(&slots);
+            manager->SetBufferRetireRing(&ring);
+            manager->SetBufferHolders(&holders);
+            manager->SetBufferLifecycle(&book);
+            manager->SetBufferUseIndexForTesting(&index);
+            return true;
+        }
+
+        BufferHandle Register(BufferOwner *payload)
+        {
+            return BufferManagerTestAccess::RegisterManaged(manager, payload);
+        }
+    };
+
+    // ── A1：受理退休后不得再登记新依赖 ────────────────────────────────────
+    void TestAcceptClosesDependencyAdmission()
+    {
+        AdmFixture f;
+
+        if (!Check(f.Init(), "A1 夹具必须初始化成功"))
+            return;
+
+        int target_destroyed = 0;
+        int dependent_destroyed = 0;
+
+        AdmFakeBuffer *const target    = new AdmFakeBuffer(&target_destroyed);
+        AdmFakeBuffer *const dependent = new AdmFakeBuffer(&dependent_destroyed);
+
+        const BufferHandle target_handle    = f.Register(target);
+        const BufferHandle dependent_handle = f.Register(dependent);
+
+        ResourceHolderShare<BufferTag> share;
+        Check(f.manager->AcquireBufferShare(target_handle, share),
+              "A1 初始消费者必须取得份额");
+
+        Check(f.manager->ReleaseIBO(target_handle) == BufferReleaseStatus::Accepted,
+              "A1 有份额时释放必须被受理");
+
+        // 受理即关闭新依赖：即使份额尚未归还，也不得再挂新依赖者。
+        const bool added = f.graph.Add(ResourceRef::Of(dependent_handle),
+                                       ResourceRef::Of(target_handle),
+                                       "a1-after-accept");
+
+        Check(!added, "A1 受理退休后新依赖必须被拒绝");
+
+        // 既有份额仍可归还，随后必须收敛。
+        Check(share.Release() == HolderReleaseStatus::ReleasedLast ||
+              share.Release() == HolderReleaseStatus::Released,
+              "A1 既有份额必须仍可归还");
+
+        f.manager->SetQuiesceProvenForTesting(true);
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(!f.slots.IsAlive(target_handle) && target_destroyed == 1,
+              "A1 归还后目标必须恰好销毁一次");
+        Check(f.slots.IsAlive(dependent_handle) && dependent_destroyed == 0,
+              "A1 未受影响的依赖者不得被连带销毁");
+    }
+
+    // ── A2：带凭据入口不得在“已受理”时返回“未改变状态” ────────────────────
+    void TestCredentialResultMatchesStateChange()
+    {
+        AdmFixture f;
+
+        if (!Check(f.Init(), "A2 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        AdmFakeBuffer *const payload = new AdmFakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        ResourceHolderShare<BufferTag> share;
+        Check(f.manager->AcquireBufferShare(handle, share), "A2 取得份额");
+
+        const BufferRetireRing::RetireResult result =
+            f.manager->RetireIBO(handle, MakeToken(1u, 1u), "a2-accepted-pending");
+
+        Check(result != BufferRetireRing::RetireResult::RejectedDependents,
+              "A2 已受理时不得返回“仍有依赖者未改变状态”");
+        Check(result != BufferRetireRing::RetireResult::RejectedQueue,
+              "A2 已受理时不得返回“队列预留失败未改变状态”");
+
+        Check(f.book.IsRetireRequested(handle),
+              "A2 返回码必须与“已受理退休意图”一致");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "A2 受理不等于失效");
+
+        share.Release();
+        f.manager->SetQuiesceProvenForTesting(true);
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        Check(!f.slots.IsAlive(handle) && destroyed == 1,
+              "A2 阻塞解除后必须恰好销毁一次");
+    }
+
+    // ── A3：错误管理域的存活句柄不得报告为已释放 ──────────────────────────
+    void TestForeignDomainNotReportedReleased()
+    {
+        AdmFixture f;
+        AdmFixture other;
+
+        if (!Check(f.Init(), "A3 主夹具初始化"))
+            return;
+
+        if (!Check(other.Init(), "A3 第二域夹具初始化"))
+            return;
+
+        int destroyed = 0;
+        AdmFakeBuffer *const payload = new AdmFakeBuffer(&destroyed);
+        const BufferHandle foreign = other.Register(payload);
+
+        Check(foreign.IsValid() && other.slots.IsAlive(foreign),
+              "A3 第二域身份必须存活");
+
+        const BufferReleaseStatus status = f.manager->ReleaseIBO(foreign);
+
+        Check(status == BufferReleaseStatus::Failed,
+              "A3 外域句柄必须被拒绝（不是已释放）");
+        Check(other.slots.IsAlive(foreign) && destroyed == 0,
+              "A3 外域身份与载荷必须保持存活");
+    }
+
+    // ── A4：未登记的兼容路径仍须尊重依赖闭入 ──────────────────────────────
+    void TestLegacyPathHonoursDependencies()
+    {
+        AdmFixture f;
+
+        if (!Check(f.Init(), "A4 夹具必须初始化成功"))
+            return;
+
+        int target_destroyed = 0;
+        int dependent_destroyed = 0;
+
+        AdmFakeBuffer *const target    = new AdmFakeBuffer(&target_destroyed);
+        AdmFakeBuffer *const dependent = new AdmFakeBuffer(&dependent_destroyed);
+
+        // 绕过生命周期簿直接登记（模拟旧路径/外部直连槽表）。
+        const BufferHandle target_handle    = CommitBufferRegistration(f.slots, target);
+        const BufferHandle dependent_handle = CommitBufferRegistration(f.slots, dependent);
+
+        Check(target_handle.IsValid() && dependent_handle.IsValid(),
+              "A4 旧路径登记必须成功");
+
+        Check(f.graph.Add(ResourceRef::Of(dependent_handle),
+                          ResourceRef::Of(target_handle), "a4-legacy"),
+              "A4 依赖边必须登记成功");
+
+        f.manager->SetQuiesceProvenForTesting(true);
+
+        const BufferReleaseStatus status = f.manager->ReleaseIBO(target_handle);
+
+        Check(status == BufferReleaseStatus::Failed,
+              "A4 仍有依赖者时旧路径不得退休");
+        Check(f.slots.IsAlive(target_handle) && target_destroyed == 0,
+              "A4 依赖未解除时必须保留目标");
+    }
+
+    // ── A5：未分配 Buffer 域时关域原因不得谎称 Buffer 域阻塞 ──────────────
+    void TestUnboundDomainCloseReason()
+    {
+        GraphicsContext graphics(nullptr);
+
+        ResourceCloseBlockage out;
+        AnsiString reason;
+
+        (void)graphics.ContributorCloseDomains(out, reason);
+
+        Check(!reason.Contains("Buffer domain close blocked"),
+              "A5 未分配 Buffer 域时不得报告 Buffer 域被阻塞");
+        Check(out.pending_release_tasks == 0 &&
+              out.borrow_slots == 0 &&
+              out.dependency_leases == 0,
+              "A5 未分配 Buffer 域时不得凭空产生占用计数");
+    }
+}
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestBufferLifecycleAdmission"));
+
+    TestAcceptClosesDependencyAdmission();
+    TestCredentialResultMatchesStateChange();
+    TestForeignDomainNotReportedReleased();
+    TestLegacyPathHonoursDependencies();
+    TestUnboundDomainCloseReason();
+
+    if (g_failed != 0)
+    {
+        GLogError(u8"=== TestBufferLifecycleAdmission: %d 项失败 / %d 项检查 ===",
+                  g_failed, g_passed + g_failed);
+        return 1;
+    }
+
+    GLogInfo(u8"=== TestBufferLifecycleAdmission: %d 项全部通过 ===", g_passed);
+    return 0;
+}

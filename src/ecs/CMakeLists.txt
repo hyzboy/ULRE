@@ -669,6 +669,9 @@ add_ecs_test(TestBufferLifecycleRepair tests/TestBufferLifecycleRepair.cpp)
 # Buffer 本体用途证据门（C03）：录制/提交/多队列/隔离/覆盖与索引缺失的保守结论。
 add_ecs_test(TestBufferC03Evidence tests/TestBufferC03Evidence.cpp)
 
+# 退休受理准入/返回契约/域身份：受理后闭入、已受理的返回码、外域句柄与未绑定域。
+add_ecs_test(TestBufferLifecycleAdmission tests/TestBufferLifecycleAdmission.cpp)
+
 # 生命周期编译期栅栏：共享顶点池不可被业务层构造/销毁，借用入口仍可用。
 add_ecs_test(TestLifecycleCompileFence tests/TestLifecycleCompileFence.cpp)
 
@@ -2249,6 +2252,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestBufferC03Evidence
         PROPERTIES LABELS "ecs;resource_handle;buffer;c03" TIMEOUT 120)
+
+    # 退休受理准入/返回契约/域身份（纯 CPU）
+    add_test(
+        NAME TestBufferLifecycleAdmission
+        COMMAND TestBufferLifecycleAdmission
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestBufferLifecycleAdmission
+        PROPERTIES LABELS "ecs;resource_handle;buffer;admission" TIMEOUT 120)
     set_tests_properties(
         TestBufferHandleLifecycle
         PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 60)
