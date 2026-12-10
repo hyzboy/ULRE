@@ -622,6 +622,10 @@ add_ulre_unit_test(TestResourceUseEvidence tests/TestResourceUseEvidence.cpp)
 add_ulre_unit_test(TestUseEvidenceCore tests/TestUseEvidenceCore.cpp
                    LIBS ULRE.Vulkan.UseEvidenceCore)
 
+# 测试线程收尾语义（设备无关，快速回路）：等待自然结束 vs 请求停止必须可区分。
+# 只依赖 CMCore/Thread：钉住 StopThreadOrExit 不得截断有界一次任务。
+add_ulre_unit_test(TestThreadTeardown tests/TestThreadTeardown.cpp)
+
 # staging 阶段门禁（阶段 B05）：真实直读 IO + 阶段迁移纪律 + 泄漏归因。
 add_ecs_test(TestStagingHandoffContract tests/TestStagingHandoffContract.cpp)
 
@@ -2278,6 +2282,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestUseEvidenceCore
         PROPERTIES LABELS "ecs;resource_handle;buffer;fast" TIMEOUT 60)
+
+    # 测试线程收尾语义（设备无关快速回路）
+    add_test(
+        NAME TestThreadTeardown
+        COMMAND TestThreadTeardown
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestThreadTeardown
+        PROPERTIES LABELS "ecs;resource_handle;buffer;fast" TIMEOUT 120)
 
     # 关闭闸门（C03 关闭侧，纯 CPU）
     add_test(
