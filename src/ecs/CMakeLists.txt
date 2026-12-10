@@ -866,6 +866,10 @@ add_ecs_test(TestBufferRetireGPU tests/TestBufferRetireGPU.cpp)
 # 并清零基址行 / 有限水位回收后清零绘制参数行 / 无凭据被拒后可经派发簿补救）。
 add_ecs_test(TestGeometryRetireGPU tests/TestGeometryRetireGPU.cpp)
 
+# c01-real-upload：IO→上传→GPU 生产链的完成证据真机验收（Direct-to-Staging 真实 DMA /
+# 终态恰好一次 / 目标字节逐字节落位 / 提交失败与不可判定的一次性收敛与保守保活）。
+add_ecs_test(TestGeometryStagingUploadGPU tests/TestGeometryStagingUploadGPU.cpp)
+
 # rh11-gpu-pipeline：图形管线凭据 scoped 退休的真机验收（生产材质链建真 VkPipeline +
 # 真实在飞提交；fail-closed 负例、通道/管理器/帧三级泵、关闭期收敛、零泄漏）。
 add_ecs_test(TestPipelineRetireGPU tests/TestPipelineRetireGPU.cpp)
@@ -1590,6 +1594,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestGeometryRetireGPU
         PROPERTIES LABELS "ecs;render;gpu;geometry;retire" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    # c01-real-upload：Direct-to-Staging 完成证据真机用例（同样串行）
+    add_test(
+        NAME TestGeometryStagingUploadGPU
+        COMMAND TestGeometryStagingUploadGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestGeometryStagingUploadGPU
+        PROPERTIES LABELS "ecs;render;gpu;geometry;upload" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rh11-gpu-pipeline：图形管线凭据退休真机用例（同样串行）
     add_test(
