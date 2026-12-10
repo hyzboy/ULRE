@@ -35,6 +35,7 @@
 #include <hgl/core/ResourceUnloadAdmission.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/Smart.h>
+#include <hgl/sync/Mutex.h>
 
 namespace hgl::graph
 {
@@ -141,6 +142,67 @@ namespace hgl::graph
 
         ValueArray<Entry> entries;
 
+        /**
+         * 已受理身份的「闭入快照」，供依赖图探针在图的串行边界内读取。
+         *
+         * 探针运行在 `ResourceDependencyGraph::serial` 内，而 `entries` 只由拥有者
+         * 线程改动（含扩容/搬家）。让探针直接遍历 `entries` 等于让两个线程共享同一块
+         * 可变内存；这里改为只在受理/移除时同步维护一份独立快照：探针只碰
+         * `closing_refs`，与 `entries` 的生命周期解耦。
+         *
+         * 锁序：探针路径为 `graph.serial → closing_lock`；写路径只取 `closing_lock`
+         * （`TryClaimClosing` 在其之后单独取 `serial`），不存在反向嵌套。
+         * 快照容量耗尽时置 `closing_overflow`，探针对任何引用都答「已闭入」——
+         * 宁可拒绝新依赖，也不放过一个可能已受理的身份。
+         */
+        mutable hgl::Mutex      closing_lock;
+        ValueArray<ResourceRef> closing_refs;
+        bool                    closing_overflow = false;
+
+        static constexpr int kClosingRefLimit = 256;
+
+        void MarkClosingRef(const Handle handle) noexcept
+        {
+            hgl::MutexLock guard(&closing_lock);
+
+            const ResourceRef ref = ResourceRef::Of(handle);
+
+            for (int i = 0; i < closing_refs.GetCount(); ++i)
+                if (closing_refs[i] == ref)
+                    return;
+
+            if (closing_refs.GetCount() >= kClosingRefLimit)
+            {
+                closing_overflow = true;
+                return;
+            }
+
+            try
+            {
+                closing_refs.Add(ref);
+            }
+            catch (...)
+            {
+                closing_overflow = true;
+            }
+        }
+
+        void UnmarkClosingRef(const Handle handle) noexcept
+        {
+            hgl::MutexLock guard(&closing_lock);
+
+            const ResourceRef ref = ResourceRef::Of(handle);
+
+            for (int i = closing_refs.GetCount() - 1; i >= 0; --i)
+            {
+                if (closing_refs[i] == ref)
+                {
+                    closing_refs.Delete(i, 1);
+                    return;
+                }
+            }
+        }
+
         ResourceUnloadAdmission admission;
         SharedPtr<ResourceDependencyGraphCookie> lifetime;
 
@@ -171,6 +233,9 @@ namespace hgl::graph
 
         void RemoveAt(const int index) noexcept
         {
+            // 先摘闭入快照，再删记录：否则快照会留下一个已不存在的身份，
+            // 让该身份换代后的新记录永远被探针判为「已闭入」。
+            UnmarkClosingRef(entries[index].handle);
             entries.Delete(index, 1);
         }
 
@@ -192,8 +257,11 @@ namespace hgl::graph
          * 依赖图闭入探针：已受理（closing）的身份立刻拒绝新依赖边。
          *
          * 不用等图关闭票据分配成功 —— 票据可能因容量/权威不可用而失败，
-         * 那段窗口里「已受理」仍必须等同于「已闭入」。探针在图的串行化边界内
-         * 调用，必须无锁、无分配；本簿由拥有者线程写，符合该约束。
+         * 那段窗口里「已受理」仍必须等同于「已闭入」。
+         *
+         * 探针在图的串行边界内被调用，因此**不得**触碰 `entries`（它由拥有者线程
+         * 改动、会扩容搬家）；这里只读专门维护的 `closing_refs` 快照，并且除
+         * `closing_lock` 外不做任何等待，不分配内存。
          */
         static bool ProbeClosing(void *user, const ResourceRef ref) noexcept
         {
@@ -203,12 +271,14 @@ namespace hgl::graph
             if (!self || !ref.IsValid())
                 return false;
 
-            for (int i = 0; i < self->entries.GetCount(); ++i)
-            {
-                if (!self->entries[i].closing)
-                    continue;
+            hgl::MutexLock guard(&self->closing_lock);
 
-                if (ResourceRef::Of(self->entries[i].handle) == ref)
+            if (self->closing_overflow)
+                return true;
+
+            for (int i = 0; i < self->closing_refs.GetCount(); ++i)
+            {
+                if (self->closing_refs[i] == ref)
                     return true;
             }
 
@@ -388,6 +458,9 @@ namespace hgl::graph
             entry.closing = true;
             entry.user    = user;
 
+            // 闭入快照必须先于票据尝试落地：票据失败时新依赖者仍会被拒绝。
+            MarkClosingRef(handle);
+
             // 受理即闭入：票据能拿就在同一调用里拿；拿不到也已经有闭入探针兜底，
             // 新依赖者不会在这个窗口挂上来。
             TryClaimClosing(entry);
@@ -470,6 +543,7 @@ namespace hgl::graph
                     continue;
 
                 entries[i].closing = true;
+                MarkClosingRef(entries[i].handle);
                 TryClaimClosing(entries[i]);
                 ++marked;
             }
