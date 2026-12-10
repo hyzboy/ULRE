@@ -116,6 +116,8 @@
 
 ### 8.1 用途/收据判据（目标见 §4、§5）
 
+**状态：已修复（`62604732f`，红灯 `249498b2e`）。** 下文为修复前的偏差记录。
+
 - `src/Vulkan/VKResourceUseSet.cpp:732` `QueryUseEvidence()` 的
   `accepting_submits = resubmittable && !closing && ... && !pending_reservation.IsValid()`。
   已有**提交预留**时该值为假，索引会停止把「仍可重提交」计为 `Pending`，
@@ -132,12 +134,22 @@
 
 ### 8.2 关闭阶段闸门（目标见 §6 第 3 条）
 
+**状态：已修复（`c336031c4`，用例 `6d76384c2`）。** 三阶段失败改为直接 `Blocked`；
+录制/已录制普查移到设备判定之前；ECS `Context.cpp` 同步修复。
+仍未覆盖：设备阶段失败的注入用例（无设备环境无法构造），由
+`TestMultiWorldCloseGPU` 间接覆盖。
+
 `src/SceneGraph/render/GraphicsContext.cpp:1021-1037` 对
 `CloseResolveRecorded` / `CloseDrainSubmitted` / `CloseQuiesce` 的失败只输出日志，
 随后无条件重新 `SampleRetireVerdict()` 并可能置 `retire_open`。阶段失败没有被
 传播为终止条件，因此不能声称「失败即 Blocked」。
 
 ### 8.3 几何池保活（目标见 §6 第 5 条）
+
+**状态：已修复（`e030ec31c`）。** 保留项判据不再被 `ready_` 标志短路，
+保留项 > 0 时直接 `Blocked`；删除重复的无条件 `Release()`。
+仍未覆盖：保留项 > 0 时关闭的专门用例（需真实几何对象），由
+`TestGeometryRetireGPU` / `TestMultiWorldCloseGPU` 间接覆盖。
 
 - `GraphicsContext.cpp:1169-1173` 在 `Clear()` 后把
   `geometry_asset_registry_ready_` 置 false；`GraphicsContext.cpp:1249-1251`
@@ -150,6 +162,9 @@
 
 ### 8.4 凭据簿交接（目标见 §6 第 4 条）
 
+**状态：已修复（`2ccc771ff` 关闭阻塞、`4f3f8aacd` 返回语义，红灯 `9dd203491`）。**
+残留请求不再整体 `Clear()`；`RejectedStale` 只表示身份已死。
+
 - `GraphicsContext.cpp:1322-1333` 对残留请求只 `GLogError` 后
   `credential_retire_book_.Clear()`，仍是整体清空。
 - `GraphicsContext.cpp:163-175`（及 VAB/DeviceBuffer 同构分支）把
@@ -158,6 +173,13 @@
   `RejectedStale`，该等价关系不成立。
 
 ### 8.5 索引寿命与 TOCTOU（原 G8，撤回「已关闭」）
+
+**状态：部分修复（`5289d89d0` 重绑定/Forget，`3847214be` 探针快照）。**
+已闭合：重绑定必须摘旧索引、`Forget` 不得回收仍被持有的身份、探针不再与
+`entries` 共享可变内存。
+**仍开放**：查询快照只保证「对象寿命」，不保证「快照取出后不再产生新用途」；
+快照与登记/退休之间仍无统一闭入边界。该项需要把「登记用途」与「受理退休」
+纳入同一序列化点，属于 `p3-fix-index` 的剩余部分，未完成。
 
 - 查询引用只保证快照集合在查询期间不被析构，**不保证**快照取出后不再产生
   新用途；登记、退休、查询之间没有统一闭入边界。
@@ -172,6 +194,9 @@
 
 ### 8.6 兼容入口（目标见 §5、§6）
 
+**状态：已修复（`59f7bdb5a`，红灯 `5ebc9c245`）。** 旧入口与带凭据兼容路径
+在 `Pending`/`Unknown`/无索引/身份不可解析时一律 fail-closed。
+
 - `BufferManager.cpp:400-433` `LegacyRelease()` 对索引只拒绝 `Unknown`，
   `Pending` 仍可经静默放行。
 - `BufferManager.cpp:560-599` 带凭据兼容路径在索引缺失、`InspectPayload` 非
@@ -179,6 +204,11 @@
   `RetireDetailed`。
 
 ### 8.7 闭入探针的线程前提
+
+**状态：已修复（`3847214be`，用例 `84608fb7a`）。** 探针改读独立闭入快照，
+锁序 `graph.serial → closing_lock`，写路径不持 `closing_lock` 取 `serial`；
+快照上限溢出时 fail-closed。注意：并发用例只验证受理后的最终结论，
+「不存在数据竞争」由独立同步边界证明，而非压测通过。
 
 `BufferLifecycleBook::ProbeClosing()`（`inc/hgl/graph/core/BufferLifecycleBook.h`）
 读取 `entries` 时不做同步，依赖「由拥有者线程写」的未验证前提；而
@@ -188,10 +218,13 @@
 
 ### 8.8 生产 C03（G9）
 
-生产侧无 `DeclareFullUseCoverage` 调用；几何绘制仍把 IBO/VAB 设备地址直接写入
-绘制参数（`src/SceneGraph/geo/VKGeometry.cpp:903-929`）。见第 10 节。
+**状态：未完成（阻塞）。** 见第 10 节的审计结果与最小可行顺序。
 
 ### 8.9 测试与流程欠账
+
+**状态：已处理可处理部分。** 新增用例覆盖 8.1–8.7 的确定性缺陷；并发缺陷按
+「可控交错优先、无法复现如实记录」处理。仍有：设备阶段失败注入、几何保留项
+关闭、快照后新用途 TOCTOU 三类缺专门用例。
 
 - 本轮测试对 `BufferOwner` 载荷使用 `new`/`delete`，与生产同一所有权交接
   （`inc/hgl/vk/VKDevice.h:292`、`ShaderProgramManager.cpp:706` 等）一致；
@@ -221,42 +254,72 @@
 | 提交绑定 | `DeviceQueue::SubmitDetailed` → `UseSetSubmitGroup` | 驱动后按真实三态 Commit/Cancel/Unknown |
 | 完成回报 | `ResourceUseSet::ReportCompletion` | 未知/迟到回报不得释放用途 |
 
-## 10. 生产用途接线现状（未完成，不是「保守的正确行为」）
+## 10. 生产用途接线现状（审计结果 2026-12-10）
 
-已登记用途的路径：
+### 已登记的路径（有生产调用点，另有 GPU 用例）
 
-- Buffer 拷贝上传：源 `Read` + 目标 `Write`（含依赖边），`GpuUploadQueue`。
-- compute / cull / 间接绘制：`RecordComputeUse` / `RecordIndirectDrawUse` 句柄入口。
-- 影子与渲染附件：`RecordShadowAttachmentUse`（纹理身份）。
+| 用途 | 入口 | 用例 |
+|---|---|---|
+| 上传拷贝（源 Read + 目标 Write，带依赖） | `GpuUploadQueue.cpp:1360/1373` `RecordResourceUse` / `WithDeps` | `TestBufferUploadUsesGPU` |
+| compute / cull（17 处句柄入口） | `GPUCullSystem.cpp:1281/2434-2455`、`ClusterCutProbe.cpp`、`ClusterWorkItemGen.cpp` → `RecordComputeUse` | `TestComputeUsesGPU` |
+| 间接绘制（ICB Read） | `PipelineMaterialRenderer.cpp:230` → `RecordIndirectDrawUse` | `TestMainDrawUsesGPU` |
+| 影子/渲染附件（纹理身份） | `ShadowPassUse.cpp` → `RecordShadowAttachmentUse` | `TestShadowUsesGPU`、`TestOffscreenUsesGPU` |
 
-**未登记**的路径（因此**不得**声明覆盖完整）：
+### 未登记的路径（因此**不得**声明覆盖完整）
 
-- 几何绘制使用的 IBO/VAB：当前由 `Geometry` 把 `VkBuffer` 设备地址写入绘制参数
-  （`src/SceneGraph/geo/VKGeometry.cpp`），没有命令单元级用途登记。
-- 仅持原生 `VkBuffer`/设备地址、无法映射本体身份的声明。
-- 回读、其他绕过 `RecordResourceUse*` 的辅助命令缓冲。
+1. **几何绘制使用的 IBO/VAB。** 绘制参数行由 `VKGeometry.cpp:903-929` 直接把
+   `VkBuffer` 设备地址写进 `MeshDrawParams`，着色器按 BDA 内联寻址；该命令单元
+   的用途集合里没有这两个缓冲。指令发出点（`PipelineMaterialRenderer`）只看到
+   批次与 ICB，看不到批次触及的几何句柄。
+2. **IBO 已有可证明的映射**：`Geometry::GetIBOHandle()` 存在
+   （`VKGeometry.cpp:773`，`GeometryDataBuffer.h:37`）。
+3. **VAB 没有可用的本体身份映射**：`VertexDataManager` 只保存 `VAB** vab`
+   （`VertexDataManager.h:58`），而 `BufferManager::CreateVAB` 在登记后只返回
+   `VAB*`（`BufferManager.cpp:13-35`），句柄没有回传给分配器。因此写地址的
+   位置拿不到 VAB 的 `BufferHandle`，无法按本体身份登记用途。
+4. 线条、文本同样走「把地址写进行」的路径（`SimpleLineRenderPipeline.cpp:676-687`、
+   `LineRenderPipeline.cpp:732-742`、`TextRenderPipeline.cpp:1000-1007`），
+   它们的缓冲由其自身管线持有，同样没有把句柄带到命令单元。
+5. 回读与其他绕过 `RecordResourceUse*` 的辅助命令缓冲未逐一接线。
 
-结论：生产上目前没有任何 Buffer 满足「覆盖完整」，带凭据的免静默退休不可达；
-退休实际上只在设备静默点发生。这是**功能未完成**，不能当作设计上可接受的
-保守行为，也不构成 C03 闭环。按已批准范围，接线属于本次工作（任务
-`p3-audit-wiring` → `p3-test-production` → `p3-fix-wiring`），不得改称独立专项。
+### 结论与后续
+
+生产上目前没有任何 Buffer 满足「覆盖完整」，带凭据的免静默退休不可达；退休
+实际上只在设备静默点发生。这是**功能未完成**，不是可接受的设计取舍。
+
+要闭合这一项，最小可行顺序是：
+
+1. 让 VAB 的所有权句柄回传到分配侧（`VertexDataManager` 增加与 `vab[]` 同序的
+   `BufferHandle` 列），或让 `BufferManager::CreateVAB` 返回句柄；
+2. 在几何绘制指令的发出点建立「本批次 → 几何 → IBO/VAB 句柄」的可证明映射；
+3. 在发出 `vkCmdDraw*` 前逐句柄 `RecordResourceUse(Read)`，失败即拒绝绘制；
+4. 只有当某类资源的**全部**使用路径都接线后，才成对
+   `DeclareFullUseCoverage`/`Forget`；
+5. 用真实 GPU 用例证明一条路径可以免静默退休（`p3-test-production`）。
+
+本会话未完成 1–5：1 需要改动顶点分配器的所有权交接，2 需要改动绘制批次的
+几何可见性，均超出可在无视觉回归验证下安全落地的范围。因此
+`p3-test-production` 与 `p3-fix-wiring` 记为**阻塞**，不得计入完成，
+也不得为了让门禁变绿而提前声明覆盖。
 
 ## 11. 开放项汇总（唯一可作为结论的清单）
 
-| # | 开放项 | 对应任务 |
-|---|---|---|
-| 1 | 用途/收据判据（8.1） | `p3-test-use` → `p3-fix-use` |
-| 2 | 索引覆盖与寿命/TOCTOU（8.5） | `p3-test-index` → `p3-fix-index` |
-| 3 | 统一闭入与探针线程前提（8.7） | `p3-test-admission` → `p3-fix-admission` |
-| 4 | 兼容入口与返回语义（8.6） | `p3-test-admission` → `p3-fix-legacy` |
-| 5 | 关闭阶段闸门（8.2） | `p3-test-close` → `p3-fix-close` |
-| 6 | 凭据簿交接（8.4） | `p3-test-credential` → `p3-fix-credential` |
-| 7 | 几何池保活（8.3） | `p3-test-geometry` → `p3-fix-geometry` |
-| 8 | 生产接线与覆盖声明（8.8 与第 10 节） | `p3-audit-wiring` → `p3-test-production` → `p3-fix-wiring` |
-| 9 | 测试与流程欠账（8.9） | 随各测试任务修正 |
-| 10 | 共享设备其他上下文继续提交未覆盖 | `p3-test-close` |
+| # | 项 | 状态 | 证据 / 提交 |
+|---|---|---|---|
+| 1 | 用途/收据判据（8.1） | 已修复 | `62604732f`；红灯 `249498b2e` |
+| 2 | 重绑定与 `Forget` 回收（8.5） | 已修复 | `5289d89d0`；红灯 `493546fc5` |
+| 3 | 闭入探针同步边界（8.7） | 已修复 | `3847214be`；用例 `84608fb7a` |
+| 4 | 兼容入口与返回语义（8.6） | 已修复 | `59f7bdb5a`；红灯 `5ebc9c245` |
+| 5 | 关闭阶段闸门（8.2） | 已修复 | `c336031c4`；用例 `6d76384c2` |
+| 6 | 凭据簿交接（8.4） | 已修复 | `2ccc771ff`、`4f3f8aacd`；红灯 `9dd203491` |
+| 7 | 几何池保活（8.3） | 已修复 | `e030ec31c` |
+| 8 | 索引快照后新用途的 TOCTOU（8.5） | **开放** | 需与登记共享同一序列化点 |
+| 9 | 生产用途接线与覆盖声明（第 10 节） | **阻塞** | 见第 10 节最小可行顺序 |
+| 10 | 共享设备其他上下文继续提交未覆盖 | **开放** | 缺真实设备并发用例 |
+| 11 | 设备阶段失败注入 / 几何保留项关闭用例 | **开放** | 无设备环境无法构造，GPU 套件仅间接覆盖 |
 
-「未闭合」不等于「已发生故障」。本表只声明证据不足，不宣称已观察到具体崩溃。
+「未闭合」不等于「已发生故障」。本表只声明证据充分性，不宣称已观察到具体崩溃；
+第 8/9 项不得因门禁变绿而改成闭合。
 
 Windows 并行构建曾出现 `ULRE.Vulkan.lib` 损坏；改用 `/m:1` 只是规避，根因未归因，
 不作为任何结论的依据。
