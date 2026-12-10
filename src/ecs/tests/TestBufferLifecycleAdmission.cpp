@@ -16,6 +16,7 @@
 #include <hgl/vk/DeferredRetirementQueue.h>
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/vk/ResourceUseIndex.h>
+#include <hgl/vk/VKResourceUseSet.h>
 #include <hgl/graph/core/BufferLifecycleBook.h>
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/module/BufferManager.h>
@@ -140,6 +141,32 @@ namespace
         BufferHandle Register(BufferOwner *payload)
         {
             return BufferManagerTestAccess::RegisterManaged(manager, payload);
+        }
+    };
+
+    /// 一条已录制（尚未提交）的命令单元，登记了该缓冲的本体用途。
+    struct AdmRecordedUse
+    {
+        ResourceUseSet set;
+        CommandOwner   owner{};
+
+        bool Begin(const BufferOwner *payload, const uint64 owner_id, ResourceUseIndex *index)
+        {
+            owner.id         = owner_id;
+            owner.generation = 1;
+
+            if (!set.Open(owner, 8u, true, "adm-test"))
+                return false;
+
+            set.BindUseIndex(index);
+
+            if (!set.BeginRecording().Ok())
+                return false;
+
+            ResourceLease lease;
+            lease.Clear();
+
+            return set.AddUse(payload->GetResourceIdentity(), ResourceUsage::Read, lease).Ok();
         }
     };
 
@@ -347,6 +374,99 @@ namespace
         Check(f.slots.IsAlive(dependent) && dependent_destroyed == 0,
               "A6 未受影响的依赖者不得被连带销毁");
     }
+
+    // ── A7：旧路径不得在仍有登记用途时静默退休 ─────────────────────────────
+        //
+        // LegacyRelease 过去只拒绝索引 Unknown，Pending（仍被命令单元持有）会被
+        // 静默放行，等于用设备空闲覆盖了 CPU 侧用途证据。
+        void TestLegacyPathRejectsLiveUses()
+        {
+            AdmFixture f;
+
+            if (!Check(f.Init(), "A7 夹具必须初始化成功"))
+                return;
+
+            int destroyed = 0;
+            AdmFakeBuffer *const payload = new AdmFakeBuffer(&destroyed);
+            const BufferHandle handle = CommitBufferRegistration(f.slots, payload);
+
+            Check(handle.IsValid(), "A7 旧路径登记必须成功");
+            Check(f.index.DeclareFullCoverage(payload->GetResourceIdentity()),
+                  "A7 覆盖声明必须成功");
+
+            AdmRecordedUse use;
+            Check(use.Begin(payload, 7001u, &f.index), "A7 用途必须登记成功");
+
+            f.manager->SetQuiesceProvenForTesting(true);
+
+            Check(f.manager->ReleaseIBO(handle) != BufferReleaseStatus::Released,
+                  "A7 旧路径不得在仍有登记用途时静默退休");
+            Check(f.slots.IsAlive(handle) && destroyed == 0,
+                  "A7 仍有用途时必须保留身份与载荷");
+        }
+
+        // ── A8：没有用途索引不得被当成「没有用途」 ─────────────────────────────
+        void TestLegacyPathWithoutIndexIsClosed()
+        {
+            AdmFixture f;
+
+            if (!Check(f.Init(), "A8 夹具必须初始化成功"))
+                return;
+
+            f.manager->SetBufferUseIndexForTesting(nullptr);
+
+            int destroyed = 0;
+            AdmFakeBuffer *const payload = new AdmFakeBuffer(&destroyed);
+            const BufferHandle handle = CommitBufferRegistration(f.slots, payload);
+
+            Check(handle.IsValid(), "A8 旧路径登记必须成功");
+
+            f.manager->SetQuiesceProvenForTesting(true);
+
+            Check(f.manager->ReleaseIBO(handle) != BufferReleaseStatus::Released,
+                  "A8 无用途索引时旧路径不得退休（无法证明无用途）");
+            Check(f.slots.IsAlive(handle) && destroyed == 0,
+                  "A8 无用途索引时必须保留身份与载荷");
+
+            Check(f.manager->RetireIBO(handle, MakeToken(1u, 1u), "a8-no-index") !=
+                      BufferRetireRing::RetireResult::Retired,
+                  "A8 无用途索引时带凭据路径不得退休");
+            Check(f.slots.IsAlive(handle) && destroyed == 0,
+                  "A8 带凭据路径无证据时必须保留载荷");
+        }
+
+        // ── A9：受理退休后不得再发行新份额 ────────────────────────────────────
+        void TestAcceptRejectsNewShares()
+        {
+            AdmFixture f;
+
+            if (!Check(f.Init(), "A9 夹具必须初始化成功"))
+                return;
+
+            int destroyed = 0;
+            AdmFakeBuffer *const payload = new AdmFakeBuffer(&destroyed);
+            const BufferHandle handle = f.Register(payload);
+
+            ResourceHolderShare<BufferTag> first;
+            Check(f.manager->AcquireBufferShare(handle, first), "A9 初始份额必须可取得");
+
+            Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Accepted,
+                  "A9 释放必须被受理");
+            Check(f.book.IsRetireRequested(handle), "A9 受理状态必须保留");
+
+            ResourceHolderShare<BufferTag> extra;
+            Check(!f.manager->AcquireBufferShare(handle, extra),
+                  "A9 受理后不得再发行新份额");
+            Check(f.slots.IsAlive(handle) && destroyed == 0,
+                  "A9 拒绝新份额不得影响身份与载荷");
+
+            first.Release();
+            f.manager->SetQuiesceProvenForTesting(true);
+            f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+            Check(!f.slots.IsAlive(handle) && destroyed == 1,
+                  "A9 份额归还后必须恰好销毁一次");
+    }
 }
 
 int main()
@@ -359,6 +479,9 @@ int main()
     TestLegacyPathHonoursDependencies();
     TestUnboundDomainCloseReason();
     TestAcceptClosesAdmissionWithoutTicket();
+    TestLegacyPathRejectsLiveUses();
+    TestLegacyPathWithoutIndexIsClosed();
+    TestAcceptRejectsNewShares();
 
     if (g_failed != 0)
     {
