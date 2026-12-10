@@ -540,6 +540,36 @@ RetireDetailed / RetireQuiesced
 - 设备侧：`VulkanDevAttr::CloseVkObjects` 在拆除前读取在飞计数，非零只记录契约
   违反、不阻塞关闭（§5：关闭/析构不作安全机制）。真正的析构门禁由需要并发查询
   的索引所有者显式调用 `CloseQueryAdmissionAndWait`。
+
+### 12.5.1 索引外部寿命协议（p9-index-design，待实现）
+
+内部在飞计数只覆盖「已经进入 `Query` 的调用者」。仍有两类访问它无法保护：
+
+1. 已取得 `ResourceUseIndex*`、尚未调用 `Query` 的线程；
+2. 关闭开始后才走到取指针的调用者。
+
+因此**索引寿命不能只靠索引自身计数**，必须由所有者把「取指针」与「准入」合并
+成一步。设计与顺序固定为：
+
+- **所有者**：`VulkanDevAttr`（与设备同寿命）。索引只由它创建、只由它销毁。
+- **唯一取用入口**：`VulkanDevice::AcquireUseIndex()` 返回 RAII
+  `UseIndexLease`；在设备级 `query_gate`（Mutex）内完成
+  「若 closing 则返回空；否则 ++in_flight 并交出指针」。调用方**不得**再直接
+  持有裸 `ResourceUseIndex*` 跨调用使用。
+- **关闭顺序**：`CloseVkObjects` → `ShutdownUseIndexQueries(timeout)`：
+  1. 取 `query_gate`，置 `closing=true`（此后 `AcquireUseIndex` 一律返回空）；
+  2. 在不持 `query_gate` 的情况下等待 `in_flight` 归零，超时/失败返回
+     `false` 并保留索引不销毁，由关闭路径记录为契约违反；
+  3. 只有第 2 步成功才允许 `delete use_index`；否则泄漏索引对象而不是悬垂访问。
+- **失败语义**：关闭超时时设备关闭仍可继续，但索引对象不得释放；调用方必须
+  记录「仍有查询未退出」。这比「先删后报错」安全，且不把关闭变成等待机制。
+- **与集合的关系不变**：`BindUseIndex` 的迁移只在拥有者约定下串行执行；
+  允许切换时按 §12.5 的顺序（新索引登记 → 释放集合锁 → 旧索引摘除并排空）。
+- **禁止**：把 `CloseQueryAdmissionAndWait` 当成「返回即可安全析构」的充分条件；
+  它只证明已进入计数的查询退出，不证明没有调用者正持有指针。必须先封入口。
+
+实现与行为验证见 `p9-index-test` / `p9-index-fix`；在此之前，设备关闭仍只记录
+在飞计数，不得宣称索引寿命已闭环。
 - 测试同步点补充：`ResourceUseSet::SetPreRegisterBarrierForTesting` 停在
   「用途已合并、索引尚未登记」，用于钉住「早期闭入检查通过后才受理退休 + 容量
   耗尽」的交错（U5）；回调持 `state_lock`，只允许操作索引。
