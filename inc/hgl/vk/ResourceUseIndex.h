@@ -188,6 +188,10 @@ namespace hgl::graph
         mutable void *query_tail_barrier_user      = nullptr;
         int capacity_limit = kDefaultCapacity;
 
+        /// 测试注入：在登记路径的 try 块内抛出，走与真实分配失败相同的 catch 分支。
+        /// 生产恒为 false；不得用容量上限冒充分配失败（两者是不同分支）。
+        bool inject_allocation_failure = false;
+
         mutable hgl::Mutex lock;
         mutable Stats      stats;
 
@@ -323,5 +327,17 @@ namespace hgl::graph
          * 析构；超时返回 false 时必须保留索引，不得 delete。
          */
         bool CloseQueryAdmissionAndWait(double timeout_sec) noexcept;
+
+        /**
+         * 测试注入：让下一次 `Register` 在分配路径上走失败分支。
+         *
+         * 容量耗尽在 `Register` 里是**另一个**分支（先判 `capacity_limit`），
+         * 用容量用例无法证明异常路径的回滚与保守标记。生产不得开启。
+         */
+        void SetAllocationFailureForTesting(const bool on) noexcept
+        {
+            hgl::MutexLock guard(&lock);
+            inject_allocation_failure = on;
+        }
     };//class ResourceUseIndex
 }//namespace hgl::graph

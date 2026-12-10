@@ -254,6 +254,10 @@ namespace hgl::graph
 
         try
         {
+            // 测试注入：与真实分配失败走同一 catch 分支（容量耗尽不经过这里）。
+            if (inject_allocation_failure)
+                throw 0;
+
             entries.Reserve(entries.GetCount() + 1);
         }
         catch (...)

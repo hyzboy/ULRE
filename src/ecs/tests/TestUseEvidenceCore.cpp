@@ -293,10 +293,46 @@ int main()
             use.set.SetPreRegisterBarrierForTesting(nullptr, nullptr);
         }
     }
+
+    // ── A6：登记分配失败（异常分支）必须把身份标为不可证明 ──────────────────
+    //
+    // 容量耗尽与分配失败在 Register 里是**两个不同分支**：前者先判 capacity_limit，
+    // 后者在 Reserve/Add 抛异常。用容量用例无法证明异常路径的标记。
+    //
+    // 契约（VKResourceUseSet.cpp:453-478）：容量/分配失败**不让命令失败**，而是把
+    // 该身份记为漏账 ⇒ 退休侧永远 Unknown ⇒ 资源保留。因此本用例断言的是「标记
+    // 生效且不留下索引项」，不是「拒绝本次用途」。
+    {
+        ResourceUseIndex index(8);
+        UseSet use;
+
+        Check(use.Open(&index, 9601u), "A6 集合必须打开");
+
+        index.SetAllocationFailureForTesting(true);
+
+        const ResourceIdentity key = MakeKey(21);
+
+        ResourceLease lease;
+        const FrameDiag diag = use.set.AddUse(key, ResourceUsage::Read, lease);
+
+        Check(diag.Ok(), "A6 分配失败不得让已录制的命令失败（靠漏账标记保守化）");
+        Check(lease.IsValid(), "A6 命令用途仍须交付租约");
+        Check(index.EntryCount() == 0u, "A6 分配失败不得留下索引项");
+
+        UseIndexReport report;
+        Check(index.Query(key, report) == UseIndexVerdict::Unknown,
+              "A6 分配失败必须把该身份标为不可证明（不能被当成 Empty）");
+
+        index.SetAllocationFailureForTesting(false);
+
+        ResourceLease retry_lease;
+        Check(use.set.AddUse(key, ResourceUsage::Read, retry_lease).Ok(),
+              "A6 恢复分配后同一身份必须可以重新登记");
+    }
+
     if (g_failed != 0)
     {
-        GLogError(u8"=== TestUseEvidenceCore: %d 项失败 / %d 项检查 ===",
-                  g_failed, g_passed + g_failed);
+        GLogError(u8"=== TestUseEvidenceCore: %d 项失败 / %d 项检查 ===",                  g_failed, g_passed + g_failed);
         return 1;
     }
 
