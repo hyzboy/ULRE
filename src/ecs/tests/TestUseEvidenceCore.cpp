@@ -431,6 +431,137 @@ int main()
         }
     }
 
+    // ── I1：访问租约覆盖「已取指针、未进入查询」的窗口 ──────────────────────
+    //
+    // 内部在飞计数只覆盖已经进入 Query 的调用者；持有租约但尚未查询的线程
+    // 也必须挡住析构。关闭先封新租约，再等租约与在飞查询归零。
+    {
+        ResourceUseIndex index(8);
+        ResourceUseIndexAccess access(&index);
+
+        Check(access.IsValid(), "I1 准入开放时必须交付访问租约");
+        Check(index.AccessCount() == 1u, "I1 租约必须计入访问计数");
+
+        const double t0 = GetTimeSec();
+        Check(!index.CloseQueryAdmissionAndWait(0.05), "I1 持有租约时关闭必须失败");
+        const double elapsed = GetTimeSec() - t0;
+
+        Check(elapsed >= 0.03, "I1 关闭必须真的等待租约（不得立即返回失败）");
+        Check(elapsed < 0.5, "I1 关闭必须按单次总预算返回（不得每轮重置超时）");
+
+        access.Reset();
+        Check(index.AccessCount() == 0u, "I1 释放租约后访问计数必须归零");
+        Check(index.CloseQueryAdmissionAndWait(0.5), "I1 排空后幂等重试必须成功");
+    }
+
+    // ── I2：非正超时只做一次非阻塞检查 ─────────────────────────────────────
+    {
+        ResourceUseIndex index(8);
+        ResourceUseIndexAccess access(&index);
+
+        const double t0 = GetTimeSec();
+        Check(!index.CloseQueryAdmissionAndWait(0.0), "I2 未排空时零超时必须返回 false");
+        Check(GetTimeSec() - t0 < 0.2, "I2 零超时不得退化为阻塞等待");
+
+        access.Reset();
+        Check(index.CloseQueryAdmissionAndWait(-1.0), "I2 已排空时负超时必须立即成功");
+    }
+
+    // ── I3：关闭后新租约必须为空，新查询保守 Unknown ──────────────────────
+    {
+        ResourceUseIndex index(8);
+
+        Check(index.CloseQueryAdmissionAndWait(0.1), "I3 空索引关闭必须成功");
+
+        ResourceUseIndexAccess denied(&index);
+        Check(!denied.IsValid(), "I3 关闭后新租约必须返回空");
+
+        UseIndexReport report;
+        Check(index.Query(MakeKey(31), report) == UseIndexVerdict::Unknown,
+              "I3 关闭后新查询必须保守返回 Unknown");
+    }
+
+    // ── I4：关闭等待在飞查询，查询退出后重试成功 ────────────────────────────
+    {
+        ResourceUseIndex index(8);
+        UseSet use;
+
+        Check(use.Open(&index, 9801u), "I4 集合必须打开");
+
+        const ResourceIdentity key = MakeKey(32);
+        ResourceLease lease;
+        Check(use.set.AddUse(key, ResourceUsage::Read, lease).Ok(), "I4 用途必须登记");
+
+        struct QueryPark
+        {
+            hgl::atom_bool parked{false};
+            hgl::atom_bool release{false};
+            UseIndexVerdict verdict = UseIndexVerdict::Unknown;
+
+            static void Barrier(void *user) noexcept
+            {
+                QueryPark *const self = static_cast<QueryPark *>(user);
+                self->parked = true;
+
+                while (!self->release.load())
+                    hgl::SleepSecond(0.002);
+            }
+        };
+
+        QueryPark park;
+
+        struct QueryThread : public hgl::Thread
+        {
+            ResourceUseIndex *index = nullptr;
+            ResourceIdentity key;
+            QueryPark *park = nullptr;
+            UseIndexVerdict verdict = UseIndexVerdict::Unknown;
+
+            bool Execute() override
+            {
+                UseIndexReport report;
+                verdict = index->Query(key, report);
+                return false;
+            }
+        };
+
+        index.SetQueryBarrierForTesting(&QueryPark::Barrier, &park);
+
+        QueryThread query;
+        query.index = &index;
+        query.key   = key;
+        query.park  = &park;
+
+        if (!Check(query.Start(), "I4 查询线程必须启动"))
+        {
+        }
+        else
+        {
+            const double parked_deadline = GetTimeSec() + 10.0;
+
+            while (!park.parked.load() && GetTimeSec() < parked_deadline)
+                hgl::SleepSecond(0.002);
+
+            Check(park.parked.load(), "I4 查询必须停在同步点");
+
+            const double t0 = GetTimeSec();
+            Check(!index.CloseQueryAdmissionAndWait(0.05),
+                  "I4 有在飞查询时关闭必须失败");
+            const double elapsed = GetTimeSec() - t0;
+
+            Check(elapsed >= 0.03, "I4 关闭必须等待在飞查询");
+            Check(elapsed < 0.5, "I4 关闭必须按单次总预算返回");
+
+            park.release = true;
+            WaitThreadOrExit(query, "I4 查询线程收尾");
+
+            Check(index.CloseQueryAdmissionAndWait(0.5),
+                  "I4 在飞查询退出后幂等重试必须成功");
+        }
+
+        index.SetQueryBarrierForTesting(nullptr, nullptr);
+    }
+
     if (g_failed != 0)
     {
         GLogError(u8"=== TestUseEvidenceCore: %d 项失败 / %d 项检查 ===",                  g_failed, g_passed + g_failed);
