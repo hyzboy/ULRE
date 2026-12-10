@@ -175,24 +175,27 @@
 ### 8.5 索引寿命与 TOCTOU（原 G8，撤回「已关闭」）
 
 **状态：部分修复（`5289d89d0` 重绑定/Forget，`3847214be` 探针快照，
-`16c918034` 闭入线性化点）。**
+`16c918034` 闭入线性化点，`abce0bb66` 引用回收）。**
 
 已闭合：
 
 - 受理退休后以 `ResourceUseIndex::CloseIdentity` 在索引锁内关闭新用途准入，
   与 `Register` 共用同一把锁 ⇒ `Query` 的结论不再被新快照后的用途推翻；
   此后到达的用途被拒绝并回滚，或（若先于关闭登记）在 `Query` 中可见。
-- 闭入表随 `Forget` 回收，不会累积到上限后全量拒绝。
+  关闭因容量不足未记录时 `CloseIdentity` 返回 false，只有该身份保持等待，
+  不再出现「一次容量不足让全索引永久拒绝」（`4f1af6c63`，用例 C20）。
+- 闭入表随 `Forget` 回收；`Register`/`IsIdentityClosed` 只看逐身份条目。
 - 探针不再与 `entries` 共享可变内存。
+- `set_refs` 零引用条目在查询结束时回收（`abce0bb66`，用例 C23）。
+- `ResourceUseSet` 析构**已经**先摘 `use_index` 再 `DetachSetAndWait`，且在锁外
+  等待（`VKResourceUseSet.cpp:109-137`），因此「析构前解绑」不再是缺口。
 
 **仍开放**：
 
-- 查询快照只保证「对象寿命」，不保证「快照取出后旧索引不再被解引用」；
-  `BindUseIndex` 的两阶段握手尚未实现（见 §12.5）。
-- `DetachSetAndWait()` 仍在集合析构内调用，需要证明「对象析构已开始后仍有查询
-  进入成员函数」这一窗口不存在（`src/Vulkan/ResourceUseIndex.cpp`、
-  `src/Vulkan/VKResourceUseSet.cpp:134-137`）。
-- `set_refs` 归零项不回收，长时间运行会持续增长。
+- 查询快照只保证「对象寿命」，不保证「快照取出后**旧索引**不再被解引用」。
+  `BindUseIndex` 切换时对旧索引只调 `UnregisterSet`，不等待旧索引里已有的
+  `set_refs`；若旧索引先析构，在飞查询的 `DropSetRef` 会写已释放对象。
+  需要旧索引寿命握手（`p5-test-index-old-lifetime` / `p5-fix-index-old-lifetime`）。
 
 ### 8.6 兼容入口（目标见 §5、§6）
 
@@ -279,17 +282,25 @@
 1. **几何绘制使用的 IBO/VAB。** 绘制参数行由 `VKGeometry.cpp:903-929` 直接把
    `VkBuffer` 设备地址写进 `MeshDrawParams`，着色器按 BDA 内联寻址；该命令单元
    的用途集合里没有这两个缓冲。指令发出点（`PipelineMaterialRenderer`）只看到
-   批次与 ICB，看不到批次触及的几何句柄。
-2. **IBO 已有可证明的映射**：`Geometry::GetIBOHandle()` 存在
-   （`VKGeometry.cpp:773`，`GeometryDataBuffer.h:37`）。
-3. **VAB 没有可用的本体身份映射**：`VertexDataManager` 只保存 `VAB** vab`
-   （`VertexDataManager.h:58`），而 `BufferManager::CreateVAB` 在登记后只返回
-   `VAB*`（`BufferManager.cpp:13-35`），句柄没有回传给分配器。因此写地址的
-   位置拿不到 VAB 的 `BufferHandle`，无法按本体身份登记用途。
-4. 线条、文本同样走「把地址写进行」的路径（`SimpleLineRenderPipeline.cpp:676-687`、
-   `LineRenderPipeline.cpp:732-742`、`TextRenderPipeline.cpp:1000-1007`），
-   它们的缓冲由其自身管线持有，同样没有把句柄带到命令单元。
-5. 回读与其他绕过 `RecordResourceUse*` 的辅助命令缓冲未逐一接线。
+   批次与 ICB，看不到批次触及的几何句柄。**处理方式（第六轮确认）：装配期 CPU
+   权益**，`ibo_share` 已有，VAB 份额已在 `776660338` 补齐；GPU-driven 路径
+   无法逐命令枚举，不假装登记。
+2. **IBO 有可证明的映射**：`Geometry::GetIBOHandle()`（`VKGeometry.cpp:773`）。
+3. **VAB 有本体身份**：VAB 经 `BindHandle` 自带 `GetHandle()`/`GetObjectHandle()`
+   （审计文档 §1），第三轮「VAB 没有身份映射」的断言不成立。
+4. **线条几何走 device 直连，不是 VDM。**（第六轮更正）
+   `LineBufferCommon.cpp:75` 调 `CreateGeometry(dev, ...)` 未传缓冲区管理器，
+   `GeometryCreater.cpp:426-428` 因此选 `CreateGeometryData(device, ...)` →
+   `GeometryDataPrivateBuffer`；VAB/IBO 由 `device->Create*` 创建，**没有**
+   `BufferHandle`，既不能登记用途也拿不到份额。顺序必须是「先迁到
+   `CreateGeometryData(bm, ...)`，再登记」。
+5. **文本不消费 VAB。**（第六轮更正）`TextRenderPipeline.cpp:995-1008` 把
+   `addr_position/uv/ntb/color/luminance/transform_id/size/index` 全部写成
+   `GetNullRowAddress()`，字符数据走 b14/15/16。文本真正的自有缓冲
+   （`char_info_buffer`、`char_style_buffer`、`char_instance_buffer`、
+   `mesh_draw_params`、`material_instance_addresses_buffer`）由
+   `device->CreateSSBO` 直接创建，**没有托管身份**；需迁移或显式标为未覆盖。
+6. 回读与其他绕过 `RecordResourceUse*` 的辅助命令缓冲未逐一接线。
 
 ### 结论与后续
 
@@ -309,10 +320,14 @@
 本会话未完成 1–5：1 需要改动顶点分配器的所有权交接，2 需要改动绘制批次的
 几何可见性。**第四轮已实证这两点都不是外部阻塞**：VAB 经 `BindHandle` 自带
 `GetHandle()`/`GetObjectHandle()`（审计文档 §1），几何 BDA 路径按 §12.9 用装配期
-份额承载即可，不需要逐命令枚举。因此第 10 节的最小可行顺序改写为：
+份额承载即可，不需要逐命令枚举。第六轮再更正两点：线条几何是 device 直连
+（`CreateGeometry(dev, ...)`，非 VDM），需先迁移托管创建；文本完全不消费 VAB，
+其问题是自建 device SSBO。因此第 10 节的最小可行顺序改写为：
 
-1. 几何装配期对被引用的 IBO/VAB 取得 `ResourceHolderShare<BufferTag>`；
-2. 线条/文本在发命令前按已知 VAB 逐条登记用途；
+1. 几何装配期对被引用的 IBO/VAB 取得 `ResourceHolderShare<BufferTag>`
+   （IBO 已有，VAB 见 `776660338`）；
+2. 把线条几何迁到 `CreateGeometryData(bm, ...)`，迁移后才能在发命令前按已知
+   VAB 逐条登记用途；文本缓冲按「迁移托管」或「显式未覆盖」二选一处理；
 3. ICB 与模型数据登记被拒时放弃命令（已实现，`bd4fd74e0`）；
 4. 全部 A 类路径接线且 B 类路径都有份额后，才成对声明/注销覆盖；
 5. 真实 GPU 用例证明一条路径可免静默退休。
