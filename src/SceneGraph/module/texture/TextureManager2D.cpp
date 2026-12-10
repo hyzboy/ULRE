@@ -21,9 +21,8 @@ Texture2D *TextureManager::CreateTexture2D(TextureData *tex_data)
 
     if(Add(tex)<0)
     {
-        // 身份登记失败：不发布这张纹理。GPU 资源所有权按既有失败约定留在调用方，
-        // 因此先交出图像数据再销毁外壳（否则会与 Clear(tci) 双重释放）。
-        delete tex->DetachData();
+        // 身份登记失败：不发布这张纹理。tex_data 仍归调用方，不能在回滚时释放。
+        tex->DetachData();
         delete tex;
         return(nullptr);
     }
@@ -91,10 +90,12 @@ Texture2D *TextureManager::CreateTexture2D(TextureCreateInfo *tci)
     if(!tci->image_view)
         tci->image_view=CreateImageView2D(GetVkDevice(),tci->format,tci->extent,tci->target_mipmaps,tci->aspect,tci->image);
 
-    Texture2D *tex=CreateTexture2D(new TextureData(tci));
+    TextureData *tex_data = new TextureData(tci);
+    Texture2D *tex=CreateTexture2D(tex_data);
 
     if(!tex)
     {
+        delete tex_data;
         Clear(tci);
         return(nullptr);
     }

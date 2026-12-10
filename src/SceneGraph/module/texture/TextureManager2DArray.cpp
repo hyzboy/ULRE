@@ -29,8 +29,8 @@ Texture2DArray *TextureManager::CreateTexture2DArray(TextureData *tex_data)
 
     if(Add(tex)<0)
     {
-        // 身份登记失败：不发布。GPU 资源所有权留在调用方（见 Texture2D 同路径）。
-        delete tex->DetachData();
+        // 身份登记失败：不发布这张纹理。tex_data 仍归调用方，不能在回滚时释放。
+        tex->DetachData();
         delete tex;
         return(nullptr);
     }
@@ -84,6 +84,7 @@ Texture2DArray *TextureManager::CreateTexture2DArray(TextureCreateInfo *tci)
 
     if(!tex)
     {
+        delete tex_data;
         Clear(tci);
         return(nullptr);
     }
