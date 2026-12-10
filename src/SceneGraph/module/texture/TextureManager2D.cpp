@@ -19,7 +19,14 @@ Texture2D *TextureManager::CreateTexture2D(TextureData *tex_data)
 
     Texture2D *tex=new Texture2D(this,AcquireID(),tex_data);
 
-    Add(tex);
+    if(Add(tex)<0)
+    {
+        // 身份登记失败：不发布这张纹理。GPU 资源所有权按既有失败约定留在调用方，
+        // 因此先交出图像数据再销毁外壳（否则会与 Clear(tci) 双重释放）。
+        delete tex->DetachData();
+        delete tex;
+        return(nullptr);
+    }
 
     return tex;
 }

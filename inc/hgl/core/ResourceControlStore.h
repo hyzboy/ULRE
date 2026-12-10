@@ -1184,6 +1184,62 @@ namespace hgl
             return SlotReleaseResult::Released;
         }
 
+        /**
+         * 物理销毁前的「必须失效」释放：**不分配内存**，不会因空闲表预留失败而留下
+         * 「载荷已被调用方销毁、槽位却仍 Alive」的悬空责任。
+         *
+         * 与 `ReleaseSlot` 的区别只在失败语义：
+         *   · 空闲表收不下本槽位时，不再回滚成 Alive，而是把槽位**封存**
+         *     （`sealed`，永不复用）；代价是容量，换来「不悬空、不失败」；
+         *   · 仍有借用时不做任何更改并返回 `DeferredUses` —— 调用方**不得**销毁载荷，
+         *     必须等最后一份借用归还后再走常规释放；
+         *   · 身份无效/槽位不存在返回 `Failed`，此时也没有载荷可交出。
+         *
+         * 调用方必须只在「载荷此刻真的可以销毁」时使用本函数；它不替代退休门与
+         * 完成证据，只保证身份失效这一步不会失败。
+         */
+        SlotReleaseResult ReleaseSlotGuaranteed(const Handle handle, Payload *&out_payload) noexcept
+        {
+            out_payload = nullptr;
+
+            // 不走 ResolveSlot：它要求域仍 Alive，而销毁路径可能已在域关闭之后。
+            Slot *slot = FindSlotByIdentity(handle);
+            if (!slot || !slot->alive)
+            {
+                ++stats.reject_count;
+                return SlotReleaseResult::Failed;
+            }
+
+            if (slot->borrow_count != 0)
+            {
+                // 身份仍存活、载荷仍挂在槽位：调用方必须保留所有权。
+                ++stats.blocked_release_count;
+                return SlotReleaseResult::DeferredUses;
+            }
+
+            slot->alive = false;
+            if (stats.live_count > 0)
+                --stats.live_count;
+            ++stats.total_released;
+
+            out_payload   = slot->payload;
+            slot->payload = nullptr;
+
+            if (!slot->sealed)
+            {
+                if (!ReserveOneFreeSlot())
+                {
+                    // 不分配任何替代结构：封存槽位（容量代价）而不是留下悬空身份。
+                    slot->sealed = true;
+                    ++stats.reject_count;
+                }
+                else
+                    PushFreeSlot(handle.Index());
+            }
+
+            return SlotReleaseResult::Released;
+        }
+
         /// 兼容包装：只在 `Released` 时返回载荷，其余（推迟/失败）返回 nullptr。
         Payload *Release(const Handle handle) noexcept
         {

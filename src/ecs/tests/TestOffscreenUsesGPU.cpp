@@ -16,7 +16,8 @@
 //      修复前：槽位复用的那一轮集合停在 Submitted，本相位必红。
 //   2. OS-2 只登记不提交的槽位复用走丢弃协议，新一轮同样从零开始（不得把未提交当已完成）；
 //   3. OS-3 同一凭据的重复回报必须幂等（Already 视为成功，收敛实现靠它安全重入），
-//      完成证明本身不释放用途，reset 后旧凭据必须变成未知提交而不是伪证；
+//      完成证明本身不释放用途；reset 之后同一凭据的迟到回报必须仍幂等
+//      （Already/already-settled，有界收据环），但**不得**被当成新的完成、不得复活用途；
 //   4. OS-4 未知提交凭据的回报必须 Invalid/unknown-submission 且**不释放任何用途**；
 //   5. OS-5 带未回报在飞提交的目标销毁（Clear 路径）必须收敛：事务审计引用回到基线，
 //      设备关闭终态成功，全程零 validation 错误。
@@ -292,11 +293,20 @@ namespace
               "OS-3 已证明完成的用途必须可由所有者确认 reset");
         Check(0u == us.GetActiveUseCount(), "OS-3 确认 reset 后用途必须归零");
 
-        // reset 之后历史被清空：再回报同一凭据必须是未知提交，而不是伪造一次成功。
+        // reset 之后同一凭据的迟到回报：本集合保留**有界**已结算收据（见
+        // `ResourceUseSet::SettledReceipt`），用于让「reset 之后的迟到回报」得到幂等
+        // 结论，而不是把已经证明完成的提交误判成未完成。安全性要求因此是：
+        //   · 不得被当成一次**新的**完成（不是 Ok），
+        //   · 不得释放/复活任何用途（不得伪证成功）。
         const FrameDiag stale = us.ReportCompletion(token.queue_instance, token.submit_serial,
                                                     DependencyCompletion::Complete);
-        Check(FrameSubmitStatus::Invalid == stale.status && ReasonIs(stale, "unknown-submission"),
-              "OS-3 reset 后旧凭据必须 Invalid/unknown-submission（历史已清空，不得伪证）");
+        Check(FrameSubmitStatus::Already == stale.status && ReasonIs(stale, "already-settled"),
+              "OS-3 reset 后同一凭据的迟到回报必须 Already/already-settled（有界收据，非新完成）");
+        Check(0u == us.GetActiveUseCount(), "OS-3 迟到回报不得复活已释放的用途");
+
+        ResourceUseSetReport stale_report{};
+        us.GetReport(stale_report);
+        Check(0u == stale_report.submits_live, "OS-3 迟到回报不得产生在飞提交");
         return true;
     }
 

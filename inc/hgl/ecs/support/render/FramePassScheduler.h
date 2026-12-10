@@ -330,7 +330,18 @@ namespace hgl::ecs
         void DetachSyncTraceIdentity();
 
         /// S3：登记/复用 buffer 身份。size 不一致时重建该身份（代际递增）。
-        graph::SyncResourceHandle EnsureBufferHandle(VkBuffer buffer, uint64_t byte_size);
+        /**
+         * 登记/复用一条 buffer 的同步身份。
+         *
+         * `authority_identity`：调用方从生产者（`DeviceBuffer`/`BufferOwner`）拿到的
+         * **本体身份**。只持有原生 `VkBuffer` 的声明传空 ⇒ 该资源身份未知，覆盖
+         * 游标会拒绝它，不会被同步规划身份顶替。
+         *
+         * 已是合法登记且尺寸一致时，只在「此前未知、这次能证明」的情况下升级身份；
+         * 不会把已收敛的身份降级或换绑。
+         */
+        graph::SyncResourceHandle EnsureBufferHandle(VkBuffer buffer, uint64_t byte_size,
+                                                     const graph::ResourceIdentity &authority_identity = graph::ResourceIdentity());
 
         void ResetFrame();
         void ClearTrackedResources();

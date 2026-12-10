@@ -59,6 +59,15 @@ public:
 
     TextureData *               GetData             ()      {return data;}
 
+    /**
+     * 交出图像数据而**不**销毁其 GPU 资源（登记失败回滚用）。
+     *
+     * 创建失败时资源所有权仍归调用方（与其既有失败约定一致：`Clear(tci)` 负责
+     * 释放）。交出后本对象析构不再触碰 image/memory/view，调用方拿到的是原本会
+     * 由纹理销毁的结构体指针，需要自行 `delete`（`TextureData` 无析构语义）。
+     */
+    TextureData *               DetachData          ()      {TextureData *d=data;data=nullptr;return d;}
+
     VkDeviceMemory              GetDeviceMemory     ()      {return data?(data->memory?data->memory->operator VkDeviceMemory():VK_NULL_HANDLE):VK_NULL_HANDLE;}
     VkImage                     GetImage            ()      {return data?data->image:VK_NULL_HANDLE;}
     bool                        OwnsImage           ()const noexcept {return data?data->owns_image:false;}

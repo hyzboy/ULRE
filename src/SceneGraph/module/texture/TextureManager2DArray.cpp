@@ -27,7 +27,13 @@ Texture2DArray *TextureManager::CreateTexture2DArray(TextureData *tex_data)
 
     Texture2DArray *tex=new Texture2DArray(this,AcquireID(),tex_data);
 
-    Add(tex);
+    if(Add(tex)<0)
+    {
+        // 身份登记失败：不发布。GPU 资源所有权留在调用方（见 Texture2D 同路径）。
+        delete tex->DetachData();
+        delete tex;
+        return(nullptr);
+    }
 
     return tex;
 }

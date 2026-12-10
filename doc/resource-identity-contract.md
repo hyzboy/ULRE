@@ -31,22 +31,45 @@
 |---|---|---|---|
 | buffer | `BufferObjectHandle`（`BufferObjectTag` 域） | `BufferOwner` 构造（`BufferObjectRegistry`） | 无效句柄 ⇒ 账本拒绝 |
 | 纹理 / 附件 | `TextureObjectHandle`（`TextureObjectTag` 域） | `TextureManager::Add`（唯一创建入口） | 空身份 ⇒ 账本拒绝 |
-| 同步规划 buffer | `SyncResourceTag` 身份（每注册表实例一个域） | `SyncResourceRegistry::Register*` + `BindIdentityDomain` | `desc.identity` 为空 ⇒ 游标失败 |
+| 同步规划 buffer | 生产者给的 `authority_identity`；规划身份 `Identity` 仅用于 barrier/trace | `SyncResourceRegistry::Register*` + `BindIdentityDomain` | `authority_identity` 为空 ⇒ 覆盖游标未知 |
 | 资产 / 托管访问句柄 | `TextureAssetTag` / `BufferTag` 槽表 | 资产表 / `CommitBufferRegistration` | 与上面是**不同职责**，不得互相冒充 |
 
-**已知未收敛点（必须记录，不得当作已完成）**：`FramePassScheduler` 只持有原生
-`VkBuffer` 数值，拿不到 `BufferOwner` 的对象身份，因此同步规划的身份
-（`SyncResourceTag`）与用途账本的对象身份（`BufferObjectTag`）对同一 buffer 仍是
-两个身份。两者当前只影响**建议性覆盖记账**（交换链 tx 的 advisory 合并），
-不决定该 buffer 是否可销毁（销毁走凭据退休簿的真实提交 token）。真正的收敛需要
-把生产者身份沿 `UseBufferGroup` 传进同步登记；在此之前不得声称「同一 buffer 只有
-一个身份」。
+**buffer 身份收敛的现状（按来源区分，不得一概而论）**：
+
+- 经 `DeviceBuffer` 的声明（`UseBufferGroup` / `DeclareShadowBuffer` /
+  `DeclareShadowBufferRead`）会把 `BufferOwner` 的本体身份沿声明传进
+  `SyncResourceRegistry`，写入 `SyncResourceDesc::authority_identity`；覆盖游标
+  （`GetBufferUseIdentity`）只返回这一份身份，因此同一 buffer 在用途账本与调度器
+  覆盖口径里是**同一个** 128 位身份。
+- 只持有原生 `VkBuffer` 的声明（例如 `IndirectMeshTaskBuffer` 这类非
+  `DeviceBuffer` 资源）无法取得本体身份：`authority_identity` 保持空，游标返回
+  未知，调用方记为「覆盖未知」。**保留屏障行为不变**，只是不计入建议性覆盖。
+  此时**不得**用同步规划身份（`desc.identity`）顶替。
+- 同步规划身份 `desc.identity`（`SyncResourceTag` 域）仍用于 barrier/trace 的
+  规划语义，与账本本体身份并存但**不是同一权威**。
 
 `TextureAsset` 句柄回答「材质引用了哪份资产」，可跨附件重建保留；
 `TextureObjectHandle` 回答「这块图像分配是谁」，随重建换代。二者粒度与寿命不同。
 
 `BufferTag` 托管句柄回答「怎么安全借用/释放这份分配」，`BufferObjectHandle`
 回答「这份分配是谁」；设备工厂直接创建的 staging/回读缓冲同样有本体身份。
+
+## 3.1 本体注册表的并发、发布与释放
+
+- **并发**：`BufferObjectRegistry` 是进程级设施，登记与释放都在同一把互斥锁内完成
+  域初始化、槽位登记与释放（`IdentityOnly` 域，不向活目录暴露解析后端，因此没有
+  跨线程槽位读）。`TextureManager` 的本体槽表归管理器所有，遵守渲染线程单写契约。
+- **发布**：`TextureManager::Add` 先登记身份，成功后才写入集合 / ID 映射 / 设备
+  台账；登记失败返回负值，创建入口不发布纹理并交回 GPU 资源所有权。buffer 工厂
+  统一经 `VulkanDevice::AdmitBufferPayload` 出厂：无本体身份的载荷被销毁并返回
+  `nullptr`，不会交付给调用方。
+- **释放**：身份释放走 `ReleaseSlotGuaranteed`（不分配内存）。空闲表收不下时封存
+  槽位，而不是把身份回滚成存活 —— 避免「载荷已销毁、身份仍 Alive」的悬空槽位；
+  仍有借用时返回 `DeferredUses`，调用方必须保留载荷。失败与推迟都计入
+  `BufferObjectRegistryStats`。
+- **域生命周期**：`FramePassScheduler` 析构时先撤销 trace 绑定，再
+  `SyncResourceRegistry::ReleaseIdentityDomain()` 关闭其同步身份域；域名录条目
+  因此可回收，反复创建/销毁调度器不会耗尽 4096 条目录项。
 
 ## 4. 账本纪律
 

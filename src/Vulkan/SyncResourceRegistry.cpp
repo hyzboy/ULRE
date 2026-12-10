@@ -58,7 +58,8 @@ namespace hgl::graph
     }
 
     SyncResourceHandle SyncResourceRegistry::RegisterBuffer(const uint64_t native,
-                                                            const uint64_t byte_size)
+                                                            const uint64_t byte_size,
+                                                            const ResourceIdentity &authority_identity)
     {
         const uint32_t index = AllocateSlot();
         Slot &slot = slots[index];
@@ -71,6 +72,11 @@ namespace hgl::graph
         desc.native            = native;
         desc.byte_size         = byte_size;
         desc.identity          = MakeIdentity(index,desc.generation);
+        // 本体身份只接受生产者给出的、结构可用的值；其余一律留空（未知），
+        // 不用同步规划身份顶替 —— 两者是不同权威。
+        desc.authority_identity = IsUsableResourceIdentity(authority_identity)
+                                ? authority_identity
+                                : ResourceIdentity();
         desc.alive             = true;
         slot.desc = desc;
 

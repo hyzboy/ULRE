@@ -204,11 +204,22 @@ TextureObjectHandle TextureManager::RegisterTextureIdentity(Texture *tex)
     // 本表的域只在第一次登记时分配；此后所有纹理共享同一注册域。
     if(texture_object_slots.GetDomain()==0)
     {
-        const ResourceDomainId domain=
-            GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Texture));
+        ResourceDomainRegistry &domains=GetResourceDomainRegistry();
 
-        if(domain==0||!texture_object_slots.BindDomain(domain))
+        const ResourceDomainId domain=
+            domains.Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Texture));
+
+        if(domain==0)
             return TextureObjectHandle();
+
+        // IdentityOnly：本表只发身份，不向可跨线程的活目录暴露槽位读入口。
+        if(!texture_object_slots.BindDomain(domain,TextureObjectSlotMap::AuthorityMode::IdentityOnly))
+        {
+            // 分配成功但绑定失败：让域名录条目可回收，不能当成初始化成功。
+            domains.BeginClose(domain);
+            domains.MarkClosed(domain);
+            return TextureObjectHandle();
+        }
     }
 
     if(!texture_object_slots.ReserveSlotCapacityForRegistration())
@@ -232,7 +243,7 @@ TextureObjectHandle TextureManager::RegisterTextureIdentity(Texture *tex)
     {
         // 载荷已绑定过别的句柄：不允许换绑，撤销本次登记，身份保持原值。
         Texture *released=nullptr;
-        texture_object_slots.ReleaseSlot(handle,released);
+        texture_object_slots.ReleaseSlotGuaranteed(handle,released);
         return TextureObjectHandle();
     }
 
@@ -244,8 +255,15 @@ void TextureManager::ReleaseTextureIdentity(Texture *tex)
     if(!tex||!tex->HasHandle())
         return;
 
+    // 不分配、不失败地让身份失效：空闲表收不下时封存槽位，绝不留下
+    // 「纹理已销毁、身份仍存活」的悬空槽位。DeferredUses 表示仍有借用，
+    // 此时调用方不得销毁纹理 —— 如实记日志，由残留清单处置。
     Texture *released=nullptr;
-    texture_object_slots.ReleaseSlot(tex->GetHandle(),released);
+    const SlotReleaseResult result=
+        texture_object_slots.ReleaseSlotGuaranteed(tex->GetHandle(),released);
+
+    if(result==SlotReleaseResult::DeferredUses)
+        GLogError(u8"[TextureManager] 纹理身份释放被借用推迟（不得销毁，id=%d）",tex->GetID());
 }
 
 const TextureID TextureManager::Add(Texture *tex)
@@ -259,11 +277,17 @@ const TextureID TextureManager::Add(Texture *tex)
     if(texture_set.Contains(tex))
         return tex->GetID();
 
+    // 本体身份必须在**任何发布动作之前**建立：无法登记 ⇒ 这张纹理永远无法被用途
+    // 账本接受，返回一个「看似成功但没有身份」的纹理只会把失败推迟到首帧渲染。
+    // 因此先做可失败步骤，成功后才写入集合/ID 映射/设备追踪。
+    if(!RegisterTextureIdentity(tex).IsValid())
+    {
+        GLogError(u8"[TextureManager] 纹理本体身份登记失败，拒绝发布（id=%d）",tex->GetID());
+        return(-3);
+    }
+
     texture_set.Add(tex);
     texture_by_id.Add(tex->GetID(),tex);
-
-    // 本体身份必须在这里（唯一登记点）建立：此后任何用途登记都能拿到稳定身份。
-    RegisterTextureIdentity(tex);
 
     VulkanDevice *dev = GetDevice();
     if (dev)
