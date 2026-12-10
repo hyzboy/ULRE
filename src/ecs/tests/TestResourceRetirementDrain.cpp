@@ -680,6 +680,180 @@ namespace
         Check(report.retired == 1 && report.Clean(), "D9 单条待交接必须照常收敛");
     }
 
+    // ── D10：显式归还被拒必须保住份额与唯一一份交接预留 ──────────────────
+    // 契约：调用方拿回 HandoffDeferred 时，它**仍然持有**该份额，可以稍后重试；
+    // 同时注册表只留**一份**待交接责任（重试不得重复累加）。当前实现会清除份额，
+    // 于是调用方既无法重试、也无法再归还，责任只能靠泵动碰巧补上 —— 这是红灯。
+    void TestRejectedReleaseKeepsShareForRetry()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload payload;
+        const Handle handle = map.Acquire(&payload);
+
+        Holders holders;
+        ResourceDependencyGraph graph;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D10 前置：退休簿必须绑定管理域");
+
+        LastReturnHandoff<GeometryAssetTag> wrong(holders, domain + 11u, book);
+        wrong.Install();
+
+        ResourceHolderShare<GeometryAssetTag> share;
+        Check(holders.Acquire(handle, share) == HolderAcquireStatus::Ok,
+              "D10 前置：取得最后一份份额");
+
+        Check(share.Release() == HolderReleaseStatus::HandoffDeferred,
+              "D10 被拒必须报 HandoffDeferred");
+        Check(share.IsValid(), "D10 被拒后调用方必须仍持有份额（否则无法重试）");
+        Check(holders.Count(handle) == 1, "D10 被拒后份额数必须仍为 1");
+        Check(holders.PendingReturnCount() == 1, "D10 被拒必须留下恰好一份交接预留");
+
+        // 重试仍被拒：预留不得重复累加，份额也不得被清掉。
+        Check(share.Release() == HolderReleaseStatus::HandoffDeferred,
+              "D10 二次重试仍被拒必须报 HandoffDeferred");
+        Check(share.IsValid() && holders.Count(handle) == 1,
+              "D10 二次被拒后份额必须仍然存活");
+        Check(holders.PendingReturnCount() == 1,
+              "D10 重复重试不得累加交接预留");
+
+        Check(!book.IsClosing(handle), "D10 未受理时不得声称准入已关闭");
+        Check(book.PendingCount() == 0, "D10 未受理时不得凭空产生退休记录");
+
+        {
+            ResourceHolderShare<GeometryAssetTag> probe;
+            Check(holders.Acquire(handle, probe) == HolderAcquireStatus::Closing,
+                  "D10 待交接身份不得发放新份额");
+        }
+
+        // 障碍解除后，同一个份额对象必须能完成归还（不需要额外通道）。
+        wrong.Uninstall();
+
+        LastReturnHandoff<GeometryAssetTag> right(holders, domain, book);
+        right.Install();
+
+        Check(share.Release() == HolderReleaseStatus::ReleasedLast,
+              "D10 障碍解除后重试必须被受理为 ReleasedLast");
+        Check(!share.IsValid(), "D10 受理后份额必须失效");
+        Check(holders.Count(handle) == 0, "D10 受理后份额数必须归零");
+
+        right.Uninstall();
+
+        ExecCtx ctx;
+        ctx.map = &map;
+        const ResourceDrainReport report = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(report.retired == 1 && report.Clean(), "D10 受理后泵动必须完成退休");
+    }
+
+    // ── D11：交接被拒也不得留下可登记依赖的窗口 ─────────────────────────
+    // 契约：最后一份份额归还（无论当场受理成功与否）之后，目标身份不得再获得
+    // 新的依赖者。当前实现的依赖准入关闭点只在退休簿受理分支，被拒时仍可 Add。
+    void TestRejectedHandoffClosesDependencyAdmission()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload target_payload;
+        Payload early_payload;
+        Payload late_payload;
+        const Handle target = map.Acquire(&target_payload);
+        const Handle early  = map.Acquire(&early_payload);
+        const Handle late   = map.Acquire(&late_payload);
+
+        ResourceDependencyGraph graph;
+
+        // 归还之前已经授权的依赖者：必须保留，并能在之后自行解除。
+        Check(graph.Add(ResourceRef::Of(early), ResourceRef::Of(target), "D11.early"),
+              "D11 前置：既有依赖必须登记成功");
+
+        Holders holders;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D11 前置：退休簿必须绑定管理域");
+
+        LastReturnHandoff<GeometryAssetTag> wrong(holders, domain + 13u, book);
+        wrong.Install();
+
+        {
+            ResourceHolderShare<GeometryAssetTag> share;
+            Check(holders.Acquire(target, share) == HolderAcquireStatus::Ok,
+                  "D11 前置：取得目标最后一份份额");
+            Check(share.Release() == HolderReleaseStatus::HandoffDeferred,
+                  "D11 前置：当场交接必须被拒");
+        }
+
+        Check(!book.IsClosing(target), "D11 前置：被拒时退休簿不得声称已受理");
+
+        // 核心断言：归还已完成（份额归零），新依赖者不得再挂到目标上。
+        const uint32 rejected_before = static_cast<uint32>(graph.GetStats().rejected_closing);
+
+        Check(!graph.Add(ResourceRef::Of(late), ResourceRef::Of(target), "D11.late"),
+              "D11 归还后不得再登记新依赖（依赖准入必须已关闭）");
+        Check(static_cast<uint32>(graph.GetStats().rejected_closing) > rejected_before,
+              "D11 拒绝必须归因为 closing，而不是其他错误");
+
+        // 已授权的依赖者不受影响：这是「关闭新准入」而非「作废既有关系」。
+        Check(graph.Remove(ResourceRef::Of(early), ResourceRef::Of(target)),
+              "D11 既有授权必须仍可解除");
+
+        wrong.Uninstall();
+
+        ExecCtx ctx;
+        ctx.map = &map;
+        const ResourceDrainReport report = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(report.retired == 1 && report.Clean(), "D11 泵动后必须完成退休");
+        Check(!map.IsAlive(target), "D11 退休后目标必须失效");
+        Check(map.IsAlive(early) && map.IsAlive(late), "D11 不得误伤其他身份");
+    }
+
+    // ── D12：析构归还无法重试，责任必须完整交给管理侧 ────────────────────
+    // 与 D10 的显式归还不同，析构时调用方没有任何补救机会；因此责任只能由
+    // 注册表保留、由泵动承担。本项确认该通道没有丢责任。
+    void TestDestructorDeferredResponsibilityIsOwned()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload payload;
+        const Handle handle = map.Acquire(&payload);
+
+        Holders holders;
+        ResourceDependencyGraph graph;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D12 前置：退休簿必须绑定管理域");
+
+        LastReturnHandoff<GeometryAssetTag> wrong(holders, domain + 17u, book);
+        wrong.Install();
+
+        {
+            ResourceHolderShare<GeometryAssetTag> share;
+            Check(holders.Acquire(handle, share) == HolderAcquireStatus::Ok,
+                  "D12 前置：取得最后一份份额");
+        }   // 析构归还，当场交接被拒
+
+        Check(wrong.rejected == 1, "D12 析构归还必须真的走到当场交接");
+        Check(holders.Count(handle) == 0, "D12 析构后份额必须归零");
+        Check(holders.PendingReturnCount() == 1, "D12 责任必须完整保留且只有一份");
+        Check(book.PendingCount() == 0, "D12 被拒时不得冒充已受理");
+
+        wrong.Uninstall();
+
+        ExecCtx ctx;
+        ctx.map = &map;
+
+        // 管理侧用正确域接管：责任可被接管，且在依赖解除后完成物理退休。
+        const ResourceDrainReport report = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(report.handed_off == 1 && report.retired == 1 && report.Clean(),
+              "D12 管理侧泵动必须接管并完成退休");
+        Check(!map.IsAlive(handle), "D12 退休后身份必须失效");
+    }
+
 }//namespace
 
 int main()
@@ -697,6 +871,9 @@ int main()
     TestStaleGenerationDoesNotHitNewIdentity();
     TestLiveShareIsReported();
     TestIncompleteCollectionIsNeverClean();
+    TestRejectedReleaseKeepsShareForRetry();
+    TestRejectedHandoffClosesDependencyAdmission();
+    TestDestructorDeferredResponsibilityIsOwned();
 
     if (g_failed != 0)
     {
