@@ -1802,6 +1802,148 @@ namespace
         Check(f.book.IsClean(), "C28 收敛后生命周期簿不得残留记录");
     }
 
+    // ── C29：记录表在并发查询与并发增删下必须保持可迭代 ────────────────────
+    //
+    // 份额发行方会在**任意线程**问「这个身份还能不能发份额」，而登记/受理/泵动删除
+    // 发生在拥有者线程。旧实现的查询路径不加锁：读完 `GetCount()` 与取 `entries[i]`
+    // 之间，容器可能被删除（元素搬家、长度缩短）或扩容（重新分配）穿过，直接在
+    // vector 下标断言上崩掉——C27 在调试器里断下的正是这条路径。
+    //
+    // 判据只用可观察事实：并发查询全程不得越界、不得死锁；每轮登记/退休都必须收敛，
+    // 每个载荷恰好销毁一次，收尾时记录表清空。
+    void TestLifecycleBookQueriesUnderConcurrentChurn()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C29 夹具必须初始化成功"))
+            return;
+
+        f.manager->SetQuiesceProvenForTesting(true);
+
+        // 先造一个**已失效**的句柄：查不到时扫描必须走完整张表，正是旧实现被并发
+        // 删除穿过的路径；用仍存活的身份查询会在命中处提前返回，几乎不暴露窗口。
+        int probe_destroyed = 0;
+
+        const BufferHandle probe = f.Register(NewPayload(&probe_destroyed));
+
+        if (!Check(probe.IsValid(), "C29 探针身份必须登记成功"))
+            return;
+
+        f.manager->ReleaseIBO(probe);
+        f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+        if (!Check(!f.slots.IsAlive(probe) && probe_destroyed == 1,
+                   "C29 探针身份必须先收敛，供并发查询使用"))
+            return;
+
+        struct Reader : public hgl::Thread
+        {
+            const BufferLifecycleBook *book = nullptr;
+            BufferHandle               probe;
+
+            hgl::atom_int queries{0};
+
+            bool Execute() override
+            {
+                // 每次查询都做整表扫描：探针查不到 ⇒ 请求必须遍历到最后一条。
+                book->CanAcquireShare(probe);
+                book->IsRegistered(probe);
+                book->PendingCount();
+                book->LiveCount();
+                book->RecordCount();
+
+                queries += 1;
+                return !IsStopRequested();
+            }
+        };
+
+        constexpr int kReaders = 3;
+        constexpr int kRounds  = 200;
+        constexpr int kBatch   = 3;
+
+        Reader readers[kReaders];
+
+        for (int i = 0; i < kReaders; ++i)
+        {
+            readers[i].book  = &f.book;
+            readers[i].probe = probe;
+
+            if (!Check(readers[i].Start(), "C29 查询线程必须启动"))
+                return;
+        }
+
+        // 销毁计数必须活到用例末尾：载荷可能在后续轮次才真正收敛。
+        int destroyed[kRounds * kBatch] = {};
+
+        for (int round = 0; round < kRounds; ++round)
+        {
+            BufferHandle live[kBatch];
+
+            for (int i = 0; i < kBatch; ++i)
+            {
+                live[i] = f.Register(NewPayload(&destroyed[round * kBatch + i]));
+
+                if (!Check(live[i].IsValid(), "C29 每次登记都必须成功"))
+                {
+                    for (int j = 0; j <= i; ++j)
+                        live[j] = BufferHandle();
+
+                    break;
+                }
+            }
+
+            for (int i = 0; i < kBatch; ++i)
+            {
+                if (live[i].IsValid())
+                    f.manager->ReleaseIBO(live[i]);
+            }
+
+            // 泵动会删除记录（元素搬家、长度缩短）：与并发查询冲突的正是这一步。
+            for (int spin = 0; spin < 100; ++spin)
+            {
+                bool any_alive = false;
+
+                for (int i = 0; i < kBatch; ++i)
+                {
+                    if (live[i].IsValid() && f.slots.IsAlive(live[i]))
+                        any_alive = true;
+                }
+
+                if (!any_alive)
+                    break;
+
+                f.manager->PumpBufferRetirement(nullptr, nullptr);
+                hgl::SleepSecond(0.0002);
+            }
+
+            for (int i = 0; i < kBatch; ++i)
+            {
+                if (live[i].IsValid() && f.slots.IsAlive(live[i]))
+                    Check(false, "C29 每轮身份都必须收敛");
+            }
+        }
+
+        for (int i = 0; i < kReaders; ++i)
+            readers[i].RequestStop();
+
+        for (int i = 0; i < kReaders; ++i)
+        {
+            if (!Check(readers[i].Join(10.0), "C29 查询线程必须在限时内结束"))
+                readers[i].StopAndJoin(10.0);
+
+            Check(readers[i].queries.load() > 0, "C29 查询线程必须真的执行过查询");
+        }
+
+        int destroyed_total = 0;
+
+        for (int i = 0; i < kRounds * kBatch; ++i)
+            destroyed_total += destroyed[i];
+
+        Check(destroyed_total == kRounds * kBatch, "C29 每个载荷都必须恰好销毁一次");
+        Check(f.book.IsClean(), "C29 全部轮次收敛后生命周期簿不得残留记录");
+        Check(f.book.RecordCount() == 0, "C29 收敛后不得残留记录条目");
+    }
+
     // ── C22：依赖闭入时主用途必须整体回滚 ──────────────────────────────────
     //
     // 依赖闭包引入的键同样是「新用途」。任一依赖已闭入 ⇒ 整次操作失败，
@@ -1885,6 +2027,8 @@ int main()
     TestRebindDrainsOldIndexReferences();
     TestShareIssuanceRaceWithRetirement();
     TestShareIssuanceIsSerializedWithRetirement();
+    TestLifecycleBookQueriesUnderConcurrentChurn();
+
     if (g_failed != 0)
     {
         GLogError(u8"=== TestBufferC03Evidence: %d 项失败 / %d 项检查 ===",

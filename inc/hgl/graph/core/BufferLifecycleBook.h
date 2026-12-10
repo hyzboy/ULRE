@@ -22,8 +22,9 @@
  * 唯一授权表执行。本类也不保存 GPU 提交 token —— 执行器必须在泵动当帧取得真实
  * 凭据或设备级静默证明，`BufferLifecycleBook` 不介入证据链。
  *
- * 线程契约：与 `ResourceHolderRegistry` / `ResourceRetireBook` 一致，只在拥有者
- * 线程调用（单写者）。跨线程只允许投递请求，由拥有者线程受理与泵动。
+ * 线程契约：登记/受理/泵动仍由拥有者线程发起（单写者语义），但**记录表本身是
+ * 内部同步的**：份额发行方（任意消费线程）可以在并发泵动期间查询「该身份能否
+ * 取得新份额」。跨线程不得直接遍历 `entries`。
  *
  * 寿命契约：依赖图必须比本类活得久；`Bind` 取得的信标只证明图「此刻尚未析构」。
  *
@@ -143,11 +144,31 @@ namespace hgl::graph
         ValueArray<Entry> entries;
 
         /**
+         * 记录表的唯一同步边界。
+         *
+         * `entries` 不是「只由拥有者线程访问」的数据：份额发行（`AcquireBufferShare`）
+         * 会让**任意消费线程**问「这个身份还能不能发份额」，而登记/受理/泵动删除发生
+         * 在拥有者线程。无锁共享同一份可变数组时，读侧可能在读完数量与取下标之间被
+         * 删除或扩容穿过，直接越界（vector 下标断言）——这不是理论窗口，C27 压力
+         * 用例每十几轮就会命中一次。
+         *
+         * 因此所有 `entries` 访问都在本锁内完成。临界区只做表内拷贝/改动：
+         *   · **绝不在持锁时调用执行器**（它会销毁载荷并回调 `Release` → 嵌套泵动）；
+         *   · 跨调用需要的记录先拷贝到栈上，回写/删除一律按句柄重新定位；
+         *   · 统计口径（`stats`）与报告在同一把锁内合并。
+         *
+         * 锁序：`entries_lock → closing_lock`、`entries_lock → graph.serial`。探针路径
+         * 是 `graph.serial → closing_lock` 且不碰 `entries`，因此不存在反向嵌套。
+         */
+        mutable hgl::Mutex entries_lock;
+
+        /**
          * 已受理身份的「闭入快照」，供依赖图探针在图的串行边界内读取。
          *
-         * 探针运行在 `ResourceDependencyGraph::serial` 内，而 `entries` 只由拥有者
-         * 线程改动（含扩容/搬家）。让探针直接遍历 `entries` 等于让两个线程共享同一块
-         * 可变内存；这里改为只在受理/移除时同步维护一份独立快照：探针只碰
+         * 探针运行在 `ResourceDependencyGraph::serial` 内，而 `entries` 的同步边界是
+         * `entries_lock`（锁序 `entries_lock → graph.serial`）。让探针直接遍历
+         * `entries` 既会反向嵌套锁、也会读一块会扩容搬家的内存；这里改为只在
+         * 受理/移除时同步维护一份独立快照：探针只碰
          * `closing_refs`，与 `entries` 的生命周期解耦。
          *
          * 锁序：探针路径为 `graph.serial → closing_lock`；写路径只取 `closing_lock`
@@ -210,7 +231,8 @@ namespace hgl::graph
 
         mutable BufferLifecycleStats stats;
 
-        int Find(const Handle handle) const noexcept
+        /// 调用者必须持 `entries_lock`（不加锁的版本：加锁查询会与本节自锁）。
+        int FindLocked(const Handle handle) const noexcept
         {
             for (int i = 0; i < entries.GetCount(); ++i)
             {
@@ -231,12 +253,33 @@ namespace hgl::graph
             return lifetime && lifetime->graph != nullptr;
         }
 
-        void RemoveAt(const int index) noexcept
+        /// 调用者必须持 `entries_lock`。
+        void RemoveLocked(const int index) noexcept
         {
             // 先摘闭入快照，再删记录：否则快照会留下一个已不存在的身份，
             // 让该身份换代后的新记录永远被探针判为「已闭入」。
             UnmarkClosingRef(entries[index].handle);
             entries.Delete(index, 1);
+        }
+
+        /**
+         * 按身份移除记录。
+         *
+         * 泵动的每一轮都可能被并发登记/移除改写，下标在跨调用后不再可信，
+         * 因此所有删除都按句柄重新定位，不保留跨调用的索引。
+         */
+        bool RemoveByHandle(const Handle handle) noexcept
+        {
+            hgl::MutexLock guard(&entries_lock);
+
+            const int index = FindLocked(handle);
+
+            if (index < 0)
+                return false;
+
+            RemoveLocked(index);
+            SyncStatsLocked();
+            return true;
         }
 
         bool FinishClosing(ResourceDependencyGraph *live_graph, const Entry &entry) noexcept
@@ -245,10 +288,20 @@ namespace hgl::graph
                    live_graph->FinishClosing(ResourceRef::Of(entry.handle), entry.closing_serial);
         }
 
-        void SyncStats() const noexcept
+        /// 调用者必须持 `entries_lock`（不得调用加锁的公开查询，否则自锁）。
+        void SyncStatsLocked() const noexcept
         {
-            stats.live    = LiveCount();
-            stats.pending = PendingCount();
+            uint32 closing = 0;
+
+            for (int i = 0; i < entries.GetCount(); ++i)
+            {
+                if (entries[i].closing)
+                    ++closing;
+            }
+
+            stats.live    = static_cast<uint32>(entries.GetCount()) - closing;
+            stats.pending = closing;
+
             if (stats.live > stats.peak_live)
                 stats.peak_live = stats.live;
         }
@@ -259,9 +312,10 @@ namespace hgl::graph
          * 不用等图关闭票据分配成功 —— 票据可能因容量/权威不可用而失败，
          * 那段窗口里「已受理」仍必须等同于「已闭入」。
          *
-         * 探针在图的串行边界内被调用，因此**不得**触碰 `entries`（它由拥有者线程
-         * 改动、会扩容搬家）；这里只读专门维护的 `closing_refs` 快照，并且除
-         * `closing_lock` 外不做任何等待，不分配内存。
+         * 探针在图的串行边界内被调用（`graph.serial`），而记录表的同步边界是
+         * `entries_lock`、锁序为 `entries_lock → graph.serial`；探针若在这里再取
+         * `entries_lock` 就是反向嵌套。因此探针**不得**触碰 `entries`，只读专门
+         * 维护的 `closing_refs` 快照，并且除 `closing_lock` 外不做任何等待、不分配。
          */
         static bool ProbeClosing(void *user, const ResourceRef ref) noexcept
         {
@@ -285,25 +339,36 @@ namespace hgl::graph
             return false;
         }
 
-        /// 尽量在受理边界内取得图关闭票据；失败不撤销受理，由 Pump 重试。
-        void TryClaimClosing(Entry &entry) noexcept
+        /**
+         * 尽量在受理边界内取得图关闭票据；失败不撤销受理，由 Pump 重试。
+         *
+         * 调用者必须持 `entries_lock`：票据与记录状态必须在同一临界区内落地，
+         * 否则「已受理但票据序列未记录」会让 FinishClosing 永远无法撤销闭入。
+         * 锁序为 `entries_lock → graph.serial`；探针方向只有 `closing_lock`，
+         * 不会与本锁形成环。
+         */
+        ResourceDependencyGraph::ClosingClaim TryClaimClosing(Entry &entry) noexcept
         {
             if (entry.closing_claimed)
-                return;
+                return ResourceDependencyGraph::ClosingClaim::Accepted;
 
             ResourceDependencyGraph *const live_graph = ResolveGraph();
 
             if (!live_graph)
-                return;
+                return ResourceDependencyGraph::ClosingClaim::AuthorityUnavailable;
 
             uint64 serial = 0;
 
-            if (live_graph->ClaimClosing(ResourceRef::Of(entry.handle), serial) ==
-                ResourceDependencyGraph::ClosingClaim::Accepted)
+            const ResourceDependencyGraph::ClosingClaim claim =
+                live_graph->ClaimClosing(ResourceRef::Of(entry.handle), serial);
+
+            if (claim == ResourceDependencyGraph::ClosingClaim::Accepted)
             {
                 entry.closing_claimed = true;
                 entry.closing_serial  = serial;
             }
+
+            return claim;
         }
 
         void DetachProbe() noexcept
@@ -337,8 +402,12 @@ namespace hgl::graph
             if (bound_domain != 0 && bound_domain != domain)
                 return false;
 
-            if (!entries.IsEmpty())
-                return false;
+            {
+                hgl::MutexLock guard(&entries_lock);
+
+                if (!entries.IsEmpty())
+                    return false;
+            }
 
             SharedPtr<ResourceDependencyGraphCookie> shared = dependency_graph.ShareLifetime();
 
@@ -368,6 +437,8 @@ namespace hgl::graph
          */
         bool Reserve() noexcept
         {
+            hgl::MutexLock guard(&entries_lock);
+
             try
             {
                 entries.Reserve(entries.GetCount() + 1);
@@ -389,7 +460,9 @@ namespace hgl::graph
             if (bound_domain != 0 && handle.Domain() != bound_domain)
                 return BufferLifecycleAccept::RejectedWrongDomain;
 
-            if (Find(handle) >= 0)
+            hgl::MutexLock guard(&entries_lock);
+
+            if (FindLocked(handle) >= 0)
                 return BufferLifecycleAccept::RejectedDuplicate;
 
             Entry entry;
@@ -405,7 +478,7 @@ namespace hgl::graph
                 return BufferLifecycleAccept::RejectedCapacity;
             }
             ++stats.registered;
-            SyncStats();
+            SyncStatsLocked();
             return BufferLifecycleAccept::Accepted;
         }
 
@@ -417,14 +490,16 @@ namespace hgl::graph
          */
         bool Forget(const Handle handle) noexcept
         {
-            const int index = Find(handle);
+            hgl::MutexLock guard(&entries_lock);
+
+            const int index = FindLocked(handle);
 
             if (index < 0 || entries[index].closing)
                 return false;
 
-            RemoveAt(index);
+            RemoveLocked(index);
             ++stats.forgotten;
-            SyncStats();
+            SyncStatsLocked();
             return true;
         }
 
@@ -442,7 +517,9 @@ namespace hgl::graph
             if (bound_domain != 0 && handle.Domain() != bound_domain)
                 return BufferLifecycleAccept::RejectedWrongDomain;
 
-            const int index = Find(handle);
+            hgl::MutexLock guard(&entries_lock);
+
+            const int index = FindLocked(handle);
 
             if (index < 0)
                 return BufferLifecycleAccept::RejectedUnregistered;
@@ -466,21 +543,25 @@ namespace hgl::graph
             TryClaimClosing(entry);
 
             ++stats.accepted;
-            SyncStats();
+            SyncStatsLocked();
             return BufferLifecycleAccept::Accepted;
         }
 
-        /// 该身份是否已有受理的退休意图（最后一份归还只推进这种身份）。
+        /// 该身份是否已有受理的退休意（最后一份归还只推进这种身份）。
         bool IsRetireRequested(const Handle handle) const noexcept
         {
-            const int index = Find(handle);
+            hgl::MutexLock guard(&entries_lock);
+
+            const int index = FindLocked(handle);
             return index >= 0 && entries[index].closing;
         }
 
         /// 是否允许为该身份发行新份额：必须有记录且尚未受理退休。
         bool CanAcquireShare(const Handle handle) const noexcept
         {
-            const int index = Find(handle);
+            hgl::MutexLock guard(&entries_lock);
+
+            const int index = FindLocked(handle);
             return index >= 0 && !entries[index].closing;
         }
 
@@ -505,10 +586,16 @@ namespace hgl::graph
             return snapshot.count != 0;
         }
 
-        bool IsRegistered(const Handle handle) const noexcept { return Find(handle) >= 0; }
+        bool IsRegistered(const Handle handle) const noexcept
+        {
+            hgl::MutexLock guard(&entries_lock);
+            return FindLocked(handle) >= 0;
+        }
 
         uint32 PendingCount() const noexcept
         {
+            hgl::MutexLock guard(&entries_lock);
+
             uint32 count = 0;
 
             for (int i = 0; i < entries.GetCount(); ++i)
@@ -522,10 +609,24 @@ namespace hgl::graph
 
         uint32 LiveCount() const noexcept
         {
-            return static_cast<uint32>(entries.GetCount()) - PendingCount();
+            hgl::MutexLock guard(&entries_lock);
+
+            uint32 closing = 0;
+
+            for (int i = 0; i < entries.GetCount(); ++i)
+            {
+                if (entries[i].closing)
+                    ++closing;
+            }
+
+            return static_cast<uint32>(entries.GetCount()) - closing;
         }
 
-        uint32 RecordCount() const noexcept { return static_cast<uint32>(entries.GetCount()); }
+        uint32 RecordCount() const noexcept
+        {
+            hgl::MutexLock guard(&entries_lock);
+            return static_cast<uint32>(entries.GetCount());
+        }
 
         /**
          * 关闭期：把所有仍为 Live 的记录转为 Closing。
@@ -535,6 +636,8 @@ namespace hgl::graph
          */
         uint32 BeginClose() noexcept
         {
+            hgl::MutexLock guard(&entries_lock);
+
             uint32 marked = 0;
 
             for (int i = 0; i < entries.GetCount(); ++i)
@@ -549,7 +652,7 @@ namespace hgl::graph
             }
 
             stats.close_marks += marked;
-            SyncStats();
+            SyncStatsLocked();
             return marked;
         }
 
@@ -563,26 +666,41 @@ namespace hgl::graph
         BufferLifecycleReport Pump(const BufferLifecycleDriver &driver)
         {
             BufferLifecycleReport report;
-            report.records_before = static_cast<uint32>(entries.GetCount());
 
-            ++stats.pumps;
+            {
+                hgl::MutexLock guard(&entries_lock);
+                report.records_before = static_cast<uint32>(entries.GetCount());
+            }
 
             if (!driver.execute)
             {
                 report.waiting_unknown = PendingCount();
-                report.records_after   = static_cast<uint32>(entries.GetCount());
+                report.records_after   = RecordCount();
+                CommitPumpStats(report);
                 return report;
             }
 
             ResourceDependencyGraph *const live_graph = ResolveGraph();
 
-            // 倒序：删除当前项不影响尚未处理的项。
-            for (int i = entries.GetCount() - 1; i >= 0; --i)
-            {
-                Entry &entry = entries[i];
+            const int count = RecordCount();
 
-                if (!entry.closing)
-                    continue;
+            // 倒序：删除当前项不影响尚未处理的项。
+            //
+            // 每轮只取一份**拷贝**，所有回写/删除都按句柄在锁内重新定位：记录可能
+            // 被并发登记/移除改写，下标不可跨调用。也**绝不能在持锁时调用执行器**：
+            // 它会销毁载荷并回调 `Release` → 嵌套泵动。
+            for (int i = count - 1; i >= 0; --i)
+            {
+                Entry entry;
+
+                {
+                    hgl::MutexLock guard(&entries_lock);
+
+                    if (i >= entries.GetCount() || !entries[i].closing)
+                        continue;
+
+                    entry = entries[i];
+                }
 
                 ++report.closing;
 
@@ -590,32 +708,33 @@ namespace hgl::graph
                 // 否则仍有份额期间新依赖者还能挂上来，退休将永远等不到收敛。
                 if (!entry.closing_claimed)
                 {
-                    if (!live_graph)
+                    ResourceDependencyGraph::ClosingClaim claim;
+
                     {
-                        ++report.waiting_unknown;
-                        ++stats.waited_unknown;
-                        continue;
+                        hgl::MutexLock guard(&entries_lock);
+
+                        const int index = FindLocked(entry.handle);
+
+                        if (index < 0 || !entries[index].closing)
+                            continue;
+
+                        claim = TryClaimClosing(entries[index]);
+                        entry = entries[index];
                     }
 
-                    uint64 serial = 0;
-
-                    switch (live_graph->ClaimClosing(ResourceRef::Of(entry.handle), serial))
+                    switch (claim)
                     {
                         case ResourceDependencyGraph::ClosingClaim::Accepted:
-                            entry.closing_claimed = true;
-                            entry.closing_serial  = serial;
                             break;
 
                         case ResourceDependencyGraph::ClosingClaim::Stale:
                             // 身份已被权威证明死亡：没有后续责任可履行。
-                            RemoveAt(i);
+                            RemoveByHandle(entry.handle);
                             ++report.stale;
-                            ++stats.stale_removed;
                             continue;
 
                         default:
                             ++report.waiting_unknown;
-                            ++stats.waited_unknown;
                             continue;
                     }
                 }
@@ -627,7 +746,6 @@ namespace hgl::graph
                 if (shares != 0)
                 {
                     ++report.waiting_shares;
-                    ++stats.waited_shares;
                     continue;
                 }
 
@@ -638,14 +756,12 @@ namespace hgl::graph
                 if (!snapshot.valid)
                 {
                     ++report.waiting_unknown;
-                    ++stats.waited_unknown;
                     continue;
                 }
 
                 if (snapshot.count != 0)
                 {
                     ++report.waiting_dependencies;
-                    ++stats.waited_dependencies;
                     continue;
                 }
 
@@ -656,55 +772,105 @@ namespace hgl::graph
                         {
                             // 图关闭票据未撤销 ⇒ 记录不能丢，否则准入永久关闭。
                             ++report.waiting_unknown;
-                            ++stats.waited_unknown;
                             continue;
                         }
 
-                        RemoveAt(i);
+                        RemoveByHandle(entry.handle);
                         ++report.retired;
-                        ++stats.retired;
                         break;
 
                     case BufferLifecycleExecute::Stale:
                         if (!FinishClosing(live_graph, entry))
                         {
                             ++report.waiting_unknown;
-                            ++stats.waited_unknown;
                             continue;
                         }
 
-                        RemoveAt(i);
+                        RemoveByHandle(entry.handle);
                         ++report.stale;
-                        ++stats.stale_removed;
                         break;
 
                     case BufferLifecycleExecute::Waiting:
                         ++report.waiting_evidence;
-                        ++stats.waited_evidence;
                         break;
                 }
             }
 
-            report.records_after = static_cast<uint32>(entries.GetCount());
-            SyncStats();
+            report.records_after = RecordCount();
+            CommitPumpStats(report);
             return report;
         }
 
+        /// 把本轮归因并入累计统计：报告与统计必须同口径，并在同一锁内合并。
+        void CommitPumpStats(const BufferLifecycleReport &report) const noexcept
+        {
+            hgl::MutexLock guard(&entries_lock);
+
+            ++stats.pumps;
+            stats.retired             += report.retired;
+            stats.stale_removed       += report.stale;
+            stats.waited_shares       += report.waiting_shares;
+            stats.waited_dependencies += report.waiting_dependencies;
+            stats.waited_unknown      += report.waiting_unknown;
+            stats.waited_evidence     += report.waiting_evidence;
+            SyncStatsLocked();
+        }
+
         /// 记录是否已全部收敛（关闭对账用）。份额与依赖不在其中，必须另行报告。
-        bool IsClean() const noexcept { return entries.IsEmpty(); }
+        bool IsClean() const noexcept
+        {
+            hgl::MutexLock guard(&entries_lock);
+            return entries.IsEmpty();
+        }
 
         BufferLifecycleStats GetStats() const noexcept
         {
-            SyncStats();
+            hgl::MutexLock guard(&entries_lock);
+            SyncStatsLocked();
             return stats;
         }
 
-        /// 诊断：只读列举记录（拥有者线程）。
+        /**
+         * 诊断/巡查：列举记录。
+         *
+         * 遍历与快照在 `entries_lock` 内完成，因此可与并发份额发行共存；回调在锁
+         * **外**执行，访问者即使回调本簿也不会自锁，慢操作也不会拖住份额发行。
+         * 快照分配失败 ⇒ 本次巡查放弃（巡查不是责任路径，不得因此中断调用方）。
+         */
         template<typename Visitor>
         void Visit(Visitor &&fn) const noexcept
         {
-            for (int i = 0; i < entries.GetCount(); ++i)
-                fn(entries[i].handle, entries[i].closing);
+            struct Item
+            {
+                Handle handle;
+                bool   closing;
+            };
+
+            ValueArray<Item> snapshot;
+
+            {
+                hgl::MutexLock guard(&entries_lock);
+
+                try
+                {
+                    snapshot.Reserve(entries.GetCount());
+
+                    for (int i = 0; i < entries.GetCount(); ++i)
+                    {
+                        Item item;
+                        item.handle  = entries[i].handle;
+                        item.closing = entries[i].closing;
+                        snapshot.Add(item);
+                    }
+                }
+                catch (...)
+                {
+                    return;
+                }
+            }
+
+            for (int i = 0; i < snapshot.GetCount(); ++i)
+                fn(snapshot[i].handle, snapshot[i].closing);
         }
     };//class BufferLifecycleBook
 }//namespace hgl::graph
