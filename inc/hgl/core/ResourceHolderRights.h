@@ -40,6 +40,8 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/Smart.h>
 #include <hgl/sync/Atomic.h>
+#include <hgl/sync/Mutex.h>
+#include <hgl/sync/CondVar.h>
 #include <hgl/thread/ThreadIdentity.h>
 #include <hgl/log/Log.h>
 
@@ -68,7 +70,8 @@ namespace hgl
         AlreadyReleased,   ///< 重复归还：计数不变
         StaleShare,        ///< 份额已失效（身份被 Forget/Clear，或注册表已销毁）
         WrongThread,       ///< 非拥有者线程：份额与责任均未改变，必须由拥有者线程重试
-        Orphaned,          ///< 非拥有者线程析构：责任已记入孤儿环，等待拥有者收割
+        Orphaned,          ///< 非拥有者线程析构：责任已写入发行时预留的交接格子，
+                           ///< 等待拥有者收割
     };
 
     enum class HolderHandoffStatus : uint8
@@ -145,10 +148,163 @@ namespace hgl
         return "Unknown";
     }
 
-    /// 注册表存活信标：份额在注册表析构后归还时据此 fail-closed。
+    /**
+     * 注册表存活信标：份额在注册表析构后归还时据此 fail-closed。
+     *
+     * 交接邮箱也放在这里：份额持强引用即可安全发布，不再在析构路径访问
+     * 可能已经销毁的注册表对象。
+     */
+    template<typename Tag>
     struct ResourceHolderCookie
     {
+        using Handle = ResourceHandle<Tag>;
+
+        /// 一份已发行责任预留的交接格子（按槽位索引一一对应）。
+        struct HandoffCell
+        {
+            Handle handle;
+            uint64 serial = 0;
+            uint32 index  = 0;
+            bool   used   = false;
+        };
+
         atom_bool alive {true};
+
+        /// 发布/析构封口：注册表析构先封住新发布，再等在飞发布退出。
+        mutable hgl::Mutex   gate;
+        mutable hgl::CondVar gate_drained;
+        atom_bool accepting {true};
+        uint32    publishers = 0;      ///< 受 `gate` 保护
+
+        /// 拥有者线程镜像：份额析构可据此判定是否走孤儿交接，无需解引用注册表。
+        atom_uint64 owner_thread_id {0};
+        atom_bool   owner_thread_guard {false};
+
+        /// 交接邮箱：与槽表同阶，发行时预留；析构路径只写已保留的格子。
+        mutable hgl::Mutex     handoff_lock;
+        ValueArray<HandoffCell> handoff;
+        atom_uint32 orphan_pending {0};
+        atom_bool   handoff_invariant_broken {false};
+
+        /// 注册失败（邮箱扩容/不变量破坏）时拒绝发行，而不是丢掉责任。
+        bool EnsureHandoffCapacity(const int count) noexcept
+        {
+            hgl::MutexLock guard(&handoff_lock);
+
+            if (handoff.GetCount() >= count)
+                return true;
+
+            try
+            {
+                handoff.Reserve(count);
+
+                while (handoff.GetCount() < count)
+                {
+                    HandoffCell cell;
+                    handoff.Add(cell);
+                }
+            }
+            catch (...)
+            {
+                handoff_invariant_broken.store(true);
+                return false;
+            }
+
+            return true;
+        }
+
+        /// 复用槽位前清空预留格子；格子仍有未收割责任时拒绝覆盖。
+        bool ResetHandoffCell(const uint32 index) noexcept
+        {
+            hgl::MutexLock guard(&handoff_lock);
+
+            if (index >= static_cast<uint32>(handoff.GetCount()))
+                return false;
+
+            if (handoff[static_cast<int>(index)].used)
+                return false;
+
+            handoff[static_cast<int>(index)] = HandoffCell();
+            return true;
+        }
+
+        /// 进入一次注册表访问：封口后拒绝，否则计数并让析构等待。
+        bool BeginPublish() noexcept
+        {
+            hgl::MutexLock guard(&gate);
+
+            if (!accepting.load() || !alive.load())
+                return false;
+
+            ++publishers;
+            return true;
+        }
+
+        void EndPublish() noexcept
+        {
+            hgl::MutexLock guard(&gate);
+
+            if (publishers > 0)
+                --publishers;
+
+            if (publishers == 0)
+                gate_drained.Broadcast();
+        }
+
+        /// 注册表析构：封住新发布并等待所有在飞发布退出。
+        void SealForDestruction() noexcept
+        {
+            hgl::MutexLock guard(&gate);
+
+            accepting.store(false);
+            alive.store(false);
+
+            while (publishers != 0)
+                gate_drained.Wait(&gate, 1.0);
+        }
+
+        /// 发布一条越界析构责任。幂等：同一 serial 重复发布不算新责任。
+        bool PublishHandoff(const Handle handle, const uint64 serial, const uint32 index) noexcept
+        {
+            if (!BeginPublish())
+                return false;
+
+            bool published = false;
+
+            {
+                hgl::MutexLock guard(&handoff_lock);
+
+                if (index < static_cast<uint32>(handoff.GetCount()))
+                {
+                    HandoffCell &cell = handoff[static_cast<int>(index)];
+
+                    if (!cell.used)
+                    {
+                        cell.handle = handle;
+                        cell.serial = serial;
+                        cell.index  = index;
+                        cell.used   = true;
+                        published   = true;
+                        orphan_pending.fetch_add(1);
+                    }
+                    else if (cell.serial == serial && cell.handle == handle)
+                    {
+                        published = true;   // 重复发布：责任已登记
+                    }
+                    else
+                    {
+                        handoff_invariant_broken.store(true);
+                    }
+                }
+                else
+                {
+                    handoff_invariant_broken.store(true);
+                }
+            }
+
+            EndPublish();
+            return published;
+        }
     };
 
     template<typename Tag> class ResourceHolderRegistry;
@@ -169,7 +325,7 @@ namespace hgl
     private:
 
         ResourceHolderRegistry<Tag> *owner  = nullptr;
-        WeakPtr<ResourceHolderCookie> cookie;
+        WeakPtr<ResourceHolderCookie<Tag>> cookie;
         Handle                        handle;
         uint64                        serial = 0;
         uint32                        index  = 0;
@@ -179,7 +335,7 @@ namespace hgl
         void ClearFields() noexcept
         {
             owner  = nullptr;
-            cookie = WeakPtr<ResourceHolderCookie>();
+            cookie = WeakPtr<ResourceHolderCookie<Tag>>();
             handle = Handle();
             serial = 0;
             index  = 0;
@@ -207,7 +363,7 @@ namespace hgl
 
             // 交换而非覆盖：被移动对象的旧份额转交给源对象，归还义务不丢失。
             ResourceHolderRegistry<Tag> *old_owner = owner;
-            const WeakPtr<ResourceHolderCookie> old_cookie = cookie;
+            const WeakPtr<ResourceHolderCookie<Tag>> old_cookie = cookie;
             const Handle old_handle = handle;
             const uint64 old_serial = serial;
             const uint32 old_index  = index;
@@ -295,7 +451,7 @@ namespace hgl
         };
 
         ValueArray<Slot>              slots;
-        SharedPtr<ResourceHolderCookie> cookie { new ResourceHolderCookie() };
+        SharedPtr<ResourceHolderCookie<Tag>> cookie { new ResourceHolderCookie<Tag>() };
 
         /**
          * 最后一份归还时的同步交接钩子。
@@ -320,31 +476,14 @@ namespace hgl
         mutable Stats stats;
 
         /**
-         * 孤儿归还环：非拥有者线程析构份额时，责任不能随对象一起消失。
+         * 越界析构责任：发行时已在 `cookie` 里预留与槽位索引一一对应的格子。
          *
-         * 只在异常路径争用（独立小锁），不进入发行/归还热路径。拥有者线程在
-         * 下一次公开发行/归还/计数入口先收割：按 `serial` 校验后复用正常归还
-         * 逻辑（含最后一份钩子与 `pending_return`）。
-         *
-         * 满环时置 `orphan_overflow`，使计数类查询保守化（宁可等待，不误放行）。
+         * 析构路径只写格子（独立小锁、无分配、不碰槽表），拥有者线程在下一次
+         * 公开发行/归还/计数入口收割：按 `serial` 校验后复用正常归还逻辑
+         * （含最后一份钩子与 `pending_return`）。容量与在世份额同阶，不存在
+         * 「环满清空责任」的路径。
          */
-        static constexpr uint32 kOrphanCapacity = 64;
-
-        struct OrphanReturn
-        {
-            Handle handle;
-            uint64 serial = 0;
-            uint32 index  = 0;
-            bool   used   = false;
-        };
-
-        mutable hgl::Mutex     orphan_lock;
-        OrphanReturn           orphans[kOrphanCapacity];
-        mutable uint32         orphan_pending = 0;
-        mutable atom_bool      orphan_overflow{false};
-        mutable uint64         orphans_recorded = 0;
-        mutable uint64         orphans_reaped   = 0;
-        mutable bool           draining_orphans = false;
+        mutable bool draining_orphans = false;
 
         /**
          * 拥有者线程守卫（可选启用）。
@@ -382,30 +521,15 @@ namespace hgl
 
         friend class ResourceHolderShare<Tag>;
 
-        /// 记录一条非拥有者线程的析构归还；失败（环满）置保守标志。
+        /// 记录一条非拥有者线程的析构归还：写入发行时预留的格子。
         bool RecordOrphanReturn(const Share &share) noexcept
         {
-            hgl::MutexLock guard(&orphan_lock);
-
-            for (uint32 i = 0; i < kOrphanCapacity; ++i)
-            {
-                if (orphans[i].used)
-                    continue;
-
-                orphans[i].handle = share.handle;
-                orphans[i].serial = share.serial;
-                orphans[i].index  = share.index;
-                orphans[i].used   = true;
-
-                ++orphan_pending;
-                ++orphans_recorded;
+            if (cookie->PublishHandoff(share.handle, share.serial, share.index))
                 return true;
-            }
 
-            orphan_overflow.store(true);
-
-            GLogError(u8"[ResourceHolderRegistry] 孤儿归还环已满(%u)，本次析构归还责任无法登记，计数转入保守",
-                      kOrphanCapacity);
+            GLogError(u8"[ResourceHolderRegistry] 越界析构责任无法写入预留交接格子"
+                        "（index=%u serial=%llu），拒绝把丢失当成已交接",
+                      share.index, (unsigned long long)share.serial);
             return false;
         }
 
@@ -417,7 +541,7 @@ namespace hgl
             if (draining_orphans)
                 return false;
 
-            if (orphan_pending == 0)
+            if (cookie->orphan_pending.load() == 0)
                 return false;
 
             if (!AdmitOwnerCall("DrainOrphans"))
@@ -432,32 +556,27 @@ namespace hgl
 
             for (;;)
             {
-                OrphanReturn item;
+                typename ResourceHolderCookie<Tag>::HandoffCell item;
 
                 {
-                    hgl::MutexLock guard(&orphan_lock);
+                    hgl::MutexLock guard(&cookie->handoff_lock);
 
-                    uint32 picked = kOrphanCapacity;
+                    bool picked = false;
 
-                    for (uint32 i = 0; i < kOrphanCapacity; ++i)
+                    for (int i = 0; i < cookie->handoff.GetCount(); ++i)
                     {
-                        if (!orphans[i].used)
+                        if (!cookie->handoff[i].used)
                             continue;
 
-                        picked = i;
+                        item = cookie->handoff[i];
+                        cookie->handoff[i] = typename ResourceHolderCookie<Tag>::HandoffCell();
+                        cookie->orphan_pending.fetch_sub(1);
+                        picked = true;
                         break;
                     }
 
-                    if (picked == kOrphanCapacity)
-                    {
-                        orphan_pending = 0;
+                    if (!picked)
                         break;
-                    }
-
-                    item = orphans[picked];
-                    orphans[picked] = OrphanReturn();
-                    --orphan_pending;
-                    ++orphans_reaped;
                 }
 
                 // 复用正常归还：serial 不匹配会判 StaleShare，不会重复减计。
@@ -564,7 +683,7 @@ namespace hgl
                 return HolderReleaseStatus::AlreadyReleased;
 
             // 注册表先于份额销毁：不得访问已析构对象。
-            SharedPtr<ResourceHolderCookie> alive = share.cookie.lock();
+            SharedPtr<ResourceHolderCookie<Tag>> alive = share.cookie.lock();
 
             if (!alive || !alive->alive.load() || share.owner != this)
             {
@@ -672,8 +791,10 @@ namespace hgl
         ~ResourceHolderRegistry()
         {
             // 遗留份额由调用方负责归还；注册表只是收回自己的登记能力。
-            // 先失效信标，使晚到的归还 fail-closed 而不是访问已析构对象。
-            cookie->alive.store(false);
+            // 先封住新发布并等待在飞发布退出，再让 cookie 失效：份额析构若已经
+            // 进入发布临界区，它会先把责任写进 cookie 邮箱后才放行析构；晚到的
+            // 归还会因 accepting/alive 失效而 fail-closed，不会访问已析构对象。
+            cookie->SealForDestruction();
         }
 
         ResourceHolderRegistry(const ResourceHolderRegistry &) = delete;
@@ -684,6 +805,9 @@ namespace hgl
          *
          * 必须在拥有者线程上、且在任何份额发行之前调用。重复调用保持首次记录的
          * 线程不变（返回 false 表示当前线程不是已记录的拥有者线程）。
+         *
+         * `cookie` 镜像同一线程身份：份额析构据此判定是否走孤儿交接，从而不必
+         * 解引用可能已销毁的注册表。
          */
         bool EnableOwnerThreadGuard() noexcept
         {
@@ -694,6 +818,8 @@ namespace hgl
                 return expected == current;
 
             owner_thread_guard.store(true);
+            cookie->owner_thread_id.store(current);
+            cookie->owner_thread_guard.store(true);
             return true;
         }
 
@@ -701,10 +827,10 @@ namespace hgl
         uint32 ForeignThreadCallCount() const noexcept { return foreign_thread_calls.load(); }
 
         /// 待收割的越界析构归还数（诊断）。
-        uint32 OrphanPendingCount() const noexcept { return orphan_pending; }
+        uint32 OrphanPendingCount() const noexcept { return cookie->orphan_pending.load(); }
 
-        /// 孤儿环是否曾溢出（溢出后计数保持保守，不接受「已归零」结论）。
-        bool HasOrphanOverflow() const noexcept { return orphan_overflow.load(); }
+        /// 交接邮箱不变量是否被破坏（正常路径恒为 false；出现即 fail-closed）。
+        bool HasOrphanOverflow() const noexcept { return cookie->handoff_invariant_broken.load(); }
 
         /**
          * 为同一身份发行一份新份额。
@@ -787,6 +913,15 @@ namespace hgl
                 index = count;
             }
 
+            // 交接格子与槽位一一对应：先预留，再发布份额。邮箱扩容失败 ⇒ 拒绝发行
+            // （不能发行一份将来无法交接的责任）。
+            if (!cookie->EnsureHandoffCapacity(index + 1)
+               || !cookie->ResetHandoffCell(static_cast<uint32>(index)))
+            {
+                ++stats.rejected_capacity;
+                return HolderAcquireStatus::Capacity;
+            }
+
             // 序号用尽时冻结，不重用旧序号：旧份额可能仍在世。
             if (next_serial == UINT64_MAX)
             {
@@ -814,7 +949,7 @@ namespace hgl
             ++stats.total_acquired;
 
             out_share.owner  = this;
-            out_share.cookie = WeakPtr<ResourceHolderCookie>(cookie);
+            out_share.cookie = WeakPtr<ResourceHolderCookie<Tag>>(cookie);
             out_share.handle = handle;
             out_share.serial = serial;
             out_share.index  = static_cast<uint32>(index);
@@ -831,7 +966,7 @@ namespace hgl
             DrainOrphansOnOwner();
 
             // 孤儿环溢出 ⇒ 有一份归还责任无法定位，任何「份额已归零」的结论都不成立。
-            if (orphan_overflow.load())
+            if (HasOrphanOverflow())
                 return UINT32_MAX;
 
             return CountUnlocked(handle);
@@ -844,7 +979,7 @@ namespace hgl
 
             DrainOrphansOnOwner();
 
-            if (orphan_overflow.load())
+            if (HasOrphanOverflow())
                 return true;
 
             return CountUnlocked(handle) != 0;
@@ -885,7 +1020,7 @@ namespace hgl
 
             DrainOrphansOnOwner();
 
-            if (orphan_overflow.load())
+            if (HasOrphanOverflow())
                 return true;
 
             for (int i = 0; i < slots.GetCount(); ++i)
@@ -1205,9 +1340,17 @@ namespace hgl
             return HolderReleaseStatus::AlreadyReleased;
 
         // 先查存活信标，绝不能先解引用 owner：注册表可能已析构。
-        SharedPtr<ResourceHolderCookie> alive = cookie.lock();
+        SharedPtr<ResourceHolderCookie<Tag>> alive = cookie.lock();
 
         if (!alive || !alive->alive.load())
+        {
+            ClearFields();
+            return HolderReleaseStatus::StaleShare;
+        }
+
+        // 非拥有者线程的显式归还在注册表内被拒绝并计数；这里先进入发布临界区，
+        // 保证注册表在调用期间不会被析构（析构会等待在飞发布退出）。
+        if (!alive->BeginPublish())
         {
             ClearFields();
             return HolderReleaseStatus::StaleShare;
@@ -1216,7 +1359,10 @@ namespace hgl
         ResourceHolderRegistry<Tag> *const registry = owner;
 
         // 显式归还：被拒时注册表会保留本份额，调用方可原地重试。
-        return registry->ReleaseShare(*this);
+        const HolderReleaseStatus status = registry->ReleaseShare(*this);
+
+        alive->EndPublish();
+        return status;
     }
 
     template<typename Tag>
@@ -1225,7 +1371,7 @@ namespace hgl
         if (!IsValid())
             return HolderReleaseStatus::AlreadyReleased;
 
-        SharedPtr<ResourceHolderCookie> alive = cookie.lock();
+        SharedPtr<ResourceHolderCookie<Tag>> alive = cookie.lock();
 
         if (!alive || !alive->alive.load())
         {
@@ -1233,9 +1379,20 @@ namespace hgl
             return HolderReleaseStatus::StaleShare;
         }
 
+        // 析构没有重试机会：责任只能留给注册表，由泵动接管。
+        // 发布临界区同时承担两件事：注册表寿命（析构等待在飞发布）与越界
+        // 析构责任（注册表把内容写进发行时预留的交接格子）。
+        if (!alive->BeginPublish())
+        {
+            ClearFields();
+            return HolderReleaseStatus::StaleShare;
+        }
+
         ResourceHolderRegistry<Tag> *const registry = owner;
 
-        // 析构没有重试机会：责任只能留给注册表，由泵动接管。
-        return registry->ReleaseShareOnDestroy(*this);
+        const HolderReleaseStatus status = registry->ReleaseShareOnDestroy(*this);
+
+        alive->EndPublish();
+        return status;
     }
 }//namespace hgl
