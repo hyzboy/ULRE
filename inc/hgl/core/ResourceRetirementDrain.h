@@ -185,6 +185,9 @@ namespace hgl
         /// 已安装外部闭入探针的图（不拥有；`Uninstall` 时撤销）。
         ResourceDependencyGraph *probe_graph = nullptr;
 
+        /// 探针所在图的寿命信标：图先于本对象销毁时，`Uninstall` 不得解引用它。
+        SharedPtr<ResourceDependencyGraphCookie> probe_lifetime;
+
         uint32 accepted = 0;                  ///< 当场受理（含幂等）的次数
         uint32 rejected = 0;                  ///< 当场被拒、留给泵动重试的次数
         HolderHandoffStatus last_rejected_status = HolderHandoffStatus::Accepted;
@@ -233,32 +236,60 @@ namespace hgl
          * @return false = 探针无法登记（分配失败）。此时钩子已回滚，调用方不得
          *         把依赖准入当成已受保护。
          */
+        /**
+         * 撤掉本对象的探针。
+         *
+         * 图已析构（信标里的指针被置空）⇒ 探针随图消失，不能解引用旧地址。
+         */
+        void DetachProbe() noexcept
+        {
+            if (!probe_graph)
+                return;
+
+            if (probe_lifetime && probe_lifetime->graph == probe_graph)
+                probe_graph->RemoveExternalClosingProbe(&ProbeClosing, this);
+
+            probe_graph    = nullptr;
+            probe_lifetime = SharedPtr<ResourceDependencyGraphCookie>();
+        }
+
+        /**
+         * 安装钩子与依赖图闭入探针。
+         *
+         * 只装钩子时，被拒的交接不会关闭依赖准入；把图一并传入才能让
+         * 「最后一份已归还」立刻拒绝新依赖者，不必等退休簿受理。
+         *
+         * @return false = 探针无法登记（分配失败）。此时钩子已回滚，调用方不得
+         *         把依赖准入当成已受保护。
+         */
         bool Install(ResourceDependencyGraph *graph = nullptr) noexcept
         {
+            // 换图安装：先撤掉旧探针，避免它永久留在旧图上。
+            DetachProbe();
+
             holders.SetLastReturnHook(&OnLastReturn, this);
 
             if (!graph)
                 return true;
 
-            if (!graph->AddExternalClosingProbe(&ProbeClosing, this))
+            // 探针撤装必须能证明图仍在世：管理器关闭顺序未必保证本对象先于图。
+            SharedPtr<ResourceDependencyGraphCookie> lifetime = graph->ShareLifetime();
+
+            if (!lifetime || !graph->AddExternalClosingProbe(&ProbeClosing, this))
             {
                 holders.SetLastReturnHook(nullptr, nullptr);
                 return false;
             }
 
-            probe_graph = graph;
+            probe_graph    = graph;
+            probe_lifetime = lifetime;
             return true;
         }
 
         void Uninstall() noexcept
         {
             holders.SetLastReturnHook(nullptr, nullptr);
-
-            if (probe_graph)
-            {
-                probe_graph->RemoveExternalClosingProbe(&ProbeClosing, this);
-                probe_graph = nullptr;
-            }
+            DetachProbe();
         }
     };
 }//namespace hgl

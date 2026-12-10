@@ -1153,6 +1153,40 @@ namespace
         handoff.Uninstall();
     }
 
+    // ── D17：图先于交接对象销毁时，撤装探针不得解引用旧图 ──────────────────
+    // 管理器关闭顺序不保证「交接对象先于依赖图」，因此 Uninstall 必须凭寿命信标
+    // 判定图是否仍在世；否则就是把关闭顺序当成内存安全前提。
+    void TestHandoffUninstallAfterGraphDestruction()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        Check(map.BindDomain(domain), "D17 前置：几何表必须绑定管理域");
+
+        Holders holders;
+
+        ResourceDependencyGraph *graph = new ResourceDependencyGraph;
+        Book *book = new Book(*graph);
+        Check(book->BindDomain(domain), "D17 前置：退休簿必须绑定管理域");
+
+        LastReturnHandoff<GeometryAssetTag> handoff(holders, domain, *book);
+        Check(handoff.Install(graph), "D17 探针必须安装成功");
+
+        delete graph;                       // 图先亡，交接对象仍装着探针
+        handoff.Uninstall();                // 必须安全：不得访问已释放的图
+
+        // 同一交接对象可重新装到新图上，探针仍在工作。
+        ResourceDependencyGraph fresh;
+        Book fresh_book(fresh);
+        Check(fresh_book.BindDomain(domain), "D17 前置：新簿必须绑定管理域");
+
+        LastReturnHandoff<GeometryAssetTag> again(holders, domain, fresh_book);
+        Check(again.Install(&fresh), "D17 新图必须能重新安装探针");
+        again.Uninstall();
+
+        delete book;                        // 图已亡，簿的析构必须 fail-closed
+    }
+
 }//namespace
 
 int main()
@@ -1177,6 +1211,7 @@ int main()
     TestMultipleRegistriesKeepClosingAdmission();
     TestHandoffCapacityFailureKeepsShare();
     TestNoHookKeepsResponsibilityForPump();
+    TestHandoffUninstallAfterGraphDestruction();
 
     if (g_failed != 0)
     {
