@@ -666,6 +666,9 @@ add_ecs_test(TestBufferHandleLifecycle tests/TestBufferHandleLifecycle.cpp)
 # Buffer 托管生命周期专项（B1–B7）：比较身份、统一退休准入、最后归还责任交接与关闭收敛。
 add_ecs_test(TestBufferLifecycleRepair tests/TestBufferLifecycleRepair.cpp)
 
+# Buffer 本体用途证据门（C03）：录制/提交/多队列/隔离/覆盖与索引缺失的保守结论。
+add_ecs_test(TestBufferC03Evidence tests/TestBufferC03Evidence.cpp)
+
 # 生命周期编译期栅栏：共享顶点池不可被业务层构造/销毁，借用入口仍可用。
 add_ecs_test(TestLifecycleCompileFence tests/TestLifecycleCompileFence.cpp)
 
@@ -2237,6 +2240,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestBufferLifecycleRepair
         PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 120)
+
+    # Buffer 本体用途证据门（C03，纯 CPU）
+    add_test(
+        NAME TestBufferC03Evidence
+        COMMAND TestBufferC03Evidence
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestBufferC03Evidence
+        PROPERTIES LABELS "ecs;resource_handle;buffer;c03" TIMEOUT 120)
     set_tests_properties(
         TestBufferHandleLifecycle
         PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 60)

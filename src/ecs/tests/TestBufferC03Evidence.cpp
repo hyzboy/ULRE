@@ -1,0 +1,455 @@
+﻿// TestBufferC03Evidence.cpp —— Buffer 本体用途证据门（C03）行为用例
+//
+// 目标：退休不得再由「某一帧最近一次提交凭据」推断完成。
+//   · 录制未提交 / 已提交未证明 / 状态隔离 ⇒ 一律不得退休；
+//   · 用途索引缺失或覆盖未声明 ⇒ 保守等待（Unindexed），不得当成 Empty；
+//   · 多个命令单元（多队列）必须全部证明完成；
+//   · 只有设备级静默，或「证据 Complete + 覆盖完整」才可回收，且恰好一次。
+//
+// 纯 CPU：使用生产 ResourceUseSet / ResourceUseIndex / BufferManager / 退休环，
+// 不创建 GPU 设备；载荷为替身，只置 buffer_kind。
+
+#include <hgl/graph/mesh/Primitive.h>
+#include <hgl/graph/mesh/GeometryDataBuffer.h>
+#include <hgl/vk/buffer/IndexBuffer.h>
+#include <hgl/vk/buffer/BufferOwner.h>
+#include <hgl/vk/VertexBufferAllocator.h>
+#include <hgl/vk/DeferredRetirementQueue.h>
+#include <hgl/vk/ResourceRetirementRing.h>
+#include <hgl/vk/ResourceUseIndex.h>
+#include <hgl/vk/VKResourceUseSet.h>
+#include <hgl/graph/core/BufferLifecycleBook.h>
+#include <hgl/graph/module/BufferManager.h>
+#include <hgl/core/ResourceHandle.h>
+#include <hgl/core/ResourceHolderRights.h>
+#include <hgl/core/ResourceDomain.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+
+using namespace hgl;
+using namespace hgl::graph;
+
+namespace hgl::graph
+{
+    struct BufferManagerTestAccess
+    {
+        static BufferManager *Create(GraphicsContext *gc) { return new BufferManager(gc); }
+        static void Destroy(BufferManager *manager) { delete manager; }
+
+        static BufferHandle RegisterManaged(BufferManager *manager, BufferOwner *payload)
+        {
+            return manager->CommitManagedRegistration(payload);
+        }
+    };
+}
+
+namespace
+{
+    int g_failed = 0;
+    int g_passed = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"TestBufferC03Evidence 失败: %s", what);
+        }
+        else
+        {
+            ++g_passed;
+        }
+
+        return ok;
+    }
+
+    GpuSubmissionToken MakeToken(const uint64 queue_instance, const uint64 serial)
+    {
+        GpuSubmissionToken token;
+        token.queue_instance    = queue_instance;
+        token.device_generation = 1;
+        token.submit_serial     = serial;
+        token.submitted         = 1;
+        return token;
+    }
+
+    struct C03FakeBuffer : BufferOwner
+    {
+        int *destroy_counter = nullptr;
+
+        C03FakeBuffer(int *counter)
+            : destroy_counter(counter)
+        {
+            buffer_kind = BufferKind::Index;
+        }
+
+        ~C03FakeBuffer() override
+        {
+            if (destroy_counter)
+                ++*destroy_counter;
+        }
+    };
+
+    struct C03Fixture
+    {
+        BufferSlotMap               slots;
+        DeferredRetirementQueue     retirement_queue;
+        BufferRetireRing            ring;
+        ResourceHolderRegistry<BufferTag> holders;
+        ResourceDependencyGraph     graph;
+        BufferLifecycleBook         book;
+        ResourceUseIndex            index;
+        BufferManager              *manager = nullptr;
+
+        uint64 domain = 0;
+
+        C03Fixture()
+            : ring(slots, retirement_queue, false)
+        {
+        }
+
+        ~C03Fixture()
+        {
+            if (manager)
+                BufferManagerTestAccess::Destroy(manager);
+        }
+
+        bool Init()
+        {
+            domain = GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::Buffer));
+
+            if (domain == 0 || !slots.BindDomain(domain))
+                return false;
+
+            if (!book.Bind(graph, domain))
+                return false;
+
+            manager = BufferManagerTestAccess::Create(nullptr);
+
+            if (!manager)
+                return false;
+
+            manager->SetBufferSlots(&slots);
+            manager->SetBufferRetireRing(&ring);
+            manager->SetBufferHolders(&holders);
+            manager->SetBufferLifecycle(&book);
+            manager->SetBufferUseIndexForTesting(&index);
+            return true;
+        }
+
+        BufferHandle Register(BufferOwner *payload)
+        {
+            return BufferManagerTestAccess::RegisterManaged(manager, payload);
+        }
+    };
+
+    /// 一条已录制（尚未提交）的命令单元，登记了该缓冲的用途。
+    struct RecordedUse
+    {
+        ResourceUseSet      set;
+        UseSetReservation   reservation;
+        CommandOwner        owner{};
+
+        bool Begin(const BufferOwner *payload, const uint64 owner_id, ResourceUseIndex *index)
+        {
+            owner.id         = owner_id;
+            owner.generation = 1;
+
+            if (!set.Open(owner, 8u, true, "c03-test"))
+                return false;
+
+            set.BindUseIndex(index);
+
+            if (!set.BeginRecording().Ok())
+                return false;
+
+            ResourceLease lease;
+            const ResourceIdentity key = payload->GetResourceIdentity();
+            lease.Clear();
+
+            FrameDiag diag = set.AddUse(key, ResourceUsage::Read, lease);
+
+            return diag.Ok();
+        }
+
+        bool Submit(const GpuSubmissionToken &token)
+        {
+            if (!set.EndRecording().Ok())
+                return false;
+
+            if (!set.PrepareSubmit(reservation).Ok())
+                return false;
+
+            set.CommitSubmit(reservation, token);
+            return true;
+        }
+    };
+
+    // ── C1：录制未提交即申请退休 ⇒ 不得退休 ────────────────────────────────
+    void TestRecordedNotSubmittedBlocks()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C1 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        RecordedUse use;
+        Check(use.Begin(payload, 101u, &f.index), "C1 用途必须登记成功");
+
+        UseIndexReport report;
+        Check(f.index.Query(payload->GetResourceIdentity(), report) == UseIndexVerdict::Pending,
+              "C1 已录制未提交必须判 Pending");
+
+        const BufferRetireRing::RetireResult result =
+            f.manager->RetireIBO(handle, MakeToken(1u, 1u), "c03-recorded");
+
+        Check(result != BufferRetireRing::RetireResult::Retired,
+              "C1 录制未提交时不得报告已退休");
+        Check(f.slots.IsAlive(handle), "C1 录制未提交时必须保留身份");
+        Check(destroyed == 0, "C1 录制未提交时不得销毁载荷");
+    }
+
+    // ── C2：已提交但未证明完成 ⇒ 不得退休 ──────────────────────────────────
+    void TestSubmittedPendingBlocks()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C2 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        RecordedUse use;
+        Check(use.Begin(payload, 102u, &f.index), "C2 用途必须登记成功");
+        Check(use.Submit(MakeToken(7u, 11u)), "C2 提交必须成功绑定");
+
+        UseIndexReport report;
+        Check(f.index.Query(payload->GetResourceIdentity(), report) == UseIndexVerdict::Pending,
+              "C2 未证明完成的提交必须判 Pending");
+
+        const BufferRetireRing::RetireResult result =
+            f.manager->RetireIBO(handle, MakeToken(1u, 1u), "c03-pending");
+
+        Check(result != BufferRetireRing::RetireResult::Retired,
+              "C2 未证明完成时不得报告已退休");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C2 未证明完成时必须保留身份与载荷");
+    }
+
+    // ── C3：多命令单元（多队列）必须全部完成 ──────────────────────────────
+    void TestMultiQueueNeedsAllComplete()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C3 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        f.index.DeclareFullCoverage(payload->GetResourceIdentity());
+
+        RecordedUse upload;
+        RecordedUse draw;
+
+        Check(upload.Begin(payload, 201u, &f.index) && upload.Submit(MakeToken(1u, 1u)),
+              "C3 上传命令单元必须提交成功");
+        Check(draw.Begin(payload, 202u, &f.index) && draw.Submit(MakeToken(2u, 1u)),
+              "C3 绘制命令单元必须提交成功");
+
+        Check(upload.set.ReportCompletion(1u, 1u, DependencyCompletion::Complete).Ok(),
+              "C3 上传完成证明必须被受理");
+
+        UseIndexReport report;
+        Check(f.index.Query(payload->GetResourceIdentity(), report) == UseIndexVerdict::Pending,
+              "C3 仅一条队列完成时必须判 Pending");
+
+        Check(f.manager->RetireIBO(handle, MakeToken(1u, 2u), "c03-partial") !=
+                  BufferRetireRing::RetireResult::Retired,
+              "C3 部分队列完成时不得退休");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C3 部分队列完成时必须保留资源");
+
+        Check(draw.set.ReportCompletion(2u, 1u, DependencyCompletion::Complete).Ok(),
+              "C3 绘制完成证明必须被受理");
+
+        // 全部完成 + 覆盖完整 ⇒ 允许用真实提交承载推迟队列。
+        const BufferRetireRing::RetireResult result =
+            f.manager->RetireIBO(handle, MakeToken(1u, 9u), "c03-complete");
+
+        Check(result == BufferRetireRing::RetireResult::Retired ||
+              result == BufferRetireRing::RetireResult::RetiredPendingUses,
+              "C3 证据齐全时必须受理退休");
+        Check(!f.slots.IsAlive(handle), "C3 证据齐全后身份必须失效");
+    }
+
+    // ── C4：证据完整但未声明覆盖 ⇒ 保守等待 ────────────────────────────────
+    void TestCompleteWithoutCoverageBlocks()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C4 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        RecordedUse use;
+        Check(use.Begin(payload, 301u, &f.index) && use.Submit(MakeToken(3u, 1u)),
+              "C4 提交必须成功");
+        Check(use.set.ReportCompletion(3u, 1u, DependencyCompletion::Complete).Ok(),
+              "C4 完成证明必须被受理");
+
+        UseIndexReport report;
+        Check(f.index.Query(payload->GetResourceIdentity(), report) == UseIndexVerdict::Complete,
+              "C4 结果应为 Complete");
+        Check(!report.fully_covered, "C4 未声明覆盖时不得声称完整");
+
+        Check(f.manager->RetireIBO(handle, MakeToken(3u, 2u), "c04-uncovered") !=
+                  BufferRetireRing::RetireResult::Retired,
+              "C4 覆盖未声明时不得凭一次凭据退休");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C4 覆盖未声明时必须保留资源");
+    }
+
+    // ── C5：集合隔离（不可判定）⇒ 不得退休 ────────────────────────────────
+    void TestFrozenUseBlocks()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C5 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        RecordedUse use;
+        Check(use.Begin(payload, 401u, &f.index), "C5 用途必须登记成功");
+
+        use.set.MarkSubmitUnknown("c03-test-unknown");
+
+        UseIndexReport report;
+        Check(f.index.Query(payload->GetResourceIdentity(), report) == UseIndexVerdict::Unknown,
+              "C5 隔离集合必须判 Unknown");
+
+        Check(f.manager->RetireIBO(handle, MakeToken(1u, 1u), "c05-unknown") !=
+                  BufferRetireRing::RetireResult::Retired,
+              "C5 不可判定时不得退休");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C5 不可判定时必须保留资源");
+    }
+
+    // ── C6：没有用途索引 ⇒ 保守等待 ────────────────────────────────────────
+    void TestMissingIndexBlocks()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C6 夹具必须初始化成功"))
+            return;
+
+        f.manager->SetBufferUseIndexForTesting(nullptr);
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        Check(f.manager->RetireIBO(handle, MakeToken(1u, 1u), "c06-no-index") !=
+                  BufferRetireRing::RetireResult::Retired,
+              "C6 无用途索引时不得退休");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C6 无用途索引时必须保留资源");
+    }
+
+    // ── C7：设备级静默是更强的证据，可以回收 ──────────────────────────────
+    void TestQuiesceOverridesPending()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C7 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        RecordedUse use;
+        Check(use.Begin(payload, 501u, &f.index), "C7 用途必须登记成功");
+
+        f.manager->SetQuiesceProvenForTesting(true);
+
+        Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Released,
+              "C7 已证明静默时必须能回收");
+        Check(!f.slots.IsAlive(handle), "C7 静默回收后身份必须失效");
+        Check(destroyed == 1, "C7 静默回收必须恰好销毁一次");
+    }
+
+    // ── C8：索引容量耗尽 ⇒ 不得把「没登记上」当成没有用途 ─────────────────
+    void TestIndexCapacityIsConservative()
+    {
+        ResourceUseIndex small(1);
+
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C8 夹具必须初始化成功"))
+            return;
+
+        f.manager->SetBufferUseIndexForTesting(&small);
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = new C03FakeBuffer(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+
+        RecordedUse first;
+        Check(first.Begin(payload, 601u, &small), "C8 第一条用途登记成功");
+
+        // 第二条用途在索引容量耗尽时登记失败；不得因此放行退休。
+        RecordedUse second;
+        Check(second.Begin(payload, 602u, &small), "C8 第二条用途在集合侧仍应成立");
+
+        UseIndexReport report;
+        const UseIndexVerdict verdict = small.Query(payload->GetResourceIdentity(), report);
+
+        Check(verdict != UseIndexVerdict::Empty,
+              "C8 索引容量耗尽不得判 Empty");
+
+        Check(f.manager->RetireIBO(handle, MakeToken(1u, 1u), "c08-capacity") !=
+                  BufferRetireRing::RetireResult::Retired,
+              "C8 索引不完整时不得退休");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "C8 索引不完整时必须保留资源");
+    }
+}
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestBufferC03Evidence"));
+
+    TestRecordedNotSubmittedBlocks();
+    TestSubmittedPendingBlocks();
+    TestMultiQueueNeedsAllComplete();
+    TestCompleteWithoutCoverageBlocks();
+    TestFrozenUseBlocks();
+    TestMissingIndexBlocks();
+    TestQuiesceOverridesPending();
+    TestIndexCapacityIsConservative();
+
+    if (g_failed != 0)
+    {
+        GLogError(u8"=== TestBufferC03Evidence: %d 项失败 / %d 项检查 ===",
+                  g_failed, g_passed + g_failed);
+        return 1;
+    }
+
+    GLogInfo(u8"=== TestBufferC03Evidence: %d 项全部通过 ===", g_passed);
+    return 0;
+}

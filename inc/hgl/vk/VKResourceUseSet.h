@@ -8,6 +8,20 @@
 namespace hgl::graph{
 
 class SubmissionCompletionOracle;
+class ResourceUseIndex;
+
+/**
+ * 单个用途槽的证据快照（供 `ResourceUseIndex` 汇合，不复制 token）。
+ */
+struct UseSetUseEvidence
+{
+    bool         present      = false;   ///< 本集合是否仍有该身份的用途槽
+    bool         frozen       = false;   ///< 集合已隔离：任何结论都不可判定
+    bool         recording    = false;   ///< 仍在录制或已录制未提交
+    bool         unproven     = false;   ///< 该用途存在永久不可证明的提交
+    uint32_t     live_submits = 0;       ///< 仍未证明完成的提交数（集合级）
+    ResourceUsage usage       = ResourceUsage::Read;
+};
 
 /*
  * R3 / rh3-recording-uses：命令单元级资源使用集合。
@@ -232,6 +246,10 @@ private:
 
     FrameSubmission * tx = nullptr;   ///< 绑定的帧事务（可为空：纯命令单元台架）
 
+    /// 按本体身份聚合的用途索引（**非拥有**，可为空：台架/未接线路径）。
+    /// 集合只在登记成功后写入索引；索引不持有 token，也不推进本集合状态。
+    ResourceUseIndex * use_index = nullptr;
+
     uint32_t stat_acquired=0, stat_rejected=0, stat_blocked=0, stat_released=0;
     uint32_t stat_unproven=0, stat_deps=0, stat_closure_max=0;
     uint32_t stat_bound=0, stat_submit_blocked=0;
@@ -258,6 +276,8 @@ private:
     void      ReleaseAllUsesLocked();
     void      FreezeLocked(const char *reason);
     void      RecomputeClosureLocked();
+    /// 把当前全部活动用途同步到索引（索引只是查询入口，失败 ⇒ 该身份保守判 Unindexed）。
+    void      SyncIndexLocked();
     void      SettleCompletionLocked();
     void      SyncDispatchCensusLocked();
     void      DropDispatchCensusLocked();
@@ -299,6 +319,18 @@ public:
     /// 绑定帧事务（可为 nullptr 解绑）。绑定后用途取得/丢弃/提交转发给事务。
     void BindTransaction(FrameSubmission *transaction);
     FrameSubmission * GetTransaction() const;
+
+    /**
+     * 绑定用途索引（可为 nullptr 解绑）。
+     *
+     * 绑定后，每个成功新增的用途槽都会以 (本集合, 身份, 槽代际) 登记，使退休
+     * 侧能按本体身份汇合全部在飞用途。索引只是查询入口，不改变本集合语义。
+     */
+    void BindUseIndex(ResourceUseIndex *index);
+    ResourceUseIndex * GetUseIndex() const;
+
+    /// 该身份的用途证据快照（只读，不释放任何用途）。
+    bool QueryUseEvidence(const ResourceIdentity &key, UseSetUseEvidence &out) const;
 
     /// `Open → Recording`：命令缓冲 Begin 成功（幂等）。
     FrameDiag BeginRecording();

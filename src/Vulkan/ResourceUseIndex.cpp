@@ -1,0 +1,326 @@
+﻿#include<hgl/vk/ResourceUseIndex.h>
+#include<hgl/vk/VKResourceUseSet.h>
+#include<hgl/log/Log.h>
+
+namespace hgl::graph
+{
+    ResourceUseIndex::ResourceUseIndex(const int capacity)
+        : capacity_limit(capacity > 0 ? capacity : kDefaultCapacity)
+    {
+    }
+
+    int ResourceUseIndex::FindEntry(const ResourceUseSet *set, const ResourceIdentity &key) const noexcept
+    {
+        for (int i = 0; i < entries.GetCount(); ++i)
+        {
+            if (entries[i].set == set && entries[i].key == key)
+                return i;
+        }
+
+        return -1;
+    }
+
+    int ResourceUseIndex::FindCoverage(const ResourceIdentity &key) const noexcept
+    {
+        for (int i = 0; i < coverage.GetCount(); ++i)
+        {
+            if (coverage[i].key == key)
+                return i;
+        }
+
+        return -1;
+    }
+
+    bool ResourceUseIndex::Register(ResourceUseSet *set, const ResourceIdentity &key, const uint32 slot_epoch)
+    {
+        if (!set || !IsUsableResourceIdentity(key))
+        {
+            ++stats.rejected_capacity;
+            return false;
+        }
+
+        hgl::MutexLock guard(&lock);
+
+        if (FindEntry(set, key) >= 0)
+        {
+            ++stats.deduplicated;
+            return true;
+        }
+
+        if (static_cast<int>(entries.GetCount()) >= capacity_limit)
+        {
+            ++stats.rejected_capacity;
+            return false;
+        }
+
+        try
+        {
+            entries.Reserve(entries.GetCount() + 1);
+        }
+        catch (...)
+        {
+            ++stats.rejected_capacity;
+            return false;
+        }
+
+        Entry entry;
+        entry.key        = key;
+        entry.set        = set;
+        entry.slot_epoch = slot_epoch;
+
+        try
+        {
+            entries.Add(entry);
+        }
+        catch (...)
+        {
+            ++stats.rejected_capacity;
+            return false;
+        }
+
+        ++stats.registered;
+        stats.live_entries = static_cast<uint32>(entries.GetCount());
+        return true;
+    }
+
+    void ResourceUseIndex::UnregisterSet(const ResourceUseSet *set)
+    {
+        if (!set)
+            return;
+
+        hgl::MutexLock guard(&lock);
+
+        for (int i = entries.GetCount() - 1; i >= 0; --i)
+        {
+            if (entries[i].set != set)
+                continue;
+
+            entries.Delete(i, 1);
+            ++stats.unregistered;
+        }
+
+        stats.live_entries = static_cast<uint32>(entries.GetCount());
+    }
+
+    void ResourceUseIndex::Unregister(const ResourceUseSet *set, const ResourceIdentity &key)
+    {
+        if (!set)
+            return;
+
+        hgl::MutexLock guard(&lock);
+
+        const int index = FindEntry(set, key);
+
+        if (index < 0)
+            return;
+
+        entries.Delete(index, 1);
+        ++stats.unregistered;
+        stats.live_entries = static_cast<uint32>(entries.GetCount());
+    }
+
+    bool ResourceUseIndex::DeclareFullCoverage(const ResourceIdentity &key)
+    {
+        if (!IsUsableResourceIdentity(key))
+            return false;
+
+        hgl::MutexLock guard(&lock);
+
+        if (FindCoverage(key) >= 0)
+            return true;
+
+        if (static_cast<int>(coverage.GetCount()) >= kCoverageLimit)
+            return false;
+
+        try
+        {
+            coverage.Reserve(coverage.GetCount() + 1);
+
+            Coverage entry;
+            entry.key = key;
+            coverage.Add(entry);
+        }
+        catch (...)
+        {
+            return false;
+        }
+
+        stats.coverage_entries = static_cast<uint32>(coverage.GetCount());
+        return true;
+    }
+
+    bool ResourceUseIndex::IsFullCoverage(const ResourceIdentity &key) const noexcept
+    {
+        hgl::MutexLock guard(&lock);
+        return FindCoverage(key) >= 0;
+    }
+
+    void ResourceUseIndex::Forget(const ResourceIdentity &key)
+    {
+        hgl::MutexLock guard(&lock);
+
+        for (int i = entries.GetCount() - 1; i >= 0; --i)
+        {
+            if (entries[i].key == key)
+                entries.Delete(i, 1);
+        }
+
+        const int cov = FindCoverage(key);
+
+        if (cov >= 0)
+            coverage.Delete(cov, 1);
+
+        stats.live_entries   = static_cast<uint32>(entries.GetCount());
+        stats.coverage_entries = static_cast<uint32>(coverage.GetCount());
+    }
+
+    UseIndexVerdict ResourceUseIndex::Query(const ResourceIdentity &key, UseIndexReport &out) const
+    {
+        out = UseIndexReport();
+
+        if (!IsUsableResourceIdentity(key))
+        {
+            hgl::MutexLock guard(&lock);
+            ++stats.queries;
+            ++stats.unknown_queries;
+            out.verdict = UseIndexVerdict::Unknown;
+            return out.verdict;
+        }
+
+        ResourceUseSet *snapshot[kSnapshotLimit];
+        int snapshot_count = 0;
+        int total_matched   = 0;
+
+        {
+            hgl::MutexLock guard(&lock);
+
+            ++stats.queries;
+
+            for (int i = 0; i < entries.GetCount(); ++i)
+            {
+                if (!(entries[i].key == key))
+                    continue;
+
+                ++total_matched;
+
+                if (snapshot_count < kSnapshotLimit)
+                    snapshot[snapshot_count++] = entries[i].set;
+            }
+
+            out.fully_covered = FindCoverage(key) >= 0;
+
+            if (total_matched > kSnapshotLimit)
+            {
+                ++stats.overflow_queries;
+                ++stats.unknown_queries;
+                out.indexed_sets      = static_cast<uint32>(total_matched);
+                out.snapshot_overflow = static_cast<uint32>(total_matched - kSnapshotLimit);
+                out.verdict           = UseIndexVerdict::Unknown;
+                return out.verdict;
+            }
+        }
+
+        out.indexed_sets = static_cast<uint32>(total_matched);
+
+        if (snapshot_count == 0)
+        {
+            // 「索引里没有」不等于「没有被使用」：未声明覆盖完整时无法证明。
+            out.verdict = out.fully_covered ? UseIndexVerdict::Empty : UseIndexVerdict::Unindexed;
+
+            hgl::MutexLock guard(&lock);
+
+            if (out.verdict == UseIndexVerdict::Empty)
+                ++stats.empty_queries;
+            else
+                ++stats.unindexed_queries;
+
+            return out.verdict;
+        }
+
+        bool any_pending = false;
+        bool any_unknown = false;
+        bool any_present_complete = false;
+
+        for (int i = 0; i < snapshot_count; ++i)
+        {
+            UseSetUseEvidence evidence;
+
+            if (!snapshot[i]->QueryUseEvidence(key, evidence))
+            {
+                any_unknown = true;
+                continue;
+            }
+
+            if (evidence.frozen)
+            {
+                any_unknown = true;
+                continue;
+            }
+
+            out.live_submits += evidence.live_submits;
+
+            if (evidence.unproven)
+            {
+                ++out.unproven;
+                any_unknown = true;
+                continue;
+            }
+
+            if (evidence.live_submits != 0)
+            {
+                any_pending = true;
+                continue;
+            }
+
+            if (!evidence.present)
+                continue;   // 本集合已不持有该身份，无证据可加
+
+            if (evidence.recording)
+            {
+                ++out.recording;
+                any_pending = true;
+                continue;
+            }
+
+            any_present_complete = true;
+        }
+
+        if (any_unknown)
+            out.verdict = UseIndexVerdict::Unknown;
+        else if (any_pending)
+            out.verdict = UseIndexVerdict::Pending;
+        else if (any_present_complete)
+            out.verdict = UseIndexVerdict::Complete;
+        else
+            out.verdict = UseIndexVerdict::Unindexed;   // 全部集合已不持有：无法证明覆盖
+
+        hgl::MutexLock guard(&lock);
+
+        switch (out.verdict)
+        {
+            case UseIndexVerdict::Unindexed: ++stats.unindexed_queries; break;
+            case UseIndexVerdict::Empty:     ++stats.empty_queries;     break;
+            case UseIndexVerdict::Pending:   ++stats.pending_queries;   break;
+            case UseIndexVerdict::Complete:  ++stats.complete_queries;  break;
+            case UseIndexVerdict::Unknown:   ++stats.unknown_queries;   break;
+        }
+
+        return out.verdict;
+    }
+
+    ResourceUseIndex::Stats ResourceUseIndex::GetStats() const
+    {
+        hgl::MutexLock guard(&lock);
+        Stats snapshot = stats;
+        snapshot.live_entries     = static_cast<uint32>(entries.GetCount());
+        snapshot.capacity         = static_cast<uint32>(capacity_limit);
+        snapshot.coverage_entries = static_cast<uint32>(coverage.GetCount());
+        return snapshot;
+    }
+
+    uint32 ResourceUseIndex::EntryCount() const
+    {
+        hgl::MutexLock guard(&lock);
+        return static_cast<uint32>(entries.GetCount());
+    }
+}//namespace hgl::graph

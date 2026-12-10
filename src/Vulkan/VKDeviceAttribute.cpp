@@ -6,6 +6,7 @@
 #include<hgl/vk/VKSurface.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKSubmissionTracker.h>
+#include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/sync/Atomic.h>
 #include<iostream>
 
@@ -27,6 +28,9 @@ VulkanDevAttr::VulkanDevAttr(VulkanInstance *inst,const VulkanPhyDevice *pd,Vulk
     // 提交追踪器与设备实例同生命周期：所有 DeviceQueue wrapper 的提交记录、
     // fence 环所有权、物理队列同步域都由它托管（方案 A §4.1 / R1-1）。
     submission_tracker=new SubmissionTracker(device_generation);
+
+    // C03 用途索引：与设备实例同生命周期。缺失 ⇒ 退休侧一律保守等待（fail-closed）。
+    use_index=new ResourceUseIndex();
 }
 
 VulkanDevAttr::~VulkanDevAttr()
@@ -99,6 +103,12 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker)
 
         delete submission_tracker;
         submission_tracker=nullptr;
+    }
+
+    if(use_index)
+    {
+        delete use_index;
+        use_index=nullptr;
     }
 
 #ifdef _DEBUG

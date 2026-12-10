@@ -4,6 +4,7 @@
 #include<hgl/graph/core/BufferLifecycleBook.h>
 #include<hgl/graph/core/CredentialRetireBook.h>
 #include<hgl/core/ResourceHolderRights.h>
+#include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/vk/VertexBufferAllocator.h>
 #include<hgl/vk/ResourceRetirementRing.h>
 #include<hgl/vk/VKDevice.h>
@@ -63,6 +64,9 @@ private:
     /// 为空 ⇒ 所有受管缓冲的创建与退休一律拒绝（fail-closed）：没有权威就无法保证
     /// 析构后仍有人负责，绝不假装已释放。
     BufferLifecycleBook *buffer_lifecycle = nullptr;
+
+    /// 测试/无设备注入的用途索引（**非拥有**）。为空时从设备属性取生产索引。
+    ResourceUseIndex *buffer_use_index = nullptr;
 
     /// 测试专用：替代设备级静默事实位（生产始终读 `VulkanDevice::IsQuiesceProven()`）。
     bool quiesce_proven_for_testing = false;
@@ -133,6 +137,25 @@ public: //Release
     /// 由 `GraphicsContext` 挂接生命周期簿（簿归上下文所有，寿命长于本模块）。
     void SetBufferLifecycle(BufferLifecycleBook *book) { buffer_lifecycle = book; }
     BufferLifecycleBook *GetBufferLifecycle() const { return buffer_lifecycle; }
+
+    /// 测试注入：无设备时提供用途索引；生产为空并自动取设备索引。
+    void SetBufferUseIndexForTesting(ResourceUseIndex *index) { buffer_use_index = index; }
+
+    /**
+     * 当前用途索引（C03）。无设备且未注入 ⇒ nullptr，退休侧据此保守等待。
+     */
+    ResourceUseIndex *GetBufferUseIndex() const;
+
+    /**
+     * 声明该缓冲的全部用途都经过用途登记（覆盖完整）。
+     *
+     * 只有能证明「所有使用路径都会 RecordResourceUse」的生产者才可调用；未声明
+     * 的缓冲在缺少设备级静默证明时一律不得凭一次提交凭据退休。
+     */
+    bool DeclareFullUseCoverage(BufferHandle handle, const char *reason);
+
+    /// 诊断/测试：按本体身份汇合用途证据（不改变任何状态）。
+    UseIndexVerdict QueryBufferUseEvidence(BufferHandle handle, UseIndexReport &out) const;
 
     /// 测试专用：显式设定「设备级静默已证明」事实位。生产代码不得调用。
     void SetQuiesceProvenForTesting(const bool proven)
