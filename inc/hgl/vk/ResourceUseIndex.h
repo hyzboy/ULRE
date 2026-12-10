@@ -179,6 +179,20 @@ namespace hgl::graph
         mutable bool   query_admission_closed = false;
         mutable hgl::CondVar query_drain_cond;
 
+        /**
+         * 外部访问租约计数。
+         *
+         * 内部在飞查询计数只覆盖「已经进入 Query」的调用者；调用者可能已经
+         * 取得索引指针但还没进入查询。租约把「取得指针」与「准入检查」合并成
+         * 一步，关闭必须等它归零才允许析构。
+         */
+        mutable uint32 access_refs = 0;
+
+        bool BeginAccess() const noexcept;
+        void EndAccess() const noexcept;
+
+        friend class ResourceUseIndexAccess;
+
         /// 测试同步点（见 SetQueryBarrierForTesting）；生产恒为 nullptr。
         mutable void (*query_barrier)(void *) = nullptr;
         mutable void *query_barrier_user      = nullptr;
@@ -320,11 +334,18 @@ namespace hgl::graph
         /// 在飞 Query 数（含尾部统计段）。
         uint32 InFlightQueryCount() const noexcept;
 
+        /// 当前持有的访问租约数（诊断/测试）。关闭必须同时排空它。
+        uint32 AccessCount() const noexcept;
+
         /**
-         * 关闭查询准入并等待在飞 Query 归零。
+         * 关闭访问准入并等待租约与在飞 Query 归零。
          *
-         * 关闭后新查询返回 `Unknown`（保守，不放行）。返回 true 才表示索引可安全
-         * 析构；超时返回 false 时必须保留索引，不得 delete。
+         * 关闭后新访问租约与 `Query` 都失败：`Query` 返回 `Unknown`（保守，
+         * 不放行），访问租约返回空。返回 true 才表示索引可安全析构；false 时
+         * 必须保留索引，不得 delete。
+         *
+         * `timeout_sec` 是**一次关闭**的总预算（不是每次唤醒各给一份）：
+         * 虚假唤醒只继续等待剩余预算；`<= 0` 只做一次非阻塞检查。
          */
         bool CloseQueryAdmissionAndWait(double timeout_sec) noexcept;
 
@@ -340,4 +361,68 @@ namespace hgl::graph
             inject_allocation_failure = on;
         }
     };//class ResourceUseIndex
+
+    /**
+     * 索引访问租约：取得指针与准入检查在同一临界区内完成。
+     *
+     * 调用方**不得**跨调用保存裸 `ResourceUseIndex*`：索引所有者关闭时先封住
+     * 新租约，再等待既有租约与在飞查询归零，只有成功后才销毁索引。租约为空
+     * 表示索引已关闭或不存在，调用方必须按保守结论处理（Query ⇒ `Unchanged`/
+     * `Unknown`，登记 ⇒ 拒绝）。
+     */
+    class ResourceUseIndexAccess
+    {
+        ResourceUseIndex *index = nullptr;
+
+    public:
+
+        ResourceUseIndexAccess() = default;
+
+        explicit ResourceUseIndexAccess(ResourceUseIndex *const target) noexcept
+            : index(target)
+        {
+            if (index && !index->BeginAccess())
+                index = nullptr;
+        }
+
+        ResourceUseIndexAccess(const ResourceUseIndexAccess &) = delete;
+        ResourceUseIndexAccess &operator=(const ResourceUseIndexAccess &) = delete;
+
+        ResourceUseIndexAccess(ResourceUseIndexAccess &&other) noexcept
+            : index(other.index)
+        {
+            other.index = nullptr;
+        }
+
+        ResourceUseIndexAccess &operator=(ResourceUseIndexAccess &&other) noexcept
+        {
+            if (this == &other)
+                return *this;
+
+            Reset();
+            index = other.index;
+            other.index = nullptr;
+            return *this;
+        }
+
+        ~ResourceUseIndexAccess()
+        {
+            Reset();
+        }
+
+        void Reset() noexcept
+        {
+            if (!index)
+                return;
+
+            index->EndAccess();
+            index = nullptr;
+        }
+
+        bool IsValid() const noexcept { return index != nullptr; }
+        explicit operator bool() const noexcept { return index != nullptr; }
+
+        ResourceUseIndex * Get() const noexcept { return index; }
+        ResourceUseIndex * operator->() const noexcept { return index; }
+    };
 }//namespace hgl::graph

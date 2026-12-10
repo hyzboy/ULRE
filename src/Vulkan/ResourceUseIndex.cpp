@@ -1,5 +1,6 @@
 #include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/vk/VKResourceUseSet.h>
+#include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
 
 namespace hgl::graph
@@ -714,18 +715,59 @@ namespace hgl::graph
         return in_flight_queries;
     }
 
+    uint32 ResourceUseIndex::AccessCount() const noexcept
+    {
+        hgl::MutexLock guard(&lock);
+        return access_refs;
+    }
+
+    bool ResourceUseIndex::BeginAccess() const noexcept
+    {
+        hgl::MutexLock guard(&lock);
+
+        if (query_admission_closed)
+            return false;
+
+        ++access_refs;
+        return true;
+    }
+
+    void ResourceUseIndex::EndAccess() const noexcept
+    {
+        hgl::MutexLock guard(&lock);
+
+        if (access_refs > 0)
+            --access_refs;
+
+        if (access_refs == 0)
+            query_drain_cond.Broadcast();
+    }
+
     bool ResourceUseIndex::CloseQueryAdmissionAndWait(double timeout_sec) noexcept
     {
         hgl::MutexLock guard(&lock);
 
         query_admission_closed = true;
 
-        while (in_flight_queries != 0)
-        {
-            if (!query_drain_cond.Wait(&lock, timeout_sec))
-                return false;
-        }
+        // 总预算只计算一次：每次唤醒都用剩余时间，虚假唤醒不会重置预算。
+        const bool bounded = timeout_sec > 0.0;
+        const double deadline = bounded ? GetTimeSec() + timeout_sec : 0.0;
 
-        return true;
+        for (;;)
+        {
+            if (access_refs == 0 && in_flight_queries == 0)
+                return true;
+
+            if (!bounded)
+                return false;   // 非正超时：只做一次非阻塞检查
+
+            const double remaining = deadline - GetTimeSec();
+
+            if (remaining <= 0.0)
+                return false;
+
+            // 唤醒只表示状态可能变化；循环顶部重新检查两个计数。
+            query_drain_cond.Wait(&lock, remaining);
+        }
     }
 }//namespace hgl::graph
