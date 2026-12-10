@@ -868,6 +868,110 @@ namespace
         Check(!map.IsAlive(handle), "D12 退休后身份必须失效");
     }
 
+    // ── D13：C02 聚合验收——份额、准入、退休在一次真实事务里不得丢责任 ──────
+    // 组合 D10/D11/D12 与依赖阻塞：多份份额 → 被拒交接 → 原地重试 → 准入关闭
+    // → 既有授权仍可工作并解除 → 泵动在依赖解除后完成退休 → 全程责任可追。
+    void TestRightsRetireAggregateTransaction()
+    {
+        Map map;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry));
+        map.BindDomain(domain);
+
+        Payload target_payload, early_payload, late_payload;
+        const Handle target = map.Acquire(&target_payload);
+        const Handle early  = map.Acquire(&early_payload);
+        const Handle late   = map.Acquire(&late_payload);
+
+        ResourceDependencyGraph graph;
+        Check(graph.Add(ResourceRef::Of(early), ResourceRef::Of(target), "C02.early"),
+              "D13 前置：既有依赖必须登记");
+
+        Holders holders;
+        Book book(graph);
+        Check(book.BindDomain(domain), "D13 前置：退休簿必须绑定管理域");
+
+        LastReturnHandoff<GeometryAssetTag> wrong(holders, domain + 23u, book);
+        wrong.Install(&graph);
+
+        ResourceHolderShare<GeometryAssetTag> first, last;
+
+        Check(holders.Acquire(target, first) == HolderAcquireStatus::Ok,
+              "D13 第一份份额");
+        Check(holders.Acquire(target, last) == HolderAcquireStatus::Ok,
+              "D13 第二份份额");
+        Check(holders.LiveShareCount() == 2, "D13 必须计两份在世份额");
+
+        // ① 非最后一份：归还不得关闭任何准入。
+        Check(first.Release() == HolderReleaseStatus::Released,
+              "D13 非最后一份必须报 Released");
+        Check(!book.IsClosing(target), "D13 非最后一份不得关闭退休准入");
+        Check(graph.Add(ResourceRef::Of(late), ResourceRef::Of(target), "C02.before-last"),
+              "D13 仍有在世份额时不得拒绝新依赖");
+        Check(graph.Remove(ResourceRef::Of(late), ResourceRef::Of(target)),
+              "D13 前置：移除刚登记的依赖");
+
+        // ② 最后一份被拒：份额保留、责任保留、准入立即关闭。
+        Check(last.Release() == HolderReleaseStatus::HandoffDeferred,
+              "D13 最后一份被拒必须报 HandoffDeferred");
+        Check(last.IsValid() && holders.Count(target) == 1,
+              "D13 被拒后调用方必须仍持有份额");
+        Check(holders.PendingReturnCount() == 1, "D13 责任必须恰好保留一份");
+        Check(!book.IsClosing(target), "D13 被拒时退休簿不得假装已受理");
+
+        const uint64 rejected_before = graph.GetStats().rejected_closing;
+        Check(!graph.Add(ResourceRef::Of(late), ResourceRef::Of(target), "C02.late"),
+              "D13 最后归还后不得再登记新依赖");
+        Check(graph.GetStats().rejected_closing > rejected_before,
+              "D13 拒绝必须归因为 closing");
+
+        // ③ 既有授权继续有效：登记在归还之前的依赖者不受影响（不是作废既有关系），
+        // 其边仍可在之后正常解除。
+        {
+            const ResourceDependencyGraph::DependencySet snapshot =
+                graph.SnapshotDependents(ResourceRef::Of(target));
+
+            Check(snapshot.valid && snapshot.count == 1,
+                  "D13 关闭新准入不得作废既有依赖关系");
+        }
+
+        // ④ 障碍解除后同一份额原地重试成功，责任转为退休簿受理。
+        wrong.Uninstall();
+
+        LastReturnHandoff<GeometryAssetTag> right(holders, domain, book);
+        right.Install(&graph);
+
+        Check(last.Release() == HolderReleaseStatus::ReleasedLast,
+              "D13 重试必须被受理");
+        Check(!last.IsValid() && holders.Count(target) == 0,
+              "D13 受理后份额必须归零");
+
+        // ⑤ 仍有依赖者 ⇒ 不得退休，记录保留且责任可追。
+        ExecCtx ctx;
+        ctx.map = &map;
+
+        const ResourceDrainReport blocked = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(blocked.retired == 0 && ctx.calls == 0,
+              "D13 仍有依赖者时不得执行退休");
+        Check(blocked.book_pending == 1 && !blocked.Clean(),
+              "D13 依赖阻塞时必须保留记录并如实报告未收敛");
+        Check(map.IsAlive(target), "D13 阻塞期间目标必须仍然有效");
+
+        // ⑥ 依赖解除后同一入口自动完成，且不误伤其他身份。
+        Check(graph.Remove(ResourceRef::Of(early), ResourceRef::Of(target), "C02.early"),
+              "D13 依赖必须可解除");
+
+        const ResourceDrainReport done = Drains::Pump(holders, domain, book, &ctx, Execute);
+        Check(done.retired == 1 && done.book_pending == 0 && done.pending_after == 0,
+              "D13 依赖解除后必须完成退休且不留责任");
+        Check(done.Clean(), "D13 全部责任结清后必须报告干净");
+        Check(!map.IsAlive(target), "D13 退休后目标身份必须失效");
+        Check(map.IsAlive(early) && map.IsAlive(late),
+              "D13 不得误伤任何其他身份");
+
+        right.Uninstall();
+    }
+
 }//namespace
 
 int main()
@@ -888,6 +992,7 @@ int main()
     TestRejectedReleaseKeepsShareForRetry();
     TestRejectedHandoffClosesDependencyAdmission();
     TestDestructorDeferredResponsibilityIsOwned();
+    TestRightsRetireAggregateTransaction();
 
     if (g_failed != 0)
     {
