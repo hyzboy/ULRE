@@ -592,6 +592,15 @@ namespace hgl::graph
             out.verdict = UseIndexVerdict::Unindexed;   // 全部集合已不持有：无法证明覆盖
 
         // 证据已取完：释放快照引用（析构方据此继续）。
+        //
+        // 测试同步点放在这里：这是「查询仍持有引用、但已不再读集合」的唯一窗口，
+        // 也是重绑定/析构真正与查询交错的时刻。
+        void (*const barrier)(void *) = query_barrier;
+        void *const barrier_user      = query_barrier_user;
+
+        if (barrier)
+            barrier(barrier_user);
+
         for (int i = 0; i < snapshot_count; ++i)
             DropSetRef(snapshot[i]);
 
@@ -636,5 +645,12 @@ namespace hgl::graph
     {
         hgl::MutexLock guard(&lock);
         return static_cast<uint32>(set_refs.GetCount());
+    }
+
+    void ResourceUseIndex::SetQueryBarrierForTesting(void (*fn)(void *), void *user) const noexcept
+    {
+        hgl::MutexLock guard(&lock);
+        query_barrier      = fn;
+        query_barrier_user = user;
     }
 }//namespace hgl::graph

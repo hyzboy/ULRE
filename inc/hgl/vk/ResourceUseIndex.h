@@ -173,6 +173,10 @@ namespace hgl::graph
 
         mutable ValueArray<SetRef> set_refs;
         mutable hgl::CondVar      ref_cond;
+
+        /// 测试同步点（见 SetQueryBarrierForTesting）；生产恒为 nullptr。
+        mutable void (*query_barrier)(void *) = nullptr;
+        mutable void *query_barrier_user      = nullptr;
         int capacity_limit = kDefaultCapacity;
 
         mutable hgl::Mutex lock;
@@ -279,5 +283,13 @@ namespace hgl::graph
 
         /// 在飞查询引用表当前条目数（诊断/测试：不得随已见集合数无界增长）。
         uint32 SetRefCount() const;
+
+        /**
+         * 测试专用同步点：在「证据已取完、快照引用尚未释放」的窗口调用一次。
+         *
+         * 该窗口正是重绑定/析构与在飞查询真正交错的时刻。生产不设置（默认
+         * nullptr），因此不改变任何语义。回调里**不得**再调用本索引的接口。
+         */
+        void SetQueryBarrierForTesting(void (*fn)(void *), void *user) const noexcept;
     };//class ResourceUseIndex
 }//namespace hgl::graph

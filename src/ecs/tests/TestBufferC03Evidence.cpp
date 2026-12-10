@@ -1402,6 +1402,155 @@ namespace
               "C25 已收敛身份不得再发行份额");
     }
 
+    // ── C26：旧索引不得在仍有在飞查询时被认为可析构 ─────────────────────────
+    //
+    // 重绑定只把 `use_index` 指向新索引，并对旧索引 `UnregisterSet`：旧索引里
+    // 仍留有在飞查询的 `set_refs`。若调用方在重绑定返回后立刻析构旧索引，查询
+    // 结束时的 `DropSetRef` 会写已释放对象。判据：**重绑定必须等到旧索引的
+    // 引用归零才返回**，否则「返回即可析构」这一前提不成立。
+    void TestRebindDrainsOldIndexReferences()
+    {
+        C03Fixture f;
+
+        if (!Check(f.Init(), "C26 夹具必须初始化成功"))
+            return;
+
+        int destroyed = 0;
+        C03FakeBuffer *const payload = NewPayload(&destroyed);
+        const BufferHandle handle = f.Register(payload);
+        const ResourceIdentity identity = payload->GetResourceIdentity();
+
+        Check(f.index.DeclareFullCoverage(identity), "C26 覆盖声明必须成功");
+
+        // 目标索引必须比 `use` 活得久：`use.set` 析构时会向当前索引解绑。
+        ResourceUseIndex target;
+
+        RecordedUse use;
+        Check(use.Begin(payload, 2601u, &f.index), "C26 用途必须登记成功");
+
+        // 查询线程：停在「已取证据、未放引用」的窗口。
+        struct ParkedQuery
+        {
+            ResourceUseIndex *index = nullptr;
+            ResourceIdentity  key;
+
+            hgl::atom_bool inside{false};
+            hgl::atom_bool release{false};
+            hgl::atom_bool finished{false};
+        };
+
+        ParkedQuery parked;
+        parked.index = &f.index;
+        parked.key   = identity;
+
+        f.index.SetQueryBarrierForTesting(
+            [](void *user)
+            {
+                ParkedQuery *const p = static_cast<ParkedQuery *>(user);
+                p->inside = true;
+
+                // 有界等待：主线程一定会放行，这里只等结果。
+                for (int i = 0; i < 20000 && !p->release.load(); ++i)
+                    hgl::SleepSecond(0.0005);
+            }, &parked);
+
+        struct QueryRunner : public hgl::Thread
+        {
+            ParkedQuery *parked = nullptr;
+
+            bool Execute() override
+            {
+                UseIndexReport report;
+                parked->index->Query(parked->key, report);
+                parked->finished = true;
+                return false;
+            }
+        };
+
+        QueryRunner runner;
+        runner.parked = &parked;
+
+        if (!Check(runner.Start(), "C26 查询线程必须启动"))
+            return;
+
+        // 有界等待查询真正进入窗口。
+        for (int i = 0; i < 20000 && !parked.inside.load(); ++i)
+            hgl::SleepSecond(0.0005);
+
+        if (!Check(parked.inside.load(), "C26 查询必须停在引用窗口"))
+        {
+            parked.release = true;
+            runner.StopAndJoin(10.0);
+            f.index.SetQueryBarrierForTesting(nullptr, nullptr);
+            return;
+        }
+
+        Check(f.index.SetRefCount() == 1u, "C26 停住时旧索引必须持有 1 条查询引用");
+
+        // 重绑定放到独立线程：若实现正确，它会阻塞到引用归零。
+        struct RebindRunner : public hgl::Thread
+        {
+            ResourceUseSet   *set    = nullptr;
+            ResourceUseIndex *target = nullptr;
+            hgl::atom_bool    started{false};
+            hgl::atom_bool    done{false};
+
+            bool Execute() override
+            {
+                started = true;
+                set->BindUseIndex(target);
+                done = true;
+                return false;
+            }
+        };
+
+        RebindRunner rebind;
+        rebind.set    = &use.set;
+        rebind.target = &target;
+
+        if (!Check(rebind.Start(), "C26 重绑定线程必须启动"))
+        {
+            parked.release = true;
+            runner.StopAndJoin(10.0);
+            f.index.SetQueryBarrierForTesting(nullptr, nullptr);
+            return;
+        }
+
+        for (int i = 0; i < 20000 && !rebind.started.load(); ++i)
+            hgl::SleepSecond(0.0005);
+
+        // 观察窗：查询仍停在窗口内，重绑定**不得**返回。200ms 只是判定「未阻塞」的
+        // 上界——未被阻塞的实现会远早于此返回，不存在需要靠运气命中的时序。
+        for (int i = 0; i < 400 && !rebind.done.load(); ++i)
+            hgl::SleepSecond(0.0005);
+
+        Check(!rebind.done.load(),
+              "C26 旧索引仍有在飞查询时重绑定不得返回（返回即可析构的前提）");
+        Check(f.index.SetRefCount() == 1u, "C26 重绑定期间旧索引引用不得被抹掉");
+
+        // 放行查询：重绑定应当随即完成，且两边引用都归零。
+        parked.release = true;
+
+        if (!Check(runner.Join(10.0), "C26 查询线程必须在限时内结束"))
+            runner.StopAndJoin(10.0);
+
+        if (!Check(rebind.Join(10.0), "C26 重绑定必须在查询结束后完成"))
+            rebind.StopAndJoin(10.0);
+
+        Check(rebind.done.load(), "C26 重绑定必须最终完成");
+        Check(f.index.SetRefCount() == 0u,
+              "C26 重绑定返回后旧索引不得残留查询引用（此时才可析构）");
+        Check(f.index.EntryCount() == 0u, "C26 旧索引不得残留登记项");
+        Check(target.EntryCount() == 1u, "C26 新索引必须接手既有用途");
+
+        f.index.SetQueryBarrierForTesting(nullptr, nullptr);
+
+        UseIndexReport report;
+        Check(target.Query(identity, report) == UseIndexVerdict::Pending,
+              "C26 新索引必须仍能看到该用途");
+        Check(f.slots.IsAlive(handle) && destroyed == 0, "C26 不得销毁载荷");
+    }
+
     // ── C22：依赖闭入时主用途必须整体回滚 ──────────────────────────────────
     //
     // 依赖闭包引入的键同样是「新用途」。任一依赖已闭入 ⇒ 整次操作失败，
@@ -1482,6 +1631,7 @@ int main()
     TestQueryReferenceIsReclaimed();
     TestRebindWithInflightQuery();
     TestShareIssuanceVersusRetirement();
+    TestRebindDrainsOldIndexReferences();
 
     if (g_failed != 0)
     {

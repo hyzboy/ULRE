@@ -759,37 +759,44 @@ FrameSubmission * ResourceUseSet::GetTransaction() const
 
 void ResourceUseSet::BindUseIndex(ResourceUseIndex *index)
 {
-    hgl::MutexLock lock(&state_lock);
+    ResourceUseIndex *previous = nullptr;
 
-    if(use_index==index)
-        return;
-
-    // 旧索引里的登记项指向本对象。只改指针会让它永久保留这个裸指针：
-    // 本对象析构时只会向**当前**索引 Detach，旧索引随后就是悬垂引用。
-    // 先在旧索引摘除，再让新索引接手当前仍存活的用途。
-    // 锁序：state_lock → index->lock，与查询/析构一致，不存在反向嵌套。
-    if(use_index)
-        use_index->UnregisterSet(this);
-
-    use_index=index;
-
-    if(SyncIndexLocked())
-        return;
-
-    // 新索引已把某些身份闭入：这批用途无法被如实登记。绝不能静默丢掉登记
-    // （退休侧会把「查不到」当成「没有用途」），因此把用途标成不可证明 ⇒
-    // 永久 Unknown，资源保留到所有者重建集合。
-    for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
     {
-        if(!uses[i].active)
-            continue;
+        hgl::MutexLock lock(&state_lock);
 
-        uses[i].unproven=true;
-        ++stat_unproven;
+        if(use_index==index)
+            return;
+
+        // 旧索引里的登记项指向本对象。只改指针会让它永久保留这个裸指针：
+        // 本对象析构时只会向**当前**索引 Detach，旧索引随后就是悬垂引用。
+        // 这里先记下旧索引，等释放集合锁之后再排空它。
+        previous=use_index;
+        use_index=index;
+
+        if(!SyncIndexLocked())
+        {
+            // 新索引已把某些身份闭入：这批用途无法被如实登记。绝不能静默丢掉登记
+            // （退休侧会把「查不到」当成「没有用途」），因此把用途标成不可证明 ⇒
+            // 永久 Unknown，资源保留到所有者重建集合。
+            for(uint32_t i=0u;i<kResourceUseSetMaxUses;++i)
+            {
+                if(!uses[i].active)
+                    continue;
+
+                uses[i].unproven=true;
+                ++stat_unproven;
+            }
+
+            GLogError(u8"[ResourceUseSet] 重绑定索引时有身份已闭入，用途标为不可证明: label=%s",
+                      label?label:"");
+        }
     }
 
-    GLogError(u8"[ResourceUseSet] 重绑定索引时有身份已闭入，用途标为不可证明: label=%s",
-              label?label:"");
+    // 必须在**不持集合锁**时排空旧索引：在飞查询要取集合锁才能结束，持锁等待会
+    // 互等（这正是 §12.5 记录的窗口）。排空之后「重绑定返回 ⇒ 旧索引不再引用
+    // 本对象」，调用方才能安全析构旧索引。
+    if(previous)
+        previous->DetachSetAndWait(this);
 }
 
 ResourceUseIndex * ResourceUseSet::GetUseIndex() const
