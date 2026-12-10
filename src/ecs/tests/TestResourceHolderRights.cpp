@@ -14,6 +14,7 @@
 #include <hgl/core/ResourceRetireBook.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceDomain.h>
+#include <hgl/thread/Thread.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -429,6 +430,71 @@ namespace
         Check(registry.GetStats().pending_reaped == 1, "清理必须可归因");
         Check(registry.ReapStalePendingReturns() == 0, "重复清理必须幂等");
     }
+
+    // ── H7：拥有者线程守卫把契约变成可执行事实 ──────────────────────────────
+    //
+    // 注册表本身不加锁。启用守卫后，非拥有者线程的发行/计数/归还都必须被拒绝
+    // （fail-closed：不发份额、不改计数、不清份额），并计入可观察计数；拥有者
+    // 线程的合法路径必须不受影响。
+    void TestOwnerThreadGuard()
+    {
+        Registry registry;
+        const Handle handle = MakeHandle(9, 1);
+
+        Check(registry.EnableOwnerThreadGuard(), "H7 必须能在拥有者线程启用守卫");
+        Check(registry.IsOwnerThreadGuardEnabled(), "H7 守卫必须已启用");
+
+        Share owner_share;
+
+        Check(registry.Acquire(handle, owner_share) == HolderAcquireStatus::Ok,
+              "H7 拥有者线程必须可以发行份额");
+
+        struct ForeignWorker : public hgl::Thread
+        {
+            Registry *registry = nullptr;
+            Handle    handle;
+            Share    *share = nullptr;
+
+            hgl::atom_int acquire_status{999};
+            hgl::atom_int release_status{999};
+            hgl::atom_int count_value{-1};
+
+            bool Execute() override
+            {
+                Share local;
+
+                acquire_status = static_cast<int>(registry->Acquire(handle, local));
+                count_value    = static_cast<int>(registry->Count(handle));
+                release_status = static_cast<int>(share->Release());
+                return false;
+            }
+        };
+
+        ForeignWorker worker;
+        worker.registry = &registry;
+        worker.handle   = handle;
+        worker.share    = &owner_share;
+
+        Check(worker.Start(), "H7 越界线程必须启动");
+
+        if (!Check(worker.Join(10.0), "H7 越界线程必须在限时内结束"))
+            worker.StopAndJoin(10.0);
+
+        Check(worker.acquire_status.load() == static_cast<int>(HolderAcquireStatus::WrongThread),
+              "H7 非拥有者线程发行必须返回 WrongThread");
+        Check(worker.count_value.load() == -1,
+              "H7 非拥有者线程计数必须返回保守值（不当作 0）");
+        Check(worker.release_status.load() == static_cast<int>(HolderReleaseStatus::WrongThread),
+              "H7 非拥有者线程归还必须返回 WrongThread");
+
+        Check(owner_share.IsValid(), "H7 被拒的越界归还不得清掉份额");
+        Check(registry.Count(handle) == 1, "H7 被拒的越界调用不得改变计数");
+        Check(registry.ForeignThreadCallCount() >= 3, "H7 每次越界调用都必须被记录");
+
+        Check(owner_share.Release() == HolderReleaseStatus::ReleasedLast,
+              "H7 拥有者线程归还必须成功");
+        Check(registry.Count(handle) == 0, "H7 拥有者线程归还后份额归零");
+    }
 }//namespace
 
 int main()
@@ -446,6 +512,7 @@ int main()
     TestUnavailableAuthorityKeepsReturn();
     TestClearRetainsEachIdentity();
     TestReapStalePendingReturns();
+    TestOwnerThreadGuard();
 
     if (g_failed != 0)
     {

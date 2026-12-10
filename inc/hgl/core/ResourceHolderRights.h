@@ -40,6 +40,8 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/Smart.h>
 #include <hgl/sync/Atomic.h>
+#include <hgl/thread/ThreadIdentity.h>
+#include <hgl/log/Log.h>
 
 namespace hgl
 {
@@ -52,6 +54,7 @@ namespace hgl
         ShareBusy,       ///< 出参份额仍有效：调用方必须先归还或移动走
         RegistryClosed,  ///< 注册表已销毁（只能经残留份额观察到）
         Closing,         ///< 注册表关闭，或最后一份已归还并待管理器接管退休
+        WrongThread,     ///< 非拥有者线程：本次调用被拒绝，未做任何改动
     };
 
     /// 份额归还的结论。
@@ -64,6 +67,7 @@ namespace hgl
                            ///< 不得当成已受理退休
         AlreadyReleased,   ///< 重复归还：计数不变
         StaleShare,        ///< 份额已失效（身份被 Forget/Clear，或注册表已销毁）
+        WrongThread,       ///< 非拥有者线程：份额与责任均未改变，必须由拥有者线程重试
     };
 
     enum class HolderHandoffStatus : uint8
@@ -87,6 +91,7 @@ namespace hgl
         InvalidHandle,
         AuthorityUnavailable,
         IdentityAlive,
+        WrongThread,          ///< 非拥有者线程：未做任何改动
     };
 
     struct HolderForgetResult
@@ -104,6 +109,7 @@ namespace hgl
             case HolderForgetStatus::InvalidHandle:        return "InvalidHandle";
             case HolderForgetStatus::AuthorityUnavailable: return "AuthorityUnavailable";
             case HolderForgetStatus::IdentityAlive:         return "IdentityAlive";
+            case HolderForgetStatus::WrongThread:           return "WrongThread";
         }
         return "Unknown";
     }
@@ -118,6 +124,7 @@ namespace hgl
             case HolderAcquireStatus::ShareBusy:      return "ShareBusy";
             case HolderAcquireStatus::RegistryClosed: return "RegistryClosed";
             case HolderAcquireStatus::Closing:        return "Closing";
+            case HolderAcquireStatus::WrongThread:     return "WrongThread";
         }
         return "Unknown";
     }
@@ -131,6 +138,7 @@ namespace hgl
             case HolderReleaseStatus::HandoffDeferred: return "HandoffDeferred";
             case HolderReleaseStatus::AlreadyReleased: return "AlreadyReleased";
             case HolderReleaseStatus::StaleShare:      return "StaleShare";
+            case HolderReleaseStatus::WrongThread:     return "WrongThread";
         }
         return "Unknown";
     }
@@ -309,6 +317,40 @@ namespace hgl
 
         mutable Stats stats;
 
+        /**
+         * 拥有者线程守卫（可选启用）。
+         *
+         * 注册表本身**不加锁**：`slots` 与计数只在拥有者线程读写。守卫用于把这条
+         * 契约从注释变成可执行事实——启用后，非拥有者线程的任何槽表访问都会被拒绝
+         * 并记入 `foreign_thread_calls`，而不是悄悄产生数据竞争。
+         *
+         * 为什么是 opt-in：图的外部闭入探针会经 `HasPendingReturnRef` 读取本表
+         * （`ResourceRetirementDrain.h:205`），其调用线程由使用方决定。只有在确认
+         * 该使用方满足拥有者线程契约后才启用，避免把未审计的路径直接变成拒绝。
+         *
+         * 拒绝是 fail-closed：不发份额、不归还、不做退休判定，责任原样保留。
+         */
+        atom<uint64> owner_thread_id{0};
+        atom_bool    owner_thread_guard{false};
+        mutable atom_uint32 foreign_thread_calls{0};
+
+        bool AdmitOwnerCall(const char *what) const noexcept
+        {
+            if (!owner_thread_guard.load())
+                return true;
+
+            if (owner_thread_id.load() == CurrentThreadID())
+                return true;
+
+            const uint32 seen = foreign_thread_calls.fetch_add(1);
+
+            if (seen == 0)
+                GLogError(u8"[ResourceHolderRegistry] 非拥有者线程访问份额注册表，已拒绝：%s",
+                          what ? what : "unspecified");
+
+            return false;
+        }
+
         friend class ResourceHolderShare<Tag>;
 
         /// 权威证明该身份已不可能再复活（域已关闭，或活着但句柄已失效）。
@@ -378,6 +420,9 @@ namespace hgl
          */
         HolderReleaseStatus ReleaseShare(Share &share, const bool destroying) noexcept
         {
+            if (!AdmitOwnerCall("ReleaseShare"))
+                return HolderReleaseStatus::WrongThread;
+
             if (!share.IsValid())
                 return HolderReleaseStatus::AlreadyReleased;
 
@@ -498,12 +543,36 @@ namespace hgl
         ResourceHolderRegistry &operator=(const ResourceHolderRegistry &) = delete;
 
         /**
+         * 启用拥有者线程守卫：记录**调用本方法时**的线程为唯一合法线程。
+         *
+         * 必须在拥有者线程上、且在任何份额发行之前调用。重复调用保持首次记录的
+         * 线程不变（返回 false 表示当前线程不是已记录的拥有者线程）。
+         */
+        bool EnableOwnerThreadGuard() noexcept
+        {
+            const uint64 current = CurrentThreadID();
+            uint64 expected = 0;
+
+            if (!owner_thread_id.compare_exchange_strong(expected, current))
+                return expected == current;
+
+            owner_thread_guard.store(true);
+            return true;
+        }
+
+        bool IsOwnerThreadGuardEnabled() const noexcept { return owner_thread_guard.load(); }
+        uint32 ForeignThreadCallCount() const noexcept { return foreign_thread_calls.load(); }
+
+        /**
          * 为同一身份发行一份新份额。
          *
          * 失败时 `out_share` 保持原状，份额计数、身份计数与发行序号都不会改变。
          */
         HolderAcquireStatus Acquire(const Handle handle, Share &out_share)
         {
+            if (!AdmitOwnerCall("Acquire"))
+                return HolderAcquireStatus::WrongThread;
+
             if (out_share.IsValid())
             {
                 ++stats.rejected_busy;
@@ -608,12 +677,30 @@ namespace hgl
             return HolderAcquireStatus::Ok;
         }
 
-        /// 该身份当前在世份额数（0 = 无份额或身份无效）。
-        uint32 Count(const Handle handle) const noexcept { return CountUnlocked(handle); }
+        /// 该身份当前在世份额数。非拥有者线程返回「保守值」并拒绝操作。
+        uint32 Count(const Handle handle) const noexcept
+        {
+            if (!AdmitOwnerCall("Count"))
+                return UINT32_MAX;   // 保守：让退休判定认为仍有份额，而不是误判为零
 
-        bool HasAny(const Handle handle) const noexcept { return CountUnlocked(handle) != 0; }
+            return CountUnlocked(handle);
+        }
 
-        uint32 LiveShareCount() const noexcept { return live_shares; }
+        bool HasAny(const Handle handle) const noexcept
+        {
+            if (!AdmitOwnerCall("HasAny"))
+                return true;
+
+            return CountUnlocked(handle) != 0;
+        }
+
+        uint32 LiveShareCount() const noexcept
+        {
+            if (!AdmitOwnerCall("LiveShareCount"))
+                return UINT32_MAX;
+
+            return live_shares;
+        }
 
         /**
          * 安装「最后一份归还」的同步交接钩子。
@@ -626,12 +713,18 @@ namespace hgl
          */
         void SetLastReturnHook(LastReturnHook hook, void *user) noexcept
         {
+            if (!AdmitOwnerCall("SetLastReturnHook"))
+                return;
+
             last_return_hook = hook;
             last_return_user = user;
         }
 
         bool HasPendingReturn(const Handle handle) const noexcept
         {
+            if (!AdmitOwnerCall("HasPendingReturn"))
+                return true;   // 保守：当作仍有待交接，拒绝新份额
+
             for (int i = 0; i < slots.GetCount(); ++i)
                 if (slots[i].pending_return && slots[i].handle == handle)
                     return true;
@@ -654,6 +747,9 @@ namespace hgl
          */
         bool WithdrawPendingReturn(const Handle handle) noexcept
         {
+            if (!AdmitOwnerCall("WithdrawPendingReturn"))
+                return false;
+
             if (!handle.IsValid())
                 return false;
 
@@ -679,6 +775,11 @@ namespace hgl
         /// 该身份当前是否有待交接预留（供依赖图的外部闭入探针只读查询）。
         bool HasPendingReturnRef(const ResourceRef &ref) const noexcept
         {
+            // 探针可能需要跨线程读取；未启用守卫时必须由使用方保证线程契约，
+            // 启用后一律按「仍有待交接」保守作答，避免拒绝新依赖边。
+            if (!AdmitOwnerCall("HasPendingReturnRef"))
+                return true;
+
             if (!ref.IsValid())
                 return false;
 
@@ -696,7 +797,13 @@ namespace hgl
             return false;
         }
 
-        uint32 PendingReturnCount() const noexcept { return pending_returns; }
+        uint32 PendingReturnCount() const noexcept
+        {
+            if (!AdmitOwnerCall("PendingReturnCount"))
+                return UINT32_MAX;
+
+            return pending_returns;
+        }
 
         /**
          * 遍历当前待交接身份。
@@ -707,6 +814,9 @@ namespace hgl
         template<typename Visitor>
         void VisitPendingReturns(Visitor &&fn)
         {
+            if (!AdmitOwnerCall("VisitPendingReturns"))
+                return;
+
             for (int i = 0; i < slots.GetCount(); ++i)
                 if (slots[i].pending_return)
                     fn(slots[i].handle);
@@ -721,6 +831,9 @@ namespace hgl
                                                  ResourceRetireBook<Tag> &book,
                                                  void *user = nullptr)
         {
+            if (!AdmitOwnerCall("HandoffPendingReturn"))
+                return HolderHandoffStatus::RejectedUnavailable;
+
             if (!HasPendingReturn(handle))
                 return HolderHandoffStatus::NoPendingReturn;
 
@@ -762,6 +875,12 @@ namespace hgl
         HolderForgetResult Forget(const Handle handle) noexcept
         {
             HolderForgetResult result;
+            if (!AdmitOwnerCall("Forget"))
+            {
+                result.status = HolderForgetStatus::WrongThread;
+                return result;
+            }
+
             if (!handle.IsValid() || !handle.IsKindOfTag())
                 return result;
 
@@ -830,6 +949,9 @@ namespace hgl
         /// 关闭新份额准入，返回仍在世的份额数；既有份额和待交接责任均保留。
         uint32 BeginClose() noexcept
         {
+            if (!AdmitOwnerCall("BeginClose"))
+                return UINT32_MAX;
+
             closing = true;
             return live_shares;
         }
@@ -848,6 +970,9 @@ namespace hgl
          */
         uint32 ReapStalePendingReturns() noexcept
         {
+            if (!AdmitOwnerCall("ReapStalePendingReturns"))
+                return 0;
+
             uint32 removed = 0;
 
             for (int i = 0; i < slots.GetCount(); ++i)
@@ -881,6 +1006,10 @@ namespace hgl
 
         Stats GetStats() const noexcept
         {
+            // 诊断快照：非拥有者线程读它同样会与写者竞争，因此直接拒绝（返回空快照）。
+            if (!AdmitOwnerCall("GetStats"))
+                return Stats{};
+
             Stats snapshot = stats;
             snapshot.live_shares     = live_shares;
             snapshot.live_identities = live_identities;

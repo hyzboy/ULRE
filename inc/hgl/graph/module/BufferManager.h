@@ -166,7 +166,16 @@ public: //Release
     CredentialRetireBook *GetCredentialRetireBook() const { return credential_retire_book; }
 
     /// 由 `GraphicsContext` 挂接共享权益注册表（表归上下文所有）。
-    void SetBufferHolders(ResourceHolderRegistry<BufferTag> *holders) { buffer_holders = holders; }
+    ///
+    /// 挂接即启用拥有者线程守卫：注册表的所有槽表访问都必须发生在挂接线程，
+    /// 其他线程的发行/归还/计数会被拒绝（fail-closed），而不是产生数据竞争。
+    void SetBufferHolders(ResourceHolderRegistry<BufferTag> *holders)
+    {
+        buffer_holders = holders;
+
+        if (holders)
+            holders->EnableOwnerThreadGuard();
+    }
     ResourceHolderRegistry<BufferTag> *GetBufferHolders() const { return buffer_holders; }
 
     /// 由 `GraphicsContext` 挂接生命周期簿（簿归上下文所有，寿命长于本模块）。

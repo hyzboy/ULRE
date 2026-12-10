@@ -1318,41 +1318,14 @@ namespace
         Check(f.slots.IsAlive(handle) && destroyed == 0, "C24 不得销毁载荷");
     }
 
-    // ── C25：份额发行与退休受理交错时不得销毁仍在使用的身份 ────────────────
+    // ── C25：发行过程中受理退休，必须在发行结束时被复查拒绝 ─────────────────
     //
-    // 发行路径分「准入判定」与「实际发行」两段，退休可能落在两段之间。代码侧在
-    // 发行成功后重新确认受理状态并立即归还，这里验证边界：只要消费者仍持有一份
-    // 成功取得的份额，身份就不得失效/销毁；消费者全部归还且证据到齐后必须收敛。
+    // 契约（§7）：份额发行/归还归拥有者线程，因此不再用「工作线程反复取用」来
+    // 制造交错，而是用同线程同步点把退休插入「准入已通过、份额尚未发行」的窗口。
+    // 判据：发行结束必须复查受理状态；已受理就归还刚发行的份额并拒绝，且当轮
+    // 不得销毁身份，随后仍能收敛且恰好销毁一次。
     void TestShareIssuanceVersusRetirement()
     {
-        struct ShareRaceWorker : public hgl::Thread
-        {
-            BufferManager *manager = nullptr;
-            BufferSlotMap *slots = nullptr;
-            BufferHandle    handle;
-            hgl::atom_int   acquired{0};
-            hgl::atom_int   destroyed_while_held{0};
-
-            bool Execute() override
-            {
-                ResourceHolderShare<BufferTag> share;
-
-                if (manager->AcquireBufferShare(handle, share))
-                {
-                    acquired += 1;
-
-                    // 持有期间身份必须仍然有效：这正是份额存在的意义。
-                    if (!slots->IsAlive(handle))
-                        destroyed_while_held += 1;
-                }
-
-                share.Release();
-
-                hgl::SleepSecond(0.0002);
-                return !IsStopRequested();
-            }
-        };
-
         C03Fixture f;
 
         if (!Check(f.Init(), "C25 夹具必须初始化成功"))
@@ -1362,45 +1335,47 @@ namespace
         C03FakeBuffer *const payload = NewPayload(&destroyed);
         const BufferHandle handle = f.Register(payload);
 
-        ShareRaceWorker worker;
-        worker.manager = f.manager;
-        worker.slots   = &f.slots;
-        worker.handle  = handle;
+        struct InlineRetire
+        {
+            BufferManager *manager = nullptr;
+            BufferHandle   handle;
 
-        if (!Check(worker.Start(), "C25 消费者线程必须启动"))
-            return;
+            hgl::atom_int entries{0};
+            hgl::atom_int accepted{0};
+        };
 
-        // 先等消费者真正取得过份额，避免「退休先受理、消费者一次都没拿到」让用例
-        // 变成空跑。有界等待，取得即继续。
-        for (int i = 0; i < 2000 && worker.acquired.load() == 0; ++i)
-            hgl::SleepSecond(0.0005);
+        InlineRetire interleave;
+        interleave.manager = f.manager;
+        interleave.handle  = handle;
 
-        Check(worker.acquired.load() > 0, "C25 消费者必须先取得份额");
+        f.manager->SetShareIssueBarrierForTesting(
+            [](void *user)
+            {
+                InlineRetire *const p = static_cast<InlineRetire *>(user);
+                p->entries += 1;
 
-        // 消费者正在反复取用/归还时受理退休。
-        Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Accepted,
-              "C25 竞争期间退休请求必须被受理");
+                if (p->manager->ReleaseIBO(p->handle) != BufferReleaseStatus::Failed)
+                    p->accepted += 1;
+            }, &interleave);
 
-        hgl::SleepSecond(0.05);
+        ResourceHolderShare<BufferTag> share;
+        const bool granted = f.manager->AcquireBufferShare(handle, share);
 
-        worker.RequestStop();
+        f.manager->SetShareIssueBarrierForTesting(nullptr, nullptr);
 
-        if (!Check(worker.Join(10.0), "C25 消费者线程必须在限时内结束"))
-            worker.StopAndJoin(10.0);
+        Check(interleave.entries.load() > 0, "C25 发行必须经过准入之后的同步点");
+        Check(interleave.accepted.load() > 0, "C25 发行窗口内退休必须被受理");
+        Check(!granted, "C25 已受理退休的身份不得向停在窗口的消费者发行份额");
+        Check(!share.IsValid(), "C25 被拒的发行不得留下份额");
+        Check(destroyed == 0, "C25 受理当轮不得销毁（份额/证据尚未收敛）");
 
-        Check(worker.acquired.load() > 0, "C25 消费者必须实际取得过份额");
-        Check(worker.destroyed_while_held.load() == 0,
-              "C25 持有有效份额期间身份不得失效");
-
-        // 全部份额归还且证据到齐 ⇒ 必须收敛并恰好销毁一次。
         f.manager->SetQuiesceProvenForTesting(true);
         f.manager->PumpBufferRetirement(nullptr, nullptr);
 
-        Check(!f.slots.IsAlive(handle), "C25 份额归零后必须收敛");
+        Check(!f.slots.IsAlive(handle), "C25 发行结束后身份必须收敛");
         Check(destroyed == 1, "C25 必须恰好销毁一次");
         Check(f.book.IsClean(), "C25 收敛后生命周期簿不得残留记录");
 
-        // 收敛后不得再发行份额。
         ResourceHolderShare<BufferTag> late;
         Check(!f.manager->AcquireBufferShare(handle, late),
               "C25 已收敛身份不得再发行份额");
@@ -1697,120 +1672,81 @@ namespace
         Check(f.book.IsClean(), "C27 全部轮次收敛后生命周期簿不得残留记录");
     }
 
-    // ── C28：发行与退休必须共享一个线性化边界 ──────────────────────────────
+    // ── C28：非拥有者线程的份额操作必须被拒绝（可执行契约）─────────────────
     //
-    // 把发行停在「准入已通过、尚未实际发行」的窗口，主线程在此刻受理退休并尝试
-    // 收敛。判据：
-    //  - 正确实现：退休与发行互斥，退休只能等到发行结束，因此不得在窗口内销毁；
-    //    发行随后被复查拒绝（不留份额），最终由下一次泵动收敛。
-    //  - 缺陷实现：退休在窗口内完成销毁，发行随后在已死身份上成功。
-    void TestShareIssuanceIsSerializedWithRetirement()
+    // §7 的契约是「注册表变更归拥有者线程」。此前该契约只写在注释里，C28 甚至
+    // 用工作线程直接发行份额来制造交错——那测的是不受支持的用法。现在注册表在
+    // 挂接时启用拥有者线程守卫：越界调用 fail-closed（不发行、不改计数、不销毁），
+    // 并计入可观察的越界计数。拥有者线程的发行/归还/退休仍必须正常工作。
+    void TestShareForeignThreadIsRejected()
     {
         C03Fixture f;
 
         if (!Check(f.Init(), "C28 夹具必须初始化成功"))
             return;
 
-
-        struct Park
-        {
-            hgl::atom_bool inside{false};
-            hgl::atom_bool release{false};
-        };
-
-        Park park;
+        Check(f.holders.IsOwnerThreadGuardEnabled(), "C28 夹具必须启用拥有者线程守卫");
 
         int destroyed = 0;
-        hgl::atom_int destroy_flag{0};
-
         C03FakeBuffer *const payload = NewPayload(&destroyed);
-        payload->destroy_atomic = &destroy_flag;
         const BufferHandle handle = f.Register(payload);
 
         f.manager->SetQuiesceProvenForTesting(true);
-        f.manager->SetShareIssueBarrierForTesting(
-            [](void *user)
-            {
-                Park *const p = static_cast<Park *>(user);
-                p->inside = true;
 
-                for (int i = 0; i < 400 && !p->release.load(); ++i)
-                    hgl::SleepSecond(0.005);
-            }, &park);
+        const uint32 foreign_before = f.holders.ForeignThreadCallCount();
 
-        struct Issuer : public hgl::Thread
+        struct ForeignIssuer : public hgl::Thread
         {
             BufferManager *manager = nullptr;
             BufferHandle    handle;
-            Park           *park = nullptr;
 
             hgl::atom_bool  granted{false};
-            hgl::atom_bool  granted_after_death{false};
+            hgl::atom_bool  share_valid{false};
 
             bool Execute() override
             {
                 ResourceHolderShare<BufferTag> share;
 
                 if (manager->AcquireBufferShare(handle, share))
-                {
                     granted = true;
 
-                    if (park->release.load() && !share.IsValid())
-                        granted_after_death = false;
-                }
-
-
-                share.Release();
+                share_valid = share.IsValid();
                 return false;
             }
         };
 
-        Issuer issuer;
+        ForeignIssuer issuer;
         issuer.manager = f.manager;
         issuer.handle  = handle;
-        issuer.park    = &park;
 
-        if (!Check(issuer.Start(), "C28 发行线程必须启动"))
+        if (!Check(issuer.Start(), "C28 越界发行线程必须启动"))
             return;
 
-
-        for (int i = 0; i < 400 && !park.inside.load(); ++i)
-            hgl::SleepSecond(0.005);
-
-        if (!Check(park.inside.load(), "C28 发行必须停在准入与发行之间"))
-        {
-            park.release = true;
-            issuer.StopAndJoin(10.0);
-            f.manager->SetShareIssueBarrierForTesting(nullptr, nullptr);
-            return;
-        }
-
-        // 窗口内受理退休并尝试收敛。
-        f.manager->ReleaseIBO(handle);
-        f.manager->PumpBufferRetirement(nullptr, nullptr);
-
-        Check(f.slots.IsAlive(handle),
-              "C28 发行窗口内不得销毁身份（退休必须与发行互斥）");
-        Check(destroy_flag.load() == 0,
-              "C28 发行窗口内不得销毁载荷");
-        Check(!issuer.granted.load(),
-              "C28 停在窗口的发行此刻尚未完成（用例前提）");
-
-        // 放行发行：它必须在复查阶段被拒绝，不得留下份额。
-        park.release = true;
-
-        if (!Check(issuer.Join(10.0), "C28 发行线程必须在限时内结束"))
+        if (!Check(issuer.Join(10.0), "C28 越界发行线程必须在限时内结束"))
             issuer.StopAndJoin(10.0);
 
-        Check(!issuer.granted.load(),
-              "C28 已受理退休的身份不得向停在窗口的消费者发行份额");
+        Check(!issuer.granted.load(), "C28 非拥有者线程不得取得份额");
+        Check(!issuer.share_valid.load(), "C28 被拒的发行不得留下有效份额");
+        Check(f.holders.ForeignThreadCallCount() > foreign_before,
+              "C28 越界调用必须被记录下来");
+        Check(f.slots.IsAlive(handle), "C28 拒绝越界调用不得影响身份");
+        Check(destroyed == 0, "C28 拒绝越界调用不得销毁载荷");
+        Check(f.holders.LiveShareCount() == 0, "C28 拒绝后不得留下份额计数");
 
-        f.manager->SetShareIssueBarrierForTesting(nullptr, nullptr);
+        // 拥有者线程仍必须能正常发行与归还：拒绝越界调用不能把合法路径一起堵死。
+        ResourceHolderShare<BufferTag> share;
+        Check(f.manager->AcquireBufferShare(handle, share), "C28 拥有者线程仍可发行份额");
+        Check(f.holders.Count(handle) == 1, "C28 拥有者线程发行后份额计数为 1");
+        Check(share.Release() == HolderReleaseStatus::ReleasedLast,
+              "C28 拥有者线程归还必须成功");
 
-        // 发行结束后，退休必须能收敛且恰好销毁一次。
+        // 最后归还只留下待交接占位，不自动创建退休意图；显式受理后必须收敛。
+        Check(f.manager->ReleaseIBO(handle) != BufferReleaseStatus::Failed,
+              "C28 退休请求必须被受理");
+
         f.manager->PumpBufferRetirement(nullptr, nullptr);
 
-        Check(!f.slots.IsAlive(handle), "C28 发行结束后身份必须收敛");
+        Check(!f.slots.IsAlive(handle), "C28 收敛后身份必须失效");
         Check(destroyed == 1, "C28 必须恰好销毁一次");
         Check(f.book.IsClean(), "C28 收敛后生命周期簿不得残留记录");
     }
@@ -2039,7 +1975,7 @@ int main()
     TestShareIssuanceVersusRetirement();
     TestRebindDrainsOldIndexReferences();
     TestShareIssuanceRaceWithRetirement();
-    TestShareIssuanceIsSerializedWithRetirement();
+    TestShareForeignThreadIsRejected();
     TestLifecycleBookQueriesUnderConcurrentChurn();
 
     if (g_failed != 0)
