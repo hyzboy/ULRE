@@ -245,6 +245,20 @@ namespace
         BufferBorrow ibo_borrow;    ///<带租约借用，保证基类的观察指针不悬空
         ResourceHolderShare<BufferTag> ibo_share; ///<共享使用权益：仍在用 ⇒ 不得全局退休
 
+        /**
+         * VAB 的装配期保活份额。
+         *
+         * 几何把每路顶点缓冲的设备地址写进 `MeshDrawParams`，GPU 按 BDA 直接寻址；
+         * 这条访问路径在 CPU 侧**无法逐命令枚举**（尤其 GPU-driven 间接绘制）。
+         * 因此这里在装配期（写入行参数时）对每个 VAB 取得一份份额：只要几何仍是
+         * Active、行里的地址还可能被读到，退休就阻塞在这份 CPU 权益上。
+         *
+         * 索引与 `vab_index` 同序；固定容量与顶点语义数同量级，超限即拒绝创建，
+         * 不发布一个没有保活证明的 BDA 缓冲。
+         */
+        static constexpr int kMaxHeldVAB = 8;
+        ResourceHolderShare<BufferTag> vab_shares[kMaxHeldVAB];
+
     public:
 
         int32_t  GetVertexOffset ()const override{return 0;}
@@ -270,6 +284,15 @@ namespace
             {
                 if(vab && buffer_manager)
                 {
+                    // 先归还装配期保活份额（关闭「GPU 仍可能按 BDA 读取」），再请求
+                    // 释放；次序颠倒会让 Release 在份额仍被持有时被阻塞或提前销毁。
+                    for(int i=0;i<kMaxHeldVAB;++i)
+                    {
+                        if(vab_shares[i].IsValid()
+                           && vab_shares[i].GetHandle()==vab->GetHandle())
+                            vab_shares[i].Release();
+                    }
+
                     // 析构是最后一次请求：`Failed` 表示责任仍在调用方，必须显式
                     // 记录，不能假装已释放。
                     if(buffer_manager->Release(vab)==BufferReleaseStatus::Failed)
@@ -360,8 +383,38 @@ namespace
         VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
         {
             if(!buffer_manager)return(nullptr);
+            if(vab_index<0||vab_index>=kMaxHeldVAB)
+            {
+                GLogError(u8"[GeometryDataPrivateBufferBM] 顶点语义超出保活槽位，拒绝创建 VAB");
+                return(nullptr);
+            }
 
-            return buffer_manager->CreateVAB(ObjectNameBuilder(name),format,vertex_count,data,policy);
+            VAB *vab=buffer_manager->CreateVAB(ObjectNameBuilder(name),format,vertex_count,data,policy);
+
+            if(!vab)
+                return(nullptr);
+
+            // 装配期保活：地址一旦写进行参数，GPU 就可能按 BDA 读取。取不到份额
+            // 就等于无法阻止这块缓冲被全局退休，因此拒绝发布并回滚本次创建。
+            if(buffer_manager->GetBufferHolders())
+            {
+                ResourceHolderShare<BufferTag> share;
+
+                if(!buffer_manager->AcquireBufferShare(vab->GetHandle(),share))
+                {
+                    GLogError(u8"[GeometryDataPrivateBufferBM] VAB 份额取得失败，拒绝发布: %s",
+                              name.c_str());
+
+                    if(buffer_manager->Release(vab)==BufferReleaseStatus::Failed)
+                        GLogError(u8"[GeometryDataPrivateBufferBM] VAB 回滚未被受理，责任仍在本对象");
+
+                    return(nullptr);
+                }
+
+                vab_shares[vab_index]=std::move(share);
+            }
+
+            return vab;
         }
     };//class GeometryDataPrivateBufferBM:public GeometryData
 

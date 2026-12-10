@@ -49,20 +49,32 @@
 只告警一次并**继续** `DrawMeshTasksIndirect`。按契约 §12.6 必须改为不发该命令。
 同一文件的 `:417` 对 model data 用途也是「被拒只告警一次，不阻断绘制」。
 
-### 4. 几何 IBO / VAB（B，未接线）
+### 4. 几何 IBO / VAB（B，已接线：装配期份额）
 
 - 写入点：`VKGeometry.cpp:903-929` 把 `GetVkBuffer(attr->semantic)` 与
   `GetIBO()->GetVkBuffer()` 的 BDA 写进 `MeshDrawParams`。
 - 身份可得：`Geometry::GetVAB(semantic)`（`inc/hgl/graph/geo/VKGeometry.h:216`）
-  返回的 `VAB*` 自带 `GetObjectHandle()`；`Geometry::GetIBOHandle()`
+  返回的 `VAB*` 自带 `GetHandle()`/`GetObjectHandle()`；`Geometry::GetIBOHandle()`
   （`VKGeometry.cpp:773`）直接给托管句柄。
 - 不可得的环节：绘制侧只有 `geometry_id`。`MaterialBatch::items` 保留
   `RenderItem*`（`MaterialBatch.h:59`），装配期能拿到几何，绘制期在
   `gpu_driven_override` 之后不再逐项遍历。
-- 结论：**采用 B 类方案**。装配期（几何被引用、`geometry_id` 已确定的时点）
-  为被引用的 IBO/VAB 取得 `ResourceHolderShare<BufferTag>`，随批次/行表生命周期
-  归还；退休由 `LiveSharesThunk` 阻塞。这样即使 GPU 逐实例取地址，CPU 侧仍有
-  可证明的持有。
+- 决策：**采用 B 类方案（装配期 CPU 权益）**，不以逐命令登记假装覆盖。
+  - IBO 早已由 `GeometryDataPrivateBufferBM::ibo_share` 在创建时取得、在
+    `DestroyIBO` 归还；这条路径的 BDA 读取因此始终受份额阻塞。
+  - VAB 此前**没有**份额：`CreateVAB` 只返回裸 `VAB*`，行参数里的地址没有任何
+    CPU 权益兜底。现已按同一模式补齐：装配期对每个 `vab_index` 取得
+    `ResourceHolderShare<BufferTag>`（固定 8 槽，与顶点语义同序），取不到即拒绝
+    发布该 VAB 并回滚本次创建；析构时先归还份额、再请求释放。
+  - 保活窗口 = 几何 `Active` 期间，正好覆盖「行里的地址仍可能被 GPU 读到」的
+    全部时间，包括 GPU-driven 间接绘制与多帧在飞。
+- 仍未覆盖的几何子路径（不得计入「覆盖完整」）：
+  1. `GeometryDataVDM`（共享顶点池）：VAB/IBO 由 `VertexDataManager` 池持有，
+     归还经块分配节点而非 `ReleaseXXX`；池级退休需要自己的一套账，属
+     `p5-test-bda-holds` 的后续范围。
+  2. `GeometryDataPrivateBuffer`（device 直连、无托管句柄）：创建出的
+     `VAB/IBO` 没有本体身份，属于 C 类，必须显式阻断或迁移，不得声明覆盖。
+
 
 ### 5. 线条 / 简单线条（A，未接线）
 
