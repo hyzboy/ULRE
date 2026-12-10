@@ -10,8 +10,12 @@
 // 纯 CPU：使用空上下文（无 GPU 设备）与生产 ResourceUseSet，不创建 Vulkan 设备。
 
 #include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/graph/core/CredentialRetireBook.h>
 #include <hgl/vk/VKResourceUseSet.h>
 #include <hgl/vk/VKDeviceClose.h>
+#include <hgl/vk/buffer/BufferOwner.h>
+#include <hgl/vk/DeferredRetirementQueue.h>
+#include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -37,6 +41,24 @@ namespace
 
         return ok;
     }
+
+    /// G1-d 用的最小载荷：只记录销毁次数，不持有任何 GPU 对象。
+    struct CloseGateFakeBuffer : BufferOwner
+    {
+        int *destroy_counter = nullptr;
+
+        CloseGateFakeBuffer(int *counter)
+            : destroy_counter(counter)
+        {
+            buffer_kind = BufferKind::Index;
+        }
+
+        ~CloseGateFakeBuffer() override
+        {
+            if (destroy_counter)
+                ++*destroy_counter;
+        }
+    };
 
     /// 一条仍在录制的命令单元（用途集合进入 Recording）。
     bool BeginRecordingUnit(ResourceUseSet &set, CommandOwner &owner, const uint64 owner_id)
@@ -94,6 +116,53 @@ namespace
         Check(!graphics.IsClosed(), "G1-b Blocked 不得标记为已关闭");
     }
 
+    // ── G1-d：凭据簿仍有未交接请求 ⇒ 必须 Blocked，不得整体清空 ─────────────
+    void TestPendingCredentialBookBlocksClose()
+    {
+        GraphicsContext graphics(nullptr);
+
+        CredentialRetireBook *const book = graphics.GetCredentialRetireBook();
+
+        if (!Check(book != nullptr, "G1-d 必须能访问凭据退休簿"))
+            return;
+
+        // 造一个真实有效的 IBO 身份（与上下文无关的独立域），只验交接责任，
+        // 不涉及 GPU。
+        BufferSlotMap      slots;
+        DeferredRetirementQueue queue;
+        const uint64 domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Buffer));
+
+        if (!Check(domain != 0 && slots.BindDomain(domain), "G1-d 独立域必须可绑定"))
+            return;
+
+        int destroyed = 0;
+        CloseGateFakeBuffer *const payload = new CloseGateFakeBuffer(&destroyed);
+        const BufferHandle handle = CommitBufferRegistration(slots, payload);
+
+        if (!Check(handle.IsValid(), "G1-d 身份必须登记成功"))
+            return;
+
+        Check(book->ParkIBO(handle), "G1-d park 必须成功");
+        Check(book->PendingCount() == 1, "G1-d 前置：簿里必须有一条待派发请求");
+
+        const DeviceCloseReport blocked = graphics.Close();
+
+        Check(blocked.status == DeviceCloseStatus::Blocked,
+              "G1-d 凭据簿未清空时关闭必须 Blocked");
+        Check(book->PendingCount() == 1,
+              "G1-d 不得用 Clear 冒充逐条交接");
+        Check(!graphics.IsClosed(), "G1-d 不得把上下文标记为已关闭");
+
+        // 逐条摘除（模拟交接完成）之后才允许收尾。
+        book->RemoveIBOAt(0);
+        Check(book->PendingCount() == 0, "G1-d 交接后簿必须清空");
+
+        const DeviceCloseReport closed = graphics.Close();
+        Check(closed.IsTerminalSuccess(), "G1-d 交接完成后关闭必须成功");
+        Check(graphics.IsClosed(), "G1-d 成功后必须标记为已关闭");
+    }
+
     // ── G1-c：所有者确认丢弃后必须可以关闭，且恰好一次 ────────────────────
     void TestDiscardThenCloseSucceeds()
     {
@@ -131,6 +200,7 @@ int main()
     TestRecordingUnitBlocksClose();
     TestRecordedUnitBlocksClose();
     TestDiscardThenCloseSucceeds();
+    TestPendingCredentialBookBlocksClose();
 
     if (g_failed != 0)
     {

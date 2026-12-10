@@ -605,6 +605,64 @@ namespace
         Check(f.slots.IsAlive(late_dep_handle) && late_dep_destroyed == 0,
               "A11 被拒依赖者不得被连带销毁");
     }
+
+    // ── A12：错类型 / 外域不得返回「身份已死」── ───────────────────────────
+    //
+    // RejectedStale 的语义是「句柄已失效，未做任何事」，调用方据此认为责任结束。
+    // 错类型与外域都还活着，把它们报成 stale 会让派发方丢掉唯一的退休责任。
+    void TestRejectedStaleOnlyMeansDead()
+    {
+        AdmFixture f;
+        AdmFixture other;
+
+        if (!Check(f.Init(), "A12 主夹具初始化"))
+            return;
+
+        if (!Check(other.Init(), "A12 第二域夹具初始化"))
+            return;
+
+        int ibo_destroyed = 0;
+        AdmFakeBuffer *const payload = new AdmFakeBuffer(&ibo_destroyed);
+        const BufferHandle ibo = f.Register(payload);
+
+        Check(ibo.IsValid(), "A12 身份必须登记成功");
+
+        // 错类型：把 IBO 当作 VAB 退休。类型不符，但身份仍然存活。
+        Check(f.manager->RetireVAB(ibo, MakeToken(1u, 1u), "a12-wrong-kind") !=
+                  BufferRetireRing::RetireResult::RejectedStale,
+              "A12 错类型不得报告为身份已死");
+        Check(f.slots.IsAlive(ibo) && ibo_destroyed == 0,
+              "A12 错类型不得失效身份或销毁载荷");
+
+        // 外域：另一个管理上下文里的存活句柄。
+        int foreign_destroyed = 0;
+        AdmFakeBuffer *const foreign_payload = new AdmFakeBuffer(&foreign_destroyed);
+        const BufferHandle foreign = other.Register(foreign_payload);
+
+        Check(f.manager->RetireIBO(foreign, MakeToken(1u, 1u), "a12-foreign") !=
+                  BufferRetireRing::RetireResult::RejectedStale,
+              "A12 外域句柄不得报告为身份已死");
+        Check(other.slots.IsAlive(foreign) && foreign_destroyed == 0,
+              "A12 外域身份与载荷必须保持存活");
+
+        // 本域但不认识（未登记）的句柄同样不是「已死」。
+        BufferSlotMap unrelated_slots;
+        const uint64 unrelated_domain = GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Buffer));
+        Check(unrelated_domain != 0 && unrelated_slots.BindDomain(unrelated_domain),
+              "A12 第三域必须可绑定");
+
+        int unknown_destroyed = 0;
+        AdmFakeBuffer *const unknown_payload = new AdmFakeBuffer(&unknown_destroyed);
+        const BufferHandle unknown = CommitBufferRegistration(unrelated_slots, unknown_payload);
+
+        Check(unknown.IsValid(), "A12 第三域登记必须成功");
+        Check(f.manager->RetireIBO(unknown, MakeToken(1u, 1u), "a12-unknown-domain") !=
+                  BufferRetireRing::RetireResult::RejectedStale,
+              "A12 其它域句柄不得报告为身份已死");
+        Check(unrelated_slots.IsAlive(unknown) && unknown_destroyed == 0,
+              "A12 其它域身份必须保持存活");
+    }
 }
 
 int main()
@@ -622,6 +680,7 @@ int main()
     TestAcceptRejectsNewShares();
     TestClosingSnapshotDoesNotLeak();
     TestAcceptClosesAdmissionUnderContention();
+    TestRejectedStaleOnlyMeansDead();
 
     if (g_failed != 0)
     {
