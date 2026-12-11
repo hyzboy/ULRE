@@ -1137,10 +1137,10 @@ sleep 全部使用**剩余**预算；剩余为 0 时只做一次非阻塞检查�
 - **未验证真实物理掉卡**：设备丢失路径以注入方式验收
   （`TestGeometryPoolCloseGPU` G1/G2），不是真实掉卡实测。
 - **静默点允许 `Unindexed` 承载退休**：`BufferManager.cpp` 的静默分支当前接受
-  `Complete`/`Empty`/`Unindexed`，理由是避免误伤尚未接线覆盖的路径。该策略尚未
-  被用例钉住，收紧与否待定（见 §11 开放项）。
-- **CMScript 子模块**：`WasmCScriptHost` 缺 `wasm_export.h` 属外部既有问题，
-  不在本分支修复范围。
+  `Complete`/`Empty`/`Unindexed`。该策略已由 `TestBufferC03Evidence` C32-b/C32-c
+  钉住，收紧的实测依据与前置条件见 §17.1（不能简单收紧）。
+- **CMScript / CMAudio 子模块**：`WasmCScriptHost` 缺 `wasm_export.h` 等构建问题
+  属外部既有问题，与本次生命周期工作无关，不在修复范围。
 ## 17. 第十七轮对账与「未覆盖身份静默退休」结论（2026-12-11）
 
 ### 17.1 静默分支接受 `Unindexed` 的实测依据（决定不收紧）
@@ -1188,3 +1188,21 @@ C32-b 钉住「静默下 `Unindexed` 退休」，C32-c 钉住「用途结束后�
 2. **静态并发检查**：需引入 `clang-cl`/TSan（§12.11）。
 3. **真实物理掉卡**：目前只有注入式设备丢失验收。
 4. **线程 ID 复用**：已知限制。
+
+### 17.5 另一会话的崩溃/报错修复（本分支复核后提交）
+
+三项修复与本契约直接相关，已由本分支复核并提交：
+
+| 修复 | 与本契约的关系 |
+|---|---|
+| `SubmitTexture` 改用 `TextureCmdBuffer*` + `SubmitDetailed`，确定性未提交时 `RequestUseDiscard`/`ConfirmUseDiscard` | 否则「已录制但永不提交」会让 `CloseResolveRecorded` 永久阻塞，关闭只能一直 `Blocked` —— 正是 §6 关闭闸门描述的那类缺陷 |
+| `WorldRenderRunner::BindRetirementClockQueue`：目标变化时统一校正纹理/几何/几何资产注册表的退休时钟队列 | 退休时钟队列属于「证据来源」，缓存已释放队列等于用失效证据做水位判断（§4 用途证据判定） |
+| `TestRetirementCredentialClock` 补源码契约 | 钉住「目标切换与帧前上传泵必须在解引用前校正绑定」 |
+
+验证：受影响 5 项用例通过；串行全量 `ctest` **389/389 通过**。
+
+### 17.6 不执行合并（单线开发）
+
+本分支 `fix/buffer-lifecycle-infra` 即当前唯一开发线，**不需要回头并入
+`fix/buffer-c03-closure`**。合并前置曾核验为可 fast-forward（0 落后 / 81 领先），
+该动作按所有者口径取消，记录保留以便日后需要时复查。
