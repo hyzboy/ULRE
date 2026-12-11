@@ -194,6 +194,47 @@ namespace
             }
         }
 
+        // ── H4：保活窗口必须覆盖「命令所有者/行表在飞」这一段 ──────────────
+        // H1-H3 只证明几何自己取/还份额。真正会出事的是另一种交错：命令所有者
+        // （或行表）在飞期间持有一份份额，此时几何被销毁 —— 几何归还自己那份后
+        // 缓冲仍有在世份额，因此**不得**被判为可退休，否则在飞读取会指向已销毁载荷。
+        {
+            GeometryData *in_flight = CreateGeometryData(bm, format, kVertexCount);
+            if (Check(in_flight != nullptr, "H4 几何必须装配成功"))
+            {
+                VAB *vab = in_flight->InitVAB(0, nullptr, AnsiString("GeoHoldsInFlight"));
+                if (Check(vab != nullptr, "H4 VAB 必须创建成功"))
+                {
+                    const BufferHandle vab_handle = vab->GetHandle();
+                    Check(vab_handle.IsValid(), "H4 装配后的 VAB 必须已绑定托管句柄");
+                    Check(bm->HasLiveBufferShares(vab_handle),
+                          "H4 几何在册保活必须在托管侧可见（关闭期据此判定未收敛）");
+
+                    ResourceHolderShare<BufferTag> in_flight_share;
+                    if (Check(bm->AcquireBufferShare(vab_handle, in_flight_share),
+                              "H4 在飞使用者必须能取得份额"))
+                    {
+                        delete in_flight;
+                        in_flight = nullptr;
+
+                        Check(bm->HasLiveBufferShares(vab_handle),
+                              "H4 几何已销毁但在飞份额未还 ⇒ 必须仍判为不可退休");
+
+                        Check(in_flight_share.Release() != HolderReleaseStatus::AlreadyReleased,
+                              "H4 在飞份额必须可正常归还");
+                        Check(!bm->HasLiveBufferShares(vab_handle),
+                              "H4 在飞份额归还后必须不再有在世份额");
+                    }
+                }
+
+                if (in_flight)
+                    delete in_flight;
+            }
+
+            Check(bm->GetBufferHolders()->LiveShareCount() == baseline,
+                  "H4 全部归还后份额计数必须回到基线");
+        }
+
         Check(close_terminal(), "上下文必须关闭到终态");
     }
 } // namespace
