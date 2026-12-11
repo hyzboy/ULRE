@@ -901,6 +901,8 @@ add_ecs_test(TestGeometryPoolCloseGPU tests/TestGeometryPoolCloseGPU.cpp)
 add_ecs_test(TestLineUseGateGPU tests/TestLineUseGateGPU.cpp)
 # rh11-text-teardown：文本拆除闸门（空资源表行为 + 完成证明门控契约）。
 add_ecs_test(TestTextTeardown tests/TestTextTeardown.cpp)
+# p5-test-text-buffers：文本 SSBO 三表在飞扩容、旧表保活、逐帧写入与关闭收敛真机验收。
+add_ecs_test(TestTextBufferCoverageGPU tests/TestTextBufferCoverageGPU.cpp)
 # rh11-geometry-holds：几何经 BufferManager 路径装配时的 BDA 保活份额真机验收。
 add_ecs_test(TestGeometryHoldsGPU tests/TestGeometryHoldsGPU.cpp)
 
@@ -1668,6 +1670,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestTextTeardown
         PROPERTIES LABELS "ecs;render;text;lifecycle;fast" TIMEOUT 60)
+
+    # p5-test-text-buffers：文本 SSBO 三表在飞扩容与关闭收敛真机用例（串行）
+    add_test(
+        NAME TestTextBufferCoverageGPU
+        COMMAND TestTextBufferCoverageGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestTextBufferCoverageGPU
+        PROPERTIES LABELS "ecs;render;text;gpu;lifecycle" TIMEOUT 120 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rh11-geometry-holds：几何 BDA 保活份额真机用例（同样串行）
     add_test(
