@@ -106,6 +106,7 @@ int main()
             return 9;
         }
 
+        a.state = UploadTaskState::Completed;
         s.PushCompleted(&a);
 
         ValueArray<GpuUploadTask *> extracted;
