@@ -4137,6 +4137,51 @@ void TestVDMDeferredRetirementContract()
           "L3-3b GeometryManager 关闭必须在静默证明后收集所有挂起区间");
 }
 
+// L3-4a：Text 绘制必须为每张自有表提供用途证据。
+void TestTextDrawUseContract()
+{
+    AnsiString text_src;
+
+    if (!ReadSource(OS_TEXT("src/ecs/support/text/TextRenderPipeline.cpp"), text_src))
+    {
+        Check(false, "L3-4a TextRenderPipeline.cpp 必须可读（从仓库根运行本测试）");
+        return;
+    }
+
+    const char *resources[] = {
+        "Text:mesh_draw_params",
+        "Text:material_instance_addresses",
+        "Text:char_info",
+        "Text:char_style",
+        "Text:char_instance"
+    };
+
+    for (const char *what : resources)
+    {
+        Check(CountOccurrences(text_src, what) >= 1,
+              "L3-4a Text 必须为每张自有缓冲登记 Read 用途");
+    }
+
+    Check(CountOccurrences(text_src, "cmd->RecordResourceUse(key, graph::ResourceUsage::Read, lease)") == 1,
+          "L3-4a Text 用途登记必须收敛在单一 helper（不得各自直写用途集合）");
+    Check(SegmentContains(text_src, "bool RecordTextBufferUse",
+                          "bool RecordTextDrawUses",
+                          "IsUsableResourceIdentity(key)"),
+          "L3-4a 无本体身份必须 fail-closed，不得跳过");
+    Check(SegmentContains(text_src, "bool RecordTextDrawUses",
+                          "void TextRenderPipeline::Render(",
+                          "Text:char_instance"),
+          "L3-4a 三张字符表必须都在批次登记清单里");
+
+    // 登记必须早于 push 常量与 DrawMeshTasks（否则命令单元先被收口）。
+    Check(OrderedBefore(text_src, "RecordTextDrawUses(cmd,", "graph::PushRootAddresses("),
+          "L3-4a 用途登记必须早于 PushRootAddresses");
+    Check(OrderedBefore(text_src, "RecordTextDrawUses(cmd,", "cmd->DrawMeshTasks(group_count)"),
+          "L3-4a 用途登记必须早于 DrawMeshTasks");
+    Check(CountOccurrences(text_src, "字体层用途登记失败，跳过本次绘制") == 1,
+          "L3-4a 登记被拒必须放弃本字体层绘制");
+}
+
 int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestBufferHandleLifecycle"));
@@ -4186,6 +4231,7 @@ int main()
     TestVDMSuballocationAccountingContract();
     TestVDMDeferredRetirementContract();
     TestVDMPoolShutdownOrderContract();
+    TestTextDrawUseContract();
     TestStagedGeometryJobConvergenceContract();
     TestContentRangeCoverageGate();
     TestContentWriteAuthorityGate();

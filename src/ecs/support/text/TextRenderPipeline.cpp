@@ -249,6 +249,53 @@ namespace hgl::ecs
         }
     }
 
+    namespace
+    {
+        /// L3-4a：登记一张 Text 自有缓冲的 Read 用途。
+        /// 缓冲尚未创建（本批不含该资源）⇒ 跳过；有缓冲但无本体身份/登记被拒 ⇒ 失败。
+        bool RecordTextBufferUse(graph::RenderCmdBuffer *cmd, graph::DeviceBuffer *buffer,
+                                 const char *what)
+        {
+            if (!cmd || !buffer)
+                return true;
+
+            const graph::ResourceIdentity key = buffer->GetResourceIdentity();
+            if (!graph::IsUsableResourceIdentity(key))
+            {
+                GLogError("[TextRenderPipeline] %s 无可用本体身份，放弃本次绘制", what);
+                return false;
+            }
+
+            graph::ResourceLease lease;
+            const graph::FrameDiag diag =
+                cmd->RecordResourceUse(key, graph::ResourceUsage::Read, lease);
+
+            if (!diag.Ok() && diag.status != graph::FrameSubmitStatus::Already)
+            {
+                GLogError("[TextRenderPipeline] %s 用途登记被拒(%s)，放弃本次绘制",
+                          what, diag.reason ? diag.reason : "unknown");
+                return false;
+            }
+
+            return true;
+        }
+
+        bool RecordTextDrawUses(graph::RenderCmdBuffer *cmd,
+                                graph::DeviceBuffer *mesh_draw_params,
+                                graph::DeviceBuffer *material_instance_addresses,
+                                graph::DeviceBuffer *char_info,
+                                graph::DeviceBuffer *char_style,
+                                graph::DeviceBuffer *char_instance)
+        {
+            return RecordTextBufferUse(cmd, mesh_draw_params, "Text:mesh_draw_params")
+                && RecordTextBufferUse(cmd, material_instance_addresses,
+                                       "Text:material_instance_addresses")
+                && RecordTextBufferUse(cmd, char_info, "Text:char_info")
+                && RecordTextBufferUse(cmd, char_style, "Text:char_style")
+                && RecordTextBufferUse(cmd, char_instance, "Text:char_instance");
+        }
+    }//namespace
+
     void TextRenderPipeline::Render(graph::RenderCmdBuffer* cmd)
     {
         RenderLayer(cmd, graph::mtl::RenderLayer::UI2D);
@@ -314,6 +361,20 @@ namespace hgl::ecs
             const uint64_t addr_global_addresses =
                 addr_gc ? addr_gc->GetGlobalAddressesAddress(
                               graph::GlobalAddressesSlotFromCameraRow(active_cam_row)) : 0;
+
+            // L3-4a：Text 的每张表都经 BDA push 给 shader，必须先登记 Read 用途。
+            // 任一登记失败 ⇒ 放弃本字体层本帧的 draw，绝不发出依赖未登记用途的工作。
+            if (!RecordTextDrawUses(cmd,
+                                    res.mesh_draw_params,
+                                    res.material_instance_addresses_buffer,
+                                    res.char_info_buffer,
+                                    res.char_style_buffer,
+                                    res.char_instance_buffer))
+            {
+                GLogError("[TextRenderPipeline] 字体层用途登记失败，跳过本次绘制（chars=%u）",
+                          res.last_draw_char_count);
+                continue;
+            }
 
             graph::PushRootAddresses(
                 cmd,
