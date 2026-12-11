@@ -180,6 +180,27 @@
 
 ### 7.1.1 基建复核更新（2026-12-11，`fix/buffer-lifecycle-infra`）
 
+**守卫接线状态（第 16 轮复核，含一处前置结论的更正）**
+
+- `BufferManager::SetBufferHolders` 在挂接时即调用
+  `holders->EnableOwnerThreadGuard()`（`BufferManager.h:183-189`），因此
+  **Buffer 注册表在生产中本来就是受守卫保护的**，孤儿交接路径可达。此前若记录
+  「全仓仅测试启用守卫」属误判（搜索输出被截断所致），以本节为准。
+  本轮在同一挂接点后增加显式断言与 `BO-38b` 契约，防止接线被静默回退；
+  `GraphicsContext` 处的重复启用是幂等的（同线程返回 true），无副作用。
+- **字体注册表此前确实未启用**：`FontDataSourceManage.cpp` 的
+  `ResourceHolderRegistry<FontSourceTag>` 直到本轮才在 `BindDomainOnce()`
+  挂接 `LastReturnHook` 处启用守卫。在此之前，异线程析构字体份额会直接修改
+  槽表（数据竞争），异线程显式归还也拿不到 `WrongThread`。
+- 启用后的统一语义（两个注册表一致）：拥有者线程照常发行/归还/计数；
+  异线程**析构**只写交接邮箱（容量随份额预留），由拥有者 `DrainOrphans`
+  收割；异线程**显式**归还返回 `WrongThread` 并保留份额与预留供重试。
+  两个方向都是 fail-closed，因此启用不放宽任何安全性。
+- 仍成立的两条限制：`owner_thread_id` 是线程 ID，线程结束后可能被复用
+  （守卫会把新线程当成拥有者）；无 TSan 等真实并发诊断，并发安全只由
+  确定性交错用例（C25/C27/C28/C29、R1、G1/G2、H7/H9/H10/H12）支撑。
+
+
 - 归还调用点已不再是"丢弃返回值"：`VKGeometryData.cpp` 的 VAB 析构、
   IBO 借用回滚与 `DestroyIBO` 都读取了 `HolderReleaseStatus`，并对
   `WrongThread` / `HandoffDeferred` 保留句柄与责任。§7.1「归还面存在缺陷」的
