@@ -354,6 +354,18 @@ namespace hgl::ecs
     SimpleLineRenderPipeline::~SimpleLineRenderPipeline()
     {
         Shutdown();
+
+        if (shutdown_deferred_)
+        {
+            uint32_t pending = 0;
+            for (const auto &buffer : line_buffers_)
+                if (buffer.geometry || buffer.mesh_draw_params)
+                    ++pending;
+
+            GLogError("[SimpleLineRenderPipeline] destructor: %u LineBuffer slot(s) still hold GPU resources "
+                      "(shutdown deferred; leak reported, not silently dropped)",
+                      pending);
+        }
     }
 
     const AnsiString& SimpleLineRenderPipeline::GetName() const { return kName; }
@@ -853,21 +865,30 @@ namespace hgl::ecs
     void SimpleLineRenderPipeline::Shutdown()
     {
         bool has_gpu_resources = false;
+        uint32_t pending_slots = 0;
         for (const auto &buffer : line_buffers_)
             if (buffer.geometry || buffer.mesh_draw_params)
+            {
                 has_gpu_resources = true;
+                ++pending_slots;
+            }
 
         if (has_gpu_resources)
         {
+            // L3-2c：设备不可用或未静默 ⇒ 保留全部 GPU 资源与 owner，标记推迟关闭。
             if (!device_)
             {
-                GLogError("[SimpleLineRenderPipeline] Shutdown cannot retire GPU resources without a Vulkan device");
+                shutdown_deferred_ = true;
+                GLogError("[SimpleLineRenderPipeline] Shutdown deferred: no Vulkan device to prove completion (%u slot(s) retained)",
+                          pending_slots);
                 return;
             }
 
             if (!device_->WaitIdle())
             {
-                GLogError("[SimpleLineRenderPipeline] Shutdown aborted: GPU resources could not be retired safely");
+                shutdown_deferred_ = true;
+                GLogError("[SimpleLineRenderPipeline] Shutdown deferred: GPU completion not proven (%u slot(s) retained)",
+                          pending_slots);
                 return;
             }
         }
@@ -891,6 +912,7 @@ namespace hgl::ecs
         pipeline_    = nullptr; // owned by RenderPass
         device_      = nullptr;
         initialized_ = false;
+        shutdown_deferred_ = false;
         prepared_frame_ = UINT32_MAX;
         collected_.Clear();
         stats_ = SimpleLineCollectStats{};

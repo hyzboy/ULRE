@@ -1974,6 +1974,17 @@ void TestLineDrawUseEvidenceContract()
                               "SAFE_CLEAR(data_buffer);",
                               "!dev->IsDeviceLost()"),
               "L3-2b 只有「未静默且未丢失」才拒绝退休旧缓冲");
+
+        // ── L3-2c：关闭失败必须保留 owner 并可重试，析构不得静默丢弃 ──
+        Check(ContainsToken(*src, "shutdown_deferred_ = true;"),
+              "L3-2c 关闭被推迟时必须留下显式状态，供重试与析构报告");
+        Check(SegmentContains(*src, "if (!device_->WaitIdle())", "current_line_buffer_ = nullptr;",
+                              "return;"),
+              "L3-2c 未证明完成时必须保留全部 GPU 资源并返回（可重试）");
+        Check(OrderedBefore(*src, "Shutdown();", "if (shutdown_deferred_)"),
+              "L3-2c 析构必须先尝试关闭，再报告仍未退休的槽位");
+        Check(ContainsToken(*src, "shutdown deferred; leak reported, not silently dropped"),
+              "L3-2c 析构路径必须如实报告残留，不得静默把 owner 带走");
     }
 }
 

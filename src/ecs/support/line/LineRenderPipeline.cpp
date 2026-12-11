@@ -392,6 +392,20 @@ namespace hgl::ecs
     LineRenderPipeline::~LineRenderPipeline()
     {
         Shutdown();
+
+        // L3-2c：析构不能把「关闭未完成」变成静默泄漏。这里只做如实报告：
+        // 资源仍由本对象的 raw 指针持有，设备余额（GetTrackedObjectCount）会显示残留。
+        if (shutdown_deferred_)
+        {
+            uint32_t pending = 0;
+            for (const auto &buffer : line_buffers_)
+                if (buffer.geometry || buffer.mesh_draw_params)
+                    ++pending;
+
+            GLogError("[LineRenderPipeline] destructor: %u LineBuffer slot(s) still hold GPU resources "
+                      "(shutdown deferred; leak reported, not silently dropped)",
+                      pending);
+        }
     }
 
     const AnsiString& LineRenderPipeline::GetName() const { return kName; }
@@ -923,21 +937,31 @@ namespace hgl::ecs
     void LineRenderPipeline::Shutdown()
     {
         bool has_gpu_resources = false;
+        uint32_t pending_slots = 0;
         for (const auto &buffer : line_buffers_)
             if (buffer.geometry || buffer.mesh_draw_params)
+            {
                 has_gpu_resources = true;
+                ++pending_slots;
+            }
 
         if (has_gpu_resources)
         {
+            // L3-2c：设备不可用或未静默 ⇒ 保留全部 GPU 资源与 owner，标记推迟关闭。
+            // `WaitIdle()` 对设备丢失按「已静默」返回 true（GPU 已停止访问内存）。
             if (!device_)
             {
-                GLogError("[LineRenderPipeline] Shutdown cannot retire GPU resources without a Vulkan device");
+                shutdown_deferred_ = true;
+                GLogError("[LineRenderPipeline] Shutdown deferred: no Vulkan device to prove completion (%u slot(s) retained)",
+                          pending_slots);
                 return;
             }
 
             if (!device_->WaitIdle())
             {
-                GLogError("[LineRenderPipeline] Shutdown aborted: GPU resources could not be retired safely");
+                shutdown_deferred_ = true;
+                GLogError("[LineRenderPipeline] Shutdown deferred: GPU completion not proven (%u slot(s) retained)",
+                          pending_slots);
                 return;
             }
         }
@@ -961,6 +985,7 @@ namespace hgl::ecs
         pipeline_    = nullptr; // owned by RenderPass
         device_      = nullptr;
         initialized_ = false;
+        shutdown_deferred_ = false;
         prepared_frame_ = UINT32_MAX;
         collected_.Clear();
         stats_ = LineCollectStats{};

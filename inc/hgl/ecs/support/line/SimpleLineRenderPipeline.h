@@ -67,6 +67,9 @@ namespace hgl::ecs
         // ------- Core state -------
         ECSContext*  context_           = nullptr;
         bool         initialized_       = false;
+        /// L3-2c：关闭被推迟（GPU 未静默且设备未丢失）⇒ GPU 资源仍持有，等待重试。
+        /// 析构路径必须显式报告，不能悄悄把 owner 带走。
+        bool         shutdown_deferred_ = false;
         uint32_t     prepared_frame_    = UINT32_MAX;
 
         // ------- GPU resources (created in Initialize()) -------
