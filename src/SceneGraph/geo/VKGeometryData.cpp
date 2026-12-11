@@ -463,8 +463,17 @@ namespace
 
     public:
 
-        int32_t             GetVertexOffset ()const override{return vab_node->GetStart();}
-        uint32_t            GetFirstIndex   ()const override{return ib_node->GetStart();}
+        /**
+         * 构造期取得的子范围是否完整（L3-3a）。
+         *
+         * `AcquireVAB` 在池满时返回 nullptr；此时对象仍被构造出来，但任何
+         * `GetStart()`/`GetCount()` 都会解引用空节点。工厂必须据此丢弃对象，
+         * 不能把「没有子范围」的对象当成有效资源发布。
+         */
+        bool HasSubranges() const { return vdm != nullptr && vab_node != nullptr; }
+
+        int32_t             GetVertexOffset ()const override{return vab_node ? vab_node->GetStart() : 0;}
+        uint32_t            GetFirstIndex   ()const override{return ib_node ? static_cast<uint32_t>(ib_node->GetStart()) : 0u;}
         VertexDataManager * GetVDM          ()const override{return vdm;}                           ///<取得顶点数据管理器
 
     public:
@@ -474,16 +483,32 @@ namespace
             vdm=_vdm;
 
             ib_node=nullptr;
-            vab_node=vdm->AcquireVAB(vc);
+            vab_node=_vdm ? _vdm->AcquireVAB(vc) : nullptr;
+
+            if(!vab_node)
+                GLogError(u8"[GeometryDataVDM] VAB 子范围取得失败（池满或 VDM 无效），资源不可发布");
         }
 
         ~GeometryDataVDM() override
         {
+            if(!vdm)
+                return;
+
             if(ib_node)
-                vdm->ReleaseIB(ib_node);
+            {
+                if(!vdm->ReleaseIB(ib_node))
+                    GLogError(u8"[GeometryDataVDM] IB 子范围归还未被受理");
+
+                ib_node=nullptr;
+            }
 
             if(vab_node)
-                vdm->ReleaseVAB(vab_node);
+            {
+                if(!vdm->ReleaseVAB(vab_node))
+                    GLogError(u8"[GeometryDataVDM] VAB 子范围归还未被受理");
+
+                vab_node=nullptr;
+            }
         }
 
         IndexBuffer *CreateIBO(const uint32_t ic,const IndexType &it,const AnsiString &/*name*/) override
@@ -511,6 +536,9 @@ namespace
 
         VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
         {
+            if(!vdm || !vab_node)
+                return(nullptr);
+
             VAB *vab=vdm->GetVAB(vab_index);
 
             if(!vab)return(nullptr);
@@ -567,6 +595,17 @@ GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexForm
     if(vc<=0)return(nullptr);
     if(gvf.GetCount()==0)return(nullptr);
 
-    return(new GeometryDataVDM(vdm,gvf,vc));
+    GeometryDataVDM *data=new GeometryDataVDM(vdm,gvf,vc);
+
+    // L3-3a：子范围取得失败时对象不可用 —— 直接丢弃，绝不发布一个
+    // 「看起来有效但没有区间」的几何数据（GetVertexOffset/CreateVAB 都会踩空节点）。
+    if(!data->HasSubranges())
+    {
+        GLogError(u8"[GeometryDataVDM] 子范围申请失败，拒绝发布几何数据（vc=%u）",vc);
+        delete data;
+        return(nullptr);
+    }
+
+    return(data);
 }
 }//namespace hgl::graph

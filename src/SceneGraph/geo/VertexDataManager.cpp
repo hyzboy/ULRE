@@ -231,7 +231,17 @@ namespace hgl::graph
             return(false);
         }
 
-        ibo_cur_size-=count;
+        // L3-3a：归还一次即减一次；计数不得跌破 0（重复归还/越界归还会让
+        // 「当前占用」失真，掩盖真实泄漏）。
+        if(static_cast<int64>(ibo_cur_size) < static_cast<int64>(count))
+        {
+            LogError(OS_TEXT("ReleaseIB accounting underflow: released=") + OSString::numberOf(static_cast<int64>(count))
+                   + OS_TEXT(", ibo_cur_size=") + OSString::numberOf(static_cast<int64>(ibo_cur_size)));
+            ibo_cur_size=0;
+        }
+        else
+            ibo_cur_size-=count;
+
         LogVerbose(OS_TEXT("ReleaseIB success: released=") + OSString::numberOf(count) + OS_TEXT(", ibo_cur_size=") + OSString::numberOf(ibo_cur_size));
         return(true);
     }
@@ -277,7 +287,16 @@ namespace hgl::graph
             return(false);
         }
 
-        vab_cur_size-=count;
+        // L3-3a：与 ReleaseIB 同一口径——计数不得跌破 0。
+        if(static_cast<int64>(vab_cur_size) < static_cast<int64>(count))
+        {
+            LogError(OS_TEXT("ReleaseVAB accounting underflow: released=") + OSString::numberOf(static_cast<int64>(count))
+                   + OS_TEXT(", vab_cur_size=") + OSString::numberOf(static_cast<int64>(vab_cur_size)));
+            vab_cur_size=0;
+        }
+        else
+            vab_cur_size-=count;
+
         LogVerbose(OS_TEXT("ReleaseVAB success: released=") + OSString::numberOf(count) + OS_TEXT(", vab_cur_size=") + OSString::numberOf(vab_cur_size));
         return(true);
     }

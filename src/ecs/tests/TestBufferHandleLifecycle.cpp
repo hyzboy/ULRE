@@ -3989,6 +3989,58 @@ namespace
 
 }//namespace
 
+// L3-3a：VDM 子范围账目与几何归还契约（CPU/源码契约）。
+void TestVDMSuballocationAccountingContract()
+{
+    AnsiString vdm_cpp, geo_data_cpp;
+
+    if (!ReadSource(OS_TEXT("src/SceneGraph/geo/VertexDataManager.cpp"), vdm_cpp)
+     || !ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometryData.cpp"), geo_data_cpp))
+    {
+        Check(false, "L3-3a VDM 源文件必须可读（从仓库根运行本测试）");
+        return;
+    }
+
+    // ① 计数不得跌破 0：重复/越界归还会让「当前占用」失真，掩盖真实泄漏。
+    Check(SegmentContains(vdm_cpp, "VertexDataManager::ReleaseIB",
+                          "VertexDataManager::AcquireVAB",
+                          "accounting underflow"),
+          "L3-3a ReleaseIB 必须拒绝把 ibo_cur_size 减成负数");
+    Check(SegmentContains(vdm_cpp, "VertexDataManager::ReleaseVAB",
+                          "}//namespace hgl::graph",
+                          "accounting underflow"),
+          "L3-3a ReleaseVAB 必须拒绝把 vab_cur_size 减成负数");
+
+    // ② 子范围取得失败时不得发布「没有区间」的几何数据。
+    Check(CountOccurrences(geo_data_cpp, "AcquireVAB(vc) : nullptr") >= 1,
+          "L3-3a VDM 无效时不得解引用空管理器");
+    Check(CountOccurrences(geo_data_cpp, "HasSubranges() const") >= 1,
+          "L3-3a 必须提供「子范围是否完整」的判据");
+    Check(SegmentContains(geo_data_cpp, "GeometryData *CreateGeometryData(VertexDataManager *vdm",
+                          "}//namespace hgl::graph",
+                          "delete data;"),
+          "L3-3a 子范围申请失败必须丢弃对象并返回 nullptr，不得发布半成品");
+    Check(SegmentContains(geo_data_cpp, "int32_t             GetVertexOffset",
+                          "VertexDataManager * GetVDM",
+                          "vab_node ? vab_node->GetStart() : 0"),
+          "L3-3a GetVertexOffset 必须对空节点 fail-closed（返回 0 而非解引用）");
+    Check(CountOccurrences(geo_data_cpp, "if(!vdm || !vab_node)") >= 1,
+          "L3-3a CreateVAB 必须先校验子范围已取得");
+
+    // ③ 析构必须恰好归还一次，且把失败如实记录（不假装已归还）。
+    Check(SegmentContains(geo_data_cpp, "~GeometryDataVDM()",
+                          "VAB *CreateVAB",
+                          "if(ib_node)") &&
+          SegmentContains(geo_data_cpp, "~GeometryDataVDM()",
+                          "VAB *CreateVAB",
+                          "ib_node=nullptr;"),
+          "L3-3a IB 归还后必须置空，避免二次归还");
+    Check(SegmentContains(geo_data_cpp, "~GeometryDataVDM()",
+                          "VAB *CreateVAB",
+                          "IB 子范围归还未被受理"),
+          "L3-3a 归还失败必须如实记录，不能静默当成已归还");
+}
+
 int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestBufferHandleLifecycle"));
@@ -4035,6 +4087,7 @@ int main()
     TestUseIndexAccessContract();
     TestOffscreenUseConvergeContract();
     TestChokeCoverageContract();
+    TestVDMSuballocationAccountingContract();
     TestStagedGeometryJobConvergenceContract();
     TestContentRangeCoverageGate();
     TestContentWriteAuthorityGate();
