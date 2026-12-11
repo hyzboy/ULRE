@@ -28,6 +28,7 @@
 #include<hgl/time/Time.h>
 #include<hgl/vk/FrameDebugger.h>
 #include<hgl/graph/module/BufferManager.h>
+#include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
 
 namespace hgl::ecs
 {
@@ -54,9 +55,11 @@ namespace hgl::ecs
         }
     }
 
-    PipelineMaterialRenderer::PipelineMaterialRenderer(graph::ShaderProgram* m, graph::Pipeline* p)
+    PipelineMaterialRenderer::PipelineMaterialRenderer(graph::ShaderProgram* m, graph::Pipeline* p,
+                                                       PipelineHandle h)
         : material(m)
         , pipeline(p)
+        , pipeline_handle(h)
         , cmd_buf(nullptr)
     {
     }
@@ -298,6 +301,15 @@ namespace hgl::ecs
         }
 
         cmd_buf = rcb;
+
+        // ── C03：先登记管线的 Read 用途，再绑定 ────────────────────────────
+        // `Pipeline*` 是裸指针，退休侧只认句柄身份。登记失败（身份不可用/集合
+        // 不在录制态/容量耗尽）就放弃本次绘制：管线可能在命令仍在飞时被销毁。
+        if (!detail::RecordPipelineReadUse(rcb, pipeline_handle, "material-pipeline"))
+        {
+            cmd_buf = nullptr;
+            return;
+        }
 
         // 绑定管线
         cmd_buf->BindPipeline(pipeline);

@@ -23,13 +23,15 @@ namespace hgl::ecs
         if (key.shader_program && key.pipeline)
         {
             // Create ECS renderer
-            renderer = new PipelineMaterialRenderer(key.shader_program, key.pipeline);
+            renderer = new PipelineMaterialRenderer(key.shader_program, key.pipeline,
+                                                    key.pipeline_handle);
         }
         if(key.depth_prepass_role!=MaterialDepthPrepassRole::None
             && key.depth_prepass_program
             && key.depth_prepass_pipeline)
             depth_prepass_renderer = new PipelineMaterialRenderer(
-                key.depth_prepass_program,key.depth_prepass_pipeline);
+                key.depth_prepass_program,key.depth_prepass_pipeline,
+                key.depth_prepass_pipeline_handle);
     }
 
     MaterialBatch::~MaterialBatch()

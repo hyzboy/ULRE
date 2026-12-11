@@ -73,6 +73,10 @@ namespace hgl::ecs
         graph::ShaderProgram* material;                          ///<材质
         graph::Pipeline* pipeline;                          ///<管线
 
+        /// 管线的**本体身份**（图形管线句柄由所属 `RenderPass` 分配）。
+        /// 绘制前必须据此登记 Read 用途：`Pipeline*` 只是裸指针，退休侧看不到它。
+        PipelineHandle pipeline_handle;
+
         // === 渲染状态缓存 ===
         graph::RenderCmdBuffer* cmd_buf;                    ///<当前渲染命令缓冲
 
@@ -91,7 +95,8 @@ namespace hgl::ecs
 
 
     public:
-        PipelineMaterialRenderer(graph::ShaderProgram* m, graph::Pipeline* p);
+        PipelineMaterialRenderer(graph::ShaderProgram* m, graph::Pipeline* p,
+                                 PipelineHandle h = PipelineHandle());
 
         /**
          * 执行渲染
