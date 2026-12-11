@@ -242,3 +242,58 @@ L3-3b 必须保持 blocked，不能用「机制已存在」当作不变量已生
 - `L3-3b` 的 `proven_epoch` 生产来源（几何创建路径）未接线，子范围复用仍不受
   完成证据约束——这是 Layer 3 唯一未关闭的不变量。
 - 关闭未到终态的 6 个用例需要独立排查（与本层无关，但会掩盖后续回归）。
+
+## 10. 最终交接（V2，2026-12-11）
+
+### 10.1 本轮提交
+
+| 提交 | 内容 |
+|---|---|
+| `31a4a0fc2` | 基线：Layer 0-2 门禁实现与交接文档（此前未提交的工作） |
+| `632a222d2` | L3-1a 读回退休账本按设备持有 |
+| `eec793623` | L3-1b 读回登记源资源 Read 用途 |
+| `d08e96676` | L3-1c 预排空改为有界 token 证据 |
+| `015286d5e` | L3-2a Line 绘制前登记参数表用途 |
+| `9afa359a5` | L3-2b 设备丢失时允许退休旧缓冲 |
+| `f3d399b08` | L3-2c Line 关闭推迟状态与析构报告 |
+| `c4e241780` | L3-3a VDM 子范围账目 fail-closed |
+| `ebc594cac` / `693b2fa8c` | L3-3b 证据驱动的子范围退休机制（未接线生产侧） |
+| `ef1ab0f0d` | L3-3c 池关闭顺序与可重试状态 |
+| `5dc9aa74b` | L3-4a Text 五表用途登记 |
+| `3c6ac56c3` | L3-4b Text SSBO 先建后换 |
+| `84626fd73` | L3-4c Text teardown 需要完成证明 |
+| `0bf104c68` | L3-5 文档落地记录 |
+| `538f8f3ff` / `3599bc766` / `d394b6b6d` | V1 验收记录与过期契约修正 |
+
+### 10.2 接口变化（调用方需知）
+
+- `ReadbackBuffer(VulkanDevice*, VkBuffer, ...)`：裸句柄契约明确化——调用方必须保证
+  源 buffer 存活到读回队列证明完成；托管 `DeviceBuffer*` 重载会登记用途并在无身份时拒绝。
+- `ReadbackTextureBatch`：新增稳定错误 `source_identity_unavailable`（纹理无身份）。
+- `RetirePendingReadbacks()`：语义变为「遍历在世设备各自收割」，不再是全局静态表。
+- `DeviceQueue::WaitQueueBounded(uint64_t)` 新增；`WaitQueue()` 仍是无界，禁止在读回路径使用。
+- `VertexDataManager::RetireIB/RetireVAB/CollectRetiredRanges/PendingRangeCount` 新增。
+- `GeometryManager::CollectRetiredRanges/IsReleaseDeferred/RetainedPoolCount` 新增。
+- `TextRenderPipeline::Shutdown()` 覆写 + `IsTeardownDeferred()`；`Shutdown` 现在可能拒绝拆除。
+
+### 10.3 未关闭项（按优先级）
+
+1. **L3-3b 生产证据来源**（blocked）：需要把「覆盖该子范围的最后一条提交序号」在几何
+   创建/销毁路径上取得并传入 `CreateGeometryData(vdm, gvf, vc, retire_epoch)`，
+   再由帧边界以已证明水位线调用 `CollectRetiredRanges`。在此之前子范围仍可能被提前复用。
+2. **关闭未到终态（6 用例）**：`status=4 stage=1` 属既有关闭阶段问题，需要独立排查；
+   它会掩盖后续回归，建议优先级高于新功能。
+3. **Line slot 级退休**：扩容与关闭仍以设备级静默为前提，未做 slot 级证据。
+4. **Text 运行期扩容**：被替换 SSBO 会挂起到静默证明；高频扩容场景需要真正的提交水位线。
+5. **GPU 生命周期用例缺口**：Line/Text 目前只有源码契约断言，没有专用真机在飞/扩容用例。
+6. **CSM Test 27 / example 访问器契约**、**字源身份借用**、**上传调度历史语义**：
+   既有失败，未在本轮处理。
+
+### 10.4 复现命令
+
+```powershell
+cmake --build build --config Debug --target TestReadbackTrackedGPU TestBufferHandleLifecycle `
+  TestGeometryRetirement TestBufferUploadUsesGPU TestTextureRetireGPU -- /m:1 /nologo
+ctest --test-dir build -C Debug -R '^(TestReadbackTrackedGPU|TestBufferHandleLifecycle|TestGeometryRetirement)$' --output-on-failure
+ctest --test-dir build -C Debug -j 4 --timeout 300
+```
