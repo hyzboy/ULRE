@@ -1213,7 +1213,60 @@ sleep 全部使用**剩余**预算；剩余为 0 时只做一次非阻塞检查�
 验证：受影响 5 项用例通过；串行全量 `ctest` **389/389 通过**。
 
 ### 17.6 不执行合并（单线开发）
-
 本分支 `fix/buffer-lifecycle-infra` 即当前唯一开发线，**不需要回头并入
 `fix/buffer-c03-closure`**。合并前置曾核验为可 fast-forward（0 落后 / 81 领先），
 该动作按所有者口径取消，记录保留以便日后需要时复查。
+
+## 18. 第十八轮：统一生命周期协调器（2026-12-12）
+
+### 18.1 问题
+
+`BufferLifecycleBook`（BufferTag 专用）与 `ResourceRetireBook<Tag>` 各自实现了一遍
+「记录表 + 闭入快照 + 图关闭票据 + 登记/受理/移除 + 泵动」。两套实现必须逐字一致，
+否则同一进程里会出现「一个簿已闭入、另一个还能挂新依赖」的分裂；后续纹理、
+Shader、Pipeline 若各自再仿写一遍，等于把同一状态机复制四份。
+
+### 18.2 落地
+
+新增 `inc\hgl\core\ResourceLifecycleCore.h`：
+
+- `ResourceLifecycleCore<Tag>` 是**唯一实现**：记录表、`entries_lock` 并发只读、
+  `closing_refs` + `closing_overflow` 图探针、`TryClaimClosing/FinishClosing`、
+  `Reserve/Register/Forget`、`RequestRetirement`（要求已登记）与 `Request`（自主分配 +
+  孤儿责任预留）两条受理路径、以及**唯一**的 `Pump(LifecycleDriver)`。
+- 统一枚举 `LifecycleAccept` / `LifecycleExecute`：`AlreadyAccepted` 与
+  `AlreadyPending` 同值、`RejectedStale` 与 `Stale` 同值，因此两个外观簿的既有
+  拼写、`switch` 与比较保持不变。
+- `BufferLifecycleBook`、`ResourceRetireBook<Tag>` 改为**薄外观**（分别
+  `-1355 / +115` 行），只保留各自的公开名与统计投影。
+
+关键不变量（与改造前逐条一致）：
+
+| 不变量 | 实现位置 |
+|---|---|
+| 锁序 `entries_lock → closing_lock`、`entries_lock → graph.serial` | 核心类头注释 + 两个 `Mutex` |
+| 探针路径 `graph.serial → closing_lock`，**不碰 entries** | `ProbeClosing` 只读 `closing_refs` |
+| 受理即闭入：`MarkClosingRef` 先于票据尝试 | `RequestRetirement` / `Request` |
+| **绝不持锁调用执行器** | `Pump` 先拷贝记录，锁外执行 |
+| `Pump` 顺序：票据 → 份额 → 依赖 → 执行器 → `FinishClosing` → 移除 | `Pump` |
+| `FinishClosing` 失败不得删记录 | `Pump` 中 `waiting_unknown` 分支 |
+| 终态不重复调用执行器 | `Entry.terminal` 缓存 |
+
+### 18.3 验证
+
+- 逐项：`TestResourceRetireBook`、`TestResourceHolderRights`、
+  `TestResourceRetirementDrain`、`TestResourceLifecycleSnapshot`、
+  `TestBufferC03Evidence`、`TestBufferLifecycleAdmission`、
+  `TestBufferLifecycleRepair`、`TestFontSourceOwnership`、
+  `TestFontSourceRetirement`、`TestBufferHandleLifecycle`、`TestGeometryRetirement`、
+  `TestBufferCloseGate`、`TestMultiWorldCloseGPU`、`TestProductionRetireWiring`、
+  `TestProductionTokenContract`、`TestManagedResource` 全部通过。
+- 全量 `ctest`：**389/389 通过**（串行、单测超时 300s）。
+
+### 18.4 边界
+
+- 本次只做**机制收敛**，不改变任何既有语义（Unindexed 策略、份额、依赖、票据均不变）。
+- 纹理/Shader/Pipeline 的接入（`c03-texture-evidence-gate`、
+  `c03-shader-pipeline-evidence-gate`）直接复用本核心，不再新建簿类型。
+- 全量 `ALL_BUILD` 仍受两处外部环境问题影响（`WasmCScriptHost` 缺
+  `wasm_export.h`、vcpkg `z-applocal` 后置步骤），与本次改动无关。
