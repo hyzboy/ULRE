@@ -69,12 +69,56 @@ namespace hgl::graph
 
     // ── T3c：异步读盘请求索引 ───────────────────────────────────────────────
 
+    bool TextureAssetTable::HasUnprovenUses(const TextureHandle handle) const
+    {
+        if (!use_index_provider || !handle.IsValid())
+            return false;
+
+        // 租约在本函数作用域内持有：查询期间索引不会被并发销毁。
+        ResourceUseIndexAccess index_access = use_index_provider(use_index_user);
+        ResourceUseIndex *const index = index_access.Get();
+
+        if (!index)
+            return false;   // 门未接线/索引不可用 ⇒ 保持接线前行为，不声称有证据
+
+        TextureAsset *const asset = ResolveAsset(handle);
+
+        if (!asset)
+            return false;
+
+        Texture *const texture = asset->GetTexture();
+
+        if (!texture || !texture->HasHandle())
+            return false;   // 尚未驻留或没有本体身份：没有可查询的证据
+
+        const ResourceIdentity identity = MakeResourceIdentity(texture->GetHandle());
+
+        if (!IsUsableResourceIdentity(identity))
+            return false;
+
+        UseIndexReport report;
+
+        switch (index->Query(identity, report))
+        {
+            case UseIndexVerdict::Pending:      // 仍有在飞/未没收的用途
+            case UseIndexVerdict::Unknown:      // 不可判定
+                return true;
+
+            default:                            // Complete / Empty / Unindexed
+                return false;
+        }
+    }
+
     bool TextureAssetTable::RetireTextureAsset(const TextureHandle handle, const GpuSubmissionToken &token,
                                                const char *reason)
     {
         using TextureRetireRing = ResourceRetirementRing<TextureAssetTag, TextureAsset>;
 
         if (!handle.IsValid())
+            return false;
+
+        // C03 证据门：仍有已证实的在飞用途 ⇒ 拒绝，等用途收口后再退休。
+        if (HasUnprovenUses(handle))
             return false;
 
         TextureAsset *asset = ResolveAsset(handle);
@@ -140,6 +184,10 @@ namespace hgl::graph
 
         if (!handle.IsValid())
             return true;
+
+        // C03 证据门：仍有已证实的在飞用途 ⇒ 拒绝（静默不等于用途已收口）。
+        if (HasUnprovenUses(handle))
+            return false;
 
         TextureAsset *asset = ResolveAsset(handle);
 

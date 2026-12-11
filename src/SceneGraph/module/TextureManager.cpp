@@ -25,6 +25,32 @@ GRAPH_MODULE_CONSTRUCT(TextureManager)
     EnsureTransferResources();
     if (GetDevice())
         upload_queue = new GpuUploadQueue(GetDevice());
+
+    // 构造期通常拿不到上下文（见 OnGraphicsContextChanged 注释），两处尝试。
+    AcquireDeviceAttrLifetime();
+}
+
+void TextureManager::AcquireDeviceAttrLifetime()
+{
+    if (!dev_attr_lifetime)
+    {
+        if (VulkanDevice *dev = GetDevice())
+            dev_attr_lifetime = VulkanDevAttrAccess(dev->GetDevAttr());
+    }
+
+    texture_asset_table.SetUseIndexProvider(this, &TextureManager::UseIndexProviderThunk);
+}
+
+ResourceUseIndexAccess TextureManager::UseIndexProviderThunk(void *user) noexcept
+{
+    TextureManager *const self = static_cast<TextureManager *>(user);
+
+    if (!self || !self->dev_attr_lifetime)
+        return ResourceUseIndexAccess();
+
+    // 退休侧访问：外部准入关闭后仍可查询。租约由调用方（`HasUnprovenUses`）
+    // 在本次查询期间持有，因此索引不会在查询途中被销毁。
+    return self->dev_attr_lifetime->AcquireUseIndexForRetirement();
 }
 
 TextureManager::~TextureManager()
@@ -142,6 +168,8 @@ void TextureManager::Release()
 
 void TextureManager::OnGraphicsContextChanged(GraphicsContext *)
 {
+    // 构造期上下文为空（见 AcquireDeviceAttrLifetime 注释），真正的取得点在这里。
+    AcquireDeviceAttrLifetime();
     EnsureTransferResources();
 }
 

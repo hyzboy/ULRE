@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include<hgl/graph/module/GraphModule.h>
 #include<hgl/graph/core/CredentialRetireBook.h>
@@ -14,6 +14,7 @@
 #include<hgl/graph/module/GpuUploadQueue.h>
 #include<hgl/vk/UploadLaneProvider.h>
 #include<hgl/vk/TextureRetireClock.h>
+#include<hgl/vk/VKDeviceAttribute.h>
 #include<hgl/graph/module/TextureAssetTable.h>
 #include<hgl/type/ValueArray.h>
 
@@ -51,6 +52,17 @@ private:
     TextureAssetTable texture_asset_table{this};
 
     /**
+     * 设备属性的寿命令牌：用途证据门用它取得索引。
+     *
+     * 与 `BufferManager` 同因：模块由 `GraphModuleManager` 以 `nullptr` 上下文构造、
+     * 之后才 `SetGraphicsContext`，构造期取不到设备 ⇒ 真正取得点在
+     * `OnGraphicsContextChanged`。
+     */
+    VulkanDevAttrAccess dev_attr_lifetime;
+
+    static ResourceUseIndexAccess UseIndexProviderThunk(void *user) noexcept;
+
+    /**
      * 纹理**本体（图像分配）**身份槽表。
      *
      * 与 `texture_asset_table` 是两个不同粒度的权威：
@@ -71,6 +83,11 @@ private:
     /// 凭据退休请求簿（**非拥有**，归 `GraphicsContext` 的值成员）。为空 ⇒ `Destory`
     /// 只处理纹理本体，壳体仍等 `ReleaseAll()`（接线前行为）。
     CredentialRetireBook *credential_retire_book=nullptr;
+
+    /// 取得（一次）设备属性寿命令牌并注入用途证据门。
+    void AcquireDeviceAttrLifetime();
+
+private:
 
     struct PendingTextureDelete
     {
@@ -325,6 +342,13 @@ public: // TextureAsset
     int GetTextureAssetCount()const
     {
         return texture_asset_table.GetAssetCount();
+    }
+
+    /// C03 用途证据门（转发到 `TextureAssetTable`）：注入用途索引来源。
+    /// 由 `GraphicsContext` 在挂接上下文后调用（见 `OnGraphicsContextChanged`）。
+    void SetTextureUseIndexProvider(void *user, TextureAssetTable::UseIndexProvider provider)
+    {
+        texture_asset_table.SetUseIndexProvider(user, provider);
     }
 
     /// 由 `GraphicsContext` 挂接凭据退休请求簿（非拥有，簿归上下文所有）。

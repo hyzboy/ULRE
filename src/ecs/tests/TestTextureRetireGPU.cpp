@@ -40,6 +40,7 @@
 #include <hgl/vk/DeferredRetirementQueue.h>
 #include <hgl/vk/DeviceQueueCompletionOracle.h>
 #include <hgl/vk/TextureRetireClock.h>
+#include <hgl/vk/ResourceUseIndex.h>
 #include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKDeviceCreater.h>
@@ -480,6 +481,74 @@ namespace
                       && stats_neg.rejected_binding == stats_r1.rejected_binding
                       && stats_neg.rejected_commit_injected == stats_r1.rejected_commit_injected,
                   "环内拒绝不得计入队列级拒绝统计（两套 Stats 口径不同）");
+
+            // ── C03 用途证据门（c03-texture-evidence-gate）──────────────────
+            //
+            // 纹理的已登记用途来自渲染目标附件/回读来源。有在飞用途时必须拒绝退休，
+            // 且拒绝不得改变任何状态；用途收口（覆盖完整 + 无持有）后才放行。
+            {
+                ResourceUseIndex evidence_index;
+                const ResourceIdentity tex_identity = MakeResourceIdentity(tex1->GetHandle());
+
+                Check(IsUsableResourceIdentity(tex_identity),
+                      "C03 纹理本体身份必须可用于证据查询");
+
+                Check(evidence_index.DeclareFullCoverage(tex_identity),
+                      "C03 覆盖声明必须成功（前置）");
+
+                tm->SetTextureUseIndexProvider(&evidence_index,
+                    [](void *user) -> ResourceUseIndexAccess
+                    {
+                        return ResourceUseIndexAccess(static_cast<ResourceUseIndex *>(user));
+                    });
+
+                // ① 登记一条在飞用途 ⇒ Pending ⇒ 必须拒绝退休。
+                {
+                    ResourceUseSet      set;
+                    UseSetReservation   reservation;
+                    CommandOwner        owner{};
+
+                    owner.id         = 0xC03C03u;
+                    owner.generation = 1;
+
+                    Check(set.Open(owner, 8u, true, "c03-texture-gate"), "C03 用途集合必须可打开");
+                    set.BindUseIndex(&evidence_index);
+                    Check(set.BeginRecording().Ok(), "C03 必须进入录制");
+
+                    ResourceLease lease;
+                    lease.Clear();
+                    Check(set.AddUse(tex_identity, ResourceUsage::Read, lease).Ok(),
+                          "C03 用途必须登记到索引");
+
+                    UseIndexReport probe_report;
+                    Check(evidence_index.Query(tex_identity, probe_report) == UseIndexVerdict::Pending,
+                          "C03 有在飞用途必须判 Pending");
+
+                    Check(!tm->RetireTextureAsset(h1, token, "c03-texture-pending"),
+                          "C03 有在飞用途的纹理必须拒绝退休");
+                    Check(tm->ResolveTextureAsset(h1) != nullptr,
+                          "C03 拒绝后句柄身份必须仍然有效");
+                    Check(tm->PendingTextureRetirementCount() == 0,
+                          "C03 拒绝不得留下退休条目");
+
+                    // ② 停在录制态、未提交 ⇒ 仍是 Pending（可重提交）⇒ 继续拒绝。
+                    Check(!tm->RetireTextureAssetOnQuiesce(h1, true, "c03-texture-recorded"),
+                          "C03 已录制未提交同样不得由静默放行");
+
+                    // ③ 所有者确认丢弃 ⇒ 用途收口 ⇒ 允许退休。
+                    Check(set.RequestDiscard("c03-texture-discard").Ok(),
+                          "C03 丢弃请求必须受理");
+                    Check(set.ConfirmDiscard(owner, "c03-texture-discard").Ok(),
+                          "C03 丢弃必须由所有者确认");
+
+                    UseIndexReport after_report;
+                    const UseIndexVerdict after = evidence_index.Query(tex_identity, after_report);
+                    Check(after == UseIndexVerdict::Empty || after == UseIndexVerdict::Complete,
+                          "C03 丢弃后裁决必须落回 Empty/Complete");
+                }
+
+                tm->SetTextureUseIndexProvider(nullptr, nullptr);
+            }
 
             // 在飞受理：身份此刻失效，壳体保留到证明完成。
             Check(tm->RetireTextureAsset(h1, token, "rh11-texture-inflight"),

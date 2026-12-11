@@ -6,6 +6,7 @@
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/core/ResourceTelemetryLedger.h>
 #include<hgl/vk/ResourceRetirementRing.h>
+#include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/type/UnorderedMap.h>
@@ -276,6 +277,31 @@ namespace hgl::graph
         /// 取走（并注销）task_id 对应的句柄；未登记返回无效句柄
         TextureHandle TakeUploadHandle(uint64_t task_id);
 
+        // ── C03 用途证据门（c03-texture-evidence-gate）────────────────────
+        //
+        // 纹理的**已登记**用途目前只有两类：渲染目标附件（`MakeAttachmentResourceIdentity`）
+        // 与纹理回读来源。采样绑定尚未逐次登记，因此本门只做「有证据就按证据」的
+        // 加强，不做「无证据也拒绝」的收紧：
+        //   · `Pending` / `Unknown` ⇒ 仍有在飞/不可判定的用途，**拒绝**退休；
+        //   · `Complete` / `Empty` / `Unindexed` ⇒ 放行（`Unindexed` 表示该身份没有
+        //     任何已登记的用途，正是采样路径的现状）。
+        // 等采样用途接线完成（`c24-texture`）后才能像 Buffer 一样把 `Unindexed` 收紧，
+        // 否则所有仅被采样的纹理会永久滞留。
+        using UseIndexProvider = ResourceUseIndexAccess (*)(void *user);
+
+        /// 注入用途索引来源（非拥有）。provider 为空 ⇒ 关闭本门（接线前行为）。
+        ///
+        /// 返回**访问租约**而不是裸指针：租约在本次查询期间持有，索引不会被并发
+        /// 销毁，也不会因为「先取指针、再加引用」的窗口被关闭穿过。
+        void SetUseIndexProvider(void *user, UseIndexProvider provider) noexcept
+        {
+            use_index_user     = user;
+            use_index_provider = provider;
+        }
+
+        /// 该纹理是否仍有**已证实的**在飞用途（`Pending`/`Unknown`）。
+        bool HasUnprovenUses(const TextureHandle handle) const;
+
     private:
 
         /// 摘掉映射到该句柄的全部索引项（同一句柄换 request_id 时用）；
@@ -303,5 +329,9 @@ namespace hgl::graph
         // （环析构只摘登记不销毁载荷，槽表随后才关域）。
         DeferredRetirementQueue texture_retirement_;
         ResourceRetirementRing<TextureAssetTag, TextureAsset> texture_retire_ring_;
+
+        /// C03 用途证据门来源（非拥有；为空 ⇒ 门未接线，保持接线前行为）。
+        void             *use_index_user     = nullptr;
+        UseIndexProvider  use_index_provider = nullptr;
     };
 }
