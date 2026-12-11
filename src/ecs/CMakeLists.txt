@@ -893,6 +893,9 @@ add_ecs_test(TestGeometryRetireGPU tests/TestGeometryRetireGPU.cpp)
 # rh11-vdm-pool：共享顶点池子范围退休的真机验收（时钟继承 / 无完成证明不复用 /
 # 队列身份缺失不放行 / 水位覆盖后才交回 allocator）。
 add_ecs_test(TestVDMPoolLifecycleGPU tests/TestVDMPoolLifecycleGPU.cpp)
+# rh11-geometry-pool-close：共享顶点池在设备丢失关闭路径上的寿命验收
+# （推迟状态必须被兑现，不得留到模块析构后才交给已亡的分配器）。
+add_ecs_test(TestGeometryPoolCloseGPU tests/TestGeometryPoolCloseGPU.cpp)
 
 # c01-real-upload：IO→上传→GPU 生产链的完成证据真机验收（Direct-to-Staging 真实 DMA /
 # 终态恰好一次 / 目标字节逐字节落位 / 提交失败与不可判定的一次性收敛与保守保活）。
@@ -1631,6 +1634,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestVDMPoolLifecycleGPU
         PROPERTIES LABELS "ecs;render;gpu;geometry;retire" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    # rh11-geometry-pool-close：共享顶点池设备丢失关闭真机用例（同样串行）
+    add_test(
+        NAME TestGeometryPoolCloseGPU
+        COMMAND TestGeometryPoolCloseGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestGeometryPoolCloseGPU
+        PROPERTIES LABELS "ecs;render;gpu;geometry;close" TIMEOUT 240 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # c01-real-upload：Direct-to-Staging 完成证据真机用例（同样串行）
     add_test(

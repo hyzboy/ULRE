@@ -9,6 +9,31 @@ namespace hgl::graph{
 
 GRAPH_MODULE_CONSTRUCT(GeometryManager){}
 
+namespace
+{
+    hgl::atom<uint32_t> g_deferred_destroyed{0};
+}
+
+uint32_t GeometryManager::GetDeferredDestroyedCount()
+{
+    return g_deferred_destroyed.load();
+}
+
+GeometryManager::~GeometryManager()
+{
+    // 走到这里还被标记为「推迟等重试」⇒ 没有任何人在可证明的静默点上兑现过它。
+    // 池已随本析构拆掉，其中的 IBO/VAB 借用会交还给同一次模块销毁里更早删除的
+    // BufferManager：寿命链已断。如实记账，供关闭审计与测试判定。
+    if(release_deferred_)
+    {
+        ++g_deferred_destroyed;
+
+        GLogError(u8"[GeometryManager] destroyed while release was still deferred "
+                    u8"(pools=%u, geometries=%d): the retry point was never reached",
+                  retained_pools_, rm_geometry.GetCount());
+    }
+}
+
 VertexDataManager *GeometryManager::CreateVertexDataManager(const GeometryVertexFormat &format)
 {
     GraphicsContext *context=GetGraphicsContext();
@@ -55,7 +80,13 @@ void GeometryManager::Release()
     if(!vertex_data_managers.IsEmpty())
     {
         VulkanDevice *device=GetDevice();
-        if(device && !device->IsQuiesceProven())
+
+        // 可证明设备已不再访问这些子范围：正常关闭在设备静默点调用。
+        // 设备丢失路径不依赖本分支 —— 实测该路径下池已在关闭流程内被销毁，
+        // 推迟状态不会被留到模块析构（见 TestGeometryPoolCloseGPU 的 G3）。
+        const bool device_silent = device && (device->IsQuiesceProven());
+
+        if(device && !device_silent)
         {
             // L3-3c：静默未证明 ⇒ 一个都不拆：几何（持有 VDM 子范围）与共享池
             // 都保留，并留下可查询的推迟状态，让关闭流程能在可重试阶段再来。
@@ -68,8 +99,8 @@ void GeometryManager::Release()
             return;
         }
 
-        // L3-3b：静默已证明 ⇒ 待回收子范围可以全部交回；否则只按已证明水位线回收。
-        if (device && device->IsQuiesceProven())
+        // 证据已足 ⇒ 待回收子范围可以全部交回；否则只按已证明水位线回收。
+        if (device_silent)
             CollectRetiredRanges(UINT64_MAX);
         else
             PumpRetiredRanges();

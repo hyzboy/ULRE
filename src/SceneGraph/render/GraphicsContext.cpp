@@ -1433,6 +1433,10 @@ namespace hgl::graph
             geometry_asset_registry_ready_ = false;
         }
 
+        // 共享顶点池必须在模块销毁之前拆掉：池持 IBO 借用与 VAB 句柄，最终交给
+        // `BufferManager`（更早创建 ⇒ 在同一轮模块删除里也更早被删除）。
+        // 只在静默已证明时在此释放；设备丢失路径的收敛点不同，由
+        // TestGeometryPoolCloseGPU 的 G3 不变量守住「推迟状态不得带进析构」。
         if (geometry_manager && device && device->IsQuiesceProven())
             geometry_manager->Release();
 
