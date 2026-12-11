@@ -3870,6 +3870,9 @@ namespace
               "BO-38 份额注册表必须是上下文的寿命成员（不随模块析构）");
         Check(strstr(ctx_src.c_str(), "buffer_manager->SetBufferHolders(&buffer_holders_);") != nullptr,
               "BO-38 生产初始化必须把注册表挂接给 BufferManager");
+        Check(strstr(ctx_src.c_str(), "buffer_holders_.EnableOwnerThreadGuard()") != nullptr,
+              "BO-38b 生产注册表必须启用拥有者线程守卫（否则跨线程析构会直接改槽表，"
+              "孤儿交接不可达；守卫的两个拒绝方向都是 fail-closed）");
         Check(strstr(ctx_src.c_str(), "buffer_slots_.PeekCloseBlockers(&resource_dependency_graph_)") != nullptr,
               "BO-38 Buffer 关闭普查必须把跨域依赖图纳入（仍只读、不改变任何状态）");
 

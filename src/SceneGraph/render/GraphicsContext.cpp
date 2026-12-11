@@ -465,6 +465,22 @@ namespace hgl::graph
             buffer_manager->SetBufferSlots(&buffer_slots_);
             buffer_manager->SetBufferRetireRing(&buffer_retire_ring_);
             buffer_manager->SetBufferHolders(&buffer_holders_);
+
+            // p6-share-contract：份额注册表的生产线程边界必须**可执行**，而不是靠
+            // 「调用路径看起来都在渲染线程」的口头假设。
+            //
+            // 启用拥有者线程守卫后：
+            //   · 拥有者线程（此刻初始化上下文的线程）照常发行/归还；
+            //   · 异线程**析构**份额 ⇒ 走孤儿交接（只写交接邮箱，不碰槽表），
+            //     由拥有者 DrainOrphans 收割，责任不丢；
+            //   · 异线程**显式**归还 ⇒ 返回 WrongThread 并保留份额与预留，
+            //     调用方可重试，绝不静默改表。
+            // 两个方向都是 fail-closed，因此启用不会放宽任何安全性；若某条真实路径
+            // 被拒绝，会以可诊断的方式暴露出来，而不是变成数据竞争。
+            if (!buffer_holders_.EnableOwnerThreadGuard())
+                GLogWarning(u8"[GraphicsContext] 份额注册表拥有者线程守卫未能启用"
+                              u8"（重复初始化或线程不符），跨线程归还将无法区分");
+
             buffer_manager->SetBufferLifecycle(&buffer_lifecycle_);
             buffer_slots_ready_ = true;
         }
