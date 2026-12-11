@@ -222,7 +222,7 @@ L3-3b 必须保持 blocked，不能用「机制已存在」当作不变量已生
 | `TestSubmissionEvidenceGPU` / `TestBufferCloseGate` / `TestMultiWorldCloseGPU` | 通过 |
 | `TestAppFrameworkClose` / `TestTextRectLayout` / `TestResourceRetirePerfGPU` | 通过 |
 | `TestTextureRowEvidenceRetire` / `TestRowRangeAllocationGPU` / `TestWireContractGPU` | 通过 |
-| `TestComputeUsesGPU` / `TestModelIndirectUsesGPU` / `TestPipelineRetireGPU`（见下） | 部分通过 |
+| `TestComputeUsesGPU` / `TestModelIndirectUsesGPU` | 通过 |
 
 ### 9.2 失败项与归因
 
