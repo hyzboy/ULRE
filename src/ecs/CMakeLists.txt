@@ -622,6 +622,11 @@ add_ulre_unit_test(TestResourceUseEvidence tests/TestResourceUseEvidence.cpp)
 add_ulre_unit_test(TestUseEvidenceCore tests/TestUseEvidenceCore.cpp
                    LIBS ULRE.Vulkan.UseEvidenceCore)
 
+# c06-fault-injection：跨资源的确定性故障门禁（槽表分配/释放失败、闭入容量耗尽、
+# 多消费者份额、类间隔离）。设备无关，链同一份 UseEvidenceCore。
+add_ulre_unit_test(TestCrossResourceFaultInjection tests/TestCrossResourceFaultInjection.cpp
+                   LIBS ULRE.Vulkan.UseEvidenceCore)
+
 # 测试线程收尾语义（设备无关，快速回路）：等待自然结束 vs 请求停止必须可区分。
 # 只依赖 CMCore/Thread：钉住 StopThreadOrExit 不得截断有界一次任务。
 add_ulre_unit_test(TestThreadTeardown tests/TestThreadTeardown.cpp)
@@ -2379,6 +2384,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestUseEvidenceCore
         PROPERTIES LABELS "ecs;resource_handle;buffer;fast" TIMEOUT 60)
+
+    # c06-fault-injection：跨资源确定性故障门禁（设备无关快速回路）
+    add_test(
+        NAME TestCrossResourceFaultInjection
+        COMMAND TestCrossResourceFaultInjection
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestCrossResourceFaultInjection
+        PROPERTIES LABELS "ecs;resource_handle;fault;fast" TIMEOUT 60)
 
     # 测试线程收尾语义（设备无关快速回路）
     add_test(
