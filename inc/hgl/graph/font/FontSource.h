@@ -2,6 +2,7 @@
 
 #include<hgl/type/StrChar.h>
 #include<hgl/type/UnorderedMap.h>
+#include<hgl/type/ManagedArray.h>
 #include<hgl/type/OrderedSet.h>
 #include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/core/ResourceBorrow.h>
@@ -229,14 +230,27 @@ namespace hgl::graph
         UnorderedMap<UnicodeBlock,FontHandle> source_map;            ///<块 → 身份
 
         /**
-         * 使用权益：默认源一份、每个映射源一份。与借用分工明确 ——
+         * 使用权益：默认源一份、每个已映射源一份。与借用分工明确 ——
          * 份额表达「本聚合体还在用，不得整体退休」，借用只保护实际访问期间。
-         * 份额不可拷贝，故用定长表按句柄登记；Remove 时归还对应份额。
+         *
+         * 份额不可拷贝，故由 `ManagedArray` 持有每条 (句柄, 份额) 记录：
+         * 容量随实际映射源数量增长，不再有固定上限；`DeleteAt`/`Clear` 负责
+         * 回收记录本身，兜底析构仍会归还记录里的份额。
          */
-        static constexpr int kMaxMappedShares = 16;
+        struct MappedShare
+        {
+            FontHandle                          handle;
+            ResourceHolderShare<FontSourceTag>  share;
+        };
+
         ResourceHolderShare<FontSourceTag> default_share;
-        ResourceHolderShare<FontSourceTag> mapped_shares[kMaxMappedShares];
-        FontHandle                         mapped_handles[kMaxMappedShares];
+        ManagedArray<MappedShare>          mapped_shares;
+
+        /// 按句柄在份额表里查重（找不到返回 nullptr）。必须在整张表上查，不能见空即用。
+        MappedShare *FindMappedShare(FontHandle handle);
+
+        /// 该句柄是否仍被任意 Unicode 块引用（映射表视角）。
+        bool IsMapped(FontHandle handle) const;
 
         bool AcquireMappedShare(FontHandle handle);
         void ReleaseMappedShare(FontHandle handle);
@@ -245,7 +259,7 @@ namespace hgl::graph
         mutable FontHandle        active_handle;
         mutable FontSourceBorrow  active_borrow;
 
-        std::vector<UnicodeBlock> key_array_cache;    ///<source_map 键数组缓存：GetFontDataSource 逐字符调用，避免每次现取键数组堆分配
+        ValueArray<UnicodeBlock> key_array_cache;    ///<source_map 键数组缓存：GetFontDataSource 逐字符调用，避免每次现取键数组堆分配
         bool keys_cache_dirty = true;                 ///<键集合增删后置脏，下次查询时重建缓存
 
         int max_char_height;

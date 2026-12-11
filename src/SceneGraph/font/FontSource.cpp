@@ -1,6 +1,5 @@
 #include<hgl/graph/font/FontSource.h>
 #include<hgl/log/Log.h>
-#include<vector>
 
 namespace hgl::graph
 {
@@ -41,45 +40,66 @@ namespace hgl::graph
         max_char_height = active_borrow ? active_borrow->GetCharHeight() : 0;
     }
 
+    FontSource::MappedShare *FontSource::FindMappedShare(const FontHandle handle)
+    {
+        for (int i = 0; i < mapped_shares.GetCount(); ++i)
+        {
+            MappedShare *slot = mapped_shares[i];
+
+            if (slot && slot->share.IsValid() && slot->handle == handle)
+                return slot;
+        }
+
+        return nullptr;
+    }
+
+    bool FontSource::IsMapped(const FontHandle handle) const
+    {
+        for (const auto &kv : source_map)
+            if (kv.second == handle)
+                return true;
+
+        return false;
+    }
+
     bool FontSource::AcquireMappedShare(FontHandle handle)
     {
         if (!handle.IsValid())
             return false;
 
-        for (int i = 0; i < kMaxMappedShares; ++i)
-        {
-            if (mapped_shares[i].IsValid() && mapped_handles[i] == handle)
-                return true;    // 同一源注册到多个块时只持一份
+        // 先查重：同一源可映射到多个 Unicode 块，只允许持有一份份额。
+        if (FindMappedShare(handle))
+            return true;
 
-            if (!mapped_shares[i].IsValid())
-            {
-                mapped_handles[i] = FontHandle();
+        AutoDelete<MappedShare> slot(new MappedShare);
 
-                if (!AcquireFontSourceShare(handle, mapped_shares[i]))
-                    return false;
+        if (!AcquireFontSourceShare(handle, slot->share))
+            return false;
 
-                mapped_handles[i] = handle;
-                return true;
-            }
-        }
+        slot->handle = handle;
 
-        // 定长表满：拒绝登记比「登记了却没有权益」更安全（调用方仍可改用默认源）。
-        GLogWarning(u8"[FontSource] 映射源份额表已满，拒绝登记新源");
-        return false;
+        if (mapped_shares.Add(slot) < 0)
+            return false;      // 份额随 slot 析构归还
+
+        slot.Finish();          // 所有权移交给 mapped_shares
+
+        return true;
     }
 
     void FontSource::ReleaseMappedShare(FontHandle handle)
     {
-        for (int i = 0; i < kMaxMappedShares; ++i)
+        for (int i = 0; i < mapped_shares.GetCount(); ++i)
         {
-            if (!mapped_shares[i].IsValid() || !(mapped_handles[i] == handle))
+            MappedShare *slot = mapped_shares[i];
+
+            if (!slot || !(slot->handle == handle))
                 continue;
 
-            mapped_shares[i].Release();
+            if (slot->share.IsValid())
+                slot->share.Release();
 
-            if (!mapped_shares[i].IsValid())
-                mapped_handles[i] = FontHandle();
-
+            // 持有权在容器：删除记录（已归还的份额析构为无操作）。
+            mapped_shares.DeleteAt(i);
             return;
         }
     }
@@ -92,9 +112,28 @@ namespace hgl::graph
 
     FontSource::~FontSource()
     {
-        // 借用在成员析构时自动归还；非缓存源由本对象独占，需显式销毁。
+        // 先归还借用与全部消费者份额，再由本聚合体主动推进退休。
+        //
+        // 最后一份份额归还只**登记**退休请求（钩子不得嵌套泵动）；本对象是消费者的
+        // 最后持有者，如果这里不推进，就再也没有调用方会推进它了。
+        DropActiveBorrow();
+
+        if (default_share.IsValid())
+            default_share.Release();
+
+        for (int i = 0; i < mapped_shares.GetCount(); ++i)
+        {
+            MappedShare *slot = mapped_shares[i];
+
+            if (slot && slot->share.IsValid())
+                slot->share.Release();
+        }
+
+        // 非缓存源由本对象独占，需显式销毁。
         delete adopted_direct;
         adopted_direct = nullptr;
+
+        PumpFontSourceRetirement();
     }
 
     void FontSource::DropActiveBorrow() const
@@ -133,44 +172,34 @@ namespace hgl::graph
 
         FontHandle old;
 
-        if (source_map.Get(ub, old))
+        const bool replacing = source_map.Get(ub, old);
+
+        if (replacing && old == fs)
+            return;     // 已注册于本块，幂等返回
+
+        // ① 先准备新份额：失败时旧映射、旧份额与键缓存全部保持原状。
+        if (!AcquireMappedShare(fs))
         {
-            if (old == fs)
-                return;     // 已注册于本块，幂等返回
+            GLogError(u8"[FontSource] 映射源使用份额取得失败，保持原有块映射");
+            return;
+        }
 
-            source_map.DeleteByKey(ub);
+        // ② 提交映射替换。
+        source_map[ub] = fs;
+        keys_cache_dirty = true;
 
-            // 被替换的源若是当前借用对象，必须让出借用（否则它会一直被扣住）
+        // ③ 结算旧源：仍被其它块引用就保留它的份额与借用。
+        if (replacing && old != fs && !IsMapped(old))
+        {
             if (old == active_handle)
                 DropActiveBorrow();
 
-            // 旧源若已不再被任何块引用，其使用份额也随之归还。
-            bool still_mapped = false;
-
-            for (const auto &kv : source_map)
-                if (kv.second == old)
-                {
-                    still_mapped = true;
-                    break;
-                }
-
-            if (!still_mapped)
-                ReleaseMappedShare(old);
-        }
-
-        // 映射源的使用权益：没有它，携带该映射的聚合体无法阻止源被整体退休。
-        if (!AcquireMappedShare(fs))
-        {
-            GLogError(u8"[FontSource] 映射源使用份额取得失败，拒绝登记该块映射");
-            return;
+            ReleaseMappedShare(old);
         }
 
         // 高度要读一次实际数据源：借用是临时的，不改变当前缓存借用
         if (FontSourceBorrow probe = BorrowFontSource(fs))
             get_max(max_char_height, probe->GetCharHeight());
-
-        source_map[ub] = fs;
-        keys_cache_dirty = true;
     }
 
     void FontSource::RefreshMaxCharHeight()
@@ -199,20 +228,13 @@ namespace hgl::graph
         source_map.DeleteByKey(ub);
         keys_cache_dirty = true;
 
-        if (fh == active_handle)
-            DropActiveBorrow();
+        if (!IsMapped(fh))
+        {
+            if (fh == active_handle)
+                DropActiveBorrow();
 
-        bool still_mapped = false;
-
-        for (const auto &kv : source_map)
-            if (kv.second == fh)
-            {
-                still_mapped = true;
-                break;
-            }
-
-        if (!still_mapped)
             ReleaseMappedShare(fh);
+        }
 
         RefreshMaxCharHeight();
     }
@@ -222,27 +244,18 @@ namespace hgl::graph
         if (!fs.IsValid() || fs == default_handle)
             return;
 
-        bool found = false;
-
-        for (const auto &kv : source_map)
-            if (kv.second == fs)
-            {
-                found = true;
-                break;
-            }
-
-        if (!found)
+        if (!IsMapped(fs))
             return;
 
         // 同一数据源可注册到多个 Unicode 块（AddCJK 十余块），必须全部摘除
-        std::vector<UnicodeBlock> keys;
+        ValueArray<UnicodeBlock> keys;
         source_map.GetKeyArray(keys);
 
-        for (const auto &key : keys)
+        for (int i = 0; i < keys.GetCount(); ++i)
         {
             FontHandle val;
-            if (source_map.Get(key, val) && val == fs)
-                source_map.DeleteByKey(key);
+            if (source_map.Get(keys[i], val) && val == fs)
+                source_map.DeleteByKey(keys[i]);
         }
 
         keys_cache_dirty = true;
@@ -291,7 +304,7 @@ namespace hgl::graph
         {
             if (keys_cache_dirty)
             {
-                key_array_cache.clear();
+                key_array_cache.Clear();
                 source_map.GetKeyArray(key_array_cache);
                 keys_cache_dirty = false;
             }

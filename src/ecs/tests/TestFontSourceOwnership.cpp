@@ -266,8 +266,9 @@ namespace
               "F3 暴露份额准入判据（与借用、完成证据分离）");
         Check(strstr(hdr.c_str(), "ResourceHolderShare<FontSourceTag> default_share;") != nullptr,
               "F3 聚合体必须为默认源持使用份额");
-        Check(strstr(hdr.c_str(), "ResourceHolderShare<FontSourceTag> mapped_shares[") != nullptr,
-              "F3 聚合体必须为映射源分别持使用份额");
+        Check(strstr(hdr.c_str(), "ManagedArray<MappedShare>          mapped_shares;") != nullptr
+                  && strstr(hdr.c_str(), "ResourceHolderShare<FontSourceTag>  share;") != nullptr,
+              "F3 聚合体必须为映射源分别持使用份额（容量随实际映射源增长）");
     }
     // ── F4 聚合体借用保活（行为，真实字体） ─────────────────────────────
     // 回归：聚合体只持句柄、不持裸指针后，「聚合体活着 ⇒ 数据源不可回收」必须由

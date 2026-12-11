@@ -89,6 +89,34 @@ namespace hgl::graph
                 return count;
             }
 
+            /// 该身份是否仍被缓存保留（keeper 份额）。
+            bool HasKeeper(const FontHandle handle) const
+            {
+                for (int i = 0; i < kMaxKeeperShares; ++i)
+                    if (keeper_shares[i].IsValid() && keeper_handles[i] == handle)
+                        return true;
+
+                return false;
+            }
+
+            /// 缓存 keeper 之外仍被外部持有的份额数（消费者权益普查）。
+            uint32 ConsumerShareCount() const
+            {
+                uint32 consumers = 0;
+
+                slots.VisitAliveHandles(
+                    [&](const FontHandle handle)
+                    {
+                        const uint32 total  = holders.Count(handle);
+                        const uint32 keeper = HasKeeper(handle) ? 1u : 0u;
+
+                        if (total > keeper)
+                            consumers += total - keeper;
+                    });
+
+                return consumers;
+            }
+
             /// 放弃全部缓存保留份额（域关闭/重建前）：此后缓存不再声称「还留着它们」。
             void ClearKeepers()
             {
@@ -372,6 +400,17 @@ namespace hgl::graph
             return false;
 
         FontSourceCache &cache = GetFontSourceCache();
+
+        // 结构有效不等于可发行：必须是本缓存权威域、仍然存活、且未进入退休。
+        // 只查 holders 会把外域/旧代/待退休的身份也当成「还有人在用」。
+        if (cache.slots.GetDomain() == 0 || handle.Domain() != cache.slots.GetDomain())
+            return false;
+
+        if (!cache.slots.IsAlive(handle))
+            return false;
+
+        if (IsFontSourceClosing(handle))
+            return false;
 
         return cache.holders.Acquire(handle, out_share) == HolderAcquireStatus::Ok;
     }
@@ -669,23 +708,61 @@ namespace hgl::graph
             }
         }
 
+        // 只读普查：仍有借用、推迟载荷、未结算责任、依赖边或**消费者份额**时，
+        // 关闭不得进入破坏性阶段 —— `TryCloseAndTakeAlive` 会立刻让全部身份失效，
+        // 一旦执行，被阻塞后的「可重试」就是空话（使用方只持裸指针/句柄）。
+        {
+            const FontSourceSlotMap::CloseBlockers census = cache.slots.PeekCloseBlockers(nullptr);
+
+            const uint32 consumers = cache.ConsumerShareCount();
+
+            if (census.borrow_slots != 0 || census.pending_release_tasks != 0 ||
+                census.unsettled_releases != 0 || consumers != 0)
+            {
+                if (out_blockers)
+                {
+                    *out_blockers = census;
+                    out_blockers->borrow_slots += consumers;
+                }
+
+                GLogWarning(u8"[FontSourceCache] 关闭被阻塞：借用 %u、推迟 %u、未结算 %u、消费者份额 %u",
+                            census.borrow_slots, census.pending_release_tasks,
+                            census.unsettled_releases, consumers);
+                return FontSourceSlotMap::CloseResult::BlockedByUses;
+            }
+
+            if (census.dependency_leases != 0 || census.dependency_edges != 0)
+            {
+                if (out_blockers)
+                    *out_blockers = census;
+
+                GLogWarning(u8"[FontSourceCache] 关闭被依赖阻塞：租约 %u、入边 %u",
+                            census.dependency_leases, census.dependency_edges);
+                return FontSourceSlotMap::CloseResult::BlockedByLeases;
+            }
+        }
+
         // 关闭与移交必须一次完成：先 TryClose 再 TakeAllAlive 恒为空（载荷已清），
         // 等于把所有数据源漏掉。
+        cache.ClearKeepers();
+
         ValueArray<FontDataSource *> handed;
 
         const FontSourceSlotMap::CloseResult result =
             cache.slots.TryCloseAndTakeAlive(handed, nullptr, out_blockers);
 
         if (result != FontSourceSlotMap::CloseResult::Failed)
-        {
-            cache.ClearKeepers();
             cache.index.Clear();
-        }
 
         for (int i = 0; i < handed.GetCount(); ++i)
             delete handed[i];
 
         cache.DrainDeferred();
+
+        // 身份已随域关闭：清掉只为它们保留的待交接记录，避免跨重建占容量。
+        if (result == FontSourceSlotMap::CloseResult::Closed ||
+            result == FontSourceSlotMap::CloseResult::AlreadyClosed)
+            cache.holders.ReapStalePendingReturns();
 
         // 仅清除权威证明已失效的身份；关闭被阻塞时其余请求仍由簿负责。
         FontRetireState &retire_state = GetFontRetireState();
