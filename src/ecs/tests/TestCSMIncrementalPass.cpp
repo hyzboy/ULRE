@@ -3813,7 +3813,9 @@ int main(int argc, char** argv)
          || !hdr.Contains("ReadbackColorTarget(")
          || !hdr.Contains("ReadbackDepthTarget(")
          || !impl.Contains("CopyImageToBuffer(")
-         || !impl.Contains("vkQueueWaitIdle(")
+         // L3-1c：读回预排空改为有界 token 证据（`WaitQueueBounded`）；
+         // 无界 `vkQueueWaitIdle` 已被明确禁止，这里不能继续要求它存在。
+         || !impl.Contains("WaitQueueBounded(")
          || !impl.Contains("VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL"))
         {
             GLogError(u8"Test 21 Failed: 引擎回读 API 不完整（入口声明或拷贝/排空/布局处理缺失）");
