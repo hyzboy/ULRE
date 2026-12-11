@@ -179,3 +179,27 @@
 交回具体提交及其依赖、最终接口与锁序、每项测试命令及结果、未覆盖平台/诊断、
 仍需上层满足的调用前提，并列明回读、线条、VDM、文本和最终合并仍未完成。
 如果无法证明某项安全性，应标记 blocked 或未验证，不以日志、跳过或假绿结案。
+
+## 8. Layer 3 落地记录（2026-12-11）
+
+本节记录 Layer 3（回读 / Line / VDM / Text）实际落地的语义与**未关闭项**，
+以提交为准；计划中的行为不得当作已完成。
+
+| 包 | 状态 | 落地内容 | 仍缺 |
+|---|---|---|---|
+| L3-1a 读回账本设备化 | 完成 | `ReadbackRetirementBook` 由 `VulkanDevice` 持有；容量/收割/关闭清空只作用于本设备；关闭仅在静默证明或丢失后丢弃残局，否则报 pending 并失败可重试；无设备入口改为遍历在世设备 | 真实双设备并发故障注入 |
+| L3-1b 来源用途 | 完成 | `RecordReadbackSourceReadUse` 在提交前登记源 Read 用途；托管来源无身份即拒绝；批量在描述阶段拒绝 `source_identity_unavailable`；裸 `VkBuffer` 明确调用方保活契约 | 纹理退休侧的用途证据查询仍走 `DeferredUses` 计数，未用 token 证据 |
+| L3-1c 有界排空 | 完成 | `DeviceQueue::WaitQueueBounded` 用最后一条提交 token 排空，超时/丢失不谎称完成；提交租约由 `SubmitDetailed` 事务守卫覆盖到收口 | 等待阶段放开租约的等价证明未单独测试 |
+| L3-2a Line 用途 | 完成 | VAB 无身份改为 fail-closed；新增 `RecordBufferReadUse` 登记 per-draw 参数表 | 仍无专用 Line GPU 生命周期测试，当前为契约断言 |
+| L3-2b 扩容替换 | 完成 | 设备丢失视为可安全退休（否则丢失后永久退避）；钉住先建后换 + 失败退避语义 | 旧缓冲退休仍是设备级静默，不 slot 级 |
+| L3-2c Line 关闭 | 完成 | `shutdown_deferred_` 记录推迟状态，析构如实报告残留 | 无 GPU 在飞关闭的自动化用例 |
+| L3-3a VDM 账目 | 完成 | 子范围申请失败不发布；`HasSubranges`；归还后置空；计数下溢钳制 | — |
+| L3-3b 子范围退休 | **blocked** | `RetireIB/RetireVAB + CollectRetiredRanges` 机制、池销毁前收集、几何数据按阈值推迟 | **生产侧没有 proven_epoch 来源**（`GeometryCreater::Init` 仍立刻归还），不变量未生效 |
+| L3-3c 池关闭 | 完成 | `IsReleaseDeferred`/`RetainedPoolCount`；推迟时几何与池都不拆；先收集再拆几何再销毁池 | 宿主侧重试驱动未接线到关闭流程 |
+| L3-4a Text 用途 | 完成 | 五张自有表统一登记（mesh 参数、material-instance 地址、三张字符表），失败跳过该层绘制 | — |
+| L3-4b Text 扩容 | 完成 | 先建候选再切换；旧表挂入 `retired_ssbo`，仅静默/丢失后销毁 | 运行期反复扩容时旧表会持续挂起到静默证明 |
+| L3-4c Text 拆除 | 完成 | `Shutdown`/`TeardownResources(force)`；缺少证明时保留并报告；析构不再无条件拆表 | — |
+
+**结论**：Layer 3 中除 L3-3b 的「生产侧证据来源」外，其余包均有实现与契约测试；
+L3-3b 必须保持 blocked，不能用「机制已存在」当作不变量已生效。
+
