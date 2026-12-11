@@ -1034,3 +1034,110 @@ sleep 全部使用**剩余**预算；剩余为 0 时只做一次非阻塞检查�
 - **静默后纹理退休请求簿排空**：`GraphicsContext::Close` 在设备静默已证明后，除
   Buffer 类请求外，同步通过 `TextureManager::RetireTextureAssetOnQuiesce` 排空
   `credential_retire_book_` 中的 `TextureAssetRequests()`。
+## 16. 第十六轮收口（2026-12-11，`fix/buffer-lifecycle-infra`）
+
+本节只记录**本轮新增的结论与证据**，不重复 §1–§15 已冻结的内容。所有结论都以
+已在册并通过的用例为凭据；全量 `ctest` 387 项全通过（`BidirectionalMapStressTest`
+的迭代规模已由仓库所有者下调，不再超时）。
+
+### 16.1 发行与退休执行共用同一个线性化边界
+
+`BufferManager::AcquireBufferShare` 与退休执行器 `ExecuteRetireThunk` 共用
+`share_gate`：
+
+- 发行侧持锁完成整段「管理侧准入 `CanAcquireShare` → 撤销/拒绝 PendingReturn →
+  `Acquire` → **复查 `IsRetireRequested`**」，复查发现期间被受理则立即
+  `out_share.Release()` 并返回 false；
+- 退休执行侧用 `TryLock`（不阻塞）拿同一把锁，拿不到即返回 `Waiting` 下一轮重数。
+  用 `TryLock` 而非阻塞是为了避免「归还栈内递归泵动」在非递归互斥量上自锁。
+
+判别性证据：`TestBufferC03Evidence` C25 —— 用
+`SetShareIssueBarrierForTesting` 把发行停在「准入已过、尚未发行」的窗口内受理退休，
+断言该次发行被拒、无残留份额与计数、当轮不销毁、窗口结束后身份收敛。
+因此「发行与退休在同一边界上互斥」不是口头假设，而是被注入窗口钉住的行为。
+
+### 16.2 生产接线下的线程边界必须被证明已启用
+
+既有边界用例（C28、`TestResourceHolderRights` H7/H9/H10/H12）都在**测试夹具自己
+启用**守卫的注册表上运行，只能证明「守卫开启后行为正确」。若生产接线漏掉启用，
+它们仍会全绿，而运行时跨线程访问照样是数据竞争。
+
+新增 `TestProductionBoundaryGuardGPU`（真实 `GraphicsContext` → `BufferManager`）：
+
+- PG-1 初始化后 `IsOwnerThreadGuardEnabled()` 必须为真，且初始化阶段
+  `ForeignThreadCallCount()==0`；
+- PG-2 异线程 `Count`/`LiveShareCount` 返回 `UINT32_MAX`、`HasAny` 返回 `true`
+  （保守而非「看起来是零」），并计入 `ForeignThreadCallCount`；拒绝不改变任何计数；
+- PG-3 异线程显式发行被拒绝且不残留份额，拥有者线程发行/归还/释放不受影响；
+- PG-4 上下文关闭达终态。
+
+**接线点**（三处，缺一即漏）：`BufferManager::SetBufferHolders`（挂接即启用）、
+`GraphicsContext` 初始化、`FontDataSourceManage::BindDomainOnce`。
+
+### 16.3 设备直连几何不再是生产可达路径
+
+生产里 `CreateGeometry` 的唯一调用点是 `LineBufferCandidate::Create`，其
+`BufferManager` 来自 `GraphicsContext::GetBufferManager()`。此前 `bm` 为空会静默
+回落到 `CreateGeometry(device, ...)` 的设备直连实现——产出一份**没有份额、没有退休
+环**的几何，关闭期无法证明收敛。
+
+现规则：两条线条管线（`LineRenderPipeline` / `SimpleLineRenderPipeline`）的
+`EnsureCapacity` 在 `bm` 为空时记错误并返回 false（跳帧），不再建立直连几何。
+`GeometryDataPrivateBuffer` 仍保留为纯设备侧 API，但生产路径不可达。
+
+### 16.4 几何保活窗口必须覆盖「在飞使用者」
+
+`TestGeometryHoldsGPU` 原有 H1–H3 只证明几何自己取/还 BDA 保活份额。真正会出事的
+是另一种交错：命令所有者或行表在飞期间持有份额时几何被销毁。新增 H4：
+
+装配后 VAB 句柄在托管侧可见 → 额外取一份份额模拟在飞持有 → 销毁几何后
+`HasLiveBufferShares` **必须仍为真**（缓冲不得被判可退休）→ 归还该份额后才转假，
+且总数回到基线。
+
+### 16.5 文本三表的在飞扩容与关闭收敛
+
+`TestTextTeardown` 只覆盖空资源表的幂等与源码契约。新增
+`TestTextBufferCoverageGPU`（真实设备 + `AppFramework`）：
+
+- TB-1 首帧建立三表 SSBO；
+- TB-2 超长多行文本触发 `RebuildTextSSBO` 在飞扩容，设备未静默前旧表留在
+  `retired_ssbo` 保活（`TrackedObjectCount` 不得下降）；
+- TB-3 同容量下逐帧修改并写入同步；
+- TB-4 设备开放准入时独立 `ECSContext::Close()` 必 `Blocked`（不半拆），宿主
+  `AppFramework::Close()` 证明静默后全部收敛释放。
+
+### 16.6 设备无关快速回路扩充到 16 项
+
+`ctest -L fast` 从 4 项扩充到 16 项（实测 16/16 通过，14.56s），新增纳入的
+纯 CPU 用例：`TestRetirementCredentialClock`、`TestProductionTokenContract`、
+`TestProductionRetireWiring`、`TestRetirementReservation`、`TestRetirementQueueSource`、
+`TestBufferHandleLifecycle`、`TestBufferLifecycleRepair`、`TestBufferC03Evidence`、
+`TestBufferLifecycleAdmission`、`TestBufferCloseGate`、`TestLifecycleOrderInvariants`、
+`TestDeferredRetirementQueue`。`scripts/ci/check-thread-contract.ps1` 的 `$fastTargets`
+同步更新。
+
+### 16.7 关闭诊断的分层报告口径
+
+`scripts/ci/check-thread-contract.ps1` 三层实测结果：
+
+| 层 | 触发条件 | 本轮结果 |
+|---|---|---|
+| FAST | 默认 | PASS（16 项） |
+| INTEGRATION | `-WithIntegration` | PASS（C03 证据、准入、生命周期修复、Buffer 句柄） |
+| DIAGNOSTIC | 默认 | UNSUPPORTED（无 sanitizer 目标，附原因与启用条件） |
+
+退出码：选中层全通过为 0，任一层失败为 1；未选中的层报 SKIPPED，不计为通过。
+
+### 16.8 未消除的限制（不得当作已解决）
+
+- **线程 ID 复用**：新线程可能继承已退出线程的 ID，因而可能被误判为拥有者。
+  这是已知限制，不是保证。
+- **无真实并发诊断工具**：本机无 TSan/ASan 目标，MSVC 无 `-Wthread-safety`
+  等价物；并发安全只由运行期守卫、越界计数、可控同步点与有界收尾支撑。
+- **未验证真实物理掉卡**：设备丢失路径以注入方式验收
+  （`TestGeometryPoolCloseGPU` G1/G2），不是真实掉卡实测。
+- **静默点允许 `Unindexed` 承载退休**：`BufferManager.cpp` 的静默分支当前接受
+  `Complete`/`Empty`/`Unindexed`，理由是避免误伤尚未接线覆盖的路径。该策略尚未
+  被用例钉住，收紧与否待定（见 §11 开放项）。
+- **CMScript 子模块**：`WasmCScriptHost` 缺 `wasm_export.h` 属外部既有问题，
+  不在本分支修复范围。
