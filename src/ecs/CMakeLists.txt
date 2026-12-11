@@ -2516,7 +2516,7 @@ if(BUILD_TESTING)
     add_test(
         NAME TestC03CrossCategoryIdentityContract
         COMMAND TestC03CrossCategoryIdentityContract
-        WORKING_DIRECTORY )
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestC03CrossCategoryIdentityContract
         PROPERTIES LABELS "ecs;resource_handle;usage;contract" TIMEOUT 60)
