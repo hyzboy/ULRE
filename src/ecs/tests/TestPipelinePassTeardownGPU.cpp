@@ -115,7 +115,17 @@ namespace
     {
         hgl::AutoDelete<graph::GraphicsContext> graphics{ new graph::GraphicsContext(p.device) };
 
-        auto close_terminal = [&graphics]() -> bool {
+        auto close_terminal = [&p, &graphics]() -> bool {
+            if (p.device)
+            {
+                graph::DeviceCloseReport step;
+                (void)p.device->PrepareCloseGate(graph::DeviceClosePolicy::Default());
+                (void)p.device->CloseStopAdmissions(step);
+                (void)p.device->CloseResolveRecorded(step);
+                (void)p.device->CloseDrainSubmitted(graph::DeviceClosePolicy::Default(), step);
+                (void)p.device->CloseQuiesce(step);
+            }
+
             for (int attempt = 0; attempt < 3 && !graphics->IsClosed(); ++attempt)
                 graphics->Close();
 

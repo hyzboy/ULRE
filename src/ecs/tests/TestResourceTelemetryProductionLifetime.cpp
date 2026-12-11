@@ -712,8 +712,18 @@ namespace
         // 所有权（泄漏一个上下文）也不把一次契约违约升级成整个套件的崩溃。
         hgl::AutoDelete<GraphicsContext> graphics { new GraphicsContext(probe.device) };
 
-        auto close_terminal = [&graphics]() -> bool
+        auto close_terminal = [&probe, &graphics]() -> bool
         {
+            if (probe.device)
+            {
+                DeviceCloseReport step;
+                (void)probe.device->PrepareCloseGate(DeviceClosePolicy::Default());
+                (void)probe.device->CloseStopAdmissions(step);
+                (void)probe.device->CloseResolveRecorded(step);
+                (void)probe.device->CloseDrainSubmitted(DeviceClosePolicy::Default(), step);
+                (void)probe.device->CloseQuiesce(step);
+            }
+
             // Blocked 不算终态，重试几次再判定；仍未终态则丢弃所有权（避免 fail-fast
             // abort），调用方必须 Check 返回值判红 —— 泄漏不折算成通过。
             for (int attempt = 0; attempt < 3 && !graphics->IsClosed(); ++attempt)

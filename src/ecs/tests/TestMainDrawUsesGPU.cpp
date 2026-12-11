@@ -592,6 +592,15 @@ namespace
             SubmissionFaults::Clear();
         }
         graphics.SetRenderTargetManager(nullptr);
+        if(f.device)
+        {
+            DeviceCloseReport step;
+            (void)f.device->PrepareCloseGate(DeviceClosePolicy::Default());
+            (void)f.device->CloseStopAdmissions(step);
+            (void)f.device->CloseResolveRecorded(step);
+            (void)f.device->CloseDrainSubmitted(DeviceClosePolicy::Default(), step);
+            (void)f.device->CloseQuiesce(step);
+        }
         Check(graphics.Close().IsTerminalSuccess(),"WSI regression context closes cleanly");
     }
 

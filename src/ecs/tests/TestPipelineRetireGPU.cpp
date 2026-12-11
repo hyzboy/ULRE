@@ -766,6 +766,16 @@ namespace
         if (fx.compiler_up) { CloseShaderCompiler(); fx.compiler_up = false; }
         fx.pass = nullptr;
 
+        if (p.device)
+        {
+            DeviceCloseReport step;
+            (void)p.device->PrepareCloseGate(DeviceClosePolicy::Default());
+            (void)p.device->CloseStopAdmissions(step);
+            (void)p.device->CloseResolveRecorded(step);
+            (void)p.device->CloseDrainSubmitted(DeviceClosePolicy::Default(), step);
+            (void)p.device->CloseQuiesce(step);
+        }
+
         for (int attempt = 0; attempt < 3 && !gc.IsClosed(); ++attempt)
             gc.Close();
 
@@ -784,7 +794,17 @@ namespace
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
         hgl::AutoDelete<GraphicsContext> graphics{ new GraphicsContext(p.device) };
 
-        auto close_terminal = [&graphics]() -> bool {
+        auto close_terminal = [&p, &graphics]() -> bool {
+            if (p.device)
+            {
+                DeviceCloseReport step;
+                (void)p.device->PrepareCloseGate(DeviceClosePolicy::Default());
+                (void)p.device->CloseStopAdmissions(step);
+                (void)p.device->CloseResolveRecorded(step);
+                (void)p.device->CloseDrainSubmitted(DeviceClosePolicy::Default(), step);
+                (void)p.device->CloseQuiesce(step);
+            }
+
             for (int attempt = 0; attempt < 3 && !graphics->IsClosed(); ++attempt)
                 graphics->Close();
             if (graphics->IsClosed())
