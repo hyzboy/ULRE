@@ -595,11 +595,11 @@ namespace
         if(f.device)
         {
             DeviceCloseReport step;
-            (void)f.device->PrepareCloseGate(DeviceClosePolicy::Default());
-            (void)f.device->CloseStopAdmissions(step);
-            (void)f.device->CloseResolveRecorded(step);
-            (void)f.device->CloseDrainSubmitted(DeviceClosePolicy::Default(), step);
-            (void)f.device->CloseQuiesce(step);
+            Check(f.device->PrepareCloseGate(DeviceClosePolicy::Default()).status != DeviceCloseStatus::Error, "设备预检门不得以 Error 结束");
+            Check(f.device->CloseStopAdmissions(step), "关闭必须关闭提交准入");
+            Check(f.device->CloseResolveRecorded(step), "关闭必须解析已录制命令单元");
+            Check(f.device->CloseDrainSubmitted(DeviceClosePolicy::Default(), step), "关闭必须排空已提交工作");
+            Check(f.device->CloseQuiesce(step), "关闭必须证明静默");
         }
         Check(graphics.Close().IsTerminalSuccess(),"WSI regression context closes cleanly");
     }

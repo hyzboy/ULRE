@@ -120,11 +120,11 @@ namespace
         auto close_terminal = [&p, &graphics]() -> bool
         {
             DeviceCloseReport step;
-            (void)p.device->PrepareCloseGate(DeviceClosePolicy::Default());
-            (void)p.device->CloseStopAdmissions(step);
-            (void)p.device->CloseResolveRecorded(step);
-            (void)p.device->CloseDrainSubmitted(DeviceClosePolicy::Default(), step);
-            (void)p.device->CloseQuiesce(step);
+            Check(p.device->PrepareCloseGate(DeviceClosePolicy::Default()).status != DeviceCloseStatus::Error, "设备预检门不得以 Error 结束");
+            Check(p.device->CloseStopAdmissions(step), "关闭必须关闭提交准入");
+            Check(p.device->CloseResolveRecorded(step), "关闭必须解析已录制命令单元");
+            Check(p.device->CloseDrainSubmitted(DeviceClosePolicy::Default(), step), "关闭必须排空已提交工作");
+            Check(p.device->CloseQuiesce(step), "关闭必须证明静默");
 
             for (int attempt = 0; attempt < 3 && !graphics->IsClosed(); ++attempt)
                 graphics->Close();

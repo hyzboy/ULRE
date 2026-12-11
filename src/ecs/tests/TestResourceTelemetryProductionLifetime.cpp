@@ -717,11 +717,11 @@ namespace
             if (probe.device)
             {
                 DeviceCloseReport step;
-                (void)probe.device->PrepareCloseGate(DeviceClosePolicy::Default());
-                (void)probe.device->CloseStopAdmissions(step);
-                (void)probe.device->CloseResolveRecorded(step);
-                (void)probe.device->CloseDrainSubmitted(DeviceClosePolicy::Default(), step);
-                (void)probe.device->CloseQuiesce(step);
+                Check(probe.device->PrepareCloseGate(DeviceClosePolicy::Default()).status != DeviceCloseStatus::Error, "设备预检门不得以 Error 结束");
+                Check(probe.device->CloseStopAdmissions(step), "关闭必须关闭提交准入");
+                Check(probe.device->CloseResolveRecorded(step), "关闭必须解析已录制命令单元");
+                Check(probe.device->CloseDrainSubmitted(DeviceClosePolicy::Default(), step), "关闭必须排空已提交工作");
+                Check(probe.device->CloseQuiesce(step), "关闭必须证明静默");
             }
 
             // Blocked 不算终态，重试几次再判定；仍未终态则丢弃所有权（避免 fail-fast
