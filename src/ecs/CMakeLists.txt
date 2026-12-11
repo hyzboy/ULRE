@@ -901,6 +901,8 @@ add_ecs_test(TestGeometryPoolCloseGPU tests/TestGeometryPoolCloseGPU.cpp)
 add_ecs_test(TestLineUseGateGPU tests/TestLineUseGateGPU.cpp)
 # rh11-text-teardown：文本拆除闸门（空资源表行为 + 完成证明门控契约）。
 add_ecs_test(TestTextTeardown tests/TestTextTeardown.cpp)
+# rh11-geometry-holds：几何经 BufferManager 路径装配时的 BDA 保活份额真机验收。
+add_ecs_test(TestGeometryHoldsGPU tests/TestGeometryHoldsGPU.cpp)
 
 # c01-real-upload：IO→上传→GPU 生产链的完成证据真机验收（Direct-to-Staging 真实 DMA /
 # 终态恰好一次 / 目标字节逐字节落位 / 提交失败与不可判定的一次性收敛与保守保活）。
@@ -1666,6 +1668,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestTextTeardown
         PROPERTIES LABELS "ecs;render;text;lifecycle;fast" TIMEOUT 60)
+
+    # rh11-geometry-holds：几何 BDA 保活份额真机用例（同样串行）
+    add_test(
+        NAME TestGeometryHoldsGPU
+        COMMAND TestGeometryHoldsGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestGeometryHoldsGPU
+        PROPERTIES LABELS "ecs;render;gpu;geometry;holders" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # c01-real-upload：Direct-to-Staging 完成证据真机用例（同样串行）
     add_test(
