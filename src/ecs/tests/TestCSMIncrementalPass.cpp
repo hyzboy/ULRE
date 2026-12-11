@@ -6012,9 +6012,17 @@ int main(int argc, char** argv)
               "static_assert(sizeof(MaterialRuntimeSlot) == 32,",
               "slot 行宽冻结断言缺失或数字与现口径不符（2026-10-14 删 4-ID 句柄后 = 32 B；行宽可被无意改掉 ⇒ 所有按行索引的表都会错位）" },
             // ④ 写：collect 解析后落旁表
-            { "RenderCollectSystem.cpp",
+            //    走 collect 组路径（校验器会把 collect 组源码合并读取，见
+            //    read_collect_group_sources），因为落表语句随 81abf69c4 的阶段拆分
+            //    移到了 `RenderCollect_Program.cpp`。这里拆成「取表 + 写表」两半，
+            //    两半都必须在组内出现。
+            { "collect 组",
               OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"),
-              "world->RenderData().GetMaterialRuntimePipelineTable().Set(primitive_comp->GetEntityID(),",
+              "world->RenderData().GetMaterialRuntimePipelineTable()",
+              "管线解析结果未取世界级旁表（读侧会永远未命中）" },
+            { "collect 组",
+              OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"),
+              "pipeline_table.Set(primitive_comp->GetEntityID(),",
               "管线解析结果未落旁表（读侧会永远未命中）" },
             // ⑤ 读：查旁表（按 pass）
             { "PrimitiveRenderItem.cpp", OS_TEXT("src/ecs/core/render/PrimitiveRenderItem.cpp"),
@@ -6293,8 +6301,16 @@ int main(int argc, char** argv)
               "§9 M6：台架读回路径的 Map 调用点（与上一条成对：删任一即红）" },
 
             { "entity_gpu_cull.glsl", OS_TEXT("ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl"),
-              "bound_test && (i < 6)",
-              "§9 M7：GeometryAABB center.w<0 的「始终可见」哨兵必须被 GPU 消费者兑现（2D 几何/V2F 靠它不被零 extents 静默剔空；写者 = RefreshGeometryAABBRow）" },
+              "bound_test    = (aabb_center.w >= 0.0);",
+              "§9 M7：GeometryAABB center.w<0 的「始终可见」哨兵必须被 GPU 消费者兑现（哨兵须落到 bound_test；2D 几何/V2F 靠它不被零 extents 静默剔空；写者 = RefreshGeometryAABBRow）" },
+
+            { "entity_gpu_cull.glsl", OS_TEXT("ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl"),
+              "const bool entity_frustum_stage_active =",
+              "§9 M7：视锥剔除阶段必须以 bound_test 为前置（缺少该门 ⇒ 哨兵物体仍被视锥剔空）" },
+
+            { "entity_gpu_cull.glsl", OS_TEXT("ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl"),
+              "&& (i < 6);",
+              "§9 M7：视锥平面循环必须仍受 6 面约束（循环界被改写会让剔除读越界平面）" },
 
             { "CPUCullReferenceSystem.cpp", OS_TEXT("src/ecs/support/cull/CPUCullReferenceSystem.cpp"),
               "bound_radius_w >= 0.0f",
@@ -6499,9 +6515,19 @@ int main(int argc, char** argv)
               "§9 M10：Destroy 必须归还带（C3①「二次 Enable 越界」的根治点；删这条 = 带泄漏复发）" },
 
             { "VKRenderTargetData.cpp", OS_TEXT("src/Vulkan/VKRenderTargetData.cpp"),
-              "if(device)\r\n        device->WaitIdle();",
+              "if(device)\r\n    {\r\n        SubmissionTracker *tracker = device->GetSubmissionTracker();",
               "§9 M11：销毁同步对象前必须设备静默（lane 有**外部**等待者——主帧提交 await 它；"
+              "当前实现须经 RunRawQueueOp 走审计记账后再 WaitIdleResult；"
               "删这条 ⇒ 世界存活时 DisableMainLightShadow 重新报 vkDestroySemaphore in-use / VUID-…-05149）" },
+
+            { "VKRenderTargetData.cpp", OS_TEXT("src/Vulkan/VKRenderTargetData.cpp"),
+              "[this](){ return device->WaitIdleResult(); }",
+              "§9 M11：销毁前的设备静默必须真的调用 WaitIdleResult（拆掉则静默不再发生，"
+              "后续 TxRetireAll 会把在飞事务当成已收敛）" },
+
+            { "VKRenderTargetData.cpp", OS_TEXT("src/Vulkan/VKRenderTargetData.cpp"),
+              "TxRetireAll(\"device-idle\");",
+              "§9 M11：静默之后必须做事务收敛（TxRetireAll(\"device-idle\")），否则在飞事务的完成证据缺失" },
 
             { "RenderTargetManager.cpp", OS_TEXT("src/SceneGraph/module/RenderTargetManager.cpp"),
               "next_offscreen_slot_base",
@@ -7040,8 +7066,13 @@ int main(int argc, char** argv)
               "prefilter 多级烘焙：镜面项必须按粗糙度取 LOD（不能恒取第 0 级）" },
 
             { "EnvironmentSystem.cpp", OS_TEXT("src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp"),
-              "math::Vector4u(irradiance_handle,",
-              "prefilter 多级烘焙：env_tex.w 必须下发 prefilter 的 mip 级数" },
+              "ambient_env->env_tex = math::Vector4u(sky_irradiance_binding.bindless,",
+              "prefilter 多级烘焙：env_tex 必须按 (辐照度, 预滤波, BRDF LUT, mip) 四元组下发"
+              "（31a1a5224 起环境侧只持纹理身份，旧 `irradiance_handle` 形参已不存在）" },
+
+            { "EnvironmentSystem.cpp", OS_TEXT("src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp"),
+              "sky_prefilter_binding.mips);",
+              "prefilter 多级烘焙：env_tex.w 必须下发 prefilter 的 mip 级数（缺 w ⇒ shader 恒取 LOD 0）" },
 
             // ⑤ 旧形态禁复活
             { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
