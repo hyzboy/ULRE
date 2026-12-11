@@ -320,6 +320,17 @@ namespace hgl::ecs
             return;
         }
 
+        // L3-2a：per-draw 参数表经 BDA 被 shader 读取，须单独登记。
+        if (mesh_draw_params
+         && !detail::RecordBufferReadUse(cmd, mesh_draw_params->GetResourceIdentity(),
+                                         "SimpleLine:mesh_draw_params"))
+        {
+            SimpleLinePeriodicLog(s_simpleline_log_ticks[2],
+                                  "[SimpleLineRenderPipeline] 参数表用途登记失败，跳过本次绘制：line_count=%u",
+                                  line_count);
+            return;
+        }
+
         // 顶点数据已 BDA 化：per-draw 参数经 pc_root（push constant）下发——
         // mesh_draw_params 行 0 地址与 l2w 表地址由 Render 在 draw 前 PushRootAddresses。
         // LineList mesh 绘制：每线程 1 线段（2 顶点 1 线图元），threadgroup = MESH_GROUP_SIZE

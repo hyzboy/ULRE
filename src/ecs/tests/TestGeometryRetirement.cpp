@@ -1914,6 +1914,49 @@ namespace
     }
 }//namespace
 
+// L3-2a：两条线管线的「绘制前用途证据」契约。
+void TestLineDrawUseEvidenceContract()
+{
+    AnsiString common_src, line_src, sline_src;
+
+    if (!ReadSource(OS_TEXT("src/ecs/support/line/LineBufferCommon.cpp"), common_src)
+     || !ReadSource(OS_TEXT("src/ecs/support/line/LineRenderPipeline.cpp"), line_src)
+     || !ReadSource(OS_TEXT("src/ecs/support/line/SimpleLineRenderPipeline.cpp"), sline_src))
+    {
+        Check(false, "L3-2a 线管线源文件必须可读（从仓库根运行本测试）");
+        return;
+    }
+
+    // ① VAB 有对象却拿不到本体身份 ⇒ 必须失败，不能 continue 静默跳过。
+    Check(SegmentContains(common_src,
+                          "if (!graph::IsUsableResourceIdentity(key))",
+                          "graph::ResourceLease lease;",
+                          "return false;"),
+          "L3-2a 无本体身份的 VAB 必须 fail-closed，不得静默跳过（证据缺失=不可画）");
+    Check(!SegmentContains(common_src,
+                           "if (!graph::IsUsableResourceIdentity(key))",
+                           "graph::ResourceLease lease;",
+                           "continue;"),
+          "L3-2a 不得保留「查不到身份就 continue」的老行为");
+
+    // ② per-draw 参数表也必须登记（它不在 VAB 里，几何登记覆盖不到）。
+    Check(ContainsToken(common_src, "bool RecordBufferReadUse("),
+          "L3-2a 必须提供自有 DeviceBuffer 的 Read 用途登记入口");
+
+    for (const AnsiString *src : { &line_src, &sline_src })
+    {
+        Check(ContainsToken(*src, "RecordBufferReadUse(cmd, mesh_draw_params->GetResourceIdentity()"),
+              "L3-2a 线管线必须登记 mesh_draw_params 的 Read 用途");
+        Check(OrderedBefore(*src, "RecordGeometryReadUses(cmd, geometry)",
+                            "RecordBufferReadUse(cmd, mesh_draw_params->GetResourceIdentity()") &&
+              OrderedBefore(*src, "RecordBufferReadUse(cmd, mesh_draw_params->GetResourceIdentity()",
+                            "cmd->DrawMeshTasks(group_count)"),
+              "L3-2a 两处登记都必须早于 DrawMeshTasks");
+        Check(ContainsToken(*src, "参数表用途登记失败，跳过本次绘制"),
+              "L3-2a 参数表登记被拒时必须放弃本次绘制");
+    }
+}
+
 int main(int,char **)
 {
     hgl::logger::InitLogger(OS_TEXT("TestGeometryRetirement"));
@@ -1949,6 +1992,7 @@ int main(int,char **)
     TestAdmissionGateAtomicitySourceContract();
     TestSubmissionTrackerCloseGuardSourceContract();
     TestCloseContributorSymmetrySourceContract();
+    TestLineDrawUseEvidenceContract();
 
     if(g_failed==0)
     {

@@ -15,6 +15,7 @@
  */
 
 #include <hgl/type/String.h>
+#include <hgl/vk/ResourceIdentity.h>
 #include <cstdint>
 
 namespace hgl
@@ -116,8 +117,23 @@ namespace hgl::ecs::detail
      * 命令单元里有可查的用途，退休侧才不会在命令仍可能被读取时回收。
      *
      * @return false 表示**已托管**的某个 VAB 登记被拒 —— 调用方必须放弃本次绘制，
-     *         绝不发出依赖该用途的命令。未托管（无本体身份）的缓冲没有可登记的
-     *         证据域，保持接线前行为。
+     *         绝不发出依赖该用途的命令。有 VAB 却拿不到本体身份同样视为失败：
+     *         「查不到身份」不等于「不需要用途证据」，静默跳过会让该流在退休侧不可见
+     *         （L3-2a）。
      */
     bool RecordGeometryReadUses(graph::RenderCmdBuffer *cmd, const graph::Geometry *geometry);
+
+    /**
+     * @brief 在发绘制命令前登记一个自有 DeviceBuffer 的 Read 用途。
+     *
+     * 线条把 per-draw 参数表的设备地址写进 push constant（BDA），shader 会直接读取
+     * 该缓冲；它不在几何 VAB 里，`RecordGeometryReadUses` 覆盖不到（L3-2a）。
+     *
+     * @param identity 缓冲的本体身份（`DeviceBuffer::GetResourceIdentity()`）
+     * @param what     诊断标签（`"Line:mesh_draw_params"` 等）
+     * @return false 表示身份不可用或登记被拒 —— 调用方必须放弃本次绘制。
+     */
+    bool RecordBufferReadUse(graph::RenderCmdBuffer *cmd,
+                             const graph::ResourceIdentity &identity,
+                             const char *what);
 }//namespace hgl::ecs::detail

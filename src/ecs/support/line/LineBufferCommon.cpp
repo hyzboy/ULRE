@@ -151,9 +151,13 @@ namespace hgl::ecs::detail
 
             const graph::ResourceIdentity key = vab->GetResourceIdentity();
 
-            // 未托管缓冲没有可登记的身份：保持接线前行为，不把「查不到」当成已登记。
+            // L3-2a：存在 VAB 却拿不到本体身份 = 这条流在退休侧不可见。
+            // 静默跳过会让「已声明的顶点流」缺少用途证据，因此按失败处理。
             if (!graph::IsUsableResourceIdentity(key))
-                continue;
+            {
+                GLogError("[LineBuffer] VAB %u 无可用本体身份，放弃本次绘制（用途证据不可缺失）", i);
+                return false;
+            }
 
             graph::ResourceLease lease;
             const graph::FrameDiag diag =
@@ -165,6 +169,35 @@ namespace hgl::ecs::detail
                           diag.reason ? diag.reason : "unknown");
                 return false;
             }
+        }
+
+        return true;
+    }
+
+    bool RecordBufferReadUse(graph::RenderCmdBuffer *cmd,
+                             const graph::ResourceIdentity &identity,
+                             const char *what)
+    {
+        if (!cmd)
+            return false;
+
+        if (!graph::IsUsableResourceIdentity(identity))
+        {
+            GLogError("[LineBuffer] %s 无可用本体身份，放弃本次绘制",
+                      what ? what : "buffer");
+            return false;
+        }
+
+        graph::ResourceLease lease;
+        const graph::FrameDiag diag =
+            cmd->RecordResourceUse(identity, graph::ResourceUsage::Read, lease);
+
+        if (!diag.Ok() && diag.status != graph::FrameSubmitStatus::Already)
+        {
+            GLogError("[LineBuffer] %s 用途登记被拒(%s)，放弃本次绘制",
+                      what ? what : "buffer",
+                      diag.reason ? diag.reason : "unknown");
+            return false;
         }
 
         return true;
