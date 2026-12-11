@@ -479,6 +479,126 @@ namespace
         Check(overflow.TryAcquire(device->GetReadbackRetirementBook()), "released reservation must immediately restore capacity");
     }
 
+    // 并发提交交错：多个线程同时对同一设备发起 Buffer / Texture 读回。
+    // 已有的 TestConcurrentReservation 只竞争预留、不真正提交；本用例补的正是
+    // 「提交与收割交错」——满队时必须是背压拒绝（而非删掉可能在飞的资源），
+    // 且任何时刻挂账数不得超过容量。
+    void TestConcurrentReadbackSubmit(VulkanDevice *device, Texture *texture,
+                                      DeviceBuffer *source, const uint32_t *pixels)
+    {
+        constexpr uint32_t kThreads = 8;
+        constexpr uint32_t kRounds  = 6;
+
+        ReadbackRetirementBook *book = device ? device->GetReadbackRetirementBook() : nullptr;
+        if (!Check(book != nullptr, "G 并发提交需要设备级退休账本"))
+            return;
+
+        // F 段刻意留下无法证明完成的残局（Invalid token），本段只断言**增量**：
+        // 并发读回成功后不得新增挂账，也不得把既有残局当成已完成而回收。
+        const uint32_t baseline = book->Count();
+
+        struct SubmitRacer : public hgl::Thread
+        {
+            VulkanDevice     *device   = nullptr;
+            Texture          *texture  = nullptr;
+            DeviceBuffer     *source   = nullptr;
+            const uint32_t   *pixels   = nullptr;
+            ReadbackRetirementBook *book = nullptr;
+            uint32_t          index    = 0;
+            uint32_t          rounds   = 0;
+
+            uint32_t ok_count       = 0;
+            uint32_t reject_count   = 0;
+            uint32_t content_bad    = 0;
+            uint32_t over_capacity  = 0;
+            uint32_t harvest_count  = 0;
+
+            bool Execute() override
+            {
+                for (uint32_t r = 0; r < rounds; ++r)
+                {
+                    // 偶数线程走 buffer，奇数线程走 texture：两条入口共用同一退休队列。
+                    if ((index & 1u) == 0u)
+                    {
+                        uint32_t out[16 * 16]{};
+                        if (ReadbackBuffer(device, source->GetBuffer(), 0, sizeof(out), out))
+                        {
+                            ++ok_count;
+                            if (std::memcmp(out, pixels, sizeof(out)) != 0)
+                                ++content_bad;
+                        }
+                        else
+                            ++reject_count;
+                    }
+                    else
+                    {
+                        ValueArray<uint8_t> rb;
+                        if (ReadbackTexture(device, texture, rb))
+                        {
+                            ++ok_count;
+                            if (rb.GetCount() != int(sizeof(uint32_t) * 16 * 16)
+                                || std::memcmp(rb.GetData(), pixels, sizeof(uint32_t) * 16 * 16) != 0)
+                                ++content_bad;
+                        }
+                        else
+                            ++reject_count;
+                    }
+
+                    // 每次提交后观察一次账本：挂账 + 预留都不得超过容量。
+                    const uint32_t used = book->Count() + book->ReservedCount();
+                    if (used > kMaxRetiredReadbacks)
+                        ++over_capacity;
+
+                    harvest_count += RetirePendingReadbacks();
+                }
+
+                return false;
+            }
+        };
+
+        SubmitRacer racers[kThreads];
+        for (uint32_t i = 0; i < kThreads; ++i)
+        {
+            racers[i].device  = device;
+            racers[i].texture = texture;
+            racers[i].source  = source;
+            racers[i].pixels  = pixels;
+            racers[i].book    = book;
+            racers[i].index   = i;
+            racers[i].rounds  = kRounds;
+            if (!Check(racers[i].Start(), "G 并发读回线程必须启动"))
+                return;
+        }
+
+        uint32_t ok_total = 0, reject_total = 0, content_bad = 0, over_capacity = 0;
+        for (uint32_t i = 0; i < kThreads; ++i)
+        {
+            hgl::test::WaitThreadOrExit(racers[i], "G 并发读回线程必须收尾");
+            ok_total      += racers[i].ok_count;
+            reject_total  += racers[i].reject_count;
+            content_bad   += racers[i].content_bad;
+            over_capacity += racers[i].over_capacity;
+        }
+
+        Check(over_capacity == 0,
+              "G 任何时刻挂账+预留都不得超过退休队列容量（超出即已提前处置了仍可能在飞的资源）");
+        Check(content_bad == 0, "G 成功的并发读回必须字节正确（不得交叉污染 staging）");
+        Check(ok_total + reject_total == kThreads * kRounds,
+              "G 每次并发读回都必须有明确结论（成功或背压拒绝，不得静默吞掉）");
+
+        // 同步成功路径不留挂账；背压路径不产生挂账。收割后再确认一次。
+        RetirePendingReadbacks();
+        Check(book->Count() == baseline,
+              "G 并发读回收敛后不得新增退休挂账（成功已同步证明完成，拒绝未提交）");
+        Check(book->ReservedCount() == 0u,
+              "G 并发读回收敛后不得留下未归还的容量预留");
+        Check(device->GetReadbackRetirementCount() == baseline,
+              "G 设备侧读回挂账不得因并发读回而增加");
+
+        GLogInfo(u8"[rh6-readback] G 并发提交交错：成功=%u 拒绝=%u 内容错误=%u 超容量=%u",
+                 ok_total, reject_total, content_bad, over_capacity);
+    }
+
     void TestReadbackFailureStates(VulkanDevice *device, Texture *texture,
                                    DeviceBuffer *source, const uint32_t *pixels)
     {
@@ -755,6 +875,7 @@ namespace
                     source->Flush(0, bytes);
                     TestReadbackCapacity(device, rec.texture, source);
                     TestReadbackFailureStates(device, rec.texture, source, px);
+                    TestConcurrentReadbackSubmit(device, rec.texture, source, px);
                     // Faults short-circuit before the driver; the successful retry also waits its token.
                 }
             }
