@@ -422,7 +422,8 @@ namespace
         }
     };
 
-    void CheckRetiredFailure(VulkanDevice *device, DeviceQueue *queue, uint32_t expected)
+    void CheckRetiredFailure(VulkanDevice *device, DeviceQueue *queue, uint32_t expected,
+                             const ResourceIdentity *src_key = nullptr)
     {
         RetiredReadback snapshot[kMaxRetiredReadbacks]{};
         ReadbackRetirementBook *book = device ? device->GetReadbackRetirementBook() : nullptr;
@@ -444,6 +445,17 @@ namespace
                 Check(entry.cmd->RequestUseDiscard("readback-regression").status == FrameSubmitStatus::Rejected
                           && entry.cmd->ConfirmUseDiscard("readback-regression").status == FrameSubmitStatus::Rejected,
                       "F missing submission evidence must not authorize discard");
+            }
+
+            // H2：托管来源的 Read 用途必须随命令一起保留（源保活证据不随超时/未知丢失）。
+            // 只检查本次新增的最新一条：更早的挂账条目可能来自别的来源（如裸 VkBuffer）。
+            if (src_key && IsUsableResourceIdentity(*src_key) && i + 1u == count)
+            {
+                UseSetUseEvidence evidence;
+                Check(uses.QueryUseEvidence(*src_key, evidence),
+                      "H2 挂账命令必须仍带源资源用途槽（未知提交不得丢弃保活证据）");
+                Check(evidence.present && evidence.usage == ResourceUsage::Read,
+                      "H2 该用途槽必须是 Read（读回读取源资源）");
             }
         }
     }
@@ -599,6 +611,46 @@ namespace
                  ok_total, reject_total, content_bad, over_capacity);
     }
 
+    // 来源身份与用途登记（L3-1b）：托管来源必须真的被登记成 Read 用途，
+    // 且在没有完成证据（未知提交）时继续被命令的 UseSet 覆盖。
+    // 裸 VkBuffer 入口按契约只要求调用方保活，不登记用途——这条差异也在这里钉住。
+    void TestReadbackSourceIdentity(VulkanDevice *device, DeviceBuffer *source, const uint32_t *pixels)
+    {
+        if (!Check(device != nullptr && source != nullptr, "H 来源身份用例需要真机设备与托管源"))
+            return;
+
+        constexpr VkDeviceSize bytes = 16 * 16 * sizeof(uint32_t);
+
+        // H1：托管 DeviceBuffer 重载（identity_required=true）必须成功且字节正确。
+        {
+            const uint32_t before = device->GetReadbackRetirementCount();
+            uint32_t out[16 * 16]{};
+            Check(ReadbackBuffer(source, 0, bytes, out)
+                      && std::memcmp(out, pixels, sizeof(out)) == 0,
+                  "H1 托管 DeviceBuffer 读回必须成功且字节正确（身份可用时不得误拒）");
+            Check(device->GetReadbackRetirementCount() == before,
+                  "H1 托管成功路径不得新增退休挂账");
+        }
+
+        // H2：未知提交 ⇒ 命令连同源 Read 用途一起保留这一事实，在 F 段的
+        // 每次未知提交后被 CheckRetiredFailure 逐条断言（那里状态最真实，
+        // 且能拿到该次提交对应的挂账条目）。这里补源码契约：托管来源缺身份必须拒绝。
+        AnsiString buf_src, tex_src, retire_src;
+        if (ReadSource(OS_TEXT("src/Vulkan/VKBufferReadback.cpp"), buf_src)
+            && ReadSource(OS_TEXT("src/Vulkan/VKTextureReadback.cpp"), tex_src)
+            && ReadSource(OS_TEXT("src/Vulkan/ReadbackRetirement.h"), retire_src))
+        {
+            Check(Contains(buf_src, "managed source has no usable identity: refused"),
+                  "H2 buffer 托管来源缺身份必须 fail-closed 拒绝（不得静默读回）");
+            Check(Contains(tex_src, "texture has no usable identity: readback refused"),
+                  "H2 纹理缺身份必须 fail-closed 拒绝");
+            Check(Contains(retire_src, "RecordReadbackSourceReadUse"),
+                  "H2 来源用途登记入口必须存在（提交前登记 Read）");
+            Check(strstr(buf_src.c_str(), "RecordReadbackSourceReadUse") < strstr(buf_src.c_str(), "SubmitDetailed("),
+                  "H2 用途登记必须先于提交（否则在飞期间源无保活证据）");
+        }
+    }
+
     void TestReadbackFailureStates(VulkanDevice *device, Texture *texture,
                                    DeviceBuffer *source, const uint32_t *pixels)
     {
@@ -611,6 +663,9 @@ namespace
             kSubmissionFaultSubmitDriverFail,
             kSubmissionFaultSubmitUnknown
         };
+        // 纹理托管来源的身份：batch / 单纹理两条路径都必须带 Read 用途槽；
+        // buffer 路径用裸 VkBuffer 重载，按契约不登记用途（不冒充已覆盖）。
+        const ResourceIdentity tex_key = MakeResourceIdentity(texture->GetHandle());
         uint32_t retired = device->GetReadbackRetirementCount();
         Check(retired == 0u, "F fault rounds must start without retired readbacks");
         const char *paths[] = { "batch", "buffer", "texture" };
@@ -677,7 +732,10 @@ namespace
                     ++retired;
                     Check(device->GetTrackedObjectCount() > tracked,
                           "F indeterminate rejection must keep actual Vulkan objects alive");
-                    CheckRetiredFailure(device, queue, retired);
+                    // buffer 路径（path==1）用的是裸 VkBuffer 重载 ⇒ 按契约不登记用途；
+                    // 其余两条走托管纹理来源，必须能查到 Read 用途槽。
+                    CheckRetiredFailure(device, queue, retired,
+                                        (path == 1) ? nullptr : &tex_key);
                 }
                 Check(RetirePendingReadbacks() == 0u && RetirePendingReadbacks() == 0u
                           && device->GetReadbackRetirementCount() == retired,
@@ -876,6 +934,7 @@ namespace
                     TestReadbackCapacity(device, rec.texture, source);
                     TestReadbackFailureStates(device, rec.texture, source, px);
                     TestConcurrentReadbackSubmit(device, rec.texture, source, px);
+                    TestReadbackSourceIdentity(device, source, px);
                     // Faults short-circuit before the driver; the successful retry also waits its token.
                 }
             }
