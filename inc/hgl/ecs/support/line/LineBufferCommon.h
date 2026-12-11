@@ -83,6 +83,15 @@ namespace hgl::ecs::detail
     /**
      * @brief 扩容候补资源：先全部建好再一次性替换。
      * 任一环节失败时整体丢弃，绝不触碰在用缓冲。
+     *
+     * 替换语义（L3-2b）：
+     *   · 旧缓冲的退休以**设备级静默**为前提：调用方在 `Install` 之前必须确认旧
+     *     geometry 的 VAB 已不被 GPU 读取（`VulkanDevice::WaitIdleResult()` 成功，
+     *     或设备已丢失——丢失后 GPU 停止访问内存，退休安全）。
+     *   · 未静默且未丢失 ⇒ 丢弃候选、保留旧缓冲、按 `LineBufferBackoff` 退避，
+     *     下一帧可重试；不得静默放行，也不得半换。
+     *   · 该静默点是**设备级**而非 slot 级：槽位复用仍依赖渲染目标自身的等待，
+     *     不能用这里的 wait 当作槽位已完成证明。
      */
     struct LineBufferCandidate
     {

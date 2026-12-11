@@ -1955,6 +1955,26 @@ void TestLineDrawUseEvidenceContract()
         Check(ContainsToken(*src, "参数表用途登记失败，跳过本次绘制"),
               "L3-2a 参数表登记被拒时必须放弃本次绘制");
     }
+
+    // ── L3-2b：扩容替换必须是「先建后换」，失败保留旧资源并可重试 ──
+    for (const AnsiString *src : { &line_src, &sline_src })
+    {
+        Check(OrderedBefore(*src, "if (!replacement_installed)",
+                            "candidate.Discard();") &&
+              OrderedBefore(*src, "candidate.Discard();", "return record_failure();"),
+              "L3-2b 替换未装成时必须丢弃候选并按失败退避，旧缓冲保持原样");
+
+        Check(ContainsToken(*src, "Refusing to grow LineBuffer while draw commands are being recorded"),
+              "L3-2b 录制窗口内不得扩容（会与在写视图冲突）");
+
+        // 设备丢失时 GPU 已停止访问内存 ⇒ 旧缓冲可安全退休；否则扩容在丢失后
+        // 会永久退避，等于整条线消失。
+        Check(SegmentContains(*src,
+                              "else if (geometry",
+                              "SAFE_CLEAR(data_buffer);",
+                              "!dev->IsDeviceLost()"),
+              "L3-2b 只有「未静默且未丢失」才拒绝退休旧缓冲");
+    }
 }
 
 int main(int,char **)

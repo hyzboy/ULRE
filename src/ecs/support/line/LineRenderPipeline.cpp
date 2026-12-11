@@ -218,8 +218,11 @@ namespace hgl::ecs
                           transform_valid ? 1 : 0,
                           width_valid ? 1 : 0);
             }
-            else if (geometry && dev->WaitIdleResult() != VK_SUCCESS)
+            else if (geometry
+                  && dev->WaitIdleResult() != VK_SUCCESS
+                  && !dev->IsDeviceLost())
             {
+                // 设备既没静默、也没丢失 ⇒ 旧缓冲仍可能被 GPU 读取，保留旧资源并退避重试。
                 GLogError("[LineRenderPipeline] Cannot retire old LineBuffer: device did not become idle");
             }
             else
