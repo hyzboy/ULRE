@@ -2,6 +2,7 @@
 
 #include<hgl/ecs/support/cull/ClusterWorkItemGen.h>
 #include<hgl/ecs/support/cull/CullComputeUse.h>
+#include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
 #include<hgl/graph/core/GraphicsContext.h>
 #include<hgl/graph/module/BufferManager.h>
 #include<hgl/graph/module/ShaderProgramManager.h>
@@ -188,6 +189,11 @@ bool ClusterCutProbe::Init(graph::GraphicsContext *context)
         Shutdown();
         return false;
     }
+
+    // C03：取三核的本体身份，派发前据此登记 Read 用途（裸指针退休侧不可见）。
+    pipeline_handle_         = shader_manager->HandleOfComputePipeline(pipeline_);
+    pipeline_nf_handle_      = shader_manager->HandleOfComputePipeline(pipeline_nf_);
+    pipeline_closure_handle_ = shader_manager->HandleOfComputePipeline(pipeline_closure_);
 
     GLogInfo(u8"[ClusterCutProbe] compute 管线就绪（cut / group_nf / closure 三核，push %uB）",
              kProbePushBytes);
@@ -668,14 +674,33 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
         if (!chain_mode)
             RecordComputeUse(cb, buffer_manager_, h_work_item, graph::ResourceUsage::Read);
 
+        // C03：登记要派发的核的管线本体 Read 用途；失败必须放弃本次提交。
+        auto record_pipeline = [&](const PipelineHandle &handle, const char *what) -> bool
+        {
+            if (detail::RecordPipelineReadUse(cb, handle, what))
+                return true;
+
+            cb->End();
+            delete queue;
+            cleanup();
+            (void)fail(what);
+            return false;
+        };
+
         if (camera_mode)
         {
+            if (!record_pipeline(pipeline_nf_handle_, "cluster-cut.probe-nf"))
+                return false;
+
             cb->BindPipeline(pipeline_nf_);
             vkCmdPushConstants(static_cast<VkCommandBuffer>(*cb), pipeline_nf_->GetPipelineLayout(),
                                VK_SHADER_STAGE_COMPUTE_BIT, 0, kProbePushBytes, &addr_params);
             cb->Dispatch((max_group + kProbeLocalSize - 1) / kProbeLocalSize, dispatch_rows, 1);
 
             compute_barrier();
+
+            if (!record_pipeline(pipeline_closure_handle_, "cluster-cut.probe-closure"))
+                return false;
 
             cb->BindPipeline(pipeline_closure_);
             vkCmdPushConstants(static_cast<VkCommandBuffer>(*cb), pipeline_closure_->GetPipelineLayout(),
@@ -684,6 +709,9 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
 
             compute_barrier();
         }
+
+        if (!record_pipeline(pipeline_handle_, "cluster-cut.probe"))
+            return false;
 
         cb->BindPipeline(pipeline_);
         vkCmdPushConstants(static_cast<VkCommandBuffer>(*cb), pipeline_->GetPipelineLayout(),

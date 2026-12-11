@@ -323,6 +323,12 @@ namespace hgl::ecs
         graph::ComputePipeline *pipeline_ = nullptr;         ///< cluster_cut.comp
         graph::ComputePipeline *pipeline_nf_ = nullptr;      ///< cluster_group_nf.comp
         graph::ComputePipeline *pipeline_closure_ = nullptr; ///< cluster_closure.comp
+
+        /// 三核的本体身份（建管线时由 `HandleOfComputePipeline` 取得）：
+        /// 派发前据此登记 Read 用途，裸 `ComputePipeline*` 在退休侧不可见。
+        PipelineHandle pipeline_handle_;
+        PipelineHandle pipeline_nf_handle_;
+        PipelineHandle pipeline_closure_handle_;
         PendingDispatch pending_;
         ClusterCutProbePool pool_;                           ///< 非零 ⇒ 读真实共享池（C3-3）
     };

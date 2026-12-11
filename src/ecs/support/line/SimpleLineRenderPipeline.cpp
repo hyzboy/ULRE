@@ -13,6 +13,7 @@
 #include <hgl/graph/ubo/GlobalAddresses.h>
 #include <hgl/graph/module/ShaderProgramManager.h>
 #include <hgl/graph/module/BufferManager.h>
+#include <hgl/ecs/support/lifecycle/PipelineUseGate.h>
 #include <hgl/graph/geo/GeometryCreater.h>
 #include <hgl/graph/mesh/GeometryDataBuffer.h>
 #include <hgl/graph/mesh/GeometryDrawRange.h>
@@ -804,6 +805,8 @@ namespace hgl::ecs
         {
             pipeline_ = active_pass->CreatePipeline(material_, pipeline_config_);
             pipeline_render_pass_ = pipeline_ ? active_pass : nullptr;
+            pipeline_handle_ = pipeline_ ? active_pass->HandleOfPipeline(pipeline_)
+                                         : PipelineHandle();
         }
 
         if (!pipeline_)
@@ -815,6 +818,10 @@ namespace hgl::ecs
             return;
         }
         LineBuffer &line_buffer_ = *current_line_buffer_;
+
+        // C03：先登记管线本体 Read 用途，失败即放弃本次绘制。
+        if (!detail::RecordPipelineReadUse(cmd, pipeline_handle_, "simple-line-pipeline"))
+            return;
 
         cmd->BindPipeline(pipeline_);
 

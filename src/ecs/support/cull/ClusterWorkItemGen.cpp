@@ -1,6 +1,7 @@
 #include <hgl/ecs/support/cull/ClusterWorkItemGen.h>
 
 #include <hgl/ecs/support/cull/CullComputeUse.h>
+#include <hgl/ecs/support/lifecycle/PipelineUseGate.h>
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/module/BufferManager.h>
 #include <hgl/graph/module/ShaderProgramManager.h>
@@ -114,6 +115,9 @@ bool ClusterWorkItemGen::Init(graph::GraphicsContext *context)
         context_ = nullptr;
         return false;
     }
+
+    // C03：取本体身份，派发前据此登记 Read 用途（裸指针退休侧不可见）。
+    pipeline_handle_ = shader_manager->HandleOfComputePipeline(pipeline_);
 
     GLogInfo(u8"[ClusterWorkItemGen] compute 管线就绪（push %uB）", kGenPushBytes);
     return true;
@@ -327,6 +331,14 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
             delete queue;
             cleanup();
             return reject("vkBeginCommandBuffer 失败");
+        }
+
+        // C03：登记管线的本体 Read 用途；失败即放弃本次提交。
+        if (!detail::RecordPipelineReadUse(cb, pipeline_handle_, "cluster-work-item-gen"))
+        {
+            delete queue;
+            cleanup();
+            return reject("管线用途登记失败");
         }
 
         cb->BindPipeline(pipeline_);
@@ -752,6 +764,10 @@ bool ClusterWorkItemGen::StreamRecord(uint32_t slot, graph::VulkanCmdBuffer *cmd
     pc.geom_base_capacity = s.geom_base_capacity;
     pc.mode_flags = 0u;
     pc.reserved = 0u;
+
+    // C03：登记管线的本体 Read 用途；失败即放弃本次录制（帧槽保持未占用）。
+    if (!detail::RecordPipelineReadUse(cmd, pipeline_handle_, "cluster-work-item-gen.stream"))
+        return false;
 
     cmd->BindPipeline(pipeline_);
     vkCmdPushConstants(static_cast<VkCommandBuffer>(*cmd), pipeline_->GetPipelineLayout(),

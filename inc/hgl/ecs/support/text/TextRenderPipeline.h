@@ -74,6 +74,9 @@ namespace hgl
                 graph::ShaderProgram* material = nullptr;
                 graph::Pipeline* pipeline = nullptr;
 
+                /// 管线的本体身份：绘制前据此登记 Read 用途（裸指针退休侧不可见）。
+                PipelineHandle pipeline_handle;
+
                 /// `pipeline` 是**按 RenderPass 建**的（`VkPipelineRenderingCreateInfo` 里带着该
                 /// pass 的颜色附件数量/格式与深度格式，见 `RenderPass::CreatePipelineForProgram`）
                 /// ⇒ 换 pass 必须换管线。此处记录建它时的 pass，绘制前判等重建。

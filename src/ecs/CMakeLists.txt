@@ -729,6 +729,9 @@ add_ecs_test(TestDeferredDrainWiring tests/TestDeferredDrainWiring.cpp)
 # rh4-compute-pipeline：compute 管线身份、借用与管理器所有权（纯 CPU）。
 add_ecs_test(TestComputePipelineOwnership tests/TestComputePipelineOwnership.cpp)
 
+# c03-pipeline-use-registration：每个 BindPipeline 之前必须有管线本体用途登记（纯 CPU，读源码）。
+add_ecs_test(TestPipelineUseRegistrationContract tests/TestPipelineUseRegistrationContract.cpp)
+
 # rh4-material-textures：材质纹理只存句柄、指针现场借用（纯 CPU，无需设备）。
 add_ecs_test(TestMaterialTextureHandles tests/TestMaterialTextureHandles.cpp)
 
@@ -2496,6 +2499,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestComputePipelineOwnership
         PROPERTIES LABELS "ecs;resource_handle;compute" TIMEOUT 60)
+
+    # c03-pipeline-use-registration：绑定调用点的用途登记覆盖（读源码做契约校验）
+    add_test(
+        NAME TestPipelineUseRegistrationContract
+        COMMAND TestPipelineUseRegistrationContract
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestPipelineUseRegistrationContract
+        PROPERTIES LABELS "ecs;resource_handle;pipeline;usage" TIMEOUT 60)
 
     # rh4-text-font：字体聚合体的借用保活与租约所有权（读源码做契约校验 + 真实字体行为）
     add_test(

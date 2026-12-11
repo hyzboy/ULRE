@@ -283,6 +283,9 @@ namespace hgl::ecs
         graph::GraphicsContext *context_ = nullptr;
         graph::BufferManager *buffer_manager_ = nullptr;
         graph::ComputePipeline *pipeline_ = nullptr;   ///< cluster_work_item_gen.comp
+
+        /// 本体身份（建管线时取得）：派发前据此登记 Read 用途。
+        PipelineHandle pipeline_handle_;
         PendingRun pending_run_;
         StreamSlot streams_[kStreamSlots];
     };

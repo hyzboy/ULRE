@@ -4,6 +4,7 @@
 #include <hgl/ecs/support/cull/HZBProductionEvidenceBaseline.generated.h>
 #include <hgl/ecs/support/cull/HZBDiagnosticOracle.h>
 #include <hgl/ecs/support/cull/CullComputeUse.h>
+#include <hgl/ecs/support/lifecycle/PipelineUseGate.h>
 #include <hgl/ecs/support/render/FramePassScheduler.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/support/storage/PerfTimer.h>
@@ -531,6 +532,9 @@ namespace hgl::ecs
             return false;
         }
 
+        // C03：取本体身份，派发前据此登记 Read 用途（裸指针退休侧不可见）。
+        compute_pipeline_handle_ = shader_manager->HandleOfComputePipeline(compute_pipeline_);
+
         GLogInfo(u8"[GPUCullSystem] Compute pipeline created successfully");
         return true;
     }
@@ -583,6 +587,10 @@ namespace hgl::ecs
             GLogError(u8"[GPUCullSystem] HZB compute pipeline is null");
             return false;
         }
+
+        // C03：同上，HZB 核也需要可登记的本体身份。
+        hzb_compute_pipeline_handle_ =
+            shader_manager->HandleOfComputePipeline(hzb_compute_pipeline_);
         return true;
     }
 
@@ -1307,6 +1315,10 @@ namespace hgl::ecs
         };
         static_assert(sizeof(HZBPushConstants)==48u,
                       "HZB reduction push constant layout mismatch");
+
+        // C03：登记管线本体 Read 用途，失败即放弃本次派发。
+        if (!detail::RecordPipelineReadUse(cmd, hzb_compute_pipeline_handle_, "hzb-reduce"))
+            return false;
 
         bindless->BindToCmd(static_cast<VkCommandBuffer>(*cmd),
                             hzb_compute_pipeline_->GetPipelineLayout(),
@@ -2748,6 +2760,10 @@ namespace hgl::ecs
             }
         }
 
+        // C03：登记管线本体 Read 用途，失败即放弃本次派发。
+        if (!detail::RecordPipelineReadUse(cmd, compute_pipeline_handle_, "main-cull"))
+            return false;
+
         cmd->BindPipeline(compute_pipeline_);
         cmd->PushConstants(compute_pipeline_->GetPipelineLayout(),
                           VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
@@ -3212,6 +3228,18 @@ namespace hgl::ecs
             query_profiler->PassBegin(*cmd,"ShadowCull",0,0);
 #endif
 
+        // C03：登记管线本体 Read 用途；失败即放弃本次派发（不放弃本帧命令缓冲）。
+        if (!detail::RecordPipelineReadUse(cmd, compute_pipeline_handle_, "shadow-cull"))
+        {
+            cmd->MemoryBarrier2(
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
+                VK_ACCESS_2_SHADER_WRITE_BIT,
+                VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_2_SHADER_READ_BIT
+                    | VK_ACCESS_2_SHADER_WRITE_BIT);
+        }
+        else
+        {
         cmd->BindPipeline(compute_pipeline_);
         cmd->PushConstants(compute_pipeline_->GetPipelineLayout(), &pc, sizeof(pc));
 
@@ -3231,6 +3259,7 @@ namespace hgl::ecs
             VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT
                 | VK_ACCESS_2_SHADER_READ_BIT
                 | VK_ACCESS_2_SHADER_WRITE_BIT);
+        }
 
         // P3：independent after_dispatch 边界——同次 dispatch 及必要写入依赖之后、End/Submit 之前。
 #if ULRE_ENABLE_DEBUG_BRIDGE

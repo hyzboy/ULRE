@@ -578,6 +578,10 @@ namespace hgl::ecs
         graph::ComputePipeline* compute_pipeline_ = nullptr;
         graph::ComputePipeline* hzb_compute_pipeline_ = nullptr;
 
+        /// 两个 compute 核的本体身份（建管线时取得）：派发前据此登记 Read 用途。
+        PipelineHandle compute_pipeline_handle_;
+        PipelineHandle hzb_compute_pipeline_handle_;
+
         // 输出 buffer
         graph::DeviceBuffer *visible_indices_buffer_ = nullptr;
         graph::IndirectMeshTaskBuffer *indirect_commands_buffer_ = nullptr;  // 改为 IndirectMeshTaskBuffer

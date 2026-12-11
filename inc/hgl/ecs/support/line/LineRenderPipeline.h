@@ -79,6 +79,10 @@ namespace hgl::ecs
         graph::Pipeline*        pipeline_       = nullptr;
         graph::RenderPass*      pipeline_render_pass_ = nullptr;
 
+        /// 管线的本体身份（由 `pipeline_render_pass_->HandleOfPipeline()` 取得）。
+        /// 绘制前据此登记 Read 用途：裸 `Pipeline*` 在退休侧不可见。
+        PipelineHandle          pipeline_handle_;
+
         /// EDS 1/2/3：管线不带渲染状态 ⇒ 建管线时的那份配置留在这里，绘制期下发
         ///（见 `inc/hgl/vk/pipeline/VKPipeline.h`；`MakeLineMeshConfig()`：双面 + 深度 test/write）。
         graph::mtl::MaterialPipelineConfig pipeline_config_{};

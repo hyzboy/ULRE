@@ -25,6 +25,7 @@
 #include<hgl/graph/module/ShaderProgramManager.h>
 #include<hgl/graph/module/BufferManager.h>
 #include<hgl/graph/module/SSBOBufferRegistry.h>
+#include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
 #include<hgl/graph/RootAddressPush.h>
 #include<hgl/vk/VKRenderPass.h>
 #include<hgl/graph/tile/TileData.h>
@@ -472,6 +473,10 @@ namespace hgl::ecs
 
             // ── GPU path: CharQuad mesh shader generates quads ──────────
             if (!res.pipeline || !res.material)
+                continue;
+
+            // C03：先登记管线本体 Read 用途，失败即放弃本次绘制。
+            if (!detail::RecordPipelineReadUse(cmd, res.pipeline_handle, "text-pipeline"))
                 continue;
 
             cmd->BindPipeline(res.pipeline);
@@ -971,6 +976,9 @@ namespace hgl::ecs
                 resources->pipeline = render_pass->CreatePipeline(resources->material,
                                                                   resources->pipeline_config);
                 resources->pipeline_render_pass = resources->pipeline ? render_pass : nullptr;
+                resources->pipeline_handle = resources->pipeline
+                    ? render_pass->HandleOfPipeline(resources->pipeline)
+                    : PipelineHandle();
                 if (!resources->pipeline)
                     GLogError("[TextRenderPipeline] Failed to create GPU text pipeline");
             }
