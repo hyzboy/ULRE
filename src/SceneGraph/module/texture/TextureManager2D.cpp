@@ -127,7 +127,7 @@ Texture2D *TextureManager::CreateTexture2D(TextureCreateInfo *tci)
 
         texture_cmd_buf->End();
 
-        SubmitTexture(*texture_cmd_buf);
+        SubmitTexture(texture_cmd_buf);
 
         delete tci->buffer;
     }
@@ -247,7 +247,7 @@ bool TextureManager::ChangeTexture2D(Texture2D *tex,DeviceBuffer *buf_dev,const 
     texture_cmd_buf->Begin();
     bool result=CopyBufferToImage2D(tex,buf,buffer_image_copy,ir_count,destinationStage);
     texture_cmd_buf->End();
-    SubmitTexture(*texture_cmd_buf);
+    SubmitTexture(texture_cmd_buf);
     return result;
 }
 
@@ -266,7 +266,7 @@ bool TextureManager::ChangeTexture2D(Texture2D *tex,DeviceBuffer *buf,const Rect
     texture_cmd_buf->Begin();
     bool result=CopyBufferToImage2D(tex,vk_buf,&buffer_image_copy,1,destinationStage);
     texture_cmd_buf->End();
-    SubmitTexture(*texture_cmd_buf);
+    SubmitTexture(texture_cmd_buf);
     return result;
 }
 

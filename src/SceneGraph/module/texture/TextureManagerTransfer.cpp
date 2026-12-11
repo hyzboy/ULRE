@@ -91,23 +91,38 @@ bool TextureManager::CopyBufferToImage(Texture *tex,VkBuffer buf,const VkBufferI
     return CopyBufferToImage(&info,destinationStage);
 }
 
-bool TextureManager::SubmitTexture(const VkCommandBuffer *cmd_bufs,const uint32_t count)
+bool TextureManager::SubmitTexture(TextureCmdBuffer *cmd_buf)
 {
-    if(!cmd_bufs||count<=0||!texture_queue)
+    if(!cmd_buf||!texture_queue)
         return(false);
 
-    if(!texture_queue->Submit(cmd_bufs,count,nullptr,0,nullptr,0))
+    const SubmitResult submit_result=texture_queue->SubmitDetailed(cmd_buf,nullptr,0,nullptr,0);
+
+    if(!submit_result.IsSubmitted())
     {
-        GLogError("[TextureManager] command buffer submission failed count=%u first_cmd=%p",
-                  count,(void*)cmd_bufs[0]);
+        GLogError("[TextureManager] command buffer submission failed reason=%s cmd=%p",
+                  submit_result.reason,(void*)(VkCommandBuffer)*cmd_buf);
+
+        if(submit_result.IsDeterministicNotSubmitted())
+        {
+            const FrameDiag discard_request=cmd_buf->RequestUseDiscard(submit_result.reason);
+            const FrameDiag discard_result=discard_request.Ok()
+                ?cmd_buf->ConfirmUseDiscard(submit_result.reason)
+                :discard_request;
+
+            if(!discard_result.Ok())
+                GLogError("[TextureManager] failed to discard unsubmitted command buffer cmd=%p reason=%s",
+                          (void*)(VkCommandBuffer)*cmd_buf,discard_result.reason);
+        }
+
         return false;
     }
 //    texture_queue->WaitQueue();
     if(!texture_queue->WaitLastSubmitFence(true,UINT64_MAX)
        &&!texture_queue->WaitQueue())
     {
-        GLogError("[TextureManager] command buffer completion wait failed count=%u first_cmd=%p",
-                  count,(void*)cmd_bufs[0]);
+        GLogError("[TextureManager] command buffer completion wait failed cmd=%p",
+                  (void*)(VkCommandBuffer)*cmd_buf);
         return false;
     }
 

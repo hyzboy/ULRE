@@ -156,7 +156,7 @@ private:    //texture
     bool CommitTextureCube          (TextureCube *,VkBuffer buf,const uint32_t mipmaps_zero_bytes,VkPipelineStageFlags2 stage);
     bool CommitTextureCubeMipmaps   (TextureCube *,VkBuffer buf,const VkExtent3D &,uint32_t);
 
-    bool SubmitTexture          (const VkCommandBuffer *cmd_bufs,const uint32_t count=1);           ///<提交纹理处理到队列
+    bool SubmitTexture          (TextureCmdBuffer *cmd_buf);                                        ///<提交纹理处理到队列
 
 public: //Format
 

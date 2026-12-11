@@ -96,7 +96,7 @@ TextureCube *TextureManager::CreateTextureCube(TextureCreateInfo *tci)
             }
         texture_cmd_buf->End();
 
-        SubmitTexture(*texture_cmd_buf);
+        SubmitTexture(texture_cmd_buf);
 
         delete tci->buffer;
     }
@@ -200,7 +200,7 @@ bool TextureManager::CommitTextureCubeMipmaps(TextureCube *tex,VkBuffer buf,cons
 //    texture_cmd_buf->Begin();
 //    bool result=CommitTexture2D(tex,buf,buffer_image_copy,ir_count,destinationStage);
 //    texture_cmd_buf->End();
-//    SubmitTexture(*texture_cmd_buf);
+//    SubmitTexture(texture_cmd_buf);
 //    return result;
 //}
 //
@@ -217,7 +217,7 @@ bool TextureManager::CommitTextureCubeMipmaps(TextureCube *tex,VkBuffer buf,cons
 //    texture_cmd_buf->Begin();
 //    bool result=CommitTexture2D(tex,buf,&buffer_image_copy,1,destinationStage);
 //    texture_cmd_buf->End();
-//    SubmitTexture(*texture_cmd_buf);
+//    SubmitTexture(texture_cmd_buf);
 //    return result;
 //}
 //

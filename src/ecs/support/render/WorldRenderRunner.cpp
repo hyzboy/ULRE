@@ -556,7 +556,30 @@ namespace hgl::ecs
     {
         frame_pass_scheduler.ClearTrackedResources();
         if (context)
+        {
             context->Environment().SetRenderTarget(target);
+            BindRetirementClockQueue(target);
+        }
+    }
+
+    void WorldRenderRunner::BindRetirementClockQueue(graph::IRenderTarget *target)
+    {
+        if (!context)
+            return;
+
+        graph::DeviceQueue *queue = target ? target->GetQueue() : nullptr;
+        graph::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
+        if (!graphics)
+            return;
+
+        if (auto *texture_manager = graphics->GetTextureManager())
+            texture_manager->SetRetireClockQueue(queue);
+
+        if (auto *geometry_manager = graphics->GetGeometryManager())
+            geometry_manager->SetRetireClockQueue(queue);
+
+        if (auto *geometry_registry = graphics->GetGeometryAssetRegistry())
+            geometry_registry->SetRetireClockQueue(queue);
     }
 
     void WorldRenderRunner::OnRenderTargetResized(graph::IRenderTarget *target, uint32 width, uint32 height)
@@ -776,6 +799,8 @@ namespace hgl::ecs
 
             if (auto *gc = context->Environment().GetGraphicsContext())
             {
+                BindRetirementClockQueue(context->Environment().GetRenderTarget());
+
                 if (auto *tm = gc->GetTextureManager())
                 {
                     tm->UpdateUploadQueue(gc->GetBindlessTextureManager());
@@ -2158,6 +2183,7 @@ namespace hgl::ecs
         // 纹理本体与 bindless 槽的退休时钟（rh7-texture-bindless-clock-migration）：
         // 与 geometry 取**同一个** DeviceQueue，保证阈值与水位同域（R3-G）。
         // 放在注册表早退之前 —— 纹理回收不依赖 geometry / row 注册表是否存在。
+        BindRetirementClockQueue(target);
         if (auto *texture_manager = graphics->GetTextureManager())
             texture_manager->SetRetireClockQueue(queue);
 

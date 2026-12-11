@@ -90,6 +90,9 @@ namespace hgl::ecs
         /// End 收口：弹栈恢复外层令牌、递减深度；最外层按成功/失败收口外层帧上下文。
         void FinishManagedFrame(bool success);
 
+        /// 按当前主渲染目标同步退休时钟绑定；target/null 变化时统一清除或重绑，避免缓存旧队列。
+        void BindRetirementClockQueue(graph::IRenderTarget *target);
+
         /// 帧边界冻结点：读取当前目标事实并校验/写入 fixed_path_snapshot。
         /// 校验失败时保留上一帧快照语义并记录稳定原因，不静默改配置。
         void FreezeFixedPathSnapshot();

@@ -136,7 +136,7 @@ bool TextureManager::ChangeTexture2DArray(Texture2DArray *tex,DeviceBuffer *buf_
     texture_cmd_buf->Begin();
     bool result=CopyBufferToImage(tex,buf,&buffer_image_copy,1,base_layer,layer_count,destinationStage);
     texture_cmd_buf->End();
-    SubmitTexture(*texture_cmd_buf);
+    SubmitTexture(texture_cmd_buf);
     return result;
 }
 
@@ -211,7 +211,7 @@ bool TextureManager::ChangeTexture2DArrayMipmaps(Texture2DArray *tex,DeviceBuffe
     texture_cmd_buf->Begin();
     bool result=CopyBufferToImage(tex,buf,bic_list,mip_levels,base_layer,layer_count,destinationStage);
     texture_cmd_buf->End();
-    SubmitTexture(*texture_cmd_buf);
+    SubmitTexture(texture_cmd_buf);
     return result;
 }
 
@@ -256,6 +256,6 @@ bool TextureManager::GenerateTexture2DArrayMipmaps(Texture2DArray *tex, const ui
                     layer,
                     1);
     texture_cmd_buf->End();
-    return SubmitTexture(*texture_cmd_buf);
+    return SubmitTexture(texture_cmd_buf);
 }
 }//namespace hgl::graph

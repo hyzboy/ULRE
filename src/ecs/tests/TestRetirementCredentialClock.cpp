@@ -1,4 +1,4 @@
-﻿/**
+/**
  * TestRetirementCredentialClock —— 行退休/回收的**凭据时钟**契约（R3-G）。
  *
  * ── 为什么是源码契约 ────────────────────────────────────────────────────────
@@ -602,6 +602,16 @@ namespace
                      "bool WorldRenderRunner::SubmitFrameToRenderTarget",
                      "texture_manager->SetRetireClockQueue(queue);"),
                    "退休泵必须把 render target 的队列绑定为纹理退休时钟"))
+            ok = false;
+        if (!Check(SegmentContains(runner.text,
+                     "void WorldRenderRunner::OnSwapchainTargetChanged",
+                     "void WorldRenderRunner::OnRenderTargetResized",
+                     "BindRetirementClockQueue(target);")
+                && SegmentContains(runner.text,
+                     "bool WorldRenderRunner::BeginManagedRenderFrame",
+                     "tm->UpdateUploadQueue",
+                     "BindRetirementClockQueue(context->Environment().GetRenderTarget());"),
+                   "目标切换与帧前上传泵必须在解引用前校正退休时钟绑定，禁止缓存已释放队列"))
             ok = false;
 
         return ok;
