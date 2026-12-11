@@ -4144,6 +4144,70 @@ namespace
               "BO-40 BufferManager 不得直接读裸索引指针");
     }
 
+    // ── BO-41：托管身份 → 本体身份的生产关联（c03-association-runtime）─────
+    //
+    // 两种句柄不是同一个身份，唯一合法的关联是「托管句柄 → 载荷 → 本体身份」。
+    // 同址重建后旧本体身份不得解析成新载荷；没有本体身份时用途裁决必须是
+    // Unknown（不得回退成「没有用途」）。
+    void TestManagedToBodyAssociation()
+    {
+        BufferSlotMap map;
+        Check(BindDeviceDomain(map, 7), "BO-41 域必须登记成功");
+
+        int destroyed = 0;
+        FakeBuffer *const payload = new FakeBuffer(BufferKind::Index, &destroyed);
+        const BufferHandle managed = Register(map, payload);
+
+        Check(managed.IsValid(), "BO-41 托管登记必须成功");
+
+        // 本体身份在生产登记事务里建立，不由托管句柄推导。
+        Check(payload->HasObjectIdentity(), "BO-41 登记后必须建立本体身份");
+
+        const BufferObjectHandle body = payload->GetObjectHandle();
+        Check(body.IsValid(), "BO-41 本体身份必须有效");
+        Check(payload->GetHandle() == managed, "BO-41 载荷必须指回自己的托管句柄");
+        Check(ResourceRef::Of(body) == payload->GetResourceIdentity(),
+              "BO-41 用途身份必须就是本体身份的 128 位表示");
+        Check(ResourceRef::Of(managed) != ResourceRef::Of(body),
+              "BO-41 托管身份与本体身份不得折叠为同一身份");
+
+        const ResourceIdentity old_identity = payload->GetResourceIdentity();
+        const BufferObjectHandle old_body     = body;
+        const void *const old_address         = payload;
+
+        // 销毁旧载荷后在同址重建：本体身份必须换代。
+        BufferOwner *handed = nullptr;
+        Check(map.ReleaseSlotGuaranteed(managed, handed) ==
+                  BufferSlotMap::ReleaseResult::Released,
+              "BO-41 旧载荷必须可交回");
+        delete handed;
+
+        int destroyed_second = 0;
+        FakeBuffer *const rebuilt = new FakeBuffer(BufferKind::Index, &destroyed_second);
+        const BufferHandle rebuilt_handle = Register(map, rebuilt);
+
+        Check(rebuilt_handle.IsValid(), "BO-41 同址重建必须登记成功");
+        Check(!(rebuilt_handle == managed), "BO-41 同址重建必须换代（旧托管句柄不得复用）");
+        Check(!(rebuilt->GetObjectHandle() == old_body),
+              "BO-41 同址重建必须是新的本体身份");
+        Check(!(rebuilt->GetResourceIdentity() == old_identity),
+              "BO-41 旧本体身份不得解析成新载荷");
+
+        if (rebuilt == old_address)
+            Check(true, "BO-41 已观察到真实的同址重建");
+
+        // 没有本体身份 ⇒ 用途裁决必须 Unknown。
+        {
+            ResourceUseIndex index;
+            UseIndexReport report;
+
+            Check(index.Query(ResourceIdentity(), report) == UseIndexVerdict::Unknown,
+                  "BO-41 无本体身份必须判 Unknown（不得当成没有用途）");
+            Check(!index.DeclareFullCoverage(ResourceIdentity()),
+                  "BO-41 无本体身份不得声明完整覆盖");
+        }
+    }
+
 }//namespace
 
 // L3-3a：VDM 子范围账目与几何归还契约（CPU/源码契约）。
@@ -4485,6 +4549,7 @@ int main()
     TestBufferRetireContract();
     TestBufferHolderSharesContract();
     TestBodyManagedIdentitySeparation();
+    TestManagedToBodyAssociation();
     TestBindingIdentityFollowsLivenessToken();
     TestFactoryPurityContract();
     TestSelfValidatingAccessValues();
