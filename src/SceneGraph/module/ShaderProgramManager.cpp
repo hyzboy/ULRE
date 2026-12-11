@@ -690,7 +690,104 @@ ComputePipeline *ShaderProgramManager::BuildComputePipeline(const AnsiString &na
         return(nullptr);
     }
 
+    // C03：全部 compute 派发点都会按这条身份登记 Read 用途（见 PipelineUseGate），
+    // 因此可以声明覆盖完整 —— 之后该身份不会再被判成 Unindexed。
+    DeclareComputePipelineFullUseCoverage(HandleOfComputePipeline(cp),
+                                         "compute 全部派发点都会登记用途");
+
     return(cp);
+}
+
+void ShaderProgramManager::OnGraphicsContextChanged(GraphicsContext *gc)
+{
+    GraphModule::OnGraphicsContextChanged(gc);
+
+    if (dev_attr_lifetime)
+        return;
+
+    // 模块由 GetOrCreate 以 nullptr 上下文构造，设备要到这一刻才就绪。
+    if (VulkanDevice *const dev = GetDevice())
+        dev_attr_lifetime = VulkanDevAttrAccess(dev->GetDevAttr());
+}
+
+ResourceUseIndexAccess ShaderProgramManager::AcquireUseIndexForRetirement() const
+{
+    if (!dev_attr_lifetime)
+        return ResourceUseIndexAccess();
+
+    return dev_attr_lifetime->AcquireUseIndexForRetirement();
+}
+
+bool ShaderProgramManager::HasUnprovenComputePipelineUses(const ComputePipelineHandle handle) const
+{
+    if (!handle.IsValid())
+        return false;
+
+    ResourceUseIndexAccess index_access = AcquireUseIndexForRetirement();
+    ResourceUseIndex *const index = index_access.Get();
+
+    if (!index)
+        return false;   // 门未接线 ⇒ 保持接线前行为
+
+    const ResourceIdentity identity = MakeResourceIdentity(handle);
+
+    if (!IsUsableResourceIdentity(identity))
+        return false;
+
+    UseIndexReport report;
+
+    switch (index->Query(identity, report))
+    {
+        case UseIndexVerdict::Pending:
+        case UseIndexVerdict::Unknown:
+            return true;
+
+        default:
+            return false;
+    }
+}
+
+bool ShaderProgramManager::DeclareComputePipelineFullUseCoverage(const ComputePipelineHandle handle,
+                                                                const char *reason)
+{
+    if (!handle.IsValid())
+        return false;
+
+    ResourceUseIndexAccess index_access = AcquireUseIndexForRetirement();
+    ResourceUseIndex *const index = index_access.Get();
+
+    if (!index)
+        return false;
+
+    const ResourceIdentity identity = MakeResourceIdentity(handle);
+
+    if (!IsUsableResourceIdentity(identity))
+        return false;
+
+    const bool declared = index->DeclareFullCoverage(identity);
+
+    if (!declared)
+        GLogError(u8"[ShaderProgramManager] compute 管线用途覆盖声明失败（索引容量？）: %s",
+                  reason ? reason : "unspecified");
+
+    return declared;
+}
+
+void ShaderProgramManager::ForgetComputePipelineUses(const ComputePipelineHandle handle)
+{
+    if (!handle.IsValid())
+        return;
+
+    ResourceUseIndexAccess index_access = AcquireUseIndexForRetirement();
+    ResourceUseIndex *const index = index_access.Get();
+
+    if (!index)
+        return;
+
+    const ResourceIdentity identity = MakeResourceIdentity(handle);
+
+    if (IsUsableResourceIdentity(identity))
+        index->Forget(identity);
 }
 
 bool ShaderProgramManager::ReleaseComputePipeline(const ComputePipelineHandle handle)
@@ -698,16 +795,27 @@ bool ShaderProgramManager::ReleaseComputePipeline(const ComputePipelineHandle ha
     if (!handle.IsValid())
         return false;
 
+    // C03 证据门：仍有已证实的在飞用途 ⇒ 拒绝，等命令单元 reset/discard 后再退休。
+    if (HasUnprovenComputePipelineUses(handle))
+    {
+        GLogWarning(u8"[ShaderProgramManager] compute 管线仍有未证明的用途，拒绝销毁"
+                    u8"（等命令单元 reset/discard 后再退休）");
+        return false;
+    }
+
     ComputePipeline *payload = nullptr;
 
     switch (compute_pipeline_slots.ReleaseSlot(handle, payload))
     {
         case ComputePipelineSlotMap::ReleaseResult::Released:
             delete payload;
+            ForgetComputePipelineUses(handle);
             return true;
 
         case ComputePipelineSlotMap::ReleaseResult::DeferredUses:
-            return true;    // 身份已失效，载荷等借用归还后由 DrainDeferredComputePipelines 收割
+            // 身份已失效，载荷等借用归还后由 DrainDeferredComputePipelines 收割。
+            ForgetComputePipelineUses(handle);
+            return true;
 
         default:
             return false;

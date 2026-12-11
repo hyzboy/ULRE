@@ -20,6 +20,11 @@ RenderPass::RenderPass(VulkanDevice *dev,const AnsiString &n,VkRenderPass rp,con
     color_formats=cf;
     depth_format=df;
 
+    // C03 用途证据：索引由设备控制块持有，取寿命令牌保证通道存活期内索引不消失。
+    // 必须在构造时取（`device` 此刻才就绪）；延后到首次查询会让早退路径永远拿不到证据。
+    if (device)
+        dev_attr_lifetime = VulkanDevAttrAccess(device->GetDevAttr());
+
     // R1：每个 RenderPass 是管线槽表的独立注册域。通道销毁/重建后，
     // 旧 PipelineHandle 不得命中新通道里的同槽位管线。
     pipeline_slots.BindDomain(
@@ -304,6 +309,10 @@ Pipeline *RenderPass::CreatePipelineForProgram(ShaderProgram *mtl,
         if(!pipeline_list.Contains(p))
             pipeline_list.Add(p);
 
+        // C03：全部绘制绑定点都会按这条身份登记 Read 用途（见 PipelineUseGate），
+        // 因此可以声明「覆盖完整」——之后该身份不会再被判成 Unindexed。
+        DeclarePipelineFullUseCoverage(pipeline_handle, "RenderPass 全部绘制绑定点都会登记用途");
+
         PipelineMemoEntry entry;
         entry.program_digest = program_digest;
         entry.strip_fragment_shader = strip_fragment_shader;
@@ -371,10 +380,102 @@ Pipeline *RenderPass::CreatePipeline(ShaderProgram *mtl,const mtl::MaterialRecip
 
     return CreatePipelineForProgram(mtl, render_state.pipeline_config, keep_fragment_shader);
 }
+ResourceUseIndexAccess RenderPass::AcquireUseIndexForRetirement() const
+{
+    if (!dev_attr_lifetime)
+        return ResourceUseIndexAccess();
+
+    return dev_attr_lifetime->AcquireUseIndexForRetirement();
+}
+
+bool RenderPass::HasUnprovenPipelineUses(const PipelineHandle handle) const
+{
+    if (!handle.IsValid())
+        return false;
+
+    // 租约在本函数作用域内持有：查询期间索引不会被并发销毁。
+    ResourceUseIndexAccess index_access = AcquireUseIndexForRetirement();
+    ResourceUseIndex *const index = index_access.Get();
+
+    if (!index)
+        return false;   // 门未接线 ⇒ 保持接线前行为，不声称有证据
+
+    const ResourceIdentity identity = MakeResourceIdentity(handle);
+
+    if (!IsUsableResourceIdentity(identity))
+        return false;
+
+    UseIndexReport report;
+
+    switch (index->Query(identity, report))
+    {
+        case UseIndexVerdict::Pending:      // 仍有在飞/可重提交/未没收的用途
+        case UseIndexVerdict::Unknown:      // 不可判定
+            return true;
+
+        default:                            // Complete / Empty / Unindexed（过渡）
+            return false;
+    }
+}
+
+bool RenderPass::DeclarePipelineFullUseCoverage(const PipelineHandle handle, const char *reason)
+{
+    if (!handle.IsValid())
+        return false;
+
+    ResourceUseIndexAccess index_access = AcquireUseIndexForRetirement();
+    ResourceUseIndex *const index = index_access.Get();
+
+    if (!index)
+        return false;
+
+    const ResourceIdentity identity = MakeResourceIdentity(handle);
+
+    if (!IsUsableResourceIdentity(identity))
+        return false;
+
+    const bool declared = index->DeclareFullCoverage(identity);
+
+    if (!declared)
+        GLogError(u8"[RenderPass::DeclarePipelineFullUseCoverage] 声明用途覆盖失败（索引容量？）: %s",
+                  reason ? reason : "unspecified");
+
+    return declared;
+}
+
+void RenderPass::ForgetPipelineUses(const PipelineHandle handle)
+{
+    if (!handle.IsValid())
+        return;
+
+    ResourceUseIndexAccess index_access = AcquireUseIndexForRetirement();
+    ResourceUseIndex *const index = index_access.Get();
+
+    if (!index)
+        return;
+
+    const ResourceIdentity identity = MakeResourceIdentity(handle);
+
+    if (IsUsableResourceIdentity(identity))
+        index->Forget(identity);
+}
+
 bool RenderPass::ReleasePipeline(const PipelineHandle handle)
 {
     if (!handle.IsValid())
         return false;
+
+    // C03 证据门：仍有已证实的在飞用途 ⇒ 拒绝，等用途收口后再退休。
+    // 未接线（空租约）/无身份 ⇒ 维持接线前行为，不假装有证据。
+    if (HasUnprovenPipelineUses(handle))
+    {
+        const Pipeline *const still_alive = ResolvePipeline(handle);
+
+        GLogWarning(u8"[RenderPass::ReleasePipeline] 管线 '%s' 仍有未证明的用途，拒绝销毁"
+                    u8"（等命令单元 reset/discard 后再退休）",
+                    still_alive ? still_alive->GetName().c_str() : "<unknown>");
+        return false;
+    }
 
     Pipeline *payload = nullptr;
 
@@ -397,6 +498,9 @@ bool RenderPass::ReleasePipeline(const PipelineHandle handle)
                 delete payload;
             }
 
+            // 身份已死且载荷已销毁 ⇒ 摘除用途登记与覆盖声明，避免键长期占用索引容量。
+            ForgetPipelineUses(handle);
+
             GetResourceTelemetryLedger().Publish(this, pipeline_slots, sizeof(Pipeline));
             return true;
         }
@@ -413,6 +517,9 @@ bool RenderPass::ReleasePipeline(const PipelineHandle handle)
                 if (pipeline_memo[i].pipeline_handle == handle)
                     pipeline_memo.Delete(i);
             }
+
+            // 身份已失效 ⇒ 摘除用途登记（载荷由借用归还后收割）。
+            ForgetPipelineUses(handle);
 
             GetResourceTelemetryLedger().Publish(this, pipeline_slots, sizeof(Pipeline));
             return true;

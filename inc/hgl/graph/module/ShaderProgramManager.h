@@ -9,6 +9,8 @@
 #include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/core/ResourceBorrow.h>
 #include<hgl/vk/ResourceRetirementRing.h>
+#include<hgl/vk/ResourceUseIndex.h>
+#include<hgl/vk/VKDeviceAttribute.h>
 #include<hgl/type/UnorderedMap.h>
 
 namespace hgl::graph{
@@ -370,6 +372,35 @@ private:
 
     /// 凭据退休请求簿（非拥有）。为空 ⇒ 保持接线前行为。
     CredentialRetireBook *credential_retire_book = nullptr;
+
+    /**
+     * 设备属性寿命令牌（C03 compute 管线证据门）。
+     *
+     * 用途索引归设备控制块；取寿命令牌保证索引在本管理器存活期间不提前销毁。
+     * 注意：本模块由 `GraphModuleManager::GetOrCreate` 以**空上下文**构造，之后才
+     * `SetGraphicsContext`，所以只能在 `OnGraphicsContextChanged` 里取。
+     */
+    VulkanDevAttrAccess dev_attr_lifetime;
+
+public:
+
+    /// 退休期用途证据访问；未接线（无设备/无索引）⇒ 空租约。
+    ResourceUseIndexAccess AcquireUseIndexForRetirement() const;
+
+    /// 该 compute 管线是否仍有**已证实的**在飞用途（`Pending`/`Unknown`）。
+    bool HasUnprovenComputePipelineUses(const ComputePipelineHandle handle) const;
+
+    /// 声明该管线的全部用途都经过登记（覆盖完整）。在建管线处调用。
+    bool DeclareComputePipelineFullUseCoverage(const ComputePipelineHandle handle, const char *reason);
+
+    /// 摘除该身份在用途索引里的登记/覆盖声明（载荷销毁后调用）。
+    void ForgetComputePipelineUses(const ComputePipelineHandle handle);
+
+protected:
+
+    void OnGraphicsContextChanged(GraphicsContext *gc) override;
+
+private:
 
     /// compute 管线身份表（拥有载荷）。构造时绑定独立注册域。
     ComputePipelineSlotMap compute_pipeline_slots;

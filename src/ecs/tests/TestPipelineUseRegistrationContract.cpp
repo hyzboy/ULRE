@@ -176,6 +176,37 @@ namespace
         Check(strstr(text_cpp.c_str(), "HandleOfPipeline(resources->pipeline)") != nullptr,
               "PUC-3 Text 通道管线必须取本体身份");
     }
+    /**
+     * PUC-4：登记只有被**退休侧**使用才有意义。
+     *
+     * 图形管线归 `RenderPass`、compute 管线归 `ShaderProgramManager`，两边的
+     * 立即销毁入口都必须先问用途证据、之后摘除登记。缺任一条，登记就退化成
+     * 「只记账不执法」，管线仍能在在飞用途下被销毁。
+     */
+    void TestEvidenceActuallyGatesRetirement(const AnsiString &render_pass_cpp,
+                                             const AnsiString &spm_cpp,
+                                             const AnsiString &spm_hdr)
+    {
+        Check(strstr(render_pass_cpp.c_str(), "if (HasUnprovenPipelineUses(handle))") != nullptr,
+              "PUC-4 RenderPass::ReleasePipeline 必须先查在飞用途");
+        Check(strstr(render_pass_cpp.c_str(), "DeclarePipelineFullUseCoverage(pipeline_handle") != nullptr,
+              "PUC-4 建管线处必须声明覆盖完整");
+        Check(strstr(render_pass_cpp.c_str(), "ForgetPipelineUses(handle);") != nullptr,
+              "PUC-4 释放成功后必须摘除用途登记");
+
+        Check(strstr(spm_cpp.c_str(), "if (HasUnprovenComputePipelineUses(handle))") != nullptr,
+              "PUC-4 ReleaseComputePipeline 必须先查在飞用途");
+        Check(strstr(spm_cpp.c_str(), "DeclareComputePipelineFullUseCoverage(HandleOfComputePipeline(cp)") != nullptr,
+              "PUC-4 compute 建管线处必须声明覆盖完整");
+        Check(strstr(spm_cpp.c_str(), "ForgetComputePipelineUses(handle);") != nullptr,
+              "PUC-4 compute 释放后必须摘除用途登记");
+
+        // 模块由 GraphModuleManager 以空上下文构造 ⇒ 令牌只能在上下文变更时取。
+        Check(strstr(spm_hdr.c_str(), "OnGraphicsContextChanged(GraphicsContext *gc) override;") != nullptr,
+              "PUC-4 ShaderProgramManager 必须在上下文变更时取设备令牌");
+        Check(strstr(spm_cpp.c_str(), "dev_attr_lifetime = VulkanDevAttrAccess(dev->GetDevAttr());") != nullptr,
+              "PUC-4 设备令牌必须由 GetDevAttr 取得");
+    }
 }//namespace
 
 int main(int, char **)
@@ -217,6 +248,18 @@ int main(int, char **)
     g_phase = 2; TestGateFailClosed(gate);
     g_phase = 3; TestHandleAcquiredAtCreation(cull_cpp, probe_cpp, gen_cpp,
                                               line_cpp, simple_line_cpp, text_cpp);
+
+    AnsiString render_pass_cpp, spm_cpp, spm_hdr;
+
+    if (!ReadSource(OS_TEXT("src/Vulkan/VKRenderPass.cpp"), render_pass_cpp)
+        || !ReadSource(OS_TEXT("src/SceneGraph/module/ShaderProgramManager.cpp"), spm_cpp)
+        || !ReadSource(OS_TEXT("inc/hgl/graph/module/ShaderProgramManager.h"), spm_hdr))
+    {
+        GLogError(u8"TestPipelineUseRegistrationContract: 读取退休侧源文件失败");
+        return 9;
+    }
+
+    g_phase = 4; TestEvidenceActuallyGatesRetirement(render_pass_cpp, spm_cpp, spm_hdr);
 
     if (g_failed == 0)
     {

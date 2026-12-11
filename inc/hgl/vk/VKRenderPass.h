@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include<hgl/vk/VK.h>
 #include<hgl/vk/pipeline/VKPipeline.h>
@@ -6,6 +6,8 @@
 #include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/core/ResourceBorrow.h>
 #include<hgl/vk/ResourceRetirementRing.h>
+#include<hgl/vk/ResourceUseIndex.h>
+#include<hgl/vk/VKDeviceAttribute.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/log/Log.h>
@@ -24,6 +26,14 @@ class RenderPass
 
     VulkanDevice *  device;
     VkPipelineCache pipeline_cache;
+
+    /**
+     * 设备属性寿命令牌（C03 pipeline-evidence-gate）。
+     *
+     * 用途索引由设备控制块持有；`VulkanDevAttrAccess` 保证索引在本通道存活期间
+     * 不被提前销毁。必须在构造时取得（此时 `device` 已就绪），不能延后到首次查询。
+     */
+    VulkanDevAttrAccess dev_attr_lifetime;
     VkRenderPass    render_pass;
     AnsiString      name;               ///< RenderPass名称，用于调试
 
@@ -91,6 +101,24 @@ public:
     {
         return pipeline_slots.FindHandle(pipeline);
     }
+
+    /**
+     * 退休期用途证据访问（C03 pipeline-evidence-gate）。
+     *
+     * 绘制期会按管线本体身份登记 Read 用途，因此身份失效时必须同步「遗忘」，
+     * 否则用途索引会把永远不会再被没收的记录留到关闭期。设备不可用/索引未接线
+     * ⇒ 返回空租约，调用方保持接线前行为。
+     */
+    ResourceUseIndexAccess AcquireUseIndexForRetirement() const;
+
+    /// 该管线是否仍有**已证实的**在飞用途（`Pending`/`Unknown`）。
+    bool HasUnprovenPipelineUses(const PipelineHandle handle) const;
+
+    /// 声明该管线的全部用途都经过登记（覆盖完整）。在建管线处调用。
+    bool DeclarePipelineFullUseCoverage(const PipelineHandle handle, const char *reason);
+
+    /// 摘除该身份在用途索引里的登记/覆盖声明（载荷销毁后调用）。
+    void ForgetPipelineUses(const PipelineHandle handle);
 
     /// 诊断用无租约解析；调用时通道必须存活，返回值不可跨越资源生命周期变化。
     Pipeline *ResolvePipeline(const PipelineHandle handle) const

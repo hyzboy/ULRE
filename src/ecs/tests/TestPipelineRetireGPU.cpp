@@ -59,6 +59,9 @@
 #include <hgl/vk/DeferredRetirementQueue.h>
 #include <hgl/vk/DeviceQueueCompletionOracle.h>
 #include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/ResourceUseIndex.h>
+#include <hgl/vk/VKResourceUseSet.h>
+#include <hgl/vk/VKDeviceAttribute.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKDeviceCreater.h>
 #include <hgl/vk/VKInstance.h>
@@ -485,6 +488,119 @@ namespace
         }
     };
 
+    /// C03 用途证据门（c03-shader-pipeline-evidence-gate）。
+    ///
+    /// 钉住三件事：
+    ///   · 建管线处已声明覆盖完整 ⇒ 无用途时判 `Empty`，而不是 `Unindexed`；
+    ///   · 有一条已登记的 Read 用途 ⇒ 判 `Pending`，`ReleasePipeline` 必须拒绝，
+    ///     且拒绝不得改变身份/存活数/退役队列；
+    ///   · 所有者确认丢弃 ⇒ 用途收口 ⇒ 放行退休。
+    void TestPipelineUseEvidenceGate(Probe &p, RenderPassManager *rpm, ShaderProgram *program)
+    {
+        if (!Check(rpm != nullptr && program != nullptr && p.device != nullptr,
+                   "C03 前置：通道管理器/程序/设备必须就绪"))
+            return;
+
+        VulkanDevAttr *const attr = p.device->GetDevAttr();
+        if (!Check(attr != nullptr, "C03 前置：设备属性必须可用"))
+            return;
+
+        // 必须用**与夹具不同**的通道形态：同形态会被 RenderPassManager 复用成同一个
+        // 通道（连带复用 memo 里的管线），那就不是在测「退休证据门」而是把夹具的
+        // 活管线提前放掉。
+        RenderPass *const pass = rpm->AcquireDepthOnlyRenderPass(VK_FORMAT_D32_SFLOAT);
+        if (!Check(pass != nullptr, "C03 前置：证据门通道必须可建"))
+            return;
+
+        const RenderPassHandle pass_handle = rpm->HandleOf(pass);
+
+        mtl::MaterialPipelineConfig config;
+        Pipeline *const pl = pass->CreatePipeline(program, config);
+        const PipelineHandle handle = pl ? pass->HandleOfPipeline(pl) : PipelineHandle();
+
+        if (!Check(pl != nullptr && handle.IsValid(), "C03 前置：证据门管线必须有身份"))
+        {
+            rpm->ReleaseRenderPass(pass_handle);
+            return;
+        }
+
+        const ResourceIdentity identity = MakeResourceIdentity(handle);
+        Check(IsUsableResourceIdentity(identity), "C03 管线本体身份必须可用于证据查询");
+
+        // 租约先声明：`set` 绑定裸指针，必须比它活得久。
+        ResourceUseIndexAccess index_access(attr->AcquireUseIndexForRetirement());
+
+        ResourceUseIndex *const index = index_access.Get();
+        if (!Check(index != nullptr, "C03 前置：用途索引必须可访问"))
+        {
+            rpm->ReleaseRenderPass(pass_handle);
+            return;
+        }
+
+        {
+            UseIndexReport report;
+            const UseIndexVerdict verdict = index->Query(identity, report);
+            Check(UseIndexVerdict::Empty == verdict,
+                  "C03 覆盖完整且无用途时必须判 Empty（Unindexed 说明建管线处未声明覆盖）");
+        }
+
+        // ① 登记一条在飞用途 ⇒ Pending ⇒ 必须拒绝退休。
+        {
+            ResourceUseSet    set;
+            UseSetReservation reservation;
+            CommandOwner      owner{};
+
+            owner.id         = 0xC03C0DEu;
+            owner.generation = 1;
+
+            if (!Check(set.Open(owner, 8u, true, "c03-pipeline-gate"), "C03 用途集合必须可打开"))
+            {
+                rpm->ReleaseRenderPass(pass_handle);
+                return;
+            }
+
+            set.BindUseIndex(index);
+            Check(set.BeginRecording().Ok(), "C03 必须进入录制");
+
+            ResourceLease lease;
+            lease.Clear();
+            Check(set.AddUse(identity, ResourceUsage::Read, lease).Ok(),
+                  "C03 管线用途必须登记到索引");
+
+            UseIndexReport probe_report;
+            Check(UseIndexVerdict::Pending == index->Query(identity, probe_report),
+                  "C03 有在飞用途必须判 Pending");
+
+            const uint32 live_before = pass->GetPipelineLiveCount();
+            const uint32 pending_before = pass->PendingPipelineRetirementCount();
+
+            Check(!pass->ReleasePipeline(handle), "C03 有在飞用途的管线必须拒绝退休");
+            Check(pass->ResolvePipeline(handle) == pl, "C03 拒绝后管线身份必须仍然有效");
+            Check(pass->GetPipelineLiveCount() == live_before, "C03 拒绝不得改变存活数");
+            Check(pass->PendingPipelineRetirementCount() == pending_before,
+                  "C03 拒绝不得产生退役记录");
+
+            // ② 所有者确认丢弃 ⇒ 用途收口。
+            Check(set.RequestDiscard("c03-pipeline-discard").Ok(), "C03 丢弃请求必须受理");
+            Check(set.ConfirmDiscard(owner, "c03-pipeline-discard").Ok(),
+                  "C03 丢弃必须由所有者确认");
+
+            UseIndexReport after_report;
+            const UseIndexVerdict after = index->Query(identity, after_report);
+            Check(UseIndexVerdict::Empty == after || UseIndexVerdict::Complete == after,
+                  "C03 丢弃后裁决必须落回 Empty/Complete");
+
+            // ③ 用途收口后必须放行。
+            Check(pass->ReleasePipeline(handle), "C03 用途收口后必须放行退休");
+            Check(pass->ResolvePipeline(handle) == nullptr, "C03 放行后身份必须失效");
+            Check(pass->GetPipelineLiveCount() == live_before - 1, "C03 放行后存活数必须回落");
+        }
+
+        index_access.Reset();
+        rpm->ReleaseRenderPass(pass_handle);
+        rpm->DrainDeferredDestroy();
+    }
+
     /// 受理在飞退役并核对「身份失效但物理对象仍在」这一组不变量。
     bool AcceptInflight(Probe &p, PipelineFixture &fx, InflightWindow &window)
     {
@@ -611,6 +727,11 @@ namespace
             Check(!table.BorrowDepthPrepassPipeline(entity, fx.pass, rpm),
                   "深度通道销毁后缓存不得访问其载荷");
         }
+
+        // ── C03 用途证据门（c03-shader-pipeline-evidence-gate）──────────────────
+        // 图形管线的已登记用途来自绘制绑定（见 PipelineUseGate）。有在飞用途时必须
+        // 拒绝退休，且拒绝不得改变任何状态；用途收口（丢弃）后才放行。
+        TestPipelineUseEvidenceGate(p, rpm, fx.program);
 
         InflightWindow window;
         if (!AcceptInflight(p, fx, window))
