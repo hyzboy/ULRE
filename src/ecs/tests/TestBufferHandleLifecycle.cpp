@@ -4041,6 +4041,45 @@ void TestVDMSuballocationAccountingContract()
           "L3-3a 归还失败必须如实记录，不能静默当成已归还");
 }
 
+// L3-3c：池所有者关闭顺序与可重试状态。
+void TestVDMPoolShutdownOrderContract()
+{
+    AnsiString geo_mgr_cpp, geo_mgr_hdr;
+
+    if (!ReadSource(OS_TEXT("src/SceneGraph/module/GeometryManager.cpp"), geo_mgr_cpp)
+     || !ReadSource(OS_TEXT("inc/hgl/graph/module/GeometryManager.h"), geo_mgr_hdr))
+    {
+        Check(false, "L3-3c GeometryManager 源文件必须可读（从仓库根运行本测试）");
+        return;
+    }
+
+    // ① 未证明安全 ⇒ 一个都不拆，并留下可查询的推迟状态。
+    Check(SegmentContains(geo_mgr_cpp, "void GeometryManager::Release()",
+                          "CollectRetiredRanges(UINT64_MAX)",
+                          "release_deferred_ = true"),
+          "L3-3c 静默未证明时必须标记推迟关闭，而不是静默返回");
+    Check(SegmentContains(geo_mgr_cpp, "void GeometryManager::Release()",
+                          "CollectRetiredRanges(UINT64_MAX)",
+                          "retained_pools_   = "),
+          "L3-3c 推迟时必须记录仍持有的池数量，供宿主判断是否需要重试");
+    Check(CountOccurrences(geo_mgr_hdr, "bool IsReleaseDeferred() const") == 1 &&
+          CountOccurrences(geo_mgr_hdr, "RetainedPoolCount() const") == 1,
+          "L3-3c 必须暴露推迟状态查询（void Release 无法表达失败）");
+
+    // ② 拆除顺序：几何先退休归还子范围，再销毁共享池。
+    Check(OrderedBefore(geo_mgr_cpp, "rm_geometry.Clear();", "vertex_data_managers.Clear();"),
+          "L3-3c 必须先销毁几何再销毁池（几何析构要访问 raw vdm 归还子范围）");
+    Check(OrderedBefore(geo_mgr_cpp, "CollectRetiredRanges(UINT64_MAX);",
+                        "rm_geometry.Clear();"),
+          "L3-3c 静默证明后先收集挂起子范围，再拆几何与池");
+
+    // ③ 成功关闭必须清掉推迟状态，避免宿主误判。
+    Check(SegmentContains(geo_mgr_cpp, "vertex_data_managers.Clear();",
+                          "uint32_t GeometryManager::CollectRetiredRanges",
+                          "release_deferred_ = false"),
+          "L3-3c 成功关闭必须清掉推迟状态");
+}
+
 // L3-3b：VDM 子范围的「完成后才复用」机制契约。
 void TestVDMDeferredRetirementContract()
 {
@@ -4146,6 +4185,7 @@ int main()
     TestChokeCoverageContract();
     TestVDMSuballocationAccountingContract();
     TestVDMDeferredRetirementContract();
+    TestVDMPoolShutdownOrderContract();
     TestStagedGeometryJobConvergenceContract();
     TestContentRangeCoverageGate();
     TestContentWriteAuthorityGate();

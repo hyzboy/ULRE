@@ -36,7 +36,14 @@ void GeometryManager::Release()
         VulkanDevice *device=GetDevice();
         if(device && !device->IsQuiesceProven())
         {
-            GLogError(u8"[GeometryManager] shared vertex pools retained: device quiesce not proven");
+            // L3-3c：静默未证明 ⇒ 一个都不拆：几何（持有 VDM 子范围）与共享池
+            // 都保留，并留下可查询的推迟状态，让关闭流程能在可重试阶段再来。
+            release_deferred_ = true;
+            retained_pools_   = static_cast<uint32_t>(vertex_data_managers.GetCount());
+
+            GLogError(u8"[GeometryManager] shared vertex pools retained: device quiesce not proven "
+                        u8"(pools=%u, geometries=%d); geometry and pools are both kept for retry",
+                      retained_pools_, rm_geometry.GetCount());
             return;
         }
 
@@ -45,9 +52,15 @@ void GeometryManager::Release()
         CollectRetiredRanges(UINT64_MAX);
     }
 
+    // 顺序不可交换：几何先走（`GeometryDataVDM` 析构会访问 raw `vdm` 指针归还子范围），
+    // 之后才销毁共享池本身（L3-3c）。
     if(rm_geometry.GetCount()>0)
         rm_geometry.Clear();
+
     vertex_data_managers.Clear();
+
+    release_deferred_ = false;
+    retained_pools_   = 0;
 }
 
 uint32_t GeometryManager::CollectRetiredRanges(const uint64_t proven_epoch)

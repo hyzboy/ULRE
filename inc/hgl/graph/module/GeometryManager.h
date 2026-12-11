@@ -19,6 +19,10 @@ private:
     AutoIdObjectManager<GeometryID,Geometry> rm_geometry;              ///<图元合集
     ManagedArray<VertexDataManager> vertex_data_managers;
 
+    /// L3-3c：关闭被推迟（设备静默未证明）⇒ 几何与共享池**都**保留，等待重试。
+    bool     release_deferred_ = false;
+    uint32_t retained_pools_   = 0;
+
     GeometryManager(GraphicsContext *);
     virtual ~GeometryManager()=default;
 
@@ -55,6 +59,17 @@ public:
      * @return 本次真正归还到 allocator 的子范围数量
      */
     uint32_t CollectRetiredRanges(uint64_t proven_epoch);
+
+    /**
+     * L3-3c：上一次 `Release()` 是否因「设备静默未证明」而被推迟。
+     *
+     * 为 true 时几何与共享顶点池**都还活着**（没有任何部分拆除），宿主必须在
+     * 静默证明成立后再次调用 `Release()`（关闭流程的可重试阶段负责这一重试）。
+     */
+    bool IsReleaseDeferred() const { return release_deferred_; }
+
+    /// 被推迟时仍持有的共享顶点池数量（诊断用；未推迟时为 0）。
+    uint32_t RetainedPoolCount() const { return retained_pools_; }
 
     void Release() override;
 };//class GeometryManager
