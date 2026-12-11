@@ -227,10 +227,17 @@ namespace hgl::graph
         DeviceCloseReport close_report_;
         /// `Close()` 进行中标志：只用于挡住贡献者回调重入自身。
         bool in_close_ = false;
+        /// 当前 `Close()` 是否由设备的 `ContributorRetireResources` 驱动：
+        /// 该路径下其它贡献者可能尚未退休，不能提前封闭设备级退休访问；
+        /// 最终封门由设备状态机的 `SealUseIndex` 阶段完成。
+        bool contributor_retire_ = false;
+        bool contributor_resources_retired_ = false;
         /// 本上下文当前是否仍在设备的关闭贡献者表里。与 `ECSContext` 同一口径：
         /// 注册在 `Initialize()`，仅在 `Close()` 成功后注销；阻塞时必须由拥有者保留并重试。
         /// `device` 是**非拥有**裸指针（拥有者 `AppFramework` 保证先清本上下文再清设备）。
         bool close_contributor_registered_ = false;
+
+        DeviceCloseReport DestroyRetiredDependents(DeviceCloseReport report,bool device_driven);
 
     public:
         /// Non-owning registration; unregister only after the dependent closes successfully.
@@ -313,6 +320,8 @@ namespace hgl::graph
         /// 设备清域阶段：对本上下文的资源句柄域走准入关闭（`TryClose`），
         /// 而不是留给析构里的违约兜底。占用未清 ⇒ 返回 false 并给出归因。
         virtual bool ContributorCloseDomains(ResourceCloseBlockage &out,AnsiString &io_reason) override;
+        virtual bool RequiresPostSealDestruction() const override { return true; }
+        virtual bool ContributorDestroyDependents(AnsiString &io_reason) override;
 
         /// 在 GPU 归寂前幂等停止所有异步生产源。
         void StopAsyncProducers();

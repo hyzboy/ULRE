@@ -480,6 +480,9 @@ namespace hgl::graph
         mutable hgl::CondVar acquire_cond;
         mutable uint32       acquiring = 0;
         mutable bool         closing   = false;
+        /// 退休期管理访问是否仍开放。外部准入关闭只是「不再接受新用途」，
+        /// 管理侧仍需取证；真正销毁依赖树之前必须单独封住并排空它。
+        mutable bool         retirement_closed = false;
 
         mutable void (*acquire_barrier)(void *) = nullptr;
         mutable void *acquire_barrier_user      = nullptr;
@@ -535,6 +538,20 @@ namespace hgl::graph
         /// 封准入 → 等 acquire 窗口 → 关查询准入 → 等租约/在飞查询。
         /// 返回 false ⇒ 索引仍有访问者，**不得**销毁；调用方必须保留上下文。
         bool Shutdown(double timeout_sec) noexcept;
+
+        /**
+         * 退休期结束：永久关闭 `AcquireForRetirement()` 并排空全部在飞访问。
+         *
+         * 必须在销毁访问者依赖的对象（模块/池/依赖树）之前成功；失败时不得
+         * 销毁那些对象，保留上下文并如实返回非成功。幂等。
+         */
+        bool CloseRetirementAdmissionAndWait(double timeout_sec) noexcept;
+
+        bool IsRetirementOpen() const noexcept
+        {
+            hgl::MutexLock guard(&gate);
+            return !retirement_closed;
+        }
 
         void SetAcquireBarrierForTesting(void (*fn)(void *), void *user) noexcept
         {
@@ -742,6 +759,45 @@ namespace hgl::graph
         return index->DrainAccessAndQueries(remaining > 0.0 ? remaining : 0.0);
     }
 
+    inline bool ResourceUseIndexControl::CloseRetirementAdmissionAndWait(const double timeout_sec) noexcept
+    {
+        if (!index)
+        {
+            hgl::MutexLock guard(&gate);
+            retirement_closed = true;
+            return true;
+        }
+
+        const bool   bounded  = timeout_sec > 0.0;
+        const double deadline = bounded ? hgl::GetMonotonicSec() + timeout_sec : 0.0;
+
+        {
+            hgl::MutexLock guard(&gate);
+
+            retirement_closed = true;
+
+            while (acquiring != 0)
+            {
+                if (!bounded)
+                    return false;
+
+                const double remaining = deadline - hgl::GetMonotonicSec();
+
+                if (remaining <= 0.0)
+                    return false;
+
+                acquire_cond.Wait(&gate, remaining);
+            }
+        }
+
+        if (!bounded)
+            return index->CloseQueryAdmissionAndWait(0.0);
+
+        const double remaining = deadline - hgl::GetMonotonicSec();
+
+        return index->CloseQueryAdmissionAndWait(remaining > 0.0 ? remaining : 0.0);
+    }
+
     inline ResourceUseIndexAccess ResourceUseIndexControl::Acquire() const noexcept
     {
         ResourceUseIndex *target = nullptr;
@@ -789,16 +845,27 @@ namespace hgl::graph
         {
             hgl::MutexLock guard(&gate);
 
-            if (!index)
+            if (!index || retirement_closed)
                 return ResourceUseIndexAccess();
 
-            // 不经 `closing`：关门只是停止外部准入，管理侧仍需取得退休证据。
-            // 引用与访问计数都在门内取得，控制块不会在本调用期间被析构。
+            // 与 `Acquire` 同一窗口计数：最终封门必须能等待「已取引用、尚未
+            // 进入访问」的调用者，否则会把正在进场的管理访问误判为已排空。
+            ++acquiring;
             RetainLease();
             target = index;
         }
 
         ResourceUseIndexAccess access(this, target);
+
+        {
+            hgl::MutexLock guard(&gate);
+
+            if (acquiring > 0)
+                --acquiring;
+
+            if (acquiring == 0)
+                acquire_cond.Broadcast();
+        }
 
         if (!access.IsValid())
             access.Reset();

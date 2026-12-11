@@ -26,6 +26,12 @@
 #include<hgl/vk/VKSubmissionFaults.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/VKRenderTargetData.h>
+#include<hgl/vk/VKDeviceAttribute.h>
+#include <hgl/core/ResourceDomain.h>
+#include<hgl/sync/Mutex.h>
+#include<hgl/sync/CondVar.h>
+#include<hgl/thread/Thread.h>
 #include<hgl/platform/Window.h>
 #include<hgl/time/Time.h>
 #include<hgl/utf.h>
@@ -325,7 +331,205 @@ int main(int, char **)
               "验收结束时不得残留已武装的故障位");
     }
 
+    // ── 8. 关闭在底层提交返回与 UseSet 交接之间封门时，必须等待外层租约 ──
+    {
+        struct HandoffBarrier
+        {
+            Mutex lock;
+            CondVar cond;
+            bool reached = false;
+            bool released = false;
+        } barrier;
+
+        f.queue->SetSubmitHandoffBarrierForTesting(
+            [](void *user)
+            {
+                auto *state = static_cast<HandoffBarrier *>(user);
+                MutexLock guard(&state->lock);
+                state->reached = true;
+                state->cond.Broadcast();
+                while (!state->released)
+                    state->cond.Wait(&state->lock, 1.0);
+            }, &barrier);
+
+        struct HandoffThread final : Thread
+        {
+            DeviceQueue *queue = nullptr;
+            RenderCmdBuffer *cmd = nullptr;
+            SubmitResult result;
+
+            bool Execute() override
+            {
+                result = queue->SubmitDetailed(cmd, nullptr, 0, nullptr, 0);
+                return false;
+            }
+        } submitter;
+
+        if (!f.cmd->Begin())
+            Check(false, "交接屏障命令缓冲必须能开始录制");
+        else
+        {
+            const uint64_t test_domain = GetResourceDomainRegistry().Allocate(
+                ResourceDomainDesc::CpuOnly(ResourceKind::Buffer));
+            ResourceHandle<BufferObjectTag>::SlotRef slot{};
+            slot.index = 1u;
+            slot.generation = 1u;
+            const ResourceIdentity active_use = ResourceIdentity::Of(
+                ResourceHandle<BufferObjectTag>::Make(test_domain, slot));
+            ResourceLease use_lease;
+            Check(test_domain != kInvalidResourceDomain &&
+                  f.cmd->RecordResourceUse(active_use, ResourceUsage::Read, use_lease).Ok(),
+                  "交接屏障命令缓冲必须登记一个有效资源用途");
+            f.cmd->End();
+        }
+
+        submitter.queue = f.queue;
+        submitter.cmd = f.cmd;
+        SubmissionFaults::Arm(kSubmissionFaultReserveOOM, 1u);
+        Check(submitter.Start(), "交接屏障提交线程必须启动");
+
+        {
+            MutexLock guard(&barrier.lock);
+            const double deadline = GetMonotonicSec() + 10.0;
+            while (!barrier.reached && GetMonotonicSec() < deadline)
+                barrier.cond.Wait(&barrier.lock, 0.05);
+        }
+
+        Check(barrier.reached, "必须暂停在底层提交返回与事务交接之间");
+        Check(f.cmd->GetUseSet().GetActiveUseCount() == 1u,
+              "交接屏障必须覆盖一个实际活跃的 ResourceUseSet");
+        const VulkanDevAttr *attr = f.device->GetDevAttr();
+        attr->CloseSubmitAdmission();
+        Check(!attr->WaitSubmitAdmitters(0.01),
+              "交接尚未完成时关闭必须仍观察到活动提交租约");
+
+        {
+            MutexLock guard(&barrier.lock);
+            barrier.released = true;
+            barrier.cond.Broadcast();
+        }
+
+        Check(submitter.Join(10.0), "交接屏障提交线程必须结束");
+        f.queue->SetSubmitHandoffBarrierForTesting(nullptr, nullptr);
+        Check(attr->WaitSubmitAdmitters(0.5),
+              "事务交接结束后提交租约必须归还");
+        Check(f.cmd->RequestUseDiscard("submit-handoff-test").Ok() &&
+              f.cmd->ConfirmUseDiscard("submit-handoff-test").Ok(),
+              "取消事务后测试用途必须显式收敛");
+        SubmissionFaults::Clear();
+    }
+
     f.Teardown();
+
+    // ── 9. 外层 RenderTargetData::SubmitDetailed 交接屏障：队列返回后、FrameSubmission 结算前 ──
+    {
+        Fixture rtd_f;
+        if (rtd_f.Setup())
+        {
+            struct OuterBarrier
+            {
+                Mutex lock;
+                CondVar cond;
+                bool reached = false;
+                bool released = false;
+            } barrier;
+
+            struct TestRenderTargetData : RenderTargetData
+            {
+                using RenderTargetData::TxOwner;
+                using RenderTargetData::TxEnsure;
+                using RenderTargetData::TxOpen;
+                using RenderTargetData::TxMarkEnd;
+                using RenderTargetData::TxRetireAll;
+                using RenderTargetData::TxDestroy;
+            } rtd;
+            rtd.device = rtd_f.device;
+            rtd.slot_count = 1u;
+            rtd.slot_index = 0u;
+            rtd.queues = &rtd_f.queue;
+            rtd.cmd_bufs = &rtd_f.cmd;
+
+            Check(rtd.TxEnsure(), "RTD 交接测试必须分配 FrameSubmission 槽位");
+            rtd.TxOpen(0u);
+            if (FrameSubmission *tx = rtd.GetTx())
+            {
+                const uint64_t rtd_domain = GetResourceDomainRegistry().Allocate(
+                    ResourceDomainDesc::CpuOnly(ResourceKind::Buffer));
+                ResourceHandle<BufferObjectTag>::SlotRef slot{};
+                slot.index = 2u;
+                slot.generation = 1u;
+                const ResourceIdentity rtd_key = ResourceIdentity::Of(
+                    ResourceHandle<BufferObjectTag>::Make(rtd_domain, slot));
+                ResourceLease tx_lease;
+                Check(rtd_domain != kInvalidResourceDomain &&
+                      tx->AcquireResource(rtd_key, rtd.TxOwner(), ResourceUsage::Write, tx_lease).Ok(),
+                      "RTD 交接测试必须登记资源引用以激活外层事务预留");
+            }
+            Check(rtd_f.cmd->Begin() && rtd_f.cmd->End(),
+                  "RTD 交接测试命令缓冲必须能完成录制");
+            rtd.TxMarkEnd(true, "rtd-handoff");
+
+            rtd.SetSubmitHandoffBarrierForTesting(
+                [](void *user)
+                {
+                    auto *state = static_cast<OuterBarrier *>(user);
+                    MutexLock guard(&state->lock);
+                    state->reached = true;
+                    state->cond.Broadcast();
+                    while (!state->released)
+                        state->cond.Wait(&state->lock, 1.0);
+                }, &barrier);
+
+            struct RtdSubmitThread final : Thread
+            {
+                RenderTargetData *rtd = nullptr;
+                SubmitResult result;
+
+                bool Execute() override
+                {
+                    result = rtd->SubmitDetailed(nullptr, 0u, nullptr);
+                    return false;
+                }
+            } submitter;
+
+            submitter.rtd = &rtd;
+            Check(submitter.Start(), "RTD 交接屏障提交线程必须启动");
+
+            {
+                MutexLock guard(&barrier.lock);
+                const double deadline = GetMonotonicSec() + 10.0;
+                while (!barrier.reached && GetMonotonicSec() < deadline)
+                    barrier.cond.Wait(&barrier.lock, 0.05);
+            }
+
+            Check(barrier.reached, "RTD 必须停在队列返回与 FrameSubmission 结算之间");
+            const VulkanDevAttr *rtd_attr = rtd_f.device->GetDevAttr();
+            rtd_attr->CloseSubmitAdmission();
+            Check(!rtd_attr->WaitSubmitAdmitters(0.01),
+                  "队列返回后 FrameSubmission 尚未结算时，外层租约仍必须阻塞关闭");
+
+            {
+                MutexLock guard(&barrier.lock);
+                barrier.released = true;
+                barrier.cond.Broadcast();
+            }
+
+            Check(submitter.Join(10.0), "RTD 交接屏障提交线程必须结束");
+            rtd.SetSubmitHandoffBarrierForTesting(nullptr, nullptr);
+            Check(submitter.result.IsSubmitted(), "RTD 外层提交必须成功");
+            Check(rtd_attr->WaitSubmitAdmitters(0.5),
+                  "FrameSubmission 结算完成后外层租约必须归还");
+            Check(rtd.GetTx() && rtd.GetTx()->GetState() == FrameSubmissionState::Submitted,
+                  "结算完成后 FrameSubmission 状态必须推进为 Submitted");
+
+            rtd_f.device->WaitIdle();
+            rtd.TxRetireAll("rtd-handoff-done");
+            rtd.TxDestroy();
+            rtd.queues = nullptr;
+            rtd.cmd_bufs = nullptr;
+        }
+        rtd_f.Teardown();
+    }
 
     if (g_failed == 0)
     {

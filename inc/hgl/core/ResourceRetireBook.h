@@ -153,10 +153,12 @@ namespace hgl
             uint64 closing_serial = 0;
             /// 受理该请求的份额注册表实例：簿先于请求消亡时据此把责任转回台账。
             uint64 owner_id = 0;
-            /// 该记录持有台账责任容量（由份额注册表随责任转入）。
+            /// 该记录持有台账责任容量凭据（由份额注册表随责任转入）。
             /// 退休/失效时归还；簿先消亡时由 `Record` 消费。
-            bool   holds_reservation = false;
+            OrphanReservation reservation = 0;
             RetireExecuteStatus terminal = RetireExecuteStatus::Waiting;
+
+            bool HoldsReservation() const noexcept { return reservation != 0; }
         };
 
         ValueArray<Entry> records;
@@ -210,11 +212,12 @@ namespace hgl
         /// 记录被真正移除时归还它持有的台账容量预留（恰好一次）。
         void ReleaseRecordReservation(Entry &entry) noexcept
         {
-            if (!entry.holds_reservation)
+            if (entry.reservation == 0)
                 return;
 
-            entry.holds_reservation = false;
-            ResourceHolderOrphanLedger<Tag>::Instance().ReleaseReservation();
+            const OrphanReservation reservation = entry.reservation;
+            entry.reservation = 0;
+            ResourceHolderOrphanLedger<Tag>::Instance().ReleaseReservation(reservation);
         }
 
     public:
@@ -246,10 +249,17 @@ namespace hgl
             // 只有经份额注册表受理（`owner_id != 0`）的记录才是「谁欠一份归还」；
             // 直接调用 `Request()` 的使用方没有份额责任，转回台账只会制造假阳性。
             for (int i = 0; i < records.GetCount(); ++i)
+            {
                 if (records[i].owner_id != 0)
                     ResourceHolderOrphanLedger<Tag>::Instance().Record(
                         records[i].owner_id, records[i].handle, 0, 0,
-                        records[i].holds_reservation);
+                        records[i].reservation);
+                else if (records[i].reservation != 0)
+                    // owner 为零表示没有份额注册表承接：这条记录消亡即责任结束，
+                    // 但容量凭据仍必须归还，不能让台账虚占一份预留。
+                    ResourceHolderOrphanLedger<Tag>::Instance().ReleaseReservation(
+                        records[i].reservation);
+            }
         }
 
         /// 绑定依赖图；未绑定或无法取得寿命信标时不能受理退休请求。
@@ -307,12 +317,14 @@ namespace hgl
          * 成功受理后图内拒绝新依赖；管理器仍须拒绝新份额/借用。已存在的依赖者
          * 可以继续工作并归还。受理不等于身份失效，也不等于释放。
          *
-         * `holds_reservation` 表示调用方随责任一起转入一份台账容量预留；
-         * 簿在记录被真正移除时归还它，簿先析构时由 `Record` 消费。
+         * `reservation` 表示调用方随责任一起转入一份台账容量凭据；簿在记录
+         * 被真正移除时归还它，簿先析构时由 `Record` 消费。重复受理时若已有
+         * 记录持有**不同**凭据，说明同一责任出现两个承接者——按冲突处理，
+         * 不静默丢弃任何一份。
          */
         RetireAcceptStatus Request(const Handle handle, void *user = nullptr,
                                    const uint64 owner_id = 0,
-                                   const bool holds_reservation = false)
+                                   const OrphanReservation reservation = 0)
         {
             if (!handle.IsValid() || (bound_domain != 0 && handle.Domain() != bound_domain))
             {
@@ -340,11 +352,22 @@ namespace hgl
                     return RetireAcceptStatus::ContextConflict;
                 }
 
+                // 凭据冲突必须在绑定 owner 之前判定：冲突路径不得留下任何
+                // 字段修改（包括把零 owner 写成新 owner）。
+                if (reservation != 0 && existing.reservation != 0 &&
+                    existing.reservation != reservation)
+                {
+                    // 同一责任被两份不同凭据承接：调用方必须保留自己那份责任，
+                    // 而不是把它当成已交接。
+                    ++stats.context_conflicts;
+                    return RetireAcceptStatus::ContextConflict;
+                }
+
                 if (existing.owner_id == 0 && owner_id != 0)
                     existing.owner_id = owner_id;
 
-                if (holds_reservation && !existing.holds_reservation)
-                    existing.holds_reservation = true;
+                if (reservation != 0 && existing.reservation == 0)
+                    existing.reservation = reservation;
 
                 return RetireAcceptStatus::AlreadyPending;
             }
@@ -374,7 +397,7 @@ namespace hgl
             entry.handle   = handle;
             entry.user     = user;
             entry.owner_id = owner_id;
-            entry.holds_reservation = holds_reservation;
+            entry.reservation = reservation;
 
             try
             {

@@ -133,7 +133,7 @@ namespace
         void Teardown()
         {
             SubmissionFaults::Clear();
-            if (device)
+            if (device && device->AreAdmissionsOpen())
                 device->WaitIdle();
             if (obs_queue)
             {
@@ -556,16 +556,43 @@ namespace
             return false;
         };
 
+        const uint32_t contributors_before_initialize = p.device->GetCloseContributorCount();
+
         if (!Check(graphics->Initialize(), "GraphicsContext 初始化必须完成（失败即缺陷，不算环境跳过）"))
         {
             close_terminal();
             return;
         }
 
+        Check(contributors_before_initialize == 0u &&
+                  p.device->GetCloseContributorCount() == 1u,
+              "回归台架必须仅有 GraphicsContext 这一个关闭贡献者");
+        Check(p.device->AreAdmissionsOpen() && !p.device->IsQuiesceProven(),
+              "独立关闭回归必须处于设备开放提交且未静默状态");
+
         RunInflightRound(p, *graphics);
         RunDispatchRound(p, *graphics);
 
-        Check(close_terminal(), "GraphicsContext 关闭必须到达终态");
+        const size_t tracked_before_standalone_close = p.device->GetTrackedObjectCount();
+        const uint32_t contributors_before_standalone_close = p.device->GetCloseContributorCount();
+        const DeviceCloseReport standalone_close = graphics->Close();
+        Check(standalone_close.status == DeviceCloseStatus::Blocked,
+              "唯一 GraphicsContext 贡献者不得在设备仍开放提交时独立关闭");
+        Check(!graphics->IsClosed(),
+              "独立关闭被阻塞时 GraphicsContext 必须保持可重试");
+        Check(p.device->GetTrackedObjectCount() == tracked_before_standalone_close,
+              "独立关闭阻塞不得退休 GPU 对象");
+        Check(p.device->GetCloseContributorCount() == contributors_before_standalone_close,
+              "独立关闭阻塞不得注销唯一贡献者");
+
+        delete p.obs_queue;
+        p.obs_queue = nullptr;
+
+        const DeviceCloseReport device_close = p.device->Close(DeviceClosePolicy::Default());
+        Check(device_close.IsTerminalSuccess(),
+              "设备所有者关闭必须建立安全边界并完成贡献者退休");
+        Check(graphics->IsClosed(),
+              "设备所有者关闭必须收敛唯一 GraphicsContext 贡献者");
     }
 } // namespace
 

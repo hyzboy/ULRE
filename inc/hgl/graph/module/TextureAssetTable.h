@@ -168,6 +168,8 @@ namespace hgl::graph
         //   - 仍有借用未归还（`BorrowCountOf > 0`）—— 调用方归还后重试。
         bool RetireTextureAsset(TextureHandle handle, const GpuSubmissionToken &token,
                                 const char *reason = nullptr);
+        bool RetireTextureAssetOnQuiesce(TextureHandle handle, bool quiesce_proven,
+                                         const char *reason = nullptr);
 
         /**
          * 泵动退役队列：只有预言机判定 `Complete` 的载荷才被销毁。

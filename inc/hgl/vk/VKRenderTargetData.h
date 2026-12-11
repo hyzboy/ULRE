@@ -78,7 +78,16 @@ struct RenderTargetData
     uint64_t            tx_owner_id     = 0;        ///<命令所有者 id（进程内唯一，首次取号）
     uint32_t            tx_owner_gen    = 0;        ///<命令所有者代际（每次重建 +1，旧租约判 stale）
 
+    void              (*submit_handoff_barrier_for_testing_)(void *) = nullptr;
+    void *              submit_handoff_barrier_user_ = nullptr;
+
 public:
+
+    void SetSubmitHandoffBarrierForTesting(void (*fn)(void *),void *user) noexcept
+    {
+        submit_handoff_barrier_for_testing_ = fn;
+        submit_handoff_barrier_user_ = user;
+    }
 
     uint32_t GetSlotCount() const { return slot_count; }
     uint32_t GetSlotIndex() const { return slot_index; }

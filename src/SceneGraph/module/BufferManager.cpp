@@ -385,8 +385,11 @@ bool BufferManager::CloseUseAdmission(BufferHandle handle)
     ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
     ResourceUseIndex *const index = index_access.Get();
 
+    // 有接线却取不到索引 ⇒ 闭入没有发生，不能报告「已关闭」：该身份仍可能
+    // 接受新用途，退休必须保持等待（fail-closed）。只有真正从未接线的路径
+    // 才按旧语义放行。
     if (!index)
-        return true;
+        return !HasUseIndexWiring();
 
     BufferOwner *payload = nullptr;
 
@@ -496,7 +499,8 @@ BufferReleaseStatus BufferManager::LegacyRelease(BufferHandle handle, const char
 
     // 未接线的兼容路径同样不能用「设备空闲」覆盖已登记的用途证据。
     // 没有用途索引就等于没有权威：不能把「查不到」当成「没有用途」。
-    ResourceUseIndexAccess index_access = AcquireBufferUseIndex();
+    // 这是退休取证，必须使用管理侧访问：外部准入在预检门后已关闭。
+    ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
     ResourceUseIndex *const index = index_access.Get();
 
     if (!index)
@@ -681,7 +685,8 @@ BufferRetireRing::RetireResult BufferManager::RetireWithCredential(BufferHandle 
         // 本体用途证据：覆盖完整且无待处理用途才允许带着凭据退休。
         // 没有索引 / 身份不可解析 / 覆盖未完整 一律视为证据不足（fail-closed），
         // 不能把「查不到」当成「没有用途」。
-        ResourceUseIndexAccess index_access = AcquireBufferUseIndex();
+        // 兼容路径同样是退休取证：预检门关闭外部准入后只有管理侧访问可用。
+        ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
         ResourceUseIndex *const index = index_access.Get();
 
         if (!index)

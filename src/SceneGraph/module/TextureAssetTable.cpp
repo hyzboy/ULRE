@@ -130,6 +130,64 @@ namespace hgl::graph
         return true;
     }
 
+    bool TextureAssetTable::RetireTextureAssetOnQuiesce(const TextureHandle handle, const bool quiesce_proven,
+                                                        const char *reason)
+    {
+        using TextureRetireRing = ResourceRetirementRing<TextureAssetTag, TextureAsset>;
+
+        if (!quiesce_proven)
+            return false;
+
+        if (!handle.IsValid())
+            return true;
+
+        TextureAsset *asset = ResolveAsset(handle);
+
+        if (!asset)
+            return true;
+
+        if (asset->IsAsyncRequested())
+            return false;
+
+        if (slot_map.BorrowCountOf(handle) > 0)
+            return false;
+
+        const TextureRetireRing::RetireResult result =
+            texture_retire_ring_.RetireQuiesced(handle, quiesce_proven, reason);
+
+        if (result != TextureRetireRing::RetireResult::Retired &&
+            result != TextureRetireRing::RetireResult::RetiredPendingUses)
+            return false;
+
+        if (result == TextureRetireRing::RetireResult::RetiredPendingUses)
+            asset->Release();
+
+        EraseRequestOf(handle);
+
+        ValueArray<uint64_t> stale_tasks;
+
+        for (const auto &[task_id, mapped] : upload_handles)
+        {
+            if (mapped == handle)
+                stale_tasks.Add(task_id);
+        }
+
+        for (int i = 0; i < stale_tasks.GetCount(); ++i)
+            upload_handles.DeleteByKey(stale_tasks[i]);
+
+        for (int i = 0; i < handles.GetCount(); ++i)
+        {
+            if (handles[i] == handle)
+            {
+                assets.Delete(i, 1);
+                handles.Delete(i, 1);
+                break;
+            }
+        }
+
+        return true;
+    }
+
     int TextureAssetTable::PumpTextureRetirement(const SubmissionCompletionOracle *oracle)
     {
         // PumpEnqueued 而非 Pump：本表另有独立 CPU 收割者 ReleaseAll()，

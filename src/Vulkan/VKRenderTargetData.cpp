@@ -53,6 +53,23 @@ SubmitResult RenderTargetData::SubmitDetailed(const SemaphoreSubmit *extra_waits
     if(!queue||!cmd_buf)
         return(SubmitResult::NotSubmitted(qid,"missing-queue-or-cmdbuf"));
 
+    // Keep device-close submit admission across the entire outer FrameSubmission
+    // transaction (PrepareSubmit -> queue->SubmitDetailed -> Commit/Cancel/MarkUnknown).
+    const VulkanDevAttr *dev_attr = device ? device->GetDevAttr() : queue->GetDevAttr();
+    if(dev_attr && !dev_attr->BeginSubmitAdmission())
+        return(SubmitResult::NotSubmitted(qid,"device-admissions-closed"));
+
+    struct OuterSubmitAdmissionGuard
+    {
+        const VulkanDevAttr *attr = nullptr;
+
+        ~OuterSubmitAdmissionGuard()
+        {
+            if(attr)
+                attr->EndSubmitAdmission();
+        }
+    } outer_admission_guard{dev_attr};
+
     // 等待列表：调用方给的额外等待（主导入方向：主帧车道、上传完成等）
     constexpr uint32_t MAX_WAITS = 16;
     SemaphoreSubmit waits[MAX_WAITS];
@@ -107,6 +124,9 @@ SubmitResult RenderTargetData::SubmitDetailed(const SemaphoreSubmit *extra_waits
     const SubmitResult res = queue->SubmitDetailed(cmd_buf,waits,wait_count,
                                                   lane ? &signal_item : nullptr,
                                                   lane ? 1u : 0u);
+
+    if(submit_handoff_barrier_for_testing_)
+        submit_handoff_barrier_for_testing_(submit_handoff_barrier_user_);
 
     if(res.IsSubmitted())
     {

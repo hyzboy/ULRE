@@ -711,13 +711,51 @@ namespace hgl::graph
 
     bool GraphicsContext::ContributorRetireResources(AnsiString &io_reason)
     {
-        // 设备驱动的退休：这里执行完整 `Close()` 并缓存报告，
-        // 因此宿主随后再调 `Shutdown()` 是空操作。
+        if (contributor_resources_retired_)
+            return true;
+
+        // The device drives resource retirement here, but keeps this tree alive
+        // until its management-access seal has drained.
+        struct ContributorRetireScope
+        {
+            GraphicsContext *self;
+
+            ~ContributorRetireScope() { self->contributor_retire_ = false; }
+        } contributor_scope{this};
+
+        contributor_retire_ = true;
+
         const DeviceCloseReport report = Close();
+        if (report.status == DeviceCloseStatus::ResourcesRetired)
+        {
+            contributor_resources_retired_ = true;
+            return true;
+        }
+
+        io_reason = AnsiString("GraphicsContext retire incomplete: ") + report.ToString();
+        return false;
+    }
+
+    bool GraphicsContext::ContributorDestroyDependents(AnsiString &io_reason)
+    {
+        if (!contributor_resources_retired_)
+        {
+            io_reason = "GraphicsContext resources were not retired before dependent destruction";
+            return false;
+        }
+
+        DeviceCloseReport report = close_report_;
+        report.device_lost = device && device->IsDeviceLost();
+        report.resources_retired = true;
+        report.use_index_retirement_closed =
+            !device || !device->GetDevAttr() ||
+            device->GetDevAttr()->IsUseIndexRetirementSealed();
+
+        report = DestroyRetiredDependents(report,true);
         if (report.IsTerminalSuccess())
             return true;
 
-        io_reason = AnsiString("GraphicsContext retire incomplete: ") + report.ToString();
+        io_reason = report.reason;
         return false;
     }
 
@@ -986,6 +1024,21 @@ namespace hgl::graph
             }
         }
 
+        // A standalone context cannot close device-wide index admission while
+        // the device still accepts submissions. Reject before PrepareCloseGate:
+        // that gate is irreversible and shared by every context on the device.
+        if (device && device->AreAdmissionsOpen() &&
+            !device->IsDeviceLost() && !device->IsQuiesceProven())
+        {
+            DeviceCloseReport blocked;
+            blocked.status = DeviceCloseStatus::Blocked;
+            blocked.stage = DeviceCloseStage::StopAdmissions;
+            blocked.reason = "device still admits submissions: standalone context close "
+                             "cannot close the shared use-index gate";
+            close_report_ = blocked;
+            return close_report_;
+        }
+
         in_close_ = true;
 
         DeviceCloseReport report;
@@ -1081,65 +1134,53 @@ namespace hgl::graph
             if (!verdict.device_lost
                 && !device->IsQuiesceProven() && device->AreAdmissionsOpen())
             {
-                // 设备还没静默、也还没开始自己的关闭流程：由本上下文借设备的有界阶段
-                // 补证据（解析已记录 → 排空已提交 → 唯一静默点），不在上下文里私自
-                // vkDeviceWaitIdle（缺陷 N1）。设备若已在关闭中，这些阶段属于设备的
-                // 序列，本类不越权驱动，等设备的 RetireResources 回调即可（届时
-                // `IsQuiesceProven()` 已为真）。
+                // 设备仍开放提交：独立上下文**不得**替设备决定静默点。即使关闭
+                // 贡献者表里只有本上下文，也不能证明没有未登记的队列提交者；自行
+                // ResolveRecorded→DrainSubmitted→Quiesce 只能得到「某一刻没有在飞工作」
+                // 的点证据，挡不住下一刻的新提交，因此必须在退休任何资源之前
+                // fail-closed（可重试 Blocked）。
                 //
-                // 即使裁决已空泛放行（无 tracker / 无在飞阻塞）也必须走完静默点：
-                // can_retire 只说明「没有证据阻止关闭」，并不产生 IsQuiesceProven()
-                // 事实位；BufferManager::Release 等贡献者以该事实位为退休闸门，跳过
-                // 静默会让已静默的 SSBO 被拒绝退休，泄漏到 vkDestroyDevice（VUID-05137）。
-                // 录制/已录制普查已在进入本分支之前完成（与设备是否存在无关）。
-                const int64_t recording_units = hgl::graph::UseSetAuditRecording();
-                const int64_t recorded_units  = hgl::graph::UseSetAuditRecorded();
+                // 收敛路径由设备所有者负责：`AppFramework::Close`（或
+                // `VulkanDevice::Close`）先关闭设备提交准入并建立静默，再由设备的
+                // RetireResources 阶段反调 `ContributorRetireResources`；等价的可重试
+                // 路径是等设备关闭开始之后再调本方法。
+                report.status   = DeviceCloseStatus::Blocked;
+                report.blockage = verdict.blockage;
+                report.reason   = "device still admits submissions: standalone context close "
+                                  "cannot prove GPU quiesce; close the device through its host first";
 
-                if (recording_units != 0 || recorded_units != 0)
-                {
-                    report.status = DeviceCloseStatus::Blocked;
-                    report.stage  = DeviceCloseStage::StopProducers;
-                    report.reason = AnsiString("command units still recorded: recording=") +
-                                    AnsiString::numberOf(recording_units) +
-                                    AnsiString(" recorded=") +
-                                    AnsiString::numberOf(recorded_units);
+                close_report_ = report;
+                in_close_     = false;
 
-                    close_report_ = report;
-                    in_close_     = false;
-
-                    GLogWarning(u8"GraphicsContext::Close：仍有已录制命令单元，拒绝进入静默点（可重试）：%s",
-                                report.reason.c_str());
-                    return close_report_;
-                }
-
-                // 三个阶段的返回值都要检查：证据不足 / 排空超时 / 静默失败一律
-                // 直接终止本次关闭。不能只记日志再重新采样 —— 采样只看「此刻有没有
-                // 证据阻止退休」，无法表达某阶段已经失败；继续下去等于用失败前的
-                // 状态为失败后的退休放行。
-                if (!device->CloseResolveRecorded(report) ||
-                    !device->CloseDrainSubmitted(policy, report) ||
-                    !device->CloseQuiesce(report))
-                {
-                    if (report.reason.IsEmpty())
-                        report.reason = "device close stage failed before quiesce";
-                    report.status = DeviceCloseStatus::Blocked;
-
-                    close_report_ = report;
-                    in_close_     = false;
-
-                    GLogWarning(u8"GraphicsContext::Close：设备关闭阶段失败，不进入资源退休（可重试）：%s",
-                                report.reason.c_str());
-                    return close_report_;
-                }
-
-                verdict = device->SampleRetireVerdict();
+                GLogWarning(u8"GraphicsContext::Close：设备仍开放提交，拒绝进入 GPU 退休（可重试）：%s",
+                            report.reason.c_str());
+                return close_report_;
             }
 
-            retire_open = verdict.can_retire || (verdict.device_lost && policy.finalize_on_device_lost);
+            const bool device_lost = verdict.device_lost;
+            const bool quiesce_proven = device->IsQuiesceProven();
+
+            // 无阻塞证据 ≠ 已证明 GPU 静默：清理 GPU 依赖对象之前必须有真实
+            // 静默事实（或明确按设备丢失策略终结）。`can_retire` 只表达「此刻
+            // 没有已知阻塞」，不能替代完成证明。
+            retire_open = (device_lost && policy.finalize_on_device_lost) ||
+                          (!device_lost && quiesce_proven);
+
+            if (!retire_open)
+            {
+                report.blockage = verdict.blockage;
+
+                if (!device_lost && !quiesce_proven && !device->AreAdmissionsOpen())
+                    report.reason = "device close already in progress: quiesce not proven; "
+                                    "context retirement must wait for the device sequence";
+                else if (report.reason.IsEmpty())
+                    report.reason = "GPU retire not proven: device quiesce has not been established";
+            }
+
             report.status = retire_open ? verdict.status : DeviceCloseStatus::Blocked;
-            report.device_lost = verdict.device_lost;
+            report.device_lost = device_lost;
             report.blockage = verdict.blockage;
-            report.reason = verdict.reason;
+            report.reason = retire_open ? verdict.reason : report.reason;
         }
 
         if (!retire_open)
@@ -1330,6 +1371,21 @@ namespace hgl::graph
             drain_parked(credential_retire_book_.DeviceBufferRequests(),
                          &BufferManager::ReleaseDeviceBuffer,
                          &CredentialRetireBook::RemoveDeviceBufferAt, "close-parked-device-buffer");
+
+            if (tex_manager)
+            {
+                const ValueArray<TextureHandle> &tex = credential_retire_book_.TextureAssetRequests();
+                for (int i = tex.GetCount() - 1; i >= 0; --i)
+                {
+                    if (tex_manager->RetireTextureAssetOnQuiesce(tex[i], true, "close-parked-texture"))
+                    {
+                        credential_retire_book_.RemoveTextureAssetAt(i);
+                        continue;
+                    }
+
+                    GLogWarning(u8"GraphicsContext::Close：close-parked-texture 未被受理，责任保留（句柄仍活）");
+                }
+            }
         }
 
         // ── Buffer 生命周期收敛（B1/B2/B6）────────────────────────────────
@@ -1452,6 +1508,66 @@ namespace hgl::graph
             }
         }
 
+        // ── 阶段 SealUseIndex：退休完成，关闭管理侧证据访问并排空在飞访问。
+        // 必须在销毁模块（BufferManager 等）之前：否则并发/晚到的管理查询会在
+        // 模块析构过程中取得证据访问。失败 ⇒ 不销毁任何模块，保留上下文可重试。
+        //
+        // 只有在**设备整体关闭**（提交准入已关闭）时才允许封设备级退休入口：
+        // 独立关闭一个共享设备上的上下文不能剥夺其它上下文的证据访问。此类
+        // 关闭的模块销毁边界依赖本上下文已封准入、退休簿已排空；整机关闭时
+        // 再由设备阶段完成最终封门。
+        report.stage = DeviceCloseStage::SealUseIndex;
+
+        if (device && !device->AreAdmissionsOpen() && !contributor_retire_)
+        {
+            const DeviceCloseReport sealed = device->SealRetirementAccess(policy);
+
+            if (!sealed.use_index_retirement_closed)
+            {
+                report.status              = DeviceCloseStatus::Blocked;
+                report.stage               = DeviceCloseStage::SealUseIndex;
+                report.use_index_leases    = sealed.use_index_leases;
+                report.use_index_in_flight = sealed.use_index_in_flight;
+                report.reason              = sealed.reason;
+
+                close_report_ = report;
+                in_close_     = false;
+
+                GLogWarning(u8"GraphicsContext::Close：退休期管理访问未排空，未销毁任何模块（可重试）：%s",
+                            report.reason.c_str());
+                return close_report_;
+            }
+
+            report.use_index_retirement_closed = true;
+        }
+        else if (device && contributor_retire_)
+        {
+            GLogDebug(u8"GraphicsContext::Close：设备驱动退休，推迟退休访问封门到设备 SealUseIndex 阶段");
+        }
+        else if (device)
+        {
+            GLogWarning(u8"GraphicsContext::Close：设备仍在接收新工作（共享/独立上下文关闭），"
+                          u8"不封闭设备级退休访问；由整机关闭负责最终封门");
+        }
+
+        report.resources_retired = true;
+
+        if (contributor_retire_)
+        {
+            report.status = DeviceCloseStatus::ResourcesRetired;
+            report.reason = "GPU resources retired; module destruction deferred until retirement access is sealed";
+            close_report_ = report;
+            contributor_resources_retired_ = true;
+            in_close_ = false;
+            return close_report_;
+        }
+
+        return DestroyRetiredDependents(report,false);
+
+    }
+
+    DeviceCloseReport GraphicsContext::DestroyRetiredDependents(DeviceCloseReport report,bool device_driven)
+    {
         // ── 阶段 DestroyDependents：GPU 依赖资源已退休，才可以销毁模块与池。
         report.stage = DeviceCloseStage::DestroyDependents;
 
@@ -1486,7 +1602,7 @@ namespace hgl::graph
         // 以 registered 位为准（而不是 `device` 是否为空）：注销过一次就不再假装注销成功。
         if (close_contributor_registered_)
         {
-            if (device)
+            if (device && !device_driven)
                 device->UnregisterCloseContributor(this);
             close_contributor_registered_ = false;
         }

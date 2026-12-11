@@ -26,6 +26,8 @@ enum class DeviceCloseStatus:uint8_t
     Closed,                 ///< 走完全部阶段，Vk 设备已销毁。
     GatePrepared,           ///< 只完成了 CPU 访问预检门（索引准入关闭 + 访问者排空）：
                             ///< **不是**终态，设备未静默、未退休、未销毁。
+    ResourcesRetired,        ///< 贡献者资源已退休，依赖对象仍存活，等待退休访问封门。
+    RetirementSealed,       ///< 退休期管理访问已关闭并排空：**不是**终态，设备可能仍存活。
     Blocked,                ///< 存在无法判定的证据：关闭被推迟，未销毁任何东西。
     DeviceLostFinalized,    ///< 设备已丢失：跳过静默点，走终态出口释放。
     Error,                  ///< 阶段失败且非设备丢失：保持依赖树，交由调用方决策。
@@ -46,6 +48,7 @@ enum class DeviceCloseStage:uint8_t
     Quiesce,            ///< 唯一的设备级静默点（含 WSI）。此后进入不可逆区。
     RetireResources,    ///< 退休所有 GPU 依赖。
     CloseDomains,       ///< 清域：资源句柄域走准入关闭（TryClose），不是违约兜底。
+    SealUseIndex,       ///< 退休期结束：关闭管理侧证据访问并排空在飞访问。
     DrainUseIndex,      ///< 关闭用途索引入口并排空访问租约/在飞查询（唯一可重试的索引阻塞点）。
     DestroyDependents,  ///< 被拥有对象显式销毁。
     DestroyDevice,      ///< tracker 终态 + vkDestroyDevice。
@@ -195,6 +198,9 @@ struct DeviceCloseReport
     /// 用途索引的准入已关闭且访问者已排空（预检门完成）。
     bool        use_index_gate_drained = false;
 
+    /// 退休期管理侧访问也已关闭并排空（此后不得再销毁依赖树以外的东西）。
+    bool        use_index_retirement_closed = false;
+
     /// 真实设备级静默点已越过（与 `use_index_gate_drained` 是彼此独立的事实）。
     bool        quiesce_proven          = false;
 
@@ -229,6 +235,9 @@ public:
     /// 推进退休：在 policy.drain_timeout_ns 预算内努力让已提交工作可判定。
     virtual bool DrainSubmitted     (const DeviceClosePolicy &policy,DeviceCloseReport &io)=0;
 
+    /// 仅等待已取得的 CPU 提交窗口退出；设备丢失时也必须完成，且不得等待 GPU。
+    virtual bool DrainSubmitAdmissions(const DeviceClosePolicy &,DeviceCloseReport &) { return true; }
+
     /// 唯一设备级静默点（进入即不可中断）。
     virtual bool Quiesce            (DeviceCloseReport &io)=0;
 
@@ -236,6 +245,13 @@ public:
 
     /// 清域阶段：资源句柄域必须已走准入关闭。只读普查 + 纯函数判定，不做 Vk 调用。
     virtual bool CloseDomains       (DeviceCloseReport &io)=0;
+
+    /**
+     * 退休期结束：关闭管理侧证据访问并排空在飞访问。
+     *
+     * 必须成功之后才能销毁依赖树；失败返回可重试 Blocked（尚未销毁任何东西）。
+     */
+    virtual bool SealUseIndex        (const DeviceClosePolicy &policy,DeviceCloseReport &io)=0;
 
     /**
      * 关闭用途索引访问准入并等待既有租约/在飞查询归零。
@@ -282,6 +298,9 @@ public:
      * 不得重复静默/排空：设备可能已被上层拆到只剩关闭需要的那部分上下文。
      */
     virtual bool GateAlreadyDrained () const { return false; }
+
+    /// 静默证明是否**仍然**有效（期间没有新提交）。默认 true 供纯状态机测试。
+    virtual bool QuiesceStillProven  () const { return true; }
 
     /// 只读采样 tracker 残留证据（含 ShutdownBlockage）。
     virtual void SampleResidual     (DeviceCloseReport &io) const=0;
@@ -340,6 +359,16 @@ public:
     {
         out = ResourceCloseBlockage();
         (void)reason;
+        return true;
+    }
+
+    /// True when module destruction must wait for device-wide retirement sealing.
+    virtual bool RequiresPostSealDestruction() const { return false; }
+
+    /// 在设备级退休访问封门并排空后销毁本贡献者的模块/依赖对象。
+    virtual bool ContributorDestroyDependents(AnsiString &reason)
+    {
+        reason.Clear();
         return true;
     }
 };

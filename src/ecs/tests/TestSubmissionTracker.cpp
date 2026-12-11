@@ -1842,6 +1842,8 @@ public:
     bool fail_retire_resources   = false;
     bool fail_close_domains      = false;   ///< R3-E：清域阶段拒绝
     bool fail_drain_use_index    = false;   ///< 索引仍有访问租约（应报告可重试 Blocked）
+    bool fail_drain_submit_admissions = false; ///< CPU 提交窗口仍在飞
+    bool fail_seal_use_index     = false;   ///< 退休期管理访问仍未排空
     bool fail_destroy_dependents = false;
     bool fail_destroy_device     = false;
     bool silent_fail             = false;   ///< 失败时不填 reason（测状态机补默认值）
@@ -1858,6 +1860,7 @@ public:
     // 观测点
     uint32_t stop_admissions=0u, stop_producers=0u, resolve_recorded=0u;
     uint32_t drain=0u, quiesce=0u, retire=0u, close_domains=0u, drain_use_index=0u;
+    uint32_t drain_submit_admissions=0u;
     uint32_t destroy_dependents=0u, destroy_device=0u, sample_residual=0u;
     bool     drain_ok_happened=false;
     AnsiString order;
@@ -1909,6 +1912,17 @@ public:
         return false;
     }
 
+    bool DrainSubmitAdmissions(const DeviceClosePolicy &,DeviceCloseReport &io) override
+    {
+        ++drain_submit_admissions;
+        if(fail_drain_submit_admissions)
+        {
+            io.reason = "fake CPU submitter still in flight";
+            return false;
+        }
+        return true;
+    }
+
     bool Quiesce(DeviceCloseReport &io) override
     {
         ++quiesce; Mark("Q");
@@ -1949,6 +1963,18 @@ public:
 
         io.device_lost = verdict.device_lost;
         if(!silent_fail) io.reason = verdict.reason;
+        return false;
+    }
+
+    bool SealUseIndex(const DeviceClosePolicy &,DeviceCloseReport &io) override
+    {
+        Mark("K");
+
+        if(!fail_seal_use_index)
+            return true;
+
+        io.use_index_leases = 1u;
+        if(!silent_fail) io.reason = "fake retirement seal refusal";
         return false;
     }
 
@@ -2024,7 +2050,7 @@ static int ScenarioCloseHappyPath()
         return 395;
     if(!Check(report.attempts==1u,"首次退休尝试即成功"))
         return 396;
-    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>I>T>C>N>X>"),"阶段次序必须严格等于权威次序"))
+    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>I>T>C>K>N>X>"),"阶段次序必须严格等于权威次序"))
         return 397;
     if(!Check(hooks.quiesce==1u && hooks.retire==1u && hooks.destroy_dependents==1u
               && hooks.destroy_device==1u,"每阶段恰好执行一次，不得重复"))
@@ -2101,7 +2127,7 @@ static int ScenarioCloseBlockedAndRetry()
             return 414;
         if(!Check(report.attempts==2u && hooks.drain==2u,"成功时的尝试数应为 2"))
             return 415;
-        if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>D>S>Q>I>T>C>N>X>"),"重试后次序仍严格"))
+        if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>D>S>Q>I>T>C>K>N>X>"),"重试后次序仍严格"))
             return 416;
     }
 
@@ -2154,7 +2180,8 @@ static int ScenarioCloseDeviceLostFinalize()
         if(!Check(hooks.drain_use_index==1u,
                   "终态出口必须先排空 CPU 侧用途索引，再拆依赖"))
             return 424;
-        if(!Check(hooks.order==AnsiString("A>P>R>S>I>N>X>"),"丢失出口次序固定"))
+        if(!Check(hooks.order==AnsiString("A>P>R>S>A>I>T>K>N>X>"),
+                  "丢失出口必须排空 CPU 提交者、退休资源、封门后再销毁"))
             return 425;
     }
 
@@ -2192,6 +2219,31 @@ static int ScenarioCloseDeviceLostFinalize()
         if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::DeviceLostFinalized,
                   "过闸后发现丢失也要改走终态出口"))
             return 430;
+    }
+
+    /* 21d：设备丢失仍必须排空 CPU 提交窗口；超时保留后可重试。 */
+    {
+        FakeCloseHooks hooks;
+        hooks.device_lost = true;
+        hooks.fail_drain_submit_admissions = true;
+
+        DeviceCloseReport report;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Blocked,
+                  "丢失设备仍有 CPU 提交者时必须 Blocked"))
+            return 431;
+        if(!Check(hooks.drain_submit_admissions==1u && hooks.drain_use_index==0u
+                  && hooks.destroy_dependents==0u && hooks.destroy_device==0u,
+                  "CPU 提交窗口未排空时不得推进索引或销毁"))
+            return 432;
+
+        hooks.fail_drain_submit_admissions = false;
+        if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::DeviceLostFinalized,
+                  "CPU 提交者退出后重试必须完成丢失终态"))
+            return 433;
+        if(!Check(hooks.drain_submit_admissions==2u && hooks.destroy_dependents==1u
+                  && hooks.destroy_device==1u,
+                  "重试重新排空 CPU 提交窗口后才能销毁"))
+            return 434;
     }
 
     /* 21d：设备丢失但 CPU 索引用户未退出 -> Blocked，保留上下文，不得先拆依赖 */
@@ -3684,7 +3736,7 @@ static int ScenarioCloseDomainStageOrder()
     if(!Check(RunDeviceCloseStateMachine(hooks,policy,report)==DeviceCloseStatus::Closed,
               "干净场景必须关闭成功"))
         return 600;
-    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>I>T>C>N>X>"),"清域与索引排空必须插在回收与销毁依赖之间"))
+    if(!Check(hooks.order==AnsiString("A>P>R>S>D>S>Q>I>T>C>K>N>X>"),"清域与索引排空必须插在回收与销毁依赖之间"))
         return 601;
     if(!Check(hooks.close_domains==1u,"清域一次调用一次"))
         return 601;

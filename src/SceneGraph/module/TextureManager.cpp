@@ -860,6 +860,12 @@ bool TextureManager::RetireTextureAsset(const TextureHandle handle, const GpuSub
     return texture_asset_table.RetireTextureAsset(handle, token, reason);
 }
 
+bool TextureManager::RetireTextureAssetOnQuiesce(const TextureHandle handle, const bool quiesce_proven,
+                                                 const char *reason)
+{
+    return texture_asset_table.RetireTextureAssetOnQuiesce(handle, quiesce_proven, reason);
+}
+
 int TextureManager::PumpTextureRetirement(const SubmissionCompletionOracle *oracle)
 {
     return texture_asset_table.PumpTextureRetirement(oracle);

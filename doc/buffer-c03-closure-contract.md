@@ -88,7 +88,8 @@
    设备层明确不代持有者确认丢弃，`vkDeviceWaitIdle` 也不能证明以后不再提交。
 3. `CloseResolveRecorded` → `CloseDrainSubmitted` → `CloseQuiesce`：逐个检查返回值，
    任一失败即**不得**由后续采样推翻，直接 `Blocked` 并保留协调器。当前实现只记
-   日志的行为见 8.2。
+   日志的行为见 8.2。这三个阶段**只能**由「设备唯一关闭贡献者」的上下文自行驱动；
+   设备仍被其它上下文共享时独立关闭直接 `Blocked`（§15.1）。
 4. 凭据簿逐条经 **`ReleaseIBO/ReleaseVAB/ReleaseDeviceBuffer`** 交接（统一准入），
    `Released` 或 `Accepted` 才摘条；`Failed` 保留并告警。禁止用 `Clear()` 冒充交接。
    `RejectedStale` 只有在**确认该身份已由别处完成失效**时才算责任结束；错类型、
@@ -245,10 +246,15 @@
     同一份义务，不得放大成两条。
   - `DrainFor()` 事务化：先复制并写给出参，失败时台账一字未改；删除只用原地
     移位，不再分配。
-  - **预留所有权（第六轮修订）**：预留按份额槽位唯一归属。非最后份额归还即
-    归还自己的预留；最后份额的预留随责任**转移**给退休簿
-    （`Entry::holds_reservation`），簿真正移除记录时归还，簿先析构时由
-    `Record` 消费。受理本身不释放预留。发行前无法预留 ⇒ 拒绝发行。
+  - **预留所有权（第七轮修订）**：预留按**凭据**（`OrphanReservation`）唯一归属。
+    发行取得凭据，只有对应责任能消费或归还；未知/重复凭据不会扣减其他 owner
+    或身份的名额。非最后份额归还即归还自己的凭据；最后份额的凭据随责任
+    **转移**给退休簿（`Entry::reservation`），簿真正移除记录时归还，簿先析构
+    时由 `Record` 消费。受理本身不释放预留。发行前无法预留 ⇒ 拒绝发行。
+    身份被 `Forget` 作废时，每个被作废槽位立刻归还自己的凭据。
+    镜像交接容量按**全部槽位数**预留，多个身份同时待交接不共用一格。
+    无凭据（零/未知）记录不得占用仍保留给其它责任的预留容量：否则凭据责任
+    会溢出而丢失身份明细。`Drain()` 是进程收尾入口，同时清空预留。
   - **owner 事务化（第六轮修订）**：`ResourceRetireBook::Request` 先校验
     `user`/owner 再绑定；冲突返回 `RetireAcceptStatus::ContextConflict` 且不改
     任何字段、不转移预留。
@@ -682,8 +688,15 @@ RetireDetailed / RetireQuiesced
   只推进到 `DrainUseIndex` 完成为止，返回**非终态** `DeviceCloseStatus::GatePrepared`。
   宿主在退休资源/拆依赖树之前先调用它，因此高层关闭也具备「排空失败即零销毁」。
   `use_index_gate_drained` 与 `quiesce_proven` 是**彼此独立**的事实：预检完成
-  只跳过 `DrainUseIndex`，完整关闭**始终**执行 `Quiesce`（或复用同一设备上仍
-  有效的静默证明）。
+  只跳过 `DrainUseIndex`，完整关闭**始终**执行 `Quiesce`（同一提交纪元内已证明
+  时复用）。静默证明带提交纪元：静默后的任何新提交都会作废旧证明。
+- **退休期封门**：`DeviceCloseStage::SealUseIndex` 位于 `CloseDomains` 之后、
+  `DestroyDependents` 之前。`VulkanDevice::SealRetirementAccess()` 永久关闭
+  `AcquireForRetirement()` 并排空在飞访问；失败返回可重试 `Blocked` 且零销毁。
+  封门一旦开始不会重新开放管理准入。设备丢失出口同样先封门再拆依赖。
+  宿主（`AppFramework`）在退休上下文之前推进
+  `StopAdmissions → ResolveRecorded → DrainSubmitted → Quiesce`，避免上下文与
+  设备互相等待，并保证生产路径在关闭提交准入后退休。
 - **索引寿命与准入分离**：内部持有者（命令单元的使用集合）用
   `PinUseIndex()` / `ResourceUseIndexPin` 只延长索引寿命、**不**计入关闭等待；
   每次 `Begin` 另取短期准入租约（`AcquireUseIndex()`）覆盖「读门 → 驱动
@@ -885,8 +898,22 @@ Windows 并行构建曾出现 `ULRE.Vulkan.lib` 损坏；改用 `/m:1` 只是规
 - **第五轮修订**：次序改为 `DrainUseIndex → RetireResources → CloseDomains →
   DestroyDependents → DestroyDevice`；`DrainUseIndex` 失败仍是 post-quiesce
   唯一可重试 `Blocked`，且现在是**零副作用**（没有资源被退休、没有域被清）。
+- **第七轮修订**：`CloseDomains` 与 `DestroyDependents` 之间插入
+  `SealUseIndex`（退休期管理访问封门），失败同为可重试 `Blocked` 且零销毁；
+  设备丢失出口在拆依赖前也执行该阶段。
+- **第八轮修订**：封门失败后重试必须继续排空，不能因「门已关闭」直接成功；
+  `use_index_retirement_closed` 只在门关闭**且**索引静默时为真。提交准入改为
+  窗口租约：`CloseStopAdmissions` 封门，`CloseDrainSubmitted` 等待已获准的
+  提交窗口退出后才判定 tracker；`DeviceQueue::SubmitDetailed` 从预留到提交
+  绑定全程持有该租约。
+- `GraphicsContext::Close` 仅在设备提交准入已关闭（设备整体关闭）时封设备级
+  退休访问；独立关闭共享设备上的上下文不封闭其它上下文的证据入口。共享设备上
+  的独立关闭本身也改为 fail-closed `Blocked`，见 §15.1。
+  由 `ContributorRetireResources` 驱动的退休同样不提前封门：最终封门由设备
+  状态机的 `SealUseIndex` 阶段在所有贡献者退休之后执行。
 - `VulkanDevice::PrepareCloseGate()`（`prepare_gate_only`）让宿主在退休资源与
-  拆依赖树之前先完成同一道 CPU 排空门；完整 `Close()` 随后跳过重复静默/排空。
+  拆依赖树之前先完成同一道 CPU 排空门；完整 `Close()` 不会跳过静默，只复用同一
+  提交纪元内仍有效的静默证明。
 - 报告新增 `resources_retired` / `domains_closed` / `dependents_destroyed` /
   `use_index_gate_drained`，`VulkanDevice::Close` 跨重试保留这些事实。
 - 真实 `CloseRetireResources` 在成功退休后摘除贡献者，重试不会再次退休；
@@ -894,14 +921,18 @@ Windows 并行构建曾出现 `ULRE.Vulkan.lib` 损坏；改用 `/m:1` 只是规
 
 ### 14.3 设备丢失终态出口
 
-- `FinalizeDeviceLost` 先执行 `DrainUseIndex`：
-  - 排空成功 ⇒ `DestroyDependents` → `DestroyDeviceOnLost`（允许强制关闭
-    tracker，`vkDestroyDevice` 对丢失设备合法）→ `DeviceLostFinalized`。
-  - 排空失败 ⇒ 返回 `Blocked`、`device_lost=true`、原因写明 context retained；
-    **不得**先拆依赖再发现索引不可销毁。
-  - 依赖拆除失败 ⇒ 返回 `DeviceLostLeaked`，整组上下文保留，**不调用**
-    `DestroyDeviceOnLost`；该状态不是终态成功（`IsTerminalSuccess()==false`）。
-- 仍无真实设备丢失用例；CPU 侧只由伪造钩子覆盖。硬件行为明确未验证。
+- `FinalizeDeviceLost` 先关闭提交准入并排空已取得的 CPU 提交窗口，再执行
+  `DrainUseIndex`；设备丢失免除 GPU 完成证明，不免除 CPU 线程排空。
+  任一 CPU 屏障超时均返回 `Blocked` 并保留上下文。
+- CPU 访问排空后才退休资源；退休不完整返回 `DeviceLostLeaked`，保留贡献者、
+  依赖和设备。退休成功后封闭退休管理访问，封门失败仍为 `Blocked`。
+- 退休访问排空成功 ⇒ `DestroyDependents` → `DestroyDeviceOnLost`（允许强制关闭
+  tracker，`vkDestroyDevice` 对丢失设备合法）→ `DeviceLostFinalized`。
+  依赖拆除失败返回 `DeviceLostLeaked`，整组上下文保留，**不调用**
+  `DestroyDeviceOnLost`；该状态不是终态成功（`IsTerminalSuccess()==false`）。
+- `TestSubmissionTracker` 覆盖 CPU 提交窗口次序和阻塞；`TestAppFrameworkClose`
+  覆盖静默阶段设备丢失注入、保留未收敛模块及重试。仍无真实硬件设备丢失夹具；
+  驱动真实 `VK_ERROR_DEVICE_LOST` 行为明确未验证。
 
 ### 14.4 份额责任的长寿命承接
 
@@ -926,3 +957,59 @@ Windows 并行构建曾出现 `ULRE.Vulkan.lib` 损坏；改用 `/m:1` 只是规
 - 用例：H14（真实析构 + 显式泵动）、H15（多注册表不串账）、H16（已交接
   不记为遗弃）、H17（非拥有者封口仍转交）、H18（溢出按 owner 归因 +
   未知残留）、H19（退休簿先消亡转回台账）、H20（封口后晚到责任由收尾消费）。
+
+## 15. 共享设备上的独立关闭、外层提交租约与排空预算（2026-12-11）
+
+本节记录共享设备关闭与提交边界的收口；贡献者退休与依赖销毁亦已拆分至 `SealUseIndex` 前后。
+
+### 15.1 共享设备上的独立上下文关闭必须 fail-closed
+
+此前 `ECSContext::Close` / `GraphicsContext::Close` 在「设备准入仍开放」时会
+自行驱动 `ResolveRecorded → DrainSubmitted → Quiesce` 然后退休 GPU 对象。该证据
+只是**点**证据：静默点之后仍有别的上下文（其它世界/图形上下文）可以提交，而它们
+借用的正是本上下文即将释放的对象。
+
+现规则（不以已登记贡献者数量推断提交者全集）：
+
+- 设备仍接收提交（`AreAdmissionsOpen()==true`）且静默未证明 ⇒ 无论贡献者表中有
+  一个还是多个上下文，在退休任何资源之前返回可重试 `Blocked`，原因说明
+  「standalone context close cannot prove GPU quiesce」。
+  该路径**零销毁**：不退休资源、不解除宿主借用、不注销贡献者。
+- 收敛路径只有两条：由设备所有者关闭提交准入并建立静默（`AppFramework::Close`
+  或 `VulkanDevice::Close`），设备在 `RetireResources` 阶段反调
+  `ContributorRetireResources`；或等设备关闭开始之后重试本方法。
+- 单个已登记贡献者不代表设备提交者全集；独立上下文不自行补齐设备证据。设备所有者
+  关闭准入并建立静默后，贡献者回调再执行资源退休。
+- 设备丢失仍走既有 `finalize_on_device_lost` 策略；无设备的纯 CPU 路径不变。
+
+行为变化：多世界/多上下文共享设备时，**独立关闭某个世界或图形上下文不再成功**，
+会得到 `Blocked` 直到宿主开始关闭设备。这一变化是被显式接受的。
+
+### 15.2 `CloseDrainSubmitted` 的单一总预算
+
+`DeviceClosePolicy::drain_timeout_ns` 此前被用了两次：先给
+`WaitSubmitAdmitters` 一份完整预算，再给 tracker 轮询重新起算一份，最坏耗时翻倍
+且与文档（「单次推进的预算」）不符。
+
+现实现：入口用 `GetMonotonicUs()` 取一次 deadline，准入窗口等待与 tracker 轮询、
+sleep 全部使用**剩余**预算；剩余为 0 时只做一次非阻塞检查。时钟来自平台单调
+时钟，系统时间回拨不会延长或缩短等待。失败原因新增 `budget=` 与 `admission_wait=`
+以便区分「准入窗口没退出」与「tracker 无法证明完成」。
+
+用例：`TestBufferC03Evidence` G11（准入窗口先占 75% 预算后放行、tracker 仍无法
+证明完成 ⇒ 总耗时被压在 1 份预算内，实测 212ms / 预算 200ms）。
+
+### 15.3 外层帧提交事务租约与空录制命令单元收口
+
+- **外层 `FrameSubmission` 租约**：`RenderTargetData::SubmitDetailed` 与
+  `SwapchainRenderTarget::Submit` 在 `PrepareSubmit` 之前取得设备
+  `BeginSubmitAdmission()` 租约，覆盖整个 `queue->SubmitDetailed` 调用及队列返回后
+  的 `CommitSubmitted` / `CancelReservation` / `MarkSubmitUnknown` 结算，避免并发关闭
+  在 `CloseDrainSubmitted` 提前放行。
+- **空录制命令单元收口**：`DeviceQueue::SubmitDetailed` 对未登记资源用途
+  （`GetActiveUseCount()==0`）且未进入关闭协议的 `Recorded` 命令单元不加入
+  `UseSetSubmitGroup`（避免阻塞连续重录或故障重试后永久冻结），但在成功提交后立即
+  收口复位，避免 `UseSetAuditRecorded` 计数永久滞留导致 `CloseResolveRecorded` 阻塞。
+- **静默后纹理退休请求簿排空**：`GraphicsContext::Close` 在设备静默已证明后，除
+  Buffer 类请求外，同步通过 `TextureManager::RetireTextureAssetOnQuiesce` 排空
+  `credential_retire_book_` 中的 `TextureAssetRequests()`。

@@ -27,6 +27,7 @@ namespace{
         {"present-out-of-date", kSubmissionFaultPresentOutOfDate},
         {"present-fail",        kSubmissionFaultPresentFail},
         {"reset-fail",          kSubmissionFaultResetFail},
+        {"quiesce-device-lost", kSubmissionFaultQuiesceDeviceLost},
         {"none",                0u},
     };
 

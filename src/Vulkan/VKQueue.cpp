@@ -359,6 +359,34 @@ SubmitResult DeviceQueue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const ui
         return SubmitResult::NotSubmitted(instance_id,"invalid-arguments");
     }
 
+    // 设备关闭已关闭新提交准入：必须在预留 fence 槽之前拒绝。仅靠 tracker
+    // 关闭不够——tracker 到 DestroyDevice 才终结，晚于静默点与资源退休。
+    //
+    // 准入必须是一个**窗口租约**而不是一次布尔检查：关闭线程会先封门，再在
+    // 可重试的 DrainSubmitted 阶段等待本窗口退出。否则「检查通过 → 关闭完成 →
+    // 旧提交进入驱动」会让静默证明与退休建立在未包含该提交的证据上。
+    if(dev_attr && !dev_attr->BeginSubmitAdmission())
+    {
+        if(!closure_submit_reported)
+        {
+            closure_submit_reported=true;
+            LogError("[QUEUE] Submit blocked: device admissions closed queue=%p submit=%llu",
+                     (void*)queue,static_cast<unsigned long long>(GetSubmitCount()+1));
+        }
+        return SubmitResult::NotSubmitted(instance_id,"device-admissions-closed");
+    }
+
+    struct SubmitAdmissionGuard
+    {
+        const VulkanDevAttr *attr = nullptr;
+
+        ~SubmitAdmissionGuard()
+        {
+            if(attr)
+                attr->EndSubmitAdmission();
+        }
+    } submit_admission_guard{dev_attr};
+
     // R1-1 三段式（预留 → 驱动提交 → 绑定/中止）：预留失败必须在触碰驱动之前返回，
     // 因此不产生 token、不占用 fence 槽、不推进任何计数（冻结/环满时 fail closed）。
     if(!ring_registered || tracker==nullptr)
@@ -682,6 +710,23 @@ SubmitResult DeviceQueue::SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,const 
     if(!cmd_bufs||cb_count==0)
         return SubmitResult::NotSubmitted(instance_id,"null-command-buffer-object");
 
+    // Keep device-close admission for the complete UseSet transaction, not only
+    // the nested raw Vk submit. A close racing after driver return must wait until
+    // Commit/Cancel/MarkUnknown has settled every command unit.
+    if(dev_attr && !dev_attr->BeginSubmitAdmission())
+        return SubmitResult::NotSubmitted(instance_id,"device-admissions-closed");
+
+    struct SubmitTransactionGuard
+    {
+        const VulkanDevAttr *attr = nullptr;
+
+        ~SubmitTransactionGuard()
+        {
+            if(attr)
+                attr->EndSubmitAdmission();
+        }
+    } submit_transaction_guard{dev_attr};
+
     // ── 驱动前：收口录制 ────────────────────────────────────────────────
     for(uint32_t i=0;i<cb_count;i++)
     {
@@ -699,15 +744,26 @@ SubmitResult DeviceQueue::SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,const 
     // ── 驱动前：共享证据预留（全有或全无）────────────────────────────────
     //
     // 只有「确实登记了用途」或「已进入关闭协议」的命令单元才参与门禁；
-    // 尚未接入用途登记的生产路径保持原样（零行为变化）。
+    // 尚未接入用途登记的空录制命令单元不进 UseSetSubmitGroup（避免阻塞连续 Begin
+    // 或在故障注入时永久冻结复用命令缓冲），但若已进入 Recorded 态则记录下来，
+    // 提交成功后即刻收口，防止 UseSetAuditRecorded 永久滞留。
     ResourceUseSet *active_sets[kResourceUseSetMaxGroup];
     uint32_t active_count=0;
+    VulkanCmdBuffer *empty_recorded[kResourceUseSetMaxGroup];
+    uint32_t empty_recorded_count=0;
 
     for(uint32_t i=0;i<cb_count;i++)
     {
         ResourceUseSet &us=cmd_bufs[i]->GetUseSet();
         if(us.GetActiveUseCount()==0u && !us.IsClosing())
+        {
+            if(us.GetState()==ResourceUseSetState::Recorded &&
+               empty_recorded_count<kResourceUseSetMaxGroup)
+            {
+                empty_recorded[empty_recorded_count++]=cmd_bufs[i];
+            }
             continue;
+        }
 
         if(active_count>=kResourceUseSetMaxGroup)
         {
@@ -744,6 +800,9 @@ SubmitResult DeviceQueue::SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,const 
 
     const SubmitResult result=SubmitDetailed(vk_cmds,cb_count,waits,wait_count,signals,signal_count);
 
+    if(submit_handoff_barrier_for_testing_)
+        submit_handoff_barrier_for_testing_(submit_handoff_barrier_user_);
+
     // ── 驱动后：零分配交接，按真实结果三态分派 ───────────────────────────
     if(active_count>0)
     {
@@ -753,6 +812,19 @@ SubmitResult DeviceQueue::SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,const 
             group.Cancel(result.reason);
         else
             group.MarkUnknown(result.reason);
+    }
+
+    if(result.IsSubmitted())
+    {
+        for(uint32_t i=0;i<empty_recorded_count;i++)
+        {
+            ResourceUseSet &us=empty_recorded[i]->GetUseSet();
+            if(us.GetState()==ResourceUseSetState::Recorded &&
+               us.RequestDiscard("empty-submit").Ok())
+            {
+                (void)us.ConfirmDiscard(empty_recorded[i]->GetUseOwner(),"empty-submit");
+            }
+        }
     }
 
     return result;

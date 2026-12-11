@@ -184,11 +184,15 @@ namespace
     {
         bool drain_fail = false;
         bool retire_fail = false;
+        bool seal_fail = false;
+        bool quiesce_stale = false;
         bool drain_done = false;
         bool gate_done_state = false;
+        bool seal_done = false;
         bool dependents_destroyed = false;
         bool device_destroyed = false;
         int  drain_calls = 0;
+        int  seal_calls = 0;
         int  dependents_calls = 0;
         int  retire_calls = 0;
         int  quiesce_calls = 0;
@@ -199,6 +203,7 @@ namespace
         bool DrainSubmitted     (const DeviceClosePolicy &,DeviceCloseReport &) override { return true; }
         bool Quiesce            (DeviceCloseReport &) override { ++quiesce_calls; return true; }
         bool GateAlreadyDrained () const override { return gate_done_state; }
+        bool QuiesceStillProven  () const override { return !quiesce_stale; }
         bool RetireResources    (DeviceCloseReport &io) override
         {
             ++retire_calls;
@@ -210,6 +215,21 @@ namespace
             return false;
         }
         bool CloseDomains       (DeviceCloseReport &) override { return true; }
+
+        bool SealUseIndex       (const DeviceClosePolicy &,DeviceCloseReport &io) override
+        {
+            ++seal_calls;
+
+            if(seal_fail)
+            {
+                io.use_index_leases = 2u;
+                io.reason = "retirement access not drained: leases=2 in_flight=0";
+                return false;
+            }
+
+            seal_done = true;
+            return true;
+        }
 
         bool DrainUseIndex      (const DeviceClosePolicy &,DeviceCloseReport &io) override
         {
@@ -228,7 +248,8 @@ namespace
 
         bool DestroyDependents  (DeviceCloseReport &) override
         {
-            // 依赖销毁必须晚于索引排空：未排空就拆依赖正是本用例要钉住的缺陷。
+            // 依赖销毁必须晚于索引排空与退休期封门：未排空就拆依赖正是本用例
+            // 要钉住的缺陷。
             ++dependents_calls;
             dependents_destroyed = true;
             return true;
@@ -395,6 +416,66 @@ namespace
               "G1-f Error 不得继续销毁依赖或设备");
     }
 
+    // ── G1-k：静默被新提交作废 ⇒ 退休前必须 Blocked（旧证明不可用）──────────
+    void TestStaleQuiesceBlocksRetirement()
+    {
+        FakeCloseHooks hooks;
+        DeviceClosePolicy policy;
+        DeviceCloseReport report;
+
+        hooks.quiesce_stale = true;
+
+        const DeviceCloseStatus status = RunDeviceCloseStateMachine(hooks,policy,report);
+
+        Check(status == DeviceCloseStatus::Blocked,
+              "G1-k 静默证明失效必须 Blocked");
+        Check(report.stage == DeviceCloseStage::RetireResources,
+              "G1-k 必须在退休阶段之前拦截");
+        Check(!report.quiesce_proven,
+              "G1-k 失效的静默不得继续报告为已证明");
+        Check(hooks.retire_calls == 0,
+              "G1-k 证明失效时 RetireResources 一次都不得被调用");
+        Check(!hooks.dependents_destroyed && !hooks.device_destroyed,
+              "G1-k 不得销毁依赖或设备");
+
+        hooks.quiesce_stale = false;
+
+        Check(RunDeviceCloseStateMachine(hooks,policy,report) == DeviceCloseStatus::Closed,
+              "G1-k 重新静默后重试必须成功");
+        Check(hooks.retire_calls == 1, "G1-k 重试后资源只能退休一次");
+    }
+
+    // ── G1-j：退休期封门必须先于拆依赖；封门失败可重试且零销毁 ──────────────
+    void TestSealBeforeDependents()
+    {
+        FakeCloseHooks hooks;
+        DeviceClosePolicy policy;
+        DeviceCloseReport report;
+
+        hooks.seal_fail = true;
+
+        Check(RunDeviceCloseStateMachine(hooks,policy,report) == DeviceCloseStatus::Blocked,
+              "G1-j 退休期封门失败必须 Blocked（可重试）");
+        Check(report.stage == DeviceCloseStage::SealUseIndex,
+              "G1-j 阻塞阶段必须是 SealUseIndex");
+        Check(report.use_index_leases == 2u,
+              "G1-j 必须带出未排空的管理访问数");
+        Check(!hooks.dependents_destroyed && !hooks.device_destroyed,
+              "G1-j 封门失败不得销毁依赖或设备");
+        Check(hooks.dependents_calls == 0,
+              "G1-j 封门前 DestroyDependents 一次都不得被调用");
+        Check(report.resources_retired && report.domains_closed,
+              "G1-j 封门前退休/清域已经完成（重试不得重复）");
+
+        hooks.seal_fail = false;
+
+        Check(RunDeviceCloseStateMachine(hooks,policy,report) == DeviceCloseStatus::Closed,
+              "G1-j 访问者退出后重试必须成功");
+        Check(hooks.seal_done && hooks.dependents_destroyed && hooks.device_destroyed,
+              "G1-j 封门/拆依赖/拆设备必须依次完成");
+        Check(hooks.dependents_calls == 1, "G1-j 依赖只能销毁一次");
+    }
+
     // ── G1-c：所有者确认丢弃后必须可以关闭，且恰好一次 ────────────────────
     void TestDiscardThenCloseSucceeds()
     {
@@ -434,6 +515,8 @@ int main()
     TestDiscardThenCloseSucceeds();
     TestPendingCredentialBookBlocksClose();
     TestUseIndexDrainBlocksBeforeDependents();
+    TestSealBeforeDependents();
+    TestStaleQuiesceBlocksRetirement();
     TestDrainBlockedBeforeRetirementHasNoSideEffects();
     TestPrepareGateOnlyDrainsUseIndex();
     TestFullCloseStillQuiescesAfterPreparedGate();

@@ -74,6 +74,10 @@ protected:
     uint64_t device_generation;
     bool device_lost;
     bool device_lost_submit_reported;
+    /// 关闭期提交拒绝只记一次，避免每帧刷屏。
+    bool closure_submit_reported = false;
+    void (*submit_handoff_barrier_for_testing_)(void *) = nullptr;
+    void *submit_handoff_barrier_user_ = nullptr;
 
     Fence **fence_list;                 ///< 仅在注册失败时自持（正常路径为 nullptr：环已移交 tracker）
     uint32_t fence_count;
@@ -137,8 +141,16 @@ public:
     /// 设备实例代际；与 queue instance 一起构成 token 的身份部分。
     uint64_t GetDeviceGeneration() const override { return device_generation; }
 
+    const VulkanDevAttr *GetDevAttr() const noexcept { return dev_attr; }
+
     /// fence 环槽位数。
     uint32_t GetFenceCount() const;
+
+    void SetSubmitHandoffBarrierForTesting(void (*fn)(void *),void *user)
+    {
+        submit_handoff_barrier_for_testing_ = fn;
+        submit_handoff_barrier_user_ = user;
+    }
 
     /// 非阻塞判定「第 submit_serial 次成功提交（占用 fence_index 槽）是否已完成」。
     ///

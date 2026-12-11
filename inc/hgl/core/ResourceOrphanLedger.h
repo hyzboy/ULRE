@@ -18,6 +18,9 @@
  *   · `DrainAllRegisteredOrphanLedgers()`：宿主收尾时遍历所有 Tag 的台账，
  *     逐条记录后清空。二者都不会把「记录了」当成「资源已退休」。
  *
+ * 责任容量使用**按凭据归属**的预留：发行方取得 `OrphanReservation`，只有该
+ * 凭据能被对应责任消费/归还，台账不会因为别人重复记录或失败而吞掉名额。
+ *
  * 线程安全：内部互斥；任意线程可 `Record`，消费由收尾方显式调用。
  */
 
@@ -142,6 +145,15 @@ namespace hgl
     };
 
     /**
+     * 责任容量预留的凭据（0 = 无效）。
+     *
+     * 预留必须**按责任归属**消费/归还：全局计数无法判断某次 `Record` 用的是
+     * 谁的容量，一条记录的重复/失败就会吞掉另一条尚未落账责任的名额。凭据
+     * 由发行方持有，`Record` 只消费显式传入的那一份。
+     */
+    using OrphanReservation = uint64;
+
+    /**
      * 越界析构责任的**持久承接者**（按资源 Tag 分域）。
      */
     template<typename Tag>
@@ -172,11 +184,23 @@ namespace hgl
             return *ledger;
         }
 
+        /**
+         * 写入一条未履行责任。
+         *
+         * `reservation` 是该责任随身份转入的容量凭据：只有它自己能被消费/归还，
+         * 不会影响其他 owner 或其他身份尚未落账的名额。重复记录（同一
+         * owner+handle+serial）仍会消费凭据——那份义务已经由既有记录代表，
+         * 留着凭据只会让台账容量永久虚占。
+         */
         void Record(const uint64 owner_id, const Handle handle,
                     const uint64 serial, const uint32 index,
-                    const bool consume_reservation = true) noexcept
+                    const OrphanReservation reservation = 0) noexcept
         {
             hgl::MutexLock guard(&lock);
+
+            // 先按凭据精确消费：无论后面的去重/溢出结果如何，这份容量都属于
+            // 当前这条责任，不能留在账上被另一条责任冒领。
+            const bool backed = ConsumeReservationLocked(reservation);
 
             // 同一责任可能从两条路径到达（封口扫描与封口后晚到的份额归还各
             // 记一次）。它们描述的是同一份义务，不是两份：按 owner+handle+serial
@@ -187,6 +211,16 @@ namespace hgl
                     records[i].serial == serial &&
                     records[i].handle == handle)
                     return;
+            }
+
+            // 无凭据责任不得挤占仍然保留给别的责任的容量：后者若溢出，
+            // 身份明细会丢失，只剩一个计数。只有「记录 + 未消费预留」
+            // 都放得下时才接受无凭据记录。
+            if (!backed &&
+                records.GetCount() + reservations.GetCount() >= kMaxRecords)
+            {
+                NoteOverflow(owner_id);
+                return;
             }
 
             if (records.GetCount() >= kMaxRecords)
@@ -203,11 +237,6 @@ namespace hgl
                 item.serial   = serial;
                 item.index    = index;
                 records.Add(item);
-
-                // 该记录占用了随责任转入的一份预留；没有预留的路径不得冒领
-                // 别人的容量（只在确有余额时递减，且由调用方声明）。
-                if (consume_reservation && reserved_records > 0)
-                    --reserved_records;
             }
             catch (...)
             {
@@ -218,45 +247,61 @@ namespace hgl
         /**
          * 为一条**将来可能产生**的责任预留台账容量。
          *
-         * 发行份额 / 建立待交接身份之前调用；返回 false 表示台账已满或分配失败，
+         * 发行份额 / 建立待交接身份之前调用；返回 0 表示台账已满或分配失败，
          * 调用方必须拒绝发行，而不是先发行再赌「以后还能记下来」。
-         * 预留只是容量保证，不产生记录；`Record` 成功写到新记录时自动消费一份，
-         * 身份若最终无需记录则由 `ReleaseReservation()` 归还。
+         * 预留只是容量保证，不产生记录；`Record` 写入时消费对应凭据，身份若
+         * 最终无需记录则由 `ReleaseReservation()` 归还。
          */
-        bool ReserveResponsibility() noexcept
+        OrphanReservation ReserveResponsibility() noexcept
         {
             hgl::MutexLock guard(&lock);
 
-            if (records.GetCount() + reserved_records >= kMaxRecords)
-                return false;
+            if (records.GetCount() + reservations.GetCount() >= kMaxRecords)
+                return 0;
 
             try
             {
-                records.Reserve(static_cast<int>(records.GetCount() + reserved_records) + 1);
+                reservations.Reserve(reservations.GetCount() + 1);
+                records.Reserve(static_cast<int>(records.GetCount() + reservations.GetCount()) + 1);
             }
             catch (...)
             {
-                return false;
+                return 0;
             }
 
-            ++reserved_records;
-            return true;
+            const OrphanReservation token = ++next_reservation_token;
+
+            if (token == 0)
+                return 0;   // 发号耗尽：拒绝发行，绝不复用旧凭据
+
+            try
+            {
+                if (reservations.Add(token) < 0)
+                    return 0;
+            }
+            catch (...)
+            {
+                return 0;
+            }
+
+            return token;
         }
 
-        /// 归还一份没有用掉的预留（身份最终没有留下责任）。
-        void ReleaseReservation() noexcept
+        /// 归还一份没有用掉的预留（身份最终没有留下责任）。未知凭据不消费他人名额。
+        void ReleaseReservation(const OrphanReservation reservation) noexcept
         {
-            hgl::MutexLock guard(&lock);
+            if (reservation == 0)
+                return;
 
-            if (reserved_records > 0)
-                --reserved_records;
+            hgl::MutexLock guard(&lock);
+            ConsumeReservationLocked(reservation);
         }
 
         /// 当前预留但尚未落账的责任条数（诊断）。
         uint32 ReservedCount() const noexcept
         {
             hgl::MutexLock guard(&lock);
-            return reserved_records;
+            return static_cast<uint32>(reservations.GetCount());
         }
 
         /// 尚未被消费的孤儿责任数（含溢出的上界）。
@@ -370,6 +415,7 @@ namespace hgl
         }
 
         /// 进程收尾显式泵动：消费全部孤儿责任并返回条数（含无法归因的溢出）。
+        /// 进程收尾后预留已无意义，一并清空，让 `Drain` 成为真正的收支归零。
         uint32 Drain() noexcept
         {
             hgl::MutexLock guard(&lock);
@@ -377,6 +423,7 @@ namespace hgl
             const uint32 count = PendingCountLocked();
 
             records.Clear();
+            reservations.Clear();
             overflow_owner_count  = 0;
             overflow_unattributed = 0;
 
@@ -597,6 +644,23 @@ namespace hgl
             overflow_owners[overflow_owner_count] = OwnerOverflow();
         }
 
+        /// 消费**指定**凭据；不存在的凭据是空操作（绝不改为扣别人的名额）。
+        /// @return true = 该凭据确实存在并被消费（这条记录有容量保证）。
+        bool ConsumeReservationLocked(const OrphanReservation reservation) noexcept
+        {
+            if (reservation == 0)
+                return false;
+
+            for (int i = reservations.GetCount() - 1; i >= 0; --i)
+                if (reservations[i] == reservation)
+                {
+                    reservations.Delete(i, 1);
+                    return true;
+                }
+
+            return false;
+        }
+
         uint32 PendingCountLocked() const noexcept
         {
             uint32 count = static_cast<uint32>(records.GetCount()) + overflow_unattributed;
@@ -610,8 +674,9 @@ namespace hgl
         mutable hgl::Mutex lock;
         ValueArray<OrphanRecord> records;
 
-        /// 已由发行方预留、尚未被记录消费的容量（不参与「未履行」计数）。
-        uint32 reserved_records = 0;
+        /// 已由发行方预留、尚未被记录消费的容量凭据（不参与「未履行」计数）。
+        ValueArray<OrphanReservation> reservations;
+        OrphanReservation next_reservation_token = 0;
 
         /// 测试注入：快照/报告路径强制失败。
         bool inject_snapshot_failure = false;

@@ -6,6 +6,9 @@
 #include<hgl/vk/VKDeviceClose.h>   // R2-B：CloseVkObjects() 用 DeviceCloseReport
 #include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/sync/Atomic.h>
+#include<hgl/sync/Mutex.h>
+#include<hgl/sync/CondVar.h>
+#include<hgl/time/Time.h>
 
 #ifdef _DEBUG
 #include<hgl/vk/VKDebugUtils.h>
@@ -71,8 +74,32 @@ private:
     /// 跨线程访问共用。销毁追踪器必须持有它。
     mutable hgl::Mutex                  context_lock;
 
+    /// 提交准入窗口：`DeviceQueue::SubmitDetailed` 从准入到 `CommitSubmission`
+    /// 全程持有。关闭线程先封门，再等待这些窗口退出——仅检查一个布尔位后
+    /// 直接 `vkQueueSubmit` 会留下「已检查、尚未提交」的竞态。
+    mutable hgl::Mutex                  submit_admission_gate;
+    mutable hgl::CondVar                submit_admission_cond;
+    mutable uint32                      submit_admitters = 0;
+    mutable bool                        submit_admission_closed = false;
+
     /// 由 `VulkanDevice` 构造时置位：只有它拥有的属性才允许由引用计数删除。
     bool                                heap_owned = false;
+
+public:
+    /// 设备级提交纪元：每次成功多队列提交自增（由 tracker 驱动）。
+    mutable hgl::atom_uint64            submit_epoch {0};
+    /// 最近一次成功静默对应的提交纪元；两者相等才表示静默证明仍然有效。
+    mutable hgl::atom_uint64            quiesce_epoch {0};
+    /// 设备级新提交准入位：关闭后必须拒绝新的提交窗口。
+    /// `submit_admission_*` 提供封门与在飞窗口排空协议。
+    bool BeginSubmitAdmission() const noexcept;
+    void EndSubmitAdmission() const noexcept;
+    /// 只封门，不等待；等待由 `WaitSubmitAdmitters` 在可重试阶段完成。
+    void CloseSubmitAdmission() const noexcept;
+    /// 等待所有已获准的提交窗口退出（`timeout_sec<=0` 只做一次非阻塞检查）。
+    bool WaitSubmitAdmitters(double timeout_sec) const noexcept;
+    bool IsSubmitAdmissionClosed() const noexcept;
+    bool IsSubmitAdmissionDrained() const noexcept;
 
 public:
     /// `VulkanDevice` 专用：声明本属性由设备堆分配并拥有主人引用。
@@ -201,6 +228,19 @@ public:
 
     /// 关闭索引访问准入并等待既有租约/在飞查询归零。返回 false = 不得销毁索引。
                 bool                ShutdownUseIndex    (double timeout_sec) noexcept;
+
+    /**
+     * 退休期结束：关闭管理侧证据访问并排空在飞访问。
+     *
+     * 必须在销毁 BufferManager/依赖树之前成功。返回 false = 仍有访问者，
+     * 不得销毁那些对象。
+     */
+                bool                CloseUseIndexRetirement(double timeout_sec) noexcept;
+
+                bool                IsUseIndexRetirementOpen() const noexcept;
+
+                /// 管理侧证据访问**已封门且已排空**（封门本身不等于排空）。
+                bool                IsUseIndexRetirementSealed() const noexcept;
 
     /**
      * 测试专用同步点：`AcquireUseIndex` 在「指针已读、acquiring 已登记、

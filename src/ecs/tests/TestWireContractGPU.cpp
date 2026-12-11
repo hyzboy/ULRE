@@ -765,8 +765,18 @@ namespace
     }
 
     // ── WC-A2（PollDeviceRowPools 折算）────────────────────────────────────
-    bool CloseContextTerminal(GraphicsContext *graphics)
+    bool CloseContextTerminal(VulkanDevice *device, GraphicsContext *graphics)
     {
+        if (device)
+        {
+            DeviceCloseReport step;
+            (void)device->PrepareCloseGate(DeviceClosePolicy::Default());
+            (void)device->CloseStopAdmissions(step);
+            (void)device->CloseResolveRecorded(step);
+            (void)device->CloseDrainSubmitted(DeviceClosePolicy::Default(), step);
+            (void)device->CloseQuiesce(step);
+        }
+
         for (int attempt = 0; attempt < 3 && !graphics->IsClosed(); ++attempt)
             graphics->Close();
 
@@ -914,7 +924,7 @@ namespace
         const bool initialized = graphics->Initialize();
         if (!initialized)
         {
-            const bool closed = CloseContextTerminal(graphics);
+            const bool closed = CloseContextTerminal(f.device, graphics);
             if (!closed)
                 graphics.Discard();
             GLogError(u8"WC-A2 GraphicsContext::Initialize() 在真机上失败（缺陷，不算环境跳过）");
@@ -923,7 +933,7 @@ namespace
 
         const int code = Run_WC_A2_Ledger_Body(graphics);
 
-        const bool closed = CloseContextTerminal(graphics);
+        const bool closed = CloseContextTerminal(f.device, graphics);
         if (!closed)
         {
             // 泄漏一个上下文远好过 fail-fast abort 掉整个 ctest 套件。

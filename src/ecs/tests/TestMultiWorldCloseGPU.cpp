@@ -16,13 +16,17 @@
 // 本用例证明什么（真实设备、真实窗口、真实 VkDevice）：
 //   MW-1 三个世界（默认世界 + 两个追加世界）同时存活时，世界各自持有 GPU 对象（相机行
 //        存储与世界地址表），且都登记在设备的关闭贡献者表内。
-//   MW-2 逆序显式关闭：每个世界达终态、从贡献者表注销、`render_environment` 的
-//        graphics_context / render_context / render_target 全部解除借用，
-//        `GetGraphicsSubmitSerial()` fail-closed 返回 0，二次 Close 幂等回放同一报告。
-//   MW-3 关闭后的世界对象析构不得再访问宿主对象（历史 AV 回归点），析构后宿主仍能达终态。
+//   MW-2 设备仍开放提交时的独立关闭必须 `Blocked`（fail-closed）：`AreAdmissionsOpen()`
+//        为真时，世界只能自证「某一刻没有在飞工作」，挡不住其它世界下一刻的新提交，
+//        而它们借用的正是本世界即将退休的对象。阻塞路径必须**零销毁**：设备跟踪
+//        对象数不变、贡献者表不变、`render_environment` 的借用不解除，重复关闭幂等。
+//   MW-3 宿主关闭开始（提交准入已关闭 + 静默已证明）之后，同一批世界按原次序重试必须
+//        达终态、从贡献者表注销、借用全部解除、`GetGraphicsSubmitSerial()` fail-closed
+//        返回 0；终态世界的析构不得再访问宿主对象（历史 AV 回归点）。
 //   MW-4 仍有未关闭世界时宿主 Close 必须 `Blocked` 且保留依赖树（O1=leak_and_report），
 //        不得越过仍活动的世界关闭 GraphicsContext；世界关完后重试必须达 `DestroyDevice`。
-//   MW-5 正序关闭与逆序关闭给出同样的收敛结果（关闭次序无关）。
+//   MW-5 正序与逆序给出同样的收敛结果（关闭次序无关）：两者都先 Blocked，
+//        宿主关闭开始后都能收敛。
 //   MW-6 宿主关闭后设备销毁清单为空：本节点顺带修正了交换链 color 附件的登记对称性
 //        （`owns_image=false` 的 Texture 此前只销毁不注销，导致关闭清单里恒有与交换链
 //        图像数相同的 VkImage 假阳性）。
@@ -46,6 +50,9 @@
 #include <hgl/ecs/support/render/WorldRenderEnvironment.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKDeviceClose.h>
+#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/VKObjectNameBuilder.h>
 #include <hgl/platform/Window.h>
 #include <hgl/type/String.h>
 #include <hgl/log/Log.h>
@@ -173,72 +180,112 @@ namespace
               "MW-1g 追加世界确实持有 GPU 对象（相机行存储 + 世界地址表）");
 
         // ── 逆序：先 w3 ──
+        // 设备仍在接收提交（`AreAdmissionsOpen()`）时，独立关闭共享设备上的世界
+        // **不能**退休 GPU 对象：别的世界随时可能提交，而它们借用的正是本世界
+        // 即将释放的对象。世界只能自证「某一刻无在飞工作」，不能阻止下一刻的
+        // 新提交 ⇒ 必须在退休任何资源之前 fail-closed。
         const graph::DeviceCloseReport r3 = w3->Close();
-        Check(r3.IsTerminalSuccess(), "MW-2a w3 显式关闭达终态");
-        Check(w3->IsClosed(), "MW-2b w3 状态位为已关闭");
-        Check(device->GetCloseContributorCount() == contrib_base + 1u,
-              "MW-2c w3 关闭后从贡献者表注销");
-        CheckDetached(w3, "MW-2d");
+        Check(r3.status == graph::DeviceCloseStatus::Blocked,
+              "MW-2a 设备仍开放提交时 w3 独立关闭必须 Blocked");
+        Check(!r3.reason.IsEmpty(), "MW-2b 阻塞必须带可追溯原因");
+        Check(!w3->IsClosed(), "MW-2c 阻塞不得把世界标记为已关闭");
+        Check(device->GetTrackedObjectCount() == tracked_three,
+              "MW-2d 阻塞路径不得销毁任何 GPU 对象");
+        Check(device->GetCloseContributorCount() == contrib_base + 2u,
+              "MW-2e 阻塞的世界必须仍在设备贡献者表内");
+        Check(w3->Environment().GetRenderTarget() != nullptr,
+              "MW-2f 阻塞路径不得解除宿主借用");
+        auto shared_use = device->GetDevAttr()->AcquireUseIndex();
+        Check(shared_use.IsValid(),
+              "MW-2f2 Blocked 的独立关闭不得冻结共享用途索引准入");
+        shared_use.Reset();
 
         const graph::DeviceCloseReport r3_replay = w3->Close();
-        Check(r3_replay.status == r3.status && r3_replay.stage == r3.stage,
-              "MW-2e w3 二次关闭幂等回放");
-
-        const size_t tracked_after_w3 = device->GetTrackedObjectCount();
-        Check(tracked_after_w3 < tracked_three,
-              "MW-2f 关闭 w3 后设备跟踪对象数下降");
-
-        delete w3;
-        w3 = nullptr;
+        Check(r3_replay.status == graph::DeviceCloseStatus::Blocked,
+              "MW-2g 重复独立关闭仍为 Blocked（幂等，不越权退休）");
 
         // ── 逆序：再 w2 ──
         const graph::DeviceCloseReport r2 = w2->Close();
-        Check(r2.IsTerminalSuccess(), "MW-3a w2 显式关闭达终态");
-        Check(w2->IsClosed(), "MW-3b w2 状态位为已关闭");
-        Check(device->GetCloseContributorCount() == contrib_base,
-              "MW-3c w2 关闭后贡献者表回到基线");
-        CheckDetached(w2, "MW-3d");
+        Check(r2.status == graph::DeviceCloseStatus::Blocked,
+              "MW-3a w2 独立关闭同样必须 Blocked");
+        Check(!w2->IsClosed(), "MW-3b w2 不得被标记为已关闭");
+        Check(device->GetTrackedObjectCount() == tracked_three,
+              "MW-3c 两个世界都阻塞后设备对象数不得下降");
 
-        const size_t tracked_after_w2 = device->GetTrackedObjectCount();
-        GLogInfo(u8"[MW] 设备跟踪对象数：基线=%zu 三世界=%zu 关 w3 后=%zu 关 w2 后=%zu",
-                 tracked_base, tracked_three, tracked_after_w3, tracked_after_w2);
-        Check(tracked_after_w2 < tracked_after_w3,
-              "MW-3e 每关闭一个追加世界都会释放设备对象");
+        // MW-3c2: 独立关闭连续 Blocked 之后，同设备另一队列仍必须允许真实录制与提交并可证明完成。
+        {
+            graph::DeviceQueue *shared_queue =
+                device->CreateQueue(graph::ObjectNameBuilder("MW2SharedRecordQueue"), 2);
+            graph::RenderCmdBuffer *shared_cmd =
+                device->CreateRenderCommandBuffer(graph::ObjectNameBuilder("MW2SharedRecordCmd"));
+            bool rec_ok = shared_queue && shared_cmd && shared_cmd->Begin() && shared_cmd->End();
+            graph::SubmitResult sub_res;
+            if (rec_ok)
+                sub_res = shared_queue->SubmitDetailed(shared_cmd, nullptr, 0, nullptr, 0);
+            Check(rec_ok && sub_res.IsSubmitted(),
+                  "MW-3c2 Blocked 后同设备仍必须允许真实录制与提交");
+            if (sub_res.IsSubmitted())
+            {
+                bool completed = false;
+                for (int i = 0; i < 500; ++i)
+                {
+                    if (shared_queue->IsSubmissionComplete(sub_res.token))
+                    {
+                        completed = true;
+                        break;
+                    }
+                    hgl::SleepSecond(0.01);
+                }
+                Check(completed, "MW-3c2 Blocked 后共享设备新提交必须可证明完成");
+            }
+            device->WaitIdle();
+            delete shared_cmd;
+            delete shared_queue;
+        }
 
-        delete w2;
-        w2 = nullptr;
+        // ── 宿主关闭开始：关闭设备提交准入并建立静默证明。
+        //    仍活动的世界会让宿主停在 GraphicsContext（close dependents），但设备
+        //    序列已经推进到静默点 —— 这才是独立关闭的安全前提。
+        const graph::DeviceCloseReport host_first = app.Close();
+        Check(host_first.status == graph::DeviceCloseStatus::Blocked,
+              "MW-3d 仍有活动世界时宿主关闭必须 Blocked");
+        Check(!device->AreAdmissionsOpen(),
+              "MW-3e 宿主关闭必须已关闭设备提交准入");
+        Check(device->IsQuiesceProven(),
+              "MW-3f 宿主关闭必须已证明设备静默");
 
-        // 首轮世界初始化会懒创建设备级共享设施（布局/描述符/池），它们随图形上下文而非
-        // 随世界释放，所以「回到 init 后基线」不是正确口径。正确口径是可逆性：设施已就位后，
-        // 再建一个同形世界并关闭，对象数必须精确回到关闭前的值。
-        ecs::ECSContext *w4 = nullptr;
-        if (!Check(MakeExtraWorld(main_world, device, "BenchWorld4", w4),
-                   "MW-3f 复用轮世界初始化成功"))
-            return 2;
+        // 宿主在 Blocked 之前已按依赖方向退休并注销了默认世界，因此这里的基线
+        // 比创建三个世界时少一格；后面按「相对减少」判定，避免把宿主的进度
+        // 误当成世界注销失败。
+        const uint32_t contrib_after_host = device->GetCloseContributorCount();
+        Check(contrib_after_host + 1u == contrib_base + 2u,
+              "MW-3g 宿主关闭必须已注销默认世界（其余世界保留）");
 
-        const size_t tracked_w4 = device->GetTrackedObjectCount();
-        Check(tracked_w4 > tracked_after_w2, "MW-3g 复用轮世界同样占用设备对象");
+        // ── 安全前提成立后，独立关闭按原逆序收敛 ──
+        const graph::DeviceCloseReport r3_done = w3->Close();
+        Check(r3_done.IsTerminalSuccess(), "MW-3h 设备开始关闭后 w3 重试达终态");
+        Check(w3->IsClosed(), "MW-3i w3 状态位为已关闭");
+        Check(device->GetCloseContributorCount() == contrib_after_host - 1u,
+              "MW-3j w3 关闭后从贡献者表注销");
+        CheckDetached(w3, "MW-3k");
 
-        Check(w4->Close().IsTerminalSuccess(), "MW-3h 复用轮世界关闭达终态");
-        const size_t tracked_after_w4 = device->GetTrackedObjectCount();
-        GLogInfo(u8"[MW] 复用轮：关 w2 后=%zu 建 w4 后=%zu 关 w4 后=%zu",
-                 tracked_after_w2, tracked_w4, tracked_after_w4);
-
-        // 口径说明：世界关闭只**同步**注销少数对象，其余条目按凭据门进入延迟退休
-        //（本台架不提交帧 ⇒ 没有完成凭据 ⇒ 条目保持 pin）。因此这里只能断言
-        //「关闭必使对象数下降」；「最终零残留」的权威证据是宿主关闭后设备销毁时的
-        // 清单（运行日志里的 `No live objects at device destruction`）。
-        Check(tracked_after_w4 < tracked_w4,
-              "MW-3i 复用轮关闭后设备对象数下降（其余条目按凭据门延迟退休）");
-
-        delete w4;
-        w4 = nullptr;
+        const graph::DeviceCloseReport r2_done = w2->Close();
+        Check(r2_done.IsTerminalSuccess(), "MW-3l w2 重试达终态");
+        Check(device->GetCloseContributorCount() == contrib_after_host - 2u,
+              "MW-3m 追加世界全部从贡献者表注销");
+        CheckDetached(w2, "MW-3n");
 
         // 走到这里就说明「关闭后的世界析构」没有访问宿主对象：历史 AV 在此处。
         const graph::DeviceCloseReport host = app.Close();
-        Check(host.IsTerminalSuccess(), "MW-3j 多世界关闭后宿主达终态");
+        Check(host.IsTerminalSuccess(), "MW-3o 多世界关闭后宿主达终态");
         Check(host.stage == graph::DeviceCloseStage::DestroyDevice,
-              "MW-3k 宿主终态落在 DestroyDevice");
+              "MW-3p 宿主终态落在 DestroyDevice");
+
+        // 宿主已销毁设备与默认世界：此时析构已关闭的追加世界不得访问宿主对象。
+        delete w3;
+        w3 = nullptr;
+        delete w2;
+        w2 = nullptr;
 
         return 0;
     }
@@ -324,22 +371,76 @@ namespace
                    "MW-5c P3 第三个世界初始化成功"))
             return 2;
 
-        // 正序：先 w2。
-        Check(w2->Close().IsTerminalSuccess(), "MW-5d P3 w2 关闭达终态");
-        CheckDetached(w2, "MW-5e");
-        Check(w3->Close().IsTerminalSuccess(), "MW-5f P3 w3 关闭达终态");
-        CheckDetached(w3, "MW-5g");
+        // 正序：先 w2。设备仍在接收提交 ⇒ 与逆序一样必须 Blocked。
+        Check(w2->Close().status == graph::DeviceCloseStatus::Blocked,
+              "MW-5d P3 设备仍开放提交时 w2 独立关闭必须 Blocked");
+        auto shared_use = device->GetDevAttr()->AcquireUseIndex();
+        Check(shared_use.IsValid(),
+              "MW-5d2 Blocked 后其它上下文仍可取得设备用途索引访问");
+        shared_use.Reset();
+        Check(!w2->IsClosed(), "MW-5e P3 阻塞不得把 w2 标记为已关闭");
 
-        Check(device->GetCloseContributorCount() == contrib_base,
-              "MW-5h 正序关闭后贡献者表同样回到基线");
+        const graph::DeviceCloseReport host_first = app.Close();
+        Check(host_first.status == graph::DeviceCloseStatus::Blocked,
+              "MW-5f P3 仍有活动世界时宿主关闭必须 Blocked");
+        Check(!device->AreAdmissionsOpen() && device->IsQuiesceProven(),
+              "MW-5g P3 宿主关闭已关闭准入并证明静默");
+
+        Check(w2->Close().IsTerminalSuccess(), "MW-5h P3 w2 重试达终态");
+        CheckDetached(w2, "MW-5i");
+        Check(w3->Close().IsTerminalSuccess(), "MW-5j P3 w3 重试达终态");
+        CheckDetached(w3, "MW-5k");
+
+        // 宿主在这一轮已注销默认世界；两个追加世界也必须全部注销。
+        Check(device->GetCloseContributorCount() + 1u == contrib_base,
+              "MW-5l 正序关闭后追加世界同样全部从贡献者表注销");
+
+        const graph::DeviceCloseReport host = app.Close();
+        Check(host.IsTerminalSuccess(), "MW-5m 正序关闭后宿主达终态");
 
         delete w2;
         delete w3;
 
-        const graph::DeviceCloseReport host = app.Close();
-        Check(host.IsTerminalSuccess(), "MW-5i 正序关闭后宿主达终态");
+        GLogInfo(u8"MW-5 通过：正序与逆序给出相同的收敛结果（独立关闭先 Blocked、宿主关闭后收敛）");
+        return 0;
+    }
+    // MW-6：关闭提交准入但未静默 ⇒ 上下文不得退休 GPU 对象；宿主仍须能
+    // 自己把设备序列推进到静默点并完成关闭（避免「上下文等设备」死锁）。
+    int ProbeContextRetireRequiresQuiesce()
+    {
+        AppFramework app(OS_TEXT("TestMultiWorldClose-P4"));
 
-        GLogInfo(u8"MW-5 通过：正序与逆序关闭给出相同的收敛结果");
+        if (!app.Init(64, 64))
+        {
+            Skip("AppFramework::Init 失败（无窗口/Vulkan 环境）");
+            (void)app.Close();
+            return 1;
+        }
+
+        graph::VulkanDevice *device = app.GetDevice();
+        ecs::ECSContext *world = app.GetECSContext();
+
+        if (!Check(device != nullptr && world != nullptr, "MW-6a 设备与世界必须存在"))
+            return 2;
+
+        graph::DeviceCloseReport admissions;
+        Check(device->CloseStopAdmissions(admissions), "MW-6b 必须能关闭设备提交准入");
+        Check(!device->IsQuiesceProven(), "MW-6c 关闭准入本身不产生静默证明");
+
+        const graph::DeviceCloseReport blocked = world->Close();
+
+        Check(blocked.status == graph::DeviceCloseStatus::Blocked,
+              "MW-6d 未证明 GPU 静默时 ECS 必须拒绝退休");
+        Check(!blocked.quiesce_proven, "MW-6e 阻塞报告不得伪造静默");
+        Check(device->GetTrackedObjectCount() > 0,
+              "MW-6f 阻塞路径不得销毁 GPU 对象");
+
+        const graph::DeviceCloseReport host = app.Close();
+
+        Check(host.IsTerminalSuccess(),
+              "MW-6g 宿主必须能推进设备静默并完成关闭（不得与上下文互等）");
+
+        GLogInfo(u8"MW-6 通过：上下文退休以真实静默为前提，宿主负责推进设备序列");
         return 0;
     }
 }//namespace
@@ -364,6 +465,10 @@ int main()
     const int p3 = ProbeForwardOrderClose();
     if (p3 != 0)
         return p3;
+
+    const int p4 = ProbeContextRetireRequiresQuiesce();
+    if (p4 != 0)
+        return p4;
 
     if (g_failed == 0)
     {

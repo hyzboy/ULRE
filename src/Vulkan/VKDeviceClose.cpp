@@ -10,6 +10,8 @@ const char * DeviceCloseStatusName(DeviceCloseStatus status)
     {
     case DeviceCloseStatus::Closed:               return "Closed";
     case DeviceCloseStatus::GatePrepared:         return "GatePrepared";
+    case DeviceCloseStatus::ResourcesRetired:      return "ResourcesRetired";
+    case DeviceCloseStatus::RetirementSealed:     return "RetirementSealed";
     case DeviceCloseStatus::Blocked:              return "Blocked";
     case DeviceCloseStatus::DeviceLostFinalized:  return "DeviceLostFinalized";
     case DeviceCloseStatus::DeviceLostLeaked:     return "DeviceLostLeaked";
@@ -30,6 +32,7 @@ const char * DeviceCloseStageName(DeviceCloseStage stage)
     case DeviceCloseStage::Quiesce:           return "Quiesce";
     case DeviceCloseStage::RetireResources:   return "RetireResources";
     case DeviceCloseStage::CloseDomains:      return "CloseDomains";
+    case DeviceCloseStage::SealUseIndex:      return "SealUseIndex";
     case DeviceCloseStage::DrainUseIndex:     return "DrainUseIndex";
     case DeviceCloseStage::DestroyDependents: return "DestroyDependents";
     case DeviceCloseStage::DestroyDevice:     return "DestroyDevice";
@@ -143,10 +146,34 @@ namespace
                                         DeviceCloseReport &report)
     {
         report.device_lost = true;
+        const bool use_index_drain_already_failed =
+            report.stage == DeviceCloseStage::DrainUseIndex;
+
+        // A lost GPU removes completion-proof requirements, not CPU submitters.
+        // Close admission and drain the whole submit transaction before touching
+        // either the use index or any contributor dependency.
+        report.stage = DeviceCloseStage::StopAdmissions;
+        if(!hooks.StopAdmissions(report))
+        {
+            EnsureReason(report,DeviceCloseStageName(report.stage));
+            report.status = DeviceCloseStatus::Blocked;
+            return report.status;
+        }
+
+        report.stage = DeviceCloseStage::DrainSubmitted;
+        if(!hooks.DrainSubmitAdmissions(policy,report))
+        {
+            EnsureReason(report,DeviceCloseStageName(report.stage));
+            report.status = DeviceCloseStatus::Blocked;
+            report.reason = AnsiString("device lost: CPU submitters not drained; context retained: ") +
+                            report.reason;
+            GLogWarning("[CLOSE] %s",report.ToString().c_str());
+            return report.status;
+        }
 
         // 丢失只免除「等待 GPU 完成证明」，不免除「等待 CPU 线程退出索引」。
         // 仍有 acquire 窗口/访问租约时，销毁依赖或属性会让它们踩到悬垂对象。
-        if(report.stage != DeviceCloseStage::DrainUseIndex)
+        if(!use_index_drain_already_failed)
         {
             report.stage = DeviceCloseStage::DrainUseIndex;
 
@@ -171,8 +198,39 @@ namespace
             return report.status;
         }
 
-        // 设备已丢失，拆除是 best-effort：失败不改变「已丢失」这一事实，
-        // 但必须留下阶段与原因，供 O1=leak_and_report 的宿主决策使用。
+        // The lost-device path still retires CPU-owned resource trees. Their
+        // managed-access leases remain available until SealUseIndex below; only
+        // destruction of their modules is deferred until after that seal.
+        if(!report.resources_retired)
+        {
+            report.stage = DeviceCloseStage::RetireResources;
+            if(!hooks.RetireResources(report))
+            {
+                EnsureReason(report,DeviceCloseStageName(report.stage));
+                report.status = DeviceCloseStatus::DeviceLostLeaked;
+                GLogError("[CLOSE] device-lost: resource retirement incomplete; context retained (%s)",
+                          report.reason.c_str());
+                return report.status;
+            }
+            report.resources_retired = true;
+            report.domains_closed = true;
+        }
+
+        if(!report.use_index_retirement_closed)
+        {
+            report.stage = DeviceCloseStage::SealUseIndex;
+            if(!hooks.SealUseIndex(policy,report))
+            {
+                EnsureReason(report,DeviceCloseStageName(report.stage));
+                report.status = DeviceCloseStatus::Blocked;
+                report.reason = AnsiString("device lost: retirement access not drained; context retained: ") +
+                                report.reason;
+                GLogWarning("[CLOSE] %s",report.ToString().c_str());
+                return report.status;
+            }
+            report.use_index_retirement_closed = true;
+        }
+
         report.stage = DeviceCloseStage::DestroyDependents;
         if(!report.dependents_destroyed)
         {
@@ -535,6 +593,22 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
 
     /* ── RetireResources ────────────────────────────────────────────── */
     report.stage = DeviceCloseStage::RetireResources;
+
+    // 静默证明必须覆盖到退休开始：期间若仍有新提交，旧证明已失效，
+    // 不能用一个「曾经空闲过」的事实去销毁 GPU 依赖对象。
+    if(!hooks.QuiesceStillProven())
+    {
+        report.quiesce_proven = false;
+        report.reason = "quiesce proof invalidated by a submission after the wait point";
+
+        if(policy.finalize_on_device_lost && hooks.IsDeviceLost())
+            return FinalizeDeviceLost(hooks,policy,report);
+
+        report.status = DeviceCloseStatus::Blocked;
+        GLogWarning("[CLOSE] %s",report.ToString().c_str());
+        return report.status;
+    }
+
     if(!hooks.RetireResources(report))
     {
         EnsureReason(report,DeviceCloseStageName(report.stage));
@@ -552,6 +626,17 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
         return FailStage(hooks,policy,report,false);
     }
     report.domains_closed = true;
+
+    /* ── SealUseIndex（退休期结束：管理侧证据访问也关闭并排空）──────────── */
+    // 必须在 DestroyDependents/DestroyDevice 之前：此后任何管理访问都可能
+    // 触碰即将销毁的依赖树。失败=尚未销毁任何东西，可重试。
+    report.stage = DeviceCloseStage::SealUseIndex;
+    if(!hooks.SealUseIndex(policy,report))
+    {
+        EnsureReason(report,DeviceCloseStageName(report.stage));
+        return FailStage(hooks,policy,report,true);
+    }
+    report.use_index_retirement_closed = true;
 
     /* ── DestroyDependents ──────────────────────────────────────────── */
     report.stage = DeviceCloseStage::DestroyDependents;

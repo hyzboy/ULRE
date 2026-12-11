@@ -1,6 +1,6 @@
 # Buffer 生命周期基建验收记录（2026-12-11）
 
-分支：`fix/buffer-lifecycle-infra`（自 `2b97ed87f` 起）。合并目标 `main`，
+分支：`fix/buffer-lifecycle-infra`（自 `2b97ed87f` 起）。合并目标 `fix/buffer-c03-closure`，
 本阶段不自动推送。
 
 本文只记录**实际执行过**的验证与未覆盖项；未运行的用例不表示为通过。
@@ -171,7 +171,7 @@ ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCo
 |---|---|
 | 设备/属性寿命 | 新增 `ResourceUseIndexControl`：所有者、acquire 窗口、访问租约各持引用；`~VulkanDevice` 在拆依赖前非阻塞排空，未排空时整组保留（含 `VulkanDevAttr`），不摘设备表 |
 | 关闭重试语义 | `DeviceCloseReport` 新增 `resources_retired` / `domains_closed` / `dependents_destroyed`；`VulkanDevice::Close` 跨重试保留；`Blocked` 原因明确写出「退休/清域已完成、重试不重复」 |
-| 设备丢失 | `FinalizeDeviceLost` 先 `DrainUseIndex`；失败 ⇒ `Blocked` + `context retained`；成功 ⇒ `DestroyDependents` + `DestroyDeviceOnLost`（允许强制关闭 tracker） |
+| 设备丢失 | `FinalizeDeviceLost` 先关闭提交准入并排空 CPU 提交窗口，再排空用途索引、退休资源、封闭退休管理访问；任一屏障失败均保留上下文，资源未收敛返回 `DeviceLostLeaked`，成功后才销毁依赖和设备 |
 | 份额责任 | 份额持 `SharedPtr<cookie>`；封口后晚到归还/析构直接写 `ResourceHolderOrphanLedger`；注册表析构把未收割邮箱与 `pending_return` 槽位转入台账；`ResourceDrainReport::abandoned_orphans` 可见 |
 
 ### 3.2.2 新增/变更用例
@@ -181,14 +181,17 @@ ctest --test-dir build -C Debug -R "^(TestResourceHolderRights|TestUseEvidenceCo
 | `TestBufferC03Evidence` G3 | 真实 `~VulkanDevice` + 未释放租约：析构后属性/门/索引仍存活，新租约被拒，释放后可排空 |
 | `TestBufferCloseGate` G1-g | 退休/清域完成后索引阻塞：报告如实标注、依赖零销毁、重试只拆一次 |
 | `TestSubmissionTracker` 21d | 设备丢失 + 索引未排空 ⇒ `Blocked`，不拆依赖/设备，原因含 context retained |
+| `TestSubmissionTracker` 丢失出口次序 | 关闭准入、CPU 提交者排空、索引排空、资源退休和依赖销毁顺序符合状态机 |
+| `TestAppFrameworkClose` 设备丢失 | 静默阶段注入设备丢失后进入设备仲裁；未收敛资源保留，重试后才允许终态 |
+| `TestSubmissionEvidenceGPU` 提交交接屏障 | 活跃 `ResourceUseSet` 在底层返回后、事务结算前暂停；关闭继续等待外层提交租约 |
 | `TestSubmissionTracker` `drain_retry_retirement` | 索引排空失败后重试：贡献者只退休一次，依赖/设备各拆一次 |
 | `TestResourceHolderRights` H14 | 真实注册表析构后的显式归还与份额析构都进入持久台账，显式泵动消费 |
-| `TestSubmissionTracker` 丢失出口次序 | 更新为 `A>P>R>S>I>N>X>`（索引排空先于依赖/设备） |
+| `TestSubmissionTracker` 丢失出口次序 | 更新为 `A>P>R>S>A>I>T>K>N>X>`（CPU 提交者和索引排空、资源退休先于依赖/设备） |
 
 ### 3.2.3 本轮仍不覆盖
 
-- **真实设备丢失**：没有可确定触发的硬件夹具；`DeviceLostFinalized` 与
-  `Blocked` 分支只由伪造钩子验证。不得据此声明生产丢失行为已验证。
+- **真实设备丢失**：没有可确定触发的硬件夹具；状态机分支和宿主接线由伪造钩子/
+  故障注入覆盖，真实驱动 `VK_ERROR_DEVICE_LOST` 及 `DestroyDeviceOnLost` 尚未验证。
 - **`DestroyDeviceOnLost` 的真实 Vk 路径**：未在真实丢失设备上执行。
 - **跨注册表实例的孤儿台账消费策略**：台账只保留记录并由显式 `Drain()` 消费，
   没有自动归因到新注册表（同一 handle 的旧 serial 不可安全退休）。第三轮已补
@@ -332,6 +335,153 @@ TestBufferHandleLifecycle   887 项全部通过（BO-40 准入 + 引脚双入口
 
 
 
+## 3.7 第七轮审查修复（2026-12-11，基于 `c3eaafe43`）
+
+### 3.7.1 改动
+
+| 领域 | 内容 |
+|---|---|
+| 静默证明有效性 | 设备级提交纪元 + 静默纪元；`IsQuiesceProven()` 只在纪元未变时成立，静默后的新提交立即作废旧证明 |
+| 提交准入 | `CloseStopAdmissions` 同时关闭设备级提交准入；`DeviceQueue::SubmitDetailed` 在预留 fence 前拒绝，不再依赖 DestroyDevice 才终结的 tracker |
+| 上下文退休闸门 | `GraphicsContext`/`ECSContext` 只有在真实静默已证明（或按设备丢失策略终结）后才清理 GPU 依赖对象；`can_retire` 不再当作完成证明 |
+| 宿主次序 | `AppFramework::Close` 在退休上下文之前推进 StopAdmissions→ResolveRecorded→DrainSubmitted→Quiesce；避免「上下文等设备、宿主等上下文」互等，也保证生产路径在关闭提交准入后退休 |
+| 退休期封门 | 新增状态 `RetirementSealed`、阶段 `SealUseIndex`、`SealRetirementAccess()`；管理侧证据访问在依赖树销毁前永久关闭并排空，失败可重试且零销毁 |
+| 设备丢失出口 | 丢失设备拆除前同样封住管理访问；失败保留上下文并报告非成功 |
+| 台账预留 | 预留改为**按凭据**（`OrphanReservation`）：未知/重复凭据不影响他人名额；`Record` 只消费显式转入的凭据 |
+| 镜像容量 | 按全部槽位数预留镜像容量，多个身份同时待交接不再共用一格 |
+| Forget | 身份失效时对每个被作废槽位归还自己的凭据，反复作废/复用不再耗尽台账 |
+| 兼容 Buffer 路径 | 旧路径的闭入/查询/带凭据退休改用管理侧证据访问；有接线却取不到索引时 `CloseUseAdmission` 不再谎报成功 |
+
+### 3.7.2 验证（Debug，Windows 18 2026）
+
+```text
+TestResourceHolderRights    582 项全部通过（新增 H26 Forget 归还、H27 凭据隔离、
+                                          H28 多待交接各自保留凭据）
+TestBufferC03Evidence       2405 项全部通过（新增 G7 退休期封门）
+TestBufferCloseGate         81 项全部通过（新增 G1-j 封门先于拆依赖、G1-k 静默失效）
+TestSubmissionTracker       PASS（阶段次序含 SealUseIndex，含丢失出口）
+TestBufferLifecycleRepair   84 项全部通过
+TestBufferHandleLifecycle   887 项全部通过
+TestResourceRetireBook      137 项全部通过
+TestResourceRetirementDrain 221 项全部通过
+TestManagedResource         353 项全部通过
+TestRetirementTransaction   222 项全部通过
+TestUseEvidenceCore         131 项全部通过
+TestProductionRetireWiring  98 项全部通过
+TestLifecycleOrderInvariants 30 项全部通过
+TestGeometryRetirement      442 项全部通过
+TestComputePipelineOwnership 通过
+TestAppFrameworkClose       通过
+TestMultiWorldCloseGPU      62 项全部通过（真实设备，跳过 0；新增 MW-6 未静默拒绝退休）
+TestGeometryRetireGPU       134 项全部通过（真实设备）
+TestBufferRetireGPU         226 项全部通过（真实设备）
+```
+
+### 3.7.3 本轮仍不覆盖 / 已知边界
+
+- **独立上下文关闭与并发外部提交**：上下文自行驱动静默时设备准入可能仍开放；
+  Buffer/身份闭入提供逐身份保护，管线等上下文私有对象依赖生产者已停与录制审计。
+  生产关闭路径已由 `AppFramework` 先关闭设备提交准入；若多个上下文共享设备且
+  其它上下文仍在提交，独立关闭无法证明安全，调用方应走宿主关闭。
+- **真实设备丢失**：状态机分支由伪造钩子覆盖，未构造真实 `VK_ERROR_DEVICE_LOST`。
+- **`DeviceQueue` 之外的提交入口**：若有绕过 `DeviceQueue::SubmitDetailed` 的
+  驱动提交，纪元不会被推进；本阶段未发现此类路径，未做全仓证明。
+- 台账凭据发号耗尽（`2^64-1`）按拒绝发行处理，未做实际回绕测试。
+
+## 3.8 第八轮复核修复（2026-12-11）
+
+### 3.8.1 改动
+
+| 领域 | 内容 |
+|---|---|
+| 封门≠排空 | `CloseSealUseIndex` 不再把「门已关闭」当成成功；每次调用都重新排空。`IsUseIndexRetirementSealed()` 要求门已关闭**且**索引静默；`Close()` 跨重试的事实位也据此计算 |
+| 提交准入窗口 | `VulkanDevAttr` 新增准入租约：`BeginSubmitAdmission`/`EndSubmitAdmission` 覆盖 `DeviceQueue::SubmitDetailed` 的预留→驱动→提交绑定全过程；`CloseStopAdmissions` 只封门，`CloseDrainSubmitted` 等待在飞窗口退出后才轮询 tracker |
+| 无凭据落账 | `Record` 的零/未知凭据记录必须为未消费预留让出容量；否则身份明细会被溢出掩盖。`Drain()`（进程收尾）同时清空预留，使其成为真正的收支归零 |
+| 独立上下文封门 | `GraphicsContext::Close` 仅当设备提交准入已关闭（设备整体关闭）时才封设备级退休访问；共享设备上的独立上下文关闭保留访问，由整机关闭负责最终封门；设备贡献者回调中的退休推迟到 `SealUseIndex` 阶段再封门 |
+| owner 事务 | 凭据冲突判定移到 owner 绑定之前；零 owner 且持有凭据的记录在簿析构时归还凭据，而非随记录消失 |
+
+### 3.8.2 验证（Debug、Windows 18 2026）
+
+```text
+TestResourceHolderRights    593 项全部通过（新增 H29 无凭据容量、
+                                          H30 owner/凭据事务顺序）
+TestBufferC03Evidence       2425 项全部通过（新增 G8 设备层封门重试、
+                                          G9 提交准入窗口协议、G10 设备层等待提交窗口）
+TestBufferCloseGate         81 项全部通过
+TestSubmissionTracker       PASS
+TestResourceRetireBook      137 项全部通过
+TestResourceRetirementDrain 221 项全部通过
+TestManagedResource         353 项全部通过
+TestRetirementTransaction   222 项全部通过
+TestBufferLifecycleRepair   84 项全部通过
+TestBufferHandleLifecycle   887 项全部通过
+TestAppFrameworkClose       通过
+TestMultiWorldCloseGPU      62 项全部通过（真实设备）
+TestGeometryRetireGPU       134 项全部通过（真实设备）
+TestBufferRetireGPU         226 项全部通过（真实设备）
+```
+
+Release 复跑：`TestResourceHolderRights` 593、`TestBufferC03Evidence` 2425、
+`TestBufferCloseGate` 81、`TestMultiWorldCloseGPU` 62，全部通过。
+
+### 3.8.3 仍不覆盖
+
+- 独立上下文关闭时设备仍接收其它上下文的提交：提交准入窗口与纪元只能保证
+  本上下文的证据边界；跨上下文并发提交未被构造为判别性测试。
+  （第九轮已把该场景改为 fail-closed，见 §3.9。）
+- 真实设备丢失、绕过 `DeviceQueue::SubmitDetailed` 的提交入口、凭据发号回绕。
+
+## 3.9 第九轮：共享设备独立关闭与排空预算（2026-12-11）
+
+### 3.9.1 改动
+
+| 领域 | 内容 |
+|---|---|
+| 独立关闭 | `ECSContext::Close` / `GraphicsContext::Close` 在「设备仍接收提交 + 静默未证明」时，无论贡献者数量多少，都在退休任何资源之前返回可重试 `Blocked`（零销毁：不退休、不解除借用、不注销贡献者）；`AppFramework::Close` / `VulkanDevice::Close`（设备整体关闭）后重试正常收敛。设备丢失与无设备的纯 CPU 路径不变 |
+| 单贡献者边界 | 单个已登记贡献者不能证明不存在未登记队列提交者；独立上下文不再自行补齐设备静默证据，必须由设备所有者关闭准入并建立静默 |
+| 排空预算 | `CloseDrainSubmitted` 入口取一次 `GetMonotonicUs()` deadline，准入窗口等待与 tracker 轮询/sleep 共用剩余预算；失败原因新增 `budget=` / `admission_wait=` |
+
+### 3.9.2 验证（Debug，Windows 18 2026）
+
+| 用例 | 结果 |
+|---|---|
+| `TestBufferC03Evidence` | 2434 项全部通过（新增 G11 排空预算） |
+| `TestMultiWorldCloseGPU` | 72 项全部通过（真实设备；MW-2/MW-3/MW-5 改为「独立关闭先 Blocked、宿主关闭开始后收敛」并保留零销毁断言） |
+| `TestSubmissionTracker` / `TestBufferCloseGate` / `TestAppFrameworkClose` / `TestGeometryRetireGPU` / `TestOffscreenUsesGPU` / `TestResourceRetirementDrain` | 全部通过 |
+| 32 项邻近回归（含 `TestResourceHolderRights`、`TestBufferRetireGPU`、`TestGeometryRetirement`、`TestRetirementTransaction`、`TestProductionRetireWiring`、`TestLifecycleOrderInvariants`、`TestEcsCloseStateMachine`、`TestPipelineRetireGPU` 等） | 通过 27 项 |
+
+G11 实测：准入窗口占用 150ms 后放行、tracker 仍无法证明完成（预算 200ms）时，
+`CloseDrainSubmitted` 总耗时 212ms —— 若「等准入」与「轮询 tracker」各拿一份完整
+预算，总耗时会超过 350ms，因此该用例是可判别的。
+
+本次单贡献者回归验证：`TestGeometryRetireGPU` 在仅有 GraphicsContext 一个已登记关闭
+贡献者、设备开放提交且未证明静默时，确认独立关闭返回 `Blocked` 且不退休对象或注销
+贡献者；随后由设备所有者关闭可成功收敛。`TestGeometryRetireGPU`、
+`TestMultiWorldCloseGPU`、`TestEcsCloseStateMachine` 与 `TestAppFrameworkClose` 均通过。
+
+### 3.9.3 五项直接 GPU 消费者回归与基建闭环修复（2026-12-11）
+
+此前 5 项直接 GPU 消费者测试失败的真实原因经逐项复现与归因已明确并修复：
+
+| 套件 | 归因 | 修复与当前结果 |
+|---|---|---|
+| `TestTextureRetireGPU` | 夹具在设备仍开放提交时独立调用 `GraphicsContext::Close()` 返回 `Blocked`，失败后 `graphics.Discard()` 置空却在下一行解引用 `graphics->IsClosed()` 触发空指针崩溃；此外 `GraphicsContext::Close()` 在静默后未排空 `credential_retire_book_` 中的 `TextureAssetRequests()` | 夹具改走设备所有者先停准入并建立静默的关闭顺序并加空指针保护；新增 `TextureManager::RetireTextureAssetOnQuiesce` 于静默后排空 `TextureAssetRequests()` → **PASS** |
+| `TestTextureUploadRetireGPU` | 夹具关闭顺序不匹配；且空录制命令单元（`GetActiveUseCount()==0`）在 `End()` 计入 `UseSetAuditRecorded` 后被 `DeviceQueue::SubmitDetailed` 跳过，导致 `recorded=1` 滞留 | 夹具按设备所有者协议关闭；`DeviceQueue::SubmitDetailed` 对跳过但已 `Recorded` 的空命令单元在提交成功后收口复位（不进 `UseSetSubmitGroup`、不阻塞连续录制或故障重试） → **PASS** |
+| `TestReadbackTrackedGPU` | 同上（夹具顺序不匹配 + 空录制命令单元 `recorded=1` 滞留） | 同上 → **PASS** |
+| `TestResourceRetirePerfGPU` | 同上 | 同上 → **PASS** |
+| `TestWireContractGPU` | 夹具 `CloseContextTerminal` 在设备开放提交时独立关闭上下文导致 exit 453 | 夹具在最后一个 GPU 阶段按设备所有者顺序先停准入与静默再关闭上下文 → **PASS** |
+
+同时补齐以下基建协议边界与判别性验证：
+- **外层 `FrameSubmission` 提交租约**：`RenderTargetData::SubmitDetailed` 与 `SwapchainRenderTarget::Submit` 现已在外层事务入口持有 `BeginSubmitAdmission()` 租约，覆盖 `PrepareSubmit → queue->SubmitDetailed → CommitSubmitted / CancelReservation / MarkSubmitUnknown`；`TestSubmissionEvidenceGPU` 新增队列返回后、外层 `FrameSubmission` 结算前的交接屏障验证（**PASS**）。
+- **共享设备录制与多贡献者管理访问**：`TestMultiWorldCloseGPU` 补充了独立关闭 `Blocked` 后同设备另一队列真实录制、提交并证明完成的验证；`TestAppFrameworkClose` 补充了正常关闭路径下 `SealUseIndex` 持有管理访问阻塞、保留依赖树与释放重试收敛的验证（均 **PASS**）。
+
+当前基建阶段门（2026-12-11，12 项定向回归与 5 项直接 GPU 消费者测试）：**12/12 PASS**（`TestAppFrameworkClose`、`TestSubmissionEvidenceGPU`、`TestMultiWorldCloseGPU`、`TestTextureRetireGPU`、`TestResourceRetirePerfGPU`、`TestTextureUploadRetireGPU`、`TestReadbackTrackedGPU`、`TestWireContractGPU`、`TestResourceHolderRights`、`TestBufferC03Evidence`、`TestUseEvidenceCore`、`TestBufferCloseGate`）。
+
+### 3.9.4 贡献者阶段拆分与真实设备丢失
+
+- **贡献者「退休 / 销毁」阶段拆分**：已在设备关闭流程中将 `ContributorRetireResources`、`SealUseIndex` 与 `ContributorDestroyDependents` 拆开，正常与设备丢失路径下均已有持有管理访问阻塞并保留依赖树、释放后重试收敛的测试覆盖。
+- **真实设备丢失**：仍只有伪造/注入钩子覆盖，未在物理掉卡环境验证。
+
 ## 4. 未覆盖 / 不在本阶段
 
 - **非 Linux POSIX**：`TestThreadTeardown` 的自身可执行路径仅实现 Linux/macOS；
@@ -341,11 +491,9 @@ TestBufferHandleLifecycle   887 项全部通过（BO-40 准入 + 引脚双入口
 - **`CMCore` `pthread_t` 位拷贝**：未在非 Windows 平台验证；列为未验证。
 - **真实 CI 接线**：`check-thread-contract.ps1` 只在本地执行；未确认仓库远端
   CI 会调用它，因此不宣称 CI 已启用。
-- **`TestFontSourceRetirement` 7 项失败（预存在，非本阶段引入）**：
-  `6503fcee7` 在 `ReleaseFontSource` 增加 `FontSourceRetirementBlockedByShares`
-  （消费者份额计入阻塞），但 `TestFontSourceRetirement` 未同步更新；该测试在
-  本阶段开始前即与该实现冲突。本阶段未修改字体生命周期（超出基建边界），
-  不复述为通过。
+- **`TestFontSourceRetirement` 7/63 项失败（未归因 / 不在基建范围）**：
+  当前仅能确认 `6503fcee7` 为当前 `HEAD` 祖先，尚无同环境隔离对比基线证明这些失败
+  由何引入；本阶段未修改字体生命周期（超出基建边界），不宣称通过，也不归为基建缺陷。
 - **回读退休队列与来源保活、线条、VDM 子区间、文本缓冲、整体 GPU 验收**：
   仍未完成；本阶段结论不能替代。
 - **回读满队提前释放**：仍开放。
@@ -373,13 +521,18 @@ TestBufferHandleLifecycle   887 项全部通过（BO-40 准入 + 引脚双入口
    会跳过命令池 `UntrackObject`。**没有**访问者时，析构兜底会真正执行一次拆除
    （不再只归还寿命引用而让整组泄漏）。宿主的正确做法是修复关闭路径，而不是
    依赖析构兜底。
-6. `DrainUseIndex` 现在位于 `RetireResources` / `CloseDomains` **之前**：失败
-   返回的 `Blocked` 是**零副作用**的（没有资源被退休、没有域被清、依赖未拆）。
-   宿主应在退休资源前调用 `VulkanDevice::PrepareCloseGate()`；完整 `Close()`
-   随后跳过重复静默/排空。
-7. 丢失设备上依赖拆除失败返回 `DeviceLostLeaked`：整组上下文保留，
-   `DestroyDeviceOnLost` 不会被调用，且 `IsTerminalSuccess()` 为假。调用方不得
-   把它当成已释放；也不得继续按正常关闭流程使用该上下文。
-8. 台账**不是**退休：`DrainAllRegisteredOrphanLedgers()` 只报告不消费；存在
-   残留时关闭报告为非终态成功。`DrainFor(owner)` 仅用于测试与显式进程收尾，
-   生产关闭路径不得用它冒充「已清理」。
+6. `DrainUseIndex` 位于 `RetireResources` / `CloseDomains` **之前**：失败返回的
+   `Blocked` 是**零副作用**的（没有资源被退休、没有域被清、依赖未拆）。宿主应在
+   退休资源前调用 `VulkanDevice::PrepareCloseGate()`；预检只排空 CPU 访问者，
+   完整 `Close()` **仍会**执行真实静默（同一提交纪元内已证明时复用）。
+7. 退休完成、销毁依赖树之前，宿主必须调用 `SealRetirementAccess()`（`AppFramework`
+   与 `GraphicsContext` 已接入）：管理侧证据访问被永久关闭并排空。失败返回
+   `Blocked` 且不得销毁依赖/设备；封门一旦开始不会重新开放准入。
+8. 设备丢失终态出口会先解除管理访问再拆依赖；拆除失败返回 `DeviceLostLeaked`：
+   整组上下文保留，`DestroyDeviceOnLost` 不会被调用，`IsTerminalSuccess()` 为假。
+   调用方不得把它当成已释放，也不得继续按正常关闭流程使用该上下文。
+9. 份额责任预留按**凭据**归属：发行取得 `OrphanReservation`，只有对应责任能消费
+   或归还它；未知/重复凭据不会扣减其他 owner 的名额。镜像容量按全部槽位数预留。
+10. 台账**不是**退休：`DrainAllRegisteredOrphanLedgers()` 只报告不消费；存在
+    残留时关闭报告为非终态成功。`DrainFor(owner)` 仅用于测试与显式进程收尾，
+    生产关闭路径不得用它冒充「已清理」。

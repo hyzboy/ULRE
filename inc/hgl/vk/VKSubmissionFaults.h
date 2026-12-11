@@ -38,6 +38,8 @@ namespace hgl::graph{
  *  - `ResetFail`：在 `ClusterWorkItemGen` 的命令缓冲重置点**跳过真实
  *    vkResetCommandBuffer 并报告失败**。已录制未提交的缓冲不得被释放或退回
  *    Prepared（A4/A5），状态保持不变即保守正确。
+ *  - `QuiesceDeviceLost`：在设备关闭静默调用处模拟 `VK_ERROR_DEVICE_LOST`，
+ *    验证宿主将失败路由回设备丢失终态仲裁。
  */
 enum SubmissionFaultBit:uint32_t
 {
@@ -48,6 +50,7 @@ enum SubmissionFaultBit:uint32_t
     kSubmissionFaultPresentOutOfDate =1u<<4,   ///< present 报 OUT_OF_DATE（重建）
     kSubmissionFaultPresentFail      =1u<<5,   ///< present 报其它错误（fatal）
     kSubmissionFaultResetFail        =1u<<6,   ///< 命令缓冲重置失败
+    kSubmissionFaultQuiesceDeviceLost=1u<<7,   ///< 设备静默返回 DEVICE_LOST
 };
 
 constexpr uint32_t kSubmissionFaultKnownMask =
@@ -57,9 +60,10 @@ constexpr uint32_t kSubmissionFaultKnownMask =
     | kSubmissionFaultSubmitUnknown
     | kSubmissionFaultPresentOutOfDate
     | kSubmissionFaultPresentFail
-    | kSubmissionFaultResetFail;
+    | kSubmissionFaultResetFail
+    | kSubmissionFaultQuiesceDeviceLost;
 
-constexpr int kSubmissionFaultBitCount=7;
+constexpr int kSubmissionFaultBitCount=8;
 
 /// `shots==0` 表示不限次数；内部用该哨兵值区分「无限」与「已耗尽」。
 constexpr uint32_t kSubmissionFaultUnlimitedShots=0xFFFFFFFFu;

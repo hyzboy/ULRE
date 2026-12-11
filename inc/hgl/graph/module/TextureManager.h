@@ -397,6 +397,7 @@ public: // TextureAsset
     // 迁到提交凭据时钟（R3-G，见 TextureRetireClock.h），不再是帧计数；
     // 但它们走的仍是「提交计数 + 宽限」的有界阈值，不是不可变提交 token 租约。
     bool RetireTextureAsset(TextureHandle handle, const GpuSubmissionToken &token, const char *reason = nullptr);
+    bool RetireTextureAssetOnQuiesce(TextureHandle handle, bool quiesce_proven, const char *reason = nullptr);
     int PumpTextureRetirement(const SubmissionCompletionOracle *oracle);
     uint32 PendingTextureRetirementCount() const;
     DeferredRetirementQueue::Stats GetTextureRetirementStats() const;

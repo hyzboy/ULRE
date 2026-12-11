@@ -23,6 +23,7 @@
 #include <hgl/ecs/core/Context.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKDeviceClose.h>
+#include <hgl/vk/VKSubmissionFaults.h>
 #include <hgl/platform/Window.h>
 #include <hgl/type/String.h>
 #include <hgl/log/Log.h>
@@ -50,6 +51,9 @@ namespace
         graph::DeviceCloseStatus reentry_status = graph::DeviceCloseStatus::Closed;
         graph::DeviceCloseStage reentry_stage = graph::DeviceCloseStage::None;
         AnsiString reentry_reason;
+
+        bool hold_managed_access_on_retire = false;
+        graph::ResourceUseIndexAccess held_managed_access;
 
         WatchContributor(AppFramework *app, graph::VulkanDevice *dev)
             : app_(app), dev_(dev)
@@ -85,6 +89,12 @@ namespace
 
             // §3.3-5：退休只能发生在唯一静默点之后。
             quiesce_proven_at_retire = (dev_ && dev_->IsQuiesceProven());
+
+            if (hold_managed_access_on_retire && dev_ && dev_->GetDevAttr() &&
+                !held_managed_access.IsValid())
+            {
+                held_managed_access = dev_->GetDevAttr()->AcquireUseIndexForRetirement();
+            }
 
             reason.Clear();
             return true;
@@ -193,6 +203,172 @@ namespace
             return 2;
 
         GLogInfo(u8"P1 通过：%s", report.ToString().c_str());
+        return 0;
+    }
+
+    int ProbeNormalCloseMultiContributorWithManagedAccess()
+    {
+        AppFramework app(OS_TEXT("TestAppFrameworkClose-NormalManagedAccess"));
+        if (!app.Init(64, 64))
+        {
+            GLogWarning(u8"跳过正常关闭多贡献者管理访问子用例：AppFramework::Init 失败");
+            (void)app.Close();
+            return 1;
+        }
+
+        graph::VulkanDevice *device = app.GetDevice();
+        graph::GraphicsContext *graphics =
+            app.GetECSContext() ? app.GetECSContext()->Environment().GetGraphicsContext() : nullptr;
+        if (!Check(device && graphics && graphics->GetBufferManager(),
+                   "正常关闭多贡献者用例必须有活动图形模块"))
+            return 7;
+
+        graph::DeviceClosePolicy policy;
+        policy.use_index_timeout_ns = 10000000ull;
+
+        const graph::DeviceCloseReport gate = device->PrepareCloseGate(policy);
+        if (!Check(gate.status == graph::DeviceCloseStatus::GatePrepared,
+                   "正常关闭多贡献者用例预检门必须准备完成"))
+            return 7;
+
+        auto managed_access = device->GetDevAttr()->AcquireUseIndexForRetirement();
+        if (!Check(managed_access.IsValid(),
+                   "预检门通过后、封门前必须能取得退休期管理访问"))
+            return 7;
+
+        const graph::DeviceCloseReport blocked = app.Close(policy);
+        if (!Check(blocked.status == graph::DeviceCloseStatus::Blocked &&
+                   blocked.stage == graph::DeviceCloseStage::SealUseIndex,
+                   "正常关闭持有管理访问时必须阻塞在 SealUseIndex"))
+        {
+            GLogError(u8"  实况：%s", blocked.ToString().c_str());
+            managed_access.Reset();
+            return 7;
+        }
+        if (!Check(!app.IsClosed() && !device->IsDeviceClosed() &&
+                   graphics->GetBufferManager() != nullptr,
+                   "SealUseIndex 阻塞时必须保留依赖模块与设备"))
+        {
+            managed_access.Reset();
+            return 7;
+        }
+
+        managed_access.Reset();
+        const graph::DeviceCloseReport retry = app.Close(policy);
+        if (!Check(retry.status == graph::DeviceCloseStatus::Closed && app.IsClosed(),
+                   "释放管理访问后多贡献者重试必须收敛到 Closed"))
+        {
+            GLogError(u8"  重试实况：%s", retry.ToString().c_str());
+            return 7;
+        }
+
+        GLogInfo(u8"正常关闭多贡献者管理访问阻塞重试通过：%s", retry.ToString().c_str());
+        return 0;
+    }
+
+    int ProbeDeviceLostDuringHostQuiesce()
+    {
+        AppFramework app(OS_TEXT("TestAppFrameworkClose-DeviceLost"));
+        if (!app.Init(64, 64))
+        {
+            GLogWarning(u8"跳过设备丢失关闭子用例：AppFramework::Init 失败");
+            (void)app.Close();
+            return 1;
+        }
+
+        graph::VulkanDevice *device = app.GetDevice();
+        graph::GraphicsContext *graphics =
+            app.GetECSContext()->Environment().GetGraphicsContext();
+        if (!Check(device && graphics && graphics->GetBufferManager(),
+                   "设备丢失用例必须有活动图形模块"))
+            return 6;
+
+        graph::DeviceClosePolicy policy;
+        policy.use_index_timeout_ns = 10000000ull;
+        graph::SubmissionFaults::Arm(graph::kSubmissionFaultQuiesceDeviceLost, 1u);
+        const graph::DeviceCloseReport report = app.Close(policy);
+        graph::SubmissionFaults::Clear();
+
+        if (!Check(report.status == graph::DeviceCloseStatus::DeviceLostLeaked,
+                   "宿主静默期间设备丢失必须转入设备终态仲裁并保留未收敛资源"))
+        {
+            GLogError(u8"  实况：%s", report.ToString().c_str());
+            return 6;
+        }
+        if (!Check(report.device_lost && !report.dependents_destroyed &&
+                   graphics->GetBufferManager() != nullptr && !device->IsDeviceClosed(),
+                   "设备丢失且资源未收敛时必须保留贡献者模块与设备"))
+            return 6;
+
+        const graph::DeviceCloseReport retry = app.Close(policy);
+        if (!Check(retry.status == graph::DeviceCloseStatus::DeviceLostFinalized,
+                   "资源退休重试必须到达设备丢失终态"))
+            return 6;
+        if (!Check(app.IsClosed(), "设备丢失终态必须结束宿主关闭"))
+            return 6;
+
+        GLogInfo(u8"设备丢失宿主路径安全保留：%s", retry.ToString().c_str());
+        return 0;
+    }
+
+    int ProbeDeviceLostWithManagedAccess()
+    {
+        AppFramework app(OS_TEXT("TestAppFrameworkClose-DeviceLostAccess"));
+        if (!app.Init(64, 64))
+        {
+            GLogWarning(u8"跳过设备丢失管理访问子用例：AppFramework::Init 失败");
+            (void)app.Close();
+            return 1;
+        }
+
+        graph::VulkanDevice *device = app.GetDevice();
+        graph::GraphicsContext *graphics =
+            app.GetECSContext()->Environment().GetGraphicsContext();
+        if (!Check(device && graphics && graphics->GetBufferManager(),
+                   "管理访问用例必须有活动图形模块"))
+            return 6;
+
+        auto managed_access = device->GetDevAttr()->AcquireUseIndexForRetirement();
+        if (!Check(managed_access.IsValid(),
+                   "设备丢失用例必须持有退休期管理访问"))
+            return 6;
+
+        graph::DeviceClosePolicy policy;
+        policy.use_index_timeout_ns = 10000000ull;
+        device->NotifyDeviceLost(VK_ERROR_DEVICE_LOST);
+        const graph::DeviceCloseReport blocked = device->Close(policy);
+        if (!Check(blocked.status == graph::DeviceCloseStatus::Blocked,
+                   "设备丢失时退休管理访问仍在飞必须保留上下文"))
+        {
+            GLogError(u8"  实况：%s", blocked.ToString().c_str());
+            return 6;
+        }
+        if (!Check(graphics->GetBufferManager() != nullptr && !device->IsDeviceClosed(),
+                   "退休访问未封门前不得销毁 GraphicsContext 模块或设备"))
+            return 6;
+
+        managed_access.Reset();
+        const graph::DeviceCloseReport report = device->Close(policy);
+        if (!Check(report.status == graph::DeviceCloseStatus::DeviceLostLeaked,
+                   "释放管理访问后仍未退休资源必须继续保留"))
+        {
+            GLogError(u8"  实况：%s", report.ToString().c_str());
+            return 6;
+        }
+        if (!Check(!report.dependents_destroyed && !device->IsDeviceClosed() &&
+                   graphics->GetBufferManager() != nullptr,
+                   "资源未收敛时仍不得销毁依赖或设备"))
+            return 6;
+
+        const graph::DeviceCloseReport host_report = app.Close(policy);
+        if (!Check(host_report.IsTerminalSuccess() && app.IsClosed(),
+                   "设备终态完成后宿主关闭仍须收敛"))
+        {
+            GLogError(u8"  宿主实况：%s", host_report.ToString().c_str());
+            return 6;
+        }
+
+        GLogInfo(u8"设备丢失管理访问路径通过：%s", report.ToString().c_str());
         return 0;
     }
 
@@ -315,6 +491,18 @@ int main()
     }
     if (p1 != 0)
         return p1;
+
+    const int normal_access = ProbeNormalCloseMultiContributorWithManagedAccess();
+    if (normal_access != 0 && normal_access != 1)
+        return normal_access;
+
+    const int lost = ProbeDeviceLostDuringHostQuiesce();
+    if (lost != 0 && lost != 1)
+        return lost;
+
+    const int lost_access = ProbeDeviceLostWithManagedAccess();
+    if (lost_access != 0 && lost_access != 1)
+        return lost_access;
 
     ProbeDtorBottomLine();
 

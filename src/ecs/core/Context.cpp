@@ -346,36 +346,51 @@ namespace hgl
             {
                 DeviceRetireVerdict verdict = device->SampleRetireVerdict();
 
-                if (!verdict.can_retire && !verdict.device_lost
+                if (!verdict.device_lost
                     && !device->IsQuiesceProven() && device->AreAdmissionsOpen())
                 {
-                    // 任一阶段失败都必须终止本次关闭：重新采样只会回答「此刻有没有
-                    // 证据阻止退休」，无法表达「刚才那一阶段已经失败」。
-                    if (!device->CloseResolveRecorded(report) ||
-                        !device->CloseDrainSubmitted(policy, report) ||
-                        !device->CloseQuiesce(report))
-                    {
-                        if (report.reason.IsEmpty())
-                            report.reason = "device close stage failed before quiesce";
-                        report.status = DeviceCloseStatus::Blocked;
+                    // 设备仍开放提交：独立上下文**不得**替设备决定静默点。即使关闭
+                    // 贡献者表里只有本世界，也不能证明没有未登记的队列提交者；自行
+                    // ResolveRecorded→DrainSubmitted→Quiesce 只能得到「某一刻没有在飞
+                    // 工作」的点证据，挡不住下一刻的新提交，因此在退休任何资源之前
+                    // fail-closed（可重试 Blocked）。
+                    //
+                    // 收敛路径由所有者负责：宿主/设备所有者先关闭设备提交准入并建立
+                    // 静默（`AppFramework::Close` 或 `VulkanDevice::Close`），设备随后在
+                    // RetireResources 阶段反调 `ContributorRetireResources`，本世界届时
+                    // 正常退休；直接关闭本世界则须等设备关闭开始之后再重试。
+                    report.status   = DeviceCloseStatus::Blocked;
+                    report.blockage = verdict.blockage;
+                    report.reason   = "device still admits submissions: standalone context close "
+                                      "cannot prove GPU quiesce; close the device through its host first";
 
-                        close_report_ = report;
-                        in_close_     = false;
+                    close_report_ = report;
+                    in_close_     = false;
 
-                        GLogWarning(u8"ECSContext::Close：设备关闭阶段失败，不进入资源退休（可重试）：%s",
-                                    report.reason.c_str());
-                        return close_report_;
-                    }
-
-                    verdict = device->SampleRetireVerdict();
+                    GLogWarning(u8"ECSContext::Close：设备仍开放提交，拒绝进入 GPU 退休（可重试）：%s",
+                                report.reason.c_str());
+                    return close_report_;
                 }
 
-                retire_open = verdict.can_retire
-                    || (verdict.device_lost && policy.finalize_on_device_lost);
+                // 与 GraphicsContext 同口径：无阻塞证据不等于已证明 GPU 静默。
+                // 管线/帧缓存是 GPU 依赖对象，必须在真实静默（或明确按设备丢失
+                // 策略终结）之后才销毁。
+                const bool quiesce_proven = device->IsQuiesceProven();
+
+                retire_open = (verdict.device_lost && policy.finalize_on_device_lost) ||
+                              (!verdict.device_lost && quiesce_proven);
+
+                if (!retire_open && !verdict.device_lost && !quiesce_proven &&
+                    !device->AreAdmissionsOpen())
+                    report.reason = "device close already in progress: quiesce not proven; "
+                                    "ECS retirement must wait for the device sequence";
+                else if (!retire_open && report.reason.IsEmpty())
+                    report.reason = "GPU retire not proven: device quiesce has not been established";
+
                 report.status = retire_open ? verdict.status : DeviceCloseStatus::Blocked;
                 report.device_lost = verdict.device_lost;
                 report.blockage = verdict.blockage;
-                report.reason = verdict.reason;
+                report.reason = retire_open ? verdict.reason : report.reason;
             }
 
             if (!retire_open)

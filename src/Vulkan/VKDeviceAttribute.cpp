@@ -29,6 +29,7 @@ VulkanDevAttr::VulkanDevAttr(VulkanInstance *inst,const VulkanPhyDevice *pd,Vulk
     // 提交追踪器与设备实例同生命周期：所有 DeviceQueue wrapper 的提交记录、
     // fence 环所有权、物理队列同步域都由它托管（方案 A §4.1 / R1-1）。
     submission_tracker=new SubmissionTracker(device_generation);
+    submission_tracker->SetSubmitEpochCounter(&submit_epoch);
 
     // C03 用途索引：与设备实例同生命周期。缺失 ⇒ 退休侧一律保守等待（fail-closed）。
     // 门与索引放在独立控制块：设备属性析构后，仍持有 acquire 窗口/访问租约的
@@ -116,6 +117,86 @@ bool VulkanDevAttr::ShutdownUseIndex(const double timeout_sec) noexcept
     return use_index_control ? use_index_control->Shutdown(timeout_sec) : true;
 }
 
+bool VulkanDevAttr::CloseUseIndexRetirement(const double timeout_sec) noexcept
+{
+    return use_index_control ? use_index_control->CloseRetirementAdmissionAndWait(timeout_sec)
+                             : true;
+}
+
+bool VulkanDevAttr::IsUseIndexRetirementOpen() const noexcept
+{
+    return use_index_control && use_index_control->IsRetirementOpen();
+}
+
+bool VulkanDevAttr::IsUseIndexRetirementSealed() const noexcept
+{
+    return use_index_control && !use_index_control->IsRetirementOpen() &&
+           use_index_control->IsQuiescent();
+}
+
+bool VulkanDevAttr::BeginSubmitAdmission() const noexcept
+{
+    hgl::MutexLock guard(&submit_admission_gate);
+
+    if (submit_admission_closed)
+        return false;
+
+    ++submit_admitters;
+    return true;
+}
+
+void VulkanDevAttr::EndSubmitAdmission() const noexcept
+{
+    hgl::MutexLock guard(&submit_admission_gate);
+
+    if (submit_admitters > 0)
+        --submit_admitters;
+
+    if (submit_admitters == 0)
+        submit_admission_cond.Broadcast();
+}
+
+void VulkanDevAttr::CloseSubmitAdmission() const noexcept
+{
+    hgl::MutexLock guard(&submit_admission_gate);
+    submit_admission_closed = true;
+}
+
+bool VulkanDevAttr::WaitSubmitAdmitters(const double timeout_sec) const noexcept
+{
+    const bool   bounded  = timeout_sec > 0.0;
+    const double deadline = bounded ? hgl::GetMonotonicSec() + timeout_sec : 0.0;
+
+    hgl::MutexLock guard(&submit_admission_gate);
+
+    while (submit_admitters != 0)
+    {
+        if (!bounded)
+            return false;
+
+        const double remaining = deadline - hgl::GetMonotonicSec();
+
+        if (remaining <= 0.0)
+            return false;
+
+        submit_admission_cond.Wait(&submit_admission_gate, remaining);
+    }
+
+    return true;
+}
+
+bool VulkanDevAttr::IsSubmitAdmissionClosed() const noexcept
+{
+    hgl::MutexLock guard(&submit_admission_gate);
+    return submit_admission_closed;
+}
+
+bool VulkanDevAttr::IsSubmitAdmissionDrained() const noexcept
+{
+    hgl::MutexLock guard(&submit_admission_gate);
+    return submit_admitters == 0;
+}
+
 uint32 VulkanDevAttr::UseIndexInFlightQueries() const noexcept
 {
     return use_index_control ? use_index_control->InFlightQueryCount() : 0u;
@@ -148,6 +229,22 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
 
     if(use_index_control)
     {
+        // 先永久关闭管理侧证据访问：走到销毁设备上下文时，任何仍需管理访问的
+        // 上层都已错过自己的关闭阶段，继续放行只会制造悬垂访问。
+        const double retirement_budget = force_tracker ? 0.0 : use_index_timeout_sec;
+
+        if(!CloseUseIndexRetirement(retirement_budget) && !force_tracker)
+        {
+            io.use_index_leases    = UseIndexAccessCount();
+            io.use_index_in_flight = UseIndexInFlightQueries();
+            io.reason = AnsiString("use-index retirement access not drained: leases=") +
+                        AnsiString::numberOf(io.use_index_leases) +
+                        AnsiString(" in_flight=") + AnsiString::numberOf(io.use_index_in_flight);
+            GLogError(u8"[CLOSE] 退休期管理访问未排空（gen=%llu）：%s；保留设备上下文",
+                      (unsigned long long)device_generation,io.reason.c_str());
+            return false;
+        }
+
         use_index_drained = ShutdownUseIndex(force_tracker ? 0.0 : use_index_timeout_sec);
 
         if(!use_index_drained)

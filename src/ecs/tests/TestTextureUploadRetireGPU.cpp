@@ -204,8 +204,18 @@ namespace
         // （泄漏一个上下文）也不把契约违约升级成整个套件的崩溃（PL8 同口径）。
         hgl::AutoDelete<GraphicsContext> graphics { new GraphicsContext(probe.device) };
 
-        auto close_terminal = [&graphics]() -> bool
+        auto close_terminal = [&probe, &graphics]() -> bool
         {
+            if (probe.device)
+            {
+                DeviceCloseReport step;
+                (void)probe.device->PrepareCloseGate(DeviceClosePolicy::Default());
+                (void)probe.device->CloseStopAdmissions(step);
+                (void)probe.device->CloseResolveRecorded(step);
+                (void)probe.device->CloseDrainSubmitted(DeviceClosePolicy::Default(), step);
+                (void)probe.device->CloseQuiesce(step);
+            }
+
             for (int attempt = 0; attempt < 3 && !graphics->IsClosed(); ++attempt)
                 graphics->Close();
 

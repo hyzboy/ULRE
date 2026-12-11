@@ -1045,6 +1045,27 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     SwapchainFrameSync& slot  = sync_slots[current_slot];
     SwapchainImage*     image = swapchain->sc_image + acquired_image;
 
+    // Keep device-close submit admission across the entire outer FrameSubmission
+    // transaction (PrepareSubmit -> queue->SubmitDetailed -> Commit/Cancel/MarkUnknown).
+    const VulkanDevAttr *dev_attr = slot.queue ? slot.queue->GetDevAttr() : nullptr;
+    if(dev_attr && !dev_attr->BeginSubmitAdmission())
+    {
+        fail_not_submitted("device-admissions-closed");
+        acquire_window_open = false;
+        return false;
+    }
+
+    struct OuterSubmitAdmissionGuard
+    {
+        const VulkanDevAttr *attr = nullptr;
+
+        ~OuterSubmitAdmissionGuard()
+        {
+            if(attr)
+                attr->EndSubmitAdmission();
+        }
+    } outer_admission_guard{dev_attr};
+
     // 等待列表：本槽 image_available（COLOR_ATTACHMENT_OUTPUT）+ 上传车道（latest signal）
     // + 调用方额外等待（A1：本帧各离屏 RT 的车道值）
     constexpr uint32_t MAX_WAITS = 16;

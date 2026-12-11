@@ -585,6 +585,12 @@ bool SubmissionTracker::CommitSubmission(const uint64_t ring_id,const uint64_t s
     record.state=SubmissionRecordState::Submitted;
     record.token.submitted=1u;
 
+    // 设备级提交纪元：任何成功提交都会让此前的静默证明失效。递增必须在
+    // 记录转 Submitted 之后、释放 lock 之前，保证静默线程读到的纪元
+    // 要么覆盖这次提交（更晚），要么这次提交发生在静默之后（证明作废）。
+    if(submit_epoch_counter!=nullptr)
+        submit_epoch_counter->fetch_add(1u);
+
     ring->last_submitted_fence=slot;
     ring->reserved_serial=0;
 

@@ -1408,6 +1408,258 @@ namespace
         Ledger::Instance().Drain();
     }
 
+    // ── H26：作废身份必须归还自己的凭据（反复作废不得耗尽台账容量）──────────
+    void TestForgetReleasesReservation()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        GenerationalSlotMap<GeometryAssetTag, int> map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        Registry registry;
+
+        const uint32 baseline = Ledger::Instance().ReservedCount();
+
+        bool all_ok = true;
+
+        // 超过 kMaxRecords：旧实现在作废在世槽位时不归还凭据，跑到 4096 次
+        // 后发行会被永久拒绝。
+        for (int i = 0; i < 5000; ++i)
+        {
+            int payload = i;
+            const Handle handle = map.Acquire(&payload);
+
+            Share share;
+            if (registry.Acquire(handle, share) != HolderAcquireStatus::Ok)
+            {
+                all_ok = false;
+                break;
+            }
+
+            if (map.Release(handle) != &payload)
+            {
+                all_ok = false;
+                break;
+            }
+
+            const HolderForgetResult forgotten = registry.Forget(handle);
+
+            if (forgotten.status != HolderForgetStatus::Forgotten ||
+                forgotten.forgotten_shares != 1)
+            {
+                all_ok = false;
+                break;
+            }
+
+            if (Ledger::Instance().ReservedCount() != baseline)
+            {
+                all_ok = false;
+                break;
+            }
+        }
+
+        Check(all_ok, "H26 反复作废/复用身份不得泄漏台账预留");
+        Check(Ledger::Instance().ReservedCount() == baseline,
+              "H26 结束后预留必须回到基线");
+
+        // 份额随后析构：身份已死，归还只能是 StaleShare，不得再动预留。
+        Ledger::Instance().Drain();
+    }
+
+    // ── H27：凭据只消费自己那份 —— 未知/重复凭据不得吞掉别人的容量 ──────────
+    void TestReservationIsTokenScoped()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        const uint32 baseline = Ledger::Instance().ReservedCount();
+
+        const OrphanReservation a = Ledger::Instance().ReserveResponsibility();
+        const OrphanReservation b = Ledger::Instance().ReserveResponsibility();
+
+        Check(a != 0 && b != 0 && a != b, "H27 两次预留必须给出不同凭据");
+        Check(Ledger::Instance().ReservedCount() == baseline + 2,
+              "H27 前置：两份预留都必须记账");
+
+        // 重复归还 + 未知凭据：都不得扣到 b 头上。
+        Ledger::Instance().ReleaseReservation(a);
+        Ledger::Instance().ReleaseReservation(a);
+        Ledger::Instance().ReleaseReservation(a + 1000000);
+
+        Check(Ledger::Instance().ReservedCount() == baseline + 1,
+              "H27 重复/未知凭据不得消费他人预留");
+
+        const Handle handle = MakeHandle(95, 1);
+
+        Ledger::Instance().Record(9301, handle, 1, 0, b);
+
+        Check(Ledger::Instance().ReservedCount() == baseline,
+              "H27 记录必须消费自己的凭据");
+        Check(Ledger::Instance().PendingCountFor(9301) == 1u,
+              "H27 记录必须落账");
+
+        Ledger::Instance().Drain();
+    }
+
+    // ── H28：每个待交接槽位都保留自己的凭据（镜像容量覆盖全部槽位）────────
+    void TestMultiplePendingResponsibilitiesKeepReservations()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        Registry registry;
+
+        const uint32 baseline = Ledger::Instance().ReservedCount();
+
+        const Handle handles[3] = {MakeHandle(96, 1), MakeHandle(97, 1), MakeHandle(98, 1)};
+        Share shares[3];
+
+        bool acquired = true;
+
+        for (int i = 0; i < 3; ++i)
+            if (registry.Acquire(handles[i], shares[i]) != HolderAcquireStatus::Ok)
+                acquired = false;
+
+        Check(acquired, "H28 前置：三个身份都必须能发行");
+        Check(Ledger::Instance().ReservedCount() == baseline + 3,
+              "H28 每个在世份额必须各自持有预留");
+
+        bool released = true;
+
+        for (int i = 0; i < 3; ++i)
+            if (shares[i].Release() != HolderReleaseStatus::ReleasedLast)
+                released = false;
+
+        Check(released, "H28 三份最后归还都必须进入待交接");
+        Check(!registry.HasOrphanOverflow(),
+              "H28 多个待交接责任不得破坏镜像不变量");
+        Check(registry.PendingReturnCount() == 3,
+              "H28 三个待交接责任必须同时可见");
+
+        registry.SealAndTransferResponsibility();
+
+        Check(Ledger::Instance().PendingCountFor(registry.OwnerID()) == 3u,
+              "H28 封口必须把三份责任各自落账");
+        Check(Ledger::Instance().ReservedCount() == baseline,
+              "H28 每条记录必须只消费自己的凭据");
+
+        Ledger::Instance().Drain();
+    }
+
+
+    // ── H29：无凭据责任不得挤占预留容量（身份明细不得被溢出掩盖）──────────
+    void TestUnbackedRecordsDoNotConsumeReservedCapacity()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        const uint32 baseline_reserved = Ledger::Instance().ReservedCount();
+
+        const OrphanReservation token = Ledger::Instance().ReserveResponsibility();
+
+        Check(token != 0, "H29 前置：必须取得预留凭据");
+
+        const uint64 filler_owner = 9401;
+
+        for (int i = 0; i < Ledger::kMaxRecords + 8; ++i)
+            Ledger::Instance().Record(filler_owner, MakeHandle(static_cast<uint32>(i), 1),
+                                      static_cast<uint64>(i) + 1, 0);
+
+        uint32 filler_total = 0;
+        uint32 filler_overflow = 0;
+        ValueArray<Ledger::OrphanRecord> filler_detail;
+
+        Check(Ledger::Instance().SnapshotFor(filler_owner, &filler_detail, &filler_total),
+              "H29 填充记录必须可查询");
+
+        const uint32 expected_detail =
+            static_cast<uint32>(Ledger::kMaxRecords) - baseline_reserved - 1u;
+
+        Check(filler_detail.GetCount() == static_cast<int>(expected_detail),
+              "H29 无凭据记录必须为预留容量让位");
+
+        filler_overflow = filler_total - static_cast<uint32>(filler_detail.GetCount());
+
+        Check(filler_total == static_cast<uint32>(Ledger::kMaxRecords + 8) &&
+                  filler_overflow == static_cast<uint32>(Ledger::kMaxRecords + 8) -
+                                         expected_detail,
+              "H29 被拒的无凭据记录必须如实计入溢出，不得静默丢失");
+
+        const Handle reserved_handle = MakeHandle(1800, 1);
+
+        Ledger::Instance().Record(9402, reserved_handle, 1, 0, token);
+
+        uint32 reserved_count = 0;
+        ValueArray<Ledger::OrphanRecord> detail;
+
+        Check(Ledger::Instance().SnapshotFor(9402, &detail, &reserved_count) &&
+                  reserved_count == 1u && detail.GetCount() == 1 &&
+                  detail[0].handle == reserved_handle && detail[0].serial == 1,
+              "H29 有凭据的责任必须保留身份明细，不得被无凭据记录挤成溢出");
+
+        Ledger::Instance().Drain();
+    }
+
+    // ── H30：owner 绑定不得先于凭据冲突判定 ─────────────────────────────
+    void TestOwnerBindingAfterReservationConflictIsTransactional()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Ledger::Instance().Drain();
+
+        const uint32 baseline_reserved = Ledger::Instance().ReservedCount();
+
+        GenerationalSlotMap<GeometryAssetTag, int> map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        int payload = 1;
+        const Handle handle = map.Acquire(&payload);
+
+        ResourceDependencyGraph graph;
+
+        {
+            ResourceRetireBook<GeometryAssetTag> book(graph);
+
+            Check(book.BindDomain(handle.Domain()), "H30 前置：退休簿必须绑定域");
+
+            int user = 1;
+
+            const OrphanReservation first  = Ledger::Instance().ReserveResponsibility();
+            const OrphanReservation second = Ledger::Instance().ReserveResponsibility();
+
+            Check(first != 0 && second != 0, "H30 前置：两份凭据必须取得");
+
+            Check(book.Request(handle, &user, 0, first) == RetireAcceptStatus::Accepted,
+                  "H30 前置：零 owner 记录必须受理");
+
+            Check(book.Request(handle, &user, 7777, second) ==
+                      RetireAcceptStatus::ContextConflict,
+                  "H30 不同凭据必须返回冲突");
+
+            const auto *records = book.GetRecords();
+
+            Check(records && records->GetCount() == 1 &&
+                      (*records)[0].owner_id == 0 &&
+                      (*records)[0].reservation == first,
+                  "H30 冲突不得先把 owner 绑定到新值");
+
+            Ledger::Instance().ReleaseReservation(second);
+
+            // book 在此析构：owner=0 且持有凭据的记录必须归还凭据（不得泄漏）。
+        }
+
+        Check(Ledger::Instance().ReservedCount() == baseline_reserved,
+              "H30 零 owner 记录消亡时必须归还凭据");
+    }
+
+
     // ── H25：查询失败必须表现为「不可判定」，不得冒充「没有责任」────────────
     void TestLedgerQueryFailureIsVisible()
     {
@@ -1487,7 +1739,7 @@ namespace
 
             Check(records && records->GetCount() == 1 &&
                       (*records)[0].owner_id == 0 &&
-                      (*records)[0].holds_reservation == false,
+                      !(*records)[0].HoldsReservation(),
                   "H24 冲突不得改写 owner 或预留归属");
             Check(Ledger::Instance().ReservedCount() == reserved_before,
                   "H24 冲突不得释放或转移预留");
@@ -1500,7 +1752,7 @@ namespace
                   "H24 相容上下文必须幂等接管");
             Check((*records)[0].owner_id == owner,
                   "H24 接管必须补登记 owner");
-            Check((*records)[0].holds_reservation,
+            Check((*records)[0].HoldsReservation(),
                   "H24 接管必须转移预留归属");
             Check(Ledger::Instance().ReservedCount() == reserved_before,
                   "H24 转移不得归还台账容量");
@@ -1546,6 +1798,11 @@ int main()
     TestLateResponsibilityAfterSealIsStillVisible();
     TestOrphanLedgerDeduplicatesIdentity();
     TestReservationReleasedOnNonLastRelease();
+    TestForgetReleasesReservation();
+    TestReservationIsTokenScoped();
+    TestMultiplePendingResponsibilitiesKeepReservations();
+    TestUnbackedRecordsDoNotConsumeReservedCapacity();
+    TestOwnerBindingAfterReservationConflictIsTransactional();
     TestOwnerConflictIsTransactional();
     TestLedgerQueryFailureIsVisible();
 

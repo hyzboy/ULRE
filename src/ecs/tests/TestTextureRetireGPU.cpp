@@ -278,8 +278,18 @@ namespace
         // 也不把契约违约升级成整个套件的崩溃（PL8 / rh6-upload 同口径）。
         hgl::AutoDelete<GraphicsContext> graphics { new GraphicsContext(probe.device) };
 
-        auto close_terminal = [&graphics]() -> bool
+        auto close_terminal = [&probe, &graphics]() -> bool
         {
+            if (probe.device)
+            {
+                DeviceCloseReport step;
+                (void)probe.device->PrepareCloseGate(DeviceClosePolicy::Default());
+                (void)probe.device->CloseStopAdmissions(step);
+                (void)probe.device->CloseResolveRecorded(step);
+                (void)probe.device->CloseDrainSubmitted(DeviceClosePolicy::Default(), step);
+                (void)probe.device->CloseQuiesce(step);
+            }
+
             for (int attempt = 0; attempt < 3 && !graphics->IsClosed(); ++attempt)
                 graphics->Close();
 
@@ -617,7 +627,7 @@ namespace
 
             // 刻意不手工泵：关闭期资产收敛泵必须自己兑现，且早于模块销毁。
             Check(close_terminal(), "带未兑现退休条目的上下文必须关闭到终态");
-            Check(graphics->IsClosed(), "上下文必须处于已关闭状态");
+            Check(graphics && graphics->IsClosed(), "上下文必须处于已关闭状态");
         }
     }
 } // namespace

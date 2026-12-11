@@ -221,6 +221,44 @@ namespace hgl
                 return retain_and_report(gate_report, "VulkanDevice.PrepareCloseGate");
         }
 
+        // ── 设备级预静默：在退休任何 GPU 资源之前取得真实完成证明 ──────────
+        // 上下文自己的 Close 只能在设备仍开放准入时借用这些阶段；一旦设备
+        // 准入已关闭（例如前一次关闭推进到中途），上下文就不能自行静默，
+        // 必须由宿主先把设备序列推进到静默点，否则会出现「上下文等设备、
+        // 宿主等上下文」的互等。失败时尚未退休/销毁任何东西，可重试。
+        if (device)
+        {
+            report.stage = DeviceCloseStage::StopAdmissions;
+            if (!device->CloseStopAdmissions(report))
+                return retain_and_report(report, "VulkanDevice.StopAdmissions");
+
+            report.stage = DeviceCloseStage::ResolveRecorded;
+            if (!device->CloseResolveRecorded(report))
+                return retain_and_report(report, "VulkanDevice.ResolveRecorded");
+
+            report.stage = DeviceCloseStage::DrainSubmitted;
+            if (!device->CloseDrainSubmitted(policy, report))
+                return retain_and_report(report, "VulkanDevice.DrainSubmitted");
+
+            report.stage = DeviceCloseStage::Quiesce;
+            if (!device->CloseQuiesce(report))
+            {
+                if (!device->IsDeviceLost())
+                    return retain_and_report(report, "VulkanDevice.Quiesce");
+
+                // DEVICE_LOST is owned by the device state machine. It must
+                // still drain CPU submitters, retire contributor resources,
+                // seal management access, and only then destroy dependencies.
+                const DeviceCloseReport lost_report = device->Close(policy);
+                if (!lost_report.IsTerminalSuccess())
+                    return retain_and_report(lost_report, "VulkanDevice.DeviceLostFinalize");
+
+                report = lost_report;
+            }
+
+            report.quiesce_proven = device->IsQuiesceProven();
+        }
+
         // ── 阶段 RetireResources（宿主驱动次序）：先 ECS，后 GraphicsContext。
         // ECSContext 借 GraphicsContext 的 BufferManager 与资产树，必须先于它退休。
         // 设备侧的兜底遍历已是逆注册序（N6/LIFO），但注册序只表达「谁后建」，
@@ -239,6 +277,18 @@ namespace hgl
             const DeviceCloseReport gc_report = graphics_context->Close(policy);
             if (!gc_report.IsTerminalSuccess())
                 return retain_and_report(gc_report, "GraphicsContext");
+        }
+
+        // ── 退休期结束：关闭管理侧证据访问并排空在飞访问。
+        // 上下文自己的 Close 已经做过（幂等）；这里覆盖无 GraphicsContext 或
+        // 只有 ECS 的宿主路径，保证销毁依赖树之前不可能再有管理访问进场。
+        if (device)
+        {
+            report.stage = DeviceCloseStage::SealUseIndex;
+            const DeviceCloseReport sealed = device->SealRetirementAccess(policy);
+
+            if (!sealed.use_index_retirement_closed)
+                return retain_and_report(sealed, "VulkanDevice.SealRetirementAccess");
         }
 
         // ── 阶段 DestroyDependents：拆除宿主拥有的对象，不再依赖成员析构顺序。

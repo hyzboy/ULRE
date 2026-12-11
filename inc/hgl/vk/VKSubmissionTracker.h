@@ -3,6 +3,7 @@
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKSubmissionToken.h>
 #include<hgl/sync/Mutex.h>
+#include<hgl/sync/Atomic.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/time/TimeConst.h>
 #include<hgl/log/Log.h>
@@ -263,6 +264,8 @@ class SubmissionTracker
     uint64_t serial_freeze_limit;
     uint32_t max_records_per_ring;
     ISubmissionProbe *probe;
+    /// 设备级提交纪元（可空）：每次成功提交自增，用于判定静默证明是否过期。
+    hgl::atom_uint64 *submit_epoch_counter = nullptr;
     bool    closed;
     uint64_t total_reservations;      ///< 诊断：累计预留数
     uint64_t rejected_reservations;   ///< 诊断：累计拒绝预留数（含冻结/满/未注册）
@@ -303,6 +306,14 @@ public:
 
     SubmissionTracker(const SubmissionTracker &)=delete;
     SubmissionTracker &operator=(const SubmissionTracker &)=delete;
+
+    /**
+     * 绑定设备级「提交纪元」计数器（可空）。
+     *
+     * 每次成功提交自增。设备静默证明记录自己的纪元，只有纪元未变时才仍
+     * 有效——静默之后的新提交会把旧证明作废，避免用过期证据退休。
+     */
+    void SetSubmitEpochCounter(hgl::atom_uint64 *counter) { submit_epoch_counter = counter; }
 
     /* ── 探针 ───────────────────────────────────────────────────────────── */
 

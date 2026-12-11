@@ -19,6 +19,7 @@
 #include <hgl/vk/ResourceUseIndex.h>
 #include <hgl/vk/VKResourceUseSet.h>
 #include <hgl/vk/VKDeviceAttribute.h>
+#include <hgl/vk/VKSubmissionTracker.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/time/Time.h>
 #include <hgl/graph/core/BufferLifecycleBook.h>
@@ -2260,6 +2261,117 @@ namespace
         Check(attr.CloseVkObjects(report, true), "G2 已排空的兜底关闭必须成功");
     }
 
+    void TestDeviceLostDrainsSubmitWindow()
+    {
+        auto *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+        attr->device = reinterpret_cast<VkDevice>(static_cast<uintptr_t>(0x1));
+        VulkanDevice *device = VulkanDeviceTestAccess::Create(attr);
+
+        DeviceCloseReport quiesce_report;
+        Check(!device->CloseQuiesce(quiesce_report),
+              "G3 public quiesce must reject while device admission is open");
+        Check(device->AreAdmissionsOpen() && !device->IsQuiesceProven(),
+              "G3 rejected quiesce must not alter admission or establish proof");
+
+        struct SubmitWindow
+        {
+            hgl::Mutex lock;
+            hgl::CondVar cond;
+            bool entered = false;
+            bool released = false;
+        } window;
+
+        struct SubmitterThread final : hgl::Thread
+        {
+            VulkanDevAttr *attr = nullptr;
+            SubmitWindow *window = nullptr;
+            bool acquired = false;
+
+            bool Execute() override
+            {
+                acquired = attr->BeginSubmitAdmission();
+                if (!acquired)
+                    return false;
+
+                {
+                    hgl::MutexLock guard(&window->lock);
+                    window->entered = true;
+                    window->cond.Broadcast();
+                    while (!window->released)
+                        window->cond.Wait(&window->lock, 1.0);
+                }
+
+                attr->EndSubmitAdmission();
+                return false;
+            }
+        } submitter;
+
+        submitter.attr = attr;
+        submitter.window = &window;
+        if (!Check(submitter.Start(), "G3 lost submitter thread must start"))
+        {
+            attr->device = VK_NULL_HANDLE;
+            device->NotifyDeviceLost(VK_ERROR_DEVICE_LOST);
+            delete device;
+            return;
+        }
+
+        {
+            hgl::MutexLock guard(&window.lock);
+            const double deadline = GetMonotonicSec() + 10.0;
+            while (!window.entered && GetMonotonicSec() < deadline)
+                window.cond.Wait(&window.lock, 0.05);
+        }
+
+        if (!Check(window.entered && submitter.acquired,
+                   "G3 submitter must hold admission before device loss"))
+        {
+            {
+                hgl::MutexLock guard(&window.lock);
+                window.released = true;
+                window.cond.Broadcast();
+            }
+            WaitThreadOrExit(submitter, "G3 failed setup thread must finish");
+            attr->device = VK_NULL_HANDLE;
+            device->NotifyDeviceLost(VK_ERROR_DEVICE_LOST);
+            delete device;
+            return;
+        }
+        DeviceCloseReport active_quiesce;
+        device->CloseStopAdmissions(active_quiesce);
+        Check(!device->CloseQuiesce(active_quiesce),
+              "G3 quiesce must reject while a CPU submit window remains active");
+        device->NotifyDeviceLost(VK_ERROR_DEVICE_LOST);
+
+        DeviceClosePolicy policy;
+        policy.drain_timeout_ns = 10000000ull;
+        policy.drain_attempts = 1u;
+        policy.retry_sleep_us = 0ull;
+
+        const DeviceCloseReport blocked = device->Close(policy);
+        Check(blocked.status == DeviceCloseStatus::Blocked,
+              "G3 device loss must block while a CPU submit window remains active");
+        Check(!attr->vk_closed && blocked.stage == DeviceCloseStage::DrainSubmitted,
+              "G3 active submitter must prevent device teardown");
+
+        {
+            hgl::MutexLock guard(&window.lock);
+            window.released = true;
+            window.cond.Broadcast();
+        }
+        WaitThreadOrExit(submitter, "G3 submitter thread must finish");
+
+        // Avoid calling Vulkan with the deliberately synthetic handle on retry.
+        attr->device = VK_NULL_HANDLE;
+        const DeviceCloseReport finalized = device->Close(policy);
+        Check(finalized.status == DeviceCloseStatus::DeviceLostFinalized,
+              "G3 device loss must finalize after CPU submit window exits");
+        Check(attr->vk_closed,
+              "G3 retry may destroy device state only after the submitter has exited");
+
+        delete device;
+    }
+
     // ── G3：真实 VulkanDevice 析构不得销毁仍有访问者的门/索引 ─────────────
     //
     // G1/G2 只直接调用属性上的关闭；真正危险的入口是宿主析构设备。若析构
@@ -2480,6 +2592,262 @@ namespace
 
         attr->ReleaseLifetime();
     }
+
+    // ── G7：退休期封门 —— 在飞管理访问可重试，封门后不得再取证 ──────────────
+    void TestRetirementAccessSealsBeforeDestruction()
+    {
+        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+
+        attr->MarkHeapOwned();
+        attr->device    = VK_NULL_HANDLE;
+        attr->vk_closed = true;
+
+        Check(attr->ShutdownUseIndex(0.0), "G7 前置：外部准入必须能关闭");
+        Check(!attr->AcquireUseIndex().IsValid(), "G7 外部准入必须已关闭");
+        Check(attr->IsUseIndexRetirementOpen(), "G7 关门后管理访问必须仍开放");
+
+        {
+            ResourceUseIndexAccess retire = attr->AcquireUseIndexForRetirement();
+
+            Check(retire.IsValid(), "G7 退休期管理访问必须可用");
+            Check(!attr->CloseUseIndexRetirement(0.0),
+                  "G7 在飞管理访问必须阻止封门");
+        }
+
+        // 封门一旦开始就不得再放行新访问：否则封门在并发负载下永远无法收敛。
+        Check(!attr->IsUseIndexRetirementOpen(),
+              "G7 封门失败后也不得重新开放管理准入");
+        Check(!attr->AcquireUseIndexForRetirement().IsValid(),
+              "G7 封门失败后新管理访问必须被拒绝");
+
+        Check(attr->CloseUseIndexRetirement(0.5),
+              "G7 访问退出后重试封门必须成功");
+
+        Check(!attr->IsUseIndexRetirementOpen(), "G7 封门后必须报告关闭");
+        Check(!attr->AcquireUseIndexForRetirement().IsValid(),
+              "G7 封门后不得再取得管理访问");
+        Check(!attr->AcquireUseIndex().IsValid(),
+              "G7 封门后外部准入仍必须关闭");
+
+        attr->ReleaseLifetime();
+    }
+
+    // ── G8：封门≠排空 —— 设备层重试不得在访问者仍在飞时误报成功 ────────────
+    void TestDeviceSealRetryRequiresDrain()
+    {
+        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+
+        attr->MarkHeapOwned();
+        attr->device    = VK_NULL_HANDLE;
+        attr->vk_closed = true;
+
+        VulkanDevice *device = VulkanDeviceTestAccess::Create(attr);
+
+        DeviceClosePolicy policy;
+        policy.use_index_timeout_ns = 1000000ull;   // 1ms：失败路径保持快速
+
+        Check(attr->ShutdownUseIndex(0.0), "G8 前置：外部准入必须能关闭");
+        Check(attr->IsUseIndexRetirementOpen(), "G8 前置：管理访问仍应开放");
+
+        {
+            ResourceUseIndexAccess held = attr->AcquireUseIndexForRetirement();
+
+            Check(held.IsValid(), "G8 前置：必须取得在飞管理访问");
+            Check(!attr->IsUseIndexRetirementSealed(),
+                  "G8 在飞访问时不得报告已封门排空");
+
+            const DeviceCloseReport first = device->SealRetirementAccess(policy);
+            Check(first.status == DeviceCloseStatus::Blocked &&
+                      !first.use_index_retirement_closed,
+                  "G8 首次排空超时必须 Blocked（不得当成已封门）");
+
+            const DeviceCloseReport second = device->SealRetirementAccess(policy);
+            Check(second.status == DeviceCloseStatus::Blocked &&
+                      !second.use_index_retirement_closed,
+                  "G8 访问者仍在飞时重试不得误报成功");
+        }
+
+        const DeviceCloseReport sealed = device->SealRetirementAccess(policy);
+
+        Check(sealed.status == DeviceCloseStatus::RetirementSealed &&
+                  sealed.use_index_retirement_closed,
+              "G8 访问者退出后重试必须成功");
+        Check(attr->IsUseIndexRetirementSealed(),
+              "G8 成功后必须报告封门且已排空");
+
+        delete device;
+    }
+
+    // ── G9：提交准入窗口协议（封门 → 等在飞窗口 → 排空）──────────────────
+    void TestSubmitAdmissionDrainProtocol()
+    {
+        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+
+        attr->MarkHeapOwned();
+        attr->device    = VK_NULL_HANDLE;
+        attr->vk_closed = true;
+
+        Check(attr->BeginSubmitAdmission(), "G9 准入窗口必须可进入");
+        Check(!attr->IsSubmitAdmissionClosed(), "G9 初始不得报告已封门");
+
+        attr->CloseSubmitAdmission();
+
+        Check(attr->IsSubmitAdmissionClosed(), "G9 封门后必须报告关闭");
+        Check(!attr->BeginSubmitAdmission(), "G9 封门后不得再进入窗口");
+        Check(!attr->WaitSubmitAdmitters(0.0),
+              "G9 在飞窗口必须阻止排空");
+
+        attr->EndSubmitAdmission();
+
+        Check(attr->IsSubmitAdmissionDrained(), "G9 窗口退出后必须报告已排空");
+        Check(attr->WaitSubmitAdmitters(0.0),
+              "G9 窗口退出后非阻塞排空必须成功");
+
+        attr->ReleaseLifetime();
+    }
+
+    // ── G10：设备层提交排空必须等待已获准的提交窗口退出 ─────────────────
+    void TestCloseDrainWaitsSubmitAdmission()
+    {
+        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+
+        attr->MarkHeapOwned();
+        attr->device    = VK_NULL_HANDLE;
+        attr->vk_closed = true;
+
+        VulkanDevice *device = VulkanDeviceTestAccess::Create(attr);
+
+        DeviceClosePolicy policy;
+        policy.drain_timeout_ns = 1000000ull;
+        policy.drain_attempts   = 1;
+
+        DeviceCloseReport report;
+
+        Check(attr->BeginSubmitAdmission(), "G10 前置：必须进入提交窗口");
+        Check(device->CloseStopAdmissions(report), "G10 前置：必须能封提交准入");
+
+        Check(!device->CloseDrainSubmitted(policy, report),
+              "G10 有在飞提交窗口时排空必须失败");
+        Check(!report.reason.IsEmpty(), "G10 失败必须带可追溯原因");
+
+        attr->EndSubmitAdmission();
+
+        Check(device->CloseDrainSubmitted(policy, report),
+              "G10 窗口退出后排空必须成功");
+
+        delete device;
+    }
+
+    // ── G11：提交排空的等待必须共享同一份预算（不得各拿一份）──────────────
+    // 判别性交错：准入窗口先吃掉约 75% 预算后放行，随后 tracker 仍无法证明完成。
+    //   · 共享单一 deadline ⇒ 总耗时被压在 1 份预算内（≈200ms）；
+    //   · 分两次各给一份完整预算 ⇒ 总耗时 ≈ 1.75 份（≈350ms）。
+    struct AlwaysPendingProbe : public ISubmissionProbe
+    {
+        SubmissionQueryResult Probe(const SubmissionRecord &) override
+        {
+            return SubmissionQueryResult::Pending;
+        }
+
+        SubmissionQueryResult Wait(const SubmissionRecord &, const uint64_t) override
+        {
+            return SubmissionQueryResult::Pending;
+        }
+    };
+
+    struct AdmissionReleaser : public hgl::Thread
+    {
+        const VulkanDevAttr *attr    = nullptr;
+        uint64_t              hold_us = 0;
+
+        bool Execute() override
+        {
+            hgl::SleepSecond(static_cast<PreciseTime>(hold_us) /
+                             static_cast<PreciseTime>(1000000ull));
+
+            attr->EndSubmitAdmission();
+            return false;
+        }
+    };
+
+    void TestDrainSubmittedSharesBudget()
+    {
+        constexpr uint64_t kBudgetUs = 200000ull;   // 200ms：失败路径保持快速
+        constexpr uint64_t kHoldUs   = 150000ull;   // 准入窗口占用 75% 预算
+        constexpr uint64_t kLimitUs  = kBudgetUs + kBudgetUs / 2;
+
+        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+
+        attr->MarkHeapOwned();
+        attr->device    = VK_NULL_HANDLE;
+        attr->vk_closed = true;
+
+        AlwaysPendingProbe probe;
+
+        SubmissionTracker *tracker = attr->submission_tracker;
+
+        if (!Check(tracker != nullptr, "G11 前置：设备必须带提交追踪器"))
+            return;
+
+        tracker->SetProbe(&probe);
+        tracker->RegisterRing(9001, (VkQueue)(size_t)7, 2);
+
+        uint64 serial = 0;
+        uint32 slot   = 0;
+
+        if (!Check(tracker->ReserveSubmission(9001, &serial, &slot),
+                   "G11 前置：必须能预留一条未提交记录（CanClose 恒为假）"))
+            return;
+
+        VulkanDevice *device = VulkanDeviceTestAccess::Create(attr);
+
+        DeviceClosePolicy policy;
+        policy.drain_timeout_ns = kBudgetUs * 1000ull;
+        policy.drain_attempts   = 1;
+        policy.retry_sleep_us   = 1000ull;
+
+        DeviceCloseReport report;
+
+        Check(attr->BeginSubmitAdmission(), "G11 前置：必须进入在飞提交窗口");
+        Check(device->CloseStopAdmissions(report), "G11 前置：必须能封提交准入");
+
+        AdmissionReleaser releaser;
+        releaser.attr    = attr;
+        releaser.hold_us = kHoldUs;
+
+        if (!Check(releaser.Start(), "G11 放行线程必须启动"))
+        {
+            attr->EndSubmitAdmission();
+            delete device;
+            return;
+        }
+
+        const uint64 now_us = hgl::GetMonotonicUs();
+        const bool drained  = device->CloseDrainSubmitted(policy, report);
+        const uint64 spent_us = hgl::GetMonotonicUs() - now_us;
+
+        WaitThreadOrExit(releaser, "G11 放行线程必须在限时内结束");
+
+        Check(!drained, "G11 tracker 无法证明完成时排空必须失败");
+        Check(!report.reason.IsEmpty(), "G11 失败必须带可追溯原因");
+        Check(spent_us >= kHoldUs,
+              "G11 排空必须真的等到准入窗口退出（不得提前判定）");
+        Check(spent_us < kLimitUs,
+              "G11 准入等待与 tracker 轮询必须共享同一份预算（总耗时可判定地小于 1.5 份）");
+
+        GLogInfo(u8"G11 实测：准入占用=%lluus 总耗时=%lluus 预算=%lluus",
+                 (unsigned long long)kHoldUs,
+                 (unsigned long long)spent_us,
+                 (unsigned long long)kBudgetUs);
+
+        if (spent_us >= kLimitUs)
+            GLogError(u8"G11 实测总耗时 %lluus，预算 %lluus（预算被重复发放）",
+                      (unsigned long long)spent_us, (unsigned long long)kBudgetUs);
+
+        tracker->AbandonSubmission(9001, serial, slot);
+
+        delete device;
+    }
 }
 
 int main()
@@ -2519,10 +2887,16 @@ int main()
     TestIndexRebindKeepsRegistrations();
     TestDeviceUseIndexGate();
     TestDeviceUseIndexAcquireWindow();
+    TestDeviceLostDrainsSubmitWindow();
     TestDeviceDestructorRetainsUseIndexOwner();
     TestDeviceAttrLifetimeTokenCoversAcquireWindow();
     TestDeviceGatePointerStableAcrossClose();
     TestRetirementAccessSurvivesAdmissionClose();
+    TestRetirementAccessSealsBeforeDestruction();
+    TestDeviceSealRetryRequiresDrain();
+    TestSubmitAdmissionDrainProtocol();
+    TestCloseDrainWaitsSubmitAdmission();
+    TestDrainSubmittedSharesBudget();
 
     if (g_failed != 0)
     {
