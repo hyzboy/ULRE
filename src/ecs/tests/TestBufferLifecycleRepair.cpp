@@ -521,9 +521,12 @@ namespace
 
         f.manager->SetQuiesceProvenForTesting(true);
 
-        Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Released,
-              "R7 静默已证明时旧路径可按既有语义释放");
-        Check(destroyed == 1, "R7 旧路径释放必须恰好销毁一次");
+        // 未声明覆盖的旧路径（绕过托管登记）没有任何用途证据，静默也不能替它作证：
+        // 必须保持 fail-closed，不得作为「已受理 / 已释放」。
+        Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Failed,
+              "R7 静默已证明时未声明覆盖的旧路径仍必须拒绝（无证据不得销毁）");
+        Check(f.slots.IsAlive(handle) && destroyed == 0,
+              "R7 旧路径拒绝后必须保留载荷与身份");
     }
 }//namespace
 

@@ -110,7 +110,7 @@
 | 线程 ID 复用 | 新线程可能继承已退出线程的 ID，可能被误判为拥有者 |
 | 无 TSan/ASan | 本机无 sanitizer 目标，并发安全只由运行期守卫与计数支撑（主契约 §12.11） |
 | 未验证真实物理掉卡 | 设备丢失以注入方式验收（G1/G2） |
-| `Unindexed` 静默退休 | 当前**允许**（C32-b 钉住）；收紧与否待决策 |
+| `Unindexed` 静默退休 | **已在 2026-12-12 收紧**：`CommitManagedRegistration` 统一声明全量覆盖，静默只接受 `Complete`/`Empty`；未声明覆盖的旧路径保持 fail-closed（C32-b2 / C4 / R7） |
 | CMScript 子模块 | `wasm_export.h` 缺失属外部既有问题 |
 
 ---

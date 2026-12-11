@@ -1143,25 +1143,28 @@ sleep 全部使用**剩余**预算；剩余为 0 时只做一次非阻塞检查�
   属外部既有问题，与本次生命周期工作无关，不在修复范围。
 ## 17. 第十七轮对账与「未覆盖身份静默退休」结论（2026-12-11）
 
-### 17.1 静默分支接受 `Unindexed` 的实测依据（决定不收紧）
+### 17.1 静默分支不再接受 `Unindexed`（覆盖声明接线已完成）
 
-曾尝试把 `ExecuteRetireThunk` 的静默分支收紧为「只接受 `Complete`/`Empty`，
-拒绝 `Unindexed`」。全量结果：**C11、C25、C27、C28、C29 全部转红**。
+历史结论（保留备查）：曾尝试把 `ExecuteRetireThunk` 的静默分支收紧为只接受
+`Complete`/`Empty`，当时 C11、C25、C27、C28、C29 全部转红 —— 因为正常路径在用途
+完成后会落回 `Unindexed`，而生产里没有任何创建点声明覆盖。
 
-根因不是用例写错，而是正常路径本身：
+**已完成的前置改造**：`BufferManager::CommitManagedRegistration` 在登记成功、
+登记记录建立之后统一调用 `DeclareFullUseCoverage(handle, "managed-registration")`。
+所有托管缓冲（IBO / VAB / DeviceBuffer / 间接缓冲）都经这一个入口登记，因此
+「没有登记用途」可以安全判成 `Empty`。
 
-- 提交完成后，命令单元释放了 `UseSet` 引用，集合不再持有该身份；
-- 因此裁决退回 `Unindexed`（「没有集合持有它，且覆盖未声明」）；
-- 收紧即等于让**所有**正常缓冲在关闭期永久滞留。
+**当前策略**：`ExecuteRetireThunk` 与兼容释放路径只接受 `Complete` / `Empty`；
+`Unindexed`、`Pending`、`Unknown` 一律等待。判别性用例：
 
-要安全收紧，前置是「覆盖声明接线」：给每个缓冲创建点调用
-`DeclareFullUseCoverage()`，使无用途时判 `Empty`。**该声明目前在生产里没有任何
-调用者**（只有 `BufferManager::DeclareFullUseCoverage` 定义与测试调用），因此
-这是一项独立改造，不能与退休门一起做。
+- C32-b：托管登记后无用途 ⇒ `Empty`，静默可收敛；
+- C32-b2：撤销覆盖声明 ⇒ `Unindexed`，即使静默且无用途也**不得**销毁；
+- C4：撤销覆盖后凭据退休必须被拒；
+- R7：绕过托管登记（未声明覆盖）的旧路径在静默下仍必须 `Failed`。
 
-结论：保留现行策略，并在代码注释与 `TestBufferC03Evidence` 中留下依据——
-C32-b 钉住「静默下 `Unindexed` 退休」，C32-c 钉住「用途结束后裁决落回
-`Empty`/`Unindexed`」，即收紧会打断的正是正常路径。
+绕过 `CommitManagedRegistration` 直接使用 `CommitBufferRegistration` 的路径
+（目前只有测试）不会获得覆盖声明，因此按 fail-closed 保留责任。新增创建入口时
+必须同样声明覆盖，否则会在关闭期阻塞并如实报告。
 
 ### 17.2 本轮新增/收口的行为证据一览
 
