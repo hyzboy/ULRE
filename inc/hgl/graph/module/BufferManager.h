@@ -147,7 +147,23 @@ private:
     static uint32 LiveSharesThunk(void *owner, BufferHandle handle);
     static BufferLifecycleExecute ExecuteRetireThunk(void *owner, BufferHandle handle, void *user);
 
+    /// 取得（一次）设备属性的寿命令牌：构造时 `GraphicsContext` 尚未挂到模块上，
+    /// 因此必须有第二个取得时机。
+    void AcquireDeviceAttrLifetime();
+
     // TODO: Split into specialized sub-managers (UBO/SSBO/VBO/IBO) while keeping BufferManager as the single entry point.
+
+protected:
+
+    /**
+     * 上下文挂接回调。
+     *
+     * `GraphModuleManager` 先 `new T(nullptr)` 再统一 `SetGraphicsContext(gc)`，
+     * 所以模块构造期拿不到设备；设备属性的寿命令牌必须在**这一刻**补取，否则
+     * `dev_attr_lifetime` 永远为空 ⇒ `HasUseIndexWiring()` 恒假 ⇒ 所有缓冲退休
+     * 都退化成 `Unindexed`（没有任何在飞用途证据可用）。
+     */
+    void OnGraphicsContextChanged(GraphicsContext *) override;
 
 private:
 
@@ -431,6 +447,14 @@ public: // Index Buffer creation（句柄入口）
 
     /// 退休环统计（诊断/验收对账）。环未挂接时返回全零。
     BufferRetireRing::Stats GetIBORetireStats() const;
+
+    /**
+     * 诊断：把每条仍未收敛的生命周期记录连同它的用途裁决拼进 `out`。
+     *
+     * 关闭被阻塞时用它回答「到底是谁在挡」——只读、不改任何状态。裁决取自
+     * 退休侧索引访问（与执行器同一口径），因此报告的原因与执行器判定一致。
+     */
+    void DescribePendingLifecycleBlockers(AnsiString &out) const;
 
 public: // VAB 句柄入口（与 IBO 共用同一张表和同一个退休环）
 

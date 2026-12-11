@@ -423,9 +423,18 @@ namespace
               "C4 reset 必须由所有者确认");
 
         UseIndexReport report;
-        Check(f.index.Query(payload->GetResourceIdentity(), report) == UseIndexVerdict::Unindexed,
-              "C4 用途释放后未声明覆盖必须判 Unindexed");
-        Check(!report.fully_covered, "C4 未声明覆盖时不得声称完整");
+        Check(f.index.Query(payload->GetResourceIdentity(), report) == UseIndexVerdict::Empty,
+              "C4 登记时已声明全量覆盖，用途释放后应判 Empty");
+        Check(report.fully_covered, "C4 覆盖已声明时必须报告完整");
+
+        // 撤掉覆盖声明：此后「没有登记用途」不再能证明「没有用途」，
+        // 静默与凭据都不得据此销毁。
+        f.index.Forget(payload->GetResourceIdentity());
+
+        UseIndexReport uncovered;
+        Check(f.index.Query(payload->GetResourceIdentity(), uncovered) == UseIndexVerdict::Unindexed,
+              "C4 覆盖被撤销后必须退回 Unindexed");
+        Check(!uncovered.fully_covered, "C4 覆盖被撤销时不得声称完整");
 
         Check(f.manager->RetireIBO(handle, MakeToken(3u, 2u), "c04-uncovered") !=
                   BufferRetireRing::RetireResult::Retired,
@@ -1953,8 +1962,8 @@ namespace
         Check(second.Query(identity, in_b) != UseIndexVerdict::Unindexed,
               "C31 切到 B 后查询必须能看到该用途");
         UseIndexReport in_a;
-        Check(f.index.Query(identity, in_a) == UseIndexVerdict::Unindexed,
-              "C31 切走后 A 索引不得再看到该用途");
+        Check(f.index.Query(identity, in_a) == UseIndexVerdict::Empty,
+              "C31 切走后 A 索引不得再看到该用途（覆盖已声明 ⇒ Empty）");
 
         // A→B→A：回到原索引必须重新登记，不得因为「曾经登记过」而跳过。
         use.set.BindUseIndex(&f.index);
@@ -2918,11 +2927,11 @@ namespace
             const BufferHandle handle = f.Register(payload);
             const ResourceIdentity id = payload->GetResourceIdentity();
 
-            // 不声明覆盖、不登记任何用途 ⇒ 裁决是 Unindexed。
+            // 托管登记已声明全量覆盖、且没有任何用途 ⇒ 裁决是 Empty（不是 Unindexed）。
             {
                 UseIndexReport probe;
-                Check(f.index.Query(id, probe) == UseIndexVerdict::Unindexed,
-                      "C32-b 前置：未声明覆盖且无用途必须判 Unindexed");
+                Check(f.index.Query(id, probe) == UseIndexVerdict::Empty,
+                      "C32-b 前置：已声明覆盖且无用途必须判 Empty");
             }
 
             Check(f.manager->ReleaseIBO(handle) != BufferReleaseStatus::Failed,
@@ -2931,8 +2940,34 @@ namespace
             f.manager->PumpBufferRetirement(nullptr, nullptr);
 
             Check(!f.slots.IsAlive(handle) && destroyed == 1,
-                  "C32-b 当前策略：静默下 Unindexed 退休。收紧为拒绝前必须先给每个"
-                  "创建点接线 DeclareFullUseCoverage()，否则正常缓冲会永久滞留");
+                  "C32-b 覆盖完整且无用途时静默可安全收敛");
+        }
+
+        // ── C32-b2：没有覆盖声明的身份不得由静默放行 ──────────────────────
+        {
+            C03Fixture f;
+
+            if (!Check(f.Init(), "C32-b2 夹具必须初始化成功"))
+                return;
+
+            f.manager->SetQuiesceProvenForTesting(true);
+
+            int destroyed = 0;
+            C03FakeBuffer *const payload = NewPayload(&destroyed);
+            const BufferHandle handle = f.Register(payload);
+
+            // 撤销覆盖声明 ⇒ 覆盖不可判定。
+            f.index.Forget(payload->GetResourceIdentity());
+
+            UseIndexReport probe;
+            Check(f.index.Query(payload->GetResourceIdentity(), probe) == UseIndexVerdict::Unindexed,
+                  "C32-b2 撤掉覆盖后必须判 Unindexed");
+
+            (void)f.manager->ReleaseIBO(handle);
+            f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+            Check(f.slots.IsAlive(handle) && destroyed == 0,
+                  "C32-b2 Unindexed 不得由静默放行：没有覆盖证据就不能销毁");
         }
 
         // ── C32-c：用途「完成」后身份会退回 Unindexed（这正是不能简单收紧的原因）──

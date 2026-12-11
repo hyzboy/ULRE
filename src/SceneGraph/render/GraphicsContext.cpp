@@ -1482,11 +1482,18 @@ namespace hgl::graph
             {
                 report.status = DeviceCloseStatus::Blocked;
                 report.stage  = DeviceCloseStage::RetireResources;
+
+                AnsiString blockers;
+
+                if (buffer_manager)
+                    buffer_manager->DescribePendingLifecycleBlockers(blockers);
+
                 report.reason = AnsiString("buffer lifecycle not converged: pending=") +
                                 AnsiString::numberOf(lifecycle_pending) +
                                 AnsiString(" shares=") + AnsiString::numberOf(live_shares) +
                                 AnsiString(" retire_pending=") + AnsiString::numberOf(retire_pending) +
-                                AnsiString(" retire_waiting=") + AnsiString::numberOf(retire_waiting);
+                                AnsiString(" retire_waiting=") + AnsiString::numberOf(retire_waiting) +
+                                AnsiString(" [") + blockers + AnsiString("]");
 
                 close_report_ = report;
                 in_close_     = false;

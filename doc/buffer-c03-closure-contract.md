@@ -1143,36 +1143,45 @@ sleep 全部使用**剩余**预算；剩余为 0 时只做一次非阻塞检查�
   属外部既有问题，与本次生命周期工作无关，不在修复范围。
 ## 17. 第十七轮对账与「未覆盖身份静默退休」结论（2026-12-11）
 
-### 17.1 静默分支接受 `Unindexed` 的实测依据（收紧尝试已回退）
+### 17.1 静默分支不再接受 `Unindexed`（已收紧，根因是寿命令牌从未取得）
 
-历史结论：把 `ExecuteRetireThunk` 的静默分支收紧为「只接受 `Complete`/`Empty`」
-会让 C11、C25、C27、C28、C29 全部转红 —— 正常路径在用途完成后会落回
-`Unindexed`，而生产里没有任何创建点声明覆盖。
+历史结论（保留备查）：早期尝试收紧时 C11/C25/C27/C28/C29 全部转红，当时判断为
+「正常路径会落回 `Unindexed`，且生产没有创建点声明覆盖」。
 
-**2026-12-12 的收紧尝试与回退**：
+**2026-12-12 的真实根因**：`BufferManager` 的 `dev_attr_lifetime`（用途索引门的
+寿命引脚）**在生产里从未取得**。`GraphModuleManager::GetOrCreate<T>()` 以
+`new T(nullptr)` 构造模块、随后才 `SetGraphicsContext(gc)` 挂上下文，所以
+`GRAPH_MODULE_CONSTRUCT(BufferManager)` 里的 `GetDevice()` 恒为 `nullptr`。
 
-1. 先在 `BufferManager::CommitManagedRegistration` 中统一调用
-   `DeclareFullUseCoverage(handle, "managed-registration")`（所有托管缓冲都经该
-   入口登记），随后把静默分支收紧为只接受 `Complete`/`Empty`。
-2. 全量 `ctest` 看似 389/389 通过，但该结果使用的是**未重建的旧 GPU 测试可执行
-   文件**（静态库已换、exe 未重链），不能作为证据。
-3. 重建后以下 7 项在**仅接线覆盖声明、仍放行 `Unindexed`** 的情况下也全部转红：
-   `TestGeometryHoldsGPU`、`TestPipelineRetireGPU`、`TestMainDrawUsesGPU`、
-   `TestShadowUsesGPU`、`TestOffscreenUsesGPU`、
-   `TestResourceTelemetryProductionLifetime`、`TestPipelinePassTeardownGPU`；
-   症状为上下文关闭 `Blocked`、`stage=6`、跟踪对象不下降。
-4. 单独回退 `BufferManager.cpp` 到收紧前版本（保持测试不变）后，同一批用例全部
-   恢复通过。因此**阻塞来自覆盖声明本身对裁决的影响**，而不是关闭入口的拒绝分支：
-   声明覆盖后正常缓冲的裁决从 `Unindexed` 变为 `Complete`/`Empty`，而当前关闭期
-   对这两种裁决仍有未满足的前置（疑似「集合不再接受新提交」未被证明）。
+后果：`HasUseIndexWiring()` 恒假 ⇒ 所有缓冲退休的裁决退化为 `Unindexed`
+⇒ 收紧必然阻塞。这也解释了此前「必须放行 `Unindexed`」的实测结论。
 
-**当前状态**：`BufferManager.cpp` 已回退为原策略（`Complete`/`Empty`/`Unindexed`
-放行，`Pending`/`Unknown` 拒绝），全量 `ctest` 恢复 389/389（串行、单测超时 300s、
-全部目标重新构建）。收紧由新任务 `c03-unindexed-tightening` 承接，前置是先解释
-上述 7 项在覆盖声明下的关闭阻塞。
+**修复（`OnGraphicsContextChanged`）**：模块挂上上下文的那一刻补取引脚
+（`AcquireDeviceAttrLifetime`），构造期与挂接期两处尝试、先到先得。修复后
+`wiring=1`，缓冲的用途裁决恢复为真实结论。
 
-**给后续的提示**：验证此类核心语义改动时，必须先重建**目标可执行文件**再跑
-`ctest`；只重建库或部分目标会得到旧 exe + 新库的混合结果，不能作为证据。
+**最终策略**：
+
+1. `CommitManagedRegistration` 统一调用 `DeclareFullUseCoverage`，托管缓冲无用途
+   时判 `Empty`；
+2. `ExecuteRetireThunk` 与兼容释放路径只接受 `Complete` / `Empty`；
+3. `Unindexed` / `Pending` / `Unknown` 一律等待。
+
+判别性用例：
+
+- C32-b：托管登记后无用途 ⇒ `Empty`，静默可收敛；
+- C32-b2：撤销覆盖 ⇒ `Unindexed`，静默下也不得销毁；
+- C4：撤销覆盖后凭据退休必须被拒；
+- C31：切走后 A 索引为 `Empty`（覆盖已声明）；
+- R7：绕过托管登记（未声明覆盖）的旧路径在静默下仍必须 `Failed`。
+
+**关闭被阻塞时的诊断**：`BufferManager::DescribePendingLifecycleBlockers` 会把
+每条未收敛记录的 `kind / shares / verdict / covered / closed` 拼进
+`CloseReport::reason`，不再只报一个计数。
+
+绕过 `CommitManagedRegistration` 直接使用 `CommitBufferRegistration` 的路径
+（目前只有测试）不会获得覆盖声明，因此按 fail-closed 保留责任。新增创建入口时
+必须同样声明覆盖。
 
 ### 17.2 本轮新增/收口的行为证据一览
 

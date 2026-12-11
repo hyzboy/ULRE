@@ -110,7 +110,7 @@
 | 线程 ID 复用 | 新线程可能继承已退出线程的 ID，可能被误判为拥有者 |
 | 无 TSan/ASan | 本机无 sanitizer 目标，并发安全只由运行期守卫与计数支撑（主契约 §12.11） |
 | 未验证真实物理掉卡 | 设备丢失以注入方式验收（G1/G2） |
-| `Unindexed` 静默退休 | 当前**允许**（C32-b 钉住）。2026-12-12 尝试接线覆盖声明并收紧，导致 7 项 GPU 关闭用例 `Blocked`，已回退；由 `c03-unindexed-tightening` 承接 |
+| `Unindexed` 静默退休 | **已收紧**（2026-12-12）：根因是模块构造期拿不到设备、用途索引寿命令牌从未取得（`HasUseIndexWiring()` 恒假）。改在 `OnGraphicsContextChanged` 补取后，托管登记统一声明覆盖，静默只接受 `Complete`/`Empty`；未声明覆盖的旧路径 fail-closed（C32-b2 / C4 / R7） |
 | CMScript 子模块 | `wasm_export.h` 缺失属外部既有问题 |
 
 ---

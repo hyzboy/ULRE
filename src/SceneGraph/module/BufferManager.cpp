@@ -10,8 +10,25 @@ GRAPH_MODULE_CONSTRUCT(BufferManager)
 {
     // 创建边界：设备仍存活。取得属性寿命令牌后，本模块后续读取用途索引门
     // 不再依赖「设备恰好还没删属性」。
+    //
+    // 注意：模块是由 `GraphModuleManager::GetOrCreate` 以 `nullptr` 上下文构造、
+    // 之后才 `SetGraphicsContext` 挂上的，所以这里通常取不到设备。真正的取得点
+    // 是 `OnGraphicsContextChanged`（见其注释）。两处都尝试，先到先得。
+    AcquireDeviceAttrLifetime();
+}
+
+void BufferManager::AcquireDeviceAttrLifetime()
+{
+    if (dev_attr_lifetime)
+        return;
+
     if (VulkanDevice *dev = GetDevice())
         dev_attr_lifetime = VulkanDevAttrAccess(dev->GetDevAttr());
+}
+
+void BufferManager::OnGraphicsContextChanged(GraphicsContext *)
+{
+    AcquireDeviceAttrLifetime();
 }
 
 VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *data, BufferAllocPolicy policy, SharingMode sharing_mode, const std::source_location &loc)
@@ -297,19 +314,13 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
 
     // 静默已证明：仍不得覆盖任何未经所有者没收的用途。
     // 静默只说明「此刻没有 GPU 工作」，不能替代 reset/discard；
-    // 只有「索引里已无任何登记用途」（Empty/Unindexed）才可由静默承载，
-    // 其余 Pending/Unknown 一律继续等待。
+    // 只有「索引里已无任何登记用途且覆盖已声明完整」（`Complete`/`Empty`）才可由
+    // 静默承载，其余 `Pending`/`Unknown`/`Unindexed` 一律继续等待。
     //
-    // 为什么 `Unindexed` 必须保留（而不是收紧为拒绝），有实测依据：
-    //   · `Unindexed` 表示「没有任何集合持有它，且覆盖未声明」；
-    //   · 正常路径在用途**完成**后也会落到这里 —— 提交完成后命令单元释放了
-    //     `UseSet` 引用，集合不再持有该身份，于是裁决退回 `Unindexed`；
-    //   · 因此把 `Unindexed` 判成「不可退休」等于让**所有**正常缓冲在关闭期永久
-    //     滞留（实测 C11/C25/C27/C28/C29 全部转红），除非先给每个创建点接线
-    //     `DeclareFullUseCoverage()`，而该声明目前在**生产里没有任何调用者**。
-    // 结论：收紧不是一行判断的事，必须先完成「覆盖声明接线」这项独立改造。
-    if (verdict != UseIndexVerdict::Complete && verdict != UseIndexVerdict::Empty
-        && verdict != UseIndexVerdict::Unindexed)
+    // `Unindexed` 不再放行：`CommitManagedRegistration` 已为每个托管缓冲声明全量
+    // 覆盖，正常路径在用途完成后裁决落回 `Empty`。仍然 `Unindexed` 说明这条身份
+    // 没有可判定的覆盖证据（外域、未声明或索引缺失），静默不能替它作证。
+    if (verdict != UseIndexVerdict::Complete && verdict != UseIndexVerdict::Empty)
         return BufferLifecycleExecute::Waiting;
 
     switch (self->buffer_retire_ring->RetireQuiesced(handle, true, "buffer-lifecycle-quiesced"))
@@ -461,6 +472,12 @@ BufferHandle BufferManager::CommitManagedRegistration(BufferOwner *payload)
         return BufferHandle();
     }
 
+    // 覆盖声明：本模块创建的全部托管缓冲，其用途要么已经登记、要么根本没有用途。
+    // 没有它，「用途完成后没有集合持有」会被判成 `Unindexed`（未知覆盖），
+    // 静默退休就只能在放宽证据的前提下收敛。声明失败不撤销登记：此时该身份
+    // 会在关闭期如实报告为「覆盖不可判定」，比悄悄放宽判据安全。
+    DeclareFullUseCoverage(handle, "managed-registration");
+
     return handle;
 }
 
@@ -527,9 +544,9 @@ BufferReleaseStatus BufferManager::LegacyRelease(BufferHandle handle, const char
     UseIndexReport evidence;
     const UseIndexVerdict verdict = index->Query(identity, evidence);
 
-    // Pending：仍有录制/在飞/仍可重提交/未由所有者没收的用途；Unknown：不可判定。
-    // 两者都不得由静默放行。Unindexed 保留为「尚未声明覆盖」的过渡边界。
-    if (verdict == UseIndexVerdict::Pending || verdict == UseIndexVerdict::Unknown)
+    // `Pending`（仍有录制/在飞/仍可重提交/未由所有者没收的用途）、`Unknown`
+    // （不可判定）与 `Unindexed`（没有可判定的覆盖证据）都不得由静默放行。
+    if (verdict != UseIndexVerdict::Complete && verdict != UseIndexVerdict::Empty)
         return BufferReleaseStatus::Failed;
 
     switch (buffer_retire_ring->RetireQuiesced(handle, true, reason))
@@ -782,6 +799,70 @@ uint32 BufferManager::WaitingIBOBorrowCount() const
 BufferRetireRing::Stats BufferManager::GetIBORetireStats() const
 {
     return buffer_retire_ring ? buffer_retire_ring->GetStats() : BufferRetireRing::Stats();
+}
+
+void BufferManager::DescribePendingLifecycleBlockers(AnsiString &out) const
+{
+    if (!buffer_lifecycle)
+    {
+        out += "[no-lifecycle] ";
+        return;
+    }
+
+    ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
+    ResourceUseIndex *const index = index_access.Get();
+
+    buffer_lifecycle->Visit(
+        [this, index, &out](BufferHandle handle, bool closing)
+        {
+            out += "h=";
+            out += AnsiString::numberOf(handle.Index());
+            out += "g=";
+            out += AnsiString::numberOf(handle.Generation());
+            out += closing ? " closing" : " live";
+
+            if (buffer_holders)
+            {
+                out += " shares=";
+                out += AnsiString::numberOf(buffer_holders->Count(handle));
+            }
+
+            BufferOwner *payload = nullptr;
+
+            if (buffer_slots && InspectPayload(handle, BufferKind::Unknown, &payload) == PayloadCheck::Ok &&
+                payload)
+            {
+                out += " kind=";
+                out += AnsiString::numberOf(static_cast<uint32>(payload->GetBufferKind()));
+
+                const ResourceIdentity identity = payload->GetResourceIdentity();
+
+                if (!index)
+                    out += " verdict=no-index";
+                else if (!IsUsableResourceIdentity(identity))
+                {
+                    out += " verdict=bad-identity obj=";
+                    out += payload->HasObjectIdentity() ? "1" : "0";
+                }
+                else
+                {
+                    UseIndexReport report;
+                    const UseIndexVerdict verdict = index->Query(identity, report);
+
+                    out += " verdict=";
+                    out += GetUseIndexVerdictName(verdict);
+                    out += report.fully_covered ? " covered" : " uncovered";
+                    out += " closed=";
+                    out += index->IsIdentityClosed(identity) ? "1" : "0";
+                }
+            }
+            else
+            {
+                out += " no-payload";
+            }
+
+            out += "; ";
+        });
 }
 
 // ── 共享使用权益（阶段 C02 buffer-shares）──────────────────────────────────
