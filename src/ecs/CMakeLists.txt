@@ -778,6 +778,8 @@ if(ULRE_ENABLE_DEBUG_BRIDGE)
     add_ulre_unit_test(TestSyncShadowContrast tests/TestSyncShadowContrast.cpp LIBS ULRE.Vulkan)
 endif()
 add_ulre_unit_test(TestSyncAutomatic tests/TestSyncAutomatic.cpp LIBS ULRE.Vulkan)
+# c17-sync：同步登记表的身份/代际/关闭顺序（纯 CPU，无设备）。
+add_ulre_unit_test(TestSyncResourceCloseOrder tests/TestSyncResourceCloseOrder.cpp LIBS ULRE.Vulkan)
 add_ulre_unit_test(TestSyncHZBDependency tests/TestSyncHZBDependency.cpp LIBS ULRE.Vulkan)
 
 # 固定渲染路径配置合同（批次 B4）：组合校验、冻结语义、步骤顺序规划，全部纯 CPU。
@@ -1445,6 +1447,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSyncAutomatic
         PROPERTIES LABELS "render;synchronization;plan" TIMEOUT 60)
+
+    # c17-sync：同步登记表的身份/代际/关闭顺序（纯 CPU）
+    add_test(
+        NAME TestSyncResourceCloseOrder
+        COMMAND TestSyncResourceCloseOrder
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestSyncResourceCloseOrder
+        PROPERTIES LABELS "render;synchronization;lifecycle" TIMEOUT 60)
 
     add_test(
         NAME TestSyncHZBDependency
