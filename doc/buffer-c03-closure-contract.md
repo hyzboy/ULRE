@@ -1143,28 +1143,36 @@ sleep 全部使用**剩余**预算；剩余为 0 时只做一次非阻塞检查�
   属外部既有问题，与本次生命周期工作无关，不在修复范围。
 ## 17. 第十七轮对账与「未覆盖身份静默退休」结论（2026-12-11）
 
-### 17.1 静默分支不再接受 `Unindexed`（覆盖声明接线已完成）
+### 17.1 静默分支接受 `Unindexed` 的实测依据（收紧尝试已回退）
 
-历史结论（保留备查）：曾尝试把 `ExecuteRetireThunk` 的静默分支收紧为只接受
-`Complete`/`Empty`，当时 C11、C25、C27、C28、C29 全部转红 —— 因为正常路径在用途
-完成后会落回 `Unindexed`，而生产里没有任何创建点声明覆盖。
+历史结论：把 `ExecuteRetireThunk` 的静默分支收紧为「只接受 `Complete`/`Empty`」
+会让 C11、C25、C27、C28、C29 全部转红 —— 正常路径在用途完成后会落回
+`Unindexed`，而生产里没有任何创建点声明覆盖。
 
-**已完成的前置改造**：`BufferManager::CommitManagedRegistration` 在登记成功、
-登记记录建立之后统一调用 `DeclareFullUseCoverage(handle, "managed-registration")`。
-所有托管缓冲（IBO / VAB / DeviceBuffer / 间接缓冲）都经这一个入口登记，因此
-「没有登记用途」可以安全判成 `Empty`。
+**2026-12-12 的收紧尝试与回退**：
 
-**当前策略**：`ExecuteRetireThunk` 与兼容释放路径只接受 `Complete` / `Empty`；
-`Unindexed`、`Pending`、`Unknown` 一律等待。判别性用例：
+1. 先在 `BufferManager::CommitManagedRegistration` 中统一调用
+   `DeclareFullUseCoverage(handle, "managed-registration")`（所有托管缓冲都经该
+   入口登记），随后把静默分支收紧为只接受 `Complete`/`Empty`。
+2. 全量 `ctest` 看似 389/389 通过，但该结果使用的是**未重建的旧 GPU 测试可执行
+   文件**（静态库已换、exe 未重链），不能作为证据。
+3. 重建后以下 7 项在**仅接线覆盖声明、仍放行 `Unindexed`** 的情况下也全部转红：
+   `TestGeometryHoldsGPU`、`TestPipelineRetireGPU`、`TestMainDrawUsesGPU`、
+   `TestShadowUsesGPU`、`TestOffscreenUsesGPU`、
+   `TestResourceTelemetryProductionLifetime`、`TestPipelinePassTeardownGPU`；
+   症状为上下文关闭 `Blocked`、`stage=6`、跟踪对象不下降。
+4. 单独回退 `BufferManager.cpp` 到收紧前版本（保持测试不变）后，同一批用例全部
+   恢复通过。因此**阻塞来自覆盖声明本身对裁决的影响**，而不是关闭入口的拒绝分支：
+   声明覆盖后正常缓冲的裁决从 `Unindexed` 变为 `Complete`/`Empty`，而当前关闭期
+   对这两种裁决仍有未满足的前置（疑似「集合不再接受新提交」未被证明）。
 
-- C32-b：托管登记后无用途 ⇒ `Empty`，静默可收敛；
-- C32-b2：撤销覆盖声明 ⇒ `Unindexed`，即使静默且无用途也**不得**销毁；
-- C4：撤销覆盖后凭据退休必须被拒；
-- R7：绕过托管登记（未声明覆盖）的旧路径在静默下仍必须 `Failed`。
+**当前状态**：`BufferManager.cpp` 已回退为原策略（`Complete`/`Empty`/`Unindexed`
+放行，`Pending`/`Unknown` 拒绝），全量 `ctest` 恢复 389/389（串行、单测超时 300s、
+全部目标重新构建）。收紧由新任务 `c03-unindexed-tightening` 承接，前置是先解释
+上述 7 项在覆盖声明下的关闭阻塞。
 
-绕过 `CommitManagedRegistration` 直接使用 `CommitBufferRegistration` 的路径
-（目前只有测试）不会获得覆盖声明，因此按 fail-closed 保留责任。新增创建入口时
-必须同样声明覆盖，否则会在关闭期阻塞并如实报告。
+**给后续的提示**：验证此类核心语义改动时，必须先重建**目标可执行文件**再跑
+`ctest`；只重建库或部分目标会得到旧 exe + 新库的混合结果，不能作为证据。
 
 ### 17.2 本轮新增/收口的行为证据一览
 

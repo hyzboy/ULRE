@@ -297,13 +297,19 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
 
     // 静默已证明：仍不得覆盖任何未经所有者没收的用途。
     // 静默只说明「此刻没有 GPU 工作」，不能替代 reset/discard；
-    // 只有「索引里已无任何登记用途且覆盖已声明完整」（`Complete`/`Empty`）才可由
-    // 静默承载，其余 `Pending`/`Unknown`/`Unindexed` 一律继续等待。
+    // 只有「索引里已无任何登记用途」（Empty/Unindexed）才可由静默承载，
+    // 其余 Pending/Unknown 一律继续等待。
     //
-    // `Unindexed` 不再放行：`CommitManagedRegistration` 已为每个托管缓冲声明全量
-    // 覆盖，正常路径在用途完成后裁决落回 `Empty`；仍然 `Unindexed` 说明这条身份
-    // 没有可判定的覆盖证据（外域、未声明或索引缺失），静默不能替它作证。
-    if (verdict != UseIndexVerdict::Complete && verdict != UseIndexVerdict::Empty)
+    // 为什么 `Unindexed` 必须保留（而不是收紧为拒绝），有实测依据：
+    //   · `Unindexed` 表示「没有任何集合持有它，且覆盖未声明」；
+    //   · 正常路径在用途**完成**后也会落到这里 —— 提交完成后命令单元释放了
+    //     `UseSet` 引用，集合不再持有该身份，于是裁决退回 `Unindexed`；
+    //   · 因此把 `Unindexed` 判成「不可退休」等于让**所有**正常缓冲在关闭期永久
+    //     滞留（实测 C11/C25/C27/C28/C29 全部转红），除非先给每个创建点接线
+    //     `DeclareFullUseCoverage()`，而该声明目前在**生产里没有任何调用者**。
+    // 结论：收紧不是一行判断的事，必须先完成「覆盖声明接线」这项独立改造。
+    if (verdict != UseIndexVerdict::Complete && verdict != UseIndexVerdict::Empty
+        && verdict != UseIndexVerdict::Unindexed)
         return BufferLifecycleExecute::Waiting;
 
     switch (self->buffer_retire_ring->RetireQuiesced(handle, true, "buffer-lifecycle-quiesced"))
@@ -455,12 +461,6 @@ BufferHandle BufferManager::CommitManagedRegistration(BufferOwner *payload)
         return BufferHandle();
     }
 
-    // 覆盖声明：本模块创建的全部托管缓冲，其用途要么已经登记、要么根本没有用途。
-    // 没有它，「用途完成后没有集合持有」会被判成 `Unindexed`（未知覆盖），
-    // 静默退休就只能在放宽证据的前提下收敛。声明失败不撤销登记：此时该身份
-    // 会在关闭期保持阻塞并如实报告，比悄悄放宽判据安全。
-    DeclareFullUseCoverage(handle, "managed-registration");
-
     return handle;
 }
 
@@ -527,9 +527,9 @@ BufferReleaseStatus BufferManager::LegacyRelease(BufferHandle handle, const char
     UseIndexReport evidence;
     const UseIndexVerdict verdict = index->Query(identity, evidence);
 
-    // Pending：仍有录制/在飞/仍可重提交/未由所有者没收的用途；Unknown：不可判定；
-    // Unindexed：没有可判定的覆盖证据。三者都不得由静默放行。
-    if (verdict != UseIndexVerdict::Complete && verdict != UseIndexVerdict::Empty)
+    // Pending：仍有录制/在飞/仍可重提交/未由所有者没收的用途；Unknown：不可判定。
+    // 两者都不得由静默放行。Unindexed 保留为「尚未声明覆盖」的过渡边界。
+    if (verdict == UseIndexVerdict::Pending || verdict == UseIndexVerdict::Unknown)
         return BufferReleaseStatus::Failed;
 
     switch (buffer_retire_ring->RetireQuiesced(handle, true, reason))
