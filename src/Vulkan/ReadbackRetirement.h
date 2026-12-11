@@ -11,11 +11,11 @@
  *    发出（`Submit(..., &token)`），完成判定不再靠调用方自持 `VkFence`；
  *  - 提交后未能同步证明完成的 (cmd, staging) 挂进本队列，由周期性收割
  *    （`RetirePendingReadbacks` 等调用点）在 token 证明完成（或设备丢失）后回收；
- *  - 队列有界：满了就当场丢弃最迟挂账者无法保证的残局（维持原实现的边界语义，
- *    背压检查在调用方，正常不会走到满队丢弃）。
+ *  - 队列有界：每次读回在提交前预留槽位，满时拒绝提交；
+ *  - **L3-1a 起账本按设备持有**：`ReadbackRetirementBook` 由 `VulkanDevice` 拥有，
+ *    任一设备的关闭/收割不再触碰其他设备的条目；全局入口只遍历在世设备。
  *
- * 完成判定语义：
- *  - `DeviceQueue::IsSubmissionComplete(token)`：环记录存活时探测 fence；
+ * 完成判定语义： *  - `DeviceQueue::IsSubmissionComplete(token)`：环记录存活时探测 fence；
  *    记录已被轮转回收 ⇒ 被 GetProvenCompletedSerial 水位覆盖即完成；device lost ⇒ false。
  *  - device lost 场景单独判 `QueryToken==DeviceLost || IsDeviceLost()`：
  *    与旧实现"probe 返回 DEVICE_LOST 即回收"等价——GPU 停止访问内存后，
@@ -40,108 +40,206 @@ namespace hgl::graph
         DeviceBuffer      *staging = nullptr;
     };
 
-    /// 队列容量：与纹理批量路径的背压阈值一致。
+    /// 单设备队列容量：与纹理批量路径的背压阈值一致。
     constexpr uint32_t kMaxRetiredReadbacks = 8;
 
-    struct ReadbackRetirementState
+    class ReadbackRetirementReservation;
+
+    /// 单台设备持有的读回退休账本。所有成员自行加锁，可跨线程使用。
+    class ReadbackRetirementBook
     {
+        friend class ReadbackRetirementReservation;
+
         hgl::Mutex      lock;
         RetiredReadback entries[kMaxRetiredReadbacks];
-        uint32_t        count = 0;
-    };
+        uint32_t        count    = 0;
+        uint32_t        reserved = 0;
 
-    inline ReadbackRetirementState &ReadbackRetirement()
-    {
-        static ReadbackRetirementState state;
-        return state;
-    }
-
-    /// token 是否已可证明安全回收（完成 / 设备丢失 / 证据链缺失时的兜底）。
-    inline bool ReadbackRetirementReclaimable(const RetiredReadback &e)
-    {
-        if(!e.queue)
-            return true;    // 从未挂上托管提交：无在途引用，可直接回收
-
-        if(e.queue->IsSubmissionComplete(e.token))
-            return true;
-
-        SubmissionTracker *tracker = e.queue->GetSubmissionTracker();
-        if(tracker && tracker->QueryToken(e.token) == SubmissionQueryResult::DeviceLost)
-            return true;
-        if(e.queue->IsDeviceLost())
-            return true;
-
-        return false;
-    }
-
-    /// 把一组"提交后未能同步证明完成"的读回资源挂进退休队列。
-    /// 队列满时当场丢弃（与旧实现一致；正常由调用方背压避免）。
-    inline void RetireReadbackResources(DeviceQueue *queue, const GpuSubmissionToken &token,
-                                        TextureCmdBuffer *cmd, DeviceBuffer *staging)
-    {
-        auto &state = ReadbackRetirement();
-        MutexLock lock(&state.lock);
-        if(state.count < kMaxRetiredReadbacks)
+        bool TryReserve()
         {
-            auto &slot = state.entries[state.count++];
-            slot.queue = queue;
-            slot.token = token;
-            slot.cmd = cmd;
-            slot.staging = staging;
-            return;
+            MutexLock guard(&lock);
+            if(count + reserved >= kMaxRetiredReadbacks)
+                return false;
+            ++reserved;
+            return true;
         }
 
-        delete cmd;
-        delete staging;
-    }
-
-    /// 收割所有已证明可回收的条目，返回本次释放数量。紧凑移除保持挂账顺序。
-    inline uint32_t HarvestRetiredReadbacks()
-    {
-        auto &state = ReadbackRetirement();
-        MutexLock lock(&state.lock);
-        uint32_t released = 0;
-        for(uint32_t i = 0; i < state.count;)
+        void ReleaseReservation()
         {
-            if(!ReadbackRetirementReclaimable(state.entries[i]))
+            MutexLock guard(&lock);
+            if(reserved > 0)
+                --reserved;
+        }
+
+        /// 把已预留的槽位发布为挂账条目；未持预留属调用方违约（fail closed）。
+        void Publish(DeviceQueue *queue, const GpuSubmissionToken &token,
+                     TextureCmdBuffer *cmd, DeviceBuffer *staging)
+        {
+            MutexLock guard(&lock);
+            if(reserved == 0 || count >= kMaxRetiredReadbacks)
             {
-                ++i;
-                continue;
+                GLogFatal(u8"[Readback] retirement book published without a reservation");
+                return;
             }
 
-            delete state.entries[i].cmd;
-            delete state.entries[i].staging;
-            state.entries[i] = state.entries[--state.count];
-            ++released;
+            auto &slot = entries[count++];
+            slot.queue   = queue;
+            slot.token   = token;
+            slot.cmd     = cmd;
+            slot.staging = staging;
+            --reserved;
         }
-        return released;
-    }
 
-    /// 当前挂账数量（供背压判断）。
-    inline uint32_t CountRetiredReadbacks()
-    {
-        auto &state = ReadbackRetirement();
-        MutexLock lock(&state.lock);
-        return state.count;
-    }
+    public:
 
-    /// 设备关闭路径专用：此刻 GPU 不再运行（设备即将销毁），所有残局挂账直接释放，
-    /// 避免 Failed/Unknown 提交的 Invalid token 条目（无法证明完成）滞留成关闭期泄漏，
-    /// 也避免条目持有的 queue 指针在 wrapper 删除后悬空。必须在 delete 读回 wrapper 之前调用。
-    inline uint32_t DiscardAllRetiredReadbacks()
-    {
-        auto &state = ReadbackRetirement();
-        MutexLock lock(&state.lock);
-        uint32_t released = 0;
-        for(uint32_t i = 0; i < state.count; ++i)
+        /// 收割本设备已证明可回收的条目，返回释放数量。紧凑移除保持挂账顺序。
+        uint32_t Harvest()
         {
-            delete state.entries[i].cmd;
-            delete state.entries[i].staging;
-            state.entries[i] = RetiredReadback{};
-            ++released;
+            MutexLock guard(&lock);
+            uint32_t released = 0;
+            for(uint32_t i = 0; i < count;)
+            {
+                const RetiredReadback &e = entries[i];
+
+                bool reclaimable = false;
+                if(!e.queue)
+                    reclaimable = true;     // 从未挂上托管提交：无在途引用
+                else if(e.queue->IsSubmissionComplete(e.token))
+                    reclaimable = true;
+                else
+                {
+                    SubmissionTracker *tracker = e.queue->GetSubmissionTracker();
+                    if(tracker && tracker->QueryToken(e.token) == SubmissionQueryResult::DeviceLost)
+                        reclaimable = true;
+                    else if(e.queue->IsDeviceLost())
+                        reclaimable = true;
+                }
+
+                if(!reclaimable)
+                {
+                    ++i;
+                    continue;
+                }
+
+                delete e.cmd;
+                delete e.staging;
+                entries[i] = entries[--count];
+                ++released;
+            }
+            return released;
         }
-        state.count = 0;
-        return released;
+
+        uint32_t Count()
+        {
+            MutexLock guard(&lock);
+            return count;
+        }
+
+        uint32_t ReservedCount()
+        {
+            MutexLock guard(&lock);
+            return reserved;
+        }
+
+        /// 诊断/测试快照：只读复制挂账头部，不改变账本状态。
+        uint32_t Snapshot(RetiredReadback *out, uint32_t capacity)
+        {
+            MutexLock guard(&lock);
+            if(!out || capacity == 0)
+                return 0;
+            const uint32_t n = count < capacity ? count : capacity;
+            for(uint32_t i = 0; i < n; ++i)
+                out[i] = entries[i];
+            return n;
+        }
+
+        /// 设备关闭专用：此刻 GPU 不再运行，所有残局直接释放。
+        /// **只能**在静默已证明或设备丢失后调用（由 VulkanDevice 关闭路径保证）。
+        uint32_t DiscardAll()
+        {
+            MutexLock guard(&lock);
+            uint32_t released = 0;
+            for(uint32_t i = 0; i < count; ++i)
+            {
+                delete entries[i].cmd;
+                delete entries[i].staging;
+                entries[i] = RetiredReadback{};
+                ++released;
+            }
+            count = 0;
+            return released;
+        }
+    };
+
+    /// 提交前容量预留。必须绑定到具体设备的账本；析构未发布时自动归还预留。
+    class ReadbackRetirementReservation
+    {
+        ReadbackRetirementBook *book = nullptr;
+        bool held = false;
+
+    public:
+        ReadbackRetirementReservation() = default;
+        ReadbackRetirementReservation(const ReadbackRetirementReservation &) = delete;
+        ReadbackRetirementReservation &operator=(const ReadbackRetirementReservation &) = delete;
+        ~ReadbackRetirementReservation() { Release(); }
+
+        bool TryAcquire(ReadbackRetirementBook *target)
+        {
+            Release();
+            if(!target)
+            {
+                GLogError(u8"[Readback] retirement reservation requires a device book");
+                return false;
+            }
+            if(!target->TryReserve())
+                return false;
+            book = target;
+            held = true;
+            return true;
+        }
+
+        void Release()
+        {
+            if(held && book)
+                book->ReleaseReservation();
+            held = false;
+            book = nullptr;
+        }
+
+        bool IsHeld() const { return held; }
+
+        void Retire(DeviceQueue *queue, const GpuSubmissionToken &token,
+                    TextureCmdBuffer *cmd, DeviceBuffer *staging)
+        {
+            if(!held || !book)
+            {
+                GLogFatal(u8"[Readback] missing retirement reservation");
+                return;
+            }
+
+            book->Publish(queue, token, cmd, staging);
+            held = false;
+            book = nullptr;
+        }
+    };
+
+    inline void RetireReadbackResources(ReadbackRetirementReservation &reservation,
+                                        DeviceQueue *queue, const GpuSubmissionToken &token,
+                                        TextureCmdBuffer *cmd, DeviceBuffer *staging)
+    {
+        reservation.Retire(queue, token, cmd, staging);
+    }
+
+    /// 设备级收割入口：只清本设备的账本，不影响其他设备。
+    inline uint32_t HarvestRetiredReadbacks(ReadbackRetirementBook *book)
+    {
+        return book ? book->Harvest() : 0u;
+    }
+
+    /// 设备级挂账数量（供背压判断与诊断）。
+    inline uint32_t CountRetiredReadbacks(ReadbackRetirementBook *book)
+    {
+        return book ? book->Count() : 0u;
     }
 }
 

@@ -38,6 +38,7 @@ class ShaderProgram;
 class Texture;
 class Fence;
 class DeviceQueue;
+class ReadbackRetirementBook;
 class Semaphore;
 
 struct CopyBufferToImageInfo;
@@ -72,12 +73,18 @@ class VulkanDevice
     /// R2-C：挂靠到本设备关闭状态机的依赖树（`GraphicsContext` 等）。
     /// 有序数组而非集合：贡献者数量是个位数，且日志需要稳定的输出顺序。
     ValueArray<IDeviceCloseContributor *> close_contributors;
+    /// Contributors whose GPU resources retire before, but whose modules must
+    /// survive until, the management-access seal.
+    ValueArray<IDeviceCloseContributor *> post_seal_contributors;
 
     /// rh6-readback：帧外读回专用的持久托管提交 wrapper（懒创建，绑定图形物理队列）。
     /// 读回提交由此进入 SubmissionTracker 三段式记录，完成判定走 token 证据而非自持 fence。
     /// 生命周期：必须早于 `VulkanDevAttr`（含 tracker）销毁 —— 由 `CloseDestroyDependents` 负责。
     DeviceQueue *readback_queue = nullptr;
     mutable Mutex readback_queue_mutex;
+
+    /// L3-1a：本设备独享的读回退休账本（懒创建）。容量/收割/关闭清空都只作用于本设备。
+    ReadbackRetirementBook *readback_retirement = nullptr;
     std::vector<IGPUBuffer*> gpu_buffer_registry;  // All Layer2 buffers, iterated by ECS UploadSystem
 
     struct ObjectDebugRecord
@@ -195,6 +202,15 @@ public: //R2-B 设备关闭仲裁（方案 A §4.4 / §4.6）
                  */
                 DeviceCloseReport   PrepareCloseGate    (const DeviceClosePolicy &policy = DeviceClosePolicy::Default());
 
+                /**
+                 * 退休期结束：关闭管理侧证据访问并排空在飞访问。
+                 *
+                 * 宿主在**退休完全部资源之后、销毁任何访问者依赖的对象之前**调用；
+                 * 成功返回 `RetirementSealed`（非终态），失败返回 Blocked 且不得销毁。
+                 * 幂等。
+                 */
+                DeviceCloseReport   SealRetirementAccess(const DeviceClosePolicy &policy = DeviceClosePolicy::Default());
+
     const       DeviceCloseReport & GetCloseReport      ()const {return close_report_;}
                 bool                IsDeviceClosed      ()const {return close_report_.IsTerminalSuccess();}
                 bool                IsUseIndexGatePrepared()const{return use_index_gate_done_;}
@@ -202,8 +218,7 @@ public: //R2-B 设备关闭仲裁（方案 A §4.4 / §4.6）
     /// 设备丢失事实位：由队列/等待路径在拿到 `VK_ERROR_DEVICE_LOST` 时置位（幂等）。
                 void                NotifyDeviceLost    (VkResult res);
 
-    /// 设备是否已丢失：原子位为真，**或** tracker 已把某些环判为丢失
-    /// （存在位于丢失环上的记录）。后者让 Close() 能识别「只由队列/ fence 观测到」
+    /// 设备是否已丢失：原子位为真，**或** tracker 已把某些环判为丢失    /// （存在位于丢失环上的记录）。后者让 Close() 能识别「只由队列/ fence 观测到」
     /// 的丢失证据，而不必要求每个观测点都显式通知设备。
                 bool                IsDeviceLost        ()const;
 
@@ -245,9 +260,18 @@ public: //R2-B 设备关闭仲裁（方案 A §4.4 / §4.6）
                 DeviceRetireVerdict SampleRetireVerdict () const;
 
     /// R2-C：`CloseQuiesce()` 成功后置位（单调）。析构兜底据此跳过重复静默。
-                bool                IsQuiesceProven     ()const {return quiesce_proven_flag.load();}
+                bool                IsQuiesceProven     ()const
+                {
+                    if(!quiesce_proven_flag.load())
+                        return false;
 
-public: //R2-B 关闭阶段实现（由 VulkanDeviceCloseHooks 转调；宿主只需调用 Close()）
+                    // 静默之后仍允许提交时，旧静默不能作为退休依据。追踪器已
+                    // 销毁（attr 为空）时不可能再有新提交，事实位继续有效。
+                    return !attr || attr->submit_epoch.load()==attr->quiesce_epoch.load();
+                }
+
+public: //R2-B 关闭阶段实现（由 VulkanDeviceCloseHooks 转调；宿主在退休上下文之前
+                 //推进 StopAdmissions→ResolveRecorded→DrainSubmitted→Quiesce，见 AppFramework::Close）
 
                 /// 各阶段一次只做一件事、且必须是有界操作（§3.3-5）。
                 /// 约定：返回 false 时必须填 `io.reason`；涉及 Vk 返回值时填 `io.vk_result`。
@@ -255,9 +279,11 @@ public: //R2-B 关闭阶段实现（由 VulkanDeviceCloseHooks 转调；宿主�
                             bool                CloseStopProducers      (DeviceCloseReport &io);
                             bool                CloseResolveRecorded    (DeviceCloseReport &io);
                             bool                CloseDrainSubmitted     (const DeviceClosePolicy &policy,DeviceCloseReport &io);
+                            bool                CloseDrainSubmitAdmissions(const DeviceClosePolicy &policy,DeviceCloseReport &io);
                             bool                CloseQuiesce            (DeviceCloseReport &io);
                             bool                CloseRetireResources    (DeviceCloseReport &io);
                             bool                CloseCloseDomains       (DeviceCloseReport &io);
+                            bool                CloseSealUseIndex       (const DeviceClosePolicy &policy,DeviceCloseReport &io);
                             bool                CloseDrainUseIndex      (const DeviceClosePolicy &policy,DeviceCloseReport &io);
                             bool                CloseDestroyDependents  (DeviceCloseReport &io);
                             bool                CloseDestroyDevice      (DeviceCloseReport &io);
@@ -644,6 +670,20 @@ public:
     /// 返回的 wrapper 所有权属于设备：调用方不得删除，也不得缓存跨设备关闭使用。
     /// 设备未注册 tracker 或创建失败时返回 nullptr（fail closed，调用方须按失败处理）。
     DeviceQueue *GetReadbackQueue(const std::source_location &loc = std::source_location::current());
+
+    /// L3-1a：取得本设备的读回退休账本（懒创建，所有权属设备）。
+    /// 读回入口必须用本设备的账本做容量预留；nullptr ⇒ 调用方 fail closed。
+    ReadbackRetirementBook *GetReadbackRetirementBook();
+
+    /// 本设备当前挂账数量（**不创建**账本，供诊断/测试与关闭报告使用）。
+    uint32_t GetReadbackRetirementCount();
+
+    /// 遍历**所有在世设备**，各自收割本设备账本；返回释放条目总数。
+    /// 供帧边界的无设备调用点（`RetirePendingReadbacks()`）使用：不维护进程级静态数组。
+    static uint32_t HarvestAllReadbackRetirements();
+
+    /// 遍历所有在世设备汇总挂账数量（诊断用）。
+    static uint32_t CountAllReadbackRetirements();
 
 public: // Compute Pipeline相关
 

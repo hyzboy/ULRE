@@ -1,4 +1,4 @@
-﻿#include<hgl/vk/VKTextureReadback.h>
+#include<hgl/vk/VKTextureReadback.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKCommandBuffer.h>
@@ -177,6 +177,12 @@ namespace hgl::graph
 
         if (!device || !tex)
             return false;
+        ReadbackRetirementReservation reservation;
+        if(!reservation.TryAcquire(device->GetReadbackRetirementBook()))
+        {
+            GLogWarning(u8"[TextureReadback] retirement queue is full");
+            return false;
+        }
         if (!(tex->GetUsage() & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
         {
             GLogError(u8"[Readback] Image does not support transfer-source usage");
@@ -269,7 +275,7 @@ namespace hgl::graph
                     GLogWarning("[TextureReadback] sync readback not complete in %llums, retired (device_lost=%d)",
                                 (unsigned long long)kSyncReadbackTimeoutMs,
                                 readback_queue->IsDeviceLost() ? 1 : 0);
-                    RetireReadbackResources(readback_queue, res.token, cmd, staging);
+                    RetireReadbackResources(reservation, readback_queue, res.token, cmd, staging);
                     cmd = nullptr;
                     staging = nullptr;
                     ok = false;
@@ -280,7 +286,7 @@ namespace hgl::graph
                 // 与批量路径一致：空用途命令也须隔离，保留未知提交责任直到安全回收。
                 cmd->GetUseSet().MarkSubmitUnknown(res.reason);
                 GLogError("[TextureReadback] managed submit indeterminate (%s), retired", res.reason);
-                RetireReadbackResources(readback_queue, res.token, cmd, staging);
+                RetireReadbackResources(reservation, readback_queue, res.token, cmd, staging);
                 cmd = nullptr;
                 staging = nullptr;
                 ok = false;
@@ -375,7 +381,7 @@ namespace hgl::graph
         auto reject=[&](const char *reason)->bool
         {
             out_pixels.Clear();
-            for(uint32_t i=0;i<count;++i)
+            for(uint32_t i=0;items && i<count;++i)
             {
                 items[i].offset=0;
                 items[i].byte_count=0;
@@ -389,7 +395,7 @@ namespace hgl::graph
         // 提交后 GPU 仍可能引用时把整条资源挂到有界退休队列（ReadbackRetirement.h 共享），
         // 完成证据为托管提交 token；不在此处无限等待、也不销毁在途资源。
 
-        for(uint32_t i=0;i<count;++i)
+        for(uint32_t i=0;items && i<count;++i)
         {
             items[i].offset=0;
             items[i].byte_count=0;
@@ -402,7 +408,8 @@ namespace hgl::graph
         if(!items||count==0) return reject(count==0?"empty_batch":"readback_unavailable");
         if(count>kMaxBatchItems) return reject("batch_too_large");
         if(!device) return reject("readback_unavailable");
-        if(GetPendingReadbackRetirementCount()>=kMaxRetiredReadbacks)
+        ReadbackRetirementReservation reservation;
+        if(!reservation.TryAcquire(device->GetReadbackRetirementBook()))
             return reject("readback_backpressure");
 
         // ── 描述阶段：与单纹理读回同一份几何口径 ──────────────────────────────
@@ -510,7 +517,7 @@ namespace hgl::graph
                 // 空用途集合会被提交组跳过，必须由内部所有者隔离并退休。
                 // Failed/Unknown 不能确认丢弃；隔离退出外部派发窗，但不释放用途或载荷。
                 cmd->GetUseSet().MarkSubmitUnknown("readback-submit-indeterminate");
-                RetireReadbackResources(readback_queue,token,cmd,staging);
+                RetireReadbackResources(reservation,readback_queue,token,cmd,staging);
             }
             else
             {
@@ -524,7 +531,7 @@ namespace hgl::graph
         const uint64_t ns=(timeout_ms>0?timeout_ms:kTextureBatchReadbackTimeoutMs)*1000000ull;
         if(!readback_queue->WaitSubmissionComplete(token,ns))
         {
-            RetireReadbackResources(readback_queue,token,cmd,staging);
+            RetireReadbackResources(reservation,readback_queue,token,cmd,staging);
             return reject(readback_queue->IsDeviceLost()?"device_lost":"readback_timeout");
         }
 
@@ -552,12 +559,18 @@ namespace hgl::graph
 
     uint32_t RetirePendingReadbacks()
     {
-        // rh6-readback：收割判据从自持 fence 轮询改为托管提交 token 证据（共享退休队列）。
-        return HarvestRetiredReadbacks();
+        // L3-1a：无设备的帧边界调用点不维护进程级静态数组，而是遍历在世设备，
+        // 各自收割本设备账本（返回各设备释放数量之和）。
+        return VulkanDevice::HarvestAllReadbackRetirements();
     }
 
     uint32_t GetPendingReadbackRetirementCount()
     {
-        return CountRetiredReadbacks();
+        return VulkanDevice::CountAllReadbackRetirements();
+    }
+
+    uint32_t GetPendingReadbackRetirementCount(VulkanDevice *device)
+    {
+        return device ? device->GetReadbackRetirementCount() : 0u;
     }
 }//namespace hgl::graph

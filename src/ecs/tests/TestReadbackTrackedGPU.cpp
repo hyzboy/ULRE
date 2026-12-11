@@ -39,6 +39,7 @@
 #include <hgl/vk/buffer/DeviceBuffer.h>
 
 #include "TestVKValidationCount.h"
+#include "TestThreadTeardown.h"
 #include "../../Vulkan/ReadbackRetirement.h"
 
 #include <cstring>
@@ -130,33 +131,148 @@ namespace
         const char *kRequiredTex[] = {
             "GetReadbackQueue()", "SubmitDetailed(", "WaitSubmissionComplete(",
             "IsDeterministicNotSubmitted()", "RetireReadbackResources(",
-            "HarvestRetiredReadbacks()", "CountRetiredReadbacks()"
+            "GetReadbackRetirementBook()", "VulkanDevice::HarvestAllReadbackRetirements()"
         };
         for (const char *needle : kRequiredTex)
             Check(Contains(tex, needle), "VKTextureReadback.cpp 必须走托管提交+token 证据退休");
 
         const char *kRequiredBuf[] = {
             "GetReadbackQueue()", "SubmitDetailed(", "WaitSubmissionComplete(",
-            "IsDeterministicNotSubmitted()", "RetireReadbackResources("
+            "IsDeterministicNotSubmitted()", "RetireReadbackResources(",
+            "GetReadbackRetirementBook()"
         };
         for (const char *needle : kRequiredBuf)
             Check(Contains(buf, needle), "VKBufferReadback.cpp 必须走托管提交+有界等待+残局挂账");
 
-        // 退休队列：token 证据判据 + 有界容量 + 关闭清空。
+        // 退休队列：token 证据判据 + 有界容量 + 设备级归属。
         Check(Contains(retire, "IsSubmissionComplete(e.token)"),
               "退休回收判据必须是托管提交 token 的完成证明");
         Check(Contains(retire, "QueryToken(e.token) == SubmissionQueryResult::DeviceLost"),
               "device lost 必须经 QueryToken/IsDeviceLost 判定回收");
         Check(Contains(retire, "kMaxRetiredReadbacks = 8"),
               "退休队列必须有界（容量 8）");
-        Check(Contains(retire, "DiscardAllRetiredReadbacks()"),
-              "必须提供设备关闭路径的残局清空");
+        Check(Contains(retire, "class ReadbackRetirementBook"),
+              "L3-1a：退休账本必须是类，由设备持有");
+        Check(Contains(retire, "bool TryAcquire(ReadbackRetirementBook *target)"),
+              "L3-1a：容量预留必须绑定到具体设备的账本");
+        Check(!Contains(retire, "static ReadbackRetirementState state"),
+              "L3-1a：不得再回到进程级静态账本");
+        Check(!Contains(retire, "DiscardAllRetiredReadbacks"),
+              "L3-1a：关闭清空必须是设备级 API，不再是全局函数");
 
-        // 关闭顺序：先清空挂账（此时 wrapper 与设备尚存活），再 delete wrapper。
-        const char *discard = strstr(dev.c_str(), "DiscardAllRetiredReadbacks();");
+        // 关闭顺序：静默/丢失门通过后清空本设备挂账，再删除账本与 wrapper。
+        const char *gate = strstr(dev.c_str(), "readback_retirement->DiscardAll();");
+        const char *delbook = strstr(dev.c_str(), "delete readback_retirement;");
         const char *delq = strstr(dev.c_str(), "delete readback_queue;");
-        Check(discard != nullptr && delq != nullptr && discard < delq,
-              "VKDevice 关闭必须先 DiscardAllRetiredReadbacks 再销毁读回 wrapper");
+        Check(gate != nullptr && delbook != nullptr && delq != nullptr
+                  && gate < delbook && delbook < delq,
+              "VKDevice 关闭必须先清空本设备挂账，再销毁账本与读回 wrapper");
+        Check(Contains(dev, "readback_retirement->Count()) + \""),
+              "关闭失败报告必须给出本设备仍在途的条数（保留而非静默丢弃）");
+    }
+
+    // L3-1a：并发预留只能成功 kMaxRetiredReadbacks 次；失败者不得留下预留。
+    void TestConcurrentReservation()
+    {
+        constexpr uint32_t kRacers = 12;
+
+        ReadbackRetirementBook *book = new ReadbackRetirementBook();
+
+        struct ReservationRacer : public hgl::Thread
+        {
+            ReadbackRetirementBook *book = nullptr;
+            ReadbackRetirementReservation reservation;
+            bool granted = false;
+
+            bool Execute() override
+            {
+                granted = reservation.TryAcquire(book);
+                return false;
+            }
+        };
+
+        ReservationRacer racers[kRacers];
+        for (uint32_t i = 0; i < kRacers; ++i)
+        {
+            racers[i].book = book;
+            Check(racers[i].Start(), "concurrent reservation racer must start");
+        }
+
+        for (uint32_t i = 0; i < kRacers; ++i)
+            hgl::test::WaitThreadOrExit(racers[i], "concurrent reservation racer must finish");
+
+        uint32_t granted = 0;
+        for (uint32_t i = 0; i < kRacers; ++i)
+        {
+            if (racers[i].granted)
+            {
+                ++granted;
+                Check(racers[i].reservation.IsHeld(), "granted racer must actually hold its reservation");
+            }
+            else
+            {
+                Check(!racers[i].reservation.IsHeld(), "rejected racer must not keep a reservation");
+            }
+        }
+
+        Check(granted == kMaxRetiredReadbacks,
+              "concurrent racers must win exactly the book capacity, never more");
+        Check(book->ReservedCount() == kMaxRetiredReadbacks,
+              "book must account exactly the granted reservations");
+        Check(book->Count() == 0u, "reservations alone must not publish retired entries");
+
+        // 全部释放后容量必须完整恢复。
+        for (uint32_t i = 0; i < kRacers; ++i)
+            racers[i].reservation.Release();
+
+        Check(book->ReservedCount() == 0u, "released reservations must restore the whole capacity");
+
+        delete book;
+    }
+
+    // L3-1a：设备级账本隔离。两台设备的容量/清空必须互不影响——
+    // 旧实现是进程级静态状态，任一设备满或关闭都会波及其他设备。
+    void TestRetirementBookIsolation()
+    {
+        ReadbackRetirementBook *dev_a = new ReadbackRetirementBook();
+        ReadbackRetirementBook *dev_b = new ReadbackRetirementBook();
+
+        {
+            ReadbackRetirementReservation full[kMaxRetiredReadbacks];
+            for (uint32_t i = 0; i < kMaxRetiredReadbacks; ++i)
+                Check(full[i].TryAcquire(dev_a), "device A reservation must succeed until full");
+
+            Check(dev_a->ReservedCount() == kMaxRetiredReadbacks,
+                  "device A must account every reservation locally");
+
+            ReadbackRetirementReservation overflow_a;
+            Check(!overflow_a.TryAcquire(dev_a), "device A must reject when its own book is full");
+
+            ReadbackRetirementReservation b;
+            Check(b.TryAcquire(dev_b),
+                  "device B capacity must stay available while device A is full");
+            Check(dev_b->ReservedCount() == 1u && dev_a->ReservedCount() == kMaxRetiredReadbacks,
+                  "reservation counters must never leak across device books");
+
+            Check(dev_a->Count() == 0u && dev_b->Count() == 0u,
+                  "reserved-but-unpublished slots must not appear as retired entries");
+            Check(HarvestRetiredReadbacks(dev_a) == 0u && HarvestRetiredReadbacks(dev_b) == 0u,
+                  "empty books must harvest nothing");
+
+            Check(dev_a->DiscardAll() == 0u,
+                  "discarding an empty book must not invent releases");
+        }
+
+        // 释放后各自容量独立恢复，且销毁一本账不影响另一本。
+        {
+            ReadbackRetirementReservation again;
+            Check(again.TryAcquire(dev_b), "device B capacity must survive device A discard");
+        }
+
+        delete dev_a;
+        Check(dev_b->ReservedCount() == 0u && dev_b->Count() == 0u,
+              "destroying device A's book must not disturb device B's book");
+        delete dev_b;
     }
 
     // ── S2：真机端到端 ──────────────────────────────────────────────────────
@@ -215,6 +331,7 @@ namespace
         uint32_t validation_errors       = 0;
         size_t   device_residual_objects = 0;
         bool     device_close_terminal   = false;
+        uint32_t readback_retired_at_close = 0;
 
         bool Setup()
         {
@@ -253,6 +370,7 @@ namespace
                 const DeviceCloseReport report = device->Close(DeviceClosePolicy::Default());
                 device_close_terminal   = report.IsTerminalSuccess();
                 device_residual_objects = device->GetTrackedObjectCount();
+                readback_retired_at_close = device->GetReadbackRetirementCount();
                 GLogInfo(u8"[rh6-readback] 设备关闭报告：%s", report.ToString().c_str());
 
                 delete device;
@@ -266,14 +384,16 @@ namespace
         }
     };
 
-    void CheckRetiredFailure(DeviceQueue *queue, uint32_t expected)
+    void CheckRetiredFailure(VulkanDevice *device, DeviceQueue *queue, uint32_t expected)
     {
-        auto &state = ReadbackRetirement();
-        MutexLock lock(&state.lock);
-        Check(state.count == expected, "F indeterminate readback retains exactly one cmd/staging pair");
-        for (uint32_t i = 0; i < state.count; ++i)
+        RetiredReadback snapshot[kMaxRetiredReadbacks]{};
+        ReadbackRetirementBook *book = device ? device->GetReadbackRetirementBook() : nullptr;
+        const uint32_t count = book ? book->Snapshot(snapshot, kMaxRetiredReadbacks) : 0u;
+
+        Check(count == expected, "F indeterminate readback retains exactly one cmd/staging pair");
+        for (uint32_t i = 0; i < count; ++i)
         {
-            const auto &entry = state.entries[i];
+            const auto &entry = snapshot[i];
             Check(entry.queue == queue && entry.cmd && entry.staging && !entry.token.IsValid(),
                   "F unknown submission retains its owner and payload without inventing a token");
             if (!entry.cmd)
@@ -290,6 +410,37 @@ namespace
         }
     }
 
+    void TestReadbackCapacity(VulkanDevice *device, Texture *texture, DeviceBuffer *source)
+    {
+        ReadbackRetirementReservation reservations[kMaxRetiredReadbacks];
+        for (uint32_t i = 0; i < kMaxRetiredReadbacks; ++i)
+            Check(reservations[i].TryAcquire(device->GetReadbackRetirementBook()), "capacity reservation must succeed until full");
+
+        ReadbackRetirementReservation overflow;
+        Check(!overflow.TryAcquire(device->GetReadbackRetirementBook()), "capacity reservation must reject before any submission");
+
+        DeviceQueue *queue = device->GetReadbackQueue();
+        const uint64_t submits = queue->GetSubmitCount();
+        uint32_t output[16 * 16]{};
+        ValueArray<uint8_t> pixels;
+        TextureBatchReadbackItem item;
+        item.texture = texture;
+        const char *error = nullptr;
+
+        Check(!ReadbackBuffer(device, source->GetBuffer(), 0, sizeof(output), output),
+              "full queue must reject buffer readback");
+        Check(!ReadbackTexture(device, texture, pixels),
+              "full queue must reject texture readback");
+        Check(!ReadbackTextureBatch(device, &item, 1, pixels, 16ull * 1024 * 1024, 5000, &error)
+                  && error && std::strcmp(error, "readback_backpressure") == 0,
+              "full queue must reject batch readback with backpressure");
+        Check(queue->GetSubmitCount() == submits && device->GetReadbackRetirementCount() == 0,
+              "capacity rejection must neither submit nor create retired entries");
+
+        reservations[0].Release();
+        Check(overflow.TryAcquire(device->GetReadbackRetirementBook()), "released reservation must immediately restore capacity");
+    }
+
     void TestReadbackFailureStates(VulkanDevice *device, Texture *texture,
                                    DeviceBuffer *source, const uint32_t *pixels)
     {
@@ -302,7 +453,7 @@ namespace
             kSubmissionFaultSubmitDriverFail,
             kSubmissionFaultSubmitUnknown
         };
-        uint32_t retired = GetPendingReadbackRetirementCount();
+        uint32_t retired = device->GetReadbackRetirementCount();
         Check(retired == 0u, "F fault rounds must start without retired readbacks");
         const char *paths[] = { "batch", "buffer", "texture" };
         for (int path = 0; path < 3; ++path)
@@ -359,7 +510,7 @@ namespace
                       "F internally retired commands must not remain in the external dispatch window");
                 if (fault == kSubmissionFaultReserveOOM)
                 {
-                    Check(GetPendingReadbackRetirementCount() == retired
+                    Check(device->GetReadbackRetirementCount() == retired
                               && device->GetTrackedObjectCount() == tracked,
                           "F deterministic rejection must reclaim cmd/staging immediately");
                 }
@@ -368,10 +519,10 @@ namespace
                     ++retired;
                     Check(device->GetTrackedObjectCount() > tracked,
                           "F indeterminate rejection must keep actual Vulkan objects alive");
-                    CheckRetiredFailure(queue, retired);
+                    CheckRetiredFailure(device, queue, retired);
                 }
                 Check(RetirePendingReadbacks() == 0u && RetirePendingReadbacks() == 0u
-                          && GetPendingReadbackRetirementCount() == retired,
+                          && device->GetReadbackRetirementCount() == retired,
                       "F repeated harvesting without completion evidence must retain every pair");
             }
         }
@@ -386,7 +537,7 @@ namespace
                   && pool.GetCount() == sizeof(output)
                   && std::memcmp(pool.GetData(), pixels, sizeof(output)) == 0,
               "F clearing injection must restore real texture readback and bytes");
-        Check(GetPendingReadbackRetirementCount() == retired,
+        Check(device->GetReadbackRetirementCount() == retired,
               "F a later successful submission must not settle an unknown earlier attempt");
     }
 
@@ -402,8 +553,18 @@ namespace
 
         hgl::AutoDelete<GraphicsContext> graphics { new GraphicsContext(probe.device) };
 
-        auto close_terminal = [&graphics]() -> bool
+        auto close_terminal = [&probe, &graphics]() -> bool
         {
+            if (probe.device)
+            {
+                DeviceCloseReport step;
+                (void)probe.device->PrepareCloseGate(DeviceClosePolicy::Default());
+                (void)probe.device->CloseStopAdmissions(step);
+                (void)probe.device->CloseResolveRecorded(step);
+                (void)probe.device->CloseDrainSubmitted(DeviceClosePolicy::Default(), step);
+                (void)probe.device->CloseQuiesce(step);
+            }
+
             for (int attempt = 0; attempt < 3 && !graphics->IsClosed(); ++attempt)
                 graphics->Close();
 
@@ -477,7 +638,7 @@ namespace
             Check(rb.GetCount() == int(16 * 16 * 4)
                       && std::memcmp(rb.GetData(), px, rb.GetCount()) == 0,
                   "A 读回像素必须与源图样逐字节一致（托管提交+有界等待真实生效）");
-            Check(GetPendingReadbackRetirementCount() == 0u,
+            Check(device->GetReadbackRetirementCount() == 0u,
                   "A 同步成功路径不得留下退休挂账");
         }
 
@@ -504,7 +665,7 @@ namespace
                 delete src;
             }
             Check(content_ok, "B buffer 读回必须与源图样逐字节一致");
-            Check(GetPendingReadbackRetirementCount() == 0u,
+            Check(device->GetReadbackRetirementCount() == 0u,
                   "B buffer 成功路径不得留下退休挂账");
         }
 
@@ -533,7 +694,7 @@ namespace
                 }
                 Check(match, "C 批量两条目像素必须各自与源图样逐字节一致（区间/对齐正确）");
             }
-            Check(GetPendingReadbackRetirementCount() == 0u,
+            Check(device->GetReadbackRetirementCount() == 0u,
                   "C 批量成功路径不得留下退休挂账");
         }
 
@@ -554,6 +715,7 @@ namespace
                 {
                     source->GetGPUBuffer()->Write(px, 0, bytes);
                     source->Flush(0, bytes);
+                    TestReadbackCapacity(device, rec.texture, source);
                     TestReadbackFailureStates(device, rec.texture, source, px);
                     // Faults short-circuit before the driver; the successful retry also waits its token.
                 }
@@ -572,7 +734,7 @@ namespace
             // 挂账条目持有 Invalid token（Failed 无法证明完成）：正常收割不回收，
             // 必须靠关闭路径 DiscardAllRetiredReadbacks 清空 ⇒ 此处仍应恰为 6。
             Check(RetirePendingReadbacks() == 0u, "D 收割不得伪造完成证明");
-            Check(GetPendingReadbackRetirementCount() == 6u,
+            Check(device->GetReadbackRetirementCount() == 6u,
                   "D Failed 残局在完成无法证明时必须持续挂账（不得提前回收）");
 
             tm->Destory(rec.texture);
@@ -584,8 +746,7 @@ namespace
 
             probe.Teardown();
 
-            Check(GetPendingReadbackRetirementCount() == 0u,
-                  "D 设备 Close 后退休挂账必须被清空（无关闭期泄漏）");
+            Check(probe.readback_retired_at_close == 0u, "D 设备 Close 后退休挂账必须被清空（无关闭期泄漏）");
             Check(probe.device_close_terminal, "真机设备必须经正式 Close 到达终态");
             Check(probe.device_residual_objects == 0,
                   "设备 Close 后追踪对象数必须为 0（读回链不得残留存活 Vk 对象）");
@@ -602,6 +763,8 @@ int main(int, char **)
     hgl::logger::InitLogger(OS_TEXT("TestReadbackTrackedGPU"));
 
     TestSourceContract();
+    TestConcurrentReservation();
+    TestRetirementBookIsolation();
     TestReadbackTracked();
 
     if (g_failed != 0)

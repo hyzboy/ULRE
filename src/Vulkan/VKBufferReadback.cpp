@@ -18,6 +18,13 @@ namespace hgl::graph
         if (!device || buffer == VK_NULL_HANDLE || size == 0 || !out_data)
             return false;
 
+        ReadbackRetirementReservation reservation;
+        if(!reservation.TryAcquire(device->GetReadbackRetirementBook()))
+        {
+            GLogWarning(u8"[BufferReadback] retirement queue is full");
+            return false;
+        }
+
         // 读回前先排空图形队列，避免读到进行中的写入。
         // rh6-readback：排空与提交统一走持久托管 wrapper（同物理队列、同 tracker 同步域），
         // 完成由提交 token 的有界等待证明，不再自持临时 fence / 无界等待。
@@ -91,7 +98,7 @@ namespace hgl::graph
                     GLogWarning("[BufferReadback] readback not complete in %llums, retired (device_lost=%d)",
                                 (unsigned long long)kBufferReadbackTimeoutMs,
                                 readback_queue->IsDeviceLost() ? 1 : 0);
-                    RetireReadbackResources(readback_queue, res.token, cmd, staging);
+                    RetireReadbackResources(reservation, readback_queue, res.token, cmd, staging);
                     cmd = nullptr;
                     staging = nullptr;
                     ok = false;
@@ -103,7 +110,7 @@ namespace hgl::graph
                 // 命令与 staging 一起退休，不能保留外部 Recorded 占用或确认丢弃。
                 cmd->GetUseSet().MarkSubmitUnknown(res.reason);
                 GLogError("[BufferReadback] managed submit indeterminate (%s), retired", res.reason);
-                RetireReadbackResources(readback_queue, res.token, cmd, staging);
+                RetireReadbackResources(reservation, readback_queue, res.token, cmd, staging);
                 cmd = nullptr;
                 staging = nullptr;
                 ok = false;

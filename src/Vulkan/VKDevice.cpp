@@ -3,6 +3,7 @@
 #include<hgl/vk/VKFence.h>
 #include<hgl/vk/VKQueue.h>
 #include<hgl/vk/VKSubmissionTracker.h>
+#include<hgl/vk/VKSubmissionFaults.h>
 #include<hgl/vk/VKRenderTargetData.h>
 #include<hgl/vk/VKResourceUseSet.h>
 #include<hgl/vk/VKCommandBuffer.h>
@@ -255,12 +256,17 @@ namespace
         bool ResolveRecorded    (DeviceCloseReport &io) override { return dev->CloseResolveRecorded(io); }
         bool DrainSubmitted     (const DeviceClosePolicy &p,DeviceCloseReport &io) override
                                  { return dev->CloseDrainSubmitted(p,io); }
+        bool DrainSubmitAdmissions(const DeviceClosePolicy &p,DeviceCloseReport &io) override
+                                 { return dev->CloseDrainSubmitAdmissions(p,io); }
         bool Quiesce            (DeviceCloseReport &io) override { return dev->CloseQuiesce(io); }
         bool RetireResources    (DeviceCloseReport &io) override { return dev->CloseRetireResources(io); }
         bool CloseDomains       (DeviceCloseReport &io) override { return dev->CloseCloseDomains(io); }
+        bool SealUseIndex       (const DeviceClosePolicy &p,DeviceCloseReport &io) override
+                                 { return dev->CloseSealUseIndex(p,io); }
         bool DrainUseIndex      (const DeviceClosePolicy &p,DeviceCloseReport &io) override
                                  { return dev->CloseDrainUseIndex(p,io); }
         bool GateAlreadyDrained () const override { return dev->IsUseIndexGatePrepared(); }
+        bool QuiesceStillProven  () const override { return dev->IsQuiesceProven(); }
         bool DestroyDependents  (DeviceCloseReport &io) override { return dev->CloseDestroyDependents(io); }
         bool DestroyDevice      (DeviceCloseReport &io) override { return dev->CloseDestroyDevice(io); }
         bool DestroyDeviceOnLost(DeviceCloseReport &io) override { return dev->CloseDestroyDeviceOnLost(io); }
@@ -362,6 +368,12 @@ bool VulkanDevice::CloseStopAdmissions(DeviceCloseReport &io){
     (void)io;
     admissions_open_flag.store(false);
 
+    // 队列提交同样属于「新准入」：只关资源层闸门而放任提交窗口，会让静默
+    // 证明在退休前被新提交作废（或更糟：GPU 正在触碰已退休对象）。
+    // 只封门不等待；等待在可重试的 DrainSubmitted 阶段完成。
+    if(attr)
+        attr->CloseSubmitAdmission();
+
     // 事实记录：本阶段只关闭「设备侧」准入位。上下文/资源层的新建闸门在 R2-C/R2-D 接入，
     // 因此这里不能声称「已无任何新建可能」，只能声称设备侧位已落下。
     GLogVerbose("[CLOSE] StopAdmissions: device-side admissions closed (gen=%llu)",
@@ -431,14 +443,47 @@ bool VulkanDevice::CloseResolveRecorded(DeviceCloseReport &io)
 
 bool VulkanDevice::CloseDrainSubmitted(const DeviceClosePolicy &policy,DeviceCloseReport &io)
 {
+    // 单一总预算（`DeviceClosePolicy::drain_timeout_ns` 是**本阶段**的预算，不是
+    // 「每一小步各自一份」）：提交准入窗口等待与 tracker 轮询共享同一个单调
+    // deadline，否则「先等满准入窗口、再重新起算轮询」会让本阶段最坏耗时翻倍。
+    // 时钟用 `GetMonotonicUs()`：系统时间回拨不会延长或缩短等待。
+    const uint64_t budget_us   = (policy.drain_timeout_ns/1000ull)
+                               + ((policy.drain_timeout_ns%1000ull)?1ull:0ull);
+    const uint64_t deadline_us = hgl::GetMonotonicUs()+budget_us;
+
+    auto remaining_us = [deadline_us]() -> uint64_t
+    {
+        const uint64_t now = hgl::GetMonotonicUs();
+        return (now>=deadline_us)?0ull:(deadline_us-now);
+    };
+
+    uint64_t admission_wait_us = 0ull;
+
+    if(attr && attr->IsSubmitAdmissionClosed())
+    {
+        const uint64_t wait_begin_us = hgl::GetMonotonicUs();
+        const bool     drained       = attr->WaitSubmitAdmitters(
+                                           static_cast<double>(remaining_us()) /
+                                           static_cast<double>(1000000ull));
+
+        admission_wait_us = hgl::GetMonotonicUs()-wait_begin_us;
+
+        if(!drained)
+        {
+            io.reason = AnsiString("submit admission windows still in flight (uncommitted submissions), budget=") +
+                        AnsiString::numberOf(budget_us) + AnsiString("us waited=") +
+                        AnsiString::numberOf(admission_wait_us) + AnsiString("us");
+            GLogWarning("[CLOSE] DrainSubmitted: %s",io.reason.c_str());
+            return false;
+        }
+    }
+
     if(!attr || !attr->submission_tracker)
         return true;
 
     // 有界轮询：设备层没有「强制推进退休」的手段（Vk 等待无超时语义，见 §3.3-5），
     // 只能给其他线程的退休循环一个有限窗口；预算耗尽即返回 false -> Blocked。
-    const uint64_t budget_us = policy.drain_timeout_ns/1000ull;
-    const uint64_t start_us  = hgl::GetUptimeUs();
-    const uint64_t step_us   = (policy.retry_sleep_us!=0ull)?policy.retry_sleep_us:1ull;
+    const uint64_t step_us = (policy.retry_sleep_us!=0ull)?policy.retry_sleep_us:1ull;
 
     uint32_t resolved_total = 0u;
 
@@ -454,17 +499,17 @@ bool VulkanDevice::CloseDrainSubmitted(const DeviceClosePolicy &policy,DeviceClo
             return true;
         }
 
-        const uint64_t spent_us = hgl::GetUptimeUs()-start_us;
-        if(spent_us>=budget_us)
+        const uint64_t remain_us = remaining_us();
+        if(remain_us==0ull)
             break;
 
-        const uint64_t remain_us = budget_us-spent_us;
-        const uint64_t sleep_us  = (remain_us<step_us)?remain_us:step_us;
+        const uint64_t sleep_us = (remain_us<step_us)?remain_us:step_us;
         SleepSecond(static_cast<PreciseTime>(sleep_us)/static_cast<PreciseTime>(1000000ull));
     }
 
     io.reason = AnsiString("submission drain budget exhausted (") +
-                AnsiString::numberOf(budget_us) + AnsiString("us), unproven=") +
+                AnsiString::numberOf(budget_us) + AnsiString("us, admission_wait=") +
+                AnsiString::numberOf(admission_wait_us) + AnsiString("us), unproven=") +
                 AnsiString::numberOf(io.blockage.unproven_submitted) +
                 AnsiString(" reserved=") + AnsiString::numberOf(io.blockage.unresolved_reserved) +
                 AnsiString(" leases=") + AnsiString::numberOf(io.blockage.outstanding_leases) +
@@ -475,18 +520,62 @@ bool VulkanDevice::CloseDrainSubmitted(const DeviceClosePolicy &policy,DeviceClo
     return false;
 }
 
+bool VulkanDevice::CloseDrainSubmitAdmissions(const DeviceClosePolicy &policy,DeviceCloseReport &io)
+{
+    if(!attr)
+        return true;
+
+    if(!attr->IsSubmitAdmissionClosed())
+        attr->CloseSubmitAdmission();
+
+    const double budget = static_cast<double>(policy.drain_timeout_ns) /
+                          static_cast<double>(1000000000ull);
+
+    if(attr->WaitSubmitAdmitters(budget))
+        return true;
+
+    io.reason = "submit admission windows still in flight after device loss";
+    GLogWarning("[CLOSE] DrainSubmitAdmissions: %s",io.reason.c_str());
+    return false;
+}
+
 bool VulkanDevice::CloseQuiesce(DeviceCloseReport &io)
 {
+    if(admissions_open_flag.load() ||
+       (attr && (!attr->IsSubmitAdmissionClosed() || !attr->IsSubmitAdmissionDrained())))
+    {
+        io.reason = "quiesce requires closed device admission and drained CPU submit windows";
+        GLogWarning("[CLOSE] Quiesce refused: %s",io.reason.c_str());
+        return false;
+    }
+
     if(!attr || attr->device==VK_NULL_HANDLE)
     {
         // 没有活着的 VkDevice：无东西可静默，视为满足（后续阶段同样会跳过 Vk 调用）。
         io.reason = "no live VkDevice; quiesce trivially satisfied";
+        if(attr)
+            attr->quiesce_epoch.store(attr->submit_epoch.load());
         quiesce_proven_flag.store(true);
         return true;
     }
 
+    const bool inject_device_lost =
+        SubmissionFaults::Consume(kSubmissionFaultQuiesceDeviceLost);
+
+    // 同一证明窗口内已静默：不重复等待。测试注入仍强制走设备丢失出口，
+    // 从而可覆盖宿主在该阶段收到 VK_ERROR_DEVICE_LOST 的恢复逻辑。
+    if(IsQuiesceProven() && !inject_device_lost)
+    {
+        io.reason = "device already quiesced in the current submission epoch";
+        return true;
+    }
+
     // 全生命周期唯一的设备级静默点：走到这里 tracker 证据已可判定（闸门已过）。
-    const VkResult res = vkDeviceWaitIdle(attr->device);
+    // 先取提交纪元再等待：等待期间/之后发生的任何提交都会让纪元不相等，
+    // 从而不会把「未被本次等待覆盖的提交」算进证明里。
+    const uint64_t epoch_before_wait = attr->submit_epoch.load();
+    const VkResult res = inject_device_lost ? VK_ERROR_DEVICE_LOST
+                                            : vkDeviceWaitIdle(attr->device);
     io.vk_result = res;
 
     if(res==VK_ERROR_DEVICE_LOST)
@@ -504,6 +593,8 @@ bool VulkanDevice::CloseQuiesce(DeviceCloseReport &io)
 
     // 单调事实位：贡献者据此判定「静默已过」，不必（也不能）重新采样 tracker ——
     // 静默不会清空 tracker 记录，重新采样必然把退休阶段永久堵死。
+    // 同时记录当前提交纪元：静默之后若仍有新提交，证明立即失效。
+    attr->quiesce_epoch.store(epoch_before_wait);
     quiesce_proven_flag.store(true);
     return true;
 }
@@ -529,7 +620,7 @@ bool VulkanDevice::CloseRetireResources(DeviceCloseReport &io)
         IDeviceCloseContributor *c = (data && n > 0) ? data[n - 1] : nullptr;
         if(!c)
         {
-            close_contributors.Clear();   // 表里出现空槽（不应发生）：不拿它去回调
+            close_contributors.Clear();
             break;
         }
 
@@ -560,7 +651,14 @@ bool VulkanDevice::CloseRetireResources(DeviceCloseReport &io)
         }
         io.resource_blockage.Accumulate(occ);
 
-        // 已成功退休：无论它自己有没有注销，都不该再被驱动第二次。
+        if(c->RequiresPostSealDestruction())
+        {
+            if(!post_seal_contributors.Contains(c))
+                post_seal_contributors.Add(c);
+        }
+
+        // A staged contributor is retained separately until SealUseIndex;
+        // ordinary contributors may unregister themselves during retirement.
         close_contributors.Remove(c);
     }
 
@@ -616,6 +714,62 @@ bool VulkanDevice::CloseCloseDomains(DeviceCloseReport &io)
     return false;
 }
 
+bool VulkanDevice::CloseSealUseIndex(const DeviceClosePolicy &policy,DeviceCloseReport &io)
+{
+    if(!attr)
+    {
+        io.reason = "no VulkanDevAttr: no retirement access to seal";
+        return true;
+    }
+
+    // **不能**把「门已关闭」当成「已排空」：封门开始后即使超时也保持关闭，
+    // 重试必须继续排空在飞访问。否则第一次超时后的立即重试会误报成功，
+    // 依赖树在访问者仍在飞时被销毁。
+    const double budget = static_cast<double>(policy.use_index_timeout_ns) /
+                          static_cast<double>(1000000000ull);
+
+    if(attr->CloseUseIndexRetirement(budget))
+        return true;
+
+    io.use_index_leases    = attr->UseIndexAccessCount();
+    io.use_index_in_flight = attr->UseIndexInFlightQueries();
+
+    io.reason = AnsiString("retirement access not drained: leases=") +
+                AnsiString::numberOf(io.use_index_leases) +
+                AnsiString(" in_flight=") + AnsiString::numberOf(io.use_index_in_flight);
+
+    GLogWarning("[CLOSE] SealUseIndex: %s（依赖树与设备保留，可重试）",io.reason.c_str());
+    return false;
+}
+
+DeviceCloseReport VulkanDevice::SealRetirementAccess(const DeviceClosePolicy &policy)
+{
+    DeviceCloseReport report;
+
+    if(attr)
+        report.device_identity = attr->device_generation;
+
+    report.resources_retired = resources_retired;
+    report.domains_closed    = domains_closed;
+    report.stage             = DeviceCloseStage::SealUseIndex;
+
+    if(CloseSealUseIndex(policy,report))
+    {
+        report.status = DeviceCloseStatus::RetirementSealed;
+        report.use_index_retirement_closed = true;
+        report.use_index_gate_drained      = use_index_gate_done_;
+
+        if(report.reason.IsEmpty())
+            report.reason = "retirement access sealed: no further evidence access admitted";
+    }
+    else
+    {
+        report.status = DeviceCloseStatus::Blocked;
+    }
+
+    return report;
+}
+
 bool VulkanDevice::CloseDrainUseIndex(const DeviceClosePolicy &policy,DeviceCloseReport &io)
 {
     if(!attr)
@@ -649,7 +803,57 @@ bool VulkanDevice::CloseDestroyDependents(DeviceCloseReport &io)
     if(dependents_destroyed)
         return true;                                        // 幂等：析构兜底时可安全重入
 
-    dependents_destroyed = true;
+    if(attr && attr->HasUseIndex() && !attr->IsUseIndexRetirementSealed())
+    {
+        io.reason = "contributors cannot be destroyed before retirement access is sealed";
+        return false;
+    }
+
+    while(post_seal_contributors.GetCount() > 0u)
+    {
+        const int n = static_cast<int>(post_seal_contributors.GetCount());
+        IDeviceCloseContributor **data = post_seal_contributors.GetData();
+        IDeviceCloseContributor *c = (data && n > 0) ? data[n - 1] : nullptr;
+        if(!c)
+        {
+            io.reason = "post-seal contributor table contains an empty entry";
+            return false;
+        }
+
+        AnsiString reason;
+        if(!c->ContributorDestroyDependents(reason))
+        {
+            io.reason = AnsiString("post-seal dependent destruction refused by ") +
+                        AnsiString(c->CloseContributorName()) + ": " +
+                        (reason.IsEmpty()?AnsiString("unspecified"):reason);
+            return false;
+        }
+
+        post_seal_contributors.Remove(c);
+    }
+
+    while(close_contributors.GetCount() > 0u)
+    {
+        const int n = static_cast<int>(close_contributors.GetCount());
+        IDeviceCloseContributor **data = close_contributors.GetData();
+        IDeviceCloseContributor *c = (data && n > 0) ? data[n - 1] : nullptr;
+        if(!c)
+        {
+            close_contributors.Clear();
+            break;
+        }
+
+        AnsiString reason;
+        if(!c->ContributorDestroyDependents(reason))
+        {
+            io.reason = AnsiString("dependent destruction refused by ") +
+                        AnsiString(c->CloseContributorName()) + ": " +
+                        (reason.IsEmpty()?AnsiString("unspecified"):reason);
+            return false;
+        }
+
+        close_contributors.Remove(c);
+    }
 
 #if ULRE_ENABLE_DEBUG_BRIDGE
     DebugBridgeServer::StopActive();
@@ -669,16 +873,32 @@ bool VulkanDevice::CloseDestroyDependents(DeviceCloseReport &io)
     // 设备级缓存的管线依赖 VkDevice：同样必须早于 vkDestroyDevice 释放。
     PipelineResolver::ClearCacheForDevice(this);
 
-    // rh6-readback：先释放读回退休挂账（此时 GPU 已停、设备与 wrapper 尚存活），
-    // 再销毁 wrapper，避免条目中的 queue 指针悬空与关闭期泄漏。
-    DiscardAllRetiredReadbacks();
+    // L3-1a：读回退休账本属于本设备。只有静默已证明或设备丢失时才允许丢弃
+    // Failed/Unknown 的在飞残局；否则账本与 wrapper 一起保留并让关闭失败（可重试），
+    // 绝不把「调用过关闭」当成已证明安全。
     {
         MutexLock lock(&readback_queue_mutex);
+
+        if(readback_retirement)
+        {
+            if(!IsQuiesceProven() && !IsDeviceLost())
+            {
+                io.reason = AnsiString("readback retirement entries retained: device quiesce not proven and device not lost (pending=")
+                          + AnsiString::numberOf(readback_retirement->Count()) + ")";
+                return false;
+            }
+
+            readback_retirement->DiscardAll();
+            delete readback_retirement;
+            readback_retirement = nullptr;
+        }
+
         delete readback_queue;
         readback_queue = nullptr;
     }
 
     (void)io;
+    dependents_destroyed = true;
     return true;
 }
 
@@ -801,6 +1021,8 @@ DeviceCloseReport VulkanDevice::Close(const DeviceClosePolicy &policy)
     close_report_.resources_retired    = resources_retired;
     close_report_.domains_closed       = domains_closed;
     close_report_.dependents_destroyed = dependents_destroyed;
+    close_report_.use_index_gate_drained      = use_index_gate_done_;
+    close_report_.use_index_retirement_closed = attr->IsUseIndexRetirementSealed();
 
     VulkanDeviceCloseHooks hooks(this);
     RunDeviceCloseStateMachine(hooks,policy,close_report_);
@@ -810,7 +1032,6 @@ DeviceCloseReport VulkanDevice::Close(const DeviceClosePolicy &policy)
     domains_closed       = close_report_.domains_closed;
     dependents_destroyed = close_report_.dependents_destroyed;
     use_index_gate_done_ = close_report_.use_index_gate_drained;
-
     return close_report_;
 }
 
@@ -1317,6 +1538,49 @@ DeviceQueue *VulkanDevice::GetReadbackQueue(const std::source_location &loc)
         GLogError(u8"[QUEUE] 读回托管队列创建失败：读回路径将 fail closed");
 
     return readback_queue;
+}
+
+ReadbackRetirementBook *VulkanDevice::GetReadbackRetirementBook()
+{
+    // 双检锁与读回 wrapper 共用互斥：两者在关闭路径上必须按固定顺序拆除。
+    if(readback_retirement)
+        return readback_retirement;
+
+    MutexLock lock(&readback_queue_mutex);
+    if(readback_retirement)
+        return readback_retirement;
+
+    readback_retirement = new ReadbackRetirementBook();
+    return readback_retirement;
+}
+
+uint32_t VulkanDevice::HarvestAllReadbackRetirements()
+{
+    uint32_t released = 0;
+    for(const auto &it : g_device_map)
+    {
+        ReadbackRetirementBook *book = it.second ? it.second->readback_retirement : nullptr;
+        if(book)
+            released += book->Harvest();
+    }
+    return released;
+}
+
+uint32_t VulkanDevice::GetReadbackRetirementCount()
+{
+    return readback_retirement ? readback_retirement->Count() : 0u;
+}
+
+uint32_t VulkanDevice::CountAllReadbackRetirements()
+{
+    uint32_t total = 0;
+    for(const auto &it : g_device_map)
+    {
+        ReadbackRetirementBook *book = it.second ? it.second->readback_retirement : nullptr;
+        if(book)
+            total += book->Count();
+    }
+    return total;
 }
 
 ComputePipeline *VulkanDevice::CreateComputePipeline(const AnsiString &name, VkShaderModule shader_module, VkPipelineLayout pipeline_layout, const bool owns_pipeline_layout)

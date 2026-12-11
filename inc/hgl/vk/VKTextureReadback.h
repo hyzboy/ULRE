@@ -122,4 +122,7 @@ namespace hgl::graph
 
     /// 当前在途（GPU 仍可能引用）的退休项数量，用于背压判定与诊断。
     uint32_t GetPendingReadbackRetirementCount();
+
+    /// 指定设备的挂账数量（不创建账本）。多设备时必须用这个重载，不能取全局和。
+    uint32_t GetPendingReadbackRetirementCount(VulkanDevice *device);
 }//namespace hgl::graph
