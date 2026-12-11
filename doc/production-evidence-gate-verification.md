@@ -53,11 +53,17 @@ ctest -C Debug -R 'GPU|World|Font|MultiWorld' --output-on-failure
 ## 3. 全量基线
 
 ```
-ctest -C Debug            → 391/391 通过（502s）
-ctest -C Debug (C06 后)   → 见 c06-baseline-gate 记录
+Build  (cmake --build build --config Debug, 串行 /m:1)
+       → 仅剩 1 处与本阶段无关的既有失败：WasmCScriptHost 缺 wasm_export.h
+         （CMScript 不在本阶段范围）
+ctest -C Debug  → 393/393 通过
 ```
 
 无 `Not Run`、无 `Skip` 误判（环境缺失走 `SKIP_RETURN_CODE 77`，不计通过）。
+
+> 构建提示：并行 `/m` 下曾出现大批 `LNK1235: corrupt or invalid COFF symbol table`，
+> 是**多个链接器同时读同一 .lib** 的产物（此前残留的并发构建所致），串行 `/m:1`
+> 重建后消失，不是代码问题。
 
 ---
 
