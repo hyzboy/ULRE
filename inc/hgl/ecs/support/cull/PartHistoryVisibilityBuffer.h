@@ -76,7 +76,8 @@ namespace hgl::ecs
                         graph::BufferManager *buffer_manager,
                         uint32_t entity_capacity,
                         uint32_t part_row_capacity);
-        void Shutdown();
+        /// Returns false and preserves failed buffer identities so teardown can be retried.
+        bool Shutdown();
 
         bool RecordClearWriteBuffer(graph::RenderCmdBuffer *cmd);
         bool MarkWriteContentsProduced();

@@ -58,6 +58,33 @@ namespace hgl::ecs
 {
     namespace
     {
+        template<typename BufferT>
+        bool ReleaseManagedBuffer(graph::BufferManager *manager,
+                                  BufferT *&buffer,
+                                  BufferHandle &handle,
+                                  const char *name)
+        {
+            if (!buffer && !handle.IsValid())
+                return true;
+
+            if (!manager || !buffer || !handle.IsValid())
+            {
+                GLogError(u8"[GPUCullSystem] %s retirement unavailable; buffer identity retained", name);
+                return false;
+            }
+
+            const graph::BufferReleaseStatus status = manager->Release(buffer);
+            if (status == graph::BufferReleaseStatus::Failed)
+            {
+                GLogError(u8"[GPUCullSystem] %s retirement rejected; buffer identity retained", name);
+                return false;
+            }
+
+            buffer = nullptr;
+            handle = BufferHandle();
+            return true;
+        }
+
         // Push constants 结构（必须与 GLSL 侧 entity_gpu_cull.glsl 的
         // layout(push_constant) **逐字段同序同型**：u64 全部前置（8B 对齐自然成链），
         // u32 收尾。布局漂移 = shader 读错字段 = 静默剔错，门抓不到（push constant
@@ -158,8 +185,14 @@ namespace hgl::ecs
 
     void GPUCullSystem::Shutdown()
     {
-        // 幂等：每个成员释放后置空，Shutdown 与析构可重复进入（ECSContext 的 active
-        // 路径先调 Shutdown 再销毁系统对象，析构里的调用此时全是空操作）。
+        if (!buffer_manager_ && context_)
+        {
+            if (auto *graphics = context_->Environment().GetGraphicsContext())
+                buffer_manager_ = graphics->GetBufferManager();
+        }
+
+        // 幂等：只有 Released/Accepted 才清本地身份；Failed 保留句柄供显式重试，
+        // 并阻止重初始化覆盖。析构若已留下失败项，不再访问可能已关闭的管理器。
         //
         // compute_pipeline_ 的所有权（rh4-compute-pipeline）：由 ShaderProgramManager 拥有，
         // 创建时即发放代际身份。本系统只断引用，**不得** delete —— 否则管理器在
@@ -169,6 +202,14 @@ namespace hgl::ecs
         const bool had_pipeline = (compute_pipeline_ != nullptr);
         compute_pipeline_ = nullptr;
         hzb_compute_pipeline_ = nullptr;
+        bool buffers_retired = true;
+        auto retire_buffer = [this, &buffers_retired](auto *&buffer,
+                                                       BufferHandle &handle,
+                                                       const char *name)
+        {
+            if (!ReleaseManagedBuffer(buffer_manager_, buffer, handle, name))
+                buffers_retired = false;
+        };
 
         // 派发资源显式释放（T3g 泄漏修复的另一半：与 CreateDispatchResources 一次
         // new 对应；fence/cmd 的最终归属由 DeviceQueue/DeviceBuffer 析构链处理）
@@ -200,15 +241,9 @@ namespace hgl::ecs
         }
 
         AbortBatchTagWrite();
-        if (buffer_manager_) buffer_manager_->Release(visible_indices_buffer_);
-        visible_indices_buffer_ = nullptr;
-        visible_indices_handle_ = BufferHandle();
-        if (buffer_manager_) buffer_manager_->Release(indirect_commands_buffer_);
-        indirect_commands_buffer_ = nullptr;
-        indirect_commands_handle_ = BufferHandle();
-        if (buffer_manager_) buffer_manager_->Release(draw_count_buffer_);
-        draw_count_buffer_ = nullptr;
-        draw_count_handle_ = BufferHandle();
+        retire_buffer(visible_indices_buffer_, visible_indices_handle_, "visible-indices");
+        retire_buffer(indirect_commands_buffer_, indirect_commands_handle_, "indirect-commands");
+        retire_buffer(draw_count_buffer_, draw_count_handle_, "draw-count");
         draw_count_capture_id_ = 0;
         draw_count_capture_serial_ = 0;
         hzb_capture_id_ = 0;
@@ -220,36 +255,17 @@ namespace hgl::ecs
 #endif
         cull_diagnostic_capture_id_ = 0;
         cull_diagnostic_capture_serial_ = 0;
-        if (buffer_manager_) buffer_manager_->Release(l2w_out_buffer_);
-        l2w_out_buffer_ = nullptr;
-        l2w_out_handle_ = BufferHandle();
-        if (buffer_manager_) buffer_manager_->Release(cmds_out_buffer_);
-        cmds_out_buffer_ = nullptr;
-        cmds_out_handle_ = BufferHandle();
-        if (buffer_manager_) buffer_manager_->Release(mtl_out_buffer_);
-        mtl_out_buffer_ = nullptr;
-        mtl_out_handle_ = BufferHandle();
-        if (buffer_manager_) buffer_manager_->Release(custom_data_out_buffer_);
-        custom_data_out_buffer_ = nullptr;
-        custom_data_out_handle_ = BufferHandle();
-        if (buffer_manager_) buffer_manager_->Release(meshlet_work_item_buffer_);
-        meshlet_work_item_buffer_ = nullptr;
-        meshlet_work_item_handle_ = BufferHandle();
-        if (buffer_manager_) buffer_manager_->Release(meshlet_work_item_count_buffer_);
-        meshlet_work_item_count_buffer_ = nullptr;
-        meshlet_work_item_count_handle_ = BufferHandle();
-        if (buffer_manager_) buffer_manager_->Release(late_meshlet_work_item_buffer_);
-        late_meshlet_work_item_buffer_ = nullptr;
-        late_meshlet_work_item_handle_ = BufferHandle();
-        if (buffer_manager_) buffer_manager_->Release(late_meshlet_work_item_count_buffer_);
-        late_meshlet_work_item_count_buffer_ = nullptr;
-        late_meshlet_work_item_count_handle_ = BufferHandle();
-        if (buffer_manager_) buffer_manager_->Release(cull_diagnostic_buffer_);
-        cull_diagnostic_buffer_ = nullptr;
-        cull_diagnostic_handle_ = BufferHandle();
-        if (buffer_manager_) buffer_manager_->Release(hzb_depth_buffer_);
-        hzb_depth_buffer_ = nullptr;
-        hzb_depth_handle_ = BufferHandle();
+        retire_buffer(l2w_out_buffer_, l2w_out_handle_, "l2w-output");
+        retire_buffer(cmds_out_buffer_, cmds_out_handle_, "commands-output");
+        retire_buffer(mtl_out_buffer_, mtl_out_handle_, "material-output");
+        retire_buffer(custom_data_out_buffer_, custom_data_out_handle_, "custom-data-output");
+        retire_buffer(meshlet_work_item_buffer_, meshlet_work_item_handle_, "meshlet-work-items");
+        retire_buffer(meshlet_work_item_count_buffer_, meshlet_work_item_count_handle_, "meshlet-work-item-count");
+        retire_buffer(late_meshlet_work_item_buffer_, late_meshlet_work_item_handle_, "late-meshlet-work-items");
+        retire_buffer(late_meshlet_work_item_count_buffer_, late_meshlet_work_item_count_handle_, "late-meshlet-work-item-count");
+        retire_buffer(cull_diagnostic_buffer_, cull_diagnostic_handle_, "cull-diagnostic");
+        if (!ReleaseHZBDepthBuffer())
+            buffers_retired = false;
         scheduled_hzb_depth_ = nullptr;
         meshlet_work_item_addr_ = 0;
         meshlet_work_item_count_addr_ = 0;
@@ -261,22 +277,15 @@ namespace hgl::ecs
         hzb_height_ = 0;
         hzb_mip_count_ = 0;
         hzb_initialized_ = false;
-        part_history_buffer_.Shutdown();
+        if (!part_history_buffer_.Shutdown())
+            buffers_retired = false;
         history_visibility_buffer_.Invalidate();
         custom_data_out_addr_ = 0;
         custom_data_out_seeded_ = false;
-        if (buffer_manager_) buffer_manager_->Release(batch_tag_buffer_);
-        batch_tag_buffer_ = nullptr;
-        batch_tag_handle_ = BufferHandle();
-        if (buffer_manager_) buffer_manager_->Release(batch_info_buffer_);
-        batch_info_buffer_ = nullptr;
-        batch_info_handle_ = BufferHandle();
-        if (buffer_manager_) buffer_manager_->Release(batch_counter_buffer_);
-        batch_counter_buffer_ = nullptr;
-        batch_counter_handle_ = BufferHandle();
-        if (buffer_manager_) buffer_manager_->Release(expansion_arena_buffer_);
-        expansion_arena_buffer_ = nullptr;
-        expansion_arena_handle_ = BufferHandle();
+        retire_buffer(batch_tag_buffer_, batch_tag_handle_, "batch-tags");
+        retire_buffer(batch_info_buffer_, batch_info_handle_, "batch-info");
+        retire_buffer(batch_counter_buffer_, batch_counter_handle_, "batch-counters");
+        retire_buffer(expansion_arena_buffer_, expansion_arena_handle_, "expansion-arena");
         expansion_arena_addr_ = 0;
         model_group_routes.Release();
 
@@ -284,16 +293,31 @@ namespace hgl::ecs
         batch_counter_cpu_ = nullptr;
 
         initialized_ = false;
+        shutdown_resources_pending_ = !buffers_retired;
+        device_ = nullptr;
+        if (buffers_retired)
+        {
+            context_ = nullptr;
+            buffer_manager_ = nullptr;
+        }
 
-        GLogInfo(u8"[GPUCullSystem] Shutdown 完成：compute pipeline %s，派发资源与缓冲已释放",
-                 had_pipeline ? u8"已解除引用，交由 ShaderProgramManager 回收" : u8"无持有引用");
+        if (buffers_retired)
+        {
+            GLogInfo(u8"[GPUCullSystem] Shutdown 完成：compute pipeline %s，派发资源与缓冲退休请求已处理",
+                     had_pipeline ? u8"已解除引用，交由 ShaderProgramManager 回收" : u8"无持有引用");
+        }
+        else
+        {
+            GLogError(u8"[GPUCullSystem] Shutdown incomplete: buffer retirement rejected; unresolved identities retained for retry/context reconciliation");
+        }
     }
 
     GPUCullSystem::~GPUCullSystem()
     {
         // 兜底：ECSContext 的 inactive 路径直接清系统容器、不经 System::Shutdown；
         // 那时成员已在 Shutdown 里置空（若之前调过），重复调用不会碰设备。
-        Shutdown();
+        if (!shutdown_resources_pending_)
+            Shutdown();
     }
 
     bool GPUCullSystem::Initialize(ECSContext* context)
@@ -302,6 +326,11 @@ namespace hgl::ecs
 
         if(!hzb_mode_config_valid_)
             return false;
+        if (shutdown_resources_pending_)
+        {
+            GLogError(u8"[GPUCullSystem] Initialize refused: previous buffer retirement is still pending");
+            return false;
+        }
         if(!cull_fault_config_valid_)
         {
             // 配置错误必须 fail-closed，但不能在引擎库内终止宿主进程。
@@ -324,6 +353,9 @@ namespace hgl::ecs
 
     bool GPUCullSystem::EnsureInitialized()
     {
+        if (shutdown_resources_pending_)
+            return false;
+
         if (initialized_)
             return true;
             
@@ -343,23 +375,34 @@ namespace hgl::ecs
             return false;
         }
 
+        auto cleanup_failed_initialization = [this]()
+        {
+            ECSContext *const retry_context = context_;
+            Shutdown();
+            if (!shutdown_resources_pending_)
+                context_ = retry_context;
+        };
+
         GLogInfo(u8"[GPUCullSystem] Deferred initialization started");
 
         if (!CreateComputePipeline())
         {
             GLogError(u8"[GPUCullSystem] Failed to create compute pipeline");
+            cleanup_failed_initialization();
             return false;
         }
 
         if (!CreateOutputBuffers())
         {
             GLogError(u8"[GPUCullSystem] Failed to create output buffers");
+            cleanup_failed_initialization();
             return false;
         }
 
         if (!CreateDispatchResources())
         {
             GLogError(u8"[GPUCullSystem] Failed to create dispatch resources");
+            cleanup_failed_initialization();
             return false;
         }
 
@@ -695,6 +738,9 @@ namespace hgl::ecs
 
     bool GPUCullSystem::EnsureHZBResources()
     {
+        if (shutdown_resources_pending_)
+            return false;
+
         if (!device_ || !context_)
             return false;
 

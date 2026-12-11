@@ -572,6 +572,7 @@ namespace hgl::ecs
         graph::VulkanDevice* device_ = nullptr;
         graph::BufferManager* buffer_manager_ = nullptr;
         bool initialized_ = false;
+        bool shutdown_resources_pending_ = false;
 
         // Compute pipeline
         graph::ComputePipeline* compute_pipeline_ = nullptr;

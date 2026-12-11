@@ -2495,6 +2495,92 @@ namespace
               "BO-41 托管 HZB 重建前不得直接删除旧缓冲");
     }
 
+    // ── BO-42：Shutdown 只能在退休受理后清身份，失败项须可重试/由上下文收敛 ──
+    void TestManagedBufferShutdownContract()
+    {
+        AnsiString cull_src;
+        AnsiString part_src;
+        AnsiString part_hdr;
+        if (!ReadSource(OS_TEXT("src/ecs/support/cull/GPUCullSystem.cpp"), cull_src)
+            || !ReadSource(OS_TEXT("src/ecs/support/cull/PartHistoryVisibilityBuffer.cpp"), part_src)
+            || !ReadSource(OS_TEXT("inc/hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h"), part_hdr))
+        {
+            Check(false, "BO-42 cull shutdown source files must be readable");
+            return;
+        }
+
+        Check(SegmentContains(cull_src,
+                              "template<typename BufferT>",
+                              "// Push constants",
+                              "BufferReleaseStatus::Failed")
+                  && SegmentContains(cull_src,
+                                     "template<typename BufferT>",
+                                     "// Push constants",
+                                     "buffer = nullptr;"),
+              "BO-42 GPUCull shutdown helper must check retirement status before clearing identity");
+        Check(SegmentContains(cull_src,
+                              "if (status == graph::BufferReleaseStatus::Failed)",
+                              "buffer = nullptr;",
+                              "return false;"),
+              "BO-42 GPUCull helper must return on Failed before clearing the pointer");
+        Check(SegmentContains(cull_src,
+                              "void GPUCullSystem::Shutdown()",
+                              "GPUCullSystem::~GPUCullSystem()",
+                              "shutdown_resources_pending_ = !buffers_retired;")
+                  && SegmentContains(cull_src,
+                                     "void GPUCullSystem::Shutdown()",
+                                     "GPUCullSystem::~GPUCullSystem()",
+                                     "Shutdown incomplete"),
+              "BO-42 GPUCull must report and retain failed retirements");
+        Check(SegmentContains(cull_src,
+                              "GPUCullSystem::~GPUCullSystem()",
+                              "bool GPUCullSystem::Initialize(",
+                              "if (!shutdown_resources_pending_)")
+                  && SegmentContains(cull_src,
+                                     "bool GPUCullSystem::EnsureInitialized()",
+                                     "if (initialized_)",
+                                     "if (shutdown_resources_pending_)"),
+              "BO-42 destructor must not blindly retry through a manager that may already be closed");
+        Check(!SegmentContains(cull_src,
+                                      "void GPUCullSystem::Shutdown()",
+                                      "GPUCullSystem::~GPUCullSystem()",
+                                      "buffer_manager_->Release("),
+              "BO-42 pending shutdown must block reinitialization and direct releases must be centralized");
+        Check(CountInSegment(cull_src,
+                             "bool GPUCullSystem::EnsureInitialized()",
+                             "bool GPUCullSystem::CreateComputePipeline()",
+                             "cleanup_failed_initialization();") == 3,
+              "BO-42 partial GPUCull initialization must retire any resources already registered");
+
+        Check(SegmentContains(part_hdr,
+                              "bool Initialize(graph::VulkanDevice *device,",
+                              "bool RecordClearWriteBuffer(",
+                              "bool Shutdown();")
+                  && SegmentContains(part_src,
+                                     "bool PartHistoryVisibilityBuffer::Shutdown()",
+                                     "bool PartHistoryVisibilityBuffer::RecordClearWriteBuffer(",
+                                     "BufferReleaseStatus::Failed")
+                  && !SegmentContains(part_src,
+                                      "bool PartHistoryVisibilityBuffer::Shutdown()",
+                                      "bool PartHistoryVisibilityBuffer::RecordClearWriteBuffer(",
+                                      "SAFE_CLEAR(buffers_[i])"),
+              "BO-42 part-history shutdown must report Failed and never directly delete managed buffers");
+        Check(SegmentContains(part_src,
+                              "if(status == graph::BufferReleaseStatus::Failed)",
+                              "buffers_[i] = nullptr;",
+                              "continue;"),
+              "BO-42 part-history failure branch must preserve its buffer and handle");
+        Check(SegmentContains(part_src,
+                              "bool PartHistoryVisibilityBuffer::Initialize(",
+                              "bool PartHistoryVisibilityBuffer::Shutdown()",
+                              "if(!Shutdown())")
+                  && SegmentContains(part_src,
+                                     "bool PartHistoryVisibilityBuffer::Shutdown()",
+                                     "bool PartHistoryVisibilityBuffer::RecordClearWriteBuffer(",
+                                     "retired_all = false;"),
+              "BO-42 part-history reinitialization must stop while prior retirement remains unaccepted");
+    }
+
     // ── BO-25：消费者迁移契约（跨系统借用 + 间接绘制逃逸消除）──────────────────
     void TestConsumerMigrationContract()
     {
@@ -4412,6 +4498,7 @@ int main()
     TestRegisterExternalBufferContract();
     TestIndirectBufferAccessContract();
     TestManagedBufferRebuildContract();
+    TestManagedBufferShutdownContract();
     TestConsumerMigrationContract();
     TestConsumerAssetContract();
     TestConsumerAuditResiduals();

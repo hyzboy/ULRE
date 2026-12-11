@@ -95,8 +95,13 @@ namespace hgl::ecs
                && layout_.entity_capacity == entity_capacity
                && layout_.part_row_capacity == part_row_capacity)
                 return true;
+        }
 
-            Shutdown();
+        if(initialized_ || buffers_[0] || buffers_[1]
+           || handles_[0].IsValid() || handles_[1].IsValid())
+        {
+            if(!Shutdown())
+                return false;
         }
 
         if(!device || !buffer_manager || !PartHistoryVisibilityLayout::Calculate(
@@ -131,6 +136,9 @@ namespace hgl::ecs
         const auto *header_bytes = reinterpret_cast<const uint8_t *>(&header);
         for(uint32_t i=0;i<sizeof(header);++i)
             initial_data.GetData()[i] = header_bytes[i];
+
+        device_ = device;
+        buffer_manager_ = buffer_manager;
 
         constexpr VkBufferUsageFlags usage =
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
@@ -173,8 +181,6 @@ namespace hgl::ecs
         }
 
         frame_state_ = {};
-        device_ = device;
-        buffer_manager_ = buffer_manager;
         initialized_ = true;
         write_buffer_cleared_ = false;
         write_contents_produced_ = false;
@@ -183,27 +189,56 @@ namespace hgl::ecs
         return true;
     }
 
-    void PartHistoryVisibilityBuffer::Shutdown()
+    bool PartHistoryVisibilityBuffer::Shutdown()
     {
+        bool retired_all = true;
+
         for(uint32_t i=0;i<2u;++i)
         {
-            if(buffer_manager_)
-                buffer_manager_->Release(buffers_[i]);
-            else
-                SAFE_CLEAR(buffers_[i]);
+            if(!buffers_[i] && !handles_[i].IsValid())
+            {
+                addresses_[i] = 0u;
+                continue;
+            }
+
+            if(!buffer_manager_ || !handles_[i].IsValid())
+            {
+                GLogError("[PartHistoryVisibilityBuffer] Buffer %u has no valid retirement path; identity retained",i);
+                retired_all = false;
+                continue;
+            }
+
+            const graph::BufferReleaseStatus status =
+                buffer_manager_->ReleaseDeviceBuffer(handles_[i]);
+            if(status == graph::BufferReleaseStatus::Failed)
+            {
+                GLogError("[PartHistoryVisibilityBuffer] Buffer %u retirement rejected; handle retained",i);
+                retired_all = false;
+                continue;
+            }
+
             buffers_[i] = nullptr;
             handles_[i] = BufferHandle();
+            addresses_[i] = 0u;
         }
 
         addresses_[0] = 0u;
         addresses_[1] = 0u;
-        device_ = nullptr;
-        buffer_manager_ = nullptr;
-        layout_ = {};
         frame_state_ = {};
         initialized_ = false;
         write_buffer_cleared_ = false;
         write_contents_produced_ = false;
+
+        if(!retired_all)
+        {
+            GLogWarning("[PartHistoryVisibilityBuffer] Shutdown incomplete; unresolved buffer identities retained");
+            return false;
+        }
+
+        device_ = nullptr;
+        buffer_manager_ = nullptr;
+        layout_ = {};
+        return true;
     }
 
     bool PartHistoryVisibilityBuffer::RecordClearWriteBuffer(graph::RenderCmdBuffer *cmd)
