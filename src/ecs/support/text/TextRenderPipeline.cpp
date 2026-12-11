@@ -85,7 +85,59 @@ namespace hgl::ecs
         }
     }
 
+    void TextRenderPipeline::Shutdown()
+    {
+        if (!render_context && world)
+            render_context = world->Environment().GetRenderContext();
+
+        // L3-4c：资源表非空时必须有完成证明（静默已证明）或设备丢失才能拆。
+        // `Shutdown` 失败时保留资源并置推迟标志，宿主可在关闭的可重试阶段再来。
+        if (resources_by_font.empty())
+        {
+            teardown_deferred_ = false;
+            teardown_pending_layers_ = 0;
+            return;
+        }
+
+        auto* graphics_context = render_context ? render_context->GetGraphicsContext() : nullptr;
+        auto* device = graphics_context ? graphics_context->GetDevice() : nullptr;
+
+        const bool proven = device
+                         && (device->IsQuiesceProven() || device->IsDeviceLost());
+
+        if (!proven && !TeardownResources(false))
+        {
+            teardown_deferred_ = true;
+            teardown_pending_layers_ = static_cast<uint32_t>(resources_by_font.size());
+
+            GLogError("[TextRenderPipeline] teardown deferred: GPU completion not proven "
+                      "(layers=%u retained; not destroying live GPU buffers)",
+                      teardown_pending_layers_);
+            return;
+        }
+
+        TeardownResources(true);
+
+        teardown_deferred_ = false;
+        teardown_pending_layers_ = 0;
+    }
+
     TextRenderPipeline::~TextRenderPipeline()
+    {
+        Shutdown();
+
+        if (teardown_deferred_)
+        {
+            // L3-4c：析构不能把「未证明完成」变成静默释放。这里是 leak-and-report：
+            // 资源随对象消失，但必须留下可被验收抓到的记录（设备余额同样会显示残留）。
+            GLogError("[TextRenderPipeline] destructor: %u font layer(s) still hold GPU resources "
+                      "(teardown deferred; leak reported, not silently dropped)",
+                      teardown_pending_layers_);
+            return;
+        }
+    }
+
+    bool TextRenderPipeline::TeardownResources(bool force)
     {
         if (!render_context && world)
             render_context = world->Environment().GetRenderContext();
@@ -100,6 +152,9 @@ namespace hgl::ecs
         const uint64_t texture_retire_epoch =
             graph::MaterialTextureConfigurationRetireEpoch(
                 world ? world->Environment().GetGraphicsSubmitSerial() : 0u);
+
+        if (!force && !resources_by_font.empty())
+            return false;
 
         for (auto& pair : resources_by_font)
         {
@@ -168,6 +223,7 @@ namespace hgl::ecs
             }
         }
         resources_by_font.clear();
+        return true;
     }
 
     const AnsiString TextRenderPipeline::kName{ "Text" };

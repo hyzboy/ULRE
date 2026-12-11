@@ -159,7 +159,19 @@ namespace hgl
             /// Overlay → TextOverlayRenderSystem）。虚拟 Render 默认提交 UI2D。
             void RenderLayer(graph::RenderCmdBuffer* cmd, graph::mtl::RenderLayer layer);
 
+            /// L3-4c：字体层资源 teardown。只有设备静默已证明或已丢失才真正销毁
+            /// GPU 缓冲/材质引用；否则整体保留并记录（leak-and-report，可重试）。
+            void Shutdown()     override;
+
+            bool IsTeardownDeferred() const { return teardown_deferred_; }
+
         private:
+            /// 拆除一次资源表；`force` 为 false 时在缺少完成证明的情况下拒绝。
+            bool TeardownResources(bool force);
+
+            bool teardown_deferred_ = false;
+            uint32_t teardown_pending_layers_ = 0;
+
             RenderResources* GetOrCreateResources(const TextLayerKey& key, uint32_t estimate_chars);
 
             bool PrepareFrameResources(graph::GraphicsContext*& graphics_context,

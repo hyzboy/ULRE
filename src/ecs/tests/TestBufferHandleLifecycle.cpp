@@ -4227,6 +4227,47 @@ void TestTextSSBOResizeContract()
           "L3-4b 不得在确认候选可用前销毁当前表");
 }
 
+// L3-4c：Text 资源 teardown 必须有完成证明，失败保留并可重试。
+void TestTextTeardownContract()
+{
+    AnsiString text_src, text_hdr;
+
+    if (!ReadSource(OS_TEXT("src/ecs/support/text/TextRenderPipeline.cpp"), text_src)
+     || !ReadSource(OS_TEXT("inc/hgl/ecs/support/text/TextRenderPipeline.h"), text_hdr))
+    {
+        Check(false, "L3-4c Text 源文件必须可读（从仓库根运行本测试）");
+        return;
+    }
+
+    Check(CountOccurrences(text_hdr, "void Shutdown()     override;") == 1 &&
+          CountOccurrences(text_hdr, "IsTeardownDeferred()") == 1,
+          "L3-4c 必须提供可重试的 Shutdown 与推迟状态查询");
+
+    Check(SegmentContains(text_src, "void TextRenderPipeline::Shutdown()",
+                          "TextRenderPipeline::~TextRenderPipeline()",
+                          "device->IsQuiesceProven() || device->IsDeviceLost()"),
+          "L3-4c 只有静默证明或设备丢失才允许拆除 GPU 资源");
+    Check(SegmentContains(text_src, "void TextRenderPipeline::Shutdown()",
+                          "TextRenderPipeline::~TextRenderPipeline()",
+                          "teardown_deferred_ = true;"),
+          "L3-4c 缺少证明时必须标记推迟，不得照样拆除");
+    Check(SegmentContains(text_src, "TextRenderPipeline::~TextRenderPipeline()",
+                          "bool TextRenderPipeline::TeardownResources",
+                          "teardown deferred; leak reported, not silently dropped"),
+          "L3-4c 析构必须如实报告残留，不得静默释放");
+
+    Check(SegmentContains(text_src, "bool TextRenderPipeline::TeardownResources",
+                          "const AnsiString TextRenderPipeline::kName",
+                          "if (!force && !resources_by_font.empty())"),
+          "L3-4c 拆除函数必须在缺少证明时拒绝（force 才放行）");
+
+    // 析构不得在未证明时继续拆除：报告后立即返回。
+    Check(SegmentContains(text_src, "TextRenderPipeline::~TextRenderPipeline()",
+                          "bool TextRenderPipeline::TeardownResources",
+                          "return;"),
+          "L3-4c 推迟关闭时析构必须停止后续拆除");
+}
+
 int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestBufferHandleLifecycle"));
@@ -4278,6 +4319,7 @@ int main()
     TestVDMPoolShutdownOrderContract();
     TestTextDrawUseContract();
     TestTextSSBOResizeContract();
+    TestTextTeardownContract();
     TestStagedGeometryJobConvergenceContract();
     TestContentRangeCoverageGate();
     TestContentWriteAuthorityGate();
