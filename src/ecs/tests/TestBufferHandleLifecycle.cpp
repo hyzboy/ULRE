@@ -4182,6 +4182,51 @@ void TestTextDrawUseContract()
           "L3-4a 登记被拒必须放弃本字体层绘制");
 }
 
+// L3-4b：Text SSBO 扩容必须「先建后换」，旧表在静默证明前不销毁。
+void TestTextSSBOResizeContract()
+{
+    AnsiString text_src;
+
+    if (!ReadSource(OS_TEXT("src/ecs/support/text/TextRenderPipeline.cpp"), text_src))
+    {
+        Check(false, "L3-4b TextRenderPipeline.cpp 必须可读（从仓库根运行本测试）");
+        return;
+    }
+
+    // ① 替换必须收敛到「先建候选再切换」的单一实现。
+    Check(CountOccurrences(text_src, "bool RebuildTextSSBO(") == 1,
+          "L3-4b 三张表必须共用同一个先建后换实现");
+    Check(CountOccurrences(text_src, "RebuildTextSSBO(device,") == 3,
+          "L3-4b 三张字符表都必须走该实现");
+
+    // ② 候选失败不得触碰当前资源：必须先校验再 reset/赋值。
+    Check(SegmentContains(text_src, "bool RebuildTextSSBO(",
+                          "void TextRenderPipeline::FlushRetiredSSBOs",
+                          "if (!candidate_view || !candidate_view->IsValid())"),
+          "L3-4b 候选视图无效必须直接失败");
+    Check(SegmentContains(text_src, "bool RebuildTextSSBO(",
+                          "void TextRenderPipeline::FlushRetiredSSBOs",
+                          "delete candidate;"),
+          "L3-4b 候选失败必须丢弃候选");
+    Check(OrderedBefore(text_src, "if (!candidate_view || !candidate_view->IsValid())",
+                        "slot_view.reset();"),
+          "L3-4b 只有候选验证通过后才允许动旧视图");
+
+    // ③ 旧 buffer 只在静默证明/丢失后销毁。
+    Check(CountOccurrences(text_src, "retired.Add(slot_buffer);") == 1,
+          "L3-4b 旧 SSBO 必须挂入待销毁表，不得立刻 delete");
+    Check(SegmentContains(text_src, "void TextRenderPipeline::FlushRetiredSSBOs",
+                          "void TextRenderPipeline::Render(",
+                          "!device->IsQuiesceProven() && !device->IsDeviceLost()"),
+          "L3-4b 未静默且未丢失时不得销毁被替换的 SSBO");
+    Check(OrderedBefore(text_src, "FlushRetiredSSBOs(device);", "for (auto& pair : inputs)"),
+          "L3-4b 每帧开头回收旧 SSBO，避免无限挂起");
+    Check(!SegmentContains(text_src, "if (need_rebuild_char_info)",
+                           "if (need_rebuild_style)",
+                           "SAFE_CLEAR(resources->char_info_buffer);"),
+          "L3-4b 不得在确认候选可用前销毁当前表");
+}
+
 int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestBufferHandleLifecycle"));
@@ -4232,6 +4277,7 @@ int main()
     TestVDMDeferredRetirementContract();
     TestVDMPoolShutdownOrderContract();
     TestTextDrawUseContract();
+    TestTextSSBOResizeContract();
     TestStagedGeometryJobConvergenceContract();
     TestContentRangeCoverageGate();
     TestContentWriteAuthorityGate();

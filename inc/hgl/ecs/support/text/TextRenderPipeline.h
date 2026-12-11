@@ -104,6 +104,10 @@ namespace hgl
 
                 uint32_t last_draw_char_count = 0;
                 uint32_t last_string_count = 0;
+
+                /// L3-4b：被替换下来的旧 SSBO。仍可能被在飞命令读取，只有设备静默
+                /// 已证明或已丢失时才真正销毁（见 `FlushRetiredSSBOs`）。
+                ValueArray<graph::DeviceBuffer *> retired_ssbo;
             };
 
             struct BatchInput
@@ -172,6 +176,9 @@ namespace hgl
                                graph::VulkanDevice* device);
 
             void ClearChanges(const ValueArray<TextComponent *> &texts);
+
+            /// L3-4b：销毁所有已确认安全的被替换 SSBO（设备静默已证明或已丢失）。
+            void FlushRetiredSSBOs(graph::VulkanDevice* device);
         };
     }
 }

@@ -105,6 +105,13 @@ namespace hgl::ecs
         {
             auto& res = pair.second;
 
+            // L3-4b：被替换下来的旧 SSBO 在析构阶段一律释放（关闭序列保证设备静默
+            // 或已丢失）；先放它们，再放当前在用的三表。
+            for (int i = 0; i < res.retired_ssbo.GetCount(); ++i)
+                delete res.retired_ssbo[i];
+
+            res.retired_ssbo.Clear();
+
             SAFE_CLEAR(res.mesh_draw_params);
 
             // 每字体独立描述符集（多 FontSource 互不覆盖）
@@ -295,6 +302,79 @@ namespace hgl::ecs
                 && RecordTextBufferUse(cmd, char_instance, "Text:char_instance");
         }
     }//namespace
+
+    namespace
+    {
+        /**
+         * L3-4b：原子替换一张 Text SSBO。
+         *
+         * 先建候选（SSBO + 映射视图）并校验；只有两者都可用才切换：
+         * 旧视图先析构（其 Unmap 需要旧 buffer 仍存活），旧 buffer 交给待销毁表，
+         * 由 `FlushRetiredSSBOs` 在静默证明后释放。任何一步失败都不触碰当前资源，
+         * 下一帧仍会因容量不足重试。
+         */
+        template<typename T>
+        bool RebuildTextSSBO(graph::VulkanDevice *device,
+                             const char *name,
+                             const size_t element_count,
+                             graph::DeviceBuffer *&slot_buffer,
+                             std::unique_ptr<graph::ArrayView<T>> &slot_view,
+                             ValueArray<graph::DeviceBuffer *> &retired)
+        {
+            if (!device || element_count == 0)
+                return false;
+
+            const VkDeviceSize bytes =
+                static_cast<VkDeviceSize>(element_count) * sizeof(T);
+
+            graph::DeviceBuffer *candidate = device->CreateSSBO(name, bytes);
+            if (!candidate)
+            {
+                GLogError("[TextRenderPipeline] %s 扩容失败：SSBO 创建失败（bytes=%llu）",
+                          name, static_cast<unsigned long long>(bytes));
+                return false;
+            }
+
+            std::unique_ptr<graph::ArrayView<T>> candidate_view(
+                graph::ArrayView<T>::Create(candidate, static_cast<uint32_t>(element_count)));
+
+            if (!candidate_view || !candidate_view->IsValid())
+            {
+                GLogError("[TextRenderPipeline] %s 扩容失败：映射视图无效", name);
+                delete candidate;
+                return false;
+            }
+
+            slot_view.reset();               // 旧视图先死（Unmap 需要旧 buffer 存活）
+
+            if (slot_buffer)
+                retired.Add(slot_buffer);    // 旧 buffer 交给静默证明后的销毁
+
+            slot_buffer = candidate;
+            slot_view   = std::move(candidate_view);
+            return true;
+        }
+    }//namespace
+
+    void TextRenderPipeline::FlushRetiredSSBOs(graph::VulkanDevice *device)
+    {
+        if (!device)
+            return;
+
+        // 只有 GPU 不再访问内存时才允许销毁被替换的 SSBO：静默已证明或设备已丢失。
+        if (!device->IsQuiesceProven() && !device->IsDeviceLost())
+            return;
+
+        for (auto &pair : resources_by_font)
+        {
+            auto &res = pair.second;
+
+            for (int i = 0; i < res.retired_ssbo.GetCount(); ++i)
+                delete res.retired_ssbo[i];
+
+            res.retired_ssbo.Clear();
+        }
+    }
 
     void TextRenderPipeline::Render(graph::RenderCmdBuffer* cmd)
     {
@@ -787,6 +867,10 @@ namespace hgl::ecs
                                            graph::RenderPass* render_pass,
                                            graph::VulkanDevice* device)
     {
+        // L3-4b：每帧开头尝试回收「上一轮替换下来的旧 SSBO」——只有静默已证明或
+        // 设备已丢失时才真正销毁，否则保持挂起（宁可留着，也不释放仍被读取的内存）。
+        FlushRetiredSSBOs(device);
+
         for (auto& pair : inputs)
         {
             auto& input = pair.second;
@@ -942,49 +1026,28 @@ namespace hgl::ecs
 
                             if (need_rebuild_char_info)
                             {
-                                resources->char_info_view.reset();      // 视图先死（其 Unmap 需要 buffer 存活）
-                                SAFE_CLEAR(resources->char_info_buffer);
-
-                                resources->char_info_buffer = device->CreateSSBO(
-                                    "ECS:Text:CharInfo",
-                                    static_cast<VkDeviceSize>(unique_chars.size()) * sizeof(graph::layout::TextCharInfo));
-                                resources->char_info_view.reset(
-                                    graph::ArrayView<graph::layout::TextCharInfo>::Create(
-                                        resources->char_info_buffer, static_cast<uint32_t>(unique_chars.size())));
-
-                                if (resources->char_info_view && resources->char_info_view->IsValid())
+                                if (RebuildTextSSBO(device, "ECS:Text:CharInfo",
+                                                    unique_chars.size(), resources->char_info_buffer,
+                                                    resources->char_info_view, resources->retired_ssbo)
+                                 && resources->char_info_view && resources->char_info_view->IsValid())
                                     memset(resources->char_info_view->GetData(), 0,
                                            unique_chars.size() * sizeof(graph::layout::TextCharInfo));
                             }
                             if (need_rebuild_style)
                             {
-                                resources->char_style_view.reset();
-                                SAFE_CLEAR(resources->char_style_buffer);
-
-                                resources->char_style_buffer = device->CreateSSBO(
-                                    "ECS:Text:CharStyle",
-                                    static_cast<VkDeviceSize>(upload_styles.size()) * sizeof(graph::layout::CharStyle));
-                                resources->char_style_view.reset(
-                                    graph::ArrayView<graph::layout::CharStyle>::Create(
-                                        resources->char_style_buffer, static_cast<uint32_t>(upload_styles.size())));
-
-                                if (resources->char_style_view && resources->char_style_view->IsValid())
+                                if (RebuildTextSSBO(device, "ECS:Text:CharStyle",
+                                                    upload_styles.size(), resources->char_style_buffer,
+                                                    resources->char_style_view, resources->retired_ssbo)
+                                 && resources->char_style_view && resources->char_style_view->IsValid())
                                     memset(resources->char_style_view->GetData(), 0,
                                            upload_styles.size() * sizeof(graph::layout::CharStyle));
                             }
                             if (need_rebuild_instance)
                             {
-                                resources->char_instance_view.reset();
-                                SAFE_CLEAR(resources->char_instance_buffer);
-
-                                resources->char_instance_buffer = device->CreateSSBO(
-                                    "ECS:Text:CharInstance",
-                                    static_cast<VkDeviceSize>(gpu_instances.size()) * sizeof(graph::layout::CharInstance));
-                                resources->char_instance_view.reset(
-                                    graph::ArrayView<graph::layout::CharInstance>::Create(
-                                        resources->char_instance_buffer, static_cast<uint32_t>(gpu_instances.size())));
-
-                                if (resources->char_instance_view && resources->char_instance_view->IsValid())
+                                if (RebuildTextSSBO(device, "ECS:Text:CharInstance",
+                                                    gpu_instances.size(), resources->char_instance_buffer,
+                                                    resources->char_instance_view, resources->retired_ssbo)
+                                 && resources->char_instance_view && resources->char_instance_view->IsValid())
                                     memset(resources->char_instance_view->GetData(), 0,
                                            gpu_instances.size() * sizeof(graph::layout::CharInstance));
                             }
