@@ -161,6 +161,30 @@ namespace hgl::ecs
         /// Collect phase statistics (after RunCollect)
         const LineCollectStats& GetCollectStats() const { return stats_; }
 
+        // ---- L3 acceptance diagnostics ----
+        //
+        // 扩容与在飞关闭是「不扩容就丢几何 / 不保活就 UAF」的两条边界，只能在真机上
+        // 观测。把判据收敛成两个只读访问器，用例不必依赖日志文本。
+
+        /// 指定帧槽的 VAB 容量（线数）；该槽尚未建立缓冲 ⇒ 0。
+        uint32_t GetLineBufferCapacity(uint32_t frame_slot) const
+        {
+            return frame_slot < HGL_FRAME_SLOT_TOTAL ? line_buffers_[frame_slot].gpu_capacity : 0;
+        }
+
+        /// 指定帧槽是否仍持有 GPU 资源（扩容后被替换掉的旧资源必须归零）。
+        bool IsLineBufferLive(uint32_t frame_slot) const
+        {
+            if (frame_slot >= HGL_FRAME_SLOT_TOTAL)
+                return false;
+
+            const LineBuffer &buffer = line_buffers_[frame_slot];
+            return buffer.geometry != nullptr || buffer.mesh_draw_params != nullptr;
+        }
+
+        /// 关闭是否被推迟（GPU 完成未被证明 ⇒ GPU 资源与 owner 全部保留，可重试）。
+        bool IsShutdownDeferred() const { return shutdown_deferred_; }
+
     private:
         bool Initialize();
         void SyncTransformBinding();

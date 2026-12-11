@@ -905,6 +905,8 @@ add_ecs_test(TestGeometryPoolCloseGPU tests/TestGeometryPoolCloseGPU.cpp)
 # rh11-line-usegate：线条绘制用途闸门的真机行为验收
 # （L1 空命令单元 / L2 身份不可用 / L3 Read 登记 / L4 幂等 / L5 收口后拒绝）。
 add_ecs_test(TestLineUseGateGPU tests/TestLineUseGateGPU.cpp)
+# l3-line-growth-gpu：线条缓冲在飞扩容、容量不回退、在飞关闭收敛的真机验收。
+add_ecs_test(TestLineGrowthGPU tests/TestLineGrowthGPU.cpp)
 # rh11-text-teardown：文本拆除闸门（空资源表行为 + 完成证明门控契约）。
 add_ecs_test(TestTextTeardown tests/TestTextTeardown.cpp)
 # p5-test-text-buffers：文本 SSBO 三表在飞扩容、旧表保活、逐帧写入与关闭收敛真机验收。
@@ -1669,6 +1671,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestLineUseGateGPU
         PROPERTIES LABELS "ecs;render;gpu;line;uses" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    # l3-line-growth-gpu：线条扩容与在飞关闭（同样串行）
+    add_test(
+        NAME TestLineGrowthGPU
+        COMMAND TestLineGrowthGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestLineGrowthGPU
+        PROPERTIES LABELS "ecs;render;gpu;line;lifecycle" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rh11-text-teardown：文本拆除闸门（无 GPU，快速）
     add_test(
