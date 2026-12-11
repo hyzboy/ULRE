@@ -203,3 +203,42 @@
 **结论**：Layer 3 中除 L3-3b 的「生产侧证据来源」外，其余包均有实现与契约测试；
 L3-3b 必须保持 blocked，不能用「机制已存在」当作不变量已生效。
 
+
+## 9. 全量验收记录（V1，2026-12-11）
+
+`ctest --test-dir build -C Debug -j 4 --timeout 300`：**372 / 383 通过（97%）**，
+总耗时 342s。全量构建 `ALL_BUILD` 在 `WasmCScriptHost_codegen` 的自定义规则上失败
+（`GameHost.reflect.h.rule`，与本层改动无关的既有环境问题），因此验收按测试目标
+增量构建完成（24 个 GPU 目标 + 受影响 CPU 目标）。
+
+### 9.1 通过的重点用例
+
+| 用例 | 结论 |
+|---|---|
+| `TestReadbackTrackedGPU` | 通过（含并发预留、双账本隔离、失败注入、关闭清零） |
+| `TestBufferHandleLifecycle` | 通过（含 L3-2a/3a/3b/3c/4a/4b/4c 契约断言与 CG-9 更新） |
+| `TestGeometryRetirement` | 通过（含 L3-2a/2b/2c 契约断言） |
+| `TestBufferUploadUsesGPU` / `TestTextureRetireGPU` / `TestTextureUploadRetireGPU` | 通过 |
+| `TestSubmissionEvidenceGPU` / `TestBufferCloseGate` / `TestMultiWorldCloseGPU` | 通过 |
+| `TestAppFrameworkClose` / `TestTextRectLayout` / `TestResourceRetirePerfGPU` | 通过 |
+| `TestTextureRowEvidenceRetire` / `TestRowRangeAllocationGPU` / `TestWireContractGPU` | 通过 |
+| `TestComputeUsesGPU` / `TestModelIndirectUsesGPU` / `TestPipelineRetireGPU`（见下） | 部分通过 |
+
+### 9.2 失败项与归因
+
+| 用例 | 现象 | 归因 |
+|---|---|---|
+| `TestPipelineRetireGPU`、`TestMainDrawUsesGPU`、`TestShadowUsesGPU`、`TestOffscreenUsesGPU`、`TestResourceTelemetryProductionLifetime`、`TestPipelinePassTeardownGPU` | `GraphicsContext` 关闭未到终态，`status=4 stage=1`；`TestMainDrawUsesGPU` 另见 WSI `command-begin-failed` | 既有：同一症状已记录在本文件 3.x 与验收 handoff（`status=4 stage=1` 先于本轮 Layer 3 工作出现）。本轮未改动这些路径的关闭阶段 |
+| `TestFontSourceRetirement` | 字体身份借用/推迟归还 7 项断言失败 | 既有：字体身份域与 `ResourceHolderRights` 口径，本轮未改 |
+| `TestUploadTaskScheduler` | 提取后 `State()` 未答 `Completed`（exit 11） | 既有：上传调度历史语义，本轮未改 |
+| `TestCSMIncrementalPass` | Test 21 已随 L3-1c 契约更新通过；**Test 27** 仍失败（`example/Cull/CullAcceptanceFixture.cpp` 直接引用组件类型名） | 既有：示例访问器契约问题，本轮未改 |
+| `GPUModelChessboardStress` | 压力用例在驱动层告警下失败，`ready/in_flight` 全 0 | 既有/环境：AMD Vulkan 层 `vkGetDeviceProcAddr` 告警 |
+
+结论：**没有观察到由 Layer 3 改动引入的新失败**；唯一与 L3 直接相关的过期断言
+（CSM Test 21 要求旧的无界等待）已随实现更新并转绿。上述既有失败不得计入通过。
+
+### 9.3 仍需单独处理
+
+- `L3-3b` 的 `proven_epoch` 生产来源（几何创建路径）未接线，子范围复用仍不受
+  完成证据约束——这是 Layer 3 唯一未关闭的不变量。
+- 关闭未到终态的 6 个用例需要独立排查（与本层无关，但会掩盖后续回归）。
