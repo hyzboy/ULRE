@@ -283,6 +283,23 @@ void TextureManager::ReleaseTextureIdentity(Texture *tex)
     if(!tex||!tex->HasHandle())
         return;
 
+    // C03：身份即将失效 ⇒ 先摘除用途索引里的登记，否则每个被销毁的纹理都会把
+    // 索引键永久占住（容量 1024，跨类别共享），最终让全类别退休退化成 Unindexed。
+    if(dev_attr_lifetime)
+    {
+        ResourceUseIndexAccess index_access =
+            dev_attr_lifetime->AcquireUseIndexForRetirement();
+        ResourceUseIndex *const index = index_access.Get();
+
+        if(index)
+        {
+            const ResourceIdentity identity = MakeResourceIdentity(tex->GetHandle());
+
+            if(IsUsableResourceIdentity(identity))
+                index->Forget(identity);
+        }
+    }
+
     // 不分配、不失败地让身份失效：空闲表收不下时封存槽位，绝不留下
     // 「纹理已销毁、身份仍存活」的悬空槽位。DeferredUses 表示仍有借用，
     // 此时调用方不得销毁纹理 —— 如实记日志，由残留清单处置。

@@ -732,6 +732,9 @@ add_ecs_test(TestComputePipelineOwnership tests/TestComputePipelineOwnership.cpp
 # c03-pipeline-use-registration：每个 BindPipeline 之前必须有管线本体用途登记（纯 CPU，读源码）。
 add_ecs_test(TestPipelineUseRegistrationContract tests/TestPipelineUseRegistrationContract.cpp)
 
+# c03-key-mapping：Buffer/Texture/Pipeline 必须遵守同一套证据闭环（纯 CPU，读源码）。
+add_ecs_test(TestC03CrossCategoryIdentityContract tests/TestC03CrossCategoryIdentityContract.cpp)
+
 # rh4-material-textures：材质纹理只存句柄、指针现场借用（纯 CPU，无需设备）。
 add_ecs_test(TestMaterialTextureHandles tests/TestMaterialTextureHandles.cpp)
 
@@ -2508,6 +2511,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestPipelineUseRegistrationContract
         PROPERTIES LABELS "ecs;resource_handle;pipeline;usage" TIMEOUT 60)
+
+    # c03-key-mapping：跨类别证据闭环（读源码做契约校验）
+    add_test(
+        NAME TestC03CrossCategoryIdentityContract
+        COMMAND TestC03CrossCategoryIdentityContract
+        WORKING_DIRECTORY )
+    set_tests_properties(
+        TestC03CrossCategoryIdentityContract
+        PROPERTIES LABELS "ecs;resource_handle;usage;contract" TIMEOUT 60)
 
     # rh4-text-font：字体聚合体的借用保活与租约所有权（读源码做契约校验 + 真实字体行为）
     add_test(
