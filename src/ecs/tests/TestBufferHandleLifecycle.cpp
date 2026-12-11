@@ -2427,6 +2427,74 @@ namespace
               "BO-24 GPUCullSystem 必须有 1 处 GetIndirectBufferAddressAligned16 门控");
     }
 
+    // ── BO-41：托管缓冲重建必须等待管理侧受理退休，禁止直接 delete ────────────
+    //
+    // HZB 缓冲所有权移交给 buffer_slots 后，缩放/重建必须检查退休结果：Failed
+    // 时保留旧句柄并短路重建，Released/Accepted 才能丢弃本地引用。
+    void TestManagedBufferRebuildContract()
+    {
+        AnsiString cull_src;
+        if (!ReadSource(OS_TEXT("src/ecs/support/cull/GPUCullSystem.cpp"), cull_src))
+        {
+            Check(false, "BO-41 GPUCullSystem.cpp 必须可读");
+            return;
+        }
+
+        Check(SegmentContains(cull_src,
+                              "bool GPUCullSystem::ReleaseHZBDepthBuffer()",
+                              "void GPUCullSystem::OnResize(",
+                              "buffer_manager_->ReleaseDeviceBuffer(hzb_depth_handle_)")
+                  && SegmentContains(cull_src,
+                                     "bool GPUCullSystem::ReleaseHZBDepthBuffer()",
+                                     "void GPUCullSystem::OnResize(",
+                                     "BufferReleaseStatus::Failed")
+                  && SegmentContains(cull_src,
+                                     "bool GPUCullSystem::ReleaseHZBDepthBuffer()",
+                                     "void GPUCullSystem::OnResize(",
+                                     "return false;"),
+              "BO-41 HZB 释放必须检查三态，Failed 时保留句柄并报告未受理");
+        Check(SegmentContains(cull_src,
+                              "if (status == graph::BufferReleaseStatus::Failed)",
+                              "hzb_depth_buffer_ = nullptr;",
+                              "return false;"),
+              "BO-41 Failed 分支必须先返回，不能清除 HZB 本地所有权信息");
+        Check(!SegmentContains(cull_src,
+                              "bool GPUCullSystem::ReleaseHZBDepthBuffer()",
+                              "void GPUCullSystem::OnResize(",
+                              "SAFE_CLEAR(hzb_depth_buffer_)"),
+              "BO-41 托管 HZB 释放 helper 不得直接删除缓冲");
+        Check(CountInSegment(cull_src,
+                             "bool GPUCullSystem::ReleaseHZBDepthBuffer()",
+                             "void GPUCullSystem::OnResize(",
+                             "hzb_depth_handle_ = BufferHandle();") == 1,
+              "BO-41 只有退休受理后才能复位旧 HZB 句柄");
+
+        Check(CountInSegment(cull_src,
+                             "void GPUCullSystem::OnResize(",
+                             "void GPUCullSystem::InvalidateHistory()",
+                             "const bool retired = ReleaseHZBDepthBuffer();") == 1
+                  && SegmentContains(cull_src,
+                                     "void GPUCullSystem::OnResize(",
+                                     "void GPUCullSystem::InvalidateHistory()",
+                                     "hzb_width_ = retired ? extent.width : 0;"),
+              "BO-41 OnResize 必须在释放失败时保留旧 HZB 责任");
+        Check(!SegmentContains(cull_src,
+                               "void GPUCullSystem::OnResize(",
+                               "void GPUCullSystem::InvalidateHistory()",
+                               "SAFE_CLEAR(hzb_depth_buffer_)"),
+              "BO-41 OnResize 不得对托管 HZB 使用直接删除兜底");
+        Check(CountInSegment(cull_src,
+                             "bool GPUCullSystem::EnsureHZBResources()",
+                             "hzb_depth_handle_ = buffer_manager_->RegisterDeviceBuffer(hzb_depth_buffer_);",
+                             "if (!ReleaseHZBDepthBuffer())") == 1,
+              "BO-41 HZB 重建必须在旧缓冲释放失败时短路");
+        Check(!SegmentContains(cull_src,
+                               "bool GPUCullSystem::EnsureHZBResources()",
+                               "hzb_depth_handle_ = buffer_manager_->RegisterDeviceBuffer(hzb_depth_buffer_);",
+                               "SAFE_CLEAR(hzb_depth_buffer_)"),
+              "BO-41 托管 HZB 重建前不得直接删除旧缓冲");
+    }
+
     // ── BO-25：消费者迁移契约（跨系统借用 + 间接绘制逃逸消除）──────────────────
     void TestConsumerMigrationContract()
     {
@@ -4343,6 +4411,7 @@ int main()
     TestDeviceGenericFactoryContract();
     TestRegisterExternalBufferContract();
     TestIndirectBufferAccessContract();
+    TestManagedBufferRebuildContract();
     TestConsumerMigrationContract();
     TestConsumerAssetContract();
     TestConsumerAuditResiduals();

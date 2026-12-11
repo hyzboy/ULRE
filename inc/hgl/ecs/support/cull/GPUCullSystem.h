@@ -501,6 +501,7 @@ namespace hgl::ecs
 
         /// 重建本世界 HZB 缓冲：宽高随主渲染目标变化；按 HZB Mip 链连续分配。
         bool EnsureHZBResources();
+        bool ReleaseHZBDepthBuffer();
 
         /// 将上一帧主深度压缩为 HZB Mip 链（本帧设备地址写入 WorldAddresses）。
         bool DispatchHZB(graph::ComputeCmdBuffer *cmd, uint32_t frame_slot);

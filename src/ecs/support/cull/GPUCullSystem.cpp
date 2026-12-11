@@ -543,6 +543,34 @@ namespace hgl::ecs
         return true;
     }
 
+    bool GPUCullSystem::ReleaseHZBDepthBuffer()
+    {
+        if (!hzb_depth_handle_.IsValid())
+        {
+            if (hzb_depth_buffer_)
+                GLogError(u8"[GPUCullSystem] HZB buffer has no managed handle; refusing direct delete");
+            return hzb_depth_buffer_ == nullptr;
+        }
+
+        if (!buffer_manager_)
+        {
+            GLogError(u8"[GPUCullSystem] BufferManager unavailable; HZB retirement responsibility retained");
+            return false;
+        }
+
+        const graph::BufferReleaseStatus status =
+            buffer_manager_->ReleaseDeviceBuffer(hzb_depth_handle_);
+        if (status == graph::BufferReleaseStatus::Failed)
+        {
+            GLogError(u8"[GPUCullSystem] HZB retirement was not accepted; handle retained for retry");
+            return false;
+        }
+
+        hzb_depth_buffer_ = nullptr;
+        hzb_depth_handle_ = BufferHandle();
+        return true;
+    }
+
     void GPUCullSystem::OnResize(const VkExtent2D &extent)
     {
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -558,15 +586,18 @@ namespace hgl::ecs
         if (device_)
             device_->WaitIdle();
 
-        SAFE_CLEAR(hzb_depth_buffer_);
+        const bool retired = ReleaseHZBDepthBuffer();
         scheduled_hzb_depth_ = nullptr;
         hzb_depth_addr_ = 0;
-        hzb_width_ = extent.width;
-        hzb_height_ = extent.height;
+        hzb_width_ = retired ? extent.width : 0;
+        hzb_height_ = retired ? extent.height : 0;
         hzb_mip_count_ = 0;
         hzb_initialized_ = false;
         depth_rendered_frames_ = 0;
         InvalidateHistory();
+
+        if (!retired)
+            GLogWarning(u8"[GPUCullSystem] HZB resize deferred until the old buffer can be retired");
     }
 
     void GPUCullSystem::InvalidateHistory()
@@ -705,12 +736,21 @@ namespace hgl::ecs
         if (device_)
             device_->WaitIdle();
 
-        SAFE_CLEAR(hzb_depth_buffer_);
         scheduled_hzb_depth_ = nullptr;
         hzb_depth_addr_ = 0;
+        hzb_width_ = 0;
+        hzb_height_ = 0;
+        hzb_mip_count_ = 0;
         hzb_initialized_ = false;
         depth_rendered_frames_ = 0;
         InvalidateHistory();
+
+        // 失败表示管理侧尚未接管退休责任：保留旧句柄并停止重建，不能覆盖它。
+        if (!ReleaseHZBDepthBuffer())
+        {
+            GLogWarning(u8"[GPUCullSystem] HZB rebuild deferred until the old buffer can be retired");
+            return false;
+        }
 
         uint32_t mip_count = HZBDiagnosticOracle::CalcMipCount(width, height);
         const VkDeviceSize total_floats =
