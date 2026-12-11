@@ -2848,6 +2848,89 @@ namespace
 
         delete device;
     }
+
+    // ── C32：未覆盖身份的静默退休策略必须被钉住（当前放开，风险显式）────────
+    //
+    // 这条用例的作用不是「证明实现正确」，而是把当前**策略决定**变成可回归的
+    // 事实，避免它继续停留在「注释里说了算」的状态。
+    //
+    // 现状（BufferManager::ExecuteRetireThunk 的静默分支）：静默已证明时接受
+    // Complete / Empty / **Unindexed** 三种裁决，理由是不误伤「尚未声明覆盖」的
+    // 接线路径。风险同理明确：`Unindexed` 的含义是「没有任何集合持有它，且覆盖
+    // 未声明」——这恰好也可能是「漏接线」，此时静默不能替代 discard。
+    //
+    // 断言：
+    //   C32-a Pending（有在飞用途）即便静默已证明也必须等待，丢弃后才收敛；
+    //   C32-b Unindexed（无集合持有、未声明覆盖）在静默下**当前**退休；若要收紧
+    //         为拒绝，本断言须反转并补失败责任说明。
+    void TestUnindexedQuietRetirementPolicy()
+    {
+        // ── C32-a：Pending 不得被静默放行 ──────────────────────────────────
+        {
+            C03Fixture f;
+            if (!Check(f.Init(), "C32 夹具必须初始化成功"))
+                return;
+
+            f.manager->SetQuiesceProvenForTesting(true);
+
+            int destroyed = 0;
+            C03FakeBuffer *const payload = NewPayload(&destroyed);
+            const BufferHandle handle = f.Register(payload);
+            const ResourceIdentity id = payload->GetResourceIdentity();
+
+            Check(f.index.DeclareFullCoverage(id), "C32-a 覆盖声明必须成功");
+
+            // 用途必须先于退休请求登记：退休会在同一调用内关闭用途准入并泵动，
+            // 之后再登记必然被拒（那也证明不了「Pending 会挡住静默」）。
+            RecordedUse use;
+            Check(use.Begin(payload, 3201u, &f.index), "C32-a 用途必须登记成功");
+
+            Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Accepted,
+                  "C32-a 有在飞用途时退休请求必须停在 Accepted（不得当轮收敛）");
+
+            f.manager->PumpBufferRetirement(nullptr, nullptr);
+            Check(f.slots.IsAlive(handle) && destroyed == 0,
+                  "C32-a 有在飞用途（Pending）时静默不得放行退休");
+
+            Check(use.set.RequestDiscard("c32a-discard").Ok(), "C32-a 丢弃请求必须受理");
+            Check(use.set.ConfirmDiscard(use.owner, "c32a-discard").Ok(),
+                  "C32-a 丢弃必须由所有者确认");
+            f.manager->PumpBufferRetirement(nullptr, nullptr);
+            Check(!f.slots.IsAlive(handle) && destroyed == 1,
+                  "C32-a 丢弃后静默方可收敛");
+        }
+
+        // ── C32-b：Unindexed 在当前策略下由静默承载（决定点，需显式收紧）────
+        {
+            C03Fixture f;
+            if (!Check(f.Init(), "C32-b 夹具必须初始化成功"))
+                return;
+
+            f.manager->SetQuiesceProvenForTesting(true);
+
+            int destroyed = 0;
+            C03FakeBuffer *const payload = NewPayload(&destroyed);
+            const BufferHandle handle = f.Register(payload);
+            const ResourceIdentity id = payload->GetResourceIdentity();
+
+            // 不声明覆盖、不登记任何用途 ⇒ 裁决是 Unindexed。
+            {
+                UseIndexReport probe;
+                Check(f.index.Query(id, probe) == UseIndexVerdict::Unindexed,
+                      "C32-b 前置：未声明覆盖且无用途必须判 Unindexed");
+            }
+
+            // 静默已证明 ⇒ 当前策略下这一次调用就会收敛（Accepted 也只是过渡态）。
+            Check(f.manager->ReleaseIBO(handle) != BufferReleaseStatus::Failed,
+                  "C32-b 退休请求不得被拒绝");
+
+            f.manager->PumpBufferRetirement(nullptr, nullptr);
+
+            Check(!f.slots.IsAlive(handle) && destroyed == 1,
+                  "C32-b 当前策略：静默下 Unindexed 退休（收紧为拒绝时须反转本断言"
+                  "并说明失败责任）");
+        }
+    }
 }
 
 int main()
@@ -2874,6 +2957,7 @@ int main()
     TestCloseIdentityIsLinearizationPoint();
     TestClosedIdentityReleasedByForget();
     TestClosedCapacityIsRecoverable();
+    TestUnindexedQuietRetirementPolicy();
     TestSecondaryMergeRejectsClosedIdentity();
     TestDependencyClosedRollsBackWholeUse();
     TestQueryReferenceIsReclaimed();
