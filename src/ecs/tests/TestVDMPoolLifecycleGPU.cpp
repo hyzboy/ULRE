@@ -308,6 +308,56 @@ namespace
         Check(released > 0, "V5 完成证明覆盖后必须归还挂起子范围");
         Check(pool->PendingRangeCount() == 0, "V5c 归还后不得残留挂起项");
 
+        // V6：没有证据来源时不得假装有阈值（立刻归还，而不是挂成永久等待）。
+        //   这是「未绑定时钟 / 零提交」两种真实起点的唯一正确口径：拿不出阈值就
+        //   退回历史行为（立刻归还），绝不返回一个「看起来像证据」的序号。
+        {
+            pool->SetRetireClockQueue(nullptr);
+            Check(pool->GetRetireEpoch() == UINT64_MAX,
+                  "V6a 未绑定时钟时 GetRetireEpoch 必须返回 UINT64_MAX（无证据来源）");
+
+            pool->SetRetireClockQueue(queue);
+            Check(pool->GetRetireEpoch() != UINT64_MAX,
+                  "V6b 已绑定且有提交的队列必须给出可用阈值");
+        }
+
+        // V6c：队列从未提交过 ⇒ 同样没有可证明的覆盖关系。
+        {
+            DeviceQueue *fresh = p.device->CreateQueue(
+                ObjectNameBuilder("V6FreshQueue"), 2);
+            if (Check(fresh != nullptr, "V6c 前置：必须能创建未提交过的新队列"))
+            {
+                Check(fresh->GetSubmitCount() == 0,
+                      "V6c 前置：新队列提交序号必须为 0");
+
+                pool->SetRetireClockQueue(fresh);
+                Check(pool->GetRetireEpoch() == UINT64_MAX,
+                      "V6c 提交序号为 0 时 GetRetireEpoch 必须返回 UINT64_MAX"
+                      "（零提交不构成证明）");
+
+                pool->SetRetireClockQueue(queue);
+                delete fresh;
+            }
+        }
+
+        // V6d：无证据来源时销毁几何必须**立刻**归还子范围（不得挂起）。
+        {
+            pool->SetRetireClockQueue(nullptr);
+
+            GeometryData *immediate = CreateGeometryData(pool, format, kVertexCount);
+            if (Check(immediate != nullptr && immediate->GetVDM() != nullptr,
+                      "V6d 无证据来源时几何仍必须能装配（装配与退休是两件事）"))
+            {
+                const uint32_t pending_before = pool->PendingRangeCount();
+                delete immediate;
+
+                Check(pool->PendingRangeCount() == pending_before,
+                      "V6d 无证据来源时销毁几何必须立刻归还（不得挂成永久等待）");
+            }
+
+            pool->SetRetireClockQueue(queue);
+        }
+
         // 收尾：几何与池都由管理器在关闭序列中回收，这里只归还借用。
         delete second;
 
