@@ -110,6 +110,51 @@ bool DeviceQueue::WaitQueue()
     return true;
 }
 
+bool DeviceQueue::WaitQueueBounded(const uint64_t time_out_ns)
+{
+    if(device_lost)
+        return false;
+
+    if(queue==VK_NULL_HANDLE)
+    {
+        LogError("[QUEUE] WaitQueueBounded called with null queue");
+        return false;
+    }
+
+    // 没有 token 证据（未注册环/无 tracker）时，"完成"只能由队列自身给出：
+    // 这是唯一可用的证据，且调用方已显式选择有界入口，退回时如实记录。
+    if(!ring_registered || tracker==nullptr)
+    {
+        LogWarning("[QUEUE] WaitQueueBounded without token evidence: falling back to queue wait queue=%p",
+                   (void*)queue);
+        return WaitQueue();
+    }
+
+    const uint64_t target = tracker->GetSubmitCount(instance_id);
+    if(target == 0)
+        return true;    // 尚未提交任何工作：没有需要等待的在飞
+
+    // 用「最后一条已提交记录」的 token 作为排空凭据。环被后续提交复用时，
+    // tracker 的环复用证明会把它判为已完成（复用前已确认旧信号）。
+    GpuSubmissionToken token;
+    token.queue_instance   = instance_id;
+    token.device_generation= device_generation;
+    token.submit_serial    = target;
+    token.fence_index      = tracker->GetLastSubmittedFenceIndex(instance_id);
+    token.submitted        = 1;
+
+    const SubmissionQueryResult result = tracker->WaitToken(token,time_out_ns);
+    if(result == SubmissionQueryResult::Complete)
+        return true;
+
+    if(result == SubmissionQueryResult::DeviceLost)
+        device_lost = true;
+
+    LogError("[QUEUE] WaitQueueBounded not proven complete queue=%p serial=%llu result=%d",
+             (void*)queue,static_cast<unsigned long long>(target),static_cast<int>(result));
+    return false;
+}
+
 VkResult DeviceQueue::Present(const VkPresentInfoKHR *pi)
 {
     if(device_lost)

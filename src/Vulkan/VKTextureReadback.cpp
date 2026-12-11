@@ -224,9 +224,10 @@ namespace hgl::graph
         if(!readback_queue)
             return false;
 
-        if(!readback_queue->WaitQueue())
+        // L3-1c：预排空必须有界——用本 wrapper 的提交证据等待，不用无界队列空闲等待。
+        if(!readback_queue->WaitQueueBounded(kSyncReadbackTimeoutMs * 1000000ull))
         {
-            GLogError("[TextureReadback] queue idle failed");
+            GLogError("[TextureReadback] bounded pre-drain failed");
             return false;
         }
 

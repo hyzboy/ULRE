@@ -108,8 +108,21 @@ public:
 
     /**
     * 等待Submit的队列完成操作。这个操作会阻塞当前线程，所以在Submit后请不要立即使用它。而是在下一次队列提交前再做这个操作。
+    *
+    * **无界**：直接 `vkQueueWaitIdle`。关闭/诊断路径之外的调用方应优先使用
+    * `WaitQueueBounded`，否则系统时间/驱动卡死都可能把调用方无限挂住。
     */
     bool WaitQueue();
+
+    /**
+    * 有界排空（L3-1c）：以本 wrapper 的提交 token 证据等待「当前已提交工作」完成。
+    *
+    * - 只覆盖本 wrapper 已入队的提交；同物理队列的其他 wrapper 因提交顺序在前，
+    *   被本次等待顺带覆盖（同队列顺序执行）。
+    * - 无 tracker/未注册环时退回 `WaitQueue()`（此时没有 token 证据可用）。
+    * - 超时或设备丢失返回 false，**不**声称已完成。
+    */
+    bool WaitQueueBounded(uint64_t time_out_ns);
 
     /**
     * 等待上一条提交使用的fence信号

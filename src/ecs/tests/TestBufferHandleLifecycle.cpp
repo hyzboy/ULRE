@@ -3398,8 +3398,9 @@ namespace
               "CG-9 诊断缓冲读回必须走统一读回入口（不得裸 Map 生产内存）");
         Check(CountOccurrences(rb_buf, "GetReadbackQueue()") == 1,
               "CG-9 读回队列只能有一处取得点");
-        Check(CountOccurrences(rb_buf, "WaitQueue()") == 1,
-              "CG-9 读回前必须先让该队列静默（跨队列生产者是否被覆盖取决于同物理队列假设）");
+        Check(CountOccurrences(rb_buf, "WaitQueueBounded(") == 1 &&
+              CountOccurrences(rb_buf, "WaitQueue()") == 0,
+              "CG-9/L3-1c 读回前排空必须有界（token 证据），不得回到无界队列等待");
         Check(CountOccurrences(rb_buf, "SubmitDetailed(") == 1 &&
               CountOccurrences(rb_buf, "WaitSubmissionComplete(") == 1,
               "CG-9 读回提交必须有界证明完成（token + 有界等待），不得无界等待");

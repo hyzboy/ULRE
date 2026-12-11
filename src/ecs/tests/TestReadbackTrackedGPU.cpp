@@ -104,6 +104,24 @@ namespace
         return strstr(src.c_str(), needle) != nullptr;
     }
 
+    uint32_t CountOf(const AnsiString &src, const char *needle)
+    {
+        if (!needle || !*needle)
+            return 0;
+
+        uint32_t count = 0;
+        const char *cursor = src.c_str();
+        const size_t len = strlen(needle);
+
+        while ((cursor = strstr(cursor, needle)) != nullptr)
+        {
+            ++count;
+            cursor += len;
+        }
+
+        return count;
+    }
+
     void TestSourceContract()
     {
         AnsiString tex, buf, retire, dev;
@@ -169,6 +187,26 @@ namespace
               "VKDevice 关闭必须先清空本设备挂账，再销毁账本与读回 wrapper");
         Check(Contains(dev, "readback_retirement->Count()) + \""),
               "关闭失败报告必须给出本设备仍在途的条数（保留而非静默丢弃）");
+
+        // L3-1c：预排空必须有界（token 证据），且提交租约覆盖到事务收口。
+        for (const AnsiString *src : { &tex, &buf })
+        {
+            Check(Contains(*src, "WaitQueueBounded("),
+                  "L3-1c 预排空必须走有界实现（token 证据）");
+            Check(CountOf(*src, "WaitQueue()") == 0,
+                  "L3-1c 读回不得再调用无界 WaitQueue()");
+        }
+
+        AnsiString queue;
+        if (ReadSource(OS_TEXT("src/Vulkan/VKQueue.cpp"), queue))
+        {
+            const char *admit = strstr(queue.c_str(), "BeginSubmitAdmission()");
+            const char *settle = strstr(queue.c_str(), "SubmitTransactionGuard");
+            Check(admit != nullptr && settle != nullptr,
+                  "L3-1c SubmitDetailed 必须在提交前取得准入租约，并由事务守卫覆盖收口");
+            Check(Contains(queue, "bool DeviceQueue::WaitQueueBounded("),
+                  "L3-1c 必须有界排空实现存在");
+        }
     }
 
     // L3-1a：并发预留只能成功 kMaxRetiredReadbacks 次；失败者不得留下预留。
