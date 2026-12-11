@@ -137,6 +137,13 @@ namespace hgl::graph
                 // 缓存 keeper 的最后一份归还 ⇒ 受理全局退休（不在此处泵动）。
                 holders.SetLastReturnHook(&OnFontKeeperLastReturn, nullptr);
 
+                // 与 Buffer 注册表同口径：份额的线程边界必须是可执行约束。
+                // 启用后异线程析构走交接邮箱（由拥有者 DrainOrphans 收割），
+                // 异线程显式归还返回 WrongThread 并保留责任 —— 两个方向都 fail-closed。
+                if (!holders.EnableOwnerThreadGuard())
+                    GLogWarning(u8"[FontSourceCache] 字体份额注册表拥有者线程守卫未能启用"
+                                  u8"（重复绑定或线程不符），跨线程归还将无法区分");
+
                 domain_bound = true;
             }
 
