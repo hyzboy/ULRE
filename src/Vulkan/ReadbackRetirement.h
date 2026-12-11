@@ -74,6 +74,25 @@ namespace hgl::graph
         return true;
     }
 
+    /**
+     * 读回提交的串行化闸门。
+     *
+     * 退休账本本身可以跨线程（成员各自加锁），但**提交路径**不行：
+     * 读回命令缓冲从共享的 graphics `cmd_pool` 分配，`vkAllocateCommandBuffers` /
+     * `vkBeginCommandBuffer` / `vkFreeCommandBuffers` 都要求对同一 pool 外部同步
+     * （Vulkan 线程安全模型）。多线程同时读回会触发验证层
+     * 「object of type VkCommandPool is simultaneously used in thread A and B」。
+     *
+     * 因此三个提交入口（buffer / 单纹理 / 批量）在「分配命令缓冲 → 提交 → 有界等待」
+     * 整段持本闸门。它们是互不嵌套的入口；`ReadbackColorTarget` / `ReadbackDepthTarget`
+     * 只转发到单纹理入口，不在外层加锁，避免自锁。
+     */
+    inline hgl::Mutex &GetReadbackSubmitMutex()
+    {
+        static hgl::Mutex mutex;
+        return mutex;
+    }
+
     /// 一条待回收的读回资源（无 fence 字段：完成证据在 queue 的 tracker 里）。
     struct RetiredReadback
     {

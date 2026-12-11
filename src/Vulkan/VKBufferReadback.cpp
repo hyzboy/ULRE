@@ -31,6 +31,9 @@ namespace hgl::graph
             return false;
         }
 
+        // 提交路径必须串行：命令缓冲来自共享 cmd_pool（见 GetReadbackSubmitMutex）。
+        hgl::MutexLock submit_guard(&GetReadbackSubmitMutex());
+
         ReadbackRetirementReservation reservation;
         if(!reservation.TryAcquire(device->GetReadbackRetirementBook()))
         {

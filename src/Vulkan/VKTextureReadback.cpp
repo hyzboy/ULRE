@@ -178,6 +178,9 @@ namespace hgl::graph
         if (!device || !tex)
             return false;
 
+        // 提交路径必须串行：命令缓冲来自共享 cmd_pool（见 GetReadbackSubmitMutex）。
+        hgl::MutexLock submit_guard(&GetReadbackSubmitMutex());
+
         // L3-1b：纹理必须有可登记的用途身份；拿不到身份 ⇒ 拒绝读回，
         // 否则源纹理可能在读回在飞期间被退休/销毁。
         const ResourceIdentity src_identity = MakeResourceIdentity(tex->GetHandle());
@@ -425,6 +428,10 @@ namespace hgl::graph
         if(!items||count==0) return reject(count==0?"empty_batch":"readback_unavailable");
         if(count>kMaxBatchItems) return reject("batch_too_large");
         if(!device) return reject("readback_unavailable");
+
+        // 提交路径必须串行：命令缓冲来自共享 cmd_pool（见 GetReadbackSubmitMutex）。
+        hgl::MutexLock submit_guard(&GetReadbackSubmitMutex());
+
         ReadbackRetirementReservation reservation;
         if(!reservation.TryAcquire(device->GetReadbackRetirementBook()))
             return reject("readback_backpressure");
