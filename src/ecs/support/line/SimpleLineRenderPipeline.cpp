@@ -137,6 +137,14 @@ namespace hgl::ecs
             return false;
         }
 
+        // 设备直连几何（无 BufferManager）没有份额、没有退休环，关闭期无法证明
+        // 收敛，因此不当作可用的降级路径：宁可跳帧，也不建无人负责的几何。
+        if (!bm)
+        {
+            GLogError("[SimpleLineRenderPipeline] Cannot grow LineBuffer without BufferManager (device-direct geometry is not a supported path)");
+            return false;
+        }
+
         // Build replacement resources before touching the live buffer. Geometric growth avoids
         // repeated reallocations when the visible line count increases gradually.
         uint32_t new_cap = 0;

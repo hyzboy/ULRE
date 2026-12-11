@@ -145,6 +145,13 @@ namespace hgl::ecs
             return false;
         }
 
+        // 同上：无 BufferManager 的设备直连几何没有份额与退休环，关闭期无法证明收敛。
+        if (!bm)
+        {
+            GLogError("[LineRenderPipeline] Cannot grow LineBuffer without BufferManager (device-direct geometry is not a supported path)");
+            return false;
+        }
+
         // Build replacement resources before touching the live buffer. Geometric growth avoids
         // repeated reallocations when the visible line count increases gradually.
         uint32_t new_cap = 0;
