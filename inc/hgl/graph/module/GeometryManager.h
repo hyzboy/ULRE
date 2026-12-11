@@ -45,6 +45,17 @@ public:
      */
     VertexDataManager *CreateVertexDataManager(const GeometryVertexFormat &);
 
+    /**
+     * L3-3b：把所有共享顶点池里「已获完成证明」的待退休子范围交回 allocator。
+     *
+     * 顶点/索引子范围在几何销毁时不立即复用：新几何写入同一段空间会覆盖仍被在飞
+     * 命令读取的顶点。调用方必须传入**设备侧已证明完成的水位线**（提交序号）；
+     * 没有可用证据时不要调用（宁可保留，不可误放）。
+     *
+     * @return 本次真正归还到 allocator 的子范围数量
+     */
+    uint32_t CollectRetiredRanges(uint64_t proven_epoch);
+
     void Release() override;
 };//class GeometryManager
 

@@ -461,6 +461,10 @@ namespace
         BlockAllocator::UserNode *ib_node;
         BlockAllocator::UserNode *vab_node;
 
+        /// L3-3b：覆盖本对象子范围最后一条用途的提交序号；`UINT64_MAX` 表示
+        /// 创建方没有提供证据来源（退化为立刻归还，与既有行为一致）。
+        uint64_t retire_epoch;
+
     public:
 
         /**
@@ -478,7 +482,9 @@ namespace
 
     public:
 
-        GeometryDataVDM(VertexDataManager *_vdm,const GeometryVertexFormat &gvf,const uint32_t vc):GeometryData(gvf,vc)
+        GeometryDataVDM(VertexDataManager *_vdm,const GeometryVertexFormat &gvf,const uint32_t vc,
+                        const uint64_t epoch)
+            :GeometryData(gvf,vc),retire_epoch(epoch)
         {
             vdm=_vdm;
 
@@ -494,9 +500,15 @@ namespace
             if(!vdm)
                 return;
 
+            // L3-3b：有完成证据阈值时推迟归还，避免在飞绘制读到被新几何覆盖的区间；
+            // 没有证据来源（UINT64_MAX）时维持立刻归还，行为与历史一致。
+            const bool defer = (retire_epoch != UINT64_MAX);
+
             if(ib_node)
             {
-                if(!vdm->ReleaseIB(ib_node))
+                const bool ok = defer ? vdm->RetireIB(ib_node,retire_epoch)
+                                      : vdm->ReleaseIB(ib_node);
+                if(!ok)
                     GLogError(u8"[GeometryDataVDM] IB 子范围归还未被受理");
 
                 ib_node=nullptr;
@@ -504,7 +516,9 @@ namespace
 
             if(vab_node)
             {
-                if(!vdm->ReleaseVAB(vab_node))
+                const bool ok = defer ? vdm->RetireVAB(vab_node,retire_epoch)
+                                      : vdm->ReleaseVAB(vab_node);
+                if(!ok)
                     GLogError(u8"[GeometryDataVDM] VAB 子范围归还未被受理");
 
                 vab_node=nullptr;
@@ -591,11 +605,17 @@ GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &g
 
 GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexFormat &gvf,const uint32_t vc)
 {
+    return CreateGeometryData(vdm,gvf,vc,UINT64_MAX);
+}
+
+GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexFormat &gvf,const uint32_t vc,
+                                 const uint64_t retire_epoch)
+{
     if(!vdm)return(nullptr);
     if(vc<=0)return(nullptr);
     if(gvf.GetCount()==0)return(nullptr);
 
-    GeometryDataVDM *data=new GeometryDataVDM(vdm,gvf,vc);
+    GeometryDataVDM *data=new GeometryDataVDM(vdm,gvf,vc,retire_epoch);
 
     // L3-3a：子范围取得失败时对象不可用 —— 直接丢弃，绝不发布一个
     // 「看起来有效但没有区间」的几何数据（GetVertexOffset/CreateVAB 都会踩空节点）。

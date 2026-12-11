@@ -300,4 +300,85 @@ namespace hgl::graph
         LogVerbose(OS_TEXT("ReleaseVAB success: released=") + OSString::numberOf(count) + OS_TEXT(", vab_cur_size=") + OSString::numberOf(vab_cur_size));
         return(true);
     }
+
+    bool VertexDataManager::RetireIB(BlockAllocator::UserNode *un, const uint64_t retire_epoch)
+    {
+        if(!un)
+        {
+            LogWarning(OS_TEXT("RetireIB called with null node."));
+            return(false);
+        }
+
+        PendingRange pending;
+        pending.node  = un;
+        pending.epoch = retire_epoch;
+        pending.is_ibo= true;
+
+        pending_ranges.Add(pending);
+
+        LogVerbose(OS_TEXT("RetireIB deferred: count=") + OSString::numberOf(static_cast<int64>(un->GetCount()))
+                 + OS_TEXT(", epoch=") + OSString::numberOf(static_cast<int64>(retire_epoch))
+                 + OS_TEXT(", pending=") + OSString::numberOf(static_cast<int64>(pending_ranges.GetCount())));
+        return(true);
+    }
+
+    bool VertexDataManager::RetireVAB(BlockAllocator::UserNode *un, const uint64_t retire_epoch)
+    {
+        if(!un)
+        {
+            LogWarning(OS_TEXT("RetireVAB called with null node."));
+            return(false);
+        }
+
+        PendingRange pending;
+        pending.node  = un;
+        pending.epoch = retire_epoch;
+        pending.is_ibo= false;
+
+        pending_ranges.Add(pending);
+
+        LogVerbose(OS_TEXT("RetireVAB deferred: count=") + OSString::numberOf(static_cast<int64>(un->GetCount()))
+                 + OS_TEXT(", epoch=") + OSString::numberOf(static_cast<int64>(retire_epoch))
+                 + OS_TEXT(", pending=") + OSString::numberOf(static_cast<int64>(pending_ranges.GetCount())));
+        return(true);
+    }
+
+    uint32_t VertexDataManager::CollectRetiredRanges(const uint64_t proven_epoch)
+    {
+        uint32_t released = 0;
+
+        for(int i = 0; i < pending_ranges.GetCount(); )
+        {
+            const PendingRange pending = pending_ranges[i];
+
+            // 证明尚未覆盖该范围 ⇒ 继续保留，绝不提前交回 allocator。
+            if(proven_epoch < pending.epoch)
+            {
+                ++i;
+                continue;
+            }
+
+            const bool ok = pending.is_ibo ? ReleaseIB(pending.node) : ReleaseVAB(pending.node);
+            if(!ok)
+            {
+                // 归还被拒（节点已不在本表/重复归还）：不删除待办项以外的状态，
+                // 但也不能无限重试同一个坏节点 —— 记录后丢弃该待办项。
+                LogError(OS_TEXT("CollectRetiredRanges: release rejected, dropping pending range (ibo=")
+                       + OSString::numberOf(pending.is_ibo ? 1 : 0) + OS_TEXT(")"));
+            }
+            else
+            {
+                ++released;
+            }
+
+            pending_ranges.DeleteSwap(i);
+        }
+
+        return released;
+    }
+
+    uint32_t VertexDataManager::PendingRangeCount() const
+    {
+        return static_cast<uint32_t>(pending_ranges.GetCount());
+    }
 }//namespace hgl::graph

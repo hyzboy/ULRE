@@ -4041,6 +4041,58 @@ void TestVDMSuballocationAccountingContract()
           "L3-3a 归还失败必须如实记录，不能静默当成已归还");
 }
 
+// L3-3b：VDM 子范围的「完成后才复用」机制契约。
+void TestVDMDeferredRetirementContract()
+{
+    AnsiString vdm_hdr, vdm_cpp, geo_data_cpp, geo_mgr_cpp;
+
+    if (!ReadSource(OS_TEXT("inc/hgl/graph/geo/VertexDataManager.h"), vdm_hdr)
+     || !ReadSource(OS_TEXT("src/SceneGraph/geo/VertexDataManager.cpp"), vdm_cpp)
+     || !ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometryData.cpp"), geo_data_cpp)
+     || !ReadSource(OS_TEXT("src/SceneGraph/module/GeometryManager.cpp"), geo_mgr_cpp))
+    {
+        Check(false, "L3-3b VDM 源文件必须可读（从仓库根运行本测试）");
+        return;
+    }
+
+    Check(CountOccurrences(vdm_hdr, "bool RetireIB(") == 1 &&
+          CountOccurrences(vdm_hdr, "bool RetireVAB(") == 1 &&
+          CountOccurrences(vdm_hdr, "CollectRetiredRanges(") >= 1,
+          "L3-3b 必须提供「带证据阈值的退休 + 显式收集」入口");
+
+    // 退休不得直接归还：挂进待回收表，只有收集入口在证据覆盖后才 Release。
+    Check(SegmentContains(vdm_cpp, "bool VertexDataManager::RetireIB",
+                          "uint32_t VertexDataManager::CollectRetiredRanges",
+                          "pending_ranges.Add("),
+          "L3-3b RetireIB 必须挂入待回收表而不是立刻归还");
+    Check(SegmentContains(vdm_cpp, "bool VertexDataManager::RetireVAB",
+                          "uint32_t VertexDataManager::CollectRetiredRanges",
+                          "pending_ranges.Add("),
+          "L3-3b RetireVAB 必须挂入待回收表而不是立刻归还");
+    Check(SegmentContains(vdm_cpp, "uint32_t VertexDataManager::CollectRetiredRanges",
+                          "uint32_t VertexDataManager::PendingRangeCount",
+                          "if(proven_epoch < pending.epoch)"),
+          "L3-3b 证明未覆盖时必须继续保留（不提前复用）");
+    Check(SegmentContains(vdm_cpp, "uint32_t VertexDataManager::CollectRetiredRanges",
+                          "uint32_t VertexDataManager::PendingRangeCount",
+                          "ReleaseIB(pending.node)"),
+          "L3-3b 证明覆盖后必须经统一归还路径交回 allocator");
+
+    // 几何数据：有阈值才推迟，没有阈值维持历史行为（不得悄悄改成永久挂起）。
+    Check(SegmentContains(geo_data_cpp, "~GeometryDataVDM()", "VAB *CreateVAB",
+                          "retire_epoch != UINT64_MAX"),
+          "L3-3b 只有拿到证据阈值时才推迟归还");
+    Check(CountOccurrences(geo_data_cpp, "vdm->RetireIB(ib_node,retire_epoch)") == 1 &&
+          CountOccurrences(geo_data_cpp, "vdm->RetireVAB(vab_node,retire_epoch)") == 1,
+          "L3-3b 推迟路径必须把阈值传给 VDM");
+
+    // 关闭：静默已证明后把挂起区间收干净，不留隐性泄漏。
+    Check(SegmentContains(geo_mgr_cpp, "void GeometryManager::Release()",
+                          "uint32_t GeometryManager::CollectRetiredRanges",
+                          "CollectRetiredRanges(UINT64_MAX)"),
+          "L3-3b GeometryManager 关闭必须在静默证明后收集所有挂起区间");
+}
+
 int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestBufferHandleLifecycle"));
@@ -4088,6 +4140,7 @@ int main()
     TestOffscreenUseConvergeContract();
     TestChokeCoverageContract();
     TestVDMSuballocationAccountingContract();
+    TestVDMDeferredRetirementContract();
     TestStagedGeometryJobConvergenceContract();
     TestContentRangeCoverageGate();
     TestContentWriteAuthorityGate();

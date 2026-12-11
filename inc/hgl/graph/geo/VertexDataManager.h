@@ -5,6 +5,7 @@
 #include<hgl/vk/VertexBufferAllocator.h>
 #include<hgl/graph/geo/GeometryVertexFormat.h>
 #include<hgl/type/BlockAllocator.h>
+#include<hgl/type/ValueArray.h>
 #include<hgl/log/Logger.h>
 
 namespace hgl
@@ -66,6 +67,16 @@ protected:
     BufferHandle    ibo_handle;     ///<allocator 路径的拥有句柄（device 路径为无效）
     BufferBorrow    ibo_borrow;     ///<allocator 路径的带租约借用，保证观察指针不悬空
 
+    /// L3-3b：等完成证明才归还的子范围。
+    struct PendingRange
+    {
+        BlockAllocator::UserNode *node  = nullptr;
+        uint64_t                  epoch = 0;
+        bool                      is_ibo= false;
+    };
+
+    ValueArray<PendingRange> pending_ranges;
+
 protected:
 
     BlockAllocator       vbo_data_chain; ///<数据链
@@ -106,6 +117,29 @@ public:
 
     bool ReleaseIB(BlockAllocator::UserNode *);
     bool ReleaseVAB(BlockAllocator::UserNode *);
+
+    /**
+     * L3-3b：带完成证据阈值的子范围退休。
+     *
+     * `Release*` 会把节点**立刻**交回 `BlockAllocator`，下一几何可能马上复用同一段
+     * 顶点/索引空间——若旧几何的绘制命令仍在飞，GPU 会读到被覆盖的内容。这里把
+     * 节点挂进待回收表，只有 `CollectRetiredRanges(proven_epoch)` 收到
+     * `proven_epoch >= retire_epoch` 的证明后才真正归还。
+     *
+     * `retire_epoch` 是「覆盖该范围的最后一条用途所对应的提交序号」；调用方必须在
+     * 该范围**不再可能被新命令引用**之后取样（几何已销毁/命令已收口），
+     * 并把设备侧已证明完成的水位线喂给收集入口。
+     *
+     * 没有可用证据时不得调用这两个入口（行为退化为立刻复用）。
+     */
+    bool RetireIB(BlockAllocator::UserNode *, uint64_t retire_epoch);
+    bool RetireVAB(BlockAllocator::UserNode *, uint64_t retire_epoch);
+
+    /// 归还所有 `retire_epoch <= proven_epoch` 的子范围；返回真正归还数量。
+    uint32_t CollectRetiredRanges(uint64_t proven_epoch);
+
+    /// 当前挂起、尚未归还的子范围数量（诊断/测试）。
+    uint32_t PendingRangeCount() const;
 
     IndexBuffer *GetIBO(){return ibo;}
     VAB *GetVAB(const uint index){return vab[index];}
