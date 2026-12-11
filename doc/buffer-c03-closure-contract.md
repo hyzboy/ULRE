@@ -1141,3 +1141,50 @@ sleep 全部使用**剩余**预算；剩余为 0 时只做一次非阻塞检查�
   被用例钉住，收紧与否待定（见 §11 开放项）。
 - **CMScript 子模块**：`WasmCScriptHost` 缺 `wasm_export.h` 属外部既有问题，
   不在本分支修复范围。
+## 17. 第十七轮对账与「未覆盖身份静默退休」结论（2026-12-11）
+
+### 17.1 静默分支接受 `Unindexed` 的实测依据（决定不收紧）
+
+曾尝试把 `ExecuteRetireThunk` 的静默分支收紧为「只接受 `Complete`/`Empty`，
+拒绝 `Unindexed`」。全量结果：**C11、C25、C27、C28、C29 全部转红**。
+
+根因不是用例写错，而是正常路径本身：
+
+- 提交完成后，命令单元释放了 `UseSet` 引用，集合不再持有该身份；
+- 因此裁决退回 `Unindexed`（「没有集合持有它，且覆盖未声明」）；
+- 收紧即等于让**所有**正常缓冲在关闭期永久滞留。
+
+要安全收紧，前置是「覆盖声明接线」：给每个缓冲创建点调用
+`DeclareFullUseCoverage()`，使无用途时判 `Empty`。**该声明目前在生产里没有任何
+调用者**（只有 `BufferManager::DeclareFullUseCoverage` 定义与测试调用），因此
+这是一项独立改造，不能与退休门一起做。
+
+结论：保留现行策略，并在代码注释与 `TestBufferC03Evidence` 中留下依据——
+C32-b 钉住「静默下 `Unindexed` 退休」，C32-c 钉住「用途结束后裁决落回
+`Empty`/`Unindexed`」，即收紧会打断的正是正常路径。
+
+### 17.2 本轮新增/收口的行为证据一览
+
+| 用例 | 钉住什么 |
+|---|---|
+| `TestProductionBoundaryGuardGPU` PG-1..4 | 生产接线确实启用守卫；异线程只读返回保守值并记账；异线程发行被拒且不留计数；关闭达终态 |
+| `TestTextBufferCoverageGPU` TB-1..4 | 文本三表首帧建立、在飞扩容时旧表保活、逐帧写入、独立关闭 Blocked + 宿主关闭收敛 |
+| `TestGeometryHoldsGPU` H4 | 在飞使用者持份额时销毁几何，缓冲仍不得判可退休 |
+| `TestVDMPoolLifecycleGPU` V6 | 未绑定时钟/零提交 ⇒ 无阈值（立刻归还），不得挂成永久等待 |
+| `TestBufferC03Evidence` C32-a/b/c | Pending 挡静默；`Unindexed` 当前可退休；用途结束后裁决落回之事实 |
+| `ctest -L fast` | 设备无关快速回路 4 → 16 项，14.56s |
+
+### 17.3 对账结论
+
+- 全量 `ctest` 串行 **389/389 通过**；`-j4` 并行时 `ArrayStressAndBoundaryTest`
+  会因 CPU 争用超过自身时限（单跑 84s 通过），属负载导致的抖动，与本分支改动无关。
+- 增量构建仅剩 CMScript 子模块 `wasm_export.h` 缺失（外部既有问题）。
+- 接口级契约与评审清单见 `doc/buffer-lifecycle-interface-contract-table.md`。
+
+### 17.4 仍然开放的独立改造（不在本轮范围）
+
+1. **覆盖声明接线**：让生产创建点调用 `DeclareFullUseCoverage()`，之后才能安全
+   收紧 `Unindexed`（§17.1）。
+2. **静态并发检查**：需引入 `clang-cl`/TSan（§12.11）。
+3. **真实物理掉卡**：目前只有注入式设备丢失验收。
+4. **线程 ID 复用**：已知限制。
