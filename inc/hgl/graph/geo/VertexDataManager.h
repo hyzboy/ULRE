@@ -75,6 +75,9 @@ protected:
         BlockAllocator::UserNode *node  = nullptr;
         uint64_t                  epoch = 0;
         bool                      is_ibo= false;
+        /// 该 `epoch` 取自哪个队列的提交序号。不同队列的序号不可比，
+        /// 收集时必须校验身份，不能拿 B 队列的水位证明 A 队列的用途。
+        DeviceQueue              *queue = nullptr;
     };
 
     ValueArray<PendingRange> pending_ranges;
@@ -149,8 +152,11 @@ public:
      * 绑定后：
      *   · 新几何的 VDM 子范围在销毁时按 `GetRetireEpoch()`（当前提交序号）推迟归还；
      *   · `AcquireIB/AcquireVAB` 在下一次分配前先按已证明水位线回收，
-     *     因此「复用」永远晚于「覆盖该范围的提交被证明完成」。
+     *     因此「复用」永远晚于「覆盖该范围的提交被证明完成」；
+     *   · 待退休项记录取样时的队列身份，收集时只放行同一队列、且水位已覆盖的项
+     *     （`CollectRetiredRanges(UINT64_MAX)` 例外：那是设备静默已证明的终局排空）。
      * 未绑定时退回立刻归还（无证据来源，不假装安全），并由关闭静默点统一清理。
+     * 生产路径由 `GeometryManager::CreateVertexDataManager` 继承模块级时钟。
      */
     void SetRetireClockQueue(DeviceQueue *queue){retire_clock_queue=queue;}
     DeviceQueue *GetRetireClockQueue()const{return retire_clock_queue;}

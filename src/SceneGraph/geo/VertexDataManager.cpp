@@ -332,6 +332,7 @@ namespace hgl::graph
         pending.node  = un;
         pending.epoch = retire_epoch;
         pending.is_ibo= true;
+        pending.queue = retire_clock_queue;
 
         pending_ranges.Add(pending);
 
@@ -353,6 +354,7 @@ namespace hgl::graph
         pending.node  = un;
         pending.epoch = retire_epoch;
         pending.is_ibo= false;
+        pending.queue = retire_clock_queue;
 
         pending_ranges.Add(pending);
 
@@ -366,15 +368,26 @@ namespace hgl::graph
     {
         uint32_t released = 0;
 
+        // `UINT64_MAX` 是终局排空：调用方已证明设备静默（或池即将销毁），
+        // 不再需要逐条水位，任何队列的待退休项都可以交回。
+        const bool final_drain = (proven_epoch == UINT64_MAX);
+
         for(int i = 0; i < pending_ranges.GetCount(); )
         {
             const PendingRange pending = pending_ranges[i];
 
-            // 证明尚未覆盖该范围 ⇒ 继续保留，绝不提前交回 allocator。
-            if(proven_epoch < pending.epoch)
+            if(!final_drain)
             {
-                ++i;
-                continue;
+                // 队列身份优先：序号只在同一队列内有意义。时钟未绑定、或待退休项
+                // 属于别的队列时，本水位不构成任何证明 —— 保留责任，不放行。
+                const bool same_clock = pending.queue && (pending.queue == retire_clock_queue);
+
+                // 证明尚未覆盖该范围 ⇒ 继续保留，绝不提前交回 allocator。
+                if(!same_clock || proven_epoch < pending.epoch)
+                {
+                    ++i;
+                    continue;
+                }
             }
 
             const bool ok = pending.is_ibo ? ReleaseIB(pending.node) : ReleaseVAB(pending.node);

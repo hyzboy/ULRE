@@ -4110,7 +4110,11 @@ void TestVDMDeferredRetirementContract()
           "L3-3b RetireVAB 必须挂入待回收表而不是立刻归还");
     Check(SegmentContains(vdm_cpp, "uint32_t VertexDataManager::CollectRetiredRanges",
                           "uint32_t VertexDataManager::PendingRangeCount",
-                          "if(proven_epoch < pending.epoch)"),
+                          "same_clock"),
+          "L3-3b 队列身份不一致时不得放行待退休子范围");
+    Check(SegmentContains(vdm_cpp, "uint32_t VertexDataManager::CollectRetiredRanges",
+                          "uint32_t VertexDataManager::PendingRangeCount",
+                          "proven_epoch < pending.epoch"),
           "L3-3b 证明未覆盖时必须继续保留（不提前复用）");
     Check(SegmentContains(vdm_cpp, "uint32_t VertexDataManager::CollectRetiredRanges",
                           "uint32_t VertexDataManager::PendingRangeCount",

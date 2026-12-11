@@ -27,7 +27,14 @@ VertexDataManager *GeometryManager::CreateVertexDataManager(const GeometryVertex
         return nullptr;
     }
 
-    return vertex_data_managers.Create(buffers,format);
+    VertexDataManager *vdm=vertex_data_managers.Create(buffers,format);
+
+    // L3-3b：时钟先于池创建时也必须对新池生效 —— 模块级时钟是唯一权威来源，
+    // 否则「帧泵之前新建的池」会在未绑定状态下把子范围立刻交回复用池。
+    if(vdm && retire_clock_queue_)
+        vdm->SetRetireClockQueue(retire_clock_queue_);
+
+    return vdm;
 }
 
 void GeometryManager::SetRetireClockQueue(DeviceQueue *queue)
