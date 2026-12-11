@@ -368,7 +368,8 @@ namespace
         // 热路径收敛：证明未到 ⇒ Rejected 且保留凭据；已到 ⇒ 直接收敛。两者都合法，
         // 但**不允许**在证明未到时把用途抹掉。
         const FrameDiag hot = ecs::SettleComputeSubmission(f.cmd, f.queue, token, false);
-        if (FrameSubmitStatus::Rejected == hot.status)
+        const bool hot_converged = (FrameSubmitStatus::Rejected != hot.status);
+        if (!hot_converged)
         {
             Check(ReasonIs(hot, "settle-in-flight"), "在飞被拒的 reason 必须是 settle-in-flight");
             Check(token.IsValid(), "在飞被拒后必须保留凭据待下次收敛");
@@ -382,9 +383,24 @@ namespace
         if (!Check(WaitProven(*f.queue, res.token), "compute 提交必须可证明完成"))
             return false;
 
-        const FrameDiag settled = ecs::SettleComputeSubmission(f.cmd, f.queue, token, false);
-        Check(settled.Ok(), "证明到达后收敛必须 Ok/Already");
-        Check(!token.IsValid(), "收敛成功必须作废凭据（同一提交不得二次回报）");
+        if (hot_converged)
+        {
+            // 热路径已经把这次提交收敛掉了：凭据已作废、用途按「可重提交」口径保活。
+            // 因此这条路径不能再要求「再收敛一次成功」——那会与下面的
+            // 「凭据缺失不静默 Ok」判据自相矛盾（CI 上是否走到这里取决于 GPU 有多快）。
+            Check(!token.IsValid(), "热路径收敛后凭据必须已作废");
+            const FrameDiag settled_after_hot =
+                ecs::SettleComputeSubmission(f.cmd, f.queue, token, false);
+            Check(FrameSubmitStatus::Invalid == settled_after_hot.status
+                      && ReasonIs(settled_after_hot, "settle-token-missing"),
+                  "热路径已收敛后再收敛必须如实报凭据缺失");
+        }
+        else
+        {
+            const FrameDiag settled = ecs::SettleComputeSubmission(f.cmd, f.queue, token, false);
+            Check(settled.Ok(), "证明到达后收敛必须 Ok/Already");
+            Check(!token.IsValid(), "收敛成功必须作废凭据（同一提交不得二次回报）");
+        }
 
         ResourceUseSetReport done{};
         us.GetReport(done);
