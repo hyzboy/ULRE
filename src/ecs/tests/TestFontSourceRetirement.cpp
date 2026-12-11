@@ -79,16 +79,30 @@ namespace
 
         Check(RequestReleaseFontSource(cjk) == RetireAcceptStatus::Accepted,
               "R8 聚合体借用期间必须受理释放");
-        Check(!IsFontSourceHandleAlive(cjk), "R8 受理后身份必须失效");
+
+        // 聚合体为当前 CJK 源持有消费者份额 ⇒ 退休被拒是契约要求（份额=仍在使用）。
+        // 请求必须保留在簿里，载荷更不得提前销毁。
+        Check(IsFontSourceHandleAlive(cjk), "R8 份额在世时身份不得提前失效");
+        Check(PendingFontSourceRetirementCount() == 1, "R8 拒退请求必须保留在待退休簿");
         Check(PendingFontSourceDestroyCount() == 0,
               "R8 借用未归还不能提前销毁载荷");
 
-        // 切换到另一个源：归还的借用立刻收割，不依赖后续帧或显式泵。
+        // 聚合体切回缺省源：这只是排版层切换，`AddCJK` 为每个 Unicode 块登记的
+        // 消费者份额仍然有效，因此退休继续被拒。
         Check(holder->GetCLA(latin_char) != nullptr, "R8 必须能切换到仍存活的缺省源");
+        Check(IsFontSourceHandleAlive(cjk), "R8 切换后登记份额仍有效时身份不得失效");
+        Check(PendingFontSourceRetirementCount() == 1, "R8 切换本身不得丢责任");
+
+        // 聚合体销毁 ⇒ 份额与借用一起归还。份额归还钩子只做受理（避免在归还栈内
+        // 重入执行器），推进交给显式泵动。
+        holder = FontSourceLease();
+        PumpFontSourceRetirement();
+
+        Check(!IsFontSourceHandleAlive(cjk), "R8 份额归还后身份必须失效");
         Check(PendingFontSourceDestroyCount() == 0,
-              "R8 切换源必须自动收割已归还借用的载荷");
+              "R8 聚合体归还并泵动后载荷必须已收割");
         Check(PendingFontSourceRetirementCount() == 0,
-              "R8 切换后不得残留未完成的退休请求");
+              "R8 聚合体归还后不得残留未完成的退休请求");
 
         holder = FontSourceLease();
         CloseFontSourceCache();
@@ -163,8 +177,23 @@ namespace
             GLogError(u8"R1 受理失败: %s", GetRetireAcceptStatusName(accept));
         Check(accept == RetireAcceptStatus::Accepted, "R1 受理必须成功");
 
-        // 借用未归还：逻辑身份可先失效，载荷由既有推迟机制保留（不是“未受理”）。
-        Check(!IsFontSourceHandleAlive(first), "R1 借用中受理后身份必须失效");
+        // 6503fcee7 起：份额回答「谁还在用」（缓存保留 + 聚合体持有），仍有在世份额
+        // 就不得整体退休。此时请求必须**保留在簿里**（责任不丢），身份保持存活。
+        Check(IsFontSourceHandleAlive(first), "R1 份额在世时身份不得提前失效");
+        Check(PendingFontSourceRetirementCount() == 1, "R1 拒退请求必须保留在待退休簿");
+
+        // 既有聚合体仍在使用旧载荷。
+        Check(holder->GetCharHeight() > 0, "R3 份额在世期间既有聚合体必须仍可工作");
+
+        // 另一路只取借用（借用不是份额）：它不阻塞退休，只把载荷推进到推迟态。
+        FontSourceBorrow borrow = BorrowFontSource(first);
+        Check(borrow.IsValid(), "R3 前置：借用必须成功");
+
+        // 归还聚合体份额 ⇒ 只剩借用，退休可以执行：身份先失效，载荷等借用归还。
+        holder = FontSourceLease();
+        PumpFontSourceRetirement();
+
+        Check(!IsFontSourceHandleAlive(first), "R1 份额归还后身份必须失效");
         Check(PendingFontSourceRetirementCount() == 0, "R1 已执行请求不得残留");
         Check(!FindFontSourceHandle(fnt).IsValid(), "R2 已退休身份不得被按名命中");
 
@@ -172,9 +201,6 @@ namespace
         const FontHandle second = AcquireFontSourceHandle(fnt);
         Check(second.IsValid(), "R2 必须能为新持有者创建新身份");
         Check(second != first, "R2 新代际不得复用已受理的旧身份");
-
-        // 既有聚合体仍在使用旧载荷。
-        Check(holder->GetCharHeight() > 0, "R3 Closing 期间既有聚合体必须仍可工作");
 
         ResourceLifecycleSnapshotBuilder deferred_builder;
         const uint32 deferred_rows = AppendFontSourceLifecycleSnapshot(deferred_builder);
@@ -202,7 +228,7 @@ namespace
               "R3 快照必须包含仍在推迟表中的已失效载荷");
 
         // 归还借用 → 泵动收割。
-        holder = FontSourceLease();
+        borrow = FontSourceBorrow();
         Check(PumpFontSourceRetirement() == 0, "R4 收割不计作新退休");
         Check(PendingFontSourceDestroyCount() == 0, "R4 借用归还后载荷必须被收割");
         Check(!IsFontSourceHandleAlive(first), "R4 旧身份必须保持失效");
