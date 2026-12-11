@@ -308,6 +308,26 @@ namespace
         Check(released > 0, "V5 完成证明覆盖后必须归还挂起子范围");
         Check(pool->PendingRangeCount() == 0, "V5c 归还后不得残留挂起项");
 
+        // V7：闭环 —— 归还后同尺寸新几何必须能拿回**原区间**，证明挂起项真的
+        // 回到了 allocator，而不是只把计数清零。
+        {
+            GeometryData *third = CreateGeometryData(pool, format, kVertexCount);
+
+            if (!Check(third != nullptr && third->GetVDM() != nullptr,
+                       "V7 归还后第三个几何必须取得子范围"))
+            {
+                delete probe_cmd;
+                close_terminal();
+                return;
+            }
+
+            Check(third->GetVertexOffset() == first_offset,
+                  "V7 完成证明归还后，同尺寸几何必须复用被释放的原区间");
+            Check(pool->PendingRangeCount() == 0, "V7b 复用不得产生新的挂起项");
+
+            delete third;
+        }
+
         // V6：没有证据来源时不得假装有阈值（立刻归还，而不是挂成永久等待）。
         //   这是「未绑定时钟 / 零提交」两种真实起点的唯一正确口径：拿不出阈值就
         //   退回历史行为（立刻归还），绝不返回一个「看起来像证据」的序号。
