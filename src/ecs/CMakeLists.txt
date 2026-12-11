@@ -896,6 +896,9 @@ add_ecs_test(TestVDMPoolLifecycleGPU tests/TestVDMPoolLifecycleGPU.cpp)
 # rh11-geometry-pool-close：共享顶点池在设备丢失关闭路径上的寿命验收
 # （推迟状态必须被兑现，不得留到模块析构后才交给已亡的分配器）。
 add_ecs_test(TestGeometryPoolCloseGPU tests/TestGeometryPoolCloseGPU.cpp)
+# rh11-line-usegate：线条绘制用途闸门的真机行为验收
+# （L1 空命令单元 / L2 身份不可用 / L3 Read 登记 / L4 幂等 / L5 收口后拒绝）。
+add_ecs_test(TestLineUseGateGPU tests/TestLineUseGateGPU.cpp)
 
 # c01-real-upload：IO→上传→GPU 生产链的完成证据真机验收（Direct-to-Staging 真实 DMA /
 # 终态恰好一次 / 目标字节逐字节落位 / 提交失败与不可判定的一次性收敛与保守保活）。
@@ -1643,6 +1646,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestGeometryPoolCloseGPU
         PROPERTIES LABELS "ecs;render;gpu;geometry;close" TIMEOUT 240 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    # rh11-line-usegate：线条用途闸门真机用例（同样串行）
+    add_test(
+        NAME TestLineUseGateGPU
+        COMMAND TestLineUseGateGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestLineUseGateGPU
+        PROPERTIES LABELS "ecs;render;gpu;line;uses" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # c01-real-upload：Direct-to-Staging 完成证据真机用例（同样串行）
     add_test(
