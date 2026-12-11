@@ -502,11 +502,16 @@ namespace
 
             // L3-3b：有完成证据阈值时推迟归还，避免在飞绘制读到被新几何覆盖的区间；
             // 没有证据来源（UINT64_MAX）时维持立刻归还，行为与历史一致。
-            const bool defer = (retire_epoch != UINT64_MAX);
+            // 阈值在这里取样（销毁时刻 = 该范围不再可能被新命令引用的最早时刻）。
+            uint64_t epoch = retire_epoch;
+            if(epoch == UINT64_MAX)
+                epoch = vdm->GetRetireEpoch();
+
+            const bool defer = (epoch != UINT64_MAX);
 
             if(ib_node)
             {
-                const bool ok = defer ? vdm->RetireIB(ib_node,retire_epoch)
+                const bool ok = defer ? vdm->RetireIB(ib_node,epoch)
                                       : vdm->ReleaseIB(ib_node);
                 if(!ok)
                     GLogError(u8"[GeometryDataVDM] IB 子范围归还未被受理");
@@ -516,7 +521,7 @@ namespace
 
             if(vab_node)
             {
-                const bool ok = defer ? vdm->RetireVAB(vab_node,retire_epoch)
+                const bool ok = defer ? vdm->RetireVAB(vab_node,epoch)
                                       : vdm->ReleaseVAB(vab_node);
                 if(!ok)
                     GLogError(u8"[GeometryDataVDM] VAB 子范围归还未被受理");

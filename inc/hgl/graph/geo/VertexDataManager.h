@@ -15,6 +15,8 @@ namespace hgl
 
 namespace hgl::graph{
 
+class DeviceQueue;
+
 /**
  * 顶点数据管理器——所有模型共享的大 VBO/SSBO（超级大缓冲）
  *
@@ -77,6 +79,9 @@ protected:
 
     ValueArray<PendingRange> pending_ranges;
 
+    /// L3-3b：退休时钟（渲染目标队列，非拥有）。未绑定时子范围立刻归还。
+    DeviceQueue *retire_clock_queue = nullptr;
+
 protected:
 
     BlockAllocator       vbo_data_chain; ///<数据链
@@ -137,6 +142,24 @@ public:
 
     /// 归还所有 `retire_epoch <= proven_epoch` 的子范围；返回真正归还数量。
     uint32_t CollectRetiredRanges(uint64_t proven_epoch);
+
+    /**
+     * L3-3b：绑定退休时钟（渲染目标队列，与纹理/几何注册表同一 `DeviceQueue`）。
+     *
+     * 绑定后：
+     *   · 新几何的 VDM 子范围在销毁时按 `GetRetireEpoch()`（当前提交序号）推迟归还；
+     *   · `AcquireIB/AcquireVAB` 在下一次分配前先按已证明水位线回收，
+     *     因此「复用」永远晚于「覆盖该范围的提交被证明完成」。
+     * 未绑定时退回立刻归还（无证据来源，不假装安全），并由关闭静默点统一清理。
+     */
+    void SetRetireClockQueue(DeviceQueue *queue){retire_clock_queue=queue;}
+    DeviceQueue *GetRetireClockQueue()const{return retire_clock_queue;}
+
+    /// 当前提交序号（未绑定时钟 ⇒ `UINT64_MAX`，表示「没有可用阈值」）。
+    uint64_t GetRetireEpoch()const;
+
+    /// 已证明完成的提交水位线（未绑定时钟 ⇒ 0，调用方据此不收）。
+    uint64_t GetProvenCompletedEpoch()const;
 
     /// 当前挂起、尚未归还的子范围数量（诊断/测试）。
     uint32_t PendingRangeCount() const;

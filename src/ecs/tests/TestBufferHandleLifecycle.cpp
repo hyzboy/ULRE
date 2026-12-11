@@ -4119,10 +4119,10 @@ void TestVDMDeferredRetirementContract()
 
     // 几何数据：有阈值才推迟，没有阈值维持历史行为（不得悄悄改成永久挂起）。
     Check(SegmentContains(geo_data_cpp, "~GeometryDataVDM()", "VAB *CreateVAB",
-                          "retire_epoch != UINT64_MAX"),
+                          "(epoch != UINT64_MAX)"),
           "L3-3b 只有拿到证据阈值时才推迟归还");
-    Check(CountOccurrences(geo_data_cpp, "vdm->RetireIB(ib_node,retire_epoch)") == 1 &&
-          CountOccurrences(geo_data_cpp, "vdm->RetireVAB(vab_node,retire_epoch)") == 1,
+    Check(CountOccurrences(geo_data_cpp, "vdm->RetireIB(ib_node,epoch)") == 1 &&
+          CountOccurrences(geo_data_cpp, "vdm->RetireVAB(vab_node,epoch)") == 1,
           "L3-3b 推迟路径必须把阈值传给 VDM");
 
     Check(SegmentContains(vdm_cpp, "VertexDataManager::~VertexDataManager()",
@@ -4135,6 +4135,42 @@ void TestVDMDeferredRetirementContract()
                           "uint32_t GeometryManager::CollectRetiredRanges",
                           "CollectRetiredRanges(UINT64_MAX)"),
           "L3-3b GeometryManager 关闭必须在静默证明后收集所有挂起区间");
+
+    // ── L3-3b（接线）：生产侧必须真的提供证据来源 ──────────────────────
+    AnsiString runner_src;
+    if (!ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderRunner.cpp"), runner_src))
+    {
+        Check(false, "L3-3b WorldRenderRunner.cpp 必须可读");
+        return;
+    }
+
+    Check(CountOccurrences(vdm_hdr, "SetRetireClockQueue(") == 1 &&
+          CountOccurrences(vdm_hdr, "GetRetireEpoch()const") == 1,
+          "L3-3b VDM 必须能绑定退休时钟并按提交序号给出阈值");
+    Check(SegmentContains(vdm_cpp, "BlockAllocator::UserNode *VertexDataManager::AcquireIB",
+                          "bool VertexDataManager::ReleaseIB",
+                          "CollectRetiredRanges(retire_clock_queue->GetProvenCompletedSerial())"),
+          "L3-3b 复用前必须按已证明水位线回收（VAB）");
+    Check(SegmentContains(vdm_cpp, "BlockAllocator::UserNode *VertexDataManager::AcquireVAB",
+                              "bool VertexDataManager::ReleaseVAB",
+                          "CollectRetiredRanges(retire_clock_queue->GetProvenCompletedSerial())"),
+          "L3-3b 复用前必须按已证明水位线回收（IB）");
+
+    Check(SegmentContains(geo_data_cpp, "~GeometryDataVDM()", "VAB *CreateVAB",
+                          "epoch = vdm->GetRetireEpoch()"),
+          "L3-3b 阈值必须在销毁时刻取样（不早于最后一次可能引用）");
+    Check(SegmentContains(geo_mgr_cpp, "void GeometryManager::SetRetireClockQueue",
+                          "void GeometryManager::Release()",
+                          "vdm->SetRetireClockQueue(queue)"),
+          "L3-3b 时钟绑定必须对现有池生效");
+    Check(SegmentContains(geo_mgr_cpp, "void GeometryManager::PumpRetiredRanges",
+                          "}//namespace hgl::graph",
+                          "retire_clock_queue_->GetProvenCompletedSerial()"),
+          "L3-3b 帧边界泵必须用已证明水位线");
+    Check(SegmentContains(runner_src, "if (auto *geometry_manager = graphics->GetGeometryManager())",
+                          "geometry_registry->SetRetireClockQueue(queue);",
+                          "geometry_manager->SetRetireClockQueue(queue);"),
+          "L3-3b 生产路径必须把渲染目标队列绑定为 VDM 退休时钟");
 }
 
 // L3-4a：Text 绘制必须为每张自有表提供用途证据。

@@ -2,6 +2,7 @@
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VertexBufferAllocator.h>
+#include<hgl/vk/VKQueue.h>
 
 DEFINE_LOGGER_MODULE(VertexDataManager)
 
@@ -209,6 +210,11 @@ namespace hgl::graph
             return(nullptr);
         }
 
+        // L3-3b：复用前先按已证明水位线回收挂起区间——「再次分配」是唯一会让旧数据
+        // 被覆盖的时刻，因此在这里把关等价于「未证明完成就不复用」。
+        if(retire_clock_queue && !pending_ranges.IsEmpty())
+            CollectRetiredRanges(retire_clock_queue->GetProvenCompletedSerial());
+
         BlockAllocator::UserNode *un=ibo_data_chain.Acquire(hgl_align<int>(count,4));
 
         if(!un)
@@ -264,6 +270,10 @@ namespace hgl::graph
             LogWarning(OS_TEXT("AcquireVAB: invalid count=") + OSString::numberOf(count));
             return(nullptr);
         }
+
+        // L3-3b：与 AcquireIB 同一口径——未证明完成的区间不得复用。
+        if(retire_clock_queue && !pending_ranges.IsEmpty())
+            CollectRetiredRanges(retire_clock_queue->GetProvenCompletedSerial());
 
         BlockAllocator::UserNode *un=vbo_data_chain.Acquire(hgl_align<int>(count,4));
 
@@ -389,5 +399,22 @@ namespace hgl::graph
     uint32_t VertexDataManager::PendingRangeCount() const
     {
         return static_cast<uint32_t>(pending_ranges.GetCount());
+    }
+
+    uint64_t VertexDataManager::GetRetireEpoch() const
+    {
+        // 未绑定时钟 ⇒ 没有可用阈值：调用方必须退回立刻归还（不假装有证据）。
+        if(!retire_clock_queue)
+            return UINT64_MAX;
+
+        // 提交序号 0 表示该队列从未成功提交：此时也没有可证明的覆盖关系。
+        const uint64_t serial=retire_clock_queue->GetSubmitCount();
+
+        return serial?serial:UINT64_MAX;
+    }
+
+    uint64_t VertexDataManager::GetProvenCompletedEpoch() const
+    {
+        return retire_clock_queue?retire_clock_queue->GetProvenCompletedSerial():0ull;
     }
 }//namespace hgl::graph

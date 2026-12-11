@@ -1,8 +1,9 @@
-﻿#include<hgl/graph/module/GeometryManager.h>
+#include<hgl/graph/module/GeometryManager.h>
 #include<hgl/graph/core/GraphicsContext.h>
 #include<hgl/graph/module/BufferManager.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VKQueue.h>
 
 namespace hgl::graph{
 
@@ -29,6 +30,19 @@ VertexDataManager *GeometryManager::CreateVertexDataManager(const GeometryVertex
     return vertex_data_managers.Create(buffers,format);
 }
 
+void GeometryManager::SetRetireClockQueue(DeviceQueue *queue)
+{
+    retire_clock_queue_=queue;
+
+    for(int i=0;i<vertex_data_managers.GetCount();++i)
+    {
+        VertexDataManager *vdm=vertex_data_managers[i];
+
+        if(vdm)
+            vdm->SetRetireClockQueue(queue);
+    }
+}
+
 void GeometryManager::Release()
 {
     if(!vertex_data_managers.IsEmpty())
@@ -47,9 +61,11 @@ void GeometryManager::Release()
             return;
         }
 
-        // L3-3b：走到这里静默已证明 ⇒ 所有待退休子范围都可以交回 allocator，
-        // 不留「池还活着、节点却永远挂着」的隐性泄漏。
-        CollectRetiredRanges(UINT64_MAX);
+        // L3-3b：静默已证明 ⇒ 待回收子范围可以全部交回；否则只按已证明水位线回收。
+        if (device && device->IsQuiesceProven())
+            CollectRetiredRanges(UINT64_MAX);
+        else
+            PumpRetiredRanges();
     }
 
     // 顺序不可交换：几何先走（`GeometryDataVDM` 析构会访问 raw `vdm` 指针归还子范围），
@@ -76,6 +92,16 @@ uint32_t GeometryManager::CollectRetiredRanges(const uint64_t proven_epoch)
     }
 
     return released;
+}
+
+void GeometryManager::PumpRetiredRanges()
+{
+    // L3-3b：用已证明水位线收一次挂起子范围；未绑定时钟时什么都不做
+    //（没有证据就不能声称任何区间可以复用）。
+    if(!retire_clock_queue_ || vertex_data_managers.IsEmpty())
+        return;
+
+    CollectRetiredRanges(retire_clock_queue_->GetProvenCompletedSerial());
 }
 
 }//namespace hgl::graph

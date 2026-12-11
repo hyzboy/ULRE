@@ -33,6 +33,7 @@
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/module/GraphModuleManager.h>
 #include <hgl/graph/module/TextureManager.h>
+#include <hgl/graph/module/GeometryManager.h>
 #include <hgl/graph/module/SwapchainModule.h>
 #include <hgl/graph/CameraInfo.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -2159,6 +2160,14 @@ namespace hgl::ecs
         // 放在注册表早退之前 —— 纹理回收不依赖 geometry / row 注册表是否存在。
         if (auto *texture_manager = graphics->GetTextureManager())
             texture_manager->SetRetireClockQueue(queue);
+
+        // L3-3b：共享顶点池的子范围复用也以同一个队列水位线为证据 ——
+        // 几何销毁时挂起的子范围，只有覆盖它的提交被证明完成后才会交回 allocator。
+        if (auto *geometry_manager = graphics->GetGeometryManager())
+        {
+            geometry_manager->SetRetireClockQueue(queue);
+            geometry_manager->PumpRetiredRanges();
+        }
 
         // 凭据退休派发 + 资产侧泵（rh7-production-retire-wiring）。
         // 凭据只取**真实提交成功瞬间保存**的 token：上一帧的 token 覆盖不了「本帧
