@@ -85,7 +85,24 @@ function Show-Diagnostics([string]$Path, [string]$Layer, [string]$Detail) {
 }
 
 # ── 1. FAST：设备无关契约 ─────────────────────────────────────────────────────
-$fastTargets = @("TestUseEvidenceCore", "TestResourceHolderRights", "TestThreadTeardown")
+$fastTargets = @(
+    "TestUseEvidenceCore",
+    "TestResourceHolderRights",
+    "TestThreadTeardown",
+    "TestTextTeardown",
+    "TestRetirementCredentialClock",
+    "TestProductionTokenContract",
+    "TestProductionRetireWiring",
+    "TestRetirementReservation",
+    "TestRetirementQueueSource",
+    "TestBufferHandleLifecycle",
+    "TestBufferLifecycleRepair",
+    "TestBufferC03Evidence",
+    "TestBufferLifecycleAdmission",
+    "TestBufferCloseGate",
+    "TestLifecycleOrderInvariants",
+    "TestDeferredRetirementQueue"
+)
 
 foreach ($t in $fastTargets) {
     if ((Invoke-TargetBuild $t) -ne 0) {

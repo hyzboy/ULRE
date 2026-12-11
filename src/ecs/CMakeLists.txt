@@ -1528,7 +1528,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestRetirementCredentialClock
-        PROPERTIES LABELS "ecs;lifecycle;contract" TIMEOUT 120)
+        PROPERTIES LABELS "ecs;lifecycle;contract;fast" TIMEOUT 120)
 
     add_test(
         NAME TestSubmissionEvidenceChain
@@ -1544,7 +1544,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestProductionTokenContract
-        PROPERTIES LABELS "ecs;resource_handle;contract" TIMEOUT 120)
+        PROPERTIES LABELS "ecs;resource_handle;contract;fast" TIMEOUT 120)
 
     add_test(
         NAME TestProductionRetireWiring
@@ -1552,7 +1552,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestProductionRetireWiring
-        PROPERTIES LABELS "ecs;resource_handle;contract" TIMEOUT 120)
+        PROPERTIES LABELS "ecs;resource_handle;contract;fast" TIMEOUT 120)
 
     add_test(
         NAME TestGeometryGateCredential
@@ -2270,7 +2270,7 @@ if(BUILD_TESTING)
         COMMAND TestRetirementReservation)
     set_tests_properties(
         TestRetirementReservation
-        PROPERTIES LABELS "ecs;resource_handle;retirement" TIMEOUT 120)
+        PROPERTIES LABELS "ecs;resource_handle;retirement;fast" TIMEOUT 120)
 
     # 退役队列来源归属（R2-6）
     add_test(
@@ -2278,7 +2278,7 @@ if(BUILD_TESTING)
         COMMAND TestRetirementQueueSource)
     set_tests_properties(
         TestRetirementQueueSource
-        PROPERTIES LABELS "ecs;resource_handle;retirement" TIMEOUT 120)
+        PROPERTIES LABELS "ecs;resource_handle;retirement;fast" TIMEOUT 120)
 
     # 纹理资产句柄化（P2-1）
     # T1 起含源码顺序契约，需要仓库根作为工作目录（与 TestGeometryAssetOwnership 一致）。
@@ -2312,7 +2312,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestBufferLifecycleRepair
-        PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 120)
+        PROPERTIES LABELS "ecs;resource_handle;buffer;fast" TIMEOUT 120)
 
     # Buffer 本体用途证据门（C03，纯 CPU）
     add_test(
@@ -2321,7 +2321,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestBufferC03Evidence
-        PROPERTIES LABELS "ecs;resource_handle;buffer;c03" TIMEOUT 120)
+        PROPERTIES LABELS "ecs;resource_handle;buffer;c03;fast" TIMEOUT 120)
 
     # 退休受理准入/返回契约/域身份（纯 CPU）
     add_test(
@@ -2330,7 +2330,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestBufferLifecycleAdmission
-        PROPERTIES LABELS "ecs;resource_handle;buffer;admission" TIMEOUT 120)
+        PROPERTIES LABELS "ecs;resource_handle;buffer;admission;fast" TIMEOUT 120)
 
     # 用途证据核心（设备无关快速回路）
     add_test(
@@ -2357,10 +2357,10 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestBufferCloseGate
-        PROPERTIES LABELS "ecs;resource_handle;buffer;close" TIMEOUT 120)
+        PROPERTIES LABELS "ecs;resource_handle;buffer;close;fast" TIMEOUT 120)
     set_tests_properties(
         TestBufferHandleLifecycle
-        PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 60)
+        PROPERTIES LABELS "ecs;resource_handle;buffer;fast" TIMEOUT 60)
 
     # 生命周期顺序不变量（源码级门禁，无设备）
     add_test(
@@ -2369,7 +2369,7 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestLifecycleOrderInvariants
-        PROPERTIES LABELS "ecs;lifecycle;order" TIMEOUT 60)
+        PROPERTIES LABELS "ecs;lifecycle;order;fast" TIMEOUT 60)
 
     # 遥测发布者/来源生命周期（纯 CPU）
     add_test(
@@ -2499,7 +2499,7 @@ if(BUILD_TESTING)
         COMMAND TestDeferredRetirementQueue)
     set_tests_properties(
         TestDeferredRetirementQueue
-        PROPERTIES LABELS "ecs;resource_handle;retirement" TIMEOUT 60)
+        PROPERTIES LABELS "ecs;resource_handle;retirement;fast" TIMEOUT 60)
 
     # rh4-target-consumers：目标消费者的身份/借用形式（读源码做契约校验）
     add_test(
