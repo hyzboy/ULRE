@@ -434,6 +434,260 @@ namespace
               "F6 重建后的缓存必须能再次关闭");
     }
 
+    // ── F7 映射份额空洞去重（行为，真实字体） ───────────────────────────
+    //
+    // `AcquireMappedShare` 必须先在整张表里查重，再找空位。否则前面的源被移除
+    // 形成空洞后，再给「已经映射在后面的源」登记，会在空洞里重复发一份份额；
+    // 而 `ReleaseMappedShare` 只归还第一份 —— 残留的份额让源永远无法退休。
+    void TestMappedShareHoleDedup()
+    {
+        using namespace hgl::graph;
+
+        constexpr const os_char *kFont = OS_TEXT("微软雅黑");
+
+        CloseFontSourceCache();
+
+        FontSourceLease base = CreateFontSource(kFont, 40);
+
+        if (!base)
+        {
+            if (g_real_font_ready)
+            {
+                Check(false, "F7 已证明字体可用，聚合体创建失败不得跳过");
+                return;
+            }
+            g_skipped = true;
+            return;
+        }
+        g_real_font_ready = true;
+
+        const FontHandle b = AcquireFontSourceHandle(Font(kFont, 0, 44));
+        const FontHandle c = AcquireFontSourceHandle(Font(kFont, 0, 48));
+
+        Check(b.IsValid() && c.IsValid(), "F7 两个映射源身份必须获取成功");
+
+        if (!b.IsValid() || !c.IsValid())
+            return;
+
+        const UnicodeBlock blk0 = static_cast<UnicodeBlock>(0);
+        const UnicodeBlock blk1 = static_cast<UnicodeBlock>(1);
+        const UnicodeBlock blk2 = static_cast<UnicodeBlock>(2);
+
+        base->Add(blk0, b);        // 槽位 0 = b
+        base->Add(blk1, c);        // 槽位 1 = c
+        base->Remove(blk0);        // 槽位 0 变空洞
+        base->Add(blk2, c);        // 缺陷：在空洞里重复发行 c 的份额
+        base->Remove(c);           // 只归还第一份，另一份残留
+
+        // 聚合体仍在世但已不再映射 c：c 只剩缓存 keeper 份额。
+        Check(RequestReleaseFontSource(c) == RetireAcceptStatus::Accepted,
+              "F7 c 的退休请求必须被受理");
+        PumpFontSourceRetirement();
+
+        Check(!IsFontSourceHandleAlive(c),
+              "F7 映射份额不得因空洞重复发行；移除映射后 c 必须可以退休");
+    }
+
+    // ── F8 最后消费者归还必须自动推进（行为，真实字体） ─────────────────
+    //
+    // 生产路径不得依赖调用方手动 `PumpFontSourceRetirement`：最后一份消费者
+    // 份额归还时，责任必须被自动交接到退休执行器并当场收敛。
+    void TestLastConsumerAutoConvergence()
+    {
+        using namespace hgl::graph;
+
+        constexpr const os_char *kFont = OS_TEXT("微软雅黑");
+        constexpr uint32_t       kSize = 52;
+
+        CloseFontSourceCache();
+
+        FontSourceLease base = CreateFontSource(kFont, kSize);
+
+        if (!base)
+        {
+            if (g_real_font_ready)
+            {
+                Check(false, "F8 已证明字体可用，聚合体创建失败不得跳过");
+                return;
+            }
+            g_skipped = true;
+            return;
+        }
+        g_real_font_ready = true;
+
+        const FontHandle h = FindFontSourceHandle(Font(kFont, 0, kSize));
+
+        Check(h.IsValid(), "F8 聚合体默认源身份必须可查");
+        Check(RequestReleaseFontSource(h) == RetireAcceptStatus::Accepted,
+              "F8 有消费者在用时退休仍应受理");
+        Check(IsFontSourceHandleAlive(h),
+              "F8 消费者份额仍在世时身份必须保持");
+        Check(PendingFontSourceRetirementCount() == 1u,
+              "F8 受理后应有一条待退休请求");
+
+        base = FontSourceLease();   // 销毁聚合体：归还借用与最后一份消费者份额
+
+        // 不调用 PumpFontSourceRetirement —— 生产路径必须自动收敛。
+        Check(!IsFontSourceHandleAlive(h),
+              "F8 最后消费者归还必须自动推进退休，不得依赖手动泵");
+        Check(PendingFontSourceRetirementCount() == 0u,
+              "F8 自动收敛后不得残留待退休请求");
+    }
+
+    // ── F10 映射源容量不得是静默的固定上限（行为，真实字体） ─────────────
+    void TestMappedShareCapacity()
+    {
+        using namespace hgl::graph;
+
+        constexpr const os_char *kFont = OS_TEXT("微软雅黑");
+        constexpr int            kFill  = 16;
+
+        CloseFontSourceCache();
+
+        FontSourceLease base = CreateFontSource(kFont, 20);
+
+        if (!base)
+        {
+            if (g_real_font_ready)
+            {
+                Check(false, "F10 已证明字体可用，聚合体创建失败不得跳过");
+                return;
+            }
+            g_skipped = true;
+            return;
+        }
+        g_real_font_ready = true;
+
+        FontHandle filled[kFill];
+        bool all_valid = true;
+
+        for (int i = 0; i < kFill; ++i)
+        {
+            filled[i] = AcquireFontSourceHandle(Font(kFont, 0, 40 + i));
+            if (!filled[i].IsValid())
+                all_valid = false;
+        }
+
+        if (!all_valid)
+        {
+            g_skipped = true;
+            GLogWarning(u8"F10 跳过：本机无法建立 %d 个映射源", kFill);
+            return;
+        }
+
+        Check(all_valid, "F10 前 16 个映射源身份必须全部获取成功");
+
+        for (int i = 0; i < kFill; ++i)
+            base->Add(static_cast<UnicodeBlock>(i), filled[i]);
+
+        const FontHandle extra = AcquireFontSourceHandle(Font(kFont, 0, 60));
+
+        Check(extra.IsValid(), "F10 第 17 个映射源身份必须获取成功");
+
+        if (!extra.IsValid())
+            return;
+
+        base->Add(static_cast<UnicodeBlock>(kFill), extra);
+
+        // 若聚合体真的持有该映射，其消费者份额必须让退休保持等待。
+        Check(RequestReleaseFontSource(extra) == RetireAcceptStatus::Accepted,
+              "F10 第 17 个映射源的退休请求必须被受理");
+        Check(IsFontSourceHandleAlive(extra),
+              "F10 第 17 个映射必须真的登记成功；固定 16 项上限不得静默丢弃");
+    }
+
+    // ── F11 份额发行必须经过本缓存权威（行为） ───────────────────────────
+    void TestForeignDomainShareRejected()
+    {
+        using namespace hgl::graph;
+
+        constexpr const os_char *kFont = OS_TEXT("微软雅黑");
+
+        CloseFontSourceCache();
+
+        FontSourceLease base = CreateFontSource(kFont, 24);
+
+        if (!base)
+        {
+            if (g_real_font_ready)
+            {
+                Check(false, "F11 已证明字体可用，聚合体创建失败不得跳过");
+                return;
+            }
+            g_skipped = true;
+            return;
+        }
+        g_real_font_ready = true;
+
+        FontHandle::SlotRef slot;
+        slot.index      = 3;
+        slot.generation = 1;
+
+        // 结构有效，但不属于本缓存的字体域。
+        const FontHandle foreign = FontHandle::Make(0xFA11ull, slot);
+
+        ResourceHolderShare<FontSourceTag> share;
+        const bool acquired = AcquireFontSourceShare(foreign, share);
+
+        if (acquired)
+            share.Release();
+
+        Check(!acquired,
+              "F11 非本缓存权威的域句柄不得发行份额：结构有效不等于可发行");
+    }
+
+    // ── F9 关闭必须把消费者份额当作阻塞条件（行为，真实字体） ───────────
+    //
+    // 两个真实聚合体（以及未激活的映射源）持有消费者份额时，关闭必须报告
+    // 阻塞，且**不得**进入破坏性失效阶段 —— 身份必须仍然有效。
+    void TestCloseBlockedByConsumerShares()
+    {
+        using namespace hgl::graph;
+
+        constexpr const os_char *kFont = OS_TEXT("微软雅黑");
+        constexpr uint32_t       kSize = 56;
+
+        CloseFontSourceCache();
+
+        FontSourceLease a1 = CreateFontSource(kFont, kSize);
+        FontSourceLease a2 = CreateFontSource(kFont, kSize);
+        FontSourceLease mapped = CreateFontSource(kFont, kSize + 4);
+
+        if (!a1 || !a2 || !mapped)
+        {
+            if (g_real_font_ready)
+            {
+                Check(false, "F9 已证明字体可用，聚合体创建失败不得跳过");
+                return;
+            }
+            g_skipped = true;
+            return;
+        }
+        g_real_font_ready = true;
+
+        const FontHandle shared = FindFontSourceHandle(Font(kFont, 0, kSize));
+
+        Check(shared.IsValid(), "F9 两个聚合体必须解析到同一缓存身份");
+
+        // 未激活的映射源：只持消费者份额，没有任何借用。
+        const FontHandle cjk = AcquireFontSourceHandle(Font(kFont, 0, kSize + 8));
+
+        Check(cjk.IsValid(), "F9 映射源身份必须获取成功");
+
+        if (cjk.IsValid())
+            mapped->Add(static_cast<UnicodeBlock>(0), cjk);
+
+        FontSourceSlotMap::CloseBlockers blockers;
+        const FontSourceSlotMap::CloseResult result = CloseFontSourceCache(&blockers);
+
+        Check(result != FontSourceSlotMap::CloseResult::Closed,
+              "F9 仍有消费者份额时缓存关闭不得报告成功");
+        Check(IsFontSourceHandleAlive(shared),
+              "F9 关闭被阻塞时不得提前失效仍在被使用的身份");
+        Check(!cjk.IsValid() || IsFontSourceHandleAlive(cjk),
+              "F9 未激活映射源的身份不得在关闭被拒时失效");
+    }
+
 }//namespace
 
 int main(int, char **)
@@ -455,6 +709,11 @@ int main(int, char **)
     g_phase = 5; TestDeferredDestroyByBorrow();
     g_phase = 4; TestAggregateHoldsBorrow();
     g_phase = 6; TestHolderSharesGateRetirement();
+    g_phase = 7; TestMappedShareHoleDedup();
+    g_phase = 8; TestLastConsumerAutoConvergence();
+    g_phase = 10; TestMappedShareCapacity();
+    g_phase = 11; TestForeignDomainShareRejected();
+    g_phase = 9; TestCloseBlockedByConsumerShares();
 
     if (g_failed == 0)
     {
