@@ -177,6 +177,16 @@ namespace hgl::graph
 
         if (!device || !tex)
             return false;
+
+        // L3-1b：纹理必须有可登记的用途身份；拿不到身份 ⇒ 拒绝读回，
+        // 否则源纹理可能在读回在飞期间被退休/销毁。
+        const ResourceIdentity src_identity = MakeResourceIdentity(tex->GetHandle());
+        if (!IsUsableResourceIdentity(src_identity))
+        {
+            GLogError(u8"[TextureReadback] texture has no usable identity: readback refused");
+            return false;
+        }
+
         ReadbackRetirementReservation reservation;
         if(!reservation.TryAcquire(device->GetReadbackRetirementBook()))
         {
@@ -236,6 +246,12 @@ namespace hgl::graph
         }
 
         bool ok = cmd->Begin();
+
+        if (ok)
+        {
+            // L3-1b：登记源纹理 Read 用途；失败即不发后续命令。
+            ok = RecordReadbackSourceReadUse(cmd, src_identity, true, "TextureReadback");
+        }
 
         if (ok)
         {
@@ -421,6 +437,8 @@ namespace hgl::graph
             Texture *tex=items[i].texture;
             if(!tex||tex->GetImage()==VK_NULL_HANDLE)
                 return reject("attachment_unavailable");
+            if(!IsUsableResourceIdentity(MakeResourceIdentity(tex->GetHandle())))
+                return reject("source_identity_unavailable");
             if(!(tex->GetUsage()&VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
                 return reject("transfer_src_unavailable");
             if(!DescribeReadback(tex,items[i].info,aspects[i],copy_aspects[i]))
@@ -456,6 +474,14 @@ namespace hgl::graph
             for(uint32_t i=0;i<count&&ok;++i)
             {
                 Texture *tex=items[i].texture;
+
+                if(!RecordReadbackSourceReadUse(cmd, MakeResourceIdentity(tex->GetHandle()),
+                                                true, "TextureReadback:Batch"))
+                {
+                    ok=false;
+                    break;
+                }
+
                 const VkImage image=tex->GetImage();
                 const VkImageLayout cur_layout=tex->GetImageLayout();
                 const BarrierStage stage=MakeBarrierStage(cur_layout,items[i].info.is_depth);

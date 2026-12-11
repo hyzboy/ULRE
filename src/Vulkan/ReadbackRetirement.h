@@ -27,10 +27,53 @@
 #include <hgl/vk/VKSubmissionToken.h>
 #include <hgl/vk/VKSubmissionTracker.h>
 #include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/ResourceIdentity.h>
+#include <hgl/vk/ResourceUseIndex.h>
 #include <hgl/vk/buffer/DeviceBuffer.h>
 
 namespace hgl::graph
 {
+    /**
+     * 读回命令登记源资源 Read 用途（L3-1b）。
+     *
+     * - 托管来源（DeviceBuffer/Texture）必须给出可用身份：拿不到身份 ⇒ fail closed，
+     *   不发出任何依赖未登记用途的 GPU 工作。
+     * - 裸 VkBuffer/裸句柄没有身份：调用方按头文件契约自行保证源存活到完成证明，
+     *   这里只如实跳过登记，不伪装成已保活。
+     * - 用途随命令的 UseSet 存活；命令移交给退休账本时用途一并保留到收割，
+     *   因此「超时/未知」残局期间源身份仍有 Read 用途证据。
+     */
+    inline bool RecordReadbackSourceReadUse(TextureCmdBuffer *cmd,
+                                            const ResourceIdentity &identity,
+                                            bool identity_required,
+                                            const char *tag)
+    {
+        if(!cmd)
+            return false;
+
+        if(!IsUsableResourceIdentity(identity))
+        {
+            if(identity_required)
+            {
+                GLogError("[%s] source identity unavailable: readback refused (fail closed)",
+                          tag ? tag : "Readback");
+                return false;
+            }
+            return true;
+        }
+
+        ResourceLease lease;
+        const FrameDiag diag = cmd->RecordResourceUse(identity, ResourceUsage::Read, lease);
+        if(!diag.Ok() && diag.status != FrameSubmitStatus::Already)
+        {
+            GLogError("[%s] source read use rejected (%s): readback not issued",
+                      tag ? tag : "Readback", diag.reason ? diag.reason : "unknown");
+            return false;
+        }
+
+        return true;
+    }
+
     /// 一条待回收的读回资源（无 fence 字段：完成证据在 queue 的 tracker 里）。
     struct RetiredReadback
     {

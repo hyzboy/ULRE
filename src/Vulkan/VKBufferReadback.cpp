@@ -13,10 +13,23 @@ namespace hgl::graph
     /// 同步读回的有界等待预算：总预算耗尽仍未证明完成 ⇒ 残局移交共享退休队列。
     constexpr uint64_t kBufferReadbackTimeoutMs = 30000;
 
-    bool ReadbackBuffer(VulkanDevice *device, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size, void *out_data)
+    /**
+     * 读回命令登记源资源 Read 用途见 `ReadbackRetirement.h`
+     * （`RecordReadbackSourceReadUse`）：授权来源与裸句柄的差别都在那里说明。
+     */
+
+    static bool ReadbackBufferImpl(VulkanDevice *device, const ResourceIdentity &src_identity,
+                                   bool identity_required, VkBuffer buffer,
+                                   VkDeviceSize offset, VkDeviceSize size, void *out_data)
     {
         if (!device || buffer == VK_NULL_HANDLE || size == 0 || !out_data)
             return false;
+
+        if (identity_required && !IsUsableResourceIdentity(src_identity))
+        {
+            GLogError(u8"[BufferReadback] managed source has no usable identity: refused");
+            return false;
+        }
 
         ReadbackRetirementReservation reservation;
         if(!reservation.TryAcquire(device->GetReadbackRetirementBook()))
@@ -54,6 +67,12 @@ namespace hgl::graph
         }
 
         bool ok = cmd->Begin();
+
+        if (ok)
+        {
+            // L3-1b：先登记源 Read 用途，登记不成立就不发命令。
+            ok = RecordReadbackSourceReadUse(cmd, src_identity, identity_required, "BufferReadback");
+        }
 
         if (ok)
         {
@@ -151,6 +170,13 @@ namespace hgl::graph
         return ok;
     }
 
+    bool ReadbackBuffer(VulkanDevice *device, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size, void *out_data)
+    {
+        // 裸句柄没有可登记的身份：按头文件契约由调用方保证源存活，见 RecordSourceReadUse。
+        return ReadbackBufferImpl(device, ResourceIdentity(), false,
+                                  buffer, offset, size, out_data);
+    }
+
     bool ReadbackBuffer(DeviceBuffer *buffer, VkDeviceSize offset, VkDeviceSize size, void *out_data)
     {
         if (!buffer || size == 0 || !out_data)
@@ -172,7 +198,9 @@ namespace hgl::graph
         if (!device)
             return false;
 
-        return ReadbackBuffer(device, buffer->GetBuffer(), offset, size, out_data);
+        // 托管来源必须登记 Read 用途：拿不到身份就拒绝，绝不让源在在飞期间被退休。
+        return ReadbackBufferImpl(device, buffer->GetResourceIdentity(), true,
+                                  buffer->GetBuffer(), offset, size, out_data);
     }
 
     bool ReadbackBuffer(DeviceBuffer *buffer, void *out_data)

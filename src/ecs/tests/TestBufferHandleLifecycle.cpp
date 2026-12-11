@@ -3431,9 +3431,16 @@ namespace
               "CG-4 FramePassScheduler 走 sync-trace，不是用途登记 choke");
         Check(CountOccurrences(wr, "RecordResourceUse(") == 0,
               "CG-4 WorldRenderRunner 只经 ShadowPassUse 登记，不得自行登记");
+
+        // L3-1b：读回自身不再是「无用途登记」的旁路 —— 源资源必须登记 Read 用途。
+        // 登记逻辑收敛在 ReadbackRetirement.h 的单一 helper，两个读回实现都只经它登记，
+        // 避免各自复制一份语义不同的登记代码。
+        Check(CountOccurrences(rb_tex, "RecordReadbackSourceReadUse(") >= 1 &&
+              CountOccurrences(rb_buf, "RecordReadbackSourceReadUse(") >= 1,
+              "L3-1b 读回路径必须登记源资源 Read 用途");
         Check(CountOccurrences(rb_tex, "RecordResourceUse(") == 0 &&
               CountOccurrences(rb_buf, "RecordResourceUse(") == 0,
-              "CG-4 读回是托管提交+退休挂账，不是用途登记 choke");
+              "L3-1b 读回登记只能经统一 helper，不得各自直写用途集合");
 
         // CG-5：每条路径的真机用例必须仍注册在 CTest（标签过滤不可用，只能按名锚定）。
         const char *gpu_cases[] = {
