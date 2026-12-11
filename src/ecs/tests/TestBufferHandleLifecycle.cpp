@@ -4086,6 +4086,11 @@ void TestVDMDeferredRetirementContract()
           CountOccurrences(geo_data_cpp, "vdm->RetireVAB(vab_node,retire_epoch)") == 1,
           "L3-3b 推迟路径必须把阈值传给 VDM");
 
+    Check(SegmentContains(vdm_cpp, "VertexDataManager::~VertexDataManager()",
+                          "if (allocator)",
+                          "CollectRetiredRanges(UINT64_MAX)"),
+          "L3-3b 池销毁必须先把挂起子范围收干净（账目完整，不带出析构）");
+
     // 关闭：静默已证明后把挂起区间收干净，不留隐性泄漏。
     Check(SegmentContains(geo_mgr_cpp, "void GeometryManager::Release()",
                           "uint32_t GeometryManager::CollectRetiredRanges",

@@ -47,6 +47,15 @@ namespace hgl::graph
     {
         LogVerbose(OS_TEXT("VertexDataManager destroying: vab_cur_size=") + OSString::numberOf(vab_cur_size) + OS_TEXT(", ibo_cur_size=") + OSString::numberOf(ibo_cur_size));
 
+        // L3-3b：池即将销毁，挂起的子范围已不存在「被新几何复用」的风险；
+        // 在这里一次性交回，保持 allocator 账目完整（不把挂起项带进析构后）。
+        if(!pending_ranges.IsEmpty())
+        {
+            const uint32_t collected=CollectRetiredRanges(UINT64_MAX);
+
+            LogVerbose(OS_TEXT("VertexDataManager: collected pending ranges=") + OSString::numberOf(static_cast<int64>(collected)));
+        }
+
         if (allocator)
         {
             for (uint i=0;i<vi_count;i++)
