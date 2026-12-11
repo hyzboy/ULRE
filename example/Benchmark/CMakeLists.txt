@@ -11,7 +11,19 @@ CreateProject(ChessboardStress 01_ChessboardStress.cpp)
 # T8.3：把压测包成 CTest。默认关——它需要**真实 Vulkan 设备 + 能开窗口的会话**，
 # 无头 CI 上必然失败；按 example/Cull 的既有约定用选项隔离。
 option(ULRE_ENABLE_GPU_MODEL_STRESS_TEST "注册 GPU 模型实机压测（729 棋盘 + 350 骰子，需真实 GPU）" OFF)
-if(BUILD_TESTING AND ULRE_ENABLE_GPU_MODEL_STRESS_TEST)
+
+# 该压测的验收判据（ChessboardStressValidate.cmake）必须读到 P3/P4 剖析报表，
+# 而报表由 `FrameProfiler` 在 `ULRE_ENABLE_PROFILING=1` 下才产生：
+# 关闭时 `SampleCount()` 恒为 0，示例的报表块整块跳过 ⇒ 脚本必然失败在
+# 「稳态运行未打印 P3 快路径报表」，与渲染正确性无关。
+# 因此把两个选项绑定，避免在关闭 profiling 的配置下注册一个不可能通过的测试。
+if(BUILD_TESTING AND ULRE_ENABLE_GPU_MODEL_STRESS_TEST AND NOT ULRE_ENABLE_PROFILING)
+    message(WARNING
+        "GPUModelChessboardStress 需要 ULRE_ENABLE_PROFILING=ON（P3/P4 报表来源），"
+        "当前为 OFF ⇒ 不注册该测试。若确需压测验收，请以 -DULRE_ENABLE_PROFILING=ON 重新配置。")
+endif()
+
+if(BUILD_TESTING AND ULRE_ENABLE_GPU_MODEL_STRESS_TEST AND ULRE_ENABLE_PROFILING)
     add_test(NAME GPUModelChessboardStress
         COMMAND ${CMAKE_COMMAND}
             "-DEXAMPLE=$<TARGET_FILE:ChessboardStress>"
