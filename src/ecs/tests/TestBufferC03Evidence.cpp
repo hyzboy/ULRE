@@ -2849,20 +2849,24 @@ namespace
         delete device;
     }
 
-    // ── C32：未覆盖身份的静默退休策略必须被钉住（当前放开，风险显式）────────
+    // ── C32：未覆盖身份的静默退休策略必须被钉住（当前放开，且有实测依据）────
     //
-    // 这条用例的作用不是「证明实现正确」，而是把当前**策略决定**变成可回归的
-    // 事实，避免它继续停留在「注释里说了算」的状态。
+    // 这条用例的作用不是「证明实现正确」，而是把**策略决定**变成可回归的事实，
+    // 避免它继续停留在「注释里说了算」的状态。
     //
-    // 现状（BufferManager::ExecuteRetireThunk 的静默分支）：静默已证明时接受
-    // Complete / Empty / **Unindexed** 三种裁决，理由是不误伤「尚未声明覆盖」的
-    // 接线路径。风险同理明确：`Unindexed` 的含义是「没有任何集合持有它，且覆盖
-    // 未声明」——这恰好也可能是「漏接线」，此时静默不能替代 discard。
+    // 现行策略（BufferManager::ExecuteRetireThunk 的静默分支）：静默已证明时接受
+    // Complete / Empty / **Unindexed** 三种裁决。
+    //
+    // 为什么不能简单收紧为「拒绝 Unindexed」——本轮做过实测（临时改判断后跑全套）：
+    // C11/C25/C27/C28/C29 全部转红，因为**正常路径**在用途完成后也会落到
+    // `Unindexed`（提交完成后命令单元释放了 UseSet 引用，集合不再持有该身份）。
+    // 收紧等于让所有正常缓冲在关闭期永久滞留，除非先给每个创建点接线
+    // `DeclareFullUseCoverage()`，而该声明目前在**生产里没有任何调用者**。
     //
     // 断言：
     //   C32-a Pending（有在飞用途）即便静默已证明也必须等待，丢弃后才收敛；
-    //   C32-b Unindexed（无集合持有、未声明覆盖）在静默下**当前**退休；若要收紧
-    //         为拒绝，本断言须反转并补失败责任说明。
+    //   C32-b Unindexed（无集合持有、未声明覆盖）在静默下当前会退休；收紧的前提
+    //         是先完成「覆盖声明接线」，届时本断言须反转。
     void TestUnindexedQuietRetirementPolicy()
     {
         // ── C32-a：Pending 不得被静默放行 ──────────────────────────────────
@@ -2900,9 +2904,10 @@ namespace
                   "C32-a 丢弃后静默方可收敛");
         }
 
-        // ── C32-b：Unindexed 在当前策略下由静默承载（决定点，需显式收紧）────
+        // ── C32-b：Unindexed 在当前策略下由静默承载（收紧前须先接线覆盖声明）──
         {
             C03Fixture f;
+
             if (!Check(f.Init(), "C32-b 夹具必须初始化成功"))
                 return;
 
@@ -2920,15 +2925,64 @@ namespace
                       "C32-b 前置：未声明覆盖且无用途必须判 Unindexed");
             }
 
-            // 静默已证明 ⇒ 当前策略下这一次调用就会收敛（Accepted 也只是过渡态）。
             Check(f.manager->ReleaseIBO(handle) != BufferReleaseStatus::Failed,
-                  "C32-b 退休请求不得被拒绝");
+                  "C32-b 退休请求不得被拒绝（身份已受理，仍在等待证据）");
 
             f.manager->PumpBufferRetirement(nullptr, nullptr);
 
             Check(!f.slots.IsAlive(handle) && destroyed == 1,
-                  "C32-b 当前策略：静默下 Unindexed 退休（收紧为拒绝时须反转本断言"
-                  "并说明失败责任）");
+                  "C32-b 当前策略：静默下 Unindexed 退休。收紧为拒绝前必须先给每个"
+                  "创建点接线 DeclareFullUseCoverage()，否则正常缓冲会永久滞留");
+        }
+
+        // ── C32-c：用途「完成」后身份会退回 Unindexed（这正是不能简单收紧的原因）──
+        {
+            C03Fixture f;
+
+            if (!Check(f.Init(), "C32-c 夹具必须初始化成功"))
+                return;
+
+            f.manager->SetQuiesceProvenForTesting(true);
+
+            int destroyed = 0;
+            C03FakeBuffer *const payload = NewPayload(&destroyed);
+            const BufferHandle handle = f.Register(payload);
+            const ResourceIdentity id = payload->GetResourceIdentity();
+
+            Check(f.index.DeclareFullCoverage(id), "C32-c 覆盖声明必须成功");
+
+            // 用途必须先于退休请求登记（退休会在同一调用内关闭用途准入）。
+            RecordedUse use;
+            Check(use.Begin(payload, 3202u, &f.index), "C32-c 用途必须登记成功");
+
+            {
+                UseIndexReport inflight;
+                Check(f.index.Query(id, inflight) == UseIndexVerdict::Pending,
+                      "C32-c 在飞期间必须判 Pending");
+            }
+
+            Check(f.manager->ReleaseIBO(handle) == BufferReleaseStatus::Accepted,
+                  "C32-c 有在飞用途时退休请求必须停在 Accepted");
+
+            Check(use.set.RequestDiscard("c32c-discard").Ok(),
+                  "C32-c 丢弃请求必须受理");
+            Check(use.set.ConfirmDiscard(use.owner, "c32c-discard").Ok(),
+                  "C32-c 丢弃必须由所有者确认");
+
+            // 用途结束后集合不再持有该身份：裁决退回 Unindexed（覆盖声明不改变这点，
+            // 它只在不持有 + 覆盖完整时给出 Empty）。两条路线都不得误放行。
+            {
+                UseIndexReport after;
+                const UseIndexVerdict verdict_after = f.index.Query(id, after);
+
+                Check(verdict_after == UseIndexVerdict::Empty ||
+                      verdict_after == UseIndexVerdict::Unindexed,
+                      "C32-c 用途结束后裁决必须落回 Empty 或 Unindexed");
+            }
+
+            f.manager->PumpBufferRetirement(nullptr, nullptr);
+            Check(!f.slots.IsAlive(handle) && destroyed == 1,
+                  "C32-c 用途结束后静默必须能收敛（这正是收紧会打断的正常路径）");
         }
     }
 }

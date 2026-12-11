@@ -298,8 +298,16 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
     // 静默已证明：仍不得覆盖任何未经所有者没收的用途。
     // 静默只说明「此刻没有 GPU 工作」，不能替代 reset/discard；
     // 只有「索引里已无任何登记用途」（Empty/Unindexed）才可由静默承载，
-    // 其余 Pending/Unknown 一律继续等待。未接线路径（未声明覆盖）因此
-    // 保持原有的静默边界，不会被这条收紧误伤。
+    // 其余 Pending/Unknown 一律继续等待。
+    //
+    // 为什么 `Unindexed` 必须保留（而不是收紧为拒绝），有实测依据：
+    //   · `Unindexed` 表示「没有任何集合持有它，且覆盖未声明」；
+    //   · 正常路径在用途**完成**后也会落到这里 —— 提交完成后命令单元释放了
+    //     `UseSet` 引用，集合不再持有该身份，于是裁决退回 `Unindexed`；
+    //   · 因此把 `Unindexed` 判成「不可退休」等于让**所有**正常缓冲在关闭期永久
+    //     滞留（实测 C11/C25/C27/C28/C29 全部转红），除非先给每个创建点接线
+    //     `DeclareFullUseCoverage()`，而该声明目前在**生产里没有任何调用者**。
+    // 结论：收紧不是一行判断的事，必须先完成「覆盖声明接线」这项独立改造。
     if (verdict != UseIndexVerdict::Complete && verdict != UseIndexVerdict::Empty
         && verdict != UseIndexVerdict::Unindexed)
         return BufferLifecycleExecute::Waiting;
