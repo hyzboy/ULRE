@@ -60,6 +60,14 @@ protected:
     uint32_t       use_max_resources = kResourceUseSetDefaultUses;
     bool           use_resubmittable = true;  ///< 一次性 CB 置 false：完成后自动收敛
 
+    /**
+     * 用途集合的可读标签（创建点注入的对象名）。
+     *
+     * `ResourceUseSet::Open` 只存 `const char*`，因此必须由本对象**持有**这份
+     * 字符串，否则关闭诊断读到的是悬垂指针。没有注入时退回 "cmd"。
+     */
+    AnsiString     use_label = "cmd";
+
     virtual bool CanRecordCompute(const char *) { return true; }
 
 public:
@@ -84,6 +92,19 @@ public:
 
     /// 一次性命令缓冲置 false：全部提交证明完成后自动收敛，不再保活。
     void SetUseResubmittable(bool v){use_resubmittable=v;}
+
+    /**
+     * 注入用途集合的可读标签（创建点传入对象名）。
+     *
+     * 关闭期 `ResourceUseIndex::DescribeHolders` 打印的就是它 —— 没有名字，
+     * 「谁还持有这 27 个缓冲」只能答到 `label="cmd"`，无法归因到具体所有者。
+     * 本对象持有该字符串，`Open()` 只保存指针。
+     */
+    void SetUseLabel(const AnsiString &name)
+    {
+        if(name.Length()>0)
+            use_label=name;
+    }
 
     /// 绑定既有帧事务（录制/丢弃语义与之同步）；nullptr 解绑。
     void BindUseTransaction(FrameSubmission *tx){use_set.BindTransaction(tx);}

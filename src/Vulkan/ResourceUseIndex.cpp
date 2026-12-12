@@ -648,6 +648,103 @@ namespace hgl::graph
         return out.verdict;
     }
 
+    void ResourceUseIndex::DescribeHolders(const ResourceIdentity &key, AnsiString &out) const
+    {
+        if (!BeginQueryFlight())
+        {
+            out += " admission-closed";
+            return;
+        }
+
+        struct QueryFlight
+        {
+            const ResourceUseIndex *self;
+
+            ~QueryFlight()
+            {
+                self->EndQueryFlight();
+            }
+        } query_flight{this};
+
+        if (!IsUsableResourceIdentity(key))
+        {
+            out += " bad-identity";
+            return;
+        }
+
+        ResourceUseSet *snapshot[kSnapshotLimit];
+        int snapshot_count = 0;
+        int total_matched  = 0;
+
+        {
+            hgl::MutexLock guard(&lock);
+
+            for (int i = 0; i < entries.GetCount(); ++i)
+            {
+                if (!(entries[i].key == key))
+                    continue;
+
+                ++total_matched;
+
+                if (snapshot_count >= kSnapshotLimit)
+                    continue;
+
+                if (!AddSetRefLocked(entries[i].set))
+                    continue;
+
+                snapshot[snapshot_count++] = entries[i].set;
+            }
+        }
+
+        for (int i = 0; i < snapshot_count; ++i)
+        {
+            UseSetUseEvidence evidence;
+
+            out += " [label=\"";
+            out += snapshot[i]->GetLabel();
+            out += "\" owner=";
+            out += AnsiString::numberOf(snapshot[i]->GetOwner().id);
+            out += "/";
+            out += AnsiString::numberOf(snapshot[i]->GetOwner().generation);
+            out += " state=";
+            out += ResourceUseSetStateName(snapshot[i]->GetState());
+
+            if (snapshot[i]->QueryUseEvidence(key, evidence))
+            {
+                out += " present=";
+                out += evidence.present ? "1" : "0";
+                out += " live=";
+                out += AnsiString::numberOf(evidence.live_submits);
+                out += " rec=";
+                out += evidence.recording ? "1" : "0";
+                out += " resub=";
+                out += evidence.resubmittable ? "1" : "0";
+                out += " acc=";
+                out += evidence.accepting_submits ? "1" : "0";
+                out += " frozen=";
+                out += evidence.frozen ? "1" : "0";
+                out += " unproven=";
+                out += evidence.unproven ? "1" : "0";
+            }
+            else
+            {
+                out += " evidence-unavailable";
+            }
+
+            out += "]";
+        }
+
+        for (int i = 0; i < snapshot_count; ++i)
+            DropSetRef(snapshot[i]);
+
+        if (total_matched > snapshot_count)
+        {
+            out += " (+";
+            out += AnsiString::numberOf(total_matched - snapshot_count);
+            out += " truncated)";
+        }
+    }
+
     ResourceUseIndex::Stats ResourceUseIndex::GetStats() const
     {
         hgl::MutexLock guard(&lock);

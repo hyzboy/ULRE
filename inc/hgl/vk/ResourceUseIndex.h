@@ -32,6 +32,7 @@
  */
 
 #include <hgl/vk/ResourceIdentity.h>
+#include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/sync/Mutex.h>
 #include <hgl/sync/CondVar.h>
@@ -324,6 +325,20 @@ namespace hgl::graph
          * ⇒ `Empty`。任一命中集合报告冻结/隔离/不可证明 ⇒ `Unknown`。
          */
         UseIndexVerdict Query(const ResourceIdentity &key, UseIndexReport &out) const;
+
+        /**
+         * 只读归因：把命中该身份的每个 `ResourceUseSet` 的 label 与状态写进 `out`。
+         *
+         * 为什么需要它：`Query()` 只汇合成一个 `Pending`，无法回答「是谁还持有」。
+         * 关闭诊断必须能指出持有者，否则只能在 GC 门口猜着兜底。
+         *
+         * 与 `Query()` 共用同一套寿命安全契约（在飞查询计数 + 集合引用快照），
+         * 但**不写任何统计**——诊断调用不得污染证据计数。准入已关闭时输出
+         * `admission-closed`，不做任何解引用。
+         *
+         * 本方法只用于诊断，不得参与任何退休裁决。
+         */
+        void DescribeHolders(const ResourceIdentity &key, AnsiString &out) const;
 
         Stats GetStats() const;
         int   GetCapacity() const noexcept { return capacity_limit; }

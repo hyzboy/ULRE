@@ -205,7 +205,7 @@ bool VulkanCmdBuffer::Begin()
        || use_set.GetState()==ResourceUseSetState::Retired)
     {
         ++use_owner.generation;
-        if(!use_set.Open(use_owner,use_max_resources,use_resubmittable,"cmd")
+        if(!use_set.Open(use_owner,use_max_resources,use_resubmittable,use_label.c_str())
            || !use_set.BeginRecording().Ok())
         {
             LogError("[CMD] use-set recording failed cmd=%p",(void*)cmd_buf);

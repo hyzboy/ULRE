@@ -854,6 +854,11 @@ void BufferManager::DescribePendingLifecycleBlockers(AnsiString &out) const
                     out += report.fully_covered ? " covered" : " uncovered";
                     out += " closed=";
                     out += index->IsIdentityClosed(identity) ? "1" : "0";
+
+                    // 归因：把「谁还持有」一并打出。没有这一步，关闭报告只说
+                    // 「Pending」，无法指出是该在哪个所有者的关闭路径收敛。
+                    if (verdict != UseIndexVerdict::Empty)
+                        index->DescribeHolders(identity, out);
                 }
             }
             else

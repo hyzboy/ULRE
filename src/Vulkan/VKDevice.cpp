@@ -1335,7 +1335,10 @@ RenderCmdBuffer *VulkanDevice::CreateRenderCommandBuffer(const ObjectNameBuilder
 
     RenderCmdBuffer *result = new RenderCmdBuffer(attr,cb);
     if (result)
+    {
+        result->SetUseLabel(name.ToString());
         TrackObject(VK_OBJECT_TYPE_COMMAND_BUFFER, (uint64_t)(uintptr_t)cb, name.Append(ObjectTypeTag::VKRenderCommandBuffer), loc);
+    }
     return result;
 }
 
@@ -1347,7 +1350,10 @@ TextureCmdBuffer *VulkanDevice::CreateTextureCommandBuffer(const ObjectNameBuild
 
     TextureCmdBuffer *result = new TextureCmdBuffer(attr,cb,attr->cmd_pool);
     if (result)
+    {
+        result->SetUseLabel(name.ToString());
         TrackObject(VK_OBJECT_TYPE_COMMAND_BUFFER, (uint64_t)(uintptr_t)cb, name.Append(ObjectTypeTag::VKTextureCommandBuffer), loc);
+    }
     return result;
 }
 
@@ -1360,7 +1366,10 @@ TextureCmdBuffer *VulkanDevice::CreateTransferTextureCommandBuffer(const ObjectN
 
     TextureCmdBuffer *result = new TextureCmdBuffer(attr, cb, pool);
     if (result)
+    {
+        result->SetUseLabel(name.ToString());
         TrackObject(VK_OBJECT_TYPE_COMMAND_BUFFER, (uint64_t)(uintptr_t)cb, name.Append(ObjectTypeTag::VKTextureCommandBuffer), loc);
+    }
     return result;
 }
 
@@ -1372,7 +1381,10 @@ ComputeCmdBuffer *VulkanDevice::CreateComputeCommandBuffer(const ObjectNameBuild
 
     ComputeCmdBuffer *result = new ComputeCmdBuffer(attr,cb);
     if (result)
+    {
+        result->SetUseLabel(name.ToString());
         TrackObject(VK_OBJECT_TYPE_COMMAND_BUFFER, (uint64_t)(uintptr_t)cb, name.Append(ObjectTypeTag::VKComputeCommandBuffer), loc);
+    }
     return result;
 }
 
