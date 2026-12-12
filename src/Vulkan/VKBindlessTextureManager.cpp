@@ -77,6 +77,10 @@ bool BindlessTextureManager::InitDescriptorBuffer()
             LogError(u8"[BindlessTextureManager] 创建 Descriptor Buffer 布局失败");
             return false;
         }
+
+        if (VulkanDevice *owner = VulkanDevice::FromDevice(device_))
+            owner->TrackObject(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, (uint64_t)(uintptr_t)layout_,
+                               "BindlessDescriptorLayout");
     }
 
     // ── 查询布局大小与 Binding 偏移 ────────────────────────────────────
@@ -109,6 +113,12 @@ bool BindlessTextureManager::InitDescriptorBuffer()
         Destroy();
         return false;
     }
+
+    // 泄漏台账：描述符缓冲是本管理器拥有的真实 VkBuffer，必须在创建处登记
+    //（c23-descriptors）。此前它完全不在台账里，关闭报告看不见它。
+    if (VulkanDevice *owner = VulkanDevice::FromDevice(device_))
+        owner->TrackObject(VK_OBJECT_TYPE_BUFFER, (uint64_t)(uintptr_t)desc_buffer_,
+                           "BindlessDescriptorBuffer");
 
     VkMemoryRequirements mem_reqs{};
     vkGetBufferMemoryRequirements(device_, desc_buffer_, &mem_reqs);
@@ -145,6 +155,10 @@ bool BindlessTextureManager::InitDescriptorBuffer()
         Destroy();
         return false;
     }
+
+    if (VulkanDevice *owner = VulkanDevice::FromDevice(device_))
+        owner->TrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY, (uint64_t)(uintptr_t)desc_memory_,
+                           "BindlessDescriptorMemory");
 
     if (vkBindBufferMemory(device_, desc_buffer_, desc_memory_, 0) != VK_SUCCESS)
     {
@@ -256,6 +270,10 @@ bool BindlessTextureManager::InitDescriptorPool()
         return false;
     }
 
+    if (VulkanDevice *owner = VulkanDevice::FromDevice(device_))
+        owner->TrackObject(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, (uint64_t)(uintptr_t)layout_,
+                           "BindlessDescriptorLayout");
+
     // ── 描述符集分配 ──────────────────────────────────────────────────
     VkDescriptorSetAllocateInfo alloc_info{};
     alloc_info.sType              = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
@@ -287,6 +305,10 @@ bool BindlessTextureManager::Init(VkDevice device, VulkanDevAttr *attr)
 {
     device_ = device;
     attr_   = attr;
+
+    // 每次 Init 都是一次新的生命周期：撤销上一次 Destroy 留下的关闭准入，
+    // 否则「初始化失败 → Destroy → 重试」会让重试后的槽位铸造永远 fail-closed。
+    admission_closed_ = false;
 
     if (!attr_ && device_)
     {
@@ -323,6 +345,24 @@ void BindlessTextureManager::Destroy()
     if (device_ == VK_NULL_HANDLE)
         return;
 
+    /* c23-descriptors：关闭准入必须早于任何资源拆除。
+     *
+     * 此后 `IsValid()` 恒假 ⇒ `RegisterTexture`/`AllocateHandle`/`UpdateTextureHandle`
+     * 全部 fail-closed，不会有人在描述符缓冲即将被拆掉时铸造出一个立刻失效的 handle。
+     * 同时也让重复 `Destroy()` 幂等。 */
+    admission_closed_ = true;
+
+    /* 仍在退休表里等完成证明的槽：本次销毁会把它们连同描述符缓冲一起拆掉。
+     * 没有完成证明就丢弃是**允许**的（整块缓冲不再被任何命令引用），但必须如实
+     * 报出条数，否则关闭报告会把「一次性清掉」伪装成「已收敛」。 */
+    const uint32_t retiring = slot_allocator_.GetRetiringCount();
+
+    if (retiring != 0)
+        LogWarning(u8"[BindlessTextureManager] 关闭时 %u 个纹理槽仍在等完成证明，"
+                   u8"随描述符缓冲一并失效（无完成证明，故不计为已收敛）", retiring);
+
+    VulkanDevice *owner = VulkanDevice::FromDevice(device_);
+
 #if HGL_VK_DESCRIPTOR_POOL_FALLBACK
     if (pool_ != VK_NULL_HANDLE)
     {
@@ -341,12 +381,21 @@ void BindlessTextureManager::Destroy()
     if (desc_buffer_ != VK_NULL_HANDLE)
     {
         vkDestroyBuffer(device_, desc_buffer_, nullptr);
+
+        // 泄漏台账对称：创建处登记、销毁处注销（c23-descriptors）。
+        if (owner)
+            owner->UntrackObject(VK_OBJECT_TYPE_BUFFER, (uint64_t)(uintptr_t)desc_buffer_);
+
         desc_buffer_ = VK_NULL_HANDLE;
     }
 
     if (desc_memory_ != VK_NULL_HANDLE)
     {
         vkFreeMemory(device_, desc_memory_, nullptr);
+
+        if (owner)
+            owner->UntrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY, (uint64_t)(uintptr_t)desc_memory_);
+
         desc_memory_ = VK_NULL_HANDLE;
     }
 
@@ -361,6 +410,11 @@ void BindlessTextureManager::Destroy()
     if (layout_ != VK_NULL_HANDLE)
     {
         vkDestroyDescriptorSetLayout(device_, layout_, nullptr);
+
+        // 泄漏台账对称：布局同样由本管理器拥有（c23-descriptors）。
+        if (owner)
+            owner->UntrackObject(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, (uint64_t)(uintptr_t)layout_);
+
         layout_ = VK_NULL_HANDLE;
     }
 

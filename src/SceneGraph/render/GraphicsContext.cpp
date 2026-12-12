@@ -1639,7 +1639,13 @@ namespace hgl::graph
         // 之后才拆 bindless 描述符基础设施）违反「描述符仍可能引用该采样器期间
         // 不得销毁」的约束（rh7-sampler-retire）。
         if (bindless_texture_manager_)
+        {
+            // c23-descriptors：停生产者必须早于拆描述符基础设施。
+            // 此后任何 RegisterTexture/AllocateHandle 都 fail-closed，不会在缓冲
+            // 即将被拆掉时铸造出一个立刻失效的 handle。
+            bindless_texture_manager_->CloseAdmission();
             bindless_texture_manager_->ClearSamplerHandles();
+        }
 
         GLogDebug(u8"GraphicsContext::Shutdown() - 正在销毁 GraphModuleManager");
         // GraphModuleManager destructor will call Release() on all modules automatically

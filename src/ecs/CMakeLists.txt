@@ -726,6 +726,8 @@ add_ecs_test(TestEnvironmentRefs tests/TestEnvironmentRefs.cpp)
 add_ecs_test(TestSamplerOwnership tests/TestSamplerOwnership.cpp)
 # c21-images：图像视图身份/借用，以及「视图借用清零后才销毁图像本体」的接线与顺序。
 add_ecs_test(TestImageViewLifecycle tests/TestImageViewLifecycle.cpp)
+# c23-descriptors：bindless 描述符资源的关闭准入、台账对称与关闭顺序。
+add_ecs_test(TestBindlessDescriptorLifecycle tests/TestBindlessDescriptorLifecycle.cpp)
 
 # rh4-font-owner：字体数据源身份、借用与缓存关闭（纯 CPU）。
 add_ecs_test(TestFontSourceOwnership tests/TestFontSourceOwnership.cpp)
@@ -2546,6 +2548,15 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestImageViewLifecycle
+        PROPERTIES LABELS "ecs;resource_handle;texture;lifecycle" TIMEOUT 60)
+
+    # c23-descriptors：bindless 描述符资源的关闭准入与台账对称（读源码做契约校验）
+    add_test(
+        NAME TestBindlessDescriptorLifecycle
+        COMMAND TestBindlessDescriptorLifecycle
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestBindlessDescriptorLifecycle
         PROPERTIES LABELS "ecs;resource_handle;texture;lifecycle" TIMEOUT 60)
 
     # rh8-source-ledger：资源来源账本（纯 CPU）

@@ -86,6 +86,16 @@ namespace hgl::graph
         hgl::ValueArray<VkSampler> samplers_;
         bool                       samplers_owned_ = false;
 
+        /**
+         * 关闭准入（c23-descriptors）。
+         *
+         * `Destroy()` 置位后，`RegisterTexture` / `AllocateHandle` / `UpdateTextureHandle`
+         * 一律失败：销毁过程中的「新槽位铸造」只会得到一个指向即将拆掉的描述符缓冲的
+         * handle，让调用方在关闭期拿到一个立刻失效的身份。这是 fail-closed 的显式契约，
+         * 而不是依赖 `device_` 何时被清空这种隐式时序。
+         */
+        bool admission_closed_ = false;
+
     private:
         bool InitDescriptorBuffer();
         /// 写 binding=1 的第 index 个 sampler 描述符（不触碰句柄所有权）。
@@ -108,8 +118,28 @@ namespace hgl::graph
         /** 释放所有 Vulkan 资源 */
         void Destroy();
 
+        /**
+         * 关闭准入（幂等）：此后不再铸造新槽位/新身份。
+         *
+         * 由 `Destroy()` 在拆任何资源之前调用；也可在上层关闭序列里提前调用，
+         * 让「停生产者」早于「拆描述符基础设施」。
+         */
+        void CloseAdmission() { admission_closed_ = true; }
+        bool IsAdmissionClosed() const { return admission_closed_; }
+
+        /**
+         * 关闭期诊断：仍在退休表里等完成证明的槽数。
+         *
+         * `Destroy()` 会整体拆除描述符缓冲，这些槽随之失效；但「有多少槽是在
+         * 没有完成证明的情况下被一次性清掉的」必须可观测，否则关闭报告会把
+         * 「静默丢弃」伪装成「已收敛」。
+         */
+        uint32_t GetRetiringSlotCount() const { return slot_allocator_.GetRetiringCount(); }
+
         bool IsValid() const
         {
+            if (admission_closed_)
+                return false;
 #if HGL_VK_DESCRIPTOR_POOL_FALLBACK
             if (!use_descriptor_buffer_)
                 return set_ != VK_NULL_HANDLE;
