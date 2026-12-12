@@ -114,6 +114,16 @@ public:
     /// 该管线是否仍有**已证实的**在飞用途（`Pending`/`Unknown`）。
     bool HasUnprovenPipelineUses(const PipelineHandle handle) const;
 
+    /**
+     * 本通道内是否还有**任何**管线带着已证实的在飞用途。
+     *
+     * 为什么必须单独有这一问：`ReleasePipeline` 上的证据门只管「单条管线退休」。
+     * 通道整体释放（`RenderPassManager::ReleaseRenderPass` / 管理器 `Release()`）
+     * 会把内部管线一起销毁，那条路径绕过了逐管线的门 —— 在飞命令单元仍可能
+     * 引用它们。所以整体释放之前必须用本函数问一次，问不过就如实阻塞。
+     */
+    bool HasAnyUnprovenPipelineUses() const;
+
     /// 声明该管线的全部用途都经过登记（覆盖完整）。在建管线处调用。
     bool DeclarePipelineFullUseCoverage(const PipelineHandle handle, const char *reason);
 

@@ -362,6 +362,26 @@ bool RenderPassManager::ReleaseRenderPass(const RenderPassHandle handle)
     if (!handle.IsValid())
         return false;
 
+    /* ── C03 证据门（c31-render-pass）─────────────────────────────────────
+     *
+     * 通道整体释放会连同内部管线一起销毁，`RenderPass::ReleasePipeline` 上的
+     * 逐管线证据门在这条路径上不生效。此处先问一次：只要还有任何管线带着
+     * 已证实的在飞用途，就如实拒绝（等命令单元 reset/discard 后再退休），
+     * 而不是把可能仍被 GPU 引用的管线一起删掉。
+     *
+     * 只读窥视：随后立刻 `ReleaseSlot` 关闭身份，因此这个值不会跨越所有权变化。
+     */
+    if (const RenderPass *peek = render_pass_slots.PeekForDiagnostics(handle))
+    {
+        if (peek->HasAnyUnprovenPipelineUses())
+        {
+            GLogWarning(u8"[RenderPassManager::ReleaseRenderPass] 通道 '0x%llx' 内仍有管线带着"
+                        u8"未证明的在飞用途，拒绝整体释放（等命令单元收口后可重试）",
+                        (unsigned long long)handle.Index());
+            return false;
+        }
+    }
+
     RenderPass *payload = nullptr;
 
     const RenderPassSlotMap::ReleaseResult result =

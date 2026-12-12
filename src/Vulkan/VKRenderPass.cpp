@@ -63,7 +63,32 @@ RenderPass::~RenderPass()
     ValueArray<Pipeline *> alive;
     decltype(pipeline_slots)::CloseBlockers close_blockers;
 
+    /* 身份必须在**关闭之前**取：槽表关闭后 `FindHandle` 不再返回旧句柄，
+     * 之后再想 `ForgetPipelineUses` 就只剩空操作，索引会把「永远不会再被没收的
+     * 登记」一直留到关闭期（与纹理/缓冲同一类缺口）。 */
+    ValueArray<PipelineHandle> use_handles;
+
+    for (size_t i = 0; i < pipeline_list.GetCount(); ++i)
+    {
+        const PipelineHandle handle = HandleOfPipeline(pipeline_list[i]);
+
+        if (handle.IsValid())
+            use_handles.Add(handle);
+    }
+
+    /* 通道整体销毁会连同管线一起删掉：若此时仍有已证实的在飞用途，
+     * 那是「本应被逐管线证据门挡住」的局面。如实报出（此时已无法回退）。 */
+    if (HasAnyUnprovenPipelineUses())
+    {
+        GLogError(u8"[RenderPass::~RenderPass] 通道析构时仍有管线带着未证明的在飞用途；"
+                    u8"整体释放绕过了逐管线证据门，按 fail-closed 泄漏风险上报");
+    }
+
     const auto close_result = pipeline_slots.TryCloseAndTakeAlive(alive, nullptr, &close_blockers);
+
+    // 身份随载荷一起消失：注销索引登记，否则关闭期会等到永不收口的用途。
+    for (int i = 0; i < use_handles.GetCount(); ++i)
+        ForgetPipelineUses(use_handles[i]);
 
     pipeline_memo.Clear();
     pipeline_list.Clear();      // 非拥有索引：只断开关联
@@ -91,9 +116,11 @@ RenderPass::~RenderPass()
             continue;
         }
 
+        // 注销用途索引：身份随载荷一起消失，缺这一步索引会把「永远不会再被没收的
+        // 登记」留到关闭期（与纹理/缓冲同一类缺口）。必须先于 delete —— 删除后
+        // `HandleOfPipeline` 只剩悬垂指针。
         delete alive[i];
     }
-
     if (close_result == decltype(pipeline_slots)::CloseResult::BlockedByUses)
     {
         LogWarning("[RenderPass::~RenderPass] 通道析构时仍有 %u 个管线借用未归还、%u 个在途任务；"
@@ -418,8 +445,27 @@ bool RenderPass::HasUnprovenPipelineUses(const PipelineHandle handle) const
     }
 }
 
-bool RenderPass::DeclarePipelineFullUseCoverage(const PipelineHandle handle, const char *reason)
+bool RenderPass::HasAnyUnprovenPipelineUses() const
 {
+    // pipeline_list 是**非拥有索引**，可能与槽表短暂不一致；这里只做保守判断：
+    // 任何一条查得到身份的管线带着未证明用途，就认为整个通道不能销毁。
+    for (size_t i = 0; i < pipeline_list.GetCount(); ++i)
+    {
+        const Pipeline *const payload = pipeline_list[i];
+
+        if (!payload)
+            continue;
+
+        const PipelineHandle handle = HandleOfPipeline(payload);
+
+        if (HasUnprovenPipelineUses(handle))
+            return true;
+    }
+
+    return false;
+}
+
+bool RenderPass::DeclarePipelineFullUseCoverage(const PipelineHandle handle, const char *reason){
     if (!handle.IsValid())
         return false;
 

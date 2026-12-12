@@ -440,6 +440,52 @@ namespace
               "RP-8 关闭尝试后两个身份都必须失效");
     }
 
+    // ── RP-9 通道整体释放的证据门（c31-render-pass）───────────────────────
+    // 逐管线证据门（`RenderPass::ReleasePipeline`）只管单条管线退休；通道整体释放
+    // （管理器 `ReleaseRenderPass` / `Release()`）会把内部管线一起销毁，必须另外问
+    // 一次「通道内还有没有管线带着已证实的在飞用途」，否则那条路径直接绕过门。
+    // 身份恢复同理：`~RenderPass` 必须在槽表关闭**之前**取身份，关闭后逐个
+    // `ForgetPipelineUses` —— 关闭后 `FindHandle` 已返回无效句柄，遗忘会静默失效。
+    void TestPassReleaseEvidenceGate(const AnsiString &hdr, const AnsiString &cpp,
+                                    const AnsiString &pass_hdr, const AnsiString &pass_cpp)
+    {
+        Check(strstr(pass_hdr.c_str(), "bool HasAnyUnprovenPipelineUses() const;") != nullptr,
+              "RP-9 通道必须提供「本通道内是否还有未证实在飞用途」的入口");
+        Check(CountOccurrences(pass_cpp, "bool RenderPass::HasAnyUnprovenPipelineUses() const") == 1,
+              "RP-9 整体用途判据必须只实现一处");
+        Check(SegmentContains(pass_cpp,
+                              "bool RenderPass::HasAnyUnprovenPipelineUses() const",
+                              "bool RenderPass::DeclarePipelineFullUseCoverage",
+                              "HasUnprovenPipelineUses(handle)"),
+              "RP-9 整体判据必须复用逐管线证据门，不得另造口径");
+
+        Check(SegmentContains(cpp, "bool RenderPassManager::ReleaseRenderPass",
+                              "RenderPassSlotMap::ReleaseResult result",
+                              "HasAnyUnprovenPipelineUses()"),
+              "RP-9 整体释放必须先过通道级证据门");
+        Check(SegmentContains(cpp, "if (peek->HasAnyUnprovenPipelineUses())",
+                              "RenderPassSlotMap::ReleaseResult result",
+                              "return false;"),
+              "RP-9 证据不足必须如实拒绝，不得整体释放");
+
+        // 身份必须在关闭前取、关闭后遗忘。
+        Check(SegmentContains(pass_cpp, "RenderPass::~RenderPass()", "\n}",
+                              "ValueArray<PipelineHandle> use_handles;"),
+              "RP-9 析构必须收集管线身份");
+        Check(CountOccurrences(pass_cpp, "ForgetPipelineUses(use_handles[i]);") == 1,
+              "RP-9 析构必须逐个遗忘身份且只遗忘一次");
+
+        const char *close_at  = strstr(pass_cpp.c_str(), "pipeline_slots.TryCloseAndTakeAlive(alive");
+        const char *forget_at = strstr(pass_cpp.c_str(), "ForgetPipelineUses(use_handles[i]);");
+
+        Check(close_at != nullptr && forget_at != nullptr && forget_at > close_at,
+              "RP-9 遗忘必须排在槽表关闭之后（关闭前身份仍有效，关闭后必须先取好）");
+
+        const char *collect_at = strstr(pass_cpp.c_str(), "ValueArray<PipelineHandle> use_handles;");
+        Check(collect_at != nullptr && close_at != nullptr && collect_at < close_at,
+              "RP-9 身份收集必须排在槽表关闭之前（关闭后 FindHandle 返回无效句柄）");
+    }
+
     // ── RP-9 目标身份与借用契约（rh4-target-owner） ─────────────────────
     void TestRenderTargetIdentityContract(const AnsiString &rt_hdr, const AnsiString &rt_cpp)
     {
@@ -733,6 +779,7 @@ int main(int, char **)
 
     g_phase = 7; TestPipelineIndependentRelease(pass_hdr, pass_cpp);
     g_phase = 8; TestPassDestructorHandout(pass_cpp, pass_hdr);
+    g_phase = 17; TestPassReleaseEvidenceGate(hdr, cpp, pass_hdr, pass_cpp);
 
     AnsiString rt_hdr;
     AnsiString rt_cpp;
