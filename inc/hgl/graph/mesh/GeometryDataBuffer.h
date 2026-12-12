@@ -24,8 +24,19 @@ struct GeometryDataBuffer
 
     VkDeviceSize *      vab_offset;         //注意：这里的offset是字节偏移，不是顶点偏移
 
+private:
+
+    /**
+     * 非托管路径的观察指针（fix-ibo-encapsulation）。
+     *
+     * **私有化**：借用窗口之外不得读写它，否则「窗口外的悬垂地址」只需一个
+     * `buffer.ibo = ...` 就能重新出现。写入只允许发生在构造与 `Update()` 这两处
+     * （同一翻译单元内，且都必须走 `WindowPointer`），读取只经
+     * `GetUnmanagedIBO()`：托管路径（`ibo_handle` 有效）恒返回 `nullptr`。
+     */
     IndexBuffer *       ibo;
 
+public:
     /**
      * IBO 的托管访问身份（`BufferTag` 粒度）。与 `ibo` 裸指针同时存在，用途不同：
      * 裸指针只用于立即取值；比较与「还是不是同一块缓冲」必须优先用句柄 ——
@@ -58,6 +69,14 @@ struct GeometryDataBuffer
 
     /// 本缓冲的 IBO 是否由托管身份表达（此时 `ibo` 必为空）
     bool HasManagedIBO() const { return ibo_handle.IsValid(); }
+
+    /**
+     * 非托管路径的 IBO 观察指针。
+     *
+     * 托管路径恒为 `nullptr`（地址不允许在借用窗口之外存在）；需要 IBO 的代码
+     * 必须走 `Geometry::GetIBO()` 重新借用，或按 `ibo_handle` 重解析。
+     */
+    IndexBuffer *GetUnmanagedIBO() const { return ibo; }
 
     VertexDataManager * vdm;             //只是用来区分和比较的，不实际使用
 

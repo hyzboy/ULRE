@@ -216,14 +216,14 @@ namespace
 
         GeometryDataBuffer managed_buffer(0, probe, nullptr, managed);
         Check(managed_buffer.HasManagedIBO(), "GIW-1 有句柄时 HasManagedIBO 必须为真");
-        Check(managed_buffer.ibo == nullptr,
+        Check(managed_buffer.GetUnmanagedIBO() == nullptr,
               "GIW-1 托管构造必须把裸指针置空");
         Check(managed_buffer.ibo_handle == managed,
               "GIW-1 托管构造必须保留句柄");
 
         GeometryDataBuffer raw_buffer(0, probe, nullptr, BufferHandle());
         Check(!raw_buffer.HasManagedIBO(), "GIW-1 无句柄时 HasManagedIBO 必须为假");
-        Check(raw_buffer.ibo == probe, "GIW-1 无句柄构造必须保留裸指针");
+        Check(raw_buffer.GetUnmanagedIBO() == probe, "GIW-1 无句柄构造必须保留裸指针");
     }
 
     // ── GIW-2：比较语义不因「裸指针被置空」而改变 ──────────────────────────
@@ -407,6 +407,14 @@ namespace
         // VDM 路径必须继续不走托管句柄（否则会凭空造出一个不存在的权威）。
         Check(ContainsToken(hdr, "return handle.IsValid() ? nullptr : ib;"),
               "GIW-5 窗口收口必须是「有句柄就置空」，不得反过来");
+
+        // GIW-7（fix-ibo-encapsulation）：字段私有化 —— 窗口外不许再出现
+        // `buffer.ibo = ...` 这种把一个悬垂地址写回去的动作。
+        Check(hdr.Contains("IndexBuffer *GetUnmanagedIBO() const { return ibo; }"),
+              "GIW-7 裸指针必须只经 GetUnmanagedIBO() 读取（托管路径恒为空）");
+        Check(OrderedBefore(hdr, "struct GeometryDataBuffer", "private:",
+                            "IndexBuffer *       ibo;"),
+              "GIW-7 裸指针字段必须位于 private 段（编译期封住外部直接赋值）");
     }
 }//namespace
 
