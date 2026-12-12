@@ -222,6 +222,15 @@ namespace hgl::ecs
          */
         bool ReleaseTemplateShare(uint32_t template_id);
 
+        /**
+         * 重新取得本表对该模板的消费者份额（fix-model-template-retire）。
+         *
+         * 只用于「预检通过、份额已交、退休仍失败」的就地恢复：绑定必须仍然存在。
+         * 返回 false 表示恢复失败 —— 调用方必须如实报告（绑定仍在但没有保护），
+         * 不得当成成功。
+         */
+        bool AcquireTemplateShare(uint32_t template_id);
+
         void CollectRetiredTemplates();        // Partial cleanup is possible on failure; failed bindings remain for retry.
         bool Clear();
         // The supplied registry must own every retained GPU-row identity.

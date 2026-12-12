@@ -88,6 +88,19 @@ namespace hgl::graph
                                         const void *owner);
 
         /**
+         * @brief 退休预检（**不提交任何状态**）。
+         *
+         * 校验模板行与**全部**部件行是否都能被 `ReleaseDeferred`，用于
+         * 「交出自身份额之前」先回答「这段退休到底走不走得通」：
+         * 份额一交出去，绑定就失去保护，不能等到提交阶段才发现部件行不通。
+         *
+         * @return true = 随后的 `RetireModelTemplate` 只可能被份额判据拒绝
+         *         （份额由调用方负责先降到 0）。
+         */
+        static bool CanRetireModelTemplate(GlobalSSBOBufferRegistry *registry,
+                                           uint32_t template_id);
+
+        /**
          * @brief 回填一个模板的 LOD / 阴影代理（T4.1 + T4.2）。
          *
          * **全有或全无**：任一校验失败 ⇒ 返回 false 且模板行**一个字节都不改**。

@@ -239,6 +239,116 @@ namespace
               "MT-3 无效身份必须拒绝发行");
     }
 
+    // ── MT-4：`ReleaseID` 不得绕过份额门（fix-model-template-retire）────────
+    void TestReleaseIdRespectsShares()
+    {
+        graph::GraphModuleManager mgr;
+        auto *registry = MakeRegistry(mgr);
+
+        if (!Check(registry != nullptr, "MT-4 前置：host-backed 注册表必须能初始化"))
+            return;
+
+        ResourceHolderRegistry<ModelTemplateTag> holders;
+        registry->SetModelTemplateHolders(&holders);
+
+        const uint32_t tid = MakeTemplate(registry);
+        if (!Check(tid != kInvalid, "MT-4 前置：模板必须登记成功"))
+            return;
+
+        const ModelTemplateHandle handle = registry->GetModelTemplateHandle(tid);
+
+        ResourceHolderShare<ModelTemplateTag> share;
+        if (!Check(registry->AcquireModelTemplateShare(handle, share),
+                   "MT-4 前置：必须能取得份额"))
+            return;
+
+        // 有消费者 ⇒ 回滚入口也不得销毁（否则「已发布模板」可被静默拆掉）。
+        Check(!registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, tid),
+              "MT-4 有在世份额时 ReleaseID 必须拒绝（不得绕过份额门）");
+        Check(registry->ResolveModelTemplateID(handle) == tid,
+              "MT-4 被拒的回滚不得让身份失效");
+
+        // 无份额（构建失败回滚路径）⇒ 仍可用，行为与接入前一致。
+        share.Release();
+        Check(registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, tid),
+              "MT-4 无份额时 ReleaseID 必须仍可用于构建失败回滚");
+    }
+
+    // ── MT-5：解绑后重新绑定必须能再次取得份额（占位必须可撤销）──────────
+    void TestRebindAfterLastReturn()
+    {
+        graph::GraphModuleManager mgr;
+        auto *registry = MakeRegistry(mgr);
+
+        if (!Check(registry != nullptr, "MT-5 前置：host-backed 注册表必须能初始化"))
+            return;
+
+        ResourceHolderRegistry<ModelTemplateTag> holders;
+        registry->SetModelTemplateHolders(&holders);
+
+        const uint32_t tid = MakeTemplate(registry);
+        if (!Check(tid != kInvalid, "MT-5 前置：模板必须登记成功"))
+            return;
+
+        const ModelTemplateHandle handle = registry->GetModelTemplateHandle(tid);
+
+        ResourceHolderShare<ModelTemplateTag> first;
+        if (!Check(registry->AcquireModelTemplateShare(handle, first), "MT-5 前置：首份份额必须发行"))
+            return;
+
+        Check(first.Release() == HolderReleaseStatus::ReleasedLast,
+              "MT-5 归还最后一份必须报 ReleasedLast");
+        Check(!registry->ModelTemplateHasShares(handle), "MT-5 归还后不得再报有份额");
+
+        // 模板仍活着（退休由调用方驱动）⇒ 必须能重新绑定。
+        ResourceHolderShare<ModelTemplateTag> second;
+        Check(registry->AcquireModelTemplateShare(handle, second),
+              "MT-5 模板仍存活时必须能重新取得份额（无退休意图的占位必须撤销）");
+        Check(registry->ModelTemplateShareCount(handle) == 1,
+              "MT-5 重新取得后份额数必须为 1");
+        Check(second.Release() == HolderReleaseStatus::ReleasedLast,
+              "MT-5 第二份归还同样必须可判定");
+    }
+
+    // ── MT-6：退休预检必须无副作用，且不替代份额判据 ─────────────────────
+    void TestPreflight()
+    {
+        graph::GraphModuleManager mgr;
+        auto *registry = MakeRegistry(mgr);
+
+        if (!Check(registry != nullptr, "MT-6 前置：host-backed 注册表必须能初始化"))
+            return;
+
+        ResourceHolderRegistry<ModelTemplateTag> holders;
+        registry->SetModelTemplateHolders(&holders);
+
+        const uint32_t tid = MakeTemplate(registry);
+        if (!Check(tid != kInvalid, "MT-6 前置：模板必须登记成功"))
+            return;
+
+        Check(graph::ModelTemplateManager::CanRetireModelTemplate(registry, tid),
+              "MT-6 有效模板的退休预检必须成功");
+        Check(!graph::ModelTemplateManager::CanRetireModelTemplate(registry, kInvalid)
+           && !graph::ModelTemplateManager::CanRetireModelTemplate(registry, 9999u),
+              "MT-6 无效模板的退休预检必须失败");
+
+        const ModelTemplateHandle handle = registry->GetModelTemplateHandle(tid);
+
+        ResourceHolderShare<ModelTemplateTag> share;
+        if (!Check(registry->AcquireModelTemplateShare(handle, share), "MT-6 前置：份额必须发行"))
+            return;
+
+        // 预检只看行状态，不看份额 —— 它不能替代份额判据。
+        Check(graph::ModelTemplateManager::CanRetireModelTemplate(registry, tid),
+              "MT-6 预检不得因有份额而改变结论（份额是另一道门）");
+
+        const void *owner = reinterpret_cast<const void *>(0x1234);
+        Check(!graph::ModelTemplateManager::RetireModelTemplate(registry, tid, 100, owner),
+              "MT-6 有份额时退休仍必须被拒绝（预检通过不等于可退休）");
+        Check(registry->ResolveModelTemplateID(handle) == tid,
+              "MT-6 预检与拒绝都必须无副作用（身份仍解析到本行）");
+    }
+
     // ── MT-C：源码契约 ────────────────────────────────────────────────────
     void TestSourceContract()
     {
@@ -318,6 +428,39 @@ namespace
         Check(!hdr.Contains("ResourceHolderRegistry<TextureAssetTag>")
            && !hdr.Contains("ResourceHolderRegistry<GeometryAssetTag>"),
               "MT-C14 模板不得持其它资产的份额（跨资源关系由依赖图表达）");
+
+        // ── fix-model-template-retire ──────────────────────────────────────
+        // ① `ReleaseID` 不得绕过份额门（它只承担构建失败回滚）。
+        Check(SegmentContains(hdr, "bool ReleaseID(GlobalSSBOType type",
+                              "const bool accepted = pool->Release(id, ready_epoch);",
+                              "ModelTemplateHasShares(GetModelTemplateHandle(id))"),
+              "MT-C15 ReleaseID 必须先问份额（已发布模板不得被静默拆掉）");
+
+        // ② 解绑后重新绑定必须能再次取得份额（无退休意图的占位必须撤销）。
+        Check(SegmentContains(hdr, "bool AcquireModelTemplateShare(",
+                              "bool Write(GlobalSSBOType type",
+                              "WithdrawPendingReturn(handle)"),
+              "MT-C16 发行份额必须先撤销无退休意图的待交接占位");
+
+        // ③ 交份额之前必须有预检 + 「只有我这一份」的判据；失败必须恢复份额。
+        Check(OrderedBefore(builder_cpp,
+                            "ModelTemplateManager::CanRetireModelTemplate(registry, template_id)",
+                            "table->ReleaseTemplateShare(template_id)")
+           && OrderedBefore(builder_cpp,
+                            "ModelTemplateShareCount(template_handle) > 1",
+                            "table->ReleaseTemplateShare(template_id)"),
+              "MT-C17 销毁模板必须先预检、再确认没有别的消费者，才交份额");
+
+        Check(TailContains(builder_cpp, "bool DestroyMultiMaterialModelTemplate(",
+                           "table->AcquireTemplateShare(template_id)"),
+              "MT-C18 退休失败必须恢复本表份额（不得留无保护的绑定）");
+
+        Check(OrderedBefore(table_cpp,
+                            "CanRetireModelTemplate(registry, id)",
+                            "ReleaseTemplateShare(id)")
+           && TailContains(table_cpp, "bool ModelTemplateMaterialTable::Clear(",
+                           "AcquireTemplateShare(id)"),
+              "MT-C19 清表必须同样先预检/数份额再交份额，失败就地恢复");
     }
 }//namespace
 
@@ -328,6 +471,9 @@ int main()
     TestSharesBlockRetirement();
     TestRetirementWithoutRegistry();
     TestRejectsDeadIdentity();
+    TestReleaseIdRespectsShares();
+    TestRebindAfterLastReturn();
+    TestPreflight();
     TestSourceContract();
 
     if (g_failed == 0)

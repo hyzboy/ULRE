@@ -453,6 +453,18 @@ public:
         if (!pool)
             return false;
 
+        // 已发布的模板行不得绕过消费者份额（fix-model-template-retire）。
+        // `ReleaseID` 在本域只承担「构建失败回滚」：那条路径上模板从未对外发布，
+        // 因此没有任何绑定/份额。一旦有份额，说明它在被消费者使用，只允许走
+        // `RetireModelTemplate*` 的份额判据，绝不静默销毁。
+        if (type == GlobalSSBOType::ModelTemplatePool
+         && ModelTemplateHasShares(GetModelTemplateHandle(id)))
+        {
+            GLogError(u8"[GlobalSSBOBufferRegistry] ReleaseID 被拒绝：模板行 %u 仍有消费者份额"
+                      u8"（已发布模板必须走退休入口）", id);
+            return false;
+        }
+
         const bool accepted = pool->Release(id, ready_epoch);
         if (!accepted)
             return false;   // 被 pin / 拒绝：行仍归本模板，句柄必须继续有效
@@ -514,6 +526,21 @@ public:
     }
 
     /**
+     * 该模板身份当前的在世份额数（未注入注册表 / 无效身份 ⇒ 0）。
+     *
+     * 「自己那一份」与「别人那一份」的区分只能靠计数：份额机制不记录持有者。
+     * 调用方（世界绑定表）在交出自身份额之前先问一次，> 1 就说明还有别的
+     * 消费者 —— 此时**什么都不该动**，否则交出份额后绑定仍在却没有保护。
+     */
+    uint32 ModelTemplateShareCount(const ModelTemplateHandle handle) const noexcept
+    {
+        if (!model_template_holders_ || !handle.IsValid())
+            return 0;
+
+        return model_template_holders_->Count(handle);
+    }
+
+    /**
      * 发行一份模板份额。
      *
      * 未注入注册表 / 身份不可解析 / 身份已进入退休 ⇒ 失败（fail-closed）。
@@ -530,7 +557,29 @@ public:
         if (ResolveModelTemplateID(handle) == ssbo::kInvalidModelTemplateID)
             return false;
 
-        return model_template_holders_->Acquire(handle, out_share) == HolderAcquireStatus::Ok;
+        // 上一次「最后一份归还」留下的占位不表示退休：模板退休是**调用方驱动**的
+        // （本域不装最后归还钩子）。身份仍可解析 ⇒ 撤销占位后重新发行，否则解绑
+        // 后重新绑定同一模板会永久失败。
+        if (model_template_holders_->HasPendingReturn(handle))
+        {
+            if (ResolveModelTemplateID(handle) == ssbo::kInvalidModelTemplateID)
+                return false;
+
+            model_template_holders_->WithdrawPendingReturn(handle);
+        }
+
+        if (model_template_holders_->Acquire(handle, out_share) != HolderAcquireStatus::Ok)
+            return false;
+
+        // 发行与「受理退休」之间没有锁：拿到份额后必须再确认身份仍可解析，
+        // 否则会让新消费者在已闭入的身份上开始使用。
+        if (ResolveModelTemplateID(handle) == ssbo::kInvalidModelTemplateID)
+        {
+            out_share.Release();
+            return false;
+        }
+
+        return true;
     }
 
     bool Write(GlobalSSBOType type, uint32_t id, const void *data, uint32_t bytes)

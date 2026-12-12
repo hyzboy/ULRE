@@ -675,13 +675,31 @@ namespace hgl::ecs
         auto *table = context->RenderData().TemplateMaterials();
         const bool has_binding = table && table->HasBinding(template_id);
 
-        // c44：本表的份额必须先交出去，否则 `RetireModelTemplate` 会被自己的份额挡住。
-        // 只交份额、不动绑定 —— 下面的 `UnregisterBinding` 仍按原顺序摘行。
-        if (table && !table->ReleaseTemplateShare(template_id))
+        const hgl::ModelTemplateHandle template_handle =
+            registry->GetModelTemplateHandle(template_id);
+
+        // ① 预检：模板行与全部部件行都必须走得通。走不通 ⇒ 一个字节都不改
+        //    （绑定、份额、身份全保留），调用方可以稍后重试。
+        if (!graph::ModelTemplateManager::CanRetireModelTemplate(registry, template_id))
+            return false;
+
+        // ② 还有**别的**消费者 ⇒ 同样什么都不动。
+        //    先交份额再发现退不了，会留下「绑定仍在、却没有份额保护」的窗口；
+        //    份额机制不记录持有者，因此只能靠计数区分「我这 1 份」与「别人那份」。
+        if (has_binding && registry->ModelTemplateShareCount(template_handle) > 1)
+        {
+            GLogError(u8"[DestroyMultiMaterialModelTemplate] Template %u still has other consumers; "
+                      u8"binding and share kept", template_id);
+            return false;
+        }
+
+        // ③ 交本表份额（不发脾气：失败说明份额状态与预期不符，保持原样）。
+        if (has_binding && !table->ReleaseTemplateShare(template_id))
         {
             GLogError(u8"[DestroyMultiMaterialModelTemplate] Cannot release template share: %u", template_id);
             return false;
         }
+
         // owner 必须与 CollectRetiredTemplates 的回收域取同一个表达式：
         // 这里用 GetWorldIdentity() 而不是裸 context —— 今天二者相等只因为
         // ECSContext 构造 render_data 时把 this 当世界身份传了进去
@@ -692,7 +710,15 @@ namespace hgl::ecs
                 graph::MaterialTextureConfigurationRetireEpoch(
                     context->RenderData().GetGraphicsSubmitSerial()),
                 context->RenderData().GetWorldIdentity()))
+        {
+            // 预检已过、份额已降为 0，失败只可能来自行状态的时序变化：
+            // 就地恢复本表份额，绝不留一个没有保护的活绑定。
+            if (has_binding && !table->AcquireTemplateShare(template_id))
+                GLogError(u8"[DestroyMultiMaterialModelTemplate] Retire failed AND share restore failed "
+                          u8"for template %u (binding is unprotected)", template_id);
+
             return false;
+        }
         if (has_binding)
             return table->UnregisterBinding(template_id);
         return true;

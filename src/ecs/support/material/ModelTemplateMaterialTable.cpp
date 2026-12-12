@@ -286,6 +286,22 @@ namespace hgl::ecs
         return true;
     }
 
+    bool ModelTemplateMaterialTable::AcquireTemplateShare(uint32_t template_id)
+    {
+        TemplateRenderBinding *binding = FindBindingRaw(template_id);
+        if (!binding)
+            return true;                    // 没有绑定就没有需要恢复的权益
+
+        if (binding->share.IsValid())
+            return true;                    // 已经持有：幂等
+
+        auto *owner = ResolveTemplateIdentityOwner();
+        if (!owner)
+            return false;
+
+        return owner->AcquireModelTemplateShare(binding->template_handle, binding->share);
+    }
+
     void ModelTemplateMaterialTable::CollectRetiredTemplates()
     {
         auto *graphics = render_data ? render_data->GetGraphicsContext() : nullptr;
@@ -414,31 +430,64 @@ namespace hgl::ecs
                     continue;
                 }
 
-                // c44：本表自己的份额必须先交出去，否则 `RetireModelTemplate` 会被
-                // 自己的份额挡住（份额机制不区分「谁」在用，只区分「还有没有人」）。
-                // 交份额不动绑定内容，下面的 `UnregisterBinding` 仍能正常摘行。
-                if (!ReleaseTemplateShare(id))
-                {
-                    GLogError(u8"[ModelTemplateMaterialTable] Clear: cannot release share for row=%u", id);
-                    complete = false;
-                    continue;
-                }
-
+                // fix-model-template-retire：顺序必须是
+                //   预检（行/部件行都走得通）→ 确认没有别的消费者 → 才交本表份额 → 退休。
+                // 先交份额再发现退不了，会留下「绑定仍在、却没有份额保护」的窗口。
                 if (registry->ResolveModelTemplateID(binding->template_handle) == id)
                 {
+                    if (!graph::ModelTemplateManager::CanRetireModelTemplate(registry, id))
+                    {
+                        GLogError(u8"[ModelTemplateMaterialTable] Clear: preflight failed for row=%u "
+                                  u8"(binding and share kept for retry)", id);
+                        complete = false;
+                        continue;
+                    }
+
+                    if (registry->ModelTemplateShareCount(binding->template_handle) > 1)
+                    {
+                        GLogError(u8"[ModelTemplateMaterialTable] Clear: row=%u still has other consumers "
+                                  u8"(binding and share kept)", id);
+                        complete = false;
+                        continue;
+                    }
+
+                    // 本表自己的份额必须交出去，否则退休会被自己挡住。
+                    if (!ReleaseTemplateShare(id))
+                    {
+                        GLogError(u8"[ModelTemplateMaterialTable] Clear: cannot release share for row=%u", id);
+                        complete = false;
+                        continue;
+                    }
+
                     if (!graph::ModelTemplateManager::RetireModelTemplate(
                             registry, id,
                             graph::MaterialTextureConfigurationRetireEpoch(
                                 render_data->GetGraphicsSubmitSerial()),
                             render_data->GetWorldIdentity()))
                     {
-                        GLogError(u8"[ModelTemplateMaterialTable] Clear: RetireModelTemplate failed for row=%u", id);
+                        // 预检已过、份额已归零，失败只可能来自行状态的并发/时序变化：
+                        // 就地恢复份额，绝不留一个没有保护的活绑定。
+                        // 注意：日志宏内部含 if/else，不能把它当成 if 的单语句体。
+                        if (!AcquireTemplateShare(id))
+                        {
+                            GLogError(u8"[ModelTemplateMaterialTable] Clear: row=%u retire failed AND "
+                                      u8"share restore failed (binding is unprotected)", id);
+                        }
+                        else
+                        {
+                            GLogError(u8"[ModelTemplateMaterialTable] Clear: RetireModelTemplate failed for row=%u "
+                                      u8"(share restored)", id);
+                        }
                         complete = false;
                         continue;
                     }
                 }
                 else
                 {
+                    // 身份已失效：本表的份额已无意义（身份不可解析），先交掉再做账。
+                    if (!ReleaseTemplateShare(id))
+                        GLogError(u8"[ModelTemplateMaterialTable] Clear: cannot release stale share for row=%u", id);
+
                     auto *pool = registry->GetPool(graph::GlobalSSBOType::ModelTemplatePool);
                     const auto current = registry->GetModelTemplateHandle(id);
                     if (!pool || (!current.IsValid() && pool->IsActive(id) && !pool->IsPendingRelease(id)))
