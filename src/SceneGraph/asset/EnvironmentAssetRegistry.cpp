@@ -2,6 +2,7 @@
 
 #include <hgl/asset/AssetURI.h>
 #include <hgl/asset/generated/EnvironmentSerialize.gen.h>
+#include <hgl/core/ResourceRegistryTransaction.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/filesystem/Path.h>
 #include <hgl/log/Log.h>
@@ -39,6 +40,31 @@ namespace hgl::graph
             return IsEnvironmentFlatFile(name) || IsEnvironmentTomlFile(name);
         }
     }//namespace
+
+    EnvironmentAssetRegistry::EnvironmentAssetRegistry()
+    {
+        // 独立注册域：同类型的两张表（或表销毁后重建）必须得到不同身份，
+        // 否则跨表旧身份会静默命中新表的对象。
+        slot_map.BindDomain(
+            GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Environment)));
+
+        // 身份级退休需要准入权威。图恒无跨资源边，绑定失败必须如实记录：
+        // 没有权威就不允许受理单资产退休（fail-closed）。
+        retire_book_bound_ = retire_book_.Bind(identity_graph_);
+
+        if (!retire_book_bound_)
+            GLogError(u8"[EnvironmentAssetRegistry] 退休簿依赖图寿命信标绑定失败："
+                        u8"单资产退休受理将 fail-closed（Clear()/关闭路径不受影响）");
+    }
+
+    EnvironmentAssetRegistry::~EnvironmentAssetRegistry()
+    {
+        // 遥测：注销发布者，必须在槽表销毁前完成（账本登记的是槽表地址）。
+        GetResourceTelemetryLedger().Unpublish(this);
+
+        // 身份必须确定解析失败，否则消费者会读到已释放槽位。
+        slot_map.CloseDomain();
+    }
 
     bool EnvironmentAssetRegistry::Validate(const EnvironmentSpec &spec, AnsiString &out_error) const
     {
@@ -98,6 +124,26 @@ namespace hgl::graph
         }
 
         asset->SetSource(label);
+
+        // 代际身份（c52）：两阶段登记，身份预留 + 提交全部成功才算入表。
+        // 失败时把刚建的记录摘掉，绝不留下「表里有记录、身份没发」的半登记。
+        {
+            ResourceRegistryTransaction<EnvironmentTag, EnvironmentAsset> tx;
+
+            if (tx.PrepareUnnamed(slot_map, asset) != RegistryPrepareResult::Ok
+                || !tx.Commit().IsValid())
+            {
+                GLogError(u8"[EnvironmentAssetRegistry] 环境身份登记失败，记录已摘除: source=%ls",
+                          label ? label : OS_TEXT("<memory>"));
+
+                EnvironmentAsset *detached = asset;
+                assets.DetachByValue(detached);
+                delete detached;
+                return nullptr;
+            }
+
+            GetResourceTelemetryLedger().Publish(this, slot_map, sizeof(EnvironmentAsset));
+        }
 
         // 重名只告警不拒绝：身份首先由 URI / 路径决定，重名不会串数据，
         // 但会让 `env:@Name` 只命中第一个 —— 作者该知道这件事。
@@ -443,7 +489,125 @@ namespace hgl::graph
 
     void EnvironmentAssetRegistry::Clear()
     {
+        // c52：身份作废要等身份已不可解析之后才受理（权威仍判存活时 `Forget`
+        // 返回 IdentityAlive 并原样保留），因此全程先收集身份，最后统一作废。
+        ValueArray<EnvironmentHandle> share_handles;
+
+        SnapshotHandles(share_handles);
+
+        // 倒序遍历：每轮 i 恒为末元素，`DetachByValue` 不会把未处理的元素换进来。
+        for (int i = assets.GetCount() - 1; i >= 0; --i)
+        {
+            EnvironmentAsset *const asset = assets.At(i);
+            const EnvironmentHandle handle = HandleOf(asset);
+
+            // 身份层：先失效，再决定物理销毁（借用中由槽表扣留，归还后收割）。
+            EnvironmentAsset *handed_back = nullptr;
+            const EnvironmentSlotMap::ReleaseResult identity =
+                handle.IsValid() ? slot_map.ReleaseSlot(handle, handed_back)
+                                 : EnvironmentSlotMap::ReleaseResult::Failed;
+
+            EnvironmentAsset *detached = asset;
+            assets.DetachByValue(detached);     // 摘掉所有权，责任唯一
+
+            if (identity == EnvironmentSlotMap::ReleaseResult::Released)
+                delete (handed_back ? handed_back : asset);
+            else if (identity == EnvironmentSlotMap::ReleaseResult::DeferredUses)
+                { /* 槽表扣留，归还后由 ~slot_map 收尾 */ }
+            else if (!handle.IsValid() || slot_map.BorrowCountOf(handle) == 0)
+                delete asset;                   // 从未入表 / 无借用 ⇒ 可直接销毁
+        }
+
+        // 兜底：在途预留等不在 assets 里的槽位同样必须失效。
+        slot_map.InvalidateAll();
+
+        ForgetShares(share_handles);
+
         last_error.Clear();
-        assets.Clear();
+    }
+
+    // ── c52-environment：身份级退休与消费者份额 ──────────────────────────────
+
+    bool EnvironmentAssetRegistry::OnLastShareReturn(void *user, const EnvironmentHandle handle)
+    {
+        EnvironmentAssetRegistry *const self = static_cast<EnvironmentAssetRegistry *>(user);
+
+        if (!self || !handle.IsValid())
+            return false;
+
+        // 已受理（含正在执行中的那次）⇒ 本次归还只需清账，不能重复申请，
+        // 否则归还会被判 HandoffDeferred，份额反而迟迟交不出去。
+        if (self->IsClosing(handle))
+            return true;
+
+        if (!self->retire_book_bound_)
+            return false;   // 没有准入权威 ⇒ 责任留在注册表，等关闭路径整体收敛
+
+        const RetireAcceptStatus status = self->retire_book_.Request(handle);
+
+        return status == RetireAcceptStatus::Accepted
+            || status == RetireAcceptStatus::AlreadyPending;
+    }
+
+    RetireExecuteStatus EnvironmentAssetRegistry::OnExecuteRetirement(void *owner,
+                                                                     const EnvironmentHandle handle,
+                                                                     void *)
+    {
+        EnvironmentAssetRegistry *const self = static_cast<EnvironmentAssetRegistry *>(owner);
+
+        if (!self || !handle.IsValid())
+            return RetireExecuteStatus::RejectedStale;
+
+        EnvironmentAsset *const asset = self->slot_map.PeekForDiagnostics(handle);
+
+        if (!asset)
+            return RetireExecuteStatus::RejectedStale;
+
+        // 还有消费者声明要长期持有它 ⇒ 等最后一份归还（钩子会重新受理）。
+        if (self->HasShares(handle))
+            return RetireExecuteStatus::Waiting;
+
+        EnvironmentAsset *handed_back = nullptr;
+
+        switch (self->slot_map.ReleaseSlot(handle, handed_back))
+        {
+            case EnvironmentSlotMap::ReleaseResult::Released:
+                // 必须先摘掉拥有型数组的引用，再销毁（否则双份释放）。
+                self->DetachFromAssets(handed_back ? handed_back : asset);
+
+                if (handed_back)
+                    delete handed_back;
+
+                return RetireExecuteStatus::Retired;
+
+            case EnvironmentSlotMap::ReleaseResult::DeferredUses:
+                // 身份已失效、载荷被槽表扣留到借用归还 —— 退役已发生。
+                self->DetachFromAssets(asset);
+                return RetireExecuteStatus::Retired;
+
+            default:
+                // 身份/容量未能变更 ⇒ 责任仍在，下一轮重试。
+                return RetireExecuteStatus::Waiting;
+        }
+    }
+
+    void EnvironmentAssetRegistry::DetachFromAssets(EnvironmentAsset *asset)
+    {
+        if (!asset)
+            return;
+
+        // `DetachByValue` 只断开所有权、不 delete；erase 会让后续元素左移，
+        // 因此本函数一次只处理一条（退休执行器每条只调一次）。
+        EnvironmentAsset *detached = asset;
+        assets.DetachByValue(detached);
+    }
+
+    void EnvironmentAssetRegistry::ForgetShares(const ValueArray<EnvironmentHandle> &handles) noexcept
+    {
+        if (!holders_)
+            return;
+
+        for (int i = 0; i < handles.GetCount(); ++i)
+            holders_->Forget(handles[i]);
     }
 }//namespace hgl::graph

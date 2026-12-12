@@ -111,8 +111,22 @@ namespace hgl
             /// 本次托管的完整配置（阶段 3 的太阳耦合 / SH 重算要回读）。
             SkyEnvironmentConfig sky_config;
 
+            /// 环境资产的消费者份额（c52-environment）。声明在 `environment_registry`
+            /// 之前 ⇒ 逆序析构时比它活得久（注册表只持非拥有指针）。
+            ///
+            /// 目前只有一个消费者会跨帧持有环境资产：`EnvironmentAssetObject`
+            /// （`AssetFactory` 外壳）。它在持有期内取一份份额，因此
+            /// `RequestRelease()` 会等它归还；`EnvironmentSystem` 自己在
+            /// `SetupSkyEnvironment(uri)` 里只做**同一次调用内**的解析，不需要份额。
+            ResourceHolderRegistry<EnvironmentTag> environment_holders;
+
             /// `env:` URI 的解析缓存（`SetupSkyEnvironment(uri)` 用；`env:@Name` 依赖它）。
             /// 生命周期跟随本系统，因此同一份资产在反复热切之间只解析一次。
+            ///
+            /// **域边界**：这里只有 CPU 侧参数（`EnvironmentSpec`）；GPU 侧的 env
+            /// profile（`ambient_env` 参数块 / 天空贴图句柄）归
+            /// `graph::EnvironmentManager`。两者之间没有份额 —— 本表删掉一份资产
+            /// 不会让任何 profile 失效。
             graph::EnvironmentAssetRegistry environment_registry;
 
             graph::EnvProfileID ResolveProfileID() const;

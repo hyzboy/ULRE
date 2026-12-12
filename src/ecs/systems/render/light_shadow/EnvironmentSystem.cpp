@@ -25,6 +25,10 @@ namespace hgl::ecs
         : RenderSystem(name)
     {
         SetExecutionPhase(ExecutionPhase::RenderPreBeginFrame);
+
+        // 环境资产份额（c52）：注册表只拿非拥有指针。最后一份归还时把该身份重新
+        // 泊入退休簿，因此「还有消费者在世 ⇒ 拒绝退休」不会让退休永远等不到下一次尝试。
+        environment_registry.SetHolders(&environment_holders);
     }
 
     EnvironmentSystem::~EnvironmentSystem() = default;

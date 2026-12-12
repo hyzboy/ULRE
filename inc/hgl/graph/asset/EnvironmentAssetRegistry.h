@@ -22,7 +22,15 @@
  * 线程约定：主线程（与所有其它资产表一致，内部无锁）。
  */
 
+#include <hgl/asset/AssetURI.h>
 #include <hgl/graph/asset/EnvironmentAsset.h>
+#include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceBorrow.h>
+#include <hgl/core/ResourceDependencyGraph.h>
+#include <hgl/core/ResourceDomain.h>
+#include <hgl/core/ResourceHolderRights.h>
+#include <hgl/core/ResourceRetireBook.h>
+#include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/String.h>
 
@@ -35,12 +43,50 @@ namespace hgl::graph
      * （`schema` 版本、`sh9.bands` 必须是 9 条……）不过就注册失败，原因留给
      * `GetLastError()`。这样下游 `SetupSkyEnvironment(uri)` 不需要再做任何校验，
      * 也不会出现"拿到半个配置"的中间态。
+     *
+     * ── 身份层（c52-environment）──────────────────────────────────────────────
+     *
+     * 与 `MaterialDataBlockRegistry` / `MaterialRecipeRegistry` 同一形状：表里存
+     * 代际身份，跨帧消费者持 `EnvironmentHandle`；单条淘汰走
+     * `ResourceRetireBook<EnvironmentTag>`，多消费者通过
+     * `ResourceHolderRegistry<EnvironmentTag>` 声明「我在用」，最后一份归还时把
+     * 退休请求重新泊回簿里。
+     *
+     * 与 `EnvironmentManager` 的**域边界**（不要混）：
+     *   本表 = CPU 侧的**参数来源**（`EnvironmentSpec` 文本/二进制，可离线用）；
+     *   `EnvironmentManager`（`GraphicsContext` 模块）= GPU 侧的 env profile
+     *   （`ambient_env` 参数块、天空贴图句柄）所有者。
+     *   两者之间没有份额：本表不认识任何 GPU 资源，删掉一份 `EnvironmentAsset`
+     *   不会让任何 profile 失效 —— profile 的输入在 `SetupSkyEnvironment()`
+     *   那一次调用里已经拷进 `SkyEnvironmentConfig`。
      */
     class EnvironmentAssetRegistry
     {
+    public:
+
+        using EnvironmentBorrow = ResourceBorrow<EnvironmentTag, EnvironmentAsset>;
+        using EnvironmentSlotMap = GenerationalSlotMap<EnvironmentTag, EnvironmentAsset>;
+
     private:
 
         ManagedArray<EnvironmentAsset>  assets;
+
+        /// 代际身份槽表（c52）。`assets` 是拥有容器，这里只附加身份。
+        EnvironmentSlotMap              slot_map;
+
+        /// 退休簿依赖图。环境资产不引用任何别的资产身份（`[ibl]` 里是路径/URI
+        /// 文本，装载发生在 `EnvironmentSystem`），因此这张图恒为空边集，
+        /// 作用仅是给退休簿提供准入权威。
+        ResourceDependencyGraph         identity_graph_;
+
+        /// 身份级退休准入。声明在图之后 ⇒ 逆序析构时图比簿活得久。
+        ResourceRetireBook<EnvironmentTag> retire_book_;
+
+        /// 份额注册表（非拥有）。为空 ⇒ 份额机制未接线，行为与接入前一致。
+        ResourceHolderRegistry<EnvironmentTag> *holders_ = nullptr;
+
+        /// 退休簿是否绑定成功；失败则单资产退休受理一律 fail-closed。
+        bool retire_book_bound_ = false;
 
         AnsiString                      last_error;     ///<最近一次失败的完整原因
 
@@ -51,13 +97,27 @@ namespace hgl::graph
 
         EnvironmentAsset *Attach(EnvironmentSpec &&spec, const os_char *label);
 
+        /// 最后一份份额归还：只**受理**退休请求，不泵动（会重入执行器）。
+        static bool OnLastShareReturn(void *user, EnvironmentHandle handle);
+
+        /// 退休执行器：无份额时物理退休一次；否则保留等待。
+        static RetireExecuteStatus OnExecuteRetirement(void *owner, EnvironmentHandle handle,
+                                                      void *user);
+
+        /// 从拥有型 `assets` 摘掉该载荷（不 delete），使物理销毁责任唯一。
+        void DetachFromAssets(EnvironmentAsset *asset);
+
+        /// 让给定身份的份额记录失效。**必须**在身份已不可解析之后调用。
+        void ForgetShares(const ValueArray<EnvironmentHandle> &handles) noexcept;
+
     public:
 
-        EnvironmentAssetRegistry() = default;
-        ~EnvironmentAssetRegistry() = default;
+        EnvironmentAssetRegistry();
+        ~EnvironmentAssetRegistry();
 
         NO_COPY(EnvironmentAssetRegistry)
         NO_MOVE(EnvironmentAssetRegistry)
+
 
     public:     // 装配
 
@@ -115,6 +175,156 @@ namespace hgl::graph
         /// 最近一次失败的原因（诊断用，可能为空）
         const AnsiString &GetLastError() const { return last_error; }
 
+        // ── 代际身份 / 借用 / 份额 / 身份级退休（c52-environment）──────────────
+        //
+        // 既有裸指针入口（`GetOrLoadURI` / `FindByName` / `FindAssetByPath` /
+        // `FindByResourceId` / `GetAssetAt`）保留给**同帧诊断、工具与用例**；
+        // 生产侧跨帧持有必须改持 `EnvironmentHandle`。
+        //
+        // 生命周期的两条通道：
+        //   · 批关闭 —— `Clear()`（整表，问门只问闸门不问单条证据）；
+        //   · 单条淘汰 —— `RequestRelease()` + `PumpRetirement()`。
+
+        /// 生产借用入口：借用期内即使 `Clear()`，载荷也推迟到归还后才销毁。
+        EnvironmentBorrow Borrow(const EnvironmentHandle handle)
+        {
+            return EnvironmentBorrow::Borrow(slot_map, handle);
+        }
+
+        /// 身份 → 环境资产；失效返回 nullptr。**诊断用途**。
+        EnvironmentAsset *Resolve(const EnvironmentHandle handle)
+        {
+            return slot_map.PeekForDiagnostics(handle);
+        }
+
+        const EnvironmentAsset *Resolve(const EnvironmentHandle handle) const
+        {
+            return slot_map.PeekForDiagnostics(handle);
+        }
+
+        /// 环境资产 → 身份；不在表中返回无效身份。
+        EnvironmentHandle HandleOf(const EnvironmentAsset *asset) const
+        {
+            return slot_map.FindHandle(asset);
+        }
+
+        /// 该身份是否仍存活（可解析）。
+        bool IsHandleAlive(const EnvironmentHandle handle) const
+        {
+            return handle.IsValid() && slot_map.IsAlive(handle);
+        }
+
+        /// 句柄版按 URI 取（内部与 `GetOrLoadURI` 同一路径，只是交付身份）。
+        EnvironmentHandle GetOrLoadURIHandle(const OSString &uri)
+        {
+            return HandleOf(GetOrLoadURI(uri));
+        }
+
+        /// 句柄版按名字取
+        EnvironmentHandle FindHandleByName(const char *name) const
+        {
+            return slot_map.FindHandle(FindByName(name));
+        }
+
+        /// 句柄版按来源路径取
+        EnvironmentHandle FindHandleByPath(const OSString &path) const
+        {
+            return slot_map.FindHandle(FindAssetByPath(path));
+        }
+
+        /// 句柄版按下标取（越界返回无效身份）
+        EnvironmentHandle HandleAt(const int index) const
+        {
+            return slot_map.FindHandle(GetAssetAt(index));
+        }
+
+        /// 把当前全部身份拷进调用方缓冲，返回身份数（生产代码唯一允许的整表遍历入口）
+        int SnapshotHandles(ValueArray<EnvironmentHandle> &out) const
+        {
+            out.Clear();
+
+            for (int i = 0; i < assets.GetCount(); ++i)
+            {
+                const EnvironmentHandle handle = HandleOf(assets.At(i));
+
+                if (handle.IsValid())
+                    out.Add(handle);
+            }
+
+            return out.GetCount();
+        }
+
+        EnvironmentSlotMap::Stats GetHandleStats() const { return slot_map.GetStats(); }
+
+        /// 注入份额注册表（非拥有）+ 安装最后归还钩子。重复调用幂等。
+        void SetHolders(ResourceHolderRegistry<EnvironmentTag> *holders) noexcept
+        {
+            holders_ = holders;
+
+            if (holders_)
+                holders_->SetLastReturnHook(&OnLastShareReturn, this);
+        }
+
+        /// 该身份是否仍有在世份额（未注入注册表 ⇒ false）。
+        bool HasShares(const EnvironmentHandle handle) const noexcept
+        {
+            return holders_ && handle.IsValid() && holders_->HasAny(handle);
+        }
+
+        /// 发行一份份额；未注入注册表 / 身份不可解析 / 已进入退休 ⇒ 失败（fail-closed）。
+        bool AcquireShare(const EnvironmentHandle handle,
+                          ResourceHolderShare<EnvironmentTag> &out_share)
+        {
+            if (!holders_ || !handle.IsValid() || IsClosing(handle))
+                return false;
+
+            if (!slot_map.IsAlive(handle))
+                return false;
+
+            return holders_->Acquire(handle, out_share) == HolderAcquireStatus::Ok;
+        }
+
+        /// 该身份是否已进入退休（准入已关闭、等待执行）。
+        bool IsClosing(const EnvironmentHandle handle) const noexcept
+        {
+            return handle.IsValid() && retire_book_.IsClosing(handle);
+        }
+
+        uint32 PendingRetirementCount() const noexcept { return retire_book_.PendingCount(); }
+
+        /**
+         * 受理一次单资产退休请求。
+         *
+         * 与 `Clear()` 的分工：`Clear()` 是整表关闭；本入口是单条退休，受理后
+         * 立刻关闭该身份的准入（新份额被拒），执行由 `PumpRetirement()` 推进 ——
+         * 不在这里同步销毁，避免在份额归还调用栈里重入。
+         */
+        RetireAcceptStatus RequestRelease(const EnvironmentHandle handle)
+        {
+            if (!handle.IsValid() || !slot_map.IsAlive(handle))
+                return RetireAcceptStatus::RejectedInvalid;
+
+            if (!retire_book_bound_)
+                return RetireAcceptStatus::RejectedUnavailable;
+
+            return retire_book_.Request(handle);
+        }
+
+        /// 泵动退休簿；返回本次真正退休的条数。
+        uint32 PumpRetirement()
+        {
+            if (retire_book_.PendingCount() == 0)
+                return 0;
+
+            return retire_book_.Pump(this, &OnExecuteRetirement);
+        }
+
+        /**
+         * 清空表。
+         *
+         * 顺序不能换：份额作废要等身份已不可解析之后（`ResourceHolderRegistry::
+         * Forget` 在权威仍判存活时返回 `IdentityAlive` 并原样保留份额）。
+         */
         void Clear();
     };//class EnvironmentAssetRegistry
 }//namespace hgl::graph

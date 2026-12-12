@@ -937,6 +937,8 @@ add_ecs_test(TestTextureAssetShares tests/TestTextureAssetShares.cpp)
 add_ecs_test(TestMaterialRecipeLifecycle tests/TestMaterialRecipeLifecycle.cpp)
 # c42-material-data：数据块身份级退休 + 消费者份额（句柄往返、借用推迟载荷、两阶段登记回滚）。
 add_ecs_test(TestMaterialDataBlockLifecycle tests/TestMaterialDataBlockLifecycle.cpp)
+# c52-environment：环境资产身份级退休 + 消费者份额（域边界：与 EnvironmentManager 无份额关系）。
+add_ecs_test(TestEnvironmentLifecycle tests/TestEnvironmentLifecycle.cpp)
 # p5-test-text-buffers：文本 SSBO 三表在飞扩容、旧表保活、逐帧写入与关闭收敛真机验收。
 add_ecs_test(TestTextBufferCoverageGPU tests/TestTextBufferCoverageGPU.cpp)
 # p8-enforce-boundary：生产接线下的可执行线程边界（守卫启用 + 异线程 fail-closed）真机验收。
@@ -1781,6 +1783,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestMaterialDataBlockLifecycle
         PROPERTIES LABELS "ecs;material_data;contract;fast" TIMEOUT 120)
+
+    # c52-environment：环境资产身份级退休与消费者份额（纯 CPU，无设备）
+    add_test(
+        NAME TestEnvironmentLifecycle
+        COMMAND TestEnvironmentLifecycle
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestEnvironmentLifecycle
+        PROPERTIES LABELS "ecs;environment;contract;fast" TIMEOUT 120)
 
     # p5-test-text-buffers：文本 SSBO 三表在飞扩容与关闭收敛真机用例（串行）
     add_test(

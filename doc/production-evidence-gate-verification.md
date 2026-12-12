@@ -317,3 +317,44 @@ TUC-2/TUC-3：**任何资产背书的采样站点都必须在三个来源之一�
 
 
 
+
+## 9. 环境资产生命周期（`c52-environment`，2026-12-12）
+
+结论：`EnvironmentAssetRegistry` 原本是 `ManagedArray<EnvironmentAsset>` + 裸观察
+指针（零句柄、零份额、零单条淘汰）。现已按 `MaterialDataBlockRegistry` 同一形状
+补齐身份层。
+
+### 9.1 域边界（**最容易搞错的一处**）
+
+| 侧 | 所有者 | 内容 | 与另一侧的关系 |
+|---|---|---|---|
+| CPU 参数 | `EnvironmentAssetRegistry`（`EnvironmentSystem` 值成员） | `EnvironmentSpec`（`schema` / `visual` / `ibl` / `sh9` / `ldr`） | 无份额 |
+| GPU profile | `graph::EnvironmentManager`（`GraphicsContext` 模块） | `ambient_env` 参数块、`EnvProfileID`、天空贴图句柄 | 无份额 |
+
+两者**之间不加份额**。理由不是「懒得加」，而是：`SetupSkyEnvironment(uri)` 在
+**同一次调用内**把 spec 拷进 `SkyEnvironmentConfig`（`ApplyEnvironmentSpec`），
+之后 profile 的输入与资产表再无关系。加份额只会把「还有多少份天空配置登记着」这种
+无关事实绑到 profile 寿命上，并让 profile 的销毁多一条外部否决路径。ENV-C14 用反向
+断言钉住。
+
+`[ibl]` 里的贴图是**路径/URI 文本**，不是贴图身份 —— 装载发生在
+`EnvironmentSystem::LoadSkyTexture()`，那里的消费者份额已经由 `SkyTextureBinding`
+持有（`c24c`）。所以环境资产侧不需要也不允许再持纹理份额。
+
+### 9.2 落地内容
+
+| 层 | 落点 | 覆盖用例 |
+|---|---|---|
+| 身份 | `GenerationalSlotMap<EnvironmentTag, EnvironmentAsset>` + `ResourceRegistryTransaction` 两阶段登记（失败回滚所有权） | `TestEnvironmentLifecycle`（ENV-1/6、ENV-C11） |
+| 准入 | `ResourceRetireBook<EnvironmentTag>`（`Bind` 恒空边图；绑定失败 ⇒ `RejectedUnavailable`） | ENV-3/4/8 |
+| 份额 | `ResourceHolderRegistry<EnvironmentTag>`（`EnvironmentSystem::environment_holders`，构造时 `SetHolders`）+ 最后归还钩子 | ENV-2、ENV-C12/C13 |
+| 句柄出入口 | `Borrow` / `Resolve` / `HandleOf` / `IsHandleAlive` / `GetOrLoadURIHandle` / `FindHandleByName` / `FindHandleByPath` / `HandleAt` / `SnapshotHandles` | ENV-1 |
+| 借用期载荷推迟 | `OnExecuteRetirement` 走 `ReleaseSlot` 三态；`Clear()` 同样按三态分流 | ENV-5、ENV-7 |
+| 批关闭顺序 | `Clear()`：逐条 `ReleaseSlot` → `DetachByValue` → `delete` / 扣留 → `InvalidateAll` → `ForgetShares` | ENV-6、ENV-C10 |
+
+### 9.3 仍未迁移的一处（记录以免被当成已完成）
+
+`EnvironmentAssetObject`（`AssetFactory` 外壳）仍按裸指针持有 `EnvironmentAsset*`。
+它属于清单里的 `L`（跨帧长期观察），是**份额机制真正的生产消费者**——份额已就位，
+外壳改持 `EnvironmentHandle` + `ResourceHolderShare<EnvironmentTag>` 是独立一步，
+与 `MaterialDataBlockObject` / `GeometryAssetObject` 同一形状，合并处理更省事。
