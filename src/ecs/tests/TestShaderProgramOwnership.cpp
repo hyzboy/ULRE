@@ -522,6 +522,41 @@ namespace
             Check(destroyed == 2, "SP-8 B 由独立收割销毁");
         }
     }
+    // ── SP-9 compute 管线整体关闭的证据与身份收口（c30-shader）─────────────
+    // 逐管线证据门（`ReleaseComputePipeline`）只管单条退休；模块 `Release()`
+    // 会整体关闭槽表并删掉全部管线，必须另外：① 如实报出仍有未证实用途的条数
+    // （关闭时设备已静默，物理销毁安全，但「绕过门」这件事不能静默当干净）；
+    // ② 在槽表关闭**之前**收集身份，关闭后逐个遗忘 —— 关闭后 `FindHandle`
+    // 返回无效句柄，遗忘会静默失效，索引里留下永远不会被没收的登记。
+    void TestComputeCloseEvidenceContract()
+    {
+        AnsiString cpp;
+
+        if (!ReadSource(OS_TEXT("src/SceneGraph/module/ShaderProgramManager.cpp"), cpp))
+        {
+            Check(false, "SP-9 ShaderProgramManager.cpp 必须可读");
+            return;
+        }
+
+        Check(CountOccurrences(cpp, "compute_pipeline_slots.VisitAliveHandles(") == 1,
+              "SP-9 必须用槽表遍历收集 compute 管线身份（不得另建旁表）");
+
+        const char *collect_at = strstr(cpp.c_str(), "compute_pipeline_slots.VisitAliveHandles(");
+        const char *close_at   = strstr(cpp.c_str(), "compute_pipeline_slots.TryCloseAndTakeAlive(alive");
+        const char *forget_at  = strstr(cpp.c_str(), "ForgetComputePipelineUses(use_handles[i]);");
+
+        Check(collect_at != nullptr && close_at != nullptr && collect_at < close_at,
+              "SP-9 身份收集必须排在槽表关闭之前");
+        Check(close_at != nullptr && forget_at != nullptr && forget_at > close_at,
+              "SP-9 身份遗忘必须排在槽表关闭之后（句柄按值携带，关闭后唯一可用）");
+        Check(CountOccurrences(cpp, "ForgetComputePipelineUses(use_handles[i]);") == 1,
+              "SP-9 身份遗忘必须只做一次");
+
+        Check(CountOccurrences(cpp, "关闭时仍有 %u 条 compute 管线带着") == 1,
+              "SP-9 关闭时必须如实报出仍未证实的 compute 管线条数");
+        Check(CountOccurrences(cpp, "HasUnprovenComputePipelineUses(handle)") == 2,
+              "SP-9 整体关闭判据必须复用逐管线证据门（单条释放 + 整体关闭各一处）");
+    }
 }//namespace
 
 int main(int, char **)
@@ -534,6 +569,7 @@ int main(int, char **)
     g_phase = 6; TestOwnerSourceContract();
     g_phase = 7; TestSharedReferenceLifetime();
     g_phase = 8; TestProgramRetirementBehavior();
+    g_phase = 9; TestComputeCloseEvidenceContract();
 
     if (g_failed == 0)
     {

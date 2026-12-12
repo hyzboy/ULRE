@@ -414,8 +414,35 @@ void ShaderProgramManager::Release()
         ComputePipelineSlotMap::CloseBlockers blockers;
         ValueArray<ComputePipeline *> alive;
 
+        /* 身份必须在槽表关闭**之前**收集：关闭后 `FindHandle` 不再返回旧句柄，
+         * 之后的 `ForgetComputePipelineUses` 会静默失效，索引里留下永远不会被
+         * 没收的登记（与通道/纹理/缓冲同一类缺口）。 */
+        ValueArray<ComputePipelineHandle> use_handles;
+        uint32 unproven_uses = 0;
+
+        compute_pipeline_slots.VisitAliveHandles(
+            [&use_handles, &unproven_uses, this](const ComputePipelineHandle handle)
+            {
+                use_handles.Add(handle);
+
+                if (HasUnprovenComputePipelineUses(handle))
+                    ++unproven_uses;
+            });
+
+        if (unproven_uses != 0)
+        {
+            // 关闭时设备已静默，物理销毁是安全的；但「整体关闭绕过逐管线证据门」
+            // 这一事实必须可见，不得静默当成干净。
+            GLogError(u8"[ShaderProgramManager] 关闭时仍有 %u 条 compute 管线带着"
+                      u8"未证明的在飞用途；整体关闭绕过了逐管线证据门", unproven_uses);
+        }
+
         const ComputePipelineSlotMap::CloseResult result =
             compute_pipeline_slots.TryCloseAndTakeAlive(alive, nullptr, &blockers);
+
+        // 身份随载荷一起消失：注销索引登记（关闭后仍可安全调用，句柄按值携带）。
+        for (int i = 0; i < use_handles.GetCount(); ++i)
+            ForgetComputePipelineUses(use_handles[i]);
 
         GLogVerbose(u8"[ShaderProgramManager] compute close result=%d alive=%d borrows=%u",
                     (int)result,alive.GetCount(),blockers.borrow_slots);
