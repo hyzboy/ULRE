@@ -917,8 +917,7 @@ add_ecs_test(TestNativeSyncObjectRetireGPU tests/TestNativeSyncObjectRetireGPU.c
 # l3-line-growth-gpu：线条缓冲在飞扩容、容量不回退、在飞关闭收敛的真机验收。
 add_ecs_test(TestLineGrowthGPU tests/TestLineGrowthGPU.cpp)
 # c06-bare-render-path：裸 world->Render（交换链主帧）驱动 N 帧后关闭必须收敛。
-# 归因依赖 ResourceUseIndex::DescribeHolders（集合 label + 状态），
-# 修复落地前本用例在 CTest 中保持 DISABLED。
+# 归因依赖 ResourceUseIndex::DescribeHolders（集合 label + 状态）。
 add_ecs_test(TestBareRenderCloseGPU tests/TestBareRenderCloseGPU.cpp)
 # rh11-text-teardown：文本拆除闸门（空资源表行为 + 完成证明门控契约）。
 add_ecs_test(TestTextTeardown tests/TestTextTeardown.cpp)
@@ -1712,8 +1711,7 @@ if(BUILD_TESTING)
         TestLineGrowthGPU
         PROPERTIES LABELS "ecs;render;gpu;line;lifecycle" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
-    # c06-bare-render-path：裸主帧驱动后关闭收敛（诊断阶段先 DISABLED，
-    # 修复落地后由 c06-bare-render-test 打开）
+    # c06-bare-render-path：裸主帧驱动后关闭收敛（主帧命令单元由所有者收回用途）
     add_test(
         NAME TestBareRenderCloseGPU
         COMMAND TestBareRenderCloseGPU
@@ -1721,7 +1719,7 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestBareRenderCloseGPU
         PROPERTIES LABELS "ecs;render;gpu;lifecycle;bare-render" TIMEOUT 180 RUN_SERIAL TRUE
-                   SKIP_RETURN_CODE 77 DISABLED TRUE)
+                   SKIP_RETURN_CODE 77)
 
     # rh11-text-teardown：文本拆除闸门（无 GPU，快速）
     add_test(

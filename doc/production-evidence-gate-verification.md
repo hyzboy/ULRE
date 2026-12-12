@@ -74,16 +74,37 @@ ctest -C Debug  → 393/393 通过
 2. **`shutdown_deferred_` 的两条置位路径**（无设备 / `WaitIdle` 未证明完成）在真机
    正常路径不会发生，`TestLineGrowthGPU` 断言的是「不得进入推迟态」，推迟分支本身
    由源码契约钉住，未做行为注入。
-3. **`TestLineGrowthGPU` 用离屏 `RenderTo` 而非主窗口 `Render`**：主窗口路径关闭时
-   仍有一条未收敛线索（已缩窄，见 §5），结论落地前该用例保持离屏驱动。
+3. **`TestLineGrowthGPU` 用离屏 `RenderTo` 而非主窗口 `Render`**：这是**实现选择**而不是
+   缺口——主帧路径的关闭收敛已由 `TestBareRenderCloseGPU` 覆盖（§5），
+   该用例仍保留离屏驱动以便逐帧证明扩容时序。
 4. 渲染目标 / 描述符 / Material / ModelAsset / Level / Environment 的迁移尚未完成
    （`c33`、`c23`、`c41`–`c45`、`c51`、`c52`），它们的证据门不在本记录范围内。
 
 ---
 
-## 5. 遗留线索：主帧（交换链）驱动后关闭未收敛（`c06-bare-render-path`）
+## 5. 主帧（交换链）驱动后关闭未收敛（`c06-bare-render-path`）—— 已收口
 
-### 5.1 现象（可稳定复现）
+### 5.0 结论（2026-12-12，已修复并回归）
+
+**根因**：交换链主帧的命令单元（`Swapchain_RenderCmdBuffer_0/1/2`）只在**帧边界**
+收敛——`NextFrame()` 等 fence 后 `TxRetireSubmittedSlots` 退休事务引用，image
+复用时 `ConfirmReset` 收回用途槽。不走进取图/提交/等待节奏的驱动方式
+（裸 `world->Render`）永远到不了那里，于是关闭时用途集仍是
+`Submitted + live=1 + accepting_submits`，退休侧只能报「缓冲没收敛」——归因完全错位。
+
+**修复**：`SwapchainRenderTarget::ConvergeCommandUsesForClose(why)` 由**所有者**
+收敛（复用 `TxRetireAll` + `TxConvergeUseSet` + `ConfirmUseReset`，无平行实现），
+`GraphicsContext::Close` 在缓冲生命周期门**之前**、设备级静默已证明时驱动它。
+
+**关键补充事实**：此前「关闭前收敛交换链命令用途仍报 pending」的尝试之所以无效，
+是因为它**只证明了在飞提交，没有收回用途槽**。可重提交集合即使全部提交已证明完成，
+用途仍由所有者持有（`accepting_submits`）⇒ 判定依旧 `Pending`。因此 5.2 中「主帧
+命令单元持有这些身份」一栏的**排除结论是错误的**，持有者恰恰就是主帧命令单元。
+
+**回归门**：`TestBareRenderCloseGPU`（BR-1..BR-3）。实测 `AppFramework::Close` 报
+`status=Closed stage=DestroyDevice rt_refs=0 rt_discards=0`。
+
+### 5.1 现象（修复前，可稳定复现）
 
 以 `world->Render`（交换链主帧）在 `AppFramework` 世界里连续出帧（≥5 帧）后关闭：
 
@@ -98,7 +119,23 @@ GraphicsContext::Close：Buffer 生命周期未收敛，未销毁任何模块（
 离屏 `RenderTo` 路径**不复现**（`TestOffscreenUsesGPU`、`TestLineGrowthGPU` 全绿）——
 因为 `RenderTo` 每帧自带 `WaitFence`，用途集在下一帧 image/slot 复用时必然收敛。
 
-### 5.2 已排除的假设（实测）
+### 5.2 归因与实测证据（2026-12-12）
+
+`ResourceUseIndex::DescribeHolders` 逐集合打印后，27 个 Pending Buffer 的持有者
+**全部**是：
+
+```
+[label="Swapchain_RenderCmdBuffer_0" state=Submitted present=1 live=1 rec=0 resub=1 acc=1 ...]
+[label="Swapchain_RenderCmdBuffer_1" ...]
+[label="Swapchain_RenderCmdBuffer_2" ...]
+```
+
+| 假设 | 验证方式 | 结果 |
+|---|---|---|
+| 世界自身关不掉 | 看 `ECSContext::Close` 报告 | **排除**：`status=Closed stage=DestroyDependents` |
+| 持有者不是主帧命令单元 | 实现收敛入口后仍 pending | **结论作废**：当时只证明提交未收回用途槽（见 §5.0），持有者就是主帧命令单元 |
+| 剔除 compute / 阴影离屏 / 上传队列持有 | 归因打印 | **排除**：三者在本次复现中均未出现在持有者列表 |
+
 
 | 假设 | 验证方式 | 结果 |
 |---|---|---|
@@ -107,22 +144,23 @@ GraphicsContext::Close：Buffer 生命周期未收敛，未销毁任何模块（
 
 该尝试已回退（不留半成品接线）；复现用例随之删除，结论保留在此。
 
-### 5.3 剩余可疑持有者（下一步的排查对象）
+### 5.3 仍需注意的其它所有者（本次未出现，但同属「只在帧边界收敛」）
 
-主帧命令单元之外，仍会「持有用途且在关闭前不 reset」的集合：
+主帧已由所有者关闭入口覆盖。下面三类同样「持有用途、只在下次 `Begin()`/帧边界
+收敛」，目前各自的关闭路径**已有**收敛点，若未来新增驱动方式仍需核对：
 
-1. **剔除 compute 命令单元**（`GPUCullSystem`：主剔除 + HZB 归约，每帧录制并提交，
-   用途集在下次 `Begin()` 才收敛）；
+1. **剔除 compute 命令单元**（`GPUCullSystem`：主剔除 + HZB 归约）；
 2. **阴影离屏目标**的命令单元（`MainLightShadowSystem` 的 pass）；
 3. **上传队列**的 transfer/graphics 命令单元（`GpuUploadQueue`）。
 
-### 5.4 下一步（精确到可执行）
+新增帧驱动方式时的检查清单：该路径是否走到「证明在飞提交 → 所有者收回用途槽」
+这两步。只做前者不够（见 §5.0）。
 
-1. 让阻塞诊断**说出持有者**：扩展 `DescribePendingLifecycleBlockers`，对每个
-   `Pending` 身份打印其 `ResourceUseSet` 的 **label** 与状态（`held`/`recording`/
-   `resubmittable`）。当前报告只有 `verdict=Pending covered closed=1`，无法归因。
-2. 按 label 定位到上表某一项，在**该所有者**的关闭路径收敛（不是继续在 GC 门口兜底）。
-3. 复现用例作为回归门：`Tick+Render×N + Close` 必须达终态成功；
-   在此之前，新增用例不得以裸 `Render` 当帧驱动（`TestLineGrowthGPU` 用 `RenderTo`
-   正是因此）。
+### 5.4 后续约定
+
+1. 新增用例若要驱动主帧，用 `TestBareRenderCloseGPU` 的方式即可（已被回归门覆盖）。
+2. 关闭期阻塞诊断必须能说出持有者：`DescribePendingLifecycleBlockers` +
+   `ResourceUseIndex::DescribeHolders` 已是标准输出，新增资源类别接入索引后自动生效。
+3. 命令单元用途集的可读标签由创建点经 `VulkanCmdBuffer::SetUseLabel` 注入；
+   新增命令单元创建点时一并注入，否则归因只会显示 `label="cmd"`。
 
