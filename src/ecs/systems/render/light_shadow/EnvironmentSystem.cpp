@@ -253,6 +253,27 @@ namespace hgl::ecs
         binding_out->mips      = texture->GetMipLevel();
         binding_out->format    = texture->GetFormat();
 
+        // c24c-texture-shares：把这张图包成资产句柄并**持有份额**。
+        //
+        // 不持份额的话，`RetireTextureAsset` 看不到「天空还在采样它」——句柄直接进
+        // env profile，既不进材质行也不进用途集合。句柄失败不中止装载（贴图仍可
+        // 用），但要明确记一条：那是本站点退回「仅所有权寿命」的信号。
+        {
+            const TextureHandle asset_handle = texture_manager->WrapTextureAsset(texture);
+
+            if (asset_handle.IsValid()
+             && texture_manager->AcquireTextureShare(asset_handle, binding_out->share))
+            {
+                // 份额已在手：此后退休必须等本绑定先归零。
+            }
+            else
+            {
+                GLogWarning(u8"[EnvironmentSystem] 天空贴图份额取得失败（%s）："
+                            u8"该贴图退回「仅所有权寿命」兜底，退休侧查不到它在被采样",
+                            u8_uri.c_str());
+            }
+        }
+
         return true;
     }
 

@@ -180,6 +180,23 @@ namespace hgl::graph
         ResourceHolderRegistry<BufferTag> buffer_holders_;
 
         /**
+         * 纹理共享使用权益注册表（c24c-texture-shares）。
+         *
+         * 与 `buffer_holders_` 同一职责：只登记「谁还在用这张纹理」，不拥有载荷、
+         * 不销毁、也不是完成证据 —— 实际销毁仍由 `TextureAssetTable` 的退休队列与
+         * 提交凭据裁决。
+         *
+         * 为什么必须有它：`c24b` 的采样站点审计查明，天空/IBL 贴图这类站点的 bindless
+         * 句柄是**直接塞进 env profile** 的，既不进材质纹理行也不进用途集合，今天
+         * 只有所有权寿命兜底。有了份额，「还有一个消费者在世」才第一次成为可查询的
+         * 事实，纹理证据门才有可能收紧 `Unindexed`。
+         *
+         * 声明在 `TextureManager` 模块之前 ⇒ 逆序析构时比模块活得久：份额的归还
+         * 可能晚于模块的 `Release()`，注册表不能先死。
+         */
+        ResourceHolderRegistry<TextureAssetTag> texture_holders_;
+
+        /**
          * Buffer 生命周期簿（B1/B2/B3）：唯一退休意图权威。
          *
          * 记录在资源发布前建立，受理退休只改状态不再分配 ⇒ 业务对象析构时不会

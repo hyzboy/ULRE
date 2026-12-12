@@ -495,6 +495,11 @@ namespace hgl::graph
         // 几何域（rh7-open-geometry-gate）：注册表是值成员，挂簿同样只交非拥有指针。
         geometry_asset_registry_.SetCredentialRetireBook(&credential_retire_book_);
 
+        // 纹理资产份额注册表（c24c-texture-shares）：与缓冲域同一手法 —— 注册表是
+        // 值成员，模块只拿非拥有指针。最后一份归还时把该句柄重新泊入退休请求簿，
+        // 因此「还有消费者在世 ⇒ 拒绝退休」不会让退休永远等不到下一次尝试。
+        tex_manager->SetTextureHolders(&texture_holders_);
+
         resource_domain_manager = module_manager->GetOrCreate<SSBOBufferRegistry>();
         if (!resource_domain_manager)
             return false;

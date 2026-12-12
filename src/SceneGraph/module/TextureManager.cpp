@@ -474,6 +474,54 @@ bool TextureManager::HasLiveMaterialTextureReferences(const Texture *tex) const
     return ssbo->IsTextureHandleReferenced(tex_handle);
 }
 
+bool TextureManager::TextureLastShareReturnThunk(void *user,TextureHandle handle)
+{
+    TextureManager *const self=static_cast<TextureManager *>(user);
+
+    if(!self||!handle.IsValid())
+        return false;
+
+    // 只**受理**退休请求，不在这里泵动：本函数可能在某个份额的析构调用栈里，
+    // 泵动会重入执行器自己。真正推进仍由既有归还/帧边界/关闭路径触发。
+    if(!self->credential_retire_book)
+        return false;   // 无请求簿 ⇒ 责任留在注册表，等关闭路径整体收敛
+
+    return self->credential_retire_book->ParkTextureAsset(handle);
+}
+
+bool TextureManager::AcquireTextureShare(const TextureHandle handle,
+                                        ResourceHolderShare<TextureAssetTag> &out_share)
+{
+    if(!texture_holders)
+        return false;
+
+    return texture_asset_table.AcquireShare(handle,out_share);
+}
+
+void TextureManager::SetTextureHolders(ResourceHolderRegistry<TextureAssetTag> *registry)
+{
+    texture_holders=registry;
+
+    if(texture_holders)
+    {
+        // 「最后一份归还」同步交接：归还线程上直接把退休请求交给请求簿，
+        // 消除「已归还但还没人重试退休」的窗口。钩子里只受理、不泵动。
+        texture_holders->SetLastReturnHook(&TextureManager::TextureLastShareReturnThunk,this);
+    }
+
+    texture_asset_table.SetHolders(registry);
+}
+
+bool TextureManager::HasTextureShares(const TextureHandle handle) const
+{
+    return texture_asset_table.HasShares(handle);
+}
+
+uint32 TextureManager::GetTextureLiveShareCount() const
+{
+    return texture_holders ? texture_holders->LiveShareCount() : 0u;
+}
+
 const TextureID TextureManager::Add(Texture *tex)
 {
     if(!tex)
@@ -918,6 +966,15 @@ void TextureManager::UpdateUploadQueue(BindlessTextureManager *bindless_mgr)
 
     if(bindless_mgr)
         bindless_mgr->ReclaimRetiredSlots(proven_epoch);
+
+    // c24c-texture-shares：份额注册表的每次泵动都要收割「异线程析构写进交接邮箱」
+    // 的责任，并清掉身份已死的待交接记录 —— 否则长时间运行后份额容量会被历史条目
+    // 耗尽（与 Buffer 域同口径）。
+    if(texture_holders)
+    {
+        texture_holders->DrainOrphans();
+        texture_holders->ReapStalePendingReturns();
+    }
 
     ValueArray<PendingTextureDelete> remain;
     for(int i=0;i<pending_texture_deletes_.GetCount();++i)

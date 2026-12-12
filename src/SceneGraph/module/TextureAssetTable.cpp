@@ -18,6 +18,15 @@ namespace hgl::graph
         // 的窗口 —— 这正是句柄化要消灭的那种窗口。
         slot_map.InvalidateAll();
 
+        // c24c-texture-shares：身份已全部失效 ⇒ 份额槽位上的「待交接责任」不再可履行，
+        // 必须在此作废，否则反复「建表 → 关闭」会把份额容量永久占满。
+        // 份额对象本身（在消费者手里）不受影响：它们的归还路径会走 StaleShare 分支。
+        if (holders)
+        {
+            for (int i = 0; i < handles.GetCount(); ++i)
+                holders->Forget(handles[i]);
+        }
+
         // T3c：身份已全部失效 ⇒ 请求索引也随之作废（在途壳体仍留在表里，但已不可达）。
         async_requests.Clear();
         upload_handles.Clear();
@@ -156,6 +165,14 @@ namespace hgl::graph
         if (slot_map.BorrowCountOf(handle) > 0)
             return false;
 
+        // c24c-texture-shares：还有消费者声明要长期持有它 ⇒ 拒绝。
+        //
+        // 与借用是两回事：借用是「描述符写入这段窗口」，份额是「我拿它当资源用」。
+        // 最后一份归还时由 `TextureManager` 的最后归还钩子重新泊入退休请求簿，
+        // 因此这里拒绝不会让退休永远等不到下一次尝试。
+        if (holders && holders->HasAny(handle))
+            return false;
+
         const TextureRetireRing::RetireResult result = texture_retire_ring_.RetireDetailed(handle, token, reason);
 
         if (result != TextureRetireRing::RetireResult::Retired &&
@@ -165,6 +182,10 @@ namespace hgl::graph
         // 身份此刻已失效。两张回调索引必须同步摘除，否则迟到的上传任务会反查到
         // 一个解析不出对象的句柄（虽 fail-closed，索引却会长期滞留）。
         EraseRequestOf(handle);
+
+        // c24c-texture-shares：身份已死 ⇒ 份额槽位上的待交接责任不可履行，就地作废。
+        if (holders)
+            holders->Forget(handle);
 
         ValueArray<uint64_t> stale_tasks;
 

@@ -5,6 +5,7 @@
 #include<hgl/ecs/systems/render/light_shadow/SkyEnvironmentConfig.h>
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/graph/asset/EnvironmentAssetRegistry.h>
+#include<hgl/core/ResourceHolderRights.h>
 #include<hgl/graph/ubo/EnvironmentInfo.h>
 #include<hgl/vk/VK.h>
 #include<hgl/type/String.h>
@@ -74,6 +75,17 @@ namespace hgl
                 uint32_t bindless  = 0;                     ///< 1-based bindless 槽；0 = 未注册
                 uint32_t mips      = 0;                     ///< mip 级数（仅预滤波图有意义）
                 VkFormat format    = VK_FORMAT_UNDEFINED;    ///< 装载期读到的格式（LDR 判据）
+
+                /**
+                 * 消费者份额（c24c-texture-shares）。
+                 *
+                 * 这张图的 bindless 句柄是**直接塞进 env profile** 的 —— 它既不进材质
+                 * 纹理行（c24d 的行可达性查不到），也不进任何命令单元的用途集合。
+                 * 没有份额时，纹理退休侧对「天空还在采样它」完全不可查，只能靠
+                 * 「谁创建谁持有」。持有份额后，`RetireTextureAsset` 会拒绝退休，
+                 * 直到最后一份归还（本对象被重置或环境被销毁）。
+                 */
+                ResourceHolderShare<TextureAssetTag> share;
 
                 bool IsBound() const { return unique_id != 0 && bindless != 0; }
             };

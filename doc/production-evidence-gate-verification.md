@@ -241,17 +241,20 @@ GraphicsContext::Close：Buffer 生命周期未收敛，未销毁任何模块（
 `c22-sampler` 同级），与 `c42` 原本的「核对 + 定点补缺」不是一个体量；混做会让
 「核对结论」与「迁移回归」的失败归因不可判定 —— 正是本阶段反复踩到的那个坑。
 
-## 8. 纹理采样站点证据审计（`c24b-texture-gate-tighten`，2026-12-12）
+## 8. 纹理采样站点证据审计（`c24b`）+ 消费者份额（`c24c`，2026-12-12）
 
-结论：**`Unindexed` 必须继续放行，不能像 Buffer 那样收紧**。本节的清单已变成可执行
-门禁 `TestTextureUseCoverageAudit`（新增未分类站点即失败）。
+结论：纹理退休判据是**三个来源取并集**；`Unindexed` 必须继续放行。本节的清单已变成
+可执行门禁 `TestTextureUseCoverageAudit`（新增未分类站点即失败）。
 
-### 8.1 为什么不能收紧
+### 8.1 为什么 `Unindexed` 不能收紧
 
-纹理的用途证据只有两个可能来源：用途索引登记、材质行可达性（§8.2 的 c24d）。
-但 bindless 采样是**着色器按句柄间接寻址**，句柄在若干互不相干的地方铸造，其中
-**有两处根本没有任何用途证据**（只靠所有权寿命兜底）。把 `Unindexed` 判成
-「没有在飞用途」，就会在这些纹理仍被采样时放行销毁。
+`Unindexed`（「这一张不在用途索引里」）不是「未知」，而是「由另两个来源覆盖」。
+把它判成阻塞，所有材质贴图与天空贴图都会永久滞留。真正的完整性判据是 §8.3 的
+TUC-2/TUC-3：**任何资产背书的采样站点都必须在三个来源之一里**。
+
+另外还有一个硬约束：`ResourceUseSet` 的用途槽是编译期内联数组，硬上限 48（§8.5），
+纹理这种一帧可能上百的类别根本装不下 —— 所以「全都登记进用途集合」这条路从一开始
+就不通。
 
 ### 8.2 全部 bindless 消费者与其证据来源
 
@@ -264,8 +267,8 @@ GraphicsContext::Close：Buffer 生命周期未收敛，未销毁任何模块（
 | `src/ecs/systems/render/collect/RenderCollect_Materialize.cpp` | 写材质纹理行 | **行可达性**（c24d） |
 | `src/ecs/support/cull/GPUCullSystem.cpp` | HZB 深度纹理 | **用途集合**（c24a 的 `RecordComputeTextureUse`） |
 | `src/ecs/support/text/TextRenderPipeline.cpp` | 文本图集 | **用途集合**（c24a 的 `RecordTextResourceUse`） |
-| `src/ecs/systems/render/light_shadow/MainLightShadowSystem.cpp` | 级联阴影深度图（push constant 直送） | ⚠ **仅所有权寿命**：RT 由 CSM 持有到 `Disable` |
-| `src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp` | 天空/IBL 贴图（env profile 直送） | ⚠ **仅所有权寿命**：`SkyTextureBinding` 持有的资产句柄保活 |
+| `src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp` | 天空/IBL 贴图（env profile 直送） | **消费者份额**（c24c，`AcquireTextureShare`） |
+| `src/ecs/systems/render/light_shadow/MainLightShadowSystem.cpp` | 级联阴影深度图（push constant 直送） | **`non-asset`**：该纹理由 `RenderTarget` 拥有、**不进纹理资产表**，寿命由 RT 身份 + 借用门 + 逐槽 fence 等待管（§6） |
 
 ### 8.3 门禁怎么钉住它
 
@@ -276,17 +279,33 @@ GraphicsContext::Close：Buffer 生命周期未收敛，未销毁任何模块（
 - **TUC-2**：递归扫描 `src/` 与 `inc/`（跳过 `src/Tools/TexConv`），任何含
   `RegisterTexture(` / `GetBindlessHandle(` 的文件**必须**在清单里 —— 新加一条采样
   路径却忘了声明证据来源，测试立刻失败。
-- **TUC-3**：清单里必须仍存在 `ownership-only` 站点。这条是**强制同步点**：
-  等 `c24c-texture-shares` 把它们升级成份额，本断言会失败 ⇒ 那时才允许改判据，
-  并且必须同步改判据与本清单。
+- **TUC-3**：**反向**断言「`ownership-only` 一个都不能有」。它表示「资产背书的采样
+  站点却没有证据」，正是 c24c 要消灭的形态；仍出现 ⇒ 份额改造漏了一处。
+  `ownership-only` 已从合法分类里移除，所以新站点无法再退化成这一类混过去。
 
-### 8.4 顺带发现的架构事实（记录以便复用）
+### 8.4 三个证据来源与 `Unindexed` 的正确理解
+
+纹理退休判据是**三个来源取并集**，不是「一个索引说了算」：
+
+1. **用途索引**（`HasUnprovenUses`）：命令单元登记的在飞用途（附件 / 回读 / compute / 文本）。
+2. **材质行可达性**（c24d）：材质纹理引用行还指着这张图。
+3. **消费者份额**（c24c）：某个消费者（天空/IBL）声明要长期持有它。
+
+因此 `Unindexed`（「这一张不在用途索引里」）**必须继续放行** —— 它不是「未知」，
+而是「由另两个来源覆盖」。把它收紧成阻塞，只会让所有材质贴图与天空贴图永久滞留。
+真正的完整性判据是 TUC-2/TUC-3：**任何资产背书的采样站点都必须在三个来源之一里**。
+
+### 8.5 顺带发现的架构事实（记录以便复用）
 
 `ResourceUseSet` 的用途槽是编译期内联数组 `Use uses[kResourceUseSetMaxUses]`，
 `kResourceUseSetMaxUses = kFrameSubmissionMaxRefs = 48`，**硬上限、不可配置**
 （`SetUseSetCapacity` 只影响 `max_uses` 检查）。因此凡是「一帧内可能上百个实例」的
 资源类别（纹理采样就是），都不适合走逐次用途登记 —— 这是 c24d 改走行可达性的直接
 原因，也是本节不能照抄 Buffer 判据的根本约束。
+
+**异步加载不另设份额**：`RetireTextureAsset` 已用 `IsAsyncRequested()` 拒绝「上传回调
+尚未回来」的壳体，再叠一份份额只会是第二套同义机制。份额补的是「回调已回来、消费者
+长期持有」这个此前完全不可查的窗口。
 
 
 

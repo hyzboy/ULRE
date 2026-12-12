@@ -3,6 +3,7 @@
 #include<hgl/graph/asset/TextureAsset.h>
 #include<hgl/graph/asset/TextureURI.h>
 #include<hgl/core/GenerationalSlotMap.h>
+#include<hgl/core/ResourceHolderRights.h>
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/core/ResourceTelemetryLedger.h>
 #include<hgl/vk/ResourceRetirementRing.h>
@@ -314,6 +315,39 @@ namespace hgl::graph
 
         /// 该纹理是否仍有**已证实的**在飞用途（`Pending`/`Unknown`）。
         bool HasUnprovenUses(const TextureHandle handle) const;
+
+        // ── 资产份额（c24c-texture-shares）──────────────────────────────────
+        //
+        // 与用途索引 / 材质行可达性**互不替代**的第三条证据：前两者回答「有没有在飞
+        // 命令单元/材质行指着它」，份额回答「有没有消费者声明要长期持有它」。
+        // 天空/IBL 这类把 bindless 句柄直接塞进 env profile 的站点，只有它查得到。
+
+        /// 注入份额注册表（非拥有；为空 ⇒ 份额机制未接线，门保持接线前行为）。
+        void SetHolders(ResourceHolderRegistry<TextureAssetTag> *registry) noexcept
+        {
+            holders = registry;
+        }
+
+        /// 该句柄是否仍有在世份额（无注册表 ⇒ false：不声称有证据）。
+        bool HasShares(const TextureHandle handle) const
+        {
+            return holders && handle.IsValid() && holders->HasAny(handle);
+        }
+
+        /// 发行一份份额；表未接线 / 句柄不可解析 ⇒ 失败（fail-closed）。
+        bool AcquireShare(const TextureHandle handle,
+                          ResourceHolderShare<TextureAssetTag> &out_share)
+        {
+            if (!holders || !handle.IsValid() || !ResolveAsset(handle))
+                return false;
+
+            return holders->Acquire(handle, out_share) == HolderAcquireStatus::Ok;
+        }
+
+    private:
+
+        /// 份额注册表（非拥有；见 `SetHolders`）。
+        ResourceHolderRegistry<TextureAssetTag> *holders = nullptr;
 
     private:
 

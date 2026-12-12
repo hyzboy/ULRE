@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/graph/module/GraphModule.h>
+#include<hgl/core/ResourceHolderRights.h>
 #include<hgl/graph/core/CredentialRetireBook.h>
 #include<hgl/type/OrderedSet.h>
 #include<hgl/type/BidirectionalMap.h>
@@ -105,6 +106,18 @@ private:
 
     /// 取得（一次）设备属性寿命令牌并注入用途证据门。
     void AcquireDeviceAttrLifetime();
+
+    /**
+     * 纹理资产份额注册表（**非拥有**，归 `GraphicsContext` 的值成员）。
+     *
+     * 为空 ⇒ 份额机制未接线：`AcquireTextureShare` 一律失败、`HasTextureShares`
+     * 恒 false，行为与接线前逐字一致（同 `dev_attr_lifetime` 的处理方式）。
+     */
+    ResourceHolderRegistry<TextureAssetTag> *texture_holders=nullptr;
+
+    /// 最后一份份额归还时的同步交接：把该句柄泊入凭据退休请求簿。
+    /// 只**受理**退休请求、不在此处泵动（泵动会重入执行器）。
+    static bool TextureLastShareReturnThunk(void *user,TextureHandle handle);
 
 private:
 
@@ -242,6 +255,29 @@ public:
      *         调用方按接线前行为处理，不得据此声称覆盖完整。
      */
     bool HasLiveMaterialTextureReferences(const Texture *tex) const;
+
+    // ── 纹理资产份额（c24c-texture-shares）────────────────────────────────────
+    //
+    // 「谁还在用这张纹理」这一问题此前只有三条答案：借用计数（描述符写入窗口）、
+    // 材质行可达性（c24d）、以及**纯粹靠谁创建谁持有**。最后一条对天空/IBL 这类
+    // 「句柄直接进 env profile」的消费者完全不可查 —— 本组接口补的就是它。
+    //
+    // 契约与 `BufferManager` 的份额一致：份额**不是**完成证明、不拥有载荷、不替代
+    // 退休队列；它只让「还有消费者在世」成为可查询事实，并在最后一份归还时把退休
+    // 请求交给凭据退休簿。
+
+    /// 注入份额注册表（非拥有）+ 安装最后归还钩子。重复调用幂等。
+    void SetTextureHolders(ResourceHolderRegistry<TextureAssetTag> *registry);
+
+    /// 为某资产句柄取得一份份额。句柄无效 / 未接上下文 / 容量耗尽 ⇒ 失败（fail-closed）。
+    bool AcquireTextureShare(const TextureHandle handle,
+                             ResourceHolderShare<TextureAssetTag> &out_share);
+
+    /// 该句柄当前是否还有在世份额（无份额注册表 ⇒ 恒 false，保持接线前行为）。
+    bool HasTextureShares(const TextureHandle handle) const;
+
+    /// 在世份额总数（诊断/关闭报告用；无注册表 ⇒ 0）。
+    uint32 GetTextureLiveShareCount() const;
 
     void Release() override;
 

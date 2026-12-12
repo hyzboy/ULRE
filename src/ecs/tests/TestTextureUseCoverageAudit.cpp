@@ -21,6 +21,15 @@
  * 句柄的文件却不登记它的证据来源，本测试立刻失败**。这样「以后有人加了条采样路径
  * 忘了证据」不会悄悄变成运行期 UAF。
  *
+ * ── 现状（c24c 之后）────────────────────────────────────────────────────────
+ *
+ * 天空/IBL 贴图已改为**持纹理资产份额**（`share`），CSM 级联阴影深度图被标为
+ * `non-asset`（它由 RenderTarget 拥有，根本不进纹理资产表 ⇒ 不参与该判据）。
+ * 于是 `ownership-only` 不再是合法分类，TUC-3 反向断言「它一个都不能有」。
+ *
+ * 注意：`Unindexed` 仍然必须继续放行 —— 它表示「这一张不在用途索引里」，而材质行
+ * 可达性与份额是**另外两个**独立来源；三个来源取并集才是完整判据。
+ *
  * 运行要求：工作目录必须是仓库根（ctest 已设 WORKING_DIRECTORY）。
  */
 
@@ -73,12 +82,17 @@ namespace
      * 一条已分类的 bindless 消费者。
      *
      * `evidence` 只允许这几个值（新增取值必须同时更新下面的断言与文档 §8）：
-     *   · "mint"            —— 唯一的句柄铸造点本身，不消费
-     *   · "material-row"    —— 句柄最终落进材质纹理行 ⇒ c24d 行可达性
-     *   · "compute-use"     —— compute 管线用途集合登记 ⇒ c24a
-     *   · "text-use"        —— 文本统一写入口登记 ⇒ c24a
-     *   · "ownership-only"  —— 只有所有权寿命兜底，**没有**用途证据（⇒ Unindexed 必须放行）
-     *   · "test-bench"      —— 用例专用，不参与生产判据
+     *   · "mint"        —— 唯一的句柄铸造点本身，不消费
+     *   · "material-row"—— 句柄最终落进材质纹理行 ⇒ c24d 行可达性
+     *   · "compute-use" —— compute 管线用途集合登记 ⇒ c24a
+     *   · "text-use"    —— 文本统一写入口登记 ⇒ c24a
+     *   · "share"       —— 消费者持纹理资产份额 ⇒ c24c
+     *   · "non-asset"   —— 该纹理**根本不进纹理资产表**（如 RT 附件由 RenderTarget 拥有），
+     *                      因此不参与 `RetireTextureAsset` 判据；其寿命由 RT 身份 + 借用门管
+     *   · "test-bench"  —— 用例专用，不参与生产判据
+     *
+     * ⚠ `"ownership-only"` 已**不再允许**：它表示「资产背书的采样站点却没有证据」，
+     * 正是 c24c 要消灭的形态。仍出现在清单里 ⇒ TUC-3 失败。
      */
     struct ConsumerSite
     {
@@ -112,10 +126,15 @@ namespace
           "RecordTextResourceUse(" },
 
         // ── 只有所有权寿命（没有用途证据 ⇒ Unindexed 必须放行）──────────────────
-        { OS_TEXT("src/ecs/systems/render/light_shadow/MainLightShadowSystem.cpp"), "ownership-only",
+        // CSM 级联阴影深度图：该纹理由 `RenderTarget` 拥有，**不进纹理资产表**，
+        // 因此 `RetireTextureAsset` 的判据对它不适用；它的寿命由 RT 身份 + 借用门 +
+        // 渲染目标自身的 fence 等待管（`c33-render-target`）。
+        { OS_TEXT("src/ecs/systems/render/light_shadow/MainLightShadowSystem.cpp"), "non-asset",
           "btm->RegisterTexture(" },
-        { OS_TEXT("src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp"), "ownership-only",
-          "bindless->RegisterTexture(" },
+
+        // 天空/IBL 贴图：句柄直接进 env profile ⇒ 由消费者**持份额**（c24c）。
+        { OS_TEXT("src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp"), "share",
+          "AcquireTextureShare(" },
 
         // ── 用例 ────────────────────────────────────────────────────────────────
         { OS_TEXT("src/ecs/tests/TestTextureRetireGPU.cpp"), "test-bench",
@@ -149,12 +168,13 @@ namespace
 
     bool IsEvidenceClass(const char *evidence)
     {
-        return std::strcmp(evidence, "mint")           == 0
-            || std::strcmp(evidence, "material-row")   == 0
-            || std::strcmp(evidence, "compute-use")    == 0
-            || std::strcmp(evidence, "text-use")       == 0
-            || std::strcmp(evidence, "ownership-only") == 0
-            || std::strcmp(evidence, "test-bench")     == 0;
+        return std::strcmp(evidence, "mint")         == 0
+            || std::strcmp(evidence, "material-row") == 0
+            || std::strcmp(evidence, "compute-use")  == 0
+            || std::strcmp(evidence, "text-use")     == 0
+            || std::strcmp(evidence, "share")        == 0
+            || std::strcmp(evidence, "non-asset")    == 0
+            || std::strcmp(evidence, "test-bench")   == 0;
     }
 
     /// 把 OS 路径统一成 `/` 分隔，便于与清单里的仓库相对路径做后缀匹配。
@@ -294,19 +314,20 @@ int main()
           "TUC-2 新增的 bindless 采样站点必须先在清单里声明证据来源"
           "（索引登记 / 行可达性 / 仅所有权寿命）");
 
-    // ── TUC-3 结论回写：至少有一个站点是「仅所有权寿命」 ────────────────────
+    // ── TUC-3 结论回写：不得再出现「资产背书却没有证据」的站点 ─────────────
     //
-    // 这条不是形式主义：只要还存在这类站点，`Unindexed` 就必须继续放行（否则那些纹理
-    // 永远退不了休）。等 c24c 把它们升级成「份额」，本断言会失败 ⇒ 那时才允许收紧，
-    // 并且必须同步改判据与本清单 —— 这正是我们要的强制同步点。
+    // `ownership-only` 已从合法分类里移除（见上），这里是它的**收口断言**：
+    // 只要清单里还有人把某个资产背书的采样站点标成「仅所有权寿命」，就说明 c24c
+    // 的份额改造漏了一处 —— 那时纹理退休侧对「它还在被采样」不可查，收紧判据
+    // 会在 GPU 仍采样时销毁纹理。
     int ownership_only = 0;
     for (int i = 0; i < kSiteCount; ++i)
         if (std::strcmp(kSites[i].evidence, "ownership-only") == 0)
             ++ownership_only;
 
-    Check(ownership_only > 0,
-          "TUC-3 仍存在只能靠所有权寿命兜底的采样站点 ⇒ 纹理证据门的 Unindexed 必须继续放行"
-          "（升级为份额后同步改判据与本清单）");
+    Check(ownership_only == 0,
+          "TUC-3 不得存在「仅所有权寿命」的资产采样站点（要么进用途集合、要么进行可达性、"
+          "要么持份额；RT 拥有的纹理请标 non-asset）");
 
     if (g_failed == 0)
     {

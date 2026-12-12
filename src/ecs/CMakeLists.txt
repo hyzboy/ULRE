@@ -929,6 +929,9 @@ add_ecs_test(TestTextTeardown tests/TestTextTeardown.cpp)
 # c24b-texture-gate-tighten：bindless 纹理句柄消费者清单（每个站点必须声明退休证据来源；
 # 新增站点未登记即失败；仍存在「仅所有权寿命」站点 ⇒ Unindexed 必须继续放行）。
 add_ecs_test(TestTextureUseCoverageAudit tests/TestTextureUseCoverageAudit.cpp)
+
+# c24c-texture-shares：纹理资产消费者份额（最后归还钩子真行为 + 退休门/接线源码契约）。
+add_ecs_test(TestTextureAssetShares tests/TestTextureAssetShares.cpp)
 # p5-test-text-buffers：文本 SSBO 三表在飞扩容、旧表保活、逐帧写入与关闭收敛真机验收。
 add_ecs_test(TestTextBufferCoverageGPU tests/TestTextBufferCoverageGPU.cpp)
 # p8-enforce-boundary：生产接线下的可执行线程边界（守卫启用 + 异线程 fail-closed）真机验收。
@@ -1745,6 +1748,15 @@ if(BUILD_TESTING)
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
     set_tests_properties(
         TestTextureUseCoverageAudit
+        PROPERTIES LABELS "ecs;render;texture;contract;fast" TIMEOUT 120)
+
+    # c24c-texture-shares：纹理资产份额（纯 CPU，无设备）
+    add_test(
+        NAME TestTextureAssetShares
+        COMMAND TestTextureAssetShares
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestTextureAssetShares
         PROPERTIES LABELS "ecs;render;texture;contract;fast" TIMEOUT 120)
 
     # p5-test-text-buffers：文本 SSBO 三表在飞扩容与关闭收敛真机用例（串行）
