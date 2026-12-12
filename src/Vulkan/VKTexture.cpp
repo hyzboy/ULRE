@@ -27,10 +27,22 @@ Texture::~Texture()
     }
 
     if(data->array_view)
-        delete data->array_view;
+    {
+        // c21-images：视图有独立身份，必须经所有者释放（无借用则当场销毁，
+        // 借用中则推迟到最后一个归还者）。无所有者（离线工具）⇒ 保持原行为。
+        if(!owner || !owner->ReleaseImageView(data->array_view))
+            delete data->array_view;
+
+        data->array_view = nullptr;
+    }
 
     if(data->image_view)
-        delete data->image_view;
+    {
+        if(!owner || !owner->ReleaseImageView(data->image_view))
+            delete data->image_view;
+
+        data->image_view = nullptr;
+    }
 
     if(data->image && vk_dev != VK_NULL_HANDLE && data->owns_image)
         vkDestroyImage(vk_dev, data->image, nullptr);
@@ -61,6 +73,9 @@ VkImageView TextureCube::GetBindlessArrayView()
                                                 data->miplevel,
                                                 data->image_view->GetAspectFlags(),
                                                 data->image);
+
+    if(owner && data->array_view)
+        data->array_view_handle = owner->RegisterImageView(data->array_view);   // c21-images
 
     GLogInfo("[CubeView] tex=%p device=%p view=%p image=%p mips=%u",
              (const void *)this,
@@ -93,6 +108,9 @@ VkImageView Texture2D::GetBindlessArrayView()
                                               data->image_view->GetAspectFlags(),
                                               data->image,
                                               true);
+
+    if(owner && data->array_view)
+        data->array_view_handle = owner->RegisterImageView(data->array_view);   // c21-images
 
     return data->array_view ? data->array_view->GetImageView() : VK_NULL_HANDLE;
 }

@@ -106,9 +106,26 @@ void TextureManager::Release()
     if(!RetireAllowed("TextureManager::Release"))
         return;
 
+    // 关闭期：视图借用必须已清零（借用是 CPU 端 RAII，帧已结束）。
+    // 仍有借用 ⇒ 该纹理的图像本体保留（fail-closed：不 UAF），并如实上报。
+    ValueArray<Texture *> view_blocked;
+    auto destroy_pending = [this, &view_blocked](Texture *tex)
+    {
+        if (!tex)
+            return;
+
+        if (BorrowedViewCountOf(tex) != 0)
+        {
+            view_blocked.Add(tex);
+            return;
+        }
+
+        ReleaseTextureIdentity(tex);
+        delete tex;
+    };
+
     for(int i=0;i<pending_texture_deletes_.GetCount();++i)
-        if(pending_texture_deletes_[i].texture)
-            { ReleaseTextureIdentity(pending_texture_deletes_[i].texture); delete pending_texture_deletes_[i].texture; }
+        destroy_pending(pending_texture_deletes_[i].texture);
     pending_texture_deletes_.Clear();
 
     // T1（rh4-texture-owner）：顺序必须是「先排空上传队列，后释放句柄表」。
@@ -125,8 +142,7 @@ void TextureManager::Release()
     // 排空，这些纹理会跨过设备销毁成为终态泄漏（实测 leaked objects=2）。
     // 走到这里说明退休闸门已放行，直接物理销毁是安全的。
     for(int i=0;i<pending_texture_deletes_.GetCount();++i)
-        if(pending_texture_deletes_[i].texture)
-            { ReleaseTextureIdentity(pending_texture_deletes_[i].texture); delete pending_texture_deletes_[i].texture; }
+        destroy_pending(pending_texture_deletes_[i].texture);
     pending_texture_deletes_.Clear();
 
     // 纹理句柄表归本管理器所有：先按稳定快照逐个 Release + delete，再动纹理本体，
@@ -141,9 +157,29 @@ void TextureManager::Release()
             to_delete.Add(tex);
 
         for (int i = 0; i < to_delete.GetCount(); ++i)
-            { ReleaseTextureIdentity(to_delete[i]); delete to_delete[i]; }
+            destroy_pending(to_delete[i]);
 
         texture_set.Clear();
+    }
+
+    if(!view_blocked.IsEmpty())
+    {
+        GLogError(u8"[TextureManager] 关闭时仍有 %d 个纹理的图像视图借用未归还；"
+                    u8"这些图像本体按 fail-closed 保留（不 UAF，仅关停期泄漏）",
+                  view_blocked.GetCount());
+    }
+
+    // 视图身份域收尾：收割已归还的推迟视图后关闭域，残留视为违约收尾。
+    DrainDeferredImageViews();
+
+    if(image_view_slots.GetDomain()!=0)
+    {
+        const uint32 borrowed=image_view_slots.BorrowedSlotCount();
+
+        if(borrowed!=0)
+            GLogError(u8"[TextureManager] 关闭时仍有 %u 个图像视图被借用",borrowed);
+
+        image_view_slots.CloseDomain();
     }
 
     if (image_set.GetCount() > 0)
@@ -278,8 +314,92 @@ TextureObjectHandle TextureManager::RegisterTextureIdentity(Texture *tex)
     return handle;
 }
 
-void TextureManager::ReleaseTextureIdentity(Texture *tex)
+ImageViewHandle TextureManager::RegisterImageView(ImageView *view)
 {
+    if(!view)
+        return ImageViewHandle();
+
+    // 视图身份表与纹理本体表共用「同类不同域」的手法：视图是独立一层，
+    // 生命周期比纹理壳体短（伴生视图惰性创建），不能与本体句柄互相冒充。
+    if(image_view_slots.GetDomain()==0)
+    {
+        ResourceDomainRegistry &domains=GetResourceDomainRegistry();
+
+        const ResourceDomainId domain=
+            domains.Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Texture));
+
+        if(domain==0)
+            return ImageViewHandle();
+
+        // 默认（Resolvable）：视图需要借用语义（描述符写入期间不得销毁）。
+        if(!image_view_slots.BindDomain(domain))
+        {
+            domains.BeginClose(domain);
+            domains.MarkClosed(domain);
+            return ImageViewHandle();
+        }
+    }
+
+    const ImageViewHandle handle=image_view_slots.Acquire(view);
+
+    if(!handle.IsValid())
+        GLogError(u8"[TextureManager] 视图身份登记失败（域已关闭/容量耗尽）：ImageView=%p",
+                  static_cast<void *>(view));
+
+    return handle;
+}
+
+bool TextureManager::ReleaseImageView(ImageView *view)
+{
+    if(!view)
+        return false;
+
+    const ImageViewHandle handle=image_view_slots.FindHandle(view);
+
+    // 未登记（离线工具/测试自建）：由调用方直接销毁，保持接线前行为。
+    if(!handle.IsValid())
+        return false;
+
+    ImageView *payload=nullptr;
+
+    switch(image_view_slots.ReleaseSlot(handle,payload))
+    {
+        case ImageViewSlotMap::ReleaseResult::Released:
+            delete payload;
+            return true;
+
+        case ImageViewSlotMap::ReleaseResult::DeferredUses:
+            // 借用中：身份已失效，载荷等最后一个归还者交回后由
+            // DrainDeferredImageViews 收割。图像本体此时也还不能销毁。
+            return true;
+
+        default:
+            return false;
+    }
+}
+
+uint32 TextureManager::BorrowedViewCountOf(const Texture *tex) const
+{
+    if(!tex)
+        return 0;
+
+    uint32 count=image_view_slots.BorrowCountOf(tex->GetMainViewHandle());
+    count+=image_view_slots.BorrowCountOf(tex->GetArrayViewHandle());
+
+    return count;
+}
+
+void TextureManager::DrainDeferredImageViews()
+{
+    ValueArray<ImageView *> pending;
+
+    image_view_slots.TakePendingReleased(pending);
+
+    for(int i=0;i<pending.GetCount();++i)
+        delete pending[i];
+}
+
+void TextureManager::ReleaseTextureIdentity(Texture *tex){
     if(!tex||!tex->HasHandle())
         return;
 
@@ -762,6 +882,14 @@ void TextureManager::UpdateUploadQueue(BindlessTextureManager *bindless_mgr)
         PendingTextureDelete pending=pending_texture_deletes_[i];
         if(TextureRetireEpochProven(pending.ready_epoch,proven_epoch))
         {
+            // c21-images：视图借用未清零 ⇒ 图像本体不得销毁（借用方仍可能解引用
+            // 该视图，而视图共享这块 VkImage）。留在待删表里下一帧重试。
+            if(pending.texture && BorrowedViewCountOf(pending.texture)!=0)
+            {
+                remain.Add(pending);
+                continue;
+            }
+
             if(pending.texture)
                 { ReleaseTextureIdentity(pending.texture); delete pending.texture; }
         }

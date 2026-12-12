@@ -310,8 +310,10 @@ namespace
             return false;
 
         // SubString 越界返回空串：窗口必须钳制到文件尾，否则靠近 EOF 的标记恒判假。
+        // 窗口按「关闭序列长度」给足余量：新增关闭期门禁（如视图借用裁决）会让
+        // 同一函数的标记整体后移，沿用窄窗口会把正确实现误判成顺序颠倒。
         const int remain = src.Length() - head;
-        const AnsiString seg = src.SubString(head, remain < 3000 ? remain : 3000);
+        const AnsiString seg = src.SubString(head, remain < 8000 ? remain : 8000);
         const int p1 = seg.FindString(AnsiString(first));
         const int p2 = seg.FindString(AnsiString(second));
 

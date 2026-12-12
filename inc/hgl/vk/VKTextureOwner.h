@@ -1,10 +1,12 @@
 #pragma once
 
 #include<hgl/vk/VK.h>
+#include<hgl/core/ResourceHandle.h>
 
 namespace hgl::graph
 {
     class Texture;
+    class ImageView;
 
     /**
      * 纹理的**所有者契约**（下层需要、上层实现）。
@@ -33,5 +35,23 @@ namespace hgl::graph
          * 把该纹理从自己的登记表（纹理集 / ID 映射 / 文件名映射）里注销。
          */
         virtual void OnTextureDestroying(Texture *texture) = 0;
+
+        /**
+         * 登记一张图像视图的托管身份（c21-images）。
+         *
+         * 一块图像分配可以有多张视图（附件视图、采样视图、bindless 伴生视图），
+         * 共享同一个 `VkImage` 但各自持有独立 GPU 资源，必须能各自退休。
+         *
+         * 默认实现返回无效句柄且不登记：离线工具/单元自建的 `TextureOwner` 保持原行为。
+         */
+        virtual ImageViewHandle RegisterImageView(ImageView *) { return ImageViewHandle(); }
+
+        /**
+         * 释放一张图像视图：身份立即失效，无借用则当场销毁载荷。
+         *
+         * @return true = 已受理（含「借用中推迟销毁」）；false = 未登记/不归本所有者，
+         *         调用方应直接 `delete`（保持接线前行为）。
+         */
+        virtual bool ReleaseImageView(ImageView *) { return false; }
     };
 }//namespace hgl::graph

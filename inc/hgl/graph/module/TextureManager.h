@@ -74,6 +74,25 @@ private:
 
     TextureObjectSlotMap texture_object_slots;
 
+    /**
+     * 图像**视图**身份槽表（c21-images）。
+     *
+     * 与上面两个粒度都不同：资产句柄回答「材质引用了哪份资产」，本体句柄回答
+     * 「这块图像分配是谁」，视图句柄回答「这张 `VkImageView` 是谁」。一块图像
+     * 可以有多张视图（附件/采样/bindless 伴生），共享 `VkImage` 但各自持有独立
+     * GPU 资源 ⇒ 必须能各自退休；图像本体则等到该纹理的视图借用清零后才销毁。
+     */
+    ImageViewSlotMap image_view_slots;
+
+    /// 在 `Texture` 构造/伴生视图创建时登记视图身份并回填。
+    ImageViewHandle RegisterImageView(ImageView *view) override;
+
+    /// 释放视图身份：无借用当场销毁，借用中推迟（`~Texture` 与关闭路径共用）。
+    bool ReleaseImageView(ImageView *view) override;
+
+    /// 该纹理的两张视图是否还有借用在手（`Release` 门禁与帧边界回收用）。
+    uint32 BorrowedViewCountOf(const Texture *tex) const;
+
     /// 在 `Add` 时为纹理登记本体身份并回填（一次性）。失败 ⇒ 无效句柄，账本 fail-closed。
     TextureObjectHandle RegisterTextureIdentity(Texture *tex);
 
@@ -269,6 +288,23 @@ public: // Async Upload Queue
      */
     void SetRetireClockQueue(DeviceQueue *queue){retire_clock_queue=queue;}
     DeviceQueue *GetRetireClockQueue()const{return retire_clock_queue;}
+
+public: // ImageView（c21-images）
+
+    /// 生产解析入口：借用期内物理销毁被推迟。
+    ImageViewBorrow BorrowImageView(const ImageViewHandle handle)
+    {
+        return ImageViewBorrow::Borrow(image_view_slots, handle);
+    }
+
+    bool IsImageViewAlive(const ImageViewHandle handle) const { return image_view_slots.IsAlive(handle); }
+
+    uint32 GetImageViewLiveCount() const { return static_cast<uint32>(image_view_slots.GetStats().live_count); }
+    uint32 GetImageViewBorrowedCount() const { return image_view_slots.BorrowedSlotCount(); }
+
+    /// 收割「借用已全部归还」的推迟视图（帧边界/关闭调用）。
+    void DrainDeferredImageViews();
+
 
 public: // TileData
 

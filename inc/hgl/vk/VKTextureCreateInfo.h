@@ -369,6 +369,17 @@ struct TextureData
     VkImageUsageFlags   usage;
     bool                owns_image;
 
+    /**
+     * 两张视图各自的身份（c21-images）。
+     *
+     * 视图共享同一个 `VkImage` 却各自持有独立 GPU 资源，必须能各自退休；
+     * 记录身份使「这块图像的视图还有没有借用在手」可被精确回答（而不是用
+     * 全局借用数近似，那会让任意一处借用阻塞全部纹理销毁）。
+     * 无所有者（离线工具/单元自建）时保持无效句柄。
+     */
+    ImageViewHandle     main_view_handle;
+    ImageViewHandle     array_view_handle;
+
 public:
 
     TextureData()

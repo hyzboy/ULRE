@@ -109,7 +109,18 @@ public:
         data=td;
         static hgl::atom_uint64 next_uid{1};
         unique_id_=next_uid.fetch_add(1,std::memory_order_relaxed);
+
+        // c21-images：主视图在这里登记（唯一入口）。伴生视图是惰性创建的，
+        // 由各自的 `GetBindlessArrayView` 在创建后登记。
+        if(data && data->image_view && owner)
+            data->main_view_handle = owner->RegisterImageView(data->image_view);
     }
+
+    /// 主（附件）视图身份；未登记/无所有者时为无效句柄。
+    ImageViewHandle GetMainViewHandle() const { return data ? data->main_view_handle : ImageViewHandle(); }
+
+    /// bindless 伴生视图身份；尚未创建时为无效句柄。
+    ImageViewHandle GetArrayViewHandle() const { return data ? data->array_view_handle : ImageViewHandle(); }
 
     virtual ~Texture();
 };//class Texture

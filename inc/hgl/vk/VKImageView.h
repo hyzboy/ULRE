@@ -2,6 +2,9 @@
 #define HGL_GRAPH_VULKAN_IMAGE_VIEW_INCLUDE
 
 #include<hgl/vk/VK.h>
+#include<hgl/core/GenerationalSlotMap.h>
+#include<hgl/core/ResourceBorrow.h>
+
 namespace hgl::graph{
 class ImageView
 {
@@ -57,6 +60,16 @@ public:
 /// 因此同一张深度纹理若既要作附件、又要被采样（shadow map 的典型情况），
 /// 必须创建**两个** aspect 不同的视图：附件视图用默认值，采样视图传 sampled_usage=true。
 ImageView *CreateImageView(VkDevice device,VkImageViewType type,VkFormat format,const VkExtent3D &ext,const uint32_t &miplevel,VkImageAspectFlags aspectMask,VkImage img,bool sampled_usage=false);
+
+/**
+ * 图像视图身份表（c21-images）。
+ *
+ * 同一块 `VkImage` 可以有多张视图（附件/采样/bindless 伴生），它们共享图像但各自
+ * 持有独立的 `VkImageView`，因此必须能**各自**退休；图像本体的销毁由纹理壳体在
+ * 全部视图借用清零后执行。
+ */
+using ImageViewSlotMap = GenerationalSlotMap<ImageViewTag,ImageView>;
+using ImageViewBorrow  = ResourceBorrow<ImageViewTag,ImageView>;
 
 #define CREATE_IMAGE_VIEW(short_name,larget_name) \
     inline ImageView *CreateImageView##short_name(VkDevice device,VkFormat format,const VkExtent3D &ext,const uint32_t &miplevel,VkImageAspectFlags aspectMask,VkImage img=VK_NULL_HANDLE,bool sampled_usage=false)   \

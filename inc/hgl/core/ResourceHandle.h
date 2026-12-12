@@ -176,6 +176,20 @@ namespace hgl
      * 因此不能互相冒充，也不合并成同一权威。
      */
     struct TextureObjectTag {};
+    /**
+     * 图像**视图**身份标签（`ImageView`，c21-images）。
+     *
+     * 与 `TextureObjectTag` 是两个不同层级：一块图像分配可以有多张视图（附件视图、
+     * 采样视图、bindless 的 2D_ARRAY/CUBE_ARRAY 伴生视图），它们共享同一个
+     * `VkImage`，但**各自持有一份 GPU 视图资源**，必须能各自退休。
+     *
+     * 因此「最后一个视图释放后才销毁图像」：图像寿命挂在纹理壳体上，而纹理壳体
+     * 的销毁由 `TextureManager` 在视图借用清零后才执行。
+     *
+     * 映射到 `ResourceKind::Texture`（同族不同域），与 `TextureAssetTag`/
+     * `TextureObjectTag` 同一手法，互不冒充。
+     */
+    struct ImageViewTag {};
     struct MaterialRecipeTag {};
     struct ModelTemplateTag {};
     struct PipelineTag {};
@@ -209,6 +223,7 @@ namespace hgl
     template<> struct ResourceKindOf<GeometryAssetTag>   { static constexpr ResourceKind value = ResourceKind::Geometry; };
     template<> struct ResourceKindOf<TextureAssetTag>    { static constexpr ResourceKind value = ResourceKind::Texture; };
     template<> struct ResourceKindOf<TextureObjectTag>   { static constexpr ResourceKind value = ResourceKind::Texture; };
+    template<> struct ResourceKindOf<ImageViewTag>       { static constexpr ResourceKind value = ResourceKind::Texture; };
     template<> struct ResourceKindOf<BufferObjectTag>    { static constexpr ResourceKind value = ResourceKind::Buffer; };
     template<> struct ResourceKindOf<MaterialRecipeTag>  { static constexpr ResourceKind value = ResourceKind::MaterialRecipe; };
     template<> struct ResourceKindOf<ModelTemplateTag>   { static constexpr ResourceKind value = ResourceKind::ModelTemplate; };
@@ -398,6 +413,7 @@ namespace hgl
     using GeometryHandle        = ResourceHandle<GeometryAssetTag>;
     using TextureHandle         = ResourceHandle<TextureAssetTag>;
     using TextureObjectHandle   = ResourceHandle<TextureObjectTag>;
+    using ImageViewHandle       = ResourceHandle<ImageViewTag>;
     using MaterialRecipeHandle  = ResourceHandle<MaterialRecipeTag>;
     using ModelTemplateHandle   = ResourceHandle<ModelTemplateTag>;
     using PipelineHandle        = ResourceHandle<PipelineTag>;
