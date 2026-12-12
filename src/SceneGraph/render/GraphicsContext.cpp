@@ -15,6 +15,8 @@
 #include <hgl/graph/module/SSBOBufferRegistry.h>
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/module/EnvironmentManager.h>
+#include <hgl/graph/module/SwapchainModule.h>
+#include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <hgl/vk/VKBindlessTextureManager.h>
 #include <hgl/vk/DeviceQueueCompletionOracle.h>
 #include <hgl/vk/VKCommandBuffer.h>
@@ -1456,9 +1458,43 @@ namespace hgl::graph
         if (geometry_manager && device && device->IsQuiesceProven())
             geometry_manager->Release();
 
+        /* ── 命令单元所有者收敛（c06-bare-render-path）──────────────────────
+         *
+         * 交换链主帧的命令单元归属 `SwapchainRenderTarget`：它只在自己的帧边界
+         * （`NextFrame()` → 等 fence → `TxRetireSubmittedSlots`，image 复用时
+         * `ConfirmReset`）收回用途。不走进取图/提交/等待节奏的驱动方式
+         * （裸 `world->Render`）永远到不了那里，于是下面的缓冲门会把这些命令单元
+         * 报成「缓冲没收敛」——归因完全错位。
+         *
+         * 此处只**驱动所有者的关闭入口**，不替它推理：设备级静默已证明，正是所有者
+         * 可以安全收敛的唯一时刻；收敛逻辑本身仍全在 `SwapchainRenderTarget` 里
+         * （复用事务退休与命令单元重置同一套原语，无平行实现）。
+         */
+        if (device && device->IsQuiesceProven() && module_manager)
+        {
+            if (SwapchainModule *sc = module_manager->Get<SwapchainModule>())
+            {
+                if (SwapchainRenderTarget *sc_target = sc->GetRenderTarget())
+                {
+                    if (!sc_target->ConvergeCommandUsesForClose("gc-close"))
+                    {
+                        report.status = DeviceCloseStatus::Blocked;
+                        report.stage  = DeviceCloseStage::RetireResources;
+                        report.reason = "swapchain command uses not converged: "
+                                        "owner close convergence reported residual uses";
+
+                        close_report_ = report;
+                        in_close_     = false;
+
+                        GLogWarning(u8"GraphicsContext::Close：交换链命令单元用途未收敛，未销毁任何模块（可重试）");
+                        return close_report_;
+                    }
+                }
+            }
+        }
+
         {
             buffer_lifecycle_.BeginClose();
-
             constexpr int kBufferRetireClosePumpLimit = 1024;
 
             for (int i = 0; i < kBufferRetireClosePumpLimit; ++i)

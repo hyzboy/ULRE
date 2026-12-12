@@ -768,8 +768,70 @@ void SwapchainRenderTarget::TxRetireAll(const char *proof)
     }
 }
 
-void SwapchainRenderTarget::TxDestroy()
+bool SwapchainRenderTarget::ConvergeCommandUsesForClose(const char *why)
 {
+    if(why==nullptr)
+        why="rt-close-converge";
+
+    /* 1) 事务侧：与析构路径同一套证据与丢弃协议（设备已静默 ⇒ 已提交槽可判定完成）。
+     *    这一步只退休事务引用，**不**收回命令单元的用途槽。 */
+    if(txs)
+        TxRetireAll(why);
+
+    if(!swapchain||!swapchain->sc_image||swapchain->image_count==0u)
+        return(true);
+
+    /* 2) 命令单元侧：先证明在飞提交，再由所有者收回用途槽。
+     *
+     *    只做证明是不够的：可重提交集合即使全部提交已证明完成，用途仍由所有者
+     *    持有（`accepting_submits`），退休侧照旧判 `Pending`。这正是裸驱动关闭被
+     *    误报成「缓冲没收敛」的全部原因——真正缺的是这一步 `ConfirmReset`。 */
+    bool ok=true;
+
+    for(uint32_t image=0u;image<swapchain->image_count;++image)
+    {
+        RenderCmdBuffer *cmd=swapchain->sc_image[image].cmd_buf;
+
+        if(!cmd)
+            continue;
+
+        if(!TxConvergeUseSet(cmd,why))
+        {
+            ok=false;
+            continue;
+        }
+
+        ResourceUseSet &us=cmd->GetUseSet();
+
+        if(us.GetState()==ResourceUseSetState::DiscardPending)
+        {
+            const FrameDiag cd=cmd->ConfirmUseDiscard(why);
+            if(!cd.Ok()&&cd.status!=FrameSubmitStatus::Already)
+            {
+                LogError("[WSI] 关闭收敛：丢弃确认被拒 image=%u status=%s reason=%s (%s)",
+                         image,FrameSubmitStatusName(cd.status),cd.reason,why);
+                ok=false;
+            }
+            continue;
+        }
+
+        if(us.GetState()==ResourceUseSetState::Invalid)
+            continue;
+
+        const FrameDiag rd=cmd->ConfirmUseReset(why);
+        if(!rd.Ok()&&rd.status!=FrameSubmitStatus::Already)
+        {
+            LogError("[WSI] 关闭收敛：用途收回被拒 image=%u state=%s status=%s reason=%s (%s)",
+                     image,ResourceUseSetStateName(us.GetState()),
+                     FrameSubmitStatusName(rd.status),rd.reason,why);
+            ok=false;
+        }
+    }
+
+    return(ok);
+}
+
+void SwapchainRenderTarget::TxDestroy(){
     if(!txs)
         return;
 

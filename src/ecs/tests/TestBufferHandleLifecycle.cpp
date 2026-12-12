@@ -3422,10 +3422,11 @@ namespace
     // 硬阻塞，关闭路径由所有者确认重置。交换链侧同构缺口本节点未处理，故一并钉住现状。
     void TestOffscreenUseConvergeContract()
     {
-        AnsiString hdr, rtd, sc;
+        AnsiString hdr, rtd, sc, schdr;
         if (!ReadSource(OS_TEXT("inc/hgl/vk/VKRenderTargetData.h"), hdr) ||
             !ReadSource(OS_TEXT("src/Vulkan/VKRenderTargetData.cpp"), rtd) ||
-            !ReadSource(OS_TEXT("src/Vulkan/VKSwapchainRenderTarget.cpp"), sc))
+            !ReadSource(OS_TEXT("src/Vulkan/VKSwapchainRenderTarget.cpp"), sc) ||
+            !ReadSource(OS_TEXT("inc/hgl/vk/VKRenderTargetSwapchain.h"), schdr))
         {
             Check(false, "BO-36 离屏收敛相关头/源必须可读");
             return;
@@ -3497,12 +3498,28 @@ namespace
                               "cmd->ConfirmUseReset(\"rt-clear\")"),
               "BO-36 确认重置必须排在引用退休成功之后");
 
-        // image 命令独立于槽事务：复用前收敛本 image，关闭前收敛全部 image。
-        Check(CountOccurrences(sc, "TxConvergeUseSet(") == 3,
-              "BO-36 交换链用途收敛必须覆盖复用与关闭");
+        // image 命令独立于槽事务：复用前收敛本 image，关闭前收敛全部 image，
+        // 所有者关闭入口亦按 image 收敛（c06-bare-render-path）。
+        Check(CountOccurrences(sc, "TxConvergeUseSet(") == 4,
+              "BO-36 交换链用途收敛必须覆盖复用、关闭与所有者关闭入口（含一处实现）");
         Check(CountOccurrences(sc, "TxConvergeUseSet(cb,\"image-reuse\")") == 1
               && CountOccurrences(sc, "TxConvergeUseSet(swapchain->sc_image[image].cmd_buf,\"rt-destroy\")")==1,
               "BO-36 必须按 image 收敛，不借用 slot 事务的依赖表");
+
+        // 36g：所有者关闭入口（c06-bare-render-path）只声明/实现一次，且必须先证明
+        // 在飞提交、再由所有者收回用途槽——只证明不收回，退休侧仍判 Pending。
+        Check(CountOccurrences(schdr, "bool ConvergeCommandUsesForClose(const char *why);") == 1,
+              "BO-36 所有者关闭入口必须只声明一处");
+        Check(CountOccurrences(sc, "bool SwapchainRenderTarget::ConvergeCommandUsesForClose(const char *why)") == 1,
+              "BO-36 所有者关闭入口必须只实现一处");
+        Check(SegmentContains(sc, "bool SwapchainRenderTarget::ConvergeCommandUsesForClose(const char *why)",
+                              "void SwapchainRenderTarget::TxDestroy()",
+                              "if(!TxConvergeUseSet(cmd,why))"),
+              "BO-36 所有者关闭入口必须先按 image 证明在飞提交");
+        Check(SegmentContains(sc, "if(!TxConvergeUseSet(cmd,why))",
+                              "void SwapchainRenderTarget::TxDestroy()",
+                              "cmd->ConfirmUseReset(why)"),
+              "BO-36 所有者关闭入口必须由所有者收回用途槽");
     }
 
     // ── CG：生产 choke point 覆盖闭合契约（rh6-coverage-gate）─────────────────────

@@ -145,7 +145,6 @@ class SwapchainRenderTarget : public IRenderTarget
     void             TxRetireAll(const char *proof);
     void             TxDestroy();
     CommandOwner TxOwner();
-
     friend class SwapchainModule;
 
     SwapchainRenderTarget(VulkanDevice* dev,
@@ -161,6 +160,26 @@ class SwapchainRenderTarget : public IRenderTarget
 public:
 
     void SetUploadLaneProvider(graph::UploadLaneProvider *provider) { upload_lane_provider = provider; }
+
+    /**
+     * 关闭期由**所有者**收敛全部槽与全部 image 命令单元（c06-bare-render-path）。
+     *
+     * 为什么需要单独一个入口：本类只在帧边界（`NextFrame()` / `WaitFence()`）收敛
+     * 「已提交槽 → 引用退休」和「image 命令单元的用途槽 → 收回」。不走进取图/提交/
+     * 等待节奏的驱动方式（裸 `world->Render`）永远走不到那里，于是关闭时它们的
+     * 用途集仍是 `Submitted + 保活`，退休侧只能报「缓冲没收敛」——归因完全错位。
+     *
+     * 本方法**不引入平行实现**：事务侧复用 `TxRetireAll`（= 析构路径同一套证明与
+     * 丢弃协议），命令单元侧复用 `TxConvergeUseSet`（证明在飞提交）后再由所有者
+     * `ConfirmUseReset` 收回用途槽。只做前者不够：可重提交集合即使提交已证明完成
+     * 仍会保活用途（`accepting_submits`），退休判定依旧 Pending。
+     *
+     * 前置条件：调用方必须已证明设备级静默（`IsQuiesceProven()`）。没有该事实时
+     * 不得调用——「没等过 fence」不能冒充完成证明。
+     *
+     * @return true = 每个 image 命令单元都已回到 `Reset`/`DiscardConfirmed`。
+     */
+    bool ConvergeCommandUsesForClose(const char *why);
 
     ~SwapchainRenderTarget() override;
 
