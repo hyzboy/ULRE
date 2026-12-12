@@ -190,4 +190,56 @@ GraphicsContext::Close：Buffer 生命周期未收敛，未销毁任何模块（
    `DeviceQueue` 的 tracker 环（由 tracker 统一登记/回收），不是管理器自建自销的对象。
    自建自销的 fence/semaphore 已在 `c17-native-sync-objects` 收口。
 
+## 7. MaterialData 生命周期核对（`c42-material-data`，2026-12-12）
+
+结论：**注册表层已合规，缺口只在「身份」一层**。本节只记录核对结果与剩余范围，
+不声称已完成迁移。
+
+### 7.1 已合规的部分（不要重写）
+
+`mtl::MaterialDataBlockRegistry` 与 `GlobalSSBORowRangeLease` 已把
+`c42` 的清单 #2、#3 落地：
+
+| 不变量 | 落点 | 覆盖用例 |
+|---|---|---|
+| 准入闸门（关闭后不再受理新建/Clear） | `MaterialDataBlockRegistry : AssetAdmissionGate`，`GraphicsContext` 关闭序列 `CloseAdmissions(false)` → `SetGPURetireOpen(true)` → `Clear()` | `TestUnpinGateContract` |
+| 退休凭据时钟只进不退，由帧边界派发喂入 | `NoteSubmitSerial`（`GraphicsContext` 凭据派发点） | `TestUnpinGateContract` |
+| 有界退休（阈值 = 成功提交序号 + 余量，0 凭据 ⇒ 永久 pin） | `MaterialDataRowRetireEpoch` + `GlobalSSBORowRangeLease::RetireBounded` | `TestMaterialDataBlockAsset`、`TestMaterialDataRowBinding` |
+| 行区间回收与闸门 pin **同 owner 域** | `ReleaseRun(…, epoch)` 以 `retire_gate` 为 owner；`CollectRetiredRowPools` 用 `&retire_gate` 收割 | `TestUnpinGateContract` |
+| 关闭时先按凭据退休行、再摘句柄；收不掉的按 O1=leak_and_report 计入残留 | `Clear()` | `TestUnpinGateContract` |
+| 顺序不变式「先交出 GPU 层行区间，身份才不会指向已回收行」 | `Clear()` 内 `RetireRows()` 早于 `DeleteAt/DetachAt` | `TestUnpinGateContract`（`OrderedAfter`） |
+
+### 7.2 真实缺口：`MaterialDataTag` 没有任何生产用途
+
+`inc/hgl/core/ResourceHandle.h` 里 `MaterialDataTag` 与
+`ResourceKindOf<MaterialDataTag>` 都已登记，但**全仓没有任何
+`ResourceHandle<MaterialDataTag>` 的使用者**：`MaterialDataBlockRegistry` 用
+`ManagedArray<MaterialDataBlockAsset>` 持有裸指针并对外发裸观察指针，
+因此：
+
+- 同一地址重建的数据块无法与旧观察者区分（ABA）；
+- 没有份额（`ResourceHolderRegistry<MaterialDataTag>`），多消费者持有时无法把
+  销毁推迟到最后一份归还；
+- 没有身份级准入（`ResourceRetireBook<MaterialDataTag>`），退休只能按整表
+  `Clear()` 一次性推进。
+
+### 7.3 剩余范围的形状（已确认有生产样板，不是新架构）
+
+同类迁移在仓库里已有两个生产样板，照抄即可，**不需要发明第二套机制**：
+
+| 样板 | 身份层 | 准入层 | 份额层 |
+|---|---|---|---|
+| Buffer | `BufferSlotMap`（`GenerationalSlotMap<BufferTag, …>`） | `BufferLifecycleBook : ResourceLifecycleCore<BufferTag>` | `ResourceHolderRegistry<BufferTag>`（`GraphicsContext::buffer_holders_`） |
+| FontSource | `FontSourceSlotMap` | `ResourceRetireBook<FontSourceTag>` + `ResourceDependencyGraph` | `ResourceHolderRegistry<FontSourceTag>`（`FontDataSourceManage.cpp`） |
+
+⇒ `MaterialDataTag` 按 FontSource 那一列（generic `ResourceRetireBook`，无跨资源
+依赖边）落地即可。涉及面：`MaterialDataBlockRegistry` 的表（`ManagedArray` →
+`GenerationalSlotMap` + 两阶段登记）、5 个示例与 6 个用例的裸指针取用点、以及
+`GetOrLoadURI` / `GetRowBinding` / `FindByName` / `FindAssetByPath` 的返回类型。
+
+**为什么不一次做完**：这是一次跨表 + 跨调用点的所有权迁移（与 `c21-images`、
+`c22-sampler` 同级），与 `c42` 原本的「核对 + 定点补缺」不是一个体量；混做会让
+「核对结论」与「迁移回归」的失败归因不可判定 —— 正是本阶段反复踩到的那个坑。
+
+
 
