@@ -135,6 +135,19 @@ namespace
         Check(ContainsInOrder(src, "retired.Add({ slot_buffer, ready_epoch });",
                               "slot_buffer = candidate;"),
               "T5/L3-text-watermark 旧 buffer 必须连同退休阈值先挂入 retired 再替换 slot");
+
+        // T6（c50-font）：图集贴图的 bindless 槽必须在丢壳体之前注销。
+        //
+        // 漏掉这一步时槽号会永久留在 BindlessTextureManager 里直到设备销毁：
+        // `tex_cache_` 的 unique_id → handle 映射再没人摘除，槽也不进退休表，
+        // 于是「反复建/拆字体资源」会持续吃槽位。顺序也不可换 —— 注销需要纹理
+        // 本体指针，必须在 delete TileFont 之前。
+        Check(ContainsInOrder(src, "bindless->UnregisterTexture(",
+                              "delete res.tile_font;"),
+              "T6 图集 bindless 槽必须在删除 TileFont 之前注销");
+        Check(ContainsInOrder(src, "if (res.tile_font)",
+                              "delete res.tile_font;"),
+              "T6 注销必须落在 tile_font 拆除分支里（否则会去碰空指针）");
     }
 } // namespace
 

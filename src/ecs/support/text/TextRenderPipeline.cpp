@@ -220,6 +220,26 @@ namespace hgl::ecs
 
             if (res.tile_font)
             {
+                // c50-font：图集贴图的 bindless 槽**必须先注销**，再丢壳体。
+                //
+                // 此前这里只 delete TileFont，句柄就永久留在 BindlessTextureManager 的
+                // 槽表里（直到设备销毁）：`tex_cache_` 里那条 unique_id → handle 的映射
+                // 再没人摘除，槽也不会进退休表。图集本体归 `TextureManager` 所有、
+                // 不会被这里销毁，所以注销后槽仍可被下一次装载重新分配。
+                if (res.bindless_atlas_handle != 0 && res.tile_font->GetTexture())
+                {
+                    if (auto *bindless = graphics_context
+                            ? graphics_context->GetBindlessTextureManager()
+                            : nullptr)
+                    {
+                        bindless->UnregisterTexture(
+                            res.tile_font->GetTexture()->GetUniqueID(),
+                            texture_retire_epoch);
+                    }
+                }
+
+                res.bindless_atlas_handle = 0;
+
                 delete res.tile_font;
                 res.tile_font = nullptr;
             }
