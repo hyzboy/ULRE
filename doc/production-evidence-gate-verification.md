@@ -241,5 +241,53 @@ GraphicsContext::Close：Buffer 生命周期未收敛，未销毁任何模块（
 `c22-sampler` 同级），与 `c42` 原本的「核对 + 定点补缺」不是一个体量；混做会让
 「核对结论」与「迁移回归」的失败归因不可判定 —— 正是本阶段反复踩到的那个坑。
 
+## 8. 纹理采样站点证据审计（`c24b-texture-gate-tighten`，2026-12-12）
+
+结论：**`Unindexed` 必须继续放行，不能像 Buffer 那样收紧**。本节的清单已变成可执行
+门禁 `TestTextureUseCoverageAudit`（新增未分类站点即失败）。
+
+### 8.1 为什么不能收紧
+
+纹理的用途证据只有两个可能来源：用途索引登记、材质行可达性（§8.2 的 c24d）。
+但 bindless 采样是**着色器按句柄间接寻址**，句柄在若干互不相干的地方铸造，其中
+**有两处根本没有任何用途证据**（只靠所有权寿命兜底）。把 `Unindexed` 判成
+「没有在飞用途」，就会在这些纹理仍被采样时放行销毁。
+
+### 8.2 全部 bindless 消费者与其证据来源
+
+| 站点 | 铸造/消费 | 证据来源 |
+|---|---|---|
+| `src/Vulkan/VKBindlessTextureManager.cpp` | 铸造点本身 | 不适用（唯一 mint 入口） |
+| `inc/hgl/vk/VKBindlessTextureManager.h` | 声明 | 不适用 |
+| `src/ecs/systems/render/buffer/RenderSceneUBOSystem.cpp` | 资源 ID → 句柄缓存 | **行可达性**（句柄随后写进材质纹理行，c24d） |
+| `inc/hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h` | 取句柄声明 | 同上 |
+| `src/ecs/systems/render/collect/RenderCollect_Materialize.cpp` | 写材质纹理行 | **行可达性**（c24d） |
+| `src/ecs/support/cull/GPUCullSystem.cpp` | HZB 深度纹理 | **用途集合**（c24a 的 `RecordComputeTextureUse`） |
+| `src/ecs/support/text/TextRenderPipeline.cpp` | 文本图集 | **用途集合**（c24a 的 `RecordTextResourceUse`） |
+| `src/ecs/systems/render/light_shadow/MainLightShadowSystem.cpp` | 级联阴影深度图（push constant 直送） | ⚠ **仅所有权寿命**：RT 由 CSM 持有到 `Disable` |
+| `src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp` | 天空/IBL 贴图（env profile 直送） | ⚠ **仅所有权寿命**：`SkyTextureBinding` 持有的资产句柄保活 |
+
+### 8.3 门禁怎么钉住它
+
+`TestTextureUseCoverageAudit`：
+
+- **TUC-0**：清单不得为空、分类取值合法、路径不重复。
+- **TUC-1**：每个站点必须仍含有其证据来源的锚点（来源被换掉就必须同步更新分类）。
+- **TUC-2**：递归扫描 `src/` 与 `inc/`（跳过 `src/Tools/TexConv`），任何含
+  `RegisterTexture(` / `GetBindlessHandle(` 的文件**必须**在清单里 —— 新加一条采样
+  路径却忘了声明证据来源，测试立刻失败。
+- **TUC-3**：清单里必须仍存在 `ownership-only` 站点。这条是**强制同步点**：
+  等 `c24c-texture-shares` 把它们升级成份额，本断言会失败 ⇒ 那时才允许改判据，
+  并且必须同步改判据与本清单。
+
+### 8.4 顺带发现的架构事实（记录以便复用）
+
+`ResourceUseSet` 的用途槽是编译期内联数组 `Use uses[kResourceUseSetMaxUses]`，
+`kResourceUseSetMaxUses = kFrameSubmissionMaxRefs = 48`，**硬上限、不可配置**
+（`SetUseSetCapacity` 只影响 `max_uses` 检查）。因此凡是「一帧内可能上百个实例」的
+资源类别（纹理采样就是），都不适合走逐次用途登记 —— 这是 c24d 改走行可达性的直接
+原因，也是本节不能照抄 Buffer 判据的根本约束。
+
+
 
 

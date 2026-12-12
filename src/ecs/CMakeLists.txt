@@ -925,6 +925,10 @@ add_ecs_test(TestLineGrowthGPU tests/TestLineGrowthGPU.cpp)
 add_ecs_test(TestBareRenderCloseGPU tests/TestBareRenderCloseGPU.cpp)
 # rh11-text-teardown：文本拆除闸门（空资源表行为 + 完成证明门控契约）。
 add_ecs_test(TestTextTeardown tests/TestTextTeardown.cpp)
+
+# c24b-texture-gate-tighten：bindless 纹理句柄消费者清单（每个站点必须声明退休证据来源；
+# 新增站点未登记即失败；仍存在「仅所有权寿命」站点 ⇒ Unindexed 必须继续放行）。
+add_ecs_test(TestTextureUseCoverageAudit tests/TestTextureUseCoverageAudit.cpp)
 # p5-test-text-buffers：文本 SSBO 三表在飞扩容、旧表保活、逐帧写入与关闭收敛真机验收。
 add_ecs_test(TestTextBufferCoverageGPU tests/TestTextBufferCoverageGPU.cpp)
 # p8-enforce-boundary：生产接线下的可执行线程边界（守卫启用 + 异线程 fail-closed）真机验收。
@@ -1733,6 +1737,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestTextTeardown
         PROPERTIES LABELS "ecs;render;text;lifecycle;fast" TIMEOUT 60)
+
+    # c24b-texture-gate-tighten：bindless 消费者清单门禁（纯源码审计，无设备）
+    add_test(
+        NAME TestTextureUseCoverageAudit
+        COMMAND TestTextureUseCoverageAudit
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestTextureUseCoverageAudit
+        PROPERTIES LABELS "ecs;render;texture;contract;fast" TIMEOUT 120)
 
     # p5-test-text-buffers：文本 SSBO 三表在飞扩容与关闭收敛真机用例（串行）
     add_test(

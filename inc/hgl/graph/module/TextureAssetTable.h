@@ -294,6 +294,12 @@ namespace hgl::graph
         // 因此 `Complete` / `Empty` / `Unindexed` 一律放行，而材质采样由第 2 来源单独
         // 挡住。**不要**在有第 2 来源的前提下再去声明「用途覆盖完整」：那会把
         // 「索引里没有 ⇒ 没被采样」这条不成立的推断写成契约。
+        //
+        // ⚠ 但也**不要**把 `Unindexed` 收紧成阻塞：级联阴影深度图与天空/IBL 贴图是
+        // 把 bindless 句柄直接塞进 push constant / env profile 的，既不进材质行也不进
+        // 用途集合，今天只有**所有权寿命**兜底。完整清单与门禁见
+        // `TestTextureUseCoverageAudit` 与 `doc/production-evidence-gate-verification.md` §8；
+        // 等 `c24c-texture-shares` 给它们装上份额之后才允许收紧。
         using UseIndexProvider = ResourceUseIndexAccess (*)(void *user);
 
         /// 注入用途索引来源（非拥有）。provider 为空 ⇒ 关闭本门（接线前行为）。
