@@ -451,6 +451,10 @@ namespace
     {
         mtl::MaterialDataBlockRegistry registry;
 
+        // 外壳按身份 + 份额持有（c52b）⇒ 加载器必须能取得份额，所以先接线。
+        ResourceHolderRegistry<MaterialDataTag> holders;
+        registry.SetHolders(&holders);
+
         mtl::MaterialDataBlockAsset *handle = registry.RegisterFromToml(
             OS_TEXT("<mem>"), kPbrBlock, static_cast<int>(strlen(kPbrBlock)));
 

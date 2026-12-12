@@ -352,9 +352,18 @@ TUC-2/TUC-3：**任何资产背书的采样站点都必须在三个来源之一�
 | 借用期载荷推迟 | `OnExecuteRetirement` 走 `ReleaseSlot` 三态；`Clear()` 同样按三态分流 | ENV-5、ENV-7 |
 | 批关闭顺序 | `Clear()`：逐条 `ReleaseSlot` → `DetachByValue` → `delete` / 扣留 → `InvalidateAll` → `ForgetShares` | ENV-6、ENV-C10 |
 
-### 9.3 仍未迁移的一处（记录以免被当成已完成）
+### 9.3 外壳（`AssetFactory` 观察者）已迁到身份 + 份额（`c52b`）
 
-`EnvironmentAssetObject`（`AssetFactory` 外壳）仍按裸指针持有 `EnvironmentAsset*`。
-它属于清单里的 `L`（跨帧长期观察），是**份额机制真正的生产消费者**——份额已就位，
-外壳改持 `EnvironmentHandle` + `ResourceHolderShare<EnvironmentTag>` 是独立一步，
-与 `MaterialDataBlockObject` / `GeometryAssetObject` 同一形状，合并处理更省事。
+`EnvironmentAssetObject` 与 `MaterialDataBlockObject` 都是清单里的 `L`（跨帧长期
+观察），此前只存裸指针。现在它们持 `ResourceHandle<Tag>` + 一份
+`ResourceHolderShare<Tag>`：外壳在世 ⇒ `RequestRelease()` 必须等待，外壳析构 ⇒
+最后一份归还把退休请求重新泊回簿里。载荷改为**按次解析**（`Resolve`），指针不外存。
+
+取不到份额时外壳 `IsValid()` 为假，加载器据此返回 `false` 让 `AssetFactory` 走
+降级路径 —— 不允许「先把裸指针存下来，份额有没有以后再说」。
+`RegisterXxxAssetLoader(registry)` 因此要求 registry 已经 `SetHolders`
+（`EnvironmentSystem` 在构造时接线；用例同样显式接线）。
+
+`GeometryAssetObject` 仍持裸指针：几何侧还没有 `ResourceHolderRegistry`
+（退休走 `CredentialRetireBook` + 借用），份额化与 `GeometryAssetRegistry` 的
+退休机制一起做更合适，留给 `c43b`/`c45`。

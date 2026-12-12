@@ -7,37 +7,56 @@
  *
  * ```
  * "env:file:res/.../sky.env"
- *        ──AssetFactory──▶ EnvironmentAssetObject  （不拥有）
+ *        ──AssetFactory──▶ EnvironmentAssetObject  （持一份份额）
  *                                │
- *                                └─▶ EnvironmentAsset*  ← 注册表持有
+ *                                └─▶ EnvironmentHandle  ← 注册表持有载荷
  * ```
  *
- * 外壳只转发身份与元数据，不管生命周期。
+ * `AssetObject` 的寿命由调用方决定（可能跨很多帧），所以它是清单里的 `L`
+ * （跨帧长期观察）。只存裸指针无法自证「注册表里那份东西还在」—— 这里改持
+ * `EnvironmentHandle` + 一份消费者份额（c52b），退休会被这份份额挡住，直到
+ * 外壳析构归还。外壳自身仍不拥有载荷。
  */
 
 #include <hgl/asset/AssetFactory.h>
 #include <hgl/asset/AssetObject.h>
+#include <hgl/core/ResourceHolderRights.h>
 #include <hgl/graph/asset/EnvironmentAsset.h>
 #include <hgl/graph/asset/EnvironmentAssetRegistry.h>
 
 namespace hgl::graph
 {
-    /// `EnvironmentAsset` 的 `AssetObject` 外壳（不拥有底层句柄）
+    /// `EnvironmentAsset` 的 `AssetObject` 外壳（不拥有载荷，持一份身份 + 份额）
     class EnvironmentAssetObject final : public hgl::asset::AssetObject
     {
     private:
 
-        EnvironmentAsset *      asset = nullptr;   ///<不拥有（注册表持有）
-        hgl::asset::AssetURI    uri;               ///<请求时用的原始定位
-        AnsiString              asset_name;
+        EnvironmentAssetRegistry *registry = nullptr;   ///<不拥有（由系统持有）
+        EnvironmentHandle         handle;               ///<身份（跨帧持有）
+        ResourceHolderShare<EnvironmentTag> share;      ///<消费者份额（挡住退休）
+        hgl::asset::AssetURI      uri;                  ///<请求时用的原始定位
+        AnsiString                asset_name;
 
     public:
 
-        EnvironmentAssetObject(EnvironmentAsset *in_asset,
+        /**
+         * 取身份 + 份额。
+         *
+         * 句柄不可解析 / 份额取得失败 ⇒ 返回一个「空外壳」，`IsValid()` 为假；
+         * 加载器必须据此返回 `false`，让 `AssetFactory` 走降级路径。
+         */
+        EnvironmentAssetObject(EnvironmentAssetRegistry *in_registry,
+                               const EnvironmentHandle in_handle,
                                const hgl::asset::AssetURI &request_uri)
-            : asset(in_asset), uri(request_uri)
+            : registry(in_registry), handle(in_handle), uri(request_uri)
         {
-            if (asset)
+            if (!registry || !handle.IsValid())
+                return;
+
+            if (!registry->AcquireShare(handle, share))
+                return;
+
+            if (EnvironmentAsset *asset = registry->Resolve(handle))
                 asset_name = asset->GetEnvironmentName();
         }
 
@@ -47,10 +66,22 @@ namespace hgl::graph
 
         const AnsiString &GetAssetName() const override { return asset_name; }
 
-        bool Serialize(hgl::serialize::Archive &ar) override { return asset ? asset->Serialize(ar) : false; }
+        bool Serialize(hgl::serialize::Archive &ar) override
+        {
+            EnvironmentAsset *asset = GetEnvironmentAsset();
+            return asset ? asset->Serialize(ar) : false;
+        }
 
-        /// 底层句柄（不拥有；不要在外部 delete）
-        EnvironmentAsset *GetEnvironmentAsset() const { return asset; }
+        /// 外壳是否成立（身份 + 份额都在）
+        bool IsValid() const { return handle.IsValid() && share.IsValid(); }
+
+        /// 当次解析取载荷：指针**不得外存**（跨帧请用 `GetHandle()`）
+        EnvironmentAsset *GetEnvironmentAsset() const
+        {
+            return registry ? registry->Resolve(handle) : nullptr;
+        }
+
+        const EnvironmentHandle &GetHandle() const { return handle; }
 
         const hgl::asset::AssetURI &GetURI() const { return uri; }
     };

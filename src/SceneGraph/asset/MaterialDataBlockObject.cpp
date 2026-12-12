@@ -22,24 +22,46 @@ namespace hgl::graph::mtl
                 return false;
             }
 
-            MaterialDataBlockAsset *asset =
-                g_material_data_block_registry->GetOrLoadURI(uri.raw);
+            MaterialDataHandle handle =
+                g_material_data_block_registry->GetOrLoadURIHandle(uri.raw);
 
-            if (!asset)
+            if (!handle.IsValid())
             {
                 error  = "material data block loader: resolve failed for ";
                 error += hgl::asset::AssetURISegmentToAnsi(uri.raw);
                 return false;
             }
 
-            if (asset->IsFailed())
+            const MaterialDataBlockAsset *resolved =
+                g_material_data_block_registry->Resolve(handle);
+
+            if (!resolved)
             {
-                error  = "material data block loader: ";
-                error += asset->GetFailureReason();
+                error  = "material data block loader: resolve failed for ";
+                error += hgl::asset::AssetURISegmentToAnsi(uri.raw);
                 return false;
             }
 
-            out = hgl::asset::AssetObjectPtr(new MaterialDataBlockObject(asset, uri));
+            if (resolved->IsFailed())
+            {
+                error  = "material data block loader: ";
+                error += resolved->GetFailureReason();
+                return false;
+            }
+
+            auto *object = new MaterialDataBlockObject(g_material_data_block_registry,
+                                                       handle, uri);
+
+            if (!object->IsValid())
+            {
+                // 份额取不到 ⇒ 外壳无法保证载荷在世，必须按失败处理（降级路径）
+                error  = "material data block loader: share acquire failed for ";
+                error += hgl::asset::AssetURISegmentToAnsi(uri.raw);
+                delete object;
+                return false;
+            }
+
+            out = hgl::asset::AssetObjectPtr(object);
 
             return true;
         }

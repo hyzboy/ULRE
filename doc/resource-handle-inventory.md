@@ -138,9 +138,9 @@
 | `GeometryRetirement.h:158-160` | `asset` / `geometry` / `pool` | **O/I** | 退休记录 | 载荷移交后的所有权 |
 | `TextureAsset.h:60-61` | `tex_manager` / `texture` | I/O | 自己 | `texture` 是载荷 |
 | `ModelAsset.h:130,151,293-296` | `registry` / `notify_user` / `device` / `geometry_manager` / `assets` | I/O | 自己 | 观察 + 拥有混合 |
-| `MaterialDataBlockObject.h:35` | `asset` | **L** | 数据块注册表 | 对象持资产裸指针 |
-| `EnvironmentAssetObject.h:30` | `asset` | **L** | 环境注册表 | 同上 |
-| `GeometryAssetObject.h:45` | `asset` | **L** | 几何注册表 | 同上 |
+| `MaterialDataBlockObject.h` | `handle` + `share` | 已迁移 | 数据块注册表 | c52b：外壳持 `MaterialDataHandle` + 一份份额；载荷按次解析，指针不外存 |
+| `EnvironmentAssetObject.h` | `handle` + `share` | 已迁移 | 环境注册表 | c52b：同上（`EnvironmentHandle` + `ResourceHolderShare<EnvironmentTag>`） |
+| `GeometryAssetObject.h:45` | `asset` | **L** | 几何注册表 | 同上；几何侧尚无 `ResourceHolderRegistry`（退休走 `CredentialRetireBook` + 借用），份额化留给 c43b/c45 |
 | `MaterialDataReferenceSetResolve.h:13` | `asset` | B | 解析期 | — |
 | `MaterialAsyncLoadLane.h:94-103` / `MaterialAsyncCompile.h:194-206` | `pool` / `compiler` / `io_manager` / `dedup_recipes` / `dedup_blocks` / `owner` | I | 上下文 | 异步完成回调跨帧 |
 

@@ -20,10 +20,10 @@ namespace hgl::graph
                 return false;
             }
 
-            EnvironmentAsset *asset =
-                g_environment_registry->GetOrLoadURI(uri.raw);
+            EnvironmentHandle handle =
+                g_environment_registry->GetOrLoadURIHandle(uri.raw);
 
-            if (!asset)
+            if (!handle.IsValid())
             {
                 error  = "environment loader: resolve failed for ";
                 error += hgl::asset::AssetURISegmentToAnsi(uri.raw);
@@ -36,7 +36,18 @@ namespace hgl::graph
                 return false;
             }
 
-            out = hgl::asset::AssetObjectPtr(new EnvironmentAssetObject(asset, uri));
+            auto *object = new EnvironmentAssetObject(g_environment_registry, handle, uri);
+
+            if (!object->IsValid())
+            {
+                // 份额取不到 ⇒ 外壳无法保证载荷在世，必须按失败处理（降级路径）
+                error  = "environment loader: share acquire failed for ";
+                error += hgl::asset::AssetURISegmentToAnsi(uri.raw);
+                delete object;
+                return false;
+            }
+
+            out = hgl::asset::AssetObjectPtr(object);
             return true;
         }
     }//namespace

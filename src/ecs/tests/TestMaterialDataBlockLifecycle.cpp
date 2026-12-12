@@ -23,6 +23,7 @@
  */
 
 #include <hgl/graph/asset/MaterialDataBlockRegistry.h>
+#include <hgl/graph/asset/MaterialDataBlockObject.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/io/FileInputStream.h>
@@ -392,6 +393,69 @@ namespace
               "MDL-7 已退休身份再请求必须判为无效（不得留下永远无法执行的记录）");
     }
 
+    // ── MDL-8：`MaterialDataBlockObject` 外壳持份额 ⇒ 挡住退休直到外壳析构 ──
+    void TestObjectShellHoldsShare()
+    {
+        MaterialDataBlockRegistry registry;
+        ResourceHolderRegistry<MaterialDataTag> holders;
+
+        registry.SetHolders(&holders);
+
+        MaterialDataHandle handle;
+        if (!Check(RegisterBlock(registry, handle), "MDL-8 前置：数据块必须注册成功"))
+            return;
+
+        MaterialDataBlockAsset *const original = registry.Resolve(handle);
+        const hgl::asset::AssetURI uri =
+            hgl::asset::AssetURI::Parse(OS_TEXT("mtldata:@mdl_base"),
+                                        hgl::asset::AssetType::MaterialData);
+
+        {
+            MaterialDataBlockObject shell(&registry, handle, uri);
+
+            Check(shell.IsValid(), "MDL-8 外壳必须持有效身份与份额");
+            Check(shell.GetHandle() == handle, "MDL-8 外壳持有的身份必须就是请求的那一个");
+            Check(shell.GetMaterialDataBlockAsset() == original,
+                  "MDL-8 外壳解析必须拿到表里那份载荷");
+            Check(shell.GetAssetName() == "mdl_base", "MDL-8 外壳名字必须来自载荷");
+            Check(holders.LiveShareCount() == 1, "MDL-8 外壳必须持一份在世份额");
+
+            // 外壳在世 ⇒ 退休必须等待（这正是份额存在的理由）。
+            Check(registry.RequestRelease(handle) == RetireAcceptStatus::Accepted,
+                  "MDL-8 退休请求必须被受理");
+            Check(registry.PumpRetirement() == 0,
+                  "MDL-8 外壳持份额时泵动不得退休");
+            Check(registry.Resolve(handle) == original,
+                  "MDL-8 等待期间载荷必须仍在表里");
+        }
+
+        // 外壳析构 ⇒ 份额归还 ⇒ 钩子重新受理 ⇒ 下一次泵动退休。
+        Check(holders.LiveShareCount() == 0, "MDL-8 外壳析构必须归还份额");
+        Check(registry.PumpRetirement() == 1, "MDL-8 外壳析构后泵动必须退休");
+        Check(registry.Resolve(handle) == nullptr, "MDL-8 退休后身份必须解析失败");
+    }
+
+    // ── MDL-9：外壳在份额接线缺失时必须判为不成立（fail-closed）────────────
+    void TestObjectShellFailsClosed()
+    {
+        MaterialDataBlockRegistry registry;     // 没有 SetHolders
+
+        MaterialDataHandle handle;
+        if (!Check(RegisterBlock(registry, handle), "MDL-9 前置：数据块必须注册成功"))
+            return;
+
+        const hgl::asset::AssetURI uri =
+            hgl::asset::AssetURI::Parse(OS_TEXT("mtldata:@mdl_base"),
+                                        hgl::asset::AssetType::MaterialData);
+
+        MaterialDataBlockObject shell(&registry, handle, uri);
+
+        Check(!shell.IsValid(),
+              "MDL-9 拿不到份额时外壳必须判为不成立（不得声称持有）");
+        Check(shell.GetHandle() == handle,
+              "MDL-9 身份本身仍是请求的那一个（失败点是份额，不是身份）");
+    }
+
     // ── MDL-C：源码契约 ────────────────────────────────────────────────────
     void TestSourceContract()
     {
@@ -490,6 +554,8 @@ int main()
     TestBorrowDefersPayload();
     TestClearInvalidatesShares();
     TestRejectsInvalidRequests();
+    TestObjectShellHoldsShare();
+    TestObjectShellFailsClosed();
     TestSourceContract();
 
     if (g_failed == 0)

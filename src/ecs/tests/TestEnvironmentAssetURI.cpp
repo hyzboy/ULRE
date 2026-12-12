@@ -429,6 +429,11 @@ int main(int, char **)
     // ── 10. AssetFactory 加载器与外壳对象 ────────────────────────────────────
     {
         EnvironmentAssetRegistry registry;
+
+        // 外壳按身份 + 份额持有（c52b）⇒ 加载器必须能取得份额，所以先接线。
+        ResourceHolderRegistry<EnvironmentTag> holders;
+        registry.SetHolders(&holders);
+
         EnvironmentAsset *asset = registry.RegisterFromToml(
             OS_TEXT("<mem>"), kNamedEnvironment, static_cast<int>(hgl::strlen(kNamedEnvironment)));
         Check(asset != nullptr, "注册内存配置应成功");
@@ -446,6 +451,9 @@ int main(int, char **)
             if (env_obj)
             {
                 Check(env_obj->GetEnvironmentAsset() == asset, "外壳持有的环境资产指针应匹配");
+                Check(env_obj->GetHandle() == registry.HandleOf(asset),
+                      "外壳持有的身份必须就是表里那一个");
+                Check(env_obj->IsValid(), "外壳必须持有效身份与份额");
                 Check(env_obj->GetAssetName() == "Sky34.Probe", "AssetName 应为 Sky34.Probe");
             }
         }
