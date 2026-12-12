@@ -164,3 +164,30 @@ GraphicsContext::Close：Buffer 生命周期未收敛，未销毁任何模块（
 3. 命令单元用途集的可读标签由创建点经 `VulkanCmdBuffer::SetUseLabel` 注入；
    新增命令单元创建点时一并注入，否则归因只会显示 `label="cmd"`。
 
+---
+
+## 6. RenderTarget 生命周期验收（`c33-render-target`，2026-12-12）
+
+结论：**不需要新增实现**。目标侧的托管语义已由既有任务全部落地，本节点只做核对，
+避免为「已经正确的形状」再加一层平行机制。
+
+| 不变量 | 落点 | 覆盖用例 |
+|---|---|---|
+| 创建即发代际身份；`Destroy` 后旧句柄解析失败 | `RenderTargetSlotMap` + `HandleOf`/`IsHandleAlive` | `TestRenderPassOwnership` RP-9 |
+| 借用中拒绝销毁（身份与设备资源都不动） | `RenderTargetManager::Destroy` 的 `BorrowCountOf` 门 | RP-9 |
+| 借用中拒绝重建（否则借用方的附件立刻失效） | `Resize` 的同款门 | RP-9 |
+| 关闭：关闭身份域 → 取走无借用载荷 → 归还数据槽带 → 解绑并销毁附件 → 上报残余 | `Release()` | RP-9 |
+| 推迟回收（销毁与借用竞态） | `DrainDeferredTargets()` | RP-9 |
+| 重建前按**本 RT 的帧槽 fence** 精确等待，再释放旧附件 | `RebuildOffscreenRT` 第 2 步 | `TestOffscreenUsesGPU`、`TestShadowUsesGPU` |
+| 退休时钟随渲染目标变化重绑（交换链重建后同域） | `WorldRenderRunner::BindRetirementClockQueue`（每帧读当前目标） | `TestRetirementCredentialClock`、`TestGeometryRetirement` |
+
+两处**刻意不改**的地方，记录理由以免后来者"顺手优化"：
+
+1. `Destroy()` 用设备级静默（`RunRawQueueOp` + `WaitIdleResult`）而不是逐槽 fence：
+   目标销毁是低频操作，且必须让「未提交命令」也获得丢弃证据；逐槽 fence 只证明
+   已提交部分。`RebuildOffscreenRT` 才用逐槽等待（那里是高频 resize 路径）。
+2. `RenderTargetManager` **不**接 `SyncObjectLedger`：它名下的 fence 属于
+   `DeviceQueue` 的 tracker 环（由 tracker 统一登记/回收），不是管理器自建自销的对象。
+   自建自销的 fence/semaphore 已在 `c17-native-sync-objects` 收口。
+
+
