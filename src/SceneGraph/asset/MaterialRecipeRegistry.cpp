@@ -698,27 +698,30 @@ namespace hgl::graph::mtl
     }
 
     // ── c41-material-recipe：身份级退休与消费者份额 ───────────────────────────
+    //
+    // 最后归还**不安装钩子**（见头文件 `SetHolders` 的说明）。
 
-    bool MaterialRecipeRegistry::OnLastShareReturn(void *user, const MaterialRecipeHandle handle)
+    void MaterialRecipeRegistry::ReconcileLastReturns()
     {
-        MaterialRecipeRegistry *const self = static_cast<MaterialRecipeRegistry *>(user);
+        if (!recipe_holders_)
+            return;
 
-        if (!self || !handle.IsValid())
-            return false;
+        if (recipe_holders_->PendingReturnCount() == 0)
+            return;
 
-        // 已受理（含正在执行中的那次）⇒ 本次归还只需清账，不能重复申请，
-        // 否则归还会被判 HandoffDeferred，份额反而迟迟交不出去。
-        if (self->IsClosing(handle))
-            return true;
+        ValueArray<MaterialRecipeHandle> handles;
+        SnapshotHandles(handles);
 
-        // 没有准入权威 ⇒ 责任留在注册表，等关闭路径整体收敛（fail-closed）。
-        if (!self->recipe_book_bound_)
-            return false;
+        for (int i = 0; i < handles.GetCount(); ++i)
+        {
+            const MaterialRecipeHandle handle = handles[i];
 
-        const RetireAcceptStatus status = self->recipe_book_.Request(handle);
+            if (IsClosing(handle))
+                continue;
 
-        return status == RetireAcceptStatus::Accepted
-            || status == RetireAcceptStatus::AlreadyPending;
+            if (recipe_holders_->HasPendingReturn(handle))
+                recipe_holders_->WithdrawPendingReturn(handle);
+        }
     }
 
     RetireExecuteStatus MaterialRecipeRegistry::OnExecuteRetirement(void *owner,
@@ -735,7 +738,9 @@ namespace hgl::graph::mtl
         if (!asset)
             return RetireExecuteStatus::RejectedStale;
 
-        // 还有消费者声明要长期持有它 ⇒ 等最后一份归还（钩子会重新受理）。
+        // 还有消费者声明要长期持有它 ⇒ 等最后一份归还。归零时**不会**自动重新受理
+        // （没有最后归还钩子）：记录仍在簿里，下一次 `PumpRetirement()` 会在份额
+        // 归零后重试到这里。
         if (self->HasShares(handle))
             return RetireExecuteStatus::Waiting;
 

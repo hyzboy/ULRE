@@ -362,13 +362,14 @@ namespace hgl::graph::mtl
 
         DataSlotMap::Stats GetHandleStats() const { return slot_map.GetStats(); }
 
-        /// 注入份额注册表（非拥有）+ 安装最后归还钩子。重复调用幂等。
+        /// 注入份额注册表（非拥有）。重复调用幂等。
+        ///
+        /// **刻意不安装最后归还钩子**：归零只说明「消费者不再需要」，不说明
+        /// 「管理侧决定销毁」。退休只能由 `RequestRelease()` 显式发起；归零占位
+        /// 由 `ReconcileLastReturns()` 在无退休意图时撤销。
         void SetHolders(ResourceHolderRegistry<MaterialDataTag> *holders) noexcept
         {
             holders_ = holders;
-
-            if (holders_)
-                holders_->SetLastReturnHook(&OnLastShareReturn, this);
         }
 
         /// 该句柄是否仍有在世份额（未注入注册表 ⇒ false）。
@@ -386,6 +387,16 @@ namespace hgl::graph::mtl
 
             if (!slot_map.IsAlive(handle))
                 return false;
+
+            // 上一次最后归还留下的占位：没有退休意图 ⇒ 撤销后重新发行；
+            // 有退休意图 ⇒ 绝不撤销（撤销会复活已闭入的身份）。
+            if (holders_->HasPendingReturn(handle))
+            {
+                if (IsClosing(handle))
+                    return false;
+
+                holders_->WithdrawPendingReturn(handle);
+            }
 
             return holders_->Acquire(handle, out_share) == HolderAcquireStatus::Ok;
         }
@@ -419,6 +430,8 @@ namespace hgl::graph::mtl
         /// 泵动退休簿；返回本次真正退休的条数。
         uint32 PumpRetirement()
         {
+            ReconcileLastReturns();
+
             if (retire_book_.PendingCount() == 0)
                 return 0;
 
@@ -427,12 +440,12 @@ namespace hgl::graph::mtl
 
     private:
 
+        /// 撤销「没有退休意图」的最后归还占位（见 `SetHolders` 的说明）。
+        void ReconcileLastReturns();
+
         /// `@name` 形式的名字查询：`OSString` 与句柄里的 `AnsiString` 用宽窄转换比较，
         /// 不假设两边编码相同。
         MaterialDataBlockAsset *FindByNameOS(const OSString &name);
-
-        /// 最后一份份额归还：只**受理**退休请求，不泵动（会重入执行器）。
-        static bool OnLastShareReturn(void *user, MaterialDataHandle handle);
 
         /// 退休执行器：无份额时物理退休一次；否则保留等待。
         static RetireExecuteStatus OnExecuteRetirement(void *owner,

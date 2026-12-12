@@ -97,8 +97,18 @@ namespace hgl::graph
 
         EnvironmentAsset *Attach(EnvironmentSpec &&spec, const os_char *label);
 
-        /// 最后一份份额归还：只**受理**退休请求，不泵动（会重入执行器）。
-        static bool OnLastShareReturn(void *user, EnvironmentHandle handle);
+        /**
+         * 撤销「没有退休意图」的最后归还占位。
+         *
+         * 份额归零只说明「当前没有消费者」，**不说明管理侧决定退休**。自动在归零
+         * 时受理退休会让仍被身份引用（`LevelSpec` 名字、诊断快照、即将重新持有）
+         * 的资产被销毁。因此归零留下的 `pending_return` 必须在「该身份没有已受理
+         * 的退休请求」时撤销，否则这个仍存活、可复用的身份再也拿不到新份额。
+         *
+         * 反过来说：已有退休请求（`IsClosing`）的身份**不得**撤销 —— 那份占位
+         * 正是退休责任，撤销会丢责任。
+         */
+        void ReconcileLastReturns();
 
         /// 退休执行器：无份额时物理退休一次；否则保留等待。
         static RetireExecuteStatus OnExecuteRetirement(void *owner, EnvironmentHandle handle,
@@ -256,13 +266,15 @@ namespace hgl::graph
 
         EnvironmentSlotMap::Stats GetHandleStats() const { return slot_map.GetStats(); }
 
-        /// 注入份额注册表（非拥有）+ 安装最后归还钩子。重复调用幂等。
+        /// 注入份额注册表（非拥有）。重复调用幂等。
+        ///
+        /// **刻意不安装最后归还钩子**：安装一个「归零即退休」的钩子会把
+        /// 「消费者不再需要」错当成「管理侧决定销毁」。退休只能由
+        /// `RequestRelease()` 显式发起；归零留下的占位由 `ReconcileLastReturns()`
+        /// 在无退休意图时撤销（与 `BufferManager` 同一口径）。
         void SetHolders(ResourceHolderRegistry<EnvironmentTag> *holders) noexcept
         {
             holders_ = holders;
-
-            if (holders_)
-                holders_->SetLastReturnHook(&OnLastShareReturn, this);
         }
 
         /// 该身份是否仍有在世份额（未注入注册表 ⇒ false）。
@@ -280,6 +292,16 @@ namespace hgl::graph
 
             if (!slot_map.IsAlive(handle))
                 return false;
+
+            // 上一次最后归还留下的占位：没有退休意图 ⇒ 撤销后重新发行；
+            // 有退休意图（上面已拒）⇒ 绝不撤销，否则等于复活已闭入的身份。
+            if (holders_->HasPendingReturn(handle))
+            {
+                if (IsClosing(handle))
+                    return false;
+
+                holders_->WithdrawPendingReturn(handle);
+            }
 
             return holders_->Acquire(handle, out_share) == HolderAcquireStatus::Ok;
         }
@@ -313,6 +335,10 @@ namespace hgl::graph
         /// 泵动退休簿；返回本次真正退休的条数。
         uint32 PumpRetirement()
         {
+            // 没有退休意图的归零占位不承担任何责任，必须清掉，否则台账容量被历史
+            // 记录占满（见 `ReconcileLastReturns` 的注释）。
+            ReconcileLastReturns();
+
             if (retire_book_.PendingCount() == 0)
                 return 0;
 

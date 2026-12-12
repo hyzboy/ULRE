@@ -209,9 +209,10 @@ namespace
     // ── TAS-C：源码契约 ────────────────────────────────────────────────────
     void TestSourceContract()
     {
-        AnsiString table_cpp, manager_cpp, manager_hdr, ctx_cpp, ctx_hdr;
+        AnsiString table_cpp, table_hdr, manager_cpp, manager_hdr, ctx_cpp, ctx_hdr;
 
         if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/TextureAssetTable.cpp"), table_cpp)
+                && ReadSource(OS_TEXT("inc/hgl/graph/module/TextureAssetTable.h"), table_hdr)
                 && ReadSource(OS_TEXT("src/SceneGraph/module/TextureManager.cpp"), manager_cpp)
                 && ReadSource(OS_TEXT("inc/hgl/graph/module/TextureManager.h"), manager_hdr)
                 && ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx_cpp)
@@ -259,6 +260,14 @@ namespace
         // ⑤ 负向：份额不是覆盖证据。声明「用途覆盖完整」仍然禁止（c24a/c24d 纪律）。
         Check(!manager_cpp.Contains("DeclareFullCoverage("),
               "TAS-C9 纹理侧不得因有份额就声明用途覆盖完整");
+
+        // ⑥ 最后归还留下的占位不得把「仍可解析」的身份永久锁死（fix-last-return-intent）。
+        // 纹理的退休意图是「没人用了」，因此钩子保留；但发行侧必须先撤销无退休
+        // 意图的占位 —— 退休尝试仍会被 `HasAny` 挡住，撤销不会导致提前销毁。
+        Check(SegmentContains(table_hdr, "bool AcquireShare(",
+                              "ResourceHolderRegistry<TextureAssetTag> *holders = nullptr",
+                              "WithdrawPendingReturn(handle)"),
+              "TAS-C10 纹理发行必须先撤销无退休意图的待交接占位（否则身份永久取不到份额）");
     }
 }//namespace
 

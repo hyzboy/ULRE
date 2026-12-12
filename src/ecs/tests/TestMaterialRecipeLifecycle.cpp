@@ -298,6 +298,50 @@ namespace
         tm.Release();
     }
 
+    // ── MR-9：无退休意图的最后归还不得销毁资产（fix-last-return-intent）───
+    void TestLastReturnWithoutIntent()
+    {
+        hgl::graph::TextureManager tm(nullptr);
+        MaterialRecipeRegistry registry;
+        ResourceHolderRegistry<MaterialRecipeTag> holders;
+
+        registry.SetHolders(&holders);
+
+        MaterialRecipeHandle handle;
+        if (!Check(RegisterRecipe(registry, tm, handle), "MR-9 前置：配方必须注册成功"))
+            return;
+
+        ResourceHolderShare<MaterialRecipeTag> share;
+        if (!Check(registry.AcquireShare(handle, share), "MR-9 前置：份额必须发行成功"))
+            return;
+
+        Check(share.Release() == HolderReleaseStatus::ReleasedLast,
+              "MR-9 无钩子时最后一份归还必须报 ReleasedLast");
+        Check(holders.HasPendingReturn(handle),
+              "MR-9 归零必须留下待交接占位（责任不得凭空消失）");
+
+        Check(registry.PumpRetirement() == 0,
+              "MR-9 没有退休意图时泵动不得销毁任何配方");
+        Check(registry.Resolve(handle) != nullptr,
+              "MR-9 归零后的配方必须仍可解析");
+        Check(holders.PendingReturnCount() == 0,
+              "MR-9 泵动必须撤销无退休意图的占位");
+
+        ResourceHolderShare<MaterialRecipeTag> again;
+        Check(registry.AcquireShare(handle, again),
+              "MR-9 撤销占位后必须能重新发行份额");
+
+        Check(registry.RequestRelease(handle) == RetireAcceptStatus::Accepted,
+              "MR-9 显式退休请求必须被受理");
+        again.Release();
+        Check(registry.PumpRetirement() == 1,
+              "MR-9 有退休意图时份额归零后泵动必须退休");
+        Check(registry.Resolve(handle) == nullptr,
+              "MR-9 退休后句柄必须解析失败");
+
+        tm.Release();
+    }
+
     // ── MR-C：源码契约 ────────────────────────────────────────────────────
     void TestSourceContract()
     {
@@ -337,10 +381,23 @@ namespace
                               "DetachFromFiles("),
               "MR-C7 物理销毁前必须先从拥有型数组摘除所有权（责任唯一）");
 
-        Check(SegmentContains(cpp, "bool MaterialRecipeRegistry::OnLastShareReturn(",
-                              "\n    RetireExecuteStatus MaterialRecipeRegistry::OnExecuteRetirement(",
+        // ── 最后归还的语义（fix-last-return-intent）────────────────────────────
+        Check(!SegmentContains(hdr, "void SetHolders(",
+                              "bool HasShares(", "SetLastReturnHook("),
+              "MR-C8 注入份额注册表不得安装「归零即退休」的最后归还钩子");
+
+        Check(SegmentContains(hdr, "bool AcquireShare(",
+                              "bool IsClosing(", "WithdrawPendingReturn(handle)"),
+              "MR-C8b 无退休意图的待交接占位必须在发行前撤销");
+
+        Check(SegmentContains(hdr, "uint32 PumpRetirement()",
+                              "void Clear()", "ReconcileLastReturns();"),
+              "MR-C8c 泵动必须先撤销无退休意图的占位，再推进退休簿");
+
+        Check(SegmentContains(cpp, "void MaterialRecipeRegistry::ReconcileLastReturns()",
+                              "RetireExecuteStatus MaterialRecipeRegistry::OnExecuteRetirement(",
                               "IsClosing(handle)"),
-              "MR-C8 最后归还钩子在已受理时必须直接确认（避免 HandoffDeferred 卡住归还）");
+              "MR-C8d 撤销占位必须先排除已受理退休的身份");
 
         // 份额作废必须在身份已不可解析之后：权威仍判存活时 Forget 会拒绝。
         Check(OrderedBefore(hdr, "slot_map.TryCloseAndTakeAlive(handed, nullptr, out_blockers);",
@@ -371,6 +428,7 @@ int main()
     TestRetirementWithoutRegistry();
     TestClearInvalidatesShares();
     TestRejectsInvalidRequests();
+    TestLastReturnWithoutIntent();
     TestSourceContract();
 
     if (g_failed == 0)

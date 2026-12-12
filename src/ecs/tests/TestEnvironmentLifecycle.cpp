@@ -460,6 +460,51 @@ namespace
               "ENV-10 身份本身仍是请求的那一个（失败点是份额，不是身份）");
     }
 
+    // ── ENV-11：无退休意图的最后归还不得销毁资产（fix-last-return-intent）──
+    void TestLastReturnWithoutIntent()
+    {
+        EnvironmentAssetRegistry registry;
+        ResourceHolderRegistry<EnvironmentTag> holders;
+
+        registry.SetHolders(&holders);
+
+        EnvironmentHandle handle;
+        if (!Check(RegisterEnv(registry, handle), "ENV-11 前置：环境必须注册成功"))
+            return;
+
+        ResourceHolderShare<EnvironmentTag> share;
+        if (!Check(registry.AcquireShare(handle, share), "ENV-11 前置：份额必须发行成功"))
+            return;
+
+        // 没有 RequestRelease ⇒ 这是「消费者用完了」，不是「管理侧要销毁」。
+        Check(share.Release() == HolderReleaseStatus::ReleasedLast,
+              "ENV-11 无钩子时最后一份归还必须报 ReleasedLast");
+        Check(holders.HasPendingReturn(handle),
+              "ENV-11 归零必须留下待交接占位（责任不得凭空消失）");
+
+        Check(registry.PumpRetirement() == 0,
+              "ENV-11 没有退休意图时泵动不得销毁任何资产");
+        Check(registry.Resolve(handle) != nullptr,
+              "ENV-11 归零后的资产必须仍可解析");
+        Check(registry.GetCount() == 1, "ENV-11 表项数不得变化");
+        Check(holders.PendingReturnCount() == 0,
+              "ENV-11 泵动必须撤销无退休意图的占位（否则台账容量被历史记录占满）");
+
+        // 撤销占位后必须能重新持有：仍存活、可复用的身份不得永久锁死。
+        ResourceHolderShare<EnvironmentTag> again;
+        Check(registry.AcquireShare(handle, again),
+              "ENV-11 撤销占位后必须能重新发行份额");
+
+        // 反证：这次真的发起退休 ⇒ 归零后泵动必须退休。
+        Check(registry.RequestRelease(handle) == RetireAcceptStatus::Accepted,
+              "ENV-11 显式退休请求必须被受理");
+        again.Release();
+        Check(registry.PumpRetirement() == 1,
+              "ENV-11 有退休意图时份额归零后泵动必须退休");
+        Check(registry.Resolve(handle) == nullptr,
+              "ENV-11 退休后身份必须解析失败");
+    }
+
     // ── ENV-C：源码契约 ────────────────────────────────────────────────────
     void TestSourceContract()
     {
@@ -507,10 +552,29 @@ namespace
                               "DetachFromAssets("),
               "ENV-C8 物理销毁前必须先从拥有型数组摘除所有权（责任唯一）");
 
-        Check(SegmentContains(cpp, "bool EnvironmentAssetRegistry::OnLastShareReturn(",
-                              "\n    RetireExecuteStatus EnvironmentAssetRegistry::OnExecuteRetirement(",
+        // ── 最后归还的语义（fix-last-return-intent）────────────────────────────
+        // 归零 ≠ 管理侧决定退休。装一个「归零即受理退休」的钩子会让仍被引用的
+        // 资产被销毁；因此 SetHolders 不得装钩子，占位必须由管理侧在**无退休
+        // 意图**时撤销（与 BufferManager 同一口径）。
+        Check(!SegmentContains(hdr, "void SetHolders(",
+                              "bool HasShares(", "SetLastReturnHook("),
+              "ENV-C9 注入份额注册表不得安装「归零即退休」的最后归还钩子");
+
+        Check(SegmentContains(hdr, "bool AcquireShare(",
+                              "bool IsClosing(", "WithdrawPendingReturn(handle)"),
+              "ENV-C9b 无退休意图的待交接占位必须在发行前撤销（否则身份永久取不到份额）");
+
+        Check(SegmentContains(hdr, "uint32 PumpRetirement()",
+                              "void Clear()", "ReconcileLastReturns();"),
+              "ENV-C9c 泵动必须先撤销无退休意图的占位，再推进退休簿");
+
+        // 已受理退休的身份**不得**撤销占位（撤销等于丢责任）。
+        Check(OrderedBefore(cpp, "void EnvironmentAssetRegistry::ReconcileLastReturns()",
+                            "holders_->WithdrawPendingReturn(handle);")
+           && SegmentContains(cpp, "void EnvironmentAssetRegistry::ReconcileLastReturns()",
+                              "RetireExecuteStatus EnvironmentAssetRegistry::OnExecuteRetirement(",
                               "IsClosing(handle)"),
-              "ENV-C9 最后归还钩子在已受理时必须直接确认（避免 HandoffDeferred 卡住归还）");
+              "ENV-C9d 撤销占位必须先排除已受理退休的身份");
 
         // 份额作废必须在身份已不可解析之后：权威仍判存活时 Forget 会拒绝。
         Check(OrderedBefore(cpp, "slot_map.InvalidateAll();", "ForgetShares(share_handles);"),
@@ -559,6 +623,7 @@ int main()
     TestRejectsInvalidRequests();
     TestObjectShellHoldsShare();
     TestObjectShellFailsClosed();
+    TestLastReturnWithoutIntent();
     TestSourceContract();
 
     if (g_failed == 0)

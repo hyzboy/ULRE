@@ -456,6 +456,47 @@ namespace
               "MDL-9 身份本身仍是请求的那一个（失败点是份额，不是身份）");
     }
 
+    // ── MDL-11：无退休意图的最后归还不得销毁资产（fix-last-return-intent）──
+    void TestLastReturnWithoutIntent()
+    {
+        MaterialDataBlockRegistry registry;
+        ResourceHolderRegistry<MaterialDataTag> holders;
+
+        registry.SetHolders(&holders);
+
+        MaterialDataHandle handle;
+        if (!Check(RegisterBlock(registry, handle), "MDL-11 前置：数据块必须注册成功"))
+            return;
+
+        ResourceHolderShare<MaterialDataTag> share;
+        if (!Check(registry.AcquireShare(handle, share), "MDL-11 前置：份额必须发行成功"))
+            return;
+
+        Check(share.Release() == HolderReleaseStatus::ReleasedLast,
+              "MDL-11 无钩子时最后一份归还必须报 ReleasedLast");
+        Check(holders.HasPendingReturn(handle),
+              "MDL-11 归零必须留下待交接占位（责任不得凭空消失）");
+
+        Check(registry.PumpRetirement() == 0,
+              "MDL-11 没有退休意图时泵动不得销毁任何资产");
+        Check(registry.Resolve(handle) != nullptr,
+              "MDL-11 归零后的资产必须仍可解析");
+        Check(holders.PendingReturnCount() == 0,
+              "MDL-11 泵动必须撤销无退休意图的占位");
+
+        ResourceHolderShare<MaterialDataTag> again;
+        Check(registry.AcquireShare(handle, again),
+              "MDL-11 撤销占位后必须能重新发行份额");
+
+        Check(registry.RequestRelease(handle) == RetireAcceptStatus::Accepted,
+              "MDL-11 显式退休请求必须被受理");
+        again.Release();
+        Check(registry.PumpRetirement() == 1,
+              "MDL-11 有退休意图时份额归零后泵动必须退休");
+        Check(registry.Resolve(handle) == nullptr,
+              "MDL-11 退休后身份必须解析失败");
+    }
+
     // ── MDL-C：源码契约 ────────────────────────────────────────────────────
     void TestSourceContract()
     {
@@ -506,10 +547,23 @@ namespace
                               "DetachFromBlocks("),
               "MDL-C9 物理销毁前必须先从拥有型数组摘除所有权（责任唯一）");
 
-        Check(SegmentContains(cpp, "bool MaterialDataBlockRegistry::OnLastShareReturn(",
-                              "\n    RetireExecuteStatus MaterialDataBlockRegistry::OnExecuteRetirement(",
+        // ── 最后归还的语义（fix-last-return-intent）────────────────────────────
+        Check(!SegmentContains(hdr, "void SetHolders(",
+                              "bool HasShares(", "SetLastReturnHook("),
+              "MDL-C10 注入份额注册表不得安装「归零即退休」的最后归还钩子");
+
+        Check(SegmentContains(hdr, "bool AcquireShare(",
+                              "bool IsClosing(", "WithdrawPendingReturn(handle)"),
+              "MDL-C10b 无退休意图的待交接占位必须在发行前撤销");
+
+        Check(SegmentContains(hdr, "uint32 PumpRetirement()",
+                              "void ReconcileLastReturns();", "ReconcileLastReturns();"),
+              "MDL-C10c 泵动必须先撤销无退休意图的占位，再推进退休簿");
+
+        Check(SegmentContains(cpp, "void MaterialDataBlockRegistry::ReconcileLastReturns()",
+                              "RetireExecuteStatus MaterialDataBlockRegistry::OnExecuteRetirement(",
                               "IsClosing(handle)"),
-              "MDL-C10 最后归还钩子在已受理时必须直接确认（避免 HandoffDeferred 卡住归还）");
+              "MDL-C10d 撤销占位必须先排除已受理退休的身份");
 
         // 份额作废必须在身份已不可解析之后：权威仍判存活时 Forget 会拒绝。
         Check(OrderedBefore(hdr, "slot_map.InvalidateAll();", "ForgetShares(share_handles);"),
@@ -556,6 +610,7 @@ int main()
     TestRejectsInvalidRequests();
     TestObjectShellHoldsShare();
     TestObjectShellFailsClosed();
+    TestLastReturnWithoutIntent();
     TestSourceContract();
 
     if (g_failed == 0)

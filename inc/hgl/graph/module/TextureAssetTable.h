@@ -341,6 +341,18 @@ namespace hgl::graph
             if (!holders || !handle.IsValid() || !ResolveAsset(handle))
                 return false;
 
+            // 上一次最后归还留下了待交接占位：纹理的退休意图是「没人用了」（由
+            // 凭据簿承接、派发时重新尝试）。身份仍可解析 ⇒ 说明退休并未发生，
+            // 新消费者可以重新持有；撤销占位才不会让这张图永久无法再被取用。
+            // 真正的退休尝试仍会因 `holders->HasAny()` 而拒绝，不会提前销毁。
+            if (holders->HasPendingReturn(handle))
+            {
+                if (!ResolveAsset(handle))
+                    return false;
+
+                holders->WithdrawPendingReturn(handle);
+            }
+
             return holders->Acquire(handle, out_share) == HolderAcquireStatus::Ok;
         }
 

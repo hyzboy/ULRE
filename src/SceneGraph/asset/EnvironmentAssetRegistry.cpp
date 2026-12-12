@@ -527,26 +527,32 @@ namespace hgl::graph
     }
 
     // ── c52-environment：身份级退休与消费者份额 ──────────────────────────────
+    //
+    // 最后归还**不安装钩子**（见头文件 `SetHolders` 的说明）。
 
-    bool EnvironmentAssetRegistry::OnLastShareReturn(void *user, const EnvironmentHandle handle)
+    void EnvironmentAssetRegistry::ReconcileLastReturns()
     {
-        EnvironmentAssetRegistry *const self = static_cast<EnvironmentAssetRegistry *>(user);
+        if (!holders_)
+            return;
 
-        if (!self || !handle.IsValid())
-            return false;
+        // 只在确实存在待交接记录时扫表：`PendingReturnCount` 是 O(1)。
+        if (holders_->PendingReturnCount() == 0)
+            return;
 
-        // 已受理（含正在执行中的那次）⇒ 本次归还只需清账，不能重复申请，
-        // 否则归还会被判 HandoffDeferred，份额反而迟迟交不出去。
-        if (self->IsClosing(handle))
-            return true;
+        ValueArray<EnvironmentHandle> handles;
+        SnapshotHandles(handles);
 
-        if (!self->retire_book_bound_)
-            return false;   // 没有准入权威 ⇒ 责任留在注册表，等关闭路径整体收敛
+        for (int i = 0; i < handles.GetCount(); ++i)
+        {
+            const EnvironmentHandle handle = handles[i];
 
-        const RetireAcceptStatus status = self->retire_book_.Request(handle);
+            // 已受理退休的身份：占位就是退休责任，撤销会丢责任（清单先于撤销判断）。
+            if (IsClosing(handle))
+                continue;
 
-        return status == RetireAcceptStatus::Accepted
-            || status == RetireAcceptStatus::AlreadyPending;
+            if (holders_->HasPendingReturn(handle))
+                holders_->WithdrawPendingReturn(handle);
+        }
     }
 
     RetireExecuteStatus EnvironmentAssetRegistry::OnExecuteRetirement(void *owner,
@@ -563,7 +569,9 @@ namespace hgl::graph
         if (!asset)
             return RetireExecuteStatus::RejectedStale;
 
-        // 还有消费者声明要长期持有它 ⇒ 等最后一份归还（钩子会重新受理）。
+        // 还有消费者声明要长期持有它 ⇒ 等最后一份归还。归零时**不会**自动重新受理
+        // （没有最后归还钩子）：这份记录仍在簿里，下一次 `PumpRetirement()` 会在
+        // 份额归零后重试到这里，因此等待不会「永远等不到下一次尝试」。
         if (self->HasShares(handle))
             return RetireExecuteStatus::Waiting;
 

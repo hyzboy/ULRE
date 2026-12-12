@@ -106,8 +106,8 @@ namespace hgl::graph::mtl
         /// 父链上是否存在环（诊断用；只对已解析不动的 `Parsed` 句柄调用）
         bool HasParentCycle(const MaterialRecipeAsset &asset) const;
 
-        /// 最后一份份额归还：只**受理**退休请求，不泵动（会重入执行器）。
-        static bool OnLastShareReturn(void *user, MaterialRecipeHandle handle);
+        /// 撤销「没有退休意图」的最后归还占位（见 `SetHolders` 的说明）。
+        void ReconcileLastReturns();
 
         /// 退休执行器：无份额且无借用时物理销毁一次；否则保留等待。
         static RetireExecuteStatus OnExecuteRetirement(void *owner,
@@ -327,13 +327,14 @@ namespace hgl::graph::mtl
         // 就会把每条配方引用过的纹理全部钉死在显存里，直接破坏异步流送与驱逐。
         // 因此这一层的关系是**身份引用**，不是份额。
 
-        /// 注入份额注册表（非拥有）+ 安装最后归还钩子。重复调用幂等。
+        /// 注入份额注册表（非拥有）。重复调用幂等。
+        ///
+        /// **刻意不安装最后归还钩子**：归零不代表管理侧决定销毁。配方退休只能由
+        /// `RequestRelease()` 显式发起；归零占位由 `ReconcileLastReturns()` 在
+        /// 无退休意图时撤销。
         void SetHolders(ResourceHolderRegistry<MaterialRecipeTag> *holders) noexcept
         {
             recipe_holders_ = holders;
-
-            if (recipe_holders_)
-                recipe_holders_->SetLastReturnHook(&OnLastShareReturn, this);
         }
 
         /// 该句柄当前是否仍有在世份额（未注入注册表 ⇒ false）。
@@ -351,6 +352,16 @@ namespace hgl::graph::mtl
 
             if (!slot_map.IsAlive(handle))
                 return false;
+
+            // 上一次最后归还留下的占位：没有退休意图 ⇒ 撤销后重新发行；
+            // 有退休意图 ⇒ 绝不撤销（撤销会复活已闭入的身份）。
+            if (recipe_holders_->HasPendingReturn(handle))
+            {
+                if (IsClosing(handle))
+                    return false;
+
+                recipe_holders_->WithdrawPendingReturn(handle);
+            }
 
             return recipe_holders_->Acquire(handle, out_share) == HolderAcquireStatus::Ok;
         }
@@ -390,6 +401,8 @@ namespace hgl::graph::mtl
         /// 泵动退休簿：执行仍在世且无份额/无借用的记录。返回本次真正退休的条数。
         uint32 PumpRetirement()
         {
+            ReconcileLastReturns();
+
             if (recipe_book_.PendingCount() == 0)
                 return 0;
 
