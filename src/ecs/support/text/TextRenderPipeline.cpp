@@ -33,6 +33,7 @@
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKBindlessTextureManager.h>
+#include<hgl/vk/VKRenderTarget.h>   // MakeAttachmentResourceIdentity：纹理用途登记与附件同一身份规则
 
 #include<hgl/graph/ShaderBufferSources.h>
 #include<hgl/common/RenderOptions.h>
@@ -315,15 +316,17 @@ namespace hgl::ecs
 
     namespace
     {
-        /// L3-4a：登记一张 Text 自有缓冲的 Read 用途。
-        /// 缓冲尚未创建（本批不含该资源）⇒ 跳过；有缓冲但无本体身份/登记被拒 ⇒ 失败。
-        bool RecordTextBufferUse(graph::RenderCmdBuffer *cmd, graph::DeviceBuffer *buffer,
-                                 const char *what)
+        /// L3-4a / c24a-texture-use-reg：Text 用途登记的**唯一**写入口。
+        ///
+        /// 缓冲与纹理两种来源都收敛到这里：`ResourceUseSet` 只有一处被直写，
+        /// 新增来源（纹理图集）因此不会出现第二份「判空/身份/被拒」语义。
+        bool RecordTextResourceUse(graph::RenderCmdBuffer *cmd,
+                                   const graph::ResourceIdentity &key,
+                                   const char *what)
         {
-            if (!cmd || !buffer)
-                return true;
+            if (!cmd)
+                return false;
 
-            const graph::ResourceIdentity key = buffer->GetResourceIdentity();
             if (!graph::IsUsableResourceIdentity(key))
             {
                 GLogError("[TextRenderPipeline] %s 无可用本体身份，放弃本次绘制", what);
@@ -344,19 +347,43 @@ namespace hgl::ecs
             return true;
         }
 
+        /// L3-4a：登记一张 Text 自有缓冲的 Read 用途。
+        /// 缓冲尚未创建（本批不含该资源）⇒ 跳过；有缓冲但无本体身份/登记被拒 ⇒ 失败。
+        bool RecordTextBufferUse(graph::RenderCmdBuffer *cmd, graph::DeviceBuffer *buffer,
+                                 const char *what)
+        {
+            if (!cmd || !buffer)
+                return true;
+
+            return RecordTextResourceUse(cmd, buffer->GetResourceIdentity(), what);
+        }
+
+        /// c24a-texture-use-reg：登记一张被采样的纹理的 Read 用途。
+        /// 纹理缺失（本批不含该资源）⇒ 跳过；有纹理但无本体身份/登记被拒 ⇒ 失败。
+        bool RecordTextTextureUse(graph::RenderCmdBuffer *cmd, graph::Texture2D *texture,
+                                  const char *what)
+        {
+            if (!cmd || !texture)
+                return true;
+
+            return RecordTextResourceUse(cmd, graph::MakeAttachmentResourceIdentity(texture), what);
+        }
+
         bool RecordTextDrawUses(graph::RenderCmdBuffer *cmd,
                                 graph::DeviceBuffer *mesh_draw_params,
                                 graph::DeviceBuffer *material_instance_addresses,
                                 graph::DeviceBuffer *char_info,
                                 graph::DeviceBuffer *char_style,
-                                graph::DeviceBuffer *char_instance)
+                                graph::DeviceBuffer *char_instance,
+                                graph::Texture2D *atlas_texture)
         {
             return RecordTextBufferUse(cmd, mesh_draw_params, "Text:mesh_draw_params")
                 && RecordTextBufferUse(cmd, material_instance_addresses,
                                        "Text:material_instance_addresses")
                 && RecordTextBufferUse(cmd, char_info, "Text:char_info")
                 && RecordTextBufferUse(cmd, char_style, "Text:char_style")
-                && RecordTextBufferUse(cmd, char_instance, "Text:char_instance");
+                && RecordTextBufferUse(cmd, char_instance, "Text:char_instance")
+                && RecordTextTextureUse(cmd, atlas_texture, "Text:font_atlas");
         }
     }//namespace
 
@@ -510,7 +537,8 @@ namespace hgl::ecs
                                     res.material_instance_addresses_buffer,
                                     res.char_info_buffer,
                                     res.char_style_buffer,
-                                    res.char_instance_buffer))
+                                    res.char_instance_buffer,
+                                    res.tile_font ? res.tile_font->GetTileData()->GetTexture() : nullptr))
             {
                 GLogError("[TextRenderPipeline] 字体层用途登记失败，跳过本次绘制（chars=%u）",
                           res.last_draw_char_count);

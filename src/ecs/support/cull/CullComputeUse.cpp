@@ -6,6 +6,7 @@
 #include <hgl/vk/VKQueue.h>
 #include <hgl/vk/VKSubmissionToken.h>
 #include <hgl/vk/buffer/BufferOwner.h>
+#include <hgl/vk/VKRenderTarget.h>   // MakeAttachmentResourceIdentity（纹理用途与附件同一身份规则）
 
 namespace hgl::ecs
 {
@@ -47,8 +48,26 @@ namespace hgl::ecs
         return RecordComputeUse(cmd,borrow.Get(),usage);
     }
 
-    graph::FrameDiag SettleComputeSubmission(graph::VulkanCmdBuffer *cmd,
-                                             graph::DeviceQueue *queue,
+    graph::FrameDiag RecordComputeTextureUse(graph::VulkanCmdBuffer *cmd,
+                                             graph::Texture2D *texture,
+                                             graph::ResourceUsage usage)
+    {
+        if(nullptr == cmd)
+            return graph::FrameDiag{graph::FrameSubmitStatus::Invalid,"compute-use-cmd-null",0};
+
+        // 该用途本帧不存在（可选纹理）是正常形态，静默跳过：调用点不必逐个判空。
+        if(nullptr == texture)
+            return graph::FrameDiag{graph::FrameSubmitStatus::Ok,"compute-use-texture-empty",0};
+
+        const graph::ResourceIdentity identity = graph::MakeAttachmentResourceIdentity(texture);
+
+        if(!graph::IsUsableResourceIdentity(identity))
+            return graph::FrameDiag{graph::FrameSubmitStatus::Invalid,"compute-use-texture-unregistered",0};
+
+        return cmd->RecordDispatchUse(identity,usage);
+    }
+
+    graph::FrameDiag SettleComputeSubmission(graph::VulkanCmdBuffer *cmd,                                             graph::DeviceQueue *queue,
                                              graph::GpuSubmissionToken &token,
                                              bool wait_for_completion)
     {

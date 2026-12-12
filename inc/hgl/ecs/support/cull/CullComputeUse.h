@@ -8,6 +8,7 @@ namespace hgl::graph
     class BufferManager;
     class BufferOwner;
     class DeviceQueue;
+    class Texture2D;
     struct GpuSubmissionToken;
 }//namespace hgl::graph
 
@@ -52,6 +53,23 @@ namespace hgl::ecs
                                       graph::BufferManager *buffer_manager,
                                       const BufferHandle &handle,
                                       graph::ResourceUsage usage);
+
+    /**
+     * c24a-texture-use-reg：登记「本 compute 命令单元采样了这张纹理」。
+     *
+     * 为什么必须单独有它：采样是 bindless 间接寻址，CPU 在录制期看不到「哪次 dispatch
+     * 实际采了哪张图」，但每处 compute 站点**自己知道**它把哪张纹理当输入（HZB 归约的
+     * 深度图就是典型）。这些是唯一可判定的纹理用途来源；不登记，纹理退休门就只剩
+     * 设备静默一条证据。
+     *
+     * 口径与缓冲版一致：
+     *   * `cmd` 为空 / 纹理无本体身份 ⇒ `Invalid`（fail-closed，调用方放弃本次派发）；
+     *   * 不在 `Recording` ⇒ `Rejected`，reason 为当前状态名；
+     *   * 其余交 `RecordDispatchUse`（同键读共享、重复读返回 `Already`）。
+     */
+    graph::FrameDiag RecordComputeTextureUse(graph::VulkanCmdBuffer *cmd,
+                                             graph::Texture2D *texture,
+                                             graph::ResourceUsage usage);
 
     /**
      * 收敛「一次已提交的 compute 命令单元」的用途登记。

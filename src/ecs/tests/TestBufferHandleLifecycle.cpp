@@ -3091,8 +3091,10 @@ namespace
               "BO-33 句柄解析必须经 BufferManager 借用（不得裸取载荷）");
 
         // 33b：参数门口径与次序——空句柄是正常形态（Ok 静默跳过），且先于 manager 判空。
-        Check(CountOccurrences(src, "\"compute-use-cmd-null\"") == 2,
-              "BO-33 两个登记入口都必须点名 compute-use-cmd-null");
+        // c24a-texture-use-reg 之后入口变为三个（缓冲·owner / 缓冲·句柄 / 纹理），
+        // 三者共用同一条「cmd 为空」点名，计数随之变为 3。
+        Check(CountOccurrences(src, "\"compute-use-cmd-null\"") == 3,
+              "BO-33 三个登记入口都必须点名 compute-use-cmd-null");
         Check(CountOccurrences(src, "\"compute-use-owner-null\"") == 1,
               "BO-33 身份入口必须点名 compute-use-owner-null");
         Check(SegmentContains(src, "const BufferHandle &handle,",
@@ -3529,7 +3531,7 @@ namespace
     // 而不是让新路径悄悄绕过门禁。诚实边界：只能覆盖已枚举文件，全新文件需人工入表。
     void TestChokeCoverageContract()
     {
-        AnsiString pmr, shadow, cull_use, cull_sys, upload, rtd, sc, fps, wr, rb_tex, rb_buf, cmake, up_test;
+        AnsiString pmr, shadow, cull_use, cull_sys, upload, rtd, sc, fps, wr, rb_tex, rb_buf, cmake, up_test, text_src;
         if (!ReadSource(OS_TEXT("src/ecs/support/pipeline/PipelineMaterialRenderer.cpp"), pmr) ||
             !ReadSource(OS_TEXT("src/ecs/support/render/ShadowPassUse.cpp"), shadow) ||
             !ReadSource(OS_TEXT("src/ecs/support/cull/CullComputeUse.cpp"), cull_use) ||
@@ -3542,6 +3544,7 @@ namespace
             !ReadSource(OS_TEXT("src/Vulkan/VKTextureReadback.cpp"), rb_tex) ||
             !ReadSource(OS_TEXT("src/Vulkan/VKBufferReadback.cpp"), rb_buf) ||
             !ReadSource(OS_TEXT("src/ecs/CMakeLists.txt"), cmake) ||
+            !ReadSource(OS_TEXT("src/ecs/support/text/TextRenderPipeline.cpp"), text_src) ||
             !ReadSource(OS_TEXT("src/ecs/tests/TestTextureUploadRetireGPU.cpp"), up_test))
         {
             Check(false, "CG choke 清单相关源文件必须全部可读");
@@ -3553,12 +3556,31 @@ namespace
               "CG-1 主绘制与模型间接共用唯一 Read 登记");
         Check(CountOccurrences(shadow, "RecordResourceUse(") == 1,
               "CG-1 阴影附件用途登记必须只有一处实现");
-        Check(CountOccurrences(cull_use, "RecordDispatchUse(") == 1,
-              "CG-1 计算派发用途登记必须只有一处实现");
+        // c24a-texture-use-reg 后，本文件同时承载「缓冲用途」与「纹理用途」两条入口，
+        // 两者都必须经 `RecordDispatchUse`：计数因此为 2，且仍**只在本文件**出现
+        //（下面另有断言钉住实现文件唯一）。
+        Check(CountOccurrences(cull_use, "RecordDispatchUse(") == 2,
+              "CG-1 计算派发用途登记必须只有一处实现（缓冲/纹理两条入口都在同一文件）");
         Check(CountOccurrences(upload, "RecordResourceUse(") == 1,
               "CG-1 上传源纹理 Read 登记必须只有一处");
         Check(CountOccurrences(upload, "RecordResourceUseWithDeps(") == 1,
               "CG-1 上传目标 Write 登记必须只有一处且走带依赖版本");
+
+        // CG-10（c24a-texture-use-reg）：纹理用途登记的两处 CPU 可判定站点。
+        //
+        // 为什么钉这两处而不是"全量覆盖"：bindless 材质采样是着色器按行号间接寻址，
+        // CPU 在录制期无法枚举「本次 draw 采了哪几张图」，因此材质采样**不在**本矩阵内
+        //（归 c24d-material-texture-uses）。这两处是引擎自己知道纹理是谁的站点：
+        //   · compute（HZB 归约）——把自己当输入的深度纹理登记为 Read；
+        //   · Text——字体图集纹理经同一 Text 写入口登记为 Read。
+        Check(CountOccurrences(cull_sys, "RecordComputeTextureUse(cmd, depth, graph::ResourceUsage::Read)") == 1,
+              "CG-10 HZB 归约必须登记深度纹理 Read 用途（唯一站点）");
+        Check(CountOccurrences(cull_use, "RecordDispatchUse(identity,usage)") == 1,
+              "CG-10 纹理用途必须经统一 compute 写入口（不得另开一套）");
+        Check(CountOccurrences(text_src, "MakeAttachmentResourceIdentity(texture)") == 1,
+              "CG-10 Text 图集用例必须复用附件同一身份规则（不得自造身份）");
+        Check(CountOccurrences(text_src, "Text:font_atlas") == 1,
+              "CG-10 Text 图集用途必须在绘制登记里被点名（漏点即漏登记）");
 
         // CG-9：cull 诊断缓冲的生命周期边界（rh6-cull-diagnostic-lifecycle）。
         // 诊断缓冲是独立所有权链（生产写 + capture 读回），不能与 4 个 meshlet 工作项句柄
@@ -4442,10 +4464,17 @@ void TestTextDrawUseContract()
 
     Check(CountOccurrences(text_src, "cmd->RecordResourceUse(key, graph::ResourceUsage::Read, lease)") == 1,
           "L3-4a Text 用途登记必须收敛在单一 helper（不得各自直写用途集合）");
-    Check(SegmentContains(text_src, "bool RecordTextBufferUse",
-                          "bool RecordTextDrawUses",
+
+    // c24a-texture-use-reg：缓冲与纹理两种来源共用同一个写入口 ⇒ 单一 helper 承载
+    // 「身份判空 + fail-closed + 被拒即放弃」三件事，新增来源不必复刻语义。
+    Check(SegmentContains(text_src, "bool RecordTextResourceUse",
+                          "bool RecordTextBufferUse",
                           "IsUsableResourceIdentity(key)"),
           "L3-4a 无本体身份必须 fail-closed，不得跳过");
+    Check(SegmentContains(text_src, "bool RecordTextTextureUse",
+                          "bool RecordTextDrawUses",
+                          "MakeAttachmentResourceIdentity(texture)"),
+          "c24a 纹理用途必须复用同一写入口（身份取纹理本体句柄）");
     Check(SegmentContains(text_src, "bool RecordTextDrawUses",
                           "void TextRenderPipeline::Render(",
                           "Text:char_instance"),

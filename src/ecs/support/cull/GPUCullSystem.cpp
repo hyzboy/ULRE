@@ -1320,6 +1320,21 @@ namespace hgl::ecs
         if (!detail::RecordPipelineReadUse(cmd, hzb_compute_pipeline_handle_, "hzb-reduce"))
             return false;
 
+        // c24a-texture-use-reg：HZB 归约逐 mip 采样这张深度纹理 ⇒ 登记纹理本体 Read 用途。
+        // 没有它，纹理退休侧对「归约命令仍在飞时采样它」完全无证可查。
+        {
+            const graph::FrameDiag depth_use =
+                RecordComputeTextureUse(cmd, depth, graph::ResourceUsage::Read);
+
+            if (!depth_use.Ok())
+            {
+                GLogError(u8"[GPUCullSystem] HZB 深度纹理用途登记被拒 status=%s reason=%s",
+                          graph::FrameSubmitStatusName(depth_use.status),
+                          depth_use.reason ? depth_use.reason : "");
+                return false;
+            }
+        }
+
         bindless->BindToCmd(static_cast<VkCommandBuffer>(*cmd),
                             hzb_compute_pipeline_->GetPipelineLayout(),
                             0,

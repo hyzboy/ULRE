@@ -311,6 +311,14 @@ TextureObjectHandle TextureManager::RegisterTextureIdentity(Texture *tex)
         return TextureObjectHandle();
     }
 
+    // c24a-texture-use-reg：这里**不**声明「覆盖完整」。
+    //
+    // 已登记的纹理用途只有三类：渲染目标附件（`MakeAttachmentResourceIdentity`）、
+    // 回读、compute/文本等自持纹理站点。**bindless 材质采样仍未逐次登记**（着色器
+    // 按行号间接寻址，CPU 在录制期不知道某次 draw 采了哪几张图），因此「没有登记」
+    // 不能推出「没有被使用」。声明覆盖会把这条不成立的推断写成契约，之后一旦收紧
+    // 退休门，就会在着色器仍在采样时销毁纹理。
+    // 声明点归 `c24d-material-texture-uses`（与材质行绑定一起做）。
     return handle;
 }
 
