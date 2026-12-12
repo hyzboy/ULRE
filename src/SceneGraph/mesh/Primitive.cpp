@@ -15,7 +15,7 @@ GeometryDataBuffer::GeometryDataBuffer(const uint32_t c,IndexBuffer *ib,VertexDa
     vab_offset=zero_new<VkDeviceSize>(vab_count);
     vab_semantic=zero_new<VertexSemantic>(vab_count);
 
-    ibo=ib;
+    ibo=WindowPointer(ib,_ibo_handle);          // 有托管句柄 ⇒ 不存裸指针（见头文件的借用窗口说明）
     ibo_handle=_ibo_handle;
     vdm=_vdm;
 }
@@ -122,8 +122,10 @@ bool GeometryDataBuffer::Update(const Geometry *geom)
         return(false);
 
     geometry_id = geom->GetPublishedGeometryID();
-    ibo=geom->GetIBO();
-    ibo_handle=geom->GetIBOHandle();   // 同址重建后句柄代际不同，比较不会误判为同一缓冲
+
+    // 句柄先定：`WindowPointer` 的取舍以句柄为准，顺序反了就会先存下裸指针再被句柄否定。
+    ibo_handle=geom->GetIBOHandle();            // 同址重建后句柄代际不同，比较不会误判为同一缓冲
+    ibo=WindowPointer(geom->GetIBO(),ibo_handle);
     vdm=geom->GetVDM();
 
     for(uint i=0;i<vab_count;i++)

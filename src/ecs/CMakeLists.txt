@@ -941,6 +941,8 @@ add_ecs_test(TestMaterialDataBlockLifecycle tests/TestMaterialDataBlockLifecycle
 add_ecs_test(TestEnvironmentLifecycle tests/TestEnvironmentLifecycle.cpp)
 # c44-model-template：模型模板消费者份额（份额挡退休、失效身份拒发行、绑定取份额）。
 add_ecs_test(TestModelTemplateShares tests/TestModelTemplateShares.cpp)
+# c43a-primitive-ibo-window：IBO 裸指针借用窗口收口 + 站点审计门禁。
+add_ecs_test(TestGeometryIBOWindow tests/TestGeometryIBOWindow.cpp)
 # p5-test-text-buffers：文本 SSBO 三表在飞扩容、旧表保活、逐帧写入与关闭收敛真机验收。
 add_ecs_test(TestTextBufferCoverageGPU tests/TestTextBufferCoverageGPU.cpp)
 # p8-enforce-boundary：生产接线下的可执行线程边界（守卫启用 + 异线程 fail-closed）真机验收。
@@ -1803,6 +1805,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestModelTemplateShares
         PROPERTIES LABELS "ecs;template;resource_handle;contract;fast" TIMEOUT 120)
+
+    # c43a-primitive-ibo-window：IBO 裸指针借用窗口收口与站点审计（纯 CPU，无设备）
+    add_test(
+        NAME TestGeometryIBOWindow
+        COMMAND TestGeometryIBOWindow
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestGeometryIBOWindow
+        PROPERTIES LABELS "ecs;geometry;buffer;contract;fast" TIMEOUT 120)
 
     # p5-test-text-buffers：文本 SSBO 三表在飞扩容与关闭收敛真机用例（串行）
     add_test(

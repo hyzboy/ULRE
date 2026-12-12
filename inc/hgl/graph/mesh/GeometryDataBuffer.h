@@ -36,6 +36,29 @@ struct GeometryDataBuffer
      */
     BufferHandle        ibo_handle;
 
+    /**
+     * **借用窗口**（c43a-primitive-ibo-window）。
+     *
+     * 上一段的 `ibo` 只在**构造/刷新这一次调用内**有意义。跨帧能保证的只有两件事：
+     *   · `ibo_handle` 的身份（可拿去 `BufferManager` 重新解析/借用）；
+     *   · 托管路径的载荷由 `GeometryDataPrivateBufferBM::ibo_borrow` 保活 ——
+     *     `DestroyIBO()` 先 `ibo_borrow.Reset()`，载荷随即可能被退休环回收。
+     *
+     * 因此本结构体遵守一条硬规则：**有托管句柄就不存裸指针**。
+     * 有句柄时裸指针必然不会被任何比较或取值用到（`CompareIBO` 走身份分支），
+     * 留着它只会留下一个「借用窗口之外仍然存在」的悬垂地址。需要 IBO 的代码
+     * 一律走 `Geometry::GetIBO()`（每次经 `ibo_borrow` 重新取得）或经句柄重解析。
+     *
+     * 非托管路径（`ibo_handle` 无效）原样保留裸指针：那里没有别的身份可用。
+     */
+    static IndexBuffer *WindowPointer(IndexBuffer *ib, const BufferHandle &handle)
+    {
+        return handle.IsValid() ? nullptr : ib;
+    }
+
+    /// 本缓冲的 IBO 是否由托管身份表达（此时 `ibo` 必为空）
+    bool HasManagedIBO() const { return ibo_handle.IsValid(); }
+
     VertexDataManager * vdm;             //只是用来区分和比较的，不实际使用
 
 public:

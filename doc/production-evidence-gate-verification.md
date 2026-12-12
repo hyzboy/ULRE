@@ -418,3 +418,42 @@ UAF（`FindBinding` 会 fail-closed），而是**可见的功能丢失**：另�
 
 **模板不持纹理/几何份额。** 模板行里只有行号和代理 id，没有其它资产的身份；跨资源
 关系由依赖图表达（模板 → 几何），这两套机制不是同义词。
+
+## 11. 图元 IBO 的裸指针借用窗口（`c43a-primitive-ibo-window`，2026-12-12）
+
+结论：**不存在「窗口外解引用」的站点**（不是漏查，而是这条路径本来就把裸指针当写死的一次性
+取值用了）。真正的问题是那个地址**在窗口外仍然留在结构体里**。本次把它消掉，并把
+「哪些地方允许碰 `ibo`」变成可执行门禁。
+
+### 11.1 窗口的边界
+
+| 时机 | `ibo` 可否解引用 | 依据 |
+|---|---|---|
+| 构造 / `Update()` 那一次调用 | 可以 | 调用方正持有 `Geometry`（或其 `GeometryData`），`ibo_borrow` 仍在 |
+| 持有 `GeometryDataPrivateBufferBM` 期间 | 可以 | 载荷由 `ibo_borrow` 保活 |
+| `DestroyIBO()` 之后 | **不可以** | 第一步就是 `ibo_borrow.Reset()`，载荷随时可被退休环回收、地址被复用 |
+
+窗口外的唯一入口是 `ibo_handle`：要对象就 `Geometry::GetIBO()`（每次经 `ibo_borrow`
+重新取得）或经 `BufferManager` 按句柄重新借用。
+
+### 11.2 改法：让悬垂地址根本不存在
+
+`GeometryDataBuffer::WindowPointer(ib, handle)` —— **有托管句柄就不存裸指针**。
+
+- 有句柄时 `ibo` 恒为空：`CompareIBO` 本来就走身份分支，裸指针从不参与，留着它只会
+  留下一个「窗口外仍然存在」的地址；
+- 无句柄（VDM / device 直连）⇒ 原样保留：那里指针就是唯一身份，行为与改造前逐字一致；
+- `Update()` 改为**先定句柄、再按句柄取舍裸指针**（顺序反了就会先存下再被否定）。
+
+`CompareIBO` 的等价关系不受影响：同一句柄相等、同址重建（代际不同）不等、托管与非托管
+永不相等 —— 都在 `TestGeometryIBOWindow` 的 GIW-2 里钉住。
+
+### 11.3 门禁
+
+`TestGeometryIBOWindow`：
+- **GIW-1/2** 行为（窗口取舍 + 比较语义不因置空而改变）；
+- **GIW-3** 顺序不变式（`ibo_borrow.Reset()` → 份额归还 → `ReleaseIBO`；销毁末尾句柄与
+  裸指针成对清空；创建期先有句柄再借载荷；刷新期先定句柄再取舍指针）；
+- **GIW-4** 站点清单：每个触碰 `ibo` 的站点都要写明「为什么安全」；
+- **GIW-6** 递归扫描 `src` + `inc`：出现未登记的 `->ibo` / `.ibo` 站点即失败
+  （`src/Tools/TexConv` 与 `src/ecs/tests` 除外，后者是允许造假局的地方）。
