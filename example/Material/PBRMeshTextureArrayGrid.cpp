@@ -113,7 +113,9 @@ private:
     PrimitiveAsset      base_primitives[GEOMETRY_VARIANT_COUNT]{};
 
     /// 网格全部 100 个球的材质数据都来自这一块（col→metallic，row→roughness）
-    graph::mtl::MaterialDataBlockAsset * sphere_data_block = nullptr;
+    /// 数据块跨帧身份（c42）：不得再存裸指针。
+    hgl::MaterialDataHandle sphere_data_block_handle;
+    hgl::ResourceHolderShare<hgl::MaterialDataTag> sphere_data_block_share;
 
     // 100 entities, one per sphere
     Entity *sphere_entities[GRID_SIZE][GRID_SIZE]{};
@@ -213,11 +215,28 @@ private:
             return false;
         }
 
-        sphere_data_block =
-            blocks->GetOrLoadURI(ToOSString(PBR_GRID_DATA_PATH));
-        if (!sphere_data_block)
+        sphere_data_block_handle =
+            blocks->GetOrLoadURIHandle(ToOSString(PBR_GRID_DATA_PATH));
+        if (!sphere_data_block_handle.IsValid())
         {
             printf("[ERROR] InitMaterialDataBlock: load failed: %s\n",
+                   PBR_GRID_DATA_PATH);
+            return false;
+        }
+
+        // 消费者份额（c42）：本示例在用 ⇒ 不得被退休收走。
+        if (!blocks->AcquireShare(sphere_data_block_handle, sphere_data_block_share))
+        {
+            printf("[ERROR] InitMaterialDataBlock: share acquire failed: %s\n",
+                   PBR_GRID_DATA_PATH);
+            return false;
+        }
+
+        graph::mtl::MaterialDataBlockAsset *sphere_data_block =
+            blocks->Resolve(sphere_data_block_handle);
+        if (!sphere_data_block)
+        {
+            printf("[ERROR] InitMaterialDataBlock: resolve failed: %s\n",
                    PBR_GRID_DATA_PATH);
             return false;
         }
@@ -323,6 +342,18 @@ private:
 
         if (!InitMaterialDataBlock())
             return false;
+
+        // 身份只按句柄持有，取一次性指针用
+        auto *blocks_es = GetGraphicsContext()
+                              ? GetGraphicsContext()->GetMaterialDataBlockRegistry()
+                              : nullptr;
+        graph::mtl::MaterialDataBlockAsset *sphere_data_block =
+            blocks_es ? blocks_es->Resolve(sphere_data_block_handle) : nullptr;
+        if (!sphere_data_block)
+        {
+            printf("[ERROR] InitECS: resolve failed: %s\n", PBR_GRID_DATA_PATH);
+            return false;
+        }
 
         // 配方的 material SSBO 绑定 = 数据块所在池 + 块首行；具体球的行走 per-entity 4-ID 表。
         const graph::GlobalSSBOBinding block_binding{

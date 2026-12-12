@@ -91,7 +91,9 @@ private:
     Geometry *          sphere_geo = nullptr;
     PrimitiveAsset      base_primitive{};
 
-    graph::mtl::MaterialDataBlockAsset * adv_data_block = nullptr;
+    /// 数据块跨帧身份（c42）：不得再存裸指针。
+    hgl::MaterialDataHandle adv_data_block_handle;
+    hgl::ResourceHolderShare<hgl::MaterialDataTag> adv_data_block_share;
 
 private:
     bool InitMaterial()
@@ -169,10 +171,24 @@ private:
             return false;
         }
 
-        adv_data_block = blocks->GetOrLoadURI(ToOSString(ADV_DATA_PATH));
-        if (!adv_data_block)
+        adv_data_block_handle = blocks->GetOrLoadURIHandle(ToOSString(ADV_DATA_PATH));
+        if (!adv_data_block_handle.IsValid())
         {
             GLogError(u8"PBRAdvanced: 数据块加载失败：%s", ADV_DATA_PATH);
+            return false;
+        }
+
+        // 消费者份额（c42）：本示例在用 ⇒ 不得被退休收走。
+        if (!blocks->AcquireShare(adv_data_block_handle, adv_data_block_share))
+        {
+            GLogError(u8"PBRAdvanced: 数据块份额取得失败：%s", ADV_DATA_PATH);
+            return false;
+        }
+
+        graph::mtl::MaterialDataBlockAsset *adv_data_block = blocks->Resolve(adv_data_block_handle);
+        if (!adv_data_block)
+        {
+            GLogError(u8"PBRAdvanced: 数据块解析失败：%s", ADV_DATA_PATH);
             return false;
         }
 
@@ -203,6 +219,18 @@ private:
 
         if (!InitMaterialDataBlock())
             return false;
+
+        // 身份只按句柄持有，取一次性指针用
+        auto *blocks_es = GetGraphicsContext()
+                              ? GetGraphicsContext()->GetMaterialDataBlockRegistry()
+                              : nullptr;
+        graph::mtl::MaterialDataBlockAsset *adv_data_block =
+            blocks_es ? blocks_es->Resolve(adv_data_block_handle) : nullptr;
+        if (!adv_data_block)
+        {
+            GLogError(u8"PBRAdvanced: 数据块解析失败：%s", ADV_DATA_PATH);
+            return false;
+        }
 
         // 配方 material SSBO 绑定 = 块所在池 + 块首行；逐球行号由 per-entity 4-ID 表承载
         const graph::GlobalSSBOBinding block_binding{

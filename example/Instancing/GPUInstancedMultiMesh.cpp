@@ -64,7 +64,9 @@ class GPUInstancedMultiMeshApp final : public ulre_example::ExampleAppBase
     Geometry *mesh_variants[MESH_VARIANT_COUNT]{};
     PrimitiveAsset mesh_primitives[MESH_VARIANT_COUNT]{};
     graph::mtl::MaterialRecipe recipe{};
-    graph::mtl::MaterialDataBlockAsset *data_block = nullptr;
+    /// 数据块跨帧身份（c42）：不得再存裸指针。
+    hgl::MaterialDataHandle data_block_handle;
+    hgl::ResourceHolderShare<hgl::MaterialDataTag> data_block_share;
     bool gpu_check = false;
     bool gpu_check_scheduled = false;
     bool gpu_check_completed = false;
@@ -137,7 +139,23 @@ private:
         if (!graphics || !pool)
             return false;
 
-        data_block = graphics->GetMaterialDataBlockRegistry()->GetOrLoadURI(ToOSString(DATA_PATH));
+        auto *blocks = graphics->GetMaterialDataBlockRegistry();
+
+        data_block_handle = blocks->GetOrLoadURIHandle(ToOSString(DATA_PATH));
+        if (!data_block_handle.IsValid())
+        {
+            GLogError(u8"GPUInstancedMultiMesh: data block load failed");
+            return false;
+        }
+
+        // 消费者份额（c42）：本示例在用 ⇒ 不得被退休收走。
+        if (!blocks->AcquireShare(data_block_handle, data_block_share))
+        {
+            GLogError(u8"GPUInstancedMultiMesh: data block share acquire failed");
+            return false;
+        }
+
+        graph::mtl::MaterialDataBlockAsset *data_block = blocks->Resolve(data_block_handle);
         if (!data_block || !data_block->Upload(pool))
         {
             GLogError(u8"GPUInstancedMultiMesh: data block upload failed");
@@ -274,8 +292,13 @@ public:
         gpu_check_scheduled = true;
         target->SetInFrameReadbackHook([this]()
         {
-            if (!ulre_example::CheckInstancingRows(world, data_block,
-                                                  ulre_example::InstancingGroups::MeshColumns, "GIMM"))
+            // 帧内按句柄取一次性观测指针。
+            auto *blocks = GetGraphicsContext() ? GetGraphicsContext()->GetMaterialDataBlockRegistry() : nullptr;
+            graph::mtl::MaterialDataBlockAsset *data_block = blocks ? blocks->Resolve(data_block_handle) : nullptr;
+
+            if (!data_block
+             || !ulre_example::CheckInstancingRows(world, data_block,
+                                                   ulre_example::InstancingGroups::MeshColumns, "GIMM"))
                 exit(1);
             gpu_check_completed = true;
             GLogInfo(u8"[GIMM] GPU instance row validation passed");

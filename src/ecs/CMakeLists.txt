@@ -935,6 +935,8 @@ add_ecs_test(TestTextureAssetShares tests/TestTextureAssetShares.cpp)
 
 # c41-material-recipe：配方身份级退休 + 消费者份额（份额挡退休、泵动退休、Clear 作废份额）。
 add_ecs_test(TestMaterialRecipeLifecycle tests/TestMaterialRecipeLifecycle.cpp)
+# c42-material-data：数据块身份级退休 + 消费者份额（句柄往返、借用推迟载荷、两阶段登记回滚）。
+add_ecs_test(TestMaterialDataBlockLifecycle tests/TestMaterialDataBlockLifecycle.cpp)
 # p5-test-text-buffers：文本 SSBO 三表在飞扩容、旧表保活、逐帧写入与关闭收敛真机验收。
 add_ecs_test(TestTextBufferCoverageGPU tests/TestTextBufferCoverageGPU.cpp)
 # p8-enforce-boundary：生产接线下的可执行线程边界（守卫启用 + 异线程 fail-closed）真机验收。
@@ -1770,6 +1772,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestMaterialRecipeLifecycle
         PROPERTIES LABELS "ecs;material;contract;fast" TIMEOUT 120)
+
+    # c42-material-data：数据块身份级退休与消费者份额（纯 CPU，无设备）
+    add_test(
+        NAME TestMaterialDataBlockLifecycle
+        COMMAND TestMaterialDataBlockLifecycle
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestMaterialDataBlockLifecycle
+        PROPERTIES LABELS "ecs;material_data;contract;fast" TIMEOUT 120)
 
     # p5-test-text-buffers：文本 SSBO 三表在飞扩容与关闭收敛真机用例（串行）
     add_test(

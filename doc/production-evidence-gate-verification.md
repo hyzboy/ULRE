@@ -190,10 +190,10 @@ GraphicsContext::Close：Buffer 生命周期未收敛，未销毁任何模块（
    `DeviceQueue` 的 tracker 环（由 tracker 统一登记/回收），不是管理器自建自销的对象。
    自建自销的 fence/semaphore 已在 `c17-native-sync-objects` 收口。
 
-## 7. MaterialData 生命周期核对（`c42-material-data`，2026-12-12）
+## 7. MaterialData 生命周期核对与身份层收口（`c42-material-data`，2026-12-12）
 
-结论：**注册表层已合规，缺口只在「身份」一层**。本节只记录核对结果与剩余范围，
-不声称已完成迁移。
+结论：**注册表层原本已合规，缺口在「身份」一层；该缺口已在本节点补齐**。§7.1 记录
+核对到的不变式（不要重写），§7.2 记录这次补了什么、刻意没做什么。
 
 ### 7.1 已合规的部分（不要重写）
 
@@ -207,39 +207,46 @@ GraphicsContext::Close：Buffer 生命周期未收敛，未销毁任何模块（
 | 有界退休（阈值 = 成功提交序号 + 余量，0 凭据 ⇒ 永久 pin） | `MaterialDataRowRetireEpoch` + `GlobalSSBORowRangeLease::RetireBounded` | `TestMaterialDataBlockAsset`、`TestMaterialDataRowBinding` |
 | 行区间回收与闸门 pin **同 owner 域** | `ReleaseRun(…, epoch)` 以 `retire_gate` 为 owner；`CollectRetiredRowPools` 用 `&retire_gate` 收割 | `TestUnpinGateContract` |
 | 关闭时先按凭据退休行、再摘句柄；收不掉的按 O1=leak_and_report 计入残留 | `Clear()` | `TestUnpinGateContract` |
-| 顺序不变式「先交出 GPU 层行区间，身份才不会指向已回收行」 | `Clear()` 内 `RetireRows()` 早于 `DeleteAt/DetachAt` | `TestUnpinGateContract`（`OrderedAfter`） |
+| 顺序不变式「先交出 GPU 层行区间，身份才不会指向已回收行」 | `Clear()` 内 `RetireRows()` 早于 `DetachByValue` + `delete` | `TestUnpinGateContract`（`OrderedAfter`） |
 
-### 7.2 真实缺口：`MaterialDataTag` 没有任何生产用途
+### 7.2 已收口：`MaterialDataTag` 不再是零生产用途（2026-12-12）
 
-`inc/hgl/core/ResourceHandle.h` 里 `MaterialDataTag` 与
-`ResourceKindOf<MaterialDataTag>` 都已登记，但**全仓没有任何
-`ResourceHandle<MaterialDataTag>` 的使用者**：`MaterialDataBlockRegistry` 用
-`ManagedArray<MaterialDataBlockAsset>` 持有裸指针并对外发裸观察指针，
-因此：
+核对时的真实缺口是身份层（`ManagedArray` + 裸观察指针 ⇒ 无 ABA 防护、无份额、
+无身份级准入）。该缺口已按 FontSource 那一列补齐，机制全部复用现成件：
 
-- 同一地址重建的数据块无法与旧观察者区分（ABA）；
-- 没有份额（`ResourceHolderRegistry<MaterialDataTag>`），多消费者持有时无法把
-  销毁推迟到最后一份归还；
-- 没有身份级准入（`ResourceRetireBook<MaterialDataTag>`），退休只能按整表
-  `Clear()` 一次性推进。
+| 层 | 落点 | 覆盖用例 |
+|---|---|---|
+| 身份 | `GenerationalSlotMap<MaterialDataTag, MaterialDataBlockAsset> slot_map` + `ResourceRegistryTransaction` 两阶段登记（失败回滚所有权） | `TestMaterialDataBlockLifecycle`（MDL-1/6/…、MDL-C13/C14） |
+| 准入 | `ResourceRetireBook<MaterialDataTag> retire_book_`（`Bind` 恒空边图；绑定失败 ⇒ `RequestRelease` 一律 `RejectedUnavailable`） | MDL-3/4/7 |
+| 份额 | `ResourceHolderRegistry<MaterialDataTag> *holders_`（`GraphicsContext::material_data_holders_`）+ 最后归还钩子 | MDL-2、MDL-C10 |
+| 句柄出入口 | `Borrow` / `Resolve` / `HandleOf` / `IsHandleAlive` / `GetOrLoadURIHandle` / `FindHandleByName` / `FindHandleByPath` / `HandleAt` / `SnapshotHandles` | MDL-1 |
+| 借用期载荷推迟 | `OnExecuteRetirement` 走 `ReleaseSlot` 三态，`DeferredUses` 由槽表扣留到归还 | MDL-5 |
 
-### 7.3 剩余范围的形状（已确认有生产样板，不是新架构）
+**刻意没做**：数据块与纹理 / 配方之间**不加份额**。数据块只拥有自己那段 SSBO
+行区间，不引用任何别的资产身份；加反向份额会把「行区间何时可回收」绑到无关资源
+的寿命上，破坏 `MaterialDataRowRetireEpoch` 的有界退休。MDL-C15 用反向断言钉住。
 
-同类迁移在仓库里已有两个生产样板，照抄即可，**不需要发明第二套机制**：
+**保留裸指针入口的理由**：`GetOrLoadURI` / `FindByName` / `FindAssetByPath` /
+`GetAssetAt` 仍在，只给**同帧诊断与用例**用（`WorkObject::GetRowBinding` 只取
+bool，无需迁移）。生产侧跨帧持有必须改持 `MaterialDataHandle`，整表遍历只许走
+`SnapshotHandles`（MDL-C17）。
+
+> 迁移中发现的一个连带修正：`Clear()` 原来用 `blocks.DeleteAt(i)`（让析构走
+> `Release()`，即永久 pin 行）。现在改为 `RetireRows()` 成功 ⇒ `DetachByValue` +
+> `delete`，失败 ⇒ `DetachAt` + 计入残留；`TestUnpinGateContract` 的对应断言已
+> 按新形态更新（销毁仍是硬要求，只是不再借道 `DeleteAt`）。
+
+### 7.3 迁移面（已落地，留作后续同类迁移的参照）
 
 | 样板 | 身份层 | 准入层 | 份额层 |
 |---|---|---|---|
 | Buffer | `BufferSlotMap`（`GenerationalSlotMap<BufferTag, …>`） | `BufferLifecycleBook : ResourceLifecycleCore<BufferTag>` | `ResourceHolderRegistry<BufferTag>`（`GraphicsContext::buffer_holders_`） |
 | FontSource | `FontSourceSlotMap` | `ResourceRetireBook<FontSourceTag>` + `ResourceDependencyGraph` | `ResourceHolderRegistry<FontSourceTag>`（`FontDataSourceManage.cpp`） |
+| **MaterialData**（本节） | `GenerationalSlotMap<MaterialDataTag, …>` | `ResourceRetireBook<MaterialDataTag>`（无跨资源边） | `ResourceHolderRegistry<MaterialDataTag>`（`GraphicsContext::material_data_holders_`） |
 
-⇒ `MaterialDataTag` 按 FontSource 那一列（generic `ResourceRetireBook`，无跨资源
-依赖边）落地即可。涉及面：`MaterialDataBlockRegistry` 的表（`ManagedArray` →
-`GenerationalSlotMap` + 两阶段登记）、5 个示例与 6 个用例的裸指针取用点、以及
-`GetOrLoadURI` / `GetRowBinding` / `FindByName` / `FindAssetByPath` 的返回类型。
-
-**为什么不一次做完**：这是一次跨表 + 跨调用点的所有权迁移（与 `c21-images`、
-`c22-sampler` 同级），与 `c42` 原本的「核对 + 定点补缺」不是一个体量；混做会让
-「核对结论」与「迁移回归」的失败归因不可判定 —— 正是本阶段反复踩到的那个坑。
+改动面：注册表（句柄化 + 退休簿 + 份额 + `Clear()` 顺序）、`GraphicsContext` 接线、
+5 个示例改持句柄（`GPUInstancedDataRows` / `GPUInstancedMultiMesh` / `PBRAdvanced` /
+`PBRMatrix` / `PBRMeshTextureArrayGrid`）。
 
 ## 8. 纹理采样站点证据审计（`c24b`）+ 消费者份额（`c24c`，2026-12-12）
 

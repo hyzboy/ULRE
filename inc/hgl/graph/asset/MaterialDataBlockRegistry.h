@@ -30,6 +30,12 @@
 #include <hgl/asset/AssetURI.h>
 #include <hgl/graph/asset/MaterialDataBlockAsset.h>
 #include <hgl/graph/core/AssetAdmissionGate.h>
+#include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceBorrow.h>
+#include <hgl/core/ResourceDependencyGraph.h>
+#include <hgl/core/ResourceDomain.h>
+#include <hgl/core/ResourceHolderRights.h>
+#include <hgl/core/ResourceRetireBook.h>
 #include <hgl/type/ManagedArray.h>
 
 namespace hgl::graph::mtl
@@ -37,6 +43,28 @@ namespace hgl::graph::mtl
     class MaterialDataBlockRegistry : public AssetAdmissionGate
     {
         ManagedArray<MaterialDataBlockAsset> blocks;
+
+        /**
+         * 代际身份槽表（c42-material-data）。
+         *
+         * 接入前本表只有 `ManagedArray` + 裸观察指针 ⇒ 同一地址重建的块与旧观察者
+         * 无法区分（ABA），也没有份额与身份级准入。句柄化后跨帧消费者持
+         * `MaterialDataHandle`，失效后解析为 nullptr（fail-closed）。
+         */
+        GenerationalSlotMap<MaterialDataTag, MaterialDataBlockAsset> slot_map;
+
+        /// 退休簿依赖图。数据块**没有跨资源依赖边**（它们只持有自己那段行区间），
+        /// 因此这张图恒为空边集，作用仅是给退休簿提供准入权威。
+        ResourceDependencyGraph identity_graph_;
+
+        /// 身份级退休准入。声明在图之后 ⇒ 逆序析构时图比簿活得久（簿按引用绑定图）。
+        ResourceRetireBook<MaterialDataTag> retire_book_;
+
+        /// 份额注册表（非拥有）。为空 ⇒ 份额机制未接线，行为与接入前一致。
+        ResourceHolderRegistry<MaterialDataTag> *holders_ = nullptr;
+
+        /// 退休簿是否绑定成功；失败则单资产退休受理一律 fail-closed。
+        bool retire_book_bound_ = false;
 
         /// 退休被拒时从表里摘下的句柄数（对象按 O1=leak_and_report 泄漏并计入关闭报告）
         int retained_block_count = 0;
@@ -53,7 +81,30 @@ namespace hgl::graph::mtl
 
     public:
 
-        ~MaterialDataBlockRegistry() = default;
+        MaterialDataBlockRegistry()
+        {
+            // 独立注册域：同类型的两张表（或表销毁后重建）必须得到不同身份，
+            // 否则跨表旧句柄会静默命中新表的对象。
+            slot_map.BindDomain(
+                GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::MaterialData)));
+
+            // 身份级退休需要准入权威。图恒无跨资源边，绑定失败必须如实记录：
+            // 没有权威就不允许受理单资产退休（fail-closed）。
+            retire_book_bound_ = retire_book_.Bind(identity_graph_);
+
+            if (!retire_book_bound_)
+                GLogError(u8"[MaterialDataBlockRegistry] 退休簿依赖图寿命信标绑定失败："
+                            u8"单资产退休受理将 fail-closed（Clear()/关闭路径不受影响）");
+        }
+
+        ~MaterialDataBlockRegistry()
+        {
+            // 遥测：注销发布者，必须在槽表销毁前完成（账本登记的是槽表地址）。
+            GetResourceTelemetryLedger().Unpublish(this);
+
+            // 身份必须确定解析失败，否则消费者会读到已释放槽位（同 `TextureAssetTable`）。
+            slot_map.CloseDomain();
+        }
 
         /**
          * TOML 文本 → 句柄。
@@ -149,10 +200,20 @@ namespace hgl::graph::mtl
         /// 再把句柄数计入 `GetRetainedCount()`，由关闭报告上报为残留（O1=leak_and_report）。
         void Clear()
         {
+            // c42：身份作废要等身份已不可解析之后才受理（权威仍判存活时 `Forget`
+            // 返回 IdentityAlive 并原样保留），因此全程先收集句柄，最后统一作废。
+            ValueArray<MaterialDataHandle> share_handles;
+
             if(!RetireAllowed("MaterialDataBlockRegistry::Clear"))
             {
+                SnapshotHandles(share_handles);
+
                 retained_block_count += blocks.GetCount();
                 blocks.DetachAll();
+
+                // 载荷按 O1=leak_and_report 摘出，身份必须同时确定失效。
+                slot_map.InvalidateAll();
+                ForgetShares(share_handles);
                 return;
             }
 
@@ -160,20 +221,47 @@ namespace hgl::graph::mtl
             // ready_epoch 恒为 UINT64_MAX ⇒ 行永久 pin（行池只增不减）。改为逐块按凭据
             // 阈值有界退休；收不掉的句柄仍按 O1=leak_and_report 摘出并计入残留。
             //
-            // 倒序遍历：每轮 i 恒为末元素，DeleteAt/DetachAt 不会把未处理的元素换进来。
+            // 倒序遍历：每轮 i 恒为末元素，DetachByValue/DetachAt 不会把未处理的元素换进来。
             for(int i = blocks.GetCount() - 1; i >= 0; --i)
             {
                 MaterialDataBlockAsset *asset = blocks.At(i);
+                const MaterialDataHandle handle = HandleOf(asset);
 
-                if(asset && asset->RetireRows(retire_submit_serial))
+                if(handle.IsValid())
+                    share_handles.Add(handle);
+
+                // ① GPU 层：行区间先有界退休。收不掉 ⇒ 不销毁载荷（可重试）。
+                if(!asset || !asset->RetireRows(retire_submit_serial))
                 {
-                    blocks.DeleteAt(i);
+                    if(handle.IsValid())
+                        slot_map.Release(handle);
+
+                    blocks.DetachAt(i);
+                    ++retained_block_count;
                     continue;
                 }
 
-                blocks.DetachAt(i);
-                ++retained_block_count;
+                // ② 身份层：先失效，再决定物理销毁（借用中由槽表扣留，归还后收割）。
+                MaterialDataBlockAsset *handed_back = nullptr;
+                const DataSlotMap::ReleaseResult identity =
+                    handle.IsValid() ? slot_map.ReleaseSlot(handle, handed_back)
+                                     : DataSlotMap::ReleaseResult::Failed;
+
+                MaterialDataBlockAsset *detached = asset;
+                blocks.DetachByValue(detached);     // 摘掉所有权，责任唯一
+
+                if(identity == DataSlotMap::ReleaseResult::Released)
+                    delete (handed_back ? handed_back : asset);
+                else if(identity == DataSlotMap::ReleaseResult::DeferredUses)
+                    { /* 槽表扣留，归还后由 ~slot_map 收尾 */ }
+                else if(!handle.IsValid() || slot_map.BorrowCountOf(handle) == 0)
+                    delete asset;                   // 从未入表 / 无借用 ⇒ 可直接销毁
             }
+
+            // 兜底：在途预留等不在 blocks 里的槽位同样必须失效。
+            slot_map.InvalidateAll();
+
+            ForgetShares(share_handles);
         }
 
         /// 退休被拒而保留下来的句柄数（关闭报告用）
@@ -189,10 +277,179 @@ namespace hgl::graph::mtl
 
         uint64_t GetRetireSubmitSerial() const { return retire_submit_serial; }
 
+        // ── 代际身份 / 借用 / 份额 / 身份级退休（c42-material-data）────────────
+        //
+        // 与 `TextureAssetTable` / `MaterialRecipeRegistry` 同一形状。既有裸指针
+        // 入口（`GetOrLoadURI` / `FindByName` / `FindAssetByPath` / `GetAssetAt`）
+        // 保留给**同帧诊断与用例**，生产侧跨帧持有必须改持 `MaterialDataHandle`。
+
+        using MaterialDataBorrow = ResourceBorrow<MaterialDataTag, MaterialDataBlockAsset>;
+        using DataSlotMap       = GenerationalSlotMap<MaterialDataTag, MaterialDataBlockAsset>;
+
+        /// 生产借用入口：借用期内即使 `Clear()`/关闭，载荷也推迟到归还后才销毁。
+        MaterialDataBorrow Borrow(const MaterialDataHandle handle)
+        {
+            return MaterialDataBorrow::Borrow(slot_map, handle);
+        }
+
+        /// 句柄 → 数据块；失效返回 nullptr。**诊断用途**（计入 unleased_peek）。
+        MaterialDataBlockAsset *Resolve(const MaterialDataHandle handle)
+        {
+            return slot_map.PeekForDiagnostics(handle);
+        }
+
+        const MaterialDataBlockAsset *Resolve(const MaterialDataHandle handle) const
+        {
+            return slot_map.PeekForDiagnostics(handle);
+        }
+
+        /// 数据块 → 句柄；不在表中返回无效句柄。
+        MaterialDataHandle HandleOf(const MaterialDataBlockAsset *asset) const
+        {
+            return slot_map.FindHandle(asset);
+        }
+
+        /// 该句柄是否仍存活（可解析）。
+        bool IsHandleAlive(const MaterialDataHandle handle) const
+        {
+            return handle.IsValid() && slot_map.IsAlive(handle);
+        }
+
+        /// 句柄版按 URI 取（内部与 `GetOrLoadURI` 同一路径，只是交付身份）。
+        MaterialDataHandle GetOrLoadURIHandle(const OSString &uri)
+        {
+            return HandleOf(GetOrLoadURI(uri));
+        }
+
+        /// 句柄版按名字取
+        MaterialDataHandle FindHandleByName(const char *name)
+        {
+            return HandleOf(FindByName(name));
+        }
+
+        /// 句柄版按来源路径取
+        MaterialDataHandle FindHandleByPath(const OSString &path)
+        {
+            return HandleOf(FindAssetByPath(path));
+        }
+
+        /// 句柄版按下标取（越界返回无效句柄）
+        MaterialDataHandle HandleAt(const int index) const
+        {
+            return HandleOf(blocks.At(index));
+        }
+
+        /**
+         * 把当前全部句柄拷进调用方缓冲，返回句柄数。
+         *
+         * 生产代码唯一允许的「遍历整表」入口：返回句柄而不是裸指针，消费方用
+         * `Resolve`/`Borrow` 取临时借用，指针不外存。
+         */
+        int SnapshotHandles(ValueArray<MaterialDataHandle> &out) const
+        {
+            out.Clear();
+
+            for (int i = 0; i < blocks.GetCount(); ++i)
+            {
+                const MaterialDataHandle handle = HandleOf(blocks.At(i));
+
+                if (handle.IsValid())
+                    out.Add(handle);
+            }
+
+            return out.GetCount();
+        }
+
+        DataSlotMap::Stats GetHandleStats() const { return slot_map.GetStats(); }
+
+        /// 注入份额注册表（非拥有）+ 安装最后归还钩子。重复调用幂等。
+        void SetHolders(ResourceHolderRegistry<MaterialDataTag> *holders) noexcept
+        {
+            holders_ = holders;
+
+            if (holders_)
+                holders_->SetLastReturnHook(&OnLastShareReturn, this);
+        }
+
+        /// 该句柄是否仍有在世份额（未注入注册表 ⇒ false）。
+        bool HasShares(const MaterialDataHandle handle) const noexcept
+        {
+            return holders_ && handle.IsValid() && holders_->HasAny(handle);
+        }
+
+        /// 发行一份份额；未注入注册表 / 句柄不可解析 / 已进入退休 ⇒ 失败（fail-closed）。
+        bool AcquireShare(const MaterialDataHandle handle,
+                          ResourceHolderShare<MaterialDataTag> &out_share)
+        {
+            if (!holders_ || !handle.IsValid() || IsClosing(handle))
+                return false;
+
+            if (!slot_map.IsAlive(handle))
+                return false;
+
+            return holders_->Acquire(handle, out_share) == HolderAcquireStatus::Ok;
+        }
+
+        /// 该身份是否已进入退休（准入已关闭、等待执行）。
+        bool IsClosing(const MaterialDataHandle handle) const noexcept
+        {
+            return handle.IsValid() && retire_book_.IsClosing(handle);
+        }
+
+        uint32 PendingRetirementCount() const noexcept { return retire_book_.PendingCount(); }
+
+        /**
+         * 受理一次单资产退休请求。
+         *
+         * 与 `Clear()` 的分工：`Clear()` 是整表关闭（不问单条证据）；本入口是单条
+         * 退休，受理后立刻关闭该身份的准入（新份额被拒），执行由 `PumpRetirement()`
+         * 推进 —— 不在这里同步销毁，避免在份额归还调用栈里重入。
+         */
+        RetireAcceptStatus RequestRelease(const MaterialDataHandle handle)
+        {
+            if (!handle.IsValid() || !slot_map.IsAlive(handle))
+                return RetireAcceptStatus::RejectedInvalid;
+
+            if (!retire_book_bound_)
+                return RetireAcceptStatus::RejectedUnavailable;
+
+            return retire_book_.Request(handle);
+        }
+
+        /// 泵动退休簿；返回本次真正退休的条数。
+        uint32 PumpRetirement()
+        {
+            if (retire_book_.PendingCount() == 0)
+                return 0;
+
+            return retire_book_.Pump(this, &OnExecuteRetirement);
+        }
+
     private:
 
         /// `@name` 形式的名字查询：`OSString` 与句柄里的 `AnsiString` 用宽窄转换比较，
         /// 不假设两边编码相同。
         MaterialDataBlockAsset *FindByNameOS(const OSString &name);
+
+        /// 最后一份份额归还：只**受理**退休请求，不泵动（会重入执行器）。
+        static bool OnLastShareReturn(void *user, MaterialDataHandle handle);
+
+        /// 退休执行器：无份额时物理退休一次；否则保留等待。
+        static RetireExecuteStatus OnExecuteRetirement(void *owner,
+                                                      MaterialDataHandle handle,
+                                                      void *user);
+
+        /// 从拥有型 `blocks` 摘掉该载荷（不 delete），使物理销毁责任唯一。
+        void DetachFromBlocks(MaterialDataBlockAsset *asset);
+
+        /// 让给定身份的份额记录失效。**必须**在身份已不可解析之后调用。
+        void ForgetShares(const ValueArray<MaterialDataHandle> &handles) noexcept
+        {
+            if (!holders_)
+                return;
+
+            for (int i = 0; i < handles.GetCount(); ++i)
+                holders_->Forget(handles[i]);
+        }
     };//class MaterialDataBlockRegistry
 }//namespace hgl::graph::mtl

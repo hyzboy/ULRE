@@ -197,6 +197,15 @@ namespace hgl::graph
         ResourceHolderRegistry<TextureAssetTag> texture_holders_;
 
         /**
+         * 材质数据块消费者份额（c42-material-data）。
+         *
+         * 与 `texture_holders_` 同一职责：只回答「谁还在用这份数据块」，不拥有载荷、
+         * 不销毁、不是完成证据。声明在 `material_data_block_registry_` 之前 ⇒
+         * 逆序析构时比它活得久（模块只持非拥有指针）。
+         */
+        ResourceHolderRegistry<MaterialDataTag> material_data_holders_;
+
+        /**
          * Buffer 生命周期簿（B1/B2/B3）：唯一退休意图权威。
          *
          * 记录在资源发布前建立，受理退休只改状态不再分配 ⇒ 业务对象析构时不会

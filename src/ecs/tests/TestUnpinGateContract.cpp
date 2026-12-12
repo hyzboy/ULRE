@@ -251,8 +251,14 @@ namespace
               "Clear 必须逐块按凭据阈值有界退休，而不是让析构走永久 pin");
         Check(SegmentLacks(registry_hdr, B_CLEAR, E_CLEAR, "blocks.Clear();"),
               "Clear 不得再整表直接销毁（那等于把行永久 pin 住）");
-        Check(SegmentContains(registry_hdr, B_CLEAR, E_CLEAR, "blocks.DeleteAt(i);"),
+        // c42：Clear 不再用 DeleteAt，改为「摘所有权 → 销毁」；销毁本身仍是硬要求。
+        Check(SegmentContains(registry_hdr, B_CLEAR, E_CLEAR,
+                              "delete (handed_back ? handed_back : asset);"),
               "有界退休成功的块必须真正销毁");
+        Check(OrderedAfter(registry_hdr, B_CLEAR,
+                           "blocks.DetachByValue(detached);",
+                           "delete (handed_back ? handed_back : asset);"),
+              "销毁必须晚于摘除所有权（否则双份释放）");
         Check(SegmentContains(registry_hdr, B_CLEAR, E_CLEAR, "blocks.DetachAt(i);"),
               "有界退休被拒的块必须摘出保活（O1=leak_and_report）");
         Check(SegmentContains(registry_hdr, B_CLEAR, E_CLEAR, "++retained_block_count;"),

@@ -500,6 +500,11 @@ namespace hgl::graph
         // 因此「还有消费者在世 ⇒ 拒绝退休」不会让退休永远等不到下一次尝试。
         tex_manager->SetTextureHolders(&texture_holders_);
 
+        // 材质数据块份额（c42）：同一手法，注册表只拿非拥有指针。最后一份归还时
+        // 把该句柄重新泊入退休簿，因此「还有消费者在世 ⇒ 拒绝退休」不会让退休
+        // 永远等不到下一次尝试。
+        material_data_block_registry_.SetHolders(&material_data_holders_);
+
         resource_domain_manager = module_manager->GetOrCreate<SSBOBufferRegistry>();
         if (!resource_domain_manager)
             return false;

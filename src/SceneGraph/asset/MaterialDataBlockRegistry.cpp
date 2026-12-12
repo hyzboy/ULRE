@@ -1,5 +1,6 @@
 #include <hgl/graph/asset/MaterialDataBlockRegistry.h>
 #include <hgl/asset/LoadedFile.h>
+#include <hgl/core/ResourceRegistryTransaction.h>
 #include <hgl/graph/asset/AssetSourceMount.h>
 
 #include <hgl/filesystem/FileSystem.h>
@@ -122,6 +123,26 @@ namespace hgl::graph::mtl
         }
 
         asset->SetSource(label);
+
+        // 代际身份（c42）：两阶段登记，身份预留 + 提交全部成功才算入表。
+        // 失败时把刚建的记录摘掉，绝不留下「表里有记录、身份没发」的半登记。
+        {
+            ResourceRegistryTransaction<MaterialDataTag, MaterialDataBlockAsset> tx;
+
+            if (tx.PrepareUnnamed(slot_map, asset) != RegistryPrepareResult::Ok
+                || !tx.Commit().IsValid())
+            {
+                GLogError(u8"[MaterialDataBlockRegistry] 数据块身份登记失败，记录已摘除: source=%ls",
+                          label ? label : OS_TEXT("<memory>"));
+
+                MaterialDataBlockAsset *detached = asset;
+                blocks.DetachByValue(detached);
+                delete detached;
+                return nullptr;
+            }
+
+            GetResourceTelemetryLedger().Publish(this, slot_map, sizeof(MaterialDataBlockAsset));
+        }
 
         // 块名重复只告警不拒绝：数据块的身份首先由 URI / 路径决定，重名不会串数据，
         // 但会让 `FindByName` 只拿到第一个，属于作者该知道的事情。
@@ -567,5 +588,86 @@ namespace hgl::graph::mtl
         }
 
         return nullptr;
+    }
+
+    // ── c42-material-data：身份级退休与消费者份额 ─────────────────────────────
+
+    bool MaterialDataBlockRegistry::OnLastShareReturn(void *user, const MaterialDataHandle handle)
+    {
+        MaterialDataBlockRegistry *const self = static_cast<MaterialDataBlockRegistry *>(user);
+
+        if (!self || !handle.IsValid())
+            return false;
+
+        // 已受理（含正在执行中的那次）⇒ 本次归还只需清账，不能重复申请，
+        // 否则归还会被判 HandoffDeferred，份额反而迟迟交不出去。
+        if (self->IsClosing(handle))
+            return true;
+
+        if (!self->retire_book_bound_)
+            return false;   // 没有准入权威 ⇒ 责任留在注册表，等关闭路径整体收敛
+
+        const RetireAcceptStatus status = self->retire_book_.Request(handle);
+
+        return status == RetireAcceptStatus::Accepted
+            || status == RetireAcceptStatus::AlreadyPending;
+    }
+
+    RetireExecuteStatus MaterialDataBlockRegistry::OnExecuteRetirement(void *owner,
+                                                                     const MaterialDataHandle handle,
+                                                                     void *)
+    {
+        MaterialDataBlockRegistry *const self = static_cast<MaterialDataBlockRegistry *>(owner);
+
+        if (!self || !handle.IsValid())
+            return RetireExecuteStatus::RejectedStale;
+
+        MaterialDataBlockAsset *const asset = self->slot_map.PeekForDiagnostics(handle);
+
+        if (!asset)
+            return RetireExecuteStatus::RejectedStale;
+
+        // 还有消费者声明要长期持有它 ⇒ 等最后一份归还（钩子会重新受理）。
+        if (self->HasShares(handle))
+            return RetireExecuteStatus::Waiting;
+
+        // GPU 层：行区间按凭据阈值有界退休。收不掉 ⇒ 责任仍在，下一轮重试。
+        // 必须早于身份失效：`RetireRows` 需要块自己的行租约。
+        if (!asset->RetireRows(self->retire_submit_serial))
+            return RetireExecuteStatus::Waiting;
+
+        MaterialDataBlockAsset *handed_back = nullptr;
+
+        switch (self->slot_map.ReleaseSlot(handle, handed_back))
+        {
+            case DataSlotMap::ReleaseResult::Released:
+                // 必须先摘掉拥有型数组的引用，再销毁（否则双份释放）。
+                self->DetachFromBlocks(handed_back ? handed_back : asset);
+
+                if (handed_back)
+                    delete handed_back;
+
+                return RetireExecuteStatus::Retired;
+
+            case DataSlotMap::ReleaseResult::DeferredUses:
+                // 身份已失效、载荷被槽表扣留到借用归还 —— 退役已发生。
+                self->DetachFromBlocks(asset);
+                return RetireExecuteStatus::Retired;
+
+            default:
+                // 身份/容量未能变更 ⇒ 责任仍在（行已交还，下一轮重试仍安全）。
+                return RetireExecuteStatus::Waiting;
+        }
+    }
+
+    void MaterialDataBlockRegistry::DetachFromBlocks(MaterialDataBlockAsset *asset)
+    {
+        if (!asset)
+            return;
+
+        // `DetachByValue` 只断开所有权、不 delete；erase 会让后续元素左移，
+        // 因此本函数一次只处理一条（退休执行器每条只调一次）。
+        MaterialDataBlockAsset *detached = asset;
+        blocks.DetachByValue(detached);
     }
 }//namespace hgl::graph::mtl
