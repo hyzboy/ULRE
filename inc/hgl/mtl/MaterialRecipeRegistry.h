@@ -30,8 +30,12 @@
 #include <hgl/graph/asset/MaterialRecipeAsset.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
+#include <hgl/core/ResourceDependencyGraph.h>
+#include <hgl/core/ResourceHolderRights.h>
+#include <hgl/core/ResourceRetireBook.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
+#include <hgl/log/Log.h>
 #include <hgl/type/ManagedArray.h>
 
 namespace hgl::graph
@@ -53,6 +57,32 @@ namespace hgl::graph::mtl
         /// 代际句柄槽表（P2-4）：跨帧引用配方必须持句柄。
         /// 表在 `Clear()` / 摘除失败记录时先让句柄失效，消费方随后解析为 nullptr。
         GenerationalSlotMap<MaterialRecipeTag, MaterialRecipeAsset> slot_map;
+
+        /**
+         * 配方身份级退休准入（c41-material-recipe）。
+         *
+         * 声明序即寿命序：`recipe_graph_` 在 `recipe_book_` 之前 —— 退休簿按引用绑定
+         * 依赖图，图必须比簿活得久。配方**没有跨资源依赖边**（见下方「为什么没有
+         * 下层依赖边」），因此这张图恒为空边集，它的作用只是提供准入权威
+         * （关闭票据 + 依赖普查接口）。
+         */
+        ResourceDependencyGraph             recipe_graph_;
+        ResourceRetireBook<MaterialRecipeTag> recipe_book_;
+
+        /**
+         * 配方消费者份额（c41-material-recipe）。
+         *
+         * 与借用是两回事：借用回答「此刻谁在访问」（描述符写入窗口），份额回答
+         * 「谁声明要长期持有」。单资产退休在仍有在世份额时拒绝；最后一份归还时
+         * 由钩子重新泊入退休簿，因此拒绝不会让退休永远等不到下一次尝试。
+         *
+         * 未注入（`nullptr`）⇒ 份额机制未接线，行为与接入前逐字一致。
+         */
+        ResourceHolderRegistry<MaterialRecipeTag> *recipe_holders_ = nullptr;
+
+        /// 最后一次绑定的结论：失败则退休受理一律 fail-closed（没有准入权威）。
+        bool                                 recipe_book_bound_ = false;
+
 
         bool ResolveAndValidate(MaterialRecipeAsset &asset,
                                 hgl::graph::TextureManager *texture_manager);
@@ -76,6 +106,51 @@ namespace hgl::graph::mtl
         /// 父链上是否存在环（诊断用；只对已解析不动的 `Parsed` 句柄调用）
         bool HasParentCycle(const MaterialRecipeAsset &asset) const;
 
+        /// 最后一份份额归还：只**受理**退休请求，不泵动（会重入执行器）。
+        static bool OnLastShareReturn(void *user, MaterialRecipeHandle handle);
+
+        /// 退休执行器：无份额且无借用时物理销毁一次；否则保留等待。
+        static RetireExecuteStatus OnExecuteRetirement(void *owner,
+                                                      MaterialRecipeHandle handle,
+                                                      void *user);
+
+        /// 从拥有型 `files` 摘掉该载荷（不 delete），使物理销毁责任唯一。
+        void DetachFromFiles(MaterialRecipeAsset *asset);
+
+        /// 把当前已入表身份的句柄拷进 `out`（份额作废需要在身份失效前取句柄）。
+        void SnapshotHandles(ValueArray<MaterialRecipeHandle> &out) const
+        {
+            out.Clear();
+
+            const int count = files.GetCount();
+
+            for (int i = 0; i < count; ++i)
+            {
+                const MaterialRecipeAsset *asset = files.At(i);
+
+                if (!asset)
+                    continue;
+
+                const MaterialRecipeHandle handle = slot_map.FindHandle(asset);
+
+                if (handle.IsValid())
+                    out.Add(handle);
+            }
+        }
+
+        /// 让给定身份的份额记录失效。**必须**在这些身份已不可解析之后调用：
+        /// 权威仍判其存活时 `Forget` 会拒绝（IdentityAlive）并原样保留。
+        void ForgetShares(const ValueArray<MaterialRecipeHandle> &handles) noexcept
+        {
+            if (!recipe_holders_)
+                return;
+
+            for (int i = 0; i < handles.GetCount(); ++i)
+                recipe_holders_->Forget(handles[i]);
+        }
+
+
+
     public:
 
         MaterialRecipeRegistry()
@@ -83,6 +158,15 @@ namespace hgl::graph::mtl
             // R1：配方注册表是独立注册域；Handler 与域身份一起构成跨帧身份。
             slot_map.BindDomain(
                 GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::MaterialRecipe)));
+
+            // c41：身份级退休需要准入权威。图恒无跨资源边（配方只按**身份**引用纹理，
+            // 不持份额 —— 理由见 `SetHolders` 上方），这里绑定失败必须如实记录：
+            // 没有权威就不允许受理单资产退休（fail-closed）。
+            recipe_book_bound_ = recipe_book_.Bind(recipe_graph_);
+
+            if (!recipe_book_bound_)
+                GLogError(u8"[MaterialRecipeRegistry] 退休簿依赖图寿命信标绑定失败："
+                            u8"单资产退休受理将 fail-closed（Clear()/关闭路径不受影响）");
         }
 
         /// R1：owner 消失后，旧 MaterialRecipeHandle 必须确定地解析失败。
@@ -230,6 +314,91 @@ namespace hgl::graph::mtl
             return slot_map.GetStats();
         }
 
+        // ── 身份级退休与消费者份额（c41-material-recipe）────────────────────────
+        //
+        // 接入前本表只有两个出口：`Clear()`（清表重置）与析构里的 `CloseAll()`。
+        // 两者都是**整表**语义 ⇒ 运行期「淘汰一份配方」只能整表重来。这里补的是
+        // 单资产退休的准入权威，与 `FontSourceCache` / `BufferManager` 同一形状。
+        //
+        // ⚠ **为什么没有「与 TextureAssetTag 的下层依赖边」**（记录以免后来者误加）：
+        // 配方的纹理绑定存的是 `TextureHandle`（身份），**按设计不驻留** ——
+        // `MaterialRecipeAsset::AreTexturesResident()` 与 `TextureStreamingSystem`
+        // 共同保证「句柄在、纹理可被驱逐后再加载」。若在这里给纹理加份额，
+        // 就会把每条配方引用过的纹理全部钉死在显存里，直接破坏异步流送与驱逐。
+        // 因此这一层的关系是**身份引用**，不是份额。
+
+        /// 注入份额注册表（非拥有）+ 安装最后归还钩子。重复调用幂等。
+        void SetHolders(ResourceHolderRegistry<MaterialRecipeTag> *holders) noexcept
+        {
+            recipe_holders_ = holders;
+
+            if (recipe_holders_)
+                recipe_holders_->SetLastReturnHook(&OnLastShareReturn, this);
+        }
+
+        /// 该句柄当前是否仍有在世份额（未注入注册表 ⇒ false）。
+        bool HasShares(const MaterialRecipeHandle handle) const noexcept
+        {
+            return recipe_holders_ && handle.IsValid() && recipe_holders_->HasAny(handle);
+        }
+
+        /// 发行一份份额；未注入注册表 / 句柄不可解析 / 已进入退休 ⇒ 失败（fail-closed）。
+        bool AcquireShare(const MaterialRecipeHandle handle,
+                          ResourceHolderShare<MaterialRecipeTag> &out_share)
+        {
+            if (!recipe_holders_ || !handle.IsValid() || IsClosing(handle))
+                return false;
+
+            if (!slot_map.IsAlive(handle))
+                return false;
+
+            return recipe_holders_->Acquire(handle, out_share) == HolderAcquireStatus::Ok;
+        }
+
+        /// 该身份是否已进入退休（准入已关闭、等待执行）。
+        bool IsClosing(const MaterialRecipeHandle handle) const noexcept
+        {
+            return handle.IsValid() && recipe_book_.IsClosing(handle);
+        }
+
+        /// 待退休记录数（诊断/关闭报告用）。
+        uint32 PendingRetirementCount() const noexcept
+        {
+            return recipe_book_.PendingCount();
+        }
+
+        /**
+         * 受理一次单资产退休请求。
+         *
+         * 与 `Clear()` 的分工：`Clear()` 是整表重置（不问单条证据）；本入口是单条
+         * 退休，受理后立刻关闭该身份的准入（新份额/新依赖被拒），并把记录交给退休簿。
+         * 执行仍由 `PumpRetirement()` 推进 —— 不在这里同步销毁，避免在份额/借用的
+         * 归还调用栈里重入。
+         */
+        RetireAcceptStatus RequestRelease(const MaterialRecipeHandle handle)
+        {
+            if (!handle.IsValid() || !slot_map.IsAlive(handle))
+                return RetireAcceptStatus::RejectedInvalid;
+
+            // 没有准入权威（图绑定失败）⇒ 受理等于「不关准入就摘身份」，一律拒绝。
+            if (!recipe_book_bound_)
+                return RetireAcceptStatus::RejectedUnavailable;
+
+            return recipe_book_.Request(handle);
+        }
+
+        /// 泵动退休簿：执行仍在世且无份额/无借用的记录。返回本次真正退休的条数。
+        uint32 PumpRetirement()
+        {
+            if (recipe_book_.PendingCount() == 0)
+                return 0;
+
+            return recipe_book_.Pump(this, &OnExecuteRetirement);
+
+            // 注：推迟销毁的载荷由槽表扣留，归还后由 `DrainDeferredDestroy()` 收割。
+        }
+
+
         /**
          * 清理全表（rh4-recipe-consumers）。
          *
@@ -246,6 +415,12 @@ namespace hgl::graph::mtl
          */
         RecipeSlotMap::CloseResult CloseAll(RecipeSlotMap::CloseBlockers *out_blockers = nullptr)
         {
+            // c41：份额作废必须发生在「身份已死」**之后** —— `Forget` 要由权威确认身份
+            // 不再存活才会受理（否则返回 IdentityAlive 并原样保留）。因此先快照句柄，
+            // 再断开所有权，等 `TryCloseAndTakeAlive` 让身份全部失效后才逐条作废。
+            ValueArray<MaterialRecipeHandle> share_handles;
+            SnapshotHandles(share_handles);
+
             // 与 Clear() 同纪律：一次性断开全部所有权（不 delete）。
             // 不能固定 count 前向逐条 DetachByValue —— 它 erase 左移会跳项，
             // 残留条目随后被移交销毁，析构 files.Clear() 再删一次（双份释放）；
@@ -256,6 +431,8 @@ namespace hgl::graph::mtl
 
             const RecipeSlotMap::CloseResult result =
                 slot_map.TryCloseAndTakeAlive(handed, nullptr, out_blockers);
+
+            ForgetShares(share_handles);
 
             for (int i = 0; i < handed.GetCount(); ++i)
                 delete handed[i];
@@ -296,6 +473,10 @@ namespace hgl::graph::mtl
             const int count = files.GetCount();
             for (int i = 0; i < count; ++i)
                 snapshot.Add(files.At(i));
+
+            // c41：份额作废要等身份失效之后才受理（见 CloseAll 的说明），先快照句柄。
+            ValueArray<MaterialRecipeHandle> share_handles;
+            SnapshotHandles(share_handles);
 
             files.DetachAll();
 
@@ -339,6 +520,9 @@ namespace hgl::graph::mtl
             // 兜底：在途预留等不在 files 里的槽位同样必须失效。放在按条分流之后，
             // 上面已逐条判定所有权，这里不再产生「谁该销毁」的歧义。
             slot_map.InvalidateAll();
+
+            // c41：身份此时已全部失效 ⇒ 份额记录可以作废了（顺序见 CloseAll 的说明）。
+            ForgetShares(share_handles);
 
             // 收割本次 Clear 之前已归还的扣留载荷（恰好销毁一次）。
             DrainDeferredDestroy();

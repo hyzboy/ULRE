@@ -696,4 +696,82 @@ namespace hgl::graph::mtl
 
         return &asset->GetRecipe();
     }
+
+    // ── c41-material-recipe：身份级退休与消费者份额 ───────────────────────────
+
+    bool MaterialRecipeRegistry::OnLastShareReturn(void *user, const MaterialRecipeHandle handle)
+    {
+        MaterialRecipeRegistry *const self = static_cast<MaterialRecipeRegistry *>(user);
+
+        if (!self || !handle.IsValid())
+            return false;
+
+        // 已受理（含正在执行中的那次）⇒ 本次归还只需清账，不能重复申请，
+        // 否则归还会被判 HandoffDeferred，份额反而迟迟交不出去。
+        if (self->IsClosing(handle))
+            return true;
+
+        // 没有准入权威 ⇒ 责任留在注册表，等关闭路径整体收敛（fail-closed）。
+        if (!self->recipe_book_bound_)
+            return false;
+
+        const RetireAcceptStatus status = self->recipe_book_.Request(handle);
+
+        return status == RetireAcceptStatus::Accepted
+            || status == RetireAcceptStatus::AlreadyPending;
+    }
+
+    RetireExecuteStatus MaterialRecipeRegistry::OnExecuteRetirement(void *owner,
+                                                                  const MaterialRecipeHandle handle,
+                                                                  void *)
+    {
+        MaterialRecipeRegistry *const self = static_cast<MaterialRecipeRegistry *>(owner);
+
+        if (!self || !handle.IsValid())
+            return RetireExecuteStatus::RejectedStale;
+
+        MaterialRecipeAsset *const asset = self->slot_map.PeekForDiagnostics(handle);
+
+        if (!asset)
+            return RetireExecuteStatus::RejectedStale;
+
+        // 还有消费者声明要长期持有它 ⇒ 等最后一份归还（钩子会重新受理）。
+        if (self->HasShares(handle))
+            return RetireExecuteStatus::Waiting;
+
+        MaterialRecipeAsset *handed_back = nullptr;
+
+        switch (self->slot_map.ReleaseSlot(handle, handed_back))
+        {
+            case RecipeSlotMap::ReleaseResult::Released:
+                // 身份失效、载荷交还、无借用 ⇒ 先从拥有型数组摘掉，再销毁（责任唯一）。
+                self->DetachFromFiles(handed_back ? handed_back : asset);
+
+                if (handed_back)
+                    delete handed_back;
+
+                return RetireExecuteStatus::Retired;
+
+            case RecipeSlotMap::ReleaseResult::DeferredUses:
+                // 身份已失效，载荷被槽表扣留到借用归还 —— 那也算「退役已发生」：
+                // 调用方再解析必然失败，物理销毁由 DrainDeferredDestroy 收尾。
+                self->DetachFromFiles(asset);
+                return RetireExecuteStatus::Retired;
+
+            default:
+                // 身份/容量未能变更 ⇒ 责任仍在，下一轮重试。
+                return RetireExecuteStatus::Waiting;
+        }
+    }
+
+    void MaterialRecipeRegistry::DetachFromFiles(MaterialRecipeAsset *asset)
+    {
+        if (!asset)
+            return;
+
+        // `DetachByValue` 只断开所有权、不 delete；erase 会让后续元素左移，
+        // 因此本函数一次只处理一条（退休执行器每条只调一次）。
+        MaterialRecipeAsset *detached = asset;
+        files.DetachByValue(detached);
+    }
 }
