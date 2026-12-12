@@ -9,6 +9,7 @@
 #include<hgl/vk/VKBindlessTextureManager.h>
 #include<hgl/graph/module/RenderPassManager.h>
 #include<hgl/graph/module/RenderTargetManager.h>
+#include<hgl/graph/module/SSBOBufferRegistry.h>
 #include<hgl/graph/core/GraphicsContext.h>
 #include<hgl/graph/asset/RenderTargetAsset.h>
 #include<hgl/asset/LoadedFile.h>
@@ -311,14 +312,18 @@ TextureObjectHandle TextureManager::RegisterTextureIdentity(Texture *tex)
         return TextureObjectHandle();
     }
 
-    // c24a-texture-use-reg：这里**不**声明「覆盖完整」。
+    // c24a-texture-use-reg / c24d-material-texture-uses：这里**永远不**声明「覆盖完整」。
     //
-    // 已登记的纹理用途只有三类：渲染目标附件（`MakeAttachmentResourceIdentity`）、
-    // 回读、compute/文本等自持纹理站点。**bindless 材质采样仍未逐次登记**（着色器
-    // 按行号间接寻址，CPU 在录制期不知道某次 draw 采了哪几张图），因此「没有登记」
-    // 不能推出「没有被使用」。声明覆盖会把这条不成立的推断写成契约，之后一旦收紧
-    // 退休门，就会在着色器仍在采样时销毁纹理。
-    // 声明点归 `c24d-material-texture-uses`（与材质行绑定一起做）。
+    // 已登记的纹理用途：渲染目标附件（`MakeAttachmentResourceIdentity`）、回读、
+    // compute/文本等自持纹理站点。**bindless 材质采样不可能逐次登记**：着色器按材质
+    // 纹理行号间接寻址，CPU 在录制期不知道某次 draw 采了哪几张图；而且命令单元的
+    // 用途槽是编译期内联数组（硬上限 48），真实场景的采样纹理数远超此数。
+    //
+    // 所以材质采样的证据放在**行可达性**上
+    // （`HasLiveMaterialTextureReferences` → `SSBOBufferRegistry::IsTextureHandleReferenced`
+    // → `MaterialTextureReferencePool::ReferencesTextureHandle`），与用途索引取并集。
+    // 声明覆盖会把「索引里没有 ⇒ 没被采样」这条不成立的推断写成契约，一旦收紧退休门
+    // 就会在着色器仍在采样时销毁纹理。
     return handle;
 }
 
@@ -437,6 +442,36 @@ void TextureManager::ReleaseTextureIdentity(Texture *tex){
 
     if(result==SlotReleaseResult::DeferredUses)
         GLogError(u8"[TextureManager] 纹理身份释放被借用推迟（不得销毁，id=%d）",tex->GetID());
+}
+
+bool TextureManager::HasLiveMaterialTextureReferences(const Texture *tex) const
+{
+    if(!tex)
+        return false;
+
+    GraphicsContext *gc=GetGraphicsContext();
+
+    if(!gc)
+        return false;
+
+    BindlessTextureManager *bindless=gc->GetBindlessTextureManager();
+
+    if(!bindless)
+        return false;
+
+    // 行里只存 bindless 句柄 ⇒ 先由本体正向取句柄（唯一权威 `tex_cache_`）。
+    // 句柄为 0（未注册 / 已被顶替）⇒ 任何行都不可能在引用这张本体。
+    const uint32_t tex_handle=bindless->GetTextureHandle(tex->GetUniqueID());
+
+    if(tex_handle==0)
+        return false;
+
+    SSBOBufferRegistry *ssbo=gc->GetSSBOBufferRegistry();
+
+    if(!ssbo)
+        return false;
+
+    return ssbo->IsTextureHandleReferenced(tex_handle);
 }
 
 const TextureID TextureManager::Add(Texture *tex)

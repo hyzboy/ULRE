@@ -117,14 +117,36 @@ namespace hgl::graph
         if (!handle.IsValid())
             return false;
 
-        // C03 证据门：仍有已证实的在飞用途 ⇒ 拒绝，等用途收口后再退休。
-        if (HasUnprovenUses(handle))
-            return false;
-
         TextureAsset *asset = ResolveAsset(handle);
 
         if (!asset)
             return false;
+
+        // C03 证据门：仍有已证实的在飞用途 ⇒ 拒绝，等用途收口后再退休。
+        if (HasUnprovenUses(handle))
+            return false;
+
+        // c24d-material-texture-uses：材质采样路径的**独立**证据来源。
+        //
+        // bindless 材质采样由着色器按材质纹理行号间接寻址，CPU 在录制期无法枚举
+        // 一次 draw 采了哪几张图，因此无法登记成命令单元用途（`ResourceUseSet`
+        // 还有 48 槽的编译期硬上限）。这条路径的权威证据只能是**行本身**：
+        // 只要还有任何材质纹理引用行指着这张图（含已进延迟回收但未收割的行），
+        // 收走它就是让在飞提交按行号采到已释放的图像。
+        //
+        // 与用途索引互不替代：索引回答「有没有命令单元登记了在飞用途」，
+        // 行可达性回答「材质行还指着这张图」。二者取并集才是完整判据。
+        if (owner && owner->HasLiveMaterialTextureReferences(asset->GetTexture()))
+        {
+            if (!row_reference_block_logged_)
+            {
+                row_reference_block_logged_ = true;
+                GLogWarning(u8"[TextureAssetTable] 纹理退休被材质行引用挡住（行可达性证据）: "
+                            u8"纹理仍被至少一条活着的材质纹理引用行指着，退休推迟到行回收之后");
+            }
+
+            return false;
+        }
 
         // 在途壳体的上传回调仍会按 request_id / task_id 回表取句柄，此刻摘除会让
         // 回调踩空。与 ReleaseAll 的在途例外同口径：拒绝，等落地后再退役。

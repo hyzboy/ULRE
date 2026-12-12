@@ -247,9 +247,42 @@ bool MaterialTextureReferencePool::RetireByEvidence(
     return row_pool.ReleaseDeferred(allocation.row_index, touch_serial);
 }
 
-void MaterialTextureReferencePool::CollectRetired(
-    const uint64_t completed_epoch)
+bool MaterialTextureReferencePool::ReferencesTextureHandle(
+    const uint32_t tex_handle) const noexcept
 {
+    // 句柄 0 = 行里那个槽没有纹理（着色器 `SampleOptional` 走 fallback），
+    // 它不对应任何可销毁的本体，因此永远不算「引用」。
+    if (tex_handle == 0 || !row_pool.IsReady())
+        return false;
+
+    const uint32_t reserved = row_pool.GetReservedRowCount();
+    const uint32_t capacity = row_pool.GetRowCapacity();
+
+    for (uint32_t row_index = reserved; row_index < capacity; ++row_index)
+    {
+        // 只认 Active 行：已收割的行已清零，行号也可被别人复用。
+        // 延迟回收中的行仍是 Active —— 正是它们最需要在飞保护。
+        if (!row_pool.IsActive(row_index))
+            continue;
+
+        const auto *references = static_cast<const mtl::MaterialTextureReference *>(
+            row_pool.RowCPU(row_index));
+
+        if (!references)
+            continue;
+
+        for (uint32_t i = 0; i < reference_count; ++i)
+        {
+            if (references[i].descriptor_index == tex_handle)
+                return true;
+        }
+    }
+
+    return false;
+}
+
+void MaterialTextureReferencePool::CollectRetired(
+    const uint64_t completed_epoch){
     ValueArray<ActiveRowPool::RowID> recycled;
     const uint32_t collected =
         row_pool.CollectRecyclable(completed_epoch, &recycled);

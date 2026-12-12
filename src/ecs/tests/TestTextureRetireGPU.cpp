@@ -14,11 +14,17 @@
  *      只放弃观察权）；物理回收只走 `Destory()` + 退休时钟水位，且空转 `UpdateUploadQueue()`
  *      不推进回收（阈值只认已成功提交计数）。
  *   6. 关闭期收敛：已受理未手工泵的退休条目由上下文关闭期资产收敛泵兑现，关闭到终态且零残留。
+ *   7. 材质行可达性（c24d-material-texture-uses）：bindless 材质采样无法在录制期登记成
+ *      命令单元用途（用途集合只有 48 槽编译期硬上限），因此「这张图还有没有人在用」的
+ *      权威证据是**材质纹理引用行本身**。本轮真机证明：行未写 ⇒ 判未引用；行写入该句柄
+ *      ⇒ 判被引用且退休门拒绝受理；行凭据退休并收割 ⇒ 判未引用且退休门放行。
  *
  * 不声称什么：
  *   - 不声称「借用中拒绝退役」：`TextureManager` / `TextureAssetTable` 均无公共 Borrow 入口，
  *     真机无法经生产 API 构造该负例，该判据由离线台架（TestResourceTelemetryLedger 等）覆盖。
  *   - 不声称 bindless 槽回收：本用例不注册 bindless 句柄，槽位判据归 rh5-bindless-slots。
+ *     （例外：R4 轮为了构造材质行引用，会注册一个句柄并等它随纹理退休一同兑现；仍不校验
+ *     槽号复用策略。）
  *   - 不声称上传内容正确性：逐字节回读归 TestTextureUploadRetireGPU。
  *
  * 运行要求：工作目录必须是仓库根（ctest 已设 WORKING_DIRECTORY）。
@@ -28,10 +34,13 @@
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/module/GpuUploadQueue.h>
 #include <hgl/graph/module/GpuUploadTask.h>
+#include <hgl/graph/module/MaterialTextureReferencePool.h>
+#include <hgl/graph/module/SSBOBufferRegistry.h>
 #include <hgl/graph/module/TextureManager.h>
 #include <hgl/common/RenderOptions.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/platform/Window.h>
 #include <hgl/time/Time.h>
 #include <hgl/type/Smart.h>
@@ -41,6 +50,7 @@
 #include <hgl/vk/DeviceQueueCompletionOracle.h>
 #include <hgl/vk/TextureRetireClock.h>
 #include <hgl/vk/ResourceUseIndex.h>
+#include <hgl/vk/VKBindlessTextureManager.h>
 #include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKDeviceCreater.h>
@@ -272,6 +282,21 @@ namespace
             if (fill) { delete fill; fill = nullptr; }
         }
     };
+
+    /// 两张声明的纹理引用行：行距 16B，容量 4（物理 5 行，行 0 恒为零行）。
+    void MakeTextureRowDefinition(mtl::ResolvedMaterial &definition,
+                                  mtl::MaterialTextureReferenceLayout &layout)
+    {
+        definition = mtl::ResolvedMaterial{};
+        definition.domain_name = "RH11TextureRowReference";
+
+        layout = mtl::MaterialTextureReferenceLayout{};
+        layout.layout_hash = 0x51D0CEu;
+        layout.reference_count = 2;
+        layout.row_stride =
+            layout.reference_count * static_cast<uint32_t>(sizeof(mtl::MaterialTextureReference));
+        layout.max_configuration_count = 4;
+    }
 
     void Run(Probe &probe)
     {
@@ -670,13 +695,148 @@ namespace
                   "推进真实提交水位后物理纹理必须真销毁并回到轮次基线");
         }
 
-        // ── R4 关闭期收敛：已受理未手工泵的条目由关闭期资产收敛泵兑现 ───────────
+        // ── R4 材质行可达性：材质采样路径的退休证据来自行本身（c24d）─────────────
+        //
+        // 为什么这条证据必须存在：bindless 材质采样是着色器按材质纹理行号间接寻址，
+        // CPU 在录制期无法枚举一次 draw 采了哪几张图 ⇒ 无法登记成命令单元用途
+        // （用途集合另有 48 槽编译期硬上限，真实场景远超此数）。因此「这张图还有没有
+        // 人在用」只能去问行本身。
+        {
+            BindlessTextureManager *bindless = graphics->GetBindlessTextureManager();
+            SSBOBufferRegistry     *ssbo     = graphics->GetSSBOBufferRegistry();
+
+            if (!Check(bindless != nullptr && ssbo != nullptr,
+                       "R4 绑定式纹理管理器与 SSBO 注册表必须就绪（失败即缺陷）"))
+            {
+                Check(close_terminal(), "上下文必须关闭到终态（R4 设施缺失退出路径）");
+                return;
+            }
+
+            Texture      *tex5 = nullptr;
+            TextureHandle h5;
+            if (!make_asset("RH11_TEX_R4", 0x4141u, &tex5, &h5))
+            {
+                Check(close_terminal(), "上下文必须关闭到终态（R4 建资产失败退出路径）");
+                return;
+            }
+
+            mtl::ResolvedMaterial                     definition;
+            mtl::MaterialTextureReferenceLayout       layout;
+            MakeTextureRowDefinition(definition, layout);
+
+            MaterialTextureConfigurationAllocation allocation{};
+            if (!Check(ssbo->AcquireMaterialTextureConfiguration(definition, layout, allocation),
+                       "R4 必须能为材质申请一行纹理引用配置"))
+            {
+                Check(close_terminal(), "上下文必须关闭到终态（R4 申请行失败退出路径）");
+                return;
+            }
+
+            // 基线取在「行池已就位、本轮纹理尚未建立」处：行池的 GPU 缓冲是常驻设施，
+            // 不属于本轮，而纹理与其全部 GPU 对象必须在轮末完全兑现。
+            const size_t tracked_r4 = device->GetTrackedObjectCount();
+
+            const uint32_t tex_handle = bindless->RegisterTexture(tex5);
+            Check(tex_handle != 0, "R4 纹理必须能取得 bindless 句柄");
+            Check(bindless->GetTextureHandle(tex5->GetUniqueID()) == tex_handle,
+                  "R4 本体正向取句柄必须命中（退休侧唯一入口）");
+
+            // 前置负向：行还没写 ⇒ 不得凭空判成被引用（否则所有纹理都退不了休）。
+            Check(!ssbo->IsTextureHandleReferenced(tex_handle),
+                  "R4 未写入材质行时注册表必须判为未引用");
+            Check(!tm->HasLiveMaterialTextureReferences(tex5),
+                  "R4 未写入材质行时不得判为被引用");
+
+            const mtl::MaterialTextureReference refs[2] = {
+                { tex_handle, 0u },
+                { 0u,         0u }
+            };
+            if (!Check(ssbo->WriteMaterialTextureConfiguration(allocation, refs, 2),
+                       "R4 材质纹理行整行写入必须成功"))
+            {
+                Check(close_terminal(), "上下文必须关闭到终态（R4 写行失败退出路径）");
+                return;
+            }
+
+            Check(ssbo->IsTextureHandleReferenced(tex_handle),
+                  "R4 行里写入句柄后注册表必须判为被引用");
+            Check(tm->HasLiveMaterialTextureReferences(tex5),
+                  "R4 行引用后纹理侧必须判为有活引用");
+
+            // 退休门必须挡住：行还指着这张图，收走它就是在飞提交按行号采已释放图像。
+            InflightWindow win4;
+            if (!win4.Open(probe))
+            {
+                win4.Close(probe, false);
+                Check(close_terminal(), "上下文必须关闭到终态（R4 在飞窗口失败退出路径）");
+                return;
+            }
+
+            Check(!tm->RetireTextureAsset(h5, win4.token, "rh11-row-referenced"),
+                  "R4 材质行仍引用时必须拒绝受理（行可达性证据）");
+            Check(tm->ResolveTextureAsset(h5) != nullptr, "R4 拒绝后句柄身份必须仍然有效");
+            Check(tm->PendingTextureRetirementCount() == 0, "R4 拒绝后不得产生退休条目");
+
+            if (!Check(WaitProven(*probe.obs_queue, win4.token), "R4 在飞提交必须被证明完成"))
+            {
+                win4.Close(probe, false);
+                Check(close_terminal(), "上下文必须关闭到终态（R4 在飞证明失败退出路径）");
+                return;
+            }
+            win4.Close(probe, true);
+
+            // 行凭据退休 + 收割 ⇒ 行不再指着这张图 ⇒ 退休门放行。
+            Check(ssbo->NoteMaterialTextureConfigurationReferenced(allocation, 1),
+                  "R4 行触碰记账必须受理（凭据退休前置）");
+            Check(ssbo->RetireMaterialTextureConfigurationByEvidence(allocation),
+                  "R4 行凭据退休必须受理");
+            ssbo->CollectRetiredMaterialTextureConfigurations(UINT64_MAX);
+
+            Check(!ssbo->IsTextureHandleReferenced(tex_handle),
+                  "R4 行收割后注册表必须判为未引用");
+            Check(!tm->HasLiveMaterialTextureReferences(tex5),
+                  "R4 行收割后不得再判为被引用");
+
+            InflightWindow win5;
+            if (!win5.Open(probe))
+            {
+                win5.Close(probe, false);
+                Check(close_terminal(), "上下文必须关闭到终态（R4 放行窗口失败退出路径）");
+                return;
+            }
+
+            Check(tm->RetireTextureAsset(h5, win5.token, "rh11-row-released"),
+                  "R4 行收割后退休必须受理（行可达性已解除）");
+            if (!Check(WaitProven(*probe.obs_queue, win5.token), "R4 放行在飞提交必须被证明完成"))
+            {
+                win5.Close(probe, false);
+                Check(close_terminal(), "上下文必须关闭到终态（R4 放行证明失败退出路径）");
+                return;
+            }
+            win5.Close(probe, true);
+
+            Check(graphics->PumpAssetRetirement() >= 1, "R4 证明后帧级泵必须归还壳体");
+
+            tm->Destory(tex5);
+            pump_retire(2);
+
+            // 泄漏判据用「不得高于基线」而不是「必须精确等于」：本轮泵动同时会收割
+            // 早前轮次遗留的延迟视图，计数可能比基线更低（那是回收而非泄漏）。
+            // 纹理本体 + 图像 + 视图都是正数成本 ⇒ 真泄漏必然把计数推到基线之上。
+            const size_t tracked_end = device->GetTrackedObjectCount();
+            GLogInfo(u8"[RH11-R4] tracked baseline=%zu now=%zu",
+                     tracked_r4, tracked_end);
+            Check(tracked_end <= tracked_r4,
+                  "R4 纹理完全兑现后 GPU 对象计数不得高于本轮基线（不得泄漏）");
+        }
+
+        // ── R5 关闭期收敛：已受理未手工泵的条目由关闭期资产收敛泵兑现 ───────────
         {
             Texture      *tex4 = nullptr;
             TextureHandle h4;
-            if (!make_asset("RH11_TEX_R4", 0x4444u, &tex4, &h4))
+            if (!make_asset("RH11_TEX_R5", 0x4444u, &tex4, &h4))
             {
-                Check(close_terminal(), "上下文必须关闭到终态（R4 建资产失败退出路径）");
+                Check(close_terminal(), "上下文必须关闭到终态（R5 建资产失败退出路径）");
                 return;
             }
 
@@ -684,14 +844,14 @@ namespace
             if (!win3.Open(probe))
             {
                 win3.Close(probe, false);
-                Check(close_terminal(), "上下文必须关闭到终态（R4 在飞窗口失败退出路径）");
+                Check(close_terminal(), "上下文必须关闭到终态（R5 在飞窗口失败退出路径）");
                 return;
             }
 
             Check(tm->RetireTextureAsset(h4, win3.token, "rh11-close-converge"),
-                  "R4 在飞受理必须成功");
-            Check(tm->PendingTextureRetirementCount() == 1, "R4 受理后必须留一个待证明条目");
-            Check(WaitProven(*probe.obs_queue, win3.token), "R4 在飞提交必须被证明完成");
+                  "R5 在飞受理必须成功");
+            Check(tm->PendingTextureRetirementCount() == 1, "R5 受理后必须留一个待证明条目");
+            Check(WaitProven(*probe.obs_queue, win3.token), "R5 在飞提交必须被证明完成");
             win3.Close(probe, true);
 
             // 刻意不手工泵：关闭期资产收敛泵必须自己兑现，且早于模块销毁。

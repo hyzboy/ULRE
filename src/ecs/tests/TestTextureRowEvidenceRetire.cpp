@@ -16,6 +16,11 @@
 //        陈旧/跨池/零行分配拒绝、重复退休拒绝、到期水位按受理时快照精确生效。
 //   TR-C1..TR-C6 契约：池与注册表暴露三件套；fail-closed 分支存在；
 //        退休走 ReleaseDeferred 同一回收域；不得出现 ReleaseByEvidence。
+//   TR-13..TR-16 / TR-C8..TR-C13（c24d-material-texture-uses）：行可达性判据 ——
+//        行里写入的 bindless 句柄判为被引用、未写入/句柄 0 判为未引用、
+//        延迟回收中的行仍算引用、收割后清零、行号复用后按新内容判定；
+//        并钉住「材质采样证据来自行本身，不是命令单元用途集合」这一架构结论
+//        （用途集合只有 48 槽编译期硬上限，无法承载逐纹理登记）。
 //
 // 运行：`TestTextureRowEvidenceRetire`（仓库根），退出码 0 = 全部通过。
 
@@ -183,6 +188,15 @@ namespace
         Check(pool.Write(a, refs, 2), "TR-0 整行写入必须成功");
         Check(pool.GetLiveConfigurationCount() == 1, "TR-0 活跃计数必须为 1");
 
+        // TR-13 行内 bindless 句柄的可达性判据（c24d-material-texture-uses）
+        //
+        // 这是材质采样路径唯一的退休证据：行里存的 `descriptor_index` 就是
+        // bindless 句柄，退休侧靠它回答「这张图还有没有人在用」。
+        Check(pool.ReferencesTextureHandle(7), "TR-13 行里写入的句柄必须判为被引用");
+        Check(pool.ReferencesTextureHandle(9), "TR-13 行里写入的第二个句柄必须判为被引用");
+        Check(!pool.ReferencesTextureHandle(8), "TR-13 未出现在任何行里的句柄必须判为未引用");
+        Check(!pool.ReferencesTextureHandle(0), "TR-13 句柄 0（未绑定）永远不算引用");
+
         // TR-1 未记账 ⇒ 触碰序号未知
         Check(pool.GetRowTouchSerial(a) == ActiveRowPool::UnknownTouchSerial,
               "TR-1 未记账行的触碰序号必须是 UnknownTouchSerial");
@@ -211,6 +225,10 @@ namespace
         Check(pool.GetLiveConfigurationCount() == 1,
               "TR-5 受理后不得立即归还行号");
 
+        // TR-14 已受理退休但未收割的行仍须判为被引用：行号还没被回收，
+        // 在飞提交仍可能按行号读到这张图 ⇒ 此刻收走纹理就是 UAF。
+        Check(pool.ReferencesTextureHandle(7), "TR-14 延迟回收中的行必须仍算引用");
+
         // TR-6 未达触碰水位不得收割，行号不得被复用
         pool.CollectRetired(6);
         Check(pool.GetLiveConfigurationCount() == 1,
@@ -233,6 +251,17 @@ namespace
               "TR-7 行号复用必须推进分配代");
         Check(pool.GetRowTouchSerial(c) == ActiveRowPool::UnknownTouchSerial,
               "TR-7 复用行的历史触碰序号必须清零");
+
+        // TR-15 收割后行已清零、行号也可能被别人复用 ⇒ 旧句柄不得再判为引用。
+        Check(!pool.ReferencesTextureHandle(7), "TR-15 收割后旧句柄不得再算引用");
+
+        // TR-16 判据按行的**当前内容**：复用行写入新句柄后，旧句柄不再是引用。
+        mtl::MaterialTextureReference reused_refs[2] = { {11u, 0u}, {13u, 0u} };
+        Check(pool.Write(c, reused_refs, 2), "TR-16 复用行整行写入必须成功");
+        Check(pool.ReferencesTextureHandle(11), "TR-16 复用行写入的句柄必须判为引用");
+        Check(pool.ReferencesTextureHandle(13), "TR-16 复用行写入的第二个句柄必须判为引用");
+        Check(!pool.ReferencesTextureHandle(7), "TR-16 被覆盖的旧句柄必须不再判为引用");
+        Check(!pool.ReferencesTextureHandle(9), "TR-16 被覆盖的第二个旧句柄必须不再判为引用");
 
         // TR-8 陈旧分配（旧分配代）一律拒绝
         Check(!pool.NoteRowReferenced(a, 9), "TR-8 陈旧分配记账必须拒绝");
@@ -343,6 +372,59 @@ namespace
                               "bool SSBOBufferRegistry::RetireMaterialTextureConfigurationByEvidence(", "\n}",
                               "!pool || !pool->RetireByEvidence(allocation)"),
               "TR-C7 注册表转发必须保留池不存在时的拒绝语义");
+
+        // ── c24d-material-texture-uses：行可达性作为材质采样的退休证据 ──────────
+        //
+        // 契约要点（也是本步的架构结论）：**不能**用命令单元用途集合表达材质采样。
+        // `ResourceUseSet` 的用途槽是编译期内联数组，硬上限 48
+        //（`kFrameSubmissionMaxRefs`）；一帧真实场景采样的纹理数远超此数，
+        // 逐纹理 `RecordResourceUse` 只会把集合打满、把批次全部判成「登记被拒」。
+        // 因此材质采样的证据来源是**材质纹理行本身**，而不是用途集合。
+
+        AnsiString bindless_h, texmgr_cpp, texasset_cpp;
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/vk/VKBindlessTextureManager.h"), bindless_h)
+                && ReadSource(OS_TEXT("src/SceneGraph/module/TextureManager.cpp"), texmgr_cpp)
+                && ReadSource(OS_TEXT("src/SceneGraph/module/TextureAssetTable.cpp"), texasset_cpp),
+                   "TR-C8 必须能读到绑定式纹理管理器与纹理管理侧源码"))
+            return;
+
+        Check(pool_h.Contains("bool ReferencesTextureHandle(")
+           && SegmentContains(pool_cpp,
+                              "bool MaterialTextureReferencePool::ReferencesTextureHandle(", "\n}",
+                              "row_pool.IsActive(row_index)")
+           && SegmentContains(pool_cpp,
+                              "bool MaterialTextureReferencePool::ReferencesTextureHandle(", "\n}",
+                              "references[i].descriptor_index == tex_handle"),
+              "TR-C9 池必须按「行的当前内容 + Active 行（含延迟回收）」判定引用");
+
+        Check(reg_h.Contains("bool IsTextureHandleReferenced(")
+           && SegmentContains(reg_cpp,
+                              "bool SSBOBufferRegistry::IsTextureHandleReferenced(", "\n}",
+                              "pool->ReferencesTextureHandle(tex_handle)"),
+              "TR-C10 注册表必须遍历全部行池汇合引用结论");
+
+        Check(bindless_h.Contains("uint32_t GetTextureHandle(uint64_t unique_id)")
+           && SegmentContains(texmgr_cpp,
+                              "bool TextureManager::HasLiveMaterialTextureReferences(", "\n}",
+                              "bindless->GetTextureHandle(tex->GetUniqueID())")
+           && SegmentContains(texmgr_cpp,
+                              "bool TextureManager::HasLiveMaterialTextureReferences(", "\n}",
+                              "ssbo->IsTextureHandleReferenced(tex_handle)"),
+              "TR-C11 纹理管理侧必须由本体唯一 id 正向取句柄再问行池");
+
+        Check(SegmentContains(texasset_cpp,
+                              "bool TextureAssetTable::RetireTextureAsset(", "\n}",
+                              "HasLiveMaterialTextureReferences(")
+           && SegmentContains(texasset_cpp,
+                              "bool TextureAssetTable::RetireTextureAsset(", "\n}",
+                              "HasUnprovenUses(handle)"),
+              "TR-C12 退休门必须同时取「用途索引」与「行可达性」两个证据来源");
+
+        // TR-C13 负向：在有「逐次采样都能登记」的证据之前，纹理侧**不得**声明
+        // 用途覆盖完整。声明会把「索引里没有 ⇒ 没被采样」这条不成立的推断写成契约，
+        // 一旦收紧退休门就会在着色器仍在采样时销毁纹理。
+        Check(!texmgr_cpp.Contains("DeclareFullCoverage("),
+              "TR-C13 纹理侧不得在采样用途无法逐次登记时声明覆盖完整");
     }
 }//namespace
 

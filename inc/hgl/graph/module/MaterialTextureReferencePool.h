@@ -154,6 +154,23 @@ public:
         const MaterialTextureConfigurationAllocation &allocation)
         const noexcept;
 
+    /**
+     * 是否还有任何「仍可能被 GPU 按行号读到」的行引用该 bindless 纹理句柄（c24d）。
+     *
+     * 为什么需要它：bindless 材质采样是**着色器按行号间接寻址**，CPU 在录制期
+     * 无法枚举一次 draw 采了哪几张图，因此无法把每次采样登记进命令单元的用途集合
+     * （该集合还有 48 槽的编译期硬上限，真实场景远超此数）。纹理退休侧要的
+     * 「这张图还有没有人用」，在材质采样这条路径上唯一的权威就是**行本身**。
+     *
+     * 判据范围：`Active` 行**全部计入**，包括已进入延迟回收但尚未收割的行 ——
+     * 那些行号仍可能被在飞提交按行号读到，收走纹理就是 UAF。
+     * 行 0（预留零行）不参与：它的 `descriptor_index` 恒为 0，不算任何真实纹理。
+     *
+     * 本查询每次只读一行字节，不做缓存/记账：纹理销毁不是每帧热点，
+     * 「现算」比维护一份会与行内容失同步的反向索引更可靠。
+     */
+    bool ReferencesTextureHandle(uint32_t tex_handle) const noexcept;
+
     uint64_t GetPoolKey() const noexcept { return pool_key; }
     uint64_t GetLayoutHash() const noexcept { return layout_hash; }
     uint32_t GetReferenceCount() const noexcept { return reference_count; }

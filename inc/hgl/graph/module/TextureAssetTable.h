@@ -279,14 +279,21 @@ namespace hgl::graph
 
         // ── C03 用途证据门（c03-texture-evidence-gate）────────────────────
         //
-        // 纹理的**已登记**用途目前只有两类：渲染目标附件（`MakeAttachmentResourceIdentity`）
-        // 与纹理回读来源。采样绑定尚未逐次登记，因此本门只做「有证据就按证据」的
-        // 加强，不做「无证据也拒绝」的收紧：
-        //   · `Pending` / `Unknown` ⇒ 仍有在飞/不可判定的用途，**拒绝**退休；
-        //   · `Complete` / `Empty` / `Unindexed` ⇒ 放行（`Unindexed` 表示该身份没有
-        //     任何已登记的用途，正是采样路径的现状）。
-        // 等采样用途接线完成（`c24-texture`）后才能像 Buffer 一样把 `Unindexed` 收紧，
-        // 否则所有仅被采样的纹理会永久滞留。
+        // 纹理的用途证据有**两个互不替代的来源**，取并集才是完整判据：
+        //
+        //   1. 用途索引（本门的 `HasUnprovenUses`）：渲染目标附件
+        //      （`MakeAttachmentResourceIdentity`）、回读、compute 与文本等自持站点。
+        //      `Pending` / `Unknown` ⇒ 仍有在飞/不可判定用途，**拒绝**退休。
+        //   2. 材质行可达性（`TextureManager::HasLiveMaterialTextureReferences`）：
+        //      bindless 材质采样是着色器按材质纹理行号间接寻址，CPU 在录制期无法枚举
+        //      一次 draw 采了哪几张图 ⇒ **不可能**登记成命令单元用途（`ResourceUseSet`
+        //      的用途槽是编译期内联数组，硬上限 48，真实场景远超此数）。这条路径的
+        //      权威证据只能是行本身：只要还有任何材质纹理引用行指着这张图，收走它就是
+        //      让在飞提交按行号采到已释放的图像。
+        //
+        // 因此 `Complete` / `Empty` / `Unindexed` 一律放行，而材质采样由第 2 来源单独
+        // 挡住。**不要**在有第 2 来源的前提下再去声明「用途覆盖完整」：那会把
+        // 「索引里没有 ⇒ 没被采样」这条不成立的推断写成契约。
         using UseIndexProvider = ResourceUseIndexAccess (*)(void *user);
 
         /// 注入用途索引来源（非拥有）。provider 为空 ⇒ 关闭本门（接线前行为）。
@@ -333,5 +340,8 @@ namespace hgl::graph
         /// C03 用途证据门来源（非拥有；为空 ⇒ 门未接线，保持接线前行为）。
         void             *use_index_user     = nullptr;
         UseIndexProvider  use_index_provider = nullptr;
+
+        /// c24d：材质行可达性挡退休的诊断日志只打一次（退休会被逐帧重试，否则刷屏）。
+        bool row_reference_block_logged_ = false;
     };
 }

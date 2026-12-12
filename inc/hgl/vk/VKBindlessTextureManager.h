@@ -75,8 +75,8 @@ namespace hgl::graph
 
         // 纹理 → tex_handle（1-based）去重映射
         hgl::UnorderedMap<uint64_t, uint32_t> tex_cache_;
-        BindlessSlotAllocator slot_allocator_{kMax};
-        // 句柄归属唯一化（rh5-material-runtime）：重注册顶替旧主人后，旧主人销毁
+
+        BindlessSlotAllocator slot_allocator_{kMax};        // 句柄归属唯一化（rh5-material-runtime）：重注册顶替旧主人后，旧主人销毁
         // 不得再退休这个在飞句柄（防占位纹理销毁引发 ABA 采错图）。
         BindlessHandleOwnership handle_ownership_{kMax};
 
@@ -202,6 +202,23 @@ namespace hgl::graph
          * @return 是否更新成功
          */
         bool UpdateTextureHandle(uint32_t tex_handle, Texture *tex);
+
+        /**
+         * 按纹理本体（`unique_id`）取它**当前占用**的 bindless 句柄（c24d）。
+         *
+         * 材质纹理引用行只保存 bindless 句柄（`descriptor_index`），退休侧要回答
+         * 「这张纹理还有没有被某一行引用」就必须先拿到它的句柄；正向表
+         * `tex_cache_` 正是唯一权威。
+         *
+         * @return 0 = 该纹理没有句柄（未注册），或已被别的纹理顶替（不再是主人）。
+         *         句柄复用（`ReclaimRetiredSlots`）后本表已摘除旧主人，故不会串号。
+         */
+        uint32_t GetTextureHandle(uint64_t unique_id) const
+        {
+            const uint32_t *found = tex_cache_.GetValuePointer(unique_id);
+            return found ? *found : 0u;
+        }
+
         void NotifyTextureDestroyed(uint64_t unique_id);
 
         /**

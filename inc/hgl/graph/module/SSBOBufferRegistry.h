@@ -130,6 +130,17 @@ public:
     }
 
     /**
+     * 是否还有任何地方引用该 bindless 纹理句柄（c24d-material-texture-uses）。
+     *
+     * 唯一来源是**材质纹理引用行**：bindless 材质采样是着色器按行号间接寻址，
+     * 无法在录制期登记成命令单元用途（且用途集合有 48 槽硬上限），因此纹理退休侧
+     * 只能问行本池。逐池转调 `MaterialTextureReferencePool::ReferencesTextureHandle`。
+     *
+     * @param tex_handle bindless 句柄（1-based）；0 ⇒ 恒 false（不是任何本体）。
+     */
+    bool IsTextureHandleReferenced(uint32_t tex_handle) const;
+
+    /**
      * Null 行地址：64B 零填充缓冲（惰性创建），地址行表中
      * "无有效行"条目的安全缺省——任何 BDA 解引用都不会踩非法地址。
      */

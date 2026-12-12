@@ -300,6 +300,26 @@ void SSBOBufferRegistry::CollectRetiredMaterialTextureConfigurations(
     }
 }
 
+bool SSBOBufferRegistry::IsTextureHandleReferenced(
+    const uint32_t tex_handle) const
+{
+    if (tex_handle == 0)
+        return false;
+
+    for (int i = 0;
+         i < material_texture_reference_pools.GetCount();
+         ++i)
+    {
+        MaterialTextureReferencePool *pool =
+            material_texture_reference_pools[i];
+
+        if (pool && pool->ReferencesTextureHandle(tex_handle))
+            return true;
+    }
+
+    return false;
+}
+
 bool SSBOBufferRegistry::Touch(const mtl::SSBOAddress &address)
 {
     const uint64_t key = MakeKey(address);

@@ -230,6 +230,19 @@ public:
     void Release(Texture *);
     void Destory(Texture *tex);
 
+    /**
+     * 该纹理的 bindless 句柄是否仍被**任何材质纹理引用行**引用（c24d）。
+     *
+     * 这是材质采样路径上唯一的退休证据来源，理由见
+     * `MaterialTextureReferencePool::ReferencesTextureHandle`：bindless 材质采样由
+     * 着色器按行号间接寻址，无法在录制期登记成命令单元用途（`ResourceUseSet` 还有
+     * 48 槽编译期硬上限），所以「谁在用这张图」只能去问行本身。
+     *
+     * @return false 也表示「无据可查」（未接上下文 / 无句柄 / 未接 SSBO 注册表）：
+     *         调用方按接线前行为处理，不得据此声称覆盖完整。
+     */
+    bool HasLiveMaterialTextureReferences(const Texture *tex) const;
+
     void Release() override;
 
 public: // Load
