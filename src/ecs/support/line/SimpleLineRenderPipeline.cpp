@@ -91,6 +91,11 @@ namespace hgl::ecs
         va_pos.Bind(nullptr);
         va_color.Bind(nullptr);
         va_transform.Bind(nullptr);
+
+        // 关闭/丢设备路径：旧三元组一律当场释放（调用方已证明静默或设备已丢失）。
+        detail::FlushRetiredLineBuffers(retired_buffers, 0ull, true);
+        retired_buffers.Clear();
+
         SAFE_CLEAR(data_buffer);
         SAFE_CLEAR(draw_range);
         SAFE_CLEAR(geometry);
@@ -100,12 +105,19 @@ namespace hgl::ecs
         backoff.Reset();
     }
 
+    int SimpleLineRenderPipeline::LineBuffer::FlushRetired(const uint64_t proven_completed,
+                                                           const bool proof_all)
+    {
+        return detail::FlushRetiredLineBuffers(retired_buffers, proven_completed, proof_all);
+    }
+
     bool SimpleLineRenderPipeline::LineBuffer::EnsureCapacity(
         uint32_t needed,
         graph::VulkanDevice*     dev,
         graph::BufferManager*    bm,
         uint32_t                 frame_serial,
-        uint32_t                 frame_slot)
+        uint32_t                 frame_slot,
+        uint64_t                 retire_epoch)
     {
         if ((gpu_capacity == 0) != (geometry == nullptr)
          || (geometry && (!data_buffer || !draw_range))
@@ -215,22 +227,32 @@ namespace hgl::ecs
                           color_valid ? 1 : 0,
                           transform_valid ? 1 : 0);
             }
-            else if (geometry
-                  && dev->WaitIdleResult() != VK_SUCCESS
-                  && !dev->IsDeviceLost())
-            {
-                // 设备既没静默、也没丢失 ⇒ 旧缓冲仍可能被 GPU 读取，保留旧资源并退避重试。
-                GLogError("[SimpleLineRenderPipeline] Cannot retire old LineBuffer: device did not become idle");
-            }
             else
             {
                 va_pos = static_cast<graph::TypedArrayView3f &&>(candidate_va_pos);
                 va_color = static_cast<graph::TypedArrayView1u8 &&>(candidate_va_color);
                 va_transform = static_cast<TransformIDAccessor &&>(candidate_va_transform);
 
-                SAFE_CLEAR(data_buffer);
-                SAFE_CLEAR(draw_range);
-                SAFE_CLEAR(geometry);
+                if (geometry || data_buffer || draw_range)
+                {
+                    if (dev->IsDeviceLost())
+                    {
+                        // 设备已丢失 ⇒ GPU 已停止访问内存，旧三元组可直接放手。
+                        SAFE_CLEAR(draw_range);
+                        SAFE_CLEAR(data_buffer);
+                        SAFE_CLEAR(geometry);
+                    }
+                    else
+                    {
+                        // L3-line-watermark：与 `LineRenderPipeline` 同一策略 —— 正常替换
+                        // 走有界退休（共用 `detail::FlushRetiredLineBuffers`）。
+                        retired_buffers.Add({ geometry, data_buffer, draw_range, retire_epoch });
+
+                        geometry    = nullptr;
+                        data_buffer = nullptr;
+                        draw_range  = nullptr;
+                    }
+                }
 
                 candidate.Install(geometry, data_buffer, draw_range);
                 replacement_installed = true;
@@ -477,6 +499,17 @@ namespace hgl::ecs
         current_line_buffer_ = &line_buffers_[slot];
         current_line_buffer_->Reset();
 
+        // L3-line-watermark：本帧先尝试释放已到期的旧三元组。
+        {
+            graph::VulkanDevice *const flush_dev = device_;
+            const bool proof_all = flush_dev
+                && (flush_dev->IsQuiesceProven() || flush_dev->IsDeviceLost());
+            const uint64_t proven = proof_all
+                ? UINT64_MAX
+                : context_->Environment().GetProvenCompletedSerial();
+            current_line_buffer_->FlushRetired(proven, proof_all);
+        }
+
         collected_.Clear();
         stats_ = SimpleLineCollectStats{};
         total_line_count_ = 0;
@@ -640,7 +673,9 @@ namespace hgl::ecs
         graph::BufferManager *const line_bm = line_gc ? line_gc->GetBufferManager() : nullptr;
 
         if (!line_buffer_.EnsureCapacity(expected_total, device_, line_bm, frame_serial,
-                                         context_->Runner().GetFrameIndex()))
+                                         context_->Runner().GetFrameIndex(),
+                                         detail::LineBufferRetireEpoch(
+                                             context_->Environment().GetGraphicsSubmitSerial())))
         {
             SimpleLinePeriodicLog(s_simpleline_log_ticks[10],
                             "[SimpleLineRenderPipeline] EnsureCapacity failed: need=%u cap=%u",

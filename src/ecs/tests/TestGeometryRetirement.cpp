@@ -1969,11 +1969,30 @@ void TestLineDrawUseEvidenceContract()
 
         // 设备丢失时 GPU 已停止访问内存 ⇒ 旧缓冲可安全退休；否则扩容在丢失后
         // 会永久退避，等于整条线消失。
-        Check(SegmentContains(*src,
-                              "else if (geometry",
-                              "SAFE_CLEAR(data_buffer);",
-                              "!dev->IsDeviceLost()"),
-              "L3-2b 只有「未静默且未丢失」才拒绝退休旧缓冲");
+        //
+        // L3-line-watermark：旧的「未静默就拒绝退休」判据已被有界退休取代 ——
+        // 正常替换把旧三元组连同 retire_epoch 挂进 retired_buffers，由每帧的
+        // FlushRetired(已证明完成水位) 放行；设备已丢失则当场放手。这里钉三条：
+        //   ① 有界退休入口必须在（旧三元组连同阈值一起挂表）；
+        //   ② 「设备已丢失 ⇒ 当场放手」分支必须先于有界退休判定；
+        //   ③ 扩容路径**不得**再调用设备级 WaitIdleResult（那正是被替换掉的停顿）。
+        Check(ContainsToken(*src, "retired_buffers.Add({ geometry, data_buffer, draw_range, retire_epoch })"),
+              "L3-line-watermark 旧三元组必须连同退休阈值挂进待退休表");
+
+        Check(OrderedBefore(*src, "if (dev->IsDeviceLost())", "retired_buffers.Add("),
+              "L3-line-watermark 丢设备分支必须早于有界退休判定");
+
+        Check(ContainsToken(*src, "detail::LineBufferRetireEpoch("),
+              "L3-line-watermark 退休阈值必须由提交凭据换算（不得用帧计数）");
+
+        Check(ContainsToken(*src, "FlushRetired(proven, proof_all)"),
+              "L3-line-watermark 每帧必须按已证明完成水位尝试放行");
+
+        Check(!SegmentContains(*src,
+                               "::LineBuffer::EnsureCapacity",
+                               "candidate.Install(geometry, data_buffer, draw_range);",
+                               "WaitIdleResult"),
+              "L3-line-watermark 扩容路径不得再用设备级静默作为退休前提");
 
         // ── L3-2c：关闭失败必须保留 owner 并可重试，析构不得静默丢弃 ──
         Check(ContainsToken(*src, "shutdown_deferred_ = true;"),

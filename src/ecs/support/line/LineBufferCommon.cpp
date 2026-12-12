@@ -12,6 +12,42 @@
 
 namespace hgl::ecs::detail
 {
+    int FlushRetiredLineBuffers(ValueArray<RetiredLineBuffer> &retired,
+                                const uint64_t proven_completed,
+                                const bool proof_all)
+    {
+        if (retired.GetCount() == 0)
+            return 0;
+
+        const uint64_t watermark = proof_all ? UINT64_MAX : proven_completed;
+
+        int destroyed = 0;
+        int kept = 0;
+
+        for (int i = 0; i < retired.GetCount(); ++i)
+        {
+            RetiredLineBuffer entry = retired[i];
+
+            // 顺序不可换：先撤视图/几何，再由几何析构归还 VAB/IBO 的托管份额。
+            // （几何析构不是物理释放 —— 份额归还后仍由 BufferManager 的证据门把关。）
+            if (entry.ready_epoch > watermark)
+            {
+                retired[kept++] = entry;
+                continue;
+            }
+
+            SAFE_CLEAR(entry.draw_range);
+            SAFE_CLEAR(entry.data_buffer);
+            SAFE_CLEAR(entry.geometry);
+            ++destroyed;
+        }
+
+        if (kept != retired.GetCount())
+            retired.Delete(kept, retired.GetCount() - kept);
+
+        return destroyed;
+    }
+
     bool ComputeLineBufferTargetCapacity(uint64_t needed,
                                          uint32_t granule,
                                          uint32_t current_capacity,

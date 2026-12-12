@@ -4519,13 +4519,17 @@ void TestTextSSBOResizeContract()
                         "slot_view.reset();"),
           "L3-4b 只有候选验证通过后才允许动旧视图");
 
-    // ③ 旧 buffer 只在静默证明/丢失后销毁。
-    Check(CountOccurrences(text_src, "retired.Add(slot_buffer);") == 1,
-          "L3-4b 旧 SSBO 必须挂入待销毁表，不得立刻 delete");
+    // ③ 旧 buffer 只在「已证明完成水位越过其阈值」或「静默证明/设备丢失」时销毁。
+    Check(CountOccurrences(text_src, "retired.Add({ slot_buffer, ready_epoch });") == 1,
+          "L3-text-watermark 旧 SSBO 必须连同退休阈值挂入待销毁表，不得立刻 delete");
     Check(SegmentContains(text_src, "void TextRenderPipeline::FlushRetiredSSBOs",
                           "void TextRenderPipeline::Render(",
-                          "!device->IsQuiesceProven() && !device->IsDeviceLost()"),
-          "L3-4b 未静默且未丢失时不得销毁被替换的 SSBO");
+                          "device->IsQuiesceProven() || device->IsDeviceLost()"),
+          "L3-text-watermark 静默/丢设备仍是放行证据之一（关闭期一次性排空）");
+    Check(SegmentContains(text_src, "void TextRenderPipeline::FlushRetiredSSBOs",
+                          "void TextRenderPipeline::Render(",
+                          "entry.ready_epoch <= proven_completed"),
+          "L3-text-watermark 运行期放行必须按「已证明完成」水位判断到期（不得用帧计数）");
     Check(OrderedBefore(text_src, "FlushRetiredSSBOs(device);", "for (auto& pair : inputs)"),
           "L3-4b 每帧开头回收旧 SSBO，避免无限挂起");
     Check(!SegmentContains(text_src, "if (need_rebuild_char_info)",

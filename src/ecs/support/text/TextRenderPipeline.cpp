@@ -165,7 +165,7 @@ namespace hgl::ecs
             // L3-4b：被替换下来的旧 SSBO 在析构阶段一律释放（关闭序列保证设备静默
             // 或已丢失）；先放它们，再放当前在用的三表。
             for (int i = 0; i < res.retired_ssbo.GetCount(); ++i)
-                delete res.retired_ssbo[i];
+                delete res.retired_ssbo[i].buffer;
 
             res.retired_ssbo.Clear();
 
@@ -403,7 +403,8 @@ namespace hgl::ecs
                              const size_t element_count,
                              graph::DeviceBuffer *&slot_buffer,
                              std::unique_ptr<graph::ArrayView<T>> &slot_view,
-                             ValueArray<graph::DeviceBuffer *> &retired)
+                             ValueArray<TextRenderPipeline::RetiredTextSSBO> &retired,
+                             const uint64_t ready_epoch)
         {
             if (!device || element_count == 0)
                 return false;
@@ -432,7 +433,12 @@ namespace hgl::ecs
             slot_view.reset();               // 旧视图先死（Unmap 需要旧 buffer 存活）
 
             if (slot_buffer)
-                retired.Add(slot_buffer);    // 旧 buffer 交给静默证明后的销毁
+            {
+                // L3-text-watermark：旧 buffer 按「成功提交序号 + 余量」排期，销毁由
+                // `FlushRetiredSSBOs` 在已证明完成水位越过阈值后执行。无凭据
+                // （`ready_epoch == UINT64_MAX`）⇒ 永久挂起，与接线前同行为。
+                retired.Add({ slot_buffer, ready_epoch });
+            }
 
             slot_buffer = candidate;
             slot_view   = std::move(candidate_view);
@@ -445,18 +451,41 @@ namespace hgl::ecs
         if (!device)
             return;
 
-        // 只有 GPU 不再访问内存时才允许销毁被替换的 SSBO：静默已证明或设备已丢失。
-        if (!device->IsQuiesceProven() && !device->IsDeviceLost())
-            return;
+        // 两条放行证据，取并集：
+        //   1. 无凭据路径（关闭/丢设备）：静默已证明或设备已丢失 ⇒ 全部放行；
+        //   2. 运行期主路径：条目的 `ready_epoch` 已被**已证明完成**水位线越过。
+        //
+        // 口径（R3-G）：水位来自主图形队列的连续前缀证明，**不是**帧计数，
+        // 也不是「已成功提交」计数本身（后者只用于排期，不用于回收）。
+        const bool proof_all = device->IsQuiesceProven() || device->IsDeviceLost();
+
+        const uint64_t proven_completed = proof_all
+            ? UINT64_MAX
+            : (world ? world->Environment().GetProvenCompletedSerial() : 0ull);
 
         for (auto &pair : resources_by_font)
         {
             auto &res = pair.second;
 
-            for (int i = 0; i < res.retired_ssbo.GetCount(); ++i)
-                delete res.retired_ssbo[i];
+            int kept = 0;
 
-            res.retired_ssbo.Clear();
+            for (int i = 0; i < res.retired_ssbo.GetCount(); ++i)
+            {
+                const RetiredTextSSBO &entry = res.retired_ssbo[i];
+
+                // `proven_completed == 0`（无凭据）时，任何有限阈值都不会被判到期，
+                // 只有 `ready_epoch == UINT64_MAX` 的条目会一直挂到静默/丢设备。
+                if (entry.buffer && entry.ready_epoch <= proven_completed)
+                {
+                    delete entry.buffer;
+                    continue;
+                }
+
+                res.retired_ssbo[kept++] = entry;
+            }
+
+            if (kept != res.retired_ssbo.GetCount())
+                res.retired_ssbo.Delete(kept, res.retired_ssbo.GetCount() - kept);
         }
     }
 
@@ -956,9 +985,14 @@ namespace hgl::ecs
                                            graph::RenderPass* render_pass,
                                            graph::VulkanDevice* device)
     {
-        // L3-4b：每帧开头尝试回收「上一轮替换下来的旧 SSBO」——只有静默已证明或
-        // 设备已丢失时才真正销毁，否则保持挂起（宁可留着，也不释放仍被读取的内存）。
+        // L3-4b / L3-text-watermark：每帧开头尝试回收「上一轮替换下来的旧 SSBO」。
+        // 已证明完成水位越过的条目当场销毁；无凭据/未越过的保持挂起（宁可留着，
+        // 也不释放仍被读取的内存）。
         FlushRetiredSSBOs(device);
+
+        // 本帧排期用的凭据（成功提交序号，R3-G 口径；0 = 无凭据 ⇒ 排期退化为永久挂起）。
+        const uint64_t graphics_submit_serial =
+            world ? world->Environment().GetGraphicsSubmitSerial() : 0ull;
 
         for (auto& pair : inputs)
         {
@@ -1116,11 +1150,17 @@ namespace hgl::ecs
                             const bool need_rebuild_style     = !resources->char_style_view || resources->char_style_view->GetCount() < upload_styles.size();
                             const bool need_rebuild_instance  = !resources->char_instance_view || resources->char_instance_view->GetCount() < gpu_instances.size();
 
+                            // L3-text-watermark：旧 SSBO 的退休阈值按「成功提交序号 + 余量」排期。
+                            // 与材质纹理配置行同口径：0（无凭据）⇒ UINT64_MAX ⇒ 永久挂起，fail-closed。
+                            const uint64_t ssbo_retire_epoch =
+                                graph::MaterialTextureConfigurationRetireEpoch(graphics_submit_serial);
+
                             if (need_rebuild_char_info)
                             {
                                 if (RebuildTextSSBO(device, "ECS:Text:CharInfo",
                                                     unique_chars.size(), resources->char_info_buffer,
-                                                    resources->char_info_view, resources->retired_ssbo)
+                                                    resources->char_info_view, resources->retired_ssbo,
+                                                    ssbo_retire_epoch)
                                  && resources->char_info_view && resources->char_info_view->IsValid())
                                     memset(resources->char_info_view->GetData(), 0,
                                            unique_chars.size() * sizeof(graph::layout::TextCharInfo));
@@ -1129,7 +1169,8 @@ namespace hgl::ecs
                             {
                                 if (RebuildTextSSBO(device, "ECS:Text:CharStyle",
                                                     upload_styles.size(), resources->char_style_buffer,
-                                                    resources->char_style_view, resources->retired_ssbo)
+                                                    resources->char_style_view, resources->retired_ssbo,
+                                                    ssbo_retire_epoch)
                                  && resources->char_style_view && resources->char_style_view->IsValid())
                                     memset(resources->char_style_view->GetData(), 0,
                                            upload_styles.size() * sizeof(graph::layout::CharStyle));
@@ -1138,7 +1179,8 @@ namespace hgl::ecs
                             {
                                 if (RebuildTextSSBO(device, "ECS:Text:CharInstance",
                                                     gpu_instances.size(), resources->char_instance_buffer,
-                                                    resources->char_instance_view, resources->retired_ssbo)
+                                                    resources->char_instance_view, resources->retired_ssbo,
+                                                    ssbo_retire_epoch)
                                  && resources->char_instance_view && resources->char_instance_view->IsValid())
                                     memset(resources->char_instance_view->GetData(), 0,
                                            gpu_instances.size() * sizeof(graph::layout::CharInstance));

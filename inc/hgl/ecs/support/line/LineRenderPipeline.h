@@ -108,13 +108,22 @@ namespace hgl::ecs
             TransformIDAccessor      va_transform; ///< per-vertex TransformID stream
             SizeAccessor             va_width;     ///< per-vertex width stream（Size 语义 R32_FLOAT）
 
+            /// L3-line-watermark：扩容替换下来的旧三元组，按「已证明完成」水位线释放。
+            /// 此前替换要先 `WaitIdleResult()` 成功（设备级停顿），现在只排期。
+            ValueArray<detail::RetiredLineBuffer> retired_buffers;
+
             void Reset();
             void Clear();
+
+            /// 尝试释放已到期的旧三元组。`proof_all` = 设备已静默或已丢失。
+            int FlushRetired(uint64_t proven_completed, bool proof_all);
+
             bool EnsureCapacity(uint32_t needed,
                                 graph::VulkanDevice*     dev,
                                 graph::BufferManager*    bm,
                                 uint32_t                 frame_serial,
-                                uint32_t                 frame_slot);
+                                uint32_t                 frame_slot,
+                                uint64_t                 retire_epoch);
             bool AddSegment(const hgl::math::Vector3f& from,
                             const hgl::math::Vector3f& to,
                             uint8_t                     color_index,

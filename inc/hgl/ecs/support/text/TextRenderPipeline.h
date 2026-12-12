@@ -65,9 +65,32 @@ namespace hgl
 
         class TextRenderPipeline : public RenderPipelineBase
         {
+        public:
+            /**
+             * L3-text-watermark：被替换下来的 Text SSBO + 它的有界退休阈值。
+             *
+             * 为什么需要 `ready_epoch`：`FlushRetiredSSBOs` 原先只在「设备静默已证明
+             * 或设备已丢失」时销毁。连续渲染循环里静默态几乎等不到 ⇒ 每次高频扩容
+             * （字符数/样式数/实例数增长都会重建 SSBO）都把旧 buffer 挂成永久残留，
+             * 只有关闭期才真正释放。改为按**已成功提交序号 + 余量**排期，回收只看
+             * 「已证明完成」水位线，与 `MaterialTextureConfigurationRetireEpoch` 同口径。
+             *
+             * 公开只是为了同文件的扩容辅助模板（`RebuildTextSSBO`）能命名它；
+             * 它不是对外契约，外部不要据此推断任何生命周期承诺。
+             */
+            struct RetiredTextSSBO
+            {
+                graph::DeviceBuffer *buffer = nullptr;
+
+                /// 最早可销毁的「已成功提交」计数（R3-G 口径）。
+                /// `UINT64_MAX` = 无凭据 ⇒ 永久挂起，只在静默已证明/设备丢失时释放。
+                uint64_t ready_epoch = UINT64_MAX;
+            };
+
         private:
             // W7 统一：类静态成员 kName（Line/Text/Primitive 三管线同模式）
             static const AnsiString kName;
+
             struct RenderResources
             {
                 graph::TileFont* tile_font = nullptr;
@@ -108,9 +131,13 @@ namespace hgl
                 uint32_t last_draw_char_count = 0;
                 uint32_t last_string_count = 0;
 
-                /// L3-4b：被替换下来的旧 SSBO。仍可能被在飞命令读取，只有设备静默
-                /// 已证明或已丢失时才真正销毁（见 `FlushRetiredSSBOs`）。
-                ValueArray<graph::DeviceBuffer *> retired_ssbo;
+                /// L3-4b / L3-text-watermark：被替换下来的旧 SSBO。
+                ///
+                /// 仍可能被在飞命令读取，因此销毁有**两条放行证据**（取并集）：
+                ///   · 已证明完成水位越过该条目自己的 `ready_epoch`（运行期主路径）；
+                ///   · 设备静默已证明或设备已丢失（关闭期/丢设备时的一次性排空）。
+                /// 见 `FlushRetiredSSBOs`。
+                ValueArray<RetiredTextSSBO> retired_ssbo;
             };
 
             struct BatchInput
@@ -192,7 +219,11 @@ namespace hgl
 
             void ClearChanges(const ValueArray<TextComponent *> &texts);
 
-            /// L3-4b：销毁所有已确认安全的被替换 SSBO（设备静默已证明或已丢失）。
+            /// L3-4b / L3-text-watermark：销毁所有已确认安全的被替换 SSBO。
+            ///
+            /// 两条放行证据取并集：条目自己的 `ready_epoch` 已被**已证明完成**水位线
+            /// 越过（运行期主路径），或设备静默已证明/已丢失（关闭期一次性排空）。
+            /// 无凭据时一条都不放行（fail-closed：宁可留着，也不释放仍被读取的内存）。
             void FlushRetiredSSBOs(graph::VulkanDevice* device);
         };
     }

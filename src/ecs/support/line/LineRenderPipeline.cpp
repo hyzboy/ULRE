@@ -99,6 +99,11 @@ namespace hgl::ecs
         va_color.Bind(nullptr);
         va_transform.Bind(nullptr);
         va_width.Bind(nullptr);
+
+        // 关闭/丢设备路径：旧三元组一律当场释放（调用方已证明静默或设备已丢失）。
+        detail::FlushRetiredLineBuffers(retired_buffers, 0ull, true);
+        retired_buffers.Clear();
+
         SAFE_CLEAR(data_buffer);
         SAFE_CLEAR(draw_range);
         SAFE_CLEAR(geometry);
@@ -108,12 +113,19 @@ namespace hgl::ecs
         backoff.Reset();
     }
 
+    int LineRenderPipeline::LineBuffer::FlushRetired(const uint64_t proven_completed,
+                                                     const bool proof_all)
+    {
+        return detail::FlushRetiredLineBuffers(retired_buffers, proven_completed, proof_all);
+    }
+
     bool LineRenderPipeline::LineBuffer::EnsureCapacity(
         uint32_t needed,
         graph::VulkanDevice*     dev,
         graph::BufferManager*    bm,
         uint32_t                 frame_serial,
-        uint32_t                 frame_slot)
+        uint32_t                 frame_slot,
+        uint64_t                 retire_epoch)
     {
         if ((gpu_capacity == 0) != (geometry == nullptr)
          || (geometry && (!data_buffer || !draw_range))
@@ -226,13 +238,6 @@ namespace hgl::ecs
                           transform_valid ? 1 : 0,
                           width_valid ? 1 : 0);
             }
-            else if (geometry
-                  && dev->WaitIdleResult() != VK_SUCCESS
-                  && !dev->IsDeviceLost())
-            {
-                // 设备既没静默、也没丢失 ⇒ 旧缓冲仍可能被 GPU 读取，保留旧资源并退避重试。
-                GLogError("[LineRenderPipeline] Cannot retire old LineBuffer: device did not become idle");
-            }
             else
             {
                 va_pos = static_cast<graph::TypedArrayView3f &&>(candidate_va_pos);
@@ -240,9 +245,33 @@ namespace hgl::ecs
                 va_transform = static_cast<TransformIDAccessor &&>(candidate_va_transform);
                 va_width = static_cast<SizeAccessor &&>(candidate_va_width);
 
-                SAFE_CLEAR(data_buffer);
-                SAFE_CLEAR(draw_range);
-                SAFE_CLEAR(geometry);
+                if (geometry || data_buffer || draw_range)
+                {
+                    if (dev->IsDeviceLost())
+                    {
+                        // 设备已丢失 ⇒ GPU 已停止访问内存，旧三元组可直接放手。
+                        // 保留这一步是为了让「丢失后扩容」仍然成功：走有界退休会让
+                        // 旧条目永久挂在表里，但扩容本身不受影响；这里选择直接释放
+                        // 是因为证据已经成立，没必要再排期。
+                        SAFE_CLEAR(draw_range);
+                        SAFE_CLEAR(data_buffer);
+                        SAFE_CLEAR(geometry);
+                    }
+                    else
+                    {
+                        // L3-line-watermark：正常替换走**有界退休** —— 旧三元组保持存活，
+                        // 等「已证明完成」水位越过 retire_epoch 后再由 FlushRetired 释放。
+                        //
+                        // 依据：旧 VAB 的读用途已由 `RecordGeometryReadUses` 登记进绘制
+                        // 它的命令单元，退休侧不会在命令仍可能读取时物理回收；而这里连
+                        // CPU 侧对象都先留着，等于不假设那道门一定已接线。
+                        retired_buffers.Add({ geometry, data_buffer, draw_range, retire_epoch });
+
+                        geometry    = nullptr;
+                        data_buffer = nullptr;
+                        draw_range  = nullptr;
+                    }
+                }
 
                 candidate.Install(geometry, data_buffer, draw_range);
                 replacement_installed = true;
@@ -515,6 +544,18 @@ namespace hgl::ecs
         current_line_buffer_ = &line_buffers_[slot];
         current_line_buffer_->Reset();
 
+        // L3-line-watermark：本帧先尝试释放已到期的旧三元组（保序，只放行水位线已越过
+        // 的条目）。无凭据（未知水位线）时一条都不放，与接线前同行为。
+        {
+            graph::VulkanDevice *const flush_dev = device_;
+            const bool proof_all = flush_dev
+                && (flush_dev->IsQuiesceProven() || flush_dev->IsDeviceLost());
+            const uint64_t proven = proof_all
+                ? UINT64_MAX
+                : context_->Environment().GetProvenCompletedSerial();
+            current_line_buffer_->FlushRetired(proven, proof_all);
+        }
+
         collected_.Clear();
         stats_ = LineCollectStats{};
         total_line_count_ = 0;
@@ -692,7 +733,9 @@ namespace hgl::ecs
         graph::BufferManager *const line_bm = line_gc ? line_gc->GetBufferManager() : nullptr;
 
         if (!line_buffer_.EnsureCapacity(expected_total, device_, line_bm, frame_serial,
-                                         context_->Runner().GetFrameIndex()))
+                                         context_->Runner().GetFrameIndex(),
+                                         detail::LineBufferRetireEpoch(
+                                             context_->Environment().GetGraphicsSubmitSerial())))
         {
             LinePeriodicLog(s_line_log_ticks[10],
                             "[LineRenderPipeline] EnsureCapacity failed: need=%u cap=%u",

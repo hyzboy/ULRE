@@ -34,6 +34,7 @@
  * 拿它当 needle 会随编码环境漂移。
  */
 
+#include <hgl/ecs/support/line/LineBufferCommon.h>
 #include <hgl/graph/core/CredentialRetireBook.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
@@ -438,6 +439,75 @@ namespace
     }
 
     /**
+     * PW-8（L3-line-watermark）：线段缓冲替换的**有界退休**行为。
+     *
+     * 这是本批次唯一能脱离图形设备直接验证的部分：`FlushRetiredLineBuffers` 是纯
+     * 阈值 + 原地压缩逻辑，条目载荷可以是 nullptr（本测试只用它验证判据与保序），
+     * 因此「水位未到不放行 / 到了就放行 / 无凭据一条都不放 / 关闭期全放」都能在这里
+     * 钉死，而不必依赖真机。
+     *
+     * 为什么必须钉 fail-closed：旧的实现要求 `WaitIdleResult()` 成功才允许销毁，
+     * 换成阈值排期后，一旦阈值口径被写成「帧计数」或「当前提交序号」，就会在 GPU
+     * 仍按 BDA 读取旧 VAB 时回收内存。
+     */
+    void TestLineRetireWatermarkBehavior()
+    {
+        using hgl::ecs::detail::FlushRetiredLineBuffers;
+        using hgl::ecs::detail::LineBufferRetireEpoch;
+        using hgl::ecs::detail::RetiredLineBuffer;
+        using hgl::ecs::detail::kLineBufferRetireEpochDelay;
+
+        // PW-8a 阈值换算：无凭据 ⇒ 永久挂起；有凭据 ⇒ 提交序号 + 余量。
+        Check(LineBufferRetireEpoch(0ull) == UINT64_MAX,
+              "PW-8a 无凭据（序号 0）必须换算成 UINT64_MAX ⇒ 永久挂起");
+        Check(LineBufferRetireEpoch(7ull) == 7ull + kLineBufferRetireEpochDelay,
+              "PW-8a 有凭据必须换算成「提交序号 + 余量」");
+        Check(kLineBufferRetireEpochDelay > 0ull,
+              "PW-8a 余量必须为正（给「提交后隔帧才被引用」留保险）");
+
+        // PW-8b 空表：无事可做。
+        {
+            ValueArray<RetiredLineBuffer> retired;
+            Check(FlushRetiredLineBuffers(retired, UINT64_MAX, false) == 0,
+                  "PW-8b 空表必须返回 0");
+        }
+
+        // PW-8c 未到水位不放行；到了的放行；保序保留未到期的。
+        {
+            ValueArray<RetiredLineBuffer> retired;
+            retired.Add({ nullptr, nullptr, nullptr, 10ull });
+            retired.Add({ nullptr, nullptr, nullptr, 20ull });
+            retired.Add({ nullptr, nullptr, nullptr, UINT64_MAX });
+
+            Check(FlushRetiredLineBuffers(retired, 15ull, false) == 1,
+                  "PW-8c 只放行水位线已越过的条目");
+            Check(retired.GetCount() == 2,
+                  "PW-8c 未到期的条目必须留在表里");
+            Check(retired[0].ready_epoch == 20ull && retired[1].ready_epoch == UINT64_MAX,
+                  "PW-8c 压缩后必须保序");
+
+            Check(FlushRetiredLineBuffers(retired, 20ull, false) == 1,
+                  "PW-8c 水位线追平后必须放行该条目");
+            Check(retired.GetCount() == 1 && retired[0].ready_epoch == UINT64_MAX,
+                  "PW-8c 永久挂起条目不得被有限水位线放行");
+
+            Check(FlushRetiredLineBuffers(retired, 0ull, false) == 0,
+                  "PW-8c 无凭据水位线（0）不得放行任何条目");
+        }
+
+        // PW-8d 关闭/丢设备路径：全部放行。
+        {
+            ValueArray<RetiredLineBuffer> retired;
+            retired.Add({ nullptr, nullptr, nullptr, UINT64_MAX });
+            retired.Add({ nullptr, nullptr, nullptr, 4096ull });
+
+            Check(FlushRetiredLineBuffers(retired, 0ull, true) == 2,
+                  "PW-8d 静默已证明/设备已丢失时必须一次排空");
+            Check(retired.GetCount() == 0, "PW-8d 排空后表必须为空");
+        }
+    }
+
+    /**
      * PW-7：线条几何必须走托管创建，且发绘制前登记 VAB 用途。
      *
      * 这两条是源码契约（线条管线需要真实设备与 ECS 上下文，`src/ecs/tests` 下没有）。
@@ -488,6 +558,7 @@ int main(int, char **)
     hgl::logger::InitLogger(OS_TEXT("TestProductionRetireWiring"));
 
     TestBookBehavior();
+    TestLineRetireWatermarkBehavior();
 
     AnsiString buffer_src, program_src, texture_src, table_hdr, book_hdr;
     AnsiString ctx_src, ctx_hdr, runner_src, material_src, row_table_hdr;

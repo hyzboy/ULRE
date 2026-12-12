@@ -84,14 +84,16 @@ namespace hgl::ecs::detail
      * @brief 扩容候补资源：先全部建好再一次性替换。
      * 任一环节失败时整体丢弃，绝不触碰在用缓冲。
      *
-     * 替换语义（L3-2b）：
-     *   · 旧缓冲的退休以**设备级静默**为前提：调用方在 `Install` 之前必须确认旧
-     *     geometry 的 VAB 已不被 GPU 读取（`VulkanDevice::WaitIdleResult()` 成功，
-     *     或设备已丢失——丢失后 GPU 停止访问内存，退休安全）。
-     *   · 未静默且未丢失 ⇒ 丢弃候选、保留旧缓冲、按 `LineBufferBackoff` 退避，
-     *     下一帧可重试；不得静默放行，也不得半换。
-     *   · 该静默点是**设备级**而非 slot 级：槽位复用仍依赖渲染目标自身的等待，
-     *     不能用这里的 wait 当作槽位已完成证明。
+     * 替换语义（L3-2b → L3-line-watermark）：
+     *   · 旧三元组的退休**不再要求设备级静默**：扩容路径已强制要求 `BufferManager`
+     *     （见 `EnsureCapacity` 的拒绝分支），因此有资格做有界退休 —— 调用方把旧
+     *     `Geometry/DataBuffer/DrawRange` 连同 `ready_epoch` 挂进
+     *     `detail::RetiredLineBuffer` 表，由 `FlushRetiredLineBuffers` 在
+     *     「已证明完成」水位越过阈值后释放（`LineBufferRetireEpoch` 换算）。
+     *   · 关闭/丢设备时 `proof_all = true` 一次性排空（那次排空的依据就是静默已证明
+     *     或设备已丢失，与接线前同一证据）。
+     *   · 该判据只回答「GPU 是否已不再读这段内存」，**不**承担槽位复用证明 ——
+     *     槽位复用仍依赖渲染目标自身的等待。
      */
     struct LineBufferCandidate
     {
@@ -130,6 +132,62 @@ namespace hgl::ecs::detail
      *         「查不到身份」不等于「不需要用途证据」，静默跳过会让该流在退休侧不可见
      *         （L3-2a）。
      */
+    /**
+     * @brief 线段缓冲替换退休阈值（L3-line-watermark）：成功提交序号 + 余量。
+     *
+     * 口径与 `MaterialDataRowRetireEpoch` / `MaterialTextureConfigurationRetireEpoch`
+     * 逐字相同：`submit_serial == 0`（无凭据）⇒ `UINT64_MAX`（永久挂起，fail-closed）；
+     * 否则 `submit_serial + 3`。回收只由「已证明完成」水位线放行，绝不用帧计数。
+     *
+     * 余量 > 0 是给「提交后隔帧才被引用」的窗口留保险，不是靠帧数猜静默。
+     */
+    inline constexpr uint64_t kLineBufferRetireEpochDelay = 3ull;
+
+    inline uint64_t LineBufferRetireEpoch(const uint64_t submit_serial)
+    {
+        return (submit_serial > 0ull)
+            ? (submit_serial + kLineBufferRetireEpochDelay)
+            : UINT64_MAX;
+    }
+
+    /**
+     * @brief 被替换下来的旧线段缓冲三元组 + 它的有界退休阈值。
+     *
+     * 为什么需要它（L3-line-watermark）：扩容替换旧缓冲原本要求
+     * `VulkanDevice::WaitIdleResult()` 成功才允许销毁 —— 那是**设备级**停顿，
+     * 每涨一次容量就卡一次全设备。但扩容路径已经强制要求 `BufferManager`
+     * （device 直连几何在 `EnsureCapacity` 里被拒绝），因此有资格做**有界退休**：
+     * 旧三元组保持存活，等「已证明完成」水位越过阈值再释放。
+     *
+     * 判据只回答「GPU 是否已不再读这段内存」，不承担槽位复用证明
+     * （见 `LineBufferCandidate` 的说明）。
+     */
+    struct RetiredLineBuffer
+    {
+        graph::Geometry           *geometry    = nullptr;
+        graph::GeometryDataBuffer *data_buffer = nullptr;
+        graph::GeometryDrawRange  *draw_range  = nullptr;
+
+        /// 最早可销毁的「已成功提交」计数（R3-G 口径）。
+        /// `UINT64_MAX` = 无凭据 ⇒ 永久挂起，只在静默已证明/设备丢失时释放。
+        uint64_t ready_epoch = UINT64_MAX;
+    };
+
+    /**
+     * @brief 按「已证明完成」水位线放行被替换下来的旧线段缓冲。
+     *
+     * @param retired          待退休表（就地压缩，保序）
+     * @param proven_completed 已证明完成水位线（`GetProvenCompletedSerial`）；0 = 无凭据
+     * @param proof_all        device 已静默或已丢失 ⇒ 全部放行（关闭期/丢设备路径）
+     * @return 本次真正销毁的条数
+     *
+     * `proven_completed == 0` 且 `proof_all == false` 时一条都不放行（fail-closed：
+     * 宁可留着，也不释放仍可能被读取的内存）。
+     */
+    int FlushRetiredLineBuffers(ValueArray<RetiredLineBuffer> &retired,
+                                uint64_t proven_completed,
+                                bool proof_all);
+
     bool RecordGeometryReadUses(graph::RenderCmdBuffer *cmd, const graph::Geometry *geometry);
 
     /**

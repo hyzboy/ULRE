@@ -121,17 +121,20 @@ namespace
               "T3 推迟标志必须在「未证明且未能拆除」之后设置");
 
         Check(ContainsInOrder(src, "void TextRenderPipeline::FlushRetiredSSBOs",
-                              "!device->IsQuiesceProven() && !device->IsDeviceLost()"),
+                              "device->IsQuiesceProven() || device->IsDeviceLost()"),
               "T4 FlushRetiredSSBOs 必须受完成证明门控（不得就地删除被替换 SSBO）");
+        Check(ContainsInOrder(src, "void TextRenderPipeline::FlushRetiredSSBOs",
+                              "entry.ready_epoch <= proven_completed"),
+              "T4/L3-text-watermark 运行期放行只认已证明完成水位线，不认帧计数");
         Check(ContainsInOrder(src, "bool RebuildTextSSBO",
                               "graph::DeviceBuffer *candidate = device->CreateSSBO(name, bytes);"),
               "T5 扩容必须先创建候选 SSBO");
         Check(ContainsInOrder(src, "bool RebuildTextSSBO",
                               "slot_view.reset();"),
               "T5 旧视图必须在候选校验通过之后才释放（Unmap 需要旧 buffer 存活）");
-        Check(ContainsInOrder(src, "retired.Add(slot_buffer);",
+        Check(ContainsInOrder(src, "retired.Add({ slot_buffer, ready_epoch });",
                               "slot_buffer = candidate;"),
-              "T5 旧 buffer 必须先挂入 retired 再替换 slot（否则替换后无人负责释放）");
+              "T5/L3-text-watermark 旧 buffer 必须连同退休阈值先挂入 retired 再替换 slot");
     }
 } // namespace
 
