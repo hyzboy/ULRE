@@ -484,6 +484,12 @@ namespace
         const char *collect_at = strstr(pass_cpp.c_str(), "ValueArray<PipelineHandle> use_handles;");
         Check(collect_at != nullptr && close_at != nullptr && collect_at < close_at,
               "RP-9 身份收集必须排在槽表关闭之前（关闭后 FindHandle 返回无效句柄）");
+
+        // GPU 在飞退役（`RetirePipeline`）同样让身份失效：不在这里遗忘，退役环上的
+        // 载荷会永远占着索引键（析构路径也收集不到它，因为句柄已经无效）。
+        Check(SegmentContains(pass_cpp, "bool RenderPass::RetirePipeline", "int RenderPass::PumpPipelineRetirement",
+                              "ForgetPipelineUses(handle);"),
+              "RP-9 GPU 在飞退役必须同步遗忘该身份");
     }
 
     // ── RP-9 目标身份与借用契约（rh4-target-owner） ─────────────────────

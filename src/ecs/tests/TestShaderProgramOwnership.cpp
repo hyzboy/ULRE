@@ -556,6 +556,12 @@ namespace
               "SP-9 关闭时必须如实报出仍未证实的 compute 管线条数");
         Check(CountOccurrences(cpp, "HasUnprovenComputePipelineUses(handle)") == 2,
               "SP-9 整体关闭判据必须复用逐管线证据门（单条释放 + 整体关闭各一处）");
+
+        // GPU 在飞退役同样让身份失效：不遗忘则退役环上的载荷永久占着索引键。
+        Check(SegmentContains(cpp, "bool ShaderProgramManager::RetireComputePipeline",
+                              "int ShaderProgramManager::PumpComputePipelineRetirement",
+                              "ForgetComputePipelineUses(handle);"),
+              "SP-9 compute 在飞退役必须同步遗忘该身份");
     }
 }//namespace
 

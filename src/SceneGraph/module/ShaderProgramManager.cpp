@@ -917,6 +917,11 @@ bool ShaderProgramManager::RetireComputePipeline(const ComputePipelineHandle han
 
     // 身份已失效。compute 管线无独立 list/memo（身份与载荷全归槽表），环退休即完成
     // 移交；物理销毁由退役队列在凭据证明完成后执行，这里绝不 delete。
+    //
+    // 身份已死 ⇒ 同步摘除用途登记：载荷虽仍由退役环保活，但已无人能解析该身份，
+    // 留着登记只会永久占用索引容量并污染关闭报告。
+    ForgetComputePipelineUses(handle);
+
     return true;
 }
 

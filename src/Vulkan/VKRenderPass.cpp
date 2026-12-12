@@ -635,6 +635,11 @@ bool RenderPass::RetirePipeline(const PipelineHandle handle, const GpuSubmission
     }
 
     GetResourceTelemetryLedger().Publish(this, pipeline_slots, sizeof(Pipeline));
+
+    // 身份已失效 ⇒ 摘除用途登记。载荷仍由退役环保活到凭据证明完成，但身份不会再被
+    // 任何调用方解析，留着登记只会永久占用索引容量、并在关闭报告里留下不可归因的键。
+    ForgetPipelineUses(handle);
+
     return true;
 }
 
