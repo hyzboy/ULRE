@@ -1,4 +1,4 @@
-﻿set(VK_INCLUDE_PATH     ${ROOT_INCLUDE_PATH}/hgl/vk)
+set(VK_INCLUDE_PATH     ${ROOT_INCLUDE_PATH}/hgl/vk)
 set(COMMON_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/common)
 # ============================================================================
 # Vulkan Backend - 纯 Vulkan API 层实现
@@ -225,6 +225,7 @@ SOURCE_GROUP("CommandBuffer" FILES ${VK_COMMAND_BUFFER_FILES})
 
 # --- 12. Synchronization ---
 SET(VK_SYNC_FILES               ${VK_INCLUDE_PATH}/VKSemaphore.h
+                                ${VK_INCLUDE_PATH}/SyncObjectLedger.h
                                 ${VK_INCLUDE_PATH}/VKFence.h
                                 ${VK_INCLUDE_PATH}/VKQueue.h
                                 ${VK_INCLUDE_PATH}/VKSubmissionToken.h
@@ -235,6 +236,7 @@ SET(VK_SYNC_FILES               ${VK_INCLUDE_PATH}/VKSemaphore.h
                                 ${VK_INCLUDE_PATH}/VKSubmissionFaults.h
                                 ${VK_INCLUDE_PATH}/VKDeviceClose.h
                                 VKSemaphore.cpp
+                                SyncObjectLedger.cpp
                                 VKFence.cpp
                                 VKQueue.cpp
                                 VKSubmissionTracker.cpp

@@ -58,6 +58,24 @@ public:
 
     /// 仅在 queue submit **成功后**落地本次信号值（本类唯一的 value mutator）。
     void          CommitSignalValue(const uint64_t v){value=v;}
+
+    /**
+     * 读取 timeline 信号量的当前值（交给驱动判定，不用本对象缓存的值）。
+     *
+     * 为什么不能只读 `GetValue()`：那是「本进程最近一次**提交成功**时记下的值」，
+     * 回答「我发出了什么」，不回答「GPU 已经到哪」。退休前置必须问后者。
+     *
+     * 二进制信号量没有可查询的计数（Vulkan 不提供），返回 `VK_ERROR_FEATURE_NOT_PRESENT`，
+     * 调用方据此必须要求**外部完成证明**，不得当成「已收敛」。
+     */
+    VkResult GetCounterValue(uint64_t &out) const
+    {
+        out = 0;
+        if(type!=SemaphoreType::Timeline)
+            return VK_ERROR_FEATURE_NOT_PRESENT;
+
+        return vkGetSemaphoreCounterValue(device,sem,&out);
+    }
 };//class Semaphore
 }//namespace hgl::graph
 #endif//HGL_GRAPH_VULKAN_SEMAPHORE_INCLUDE

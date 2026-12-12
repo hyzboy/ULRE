@@ -8,6 +8,7 @@
 #include <hgl/log/Log.h>
 #include <hgl/graph/module/GpuUploadTask.h>
 #include <hgl/graph/module/UploadTaskScheduler.h>
+#include <hgl/vk/SyncObjectLedger.h>
 
 namespace hgl::graph
 {
@@ -54,6 +55,17 @@ namespace hgl::graph
         // ② 收集数量可超主帧 waits[MAX_WAITS]，溢出丢弃 = 无等待裸用刚拷贝的纹理。
         Semaphore * upload_lane_       = nullptr;
         uint64_t    upload_lane_value_ = 0;      ///< 已提交的最新信号值（0 = 从未派发）
+
+        /**
+         * upload lane 的原生同步身份与退役准入（c17-native-sync-objects）。
+         *
+         * 析构处原本靠一句注释（「`device_->WaitIdle()` 已执行 ⇒ 无任何批次还引用它」）
+         * 就 `SAFE_CLEAR(upload_lane_)`。注释不是判据：`Quiesce()` 可能因设备丢失或
+         * 等待失败而没有真正静默，那时删掉仍在被 DMA 引用的 timeline 信号量就是 UAF。
+         * 现在把这句话变成可执行的检查 —— 只有证明「已无批次引用」才删，否则保留并如实上报。
+         */
+        graph::SyncObjectLedger sync_ledger_;
+        SyncSemaphoreHandle     upload_lane_handle_;
 
         Mutex         mutex_;
         bool          test_device_idle_  = false;

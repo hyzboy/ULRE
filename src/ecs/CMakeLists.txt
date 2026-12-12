@@ -911,7 +911,9 @@ add_ecs_test(TestVDMPoolLifecycleGPU tests/TestVDMPoolLifecycleGPU.cpp)
 add_ecs_test(TestGeometryPoolCloseGPU tests/TestGeometryPoolCloseGPU.cpp)
 # rh11-line-usegate：线条绘制用途闸门的真机行为验收
 # （L1 空命令单元 / L2 身份不可用 / L3 Read 登记 / L4 幂等 / L5 收口后拒绝）。
-add_ecs_test(TestLineUseGateGPU tests/TestLineUseGateGPU.cpp)
+add_ecs_test(TestLineUseGateGPU tests/TestLineUseGateGPU.cpp)# c17-native-sync-objects：Fence/Semaphore 身份与退役前置的真机验收
+# （未 signal 拒绝且零状态变化、指针复用旧身份不复活、二进制须外部担保、timeline 按计数）。
+add_ecs_test(TestNativeSyncObjectRetireGPU tests/TestNativeSyncObjectRetireGPU.cpp)
 # l3-line-growth-gpu：线条缓冲在飞扩容、容量不回退、在飞关闭收敛的真机验收。
 add_ecs_test(TestLineGrowthGPU tests/TestLineGrowthGPU.cpp)
 # rh11-text-teardown：文本拆除闸门（空资源表行为 + 完成证明门控契约）。
@@ -1687,6 +1689,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestLineUseGateGPU
         PROPERTIES LABELS "ecs;render;gpu;line;uses" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    # c17-native-sync-objects：原生同步对象身份/退役前置（同样串行）
+    add_test(
+        NAME TestNativeSyncObjectRetireGPU
+        COMMAND TestNativeSyncObjectRetireGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestNativeSyncObjectRetireGPU
+        PROPERTIES LABELS "ecs;gpu;sync;lifecycle" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # l3-line-growth-gpu：线条扩容与在飞关闭（同样串行）
     add_test(

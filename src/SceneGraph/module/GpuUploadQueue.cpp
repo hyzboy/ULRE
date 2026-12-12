@@ -328,7 +328,7 @@ namespace hgl::graph
         task_scheduler.BeginShutdown();
 
         // 在飞任务的终态统一由 Quiesce 在 WaitIdle 之后给出（恰好一次）。
-        Quiesce();
+        const QuiesceOutcome quiesce_outcome = Quiesce();
 
         // ① 先上报取消。析构路径原本直接 delete 任务而不走完成分支 ⇒ 上层的在途作业
         //    （几何 staging 缓冲、handler 引用、流送计数）永远收不到终态：既泄漏又让
@@ -363,7 +363,36 @@ namespace hgl::graph
         SAFE_CLEAR(graphics_cmd_buf_);
         SAFE_CLEAR(transfer_queue_);
         SAFE_CLEAR(graphics_queue_);
-        SAFE_CLEAR(upload_lane_);   // device_->WaitIdle() 已执行 ⇒ 无任何批次还引用它
+
+        // upload lane 不能无条件 `SAFE_CLEAR`：Quiesce 可能没真正静默（设备丢失 / 等待失败），
+        // 那时它仍被 DMA 引用。只有证明「已无批次引用」才删，否则保留并如实上报
+        // —— fail-closed 的泄漏远好过一个静默的 UAF。
+        if (upload_lane_)
+        {
+            const bool completion_proven =
+                (quiesce_outcome == QuiesceOutcome::Quiesced)
+                || (quiesce_outcome == QuiesceOutcome::DeviceLostFinalized);
+
+            Semaphore *retired = nullptr;
+
+            if (sync_ledger_.RetireSemaphore(upload_lane_handle_, retired,
+                                             upload_lane_value_, completion_proven)
+                && retired == upload_lane_)
+            {
+                delete retired;
+            }
+            else
+            {
+                GLogError(u8"[GpuUploadQueue] upload lane 退役被拒（quiesce=%d，已提交信号值=%llu）："
+                          u8"保留对象不删，交由设备销毁时归因",
+                          static_cast<int>(quiesce_outcome),
+                          (unsigned long long)upload_lane_value_);
+            }
+
+            // 无论删没删都断开本队列的引用：载荷要么已销毁，要么责任已移交（保留泄漏可见）。
+            upload_lane_        = nullptr;
+            upload_lane_handle_ = SyncSemaphoreHandle();
+        }
 
         // ③ 释放在册任务（环形 staging 已随手销毁，任务只持有自己的缓冲）
         for (int p = 0; p < static_cast<int>(UploadPriority::Count); ++p)
@@ -425,6 +454,10 @@ namespace hgl::graph
         if (!upload_lane_)
         {
             upload_lane_ = device_->CreateTimelineSemaphore("GpuUploadLane");
+
+            // 登记身份：析构处据此判断「现在能不能删」，而不是相信一句注释。
+            if (upload_lane_)
+                upload_lane_handle_ = sync_ledger_.AcquireSemaphore(upload_lane_);
         }
     }
 

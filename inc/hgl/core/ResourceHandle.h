@@ -191,6 +191,20 @@ namespace hgl
     struct LevelTag {};
     struct EnvironmentTag {};
     struct SyncResourceTag {};
+    /**
+     * Vulkan **原生同步对象**的身份标签（`Fence` / `Semaphore`）。
+     *
+     * 与 `SyncResourceTag` 的差别（不得混用）：
+     *   · `SyncResourceTag` 是 **CPU 规划表**（`SyncResourceRegistry`）的身份，回答
+     *     「这是哪一次同步登记」，用于 barrier/trace 关联，**不进 GPU 对象体系**；
+     *   · `FenceTag`/`SemaphoreTag` 是**真实 GPU 对象**的身份，回答「这个 fence/semaphore
+     *     是谁」，用于退休前置判定（在飞引用未证明前不得销毁）。
+     *
+     * 两者都映射到 `ResourceKind::SyncResource`，但域不同 —— 与
+     * `TextureAssetTag`/`TextureObjectTag` 同一手法：同类不同域，互不冒充。
+     */
+    struct FenceTag {};
+    struct SemaphoreTag {};
 
     template<> struct ResourceKindOf<GeometryAssetTag>   { static constexpr ResourceKind value = ResourceKind::Geometry; };
     template<> struct ResourceKindOf<TextureAssetTag>    { static constexpr ResourceKind value = ResourceKind::Texture; };
@@ -211,6 +225,8 @@ namespace hgl
     template<> struct ResourceKindOf<LevelTag>           { static constexpr ResourceKind value = ResourceKind::Level; };
     template<> struct ResourceKindOf<EnvironmentTag>     { static constexpr ResourceKind value = ResourceKind::Environment; };
     template<> struct ResourceKindOf<SyncResourceTag>    { static constexpr ResourceKind value = ResourceKind::SyncResource; };
+    template<> struct ResourceKindOf<FenceTag>           { static constexpr ResourceKind value = ResourceKind::SyncResource; };
+    template<> struct ResourceKindOf<SemaphoreTag>       { static constexpr ResourceKind value = ResourceKind::SyncResource; };
 
     /**
      * 强类型代际句柄。`Tag` 只用于编译期类型区分，运行期唯一载荷是两个字。
