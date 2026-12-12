@@ -6,6 +6,8 @@
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDependencyGraph.h>
+#include <hgl/core/ResourceHolderRights.h>
+#include <hgl/core/ResourceRetireBook.h>
 #include <hgl/core/ResourceUnloadAdmission.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/type/ManagedArray.h>
@@ -81,9 +83,51 @@ namespace hgl::graph
         /// 代际句柄槽表（P2-2）：跨帧引用图元资产必须持句柄，不得持裸指针。
         GenerationalSlotMap<PrimitiveAssetTag, PrimitiveAsset> slot_map;
 
+        /// 消费者份额（c43b，非拥有）。为空 ⇒ 份额机制未接线，行为与接入前一致。
+        ResourceHolderRegistry<PrimitiveAssetTag> *holders_ = nullptr;
+
+        /// 已受理、尚未执行完的单条退休请求（小表：只在显式淘汰/关闭时使用）。
+        ValueArray<PrimitiveHandle> retire_requests_;
+
+        /// 借用扣留的条目（c43b）。
+        ///
+        /// **为什么必须单独记**：槽表扣留的是 `&entry->asset`（`Entry` 的内嵌成员），
+        /// 它只保证成员地址不被复用，**不保活 `Entry` 本身**。若此时 `delete entry`，
+        /// 借用归还后的消费方（以及槽表的推迟表）就还拿着一个已释放地址。
+        /// 因此身份失效但借用未归的条目必须连同其 `primitive.geometry` 出边一起保活，
+        /// 直到最后一次借用归还，才摘边并销毁。
+        struct DeferredEntry
+        {
+            Entry *         entry  = nullptr;
+            PrimitiveHandle handle;
+        };
+
+        ValueArray<DeferredEntry> deferred_entries_;
+
     private:
 
         Entry *FindEntry(const U8String &resource_id)const;
+
+        /// 身份 → 条目（退休路径用；O(n)，只在显式淘汰时调用）。
+        Entry *FindEntryByHandle(const PrimitiveHandle handle)const;
+
+        /// 摘掉条目在依赖图上的全部出边（幂等）。
+        void DetachEdge(Entry *entry);
+
+        /// 摘边 + 从拥有型表摘除 + 恰好销毁一次。
+        void DestroyEntry(Entry *entry);
+
+        /// 结算借用已归还的推迟条目（先摘边、再销毁）。
+        void ReapDeferredEntries();
+
+        /**
+         * 按槽表三态结算一条条目。
+         *
+         * @param closing_all true = 整表关闭（随后会 `InvalidateAll()`，因此 `Failed`
+         *        且无借用时也可销毁）；false = 单条退休（`Failed` 必须保留责任重试）。
+         * @return true = 已结清（已销毁或已转入推迟表）；false = 必须保留并重试。
+         */
+        bool SettleEntry(Entry *entry, bool closing_all);
 
         /// 统一入表点：维护 `entries` 与句柄槽表的一致性（禁止两处各加一次）
         ///
@@ -221,6 +265,102 @@ namespace hgl::graph
         {
             return slot_map.GetStats();
         }
+
+    public:     // 份额与单条退休（c43b）
+
+        /// 注入份额注册表（非拥有）。重复调用幂等；为空 ⇒ 份额机制未接线。
+        void SetHolders(ResourceHolderRegistry<PrimitiveAssetTag> *holders) noexcept
+        {
+            holders_ = holders;
+        }
+
+        /// 该身份是否仍有在世份额（未注入注册表 ⇒ false，不声称有证据）。
+        bool HasShares(const PrimitiveHandle handle) const noexcept
+        {
+            return holders_ && handle.IsValid() && holders_->HasAny(handle);
+        }
+
+        /// 该身份当前的在世份额数（未注入 / 无效 ⇒ 0）。
+        uint32 ShareCount(const PrimitiveHandle handle) const noexcept
+        {
+            return (holders_ && handle.IsValid()) ? holders_->Count(handle) : 0u;
+        }
+
+        /// 该身份是否已受理退休（准入已关闭、等待执行）。
+        bool IsClosing(const PrimitiveHandle handle) const noexcept
+        {
+            if (!handle.IsValid())
+                return false;
+
+            for (int i = 0; i < retire_requests_.GetCount(); ++i)
+                if (retire_requests_[i] == handle)
+                    return true;
+
+            return false;
+        }
+
+        /**
+         * 发行一份份额；未注入注册表 / 身份不可解析 / 已受理退休 ⇒ 失败（fail-closed）。
+         *
+         * 无退休意图的最后归还只留下 `pending_return` 占位（本表**不装**最后归还
+         * 钩子：归零不代表管理侧决定销毁），因此发行前必须先撤销该占位，否则
+         * 解绑后重新持有同一图元会永久失败。
+         */
+        bool AcquireShare(const PrimitiveHandle handle,
+                          ResourceHolderShare<PrimitiveAssetTag> &out_share)
+        {
+            if (!holders_ || !handle.IsValid() || IsClosing(handle))
+                return false;
+
+            if (!slot_map.IsAlive(handle))
+                return false;
+
+            if (holders_->HasPendingReturn(handle))
+            {
+                if (IsClosing(handle))
+                    return false;
+
+                holders_->WithdrawPendingReturn(handle);
+            }
+
+            return holders_->Acquire(handle, out_share) == HolderAcquireStatus::Ok;
+        }
+
+        /**
+         * 受理一次单条退休请求（只关准入，不同步销毁）。
+         *
+         * 执行由 `PumpRetirement()` 推进：仍有份额 ⇒ 等待；仍有借用 ⇒ 条目转入
+         * 推迟表（连同依赖边保活）；两者都没有才摘边销毁。这样调用方可以在
+         * 任意上下文（含份额归还栈）安全地发起请求，不会重入销毁。
+         */
+        RetireAcceptStatus RequestRelease(const PrimitiveHandle handle)
+        {
+            if (!handle.IsValid() || !slot_map.IsAlive(handle))
+                return RetireAcceptStatus::RejectedInvalid;
+
+            if (IsClosing(handle))
+                return RetireAcceptStatus::AlreadyPending;
+
+            if (retire_requests_.Add(handle) < 0)
+                return RetireAcceptStatus::RejectedCapacity;
+
+            return RetireAcceptStatus::Accepted;
+        }
+
+        /// 待执行退休请求数（诊断/关闭报告用）。
+        uint32 PendingRetirementCount() const noexcept
+        {
+            return static_cast<uint32>(retire_requests_.GetCount());
+        }
+
+        /// 租借中但已推迟销毁的条目数（诊断用）。
+        uint32 DeferredEntryCount() const noexcept
+        {
+            return static_cast<uint32>(deferred_entries_.GetCount());
+        }
+
+        /// 推进单条退休；返回本次真正销毁的条目数。
+        uint32 PumpRetirement();
 
     public:     // 清域（R3-E）
 

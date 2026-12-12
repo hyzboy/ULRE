@@ -1613,9 +1613,11 @@ namespace
         Check(OrderedBefore(geo_reg_src,"if(!RetireAllowed(\"GeometryAssetRegistry::Clear\"))",
                             "for(GeometryAsset *asset:assets)"),
               "几何注册表：闸门检查必须先于任何 delete");
+        // c43b：Clear 改为三态结算（借用中的条目必须连同依赖边保活），
+        // 因此判据从「循环体里直接 delete」改为「闸门检查先于结算动作」。
         Check(OrderedBefore(prim_src,"if(!RetireAllowed(\"PrimitiveAssetRegistry::Clear\"))",
-                            "for(Entry *entry:entries)"),
-              "Primitive 注册表：闸门检查必须先于任何 delete");
+                            "SettleEntry(entry, true)"),
+              "Primitive 注册表：闸门检查必须先于任何结算/销毁动作");
 
         // ── 源码侧：Primitive 注册表的 Clear 不得反向驱动几何注册表（不得代为退休） ──
         const char *kPrimClear = "void PrimitiveAssetRegistry::Clear()";

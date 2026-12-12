@@ -554,6 +554,8 @@ namespace hgl::graph
         // 图元资产绑定表：几何来自上面的句柄表，配方来自本上下文的配方注册器。
         primitive_asset_registry_.SetSources(&geometry_asset_registry_,
                                              &material_recipe_registry_);
+        // c43b：图元消费者份额。注册表是值成员，这里只交非拥有指针。
+        primitive_asset_registry_.SetHolders(&primitive_holders_);
         primitive_asset_registry_ready_ = true;
 
         // 异步场景句柄表：绑定设备与几何管理器，并登记为进程内默认表，

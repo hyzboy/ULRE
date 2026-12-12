@@ -155,6 +155,15 @@ namespace hgl::graph
         GeometryAssetRegistry geometry_asset_registry_;
         bool geometry_asset_registry_ready_ = false;
 
+        /**
+         * 图元资产消费者份额（c43b-primitive-lifecycle）。
+         *
+         * 与其余 `*_holders_` 同一职责：只回答「谁还在用这个图元」，不拥有载荷、
+         * 不销毁、不是完成证据。**必须声明在 `primitive_asset_registry_` 之前**：
+         * 表只持非拥有指针，而份额归还可能晚于表清理，注册表必须先于份额亡。
+         */
+        ResourceHolderRegistry<PrimitiveAssetTag> primitive_holders_;
+
         /// 图元资产绑定表（几何 + 配方）。持有的是两个注册器的裸观察指针，
         /// 因此必须在它们清空之前先清空。
         PrimitiveAssetRegistry primitive_asset_registry_;

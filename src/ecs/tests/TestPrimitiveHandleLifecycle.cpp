@@ -1272,6 +1272,91 @@ namespace
               "PC4 解绑后不得仍要求准入证明");
     }
 
+    // ── c43b：单条退休与消费者份额（无设备可验证的部分）────────────────────
+    void TestRetirementQueueBasics()
+    {
+        hgl::graph::PrimitiveAssetRegistry registry;
+
+        // 未注入份额注册表 ⇒ 发行一律 fail-closed（不声称有证据）。
+        ResourceHolderShare<PrimitiveAssetTag> share;
+        Check(!registry.AcquireShare(PrimitiveHandle::Make(0x7FFFFFFF, PrimitiveHandle::SlotRef{1, 1}), share),
+              "C43B 未接线份额时发行必须 fail-closed");
+        Check(!share.IsValid(), "C43B 被拒的发行不得交付有效份额");
+        Check(!registry.HasShares(PrimitiveHandle()), "C43B 无效身份不得报有份额");
+        Check(0u == registry.ShareCount(PrimitiveHandle()), "C43B 无效身份计数必须为 0");
+
+        // 无效身份一律拒绝受理；空簿泵动不得做任何事。
+        Check(RetireAcceptStatus::RejectedInvalid == registry.RequestRelease(PrimitiveHandle()),
+              "C43B 无效身份必须拒绝受理退休");
+        Check(RetireAcceptStatus::RejectedInvalid ==
+                  registry.RequestRelease(PrimitiveHandle::Make(0x7FFFFFFF, PrimitiveHandle::SlotRef{2, 3})),
+              "C43B 不可解析身份必须拒绝受理退休（不得留下永远无法执行的记录）");
+        Check(0u == registry.PumpRetirement(), "C43B 空簿泵动必须无事发生");
+        Check(0u == registry.PendingRetirementCount(), "C43B 空簿不得残留待退休记录");
+        Check(0u == registry.DeferredEntryCount(), "C43B 空簿不得残留推迟条目");
+        Check(!registry.IsClosing(PrimitiveHandle()), "C43B 无效身份不得报 closing");
+    }
+
+    // ── c43b：结构契约（借用扣留的条目必须连同依赖边保活）──────────────────
+    void TestRetirementSourceContract()
+    {
+        AnsiString hdr, cpp, ctx_hdr, ctx_cpp;
+
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/graph/asset/PrimitiveAssetRegistry.h"), hdr)
+                && ReadSource(OS_TEXT("src/SceneGraph/asset/PrimitiveAssetRegistry.cpp"), cpp)
+                && ReadSource(OS_TEXT("inc/hgl/graph/core/GraphicsContext.h"), ctx_hdr)
+                && ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx_cpp),
+                   "C43B-C0 必须能读到图元注册表与上下文源码（cwd = 仓库根）"))
+            return;
+
+        // ① 份额注册表必须由上下文持有，并声明在资产表之前（逆序析构更晚）。
+        Check(ctx_hdr.Contains("ResourceHolderRegistry<PrimitiveAssetTag> primitive_holders_;")
+           && OrderedBefore(ctx_hdr,
+                            "ResourceHolderRegistry<PrimitiveAssetTag> primitive_holders_;",
+                            "PrimitiveAssetRegistry primitive_asset_registry_;"),
+              "C43B-C1 上下文必须先声明图元份额注册表，再声明图元资产表");
+        Check(ctx_cpp.Contains("primitive_asset_registry_.SetHolders(&primitive_holders_);"),
+              "C43B-C2 上下文必须把份额注册表接进图元资产表");
+
+        // ② 不得装最后归还钩子（归零不代表退休；退休由 RequestRelease 发起）。
+        Check(!SegmentContains(hdr, "void SetHolders(", "bool HasShares(",
+                              "SetLastReturnHook("),
+              "C43B-C3 图元份额不得安装「归零即退休」的最后归还钩子");
+        Check(SegmentContains(hdr, "bool AcquireShare(", "RetireAcceptStatus RequestRelease(",
+                              "WithdrawPendingReturn(handle)"),
+              "C43B-C4 发行必须先撤销无退休意图的待交接占位");
+
+        // ③ 借用扣留的条目必须单独保活：槽表扣的是成员地址，不保活 Entry。
+        Check(hdr.Contains("struct DeferredEntry")
+           && hdr.Contains("ValueArray<DeferredEntry> deferred_entries_"),
+              "C43B-C5 必须有推迟条目表（槽表不保活 Entry 本体）");
+
+        // ④ 销毁顺序：先摘边、再销毁；推迟条目只有借用归零后才销毁。
+        Check(SegmentContains(cpp, "void PrimitiveAssetRegistry::DestroyEntry(",
+                              "void PrimitiveAssetRegistry::ReapDeferredEntries(",
+                              "DetachEdge(entry);")
+           && SegmentContains(cpp, "void PrimitiveAssetRegistry::DestroyEntry(",
+                              "void PrimitiveAssetRegistry::ReapDeferredEntries(",
+                              "delete entry;"),
+              "C43B-C6 销毁入口必须先摘 primitive.geometry 出边、再销毁条目");
+        Check(SegmentContains(cpp, "void PrimitiveAssetRegistry::ReapDeferredEntries(",
+                              "bool PrimitiveAssetRegistry::SettleEntry(",
+                              "BorrowCountOf(deferred.handle) != 0")
+           && SegmentContains(cpp, "void PrimitiveAssetRegistry::ReapDeferredEntries(",
+                              "bool PrimitiveAssetRegistry::SettleEntry(",
+                              "DestroyEntry(deferred.entry);"),
+              "C43B-C7 推迟条目必须在借用归零后才摘边销毁");
+
+        // ⑤ Clear 必须与单条退休同一口径（不得直接 delete 借用中的条目）。
+        Check(SegmentContains(cpp, "void PrimitiveAssetRegistry::Clear()",
+                              "}//namespace hgl::graph",
+                              "SettleEntry(entry, true)")
+           && !SegmentContains(cpp, "void PrimitiveAssetRegistry::Clear()",
+                               "}//namespace hgl::graph",
+                               "delete entry;"),
+              "C43B-C8 Clear 必须走三态结算，不得直接 delete 条目");
+    }
+
 }//namespace
 
 int main()
@@ -1298,6 +1383,8 @@ int main()
     TestVariantOwnershipSourceContract();
     TestInlineCallerBindingContract();
     TestDependencyBindFailureIsReported();
+    TestRetirementQueueBasics();
+    TestRetirementSourceContract();
 
     if (g_failed != 0)
     {
