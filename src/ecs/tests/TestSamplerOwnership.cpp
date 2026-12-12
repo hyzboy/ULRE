@@ -13,22 +13,25 @@
 //     泄漏一个 `VkSampler`（且设备侧 `TrackObject` 已登记名字）。
 //
 // 本测试钉住的语义（无需 GPU / Vulkan 设备）：
-//   SM-1 归还即注销：Release 走「按键查找 → zero_clear=true」，引用计数归零时销毁并摘除
-//   SM-2 保留计数语义：Release 不绕过引用计数（在飞持有者持有时不提前销毁）
+//   SM-1 归还即注销：Release 走槽表三态释放，无借用时身份失效与载荷销毁同时成立
+//   SM-2 借用语义：借用期内不物理销毁，推迟到最后一个归还者（取代旧的隐式引用计数）
 //   SM-3 失败不入表：创建失败直接返回 nullptr，不登记空条目
-//   SM-4 登记回滚：Add 失败时释放已创建的采样器
+//   SM-4 登记回滚：Acquire 失败时释放已创建的采样器；追踪下沉到设备侧单点
 //   SM-5 预设行为不变：sci 原样透传给设备，本层不注入默认值
-//   SM-6 模块释放：Release() 全量 Clear，单点销毁
+//   SM-6 模块释放：准入关闭 + 载荷移交是一次原子操作，三种结论下都要处置载荷
 //   SM-7 生产路径：预设采样器经 SamplerManager 创建、bindless 只登记非拥有句柄；
 //        且这段注册必须晚于 `module_manager->SetGraphicsContext(this)` —— 
 //        SamplerManager 是 GraphModule，取设备的唯一路径是上下文，绑定前建采样器
 //        必然失败并让整个 `Initialize()` 返回 false（rh-p1c-device-evidence 修掉的次序）。
+//   SM-8 关闭顺序：先摘描述符引用，再销毁采样器
+//   SM-9 身份契约：代际化槽表 + 独立资源域 + 显式借用/诊断入口（c22-sampler）
 //
 // 运行：`TestSamplerOwnership`，退出码 0 = 全部通过；非零 = 失败阶段号。
 
 #include <hgl/type/String.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
 
 namespace
 {
@@ -103,39 +106,41 @@ namespace
         return n;
     }
 
-    // ── SM-1 归还即注销 ──────────────────────────────────────────────────
-    void TestReleaseDeregisters(const AnsiString &hdr)
+    // ── SM-1 归还即注销（c22-sampler：槽表身份取代整数 id） ──────────────
+    void TestReleaseDeregisters(const AnsiString &cpp)
     {
-        const bool body_has_key_lookup = SegmentContains(
-            hdr, "void Release(Sampler *s)", "}", "GetKeyByValue(s, &id, nullptr, false)");
-        Check(body_has_key_lookup, "SM-1 归还时按键定位（不遍历指针走已废弃重载）");
+        Check(CountOccurrences(cpp, "sampler_slots.ReleaseSlot(handle, payload)") == 1,
+              "SM-1 归还走槽表三态释放（单点）");
 
-        const bool body_has_zero_clear = SegmentContains(
-            hdr, "void Release(Sampler *s)", "}", "rm_samplers.Release(id, true)");
-        Check(body_has_zero_clear, "SM-1 归还是 zero_clear=true（计数归零即销毁并摘除）");
+        Check(SegmentContains(cpp, "bool SamplerManager::Release(Sampler *s)", "\n}",
+                              "if (!handle.IsValid())"),
+              "SM-1 未登记/已交还的指针直接返回（不越权销毁他人）");
 
-        Check(!SegmentContains(hdr, "void Release(Sampler *s)", "}",
-                               "rm_samplers.Release(s)"),
-              "SM-1 归还不走只减计数的旧路径");
+        Check(SegmentContains(cpp, "bool SamplerManager::Release(Sampler *s)", "\n}",
+                              "delete payload;"),
+              "SM-1 无借用时归还即销毁（身份失效与载荷回收同时成立）");
 
-        Check(CountOccurrences(hdr, "rm_samplers.Release(") == 1,
-              "SM-1 唯一归还点");
+        Check(!SegmentContains(cpp, "bool SamplerManager::Release(Sampler *s)", "\n}",
+                               "AutoIdObjectManager"),
+              "SM-1 归还不走无代际的旧注册表");
     }
 
-    // ── SM-2 保留计数语义 ────────────────────────────────────────────────
-    void TestKeepsRefCountSemantics(const AnsiString &hdr)
+    // ── SM-2 借用语义（取代旧的隐式引用计数） ────────────────────────────
+    void TestKeepsBorrowSemantics(const AnsiString &hdr, const AnsiString &cpp)
     {
-        Check(SegmentContains(hdr, "void Release(Sampler *s)", "}",
-                              "if (!s)"),
-              "SM-2 空指针守卫");
+        Check(strstr(hdr.c_str(), "using SamplerBorrow = ResourceBorrow<SamplerTag,Sampler>;") != nullptr,
+              "SM-2 借用由 ResourceBorrow 表达（不再是自制引用计数）");
+        Check(SegmentContains(hdr, "SamplerBorrow BorrowSampler(", "}",
+                              "SamplerBorrow::Borrow(sampler_slots, handle)"),
+              "SM-2 生产解析入口返回带租约借用");
 
-        Check(SegmentContains(hdr, "void Release(Sampler *s)", "}",
-                              "if (!rm_samplers.GetKeyByValue"),
-              "SM-2 未登记的指针直接返回（不会误删他人）");
-
-        Check(SegmentContains(hdr, "void Release(Sampler *s)", "}",
-                              "SamplerID id = -1;"),
-              "SM-2 显式按键归还，计数语义由注册表维护");
+        Check(SegmentContains(cpp, "bool SamplerManager::Release(Sampler *s)", "\n}",
+                              "ReleaseResult::DeferredUses"),
+              "SM-2 借用中释放必须推迟到归还");
+        Check(!SegmentContains(cpp, "case SamplerSlotMap::ReleaseResult::DeferredUses",
+                               "\n        default:",
+                               "delete payload;"),
+              "SM-2 推迟分支不得销毁仍被借用的载荷");
     }
 
     // ── SM-3/SM-4 创建失败与登记回滚 ─────────────────────────────────────
@@ -150,14 +155,19 @@ namespace
               "SM-3 创建失败直接返回（不入表，可重试）");
 
         const char *create_at = strstr(cpp.c_str(), "dev->CreateSampler(sci)");
-        const char *add_at    = strstr(cpp.c_str(), "Add(sampler)");
-        Check(create_at && add_at && create_at < add_at,
+        const char *acquire_at = strstr(cpp.c_str(), "sampler_slots.Acquire(sampler)");
+        Check(create_at && acquire_at && create_at < acquire_at,
               "SM-3 只在创建成功后才会登记");
 
-        Check(SegmentContains(cpp, "if (Add(sampler) < 0)", "\n    }", "delete sampler;"),
+        Check(SegmentContains(cpp, "if (!handle.IsValid())", "\n    }", "delete sampler;"),
               "SM-4 登记失败释放已创建的采样器");
-        Check(SegmentContains(cpp, "if (Add(sampler) < 0)", "\n    }", "return nullptr;"),
+        Check(SegmentContains(cpp, "if (!handle.IsValid())", "\n    }", "return nullptr;"),
               "SM-4 登记失败返回空（不返回未持有实例）");
+
+        // 泄漏台账单点：追踪必须在设备侧创建点完成，而不是管理器事后补登。
+        Check(!SegmentContains(cpp, "Sampler *SamplerManager::CreateSampler", "\n}",
+                               "TrackObject("),
+              "SM-4 管理器不得再补登追踪（已下沉到设备侧单点）");
     }
 
     // ── SM-5 预设行为不变 ────────────────────────────────────────────────
@@ -228,16 +238,22 @@ namespace
               "SM-7 销毁时只清理自有句柄（非拥有登记不越权）");
     }
 
-    // ── SM-6 模块释放 ────────────────────────────────────────────────────
-    void TestModuleRelease(const AnsiString &hdr)
+    // ── SM-6 模块释放（准入关闭 + 载荷移交） ─────────────────────────────
+    void TestModuleRelease(const AnsiString &hdr, const AnsiString &cpp)
     {
-        Check(SegmentContains(hdr, "void Release() override", "}", "rm_samplers.Clear();"),
-              "SM-6 模块释放清空注册表（逐条销毁）");
-        Check(SegmentContains(hdr, "void Release() override", "}",
-                              "if (rm_samplers.GetCount() > 0)"),
-              "SM-6 空表不重复清理");
-        Check(CountOccurrences(hdr, "rm_samplers.Clear()") == 1,
-              "SM-6 单点全量清理");
+        Check(strstr(hdr.c_str(), "SamplerSlotMap::CloseResult CloseAll(") != nullptr,
+              "SM-6 暴露准入关闭入口");
+        Check(SegmentContains(cpp, "void SamplerManager::Release()", "\n}",
+                              "CloseAll(&blockers)"),
+              "SM-6 模块释放走准入关闭（不是逐条 delete）");
+        Check(SegmentContains(cpp, "SamplerSlotMap::CloseResult SamplerManager::CloseAll", "\n}",
+                              "delete alive[i];"),
+              "SM-6 移交载荷逐条销毁（三种结论下都要处置）");
+        Check(SegmentContains(cpp, "void SamplerManager::Release()", "}//namespace hgl::graph",
+                              "DrainDeferredDestroy();"),
+              "SM-6 释放尾段收割已归还的推迟载荷");
+        Check(CountOccurrences(cpp, "sampler_slots.TryCloseAndTakeAlive(") == 1,
+              "SM-6 关闭与载荷移交必须是一次原子操作（单点）");
     }
     // ── SM-8 关闭顺序：先摘描述符引用，再销毁采样器（rh7-sampler-retire） ──
     // 缺口：Close() 先 SAFE_CLEAR(module_manager)（⇒ SamplerManager 销毁 VkSampler），
@@ -263,10 +279,48 @@ namespace
                               "ClearSamplerHandles();"),
               "SM-8 摘引用发生在模块销毁与 bindless 销毁之间");
     }
+    // ── SM-9 采样器身份契约（c22-sampler）────────────────────────────────
+    // 旧实现是无代际的整数 id：交还后 `Get(id)` 仍能解析出同一个「已交还」实例，
+    // 重建后又可能在新表里复用旧 id。现在要求：代际化句柄 + 独立域 + 借用入口。
+    void TestSamplerIdentityContract(const AnsiString &hdr, const AnsiString &cpp,
+                                     const AnsiString &dev_sampler)
+    {
+        Check(strstr(hdr.c_str(), "using SamplerSlotMap = GenerationalSlotMap<SamplerTag,Sampler>;") != nullptr,
+              "SM-9 采样器必须用代际化槽表承载身份");
+        Check(!SegmentContains(hdr, "GRAPH_MODULE_CLASS(SamplerManager)", "CreateSampler",
+                               "AutoIdObjectManager"),
+              "SM-9 不得再用无代际的整数 id 注册表");
+
+        Check(SegmentContains(cpp, "GRAPH_MODULE_CONSTRUCT(SamplerManager)", "\n}",
+                              "sampler_slots.BindDomain("),
+              "SM-9 必须为采样器分配独立资源域（跨代不静默命中）");
+        Check(SegmentContains(cpp, "GRAPH_MODULE_CONSTRUCT(SamplerManager)", "\n}",
+                              "ResourceKind::Sampler"),
+              "SM-9 域必须声明为采样器类别（跨类别不串号）");
+
+        Check(SegmentContains(hdr, "SamplerHandle HandleOf(", "}",
+                              "sampler_slots.FindHandle(s)"),
+              "SM-9 必须能按载荷取身份");
+        Check(SegmentContains(hdr, "bool IsHandleAlive(", "}",
+                              "sampler_slots.IsAlive(handle)"),
+              "SM-9 必须能判定身份存活（旧 id 无法回答这一点）");
+        Check(SegmentContains(hdr, "Sampler *PeekForDiagnostics(", "}",
+                              "sampler_slots.PeekForDiagnostics(handle)"),
+              "SM-9 诊断解析必须走显式的无租约入口");
+
+        // 追踪单点：创建与登记必须在同一处，否则绕过管理器的采样器对台账不可见。
+        Check(SegmentContains(dev_sampler, "Sampler *VulkanDevice::CreateSampler", "\n}",
+                              "TrackObject(VK_OBJECT_TYPE_SAMPLER"),
+              "SM-9 泄漏追踪必须与 vkCreateSampler 同处（唯一登记点）");
+        Check(CountOccurrences(dev_sampler, "vkCreateSampler(") == 1,
+              "SM-9 设备侧唯一创建点");
+    }
 }//namespace
 
 int main(int, char **)
 {
+    hgl::logger::InitLogger(OS_TEXT("TestSamplerOwnership"));
+
     AnsiString hdr;
     AnsiString cpp;
 
@@ -277,11 +331,11 @@ int main(int, char **)
         return 9;
     }
 
-    g_phase = 1; TestReleaseDeregisters(hdr);
-    g_phase = 2; TestKeepsRefCountSemantics(hdr);
+    g_phase = 1; TestReleaseDeregisters(cpp);
+    g_phase = 2; TestKeepsBorrowSemantics(hdr, cpp);
     g_phase = 3; TestCreateFailureAndRollback(cpp);
     g_phase = 4; TestPresetPassthrough(cpp);
-    g_phase = 5; TestModuleRelease(hdr);
+    g_phase = 5; TestModuleRelease(hdr, cpp);
 
     AnsiString ctx;
     AnsiString bindless_hdr;
@@ -296,6 +350,12 @@ int main(int, char **)
 
     g_phase = 6; TestProductionOwnershipPath(ctx, bindless_hdr, bindless_cpp);
     g_phase = 7; TestCloseOrderClearsSamplerRefsFirst(ctx, bindless_hdr, bindless_cpp);
+
+    AnsiString dev_sampler;
+    if (!ReadSource(OS_TEXT("src/Vulkan/VKDeviceSampler.cpp"), dev_sampler))
+        GLogError(u8"TestSamplerOwnership: 读取 VKDeviceSampler.cpp 失败");
+
+    g_phase = 8; TestSamplerIdentityContract(hdr, cpp, dev_sampler);
 
     if (g_failed == 0)
     {

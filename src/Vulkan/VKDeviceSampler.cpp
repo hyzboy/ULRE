@@ -35,6 +35,11 @@ Sampler *VulkanDevice::CreateSampler(VkSamplerCreateInfo *sci)
     if(vkCreateSampler(attr->device,sci,nullptr,&sampler)!=VK_SUCCESS)
         return(nullptr);
 
+    // 泄漏台账的唯一登记点（c22-sampler）：登记必须与创建同处，
+    // 否则绕过管理器创建的采样器对审计完全不可见（旧实现由管理器事后补登）。
+    const AnsiString name = AnsiString("Sampler_") + AnsiString::numberOf((uint64_t)(uintptr_t)sampler);
+    TrackObject(VK_OBJECT_TYPE_SAMPLER, (uint64_t)(uintptr_t)sampler, name);
+
     return(new Sampler(attr->device,sampler));
 }
 
