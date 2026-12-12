@@ -367,3 +367,54 @@ TUC-2/TUC-3：**任何资产背书的采样站点都必须在三个来源之一�
 `GeometryAssetObject` 仍持裸指针：几何侧还没有 `ResourceHolderRegistry`
 （退休走 `CredentialRetireBook` + 借用），份额化与 `GeometryAssetRegistry` 的
 退休机制一起做更合适，留给 `c43b`/`c45`。
+
+## 10. 模型模板消费者份额（`c44-model-template`，2026-12-12）
+
+结论：模板的**身份层与退休机制原本就完整**，缺的只有「还有谁在用」。本次只补份额，
+不动身份、不动行回收。
+
+### 10.1 已合规的部分（不要重写）
+
+| 不变量 | 落点 |
+|---|---|
+| 行号代际身份（ABA 防护） | `GenerationalSlotMap<ModelTemplateTag, ModelTemplateSlot>` + 两阶段登记；`InvalidateModelTemplateIdentity` 是身份失效**单点** |
+| 退休受理即失效身份 | `RetireModelTemplateDeferred` → `ReleaseDeferred` 成功后才 `InvalidateModelTemplateIdentity` |
+| 有界退休（已证明完成水位线 + owner 域） | `ActiveRowPool::ReleaseDeferred` / `CollectRecyclable`；owner 由 `RetireModelTemplate` 显式传入，无默认值 |
+| 跨资源依赖（模板 → 几何） | `GlobalSSBOBufferRegistry::BindModelTemplateGeometry`，与几何/图元表**同一张图** |
+| 绑定侧 ABA 防护 | `TemplateRenderBinding::IsCurrent`（缺身份 fail-closed）+ `RegisterBinding` 拒绝缺身份/不匹配 |
+| 所有权跨代际隔离 | `owns_gpu_rows` 只在同一代际身份间继承 |
+
+### 10.2 补的是什么
+
+模板池是**全局**的，但「这个模板还挂在哪个世界的材质绑定上」此前不可查。后果不是
+UAF（`FindBinding` 会 fail-closed），而是**可见的功能丢失**：另一个拥有者退休模板后，
+本世界的绑定静默变成陈旧绑定，该模型的部件全部不画，只在
+`GetStaleBindingRejects()` 上留一个计数。
+
+| 层 | 落点 |
+|---|---|
+| 份额注册表 | `GraphicsContext::model_template_holders_`（声明在注册表类成员之前 ⇒ 逆序析构时活得久），`Initialize()` 里 `SetModelTemplateHolders` |
+| 发行 | `GlobalSSBOBufferRegistry::AcquireModelTemplateShare`（未注入 / 身份不可解析 ⇒ fail-closed） |
+| 判据 | `RetireModelTemplateDeferred` 在**任何提交之前**问 `ModelTemplateHasShares`；被拒时**完全无副作用**（身份仍可解析，调用方可重试） |
+| 消费者 | `TemplateRenderBinding::share`；`RegisterBinding` 取不到份额就拒绝登记 |
+| 交份额 | `ModelTemplateMaterialTable::ReleaseTemplateShare`（幂等），`Clear` 与 `DestroyMultiMaterialModelTemplate` 在退休前调用 |
+
+### 10.3 两处顺序硬约束
+
+1. **判据必须早于任何提交。** `ModelTemplateManager::RetireModelTemplate` 会先把
+   每个部件行 `ReleaseDeferred` 出去，那一步不可回滚；只有模板行那一跳会问到份额。
+   因此份额判据必须提到函数开头（部件行提交之前），否则会出现「部件行已退休、模板行
+   没退」的半退休态。直接调 `RetireModelTemplateDeferred` 的路径同样保留判据（纵深防御）。
+2. **交份额必须早于退休。** 表自己的绑定就持着份额，不先 `ReleaseTemplateShare`
+   就等于被自己挡住 —— 而份额机制不区分「谁」在用，只区分「还有没有人」。
+
+### 10.4 刻意没做
+
+**不装最后归还钩子。** 模板退休是**调用方驱动**的（`DestroyMultiMaterialModelTemplate`
+/ `Clear`），它们才能拿到正确的 owner 域与凭据水位。让份额注册表在最后一份归还时代为
+发起退休，会造出第二条退休轨道，且这条轨道拿不到 owner ⇒ 行会进一个没人收割的域
+（永久 pin）。最后一份归还留下的 `pending_return` 由 `ReapStalePendingReturns` 在身份
+已死之后清掉。
+
+**模板不持纹理/几何份额。** 模板行里只有行号和代理 id，没有其它资产的身份；跨资源
+关系由依赖图表达（模板 → 几何），这两套机制不是同义词。

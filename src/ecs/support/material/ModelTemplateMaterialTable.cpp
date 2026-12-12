@@ -30,6 +30,12 @@ namespace hgl::ecs
         return ResolveTemplateIdentitySourceOf(render_data);
     }
 
+    graph::GlobalSSBOBufferRegistry *ModelTemplateMaterialTable::ResolveTemplateIdentityOwner()
+    {
+        // 与 const 版同源同址，只是要拿非 const 指针去发行份额（c44）。
+        return const_cast<graph::GlobalSSBOBufferRegistry *>(ResolveTemplateIdentitySource());
+    }
+
     ModelTemplateMaterialTable::~ModelTemplateMaterialTable()
     {
         if (!Clear())
@@ -127,8 +133,20 @@ namespace hgl::ecs
             }
         }
 
-        // 所有权不得跨代际继承：仅当上一份绑定与本绑定是同一代际身份时才合并 owns_gpu_rows，
-        // 否则行号复用后会把上一个模板的 GPU 行退休责任错记到新模板头上。
+        // 消费者份额（c44）：身份源可用 ⇒ 必须取到份额，否则这份绑定挡不住任何人的
+        // 退休，模板被另一位拥有者退休后本模型的部件会静默全部不画。
+        if (graph::GlobalSSBOBufferRegistry *owner = ResolveTemplateIdentityOwner())
+        {
+            if (!owner->AcquireModelTemplateShare(copy->template_handle, copy->share))
+            {
+                GLogError(u8"[ModelTemplateMaterialTable] RegisterBinding rejected: "
+                            u8"template share unavailable for row=%u", binding.template_id);
+                binding_storage.Remove(copy);
+                return false;
+            }
+        }
+
+        // 所有权不得跨代际继承：仅当上一份绑定与本绑定是同一代际身份时才合并 owns_gpu_rows，        // 否则行号复用后会把上一个模板的 GPU 行退休责任错记到新模板头上。
         const auto *previous = FindBindingRaw(binding.template_id);
         const bool same_generation = previous
             && ((previous->template_handle.IsValid() && previous->template_handle == copy->template_handle)
@@ -245,6 +263,27 @@ namespace hgl::ecs
         if (!render_data || !render_data->GetGraphicsContext())
             return true;
         return render_data->IsGPUQuiescent();
+    }
+
+    bool ModelTemplateMaterialTable::ReleaseTemplateShare(uint32_t template_id)
+    {
+        TemplateRenderBinding *binding = FindBindingRaw(template_id);
+        if (!binding)
+            return true;
+
+        // 幂等：无份额时 `Release()` 报 AlreadyReleased 且不改任何计数。
+        binding->share.Release();
+
+        // 最后一份归还留下 `pending_return`（本域没装最后归还钩子：模板退休由
+        // 调用方驱动，注册表不该替它做决定）。顺手把身份已死的陈旧记录收掉，
+        // 否则反复「绑/解绑」会把 4096 的交接容量耗在历史记录上。
+        if (auto *owner = ResolveTemplateIdentityOwner())
+        {
+            if (auto *holders = owner->GetModelTemplateHolders())
+                holders->ReapStalePendingReturns();
+        }
+
+        return true;
     }
 
     void ModelTemplateMaterialTable::CollectRetiredTemplates()
@@ -371,6 +410,16 @@ namespace hgl::ecs
                 if (binding->template_handle.Domain() != registry->GetModelTemplateDomain())
                 {
                     GLogError(u8"[ModelTemplateMaterialTable] Clear: wrong registry domain for row=%u", id);
+                    complete = false;
+                    continue;
+                }
+
+                // c44：本表自己的份额必须先交出去，否则 `RetireModelTemplate` 会被
+                // 自己的份额挡住（份额机制不区分「谁」在用，只区分「还有没有人」）。
+                // 交份额不动绑定内容，下面的 `UnregisterBinding` 仍能正常摘行。
+                if (!ReleaseTemplateShare(id))
+                {
+                    GLogError(u8"[ModelTemplateMaterialTable] Clear: cannot release share for row=%u", id);
                     complete = false;
                     continue;
                 }

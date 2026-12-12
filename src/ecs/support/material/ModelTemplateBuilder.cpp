@@ -674,6 +674,14 @@ namespace hgl::ecs
         }
         auto *table = context->RenderData().TemplateMaterials();
         const bool has_binding = table && table->HasBinding(template_id);
+
+        // c44：本表的份额必须先交出去，否则 `RetireModelTemplate` 会被自己的份额挡住。
+        // 只交份额、不动绑定 —— 下面的 `UnregisterBinding` 仍按原顺序摘行。
+        if (table && !table->ReleaseTemplateShare(template_id))
+        {
+            GLogError(u8"[DestroyMultiMaterialModelTemplate] Cannot release template share: %u", template_id);
+            return false;
+        }
         // owner 必须与 CollectRetiredTemplates 的回收域取同一个表达式：
         // 这里用 GetWorldIdentity() 而不是裸 context —— 今天二者相等只因为
         // ECSContext 构造 render_data 时把 this 当世界身份传了进去

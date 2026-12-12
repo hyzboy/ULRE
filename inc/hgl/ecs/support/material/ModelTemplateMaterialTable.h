@@ -5,6 +5,7 @@
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/UnorderedMap.h>
 #include <hgl/core/ResourceHandle.h>
+#include <hgl/core/ResourceHolderRights.h>
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include <hgl/common/PrimitiveType.h>
 #include <hgl/util/hash/FNV1a.h>
@@ -118,6 +119,21 @@ namespace hgl::ecs
 
         bool owns_gpu_rows = false;           ///< 模板和部件 GPU 行由表负责退休
         bool uses_instance_material = false;  ///< 单组模板从实体事实读取材质，不持有材质行
+
+        /**
+         * 消费者份额（c44-model-template）。
+         *
+         * 模板池是**全局**的：本表持有 `template_handle` 只能证明「这块行号是谁的」，
+         * 不能阻止另一方执行 `RetireModelTemplate()`。没有份额时，那次退休会让本绑定
+         * 静默变成陈旧绑定（`FindBinding` fail-closed ⇒ 该模型的部件全部不画），
+         * 而这是**可见的功能丢失**，不是安全兜底。
+         *
+         * 持有份额后，`RetireModelTemplateDeferred` 会拒绝受理，直到本绑定注销
+         * （`UnregisterBinding`）或表被清理。
+         *
+         * 声明在末尾：它是 move-only 的 RAII 责任，不参与任何值比较。
+         */
+        ResourceHolderShare<ModelTemplateTag> share;
         ValueArray<MaterialRuntimeRowID> owned_part_rows; ///< 本模板持有的全部部件 MaterialRuntimeRowID（管理 AddRef/Release）
         PtrArray<TemplateShadingGroupDesc> groups;        ///< 长度 == ModelTemplateRow.shading_group_count
 
@@ -166,6 +182,9 @@ namespace hgl::ecs
         /// 模板行号身份的来源（世界 → 图形上下文 → 全局 SSBO 注册表；未就绪为 nullptr）
         const graph::GlobalSSBOBufferRegistry *ResolveTemplateIdentitySource() const;
 
+        /// 同源的非 const 入口（发行份额需要，c44）
+        graph::GlobalSSBOBufferRegistry *ResolveTemplateIdentityOwner();
+
     public:
         explicit ModelTemplateMaterialTable(WorldRenderData *data = nullptr) : render_data(data) {}
         ~ModelTemplateMaterialTable();
@@ -191,8 +210,19 @@ namespace hgl::ecs
         /// 因身份陈旧被拒绝的命中次数（rh5-template-owner 诊断；`Clear` 归零）
         uint32_t GetStaleBindingRejects() const { return stale_binding_rejects; }
 
-        void CollectRetiredTemplates();
-        // Partial cleanup is possible on failure; failed bindings remain for retry.
+        /**
+         * 解除本表对该模板的消费者份额（c44-model-template）。
+         *
+         * **退休前必须先调**：`RetireModelTemplateDeferred` 会先问份额，本表自己的
+         * 份额没交出去，退休就永远被自己挡住。幂等；绑定不存在或已无份额时返回
+         * true（没有责任可交）。
+         *
+         * 只交份额、不动绑定内容：调用方随后可以继续用 `FindBinding` 读到它，
+         * 直到自己 `UnregisterBinding` / `Clear`。
+         */
+        bool ReleaseTemplateShare(uint32_t template_id);
+
+        void CollectRetiredTemplates();        // Partial cleanup is possible on failure; failed bindings remain for retry.
         bool Clear();
         // The supplied registry must own every retained GPU-row identity.
         bool Clear(graph::GlobalSSBOBufferRegistry *registry);

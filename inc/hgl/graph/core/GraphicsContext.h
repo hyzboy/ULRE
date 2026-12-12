@@ -206,6 +206,24 @@ namespace hgl::graph
         ResourceHolderRegistry<MaterialDataTag> material_data_holders_;
 
         /**
+         * 模型模板消费者份额（c44-model-template）。
+         *
+         * 与 `texture_holders_` 同一职责：只回答「谁还在用这个模板」，不拥有载荷、
+         * 不销毁、不是完成证据 —— 模板行与部件行的回收仍由 `ActiveRowPool` 的
+         * 已证明完成水位线裁决。
+         *
+         * 为什么必须有它：模板池是**全局**的（`GlobalSSBOBufferRegistry`），但
+         * 「还挂在哪个世界的材质绑定上」此前完全不可查。`ModelTemplateMaterialTable`
+         * 只有 `template_handle`（身份）而没有任何持久依赖 ⇒ 另一个世界/拥有者
+         * 执行 `RetireModelTemplate()` 时，本世界的绑定会静默变成陈旧绑定
+         * （`FindBinding` fail-closed ⇒ 该模型的部件全部不画）。
+         *
+         * 声明在 `global_ssbo_registry` 之前 ⇒ 逆序析构时比模块活得久
+         * （模块只持非拥有指针）。
+         */
+        ResourceHolderRegistry<ModelTemplateTag> model_template_holders_;
+
+        /**
          * Buffer 生命周期簿（B1/B2/B3）：唯一退休意图权威。
          *
          * 记录在资源发布前建立，受理退休只改状态不再分配 ⇒ 业务对象析构时不会

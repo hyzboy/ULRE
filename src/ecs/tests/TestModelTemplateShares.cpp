@@ -1,0 +1,341 @@
+/**
+ * TestModelTemplateShares —— c44-model-template：模型模板的消费者份额。
+ *
+ * ── 接入前缺什么 ────────────────────────────────────────────────────────────
+ *
+ * 模板池是**全局**的（`GlobalSSBOBufferRegistry`），行号有代际身份、有依赖图边
+ * （`template.geometry`）、有已证明完成水位线的有界退休。但「这个模板还挂在谁的
+ * 材质绑定上」完全不可查：`ModelTemplateMaterialTable` 只存 `template_handle`。
+ *
+ * 后果不是 UAF（`FindBinding` 会 fail-closed），而是**可见的功能丢失**：另一个
+ * 拥有者执行 `RetireModelTemplate()` 之后，本世界的绑定静默变成陈旧绑定 ⇒
+ * 该模型的部件全部不画，只在 `GetStaleBindingRejects()` 上留一个计数。
+ *
+ * 本步只补一个判据：`RetireModelTemplateDeferred` 先问份额，还有消费者就拒绝受理。
+ *
+ * ── 刻意**没有**做的事 ─────────────────────────────────────────────────────
+ *
+ * 不装最后归还钩子。模板退休是**调用方驱动**的（`DestroyMultiMaterialModelTemplate`
+ * / `Clear`），让持有者注册表在最后一份归还时代替调用方发起退休，会造出第二条
+ * 退休轨道 —— 而这条轨道拿不到正确的 owner 域与凭据水位。
+ *
+ * 运行：`TestModelTemplateShares`（仓库根），退出码 0 = 全部通过。
+ */
+
+#include <hgl/core/ResourceHolderRights.h>
+#include <hgl/core/ResourceDomain.h>
+#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/graph/module/GraphModuleManager.h>
+#include <hgl/graph/asset/ModelTemplateManager.h>
+#include <hgl/graph/ssbo/ModelTemplateRows.h>
+#include <hgl/io/FileInputStream.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+#include <hgl/type/String.h>
+
+#include <cstring>
+
+namespace
+{
+    using namespace hgl;
+
+    namespace graph = hgl::graph;
+
+    constexpr uint32_t kInvalid = graph::ssbo::kInvalidModelTemplateID;
+
+    int g_failed = 0;
+    int g_checks = 0;
+
+    bool Check(const bool ok, const char *what)
+    {
+        ++g_checks;
+        if (!ok)
+        {
+            ++g_failed;
+            GLogError(u8"[MTS] 失败: %s", what);
+        }
+        return ok;
+    }
+
+    bool ReadSource(const OSString &path, AnsiString &out)
+    {
+        hgl::io::OpenFileInputStream fis(path);
+        if (!fis || fis->GetSize() <= 0)
+            return false;
+
+        char chunk[4096];
+        int64 got;
+        while ((got = fis->Read(chunk, static_cast<int64>(sizeof(chunk)))) > 0)
+            out.Strcat(chunk, static_cast<int>(got));
+
+        return true;
+    }
+
+    bool SegmentContains(const AnsiString &src, const char *begin_needle,
+                         const char *end_needle, const char *needle)
+    {
+        const char *begin = std::strstr(src.c_str(), begin_needle);
+        if (!begin)
+            return false;
+
+        const char *end = std::strstr(begin, end_needle);
+        if (!end)
+            return false;
+
+        const AnsiString segment(begin, static_cast<int>(end - begin));
+        return std::strstr(segment.c_str(), needle) != nullptr;
+    }
+
+    bool OrderedBefore(const AnsiString &src, const char *first, const char *second)
+    {
+        const char *a = std::strstr(src.c_str(), first);
+        if (!a)
+            return false;
+
+        const char *b = std::strstr(src.c_str(), second);
+        return b && a < b;
+    }
+
+    /// 从 `begin_needle` 起到**文件结尾**内查找（用于最后一个函数）。
+    bool TailContains(const AnsiString &src, const char *begin_needle, const char *needle)
+    {
+        const char *begin = std::strstr(src.c_str(), begin_needle);
+        return begin && std::strstr(begin, needle) != nullptr;
+    }
+
+    /// 建一个 host-backed 注册表（无设备也能发号 / 退休 / 收割）
+    graph::GlobalSSBOBufferRegistry *MakeRegistry(graph::GraphModuleManager &mgr)
+    {
+        auto *registry = mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        if (!registry || !registry->InitializeHostBackedForTest())
+            return nullptr;
+
+        return registry;
+    }
+
+    /// 建一个有效模板（模板行 + 2 个部件行）
+    uint32_t MakeTemplate(graph::GlobalSSBOBufferRegistry *registry)
+    {
+        const uint32_t tid = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t p0 = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
+
+        if (tid == kInvalid || p0 == kInvalid)
+            return kInvalid;
+
+        registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
+
+        graph::ssbo::ModelTemplateRow row{};
+        row.part_offset = p0;
+        row.part_count  = 2;
+
+        if (!registry->Write(graph::GlobalSSBOType::ModelTemplatePool, tid, row))
+            return kInvalid;
+
+        return tid;
+    }
+
+    // ── MT-1：有在世份额 ⇒ 退休必须被拒绝（身份保持有效）──────────────────
+    void TestSharesBlockRetirement()
+    {
+        graph::GraphModuleManager mgr;
+        auto *registry = MakeRegistry(mgr);
+
+        if (!Check(registry != nullptr, "MT-1 前置：host-backed 注册表必须能初始化"))
+            return;
+
+        ResourceHolderRegistry<ModelTemplateTag> holders;
+        registry->SetModelTemplateHolders(&holders);
+
+        const uint32_t tid = MakeTemplate(registry);
+        if (!Check(tid != kInvalid, "MT-1 前置：模板必须登记成功"))
+            return;
+
+        const ModelTemplateHandle handle = registry->GetModelTemplateHandle(tid);
+
+        ResourceHolderShare<ModelTemplateTag> share;
+
+        if (!Check(registry->AcquireModelTemplateShare(handle, share),
+                   "MT-1 必须能取得模板份额"))
+            return;
+
+        Check(registry->ModelTemplateHasShares(handle),
+              "MT-1 有份额时 ModelTemplateHasShares 必须为真");
+
+        const void *owner = reinterpret_cast<const void *>(0x1234);
+
+        Check(!graph::ModelTemplateManager::RetireModelTemplate(registry, tid, 100, owner),
+              "MT-1 有在世份额时退休必须被拒绝");
+        Check(registry->ResolveModelTemplateID(handle) == tid,
+              "MT-1 被拒的退休不得让身份失效（拒绝必须是无副作用的）");
+        Check(registry->GetModelTemplateHandle(tid).IsValid(),
+              "MT-1 被拒后模板行身份仍必须存活");
+
+        // 归还最后一份 ⇒ 份额门放行 ⇒ 同一次退休受理成功。
+        share.Release();
+
+        Check(!registry->ModelTemplateHasShares(handle),
+              "MT-1 归还后不得再报有份额");
+        Check(graph::ModelTemplateManager::RetireModelTemplate(registry, tid, 100, owner),
+              "MT-1 份额归零后退休必须受理");
+        Check(registry->ResolveModelTemplateID(handle) == kInvalid,
+              "MT-1 受理后身份必须立即失效");
+    }
+
+    // ── MT-2：未注入份额注册表 ⇒ 发行 fail-closed，退休照常 ────────────────
+    void TestRetirementWithoutRegistry()
+    {
+        graph::GraphModuleManager mgr;
+        auto *registry = MakeRegistry(mgr);
+
+        if (!Check(registry != nullptr, "MT-2 前置：host-backed 注册表必须能初始化"))
+            return;
+
+        const uint32_t tid = MakeTemplate(registry);
+        if (!Check(tid != kInvalid, "MT-2 前置：模板必须登记成功"))
+            return;
+
+        const ModelTemplateHandle handle = registry->GetModelTemplateHandle(tid);
+
+        ResourceHolderShare<ModelTemplateTag> share;
+        Check(!registry->AcquireModelTemplateShare(handle, share),
+              "MT-2 未注入份额注册表时必须拒绝发行（fail-closed）");
+        Check(!share.IsValid(), "MT-2 被拒的发行不得交付有效份额");
+        Check(!registry->ModelTemplateHasShares(handle),
+              "MT-2 未注入注册表时不得声称有份额");
+
+        const void *owner = reinterpret_cast<const void *>(0x1234);
+        Check(graph::ModelTemplateManager::RetireModelTemplate(registry, tid, 100, owner),
+              "MT-2 未接线份额时退休行为必须与接入前一致");
+    }
+
+    // ── MT-3：失效身份不得发行份额 ────────────────────────────────────────
+    void TestRejectsDeadIdentity()
+    {
+        graph::GraphModuleManager mgr;
+        auto *registry = MakeRegistry(mgr);
+
+        if (!Check(registry != nullptr, "MT-3 前置：host-backed 注册表必须能初始化"))
+            return;
+
+        ResourceHolderRegistry<ModelTemplateTag> holders;
+        registry->SetModelTemplateHolders(&holders);
+
+        const uint32_t tid = MakeTemplate(registry);
+        if (!Check(tid != kInvalid, "MT-3 前置：模板必须登记成功"))
+            return;
+
+        const ModelTemplateHandle handle = registry->GetModelTemplateHandle(tid);
+
+        const void *owner = reinterpret_cast<const void *>(0x1234);
+        Check(graph::ModelTemplateManager::RetireModelTemplate(registry, tid, 100, owner),
+              "MT-3 前置：无份额时退休必须受理");
+
+        ResourceHolderShare<ModelTemplateTag> share;
+        Check(!registry->AcquireModelTemplateShare(handle, share),
+              "MT-3 已退休（不可解析）的身份不得发行份额");
+        Check(!share.IsValid(), "MT-3 被拒的发行不得交付有效份额");
+
+        Check(!registry->AcquireModelTemplateShare(ModelTemplateHandle(), share),
+              "MT-3 无效身份必须拒绝发行");
+    }
+
+    // ── MT-C：源码契约 ────────────────────────────────────────────────────
+    void TestSourceContract()
+    {
+        AnsiString hdr, ctx_cpp, ctx_hdr, table_hdr, table_cpp, builder_cpp;
+
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"), hdr)
+                && ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx_cpp)
+                && ReadSource(OS_TEXT("inc/hgl/graph/core/GraphicsContext.h"), ctx_hdr)
+                && ReadSource(OS_TEXT("inc/hgl/ecs/support/material/ModelTemplateMaterialTable.h"), table_hdr)
+                && ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateMaterialTable.cpp"), table_cpp)
+                && ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateBuilder.cpp"), builder_cpp),
+                   "MT-C0 必须能读到模板注册表 / 上下文 / 绑定表源码（cwd = 仓库根）"))
+            return;
+
+        // 判据必须早于「受理退休」：一旦 ReleaseDeferred 成功，行就进了延迟回收队列，
+        // 再想等消费者归还就得复活已失效的身份 —— 做不到的。
+        Check(SegmentContains(hdr, "bool RetireModelTemplateDeferred(",
+                              "void SetModelTemplateHolders(",
+                              "ModelTemplateHasShares(GetModelTemplateHandle(template_id))"),
+              "MT-C1 份额判据必须在退休受理之前");
+        Check(SegmentContains(hdr, "bool RetireModelTemplateDeferred(",
+                              "void SetModelTemplateHolders(", "pool->ReleaseDeferred(")
+           && OrderedBefore(hdr, "ModelTemplateHasShares(GetModelTemplateHandle(template_id))",
+                            "InvalidateModelTemplateIdentity(template_id);"),
+              "MT-C2 份额判据必须早于身份失效（拒绝必须无副作用）");
+
+        Check(hdr.Contains("ResourceHolderRegistry<ModelTemplateTag> *model_template_holders_"),
+              "MT-C3 注册表必须持有份额注册表的非拥有指针");
+
+        // 声明序即寿命序：份额注册表必须比模块成员活得久。
+        Check(OrderedBefore(ctx_hdr, "ResourceHolderRegistry<ModelTemplateTag> model_template_holders_;",
+                            "mtl::MaterialDataBlockRegistry material_data_block_registry_;"),
+              "MT-C4 上下文的份额注册表必须先于注册表类成员声明");
+
+        Check(ctx_cpp.Contains("global_ssbo_registry->SetModelTemplateHolders(&model_template_holders_);"),
+              "MT-C5 上下文必须把份额注册表接进 SSBO 注册表");
+
+        Check(table_hdr.Contains("ResourceHolderShare<ModelTemplateTag> share;"),
+              "MT-C6 模板绑定必须持有消费者份额");
+
+        Check(SegmentContains(table_cpp,
+                              "bool ModelTemplateMaterialTable::RegisterBinding(",
+                              "bool ModelTemplateMaterialTable::UnregisterBinding(",
+                              "AcquireModelTemplateShare("),
+              "MT-C7 登记绑定必须取份额（取不到就拒绝登记）");
+
+        // 退休前必须先交份额，否则会被自己的份额挡住。
+        Check(TailContains(table_cpp, "bool ModelTemplateMaterialTable::Clear(",
+                           "ReleaseTemplateShare(id)"),
+              "MT-C8 清表必须在自己退休之前交份额");
+        Check(TailContains(builder_cpp, "bool DestroyMultiMaterialModelTemplate(",
+                           "ReleaseTemplateShare(template_id)"),
+              "MT-C9 销毁模板必须在自己退休之前交份额");
+        Check(OrderedBefore(builder_cpp, "table->ReleaseTemplateShare(template_id)",
+                            "graph::ModelTemplateManager::RetireModelTemplate("),
+              "MT-C10 交份额必须早于退休受理");
+
+        // 管理层也必须自己问一次：它是**唯一**会把部件行先提交出去的地方，
+        // 只靠 `RetireModelTemplateDeferred` 的判据会留下「部件行已退休、模板行没退」。
+        AnsiString manager_cpp;
+        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/asset/ModelTemplateManager.cpp"), manager_cpp),
+                   "MT-C11 必须能读到模板管理器源码"))
+            return;
+
+        Check(OrderedBefore(manager_cpp, "Retirement rejected: invalid template",
+                            "ModelTemplateHasShares(registry->GetModelTemplateHandle(template_id))")
+           && OrderedBefore(manager_cpp,
+                            "ModelTemplateHasShares(registry->GetModelTemplateHandle(template_id))",
+                            "parts->ReleaseDeferred(first + p, ready_epoch, owner)"),
+              "MT-C12 管理层的份额判据必须早于任何部件行提交（否则退休不可回滚）");
+
+        // 负向：不得装最后归还钩子（模板退休是调用方驱动，装钩子会造出第二条退休轨道）。
+        Check(!hdr.Contains("SetLastReturnHook"),
+              "MT-C13 模板份额不得装最后归还钩子（退休由调用方驱动）");
+
+        // 负向：模板不得持纹理/几何份额（行里只有行号与代理 id，没有跨资产身份）。
+        Check(!hdr.Contains("ResourceHolderRegistry<TextureAssetTag>")
+           && !hdr.Contains("ResourceHolderRegistry<GeometryAssetTag>"),
+              "MT-C14 模板不得持其它资产的份额（跨资源关系由依赖图表达）");
+    }
+}//namespace
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestModelTemplateShares"));
+
+    TestSharesBlockRetirement();
+    TestRetirementWithoutRegistry();
+    TestRejectsDeadIdentity();
+    TestSourceContract();
+
+    if (g_failed == 0)
+    {
+        GLogInfo(u8"=== TestModelTemplateShares: %d 项全部通过 ===", g_checks);
+        return 0;
+    }
+
+    GLogError(u8"=== TestModelTemplateShares: %d 项检查，%d 项失败 ===", g_checks, g_failed);
+    return 1;
+}

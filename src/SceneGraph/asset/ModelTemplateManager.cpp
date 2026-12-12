@@ -244,6 +244,17 @@ bool ModelTemplateManager::RetireModelTemplate(GlobalSSBOBufferRegistry *registr
         GLogError(u8"[ModelTemplateManager] Retirement rejected: invalid template=%u", template_id);
         return false;
     }
+
+    // c44-model-template：份额判据必须排在**任何提交之前**。
+    // 下面的部件行 `ReleaseDeferred` 一旦提交就不可回滚（全有或全无只在提交前成立），
+    // 而份额拒绝是本函数唯一可能「提交之后才发现不行」的来源 ⇒ 必须提前到这里问。
+    if (registry->ModelTemplateHasShares(registry->GetModelTemplateHandle(template_id)))
+    {
+        GLogError(u8"[ModelTemplateManager] Retirement deferred: template still has consumers=%u",
+                  template_id);
+        return false;
+    }
+
     const uint32_t first = row->part_offset;
     const uint32_t count = row->part_count;
     // 全有或全无：把 ReleaseDeferred 的每一类拒绝（inactive / 已 pending / 预留行）

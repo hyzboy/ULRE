@@ -15,6 +15,7 @@
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
 #include <hgl/core/ResourceRegistryTransaction.h>
+#include <hgl/core/ResourceHolderRights.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/vk/buffer/ActiveRowPool.h>
@@ -235,6 +236,14 @@ private:
     };
 
     GenerationalSlotMap<ModelTemplateTag, ModelTemplateSlot> model_template_slots;
+
+    /**
+     * 模型模板份额注册表（非拥有，c44-model-template）。
+     *
+     * 只在「能不能退休」这一个判断上使用：`RetireModelTemplateDeferred` 先问份额。
+     * 不参与发号、不参与行回收、也不是完成证据。
+     */
+    ResourceHolderRegistry<ModelTemplateTag> *model_template_holders_ = nullptr;
 
     /// 载荷存储：托管容器持有并发出对象，地址稳定（`Create`/`Remove` 即唯一的
     /// 分配与释放点，本文件不再出现裸 `new`/`delete`）。
@@ -469,11 +478,59 @@ public:
         if (!pool)
             return false;
 
+        // c44：还有消费者声明要长期持有它 ⇒ 不接受退休（身份保持有效，调用方稍后重试）。
+        // 判据必须早于 `ReleaseDeferred` 与身份失效：一旦受理，行就进了延迟回收队列，
+        // 再想「等消费者归还」就得把已经失效的身份复活 —— 那是做不到的。
+        if (ModelTemplateHasShares(GetModelTemplateHandle(template_id)))
+            return false;
+
         if (!pool->ReleaseDeferred(template_id, ready_epoch, owner))
             return false;
 
         InvalidateModelTemplateIdentity(template_id);
         return true;
+    }
+
+    /**
+     * 注入模型模板份额注册表（非拥有，c44-model-template）。
+     *
+     * 为空 ⇒ 份额机制未接线，`ModelTemplateHasShares` 恒假，行为与接入前一致。
+     */
+    void SetModelTemplateHolders(ResourceHolderRegistry<ModelTemplateTag> *holders) noexcept
+    {
+        model_template_holders_ = holders;
+    }
+
+    ResourceHolderRegistry<ModelTemplateTag> *GetModelTemplateHolders() const noexcept
+    {
+        return model_template_holders_;
+    }
+
+    /// 该模板身份是否仍有在世份额（未注入注册表 ⇒ false，不声称有证据）。
+    bool ModelTemplateHasShares(const ModelTemplateHandle handle) const noexcept
+    {
+        return model_template_holders_ && handle.IsValid()
+            && model_template_holders_->HasAny(handle);
+    }
+
+    /**
+     * 发行一份模板份额。
+     *
+     * 未注入注册表 / 身份不可解析 / 身份已进入退休 ⇒ 失败（fail-closed）。
+     * 这里的「已进入退休」体现为句柄不可解析：`RetireModelTemplateDeferred` 是
+     * 模板身份失效的唯一入口，它先判份额再失效身份，因此「能解析」等价于
+     * 「尚未受理退休」。
+     */
+    bool AcquireModelTemplateShare(const ModelTemplateHandle handle,
+                                  ResourceHolderShare<ModelTemplateTag> &out_share)
+    {
+        if (!model_template_holders_ || !handle.IsValid())
+            return false;
+
+        if (ResolveModelTemplateID(handle) == ssbo::kInvalidModelTemplateID)
+            return false;
+
+        return model_template_holders_->Acquire(handle, out_share) == HolderAcquireStatus::Ok;
     }
 
     bool Write(GlobalSSBOType type, uint32_t id, const void *data, uint32_t bytes)

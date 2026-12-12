@@ -540,12 +540,16 @@ namespace hgl::graph
         // 必须紧跟上面两行 —— 晚绑会让那段时间构建的模板漏登记出边（同 rh4-pc-3 口径）。
         const bool ssbo_graph_bound =
             global_ssbo_registry->SetDependencyGraph(&resource_dependency_graph_);
-
         if (!geo_graph_bound || !primitive_graph_bound || !ssbo_graph_bound)
         {
             GLogError("[GraphicsContext] 跨域依赖图寿命信标绑定失败：拒绝以无准入权威的状态继续初始化");
             return false;
         }
+
+        // c44：模型模板份额。模板池是全局的，但「还挂在哪个世界/拥有者的材质绑定上」
+        // 此前完全不可查 ⇒ 另一方退休模板会让本侧的绑定静默变成陈旧绑定。
+        // 接线后 `RetireModelTemplateDeferred` 先问份额，还有消费者就拒绝受理。
+        global_ssbo_registry->SetModelTemplateHolders(&model_template_holders_);
 
         // 图元资产绑定表：几何来自上面的句柄表，配方来自本上下文的配方注册器。
         primitive_asset_registry_.SetSources(&geometry_asset_registry_,
