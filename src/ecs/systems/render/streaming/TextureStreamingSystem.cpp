@@ -200,6 +200,9 @@ namespace hgl::ecs
 
     void TextureStreamingSystem::StreamHandler::OnFileLoaded(const FileLoadTicket &ticket, LoadedFile *file)
     {
+        if (owner)
+            owner->ForgetRequest(ticket.id);
+
         graph::DeviceBuffer *staging = TakeDirectBuffer(ticket.id);
 
         // T3c：按 request_id 反查句柄，指针只在本次回调内借用。
@@ -254,6 +257,9 @@ namespace hgl::ecs
 
     void TextureStreamingSystem::StreamHandler::OnFileFailed(const FileLoadTicket &ticket, io::AsyncFileLoadError error)
     {
+        if (owner)
+            owner->ForgetRequest(ticket.id);
+
         if (graph::DeviceBuffer *staging = TakeDirectBuffer(ticket.id))
         {
             // IO 线程只写了(或没写完)字节，映射始终由发起方在这里关闭
@@ -290,6 +296,9 @@ namespace hgl::ecs
 
     void TextureStreamingSystem::StreamHandler::OnFileCancelled(const FileLoadTicket &ticket)
     {
+        if (owner)
+            owner->ForgetRequest(ticket.id);
+
         if (graph::DeviceBuffer *staging = TakeDirectBuffer(ticket.id))
         {
             staging->Unmap();
@@ -324,6 +333,67 @@ namespace hgl::ecs
 
     void TextureStreamingSystem::Shutdown()
     {
+        /* ── 关闭准入 ────────────────────────────────────────────────────────
+         * clean-exit 请求之后 `Update → AcquireOneFrame` 仍会提交新的读盘请求
+         * （实测日志：定帧退出之后又提交了 #22/#23）。先关准入，避免一边排空
+         * 一边又有新请求进场。 */
+        shutting_down = true;
+
+        /* ── 在途读盘：取消 → 派发终态 → 有界排空（c20-staging-io）────────────
+         *
+         * 必须在 `load_manager` / `tex_manager` 仍然有效时做：
+         *  - 在途请求各持一份 handler 引用，直接 `Release()` 不会销毁 handler，
+         *    `direct_all` 的析构兜底没有机会执行；
+         *  - 读盘管理器随后被丢弃时**不**派发 `OnFileCancelled` ⇒ 每副
+         *    Direct-to-Staging 映射缓冲（`VkBuffer` + `VkDeviceMemory`）永远没有终态。
+         *
+         * 所以这里逐个 `Cancel`，再由 `Pump` 同步派发 `OnFileCancelled`
+         * （直写缓冲解映射并释放、资产退回可重试态），最后有界自旋把「刚刚好
+         * 读完」的那批也派发掉——与 `GeometryStreamingSystem::Shutdown` 同款口径。 */
+        if (handler && load_manager)
+        {
+            const int pending_before = load_manager->GetPendingJobCount();
+
+            // Cancel 会改内部表，先取副本再取消，避免遍历期被回调改写。
+            ValueArray<uint64> ids = in_flight_requests;
+            in_flight_requests.Clear();
+
+            int cancelled = 0;
+
+            for (int i = 0; i < ids.GetCount(); ++i)
+            {
+                if (load_manager->Cancel(ids[i]))
+                    ++cancelled;
+            }
+
+            if (cancelled > 0 || pending_before > 0)
+                load_manager->Pump();
+
+            constexpr int kMaxDrainSpin = 3000;
+            int spins = 0;
+
+            while (load_manager->GetPendingJobCount() > 0 && spins < kMaxDrainSpin)
+            {
+                load_manager->Pump();
+                ++spins;
+            }
+
+            const int residual = load_manager->GetPendingJobCount();
+
+            if (residual != 0)
+            {
+                // 兜底留给 handler 析构（那时设备仍然活着）。如实报出，不假装收敛。
+                LogError(u8"[TextureStreaming] 关闭时仍有 %d 个读盘请求未达终态"
+                         u8"（取消=%d 自旋=%d 初始=%d）：staging 将由 handler 析构兜底回收",
+                         residual, cancelled, spins, pending_before);
+            }
+            else if (cancelled > 0)
+            {
+                LogVerbose(u8"[TextureStreaming] 关闭排空：取消 %d 个在途读盘请求，"
+                           u8"终态回调已全部派发", cancelled);
+            }
+        }
+
         if (handler)
         {
             handler->DetachOwner();
@@ -335,6 +405,18 @@ namespace hgl::ecs
 
         load_manager = nullptr;
         tex_manager  = nullptr;
+    }
+
+    void TextureStreamingSystem::TrackRequest(uint64 request_id)
+    {
+        if (request_id != 0)
+            in_flight_requests.Add(request_id);
+    }
+
+    void TextureStreamingSystem::ForgetRequest(uint64 request_id)
+    {
+        if (request_id != 0)
+            in_flight_requests.Remove(request_id);
     }
 
     bool TextureStreamingSystem::EnsureManagers()
@@ -554,6 +636,10 @@ namespace hgl::ecs
                            static_cast<unsigned long long>(id));
                 continue;
             }
+
+            // 只有「索引写成功、请求确实在途」才登记；关闭时按此清单取消。
+            TrackRequest(id);
+
             ++submitted;
 
             const U8String u8_filename = ToU8String(filename);
@@ -585,6 +671,9 @@ namespace hgl::ecs
     void TextureStreamingSystem::Update(float delta_time)
     {
         (void)delta_time;
+
+        if (shutting_down)
+            return;
 
         if (!EnsureManagers())
             return;

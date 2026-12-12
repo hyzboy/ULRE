@@ -3,6 +3,7 @@
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/graph/module/TextureLoadCommitter.h>
 #include<hgl/type/String.h>
+#include<hgl/type/ValueArray.h>
 
 namespace hgl
 {
@@ -67,10 +68,28 @@ namespace hgl::ecs
         /// 句柄表扫描摘要日志的开关：首次扫描必打一条，之后只在有提交时打
         bool first_scan_logged = false;
 
+        /**
+         * 本系统提交、尚未收到终态回调的读盘请求编号。
+         *
+         * 关闭顺序的唯一依据：在途请求持有一份 handler 引用，直接 `Release()` 不会
+         * 销毁 handler，`direct_all` 的析构兜底也就没有机会执行；而读盘管理器随后被
+         * 丢弃时不会派发 `OnFileCancelled` ⇒ 每副 Direct-to-Staging 映射缓冲
+         * （`VkBuffer` + `VkDeviceMemory`）永远没有终态。
+         *
+         * 因此 `Shutdown()` 必须**在管理器仍然有效时**逐个取消，让终态回调走正常
+         * 回收路径（c20-staging-io）。
+         */
+        ValueArray<uint64> in_flight_requests;
+
+        /// 关闭准入：一旦置位，本系统不再提交新的读盘请求。
+        bool shutting_down = false;
+
     private:
 
         bool EnsureManagers();                          ///< 惰性抓取上下文里的两个管理器
         void AcquireOneFrame();                         ///< 提交本帧该发起的读取
+        void TrackRequest(uint64 request_id);           ///< 记录在途请求编号
+        void ForgetRequest(uint64 request_id);          ///< 终态回调到达后注销编号
         /// T3c：按 request_id 反查**句柄**（索引在句柄表里）；陈旧/已完成返回无效句柄。
         /// 调用方需要指针时自行 `ResolveTextureAsset()` 取临时借用。
         hgl::TextureHandle FindHandleByRequest(uint64 request_id)const;

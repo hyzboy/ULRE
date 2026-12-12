@@ -191,6 +191,49 @@ namespace
                           "GraphicsContext::Close：共享顶点池必须先于 Buffer 收敛释放"
                           "（否则内部借用永不归零，关闭永久 Blocked）");
     }
+    // ── 6. 纹理流式关闭：在途读盘必须先取消/排空，再放掉 handler ────────────
+    void TestStreamingCancelsInFlightBeforeHandlerRelease()
+    {
+        AnsiString src;
+        if (!Check(ReadSource(OS_TEXT("src/ecs/systems/render/streaming/TextureStreamingSystem.cpp"), src),
+                   "读取 TextureStreamingSystem.cpp"))
+            return;
+
+        /* 顺序依据（c20-staging-io）：
+         * 在途请求各持一份 handler 引用 ⇒ 直接 Release() 不会销毁 handler，
+         * `direct_all` 的析构兜底没有机会执行；读盘管理器随后被丢弃时也不派发
+         * `OnFileCancelled` ⇒ 每副 Direct-to-Staging 映射缓冲（VkBuffer +
+         * VkDeviceMemory）永远没有终态。因此必须先 Cancel + Pump 排空，再 Release。 */
+        CheckOrderInSlice(src,
+                          "void TextureStreamingSystem::Shutdown()",
+                          "committer.SetTextureManager(nullptr);",
+                          "load_manager->Cancel(ids[i])",
+                          "handler->Release();",
+                          "TextureStreamingSystem::Shutdown：在途读盘必须先取消，再放掉 handler");
+
+        CheckOrderInSlice(src,
+                          "void TextureStreamingSystem::Shutdown()",
+                          "committer.SetTextureManager(nullptr);",
+                          "load_manager->Pump()",
+                          "handler->Release();",
+                          "TextureStreamingSystem::Shutdown：取消后必须派发终态回调，再放掉 handler");
+
+        // 关闭准入必须早于取消：否则一边排空一边又有新请求进场，永远追不上。
+        CheckOrderInSlice(src,
+                          "void TextureStreamingSystem::Shutdown()",
+                          "load_manager->Cancel(ids[i])",
+                          "shutting_down = true;",
+                          "const int pending_before",
+                          "TextureStreamingSystem::Shutdown：必须先关准入再取消在途请求");
+
+        // 关闭后不得再提交新请求（clean-exit 之后仍会跑到 Update）。
+        AnsiString update_slice;
+        Check(Slice(src, "void TextureStreamingSystem::Update(float delta_time)",
+                    "load_manager->Pump();", update_slice),
+              "TextureStreamingSystem::Update 必须可定位");
+        Check(strstr(update_slice.c_str(), "if (shutting_down)") != nullptr,
+              "TextureStreamingSystem::Update：关闭准入后不得再提交新的读盘请求");
+    }
 }//namespace
 
 int main()
@@ -202,6 +245,7 @@ int main()
     TestGeometryRegistryOwnershipContract();
     TestPipelineSlotRegistrationGuardedByOwnership();
     TestGeometryPoolsReleasedBeforeBufferConvergence();
+    TestStreamingCancelsInFlightBeforeHandlerRelease();
 
     GLogInfo(u8"=== TestLifecycleOrderInvariants: %d 通过, %d 失败 ===", g_passed, g_failed);
 
