@@ -1786,24 +1786,35 @@ namespace hgl::graph
             bindless_texture_manager_->ClearSamplerHandles();
         }
 
-        // R2-b：纹理整体销毁同样受消费者份额门约束。模块销毁之后才检查就太晚了——
-        // `TextureManager::Release` 那时已在 `SAFE_CLEAR(module_manager)` 里跑过。
-        if (tex_manager)
+        // R2-b / c-share-close：所有共享份额域必须在销毁模块**之前**归零。
+        // 模块销毁会整表回收身份，之后无法再区分「已归还待退休」与「真的没归还」，
+        // 只能在台账里看到一堆无法判定的记录。因此在唯一可判定时机做一次门：
+        // 任一域仍有在世份额 ⇒ Blocked 保活，不销毁任何模块。
         {
-            const uint32 live_texture_shares = tex_manager->GetTextureLiveShareCount();
+            const uint32 live_buffer_shares      = buffer_holders_.LiveShareCount();
+            const uint32 live_texture_shares     = texture_holders_.LiveShareCount();
+            const uint32 live_material_data      = material_data_holders_.LiveShareCount();
+            const uint32 live_primitive_shares   = primitive_holders_.LiveShareCount();
+            const uint32 live_model_templates    = model_template_holders_.LiveShareCount();
 
-            if (live_texture_shares != 0)
+            if (live_buffer_shares != 0 || live_texture_shares != 0 ||
+                live_material_data != 0 || live_primitive_shares != 0 ||
+                live_model_templates != 0)
             {
                 report.status = DeviceCloseStatus::Blocked;
                 report.stage  = DeviceCloseStage::RetireResources;
-                report.reason = AnsiString("texture consumers still hold shares: count=") +
-                                AnsiString::numberOf(live_texture_shares);
+                report.reason = AnsiString("resource consumers still hold shares: buffer=") +
+                                AnsiString::numberOf(live_buffer_shares) +
+                                AnsiString(" texture=") + AnsiString::numberOf(live_texture_shares) +
+                                AnsiString(" material_data=") + AnsiString::numberOf(live_material_data) +
+                                AnsiString(" primitive=") + AnsiString::numberOf(live_primitive_shares) +
+                                AnsiString(" model_template=") + AnsiString::numberOf(live_model_templates);
 
                 close_report_ = report;
                 in_close_     = false;
 
-                GLogWarning(u8"GraphicsContext::Close：仍有 %u 份纹理消费者份额在世，"
-                            u8"未销毁任何模块（可重试）", live_texture_shares);
+                GLogWarning(u8"GraphicsContext::Close：仍有消费者份额在世（%s），"
+                            u8"未销毁任何模块（可重试）", report.reason.c_str());
                 return close_report_;
             }
         }
@@ -1860,6 +1871,15 @@ namespace hgl::graph
         // 关闭已走到终态：封口本上下文的份额注册表，把仍存在的待交接/孤儿责任
         // 转入持久台账，并**只读快照**本 owner 尚未履行的责任。台账不是退休：
         // 记录必须留在台账里，直到管理侧真的履行了那份归还义务。
+        //
+        // 关闭期协议（c-share-close）：
+        //   ① 上面已经证明各域 `live_shares == 0`；
+        //   ② 模块已销毁 ⇒ 各域身份全部失效 ⇒ 先 `ReapStalePendingReturns()` 清掉
+        //      「最后一份已归还、只等按凭据退休」的待交接镜像；
+        //   ③ 再 `SealAndTransferResponsibility()`：此后仍剩的记录才是真的
+        //      无人归还（或跨线程越界丢失），必须如实进台账。
+        // ②③ 的顺序不可交换：先封口就失去「身份是否已死」的判据，会把已归还的
+        // 记录当成未履行责任（LoadGeometry/LoadModel 曾因此各报 3 条假阳性）。
         uint32 own_orphans = 0;
         uint32 unknown_orphans = 0;
         bool   orphan_query_ok = true;

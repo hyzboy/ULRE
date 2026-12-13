@@ -439,6 +439,55 @@ namespace
     // 注册表本身不加锁。启用守卫后，非拥有者线程的发行/计数/归还都必须被拒绝
     // （fail-closed：不发份额、不改计数、不清份额），并计入可观察计数；拥有者
     // 线程的合法路径必须不受影响。
+    // ── c-share-close：关闭期「先收割失效待交接，再封口」的协议 ──────────────
+    //
+    // 缺陷现场（LoadGeometry / LoadModel 关闭报告各报 3 条未履行份额）：
+    // 最后一份份额归还后留下 `pending_return`（等待按凭据单条退休），而关闭期
+    // 走的是整表回收，没有人消费这些记录；若直接封口，它们会被当成
+    // 「没人归还」转入台账 —— 假阳性。
+    //
+    // 协议：① 身份已死（模块/槽表已关闭）⇒ ② ReapStalePendingReturns()
+    //       ⇒ ③ SealAndTransferResponsibility()，台账只留真正的未履行责任。
+    void TestCloseProtocolReapsBeforeSeal()
+    {
+        using Ledger = ResourceHolderOrphanLedger<GeometryAssetTag>;
+
+        Registry registry;
+        GenerationalSlotMap<GeometryAssetTag, int> map;
+        map.BindDomain(GetResourceDomainRegistry().Allocate(
+            ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        int payload_a = 0;
+        int payload_b = 0;
+        const Handle a = map.Acquire(&payload_a);
+        const Handle b = map.Acquire(&payload_b);
+
+        {
+            Share share;
+            Check(registry.Acquire(a, share) == HolderAcquireStatus::Ok, "关闭协议：取得 a 的份额");
+        }
+        {
+            Share share;
+            Check(registry.Acquire(b, share) == HolderAcquireStatus::Ok, "关闭协议：取得 b 的份额");
+        }
+
+        Check(registry.LiveShareCount() == 0 && registry.PendingReturnCount() == 2,
+              "关闭协议前置：份额已全部归还，只剩待退休交接");
+
+        // 关闭期整表回收：身份先失效。
+        Check(map.Release(a) == &payload_a && map.Release(b) == &payload_b,
+              "关闭协议前置：两个身份都已回收");
+
+        Check(registry.ReapStalePendingReturns() == 2 && registry.PendingReturnCount() == 0,
+              "身份已死的待交接记录必须被收割，而不是留给封口转成未履行责任");
+
+        registry.SealAndTransferResponsibility();
+
+        uint32 residual = 0;
+        Check(Ledger::Instance().SnapshotFor(registry.OwnerID(), nullptr, &residual) && residual == 0u,
+              "已归还且身份已死的份额不得在台账里变成未履行责任");
+    }
+
     void TestOwnerThreadGuard()
     {
         Registry registry;
@@ -1782,6 +1831,7 @@ int main()
     TestUnavailableAuthorityKeepsReturn();
     TestClearRetainsEachIdentity();
     TestReapStalePendingReturns();
+    TestCloseProtocolReapsBeforeSeal();
     TestOwnerThreadGuard();
     TestForeignThreadDestroyAdopts();
     TestHandoffDuringCloseKeepsResponsibility();
