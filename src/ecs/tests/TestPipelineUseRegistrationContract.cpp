@@ -211,7 +211,8 @@ namespace
 
 int main(int, char **)
 {
-    AnsiString gate, cull_cpp, probe_cpp, gen_cpp, line_cpp, simple_line_cpp, text_cpp;
+    AnsiString gate, cull_cpp, probe_cpp, gen_cpp, line_cpp, simple_line_cpp, text_cpp,
+              debug_view_cpp;
 
     if (!ReadSource(OS_TEXT("inc/hgl/ecs/support/lifecycle/PipelineUseGate.h"), gate)
         || !ReadSource(OS_TEXT("src/ecs/support/cull/GPUCullSystem.cpp"), cull_cpp)
@@ -219,7 +220,8 @@ int main(int, char **)
         || !ReadSource(OS_TEXT("src/ecs/support/cull/ClusterWorkItemGen.cpp"), gen_cpp)
         || !ReadSource(OS_TEXT("src/ecs/support/line/LineRenderPipeline.cpp"), line_cpp)
         || !ReadSource(OS_TEXT("src/ecs/support/line/SimpleLineRenderPipeline.cpp"), simple_line_cpp)
-        || !ReadSource(OS_TEXT("src/ecs/support/text/TextRenderPipeline.cpp"), text_cpp))
+        || !ReadSource(OS_TEXT("src/ecs/support/text/TextRenderPipeline.cpp"), text_cpp)
+        || !ReadSource(OS_TEXT("src/ecs/support/debug/DebugViewPass.cpp"), debug_view_cpp))
     {
         GLogError(u8"TestPipelineUseRegistrationContract: 读取源文件失败");
         return 9;
@@ -248,6 +250,16 @@ int main(int, char **)
     g_phase = 2; TestGateFailClosed(gate);
     g_phase = 3; TestHandleAcquiredAtCreation(cull_cpp, probe_cpp, gen_cpp,
                                               line_cpp, simple_line_cpp, text_cpp);
+
+    // DebugView 的离屏绘制同样经过 `PipelineMaterialRenderer`：管线在建好后必须取
+    // 本体身份，并原样交给渲染器。漏传时门只打印「无可用本体身份」并静默丢弃绘制，
+    // 视图状态却可能仍是成功 —— 曾经就是这种「请求成功、画面为空」的形态。
+    Check(strstr(debug_view_cpp.c_str(), "pass->HandleOfPipeline(pipeline)") != nullptr,
+          "PUC-3 DebugView 离屏通道管线必须取本体身份");
+    Check(strstr(debug_view_cpp.c_str(),
+                 "PipelineMaterialRenderer renderer(entry.program,entry.pipeline,entry.pipeline_handle)")
+              != nullptr,
+          "PUC-1 DebugView 绘制必须携带管线身份");
 
     AnsiString render_pass_cpp, spm_cpp, spm_hdr;
 

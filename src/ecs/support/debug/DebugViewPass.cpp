@@ -178,6 +178,8 @@ namespace hgl::ecs
             MaterialBatch *batch=nullptr;
             ShaderProgram *program=nullptr;
             Pipeline *pipeline=nullptr;
+            // 绘制前要按本体身份登记管线 Read 用途（C03 门），裸 Pipeline* 不够。
+            PipelineHandle pipeline_handle;
         };
 
         bool SameVertexFormat(const GeometryVertexFormat &a,const GeometryVertexFormat &b)
@@ -314,11 +316,15 @@ namespace hgl::ecs
             ShaderProgram *program=manager?manager->AcquireShaderProgram(request):nullptr;
             Pipeline *pipeline=program?pass->CreatePipeline(program,batch->pipeline_config):nullptr;
             if(!pipeline) return "pipeline_creation_failed";
+            // 管线身份由所属 RenderPass 分配；没有它，PipelineUseGate 会拒绝本次绘制，
+            // 表现为「视图请求成功但屏幕/离屏结果为空」。
+            const PipelineHandle pipeline_handle=pass->HandleOfPipeline(pipeline);
+            if(!pipeline_handle.IsValid()) return "pipeline_identity_unavailable";
             bool mesh=false;
             for(const auto &stage:program->GetStageList())
                 if(stage.stage==VK_SHADER_STAGE_MESH_BIT_EXT) mesh=true;
             if(!mesh) return "program_not_meshlet";
-            prepared={batch,program,pipeline};
+            prepared={batch,program,pipeline,pipeline_handle};
             return nullptr;
         }
 
@@ -583,7 +589,7 @@ namespace hgl::ecs
         }
         for(const PreparedBatch &entry:prepared)
         {
-            PipelineMaterialRenderer renderer(entry.program,entry.pipeline);
+            PipelineMaterialRenderer renderer(entry.program,entry.pipeline,entry.pipeline_handle);
             renderer.Render(cmd,entry.batch->transform_buffer,entry.batch,
                             world->Environment().GetRenderContext(),world->GetActiveCameraRow(),
                             RenderPassSlot::Main);
