@@ -243,7 +243,16 @@ namespace
     // ── 5. 附件身份只来自登记过的纹理本体 ───────────────────────────────────
     bool TestAttachmentIdentityRequiresRegistration()
     {
-        Texture2D unregistered(nullptr,0,nullptr);
+        // 测试替身：纹理的构造/析构只对 TextureManager 开放，这里用派生类拿到
+        // 「一个未登记在任何管理器里的纹理本体」，正是本用例要验证的 fail-closed 前提。
+        class UnregisteredTexture2D final : public Texture2D
+        {
+        public:
+
+            UnregisteredTexture2D() : Texture2D(nullptr, TextureID(), nullptr) {}
+        };
+
+        UnregisteredTexture2D unregistered;
 
         const ResourceIdentity key = MakeAttachmentResourceIdentity(&unregistered);
 

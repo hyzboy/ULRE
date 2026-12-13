@@ -127,11 +127,15 @@ protected:
             data->main_view_handle = owner->RegisterImageView(data->image_view);
     }
 
+public:
+
     /// 主（附件）视图身份；未登记/无所有者时为无效句柄。
     ImageViewHandle GetMainViewHandle() const { return data ? data->main_view_handle : ImageViewHandle(); }
 
     /// bindless 伴生视图身份；尚未创建时为无效句柄。
     ImageViewHandle GetArrayViewHandle() const { return data ? data->array_view_handle : ImageViewHandle(); }
+
+protected:
 
     virtual ~Texture();
 };//class Texture
