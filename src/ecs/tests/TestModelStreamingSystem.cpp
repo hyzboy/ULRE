@@ -1,4 +1,5 @@
 #include<hgl/ecs/systems/render/streaming/ModelStreamingSystem.h>
+#include <hgl/graph/geo/GeometryFactory.h>
 #include<hgl/ecs/core/system/System.h>
 #include<hgl/graph/asset/ModelAsset.h>
 #include<hgl/graph/asset/GeometryAsset.h>
@@ -222,14 +223,14 @@ namespace
         EXPECT(geo.RegisterOwnedAsset(broken));
         broken->FailAsyncLoad("Probe: geometry read failed");
 
-        graph::Geometry            inline_geo(AnsiString("Probe/Inline"), nullptr);
+        graph::Geometry           *inline_geo = graph::GeometryFactory::Create(AnsiString("Probe/Inline"), nullptr);
         graph::mtl::MaterialRecipe recipe;
 
         graph::ModelAssetContent content;
         content.assets.emplace_back();                                  ///<空占位 ⇒ 终态
         content.assets.emplace_back(nullptr, pending, nullptr, 0);      ///<在途 ⇒ 继续等
         content.assets.emplace_back(nullptr, broken,  nullptr, 0);      ///<LoadFailed ⇒ 终态
-        content.assets.emplace_back(&inline_geo, &recipe);              ///<内联几何 ⇒ 就绪
+        content.assets.emplace_back(inline_geo, &recipe);               ///<内联几何 ⇒ 就绪
 
         int total = 0, ready = 0, failed = 0;
         ModelStreamingSystem::CountPrimitives(content, total, ready, failed, &geo);
@@ -328,7 +329,7 @@ namespace
         graph::ModelAssetRegistry registry;
         graph::SetDefaultModelAssetRegistry(&registry);
 
-        graph::Geometry            inline_geo(AnsiString("Probe/Mixed"), nullptr);
+        graph::Geometry           *inline_geo = graph::GeometryFactory::Create(AnsiString("Probe/Mixed"), nullptr);
         graph::mtl::MaterialRecipe recipe;
 
         graph::ModelAsset *asset =
@@ -338,7 +339,7 @@ namespace
         if (asset)
         {
             graph::ModelAssetContent &content = asset->GetMutableContent();
-            content.assets.emplace_back(&inline_geo, &recipe);    ///<就绪
+            content.assets.emplace_back(inline_geo, &recipe);    ///<就绪
             content.assets.emplace_back();                        ///<终态占位
 
             int total = 0, ready = 0, failed = 0;

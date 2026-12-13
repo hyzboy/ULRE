@@ -1,4 +1,5 @@
 #include<hgl/ecs/systems/render/streaming/GeometryStreamingSystem.h>
+#include <hgl/graph/geo/GeometryFactory.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/asset/LoadedFileManager.h>
 #include<hgl/asset/LoadedFileHandler.h>
@@ -242,12 +243,12 @@ namespace hgl::ecs
             }
             else
             {
-                delete owned;     ///< 句柄已消失，几何随之丢弃
+                graph::GeometryFactory::Destroy(owned);   ///< 句柄已消失：未发布的几何就地销毁
             }
         }
         else if (owned)
         {
-            delete owned;
+            graph::GeometryFactory::Destroy(owned);
         }
 
         if (handler->owner && handler->owner->geometry_registry && !owned)

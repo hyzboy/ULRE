@@ -1,4 +1,5 @@
 // 资源遥测生产注销点逐项验收（交接评审④）：PL1–PL7 纯 CPU，PL8 需真实设备
+#include <hgl/graph/geo/GeometryFactory.h>
 //（缺设备自行 [SKIP]，不折算成通过）
 //
 // 评审④指出：行为测试只覆盖了 ModelAssetRegistry，其余新增注销点的真实销毁、
@@ -226,14 +227,15 @@ namespace
     bool RegisterTestGeometry(GeometryAssetRegistry &registry, const char *name)
     {
         ManagedArray<GeometryAsset> assets;
-        ManagedArray<Geometry> geometries;
         GeometryAsset *asset = assets.Create(&registry, nullptr, nullptr);
-        TestGeometry *geo = geometries.CreateDerived<TestGeometry>(name);
+
+        // 几何必须经工厂构造：直接 new Geometry 由编译期权限挡住。
+        TestGeometry *geo = static_cast<TestGeometry *>(
+            GeometryFactory::Create(AnsiString(name), nullptr));
 
         const bool committed = asset->CommitGeometry(geo);
 
-        // 失败载荷已由句柄处置；无论成败，ManagedArray 都不能再持有它。
-        geometries.DetachAt(0);
+        // 失败载荷已由句柄处置；成功则由句柄持有，两者都不再由本函数持有。
 
         if (!committed)
         {

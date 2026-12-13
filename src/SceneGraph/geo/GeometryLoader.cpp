@@ -1,4 +1,5 @@
 #include<hgl/graph/geo/LoadGeometry.h>
+#include <hgl/graph/geo/GeometryFactory.h>
 #include<hgl/io/FileInputStream.h>
 #include<hgl/type/String.h>
 #include<hgl/type/Smart.h>
@@ -1451,7 +1452,7 @@ static Geometry *LoadGeometryFromReader(VulkanDevice *device,const GeometryVerte
 
     const U8String geo_name=ToU8String(debug_name);
 
-    Geometry *geometry = new Geometry((char *)geo_name.c_str(),geo_data);
+    Geometry *geometry = GeometryFactory::Create((char *)geo_name.c_str(),geo_data);
 
     if(!geometry)
     {
@@ -1464,7 +1465,7 @@ static Geometry *LoadGeometryFromReader(VulkanDevice *device,const GeometryVerte
     if (meshlet_data.IsValid() && !geometry->SetMeshletData(meshlet_data))
     {
         MLogError(LoadGeometry, OS_TEXT("无法绑定 Meshlet 数据到几何体：") + debug_name);
-        delete geometry;
+        GeometryFactory::Destroy(geometry);
         return nullptr;
     }
 
@@ -1616,7 +1617,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
             }
 
             if (!success && geometry)
-                delete geometry;    // 失败回滚：连带删除半成品 GeometryData 与显存缓冲
+                GeometryFactory::Destroy(geometry);    // 失败回滚：连带删除半成品 GeometryData 与显存缓冲
 
             if (job->on_complete)
                 job->on_complete(success ? geometry : nullptr, success, job->user_data);
@@ -1825,7 +1826,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
         }
 
         const U8String geo_name = ToU8String(debug_name);
-        Geometry *geometry = new Geometry((char *)geo_name.c_str(), geo_data);
+        Geometry *geometry = GeometryFactory::Create((char *)geo_name.c_str(), geo_data);
         geometry->SetBoundingVolumes(bounding_volumes);
 
         StagedGeometryJob *job = new StagedGeometryJob;

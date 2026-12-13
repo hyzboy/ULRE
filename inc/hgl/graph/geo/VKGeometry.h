@@ -184,10 +184,22 @@ protected:
 
     BoundingVolumes bounding_volumes;    ///<包围体
 
-public:
+protected:
+
+    /**
+     * @brief 构造/析构**只对 `GeometryFactory` 开放**。
+     *
+     * 业务层不得 `new Geometry` / `delete Geometry`：创建统一走
+     * `GeometryFactory::Create`，销毁统一走 `GeometryFactory::Destroy`
+     * （且只有未发布回滚或已完成退休/静默关闭才允许）。派生测试替身可以
+     * 直接调用受保护构造，这是唯一保留的派生入口。
+     */
+    friend class GeometryFactory;
 
     Geometry(const AnsiString &pn,GeometryData *pd);
     virtual ~Geometry();
+
+public:
 
           void             SetBoundingVolumes(const BoundingVolumes &bv)
           {

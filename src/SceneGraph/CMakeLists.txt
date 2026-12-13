@@ -1,4 +1,4 @@
-﻿# ============================================================================
+# ============================================================================
 # ULRE.SceneGraph
 #
 # 目录约定：
@@ -199,6 +199,7 @@ set(SG_GEO_CORE_FILES   ${SG_INCLUDE_PATH}/geo/VKGeometry.h
                         ${SG_INCLUDE_PATH}/geo/AttributeCompatibility.h
                         ${SG_INCLUDE_PATH}/geo/LoadGeometry.h
                         ${SG_INCLUDE_PATH}/geo/GeometryCreater.h
+                        ${SG_INCLUDE_PATH}/geo/GeometryFactory.h
                         ${SG_INCLUDE_PATH}/geo/GeometryBuilder.h
                         ${SG_INCLUDE_PATH}/geo/InlineGeometry.h
                         ${SG_INCLUDE_PATH}/geo/IndexGenerator.h
@@ -213,6 +214,7 @@ set(SG_GEO_CORE_FILES   ${SG_INCLUDE_PATH}/geo/VKGeometry.h
                         geo/VKGeometryData.cpp
                         geo/AttributeCompatibilityRegistry.cpp
                         geo/GeometryLoader.cpp
+                        geo/GeometryFactory.cpp
                         geo/GeometryCreater.cpp)
 
 source_group("06.Geometry\\Core" FILES ${SG_GEO_CORE_FILES})

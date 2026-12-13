@@ -1,4 +1,5 @@
 // TestPrimitiveHandleLifecycle.cpp —— P2-2：图元资产引用从裸指针迁到代际句柄
+#include <hgl/graph/geo/GeometryFactory.h>
 //
 // 判据分两类：
 //   1) 结构契约（编译期）：`GeometryData` 的跨帧身份是 `PrimitiveHandle`；
@@ -663,7 +664,7 @@ namespace
             return;
 
         // 发布一份无设备几何 ⇒ Resident（析构走 NothingToRelease，不碰 GPU）。
-        hgl::graph::Geometry *geo_obj = new hgl::graph::Geometry(AnsiString("PC4C/Ready"), nullptr);
+        hgl::graph::Geometry *geo_obj = hgl::graph::GeometryFactory::Create(AnsiString("PC4C/Ready"), nullptr);
         if (!Check(asset->CommitGeometry(geo_obj),
                    "PC4C 无设备几何提交必须成功"))
             return;
@@ -699,8 +700,8 @@ namespace
               "PC4C 退休后无注册表同样 fail-closed");
 
         // 5) 同步手工来源（无几何身份）行为不变：沿用 IsGeometryReady。
-        hgl::graph::Geometry inline_geo(AnsiString("PC4C/Inline"), nullptr);
-        hgl::graph::PrimitiveAsset inline_prim(&inline_geo, &recipe);
+        hgl::graph::Geometry *inline_geo = hgl::graph::GeometryFactory::Create(AnsiString("PC4C/Inline"), nullptr);
+        hgl::graph::PrimitiveAsset inline_prim(inline_geo, &recipe);
         Check(!inline_prim.GetGeometryHandle().IsValid(), "PC4C 内联来源不得产生几何身份");
         Check(hgl::graph::IsPrimitiveGeometryReady(inline_prim, &geo) == inline_prim.IsGeometryReady(),
               "PC4C 内联来源门禁必须与 IsGeometryReady 一致（有几何即就绪）");

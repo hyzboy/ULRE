@@ -1,4 +1,5 @@
-﻿#include<hgl/graph/geo/GeometryCreater.h>
+#include<hgl/graph/geo/GeometryCreater.h>
+#include <hgl/graph/geo/GeometryFactory.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
@@ -348,7 +349,7 @@ Geometry *GeometryCreater::Create()
         CaptureMeshletSources(geometry_data, vertices_number, index_number,
                               meshlet_positions, meshlet_indices);
 
-    Geometry *geometry=new Geometry(geometry_name,geometry_data);
+    Geometry *geometry=GeometryFactory::Create(geometry_name,geometry_data);
 
     if(!geometry)
         return(nullptr);
@@ -368,7 +369,7 @@ Geometry *GeometryCreater::Create()
             || !geometry->SetMeshletData(meshlet_data))
         {
             GLogError("[GeometryCreater] Meshlet build failed: %s", geometry_name.c_str());
-            delete geometry;
+            GeometryFactory::Destroy(geometry);
             geometry_data = nullptr;
             Clear();
             return nullptr;
@@ -452,7 +453,7 @@ Geometry *CreateGeometry(VulkanDevice *device, const GeometryVertexFormat &geome
     // Unmap just in case
     pd->UnmapAll();
 
-    Geometry *geometry = new Geometry(name, pd);
+    Geometry *geometry = GeometryFactory::Create(name, pd);
 
     if(!geometry)
     {

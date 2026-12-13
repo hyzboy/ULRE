@@ -1,4 +1,5 @@
 #include <hgl/ecs/support/line/LineBufferCommon.h>
+#include <hgl/graph/geo/GeometryFactory.h>
 #include <hgl/graph/geo/VKGeometry.h>
 #include <hgl/graph/geo/GeometryCreater.h>
 #include <hgl/graph/geo/GeometryVertexFormat.h>
@@ -38,7 +39,7 @@ namespace hgl::ecs::detail
 
             SAFE_CLEAR(entry.draw_range);
             SAFE_CLEAR(entry.data_buffer);
-            SAFE_CLEAR(entry.geometry);
+            hgl::graph::GeometryFactory::DestroyRef(entry.geometry);
             ++destroyed;
         }
 
@@ -155,7 +156,7 @@ namespace hgl::ecs::detail
     {
         SAFE_CLEAR(data_buffer);
         SAFE_CLEAR(draw_range);
-        SAFE_CLEAR(geometry);
+        hgl::graph::GeometryFactory::DestroyRef(geometry);
     }
 
     void LineBufferCandidate::Install(graph::Geometry *&out_geometry,

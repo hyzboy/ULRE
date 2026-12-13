@@ -1,4 +1,5 @@
-﻿#include<hgl/graph/asset/GeometryRetirement.h>
+#include<hgl/graph/asset/GeometryRetirement.h>
+#include <hgl/graph/geo/GeometryFactory.h>
 #include<hgl/graph/asset/GeometryAsset.h>
 #include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
 
@@ -261,7 +262,7 @@ bool GeometryRetireFinish(GeometryRetireRecord &record)
             if (GeometryState::Closing == record.geometry->GetGeometryState())
                 record.geometry->MarkGeometryRetired();
 
-            delete record.geometry;
+            GeometryFactory::Destroy(record.geometry);
             record.geometry = nullptr;
         }
         record.SetBit(RB_GEOMETRY_DELETED);

@@ -37,6 +37,7 @@
  * 池指针为空时同样不产生任何池调用（第 9 条）。因此本测试可在无图形设备的
  * `src/ecs/tests` 环境直接跑；需要注册表在场的规则由源码契约钉住。
  */
+#include <hgl/graph/geo/GeometryFactory.h>
 
 #include <hgl/graph/asset/GeometryAsset.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
@@ -663,7 +664,7 @@ namespace
         Check(!asset->IsReady(),"空句柄不再就绪");
         Check(geo_live + 1 == CountedGeometry::live,"detach 不销毁任何东西");
 
-        delete geo;                                   //未经记录接管 ⇒ 仍归调用方
+        hgl::graph::GeometryFactory::Destroy(geo);                                   //未经记录接管 ⇒ 仍归调用方
         delete asset;
     }
 

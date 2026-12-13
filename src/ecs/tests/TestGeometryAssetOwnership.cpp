@@ -23,6 +23,7 @@
 
 #include <hgl/graph/asset/GeometryAsset.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
+#include <hgl/graph/geo/GeometryFactory.h>
 #include <hgl/graph/geo/VKGeometry.h>
 #include <hgl/core/ResourceRegistryTransaction.h>
 #include <hgl/core/ResourceBorrow.h>
@@ -30,6 +31,7 @@
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <type_traits>
 
 namespace
 {
@@ -37,6 +39,14 @@ namespace
     using hgl::graph::Geometry;
     using hgl::graph::GeometryAsset;
     using hgl::graph::GeometryAssetRegistry;
+
+    // ── 编译期权限负例（c-passkey）──────────────────────────────────────────
+    // 构造/析构只对 GeometryFactory 开放：业务层既不能 new，也不能 delete。
+    // 这两条断言若失败，说明权限又被放开（它们本身就是负例，不需要运行）。
+    static_assert(!std::is_constructible_v<Geometry, const AnsiString &, hgl::graph::GeometryData *>,
+                  "业务层不得直接构造 Geometry（必须走 GeometryFactory::Create）");
+    static_assert(!std::is_destructible_v<Geometry>,
+                  "业务层不得直接 delete Geometry（必须走 GeometryFactory::Destroy）");
 
     int g_failed = 0;
     int g_passed = 0;

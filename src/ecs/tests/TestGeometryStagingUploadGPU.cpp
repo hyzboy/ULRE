@@ -1,4 +1,5 @@
 // TestGeometryStagingUploadGPU.cpp —— c01-real-upload：IO→上传→GPU 生产链的完成证据
+#include <hgl/graph/geo/GeometryFactory.h>
 //
 // 本用例在**真实设备**上走生产装载器的 Direct-to-Staging 链路：
 //
@@ -517,7 +518,7 @@ namespace
             contents_ok = VerifyDeviceBuffer(f, geometry->GetIBO(), src.indices, kIndexBytes,
                                              "indices 必须被生产上传真的写入设备侧");
 
-            delete geometry;
+            hgl::graph::GeometryFactory::Destroy(geometry);
         }
 
         // 注：不在此断言「设备被跟踪对象数回到基线」。队列首次提交会惰性分配
