@@ -186,14 +186,24 @@ $script:Categories = @(
         Note    = '业务层包含引擎内部头（GeometryFactoryInternal）；仅引擎内部模块可包含'
     }
     [pscustomobject]@{
+        Id      = 'buffer_internal_header_include'
+        Pattern = '#\s*include\s*[<"]hgl/vk/buffer/detail/BufferLifecycleAccess\.h'
+        Note    = '业务层包含引擎内部头（BufferLifecycleAccess）；受管缓冲只能经 BufferManager 句柄释放'
+    }
+    [pscustomobject]@{
+        Id      = 'buffer_internal_raii'
+        Pattern = '\bBufferAutoDelete\s*<'
+        Note    = '业务层使用引擎内部缓冲 RAII；受管缓冲必须走句柄退休'
+    }
+    [pscustomobject]@{
         Id      = 'owned_asset_registration'
         Pattern = '\bRegisterOwnedAsset\s*\('
         Note    = '外部强行塞入所有权；统一走 AdoptLoadedGeometry / AdoptRuntimeGeometry / GetOr*'
     }
     [pscustomobject]@{
         Id      = 'managed_raii_wrapper'
-        Pattern = '(?:std\s*::\s*unique_ptr|AutoDelete)\s*<\s*(?:hgl\s*::\s*)?(?:graph\s*::\s*)?(?:Geometry|GeometryAsset|Texture|VertexDataManager)\s*>'
-        Note    = '用 RAII 包装受管资源：析构即物理销毁，绕过统一退休；仅覆盖本轮已封口类型'
+        Pattern = '(?:std\s*::\s*unique_ptr|AutoDelete)\s*<\s*(?:hgl\s*::\s*)?(?:graph\s*::\s*)?(?:Geometry|GeometryAsset|Texture|VertexDataManager|BufferOwner|DeviceBuffer|IndexBuffer|VertexAttribBuffer|StagedBuffer|ReBarBuffer)\s*>'
+        Note    = '用 RAII 包装受管资源：析构即物理销毁，绕过统一退休；仅覆盖已封口类型'
     }
 )
 

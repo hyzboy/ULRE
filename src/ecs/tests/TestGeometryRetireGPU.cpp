@@ -25,6 +25,7 @@
  */
 
 #include <hgl/vk/VKInstance.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/VKDeviceCreater.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKQueue.h>
@@ -470,8 +471,8 @@ namespace
             return false;
         Check(AllZero(recycled, kDrawRowBytes), "回收复用之前绘制参数行必须被清零");
 
-        delete readback;
-        delete fill;
+        BufferLifecycleAccess::Destroy(readback);
+        BufferLifecycleAccess::Destroy(fill);
         return true;
     }
 

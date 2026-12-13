@@ -1,4 +1,5 @@
 #include<hgl/vk/VKBufferReadback.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKCommandBuffer.h>
@@ -66,7 +67,7 @@ namespace hgl::graph
             ObjectNameBuilder(AnsiString("BufferReadback:Cmd")));
         if (!cmd)
         {
-            delete staging;
+            BufferLifecycleAccess::Destroy(staging);
             return false;
         }
 
@@ -170,7 +171,7 @@ namespace hgl::graph
         }
 
         delete cmd;
-        delete staging;
+        BufferLifecycleAccess::Destroy(staging);
         return ok;
     }
 

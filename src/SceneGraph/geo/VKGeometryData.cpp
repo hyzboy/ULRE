@@ -1,4 +1,5 @@
-﻿#include<hgl/graph/geo/VKGeometryData.h>
+#include<hgl/graph/geo/VKGeometryData.h>
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/VKDevice.h>
@@ -204,7 +205,7 @@ namespace
             for(VAB *vab:vab_list)
             {
                 if(vab)
-                    delete vab;
+                    BufferLifecycleAccess::Destroy(vab);
             }
 
             DestroyIBO();
@@ -221,7 +222,7 @@ namespace
         void DestroyIBO() override
         {
             if(ibo)
-                delete ibo;
+                BufferLifecycleAccess::Destroy(ibo);
             ibo=nullptr;
         }
 
@@ -308,7 +309,7 @@ namespace
 
                     // 析构是最后一次请求：`Failed` 表示责任仍在调用方，必须显式
                     // 记录，不能假装已释放。
-                    if(buffer_manager->Release(vab)==BufferReleaseStatus::Failed)
+                    if(buffer_manager->ReleaseByHandle(vab->GetHandle(), vab->GetBufferKind(), "geometry-vab")==BufferReleaseStatus::Failed)
                         GLogError(u8"[GeometryDataPrivateBufferBM] VAB 释放未被受理，责任仍在本对象");
                 }
                 vab = nullptr;
@@ -438,7 +439,7 @@ namespace
                     GLogError(u8"[GeometryDataPrivateBufferBM] VAB 份额取得失败，拒绝发布: %s",
                               name.c_str());
 
-                    if(buffer_manager->Release(vab)==BufferReleaseStatus::Failed)
+                    if(buffer_manager->ReleaseByHandle(vab->GetHandle(), vab->GetBufferKind(), "geometry-vab")==BufferReleaseStatus::Failed)
                         GLogError(u8"[GeometryDataPrivateBufferBM] VAB 回滚未被受理，责任仍在本对象");
 
                     return(nullptr);

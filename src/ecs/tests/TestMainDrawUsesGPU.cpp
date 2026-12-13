@@ -30,6 +30,7 @@
 // 运行：`TestMainDrawUsesGPU`，退出码 0 = 全部通过；无设备/无窗口环境自行跳过并返回 0。
 
 #include <hgl/vk/VKInstance.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/VKDeviceCreater.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKQueue.h>
@@ -700,9 +701,9 @@ int main()
     if (!Check(icb != nullptr && other != nullptr && dst != nullptr,
                "ICB 与读回缓冲必须创建成功"))
     {
-        if (dst) delete dst;
-        if (other) delete other;
-        if (icb) delete icb;
+        if (dst) BufferLifecycleAccess::Destroy(dst);
+        if (other) BufferLifecycleAccess::Destroy(other);
+        if (icb) BufferLifecycleAccess::Destroy(icb);
         f.Teardown();
         return 1;
     }
@@ -736,9 +737,9 @@ int main()
                "一次性命令单元：证明后必须自动释放用途并转 Retired"))
         GLogError(u8"[rh6-main-draw] 一次性命令单元收敛未闭环");
 
-    delete dst;
-    delete other;
-    delete icb;
+    BufferLifecycleAccess::Destroy(dst);
+    BufferLifecycleAccess::Destroy(other);
+    BufferLifecycleAccess::Destroy(icb);
 
     PhaseSwapchainAcquireFailure(f);
     f.Teardown();

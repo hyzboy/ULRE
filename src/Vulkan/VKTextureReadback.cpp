@@ -1,4 +1,5 @@
 #include<hgl/vk/VKTextureReadback.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKCommandBuffer.h>
@@ -245,7 +246,7 @@ namespace hgl::graph
             ObjectNameBuilder(AnsiString("TextureReadback:Cmd")));
         if (!cmd)
         {
-            delete staging;
+            BufferLifecycleAccess::Destroy(staging);
             return false;
         }
 
@@ -348,7 +349,7 @@ namespace hgl::graph
         }
 
         delete cmd;
-        delete staging;
+        BufferLifecycleAccess::Destroy(staging);
 
         if (ok && out_info)
             *out_info = desc;
@@ -472,7 +473,7 @@ namespace hgl::graph
             ObjectNameBuilder(AnsiString("TextureReadback:BatchCmd")));
         if(!cmd)
         {
-            delete staging;
+            BufferLifecycleAccess::Destroy(staging);
             return reject("cmd_alloc_failed");
         }
 
@@ -556,7 +557,7 @@ namespace hgl::graph
             else
             {
                 delete cmd;
-                delete staging;
+                BufferLifecycleAccess::Destroy(staging);
             }
             // 稳定契约：记录失败=readback_record_failed；确定性提交被拒=readback_submit_failed
             return reject(submit_attempted?"readback_submit_failed":"readback_record_failed");
@@ -581,7 +582,7 @@ namespace hgl::graph
             copied=true;
         }
         if(mapped) staging->GetGPUBuffer()->Unmap();
-        delete staging;
+        BufferLifecycleAccess::Destroy(staging);
 
         if(!copied)
         {

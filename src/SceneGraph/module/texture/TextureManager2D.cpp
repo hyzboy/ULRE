@@ -1,4 +1,5 @@
 ﻿#include<hgl/graph/module/TextureManager.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/VKImageCreateInfo.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
@@ -129,7 +130,7 @@ Texture2D *TextureManager::CreateTexture2D(TextureCreateInfo *tci)
 
         SubmitTexture(texture_cmd_buf);
 
-        delete tci->buffer;
+        BufferLifecycleAccess::Destroy(tci->buffer);
     }
 
     delete tci;     //"delete tci" is correct,please don't use "Clear(tci)"
@@ -284,7 +285,7 @@ bool TextureManager::ChangeTexture2D(Texture2D *tex,const void *data,const VkDev
 
     bool result=ChangeTexture2D(tex,buf,scope,destinationStage);
 
-    delete buf;
+    BufferLifecycleAccess::Destroy(buf);
     return(result);
 }
 }//namespace hgl::graph

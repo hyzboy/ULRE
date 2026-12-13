@@ -1,4 +1,4 @@
-﻿#include<hgl/ecs/systems/render/light_shadow/ColorPaletteSystem.h>
+#include<hgl/ecs/systems/render/light_shadow/ColorPaletteSystem.h>
 #include<hgl/color/Color.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/graph/render/RenderContext.h>
@@ -50,7 +50,7 @@ namespace hgl::ecs
                 }
 
                 if (buffer_manager)
-                    buffer_manager->Release(buf);
+                    buffer_manager->ReleaseByHandle(buf->GetHandle(), buf->GetBufferKind(), "color-palette");
             }
             palette_ubo_managed = false;
         }

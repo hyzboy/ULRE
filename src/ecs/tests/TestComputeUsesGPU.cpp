@@ -29,6 +29,7 @@
  */
 
 #include <hgl/vk/VKInstance.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/VKDeviceCreater.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKQueue.h>
@@ -694,9 +695,9 @@ int main()
     if (!Check(ssbo != nullptr && input != nullptr && dst != nullptr,
                "compute 缓冲与读回缓冲必须创建成功"))
     {
-        if (dst) delete dst;
-        if (input) delete input;
-        if (ssbo) delete ssbo;
+        if (dst) BufferLifecycleAccess::Destroy(dst);
+        if (input) BufferLifecycleAccess::Destroy(input);
+        if (ssbo) BufferLifecycleAccess::Destroy(ssbo);
         f.Teardown();
         return 1;
     }
@@ -724,9 +725,9 @@ int main()
     PhaseCrossQueue(f, ssbo);
     PhaseRecycledSubmission(f, ssbo);
 
-    delete dst;
-    delete input;
-    delete ssbo;
+    BufferLifecycleAccess::Destroy(dst);
+    BufferLifecycleAccess::Destroy(input);
+    BufferLifecycleAccess::Destroy(ssbo);
 
     f.Teardown();
     Check(0u == f.validation_errors, "全程不得出现 Vulkan validation 错误");

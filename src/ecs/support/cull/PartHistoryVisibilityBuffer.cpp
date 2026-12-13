@@ -1,4 +1,5 @@
 #include <hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/Macro.h>
 #include <hgl/log/Log.h>
 #include <hgl/type/MemoryUtil.h>
@@ -164,7 +165,8 @@ namespace hgl::ecs
             handles_[i] = buffer_manager->RegisterDeviceBuffer(buffers_[i]);
             if(!handles_[i].IsValid())
             {
-                SAFE_CLEAR(buffers_[i]);
+                hgl::graph::BufferLifecycleAccess::Destroy(buffers_[i]);
+                buffers_[i] = nullptr;
                 GLogError("[PartHistoryVisibilityBuffer] Failed to register buffer %u",i);
                 Shutdown();
                 return false;

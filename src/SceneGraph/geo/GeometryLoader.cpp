@@ -1,4 +1,5 @@
 #include<hgl/graph/geo/LoadGeometry.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/graph/geo/GeometryFactory.h>
 #include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
 #include<hgl/io/FileInputStream.h>
@@ -1614,7 +1615,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
             if (job->staging)
             {
                 job->staging->Unmap();
-                delete job->staging;
+                BufferLifecycleAccess::Destroy(job->staging);
             }
 
             if (!success && geometry)
@@ -1745,7 +1746,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
             if (release_staging && staging)
             {
                 staging->Unmap();
-                delete staging;
+                BufferLifecycleAccess::Destroy(staging);
             }
             if (on_complete)
                 on_complete(nullptr, false, user_data);
@@ -1799,7 +1800,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
             if (staging)
             {
                 staging->Unmap();
-                delete staging;
+                BufferLifecycleAccess::Destroy(staging);
             }
 
             on_complete(geometry, geometry != nullptr, user_data);

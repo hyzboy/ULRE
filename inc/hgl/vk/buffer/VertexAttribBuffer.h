@@ -45,9 +45,13 @@ private:
         count=_count;
     }
 
-public:
+protected:
 
     ~VertexAttribBuffer()=default;
+
+    friend struct BufferLifecycleAccess;
+
+public:
 
     const VkFormat GetFormat()const { return format; }
     const uint32_t GetStride()const { return stride; }

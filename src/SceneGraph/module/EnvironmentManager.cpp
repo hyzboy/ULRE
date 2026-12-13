@@ -1,4 +1,4 @@
-﻿#include<hgl/graph/module/EnvironmentManager.h>
+#include<hgl/graph/module/EnvironmentManager.h>
 #include<hgl/graph/module/BufferManager.h>
 #include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/graph/core/GraphicsContext.h>
@@ -71,7 +71,7 @@ namespace hgl::graph
         segment = StructView<T>::Create(buf, false);
         if (!segment)
         {
-            buffer_manager->Release(buf);
+            buffer_manager->ReleaseByHandle(buf->GetHandle(), buf->GetBufferKind(), "environment-buffer");
             GLogError("[EnvironmentManager] create %s accessor failed: %s", seg_name, profile->name.c_str());
             return false;
         }
@@ -83,7 +83,7 @@ namespace hgl::graph
         {
             GLogError("[EnvironmentManager] %s 取不到设备地址（usage / 16B 对齐）：%s",
                       seg_name, profile->name.c_str());
-            buffer_manager->Release(buf);
+            buffer_manager->ReleaseByHandle(buf->GetHandle(), buf->GetBufferKind(), "environment-buffer");
             delete segment;
             segment = nullptr;
             return false;
@@ -110,7 +110,7 @@ namespace hgl::graph
         segment = nullptr;
 
         if (buffer_manager && buf)
-            buffer_manager->Release(buf);
+            buffer_manager->ReleaseByHandle(buf->GetHandle(), buf->GetBufferKind(), "environment-buffer");
     }
 
     void EnvironmentManager::EnsureDefault()

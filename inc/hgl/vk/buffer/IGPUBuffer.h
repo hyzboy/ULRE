@@ -159,8 +159,12 @@ protected:
         tracked_dirty_ranges.clear();
     }
 
-public:
+protected:
     virtual ~IGPUBuffer() = default;
+
+    friend struct BufferLifecycleAccess;
+
+public:
 
     const std::string &GetBufferName() const { return buffer_name; }
 

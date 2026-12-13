@@ -29,11 +29,15 @@ private:
 
     DeviceBuffer(VkDevice d, const DeviceBufferData &b) : BufferOwner(d, b) { buffer_kind = BufferKind::Device; }
 
-public:
+protected:
 
     // Destructor declared out-of-line so old stale OBJ files that reference
     // the virtual ~DeviceBuffer() symbol can still link against VKBuffer.obj.
     virtual ~DeviceBuffer();
+
+    friend struct BufferLifecycleAccess;
+
+public:
     VkDeviceSize GetBufferSize() const { return buf.size; }
     VkBufferUsageFlags GetUsage() const { return buf.usage; }
 

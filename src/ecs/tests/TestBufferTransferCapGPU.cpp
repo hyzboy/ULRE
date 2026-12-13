@@ -17,6 +17,7 @@
 // 运行：`TestBufferTransferCapGPU`，退出码 0 = 全部通过；无设备环境时自行跳过。
 
 #include <hgl/vk/VKInstance.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/VKDeviceCreater.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKQueue.h>
@@ -204,7 +205,7 @@ namespace
                                                    BufferAllocPolicy::Readback);
         if (!Check(dst != nullptr, "读回目标缓冲必须创建成功"))
         {
-            delete ibo;
+            BufferLifecycleAccess::Destroy(ibo);
             return false;
         }
 
@@ -218,8 +219,8 @@ namespace
                                          BufferAllocPolicy::CPUVisible);
             if (!Check(src != nullptr, "DMA 源缓冲必须创建成功"))
             {
-                delete dst;
-                delete ibo;
+                BufferLifecycleAccess::Destroy(dst);
+                BufferLifecycleAccess::Destroy(ibo);
                 return false;
             }
         }
@@ -280,10 +281,10 @@ namespace
 
         Check(contents_ok, "以 IBO 为源的真实 copy 必须把内容原样搬到目标");
 
-        delete dst;
+        BufferLifecycleAccess::Destroy(dst);
         if (src)
-            delete src;
-        delete ibo;
+            BufferLifecycleAccess::Destroy(src);
+        BufferLifecycleAccess::Destroy(ibo);
 
         return contents_ok;
     }

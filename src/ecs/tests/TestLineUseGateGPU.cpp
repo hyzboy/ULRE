@@ -20,6 +20,7 @@
  */
 
 #include <hgl/vk/VKInstance.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/VKDeviceCreater.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKCommandBuffer.h>
@@ -63,7 +64,7 @@ namespace
         Check(!ecs::detail::RecordBufferReadUse(nullptr, graph::ResourceIdentity(), "line-test"),
               "L1 空命令单元必须拒绝用途登记（不得静默放行）");
 
-        AutoDelete<graph::DeviceBuffer> buffer(device->CreateBuffer(
+        graph::BufferAutoDelete<graph::DeviceBuffer> buffer(device->CreateBuffer(
             ObjectNameBuilder(AnsiString("LineUseGateSrc")),
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 4096, 4096, nullptr,
             BufferAllocPolicy::GPUOnly, SharingMode::Exclusive));

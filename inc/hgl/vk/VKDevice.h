@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2：HGL_VK_DESCRIPTOR_POOL_FALLBACK）
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/type/String.h>
 #include<hgl/type/RectScope.h>
@@ -342,7 +343,7 @@ public: //R2-B 关闭阶段实现（由 VulkanDeviceCloseHooks 转调；宿主�
                     {
                         GLogError("[VulkanDevice] 缓冲本体身份登记失败，拒绝出厂：%s",
                                   name.base_name[0] ? name.base_name : "Buffer");
-                        delete payload;
+                        BufferLifecycleAccess::Destroy(payload);
                         return nullptr;
                     }
 

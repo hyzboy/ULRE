@@ -1,4 +1,4 @@
-﻿#include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
+#include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
 #include<hgl/vk/buffer/StructView.h>
 #include<cstdlib>
 #include<hgl/ecs/core/Context.h>
@@ -157,7 +157,7 @@ namespace hgl::ecs
             if (auto *bm = GetBufferManager(context))
             {
                 // Failed ⇒ 一字未改，责任仍在调用方；必须上报而不是静默丢弃。
-                if (bm->Release(buf) == graph::BufferReleaseStatus::Failed)
+                if (bm->ReleaseByHandle(buf->GetHandle(), buf->GetBufferKind(), "scene-ubo") == graph::BufferReleaseStatus::Failed)
                     GLogError(u8"[SceneUBO] viewport 缓冲释放被拒（身份未变），责任仍在系统侧");
             }
         }

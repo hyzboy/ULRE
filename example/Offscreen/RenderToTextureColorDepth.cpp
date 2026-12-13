@@ -448,8 +448,10 @@ private:
     /// [0] = 贴离屏颜色纹理，[1] = 贴离屏深度纹理
     DisplayCube cubes[2];
 #if ULRE_ENABLE_DEBUG_BRIDGE
-    hgl::AutoDelete<graph::DeviceBuffer> capture_buffer;
-    hgl::AutoDelete<graph::DeviceBuffer> unavailable_capture_buffer;
+    graph::DeviceBuffer *capture_buffer = nullptr;              // 归 BufferManager 持有
+    graph::DeviceBuffer *unavailable_capture_buffer = nullptr;  // 归 BufferManager 持有
+    graph::BufferHandle capture_buffer_handle;
+    graph::BufferHandle unavailable_capture_buffer_handle;
     uint64_t capture_buffer_id=0;
     uint64_t unavailable_capture_buffer_id=0;
     uint64_t capture_buffer_frame=0;
@@ -477,6 +479,12 @@ private:
             sizeof(upload),sizeof(upload),upload,graph::BufferAllocPolicy::GPUOnly,graph::SharingMode::Exclusive);
         if(!capture_buffer)
             return false;
+
+        graph::BufferManager *buffers = GetManager<graph::BufferManager>();
+        capture_buffer_handle = buffers ? buffers->RegisterDeviceBuffer(capture_buffer) : graph::BufferHandle();
+        if(!capture_buffer_handle.IsValid())
+            return false;
+
         capture_buffer_id=graph::DebugCaptureQueue::RegisterBuffer(capture_buffer,"fixture_ssbo");
         unavailable_capture_buffer=device->CreateBuffer(
             graph::ObjectNameBuilder("UnavailableFixtureSSBO"),
@@ -484,6 +492,12 @@ private:
             sizeof(upload),sizeof(upload),nullptr,graph::BufferAllocPolicy::GPUOnly,graph::SharingMode::Exclusive);
         if(!unavailable_capture_buffer)
             return false;
+
+        unavailable_capture_buffer_handle =
+            buffers ? buffers->RegisterDeviceBuffer(unavailable_capture_buffer) : graph::BufferHandle();
+        if(!unavailable_capture_buffer_handle.IsValid())
+            return false;
+
         unavailable_capture_buffer_id=graph::DebugCaptureQueue::RegisterBuffer(
             unavailable_capture_buffer,"fixture_no_transfer_src");
         return capture_buffer_id && unavailable_capture_buffer_id;
@@ -706,6 +720,53 @@ public:
     /// 设备静默后、WorkObject 析构前显式拆离屏子世界（不依赖析构顺序）。
     bool ReleaseOwnedTrees(hgl::AnsiString &io_reason) override
     {
+#if ULRE_ENABLE_DEBUG_BRIDGE
+        if (capture_buffer_handle.IsValid() || unavailable_capture_buffer_handle.IsValid())
+        {
+            // 先注销捕获登记，再把缓冲交回管理器。
+            if (capture_buffer_id)
+            {
+                graph::DebugCaptureQueue::UnregisterTarget(capture_buffer_id);
+                capture_buffer_id = 0;
+            }
+            if (unavailable_capture_buffer_id)
+            {
+                graph::DebugCaptureQueue::UnregisterTarget(unavailable_capture_buffer_id);
+                unavailable_capture_buffer_id = 0;
+            }
+
+            graph::BufferManager *buffers = GetManager<graph::BufferManager>();
+            if (!buffers)
+            {
+                io_reason = "BufferManager unavailable";
+                return false;
+            }
+
+            if (capture_buffer_handle.IsValid())
+            {
+                if (buffers->ReleaseDeviceBuffer(capture_buffer_handle) == graph::BufferReleaseStatus::Failed)
+                {
+                    io_reason = "capture buffer release rejected";
+                    return false;
+                }
+                capture_buffer_handle = graph::BufferHandle();
+            }
+
+            if (unavailable_capture_buffer_handle.IsValid())
+            {
+                if (buffers->ReleaseDeviceBuffer(unavailable_capture_buffer_handle) == graph::BufferReleaseStatus::Failed)
+                {
+                    io_reason = "unavailable capture buffer release rejected";
+                    return false;
+                }
+                unavailable_capture_buffer_handle = graph::BufferHandle();
+            }
+
+            capture_buffer            = nullptr;
+            unavailable_capture_buffer = nullptr;
+        }
+#endif
+
         if (offscreen && !offscreen->Release())
         {
             io_reason = "offscreen world dependents retained";

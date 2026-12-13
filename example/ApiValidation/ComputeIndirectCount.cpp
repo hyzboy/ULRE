@@ -122,7 +122,8 @@ private:
     PrimitiveAsset             cube_asset{};
     graph::GlobalSSBOBinding mtl_data_ssbo_accessor{};
 
-    hgl::AutoDelete<DeviceBuffer>     count_buffer;
+    DeviceBuffer     *count_buffer = nullptr;          // 归 BufferManager 持有
+    BufferHandle      count_buffer_handle;
     ComputePipeline  *compute_pipeline = nullptr;
     hgl::AutoDelete<ComputeCmdBuffer> compute_cmd;
     DeviceQueue      *compute_queue    = nullptr;
@@ -232,6 +233,15 @@ private:
             return false;
         }
 
+        // 业务层不拥有受管缓冲：登记进 BufferManager，关闭时按句柄释放。
+        BufferManager *buffers = GetManager<BufferManager>();
+        count_buffer_handle = buffers ? buffers->RegisterDeviceBuffer(count_buffer) : BufferHandle();
+        if (!count_buffer_handle.IsValid())
+        {
+            GLogError(u8"[ComputeIndirectCount] count buffer 登记失败（所有权仍在创建方）");
+            return false;
+        }
+
         // 2. 创建 Compute Pipeline（用户数据走 BDA：push constant 下发 count_buffer 地址）
         GraphicsContext *gc = GetGraphicsContext();
         if (!gc || !gc->GetMaterialManager())
@@ -262,6 +272,30 @@ private:
     }
 
 public:
+
+    /// 设备静默后、WorkObject 析构前按句柄交回受管缓冲。
+    bool ReleaseOwnedTrees(hgl::AnsiString &io_reason) override
+    {
+        if (!count_buffer_handle.IsValid())
+            return true;
+
+        BufferManager *buffers = GetManager<BufferManager>();
+        if (!buffers)
+        {
+            io_reason = "BufferManager unavailable";
+            return false;
+        }
+
+        if (buffers->ReleaseDeviceBuffer(count_buffer_handle) == BufferReleaseStatus::Failed)
+        {
+            io_reason = "count buffer release rejected";
+            return false;
+        }
+
+        count_buffer_handle = BufferHandle();
+        count_buffer        = nullptr;
+        return true;
+    }
 
     bool Init() override
     {

@@ -1,4 +1,5 @@
 ﻿#include<hgl/graph/module/TextureManager.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/VKImageCreateInfo.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
@@ -98,7 +99,7 @@ TextureCube *TextureManager::CreateTextureCube(TextureCreateInfo *tci)
 
         SubmitTexture(texture_cmd_buf);
 
-        delete tci->buffer;
+        BufferLifecycleAccess::Destroy(tci->buffer);
     }
 
     delete tci;     //"delete tci" is correct,please don't use "Clear(tci)"

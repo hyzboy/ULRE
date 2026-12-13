@@ -1,4 +1,5 @@
 #include<hgl/graph/geo/VertexDataManager.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VertexBufferAllocator.h>
@@ -85,8 +86,15 @@ namespace hgl::graph
         }
         else
         {
-            SAFE_CLEAR_OBJECT_ARRAY_OBJECT(vab,vi_count);
-            SAFE_CLEAR(ibo);
+            for(uint j=0;j<vi_count;j++)
+                if(vab[j])
+                    BufferLifecycleAccess::Destroy(vab[j]);
+
+            delete[] vab;
+            vab = nullptr;
+
+            BufferLifecycleAccess::Destroy(ibo);
+            ibo = nullptr;
         }
 
         LogVerbose(OS_TEXT("VertexDataManager destroyed."));
@@ -147,7 +155,10 @@ namespace hgl::graph
                         if (allocator)
                             allocator->ReleaseAllocatedBuffer(vab[j]);
                         else
-                            SAFE_CLEAR(vab[j]);
+                        {
+                            BufferLifecycleAccess::Destroy(vab[j]);
+                            vab[j] = nullptr;
+                        }
                     }
                 }
 
@@ -185,7 +196,10 @@ namespace hgl::graph
                     if (allocator)
                         allocator->ReleaseAllocatedBuffer(vab[i]);
                     else
-                        SAFE_CLEAR(vab[i]);
+                    {
+                        BufferLifecycleAccess::Destroy(vab[i]);
+                        vab[i] = nullptr;
+                    }
                 }
 
                 return(false);

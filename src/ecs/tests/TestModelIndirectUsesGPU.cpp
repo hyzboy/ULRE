@@ -30,6 +30,7 @@
 // 运行：`TestModelIndirectUsesGPU`，退出码 0 = 全部通过；无设备/无窗口环境自行跳过并返回 0。
 
 #include <hgl/vk/VKInstance.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/VKDeviceCreater.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKQueue.h>
@@ -685,11 +686,11 @@ int main()
     if (!Check(params && l2w_index && data_rows && extra && dst,
                "模型数据缓冲与读回缓冲必须创建成功"))
     {
-        if (dst)       delete dst;
-        if (extra)     delete extra;
-        if (data_rows) delete data_rows;
-        if (l2w_index) delete l2w_index;
-        if (params)    delete params;
+        if (dst)       BufferLifecycleAccess::Destroy(dst);
+        if (extra)     BufferLifecycleAccess::Destroy(extra);
+        if (data_rows) BufferLifecycleAccess::Destroy(data_rows);
+        if (l2w_index) BufferLifecycleAccess::Destroy(l2w_index);
+        if (params)    BufferLifecycleAccess::Destroy(params);
         f.Teardown();
         return 1;
     }
@@ -733,11 +734,11 @@ int main()
                "一次性命令单元：证明后必须自动释放用途并转 Retired"))
         GLogError(u8"[rh6-model-indirect] 一次性命令单元收敛未闭环");
 
-    delete dst;
-    delete extra;
-    delete data_rows;
-    delete l2w_index;
-    delete params;
+    BufferLifecycleAccess::Destroy(dst);
+    BufferLifecycleAccess::Destroy(extra);
+    BufferLifecycleAccess::Destroy(data_rows);
+    BufferLifecycleAccess::Destroy(l2w_index);
+    BufferLifecycleAccess::Destroy(params);
 
     f.Teardown();
     Check(0u == f.validation_errors, "全程不得出现 Vulkan validation 错误");

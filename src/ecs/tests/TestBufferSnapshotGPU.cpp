@@ -13,6 +13,7 @@
 //   7. Shutdown 排空（queue-wait 完成证明路径）
 // 无 GPU/窗口环境时记录日志并跳过（返回 0）。
 #include<hgl/ecs/support/render/FramePassScheduler.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/DebugSnapshotGPU.h>
 #include<hgl/vk/DebugSnapshotQueue.h>
 #include<hgl/vk/DebugCaptureQueue.h>
@@ -297,7 +298,7 @@ namespace
                 if(idle!=VK_SUCCESS && idle!=VK_ERROR_DEVICE_LOST)
                     GLogWarning("[TestBufferSnapshotGPU] Teardown WaitIdle result=%d",(int)idle);
             }
-            if(src) delete src;
+            if(src) BufferLifecycleAccess::Destroy(src);
             if(cmd) delete cmd;
             if(queue) delete queue;
             if(device)
@@ -756,7 +757,7 @@ int main()
         CHECK(Has(status,needle),14);                        // 第二成员 src2 也在清单
         CHECK(DSQ::Release(id),14);
         DCQ::UnregisterTarget(rid2);
-        delete src2;
+        BufferLifecycleAccess::Destroy(src2);
     }
 
     {
@@ -868,7 +869,7 @@ int main()
         CHECK(cc,16);                                        // 首块前 256 字节 = 0xCC
         CHECK(DSQ::Release(id),16);
         DCQ::UnregisterTarget(ridb);
-        delete big;
+        BufferLifecycleAccess::Destroy(big);
     }
 
     {

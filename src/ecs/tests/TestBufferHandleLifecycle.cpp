@@ -19,6 +19,7 @@
 // 运行：`TestBufferHandleLifecycle`，退出码 0 = 全部通过。
 
 #include <hgl/vk/VertexBufferAllocator.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/buffer/BufferOwner.h>
 #include <hgl/vk/buffer/BufferAccess.h>
 #include <hgl/vk/buffer/BufferView.h>
@@ -206,11 +207,11 @@ namespace
         BufferOwner *handed_over = nullptr;
         Check(map.ReleaseSlot(h1, handed_over) == BufferSlotMap::ReleaseResult::Released, "BO-2 无借用时必须立即交出载荷");
         Check(handed_over == first, "BO-2 交出的必须正是登记的载荷");
-        delete handed_over;
+        BufferLifecycleAccess::Destroy(handed_over);
 
         handed_over = nullptr;
         Check(map.ReleaseSlot(h2, handed_over) == BufferSlotMap::ReleaseResult::Released, "BO-2 第二条必须同样可释放");
-        delete handed_over;
+        BufferLifecycleAccess::Destroy(handed_over);
 
         Check(destroyed == 2, "BO-2 每条载荷必须恰好销毁一次");
         Check(map.GetStats().live_count == 0u, "BO-2 全部释放后不得有存活槽");
@@ -237,7 +238,7 @@ namespace
         Check(!Register(map, payload).IsValid(), "BO-3 容量预留失败时登记必须整体失败");
         Check(map.GetStats().live_count == 0u && map.GetStats().reserved_count == 0u,
               "BO-3 登记失败不得留下半登记");
-        delete payload;     // 生产路径在此处就地销毁已创建的 GPU 缓冲
+        BufferLifecycleAccess::Destroy(payload);     // 生产路径在此处就地销毁已创建的 GPU 缓冲
         Check(destroyed == 1, "BO-3 失败回滚必须恰好销毁一次");
         map.SetFaultInjectionForTesting(false, false, false);
 
@@ -251,7 +252,7 @@ namespace
         map.CancelRegistration(reservation);
         Check(map.GetStats().reserved_count == 0u, "BO-3 取消后在途数必须归零");
         Check(map.GetStats().live_count == 0u, "BO-3 取消后不得有存活槽");
-        delete payload;
+        BufferLifecycleAccess::Destroy(payload);
         Check(destroyed == 2, "BO-3 取消路径必须把载荷所有权交回调用方");
 
         // 3d. 容量上限：超出后必须失败而不是悄悄扩容。
@@ -267,12 +268,12 @@ namespace
         FakeBuffer *overflow = new FakeBuffer(BufferKind::Index, &destroyed);
         Check(!Register(capped, overflow).IsValid(), "BO-3 超出容量必须失败");
         Check(capped.GetStats().live_count == 1u, "BO-3 失败不得改变存活计数");
-        delete overflow;
+        BufferLifecycleAccess::Destroy(overflow);
 
         BufferOwner *handed_over = nullptr;
         Check(capped.ReleaseSlot(accepted, handed_over) == BufferSlotMap::ReleaseResult::Released,
               "BO-3 容量内那条必须可释放");
-        delete handed_over;
+        BufferLifecycleAccess::Destroy(handed_over);
         Check(destroyed == 4, "BO-3 全部路径合计销毁次数必须精确");
     }
 
@@ -318,7 +319,7 @@ namespace
         map.TakeAllAlive(alive);
         Check(alive.GetCount() == 0, "BO-4 关域已让全部槽位失效，不再有存活载荷可取");
 
-        delete payload;     // 关域后的兜底回收由所有者负责；本例直接交出所有权
+        BufferLifecycleAccess::Destroy(payload);     // 关域后的兜底回收由所有者负责；本例直接交出所有权
         Check(destroyed == 1, "BO-4 载荷最终必须恰好销毁一次");
     }
 
@@ -355,7 +356,7 @@ namespace
         Check(drained[0] == payload, "BO-5 交出的必须正是原载荷");
 
         for (int i = 0; i < drained.GetCount(); ++i)
-            delete drained[i];
+            BufferLifecycleAccess::Destroy(drained[i]);
         Check(destroyed == 1, "BO-5 载荷必须恰好销毁一次");
 
         drained.Clear();
@@ -380,7 +381,7 @@ namespace
 
         BufferOwner *handed_over = nullptr;
         Check(map.ReleaseSlot(stale, handed_over) == BufferSlotMap::ReleaseResult::Released, "BO-6 首次释放必须成功");
-        delete handed_over;
+        BufferLifecycleAccess::Destroy(handed_over);
         Check(destroyed == 1, "BO-6 首次释放必须恰好销毁一次");
 
         Check(!map.IsAlive(stale), "BO-6 释放后旧身份必须失效");
@@ -406,7 +407,7 @@ namespace
 
         handed_over = nullptr;
         Check(map.ReleaseSlot(fresh, handed_over) == BufferSlotMap::ReleaseResult::Released, "BO-6 新身份必须可释放");
-        delete handed_over;
+        BufferLifecycleAccess::Destroy(handed_over);
         Check(destroyed == 2, "BO-6 两条载荷合计恰好销毁两次");
     }
 
@@ -438,9 +439,9 @@ namespace
 
         BufferOwner *handed_over = nullptr;
         Check(map.ReleaseSlot(ibo_handle, handed_over) == BufferSlotMap::ReleaseResult::Released, "BO-7 IBO 必须可释放");
-        delete handed_over;
+        BufferLifecycleAccess::Destroy(handed_over);
         Check(map.ReleaseSlot(vab_handle, handed_over) == BufferSlotMap::ReleaseResult::Released, "BO-7 VAB 必须可释放");
-        delete handed_over;
+        BufferLifecycleAccess::Destroy(handed_over);
         Check(destroyed == 2, "BO-7 两条载荷必须各销毁一次");
     }
 
@@ -462,10 +463,10 @@ namespace
 
         FakeBuffer *after = new FakeBuffer(BufferKind::Index, &destroyed);
         Check(!Register(map, after).IsValid(), "BO-8 换代后的旧表不得再接受登记");
-        delete after;
+        BufferLifecycleAccess::Destroy(after);
 
         Check(map.GetStats().live_count == 0u, "BO-8 换代必须让全部旧槽位失效");
-        delete payload;
+        BufferLifecycleAccess::Destroy(payload);
         Check(destroyed == 2, "BO-8 载荷销毁次数必须精确");
     }
 
@@ -501,7 +502,7 @@ namespace
         Check(map.ReleaseSlot(owner_handle, handed_over) == BufferSlotMap::ReleaseResult::Released,
               "BO-9 借用归还后必须立即交出载荷");
         Check(handed_over == shared, "BO-9 交出的必须是共享载荷本身");
-        delete handed_over;
+        BufferLifecycleAccess::Destroy(handed_over);
         Check(destroyed == 1, "BO-9 共享 IBO 必须恰好销毁一次");
 
         handed_over = nullptr;
@@ -537,7 +538,7 @@ namespace
         map.TakePendingReleased(drained);
         Check(drained.GetCount() == 1, "BO-10 归还后必须交出载荷");
         for (int i = 0; i < drained.GetCount(); ++i)
-            delete drained[i];
+            BufferLifecycleAccess::Destroy(drained[i]);
         Check(destroyed == 1, "BO-10 载荷必须恰好销毁一次");
 
         Check(map.TryClose(nullptr, &blockers) == BufferSlotMap::CloseResult::Closed,
@@ -760,7 +761,7 @@ namespace
 
         // ── 不可判定 ⇒ 保守保活，绝不提前销毁 staging ──
         Check(!SegmentContains(upload_src, "task->submit_unknown = true;",
-                               "return DispatchOutcome::Submitted;", "delete task->staging_buffer"),
+                               "return DispatchOutcome::Submitted;", "BufferLifecycleAccess::Destroy(task->staging_buffer)"),
               "BO-12 不可判定分支不得销毁 staging");
         Check(SegmentContains(upload_src, "task->submit_unknown = true;",
                               "return DispatchOutcome::Submitted;", "task_scheduler.MarkInFlight(task)"),
@@ -1775,7 +1776,7 @@ namespace
             Check(drained.GetCount() == 1 && drained[0] == host,
                   "BO-18 最后一次归还必须把载荷交进待回收队列");
             for (int i = 0; i < drained.GetCount(); ++i)
-                delete drained[i];
+                BufferLifecycleAccess::Destroy(drained[i]);
             Check(destroyed == 1, "BO-18 载荷必须恰好销毁一次");
             Check(!view.IsOwnerAlive() && !view.Allowed(),
                   "BO-18 载荷真正销毁后生死门必须关闭（句柄身份早已失效，此处靠令牌）");
@@ -1877,7 +1878,7 @@ namespace
                   "BO-18 无在途借用时释放应立即交出载荷");
             Check(handed == static_cast<BufferOwner *>(late),
                   "BO-18 注册表交回的必须正是登记时那一份载荷");
-            handed->~BufferOwner();   // slab 存储 ⇒ 只能显式析构，delete 会踩非法块
+            BufferLifecycleAccess::DestroyPlacement(handed);   // slab 存储 ⇒ 只能显式析构，delete 会踩非法块
             Check(destroyed == 1, "BO-18 显式析构后计数恰好一次（下面判死断言的前提）");
 
             // 同址重建（ABA）：同一块 slab 上重新构造 ⇒ 地址相同、身份与存活令牌全新。
@@ -1994,7 +1995,7 @@ namespace
         map.TakePendingReleased(drained);
         Check(drained.GetCount() == 1, "BO-19 归还后必须交出一份载荷");
         for (int i = 0; i < drained.GetCount(); ++i)
-            delete drained[i];
+            BufferLifecycleAccess::Destroy(drained[i]);
         Check(destroyed == 1, "BO-19 载荷必须恰好销毁一次");
 
         // ── 失效句柄拒绝 ──
@@ -2012,7 +2013,7 @@ namespace
         BufferOwner *out = nullptr;
         map.ReleaseSlot(h2, out);
         Check(out == vab2, "BO-19 释放必须交出原载荷");
-        delete vab2;
+        BufferLifecycleAccess::Destroy(vab2);
 
         // ── 源码契约：CreateVAB 必须走 CommitBufferRegistration，不得 rm_buffers.Add ──
         AnsiString bm_src;
@@ -2077,7 +2078,7 @@ namespace
         map.TakePendingReleased(drained);
         Check(drained.GetCount() == 1, "BO-20 归还后必须交出一份载荷");
         for (int i = 0; i < drained.GetCount(); ++i)
-            delete drained[i];
+            BufferLifecycleAccess::Destroy(drained[i]);
         Check(destroyed == 1, "BO-20 载荷必须恰好销毁一次");
 
         // ── 失效句柄拒绝 ──
@@ -2095,7 +2096,7 @@ namespace
         BufferOwner *out = nullptr;
         map.ReleaseSlot(h2, out);
         Check(out == dev2, "BO-20 释放必须交出原载荷");
-        delete dev2;
+        BufferLifecycleAccess::Destroy(dev2);
 
         // ── 源码契约：宏必须走 CommitBufferRegistration，不得 rm_buffers.Add ──
         AnsiString bm_src;
@@ -2194,7 +2195,7 @@ namespace
             b.Reset();
             BufferOwner *th = nullptr;
             tmap.ReleaseSlot(ih, th);
-            delete ibo;
+            BufferLifecycleAccess::Destroy(ibo);
         }
 
         // 源码契约：四个门控访问入口必须存在且经 BorrowDeviceBuffer。
@@ -2248,7 +2249,7 @@ namespace
         Check(SegmentContains(bm_src,
                               "BufferHandle BufferManager::CreateDeviceBuffer(",
                               "device->TrackBuffer(",
-                              "delete buf;"),
+                              "BufferLifecycleAccess::Destroy(buf);"),
               "BO-22 登记失败必须就地销毁，不留半登记");
         Check(SegmentContains(bm_src,
                               "BufferHandle BufferManager::CreateDeviceBuffer(",
@@ -2305,7 +2306,7 @@ namespace
         BufferOwner *handed_over = nullptr;
         Check(map.ReleaseSlot(h, handed_over) == BufferSlotMap::ReleaseResult::Released,
               "BO-22 无借用时释放必须成功");
-        delete handed_over;
+        BufferLifecycleAccess::Destroy(handed_over);
         BufferBorrow dead = BufferBorrow::Borrow(map, h);
         Check(!dead, "BO-22 释放后借用必须失效");
         Check(destroyed == 1, "BO-22 释放必须恰好销毁一次");
@@ -2353,7 +2354,7 @@ namespace
         BufferOwner *handed_over = nullptr;
         Check(map.ReleaseSlot(h, handed_over) == BufferSlotMap::ReleaseResult::Released,
               "BO-23 无借用时释放必须成功");
-        delete handed_over;
+        BufferLifecycleAccess::Destroy(handed_over);
         BufferBorrow dead = BufferBorrow::Borrow(map, h);
         Check(!dead, "BO-23 释放后借用必须失效");
         Check(destroyed == 1, "BO-23 释放必须恰好销毁一次");
@@ -2405,7 +2406,7 @@ namespace
         BufferOwner *handed_over = nullptr;
         Check(map.ReleaseSlot(h, handed_over) == BufferSlotMap::ReleaseResult::Released,
               "BO-24 无借用时释放必须成功");
-        delete handed_over;
+        BufferLifecycleAccess::Destroy(handed_over);
         BufferBorrow dead = BufferBorrow::Borrow(map, h);
         Check(!dead, "BO-24 释放后借用必须失效");
         Check(destroyed == 1, "BO-24 释放必须恰好销毁一次");
@@ -2654,7 +2655,7 @@ namespace
         Check(SegmentContains(gd_src,
                               "~GeometryDataPrivateBuffer()",
                               "IndexBuffer *CreateIBO",
-                              "delete vab"),
+                              "BufferLifecycleAccess::Destroy(vab)"),
               "BO-26 GeometryDataPrivateBuffer 析构必须 delete vab");
         Check(SegmentContains(gd_src,
                               "~GeometryDataPrivateBuffer()",
@@ -2684,8 +2685,8 @@ namespace
         Check(SegmentContains(vdm_src,
                               "VertexDataManager::~VertexDataManager()",
                               "VertexDataManager destroyed.",
-                              "SAFE_CLEAR(ibo)"),
-              "BO-26 VDM 析构 device 路径必须 SAFE_CLEAR ibo");
+                              "BufferLifecycleAccess::Destroy(ibo)"),
+              "BO-26 VDM 析构 device 路径必须经内部访问器销毁 ibo");
 
         // 26d：GeometryLoader staging 任务级瞬态（finalize 时 delete）
         AnsiString gl_src;
@@ -2697,7 +2698,7 @@ namespace
         Check(SegmentContains(gl_src,
                               "FinalizeStagedGeometryJob",
                               "on_complete",
-                              "delete job->staging"),
+                              "BufferLifecycleAccess::Destroy(job->staging)"),
               "BO-26 GeometryLoader finalize 必须 delete staging");
 
         // 26e：BufferView::GetWindowData 已含生死判定（liveness 门控）
@@ -2923,7 +2924,7 @@ namespace
         BufferOwner *handed_over = nullptr;
         Check(map.ReleaseSlot(handle, handed_over) == BufferSlotMap::ReleaseResult::Released,
               "BO-31 无租约残留时释放必须即时交出载荷");
-        delete handed_over;
+        BufferLifecycleAccess::Destroy(handed_over);
         Check(destroyed == 1, "BO-31 载荷必须恰好销毁一次");
 
         // 31c：buffer 路径上唯一的无租约生产入口必须已被删除（结构性归零，
@@ -2952,7 +2953,7 @@ namespace
         }
         Check(SegmentContains(wgr, "void WorldGPUResources::Release(",
                               "void WorldGPUResources::UploadEntityGPUDirtyRows(",
-                              "bm->Release(world_addresses_buffer)"),
+                              "bm->ReleaseByHandle(world_addresses_buffer->GetHandle()"),
               "BO-31 WorldGPUResources 必须经 BufferManager 释放自持缓冲");
         Check(CountOccurrences(wgr, "GetWindowData") == 0,
               "BO-31 WorldGPUResources 不得裸取映射窗口指针");
@@ -2963,8 +2964,9 @@ namespace
             Check(false, "BO-31 TextRenderPipeline.cpp 必须可读");
             return;
         }
-        Check(SegmentContains(trp, "res.char_info_view.reset();", "SAFE_CLEAR(res.char_instance_buffer);",
-                              "SAFE_CLEAR(res.char_info_buffer);"),
+        Check(SegmentContains(trp, "res.char_info_view.reset();",
+                              "BufferLifecycleAccess::Destroy(res.char_instance_buffer);",
+                              "BufferLifecycleAccess::Destroy(res.char_info_buffer);"),
               "BO-31 TextRenderPipeline 必须先释放视图再释放缓冲");
         Check(CountOccurrences(trp, "GetWindowData") == 0,
               "BO-31 TextRenderPipeline 不得裸取映射窗口指针");
@@ -4219,7 +4221,7 @@ namespace
         Check(map.ReleaseSlotGuaranteed(managed, handed) ==
                   BufferSlotMap::ReleaseResult::Released,
               "BO-41 旧载荷必须可交回");
-        delete handed;
+        BufferLifecycleAccess::Destroy(handed);
 
         int destroyed_second = 0;
         FakeBuffer *const rebuilt = new FakeBuffer(BufferKind::Index, &destroyed_second);
@@ -4514,7 +4516,7 @@ void TestTextSSBOResizeContract()
           "L3-4b 候选视图无效必须直接失败");
     Check(SegmentContains(text_src, "bool RebuildTextSSBO(",
                           "void TextRenderPipeline::FlushRetiredSSBOs",
-                          "delete candidate;"),
+                          "BufferLifecycleAccess::Destroy(candidate);"),
           "L3-4b 候选失败必须丢弃候选");
     Check(OrderedBefore(text_src, "if (!candidate_view || !candidate_view->IsValid())",
                         "slot_view.reset();"),

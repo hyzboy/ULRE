@@ -1,4 +1,5 @@
 #include <hgl/ecs/support/line/SimpleLineRenderPipeline.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/graph/geo/GeometryFactory.h>
 #include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
 #include <hgl/ecs/core/Context.h>
@@ -101,7 +102,7 @@ namespace hgl::ecs
         SAFE_CLEAR(data_buffer);
         SAFE_CLEAR(draw_range);
         hgl::graph::GeometryFactoryInternal::DestroyRef(geometry);
-        SAFE_CLEAR(mesh_draw_params);
+        hgl::graph::BufferLifecycleAccess::Destroy(mesh_draw_params); mesh_draw_params=nullptr;
         line_count   = 0;
         gpu_capacity = 0;
         backoff.Reset();

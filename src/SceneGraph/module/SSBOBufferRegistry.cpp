@@ -1,4 +1,5 @@
-﻿#include <hgl/graph/module/SSBOBufferRegistry.h>
+#include <hgl/graph/module/SSBOBufferRegistry.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/module/BufferManager.h>
 #include <hgl/vk/buffer/DeviceBuffer.h>
@@ -124,7 +125,7 @@ void SSBOBufferRegistry::Release()
 
     if (null_row_buffer)
     {
-        delete null_row_buffer;
+        BufferLifecycleAccess::Destroy(null_row_buffer);
         null_row_buffer = nullptr;
     }
     null_row_address = 0;
@@ -138,9 +139,9 @@ void SSBOBufferRegistry::Release()
             continue;
 
         if (buffer_manager)
-            buffer_manager->Release(binding.buffer);
+            buffer_manager->ReleaseByHandle(binding.buffer->GetHandle(), binding.buffer->GetBufferKind(), "ssbo-binding");
         else
-            delete binding.buffer;
+            BufferLifecycleAccess::Destroy(binding.buffer);
 
         binding.buffer = nullptr;
         binding.element_capacity = 0;
@@ -398,9 +399,9 @@ bool SSBOBufferRegistry::ClearDomain(const mtl::SSBOAddress &address)
     {
         auto *buffer_manager = GetGraphicsContext() ? GetGraphicsContext()->GetBufferManager() : nullptr;
         if (buffer_manager)
-            buffer_manager->Release(binding.buffer);
+            buffer_manager->ReleaseByHandle(binding.buffer->GetHandle(), binding.buffer->GetBufferKind(), "ssbo-binding");
         else
-            delete binding.buffer;
+            BufferLifecycleAccess::Destroy(binding.buffer);
     }
 
     binding.element_capacity = 0;

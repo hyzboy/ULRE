@@ -1,4 +1,5 @@
 #include <hgl/ecs/support/cull/ClusterWorkItemGen.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 
 #include <hgl/ecs/support/cull/CullComputeUse.h>
 #include <hgl/ecs/support/lifecycle/PipelineUseGate.h>
@@ -252,15 +253,15 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     {
         if (buffer_manager_)
         {
-            buffer_manager_->Release(buf_candidate);
-            buffer_manager_->Release(buf_emitted);
-            buffer_manager_->Release(buf_count);
+            buffer_manager_->ReleaseByHandle((buf_candidate)->GetHandle(), (buf_candidate)->GetBufferKind(), "cluster-workitem");
+            buffer_manager_->ReleaseByHandle((buf_emitted)->GetHandle(), (buf_emitted)->GetBufferKind(), "cluster-workitem");
+            buffer_manager_->ReleaseByHandle((buf_count)->GetHandle(), (buf_count)->GetBufferKind(), "cluster-workitem");
         }
         else
         {
-            delete buf_candidate;
-            delete buf_emitted;
-            delete buf_count;
+            hgl::graph::BufferLifecycleAccess::Destroy(buf_candidate);
+            hgl::graph::BufferLifecycleAccess::Destroy(buf_emitted);
+            hgl::graph::BufferLifecycleAccess::Destroy(buf_count);
         }
     };
 
@@ -462,15 +463,15 @@ bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
     hgl::AutoDelete<graph::DeviceQueue> queue(pending_run_.queue);
     if (buffer_manager_)
     {
-        buffer_manager_->Release(pending_run_.candidate);
-        buffer_manager_->Release(pending_run_.emitted);
-        buffer_manager_->Release(pending_run_.count);
+        buffer_manager_->ReleaseByHandle((pending_run_.candidate)->GetHandle(), (pending_run_.candidate)->GetBufferKind(), "cluster-workitem");
+        buffer_manager_->ReleaseByHandle((pending_run_.emitted)->GetHandle(), (pending_run_.emitted)->GetBufferKind(), "cluster-workitem");
+        buffer_manager_->ReleaseByHandle((pending_run_.count)->GetHandle(), (pending_run_.count)->GetBufferKind(), "cluster-workitem");
     }
     else
     {
-        delete pending_run_.candidate;
-        delete pending_run_.emitted;
-        delete pending_run_.count;
+        hgl::graph::BufferLifecycleAccess::Destroy(pending_run_.candidate);
+        hgl::graph::BufferLifecycleAccess::Destroy(pending_run_.emitted);
+        hgl::graph::BufferLifecycleAccess::Destroy(pending_run_.count);
     }
     pending_run_ = PendingRun{};
     return true;
@@ -549,15 +550,15 @@ void ClusterWorkItemGen::ReleaseSlot(StreamSlot &s)
 {
     if (buffer_manager_)
     {
-        buffer_manager_->Release(s.candidate);
-        buffer_manager_->Release(s.emitted);
-        buffer_manager_->Release(s.count);
+        buffer_manager_->ReleaseByHandle((s.candidate)->GetHandle(), (s.candidate)->GetBufferKind(), "cluster-workitem");
+        buffer_manager_->ReleaseByHandle((s.emitted)->GetHandle(), (s.emitted)->GetBufferKind(), "cluster-workitem");
+        buffer_manager_->ReleaseByHandle((s.count)->GetHandle(), (s.count)->GetBufferKind(), "cluster-workitem");
     }
     else
     {
-        delete s.candidate;
-        delete s.emitted;
-        delete s.count;
+        hgl::graph::BufferLifecycleAccess::Destroy(s.candidate);
+        hgl::graph::BufferLifecycleAccess::Destroy(s.emitted);
+        hgl::graph::BufferLifecycleAccess::Destroy(s.count);
     }
     // §83.4：释放本槽自建的命令缓冲（外部 CB 的 owned_cmd 恒空）。能走到这里
     // 说明槽已非 Recording/Submitted（StreamRelease 门禁），GPU 已完成，可安全销毁。
@@ -595,7 +596,7 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
     // ── 候选表：分配只增不减，本批只上传 candidate_count 行 ──
     if (!s.candidate || s.candidate_rows < in.candidate_count)
     {
-        if (buffer_manager_) buffer_manager_->Release(s.candidate); else delete s.candidate;
+        if (buffer_manager_) buffer_manager_->ReleaseByHandle((s.candidate)->GetHandle(), (s.candidate)->GetBufferKind(), "cluster-workitem"); else hgl::graph::BufferLifecycleAccess::Destroy(s.candidate);
         s.candidate = nullptr;
         s.candidate_handle = BufferHandle();
         s.candidate_rows = 0;
@@ -605,7 +606,7 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
         { GLogError(u8"[ClusterWorkItemGen] 帧槽候选表分配失败"); return false; }
         s.candidate_handle = buffer_manager_->RegisterDeviceBuffer(s.candidate);
         if (!s.candidate_handle.IsValid())
-        { SAFE_CLEAR(s.candidate); GLogError(u8"[ClusterWorkItemGen] 帧槽候选表登记失败"); return false; }
+        { hgl::graph::BufferLifecycleAccess::Destroy(s.candidate); s.candidate=nullptr; GLogError(u8"[ClusterWorkItemGen] 帧槽候选表登记失败"); return false; }
         s.candidate_rows = in.candidate_count;
     }
     else if (!buffer_manager_->WriteDeviceBuffer(s.candidate_handle, in.candidates, 0,
@@ -632,7 +633,7 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
 
     if (!s.emitted || s.emitted_rows < in.capacity)
     {
-        if (buffer_manager_) buffer_manager_->Release(s.emitted); else delete s.emitted;
+        if (buffer_manager_) buffer_manager_->ReleaseByHandle((s.emitted)->GetHandle(), (s.emitted)->GetBufferKind(), "cluster-workitem"); else hgl::graph::BufferLifecycleAccess::Destroy(s.emitted);
         s.emitted = nullptr;
         s.emitted_handle = BufferHandle();
         s.emitted_rows = 0;
@@ -642,7 +643,7 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
         { GLogError(u8"[ClusterWorkItemGen] 帧槽发射表分配失败"); return false; }
         s.emitted_handle = buffer_manager_->RegisterDeviceBuffer(s.emitted);
         if (!s.emitted_handle.IsValid())
-        { SAFE_CLEAR(s.emitted); GLogError(u8"[ClusterWorkItemGen] 帧槽发射表登记失败"); return false; }
+        { hgl::graph::BufferLifecycleAccess::Destroy(s.emitted); s.emitted=nullptr; GLogError(u8"[ClusterWorkItemGen] 帧槽发射表登记失败"); return false; }
         s.emitted_rows = in.capacity;
         if (!fill_sentinel(in.capacity))
         { GLogError(u8"[ClusterWorkItemGen] 帧槽发射表预置哨兵失败"); return false; }
@@ -663,7 +664,7 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
         { GLogError(u8"[ClusterWorkItemGen] 帧槽计数表分配失败"); return false; }
         s.count_handle = buffer_manager_->RegisterDeviceBuffer(s.count);
         if (!s.count_handle.IsValid())
-        { SAFE_CLEAR(s.count); GLogError(u8"[ClusterWorkItemGen] 帧槽计数表登记失败"); return false; }
+        { hgl::graph::BufferLifecycleAccess::Destroy(s.count); s.count=nullptr; GLogError(u8"[ClusterWorkItemGen] 帧槽计数表登记失败"); return false; }
     }
     else if (!buffer_manager_->WriteDeviceBuffer(s.count_handle, count_init, 0, sizeof(count_init)))
     {

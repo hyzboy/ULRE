@@ -211,9 +211,17 @@ private:
             static_cast<BufferOwner *>(user)->InvalidateContent();
     }
 
-public:
+protected:
 
     virtual ~BufferOwner();
+
+    /// 引擎内部销毁入口（定义在 detail/BufferLifecycleAccess.h）。
+    friend struct BufferLifecycleAccess;
+
+    /// 载荷簿（`PayloadLedger<BufferOwner>`）的唯一销毁点经 `AutoDelete` 完成。
+    friend class ::hgl::AutoDelete<BufferOwner>;
+
+public:
 
             VkBuffer                    GetBuffer    () const { return buf.buffer; }
             VkDevice                    GetVkDevice  () const { return device; }

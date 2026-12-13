@@ -166,7 +166,7 @@ void GlobalSSBOBufferRegistry::Release()
         if (auto *gc = GetGraphicsContext())
         {
             if (auto *bm = gc->GetBufferManager())
-                bm->Release(global_addresses_table_buffer);
+                bm->ReleaseByHandle(global_addresses_table_buffer->GetHandle(), global_addresses_table_buffer->GetBufferKind(), "global-ssbo");
         }
         global_addresses_table_buffer = nullptr;
     }

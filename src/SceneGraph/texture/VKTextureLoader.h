@@ -2,6 +2,7 @@
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/graph/texture/TextureLoader.h>
 #include<hgl/graph/module/TextureManager.h>
 #include<hgl/vk/VKTextureCreateInfo.h>
@@ -33,7 +34,8 @@ public:
     {
         // 未发布回滚：这张纹理由 `tex_manager` 创建并已在册，只能交回它销毁。
         ReleasePendingTexture();
-        SAFE_CLEAR(buf);
+        BufferLifecycleAccess::Destroy(buf);
+        buf = nullptr;
     }
 
     /// 交出未完成加载的纹理（发布前的失败回滚）；已发布/不属于本管理器时如实报错。
@@ -50,7 +52,8 @@ public:
 
     void *OnBegin(uint32 total_bytes,const VkFormat &tex_format) override
     {
-        SAFE_CLEAR(buf);
+        BufferLifecycleAccess::Destroy(buf);
+        buf = nullptr;
 
         if(!CheckVulkanFormat(tex_format))
             return(nullptr);

@@ -52,6 +52,7 @@ CreateProject(BadApp Bad.cpp)
     Set-Content -LiteralPath (Join-Path $exampleDir "Bad.cpp") -Encoding ASCII -Value @'
 #include <hgl/framework/WorkManager.h>
 #include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 
 struct Geometry;
 
@@ -73,6 +74,8 @@ class BadApp : public hgl::WorkObject
         GetGeometryAssetRegistry()->RegisterOwnedAsset(nullptr);
         GetGeometryAssetRegistry()->ClearForTests();
         AutoDelete<Geometry> leaked;
+        AutoDelete<DeviceBuffer> leaked_buffer;
+        BufferAutoDelete<DeviceBuffer> internal_buffer;
         std::exit(3);
     }
 };
@@ -87,8 +90,8 @@ class BadApp : public hgl::WorkObject
     Assert ($scanExit -eq 0) "违规样例的审计模式仍返回 0（审计不失败）"
     Assert (@($scan.findings).Count -ge 5) "违规样例被识别为多条命中"
     foreach ($expect in @('geometry_delete', 'scoped_clear_vertex_pool', 'registry_clear', 'new_vertex_pool', 'vk_destroy',
-            'test_backdoor', 'geometry_factory_bypass', 'internal_header_include', 'owned_asset_registration',
-            'managed_raii_wrapper')) {
+            'test_backdoor', 'geometry_factory_bypass', 'internal_header_include', 'buffer_internal_header_include',
+            'buffer_internal_raii', 'owned_asset_registration', 'managed_raii_wrapper')) {
         Assert ($cats -contains $expect) "识别类别 $expect"
     }
 

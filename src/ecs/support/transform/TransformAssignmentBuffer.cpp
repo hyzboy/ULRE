@@ -1,8 +1,9 @@
-﻿/**
+/**
  * TransformAssignmentBuffer.cpp - ECS Transform 分配缓冲实现
  */
 
 #include<hgl/common/RenderOptions.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKShaderProgram.h>
@@ -310,11 +311,11 @@ namespace hgl::ecs
         if (buffer_manager)
         {
             if (transform_buffer)
-                buffer_manager->Release(transform_buffer);
+                buffer_manager->ReleaseByHandle(transform_buffer->GetHandle(), transform_buffer->GetBufferKind(), "transform-assignment");
         }
         else
         {
-            SAFE_CLEAR(transform_buffer);
+            hgl::graph::BufferLifecycleAccess::Destroy(transform_buffer); transform_buffer=nullptr;
         }
 
         transform_buffer = nullptr;

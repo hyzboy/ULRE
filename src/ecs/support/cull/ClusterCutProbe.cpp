@@ -1,4 +1,5 @@
 #include<hgl/ecs/support/cull/ClusterCutProbe.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 
 #include<hgl/ecs/support/cull/ClusterWorkItemGen.h>
 #include<hgl/ecs/support/cull/CullComputeUse.h>
@@ -105,27 +106,27 @@ bool ClusterCutProbe::WaitPending(ClusterWorkItemGen *gen, uint64_t timeout_ns)
     hgl::AutoDelete<graph::DeviceQueue> queue(pending_.queue);
     if (buffer_manager_)
     {
-        buffer_manager_->Release(pending_.work_item);
-        buffer_manager_->Release(pending_.meta);
-        buffer_manager_->Release(pending_.group);
-        buffer_manager_->Release(pending_.selected);
-        buffer_manager_->Release(pending_.header);
-        buffer_manager_->Release(pending_.nf);
-        buffer_manager_->Release(pending_.diag);
-        buffer_manager_->Release(pending_.l2w);
-        buffer_manager_->Release(pending_.params);
+        buffer_manager_->ReleaseByHandle((pending_.work_item)->GetHandle(), (pending_.work_item)->GetBufferKind(), "cluster-cut");
+        buffer_manager_->ReleaseByHandle((pending_.meta)->GetHandle(), (pending_.meta)->GetBufferKind(), "cluster-cut");
+        buffer_manager_->ReleaseByHandle((pending_.group)->GetHandle(), (pending_.group)->GetBufferKind(), "cluster-cut");
+        buffer_manager_->ReleaseByHandle((pending_.selected)->GetHandle(), (pending_.selected)->GetBufferKind(), "cluster-cut");
+        buffer_manager_->ReleaseByHandle((pending_.header)->GetHandle(), (pending_.header)->GetBufferKind(), "cluster-cut");
+        buffer_manager_->ReleaseByHandle((pending_.nf)->GetHandle(), (pending_.nf)->GetBufferKind(), "cluster-cut");
+        buffer_manager_->ReleaseByHandle((pending_.diag)->GetHandle(), (pending_.diag)->GetBufferKind(), "cluster-cut");
+        buffer_manager_->ReleaseByHandle((pending_.l2w)->GetHandle(), (pending_.l2w)->GetBufferKind(), "cluster-cut");
+        buffer_manager_->ReleaseByHandle((pending_.params)->GetHandle(), (pending_.params)->GetBufferKind(), "cluster-cut");
     }
     else
     {
-        delete pending_.work_item;
-        delete pending_.meta;
-        delete pending_.group;
-        delete pending_.selected;
-        delete pending_.header;
-        delete pending_.nf;
-        delete pending_.diag;
-        delete pending_.l2w;
-        delete pending_.params;
+        hgl::graph::BufferLifecycleAccess::Destroy(pending_.work_item);
+        hgl::graph::BufferLifecycleAccess::Destroy(pending_.meta);
+        hgl::graph::BufferLifecycleAccess::Destroy(pending_.group);
+        hgl::graph::BufferLifecycleAccess::Destroy(pending_.selected);
+        hgl::graph::BufferLifecycleAccess::Destroy(pending_.header);
+        hgl::graph::BufferLifecycleAccess::Destroy(pending_.nf);
+        hgl::graph::BufferLifecycleAccess::Destroy(pending_.diag);
+        hgl::graph::BufferLifecycleAccess::Destroy(pending_.l2w);
+        hgl::graph::BufferLifecycleAccess::Destroy(pending_.params);
     }
     pending_ = PendingDispatch{};
     return true;
@@ -410,27 +411,27 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     {
         if (buffer_manager_)
         {
-            buffer_manager_->Release(buf_work_item);
-            buffer_manager_->Release(buf_meta);
-            buffer_manager_->Release(buf_group);
-            buffer_manager_->Release(buf_selected);
-            buffer_manager_->Release(buf_header);
-            buffer_manager_->Release(buf_nf);
-            buffer_manager_->Release(buf_diag);
-            buffer_manager_->Release(buf_l2w);
-            buffer_manager_->Release(buf_params);
+            buffer_manager_->ReleaseByHandle((buf_work_item)->GetHandle(), (buf_work_item)->GetBufferKind(), "cluster-cut");
+            buffer_manager_->ReleaseByHandle((buf_meta)->GetHandle(), (buf_meta)->GetBufferKind(), "cluster-cut");
+            buffer_manager_->ReleaseByHandle((buf_group)->GetHandle(), (buf_group)->GetBufferKind(), "cluster-cut");
+            buffer_manager_->ReleaseByHandle((buf_selected)->GetHandle(), (buf_selected)->GetBufferKind(), "cluster-cut");
+            buffer_manager_->ReleaseByHandle((buf_header)->GetHandle(), (buf_header)->GetBufferKind(), "cluster-cut");
+            buffer_manager_->ReleaseByHandle((buf_nf)->GetHandle(), (buf_nf)->GetBufferKind(), "cluster-cut");
+            buffer_manager_->ReleaseByHandle((buf_diag)->GetHandle(), (buf_diag)->GetBufferKind(), "cluster-cut");
+            buffer_manager_->ReleaseByHandle((buf_l2w)->GetHandle(), (buf_l2w)->GetBufferKind(), "cluster-cut");
+            buffer_manager_->ReleaseByHandle((buf_params)->GetHandle(), (buf_params)->GetBufferKind(), "cluster-cut");
         }
         else
         {
-            delete buf_work_item;
-            delete buf_meta;
-            delete buf_group;
-            delete buf_selected;
-            delete buf_header;
-            delete buf_nf;
-            delete buf_diag;
-            delete buf_l2w;
-            delete buf_params;
+            hgl::graph::BufferLifecycleAccess::Destroy(buf_work_item);
+            hgl::graph::BufferLifecycleAccess::Destroy(buf_meta);
+            hgl::graph::BufferLifecycleAccess::Destroy(buf_group);
+            hgl::graph::BufferLifecycleAccess::Destroy(buf_selected);
+            hgl::graph::BufferLifecycleAccess::Destroy(buf_header);
+            hgl::graph::BufferLifecycleAccess::Destroy(buf_nf);
+            hgl::graph::BufferLifecycleAccess::Destroy(buf_diag);
+            hgl::graph::BufferLifecycleAccess::Destroy(buf_l2w);
+            hgl::graph::BufferLifecycleAccess::Destroy(buf_params);
         }
     };
 

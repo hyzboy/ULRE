@@ -1,6 +1,7 @@
 ﻿#include<hgl/graph/tile/TileData.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/graph/module/TextureManager.h>
 
 namespace hgl::graph
@@ -59,7 +60,8 @@ namespace hgl::graph
 
     TileData::~TileData()
     {
-        SAFE_CLEAR(tile_buffer);
+        BufferLifecycleAccess::Destroy(tile_buffer);
+        tile_buffer = nullptr;
         //SAFE_CLEAR(tile_texture);     //TextureManager会自动管理Texture对象的生命周期，所以不需要在这里删除
     }
 

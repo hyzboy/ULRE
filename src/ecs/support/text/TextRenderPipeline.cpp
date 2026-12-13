@@ -1,4 +1,5 @@
 #include<hgl/ecs/support/text/TextRenderPipeline.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/common/DescriptorSetTypeDef.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/components/TextComponent.h>
@@ -165,11 +166,11 @@ namespace hgl::ecs
             // L3-4b：被替换下来的旧 SSBO 在析构阶段一律释放（关闭序列保证设备静默
             // 或已丢失）；先放它们，再放当前在用的三表。
             for (int i = 0; i < res.retired_ssbo.GetCount(); ++i)
-                delete res.retired_ssbo[i].buffer;
+                hgl::graph::BufferLifecycleAccess::Destroy(res.retired_ssbo[i].buffer);
 
             res.retired_ssbo.Clear();
 
-            SAFE_CLEAR(res.mesh_draw_params);
+            hgl::graph::BufferLifecycleAccess::Destroy(res.mesh_draw_params); res.mesh_draw_params=nullptr;
 
             // 每字体独立描述符集（多 FontSource 互不覆盖）
 
@@ -177,9 +178,9 @@ namespace hgl::ecs
             res.char_info_view.reset();
             res.char_style_view.reset();
             res.char_instance_view.reset();
-            SAFE_CLEAR(res.char_info_buffer);
-            SAFE_CLEAR(res.char_style_buffer);
-            SAFE_CLEAR(res.char_instance_buffer);
+            hgl::graph::BufferLifecycleAccess::Destroy(res.char_info_buffer); res.char_info_buffer=nullptr;
+            hgl::graph::BufferLifecycleAccess::Destroy(res.char_style_buffer); res.char_style_buffer=nullptr;
+            hgl::graph::BufferLifecycleAccess::Destroy(res.char_instance_buffer); res.char_instance_buffer=nullptr;
 
             if (res.material && material_manager)
             {
@@ -213,8 +214,7 @@ namespace hgl::ecs
 
             if (res.material_instance_addresses_buffer && buffer_manager)
             {
-                buffer_manager->Release(
-                    res.material_instance_addresses_buffer);
+                buffer_manager->ReleaseByHandle(res.material_instance_addresses_buffer->GetHandle(), res.material_instance_addresses_buffer->GetBufferKind(), "text-pipeline");
                 res.material_instance_addresses_buffer = nullptr;
             }
 
@@ -446,7 +446,7 @@ namespace hgl::ecs
             if (!candidate_view || !candidate_view->IsValid())
             {
                 GLogError("[TextRenderPipeline] %s 扩容失败：映射视图无效", name);
-                delete candidate;
+                hgl::graph::BufferLifecycleAccess::Destroy(candidate);
                 return false;
             }
 
@@ -497,7 +497,7 @@ namespace hgl::ecs
                 // 只有 `ready_epoch == UINT64_MAX` 的条目会一直挂到静默/丢设备。
                 if (entry.buffer && entry.ready_epoch <= proven_completed)
                 {
-                    delete entry.buffer;
+                    hgl::graph::BufferLifecycleAccess::Destroy(entry.buffer);
                     continue;
                 }
 
@@ -687,8 +687,7 @@ namespace hgl::ecs
 
                 if (material_instance_addresses_buffer && buffer_manager)
                 {
-                    buffer_manager->Release(
-                        material_instance_addresses_buffer);
+                    buffer_manager->ReleaseByHandle(material_instance_addresses_buffer->GetHandle(), material_instance_addresses_buffer->GetBufferKind(), "text-pipeline");
                 }
 
 

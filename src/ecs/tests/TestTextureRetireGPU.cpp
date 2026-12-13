@@ -280,7 +280,7 @@ namespace
             if (!proven)
                 p.device->WaitIdle();
             if (cmd) { delete cmd; cmd = nullptr; }
-            if (fill) { delete fill; fill = nullptr; }
+            if (fill) { BufferLifecycleAccess::Destroy(fill); fill = nullptr; }
         }
     };
 

@@ -50,9 +50,13 @@ private:
             stride=0;
     }
 
-public:
+protected:
 
     ~IndexBuffer()=default;
+
+    friend struct BufferLifecycleAccess;
+
+public:
 
     const IndexType     GetType     ()const{return index_type;}
     const uint          GetStride   ()const{return stride;}

@@ -1,4 +1,5 @@
 #include<hgl/graph/module/BufferManager.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKDeviceAttribute.h>
 #include<hgl/log/Log.h>
@@ -49,7 +50,7 @@ VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *data,
 
     if (!handle.IsValid())
     {
-        delete vb;
+        BufferLifecycleAccess::Destroy(vb);
         return nullptr;
     }
 
@@ -74,7 +75,7 @@ VAB *BufferManager::CreateVAB(const ObjectNameBuilder &name, VkFormat format, ui
 
     if (!handle.IsValid())
     {
-        delete vb;
+        BufferLifecycleAccess::Destroy(vb);
         return nullptr;
     }
 
@@ -89,7 +90,7 @@ VAB *BufferManager::CreateVAB(const ObjectNameBuilder &name, VkFormat format, ui
                                                   DeviceBuffer *buf = device->Create##name(buf_name, size, data, BufferAllocPolicy::Auto, sharing_mode, BufferUpdateClass::Default, loc);   \
                                                   if (!buf) return(nullptr);    \
                                                   const BufferHandle handle = CommitManagedRegistration(buf);    \
-                                                  if (!handle.IsValid()) { delete buf; return(nullptr); }    \
+                                                  if (!handle.IsValid()) { BufferLifecycleAccess::Destroy(buf); return(nullptr); }    \
                                                   device->TrackBuffer(buf, #name ":" + buf_name, loc);    \
                                                   return(buf);    \
                                               }
@@ -128,7 +129,7 @@ BufferHandle BufferManager::CreateIBO(const ObjectNameBuilder &name, IndexType i
     if (!handle.IsValid())
     {
         // 登记失败 ⇒ 就地销毁刚建的 GPU 缓冲，绝不留下「已创建但未登记」的半登记。
-        delete buf;
+        BufferLifecycleAccess::Destroy(buf);
         return BufferHandle();
     }
 
@@ -1123,7 +1124,7 @@ BufferHandle BufferManager::CreateDeviceBuffer(const ObjectNameBuilder &name,
     const BufferHandle handle = CommitManagedRegistration(buf);
     if (!handle.IsValid())
     {
-        delete buf;
+        BufferLifecycleAccess::Destroy(buf);
         return BufferHandle();
     }
 
@@ -1146,6 +1147,13 @@ BufferHandle BufferManager::RegisterDeviceBuffer(BufferOwner *buf)
 //
 // 旧实现静默时直接 RetireQuiesced、未静默时只 park 不判份额，于是通用入口能绕过
 // 份额门、并在 park 失败时丢掉唯一责任。现在所有入口只做「受理意图 + 统一泵动」。
+
+BufferReleaseStatus BufferManager::ReleaseByHandle(BufferHandle handle, BufferKind expected_kind,
+                                                  const char *reason)
+{
+    return RequestBufferRetirement(handle, expected_kind,
+                                   reason ? reason : "buffer-release-by-handle");
+}
 
 BufferReleaseStatus BufferManager::Release(BufferOwner *buf)
 {

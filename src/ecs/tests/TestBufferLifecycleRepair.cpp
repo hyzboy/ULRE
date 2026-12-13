@@ -353,7 +353,7 @@ namespace
               "R4 取得份额");
 
         // 通用入口不再绕过份额门：受理意图，但不得当轮销毁。
-        Check(f.manager->Release(payload) == BufferReleaseStatus::Accepted,
+        Check(f.manager->ReleaseByHandle(payload->GetHandle(), payload->GetBufferKind(), "test-repair") == BufferReleaseStatus::Accepted,
               "R4 通用 Release 必须同样受理意图");
         Check(f.slots.IsAlive(handle) && destroyed == 0,
               "R4 通用 Release 不得绕过份额门");
@@ -368,7 +368,7 @@ namespace
 
         // 没有托管句柄的载荷必须拒绝，而不是假装受理。
         LifecycleFakeBuffer orphan(BufferKind::Index, &destroyed);
-        Check(f.manager->Release(&orphan) == BufferReleaseStatus::Failed,
+        Check(f.manager->ReleaseByHandle(orphan.GetHandle(), orphan.GetBufferKind(), "test-repair") == BufferReleaseStatus::Failed,
               "R4 未托管载荷的释放必须拒绝");
 
         share.Release();

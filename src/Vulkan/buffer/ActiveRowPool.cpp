@@ -1,4 +1,5 @@
 #include <hgl/vk/buffer/ActiveRowPool.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/buffer/DeviceBuffer.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/log/Log.h>
@@ -35,7 +36,7 @@ bool ActiveRowPool::Create(VulkanDevice *device,
 
     const VkDeviceSize buffer_bytes = VkDeviceSize(in_row_bytes) * in_capacity;
 
-    AutoDelete<DeviceBuffer> new_buffer(
+    BufferAutoDelete<DeviceBuffer> new_buffer(
         device->CreateArenaBuffer(name, buffer_bytes));
     if (!new_buffer)
     {
@@ -185,7 +186,7 @@ void ActiveRowPool::Reset()
         if (cpu_base && gpu_buffer)
             gpu_buffer->Unmap();
 
-        SAFE_CLEAR(buffer);
+        BufferLifecycleAccess::Destroy(buffer); buffer=nullptr;
     }
 
     buffer       = nullptr;

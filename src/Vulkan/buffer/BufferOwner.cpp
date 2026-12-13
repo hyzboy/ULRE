@@ -1,6 +1,7 @@
 ﻿#include<hgl/vk/buffer/BufferOwner.h>
 #include<hgl/vk/buffer/StagedBuffer.h>   // complete type for ~StagedBuffer via IGPUBuffer*
 #include<hgl/vk/buffer/ReBarBuffer.h>    // complete type for ~ReBarBuffer via IGPUBuffer*
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/VKDevice.h>              // VulkanDevice::FromDevice / UntrackObject
 
 namespace hgl::graph{
@@ -20,7 +21,8 @@ BufferOwner::~BufferOwner()
         staged_source->SetContentWrittenHook(nullptr, nullptr);
 
         // StagedBuffer or ReBarBuffer owns device_buffer and device_memory — it cleans them up.
-        delete staged_source;
+        // 析构已受保护：经内部访问器销毁（本对象是它的唯一所有者）。
+        BufferLifecycleAccess::Destroy(staged_source);
         staged_source = nullptr;
         // buf.memory and buf.buffer are aliases into staged_source — already freed.
     }

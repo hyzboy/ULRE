@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/vk/VK.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/sync/Atomic.h>
@@ -139,7 +140,7 @@ namespace hgl::graph
             if (staging_buffer)
             {
                 if (!is_ring_staging && owns_staging)
-                    delete staging_buffer;
+                    BufferLifecycleAccess::Destroy(staging_buffer);
                 staging_buffer = nullptr;
             }
             if (fence)
@@ -151,7 +152,7 @@ namespace hgl::graph
             {
                 if (tci->buffer)
                 {
-                    delete tci->buffer;
+                    BufferLifecycleAccess::Destroy(tci->buffer);
                     tci->buffer = nullptr;
                 }
                 delete tci;

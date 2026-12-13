@@ -1,4 +1,5 @@
 #include <hgl/graph/module/GpuUploadQueue.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKQueue.h>
 #include <hgl/vk/VKCommandBuffer.h>
@@ -70,7 +71,7 @@ namespace hgl::graph
             mapped_ptr_ = static_cast<uint8_t *>(buffer_->Map());
             if (!mapped_ptr_)
             {
-                delete buffer_;
+                BufferLifecycleAccess::Destroy(buffer_);
                 buffer_ = nullptr;
                 return false;
             }
@@ -86,7 +87,7 @@ namespace hgl::graph
             if (buffer_)
             {
                 buffer_->Unmap();
-                delete buffer_;
+                BufferLifecycleAccess::Destroy(buffer_);
                 buffer_ = nullptr;
             }
             mapped_ptr_ = nullptr;
@@ -813,7 +814,7 @@ namespace hgl::graph
             }
             else if (task->owns_staging)
             {
-                delete task->staging_buffer;
+                BufferLifecycleAccess::Destroy(task->staging_buffer);
             }
             task->staging_buffer = nullptr;
         }
@@ -1045,7 +1046,7 @@ namespace hgl::graph
             task_scheduler.ReleaseStagingBytes(task->staging_bytes);
             if (!task->is_ring_staging && task->owns_staging && task->staging_buffer)
             {
-                delete task->staging_buffer;
+                BufferLifecycleAccess::Destroy(task->staging_buffer);
             }
             task->staging_buffer = nullptr;
 
@@ -1282,7 +1283,7 @@ namespace hgl::graph
             task_scheduler.ReleaseStagingBytes(task->staging_bytes);
             if (!task->is_ring_staging && task->owns_staging && task->staging_buffer)
             {
-                delete task->staging_buffer;
+                BufferLifecycleAccess::Destroy(task->staging_buffer);
             }
             task->staging_buffer = nullptr;
 
@@ -1633,7 +1634,7 @@ namespace hgl::graph
             task_scheduler.ReleaseStagingBytes(task->staging_bytes);
 
             if (!task->is_ring_staging && task->owns_staging)
-                delete task->staging_buffer;
+                BufferLifecycleAccess::Destroy(task->staging_buffer);
 
             task->staging_buffer = nullptr;
         }

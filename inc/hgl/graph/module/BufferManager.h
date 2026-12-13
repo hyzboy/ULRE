@@ -174,9 +174,18 @@ private:
 
 public: //Release
 
-    /// 通用释放入口：受理退休意图。`Accepted` ⇒ 责任已移交，调用方不得再次请求；
+    /// 通用句柄释放入口：受理退休意图。`Accepted` ⇒ 责任已移交，调用方不得再次请求；
     /// `Failed` ⇒ 一字未改，责任仍在调用方（可重试）。
+    BufferReleaseStatus ReleaseByHandle(BufferHandle handle, BufferKind expected_kind,
+                                        const char *reason = nullptr);
+
+private:
+
+    /// 裸指针释放入口：仅保留给管理器内部与测试访问器。
+    /// 业务层必须使用 `ReleaseByHandle`（句柄是唯一可判定的身份）。
     BufferReleaseStatus Release(BufferOwner *buf);
+
+public:
 
     /// 由 `GraphicsContext` 在模块创建后挂接句柄表（表归上下文所有）。
     void SetBufferSlots(BufferSlotMap *slots) { buffer_slots = slots; }

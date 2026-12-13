@@ -27,9 +27,13 @@ private:
         buffer_kind=BufferKind::Indirect;
     }
 
-public:
+protected:
 
     virtual ~IndirectCommandBuffer()=default;
+
+    friend struct BufferLifecycleAccess;
+
+public:
 
     void *  Map     (VkDeviceSize start,VkDeviceSize size)                  {return GetGPUBuffer()->Map(start*sizeof(T),size*sizeof(T));}
     void    Unmap   ()                                                      {GetGPUBuffer()->Unmap();}
@@ -63,6 +67,12 @@ class IndirectMeshTaskBuffer:public IndirectCommandBuffer<VkDrawMeshTasksIndirec
 {
     friend class VulkanDevice;
 
+protected:
+
+    ~IndirectMeshTaskBuffer() override = default;
+
+    friend struct BufferLifecycleAccess;
+
 public:
 
     using IndirectCommandBuffer<VkDrawMeshTasksIndirectCommandEXT>::IndirectCommandBuffer;
@@ -71,6 +81,12 @@ public:
 class IndirectDispatchBuffer:public IndirectCommandBuffer<VkDispatchIndirectCommand>
 {
     friend class VulkanDevice;
+
+protected:
+
+    ~IndirectDispatchBuffer() override = default;
+
+    friend struct BufferLifecycleAccess;
 
 public:
 

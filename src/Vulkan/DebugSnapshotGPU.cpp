@@ -1,4 +1,5 @@
 #include<hgl/vk/DebugSnapshotGPU.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/DebugSnapshotQueue.h>
 #include<hgl/vk/DebugCaptureQueue.h>
 #include<hgl/vk/VKDevice.h>
@@ -52,7 +53,7 @@ namespace hgl::graph
             uint32_t member_index=0;
             uint64_t frame_token=0;
             VulkanCmdBuffer *cmd=nullptr;
-            hgl::AutoDelete<DeviceBuffer> staging;
+            hgl::graph::BufferAutoDelete<DeviceBuffer> staging;
             uint64_t staging_bytes=0;
             DeviceQueue *queue=nullptr;
             SubmissionTracker *tracker=nullptr;

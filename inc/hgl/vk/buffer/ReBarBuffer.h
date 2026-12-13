@@ -43,10 +43,14 @@ private:
         , buf_size(size)
     {}
 
-public:
+protected:
     // Defined out-of-line in ReBarBuffer.cpp so it can reach VulkanDevice::FromDevice
     // for object-tracking cleanup without pulling VKDevice.h into this header.
     virtual ~ReBarBuffer() override;
+
+    friend struct BufferLifecycleAccess;
+
+public:
 
     // ---- IGPUBuffer interface ----
 

@@ -17,6 +17,7 @@
 // 运行：仓库根目录（ctest 已注册 WORKING_DIRECTORY），退出码 0 = 全部通过或仅环境跳过。
 
 #include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/graph/module/GpuUploadQueue.h>
 #include <hgl/graph/module/GpuUploadTask.h>
 #include <hgl/graph/module/TextureManager.h>
@@ -879,7 +880,7 @@ namespace
                 // 走 (device, VkBuffer) 重载 ⇒ 真实的 GPU copy + 托管提交路径
                 content_ok = ReadbackBuffer(device, src->GetBuffer(), 0, bytes, out)
                           && std::memcmp(out, px, sizeof(out)) == 0;
-                delete src;
+                BufferLifecycleAccess::Destroy(src);
             }
             Check(content_ok, "B buffer 读回必须与源图样逐字节一致");
             Check(device->GetReadbackRetirementCount() == 0u,
@@ -924,7 +925,7 @@ namespace
             const char *err = nullptr;
             {
                 constexpr VkDeviceSize bytes = 16 * 16 * sizeof(uint32_t);
-                AutoDelete<DeviceBuffer> source(device->CreateBuffer(
+                BufferAutoDelete<DeviceBuffer> source(device->CreateBuffer(
                     ObjectNameBuilder(AnsiString("ReadbackFailureSrc")),
                     VK_BUFFER_USAGE_TRANSFER_SRC_BIT, bytes, bytes, nullptr,
                     BufferAllocPolicy::Readback, SharingMode::Exclusive));

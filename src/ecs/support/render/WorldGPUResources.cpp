@@ -149,7 +149,7 @@ namespace hgl::ecs
                     world_addresses_capture_id = 0;
                 }
 #endif
-                bm->Release(world_addresses_buffer);
+                bm->ReleaseByHandle(world_addresses_buffer->GetHandle(), world_addresses_buffer->GetBufferKind(), "world-gpu");
                 world_addresses_buffer = nullptr;
             }
 
@@ -162,25 +162,25 @@ namespace hgl::ecs
                     entity_gpu_capture_id = 0;
                 }
 #endif
-                bm->Release(entity_gpu_buffer);
+                bm->ReleaseByHandle(entity_gpu_buffer->GetHandle(), entity_gpu_buffer->GetBufferKind(), "world-gpu");
                 entity_gpu_buffer = nullptr;
             }
 
             if (entity_render_id_buffer)
             {
-                bm->Release(entity_render_id_buffer);
+                bm->ReleaseByHandle(entity_render_id_buffer->GetHandle(), entity_render_id_buffer->GetBufferKind(), "world-gpu");
                 entity_render_id_buffer = nullptr;
             }
 
             if (light_row_buffer)
             {
-                bm->Release(light_row_buffer);
+                bm->ReleaseByHandle(light_row_buffer->GetHandle(), light_row_buffer->GetBufferKind(), "world-gpu");
                 light_row_buffer = nullptr;
             }
 
             if (shadow_info_buffer)
             {
-                bm->Release(shadow_info_buffer);
+                bm->ReleaseByHandle(shadow_info_buffer->GetHandle(), shadow_info_buffer->GetBufferKind(), "world-gpu");
                 shadow_info_buffer = nullptr;
             }
         }

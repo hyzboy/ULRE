@@ -35,6 +35,7 @@
  */
 
 #include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/graph/module/RenderPassManager.h>
 #include <hgl/graph/module/ShaderProgramManager.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
@@ -374,7 +375,7 @@ namespace
             if (!proven)
                 p.device->WaitIdle();
             if (cmd) { delete cmd; cmd = nullptr; }
-            if (fill) { delete fill; fill = nullptr; }
+            if (fill) { BufferLifecycleAccess::Destroy(fill); fill = nullptr; }
         }
     };
 

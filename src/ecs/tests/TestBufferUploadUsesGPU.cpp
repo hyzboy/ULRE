@@ -20,6 +20,7 @@
 // 运行：`TestBufferUploadUsesGPU`，退出码 0 = 全部通过；无设备环境时自行跳过。
 
 #include <hgl/vk/VKInstance.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/VKDeviceCreater.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKQueue.h>
@@ -233,7 +234,7 @@ namespace
         void ReleaseAll()
         {
             for (int i = 0; i < buffers.GetCount(); ++i)
-                delete buffers[i];
+                BufferLifecycleAccess::Destroy(buffers[i]);
 
             buffers.Clear();
         }
@@ -300,7 +301,7 @@ namespace
         void Release()
         {
             for (int i = 0; i < owned.GetCount(); ++i)
-                delete owned[i];
+                BufferLifecycleAccess::Destroy(owned[i]);
 
             owned.Clear();
             released = true;
@@ -760,7 +761,7 @@ namespace
                   "MarkDirty/Flush 之后镜像必须失效（持久映射写入不得被忽略）");
         }
 
-        delete buf;
+        BufferLifecycleAccess::Destroy(buf);
         return true;
     }
 
@@ -787,7 +788,7 @@ namespace
         Check(!ssbo->GetContentSource().HasLatestContent(),
               "被拒的捕获不得建立内容来源");
 
-        delete ssbo;
+        BufferLifecycleAccess::Destroy(ssbo);
         return true;
     }
 
@@ -810,7 +811,7 @@ namespace
         if (!Check(ibo->GetGPUBuffer() != nullptr,
                    "前置：CPUVisible IBO 必须带 staged source"))
         {
-            delete ibo;
+            BufferLifecycleAccess::Destroy(ibo);
             return false;
         }
 
@@ -823,7 +824,7 @@ namespace
         Check(!ibo->GetContentSource().HasLatestContent(),
               "直接写 staged source 后所有者镜像必须失效");
 
-        delete ibo;
+        BufferLifecycleAccess::Destroy(ibo);
         return true;
     }
 

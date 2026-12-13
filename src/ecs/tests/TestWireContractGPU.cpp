@@ -26,6 +26,7 @@
 // =============================================================================
 
 #include <hgl/vk/VKInstance.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/VKDeviceCreater.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKQueue.h>
@@ -246,7 +247,7 @@ namespace
             }
         }
 
-        delete rb;
+        BufferLifecycleAccess::Destroy(rb);
         return ok;
     }
 

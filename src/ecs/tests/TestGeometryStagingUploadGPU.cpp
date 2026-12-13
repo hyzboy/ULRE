@@ -1,5 +1,6 @@
 // TestGeometryStagingUploadGPU.cpp —— c01-real-upload：IO→上传→GPU 生产链的完成证据
 #include <hgl/graph/geo/GeometryFactory.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
 //
 // 本用例在**真实设备**上走生产装载器的 Direct-to-Staging 链路：
@@ -440,7 +441,7 @@ namespace
             }
         }
 
-        delete readback;
+        BufferLifecycleAccess::Destroy(readback);
         return ok;
     }
 
@@ -473,7 +474,7 @@ namespace
             if (!Check(map_ptr != nullptr, "staging 必须可映射"))
             {
                 staging->Unmap();
-                delete staging;
+                BufferLifecycleAccess::Destroy(staging);
                 return false;
             }
 
@@ -554,7 +555,7 @@ namespace
             if (!Check(map_ptr != nullptr, "未提交链 staging 必须可映射"))
             {
                 staging->Unmap();
-                delete staging;
+                BufferLifecycleAccess::Destroy(staging);
                 return false;
             }
 
@@ -615,7 +616,7 @@ namespace
             if (!Check(map_ptr != nullptr, "不可判定链 staging 必须可映射"))
             {
                 staging->Unmap();
-                delete staging;
+                BufferLifecycleAccess::Destroy(staging);
                 return false;
             }
 

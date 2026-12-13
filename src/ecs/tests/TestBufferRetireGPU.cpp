@@ -20,6 +20,7 @@
 // 运行：`TestBufferRetireGPU`（仓库根），退出码 0 = 全部通过；无设备环境时自行跳过。
 
 #include <hgl/vk/VKInstance.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/VKDeviceCreater.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKQueue.h>
@@ -314,7 +315,7 @@ namespace
             }
         }
 
-        delete rb;
+        BufferLifecycleAccess::Destroy(rb);
         return ok;
     }
 
@@ -374,7 +375,7 @@ namespace
             }
         }
 
-        delete rb;
+        BufferLifecycleAccess::Destroy(rb);
         return ok;
     }
 
@@ -405,7 +406,7 @@ namespace
         out_handle = rf.Register(ibo);
         if (!Check(out_handle.IsValid(), "IBO 必须登记进生产句柄表"))
         {
-            delete ibo;
+            BufferLifecycleAccess::Destroy(ibo);
             return nullptr;
         }
 
@@ -464,7 +465,7 @@ namespace
         const GpuSubmissionToken token = UploadToIBO(f, upload, ibo, seed, "ContentMirrorSrc", c);
         if (!Check(token.IsValid(), "内容镜像轮的上传必须取得真实提交凭据"))
         {
-            delete ibo;
+            BufferLifecycleAccess::Destroy(ibo);
             return false;
         }
 
@@ -479,7 +480,7 @@ namespace
                                                   BufferAllocPolicy::Readback);
         if (!Check(rb != nullptr, "内容镜像读回缓冲必须创建成功"))
         {
-            delete ibo;
+            BufferLifecycleAccess::Destroy(ibo);
             return false;
         }
 
@@ -521,8 +522,8 @@ namespace
             ok = false;
         }
 
-        delete rb;
-        delete ibo;   // 未登记：所有权仍在本函数
+        BufferLifecycleAccess::Destroy(rb);
+        BufferLifecycleAccess::Destroy(ibo);   // 未登记：所有权仍在本函数
         return ok;
     }
 
@@ -548,7 +549,7 @@ namespace
 
         if (!Check(ibo->Write(pattern, kSmallCount), "内容写入轮：写入必须成功"))
         {
-            delete ibo;
+            BufferLifecycleAccess::Destroy(ibo);
             return false;
         }
 
@@ -557,7 +558,7 @@ namespace
                                        ibo->GetContentSource().NextVersion()),
                    "内容写入轮：写入后必须可以捕获镜像"))
         {
-            delete ibo;
+            BufferLifecycleAccess::Destroy(ibo);
             return false;
         }
 
@@ -588,7 +589,7 @@ namespace
               memcmp(mirror, changed, sizeof(mirror)) == 0,
               "内容写入轮：镜像必须正好是第二次写入的字节");
 
-        delete ibo;
+        BufferLifecycleAccess::Destroy(ibo);
         return true;
     }
 
@@ -613,7 +614,7 @@ namespace
                                                        BufferAllocPolicy::CPUVisible);
         if (!Check(staging != nullptr, "大块 staging 必须创建成功"))
         {
-            delete ibo;
+            BufferLifecycleAccess::Destroy(ibo);
             return false;
         }
 
@@ -622,8 +623,8 @@ namespace
             uint32_t     *mapped = mem ? static_cast<uint32_t *>(mem->Map(0, kBigBytes)) : nullptr;
             if (!Check(mapped != nullptr, "大块 staging 必须可映射"))
             {
-                delete staging;
-                delete ibo;
+                BufferLifecycleAccess::Destroy(staging);
+                BufferLifecycleAccess::Destroy(ibo);
                 return false;
             }
 
@@ -637,8 +638,8 @@ namespace
         const BufferHandle h = rf.Register(ibo);
         if (!Check(h.IsValid(), "大块 IBO 必须登记进生产句柄表"))
         {
-            delete staging;
-            delete ibo;
+            BufferLifecycleAccess::Destroy(staging);
+            BufferLifecycleAccess::Destroy(ibo);
             return false;
         }
 
@@ -649,7 +650,7 @@ namespace
                                                      UploadPriority::Normal, OnComplete, &c, false);
         if (!Check(id != 0, "大块入队必须返回有效任务号"))
         {
-            delete staging;
+            BufferLifecycleAccess::Destroy(staging);
             return false;
         }
 
@@ -659,7 +660,7 @@ namespace
         GpuUploadTask *task = upload.FindTask(id);
         if (!Check(task != nullptr, "在飞任务必须可查回"))
         {
-            delete staging;
+            BufferLifecycleAccess::Destroy(staging);
             return false;
         }
 
@@ -719,7 +720,7 @@ namespace
         Check(rf.ring.GetStats().destroyed == destroyed_before + 1, "重复泵不得推进销毁计数");
         Check(rf.slots.GetStats().live_count == 0u, "句柄表必须回到零存活");
 
-        delete staging;
+        BufferLifecycleAccess::Destroy(staging);
         return contents_ok;
     }
 
@@ -972,7 +973,7 @@ namespace
                                                        BufferAllocPolicy::CPUVisible);
         if (!Check(staging != nullptr, "撤销轮 staging 必须创建成功"))
         {
-            delete ibo;
+            BufferLifecycleAccess::Destroy(ibo);
             return false;
         }
 
@@ -983,15 +984,15 @@ namespace
                                                      UploadPriority::Normal, OnComplete, &c, false);
         if (!Check(id != 0, "撤销轮入队必须返回有效任务号"))
         {
-            delete staging;
-            delete ibo;
+            BufferLifecycleAccess::Destroy(staging);
+            BufferLifecycleAccess::Destroy(ibo);
             return false;
         }
 
         if (!Check(Drive(upload, [&] { return upload.GetTaskState(id) == UploadTaskState::InFlight; }) >= 0,
                    "撤销轮大块拷贝必须进入在飞状态"))
         {
-            delete ibo;
+            BufferLifecycleAccess::Destroy(ibo);
             return false;
         }
 
@@ -1029,8 +1030,8 @@ namespace
             return false;
 
         // staging 由本用例持有（入队时未移交所有权）：设备静默后自行释放。
-        delete staging;
-        delete ibo;
+        BufferLifecycleAccess::Destroy(staging);
+        BufferLifecycleAccess::Destroy(ibo);
         return true;
     }
 

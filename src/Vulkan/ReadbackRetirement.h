@@ -23,6 +23,7 @@
  * ========================================================================== */
 
 #include <hgl/sync/Mutex.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/VKQueue.h>
 #include <hgl/vk/VKSubmissionToken.h>
 #include <hgl/vk/VKSubmissionTracker.h>
@@ -184,7 +185,7 @@ namespace hgl::graph
                 }
 
                 delete e.cmd;
-                delete e.staging;
+                BufferLifecycleAccess::Destroy(e.staging);
                 entries[i] = entries[--count];
                 ++released;
             }
@@ -224,7 +225,7 @@ namespace hgl::graph
             for(uint32_t i = 0; i < count; ++i)
             {
                 delete entries[i].cmd;
-                delete entries[i].staging;
+                BufferLifecycleAccess::Destroy(entries[i].staging);
                 entries[i] = RetiredReadback{};
                 ++released;
             }

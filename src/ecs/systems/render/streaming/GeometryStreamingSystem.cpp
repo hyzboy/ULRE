@@ -1,4 +1,5 @@
 #include<hgl/ecs/systems/render/streaming/GeometryStreamingSystem.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/graph/geo/GeometryFactory.h>
 #include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
 #include<hgl/ecs/core/Context.h>
@@ -96,7 +97,7 @@ namespace hgl::ecs
             for (int i = 0; i < direct_all.GetCount(); ++i)
             {
                 bufs[i]->Unmap();
-                delete bufs[i];
+                hgl::graph::BufferLifecycleAccess::Destroy(bufs[i]);
             }
         }
 
@@ -182,7 +183,7 @@ namespace hgl::ecs
                 else
                 {
                     staging->Unmap();
-                    delete staging;
+                    hgl::graph::BufferLifecycleAccess::Destroy(staging);
                     asset->FailAsyncLoad("staging 映射失效");
                 }
             }
@@ -217,7 +218,7 @@ namespace hgl::ecs
         {
             // 句柄已消失或 owner 已脱钩：直写进来的字节随之作废。
             staging->Unmap();
-            delete staging;
+            hgl::graph::BufferLifecycleAccess::Destroy(staging);
         }
 
         Release();      ///< 此后不得再访问成员
@@ -270,7 +271,7 @@ namespace hgl::ecs
         {
             // IO 线程只写了(或没写完)字节，映射始终由发起方在这里关闭
             staging->Unmap();
-            delete staging;
+            hgl::graph::BufferLifecycleAccess::Destroy(staging);
         }
 
         if (owner && owner->geometry_registry)
@@ -301,7 +302,7 @@ namespace hgl::ecs
         if (graph::DeviceBuffer *staging = TakeDirectBuffer(ticket.id))
         {
             staging->Unmap();
-            delete staging;
+            hgl::graph::BufferLifecycleAccess::Destroy(staging);
         }
 
         if (owner && owner->geometry_registry)
@@ -510,7 +511,7 @@ namespace hgl::ecs
                         if (!map_ptr)
                         {
                             staging->Unmap();
-                            delete staging;
+                            hgl::graph::BufferLifecycleAccess::Destroy(staging);
                             staging = nullptr;
                         }
                     }
@@ -540,7 +541,7 @@ namespace hgl::ecs
                 if (staging)
                 {
                     staging->Unmap();
-                    delete staging;
+                    hgl::graph::BufferLifecycleAccess::Destroy(staging);
                 }
 
                 continue;

@@ -1,4 +1,5 @@
 #include<hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/asset/LoadedFileManager.h>
 #include<hgl/asset/LoadedFileHandler.h>
@@ -157,7 +158,7 @@ namespace hgl::ecs
             for (int i = 0; i < direct_all.GetCount(); ++i)
             {
                 bufs[i]->Unmap();
-                delete bufs[i];
+                hgl::graph::BufferLifecycleAccess::Destroy(bufs[i]);
             }
         }
 
@@ -233,7 +234,7 @@ namespace hgl::ecs
             if (task_id == 0)
             {
                 if (staging)
-                    delete staging;     ///< CommitTexture2DDirect 各口径都已内部 Unmap，这里只回收内存
+                    hgl::graph::BufferLifecycleAccess::Destroy(staging);     ///< CommitTexture2DDirect 各口径都已内部 Unmap，这里只回收内存
 
                 asset->FailAsyncLoad("GPU 上传任务提交失败");
             }
@@ -249,7 +250,7 @@ namespace hgl::ecs
             // 句柄已消失或 owner 已脱钩：直写进来的字节随之作废。
             // 这副缓冲还没走过 loader，仍处于映射态，先解映射再释放。
             staging->Unmap();
-            delete staging;
+            hgl::graph::BufferLifecycleAccess::Destroy(staging);
         }
 
         Release();      ///< 此后不得再访问成员
@@ -264,7 +265,7 @@ namespace hgl::ecs
         {
             // IO 线程只写了(或没写完)字节，映射始终由发起方在这里关闭
             staging->Unmap();
-            delete staging;
+            hgl::graph::BufferLifecycleAccess::Destroy(staging);
         }
 
         if (owner && owner->tex_manager)
@@ -302,7 +303,7 @@ namespace hgl::ecs
         if (graph::DeviceBuffer *staging = TakeDirectBuffer(ticket.id))
         {
             staging->Unmap();
-            delete staging;
+            hgl::graph::BufferLifecycleAccess::Destroy(staging);
         }
 
         if (owner && owner->tex_manager)
@@ -587,7 +588,7 @@ namespace hgl::ecs
 
                         if (!map_ptr)
                         {
-                            delete staging;       ///< 映射未建立，无需 Unmap
+                            hgl::graph::BufferLifecycleAccess::Destroy(staging);       ///< 映射未建立，无需 Unmap
                             staging = nullptr;
                         }
                     }
@@ -618,7 +619,7 @@ namespace hgl::ecs
                 if (staging)
                 {
                     staging->Unmap();
-                    delete staging;
+                    hgl::graph::BufferLifecycleAccess::Destroy(staging);
                 }
 
                 continue;
