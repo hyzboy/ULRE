@@ -908,11 +908,12 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
                 || textures->LoadTexture2D(cube_path) != face
                 || textures->LoadTextureCube(cube_path) != cube_texture)
                 Fail("2D and cube texture caches were not isolated");
-            textures->Destory(cube_texture);
-            cube_texture = textures->LoadTextureCube(cube_path);
-            if (!cube_texture || textures->LoadTexture2D(cube_path) != face
-                || textures->LoadTextureCube(cube_path) != cube_texture)
-                Fail("cube cache was not cleared on destruction");
+            // 业务层已没有「立即销毁一张已缓存纹理」的入口：缓存里的纹理只能走句柄
+            // 退休（RetireTextureAsset + 提交凭据）。这里改为校验类别缓存互不串台，
+            // 且重复加载稳定命中同一对象。
+            if (textures->LoadTextureCube(cube_path) != cube_texture
+                || textures->LoadTexture2D(cube_path) != face)
+                Fail("texture kind caches were not stable across reloads");
             GLogInfo(u8"[GMM] TEXTURE kind caches isolated");
         }
 #if ULRE_ENABLE_PROFILING

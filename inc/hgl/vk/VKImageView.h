@@ -6,6 +6,9 @@
 #include<hgl/core/ResourceBorrow.h>
 
 namespace hgl::graph{
+class Texture;
+class TextureManager;
+class BindlessTextureManager;
 class ImageView
 {
 protected:
@@ -20,6 +23,18 @@ private:
 
     friend ImageView *CreateImageView(VkDevice device,VkImageViewType type,VkFormat format,const VkExtent3D &ext,const uint32_t &miplevel,VkImageAspectFlags aspectMask,VkImage img,bool sampled_usage);
 
+    /**
+     * @brief 析构只对「持有视图身份的引擎侧所有者」开放。
+     *
+     * 视图身份（`RegisterImageView` / `ReleaseImageView`）由 `TextureManager` 记账，
+     * 因此合法销毁点只有两处：纹理本体析构（`Texture`），以及管理器在借用清零后
+     * 的帧边界排空。业务层不得 `delete` 一个视图——那会绕过身份簿，让残留清单
+     * 与借用计数同时失真。
+     */
+    friend class Texture;
+    friend class TextureManager;
+    friend class BindlessTextureManager;
+
     ImageView(VkDevice dev,VkImageView iv,ImageViewCreateInfo *ci,const VkExtent3D &ext)
     {
         device      =dev;
@@ -27,8 +42,6 @@ private:
         ivci        =ci;
         extent      =ext;
     }
-
-public:
 
     virtual ~ImageView();
 

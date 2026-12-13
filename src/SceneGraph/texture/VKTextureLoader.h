@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
@@ -31,8 +31,21 @@ public:
 
     virtual ~VkTextureLoader()
     {
-        SAFE_CLEAR(tex);
+        // 未发布回滚：这张纹理由 `tex_manager` 创建并已在册，只能交回它销毁。
+        ReleasePendingTexture();
         SAFE_CLEAR(buf);
+    }
+
+    /// 交出未完成加载的纹理（发布前的失败回滚）；已发布/不属于本管理器时如实报错。
+    void ReleasePendingTexture()
+    {
+        if(!tex)
+            return;
+
+        if(tex_manager&&!tex_manager->DiscardUnpublishedTexture(static_cast<Texture *>(tex)))
+            GLogError(u8"[TextureLoader] 未发布纹理回滚被拒绝（可能已发布，必须走句柄退休）");
+
+        tex=nullptr;
     }
 
     void *OnBegin(uint32 total_bytes,const VkFormat &tex_format) override
@@ -103,7 +116,7 @@ public:
         if(!tci)
             return nullptr;
 
-        SAFE_CLEAR(tex);
+        ReleasePendingTexture();
         tex=OnCreateTexture(tci);
 
         if(!tex)

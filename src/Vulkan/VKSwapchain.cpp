@@ -3,15 +3,21 @@
 #include<hgl/vk/VKFramebuffer.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/log/Log.h>
 #include<cstdint>
 
 namespace hgl::graph{
 SwapchainImage::~SwapchainImage()
 {
-    // SwapchainImage owns these resources, cleanup on destruction
+    /* color/depth 的物理销毁归 `TextureOwner`（`TextureManager`），已由 `~Swapchain`
+     * 在其之前完成。这里若仍非空，说明所有者拒绝受理（纹理不在册）——那是缺陷，
+     * 不是可以在这里补一刀的情形：直接 `delete` 会跳过身份释放与 bindless 注销，
+     * 于是「纹理消失、槽位仍在」的悬空身份会一路带进关闭报告。 */
+    if(color||depth)
+        GLogError(u8"[WSI] 交换链包装纹理未被所有者销毁（color=%p depth=%p）——身份将残留",
+                  (void *)color,(void *)depth);
+
     SAFE_CLEAR(fbo);
-    SAFE_CLEAR(depth);
-    SAFE_CLEAR(color);
 
     // cmd_buf is shared with RenderTargetData, but SwapchainImage owns it
     // RenderTargetData::cmd_buf should be set to nullptr before SwapchainImage destruction
@@ -20,6 +26,24 @@ SwapchainImage::~SwapchainImage()
 
 Swapchain::~Swapchain()
 {
+    // color/depth 包装纹理由 `texture_owner`（`TextureManager`）创建并登记身份，
+    // 必须经所有者销毁；在两处 `delete` 会跳过身份释放，留下悬空槽位与开环
+    // bindless 登记。无所有者（离线工具）⇒ 退回 `~SwapchainImage` 的直接析构。
+    if(sc_image&&texture_owner)
+    {
+        for(uint32_t i=0;i<image_count;++i)
+        {
+            SwapchainImage &img=sc_image[i];
+
+            // 不归所有者 ⇒ 保持指针，交给 `~SwapchainImage` 如实报错。
+            if(img.color&&texture_owner->DestroyOwnedTexture(img.color))
+                img.color=nullptr;
+
+            if(img.depth&&texture_owner->DestroyOwnedTexture(img.depth))
+                img.depth=nullptr;
+        }
+    }
+
     // Delete SwapchainImage array
     // Note: SwapchainImage destructor does NOT delete cmd_buf (owned by queue)
     delete[] sc_image;

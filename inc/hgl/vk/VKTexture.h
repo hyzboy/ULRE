@@ -100,7 +100,18 @@ public:
      */
     virtual VkImageView         GetBindlessCubeView  ()       {return VK_NULL_HANDLE;}
 
-public:
+protected:
+
+    /**
+     * @brief 构造/析构**只对 `TextureManager` 开放**。
+     *
+     * 业务层不得 `new Texture2D` / `delete Texture*`：创建统一走
+     * `TextureManager::CreateTexture2D/CreateTextureCube/CreateTexture2DArray`
+     * （或资产句柄的加载路径），销毁统一由 `TextureManager` 在份额与凭据
+     * 退休证据成立后执行。纹理对象的析构会把 VkImage/ImageView 交给设备，
+     * 在这里放开一句 `delete` 就等于把设备状态赌在析构顺序上。
+     */
+    friend class TextureManager;
 
     Texture(TextureOwner *tm,const TextureID &id,TextureData *td)
     {
@@ -137,10 +148,14 @@ public:
 
 class Texture2D:public Texture
 {
-public:
+protected:
+
+    friend class TextureManager;
 
     using Texture::Texture;
     virtual ~Texture2D()=default;
+
+public:
 
     static VkImageViewType GetImageViewType(){return VK_IMAGE_VIEW_TYPE_2D;}
 
@@ -156,10 +171,14 @@ public:
 
 class Texture2DArray:public Texture
 {
-public:
+protected:
+
+    friend class TextureManager;
 
     using Texture::Texture;
     virtual ~Texture2DArray()=default;
+
+public:
 
     static VkImageViewType GetImageViewType(){return VK_IMAGE_VIEW_TYPE_2D_ARRAY;}
 
@@ -175,10 +194,14 @@ public:
 
 class TextureCube:public Texture
 {
-public:
+protected:
+
+    friend class TextureManager;
 
     using Texture::Texture;
     ~TextureCube()=default;
+
+public:
 
     static VkImageViewType GetImageViewType(){return VK_IMAGE_VIEW_TYPE_CUBE;}
 

@@ -39,6 +39,18 @@
 using namespace hgl;
 using namespace hgl::graph;
 
+// ── 编译期权限负例（s3-domain-texture）────────────────────────────────────
+// 纹理对象的构造/析构只对 `TextureManager` 开放：业务层既不能 `new Texture2D`，
+// 也不能 `delete` 任何纹理。创建走 CreateTexture2D/Cube/2DArray，销毁走句柄退休
+// (`RetireTextureAsset` + 提交凭据) 或份额最后归还。权限一旦放开，这两条断言
+// 就会编译失败 —— 它们本身就是负例，不需要运行。
+static_assert(!std::is_destructible_v<Texture2D>,
+              "业务层不得 delete 纹理：销毁必须由 TextureManager 在退休证据成立后执行");
+static_assert(!std::is_destructible_v<Texture2DArray>,
+              "业务层不得 delete 纹理数组：销毁必须由 TextureManager 执行");
+static_assert(!std::is_destructible_v<TextureCube>,
+              "业务层不得 delete 立方纹理：销毁必须由 TextureManager 执行");
+
 namespace
 {
     int g_failed = 0;
@@ -980,7 +992,7 @@ namespace
             return;
 
         Check(OrderAfter(src, "if (task->state != graph::UploadTaskState::Completed",
-                         "tm->Destory(task->target_texture)",
+                         "tm->DiscardUnpublishedTexture(task->target_texture)",
                          "asset->FailAsyncLoad"),
               "T4 非完成终态必须先销毁本趟上传的目标纹理，再置资产失败");
 

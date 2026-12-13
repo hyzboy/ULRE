@@ -26,6 +26,7 @@ namespace hgl::graph{
 using namespace hgl::math;
 
 class BindlessTextureManager;
+class RenderTargetManager;
 
 GRAPH_MODULE_CLASS(TextureManager), public TextureOwner, public UploadLaneProvider
 {
@@ -231,8 +232,6 @@ public: //Create/Chagne
     TextureCube *CreateTextureCube(TextureData *);
     TextureCube *CreateTextureCube(TextureCreateInfo *ci);
 
-    void Clear(TextureCreateInfo *);
-
     bool ChangeTexture2D(Texture2D *,DeviceBuffer *buf,                         const ValueArray<Image2DRegion> &,   VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
     bool ChangeTexture2D(Texture2D *,DeviceBuffer *buf,                         const RectScope2ui &,               VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
     bool ChangeTexture2D(Texture2D *,const void *data,const VkDeviceSize size,  const RectScope2ui &,               VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
@@ -242,9 +241,61 @@ public: //Create/Chagne
     /// 整条 mip 链逐层拷入（源 buffer 布局 = .Tex2D 文件内的 level0..level(n-1) 连续排列）
     bool ChangeTexture2DArrayMipmaps(Texture2DArray *,DeviceBuffer *buf,const VkExtent3D &extent,const uint32_t top_mipmap_bytes,const uint32_t base_layer,const uint32_t layer_count=1,VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 
-public:
+private:
+    /**
+     * @brief 纹理的**物理销毁**与缓存簿记：只对本管理器与 `RenderTargetManager` 开放。
+     *
+     * 业务层（示例、系统、材质）不得调用。释放一张纹理有三条正当路径：
+     * ① 句柄退休 `RetireTextureAsset()` + `PumpTextureRetirement()`；
+     * ② 份额最后归还（`AcquireTextureShare` 的 share 析构）→ 凭据退休簿；
+     * ③ 关闭期 `Release()` 的整表仲裁。
+     *
+     * `Destory` 会把纹理泊进待删队列、注销 bindless 槽、并把壳体交进凭据退休簿
+     * —— 它是**引擎侧**的执行器，不是业务层的释放接口。
+     */
     void Release(Texture *);
     void Destory(Texture *tex);
+
+    /// 由 `TextureCreateInfo` 承载的临时建像描述不归调用方，统一在此回收。
+    void Clear(TextureCreateInfo *);
+
+protected:
+    /// 渲染目标管理器拥有自己创建的那批纹理（独占，无外部份额）。
+    friend class RenderTargetManager;
+
+public:
+    /**
+     * @brief 丢弃一张**从未发布**的上传目标纹理（异步上传回滚专用）。
+     *
+     * 只接受「本管理器在上传队列里建出来、尚未登记 filename 缓存、且没有在世
+     * 份额」的纹理。任一条件不成立即 fail-closed 拒绝并返回 false —— 已发布
+     * 的纹理必须走句柄退休，不能用这个入口。
+     */
+    bool DiscardUnpublishedTexture(Texture *tex);
+
+    /// 物理删除一个由本管理器创建的纹理（`TextureOwner` 契约；见 `Destory` 注释）。
+    bool DestroyOwnedTexture(Texture *tex) override;
+
+    /**
+     * @brief 关闭期销毁一个由本管理器创建的纹理（**调用方必须已证明设备静默**）。
+     *
+     * 与 `Destory` 的差别只有两点，都是因为「关闭期的事实已经成立，而不是待证明」：
+     * ① 不读提交凭据时钟 —— 该时钟是对渲染目标队列的裸借用，世界关闭时已悬垂，
+     *    在模块释放阶段解引用它就是 AV；
+     * ② 不逐个注销 bindless 槽 —— bindless 管理器随设备一起销毁。
+     *
+     * 只允许两处调用：`GraphicsContext` 的模块关闭期，以及各模块自己的
+     * `Release()`（此时设备静默已由关闭协议写入闸门）。
+     */
+    bool DestroyOwnedTextureOnShutdown(Texture *tex);
+
+    /**
+     * @brief 仅供测试的物理销毁入口（生产代码不得调用）。
+     *
+     * 生产路径见 `Destory` 的注释；测试需要在同一进程内反复验证「销毁 → 缓存
+     * 失效 → 重新加载」与凭据退休语义，因此保留一个显式命名的旁路。
+     */
+    void DestroyTextureForTests(Texture *tex) { Destory(tex); }
 
     /**
      * 该纹理的 bindless 句柄是否仍被**任何材质纹理引用行**引用（c24d）。

@@ -676,6 +676,58 @@ void TextureManager::Destory(Texture *tex)
     Release(tex);    ///<从文件名映射删除
 }
 
+bool TextureManager::DestroyOwnedTexture(Texture *tex)
+{
+    // 只受理本管理器在册的纹理：外部自建/已注销的指针一律拒绝，交给调用方按
+    // 原行为处理，避免这里对着野指针做退休。
+    if(!tex||!texture_set.Contains(tex))
+        return(false);
+
+    Destory(tex);
+    return(true);
+}
+
+bool TextureManager::DestroyOwnedTextureOnShutdown(Texture *tex)
+{
+    if(!tex||!texture_set.Contains(tex))
+        return(false);
+
+    // 关闭期不需要（也不允许）读取提交凭据：时钟借用已经随世界渲染目标失效。
+    // ready_epoch=0 只表示「本记录不声称任何提交已完成」，物理删除由 `Release()`
+    // 在队列静默后统一执行。
+    PendingTextureDelete pending;
+    pending.texture=tex;
+    pending.ready_epoch=0;
+    pending_texture_deletes_.Add(pending);
+
+    Release(tex);
+    return(true);
+}
+
+bool TextureManager::DiscardUnpublishedTexture(Texture *tex)
+{
+    if(!tex||!texture_set.Contains(tex))
+        return(false);
+
+    // 已登记 filename 缓存 ⇒ 已对业务层发布：必须走句柄退休，不能在这里砸掉。
+    OSString cached_name;
+
+    for(auto &cache:texture_by_filename)
+        if(cache.GetByValue(tex,cached_name))
+            return(false);
+
+    for(auto &cache:texture_cube_by_filename)
+        if(cache.GetByValue(tex,cached_name))
+            return(false);
+
+    // 有壳体征召 ⇒ 已交给资产（份额/退休簿都在管）：同样只能走退休。
+    if(texture_asset_table.FindHandleByTexture(tex).IsValid())
+        return(false);
+
+    Destory(tex);
+    return(true);
+}
+
 Texture *TextureManager::FindTextureByFilename(const OSString &filename,bool auto_mipmaps)const
 {
     if(filename.IsEmpty())

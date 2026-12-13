@@ -606,7 +606,7 @@ namespace
             Check(stats_r1b.pending_count == 0, "统计口径的待证明数必须归零");
 
             // 物理链：本体卸载 + 退休时钟水位到达后才真删。
-            tm->Destory(tex1);
+            tm->DestroyTextureForTests(tex1);
             pump_retire(2);
             Check(device->GetTrackedObjectCount() == tracked_r1,
                   "本体卸载并推进水位后，轮次追踪数必须回到基线");
@@ -631,7 +631,7 @@ namespace
                 return;
             }
 
-            tm->Destory(tex2);
+            tm->DestroyTextureForTests(tex2);
             Check(book->PendingCount() == parked_r2 + 1,
                   "本体卸载必须把壳体句柄泊入凭据退休请求簿");
             Check(book->TextureAssetRequests().GetCount() >= 1, "泊入的必须是纹理资产列");
@@ -680,7 +680,7 @@ namespace
                   "R3 无凭据同样必须拒绝（跨轮一致性）");
 
             const size_t pinned = device->GetTrackedObjectCount();
-            tm->Destory(tex3);
+            tm->DestroyTextureForTests(tex3);
 
             for (int i = 0; i < 6; ++i)
             {
@@ -817,7 +817,7 @@ namespace
 
             Check(graphics->PumpAssetRetirement() >= 1, "R4 证明后帧级泵必须归还壳体");
 
-            tm->Destory(tex5);
+            tm->DestroyTextureForTests(tex5);
             pump_retire(2);
 
             // 泄漏判据用「不得高于基线」而不是「必须精确等于」：本轮泵动同时会收割

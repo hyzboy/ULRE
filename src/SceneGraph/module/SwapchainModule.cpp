@@ -193,6 +193,9 @@ Swapchain *SwapchainModule::CreateSwapchain(const VkExtent2D &extent, VkSwapchai
 
     Swapchain *swapchain=new Swapchain;
 
+    // color/depth 包装纹理由本模块经 `tex_manager` 创建，销毁也必须回到它。
+    swapchain->texture_owner=tex_manager;
+
     const auto &surface_caps=dev_attr->surface->GetCapabilities();
 
     VkExtent2D actual_extent;
@@ -325,16 +328,51 @@ SwapchainModule::SwapchainModule(GraphicsContext *gc,RenderTargetObserver *obser
 
 SwapchainModule::~SwapchainModule()
 {
+    DestroySwapchainTextures();
     SAFE_CLEAR(sc_render_target);
 }
 
 void SwapchainModule::Release()
 {
+    DestroySwapchainTextures();
+
     if(sc_render_target)
     {
         SAFE_CLEAR(sc_render_target);
     }
     // sc_render_pass is managed by RenderPassManager, not deleted here
+}
+
+void SwapchainModule::DestroySwapchainTextures()
+{
+    if(!sc_render_target||!tex_manager)
+        return;
+
+    Swapchain *swapchain=sc_render_target->GetSwapchain();
+
+    if(!swapchain||!swapchain->sc_image)
+        return;
+
+    /* 交换链的 color/depth 包装纹理由 `tex_manager->CreateTexture2D` 创建并登记了
+     * 身份，必须回到所有者销毁。直接在 `~SwapchainImage` 里 `delete` 会跳过身份
+     * 释放与 bindless 注销（旧实现的缺陷）。
+     *
+     * 这里是**关闭期**语义：设备静默已由关闭协议证明，且提交凭据时钟（对世界渲染
+     * 目标队列的裸借用）此刻已经悬垂，因此走不解引用时钟、不逐个注销 bindless 的
+     * `DestroyOwnedTextureOnShutdown`。运行期的换链重创走 `~Swapchain` 的正常路径。 */
+    for(uint32_t i=0;i<swapchain->image_count;++i)
+    {
+        SwapchainImage &img=swapchain->sc_image[i];
+
+        if(img.color&&tex_manager->DestroyOwnedTextureOnShutdown(img.color))
+            img.color=nullptr;
+
+        if(img.depth&&tex_manager->DestroyOwnedTextureOnShutdown(img.depth))
+            img.depth=nullptr;
+    }
+
+    // 已交出：后续 `~Swapchain` 不再经所有者重复销毁。
+    swapchain->texture_owner=nullptr;
 }
 
 void SwapchainModule::OnResize(const VkExtent2D &extent)

@@ -47,6 +47,19 @@ namespace hgl::graph
         virtual ImageViewHandle RegisterImageView(ImageView *) { return ImageViewHandle(); }
 
         /**
+         * @brief 请求所有者销毁一张**它自己创建**的纹理（引擎侧执行器）。
+         *
+         * 交换链的 color/depth 包装纹理就是典型场景：它们由 `TextureManager`
+         * 创建并登记了身份（纹理集 / bindless 槽 / 视图身份），只能由所有者按
+         * 退休规则销毁。在别的结构析构里直接 `delete` 会跳过身份释放，留下
+         * 「纹理已消失、槽位仍存活」的悬空身份。
+         *
+         * @return true = 已受理（物理删除可能推迟到帧边界）；false = 不归本所有者，
+         *         调用方按原行为直接析构（离线工具的自建所有者保持原语义）。
+         */
+        virtual bool DestroyOwnedTexture(Texture *) { return false; }
+
+        /**
          * 释放一张图像视图：身份立即失效，无借用则当场销毁载荷。
          *
          * @return true = 已受理（含「借用中推迟销毁」）；false = 未登记/不归本所有者，

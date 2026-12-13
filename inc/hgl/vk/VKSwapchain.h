@@ -3,6 +3,8 @@
 #include<hgl/vk/VK.h>
 namespace hgl::graph{
 
+class TextureOwner;
+
 struct SwapchainImage
 {
     Texture2D *                    color            =nullptr;
@@ -33,6 +35,15 @@ public:
     uint32_t                        image_count     =0;
 
     SwapchainImage *                sc_image        =nullptr;
+
+    /**
+     * @brief `sc_image[].color/depth` 的创建者（**非拥有**）。
+     *
+     * 这两个包装纹理由 `TextureManager::CreateTexture2D` 创建并登记了身份，
+     * 因此只能由所有者按退休规则销毁。为空 ⇒ 离线工具自建交换链，退回
+     * `Texture2D` 直接析构的旧行为。
+     */
+    TextureOwner *                  texture_owner   =nullptr;
 
 public:
 

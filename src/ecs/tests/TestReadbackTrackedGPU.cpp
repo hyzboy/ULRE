@@ -955,7 +955,7 @@ namespace
             Check(device->GetReadbackRetirementCount() == 6u,
                   "D Failed 残局在完成无法证明时必须持续挂账（不得提前回收）");
 
-            tm->Destory(rec.texture);
+            tm->DestroyTextureForTests(rec.texture);
             for (int i = 0; i < 4; ++i)
                 tm->UpdateUploadQueue();
 

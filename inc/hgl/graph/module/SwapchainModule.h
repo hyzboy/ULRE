@@ -25,6 +25,9 @@ protected:
     Swapchain * CreateSwapchain(const VkExtent2D &extent, VkSwapchainKHR old_swapchain = VK_NULL_HANDLE);
     bool        CreateSwapchainRenderTarget(const VkExtent2D &extent, SwapchainRenderTarget *inherit_from=nullptr);
 
+    /// 关闭期把交换链的 color/depth 包装纹理交回 `TextureManager`（见实现处注释）。
+    void        DestroySwapchainTextures();
+
 public:
 
     virtual void OnResize(const VkExtent2D &)override;

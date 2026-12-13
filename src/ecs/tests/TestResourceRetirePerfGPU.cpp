@@ -417,7 +417,7 @@ namespace
             if (round_ok)
             {
                 for (int i = 0; i < kAssetsPerRound; ++i)
-                    tm->Destory(textures[i]);
+                    tm->DestroyTextureForTests(textures[i]);
 
                 graphics->DispatchCredentialRetires(token);
                 for (int spin = 0; spin < 64; ++spin)
