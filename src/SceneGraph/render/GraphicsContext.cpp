@@ -1866,6 +1866,18 @@ namespace hgl::graph
 
         if (!report.device_lost)
         {
+            // 各域的最后归还责任：模块已销毁 ⇒ 身份必然失效，先清掉「身份已死」的
+            // 待交接记录，再把剩余责任转入台账。顺序不可交换。
+            texture_holders_.ReapStalePendingReturns();
+            material_data_holders_.ReapStalePendingReturns();
+            primitive_holders_.ReapStalePendingReturns();
+            model_template_holders_.ReapStalePendingReturns();
+
+            texture_holders_.SealAndTransferResponsibility();
+            material_data_holders_.SealAndTransferResponsibility();
+            primitive_holders_.SealAndTransferResponsibility();
+            model_template_holders_.SealAndTransferResponsibility();
+
             buffer_holders_.SealAndTransferResponsibility();
 
             auto &ledger = ResourceHolderOrphanLedger<BufferTag>::Instance();

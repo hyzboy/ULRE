@@ -281,6 +281,18 @@ namespace hgl::ecs
         return true;
     }
 
+    void EnvironmentSystem::ReleaseSkyBindings()
+    {
+        // 份额的 move 赋值把旧份额转交给临时对象，临时析构即归还。
+        sky_irradiance_binding.share = ResourceHolderShare<TextureAssetTag>();
+        sky_prefilter_binding.share  = ResourceHolderShare<TextureAssetTag>();
+        sky_brdf_lut_binding.share   = ResourceHolderShare<TextureAssetTag>();
+
+        sky_irradiance_binding = SkyTextureBinding{};
+        sky_prefilter_binding  = SkyTextureBinding{};
+        sky_brdf_lut_binding   = SkyTextureBinding{};
+    }
+
     void EnvironmentSystem::SetDefaultSkyGradientSH()
     {
         // 没有显式烘焙数据时的兜底：无论配置里写的是什么，都按默认解析天空重算一次。

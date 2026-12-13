@@ -162,6 +162,21 @@ namespace hgl
             EnvironmentSystem(const std::string &name = "EnvironmentSystem");
             ~EnvironmentSystem() override;
 
+            /**
+             * @brief 世界关闭：归还三张天空贴图的消费者份额。
+             *
+             * 份额在本系统随世界销毁时才算归还 —— 世界若晚于 `TextureManager` 的
+             * 份额注册表消亡，责任只能进孤儿台账（关闭报告判定不干净）。
+             * 因此在 ECS 的系统关闭点显式归还，早于图形上下文封口。
+             */
+            void Shutdown() override
+            {
+                ReleaseSkyBindings();
+            }
+
+            /// 归还三张天空贴图的份额并清空绑定（幂等）。
+            void ReleaseSkyBindings();
+
             void SetRenderContext(graph::RenderContext *ctx) { render_context = ctx; }
 
             /// 三张天空贴图的绑定记录（诊断 / 热切核对用；无 IBL 数据时皆为未绑定）。
