@@ -9,6 +9,17 @@
 
 #include <hgl/graph/geo/VertexDataManager.h>
 #include <hgl/graph/module/GeometryManager.h>
+#include <hgl/vk/buffer/BufferOwner.h>
+#include <hgl/vk/buffer/DeviceBuffer.h>
+#include <hgl/vk/buffer/IndexBuffer.h>
+#include <hgl/vk/buffer/VertexAttribBuffer.h>
+#include <hgl/vk/buffer/IndirectCommandBuffer.h>
+#include <hgl/vk/buffer/IGPUBuffer.h>
+#include <hgl/vk/buffer/StagedBuffer.h>
+#include <hgl/vk/buffer/ReBarBuffer.h>
+#include <hgl/vk/VKRenderTarget.h>
+#include <hgl/vk/VKOffscreenRenderTarget.h>
+#include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <hgl/type/Smart.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -38,13 +49,38 @@ namespace
             decltype(std::declval<GeometryManager &>().CreateVertexDataManager(std::declval<const GeometryVertexFormat &>())),
             VertexDataManager *>,
         "CreateVertexDataManager 必须返回借用指针");
+
+    // ── B-1：受管缓冲的物理销毁权只在 BufferManager 句柄入口 ─────────────
+    static_assert(!std::is_destructible_v<hgl::graph::BufferOwner>,
+                  "BufferOwner 只能经 BufferManager 句柄退休销毁");
+    static_assert(!std::is_destructible_v<hgl::graph::DeviceBuffer>,
+                  "DeviceBuffer 只能经 BufferManager 句柄退休销毁");
+    static_assert(!std::is_destructible_v<hgl::graph::IndexBuffer>,
+                  "IndexBuffer 只能经 ReleaseIBO / ReleaseByHandle 销毁");
+    static_assert(!std::is_destructible_v<hgl::graph::VertexAttribBuffer>,
+                  "VertexAttribBuffer 只能经 ReleaseVAB / ReleaseByHandle 销毁");
+    static_assert(!std::is_destructible_v<hgl::graph::IGPUBuffer>,
+                  "IGPUBuffer 视图只能由缓冲所有权一侧销毁");
+    static_assert(!std::is_destructible_v<hgl::graph::StagedBuffer>,
+                  "StagedBuffer 只能由引擎内部访问器销毁");
+    static_assert(!std::is_destructible_v<hgl::graph::ReBarBuffer>,
+                  "ReBarBuffer 只能由引擎内部访问器销毁");
+
+    // ── RT-3：渲染目标的物理销毁权只在管理器 ─────────────────────────────
+    static_assert(!std::is_destructible_v<hgl::graph::IRenderTarget>,
+                  "IRenderTarget 只能由 RenderTargetManager / SwapchainModule 销毁");
+    static_assert(!std::is_destructible_v<hgl::graph::OffscreenRenderTarget>,
+                  "离屏目标只能由 RenderTargetManager 销毁");
+    static_assert(!std::is_destructible_v<hgl::graph::SwapchainRenderTarget>,
+                  "交换链目标只能由 SwapchainModule 销毁");
 }//namespace
 
 int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestLifecycleCompileFence"));
 
-    GLogInfo(u8"[LifecycleFence] 编译期断言通过：VertexDataManager 不可构造/销毁，借用入口可用");
+    GLogInfo(u8"[LifecycleFence] 编译期断言通过：VertexDataManager 不可构造/销毁；"
+             u8"Buffer 家族与 RenderTarget 家族均不可被业务层销毁");
 
     return 0;
 }
