@@ -62,7 +62,7 @@ private:
     struct MeshEntry
     {
         Geometry* geometry = nullptr;
-        // Geometry 由 GeometryManager 唯一持有，本结构只做观察（勿在此 delete）
+        // Geometry 由 GeometryAssetRegistry 唯一持有，本结构只做观察（勿在此 delete）
         PrimitiveAsset asset{};
     };
 
