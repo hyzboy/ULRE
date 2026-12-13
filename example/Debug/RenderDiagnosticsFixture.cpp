@@ -77,9 +77,9 @@ int os_main(int argc,os_char **argv)
     PrimitiveAsset color_primitive;
     GlobalSSBODataAccessor custom_row;
     LevelInstance instance;
-    LevelAsset *level=levels->GetOrLoad(OS_TEXT("example/Debug/RenderDiagnosticsFixture.level.toml"));
+    LevelHandle level_handle=levels->GetOrLoadHandle(OS_TEXT("example/Debug/RenderDiagnosticsFixture.level.toml"));
     GeometryCreater creater(&vertices);
-    if(!level || !LevelLoader::Instantiate(*level,world,&creater,instance))
+    if(!level_handle.IsValid() || !LevelLoader::Instantiate(level_handle,levels,world,&creater,instance))
         return 5;
 
     if(::getenv("ULRE_DIAGNOSTIC_SHARED_CUBE"))

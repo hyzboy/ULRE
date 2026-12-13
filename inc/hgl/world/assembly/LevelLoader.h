@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <hgl/ecs/core/entity/EntityHandle.h>
+#include <hgl/core/ResourceHandle.h>
 #include <hgl/graph/asset/PrimitiveAsset.h>
 #include <hgl/graph/asset/GeometryAsset.h>
 #include <hgl/graph/asset/LevelSpec.h>
@@ -21,6 +22,7 @@ namespace hgl
         class GeometryManager;
         class Geometry;
         class LevelAsset;
+        class LevelAssetRegistry;
 
         class LevelInstance
         {
@@ -59,6 +61,10 @@ namespace hgl
                 PrimitiveAsset primitive;
                 /// `model = "xxx.model"` 节点：实例化后的模型句柄（自带资产副本）
                 ecs::StaticMeshModelInstance model_instance;
+
+                /// c45b：释放进度（幂等重试用）。失败项保留为未完成，不得整体丢弃。
+                bool entity_released = false;
+                bool geometry_released = false;
             };
 
         private:
@@ -80,7 +86,15 @@ namespace hgl
             LevelInstance &operator=(const LevelInstance &) = delete;
 
             bool IsInstantiated() const { return world != nullptr; }
-            void Release();
+
+            /**
+             * 幂等释放（c45b）：逐节点记录进度，失败项保留到下轮重试。
+             *
+             * @return true = 全部责任已结清（`nodes` 已清空、`world` 已解绑）；
+             *         false = 仍有节点未释放（通常是模板退休被挡），对象必须继续存活
+             *                 以便重试；此时**不得**丢弃 `nodes`。
+             */
+            bool Release();
             /// 关卡相机实体（`spec.camera.enabled` 为假时是 `EntityID::Invalid()`）；
             /// 取相机组件本身仍走世界级入口 `ECSContext::GetCameraByEntity`
             ecs::EntityID GetCameraEntityID() const { return camera_entity_id; }
@@ -100,6 +114,16 @@ namespace hgl
         {
         public:
             static bool Instantiate(const LevelAsset &asset,
+                                    ecs::ECSContext *world,
+                                    GeometryCreater *creater,
+                                    LevelInstance &out_instance);
+
+            /**
+             * 身份版实例化（c51）：只在实例化期间借用定义，结束后自动归还；
+             * 定义表已清空/换代时旧句柄确定解析失败（fail-closed）。
+             */
+            static bool Instantiate(const LevelHandle handle,
+                                    LevelAssetRegistry *registry,
                                     ecs::ECSContext *world,
                                     GeometryCreater *creater,
                                     LevelInstance &out_instance);

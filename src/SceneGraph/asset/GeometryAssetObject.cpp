@@ -30,7 +30,16 @@ namespace hgl::graph
                 return false;
             }
 
-            out = asset::AssetObjectPtr(new GeometryAssetObject(geometry_asset, uri));
+            // fix-asset-object-shells：外壳只拿身份 + 注册域，不拿裸资产指针。
+            const GeometryHandle handle = g_geometry_registry->HandleOf(geometry_asset);
+
+            if (!handle.IsValid())
+            {
+                error = "geometry loader: asset has no live identity";
+                return false;
+            }
+
+            out = asset::AssetObjectPtr(new GeometryAssetObject(g_geometry_registry, handle, uri));
 
             return true;
         }
@@ -49,10 +58,18 @@ namespace hgl::graph
             return false;
         }
 
+        GeometryAssetRegistry *const previous = g_geometry_registry;
         g_geometry_registry = registry;
 
-        return asset::AssetFactory::Instance().Register(asset::AssetType::Geometry,
-                                                        &LoadGeometryAsset);
+        // 注册失败必须回滚到**上一个**绑定：摘成 nullptr 会让既有加载器指向空槽。
+        if (!asset::AssetFactory::Instance().Register(asset::AssetType::Geometry,
+                                                     &LoadGeometryAsset))
+        {
+            g_geometry_registry = previous;
+            return false;
+        }
+
+        return true;
     }
 
     bool UnregisterGeometryAssetLoader()

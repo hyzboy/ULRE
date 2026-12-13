@@ -20,6 +20,7 @@
  * 交给渲染侧的句柄（行区间、首行号都在它身上）。
  */
 
+#include <hgl/core/AssetDomainFacade.h>
 #include <hgl/asset/AssetFactory.h>
 #include <hgl/asset/AssetObject.h>
 #include <hgl/core/ResourceHolderRights.h>
@@ -33,11 +34,21 @@ namespace hgl::graph::mtl
     {
     private:
 
-        MaterialDataBlockRegistry *registry = nullptr;  ///<不拥有（由上下文持有）
+        MaterialDataBlockRegistry *registry = nullptr;  ///<不拥有（由上下文持有）；用前必须过活信标
+        uint64                     domain   = 0;        ///<注册域身份（活信标键）
         MaterialDataHandle         handle;              ///<身份（跨帧持有）
         ResourceHolderShare<MaterialDataTag> share;     ///<消费者份额（挡住退休）
         hgl::asset::AssetURI       uri;                 ///<请求时用的原始定位
         AnsiString                 asset_name;
+
+        /// 仍存活的注册表；未登记/已析构 ⇒ nullptr（不解引用旧指针）。
+        MaterialDataBlockRegistry *LiveRegistry() const
+        {
+            if (!registry || domain == 0)
+                return nullptr;
+
+            return AssetDomainFacade::Get().Resolve(domain) == registry ? registry : nullptr;
+        }
 
     public:
 
@@ -55,6 +66,8 @@ namespace hgl::graph::mtl
             if (!registry || !handle.IsValid())
                 return;
 
+            domain = registry->GetHandleDomain();
+
             if (!registry->AcquireShare(handle, share))
                 return;
 
@@ -68,13 +81,25 @@ namespace hgl::graph::mtl
 
         const AnsiString &GetAssetName() const override { return asset_name; }
 
-        /// 外壳是否成立（身份 + 份额都在）
-        bool IsValid() const { return handle.IsValid() && share.IsValid(); }
+        /// 外壳是否成立（身份 + 份额都在，注册表仍存活，且身份**当前仍可解析**）。
+        ///
+        /// R6-b：注册表 `Clear()` 之后活信标仍在、份额字段仍真，但载荷已不可解析。
+        /// `IsValid()` 必须与 `GetMaterialDataBlockAsset()` 同判据，否则调用方会
+        /// 以"有效"为前提解引用空指针。
+        bool IsValid() const
+        {
+            if (!handle.IsValid() || !share.IsValid())
+                return false;
+
+            MaterialDataBlockRegistry *live = LiveRegistry();
+            return live != nullptr && live->Resolve(handle) != nullptr;
+        }
 
         /// 当次解析取载荷：指针**不得外存**（跨帧请用 `GetHandle()`）
         MaterialDataBlockAsset *GetMaterialDataBlockAsset() const
         {
-            return registry ? registry->Resolve(handle) : nullptr;
+            MaterialDataBlockRegistry *live = LiveRegistry();
+            return live ? live->Resolve(handle) : nullptr;
         }
 
         const MaterialDataHandle &GetHandle() const { return handle; }

@@ -80,10 +80,19 @@ namespace hgl::graph::mtl
             return false;
         }
 
+        MaterialDataBlockRegistry *const previous = g_material_data_block_registry;
         g_material_data_block_registry = registry;
 
-        return hgl::asset::AssetFactory::Instance().Register(
-            hgl::asset::AssetType::MaterialData, &LoadMaterialDataBlockAsset);
+        // 注册失败必须回滚到**上一个**绑定：摘成 nullptr 会让既有加载器指向空槽，
+        // 之后任何一次加载都会走到它（fix-asset-object-shells 的对称性要求）。
+        if (!hgl::asset::AssetFactory::Instance().Register(
+                hgl::asset::AssetType::MaterialData, &LoadMaterialDataBlockAsset))
+        {
+            g_material_data_block_registry = previous;
+            return false;
+        }
+
+        return true;
     }
 
     bool UnregisterMaterialDataBlockAssetLoader()

@@ -27,6 +27,7 @@
 
 #include <hgl/asset/AssetFactory.h>
 #include <hgl/asset/AssetObject.h>
+#include <hgl/core/AssetDomainFacade.h>
 #include <hgl/graph/asset/GeometryAsset.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 
@@ -37,22 +38,43 @@ namespace hgl::graph
      *
      * `GetClassMetaInfo()` 返回生成物里的 `Class_GeometryAssetSpec` —— 让通用工具
      * 知道「这个对象对应哪种规约结构」，从而能用同一张属性表做检查器/diff。
+     *
+     * 寿命（fix-asset-object-shells）：只持 `GeometryHandle` + 注册域 ID + 活信标，
+     * 不再保存裸 `GeometryAsset*`。注册表析构后活信标失效 ⇒ 本外壳一律 fail-closed，
+     * 绝不拿悬垂指针调用成员。
      */
     class GeometryAssetObject final : public asset::AssetObject
     {
     private:
 
-        GeometryAsset * asset = nullptr;      ///<不拥有（注册器持有）
-        asset::AssetURI uri;                  ///<请求时用的原始定位
-        AnsiString      asset_name;           ///<规约里的 `name`（可空）
+        GeometryAssetRegistry * registry = nullptr;   ///<不拥有；用前必须过活信标核对
+        GeometryHandle          handle;               ///<身份（跨帧持有）
+        uint64                  domain = 0;           ///<注册域身份（活信标键）
+        asset::AssetURI         uri;                  ///<请求时用的原始定位
+        AnsiString              asset_name;           ///<规约里的 `name`（可空）
+
+        /// 仍存活的注册表；未登记/已析构 ⇒ nullptr（不解引用旧指针）。
+        GeometryAssetRegistry * LiveRegistry() const
+        {
+            if (!registry || domain == 0)
+                return nullptr;
+
+            return AssetDomainFacade::Get().Resolve(domain) == registry ? registry : nullptr;
+        }
 
     public:
 
-        GeometryAssetObject(GeometryAsset *geometry_asset,
+        GeometryAssetObject(GeometryAssetRegistry *in_registry,
+                            const GeometryHandle in_handle,
                             const asset::AssetURI &request_uri)
-            : asset(geometry_asset), uri(request_uri)
+            : registry(in_registry), handle(in_handle), uri(request_uri)
         {
-            if (asset)
+            if (!registry || !handle.IsValid())
+                return;
+
+            domain = registry->GetHandleDomain();
+
+            if (const GeometryAsset *asset = registry->PeekGeometryAsset(handle))
                 asset_name = asset->GetSpec().name;
         }
 
@@ -62,14 +84,37 @@ namespace hgl::graph
 
         const AnsiString &GetAssetName() const override { return asset_name; }
 
-        /// 底层 GPU 句柄（不拥有；不要在外部 delete）
-        GeometryAsset * GetGeometryAsset() const { return asset; }
+        /// 底层 GPU 句柄（不拥有；不要在外部 delete）。注册表已亡/句柄失效 ⇒ nullptr。
+        GeometryAsset * GetGeometryAsset() const
+        {
+            GeometryAssetRegistry *live = LiveRegistry();
+            return live ? live->PeekGeometryAsset(handle) : nullptr;
+        }
+
+        /// 外壳是否成立：注册表仍存活且身份当前可解析（与 `GetGeometryAsset()` 同判据）。
+        ///
+        /// R6-b：注册表 `Clear()` 之后活信标仍在，但载荷已不可解析；调用方必须能
+        /// 在解引用之前拿到与取用入口一致的结论。
+        bool IsValid() const
+        {
+            if (!handle.IsValid())
+                return false;
+
+            GeometryAssetRegistry *live = LiveRegistry();
+            return live != nullptr && live->PeekGeometryAsset(handle) != nullptr;
+        }
 
         /// 该外壳请求时使用的定位 URI
         const asset::AssetURI &GetURI() const { return uri; }
 
+        const GeometryHandle &GetHandle() const { return handle; }
+
         /// 几何是否已就绪可画（`file:` 来源可能还在流送）
-        bool IsReady() const override { return asset && asset->IsReady(); }
+        bool IsReady() const override
+        {
+            const GeometryAsset *asset = GetGeometryAsset();
+            return asset && asset->IsReady();
+        }
     };
 
     /**

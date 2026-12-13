@@ -65,10 +65,18 @@ namespace hgl::graph
             return false;
         }
 
+        EnvironmentAssetRegistry *const previous = g_environment_registry;
         g_environment_registry = registry;
 
-        return hgl::asset::AssetFactory::Instance().Register(
-            hgl::asset::AssetType::Environment, &LoadEnvironmentAsset);
+        // 注册失败必须回滚到**上一个**绑定（理由同 MaterialData 加载器）。
+        if (!hgl::asset::AssetFactory::Instance().Register(
+                hgl::asset::AssetType::Environment, &LoadEnvironmentAsset))
+        {
+            g_environment_registry = previous;
+            return false;
+        }
+
+        return true;
     }
 
     bool UnregisterEnvironmentAssetLoader()

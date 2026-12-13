@@ -18,6 +18,7 @@
  * 外壳析构归还。外壳自身仍不拥有载荷。
  */
 
+#include <hgl/core/AssetDomainFacade.h>
 #include <hgl/asset/AssetFactory.h>
 #include <hgl/asset/AssetObject.h>
 #include <hgl/core/ResourceHolderRights.h>
@@ -31,11 +32,21 @@ namespace hgl::graph
     {
     private:
 
-        EnvironmentAssetRegistry *registry = nullptr;   ///<不拥有（由系统持有）
+        EnvironmentAssetRegistry *registry = nullptr;   ///<不拥有（由系统持有）；用前必须过活信标
+        uint64                    domain   = 0;         ///<注册域身份（活信标键）
         EnvironmentHandle         handle;               ///<身份（跨帧持有）
         ResourceHolderShare<EnvironmentTag> share;      ///<消费者份额（挡住退休）
         hgl::asset::AssetURI      uri;                  ///<请求时用的原始定位
         AnsiString                asset_name;
+
+        /// 仍存活的注册表；未登记/已析构 ⇒ nullptr（不解引用旧指针）。
+        EnvironmentAssetRegistry *LiveRegistry() const
+        {
+            if (!registry || domain == 0)
+                return nullptr;
+
+            return AssetDomainFacade::Get().Resolve(domain) == registry ? registry : nullptr;
+        }
 
     public:
 
@@ -52,6 +63,8 @@ namespace hgl::graph
         {
             if (!registry || !handle.IsValid())
                 return;
+
+            domain = registry->GetHandleDomain();
 
             if (!registry->AcquireShare(handle, share))
                 return;
@@ -72,13 +85,26 @@ namespace hgl::graph
             return asset ? asset->Serialize(ar) : false;
         }
 
-        /// 外壳是否成立（身份 + 份额都在）
-        bool IsValid() const { return handle.IsValid() && share.IsValid(); }
+        /// 外壳是否成立（身份 + 份额都在，注册表仍存活，且身份**当前仍可解析**）。
+        ///
+        /// R6-b：只查 `share.IsValid()` 与活信标不够 —— 注册表 `Clear()` 之后
+        /// 活信标仍在、份额字段仍真，载荷却已不可解析。`IsValid()` 与
+        /// `GetEnvironmentAsset()` 必须给出同一结论，否则调用方会以"有效"为前提
+        /// 解引用一个空指针。
+        bool IsValid() const
+        {
+            if (!handle.IsValid() || !share.IsValid())
+                return false;
+
+            EnvironmentAssetRegistry *live = LiveRegistry();
+            return live != nullptr && live->Resolve(handle) != nullptr;
+        }
 
         /// 当次解析取载荷：指针**不得外存**（跨帧请用 `GetHandle()`）
         EnvironmentAsset *GetEnvironmentAsset() const
         {
-            return registry ? registry->Resolve(handle) : nullptr;
+            EnvironmentAssetRegistry *live = LiveRegistry();
+            return live ? live->Resolve(handle) : nullptr;
         }
 
         const EnvironmentHandle &GetHandle() const { return handle; }

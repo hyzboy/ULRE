@@ -1,4 +1,5 @@
 #include <hgl/graph/asset/EnvironmentAssetRegistry.h>
+#include <hgl/core/AssetDomainFacade.h>
 
 #include <hgl/asset/AssetURI.h>
 #include <hgl/asset/generated/EnvironmentSerialize.gen.h>
@@ -48,6 +49,9 @@ namespace hgl::graph
         slot_map.BindDomain(
             GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Environment)));
 
+        // fix-asset-object-shells：活信标（析构第一件事注销）。
+        AssetDomainFacade::Get().Register(slot_map.GetDomain(), this);
+
         // 身份级退休需要准入权威。图恒无跨资源边，绑定失败必须如实记录：
         // 没有权威就不允许受理单资产退休（fail-closed）。
         retire_book_bound_ = retire_book_.Bind(identity_graph_);
@@ -59,6 +63,9 @@ namespace hgl::graph
 
     EnvironmentAssetRegistry::~EnvironmentAssetRegistry()
     {
+        // 先注销活信标：外壳从这一刻起确定解析失败，绝不接触正在析构的本表。
+        AssetDomainFacade::Get().Unregister(slot_map.GetDomain(), this);
+
         // 遥测：注销发布者，必须在槽表销毁前完成（账本登记的是槽表地址）。
         GetResourceTelemetryLedger().Unpublish(this);
 
@@ -487,8 +494,19 @@ namespace hgl::graph
         return assets.At(index);
     }
 
-    void EnvironmentAssetRegistry::Clear()
+    bool EnvironmentAssetRegistry::Clear()
     {
+        // R2-b：整体清理不得绕过单条退休的份额门。仍有消费者在世 ⇒ 一个字节都不动
+        // （身份、载荷、份额全保留），由调用方如实阻塞并可重试。
+        const uint32 live_shares = LiveShareCount();
+
+        if (live_shares != 0)
+        {
+            GLogError(u8"[EnvironmentAssetRegistry] Clear 被拒绝：仍有 %u 份消费者份额在世"
+                      u8"（保留资产，待归还后重试）", live_shares);
+            return false;
+        }
+
         // c52：身份作废要等身份已不可解析之后才受理（权威仍判存活时 `Forget`
         // 返回 IdentityAlive 并原样保留），因此全程先收集身份，最后统一作废。
         ValueArray<EnvironmentHandle> share_handles;
@@ -524,6 +542,7 @@ namespace hgl::graph
         ForgetShares(share_handles);
 
         last_error.Clear();
+        return true;
     }
 
     // ── c52-environment：身份级退休与消费者份额 ──────────────────────────────

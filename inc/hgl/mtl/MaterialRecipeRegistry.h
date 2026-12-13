@@ -332,6 +332,17 @@ namespace hgl::graph::mtl
         /// **刻意不安装最后归还钩子**：归零不代表管理侧决定销毁。配方退休只能由
         /// `RequestRelease()` 显式发起；归零占位由 `ReconcileLastReturns()` 在
         /// 无退休意图时撤销。
+        ///
+        /// **生产接线结论（R2-c）**：引擎里面向配方的跨帧引用是**结构身份引用**，
+        /// 不是外部消费者份额——
+        ///   · `PrimitiveAsset::recipe_handle` 持有身份，使用时经 `Resolve()` 解析，
+        ///     解析失败即 fail-closed（不拿裸指针）；
+        ///   · 配方→纹理是身份引用，加份额会把纹理钉死在显存、破坏流式驱逐；
+        ///   · 材质绑定表在解绑时显式 `RequestRelease()`，由它承担"管理侧决定销毁"。
+        ///
+        /// 因此生产代码**不注入** holder，`AcquireShare()` 恒 fail-closed（返回 false），
+        /// 而不是"返回成功却没有保护"。若将来出现真正的跨世界外部消费者，必须为它
+        /// 单独注入 holder 并成对 `AcquireShare`/归还，不得复用结构引用充当份额。
         void SetHolders(ResourceHolderRegistry<MaterialRecipeTag> *holders) noexcept
         {
             recipe_holders_ = holders;
@@ -341,6 +352,12 @@ namespace hgl::graph::mtl
         bool HasShares(const MaterialRecipeHandle handle) const noexcept
         {
             return recipe_holders_ && handle.IsValid() && recipe_holders_->HasAny(handle);
+        }
+
+        /// 在世消费者份额总数（未注入注册表 ⇒ 0）。
+        uint32 LiveShareCount() const noexcept
+        {
+            return recipe_holders_ ? recipe_holders_->LiveShareCount() : 0u;
         }
 
         /// 发行一份份额；未注入注册表 / 句柄不可解析 / 已进入退休 ⇒ 失败（fail-closed）。
@@ -401,6 +418,14 @@ namespace hgl::graph::mtl
         /// 泵动退休簿：执行仍在世且无份额/无借用的记录。返回本次真正退休的条数。
         uint32 PumpRetirement()
         {
+            // R3-b：拥有者线程的常规收敛点——先排空跨线程归还，再清已失效身份的
+            // 占位（否则占位计入容量，长期运行后新份额会被容量拒掉）。
+            if (recipe_holders_)
+            {
+                recipe_holders_->DrainOrphans();
+                recipe_holders_->ReapStalePendingReturns();
+            }
+
             ReconcileLastReturns();
 
             if (recipe_book_.PendingCount() == 0)
@@ -479,8 +504,18 @@ namespace hgl::graph::mtl
          * 摘掉全部所有权，避免「delete 与 files.Clear() 双份销毁」；再按三态结论决定
          * 是否物理销毁。借用中的载荷由槽表扣留、归还后收割，绝不提前 delete。
          */
-        void Clear()
+        bool Clear()
         {
+            // R2-b：整体清理不得绕过单条退休的份额门。仍有消费者在世 ⇒ 原样保留。
+            const uint32 live_shares = LiveShareCount();
+
+            if (live_shares != 0)
+            {
+                GLogError(u8"[MaterialRecipeRegistry] Clear 被拒绝：仍有 %u 份配方消费者份额在世"
+                          u8"（保留配方，待归还后重试）", live_shares);
+                return(false);
+            }
+
             // DetachByValue 会 erase 元素，前向逐条摘会跳项；故先快照再整体 DetachAll。
             ValueArray<MaterialRecipeAsset *> snapshot;
             const int count = files.GetCount();
@@ -539,6 +574,7 @@ namespace hgl::graph::mtl
 
             // 收割本次 Clear 之前已归还的扣留载荷（恰好销毁一次）。
             DrainDeferredDestroy();
+            return(true);
         }
     };
 }

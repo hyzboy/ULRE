@@ -266,6 +266,9 @@ namespace hgl::graph
 
         EnvironmentSlotMap::Stats GetHandleStats() const { return slot_map.GetStats(); }
 
+        /// 本表注册域身份（0 = 尚未建域）；外壳的活信标按它对账。
+        uint64 GetHandleDomain() const { return slot_map.GetDomain(); }
+
         /// 注入份额注册表（非拥有）。重复调用幂等。
         ///
         /// **刻意不安装最后归还钩子**：安装一个「归零即退休」的钩子会把
@@ -335,6 +338,13 @@ namespace hgl::graph
         /// 泵动退休簿；返回本次真正退休的条数。
         uint32 PumpRetirement()
         {
+            // R3-b：先排空跨线程归还，再清已失效身份的占位。
+            if (holders_)
+            {
+                holders_->DrainOrphans();
+                holders_->ReapStalePendingReturns();
+            }
+
             // 没有退休意图的归零占位不承担任何责任，必须清掉，否则台账容量被历史
             // 记录占满（见 `ReconcileLastReturns` 的注释）。
             ReconcileLastReturns();
@@ -345,12 +355,21 @@ namespace hgl::graph
             return retire_book_.Pump(this, &OnExecuteRetirement);
         }
 
+        /// 在世消费者份额数（未注入注册表 ⇒ 0）。
+        uint32 LiveShareCount() const noexcept
+        {
+            return holders_ ? holders_->LiveShareCount() : 0u;
+        }
+
         /**
          * 清空表。
          *
          * 顺序不能换：份额作废要等身份已不可解析之后（`ResourceHolderRegistry::
          * Forget` 在权威仍判存活时返回 `IdentityAlive` 并原样保留份额）。
+         *
+         * **R2-b**：整体清理与单条退休必须共用同一份额门 —— 仍有在世份额时
+         * 原样保留（身份、载荷、份额都不动）并返回 false，绝不"整表抹掉"。
          */
-        void Clear();
+        bool Clear();
     };//class EnvironmentAssetRegistry
 }//namespace hgl::graph

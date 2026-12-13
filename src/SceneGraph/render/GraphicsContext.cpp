@@ -125,6 +125,10 @@ namespace hgl::graph
 
         int released = 0;
 
+        // 图元域的延迟条目收割与单条退休推进（c43d）：条目销毁必须由管理侧在
+        // 帧边界执行，业务层的份额归还栈里只提交请求。
+        released += static_cast<int>(primitive_asset_registry_.PumpRetirement());
+
         if (tex_manager)
             released += tex_manager->PumpTextureRetirement(&oracle);
 
@@ -862,7 +866,18 @@ namespace hgl::graph
         // 者占用**：`TryClose` 只看借用与依赖租约，看不见它们，漏计会让关闭在消费
         // 者仍以为资源可用时报告成功。
         out.pending_release_tasks += buffer_lifecycle_.PendingCount();
-        out.pending_release_tasks += buffer_holders_.LiveShareCount();
+
+        // R1-c：在世份额属于**外部持有者**，不是协议自身能推进的任务。
+        // 必须进静默前闸门，否则关闭会在消费者仍以为缓冲可用时报告成功。
+        out.external_holders += buffer_holders_.LiveShareCount();
+
+        // 图元域同口径（c43d）：待退休请求、延迟条目与在世份额都是未完成责任。
+        // 漏计会让关闭在消费者仍以为图元可用时报告成功。
+        out.pending_release_tasks += primitive_asset_registry_.PendingRetirementCount();
+        out.pending_release_tasks += primitive_asset_registry_.DeferredEntryCount();
+
+        // R1-c：图元份额同理 —— 由实体/外壳归还，协议自己推不动。
+        out.external_holders += primitive_holders_.LiveShareCount();
 
         if (buffer_domain_bound && !buffer_slots_.ClosedViaAdmission())
         {
@@ -885,12 +900,32 @@ namespace hgl::graph
         out = ResourceCloseBlockage();
 
         HandleSlotMap::CloseBlockers blockers;
-        const HandleSlotMap::CloseResult result =
-            primitive_asset_registry_.CloseHandles(&resource_dependency_graph_,&blockers);
+
+        // 图元域的生命周期簿与消费者份额同样是「外部持有者占用」：`TryClose` 只看
+        // 借用与依赖租约，看不见它们。非零时**不得**关域 —— `TryClose` 会先
+        // `InvalidateAll`，让责任在移交前失效，之后既不能推进也不能解析。
+        const uint32 primitive_pending  = primitive_asset_registry_.PendingRetirementCount();
+        const uint32 primitive_deferred = primitive_asset_registry_.DeferredEntryCount();
+        const uint32 primitive_shares   = primitive_holders_.LiveShareCount();
+
+        HandleSlotMap::CloseResult result = HandleSlotMap::CloseResult::Failed;
+
+        if (primitive_pending == 0 && primitive_deferred == 0 && primitive_shares == 0)
+        {
+            result = primitive_asset_registry_.CloseHandles(&resource_dependency_graph_,&blockers);
+        }
+        else
+        {
+            primitive_asset_registry_.SampleHandleOccupancy(blockers, &resource_dependency_graph_);
+        }
 
         out.borrow_slots          = blockers.borrow_slots;
-        out.pending_release_tasks = blockers.pending_release_tasks;
+        out.pending_release_tasks = blockers.pending_release_tasks
+                                  + primitive_pending + primitive_deferred;
         out.dependency_leases     = blockers.dependency_leases;
+
+        // R1-c：份额不进协议队列，而是外部持有者占用（静默前闸门）。
+        out.external_holders      = primitive_shares;
 
         // Buffer 域必须与图元域**一起**尝试关闭：任一域被挡住就不能报成功，
         // 否则先关的那个域已 MarkClosed、后关的还活着，设备会带着活域往下走。
@@ -929,7 +964,9 @@ namespace hgl::graph
         out.pending_release_tasks +=
             buffer_retire_ring_.PendingRetirementCount() + buffer_retire_ring_.WaitingBorrowCount();
         out.pending_release_tasks += buffer_lifecycle_pending;
-        out.pending_release_tasks += buffer_live_shares;
+
+        // R1-c：Buffer 份额同样是外部持有者占用。
+        out.external_holders      += buffer_live_shares;
 
         const bool primitive_closed = (result == HandleSlotMap::CloseResult::Closed ||
                                        result == HandleSlotMap::CloseResult::AlreadyClosed);
@@ -955,6 +992,12 @@ namespace hgl::graph
                         AnsiString::numberOf(blockers.borrow_slots) +
                         AnsiString(" release_tasks=") +
                         AnsiString::numberOf(blockers.pending_release_tasks) +
+                        AnsiString(" lifecycle=") +
+                        AnsiString::numberOf(primitive_pending) +
+                        AnsiString(" deferred=") +
+                        AnsiString::numberOf(primitive_deferred) +
+                        AnsiString(" shares=") +
+                        AnsiString::numberOf(primitive_shares) +
                         AnsiString(" dep_leases=") +
                         AnsiString::numberOf(blockers.dependency_leases);
         }
@@ -1281,7 +1324,26 @@ namespace hgl::graph
             callback();
         shutdown_callbacks_.Clear();
 
-        level_asset_registry_.Clear();
+        // R2-a：关卡定义借用必须在关闭前归还。`Clear()` 现在返回可判定结论——
+        // 借用未归时不能"清了个空的"继续往下走（那会在注册表析构时销毁借用者
+        // 手上的载荷）。此处阻塞并保留后续一切步骤，重试即可收敛。
+        level_asset_registry_.BeginClose();
+
+        if (level_asset_registry_.Clear() == LevelAssetRegistry::ClearResult::BlockedBorrowed)
+        {
+            report.status = DeviceCloseStatus::Blocked;
+            report.stage  = DeviceCloseStage::RetireResources;
+            report.reason = AnsiString("level definitions still borrowed: count=") +
+                            AnsiString::numberOf(level_asset_registry_.BorrowedCount());
+
+            close_report_ = report;
+            in_close_     = false;
+
+            GLogWarning(u8"GraphicsContext::Close：仍有 %u 份关卡定义被借用，"
+                        u8"未销毁任何模块（可重试）",
+                        level_asset_registry_.BorrowedCount());
+            return close_report_;
+        }
 
         // 异步场景句柄排在几何 / 纹理注册器之前清空：句柄只是状态机 + 计划单，
         // 但它的观察指针不得活过下面的 GPU 资源回收。同时注销进程内默认表。
@@ -1300,8 +1362,38 @@ namespace hgl::graph
         // LoadedFileManager 停稳 —— 时序由框架保证，本上下文不再代管。
 
         // 图元资产绑定表持有几何/配方注册器的裸指针 ⇒ 必须先于它们清空。
+        //
+        // 先泵一次把「借用已归还」的延迟条目与待退休请求结清（c43d）；仍有份额/
+        // 借用时 `Clear()` 会保留条目并如实计为残留，不会静默销毁别人的资产。
         if (primitive_asset_registry_ready_)
         {
+            primitive_asset_registry_.PumpRetirement();
+
+            // R3-c：未收敛就**不得**继续拆依赖、清几何。旧实现只告警，随后仍
+            // `SetSources(nullptr)` / `SetDependencyGraph(nullptr)` 并清空几何表 ——
+            // 保留下来的条目里 `Geometry*` 当场悬垂，原依赖边也再无法摘除。
+            if (primitive_asset_registry_.PendingRetirementCount() != 0
+             || primitive_asset_registry_.DeferredEntryCount() != 0
+             || primitive_holders_.LiveShareCount() != 0)
+            {
+                report.status = DeviceCloseStatus::Blocked;
+                report.stage  = DeviceCloseStage::RetireResources;
+                report.reason = AnsiString("primitive domain not converged: retire_pending=") +
+                                AnsiString::numberOf(primitive_asset_registry_.PendingRetirementCount()) +
+                                AnsiString(" deferred=") +
+                                AnsiString::numberOf(primitive_asset_registry_.DeferredEntryCount()) +
+                                AnsiString(" shares=") +
+                                AnsiString::numberOf(primitive_holders_.LiveShareCount());
+
+                close_report_ = report;
+                in_close_     = false;
+
+                GLogWarning(u8"GraphicsContext::Close：图元域仍有未收敛责任，"
+                            u8"保留依赖图/几何来源与条目（可重试）：%s",
+                            report.reason.c_str());
+                return close_report_;
+            }
+
             primitive_asset_registry_.Clear();
             primitive_asset_registry_.SetSources(nullptr, nullptr);
             primitive_asset_registry_.SetDependencyGraph(nullptr);
@@ -1333,7 +1425,23 @@ namespace hgl::graph
 
         // Recipe data contains TextureAsset observers owned by TextureManager.
         // Drop the cache before destroying the module manager that owns them.
-        material_recipe_registry_.Clear();
+        //
+        // R2-b：配方整体清理受份额门约束。仍有消费者 ⇒ 保留配方、缓存与 CPU 池，
+        // 关闭如实阻塞并可重试（不得"清了个空的"继续往下销毁）。
+        if (!material_recipe_registry_.Clear())
+        {
+            report.status = DeviceCloseStatus::Blocked;
+            report.stage  = DeviceCloseStage::RetireResources;
+            report.reason = "material recipes still have consumer shares";
+
+            close_report_ = report;
+            in_close_     = false;
+
+            GLogWarning(u8"GraphicsContext::Close：配方仍有消费者份额在世，"
+                        u8"未销毁任何模块（可重试）");
+            return close_report_;
+        }
+
         material_recipe_resolver_.ClearCache();
 
         SAFE_CLEAR(fallback_tex_manager_)
@@ -1351,7 +1459,22 @@ namespace hgl::graph
 
         // 材质数据块的句柄持有全局池的行区间租约，析构时要把行号还回去
         // ⇒ 必须在模块（含 GlobalSSBOBufferRegistry）销毁之前清空。
-        material_data_block_registry_.Clear();
+        // R2-b：数据块整体清理同样受份额门约束（与单条退休同一判据）。
+        if (!material_data_block_registry_.Clear())
+        {
+            report.status = DeviceCloseStatus::Blocked;
+            report.stage  = DeviceCloseStage::RetireResources;
+            report.reason = AnsiString("material data blocks still have consumer shares: count=") +
+                            AnsiString::numberOf(material_data_block_registry_.LiveShareCount());
+
+            close_report_ = report;
+            in_close_     = false;
+
+            GLogWarning(u8"GraphicsContext::Close：数据块仍有消费者份额在世，"
+                        u8"未销毁任何模块（可重试）");
+            return close_report_;
+        }
+
         if (const int retained = material_data_block_registry_.GetRetainedCount(); retained > 0)
         {
             // 有数据块被保活 ⇒ 行区间租约没还回全局池。O1：宁可泄漏并上报，
@@ -1661,6 +1784,48 @@ namespace hgl::graph
             // 即将被拆掉时铸造出一个立刻失效的 handle。
             bindless_texture_manager_->CloseAdmission();
             bindless_texture_manager_->ClearSamplerHandles();
+        }
+
+        // R2-b：纹理整体销毁同样受消费者份额门约束。模块销毁之后才检查就太晚了——
+        // `TextureManager::Release` 那时已在 `SAFE_CLEAR(module_manager)` 里跑过。
+        if (tex_manager)
+        {
+            const uint32 live_texture_shares = tex_manager->GetTextureLiveShareCount();
+
+            if (live_texture_shares != 0)
+            {
+                report.status = DeviceCloseStatus::Blocked;
+                report.stage  = DeviceCloseStage::RetireResources;
+                report.reason = AnsiString("texture consumers still hold shares: count=") +
+                                AnsiString::numberOf(live_texture_shares);
+
+                close_report_ = report;
+                in_close_     = false;
+
+                GLogWarning(u8"GraphicsContext::Close：仍有 %u 份纹理消费者份额在世，"
+                            u8"未销毁任何模块（可重试）", live_texture_shares);
+                return close_report_;
+            }
+        }
+
+        // R1-a：上传队列必须**先证明静默**才能释放它的命令缓冲、传输环与在飞 staging。
+        // 这一步放在销毁模块之前：未证明 ⇒ 整套模块、纹理与资产原样保留，关闭可重试。
+        // 过去把这件事留给 `~GpuUploadQueue`，等于要求析构完成不可失败的清理。
+        if (tex_manager)
+        {
+            if (tex_manager->CloseUploadQueueForShutdown() == GpuUploadQueue::CloseResult::BlockedNotProven)
+            {
+                report.status = DeviceCloseStatus::Blocked;
+                report.stage  = DeviceCloseStage::RetireResources;
+                report.reason = "upload queue close could not prove device idle: "
+                                "command buffers and in-flight staging are retained";
+
+                close_report_ = report;
+                in_close_     = false;
+
+                GLogWarning(u8"GraphicsContext::Close：上传队列静默未证明，未销毁任何模块（可重试）");
+                return close_report_;
+            }
         }
 
         GLogDebug(u8"GraphicsContext::Shutdown() - 正在销毁 GraphModuleManager");

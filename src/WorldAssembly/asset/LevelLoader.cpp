@@ -199,22 +199,49 @@ namespace hgl::graph
 
     LevelInstance::~LevelInstance()
     {
-        Release();
+        if (!Release())
+            MLogError(LevelLoader, "LevelInstance 析构时仍有未完成的释放责任（保留明细由关闭路径按残留处置）");
     }
 
-    void LevelInstance::Release()
+    bool LevelInstance::Release()
     {
-        if (world)
-            for (int i = 0; i < nodes.GetCount(); ++i)
-                if (nodes[i]->model_instance.IsInstantiated())
-                    nodes[i]->model_instance.Release();
-                else if (nodes[i]->entity_id.IsValid())
-                    world->DestroyEntity(nodes[i]->entity_id);
+        bool complete = true;
 
-        if (geometry_manager)
-            for (int i = 0; i < nodes.GetCount(); ++i)
-                if (nodes[i]->geometry)
-                    geometry_manager->Release(nodes[i]->geometry);
+        for (int i = 0; i < nodes.GetCount(); ++i)
+        {
+            RuntimeNode *node = nodes[i];
+
+            if (!node)
+                continue;
+
+            if (node->model_instance.IsInstantiated())
+            {
+                // 模板退休失败 ⇒ 保活该节点（几何也不得提前放），下轮只重试未完成项。
+                if (!node->model_instance.Release())
+                {
+                    complete = false;
+                    continue;
+                }
+
+                node->entity_released = true;
+            }
+            else if (!node->entity_released && node->entity_id.IsValid() && world)
+            {
+                world->DestroyEntity(node->entity_id);
+                node->entity_released = true;
+            }
+
+            if (!node->geometry_released && node->geometry && geometry_manager)
+            {
+                geometry_manager->Release(node->geometry);
+                node->geometry = nullptr;
+                node->geometry_released = true;
+            }
+        }
+
+        // 有未完成项 ⇒ 不得清空 `nodes`：那等于把「还没释放的责任」连同凭据一起丢掉。
+        if (!complete)
+            return false;
 
         nodes.Clear();
         materials.Clear();
@@ -227,6 +254,7 @@ namespace hgl::graph
         clear_color_changed = false;
         world = nullptr;
         geometry_manager = nullptr;
+        return true;
     }
 
     bool LevelLoader::Instantiate(const LevelSpec &spec,
@@ -648,5 +676,26 @@ namespace hgl::graph
                                   LevelInstance &out_instance)
     {
         return Instantiate(asset.GetSpec(), world, creater, out_instance, asset.GetFilename());
+    }
+
+    bool LevelLoader::Instantiate(const LevelHandle handle,
+                                  LevelAssetRegistry *registry,
+                                  ecs::ECSContext *world,
+                                  GeometryCreater *creater,
+                                  LevelInstance &out_instance)
+    {
+        if (!registry || !handle.IsValid())
+            return false;
+
+        // 只在实例化期间借用定义：结束后自动归还；期间定义不会被卸载/释放。
+        auto borrow = registry->BorrowLevel(handle);
+
+        if (!borrow)
+        {
+            MLogError(LevelLoader, "Instantiate: level definition identity is stale");
+            return false;
+        }
+
+        return Instantiate(*borrow.Get(), world, creater, out_instance);
     }
 }

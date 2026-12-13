@@ -59,13 +59,14 @@ private:
         if (!level_registry)
             return false;
 
-        LevelAsset *level_asset = level_registry->GetOrLoad(
+        const LevelHandle level_handle = level_registry->GetOrLoadHandle(
             OS_TEXT("example/Material/BasicLitMeshes.level.toml"));
-        if (!level_asset)
+        if (!level_handle.IsValid())
             return false;
 
         GeometryCreater creater(mesh_vdm);
-        return LevelLoader::Instantiate(*level_asset, ecs_context, &creater, level_instance);
+        return LevelLoader::Instantiate(level_handle, level_registry, ecs_context,
+                                        &creater, level_instance);
     }
 
 public:

@@ -28,6 +28,7 @@
  */
 
 #include <hgl/asset/AssetURI.h>
+#include <hgl/core/AssetDomainFacade.h>
 #include <hgl/graph/asset/MaterialDataBlockAsset.h>
 #include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/core/GenerationalSlotMap.h>
@@ -88,6 +89,9 @@ namespace hgl::graph::mtl
             slot_map.BindDomain(
                 GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::MaterialData)));
 
+            // fix-asset-object-shells：登记活信标（析构第一件事注销）。
+            AssetDomainFacade::Get().Register(slot_map.GetDomain(), this);
+
             // 身份级退休需要准入权威。图恒无跨资源边，绑定失败必须如实记录：
             // 没有权威就不允许受理单资产退休（fail-closed）。
             retire_book_bound_ = retire_book_.Bind(identity_graph_);
@@ -99,6 +103,9 @@ namespace hgl::graph::mtl
 
         ~MaterialDataBlockRegistry()
         {
+            // 先注销活信标：外壳从这一刻起确定解析失败，绝不接触正在析构的本表。
+            AssetDomainFacade::Get().Unregister(slot_map.GetDomain(), this);
+
             // 遥测：注销发布者，必须在槽表销毁前完成（账本登记的是槽表地址）。
             GetResourceTelemetryLedger().Unpublish(this);
 
@@ -198,8 +205,18 @@ namespace hgl::graph::mtl
         /// R2-C：退休位关闭时**不销毁**任何句柄 —— 先 `DetachAll()` 把关联断开（否则
         /// 本类作为值成员随宿主析构时，`ManagedArray` 仍会逐个 delete，正是 D2 的形态），
         /// 再把句柄数计入 `GetRetainedCount()`，由关闭报告上报为残留（O1=leak_and_report）。
-        void Clear()
+        bool Clear()
         {
+            // R2-b：整体清理不得绕过单条退休的份额门。仍有消费者在世 ⇒ 原样保留。
+            const uint32 live_shares = LiveShareCount();
+
+            if(live_shares != 0)
+            {
+                GLogError(u8"[MaterialDataBlockRegistry] Clear 被拒绝：仍有 %u 份消费者份额在世"
+                          u8"（保留数据块，待归还后重试）", live_shares);
+                return(false);
+            }
+
             // c42：身份作废要等身份已不可解析之后才受理（权威仍判存活时 `Forget`
             // 返回 IdentityAlive 并原样保留），因此全程先收集句柄，最后统一作废。
             ValueArray<MaterialDataHandle> share_handles;
@@ -214,7 +231,7 @@ namespace hgl::graph::mtl
                 // 载荷按 O1=leak_and_report 摘出，身份必须同时确定失效。
                 slot_map.InvalidateAll();
                 ForgetShares(share_handles);
-                return;
+                return(false);
             }
 
             // 闸门放行后不再直接 blocks.Clear()：那会让句柄析构走租约 Release()，
@@ -262,6 +279,7 @@ namespace hgl::graph::mtl
             slot_map.InvalidateAll();
 
             ForgetShares(share_handles);
+            return(true);
         }
 
         /// 退休被拒而保留下来的句柄数（关闭报告用）
@@ -362,6 +380,9 @@ namespace hgl::graph::mtl
 
         DataSlotMap::Stats GetHandleStats() const { return slot_map.GetStats(); }
 
+        /// 本表注册域身份（0 = 尚未建域）；外壳的活信标按它对账。
+        uint64 GetHandleDomain() const { return slot_map.GetDomain(); }
+
         /// 注入份额注册表（非拥有）。重复调用幂等。
         ///
         /// **刻意不安装最后归还钩子**：归零只说明「消费者不再需要」，不说明
@@ -376,6 +397,12 @@ namespace hgl::graph::mtl
         bool HasShares(const MaterialDataHandle handle) const noexcept
         {
             return holders_ && handle.IsValid() && holders_->HasAny(handle);
+        }
+
+        /// 在世消费者份额总数（未注入注册表 ⇒ 0）。
+        uint32 LiveShareCount() const noexcept
+        {
+            return holders_ ? holders_->LiveShareCount() : 0u;
         }
 
         /// 发行一份份额；未注入注册表 / 句柄不可解析 / 已进入退休 ⇒ 失败（fail-closed）。
@@ -430,6 +457,13 @@ namespace hgl::graph::mtl
         /// 泵动退休簿；返回本次真正退休的条数。
         uint32 PumpRetirement()
         {
+            // R3-b：先排空跨线程归还，再清已失效身份的占位（否则占位占容量）。
+            if (holders_)
+            {
+                holders_->DrainOrphans();
+                holders_->ReapStalePendingReturns();
+            }
+
             ReconcileLastReturns();
 
             if (retire_book_.PendingCount() == 0)
