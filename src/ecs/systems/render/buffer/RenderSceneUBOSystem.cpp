@@ -155,7 +155,11 @@ namespace hgl::ecs
         if (buf)
         {
             if (auto *bm = GetBufferManager(context))
-                bm->Release(buf);
+            {
+                // Failed ⇒ 一字未改，责任仍在调用方；必须上报而不是静默丢弃。
+                if (bm->Release(buf) == graph::BufferReleaseStatus::Failed)
+                    GLogError(u8"[SceneUBO] viewport 缓冲释放被拒（身份未变），责任仍在系统侧");
+            }
         }
     }
 
