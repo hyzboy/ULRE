@@ -94,3 +94,87 @@
 线程契约是「槽位读写只在拥有者线程」。`BindDomain` 的注释承认「解析读的是槽位」，
 两处说法不一致。当前实现依赖调用方保证不与拥有者线程并发，建议后续在该入口
 显式写明线程前提（或提供快照式解析）。
+
+---
+
+# 2. 依赖图、持有份额、退休与诊断
+
+## 2.1 D4 依赖图寿命信标既不原子、也没有在途调用门
+
+`ResourceDependencyGraphCookie`（`inc/hgl/core/ResourceDependencyGraph.h:136`）
+只保存一个裸指针 `graph`。图析构（`ResourceDependencyGraph.h:390`）直接写
+`beacon->graph = nullptr`，而多个使用方在别的线程读它：
+
+- `ResourceDependencyLease::Release()`（`:2150`）读信标后调用
+  `owner->ReturnLease(...)`；
+- `ResourceDependencyLease::IsEdgeAlive()`（`:2179`）读信标后调用
+  `owner->IsLeaseEdgeAlive(...)`；
+- `ResourceUnloadAdmission::GraphProvenAlive()`（`ResourceUnloadAdmission.h:58`）
+  判定后立刻调用 `graph->SnapshotDependents(...)`；
+- `ResourceLifecycleCore::ResolveGraph()` / `DetachProbe()`
+  （`ResourceLifecycleCore.h:258,406`）；
+- `ResourceRetirementDrain::DetachProbe()`（`ResourceRetirementDrain.h:269`）。
+
+两个独立问题叠加：
+
+1. **形式化数据竞争**：非原子指针的并发读写在 C++ 内存模型下是 UB，
+   即使读者随后看到 `nullptr` 也不例外；
+2. **检查—使用窗口**：读到非空指针后、调用图方法前，析构可能已经完成。
+   `ResourceUnloadAdmission` 的注释把这一点推给「外部寿命契约」，但同一个
+   类型又声称「信标让全部入口拒绝」，两种说法互相矛盾。
+
+`TestLeaseOutlivingGraph`（`P3-17`）只覆盖「图析构**完成后**再归还」，不覆盖
+交错，因此该缺陷不被现有用例发现。
+
+**结论**（按已确认方案）：信标指针改为原子量，消除形式化竞争；在图寿命门上
+串行化「在途调用」与「析构置空」——图析构必须等在途调用退出后才继续销毁，
+析构已完成则调用方只得到空结果。租约与卸载准入等核心调用点改用统一的作用域
+门，锁序固定为「信标门 → 图 `serial`」。
+
+## 2.2 D5 重复关闭不注销目录条目
+
+见 1.4。该缺陷同时属于生命周期路径：`CloseDomain` 是析构兜底之外的显式关闭
+入口，重复调用会留下目录条目。
+
+## 2.3 已核对且成立的契约
+
+- **受理与执行分离**：`ResourceLifecycleCore::RequestRetirement/Request` 只把记录
+  置为 closing 并落闭入快照，`Pump` 才按「关闭票据 → 份额 → 依赖者 → 执行器 →
+  撤销闭入」推进；执行器返回 `Waiting` 时责任保留（`ResourceLifecycleCore.h:597,948`）。
+- **锁序**：`entries_lock → graph.serial`（`ResourceLifecycleCore.h:231`），执行器
+  在锁外调用；图自己的各公开入口整体持 `serial`，跨多步路径使用 `Boundary` 且
+  只调用 `*UnderBoundary`。
+- **租约身份**：租约记住边序号 `serial`，边被撤销后重建不会把陈旧归还记到新边上
+  （`ResourceDependencyGraph.h:1600`）；`lease_held` 与 `stale_lease_releases`
+  在陈旧归还时仍然减计数。
+- **分配安全**：图的边表、反向索引、闭入快照都在 `try/catch` 中预留；反向索引
+  重建失败退回线性扫描，查询永不因内存不足而失败。
+- **份额与孤儿责任**：`ResourceHolderCookie` 把交接邮箱与存活信标放在一起，
+  注册表先析构时责任转入 `ResourceHolderOrphanLedger`，不随注册表消失。
+- **诊断不污染观测量**：`ResourceAuthority::IsLiveRaw` 明确不累加
+  `unleased_peek`，悬垂审计不会抬高借用逃逸计数。
+
+## 2.4 观察（本轮不改）
+
+- `ResourceLifecycleCore` / `ResourceRetirementDrain` / `ResourceRetireBook` 的
+  信标读取仍是「先证明、后调用」，其类注释已声明并发销毁图需要外部串行化。
+  本轮把信标指针改为原子量后，这些读取不再是形式化 UB；但「证明后调用」的
+  窗口仍受该外部契约约束。租约与卸载准入已完成门化。
+- `ResourceControlStore::TakePendingReleased` / `TakeAllAlive` / `VisitAliveHandles`
+  通过 `ValueArray::Add` 追加元素且未捕获异常；`TakePendingReleased` 不是
+  `noexcept`，异常会直接抛给退休泵的调用方。容量已在别处预留，实际触发概率低，
+  但调用点若不能抛出，需要后续补一条失败语义。
+- `GenerationalSlotMap::BindDomain` 在 `RegisterAuthority` 失败时已经改写了
+  `identity_only_authority`；返回值是 false，但模式标志已变。目录修复后该路径
+  只剩「目录满」一种真实失败，语义仍应显式回滚。
+
+## 2.5 修复映射
+
+| 编号 | 问题 | 处理 |
+| :--- | :--- | :--- |
+| D1 | 活目录有界自旋 + 注销结果被忽略 | 阻塞互斥；注销结果显式判定 |
+| D2 | 域注册表假报耗尽 / 回收无界自旋 | 阻塞互斥 |
+| D3 | 释放上下文目录假失败 | 阻塞互斥 |
+| D4 | 信标非原子 + 无在途调用门 | 原子指针 + 作用域寿命门 |
+| D5 | 重复关闭不注销目录条目 | 重复关闭路径同样注销 |
+
