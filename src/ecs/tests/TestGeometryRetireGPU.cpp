@@ -572,8 +572,45 @@ namespace
         Check(p.device->AreAdmissionsOpen() && !p.device->IsQuiesceProven(),
               "独立关闭回归必须处于设备开放提交且未静默状态");
 
+        // B-3 基线：必须在任何资产建/退休动作之前取，才能证明「全程零拒绝」。
+        uint32_t refused_row_retirements_baseline = 0;
+        uint32_t refused_row_admissions_baseline  = 0;
+
+        if (GlobalSSBOBufferRegistry *ssbo = graphics->GetGlobalSSBOBufferRegistry())
+        {
+            refused_row_retirements_baseline = ssbo->GetRefusedRetirementCount();
+            refused_row_admissions_baseline  = ssbo->GetRefusedAdmissionCount();
+        }
+        else
+        {
+            Check(false, "B-3 行池注册表必须随上下文初始化就绪");
+        }
+
         RunInflightRound(p, *graphics);
         RunDispatchRound(p, *graphics);
+
+        // ── B-3：行池收敛审计（rh7-active-row-pool）────────────────────────
+        //
+        // `ActiveRowPool` 在「GPU 退休未开闸」期间只把释放转成 pin 并
+        // `NoteRetireRefusal`（只记账、不存指针）—— 也就是说，一旦上游 owner 没在
+        // 关闭前归还行段，这里既不会崩也不会报错，只会留下永久的拒绝计数。
+        //
+        // 因此本节点把「上游全部闭环」变成可回归的证据：完整走完两轮几何退休 +
+        // 凭据派发之后，行池的**拒绝计数不得增长**（有任何一条被拒，说明某个
+        // owner 把归还责任丢给了池子）。行级的实际回收由 RunInflightRound 的
+        // `CollectRetiredRowPools` + `GetActiveCount` 断言覆盖，这里只钉
+        // 「没有谁被迫拒绝释放」这一条上游不变量。
+        {
+            GlobalSSBOBufferRegistry *ssbo = graphics->GetGlobalSSBOBufferRegistry();
+
+            if (Check(ssbo != nullptr, "B-3 行池注册表必须就绪"))
+            {
+                Check(ssbo->GetRefusedRetirementCount() == refused_row_retirements_baseline,
+                      "B-3 完整几何退休流程不得出现行池退休拒绝（上游必须自行归还行段）");
+                Check(ssbo->GetRefusedAdmissionCount() == refused_row_admissions_baseline,
+                      "B-3 完整几何退休流程不得出现行池准入拒绝（关闭前所有分配都必须可满足）");
+            }
+        }
 
         const size_t tracked_before_standalone_close = p.device->GetTrackedObjectCount();
         const uint32_t contributors_before_standalone_close = p.device->GetCloseContributorCount();

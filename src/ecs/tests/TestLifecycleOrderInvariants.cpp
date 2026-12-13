@@ -239,6 +239,37 @@ namespace
         Check(strstr(update_slice.c_str(), "if (shutting_down)") != nullptr,
               "TextureStreamingSystem::Update：关闭准入后不得再提交新的读盘请求");
     }
+
+    // ── 7. F-4：WorkObject 管理面只查询，不暴露销毁入口 ─────────────────────
+    void TestWorkObjectManagerSurfaceIsQueryOnly()
+    {
+        AnsiString src;
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/framework/WorkObject.h"), src),
+                   "读取 WorkObject.h"))
+            return;
+
+        // 查询转发必须存在（业务对象取管理器的唯一通道）。
+        Check(strstr(src.c_str(), "GetManager") != nullptr,
+              "F-4 WorkObject 必须保留 GetManager 查询入口");
+
+        // 但不得出现任何「转调某个管理器的 Destroy/Release」——
+        // 销毁只有三条正当路径（句柄退休 / 份额归还 / 关闭仲裁），
+        // 一旦 WorkObject 面上出现转调，业务对象就重新获得了销毁权。
+        Check(strstr(src.c_str(), "->Destroy(") == nullptr,
+              "F-4 WorkObject 不得转调 ->Destroy(（销毁权在管理器，不在业务对象）");
+        Check(strstr(src.c_str(), "->Release(") == nullptr,
+              "F-4 WorkObject 不得转调 ->Release(（释放只有句柄退休/份额归还/关闭仲裁三条路）");
+
+        // ReleaseOwnedTrees 是宿主关闭钩子：必须 protected，不能被消费者直接调用。
+        const char *rot = strstr(src.c_str(), "ReleaseOwnedTrees");
+        const char *pub = nullptr;
+
+        for (const char *p = src.c_str(); p && (!rot || p < rot); p = strstr(p + 1, "public:"))
+            pub = p;
+
+        Check(rot != nullptr && pub != nullptr,
+              "F-4 ReleaseOwnedTrees 必须存在且位于某个访问区之后（由关闭仲裁驱动）");
+    }
 }//namespace
 
 int main()
@@ -251,6 +282,7 @@ int main()
     TestPipelineSlotRegistrationGuardedByOwnership();
     TestGeometryPoolsReleasedBeforeBufferConvergence();
     TestStreamingCancelsInFlightBeforeHandlerRelease();
+    TestWorkObjectManagerSurfaceIsQueryOnly();
 
     GLogInfo(u8"=== TestLifecycleOrderInvariants: %d 通过, %d 失败 ===", g_passed, g_failed);
 

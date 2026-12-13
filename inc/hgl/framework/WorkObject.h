@@ -126,6 +126,15 @@ namespace hgl
         /// 几何资产注册器（设备级；`GetGeometry` / `GetGeometryAsset` 的真身）。
         /// 需要挂共享顶点池创建器时用 `graph::SharedCreaterScope`。
         graph::GeometryAssetRegistry * GetGeometryAssetRegistry()const;
+
+        /**
+         * 管理器查询转发（`GraphicsContext::GetManager<T>()`）。
+         *
+         * F-4 复核结论：这是**查询**用途，不得当作销毁入口。`WorkObject` 面上
+         * 不暴露任何 `Destroy/Release` 型转调 —— 受管资源只有三条释放路径
+         * （句柄退休 / 份额归还 / 关闭仲裁），销毁权在管理器而不在业务对象。
+         * `ReleaseOwnedTrees` 是 protected 的宿主关闭钩子，不是消费者 API。
+         */
         template<typename T> T *    GetManager          ()const
         {
             auto *gc = GetGraphicsContext();

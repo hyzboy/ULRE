@@ -10,6 +10,24 @@
 
 namespace hgl::graph{
 class PrimitiveAsset;
+
+/*
+ * A-4 审计结论（统一资源生命周期收口，勿重复评估）：
+ *
+ * 本类**不**纳入「受管资源」收口。理由不是"漏了"，而是它与资产域的 GPU 资源
+ * 有本质区别：
+ *   · 它是**运行期绘制单元**（geometry + material_program + pipeline 的组合视图），
+ *     不是某一种可退休的 GPU 载荷；
+ *   · 它里面的每个成员各有自己的所有者与释放路径：`geometry` 归资产注册表、
+ *     `material_program` 归 `ShaderProgramManager`、`pipeline` 归通道，
+ *     本类只持观察指针，析构里也只回收自己 new 的 `data_buffer`；
+ *   · 因此「谁能销毁一个 Primitive」的答案是：**创建它的宿主**（世界/依赖树），
+ *     不经 `BufferManager` 句柄退休，也不经资产注册表。
+ *
+ * `StaticMesh` 是 `Primitive` 的**合法所有者**（聚合语义），不是受管 GPU 资源。
+ * 对这两个类型加 `!is_destructible_v` 栅栏会与实际所有权打架，故不加。
+ */
+
 /**
 * 图元 — 运行时绘制单元（geometry + material_program + pipeline）
 * 不持有 DescriptorBindingSet；所有资源绑定由 ECS recipe runtime 负责。

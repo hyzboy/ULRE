@@ -41,6 +41,13 @@ using PrimitiveList         =ManagedArray<Primitive>;
 /**
 * StaticMesh
 * 多个Primitive的集合体
+*
+* A-4 审计结论（见 `Primitive.h` 同名结论）：`StaticMesh` 是 `Primitive` 的
+* **合法所有者**（`PrimitiveList = ManagedArray<Primitive>`，聚合语义），
+* 它是运行期场景对象而不是资产域的受管 GPU 资源：
+*   · `geometry_set` / `pipeline_set` 只持引用，销毁归各自的所有者；
+*   · 本类的析构负责回收自己持有的 `Primitive` 列表，因此**不适合**加
+*     `!is_destructible_v` 栅栏 —— 那会与真实所有权打架。
 */
 class StaticMesh
 {
