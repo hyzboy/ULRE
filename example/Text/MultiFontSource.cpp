@@ -32,6 +32,9 @@ class MultiFontSourceApp:public WorkObject
 private:
 
     ECSContext *        ecs_world           = nullptr;
+    FontSourceLease     fs1;
+    FontSourceLease     fs2;
+    FontSourceLease     fs3;
 
 protected:
 
@@ -68,7 +71,7 @@ protected:
         math::Vector2i pos = {60, 60};
 
         // ===== 字体源1：微软雅黑 36 号（SDF 距离场路径）=====
-        FontSourceLease fs1 = CreateFontSource(OS_TEXT("微软雅黑"), 36);
+        fs1 = CreateFontSource(OS_TEXT("微软雅黑"), 36);
         if(!fs1)
             return(false);
 
@@ -94,7 +97,7 @@ protected:
         // ===== 字体源2：宋体 72 号（SDF 距离场路径，大字号）=====
         pos.y += 36*1.4 + 120;
 
-        FontSourceLease fs2 = CreateFontSource(OS_TEXT("宋体"), 72);
+        fs2 = CreateFontSource(OS_TEXT("宋体"), 72);
         if(!fs2)
             return(false);
 
@@ -118,7 +121,7 @@ protected:
         // ===== 字体源3：楷体 48 号（原始位图路径，与 SDF 共存）=====
         pos.y += 72*1.4 + 120;
 
-        FontSourceLease fs3 = CreateCJKFontSource(OS_TEXT("Consolas"), OS_TEXT("楷体"), 48);
+        fs3 = CreateCJKFontSource(OS_TEXT("Consolas"), OS_TEXT("楷体"), 48);
         if(!fs3)
             return(false);
 

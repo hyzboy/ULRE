@@ -22,6 +22,7 @@ class DrawMultiLineTextApp:public WorkObject
 private:
 
     ECSContext *        ecs_world           = nullptr;
+    FontSourceLease     fs;
 
 protected:
 
@@ -45,7 +46,7 @@ protected:
             return(false);
 
         // Create CJK font source
-        FontSourceLease fs = CreateCJKFontSource(OS_TEXT("Consolas"), OS_TEXT("楷体"), FONT_SIZE);
+        fs = CreateCJKFontSource(OS_TEXT("Consolas"), OS_TEXT("楷体"), FONT_SIZE);
         if(!fs)
             return(false);
 

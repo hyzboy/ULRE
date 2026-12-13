@@ -19,6 +19,7 @@ class TextVerticalApp:public WorkObject
 private:
 
     ECSContext *        ecs_world           = nullptr;
+    FontSourceLease     fs;
 
 protected:
 
@@ -42,7 +43,7 @@ protected:
             return(false);
 
         // Create font source
-        FontSourceLease fs = CreateFontSource(OS_TEXT("微软雅黑"), 24);
+        fs = CreateFontSource(OS_TEXT("微软雅黑"), 24);
         if(!fs)
             return(false);
 
