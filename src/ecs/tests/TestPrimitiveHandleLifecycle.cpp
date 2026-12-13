@@ -664,7 +664,7 @@ namespace
 
         // 发布一份无设备几何 ⇒ Resident（析构走 NothingToRelease，不碰 GPU）。
         hgl::graph::Geometry *geo_obj = new hgl::graph::Geometry(AnsiString("PC4C/Ready"), nullptr);
-        if (!Check(asset->CommitAsyncGeometry(geo_obj) == hgl::graph::GeometryCommit::Committed,
+        if (!Check(asset->CommitGeometry(geo_obj),
                    "PC4C 无设备几何提交必须成功"))
             return;
         Check(asset->IsReady(), "PC4C 提交后几何资产必须就绪");

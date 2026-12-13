@@ -230,11 +230,12 @@ namespace
         GeometryAsset *asset = assets.Create(&registry, nullptr, nullptr);
         TestGeometry *geo = geometries.CreateDerived<TestGeometry>(name);
 
-        const GeometryCommit result = asset->CommitAsyncGeometry(geo);
-        if (result != GeometryCommit::CallerDeletes)
-            geometries.DetachAt(0);
+        const bool committed = asset->CommitGeometry(geo);
 
-        if (result != GeometryCommit::Committed)
+        // 失败载荷已由句柄处置；无论成败，ManagedArray 都不能再持有它。
+        geometries.DetachAt(0);
+
+        if (!committed)
         {
             GLogError(u8"测试几何提交失败");
             return false;

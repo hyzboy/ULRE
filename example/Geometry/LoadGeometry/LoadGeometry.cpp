@@ -37,7 +37,7 @@
 
 #include<memory>
 #include "../../Shared/ExampleAppBase.h"
-#include "../../Shared/ManagedGeometry.h"
+#include <hgl/graph/asset/GeometryAssetRegistry.h>
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -367,8 +367,8 @@ private:
             if (!geo)
                 return false;
 
-            Geometry *owned = ulre_example::AdoptLoadedGeometry(
-                registry, GetDevice(), buffer_manager, geo, path, geometry_vertex_format, "[LoadGeometry]");
+            Geometry *owned = registry->AdoptLoadedGeometry(
+                GetDevice(), buffer_manager, geo, path, geometry_vertex_format, "[LoadGeometry]");
             if (!owned)
                 return false;
 
@@ -385,9 +385,9 @@ private:
             if(!geo)
                 return(false);
 
-            // 所有权移交注册表：失败时不得在业务层补 delete（会绕过退休闸门）。
-            Geometry *owned = ulre_example::AdoptLoadedGeometry(
-                registry, GetDevice(), buffer_manager, geo, fn, geometry_vertex_format, "[LoadGeometry]");
+            // 所有权移交注册表：失败时由注册表处置，业务层不得补 delete。
+            Geometry *owned = registry->AdoptLoadedGeometry(
+                GetDevice(), buffer_manager, geo, fn, geometry_vertex_format, "[LoadGeometry]");
             if (!owned)
                 return(false);
 

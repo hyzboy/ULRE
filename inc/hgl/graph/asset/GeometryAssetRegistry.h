@@ -466,6 +466,24 @@ namespace hgl::graph
          */
         bool RegisterOwnedAsset(GeometryAsset *asset){return RegisterAsset(asset);}
 
+        /**
+         * @brief **唯一合法的同步接管入口**：接收一份已构建好的 `Geometry`。
+         *
+         * 壳的创建、登记、装配与载荷提交全部在本表内完成；调用方只拿观察指针。
+         * 每个失败分支都由本表处置，调用方**不得**再 delete 任何对象：
+         * - 准入已关且设备可安全退休 ⇒ 就地销毁后到的几何；
+         * - 准入已关且退休未开 ⇒ 保活并记账（O1 = leak_and_report），不赌设备状态；
+         * - 壳装配失败 ⇒ 壳留在表内由表回收，几何就地销毁；
+         * - 提交被拒 ⇒ 由 `GeometryAsset::CommitGeometry` 按同一闸门处置。
+         *
+         * @return 成功的观察指针；失败返回 nullptr。
+         */
+        Geometry * AdoptLoadedGeometry(VulkanDevice *dev,BufferManager *bm,
+                                       Geometry *geometry,
+                                       const OSString &filename,
+                                       const GeometryVertexFormat &format,
+                                       const char *log_tag=nullptr);
+
         /// 销毁全部句柄（含其 Geometries）。设备销毁前必须调用。
         /// 顺序固定：**逐条**让身份失效并按三态结论分流 —— 已交还的立即 delete，
         /// 仍被借用扣留的转入退休记录等归还（借用持有期绝不物理销毁）；

@@ -198,14 +198,8 @@ namespace hgl::ecs
                     asset->FailAsyncLoad("Minipack 解析失败");
                 else
                 {
-                    // 三态所有权契约（R4-pre-a）：只有 CallerDeletes 才由本方 delete。
-                    const graph::GeometryCommit commit = asset->CommitAsyncGeometry(geometry);
-
-                    if (commit == graph::GeometryCommit::CallerDeletes)
-                    {
-                        delete geometry;
-                    }
-                    else if (commit == graph::GeometryCommit::Committed)
+                    // 所有权在调用返回后完全归句柄（或已按其关闭状态处置）。
+                    if (asset->CommitGeometry(geometry))
                     {
                         const U8String u8_name = ToU8String(file->GetFilename());
 
@@ -213,7 +207,7 @@ namespace hgl::ecs
                                   reinterpret_cast<const char *>(u8_name.c_str()),
                                   static_cast<void *>(geometry));
                     }
-                    // RegistryRetains：退休未开放，句柄已保活记账，此处不得 delete。
+                    // 失败分支已由 CommitGeometry 销毁或保活上报，此处不得再 delete。
                 }
             }
         }
@@ -240,14 +234,8 @@ namespace hgl::ecs
 
             if (asset)
             {
-                // 三态所有权契约（R4-pre-a）：RegistryRetains 时对象由闸门保活，不得 delete。
-                const graph::GeometryCommit commit = asset->CommitAsyncGeometry(owned);
-
-                if (commit == graph::GeometryCommit::CallerDeletes)
-                {
-                    delete owned;
-                }
-                else if (commit == graph::GeometryCommit::Committed)
+                // 所有权在调用返回后完全归句柄（或已按其关闭状态处置）。
+                if (asset->CommitGeometry(owned))
                 {
                     GLogDebug(u8"[GeometryStreaming] DMA 就绪：geo=%p", static_cast<void *>(owned));
                 }

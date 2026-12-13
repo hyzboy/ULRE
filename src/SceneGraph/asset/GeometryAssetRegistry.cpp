@@ -104,6 +104,66 @@ namespace hgl::graph
         return(true);
     }
 
+    Geometry *GeometryAssetRegistry::AdoptLoadedGeometry(VulkanDevice *dev,BufferManager *bm,
+                                                         Geometry *geometry,
+                                                         const OSString &filename,
+                                                         const GeometryVertexFormat &format,
+                                                         const char *log_tag)
+    {
+        const char *tag = log_tag ? log_tag : "AdoptLoadedGeometry";
+
+        if(!geometry)
+            return(nullptr);
+
+        // 准入已关：不再产生新的 GPU 依赖对象；后到的载荷由本表按闸门处置。
+        if(!AdmissionsAllowed("GeometryAssetRegistry::AdoptLoadedGeometry"))
+        {
+            if(IsGPURetireOpen())
+            {
+                // 设备已证明可安全退休 ⇒ 销毁是安全的。
+                delete geometry;
+            }
+            else
+            {
+                // 设备状态未证明 ⇒ 保活并记账（O1 = leak_and_report）。
+                NoteRetireRefusal("GeometryAssetRegistry::AdoptLoadedGeometry");
+            }
+
+            return(nullptr);
+        }
+
+        GeometryAsset *asset = new GeometryAsset(this,
+                                                dev ? dev : device,
+                                                bm ? bm : buffer_manager);
+
+        const bool shell_ready = asset->SetupFromMiniPackFile(filename,format);
+
+        if(!RegisterAsset(asset))
+        {
+            // 登记失败 ⇒ 资产没有入表也没有身份，所有权仍在本地。
+            GLogError(u8"%s: 几何资产登记失败（壳与几何就地销毁）",tag);
+            delete asset;
+            delete geometry;
+            return(nullptr);
+        }
+
+        if(!shell_ready)
+        {
+            // 壳已入表并由本表持有；几何还没提交给它 ⇒ 就地销毁。
+            GLogError(u8"%s: 几何资产壳装配失败",tag);
+            delete geometry;
+            return(nullptr);
+        }
+
+        if(!asset->CommitGeometry(geometry))
+        {
+            GLogError(u8"%s: 几何提交被拒绝（已按关闭状态处置）",tag);
+            return(nullptr);
+        }
+
+        return asset->GetGeometry();
+    }
+
     hgl::SlotReleaseResult GeometryAssetRegistry::InvalidateAssetIdentity(GeometryAsset *asset)
     {
         if(!asset)

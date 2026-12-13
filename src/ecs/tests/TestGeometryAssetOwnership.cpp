@@ -1,26 +1,20 @@
 ﻿/**
- * TestGeometryAssetOwnership —— `GeometryAsset` 提交路径的**所有权契约**（批次 R4-pre-a）。
+ * TestGeometryAssetOwnership —— `GeometryAsset` 提交路径的**所有权契约**。
  *
  * ── 被钉死的行为 ────────────────────────────────────────────────────────────
  *
- * `CommitAsyncGeometry` 原先返回 `bool`，把两件互不相干的事揉成一个位：
- *   「句柄有没有接住这份几何」与「这份几何此刻该由谁销毁」。
- * 旧实现在**迟到提交 + 退休已开放**分支里自己 `delete geo` **又**返回 `false`，
- * 而两个调用点（`GeometryStreamingSystem` 的经典路径与 DMA 路径）按 `false ⇒ 我删`
- * 的约定再删一次 = **双重释放**；反过来，在**退休未开放**分支返回 `false` 却不删，
- * 调用点照删不误 = 在设备状态未证明可退休时销毁带 GPU 依赖的几何体（违反 pin 模式）。
- *
- * 现在返回值是三态 `GeometryCommit`，本测试用一个只计数、不碰 GPU 的 `Geometry`
+ * 提交入口是 `bool CommitGeometry(Geometry*)`：所有权在调用返回后**完全**归句柄
+ * 或已由句柄处置，调用方永不 `delete`。本测试用一个只计数、不碰 GPU 的 `Geometry`
  * 派生类把「谁删、删几次、记不记账」变成可断言的事实：
  *
  * | 场景 | 返回值 | 对象存活数 | 记账 |
  * |------|--------|-----------|------|
- * | 正常提交 | `Committed` | 句柄持有（+1） | 无 |
- * | 空指针 | `CallerDeletes` | 不变 | 走 `FailAsyncLoad` |
- * | 迟到 + 退休开 | `CallerDeletes` | 实现**不删**（仍 +1） | 准入拒绝 +1 |
- * | 迟到 + 退休关 | `RegistryRetains` | 保活（仍 +1） | 退休拒绝 +1 |
- * | 重复提交 + 退休开 | `Committed` | 后到那份被删**一次** | 无 |
- * | 重复提交 + 退休关 | `Committed` | 后到那份保活 | 退休拒绝 +1 |
+ * | 正常提交 | true | 句柄持有（+1） | 无 |
+ * | 空指针 | false | 不变 | 走 `FailAsyncLoad` |
+ * | 迟到 + 退休开 | false | 实现**就地销毁**（归零） | 准入拒绝 +1 |
+ * | 迟到 + 退休关 | false | 保活（仍 +1） | 退休拒绝 +1 |
+ * | 重复提交 + 退休开 | true | 后到那份被删**一次** | 无 |
+ * | 重复提交 + 退休关 | true | 后到那份保活 | 退休拒绝 +1 |
  * | `~GeometryAsset` + 退休关 | —— | 保活 | 退休拒绝 +1 |
  *
  * 不需要真实 `VkDevice`：`Geometry` 的构造/析构路径对空 `GeometryData`、空池都是
@@ -43,7 +37,6 @@ namespace
     using hgl::graph::Geometry;
     using hgl::graph::GeometryAsset;
     using hgl::graph::GeometryAssetRegistry;
-    using hgl::graph::GeometryCommit;
 
     int g_failed = 0;
     int g_passed = 0;
@@ -91,11 +84,11 @@ namespace
         const uint32_t admissions0 = registry.GetRefusedAdmissionCount();
         const uint32_t retirements0 = registry.GetRefusedRetirementCount();
 
-        Check(asset.CommitAsyncGeometry(geo)==GeometryCommit::Committed,"正常提交应返回 Committed");
-        Check(asset.IsReady(),"Committed 后句柄应 IsReady");
+        Check(asset.CommitGeometry(geo),"正常提交应返回 true");
+        Check(asset.IsReady(),"提交成功后句柄应 IsReady");
         Check(asset.GetGeometry()==static_cast<Geometry *>(geo),"句柄应持有提交的几何体");
         Check(!asset.IsAsyncRequested(),"提交成功后应清掉 async_requested");
-        Check(CountedGeometry::live==1,"Committed ⇒ 唯一所有者是句柄，此刻没有对象被销毁");
+        Check(CountedGeometry::live==1,"成功提交 ⇒ 唯一所有者是句柄，此刻没有对象被销毁");
         Check(registry.GetRefusedAdmissionCount()==admissions0,"正常路径不该记准入拒绝");
         Check(registry.GetRefusedRetirementCount()==retirements0,"正常路径不该记退休拒绝");
 
@@ -108,8 +101,8 @@ namespace
         GeometryAssetRegistry registry;
         GeometryAsset asset(&registry,nullptr,nullptr);
 
-        Check(asset.CommitAsyncGeometry(nullptr)==GeometryCommit::CallerDeletes,
-              "空指针按 CallerDeletes 返回（delete nullptr 无副作用）");
+        Check(!asset.CommitGeometry(nullptr),
+              "空指针应返回 false（不转移任何所有权）");
         Check(!asset.IsReady(),"空指针提交后不应 Resident");
         Check(!asset.IsAsyncRequested(),"FailAsyncLoad 应清掉 async_requested");
         Check(CountedGeometry::live==0,"空指针路径不涉及任何对象");
@@ -126,16 +119,13 @@ namespace
         const uint32_t admissions0 = registry.GetRefusedAdmissionCount();
         const uint32_t retirements0 = registry.GetRefusedRetirementCount();
 
-        Check(asset.CommitAsyncGeometry(geo)==GeometryCommit::CallerDeletes,
-              "迟到提交（退休开）应返回 CallerDeletes");
+        Check(!asset.CommitGeometry(geo),
+              "迟到提交（退休开）应返回 false 并由句柄就地销毁");
         Check(!asset.IsReady(),"被拒的提交不得让已退休句柄复活");
         Check(!asset.IsAsyncRequested(),"被拒后应清掉 async 标记");
-        Check(CountedGeometry::live==1,"实现内部一律不 delete —— 这正是旧双重释放的根因");
+        Check(CountedGeometry::live==0,"退休已开 ⇒ 后到载荷由句柄恰好销毁一次");
         Check(registry.GetRefusedAdmissionCount()==admissions0+1,"迟到提交应计一次准入拒绝");
         Check(registry.GetRefusedRetirementCount()==retirements0,"准入拒绝不该串进退休桶");
-
-        delete geo;                       // 调用方按契约删，且只删一次
-        Check(CountedGeometry::live==0,"CallerDeletes ⇒ 调用方删一次即归零");
     }
 
     void TestLateCommitRetireClosed()
@@ -149,8 +139,8 @@ namespace
         const uint32_t admissions0 = registry.GetRefusedAdmissionCount();
         const uint32_t retirements0 = registry.GetRefusedRetirementCount();
 
-        Check(asset.CommitAsyncGeometry(geo)==GeometryCommit::RegistryRetains,
-              "迟到提交（退休关）应返回 RegistryRetains");
+        Check(!asset.CommitGeometry(geo),
+              "迟到提交（退休关）应返回 false 并保活");
         Check(!asset.IsReady(),"被拒的提交不得让句柄复活");
         Check(CountedGeometry::live==1,"对象按 O1=leak_and_report 保活");
         Check(registry.GetRefusedRetirementCount()==retirements0+1,"保活要计一次退休拒绝");
@@ -170,13 +160,13 @@ namespace
         CountedGeometry *first = new CountedGeometry("dup-first");
         CountedGeometry *second = new CountedGeometry("dup-second");
 
-        Check(asset.CommitAsyncGeometry(first)==GeometryCommit::Committed,"首次提交应成功");
+        Check(asset.CommitGeometry(first),"首次提交应成功");
         Check(CountedGeometry::live==2,"两份都还活着（second 尚未处置）");
 
         const uint32_t retirements0 = registry.GetRefusedRetirementCount();
 
-        Check(asset.CommitAsyncGeometry(second)==GeometryCommit::Committed,
-              "重复提交仍返回 Committed（句柄本就 Resident）");
+        Check(asset.CommitGeometry(second),
+              "重复提交仍返回 true（句柄本就 Resident，调用方撒手）");
         Check(asset.GetGeometry()==static_cast<Geometry *>(first),"重复提交应保留先到那份");
         Check(CountedGeometry::live==1,"后到那份应被删除且只删一次");
         Check(registry.GetRefusedRetirementCount()==retirements0,"退休开放时直接删除，无需记账");
@@ -188,15 +178,15 @@ namespace
         GeometryAsset *asset = new GeometryAsset(&registry,nullptr,nullptr);
 
         CountedGeometry *first = new CountedGeometry("dup-keep");
-        Check(asset->CommitAsyncGeometry(first)==GeometryCommit::Committed,"首次提交应成功");
+        Check(asset->CommitGeometry(first),"首次提交应成功");
 
         registry.SetGPURetireOpen(false);
 
         CountedGeometry *second = new CountedGeometry("dup-late");
         const uint32_t retirements0 = registry.GetRefusedRetirementCount();
 
-        Check(asset->CommitAsyncGeometry(second)==GeometryCommit::Committed,
-              "重复提交仍应返回 Committed（调用方撒手）");
+        Check(asset->CommitGeometry(second),
+              "重复提交仍应返回 true（调用方撒手）");
         Check(CountedGeometry::live==2,"退休未开放 ⇒ 后到那份保活，谁都不许删");
         Check(registry.GetRefusedRetirementCount()==retirements0+1,"保活要计一次退休拒绝");
         Check(asset->GetGeometry()==static_cast<Geometry *>(first),"先到那份仍是句柄持有的那份");
@@ -218,7 +208,7 @@ namespace
         GeometryAsset *asset = new GeometryAsset(&registry,nullptr,nullptr);
 
         CountedGeometry *geo = new CountedGeometry("dtor-gate");
-        Check(asset->CommitAsyncGeometry(geo)==GeometryCommit::Committed,"首次提交应成功");
+        Check(asset->CommitGeometry(geo),"首次提交应成功");
         Check(CountedGeometry::live==1,"句柄持有几何体");
 
         registry.SetGPURetireOpen(false);
@@ -429,7 +419,7 @@ namespace
         GeometryAsset   *asset=new GeometryAsset(&registry,nullptr,nullptr);
         CountedGeometry *geo  =new CountedGeometry(name);
 
-        if(asset->CommitAsyncGeometry(geo)!=GeometryCommit::Committed)
+        if(!asset->CommitGeometry(geo))
         {
             delete asset;
             return(nullptr);
@@ -697,9 +687,13 @@ namespace
                               "assets.Reserve(assets.GetCount()+1)"),
               "GO-1 提交前必须先备齐容器容量");
 
-        // 两个创建入口都必须经唯一入表点，且失败时自行销毁（不留半登记）。
-        Check(CountOccurrences(cpp,"if(!RegisterAsset(asset))")==2,
-              "GO-1 两个创建入口都必须经 RegisterAsset");
+        // 三个创建入口都必须经唯一入表点，且失败时自行销毁（不留半登记）。
+        Check(CountOccurrences(cpp,"if(!RegisterAsset(asset))")==3,
+              "GO-1 三个创建入口（含 AdoptLoadedGeometry）都必须经 RegisterAsset");
+        Check(SegmentContains(cpp,"Geometry *GeometryAssetRegistry::AdoptLoadedGeometry",
+                              "hgl::SlotReleaseResult GeometryAssetRegistry::InvalidateAssetIdentity",
+                              "if(!RegisterAsset(asset))"),
+              "GO-1 AdoptLoadedGeometry 必须经唯一入表点");
         Check(SegmentContains(cpp,"GeometryAsset *GeometryAssetRegistry::CreateUniqueFromSpec",
                               "GeometryAsset *GeometryAssetRegistry::GetOrCreateFromSpec",
                               "if(!RegisterAsset(asset))"),

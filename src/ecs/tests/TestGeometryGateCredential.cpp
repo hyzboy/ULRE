@@ -391,7 +391,7 @@ namespace
         GateAsset    *asset = new GateAsset(&registry);
         GateGeometry *geo   = new GateGeometry("gg-scoped");
 
-        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo), "GG-4b4 先提交负载");
+        Check(asset->CommitGeometry(geo), "GG-4b4 先提交负载");
         Check(geo->MarkGeometryActive(), "GG-4b5 发布过才可退休");
         Check(registry.RegisterOwnedAsset(asset), "GG-4b6 资产入表（所有权移交本表）");
 
@@ -469,7 +469,7 @@ namespace
         GateGeometry *geo   = new GateGeometry("gg-pinned");
         geo->SetGeometryID(9u);     //持有行号但没有注册表 ⇒ ⓪ 必然拦下
 
-        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo), "GG-5b1 先提交负载");
+        Check(asset->CommitGeometry(geo), "GG-5b1 先提交负载");
         Check(geo->MarkGeometryActive(), "GG-5b2 发布过才可退休");
         Check(registry.RegisterOwnedAsset(asset), "GG-5b3 资产入表");
 

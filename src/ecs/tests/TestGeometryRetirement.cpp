@@ -55,7 +55,6 @@ namespace
     using hgl::graph::GeometryStateName;
     using hgl::graph::GeometryAsset;
     using hgl::graph::GeometryAssetRegistry;
-    using hgl::graph::GeometryCommit;
     using hgl::graph::GeometryRetirePayload;
     using hgl::graph::GeometryRetireRecord;
     using hgl::graph::GeometryRetireStage;
@@ -481,7 +480,7 @@ namespace
         CountedAsset *asset = new CountedAsset(&registry);
         Geometry     *geo   = new CountedGeometry("refused");
 
-        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo),"先提交负载");
+        Check(asset->CommitGeometry(geo),"先提交负载");
         Check(!registry.BeginRetire(asset,"test-refused"),"闸门关闭 ⇒ 受理失败");
         Check(retirements0 + 1 == registry.GetRefusedRetirementCount(),"受理失败计一次退休拒绝");
         Check(!asset->IsClosing(),"被拒不进入退休流程");
@@ -535,7 +534,7 @@ namespace
         Geometry     *geo   = new CountedGeometry("stay-pinned");
 
         geo->SetGeometryID(31u);
-        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo),"先提交负载");
+        Check(asset->CommitGeometry(geo),"先提交负载");
         Check(geo->MarkGeometryActive(),"发布过才可退休");
 
         Check(!registry.BeginRetire(asset,"test-stay-pinned"),"pin 模式 ⇒ 拒绝单资产卸载");
@@ -598,7 +597,7 @@ namespace
         Geometry     *geo   = new CountedGeometry("handed-over");
 
         geo->SetGeometryID(9u);                       //持有行号但无池 ⇒ 归还必然失败
-        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo),"先提交负载");
+        Check(asset->CommitGeometry(geo),"先提交负载");
         Check(geo->MarkGeometryActive(),"发布过 ⇒ 移交要走完整清单");
 
         Check(registry.BeginRetire(asset,"test-handover"),"受理成功");
@@ -625,22 +624,18 @@ namespace
         // 已移交的句柄：迟到提交绝不能把几何体写回来（否则同一对象被句柄与记录同时拥有）。
         Geometry *late = new CountedGeometry("late-commit");
 
-        Check(GeometryCommit::CallerDeletes
-              == asset->CommitAsyncGeometry(late),"开闸时后到的几何体交调用方删");
+        Check(!asset->CommitGeometry(late),"开闸时后到的几何体由句柄就地销毁");
         Check(nullptr == asset->GetGeometry(),"绝不写回已移交的句柄");
-        delete late;                                  //CallerDeletes ⇒ 由调用方销毁
 
         registry.SetGPURetireOpen(false);
 
         Geometry *kept    = new CountedGeometry("late-kept");
         const int kept0   = CountedGeometry::live;
 
-        Check(GeometryCommit::RegistryRetains
-              == asset->CommitAsyncGeometry(kept),"关闸时既不提交也不删除");
+        Check(!asset->CommitGeometry(kept),"关闸时既不提交也不销毁（保活上报）");
         Check(retirements0 + 1 == registry.GetRefusedRetirementCount(),"关闸保活计一次退休拒绝");
         Check(nullptr == asset->GetGeometry(),"保活同样不写回句柄");
-        // RegistryRetains 的契约是调用方撒手 ⇒ 这一份按设计的 leak_and_report 口径留在进程里，
-        // 与 R3-H 的重复提交保活用例同一口径（退休闸门未开时宁可泄漏也不 double-free）。
+        // 退休闸门未开时宁可泄漏也不 double-free ⇒ 这一份按 O1 口径留在进程里。
         Check(kept0 == CountedGeometry::live,"实现没有销毁它");
 
         registry.SetGPURetireOpen(true);
@@ -661,7 +656,7 @@ namespace
         CountedAsset *asset = new CountedAsset(&registry);
         Geometry     *geo   = new CountedGeometry("detach-handle");
 
-        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo),"先挂上负载");
+        Check(asset->CommitGeometry(geo),"先挂上负载");
         Check(geo == asset->DetachGeometryForRetire(),"detach 返回原几何体");
         Check(nullptr == asset->GetGeometry(),"detach 后句柄为空");
         Check(asset->IsClosing(),"detach 即标记退休流程");
@@ -769,7 +764,7 @@ namespace
         Geometry     *geo   = new CountedGeometry("pump-pinned");
 
         geo->SetGeometryID(9u);                       //持有行号但没有注册表 ⇒ ⓪ 必然拦下
-        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo),"先提交负载");
+        Check(asset->CommitGeometry(geo),"先提交负载");
         Check(geo->MarkGeometryActive(),"发布过才可退休");
 
         Check(registry.BeginRetire(asset,"test-pump"),"受理成功");
@@ -854,7 +849,7 @@ namespace
         Geometry *geo   = new CountedGeometry("pin-unload");
 
         geo->SetGeometryID(9u);                       //有行号无注册表 ⇒ 移交后必然挂住
-        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo),"先提交负载");
+        Check(asset->CommitGeometry(geo),"先提交负载");
         Check(geo->MarkGeometryActive(),"发布过才算真卸载");
 
         // 入口：显式卸载负载（引用归零同路）。
@@ -1056,7 +1051,7 @@ namespace
         Geometry     *geo   = new CountedGeometry("clock-default");
 
         geo->SetGeometryID(9u);
-        Check(GeometryCommit::Committed == asset->CommitAsyncGeometry(geo), "先提交负载");
+        Check(asset->CommitGeometry(geo), "先提交负载");
         Check(geo->MarkGeometryActive(), "发布过才可退休");
 
         Check(registry.BeginRetire(asset, "test-clock-default"), "受理成功");
