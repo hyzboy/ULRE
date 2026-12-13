@@ -700,22 +700,32 @@ public:
     }
 
 public:
-    ~DualWorldShadowsApp()
+    /// 设备静默后、WorkObject 析构前显式拆子世界（不依赖析构顺序）。
+    bool ReleaseOwnedTrees(hgl::AnsiString &io_reason) override
     {
-        // R2-F：子世界（第二个 ECS 世界）由宿主显式拆依赖并消费结果；此前只有
-        // ~OffscreenWorld 的兜底调用，其失败与原因无人读取（§5「多宿主」行的缺口）。
-        if (child)
+        if (!child)
+            return true;
+
+        if (!child->DestroyDependents(io_reason))
         {
-            hgl::AnsiString reason;
-            if (!child->DestroyDependents(reason))
-                GLogError("[DualWorldShadows] child world dependents retained (leak_and_report): %s",
-                          reason.c_str());
-            child_world = nullptr;
+            GLogError("[DualWorldShadows] child world dependents retained (leak_and_report): %s",
+                      io_reason.c_str());
+            return false;
         }
 
-        auto *gc = GetGraphicsContext();
-        if (!gc)
-            return;
+        child_world = nullptr;
+        return true;
+    }
+
+    ~DualWorldShadowsApp()
+    {
+        // 兜底：正常路径已由 ReleaseOwnedTrees() 显式拆除。
+        hgl::AnsiString reason;
+        if (child && !child->DestroyDependents(reason))
+            GLogError("[DualWorldShadows] child world dependents retained (leak_and_report): %s",
+                      reason.c_str());
+
+        child_world = nullptr;
 
         // 几何由 GeometryAssetRegistry 持有，此处只清空观察指针
         for (auto *&g : shape_geometry)

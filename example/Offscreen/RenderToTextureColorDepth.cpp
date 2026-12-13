@@ -177,34 +177,25 @@ private:
     }
 
 public:
+    /// 显式作用域收尾：拆离屏世界依赖。幂等，可重复调用；析构仅作兜底。
+    bool Release()
+    {
+        if (!offscreen)
+            return true;
+
+        hgl::AnsiString reason;
+        if (!offscreen->DestroyDependents(reason))
+        {
+            GLogError("[RTTColorDepth][OffscreenPass] offscreen dependents retained (leak_and_report): %s",
+                      reason.c_str());
+            return false;
+        }
+        return true;
+    }
+
     ~OffscreenPass()
     {
-        // R2-F：同 RenderToTexture —— 宿主显式拆离屏世界依赖并消费其结果，
-        // 不再让 ~OffscreenWorld 的 false 无人认领。
-        if (offscreen)
-        {
-            hgl::AnsiString reason;
-            if (!offscreen->DestroyDependents(reason))
-                GLogError("[RTTColorDepth][OffscreenPass] offscreen dependents retained (leak_and_report): %s",
-                          reason.c_str());
-        }
-
-        GraphicsContext *gc = render_context ? render_context->GetGraphicsContext() : nullptr;
-        if (!gc)
-        {
-            if (auto *w = offscreen ? offscreen->GetWorld() : nullptr)
-                gc = w->Environment().GetGraphicsContext();
-        }
-
-        if (gc)
-        {
-            if (geometry)
-            {
-                if (auto *gm = gc->GetGeometryManager())
-                    gm->Release(geometry);
-            }
-        }
-
+        Release();
         geometry = nullptr;
     }
 
@@ -712,6 +703,17 @@ private:
     }
 
 public:
+    /// 设备静默后、WorkObject 析构前显式拆离屏子世界（不依赖析构顺序）。
+    bool ReleaseOwnedTrees(hgl::AnsiString &io_reason) override
+    {
+        if (offscreen && !offscreen->Release())
+        {
+            io_reason = "offscreen world dependents retained";
+            return false;
+        }
+        return true;
+    }
+
     ~RenderToTextureColorDepthApp() override
     {
 #if ULRE_ENABLE_DEBUG_BRIDGE

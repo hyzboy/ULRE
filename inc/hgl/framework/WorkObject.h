@@ -6,6 +6,7 @@
 #include<hgl/graph/core/GraphicsContext.h>
 #include<hgl/color/Color4f.h>
 #include<hgl/vk/VKRenderTarget.h>
+#include<hgl/type/String.h>
 #include <memory>
 
 namespace hgl
@@ -159,6 +160,23 @@ namespace hgl
         int  GetExitCode     ()const{return exit_code_;}
 
         virtual const bool IsDestroy  ()const{return exit_requested_;}
+
+        /**
+         * @brief 宿主关闭前的显式作用域收尾（唯一合法的子世界/外部树拆除入口）。
+         *
+         * `RunFramework` 在 `PrepareClose()` 证明设备静默之后、`WorkObject` 析构之前
+         * 调用它。拥有子世界（如 `graph::OffscreenWorld`）或外部事件循环宿主的
+         * 派生类必须在这里完成拆除，而不是依赖析构顺序。
+         *
+         * @param io_reason 失败时填写仍未拆完的原因
+         * @return true = 依赖树已全部拆除（幂等，可重复调用）；
+         *         false = 仍有依赖保留，宿主会记录并保持 leak_and_report 策略。
+         */
+        virtual bool ReleaseOwnedTrees(AnsiString &io_reason)
+        {
+            io_reason.Clear();
+            return true;
+        }
 
     protected:
 

@@ -99,6 +99,14 @@ namespace hgl
                               prepared.ToString().c_str());
                     ::abort();
                 }
+
+                // 设备已证明静默：先做显式作用域收尾（子世界/外部树），再让 WorkObject 析构。
+                {
+                    hgl::AnsiString reason;
+                    if (!wo->ReleaseOwnedTrees(reason))
+                        GLogError(u8"[RunFramework] owned trees retained (leak_and_report): %s",
+                                  reason.c_str());
+                }
             }
 
             const graph::DeviceCloseReport close_report=app.Close();
