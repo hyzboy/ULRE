@@ -123,7 +123,7 @@
    `ResourceUnloadAdmission` 的注释把这一点推给「外部寿命契约」，但同一个
    类型又声称「信标让全部入口拒绝」，两种说法互相矛盾。
 
-`TestLeaseOutlivingGraph`（`P3-17`）只覆盖「图析构**完成后**再归还」，不覆盖
+`TestLeaseOutlivingGraph`（P17）只覆盖「图析构**完成后**再归还」，不覆盖
 交错，因此该缺陷不被现有用例发现。
 
 **结论**（按已确认方案）：信标指针改为原子量，消除形式化竞争；在图寿命门上
@@ -177,4 +177,57 @@
 | D3 | 释放上下文目录假失败 | 阻塞互斥 |
 | D4 | 信标非原子 + 无在途调用门 | 原子指针 + 作用域寿命门 |
 | D5 | 重复关闭不注销目录条目 | 重复关闭路径同样注销 |
+| D6 | 进程级目录参与静态析构顺序 | 目录改为进程生命周期，不参与析构 |
+
+---
+
+# 3. 修复实现与验证
+
+## 3.1 实现要点
+
+- **D4（依赖图）**：`ResourceDependencyGraphCookie` 的图指针改为原子量，新增
+  `call_gate`；`ResourceDependencyGraphCallScope` 在作用域内持门并取得图指针，
+  析构先释放门再释放信标引用。图析构在门内置空指针，因此：
+  - 析构会等待已进入的租约归还/查询、卸载准入、探针撤装退出；
+  - 析构先完成时，之后进入的调用只看到空图；
+  - 锁序固定 `call_gate → graph.serial`，图内部没有反向获取门的路径。
+- **D1（活目录）**：`Register` / `Find` / `Unregister` 改用 HGL `Mutex`。
+  `GenerationalSlotMap::UnregisterAuthority()` 以「注销成功或再次查不到」为
+  唯一清除条件，避免将来出现新失败态时静默泄漏目录条目。
+- **D2（域注册表）**：分配与回收改用 HGL `Mutex`；`kInvalid` 只表示真实的
+  容量/序数耗尽。
+- **D3（释放上下文目录）**：同一修复；失败计数只保留真实条件。
+- **D5**：`CloseDomain` 在「域已经 Closed」的分支同样注销目录条目。
+- **D6**（实现时发现）：把活目录、域注册表、释放上下文目录改为进程生命周期
+  对象（`static X * = new X(...)`）。若目录参与函数内静态析构顺序，全局注册表
+  在进程收尾阶段注销时会落到已销毁的互斥量上 —— `TestFontSourceRetirement`
+  正是因此暴露了访问冲突。该模式与 `ResourceHolderOrphanLedger::Instance()`
+  一致。
+
+## 3.2 回归用例
+
+| 用例 | 覆盖 |
+| :--- | :--- |
+| `TestResourceDependencyGraph` P23 | 查询线程持续 `IsEdgeAlive()`，主线程并发 `delete` 图；析构后查询与归还都必须为空操作 |
+| `TestResourceDomainResolve` R12 | 首次与重复关闭都必须让目录条目离开，登记数回到原值 |
+| `TestResourceDomainResolve` R13 | 三个线程并发创建/查找/注销槽表：在册期间不得假缺失，全部析构后目录不得泄漏，正常路径不得产生拒绝 |
+
+R12 是对 D5 的确定性判据；R13 与 P23 是并发守护用例 —— 旧实现的锁超时与
+悬空调用都依赖时序，单次运行不保证触发，因此它们不声称「旧代码必然失败」，
+只钉住修复后的语义。
+
+## 3.3 验证记录
+
+以下目标在本机 Debug 配置下编译并运行通过（Visual Studio 18 2026 生成器）：
+
+- 单元测试：`TestResourceHandleCore`、`TestResourceDependencyGraph`、
+  `TestResourceDomainResolve`、`TestResourceBorrow`、`TestResourceReleaseContext`、
+  `TestResourceDomain`、`TestResourceRetireBook`、`TestResourceHolderRights`、
+  `TestResourceRetirementDrain`、`TestDeferredDrainWiring`、`TestGeometryRetirement`、
+  `TestFontSourceRetirement`、`TestResourceLifecycleSnapshot`。
+- 库目标：`ULRE.SceneGraph`、`ULRE.ECS.Core`、`ULRE.ECS.Render`、`ULRE.Vulkan`、
+  `ULRE.WorldAssembly` 重新编译通过。
+
+不在现有构建树中的 `TestDanglingReferenceAudit` 未运行（生成器未包含该目标）；
+其 `ResourceReferenceSnapshot` 路径与 R12/R13 使用同一个活目录入口。
 

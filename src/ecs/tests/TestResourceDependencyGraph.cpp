@@ -997,6 +997,77 @@ namespace
 
         Check(!graph.FinishClosing(geo, serial), "P22 身份失效前不得结束准入关闭");
     }
+
+    // ── P23：租约查询与图析构并发 —— 调用必须落在寿命门内 ────────────────
+    //
+    // 旧实现的信标是裸指针：查询线程读到非空后调用图方法时，图可能已经销毁，
+    // 而析构本身也没有等待在途调用。本用例让查询线程持续 `IsEdgeAlive()`，
+    // 主线程同时 `delete` 图；修复后析构必须等在途调用退出，之后查询只看到
+    // 空图并返回 false。
+    class LeaseProbeChurn : public hgl::Thread
+    {
+        ResourceDependencyLease *lease;
+        atom_uint *stop;
+        atom_uint64 *calls;
+        atom_uint64 *alive_hits;
+
+    public:
+
+        LeaseProbeChurn(ResourceDependencyLease &probed, atom_uint &stop_flag,
+                        atom_uint64 &call_count, atom_uint64 &alive_count)
+            : lease(&probed), stop(&stop_flag), calls(&call_count),
+              alive_hits(&alive_count) {}
+
+        bool Execute() override
+        {
+            while (stop->load() == 0)
+            {
+                const uint64 n = calls->fetch_add(1);
+
+                if (lease->IsEdgeAlive())
+                    alive_hits->fetch_add(1);
+
+                // 每若干轮让出一次，保证析构线程能取得寿命门并推进。
+                if ((n & 0x3FF) == 0)
+                    SleepSecond(0.0002);
+            }
+
+            return false;
+        }
+    };
+
+    void TestLeaseQueryRacesGraphDestruction()
+    {
+        for (uint32 round = 0; round < 32; ++round)
+        {
+            Fixture f;
+
+            ResourceDependencyGraph *graph = new ResourceDependencyGraph();
+
+            ResourceDependencyLease lease;
+            Check(graph->Acquire(f.Template(), f.Geometry(), "race", lease),
+                  "P23 前置：租约必须发放成功");
+
+            atom_uint stop {0};
+            atom_uint64 calls {0};
+            atom_uint64 alive_hits {0};
+
+            LeaseProbeChurn churn(lease, stop, calls, alive_hits);
+            Check(churn.Start(), "P23 查询线程必须启动");
+
+            SleepSecond(0.002);
+
+            // 与查询并发销毁：门保证已进入的查询退出后才继续销毁。
+            delete graph;
+
+            stop.store(1);
+            Check(churn.Join(30.0), "P23 查询线程必须在限定时间内结束");
+
+            Check(calls.load() != 0, "P23 前置：查询线程必须真的执行过");
+            Check(!lease.IsEdgeAlive(), "P23 图析构后查询必须为假");
+            Check(!lease.Release(), "P23 图析构后归还必须是空操作");
+        }
+    }
 }//namespace
 
 int main()
@@ -1026,6 +1097,7 @@ int main()
     TestReverseIndexConsistency();
     TestDomainCensus();
     TestClosingClaimRace();
+    TestLeaseQueryRacesGraphDestruction();
 
     if (g_failed != 0)
     {

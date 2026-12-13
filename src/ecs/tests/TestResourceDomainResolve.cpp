@@ -18,9 +18,12 @@
 // 运行：`TestResourceDomainResolve`，退出码 0 = 全部通过。
 
 #include <hgl/core/GenerationalSlotMap.h>
+#include <hgl/core/ResourceAuthority.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+#include <hgl/thread/Thread.h>
+#include <hgl/time/Time.h>
 
 using namespace hgl;
 
@@ -385,6 +388,102 @@ namespace
         Check(!GetResourceDomainRegistry().IsAlive(map.GetDomain()),
               "R11 重复关闭不得让域重新变活");
     }
+
+    // ── R12：关闭（含重复关闭）必须注销活目录条目 ─────────────────────────
+    void TestCloseUnregistersAuthority()
+    {
+        ResourceAuthorityDirectory &directory = GetResourceAuthorityDirectory();
+
+        const uint32 registered_before = directory.RegisteredCount();
+
+        GeoMap map; InitMap(map);
+        const uint64 domain = map.GetDomain();
+
+        Check(domain != 0, "R12 前置：域必须已分配");
+        Check(directory.Find(domain).valid(), "R12 前置：目录必须有本域条目");
+
+        Check(map.CloseDomain(), "R12 首次关闭必须成功");
+        Check(!directory.Find(domain).valid(), "R12 首次关闭后目录条目必须注销");
+
+        // 重复关闭此前会提前返回而不注销；现在两种结论都必须让条目离开目录。
+        Check(!map.CloseDomain(), "R12 重复关闭必须返回 false（已 Closed）");
+        Check(!directory.Find(domain).valid(), "R12 重复关闭后目录仍不得有条目");
+
+        Check(directory.RegisteredCount() == registered_before,
+              "R12 关闭后登记数必须回到原值（不泄漏目录槽）");
+    }
+
+    // ── R13：活目录并发注册/查找/注销 —— 不假缺失、不泄漏 ─────────────────
+    class AuthorityDirectoryChurn : public hgl::Thread
+    {
+        atom_uint *stop;
+        atom_uint *failures;
+
+    public:
+
+        AuthorityDirectoryChurn(atom_uint &stop_flag, atom_uint &failure_count)
+            : stop(&stop_flag), failures(&failure_count) {}
+
+        bool Execute() override
+        {
+            while (stop->load() == 0)
+            {
+                GeoMap map;
+                Payload payload;
+
+                const uint64 domain = NewDomain();
+
+                if (!map.BindDomain(domain) || !map.Acquire(&payload).IsValid())
+                {
+                    failures->fetch_add(1);
+                    continue;
+                }
+
+                // 域在册期间：查找不得因为锁竞争被报告成「未登记」。
+                // 旧实现的自旋超时会在这里返回空，悬垂审计随之误报。
+                for (int i = 0; i < 8; ++i)
+                    if (!GetResourceAuthorityDirectory().Find(domain).valid())
+                    {
+                        failures->fetch_add(1);
+                        break;
+                    }
+
+                // map 析构：关闭域 + 注销目录条目（下一次循环重新登记）。
+            }
+
+            return false;
+        }
+    };
+
+    void TestAuthorityDirectoryConcurrentChurn()
+    {
+        ResourceAuthorityDirectory &directory = GetResourceAuthorityDirectory();
+
+        const uint32 registered_before = directory.RegisteredCount();
+        const uint64 rejected_before   = directory.RejectCount();
+
+        atom_uint stop {0};
+        atom_uint failures {0};
+
+        AuthorityDirectoryChurn a(stop, failures);
+        AuthorityDirectoryChurn b(stop, failures);
+        AuthorityDirectoryChurn c(stop, failures);
+
+        Check(a.Start() && b.Start() && c.Start(), "R13 并发线程必须启动");
+
+        SleepSecond(0.15);
+
+        stop.store(1);
+
+        Check(a.Join(30.0) && b.Join(30.0) && c.Join(30.0),
+              "R13 并发线程必须在限定时间内结束");
+
+        Check(failures.load() == 0, "R13 在册期间不得出现假缺失或登记失败");
+        Check(directory.RegisteredCount() == registered_before,
+              "R13 全部槽表析构后目录条目必须回到原值（不得泄漏）");
+        Check(directory.RejectCount() == rejected_before,
+              "R13 正常注册/注销不得产生拒绝");
+    }
 }//namespace
 
 int main()
@@ -402,6 +501,8 @@ int main()
     TestTombstoneNeverReused();
     TestSameAddressDifferentOwner();
     TestRepeatedCloseIsDeterministic();
+    TestCloseUnregistersAuthority();
+    TestAuthorityDirectoryConcurrentChurn();
     TestDeviceGenerationLockedAfterAcquire();
 
     if (g_failed != 0)
