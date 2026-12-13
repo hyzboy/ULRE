@@ -6511,8 +6511,8 @@ int main(int argc, char** argv)
               "§9 M10：离屏带必须经 OffscreenSlotBands first-fit 分配（勿复活只增游标）" },
 
             { "RenderTargetManager.cpp", OS_TEXT("src/SceneGraph/module/RenderTargetManager.cpp"),
-              "slot_bands.ReleaseBand(band_base, band_slots);",
-              "§9 M10：Destroy 必须归还带（C3①「二次 Enable 越界」的根治点；删这条 = 带泄漏复发）" },
+              "slot_bands.ReleaseBand(it->slot_base, it->slot_count);",
+              "§9 M10：统一回收必须归还带（C3①「二次 Enable 越界」的根治点；删这条 = 带泄漏复发）" },
 
             { "VKRenderTargetData.cpp", OS_TEXT("src/Vulkan/VKRenderTargetData.cpp"),
               "if(device)\r\n    {\r\n        SubmissionTracker *tracker = device->GetSubmissionTracker();",
