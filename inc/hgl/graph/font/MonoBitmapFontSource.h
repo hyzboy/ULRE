@@ -83,13 +83,21 @@ namespace hgl::graph
                              const int height = DEFAULT_CHAR_HEIGHT,
                              const int count = DEFAULT_CHAR_COUNT);
 
+    protected:
+
         /**
-         * 析构保持 public：点阵数据源允许**栈上**构造/就地检验（`TestDynamicInit`），
-         * 这是有意的自测形态。业务边界不靠这里收口 —— 由 `font_owned_lifecycle`
-         * 门禁禁止示例层 `new MonoBitmapFontSource`，并只提供
-         * `AdoptMonoBitmapFont()` 这一个接管入口。
+         * b4b：点阵数据源的物理销毁权归 `FontSourceRegistry`（经聚合体接管）。
+         *
+         * 业务层拿不到「自己 new 一个再 delete」的中间形态：唯一授权入口是
+         * `AdoptMonoBitmapFont()`（创建 + 加载 + 接管），登记失败的回滚走
+         * `DestroyUnadoptedDataSource()`。栈上就地检验同样不需要析构可见 ——
+         * 测试用堆对象 + 同一回滚入口。
          */
         ~MonoBitmapFontSource() override;
+
+        friend class FontSourceRegistry;
+
+    public:
 
         /**
         * 加载点阵字体文件并一次性展开为 8bit 灰度（使用构造时指定的宽高）

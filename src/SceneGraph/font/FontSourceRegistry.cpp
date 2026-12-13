@@ -68,7 +68,8 @@ namespace hgl::graph
 
     FontSourceLease AdoptMonoBitmapFont(const OSString &filename,
                                        const int width, const int height,
-                                       const char *tag)
+                                       const char *tag,
+                                       MonoBitmapFontSource **out_source)
     {
         MonoBitmapFontSource *mono = new MonoBitmapFontSource(width, height);
 
@@ -80,7 +81,13 @@ namespace hgl::graph
             return FontSourceLease();
         }
 
-        return AdoptFontSource(mono, tag);
+        FontSourceLease lease = AdoptFontSource(mono, tag);
+
+        // 出参是**非拥有**观察指针：租约在，数据源就在（聚合体持有它的所有权）。
+        if (out_source)
+            *out_source = lease ? mono : nullptr;
+
+        return lease;
     }
 
     void DestroyUnadoptedDataSource(FontDataSource *data_source)

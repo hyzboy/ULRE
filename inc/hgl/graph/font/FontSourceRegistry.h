@@ -40,6 +40,7 @@ namespace hgl::graph
     using FontAggregateSlotMap = GenerationalSlotMap<FontAggregateTag, FontSource>;
 
     class TileFont;
+    class MonoBitmapFontSource;
 
     class FontSourceRegistry
     {
@@ -245,11 +246,15 @@ namespace hgl::graph
      * 这是点阵字体的唯一授权入口：调用方拿不到「自己 new 一个数据源再 delete」
      * 的中间形态（`MonoBitmapFontSource` 的析构已收为 protected）。
      *
+     * @param out_source 可选出参：回填**非拥有**的点阵数据源观察指针，供调用方读取
+     *                   `GetCharWidth()` 等位图专有度量（点阵字体的字格推进量）。
+     *                   该指针的有效期 = 返回租约的有效期，调用方不得销毁它。
      * @return 成功返回持有身份的租约；加载失败返回空租约（内部已完成回滚）。
      */
     FontSourceLease AdoptMonoBitmapFont(const OSString &filename,
                                         const int width, const int height,
-                                        const char *tag);
+                                        const char *tag,
+                                        MonoBitmapFontSource **out_source = nullptr);
 
     /**
      * 回滚入口：销毁一个**尚未被任何聚合体接管**的数据源。

@@ -102,15 +102,30 @@ namespace
 
     bool TestDynamicInit()
     {
-        // 动态使用 Init(filename, width, height)
-        MonoBitmapFontSource fs;
-        EXPECT(fs.Init(OS_TEXT("res/font/FM-T-437.F08"), 8, 8));
-        EXPECT(fs.GetCharWidth() == 8);
-        EXPECT(fs.GetCharHeight() == 8);
+        // 动态使用 Init(filename, width, height)。
+        // 析构已收为 protected（所有权归 FontSourceRegistry），因此就地检验用堆对象
+        // + 同一回滚入口 `DestroyUnadoptedDataSource`（断言失败也不会泄漏）。
+        MonoBitmapFontSource *fs = new MonoBitmapFontSource;
+
+        const bool init_ok  = fs->Init(OS_TEXT("res/font/FM-T-437.F08"), 8, 8);
+        const bool width_ok = (fs->GetCharWidth() == 8);
+        const bool height_ok = (fs->GetCharHeight() == 8);
+
+        DestroyUnadoptedDataSource(fs);
+        fs = nullptr;
+
+        EXPECT(init_ok);
+        EXPECT(width_ok);
+        EXPECT(height_ok);
 
         // 尺寸与参数不符应报错并返回 false
-        MonoBitmapFontSource fs_bad;
-        EXPECT(!fs_bad.Init(OS_TEXT("res/font/FM-T-437.F08"), 8, 16)); // 期望 4096 字节，实际 2048
+        MonoBitmapFontSource *fs_bad = new MonoBitmapFontSource;
+
+        const bool bad_rejected = !fs_bad->Init(OS_TEXT("res/font/FM-T-437.F08"), 8, 16); // 期望 4096 字节，实际 2048
+
+        DestroyUnadoptedDataSource(fs_bad);
+
+        EXPECT(bad_rejected);
 
         return true;
     }

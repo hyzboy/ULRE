@@ -9,6 +9,7 @@
 #include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/graph/font/FontSource.h>
 #include<hgl/graph/font/MonoBitmapFontSource.h>
+#include<hgl/graph/font/FontSourceRegistry.h>
 #include<hgl/graph/font/TextCharSSBO.h>
 #include<hgl/time/Time.h>
 
@@ -86,18 +87,18 @@ namespace hgl::ecs
             return false;   // 不置 failed ⇒ 下个 Update 再试（只是一次 bool 检查）
         }
 
-        data_source = new graph::MonoBitmapFontSource(8, 8);
+        // 点阵字体：创建 + 加载 + 接管一步完成（数据源与聚合体都归注册表）。
+        // `data_source` 由工厂回填为**非拥有**观察指针（有效期 = 租约有效期）。
+        data_source = nullptr;
+        font_source = graph::AdoptMonoBitmapFont(OS_TEXT("res/font/FM-T-437.F08"), 8, 8, "ProfOverlay", &data_source);
 
-        if (!data_source->Init(OS_TEXT("res/font/FM-T-437.F08")))
+        if (!font_source || !data_source)
         {
-            delete data_source;
             data_source = nullptr;
             failed = true;
             LogError(u8"profui: bitmap font load failed: res/font/FM-T-437.F08");
             return false;
         }
-
-        font_source = graph::FontSourceLease(new graph::FontSource(data_source, graph::AdoptDirectSourceTag{}));   // 非缓存点阵源：租约接管所有权
 
         // 点阵字体的字格是 char_width × char_height 的固定格子（metrics.adv_x = char_width）。
         // 但 ParagraphStyle::space_size 默认 0.5（字高系数）⇒ 空格只推进半格，

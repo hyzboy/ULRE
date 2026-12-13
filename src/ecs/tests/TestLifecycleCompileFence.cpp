@@ -77,11 +77,13 @@ namespace
     static_assert(!std::is_destructible_v<hgl::graph::SwapchainRenderTarget>,
                   "交换链目标只能由 SwapchainModule 销毁");
 
-    // ── FT-1：字体聚合体 / 图集壳体的销毁权只在注册表 ─────────────────────
+    // ── FT-1：字体聚合体 / 图集壳体 / 点阵数据源的销毁权只在注册表 ──────────
     static_assert(!std::is_destructible_v<hgl::graph::FontSource>,
                   "字体聚合体只能经 FontSourceRegistry 释放");
     static_assert(!std::is_destructible_v<hgl::graph::TileFont>,
                   "图集壳体只能由 FontSourceRegistry 托管销毁");
+    static_assert(!std::is_destructible_v<hgl::graph::MonoBitmapFontSource>,
+                  "点阵数据源只能经 AdoptMonoBitmapFont / DestroyUnadoptedDataSource 处理");
 }//namespace
 
 int main()
