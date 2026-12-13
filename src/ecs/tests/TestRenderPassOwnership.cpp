@@ -539,8 +539,8 @@ namespace
         // ── RP-12 推迟回收的兜底（rh7-target-retire） ────────────────────
         // registry 条目缺失时若不处理，载荷既无人能解析、也无人登记 ⇒ 不可见泄漏。
         Check(SegmentContains(rt_cpp, "void RenderTargetManager::DrainDeferredTargets()", "\n    }",
-                              "bool found = false;"),
-              "RP-12 推迟回收必须记录是否命中登记");
+                              "ReleaseTargetEntry(rt)"),
+              "RP-12 推迟回收复用统一回收顺序（槽带/附件/登记只在 ReleaseTargetEntry 一处）");
         Check(SegmentContains(rt_cpp, "void RenderTargetManager::DrainDeferredTargets()", "\n    }",
                               "if (!found)"),
               "RP-12 未命中登记的分支必须显式处理");
@@ -550,6 +550,20 @@ namespace
         Check(SegmentContains(rt_cpp, "void RenderTargetManager::DrainDeferredTargets()", "\n    }",
                               "delete rt;"),
               "RP-12 未命中登记的载荷必须被销毁");
+
+        // ── RP-13 延迟退休（RT-1 / RT-2） ────────────────────────────────
+        // 借用拒绝不再只把责任推回调用方：管理器登记 retire_requested 并负责重试。
+        Check(SegmentContains(rt_cpp, "bool RenderTargetManager::Destroy(", "\n}",
+                              "it->retire_requested = true;"),
+              "RP-13 借用拒绝必须登记受理（管理器持有重试责任）");
+        Check(SegmentContains(rt_cpp, "bool RenderTargetManager::Destroy(", "\n}",
+                              "retired_targets_.Enqueue(rt, this, ReleaseTargetNow, token"),
+              "RP-13 无借用时必须按目标凭据入延迟队列");
+        Check(!SegmentContains(rt_cpp, "bool RenderTargetManager::Destroy(", "\n}",
+                               "WaitIdleResult"),
+              "RP-13 销毁目标不得同步 WaitIdle 打断整个设备");
+        Check(strstr(rt_hdr.c_str(), "int PumpRenderTargetRetirement(") != nullptr,
+              "RP-13 暴露帧边界退休泵");
     }
 
     // ── RP-10 GPU 在飞保活退役（rh7-graphics-retire，契约 + 行为） ────────

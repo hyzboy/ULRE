@@ -8,6 +8,7 @@
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/ManagedArray.h>
+#include <hgl/vk/DeferredRetirementQueue.h>
 
 namespace hgl::graph{
 
@@ -122,6 +123,9 @@ public:
         RenderTargetDesc desc;
         uint32_t         slot_base  = OffscreenSlotBands::kInvalidBase;  ///<本 RT 占用的数据槽带起点
         uint32_t         slot_count = 0;                                 ///<带内槽数（Destroy 归还用）
+        /// RT-1：已受理的退休请求。管理器对这一条负有**重试责任** —— 借用归零、
+        /// 或拿到可判定凭据后必须由泵推进，调用方不再有第二次机会。
+        bool             retire_requested = false;
     };
 
 private:
@@ -199,6 +203,20 @@ private:
     /// first-fit 分配 + `Destroy` 归还 ⇒ 带随 RT 生命周期回收（历史只增游标让 CSM
     /// 一次 Enable 即耗尽 4 带、二次 Enable 必越界——遗留缺陷 C3① 的根因，勿复活游标）。
     OffscreenSlotBands slot_bands;
+
+    /// RT-2：GPU 在飞保活的延迟退休队列。销毁不再用同步 `WaitIdle` 打断整个设备，
+    /// 而是「身份立即失效 + 凭据完成证明到位后回收」。owner 恒为本管理器。
+    DeferredRetirementQueue retired_targets_;
+
+    /// 已受理但因「暂无可判定凭据」而等待的条目数（诊断与关闭报告用）。
+    uint32_t retire_requested_count_ = 0;
+
+    /// 统一物理回收：归还槽带、解绑并销毁附件纹理、摘除登记、销毁目标本身。
+    /// 三条路径（立即 / 泵 / 关闭）共用这一处顺序。
+    bool ReleaseTargetEntry(IRenderTarget *rt);
+
+    /// 延迟队列的释放回调：`payload` 是 `IRenderTarget*`，`owner` 是本管理器。
+    static void ReleaseTargetNow(void *owner, void *payload);
 
     /// 把 desc 解析为 FramebufferInfo：补齐设备默认格式。
     /// - has_color 为假 → 零颜色附件（depth-only），不补默认颜色格式
@@ -282,6 +300,15 @@ public: // 生命周期
     /// 目标 → 身份；不在本管理器内返回无效句柄。
     RenderTargetHandle HandleOf(const IRenderTarget *rt) const { return target_slots.FindHandle(rt); }
 
+    /// 该目标是否有已受理、仍在等待（借用归零/凭据到位）的退休请求。
+    bool IsRetirePending(const IRenderTarget *rt) const
+    {
+        for (int i = 0; i < registry.GetCount(); ++i)
+            if (registry[i] && registry[i]->rt == rt && registry[i]->retire_requested)
+                return true;
+        return false;
+    }
+
     bool IsHandleAlive(const RenderTargetHandle handle) const { return target_slots.IsAlive(handle); }
 
     /// 诊断用无租约解析（计入 unleased_peek 统计）：不得跨帧持有返回值。
@@ -298,6 +325,26 @@ public: // 生命周期
 
     /// 取走「借用已全部归还」的推迟载荷并销毁（帧边界调用）。
     void DrainDeferredTargets();
+
+    /**
+     * RT-2 帧边界泵：推进已受理的退休请求。
+     *
+     * 顺序：① 已入队条目按完成证明回收（`oracle` 判 Complete）；② 仍等凭据的
+     * `retire_requested` 条目重试「取目标最近一次提交凭据」；③ 设备级静默已证明时
+     * 免凭据回收（唯一的免证明依据）。
+     *
+     * @return 本次物理回收的目标数。
+     */
+    int PumpRenderTargetRetirement(const SubmissionCompletionOracle *oracle);
+
+    /// 延迟队列里等完成证明的目标数（诊断/验收用）。
+    uint32 PendingRenderTargetRetirementCount() const
+    {
+        return static_cast<uint32_t>(retired_targets_.PendingCount());
+    }
+
+    /// 已受理退休、仍在等凭据/借用归零的目标数。
+    uint32 RetireRequestedCount() const { return retire_requested_count_; }
 
     uint32 GetLiveIdentityCount() const
     {

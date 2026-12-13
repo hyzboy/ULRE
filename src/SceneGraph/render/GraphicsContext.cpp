@@ -141,6 +141,11 @@ namespace hgl::graph
         if (rp_manager)
             released += rp_manager->PumpPipelineRetirements(&oracle);
 
+        // RT-2：已受理的退休请求在帧边界推进 —— 目标自己的提交凭据到位后回收，
+        // 不再用同步 WaitIdle 打断整个设备。
+        if (rt_manager)
+            released += rt_manager->PumpRenderTargetRetirement(&oracle);
+
         return released > 0 ? static_cast<uint32>(released) : 0;
     }
 
@@ -1662,6 +1667,15 @@ namespace hgl::graph
 
             for (int i = 0; i < kBufferRetireClosePumpLimit; ++i)
             {
+                // RT-2：目标销毁可能仍压在延迟队列里，而目标内部的缓冲归下面这本
+                // 生命周期簿管。必须先让目标真正回收（它的析构才会退役那些缓冲），
+                // 否则本段永远等不到收敛。
+                if (rt_manager)
+                {
+                    TrackerCompletionOracle rt_oracle(device ? device->GetSubmissionTracker() : nullptr);
+                    rt_manager->PumpRenderTargetRetirement(&rt_oracle);
+                }
+
                 PumpBufferRetirement();
 
                 if (buffer_lifecycle_.IsClean() &&

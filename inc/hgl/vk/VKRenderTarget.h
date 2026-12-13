@@ -76,6 +76,10 @@ public:
     void SetClearColor(const Color4f &color) { clear_color = color; }
     const Color4f &GetClearColor() const { return clear_color; }
 
+    /// RT-3：只有管理侧可以销毁（见 protected 析构处的说明）。
+    friend class RenderTargetManager;
+    friend class SwapchainModule;
+
     VulkanDevice *      GetDevice           ()const;
     VkDevice            GetVkDevice         ()const;
 
@@ -91,7 +95,20 @@ public:
 public:
 
     IRenderTarget(VulkanDevice *,const VkExtent2D &);
+
+protected:
+
+    /**
+     * RT-3：析构收为 protected —— 渲染目标的物理销毁权只在
+     * `RenderTargetManager`（离屏）与 `SwapchainModule`（交换链）。
+     *
+     * 业务层拿到的只有 `RenderTargetOwnership`（提交释放意图）与
+     * `RenderTargetBorrow`（带租约的使用权），两者都不含销毁权；因此
+     * 「谁能 delete 一个 RT」这个问题在此收成唯一答案。
+     */
     virtual ~IRenderTarget();
+
+public:
 
     virtual Framebuffer *       GetFramebuffer  ()=0;
     virtual RenderPass *        GetRenderPass   ()=0;

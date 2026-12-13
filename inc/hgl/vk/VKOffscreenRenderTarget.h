@@ -43,8 +43,7 @@ protected:
         data=rtd;
     }
 
-public:
-
+    /// RT-3：与 `IRenderTarget` 同口径 —— 离屏目标只由 `RenderTargetManager` 销毁。
     virtual ~OffscreenRenderTarget() override
     {
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -57,6 +56,8 @@ public:
             delete data;
         }
     }
+
+public:
 
 #if ULRE_ENABLE_DEBUG_BRIDGE
     void RegisterDebugCapture(const char *name=nullptr)

@@ -192,12 +192,22 @@ void RenderTargetOwnership::reset()
         return;
     }
 
-    // 这只是**提交释放意图**：Destroy 会拒绝「仍有借用」与「设备静默失败」两种情况。
-    // 被拒绝时目标仍登记在管理器里、身份也仍有效，由管理器在关闭时统一回收或报泄漏，
-    // ——提交方没有第二次机会表达「我还要它」，所以失败必须是可见的。
-    if(!m->Destroy(rt))
-        GLogError(u8"[RenderTargetOwnership] 释放请求未被受理（借用未归还或设备未静默）："
-                  u8"对象仍由 RenderTargetManager 登记，不会在此销毁");
+    // 这只是**提交释放意图**。RT-1：被受理即代表管理器接下「什么时候真销毁」这个
+    // 责任（借用归零 + 凭据到位后由帧边界泵推进），调用方不需要第二次机会。
+    if (m->Destroy(rt))
+        return;
+
+    if (m->HandleOf(rt).IsValid() || m->IsRetirePending(rt))
+    {
+        // 已受理：借用未归还，或还没有可判定完成凭据。管理器会在帧边界重试。
+        GLogWarning(u8"[RenderTargetOwnership] 释放请求已受理，但仍在等待（借用/凭据）："
+                    u8"目标由 RenderTargetManager 继续登记并按帧边界推进回收");
+        return;
+    }
+
+    // 未受理：目标根本不在管理器里（或在受理前已失效）—— 这是真泄漏，必须可见。
+    GLogError(u8"[RenderTargetOwnership] 释放请求未被受理：目标 %p 不属于该管理器，"
+              u8"没有任何一侧持有其销毁责任",(void *)rt);
 }
 
 OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetObserver *observer,
@@ -563,6 +573,66 @@ bool RenderTargetManager::Resize(IRenderTarget *rt,const uint32_t width,const ui
     return(false);
 }
 
+bool RenderTargetManager::ReleaseTargetEntry(IRenderTarget *rt)
+{
+    if (!rt)
+        return false;
+
+    for (int it_index = 0; it_index < registry.GetCount(); ++it_index)
+    {
+        RenderTargetEntry *const it = registry[it_index];
+
+        if (!it || it->rt != rt)
+            continue;
+
+        if (it->retire_requested)
+        {
+            --retire_requested_count_;
+            it->retire_requested = false;
+        }
+
+        // 归还本 RT 占用的数据槽带（erase 前先取带信息；带随 RT 生命周期回收——
+        // 历史只增游标不归还 ⇒ CSM 一次 Enable 即耗尽 4 带、二次 Enable 必越界）
+        if (it->slot_base != OffscreenSlotBands::kInvalidBase && it->slot_count > 0)
+            slot_bands.ReleaseBand(it->slot_base, it->slot_count);
+
+        if (tex_manager)
+        {
+            // RT 消失 ⇒ 引用它的句柄退回 MetaOnly（材质不会继续往一个不存在的目标上绑）
+            tex_manager->UnbindRenderTargetTextures(FromRenderTargetName(it->name));
+        }
+
+        ValueArray<Texture2D *> attachments;
+
+        for (uint32_t i = 0; i < rt->GetColorCount(); ++i)
+            if (Texture2D *texture = rt->GetColorTexture(i))
+                attachments.Add(texture);
+
+        if (Texture2D *texture = rt->GetDepthTexture())
+            attachments.Add(texture);
+
+        registry.DeleteAt(it_index);
+        delete rt;
+
+        if (tex_manager)
+            for (Texture2D *texture : attachments)
+                tex_manager->Destory(texture);
+
+        return true;
+    }
+
+    return false;
+}
+
+void RenderTargetManager::ReleaseTargetNow(void *owner, void *payload)
+{
+    if (!owner || !payload)
+        return;
+
+    static_cast<RenderTargetManager *>(owner)->ReleaseTargetEntry(
+        static_cast<IRenderTarget *>(payload));
+}
+
 bool RenderTargetManager::Destroy(IRenderTarget *rt)
 {
     if(!rt)
@@ -575,6 +645,11 @@ bool RenderTargetManager::Destroy(IRenderTarget *rt)
         if(it->rt != rt)
             continue;
 
+        // 已入队等完成证明：队列已接管责任，重复 Destroy 不得再入队一次。
+        // （物理回收由 ReleaseTargetNow / PumpRenderTargetRetirement 兑现在队列记录上。）
+        if(it->retire_requested && !it->handle.IsValid())
+            return true;
+
         // 借用中 ⇒ 整体拒绝：身份与设备资源都不动。
         //
         // 为什么不是「先让身份失效再推迟销毁」：目标没有第二份所有权记录，一旦身份
@@ -586,80 +661,143 @@ bool RenderTargetManager::Destroy(IRenderTarget *rt)
             GLogWarning("[RenderTargetManager] 拒绝销毁正在被借用的目标 %s（borrow=%u）",
                         it->name.c_str(),
                         target_slots.BorrowCountOf(it->handle));
+
+            // RT-1：拒绝不等于把责任推回调用方 —— 登记这一条「已受理的退休请求」，
+            // 借用归零后由 PumpRenderTargetRetirement 推进。
+            if(!it->retire_requested)
+            {
+                it->retire_requested = true;
+                ++retire_requested_count_;
+            }
+
             return false;
         }
 
-        if(VulkanDevice *device=rt->GetDevice())
+        VulkanDevice *device = rt->GetDevice();
+
+        // RT-2：设备已证明静默 ⇒ 立即回收。这是唯一的免凭据销毁依据。
+        if(!device || device->IsQuiesceProven())
         {
-            /* R3-D（§4.6）：与 RT 自身析构同一口径 —— 销毁前的设备级静默走 RunRawQueueOp，
-             * 使这次未经 tracker 的队列等待进入关闭报告。这次静默同时是本次销毁的
-             * 完成/丢弃证据来源（在飞命令执行完 ⇒ 事务引用可退休、未提交者可确认丢弃）。
-             * 容忍 DEVICE_LOST：设备已达终态，等待不可能成功，但对象仍须释放
-             * （与旧 `WaitIdle()` 的 bool 语义一致，避免行为漂移）。 */
-            const VkResult idle = RunRawQueueOp(device->GetSubmissionTracker(),
-                                               device->GetGraphicsQueue(),
-                                               [device](){ return device->WaitIdleResult(); });
-            if(idle!=VK_SUCCESS && idle!=VK_ERROR_DEVICE_LOST)
+            if(it->handle.IsValid())
             {
-                GLogError("[RenderTargetManager] Cannot destroy in-use target %s (WaitIdle result=%d)",
-                          it->name.c_str(),(int)idle);
-                return false;
-            }
-        }
-
-        // 设备已静默 ⇒ 现在让身份失效。此后再无句柄能解析到这个目标。
-        if(it->handle.IsValid())
-        {
-            IRenderTarget *released = nullptr;
-
-            const RenderTargetSlotMap::ReleaseResult release_result =
+                IRenderTarget *released = nullptr;
                 target_slots.ReleaseSlot(it->handle, released);
-
-            it->handle = RenderTargetHandle();
-
-            if(release_result == RenderTargetSlotMap::ReleaseResult::DeferredUses)
-            {
-                // 借用检查与释放之间被抢到借用（拥有者线程之外的误用）。
-                // 身份已失效，不能物理销毁：保留登记，等借用归还后由
-                // DrainDeferredTargets 回收。
-                GLogError("[RenderTargetManager] 目标 %s 在销毁过程中出现新借用，推迟回收",
-                          it->name.c_str());
-                return false;
+                it->handle = RenderTargetHandle();
             }
+
+            return ReleaseTargetEntry(rt);
         }
 
-        // 归还本 RT 占用的数据槽带（erase 前先取带信息；带随 RT 生命周期回收——
-        // 历史只增游标不归还 ⇒ CSM 一次 Enable 即耗尽 4 带、二次 Enable 必越界）
-        const uint32_t band_base  = it->slot_base;
-        const uint32_t band_slots = it->slot_count;
+        // RT-2：设备未静默。用目标自己最近一次成功提交的凭据推迟回收，绝不在这里
+        // 同步 WaitIdle —— 那会让一次目标销毁停顿整个设备（所有队列）。
+        const GpuSubmissionToken &token = rt->GetLastQueueSubmission();
 
-        if(band_base != OffscreenSlotBands::kInvalidBase && band_slots > 0)
-            slot_bands.ReleaseBand(band_base, band_slots);
+        if(token.IsValid() &&
+           retired_targets_.Enqueue(rt, this, ReleaseTargetNow, token, "render-target"))
+        {
+            // 身份当场失效（此后任何句柄解析失败），载荷与登记保留到完成证明到位。
+            if(it->handle.IsValid())
+            {
+                IRenderTarget *released = nullptr;
+                const RenderTargetSlotMap::ReleaseResult release_result =
+                    target_slots.ReleaseSlot(it->handle, released);
 
-        // RT 消失 ⇒ 引用它的句柄退回 MetaOnly（材质不会继续往一个不存在的目标上绑）
-        tex_manager->UnbindRenderTargetTextures(FromRenderTargetName(it->name));
+                it->handle = RenderTargetHandle();
 
-        ValueArray<Texture2D *> attachments;
-        for(uint32_t i=0;i<rt->GetColorCount();++i)
-            if(Texture2D *texture=rt->GetColorTexture(i))
-                attachments.Add(texture);
-        if(Texture2D *texture=rt->GetDepthTexture())
-            attachments.Add(texture);
+                if(release_result == RenderTargetSlotMap::ReleaseResult::DeferredUses)
+                {
+                    // 借用检查与失效之间被抢到借用：载荷随后由借用的最终归还接回
+                    // （DrainDeferredTargets）。此处只记录，不撤销已受理的退休。
+                    GLogWarning("[RenderTargetManager] 目标 %s 在退休过程中出现新借用，等归还后回收",
+                                it->name.c_str());
+                }
+            }
 
-        registry.DeleteAt(it_index);
-        delete rt;
-        for(Texture2D *texture:attachments)
-            tex_manager->Destory(texture);
-        return(true);
+            return true;
+        }
+
+        // 没有可判定凭据（目标从未提交成功）⇒ 保留登记并等泵在下一次提交后重试。
+        if(!it->retire_requested)
+        {
+            it->retire_requested = true;
+            ++retire_requested_count_;
+        }
+
+        GLogVerbose("[RenderTargetManager] 目标 %s 暂无可判定完成凭据，退休推迟到帧边界",
+                    it->name.c_str());
+        return false;
     }
 
     return(false);
+}
+
+int RenderTargetManager::PumpRenderTargetRetirement(const SubmissionCompletionOracle *oracle)
+{
+    int released = retired_targets_.Pump(oracle, this);
+
+    VulkanDevice *device = GetDevice();
+    const bool quiesced = device && device->IsQuiesceProven();
+
+    // 倒序：ReleaseTargetEntry 会摘除登记。
+    for (int i = registry.GetCount() - 1; i >= 0; --i)
+    {
+        RenderTargetEntry *const it = registry[i];
+
+        if (!it || !it->retire_requested)
+            continue;
+
+        // 借用中的条目等借用归还；归还后会再走一次本泵。
+        if (it->handle.IsValid() && target_slots.BorrowCountOf(it->handle) != 0)
+            continue;
+
+        IRenderTarget *const rt = it->rt;
+
+        if (!rt)
+            continue;
+
+        // ① 静默已证明 ⇒ 免凭据回收（关闭路径唯一的兜底依据）。
+        if (quiesced)
+        {
+            if (it->handle.IsValid())
+            {
+                IRenderTarget *handed = nullptr;
+                target_slots.ReleaseSlot(it->handle, handed);
+                it->handle = RenderTargetHandle();
+            }
+
+            if (ReleaseTargetEntry(rt))
+                ++released;
+            continue;
+        }
+
+        // ② 身份仍有效：拿目标最近一次提交凭据入队。
+        if (!it->handle.IsValid())
+            continue;   // 已入队等完成证明，或已失效待静默点
+
+        const GpuSubmissionToken &token = rt->GetLastQueueSubmission();
+
+        if (!token.IsValid())
+            continue;   // 仍然没有凭据：保持受理状态，下一帧再试
+
+        if (!retired_targets_.Enqueue(rt, this, ReleaseTargetNow, token, "render-target-pump"))
+            continue;
+
+        IRenderTarget *handed = nullptr;
+        target_slots.ReleaseSlot(it->handle, handed);
+        it->handle = RenderTargetHandle();
+    }
+
+    return released;
 }
 
 IRenderTarget *RenderTargetManager::Find(const AnsiString &name)const
 {
     for(const RenderTargetEntry &entry : Entries())
     {
+        // 已受理退休的目标身份已失效：它不再是可寻址对象，绝不交给新使用者。
+        if(entry.retire_requested)
+            continue;
+
         if(entry.name == name)
             return entry.rt;
     }
@@ -675,6 +813,36 @@ void RenderTargetManager::Release()
     // 并且在设备未静默时拒绝销毁。旧写法直接 `delete entry.rt`，附件纹理与带
     // 信息一起漏掉，也不等设备静默（在飞命令仍可能写这些附件）。
     {
+        // RT-2：关闭路径上「未来提交」不会再来，已入队记录只能靠设备静默兑现。
+        // 静默已证明 ⇒ 兑现全部在册记录；未证明 ⇒ 保留并计入下方残留告警。
+        VulkanDevice *device = GetDevice();
+
+        if (device && device->IsQuiesceProven())
+        {
+            int settled = 0;
+
+            while (retired_targets_.PendingCount() > 0)
+            {
+                ValueArray<DeferredRetirementQueue::Record> pending;
+                retired_targets_.Drain(pending);
+
+                if (pending.GetCount() == 0)
+                    break;
+
+                for (const auto &record : pending)
+                {
+                    if (!record.release)
+                        continue;
+
+                    record.release(record.owner, record.payload);
+                    ++settled;
+                }
+            }
+
+            if (settled > 0)
+                GLogNotice("[RenderTargetManager] 关闭期按设备静默兑现 %d 个在飞退休目标", settled);
+        }
+
         ValueArray<IRenderTarget *> snapshot;
 
         for (const RenderTargetEntry &entry : Entries())
@@ -696,43 +864,7 @@ void RenderTargetManager::Release()
             target_slots.TryCloseAndTakeAlive(leftover, nullptr, &blockers);
 
         for (int i = 0; i < leftover.GetCount(); ++i)
-        {
-            IRenderTarget *rt = leftover[i];
-
-            for (int it_index = 0; it_index < registry.GetCount(); ++it_index)
-            {
-                RenderTargetEntry *const it = registry[it_index];
-
-                if (it->rt != rt)
-                    continue;
-
-                if (it->slot_base != OffscreenSlotBands::kInvalidBase && it->slot_count > 0)
-                    slot_bands.ReleaseBand(it->slot_base, it->slot_count);
-
-                if (tex_manager)
-                    tex_manager->UnbindRenderTargetTextures(FromRenderTargetName(it->name));
-
-                ValueArray<Texture2D *> attachments;
-
-                if (tex_manager)
-                {
-                    for (uint32_t c = 0; c < rt->GetColorCount(); ++c)
-                        if (Texture2D *texture = rt->GetColorTexture(c))
-                            attachments.Add(texture);
-                    if (Texture2D *texture = rt->GetDepthTexture())
-                        attachments.Add(texture);
-                }
-
-                registry.DeleteAt(it_index);
-                delete rt;
-
-                if (tex_manager)
-                    for (Texture2D *texture : attachments)
-                        tex_manager->Destory(texture);
-
-                break;
-            }
-        }
+            ReleaseTargetEntry(leftover[i]);
 
         if (result == RenderTargetSlotMap::CloseResult::BlockedByUses)
         {
@@ -748,6 +880,22 @@ void RenderTargetManager::Release()
     // 借用已归还的推迟载荷：此时才可能真正回收。
     DrainDeferredTargets();
 
+    // RT-2：队列里仍有记录 ⇒ 静默未证明且凭据未到。不能在这里假装兑现（fail-closed
+    // 保留），但必须让它在关闭报告里可见，而不是安静地漏掉。
+    if (retired_targets_.PendingCount() > 0)
+    {
+        GLogError("[RenderTargetManager] 关闭时仍有 %u 个目标退休记录未兑现"
+                  "（设备静默未证明且凭据未到位），按 fail-closed 保留",
+                  static_cast<uint32>(retired_targets_.PendingCount()));
+    }
+
+    if (retire_requested_count_ > 0)
+    {
+        GLogError("[RenderTargetManager] 关闭时仍有 %u 条已受理的退休请求未推进",
+                  static_cast<uint32>(retire_requested_count_));
+        retire_requested_count_ = 0;
+    }
+
     // 全部 RT 已销毁 ⇒ 带记账整体归零（与逐条 ReleaseBand 等价；若漏掉这行，
     // Release 后管理器若被复用（理论上不会）会带着假占用的位图）
     slot_bands.Reset();
@@ -762,43 +910,8 @@ void RenderTargetManager::DrainDeferredTargets()
     {
         IRenderTarget *rt = pending[i];
 
-        bool found = false;
-
-        for (int it_index = 0; it_index < registry.GetCount(); ++it_index)
-        {
-            RenderTargetEntry *const it = registry[it_index];
-
-            if (it->rt != rt)
-                continue;
-
-            found = true;
-
-            if (it->slot_base != OffscreenSlotBands::kInvalidBase && it->slot_count > 0)
-                slot_bands.ReleaseBand(it->slot_base, it->slot_count);
-
-            if (tex_manager)
-                tex_manager->UnbindRenderTargetTextures(FromRenderTargetName(it->name));
-
-            ValueArray<Texture2D *> attachments;
-
-            if (tex_manager)
-            {
-                for (uint32_t c = 0; c < rt->GetColorCount(); ++c)
-                    if (Texture2D *texture = rt->GetColorTexture(c))
-                        attachments.Add(texture);
-                if (Texture2D *texture = rt->GetDepthTexture())
-                    attachments.Add(texture);
-            }
-
-            registry.DeleteAt(it_index);
-            delete rt;
-
-            if (tex_manager)
-                for (Texture2D *texture : attachments)
-                    tex_manager->Destory(texture);
-
-            break;
-        }
+        // 统一回收顺序只在一处：槽带 → 解绑 → 附件 → 摘登记 → 销毁目标。
+        const bool found = ReleaseTargetEntry(rt);
 
         // R7 兜底（rh7-target-retire）：槽表已经把载荷交出，registry 里却找不到对应条目
         // ⇒ 若在这里静默 continue，这份载荷就再也不会被销毁（无人可解析、无人登记），

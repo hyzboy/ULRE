@@ -46,6 +46,7 @@
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/module/GraphModuleManager.h>
 #include <hgl/graph/module/RenderTargetManager.h>
+#include <hgl/vk/DeviceQueueCompletionOracle.h>
 #include <hgl/graph/render/RenderTargetDesc.h>
 #include <hgl/graph/render/RenderTargetObserver.h>
 #include <hgl/ecs/support/render/ShadowPassUse.h>
@@ -427,7 +428,19 @@ int main()
             if (!Check(RunUnreportedRound(rt.get(), *queue, token), "OS-5 关闭前必须留下一轮未回报提交"))
                 break;
 
-            rt.reset();     // 析构 ⇒ RenderTargetData::Clear() ⇒ TxRetireAll + 用途收敛
+            rt.reset();     // RT-2：提交凭据在手 ⇒ 入延迟队列（不再同步 WaitIdle）
+
+            // RT-2：Destroy 不再同步等待设备，回收由帧边界泵按完成证明推进。
+            // 本用例显式制造完成证明，再泵一次 —— 语义与旧「Destroy 内 WaitIdle」等价，
+            // 但证明来源是目标的真实提交凭据，而不是一次全设备停顿。
+            if (probe.device)
+                probe.device->WaitIdleResult();
+
+            {
+                TrackerCompletionOracle oracle(probe.device ? probe.device->GetSubmissionTracker() : nullptr);
+                Check(rtm->PumpRenderTargetRetirement(&oracle) >= 1,
+                      "OS-5 完成证明到位后帧边界泵必须回收目标");
+            }
 
             Check(audit_baseline == RenderTargetData::GetAuditResourceRefs(),
                   "OS-5 目标销毁后事务审计引用必须回到基线（关闭路径不得残留引用）");

@@ -181,7 +181,14 @@ public:
      */
     bool ConvergeCommandUsesForClose(const char *why);
 
+    /// RT-3：交换链目标只由 `SwapchainModule` 销毁（与离屏目标同口径）。
+    friend class SwapchainModule;
+
+protected:
+
     ~SwapchainRenderTarget() override;
+
+public:
 
     /// Acquire the next swapchain image. Handles slot-fence waiting and image ownership tracking.
     bool NextFrame();
