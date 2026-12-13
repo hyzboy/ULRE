@@ -25,6 +25,8 @@ private:
 
     ECSContext *world = nullptr;
 
+    FontSourceLease hud_font;
+
     Transform2DComponent *mover_t2 = nullptr;   // 父子演示：摆动的父节点
     Sprite2DComponent    *mover_sp = nullptr;
     Sprite2DComponent    *child_sp = nullptr;   // 父子演示：挂在其下的子精灵
@@ -80,8 +82,8 @@ public:
         scaler_sp = MakeSprite(math::Vector2f(1100.0f, 180.0f), 200.0f, 200.0f, peach_uri, nullptr);
 
         // ── HUD：说明文字 ──
-        FontSourceLease font = CreateFontSource(OS_TEXT("微软雅黑"), 22);
-        if (font)
+        hud_font = CreateFontSource(OS_TEXT("微软雅黑"), 22);
+        if (hud_font)
         {
             Entity *hud_e = world->CreateEntity();
             if(hud_e)
@@ -93,7 +95,7 @@ public:
                 {
                     t2->SetLocalPosition(math::Vector2f(60.0f, 940.0f));
                     tc->SetText(U16_TEXT("Sprite2D：默认图 | 纯 URI 异步流送覆盖 | 父子随动 | 呼吸缩放"));
-                    tc->SetFontSource(font.Get());
+                    tc->SetFontSource(hud_font.Get());
                 }
             }
         }
