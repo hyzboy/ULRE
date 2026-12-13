@@ -442,11 +442,19 @@ namespace hgl::graph
             out=slot_map.PeekCloseBlockers(graph);
         }
 
-    public:
+    private:
 
-        /// 测试/受控入口：登记一个已构造的资产（所有权移交本表）。
+        /// G-3：登记一个已构造的资产（所有权移交本表）。
         /// 失败时资产未入表、未拿到身份，所有权仍在调用方。
+        ///
+        /// 收为 private：生产路径只有 `GetOr*` / 加载器入口，业务层不再有
+        /// 「自己造一个资产再塞进表」的第二条路。测试经
+        /// `ModelAssetRegistryTestAccess` 进入。
         bool RegisterOwnedAsset(ModelAsset *asset){return RegisterAsset(asset);}
+
+        friend struct ModelAssetRegistryTestAccess;
+
+    public:
 
         /// 销毁全部句柄（设备销毁前必须调用）。
         /// 顺序固定：**逐条**让身份失效并按三态结论分流 —— 已交还的立即 delete，

@@ -25,6 +25,7 @@
  */
 
 #include <hgl/vk/VKInstance.h>
+#include "LifecycleTestAccess.h"
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/VKDeviceCreater.h>
 #include <hgl/vk/VKDevice.h>
@@ -346,7 +347,7 @@ namespace
         Check(GeometryState::Active == geo->GetGeometryState(), "新建几何必须处于 Active");
         Check(ssbo->IsActive(GlobalSSBOType::MeshDrawParams, row), "登记后的行必须 Active");
 
-        if (!Check(registry->RegisterOwnedAsset(asset), "资产必须登记进几何注册表"))
+        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(*registry,asset), "资产必须登记进几何注册表"))
             return false;
         const GeometryHandle handle = registry->HandleOf(asset);
         if (!Check(handle.IsValid() && registry->IsGeometryHandleAlive(handle), "登记后句柄必须可解析"))
@@ -487,7 +488,7 @@ namespace
         CountedAsset *asset = new CountedAsset(registry, p.device, gc.GetBufferManager());
         if (!Check(asset->SetupFromSpec(MakeCubeSpec("gpu-geo-retire-b")), "第二个内置立方体必须装配成功"))
             return false;
-        if (!Check(registry->RegisterOwnedAsset(asset), "第二个资产必须登记进几何注册表"))
+        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(*registry,asset), "第二个资产必须登记进几何注册表"))
             return false;
         const GeometryHandle handle = registry->HandleOf(asset);
         if (!Check(handle.IsValid(), "第二个资产句柄必须有效"))

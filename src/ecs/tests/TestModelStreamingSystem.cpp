@@ -221,8 +221,8 @@ namespace
 
         graph::GeometryAsset *pending = new graph::GeometryAsset(&geo, nullptr, nullptr); ///<MetaOnly：真异步在途
         graph::GeometryAsset *broken  = new graph::GeometryAsset(&geo, nullptr, nullptr);
-        EXPECT(geo.RegisterOwnedAsset(pending));
-        EXPECT(geo.RegisterOwnedAsset(broken));
+        EXPECT(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(geo,pending));
+        EXPECT(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(geo,broken));
         broken->FailAsyncLoad("Probe: geometry read failed");
 
         graph::Geometry           *inline_geo = graph::GeometryFactory::Create(AnsiString("Probe/Inline"), nullptr);
@@ -291,7 +291,7 @@ namespace
         graph::GeometryAssetRegistry geo;
         geo.OpenGeometryUnloadGate();
         graph::GeometryAsset *pending = new graph::GeometryAsset(&geo, nullptr, nullptr);
-        EXPECT(geo.RegisterOwnedAsset(pending));
+        EXPECT(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(geo,pending));
 
         graph::ModelAsset *asset =
             BeginAssembling("pack(res):Probe/AsyncGeometry.Scene.model", 2);

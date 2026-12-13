@@ -439,7 +439,7 @@ namespace
             return(nullptr);
         }
 
-        if(!registry.RegisterOwnedAsset(asset))
+        if(!hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset))
         {
             delete asset;
             return(nullptr);

@@ -244,7 +244,7 @@ namespace
             return false;
         }
 
-        if (!registry.RegisterOwnedAsset(asset))
+        if (!hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset))
         {
             GLogError(u8"测试几何登记失败");
             return false;

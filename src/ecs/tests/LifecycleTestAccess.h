@@ -29,6 +29,12 @@ namespace hgl::graph
 
         /// 验证「闸门开启后保活项由注册表统一销毁」的推进点。
         static void PumpRetained(GeometryAssetRegistry &registry) { registry.PumpRetainedGeometry(); }
+
+        /// G-3：表外已构造好的载荷入表（生产零调用；收为 private 后仅测试可达）。
+        static bool RegisterOwned(GeometryAssetRegistry &registry, GeometryAsset *asset)
+        {
+            return registry.RegisterOwnedAsset(asset);
+        }
     };
 
     struct PrimitiveAssetRegistryTestAccess
@@ -44,6 +50,12 @@ namespace hgl::graph
     struct ModelAssetRegistryTestAccess
     {
         static void Clear(ModelAssetRegistry &registry) { registry.Clear(); }
+
+        /// G-3：表外已构造好的载荷入表（生产零调用；收为 private 后仅测试可达）。
+        static bool RegisterOwned(ModelAssetRegistry &registry, ModelAsset *asset)
+        {
+            return registry.RegisterOwnedAsset(asset);
+        }
     };
 
     struct TextureManagerTestAccess

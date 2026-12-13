@@ -338,7 +338,7 @@ namespace
         ModelAssetRegistry registry;
 
         // 空指针登记必须 fail-closed，不留半登记。
-        Check(registry.RegisterOwnedAsset(nullptr) == false, "MO-2 空资产登记必须失败");
+        Check(hgl::graph::ModelAssetRegistryTestAccess::RegisterOwned(registry,nullptr) == false, "MO-2 空资产登记必须失败");
         Check(registry.GetHandleStats().live_count == 0, "MO-2 失败登记不得留下存活身份");
         Check(registry.GetCount() == 0, "MO-2 失败登记不得入表");
 
@@ -374,7 +374,19 @@ namespace
         Check(CountOccurrences(hdr, "PeekForDiagnostics") == 0,
               "MO-3 注册器不得新开无租约裸指针解析入口");
         Check(CountOccurrences(hdr, "bool RegisterOwnedAsset(ModelAsset *asset)") == 1,
-              "MO-3 必须保留受控登记入口（失败所有权仍在调用方）");
+              "MO-3 受控登记入口仍然存在（失败所有权仍在调用方）");
+        // G-3：入口本身保留（表外载荷合法缺口），但对业务层关闭 —— 只对测试访问器开放。
+        {
+            const char *decl = strstr(hdr.c_str(), "bool RegisterOwnedAsset(ModelAsset *asset)");
+            const char *peer = decl ? strstr(hdr.c_str(), "friend struct ModelAssetRegistryTestAccess;") : nullptr;
+            const char *priv = nullptr;
+
+            for (const char *p = hdr.c_str(); p && (!decl || p < decl); p = strstr(p + 1, "private:"))
+                priv = p;
+
+            Check(decl != nullptr && peer != nullptr && priv != nullptr,
+                  "MO-3 受控登记入口已收为 private，只对 ModelAssetRegistryTestAccess 开放");
+        }
 
         // 唯一入表点：assets.Add 只允许出现在 RegisterAsset 内，且走两阶段事务 + 先备容量。
         // 前导空格把所有权表入表与保活名单 `deferred_assets.Add(asset)` 区分开

@@ -22,6 +22,7 @@
 // 必须从仓库根运行（ctest 已设 WORKING_DIRECTORY）。
 
 #include <hgl/graph/asset/GeometryAsset.h>
+#include "LifecycleTestAccess.h"
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/asset/GeometryRetirement.h>
 #include <hgl/graph/core/CredentialRetireBook.h>
@@ -393,7 +394,7 @@ namespace
 
         Check(asset->CommitGeometry(geo), "GG-4b4 先提交负载");
         Check(geo->MarkGeometryActive(), "GG-4b5 发布过才可退休");
-        Check(registry.RegisterOwnedAsset(asset), "GG-4b6 资产入表（所有权移交本表）");
+        Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset), "GG-4b6 资产入表（所有权移交本表）");
 
         const GeometryHandle handle = registry.HandleOf(asset);
         Check(handle.IsValid(), "GG-4b7 取得可解析句柄");
@@ -471,7 +472,7 @@ namespace
 
         Check(asset->CommitGeometry(geo), "GG-5b1 先提交负载");
         Check(geo->MarkGeometryActive(), "GG-5b2 发布过才可退休");
-        Check(registry.RegisterOwnedAsset(asset), "GG-5b3 资产入表");
+        Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset), "GG-5b3 资产入表");
 
         const GeometryHandle handle = registry.HandleOf(asset);
         Check(handle.IsValid(), "GG-5b4 句柄可解析");

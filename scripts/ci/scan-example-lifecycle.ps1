@@ -201,6 +201,11 @@ $script:Categories = @(
         Note    = '外部强行塞入所有权；统一走 AdoptLoadedGeometry / AdoptRuntimeGeometry / GetOr*'
     }
     [pscustomobject]@{
+        Id      = 'tagged_test_accessor'
+        Pattern = '\b(?:GeometryAssetRegistryTestAccess|ModelAssetRegistryTestAccess|PrimitiveAssetRegistryTestAccess|EnvironmentAssetRegistryTestAccess|TextureManagerTestAccess|MaterialDataBlockRegistryTestAccess|BufferLifecycleTestAccess)\s*::'
+        Note    = '业务层引用测试访问器（friend 后门）；生产代码只能经管理器/句柄入口'
+    }
+    [pscustomobject]@{
         Id      = 'managed_raii_wrapper'
         Pattern = '(?:std\s*::\s*unique_ptr|AutoDelete)\s*<\s*(?:hgl\s*::\s*)?(?:graph\s*::\s*)?(?:Geometry|GeometryAsset|Texture|VertexDataManager|BufferOwner|DeviceBuffer|IndexBuffer|VertexAttribBuffer|StagedBuffer|ReBarBuffer)\s*>'
         Note    = '用 RAII 包装受管资源：析构即物理销毁，绕过统一退休；仅覆盖已封口类型'

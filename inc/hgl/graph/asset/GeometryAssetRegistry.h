@@ -478,18 +478,26 @@ namespace hgl::graph
             out=slot_map.PeekCloseBlockers(graph);
         }
 
-    public:     // 生命周期
+    private:    // G-3：唯一入表点不再对业务层开放
 
         /**
-         * @brief 接管一个**已在堆上构造、尚未入表**的几何资产（owner / 内联资产 / 契约测试入口）。
+         * @brief 接管一个**已在堆上构造、尚未入表**的几何资产（owner / 内联资产 / 测试入口）。
          *
          * 与两个 `GetOr*` 创建入口共用同一个 `RegisterAsset`：两阶段登记，失败不留半登记。
          * 返回 true ⇒ 所有权归本表（`Clear()` / `BeginRetire()` 负责销毁），调用方不得再 delete；
          * 返回 false ⇒ 资产**没有**入表也没有身份，所有权仍在调用方，必须自行销毁。
          *
          * 只接受堆对象：本表按裸指针 + 显式 delete 持有载荷，登记栈对象会在清表时二次销毁。
+         *
+         * G-3：本入口只服务「表外已构造好的载荷」这一合法缺口，生产路径走
+         * `AdoptLoadedGeometry` / `GetOr*`。收为 private 后，测试经
+         * `GeometryAssetRegistryTestAccess` 进入，业务层不再有第二条入表路。
          */
         bool RegisterOwnedAsset(GeometryAsset *asset){return RegisterAsset(asset);}
+
+        friend struct GeometryAssetRegistryTestAccess;
+
+    public:     // 生命周期
 
         /**
          * @brief **唯一合法的同步接管入口**：接收一份已构建好的 `Geometry`。

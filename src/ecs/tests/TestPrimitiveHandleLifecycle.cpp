@@ -408,7 +408,7 @@ namespace
 
         hgl::graph::GeometryAsset *asset = new hgl::graph::GeometryAsset(&registry, nullptr, nullptr);
 
-        if (!Check(registry.RegisterOwnedAsset(asset), "PC3 无设备入表必须成功"))
+        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset), "PC3 无设备入表必须成功"))
             return;
 
         const GeometryHandle geo_handle = registry.HandleOf(asset);
@@ -467,7 +467,7 @@ namespace
 
         hgl::graph::GeometryAsset *asset = new hgl::graph::GeometryAsset(&registry, nullptr, nullptr);
 
-        if (!Check(registry.RegisterOwnedAsset(asset), "PC3 等量替换用例入表必须成功"))
+        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset), "PC3 等量替换用例入表必须成功"))
             return;
 
         const ResourceRef geo_ref = ResourceRef::Of(registry.HandleOf(asset));
@@ -516,7 +516,7 @@ namespace
 
         hgl::graph::GeometryAsset *asset = new hgl::graph::GeometryAsset(&geo, nullptr, nullptr);
 
-        if (!Check(geo.RegisterOwnedAsset(asset), "PC3 原子登记用例入表必须成功"))
+        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(geo,asset), "PC3 原子登记用例入表必须成功"))
             return;
 
         const GeometryHandle geo_handle = geo.HandleOf(asset);
@@ -584,7 +584,7 @@ namespace
 
         hgl::graph::GeometryAsset *asset = new hgl::graph::GeometryAsset(&geo, nullptr, nullptr);
 
-        if (!Check(geo.RegisterOwnedAsset(asset), "PC4B 用例入表必须成功"))
+        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(geo,asset), "PC4B 用例入表必须成功"))
             return;
 
         const GeometryHandle geo_handle = geo.HandleOf(asset);
@@ -662,7 +662,7 @@ namespace
         geo.SetDependencyGraph(&graph);
 
         hgl::graph::GeometryAsset *asset = new hgl::graph::GeometryAsset(&geo, nullptr, nullptr);
-        if (!Check(geo.RegisterOwnedAsset(asset), "PC4C 用例入表必须成功"))
+        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(geo,asset), "PC4C 用例入表必须成功"))
             return;
 
         // 发布一份无设备几何 ⇒ Resident（析构走 NothingToRelease，不碰 GPU）。
@@ -1263,7 +1263,7 @@ namespace
         hgl::graph::GeometryAsset *asset =
             new hgl::graph::GeometryAsset(&geo, nullptr, nullptr);
 
-        if (!Check(geo.RegisterOwnedAsset(asset), "PC4 无设备入表必须成功"))
+        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(geo,asset), "PC4 无设备入表必须成功"))
             return;
 
         Check(geo.ProbeUnloadAdmission(asset) == UnloadAdmission::InvalidTarget,
