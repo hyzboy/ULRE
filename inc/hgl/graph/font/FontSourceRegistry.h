@@ -39,6 +39,8 @@ namespace hgl::graph
 {
     using FontAggregateSlotMap = GenerationalSlotMap<FontAggregateTag, FontSource>;
 
+    class TileFont;
+
     class FontSourceRegistry
     {
     public:
@@ -50,6 +52,16 @@ namespace hgl::graph
             OSString            cjk_name;      ///< 空 ⇒ 单一源（无 CJK 映射）
             uint32              size = 0;
             FontAggregateHandle handle;
+
+            /**
+             * b4b：该聚合体的图集壳体（`TileFont`）。
+             *
+             * 由注册表托管：`TileFont` 里的 `FontSource*` 是**裸观察指针**，因此
+             * 只要壳体存在，这里就同时持有一份聚合体借用 —— 「壳体活着 ⇒ 聚合体
+             * 一定活着」由槽表计数保证，而不是靠调用方顺序自觉。
+             */
+            TileFont            *tile_font = nullptr;
+            FontAggregateBorrow  tile_borrow;
         };
 
     private:
@@ -162,6 +174,39 @@ namespace hgl::graph
         uint32 GetRetainedOnCloseCount() const { return retained_on_close; }
 
         uint32 GetEntryCount() const { return static_cast<uint32>(entries.GetCount()); }
+
+    public: // 图集壳体（TileFont）托管
+
+        /**
+         * 接管一个已构造好的图集壳体（`TileFont`）。
+         *
+         * 注册表成为壳体的唯一所有者：`ReleaseTileFont` / `Clear()` 时销毁它，
+         * 并在壳体存活期间持有一份聚合体借用（`FontSource*` 因此恒有效）。
+         *
+         * @return false = 聚合体身份无效，或该聚合体已挂有壳体（调用方须自行销毁）。
+         */
+        bool AdoptTileFont(const FontAggregateHandle handle, TileFont *tile_font);
+
+        /// 诊断用观察（不得据此推断生命周期）。
+        TileFont *PeekTileFont(const FontAggregateHandle handle);
+
+        /**
+         * 注销并销毁该聚合体的图集壳体。
+         *
+         * **调用方必须先注销 bindless 贴图槽**（c50-font 顺序）：本表只负责壳体
+         * 与聚合体借用，不认识 `BindlessTextureManager`。
+         *
+         * @return true = 已注销并销毁；false = 该聚合体没有壳体。
+         */
+        bool ReleaseTileFont(const FontAggregateHandle handle);
+
+        /**
+         * 回滚入口：销毁一个**尚未被接管**的图集壳体（构建失败的清理）。
+         *
+         * 正常路径只有两条：`AdoptTileFont` 接管后由本表销毁，或构建失败时
+         * 调用方立刻回滚。除此之外任何地方都不得销毁壳体。
+         */
+        void DestroyUnadoptedTileFont(TileFont *tile_font);
 
     private:
 

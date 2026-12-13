@@ -141,12 +141,12 @@ namespace
         // 漏掉这一步时槽号会永久留在 BindlessTextureManager 里直到设备销毁：
         // `tex_cache_` 的 unique_id → handle 映射再没人摘除，槽也不进退休表，
         // 于是「反复建/拆字体资源」会持续吃槽位。顺序也不可换 —— 注销需要纹理
-        // 本体指针，必须在 delete TileFont 之前。
+        // 本体指针，必须在壳体被回收之前。
         Check(ContainsInOrder(src, "bindless->UnregisterTexture(",
-                              "delete res.tile_font;"),
-              "T6 图集 bindless 槽必须在删除 TileFont 之前注销");
+                              "font_registry->ReleaseTileFont(res.font_handle);"),
+              "T6 图集 bindless 槽必须在归还 TileFont 之前注销");
         Check(ContainsInOrder(src, "if (res.tile_font)",
-                              "delete res.tile_font;"),
+                              "font_registry->ReleaseTileFont(res.font_handle);"),
               "T6 注销必须落在 tile_font 拆除分支里（否则会去碰空指针）");
     }
 } // namespace

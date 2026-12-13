@@ -1,4 +1,5 @@
 #include<hgl/graph/font/FontSourceRegistry.h>
+#include<hgl/graph/font/TileFont.h>
 #include<hgl/log/Log.h>
 
 namespace hgl::graph
@@ -290,10 +291,101 @@ namespace hgl::graph
         return handle;
     }
 
+    // ── 图集壳体（TileFont）托管 ───────────────────────────────────────────
+
+    bool FontSourceRegistry::AdoptTileFont(const FontAggregateHandle handle, TileFont *tile_font)
+    {
+        if (!tile_font)
+            return false;
+
+        if (!handle.IsValid() || !slots.IsAlive(handle))
+        {
+            GLogError(u8"[FontSourceRegistry] 图集壳体接管被拒：聚合体身份无效");
+            return false;
+        }
+
+        for (int i = 0; i < entries.GetCount(); ++i)
+        {
+            Entry *entry = entries[i];
+
+            if (!entry || !(entry->handle == handle))
+                continue;
+
+            if (entry->tile_font)
+            {
+                GLogError(u8"[FontSourceRegistry] 图集壳体接管被拒：该聚合体已挂有壳体");
+                return false;
+            }
+
+            // 壳体里的 `FontSource*` 是裸观察指针：靠这把借用保证聚合体在壳体
+            // 存活期间不可回收，而不是靠调用方顺序自觉。
+            entry->tile_borrow = Borrow(handle);
+
+            if (!entry->tile_borrow)
+            {
+                entry->tile_borrow = FontAggregateBorrow();
+                GLogError(u8"[FontSourceRegistry] 图集壳体接管被拒：聚合体借用失败");
+                return false;
+            }
+
+            entry->tile_font = tile_font;
+            return true;
+        }
+
+        GLogError(u8"[FontSourceRegistry] 图集壳体接管被拒：找不到聚合体的键记录");
+        return false;
+    }
+
+    TileFont *FontSourceRegistry::PeekTileFont(const FontAggregateHandle handle)
+    {
+        if (!handle.IsValid())
+            return nullptr;
+
+        for (int i = 0; i < entries.GetCount(); ++i)
+            if (entries[i] && entries[i]->handle == handle)
+                return entries[i]->tile_font;
+
+        return nullptr;
+    }
+
+    bool FontSourceRegistry::ReleaseTileFont(const FontAggregateHandle handle)
+    {
+        if (!handle.IsValid())
+            return false;
+
+        for (int i = 0; i < entries.GetCount(); ++i)
+        {
+            Entry *entry = entries[i];
+
+            if (!entry || !(entry->handle == handle) || !entry->tile_font)
+                continue;
+
+            // 顺序固定：先把壳体归还给借用，再销毁壳体，最后归还聚合体借用。
+            TileFont *const tile_font = entry->tile_font;
+
+            entry->tile_font = nullptr;
+
+            delete tile_font;
+
+            entry->tile_borrow = FontAggregateBorrow();
+            return true;
+        }
+
+        return false;
+    }
+
+    void FontSourceRegistry::DestroyUnadoptedTileFont(TileFont *tile_font)
+    {
+        delete tile_font;
+    }
+
     // ── 释放与推进 ─────────────────────────────────────────────────────────
 
     void FontSourceRegistry::DestroyPayload(const FontAggregateHandle handle)
     {
+        // 壳体里持有聚合体借用与裸观察指针：先销毁壳体，聚合体才可能被回收。
+        ReleaseTileFont(handle);
+
         FontSource *payload = nullptr;
 
         const FontAggregateSlotMap::ReleaseResult result = slots.ReleaseSlot(handle, payload);
@@ -389,6 +481,12 @@ namespace hgl::graph
 
         // 先兑现能兑现的释放，减少关闭期残留。
         PumpRetirement();
+
+        // 图集壳体是关闭期必须由本表回收的载荷（它们持有聚合体借用）：
+        // 不先销毁，下面的借用普查必然被自己的壳体阻塞。
+        for (int i = 0; i < entries.GetCount(); ++i)
+            if (entries[i] && entries[i]->tile_font)
+                ReleaseTileFont(entries[i]->handle);
 
         // 关闭前普查：仍有借用的身份不得失效（使用方还在读它）。
         const FontAggregateSlotMap::CloseBlockers census = slots.PeekCloseBlockers(nullptr);

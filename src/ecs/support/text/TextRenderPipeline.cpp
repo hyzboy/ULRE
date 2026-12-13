@@ -240,7 +240,13 @@ namespace hgl::ecs
 
                 res.bindless_atlas_handle = 0;
 
-                delete res.tile_font;
+                // b4b：壳体归注册表；这里只提交注销请求（顺序：bindless → 壳体）。
+                if (graphics_context)
+                {
+                    if (auto *font_registry = graphics_context->GetFontSourceRegistry())
+                        font_registry->ReleaseTileFont(res.font_handle);
+                }
+
                 res.tile_font = nullptr;
             }
         }
@@ -632,10 +638,8 @@ namespace hgl::ecs
     TextRenderPipeline::RenderResources* TextRenderPipeline::GetOrCreateResources(const TextLayerKey& key,
                                                                                   uint32_t estimate_chars)
     {
-        if (!key.font_source)
+        if (!key.font_handle.IsValid())
             return nullptr;
-
-        graph::FontSource* font_source = key.font_source;
 
         if (!render_context && world)
             render_context = world->Environment().GetRenderContext();
@@ -646,6 +650,21 @@ namespace hgl::ecs
 
         if (!render_context || !graphics_context)
             return nullptr;
+
+        // b4b：聚合体由注册表唯一拥有。这里取一份**函数内**借用用于建壳体；
+        // 一旦壳体被注册表接管，它自己会持有一份借用，确保聚合体不会先于壳体回收。
+        graph::FontSourceRegistry* font_registry = graphics_context->GetFontSourceRegistry();
+        if (!font_registry)
+            return nullptr;
+
+        graph::FontAggregateBorrow font_borrow = font_registry->Borrow(key.font_handle);
+        graph::FontSource* font_source = font_borrow ? font_borrow.Get() : nullptr;
+
+        if (!font_source)
+        {
+            GLogWarning("[TextRenderPipeline] 字体聚合体解析失败（身份已失效），跳过该图层");
+            return nullptr;
+        }
 
         if (auto it = resources_by_font.find(key); it != resources_by_font.end())
         {
@@ -667,13 +686,20 @@ namespace hgl::ecs
             uint64_t texture_retire_epoch = 0;
             graph::DeviceBuffer* material_instance_addresses_buffer =
                 nullptr;
-            std::unique_ptr<graph::TileFont> tile_font;
+            /// b4b：壳体在建好之后、被注册表接管之前由本守卫负责回滚销毁。
+            graph::FontSourceRegistry* font_registry = nullptr;
+            graph::TileFont* tile_font = nullptr;
             bool committed = false;
 
             ~BuildGuard()
             {
                 if (committed)
                     return;
+
+                if (tile_font && font_registry)
+                    font_registry->DestroyUnadoptedTileFont(tile_font);
+
+                tile_font = nullptr;
 
                 if (texture_configuration.IsValid()
                  && texture_registry
@@ -705,12 +731,12 @@ namespace hgl::ecs
                 extent = target->GetExtent();
         }
 
-        guard.tile_font.reset(CreateTileFont(render_context, font_source, limit_count, &extent));
+        guard.font_registry = font_registry;
+        guard.tile_font = CreateTileFont(render_context, font_source, limit_count, &extent);
         if (!guard.tile_font)
         {
             return nullptr;
         }
-
         graph::mtl::MaterialRecipe recipe{};
         // SDF 与原始位图走不同解码路径：**领域相同（Text2D）**，差别只在采样器预设与
         // 编译宏 —— 即「同一领域的两种表面形态」，由配方覆盖项表达（整表替换契约预设）。
@@ -882,7 +908,16 @@ namespace hgl::ecs
         guard.material_instance_addresses_buffer = nullptr;
         resources.texture_pool_base = texture_pool_base;
 
-        resources.tile_font = guard.tile_font.release();
+        // b4b：壳体所有权交给注册表（唯一所有者）；资源桶只留非拥有观察指针。
+        if (!font_registry->AdoptTileFont(key.font_handle, guard.tile_font))
+        {
+            GLogError("[TextRenderPipeline] 图集壳体接管失败，放弃本次资源构建");
+            return nullptr;      // guard 负责回滚壳体与其余部分
+        }
+
+        resources.tile_font   = guard.tile_font;
+        resources.font_handle = key.font_handle;
+        guard.tile_font       = nullptr;
         resources.material = guard.material;
         guard.committed = true;
 
@@ -962,15 +997,15 @@ namespace hgl::ecs
                 }
             }
 
-            auto* font_source = text_comp->GetFontSource();
-            if (!font_source)
+            const hgl::FontAggregateHandle font_handle = text_comp->GetFontHandle();
+            if (!font_handle.IsValid())
                 continue;
 
-            const TextLayerKey key{ font_source, text_comp->GetRenderLayer() };
+            const TextLayerKey key{ font_handle, text_comp->GetRenderLayer() };
             if (inputs.find(key) == inputs.end())
             {
                 BatchInput bi;
-                bi.font_source  = font_source;
+                bi.font_handle  = font_handle;
                 bi.render_layer = key.layer;
                 inputs.emplace(key, std::move(bi));
             }
@@ -1017,10 +1052,10 @@ namespace hgl::ecs
         {
             auto& input = pair.second;
 
-            if (!input.font_source || input.texts.empty())
+            if (!input.font_handle.IsValid() || input.texts.empty())
                 continue;
 
-            auto* resources = GetOrCreateResources({ input.font_source, input.render_layer },
+            auto* resources = GetOrCreateResources({ input.font_handle, input.render_layer },
                                                    input.total_chars);
             if (!resources)
                 continue;
@@ -1286,7 +1321,8 @@ namespace hgl::ecs
 
                         // char_height = 字符高度（基础值，不乘 scale；CharQuad 基准线校正用）
                         // GPU 侧会按每个字符的 char_scale 单独缩放。
-                        row->char_height = static_cast<float>(input.font_source->GetCharHeight());
+                        row->char_height = static_cast<float>(
+                            resources->tile_font ? resources->tile_font->GetFontSource()->GetCharHeight() : 0);
                         gpu->Unmap();
                     }
                 }

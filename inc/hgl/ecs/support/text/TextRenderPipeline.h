@@ -3,6 +3,7 @@
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/graph/font/TextLayout.h>
+#include<hgl/graph/font/FontSourceRegistry.h>
 #include<hgl/graph/module/SSBOBufferRegistry.h>
 #include<hgl/mtl/RenderLayer.h>
 #include<hgl/mtl/PipelineConfig.h>
@@ -45,12 +46,12 @@ namespace hgl
          */
         struct TextLayerKey
         {
-            graph::FontSource*      font_source = nullptr;
+            hgl::FontAggregateHandle font_handle;
             graph::mtl::RenderLayer layer = graph::mtl::RenderLayer::UI2D;
 
             bool operator==(const TextLayerKey& o) const
             {
-                return font_source == o.font_source && layer == o.layer;
+                return font_handle == o.font_handle && layer == o.layer;
             }
         };
 
@@ -58,8 +59,12 @@ namespace hgl
         {
             size_t operator()(const TextLayerKey& k) const noexcept
             {
-                return std::hash<graph::FontSource*>{}(k.font_source)
-                     ^ (static_cast<size_t>(k.layer) * 0x9E3779B97F4A7C15ull);
+                const size_t index = static_cast<size_t>(k.font_handle.Index());
+                const size_t gen   = static_cast<size_t>(k.font_handle.Generation());
+
+                return (index * 0x9E3779B97F4A7C15ull)
+                     ^ (gen * 0xC2B2AE3D27D4EB4Full)
+                     ^ (static_cast<size_t>(k.layer) * 0x165667B19E3779F9ull);
             }
         };
 
@@ -93,7 +98,12 @@ namespace hgl
 
             struct RenderResources
             {
+                /// b4b：图集壳体**非拥有**观察指针（所有权在 `FontSourceRegistry`）。
+                /// 每次取用时从注册表刷新（`PeekTileFont`），不在这里持有销毁权。
                 graph::TileFont* tile_font = nullptr;
+
+                /// 本资源桶对应的字体聚合体身份（teardown 时用来归还壳体）。
+                hgl::FontAggregateHandle font_handle;
                 graph::ShaderProgram* material = nullptr;
                 graph::Pipeline* pipeline = nullptr;
 
@@ -142,7 +152,7 @@ namespace hgl
 
             struct BatchInput
             {
-                graph::FontSource* font_source = nullptr;
+                hgl::FontAggregateHandle font_handle;
                 graph::mtl::RenderLayer render_layer = graph::mtl::RenderLayer::UI2D;
                 std::vector<TextComponent*> texts;
                 std::vector<graph::layout::CharStyle> styles;   ///<批次内所有组件的样式（去重后）

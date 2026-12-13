@@ -44,7 +44,20 @@ namespace hgl::graph
     public:
 
         TileFont(TileData *td,FontSource *fs);
+
+    protected:
+
+        /**
+         * b4b：图集壳体的物理销毁权收归 `FontSourceRegistry`（唯一所有者）。
+         *
+         * 在此之前由 `TextRenderPipeline` 自己 `new` / `delete`，于是「壳体归谁、
+         * 何时销毁、bindless 槽什么时候注销」三个问题分散在调用方手里。
+         */
         virtual ~TileFont();
+
+        friend class FontSourceRegistry;
+
+    public:
 
         bool Registry(TileUVFloatMap &,U32CharSet &chars_sets);                                 ///<注册要使用的字符
         void Unregistry(const std::vector<u32char> &);                                            ///<注销要使用的字符

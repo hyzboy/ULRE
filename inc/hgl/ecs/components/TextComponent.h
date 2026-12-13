@@ -1,7 +1,8 @@
-﻿#pragma once
+#pragma once
 
 #include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/graph/font/TextLayout.h>
+#include<hgl/graph/font/FontSourceRegistry.h>
 #include<hgl/mtl/RenderLayer.h>
 #include<hgl/type/RectScope.h>
 #include<hgl/type/String.h>
@@ -14,6 +15,7 @@ namespace hgl
     namespace graph
     {
         class FontSource;
+        class FontSourceRegistry;
     }
 }
 
@@ -47,12 +49,10 @@ namespace hgl::ecs
 
         ValueArray<graph::layout::TextDecorationSpan> decoration_spans;
 
-        /// 字体聚合体。**不拥有**（rh4-text-font / B0.3 D4）：
-        /// 所有权在创建方持有的 `graph::FontSourceLease` 上，本组件只引用。
-        /// 因此组件（及其所在世界）的存活期必须落在所有者之内；所有者先被销毁时，
-        /// 组件会拿到悬垂指针 —— 这不是句柄能救的场景（聚合体没有身份）。
-        /// 推荐：由 `TextRenderPipeline` 的 resources 或场景资源持有 lease。
-        graph::FontSource* font_source = nullptr;   // Not owned
+        /// 字体聚合体**身份**（b4b）。所有权在 `graph::FontSourceRegistry`：
+        /// 组件只存句柄，不存裸指针 —— 同址重建的聚合体不会命中旧句柄，
+        /// 也不会因为所有者先销毁而留下悬垂指针。
+        hgl::FontAggregateHandle font_handle;
 
         // 渲染分段：决定该文本由哪个 phase 的系统提交（UI2D → TextRenderSystem，
         // Overlay → TextOverlayRenderSystem）。层级只影响提交时机，不影响排版；
@@ -125,12 +125,38 @@ namespace hgl::ecs
             TouchChange(static_cast<uint32_t>(TextChange::Layout));
         }
 
-        graph::FontSource* GetFontSource() const { return font_source; }
+        hgl::FontAggregateHandle GetFontHandle() const { return font_handle; }
 
-        void SetFontSource(graph::FontSource* fs)
+        void SetFontHandle(hgl::FontAggregateHandle handle)
         {
-            font_source = fs;
+            font_handle = handle;
             TouchChange(static_cast<uint32_t>(TextChange::Font));
+        }
+
+        /**
+         * 兼容入口：按裸指针登记字体。
+         *
+         * 内部把指针解析成注册表身份（`FontSourceRegistry::HandleOf`）后只存句柄。
+         * 指针不属于任何注册表 ⇒ 句柄无效（等价于「没有字体」，该文本不会被提交），
+         * 这条路径如实记录，绝不把裸指针留进组件。
+         */
+        void SetFontSource(graph::FontSource *fs)
+        {
+            font_handle = fs ? graph::GetDefaultFontSourceRegistry()->HandleOf(fs)
+                             : hgl::FontAggregateHandle();
+
+            TouchChange(static_cast<uint32_t>(TextChange::Font));
+        }
+
+        /// 诊断用解析（不得跨帧持有返回值）。生产路径请用 `GetFontHandle()` + 借用。
+        graph::FontSource *GetFontSource() const
+        {
+            graph::FontSourceRegistry *registry = graph::PeekDefaultFontSourceRegistry();
+
+            if (!registry || !font_handle.IsValid())
+                return nullptr;
+
+            return registry->PeekForDiagnostics(font_handle);
         }
 
         graph::mtl::RenderLayer GetRenderLayer() const { return render_layer; }
