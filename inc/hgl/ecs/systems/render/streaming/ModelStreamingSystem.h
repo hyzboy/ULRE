@@ -154,9 +154,18 @@ namespace hgl::ecs
             bool material_fanout = false;           ///<配方已扇出给材质车道（一次性）
             bool content_built = false;             ///<解析产物已生成
             bool settled       = false;             ///<子项已全部结算（或无需结算）
+
+            /// R5-a：本流对应的资产派发代次（`ModelAsset::GetRequestEpoch()`）。
+            /// 代次不匹配或流已 settled ⇒ 这是上一轮遗留的流，必须取消并重建，
+            /// 否则 `Reset()` 后复用旧流会让新请求永远推进不下去。
+            uint64 dispatch_epoch = 0;
         };
 
         ValueArray<AssetStream *> streams;          ///<与 registry 句柄一一对应（拥有）
+
+        /// R5-b：流表代次。回调里 `Shutdown()` 会清空 `streams`，推进方在回调返回后
+        /// 必须能发现"表已经换了"，而不是继续解引用已释放的流。
+        uint32 stream_generation = 0;
 
     private:
 
@@ -172,7 +181,8 @@ namespace hgl::ecs
 
         AssetStream *FindStream(const ModelAssetHandle handle)const;
         AssetStream *FindStreamByRequest(uint64 request_id)const;
-        AssetStream *EnsureStream(const ModelAssetHandle handle);
+        /// 取/重建该身份在本代次下的流（代次变化或旧流已 settled ⇒ 取消并重建）。
+        AssetStream *EnsureStream(const ModelAssetHandle handle, uint64 dispatch_epoch);
 
         /**
          * @brief 装配段：推进所有 `ModelRefComponent` 的请求与三段实例化。

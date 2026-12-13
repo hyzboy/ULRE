@@ -71,18 +71,36 @@ namespace hgl::graph
 
     bool ModelAsset::BeginStreaming(uint64 request_id)
     {
+        // 已关闭准入 ⇒ 拒绝新派发（c45）：关闭期间的迟到请求不得再开一轮。
+        if (closing)
+            return false;
+
         if (state != ModelAssetState::Unloaded)
             return false;
 
         state = ModelAssetState::Loading;
         async_request_id = request_id;
         ++async_attempt;
+        ++request_epoch;                // 本轮派发代次
 
         return true;
     }
 
+    void ModelAsset::RequestClose()
+    {
+        if (closing)
+            return;
+
+        closing = true;
+        async_request_id = 0;
+        ++request_epoch;                // 在途回调的 epoch 立即过期
+    }
+
     bool ModelAsset::SetPlan(const ModelLoadPlan &new_plan, const OSString &resolved_path)
     {
+        if (closing)
+            return false;
+
         if (state != ModelAssetState::Loading && state != ModelAssetState::Unloaded)
             return state == ModelAssetState::Ready;
 
@@ -95,15 +113,21 @@ namespace hgl::graph
 
         state = ModelAssetState::Assembling;
 
-        // 没有任何外部子项（空场景，或几何全内嵌且无材质依赖）：无需等待，直接提交。
-        if (child_total <= 0)
-            return CommitModel();
-
+        // R5-b：这里**不再**提交。
+        //
+        // 旧实现会在空计划（空场景 / 全内嵌几何）时同步调用 `CommitModel()` 并触发
+        // `on_ready`，但那一刻解析产物还没写进 `content`。回调若 `RequestClose()`
+        // 或销毁流送系统，调用栈返回后仍会继续构建、写已关闭对象、甚至访问已释放的
+        // 流。Ready 只能由"内容已构建完成"的一方显式提交
+        // （见 `ModelStreamingSystem::AdvanceOne` 的 B-2 段）。
         return false;
     }
 
     bool ModelAsset::SettleChild(bool ok)
     {
+        if (closing)
+            return false;
+
         if (state == ModelAssetState::Ready)
             return true;
 
@@ -127,6 +151,9 @@ namespace hgl::graph
 
     bool ModelAsset::SettleAllChildren(int ready_delta, int failed_delta)
     {
+        if (closing)
+            return false;
+
         if (state == ModelAssetState::Ready)
             return true;
 
@@ -179,6 +206,10 @@ namespace hgl::graph
 
     bool ModelAsset::CommitModel()
     {
+        // 已关闭准入 ⇒ 不得再把状态推成 Ready、也不得触发 on_ready（c45）。
+        if (closing)
+            return false;
+
         if (state == ModelAssetState::Ready)
             return true;
 
@@ -204,6 +235,10 @@ namespace hgl::graph
 
     void ModelAsset::Fail(const char *reason)
     {
+        // 关闭期间不再改写状态、不再触发回调（c45：迟到失败不得覆盖关闭决策）。
+        if (closing)
+            return;
+
         if (state == ModelAssetState::Failed)
             return;
 
@@ -219,6 +254,9 @@ namespace hgl::graph
 
     void ModelAsset::Reset()
     {
+        if (closing)
+            return;
+
         ResetProgress();
         state = ModelAssetState::Unloaded;
     }
@@ -437,6 +475,10 @@ namespace hgl::graph
         {
             if (!asset)
                 continue;
+
+            // c45：清表即关闭准入 —— 在途流送的后续回调（读盘完成 / 子项落定 /
+            // 提交）必须被拒绝，否则它们会往一张正在消失的资产里写状态。
+            asset->RequestClose();
 
             const ModelAssetHandle handle = slot_map.FindHandle(asset);
 

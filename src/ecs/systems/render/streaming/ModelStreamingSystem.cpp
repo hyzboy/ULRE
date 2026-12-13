@@ -115,6 +115,9 @@ namespace hgl::ecs
 
         streams.Clear();
 
+        // R5-b：让正在推进的一方（回调栈里的 Advance）知道表已换过。
+        ++stream_generation;
+
         load_manager = nullptr;
         settings = BuildSettings();
     }
@@ -242,17 +245,44 @@ namespace hgl::ecs
         return nullptr;
     }
 
-    ModelStreamingSystem::AssetStream *ModelStreamingSystem::EnsureStream(const ModelAssetHandle handle)
+    ModelStreamingSystem::AssetStream *ModelStreamingSystem::EnsureStream(const ModelAssetHandle handle,
+                                                                         const uint64 dispatch_epoch)
     {
         if (!handle.IsValid())
             return nullptr;
 
-        if (AssetStream *found = FindStream(handle))
-            return found;
+        // R5-a：同一身份可能有**上一轮**的流。复用它的条件必须同时满足
+        // 「代次一致」与「尚未 settled」：
+        //   · 代次不一致 ⇒ 资产已重新派发（或已关闭后重开），旧流的数据不能再用；
+        //   · 已 settled  ⇒ 旧请求已终结，跳过 settled 的 Advance 会让新请求
+        //     永远推进不下去（资产停在 Loading）。
+        for (int i = streams.GetCount() - 1; i >= 0; --i)
+        {
+            AssetStream *stream = streams[i];
+
+            if (!stream)
+            {
+                streams.DeleteSwap(i);
+                continue;
+            }
+
+            if (!(stream->handle == handle))
+                continue;
+
+            if (stream->dispatch_epoch == dispatch_epoch && !stream->settled)
+                return stream;
+
+            // 过期流：取消在途读盘并销毁。它承载的责任属于上一轮，新流会重新派发。
+            stream->request.Cancel();
+            delete stream;
+            streams.DeleteSwap(i);
+            break;
+        }
 
         AssetStream *stream = new AssetStream;
 
-        stream->handle = handle;
+        stream->handle      = handle;
+        stream->dispatch_epoch = dispatch_epoch;
         streams.Add(stream);
 
         return stream;
@@ -337,8 +367,17 @@ namespace hgl::ecs
             }
 
             // 身份判活（而不是「指针还在表里」）：表被清空/重建后旧身份必然解析失败。
+            // c45：身份仍在时还要看准入是否已关闭 —— 关闭后的迟到回调必须一律丢弃。
             if (registry->IsModelAssetHandleAlive(stream->handle))
-                continue;
+            {
+                auto borrow = registry->BorrowModelAsset(stream->handle);
+
+                // R5-a：代次不符 ⇒ 这是上一轮的流（资产已 Reset / 重新派发），
+                // 它的请求与产物都不再属于当前这一轮，必须丢弃并由下一次派发重建。
+                if (borrow && !borrow->IsClosing()
+                 && borrow->GetRequestEpoch() == stream->dispatch_epoch)
+                    continue;
+            }
 
             stream->request.Cancel();
             delete stream;
@@ -376,10 +415,20 @@ namespace hgl::ecs
             if (!asset || asset->GetState() != graph::ModelAssetState::Unloaded)
                 continue;
 
-            AssetStream *stream = EnsureStream(registry->HandleOf(asset));
+            AssetStream *stream = EnsureStream(registry->HandleOf(asset),
+                                               asset->GetRequestEpoch());
 
             if (!stream)
                 continue;
+
+            // c45 / R5-b：关闭准入后不得再提交新读盘。这个判定必须在**分配字节源
+            // 之前** —— 旧实现先 new 一个 `AssetURIByteSource`，再在下面检查关闭并
+            // 直接 continue，于是关闭中的资产每帧泄漏一个 source。
+            if (asset->IsClosing())
+            {
+                stream->settled = true;
+                continue;
+            }
 
             // 两条通道统一走 `LoadedFileManager`：能折成物理路径的直接按路径读；
             // 折不成的（归档型包裹、`builtin`/`rt`）按 URI 原文作查表键，字节
@@ -419,19 +468,50 @@ namespace hgl::ecs
                 continue;
             }
 
-            asset->BeginStreaming(stream->request.GetRequestID());
+            if (!asset->BeginStreaming(stream->request.GetRequestID()))
+            {
+                // 关闭竞态：派发已被拒 ⇒ 撤销这次读盘，不留「无主的回调」。
+                stream->request.Cancel();
+                stream->settled = true;
+                continue;
+            }
+
+            // R5-a：`BeginStreaming` 会推进派发代次 —— 流必须记**派发之后**的代次，
+            // 否则下一轮比较永远不相等（每次都被判为过期流，反复重建）。
+            stream->dispatch_epoch = asset->GetRequestEpoch();
+            stream->settled     = false;
+
             ++submitted;
         }
     }
 
     void ModelStreamingSystem::Advance()
     {
-        for (AssetStream *stream : streams)
+        // R5-b：`AdvanceOne` 可能同步触发 `on_ready`，而回调里可以关闭资产甚至
+        // `Shutdown()` 本系统（清空并销毁 `streams`）。旧实现用范围 for 缓存指针，
+        // 回调返回后仍写 `stream->settled` —— 典型的 use-after-free。
+        for (int i = 0; i < streams.GetCount(); ++i)
         {
+            AssetStream *stream = streams[i];
+
             if (!stream || stream->settled)
                 continue;
 
-            if (AdvanceOne(stream))
+            const uint32 gen = stream_generation;
+            const bool   done = AdvanceOne(stream);
+
+            // 表已被回调换掉（Shutdown/重建）⇒ 立刻停手，绝不再碰旧指针。
+            if (gen != stream_generation)
+                return;
+
+            // 表长度或该槽位已变（PruneStreams/回调重建）⇒ 重新对齐当前表。
+            if (i >= streams.GetCount() || streams[i] != stream)
+            {
+                --i;
+                continue;
+            }
+
+            if (done)
                 stream->settled = true;
         }
     }
@@ -449,6 +529,10 @@ namespace hgl::ecs
 
         if (!asset)
             return true;                    ///< 身份已失效：本流收口（PruneStreams 会清掉）
+
+        // c45：已关闭准入 ⇒ 不再推进任何阶段（迟到回调不得写 content / 改状态）。
+        if (asset->IsClosing())
+            return true;
 
         // 4c 安全门禁（§23.3）：就绪判定经代际句柄作用域借用，注册表取自系统上下文。
         graph::GeometryAssetRegistry *geometry_registry = nullptr;

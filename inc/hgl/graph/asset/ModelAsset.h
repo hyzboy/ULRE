@@ -145,6 +145,9 @@ namespace hgl::graph
         uint64              async_request_id = 0;   ///<当前在途读盘请求号（诊断用）
         int                 async_attempt = 0;      ///<已发起过的次数（重试计数）
 
+        bool                closing = false;        ///< 关闭准入（c45）：拒绝新派发/新提交
+        uint64              request_epoch = 0;      ///< 派发代次（迟到回调据此判定过期）
+
         AnsiString          fail_reason;
 
         ModelAssetContent   content;                ///<解析产物（`CommitModel` 之后有效）
@@ -203,6 +206,11 @@ namespace hgl::graph
 
         uint64 GetAsyncRequestID()const { return async_request_id; }
         int    GetAsyncAttempt  ()const { return async_attempt; }
+
+        /// 是否已关闭准入（c45）：此后拒绝新派发与新提交，回调一律丢弃。
+        bool   IsClosing        ()const { return closing; }
+        /// 派发代次：每次派发/关闭都前进，迟到回调可据此判定「不是我这一轮」。
+        uint64 GetRequestEpoch  ()const { return request_epoch; }
 
         int GetChildCount       ()const { return child_total; }
         int GetReadyChildCount  ()const { return child_ready; }
@@ -279,6 +287,15 @@ namespace hgl::graph
 
         /// 回到 `Unloaded` 以便重试（保留 URI，清空计划与计数）
         void Reset();
+
+        /**
+         * 关闭准入（c45）：`Clear()` / 关闭协议调用。
+         *
+         * 置位后 `BeginStreaming` / `SetPlan` / `SettleChild` / `SettleAllChildren` /
+         * `CommitModel` / `Fail` 全部拒绝写入，`request_epoch` 前进让在途回调判定过期。
+         * **不销毁任何东西** —— 载荷仍由注册表按借用三态结算。
+         */
+        void RequestClose();
     };//class ModelAsset
 
     /**
