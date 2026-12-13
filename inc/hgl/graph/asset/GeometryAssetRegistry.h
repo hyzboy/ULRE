@@ -517,7 +517,17 @@ namespace hgl::graph
         /// 仍被借用扣留的转入退休记录等归还（借用持有期绝不物理销毁）；
         /// 最后 `slot_map.InvalidateAll()` 兜住在途预留等不在 `assets` 里的槽位。
         /// 本方法**不关闭域**（清域走 `CloseHandles()`）。
+        ///
+        /// 非公开：整表清理是**宿主关闭仲裁**的职责，业务层不得调用。
+
+    private:
         void Clear();
+
+        friend class GraphicsContext;
+
+    public:
+        /// 仅供注册表生命周期测试的显式钩子（不是业务 API）。
+        void ClearForTests() { Clear(); }
 
         /**
          * @brief 受理一个句柄的退休（批次 R4 ②③）。

@@ -572,7 +572,7 @@ namespace
         Check(geo_live + 1 == CountedGeometry::live && asset_live + 1 == CountedAsset::live,
               "全程没有无证据销毁");
 
-        registry.Clear();
+        registry.ClearForTests();
 
         // 无凭据的记录不会因关闭而凭空走完：封缄（抹掉注册表指针）后原样保留 = leak_and_report。
         Check(1 == registry.GetRetiringCount(),"记录封缄保留，不按旧行号归还");
@@ -886,7 +886,7 @@ namespace
         const int refused_now = registry.GetRefusedSingleUnloadCount();
 
         // 关闭路径不经 `BeginRetire`（直接 delete 句柄）⇒ pin 模式不会挡住排空。
-        registry.Clear();
+        registry.ClearForTests();
         Check(refused_now == registry.GetRefusedSingleUnloadCount(),"关闭排空不产生 pin 拒绝");
         Check(asset_live + 1 == CountedAsset::live && geo_live + 1 == CountedGeometry::live,
               "关闭只封缄记录，绝不无证据销毁对象");
@@ -1067,7 +1067,7 @@ namespace
         Check(0 == registry.PumpGeometryRetirement(), "无凭据 ⇒ 不出表");
         Check(1 == registry.GetRetiringCount(), "记录留在表里等关闭静默点");
 
-        registry.Clear();
+        registry.ClearForTests();
 
         Check(asset_live + 1 == CountedAsset::live && geo_live + 1 == CountedGeometry::live,
               "全程没有无证据销毁");
@@ -1557,7 +1557,7 @@ namespace
 
             const uint32_t refused0 = registry.GetRefusedRetirementCount();
 
-            registry.Clear();
+            registry.ClearForTests();
 
             Check(refused0 + 1 == registry.GetRefusedRetirementCount(),
                   "几何注册表：退休闸关闭 ⇒ Clear 必须被拒并记账（析构不是安全机制）");

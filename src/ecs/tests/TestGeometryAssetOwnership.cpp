@@ -1,4 +1,4 @@
-﻿/**
+/**
  * TestGeometryAssetOwnership —— `GeometryAsset` 提交路径的**所有权契约**。
  *
  * ── 被钉死的行为 ────────────────────────────────────────────────────────────
@@ -534,7 +534,7 @@ namespace
             GeometryBorrow borrow=registry.BorrowGeometry(handle);
             Check(borrow.Get()==borrowed,"PC-2 借用必须拿到载荷");
 
-            registry.Clear();
+            registry.ClearForTests();
 
             Check(CountedGeometry::live==live0-1,"PC-2 无借用的那条必须当场销毁");
             Check(borrow.Get()==borrowed,"PC-2 被借用扣留的载荷在 Clear 后仍安全");
@@ -598,7 +598,7 @@ namespace
         Check(registry.BorrowGeometry(old_handle).Get()==nullptr,"PC-2 旧代际句柄不得命中重建对象");
         Check(registry.BorrowGeometry(reused).Get()==third,"PC-2 新身份必须解析到重建对象");
 
-        registry.Clear();
+        registry.ClearForTests();
     }
 
     /// 接线契约：三态结论必须被消费，接回必须排在泵的早退之前。

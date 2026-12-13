@@ -145,6 +145,12 @@ namespace
         Check(strstr(src.c_str(), "唯一销毁权威") != nullptr,
               "注册表头文件必须保留「唯一销毁权威」的契约说明"
               "（这是双重所有权的权威出处）");
+
+        // 整表清理只归宿主关闭仲裁：Clear 必须私有，且仅对 GraphicsContext 放行。
+        Check(strstr(src.c_str(), "void Clear();") != nullptr
+                  && strstr(src.c_str(), "friend class GraphicsContext;") != nullptr,
+              "GeometryAssetRegistry::Clear 必须私有并只对 GraphicsContext 放行"
+              "（业务层不得整表清空）");
     }
     // ── 4. 管线槽位唯一性：同一包装对象绝不允许登记两次 ────────────────────
     void TestPipelineSlotRegistrationGuardedByOwnership()

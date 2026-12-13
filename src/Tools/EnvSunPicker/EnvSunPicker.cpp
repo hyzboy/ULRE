@@ -620,8 +620,8 @@ public:
     {
         geom_line = nullptr;
         line_vab = nullptr;
-        if (auto *registry = GetGeometryAssetRegistry())
-            registry->Clear();
+        // 整表清理归宿主关闭仲裁（AppFramework::Close → GraphicsContext::Close）；
+        // 业务层只放弃观察指针。
     }
 
     bool Init() override
