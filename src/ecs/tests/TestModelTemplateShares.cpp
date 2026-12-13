@@ -175,10 +175,17 @@ namespace
 
         Check(!registry->ModelTemplateHasShares(handle),
               "MT-1 归还后不得再报有份额");
+        Check(holders.PendingReturnCount() == 1,
+              "MT-1 last return retains responsibility until identity retirement");
         Check(graph::ModelTemplateManager::RetireModelTemplate(registry, tid, 100, owner),
               "MT-1 份额归零后退休必须受理");
         Check(registry->ResolveModelTemplateID(handle) == kInvalid,
               "MT-1 受理后身份必须立即失效");
+        Check(holders.PendingReturnCount() == 0,
+              "MT-1 identity retirement settles its pending share return without another frame");
+        holders.SealAndTransferResponsibility();
+        Check(ResourceHolderOrphanLedger<ModelTemplateTag>::Instance().PendingCountFor(holders.OwnerID()) == 0,
+              "MT-1 retired template must not leave orphan responsibility at shutdown");
     }
 
     // ── MT-2：未注入份额注册表 ⇒ 发行 fail-closed，退休照常 ────────────────

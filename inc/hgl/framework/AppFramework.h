@@ -69,6 +69,8 @@ namespace hgl
         bool close_attempted_ = false;      ///< 宿主是否已显式尝试过关闭（析构据此区分漏调用）
         bool host_trees_destroyed_ = false; ///< 宿主拥有的依赖树是否已真正拆除
 
+        graph::DeviceCloseReport CloseImpl(const graph::DeviceClosePolicy &policy, bool prepare_only);
+
     protected:
 
         virtual io::EventProcResult OnEvent(const io::EventHeader &header, const uint64 data) override;
@@ -109,6 +111,13 @@ namespace hgl
          * 必须在 Init() 之前调用；原生路径无需调用（自动 CreateRenderWindow）。
          */
         bool SetExternalWindow(Window *external_win);
+
+        /**
+         * Stop producers and submissions and prove GPU quiescence without retiring host resources.
+         * GatePrepared permits destruction of work-object dependents while their host stays alive.
+         * On failure retain those dependents; after releasing them, call Close() to finish shutdown.
+         */
+        graph::DeviceCloseReport PrepareClose(const graph::DeviceClosePolicy &policy = graph::DeviceClosePolicy::Default());
 
         /**
          * 显式关闭整条依赖树（方案 A / R2-E）。返回终态或阻塞态报告，永不抛异常。

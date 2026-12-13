@@ -325,6 +325,10 @@ private:
         if (ModelTemplateSlot *slot = model_template_slots.Release(handle))
             model_template_slot_store.Remove(slot);
 
+        // Settle the last share return only after authority proves the identity dead.
+        if (model_template_holders_)
+            model_template_holders_->Forget(handle);
+
         GetResourceTelemetryLedger().Publish(this, model_template_slots,
                                              sizeof(ModelTemplateSlot) + sizeof(uint32));
     }

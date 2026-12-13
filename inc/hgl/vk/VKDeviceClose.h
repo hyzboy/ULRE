@@ -24,8 +24,8 @@ namespace hgl::graph{
 enum class DeviceCloseStatus:uint8_t
 {
     Closed,                 ///< 走完全部阶段，Vk 设备已销毁。
-    GatePrepared,           ///< 只完成了 CPU 访问预检门（索引准入关闭 + 访问者排空）：
-                            ///< **不是**终态，设备未静默、未退休、未销毁。
+    GatePrepared,           ///< CPU 访问预检门已完成（索引准入关闭 + 访问者排空），不是终态。
+                            ///< 宿主 PrepareClose 还建立 GPU 静默；以 quiesce_proven 单独取证。
     ResourcesRetired,        ///< 贡献者资源已退休，依赖对象仍存活，等待退休访问封门。
     RetirementSealed,       ///< 退休期管理访问已关闭并排空：**不是**终态，设备可能仍存活。
     Blocked,                ///< 存在无法判定的证据：关闭被推迟，未销毁任何东西。

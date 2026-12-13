@@ -21,6 +21,7 @@
 #include <hgl/graph/geo/GeometryCreater.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/ecs/core/Context.h>
+#include <hgl/world/assembly/OffscreenWorld.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKDeviceClose.h>
 #include <hgl/vk/VKSubmissionFaults.h>
@@ -151,6 +152,37 @@ namespace
         WatchContributor watch(&app, device);
         device->RegisterCloseContributor(&watch);
         if (!Check(device->GetCloseContributorCount() >= 1u, "P1e 台架贡献者已入表"))
+            return 2;
+
+        auto *world = app.GetECSContext();
+        const uint32 contributors = device->GetCloseContributorCount();
+        auto access = device->GetDevAttr()->AcquireUseIndex();
+        graph::DeviceClosePolicy prepare_policy;
+        prepare_policy.use_index_timeout_ns = 1000000ull;
+        const graph::DeviceCloseReport blocked = app.PrepareClose(prepare_policy);
+        const bool preparation_blocked = Check(access.IsValid()
+            && blocked.status == graph::DeviceCloseStatus::Blocked && !blocked.reason.IsEmpty()
+            && !app.IsClosed() && !world->IsClosed()
+            && graphics->GetBufferManager() && !device->IsDeviceClosed(),
+            "blocked preparation preserves host resources and reports failure");
+        access.Reset();
+        if (!preparation_blocked)
+            return 2;
+
+        const graph::DeviceCloseReport prepared = app.PrepareClose();
+        if (!Check(prepared.status == graph::DeviceCloseStatus::GatePrepared
+                   && prepared.use_index_gate_drained && prepared.quiesce_proven && !app.IsClosed(),
+                   "prepare close proves quiescence without reporting terminal success")
+            || !Check(!device->AreAdmissionsOpen() && device->IsQuiesceProven(),
+                      "prepare close stops device submissions before work destruction")
+            || !Check(app.GetECSContext() == world && !world->IsClosed()
+                      && world->Environment().GetGraphicsContext() == graphics
+                      && graphics->GetBufferManager() && !device->IsDeviceClosed(),
+                      "prepare close preserves the world, managers and device")
+            || !Check(device->GetCloseContributorCount() == contributors && !watch.retire_called,
+                      "prepare close does not retire contributors")
+            || !Check(app.PrepareClose().status == graph::DeviceCloseStatus::GatePrepared,
+                      "prepare close is retryable before final close"))
             return 2;
 
         const graph::DeviceCloseReport report = app.Close();
@@ -286,6 +318,17 @@ namespace
         graph::DeviceClosePolicy policy;
         policy.use_index_timeout_ns = 10000000ull;
         graph::SubmissionFaults::Arm(graph::kSubmissionFaultQuiesceDeviceLost, 1u);
+        const graph::DeviceCloseReport prepared = app.PrepareClose(policy);
+        graph::SubmissionFaults::Clear();
+        if (!Check(prepared.status == graph::DeviceCloseStatus::DeviceLostLeaked
+                   && prepared.device_lost && !prepared.IsTerminalSuccess()
+                   && !prepared.quiesce_proven && !app.IsClosed()
+                   && !app.GetECSContext()->IsClosed()
+                   && graphics->GetBufferManager() && !device->IsDeviceClosed(),
+                   "device loss during preparation reports failure without retiring host resources"))
+            return 6;
+
+        graph::SubmissionFaults::Arm(graph::kSubmissionFaultQuiesceDeviceLost, 1u);
         const graph::DeviceCloseReport report = app.Close(policy);
         graph::SubmissionFaults::Clear();
 
@@ -412,10 +455,13 @@ namespace
 
     bool pool_work_destroyed=false;
     bool pool_alive_in_work_destructor=false;
+    bool child_world_closed_in_work_destructor=false;
+    bool fail_pool_work_init=false;
 
     class PoolWork final : public WorkObject
     {
         graph::VertexDataManager *pool=nullptr;
+        AutoDelete<graph::OffscreenWorld> child_world;
 
     public:
         bool Init() override
@@ -432,7 +478,18 @@ namespace
 
             graph::GeometryCreater creater(pool);
             graph::SharedCreaterScope scope(GetGeometryAssetRegistry(),&creater);
-            return GetGeometry("geo:builtin:cube")!=nullptr;
+            if (!GetGeometry("geo:builtin:cube"))
+                return false;
+
+            graph::OffscreenWorldDesc desc;
+            desc.width = 64;
+            desc.height = 64;
+            desc.name = "PoolWorkChild";
+            desc.resource_prefix = "PoolWorkChild:RT";
+            child_world = graph::OffscreenWorld::Create(GetGraphicsContext(), GetECSContext(), desc).release();
+            if (!child_world)
+                return false;
+            return !fail_pool_work_init;
         }
 
         const bool IsDestroy() const override { return true; }
@@ -442,17 +499,33 @@ namespace
             pool_work_destroyed=true;
             pool_alive_in_work_destructor=pool && pool->GetIBO()
                 && GetDevice() && !GetDevice()->IsDeviceClosed();
+            AnsiString reason;
+            child_world_closed_in_work_destructor = child_world
+                && !GetDevice()->AreAdmissionsOpen() && GetDevice()->IsQuiesceProven()
+                && child_world->DestroyDependents(reason);
+            if (!child_world_closed_in_work_destructor)
+                GLogError(u8"Offscreen work destruction failed: %s", reason.c_str());
         }
     };
 
     int ProbeRunFrameworkSharedPool()
     {
-        const int result=RunFramework<PoolWork>(
-            OS_TEXT("TestAppFrameworkClose-Pool"),0,nullptr,64,64);
-        if(!Check(result==0,"shared pool framework run closes successfully")
-           || !Check(pool_work_destroyed,"work object is destroyed before host shutdown")
-           || !Check(pool_alive_in_work_destructor,"shared pool and device outlive work object"))
-            return 5;
+        for (int attempt = 0; attempt < 2; ++attempt)
+        {
+            fail_pool_work_init = (attempt != 0);
+            pool_work_destroyed = false;
+            pool_alive_in_work_destructor = false;
+            child_world_closed_in_work_destructor = false;
+            const int result=RunFramework<PoolWork>(
+                OS_TEXT("TestAppFrameworkClose-Pool"),0,nullptr,64,64);
+            if(!Check(result == (fail_pool_work_init ? -2 : 0),
+                      "framework preserves success and failed-init return codes")
+               || !Check(pool_work_destroyed,"work object is destroyed before host shutdown")
+               || !Check(pool_alive_in_work_destructor,"shared pool and device outlive work object")
+               || !Check(child_world_closed_in_work_destructor,
+                         "child world closes safely during work destruction, including failed Init"))
+                return 5;
+        }
         return 0;
     }
 

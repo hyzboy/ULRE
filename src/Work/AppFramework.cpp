@@ -124,6 +124,16 @@ namespace hgl
 
     graph::DeviceCloseReport AppFramework::Close(const graph::DeviceClosePolicy &policy)
     {
+        return CloseImpl(policy, false);
+    }
+
+    graph::DeviceCloseReport AppFramework::PrepareClose(const graph::DeviceClosePolicy &policy)
+    {
+        return CloseImpl(policy, true);
+    }
+
+    graph::DeviceCloseReport AppFramework::CloseImpl(const graph::DeviceClosePolicy &policy, bool prepare_only)
+    {
         using graph::DeviceCloseReport;
         using graph::DeviceCloseStage;
         using graph::DeviceCloseStatus;
@@ -186,6 +196,8 @@ namespace hgl
         auto retain_and_report = [&](const DeviceCloseReport &inner, const char *layer) -> DeviceCloseReport
         {
             close_report_ = inner;
+            if (prepare_only && close_report_.IsTerminalSuccess())
+                close_report_.status = DeviceCloseStatus::Blocked;
             close_report_.reason = AnsiString("host retained at ") +
                                    AnsiString(graph::DeviceCloseStageName(inner.stage)) +
                                    AnsiString(" [") + AnsiString(layer) +
@@ -219,6 +231,7 @@ namespace hgl
             // 预检门只证明 CPU 访问者已排空：它不是终态，也不代表设备已静默。
             if (gate_report.status != DeviceCloseStatus::GatePrepared)
                 return retain_and_report(gate_report, "VulkanDevice.PrepareCloseGate");
+            report.use_index_gate_drained = gate_report.use_index_gate_drained;
         }
 
         // ── 设备级预静默：在退休任何 GPU 资源之前取得真实完成证明 ──────────
@@ -243,6 +256,13 @@ namespace hgl
             report.stage = DeviceCloseStage::Quiesce;
             if (!device->CloseQuiesce(report))
             {
+                if (prepare_only)
+                {
+                    report.device_lost = device->IsDeviceLost();
+                    report.status = report.device_lost ? DeviceCloseStatus::DeviceLostLeaked
+                                                      : DeviceCloseStatus::Error;
+                    return retain_and_report(report, "VulkanDevice.Quiesce");
+                }
                 if (!device->IsDeviceLost())
                     return retain_and_report(report, "VulkanDevice.Quiesce");
 
@@ -257,6 +277,14 @@ namespace hgl
             }
 
             report.quiesce_proven = device->IsQuiesceProven();
+        }
+
+        if (prepare_only)
+        {
+            report.status = DeviceCloseStatus::GatePrepared;
+            close_report_ = report;
+            in_close_ = false;
+            return close_report_;
         }
 
         // ── 阶段 RetireResources（宿主驱动次序）：先 ECS，后 GraphicsContext。
