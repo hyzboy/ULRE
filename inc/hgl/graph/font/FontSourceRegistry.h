@@ -238,4 +238,24 @@ namespace hgl::graph
      * 成功时转交注册表（失败时代调用方必须自行销毁 —— 本函数不接管）。
      */
     FontSourceLease AdoptFontSource(FontDataSource *adopted, const char *tag);
+
+    /**
+     * 按点阵字体文件创建并接管一个聚合体（创建 + 加载 + 登记一步完成）。
+     *
+     * 这是点阵字体的唯一授权入口：调用方拿不到「自己 new 一个数据源再 delete」
+     * 的中间形态（`MonoBitmapFontSource` 的析构已收为 protected）。
+     *
+     * @return 成功返回持有身份的租约；加载失败返回空租约（内部已完成回滚）。
+     */
+    FontSourceLease AdoptMonoBitmapFont(const OSString &filename,
+                                        const int width, const int height,
+                                        const char *tag);
+
+    /**
+     * 回滚入口：销毁一个**尚未被任何聚合体接管**的数据源。
+     *
+     * 只服务「构造成功但登记失败」这一条路径；正常流程里数据源的所有权随聚合体
+     * 走，业务层不得调用。
+     */
+    void DestroyUnadoptedDataSource(FontDataSource *data_source);
 }//namespace hgl::graph

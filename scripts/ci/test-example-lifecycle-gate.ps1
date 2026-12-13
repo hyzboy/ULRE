@@ -77,6 +77,8 @@ class BadApp : public hgl::WorkObject
         AutoDelete<Geometry> leaked;
         AutoDelete<DeviceBuffer> leaked_buffer;
         BufferAutoDelete<DeviceBuffer> internal_buffer;
+        graph::TileFont *bad_tile_font = new graph::TileFont(nullptr, nullptr);
+        FontSourceLease bad_lease(new graph::FontSource(0));
 #include <hgl/graph/geo/detail/GeometryDataLifecycleAccess.h>
 #include <hgl/graph/module/detail/TextureLifecycleAccess.h>
         std::exit(3);
@@ -96,6 +98,7 @@ class BadApp : public hgl::WorkObject
             'test_backdoor', 'geometry_factory_bypass', 'internal_header_include', 'buffer_internal_header_include',
             'buffer_internal_raii', 'owned_asset_registration', 'managed_raii_wrapper',
             'geometry_data_internal_header_include', 'texture_internal_header_include',
+            'font_owned_lifecycle',
             'tagged_test_accessor')) {
         Assert ($cats -contains $expect) "识别类别 $expect"
     }

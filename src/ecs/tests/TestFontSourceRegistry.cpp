@@ -173,7 +173,7 @@ namespace
         if (!Check(mono->Init(OS_TEXT("res/font/FM-T-437.F08")),
                    "FR-6 点阵字体必须可加载（测试环境依赖）"))
         {
-            delete mono;
+            DestroyUnadoptedDataSource(mono);
             return;
         }
 
@@ -181,7 +181,7 @@ namespace
 
         if (!Check(h.IsValid(), "FR-6 直连源必须成功接管"))
         {
-            delete mono;
+            DestroyUnadoptedDataSource(mono);
             return;
         }
 
@@ -202,7 +202,7 @@ namespace
         if (!Check(mono2->Init(OS_TEXT("res/font/FM-T-437.F08")),
                    "FR-6 第二次点阵字体必须可加载"))
         {
-            delete mono2;
+            DestroyUnadoptedDataSource(mono2);
             return;
         }
 

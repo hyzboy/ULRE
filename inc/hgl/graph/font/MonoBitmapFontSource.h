@@ -83,6 +83,12 @@ namespace hgl::graph
                              const int height = DEFAULT_CHAR_HEIGHT,
                              const int count = DEFAULT_CHAR_COUNT);
 
+        /**
+         * 析构保持 public：点阵数据源允许**栈上**构造/就地检验（`TestDynamicInit`），
+         * 这是有意的自测形态。业务边界不靠这里收口 —— 由 `font_owned_lifecycle`
+         * 门禁禁止示例层 `new MonoBitmapFontSource`，并只提供
+         * `AdoptMonoBitmapFont()` 这一个接管入口。
+         */
         ~MonoBitmapFontSource() override;
 
         /**

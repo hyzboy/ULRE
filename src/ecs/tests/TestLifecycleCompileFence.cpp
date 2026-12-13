@@ -20,6 +20,9 @@
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKOffscreenRenderTarget.h>
 #include <hgl/vk/VKRenderTargetSwapchain.h>
+#include <hgl/graph/font/FontSource.h>
+#include <hgl/graph/font/TileFont.h>
+#include <hgl/graph/font/MonoBitmapFontSource.h>
 #include <hgl/type/Smart.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -73,6 +76,12 @@ namespace
                   "离屏目标只能由 RenderTargetManager 销毁");
     static_assert(!std::is_destructible_v<hgl::graph::SwapchainRenderTarget>,
                   "交换链目标只能由 SwapchainModule 销毁");
+
+    // ── FT-1：字体聚合体 / 图集壳体的销毁权只在注册表 ─────────────────────
+    static_assert(!std::is_destructible_v<hgl::graph::FontSource>,
+                  "字体聚合体只能经 FontSourceRegistry 释放");
+    static_assert(!std::is_destructible_v<hgl::graph::TileFont>,
+                  "图集壳体只能由 FontSourceRegistry 托管销毁");
 }//namespace
 
 int main()

@@ -21,7 +21,7 @@ namespace
         MonoBitmapFontSource *fs16 = new MonoBitmapFontSource(8, 16);
         if (!fs16->Init(OS_TEXT("res/font/VGA8.F16")))
         {
-            delete fs16;
+            hgl::graph::DestroyUnadoptedDataSource(fs16);
             EXPECT(false);
         }
 
@@ -63,7 +63,7 @@ namespace
         MonoBitmapFontSource *fs8 = new MonoBitmapFontSource(8, 8);
         if (!fs8->Init(OS_TEXT("res/font/FM-T-437.F08")))
         {
-            delete fs8;
+            hgl::graph::DestroyUnadoptedDataSource(fs8);
             EXPECT(false);
         }
 

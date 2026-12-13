@@ -206,6 +206,11 @@ $script:Categories = @(
         Note    = '业务层包含引擎内部头（TextureLifecycleAccess）；纹理只能走句柄退休/份额归还/关闭仲裁'
     }
     [pscustomobject]@{
+        Id      = 'font_owned_lifecycle'
+        Pattern = '\bnew\s+(?:hgl\s*::\s*)?(?:graph\s*::\s*)?(?:FontSource|TileFont|MonoBitmapFontSource)\b|#\s*include\s*[<"]hgl/graph/font/(?:MonoBitmapFontSource|TileFont)\.h'
+        Note    = '业务层自建字体聚合体/图集壳体/点阵数据源；统一走 FontSourceRegistry（RequestFontSource / AdoptMonoBitmapFont）'
+    }
+    [pscustomobject]@{
         Id      = 'owned_asset_registration'
         Pattern = '\bRegisterOwnedAsset\s*\('
         Note    = '外部强行塞入所有权；统一走 AdoptLoadedGeometry / AdoptRuntimeGeometry / GetOr*'

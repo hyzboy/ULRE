@@ -1,5 +1,6 @@
 #include<hgl/graph/font/FontSourceRegistry.h>
 #include<hgl/graph/font/TileFont.h>
+#include<hgl/graph/font/MonoBitmapFontSource.h>
 #include<hgl/log/Log.h>
 
 namespace hgl::graph
@@ -63,6 +64,30 @@ namespace hgl::graph
             return FontSourceLease();   // 失败：所有权仍在调用方
 
         return FontSourceLease(registry, handle);
+    }
+
+    FontSourceLease AdoptMonoBitmapFont(const OSString &filename,
+                                       const int width, const int height,
+                                       const char *tag)
+    {
+        MonoBitmapFontSource *mono = new MonoBitmapFontSource(width, height);
+
+        if (!mono->Init(filename))
+        {
+            // 从未被接管：所有权仍在本地，必须在这里回滚（析构已收为 protected，
+            // 只有注册表能销毁它）。
+            DestroyUnadoptedDataSource(mono);
+            return FontSourceLease();
+        }
+
+        return AdoptFontSource(mono, tag);
+    }
+
+    void DestroyUnadoptedDataSource(FontDataSource *data_source)
+    {
+        // 经聚合体接管失败的回滚口：`delete` 通过基类虚析构完成，
+        // 派生析构的访问级别不参与判定，因此这条路径对 protected 析构同样成立。
+        delete data_source;
     }
 
     // ── 构造 / 析构 ────────────────────────────────────────────────────────

@@ -1,7 +1,6 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/components/TextComponent.h>
 #include<hgl/graph/font/FontSource.h>
-#include<hgl/graph/font/MonoBitmapFontSource.h>
 #include<hgl/graph/font/FontSourceRegistry.h>
 #include<hgl/graph/font/TextCharSSBO.h>
 #include<hgl/color/Color.h>
@@ -49,14 +48,9 @@ private:
     */
     static FontSourceLease CreateMonoBitmapFontSource(const OSString &filename, const int width, const int height)
     {
-        // 失败路径同样由 RAII 收尾；成功时用 Finish() 把所有权交给 FontSource。
-        AutoDelete<MonoBitmapFontSource> ds(new MonoBitmapFontSource(width, height));
-
-        if(!ds->Init(filename))
-            return FontSourceLease();
-
-        // 非缓存数据源：由字体聚合体注册表接管所有权（唯一授权入口）。
-        return AdoptFontSource(ds.Finish(), "TextDrawMonoBitmap");
+        // 创建 + 加载 + 接管一步完成：数据源与聚合体都归注册表所有，
+        // 调用方拿不到「自己 new 一个再 delete」的中间形态。
+        return AdoptMonoBitmapFont(filename, width, height, "TextDrawMonoBitmap");
     }
 
     bool CreateTextLine(FontSource *fs,const layout::CharStyle &cs,const os_char *text,const math::Vector2i &position)
