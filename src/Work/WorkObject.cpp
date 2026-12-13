@@ -1,4 +1,5 @@
 #include<hgl/framework/WorkObject.h>
+#include<hgl/framework/AppExit.h>
 #include<hgl/graph/core/GraphicsContext.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/graph/module/SwapchainModule.h>
@@ -17,6 +18,12 @@
 
 namespace hgl
 {
+    WorkObject::~WorkObject()
+    {
+        // 外部事件循环宿主可能先销毁 WorkObject 再退出：解绑，避免退出请求写入已释放对象。
+        UnbindAppExitTarget(this);
+    }
+
     void WorkObject::SetECSContext(ecs::ECSContext *ctx)
     {
         world = ctx;

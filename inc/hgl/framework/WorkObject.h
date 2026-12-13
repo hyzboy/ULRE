@@ -185,7 +185,7 @@ namespace hgl
 
     public:
 
-        virtual ~WorkObject()=default;
+        virtual ~WorkObject();
 
         /// 注入 ECS 世界（由 RunFramework / 外部事件循环驱动方在 Init() 之前调用）
         void SetECSContext(ecs::ECSContext *ctx);
