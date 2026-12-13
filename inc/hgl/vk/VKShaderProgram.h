@@ -1,7 +1,8 @@
-﻿#pragma once
+#pragma once
 
 #include<hgl/vk/VK.h>
 #include<hgl/type/String.h>
+#include<hgl/type/Smart.h>
 #include<hgl/vk/VKShaderModuleMap.h>
 #include <hgl/mtl/ShaderProgramKey.h>
 #include<hgl/log/Log.h>
@@ -52,9 +53,22 @@ private:
 
     ShaderProgram(const AnsiString &,const mtl::ShaderBuildContext *);
 
-public:
+    /**
+     * @brief 析构只对**登记了它的管理器**开放。
+     *
+     * `ShaderProgram` 的销毁会连带拆 shader module 与管线布局引用，且必须发生在
+     * 借用归零、提交凭据证明到位之后。业务层直接 `delete` 一个 program 会绕过
+     * 身份表：句柄仍存活、缓存仍命中，而载荷已经没了。释放入口只有
+     * `ShaderProgramManager::Release/RetireShaderProgram`。
+     *
+     * `AutoDelete` 必须在这里：创建路径用 `AutoDelete<ShaderProgram>` 承载
+     * 「登记失败即回滚」的所有权。
+     */
+    friend class AutoDelete<ShaderProgram>;
 
     virtual ~ShaderProgram();
+
+public:
 
     const   AnsiString &                        GetName                 ()const{return name;}
     const   bool                                    RequiresRecipeRuntimeRows    ()const{return requires_recipe_runtime_rows;}

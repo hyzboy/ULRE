@@ -34,6 +34,15 @@ private:
 
 public:
 
+    /**
+     * @brief 析构只对**创建者与登记了它的管理器**开放。
+     *
+     * 创建走 `VulkanDevice::CreateComputePipeline`，销毁走
+     * `ShaderProgramManager::DestroyComputePipeline`（借用中会被拒绝；设备未证明
+     * 静默时改为 park + 凭据退休）。业务层 `delete` 会绕过身份表与在飞保活。
+     */
+    friend class ShaderProgramManager;
+
     virtual ~ComputePipeline();
 
     const AnsiString &GetName() const { return name; }
