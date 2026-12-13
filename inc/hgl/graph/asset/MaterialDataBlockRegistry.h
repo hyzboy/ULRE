@@ -39,6 +39,11 @@
 #include <hgl/core/ResourceRetireBook.h>
 #include <hgl/type/ManagedArray.h>
 
+namespace hgl::graph
+{
+    class GraphicsContext;
+}
+
 namespace hgl::graph::mtl
 {
     class MaterialDataBlockRegistry : public AssetAdmissionGate
@@ -199,6 +204,8 @@ namespace hgl::graph::mtl
 
         int GetCount() const { return blocks.GetCount(); }
 
+    private:
+
         /// 清空表（先按凭据阈值有界退休各自的区间租约，再销毁句柄，
         /// 见 `GlobalSSBORowRangeLease` 与 `MaterialDataBlockAsset::RetireRows`）
         ///
@@ -281,6 +288,11 @@ namespace hgl::graph::mtl
             ForgetShares(share_handles);
             return(true);
         }
+
+        friend class ::hgl::graph::GraphicsContext;
+        friend struct MaterialDataBlockRegistryTestAccess;
+
+    public:
 
         /// 退休被拒而保留下来的句柄数（关闭报告用）
         int GetRetainedCount() const { return retained_block_count; }

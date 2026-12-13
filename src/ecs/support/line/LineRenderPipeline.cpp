@@ -1,5 +1,6 @@
 #include <hgl/ecs/support/line/LineRenderPipeline.h>
 #include <hgl/graph/geo/GeometryFactory.h>
+#include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/components/LinesComponent.h>
 #include <hgl/ecs/support/cull/BoundingBoxAccessor.h>
@@ -107,7 +108,7 @@ namespace hgl::ecs
 
         SAFE_CLEAR(data_buffer);
         SAFE_CLEAR(draw_range);
-        hgl::graph::GeometryFactory::DestroyRef(geometry);
+        hgl::graph::GeometryFactoryInternal::DestroyRef(geometry);
         SAFE_CLEAR(mesh_draw_params);
         line_count   = 0;
         gpu_capacity = 0;
@@ -256,7 +257,7 @@ namespace hgl::ecs
                         // 是因为证据已经成立，没必要再排期。
                         SAFE_CLEAR(draw_range);
                         SAFE_CLEAR(data_buffer);
-                        hgl::graph::GeometryFactory::DestroyRef(geometry);
+                        hgl::graph::GeometryFactoryInternal::DestroyRef(geometry);
                     }
                     else
                     {

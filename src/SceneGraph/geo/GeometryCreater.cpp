@@ -1,5 +1,6 @@
 #include<hgl/graph/geo/GeometryCreater.h>
 #include <hgl/graph/geo/GeometryFactory.h>
+#include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
@@ -369,7 +370,7 @@ Geometry *GeometryCreater::Create()
             || !geometry->SetMeshletData(meshlet_data))
         {
             GLogError("[GeometryCreater] Meshlet build failed: %s", geometry_name.c_str());
-            GeometryFactory::Destroy(geometry);
+            GeometryFactoryInternal::Destroy(geometry);
             geometry_data = nullptr;
             Clear();
             return nullptr;

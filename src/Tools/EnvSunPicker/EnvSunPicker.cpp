@@ -25,6 +25,7 @@
  */
 
 #include <hgl/framework/WorkManager.h>
+#include <hgl/framework/AppExit.h>
 
 #include <hgl/graph/asset/PrimitiveAsset.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
@@ -655,7 +656,12 @@ public:
             const OSString src(g_argv[1]);
             const bool pass = RunSelfCheck(src);
             GLogInfo(pass ? u8"[EnvSunPicker] SELFCHECK PASS" : u8"[EnvSunPicker] SELFCHECK FAIL");
-            std::exit(pass ? 0 : 1);
+
+            // 退出必须走宿主仲裁：这里只写退出意图与返回码，RunFramework 在安全帧边界
+            // 执行 PrepareClose → 析构 WorkObject → Close；绝不在此终结进程。
+            if (!hgl::RequestAppExit(pass ? 0 : 1))
+                GLogError(u8"[EnvSunPicker] 自检退出请求没有宿主目标（未绑定 WorkObject）");
+            return false;
         }
 
         if (!InitLineMaterial())
@@ -767,7 +773,9 @@ void EnvSunPickerApp::RequestQuit()
         PostMessageW(hwnd, WM_CLOSE, 0, 0);   // 走框架的正常收尾路径
         return;
     }
-    std::exit(dirty ? 1 : 0);                // 兜底：拿不到句柄（不该发生）
+    // 兜底：拿不到句柄（不该发生）。仍走宿主退出仲裁，绝不终结进程。
+    if (!hgl::RequestAppExit(dirty ? 1 : 0))
+        GLogError(u8"[EnvSunPicker] 退出请求没有宿主目标（未绑定 WorkObject）");
 }
 
 #else // !_WIN32
@@ -785,7 +793,8 @@ void EnvSunPickerApp::UpdateWindowTitle()
 
 void EnvSunPickerApp::RequestQuit()
 {
-    std::exit(0);
+    if (!hgl::RequestAppExit(0))
+        GLogError(u8"[EnvSunPicker] 退出请求没有宿主目标（未绑定 WorkObject）");
 }
 
 #endif // _WIN32

@@ -29,6 +29,9 @@ namespace hgl::graph
     class Geometry;
     class GeometryData;
 
+    /// 受限内部接口（定义在 geo/detail/GeometryFactoryInternal.h，业务层禁止包含）。
+    struct GeometryFactoryInternal;
+
     class GeometryFactory
     {
     public:
@@ -42,11 +45,16 @@ namespace hgl::graph
          */
         static Geometry * Create(const AnsiString &name, GeometryData *data);
 
+    private:
+
         /**
          * @brief 物理销毁一个几何对象。
          *
          * 调用者必须能证明「GPU/消费者都不再引用它」：
          * 未发布回滚，或退休/静默关闭已走完。业务层没有合法调用理由。
+         *
+         * **非公开**：引擎内部经 `GeometryFactoryInternal` 访问；业务层只能通过
+         * 资产注册表 / 退休流程释放，包含内部头即被 CI 门禁拒绝。
          */
         static void Destroy(Geometry *geometry);
 
@@ -59,5 +67,7 @@ namespace hgl::graph
                 geometry = nullptr;
             }
         }
+
+        friend struct GeometryFactoryInternal;
     };
 }//namespace hgl::graph

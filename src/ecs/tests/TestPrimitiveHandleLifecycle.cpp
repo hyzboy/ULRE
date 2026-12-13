@@ -19,6 +19,7 @@
 #include <hgl/world/assembly/LevelLoader.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/asset/PrimitiveAssetRegistry.h>
+#include "LifecycleTestAccess.h"
 #include <hgl/graph/geo/VKGeometry.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
@@ -29,6 +30,7 @@
 #include <utility>
 
 using namespace hgl;
+using hgl::graph::PrimitiveAssetRegistryTestAccess;
 using namespace hgl::ecs;
 
 namespace
@@ -142,7 +144,7 @@ namespace
         Check(1u == registry.GetHandleStats().stale_resolve_count,
               "P2-2 失败解析必须计入失配拦截");
 
-        registry.ClearForTests(); // 空表 Clear 必须安全（关闭路径会走到）
+        PrimitiveAssetRegistryTestAccess::Clear(registry); // 空表 Clear 必须安全（关闭路径会走到）
         Check(0 == registry.GetCount(), "P2-2 空表 Clear 后仍为空");
     }
 
@@ -170,7 +172,7 @@ namespace
         Check(!registry.HandlesClosedViaAdmission(), "R3-E 只读普查不得关闭域");
 
         // 关键判据：Clear() ≠ 关域。这正是此前只能靠违约兜底收场的原因。
-        registry.ClearForTests();
+        PrimitiveAssetRegistryTestAccess::Clear(registry);
         Check(!registry.HandlesClosedViaAdmission(),
               "R3-E Clear() 不得被当作准入关闭（否则占用会被静默抹掉）");
 
@@ -191,7 +193,7 @@ namespace
               "R3-E 关域后解析必须仍返回 nullptr");
 
         // 关域之后再 Clear() 必须安全（宿主收尾顺序可能是先清域后清表）
-        registry.ClearForTests();
+        PrimitiveAssetRegistryTestAccess::Clear(registry);
         Check(0 == registry.GetCount(), "R3-E 关域后 Clear 仍必须安全");
         Check(registry.HandlesClosedViaAdmission(), "R3-E Clear 不得撤销已准入事实");
     }

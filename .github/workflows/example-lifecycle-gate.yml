@@ -11,11 +11,13 @@ on:
     branches: [ main ]
     paths:
       - 'example/**'
+      - 'src/Tools/**'
       - 'scripts/ci/**'
       - '.github/workflows/example-lifecycle-gate.yml'
   pull_request:
     paths:
       - 'example/**'
+      - 'src/Tools/**'
       - 'scripts/ci/**'
       - '.github/workflows/example-lifecycle-gate.yml'
   workflow_dispatch:

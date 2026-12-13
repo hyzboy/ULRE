@@ -1,5 +1,6 @@
 #include <hgl/ecs/support/line/SimpleLineRenderPipeline.h>
 #include <hgl/graph/geo/GeometryFactory.h>
+#include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/components/SimpleLinesComponent.h>
 #include <hgl/ecs/support/cull/BoundingBoxAccessor.h>
@@ -99,7 +100,7 @@ namespace hgl::ecs
 
         SAFE_CLEAR(data_buffer);
         SAFE_CLEAR(draw_range);
-        hgl::graph::GeometryFactory::DestroyRef(geometry);
+        hgl::graph::GeometryFactoryInternal::DestroyRef(geometry);
         SAFE_CLEAR(mesh_draw_params);
         line_count   = 0;
         gpu_capacity = 0;
@@ -241,7 +242,7 @@ namespace hgl::ecs
                         // 设备已丢失 ⇒ GPU 已停止访问内存，旧三元组可直接放手。
                         SAFE_CLEAR(draw_range);
                         SAFE_CLEAR(data_buffer);
-                        hgl::graph::GeometryFactory::DestroyRef(geometry);
+                        hgl::graph::GeometryFactoryInternal::DestroyRef(geometry);
                     }
                     else
                     {

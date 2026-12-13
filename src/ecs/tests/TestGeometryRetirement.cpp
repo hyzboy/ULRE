@@ -38,11 +38,13 @@
  * `src/ecs/tests` 环境直接跑；需要注册表在场的规则由源码契约钉住。
  */
 #include <hgl/graph/geo/GeometryFactory.h>
+#include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
 
 #include <hgl/graph/asset/GeometryAsset.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/asset/GeometryRetirement.h>
 #include <hgl/graph/asset/PrimitiveAssetRegistry.h>
+#include "LifecycleTestAccess.h"
 #include <hgl/graph/geo/VKGeometry.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
@@ -51,6 +53,8 @@
 namespace
 {
     using namespace hgl;
+    using hgl::graph::GeometryAssetRegistryTestAccess;
+    using hgl::graph::PrimitiveAssetRegistryTestAccess;
     using hgl::graph::Geometry;
     using hgl::graph::GeometryState;
     using hgl::graph::GeometryStateName;
@@ -573,7 +577,7 @@ namespace
         Check(geo_live + 1 == CountedGeometry::live && asset_live + 1 == CountedAsset::live,
               "全程没有无证据销毁");
 
-        registry.ClearForTests();
+        GeometryAssetRegistryTestAccess::Clear(registry);
 
         // 无凭据的记录不会因关闭而凭空走完：封缄（抹掉注册表指针）后原样保留 = leak_and_report。
         Check(1 == registry.GetRetiringCount(),"记录封缄保留，不按旧行号归还");
@@ -664,7 +668,7 @@ namespace
         Check(!asset->IsReady(),"空句柄不再就绪");
         Check(geo_live + 1 == CountedGeometry::live,"detach 不销毁任何东西");
 
-        hgl::graph::GeometryFactory::Destroy(geo);                                   //未经记录接管 ⇒ 仍归调用方
+        hgl::graph::GeometryFactoryInternal::Destroy(geo);                                   //未经记录接管 ⇒ 仍归调用方
         delete asset;
     }
 
@@ -887,7 +891,7 @@ namespace
         const int refused_now = registry.GetRefusedSingleUnloadCount();
 
         // 关闭路径不经 `BeginRetire`（直接 delete 句柄）⇒ pin 模式不会挡住排空。
-        registry.ClearForTests();
+        GeometryAssetRegistryTestAccess::Clear(registry);
         Check(refused_now == registry.GetRefusedSingleUnloadCount(),"关闭排空不产生 pin 拒绝");
         Check(asset_live + 1 == CountedAsset::live && geo_live + 1 == CountedGeometry::live,
               "关闭只封缄记录，绝不无证据销毁对象");
@@ -1068,7 +1072,7 @@ namespace
         Check(0 == registry.PumpGeometryRetirement(), "无凭据 ⇒ 不出表");
         Check(1 == registry.GetRetiringCount(), "记录留在表里等关闭静默点");
 
-        registry.ClearForTests();
+        GeometryAssetRegistryTestAccess::Clear(registry);
 
         Check(asset_live + 1 == CountedAsset::live && geo_live + 1 == CountedGeometry::live,
               "全程没有无证据销毁");
@@ -1558,7 +1562,7 @@ namespace
 
             const uint32_t refused0 = registry.GetRefusedRetirementCount();
 
-            registry.ClearForTests();
+            GeometryAssetRegistryTestAccess::Clear(registry);
 
             Check(refused0 + 1 == registry.GetRefusedRetirementCount(),
                   "几何注册表：退休闸关闭 ⇒ Clear 必须被拒并记账（析构不是安全机制）");
@@ -1576,7 +1580,7 @@ namespace
 
             const uint32_t refused0 = primitives.GetRefusedRetirementCount();
 
-            primitives.ClearForTests();
+            PrimitiveAssetRegistryTestAccess::Clear(primitives);
 
             Check(refused0 + 1 == primitives.GetRefusedRetirementCount(),
                   "Primitive 注册表：退休闸关闭 ⇒ Clear 必须被拒并记账");
@@ -1584,7 +1588,7 @@ namespace
                   "空表被拒也不产生条目（拒绝路径不制造半成品）");
 
             primitives.SetGPURetireOpen(true);
-            primitives.ClearForTests();
+            PrimitiveAssetRegistryTestAccess::Clear(primitives);
 
             Check(0 == primitives.GetCount(),
                   "开闸后空表 Clear 正常走完（拒绝不是永久锁死）");

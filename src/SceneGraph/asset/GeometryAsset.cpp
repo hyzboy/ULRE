@@ -1,5 +1,6 @@
 #include<hgl/graph/asset/GeometryAsset.h>
 #include <hgl/graph/geo/GeometryFactory.h>
+#include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
 #include<hgl/graph/asset/GeometryAssetRegistry.h>
 #include<hgl/graph/asset/GeometryAssetFile.h>
 #include<hgl/graph/geo/VKGeometry.h>
@@ -32,7 +33,7 @@ namespace hgl::graph
 
         if(geometry)
         {
-            GeometryFactory::Destroy(geometry);
+            GeometryFactoryInternal::Destroy(geometry);
             geometry=nullptr;
         }
 
@@ -129,7 +130,7 @@ namespace hgl::graph
         // 脱离注册器单独构造的句柄（工具/测试路径）：没有记录可接管，只能自己销毁。
         if(geometry)
         {
-            GeometryFactory::Destroy(geometry);
+            GeometryFactoryInternal::Destroy(geometry);
             geometry=nullptr;
         }
 
@@ -292,7 +293,7 @@ namespace hgl::graph
             {
                 // 设备已证明可安全退休 ⇒ 销毁后到载荷是安全的。
                 registry->RefuseAdmission("GeometryAsset::CommitGeometry(late)");
-                GeometryFactory::Destroy(geo);
+                GeometryFactoryInternal::Destroy(geo);
             }
             else
             {
@@ -316,7 +317,7 @@ namespace hgl::graph
                 if(registry)
                     registry->RefuseAdmission("GeometryAsset::CommitGeometry(closing)");
 
-                GeometryFactory::Destroy(geo);
+                GeometryFactoryInternal::Destroy(geo);
             }
 
             return(false);
@@ -329,7 +330,7 @@ namespace hgl::graph
                         reinterpret_cast<const char *>(GetResourceId().c_str()));
 
             if(!registry || registry->IsGPURetireOpen())
-                GeometryFactory::Destroy(geo);
+                GeometryFactoryInternal::Destroy(geo);
             else
                 registry->NoteRetireRefusal("GeometryAsset::CommitGeometry(duplicate)");
 

@@ -1,5 +1,6 @@
 #include<hgl/graph/geo/LoadGeometry.h>
 #include <hgl/graph/geo/GeometryFactory.h>
+#include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
 #include<hgl/io/FileInputStream.h>
 #include<hgl/type/String.h>
 #include<hgl/type/Smart.h>
@@ -1465,7 +1466,7 @@ static Geometry *LoadGeometryFromReader(VulkanDevice *device,const GeometryVerte
     if (meshlet_data.IsValid() && !geometry->SetMeshletData(meshlet_data))
     {
         MLogError(LoadGeometry, OS_TEXT("无法绑定 Meshlet 数据到几何体：") + debug_name);
-        GeometryFactory::Destroy(geometry);
+        GeometryFactoryInternal::Destroy(geometry);
         return nullptr;
     }
 
@@ -1617,7 +1618,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
             }
 
             if (!success && geometry)
-                GeometryFactory::Destroy(geometry);    // 失败回滚：连带删除半成品 GeometryData 与显存缓冲
+                GeometryFactoryInternal::Destroy(geometry);    // 失败回滚：连带删除半成品 GeometryData 与显存缓冲
 
             if (job->on_complete)
                 job->on_complete(success ? geometry : nullptr, success, job->user_data);

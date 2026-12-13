@@ -25,6 +25,7 @@
  */
 
 #include <hgl/graph/asset/EnvironmentAssetRegistry.h>
+#include "LifecycleTestAccess.h"
 #include <hgl/graph/asset/EnvironmentAssetObject.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceHolderRights.h>
@@ -313,7 +314,7 @@ namespace
 
         // R2-b：整体清理与单条退休共用同一份额门 —— 持份额时 Clear 必须被拒绝，
         // 且一个字节都不动（身份、载荷、份额记录全保留）。
-        Check(!registry.Clear(), "ENV-6 持份额时 Clear 必须被拒绝");
+        Check(!EnvironmentAssetRegistryTestAccess::Clear(registry), "ENV-6 持份额时 Clear 必须被拒绝");
         Check(registry.Resolve(handle) != nullptr, "ENV-6 拒绝后身份必须仍可解析");
         Check(registry.GetCount() == 1, "ENV-6 拒绝后表项必须保留");
         Check(holders.HasAny(handle), "ENV-6 拒绝后份额记录不得被作废");
@@ -324,7 +325,7 @@ namespace
 
         // 归还之后才被受理：身份失效、表项清空、份额记录作废（否则反复
         // 「注册 → 清表」会把份额容量耗在历史记录上）。
-        Check(registry.Clear(), "ENV-6 归还后 Clear 必须被受理");
+        Check(EnvironmentAssetRegistryTestAccess::Clear(registry), "ENV-6 归还后 Clear 必须被受理");
         Check(registry.Resolve(handle) == nullptr, "ENV-6 Clear 后身份必须解析失败");
         Check(registry.GetCount() == 0, "ENV-6 Clear 后表项必须为空");
         Check(!holders.HasAny(handle),
@@ -362,7 +363,7 @@ namespace
             if (!Check(borrow.IsValid(), "ENV-7 借用必须交付载荷"))
                 return;
 
-            registry.Clear();
+            EnvironmentAssetRegistryTestAccess::Clear(registry);
 
             Check(registry.Resolve(handle) == nullptr,
                   "ENV-7 Clear 后身份必须立刻解析失败");

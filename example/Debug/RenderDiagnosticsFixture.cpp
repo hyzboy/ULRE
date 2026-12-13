@@ -73,7 +73,7 @@ int os_main(int argc,os_char **argv)
                          ::getenv("ULRE_DIAGNOSTIC_BAD_COLOR_STRIDE")?32:16))
         return 20;
     VertexDataManager color_vertices(buffers,color_format);
-    AutoDelete<Geometry> color_geometry;
+    Geometry *color_geometry = nullptr;   // 所有权归 GeometryAssetRegistry（见下方 Adopt）
     PrimitiveAsset color_primitive;
     GlobalSSBODataAccessor custom_row;
     LevelInstance instance;
@@ -117,7 +117,9 @@ int os_main(int argc,os_char **argv)
                || !color_creator.WriteVAB(VertexSemantic::Color,VF_V4F,colors)
                || !color_creator.WriteIBO(indices,6))
                 return 14;
-            color_geometry=color_creator.CreateWithAABB({-1,0,0},{1,0,2});
+            color_geometry=graphics->GetGeometryAssetRegistry()->AdoptUniqueRuntimeGeometry(
+                color_creator.CreateWithAABB({-1,0,0},{1,0,2}),
+                "RenderDiagnosticsFixture.color_quad");
             if(!color_geometry)
                 return 18;
             color_primitive=PrimitiveAsset(color_geometry,&cube->recipe);

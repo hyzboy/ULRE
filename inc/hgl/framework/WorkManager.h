@@ -2,6 +2,7 @@
 
 #include<hgl/framework/WorkObject.h>
 #include<hgl/framework/AppFramework.h>
+#include<hgl/framework/AppExit.h>
 #include<hgl/time/Time.h>
 #include<hgl/type/Smart.h>
 #include<stdlib.h>
@@ -77,9 +78,14 @@ namespace hgl
                 hgl::AutoDelete<WO> wo(new WO());
                 wo->SetECSContext(app.GetECSContext());
 
+                // 绑定必须早于 Init：工具自检等在 Init 内就请求退出（RequestAppExit），
+                // 而 `WorkManager::Run` 的绑定发生在帧循环入口，那时已经太晚。
+                BindAppExitTarget(wo);
+
                 if(!wo->Init())
                 {
-                    result = -2;
+                    // Init 失败不等于 -2：若失败原因是「已请求退出」，结算应取退出码。
+                    result = wo->IsExitRequested() ? wo->GetExitCode() : -2;
                 }
                 else
                 {
@@ -89,6 +95,8 @@ namespace hgl
                     if (result == 0)
                         result = wo->GetExitCode();
                 }
+
+                UnbindAppExitTarget(wo);
 
                 // Keep host resources alive until work-object dependents have retired.
                 const graph::DeviceCloseReport prepared = app.PrepareClose();

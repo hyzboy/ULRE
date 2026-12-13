@@ -1,5 +1,6 @@
 #include<hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/geo/GeometryFactory.h>
+#include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
 #include<hgl/core/AssetDomainFacade.h>
 #include<hgl/graph/asset/GeometryAssetFile.h>
 #include<hgl/graph/asset/GeometryPreset.h>
@@ -122,7 +123,7 @@ namespace hgl::graph
             if(IsGPURetireOpen())
             {
                 // 设备已证明可安全退休 ⇒ 销毁是安全的。
-                GeometryFactory::Destroy(geometry);
+                GeometryFactoryInternal::Destroy(geometry);
             }
             else
             {
@@ -144,7 +145,7 @@ namespace hgl::graph
             // 登记失败 ⇒ 资产没有入表也没有身份，所有权仍在本地。
             GLogError(u8"%s: 几何资产登记失败（壳与几何就地销毁）",tag);
             delete asset;
-            GeometryFactory::Destroy(geometry);
+            GeometryFactoryInternal::Destroy(geometry);
             return(nullptr);
         }
 
@@ -152,7 +153,7 @@ namespace hgl::graph
         {
             // 壳已入表并由本表持有；几何还没提交给它 ⇒ 就地销毁。
             GLogError(u8"%s: 几何资产壳装配失败",tag);
-            GeometryFactory::Destroy(geometry);
+            GeometryFactoryInternal::Destroy(geometry);
             return(nullptr);
         }
 
@@ -177,7 +178,7 @@ namespace hgl::graph
         if(!AdmissionsAllowed("GeometryAssetRegistry::AdoptRuntimeGeometry"))
         {
             if(IsGPURetireOpen())
-                GeometryFactory::Destroy(geometry);
+                GeometryFactoryInternal::Destroy(geometry);
             else
                 NoteRetireRefusal("GeometryAssetRegistry::AdoptRuntimeGeometry");
 
@@ -191,7 +192,7 @@ namespace hgl::graph
                         tag,reinterpret_cast<const char *>(resource_id.c_str()));
 
             if(IsGPURetireOpen())
-                GeometryFactory::Destroy(geometry);
+                GeometryFactoryInternal::Destroy(geometry);
             else
                 NoteRetireRefusal("GeometryAssetRegistry::AdoptRuntimeGeometry(duplicate)");
 
@@ -207,7 +208,7 @@ namespace hgl::graph
             delete asset;
 
             if(IsGPURetireOpen())
-                GeometryFactory::Destroy(geometry);
+                GeometryFactoryInternal::Destroy(geometry);
             else
                 NoteRetireRefusal("GeometryAssetRegistry::AdoptRuntimeGeometry(shell)");
 
@@ -218,7 +219,7 @@ namespace hgl::graph
         {
             GLogError(u8"%s: 几何资产登记失败（壳与几何就地销毁）",tag);
             delete asset;
-            GeometryFactory::Destroy(geometry);
+            GeometryFactoryInternal::Destroy(geometry);
             return(nullptr);
         }
 

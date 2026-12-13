@@ -525,9 +525,11 @@ namespace hgl::graph
 
         friend class GraphicsContext;
 
+        /// 测试专用访问器（定义在 src/ecs/tests/LifecycleTestAccess.h）。
+        /// 生产/业务层不可见：`Clear()` 必须是关闭仲裁的专属动作。
+        friend struct GeometryAssetRegistryTestAccess;
+
     public:
-        /// 仅供注册表生命周期测试的显式钩子（不是业务 API）。
-        void ClearForTests() { Clear(); }
 
         /**
          * @brief 受理一个句柄的退休（批次 R4 ②③）。

@@ -23,6 +23,7 @@
  */
 
 #include <hgl/graph/asset/MaterialDataBlockRegistry.h>
+#include "LifecycleTestAccess.h"
 #include <hgl/graph/asset/MaterialDataBlockObject.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceHolderRights.h>
@@ -337,7 +338,7 @@ namespace
 
         // R2-b：整体清理与单条退休共用同一份额门 —— 持份额时 Clear 必须被拒绝，
         // 且一个字节都不动。
-        Check(!registry.Clear(), "MDL-6 持份额时 Clear 必须被拒绝");
+        Check(!MaterialDataBlockRegistryTestAccess::Clear(registry), "MDL-6 持份额时 Clear 必须被拒绝");
         Check(registry.Resolve(handle) != nullptr, "MDL-6 拒绝后身份必须仍可解析");
         Check(registry.GetCount() == 1, "MDL-6 拒绝后表项必须保留");
         Check(holders.HasAny(handle), "MDL-6 拒绝后份额记录不得被作废");
@@ -346,7 +347,7 @@ namespace
 
         Check(holders.LiveShareCount() == 0, "MDL-6 归还后份额必须归零");
 
-        Check(registry.Clear(), "MDL-6 归还后 Clear 必须被受理");
+        Check(MaterialDataBlockRegistryTestAccess::Clear(registry), "MDL-6 归还后 Clear 必须被受理");
         Check(registry.Resolve(handle) == nullptr, "MDL-6 Clear 后身份必须解析失败");
         Check(registry.GetCount() == 0, "MDL-6 Clear 后表项必须为空");
         Check(!holders.HasAny(handle),

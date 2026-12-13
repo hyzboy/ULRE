@@ -26,6 +26,7 @@
  */
 
 #include <hgl/graph/asset/ModelAsset.h>
+#include "LifecycleTestAccess.h"
 #include <hgl/core/ResourceRegistryTransaction.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
@@ -37,6 +38,7 @@
 namespace
 {
     using namespace hgl;
+    using hgl::graph::ModelAssetRegistryTestAccess;
     using hgl::graph::ModelAsset;
     using hgl::graph::ModelAssetRegistry;
 
@@ -301,7 +303,7 @@ namespace
             ModelAssetRegistry::ModelAssetBorrow borrow = registry.BorrowModelAsset(handle_borrowed);
             Check(borrow.Get() == borrowed, "MO-2 借用必须拿到载荷");
 
-            registry.Clear();
+            ModelAssetRegistryTestAccess::Clear(registry);
 
             Check(registry.GetCount() == 0, "MO-2 Clear 后 assets 必须清空");
             Check(!registry.IsModelAssetHandleAlive(handle_borrowed), "MO-2 Clear 必须让被借用身份失效");
@@ -348,7 +350,7 @@ namespace
         Check(h.IsValid(), "MO-2 入表资产必须有身份");
         Check(registry.GetHandleStats().live_count == 1, "MO-2 一条入表后存活数应为 1");
 
-        registry.Clear();
+        ModelAssetRegistryTestAccess::Clear(registry);
         Check(registry.GetHandleStats().live_count == 0, "MO-2 Clear 后存活数应归零");
         Check(!registry.IsModelAssetHandleAlive(h), "MO-2 Clear 后身份必须失效");
         Check(registry.BorrowModelAsset(h).Get() == nullptr, "MO-2 Clear 后借用必须失败");

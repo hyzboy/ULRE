@@ -290,14 +290,6 @@ public:
     bool DestroyOwnedTextureOnShutdown(Texture *tex);
 
     /**
-     * @brief 仅供测试的物理销毁入口（生产代码不得调用）。
-     *
-     * 生产路径见 `Destory` 的注释；测试需要在同一进程内反复验证「销毁 → 缓存
-     * 失效 → 重新加载」与凭据退休语义，因此保留一个显式命名的旁路。
-     */
-    void DestroyTextureForTests(Texture *tex) { Destory(tex); }
-
-    /**
      * 该纹理的 bindless 句柄是否仍被**任何材质纹理引用行**引用（c24d）。
      *
      * 这是材质采样路径上唯一的退休证据来源，理由见

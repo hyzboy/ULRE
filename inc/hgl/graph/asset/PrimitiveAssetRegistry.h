@@ -493,9 +493,8 @@ namespace hgl::graph
 
         friend class GraphicsContext;
 
-    public:
-
-        /// 测试专用：在无上下文环境下验证结算语义（生产代码不得调用）。
-        void ClearForTests() { Clear(); }
+        /// 测试专用访问器（定义在 src/ecs/tests/LifecycleTestAccess.h）。
+        /// 生产/业务层不可见：`Clear()` 必须是关闭仲裁的专属动作。
+        friend struct PrimitiveAssetRegistryTestAccess;
     };//class PrimitiveAssetRegistry
 }//namespace hgl::graph

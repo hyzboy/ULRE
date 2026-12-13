@@ -54,6 +54,7 @@ namespace hgl::graph
     class ModelAssetRegistry;
     class VulkanDevice;
     class GeometryManager;
+    class GraphicsContext;
 
     /// 场景句柄的生命周期状态。只由 `ModelStreamingSystem`（与测试）推动。
     enum class ModelAssetState : uint8
@@ -451,7 +452,13 @@ namespace hgl::graph
         /// 顺序固定：**逐条**让身份失效并按三态结论分流 —— 已交还的立即 delete，
         /// 仍被借用扣留/移交失败的转入保活名单，由 `DrainDeferredReleases()` 接回。
         /// 本方法**不关闭域**（清域走 `CloseHandles()`）。
+        ///
+        /// 非公开：整表清理是宿主关闭仲裁（`GraphicsContext`）的职责。
+    private:
         void Clear();
+
+        friend class GraphicsContext;
+        friend struct ModelAssetRegistryTestAccess;
     };//class ModelAssetRegistry
 
     /**

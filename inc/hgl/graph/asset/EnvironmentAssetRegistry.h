@@ -34,6 +34,11 @@
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/String.h>
 
+namespace hgl::ecs
+{
+    class EnvironmentSystem;
+}
+
 namespace hgl::graph
 {
     /**
@@ -369,7 +374,14 @@ namespace hgl::graph
          *
          * **R2-b**：整体清理与单条退休必须共用同一份额门 —— 仍有在世份额时
          * 原样保留（身份、载荷、份额都不动）并返回 false，绝不"整表抹掉"。
+         *
+         * 非公开：本表是 `ecs::EnvironmentSystem` 的值成员，整表清理只属于其关闭
+         * 仲裁；业务层可调用等于给自己一个「悄悄端掉环境配置」的入口。
          */
+    private:
         bool Clear();
+
+        friend class ::hgl::ecs::EnvironmentSystem;
+        friend struct EnvironmentAssetRegistryTestAccess;
     };//class EnvironmentAssetRegistry
 }//namespace hgl::graph

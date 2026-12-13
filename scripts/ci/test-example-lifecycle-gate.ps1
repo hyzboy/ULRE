@@ -51,6 +51,7 @@ CreateProject(BadApp Bad.cpp)
 
     Set-Content -LiteralPath (Join-Path $exampleDir "Bad.cpp") -Encoding ASCII -Value @'
 #include <hgl/framework/WorkManager.h>
+#include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
 
 struct Geometry;
 
@@ -67,6 +68,11 @@ class BadApp : public hgl::WorkObject
             registry->Clear();
         vdm = new VertexDataManager(nullptr, {});
         vkDestroyBuffer(nullptr, 0, nullptr);
+        GeometryFactory::Destroy(geometry);
+        GeometryFactory::DestroyRef(geometry);
+        GetGeometryAssetRegistry()->RegisterOwnedAsset(nullptr);
+        GetGeometryAssetRegistry()->ClearForTests();
+        AutoDelete<Geometry> leaked;
         std::exit(3);
     }
 };
@@ -80,7 +86,9 @@ class BadApp : public hgl::WorkObject
 
     Assert ($scanExit -eq 0) "违规样例的审计模式仍返回 0（审计不失败）"
     Assert (@($scan.findings).Count -ge 5) "违规样例被识别为多条命中"
-    foreach ($expect in @('geometry_delete', 'scoped_clear_vertex_pool', 'registry_clear', 'new_vertex_pool', 'vk_destroy')) {
+    foreach ($expect in @('geometry_delete', 'scoped_clear_vertex_pool', 'registry_clear', 'new_vertex_pool', 'vk_destroy',
+            'test_backdoor', 'geometry_factory_bypass', 'internal_header_include', 'owned_asset_registration',
+            'managed_raii_wrapper')) {
         Assert ($cats -contains $expect) "识别类别 $expect"
     }
 
@@ -113,6 +121,52 @@ class GoodApp : public hgl::WorkObject
 
     & $check -Root $root | Out-Null
     Assert ($LASTEXITCODE -eq 0) "check-example-lifecycle 零容忍接受合法样例"
+
+    # ── 运行期工具范围（CI-1：ULRE::Engine）────────────────────────────────
+    $toolRoot = Join-Path $root "src/Tools"
+    $engineTool = Join-Path $toolRoot "GoodTool"
+    New-Item -ItemType Directory -Force -Path $engineTool | Out-Null
+    Set-Content -LiteralPath (Join-Path $engineTool "CMakeLists.txt") -Encoding ASCII -Value @'
+add_executable(GoodTool GoodTool.cpp)
+target_link_libraries(GoodTool PRIVATE ULRE::Engine)
+'@
+    Set-Content -LiteralPath (Join-Path $engineTool "GoodTool.cpp") -Encoding ASCII -Value @'
+void QuitBadly() { std::exit(2); }
+'@
+
+    $toolJson = Join-Path $root "tool.json"
+    & $scanner -Root $root -Json $toolJson | Out-Null
+    $toolScan = Get-Content -LiteralPath $toolJson -Raw | ConvertFrom-Json
+    $toolFiles = @($toolScan.findings | Where-Object { $_.scope -ne 'example' } | Select-Object -ExpandProperty file -Unique)
+
+    Assert (@($toolScan.summary.runtime_tools) -contains 'GoodTool') "识别链接 ULRE::Engine 的运行期工具"
+    Assert (@($toolFiles | Where-Object { $_ -match 'src/Tools/GoodTool/' }).Count -ge 1) "运行期工具的退出路径被扫描"
+
+    & $check -Root $root | Out-Null
+    Assert ($LASTEXITCODE -ne 0) "运行期工具的违规退出被零容忍拒绝"
+
+    # 排除项：TexConv（项目规范允许的独立 STL 子树）与不链接 Engine 的生成器
+    Remove-Item -LiteralPath $engineTool -Recurse -Force
+    foreach ($excluded in @('TexConv', 'Builder')) {
+        $dir = Join-Path $toolRoot $excluded
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $link = if ($excluded -eq 'TexConv') { 'target_link_libraries(TexConv PRIVATE ULRE::Engine)' } else { 'add_executable(Builder Builder.cpp)' }
+        Set-Content -LiteralPath (Join-Path $dir "CMakeLists.txt") -Encoding ASCII -Value @"
+add_executable($excluded $excluded.cpp)
+$link
+"@
+        Set-Content -LiteralPath (Join-Path $dir "$excluded.cpp") -Encoding ASCII -Value @'
+void Bad() { delete (void *)1; std::exit(4); }
+'@
+    }
+
+    $excludeJson = Join-Path $root "excluded.json"
+    & $scanner -Root $root -Json $excludeJson | Out-Null
+    $excludeScan = Get-Content -LiteralPath $excludeJson -Raw | ConvertFrom-Json
+    Assert (@($excludeScan.findings).Count -eq 0) "TexConv 与不链接 Engine 的生成器不进入扫描"
+
+    & $check -Root $root | Out-Null
+    Assert ($LASTEXITCODE -eq 0) "排除项下零容忍通过"
 }
 finally {
     if (-not $KeepTemp) {

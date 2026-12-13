@@ -4,6 +4,7 @@
 #include<hgl/graph/asset/ModelAsset.h>
 #include<hgl/graph/asset/GeometryAsset.h>
 #include<hgl/graph/asset/GeometryAssetRegistry.h>
+#include "LifecycleTestAccess.h"
 #include<hgl/graph/geo/VKGeometry.h>
 #include<hgl/graph/geo/GeometryVertexFormat.h>
 #include<hgl/mtl/MaterialRecipe.h>
@@ -38,6 +39,7 @@ static int g_fail = 0;
 namespace
 {
     using namespace hgl;
+    using hgl::graph::ModelAssetRegistryTestAccess;
     using namespace hgl::ecs;
 
     // ── 判据 1：构造即自洽，析构可重入 ────────────────────────────────────
@@ -138,7 +140,7 @@ namespace
         // 系统手里的指针不会变野 —— 一次 Update 就该安静地什么也不做。
         system.Update(1.0f / 60.0f);
 
-        registry.Clear();
+        ModelAssetRegistryTestAccess::Clear(registry);
 
         system.Update(1.0f / 60.0f);
         system.Update(1.0f / 60.0f);
@@ -277,7 +279,7 @@ namespace
         }
 
         graph::SetDefaultModelAssetRegistry(nullptr);
-        registry.Clear();
+        ModelAssetRegistryTestAccess::Clear(registry);
     }
 
     void TestAsyncGeometryKeepsWaiting()
@@ -321,7 +323,7 @@ namespace
         }
 
         graph::SetDefaultModelAssetRegistry(nullptr);
-        registry.Clear();
+        ModelAssetRegistryTestAccess::Clear(registry);
     }
 
     void TestMixedReadyAndFailedConverges()
@@ -354,7 +356,7 @@ namespace
         }
 
         graph::SetDefaultModelAssetRegistry(nullptr);
-        registry.Clear();
+        ModelAssetRegistryTestAccess::Clear(registry);
     }
 }
 

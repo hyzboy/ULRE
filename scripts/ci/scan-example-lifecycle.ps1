@@ -46,6 +46,28 @@ if (-not (Test-Path -LiteralPath $exampleRoot)) {
     throw "example tree not found: $exampleRoot"
 }
 
+# ── 运行期工具范围（CI-1）────────────────────────────────────────────────────
+# `src/Tools` 同时包含构建期生成器（GLTFConvert / ShaderTooling / TexConv …）与
+# 运行期宿主工具（EnvSunPicker）。生成器不创建 Vulkan/ECS 资源，对它们套用
+# 「业务层不得销毁托管资源」只会产生噪声。
+#
+# 判定口径：CMakeLists 里 `target_link_libraries(... ULRE::Engine)` ⇒ 该工具是
+# 运行期宿主（与 example 同形态），必须纳入扫描。`TexConv` 是项目规范允许的
+# 独立 STL 子树，显式排除；`src/Tools` 自身的 CMakeLists 只做 add_subdirectory，
+# 不作为扫描根。
+$toolsRoot = Join-Path $Root "src/Tools"
+$runtimeToolDirs = New-Object System.Collections.Generic.List[string]
+if (Test-Path -LiteralPath $toolsRoot) {
+    Get-ChildItem -LiteralPath $toolsRoot -Recurse -Filter CMakeLists.txt -File | Sort-Object FullName | ForEach-Object {
+        $dirRel = ($_.FullName.Substring($Root.Length).TrimStart('\', '/') -replace '\\', '/')
+        if ($dirRel -eq 'src/Tools/CMakeLists.txt') { return }
+        if ($dirRel -match '^src/Tools/TexConv(/|$)') { return }
+        if (-not (Select-String -LiteralPath $_.FullName -Pattern 'ULRE::Engine' -Quiet)) { return }
+        $runtimeToolDirs.Add((Split-Path -Parent $_.FullName))
+    }
+}
+$runtimeToolDirs = @($runtimeToolDirs | Select-Object -Unique)
+
 # ── 迁移批次（与 doc/example-managed-lifecycle-inventory.md 保持一致）──────────
 $script:BatchMap = @{
     'Environment/BasicLitSunDirection.cpp'          = 'C1'
@@ -143,6 +165,33 @@ $script:Categories = @(
         Pattern = '(?<![\w.])(?:::|std::)?_?exit\s*\(|\bExitProcess\s*\(|\babort\s*\(|\bstd\s*::\s*terminate\s*\('
         Note    = '业务层直接终结进程：会跳过设备静默、资源退休与关闭报告；应改用 hgl::RequestAppExit(code) 并 return'
     }
+
+    # ── CI-2：后门与旁路（批次一/二）────────────────────────────────────────
+    [pscustomobject]@{
+        Id      = 'test_backdoor'
+        Pattern = '\b\w*ForTests\s*\('
+        Note    = '公开测试后门（*ForTests / ClearForTests / Destroy*ForTests）；生产代码不得调用，测试走 friend 访问器'
+    }
+    [pscustomobject]@{
+        Id      = 'geometry_factory_bypass'
+        Pattern = 'GeometryFactory\s*::\s*(?:Destroy|DestroyRef)\s*\('
+        Note    = '绕过 GeometryFactoryInternal 的直接物理销毁；业务层只能经资产注册表/退休流程释放'
+    }
+    [pscustomobject]@{
+        Id      = 'internal_header_include'
+        Pattern = '#\s*include\s*[<"]hgl/graph/geo/detail/GeometryFactoryInternal\.h'
+        Note    = '业务层包含引擎内部头（GeometryFactoryInternal）；仅引擎内部模块可包含'
+    }
+    [pscustomobject]@{
+        Id      = 'owned_asset_registration'
+        Pattern = '\bRegisterOwnedAsset\s*\('
+        Note    = '外部强行塞入所有权；统一走 AdoptLoadedGeometry / AdoptRuntimeGeometry / GetOr*'
+    }
+    [pscustomobject]@{
+        Id      = 'managed_raii_wrapper'
+        Pattern = '(?:std\s*::\s*unique_ptr|AutoDelete)\s*<\s*(?:hgl\s*::\s*)?(?:graph\s*::\s*)?(?:Geometry|GeometryAsset|Texture|VertexDataManager)\s*>'
+        Note    = '用 RAII 包装受管资源：析构即物理销毁，绕过统一退休；仅覆盖本轮已封口类型'
+    }
 )
 
 # 注释剥离：把块注释替换成等量换行以保持行号，再逐行截断 // 之后的内容。
@@ -181,6 +230,12 @@ function Get-RelativeExamplePath {
     return ($rel -replace '\\', '/')
 }
 
+function Get-RelativeRepoPath {
+    param([string]$FullName)
+    $rel = $FullName.Substring($Root.Length).TrimStart('\', '/')
+    return ($rel -replace '\\', '/')
+}
+
 # ── 1. 权威构建目标清单：CreateProject(Name Source) ──────────────────────────
 $targets = New-Object System.Collections.Generic.List[object]
 Get-ChildItem -LiteralPath $exampleRoot -Recurse -Filter CMakeLists.txt -File | Sort-Object FullName | ForEach-Object {
@@ -211,16 +266,36 @@ Get-ChildItem -LiteralPath $exampleRoot -Recurse -Filter CMakeLists.txt -File | 
     }
 }
 
-# ── 2. 扫描源文件 ────────────────────────────────────────────────────────────
-$sourceFiles = Get-ChildItem -LiteralPath $exampleRoot -Recurse -File |
+# ── 2. 扫描源文件（example + 运行期工具宿主）──────────────────────────────────
+$sourceFiles = New-Object System.Collections.Generic.List[object]
+$seenSources = @{}
+
+Get-ChildItem -LiteralPath $exampleRoot -Recurse -File |
     Where-Object { $_.Extension -in @('.cpp', '.h', '.hpp', '.cc') } |
-    Sort-Object FullName
+    Sort-Object FullName | ForEach-Object {
+        $seenSources[$_.FullName] = $true
+        $sourceFiles.Add([pscustomobject]@{ FullName = $_.FullName; Scope = 'example' })
+    }
+
+foreach ($toolDir in $runtimeToolDirs) {
+    Get-ChildItem -LiteralPath $toolDir -Recurse -File |
+        Where-Object { $_.Extension -in @('.cpp', '.h', '.hpp', '.cc') } |
+        Sort-Object FullName | ForEach-Object {
+            if ($seenSources.ContainsKey($_.FullName)) { return }
+            $seenSources[$_.FullName] = $true
+            $sourceFiles.Add([pscustomobject]@{
+                    FullName = $_.FullName
+                    Scope    = (Split-Path -Leaf $toolDir)
+                })
+        }
+}
 
 $findings = New-Object System.Collections.Generic.List[object]
 $scanned = 0
 
 foreach ($file in $sourceFiles) {
-    $rel = Get-RelativeExamplePath $file.FullName
+    $rel = if ($file.Scope -eq 'example') { Get-RelativeExamplePath $file.FullName } else { Get-RelativeRepoPath $file.FullName }
+    $scope = $file.Scope
     $scanned++
 
     $raw = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8
@@ -261,6 +336,7 @@ foreach ($file in $sourceFiles) {
                 $batch = if ($script:BatchMap.ContainsKey($rel)) { $script:BatchMap[$rel] } else { '' }
                 $findings.Add([pscustomobject]@{
                         file     = $rel
+                        scope    = $scope
                         line     = $i + 1
                         category = $cat.Id
                         snippet  = $snippet
@@ -279,6 +355,7 @@ foreach ($file in $sourceFiles) {
             $batch = if ($script:BatchMap.ContainsKey($rel)) { $script:BatchMap[$rel] } else { '' }
             $findings.Add([pscustomobject]@{
                     file     = $rel
+                    scope    = $scope
                     line     = $i + 1
                     category = $cat.Id
                     snippet  = $snippet
@@ -323,7 +400,11 @@ $targetRows = foreach ($t in ($targets | Sort-Object source)) {
 
 # 未进入 CreateProject 但被扫描命中的源文件（如 _Obsolete、共享辅助头）
 $listedSources = @($targetRows | ForEach-Object { $_.sources } | Select-Object -Unique)
-$unlistedHitFiles = @($hitFiles | Where-Object { $listedSources -notcontains $_ })
+$exampleHitFiles = @($findings | Where-Object { $_.scope -eq 'example' } | Select-Object -ExpandProperty file -Unique)
+$toolHitFiles = @($findings | Where-Object { $_.scope -ne 'example' } | Select-Object -ExpandProperty file -Unique)
+$unlistedHitFiles = @($exampleHitFiles | Where-Object { $listedSources -notcontains $_ })
+
+$toolFileCount = @($sourceFiles | Where-Object { $_.Scope -ne 'example' }).Count
 
 $summary = [pscustomobject]@{
     generated_at   = (Get-Date).ToString('s')
@@ -332,15 +413,19 @@ $summary = [pscustomobject]@{
     files_scanned  = $scanned
     hit_matches    = $findings.Count
     hit_files      = $hitFiles.Count
+    runtime_tools  = @($runtimeToolDirs | ForEach-Object { Split-Path -Leaf $_ } | Sort-Object -Unique)
+    tool_files_scanned = $toolFileCount
+    tool_hit_files = $toolHitFiles
     by_category    = $byCategory
     migrated_files = @($script:MigratedMap.Keys | Sort-Object)
     unlisted_hit_files = $unlistedHitFiles
 }
 
 # ── 4. 输出 ──────────────────────────────────────────────────────────────────
-Write-Host "== 示例生命周期审计 =="
+Write-Host "== 示例/运行期工具生命周期审计 =="
 Write-Host ("构建目标      : {0}" -f $summary.build_targets)
-Write-Host ("扫描源文件    : {0}" -f $summary.files_scanned)
+Write-Host ("运行期工具    : {0}" -f (@($summary.runtime_tools) -join ', '))
+Write-Host ("扫描源文件    : {0}（example {1} / tools {2}）" -f $summary.files_scanned, ($summary.files_scanned - $toolFileCount), $toolFileCount)
 Write-Host ("命中文件/条目 : {0} / {1}" -f $summary.hit_files, $summary.hit_matches)
 foreach ($key in $byCategory.Keys) {
     if ($byCategory[$key] -gt 0) {
@@ -349,6 +434,10 @@ foreach ($key in $byCategory.Keys) {
 }
 foreach ($row in ($targetRows | Where-Object { $_.hits -gt 0 })) {
     Write-Host ("  [{0}] {1} ({2} 处)" -f $row.batch, $row.source, $row.hits)
+}
+foreach ($f in $toolHitFiles) {
+    $n = @($findings | Where-Object { $_.file -eq $f }).Count
+    Write-Host ("  [tools] {0} ({1} 处)" -f $f, $n)
 }
 
 if (-not [string]::IsNullOrWhiteSpace($Json)) {
@@ -383,7 +472,25 @@ if (-not [string]::IsNullOrWhiteSpace($Markdown)) {
         [void]$md.AppendLine(("| {0} | `{1}` | {2} | {3} | {4} |" -f $row.target, $row.source, $row.batch, $row.hits, $row.status))
     }
     [void]$md.AppendLine('')
-    [void]$md.AppendLine('## 1.1 未进入构建目标的命中文件')
+    [void]$md.AppendLine('## 1.1 运行期工具宿主（`ULRE::Engine`）')
+    [void]$md.AppendLine('')
+    if ($toolFileCount -eq 0) {
+        [void]$md.AppendLine('（未发现链接 `ULRE::Engine` 的工具宿主）')
+    }
+    else {
+        [void]$md.AppendLine(("扫描文件：{0}；命中文件：{1}" -f $toolFileCount, $toolHitFiles.Count))
+        if ($toolHitFiles.Count -gt 0) {
+            [void]$md.AppendLine('')
+            [void]$md.AppendLine('| 文件 | 命中 |')
+            [void]$md.AppendLine('| --- | --- |')
+            foreach ($f in ($toolHitFiles | Sort-Object)) {
+                $n = @($findings | Where-Object { $_.file -eq $f }).Count
+                [void]$md.AppendLine(("| `{0}` | {1} |" -f $f, $n))
+            }
+        }
+    }
+    [void]$md.AppendLine('')
+    [void]$md.AppendLine('## 1.2 示例中未进入构建目标的命中文件')
     [void]$md.AppendLine('')
     if ($unlistedHitFiles.Count -eq 0) {
         [void]$md.AppendLine('（无）')

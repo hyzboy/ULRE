@@ -23,6 +23,7 @@
 
 #include <hgl/graph/asset/GeometryAsset.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
+#include "LifecycleTestAccess.h"
 #include <hgl/graph/geo/GeometryFactory.h>
 #include <hgl/graph/geo/VKGeometry.h>
 #include <hgl/core/ResourceRegistryTransaction.h>
@@ -39,6 +40,7 @@ namespace
     using hgl::graph::Geometry;
     using hgl::graph::GeometryAsset;
     using hgl::graph::GeometryAssetRegistry;
+    using hgl::graph::GeometryAssetRegistryTestAccess;
 
     // ── 编译期权限负例（c-passkey）──────────────────────────────────────────
     // 构造/析构只对 GeometryFactory 开放：业务层既不能 new，也不能 delete。
@@ -544,7 +546,7 @@ namespace
             GeometryBorrow borrow=registry.BorrowGeometry(handle);
             Check(borrow.Get()==borrowed,"PC-2 借用必须拿到载荷");
 
-            registry.ClearForTests();
+            GeometryAssetRegistryTestAccess::Clear(registry);
 
             Check(CountedGeometry::live==live0-1,"PC-2 无借用的那条必须当场销毁");
             Check(borrow.Get()==borrowed,"PC-2 被借用扣留的载荷在 Clear 后仍安全");
@@ -608,7 +610,7 @@ namespace
         Check(registry.BorrowGeometry(old_handle).Get()==nullptr,"PC-2 旧代际句柄不得命中重建对象");
         Check(registry.BorrowGeometry(reused).Get()==third,"PC-2 新身份必须解析到重建对象");
 
-        registry.ClearForTests();
+        GeometryAssetRegistryTestAccess::Clear(registry);
     }
 
     /// 接线契约：三态结论必须被消费，接回必须排在泵的早退之前。
