@@ -53,14 +53,6 @@ namespace ulre_example
         hgl::uint64     example_perf_t0           = 0;
         double          example_perf_total_us     = 0.0;
 
-        /// R2-E 证据开关：`ULRE_EXAMPLE_CLEAN_EXIT=1`（或 `<PREFIX>_CLEAN_EXIT=1`）时，
-        /// 定帧不再 `std::exit(0)` 直接终结进程，而是请求帧循环正常结束
-        ///（`IsDestroy()` 返回 true ⇒ `WorkManager::Run` 退出 ⇒ `RunFramework` 作用域
-        /// 依次销毁 WorkObject 与 AppFramework）。默认关闭：探针黄金日志的逐字节对齐
-        /// 依赖原先的硬退出路径。
-        bool            example_clean_exit        = false;
-        bool            example_exit_requested    = false;
-
     protected:
         /// 设置示例配置并解析对应环境变量
         void SetupExampleConfig(const ExampleConfig & cfg)
@@ -102,9 +94,6 @@ namespace ulre_example
         /// 解析环境变量
         virtual void ParseExampleEnv()
         {
-            // 全局退出方式开关与 env_prefix 无关，必须先于前缀守卫解析。
-            example_clean_exit = ExampleEnvFlagIsOn("ULRE_EXAMPLE_CLEAN_EXIT");
-
             if (!example_config.env_prefix || example_config.env_prefix[0] == '\0')
                 return;
 
@@ -134,11 +123,6 @@ namespace ulre_example
             {
                 example_target_dump_frame = static_cast<uint32_t>(atoi(df));
             }
-
-            // 定帧退出方式：<PREFIX>_CLEAN_EXIT 或全局 ULRE_EXAMPLE_CLEAN_EXIT（任一为 1 生效）。
-            // 见 example_clean_exit 的注释：仅影响退出路径，不影响任何渲染/探针输出。
-            if (ExampleEnvFlagIsOn((prefix + "_CLEAN_EXIT").c_str()))
-                example_clean_exit = true;
         }
 
         /// 派生类可重载以提供自定义渲染目标（默认从 ECSContext 取）
@@ -171,6 +155,9 @@ namespace ulre_example
             return OnInit();
         }
 
+        /// 定帧退出：帧数到达后置位统一退出请求（`WorkObject::RequestExit`），
+        /// 由 `WorkManager::Run` 在安全帧边界结束循环，宿主随后执行
+        /// `PrepareClose → 析构 WorkObject → Close` 的完整关闭仲裁。
         void Tick(double delta_time) override
         {
             const bool perf_on = (example_perf_frames > 0);
@@ -220,18 +207,10 @@ namespace ulre_example
                              example_perf_total_us / 1000.0,
                              avg_ms);
 
-                    if (example_clean_exit)
-                    {
-                        // 让 WorkManager::Run 的帧循环正常结束（IsDestroy() 转 true），
-                        // 从而走完 RunFramework 作用域：delete WorkObject → ~AppFramework
-                        // → AppFramework::Close() 的设备生命周期仲裁与 [CLOSE] 证据。
-                        example_exit_requested = true;
-                        GLogInfo(u8"[CLOSE] 定帧正常退出请求（clean-exit 模式），交由 AppFramework::Close() 仲裁");
-                    }
-                    else
-                    {
-                        std::exit(0);
-                    }
+                    // 定帧到达：请求统一退出，由 RunFramework 执行完整关闭仲裁。
+                    // 绝不在此终结进程（否则会跳过设备静默、资源退休与关闭报告）。
+                    GLogInfo(u8"[CLOSE] 定帧退出请求，交由 AppFramework::Close() 仲裁");
+                    RequestExit(0);
                 }
             }
         }
@@ -240,14 +219,5 @@ namespace ulre_example
         bool IsSelfCheckEnabled() const { return example_selfcheck_enabled; }
         bool IsDumpEnabled() const { return !example_dump_tag.IsEmpty(); }
         const hgl::AnsiString & GetDumpTag() const { return example_dump_tag; }
-
-        /// clean-exit 模式下的退出请求入口（派生类也可主动置位以正常收尾）。
-        void RequestExampleExit() { example_exit_requested = true; }
-
-        /// 帧循环终止条件：`WorkManager::Run` 每帧检查，true 即结束循环走析构链。
-        const bool IsDestroy() const override
-        {
-            return example_exit_requested || hgl::WorkObject::IsDestroy();
-        }
     };
 }

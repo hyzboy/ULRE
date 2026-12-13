@@ -40,6 +40,11 @@ namespace hgl
 
         ecs::ECSContext *world=nullptr;
 
+        /// 统一退出请求状态。只表达"想退出"这一意图，不在此销毁任何资源；
+        /// 帧循环在安全边界结束，宿主关闭仲裁负责收尾。
+        bool exit_requested_ = false;
+        int  exit_code_      = 0;
+
     protected:
 
         // 以下数据在 ECS 模式下来自 ECSContext/GraphicsContext
@@ -136,7 +141,24 @@ namespace hgl
 
     public:
 
-        virtual const bool IsDestroy  ()const{return false;}   ///< 退出机制未实现，恒 false（见 WorkManager::Run）
+        /**
+         * @brief 请求应用退出（唯一合法退出入口）。
+         *
+         * 只置位退出意图并记录期望退出码，**绝不**在渲染/提交回调栈内销毁设备或
+         * 工作对象：`WorkManager::Run` 在下一个安全帧边界看到 `IsDestroy()` 为真后
+         * 结束帧循环，`RunFramework` 再按 `PrepareClose → 析构 WorkObject → Close`
+         * 的统一关闭顺序收尾，并把 `GetExitCode()` 合成进进程返回码。
+         */
+        void RequestExit(int exit_code = 0)
+        {
+            exit_requested_ = true;
+            exit_code_      = exit_code;
+        }
+
+        bool IsExitRequested()const{return exit_requested_;}
+        int  GetExitCode     ()const{return exit_code_;}
+
+        virtual const bool IsDestroy  ()const{return exit_requested_;}
 
     protected:
 

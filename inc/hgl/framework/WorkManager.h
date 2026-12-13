@@ -84,6 +84,10 @@ namespace hgl
                 else
                 {
                     wm.Run(wo);
+
+                    // 退出意图记录在 WorkObject 上（RequestExit）；正常结束同样按它结算。
+                    if (result == 0)
+                        result = wo->GetExitCode();
                 }
 
                 // Keep host resources alive until work-object dependents have retired.
