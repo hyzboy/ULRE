@@ -108,6 +108,15 @@ namespace hgl::graph
         /// 退休记录表(拥有记录,间接拥有待销毁的句柄与 Geometry)。由 `PumpGeometryRetirement()` 消费。
         ValueArray<GeometryRetireRecord> retiring;
 
+        /**
+         * @brief 拒绝退休但设备状态未证明时可保活的几何（唯一所有者）。
+         *
+         * 只在 `!IsGPURetireOpen()` 时入表：此时销毁等于用析构赌设备状态。
+         * 闸门开启后由 `PumpRetainedGeometry()` 统一销毁；析构时仍未清空 ⇒ 计入
+         * 关闭报告的残留（O1 = leak_and_report）。这是「只记账不保存指针」的责任断点修复。
+         */
+        ValueArray<Geometry *> retained_geometry;
+
         // ── 泵的可观测计数（R4-c）。关闭报告只读这些标量，不再新增容器。 ──
         uint32_t retire_pump_rounds      = 0;   ///<泵被调用的轮次
         uint32_t retire_pump_released    = 0;   ///<走完并出表的记录数（累计）
@@ -174,6 +183,19 @@ namespace hgl::graph
 
         /// 把「载荷未交还」的资产转入退休记录（`identity_deferred=true`），等借用归还后再销毁。
         void RetainDeferredAsset(GeometryAsset *asset);
+
+        /**
+         * @brief 拒绝退休的几何：设备可安全退休时就地销毁，否则保活入表。
+         *
+         * 与 `NoteRetireRefusal` 的区别：后者只记账，指针会随调用方返回而丢失。
+         * 所有「关闭期迟到提交 / 重复提交 / 准入拒绝」分支必须走本入口。
+         */
+        void RetainRefusedGeometry(Geometry *geometry, const char *what);
+
+        /// 设备已证明可退休时销毁全部保活几何；否则原样保留（可逐帧重入）。
+        void PumpRetainedGeometry();
+
+        friend class GeometryAsset;
 
         /**
          * @brief 接回槽表真正交还的载荷（`TakePendingReleased`），解除对应记录的 `identity_deferred`。
@@ -314,7 +336,10 @@ namespace hgl::graph
 
         /// 仍需共享顶点池才能安全销毁的保留项（未清空的句柄 + 在途退休记录）。
         /// 关闭序列据此判断能否释放池：池先亡会让 VDM 持有的裸指针悬垂。
-        int GetRetainedCount()const{return assets.GetCount() + retiring.GetCount();}
+        int GetRetainedCount()const{return assets.GetCount() + retiring.GetCount() + retained_geometry.GetCount();}
+
+        /// 拒绝退休而保活的几何数（关闭报告 / 诊断用）。
+        int GetRetainedGeometryCount()const{return retained_geometry.GetCount();}
 
     public:     // 代际身份（rh4-geometry-owner）
 

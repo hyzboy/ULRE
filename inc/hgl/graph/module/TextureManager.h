@@ -259,6 +259,9 @@ private:
     /// 由 `TextureCreateInfo` 承载的临时建像描述不归调用方，统一在此回收。
     void Clear(TextureCreateInfo *);
 
+    /// 测试专用访问器（定义在 src/ecs/tests/LifecycleTestAccess.h）。
+    friend struct TextureManagerTestAccess;
+
 protected:
     /// 渲染目标管理器拥有自己创建的那批纹理（独占，无外部份额）。
     friend class RenderTargetManager;

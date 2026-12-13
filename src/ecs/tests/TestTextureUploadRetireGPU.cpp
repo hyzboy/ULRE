@@ -26,6 +26,7 @@
 #include <hgl/graph/module/GpuUploadQueue.h>
 #include <hgl/graph/module/GpuUploadTask.h>
 #include <hgl/graph/module/TextureManager.h>
+#include "LifecycleTestAccess.h"
 #include <hgl/common/RenderOptions.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -371,7 +372,7 @@ namespace
                   "R1 读回像素必须与源图样逐字节一致");
 
             // 退休：消费方显式 Destory ⇒ 提交凭据到期后 UpdateUploadQueue 真删；追踪对象回基线。
-            if (rec1.texture) tm->DestroyTextureForTests(rec1.texture);
+            if (rec1.texture) TextureManagerTestAccess::Destroy(*tm, rec1.texture);
             pump_retire(2);
             Check(device->GetTrackedObjectCount() == tracked0,
                   "R1 凭据泵后设备追踪对象数必须回到轮次基线（纹理及其 Vk 对象已回收）");
@@ -407,7 +408,7 @@ namespace
             Check(rec2.calls == 1, "R2 后续泵不得重复回调");
 
             // 消费契约：Queued 取消的目标纹理由调用方 Destory（管理器不管 Cancelled）。
-            if (rec2.texture) tm->DestroyTextureForTests(rec2.texture);
+            if (rec2.texture) TextureManagerTestAccess::Destroy(*tm, rec2.texture);
             pump_retire(2);
             Check(device->GetTrackedObjectCount() == tracked0,
                   "R2 凭据泵后设备追踪对象数必须回到轮次基线");
@@ -476,7 +477,7 @@ namespace
             Check(queue->GetUploadLaneValue() == lane0, "R4 提交失败不得推进 lane 值");
             Check(queue->GetCurrentStagingMemory() == stg0, "R4 失败后 staging 记账必须退还");
 
-            if (rec4.texture) tm->DestroyTextureForTests(rec4.texture);
+            if (rec4.texture) TextureManagerTestAccess::Destroy(*tm, rec4.texture);
             pump_retire(2);
 
             // 清障重试：同数据新任务必须能正常完成 ⇒ 一次性失败没有打坏队列。
@@ -499,7 +500,7 @@ namespace
                           rb.GetCount() == int(8 * 8 * 4) &&
                           std::memcmp(rb.GetData(), px4, rb.GetCount()) == 0,
                       "R4 重试纹理读回必须与源图样逐字节一致");
-                tm->DestroyTextureForTests(rec5.texture);
+                TextureManagerTestAccess::Destroy(*tm, rec5.texture);
             }
             pump_retire(2);
             Check(device->GetTrackedObjectCount() == tracked0,

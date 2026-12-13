@@ -30,6 +30,7 @@
 #include <hgl/graph/module/GpuUploadQueue.h>
 #include <hgl/graph/module/GpuUploadTask.h>
 #include <hgl/graph/module/TextureManager.h>
+#include "LifecycleTestAccess.h"
 #include <hgl/common/RenderOptions.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -417,7 +418,7 @@ namespace
             if (round_ok)
             {
                 for (int i = 0; i < kAssetsPerRound; ++i)
-                    tm->DestroyTextureForTests(textures[i]);
+                    TextureManagerTestAccess::Destroy(*tm, textures[i]);
 
                 graphics->DispatchCredentialRetires(token);
                 for (int spin = 0; spin < 64; ++spin)

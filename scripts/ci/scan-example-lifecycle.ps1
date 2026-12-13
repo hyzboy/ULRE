@@ -6,6 +6,9 @@
     扫描 example/**/*.cpp,*.h，按类别记录「业务层自己销毁托管资源」的候选点，
     并从 example/**/CMakeLists.txt 的 CreateProject() 解析权威构建目标清单。
 
+    同时扫描 src/Tools 下**链接 ULRE::Engine** 的运行期工具宿主（与 example 同形态），
+    例如 EnvSunPicker；构建期生成器与 TexConv（项目规范允许的独立 STL 子树）不扫描。
+
     默认只审计：输出摘要，可选写 JSON / Markdown，不影响退出码。
     -FailOnViolation 时，任何命中即返回 1（阶段 D 的零容忍模式）。
 

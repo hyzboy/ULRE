@@ -19,12 +19,16 @@
 #include <hgl/graph/asset/EnvironmentAssetRegistry.h>
 #include <hgl/graph/asset/MaterialDataBlockRegistry.h>
 #include <hgl/graph/asset/ModelAsset.h>
+#include <hgl/graph/module/TextureManager.h>
 
 namespace hgl::graph
 {
     struct GeometryAssetRegistryTestAccess
     {
         static void Clear(GeometryAssetRegistry &registry) { registry.Clear(); }
+
+        /// 验证「闸门开启后保活项由注册表统一销毁」的推进点。
+        static void PumpRetained(GeometryAssetRegistry &registry) { registry.PumpRetainedGeometry(); }
     };
 
     struct PrimitiveAssetRegistryTestAccess
@@ -40,6 +44,12 @@ namespace hgl::graph
     struct ModelAssetRegistryTestAccess
     {
         static void Clear(ModelAssetRegistry &registry) { registry.Clear(); }
+    };
+
+    struct TextureManagerTestAccess
+    {
+        /// 仅供测试的物理销毁入口；生产路径必须走句柄退休 / 份额归还 / 关闭仲裁。
+        static void Destroy(TextureManager &manager, Texture *tex) { manager.Destory(tex); }
     };
 }//namespace hgl::graph
 

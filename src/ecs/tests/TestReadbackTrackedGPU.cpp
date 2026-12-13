@@ -20,6 +20,7 @@
 #include <hgl/graph/module/GpuUploadQueue.h>
 #include <hgl/graph/module/GpuUploadTask.h>
 #include <hgl/graph/module/TextureManager.h>
+#include "LifecycleTestAccess.h"
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/io/FileInputStream.h>
@@ -955,7 +956,7 @@ namespace
             Check(device->GetReadbackRetirementCount() == 6u,
                   "D Failed 残局在完成无法证明时必须持续挂账（不得提前回收）");
 
-            tm->DestroyTextureForTests(rec.texture);
+            TextureManagerTestAccess::Destroy(*tm, rec.texture);
             for (int i = 0; i < 4; ++i)
                 tm->UpdateUploadQueue();
 

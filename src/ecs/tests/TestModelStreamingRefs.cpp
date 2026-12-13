@@ -22,6 +22,7 @@
 // 运行：`TestModelStreamingRefs`，退出码 0 = 全部通过；非零 = 失败阶段号。
 
 #include <hgl/graph/asset/ModelAsset.h>
+#include "LifecycleTestAccess.h"
 #include <hgl/ecs/components/ModelRefComponent.h>
 #include <hgl/ecs/support/assembly/ModelAssemblyStage.h>
 #include <hgl/ecs/systems/render/streaming/ModelStreamingSystem.h>
@@ -107,7 +108,7 @@ namespace
 
             Check(borrow && borrow.Get() != nullptr, "MR-1 借用拿到载荷");
 
-            registry.Clear();
+            graph::ModelAssetRegistryTestAccess::Clear(registry);
 
             Check(!registry.IsModelAssetHandleAlive(handle),
                   "MR-1 Clear 之后身份必须立即失效");
@@ -135,7 +136,7 @@ namespace
             return;
         }
 
-        registry.Clear();
+        graph::ModelAssetRegistryTestAccess::Clear(registry);
 
         const graph::ModelAssetRegistry::ModelAssetBorrow stale =
             registry.BorrowModelAsset(first);

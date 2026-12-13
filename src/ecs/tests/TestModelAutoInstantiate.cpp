@@ -4,6 +4,7 @@
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/assembly/ModelAssemblyStage.h>
 #include<hgl/graph/asset/ModelAsset.h>
+#include "LifecycleTestAccess.h"
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/type/String.h>
@@ -176,7 +177,7 @@ namespace
         EXPECT(ref->asset_handle.IsValid());
 
         // Clear() 直接析构句柄；组件只剩观察指针 —— 下一帧必须先对表。
-        registry.Clear();
+        graph::ModelAssetRegistryTestAccess::Clear(registry);
 
         system->Update(0.0f);
         EXPECT(policy.failed_calls == 1);

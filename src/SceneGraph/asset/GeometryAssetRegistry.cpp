@@ -64,6 +64,18 @@ namespace hgl::graph
 
         Clear();
 
+        // 保活表里若仍有条目，说明关闭仲裁未证明设备静默（Clear 早退 / 闸门未开）。
+        // 此时唯一安全动作是泄漏并上报，绝不在这里补一次 delete。
+        if(retained_geometry.GetCount()>0)
+        {
+            if(IsGPURetireOpen())
+                PumpRetainedGeometry();
+
+            if(retained_geometry.GetCount()>0)
+                GLogError(u8"[GeometryAssetRegistry] 析构时仍有 %d 份拒绝退休的几何未回收"
+                          u8"（leak_and_report）",retained_geometry.GetCount());
+        }
+
         // 域随表关闭：表消失后，任何仍被别处持有的 GeometryHandle 都必须确定地
         // 解析失败，而不是读到旧表的槽位内存。
         slot_map.CloseDomain();
@@ -128,7 +140,7 @@ namespace hgl::graph
             else
             {
                 // 设备状态未证明 ⇒ 保活并记账（O1 = leak_and_report）。
-                NoteRetireRefusal("GeometryAssetRegistry::AdoptLoadedGeometry");
+                RetainRefusedGeometry(geometry,"GeometryAssetRegistry::AdoptLoadedGeometry");
             }
 
             return(nullptr);
@@ -180,7 +192,7 @@ namespace hgl::graph
             if(IsGPURetireOpen())
                 GeometryFactoryInternal::Destroy(geometry);
             else
-                NoteRetireRefusal("GeometryAssetRegistry::AdoptRuntimeGeometry");
+                RetainRefusedGeometry(geometry,"GeometryAssetRegistry::AdoptRuntimeGeometry");
 
             return(nullptr);
         }
@@ -194,7 +206,7 @@ namespace hgl::graph
             if(IsGPURetireOpen())
                 GeometryFactoryInternal::Destroy(geometry);
             else
-                NoteRetireRefusal("GeometryAssetRegistry::AdoptRuntimeGeometry(duplicate)");
+                RetainRefusedGeometry(geometry,"GeometryAssetRegistry::AdoptRuntimeGeometry(duplicate)");
 
             return existing->GetGeometry();
         }
@@ -210,7 +222,7 @@ namespace hgl::graph
             if(IsGPURetireOpen())
                 GeometryFactoryInternal::Destroy(geometry);
             else
-                NoteRetireRefusal("GeometryAssetRegistry::AdoptRuntimeGeometry(shell)");
+                RetainRefusedGeometry(geometry,"GeometryAssetRegistry::AdoptRuntimeGeometry(shell)");
 
             return(nullptr);
         }
@@ -293,6 +305,41 @@ namespace hgl::graph
         record.identity_deferred = true;
 
         retiring.Add(record);
+    }
+
+    void GeometryAssetRegistry::RetainRefusedGeometry(Geometry *geometry,const char *what)
+    {
+        if(!geometry)
+            return;
+
+        const char *tag = what ? what : "GeometryAssetRegistry::RetainRefusedGeometry";
+
+        // 拒绝必须可观测：保留既有的计数口径（关闭报告 / 契约测试都读它）。
+        NoteRetireRefusal(tag);
+
+        // 设备已证明可安全退休 ⇒ 就地销毁是安全的。
+        if(IsGPURetireOpen())
+        {
+            GeometryFactoryInternal::Destroy(geometry);
+            return;
+        }
+
+        // 设备状态未证明 ⇒ 保活。绝不在此 delete，也绝不丢弃指针（O1 = leak_and_report）。
+        retained_geometry.Add(geometry);
+
+        GLogWarning(u8"[GeometryAssetRegistry] 拒绝退休的几何已保活（%d 份）: %s",
+                    retained_geometry.GetCount(),tag);
+    }
+
+    void GeometryAssetRegistry::PumpRetainedGeometry()
+    {
+        if(retained_geometry.GetCount()==0 || !IsGPURetireOpen())
+            return;
+
+        for(Geometry *geometry:retained_geometry)
+            GeometryFactoryInternal::Destroy(geometry);
+
+        retained_geometry.Clear();
     }
 
     void GeometryAssetRegistry::ReclaimDeferredIdentities()
@@ -712,7 +759,11 @@ namespace hgl::graph
     int GeometryAssetRegistry::PumpGeometryRetirement(const int max_records,
                                                       const SubmissionCompletionOracle *oracle)
     {
-        // 每轮第一步：接回槽表真正交还的载荷（最后一次借用已归还），解除对应记录的
+        // 每轮第一步：闸门已开则销毁拒绝退休期间保活的几何；未开则原样保留。
+        // 必须排在早退之前 —— 否则「只有保活项、没有退休记录」的那一轮永远不会冲刷。
+        PumpRetainedGeometry();
+
+        // 每轮第二步：接回槽表真正交还的载荷（最后一次借用已归还），解除对应记录的
         // identity_deferred。必须排在「退休表为空就早退」之前 —— 否则封缄之后才归还的
         // 载荷永远没人接，既是泄漏也让 BorrowHeld 记录无从恢复。
         ReclaimDeferredIdentities();
@@ -923,6 +974,7 @@ namespace hgl::graph
         // R4-b/R4-c：受理过退休的句柄已经不在 `assets` 里，必须单独排空。
         // 走不完的记录（注册表已换代等）封缄后原样留在表里随注册器消失：宁可泄漏也不按旧行号归还。
         PumpGeometryRetirement();
+        PumpRetainedGeometry();
         SealOutstandingRetirements("GeometryAssetRegistry::Clear");
     }
 }//namespace hgl::graph

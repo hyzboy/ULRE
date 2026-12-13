@@ -27,7 +27,9 @@ namespace hgl::graph
         // 由关闭报告计入残留（O1 = leak_and_report），与 OnUnloadPayload 同一口径。
         if(geometry && registry && !registry->IsGPURetireOpen())
         {
-            registry->NoteRetireRefusal("GeometryAsset::~GeometryAsset");
+            // 只记账会让指针随析构一起丢失：交给注册表保活，关闭静默点统一回收。
+            registry->RetainRefusedGeometry(geometry,"GeometryAsset::~GeometryAsset");
+            geometry=nullptr;
             return;
         }
 
@@ -298,7 +300,7 @@ namespace hgl::graph
             else
             {
                 // 设备状态未证明 ⇒ 保活并上报（O1 = leak_and_report），绝不赌析构。
-                registry->NoteRetireRefusal("GeometryAsset::CommitGeometry(late)");
+                registry->RetainRefusedGeometry(geo,"GeometryAsset::CommitGeometry(late)");
             }
 
             return(false);
@@ -311,7 +313,7 @@ namespace hgl::graph
             async_request_id=0;
 
             if(registry && !registry->IsGPURetireOpen())
-                registry->NoteRetireRefusal("GeometryAsset::CommitGeometry(closing)");
+                registry->RetainRefusedGeometry(geo,"GeometryAsset::CommitGeometry(closing)");
             else
             {
                 if(registry)
@@ -332,7 +334,7 @@ namespace hgl::graph
             if(!registry || registry->IsGPURetireOpen())
                 GeometryFactoryInternal::Destroy(geo);
             else
-                registry->NoteRetireRefusal("GeometryAsset::CommitGeometry(duplicate)");
+                registry->RetainRefusedGeometry(geo,"GeometryAsset::CommitGeometry(duplicate)");
 
             return(true);
         }

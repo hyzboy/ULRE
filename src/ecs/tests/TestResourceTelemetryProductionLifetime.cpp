@@ -56,6 +56,7 @@
 #include <hgl/graph/asset/GeometryAsset.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/asset/PrimitiveAssetRegistry.h>
+#include "LifecycleTestAccess.h"
 #include <hgl/graph/asset/PrimitiveAssetSpec.h>
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/geo/VKGeometry.h>
@@ -1043,7 +1044,7 @@ namespace
                   "PL8 图元槽表发布后发布者计数必须上升");
 
             // Clear()：先摘出边（几何卸载准入不再被早已不存在的图元阻塞），再失效身份。
-            prim->ClearForTests();
+            PrimitiveAssetRegistryTestAccess::Clear(*prim);
             Check(0u == dep->DependentCount(geo_ref),
                   "PL8 Clear 必须先摘掉图元→几何出边（否则几何永远卸载不掉）");
             Check(prim->Resolve(ph) == nullptr,
@@ -1196,7 +1197,7 @@ namespace
                 if (!Check(held.IsValid() && held.Get() == asset, "PL9-3 前置借用必须成功"))
                     break;
 
-                prim->ClearForTests();
+                PrimitiveAssetRegistryTestAccess::Clear(*prim);
 
                 Check(prim->Resolve(ph) == asset, "PL9-3 Clear 借用中的身份必须保留");
                 Check(prim->DeferredEntryCount() == 1u, "PL9-3 Clear 必须把借用中的条目转入延迟表");

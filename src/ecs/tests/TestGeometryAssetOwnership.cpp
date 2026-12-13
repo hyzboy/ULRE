@@ -158,10 +158,12 @@ namespace
         Check(registry.GetRefusedRetirementCount()==retirements0+1,"保活要计一次退休拒绝");
         Check(registry.GetRefusedAdmissionCount()==admissions0,"退休拒绝不该串进准入桶");
 
-        // 模拟关闭流程后续拿到设备证据：此时才允许销毁，且只由持有者负责。
+        // 模拟关闭流程后续拿到设备证据：此时才允许销毁，且只由注册表（保活表所有者）负责。
         registry.SetGPURetireOpen(true);
-        delete geo;
+        Check(registry.GetRetainedGeometryCount()==1,"拒绝退休的几何必须由注册表保活，不得丢指针");
+        GeometryAssetRegistryTestAccess::PumpRetained(registry);
         Check(CountedGeometry::live==0,"退休位打开后才可安全释放");
+        Check(registry.GetRetainedGeometryCount()==0,"推进后保活表必须清空");
     }
 
     void TestDuplicateCommitRetireOpen()
@@ -209,9 +211,9 @@ namespace
         Check(registry.GetRefusedRetirementCount()==retirements0+2,"~GeometryAsset 再记一次退休拒绝");
 
         registry.SetGPURetireOpen(true);
-        delete first;
-        delete second;
-        Check(CountedGeometry::live==0,"退休位打开后测试自行清账，不掩盖真实泄漏");
+        GeometryAssetRegistryTestAccess::PumpRetained(registry);
+        Check(CountedGeometry::live==0,"退休位打开后由注册表统一清账，不掩盖真实泄漏");
+        Check(registry.GetRetainedGeometryCount()==0,"保活表必须清空");
     }
 
     void TestDestructorGate()
@@ -231,8 +233,8 @@ namespace
         Check(registry.GetRefusedRetirementCount()==retirements0+1,"~GeometryAsset 应计一次退休拒绝");
 
         registry.SetGPURetireOpen(true);
-        delete geo;
-        Check(CountedGeometry::live==0,"设备证据到位后由持有者释放");
+        GeometryAssetRegistryTestAccess::PumpRetained(registry);
+        Check(CountedGeometry::live==0,"设备证据到位后由注册表统一释放");
     }
 
     // ── GO-1：几何身份表契约（rh4-geometry-owner）─────────────────────────────

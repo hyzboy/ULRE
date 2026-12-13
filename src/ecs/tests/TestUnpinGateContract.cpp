@@ -36,6 +36,7 @@
  */
 
 #include <hgl/graph/asset/MaterialDataBlockRegistry.h>
+#include "LifecycleTestAccess.h"
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/module/MaterialTextureReferencePool.h>
 #include <hgl/io/FileInputStream.h>
@@ -173,10 +174,10 @@ namespace
               "记下的序号换算出的阈值必须晚于该次提交");
 
         // 空表在两种闸门状态下都必须安全，且不产生残留。
-        registry.Clear();
+        mtl::MaterialDataBlockRegistryTestAccess::Clear(registry);
         Check(0 == registry.GetRetainedCount(), "退休位关闭时空表不得计入残留");
         registry.SetGPURetireOpen(true);
-        registry.Clear();
+        mtl::MaterialDataBlockRegistryTestAccess::Clear(registry);
         Check(0 == registry.GetRetainedCount(), "退休位开启时空表不得计入残留");
         Check(0 == registry.GetCount(), "空表清空后仍为空");
         Check(30ull == registry.GetRetireSubmitSerial(),

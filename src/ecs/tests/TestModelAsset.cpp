@@ -15,6 +15,7 @@
 //   8. 进程内默认表：未登记时 `RequestModelAsset` 返回 nullptr。
 
 #include <hgl/graph/asset/ModelAsset.h>
+#include "LifecycleTestAccess.h"
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -115,7 +116,7 @@ namespace
         EXPECT(registry.GetChildTaskCount() == 0);
         EXPECT(registry.Find("pack(res):Chess/Other.Scene.model") == other);
 
-        registry.Clear();
+        ModelAssetRegistryTestAccess::Clear(registry);
         EXPECT(registry.GetCount() == 0);
 
         return true;
@@ -456,7 +457,7 @@ namespace
             EXPECT(borrow.IsValid());
             EXPECT(borrow.Get() == asset);
 
-            registry.Clear();                          // 有借用 ⇒ 载荷转入保活名单
+            ModelAssetRegistryTestAccess::Clear(registry);                          // 有借用 ⇒ 载荷转入保活名单
 
             EXPECT(borrow.Get() == asset);             // 借用期不得物理销毁
             EXPECT(borrow->IsClosing());               // 清表必须关闭准入
