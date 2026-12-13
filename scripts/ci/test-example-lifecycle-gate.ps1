@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     在临时目录里构造最小 example 树，分别用 scan-example-lifecycle.ps1 与
-    check-example-lifecycle.ps1 -RequireZero 验证：
+    check-example-lifecycle.ps1（零容忍）验证：
 
     - 违规样例（delete 几何、SAFE_CLEAR(vdm)、new VertexDataManager、
       注册表 Clear、vkDestroy*）必须被判为命中 / 门禁失败；
@@ -67,6 +67,7 @@ class BadApp : public hgl::WorkObject
             registry->Clear();
         vdm = new VertexDataManager(nullptr, {});
         vkDestroyBuffer(nullptr, 0, nullptr);
+        std::exit(3);
     }
 };
 '@
@@ -83,8 +84,8 @@ class BadApp : public hgl::WorkObject
         Assert ($cats -contains $expect) "识别类别 $expect"
     }
 
-    & $check -Root $root -RequireZero | Out-Null
-    Assert ($LASTEXITCODE -ne 0) "check-example-lifecycle -RequireZero 拒绝违规样例"
+    & $check -Root $root | Out-Null
+    Assert ($LASTEXITCODE -ne 0) "check-example-lifecycle 零容忍拒绝违规样例"
 
     # ── 合法样例 ─────────────────────────────────────────────────────────────
     Set-Content -LiteralPath (Join-Path $exampleDir "Bad.cpp") -Encoding ASCII -Value @'
@@ -110,8 +111,8 @@ class GoodApp : public hgl::WorkObject
     Assert ($LASTEXITCODE -eq 0) "合法样例审计返回 0"
     Assert (@($scan2.findings).Count -eq 0) "合法样例 0 命中（注释已剥离）"
 
-    & $check -Root $root -RequireZero | Out-Null
-    Assert ($LASTEXITCODE -eq 0) "check-example-lifecycle -RequireZero 接受合法样例"
+    & $check -Root $root | Out-Null
+    Assert ($LASTEXITCODE -eq 0) "check-example-lifecycle 零容忍接受合法样例"
 }
 finally {
     if (-not $KeepTemp) {

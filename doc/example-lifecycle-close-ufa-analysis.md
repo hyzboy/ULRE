@@ -370,7 +370,7 @@ BLM RTT TDMB CIC CSM PHYS01 PHYS02 PHYS03 PHYS04  ……全部 exit=0 closed=5~6
 | `TestMultiWorldCloseGPU` | 55 项全部通过，跳过 0 项（真实设备） |
 | `TestBufferHandleLifecycle` | 744 项全部通过 |
 | `TestLifecycleCompileFence` | 编译期断言通过 |
-| `check-example-lifecycle.ps1 -RequireZero` | 通过（示例树 0 命中） |
+| `check-example-lifecycle.ps1`（默认即零容忍） | 通过（示例树 0 命中） |
 | `test-example-lifecycle-gate.ps1` | 通过（负例全部被拒） |
 
 ### 9.3 门禁矩阵（按缺陷产生路线定制，秒级）
@@ -383,7 +383,7 @@ BLM RTT TDMB CIC CSM PHYS01 PHYS02 PHYS03 PHYS04  ……全部 exit=0 closed=5~6
 | `TestPipelinePassTeardownGPU` | L3 单点 GPU | 通道获取/释放/析构的完整闭环（空通道形态） | 8 项通过 |
 | `TestAppFrameworkClose` | L3 | 宿主关闭幂等/重入/初始化边界 | 通过 |
 | `TestMultiWorldCloseGPU` | L3 | 多世界关闭 | 55 项通过 |
-| `check-example-lifecycle.ps1 -RequireZero` | CI | 示例树生命周期违规候选 | 0 命中 |
+| `check-example-lifecycle.ps1`（默认即零容忍） | CI | 示例树生命周期违规候选 | 0 命中 |
 | `test-example-lifecycle-gate.ps1` | CI | 门禁自身的负例自测 | 通过 |
 
 策略结论：这类缺陷的暴露不必依赖复杂示例。L1（源码不变量）能在毫秒级抓住

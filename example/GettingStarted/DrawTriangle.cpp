@@ -13,6 +13,8 @@
 #include<hgl/graph/module/GeometryManager.h>
 #include<hgl/mtl/MaterialResolver.h>
 
+#include "../Shared/ExampleBoundedRun.h"
+
 // 引入ECS相关头文件
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
@@ -163,6 +165,23 @@ public:
 
          return(true);
      }
+
+    /// 定帧退出（冒烟/CI 用）：`DT_FRAMES` 或全局 `ULRE_EXAMPLE_FRAMES`。
+    /// 只提交退出意图，帧循环由 `WorkManager::Run` 在安全帧边界结束，之后照常走
+    /// `PrepareClose → 析构 → Close` 的完整关闭仲裁（绝不在此终结进程）。
+    void Tick(double delta_time) override
+    {
+        WorkObject::Tick(delta_time);
+
+        bounded_run_.TickFrame();
+
+        if (bounded_run_.ShouldExit())
+            RequestExit(0);
+    }
+
+private:
+
+    ulre_example::BoundedRun bounded_run_{"DT"};
  };//class DrawTriangleApp:public WorkObject
 
 int os_main(int argc,os_char **argv)

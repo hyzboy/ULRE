@@ -26,7 +26,7 @@
     出现任何命中时返回非零退出码。
 
 .EXAMPLE
-    ./scripts/ci/scan-example-lifecycle.ps1 -Json scripts/ci/evidence/rh12-example-lifecycle-baseline.json
+    ./scripts/ci/scan-example-lifecycle.ps1 -Json out.json -FailOnViolation
 #>
 param(
     [string]$Root = "",
@@ -137,6 +137,11 @@ $script:Categories = @(
         Id      = 'scoped_clear_offscreen'
         Pattern = 'SAFE_CLEAR\s*\(\s*offscreen\s*\)'
         Note    = '示例手动拆除离屏子世界；应走显式作用域关闭'
+    }
+    [pscustomobject]@{
+        Id      = 'process_exit'
+        Pattern = '(?<![\w.])(?:::|std::)?_?exit\s*\(|\bExitProcess\s*\(|\babort\s*\(|\bstd\s*::\s*terminate\s*\('
+        Note    = '业务层直接终结进程：会跳过设备静默、资源退休与关闭报告；应改用 hgl::RequestAppExit(code) 并 return'
     }
 )
 

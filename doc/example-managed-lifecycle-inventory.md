@@ -1,4 +1,4 @@
-﻿# 示例托管生命周期清单（自动生成，需人工复核）
+# 示例托管生命周期清单（自动生成，需人工复核）
 
 生成时间：2026-12-09T19:55:31　构建目标：75　扫描源文件：83　命中文件：27　命中条目：76
 
@@ -402,10 +402,10 @@
 | 脚本 | 作用 | 模式 |
 | --- | --- | --- |
 | `scripts/ci/scan-example-lifecycle.ps1` | 审计：分类统计 + JSON/Markdown 输出 | 默认不影响退出码；`-FailOnViolation` 零容忍 |
-| `scripts/ci/check-example-lifecycle.ps1` | 门禁：与基线比对“禁止新增”，清零后改 `-RequireZero` | 超出基线或零容忍命中即失败 |
+| `scripts/ci/check-example-lifecycle.ps1` | 门禁：零容忍（无基线） | 任何命中即失败 |
 | `scripts/ci/test-example-lifecycle-gate.ps1` | 门禁负例自测：违规样例必须被拒、合法样例必须通过 | 任一断言失败即失败 |
 
-当前状态：示例树命中 **0 条 / 0 个文件**，`check-example-lifecycle.ps1 -RequireZero` 通过，
+当前状态：示例树命中 **0 条 / 0 个文件**，`check-example-lifecycle.ps1`（默认即零容忍） 通过，
 负例自测通过。
 
 ## 10. 编译期栅栏（D3 首批）
@@ -436,7 +436,7 @@
 | # | 交接文档验收项 | 状态 | 证据 |
 | --- | --- | --- | --- |
 | 1 | 全部保留示例有清单、权威所有者、构建与退出证据 | 满足（运行证据按阻塞项标注未验证） | 第 1、8 节；75 个构建目标全部登记 |
-| 2 | 业务层不再直接/间接销毁托管资源，不清空全局表 | 满足 | 词法扫描 0 命中；`-RequireZero` 通过；`VertexDataManager` 编译期栅栏 |
+| 2 | 业务层不再直接/间接销毁托管资源，不清空全局表 | 满足 | 词法扫描 0 命中；零容忍门禁通过；`VertexDataManager` 编译期栅栏 |
 | 3 | 窗口退出与定帧退出都走统一关闭，报告达合法终态 | 满足（26/28） | 26 个示例 `exit 0 + status=Closed + No live objects`；`MaterialErrorFallback`、`RenderToTextureColorDepth` 仍阻塞（第 8.6 节） |
 | 4 | Init 中途失败、重复关闭、重入、运行期移除不双释 | 满足（既有台架） | `TestAppFrameworkClose`（本轮构建并运行通过）、`TestMultiWorldCloseGPU`（既有） |
 | 5 | 共享资源被另一使用者持有时不提前释放 | 满足 | 借用池 + 注册表保活；`DualWorldShadows` 多世界通过 |

@@ -1,0 +1,38 @@
+name: example-lifecycle-gate
+
+# 示例生命周期门禁（零容忍）。
+#
+# 只跑脚本，不需要构建：扫描器分析 example/**/*.cpp|*.h 的文本模式，
+# 判定「业务层是否在手动销毁托管资源 / 越权释放 / 直接终结进程」。
+# 因为不依赖构建产物，这一步可以在 PR 上以秒级给出结论。
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'example/**'
+      - 'scripts/ci/**'
+      - '.github/workflows/example-lifecycle-gate.yml'
+  pull_request:
+    paths:
+      - 'example/**'
+      - 'scripts/ci/**'
+      - '.github/workflows/example-lifecycle-gate.yml'
+  workflow_dispatch:
+
+jobs:
+  gate:
+    name: zero-tolerance lifecycle gate
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Gate self-test (negative + positive fixtures)
+        shell: pwsh
+        run: ./scripts/ci/test-example-lifecycle-gate.ps1
+
+      - name: Example lifecycle gate
+        shell: pwsh
+        run: ./scripts/ci/check-example-lifecycle.ps1
