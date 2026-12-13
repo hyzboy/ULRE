@@ -231,7 +231,7 @@ namespace hgl::graph
     {
         // has_color 为真但 color_formats 为空 ⇒ 创建时补设备默认 surface format，仍是 1 个颜色附件
         const uint32_t color_count = tpl.has_color
-                                   ? (tpl.color_formats.empty() ? 1u : tpl.GetColorCount())
+                                   ? (tpl.color_formats.IsEmpty() ? 1u : tpl.GetColorCount())
                                    : 0u;
 
         return(color_count+(tpl.has_depth?1u:0u));
@@ -466,7 +466,7 @@ namespace hgl::graph
                     return(false);
                 }
 
-                spec.tpl.color_formats.push_back(fmt);
+                spec.tpl.color_formats.Add(fmt);
             }
         }
 

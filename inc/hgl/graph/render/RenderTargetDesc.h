@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 /**
  * RenderTargetDesc —— 渲染目标的声明式描述
@@ -17,7 +17,7 @@
 #include<hgl/vk/VK.h>
 #include<hgl/graph/ubo/EnvironmentInfo.h>
 #include<hgl/color/Color4f.h>
-#include<vector>
+#include<hgl/type/ValueArray.h>
 
 namespace hgl::graph{
 
@@ -42,7 +42,7 @@ struct RenderTargetDesc
     // ---- 附件 ----
 
     /// 颜色附件格式列表；has_color 为真且此处为空时，使用设备默认 surface format 的单附件
-    std::vector<VkFormat> color_formats;
+    ValueArray<VkFormat> color_formats;
 
     /// 是否有颜色附件。false 表示零颜色附件（depth-only，如 shadow map），
     /// 此时 color_formats 必须为空——Create 不会补设备默认格式。
@@ -154,7 +154,7 @@ public:
 
     uint32_t GetColorCount()const
     {
-        return static_cast<uint32_t>(color_formats.size());
+        return static_cast<uint32_t>(color_formats.GetCount());
     }
 };//struct RenderTargetDesc
 

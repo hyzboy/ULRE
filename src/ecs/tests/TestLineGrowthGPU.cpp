@@ -140,7 +140,7 @@ int main()
         return 1;
     }
 
-    RenderTargetLease rt = rtm->Create(RenderTargetDesc::OffscreenColorDepth(
+    RenderTargetOwnership rt = rtm->Create(RenderTargetDesc::OffscreenColorDepth(
         128, 128, AnsiString("LineGrowthProbe")));
     if (!Check(rt && rt->GetColorTexture(0) && rt->GetDepthTexture(),
                "LG-0 离屏颜色+深度目标必须创建成功"))

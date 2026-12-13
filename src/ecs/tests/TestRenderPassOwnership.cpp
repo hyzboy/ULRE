@@ -120,7 +120,7 @@ namespace
 
     static_assert(std::is_same_v<target_probe::ResolvedRenderTargetHandle, hgl::RenderTargetHandle>,
                   "RP-0 graph 作用域的 RenderTargetHandle 必须解析为代际句柄");
-    static_assert(!std::is_same_v<hgl::graph::RenderTargetLease, hgl::RenderTargetHandle>,
+    static_assert(!std::is_same_v<hgl::graph::RenderTargetOwnership, hgl::RenderTargetHandle>,
                   "RP-0 拥有型租约必须是独立类型，不得与代际句柄同名");
 
     // ── RP-1 失败不入缓存 ────────────────────────────────────────────────
@@ -532,9 +532,9 @@ namespace
         Check(SegmentContains(rt_cpp, "void RenderTargetManager::Release()", "\n}",
                               "target_slots.TryCloseAndTakeAlive(leftover, nullptr, &blockers)"),
               "RP-9 关闭身份域必须用原子「关闭 + 移交」");
-        Check(SegmentContains(rt_cpp, "void RenderTargetDeleter::operator()(IRenderTarget *rt)const",
+        Check(SegmentContains(rt_cpp, "void RenderTargetOwnership::reset()",
                               "\n}", "GLogError("),
-              "RP-9 租约销毁失败必须可见（不得静默泄漏）");
+              "RP-9 托管权归还失败必须可见（不得静默泄漏）");
 
         // ── RP-12 推迟回收的兜底（rh7-target-retire） ────────────────────
         // registry 条目缺失时若不处理，载荷既无人能解析、也无人登记 ⇒ 不可见泄漏。

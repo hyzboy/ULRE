@@ -4,7 +4,7 @@
 // （`Environment().GetRenderTarget()` 在同一帧里取、用完即弃），不需要句柄。
 // 真正跨帧的只有两类：
 //   1. 环境持有的「当前目标」—— 需要身份，才能在目标被 Destroy 后判定失效；
-//   2. 拥有者（OffscreenWorld / MainLightShadowSystem）—— 用 `RenderTargetLease`，已具备。
+//   2. 拥有者（OffscreenWorld / MainLightShadowSystem）—— 用 `RenderTargetOwnership`，已具备。
 //
 // 本测试钉住：
 //   TC-1 行为：按身份借用期间目标不会被销毁（释放推迟），归还后才交出载荷
@@ -144,9 +144,9 @@ namespace
               "TC-2 借用必须走管理器身份入口");
 
         // 2. 拥有者：用租约，不得回退成裸指针成员
-        Check(strstr(shadow_hdr.c_str(), "graph::RenderTargetLease cascade_rts[graph::kMaxShadowCascades]") != nullptr,
+        Check(strstr(shadow_hdr.c_str(), "graph::RenderTargetOwnership cascade_rts[graph::kMaxShadowCascades]") != nullptr,
               "TC-2 阴影级联用拥有型租约");
-        Check(strstr(world_hdr.c_str(), "RenderTargetLease  rt_;") != nullptr,
+        Check(strstr(world_hdr.c_str(), "RenderTargetOwnership  rt_;") != nullptr,
               "TC-2 离屏世界用拥有型租约");
 
         // 3. 捕获队列：按 id 索引，注册时只临时用指针

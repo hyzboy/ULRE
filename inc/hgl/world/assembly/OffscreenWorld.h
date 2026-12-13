@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 /**
  * OffscreenWorld —— 离屏世界（子世界）的标准设施
@@ -79,7 +79,7 @@ namespace hgl::graph
      * 离屏世界：持有离屏 RenderTarget + 独立 ECSContext + 必要的渲染系统
      *
      * 所有权：
-     * - RT 由 RenderTargetLease 持有（归 RenderTargetManager 管理）
+     * - RT 由 RenderTargetOwnership 持有（归 RenderTargetManager 管理）
      * - ECSContext 由本对象持有，析构时 Shutdown 后释放
      *
      * 渲染：内部调用 ECSContext::RenderTo()，与主窗口路径共用同一套帧驱动
@@ -180,7 +180,7 @@ namespace hgl::graph
         RenderContext *     render_context_  = nullptr;
 
         /// RT 的 RAII 句柄；声明在 world_ 之前，故析构时晚于 world_ 释放
-        RenderTargetLease  rt_;
+        RenderTargetOwnership  rt_;
 
         /// 本世界 pass 的剔除模式（取自 desc，显式声明）
         ecs::CullMode       cull_mode_       = ecs::CullMode::Inherit;

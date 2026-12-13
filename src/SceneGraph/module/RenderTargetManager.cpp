@@ -1,4 +1,4 @@
-﻿#include <cstdint>
+#include <cstdint>
 #include <vulkan/vulkan.h>
 #include <hgl/graph/GraphTypes.h>
 #include <hgl/graph/module/GraphModule.h>
@@ -54,51 +54,6 @@ RenderTargetManager::~RenderTargetManager()
     Release();
 }
 
-OffscreenRenderTarget *RenderTargetManager::CreateRTFromGraphicsContext(GraphicsContext *gc, RenderTargetObserver *observer,
-                                                                        const FramebufferInfo *fbi, const uint32_t slot_count)
-{
-    // Generate a default name from the extent
-    if(!fbi)
-        return(nullptr);
-
-    const VkExtent2D extent = fbi->GetExtent();
-    const AnsiString auto_name = "RT_" + AnsiString::numberOf(extent.width) + "x" + AnsiString::numberOf(extent.height);
-
-    return CreateRTFromGraphicsContext(gc, observer, auto_name, fbi, slot_count);
-}
-
-OffscreenRenderTarget *RenderTargetManager::CreateRTFromGraphicsContext(GraphicsContext *gc, RenderTargetObserver *observer,
-                                                                        const AnsiString &name, const FramebufferInfo *fbi, const uint32_t slot_count)
-{
-    if(!gc || !observer || !fbi)
-        return(nullptr);
-
-    RenderTargetManager *rtm = gc->GetRenderTargetManager();
-    if(!rtm)
-        return(nullptr);
-
-    return rtm->CreateOffscreenRT(observer, name, fbi, slot_count);
-}
-
-void RenderTargetDeleter::operator()(IRenderTarget *rt)const
-{
-    if(!rt)
-        return;
-
-    if(!manager)
-    {
-        delete rt;      // Manager 不可达时的兜底
-        return;
-    }
-
-    // Destroy 会拒绝「仍有借用」与「设备静默失败」两种情况。租约在这里交出
-    // 独占权，已经没有第二次机会表达「我还要它」，所以失败必须可见：
-    // 目标仍登记在管理器里（身份也仍有效），由管理器在关闭时统一回收或报泄漏。
-    if(!manager->Destroy(rt))
-        GLogError(u8"[RenderTargetLease] 目标析构未被受理（借用未归还或设备未静默）："
-                  u8"对象仍由 RenderTargetManager 登记，不会在此销毁");
-}
-
 bool RenderTargetManager::ResolveFramebufferInfo(const RenderTargetDesc &desc,FramebufferInfo &fbi)
 {
     auto *dev_attr = GetDevAttr();
@@ -108,10 +63,11 @@ bool RenderTargetManager::ResolveFramebufferInfo(const RenderTargetDesc &desc,Fr
     // 颜色格式：desc 显式给出的优先；has_color 为真且未给出时补设备默认 surface format。
     // has_color 为假时保持零颜色附件——depth-only（如 shadow map）不能有颜色附件，
     // 若在此无条件补默认格式，"仅深度"将无法表达。
-    std::vector<VkFormat> color_formats = desc.color_formats;
+    ValueArray<VkFormat> color_formats;
+    color_formats.Add(desc.color_formats);
 
-    if(desc.has_color && color_formats.empty())
-        color_formats.push_back(dev_attr->surface_format.format);
+    if(desc.has_color && color_formats.IsEmpty())
+        color_formats.Add(dev_attr->surface_format.format);
 
     for(const VkFormat fmt : color_formats)
     {
@@ -135,9 +91,9 @@ bool RenderTargetManager::ResolveFramebufferInfo(const RenderTargetDesc &desc,Fr
     return(true);
 }
 
-RenderTargetLease RenderTargetManager::Create(const RenderTargetDesc &desc)
+RenderTargetOwnership RenderTargetManager::Create(const RenderTargetDesc &desc)
 {
-    RenderTargetLease empty_handle;
+    RenderTargetOwnership empty_handle;
 
     if(!desc.IsValid())
         return(empty_handle);
@@ -169,7 +125,7 @@ RenderTargetLease RenderTargetManager::Create(const RenderTargetDesc &desc)
     rt->SetEnvironmentProfile(desc.env_profile);
 
     // 登记 desc，供 Resize() 按 desc 重建
-    for(RenderTargetEntry &entry : registry)
+    for(RenderTargetEntry &entry : Entries())
     {
         if(entry.rt == rt)
         {
@@ -178,13 +134,10 @@ RenderTargetLease RenderTargetManager::Create(const RenderTargetDesc &desc)
         }
     }
 
-    RenderTargetDeleter deleter;
-    deleter.manager = this;
-
-    return RenderTargetLease(rt, deleter);
+    return RenderTargetOwnership(this, rt);
 }
 
-RenderTargetLease RenderTargetManager::CreateFromSpec(const RenderTargetAssetSpec &spec,
+RenderTargetOwnership RenderTargetManager::CreateFromSpec(const RenderTargetAssetSpec &spec,
                                                        const uint32_t window_width,
                                                        const uint32_t window_height)
 {
@@ -193,29 +146,58 @@ RenderTargetLease RenderTargetManager::CreateFromSpec(const RenderTargetAssetSpe
     if(!spec.ToDesc(window_width, window_height, desc))
     {
         GLogError("[RenderTargetManager] CreateFromSpec: 规约非法（name=%s）", spec.name.c_str());
-        return RenderTargetLease();
+        return RenderTargetOwnership();
     }
 
     // 名字是 rt: 的寻址键，重名会让「这张纹理来自哪个 RT」变得不确定 ⇒ fail-fast
     if(Find(desc.name))
     {
         GLogError("[RenderTargetManager] CreateFromSpec: 同名 RenderTarget 已存在（%s）", desc.name.c_str());
-        return RenderTargetLease();
+        return RenderTargetOwnership();
     }
 
     return Create(desc);
 }
 
-RenderTargetLease RenderTargetManager::CreateFromSpecFile(const OSString &filename,
+RenderTargetOwnership RenderTargetManager::CreateFromSpecFile(const OSString &filename,
                                                            const uint32_t window_width,
                                                            const uint32_t window_height)
 {
     RenderTargetAssetSpec spec;
 
     if(!LoadRenderTargetAssetSpecFromTOML(filename, spec))
-        return RenderTargetLease();
+        return RenderTargetOwnership();
 
     return CreateFromSpec(spec, window_width, window_height);
+}
+
+void RenderTargetOwnership::reset()
+{
+    if(!target)
+    {
+        manager=nullptr;
+        return;
+    }
+
+    RenderTargetManager *m=manager;
+    IRenderTarget *const rt=target;
+
+    manager=nullptr;
+    target =nullptr;
+
+    if(!m)
+    {
+        // Manager 不可达（关停后期）⇒ 目标已经随设备/注册表一起收走，此处不碰。
+        GLogError(u8"[RenderTargetOwnership] 无管理器可归还目标 %p（关停期已收权，不在此销毁）",(void *)rt);
+        return;
+    }
+
+    // 这只是**提交释放意图**：Destroy 会拒绝「仍有借用」与「设备静默失败」两种情况。
+    // 被拒绝时目标仍登记在管理器里、身份也仍有效，由管理器在关闭时统一回收或报泄漏，
+    // ——提交方没有第二次机会表达「我还要它」，所以失败必须是可见的。
+    if(!m->Destroy(rt))
+        GLogError(u8"[RenderTargetOwnership] 释放请求未被受理（借用未归还或设备未静默）："
+                  u8"对象仍由 RenderTargetManager 登记，不会在此销毁");
 }
 
 OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetObserver *observer,
@@ -332,7 +314,7 @@ OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetObserv
         if(register_debug_capture && ULRE_DEBUG_ON(DebugBridge))
             rt->RegisterDebugCapture(name.c_str());
 
-        // 登记入注册表：所有权归本 Manager，推荐用 RenderTargetLease（RAII），
+        // 登记入注册表：所有权归本 Manager，创建方拿到的只是 RenderTargetOwnership（释放意图凭证），
         // 裸指针场景用 Destroy()，不得手动 delete。带信息一并登记 ⇒ Destroy 时归还。
         RenderTargetEntry entry;
         entry.name       = name;
@@ -351,7 +333,7 @@ OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetObserv
             return(nullptr);
         }
 
-        registry.push_back(entry);
+        registry.Add(new RenderTargetEntry(entry));
 
         band_guard.Dismiss();   // 带的所有权移交 registry（由 Destroy 归还）
 
@@ -540,7 +522,7 @@ bool RenderTargetManager::Resize(IRenderTarget *rt,const uint32_t width,const ui
     if(!rt || width == 0 || height == 0)
         return(false);
 
-    for(RenderTargetEntry &entry : registry)
+    for(RenderTargetEntry &entry : Entries())
     {
         if(entry.rt != rt)
             continue;
@@ -586,8 +568,10 @@ bool RenderTargetManager::Destroy(IRenderTarget *rt)
     if(!rt)
         return(false);
 
-    for(auto it = registry.begin(); it != registry.end(); ++it)
+    for(int it_index=0;it_index<registry.GetCount();++it_index)
     {
+        RenderTargetEntry *const it=registry[it_index];
+
         if(it->rt != rt)
             continue;
 
@@ -662,7 +646,7 @@ bool RenderTargetManager::Destroy(IRenderTarget *rt)
         if(Texture2D *texture=rt->GetDepthTexture())
             attachments.Add(texture);
 
-        registry.erase(it);
+        registry.DeleteAt(it_index);
         delete rt;
         for(Texture2D *texture:attachments)
             tex_manager->Destory(texture);
@@ -674,7 +658,7 @@ bool RenderTargetManager::Destroy(IRenderTarget *rt)
 
 IRenderTarget *RenderTargetManager::Find(const AnsiString &name)const
 {
-    for(const RenderTargetEntry &entry : registry)
+    for(const RenderTargetEntry &entry : Entries())
     {
         if(entry.name == name)
             return entry.rt;
@@ -693,7 +677,7 @@ void RenderTargetManager::Release()
     {
         ValueArray<IRenderTarget *> snapshot;
 
-        for (const RenderTargetEntry &entry : registry)
+        for (const RenderTargetEntry &entry : Entries())
             if (entry.rt)
                 snapshot.Add(entry.rt);
 
@@ -703,7 +687,7 @@ void RenderTargetManager::Release()
 
     // 仍有登记 ⇒ 被借用（Destroy 拒绝）或走了推迟回收。关闭身份域并取走
     // 无借用载荷；借用中的按 fail-closed 保留（宁可关停期泄漏，也不 UAF）。
-    if (!registry.empty())
+    if (!registry.IsEmpty())
     {
         RenderTargetSlotMap::CloseBlockers blockers;
 
@@ -715,8 +699,10 @@ void RenderTargetManager::Release()
         {
             IRenderTarget *rt = leftover[i];
 
-            for (auto it = registry.begin(); it != registry.end(); ++it)
+            for (int it_index = 0; it_index < registry.GetCount(); ++it_index)
             {
+                RenderTargetEntry *const it = registry[it_index];
+
                 if (it->rt != rt)
                     continue;
 
@@ -737,7 +723,7 @@ void RenderTargetManager::Release()
                         attachments.Add(texture);
                 }
 
-                registry.erase(it);
+                registry.DeleteAt(it_index);
                 delete rt;
 
                 if (tex_manager)
@@ -753,10 +739,10 @@ void RenderTargetManager::Release()
             GLogWarning("[RenderTargetManager] 关闭时仍有 %u 个目标借用未归还；"
                         "剩余 %u 个目标按 fail-closed 保留（不 UAF，仅在关停期泄漏）",
                         blockers.borrow_slots,
-                        static_cast<uint32>(registry.size()));
+                        static_cast<uint32>(registry.GetCount()));
         }
 
-        registry.clear();
+        registry.Clear();
     }
 
     // 借用已归还的推迟载荷：此时才可能真正回收。
@@ -778,8 +764,10 @@ void RenderTargetManager::DrainDeferredTargets()
 
         bool found = false;
 
-        for (auto it = registry.begin(); it != registry.end(); ++it)
+        for (int it_index = 0; it_index < registry.GetCount(); ++it_index)
         {
+            RenderTargetEntry *const it = registry[it_index];
+
             if (it->rt != rt)
                 continue;
 
@@ -802,7 +790,7 @@ void RenderTargetManager::DrainDeferredTargets()
                     attachments.Add(texture);
             }
 
-            registry.erase(it);
+            registry.DeleteAt(it_index);
             delete rt;
 
             if (tex_manager)
@@ -832,7 +820,7 @@ void RenderTargetManager::OnResize(const VkExtent2D &extent)
     if(extent.width == 0 || extent.height == 0)
         return;
 
-    for(RenderTargetEntry &entry : registry)
+    for(RenderTargetEntry &entry : Entries())
     {
         if(!entry.rt)
             continue;

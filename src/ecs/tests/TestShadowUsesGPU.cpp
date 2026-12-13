@@ -486,9 +486,9 @@ int main()
             break;
 
         // 与 MainLightShadowSystem 建级联 RT 完全同一种 desc（depth-only / D32F）。
-        RenderTargetLease shadow_rt = rtm->Create(RenderTargetDesc::OffscreenDepthOnly(
+        RenderTargetOwnership shadow_rt = rtm->Create(RenderTargetDesc::OffscreenDepthOnly(
             64, 64, AnsiString("ShadowUsesProbe"), PF_D32F));
-        RenderTargetLease color_rt = rtm->Create(RenderTargetDesc::OffscreenColorDepth(
+        RenderTargetOwnership color_rt = rtm->Create(RenderTargetDesc::OffscreenColorDepth(
             64, 64, AnsiString("ShadowUsesColorProbe")));
 
         if (!Check(shadow_rt && shadow_rt->hasDepth() && shadow_rt->GetDepthTexture(),

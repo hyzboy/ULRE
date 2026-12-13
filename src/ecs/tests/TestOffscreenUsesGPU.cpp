@@ -401,7 +401,7 @@ int main()
 
         const int64_t audit_baseline = RenderTargetData::GetAuditResourceRefs();
 
-        RenderTargetLease rt = rtm->Create(RenderTargetDesc::OffscreenColorDepth(
+        RenderTargetOwnership rt = rtm->Create(RenderTargetDesc::OffscreenColorDepth(
             64, 64, AnsiString("OffscreenUsesProbe")));
         if (!Check(rt && rt->GetColorTexture(0) && rt->GetDepthTexture(),
                    "离屏颜色+深度目标必须创建成功且两类附件齐备"))

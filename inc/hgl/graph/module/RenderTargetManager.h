@@ -5,9 +5,9 @@
 #include<hgl/graph/render/RenderTargetDesc.h>
 #include<hgl/graph/asset/RenderTargetAsset.h>
 #include<hgl/core/GenerationalSlotMap.h>
-#include<hgl/core/ResourceBorrow.h>
-#include<memory>
-#include<vector>
+#include <hgl/core/ResourceBorrow.h>
+#include <hgl/type/ValueArray.h>
+#include <hgl/type/ManagedArray.h>
 
 namespace hgl::graph{
 
@@ -28,25 +28,70 @@ using RenderTargetSlotMap = GenerationalSlotMap<RenderTargetTag,IRenderTarget>;
 using RenderTargetBorrow = ResourceBorrow<RenderTargetTag,IRenderTarget>;
 
 /**
- * RenderTarget 的 RAII 句柄
+ * 渲染目标的**创建者托管权**（move-only）。
  *
- * 释放时自动向创建它的 RenderTargetManager 注销并销毁 RT，
- * 调用方不再需要（也不应该）手动 delete。
+ * 语义（rh6-target-steward）：
+ * - 它只表达「这块目标是本调用方请求创建的」；**物理销毁权始终在
+ *   `RenderTargetManager`**：析构只是提交一次 `Release` 意图，管理器的
+ *   `Destroy()` 会在借用清零、设备静默可证之后才真正回收，失败则保留并可重试。
+ * - 它不是「租约」：目标对象的有效期由管理器决定，不由本句柄决定。此前用
+ *   `std::unique_ptr<IRenderTarget>` 承载，把「提交意图」写成了「独占所有权」，
+ *   既违反禁用 STL 的约定，也让「谁真正销毁目标」这一问题出现两套答案。
+ *
+ * 需要**使用**目标（而不是创建它）时，一律走身份 + 借用：
+ * `RenderTargetHandle` → `BorrowRenderTarget(handle)`，绝不跨帧持裸指针。
  */
-struct RenderTargetDeleter
+class RenderTargetOwnership
 {
-    RenderTargetManager *manager = nullptr;
+private:
 
-    void operator()(IRenderTarget *rt) const;   // 定义见 RenderTargetManager.cpp
+    RenderTargetManager *   manager = nullptr;
+    IRenderTarget *         target  = nullptr;
+
+public:
+
+    RenderTargetOwnership()=default;
+    RenderTargetOwnership(RenderTargetManager *m,IRenderTarget *rt):manager(m),target(rt){}
+
+    RenderTargetOwnership(const RenderTargetOwnership &)=delete;
+    RenderTargetOwnership &operator=(const RenderTargetOwnership &)=delete;
+
+    RenderTargetOwnership(RenderTargetOwnership &&other) noexcept
+        : manager(other.manager),target(other.target)
+    {
+        other.manager=nullptr;
+        other.target=nullptr;
+    }
+
+    RenderTargetOwnership &operator=(RenderTargetOwnership &&other) noexcept
+    {
+        if(this!=&other)
+        {
+            reset();
+
+            manager=other.manager;
+            target=other.target;
+
+            other.manager=nullptr;
+            other.target=nullptr;
+        }
+
+        return *this;
+    }
+
+    /// 提交释放意图（由管理器裁决回收时机；被拒绝时目标保持有效并计入残留）。
+    ~RenderTargetOwnership(){ reset(); }
+
+    void reset();
+
+    IRenderTarget * get()        const {return target;}
+    IRenderTarget * operator->() const {return target;}
+
+    explicit operator bool()     const {return target!=nullptr;}
+    bool     operator==(std::nullptr_t)const{return target==nullptr;}
+    bool     operator!=(std::nullptr_t)const{return target!=nullptr;}
 };
 
-/// 拥有型租约：独占 IRenderTarget，析构即向 RenderTargetManager 注销并销毁。
-///
-/// 历史命名是 `RenderTargetHandle`，但它**不是**代际句柄，而是独占所有权租约；
-/// 该名字同时遮蔽了 `hgl::RenderTargetHandle`（`ResourceHandle<RenderTargetTag>`），
-/// 在 `hgl::graph` 作用域里写 `RenderTargetHandle` 会静默拿到这个 unique_ptr。
-/// 改名后两者不再冲突：身份用 `hgl::RenderTargetHandle`，所有权用本类型。
-using RenderTargetLease = std::unique_ptr<IRenderTarget, RenderTargetDeleter>;
 
 /**
  * 渲染目标管理器
@@ -55,9 +100,10 @@ using RenderTargetLease = std::unique_ptr<IRenderTarget, RenderTargetDeleter>;
  * - 唯一的离屏 RenderTarget 创建入口：`Create(const RenderTargetDesc &)`
  * - 持有并追踪所有由此创建的 RenderTarget（registry），提供统一回收与泄漏统计
  *
- * 所有权约定：
- * - 由本 Manager 创建的 RenderTarget 归 Manager 所有
- * - 推荐使用 RenderTargetLease（RAII）；裸指针场景用 Destroy()，不得手动 delete
+     * 所有权约定：
+ * - 由本 Manager 创建的 RenderTarget 归 Manager 所有；创建方拿到的是
+ *   `RenderTargetOwnership`（提交释放意图的凭证），**销毁权始终在管理器**。
+ * - 需要使用的目标一律 `RenderTargetHandle` + `BorrowRenderTarget`，不跨帧持裸指针。
  */
 GRAPH_MODULE_CLASS(RenderTargetManager)
 {
@@ -80,7 +126,67 @@ public:
 
 private:
 
-    std::vector<RenderTargetEntry> registry;
+    /// RT 登记表。`RenderTargetEntry` 持有 `AnsiString`/`RenderTargetDesc`（非平凡），
+    /// 因此用 `ManagedArray`（拥有指针）而不是 `ValueArray`（要求平凡可拷贝）。
+    ManagedArray<RenderTargetEntry> registry;
+
+    /// 让 `for(RenderTargetEntry &entry : Entries())` 在拥有型容器上成立（值迭代）。
+    /// 容器存的是 `RenderTargetEntry*`，直接范围 for 只能拿到指针，这里做一层薄视图。
+    class EntryView
+    {
+        RenderTargetEntry **begin_p;
+        RenderTargetEntry **end_p;
+
+    public:
+
+        EntryView(RenderTargetEntry **b,RenderTargetEntry **e):begin_p(b),end_p(e){}
+
+        struct iterator
+        {
+            RenderTargetEntry **p;
+
+            RenderTargetEntry &operator*()const{return **p;}
+            iterator &operator++(){++p;return *this;}
+            bool operator!=(const iterator &o)const{return p!=o.p;}
+        };
+
+        iterator begin()const{return iterator{begin_p};}
+        iterator end()  const{return iterator{end_p};}
+    };
+
+    class ConstEntryView
+    {
+        RenderTargetEntry *const *begin_p;
+        RenderTargetEntry *const *end_p;
+
+    public:
+
+        ConstEntryView(RenderTargetEntry *const *b,RenderTargetEntry *const *e):begin_p(b),end_p(e){}
+
+        struct iterator
+        {
+            RenderTargetEntry *const *p;
+
+            const RenderTargetEntry &operator*()const{return **p;}
+            iterator &operator++(){++p;return *this;}
+            bool operator!=(const iterator &o)const{return p!=o.p;}
+        };
+
+        iterator begin()const{return iterator{begin_p};}
+        iterator end()  const{return iterator{end_p};}
+    };
+
+          EntryView Entries()      {return EntryView     (registry.DataBegin(),registry.DataEnd());}
+    const ConstEntryView Entries()const{return ConstEntryView(registry.DataBegin(),registry.DataEnd());}
+
+    /// 按目标指针取登记下标；不在册返回 -1。
+    int  IndexOfTarget(const IRenderTarget *rt)const
+    {
+        for(int i=0;i<registry.GetCount();++i)
+            if(registry[i]&&registry[i]->rt==rt)
+                return i;
+        return -1;
+    }
 
     /// 目标身份表：**唯一物理所有者**。载荷就是 `IRenderTarget*`，
     /// 槽位身份在创建时发放，`Destroy` 时先失效再物理回收。
@@ -124,10 +230,10 @@ public: //FrameBuffer相关
 
 public: // 创建
 
-    /// [标准入口] 按描述子创建离屏渲染目标，返回 RAII 句柄
+    /// [标准入口] 按描述子创建离屏渲染目标，返回创建者托管权
     /// @param desc 描述子；未指定的格式字段由本函数按设备默认值解析
     /// @return 成功返回非空句柄；失败返回空句柄（desc 非法、设备/管理器缺失、附件创建失败）
-    RenderTargetLease Create(const RenderTargetDesc &desc);
+    RenderTargetOwnership Create(const RenderTargetDesc &desc);
 
     /**
      * [声明式入口] 按 RT 资产规约创建离屏渲染目标。
@@ -138,28 +244,22 @@ public: // 创建
      *
      * 同名 RT 已存在时拒绝创建（名字是 `rt:` 的寻址键，重名会让寻址有歧义）。
      */
-    RenderTargetLease CreateFromSpec(const RenderTargetAssetSpec &spec,
-                                      uint32_t window_width,
-                                      uint32_t window_height);
+    RenderTargetOwnership CreateFromSpec(const RenderTargetAssetSpec &spec,
+                                         uint32_t window_width,
+                                         uint32_t window_height);
 
     /// 读 TOML 规约再 `CreateFromSpec`（便于外部调参而不改代码）
-    RenderTargetLease CreateFromSpecFile(const OSString &filename,
-                                          uint32_t window_width,
-                                          uint32_t window_height);
+    RenderTargetOwnership CreateFromSpecFile(const OSString &filename,
+                                             uint32_t window_width,
+                                             uint32_t window_height);
 
     /// 内部实现：按已解析好的 FramebufferInfo 创建并登记
-    /// @note 供 Create() 与旧的静态便捷入口使用，新代码请用 Create()
+    /// @note 供 Create() 使用，新代码请用 Create()
     OffscreenRenderTarget *CreateOffscreenRT(RenderTargetObserver *observer,
                                              const AnsiString &name,
                                              const FramebufferInfo *fbi,
                                              const uint32_t slot_count=1,
                                              const bool register_debug_capture=true);
-
-    /// [Deprecated] 便捷静态入口，保留以兼容旧调用；新代码请用 Create(desc)
-    static OffscreenRenderTarget *CreateRTFromGraphicsContext(GraphicsContext *gc, RenderTargetObserver *observer,
-                                                              const FramebufferInfo *fbi, const uint32_t slot_count=1);
-    static OffscreenRenderTarget *CreateRTFromGraphicsContext(GraphicsContext *gc, RenderTargetObserver *observer,
-                                                              const AnsiString &name, const FramebufferInfo *fbi, const uint32_t slot_count=1);
 
 public: // 生命周期
 
@@ -205,7 +305,7 @@ public: // 生命周期
     }
 
     /// 当前仍存活（未销毁）的 RT 数量，用于泄漏追踪
-    uint32_t GetAliveCount()const{return static_cast<uint32_t>(registry.size());}
+    uint32_t GetAliveCount()const{return static_cast<uint32_t>(registry.GetCount());}
 
     /// 按名称查找已登记的 RT
     IRenderTarget *Find(const AnsiString &name)const;
