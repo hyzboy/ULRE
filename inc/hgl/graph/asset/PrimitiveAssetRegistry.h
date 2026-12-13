@@ -472,7 +472,7 @@ namespace hgl::graph
         /// 句柄域身份（0 = 尚未建域）。
         uint64 GetHandleDomain() const { return slot_map.GetDomain(); }
 
-    public:
+    private:
 
         /**
          * 清空条目：逐条走 `SettleEntry` 三态结算。
@@ -485,7 +485,17 @@ namespace hgl::graph
          *   · 表内条目全部结清后才作废剩余身份（含在途预留）。
          *
          * 本方法**不关闭域**（准入关闭仍由 `CloseHandles` / 设备关闭协议负责）。
+         *
+         * 私有：清表会让所有在册条目的身份失效，是关闭期仲裁动作。业务层若能在任意
+         * 时刻调用，等于给自己一个「悄悄端掉别人资产」的入口。
          */
         void Clear();
+
+        friend class GraphicsContext;
+
+    public:
+
+        /// 测试专用：在无上下文环境下验证结算语义（生产代码不得调用）。
+        void ClearForTests() { Clear(); }
     };//class PrimitiveAssetRegistry
 }//namespace hgl::graph

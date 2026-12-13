@@ -1576,7 +1576,7 @@ namespace
 
             const uint32_t refused0 = primitives.GetRefusedRetirementCount();
 
-            primitives.Clear();
+            primitives.ClearForTests();
 
             Check(refused0 + 1 == primitives.GetRefusedRetirementCount(),
                   "Primitive 注册表：退休闸关闭 ⇒ Clear 必须被拒并记账");
@@ -1584,7 +1584,7 @@ namespace
                   "空表被拒也不产生条目（拒绝路径不制造半成品）");
 
             primitives.SetGPURetireOpen(true);
-            primitives.Clear();
+            primitives.ClearForTests();
 
             Check(0 == primitives.GetCount(),
                   "开闸后空表 Clear 正常走完（拒绝不是永久锁死）");
