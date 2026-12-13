@@ -15,6 +15,7 @@
 
 #include <hgl/framework/AppFramework.h>
 #include <hgl/framework/WorkManager.h>
+#include <hgl/framework/AppExit.h>
 #include <hgl/graph/geo/GeometryVertexFormat.h>
 #include <hgl/graph/geo/LoadGeometry.h>
 #include <hgl/graph/geo/VKGeometry.h>
@@ -2624,8 +2625,7 @@ protected:
         if (probe_done_ || !geometry_ || !geometry2_)
             return;
 
-        // 定帧保护：Tick() 在 OnTick 返回后用 std::exit(0) 结束进程，探针若从未跑起来
-        // 会被静默判成“成功”⇒ 在最后一帧显式失败退出。
+        // 定帧保护：到达帧上限仍未跑起来 ⇒ 显式判失败（统一退出协议）。
         if (example_perf_frames > 0 && GetCurrentFrame() >= example_perf_frames)
         {
             probe_done_ = true;
@@ -2634,7 +2634,8 @@ protected:
             printf("[CUTPROBE] FAIL 探针未在定帧前完成（frames=%u pool_ready=%d retry=%d）\n",
                    GetCurrentFrame(), pool_ready_ ? 1 : 0, pool_retry_);
             fflush(stdout);
-            std::exit(1);
+            hgl::RequestAppExit(1);
+            return;
         }
 
         if (!pool_ready_)
@@ -2649,7 +2650,8 @@ protected:
                     g_probe_exit = 1;
                     printf("[CUTPROBE] FAIL 共享池准备失败（重试 %d 帧）\n", pool_retry_);
                     fflush(stdout);
-                    std::exit(1);
+                    hgl::RequestAppExit(1);
+                    return;
                 }
                 return;
             }
@@ -2666,10 +2668,9 @@ protected:
         probe_done_ = true;
         g_probe_exit = probe_failed_ ? 1 : 0;
 
-        // 框架在定帧处用 std::exit(0) 结束进程，os_main 的返回码走不到 ⇒ 判定失败时
-        // 直接以非 0 退出码结束（PASS 路径不变，仍由定帧退出，保留 done 行）
+        // 判定失败时以非 0 返回码请求退出；PASS 路径由定帧退出，保留 done 行。
         if (probe_failed_)
-            std::exit(1);
+            hgl::RequestAppExit(1);
     }
 };
 

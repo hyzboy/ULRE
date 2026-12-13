@@ -27,6 +27,7 @@
 #include<hgl/vk/VKFormat.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 #include<hgl/util/hash/FNV1a.h>
+#include<hgl/framework/AppExit.h>
 #include<hgl/type/String.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/log/Log.h>
@@ -206,7 +207,8 @@ namespace ulre_example
             if (!ComputeFrameDigest(rt, actual))
             {
                 printf("[%s] readback failed\n", tag);
-                std::exit(2);
+                hgl::RequestAppExit(2);
+                return;
             }
 
             if (s_perframe > 0)
@@ -243,7 +245,8 @@ namespace ulre_example
                     printf("[%s] PERFRAME %s：%u 帧，与首帧不同的帧数=%u（首帧 distinct=%u）\n",
                            tag, ok ? "PASS" : "FAIL", s_pf_frame, s_pf_diff, s_pf_first_distinct);
                     fflush(stdout);
-                    std::exit(ok ? 0 : 1);
+                    hgl::RequestAppExit(ok ? 0 : 1);
+                    return;
                 }
 
                 // ⚠ 钩子是**一次性**的（`VKSwapchainRenderTarget` 执行后即清除，见
@@ -278,11 +281,11 @@ namespace ulre_example
                        tag, static_cast<unsigned long long>(actual.fnv1a64));
 
             fflush(stdout);
-            std::exit(ok ? 0 : 1);
+            hgl::RequestAppExit(ok ? 0 : 1);
         });
     }
 
-    /// 安装 Raw RenderTarget 回读落盘钩子并在写盘后退出
+    /// 安装 Raw RenderTarget 回读落盘钩子并在写盘后请求统一退出
     inline void InstallRawDumpHook(hgl::graph::IRenderTarget * rt,
                                    const char * prefix,
                                    const char * tag)
@@ -290,14 +293,16 @@ namespace ulre_example
         if (!rt)
         {
             GLogError(u8"[%sDUMP] no render target", prefix ? prefix : "");
-            std::exit(2);
+            hgl::RequestAppExit(2);
+            return;
         }
 
         auto * srt = dynamic_cast<hgl::graph::SwapchainRenderTarget *>(rt);
         if (!srt)
         {
             GLogError(u8"[%sDUMP] not a swapchain RT", prefix ? prefix : "");
-            std::exit(2);
+            hgl::RequestAppExit(2);
+            return;
         }
 
         const hgl::AnsiString safe_tag = tag ? tag : "";
@@ -310,7 +315,8 @@ namespace ulre_example
             if (!hgl::graph::ReadbackColorTarget(srt, pixels, 0, &info) || pixels.empty())
             {
                 GLogError(u8"[%sDUMP] readback failed", safe_prefix.c_str());
-                std::exit(2);
+                hgl::RequestAppExit(2);
+                return;
             }
 
             const hgl::AnsiString filename = safe_prefix + "_" + safe_tag + "_"
@@ -320,11 +326,12 @@ namespace ulre_example
             if (hgl::filesystem::SaveMemoryToFile(hgl::ToOSString(filename), pixels.GetData(), pixels.size()) != static_cast<hgl::int64>(pixels.size()))
             {
                 GLogError(u8"[%sDUMP] open %s failed", safe_prefix.c_str(), filename.c_str());
-                std::exit(2);
+                hgl::RequestAppExit(2);
+                return;
             }
 
             GLogInfo(u8"[%sDUMP] wrote %s (%llu bytes)", safe_prefix.c_str(), filename.c_str(), static_cast<unsigned long long>(pixels.size()));
-            std::exit(0);
+            hgl::RequestAppExit(0);
         });
     }
 
@@ -381,7 +388,8 @@ namespace ulre_example
             if (!srt)
             {
                 GLogError(u8"[%s] no swapchain RT", tag ? tag : "SELF");
-                std::exit(2);
+                hgl::RequestAppExit(2);
+                return true;
             }
             InstallFrameDigestHook(srt, expected, tag);
             return true;
@@ -401,7 +409,8 @@ namespace ulre_example
             if (!srt)
             {
                 GLogError(u8"[%s] no swapchain RT", tag ? tag : "SELF");
-                std::exit(2);
+                hgl::RequestAppExit(2);
+                return true;
             }
             InstallFrameDigestHook(srt, expected, tag);
             return true;

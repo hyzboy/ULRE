@@ -1,4 +1,5 @@
 #include <hgl/framework/WorkManager.h>
+#include <hgl/framework/AppExit.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
@@ -121,7 +122,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
     void Fail(const char *reason)
     {
         GLogError(u8"[GMM] FAIL phase=%u frame=%u: %s", phase, frame, reason);
-        exit(1);
+        hgl::RequestAppExit(1);
     }
 
     MaterialRuntimeRowID SeedRow(uint32_t index) const
@@ -402,7 +403,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             Fail("world shutdown leaked owned GPU templates or parts");
         finished = true;
         GLogInfo(u8"[GMM] PASS stages, pending publication, routes, cache replay and GPU retirement");
-        exit(0);
+        hgl::RequestAppExit(0);
     }
 
     int ReadColor(const ValueArray<uint8_t> &pixels, const TextureReadbackInfo &info,
@@ -1041,7 +1042,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         if (frame >= frame_limit)
         {
             if (selfcheck && !finished) Fail("frame budget exhausted before acceptance completed");
-            exit(0);
+            hgl::RequestAppExit(0);
         }
     }
 

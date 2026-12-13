@@ -27,6 +27,7 @@
  */
 
 #include<hgl/framework/WorkManager.h>
+#include<hgl/framework/AppExit.h>
 #include "../Shared/ExampleBoundedRun.h"
 #include<hgl/graph/asset/GeometryPreset.h>      // WorkObject / RunFramework
 #include<hgl/vk/VKRenderTarget.h>
@@ -530,7 +531,8 @@ public:
         if (!rt)
         {
             std::printf("[DWS] no swapchain RT\n");
-            std::exit(2);
+            hgl::RequestAppExit(2);
+            return;
         }
 
         rt->SetInFrameReadbackHook([this, rt]()
@@ -550,13 +552,15 @@ public:
             if (!ulre_example::ComputeFrameDigest(rt, da))
             {
                 std::printf("[DWS] swapchain readback failed\n");
-                std::exit(2);
+                hgl::RequestAppExit(2);
+                return;
             }
 
             if (!child || !ulre_example::ComputeFrameDigest(child->GetRenderTarget(), db))
             {
                 std::printf("[DWS] child RT readback failed\n");
-                std::exit(2);
+                hgl::RequestAppExit(2);
+                return;
             }
 
             std::printf("[DWS] sample=%u  A(swapchain) %ux%u distinct=%u fnv=0x%016llX | "
@@ -572,7 +576,8 @@ public:
             {
                 std::printf("[DWS] FAIL: 摘要不空转守卫未过（A distinct=%u / B distinct=%u）\n",
                             da.distinct_byte_values, db.distinct_byte_values);
-                std::exit(1);
+                hgl::RequestAppExit(1);
+                return;
             }
 
             if (hook_frame == 1)
@@ -583,7 +588,8 @@ public:
                 if (!ConfigureWorldLight(child_world, kMainLightDirB2, 1.6f))
                 {
                     std::printf("[DWS] flip child light failed\n");
-                    std::exit(2);
+                    hgl::RequestAppExit(2);
+                    return;
                 }
                 std::printf("[DWS] --- 已翻转【离屏世界】主光（S0 -> S1）\n");
             }
@@ -612,7 +618,8 @@ public:
                 if (!ConfigureWorldLight(ecs_context, kMainLightDirA2, 1.5f))
                 {
                     std::printf("[DWS] flip main light failed\n");
-                    std::exit(2);
+                    hgl::RequestAppExit(2);
+                    return;
                 }
                 std::printf("[DWS] --- 已翻转【主世界】主光（S1 -> S2）\n");
             }
@@ -650,7 +657,8 @@ public:
                             static_cast<unsigned long long>(s2.b));
                 std::printf("[DWS] %s\n", fail ? "FAIL" : "PASS");
                 std::fflush(stdout);
-                std::exit(fail ? 1 : 0);
+                hgl::RequestAppExit(fail ? 1 : 0);
+                return;
             }
 
             InstallIsolationHook();     // 自续装

@@ -1,4 +1,5 @@
 #include <hgl/framework/WorkManager.h>
+#include <hgl/framework/AppExit.h>
 #include "../Shared/ExampleBoundedRun.h"
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKRenderTargetSwapchain.h>
@@ -697,7 +698,8 @@ public:
                 if (!rt)
                 {
                     printf("[ATSSELF] no swapchain RT\n");
-                    std::exit(2);
+                    hgl::RequestAppExit(2);
+                    return;
                 }
 
                 ulre_example::FrameDigest expect;
@@ -860,7 +862,8 @@ public:
                     const bool ok = clean && contract_done && contract_ok;
                     GLogInfo(u8"[D3-CONTRACT] selfcheck: %s (control, exit %d)",
                              ok ? "PASS" : "FAIL", ok ? 0 : 1);
-                    std::exit(ok ? 0 : 1);
+                    hgl::RequestAppExit(ok ? 0 : 1);
+                    return;
                 }
 
                 uint32_t changed = 0, brightened = 0, darkened = 0;
@@ -903,7 +906,8 @@ public:
                              && d4_commit_ok;
                 GLogInfo(u8"[D3-CONTRACT] selfcheck: %s (exit %d)",
                          ok ? "PASS" : "FAIL", ok ? 0 : 1);
-                std::exit(ok ? 0 : 1);
+                hgl::RequestAppExit(ok ? 0 : 1);
+                return;
             }
         }
     }

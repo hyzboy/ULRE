@@ -1,8 +1,39 @@
 #include<hgl/framework/WorkManager.h>
+#include<hgl/framework/AppExit.h>
+#include<hgl/log/Log.h>
 #include<hgl/time/Time.h>
 
 namespace hgl
 {
+    namespace
+    {
+        /// 进程内唯一的退出请求目标。帧循环或外部事件循环宿主在推进帧时绑定。
+        WorkObject *app_exit_target = nullptr;
+    }
+
+    void BindAppExitTarget(WorkObject *wo)
+    {
+        app_exit_target = wo;
+    }
+
+    void UnbindAppExitTarget(WorkObject *wo)
+    {
+        if (app_exit_target == wo)
+            app_exit_target = nullptr;
+    }
+
+    bool RequestAppExit(int exit_code)
+    {
+        if (!app_exit_target)
+        {
+            GLogError(u8"[EXIT] 退出请求没有宿主目标（未绑定 WorkObject），忽略请求");
+            return false;
+        }
+
+        app_exit_target->RequestExit(exit_code);
+        return true;
+    }
+
     WorkManager::~WorkManager()
     {
         // WorkObject 所有权归创建方（RunFramework 的 delete wo / Qt 外壳），此处只解引用。
@@ -13,6 +44,9 @@ namespace hgl
     {
         if (!wo)
             return;
+
+        // 外部事件循环（Qt/GTK）路径也在这里绑定，保证回调里的 RequestAppExit 有落点。
+        BindAppExitTarget(wo);
 
         if (!wo->GetECSContext())
             return;
@@ -50,6 +84,8 @@ namespace hgl
         cur_work_object = wo;
         last_frame_time = -1;
 
+        BindAppExitTarget(wo);
+
         Window *win = app_framework ? app_framework->GetWindow() : nullptr;
         const bool has_window = win != nullptr;
 
@@ -69,5 +105,6 @@ namespace hgl
         }
 
         cur_work_object = nullptr;
+        UnbindAppExitTarget(wo);
     }
 }//namespace hgl

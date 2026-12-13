@@ -66,6 +66,7 @@
 // 都落到 UnknownMaterialDomain，连对照实体也会变橙）。
 
 #include<hgl/framework/WorkManager.h>
+#include <hgl/framework/AppExit.h>
 #include "../Shared/ExampleBoundedRun.h"
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/graph/asset/GeometryPreset.h>
@@ -93,7 +94,7 @@
 
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
-#include<cstdlib>     // getenv / atoi / std::exit（示例的定帧退出开关）
+#include<cstdlib>     // getenv / atoi
 
 using namespace hgl;
 using namespace hgl::graph;
@@ -467,7 +468,7 @@ public:
         if (++frame_seen >= exit_frames)
         {
             GLogInfo(u8"[MaterialErrorFallback] 已跑满 %u 帧，退出", frame_seen);
-            std::exit(0);
+            hgl::RequestAppExit(0);
         }
     }
 };//class MaterialErrorFallbackApp

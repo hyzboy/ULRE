@@ -4,6 +4,7 @@
 // GIMM_GPU_CHECK=1 with GIMM_FRAMES>=14 validates the ten GPU mesh buckets.
 
 #include <hgl/framework/WorkManager.h>
+#include <hgl/framework/AppExit.h>
 #include <hgl/graph/geo/VertexDataManager.h>
 #include <hgl/graph/geo/GeometryCreater.h>
 #include <hgl/graph/asset/PrimitiveAsset.h>
@@ -278,7 +279,8 @@ public:
         if (gpu_check && example_frame_seen >= example_perf_frames && !gpu_check_completed)
         {
             GLogError(u8"[GIMM] GPU check did not complete before frame limit");
-            exit(1);
+            hgl::RequestAppExit(1);
+            return;
         }
         if (!gpu_check || gpu_check_scheduled || example_frame_seen < 12u)
             return;
@@ -287,7 +289,8 @@ public:
         if (!target)
         {
             GLogError(u8"[GIMM] GPU check requires a swapchain");
-            exit(1);
+            hgl::RequestAppExit(1);
+            return;
         }
         gpu_check_scheduled = true;
         target->SetInFrameReadbackHook([this]()
@@ -299,7 +302,10 @@ public:
             if (!data_block
              || !ulre_example::CheckInstancingRows(world, data_block,
                                                    ulre_example::InstancingGroups::MeshColumns, "GIMM"))
-                exit(1);
+            {
+                hgl::RequestAppExit(1);
+                return;
+            }
             gpu_check_completed = true;
             GLogInfo(u8"[GIMM] GPU instance row validation passed");
         });

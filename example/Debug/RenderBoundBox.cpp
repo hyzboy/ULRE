@@ -9,6 +9,7 @@
 // 5. CameraSystem配置为ViewModel控制模式
 
 #include<hgl/framework/WorkManager.h>
+#include<hgl/framework/AppExit.h>
 #include "../Shared/ExampleBoundedRun.h"
 #include<hgl/graph/geo/VertexDataManager.h>
 #include<hgl/log/Log.h>
@@ -149,14 +150,16 @@ private:
             {
                 GLogError(u8"[RBB] FAIL: bounding-box program topology=%s, expected lines",
                           program ? GetPrimitiveTypeName(program->GetPrimitiveType()) : "missing");
-                exit(1);
+                hgl::RequestAppExit(1);
+                return;
             }
         }
         ValueArray<uint8_t> pixels;
         if (bounding_boxes.empty() || !ReadbackColorTarget(target, pixels) || pixels.IsEmpty())
         {
             GLogError(u8"[RBB] FAIL: wireframe frame readback unavailable");
-            exit(1);
+            hgl::RequestAppExit(1);
+            return;
         }
         hash::FNV1aHasher64 digest;
         digest.AppendBytes(pixels.GetData(), pixels.GetCount());
@@ -165,7 +168,7 @@ private:
         if (++selfcheck_samples == 3u)
         {
             GLogInfo(u8"[RBB] PASS: bounding-box programs use lines across three rendered frames");
-            exit(0);
+            hgl::RequestAppExit(0);
         }
     }
 
@@ -540,7 +543,8 @@ public:
             return;        if (++selfcheck_frame >= 60u)
         {
             GLogError(u8"[RBB] FAIL: wireframe self-check frame budget exhausted");
-            exit(1);
+                hgl::RequestAppExit(1);
+                return;
         }
         if (selfcheck_frame >= 8u)
         {
@@ -548,7 +552,8 @@ public:
             if (!target)
             {
                 GLogError(u8"[RBB] FAIL: wireframe self-check requires a swapchain");
-                exit(1);
+                    hgl::RequestAppExit(1);
+                    return;
             }
             target->SetInFrameReadbackHook([this]() { CheckWireframe(); });
         }

@@ -11,6 +11,7 @@
 //                       （`rttdump_<tag>_WxH_fmt.raw`）
 
 #include<hgl/framework/WorkManager.h>
+#include<hgl/framework/AppExit.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKOffscreenRenderTarget.h>
 #include<hgl/graph/asset/PrimitiveAsset.h>
@@ -581,13 +582,15 @@ public:
                     if (ofnv != kOffFNV)
                     {
                         printf("[RTTORT] FAIL（期望 fnv=0x%016llX）\n", (unsigned long long)kOffFNV);
-                        std::exit(1);
+                        hgl::RequestAppExit(1);
+                        return;
                     }
                 }
                 else
                 {
                     printf("[RTTORT] offscreen readback failed\n");
-                    std::exit(2);
+                    hgl::RequestAppExit(2);
+                    return;
                 }
             }
         }

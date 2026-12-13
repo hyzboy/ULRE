@@ -23,6 +23,7 @@
 // 且各自 `distinct >= 256`（抓"整帧只剩清屏色"）。任一不满足退出 1。
 // `SKYSHOW_MODE=<0..4>` 可指定起始模式（交互用），与自检互斥。
 #include<hgl/framework/WorkManager.h>
+#include<hgl/framework/AppExit.h>
 #include "../Shared/ExampleBoundedRun.h"
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/graph/asset/GeometryPreset.h>
@@ -444,7 +445,8 @@ private:
         if (!rt)
         {
             GLogError(u8"[SKYSHOW] 没有 swapchain 渲染靶");
-            std::exit(2);
+            hgl::RequestAppExit(2);
+            return;
         }
 
         // 钩子是**帧内**回读（渲染完、present 前）⇒ 每次都要重装，且一次性。
@@ -455,7 +457,8 @@ private:
             if (!ulre_example::ComputeFrameDigest(rt, digest))
             {
                 GLogError(u8"[SKYSHOW] %s 帧摘要读回失败", kPresets[slot].label);
-                std::exit(2);
+                hgl::RequestAppExit(2);
+                return;
             }
 
             g_cycle_digest[slot] = digest;
@@ -494,7 +497,7 @@ private:
             GLogInfo(u8"[SKYSHOW] CYCLE %s：%d 档全链热切完成",
                      ok ? "PASS" : "FAIL", kModeCount);
 
-            std::exit(ok ? 0 : 1);
+            hgl::RequestAppExit(ok ? 0 : 1);
         });
     }
 

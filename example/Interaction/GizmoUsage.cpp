@@ -8,6 +8,7 @@
 */
 
 #include<hgl/framework/WorkManager.h>
+#include<hgl/framework/AppExit.h>
 #include<hgl/world/assembly/gizmo/TransformGizmoSystem.h>
 #include<hgl/math/VectorTypes.h>
 #include<hgl/graph/asset/PrimitiveAsset.h>
@@ -414,7 +415,8 @@ public:
             if (!target)
             {
                 GLogError(u8"[GIZMO] GPU check requires a swapchain");
-                exit(1);
+                hgl::RequestAppExit(1);
+                return;
             }
             gpu_check_scheduled = true;
             target->SetInFrameReadbackHook([this]()
@@ -424,7 +426,7 @@ public:
                  || gizmo_pixels.IsEmpty())
                 {
                     GLogError(u8"[GIZMO] GPU validation failed");
-                    exit(1);
+                    hgl::RequestAppExit(1);
                 }
             });
         }
@@ -453,7 +455,8 @@ public:
                  || info.format != gizmo_pixels_info.format || hidden_pixels.GetCount() != gizmo_pixels.GetCount())
                 {
                     GLogError(u8"[GIZMO] hidden-frame readback failed");
-                    exit(1);
+                    hgl::RequestAppExit(1);
+                    return;
                 }
                 uint32_t changed_pixels = 0;
                 for (int i = 0; i + 3 < hidden_pixels.GetCount(); i += 4)
@@ -462,7 +465,8 @@ public:
                 if (changed_pixels < 50u)
                 {
                     GLogError(u8"[GIZMO] hiding gizmo changed only %u pixels", changed_pixels);
-                    exit(1);
+                    hgl::RequestAppExit(1);
+                    return;
                 }
                 GLogInfo(u8"[GIZMO] GPU validation passed; hidden gizmo changed %u pixels", changed_pixels);
                 gpu_check_completed = true;
@@ -473,9 +477,10 @@ public:
             if (gpu_check && !gpu_check_completed)
             {
                 GLogError(u8"[GIZMO] GPU check did not complete");
-                exit(1);
+                hgl::RequestAppExit(1);
+                return;
             }
-            exit(0);
+            hgl::RequestAppExit(0);
         }
     }
 };
