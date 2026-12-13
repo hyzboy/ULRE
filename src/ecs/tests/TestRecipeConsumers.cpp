@@ -155,11 +155,11 @@ namespace
                                "slot_map.InvalidateAll()"),
               "RC-2 清理不得再用会丢弃载荷的 InvalidateAll");
 
-        Check(!SegmentContains(hdr, "void Clear()", "\n        }", "CloseAll();"),
+        Check(!SegmentContains(hdr, "bool Clear()", "\n        }", "CloseAll();"),
               "RC-2 Clear 不得走 CloseAll（关闭域会破坏同名重建 R3 / 在途落地 R6）");
-        Check(SegmentContains(hdr, "void Clear()", "\n        }", "files.DetachAll()"),
+        Check(SegmentContains(hdr, "bool Clear()", "\n        }", "files.DetachAll()"),
               "RC-2 Clear 必须先整体断开所有权（否则 delete 与 files.Clear 双份销毁）");
-        Check(SegmentContains(hdr, "void Clear()", "\n        }", "slot_map.InvalidateAll()"),
+        Check(SegmentContains(hdr, "bool Clear()", "\n        }", "slot_map.InvalidateAll()"),
               "RC-2 Clear 必须失效全部旧身份");
         Check(SegmentContains(hdr, "~MaterialRecipeRegistry()", "\n        }", "CloseAll();"),
               "RC-2 析构必须先做关闭+移交（借用中的按 fail-closed 保留）");

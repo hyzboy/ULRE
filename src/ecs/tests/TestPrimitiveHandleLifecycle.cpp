@@ -14,6 +14,8 @@
 #include <hgl/core/ResourceRegistryTransaction.h>
 #include <hgl/core/ResourceUnloadAdmission.h>
 #include <hgl/ecs/components/GeometryData.h>
+#include <hgl/ecs/support/assembly/StaticMeshModelInstance.h>
+#include <hgl/world/assembly/LevelLoader.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/asset/PrimitiveAssetRegistry.h>
 #include <hgl/graph/geo/VKGeometry.h>
@@ -929,8 +931,12 @@ namespace
               "PC4D GeometryData 必须移除裸 getter 声明");
         Check(ContainsToken(geo_hdr, "PrimitiveAssetView BorrowPrimitiveAsset() const"),
               "PC4D GeometryData 必须暴露视图读取入口");
-        Check(ContainsToken(geo_src, "registry->BorrowPrimitive(primitive_handle)"),
-              "PC4D 句柄路径必须经注册表借用");
+        // R3-a：句柄路径改为经「既有份额凭据」的受控借用入口；普通句柄入口仍在，
+        // 但它会在受理退休后拒绝，因此生产路径必须用带凭据的那个。
+        Check(ContainsToken(geo_src, "registry->BorrowPrimitiveForShare(primitive_handle, primitive_share)"),
+              "PC4D 句柄路径必须经注册表的份额凭据借用入口");
+        Check(ContainsToken(reg_hdr, "PrimitiveBorrow BorrowPrimitiveForShare("),
+              "R3-a 注册表必须暴露既有份额持有者的借用入口");
         Check(ContainsToken(geo_src, "const auto view = BorrowPrimitiveAsset();"),
               "PC4D 值方法必须在视图作用域内解包");
 
@@ -1170,8 +1176,13 @@ namespace
               "IC 句柄命中必须短路，表内资产绝不写入内联字段");
         Check(ContainsToken(geo_src, "if (inline_asset == asset && !primitive_handle.IsValid())"),
               "IC 内联路径必须保留同指针去重（逐帧调用不得造假重建）");
-        Check(ContainsToken(geo_src, "if (primitive_handle == handle && inline_asset == nullptr)"),
-              "IC 句柄路径必须保留同句柄去重");
+        Check(ContainsToken(geo_src, "if (primitive_handle == handle && inline_asset == nullptr")
+           && ContainsToken(geo_src, "&& (!handle.IsValid() || primitive_share.IsValid()))"),
+              "IC 句柄路径去重必须以「已有份额证明」为前提（失败后可重试，不得吞掉重绑）");
+        Check(ContainsToken(geo_src, "registry->AcquireShare(handle, next_share)"),
+              "C43D 句柄绑定必须取得消费者份额（跨帧持有不得无保护）");
+        Check(ContainsToken(geo_hdr, "ResourceHolderShare<hgl::PrimitiveAssetTag> primitive_share;"),
+              "C43D 组件必须持有图元消费者份额成员");
         Check(ContainsToken(geo_hdr, "void SetPrimitiveAssetHandle("),
               "IC 头文件必须显式暴露句柄入口（需要注册表身份时的指定路径）");
 
@@ -1331,21 +1342,25 @@ namespace
            && hdr.Contains("ValueArray<DeferredEntry> deferred_entries_"),
               "C43B-C5 必须有推迟条目表（槽表不保活 Entry 本体）");
 
-        // ④ 销毁顺序：先摘边、再销毁；推迟条目只有借用归零后才销毁。
-        Check(SegmentContains(cpp, "void PrimitiveAssetRegistry::DestroyEntry(",
-                              "void PrimitiveAssetRegistry::ReapDeferredEntries(",
+        // ④ 销毁顺序：先摘边、再销毁；延迟条目以**存活身份**的真实借用数判活，
+        //    并经同一个结算入口收敛（c43c：绝不能用已失效句柄的 BorrowCountOf）。
+        Check(SegmentContains(cpp, "PrimitiveAssetRegistry::DestroyEntry(",
+                              "PrimitiveAssetRegistry::ReapDeferredEntries(",
                               "DetachEdge(entry);")
-           && SegmentContains(cpp, "void PrimitiveAssetRegistry::DestroyEntry(",
-                              "void PrimitiveAssetRegistry::ReapDeferredEntries(",
+           && SegmentContains(cpp, "PrimitiveAssetRegistry::DestroyEntry(",
+                              "PrimitiveAssetRegistry::ReapDeferredEntries(",
                               "delete entry;"),
               "C43B-C6 销毁入口必须先摘 primitive.geometry 出边、再销毁条目");
-        Check(SegmentContains(cpp, "void PrimitiveAssetRegistry::ReapDeferredEntries(",
-                              "bool PrimitiveAssetRegistry::SettleEntry(",
-                              "BorrowCountOf(deferred.handle) != 0")
-           && SegmentContains(cpp, "void PrimitiveAssetRegistry::ReapDeferredEntries(",
-                              "bool PrimitiveAssetRegistry::SettleEntry(",
-                              "DestroyEntry(deferred.entry);"),
-              "C43B-C7 推迟条目必须在借用归零后才摘边销毁");
+        Check(SegmentContains(cpp, "PrimitiveAssetRegistry::ReapDeferredEntries(",
+                              "PrimitiveAssetRegistry::SettleEntry(",
+                              "slot_map.BorrowCountOf(deferred.handle) != 0")
+           && SegmentContains(cpp, "PrimitiveAssetRegistry::ReapDeferredEntries(",
+                              "PrimitiveAssetRegistry::SettleEntry(",
+                              "SettleEntry(deferred.entry, true)")
+           && SegmentContains(cpp, "PrimitiveAssetRegistry::ReapDeferredEntries(",
+                              "PrimitiveAssetRegistry::SettleEntry(",
+                              "deferred.identity_dead"),
+              "C43C-C7 延迟条目必须以存活身份的真实借用数判活，并经同一结算入口收敛");
 
         // ⑤ Clear 必须与单条退休同一口径（不得直接 delete 借用中的条目）。
         Check(SegmentContains(cpp, "void PrimitiveAssetRegistry::Clear()",
@@ -1355,6 +1370,111 @@ namespace
                                "}//namespace hgl::graph",
                                "delete entry;"),
               "C43B-C8 Clear 必须走三态结算，不得直接 delete 条目");
+
+        // ⑥ c43c：Clear 不得在有借用/份额时提前作废身份，且不得无脑清请求簿。
+        Check(SegmentContains(cpp, "void PrimitiveAssetRegistry::Clear()",
+                              "}//namespace hgl::graph",
+                              "if (entries.IsEmpty() && deferred_entries_.IsEmpty())")
+           && SegmentContains(cpp, "void PrimitiveAssetRegistry::Clear()",
+                              "}//namespace hgl::graph",
+                              "if (HasShares(entry->handle))")
+           && SegmentContains(cpp, "void PrimitiveAssetRegistry::Clear()",
+                              "}//namespace hgl::graph",
+                              "invalidate_on_drain_ = true;"),
+              "C43C-C8 Clear 必须先判份额/借用，身份作废推迟到收敛之后");
+    }
+
+    // ── C43C：延迟结算的判据陷阱（槽表级真实行为，不依赖设备）──────────────
+    //
+    // 旧实现用 `BorrowCountOf(deferred.handle)` 判「借用归零没有」：条目进入延迟表
+    // 走的正是 `ReleaseSlot` 的 `DeferredUses`，该分支已让身份失效，而
+    // `BorrowCountOf` 对失效身份**恒返回 0**。本用例把这条底层事实钉成行为：
+    // 谁若再把「失效句柄 + BorrowCountOf」当作判活依据，就会在这里看到自相矛盾。
+    void TestBorrowIdentityInvalidationTrap()
+    {
+        using SlotMap = hgl::graph::PrimitiveAssetRegistry::HandleSlotMap;
+        using PrimitiveBorrow = hgl::graph::PrimitiveAssetRegistry::PrimitiveBorrow;
+
+        SlotMap slots;
+        if (!Check(BindPrimitiveSlots(slots), "C43C-T1 建域必须成功"))
+            return;
+
+        hgl::graph::PrimitiveAsset payload;
+        const PrimitiveHandle handle = slots.Acquire(&payload);
+
+        if (!Check(handle.IsValid(), "C43C-T1 入表必须给出有效句柄"))
+            return;
+
+        PrimitiveBorrow borrow = PrimitiveBorrow::Borrow(slots, handle);
+
+        if (!Check(borrow.IsValid() && borrow.Get() == &payload, "C43C-T1 借用必须成功"))
+            return;
+
+        Check(1u == slots.BorrowCountOf(handle), "C43C-T1 存活身份的借用数必须可查");
+
+        hgl::graph::PrimitiveAsset *handed = nullptr;
+        Check(slots.ReleaseSlot(handle, handed) == SlotMap::ReleaseResult::DeferredUses,
+              "C43C-T1 有借用时释放必须推迟");
+        Check(handed == nullptr, "C43C-T1 推迟释放不得交出载荷");
+        Check(0u == slots.BorrowCountOf(handle),
+              "C43C-T1 失效身份的 BorrowCountOf 恒为 0（旧判据的根因，必须在此可见）");
+        Check(borrow.Get() == &payload, "C43C-T1 推迟期借用载荷必须仍可读");
+
+        borrow.Reset();
+
+        ValueArray<hgl::graph::PrimitiveAsset *> handed_back;
+        slots.TakePendingReleased(handed_back);
+        Check(handed_back.GetCount() == 1 && handed_back[0] == &payload,
+              "C43C-T1 借用归还后载荷必须交回一次（实际凭据，而非计数推断）");
+    }
+
+    // ── C45B：释放失败责任可跨析构移交（结构契约 + 编译期返回类型）──────────
+    void TestReleaseResponsibilityContract()
+    {
+        using hgl::ecs::StaticMeshModelInstance;
+        using hgl::graph::LevelInstance;
+
+        static_assert(std::is_same_v<decltype(std::declval<StaticMeshModelInstance &>().Release()), bool>,
+                      "C45B 实例 Release 必须报告「是否真的释放完成」");
+        static_assert(std::is_same_v<decltype(std::declval<LevelInstance &>().Release()), bool>,
+                      "C45B 关卡实例 Release 必须报告「是否真的释放完成」");
+
+        AnsiString instance_src, level_src, level_hdr, manager_src;
+
+        if (!Check(ReadSource(OS_TEXT("src/ecs/support/assembly/StaticMeshModelInstance.cpp"), instance_src)
+                && ReadSource(OS_TEXT("src/WorldAssembly/asset/LevelLoader.cpp"), level_src)
+                && ReadSource(OS_TEXT("inc/hgl/world/assembly/LevelLoader.h"), level_hdr)
+                && ReadSource(OS_TEXT("src/SceneGraph/asset/ModelTemplateManager.cpp"), manager_src),
+                   "C45B 相关源文件必须可读（cwd = 仓库根）"))
+            return;
+
+        // 析构期无重试机会 ⇒ 必须把模板退休移交管理侧，而不是带着登记一起消失。
+        Check(SegmentContains(instance_src, "StaticMeshModelInstance::~StaticMeshModelInstance()",
+                              "bool StaticMeshModelInstance::Release(",
+                              "Release(false, true)")
+           && SegmentContains(instance_src, "bool StaticMeshModelInstance::Release(",
+                              "bool StaticMeshModelInstance::InstantiateSkeleton(",
+                              "HandoffRetireOnOwnerLoss("),
+              "C45B 析构期模板退休失败必须移交管理侧");
+
+        Check(SegmentContains(manager_src, "ModelTemplateManager::HandoffRetireOnOwnerLoss(",
+                              "ModelTemplateManager::SetModelTemplateProxies(", "HandoffModelTemplateRetire(")
+           && SegmentContains(manager_src, "ModelTemplateManager::HandoffRetireOnOwnerLoss(",
+                              "ModelTemplateManager::SetModelTemplateProxies(", "ModelTemplateHasShares("),
+              "C45B 移交入口必须登记待续退休，并拒绝替仍持份额的消费者决定退休");
+
+        // 关卡实例：未完成时不得清空 nodes（那等于把责任凭据一起丢掉）。
+        Check(SegmentContains(level_src, "bool LevelInstance::Release()",
+                              "bool LevelLoader::Instantiate(", "if (!complete)")
+           && SegmentContains(level_src, "bool LevelInstance::Release()",
+                              "bool LevelLoader::Instantiate(", "return false;")
+           && OrderedBefore(level_src, "if (!complete)", "nodes.Clear();"),
+              "C45B 关卡实例必须保留未完成节点并可重试");
+        Check(level_hdr.Contains("bool entity_released = false;")
+           && level_hdr.Contains("bool geometry_released = false;"),
+              "C45B 关卡节点必须逐项记录释放进度（幂等重试）");
+        Check(level_hdr.Contains("bool Release();"),
+              "C45B 关卡实例 Release 必须返回是否结清");
     }
 
 }//namespace
@@ -1385,6 +1505,8 @@ int main()
     TestDependencyBindFailureIsReported();
     TestRetirementQueueBasics();
     TestRetirementSourceContract();
+    TestBorrowIdentityInvalidationTrap();
+    TestReleaseResponsibilityContract();
 
     if (g_failed != 0)
     {

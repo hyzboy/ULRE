@@ -211,10 +211,17 @@ namespace
         empty.embedded_geometry_count = 5;
 
         // 只有内嵌几何的场景不产生外部依赖：不应自锁在 Assembling 等一个永不来的子项。
-        EXPECT(asset->SetPlan(empty));
-        EXPECT(asset->GetState() == ModelAssetState::Ready);
+        //
+        // R5-b：`SetPlan` 不再自行提交 —— 此刻解析产物还没写入 `content`。
+        // 计划落定后仍是 `Assembling`，Ready 必须由"内容构建完成"的一方提交。
+        EXPECT(!asset->SetPlan(empty));
+        EXPECT(asset->GetState() == ModelAssetState::Assembling);
         EXPECT(asset->GetStats().embedded_geometry == 5);
         EXPECT(asset->GetChildCount() == 0);
+        EXPECT(probe.ready_count == 0);
+
+        EXPECT(asset->CommitModel());
+        EXPECT(asset->GetState() == ModelAssetState::Ready);
         EXPECT(probe.ready_count == 1);
 
         return true;
@@ -398,6 +405,66 @@ namespace
 
         return true;
     }
+
+    // ── 判据 9：关闭准入拒绝迟到回调（c45）──────────────────────────────
+    bool TestClosingRejectsLateCallbacks()
+    {
+        ModelAssetRegistry registry;
+
+        ModelAsset *asset = registry.Request("pack(res):Probe/Closing.Scene.model");
+        EXPECT(asset != nullptr);
+
+        const uint64 epoch0 = asset->GetRequestEpoch();
+        EXPECT(asset->BeginStreaming(7));
+        EXPECT(asset->GetRequestEpoch() != epoch0);   // 派发必须推进代次
+        EXPECT(asset->IsLoading());
+        EXPECT(!asset->IsClosing());
+
+        asset->RequestClose();
+
+        EXPECT(asset->IsClosing());
+        EXPECT(!asset->BeginStreaming(8));            // 关闭后不得再派发
+        EXPECT(!asset->SetPlan(MakePlan(), OS_TEXT("res/Probe/Closing.Scene.model")));
+        EXPECT(!asset->SettleChild(true));
+        EXPECT(!asset->SettleAllChildren(1, 0));
+        EXPECT(!asset->CommitModel());
+        EXPECT(!asset->IsReady());                    // 迟到提交不得把状态推成 Ready
+
+        asset->Fail("late-failure");
+        EXPECT(!asset->HasFailed());                  // 迟到失败不得覆盖关闭决策
+        EXPECT(asset->GetState() == ModelAssetState::Loading);
+
+        asset->RequestClose();                        // 幂等
+        EXPECT(asset->IsClosing());
+
+        return true;
+    }
+
+    // ── 判据 10：清表即关闭准入（借用保活的载荷仍可观察）─────────────────
+    bool TestClearClosesAdmission()
+    {
+        ModelAssetRegistry registry;
+
+        ModelAsset *asset = registry.Request("pack(res):Probe/ClearClosing.Scene.model");
+        EXPECT(asset != nullptr);
+
+        const ModelAssetHandle handle = registry.HandleOf(asset);
+        EXPECT(handle.IsValid());
+
+        {
+            ModelAssetRegistry::ModelAssetBorrow borrow = registry.BorrowModelAsset(handle);
+            EXPECT(borrow.IsValid());
+            EXPECT(borrow.Get() == asset);
+
+            registry.Clear();                          // 有借用 ⇒ 载荷转入保活名单
+
+            EXPECT(borrow.Get() == asset);             // 借用期不得物理销毁
+            EXPECT(borrow->IsClosing());               // 清表必须关闭准入
+            EXPECT(!borrow->BeginStreaming(9));
+        }
+
+        return true;
+    }
 }
 
 int main(int argc, char **argv)
@@ -415,6 +482,8 @@ int main(int argc, char **argv)
                  && TestOverSettleGuard()
                  && TestSetChildTotal()
                  && TestSettleDoesNotCommit()
+                 && TestClosingRejectsLateCallbacks()
+                 && TestClearClosesAdmission()
                  && TestDefaultRegistry();
 
     if(!ok)

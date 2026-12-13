@@ -247,22 +247,21 @@ namespace
 
         Check(holders.LiveShareCount() == 1, "MR-4 前置：在世份额必须为 1");
 
-        registry.Clear();
+        // R2-b：整体清理与单条退休共用同一份额门 —— 持份额时 Clear 必须被拒绝。
+        Check(!registry.Clear(), "MR-4 持份额时 Clear 必须被拒绝");
+        Check(registry.Resolve(handle) != nullptr, "MR-4 拒绝后句柄必须仍可解析");
+        Check(holders.HasAny(handle), "MR-4 拒绝后份额记录不得被作废");
 
+        share.Release();
+
+        Check(holders.LiveShareCount() == 0, "MR-4 归还后份额必须归零");
+
+        Check(registry.Clear(), "MR-4 归还后 Clear 必须被受理");
         Check(registry.Resolve(handle) == nullptr, "MR-4 Clear 后句柄必须解析失败");
-
-        // Forget 必须在身份死后真正生效（权威已判该身份不存活）：份额记录当场作废，
-        // 否则反复「注册 → 清表」会把份额容量耗在历史记录上。
         Check(!holders.HasAny(handle),
               "MR-4 Clear 后份额记录必须已被作废（不得等到容量耗尽）");
         Check(holders.LiveShareCount() == 0,
               "MR-4 Clear 后作废份额必须使在世计数归零");
-
-        // 归还陈旧份额：不得把计数减成负数，也不得复活身份。
-        share.Release();
-
-        Check(holders.LiveShareCount() == 0,
-              "MR-4 Clear 后归还陈旧份额必须使在世计数归零（不得泄漏容量）");
         Check(!registry.HasShares(handle), "MR-4 Clear 后不得再报有份额");
 
         tm.Release();
@@ -391,7 +390,7 @@ namespace
               "MR-C8b 无退休意图的待交接占位必须在发行前撤销");
 
         Check(SegmentContains(hdr, "uint32 PumpRetirement()",
-                              "void Clear()", "ReconcileLastReturns();"),
+                              "bool Clear()", "ReconcileLastReturns();"),
               "MR-C8c 泵动必须先撤销无退休意图的占位，再推进退休簿");
 
         Check(SegmentContains(cpp, "void MaterialRecipeRegistry::ReconcileLastReturns()",
@@ -404,7 +403,7 @@ namespace
                             "ForgetShares(share_handles);"),
               "MR-C9 关闭路径必须等身份失效后再作废份额");
 
-        Check(TailOrdered(hdr, "        void Clear()",
+        Check(TailOrdered(hdr, "        bool Clear()",
                           "slot_map.InvalidateAll();", "ForgetShares(share_handles);"),
               "MR-C10 清表路径必须等身份失效后再作废份额");
 

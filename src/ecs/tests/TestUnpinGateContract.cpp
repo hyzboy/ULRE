@@ -234,7 +234,7 @@ namespace
     void TestMaterialRowUnpin(const AnsiString &registry_hdr, const AnsiString &asset_src,
                               const AnsiString &ctx_src)
     {
-        const char *B_CLEAR = "void Clear()";
+        const char *B_CLEAR = "bool Clear()";
         const char *E_CLEAR = "int GetRetainedCount() const";
 
         Check(ContainsToken(registry_hdr, "uint64_t retire_submit_serial = 0;"),
@@ -291,8 +291,9 @@ namespace
               "无效凭据必须先被挡下，绝不能把未提交的序号写进表");
 
         // 行在 Clear 里才转为有界退休 ⇒ 关闭序列必须在那之后再收一次行池。
-        Check(OrderedAfter(ctx_src, "material_data_block_registry_.Clear();",
-                           "material_data_block_registry_.Clear();",
+        // R2-b 起 `Clear()` 返回可判定结论（`if (!...Clear())`），锚点不再带分号。
+        Check(OrderedAfter(ctx_src, "material_data_block_registry_.Clear()",
+                           "material_data_block_registry_.Clear()",
                            "global_ssbo_registry->CollectRetiredRowPools(UINT64_MAX)"),
               "材质块行退休之后必须再收一次行池，否则到期行收不回来");
     }

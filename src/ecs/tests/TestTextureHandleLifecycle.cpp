@@ -328,12 +328,20 @@ namespace
                    "T1 源码契约：必须能读到 TextureManager 实现"))
             return;
 
-        // 上传队列必须先于句柄表排空：队列析构会给在途任务补发回调，
+        // 上传队列必须先于句柄表排空：关闭队列会给在途任务补发回调，
         // 回调要落在**仍然存活**的壳体上。顺序反过来就是关机 UAF。
+        //
+        // R1-a 起入口改为可失败的 `CloseUploadQueueForShutdown()`（内部才 delete），
+        // 因此契约针指向该调用：它仍是"队列先于句柄表"的唯一顺序点。
         Check(OrderAfter(src, "void TextureManager::Release()",
-                         "SAFE_CLEAR(upload_queue);",
+                         "CloseUploadQueueForShutdown()",
                          "texture_asset_table.ReleaseAll();"),
-              "T1 关机顺序：必须先销毁上传队列，再释放纹理句柄表");
+              "T1 关机顺序：必须先关闭上传队列，再释放纹理句柄表");
+
+        // 关闭结论必须被检查：未证明静默时不得继续销毁纹理。
+        Check(src.FindString(AnsiString(
+                  "CloseUploadQueueForShutdown() == GpuUploadQueue::CloseResult::BlockedNotProven")) >= 0,
+              "R1-a 关闭准入：Release 必须检查上传队列关闭结论，未证明时中止纹理销毁");
     }
 
     // ── T2（rh4-texture-owner）：生产入口句柄化 ───────────────────────────
@@ -891,6 +899,44 @@ namespace
               "C01 Quiesce 状态契约：提取后查询任务状态必须为 Cancelled（不得误报为 Completed）");
     }
 
+    void TestUploadQueueCloseAdmission()
+    {
+        // R1-a：关闭是**可失败操作**。静默未证明时不得释放命令缓冲/传输环/在飞任务
+        // 与 staging，必须返回 BlockedNotProven 并保持未关闭；取得证明后才真正关闭。
+        GpuUploadQueue queue(nullptr);
+        queue.MarkDeviceIdleForTesting(false);
+
+        GpuUploadTask *task = new GpuUploadTask();
+        task->priority = UploadPriority::Normal;
+
+        const uint64_t id = queue.Enqueue(task);
+        if (!Check(id != 0, "R1-a 前提：入队必须成功"))
+            return;
+
+        if (!Check(queue.MarkTaskInFlightForTesting(id), "R1-a 前提：必须能置为在飞"))
+            return;
+
+        Check(queue.Close() == GpuUploadQueue::CloseResult::BlockedNotProven,
+              "R1-a 静默未证明：Close 必须返回 BlockedNotProven，不得假装关闭成功");
+        Check(!queue.IsClosed(),
+              "R1-a 静默未证明：队列必须保持未关闭（设备侧对象与在飞任务不得释放）");
+        Check(queue.GetRetainedNotProvenCount() == 1,
+              "R1-a 静默未证明：必须计入被拒绝的关闭");
+
+        Check(queue.Close() == GpuUploadQueue::CloseResult::BlockedNotProven,
+              "R1-a 重复关闭：证据仍不足时必须继续拒绝");
+        Check(queue.GetRetainedNotProvenCount() == 2,
+              "R1-a 重复关闭：拒绝次数必须累加");
+
+        queue.MarkDeviceIdleForTesting(true);
+
+        Check(queue.Close() == GpuUploadQueue::CloseResult::Closed,
+              "R1-a 取得证明：Close 必须成功关闭");
+        Check(queue.IsClosed(), "R1-a 取得证明：关闭后 IsClosed 必须为真");
+        Check(queue.Close() == GpuUploadQueue::CloseResult::AlreadyClosed,
+              "R1-a 幂等：重复关闭必须返回 AlreadyClosed");
+    }
+
     void TestWaitTaskLockBoundaryContract()
     {
         AnsiString queue_cpp;
@@ -1110,8 +1156,11 @@ namespace
               "T5 泵不得走会吞 CPU 推迟载荷的 Pump");
 
         // 在途拒绝必须先于环受理：否则身份已失效而上传回调仍会回表。
-        Check(OrderAfter(table_cpp, "bool TextureAssetTable::RetireTextureAsset",
-                         "IsAsyncRequested()", "RetireDetailed("),
+        // c24e：判据收口到 `RetireAdmission`，两条退休路径共用。
+        Check(OrderAfter(table_cpp, "bool TextureAssetTable::RetireAdmission",
+                         "IsAsyncRequested()", "return true;")
+           && OrderAfter(table_cpp, "bool TextureAssetTable::RetireTextureAsset",
+                         "RetireAdmission(handle)", "RetireDetailed("),
               "T5 在途门禁必须先于环受理");
         // 索引摘除必须先于归还引用：Release 会抹掉在途标记与观察指针。
         Check(OrderAfter(table_cpp, "bool TextureAssetTable::RetireTextureAsset",
@@ -1223,6 +1272,7 @@ int main()
     TestCancelledQueuedUploadReentrancyContract();
     TestCallbackLockBoundaryAndConcurrency();
     TestQuiesceExtractCompletedLifecycleContract();
+    TestUploadQueueCloseAdmission();
     TestWaitTaskLockBoundaryContract();
     TestUploadCallbackReclaimsTarget();
     TestMarkAsyncRequestedTransactional();

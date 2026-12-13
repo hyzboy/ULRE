@@ -335,23 +335,24 @@ namespace
 
         Check(holders.LiveShareCount() == 1, "MDL-6 前置：在世份额必须为 1");
 
-        registry.Clear();
+        // R2-b：整体清理与单条退休共用同一份额门 —— 持份额时 Clear 必须被拒绝，
+        // 且一个字节都不动。
+        Check(!registry.Clear(), "MDL-6 持份额时 Clear 必须被拒绝");
+        Check(registry.Resolve(handle) != nullptr, "MDL-6 拒绝后身份必须仍可解析");
+        Check(registry.GetCount() == 1, "MDL-6 拒绝后表项必须保留");
+        Check(holders.HasAny(handle), "MDL-6 拒绝后份额记录不得被作废");
 
+        share.Release();
+
+        Check(holders.LiveShareCount() == 0, "MDL-6 归还后份额必须归零");
+
+        Check(registry.Clear(), "MDL-6 归还后 Clear 必须被受理");
         Check(registry.Resolve(handle) == nullptr, "MDL-6 Clear 后身份必须解析失败");
         Check(registry.GetCount() == 0, "MDL-6 Clear 后表项必须为空");
-
-        // Forget 必须在身份死后真正生效（权威已判该身份不存活）：份额记录当场作废，
-        // 否则反复「注册 → 清表」会把份额容量耗在历史记录上。
         Check(!holders.HasAny(handle),
               "MDL-6 Clear 后份额记录必须已被作废（不得等到容量耗尽）");
         Check(holders.LiveShareCount() == 0,
               "MDL-6 Clear 后作废份额必须使在世计数归零");
-
-        // 归还陈旧份额：不得把计数减成负数，也不得复活身份。
-        share.Release();
-
-        Check(holders.LiveShareCount() == 0,
-              "MDL-6 Clear 后归还陈旧份额必须使在世计数归零（不得泄漏容量）");
         Check(!registry.HasShares(handle), "MDL-6 Clear 后不得再报有份额");
 
         // 清表后表可复用：新身份不会命中旧身份。
@@ -569,7 +570,7 @@ namespace
         Check(OrderedBefore(hdr, "slot_map.InvalidateAll();", "ForgetShares(share_handles);"),
               "MDL-C11 关闭路径必须等身份失效后再作废份额");
 
-        Check(TailOrdered(hdr, "        void Clear()",
+        Check(TailOrdered(hdr, "        bool Clear()",
                           "slot_map.InvalidateAll();", "ForgetShares(share_handles);"),
               "MDL-C12 清表路径必须等身份失效后再作废份额");
 

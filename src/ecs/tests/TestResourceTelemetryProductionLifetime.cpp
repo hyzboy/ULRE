@@ -1057,6 +1057,159 @@ namespace
                   "PL8 图元装配/清域不得留下失效租约");
         } while (false);
 
+        // ── 2d. 图元退休状态机（c43c）：借用跨退休不得提前销毁 ─────────────
+        //
+        // 旧判据用 `BorrowCountOf(已失效句柄)` 决定能否销毁：`ReleaseSlot` 的
+        // `DeferredUses` 已让身份失效，该查询恒为 0 ⇒ 借用还在就 delete Entry、
+        // 摘掉 `primitive.geometry` 边。本段用真机装配出的条目钉住正确行为。
+        do
+        {
+            auto *prim = graphics->GetPrimitiveAssetRegistry();
+            auto *rcp  = graphics->GetMaterialRecipeRegistry();
+            auto *dep  = graphics->GetResourceDependencyGraph();
+            if (!prim || !rcp || !dep)
+            {
+                Check(false, "PL9 图元退休用例需要图元/配方注册器与依赖图");
+                break;
+            }
+
+            constexpr char kSolidRecipe2[] =
+                "schema = 1\n"
+                "name = \"PL9.Solid\"\n"
+                "domain = \"UnlitSolid\"\n";
+            if (!Check(rcp->RegisterRecipeSource(OS_TEXT("pl9-c2"), kSolidRecipe2,
+                                                 static_cast<int>(strlen(kSolidRecipe2)),
+                                                 graphics->GetTextureManager()),
+                       "PL9 配方必须可注册"))
+                break;
+
+            auto make_spec = [](const char *name)
+            {
+                PrimitiveAssetSpec spec;
+                spec.schema         = 1;
+                spec.name           = name;
+                spec.geometry_path  = OS_TEXT("geo:builtin:cube");
+                spec.recipe_name    = "PL9.Solid";
+                spec.primitive_type = PrimitiveType::Triangles;
+                return spec;
+            };
+
+            // ① 借用跨越单条退休：身份必须保持存活，条目与出边都不得提前拆除。
+            {
+                PrimitiveAsset *asset = prim->GetOrCreate(make_spec("pl9cube"));
+                if (!Check(asset != nullptr, "PL9-1 必须能装配图元"))
+                    break;
+
+                const PrimitiveHandle ph = prim->HandleOf(asset);
+                const ResourceRef geo_ref = ResourceRef::Of(asset->GetGeometryHandle());
+                if (!Check(ph.IsValid() && geo_ref.IsValid(), "PL9-1 身份与几何边必须成立"))
+                    break;
+
+                auto held = prim->BorrowPrimitive(ph);
+                if (!Check(held.IsValid() && held.Get() == asset, "PL9-1 前置借用必须成功"))
+                    break;
+
+                Check(prim->RequestRelease(ph) == RetireAcceptStatus::Accepted,
+                      "PL9-1 借用中仍可受理退休（只关准入）");
+                Check(prim->IsClosing(ph), "PL9-1 已受理退休必须报 closing");
+                Check(!prim->BorrowPrimitive(ph), "PL9-1 已受理退休必须拒绝新借用");
+
+                Check(0u == prim->PumpRetirement(), "PL9-1 借用未归不得销毁条目");
+                Check(prim->Resolve(ph) == asset, "PL9-1 延迟期身份必须仍存活（判活依据）");
+                Check(1u == prim->DeferredEntryCount(), "PL9-1 借用中的条目必须进延迟表");
+                Check(held.Get() == asset, "PL9-1 泵动后借用载荷必须仍可读");
+                Check(1u == dep->DependentCount(geo_ref),
+                      "PL9-1 延迟期不得摘掉图元→几何边（否则几何可被卸载）");
+
+                Check(0u == prim->PumpRetirement(), "PL9-1 重复泵动不得提前销毁");
+                Check(held.Get() == asset, "PL9-1 重复泵动后借用载荷必须仍可读");
+
+                held.Reset();
+                Check(1u == prim->PumpRetirement(), "PL9-1 借用归还后必须恰好销毁一次");
+                Check(0u == prim->DeferredEntryCount(), "PL9-1 收敛后延迟表必须清空");
+                Check(0u == dep->DependentCount(geo_ref), "PL9-1 销毁前必须摘掉图元→几何边");
+                Check(prim->Resolve(ph) == nullptr, "PL9-1 收敛后身份必须失效");
+                Check(0u == prim->PumpRetirement(), "PL9-1 收敛后泵动不得再销毁任何条目");
+            }
+
+            // ② 份额门：持份额挡住退休，归还后收敛。
+            {
+                PrimitiveAsset *asset = prim->GetOrCreate(make_spec("pl9cube2"));
+                if (!Check(asset != nullptr, "PL9-2 必须能装配图元"))
+                    break;
+
+                const PrimitiveHandle ph = prim->HandleOf(asset);
+                ResourceHolderShare<PrimitiveAssetTag> share;
+
+                if (!Check(prim->AcquireShare(ph, share), "PL9-2 份额必须发行"))
+                    break;
+
+                Check(prim->RequestRelease(ph) == RetireAcceptStatus::Accepted,
+                      "PL9-2 有份额仍可受理退休（只关准入）");
+
+                ResourceHolderShare<PrimitiveAssetTag> late_share;
+                Check(!prim->AcquireShare(ph, late_share),
+                      "PL9-2 已受理退休必须拒绝新份额");
+
+                // R3-a：新消费者被拒，但**已有份额**的持有者必须仍能读。
+                Check(!prim->BorrowPrimitive(ph),
+                      "PL9-2 无凭据借用必须被关闭门拒绝");
+
+                {
+                    auto existing = prim->BorrowPrimitiveForShare(ph, share);
+                    Check(existing.IsValid() && existing.Get() == asset,
+                          "PL9-2 既有份额持有者必须仍可借用（退休等待期内不得失去读取能力）");
+                }
+
+                // 凭据与身份不匹配（空份额 / 别的句柄）⇒ 不得放行。
+                {
+                    ResourceHolderShare<PrimitiveAssetTag> no_share;
+                    Check(!prim->BorrowPrimitiveForShare(ph, no_share),
+                          "PL9-2 无份额凭据不得借用");
+                }
+
+                Check(0u == prim->PumpRetirement(), "PL9-2 有在世份额时不得退休");
+                Check(prim->Resolve(ph) == asset, "PL9-2 有份额时必须保留条目");
+
+                const HolderReleaseStatus released = share.Release();
+                Check(released == HolderReleaseStatus::Released
+                   || released == HolderReleaseStatus::ReleasedLast,
+                      "PL9-2 份额归还必须被受理（不得 HandoffDeferred/StaleShare）");
+
+                Check(1u == prim->PumpRetirement(), "PL9-2 份额归还后必须恰好退休一次");
+                Check(prim->Resolve(ph) == nullptr, "PL9-2 收敛后身份必须失效");
+            }
+
+            // ③ Clear：借用中的条目只能转延迟，不得直接销毁或提前失效身份。
+            {
+                PrimitiveAsset *asset = prim->GetOrCreate(make_spec("pl9cube3"));
+                if (!Check(asset != nullptr, "PL9-3 必须能装配图元"))
+                    break;
+
+                const PrimitiveHandle ph = prim->HandleOf(asset);
+                const ResourceRef geo_ref = ResourceRef::Of(asset->GetGeometryHandle());
+
+                auto held = prim->BorrowPrimitive(ph);
+                if (!Check(held.IsValid() && held.Get() == asset, "PL9-3 前置借用必须成功"))
+                    break;
+
+                prim->Clear();
+
+                Check(prim->Resolve(ph) == asset, "PL9-3 Clear 借用中的身份必须保留");
+                Check(prim->DeferredEntryCount() == 1u, "PL9-3 Clear 必须把借用中的条目转入延迟表");
+                Check(held.Get() == asset, "PL9-3 Clear 后借用载荷必须仍可读");
+                Check(1u == dep->DependentCount(geo_ref), "PL9-3 Clear 延迟期不得摘边");
+                Check(0u == prim->PumpRetirement(), "PL9-3 Clear 后借用未归仍不得销毁");
+
+                held.Reset();
+                Check(1u == prim->PumpRetirement(), "PL9-3 借用归还后必须收敛");
+                Check(0u == prim->DeferredEntryCount(), "PL9-3 收敛后延迟表必须清空");
+                Check(0 == prim->GetCount(), "PL9-3 收敛后图元表必须为空");
+                Check(0u == dep->DependentCount(geo_ref), "PL9-3 收敛后必须摘掉图元→几何边");
+                Check(prim->Resolve(ph) == nullptr, "PL9-3 收敛后身份必须失效");
+            }
+        } while (false);
+
         // ── 3. 关闭：注销必须先于槽表/设备对象死亡 ─────────────────────────
         Check(close_terminal(), "PL8 上下文必须关闭到终态");
 

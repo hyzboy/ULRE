@@ -311,23 +311,26 @@ namespace
 
         Check(holders.LiveShareCount() == 1, "ENV-6 前置：在世份额必须为 1");
 
-        registry.Clear();
+        // R2-b：整体清理与单条退休共用同一份额门 —— 持份额时 Clear 必须被拒绝，
+        // 且一个字节都不动（身份、载荷、份额记录全保留）。
+        Check(!registry.Clear(), "ENV-6 持份额时 Clear 必须被拒绝");
+        Check(registry.Resolve(handle) != nullptr, "ENV-6 拒绝后身份必须仍可解析");
+        Check(registry.GetCount() == 1, "ENV-6 拒绝后表项必须保留");
+        Check(holders.HasAny(handle), "ENV-6 拒绝后份额记录不得被作废");
 
+        share.Release();
+
+        Check(holders.LiveShareCount() == 0, "ENV-6 归还后份额必须归零");
+
+        // 归还之后才被受理：身份失效、表项清空、份额记录作废（否则反复
+        // 「注册 → 清表」会把份额容量耗在历史记录上）。
+        Check(registry.Clear(), "ENV-6 归还后 Clear 必须被受理");
         Check(registry.Resolve(handle) == nullptr, "ENV-6 Clear 后身份必须解析失败");
         Check(registry.GetCount() == 0, "ENV-6 Clear 后表项必须为空");
-
-        // Forget 必须在身份死后真正生效（权威已判该身份不存活）：份额记录当场作废，
-        // 否则反复「注册 → 清表」会把份额容量耗在历史记录上。
         Check(!holders.HasAny(handle),
               "ENV-6 Clear 后份额记录必须已被作废（不得等到容量耗尽）");
         Check(holders.LiveShareCount() == 0,
               "ENV-6 Clear 后作废份额必须使在世计数归零");
-
-        // 归还陈旧份额：不得把计数减成负数，也不得复活身份。
-        share.Release();
-
-        Check(holders.LiveShareCount() == 0,
-              "ENV-6 Clear 后归还陈旧份额必须使在世计数归零（不得泄漏容量）");
         Check(!registry.HasShares(handle), "ENV-6 Clear 后不得再报有份额");
 
         // 清表后表可复用：新身份不会命中旧身份。
@@ -565,7 +568,7 @@ namespace
               "ENV-C9b 无退休意图的待交接占位必须在发行前撤销（否则身份永久取不到份额）");
 
         Check(SegmentContains(hdr, "uint32 PumpRetirement()",
-                              "void Clear()", "ReconcileLastReturns();"),
+                              "bool Clear()", "ReconcileLastReturns();"),
               "ENV-C9c 泵动必须先撤销无退休意图的占位，再推进退休簿");
 
         // 已受理退休的身份**不得**撤销占位（撤销等于丢责任）。

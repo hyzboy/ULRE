@@ -185,20 +185,28 @@ namespace
         if (!Check(timeline_handle.IsValid(), "NS-6 前置：必须发放身份"))
             return;
 
-        Check(ledger.QuerySemaphore(timeline_handle, 5) == SyncRetireVerdict::Ready,
-              "NS-6 计数已达到声明值必须判 Ready");
-        Check(ledger.QuerySemaphore(timeline_handle, 6) == SyncRetireVerdict::InFlight,
+        // R1-b：计数只说明「信号已发生」，不说明「等待它的提交已结束」。
+        // 没有等待者收敛担保时，即使计数到达也不得判 Ready。
+        Check(ledger.QuerySemaphore(timeline_handle, 5) == SyncRetireVerdict::Unproven,
+              "NS-6 仅计数到达、无等待者担保时必须判 Unproven（不得判 Ready）");
+        Check(ledger.QuerySemaphore(timeline_handle, 5, false, true) == SyncRetireVerdict::Ready,
+              "NS-6 计数达到声明值且等待者已收敛必须判 Ready");
+        Check(ledger.QuerySemaphore(timeline_handle, 6, false, true) == SyncRetireVerdict::InFlight,
               "NS-6 计数未达到声明值必须判 InFlight");
 
         Semaphore *timeline_out = nullptr;
-        Check(!ledger.RetireSemaphore(timeline_handle, timeline_out, 6),
-              "NS-6 未达到声明值的受理必须被拒绝");
+        Check(!ledger.RetireSemaphore(timeline_handle, timeline_out, 5),
+              "NS-6 仅有计数、无等待者担保的受理必须被拒绝");
+        Check(timeline_out == nullptr, "NS-6 拒绝不得交出载荷");
+        Check(!ledger.RetireSemaphore(timeline_handle, timeline_out, 6, false, true),
+              "NS-6 等待者已收敛但计数未达到声明值的受理必须被拒绝");
 
         Semaphore *const timeline_ptr = timeline;
         timeline.Discard();
 
-        Check(ledger.RetireSemaphore(timeline_handle, timeline_out, 5) && timeline_out == timeline_ptr,
-              "NS-6 达到声明值后受理必须成功");
+        Check(ledger.RetireSemaphore(timeline_handle, timeline_out, 5, false, true)
+              && timeline_out == timeline_ptr,
+              "NS-6 计数达到声明值且等待者已收敛后受理必须成功");
         delete timeline_out;
 
         // ── NS-7：关闭报告 ────────────────────────────────────────────────

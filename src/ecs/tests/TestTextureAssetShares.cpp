@@ -221,11 +221,16 @@ namespace
             return;
 
         // ① 退休门确实读份额，且排在借用门之后（先借后份额，两套证据都要）。
+        Check(SegmentContains(table_cpp, "bool TextureAssetTable::RetireAdmission(",
+                              "\n    bool TextureAssetTable::RetireTextureAsset(", "holders->HasAny(handle)"),
+              "TAS-C1 退休准入必须读份额（有份额就拒绝退休）");
+
+        // c24e：静默退休不得自成一套判据（旧实现缺份额门，关闭期会越过消费者）。
         Check(SegmentContains(table_cpp, "bool TextureAssetTable::RetireTextureAsset(",
-                              "\n    bool TextureAssetTable::RetireTextureAsset", "holders->HasAny(handle)")
-           || SegmentContains(table_cpp, "bool TextureAssetTable::RetireTextureAsset(",
-                              "RetireTextureAssetOnQuiesce", "holders->HasAny(handle)"),
-              "TAS-C1 退休门必须读份额（有份额就拒绝退休）");
+                              "bool TextureAssetTable::RetireTextureAssetOnQuiesce", "RetireAdmission(handle)")
+           && SegmentContains(table_cpp, "bool TextureAssetTable::RetireTextureAssetOnQuiesce(",
+                              "\n    }", "RetireAdmission(handle)"),
+              "TAS-C11 普通与静默退休必须共用同一份消费者证据判据（c24e）");
 
         Check(OrderedBefore(table_cpp, "slot_map.BorrowCountOf(handle) > 0",
                             "holders->HasAny(handle)"),

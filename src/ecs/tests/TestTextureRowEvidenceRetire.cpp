@@ -416,8 +416,11 @@ namespace
                               "bool TextureAssetTable::RetireTextureAsset(", "\n}",
                               "HasLiveMaterialTextureReferences(")
            && SegmentContains(texasset_cpp,
+                              "bool TextureAssetTable::RetireAdmission(", "\n    }",
+                              "HasUnprovenUses(handle)")
+           && SegmentContains(texasset_cpp,
                               "bool TextureAssetTable::RetireTextureAsset(", "\n}",
-                              "HasUnprovenUses(handle)"),
+                              "RetireAdmission(handle)"),
               "TR-C12 退休门必须同时取「用途索引」与「行可达性」两个证据来源");
 
         // TR-C13 负向：在有「逐次采样都能登记」的证据之前，纹理侧**不得**声明

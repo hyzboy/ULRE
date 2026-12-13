@@ -307,6 +307,14 @@ namespace
         Check(hgl::graph::RegisterGeometryAssetLoader(&registry), "绑注册器应成功");
         Check(f.IsRegistered(AssetType::Geometry), "绑注册器后应登记几何加载器");
 
+        // 替换注册器：工厂允许覆盖注册 ⇒ 全局槽位随之切换；失败回滚只在
+        // `Register` 返回 false 时发生（见加载器实现的 previous 恢复）。
+        hgl::graph::GeometryAssetRegistry other;
+        Check(hgl::graph::RegisterGeometryAssetLoader(&other),
+              "替换注册器必须成功（工厂覆盖注册）");
+        Check(f.IsRegistered(AssetType::Geometry),
+              "替换后加载器必须仍登记");
+
         AssetLoadStatus status = AssetLoadStatus::Ok;
         AssetObjectPtr object = f.Create(OS_TEXT("geo:builtin:cube"), AssetLoadOptions{}, &status);
 

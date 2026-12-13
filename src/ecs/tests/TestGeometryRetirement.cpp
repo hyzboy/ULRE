@@ -1141,10 +1141,13 @@ namespace
                             "owned_assets.Clear();"),
               "必须先注销模板再放手几何资产（反了就只剩部件行指着的行号）");
 
-        // ② 注销失败 ⇒ 保活：失败分支必须 `return;`，不得落到 Clear。
+        // ② 注销失败 ⇒ 保活：失败分支不得落到 Clear；
+        //    析构期没有下一次重试 ⇒ 必须把责任移交管理侧（c45b）。
         Check(SegmentContains(instance_src,"if (!DestroyMultiMaterialModelTemplate(registry, world, model_template_id, model_template_handle))",
-                              "owned_assets.Clear();","return;"),
-              "模板注销失败必须保活几何资产（O1=leak_and_report），不能静默放掉");
+                              "owned_assets.Clear();","return false;")
+           && SegmentContains(instance_src,"if (!DestroyMultiMaterialModelTemplate(registry, world, model_template_id, model_template_handle))",
+                              "owned_assets.Clear();","HandoffRetireOnOwnerLoss("),
+              "模板注销失败必须保活几何资产（O1=leak_and_report）；析构期必须移交管理侧");
 
         // ③ 两边阈值同源：模板侧用 GetGraphicsSubmitSerial + 固定延迟，几何侧用提交计数 + 同量级延迟。
         Check(ContainsToken(material_src,"GetGraphicsSubmitSerial()"),

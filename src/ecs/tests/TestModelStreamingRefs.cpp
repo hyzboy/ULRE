@@ -188,7 +188,7 @@ namespace
               "MR-4 流结构必须存身份");
         Check(Contains(system_header, "FindStream(const ModelAssetHandle handle)"),
               "MR-4 按身份查流");
-        Check(Contains(system_header, "EnsureStream(const ModelAssetHandle handle)"),
+        Check(Contains(system_header, "EnsureStream(const ModelAssetHandle handle"),
               "MR-4 按身份建流");
 
         Check(!Contains(system_impl, "stream->asset"),
@@ -197,7 +197,7 @@ namespace
               "MR-4 流淘汰必须按身份判活，而不是「指针是否还在表里」");
         Check(Contains(system_impl, "registry->BorrowModelAsset(stream->handle)"),
               "MR-4 推进每帧必须按身份借用解析");
-        Check(Contains(system_impl, "EnsureStream(registry->HandleOf(asset))"),
+        Check(Contains(system_impl, "EnsureStream(registry->HandleOf(asset)"),
               "MR-4 建流必须当场把指针折成身份");
 
         Check(Contains(assembly_impl, "registry->BorrowModelAsset(ref.asset_handle)"),

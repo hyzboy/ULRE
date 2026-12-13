@@ -462,6 +462,43 @@ int main(int, char **)
         GLogInfo(u8"[10] AssetFactory 集成 OK");
     }
 
+    // ── 10b. 外壳晚于注册表析构必须 fail-closed（fix-asset-object-shells）───
+    {
+        // holders 声明在 obj 之前 ⇒ 逆序析构时晚于外壳，份额对象不会踩空。
+        ResourceHolderRegistry<EnvironmentTag> holders;
+
+        auto *registry = new EnvironmentAssetRegistry();
+        registry->SetHolders(&holders);
+
+        EnvironmentAsset *asset = registry->RegisterFromToml(
+            OS_TEXT("<mem>"), kNamedEnvironment, static_cast<int>(hgl::strlen(kNamedEnvironment)));
+        Check(asset != nullptr, "10b 注册内存配置应成功");
+        Check(RegisterEnvironmentAssetLoader(registry), "10b 加载器应可注册");
+
+        const AssetURI uri = AssetURI::Parse(OS_TEXT("env:@Sky34.Probe"), AssetType::Environment);
+        SharedPtr<AssetObject> obj = AssetFactory::Instance().Create(uri);
+        Check(obj.get() != nullptr, "10b AssetFactory::Create 应返回对象");
+
+        auto *env_obj = dynamic_cast<EnvironmentAssetObject *>(obj.get());
+        Check(env_obj != nullptr, "10b 返回对象应为 EnvironmentAssetObject");
+
+        // 生产关闭序：先摘加载器，再让注册表先于外壳死亡。
+        UnregisterEnvironmentAssetLoader();
+        delete registry;
+
+        if (env_obj)
+        {
+            Check(env_obj->GetEnvironmentAsset() == nullptr,
+                  "10b 注册表析构后外壳必须确定 fail-closed（不得解引用旧指针）");
+            Check(!env_obj->IsValid(),
+                  "10b 注册表析构后外壳不得再自称有效");
+            Check(env_obj->GetHandle().IsValid(),
+                  "10b 身份本身保留（fail-closed 不等于抹掉身份）");
+        }
+
+        GLogInfo(u8"[10b] 外壳晚于注册表析构 fail-closed OK");
+    }
+
     // ── 11. SkyTechnique 展开（todo-6：画质在资产外部选段）──────────────────
     {
         EnvironmentAssetRegistry registry;

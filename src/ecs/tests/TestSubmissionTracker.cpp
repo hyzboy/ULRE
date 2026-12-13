@@ -3562,7 +3562,8 @@ static int ScenarioCloseDomainPreQuiesceBlock()
                   "两侧同时阻塞仍是 Blocked"))
             return 584;
         if(!Check(report.reason==AnsiString("close blocked by tracker evidence: unproven=0 reserved=0 leases=1"
-                                            "; resource occupancy: borrow=4 recording=0 recorded=0 dep_leases=0"),
+                                            "; resource occupancy: borrow=4 recording=0 recorded=0 dep_leases=0"
+                                            " external_holders=0"),
                   "合并归因必须保留 tracker 原文并追加资源占用"))
             return 584;
     }
@@ -4011,6 +4012,52 @@ static int ScenarioDomainCloseVerdictRules()
             return 630;
     }
 
+    /* 35j（R1-c）：外部消费者份额是与"协议自身可推进"严格分开的一类占用。
+       它必须挡静默点（消费者仍以为资源可用），但不能被算成在途释放任务
+       （那会把可推进/不可推进混为一谈，导致关闭归因错误或无谓阻塞）。 */
+    {
+        ResourceCloseBlockage shares;
+        shares.external_holders = 3u;
+
+        if(!Check(shares.BlocksBeforeQuiesce() && shares.BlocksClose(),
+                  "R1-c 在世份额必须同时挡住静默点与清域"))
+            return 631;
+
+        if(!Check(shares.pending_release_tasks == 0u,
+                  "R1-c 份额不得被计入协议自身可推进的在途任务"))
+            return 631;
+
+        // 与在途任务对照：后者只挡清域，前者连静默点一起挡。
+        ResourceCloseBlockage inflight;
+        inflight.pending_release_tasks = 1u;
+        if(!Check(!inflight.BlocksBeforeQuiesce() && inflight.BlocksClose(),
+                  "R1-c 在途任务与外部份额的闸门口径必须不同"))
+            return 631;
+
+        // 清域 reason 必须单列份额，便于逐项归因。
+        const DomainCloseVerdict v = EvaluateDomainClose(shares,true,false);
+        if(!Check(!v.can_close && v.status==DeviceCloseStatus::Blocked,
+                  "R1-c 有在世份额时不得清域"))
+            return 631;
+        if(!Check(v.reason.Contains("external_holders=3"),
+                  "R1-c 清域 reason 必须单列在世份额计数"))
+            return 631;
+
+        // 求和与空快照恒等。
+        ResourceCloseBlockage a;
+        a.external_holders = 2u;
+        ResourceCloseBlockage b;
+        b.external_holders = 20u;
+        a.Accumulate(b);
+        if(!Check(a.external_holders==22u,"R1-c 份额计数必须求和"))
+            return 631;
+
+        const ResourceCloseBlockage before=a;
+        a.Accumulate(ResourceCloseBlockage());
+        if(!Check(a.external_holders==before.external_holders,"R1-c 累加空快照必须是恒等"))
+            return 631;
+    }
+
     /* 35i：摘要第五段只在末尾追加，前四段位置不变（历史样本与既有子串断言不受影响） */
     {
         DeviceCloseReport report;
@@ -4021,9 +4068,11 @@ static int ScenarioDomainCloseVerdictRules()
         report.resource_blockage.recorded_units        = 5u;
 
         const AnsiString s=report.ToString();
-        if(!Check(s.Contains("res_blockage=1/2/3/4/5"),"摘要必须按 borrow/recording/dep/Release/recorded 五段输出"))
+        if(!Check(s.Contains("res_blockage=1/2/3/4/5/0"),
+                  "摘要必须按 borrow/recording/dep/Release/recorded/external_holders 六段输出"))
             return 631;
-        if(!Check(s.Contains("res_blockage=1/2/3/4/5 res_domains="),"第五段必须紧邻 res_domains，不得插进中间"))
+        if(!Check(s.Contains("res_blockage=1/2/3/4/5/0 res_domains="),
+                  "R1-c 份额段必须紧邻 res_domains（追加在末尾，不插进前五段中间）"))
             return 631;
 
         DeviceCloseReport legacy;
@@ -4031,7 +4080,7 @@ static int ScenarioDomainCloseVerdictRules()
         const AnsiString t=legacy.ToString();
         if(!Check(t.Contains("res_blockage=1/0/0/0"),"新字段为零时前四段必须与历史样本逐字节一致"))
             return 631;
-        if(!Check(t.Contains("res_blockage=1/0/0/0/0"),"新字段为零时第五段必须是 0"))
+        if(!Check(t.Contains("res_blockage=1/0/0/0/0/0"),"新字段为零时第五、六段必须是 0"))
             return 631;
     }
 

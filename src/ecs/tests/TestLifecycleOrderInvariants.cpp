@@ -121,15 +121,15 @@ namespace
                           "void TextureManager::Release()",
                           "texture_asset_table.ReleaseAll();",
                           "retire_clock_queue = nullptr;",
-                          "SAFE_CLEAR(upload_queue);",
-                          "TextureManager::Release：必须先解绑退休时钟再清上传队列"
+                          "CloseUploadQueueForShutdown()",
+                          "TextureManager::Release：必须先解绑退休时钟再关闭上传队列"
                           "（取消回调会经 Destory 读时钟）");
 
         CheckOrderInSlice(src,
                           "TextureManager::~TextureManager()",
                           "SAFE_CLEAR(texture_queue);",
                           "retire_clock_queue = nullptr;",
-                          "SAFE_CLEAR(upload_queue);",
+                          "upload_queue->Close()",
                           "TextureManager 析构：同样必须先解绑时钟");
     }
 

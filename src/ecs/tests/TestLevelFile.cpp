@@ -231,6 +231,59 @@ namespace
                    OS_TEXT("example/Material/BasicLitMeshes.level.toml")) == first;
     }
 
+    // ── c51：关卡定义的身份层与借用期保护 ─────────────────────────────────
+    bool TestLevelHandleIdentity()
+    {
+        LevelAssetRegistry registry;
+
+        const OSString path = OS_TEXT("example/Material/BasicLitMeshes.level.toml");
+        const LevelHandle handle = registry.GetOrLoadHandle(path);
+
+        if (!handle.IsValid())
+            return false;
+
+        LevelAsset *asset = registry.FindByFilename(path);
+        if (!asset || registry.HandleOf(asset) != handle)
+            return false;
+        if (!registry.IsLevelHandleAlive(handle))
+            return false;
+
+        // 同一 URI 再取必须拿到**同一个身份**（不是新发一个）。
+        if (registry.GetOrLoadHandle(path) != handle)
+            return false;
+
+        {
+            auto borrow = registry.BorrowLevel(handle);
+            if (!borrow || borrow.Get() != asset)
+                return false;
+
+            // 借用期 Clear 必须被拒绝**且如实报告**：否则载荷会在借用者脚下被释放。
+            const int before = registry.GetCount();
+            if (registry.Clear() != LevelAssetRegistry::ClearResult::BlockedBorrowed)
+                return false;
+            if (registry.GetCount() != before || !registry.IsLevelHandleAlive(handle))
+                return false;
+
+            // R2-a：关闭准入后不得再发新身份，但已持有的借用仍可读完。
+            registry.BeginClose();
+            if (registry.GetOrLoadHandle(path).IsValid())
+                return false;
+            if (registry.BorrowLevel(handle))
+                return false;
+
+            // 已持有借用不受关闭准入影响：载荷仍可读。
+            if (!borrow || borrow->GetFilename().IsEmpty())
+                return false;
+        }
+
+        if (registry.Clear() != LevelAssetRegistry::ClearResult::Cleared)
+            return false;
+
+        return registry.GetCount() == 0
+            && !registry.IsLevelHandleAlive(handle)
+            && !registry.BorrowLevel(handle);
+    }
+
     bool TestLevelFlatBuffersFile()
     {
         const OSString filename =
@@ -267,6 +320,7 @@ int main()
         || !TestBasicLitMeshesLevelFile()
         || !TestGeometryReferenceKinds()
         || !TestLevelAssetRegistry()
+        || !TestLevelHandleIdentity()
         || !TestLevelFlatBuffersFile())
     {
         GLogError(u8"=== TestLevelFile: 测试失败 ===");

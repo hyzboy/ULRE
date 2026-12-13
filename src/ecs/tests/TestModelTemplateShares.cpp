@@ -349,6 +349,119 @@ namespace
               "MT-6 预检与拒绝都必须无副作用（身份仍解析到本行）");
     }
 
+    // ── MT-7：发布态独立于份额（c44b）────────────────────────────────────
+    // 缺陷背景：`ReleaseID` 只查「此刻是否有份额」，于是「已发布但恰好没人持份额」
+    // 的模板行可以被构建回滚路径当未发布行直接回收，绑定表却还指着它。
+    void TestPublishedBlocksReleaseID()
+    {
+        graph::GraphModuleManager mgr;
+        auto *registry = MakeRegistry(mgr);
+
+        if (!Check(registry != nullptr, "MT-7 前置：host-backed 注册表必须能初始化"))
+            return;
+
+        const uint32_t tid = MakeTemplate(registry);
+        if (!Check(tid != kInvalid, "MT-7 前置：模板必须登记成功"))
+            return;
+
+        const ModelTemplateHandle handle = registry->GetModelTemplateHandle(tid);
+        const void *owner = reinterpret_cast<const void *>(0x1234);
+
+        Check(!registry->IsModelTemplatePublished(tid),
+              "MT-7 新建模板不得自称已发布");
+
+        registry->MarkModelTemplatePublished(tid);
+        Check(registry->IsModelTemplatePublished(tid),
+              "MT-7 登记绑定后必须处于发布态");
+        Check(!registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, tid),
+              "MT-7 已发布模板不得用 ReleaseID 回滚（即使当前无份额）");
+        Check(registry->ResolveModelTemplateID(handle) == tid,
+              "MT-7 被拒的回滚不得让身份失效");
+
+        Check(graph::ModelTemplateManager::RetireModelTemplate(registry, tid, 100, owner),
+              "MT-7 已发布模板必须能走退休入口");
+        Check(registry->ResolveModelTemplateID(handle) == kInvalid,
+              "MT-7 退休受理后身份必须失效");
+        Check(!registry->IsModelTemplatePublished(tid),
+              "MT-7 身份失效必须同时清掉发布态（行号复用时从干净状态开始）");
+    }
+
+    // ── MT-8：受理退休即关闭准入（c44b）──────────────────────────────────
+    void TestClosingRejectsNewShares()
+    {
+        graph::GraphModuleManager mgr;
+        auto *registry = MakeRegistry(mgr);
+
+        if (!Check(registry != nullptr, "MT-8 前置：host-backed 注册表必须能初始化"))
+            return;
+
+        ResourceHolderRegistry<ModelTemplateTag> holders;
+        registry->SetModelTemplateHolders(&holders);
+
+        const uint32_t tid = MakeTemplate(registry);
+        if (!Check(tid != kInvalid, "MT-8 前置：模板必须登记成功"))
+            return;
+
+        const ModelTemplateHandle handle = registry->GetModelTemplateHandle(tid);
+
+        registry->MarkModelTemplateClosing(tid);
+        Check(registry->IsModelTemplateClosing(tid), "MT-8 受理退休后必须报关闭");
+
+        ResourceHolderShare<ModelTemplateTag> late;
+        Check(!registry->AcquireModelTemplateShare(handle, late),
+              "MT-8 已受理退休必须拒绝新份额（部分提交中的模板不得再被取用）");
+        Check(!late.IsValid(), "MT-8 被拒的发行不得交付有效份额");
+
+        registry->ClearModelTemplateClosing(tid);
+        Check(!registry->IsModelTemplateClosing(tid), "MT-8 撤销关闭必须生效（退回未受理）");
+        Check(registry->AcquireModelTemplateShare(handle, late),
+              "MT-8 撤销关闭后必须能重新取得份额（调用方可恢复重试）");
+    }
+
+    // ── MT-9：部分提交的退休由管理侧续做（c44b）────────────────────────────
+    void TestPendingRetirementHandoff()
+    {
+        graph::GraphModuleManager mgr;
+        auto *registry = MakeRegistry(mgr);
+
+        if (!Check(registry != nullptr, "MT-9 前置：host-backed 注册表必须能初始化"))
+            return;
+
+        const uint32_t tid = MakeTemplate(registry);
+        if (!Check(tid != kInvalid, "MT-9 前置：模板必须登记成功"))
+            return;
+
+        auto *row = registry->GetTypedRow<graph::ssbo::ModelTemplateRow>(
+            graph::GlobalSSBOType::ModelTemplatePool, tid);
+
+        if (!Check(row != nullptr && row->part_count == 2u, "MT-9 前置：模板行必须有两个部件"))
+            return;
+
+        const uint32_t first = row->part_offset;
+        const void *owner = reinterpret_cast<const void *>(0x1234);
+
+        auto *parts = registry->GetPool(graph::GlobalSSBOType::ModelPartPool);
+        if (!Check(parts != nullptr, "MT-9 前置：部件池必须存在"))
+            return;
+
+        // 模拟「第 0 行已提交、第 1 行失败」：已提交前缀不可回滚。
+        Check(parts->ReleaseDeferred(first, 100, owner),
+              "MT-9 前置：首行必须能进延迟回收");
+        Check(registry->HandoffModelTemplateRetire(tid, 100, owner, first, 2, 1),
+              "MT-9 待续事务必须能登记");
+        Check(registry->PendingModelTemplateRetireCount() == 1,
+              "MT-9 交接后必须有一条待续记录");
+
+        Check(registry->PumpPendingModelTemplateRetires() == 1,
+              "MT-9 待续事务必须一次续做完成");
+        Check(registry->PendingModelTemplateRetireCount() == 0,
+              "MT-9 续做完成后待续记录必须清空");
+        Check(registry->ResolveModelTemplateID(registry->GetModelTemplateHandle(tid)) == kInvalid,
+              "MT-9 续做完成后模板身份必须失效");
+        Check(parts->IsPendingRelease(first) && parts->IsPendingRelease(first + 1u),
+              "MT-9 两个部件行都必须进入延迟回收（不得只提交前缀）");
+    }
+
     // ── MT-C：源码契约 ────────────────────────────────────────────────────
     void TestSourceContract()
     {
@@ -474,6 +587,9 @@ int main()
     TestReleaseIdRespectsShares();
     TestRebindAfterLastReturn();
     TestPreflight();
+    TestPublishedBlocksReleaseID();
+    TestClosingRejectsNewShares();
+    TestPendingRetirementHandoff();
     TestSourceContract();
 
     if (g_failed == 0)
