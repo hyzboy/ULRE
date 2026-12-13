@@ -111,7 +111,8 @@ namespace hgl
                              const Options                     &options = {});
 
             /// 销毁全部实体并释放资产副本（幂等）
-            void Release(bool root_entity_is_destroying = false);
+            bool Release(bool root_entity_is_destroying = false,
+                         bool destructing = false);
 
             /**
              * @brief 渐进激活第一段：创建或复用唯一根实体，并预计算模型包围盒。

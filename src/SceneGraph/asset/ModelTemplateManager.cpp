@@ -267,6 +267,12 @@ bool ModelTemplateManager::RetireModelTemplate(GlobalSSBOBufferRegistry *registr
                                                const uint32_t template_id,
                                                const uint64_t ready_epoch, const void *owner)
 {
+    if (!registry)
+        return false;
+
+    // c44b：先把上一轮「部分提交、已交给管理侧」的退休续做掉。
+    registry->PumpPendingModelTemplateRetires();
+
     // 预检（行 + 全部部件行）必须早于任何提交。
     if (!CanRetireModelTemplate(registry, template_id))
         return false;
@@ -290,13 +296,110 @@ bool ModelTemplateManager::RetireModelTemplate(GlobalSSBOBufferRegistry *registr
     const uint32_t first = row->part_offset;
     const uint32_t count = row->part_count;
 
+    // R4-a：**先预留事务，再动任何一行**。
+    // 旧实现逐行 `ReleaseDeferred` 之后才登记待续事务；登记一旦失败，前 p 行已经
+    // 进了延迟回收（不可回滚），调用方却被告知"未受理"并恢复份额 —— 模板重新变成
+    // "可绑定但部件行已在回收队列"，下一次退休又被 pending 预检拒绝，析构移交也
+    // 因份额被拒，责任就此消失。
+    const int txn = registry->ReservePendingModelTemplateRetire(
+        template_id, ready_epoch, owner, first, count);
+
+    if (txn < 0)
+    {
+        GLogError(u8"[ModelTemplateManager]  Retirement transaction reserve failed: template=%u",
+                  template_id);
+        return false;               // 一个字节都没改：调用方恢复份额即可重试
+    }
+
+    // 决定退休即关闭准入。之后任何一步失败都不允许新消费者重新取得份额。
+    registry->MarkModelTemplateClosing(template_id);
+
     for (uint32_t p = 0; p < count; ++p)
-        if (!parts->ReleaseDeferred(first + p, ready_epoch, owner))
-            return false;
+    {
+        if (parts->ReleaseDeferred(first + p, ready_epoch, owner))
+        {
+            // 原地推进已预留记录：不再二次分配，因此不会出现"进度记不下来"。
+            registry->UpdatePendingModelTemplateRetire(txn, p + 1u);
+            continue;
+        }
+
+        // 无法回滚：前 p 行已进延迟回收。事务记录已就位 ⇒ 责任归注册表，
+        // 返回值是**已受理**（调用方可以摘掉绑定，不得恢复份额）。
+        GLogError(u8"[ModelTemplateManager]  Retirement deferred at part=%u; "
+                     u8"transaction kept for resume: template=%u", p, template_id);
+        return true;
+    }
 
     // 模板行经注册表退休：受理延迟回收的同时**立即失效身份**（旧句柄解析为 0），
     // 杜绝「行号被复用后旧句柄仍解析到同行」的 ABA。owner 显式保留，不机械换成 ReleaseID。
-    return registry->RetireModelTemplateDeferred(template_id, ready_epoch, owner);
+    if (registry->RetireModelTemplateDeferred(template_id, ready_epoch, owner))
+    {
+        // 全部结清 ⇒ 撤销预留记录（留着会被泵反复重试）。
+        registry->CancelPendingModelTemplateRetire(txn);
+        return true;
+    }
+
+    // 部件行已提交、不可回滚 ⇒ 事务记录仍在，泵会重试模板行。
+    GLogError(u8"[ModelTemplateManager]  Template row retire deferred; "
+                 u8"transaction kept for resume: template=%u", template_id);
+    return true;
+}
+
+bool ModelTemplateManager::HandoffRetireOnOwnerLoss(GlobalSSBOBufferRegistry *registry,
+                                                    const uint32_t template_id,
+                                                    const hgl::ModelTemplateHandle expected_handle,
+                                                    const uint64_t ready_epoch, const void *owner)
+{
+    if (!registry || template_id == ssbo::kInvalidModelTemplateID)
+        return false;
+
+    // 身份守卫：行号可能已被复用，旧实例不得误杀新模板。
+    if (expected_handle.IsValid()
+     && registry->ResolveModelTemplateID(expected_handle) != template_id)
+    {
+        GLogError(u8"[ModelTemplateManager] Handoff rejected: stale identity for row=%u", template_id);
+        return false;
+    }
+
+    if (registry->ResolveModelTemplateID(registry->GetModelTemplateHandle(template_id))
+        == ssbo::kInvalidModelTemplateID)
+        return true;                        // 身份已失效 ⇒ 已结清，无责任可移交
+
+    // R4-b：还有别的消费者**不等于**拒绝移交。拒绝会让析构方丢掉责任：
+    // 实例随即销毁，模板却仍可绑定、部件行也没人回收。正确做法是登记受理意图
+    // （记录 + closing），由泵在份额归零后继续 —— 泵在份额非零时连部件行都不动。
+    const bool has_consumers =
+        registry->ModelTemplateHasShares(registry->GetModelTemplateHandle(template_id));
+
+    const auto *row = registry->GetTypedRow<ssbo::ModelTemplateRow>(
+        GlobalSSBOType::ModelTemplatePool, template_id);
+
+    if (!row || row->part_count == 0u)
+    {
+        GLogError(u8"[ModelTemplateManager] Handoff rejected: row=%u has no valid parts", template_id);
+        return false;
+    }
+
+    // 受理即关闭准入：之后任何新消费者都不得再把这份模板取回去。
+    registry->MarkModelTemplateClosing(template_id);
+
+    if (has_consumers)
+    {
+        GLogInfo(u8"[ModelTemplateManager] Handoff registered with live consumers; "
+                    u8"retirement waits for them to return: template=%u", template_id);
+    }
+
+    if (!registry->HandoffModelTemplateRetire(template_id, ready_epoch, owner,
+                                              row->part_offset, row->part_count, 0u))
+    {
+        registry->ClearModelTemplateClosing(template_id);
+        GLogError(u8"[ModelTemplateManager] Handoff registration failed: template=%u", template_id);
+        return false;
+    }
+
+    // 立即尝试推进一轮；失败也没关系，帧边界泵会继续。
+    registry->PumpPendingModelTemplateRetires();
+    return true;
 }
 
 bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *registry,

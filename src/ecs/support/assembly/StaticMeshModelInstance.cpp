@@ -7,6 +7,7 @@
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include <hgl/ecs/support/material/MaterialVariantTable.h>
 #include <hgl/ecs/support/material/ModelTemplateBuilder.h>
+#include <hgl/graph/asset/ModelTemplateManager.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/geo/VKGeometry.h>
@@ -44,10 +45,12 @@ namespace hgl::ecs
 
     StaticMeshModelInstance::~StaticMeshModelInstance()
     {
-        Release();
+        // 析构期无法重试 ⇒ 失败必须转交管理侧（c45b），不能带着登记一起消失。
+        Release(false, true);
     }
 
-    void StaticMeshModelInstance::Release(const bool root_entity_is_destroying)
+    bool StaticMeshModelInstance::Release(const bool root_entity_is_destroying,
+                                          const bool destructing)
     {
         if (world && root_entity.IsValid())
         {
@@ -102,7 +105,26 @@ namespace hgl::ecs
                 FLogError(u8"Release: GPU 模型模板注销失败（template=%u）⇒ 保留 %d 份几何资产"
                             u8"与模板登记等待重试（先销毁模板再放几何，否则部件行会指向别人的行）",
                           model_template_id, owned_assets.GetCount());
-                return;
+
+                if (!destructing)
+                    return false;
+
+                // 析构期没有「下一次重试」：把退休责任移交给寿命足够的管理侧，
+                // 实例只放弃所有权（c45b）。移交失败才保活登记并如实上报。
+                const bool handed = graph::ModelTemplateManager::HandoffRetireOnOwnerLoss(
+                    registry, model_template_id, model_template_handle,
+                    graph::MaterialTextureConfigurationRetireEpoch(
+                        world->RenderData().GetGraphicsSubmitSerial()),
+                    world->RenderData().GetWorldIdentity());
+
+                if (!handed)
+                {
+                    FLogError(u8"Release: 析构期模板退休移交失败（template=%u）⇒ 保留登记，"
+                                u8"由关闭路径按残留处置", model_template_id);
+                    return false;
+                }
+
+                FLogInfo(u8"Release: 析构期模板退休已移交管理侧（template=%u）", model_template_id);
             }
             // 注销成功 ⇒ 清空身份，避免重复 Release 拿已失效句柄去退休被复用的行。
             model_template_id = 0u;
@@ -116,6 +138,8 @@ namespace hgl::ecs
         attached_primitive_count = 0;
         model_template_id = 0;
         world = nullptr;
+
+        return true;
     }
 
     bool StaticMeshModelInstance::InstantiateSkeleton(

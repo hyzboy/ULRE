@@ -1,6 +1,7 @@
 #pragma once
 
 #include <hgl/CoreType.h>
+#include <hgl/core/ResourceHandle.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
 #include <cstdint>
 
@@ -99,6 +100,23 @@ namespace hgl::graph
          */
         static bool CanRetireModelTemplate(GlobalSSBOBufferRegistry *registry,
                                            uint32_t template_id);
+
+        /**
+         * @brief 所有者消失时的**责任移交**（c45b）：把无法当场完成的模板退休交给管理侧。
+         *
+         * 与 `RetireModelTemplate` 的区别：不要求调用方还能重试，也不再区分
+         * 「预检/份额/行状态」哪一步失败 —— 只做**安全的**接管：
+         *   · 身份必须仍解析到 `template_id`（防行号复用误杀）；
+         *   · 不得还有别的消费者份额（不能替别的世界决定退休）；
+         *   · 登记到注册表的待续退休簿，由帧边界泵继续推进。
+         *
+         * 失败（身份已变 / 行不可读 / 仍有份额 / 登记失败）⇒ 返回 false，责任仍在调用方。
+         */
+        static bool HandoffRetireOnOwnerLoss(GlobalSSBOBufferRegistry *registry,
+                                             uint32_t template_id,
+                                             hgl::ModelTemplateHandle expected_handle,
+                                             uint64_t ready_epoch,
+                                             const void *owner);
 
         /**
          * @brief 回填一个模板的 LOD / 阴影代理（T4.1 + T4.2）。

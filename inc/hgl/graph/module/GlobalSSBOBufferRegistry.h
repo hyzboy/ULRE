@@ -237,6 +237,27 @@ private:
 
     GenerationalSlotMap<ModelTemplateTag, ModelTemplateSlot> model_template_slots;
 
+    /// c44b：已发布（绑定表已登记）的模板行号。发布后的行只允许走退休入口，
+    /// `ReleaseID` 的「构建失败回滚」语义不再适用。
+    ValueArray<uint8_t>  model_template_published_;
+
+    /// c44b：已受理退休、准入关闭（但身份可能仍有效，处于部分提交/待续状态）的行号。
+    ValueArray<uint32_t> model_template_closing_;
+
+    /// c44b：无法一次提交完的模板退休（部分部件行已进延迟回收，不可回滚）。
+    /// 责任由注册表承接，`PumpPendingModelTemplateRetires()` 从 `next_part` 续做。
+    struct PendingModelTemplateRetire
+    {
+        uint32_t    template_id = ssbo::kInvalidModelTemplateID;
+        uint64_t    ready_epoch = UINT64_MAX;
+        const void *owner       = nullptr;
+        uint32_t    first_part  = 0;
+        uint32_t    part_count  = 0;
+        uint32_t    next_part   = 0;
+    };
+
+    ValueArray<PendingModelTemplateRetire> pending_model_template_retires_;
+
     /**
      * 模型模板份额注册表（非拥有，c44-model-template）。
      *
@@ -296,6 +317,10 @@ private:
         // 是同一个瞬间的事实，否则几何会在身份已死之后仍被一条幽灵边长期 pin 住。
         // 未绑定依赖图时该调用是空操作，行为与接入前逐字一致。
         RemoveModelTemplateGeometryEdges(handle);
+
+        // c44b：身份失效即「未发布、不再关闭」——行号将来被复用时必须从干净状态开始。
+        MarkModelTemplateUnpublished(template_id);
+        ClearModelTemplateClosing(template_id);
 
         if (ModelTemplateSlot *slot = model_template_slots.Release(handle))
             model_template_slot_store.Remove(slot);
@@ -457,6 +482,17 @@ public:
         // `ReleaseID` 在本域只承担「构建失败回滚」：那条路径上模板从未对外发布，
         // 因此没有任何绑定/份额。一旦有份额，说明它在被消费者使用，只允许走
         // `RetireModelTemplate*` 的份额判据，绝不静默销毁。
+        //
+        // c44b：发布态是**独立**判据 —— 「此刻恰好没有份额」不等于「从未发布」，
+        // 绑定表仍可能在引用这一行。
+        if (type == GlobalSSBOType::ModelTemplatePool
+         && IsModelTemplatePublished(id))
+        {
+            GLogError(u8"[GlobalSSBOBufferRegistry] ReleaseID 被拒绝：模板行 %u 已发布"
+                      u8"（已发布模板必须走退休入口）", id);
+            return false;
+        }
+
         if (type == GlobalSSBOType::ModelTemplatePool
          && ModelTemplateHasShares(GetModelTemplateHandle(id)))
         {
@@ -540,6 +576,172 @@ public:
         return model_template_holders_->Count(handle);
     }
 
+    /// ── c44b：发布态 / 关闭态 / 退休事务待续记录 ──────────────────────────
+
+    /// 该模板行是否已发布（绑定表已登记）。已发布 ⇒ `ReleaseID` 不再是合法回滚入口。
+    bool IsModelTemplatePublished(const uint32_t template_id) const
+    {
+        return template_id < static_cast<uint32>(model_template_published_.GetCount())
+            && model_template_published_[template_id] != 0;
+    }
+
+    void MarkModelTemplatePublished(const uint32_t template_id)
+    {
+        while (static_cast<uint32>(model_template_published_.GetCount()) <= template_id)
+            model_template_published_.Add(static_cast<uint8_t>(0));
+
+        model_template_published_[template_id] = 1;
+    }
+
+    void MarkModelTemplateUnpublished(const uint32_t template_id)
+    {
+        if (template_id < static_cast<uint32>(model_template_published_.GetCount()))
+            model_template_published_[template_id] = 0;
+    }
+
+    /// 该模板是否已受理退休（准入关闭）。关闭后不得再发行新份额。
+    bool IsModelTemplateClosing(const uint32_t template_id) const
+    {
+        for (int i = 0; i < model_template_closing_.GetCount(); ++i)
+            if (model_template_closing_[i] == template_id)
+                return true;
+
+        return false;
+    }
+
+    void MarkModelTemplateClosing(const uint32_t template_id)
+    {
+        if (!IsModelTemplateClosing(template_id))
+            model_template_closing_.Add(template_id);
+    }
+
+    void ClearModelTemplateClosing(const uint32_t template_id)
+    {
+        for (int i = model_template_closing_.GetCount() - 1; i >= 0; --i)
+            if (model_template_closing_[i] == template_id)
+                model_template_closing_.Delete(i, 1);
+    }
+
+    /// 登记一笔待续退休事务；返回 false 表示登记失败（调用方必须保留自己的责任）。
+    bool HandoffModelTemplateRetire(const uint32_t template_id, const uint64_t ready_epoch,
+                                    const void *owner, const uint32_t first_part,
+                                    const uint32_t part_count, const uint32_t next_part)
+    {
+        return pending_model_template_retires_.Add(
+            PendingModelTemplateRetire{template_id, ready_epoch, owner,
+                                       first_part, part_count, next_part}) >= 0;
+    }
+
+    /**
+     * **R4-a**：在第一条不可逆提交之前预留待续退休事务。
+     *
+     * 返回记录索引（>=0）⇒ 责任已由注册表承接，调用方可以开始 `ReleaseDeferred`
+     * 并用 `UpdatePendingModelTemplateRetire()` 原地推进 `next_part`（不再二次分配）。
+     * 返回 -1 ⇒ 一个字节都不许改：模板行、部件行、绑定与份额都必须原样保留。
+     */
+    int ReservePendingModelTemplateRetire(const uint32_t template_id, const uint64_t ready_epoch,
+                                          const void *owner, const uint32_t first_part,
+                                          const uint32_t part_count)
+    {
+        return pending_model_template_retires_.Add(
+            PendingModelTemplateRetire{template_id, ready_epoch, owner,
+                                       first_part, part_count, 0u});
+    }
+
+    /// 原地推进已预留事务的提交进度（预留之后不再分配）。
+    bool UpdatePendingModelTemplateRetire(const int index, const uint32_t next_part)
+    {
+        if (index < 0 || index >= pending_model_template_retires_.GetCount())
+            return false;
+
+        pending_model_template_retires_[index].next_part = next_part;
+        return true;
+    }
+
+    /// 撤销一份**尚未提交任何行**的预留（已提交任何行之后只允许推进，不允许撤销）。
+    void CancelPendingModelTemplateRetire(const int index)
+    {
+        if (index >= 0 && index < pending_model_template_retires_.GetCount())
+            pending_model_template_retires_.Delete(index, 1);
+    }
+
+    uint32_t PendingModelTemplateRetireCount() const
+    {
+        return static_cast<uint32_t>(pending_model_template_retires_.GetCount());
+    }
+
+    /// 推进待续退休事务；返回本轮结清的模板数。
+    uint32_t PumpPendingModelTemplateRetires()
+    {
+        uint32_t settled = 0;
+
+        for (int i = pending_model_template_retires_.GetCount() - 1; i >= 0; --i)
+        {
+            PendingModelTemplateRetire rec = pending_model_template_retires_[i];
+
+            auto *parts = GetPool(GlobalSSBOType::ModelPartPool);
+
+            if (!parts)
+                continue;                       // 池不在 ⇒ 责任保留，等可推进时再试
+
+            // R4-b：还有消费者在世 ⇒ **连部件行都不能先回收**。其它世界此刻仍可能
+            // 用这些部件行渲染；先摘行会让它们读到别人的 MeshDrawParams。
+            {
+                const ModelTemplateHandle live = GetModelTemplateHandle(rec.template_id);
+
+                if (live.IsValid() && ModelTemplateHasShares(live))
+                {
+                    pending_model_template_retires_[i] = rec;   // 保留，等归还
+                    continue;
+                }
+            }
+
+            bool blocked = false;
+
+            while (rec.next_part < rec.part_count)
+            {
+                const uint32_t row = rec.first_part + rec.next_part;
+
+                // 上次已提交的部分仍是 pending ⇒ 跳过；只有「仍 Active 且未 pending」
+                // 才需要提交（重复 ReleaseDeferred 会被拒，不能当成失败）。
+                if (parts->IsActive(row) && !parts->IsPendingRelease(row))
+                {
+                    if (!parts->ReleaseDeferred(row, rec.ready_epoch, rec.owner))
+                    {
+                        blocked = true;
+                        break;
+                    }
+                }
+
+                ++rec.next_part;
+            }
+
+            if (blocked)
+            {
+                pending_model_template_retires_[i] = rec;
+                continue;
+            }
+
+            // 模板行本身：身份仍可解析才需要退休；已失效即已结清（例如关闭路径）。
+            const ModelTemplateHandle handle = GetModelTemplateHandle(rec.template_id);
+
+            if (ResolveModelTemplateID(handle) != ssbo::kInvalidModelTemplateID)
+            {
+                if (!RetireModelTemplateDeferred(rec.template_id, rec.ready_epoch, rec.owner))
+                {
+                    // 仍被别的原因挡住（份额 / 行状态）⇒ 责任保留。
+                    pending_model_template_retires_[i] = rec;
+                    continue;
+                }
+            }
+
+            pending_model_template_retires_.Delete(i, 1);
+            ++settled;
+        }
+
+        return settled;
+    }
+
     /**
      * 发行一份模板份额。
      *
@@ -557,7 +759,10 @@ public:
         if (ResolveModelTemplateID(handle) == ssbo::kInvalidModelTemplateID)
             return false;
 
-        // 上一次「最后一份归还」留下的占位不表示退休：模板退休是**调用方驱动**的
+        // c44b：已受理退休（准入已关闭）⇒ 不得再发行 —— 部分提交中的模板
+        // 若还能被新消费者取得，就会变成「有份额的活模板」，退休永远收敛不了。
+        if (IsModelTemplateClosing(ResolveModelTemplateID(handle)))
+            return false;
         // （本域不装最后归还钩子）。身份仍可解析 ⇒ 撤销占位后重新发行，否则解绑
         // 后重新绑定同一模板会永久失败。
         if (model_template_holders_->HasPendingReturn(handle))

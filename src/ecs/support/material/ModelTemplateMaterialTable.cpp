@@ -315,6 +315,9 @@ namespace hgl::ecs
         // 覆盖了这些模板读取；world 本地帧计数不是完成凭据。
         if (registry)
         {
+            // c44b：先把「部分提交、已交给管理侧」的退休事务续做掉，再收割行。
+            registry->PumpPendingModelTemplateRetires();
+
             const uint64_t completed = quiescent ? UINT64_MAX
                                                  : render_data->GetProvenCompletedSerial();
             if (completed != 0ull)

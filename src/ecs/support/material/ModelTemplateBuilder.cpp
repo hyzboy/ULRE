@@ -399,6 +399,9 @@ namespace hgl::ecs
             return kInvalidModelTemplateID;
         }
 
+        // c44b：绑定登记成功 = 已发布。`ReleaseID` 的「构建失败回滚」语义到此为止。
+        registry->MarkModelTemplatePublished(template_id);
+
         // rh7-geometry-retire（R5-c3 图强制）：模板行已把 geometry_id 烘进 VRAM，
         // 从这里起模板就是几何的直接依赖者 —— 几何退休普查（BeginRetire 的 PrepareSet）
         // 必须因这条边而 BlockedByDependents，顺序不变式不再靠调用方自觉。
@@ -568,6 +571,10 @@ namespace hgl::ecs
             registry->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
         }
+
+        // c44b：绑定登记成功 = 已发布。此后 `ReleaseID` 不再允许把它当构建失败回滚，
+        // 只能走退休入口（「此刻没有份额」不等于「从未发布」）。
+        registry->MarkModelTemplatePublished(template_id);
 
         mat_table->RegisterSinglePrimitiveTemplate(cache_key, template_id);
         return template_id;
