@@ -70,6 +70,8 @@ public: // 身份与借用
         return SamplerBorrow::Borrow(sampler_slots, handle);
     }
 
+private:
+
     /**
      * 归还一次引用：身份立即失效；无借用则当场销毁载荷，有借用则推迟到归还。
      *
@@ -77,8 +79,13 @@ public: // 身份与借用
      * 一个「已交还」的实例（已交还被复活）。现在交还即失效。
      *
      * @return true = 已受理（含推迟）；false = 该采样器不在本管理器内。
+     * @note 私有：生产路径里采样器与设备同生命周期，整体由 `Release()` 仲裁；
+     *       逐条归还只服务于本管理器自己的关闭/失败回滚。业务层要「不再用某个
+     *       采样器」只需停止通过句柄借用，没有独立释放入口。
      */
     bool Release(Sampler *s);
+
+public:
 
     /// 取走「借用已全部归还」的推迟载荷并销毁（帧边界调用）。
     void DrainDeferredDestroy();
