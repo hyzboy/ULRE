@@ -1,4 +1,5 @@
 #include<hgl/graph/asset/GeometryAssetRegistry.h>
+#include<hgl/core/AssetDomainFacade.h>
 #include<hgl/graph/asset/GeometryAssetFile.h>
 #include<hgl/graph/asset/GeometryPreset.h>
 #include<hgl/asset/AssetURI.h>
@@ -28,12 +29,21 @@ namespace hgl::graph
         return retire_clock_queue ? retire_clock_queue->GetProvenCompletedSerial() : 0ull;
     }
 
+    GeometryAsset *GeometryAssetRegistry::PeekGeometryAsset(const GeometryHandle handle)
+    {
+        return slot_map.PeekForDiagnostics(handle);
+    }
+
     void GeometryAssetRegistry::InitHandleDomain()
     {
         // 本表是一个**独立的注册域**。同类型的两张表（或表销毁后重建）必须得到
         // 不同身份，否则跨表旧句柄会静默命中新表的对象。
         slot_map.BindDomain(
             GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
+
+        // fix-asset-object-shells：登记活信标，外壳据此在不接触本指针的前提下
+        // 判断「注册表还在不在」。
+        AssetDomainFacade::Get().Register(slot_map.GetDomain(), this);
     }
 
     GeometryAssetRegistry::GeometryAssetRegistry(VulkanDevice *dev,BufferManager *bm)
@@ -44,6 +54,9 @@ namespace hgl::graph
 
     GeometryAssetRegistry::~GeometryAssetRegistry()
     {
+        // 先注销活信标：外壳从这一刻起确定解析失败，绝不接触正在析构的本表。
+        AssetDomainFacade::Get().Unregister(slot_map.GetDomain(), this);
+
         // 遥测：注销发布者，必须在槽表销毁前完成（账本登记的是槽表地址）。
         GetResourceTelemetryLedger().Unpublish(this);
 

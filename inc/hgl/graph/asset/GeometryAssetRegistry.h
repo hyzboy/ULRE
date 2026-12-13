@@ -348,6 +348,14 @@ namespace hgl::graph
         /// 本表身份统计快照（遥测 / 契约用）
         HandleSlotMap::Stats GetHandleStats()const{return slot_map.GetStats();}
 
+        /// 本表注册域身份（0 = 尚未建域）；外壳的活信标按它对账。
+        uint64 GetHandleDomain()const{return slot_map.GetDomain();}
+
+        /// 诊断/外壳适配的短程解析：句柄失效返回 nullptr。
+        /// 指针只在「同一次调用内、表未改动」有效；跨帧必须 `BorrowGeometry()`。
+        /// 实现放在 .cpp：头文件不得出现无租约窥探入口（GO-1 契约）。
+        GeometryAsset *PeekGeometryAsset(const GeometryHandle handle);
+
     public:     // 跨域依赖准入（rh4-pc-3）
 
         /**

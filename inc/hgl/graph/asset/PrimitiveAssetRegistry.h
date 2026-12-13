@@ -89,20 +89,31 @@ namespace hgl::graph
         /// 已受理、尚未执行完的单条退休请求（小表：只在显式淘汰/关闭时使用）。
         ValueArray<PrimitiveHandle> retire_requests_;
 
-        /// 借用扣留的条目（c43b）。
+        /// 借用扣留的条目（c43b，判据于 c43c 修正）
         ///
         /// **为什么必须单独记**：槽表扣留的是 `&entry->asset`（`Entry` 的内嵌成员），
-        /// 它只保证成员地址不被复用，**不保活 `Entry` 本身**。若此时 `delete entry`，
-        /// 借用归还后的消费方（以及槽表的推迟表）就还拿着一个已释放地址。
-        /// 因此身份失效但借用未归的条目必须连同其 `primitive.geometry` 出边一起保活，
-        /// 直到最后一次借用归还，才摘边并销毁。
+        /// 它只保证成员地址不被复用，**不保活 `Entry` 本身**。
+        ///
+        /// **判据（不可再改回「失效句柄查借用数」）**：条目只在其身份**仍然存活**时
+        /// 进入本表（`SettleEntry` 先查 `BorrowCountOf`，非零才登记，且此刻不失效
+        /// 身份）。因此 `BorrowCountOf(handle)` 在本表内始终有意义；一旦身份被
+        /// `ReleaseSlot` 的 `DeferredUses` 失效，该查询恒返回 0，绝不能再用于判活。
+        /// 收割（`ReapDeferredEntries`）在借用归零后才走同一个结算入口。
         struct DeferredEntry
         {
-            Entry *         entry  = nullptr;
+            Entry *         entry   = nullptr;
             PrimitiveHandle handle;
+
+            /// 身份已失效却仍有借用（判定与槽表不一致的异常路径）：借用计数不可信，
+            /// 只能保活并计入残留。正常流程恒为 false。
+            bool            identity_dead = false;
         };
 
         ValueArray<DeferredEntry> deferred_entries_;
+
+        /// 清表时有借用在身 ⇒ 不能立刻 `InvalidateAll()`（那会让身份失效、
+        /// 借用判活失真），推迟到延迟表收敛为空时再作废剩余身份（含在途预留）。
+        bool invalidate_on_drain_ = false;
 
     private:
 
@@ -111,23 +122,44 @@ namespace hgl::graph
         /// 身份 → 条目（退休路径用；O(n)，只在显式淘汰时调用）。
         Entry *FindEntryByHandle(const PrimitiveHandle handle)const;
 
+        /// 该身份是否已进入延迟表（只判活，不改状态）。
+        bool IsDeferred(const PrimitiveHandle handle) const noexcept;
+
         /// 摘掉条目在依赖图上的全部出边（幂等）。
         void DetachEdge(Entry *entry);
 
         /// 摘边 + 从拥有型表摘除 + 恰好销毁一次。
         void DestroyEntry(Entry *entry);
 
-        /// 结算借用已归还的推迟条目（先摘边、再销毁）。
-        void ReapDeferredEntries();
+        /// 结算结论：只有 `Destroyed` 才是「本次真正销毁」。
+        enum class SettleOutcome : uint8
+        {
+            Retained = 0,   ///< 责任仍在本表（份额未归 / 槽位释放失败），可重试
+            Deferred,       ///< 责任已移交延迟表，等借用归零
+            Destroyed,      ///< 条目已摘边并销毁
+        };
+
+        /// 结算借用已归还的延迟条目（先摘边、再销毁）；返回本次真正销毁的条目数。
+        uint32 ReapDeferredEntries();
 
         /**
          * 按槽表三态结算一条条目。
          *
-         * @param closing_all true = 整表关闭（随后会 `InvalidateAll()`，因此 `Failed`
-         *        且无借用时也可销毁）；false = 单条退休（`Failed` 必须保留责任重试）。
-         * @return true = 已结清（已销毁或已转入推迟表）；false = 必须保留并重试。
+         * 判定顺序**不得调整**：
+         *   1. 仍有借用（身份此刻必须仍存活）⇒ 登记到延迟表，不失效身份、不摘边；
+         *   2. 无借用 ⇒ `ReleaseSlot`：`Released` 摘边销毁；`Failed`（身份仍活，
+         *      例如空闲表预留失败）**责任保留**，返回 false 等重试；身份已不可解析
+         *      时才可在 `closing_all` 下销毁。
+         *
+         * `DeferredUses` 在此入口不可达（已先判借用）；若仍出现，说明判定与槽表
+         * 状态不一致，按 fail-closed 保留条目并记残留，绝不销毁。
+         *
+         * @param closing_all true = 整表关闭（身份已不可解析的条目可销毁）；
+         *        false = 单条退休（失败必须保留责任重试）。
+         * @return `Destroyed` = 已摘边销毁；`Deferred` = 责任移交延迟表；
+         *         `Retained` = 责任仍在本表，必须重试。
          */
-        bool SettleEntry(Entry *entry, bool closing_all);
+        SettleOutcome SettleEntry(Entry *entry, bool closing_all);
 
         /// 统一入表点：维护 `entries` 与句柄槽表的一致性（禁止两处各加一次）
         ///
@@ -239,8 +271,37 @@ namespace hgl::graph
         // 调用方按所有权约定保证寿命，见 `GeometryData::PrimitiveAssetView` 的说明。
 
         /// 带租约的短借用（生产唯一解析入口，rh4-pc-4d）。失败时 `Get()` 为 nullptr。
+        ///
+        /// 已受理退休（含已转入延迟表）的身份**拒绝新借用**：此时条目只剩
+        /// 「等最后一次借用归还」这一个命运，再借进来只会无限延长收割。
         PrimitiveBorrow BorrowPrimitive(const PrimitiveHandle handle)
         {
+            if (!handle.IsValid() || IsClosing(handle))
+                return PrimitiveBorrow();
+
+            return PrimitiveBorrow::Borrow(slot_map,handle);
+        }
+
+        /**
+         * 既有份额持有者的借用（R3-a）。
+         *
+         * 受理退休后必须关闭「新消费者准入」，但**已持份额**的持有者在本轮内仍需
+         * 读取图元（几何、包围盒、材质）。旧实现把两者合成一个门，导致实体在退休
+         * 等待期内直接失去读取能力。
+         *
+         * 资格用份额本身证明：份额有效且对应同一身份才放行。无凭据的普通句柄
+         * 仍走 `BorrowPrimitive()` 的关闭门，不能绕过退休准入。
+         */
+        PrimitiveBorrow BorrowPrimitiveForShare(const PrimitiveHandle handle,
+                                                const ResourceHolderShare<PrimitiveAssetTag> &share)
+        {
+            if (!handle.IsValid() || !share.IsValid())
+                return PrimitiveBorrow();
+
+            // 身份必须一致：句柄自带注册域，跨表份额不会误命中。
+            if (!(share.GetHandle() == handle))
+                return PrimitiveBorrow();
+
             return PrimitiveBorrow::Borrow(slot_map,handle);
         }
 
@@ -287,6 +348,9 @@ namespace hgl::graph
         }
 
         /// 该身份是否已受理退休（准入已关闭、等待执行）。
+        ///
+        /// 延迟表中的条目同样算「已受理」—— 它们的退休责任已从请求表移交给
+        /// 延迟表，但准入必须保持关闭，否则新借用会让收割永远等不到归零。
         bool IsClosing(const PrimitiveHandle handle) const noexcept
         {
             if (!handle.IsValid())
@@ -296,7 +360,7 @@ namespace hgl::graph
                 if (retire_requests_[i] == handle)
                     return true;
 
-            return false;
+            return IsDeferred(handle);
         }
 
         /**
@@ -323,7 +387,19 @@ namespace hgl::graph
                 holders_->WithdrawPendingReturn(handle);
             }
 
-            return holders_->Acquire(handle, out_share) == HolderAcquireStatus::Ok;
+            const HolderAcquireStatus status = holders_->Acquire(handle, out_share);
+
+            if (status == HolderAcquireStatus::Capacity)
+            {
+                // R3-b：容量耗尽不得静默变成"绑定失败却没人知道"。占用大头通常是
+                // 历史占位；泵会清理，日志把两个计数一起打出便于归因。
+                const auto stats = holders_->GetStats();
+                GLogError(u8"[PrimitiveAssetRegistry] 份额容量耗尽：live=%u pending=%u；"
+                          u8"调用方将拿不到绑定保护（等待帧泵清理占位后重试）",
+                          stats.live_shares, stats.pending_returns);
+            }
+
+            return status == HolderAcquireStatus::Ok;
         }
 
         /**
@@ -398,8 +474,18 @@ namespace hgl::graph
 
     public:
 
-        /// 清空条目：先摘掉每条条目在依赖图里的出边，再让身份失效并销毁。
-        /// 顺序不可换 —— 先销毁的话，摘边所需的 dependent 身份已经无从取回。
+        /**
+         * 清空条目：逐条走 `SettleEntry` 三态结算。
+         *
+         * 语义边界（c43c 修正）：
+         *   · 仍有消费者份额的条目**保留**并记入待退休簿，由后续 `PumpRetirement()`
+         *     在份额归还后收敛 —— 不得静默销毁别的世界还在用的资产；
+         *   · 仍有借用的条目保留身份、登记延迟表，**不得** `InvalidateAll()`
+         *     （失效会让借用判活失真，正是此前提前销毁的根因）；
+         *   · 表内条目全部结清后才作废剩余身份（含在途预留）。
+         *
+         * 本方法**不关闭域**（准入关闭仍由 `CloseHandles` / 设备关闭协议负责）。
+         */
         void Clear();
     };//class PrimitiveAssetRegistry
 }//namespace hgl::graph

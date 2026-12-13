@@ -84,6 +84,7 @@ namespace hgl::ecs
 
         InvalidateOwnerRuntimePipeline();
 
+        primitive_share = hgl::ResourceHolderShare<hgl::PrimitiveAssetTag>();
         primitive_handle = hgl::PrimitiveHandle();
         inline_asset = asset;
 
@@ -93,13 +94,42 @@ namespace hgl::ecs
     void GeometryData::SetPrimitiveAssetHandle(const hgl::PrimitiveHandle handle)
     {
         // 句柄路径：内联借用必须同时清掉（两条来源互斥）。
-        if (primitive_handle == handle && inline_asset == nullptr)
+        // 去重只在「已有证明」（无效句柄或已持份额）时生效：上次取份额失败后
+        // 重建同一绑定必须能重试。
+        if (primitive_handle == handle && inline_asset == nullptr
+         && (!handle.IsValid() || primitive_share.IsValid()))
             return;
+
+        hgl::graph::PrimitiveAssetRegistry *registry = nullptr;
+
+        if (handle.IsValid())
+        {
+            Entity *owner = GetOwner();
+            ECSContext *context = owner ? owner->GetContextAs<hgl::ecs::ECSContext>() : nullptr;
+            auto *gc = context ? context->Environment().GetGraphicsContext() : nullptr;
+            registry = gc ? gc->GetPrimitiveAssetRegistry() : nullptr;
+        }
+
+        // 有注册表就必须取到消费者份额：跨帧持有句柄而没有份额，管理侧退休
+        // 看不到这个实体（c43d）。取不到（身份不可解析 / 已受理退休 / 未接线）
+        // ⇒ 绑定不成立，不得退化成「有句柄、无保护」。
+        hgl::ResourceHolderShare<hgl::PrimitiveAssetTag> next_share;
+        hgl::PrimitiveHandle bind_handle = handle;
+
+        if (registry && handle.IsValid() && !registry->AcquireShare(handle, next_share))
+        {
+            GLogError(u8"[GeometryData] 图元份额获取失败，拒绝建立绑定（已受理退休或身份失效）");
+            bind_handle = hgl::PrimitiveHandle();
+        }
 
         InvalidateOwnerRuntimePipeline();
 
-        primitive_handle = handle;
+        primitive_share = hgl::ResourceHolderShare<hgl::PrimitiveAssetTag>();
+        primitive_handle = bind_handle;
         inline_asset = nullptr;
+
+        if (next_share.IsValid())
+            primitive_share = std::move(next_share);
 
         NotifyAssetBindingChanged();
     }
@@ -116,7 +146,16 @@ namespace hgl::ecs
             auto *registry = gc ? gc->GetPrimitiveAssetRegistry() : nullptr;
 
             if (registry)
-                return PrimitiveAssetView(registry->BorrowPrimitive(primitive_handle));
+            {
+                // R3-a：本实体是**既有份额持有者**。退休受理后普通借用入口会拒绝，
+                // 但那正是"新消费者准入"的语义；已持份额的一轮读取必须继续可用，
+                // 否则实体在退休等待期内会突然失去几何/包围盒/材质。
+                if (primitive_share.IsValid())
+                    return PrimitiveAssetView(
+                        registry->BorrowPrimitiveForShare(primitive_handle, primitive_share));
+
+                return PrimitiveAssetView();
+            }
 
             // 注册表不可用（设备已关闭 / 换代）：句柄无法证明仍有效 ⇒ 一律空视图。
             return PrimitiveAssetView();
@@ -237,6 +276,7 @@ namespace hgl::ecs
     {
         // 不删几何资源：它们归资源管理器所有。
         // 句柄在此失效（组件卸载后不再引用），内联资产借用随之结束 —— 两者都不析构。
+        primitive_share = hgl::ResourceHolderShare<hgl::PrimitiveAssetTag>();
         primitive_handle = hgl::PrimitiveHandle();
         inline_asset = nullptr;
         primitiveVariantIndex = 0;

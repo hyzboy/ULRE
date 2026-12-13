@@ -39,8 +39,17 @@ namespace hgl::graph
 
         Clear();
 
-        // 借用已归还的推迟条目在域关闭前收敛（先摘边、再销毁）。
+        // 已归还借用的延迟条目收敛（先摘边、再销毁）。
         ReapDeferredEntries();
+
+        // 仍有条目/延迟表残留 ⇒ 借用或份额没有在本域寿命内归还。fail-closed：
+        // 不销毁（泄漏优于 UAF），如实记账后由域关闭路径作为违约残留上报。
+        if (!entries.IsEmpty() || !deferred_entries_.IsEmpty())
+        {
+            GLogError(u8"[PrimitiveAssetRegistry] 析构仍有残留：条目 %d、延迟 %d "
+                      u8"（借用/份额未归还，按违约保留，不提前销毁）",
+                      entries.GetCount(), deferred_entries_.GetCount());
+        }
 
         // R1：owner 消失后，旧 PrimitiveHandle 必须确定地解析失败。
         slot_map.CloseDomain();
@@ -345,27 +354,104 @@ namespace hgl::graph
         delete entry;
     }
 
-    void PrimitiveAssetRegistry::ReapDeferredEntries()
+    bool PrimitiveAssetRegistry::IsDeferred(const PrimitiveHandle handle) const noexcept
     {
-        for (int i = deferred_entries_.GetCount() - 1; i >= 0; --i)
-        {
-            const DeferredEntry &deferred = deferred_entries_[i];
+        if (!handle.IsValid())
+            return false;
 
-            // 借用未归还 ⇒ 仍不得销毁（槽表的推迟表/消费方可能还拿着内嵌成员）。
-            if (slot_map.BorrowCountOf(deferred.handle) != 0)
-                continue;
+        for (int i = 0; i < deferred_entries_.GetCount(); ++i)
+            if (deferred_entries_[i].handle == handle)
+                return true;
 
-            DestroyEntry(deferred.entry);
-            deferred_entries_.Delete(i, 1);
-        }
+        return false;
     }
 
-    bool PrimitiveAssetRegistry::SettleEntry(Entry *entry, const bool closing_all)
+    uint32 PrimitiveAssetRegistry::ReapDeferredEntries()
+    {
+        uint32 destroyed = 0;
+
+        for (int i = deferred_entries_.GetCount() - 1; i >= 0; --i)
+        {
+            const DeferredEntry deferred = deferred_entries_[i];
+
+            if (!deferred.entry)
+            {
+                deferred_entries_.Delete(i, 1);
+                continue;
+            }
+
+            // 判定类条目（正常路径不会出现）：身份已失效却仍有借用，任何借用
+            // 计数都不可信。fail-closed —— 保活并计入残留，绝不猜一个「大概归零了」。
+            if (deferred.identity_dead)
+                continue;
+
+            // 身份仍存活 ⇒ `BorrowCountOf` 是真实借用数，可据此等归零。
+            if (deferred.handle.IsValid() && slot_map.IsAlive(deferred.handle)
+             && slot_map.BorrowCountOf(deferred.handle) != 0)
+                continue;
+
+            // 先摘出延迟表：`SettleEntry` 对已登记条目幂等，留在表里会原样返回、
+            // 永远收敛不了。
+            deferred_entries_.Delete(i, 1);
+
+            switch (SettleEntry(deferred.entry, true))
+            {
+                case SettleOutcome::Destroyed:
+                    ++destroyed;
+                    break;
+
+                case SettleOutcome::Deferred:
+                    // 判定与槽表再次不一致：责任已由 `SettleEntry` 放回延迟表。
+                    break;
+
+                default:
+                    // 责任仍在本表（槽位释放失败）⇒ 放回延迟表，不能留在原地被覆盖。
+                    if (deferred_entries_.Add(deferred) < 0)
+                    {
+                        GLogError(u8"[PrimitiveAssetRegistry] 延迟条目归还登记失败，条目保活至析构：%u",
+                                  static_cast<uint32>(deferred.handle.Index()));
+                    }
+                    break;
+            }
+        }
+
+        // 清表时因借用/份额推迟的身份作废：只有条目与延迟表**都**空时才能作废
+        // 剩余身份（含在途预留）。提前作废会让借用判活失真。
+        if (invalidate_on_drain_ && entries.IsEmpty() && deferred_entries_.IsEmpty())
+        {
+            slot_map.InvalidateAll();
+            invalidate_on_drain_ = false;
+        }
+
+        return destroyed;
+    }
+
+    PrimitiveAssetRegistry::SettleOutcome PrimitiveAssetRegistry::SettleEntry(Entry *entry,
+                                                                              const bool closing_all)
     {
         if (!entry)
-            return true;
+            return SettleOutcome::Destroyed;    // 无条目即无责任
 
         const PrimitiveHandle handle = entry->handle;
+
+        // 已登记过 ⇒ 幂等（Pump / Clear / Reap 可能针对同一条重复调用）。
+        if (IsDeferred(handle))
+            return SettleOutcome::Deferred;
+
+        // ① 仍有借用：身份此刻**仍存活**，登记延迟即可，绝不失效身份 ——
+        //    失效之后 `BorrowCountOf` 恒为 0，收割会在借用还在时销毁条目。
+        if (handle.IsValid() && slot_map.BorrowCountOf(handle) != 0)
+        {
+            if (deferred_entries_.Add({entry, handle, false}) < 0)
+            {
+                GLogError(u8"[PrimitiveAssetRegistry] 借用期条目登记失败，退休责任保留：%u",
+                          static_cast<uint32>(handle.Index()));
+                return SettleOutcome::Retained;
+            }
+
+            return SettleOutcome::Deferred;
+        }
+
         PrimitiveAsset *handed_back = nullptr;
 
         const HandleSlotMap::ReleaseResult result =
@@ -375,58 +461,75 @@ namespace hgl::graph
         switch (result)
         {
             case HandleSlotMap::ReleaseResult::Released:
-                // 身份失效且载荷已交还：不存在借用，销毁安全。
-                // 载荷就是 `entry->asset`（内嵌成员），因此直接销毁本条目 ——
-                // 不能再用身份反查（身份此刻已经不可解析）。
+                // 身份失效且载荷已交还（载荷就是 `entry->asset`，不能再用身份反查）。
                 DestroyEntry(entry);
-                return true;
+                return SettleOutcome::Destroyed;
 
             case HandleSlotMap::ReleaseResult::DeferredUses:
-                // 身份已失效、借用仍在：条目连同依赖边保活到借用归还。
-                deferred_entries_.Add({entry, handle});
-                return true;
+                // 判据说没借用、槽表却说有：两边不一致。fail-closed 保活并记残留，
+                // 不猜、不摘边、不销毁（泄漏优于 UAF）。
+                GLogError(u8"[PrimitiveAssetRegistry] 借用判据与槽表不一致，条目保活并记残留：%u",
+                          static_cast<uint32>(handle.Index()));
+                if (deferred_entries_.Add({entry, handle, true}) < 0)
+                    return SettleOutcome::Retained;
+                return SettleOutcome::Deferred;
 
             default:
                 break;
         }
 
         if (!closing_all)
-            return false;               // 单条退休：身份未变 ⇒ 责任保留，下轮重试
+            return SettleOutcome::Retained;     // 单条退休：身份未变 ⇒ 下轮重试
 
-        // 整表关闭：随后会 `InvalidateAll()`，因此只要没有借用在身就可以销毁。
-        if (!handle.IsValid() || slot_map.BorrowCountOf(handle) == 0)
-        {
-            DestroyEntry(entry);
-            return true;
-        }
+        // 整表关闭：身份仍可解析说明 `ReleaseSlot` 只是预留失败，载荷还挂在槽位上
+        // ⇒ 不得销毁（否则槽位留下悬空载荷）。只有身份已不可解析才可销毁。
+        if (handle.IsValid() && slot_map.IsAlive(handle))
+            return SettleOutcome::Retained;
 
-        deferred_entries_.Add({entry, handle});
-        return true;
+        DestroyEntry(entry);
+        return SettleOutcome::Destroyed;
     }
 
     uint32 PrimitiveAssetRegistry::PumpRetirement()
     {
-        // 借用已归还的推迟条目先收敛（摘边 + 销毁）。
-        ReapDeferredEntries();
+        // R3-b：帧边界/关闭泵是拥有者线程的**唯一**常规收敛点。
+        //   ① 先排空跨线程归还（否则 HasAny/LiveShareCount 会一直保守报"有份额"，
+        //      关闭永远等不到归零）；
+        //   ② 再清掉已失效身份的待交接占位（否则占位计入容量，长期运行后
+        //      新份额发行会因容量耗尽被拒）。
+        if (holders_)
+        {
+            holders_->DrainOrphans();
+            holders_->ReapStalePendingReturns();
+        }
 
-        if (retire_requests_.GetCount() == 0)
-            return 0;
+        // 借用已归还的延迟条目先收敛（摘边 + 销毁）。
+        uint32 retired = ReapDeferredEntries();
 
-        ValueArray<PrimitiveHandle> remaining;
-        uint32 retired = 0;
+        const int count = retire_requests_.GetCount();
+        if (count == 0)
+            return retired;
 
-        for (int i = 0; i < retire_requests_.GetCount(); ++i)
+        int write = 0;
+
+        // 原地压缩：`write <= i`，覆盖已处理位置不会丢未读元素；也不再需要
+        // 临时数组（此前回填失败会丢掉已受理的退休责任）。
+        for (int i = 0; i < count; ++i)
         {
             const PrimitiveHandle handle = retire_requests_[i];
 
-            // 身份已失效且不在推迟表里 ⇒ 责任已经结清（例如整表关闭顺带处理）。
+            // 身份已失效 ⇒ 责任已经结清（例如关闭路径顺带处理）。
             if (!slot_map.IsAlive(handle))
+                continue;
+
+            // 责任已移交延迟表：准入仍由 `IsClosing` 保持关闭。
+            if (IsDeferred(handle))
                 continue;
 
             // 还有消费者声明要长期持有 ⇒ 等最后一份归还；请求保留，下一轮重试。
             if (HasShares(handle))
             {
-                remaining.Add(handle);
+                retire_requests_[write++] = handle;
                 continue;
             }
 
@@ -434,23 +537,35 @@ namespace hgl::graph
 
             if (!entry)
             {
-                // 身份有效却找不到条目：责任无处可落（不应发生）。保留会永久滞留，
-                // 丢弃则无副作用 —— 记一条错误并丢弃。
-                GLogError(u8"[PrimitiveAssetRegistry] 退休请求找不到条目，丢弃：%u",
+                // 身份有效却找不到条目：责任无处可落。丢弃会变成「静默吞掉已受理
+                // 的退休」，因此保留请求并计入阻塞，由关闭报告如实暴露。
+                GLogError(u8"[PrimitiveAssetRegistry] 退休请求找不到条目，保留待查：%u",
                           static_cast<uint32>(handle.Index()));
+                retire_requests_[write++] = handle;
                 continue;
             }
 
-            if (SettleEntry(entry, false))
-                ++retired;
-            else
-                remaining.Add(handle);
+            switch (SettleEntry(entry, false))
+            {
+                case SettleOutcome::Destroyed:
+                    ++retired;
+                    break;
+
+                case SettleOutcome::Deferred:
+                    // 责任已由延迟表承接，请求不必再留。
+                    break;
+
+                default:
+                    retire_requests_[write++] = handle;
+                    break;
+            }
         }
 
-        retire_requests_.Clear();
+        if (write < count)
+            retire_requests_.Delete(write, count - write);
 
-        for (int i = 0; i < remaining.GetCount(); ++i)
-            retire_requests_.Add(remaining[i]);
+        // 本轮结清后可能刚好满足「清表待作废身份」的条件，再收敛一次。
+        retired += ReapDeferredEntries();
 
         return retired;
     }
@@ -462,9 +577,9 @@ namespace hgl::graph
         if(!RetireAllowed("PrimitiveAssetRegistry::Clear"))
             return;
 
-        // 与单条退休同一口径逐条结算：借用中的条目必须连同依赖边一起保活，
-        // 否则「先销毁、后归还」就是 use-after-free。
-        // 倒序遍历：`DestroyEntry` 会从 `entries` 摘除，倒序保证未处理的元素不被换位。
+        // 与单条退休同一口径逐条结算：有借用 ⇒ 保留身份并登记延迟；
+        // 有份额 ⇒ 保留条目与责任。两者都不允许静默销毁。
+        // 倒序遍历：`DestroyEntry` 会从 `entries` 摘除，倒序保证未处理元素不被换位。
         for (int i = entries.GetCount() - 1; i >= 0; --i)
         {
             Entry *const entry = entries[i];
@@ -475,17 +590,42 @@ namespace hgl::graph
                 continue;
             }
 
-            // 整表关闭：先摘掉拥有型表里的引用，所有权交给结算结论。
-            entries.Delete(i, 1);
-            SettleEntry(entry, true);
+            // 别的世界还在用 ⇒ 不得静默抹掉；条目留在表里，由 Pump 在份额归还后收敛。
+            if (HasShares(entry->handle))
+                continue;
+
+            SettleEntry(entry, true);   // 成功则已从 entries 摘除；失败则原样保留
         }
 
+        // 重建待退休簿：仍留在表里的条目必须保持「已受理」身份（拒新份额/新借用），
+        // 否则它们会退化成没人推进的活条目。
         retire_requests_.Clear();
 
-        // 兜底：在途预留等不在 `entries` 里的槽位同样必须失效。
-        slot_map.InvalidateAll();
+        for (int i = 0; i < entries.GetCount(); ++i)
+        {
+            Entry *const entry = entries[i];
 
-        // 已归还借用的推迟条目在此收敛（先摘边、再销毁）。
+            if (!entry || !entry->handle.IsValid() || IsDeferred(entry->handle))
+                continue;
+
+            if (retire_requests_.Add(entry->handle) < 0)
+            {
+                GLogError(u8"[PrimitiveAssetRegistry] 清表后待退休登记失败，责任保留：%u",
+                          static_cast<uint32>(entry->handle.Index()));
+            }
+        }
+
+        // 身份作废只能在条目与借用全部结清之后：提前 `InvalidateAll()` 会让
+        // `BorrowCountOf` 恒为 0 —— 那正是此前「借用还在就销毁条目」的根因。
+        if (entries.IsEmpty() && deferred_entries_.IsEmpty())
+        {
+            slot_map.InvalidateAll();
+            invalidate_on_drain_ = false;
+        }
+        else
+            invalidate_on_drain_ = true;
+
+        // 已归还借用的条目在此收敛（先摘边、再销毁）。
         ReapDeferredEntries();
     }
 }//namespace hgl::graph

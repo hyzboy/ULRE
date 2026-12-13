@@ -5,6 +5,7 @@
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/core/ResourceBorrow.h>
+#include<hgl/core/ResourceHolderRights.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<cstdint>
 #include<utility>
@@ -62,6 +63,16 @@ namespace hgl::ecs
         hgl::PrimitiveHandle primitive_handle;
         const hgl::graph::PrimitiveAsset *inline_asset = nullptr;
 
+        /**
+         * 注册表来源的**消费者份额**（c43d）：跨帧持有必须有它，否则管理侧
+         * 单条退休看不到「这个实体还在用」。
+         *
+         * 只在 `primitive_handle` 路径成立；解绑 / 换绑 / 组件卸载即归还。
+         * 注册表可用却取不到份额 ⇒ 绑定不成立（fail-closed），不得只存句柄。
+         * 无注册表上下文（工具/单测直接摆句柄）保持改造前的惰性 token 行为。
+         */
+        hgl::ResourceHolderShare<hgl::PrimitiveAssetTag> primitive_share;
+
         uint32_t primitiveVariantIndex = 0;
         hgl::graph::PrimitiveVariantPurpose primitiveVariantPurpose =
             hgl::graph::PrimitiveVariantPurpose::Surface;
@@ -101,6 +112,9 @@ namespace hgl::ecs
         void SetPrimitiveAsset(const hgl::graph::PrimitiveAsset *asset);
 
         /// 直接绑定注册表句柄（不经过指针反查；句柄失效后 `BorrowPrimitiveAsset()` 借用失败）。
+        ///
+        /// 有注册表上下文时**同时取得消费者份额**；取不到（身份不可解析 / 已受理退休 /
+        /// 份额未接线）⇒ 绑定不成立并清空 —— 不允许出现「有句柄、无保护」的跨帧引用。
         void SetPrimitiveAssetHandle(const hgl::PrimitiveHandle handle);
 
         /// 当前资产的代际句柄；内联资产 / 未绑定时为无效句柄。
