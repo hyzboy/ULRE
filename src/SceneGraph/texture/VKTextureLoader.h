@@ -5,6 +5,7 @@
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/graph/texture/TextureLoader.h>
 #include<hgl/graph/module/TextureManager.h>
+#include<hgl/graph/module/detail/TextureLifecycleAccess.h>
 #include<hgl/vk/VKTextureCreateInfo.h>
 
 namespace hgl::graph{
@@ -44,7 +45,7 @@ public:
         if(!tex)
             return;
 
-        if(tex_manager&&!tex_manager->DiscardUnpublishedTexture(static_cast<Texture *>(tex)))
+        if(tex_manager&&!TextureLifecycleAccess::DiscardUnpublished(*tex_manager, static_cast<Texture *>(tex)))
             GLogError(u8"[TextureLoader] 未发布纹理回滚被拒绝（可能已发布，必须走句柄退休）");
 
         tex=nullptr;

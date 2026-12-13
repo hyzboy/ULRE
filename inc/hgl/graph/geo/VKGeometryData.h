@@ -56,7 +56,23 @@ protected:
 public:
 
     GeometryData(const GeometryVertexFormat &gvf,const uint32_t vc);
+
+protected:
+
+    /**
+     * G-5：析构收为 protected —— 几何数据的物理销毁权只在持有它的几何对象与
+     * 创建它的工厂/构建器一侧（`Geometry` / `GeometryCreater` /
+     * `CreateGeometryData` 的失败回滚）。
+     *
+     * 业务层拿到的只有 `Geometry` 的观察指针，不存在「谁都能 delete 一份
+     * 几何数据」的第二条路。
+     */
     virtual ~GeometryData();
+
+    friend class Geometry;
+    friend class GeometryCreater;
+    friend class GeometryLoader;
+    friend struct GeometryDataLifecycleAccess;
 
 public:
 

@@ -4280,7 +4280,7 @@ void TestVDMSuballocationAccountingContract()
           "L3-3a 必须提供「子范围是否完整」的判据");
     Check(SegmentContains(geo_data_cpp, "GeometryData *CreateGeometryData(VertexDataManager *vdm",
                           "}//namespace hgl::graph",
-                          "delete data;"),
+                          "GeometryDataLifecycleAccess::Destroy(data);"),
           "L3-3a 子范围申请失败必须丢弃对象并返回 nullptr，不得发布半成品");
     Check(SegmentContains(geo_data_cpp, "int32_t             GetVertexOffset",
                           "VertexDataManager * GetVDM",

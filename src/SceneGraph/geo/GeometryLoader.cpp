@@ -1,4 +1,5 @@
 #include<hgl/graph/geo/LoadGeometry.h>
+#include<hgl/graph/geo/detail/GeometryDataLifecycleAccess.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/graph/geo/GeometryFactory.h>
 #include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
@@ -1441,14 +1442,14 @@ static Geometry *LoadGeometryFromReader(VulkanDevice *device,const GeometryVerte
     if(!geo_data->CreateAllVAB())
     {
         MLogError(LoadGeometry,OS_TEXT("Cannot create VAB for source ") + debug_name);
-        delete geo_data;
+        GeometryDataLifecycleAccess::Destroy(geo_data);
         return(nullptr);
     }
 
     // 4) Read attributes and indices into GeometryData
     if(!ReadGeometryData(mpr, geo_data, geometry_vertex_format, header, debug_name))
     {
-        delete geo_data;
+        GeometryDataLifecycleAccess::Destroy(geo_data);
         return nullptr;
     }
 
@@ -1459,7 +1460,7 @@ static Geometry *LoadGeometryFromReader(VulkanDevice *device,const GeometryVerte
     if(!geometry)
     {
         MLogError(LoadGeometry,OS_TEXT("Cannot create Geometry object for source ") + debug_name);
-        delete geo_data;
+        GeometryDataLifecycleAccess::Destroy(geo_data);
         return(nullptr);
     }
 
@@ -1821,7 +1822,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
         if (!geo_data->CreateAllVAB())
         {
             MLogError(LoadGeometry, OS_TEXT("Cannot create VAB for ") + debug_name);
-            delete geo_data;
+            GeometryDataLifecycleAccess::Destroy(geo_data);
             delete mpm;
             fail_sync(true);
             return;

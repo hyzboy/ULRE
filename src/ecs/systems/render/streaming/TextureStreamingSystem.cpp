@@ -1,4 +1,5 @@
 #include<hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
+#include <hgl/graph/module/detail/TextureLifecycleAccess.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/asset/LoadedFileManager.h>
@@ -62,7 +63,7 @@ namespace hgl::ecs
                 // 目标纹理已由上传队列创建并归本管理器记账，必须显式销毁。
                 if (task->target_texture)
                 {
-                    tm->DiscardUnpublishedTexture(task->target_texture);
+                    graph::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
                     task->target_texture = nullptr;
 
                     GLogWarning(u8"[TextureStreaming] 上传完成但句柄已失效，丢弃目标纹理（task=%llu）",
@@ -78,7 +79,7 @@ namespace hgl::ecs
                 // （与 FailTask 口径一致），避免坏任务每帧重提刷屏。
                 if (task->target_texture)
                 {
-                    tm->DiscardUnpublishedTexture(task->target_texture);
+                    graph::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
                     task->target_texture = nullptr;
                 }
 
@@ -91,13 +92,13 @@ namespace hgl::ecs
             if (resolved && resolved != task->target_texture)
             {
                 // This upload completed but was never published; a synchronous load won the race.
-                tm->DiscardUnpublishedTexture(task->target_texture);
+                graph::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
                 task->target_texture = resolved;
             }
             else if (!resolved && !tm->RegisterTextureFilename(asset->GetFilename(), task->target_texture,
                                                                 asset->GetAutoMipmaps()))
             {
-                tm->DiscardUnpublishedTexture(task->target_texture);
+                graph::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
                 task->target_texture = nullptr;
                 asset->FailAsyncLoad("纹理缓存登记失败");
                 return;

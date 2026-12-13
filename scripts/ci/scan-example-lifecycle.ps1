@@ -196,6 +196,16 @@ $script:Categories = @(
         Note    = '业务层使用引擎内部缓冲 RAII；受管缓冲必须走句柄退休'
     }
     [pscustomobject]@{
+        Id      = 'geometry_data_internal_header_include'
+        Pattern = '#\s*include\s*[<"]hgl/graph/geo/detail/GeometryDataLifecycleAccess\.h'
+        Note    = '业务层包含引擎内部头（GeometryDataLifecycleAccess）；几何数据只能由 Geometry/工厂释放'
+    }
+    [pscustomobject]@{
+        Id      = 'texture_internal_header_include'
+        Pattern = '#\s*include\s*[<"]hgl/graph/module/detail/TextureLifecycleAccess\.h'
+        Note    = '业务层包含引擎内部头（TextureLifecycleAccess）；纹理只能走句柄退休/份额归还/关闭仲裁'
+    }
+    [pscustomobject]@{
         Id      = 'owned_asset_registration'
         Pattern = '\bRegisterOwnedAsset\s*\('
         Note    = '外部强行塞入所有权；统一走 AdoptLoadedGeometry / AdoptRuntimeGeometry / GetOr*'

@@ -692,6 +692,21 @@ bool TextureManager::DestroyOwnedTextureOnShutdown(Texture *tex)
     if(!tex||!texture_set.Contains(tex))
         return(false);
 
+    // T-3：关闭期唯一合法依据是「设备静默已证明」。没有该事实就不得物理销毁
+    // —— 那等于用「关闭流程走到这里了」冒充完成证明。拒绝并记账（可见的泄漏），
+    // 绝不放行一次可能仍在飞的删除。
+    VulkanDevice *device=GetDevice();
+
+    if(!device||!device->IsQuiesceProven())
+    {
+        ++shutdown_texture_refusals_;
+
+        GLogError(u8"[TextureManager] 关闭期销毁纹理被拒：设备静默未证明（tex=%p，累计拒绝=%u）",
+                  static_cast<void *>(tex),
+                  static_cast<uint32>(shutdown_texture_refusals_));
+        return(false);
+    }
+
     // 关闭期不需要（也不允许）读取提交凭据：时钟借用已经随世界渲染目标失效。
     // ready_epoch=0 只表示「本记录不声称任何提交已完成」，物理删除由 `Release()`
     // 在队列静默后统一执行。

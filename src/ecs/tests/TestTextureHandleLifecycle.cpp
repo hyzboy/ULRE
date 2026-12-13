@@ -992,7 +992,7 @@ namespace
             return;
 
         Check(OrderAfter(src, "if (task->state != graph::UploadTaskState::Completed",
-                         "tm->DiscardUnpublishedTexture(task->target_texture)",
+                         "TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture)",
                          "asset->FailAsyncLoad"),
               "T4 非完成终态必须先销毁本趟上传的目标纹理，再置资产失败");
 

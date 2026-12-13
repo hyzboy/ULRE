@@ -1,4 +1,5 @@
 #include<hgl/graph/geo/VKGeometryData.h>
+#include<hgl/graph/geo/detail/GeometryDataLifecycleAccess.h>
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
@@ -628,7 +629,7 @@ GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexForm
     if(!data->HasSubranges())
     {
         GLogError(u8"[GeometryDataVDM] 子范围申请失败，拒绝发布几何数据（vc=%u）",vc);
-        delete data;
+        GeometryDataLifecycleAccess::Destroy(data);
         return(nullptr);
     }
 

@@ -77,6 +77,8 @@ class BadApp : public hgl::WorkObject
         AutoDelete<Geometry> leaked;
         AutoDelete<DeviceBuffer> leaked_buffer;
         BufferAutoDelete<DeviceBuffer> internal_buffer;
+#include <hgl/graph/geo/detail/GeometryDataLifecycleAccess.h>
+#include <hgl/graph/module/detail/TextureLifecycleAccess.h>
         std::exit(3);
     }
 };
@@ -93,6 +95,7 @@ class BadApp : public hgl::WorkObject
     foreach ($expect in @('geometry_delete', 'scoped_clear_vertex_pool', 'registry_clear', 'new_vertex_pool', 'vk_destroy',
             'test_backdoor', 'geometry_factory_bypass', 'internal_header_include', 'buffer_internal_header_include',
             'buffer_internal_raii', 'owned_asset_registration', 'managed_raii_wrapper',
+            'geometry_data_internal_header_include', 'texture_internal_header_include',
             'tagged_test_accessor')) {
         Assert ($cats -contains $expect) "识别类别 $expect"
     }

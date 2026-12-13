@@ -19,6 +19,8 @@
 #include<hgl/graph/module/TextureAssetTable.h>
 #include<hgl/type/ValueArray.h>
 
+namespace hgl::ecs{ class TextureStreamingSystem; }//namespace hgl::ecs
+
 namespace hgl::graph{
 
 // 公开签名里的 RectScope2ui 来自 CMMath；不要再依赖 ViewportInfo.h 的
@@ -133,6 +135,9 @@ private:
         uint64_t ready_epoch=UINT64_MAX;
     };
     ValueArray<PendingTextureDelete> pending_texture_deletes_;
+
+    /// T-3：关闭期「静默未证明」被拒的销毁次数（关闭报告/验收可见）。
+    uint32 shutdown_texture_refusals_ = 0;
 
     /// 退休时钟来源：主图形队列（由 ecs 侧每帧幂等绑定，见 SetRetireClockQueue）。
     /// 未绑定 ⇒ 提交计数与水位都按 0 处理 ⇒ 运行期一个都不回收，只在关闭静默点清。
@@ -266,17 +271,27 @@ protected:
     /// 渲染目标管理器拥有自己创建的那批纹理（独占，无外部份额）。
     friend class RenderTargetManager;
 
-public:
+    friend class GraphicsContext;
+    friend class SwapchainModule;
+    /// 上传回调 / 模板加载器无法成为 friend：经内部访问器进入（见 detail 头）。
+    friend struct TextureLifecycleAccess;
+
+private:    // T-2：物理销毁执行器只对下列持有者开放
+
     /**
      * @brief 丢弃一张**从未发布**的上传目标纹理（异步上传回滚专用）。
      *
      * 只接受「本管理器在上传队列里建出来、尚未登记 filename 缓存、且没有在世
      * 份额」的纹理。任一条件不成立即 fail-closed 拒绝并返回 false —— 已发布
      * 的纹理必须走句柄退休，不能用这个入口。
+     *
+     * T-2：只对上传车道（`VkTextureLoader`）、流式系统与 `TextureManagerTestAccess`
+     * 开放；业务层没有「砸掉一张纹理」的第二条路。
      */
     bool DiscardUnpublishedTexture(Texture *tex);
 
     /// 物理删除一个由本管理器创建的纹理（`TextureOwner` 契约；见 `Destory` 注释）。
+    /// T-2：经基类 `VKTextureOwner` 契约调用仍然有效，直连 `TextureManager*` 不再可见。
     bool DestroyOwnedTexture(Texture *tex) override;
 
     /**
@@ -289,9 +304,13 @@ public:
      *
      * 只允许两处调用：`GraphicsContext` 的模块关闭期，以及各模块自己的
      * `Release()`（此时设备静默已由关闭协议写入闸门）。
+     *
+     * T-3：本入口自带 `IsQuiesceProven()` 断言 —— 静默未证明时拒绝并记账
+     * （`shutdown_texture_refusals_`），绝不用「走到关闭流程了」冒充完成证明。
      */
     bool DestroyOwnedTextureOnShutdown(Texture *tex);
 
+public:
     /**
      * 该纹理的 bindless 句柄是否仍被**任何材质纹理引用行**引用（c24d）。
      *

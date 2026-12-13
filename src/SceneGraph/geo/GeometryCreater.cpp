@@ -1,4 +1,5 @@
 #include<hgl/graph/geo/GeometryCreater.h>
+#include<hgl/graph/geo/detail/GeometryDataLifecycleAccess.h>
 #include <hgl/graph/geo/GeometryFactory.h>
 #include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
 #include<hgl/vk/VKDevice.h>
@@ -435,7 +436,7 @@ Geometry *CreateGeometry(VulkanDevice *device, const GeometryVertexFormat &geome
     // 创建所有 VAB（内容为空）并传递 geometry 名字以追踪来源
     if(!pd->CreateAllVAB(name))
     {
-        delete pd;
+        GeometryDataLifecycleAccess::Destroy(pd);
         return nullptr;
     }
 
@@ -446,7 +447,7 @@ Geometry *CreateGeometry(VulkanDevice *device, const GeometryVertexFormat &geome
 
         if(!ibo)
         {
-            delete pd;
+            GeometryDataLifecycleAccess::Destroy(pd);
             return nullptr;
         }
     }
@@ -458,7 +459,7 @@ Geometry *CreateGeometry(VulkanDevice *device, const GeometryVertexFormat &geome
 
     if(!geometry)
     {
-        delete pd;
+        GeometryDataLifecycleAccess::Destroy(pd);
         return nullptr;
     }
 
