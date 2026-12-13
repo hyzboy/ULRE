@@ -227,9 +227,9 @@ private:
     {
         auto *device = GetDevice();
         auto *buffer_manager = GetManager<BufferManager>();
-        auto *geometry_manager = GetManager<GeometryManager>();
+        auto *geometry_registry = GetGeometryAssetRegistry();
 
-        if (!device || !buffer_manager || !geometry_manager)
+        if (!device || !buffer_manager || !geometry_registry)
             return false;
 
         std::vector<float> position;
@@ -255,7 +255,15 @@ private:
             return false;
         }
 
-        geometry_manager->Add(geometry);
+        const AnsiString ruler_id = AnsiString("runtime:TextureMipLevels.Ruler.")
+                                  + AnsiString::numberOf(row);
+
+        geometry = geometry_registry->AdoptRuntimeGeometry(geometry, ToU8String(ruler_id), "[TextureMipLevels]");
+        if (!geometry)
+        {
+            GLogError("InitRow: AdoptRuntimeGeometry failed (row=%u)", row);
+            return false;
+        }
 
         ruler_asset[row] = PrimitiveAsset(geometry, &ruler_recipe[row], PrimitiveType::Triangles);
 

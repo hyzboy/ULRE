@@ -514,7 +514,6 @@ namespace hgl::graph
         DrainDeferredReleases();
 
         device = nullptr;
-        geometry_manager = nullptr;
     }
 
     // ── 进程内默认句柄表 ──────────────────────────────────────────────────

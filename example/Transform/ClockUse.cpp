@@ -128,8 +128,8 @@ private:
     {
         auto* device = GetDevice();
         auto* buffer_manager = GetManager<BufferManager>();
-        auto* geometry_manager = GetManager<GeometryManager>();
-        if (!device || !buffer_manager || !geometry_manager)
+        auto* geometry_registry = GetGeometryAssetRegistry();
+        if (!device || !buffer_manager || !geometry_registry)
             return false;
 
         GeometryCreater pc(device, CreateClockGeometryVertexFormat(), buffer_manager);
@@ -147,7 +147,8 @@ private:
 
         GLogInfo(u8"[ClockApp::InitGeometry] Created geometry");
 
-        geometry_manager->Add(geometry);
+        geometry = geometry_registry->AdoptRuntimeGeometry(geometry, U8String(u8"runtime:ClockUse"), "[ClockUse]");
+        if (!geometry) return false;
 
         return true;
     }

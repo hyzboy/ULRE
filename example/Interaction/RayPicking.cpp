@@ -144,8 +144,8 @@ private:
         {
             auto* device = GetDevice();
             auto* buffer_manager = GetManager<BufferManager>();
-            auto* geometry_manager = GetManager<GeometryManager>();
-            if (!device || !buffer_manager || !geometry_manager)
+            auto* geometry_registry = GetGeometryAssetRegistry();
+            if (!device || !buffer_manager || !geometry_registry)
                 return false;
 
             GeometryCreater pc(device,
@@ -159,7 +159,8 @@ private:
             geom_line = pc.Create();
             if (!geom_line)
                 return false;
-            geometry_manager->Add(geom_line);
+            geom_line = geometry_registry->AdoptRuntimeGeometry(geom_line, U8String(u8"runtime:RayPicking.Line"), "[RayPicking]");
+            if (!geom_line) return false;
             line_asset = PrimitiveAsset(geom_line, &line_recipe, PrimitiveType::Lines);
         }
 

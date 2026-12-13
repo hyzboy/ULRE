@@ -659,12 +659,19 @@ namespace hgl::ecs
             graph::ModelAssetRegistry *registry = asset->GetRegistry();
             graph::ModelAssetContent  &content  = asset->GetMutableContent();
 
+            if (!geometry_registry)
+            {
+                content.Clear();
+                asset->Fail("模型流送缺少 GeometryAssetRegistry");
+                return true;
+            }
+
             const OSString base_dir = settings.base_dir.IsEmpty()
                                     ? stream->request.GetPackPath()
                                     : settings.base_dir;
 
             if (!stream->request.Build(registry->GetDevice(),
-                                       registry->GetGeometryManager(),
+                                       geometry_registry,
                                        settings.geometry_vertex_format,
                                        default_eff,
                                        base_dir,

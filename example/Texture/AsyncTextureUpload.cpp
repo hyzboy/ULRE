@@ -1,4 +1,4 @@
-﻿// 异步纹理上传示例（两段式流水线）
+// 异步纹理上传示例（两段式流水线）
 //
 // 本示例演示引擎推荐的两段式资源加载：
 //
@@ -236,8 +236,8 @@ private:
     {
         auto *device = GetDevice();
         auto *buffer_manager = GetManager<BufferManager>();
-        auto *geometry_manager = GetManager<GeometryManager>();
-        if (!device || !buffer_manager || !geometry_manager)
+        auto *geometry_registry = GetGeometryAssetRegistry();
+        if (!device || !buffer_manager || !geometry_registry)
             return false;
 
         GeometryCreater pc(device, CreatePureTexture2DGeometryVertexFormat(), buffer_manager);
@@ -250,7 +250,8 @@ private:
         auto *geometry = pc.Create();
         if (!geometry)
             return false;
-        geometry_manager->Add(geometry);
+        geometry = geometry_registry->AdoptRuntimeGeometry(geometry, U8String(u8"runtime:AsyncTextureUpload.Quad"), "[AsyncTextureUpload]");
+        if (!geometry) return false;
 
         const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/TextureQuad");
         if (!loaded_recipe)

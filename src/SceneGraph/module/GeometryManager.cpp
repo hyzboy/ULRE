@@ -29,8 +29,8 @@ GeometryManager::~GeometryManager()
         ++g_deferred_destroyed;
 
         GLogError(u8"[GeometryManager] destroyed while release was still deferred "
-                    u8"(pools=%u, geometries=%d): the retry point was never reached",
-                  retained_pools_, rm_geometry.GetCount());
+                    u8"(pools=%u): the retry point was never reached",
+                  retained_pools_);
     }
 }
 
@@ -94,8 +94,8 @@ void GeometryManager::Release()
             retained_pools_   = static_cast<uint32_t>(vertex_data_managers.GetCount());
 
             GLogError(u8"[GeometryManager] shared vertex pools retained: device quiesce not proven "
-                        u8"(pools=%u, geometries=%d); geometry and pools are both kept for retry",
-                      retained_pools_, rm_geometry.GetCount());
+                        u8"(pools=%u); geometry and pools are both kept for retry",
+                      retained_pools_);
             return;
         }
 
@@ -106,11 +106,7 @@ void GeometryManager::Release()
             PumpRetiredRanges();
     }
 
-    // 顺序不可交换：几何先走（`GeometryDataVDM` 析构会访问 raw `vdm` 指针归还子范围），
-    // 之后才销毁共享池本身（L3-3c）。
-    if(rm_geometry.GetCount()>0)
-        rm_geometry.Clear();
-
+    // 几何已由 `GeometryAssetRegistry` 在池之前退休；这里只销毁共享池本身（L3-3c）。
     vertex_data_managers.Clear();
 
     release_deferred_ = false;

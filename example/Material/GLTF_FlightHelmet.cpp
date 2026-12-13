@@ -1,4 +1,4 @@
-﻿// GLTF_FlightHelmet —— khronos glTF-Sample-Models 的 FlightHelmet 多材质 PBR 演示。
+// GLTF_FlightHelmet —— khronos glTF-Sample-Models 的 FlightHelmet 多材质 PBR 演示。
 //
 // 资产管线：res/model/FlightHelmet/glTF → GLTFConvert --no-meshlet → res/FlightHelmet.StaticMesh。
 // 自包含目录：scene / geometry / recipe / material_data / tex2d 全部住在模型目录内，
@@ -188,10 +188,10 @@ private:
         }
 
         auto * device  = GetDevice();
-        auto * geo_mgr = GetManager<GeometryManager>();
-        if (!device || !geo_mgr)
+        auto * geo_registry = GetGeometryAssetRegistry();
+        if (!device || !geo_registry)
         {
-            GLogError(u8"GLTF_FlightHelmet: 无 Device/GeometryManager");
+            GLogError(u8"GLTF_FlightHelmet: 无 Device/GeometryAssetRegistry");
             return false;
         }
 
@@ -200,7 +200,7 @@ private:
 
         return LoadModelAsPrimitiveAssets(
             device,
-            geo_mgr,
+            geo_registry,
             geometry_vertex_format,
             scene_materials_.fallback,
             pack_path,

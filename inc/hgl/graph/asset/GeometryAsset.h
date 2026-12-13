@@ -30,8 +30,8 @@ namespace hgl::graph
      * 等 `Resident`。渲染门禁对两者一视同仁：`IsReady()` 为真才允许进收集。
      *
      * 生命周期：句柄由 `GeometryAssetRegistry` 的表**拥有并销毁**。句柄反过来拥有自己
-     * 创建的 `Geometry*`（`OnUnloadPayload` 里 delete），因此**不要再把这个 `Geometry*`
-     * 塞进 `GeometryManager::Add`** —— 那会造成两条销毁路径。
+     * 创建的 `Geometry*`（`OnUnloadPayload` 里 delete），因此**不要**再把这个 `Geometry*`
+     * 交给任何其它所有者 —— 那会造成两条销毁路径。
      */
     class GeometryAsset : public hgl::MetaObject
     {
@@ -100,6 +100,15 @@ namespace hgl::graph
          */
         bool SetupFromMiniPackFile(const OSString &filename,
                                    const GeometryVertexFormat &format);
+
+        /**
+         * @brief 运行期内联几何的壳：不读盘、不建载荷，停在 `MetaOnly` 等提交。
+         *
+         * `resource_name` 同时是去重身份（`geo:@<name>`）。只有
+         * `GeometryAssetRegistry::AdoptRuntimeGeometry` 该调用它。
+         */
+        bool SetupRuntimeShell(const GeometryVertexFormat &format,
+                               const AnsiString &resource_name);
 
     public:     // 只读观察
 

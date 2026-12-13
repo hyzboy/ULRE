@@ -564,7 +564,7 @@ namespace hgl::graph
 
         // 异步场景句柄表：绑定设备与几何管理器，并登记为进程内默认表，
         // 使 `RequestModelAsset(uri)` 无需先摸到本上下文。
-        model_asset_registry_.SetTargets(device, geometry_manager);
+        model_asset_registry_.SetTargets(device);
         SetDefaultModelAssetRegistry(&model_asset_registry_);
 
         // 环境综合信息统一管理（sky 等）。必须在 BufferManager 之后创建：

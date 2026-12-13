@@ -1,4 +1,4 @@
-﻿// 图标墙：读 res/image/icon/freepik/list.txt 拿到 50 个图标名，流式加载进一张 50 层
+// 图标墙：读 res/image/icon/freepik/list.txt 拿到 50 个图标名，流式加载进一张 50 层
 // Texture2DArray，并在屏幕上按 10×5 排列显示。
 //
 // 一次演示四件事：
@@ -217,8 +217,8 @@ private:
     {
         auto *device           = GetDevice();
         auto *buffer_manager   = GetManager<BufferManager>();
-        auto *geometry_manager = GetManager<GeometryManager>();
-        if (!device || !buffer_manager || !geometry_manager)
+        auto *geometry_registry = GetGeometryAssetRegistry();
+        if (!device || !buffer_manager || !geometry_registry)
             return false;
 
         GeometryCreater pc(device, CreateIconQuadVertexFormat(), buffer_manager);
@@ -231,7 +231,8 @@ private:
         if (!geometry)
             return false;
 
-        geometry_manager->Add(geometry);
+        geometry = geometry_registry->AdoptRuntimeGeometry(geometry, U8String(u8"runtime:TextureArrayStreaming.Icon"), "[TextureArrayStreaming]");
+        if (!geometry) return false;
         icon_asset = PrimitiveAsset(geometry, &icon_recipe, PrimitiveType::Triangles);
 
         return true;

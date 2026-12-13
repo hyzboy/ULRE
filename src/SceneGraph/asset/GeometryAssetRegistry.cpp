@@ -164,6 +164,98 @@ namespace hgl::graph
         return asset->GetGeometry();
     }
 
+    Geometry *GeometryAssetRegistry::AdoptRuntimeGeometry(Geometry *geometry,
+                                                          const U8String &resource_id,
+                                                          const char *log_tag)
+    {
+        const char *tag = log_tag ? log_tag : "AdoptRuntimeGeometry";
+
+        if(!geometry)
+            return(nullptr);
+
+        if(!AdmissionsAllowed("GeometryAssetRegistry::AdoptRuntimeGeometry"))
+        {
+            if(IsGPURetireOpen())
+                delete geometry;
+            else
+                NoteRetireRefusal("GeometryAssetRegistry::AdoptRuntimeGeometry");
+
+            return(nullptr);
+        }
+
+        // 同身份已有句柄 ⇒ 保留先到的，后到的按退休闸门处置。
+        if(GeometryAsset *existing = FindByResourceId(resource_id))
+        {
+            GLogWarning(u8"%s: 重复的运行期几何身份（%s），保留先到的那份",
+                        tag,reinterpret_cast<const char *>(resource_id.c_str()));
+
+            if(IsGPURetireOpen())
+                delete geometry;
+            else
+                NoteRetireRefusal("GeometryAssetRegistry::AdoptRuntimeGeometry(duplicate)");
+
+            return existing->GetGeometry();
+        }
+
+        GeometryAsset *asset = new GeometryAsset(this,device,buffer_manager);
+
+        if(!asset->SetupRuntimeShell(geometry->GetGeometryVertexFormat(),
+                                     AnsiString(reinterpret_cast<const char *>(resource_id.c_str()))))
+        {
+            GLogError(u8"%s: 运行期几何壳装配失败",tag);
+            delete asset;
+
+            if(IsGPURetireOpen())
+                delete geometry;
+            else
+                NoteRetireRefusal("GeometryAssetRegistry::AdoptRuntimeGeometry(shell)");
+
+            return(nullptr);
+        }
+
+        if(!RegisterAsset(asset))
+        {
+            GLogError(u8"%s: 几何资产登记失败（壳与几何就地销毁）",tag);
+            delete asset;
+            delete geometry;
+            return(nullptr);
+        }
+
+        if(!asset->CommitGeometry(geometry))
+        {
+            GLogError(u8"%s: 几何提交被拒绝（已按关闭状态处置）",tag);
+            return(nullptr);
+        }
+
+        return asset->GetGeometry();
+    }
+
+    Geometry *GeometryAssetRegistry::AdoptUniqueRuntimeGeometry(Geometry *geometry,const char *log_tag)
+    {
+        // 注册表只在主线程使用 ⇒ 普通静态计数器即可。
+        static uint64 runtime_unique_serial = 0;
+        ++runtime_unique_serial;
+
+        const AnsiString id = AnsiString("runtime:unique:") + AnsiString::numberOf(runtime_unique_serial);
+
+        return AdoptRuntimeGeometry(geometry,ToU8String(id),
+                                    log_tag ? log_tag : "AdoptUniqueRuntimeGeometry");
+    }
+
+    bool GeometryAssetRegistry::RetireRuntimeGeometry(Geometry *geometry,const char *reason)
+    {
+        if(!geometry)
+            return(false);
+
+        for(GeometryAsset *asset:assets)
+        {
+            if(asset && asset->GetGeometry()==geometry)
+                return BeginRetire(asset,reason ? reason : "GeometryAssetRegistry::RetireRuntimeGeometry");
+        }
+
+        return(false);
+    }
+
     hgl::SlotReleaseResult GeometryAssetRegistry::InvalidateAssetIdentity(GeometryAsset *asset)
     {
         if(!asset)

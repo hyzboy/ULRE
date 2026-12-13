@@ -14,7 +14,7 @@ namespace hgl
 namespace hgl::graph
 {
     class VulkanDevice;
-    class GeometryManager;
+    class GeometryAssetRegistry;
     class GeometryVertexFormat;
     class GraphicsContext;
 
@@ -38,7 +38,7 @@ namespace hgl::graph
      */
     bool LoadModelAsPrimitiveAssets(
         VulkanDevice                     *device,
-        GeometryManager                  *geo_mgr,
+        GeometryAssetRegistry            *geo_registry,
         const GeometryVertexFormat       &geometry_vertex_format,
         const mtl::MaterialRecipe        *recipe,
         const OSString                   &pack_path,
@@ -58,13 +58,13 @@ namespace hgl::graph
      *
      * @param pack_bytes 完整模型包字节（本调用期间必须有效，不会被保留）
      * @param pack_name  仅用于日志/诊断的资产名
-     * @note 这里创建的 `Geometry*` 会 `Add` 进 `geo_mgr`，与同步路径一致。
+     * @note 这里创建的 `Geometry*` 由 `GeometryAssetRegistry` 的句柄持有，与同步路径一致。
      * @note `material_recipes`/`material_recipe_count` 语义与
      *       `LoadModelAsPrimitiveAssets` 相同（可选多材质表）。
      */
     bool LoadModelFromMemory(
         VulkanDevice                     *device,
-        GeometryManager                  *geo_mgr,
+        GeometryAssetRegistry            *geo_registry,
         const GeometryVertexFormat       &geometry_vertex_format,
         const mtl::MaterialRecipe        *recipe,
         const void                       *pack_bytes,
@@ -94,7 +94,7 @@ namespace hgl::graph
      */
     bool LoadModelFromStream(
         VulkanDevice                     *device,
-        GeometryManager                  *geo_mgr,
+        GeometryAssetRegistry            *geo_registry,
         const GeometryVertexFormat       &geometry_vertex_format,
         const mtl::MaterialRecipe        *recipe,
         io::InputStream                  *stream,

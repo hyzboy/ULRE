@@ -227,6 +227,33 @@ namespace hgl::graph
         return SetupFromSpec(file_spec,&format);
     }
 
+    bool GeometryAsset::SetupRuntimeShell(const GeometryVertexFormat &format,
+                                          const AnsiString &resource_name)
+    {
+        if(!device)
+        {
+            GLogError(u8"[GeometryAsset] SetupRuntimeShell 时未绑定设备");
+            return(false);
+        }
+
+        if(format.GetCount()==0)
+        {
+            GLogError(u8"[GeometryAsset] SetupRuntimeShell 得到空的顶点布局");
+            return(false);
+        }
+
+        spec.kind = GeometryAssetKind::Builtin;
+        spec.name = resource_name;
+
+        vertex_format        = format;
+        format_override_hash = 0;
+
+        meta.asset_type = OS_TEXT("RuntimeGeometry");
+
+        // 只初始化元数据：载荷由 AdoptRuntimeGeometry 随后的 CommitGeometry 提交。
+        return Init();
+    }
+
     void GeometryAsset::MarkAsyncRequested(const uint64 request_id)
     {
         async_requested =true;

@@ -1,4 +1,4 @@
-﻿// 该范例主要演示使用新的ECS架构管理和绘制一个渐变色的三角形，参考draw_triangle_use_UBO.cpp
+// 该范例主要演示使用新的ECS架构管理和绘制一个渐变色的三角形，参考draw_triangle_use_UBO.cpp
 // This example demonstrates managing and drawing a gradient colored triangle using the new ECS architecture
 //
 // 本范例展示了：
@@ -88,8 +88,8 @@ private:
 
         auto* device = GetDevice();
         auto* buffer_manager = GetManager<BufferManager>();
-        auto* geometry_manager = GetManager<GeometryManager>();
-        if (!device || !buffer_manager || !geometry_manager)
+        auto* geometry_registry = GetGeometryAssetRegistry();
+        if (!device || !buffer_manager || !geometry_registry)
             return false;
 
         GeometryCreater pc(device, CreateDrawTriangleGeometryVertexFormat(), buffer_manager);
@@ -103,7 +103,8 @@ private:
         geom_triangle = pc.Create();
         if (!geom_triangle)
             return false;
-        geometry_manager->Add(geom_triangle);
+        geom_triangle = geometry_registry->AdoptRuntimeGeometry(geom_triangle, U8String(u8"runtime:DrawTriangle"), "[DrawTriangle]");
+        if (!geom_triangle) return false;
 
         return true;
     }

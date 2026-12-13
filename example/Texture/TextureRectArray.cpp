@@ -1,4 +1,4 @@
-﻿// 画一个带纹理的矩形，2D模式专用 (ECS)
+// 画一个带纹理的矩形，2D模式专用 (ECS)
 
 #include<hgl/framework/WorkManager.h>
 #include<hgl/graph/asset/PrimitiveAsset.h>
@@ -102,8 +102,8 @@ private:
     {
         auto* device = GetDevice();
         auto* buffer_manager = GetManager<BufferManager>();
-        auto* geometry_manager = GetManager<GeometryManager>();
-        if (!device || !buffer_manager || !geometry_manager)
+        auto* geometry_registry = GetGeometryAssetRegistry();
+        if (!device || !buffer_manager || !geometry_registry)
             return false;
 
         GeometryCreater pc(device, CreateRectTexture2DArrayGeometryVertexFormat(), buffer_manager);
@@ -115,7 +115,8 @@ private:
         auto* geometry = pc.Create();
         if (!geometry)
             return false;
-        geometry_manager->Add(geometry);
+        geometry = geometry_registry->AdoptRuntimeGeometry(geometry, U8String(u8"runtime:TextureRectArray"), "[TextureRectArray]");
+        if (!geometry) return false;
 
         // 四个配方共享同一份几何体：差别只在图层号（配方固有属性）。
         for(uint32_t i=0;i<TexCount;i++)

@@ -337,8 +337,8 @@ private:
     {
         auto *device = GetDevice();
         auto *buffer_manager = GetManager<BufferManager>();
-        auto *geometry_manager = GetManager<GeometryManager>();
-        if (!device || !buffer_manager || !geometry_manager)
+        auto *geometry_registry = GetGeometryAssetRegistry();
+        if (!device || !buffer_manager || !geometry_registry)
             return false;
 
         GeometryCreater gc(device, CreateVertexLuminance3DGeometryVertexFormat(), buffer_manager);
@@ -350,7 +350,9 @@ private:
         geom_line = gc.Create();
         if (!geom_line)
             return false;
-        geometry_manager->Add(geom_line);   // 生命周期交 GeometryManager（同 RayPicking）
+        geom_line = geometry_registry->AdoptRuntimeGeometry(geom_line, U8String(u8"runtime:EnvSunPicker.SunRay"), "[EnvSunPicker]");
+        if (!geom_line)
+            return false;
 
         line_asset = PrimitiveAsset(geom_line, &line_recipe, PrimitiveType::Lines);
 

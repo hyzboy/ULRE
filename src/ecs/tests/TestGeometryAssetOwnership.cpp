@@ -688,8 +688,8 @@ namespace
               "GO-1 提交前必须先备齐容器容量");
 
         // 三个创建入口都必须经唯一入表点，且失败时自行销毁（不留半登记）。
-        Check(CountOccurrences(cpp,"if(!RegisterAsset(asset))")==3,
-              "GO-1 三个创建入口（含 AdoptLoadedGeometry）都必须经 RegisterAsset");
+        Check(CountOccurrences(cpp,"if(!RegisterAsset(asset))")==4,
+              "GO-1 四个创建入口（含两个运行期接管）都必须经 RegisterAsset");
         Check(SegmentContains(cpp,"Geometry *GeometryAssetRegistry::AdoptLoadedGeometry",
                               "hgl::SlotReleaseResult GeometryAssetRegistry::InvalidateAssetIdentity",
                               "if(!RegisterAsset(asset))"),

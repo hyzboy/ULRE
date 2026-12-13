@@ -114,8 +114,8 @@ private:
     {
         auto* device = GetDevice();
         auto* buffer_manager = GetManager<BufferManager>();
-        auto* geometry_manager = GetManager<GeometryManager>();
-        if (!device || !buffer_manager || !geometry_manager)
+        auto* geometry_registry = GetGeometryAssetRegistry();
+        if (!device || !buffer_manager || !geometry_registry)
             return false;
 
         GeometryCreater pc(device, CreateAutoMergeGeometryVertexFormat(), buffer_manager);
@@ -133,7 +133,8 @@ private:
 
         std::cout << "[AutoMergeMaterialInstanceApp::InitGeometry] Created geometry: " << (void*)geometry << std::endl;
 
-        geometry_manager->Add(geometry);
+        geometry = geometry_registry->AdoptRuntimeGeometry(geometry, U8String(u8"runtime:AutoMergeMaterialInstance"), "[AutoMergeMaterialInstance]");
+        if (!geometry) return false;
 
         return true;
     }

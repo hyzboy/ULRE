@@ -231,9 +231,9 @@ namespace hgl::graph
                 node->entity_released = true;
             }
 
-            if (!node->geometry_released && node->geometry && geometry_manager)
+            if (!node->geometry_released && node->geometry && geometry_registry)
             {
-                geometry_manager->Release(node->geometry);
+                geometry_registry->RetireRuntimeGeometry(node->geometry,"LevelInstance::Release");
                 node->geometry = nullptr;
                 node->geometry_released = true;
             }
@@ -253,7 +253,7 @@ namespace hgl::graph
                 render_target->SetClearColor(previous_clear_color);
         clear_color_changed = false;
         world = nullptr;
-        geometry_manager = nullptr;
+        geometry_registry = nullptr;
         return true;
     }
 
@@ -277,16 +277,16 @@ namespace hgl::graph
             return false;
         }
 
-        GeometryManager *geometry_manager = gc->GetGeometryManager();
+        GeometryAssetRegistry *geometry_registry = gc->GetGeometryAssetRegistry();
         GlobalSSBOBufferRegistry *ssbo_registry = gc->GetGlobalSSBOBufferRegistry();
-        if (!geometry_manager || !ssbo_registry)
+        if (!geometry_registry || !ssbo_registry)
         {
             MLogError(LevelLoader, "Instantiate: geometry or SSBO registry is unavailable");
             return false;
         }
 
         out_instance.world = world;
-        out_instance.geometry_manager = geometry_manager;
+        out_instance.geometry_registry = geometry_registry;
 
         // geometry / model 节点共用的材质绑定：把 [materials] 的 SSBO 行与纹理写进
         // runtime->recipe。node.material 为空时直接成功并保持 out_bound=false。
@@ -412,7 +412,7 @@ namespace hgl::graph
                 std::vector<StaticMeshNode> model_nodes;
                 std::vector<int32_t>        model_roots;
                 if (!LoadModelAsPrimitiveAssets(
-                        gc->GetDevice(), geometry_manager,
+                        gc->GetDevice(), geometry_registry,
                         GetStandardGeometryVertexFormat(), &runtime->recipe,
                         pack_path, base_dir, model_assets, model_nodes, model_roots))
                 {
@@ -462,11 +462,11 @@ namespace hgl::graph
                     return false;
                 }
 
-                if (geometry_manager->Add(runtime->geometry) < 0)
+                runtime->geometry = geometry_registry->AdoptUniqueRuntimeGeometry(
+                    runtime->geometry,"LevelLoader::Instantiate");
+                if (!runtime->geometry)
                 {
-                    MLogError(LevelLoader, "Instantiate: geometry manager rejected generated geometry");
-                    geometry_manager->Release(runtime->geometry);
-                    runtime->geometry = nullptr;
+                    MLogError(LevelLoader, "Instantiate: geometry registry rejected generated geometry");
                     out_instance.Release();
                     return false;
                 }

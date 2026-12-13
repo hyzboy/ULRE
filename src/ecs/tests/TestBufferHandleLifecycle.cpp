@@ -4326,12 +4326,13 @@ void TestVDMPoolShutdownOrderContract()
           CountOccurrences(geo_mgr_hdr, "RetainedPoolCount() const") == 1,
           "L3-3c 必须暴露推迟状态查询（void Release 无法表达失败）");
 
-    // ② 拆除顺序：几何先退休归还子范围，再销毁共享池。
-    Check(OrderedBefore(geo_mgr_cpp, "rm_geometry.Clear();", "vertex_data_managers.Clear();"),
-          "L3-3c 必须先销毁几何再销毁池（几何析构要访问 raw vdm 归还子范围）");
+    // ② 双轨几何表已删除：几何只由 GeometryAssetRegistry 拥有，本模块只剩共享池。
+    Check(CountOccurrences(geo_mgr_cpp, "rm_geometry") == 0 &&
+          CountOccurrences(geo_mgr_hdr, "rm_geometry") == 0,
+          "L3-3c 双轨几何表必须删除（几何所有权唯一属 GeometryAssetRegistry）");
     Check(OrderedBefore(geo_mgr_cpp, "CollectRetiredRanges(UINT64_MAX);",
-                        "rm_geometry.Clear();"),
-          "L3-3c 静默证明后先收集挂起子范围，再拆几何与池");
+                        "vertex_data_managers.Clear();"),
+          "L3-3c 静默证明后先收集挂起子范围，再销毁池");
 
     // ③ 成功关闭必须清掉推迟状态，避免宿主误判。
     Check(SegmentContains(geo_mgr_cpp, "vertex_data_managers.Clear();",

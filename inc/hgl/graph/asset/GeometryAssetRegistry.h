@@ -32,7 +32,7 @@ namespace hgl::graph
      * 1. **去重**：同一 `.geo.toml` / `.geo` 文件或同名内置几何体只创建一个句柄
      *    （按 `GeometryAsset::GetResourceId()` 归并），于是也只有一次读盘、一份 GPU buffer。
      * 2. **所有权**：句柄由本表 `delete`，句柄再 `delete` 自己的 `Geometry*`。
-     *    **不要**再把这些 `Geometry*` 交给 `GeometryManager::Add`。
+     *    本表是几何的**唯一销毁权威**，其它容器不得再托管这些 `Geometry*`。
      *
      * 线程约定：全部接口只在主线程使用（GPU 创建与文件提交都有线程亲和性）。
      *
@@ -483,6 +483,34 @@ namespace hgl::graph
                                        const OSString &filename,
                                        const GeometryVertexFormat &format,
                                        const char *log_tag=nullptr);
+
+        /**
+         * @brief 接管一份**运行期构建**的 Geometry（无文件、无预设）。
+         *
+         * 与 `AdoptLoadedGeometry` 同一条所有权边界：壳由本表创建、载荷由句柄持有。
+         * 顶点布局取自几何本身；`resource_id` 是去重身份（同身份保留先到的那份，
+         * 后到的按退休闸门处置）。
+         *
+         * @return 成功的观察指针；失败返回 nullptr（载荷已由本表处置）。
+         */
+        Geometry * AdoptRuntimeGeometry(Geometry *geometry,
+                                        const U8String &resource_id,
+                                        const char *log_tag=nullptr);
+
+        /**
+         * @brief 接管一份**不参与去重**的运行期几何（模型实例、关卡节点等）。
+         *
+         * 每次调用创建一个独立句柄；所有权边界与 `AdoptRuntimeGeometry` 相同。
+         */
+        Geometry * AdoptUniqueRuntimeGeometry(Geometry *geometry,
+                                              const char *log_tag=nullptr);
+
+        /**
+         * @brief 按裸几何指针找到所属句柄并受理退休（运行期几何的卸载入口）。
+         *
+         * @return true = 已受理（含推迟）；false = 不在本表内或闸门拒绝。
+         */
+        bool RetireRuntimeGeometry(Geometry *geometry,const char *reason=nullptr);
 
         /// 销毁全部句柄（含其 Geometries）。设备销毁前必须调用。
         /// 顺序固定：**逐条**让身份失效并按三态结论分流 —— 已交还的立即 delete，

@@ -1,4 +1,4 @@
-﻿// 该范例主要演示使用ECS架构绘制多个三角形，并利用RenderCollector进行排序以及自动合并进行Instance渲染
+// 该范例主要演示使用ECS架构绘制多个三角形，并利用RenderCollector进行排序以及自动合并进行Instance渲染
 // This example demonstrates drawing multiple triangles using ECS architecture with automatic instancing
 //
 // 本范例展示了：
@@ -89,8 +89,8 @@ private:
     {
         auto* device = GetDevice();
         auto* buffer_manager = GetManager<BufferManager>();
-        auto* geometry_manager = GetManager<GeometryManager>();
-        if (!device || !buffer_manager || !geometry_manager)
+        auto* geometry_registry = GetGeometryAssetRegistry();
+        if (!device || !buffer_manager || !geometry_registry)
             return false;
 
         GeometryCreater pc(device, CreateAutoInstanceGeometryVertexFormat(), buffer_manager);
@@ -102,7 +102,8 @@ private:
         geom_triangle = pc.Create();
         if (!geom_triangle)
             return false;
-        geometry_manager->Add(geom_triangle);
+        geom_triangle = geometry_registry->AdoptRuntimeGeometry(geom_triangle, U8String(u8"runtime:AutoInstance"), "[AutoInstance]");
+        if (!geom_triangle) return false;
 
         return true;
     }

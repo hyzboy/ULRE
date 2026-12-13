@@ -6,7 +6,7 @@
 #include <hgl/graph/geo/LoadGeometry.h>
 #include <hgl/graph/mesh/StaticMesh.h>
 #include <hgl/math/Matrix.h>      // TranslateMatrix / ToMatrix / ScaleMatrix（TRS→矩阵组合）
-#include <hgl/graph/module/GeometryManager.h>
+#include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/asset/MaterialDataBlockRegistry.h>
 #include <hgl/graph/asset/MaterialDataBlockAsset.h>
@@ -51,7 +51,7 @@ std::vector<std::string> ParseNameTable(const void *raw, uint32_t bytes);
 static bool TryLoadModel(
     hgl::io::minipack::MiniPackMemory *mpm,
     VulkanDevice             *device,
-    GeometryManager          *geo_mgr,
+    GeometryAssetRegistry    *geo_registry,
     const GeometryVertexFormat &geometry_vertex_format,
     const OSString           &pack_path,
     const OSString           &base_dir,
@@ -222,7 +222,7 @@ static bool TryLoadModel(
                 continue;
             }
 
-            geo_mgr->Add(geo);
+            geo_registry->AdoptUniqueRuntimeGeometry(geo,"LoadStaticMesh");
             geometry_by_index[i] = geo;
         }
         {
@@ -301,7 +301,7 @@ static bool TryLoadModel(
                             continue;
                         }
 
-                        geo_mgr->Add(geo);
+                        geo_registry->AdoptUniqueRuntimeGeometry(geo,"LoadStaticMesh");
                         fallback_geometry_cache[gi] = geo;
                     }
                 }
@@ -498,7 +498,7 @@ void ComposeNodeMatrices(std::vector<StaticMeshNode> &nodes)
 /// @note 本函数在返回前 `delete mpm`（接管所有权），调用方不得再使用该指针。
 static bool BuildModelFromMiniPack(
     VulkanDevice                     *device,
-    GeometryManager                  *geo_mgr,
+    GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
     const mtl::MaterialRecipe        *recipe,
     hgl::io::minipack::MiniPackMemory *mpm,
@@ -516,7 +516,7 @@ static bool BuildModelFromMiniPack(
     out_nodes.clear();
     out_root_nodes.clear();
 
-    if (!device || !geo_mgr || geometry_vertex_format.GetCount() == 0 || !recipe || !mpm)
+    if (!device || !geo_registry || geometry_vertex_format.GetCount() == 0 || !recipe || !mpm)
     {
         MLogError(LoadStaticMesh, OS_TEXT("LoadModelAsPrimitiveAssets: invalid argument"));
         return false;
@@ -541,7 +541,7 @@ static bool BuildModelFromMiniPack(
     if (!TryLoadModel(
             mpm,
             device,
-            geo_mgr,
+            geo_registry,
             geometry_vertex_format,
             pack_path,
             base_dir,
@@ -583,7 +583,7 @@ static bool BuildModelFromMiniPack(
 
 bool LoadModelAsPrimitiveAssets(
     VulkanDevice                     *device,
-    GeometryManager                  *geo_mgr,
+    GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
     const mtl::MaterialRecipe        *recipe,
     const OSString                   &pack_path,
@@ -609,7 +609,7 @@ bool LoadModelAsPrimitiveAssets(
         return false;
     }
 
-    const bool result=LoadModelFromStream(device,geo_mgr,geometry_vertex_format,recipe,
+    const bool result=LoadModelFromStream(device,geo_registry,geometry_vertex_format,recipe,
                                                    stream,pack_path,base_dir,
                                                    out_assets,out_nodes,out_root_nodes,
                                                    material_recipes,material_recipe_count);
@@ -620,7 +620,7 @@ bool LoadModelAsPrimitiveAssets(
 
 bool LoadModelFromMemory(
     VulkanDevice                     *device,
-    GeometryManager                  *geo_mgr,
+    GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
     const mtl::MaterialRecipe        *recipe,
     const void                       *pack_bytes,
@@ -642,7 +642,7 @@ bool LoadModelFromMemory(
         return false;
     }
 
-    return BuildModelFromMiniPack(device,geo_mgr,geometry_vertex_format,recipe,
+    return BuildModelFromMiniPack(device,geo_registry,geometry_vertex_format,recipe,
                                   mpm,pack_name,base_dir,
                                   out_assets,out_nodes,out_root_nodes,
                                   material_recipes,material_recipe_count);
@@ -650,7 +650,7 @@ bool LoadModelFromMemory(
 
 bool LoadModelFromStream(
     VulkanDevice                     *device,
-    GeometryManager                  *geo_mgr,
+    GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
     const mtl::MaterialRecipe        *recipe,
     io::InputStream                  *stream,
@@ -682,7 +682,7 @@ bool LoadModelFromStream(
     }
 
     const bool result = LoadModelFromMemory(
-        device, geo_mgr, geometry_vertex_format, recipe,
+        device, geo_registry, geometry_vertex_format, recipe,
         pack_bytes, static_cast<uint32>(pack_size),
         pack_name, base_dir,
         out_assets, out_nodes, out_root_nodes,

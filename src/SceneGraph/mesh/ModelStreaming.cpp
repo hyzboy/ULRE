@@ -171,7 +171,7 @@ namespace hgl::graph
     }
 
     bool ModelStreamingRequest::Build(VulkanDevice *device,
-                                      GeometryManager *geo_mgr,
+                                      GeometryAssetRegistry *geo_registry,
                                       const GeometryVertexFormat &geometry_vertex_format,
                                       const mtl::MaterialRecipe *recipe,
                                       const OSString &base_dir,
@@ -189,7 +189,7 @@ namespace hgl::graph
         }
 
         const bool ok=LoadModelFromMemory(device,
-                                                    geo_mgr,
+                                                    geo_registry,
                                                     geometry_vertex_format,
                                                     recipe,
                                                     pack_bytes,

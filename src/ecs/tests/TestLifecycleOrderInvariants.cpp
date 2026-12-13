@@ -141,10 +141,9 @@ namespace
                    "读取 GeometryAssetRegistry.h"))
             return;
 
-        // 契约句：「**不要**再把这些 `Geometry*` 交给 `GeometryManager::Add`」
-        Check(strstr(src.c_str(), "再把这些") != nullptr
-                  && strstr(src.c_str(), "GeometryManager::Add") != nullptr,
-              "注册表头文件必须保留「不得再交给 GeometryManager::Add」的契约说明"
+        // 契约句：「本表是几何的**唯一销毁权威**，其它容器不得再托管这些 `Geometry*`」
+        Check(strstr(src.c_str(), "唯一销毁权威") != nullptr,
+              "注册表头文件必须保留「唯一销毁权威」的契约说明"
               "（这是双重所有权的权威出处）");
     }
     // ── 4. 管线槽位唯一性：同一包装对象绝不允许登记两次 ────────────────────

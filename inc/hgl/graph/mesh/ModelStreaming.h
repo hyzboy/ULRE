@@ -19,7 +19,7 @@ namespace hgl
 namespace hgl::graph
 {
     class VulkanDevice;
-    class GeometryManager;
+    class GeometryAssetRegistry;
     class GeometryVertexFormat;
     enum class ModelStreamingState : uint8
     {
@@ -139,7 +139,7 @@ namespace hgl::graph
          *        `recipe`（多材质场景必须传，否则只有第 0 号材质正确）
          */
         bool Build(VulkanDevice *device,
-                   GeometryManager *geo_mgr,
+                   GeometryAssetRegistry *geo_registry,
                    const GeometryVertexFormat &geometry_vertex_format,
                    const mtl::MaterialRecipe *recipe,
                    const OSString &base_dir,

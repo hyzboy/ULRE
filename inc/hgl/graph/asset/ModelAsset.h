@@ -317,7 +317,6 @@ namespace hgl::graph
     private:
 
         VulkanDevice *   device           = nullptr;    ///<不拥有，可为空（只算计划不需要设备）
-        GeometryManager *geometry_manager = nullptr;    ///<不拥有，可为空
 
         ValueArray<ModelAsset *> assets;                ///<句柄表（拥有）
 
@@ -347,15 +346,13 @@ namespace hgl::graph
 
     public:
 
-        /// 绑定目标设备 / 几何管理器（设备起来之后才拿得到）
-        void SetTargets(VulkanDevice *dev, GeometryManager *geo_mgr)
+        /// 绑定目标设备（设备起来之后才拿得到）；几何由 `GeometryAssetRegistry` 持有。
+        void SetTargets(VulkanDevice *dev)
         {
-            device           = dev;
-            geometry_manager = geo_mgr;
+            device = dev;
         }
 
         VulkanDevice *   GetDevice         ()const { return device; }
-        GeometryManager *GetGeometryManager()const { return geometry_manager; }
 
     public:
 

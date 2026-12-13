@@ -1,4 +1,4 @@
-﻿// SimplestAxis
+// SimplestAxis
 // 直接从0,0,0向三个方向画一条直线，用于确认坐标轴方向
 
 #include<hgl/framework/WorkManager.h>
@@ -55,8 +55,8 @@ private:
     bool CreateRenderObject()
     {
         auto* device = GetDevice();
-        auto* geometry_manager = GetManager<GeometryManager>();
-        if (!device || !geometry_manager)
+        auto* geometry_registry = GetGeometryAssetRegistry();
+        if (!device || !geometry_registry)
             return false;
 
         auto pc = std::make_unique<GeometryCreater>(
@@ -67,7 +67,7 @@ private:
         // 顶点布局仍由这里的 creater 决定（共享 creater 的建法不变）。
         geom_axis=CreateGeometryPreset(pc.get(),"axis");
         if (geom_axis)
-            geometry_manager->Add(geom_axis);
+        geom_axis = geometry_registry->AdoptRuntimeGeometry(geom_axis, U8String(u8"runtime:SimplestAxis"), "[SimplestAxis]");
 
         return geom_axis;
     }

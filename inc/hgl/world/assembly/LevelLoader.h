@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include <hgl/ecs/core/entity/EntityHandle.h>
 #include <hgl/core/ResourceHandle.h>
@@ -19,7 +19,7 @@ namespace hgl
     namespace graph
     {
         class GeometryCreater;
-        class GeometryManager;
+        class GeometryAssetRegistry;
         class Geometry;
         class LevelAsset;
         class LevelAssetRegistry;
@@ -39,7 +39,7 @@ namespace hgl
                 AnsiString name;
                 ecs::EntityID entity_id = ecs::EntityID::Invalid();
 
-                /// 本节点**自建**的几何（`presets:` 节点，由 `GeometryManager` 托管）：
+                /// 本节点**自建**的几何（`presets:` 节点，由 `GeometryAssetRegistry` 托管）：
                 /// 归本实例所有，`Release()` 里逐条归还。
                 Geometry *geometry = nullptr;
 
@@ -69,7 +69,7 @@ namespace hgl
 
         private:
             ecs::ECSContext *world = nullptr;
-            GeometryManager *geometry_manager = nullptr;
+            GeometryAssetRegistry *geometry_registry = nullptr;
             ecs::EntityID camera_entity_id = ecs::EntityID::Invalid();
             Color4f previous_clear_color{0.0f, 0.0f, 0.0f, 1.0f};
             bool clear_color_changed = false;

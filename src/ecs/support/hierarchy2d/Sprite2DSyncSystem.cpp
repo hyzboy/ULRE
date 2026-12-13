@@ -75,8 +75,8 @@ namespace hgl::ecs
 
         auto *device          = graphics->GetDevice();
         auto *buffer_manager  = graphics->GetManager<graph::BufferManager>();
-        auto *geometry_manager = graphics->GetManager<graph::GeometryManager>();
-        if (!device || !buffer_manager || !geometry_manager)
+        auto *geometry_registry = graphics->GetGeometryAssetRegistry();
+        if (!device || !buffer_manager || !geometry_registry)
             return false;
 
         const auto *recipe = graphics->FindOrLoadMaterialRecipe("Sprite2D.UnlitTexture");
@@ -95,7 +95,10 @@ namespace hgl::ecs
         auto *geometry = gc.Create();
         if (!geometry)
             return false;
-        geometry_manager->Add(geometry);
+        geometry = geometry_registry->AdoptRuntimeGeometry(
+            geometry, U8String(u8"runtime:Sprite2D.Rect"), "[Sprite2DSyncSystem]");
+        if (!geometry)
+            return false;
 
         // PrimitiveAsset 只存配方指针 ⇒ 快照进成员，保证指针比注册表条目更长寿
         recipe_copy = *recipe;

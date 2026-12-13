@@ -1,4 +1,4 @@
-﻿// GLTF_DamagedHelmet —— khronos glTF-Sample-Models 的 DamagedHelmet 单材质 PBR 演示。
+// GLTF_DamagedHelmet —— khronos glTF-Sample-Models 的 DamagedHelmet 单材质 PBR 演示。
 //
 // 资产管线：res/model/DamagedHelmet/glTF → GLTFConvert → res/DamagedHelmet.StaticMesh。
 // glTF 的 SPLIT 贴图（metalRoughness: G=rough/B=metal + 独立 occlusion）已离线
@@ -182,10 +182,10 @@ private:
         }
 
         auto * device  = GetDevice();
-        auto * geo_mgr = GetManager<GeometryManager>();
-        if (!device || !geo_mgr)
+        auto * geo_registry = GetGeometryAssetRegistry();
+        if (!device || !geo_registry)
         {
-            GLogError(u8"GLTF_DamagedHelmet: 无 Device/GeometryManager");
+            GLogError(u8"GLTF_DamagedHelmet: 无 Device/GeometryAssetRegistry");
             return false;
         }
 
@@ -195,7 +195,7 @@ private:
         // 自装配：default 用第一份配方副本，逐材质表覆盖各自绑定
         return LoadModelAsPrimitiveAssets(
             device,
-            geo_mgr,
+            geo_registry,
             geometry_vertex_format,
             scene_materials_.fallback,
             pack_path,

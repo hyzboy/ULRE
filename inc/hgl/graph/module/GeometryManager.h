@@ -10,13 +10,10 @@ namespace hgl::graph{
 
 class Geometry;
 
-using GeometryID=int;
-
 GRAPH_MODULE_CLASS(GeometryManager)
 {
 private:
 
-    AutoIdObjectManager<GeometryID,Geometry> rm_geometry;              ///<图元合集
     ManagedArray<VertexDataManager> vertex_data_managers;
 
     /// L3-3c：关闭被推迟（设备静默未证明）⇒ 几何与共享池**都**保留，等待重试。
@@ -32,10 +29,6 @@ private:
     friend class GraphModuleManager;
 
 public:
-
-    GeometryID  Add         (Geometry *        p   ){return rm_geometry.Add(p);}
-    Geometry *  GetGeometry (const GeometryID &id  ){return rm_geometry.Get(id);}
-    void        Release     (Geometry *        p   ){rm_geometry.Release(p);}
 
     /**
      * @brief 借用本模块持有的共享顶点池。

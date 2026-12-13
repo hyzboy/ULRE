@@ -1,4 +1,4 @@
-﻿#include<hgl/framework/WorkManager.h>
+#include<hgl/framework/WorkManager.h>
 #include<hgl/graph/geo/VertexDataManager.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/graph/module/GeometryManager.h>
@@ -276,8 +276,8 @@ private:
         const path scene_dir = scene_path.parent_path();
 
         auto *device    = GetDevice();
-        auto *geo_mgr   = GetManager<GeometryManager>();
-        if (!device || !geo_mgr) return false;
+        auto *geo_registry = GetGeometryAssetRegistry();
+        if (!device || !geo_registry) return false;
 
         const OSString pack_path = hgl::ToOSString(scene_path.string());
         const OSString base_dir  = hgl::ToOSString(scene_dir.string());
@@ -291,7 +291,7 @@ private:
 
         return LoadModelAsPrimitiveAssets(
             device,
-            geo_mgr,
+            geo_registry,
             solid.geometry_vertex_format,
             default_recipe,
             pack_path,
