@@ -77,8 +77,8 @@ namespace hgl
          * `format_override` 为空时用预设自带的顶点格式（`GetStandardGeometryVertexFormat`）；
          * 需要 Position/TexCoord/Normal 之外的语义（顶点色、gizmo 专用布局等）时传入。
          *
-         * 返回的句柄由 `GraphicsContext` 的几何资产注册器持有，**不要**
-         * `GeometryManager::Add()`（那是另一条所有权线，会双销毁）。
+         * 返回的句柄由 `GraphicsContext` 的几何资产注册器持有，**不要**自行 delete，
+         * 也不要交给其它容器托管（注册器是唯一销毁权威）。
          */
         const graph::GeometryAsset *GetGeometryAsset(const char *uri,
                                                     const graph::GeometryVertexFormat *format_override=nullptr);
