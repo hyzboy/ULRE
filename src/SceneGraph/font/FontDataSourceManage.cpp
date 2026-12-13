@@ -1,6 +1,7 @@
 #pragma once
 
 #include<hgl/graph/font/FontSource.h>
+#include<hgl/graph/font/FontSourceRegistry.h>
 #include<hgl/log/Log.h>
 
 #include<hgl/core/ResourceDependencyGraph.h>
@@ -803,32 +804,34 @@ namespace hgl::graph
 
     FontSourceLease CreateFontSource(const os_char *fontname,const uint32_t size)
     {
-        const Font fnt(fontname,0,size);
+        // b4a：聚合体所有权归 `FontSourceRegistry`（进程级默认表），
+        // 租约只持身份 + 借用；不再有「谁 delete 这个聚合体」的第二个答案。
+        FontSourceRegistry *registry = GetDefaultFontSourceRegistry();
 
-        // 走身份入口而不是裸指针：聚合体只持句柄，构造时借用 default 源保活。
-        const FontHandle handle = AcquireFontSourceHandle(fnt);
+        if(!registry)
+            return FontSourceLease();
+
+        const FontAggregateHandle handle = registry->RequestFontSource(fontname,size);
 
         if(!handle.IsValid())
             return FontSourceLease();
 
-        return FontSourceLease(new FontSource(handle));
+        return FontSourceLease(registry,handle);
     }
 
     FontSourceLease CreateCJKFontSource(const os_char *latin_fontname,const os_char *cjk_fontname,const uint32_t size)
     {
-        const Font latin_fnt(latin_fontname,0,size);
-        const Font cjk_fnt(cjk_fontname,0,size);
+        FontSourceRegistry *registry = GetDefaultFontSourceRegistry();
 
-        const FontHandle latin_handle = AcquireFontSourceHandle(latin_fnt);
-        const FontHandle cjk_handle   = AcquireFontSourceHandle(cjk_fnt);
-
-        if(!latin_handle.IsValid() || !cjk_handle.IsValid())
+        if(!registry)
             return FontSourceLease();
 
-        FontSourceLease font_source(new FontSource(latin_handle));
+        const FontAggregateHandle handle =
+            registry->RequestCJKFontSource(latin_fontname,cjk_fontname,size);
 
-        font_source->AddCJK(cjk_handle);
+        if(!handle.IsValid())
+            return FontSourceLease();
 
-        return font_source;
+        return FontSourceLease(registry,handle);
     }
 }//namespace hgl::graph

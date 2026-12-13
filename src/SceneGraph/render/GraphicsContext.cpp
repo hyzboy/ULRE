@@ -1379,6 +1379,20 @@ namespace hgl::graph
         SetDefaultModelAssetRegistry(nullptr);
         model_asset_registry_.Clear();
 
+        // b4a：字体聚合体先于数据源缓存关闭 —— 聚合体持有数据源的**使用份额**，
+        // 不先结清它们，`CloseFontSourceCache` 永远等不到份额归零。
+        // 字体是 CPU-only 排版资源：仍有借用/持有时按 leak-and-report 保留并
+        // 计数（不以此为理由阻塞整条关闭链，避免把一次关停拖成永久 Blocked）。
+        if (FontSourceRegistry *font_registry = GetDefaultFontSourceRegistry())
+        {
+            if (!font_registry->Clear())
+            {
+                GLogWarning(u8"GraphicsContext::Close：字体聚合体注册表仍有 %u 个被借用/持有，"
+                            u8"按 fail-closed 保留（CPU-only，计入关闭残留）",
+                            font_registry->GetRetainedOnCloseCount());
+            }
+        }
+
         // 先收掉后台加载底座：Stop(Drain) 会等所有已提交读盘结束并同步派发取消回调，
         // 保证此后不再有 IO 线程访问本上下文持有的任何资源。必须早于模块销毁。
         if (loaded_file_manager_)

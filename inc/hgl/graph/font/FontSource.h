@@ -158,51 +158,7 @@ namespace hgl::graph
     }
 
     class FontSource;
-
-    /**
-     * 字体聚合体所有权租约（rh4-text-font / B0.3 D4）。
-     *
-     * 为什么不是裸指针：`CreateFontSource` 返回 `new FontSource(...)`，而全仓没有任何
-     * `delete FontSource` —— 聚合体永久泄漏；同时它替数据源登记的引用成了缓存唯一的
-     * 存活判据。改成租约后所有权唯一且可判定。
-     *
-     * 语义：不可拷贝、可移动；析构即释放；`Get()/operator->` 交给调用方**非拥有**指针，
-     * 与 `TextComponent::font_source`（不拥有）对齐。
-     */
-    class FontSourceLease
-    {
-        FontSource *source = nullptr;
-
-    public:
-
-        FontSourceLease() = default;
-        explicit FontSourceLease(FontSource *s) : source(s) {}
-        ~FontSourceLease();
-
-        FontSourceLease(const FontSourceLease &) = delete;
-        FontSourceLease &operator=(const FontSourceLease &) = delete;
-
-        FontSourceLease(FontSourceLease &&other) noexcept : source(other.source)
-        {
-            other.source = nullptr;
-        }
-
-        FontSourceLease &operator=(FontSourceLease &&other) noexcept;
-
-        FontSource *Get() const { return source; }
-        FontSource *operator->() const { return source; }
-        operator FontSource *() const { return source; }
-
-        explicit operator bool() const { return source != nullptr; }
-
-        /// 交出所有权（调用方负责销毁）
-        FontSource *Release()
-        {
-            FontSource *s = source;
-            source = nullptr;
-            return s;
-        }
-    };
+    class FontSourceRegistry;
 
     /// 「本对象独占一个**非缓存**数据源」的标记（示例直接构造 MonoBitmapFont 时使用）。
     struct AdoptDirectSourceTag {};
@@ -289,7 +245,20 @@ namespace hgl::graph
         /// 非缓存来源：接管一个直接构造的数据源（示例/测试专用），析构时销毁
         FontSource(FontDataSource *adopted, AdoptDirectSourceTag);
 
+    protected:
+
+        /**
+         * b4a：字体聚合体的物理销毁权收归 `FontSourceRegistry`。
+         *
+         * 在此之前聚合体靠 `FontSourceLease` 的裸指针包装保活、由 `delete` 直接销毁，
+         * 于是「谁真正拥有这个聚合体」有两个答案（租约 / 裸指针引用方）。
+         * 收口后只有一个：注册表发代际身份，`RequestRelease` 决定何时回收。
+         */
         virtual ~FontSource();
+
+        friend class FontSourceRegistry;
+
+    public:
 
         void Add(UnicodeBlock,FontHandle);
 
@@ -326,6 +295,63 @@ namespace hgl::graph
         const   CLA *       GetCLA          (const u32char &);                          ///<取得字符排版信息
                 int         GetCharHeight   ()const{return max_char_height;}            ///<取得字符高度
     };//class FontSource
+
+    /// 聚合体借用别名（注册表与租约共用）。
+    using FontAggregateBorrow = ResourceBorrow<FontAggregateTag, FontSource>;
+
+    /**
+     * 字体聚合体所有权租约（b4a：从「裸指针 + delete」改为「注册表身份 + 借用」）。
+     *
+     * 历史实现持有 `FontSource*` 并在析构里 `delete` —— 那让聚合体的所有权出现两个
+     * 答案（租约 / 任何持裸指针的消费者），也无法回答「这个聚合体还是同一个吗」。
+     * 现在租约只持 `(注册表, 代际身份, 借用)`：
+     *
+     * - **唯一所有权在 `FontSourceRegistry`**：租约析构只提交一次释放请求；
+     * - 借用保证租约存活期间载荷不会被物理回收（`RequestRelease` 因此推迟）；
+     * - `Get()/operator->` 交给调用方**非拥有**指针，与 `TextComponent` 只读引用对齐；
+     * - 代际身份可判定：同址重建的聚合体不会命中旧句柄。
+     *
+     * 语义：不可拷贝、可移动；`Release()` 交出身份（调用方须自行 `RequestRelease`）。
+     */
+    class FontSourceLease
+    {
+        FontSourceRegistry *    registry = nullptr;
+        FontAggregateHandle     handle;
+        FontAggregateBorrow     borrow;
+
+    public:
+
+        FontSourceLease() = default;
+        FontSourceLease(FontSourceRegistry *reg, const FontAggregateHandle h);
+        ~FontSourceLease();
+
+        FontSourceLease(const FontSourceLease &) = delete;
+        FontSourceLease &operator=(const FontSourceLease &) = delete;
+
+        FontSourceLease(FontSourceLease &&other) noexcept;
+        FontSourceLease &operator=(FontSourceLease &&other) noexcept;
+
+        FontSource *Get() const { return borrow ? borrow.Get() : nullptr; }
+        FontSource *operator->() const { return Get(); }
+        operator FontSource *() const { return Get(); }
+
+        explicit operator bool() const { return handle.IsValid(); }
+
+        /// 本租约的聚合体身份（交给只需要句柄的调用方）。
+        FontAggregateHandle Handle() const { return handle; }
+
+        /// 交出身份所有权（调用方负责 `RequestRelease`）。
+        FontAggregateHandle Release()
+        {
+            const FontAggregateHandle h = handle;
+
+            borrow   = FontAggregateBorrow();
+            handle   = FontAggregateHandle();
+            registry = nullptr;
+
+            return h;
+        }
+    };
 
     /**
     * 请求一个字体源

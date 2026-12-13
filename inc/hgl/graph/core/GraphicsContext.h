@@ -29,6 +29,7 @@
 #include <hgl/graph/asset/PrimitiveAssetRegistry.h>
 #include <hgl/graph/asset/LevelAssetRegistry.h>
 #include <hgl/graph/asset/ModelAsset.h>
+#include <hgl/graph/font/FontSourceRegistry.h>
 #include <hgl/graph/asset/MaterialDataBlockRegistry.h>
 #include <hgl/vk/VertexBufferAllocator.h>
 #include <hgl/core/ResourceHolderRights.h>
@@ -513,6 +514,17 @@ namespace hgl::graph
         /// 供 `RequestModelAsset(uri)` 使用。
         ModelAssetRegistry *GetModelAssetRegistry() { return &model_asset_registry_; }
         const ModelAssetRegistry *GetModelAssetRegistry() const { return &model_asset_registry_; }
+
+        /**
+         * 字体聚合体注册表（b4a / 清单 FT-1）。
+         *
+         * 所有权模型：聚合体由这张表唯一拥有，业务层只拿 `FontAggregateHandle`
+         * 或 `FontSourceLease`；关闭时先在 `Close()` 里归还借用再整表清理。
+         *
+         * 进程级单例（`GetDefaultFontSourceRegistry()`）：字体聚合体是 CPU-only 的
+         * 排版资源，跨上下文共享是安全且省内存的；`Close()` 负责结清。
+         */
+        FontSourceRegistry *GetFontSourceRegistry() { return GetDefaultFontSourceRegistry(); }
 
         /// 材质数据块表（`mtldata:@<name>` / `mtldata:file:<path>` 进，`MaterialDataBlockAsset*` 出）。
         /// 设备起来之后 `UploadAll(GetGlobalSSBOBufferRegistry())` 才会真正上船。

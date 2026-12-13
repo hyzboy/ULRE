@@ -27,6 +27,7 @@
 #include <hgl/graph/module/GeometryManager.h>
 #include <hgl/graph/geo/VertexDataManager.h>
 #include <hgl/graph/geo/VKGeometryData.h>
+#include <hgl/graph/geo/detail/GeometryDataLifecycleAccess.h>
 #include <hgl/platform/Window.h>
 #include <hgl/type/Smart.h>
 #include <hgl/time/Time.h>
@@ -262,7 +263,7 @@ namespace
         const int32_t first_offset = first->GetVertexOffset();
         Check(pool->PendingRangeCount() == 0, "V2c 前置：尚未销毁时不得有挂起项");
 
-        delete first;
+        hgl::graph::GeometryDataLifecycleAccess::Destroy(first);
 
         // V2：有提交序号但没有完成证明 ⇒ 必须推迟，不得立刻交回。
         Check(pool->PendingRangeCount() > 0,
@@ -325,7 +326,7 @@ namespace
                   "V7 完成证明归还后，同尺寸几何必须复用被释放的原区间");
             Check(pool->PendingRangeCount() == 0, "V7b 复用不得产生新的挂起项");
 
-            delete third;
+            hgl::graph::GeometryDataLifecycleAccess::Destroy(third);
         }
 
         // V6：没有证据来源时不得假装有阈值（立刻归还，而不是挂成永久等待）。
@@ -356,7 +357,7 @@ namespace
                       "（零提交不构成证明）");
 
                 pool->SetRetireClockQueue(queue);
-                delete fresh;
+                hgl::graph::GeometryDataLifecycleAccess::Destroy(fresh);
             }
         }
 
@@ -369,7 +370,7 @@ namespace
                       "V6d 无证据来源时几何仍必须能装配（装配与退休是两件事）"))
             {
                 const uint32_t pending_before = pool->PendingRangeCount();
-                delete immediate;
+                hgl::graph::GeometryDataLifecycleAccess::Destroy(immediate);
 
                 Check(pool->PendingRangeCount() == pending_before,
                       "V6d 无证据来源时销毁几何必须立刻归还（不得挂成永久等待）");
@@ -379,7 +380,7 @@ namespace
         }
 
         // 收尾：几何与池都由管理器在关闭序列中回收，这里只归还借用。
-        delete second;
+        hgl::graph::GeometryDataLifecycleAccess::Destroy(second);
 
         Check(close_terminal(), "上下文必须关闭到终态");
         Check(p.validation_errors == 0, "全程不得出现 Vulkan validation 错误");

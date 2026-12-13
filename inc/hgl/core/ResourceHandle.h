@@ -194,6 +194,14 @@ namespace hgl
     struct ModelTemplateTag {};
     struct PipelineTag {};
     struct FontSourceTag {};
+
+    /**
+     * 字体**聚合体**身份标签（`graph::FontSource`），与 `FontSourceTag`
+     * （数据源 `graph::FontDataSource`）同类不同域 —— 与
+     * `TextureAssetTag`/`TextureObjectTag` 同一手法：两级所有权各自发身份，
+     * 互不冒充。谁都不会拿一个聚合体句柄去解析数据源，反之亦然。
+     */
+    struct FontAggregateTag {};
     struct PrimitiveAssetTag {};
     struct ModelAssetTag {};
     struct RenderPassTag {};
@@ -229,6 +237,7 @@ namespace hgl
     template<> struct ResourceKindOf<ModelTemplateTag>   { static constexpr ResourceKind value = ResourceKind::ModelTemplate; };
     template<> struct ResourceKindOf<PipelineTag>        { static constexpr ResourceKind value = ResourceKind::Pipeline; };
     template<> struct ResourceKindOf<FontSourceTag>      { static constexpr ResourceKind value = ResourceKind::Font; };
+    template<> struct ResourceKindOf<FontAggregateTag>   { static constexpr ResourceKind value = ResourceKind::Font; };
     template<> struct ResourceKindOf<PrimitiveAssetTag>  { static constexpr ResourceKind value = ResourceKind::Primitive; };
     template<> struct ResourceKindOf<ModelAssetTag>      { static constexpr ResourceKind value = ResourceKind::ModelAsset; };
     template<> struct ResourceKindOf<RenderPassTag>      { static constexpr ResourceKind value = ResourceKind::RenderPass; };
@@ -418,6 +427,7 @@ namespace hgl
     using ModelTemplateHandle   = ResourceHandle<ModelTemplateTag>;
     using PipelineHandle        = ResourceHandle<PipelineTag>;
     using FontHandle            = ResourceHandle<FontSourceTag>;
+    using FontAggregateHandle   = ResourceHandle<FontAggregateTag>;
     using PrimitiveHandle       = ResourceHandle<PrimitiveAssetTag>;
     using ModelAssetHandle      = ResourceHandle<ModelAssetTag>;
     using RenderPassHandle      = ResourceHandle<RenderPassTag>;

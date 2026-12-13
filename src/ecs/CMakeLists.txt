@@ -732,6 +732,9 @@ add_ecs_test(TestBindlessDescriptorLifecycle tests/TestBindlessDescriptorLifecyc
 # rh4-font-owner：字体数据源身份、借用与缓存关闭（纯 CPU）。
 add_ecs_test(TestFontSourceOwnership tests/TestFontSourceOwnership.cpp)
 
+# b4a：字体**聚合体**注册表的身份、借用与释放语义（纯 CPU）。
+add_ecs_test(TestFontSourceRegistry tests/TestFontSourceRegistry.cpp)
+
 # rh-deferred-drain-wiring：借用归还后推迟载荷的收割语义与帧边界/关闭前接线（纯 CPU）。
 add_ecs_test(TestDeferredDrainWiring tests/TestDeferredDrainWiring.cpp)
 
@@ -2612,6 +2615,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestFontSourceOwnership
         PROPERTIES LABELS "ecs;resource_handle;font" TIMEOUT 60 SKIP_RETURN_CODE 77)
+
+    # b4a：字体聚合体注册表（身份/借用/释放/关闭仲裁，纯 CPU）
+    add_test(
+        NAME TestFontSourceRegistry
+        COMMAND TestFontSourceRegistry
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestFontSourceRegistry
+        PROPERTIES LABELS "ecs;resource_handle;font;lifecycle" TIMEOUT 60 SKIP_RETURN_CODE 77)
 
     # rh4-sampler-refs：采样器归还与预设语义（读源码做契约校验，需源码根）
     add_test(

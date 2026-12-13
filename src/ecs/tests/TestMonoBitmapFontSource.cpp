@@ -1,5 +1,6 @@
 #include <hgl/graph/font/MonoBitmapFontSource.h>
 #include <hgl/graph/font/FontSource.h>
+#include <hgl/graph/font/FontSourceRegistry.h>
 #include <hgl/log/Log.h>
 
 using namespace hgl;
@@ -50,7 +51,7 @@ namespace
         EXPECT(fs16->GetCharBitmap(1000) == nullptr);
 
         // FontSource 封装：非缓存源由聚合体接管所有权，随租约一起销毁
-        FontSourceLease font_source(new FontSource(fs16, AdoptDirectSourceTag{}));
+        FontSourceLease font_source = AdoptFontSource(fs16, "MonoBitmap8x16");
         EXPECT(font_source->GetCharHeight() == 16);
         EXPECT(!font_source->IsSDFEnabled());
 
@@ -92,7 +93,7 @@ namespace
         EXPECT(fs8->GetCharBitmap(500) == nullptr);
 
         // FontSource 封装：非缓存源由聚合体接管所有权，随租约一起销毁
-        FontSourceLease font_source(new FontSource(fs8, AdoptDirectSourceTag{}));
+        FontSourceLease font_source = AdoptFontSource(fs8, "MonoBitmap8x8");
         EXPECT(font_source->GetCharHeight() == 8);
         EXPECT(!font_source->IsSDFEnabled());
 

@@ -25,6 +25,7 @@
 #include <hgl/graph/core/GraphicsContext.h>
 #include <hgl/graph/module/BufferManager.h>
 #include <hgl/graph/geo/VKGeometryData.h>
+#include <hgl/graph/geo/detail/GeometryDataLifecycleAccess.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/platform/Window.h>
 #include <hgl/type/Smart.h>
@@ -176,7 +177,7 @@ namespace
                       "H1 装配成功的几何必须让 VAB 处于在册保活状态（注册表份额 +1）");
             }
 
-            delete geo;
+            hgl::graph::GeometryDataLifecycleAccess::Destroy(geo);
 
             Check(bm->GetBufferHolders()->LiveShareCount() == baseline,
                   "H2 几何销毁后保活份额必须回到基线（不泄漏）");
@@ -188,7 +189,7 @@ namespace
                 Check(vab2 != nullptr, "H3 第二轮 VAB 必须创建成功");
                 Check(bm->GetBufferHolders()->LiveShareCount() == baseline + 1u,
                       "H3 第二轮装配份额计数必须可重复（+1）");
-                delete again;
+                hgl::graph::GeometryDataLifecycleAccess::Destroy(again);
                 Check(bm->GetBufferHolders()->LiveShareCount() == baseline,
                       "H3 第二轮销毁后必须回到基线（无漂移）");
             }
@@ -214,7 +215,7 @@ namespace
                     if (Check(bm->AcquireBufferShare(vab_handle, in_flight_share),
                               "H4 在飞使用者必须能取得份额"))
                     {
-                        delete in_flight;
+                        hgl::graph::GeometryDataLifecycleAccess::Destroy(in_flight);
                         in_flight = nullptr;
 
                         Check(bm->HasLiveBufferShares(vab_handle),
@@ -228,7 +229,7 @@ namespace
                 }
 
                 if (in_flight)
-                    delete in_flight;
+                    hgl::graph::GeometryDataLifecycleAccess::Destroy(in_flight);
             }
 
             Check(bm->GetBufferHolders()->LiveShareCount() == baseline,

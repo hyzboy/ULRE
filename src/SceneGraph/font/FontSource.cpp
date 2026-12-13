@@ -1,11 +1,34 @@
 #include<hgl/graph/font/FontSource.h>
+#include<hgl/graph/font/FontSourceRegistry.h>
 #include<hgl/log/Log.h>
+
+#include<utility>
 
 namespace hgl::graph
 {
+    FontSourceLease::FontSourceLease(FontSourceRegistry *reg, const FontAggregateHandle h)
+        : registry(reg), handle(h)
+    {
+        // 借用把「租约存活 ⇒ 聚合体不可回收」变成槽表的客观事实；
+        // 于是 `RequestRelease` 在租约还在时必然推迟，而不是靠调用方自觉。
+        if (registry && handle.IsValid())
+            borrow = registry->Borrow(handle);
+    }
+
     FontSourceLease::~FontSourceLease()
     {
-        delete source;
+        // 借用必须先归还，`RequestRelease` 才可能当场回收聚合体。
+        borrow = FontAggregateBorrow();
+
+        if (registry && handle.IsValid())
+            registry->RequestRelease(handle);
+    }
+
+    FontSourceLease::FontSourceLease(FontSourceLease &&other) noexcept
+        : registry(other.registry), handle(other.handle), borrow(std::move(other.borrow))
+    {
+        other.registry = nullptr;
+        other.handle   = FontAggregateHandle();
     }
 
     FontSourceLease &FontSourceLease::operator=(FontSourceLease &&other) noexcept
@@ -13,10 +36,17 @@ namespace hgl::graph
         if (this == &other)
             return *this;
 
-        delete source;
+        borrow = FontAggregateBorrow();
 
-        source = other.source;
-        other.source = nullptr;
+        if (registry && handle.IsValid())
+            registry->RequestRelease(handle);
+
+        registry = other.registry;
+        handle   = other.handle;
+        borrow   = std::move(other.borrow);
+
+        other.registry = nullptr;
+        other.handle   = FontAggregateHandle();
 
         return *this;
     }

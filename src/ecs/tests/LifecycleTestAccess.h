@@ -19,6 +19,7 @@
 #include <hgl/graph/asset/EnvironmentAssetRegistry.h>
 #include <hgl/graph/asset/MaterialDataBlockRegistry.h>
 #include <hgl/graph/asset/ModelAsset.h>
+#include <hgl/graph/font/FontSourceRegistry.h>
 #include <hgl/graph/module/TextureManager.h>
 
 namespace hgl::graph
@@ -62,6 +63,12 @@ namespace hgl::graph
     {
         /// 仅供测试的物理销毁入口；生产路径必须走句柄退休 / 份额归还 / 关闭仲裁。
         static void Destroy(TextureManager &manager, Texture *tex) { manager.Destory(tex); }
+    };
+
+    struct FontSourceRegistryTestAccess
+    {
+        /// 整表关闭是宿主关闭仲裁的职责；测试需要验证「借用阻塞 → 计数 → 归还后收敛」。
+        static bool Clear(FontSourceRegistry &registry) { return registry.Clear(); }
     };
 }//namespace hgl::graph
 

@@ -2,6 +2,7 @@
 #include<hgl/ecs/components/TextComponent.h>
 #include<hgl/graph/font/FontSource.h>
 #include<hgl/graph/font/MonoBitmapFontSource.h>
+#include<hgl/graph/font/FontSourceRegistry.h>
 #include<hgl/graph/font/TextCharSSBO.h>
 #include<hgl/color/Color.h>
 #include<hgl/color/Color4ub.h>
@@ -54,8 +55,8 @@ private:
         if(!ds->Init(filename))
             return FontSourceLease();
 
-        // 非缓存数据源：由 FontSource 接管所有权，随租约一起销毁（AdoptDirectSourceTag 明确这条路径）
-        return FontSourceLease(new FontSource(ds.Finish(), AdoptDirectSourceTag{}));
+        // 非缓存数据源：由字体聚合体注册表接管所有权（唯一授权入口）。
+        return AdoptFontSource(ds.Finish(), "TextDrawMonoBitmap");
     }
 
     bool CreateTextLine(FontSource *fs,const layout::CharStyle &cs,const os_char *text,const math::Vector2i &position)
