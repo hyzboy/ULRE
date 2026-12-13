@@ -114,14 +114,23 @@ struct ResourceCloseBlockage
     uint32_t dependency_leases     = 0;   ///< 指向本域资源的在世依赖租约数
     uint32_t pending_release_tasks = 0;   ///< 绑定释放上下文的在途任务数（协议自身收敛）
 
+    /// **R1-c**：外部消费者份额（在世 `ResourceHolderShare`）。
+    ///
+    /// 与 `pending_release_tasks` 严格分开：份额只能由业务/消费者归还，协议推进
+    /// 不了它；若把它算进"协议自身收敛"那一类，关闭就会在外部持有者仍以为资源
+    /// 可用时报告成功。反过来，把它留在静默前闸门里也**不构成循环**——归还份额
+    /// 是纯 CPU 行为，不依赖 GPU 完成证明。
+    uint32_t external_holders      = 0;
+
     uint32_t domains_alive         = 0;   ///< 纯诊断：仍 Alive 的域数
     uint32_t domains_closing       = 0;   ///< 纯诊断：已 Closing 未 Closed 的域数
     uint64_t first_blocking_domain = 0;   ///< 纯诊断：首个有占用的域 id（0 = 无）
 
-    /// 静默点之前的闸门：只看外部持有者占用。
+    /// 静默点之前的闸门：只看外部持有者占用（含在世份额）。
     bool BlocksBeforeQuiesce() const
     {
-        return borrow_slots!=0 || recording_units!=0 || recorded_units!=0 || dependency_leases!=0;
+        return borrow_slots!=0 || recording_units!=0 || recorded_units!=0
+            || dependency_leases!=0 || external_holders!=0;
     }
 
     /// 清域阶段的闸门：在途释放任务此时也必须已收敛。
@@ -138,6 +147,7 @@ struct ResourceCloseBlockage
         recorded_units        += o.recorded_units;
         dependency_leases     += o.dependency_leases;
         pending_release_tasks += o.pending_release_tasks;
+        external_holders      += o.external_holders;
         domains_alive         += o.domains_alive;
         domains_closing       += o.domains_closing;
         if(first_blocking_domain==0)

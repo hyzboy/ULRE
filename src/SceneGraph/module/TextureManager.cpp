@@ -68,7 +68,23 @@ TextureManager::~TextureManager()
 
     if(RetireAllowed("TextureManager::~TextureManager"))
     {
-        SAFE_CLEAR(upload_queue);
+        // R1-a：析构只能**提交**关闭请求，不能在此完成不可失败的清理。
+        // 静默未证明 ⇒ 保留队列、命令缓冲、传输环与在飞任务/staging，只断引用
+        // （O1 = leak_and_report）。删掉它们等于在 GPU 仍引用时释放。
+        if (upload_queue)
+        {
+            if (upload_queue->Close() == GpuUploadQueue::CloseResult::BlockedNotProven)
+            {
+                GLogError(u8"[TextureManager] 析构期上传队列关闭未证明静默："
+                            u8"队列与在飞 staging 按残留保留（不释放）");
+                upload_queue = nullptr;     // 只断引用，不 delete
+            }
+            else
+            {
+                SAFE_CLEAR(upload_queue);
+            }
+        }
+
         SAFE_CLEAR(texture_queue);
         SAFE_CLEAR(texture_cmd_buf);
     }
@@ -92,6 +108,31 @@ bool TextureManager::RetireAllowed(const char *what)
     return !gc || gc->RetireAllowed(what);
 }
 
+GpuUploadQueue::CloseResult TextureManager::CloseUploadQueueForShutdown()
+{
+    if (!upload_queue)
+    {
+        upload_close_blocked = false;
+        return GpuUploadQueue::CloseResult::AlreadyClosed;
+    }
+
+    const GpuUploadQueue::CloseResult result = upload_queue->Close();
+
+    upload_close_blocked = (result == GpuUploadQueue::CloseResult::BlockedNotProven);
+
+    if (upload_close_blocked)
+    {
+        // 不 delete、不清指针：责任仍在该队列上。调用方（Release / 上下文关闭）
+        // 必须据此阻塞，等取得设备静默证明后重试，而不是往下销毁纹理。
+        GLogError(u8"[TextureManager] 上传队列关闭未证明静默：保留队列与其在飞 staging，"
+                    u8"纹理清理中止（可重试）");
+        return result;
+    }
+
+    SAFE_CLEAR(upload_queue);
+    return result;
+}
+
 void TextureManager::Release()
 {
     // 退休时钟是渲染目标队列的**裸借用**（WorldRenderRunner 每帧幂等绑定）。
@@ -106,6 +147,19 @@ void TextureManager::Release()
     // 各映射表只存观测指针，随本管理器析构消失，不会二次访问。
     if(!RetireAllowed("TextureManager::Release"))
         return;
+
+    // R2-b：整体关闭与单条退休必须共用同一份额门。仍有消费者在世 ⇒ 什么都不动
+    // （纹理、句柄表、上传队列、池都保留），由上下文关闭如实阻塞并可重试。
+    {
+        const uint32 live_texture_shares = GetTextureLiveShareCount();
+
+        if (live_texture_shares != 0)
+        {
+            GLogError(u8"[TextureManager] Release 被拒绝：仍有 %u 份纹理消费者份额在世"
+                        u8"（保留纹理与上传队列，待归还后重试）", live_texture_shares);
+            return;
+        }
+    }
 
     // 关闭期：视图借用必须已清零（借用是 CPU 端 RAII，帧已结束）。
     // 仍有借用 ⇒ 该纹理的图像本体保留（fail-closed：不 UAF），并如实上报。
@@ -131,12 +185,17 @@ void TextureManager::Release()
 
     // T1（rh4-texture-owner）：顺序必须是「先排空上传队列，后释放句柄表」。
     // T4 起上传回调不再持裸壳体指针（user_data 只放本管理器，回填目标按 task_id
-    // 回表取句柄再解析），但 ~GpuUploadQueue 仍会给在途任务补发一次 on_complete：
+    // 回表取句柄再解析），但队列关闭仍会给在途任务补发一次 on_complete：
     // 若先 ReleaseAll，回调会因句柄失效而销毁这趟上传结果 —— 结果不丢，但白白丢掉
-    // 一次已完成的 GPU 上传。先销毁队列可把在途数压到 0，避免这批无谓重传。
+    // 一次已完成的 GPU 上传。先关闭队列可把在途数压到 0，避免这批无谓重传。
     // 注意：上传队列不拥有纹理本体（纹理由下方 texture_set 循环销毁），本行仍在
     // texture_set 清理之前，故「OnUnloadPayload 必须跑在纹理仍有效时」的既有不变式不变。
-    SAFE_CLEAR(upload_queue);
+    //
+    // R1-a：关闭是**可失败**操作。静默未证明时队列连同命令缓冲/传输环/在飞任务/
+    // staging 全部保留，纹理销毁必须一起中止 —— 在飞上传仍可能引用共享 staging
+    // 与目标纹理，此时继续 delete 纹理就是把在飞资源砸在 GPU 手上。
+    if (CloseUploadQueueForShutdown() == GpuUploadQueue::CloseResult::BlockedNotProven)
+        return;
 
     // 取消回调会在上面这一步把被取消的上传结果追加进 pending_texture_deletes_，
     // 且此时退休时钟已解绑（ready_epoch=0 ⇒ 永远“未证明”）。若不在本函数内补一次

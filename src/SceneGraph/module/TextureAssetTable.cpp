@@ -13,6 +13,22 @@ namespace hgl::graph
 {
     void TextureAssetTable::ReleaseAll()
     {
+        // R2-b：整体清理不得绕过单条退休的份额门。仍有消费者在世 ⇒ 一个字节都不动
+        // （身份、载荷、份额全保留），由调用方如实阻塞并可重试。
+        //
+        // 未接线（`holders == nullptr`）时保持接线前行为：测试与工具的单表重置。
+        if (holders)
+        {
+            const uint32 live_shares = holders->LiveShareCount();
+
+            if (live_shares != 0)
+            {
+                GLogError(u8"[TextureAssetTable] ReleaseAll 被拒绝：仍有 %u 份纹理消费者份额在世"
+                          u8"（保留纹理与句柄，待归还后重试）", live_shares);
+                return;
+            }
+        }
+
         // 先让**全部句柄失效**，再动手销毁：两者顺序不可换。
         // 反过来的话，delete 与消费方一次 Resolve 之间会出现"句柄仍然有效、对象已没了"
         // 的窗口 —— 这正是句柄化要消灭的那种窗口。
@@ -118,15 +134,12 @@ namespace hgl::graph
         }
     }
 
-    bool TextureAssetTable::RetireTextureAsset(const TextureHandle handle, const GpuSubmissionToken &token,
-                                               const char *reason)
+    bool TextureAssetTable::RetireAdmission(const TextureHandle handle) const
     {
-        using TextureRetireRing = ResourceRetirementRing<TextureAssetTag, TextureAsset>;
-
         if (!handle.IsValid())
             return false;
 
-        TextureAsset *asset = ResolveAsset(handle);
+        const TextureAsset *asset = ResolveAsset(handle);
 
         if (!asset)
             return false;
@@ -134,28 +147,6 @@ namespace hgl::graph
         // C03 证据门：仍有已证实的在飞用途 ⇒ 拒绝，等用途收口后再退休。
         if (HasUnprovenUses(handle))
             return false;
-
-        // c24d-material-texture-uses：材质采样路径的**独立**证据来源。
-        //
-        // bindless 材质采样由着色器按材质纹理行号间接寻址，CPU 在录制期无法枚举
-        // 一次 draw 采了哪几张图，因此无法登记成命令单元用途（`ResourceUseSet`
-        // 还有 48 槽的编译期硬上限）。这条路径的权威证据只能是**行本身**：
-        // 只要还有任何材质纹理引用行指着这张图（含已进延迟回收但未收割的行），
-        // 收走它就是让在飞提交按行号采到已释放的图像。
-        //
-        // 与用途索引互不替代：索引回答「有没有命令单元登记了在飞用途」，
-        // 行可达性回答「材质行还指着这张图」。二者取并集才是完整判据。
-        if (owner && owner->HasLiveMaterialTextureReferences(asset->GetTexture()))
-        {
-            if (!row_reference_block_logged_)
-            {
-                row_reference_block_logged_ = true;
-                GLogWarning(u8"[TextureAssetTable] 纹理退休被材质行引用挡住（行可达性证据）: "
-                            u8"纹理仍被至少一条活着的材质纹理引用行指着，退休推迟到行回收之后");
-            }
-
-            return false;
-        }
 
         // 在途壳体的上传回调仍会按 request_id / task_id 回表取句柄，此刻摘除会让
         // 回调踩空。与 ReleaseAll 的在途例外同口径：拒绝，等落地后再退役。
@@ -170,7 +161,48 @@ namespace hgl::graph
         // 与借用是两回事：借用是「描述符写入这段窗口」，份额是「我拿它当资源用」。
         // 最后一份归还时由 `TextureManager` 的最后归还钩子重新泊入退休请求簿，
         // 因此这里拒绝不会让退休永远等不到下一次尝试。
+        //
+        // c24e：静默退休同样共用这条判据 —— GPU 静默不证明消费者已经放手。
         if (holders && holders->HasAny(handle))
+            return false;
+
+        return true;
+    }
+
+    bool TextureAssetTable::RetireTextureAsset(const TextureHandle handle, const GpuSubmissionToken &token,
+                                               const char *reason)
+    {
+        using TextureRetireRing = ResourceRetirementRing<TextureAssetTag, TextureAsset>;
+
+        TextureAsset *asset = ResolveAsset(handle);
+
+        if (!asset)
+            return false;
+
+        // c24d-material-texture-uses：材质采样路径的**独立**证据来源。
+        //
+        // bindless 材质采样由着色器按材质纹理行号间接寻址，CPU 在录制期无法枚举
+        // 一次 draw 采了哪几张图，因此无法登记成命令单元用途（`ResourceUseSet`
+        // 还有 48 槽的编译期硬上限）。这条路径的权威证据只能是**行本身**：
+        // 只要还有任何材质纹理引用行指着这张图（含已进延迟回收但未收割的行），
+        // 收走它就是让在飞提交按行号采到已释放的图像。
+        //
+        // 与用途索引互不替代：索引回答「有没有命令单元登记了在飞用途」，
+        // 行可达性回答「材质行还指着这张图」。二者取并集才是完整判据。
+        // 只在普通路径追加：静默点之后不再有新提交能消费这些行。
+        if (owner && owner->HasLiveMaterialTextureReferences(asset->GetTexture()))
+        {
+            if (!row_reference_block_logged_)
+            {
+                row_reference_block_logged_ = true;
+                GLogWarning(u8"[TextureAssetTable] 纹理退休被材质行引用挡住（行可达性证据）: "
+                            u8"纹理仍被至少一条活着的材质纹理引用行指着，退休推迟到行回收之后");
+            }
+
+            return false;
+        }
+
+        if (!RetireAdmission(handle))
             return false;
 
         const TextureRetireRing::RetireResult result = texture_retire_ring_.RetireDetailed(handle, token, reason);
@@ -228,19 +260,14 @@ namespace hgl::graph
         if (!handle.IsValid())
             return true;
 
-        // C03 证据门：仍有已证实的在飞用途 ⇒ 拒绝（静默不等于用途已收口）。
-        if (HasUnprovenUses(handle))
-            return false;
-
+        // c24e：与普通退休共用同一份消费者证据判据（身份/在飞用途/异步回调/
+        // 借用/份额）。静默只放宽「GPU 完成证据」，不放宽「还有人要用它」。
         TextureAsset *asset = ResolveAsset(handle);
 
         if (!asset)
             return true;
 
-        if (asset->IsAsyncRequested())
-            return false;
-
-        if (slot_map.BorrowCountOf(handle) > 0)
+        if (!RetireAdmission(handle))
             return false;
 
         const TextureRetireRing::RetireResult result =

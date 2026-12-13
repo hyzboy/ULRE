@@ -33,6 +33,9 @@ GRAPH_MODULE_CLASS(TextureManager), public TextureOwner, public UploadLaneProvid
     TextureCmdBuffer *texture_cmd_buf=nullptr;
     GpuUploadQueue *upload_queue=nullptr;
 
+    /// R1-a：上传队列关闭被"静默未证明"挡住（资源按残留保留，可重试）。
+    bool upload_close_blocked=false;
+
 private:
 
     TextureID texture_serial=0;
@@ -307,6 +310,18 @@ public: // Load
 public: // Async Upload Queue
 
     GpuUploadQueue *GetUploadQueue() { return upload_queue; }
+
+    /**
+     * 关闭上传队列（可失败，R1-a）。
+     *
+     * `BlockedNotProven` ⇒ 队列连同命令缓冲/传输环/在飞任务/staging 全部保留，
+     * 本管理器**不得**继续销毁纹理，关闭方应据此阻塞并可重试。
+     * `Closed` / `AlreadyClosed` ⇒ 队列已释放，可继续后续清理。
+     */
+    GpuUploadQueue::CloseResult CloseUploadQueueForShutdown();
+
+    /// 上一次关闭是否因静默未证明而被阻塞（诊断/关闭报告用）
+    bool HasUnprovenUploadClose() const { return upload_close_blocked; }
 
     uint64_t CreateTexture2DAsync(TextureCreateInfo *tci,
                                  UploadPriority priority = UploadPriority::Normal,

@@ -70,6 +70,12 @@ namespace hgl::graph
         Mutex         mutex_;
         bool          test_device_idle_  = false;
 
+        /// R1-a：设备侧对象与任务已释放（`Close()` 成功后才置位）。
+        bool          closed_            = false;
+
+        /// R1-a：`Quiesce()` 未能证明静默而拒绝关闭的次数。
+        uint32        retained_not_proven_count_ = 0;
+
         /// 关机标记镜像：析构开始后拒绝新入队，避免 on_complete 回调里重建任务后无人回收。
         /// 真值在 `task_scheduler`（调度侧判据），这里保留名字以免调用点大面积改名。
 
@@ -132,8 +138,35 @@ namespace hgl::graph
             NotProven           ///< 等待失败/容量不足：不得通知、不得回收
         };
 
+        /**
+         * 显式关闭结论（R1-a）。
+         *
+         * 关闭是**可失败操作**：静默未证明时不得释放命令缓冲、传输环、在飞任务与
+         * staging —— GPU 仍可能在使用它们。析构只转调 `Close()`，不再"先释放再报错"。
+         */
+        enum class CloseResult : uint8_t
+        {
+            Closed = 0,         ///< 已释放全部设备侧对象与任务
+            AlreadyClosed,      ///< 重复关闭（幂等成功）
+            BlockedNotProven    ///< 静默未证明：**保留**全部资源，可重试
+        };
+
         GpuUploadQueue(VulkanDevice *device);
         ~GpuUploadQueue();
+
+        /**
+         * 显式关闭（幂等）。
+         *
+         * `BlockedNotProven` ⇒ 责任仍在本对象：调用方**必须**保留它（不得 delete、
+         * 不得清指针），稍后在取得静默证明后重试。`Closed`/`AlreadyClosed` 之后
+         * 析构只剩释放外壳语义。
+         */
+        CloseResult Close();
+
+        bool IsClosed() const { return closed_; }
+
+        /// 因静默未证明而拒绝关闭的次数（诊断/关闭报告归因用）
+        uint32 GetRetainedNotProvenCount() const { return retained_not_proven_count_; }
 
         /** 设置 Staging 显存上限预算（字节） */
         void SetMaxStagingMemory(VkDeviceSize max_bytes) { task_scheduler.SetMaxStagingBytes(max_bytes); }

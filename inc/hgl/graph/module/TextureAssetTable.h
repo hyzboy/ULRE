@@ -334,6 +334,12 @@ namespace hgl::graph
             return holders && handle.IsValid() && holders->HasAny(handle);
         }
 
+        /// 在世消费者份额总数（无注册表 ⇒ 0）。
+        uint32 LiveShareCount() const
+        {
+            return holders ? holders->LiveShareCount() : 0u;
+        }
+
         /// 发行一份份额；表未接线 / 句柄不可解析 ⇒ 失败（fail-closed）。
         bool AcquireShare(const TextureHandle handle,
                           ResourceHolderShare<TextureAssetTag> &out_share)
@@ -357,6 +363,16 @@ namespace hgl::graph
         }
 
     private:
+
+        /**
+         * 退休准入的**唯一**消费者证据判定（c24e）：身份可解析、无已证实在飞用途、
+         * 无异步回调在途、无借用、无消费者份额。
+         *
+         * 普通退休与静默退休必须共用它 —— 静默只放宽「GPU 完成证据」，绝不放宽
+         * 「还有人声明要用它」。材质行可达性由普通路径另行追加（静默点之后不再有
+         * 提交能消费行，故该证据在静默路径不再是「未来用途」）。
+         */
+        bool RetireAdmission(const TextureHandle handle) const;
 
         /// 份额注册表（非拥有；见 `SetHolders`）。
         ResourceHolderRegistry<TextureAssetTag> *holders = nullptr;

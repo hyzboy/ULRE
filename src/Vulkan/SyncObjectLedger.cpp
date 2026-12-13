@@ -101,7 +101,9 @@ namespace hgl::graph
 
     SyncRetireVerdict SyncObjectLedger::QuerySemaphore(const SyncSemaphoreHandle &handle,
                                                        const uint64 proven_value,
-                                                       const bool externally_proven) const
+                                                       const bool externally_proven,
+                                                       const bool waiters_drained,
+                                                       const bool device_lost_finalized) const
     {
         if (!handle.IsValid())
             return SyncRetireVerdict::Stale;
@@ -111,9 +113,13 @@ namespace hgl::graph
         if (!semaphore)
             return SyncRetireVerdict::Stale;
 
-        // 外部担保（例如「设备已 WaitIdle / 已判丢失」）比计数更强：直接放行。
-        // 反过来不成立 —— 计数到达不能替代「引用它的批次都没了」，所以两者不能互换。
+        // 完成证据（已 WaitIdle）：比计数更强，直接放行。
         if (externally_proven)
+            return SyncRetireVerdict::Ready;
+
+        // 终结证据（设备丢失）：命令已被终结、不可能再完成。这是**另一种**结论，
+        // 与"正常静默"分开传入，避免把设备丢失当成一次成功的完成证明。
+        if (device_lost_finalized)
             return SyncRetireVerdict::Ready;
 
         if (!semaphore->IsTimeline())
@@ -122,6 +128,12 @@ namespace hgl::graph
             // 未担保 ⇒ Unproven（不是 InFlight）：等待也不会自动变好，需要外部证据。
             return SyncRetireVerdict::Unproven;
         }
+
+        // R1-b：计数只说明「信号已发生」，**不**说明「等待它的提交已结束」。
+        // 上传 lane 会被主帧提交等待，计数到达时等待方可能仍在执行；没有等待者
+        // 收敛担保就不判 Ready（等下去也不会自动变好，因此不是 InFlight）。
+        if (!waiters_drained)
+            return SyncRetireVerdict::Unproven;
 
         uint64 current = 0;
 
@@ -174,11 +186,13 @@ namespace hgl::graph
     }
 
     bool SyncObjectLedger::RetireSemaphore(const SyncSemaphoreHandle &handle, Semaphore *&out_semaphore,
-                                           const uint64 proven_value, const bool externally_proven)
+                                           const uint64 proven_value, const bool externally_proven,
+                                           const bool waiters_drained, const bool device_lost_finalized)
     {
         out_semaphore = nullptr;
 
-        switch (QuerySemaphore(handle, proven_value, externally_proven))
+        switch (QuerySemaphore(handle, proven_value, externally_proven,
+                               waiters_drained, device_lost_finalized))
         {
             case SyncRetireVerdict::Ready:
                 break;

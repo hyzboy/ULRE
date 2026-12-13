@@ -97,6 +97,9 @@ AnsiString DeviceCloseReport::ToString() const
     s = s + AnsiString::numberOf(resource_blockage.pending_release_tasks);
     s = s + "/";
     s = s + AnsiString::numberOf(resource_blockage.recorded_units);
+    // R1-c：外部消费者份额单独一段（追加在末尾，保持前五段位置不变）。
+    s = s + "/";
+    s = s + AnsiString::numberOf(resource_blockage.external_holders);
     s = s + " res_domains=";
     s = s + AnsiString::numberOf(resource_blockage.domains_alive);
     s = s + "/";
@@ -387,7 +390,9 @@ DomainCloseVerdict EvaluateDomainClose(const ResourceCloseBlockage &blockage,boo
                          AnsiString(" dep_leases=") +
                          AnsiString::numberOf(blockage.dependency_leases) +
                          AnsiString(" release_tasks=") +
-                         AnsiString::numberOf(blockage.pending_release_tasks);
+                         AnsiString::numberOf(blockage.pending_release_tasks) +
+                         AnsiString(" external_holders=") +
+                         AnsiString::numberOf(blockage.external_holders);
         return verdict;
     }
 
@@ -530,7 +535,9 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
                                        AnsiString(" recorded=") +
                                        AnsiString::numberOf(report.resource_blockage.recorded_units) +
                                        AnsiString(" dep_leases=") +
-                                       AnsiString::numberOf(report.resource_blockage.dependency_leases);
+                                       AnsiString::numberOf(report.resource_blockage.dependency_leases) +
+                                       AnsiString(" external_holders=") +
+                                       AnsiString::numberOf(report.resource_blockage.external_holders);
 
                 if(report.reason.IsEmpty())
                     report.reason = AnsiString("close blocked by resource occupancy: ") + occ;

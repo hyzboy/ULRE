@@ -115,13 +115,20 @@ namespace hgl::graph
 
         /**
          * @param proven_value      timeline：必须达到的信号值（0 = 只要求「与已提交值一致」）
-         * @param externally_proven 调用方担保「已无批次引用它」（如已 `WaitIdle` / 已判设备丢失）。
-         *        该担保比计数更强，对二进制与 timeline 一律放行；反向不成立
-         *        —— 计数到达不能替代「引用它的批次都没了」。
+         * @param externally_proven 调用方担保「已无批次引用它」（如已 `WaitIdle`）。
+         *        该担保比计数更强，对二进制与 timeline 一律放行。
+         * @param waiters_drained  调用方担保「所有等待该信号量的提交已结束」。
+         *        **R1-b**：timeline 计数到达只说明信号已发生，不说明等待方已完成；
+         *        没有这份担保一律 `Unproven`（等待不会自动变好）。
+         * @param device_lost_finalized 设备已按终结策略处置（命令被终结、不可能再完成）。
+         *        这是**终结**证据，与 `externally_proven` 的**完成**证据分开记录，
+         *        仅用于设备丢失路径，不得当作正常静默的等价物。
          */
         SyncRetireVerdict QuerySemaphore(const SyncSemaphoreHandle &handle,
                                          uint64 proven_value = 0,
-                                         bool externally_proven = false) const;
+                                         bool externally_proven = false,
+                                         bool waiters_drained = false,
+                                         bool device_lost_finalized = false) const;
 
         /**
          * 受理退役：`Ready` 才受理。身份立即失效并交出载荷（含借用推迟路径）。
@@ -130,7 +137,8 @@ namespace hgl::graph
          */
         bool RetireFence(const SyncFenceHandle &handle, Fence *&out_fence);
         bool RetireSemaphore(const SyncSemaphoreHandle &handle, Semaphore *&out_semaphore,
-                             uint64 proven_value = 0, bool externally_proven = false);
+                             uint64 proven_value = 0, bool externally_proven = false,
+                             bool waiters_drained = false, bool device_lost_finalized = false);
 
         const SyncObjectLedgerStats &GetStats() const { return stats; }
 

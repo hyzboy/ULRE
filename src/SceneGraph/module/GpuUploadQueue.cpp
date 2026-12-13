@@ -323,12 +323,60 @@ namespace hgl::graph
                                             : QuiesceOutcome::Quiesced;
     }
 
-    GpuUploadQueue::~GpuUploadQueue()
+    GpuUploadQueue::CloseResult GpuUploadQueue::Close()
     {
+        if (closed_)
+            return CloseResult::AlreadyClosed;
+
         task_scheduler.BeginShutdown();
 
         // 在飞任务的终态统一由 Quiesce 在 WaitIdle 之后给出（恰好一次）。
-        const QuiesceOutcome quiesce_outcome = Quiesce();
+        QuiesceOutcome quiesce_outcome = Quiesce();
+
+        // R1-b：`Empty` 只说明「本队列没有未结算任务」，**不**证明主帧对 upload lane
+        // 的等待已经结束。lane 已有提交值时，必须补一次**设备级完成证明**：
+        //   · 拿到证明 ⇒ 按 Quiesced 处理（可以安全销毁信号量）；
+        //   · 拿不到    ⇒ 按 NotProven 保留（泄漏优于在等待方仍活着时销毁）。
+        // 绝不能退化成「计数到达即完成」——那正是本轮要消除的判据。
+        if (quiesce_outcome == QuiesceOutcome::Empty && upload_lane_ && upload_lane_value_ != 0)
+        {
+            const VkResult wait = device_ ? device_->WaitIdleResult()
+                                          : (test_device_idle_ ? VK_SUCCESS
+                                                               : VK_ERROR_INITIALIZATION_FAILED);
+
+            if (wait == VK_SUCCESS)
+            {
+                quiesce_outcome = QuiesceOutcome::Quiesced;
+            }
+            else if (wait == VK_ERROR_DEVICE_LOST)
+            {
+                quiesce_outcome = QuiesceOutcome::DeviceLostFinalized;
+            }
+            else
+            {
+                ++retained_not_proven_count_;
+
+                GLogError(u8"[GpuUploadQueue] Close 无法为 upload lane 取得设备级完成证明"
+                          u8"（vk=%d）：保留信号量与队列（第 %u 次）",
+                          static_cast<int>(wait), retained_not_proven_count_);
+
+                return CloseResult::BlockedNotProven;
+            }
+        }
+
+        // R1-a：静默未证明 ⇒ 一个设备侧对象、一个任务、一份 staging 都不释放。
+        // 继续往下走就是在 GPU 仍可能引用时 vkFreeCommandBuffers 并 delete 任务
+        // （连带释放 staging），正是"析构做不可失败清理"的形态。
+        if (quiesce_outcome == QuiesceOutcome::NotProven)
+        {
+            ++retained_not_proven_count_;
+
+            GLogError(u8"[GpuUploadQueue] Close 被拒绝：静默未证明，保留命令缓冲/传输环/"
+                      u8"在飞任务与 staging（可重试，第 %u 次）",
+                      retained_not_proven_count_);
+
+            return CloseResult::BlockedNotProven;
+        }
 
         // ① 先上报取消。析构路径原本直接 delete 任务而不走完成分支 ⇒ 上层的在途作业
         //    （几何 staging 缓冲、handler 引用、流送计数）永远收不到终态：既泄漏又让
@@ -369,14 +417,24 @@ namespace hgl::graph
         // —— fail-closed 的泄漏远好过一个静默的 UAF。
         if (upload_lane_)
         {
-            const bool completion_proven =
-                (quiesce_outcome == QuiesceOutcome::Quiesced)
-                || (quiesce_outcome == QuiesceOutcome::DeviceLostFinalized);
+            // R1-b：timeline 计数到达不证明「等待本信号量的主帧提交已结束」。
+            //   · Quiesced            ⇒ 完成证据（已 WaitIdle，无批次引用）
+            //   · DeviceLostFinalized  ⇒ 终结证据（命令被终结，不可能再完成）
+            //   · 从未派发（值仍为 0） ⇒ 不可能存在等待者，可安全释放
+            // 其余（含 `Empty` 但已有提交值）⇒ 无证明，保留并上报。
+            const bool quiesced             = (quiesce_outcome == QuiesceOutcome::Quiesced);
+            const bool device_lost_finalized = (quiesce_outcome == QuiesceOutcome::DeviceLostFinalized);
+            const bool never_signalled      = (upload_lane_value_ == 0);
+
+            const bool completion_proven = quiesced || never_signalled;
 
             Semaphore *retired = nullptr;
 
             if (sync_ledger_.RetireSemaphore(upload_lane_handle_, retired,
-                                             upload_lane_value_, completion_proven)
+                                             upload_lane_value_,
+                                             completion_proven,
+                                             completion_proven || device_lost_finalized,
+                                             device_lost_finalized)
                 && retired == upload_lane_)
             {
                 delete retired;
@@ -417,6 +475,23 @@ namespace hgl::graph
         task_scheduler.CompletedTasks().Clear();
 
         task_scheduler.ClearTaskTable();
+
+        closed_ = true;
+        return CloseResult::Closed;
+    }
+
+    GpuUploadQueue::~GpuUploadQueue()
+    {
+        // 析构不是销毁入口，只是最后一次提交关闭请求。
+        //
+        // 未证明静默时以上所有资源**保持未释放**：此刻已没有后续调用者能替它们
+        // 取证，提前释放只会在 GPU 仍引用时换成另一种崩溃。责任按 O1
+        // （leak_and_report）留给进程退出，并如实上报供关闭报告归因。
+        if (Close() == CloseResult::BlockedNotProven)
+        {
+            GLogError(u8"[GpuUploadQueue] 析构期关闭未证明静默：命令缓冲/传输环/在飞任务"
+                      u8"按残留保留，不释放（责任移交给进程退出）");
+        }
     }
 
     void GpuUploadQueue::EnsureResources()
