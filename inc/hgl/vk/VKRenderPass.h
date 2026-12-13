@@ -224,9 +224,17 @@ private:
     friend class RenderPassManager;
     RenderPass(VulkanDevice *,const AnsiString &name,VkRenderPass rp,const VkFormatList &cf,VkFormat df);
 
-public:
-
+    /**
+     * @brief 析构只对**登记了它的管理器**开放。
+     *
+     * 通道析构会连带拆掉 VkRenderPass、管线缓存与在飞退役环。业务层 `delete` 一个
+     * 通道会绕过身份表（句柄仍可解析、借用计数失去意义），也会绕过「借用中推迟
+     * 回收」的语义。释放入口只有 `RenderPassManager::ReleaseRenderPass(handle)`；
+     * 获取通道的正当路径是 `BorrowRenderPass(handle)`。
+     */
     virtual ~RenderPass();
+
+public:
 
     operator const VkRenderPass()const{return render_pass;}
 
