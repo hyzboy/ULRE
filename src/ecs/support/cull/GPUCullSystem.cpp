@@ -888,7 +888,8 @@ namespace hgl::ecs
         if(!hzb_compute_pipeline_ && !CreateHZBComputePipeline())
             return false;
 
-        const uint32_t frame = context_ ? context_->Runner().GetFrameIndex()
+        // 同 AddScheduledCull：帧槽号在离屏 RT 上恒定，不能当"每帧"键用。
+        const uint32_t frame = context_ ? context_->Runner().FrameCache().frame_serial
                                         : 0xFFFFFFFFu;
         if(scheduled_hzb_context_frame_ != frame)
         {
@@ -972,7 +973,11 @@ namespace hgl::ecs
             return false;
         }
 
-        const uint32_t frame = context_ ? context_->Runner().GetFrameIndex()
+        // 重置键必须是**帧序数**，不是帧槽号：`GetFrameIndex()` 对离屏 RT 恒为同一个
+        // 槽值 ⇒ 用槽号做"每帧"键会让计数永不归零，几帧后同一世界的主 pass cull
+        // 一律被拒（表现为每帧 "Too many scheduled cull phases"）。
+        // `RenderFrameCache::frame_serial` 由每次渲染 pass 准备时自增，是可靠口径。
+        const uint32_t frame = context_ ? context_->Runner().FrameCache().frame_serial
                                         : 0xFFFFFFFFu;
         if(scheduled_cull_context_frame_ != frame)
         {

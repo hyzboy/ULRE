@@ -200,6 +200,48 @@ namespace
         Check(!ContainsToken(slot_src, "AdvanceRenderSubmissionSerial"),
               "选择槽不得推进提交序号（凭据只能来自真实提交）");
     }
+
+    /**
+     * S3-A（回归）：scheduled cull / HZB 上下文的「每帧重置」键必须是帧序数，
+     * 不能是 `GetFrameIndex()` 返回的**帧槽号**。
+     *
+     * 帧槽号对离屏 RT 恒为同一个值（见 SKILL_TASK_SYSTEM_AND_ASYNC_IO §10.6），
+     * 用槽号当键 ⇒ 计数永不归零 ⇒ 「主世界 + 离屏世界」这类双世界场景几帧后
+     * 每帧报 "Too many scheduled cull phases"，ForwardPass 直接失败。
+     */
+    void TestScheduledCullFrameKeyContract()
+    {
+        hgl::AnsiString cull_src;
+        if (!ReadSource(hgl::OSString(OS_TEXT("src/ecs/support/cull/GPUCullSystem.cpp")), cull_src))
+        {
+            Check(false, "GPUCullSystem.cpp 必须可读（从仓库根运行本测试）");
+            return;
+        }
+
+        Check(SegmentContains(cull_src,
+                              "bool GPUCullSystem::AddScheduledCull(",
+                              "bool GPUCullSystem::SetupScheduledCull(",
+                              "context_->Runner().FrameCache().frame_serial"),
+              "scheduled cull 的每帧重置键必须是帧序数 frame_serial（离屏 RT 的帧槽号恒定）");
+
+        Check(!SegmentContains(cull_src,
+                               "bool GPUCullSystem::AddScheduledCull(",
+                               "bool GPUCullSystem::SetupScheduledCull(",
+                               "context_ ? context_->Runner().GetFrameIndex()"),
+              "scheduled cull 不得退回用帧槽号做重置键");
+
+        Check(SegmentContains(cull_src,
+                              "bool GPUCullSystem::AddScheduledHZBReduction(",
+                              "VkDeviceSize GPUCullSystem::CullDrawCountOffset(",
+                              "context_->Runner().FrameCache().frame_serial"),
+              "scheduled HZB 归约的每帧重置键必须同为帧序数");
+
+        Check(!SegmentContains(cull_src,
+                               "bool GPUCullSystem::AddScheduledHZBReduction(",
+                               "VkDeviceSize GPUCullSystem::CullDrawCountOffset(",
+                               "context_ ? context_->Runner().GetFrameIndex()"),
+              "scheduled HZB 归约不得退回用帧槽号做重置键");
+    }
 }//namespace
 
 int main()
@@ -620,6 +662,7 @@ int main()
     }
 
     TestSelectionPassWiringContract();
+    TestScheduledCullFrameKeyContract();
 
     if (g_failed != 0)
     {
