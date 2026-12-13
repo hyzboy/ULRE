@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include<hgl/graph/module/GraphModule.h>
 #include<hgl/graph/ubo/EnvironmentInfo.h>
@@ -88,7 +88,9 @@ namespace hgl::graph
         virtual ~EnvironmentManager();
 
         void OnGraphicsContextChanged(GraphicsContext *gc) override;
+    protected:
         void Release() override;
+    public:
 
         /// 注册新环境 Profile（name 重复时返回已有句柄）
         EnvProfileID Create(const AnsiString &name, const EnvironmentInfo &init_info = {});

@@ -1595,7 +1595,7 @@ namespace hgl::graph
         // 只在静默已证明时在此释放；设备丢失路径的收敛点不同，由
         // TestGeometryPoolCloseGPU 的 G3 不变量守住「推迟状态不得带进析构」。
         if (geometry_manager && device && device->IsQuiesceProven())
-            geometry_manager->Release();
+            static_cast<GraphModule *>(geometry_manager)->Release();
 
         /* ── 命令单元所有者收敛（c06-bare-render-path）──────────────────────
          *

@@ -41,10 +41,15 @@ public:
 
     /**
      * @brief 清理模块资源 - 在销毁前调用，用于释放模块持有的GPU资源
-     * @warning GraphModuleManager会在销毁时自动调用此方法
-     * 各个子模块应在此方法中清理残留的GPU资源（缓冲区、纹理等）
+     * @warning `GraphModuleManager` 会在销毁时自动调用此方法；业务层不得直接调用。
      */
-    virtual void Release(){}
+    protected:
+        virtual void Release(){}
+
+    public:
+        friend class GraphModuleManager;
+        friend class GraphicsContext;
+
 
 protected:
 

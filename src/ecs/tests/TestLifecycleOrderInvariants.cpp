@@ -191,7 +191,7 @@ namespace
         CheckOrderInSlice(src,
                           "// ── Buffer 生命周期收敛",
                           "constexpr int kBufferRetireClosePumpLimit",
-                          "geometry_manager->Release();",
+                          "static_cast<GraphModule *>(geometry_manager)->Release();",
                           "buffer_lifecycle_.BeginClose();",
                           "GraphicsContext::Close：共享顶点池必须先于 Buffer 收敛释放"
                           "（否则内部借用永不归零，关闭永久 Blocked）");
