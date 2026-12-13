@@ -349,6 +349,22 @@ void ShaderProgramManager::Release()
         }
 
         DrainDeferredShaderPrograms();
+
+        // SP-1：park 进凭据簿的程序已由上面的原子关闭统一收回，簿里的记录随之
+        // 失去意义（派发端随上下文关闭）。逐条摘除，避免关闭报告里留下假残留。
+        if (credential_retire_book)
+        {
+            const ValueArray<ShaderProgramHandle> &parked =
+                credential_retire_book->ShaderProgramRequests();
+            const int parked_count = parked.GetCount();
+
+            for (int i = parked_count - 1; i >= 0; --i)
+                credential_retire_book->RemoveShaderProgramAt(i);
+
+            if (parked_count > 0)
+                GLogNotice(u8"[ShaderProgramManager] 关停时结清 %d 条已 park 的材质程序退休请求",
+                           parked_count);
+        }
     }
 
     shader_program_cache.Clear();
@@ -889,6 +905,11 @@ bool ShaderProgramManager::DestroyComputePipeline(ComputePipeline *cp)
     return ReleaseComputePipeline(handle);
 }
 
+bool ShaderProgramManager::ReleaseComputePipeline(ComputePipeline *cp)
+{
+    return DestroyComputePipeline(cp);
+}
+
 void ShaderProgramManager::DrainDeferredComputePipelines()
 {
     ValueArray<ComputePipeline *> pending;
@@ -1012,6 +1033,93 @@ bool ShaderProgramManager::RetireShaderProgram(ShaderProgram *mtl,
         delete payload;
 
     return false;
+}
+
+bool ShaderProgramManager::TryParkReleasedProgram(const ShaderProgramHandle handle)
+{
+    if (!handle.IsValid())
+        return false;
+
+    // 设备已证明静默 ⇒ 没有 GPU 在飞的假设成立，按原路径当场销毁即可。
+    auto *device = GetDevice();
+    if (device && device->IsQuiesceProven())
+        return false;
+
+    // 未挂簿（无帧边界派发端）⇒ 退回原路径：park 了也不会有人来取。
+    if (!credential_retire_book)
+        return false;
+
+    if (!credential_retire_book->ParkShaderProgram(handle))
+    {
+        GLogWarning(u8"[ShaderProgramManager] 材质程序 park 失败（簿满），回退为立即释放 handle=%u:%u",
+                    handle.Index(), handle.Generation());
+        return false;
+    }
+
+    return true;
+}
+
+bool ShaderProgramManager::RetireShaderProgramByHandle(const ShaderProgramHandle handle,
+                                                       const GpuSubmissionToken &token,
+                                                       const char *reason)
+{
+    using ProgramRing = ResourceRetirementRing<ShaderProgramTag, ShaderProgram>;
+
+    if (!handle.IsValid() || !token.IsValid())
+        return false;
+
+    // 借用中整体拒绝（与 DestroyComputePipeline 同口径）：调用方还能按句柄表达
+    // 「我还要它」，先失效再推迟会让它失去这种表达。
+    if (shader_program_slots.BorrowCountOf(handle) != 0)
+        return false;
+
+    const ProgramRing::RetireResult result =
+        shader_program_retire_ring_.RetireDetailed(handle, token, reason);
+
+    if (result == ProgramRing::RetireResult::Retired ||
+        result == ProgramRing::RetireResult::RetiredPendingUses)
+    {
+        TraceProgramEvent("Retire.ByHandle", handle, nullptr, reason);
+        return true;
+    }
+
+    // RejectedStale：身份已被别处失效，请求必须摘除（否则永久残留），但不是受理成功。
+    return false;
+}
+
+int ShaderProgramManager::SettleParkedShaderProgramsOnClose(const bool quiesce_proven)
+{
+    using ProgramRing = ResourceRetirementRing<ShaderProgramTag, ShaderProgram>;
+
+    if (!credential_retire_book || !quiesce_proven)
+        return 0;
+
+    const ValueArray<ShaderProgramHandle> &parked = credential_retire_book->ShaderProgramRequests();
+
+    int settled = 0;
+
+    // 倒序遍历：摘除不影响未处理项。
+    for (int i = parked.GetCount() - 1; i >= 0; --i)
+    {
+        const ShaderProgramHandle handle = parked[i];
+
+        credential_retire_book->RemoveShaderProgramAt(i);
+
+        if (!handle.IsValid())
+            continue;
+
+        const ProgramRing::RetireResult result =
+            shader_program_retire_ring_.RetireQuiesced(handle, true, "close-quiesced");
+
+        if (result == ProgramRing::RetireResult::Retired ||
+            result == ProgramRing::RetireResult::RetiredPendingUses)
+            ++settled;
+    }
+
+    if (settled > 0)
+        GLogNotice(u8"[ShaderProgramManager] 关闭期按设备静默结清 %d 条已 park 的材质程序", settled);
+
+    return settled;
 }
 
 int ShaderProgramManager::PumpShaderProgramRetirement(const SubmissionCompletionOracle *oracle)

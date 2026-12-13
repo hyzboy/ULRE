@@ -279,7 +279,6 @@ namespace hgl::graph
         // 由 PumpGeometryRetirement 凭 oracle 的完成证明分帧走完 ①~④。
         {
             const ValueArray<GeometryHandle> &geo = credential_retire_book_.GeometryRequests();
-
             for (int i = geo.GetCount() - 1; i >= 0; --i)
             {
                 if (!geo[i].IsValid())
@@ -292,6 +291,31 @@ namespace hgl::graph
                         geo[i], token, "credential-book-geometry"))
                 {
                     credential_retire_book_.RemoveGeometryAt(i);
+                    ++accepted;
+                }
+            }
+        }
+
+        // 材质程序列（SP-1）：`Release` 在设备未证明静默时只 park 句柄，载荷仍在
+        // 身份表里（零借用）。这里带真实提交凭据把它交给退役环，环按完成证明恰好
+        // 销毁一次。不可用（材质管理器未就绪）⇒ 留在簿里下一帧重试。
+        if (material_manager)
+        {
+            const ValueArray<ShaderProgramHandle> &program =
+                credential_retire_book_.ShaderProgramRequests();
+
+            for (int i = program.GetCount() - 1; i >= 0; --i)
+            {
+                if (!program[i].IsValid())
+                {
+                    credential_retire_book_.RemoveShaderProgramAt(i);
+                    continue;
+                }
+
+                if (material_manager->RetireShaderProgramByHandle(
+                        program[i], token, "credential-book-shader-program"))
+                {
+                    credential_retire_book_.RemoveShaderProgramAt(i);
                     ++accepted;
                 }
             }
@@ -1683,6 +1707,11 @@ namespace hgl::graph
         // 同样必须在模块销毁之前：上传队列一亡，它名下的凭据身份就再也查不到。
         {
             constexpr int kAssetRetireClosePumpLimit = 1024;
+
+            // SP-1：park 在凭据簿里的材质程序等的是「未来一次成功提交」，关闭路径上
+            // 不会再有 —— 设备级静默已证明时用这条常设依据结清，未证明则保持阻塞。
+            if (material_manager)
+                material_manager->SettleParkedShaderProgramsOnClose(device && device->IsQuiesceProven());
 
             for (int i = 0; i < kAssetRetireClosePumpLimit; ++i)
             {

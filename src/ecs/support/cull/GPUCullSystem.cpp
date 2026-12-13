@@ -198,7 +198,7 @@ namespace hgl::ecs
         //
         // compute_pipeline_ 的所有权（rh4-compute-pipeline）：由 ShaderProgramManager 拥有，
         // 创建时即发放代际身份。本系统只断引用，**不得** delete —— 否则管理器在
-        // Release() 里会二次销毁。需要提前释放时调 DestroyComputePipeline（借用中会被拒绝）。
+        // Release() 里会二次销毁。需要提前释放时调 ReleaseComputePipeline(指针)（借用中会被拒绝）。
         // 旧注释写的「必须由这里 delete」与 ClusterCutProbe / ClusterWorkItemGen 的
         // 「归 ShaderProgramManager 所有」互相矛盾，正是两条约定并存导致的泄漏/双重释放风险。
         const bool had_pipeline = (compute_pipeline_ != nullptr);
@@ -489,12 +489,12 @@ namespace hgl::ecs
         // 此时管理器仍持有它，由 Release()/帧边界收割）。
         if (compute_pipeline_)
         {
-            shader_manager->DestroyComputePipeline(compute_pipeline_);
+            shader_manager->ReleaseComputePipeline(compute_pipeline_);
             compute_pipeline_ = nullptr;
         }
         if (hzb_compute_pipeline_)
         {
-            shader_manager->DestroyComputePipeline(hzb_compute_pipeline_);
+            shader_manager->ReleaseComputePipeline(hzb_compute_pipeline_);
             hzb_compute_pipeline_ = nullptr;
         }
 

@@ -13,7 +13,7 @@
 //   SP-4 身份来自键而非地址：两个不同键可挂同一指针；同键换指针不产生地址混淆
 //   SP-5 id 单调不复用：注销后新对象拿新 id，旧 id 不再解析（同址重建的 ABA 守卫）
 //   SP-6 源码契约：命中经 AcquireCachedShaderProgram 取借用、Release 先归还借用后摘缓存、
-//                 归零才销毁、Destroy 委托、唯一入表点、模块释放顺序、带凭据退役入口
+//                 归零才 park/销毁、无裸指针 Destroy 别名、唯一入表点、模块释放顺序、带凭据退役入口
 //   SP-7 共享引用：命中取引用 ⇒ 计数 2；归还一次不销毁；归零才销毁并注销
 //   SP-8 GPU 在飞保活退役：无凭据必须拒绝；受理后身份立即失效；完成证明到位恰好销毁
 //                 一次；泵只回收已入队载荷，绝不吞借用推迟的载荷
@@ -299,8 +299,14 @@ namespace
         Check(CountOccurrences(hdr, "shader_program_cache.Remove(") == 2,
               "SP-6 摘缓存只有两处：脏条目清理与归零销毁（Destroy 委托，不复制）");
 
-        Check(SegmentContains(hdr, "void Destroy(ShaderProgram *mtl)", "}", "Release(mtl)"),
-              "SP-6 Destroy 委托给 Release（同终态，单实现）");
+        // SP-1：裸指针销毁别名已删除 —— 指针入口只剩「归还一次引用」，销毁终态由
+        // Release 单实现决定（park 或释放），消费者没有再绕开身份的第二条路。
+        Check(!SegmentContains(hdr, "void Destroy(ShaderProgram *mtl)", "}", "Release(mtl)"),
+              "SP-6 裸指针 Destroy 别名已删除（销毁终态只有 Release 一处实现）");
+
+        Check(SegmentContains(hdr, "void Release(ShaderProgram *mtl)", "}",
+                              "TryParkReleasedProgram(handle)"),
+              "SP-6 借用归零后先尝试 park（设备未证明静默时不当场 delete）");
 
         // 缓存命中必须取引用：两条查表路径都要经 AcquireCachedShaderProgram。
         Check(SegmentContains(hdr, "ShaderProgram *AcquireCachedShaderProgram", "}",

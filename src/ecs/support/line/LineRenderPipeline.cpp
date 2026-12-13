@@ -1037,7 +1037,7 @@ namespace hgl::ecs
             {
                 if (material_)
                 {
-                    mat_mgr->Destroy(material_); material_ = nullptr;
+                    mat_mgr->Release(material_); material_ = nullptr;
                 }
             }
         }

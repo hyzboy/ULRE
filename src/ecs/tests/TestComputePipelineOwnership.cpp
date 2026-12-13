@@ -146,8 +146,18 @@ namespace
               "CP-2 暴露借用入口");
         Check(strstr(hdr.c_str(), "bool ReleaseComputePipeline(") != nullptr,
               "CP-2 暴露按身份销毁入口");
-        Check(strstr(hdr.c_str(), "bool DestroyComputePipeline(ComputePipeline *cp);") != nullptr,
-              "CP-2 暴露按指针销毁入口（消费者关闭路径）");
+        Check(strstr(hdr.c_str(), "bool ReleaseComputePipeline(ComputePipeline *cp);") != nullptr,
+              "CP-2 暴露按指针交回入口（消费者关闭路径，内部先解析身份）");
+        // SP-2：裸指针入口收为 private —— 对外只剩两个 ReleaseComputePipeline 重载。
+        {
+            const char *ptr_entry  = strstr(hdr.c_str(), "bool ReleaseComputePipeline(ComputePipeline *cp);");
+            const char *destroy_at = strstr(hdr.c_str(), "bool DestroyComputePipeline(ComputePipeline *cp);");
+            const char *priv_at    = ptr_entry ? strstr(ptr_entry, "private:") : nullptr;
+
+            Check(ptr_entry != nullptr && destroy_at != nullptr
+                  && priv_at != nullptr && priv_at < destroy_at,
+                  "SP-2 裸指针 DestroyComputePipeline 已收为 private（对外只有 ReleaseComputePipeline）");
+        }
         Check(strstr(hdr.c_str(), "void DrainDeferredComputePipelines();") != nullptr,
               "CP-2 暴露推迟收割入口");
 
@@ -188,8 +198,8 @@ namespace
                                "SAFE_CLEAR(compute_pipeline_)"),
               "CP-2 GPUCullSystem 关闭时不得 delete compute 管线");
         Check(SegmentContains(cull_cpp, "bool GPUCullSystem::CreateComputePipeline()", "\n    }",
-                              "DestroyComputePipeline("),
-              "CP-2 GPUCullSystem 重入时先把旧管线交回管理器");
+                              "ReleaseComputePipeline("),
+              "CP-2 GPUCullSystem 重入时先把旧管线交回管理器（指针入口 ReleaseComputePipeline）");
         Check(!SegmentContains(probe_cpp, "ClusterCutProbe::Shutdown()", "\n}",
                                "delete pipeline_"),
               "CP-2 ClusterCutProbe 不得 delete 管线（只断引用）");

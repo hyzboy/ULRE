@@ -28,6 +28,10 @@ namespace hgl::graph
      *
      * Geometry 列由 rh7-open-geometry-gate 追加：`BeginRetire` 的单资产门禁拒绝时 park 句柄，
      * 派发端改调 `RetireGeometryAssetByCredential`，凭据随记录走而不是开全局门禁。
+     *
+     * ShaderProgram 列由 SP-1 追加：`ShaderProgramManager::Release` 在借用归零且设备
+     * 未证明静默时 park 句柄（身份与载荷都保留），派发端调 `RetireShaderProgramByHandle`
+     * 走材质程序退役环，不再当场 delete。
      */
     class CredentialRetireBook
     {
@@ -44,6 +48,9 @@ namespace hgl::graph
         ValueArray<PipelineHandle>  compute_pipeline_requests;
         ValueArray<TextureHandle>   texture_asset_requests;
         ValueArray<GeometryHandle>  geometry_requests;
+        /// 材质程序列由 SP-1 追加：`Release` 归零时设备未证明静默 ⇒ park 句柄，
+        /// 由帧边界凭据派发走退役环，不再当场 delete 载荷。
+        ValueArray<ShaderProgramHandle> shader_program_requests;
 
         /// 幂等 park：同一句柄重复拒绝只记一条；容量满或句柄无效 ⇒ false。
         template<typename T>
@@ -70,6 +77,7 @@ namespace hgl::graph
         bool ParkComputePipeline(const PipelineHandle handle){return Park(compute_pipeline_requests,handle);}
         bool ParkTextureAsset   (const TextureHandle  handle){return Park(texture_asset_requests,handle);}
         bool ParkGeometry       (const GeometryHandle handle){return Park(geometry_requests,handle);}
+        bool ParkShaderProgram  (const ShaderProgramHandle handle){return Park(shader_program_requests,handle);}
 
         const ValueArray<BufferHandle>   &IBORequests()             const{return ibo_requests;}
         const ValueArray<BufferHandle>   &VABRequests()             const{return vab_requests;}
@@ -77,6 +85,7 @@ namespace hgl::graph
         const ValueArray<PipelineHandle> &ComputePipelineRequests() const{return compute_pipeline_requests;}
         const ValueArray<TextureHandle>  &TextureAssetRequests()    const{return texture_asset_requests;}
         const ValueArray<GeometryHandle> &GeometryRequests()        const{return geometry_requests;}
+        const ValueArray<ShaderProgramHandle> &ShaderProgramRequests() const{return shader_program_requests;}
 
         /// 派发端受理成功后按位摘除（保序：派发按倒序遍历，摘除不影响未处理项）。
         void RemoveIBOAt            (const int index){ibo_requests.Delete(index,1);}
@@ -85,6 +94,7 @@ namespace hgl::graph
         void RemoveComputePipelineAt(const int index){compute_pipeline_requests.Delete(index,1);}
         void RemoveTextureAssetAt   (const int index){texture_asset_requests.Delete(index,1);}
         void RemoveGeometryAt       (const int index){geometry_requests.Delete(index,1);}
+        void RemoveShaderProgramAt  (const int index){shader_program_requests.Delete(index,1);}
 
         int PendingCount()const
         {
@@ -93,7 +103,8 @@ namespace hgl::graph
                   +device_buffer_requests.GetCount()
                   +compute_pipeline_requests.GetCount()
                   +texture_asset_requests.GetCount()
-                  +geometry_requests.GetCount();
+                  +geometry_requests.GetCount()
+                  +shader_program_requests.GetCount();
         }
 
         /// 只在「已确认无凭据可用且资源已由其它路径收敛」时调用（关闭期末尾对账用）。
@@ -105,6 +116,7 @@ namespace hgl::graph
             compute_pipeline_requests.Clear();
             texture_asset_requests.Clear();
             geometry_requests.Clear();
+            shader_program_requests.Clear();
         }
     };
 }//namespace hgl::graph

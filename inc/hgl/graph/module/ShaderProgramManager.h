@@ -83,6 +83,10 @@ private:
                                       const ShaderProgramHandle handle,
                                       ShaderProgram *mtl) const;
 
+    /// SP-1：借用已归零、设备未证明静默时把程序身份 park 进凭据簿。
+    /// @return true = 已接管（身份与载荷保留，等帧边界凭据派发）；false = 调用方按原路径销毁。
+    bool TryParkReleasedProgram(const ShaderProgramHandle handle);
+
 private:
 
     VkDescriptorSetLayout bindless_layout_ = VK_NULL_HANDLE;   ///< 全局 Bindless Texture Set 布局（Set 1）
@@ -218,6 +222,11 @@ public: //Release
 
         ShaderProgram *payload = nullptr;
 
+        // SP-1：设备未证明静默 ⇒ 身份与载荷都保留，把句柄 park 进凭据簿，
+        // 由帧边界（真实提交之后）的派发走退役环；此处绝不 delete。
+        if (TryParkReleasedProgram(handle))
+            return TraceProgramEvent("Release.Parked", handle, mtl);
+
         if (ShaderProgramSlotMap::ReleaseResult::Released ==
             shader_program_slots.ReleaseSlot(handle, payload))
             delete TraceProgramDelete("Release.Delete", handle, payload);
@@ -239,14 +248,28 @@ public: //Release
     /// 泵本环入队的退役（只碰自己登记的载荷，不吞借用推迟的实例）。@return 本次销毁数。
     int PumpShaderProgramRetirement(const SubmissionCompletionOracle *oracle);
 
+    /// 按身份退役（凭据派发端用，SP-1）。身份在受理时立即失效，载荷由环按完成证明
+    /// 恰好销毁一次；句柄无效或仍有借用 ⇒ 拒绝（不改任何状态）。
+    bool RetireShaderProgramByHandle(const ShaderProgramHandle handle,
+                                     const GpuSubmissionToken &token,
+                                     const char *reason = nullptr);
+
+    /**
+     * 关闭收敛：设备级静默已证明时，把 park 在凭据簿里的材质程序按「无凭据但静默
+     * 已证明」的常设依据退役（`RetireQuiesced`），并摘除簿内记录。
+     *
+     * 关闭路径上不会再出现「未来提交」，不结清就只能是永久阻塞；而静默已证明时
+     * 免票据是有依据的，不是省略证明。
+     *
+     * @return 本次结清的条数；未证明静默或未挂簿 ⇒ 0（保持 fail-closed）。
+     */
+    int SettleParkedShaderProgramsOnClose(const bool quiesce_proven);
+
     /// 环内等待完成证明的材质程序数（诊断/验收用）。
     int PendingShaderProgramRetirementCount() const;
 
     /// 收割「身份已失效但因借用推迟销毁」的载荷（与 compute 管线同一口径）。
     void DrainDeferredShaderPrograms();
-
-    /// 与 `Release` 同终态，保留名字供「显式销毁」语义的调用方使用。
-    void Destroy(ShaderProgram *mtl) { Release(mtl); }
 
 public: // Override Release from GraphModule - cleanup all resources
 
@@ -337,12 +360,14 @@ public: //Compute 身份与借用（rh4-compute-pipeline）
     bool ReleaseComputePipeline(const ComputePipelineHandle handle);
 
     /**
-     * 按指针销毁（消费者关闭路径用）。
+     * 按指针交回（消费者关闭路径用，SP-2）。指针先解析成身份，再走与
+     * `DestroyComputePipeline` **完全相同**的受理逻辑（设备未证明静默时 park 到
+     * 凭据簿，而不是当场 delete 载荷）。
      *
      * @return true = 已受理；false = 不属于本管理器、或仍有借用未归还（此时**不改任何状态**，
      *         调用方应在借用退出后重试，或在模块 `Release()` 时统一回收）
      */
-    bool DestroyComputePipeline(ComputePipeline *cp);
+    bool ReleaseComputePipeline(ComputePipeline *cp);
 
     /// 取走借用已归还的推迟载荷并销毁（帧边界调用）。
     void DrainDeferredComputePipelines();
@@ -372,6 +397,15 @@ private:
 
     /// 凭据退休请求簿（非拥有）。为空 ⇒ 保持接线前行为。
     CredentialRetireBook *credential_retire_book = nullptr;
+
+    /**
+     * 按指针销毁（内部实现，SP-2 已收为 private）。
+     *
+     * 对外只剩 `ReleaseComputePipeline(handle)` 与 `ReleaseComputePipeline(pointer)`
+     * 两个入口：消费者不再有「裸指针直接删」的面，park / 借用推迟 / 身份失效的
+     * 顺序只在本函数一处维护。
+     */
+    bool DestroyComputePipeline(ComputePipeline *cp);
 
     /**
      * 设备属性寿命令牌（C03 compute 管线证据门）。
