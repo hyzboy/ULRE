@@ -266,8 +266,14 @@ namespace hgl
             if (!probe_graph)
                 return;
 
-            if (probe_lifetime && probe_lifetime->graph == probe_graph)
-                probe_graph->RemoveExternalClosingProbe(&ProbeClosing, this);
+            // 寿命门内撤装：图已析构时 Get() 为空；正在析构时等本次调用退出。
+            {
+                ResourceDependencyGraphCallScope scope(probe_lifetime);
+
+                if (ResourceDependencyGraph *live_graph = scope.Get();
+                    live_graph && live_graph == probe_graph)
+                    live_graph->RemoveExternalClosingProbe(&ProbeClosing, this);
+            }
 
             probe_graph    = nullptr;
             probe_lifetime = SharedPtr<ResourceDependencyGraphCookie>();

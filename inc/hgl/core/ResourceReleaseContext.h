@@ -17,13 +17,14 @@
  * 本类型**不**持有 `Payload*`：它只管理「请求身份与状态」。载荷所有权由
  * `ManagedResource` 等拥有者负责；容量拒绝时拥有权原样保留。
  *
- * 线程契约：状态修改在拥有者线程；目录查找可从任意线程（短自旋锁 + 强引用）。
+ * 线程契约：状态修改在拥有者线程；目录查找可从任意线程（阻塞互斥 + 强引用）。
  */
 
 #include <hgl/CoreType.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/Smart.h>
 #include <hgl/sync/Atomic.h>
+#include <hgl/sync/Mutex.h>
 
 namespace hgl
 {
@@ -465,31 +466,20 @@ namespace hgl
         };
 
         Entry       entries[kMaxEntries];
-        atom_uint32 lock {0};
+
+        /**
+         * 元数据互斥（阻塞）。此前的有界自旋会把「这次没抢到锁」报告成
+         * 注册/注销失败：注册失败会让一个本可用的上下文无法承载在途释放，
+         * 注销失败则让已封口的条目永久留在目录里。失败只应来自真实条件
+         * （无效 ID / 重复 / 目录满 / 查无此项），因此改用阻塞互斥。
+         */
+        mutable hgl::Mutex lock;
         atom_uint32 count {0};
         atom_uint64 register_failures    {0};
         atom_uint64 unregister_failures  {0};
         atom_uint64 misses               {0};
 
-        bool TryLock() noexcept
-        {
-            uint32 expected = 0;
-            return lock.compare_exchange_strong(expected, 1u);
-        }
-
-        void Unlock() noexcept { lock.store(0u); }
-
         void NoteRegisterFailure() noexcept { register_failures.fetch_add(1u); }
-
-        bool SpinLock() noexcept
-        {
-            uint32 spins = 0;
-            while (!TryLock())
-                if (++spins > (1u << 16))
-                    return false;
-
-            return true;
-        }
 
     public:
 
@@ -500,7 +490,7 @@ namespace hgl
 
         /**
          * 登记状态块。失败一律显式返回 false（可判定，不静默）：
-         * 无效 store / 锁超时 / ID 重复 / 目录已满。
+         * 无效 store / ID 重复 / 目录已满。
          */
         bool Register(const SharedPtr<ReleaseContextStore> &store) noexcept
         {
@@ -510,17 +500,12 @@ namespace hgl
                 return false;
             }
 
-            if (!SpinLock())
-            {
-                NoteRegisterFailure();
-                return false;
-            }
+            hgl::MutexLock guard(&lock);
 
             for (uint32 i = 0; i < kMaxEntries; ++i)
                 if (entries[i].store.valid()
                     && entries[i].store->GetId() == store->GetId())
                 {
-                    Unlock();
                     NoteRegisterFailure();
                     return false;
                 }
@@ -530,64 +515,49 @@ namespace hgl
                 {
                     entries[i].store = store;
                     count.fetch_add(1u);
-                    Unlock();
                     return true;
                 }
 
-            Unlock();
             NoteRegisterFailure();
             return false;
         }
 
         /**
-         * 注销。返回 false 表示「没能注销」（无效 ID / 锁超时 / 查无此项），
+         * 注销。返回 false 表示「没能注销」（无效 ID / 查无此项），
          * 调用方必须能判定，不能假定已摘除。
          */
         bool Unregister(const uint64 id) noexcept
         {
-            if (id == 0 || !SpinLock())
-            {
-                if (id != 0)
-                    unregister_failures.fetch_add(1u);
+            if (id == 0)
                 return false;
-            }
 
-            bool removed = false;
+            hgl::MutexLock guard(&lock);
 
             for (uint32 i = 0; i < kMaxEntries; ++i)
                 if (entries[i].store.valid() && entries[i].store->GetId() == id)
                 {
                     entries[i].store = SharedPtr<ReleaseContextStore>();
                     count.fetch_sub(1u);
-                    removed = true;
-                    break;
+                    return true;
                 }
 
-            Unlock();
-
-            if (!removed)
-                unregister_failures.fetch_add(1u);
-
-            return removed;
+            unregister_failures.fetch_add(1u);
+            return false;
         }
 
         /// 是否已登记（可判定注册是否成功，不必靠「能不能查到」猜）。
         bool IsRegistered(const uint64 id) noexcept
         {
-            if (id == 0 || !SpinLock())
+            if (id == 0)
                 return false;
 
-            bool found = false;
+            hgl::MutexLock guard(&lock);
 
             for (uint32 i = 0; i < kMaxEntries; ++i)
                 if (entries[i].store.valid() && entries[i].store->GetId() == id)
-                {
-                    found = true;
-                    break;
-                }
+                    return true;
 
-            Unlock();
-            return found;
+            return false;
         }
 
         SharedPtr<ReleaseContextStore> Find(const uint64 id) noexcept
@@ -595,8 +565,7 @@ namespace hgl
             if (id == 0)
                 return SharedPtr<ReleaseContextStore>();
 
-            if (!SpinLock())
-                return SharedPtr<ReleaseContextStore>();
+            hgl::MutexLock guard(&lock);
 
             SharedPtr<ReleaseContextStore> found;
 
@@ -611,7 +580,6 @@ namespace hgl
             if (!found)
                 misses.fetch_add(1u);
 
-            Unlock();
             return found;
         }
 
@@ -623,8 +591,10 @@ namespace hgl
 
     inline ReleaseContextDirectory &GetReleaseContextDirectory() noexcept
     {
-        static ReleaseContextDirectory directory;
-        return directory;
+        // 进程生命周期：上下文可能在进程收尾阶段才析构并注销，参与函数内静态
+        // 析构顺序会让注销落到已销毁的互斥量上。故意不析构，退出时由进程回收。
+        static ReleaseContextDirectory *directory = new ReleaseContextDirectory();
+        return *directory;
     }
 
     /**

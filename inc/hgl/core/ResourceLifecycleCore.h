@@ -257,7 +257,9 @@ namespace hgl
 
         ResourceDependencyGraph *ResolveGraph() const noexcept
         {
-            return lifetime ? lifetime->graph : nullptr;
+            // 原子读：与图析构的置空写入不构成数据竞争。
+            // 调用窗口仍按本类的拥有者线程契约串行（销毁图前先停止泵动）。
+            return lifetime ? lifetime->graph.load(std::memory_order_acquire) : nullptr;
         }
 
         void MarkClosingRef(const Handle handle) noexcept
@@ -403,8 +405,11 @@ namespace hgl
 
         void DetachProbe() noexcept
         {
-            if (lifetime && lifetime->graph)
-                lifetime->graph->RemoveExternalClosingProbe(&ProbeClosing, this);
+            // 寿命门内撤装：图若已析构只看到空图，若正在析构则等本次调用退出。
+            ResourceDependencyGraphCallScope scope(lifetime);
+
+            if (ResourceDependencyGraph *live_graph = scope.Get())
+                live_graph->RemoveExternalClosingProbe(&ProbeClosing, this);
         }
 
     public:
@@ -490,7 +495,8 @@ namespace hgl
         /// 只有信标能证明图仍在世；无信标一律按「无法证明」处理。
         bool GraphProvenAlive() const noexcept
         {
-            return lifetime && lifetime->graph != nullptr;
+            return lifetime &&
+                   lifetime->graph.load(std::memory_order_acquire) != nullptr;
         }
 
         /**

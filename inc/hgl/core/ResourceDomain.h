@@ -27,7 +27,7 @@
  *                 world_id 可为 0 表示设备级共享。
  *   WorldBound  ：绑定到某个世界（context/world/device_generation 均 ≠ 0）。
  *
- * 线程契约：分配、关闭、回收可跨线程调用，内部以一个短临界区串行化元数据写入；
+ * 线程契约：分配、关闭、回收可跨线程调用，内部以一把阻塞互斥串行化元数据写入；
  * `Query`/`IsAlive`/`GetDeviceGeneration` 只读，不加锁，使用原子读。
  * 只允许一个**权威**实例参与生产解析（`GetResourceDomainRegistry()`）；测试可另建
  * 局部实例验证容量与隔离，但不得与权威实例混用同一批句柄。
@@ -36,6 +36,7 @@
 #include <hgl/CoreType.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/sync/Atomic.h>
+#include <hgl/sync/Mutex.h>
 
 namespace hgl
 {
@@ -203,7 +204,15 @@ namespace hgl
 
         Entry         entries[kMaxDomains];
         atom_uint32   capacity        {kMaxDomains};
-        atom_uint32   alloc_lock      {0};   ///< 0 = 空闲，1 = 已占用（短临界区）
+
+        /**
+         * 元数据分配锁（阻塞互斥）。
+         *
+         * 不能用有界自旋：超时返回 `kInvalid` 会把锁竞争报告成「域容量耗尽」，
+         * 让一次正常的资源创建看起来像配置不足，并污染 `exhausted_count`。
+         * 分配不是热路径，等待由调度器决定；只读查询仍走原子量、不加锁。
+         */
+        mutable hgl::Mutex alloc_lock;
         atom_uint64   next_ordinal    {0};   ///< 已发出的 id 序号（0 起，单调）
         atom_uint64   exhausted_count {0};
         atom_uint64   reclaimed_count {0};
@@ -219,14 +228,6 @@ namespace hgl
             static atom_uint64 counter {1};
             return counter.fetch_add(1);
         }
-
-        bool TryLock() noexcept
-        {
-            uint32 expected = 0;
-            return alloc_lock.compare_exchange_strong(expected, 1u);
-        }
-
-        void Unlock() noexcept { alloc_lock.store(0u); }
 
         /// 在持有 alloc_lock 时调用：找一个空条目；没有则回收一个 Closed 条目。
         Entry *TakeFreeEntry() noexcept
@@ -311,23 +312,14 @@ namespace hgl
                 return kInvalid;
             }
 
-            // 分配不是热路径；用一个短自旋锁把「选条目 + 发 id + 发布」变成原子操作，
-            // 避免两个线程拿到同一条目或同一个 id。
-            uint32 spin = 0;
-            while (!TryLock())
-            {
-                if (++spin > (1u << 16))
-                {
-                    exhausted_count.fetch_add(1);   // 锁异常：fail-closed
-                    return kInvalid;
-                }
-            }
+            // 分配不是热路径；用一个互斥把「选条目 + 发 id + 发布」变成原子操作，
+            // 避免两个线程拿到同一条目或同一个 id。阻塞等待，不把竞争当容量耗尽。
+            hgl::MutexLock guard(&alloc_lock);
 
             Entry *entry = TakeFreeEntry();
             if (!entry)
             {
                 exhausted_count.fetch_add(1);
-                Unlock();
                 return kInvalid;
             }
 
@@ -336,7 +328,6 @@ namespace hgl
             {
                 // 低 32 位序数耗尽：本实例停止发新身份，绝不回绕。
                 exhausted_count.fetch_add(1);
-                Unlock();
                 return kInvalid;
             }
 
@@ -354,7 +345,6 @@ namespace hgl
             entry->state.store(static_cast<uint32>(ResourceDomainState::Alive),
                                std::memory_order_release);
 
-            Unlock();
             return id;
         }
 
@@ -457,7 +447,7 @@ namespace hgl
          */
         uint32 ReclaimClosed() noexcept
         {
-            while (!TryLock()) { }
+            hgl::MutexLock guard(&alloc_lock);
 
             uint32 reclaimed = 0;
             const uint32 cap = capacity.load();
@@ -477,7 +467,6 @@ namespace hgl
             if (reclaimed > 0)
                 reclaimed_count.fetch_add(reclaimed);
 
-            Unlock();
             return reclaimed;
         }
 
@@ -556,7 +545,10 @@ namespace hgl
     /// 进程级权威目录。生产解析只能使用它。
     inline ResourceDomainRegistry &GetResourceDomainRegistry() noexcept
     {
-        static ResourceDomainRegistry registry;
-        return registry;
+        // 进程生命周期：域关闭/注销可能发生在静态析构阶段，不能参与函数内静态
+        // 析构顺序（目录先析构会让晚到的访问落到已销毁的互斥量上）。
+        // 故意不析构，退出时由进程回收。
+        static ResourceDomainRegistry *registry = new ResourceDomainRegistry();
+        return *registry;
     }
 }//namespace hgl

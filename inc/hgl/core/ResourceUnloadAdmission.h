@@ -47,17 +47,20 @@ namespace hgl
 
         /**
          * 图的寿命信标。裸指针无法回答「图是否已经析构」，而准入对象常常比
-         * 一次调用活得更久（管理器的成员），所以每次解引用前必须能证明图仍在世。
+         * 一次调用活得更久（管理器的成员），所以每次解引用前必须证明图仍在世。
          *
-         * 信标只覆盖**顺序**关系：图已析构 ⇒ 信标指针被置空 ⇒ 全部入口拒绝。
-         * 它不钉住图；若别的线程并发销毁图，仍须由外部寿命契约禁止
-         * （销毁图前先停止调用并等待使用者退出）。
+         * 解引用一律经 `ResourceDependencyGraphCallScope`：它在作用域内阻止图
+         * 析构，并在图已析构时给出空指针。并发销毁与在途调用因此不会交错，
+         * 也不再要求调用方先停止所有使用者才能销毁图（`Boundary` 的串行化语义
+         * 不变）。
          */
         SharedPtr<ResourceDependencyGraphCookie> lifetime;
 
+        /// 瞬时查询（原子读，不加门）：只用于「是否绑定」这类不需要解引用的判断。
         bool GraphProvenAlive() const noexcept
         {
-            return graph && lifetime && lifetime->graph == graph;
+            return graph && lifetime &&
+                   lifetime->graph.load(std::memory_order_acquire) == graph;
         }
 
     public:
@@ -104,13 +107,16 @@ namespace hgl
          */
         uint32 Prepare(const ResourceRef target, UnloadAdmission &out_result) const noexcept
         {
-            if (!GraphProvenAlive() || !target.IsValid())
+            ResourceDependencyGraphCallScope scope(lifetime);
+            ResourceDependencyGraph *live_graph = scope.Get();
+
+            if (!live_graph || !target.IsValid())
             {
                 out_result = UnloadAdmission::InvalidTarget;
                 return 0;
             }
 
-            const ResourceDependencyGraph::DependencySet snapshot = graph->SnapshotDependents(target);
+            const ResourceDependencyGraph::DependencySet snapshot = live_graph->SnapshotDependents(target);
             if (!snapshot.valid)
             {
                 out_result = UnloadAdmission::InvalidTarget;
@@ -132,10 +138,13 @@ namespace hgl
         UnloadAdmission Commit(const ResourceRef target,
                                const uint32 prepared_dependents) const noexcept
         {
-            if (!GraphProvenAlive() || !target.IsValid())
+            ResourceDependencyGraphCallScope scope(lifetime);
+            ResourceDependencyGraph *live_graph = scope.Get();
+
+            if (!live_graph || !target.IsValid())
                 return UnloadAdmission::InvalidTarget;
 
-            const ResourceDependencyGraph::DependencySet snapshot = graph->SnapshotDependents(target);
+            const ResourceDependencyGraph::DependencySet snapshot = live_graph->SnapshotDependents(target);
             if (!snapshot.valid)
                 return UnloadAdmission::InvalidTarget;
             const uint32 current = snapshot.count;
@@ -156,14 +165,17 @@ namespace hgl
         ResourceDependencyGraph::DependencySet PrepareSet(const ResourceRef target,
                                                           UnloadAdmission &out_result) const noexcept
         {
-            if (!GraphProvenAlive())
+            ResourceDependencyGraphCallScope scope(lifetime);
+            ResourceDependencyGraph *live_graph = scope.Get();
+
+            if (!live_graph)
             {
                 out_result = UnloadAdmission::InvalidTarget;
                 return ResourceDependencyGraph::DependencySet();
             }
 
             const ResourceDependencyGraph::DependencySet snapshot =
-                graph->SnapshotDependents(target);
+                live_graph->SnapshotDependents(target);
 
             if (!snapshot.valid)
             {
@@ -184,11 +196,14 @@ namespace hgl
         UnloadAdmission CommitSet(const ResourceRef target,
                                   const ResourceDependencyGraph::DependencySet &prepared) const noexcept
         {
-            if (!GraphProvenAlive() || !prepared.valid)
+            ResourceDependencyGraphCallScope scope(lifetime);
+            ResourceDependencyGraph *live_graph = scope.Get();
+
+            if (!live_graph || !prepared.valid)
                 return UnloadAdmission::InvalidTarget;
 
             const ResourceDependencyGraph::DependencySet current =
-                graph->SnapshotDependents(target);
+                live_graph->SnapshotDependents(target);
 
             if (!current.valid)
                 return UnloadAdmission::InvalidTarget;
@@ -203,9 +218,13 @@ namespace hgl
         /// 解除一条依赖后是否可重试：只剩 0 个依赖者才允许卸载。
         bool CanRetryAfterRelease(const ResourceRef target) const noexcept
         {
-            if (!GraphProvenAlive() || !target.IsValid())
+            ResourceDependencyGraphCallScope scope(lifetime);
+            ResourceDependencyGraph *live_graph = scope.Get();
+
+            if (!live_graph || !target.IsValid())
                 return false;
-            const ResourceDependencyGraph::DependencySet snapshot = graph->SnapshotDependents(target);
+
+            const ResourceDependencyGraph::DependencySet snapshot = live_graph->SnapshotDependents(target);
             return snapshot.valid && snapshot.count == 0;
         }
 
@@ -219,10 +238,13 @@ namespace hgl
         bool TryClose() noexcept
         {
             // 未绑定或图已析构：不能解引用，也不能假装「可以关闭」。
-            if (!GraphProvenAlive())
+            ResourceDependencyGraphCallScope scope(lifetime);
+            ResourceDependencyGraph *live_graph = scope.Get();
+
+            if (!live_graph)
                 return false;
 
-            return graph->TryCloseAdmitted();
+            return live_graph->TryCloseAdmitted();
         }
 
         /**
@@ -237,14 +259,18 @@ namespace hgl
         {
             out.Clear();
 
-            if (!GraphProvenAlive())
+            // 门的锁序在 `Boundary` 之前：析构不会在排序中途发生。
+            ResourceDependencyGraphCallScope scope(lifetime);
+            ResourceDependencyGraph *live_graph = scope.Get();
+
+            if (!live_graph)
                 return 0;
 
-            const ResourceDependencyGraph::Boundary boundary(graph);
+            const ResourceDependencyGraph::Boundary boundary(live_graph);
 
             // 收集全部端点。
             ValueArray<ResourceRef> nodes;
-            const auto &edges = graph->GetEdges();
+            const auto &edges = live_graph->GetEdges();
 
             for (int i = 0; i < edges.GetCount(); ++i)
             {

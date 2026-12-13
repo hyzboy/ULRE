@@ -16,7 +16,7 @@
  *
  * 线程契约：
  *
- *   · `Find` 可从任意线程调用（目录内部短自旋锁只保护条目表的登记/查找，
+ *   · `Find` 可从任意线程调用（目录内部阻塞互斥只保护条目表的登记/查找，
  *     返回的 `SharedPtr` 保证控制存储在使用期内不会析构）；
  *   · 控制存储本身的槽位读写仍遵守它的拥有者线程契约。
  */
@@ -25,6 +25,7 @@
 #include <hgl/core/ResourceControlStore.h>
 #include <hgl/type/Smart.h>
 #include <hgl/sync/Atomic.h>
+#include <hgl/sync/Mutex.h>
 
 namespace hgl
 {
@@ -72,17 +73,16 @@ namespace hgl
         };
 
         Entry        entries[kMaxEntries];
-        atom_uint32  lock {0};
+
+        /**
+         * 元数据互斥。用阻塞互斥而不是有界自旋：目录操作的失败只应来自真实
+         * 条件（重复登记 / 目录满 / 查无此项），不得把「这次没抢到锁」压平成
+         * 「域不存在」—— 那会让 `ResolveLiveResource` 与悬垂审计把竞争报告成
+         * 悬垂引用，也会让一次注销超时永久泄漏一个目录条目。
+         */
+        mutable hgl::Mutex lock;
         atom_uint32  registered_count {0};
         atom_uint64  reject_count {0};
-
-        bool TryLock() noexcept
-        {
-            uint32 expected = 0;
-            return lock.compare_exchange_strong(expected, 1u);
-        }
-
-        void Unlock() noexcept { lock.store(0u); }
 
     public:
 
@@ -100,17 +100,7 @@ namespace hgl
             if (!authority || authority->Domain() == 0)
                 return false;
 
-            uint32 spin = 0;
-            while (!TryLock())
-            {
-                if (++spin > (1u << 16))
-                {
-                    reject_count.fetch_add(1);
-                    return false;
-                }
-            }
-
-            bool ok = false;
+            hgl::MutexLock guard(&lock);
 
             // 已在表中：拒绝重复登记。
             for (uint32 i = 0; i < kMaxEntries; ++i)
@@ -121,7 +111,6 @@ namespace hgl
                 if (entries[i].authority->Domain() == authority->Domain())
                 {
                     reject_count.fetch_add(1);
-                    Unlock();
                     return false;
                 }
             }
@@ -133,31 +122,27 @@ namespace hgl
 
                 entries[i].authority = authority;
                 registered_count.fetch_add(1);
-                ok = true;
-                break;
+                return true;
             }
 
-            if (!ok)
-                reject_count.fetch_add(1);
-
-            Unlock();
-            return ok;
+            reject_count.fetch_add(1);
+            return false;
         }
 
-        /// 注销指定域。返回 false = 该域未登记（重复注销/从未登记）。
+        /**
+         * 注销指定域。
+         *
+         * @return true  = 本次真的移除了条目；
+         *         false = 该域本来就不在目录里（重复注销/从未登记）。
+         * 阻塞互斥下不存在「锁超时」这一第三态，调用方可以据此决定是否清除
+         * 本地登记标志。
+         */
         bool Unregister(const uint64 domain) noexcept
         {
             if (domain == 0)
                 return false;
 
-            uint32 spin = 0;
-            while (!TryLock())
-            {
-                if (++spin > (1u << 16))
-                    return false;
-            }
-
-            bool removed = false;
+            hgl::MutexLock guard(&lock);
 
             for (uint32 i = 0; i < kMaxEntries; ++i)
             {
@@ -169,15 +154,14 @@ namespace hgl
 
                 entries[i].authority = SharedPtr<ResourceAuthority>();
                 registered_count.fetch_sub(1);
-                removed = true;
-                break;
+                return true;
             }
 
-            Unlock();
-            return removed;
+            return false;
         }
 
         /// 查找域的解析后端。返回强引用拷贝；未登记返回空。
+        /// 阻塞互斥下「返回空」只表示尚未登记，不再混入锁竞争。
         SharedPtr<ResourceAuthority> Find(const uint64 domain) noexcept
         {
             SharedPtr<ResourceAuthority> found;
@@ -185,12 +169,7 @@ namespace hgl
             if (domain == 0)
                 return found;
 
-            uint32 spin = 0;
-            while (!TryLock())
-            {
-                if (++spin > (1u << 16))
-                    return found;
-            }
+            hgl::MutexLock guard(&lock);
 
             for (uint32 i = 0; i < kMaxEntries; ++i)
             {
@@ -204,7 +183,6 @@ namespace hgl
                 }
             }
 
-            Unlock();
             return found;
         }
 
@@ -215,8 +193,11 @@ namespace hgl
     /// 进程级权威活目录。
     inline ResourceAuthorityDirectory &GetResourceAuthorityDirectory() noexcept
     {
-        static ResourceAuthorityDirectory directory;
-        return directory;
+        // 进程生命周期：全局/静态注册表可能在进程收尾阶段才析构并注销本域，
+        // 参与函数内静态析构顺序会让「注销晚于目录析构」变成对已销毁互斥量的
+        // 加锁。目录故意不析构，退出时由进程回收。
+        static ResourceAuthorityDirectory *directory = new ResourceAuthorityDirectory();
+        return *directory;
     }
 
     /// 具体类型的解析后端：持有控制存储的强引用。

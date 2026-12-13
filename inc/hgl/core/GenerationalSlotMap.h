@@ -300,13 +300,26 @@ namespace hgl
             return true;
         }
 
+        /**
+         * 从活目录注销本域。
+         *
+         * 只在本域确实已不在目录里时清除登记标志：目录侧已改用阻塞互斥，
+         * `Unregister` 只有「移除成功」与「本来就不在」两种结果；这里仍用一次
+         * `Find` 做二次确认，将来若目录引入新的失败态，宁可保留标志（下次
+         * 注销会再试），也不静默泄漏条目 —— 泄漏会让目录槽被永久占用，最终
+         * 使后续域无法登记。
+         */
         void UnregisterAuthority() noexcept
         {
             if (!authority_registered)
                 return;
 
-            GetResourceAuthorityDirectory().Unregister(store->GetDomain());
-            authority_registered = false;
+            ResourceAuthorityDirectory &directory = GetResourceAuthorityDirectory();
+            const uint64 domain = store->GetDomain();
+
+            const bool removed = directory.Unregister(domain);
+
+            authority_registered = removed || !directory.Find(domain).valid();
         }
 
     public:
@@ -512,7 +525,12 @@ namespace hgl
             store->InvalidateAll();
 
             if (!domain_registry->BeginClose(domain))
+            {
+                // 已经是 Closed：本次没有新的关闭动作，但目录条目同样不再需要。
+                // 不在这里注销，重复关闭会让条目一直占用目录槽直到本表析构。
+                UnregisterAuthority();
                 return false;
+            }
 
             const bool closed = domain_registry->MarkClosed(domain);
 

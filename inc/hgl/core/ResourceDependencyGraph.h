@@ -56,6 +56,7 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/Smart.h>
 #include <hgl/util/hash/FNV1a.h>
+#include <hgl/sync/Atomic.h>
 #include <hgl/sync/Mutex.h>
 
 namespace hgl
@@ -131,14 +132,65 @@ namespace hgl
      * 为什么不用弱引用：`hgl::WeakPtr` 的赋值路径（`_Smart::inc_ref_weak`）在替换
      * 一个非空弱引用时会误用**强**引用释放，会把控制块的强计数凭空减一。租约归还
      * 恰好要「清空自己持有的引用」，正好踩中这条已存在的库缺陷。这里改用「信标 +
-     * 析构时置空裸指针」达到同样的防悬空效果，且不依赖那条有问题的路径。
+     * 析构时置空指针」达到同样的防悬空效果，且不依赖那条有问题的路径。
+     *
+     * 并发语义（rev-2026-12）：
+     *   · `graph` 是原子量 —— 析构的写与调用方的读不构成数据竞争，读到空即
+     *     「图已不可用」，无需额外推断；
+     *   · `call_gate` 串行化「在途调用」与「析构置空」：析构必须等已进入的调用
+     *     退出后才继续销毁，调用方进入时若已置空则只得到空结果，绝不解引用。
+     *   · 锁序固定为 `call_gate → 图 serial`；图内部任何路径都不得反向获取本门。
      */
     struct ResourceDependencyGraphCookie
     {
-        ResourceDependencyGraph *graph = nullptr;
+        mutable hgl::Mutex call_gate;
+
+        atom<ResourceDependencyGraph *> graph {nullptr};
 
         explicit ResourceDependencyGraphCookie(ResourceDependencyGraph &owner) noexcept
             : graph(&owner) {}
+    };
+
+    /**
+     * 图寿命门的**作用域守卫**：在作用域内阻止图析构，并给出此刻可解引用的图。
+     *
+     * 只负责「调用期间图不会被销毁」这一件事，不替代图的 `serial`：
+     * 需要跨多步原子性的调用仍要使用图的 `Boundary`。
+     *
+     * 构造时强引用信标（信标因此比图活得久），析构时先解锁再释放引用 ——
+     * 不会出现「持锁销毁互斥量」。信标为空或图已析构时 `Get()` 返回 nullptr。
+     */
+    class ResourceDependencyGraphCallScope
+    {
+        SharedPtr<ResourceDependencyGraphCookie> beacon;
+        ResourceDependencyGraph *                graph = nullptr;
+
+    public:
+
+        explicit ResourceDependencyGraphCallScope(
+            const SharedPtr<ResourceDependencyGraphCookie> &shared) noexcept
+            : beacon(shared)
+        {
+            if (!beacon.valid())
+                return;
+
+            beacon->call_gate.Lock();
+            graph = beacon->graph.load(std::memory_order_acquire);
+        }
+
+        ~ResourceDependencyGraphCallScope()
+        {
+            if (beacon.valid())
+                beacon->call_gate.Unlock();
+        }
+
+        ResourceDependencyGraphCallScope(const ResourceDependencyGraphCallScope &) = delete;
+        ResourceDependencyGraphCallScope &operator=(const ResourceDependencyGraphCallScope &) = delete;
+
+        /// 作用域内可安全调用的图；nullptr = 信标缺失或图已析构。
+        ResourceDependencyGraph *Get() const noexcept { return graph; }
+
+        explicit operator bool() const noexcept { return graph != nullptr; }
     };
 
     /**
@@ -389,8 +441,15 @@ namespace hgl
         // 析构后所有在世租约的归还自动变成空操作（信标里的 graph 被置空），不会悬空访问。
         ~ResourceDependencyGraph() noexcept
         {
-            if (beacon.valid())
-                beacon->graph = nullptr;
+            if (!beacon.valid())
+                return;
+
+            // 持寿命门置空：已进入的租约/准入调用必须先退出，之后才允许销毁本对象。
+            // 门释放后信标继续存活（由租约强引用），但所有入口只能看到 nullptr。
+            {
+                hgl::MutexLock gate(&beacon->call_gate);
+                beacon->graph.store(nullptr, std::memory_order_release);
+            }
         }
 
     public:
@@ -2140,10 +2199,11 @@ namespace hgl
     }
 
     /**
-     * 归还：先经存活信标确认图还在，再动图。
+     * 归还：在寿命门内确认图还在并调用它。
      *
-     * 本地记录一定先摘除，因此重复归还、以及在 `noexcept` 析构里被调用，都不
-     * 可能二次减计数。
+     * 本地记录先摘除，因此重复归还、以及在 `noexcept` 析构里被调用，都不
+     * 可能二次减计数。图析构与归还是互斥的：析构会等在途归还退出后才继续，
+     * 析构先完成时归还只看到空图。
      *
      * @return true 表示确实从一条在世边上减了计数
      */
@@ -2152,36 +2212,44 @@ namespace hgl
         if (graph == nullptr)
             return false;
 
-        // 信标由租约强引用，图析构后对象仍活着，只是 graph 被置空。
-        ResourceDependencyGraph *owner = beacon.valid() ? beacon->graph : nullptr;
-
         const ResourceRef held_dependent  = dependent;
         const ResourceRef held_dependency = dependency;
         const char       *held_reason     = reason;
         const uint64      held_serial     = serial;
 
+        // 先摘除本地记录：下面的调用无论成功与否都不会让本对象再次归还。
         graph      = nullptr;
         reason     = nullptr;
         serial     = 0;
         dependent  = ResourceRef();
         dependency = ResourceRef();
-        beacon     = nullptr;
 
-        // 图已析构：它的统计随之消失，这里无需（也无法）记账。
-        if (owner == nullptr)
-            return false;
+        bool released = false;
 
-        return owner->ReturnLease(held_dependent, held_dependency,
-                                  held_reason, held_serial);
+        {
+            // 作用域内阻止图析构；图已析构时 Get() 为空，不做任何调用。
+            ResourceDependencyGraphCallScope scope(beacon);
+
+            if (ResourceDependencyGraph *owner = scope.Get())
+                released = owner->ReturnLease(held_dependent, held_dependency,
+                                              held_reason, held_serial);
+        }
+
+        // 门已释放：清空信标强引用不会「持锁销毁互斥量」。
+        beacon = nullptr;
+
+        return released;
     }
 
     /// 边的身份由序号确定：同端点同 reason 但被撤销重建过，也不算同一条边。
     inline bool ResourceDependencyLease::IsEdgeAlive() const noexcept
     {
-        if (graph == nullptr || !beacon.valid())
+        if (graph == nullptr)
             return false;
 
-        ResourceDependencyGraph *owner = beacon->graph;
+        ResourceDependencyGraphCallScope scope(beacon);
+
+        ResourceDependencyGraph *owner = scope.Get();
         if (owner == nullptr)
             return false;
 
