@@ -220,6 +220,10 @@ namespace hgl::ecs
         vk::SyncPlanBuilder auto_builder;
         bool auto_enabled = false;
 
+        /// O3：无跨队列族转移的 buffer barrier 按 (srcStageMask, dstStageMask)
+        /// 合并为 VkMemoryBarrier2；关闭后保留逐资源 VkBufferMemoryBarrier2 便于对拍。
+        bool buffer_barrier_merge_enabled = true;
+
         /// 本帧冻结的同步策略（在 `ResetFrame()` 播种，`Execute()` 只读此值）。
         FrameSyncPolicy frame_sync_policy;
         /// 从调试通道读取一次并写入 `frame_sync_policy`（唯一的通道读取点）。
@@ -345,6 +349,8 @@ namespace hgl::ecs
                                                      const vk::ResourceIdentity &authority_identity = vk::ResourceIdentity());
 
         void ResetFrame();
+        void SetBufferBarrierMergeEnabled(bool enabled) { buffer_barrier_merge_enabled = enabled; }
+        bool IsBufferBarrierMergeEnabled() const { return buffer_barrier_merge_enabled; }
         void ClearTrackedResources();
         /// 设备重建：作废全部已登记身份（代际提升），并清空映射。
         void NotifyDeviceRecreated();

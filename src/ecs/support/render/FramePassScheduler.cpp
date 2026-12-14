@@ -1933,6 +1933,7 @@ namespace hgl::ecs
 
         ValueArray<VkImageMemoryBarrier2> image_barriers;
         ValueArray<VkBufferMemoryBarrier2> buffer_barriers;
+        ValueArray<VkMemoryBarrier2> memory_barriers;
 
         for(int i=0;i<barriers.GetCount();++i)
         {
@@ -1942,12 +1943,52 @@ namespace hgl::ecs
                 continue;
 
             if(barrier.is_image)
+            {
                 image_barriers.Add(barrier.image);
+                continue;
+            }
+
+            const VkBufferMemoryBarrier2 &buffer_barrier = barrier.buffer;
+
+            if(buffer_barrier_merge_enabled
+               && buffer_barrier.srcQueueFamilyIndex == VK_QUEUE_FAMILY_IGNORED
+               && buffer_barrier.dstQueueFamilyIndex == VK_QUEUE_FAMILY_IGNORED)
+            {
+                bool merged = false;
+                const int memory_count = memory_barriers.GetCount();
+                for(int m=0;m<memory_count;++m)
+                {
+                    VkMemoryBarrier2 &memory = memory_barriers[m];
+                    if(memory.srcStageMask == buffer_barrier.srcStageMask
+                       && memory.dstStageMask == buffer_barrier.dstStageMask)
+                    {
+                        memory.srcAccessMask |= buffer_barrier.srcAccessMask;
+                        memory.dstAccessMask |= buffer_barrier.dstAccessMask;
+                        merged = true;
+                        break;
+                    }
+                }
+
+                if(!merged)
+                {
+                    VkMemoryBarrier2 memory{};
+                    memory.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+                    memory.srcStageMask = buffer_barrier.srcStageMask;
+                    memory.srcAccessMask = buffer_barrier.srcAccessMask;
+                    memory.dstStageMask = buffer_barrier.dstStageMask;
+                    memory.dstAccessMask = buffer_barrier.dstAccessMask;
+                    memory_barriers.Add(memory);
+                }
+            }
             else
-                buffer_barriers.Add(barrier.buffer);
+            {
+                buffer_barriers.Add(buffer_barrier);
+            }
         }
 
-        if(image_barriers.GetCount()==0 && buffer_barriers.GetCount()==0)
+        if(image_barriers.GetCount()==0
+           && buffer_barriers.GetCount()==0
+           && memory_barriers.GetCount()==0)
             return true;
 
         VkDependencyInfo dependency{};
@@ -1956,6 +1997,8 @@ namespace hgl::ecs
         dependency.pImageMemoryBarriers = image_barriers.GetData();
         dependency.bufferMemoryBarrierCount = static_cast<uint32_t>(buffer_barriers.GetCount());
         dependency.pBufferMemoryBarriers = buffer_barriers.GetData();
+        dependency.memoryBarrierCount = static_cast<uint32_t>(memory_barriers.GetCount());
+        dependency.pMemoryBarriers = memory_barriers.GetData();
         cmd->PipelineBarrier2(dependency);
         return true;
     }
