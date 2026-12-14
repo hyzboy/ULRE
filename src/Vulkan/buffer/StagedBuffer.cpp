@@ -23,14 +23,14 @@ StagedBuffer::StagedBuffer(const std::string &name,
     usage = usage_flags;
 
     // Register with the device's IGPUBuffer registry
-    VulkanDevice *owner = VulkanDevice::FromDevice(device);
+    VulkanDevice *owner = Device::FromDevice(device);
     if (owner)
         owner->RegisterGPUBuffer(this);
 }
 
 StagedBuffer::~StagedBuffer()
 {
-    VulkanDevice *owner = VulkanDevice::FromDevice(device);
+    VulkanDevice *owner = Device::FromDevice(device);
     if (owner)
     {
         owner->UnregisterGPUBuffer(this);

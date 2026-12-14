@@ -26,7 +26,7 @@ namespace hgl::vk{
  *  - `ReserveOOM` / `RingFull`：在 `SubmissionTracker::ReserveSubmission` 内、
  *    取到状态锁之后立即拒绝。等价于真实的「记录分配失败 / 环满且队首仍被持有」，
  *    因此**不推进序号、不占用 fence 槽、不产生 token**，输出参数归零。
- *  - `SubmitDriverFail` / `SubmitUnknown`：在 `DeviceQueue::SubmitDetailed` 内、
+ *  - `SubmitDriverFail` / `SubmitUnknown`：在 `Queue::SubmitDetailed` 内、
  *    **真实驱动调用之前**短路（预留与 fence 槽回收已完成），随后 `AbandonSubmission`。
  *    之所以不「先真提交再改写返回值」：那样会留下一个已在飞却未 MarkFenceSubmitted
  *    的 fence，以及一条 Abandoned 记录对应真实 GPU 工作 —— 不安全。

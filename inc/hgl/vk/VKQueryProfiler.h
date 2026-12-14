@@ -10,7 +10,7 @@
 //     统计 VS/裁剪/光栅/FS/CS/Task/Mesh 的调用计数（需 pipelineStatisticsQuery 特性）。
 //
 // 生命周期：环状 kFrameSlots 帧槽位；swapchain Submit 视为帧边界（FrameSubmitted(queue, token)
-// 收下 DeviceQueue::Submit 交回的 GpuSubmissionToken 作为本帧的完成凭据），之后在 Collect()
+// 收下 Queue::Submit 交回的 GpuSubmissionToken 作为本帧的完成凭据），之后在 Collect()
 // 里以**非阻塞** availability 轮询回收最老在飞帧，写入历史环形缓冲，
 // 供上层（FrameDebugger / DebugBridge / MCP）读取。查询在回收后立即 vkResetQueryPool
 // 复用。无 STL、无每帧新分配（槽位与池均在 Init 一次性建）。
@@ -39,8 +39,8 @@
 namespace hgl::vk
 {
 
-class VulkanDevice;
-class DeviceQueue;
+class Device;
+class Queue;
 class SubmissionTracker;
 
 class GpuQueryProfiler
@@ -119,7 +119,7 @@ public:
 public: // 生命周期（单活动实例：一个渲染设备一份）
 
     /// 在渲染设备创建后调用；创建 QueryPool 成功即开始采样。失败不致命（空转）。
-    static GpuQueryProfiler *Create(VulkanDevice *device);
+    static GpuQueryProfiler *Create(Device *device);
     static void DestroyActive();
     static GpuQueryProfiler *GetActive(){return active;}
 
@@ -141,10 +141,10 @@ public: // 录制钩子（RenderCmdBuffer 调用；无活动实例/未使能时�
     void PassEnd(VkCommandBuffer cb);
 
     /// 帧边界：swapchain Submit 成功后调用，交回本次提交的真实凭据。
-    /// token 必须来自 DeviceQueue::Submit() 的输出参数（禁止事后用
+    /// token 必须来自 Queue::Submit() 的输出参数（禁止事后用
     /// GetSubmitCount()/GetLastSubmittedFenceIndex() 组装）；无效 token 意味着
     /// 本帧没有任何完成证据，其查询槽只能安全丢样，绝不 host reset 在飞查询。
-    void FrameSubmitted(DeviceQueue *queue,const GpuSubmissionToken &token);
+    void FrameSubmitted(Queue *queue,const GpuSubmissionToken &token);
 
     /// 非阻塞回收：轮询最老在飞帧的 availability，完成帧写入历史环并复位其查询。
     void Collect();
@@ -162,8 +162,8 @@ public: // 回收状态观测与提交队列接入（物理槽退休的完成证
     /// 接入提交帧的队列：物理查询槽退休以该队列上「本次提交凭据」的非阻塞完成为证据。
     /// 未接入时无完成证据，强收的 partial 槽保持不可复用（安全丢样并计数），绝不 host reset 在飞查询。
     /// 凭据（token）才是身份判据：同一环位的其它提交不能替代它。
-    void SetSubmitQueue(DeviceQueue *q){submit_queue=q;}
-    void ForgetSubmitQueue(DeviceQueue *q);
+    void SetSubmitQueue(Queue *q){submit_queue=q;}
+    void ForgetSubmitQueue(Queue *q);
     uint64_t GetBlockedFrameCount()const{return blocked_frame_count;}
     uint64_t GetUnprovenFrameCount()const{return unproven_frame_count;}
     uint32_t GetFifoCount()const{return fifo_count;}
@@ -190,7 +190,7 @@ protected:
         uint64_t frame_id   = 0;
         uint32_t pass_count = 0;
         GpuSubmissionToken submit_token{};///<本次提交的不可变凭据（完成证据的身份判据）
-        DeviceQueue *submit_queue = nullptr;
+        Queue *submit_queue = nullptr;
         uint32_t collect_attempts = 0;  ///<本轮在飞期间的回收轮询次数
         bool submitted = false;     ///<已随帧提交，等待回收
         bool in_fifo   = false;     ///<在回收队列中
@@ -200,7 +200,7 @@ protected:
         PassSlot passes[kMaxPassesPerFrame];
     };
 
-    explicit GpuQueryProfiler(VulkanDevice *device);
+    explicit GpuQueryProfiler(Device *device);
     virtual ~GpuQueryProfiler();
 
 protected:
@@ -211,12 +211,12 @@ protected:
     virtual VkResult ReadTimestampResults(uint32_t slot,uint32_t pass_count,uint64_t *buf);
     virtual VkResult ReadStatsResults(uint32_t slot,uint32_t pass_count,uint64_t *buf);
     virtual void ResetSlotQueries(uint32_t slot);
-    virtual bool IsSubmissionComplete(DeviceQueue *queue,const GpuSubmissionToken &token,uint64_t generation);
+    virtual bool IsSubmissionComplete(Queue *queue,const GpuSubmissionToken &token,uint64_t generation);
     virtual void CmdBeginPassQueries(VkCommandBuffer cb,PassSlot &ps);
     virtual void CmdEndPassQueries(VkCommandBuffer cb,PassSlot &ps);
 
 private:
-    bool InitPools(VulkanDevice *device);         ///<创建 QueryPool；false=整体不可用
+    bool InitPools(Device *device);         ///<创建 QueryPool；false=整体不可用
 
     static GpuQueryProfiler *active;
 
@@ -244,7 +244,7 @@ private:
 
     bool enabled = true;
 
-    DeviceQueue *submit_queue = nullptr;          ///<提交队列（fence 完成证据的句柄）；nullptr=该入口无证据
+    Queue *submit_queue = nullptr;          ///<提交队列（fence 完成证据的句柄）；nullptr=该入口无证据
     SubmissionTracker *submit_tracker = nullptr;  ///<提交记录权威（生命周期晚于 wrapper）：queue 被遗忘后仍可凭 token 证明
     uint64_t submit_generation_counter = 0;       ///<单调提交代际
     uint64_t blocked_frame_count = 0;             ///<无可写槽而安全丢样的帧数

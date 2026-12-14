@@ -13,7 +13,7 @@ class Sampler
 
 protected:
 
-    friend class VulkanDevice;
+    friend class Device;
     friend class ::hgl::scene::SamplerManager;
 
     Sampler(VkDevice dev,VkSampler s)

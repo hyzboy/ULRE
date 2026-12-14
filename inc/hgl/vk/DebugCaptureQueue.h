@@ -7,7 +7,7 @@
 namespace hgl::vk
 {
     class IRenderTarget;
-    class DeviceBuffer;
+    class Buffer;
 
     /// 缓冲注册表对快照模块暴露的身份/能力视图（值拷贝，脱离锁后仍可用）。
     /// owner_world=0 表示设备级全局资源；unavailable_reason 由资源所有者提供，
@@ -15,7 +15,7 @@ namespace hgl::vk
     struct CaptureBufferInfo
     {
         bool registered=false;
-        bool has_buffer=false;               ///< 绑定了真实 DeviceBuffer（旧回读路径要求）
+        bool has_buffer=false;               ///< 绑定了真实 Buffer（旧回读路径要求）
         uint64_t owner_world=0;
         uint64_t generation=0;
         uint64_t size=0;
@@ -176,11 +176,11 @@ namespace hgl::vk
         // Registration, processing and unregistration must run on the resource owner/render thread.
         // The owner guarantees that all GPU access is ordered on the graphics queue and that
         // the buffer remains alive and unchanged until ProcessBuffer returns.
-        static uint64_t RegisterBuffer(DeviceBuffer *buffer,const char *name,
+        static uint64_t RegisterBuffer(Buffer *buffer,const char *name,
                                        uint32_t buffer_width=0,uint32_t buffer_height=0,
                                        uint32_t buffer_mip_count=0,bool buffer_reversed_z=false,
                                        uint64_t owner_world=0);
-        /// 仅登记元数据（无 DeviceBuffer）：供非 DeviceBuffer 包装的所有者与 CPU 协议
+        /// 仅登记元数据（无 Buffer）：供非 Buffer 包装的所有者与 CPU 协议
         /// 测试使用。旧 ProcessBuffer 回读路径要求真实缓冲，不受此入口影响。
         static uint64_t RegisterBufferMeta(const char *name,uint64_t size,VkBufferUsageFlags usage,
                                            uint64_t owner_world=0,const char *unavailable_reason=nullptr);
@@ -191,13 +191,13 @@ namespace hgl::vk
         static void BumpBufferGeneration(uint64_t resource_id);
         static bool GetBufferInfo(uint64_t resource_id,CaptureBufferInfo &info);
         /// 快照边界取源：仅当注册仍有效、代次匹配、绑定真实缓冲、具备 TRANSFER_SRC
-        /// 且所有者未声明不可用时返回 DeviceBuffer*；否则 nullptr。
+        /// 且所有者未声明不可用时返回 Buffer*；否则 nullptr。
         /// 调用方（渲染线程）保证返回的缓冲在 GPU 完成证明前保持存活（所有者契约）。
-        static DeviceBuffer *AcquireSnapshotSource(uint64_t resource_id,uint64_t generation);
+        static Buffer *AcquireSnapshotSource(uint64_t resource_id,uint64_t generation);
         static AnsiString GetBuffersJSON();
         static uint64_t RequestBuffer(uint64_t resource_id,uint64_t offset,uint64_t size,
                                       const char **error=nullptr,uint32_t timeout_ms=30000);
-        static void ProcessBuffer(uint64_t resource_id,DeviceBuffer *buffer,uint64_t frame_id,
+        static void ProcessBuffer(uint64_t resource_id,Buffer *buffer,uint64_t frame_id,
                                   VkQueue submitted_queue,bool submission_succeeded,
                                   uint64_t source_world_id=0,uint64_t source_frame_serial=0);
         static bool SupportsFormat(VkFormat format,Attachment attachment);

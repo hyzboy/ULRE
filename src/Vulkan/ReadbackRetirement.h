@@ -7,7 +7,7 @@
  * 原来只服务纹理批量路径的"自持 fence 挂账"机制，改为托管提交 token 挂账，
  * 并让 buffer 同步路径的超时/丢失残局复用同一队列：
  *
- *  - 读回提交经 `VulkanDevice::GetReadbackQueue()` 的持久 `DeviceQueue` wrapper
+ *  - 读回提交经 `Device::GetReadbackQueue()` 的持久 `DeviceQueue` wrapper
  *    发出（`Submit(..., &token)`），完成判定不再靠调用方自持 `VkFence`；
  *  - 提交后未能同步证明完成的 (cmd, staging) 挂进本队列，由周期性收割
  *    （`RetirePendingReadbacks` 等调用点）在 token 证明完成（或设备丢失）后回收；
@@ -15,7 +15,7 @@
  *  - **L3-1a 起账本按设备持有**：`ReadbackRetirementBook` 由 `VulkanDevice` 拥有，
  *    任一设备的关闭/收割不再触碰其他设备的条目；全局入口只遍历在世设备。
  *
- * 完成判定语义： *  - `DeviceQueue::IsSubmissionComplete(token)`：环记录存活时探测 fence；
+ * 完成判定语义： *  - `Queue::IsSubmissionComplete(token)`：环记录存活时探测 fence；
  *    记录已被轮转回收 ⇒ 被 GetProvenCompletedSerial 水位覆盖即完成；device lost ⇒ false。
  *  - device lost 场景单独判 `QueryToken==DeviceLost || IsDeviceLost()`：
  *    与旧实现"probe 返回 DEVICE_LOST 即回收"等价——GPU 停止访问内存后，

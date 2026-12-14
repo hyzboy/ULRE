@@ -35,7 +35,7 @@ struct RenderTargetData
     OBJECT_LOGGER
 
     Framebuffer *       fbo            = nullptr;
-    VulkanDevice *      device         = nullptr;   ///<所属设备；销毁同步对象前必须 WaitIdle
+    Device *      device         = nullptr;   ///<所属设备；销毁同步对象前必须 WaitIdle
                                                    ///<（lane 有**外部**等待者：主帧提交 await 它，
                                                    ///< 见 Context.cpp 的 AddFrameLaneWait）
 
@@ -49,7 +49,7 @@ struct RenderTargetData
     uint32_t            slot_index     = 0;         ///<当前槽游标（每次提交前进一格）
 
     RenderCmdBuffer **  cmd_bufs                   = nullptr;   ///<[slot_count]
-    DeviceQueue **      queues                     = nullptr;   ///<[slot_count]，各持 1 fence
+    Queue **      queues                     = nullptr;   ///<[slot_count]，各持 1 fence
 
     // ---- 车道（A1：双向跨帧排序）----
 
@@ -100,7 +100,7 @@ public:
     uint32_t GetFrameCount() const { return frame_slot_total; }
 
     RenderCmdBuffer *GetCmdBuffer() const { return cmd_bufs ? cmd_bufs[slot_index] : nullptr; }
-    DeviceQueue *    GetQueue()     const { return queues   ? queues[slot_index]   : nullptr; }
+    Queue *    GetQueue()     const { return queues   ? queues[slot_index]   : nullptr; }
 
     /// 本 RT 的车道（timeline）（A1 双向排序：离屏 signal / 主帧 await）
     Semaphore *      GetLane()      const { return lane; }

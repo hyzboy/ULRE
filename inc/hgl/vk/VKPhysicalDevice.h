@@ -34,7 +34,7 @@ namespace hgl::vk{
 
 using VkQueueFamilyPropertiesList=ValueArray<VkQueueFamilyProperties>;
 
-class VulkanPhyDevice
+class PhysicalDevice
 {
     VkInstance                          instance=nullptr;
     VkPhysicalDevice                    physical_device=nullptr;
@@ -87,8 +87,8 @@ public:
 
 public:
 
-    VulkanPhyDevice(VkInstance,VkPhysicalDevice);
-    ~VulkanPhyDevice();
+    PhysicalDevice(VkInstance,VkPhysicalDevice);
+    ~PhysicalDevice();
 
     const VkInstance        GetVulkanInstance()const{return instance;}
     const VkPhysicalDevice  GetVulkanDevice()const{return physical_device;}
@@ -266,7 +266,7 @@ public: // Vulkan API
     {
         return vkCreateDevice(physical_device,create_info,nullptr,device);
     }
-};//class VulkanPhyDevice
+};//class PhysicalDevice
 }//namespace hgl::vk
 
 #include<hgl/vk/VkFwd.h>

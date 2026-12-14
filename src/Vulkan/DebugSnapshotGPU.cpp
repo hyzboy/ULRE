@@ -295,7 +295,7 @@ namespace hgl::vk
                 return;
             }
 
-            VulkanDevice *device=VulkanDevice::FromDevice(source->GetVkDevice());
+            VulkanDevice *device=Device::FromDevice(source->GetVkDevice());
             DeviceBuffer *staging=device?device->CreateBuffer(
                 ObjectNameBuilder(AnsiString("BufferSnapshot:Staging")),
                 VK_BUFFER_USAGE_TRANSFER_DST_BIT,chunk_bytes,chunk_bytes,nullptr,

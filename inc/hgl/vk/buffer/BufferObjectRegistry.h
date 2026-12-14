@@ -4,7 +4,7 @@
  * 缓冲**对象身份**注册表。
  *
  * 为什么需要它：Vulkan 缓冲对象并不只由 `BufferManager` 创建 ——
- * `VulkanDevice::CreateBuffer`（staging / 回读 / 内部缓冲）以及
+ * `Device::CreateBuffer`（staging / 回读 / 内部缓冲）以及
  * `DeviceBufferFactory` / `IndexBuffer` / `VertexAttribBuffer` 的工厂都会直接
  * `new` 出载荷，它们同样会被命令单元登记用途。若身份只来自 `BufferManager`
  * 的托管句柄，这些缓冲就没有权威身份，用途账本只能拒绝（fail-closed）——

@@ -12,9 +12,9 @@
  * 窗口，shader 采到别人的图（ABA）。所以阈值算法必须**只有一份**，两边共用。
  *
  * ── epoch 时钟契约（R3-G）────────────────────────────────────────────────
- * `ready_epoch` / `proven_completed_epoch` 必须是**同一个** `DeviceQueue` 实例的
- * 「已成功提交」计数（`DeviceQueue::GetSubmitCount`，未提交 / 提交失败的帧不推进）
- * 与「已证明完成」水位（`DeviceQueue::GetProvenCompletedSerial`）。
+ * `ready_epoch` / `proven_completed_epoch` 必须是**同一个** `Queue` 实例的
+ * 「已成功提交」计数（`Queue::GetSubmitCount`，未提交 / 提交失败的帧不推进）
+ * 与「已证明完成」水位（`Queue::GetProvenCompletedSerial`）。
  * **禁止使用帧计数**（如 `WorldRenderRunner::GetRenderSubmissionSerial`、
  * `TextureManager` 旧有的 `texture_frame_serial_`）—— 帧计数在跳过渲染、渲染失败、
  * 多世界交替时照样推进，用它当凭据等于把「过了几帧」当成「GPU 用完了」。

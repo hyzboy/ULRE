@@ -9,12 +9,12 @@
 
 namespace hgl::vk{
 
-bool VulkanDevice::CreateBuffer(DeviceBufferData *buf,VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,SharingMode sharing_mode,const ObjectNameBuilder &name, const std::source_location &loc)
+bool Device::CreateBuffer(DeviceBufferData *buf,VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,SharingMode sharing_mode,const ObjectNameBuilder &name, const std::source_location &loc)
 {
     return CreateBuffer(buf,buf_usage,range,size,data,sharing_mode,MemoryUsage::CPUOnly,name,loc);
 }
 
-bool VulkanDevice::CreateBuffer(DeviceBufferData *buf,VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,SharingMode sharing_mode,MemoryUsage mem_usage,const ObjectNameBuilder &name, const std::source_location &loc)
+bool Device::CreateBuffer(DeviceBufferData *buf,VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,SharingMode sharing_mode,MemoryUsage mem_usage,const ObjectNameBuilder &name, const std::source_location &loc)
 {
     assert(name.base_name[0] != '\0' && "ERROR: CreateBuffer called with empty name! Check the call stack to find where.");
     if(size<=0)return(false);
@@ -88,12 +88,12 @@ bool VulkanDevice::CreateBuffer(DeviceBufferData *buf,VkBufferUsageFlags buf_usa
     vkDestroyBuffer(attr->device,buf->buffer,nullptr);
     return(false);
 }
-DeviceBuffer *VulkanDevice::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,SharingMode sharing_mode, const std::source_location &loc)
+DeviceBuffer *Device::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,SharingMode sharing_mode, const std::source_location &loc)
 {
     return CreateBuffer(buf_usage,range,size,data,BufferAllocPolicy::Auto,sharing_mode,loc);
 }
 
-DeviceBuffer *VulkanDevice::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode, const std::source_location &loc)
+DeviceBuffer *Device::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode, const std::source_location &loc)
 {
     if(size<=0)return(nullptr);
 
@@ -160,7 +160,7 @@ DeviceBuffer *VulkanDevice::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSi
     return AdmitBufferPayload(dev_buf, ObjectNameBuilder(buffer_type), loc);
 }
 
-DeviceBuffer *VulkanDevice::CreateBuffer(const ObjectNameBuilder &name,
+DeviceBuffer *Device::CreateBuffer(const ObjectNameBuilder &name,
                                          VkBufferUsageFlags buf_usage,
                                          VkDeviceSize range,
                                          VkDeviceSize size,
@@ -222,7 +222,7 @@ DeviceBuffer *VulkanDevice::CreateBuffer(const ObjectNameBuilder &name,
     return AdmitBufferPayload(dev_buf, name, loc);
 }
 
-DeviceBuffer *VulkanDevice::CreateArenaBuffer(const AnsiString &name,VkDeviceSize size,SharingMode sharing_mode, const std::source_location &loc)
+DeviceBuffer *Device::CreateArenaBuffer(const AnsiString &name,VkDeviceSize size,SharingMode sharing_mode, const std::source_location &loc)
 {
     if(size<=0)return(nullptr);
 
@@ -288,7 +288,7 @@ DeviceBuffer *VulkanDevice::CreateArenaBuffer(const AnsiString &name,VkDeviceSiz
     return(nullptr);
 }
 
-uint64_t VulkanDevice::GetBufferDeviceAddress(VkBuffer buf) const
+uint64_t Device::GetBufferDeviceAddress(VkBuffer buf) const
 {
     if(buf==VK_NULL_HANDLE)
         return(0);
@@ -299,7 +299,7 @@ uint64_t VulkanDevice::GetBufferDeviceAddress(VkBuffer buf) const
     return vkGetBufferDeviceAddress(attr->device,&addr_info);
 }
 
-uint64_t VulkanDevice::GetBufferDeviceAddressAligned16(VkBuffer buf) const
+uint64_t Device::GetBufferDeviceAddressAligned16(VkBuffer buf) const
 {
     const uint64_t addr = GetBufferDeviceAddress(buf);
 
@@ -315,14 +315,14 @@ uint64_t VulkanDevice::GetBufferDeviceAddressAligned16(VkBuffer buf) const
 
     return addr;
 }
-DeviceBuffer *VulkanDevice::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
+DeviceBuffer *Device::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
 {
     DeviceBuffer *buf = CreateBuffer(buf_usage,range,size,data,policy,sharing_mode,loc);
     if(buf) buf->SetUpdateClass(update_class);
     return buf;
 }
 
-DeviceBuffer *VulkanDevice::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
+DeviceBuffer *Device::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
 {
     return CreateBuffer(buf_usage,range,size,data,BufferAllocPolicy::Auto,sharing_mode,update_class,loc);
 }

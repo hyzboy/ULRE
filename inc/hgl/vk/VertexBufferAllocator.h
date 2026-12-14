@@ -14,13 +14,13 @@
 
 namespace hgl::vk
 {
-    class VulkanDevice;
+    class Device;
     class BufferOwner;
 
     /**
      * Buffer 句柄表与借用的**唯一**类型口径。
      *
-     * 载荷取基类 `BufferOwner`，因此 VAB / IBO / DeviceBuffer / 间接缓冲共用同一张表、
+     * 载荷取基类 `BufferOwner`，因此 VAB / IBO / Buffer / 间接缓冲共用同一张表、
      * 同一个域；子类由 `BufferOwner::GetBufferKind()` 判别。表的寿命归 `GraphicsContext`
      * （值成员），`BufferManager` 只是唯一的创建/释放操作方 —— 模块在
      * `ContributorRetireResources` 阶段就被销毁，表若随模块析构会在准入关闭之前
@@ -110,7 +110,7 @@ namespace hgl::vk
     public:
         virtual ~VertexBufferAllocator() = default;
 
-        virtual VulkanDevice *GetAllocatorDevice() = 0;
+        virtual Device *GetAllocatorDevice() = 0;
 
         /// 无名 VAB（顶点属性缓冲）
         virtual VAB *CreateAllocatorVAB(VkFormat format, uint32_t vertex_count,

@@ -36,7 +36,7 @@ class IndexBuffer:public BufferOwner
 
 private:
 
-    friend class VulkanDevice;
+    friend class Device;
 
     IndexBuffer(VkDevice d,const DeviceBufferData &vb,IndexType it,uint32_t _count):BufferOwner(d,vb)
     {
@@ -147,7 +147,7 @@ public:
 
     /**
      * Returns the underlying VkBuffer handle for SSBO 顶点索引绑定（sbo_index 查表路径）。
-     * Prefer this over GetBuffer() — does not require DeviceBuffer inheritance.
+     * Prefer this over GetBuffer() — does not require Buffer inheritance.
      */
     VkBuffer GetVkBuffer() const { return GetGPUBuffer()->GetVkDeviceBuffer(); }
 };//class IndexBuffer:public BufferOwner

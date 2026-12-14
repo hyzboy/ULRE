@@ -22,7 +22,7 @@ struct SwapchainFrameSync
 {
     Semaphore*   image_available  = nullptr;  ///< vkAcquireNextImageKHR signals this
     Semaphore*   render_finished  = nullptr;  ///< vkQueueSubmit signals, vkQueuePresentKHR waits
-    DeviceQueue* queue            = nullptr;  ///< fence ring in tracker; WaitLastSubmitFence = slot is free
+    Queue* queue            = nullptr;  ///< fence ring in tracker; WaitLastSubmitFence = slot is free
 };
 
 /**
@@ -61,7 +61,7 @@ class SwapchainRenderTarget : public IRenderTarget
     bool                fatal_sync_error    = false;    ///< Stop WSI reuse after device loss / failed submit
 
     SwapchainFrameSync* sync_slots          = nullptr;  ///< [slot_count] - owned
-    DeviceQueue**       images_in_flight    = nullptr;  ///< [image_count] - which slot owns each image
+    Queue**       images_in_flight    = nullptr;  ///< [image_count] - which slot owns each image
     bool                resize_required     = false;
     uint64_t            debug_capture_target = 0;
     uint64_t            debug_capture_frame = 0;
@@ -147,7 +147,7 @@ class SwapchainRenderTarget : public IRenderTarget
     CommandOwner TxOwner();
     friend class ::hgl::scene::SwapchainModule;
 
-    SwapchainRenderTarget(VulkanDevice* dev,
+    SwapchainRenderTarget(Device* dev,
                           Swapchain* sc,
                           SwapchainFrameSync* slots,
                           uint32_t slot_cnt);
@@ -228,7 +228,7 @@ public:
     Texture2D*          GetColorTexture(int index = 0)      override;
     Texture2D*          GetDepthTexture()                   override;
 
-    DeviceQueue*        GetQueue()                          override;
+    Queue*        GetQueue()                          override;
     RenderCmdBuffer*    GetRenderCmdBuffer()                 override;
 
     /// 主帧车道（A1）：主帧提交 signal，离屏 prepass await 上一次主帧的值
@@ -302,7 +302,7 @@ public:
      *
      * 本实现**不新走一条提交路径**：直接复用 `Submit()`（唯一一次驱动调用的地方），
      * 返回它在本次调用期间写入的 `last_submit_result`。差别在于 `Submit()` 从 R3-D 起
-     * 用 `DeviceQueue::SubmitDetailed` 取真实分类结果，并在其前后推进帧事务：
+     * 用 `Queue::SubmitDetailed` 取真实分类结果，并在其前后推进帧事务：
      *  - 事务预留被拒 ⇒ **不调用** `vkQueueSubmit*`，返回 `NotSubmitted`（A1 硬阻塞）；
      *  - 提交成功 ⇒ `CommitSubmitted`（既成事实，present 成败不再改写，A3）；
      *  - 确定未提交 ⇒ `CancelReservation`（不当 fatal，本帧可整体作废重试）；

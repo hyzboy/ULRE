@@ -51,7 +51,7 @@ class DeviceMemory
 
 private:
 
-    friend class VulkanDevice;
+    friend class Device;
 
     DeviceMemory(VkDevice dev,VkDeviceMemory dm,const VkMemoryRequirements &mr,const uint32 i,const uint32_t p,const VkDeviceSize cas);
 

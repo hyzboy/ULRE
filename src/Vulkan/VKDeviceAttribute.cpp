@@ -20,7 +20,7 @@ namespace
 
 void SavePipelineCacheData(VkDevice device,VkPipelineCache cache,const VkPhysicalDeviceProperties &pdp);
 
-VulkanDevAttr::VulkanDevAttr(VulkanInstance *inst,const VulkanPhyDevice *pd,VulkanSurface *s)
+DeviceAttribute::DeviceAttribute(VulkanInstance *inst,const VulkanPhyDevice *pd,VulkanSurface *s)
 {
     instance=inst;
     physical_device=pd;
@@ -38,7 +38,7 @@ VulkanDevAttr::VulkanDevAttr(VulkanInstance *inst,const VulkanPhyDevice *pd,Vulk
     use_index_control=new ResourceUseIndexControl(new ResourceUseIndex());
 }
 
-VulkanDevAttr::~VulkanDevAttr()
+DeviceAttribute::~DeviceAttribute()
 {
     // 方案 A §5 护栏：析构不作安全机制。走到这里意味着宿主没有把 Close() 推到终态，
     // 因此只记一条错误并走「兜底终态拆除」，不做任何等待或补救。
@@ -68,7 +68,7 @@ VulkanDevAttr::~VulkanDevAttr()
     }
 }
 
-void VulkanDevAttr::ReleaseLifetime() const noexcept
+void DeviceAttribute::ReleaseLifetime() const noexcept
 {
     if (lifetime_refs.fetch_sub(1) != 1)
         return;
@@ -89,53 +89,53 @@ void VulkanDevAttr::ReleaseLifetime() const noexcept
     delete const_cast<VulkanDevAttr *>(this);
 }
 
-ResourceUseIndexAccess VulkanDevAttr::AcquireUseIndex() const noexcept
+ResourceUseIndexAccess DeviceAttribute::AcquireUseIndex() const noexcept
 {
     // 控制块指针在本对象寿命内**恒定**：所有者引用只在本对象析构时归还。
     // 因此这里读到的一定是有效控制块；关闭后 `Acquire()` 自己返回空租约。
     return use_index_control ? use_index_control->Acquire() : ResourceUseIndexAccess();
 }
 
-ResourceUseIndexPin VulkanDevAttr::PinUseIndex(const bool require_open) const noexcept
+ResourceUseIndexPin DeviceAttribute::PinUseIndex(const bool require_open) const noexcept
 {
     return use_index_control ? use_index_control->Pin(require_open) : ResourceUseIndexPin();
 }
 
-ResourceUseIndexAccess VulkanDevAttr::AcquireUseIndexForRetirement() const noexcept
+ResourceUseIndexAccess DeviceAttribute::AcquireUseIndexForRetirement() const noexcept
 {
     return use_index_control ? use_index_control->AcquireForRetirement()
                              : ResourceUseIndexAccess();
 }
 
-void VulkanDevAttr::SetUseIndexAcquireBarrierForTesting(void (*fn)(void *),void *user) noexcept
+void DeviceAttribute::SetUseIndexAcquireBarrierForTesting(void (*fn)(void *),void *user) noexcept
 {
     if(use_index_control)
         use_index_control->SetAcquireBarrierForTesting(fn,user);
 }
 
-bool VulkanDevAttr::ShutdownUseIndex(const double timeout_sec) noexcept
+bool DeviceAttribute::ShutdownUseIndex(const double timeout_sec) noexcept
 {
     return use_index_control ? use_index_control->Shutdown(timeout_sec) : true;
 }
 
-bool VulkanDevAttr::CloseUseIndexRetirement(const double timeout_sec) noexcept
+bool DeviceAttribute::CloseUseIndexRetirement(const double timeout_sec) noexcept
 {
     return use_index_control ? use_index_control->CloseRetirementAdmissionAndWait(timeout_sec)
                              : true;
 }
 
-bool VulkanDevAttr::IsUseIndexRetirementOpen() const noexcept
+bool DeviceAttribute::IsUseIndexRetirementOpen() const noexcept
 {
     return use_index_control && use_index_control->IsRetirementOpen();
 }
 
-bool VulkanDevAttr::IsUseIndexRetirementSealed() const noexcept
+bool DeviceAttribute::IsUseIndexRetirementSealed() const noexcept
 {
     return use_index_control && !use_index_control->IsRetirementOpen() &&
            use_index_control->IsQuiescent();
 }
 
-bool VulkanDevAttr::BeginSubmitAdmission() const noexcept
+bool DeviceAttribute::BeginSubmitAdmission() const noexcept
 {
     hgl::MutexLock guard(&submit_admission_gate);
 
@@ -146,7 +146,7 @@ bool VulkanDevAttr::BeginSubmitAdmission() const noexcept
     return true;
 }
 
-void VulkanDevAttr::EndSubmitAdmission() const noexcept
+void DeviceAttribute::EndSubmitAdmission() const noexcept
 {
     hgl::MutexLock guard(&submit_admission_gate);
 
@@ -157,13 +157,13 @@ void VulkanDevAttr::EndSubmitAdmission() const noexcept
         submit_admission_cond.Broadcast();
 }
 
-void VulkanDevAttr::CloseSubmitAdmission() const noexcept
+void DeviceAttribute::CloseSubmitAdmission() const noexcept
 {
     hgl::MutexLock guard(&submit_admission_gate);
     submit_admission_closed = true;
 }
 
-bool VulkanDevAttr::WaitSubmitAdmitters(const double timeout_sec) const noexcept
+bool DeviceAttribute::WaitSubmitAdmitters(const double timeout_sec) const noexcept
 {
     const bool   bounded  = timeout_sec > 0.0;
     const double deadline = bounded ? hgl::GetMonotonicSec() + timeout_sec : 0.0;
@@ -186,39 +186,39 @@ bool VulkanDevAttr::WaitSubmitAdmitters(const double timeout_sec) const noexcept
     return true;
 }
 
-bool VulkanDevAttr::IsSubmitAdmissionClosed() const noexcept
+bool DeviceAttribute::IsSubmitAdmissionClosed() const noexcept
 {
     hgl::MutexLock guard(&submit_admission_gate);
     return submit_admission_closed;
 }
 
-bool VulkanDevAttr::IsSubmitAdmissionDrained() const noexcept
+bool DeviceAttribute::IsSubmitAdmissionDrained() const noexcept
 {
     hgl::MutexLock guard(&submit_admission_gate);
     return submit_admitters == 0;
 }
 
-uint32 VulkanDevAttr::UseIndexInFlightQueries() const noexcept
+uint32 DeviceAttribute::UseIndexInFlightQueries() const noexcept
 {
     return use_index_control ? use_index_control->InFlightQueryCount() : 0u;
 }
 
-uint32 VulkanDevAttr::UseIndexAccessCount() const noexcept
+uint32 DeviceAttribute::UseIndexAccessCount() const noexcept
 {
     return use_index_control ? use_index_control->AccessCount() : 0u;
 }
 
-bool VulkanDevAttr::HasUseIndex() const noexcept
+bool DeviceAttribute::HasUseIndex() const noexcept
 {
     return use_index_control && use_index_control->HasIndex();
 }
 
-bool VulkanDevAttr::IsUseIndexQuiescent() const noexcept
+bool DeviceAttribute::IsUseIndexQuiescent() const noexcept
 {
     return !use_index_control || use_index_control->IsQuiescent();
 }
 
-bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
+bool DeviceAttribute::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
                                    double use_index_timeout_sec)
 {
     if(vk_closed)
@@ -333,7 +333,7 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
             GLogInfo(u8"设备销毁时 %u 个提交环已注销，记录/fence 由追踪器保活至设备销毁（非泄漏）",ring_verdict.kept_alive);
         }
 
-        // 追踪器可能被其它线程读取（`VulkanDevAttr::WithTracker`）：销毁必须与
+        // 追踪器可能被其它线程读取（`DeviceAttribute::WithTracker`）：销毁必须与
         // 那些读取互斥，不能只依赖「命令单元一定先于设备拆除」的约定。
         {
             hgl::MutexLock guard(&context_lock);
@@ -369,7 +369,7 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
 
     if(primary_pool)
     {
-        VulkanDevice *owner = VulkanDevice::FromDevice(device);
+        VulkanDevice *owner = Device::FromDevice(device);
         if (owner)
             owner->UntrackObject(VK_OBJECT_TYPE_COMMAND_POOL, (uint64_t)(uintptr_t)primary_pool);
         vkDestroyCommandPool(device,primary_pool,nullptr);
@@ -378,7 +378,7 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
 
     if(transfer_cmd_pool && transfer_cmd_pool != primary_pool)
     {
-        VulkanDevice *owner = VulkanDevice::FromDevice(device);
+        VulkanDevice *owner = Device::FromDevice(device);
         if (owner)
             owner->UntrackObject(VK_OBJECT_TYPE_COMMAND_POOL, (uint64_t)(uintptr_t)transfer_cmd_pool);
         vkDestroyCommandPool(device,transfer_cmd_pool,nullptr);
@@ -409,7 +409,7 @@ bool VulkanDevAttr::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
     return true;
 }
 
-int VulkanDevAttr::GetMemoryType(uint32_t typeBits,VkMemoryPropertyFlags properties) const
+int DeviceAttribute::GetMemoryType(uint32_t typeBits,VkMemoryPropertyFlags properties) const
 {
     return physical_device->GetMemoryType(typeBits,properties);
 }

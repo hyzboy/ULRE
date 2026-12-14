@@ -73,7 +73,7 @@ VulkanInstance *CreateInstance(const U8String &app_name,VKDebugOut *out,CreateIn
     return(new VulkanInstance(inst,out));
 }
 
-VulkanInstance::VulkanInstance(VkInstance i,VKDebugOut *out)
+Instance::Instance(VkInstance i,VKDebugOut *out)
 {
     inst=i;
 
@@ -95,7 +95,7 @@ VulkanInstance::VulkanInstance(VkInstance i,VKDebugOut *out)
     GetDeviceProcAddr = (PFN_vkGetDeviceProcAddr)vkGetInstanceProcAddr(inst, "vkGetDeviceProcAddr");
 }
 
-VulkanInstance::~VulkanInstance()
+Instance::~Instance()
 {
     SAFE_CLEAR(debug_out);
 
@@ -103,7 +103,7 @@ VulkanInstance::~VulkanInstance()
     vkDestroyInstance(inst,nullptr);
 }
 
-const VulkanPhyDevice *VulkanInstance::GetDevice(VkPhysicalDeviceType type)const
+const VulkanPhyDevice *Instance::GetDevice(VkPhysicalDeviceType type)const
 {
     for(VulkanPhyDevice *pd:physical_devices)
         if(pd->GetDeviceType()==type)

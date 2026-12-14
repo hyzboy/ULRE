@@ -11,7 +11,7 @@ namespace hgl::vk{
  *
  * CN: 将任意 C++ 结构体数组直接映射到 GPU SSBO 缓冲区，提供：
  * 1. 类型安全的 operator[] 元素访问（像访问普通 C++ 数组一样）
- * 2. 脏范围只交 L2（IGPUBuffer::MarkDirty），视图不自持 dirty
+ * 2. 脏范围只交 L2（GPUBuffer::MarkDirty），视图不自持 dirty
  * 3. 统一的 Commit 接口 = 把窗口范围标脏（兼容所有缓冲实现）
  * 4. 窗口（Map/Unmap 或外部内存）由 BufferView 统一管理
  * 5. 元素窗口 (element_offset, element_count) + Bind 重绑：视图可指向 buffer 的任意段
@@ -50,7 +50,7 @@ private:
     // 数据源的生命周期也不在本类：buffer/gpu_buf 只是引用
     // （外部窗口模式连 buffer 都没有）——views never own their source.
 
-    friend class VulkanDevice;
+    friend class Device;
 
 private:
 
@@ -275,7 +275,7 @@ public:
      */
     bool IsDirty() const
     {
-        const IGPUBuffer *upload = GetGPUBuffer();
+        const GPUBuffer *upload = GetGPUBuffer();
         return upload ? upload->IsDirty() : false;
     }
 

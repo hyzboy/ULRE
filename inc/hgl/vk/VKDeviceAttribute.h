@@ -18,14 +18,14 @@
 namespace hgl::vk{
 class SubmissionTracker;
 class ResourceUseIndex;
-struct VulkanDevAttr
+struct DeviceAttribute
 {
-    VulkanInstance *                    instance        =nullptr;
-    const VulkanPhyDevice *             physical_device =nullptr;
+    Instance *                    instance        =nullptr;
+    const PhysicalDevice *             physical_device =nullptr;
 
     VkPhysicalDeviceDriverPropertiesKHR driver_properties;
 
-    VulkanSurface *                     surface         =nullptr;
+    Surface *                     surface         =nullptr;
 
     uint32_t                            graphics_family_index = 0;
     uint32_t                            transfer_family_index = 0;
@@ -44,7 +44,7 @@ struct VulkanDevAttr
     VkDevice                            device          =VK_NULL_HANDLE;
     /// 设备实例代际：进程内单调唯一，用于拒绝跨设备生命周期的陈旧提交凭据。
     uint64_t                            device_generation = 0;
-    /// 提交追踪器（方案 A §4.1）：本设备所有 DeviceQueue wrapper 的提交记录、
+    /// 提交追踪器（方案 A §4.1）：本设备所有 Queue wrapper 的提交记录、
     /// fence 环所有权与物理队列同步域的唯一权威。与 device 同生命周期，
     /// 创建于设备成功创建之后，销毁于 vkDestroyDevice 之前（wrapper 必须先注销）。
     SubmissionTracker *                 submission_tracker = nullptr;
@@ -62,7 +62,7 @@ private:
     ResourceUseIndexControl *           use_index_control  = nullptr;
 
     /**
-     * 对象寿命引用计数（owner + 每个 `VulkanDevAttrAccess` 令牌各一份）。
+     * 对象寿命引用计数（owner + 每个 `DeviceAttributeAccess` 令牌各一份）。
      *
      * 为什么不能只给「门 + 索引」加引用：调用方在 `AcquireUseIndex()` 里先读
      * `use_index_control` 这个**位于本对象内部**的指针。若本对象先被 delete，
@@ -75,7 +75,7 @@ private:
     /// 跨线程访问共用。销毁追踪器必须持有它。
     mutable hgl::Mutex                  context_lock;
 
-    /// 提交准入窗口：`DeviceQueue::SubmitDetailed` 从准入到 `CommitSubmission`
+    /// 提交准入窗口：`Queue::SubmitDetailed` 从准入到 `CommitSubmission`
     /// 全程持有。关闭线程先封门，再等待这些窗口退出——仅检查一个布尔位后
     /// 直接 `vkQueueSubmit` 会留下「已检查、尚未提交」的竞态。
     mutable hgl::Mutex                  submit_admission_gate;
@@ -83,7 +83,7 @@ private:
     mutable uint32                      submit_admitters = 0;
     mutable bool                        submit_admission_closed = false;
 
-    /// 由 `VulkanDevice` 构造时置位：只有它拥有的属性才允许由引用计数删除。
+    /// 由 `Device` 构造时置位：只有它拥有的属性才允许由引用计数删除。
     bool                                heap_owned = false;
 
 public:
@@ -103,7 +103,7 @@ public:
     bool IsSubmitAdmissionDrained() const noexcept;
 
 public:
-    /// `VulkanDevice` 专用：声明本属性由设备堆分配并拥有主人引用。
+    /// `Device` 专用：声明本属性由设备堆分配并拥有主人引用。
     void MarkHeapOwned() noexcept { heap_owned = true; }
 
     /// 取得一份寿命引用（必须在本对象已被证明存活时调用，通常是创建边界）。
@@ -112,7 +112,7 @@ public:
     /**
      * 归还一份寿命引用；归零时若本对象由设备拥有且 Vk 上下文已拆除，则析构。
      *
-     * 未拆除时**不**析构：`~VulkanDevAttr` 会进入兜底 Vk 拆除，不能在任意线程
+     * 未拆除时**不**析构：`~DeviceAttribute` 会进入兜底 Vk 拆除，不能在任意线程
      * （可能是最后一个份额的析构线程）执行 Vk 调用。此时如实记录「整组保留」。
      */
     void ReleaseLifetime() const noexcept;
@@ -165,19 +165,19 @@ public:
 
 public:
 
-    VulkanDevAttr(VulkanInstance *inst,const VulkanPhyDevice *pd,VulkanSurface *s);
-    ~VulkanDevAttr();
+    DeviceAttribute(Instance *inst,const PhysicalDevice *pd,Surface *s);
+    ~DeviceAttribute();
 
     /**
      * R2-B：把原本埋在析构里的 Vk 设备级拆除，改为可被关闭仲裁器调用的显式阶段。
      *
      * @param force_tracker 仅供析构兜底使用：tracker 未通过可重试关闭闸（§4.6 修订）
-     *                      时仍强行进入终态。`VulkanDevice::Close()` 必须传 false，
+     *                      时仍强行进入终态。`Device::Close()` 必须传 false，
      *                      这样 Blocked/Error 路径下 Vk 句柄一个都不销毁（§3.3-3）。
      * @param use_index_timeout_sec 用途索引排空的总预算（秒）；非正数只做一次
      *                      非阻塞检查。仅在 `force_tracker=false` 时允许返回 false。
      * @note 幂等：已拆除时直接返回 true。
-     * @note 前置约束：所有 DeviceQueue wrapper 必须先注销，故本阶段在仲裁里位于
+     * @note 前置约束：所有 Queue wrapper 必须先注销，故本阶段在仲裁里位于
      *       DestroyDependents 之后（tracker 销毁晚于 wrapper、早于 vkDestroyDevice）。
      *       索引的准入关闭与排空**不**在这里做唯一决策：仲裁在 DestroyDependents
      *       之前有独立的 DrainUseIndex 阶段，本方法只做幂等复核。
@@ -276,7 +276,7 @@ public:
     {
         return instance->GetDeviceProc<T>(device,name);
     }
-};//class VulkanDevAttr
+};//class DeviceAttribute
 
     /**
      * 设备属性的稳定寿命令牌。
@@ -286,31 +286,31 @@ public:
      * 偶然有效。设备关闭会先封住索引准入，因此晚到的 `AcquireUseIndex()` 仍是
      * 空租约 —— 保活不等于重新开放准入。
      */
-    class VulkanDevAttrAccess
+    class DeviceAttributeAccess
     {
-        const VulkanDevAttr *attr = nullptr;
+        const DeviceAttribute *attr = nullptr;
 
     public:
 
-        VulkanDevAttrAccess() = default;
+        DeviceAttributeAccess() = default;
 
-        explicit VulkanDevAttrAccess(const VulkanDevAttr *a) noexcept
+        explicit DeviceAttributeAccess(const DeviceAttribute *a) noexcept
             : attr(a)
         {
             if (attr)
                 attr->RetainLifetime();
         }
 
-        VulkanDevAttrAccess(const VulkanDevAttrAccess &) = delete;
-        VulkanDevAttrAccess &operator=(const VulkanDevAttrAccess &) = delete;
+        DeviceAttributeAccess(const DeviceAttributeAccess &) = delete;
+        DeviceAttributeAccess &operator=(const DeviceAttributeAccess &) = delete;
 
-        VulkanDevAttrAccess(VulkanDevAttrAccess &&other) noexcept
+        DeviceAttributeAccess(DeviceAttributeAccess &&other) noexcept
             : attr(other.attr)
         {
             other.attr = nullptr;
         }
 
-        VulkanDevAttrAccess &operator=(VulkanDevAttrAccess &&other) noexcept
+        DeviceAttributeAccess &operator=(DeviceAttributeAccess &&other) noexcept
         {
             if (this == &other)
                 return *this;
@@ -321,20 +321,20 @@ public:
             return *this;
         }
 
-        ~VulkanDevAttrAccess() { Reset(); }
+        ~DeviceAttributeAccess() { Reset(); }
 
         void Reset() noexcept
         {
             if (!attr)
                 return;
 
-            const VulkanDevAttr *const releasing = attr;
+            const DeviceAttribute *const releasing = attr;
             attr = nullptr;
             releasing->ReleaseLifetime();
         }
 
-        const VulkanDevAttr *Get() const noexcept { return attr; }
-        const VulkanDevAttr *operator->() const noexcept { return attr; }
+        const DeviceAttribute *Get() const noexcept { return attr; }
+        const DeviceAttribute *operator->() const noexcept { return attr; }
         explicit operator bool() const noexcept { return attr != nullptr; }
     };
 }//namespace hgl::vk

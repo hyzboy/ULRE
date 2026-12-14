@@ -53,7 +53,7 @@ namespace hgl::vk
      * @param out_pixels 输出原始像素字节（尺寸 = row_pitch * height）
      * @param out_info 可选：尺寸/格式/步长信息
      */
-    bool ReadbackTexture(VulkanDevice *device, Texture *tex,
+    bool ReadbackTexture(Device *device, Texture *tex,
                          hgl::ValueArray<uint8_t> &out_pixels,
                          TextureReadbackInfo *out_info = nullptr);
 
@@ -106,7 +106,7 @@ namespace hgl::vk
      * @param out_error    失败原因（稳定字符串）
      * @return 全部条目成功才为 true
      */
-    bool ReadbackTextureBatch(VulkanDevice *device,
+    bool ReadbackTextureBatch(Device *device,
                               TextureBatchReadbackItem *items,
                               uint32_t count,
                               hgl::ValueArray<uint8_t> &out_pixels,
@@ -125,7 +125,7 @@ namespace hgl::vk
     uint32_t GetPendingReadbackRetirementCount();
 
     /// 指定设备的挂账数量（不创建账本）。多设备时必须用这个重载，不能取全局和。
-    uint32_t GetPendingReadbackRetirementCount(VulkanDevice *device);
+    uint32_t GetPendingReadbackRetirementCount(Device *device);
 }//namespace hgl::vk
 
 #include<hgl/vk/VkFwd.h>

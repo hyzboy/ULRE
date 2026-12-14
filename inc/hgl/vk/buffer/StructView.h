@@ -41,7 +41,7 @@ template<typename T>
 class StructView:public BufferView
 {
 private:
-    friend class VulkanDevice;
+    friend class Device;
 
 public:
     VkDeviceSize aligned_size = 0;      ///< 映射窗口字节数（= buffer 大小）
@@ -270,8 +270,8 @@ private:
     }
 
     /**
-     * CN: 代理 DeviceBuffer::Write 方法 - 用于部分数据更新
-     * EN: Proxy DeviceBuffer::Write method - for partial data update
+     * CN: 代理 Buffer::Write 方法 - 用于部分数据更新
+     * EN: Proxy Buffer::Write method - for partial data update
      * 用于更新结构体中的某个字段而不是整个结构体
      */
 public:

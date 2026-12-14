@@ -165,7 +165,7 @@ public:
 
 public: // Command Buffer
 
-    DeviceQueue *       GetQueue            ()override{return data ? data->GetQueue() : nullptr;}
+    Queue *       GetQueue            ()override{return data ? data->GetQueue() : nullptr;}
 
     /// 本 RT 的车道（离屏 pass 的完成时点，主帧提交 await 它）
     Semaphore *         GetLane             ()override{return data ? data->GetLane() : nullptr;}
@@ -204,7 +204,7 @@ public: // Command Buffer
                 DebugCaptureQueue::FailQueued(debug_capture_target,"recording_failed");
 #endif
             ClearQueueSubmission(SyncSubmitStatus::NotSubmitted);
-            DeviceQueue *queue=data->GetQueue();
+            Queue *queue=data->GetQueue();
             return(SubmitResult::NotSubmitted(queue?queue->GetInstanceId():0u,"recording_invalid"));
         }
 
@@ -217,7 +217,7 @@ public: // Command Buffer
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if(debug_capture_target)
         {
-            DeviceQueue *queue=data->GetQueue();
+            Queue *queue=data->GetQueue();
             const bool same_queue=queue && data->device
                 && static_cast<VkQueue>(*queue)==data->device->GetGraphicsQueue();
             // 每个已声明附件都要满足原来只作用于 color[0] 的"帧外可读"判据（批次 D2 扩到 MRT 全槽）
@@ -261,7 +261,7 @@ public: // Command Buffer
 
     bool                WaitQueue           ()override
     {
-        DeviceQueue *q = GetQueue();
+        Queue *q = GetQueue();
         return q ? q->WaitQueue() : false;
     }
 

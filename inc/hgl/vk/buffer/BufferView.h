@@ -7,7 +7,7 @@
 
 namespace hgl::vk{
 
-class VulkanDevice;
+class Device;
 
 /**
  * BufferViewAccess —— 一次显式访问的凭证（move-only，RAII 归还）。
@@ -108,7 +108,7 @@ public:
  *     绝不返回悬垂引用；
  *   * 动作类入口（`MapWindow` / `MarkWindowDirty` / `Write` / `Flush`）⇒ 判死时 no-op。
  * 析构路径 `~BufferView → UnmapWindow` 尤其不能碰 `gpu_buf`：载荷先死时那块
- * `IGPUBuffer` 已随 `~BufferOwner` 释放，解引用即 UAF —— 映射随之作废，跳过即可。
+ * `GPUBuffer` 已随 `~BufferOwner` 释放，解引用即 UAF —— 映射随之作废，跳过即可。
  *
  * 门开不等于永久安全：视图级复核只保证「调用这一刻」的可用性（单线程语义精确）。
  * 需要跨越回收点（退役环、延迟销毁）继续持有可写指针时，用 `BeginAccess()` 取一次
@@ -126,7 +126,7 @@ public:
  *   2. 外部内存（AttachWindow()）——Arena/池行段直接给出 CPU 基址，不经 Map/Unmap。
  * 各视图不再各自保存 mapped_pointer，只在窗口上做自己的类型化语法。
  *
- * 脏标记只走 L2：MarkWindowDirty() → IGPUBuffer::MarkDirty(窗口范围)。
+ * 脏标记只走 L2：MarkWindowDirty() → GPUBuffer::MarkDirty(窗口范围)。
  * 视图【不再自持 dirty】（消除与 L2 的双记账）；提交/上传由
  * ECS RenderBufferUploadSystem 按 L2 的脏范围统一执行。
  */
@@ -134,7 +134,7 @@ class BufferView
 {
 protected:
     BufferOwner *buffer  = nullptr;  // descriptor / GetBuffer() / static_cast — 非拥有
-    IGPUBuffer   *gpu_buf = nullptr;   // 写路径专用，SetBuffer() 时同步赋值
+    GPUBuffer   *gpu_buf = nullptr;   // 写路径专用，SetBuffer() 时同步赋值
 
     // ---- 绑定身份：视图指向的到底是「哪一块分配的哪一段、第几代」----
     // 只存裸 buffer 指针的视图无法区分「同一个对象」与「同址重建的新对象」，
@@ -293,13 +293,13 @@ public:
     }
 
     /**
-     * Returns the cached IGPUBuffer* for CPU writes.
+     * Returns the cached GPUBuffer* for CPU writes.
      * Populated by SetBuffer(); nullptr for pure device-local buffers (no upload path).
      *
-     * 数据源已判死时同样给 nullptr：那块 `IGPUBuffer` 可能已随载荷一起释放。
+     * 数据源已判死时同样给 nullptr：那块 `GPUBuffer` 可能已随载荷一起释放。
      */
-    IGPUBuffer       *GetGPUBuffer()       { return AccessAllowed() ? gpu_buf : nullptr; }
-    const IGPUBuffer *GetGPUBuffer() const { return AccessAllowed() ? gpu_buf : nullptr; }
+    GPUBuffer       *GetGPUBuffer()       { return AccessAllowed() ? gpu_buf : nullptr; }
+    const GPUBuffer *GetGPUBuffer() const { return AccessAllowed() ? gpu_buf : nullptr; }
 
     // ===== 窗口访问：各视图用它实现自己的数据语法 =====
 

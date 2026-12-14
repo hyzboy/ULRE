@@ -2,7 +2,7 @@
 #include<hgl/vk/buffer/StagedBuffer.h>   // complete type for ~StagedBuffer via IGPUBuffer*
 #include<hgl/vk/buffer/ReBarBuffer.h>    // complete type for ~ReBarBuffer via IGPUBuffer*
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include<hgl/vk/VKDevice.h>              // VulkanDevice::FromDevice / UntrackObject
+#include<hgl/vk/VKDevice.h>              // Device::FromDevice / UntrackObject
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
@@ -32,7 +32,7 @@ BufferOwner::~BufferOwner()
         // 与 StagedBuffer / ReBarBuffer 同一口径：销毁前先注销对象台账，
         // 否则纯 device-local 缓冲（无 staged_source，如 GPUDeviceLocal 的 IBO）
         // 会在设备析构时留下一条陈旧的 BUFFER 记录，被报成假泄漏。
-        VulkanDevice *owner = VulkanDevice::FromDevice(device);
+        VulkanDevice *owner = Device::FromDevice(device);
         if (owner && buf.buffer)
             owner->UntrackObject(VK_OBJECT_TYPE_BUFFER, (uint64_t)(uintptr_t)buf.buffer);
 

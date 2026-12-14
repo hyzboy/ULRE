@@ -21,7 +21,7 @@ public:
 // 身份**上：VkShaderModule 句柄值在模块销毁后可被新建模块复用（与已修复的
 // resolvedRuntimePipelineMap 无 program 键控同构），用句柄做键会把不同的 shader
 // 判成同一个 pipeline → 复用错误管线。模块创建时登记、析构时注销（D2）。
-void VulkanDevice::RegisterShaderModuleHash(VkShaderModule module, uint64_t content_hash)
+void Device::RegisterShaderModuleHash(VkShaderModule module, uint64_t content_hash)
 {
     if(module == VK_NULL_HANDLE)
         return;
@@ -31,7 +31,7 @@ void VulkanDevice::RegisterShaderModuleHash(VkShaderModule module, uint64_t cont
     shader_module_hashes[(uint64_t)(uintptr_t)module] = content_hash;
 }
 
-void VulkanDevice::UnregisterShaderModuleHash(VkShaderModule module)
+void Device::UnregisterShaderModuleHash(VkShaderModule module)
 {
     if(module == VK_NULL_HANDLE)
         return;
@@ -41,7 +41,7 @@ void VulkanDevice::UnregisterShaderModuleHash(VkShaderModule module)
     shader_module_hashes.erase((uint64_t)(uintptr_t)module);
 }
 
-uint64_t VulkanDevice::GetShaderModuleHash(VkShaderModule module)const
+uint64_t Device::GetShaderModuleHash(VkShaderModule module)const
 {
     if(module == VK_NULL_HANDLE)
         return 0;
@@ -52,7 +52,7 @@ uint64_t VulkanDevice::GetShaderModuleHash(VkShaderModule module)const
     return it == shader_module_hashes.end() ? 0 : it->second;
 }
 
-ShaderModule *VulkanDevice::CreateShaderModule(VkShaderStageFlagBits shader_stage_flag_bit,const uint32_t *spv_data,const size_t spv_size)
+ShaderModule *Device::CreateShaderModule(VkShaderStageFlagBits shader_stage_flag_bit,const uint32_t *spv_data,const size_t spv_size)
 {
     if(!spv_data||spv_size<4)return(nullptr);
 
@@ -83,7 +83,7 @@ ShaderModule::ShaderModule(VkDevice dev,VkPipelineShaderStageCreateInfo *sci,uin
 
 ShaderModule::~ShaderModule()
 {
-    VulkanDevice *owner = VulkanDevice::FromDevice(device);
+    VulkanDevice *owner = Device::FromDevice(device);
     if (owner)
     {
         owner->UnregisterShaderModuleHash(stage_create_info->module);

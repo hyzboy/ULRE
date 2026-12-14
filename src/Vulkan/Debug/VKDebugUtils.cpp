@@ -42,7 +42,7 @@ void DebugUtils::SetName(VkObjectType type,uint64_t handle,const char *name)
 
     duf.SetName(device,&name_info);
 
-    VulkanDevice *owner = VulkanDevice::FromDevice(device);
+    VulkanDevice *owner = Device::FromDevice(device);
     if (owner)
         owner->TrackObjectWithoutLocation(type, handle, name);
 }

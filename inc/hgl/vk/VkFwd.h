@@ -80,12 +80,12 @@ namespace hgl::vk
     struct DepthStencilTextureCreateInfo;
     struct DepthTextureCreateInfo;
     class Device;
-    class DeviceBuffer;
+    class Buffer;
     struct DeviceBufferData;
     struct DeviceClosePolicy;
     struct DeviceCloseReport;
     class DeviceMemory;
-    class DeviceQueue;
+    class Queue;
     class DeviceQueueCompletionOracle;
     class DeviceRenderPassManage;
     struct DeviceRetireVerdict;
@@ -105,7 +105,7 @@ namespace hgl::vk
     struct GpuSubmissionToken;
     class IDeviceCloseContributor;
     class IDeviceCloseHooks;
-    class IGPUBuffer;
+    class GPUBuffer;
     class IRenderTarget;
     class ISubmissionProbe;
     class ISubmissionQuerySource;
@@ -235,16 +235,33 @@ namespace hgl::vk
     struct VertexAttribDataPtr;
     class VertexBufferAllocator;
     struct VertexInputFormat;
-    class VulkanCmdBuffer;
-    struct VulkanColorSpace;
-    struct VulkanDevAttr;
-    class VulkanDevAttrAccess;
-    class VulkanDevice;
-    class VulkanDeviceCreater;
-    struct VulkanFormat;
-    struct VulkanHardwareRequirement;
-    class VulkanInstance;
-    class VulkanPhyDevice;
-    class VulkanSurface;
+    class CommandBuffer;
+    struct ColorSpace;
+    struct DeviceAttribute;
+    class DeviceAttributeAccess;
+    class Device;
+    class DeviceCreator;
+    struct Format;
+    struct HardwareRequirement;
+    class Instance;
+    class PhysicalDevice;
+    class Surface;
+
+    // Phase R1 legacy-name aliases: keep existing call sites compiling while
+    // consumers migrate to the canonical names above.
+    using VulkanInstance            = Instance;
+    using VulkanDevice              = Device;
+    using VulkanPhyDevice           = PhysicalDevice;
+    using VulkanSurface             = Surface;
+    using VulkanDeviceCreater       = DeviceCreator;
+    using VulkanHardwareRequirement = HardwareRequirement;
+    using VulkanDevAttr             = DeviceAttribute;
+    using VulkanDevAttrAccess       = DeviceAttributeAccess;
+    using VulkanFormat              = Format;
+    using VulkanColorSpace          = ColorSpace;
+    using VulkanCmdBuffer           = CommandBuffer;
+    using DeviceQueue               = Queue;
+    using IGPUBuffer                = GPUBuffer;
+    using DeviceBuffer              = Buffer;
 }
 

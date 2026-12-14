@@ -9,9 +9,9 @@ namespace hgl::vk
     /**
      * RingLayout — 静态段 + 动态段×帧数 的**环形行布局算术**
      *
-     * L2 侧的工具类（不实现 IGPUBuffer）：只回答"这一帧的动态段落在哪一行"与
+     * L2 侧的工具类（不实现 GPUBuffer）：只回答"这一帧的动态段落在哪一行"与
      * "整块需要多少行"。缓冲本体与其写入由调用方持有并经
-     * DeviceBuffer::GetGPUBuffer() 完成——本类不持有 buffer，也不做 Map/Write。
+     * Buffer::GetGPUBuffer() 完成——本类不持有 buffer，也不做 Map/Write。
      */
     class RingLayout
     {

@@ -86,10 +86,10 @@ namespace
         for(const char *ext_name:require_ext_list)
             ext_list->Add(ext_name);
 
-        if(require.lineRasterization>=VulkanHardwareRequirement::SupportLevel::Want)
+        if(require.lineRasterization>=HardwareRequirement::SupportLevel::Want)
             ext_list->Add(VK_EXT_LINE_RASTERIZATION_EXTENSION_NAME);
 
-        if(require.texture_compression.PVRTC>=VulkanHardwareRequirement::SupportLevel::Want)                   //前面检测过了，所以这里不用再次检测是否支持
+        if(require.texture_compression.PVRTC>=HardwareRequirement::SupportLevel::Want)                   //前面检测过了，所以这里不用再次检测是否支持
             ext_list->Add(VK_IMG_FORMAT_PVRTC_EXTENSION_NAME);
 
         if(enable_descriptor_buffer)
@@ -101,8 +101,8 @@ namespace
     void SetDeviceFeatures(VkPhysicalDeviceFeatures *features,const VkPhysicalDeviceFeatures &pdf,const VulkanHardwareRequirement &require)
     {
         #define FEATURE_COPY(name)  features->name=pdf.name;
-        #define REQURE_FEATURE_COPY(name) if(require.name>=VulkanHardwareRequirement::SupportLevel::Want)features->name=pdf.name;
-        #define REQURE_TEXTURE_FEATURE_COPY(name) if(require.texture_compression.name>=VulkanHardwareRequirement::SupportLevel::Want)features->textureCompression##name=pdf.textureCompression##name;
+        #define REQURE_FEATURE_COPY(name) if(require.name>=HardwareRequirement::SupportLevel::Want)features->name=pdf.name;
+        #define REQURE_TEXTURE_FEATURE_COPY(name) if(require.texture_compression.name>=HardwareRequirement::SupportLevel::Want)features->textureCompression##name=pdf.textureCompression##name;
 
         FEATURE_COPY(multiDrawIndirect);
         FEATURE_COPY(samplerAnisotropy);
@@ -162,7 +162,7 @@ namespace
 
         if(vkCreateCommandPool(device,&cmd_pool_info,nullptr,&cmd_pool)==VK_SUCCESS)
         {
-            VulkanDevice *owner = VulkanDevice::FromDevice(device);
+            VulkanDevice *owner = Device::FromDevice(device);
             if (owner)
                 owner->TrackObject(VK_OBJECT_TYPE_COMMAND_POOL, (uint64_t)(uintptr_t)cmd_pool, "CommandPool");
             return cmd_pool;
@@ -336,12 +336,12 @@ constexpr size_t VK_DRIVER_ID_RANGE_SIZE=VK_DRIVER_ID_END_RANGE-VK_DRIVER_ID_BEG
 void OutputPhysicalDeviceCaps(const VulkanPhyDevice *);
 #endif//_DEBUG
 
-bool VulkanDeviceCreater::IsDescriptorBufferSupported() const
+bool DeviceCreator::IsDescriptorBufferSupported() const
 {
     if(!physical_device || !physical_device->SupportDescriptorBuffer())
         return false;
 
-    if(require.descriptorBuffer == VulkanHardwareRequirement::SupportLevel::DontCare)
+    if(require.descriptorBuffer == HardwareRequirement::SupportLevel::DontCare)
         return false;
 
     // RenderDoc 截获环境下（加载了 renderdoc.dll 或设置了环境变量）自动禁用 Descriptor Buffer，回退到标准的 DescriptorPool 模式保证截帧正常
@@ -373,7 +373,7 @@ bool VulkanDeviceCreater::IsDescriptorBufferSupported() const
     return true;
 }
 
-VkDevice VulkanDeviceCreater::CreateDevice(const uint32_t graphics_family)
+VkDevice DeviceCreator::CreateDevice(const uint32_t graphics_family)
 {
     const uint32_t transfer_family = physical_device->GetTransferFamilyIndex(graphics_family);
 
@@ -539,7 +539,7 @@ VkDevice VulkanDeviceCreater::CreateDevice(const uint32_t graphics_family)
         vulkan14_features.pNext = const_cast<void*>(static_cast<const void*>(create_info.pNext));
 
         if(physical_device->SupportU8Index()
-         &&require.fullDrawIndexUint8>=VulkanHardwareRequirement::SupportLevel::Want)
+         &&require.fullDrawIndexUint8>=HardwareRequirement::SupportLevel::Want)
         {
             vulkan14_features.indexTypeUint8 = dev14.indexTypeUint8;
         }
@@ -599,7 +599,7 @@ VkDevice VulkanDeviceCreater::CreateDevice(const uint32_t graphics_family)
     return nullptr;
 }
 
-void VulkanDeviceCreater::ChooseSurfaceFormat()
+void DeviceCreator::ChooseSurfaceFormat()
 {
     const VkSurfaceFormatList &surface_formats_list=surface->GetFormats();
 
@@ -644,7 +644,7 @@ void VulkanDeviceCreater::ChooseSurfaceFormat()
 #endif//_DEBUG
 }
 
-VulkanDevice *VulkanDeviceCreater::CreateRenderDevice()
+VulkanDevice *DeviceCreator::CreateRenderDevice()
 {
     VulkanDevAttr *device_attr=new VulkanDevAttr(instance,physical_device,surface);
 
@@ -676,19 +676,19 @@ VulkanDevice *VulkanDeviceCreater::CreateRenderDevice()
     ChooseSurfaceFormat();
 
     if(physical_device->SupportU8Index()
-     &&require.fullDrawIndexUint8>=VulkanHardwareRequirement::SupportLevel::Want)
+     &&require.fullDrawIndexUint8>=HardwareRequirement::SupportLevel::Want)
     {
         device_attr->uint8_index_type=true;
     }
 
     if(physical_device->SupportU32Index()
-     &&require.fullDrawIndexUint32>=VulkanHardwareRequirement::SupportLevel::Want)
+     &&require.fullDrawIndexUint32>=HardwareRequirement::SupportLevel::Want)
     {
         device_attr->uint32_index_type=true;
     }
 
     if(physical_device->SupportWideLines()
-        || require.wideLines >= VulkanHardwareRequirement::SupportLevel::Want)
+        || require.wideLines >= HardwareRequirement::SupportLevel::Want)
     {
         device_attr->wide_lines = true;
     }
@@ -860,7 +860,7 @@ VulkanDevice *VulkanDeviceCreater::CreateRenderDevice()
     return device;
 }
 
-VulkanDeviceCreater::VulkanDeviceCreater(   VulkanInstance *vi,
+DeviceCreator::DeviceCreator(   VulkanInstance *vi,
                                             Window *win,
                                             const VulkanHardwareRequirement *req,
                                             const PreferFormats *spf_color,
@@ -880,7 +880,7 @@ VulkanDeviceCreater::VulkanDeviceCreater(   VulkanInstance *vi,
         mem_copy(require,*req);
 }
 
-bool VulkanDeviceCreater::ChoosePhysicalDevice()
+bool DeviceCreator::ChoosePhysicalDevice()
 {
     physical_device=nullptr;
 
@@ -891,7 +891,7 @@ bool VulkanDeviceCreater::ChoosePhysicalDevice()
     return physical_device;
 }
 
-bool VulkanDeviceCreater::RequirementCheck()
+bool DeviceCreator::RequirementCheck()
 {
     const VkPhysicalDeviceLimits &limits=physical_device->GetLimits();
 
@@ -917,7 +917,7 @@ bool VulkanDeviceCreater::RequirementCheck()
     const VkPhysicalDeviceFeatures &features10=physical_device->GetFeatures10();
     const VkPhysicalDeviceVulkan13Features &features13=physical_device->GetFeatures13();
 
-#define VHRC(name,check) if(require.name>=VulkanHardwareRequirement::SupportLevel::Must&&(!check))return(false);
+#define VHRC(name,check) if(require.name>=HardwareRequirement::SupportLevel::Must&&(!check))return(false);
 
     #define VHRC_F10(name) VHRC(name,features10.name)
     #define VHRC_PDE(name,pdename) VHRC(name,physical_device->CheckExtensionSupport(VK_##pdename##_EXTENSION_NAME))
@@ -1021,7 +1021,7 @@ bool VulkanDeviceCreater::RequirementCheck()
     return(true);
 }
 
-VulkanDevice *VulkanDeviceCreater::Create()
+VulkanDevice *DeviceCreator::Create()
 {
     if(!instance||!window)
         return(nullptr);

@@ -44,7 +44,7 @@ namespace hgl::vk
     /**
      * 提交完成判定器（设备侧实现）。
      *
-     * 本类不依赖 `DeviceQueue` / `SubmissionTracker`，只依赖这一个抽象 ——
+     * 本类不依赖 `Queue` / `SubmissionTracker`，只依赖这一个抽象 ——
      * 这样退役逻辑可以在无设备的台架上被完整验证（P3-2）。
      */
     class SubmissionCompletionOracle

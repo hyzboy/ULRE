@@ -6,9 +6,9 @@
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
-class VulkanSurface;
+class Surface;
 
-struct VulkanHardwareRequirement
+struct HardwareRequirement
 {
     enum class SupportLevel
     {
@@ -112,7 +112,7 @@ struct VulkanHardwareRequirement
 
 public:
 
-    VulkanHardwareRequirement()
+    HardwareRequirement()
     {
         mem_zero(*this);
 
@@ -256,15 +256,15 @@ constexpr const PreferColorSpaces PreferLinear      {SwapchainPreferColorSpacesL
 * Vulkan设备创建器<br>
 * 将此功能定义为类是为了让开发者方便重载处理
 */
-class VulkanDeviceCreater
+class DeviceCreator
 {
 protected:
 
-    VulkanInstance *instance;
+    Instance *instance;
     Window *window;
-    const VulkanPhyDevice *physical_device;
+    const PhysicalDevice *physical_device;
 
-    VulkanHardwareRequirement require;
+    HardwareRequirement require;
 
     VkExtent2D extent;
 
@@ -272,7 +272,7 @@ protected:
     const PreferColorSpaces *   perfer_color_spaces;
     const PreferFormats *       perfer_depth_formats;
 
-    VulkanSurface *surface;
+    Surface *surface;
 
     VkSurfaceFormatKHR surface_format;
 
@@ -287,9 +287,9 @@ protected:
 
 public:
 
-    VulkanDeviceCreater(VulkanInstance *vi,
+    DeviceCreator(Instance *vi,
                         Window *win,
-                        const VulkanHardwareRequirement *req,
+                        const HardwareRequirement *req,
                         const PreferFormats *spf_color,
                         const PreferColorSpaces *spf_color_space,
                         const PreferFormats *spf_depth);
@@ -300,56 +300,56 @@ public:
 
     virtual void ChooseSurfaceFormat();
 
-    virtual VulkanDevice *CreateRenderDevice();
+    virtual Device *CreateRenderDevice();
 
 public:
 
-    virtual VulkanDevice *Create();
-};//class VulkanDeviceCreater
+    virtual Device *Create();
+};//class DeviceCreator
 
-inline VulkanDevice *CreateRenderDevice(VulkanInstance *vi,
+inline Device *CreateRenderDevice(Instance *vi,
                                         Window *win,
-                                        const VulkanHardwareRequirement *req=nullptr,
+                                        const HardwareRequirement *req=nullptr,
                                         const PreferFormats *       spf_color       =&PreferSDR,
                                         const PreferColorSpaces *   spf_color_space =&PreferNonlinear,
                                         const PreferFormats *       spf_depth       =&PreferDepth)
 {
-    VulkanDeviceCreater vdc(vi,win,req,spf_color,spf_color_space,spf_depth);
+    DeviceCreator vdc(vi,win,req,spf_color,spf_color_space,spf_depth);
 
     return vdc.Create();
 }
 
-inline VulkanDevice *CreateRenderDeviceLDR(VulkanInstance *vi,
+inline Device *CreateRenderDeviceLDR(Instance *vi,
                                         Window *win,
-                                        const VulkanHardwareRequirement *req=nullptr)
+                                        const HardwareRequirement *req=nullptr)
 {
     return CreateRenderDevice(vi,win,req,&PreferLDR,&PreferNonlinear,&PreferDepth);
 }
 
-inline VulkanDevice *CreateRenderDeviceSDR(VulkanInstance *vi,
+inline Device *CreateRenderDeviceSDR(Instance *vi,
                                         Window *win,
-                                        const VulkanHardwareRequirement *req=nullptr)
+                                        const HardwareRequirement *req=nullptr)
 {
     return CreateRenderDevice(vi,win,req,&PreferSDR,&PreferNonlinear,&PreferDepth);
 }
 
-inline VulkanDevice *CreateRenderDeviceHDR16(  VulkanInstance *vi,
+inline Device *CreateRenderDeviceHDR16(  Instance *vi,
                                             Window *win,
-                                            const VulkanHardwareRequirement *req=nullptr)
+                                            const HardwareRequirement *req=nullptr)
 {
     return CreateRenderDevice(vi,win,req,&PreferHDR16,&PreferLinear,&PreferDepth);
 }
 
-inline VulkanDevice *CreateRenderDeviceHDR32(  VulkanInstance *vi,
+inline Device *CreateRenderDeviceHDR32(  Instance *vi,
                                             Window *win,
-                                            const VulkanHardwareRequirement *req=nullptr)
+                                            const HardwareRequirement *req=nullptr)
 {
     return CreateRenderDevice(vi,win,req,&PreferHDR32,&PreferLinear,&PreferDepth);
 }
 
-inline VulkanDevice *CreateRenderDeviceHDR(VulkanInstance *vi,
+inline Device *CreateRenderDeviceHDR(Instance *vi,
                                         Window *win,
-                                        const VulkanHardwareRequirement *req=nullptr)
+                                        const HardwareRequirement *req=nullptr)
 {
     return CreateRenderDevice(vi,win,req,&PreferHDR,&PreferLinear,&PreferDepth);
 }

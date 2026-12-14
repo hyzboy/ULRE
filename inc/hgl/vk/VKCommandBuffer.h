@@ -21,7 +21,7 @@
 namespace hgl::vk{
 class IRenderTarget;
 
-class VulkanCmdBuffer
+class CommandBuffer
 {
 public:
 
@@ -36,9 +36,9 @@ protected:
      * `AcquireUseIndex()` 读取属性内部的索引门指针时不再依赖「设备恰好还没删
      * 属性」。设备关闭会先封准入，晚到的 acquire 仍是空租约。
      */
-    VulkanDevAttrAccess attr_lifetime;
+    DeviceAttributeAccess attr_lifetime;
 
-    const VulkanDevAttr *dev_attr;
+    const DeviceAttribute *dev_attr;
 
     VkCommandPool cmd_pool;
 
@@ -75,8 +75,8 @@ protected:
 
 public:
 
-    VulkanCmdBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb,VkCommandPool pool=VK_NULL_HANDLE);
-    virtual ~VulkanCmdBuffer();
+    CommandBuffer(const DeviceAttribute *attr,VkCommandBuffer cb,VkCommandPool pool=VK_NULL_HANDLE);
+    virtual ~CommandBuffer();
 
     operator VkCommandBuffer(){return cmd_buf;}
     operator const VkCommandBuffer()const{return cmd_buf;}
@@ -281,7 +281,7 @@ public:
     void EndRegion(){}
     void InsertMarker(const char *,const Color4f & =Color4f(1.0f,1.0f,1.0f,1.0f)){}
 #endif//_DEBUG
-};//class VulkanCmdBuffer
+};//class CommandBuffer
 
 struct RenderPassOptions
 {
@@ -305,7 +305,7 @@ struct RenderPassOptions
     int cull_mode = -1;
 };
 
-class RenderCmdBuffer:public VulkanCmdBuffer
+class RenderCmdBuffer:public CommandBuffer
 {
 private:
 
@@ -336,14 +336,14 @@ private:
 
 public:
 
-    using VulkanCmdBuffer::BindPipeline;
+    using CommandBuffer::BindPipeline;
 
-    RenderCmdBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb);
+    RenderCmdBuffer(const DeviceAttribute *attr,VkCommandBuffer cb);
     ~RenderCmdBuffer();
 
     bool End() override
     {
-        return VulkanCmdBuffer::End();
+        return CommandBuffer::End();
     }
 
     void SetRenderArea(const VkRect2D &ra){render_area=ra;}
@@ -501,19 +501,19 @@ public: //dynamic state
 
 public:
 
-};//class RenderCmdBuffer:public VulkanCmdBuffer
+};//class RenderCmdBuffer:public CommandBuffer
 
 /**
  * Compute 命令缓冲：vkCmdDispatch / vkCmdDispatchIndirect 及 COMPUTE bind point
- * 的管线/描述符/push constant 绑定。提交走通用 DeviceQueue::Submit(VulkanCmdBuffer*)。
- * 由 VulkanDevice::CreateComputeCommandBuffer 创建，复用 graphics family cmd_pool
+ * 的管线/描述符/push constant 绑定。提交走通用 Queue::Submit(CommandBuffer*)。
+ * 由 Device::CreateComputeCommandBuffer 创建，复用 graphics family cmd_pool
  * （Vulkan 保证 graphics queue 支持 compute）。
  */
-class ComputeCmdBuffer:public VulkanCmdBuffer
+class ComputeCmdBuffer:public CommandBuffer
 {
 public:
 
-    ComputeCmdBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb):VulkanCmdBuffer(attr,cb)
+    ComputeCmdBuffer(const DeviceAttribute *attr,VkCommandBuffer cb):CommandBuffer(attr,cb)
     {
     }
 
@@ -527,20 +527,20 @@ public:
         vkCmdPushConstants(cmd_buf,pipeline_layout,VK_SHADER_STAGE_COMPUTE_BIT,offset,size,data);
     }
 
-};//class ComputeCmdBuffer:public VulkanCmdBuffer
+};//class ComputeCmdBuffer:public CommandBuffer
 
-class TextureCmdBuffer:public VulkanCmdBuffer
+class TextureCmdBuffer:public CommandBuffer
 {
 public:
 
-    TextureCmdBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb,VkCommandPool pool=VK_NULL_HANDLE):VulkanCmdBuffer(attr,cb,pool)
+    TextureCmdBuffer(const DeviceAttribute *attr,VkCommandBuffer cb,VkCommandPool pool=VK_NULL_HANDLE):CommandBuffer(attr,cb,pool)
     {
     }
 
     template<typename ...ARGS> void CopyBufferToImage   (ARGS...args){vkCmdCopyBufferToImage(cmd_buf,args...);}
     template<typename ...ARGS> void CopyImageToBuffer   (ARGS...args){vkCmdCopyImageToBuffer(cmd_buf,args...);}
     template<typename ...ARGS> void BlitImage           (ARGS...args){vkCmdBlitImage        (cmd_buf,args...);}
-};//class TextureCmdBuffer:public VulkanCmdBuffer
+};//class TextureCmdBuffer:public CommandBuffer
 }//namespace hgl::vk
 
 #include<hgl/vk/VkFwd.h>

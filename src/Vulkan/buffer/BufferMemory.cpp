@@ -7,16 +7,16 @@
 #include<hgl/vk/VkContractAliases.h>
 namespace hgl::vk{
 
-const VkDeviceSize VulkanDevice::GetUBOAlign   (){return attr->physical_device->GetUBOAlign();}
-const VkDeviceSize VulkanDevice::GetSSBOAlign  (){return attr->physical_device->GetSSBOAlign();}
-const VkDeviceSize VulkanDevice::GetUBORange   (){return attr->physical_device->GetUBORange();}
-const VkDeviceSize VulkanDevice::GetSSBORange  (){return attr->physical_device->GetSSBORange();}
-DeviceMemory *VulkanDevice::CreateMemory(const VkMemoryRequirements &req,uint32_t properties, const ObjectNameBuilder &name, const std::source_location &loc)
+const VkDeviceSize Device::GetUBOAlign   (){return attr->physical_device->GetUBOAlign();}
+const VkDeviceSize Device::GetSSBOAlign  (){return attr->physical_device->GetSSBOAlign();}
+const VkDeviceSize Device::GetUBORange   (){return attr->physical_device->GetUBORange();}
+const VkDeviceSize Device::GetSSBORange  (){return attr->physical_device->GetSSBORange();}
+DeviceMemory *Device::CreateMemory(const VkMemoryRequirements &req,uint32_t properties, const ObjectNameBuilder &name, const std::source_location &loc)
 {
     return CreateMemory(req,properties,0,name,loc);
 }
 
-DeviceMemory *VulkanDevice::CreateMemory(const VkMemoryRequirements &req,uint32_t properties,VkMemoryAllocateFlags alloc_flags, const ObjectNameBuilder &name, const std::source_location &loc)
+DeviceMemory *Device::CreateMemory(const VkMemoryRequirements &req,uint32_t properties,VkMemoryAllocateFlags alloc_flags, const ObjectNameBuilder &name, const std::source_location &loc)
 {
     assert(name.base_name[0] != '\0' && "ERROR: CreateMemory called with empty name! Check the call stack to find where.");
     const int index=attr->physical_device->GetMemoryType(req.memoryTypeBits,properties);
@@ -66,7 +66,7 @@ DeviceMemory::~DeviceMemory()
     LogDebug("[DeviceMemory::~DeviceMemory] this=0x%llx VkDeviceMemory=0x%llx size=%zu",
               (unsigned long long)(uintptr_t)this, (unsigned long long)(uintptr_t)memory, req.size);
 
-    VulkanDevice *owner = VulkanDevice::FromDevice(device);
+    VulkanDevice *owner = Device::FromDevice(device);
     if (owner)
         owner->UntrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY, (uint64_t)(uintptr_t)memory);
 

@@ -10,13 +10,13 @@
 
 namespace hgl::vk{
 
-const bool VulkanDevice::IsSupport(const IndexType &type)const
+const bool Device::IsSupport(const IndexType &type)const
 {
     // 引擎统一 uint32 索引（废弃 U8/U16）
     return(type==IndexType::U32);
 }
 
-const IndexType VulkanDevice::ChooseIndexType(const VkDeviceSize &vertex_count)const
+const IndexType Device::ChooseIndexType(const VkDeviceSize &vertex_count)const
 {
     // 引擎统一 uint32 索引——恒 U32（废弃 U8/U16 自动选型）
     if(vertex_count<=0)return(IndexType::ERR);
@@ -24,7 +24,7 @@ const IndexType VulkanDevice::ChooseIndexType(const VkDeviceSize &vertex_count)c
     return IndexType::U32;
 }
 
-const bool VulkanDevice::CheckIndexType(const IndexType it,const VkDeviceSize &vertex_count)const
+const bool Device::CheckIndexType(const IndexType it,const VkDeviceSize &vertex_count)const
 {
     if(vertex_count<=0)return(false);
 
@@ -34,7 +34,7 @@ const bool VulkanDevice::CheckIndexType(const IndexType it,const VkDeviceSize &v
     return(false);
 }
 
-IndexBuffer *VulkanDevice::CreateIBO(const ObjectNameBuilder &name, IndexType index_type, uint32_t count, const void *data, BufferAllocPolicy policy, SharingMode sharing_mode, BufferUpdateClass update_class, const std::source_location &loc)
+IndexBuffer *Device::CreateIBO(const ObjectNameBuilder &name, IndexType index_type, uint32_t count, const void *data, BufferAllocPolicy policy, SharingMode sharing_mode, BufferUpdateClass update_class, const std::source_location &loc)
 {
     if(count==0)return(nullptr);
 
@@ -113,7 +113,7 @@ IndexBuffer *VulkanDevice::CreateIBO(const ObjectNameBuilder &name, IndexType in
     return AdmitBufferPayload(ibo, name, loc);
 }
 
-IndexBuffer *VulkanDevice::CreateIBO(IndexType index_type,uint32_t count,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
+IndexBuffer *Device::CreateIBO(IndexType index_type,uint32_t count,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
 {
     return CreateIBO(ObjectNameBuilder("IBO"), index_type, count, data, policy, sharing_mode, update_class, loc);
 }

@@ -18,7 +18,7 @@ namespace hgl::mtl
 
 namespace hgl::vk{
 
-class IGPUBuffer;
+class GPUBuffer;
 
 using ShaderStageCreateInfoList=ValueArray<VkPipelineShaderStageCreateInfo>;
 

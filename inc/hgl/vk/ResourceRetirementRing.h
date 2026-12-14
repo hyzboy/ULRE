@@ -463,7 +463,7 @@ namespace hgl::vk
          *
          * CN: 与 `RetireCpuOnly` 的区别在于免票据的**依据**：那条靠「域内确实
          *     没有 GPU 使用」，本条靠「整台设备已经静默」——后者只能由设备自己
-         *     证明（`VulkanDevice::IsQuiesceProven()`，`vkDeviceWaitIdle` 成功后
+         *     证明（`Device::IsQuiesceProven()`，`vkDeviceWaitIdle` 成功后
          *     置位的单调事实位）。本环与设备无关，无法自行取证，因此调用方必须
          *     把读到的事实传进来；传 false 一律拒绝，绝不凭空调用方一句声明就
          *     免掉 GPU 完成证明。销毁仍然只经授权表，恰好一次。

@@ -126,7 +126,7 @@ namespace hgl::vk
     enum SyncCoverageFlag : uint32_t
     {
         kSyncCoverageNone     = 0,
-        kSyncCoverageWrapper  = 1u << 0,    ///< 经 VulkanCmdBuffer 包装器观测到
+        kSyncCoverageWrapper  = 1u << 0,    ///< 经 CommandBuffer 包装器观测到
         kSyncCoverageManual   = 1u << 1,    ///< 其中至少一条为 manual 来源
         kSyncCoverageBoundary = 1u << 2,    ///< acquire/submit/present 至少观测到一条
         kSyncCoveragePartial  = 1u << 3,    ///< 有丢弃、截断或 pNext 不完整

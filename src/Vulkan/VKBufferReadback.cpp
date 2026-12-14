@@ -200,7 +200,7 @@ namespace hgl::vk
             return true;
         }
 
-        VulkanDevice *device = buffer->GetVkDevice() ? VulkanDevice::FromDevice(buffer->GetVkDevice()) : nullptr;
+        VulkanDevice *device = buffer->GetVkDevice() ? Device::FromDevice(buffer->GetVkDevice()) : nullptr;
         if (!device)
             return false;
 

@@ -576,7 +576,7 @@ constexpr const char *VulkanBaseTypeName[]
     "SRGB"
 };//
 
-struct VulkanFormat
+struct Format
 {
     VkFormat            format;         ///<Vulkan格式，此值保留仅为参考
 
@@ -593,19 +593,19 @@ struct VulkanFormat
 bool CheckStrideBytesByFormat();        ///<检验所有数据类型长度数组是否符合规则
 #endif//_DEBUG
 
-const VulkanFormat *GetVulkanFormat(const VkFormat &format);
-const VulkanFormat *GetVulkanFormatList(uint32_t &);
+const Format *GetVulkanFormat(const VkFormat &format);
+const Format *GetVulkanFormatList(uint32_t &);
 
 inline uint32_t GetStrideByFormat(const VkFormat &format)
 {
-    const VulkanFormat *vcf=GetVulkanFormat(format);
+    const Format *vcf=GetVulkanFormat(format);
 
     return (vcf?vcf->bytes:0);
 }
 
 inline uint32_t GetImageBytes(const VkFormat &format,const uint32_t pixel_total)
 {
-    const VulkanFormat *vcf=GetVulkanFormat(format);
+    const Format *vcf=GetVulkanFormat(format);
 
     if(vcf&&vcf->bytes)
         return vcf->bytes*pixel_total;
@@ -625,14 +625,14 @@ inline uint32_t GetImageBytes(const VkFormat &format,const uint32_t pixel_total)
 
 inline const char *GetVulkanFormatName(const VkFormat &format)
 {
-    const VulkanFormat *vcf=GetVulkanFormat(format);
+    const Format *vcf=GetVulkanFormat(format);
 
     return (vcf?vcf->name:nullptr);
 }
 
-const VulkanFormat *GetVulkanFormat(const char *fmt_name);
+const Format *GetVulkanFormat(const char *fmt_name);
 
-struct VulkanColorSpace
+struct ColorSpace
 {
     VkColorSpaceKHR cs;
     char name[32];
@@ -640,7 +640,7 @@ struct VulkanColorSpace
     bool linear;
 };
 
-const VulkanColorSpace *GetVulkanColorSpace(const VkColorSpaceKHR &cs);
+const ColorSpace *GetVulkanColorSpace(const VkColorSpaceKHR &cs);
 
 }//namespace hgl::vk
 

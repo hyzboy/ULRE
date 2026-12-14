@@ -27,16 +27,16 @@ class RenderPass
 {
     OBJECT_LOGGER
 
-    VulkanDevice *  device;
+    Device *  device;
     VkPipelineCache pipeline_cache;
 
     /**
      * 设备属性寿命令牌（C03 pipeline-evidence-gate）。
      *
-     * 用途索引由设备控制块持有；`VulkanDevAttrAccess` 保证索引在本通道存活期间
+     * 用途索引由设备控制块持有；`DeviceAttributeAccess` 保证索引在本通道存活期间
      * 不被提前销毁。必须在构造时取得（此时 `device` 已就绪），不能延后到首次查询。
      */
-    VulkanDevAttrAccess dev_attr_lifetime;
+    DeviceAttributeAccess dev_attr_lifetime;
     VkRenderPass    render_pass;
     AnsiString      name;               ///< RenderPass名称，用于调试
 
@@ -225,7 +225,7 @@ private:
     ResourceRetirementRing<PipelineTag, Pipeline> pipeline_retire_ring_;
 
     friend class ::hgl::scene::RenderPassManager;
-    RenderPass(VulkanDevice *,const AnsiString &name,VkRenderPass rp,const VkFormatList &cf,VkFormat df);
+    RenderPass(Device *,const AnsiString &name,VkRenderPass rp,const VkFormatList &cf,VkFormat df);
 
     /**
      * @brief 析构只对**登记了它的管理器**开放。

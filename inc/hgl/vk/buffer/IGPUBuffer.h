@@ -14,22 +14,22 @@ namespace hgl::vk{
  *
  * 实现类（各自独立，互不依赖，全仓仅此两个）：
  *   StagedBuffer  — staging(CPU) + device(GPU) 两块内存，Write/Unmap 自动置脏，
- *                   构造时注册到 VulkanDevice::gpu_buffer_registry，
+ *                   构造时注册到 Device::gpu_buffer_registry，
  *                   ECS RenderBufferUploadSystem 每帧轮询，调用 CopyToDevice 完成上传。
  *   ReBarBuffer   — 单块 CPU-visible + Device-local 内存（需硬件 ReBAR 支持），
  *                   Write 直接可见（CopyToDevice 为 no-op），不注册 registry
  *                   ——不需要上传，Registry 里只有 StagedBuffer。
  *
  * 环形轮转不是本接口的实现：静态段 + 动态段×帧数的地址算术由
- * scene::RingLayout 提供（不实现 IGPUBuffer，调用方每帧直接驱动；
- * 写入仍经 DeviceBuffer::GetGPUBuffer() 的 Map/Write 落到本接口）。
+ * scene::RingLayout 提供（不实现 GPUBuffer，调用方每帧直接驱动；
+ * 写入仍经 Buffer::GetGPUBuffer() 的 Map/Write 落到本接口）。
  *
  * 规则：
  * - MarkDirty/IsDirty/ClearDirty 只记录状态，不触发任何提交
  * - CopyToDevice 由 ECS System (RenderBufferUploadSystem) 统一调用
  * - 实现类不持有任何队列引用
  */
-class IGPUBuffer
+class GPUBuffer
 {
 public:
     struct DirtyRange
@@ -41,8 +41,8 @@ public:
 protected:
     const std::string buffer_name;  // e.g. "PlaneGrid:Position", set once at construction
 
-    IGPUBuffer() = delete;
-    explicit IGPUBuffer(const std::string &name) : buffer_name(name) {}
+    GPUBuffer() = delete;
+    explicit GPUBuffer(const std::string &name) : buffer_name(name) {}
 
 protected:
     /// 真实写入/标脏发生后通知所有者（例如让 CPU 内容镜像失效）。
@@ -161,7 +161,7 @@ protected:
     }
 
 protected:
-    virtual ~IGPUBuffer() = default;
+    virtual ~GPUBuffer() = default;
 
     friend struct BufferLifecycleAccess;
 
@@ -201,7 +201,7 @@ public:
     virtual VkDeviceSize  GetSize() const = 0;
     virtual VkBuffer      GetVkDeviceBuffer() const = 0;
     virtual VkDescriptorBufferInfo GetDescriptorBufferInfo() const = 0;
-};//class IGPUBuffer
+};//class GPUBuffer
 
 }//namespace hgl::vk
 

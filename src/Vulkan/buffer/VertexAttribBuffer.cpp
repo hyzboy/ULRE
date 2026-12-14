@@ -10,7 +10,7 @@
 
 namespace hgl::vk{
 
-VAB *VulkanDevice::CreateVAB(VkFormat format,uint32_t count,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
+VAB *Device::CreateVAB(VkFormat format,uint32_t count,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
 {
     if(count==0)return(nullptr);
 
@@ -81,7 +81,7 @@ VAB *VulkanDevice::CreateVAB(VkFormat format,uint32_t count,const void *data,Buf
     vab->SetUpdateClass(update_class == BufferUpdateClass::Default ? BufferUpdateClass::MeshStatic : update_class);
     return AdmitBufferPayload(vab, ObjectNameBuilder("VAB"), loc);
 }
-VAB *VulkanDevice::CreateVAB(const ObjectNameBuilder &name,
+VAB *Device::CreateVAB(const ObjectNameBuilder &name,
                              VkFormat format,
                              uint32_t count,
                              const void *data,

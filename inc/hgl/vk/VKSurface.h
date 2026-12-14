@@ -11,9 +11,9 @@ constexpr const uint32_t ERROR_FAMILY_INDEX=UINT32_MAX;
 using VkSurfaceFormatList=ValueArray<VkSurfaceFormatKHR>;
 using VkPresentModeList=ValueArray<VkPresentModeKHR>;
 
-class VulkanSurface
+class Surface
 {
-    const VulkanPhyDevice *         physical_device=nullptr;
+    const PhysicalDevice *         physical_device=nullptr;
     VkSurfaceKHR                    surface=VK_NULL_HANDLE;
 
     VkSurfaceCapabilitiesKHR        capabilities; //当前表面支持的能力
@@ -35,8 +35,8 @@ class VulkanSurface
 
 public:
 
-    VulkanSurface(const VulkanPhyDevice *pd,VkSurfaceKHR surface);
-    virtual ~VulkanSurface();
+    Surface(const PhysicalDevice *pd,VkSurfaceKHR surface);
+    virtual ~Surface();
 
     const VkInstance        GetInstance         ()const{return physical_device->GetVulkanInstance();}
     const VkPhysicalDevice  GetPhysicalDevice   ()const{return physical_device->GetVulkanDevice();}
@@ -60,7 +60,7 @@ public: //Vulkan API
 public:
 
     void RefreshCaps();
-};//class VulkanSurface
+};//class Surface
 
 }//namespace hgl::vk
 

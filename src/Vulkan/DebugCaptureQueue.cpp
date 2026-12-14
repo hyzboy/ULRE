@@ -2354,7 +2354,7 @@ namespace hgl::vk
                                           uint64_t source_world_id,uint64_t source_frame_serial)
     {
         VulkanDevice *device=buffer && buffer->GetVkDevice()
-            ?VulkanDevice::FromDevice(buffer->GetVkDevice()):nullptr;
+            ?Device::FromDevice(buffer->GetVkDevice()):nullptr;
         const char *failure=nullptr;
         Result pending[kMaxRequests];
         uint32_t pending_count=0;

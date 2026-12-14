@@ -14,8 +14,8 @@ namespace hgl::vk
 {
     class Texture;
     class Sampler;
-    class VulkanDevice;
-    struct VulkanDevAttr;
+    class Device;
+    struct DeviceAttribute;
 
     /**
      * 全局 Bindless 纹理管理器（对应 Descriptor Set 1）。
@@ -47,7 +47,7 @@ namespace hgl::vk
 
     private:
         VkDevice       device_ = VK_NULL_HANDLE;
-        VulkanDevAttr *attr_   = nullptr;
+        DeviceAttribute *attr_   = nullptr;
         bool           use_descriptor_buffer_ = false;
 
         // ── Descriptor Pool 资源（传统回退路径） ──
@@ -113,8 +113,8 @@ namespace hgl::vk
          * 创建描述符布局与缓冲区。
          * 基于 VK_EXT_descriptor_buffer。
          */
-        bool Init(VulkanDevice *device);
-        bool Init(VkDevice device, VulkanDevAttr *attr = nullptr);
+        bool Init(Device *device);
+        bool Init(VkDevice device, DeviceAttribute *attr = nullptr);
 
         /** 释放所有 Vulkan 资源 */
         void Destroy();
@@ -174,7 +174,7 @@ namespace hgl::vk
          * 摘掉 unique_id → tex_handle 映射，并把句柄送入退休表。
          *
          * @param ready_epoch 最早可回收的「已成功提交」计数（R3-G，见 TextureRetireClock.h）。
-         *        由调用方经 `TextureRetireEpochFromSubmit(DeviceQueue::GetSubmitCount())`
+         *        由调用方经 `TextureRetireEpochFromSubmit(Queue::GetSubmitCount())`
          *        推出；默认 `UINT64_MAX` = 无凭据 ⇒ 永久 pin。**不是帧号。**
          */
         void UnregisterTexture(uint64_t unique_id,uint64_t ready_epoch=UINT64_MAX);
@@ -182,7 +182,7 @@ namespace hgl::vk
         /**
          * 按「已证明完成」水位有界回收退休槽。
          *
-         * @param proven_completed_epoch 同一 `DeviceQueue` 的 `GetProvenCompletedSerial()`；
+         * @param proven_completed_epoch 同一 `Queue` 的 `GetProvenCompletedSerial()`；
          *        0 = 没有水位 ⇒ 一个都不收。无凭据的记录本函数永不放行，
          *        由 `Destroy()` 在关闭序列整体清理。
          */

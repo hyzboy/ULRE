@@ -12,9 +12,9 @@
 namespace hgl::vk
 {
 
-class DeviceBuffer;
-class IGPUBuffer;
-class VulkanDevice;
+class Buffer;
+class GPUBuffer;
+class Device;
 
 /**
  * ActiveRowPool —— 「一种数据类型的行池」通用件（类型擦除）。
@@ -37,7 +37,7 @@ public:
 
 protected:
 
-    DeviceBuffer *buffer       = nullptr;
+    Buffer *buffer       = nullptr;
     void         *cpu_base     = nullptr;   ///< 持久映射的宿主基址（行直写）
     uint64_t      gpu_base     = 0;         ///< 设备地址基址（shader 侧 BDA 寻址）
 
@@ -143,13 +143,13 @@ public:
 
     /**
      * 创建期入口：只建 Buffer（不涉及 T）。
-     * 缓冲 = HOST_VISIBLE 整块可持久映射 + DEVICE_ADDRESS（VulkanDevice::CreateArenaBuffer），
+     * 缓冲 = HOST_VISIBLE 整块可持久映射 + DEVICE_ADDRESS（Device::CreateArenaBuffer），
      * 建后清零并整块标脏，行号空间重置。
      *
      * @param reserve_rows  创建期预留的行数（从 0 起，例如「行 0 恒为零行」），不参与分配
      * @param bda_align16   取 16 字节对齐的设备地址（纹理引出行用；材质字段行不需要）
      */
-    bool Create(VulkanDevice *device,
+    bool Create(Device *device,
                 const AnsiString &name,
                 uint32_t in_row_bytes,
                 uint32_t in_capacity,
@@ -282,7 +282,7 @@ public:
      * 且 completed_epoch >= ready_epoch 才清零并放回可分配。
      *
      * **epoch 时钟契约（R3-G）**：ready_epoch/completed_epoch 必须是主图形队列的
-     * 「已成功提交」计数（`DeviceQueue::GetSubmitCount`，未提交/提交失败的帧不推进），
+     * 「已成功提交」计数（`Queue::GetSubmitCount`，未提交/提交失败的帧不推进），
      * 或仅在调用点已证明 GPU 静默（IsGPUQuiescent）时传 UINT64_MAX。
      * 禁止使用帧计数（如 WorldRenderRunner::GetRenderSubmissionSerial）——
      * 它在录制尾推进、先于提交，会虚增导致行在 GPU 仍引用时被清零复用。
@@ -390,8 +390,8 @@ public:
 
     // ---- 元数据 ----
 
-    DeviceBuffer     *GetBuffer()       const { return buffer; }
-    IGPUBuffer       *GetGPUBuffer()    const;
+    Buffer     *GetBuffer()       const { return buffer; }
+    GPUBuffer       *GetGPUBuffer()    const;
     void             *GetCPUBase()      const { return cpu_base; }
     uint64_t          GetGPUBase()      const { return gpu_base; }
     uint32_t          GetSSBOId()       const { return ssbo_id; }

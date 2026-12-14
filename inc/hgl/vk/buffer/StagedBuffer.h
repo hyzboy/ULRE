@@ -13,9 +13,9 @@ class DeviceMemory;
 
 /**
  * Staged buffer with CPU-visible staging buffer and GPU-local device buffer
- * Implements IGPUBuffer — ECS System calls CopyToDevice each frame for dirty buffers
+ * Implements GPUBuffer — ECS System calls CopyToDevice each frame for dirty buffers
  */
-class StagedBuffer : public IGPUBuffer
+class StagedBuffer : public GPUBuffer
 {
     VkDevice            device;
 
@@ -36,7 +36,7 @@ class StagedBuffer : public IGPUBuffer
 
 private:
 
-    friend class VulkanDevice;
+    friend class Device;
 
     StagedBuffer(const std::string &name, VkDevice dev, VkBuffer staging_buf, DeviceMemory *staging_mem,
                  VkBuffer device_buf, DeviceMemory *device_mem, VkDeviceSize size, VkBufferUsageFlags usage_flags);
@@ -49,7 +49,7 @@ protected:
 
 public:
 
-    // ---- IGPUBuffer interface ----
+    // ---- GPUBuffer interface ----
     bool   Write      (const void *data, VkDeviceSize offset, VkDeviceSize size) override;
     bool   Write      (const void *data, VkDeviceSize size) { return Write(data, 0, size); }
     bool   Write      (const void *data)                    { return Write(data, 0, buffer_size); }

@@ -27,7 +27,7 @@ struct TextureCreateInfo
 
     void *              pixels;         // If buffer or pixels data exists, use pixels data; otherwise read from buffer
     VkDeviceSize        total_bytes;
-    DeviceBuffer *      buffer;         // If pixels is also missing, write image data from this buffer
+    Buffer *      buffer;         // If pixels is also missing, write image data from this buffer
     VkDeviceSize        data_offset;    // Pixel data start offset inside buffer; 0 = buffer starts with pixels
                                         // (Direct-to-Staging: header stays at 0, DMA copies from data_offset)
 
@@ -179,7 +179,7 @@ public:
         return(true);
     }
 
-    bool SetData(DeviceBuffer *buf,const VkExtent3D &ext)
+    bool SetData(Buffer *buf,const VkExtent3D &ext)
     {
         if(!buf)return(false);
         if(ext.width<=0||ext.height<=0||ext.depth<=0)return(false);

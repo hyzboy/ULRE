@@ -2,7 +2,7 @@
 #include<hgl/vk/VKDevice.h>
 
 namespace hgl::vk{
-DeviceMemory *VulkanDevice::CreateMemory(VkImage image,const uint32_t flag, const ObjectNameBuilder &name, const std::source_location &loc)
+DeviceMemory *Device::CreateMemory(VkImage image,const uint32_t flag, const ObjectNameBuilder &name, const std::source_location &loc)
 {
     VkMemoryRequirements memReqs;
 

@@ -85,19 +85,19 @@ struct DeviceBufferData
  * BufferKind — 载荷的 Buffer 子类判别位。
  *
  * 为什么需要：Buffer 句柄表（`GenerationalSlotMap<BufferTag, BufferOwner>`）的载荷
- * 取**基类**，这样 VAB / IBO / DeviceBuffer / 间接缓冲可以共用同一张表与同一个域。
+ * 取**基类**，这样 VAB / IBO / Buffer / 间接缓冲可以共用同一张表与同一个域。
  * 但 `ResourceHandle` 的位布局里没有子类字段，句柄本身无法区分「这是 IBO 还是 VAB」。
  * 于是把判别位放在载荷上：按 IBO 解析时必须核对 `GetBufferKind()==Index`，
  * 否则 `static_cast<IndexBuffer *>` 就是把 VAB 当 IBO 用的类型混淆。
  *
- * `Unknown` 是**未纳入所有权**的诚实标记：四个内置子类（VAB/IBO/DeviceBuffer/
+ * `Unknown` 是**未纳入所有权**的诚实标记：四个内置子类（VAB/IBO/Buffer/
  * 间接缓冲）在构造函数里各自置位，仍留在 `Unknown` 的载荷即「尚未接入句柄表的
  * 自定义子类」，按句柄解析时一律被 kind 门拒绝。
  */
 enum class BufferKind : uint8
 {
     Unknown      = 0,
-    Device       = 1,   ///< DeviceBuffer（UBO/SSBO/INBO）
+    Device       = 1,   ///< Buffer（UBO/SSBO/INBO）
     VertexAttrib = 2,   ///< VertexAttribBuffer
     Index        = 3,   ///< IndexBuffer
     Indirect     = 4,   ///< IndirectCommandBuffer
@@ -154,8 +154,8 @@ inline const char *GetBufferContentWriteAuthorityName(const BufferContentWriteAu
 /**
  * BufferOwner — thin base class for all GPU buffer types.
  *
- * Owns: VkBuffer + DeviceMemory + IGPUBuffer (upload path).
- * Shared by DeviceBuffer (UBO/SSBO), VertexAttribBuffer, IndexBuffer, IndirectCommandBuffer<T>.
+ * Owns: VkBuffer + DeviceMemory + GPUBuffer (upload path).
+ * Shared by Buffer (UBO/SSBO), VertexAttribBuffer, IndexBuffer, IndirectCommandBuffer<T>.
  *
  * Destructor: if staged_source is set, delegates cleanup to it (it owns the allocations).
  *             Otherwise destroys buf.buffer via vkDestroyBuffer and deletes buf.memory.
@@ -167,9 +167,9 @@ protected:
     VkDevice         device        = VK_NULL_HANDLE;
     DeviceBufferData buf;
 
-    // Owns the IGPUBuffer implementation for write routing + lifecycle.
+    // Owns the GPUBuffer implementation for write routing + lifecycle.
     // Set by factory via SetStagedSource(). nullptr only for pure device-local buffers.
-    IGPUBuffer      *staged_source = nullptr;
+    GPUBuffer      *staged_source = nullptr;
 
     // ECS routing hint — set by factory via SetUpdateClass.
     BufferUpdateClass update_class = BufferUpdateClass::Default;
@@ -236,7 +236,7 @@ public:
      * MarkDirty 都会让本载荷的内容镜像失效，避免绕过包装层直接写入后仍宣称
      * 镜像是最新内容。
      */
-    void        SetStagedSource(IGPUBuffer *s)
+    void        SetStagedSource(GPUBuffer *s)
     {
         if (staged_source && staged_source != s)
             staged_source->SetContentWrittenHook(nullptr, nullptr);
@@ -247,10 +247,10 @@ public:
             staged_source->SetContentWrittenHook(&OnStagedContentWritten, this);
     }
 
-    IGPUBuffer *GetStagedSource()         const { return staged_source; }
+    GPUBuffer *GetStagedSource()         const { return staged_source; }
 
-    IGPUBuffer       *GetGPUBuffer()       { return staged_source; }
-    const IGPUBuffer *GetGPUBuffer() const { return staged_source; }
+    GPUBuffer       *GetGPUBuffer()       { return staged_source; }
+    const GPUBuffer *GetGPUBuffer() const { return staged_source; }
 
     void              SetUpdateClass(BufferUpdateClass c) { update_class = c; }
     BufferUpdateClass GetUpdateClass()               const { return update_class; }
@@ -313,7 +313,7 @@ public:
      * 本体身份是否已建立。
      *
      * 未登记 ⇒ 这张分配没有权威身份，用途账本必然拒绝它（上传/compute/间接绘制
-     * 会整条静默失效）。因此**工厂不得把这种对象交给调用方**：VulkanDevice 的
+     * 会整条静默失效）。因此**工厂不得把这种对象交给调用方**：Device 的
      * 交付门（`AdmitBufferPayload`）据此拒绝出厂。
      */
     bool HasObjectIdentity() const noexcept { return object_handle_.IsValid(); }

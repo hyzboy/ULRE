@@ -22,7 +22,7 @@ void Fence::OnRelease()
     if(fence==VK_NULL_HANDLE)
         return;
 
-    VulkanDevice *owner = VulkanDevice::FromDevice(device);
+    VulkanDevice *owner = Device::FromDevice(device);
 
     if (owner)
         owner->UntrackObject(VK_OBJECT_TYPE_FENCE, (uint64_t)(uintptr_t)fence);

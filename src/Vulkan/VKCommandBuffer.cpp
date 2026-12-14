@@ -15,7 +15,7 @@ namespace hgl::vk{
 // 命令单元所有者身份：进程内单调递增，绝不复用（防 ABA）。
 static hgl::atom<uint64_t> g_cmd_owner_seq{0u};
 
-VulkanCmdBuffer::VulkanCmdBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb,VkCommandPool pool)
+CommandBuffer::CommandBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb,VkCommandPool pool)
     : attr_lifetime(attr)
 {
     dev_attr=attr;
@@ -28,7 +28,7 @@ VulkanCmdBuffer::VulkanCmdBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb,Vk
     use_owner.generation=0u;
 }
 
-VulkanCmdBuffer::~VulkanCmdBuffer()
+CommandBuffer::~CommandBuffer()
 {
     // 设备已关闭/已拆除时不能再用 Vk 句柄：属性对象由令牌保活，但 `device`
     // 已被清空。此时释放命令缓冲只会制造无效 Vk 调用；如实记录而不是静默。
@@ -40,7 +40,7 @@ VulkanCmdBuffer::~VulkanCmdBuffer()
         return;
     }
 
-    VulkanDevice *owner = VulkanDevice::FromDevice(dev_attr->device);
+    VulkanDevice *owner = Device::FromDevice(dev_attr->device);
     if (owner)
         owner->UntrackObject(VK_OBJECT_TYPE_COMMAND_BUFFER, (uint64_t)(uintptr_t)cmd_buf);
 
@@ -60,7 +60,7 @@ VulkanCmdBuffer::~VulkanCmdBuffer()
     }
 }
 
-bool VulkanCmdBuffer::BindPipeline(ComputePipeline *p)
+bool CommandBuffer::BindPipeline(ComputePipeline *p)
 {
     if(!p || !CanRecordCompute("BindPipeline"))
         return false;
@@ -69,7 +69,7 @@ bool VulkanCmdBuffer::BindPipeline(ComputePipeline *p)
     return true;
 }
 
-void VulkanCmdBuffer::Dispatch(uint32_t group_count_x,uint32_t group_count_y,uint32_t group_count_z)
+void CommandBuffer::Dispatch(uint32_t group_count_x,uint32_t group_count_y,uint32_t group_count_z)
 {
     if(!CanRecordCompute("Dispatch"))
         return;
@@ -85,7 +85,7 @@ void VulkanCmdBuffer::Dispatch(uint32_t group_count_x,uint32_t group_count_y,uin
     vkCmdDispatch(cmd_buf,group_count_x,group_count_y,group_count_z);
 }
 
-void VulkanCmdBuffer::DispatchIndirect(VkBuffer buf,VkDeviceSize offset)
+void CommandBuffer::DispatchIndirect(VkBuffer buf,VkDeviceSize offset)
 {
     if(!CanRecordCompute("DispatchIndirect"))
         return;
@@ -100,7 +100,7 @@ void VulkanCmdBuffer::DispatchIndirect(VkBuffer buf,VkDeviceSize offset)
     vkCmdDispatchIndirect(cmd_buf,buf,offset);
 }
 
-FrameDiag VulkanCmdBuffer::PollUseCompletions()
+FrameDiag CommandBuffer::PollUseCompletions()
 {
     // 追踪器在关闭阶段被销毁。命令单元即使持有属性令牌，也不能在锁外直接读
     // `dev_attr->submission_tracker`；`WithTracker` 与销毁互斥，追踪器已消失
@@ -123,7 +123,7 @@ FrameDiag VulkanCmdBuffer::PollUseCompletions()
     return diag;
 }
 
-bool VulkanCmdBuffer::Begin()
+bool CommandBuffer::Begin()
 {
     if(cmd_begin)
     {
@@ -230,7 +230,7 @@ bool VulkanCmdBuffer::Begin()
     return(true);
 }
 
-void VulkanCmdBuffer::PipelineBarrier2(const VkDependencyInfo *dep_info)
+void CommandBuffer::PipelineBarrier2(const VkDependencyInfo *dep_info)
 {
     if(dev_attr && dev_attr->cmd_pipeline_barrier2 && dep_info)
     {
@@ -243,12 +243,12 @@ void VulkanCmdBuffer::PipelineBarrier2(const VkDependencyInfo *dep_info)
     }
 }
 
-void VulkanCmdBuffer::PipelineBarrier2(const VkDependencyInfo &dep_info)
+void CommandBuffer::PipelineBarrier2(const VkDependencyInfo &dep_info)
 {
     PipelineBarrier2(&dep_info);
 }
 
-void VulkanCmdBuffer::MemoryBarrier2(VkPipelineStageFlags2 src_stage,
+void CommandBuffer::MemoryBarrier2(VkPipelineStageFlags2 src_stage,
                                     VkPipelineStageFlags2 dst_stage,
                                     VkAccessFlags2 src_access,
                                     VkAccessFlags2 dst_access)
@@ -273,7 +273,7 @@ void VulkanCmdBuffer::MemoryBarrier2(VkPipelineStageFlags2 src_stage,
     PipelineBarrier2(&dep_info);
 }
 
-void VulkanCmdBuffer::BufferMemoryBarrier2(VkBuffer buffer,
+void CommandBuffer::BufferMemoryBarrier2(VkBuffer buffer,
                                           VkPipelineStageFlags2 srcStageMask,
                                           VkPipelineStageFlags2 dstStageMask,
                                           VkAccessFlags2 srcAccessMask,
@@ -306,7 +306,7 @@ void VulkanCmdBuffer::BufferMemoryBarrier2(VkBuffer buffer,
     PipelineBarrier2(&dep_info);
 }
 
-void VulkanCmdBuffer::ImageMemoryBarrier2(VkImage image,
+void CommandBuffer::ImageMemoryBarrier2(VkImage image,
                                          VkPipelineStageFlags2 srcStageMask,
                                          VkPipelineStageFlags2 dstStageMask,
                                          VkAccessFlags2 srcAccessMask,
@@ -346,13 +346,13 @@ void VulkanCmdBuffer::ImageMemoryBarrier2(VkImage image,
 // 只有 _DEBUG 才存在这些调用；dev_attr->debug_utils 为空（未启用校验层/抓帧层）
 // 时全部安全空转——所以调用点可以无条件写，不需要环绕判断。
 
-void VulkanCmdBuffer::SetDebugName(const AnsiString &object_name)
+void CommandBuffer::SetDebugName(const AnsiString &object_name)
 {
     if(dev_attr && dev_attr->debug_utils)
         dev_attr->debug_utils->SetCommandBuffer(cmd_buf,object_name);
 }
 
-void VulkanCmdBuffer::BeginRegion(const char *name,const Color4f &color)
+void CommandBuffer::BeginRegion(const char *name,const Color4f &color)
 {
     if(!dev_attr || !dev_attr->debug_utils || !name || !*name)
         return;
@@ -361,7 +361,7 @@ void VulkanCmdBuffer::BeginRegion(const char *name,const Color4f &color)
     ++debug_region_depth;
 }
 
-void VulkanCmdBuffer::BeginPassRegion(const char *kind,uint32_t width,uint32_t height)
+void CommandBuffer::BeginPassRegion(const char *kind,uint32_t width,uint32_t height)
 {
     if(!dev_attr || !dev_attr->debug_utils)
         return;
@@ -374,7 +374,7 @@ void VulkanCmdBuffer::BeginPassRegion(const char *kind,uint32_t width,uint32_t h
     ++debug_region_depth;
 }
 
-void VulkanCmdBuffer::EndRegion()
+void CommandBuffer::EndRegion()
 {
     if(debug_region_depth<=0)   // 未配对 ⇒ 安全空转，不产生悬空 CmdEnd
         return;
@@ -385,7 +385,7 @@ void VulkanCmdBuffer::EndRegion()
         dev_attr->debug_utils->CmdEnd(cmd_buf);
 }
 
-void VulkanCmdBuffer::InsertMarker(const char *name,const Color4f &color)
+void CommandBuffer::InsertMarker(const char *name,const Color4f &color)
 {
     if(!dev_attr || !dev_attr->debug_utils || !name || !*name)
         return;

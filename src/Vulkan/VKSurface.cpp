@@ -4,7 +4,7 @@
 namespace hgl::vk{
 using VkQueueFamilyPropertiesList=ValueArray<VkQueueFamilyProperties>;
 
-VulkanSurface::VulkanSurface(const VulkanPhyDevice *phy_dev,VkSurfaceKHR sface)
+Surface::Surface(const VulkanPhyDevice *phy_dev,VkSurfaceKHR sface)
 {
     physical_device=phy_dev;
     surface=sface;
@@ -90,7 +90,7 @@ VulkanSurface::VulkanSurface(const VulkanPhyDevice *phy_dev,VkSurfaceKHR sface)
     RefreshCaps();
 }
 
-VulkanSurface::~VulkanSurface()
+Surface::~Surface()
 {
     delete[] supports_present;
 
@@ -100,7 +100,7 @@ VulkanSurface::~VulkanSurface()
     }
 }
 
-void VulkanSurface::RefreshCaps()
+void Surface::RefreshCaps()
 {
     const auto pd=physical_device->GetVulkanDevice();
 

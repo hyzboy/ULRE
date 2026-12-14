@@ -57,13 +57,13 @@ namespace hgl::vk{
     };
     #undef VK_BOOL1BIT
 
-    class VulkanInstance
+    class Instance
     {
         VkInstance inst;
 
         VKDebugOut *debug_out;
 
-        ManagedArray<VulkanPhyDevice> physical_devices;
+        ManagedArray<PhysicalDevice> physical_devices;
 
     private:
 
@@ -71,19 +71,19 @@ namespace hgl::vk{
 
     private:
 
-        friend VulkanInstance *CreateInstance(const U8String &app_name,VKDebugOut *out=nullptr,CreateInstanceLayerInfo *cili=nullptr);
+        friend Instance *CreateInstance(const U8String &app_name,VKDebugOut *out=nullptr,CreateInstanceLayerInfo *cili=nullptr);
 
-        VulkanInstance(VkInstance,VKDebugOut *);
+        Instance(VkInstance,VKDebugOut *);
 
     public:
 
-        virtual ~VulkanInstance();
+        virtual ~Instance();
 
                 operator VkInstance (){return inst;}
 
         const   VkInstance                   GetVulkanInstance  ()const{return inst;}
-        const   ManagedArray<VulkanPhyDevice> &GetDeviceList      ()const{return physical_devices;}
-        const   VulkanPhyDevice *            GetDevice          (VkPhysicalDeviceType)const;
+        const   ManagedArray<PhysicalDevice> &GetDeviceList      ()const{return physical_devices;}
+        const   PhysicalDevice *            GetDevice          (VkPhysicalDeviceType)const;
 
         template<typename T>
         T *GetInstanceProc(const char *name)
@@ -98,12 +98,12 @@ namespace hgl::vk{
 
             return reinterpret_cast<T>(GetDeviceProcAddr(dev,name));
         }
-    };//class VulkanInstance
+    };//class Instance
 
             void                            InitVulkanInstanceProperties();
     const   bool                            CheckInstanceLayerSupport(const AnsiString &);
     const   bool                            CheckInstanceExtensionSupport(const AnsiString &);
 
-    VulkanInstance *CreateInstance(const U8String &,VKDebugOut *,CreateInstanceLayerInfo *);                            ///<创建一个Vulkan实例
+    Instance *CreateInstance(const U8String &,VKDebugOut *,CreateInstanceLayerInfo *);                            ///<创建一个Vulkan实例
 }//namespace hgl::vk
 #endif//HGL_GRAPH_VULKAN_INSTANCE_INCLUDE

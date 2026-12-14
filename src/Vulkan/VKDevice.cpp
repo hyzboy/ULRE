@@ -86,11 +86,11 @@ namespace
     }
 }
 
-VulkanDevice::VulkanDevice(VulkanDevAttr *da)
+Device::Device(VulkanDevAttr *da)
 {
     attr=da;
 
-    // 本设备以堆对象拥有属性：引用计数归零时才真正析构（见 ~VulkanDevice）。
+    // 本设备以堆对象拥有属性：引用计数归零时才真正析构（见 ~Device）。
     if(attr)
         attr->MarkHeapOwned();
 
@@ -98,7 +98,7 @@ VulkanDevice::VulkanDevice(VulkanDevAttr *da)
         g_device_map[attr->device] = this;
 }
 
-VulkanDevice::~VulkanDevice()
+Device::~Device()
 {
     // R2-C：仍有贡献者挂账 = 依赖树在设备之后才析构（或被关闭失败后泄漏），
     // 它们的 GPU 依赖对象从未被退休。这是 §3.1 次序被违反的事实，必须显式记。
@@ -138,7 +138,7 @@ VulkanDevice::~VulkanDevice()
 
     // R2-B：原先写死在析构里的依赖销毁块，改为幂等的关闭阶段（CloseDestroyDependents）。
     // 未经 Close() 就析构的宿主在此被记为错误 —— 析构只作兜底，不承担仲裁
-    // （§5 护栏：析构不得作为安全机制；仲裁的唯一入口是 VulkanDevice::Close()）。
+    // （§5 护栏：析构不得作为安全机制；仲裁的唯一入口是 Device::Close()）。
     if(!dependents_destroyed)
     {
         if(!close_report_.IsTerminalSuccess())
@@ -187,7 +187,7 @@ VulkanDevice::~VulkanDevice()
     }
 }
 
-VulkanDevice *VulkanDevice::FromDevice(VkDevice device)
+VulkanDevice *Device::FromDevice(VkDevice device)
 {
     auto it = g_device_map.find(device);
     return it == g_device_map.end() ? nullptr : it->second;
@@ -196,12 +196,12 @@ VulkanDevice *VulkanDevice::FromDevice(VkDevice device)
 /* B-2（R2-F）：活动设备枚举。与 FromDevice 读同一张无锁映射表，故同样只在主线程调用
  * （设备创建/销毁与 Close 都在主线程）。用途是把「有宿主没走完仲裁」变成可断言的事实，
  * 而不是靠「大家都记得调 Close」的约定。 */
-uint32_t VulkanDevice::GetLiveDeviceCount()
+uint32_t Device::GetLiveDeviceCount()
 {
     return static_cast<uint32_t>(g_device_map.size());
 }
 
-uint32_t VulkanDevice::CountUnclosedLiveDevices()
+uint32_t Device::CountUnclosedLiveDevices()
 {
     uint32_t unclosed = 0;
     for(auto &kv:g_device_map)
@@ -213,7 +213,7 @@ uint32_t VulkanDevice::CountUnclosedLiveDevices()
     return unclosed;
 }
 
-uint32_t VulkanDevice::ReportUnclosedLiveDevices(const char *tag)
+uint32_t Device::ReportUnclosedLiveDevices(const char *tag)
 {
     uint32_t unclosed = 0;
     for(auto &kv:g_device_map)
@@ -277,7 +277,7 @@ namespace
     };
 }//namespace
 
-void VulkanDevice::NotifyDeviceLost(VkResult res)
+void Device::NotifyDeviceLost(VkResult res)
 {
     // 幂等：只记首次事实，避免每次失败的队列调用都把日志刷满。
     if(device_lost_flag.exchange(true))
@@ -291,7 +291,7 @@ void VulkanDevice::NotifyDeviceLost(VkResult res)
         attr->submission_tracker->MarkAllDeviceLost();
 }
 
-bool VulkanDevice::IsDeviceLost() const
+bool Device::IsDeviceLost() const
 {
     if(device_lost_flag.load())
         return true;
@@ -307,7 +307,7 @@ bool VulkanDevice::IsDeviceLost() const
     return blockage.device_lost_records != 0u;
 }
 
-void VulkanDevice::RegisterCloseContributor(IDeviceCloseContributor *c)
+void Device::RegisterCloseContributor(IDeviceCloseContributor *c)
 {
     if(!c)
         return;
@@ -320,7 +320,7 @@ void VulkanDevice::RegisterCloseContributor(IDeviceCloseContributor *c)
                 c->CloseContributorName(),GetCloseContributorCount());
 }
 
-void VulkanDevice::UnregisterCloseContributor(IDeviceCloseContributor *c)
+void Device::UnregisterCloseContributor(IDeviceCloseContributor *c)
 {
     if(!c)
         return;
@@ -332,7 +332,7 @@ void VulkanDevice::UnregisterCloseContributor(IDeviceCloseContributor *c)
     }
 }
 
-DeviceRetireVerdict VulkanDevice::SampleRetireVerdict() const
+DeviceRetireVerdict Device::SampleRetireVerdict() const
 {
     ShutdownBlockage blockage;
     const bool tracker_present = (attr!=nullptr) && (attr->submission_tracker!=nullptr);
@@ -354,7 +354,7 @@ DeviceRetireVerdict VulkanDevice::SampleRetireVerdict() const
                                IsDeviceLost(),quiesce_proven_flag.load());
 }
 
-bool VulkanDevice::AdmissionsAllowed(const char *what)
+bool Device::AdmissionsAllowed(const char *what)
 {
     if(admissions_open_flag.load())
         return true;
@@ -365,7 +365,7 @@ bool VulkanDevice::AdmissionsAllowed(const char *what)
     return false;
 }
 
-bool VulkanDevice::CloseStopAdmissions(DeviceCloseReport &io){
+bool Device::CloseStopAdmissions(DeviceCloseReport &io){
     (void)io;
     admissions_open_flag.store(false);
 
@@ -382,7 +382,7 @@ bool VulkanDevice::CloseStopAdmissions(DeviceCloseReport &io){
     return true;
 }
 
-bool VulkanDevice::CloseStopProducers(DeviceCloseReport &io)
+bool Device::CloseStopProducers(DeviceCloseReport &io)
 {
     // R2-C：生产者归依赖树自己停。逐个贡献者调用并如实上报，失败即整阶段失败
     // （状态机因此判 Error/Blocked，不会越过闸门去销毁）。
@@ -407,7 +407,7 @@ bool VulkanDevice::CloseStopProducers(DeviceCloseReport &io)
     return true;
 }
 
-bool VulkanDevice::CloseResolveRecorded(DeviceCloseReport &io)
+bool Device::CloseResolveRecorded(DeviceCloseReport &io)
 {
     // 已录制未提交的命令缓冲归属上层（GeometryAsset / Meshlet / 上下文），
     // 设备层无法判定其语义；R2-B 只保证「不越过 tracker 的 Reserved 记录」——
@@ -442,7 +442,7 @@ bool VulkanDevice::CloseResolveRecorded(DeviceCloseReport &io)
     return true;
 }
 
-bool VulkanDevice::CloseDrainSubmitted(const DeviceClosePolicy &policy,DeviceCloseReport &io)
+bool Device::CloseDrainSubmitted(const DeviceClosePolicy &policy,DeviceCloseReport &io)
 {
     // 单一总预算（`DeviceClosePolicy::drain_timeout_ns` 是**本阶段**的预算，不是
     // 「每一小步各自一份」）：提交准入窗口等待与 tracker 轮询共享同一个单调
@@ -521,7 +521,7 @@ bool VulkanDevice::CloseDrainSubmitted(const DeviceClosePolicy &policy,DeviceClo
     return false;
 }
 
-bool VulkanDevice::CloseDrainSubmitAdmissions(const DeviceClosePolicy &policy,DeviceCloseReport &io)
+bool Device::CloseDrainSubmitAdmissions(const DeviceClosePolicy &policy,DeviceCloseReport &io)
 {
     if(!attr)
         return true;
@@ -540,7 +540,7 @@ bool VulkanDevice::CloseDrainSubmitAdmissions(const DeviceClosePolicy &policy,De
     return false;
 }
 
-bool VulkanDevice::CloseQuiesce(DeviceCloseReport &io)
+bool Device::CloseQuiesce(DeviceCloseReport &io)
 {
     if(admissions_open_flag.load() ||
        (attr && (!attr->IsSubmitAdmissionClosed() || !attr->IsSubmitAdmissionDrained())))
@@ -600,7 +600,7 @@ bool VulkanDevice::CloseQuiesce(DeviceCloseReport &io)
     return true;
 }
 
-bool VulkanDevice::CloseRetireResources(DeviceCloseReport &io)
+bool Device::CloseRetireResources(DeviceCloseReport &io)
 {
     // R2-C：资源退休由依赖树执行（它们才知道自己持有哪些 GPU 依赖对象）。
     // 闸门已由 DrainSubmitted + Quiesce 保证，因此这里不再重复判定，只做调用与如实上报。
@@ -693,7 +693,7 @@ bool VulkanDevice::CloseRetireResources(DeviceCloseReport &io)
     return true;
 }
 
-bool VulkanDevice::CloseCloseDomains(DeviceCloseReport &io)
+bool Device::CloseCloseDomains(DeviceCloseReport &io)
 {
     // 清域的设备级判定。各贡献者已在 RetireResources 里逐个准入关闭自己的域，
     // 这里重新普查并做纯函数裁决，让「清域」成为可上报的独立阶段，而不是退休的
@@ -715,7 +715,7 @@ bool VulkanDevice::CloseCloseDomains(DeviceCloseReport &io)
     return false;
 }
 
-bool VulkanDevice::CloseSealUseIndex(const DeviceClosePolicy &policy,DeviceCloseReport &io)
+bool Device::CloseSealUseIndex(const DeviceClosePolicy &policy,DeviceCloseReport &io)
 {
     if(!attr)
     {
@@ -743,7 +743,7 @@ bool VulkanDevice::CloseSealUseIndex(const DeviceClosePolicy &policy,DeviceClose
     return false;
 }
 
-DeviceCloseReport VulkanDevice::SealRetirementAccess(const DeviceClosePolicy &policy)
+DeviceCloseReport Device::SealRetirementAccess(const DeviceClosePolicy &policy)
 {
     DeviceCloseReport report;
 
@@ -771,7 +771,7 @@ DeviceCloseReport VulkanDevice::SealRetirementAccess(const DeviceClosePolicy &po
     return report;
 }
 
-bool VulkanDevice::CloseDrainUseIndex(const DeviceClosePolicy &policy,DeviceCloseReport &io)
+bool Device::CloseDrainUseIndex(const DeviceClosePolicy &policy,DeviceCloseReport &io)
 {
     if(!attr)
     {
@@ -799,7 +799,7 @@ bool VulkanDevice::CloseDrainUseIndex(const DeviceClosePolicy &policy,DeviceClos
     return false;
 }
 
-bool VulkanDevice::CloseDestroyDependents(DeviceCloseReport &io)
+bool Device::CloseDestroyDependents(DeviceCloseReport &io)
 {
     if(dependents_destroyed)
         return true;                                        // 幂等：析构兜底时可安全重入
@@ -903,7 +903,7 @@ bool VulkanDevice::CloseDestroyDependents(DeviceCloseReport &io)
     return true;
 }
 
-bool VulkanDevice::CloseDestroyDevice(DeviceCloseReport &io)
+bool Device::CloseDestroyDevice(DeviceCloseReport &io)
 {
     if(!attr)
     {
@@ -922,7 +922,7 @@ bool VulkanDevice::CloseDestroyDevice(DeviceCloseReport &io)
     return true;
 }
 
-bool VulkanDevice::CloseDestroyDeviceOnLost(DeviceCloseReport &io)
+bool Device::CloseDestroyDeviceOnLost(DeviceCloseReport &io)
 {
     if(!attr)
     {
@@ -941,7 +941,7 @@ bool VulkanDevice::CloseDestroyDeviceOnLost(DeviceCloseReport &io)
     return true;
 }
 
-void VulkanDevice::CloseSampleResidual(DeviceCloseReport &io) const
+void Device::CloseSampleResidual(DeviceCloseReport &io) const
 {
     // R3-E：资源句柄域一侧的占用普查。与 tracker 无关，因此两条分支都要采。
     // 只读、正序（普查与依赖方向无关）；贡献者未实现该钩子时按「无资源域」计。
@@ -998,7 +998,7 @@ void VulkanDevice::CloseSampleResidual(DeviceCloseReport &io) const
     io.resource_live_tx  = vk::RenderTargetData::GetAuditLiveTransactions();
 }
 
-DeviceCloseReport VulkanDevice::Close(const DeviceClosePolicy &policy)
+DeviceCloseReport Device::Close(const DeviceClosePolicy &policy)
 {
     if(close_report_.IsTerminalSuccess())
     {
@@ -1036,7 +1036,7 @@ DeviceCloseReport VulkanDevice::Close(const DeviceClosePolicy &policy)
     return close_report_;
 }
 
-DeviceCloseReport VulkanDevice::PrepareCloseGate(const DeviceClosePolicy &policy)
+DeviceCloseReport Device::PrepareCloseGate(const DeviceClosePolicy &policy)
 {
     DeviceCloseReport report;
 
@@ -1073,14 +1073,14 @@ DeviceCloseReport VulkanDevice::PrepareCloseGate(const DeviceClosePolicy &policy
     return report;
 }
 
-void VulkanDevice::RegisterGPUBuffer(IGPUBuffer *buf)
+void Device::RegisterGPUBuffer(IGPUBuffer *buf)
 {
     if (!buf)
         return;
     gpu_buffer_registry.push_back(buf);
 }
 
-void VulkanDevice::UnregisterGPUBuffer(IGPUBuffer *buf)
+void Device::UnregisterGPUBuffer(IGPUBuffer *buf)
 {
     if (!buf)
         return;
@@ -1089,7 +1089,7 @@ void VulkanDevice::UnregisterGPUBuffer(IGPUBuffer *buf)
         gpu_buffer_registry.erase(it);
 }
 
-void VulkanDevice::TrackObject(VkObjectType type, uint64_t handle, const ObjectNameBuilder &name, const std::source_location &loc)
+void Device::TrackObject(VkObjectType type, uint64_t handle, const ObjectNameBuilder &name, const std::source_location &loc)
 {
     if (!handle)
         return;
@@ -1129,7 +1129,7 @@ void VulkanDevice::TrackObject(VkObjectType type, uint64_t handle, const ObjectN
 #endif//_DEBUG
 }
 
-void VulkanDevice::TrackObjectWithoutLocation(VkObjectType type, uint64_t handle, const ObjectNameBuilder &name)
+void Device::TrackObjectWithoutLocation(VkObjectType type, uint64_t handle, const ObjectNameBuilder &name)
 {
     if (!handle)
         return;
@@ -1153,7 +1153,7 @@ void VulkanDevice::TrackObjectWithoutLocation(VkObjectType type, uint64_t handle
     tracked_objects.emplace(key, std::move(record));
 }
 
-void VulkanDevice::UntrackObject(VkObjectType type, uint64_t handle)
+void Device::UntrackObject(VkObjectType type, uint64_t handle)
 {
     if (!handle)
         return;
@@ -1173,7 +1173,7 @@ void VulkanDevice::UntrackObject(VkObjectType type, uint64_t handle)
     tracked_objects.erase(key);
 }
 
-void VulkanDevice::DumpTrackedObjects() const
+void Device::DumpTrackedObjects() const
 {
     if (tracked_objects.empty())
     {
@@ -1227,7 +1227,7 @@ void VulkanDevice::DumpTrackedObjects() const
 
 }
 
-void VulkanDevice::TrackBuffer(BufferOwner *buf, const ObjectNameBuilder &name, const std::source_location &loc)
+void Device::TrackBuffer(BufferOwner *buf, const ObjectNameBuilder &name, const std::source_location &loc)
 {
     if (!buf)
         return;
@@ -1236,7 +1236,7 @@ void VulkanDevice::TrackBuffer(BufferOwner *buf, const ObjectNameBuilder &name, 
     TrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY, (uint64_t)(uintptr_t)buf->GetVkMemory(), name.Append(ObjectTypeTag::VKMemory), loc);
 }
 
-void VulkanDevice::TrackTexture(Texture *tex, const ObjectNameBuilder &name, const std::source_location &loc)
+void Device::TrackTexture(Texture *tex, const ObjectNameBuilder &name, const std::source_location &loc)
 {
     if (!tex)
         return;
@@ -1246,17 +1246,17 @@ void VulkanDevice::TrackTexture(Texture *tex, const ObjectNameBuilder &name, con
     TrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY, (uint64_t)(uintptr_t)tex->GetDeviceMemory(), name.Append(ObjectTypeTag::VKMemory), loc);
 }
 
-bool VulkanDevice::WaitIdle() const
+bool Device::WaitIdle() const
 {
     const VkResult res = WaitIdleResult();
     return res == VK_SUCCESS || res == VK_ERROR_DEVICE_LOST;
 }
 
-VkResult VulkanDevice::WaitIdleResult() const
+VkResult Device::WaitIdleResult() const
 {
     if (!attr || attr->device == VK_NULL_HANDLE)
     {
-        GLogError("VulkanDevice::WaitIdle invalid device (attr=%p device=%p)",
+        GLogError("Device::WaitIdle invalid device (attr=%p device=%p)",
                   (void *)attr,
                   attr ? (void *)attr->device : nullptr);
         return VK_ERROR_INITIALIZATION_FAILED;
@@ -1288,7 +1288,7 @@ VkResult VulkanDevice::WaitIdleResult() const
         const_cast<VulkanDevice*>(this)->NotifyDeviceLost(res);
 
     const auto tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
-    GLogError("VulkanDevice::WaitIdle failed res=%d device=%p thread=%llu tracked_rings=%u domains=%u outstanding_records=%u untracked_ops=%llu",
+    GLogError("Device::WaitIdle failed res=%d device=%p thread=%llu tracked_rings=%u domains=%u outstanding_records=%u untracked_ops=%llu",
               static_cast<int>(res),
               (void *)attr->device,
               static_cast<unsigned long long>(tid),
@@ -1297,7 +1297,7 @@ VkResult VulkanDevice::WaitIdleResult() const
     return res;
 }
 
-VkCommandBuffer VulkanDevice::CreateCommandBuffer(VkCommandPool pool, const AnsiString &name)
+VkCommandBuffer Device::CreateCommandBuffer(VkCommandPool pool, const AnsiString &name)
 {
     if(!pool)
         return(VK_NULL_HANDLE);
@@ -1323,12 +1323,12 @@ VkCommandBuffer VulkanDevice::CreateCommandBuffer(VkCommandPool pool, const Ansi
     return cmd_buf;
 }
 
-VkCommandBuffer VulkanDevice::CreateCommandBuffer(const AnsiString &name)
+VkCommandBuffer Device::CreateCommandBuffer(const AnsiString &name)
 {
     return CreateCommandBuffer(attr->cmd_pool, name);
 }
 
-RenderCmdBuffer *VulkanDevice::CreateRenderCommandBuffer(const ObjectNameBuilder &name, const std::source_location &loc)
+RenderCmdBuffer *Device::CreateRenderCommandBuffer(const ObjectNameBuilder &name, const std::source_location &loc)
 {
     VkCommandBuffer cb=CreateCommandBuffer(name.ToString());
 
@@ -1343,7 +1343,7 @@ RenderCmdBuffer *VulkanDevice::CreateRenderCommandBuffer(const ObjectNameBuilder
     return result;
 }
 
-TextureCmdBuffer *VulkanDevice::CreateTextureCommandBuffer(const ObjectNameBuilder &name, const std::source_location &loc)
+TextureCmdBuffer *Device::CreateTextureCommandBuffer(const ObjectNameBuilder &name, const std::source_location &loc)
 {
     VkCommandBuffer cb=CreateCommandBuffer(name.ToString());
 
@@ -1358,7 +1358,7 @@ TextureCmdBuffer *VulkanDevice::CreateTextureCommandBuffer(const ObjectNameBuild
     return result;
 }
 
-TextureCmdBuffer *VulkanDevice::CreateTransferTextureCommandBuffer(const ObjectNameBuilder &name, const std::source_location &loc)
+TextureCmdBuffer *Device::CreateTransferTextureCommandBuffer(const ObjectNameBuilder &name, const std::source_location &loc)
 {
     VkCommandPool pool = attr->transfer_cmd_pool ? attr->transfer_cmd_pool : attr->cmd_pool;
     VkCommandBuffer cb = CreateCommandBuffer(pool, name.ToString());
@@ -1374,7 +1374,7 @@ TextureCmdBuffer *VulkanDevice::CreateTransferTextureCommandBuffer(const ObjectN
     return result;
 }
 
-ComputeCmdBuffer *VulkanDevice::CreateComputeCommandBuffer(const ObjectNameBuilder &name, const std::source_location &loc)
+ComputeCmdBuffer *Device::CreateComputeCommandBuffer(const ObjectNameBuilder &name, const std::source_location &loc)
 {
     VkCommandBuffer cb=CreateCommandBuffer(name.ToString());
 
@@ -1393,7 +1393,7 @@ ComputeCmdBuffer *VulkanDevice::CreateComputeCommandBuffer(const ObjectNameBuild
  * 创建栅栏
  * @param create_signaled 是否创建初始信号
  */
-Fence *VulkanDevice::CreateFence(const ObjectNameBuilder &name, bool create_signaled, const std::source_location &loc)
+Fence *Device::CreateFence(const ObjectNameBuilder &name, bool create_signaled, const std::source_location &loc)
 {
     FenceCreateInfo fenceInfo(create_signaled?VK_FENCE_CREATE_SIGNALED_BIT:0);
 
@@ -1419,12 +1419,12 @@ Fence *VulkanDevice::CreateFence(const ObjectNameBuilder &name, bool create_sign
     return result.Finish();
 }
 
-Fence *VulkanDevice::CreateFence(bool create_signaled, const std::source_location &loc)
+Fence *Device::CreateFence(bool create_signaled, const std::source_location &loc)
 {
     return CreateFence(ObjectNameBuilder("Fence"), create_signaled, loc);
 }
 
-Semaphore *VulkanDevice::CreateGPUSemaphore(const ObjectNameBuilder &name, const std::source_location &loc)
+Semaphore *Device::CreateGPUSemaphore(const ObjectNameBuilder &name, const std::source_location &loc)
 {
     SemaphoreCreateInfo SemaphoreCreateInfo;
 
@@ -1439,7 +1439,7 @@ Semaphore *VulkanDevice::CreateGPUSemaphore(const ObjectNameBuilder &name, const
     return result;
 }
 
-Semaphore *VulkanDevice::CreateTimelineSemaphore(const ObjectNameBuilder &name,const uint64_t initial_value,const std::source_location &loc)
+Semaphore *Device::CreateTimelineSemaphore(const ObjectNameBuilder &name,const uint64_t initial_value,const std::source_location &loc)
 {
     VkSemaphoreTypeCreateInfo type_info{};
     type_info.sType         = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
@@ -1463,7 +1463,7 @@ Semaphore *VulkanDevice::CreateTimelineSemaphore(const ObjectNameBuilder &name,c
     return result;
 }
 
-DeviceQueue *VulkanDevice::CreateQueue(const ObjectNameBuilder &name, const uint32_t fence_count, const bool create_signaled, const std::source_location &loc)
+DeviceQueue *Device::CreateQueue(const ObjectNameBuilder &name, const uint32_t fence_count, const bool create_signaled, const std::source_location &loc)
 {
     if(fence_count<=0)return(nullptr);
 
@@ -1501,7 +1501,7 @@ DeviceQueue *VulkanDevice::CreateQueue(const ObjectNameBuilder &name, const uint
     return result;
 }
 
-DeviceQueue *VulkanDevice::CreateTransferQueue(const ObjectNameBuilder &name, const uint32_t fence_count, const bool create_signaled, const std::source_location &loc)
+DeviceQueue *Device::CreateTransferQueue(const ObjectNameBuilder &name, const uint32_t fence_count, const bool create_signaled, const std::source_location &loc)
 {
     if(fence_count<=0)return(nullptr);
 
@@ -1534,7 +1534,7 @@ DeviceQueue *VulkanDevice::CreateTransferQueue(const ObjectNameBuilder &name, co
     return result;
 }
 
-DeviceQueue *VulkanDevice::GetReadbackQueue(const std::source_location &loc)
+DeviceQueue *Device::GetReadbackQueue(const std::source_location &loc)
 {
     // 双检锁：读回路径低频（帧外），首个调用者承担创建成本，之后是无锁快路径的慢路径。
     if(readback_queue)
@@ -1545,7 +1545,7 @@ DeviceQueue *VulkanDevice::GetReadbackQueue(const std::source_location &loc)
         return readback_queue;
 
     // 环容量取 kMaxRetiredReadbacks(8)+批量在途 1+同步读回并发余量 ⇒ 16。
-    // 环满时 DeviceQueue::Submit 在复用前有界等待旧槽，不会无限阻塞。
+    // 环满时 Queue::Submit 在复用前有界等待旧槽，不会无限阻塞。
     readback_queue = CreateQueue(ObjectNameBuilder(AnsiString("ReadbackQueue")), 16, false, loc);
     if(!readback_queue)
         GLogError(u8"[QUEUE] 读回托管队列创建失败：读回路径将 fail closed");
@@ -1553,7 +1553,7 @@ DeviceQueue *VulkanDevice::GetReadbackQueue(const std::source_location &loc)
     return readback_queue;
 }
 
-ReadbackRetirementBook *VulkanDevice::GetReadbackRetirementBook()
+ReadbackRetirementBook *Device::GetReadbackRetirementBook()
 {
     // 双检锁与读回 wrapper 共用互斥：两者在关闭路径上必须按固定顺序拆除。
     if(readback_retirement)
@@ -1567,7 +1567,7 @@ ReadbackRetirementBook *VulkanDevice::GetReadbackRetirementBook()
     return readback_retirement;
 }
 
-uint32_t VulkanDevice::HarvestAllReadbackRetirements()
+uint32_t Device::HarvestAllReadbackRetirements()
 {
     uint32_t released = 0;
     for(const auto &it : g_device_map)
@@ -1579,12 +1579,12 @@ uint32_t VulkanDevice::HarvestAllReadbackRetirements()
     return released;
 }
 
-uint32_t VulkanDevice::GetReadbackRetirementCount()
+uint32_t Device::GetReadbackRetirementCount()
 {
     return readback_retirement ? readback_retirement->Count() : 0u;
 }
 
-uint32_t VulkanDevice::CountAllReadbackRetirements()
+uint32_t Device::CountAllReadbackRetirements()
 {
     uint32_t total = 0;
     for(const auto &it : g_device_map)
@@ -1596,7 +1596,7 @@ uint32_t VulkanDevice::CountAllReadbackRetirements()
     return total;
 }
 
-ComputePipeline *VulkanDevice::CreateComputePipeline(const AnsiString &name, VkShaderModule shader_module, VkPipelineLayout pipeline_layout, const bool owns_pipeline_layout)
+ComputePipeline *Device::CreateComputePipeline(const AnsiString &name, VkShaderModule shader_module, VkPipelineLayout pipeline_layout, const bool owns_pipeline_layout)
 {
     VkComputePipelineCreateInfo compute_pipeline_info = {};
     compute_pipeline_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;

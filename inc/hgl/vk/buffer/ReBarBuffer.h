@@ -7,22 +7,22 @@
 namespace hgl::vk{
 
 /**
- * ReBarBuffer — IGPUBuffer implementation for ReBAR / CPUVisible memory.
+ * ReBarBuffer — GPUBuffer implementation for ReBAR / CPUVisible memory.
  *
  * Wraps a single VkBuffer backed by HOST_VISIBLE + DEVICE_LOCAL memory
  * (Resizable BAR / CPU-visible VRAM).  Writes are directly visible to the GPU
  * without any staging copy.  CopyToDevice() is therefore a no-op.
  *
  * Ownership: ReBarBuffer owns both the VkBuffer and the DeviceMemory*.
- * DeviceBuffer holds aliases (buf.buffer / buf.memory) that are valid for
+ * Buffer holds aliases (buf.buffer / buf.memory) that are valid for
  * the lifetime of the owning ReBarBuffer.
  *
- * Lifecycle: created by VulkanDevice factory functions (VKDeviceBuffer.cpp)
- * and installed via DeviceBuffer::SetStagedSource().  DeviceBuffer destructor
+ * Lifecycle: created by Device factory functions (VKDeviceBuffer.cpp)
+ * and installed via Buffer::SetStagedSource().  Buffer destructor
  * deletes the staged_source (this object) which in turn frees the VkBuffer
  * and DeviceMemory — the same pattern as StagedBuffer.
  */
-class ReBarBuffer : public IGPUBuffer
+class ReBarBuffer : public GPUBuffer
 {
     VkDevice     device;
     VkBuffer     buffer;
@@ -30,14 +30,14 @@ class ReBarBuffer : public IGPUBuffer
     VkDeviceSize buf_size;
 
 private:
-    friend class VulkanDevice;
+    friend class Device;
 
     ReBarBuffer(const std::string &name,
                 VkDevice          dev,
                 VkBuffer          buf,
                 DeviceMemory     *mem,
                 VkDeviceSize      size)
-        : IGPUBuffer(name)
+        : GPUBuffer(name)
         , device(dev)
         , buffer(buf)
         , memory(mem)
@@ -45,7 +45,7 @@ private:
     {}
 
 protected:
-    // Defined out-of-line in ReBarBuffer.cpp so it can reach VulkanDevice::FromDevice
+    // Defined out-of-line in ReBarBuffer.cpp so it can reach Device::FromDevice
     // for object-tracking cleanup without pulling VKDevice.h into this header.
     virtual ~ReBarBuffer() override;
 
@@ -53,7 +53,7 @@ protected:
 
 public:
 
-    // ---- IGPUBuffer interface ----
+    // ---- GPUBuffer interface ----
 
     bool Write(const void *data, VkDeviceSize offset, VkDeviceSize size) override
     {
@@ -100,7 +100,7 @@ public:
     VkDeviceSize GetSize()           const override { return buf_size; }
     VkBuffer     GetVkDeviceBuffer() const override { return buffer; }
 
-    /** Returns the DeviceMemory owned by this buffer (alias for DeviceBuffer). */
+    /** Returns the DeviceMemory owned by this buffer (alias for Buffer). */
     DeviceMemory *GetDeviceMemory() const { return memory; }
 
     VkDescriptorBufferInfo GetDescriptorBufferInfo() const override

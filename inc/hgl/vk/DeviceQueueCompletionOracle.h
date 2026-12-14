@@ -35,7 +35,7 @@
  *
  * R11 `rh11-gpu-geometry`：`TrackerCompletionOracle` 再把同一套单队列判定按
  * **凭据自带的环身份**路由到设备级 `SubmissionTracker`。多队列判定器要求逐个
- * 登记 wrapper，而 `VulkanDevice::CreateQueue` 不追踪 wrapper，调用方无法枚举
+ * 登记 wrapper，而 `Device::CreateQueue` 不追踪 wrapper，调用方无法枚举
  * 全部队列；设备级判定器因此是「覆盖本设备全部在册环」的唯一可行装配方式。
  * 三者共用同一份判定逻辑，fail-closed 口径完全一致。
  *
@@ -132,7 +132,7 @@ namespace hgl::vk
      *
      *   - 绝不跨队列比较 `submit_serial`：序号只在它自己的环里有意义。
      *     两条队列的首次提交都是 serial=1，先完成的那条不得替另一条背书。
-     *   - 身份是 **wrapper**（`DeviceQueue::instance_id`），不是 `VkQueue`。
+     *   - 身份是 **wrapper**（`Queue::instance_id`），不是 `VkQueue`。
      *     同一物理队列上的多个 wrapper 各有独立的环与序号域，必须分别登记；
      *     去重也按 wrapper 身份，不按物理句柄。
      *   - 未登记的身份 ⇒ `Unknown`（保留，绝不猜完成），与单队列口径一致。
@@ -140,7 +140,7 @@ namespace hgl::vk
      *     多队列层不放宽任何一条结构校验。
      *
      * 生命周期约束：来源指针必须在登记期间一直有效。wrapper 销毁前必须先
-     * `Remove`（或先销毁本判定器）。`~DeviceQueue` 会注销环，此后即便指针仍
+     * `Remove`（或先销毁本判定器）。`~Queue` 会注销环，此后即便指针仍
      * 可读，单队列判定器也会因在册标志为假而返回 `Unknown`——但指针本身
      * 悬垂是未定义行为，不能依赖那一层兜底。
      *
@@ -211,7 +211,7 @@ namespace hgl::vk
 
         /// 一次性摘掉全部来源指针（R3-E）。
         ///
-        /// 为什么需要：来源是 `DeviceQueue` wrapper 的裸观察指针，wrapper 先于
+        /// 为什么需要：来源是 `Queue` wrapper 的裸观察指针，wrapper 先于
         /// oracle 析构时 `Query` 会解引用悬垂指针。关闭贡献者需要在自己的
         /// `ContributorStopProducers` 里用**一次有界调用**交出全部来源，而不是
         /// 逐个 `Remove`（那要求它记住自己登记过哪些）。
@@ -273,7 +273,7 @@ namespace hgl::vk
      * 设备级完成判定器（R11 `rh11-gpu-geometry`）。
      *
      * 为什么需要它：`MultiQueueCompletionOracle` 要求调用方**逐个登记 wrapper**，
-     * 而 `VulkanDevice::CreateQueue` 刻意不追踪 wrapper（同一 `VkQueue` 上可以有
+     * 而 `Device::CreateQueue` 刻意不追踪 wrapper（同一 `VkQueue` 上可以有
      * 任意多个 wrapper，所有权归调用方），上下文因此无法枚举「本设备的全部队列」。
      * 只登记上传队列时，渲染目标队列 / 读回队列 / 调用方自建队列发出的凭据一律
      * `Unknown`：既不释放也不报错，表现为静默泄漏。而
@@ -281,7 +281,7 @@ namespace hgl::vk
      * 两条退休泵却只认识上传队列——派发与兑现的队列集合不一致。
      *
      * 为什么可以按设备判定：`SubmissionTracker` 是**设备级**权威，环以
-     * `token.queue_instance` 为键登记（`DeviceQueue` 构造时 `RegisterRing(instance_id,...)`），
+     * `token.queue_instance` 为键登记（`Queue` 构造时 `RegisterRing(instance_id,...)`），
      * 所以凭据自带的环身份就足以定位权威记录，不必持有 wrapper 指针。
      *
      * 判定口径与单队列完全一致（复用 `DeviceQueueCompletionOracle`，不复制逻辑）：

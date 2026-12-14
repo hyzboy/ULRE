@@ -11,30 +11,30 @@ namespace hgl::vk{
  * Layer1: Pure GPU buffer container for UBO / SSBO / plain device buffers.
  *
  * Inherits BufferOwner which holds: VkDevice, DeviceBufferData (VkBuffer+DeviceMemory),
- * IGPUBuffer* staged_source (write routing), and BufferUpdateClass.
+ * GPUBuffer* staged_source (write routing), and BufferUpdateClass.
  *
  * VertexAttribBuffer, IndexBuffer, IndirectCommandBuffer now inherit BufferOwner
- * directly — they are no longer subclasses of DeviceBuffer.
+ * directly — they are no longer subclasses of Buffer.
  *
  * Migration path (Phase 3):
- *   - Prefer GetGPUBuffer()->Write/Map/Unmap over DeviceBuffer::Write/Map/Flush.
- *   - DeviceBuffer::Write/Map/Flush are transitional forwarders; will be removed.
+ *   - Prefer GetGPUBuffer()->Write/Map/Unmap over Buffer::Write/Map/Flush.
+ *   - Buffer::Write/Map/Flush are transitional forwarders; will be removed.
  */
-class DeviceBuffer : public BufferOwner
+class Buffer : public BufferOwner
 {
 private:
 
-    friend class VulkanDevice;
+    friend class Device;
     friend class DebugCaptureQueue;
     uint64_t debug_capture_id=0;
 
-    DeviceBuffer(VkDevice d, const DeviceBufferData &b) : BufferOwner(d, b) { buffer_kind = BufferKind::Device; }
+    Buffer(VkDevice d, const DeviceBufferData &b) : BufferOwner(d, b) { buffer_kind = BufferKind::Device; }
 
 protected:
 
     // Destructor declared out-of-line so old stale OBJ files that reference
-    // the virtual ~DeviceBuffer() symbol can still link against VKBuffer.obj.
-    virtual ~DeviceBuffer();
+    // the virtual ~Buffer() symbol can still link against VKBuffer.obj.
+    virtual ~Buffer();
 
     friend struct BufferLifecycleAccess;
 
@@ -62,7 +62,7 @@ public:
     }
 
     /**
-     * 内容写入权威：通用 DeviceBuffer 常被当作 SSBO/材质块，**着色器可直接写**，
+     * 内容写入权威：通用 Buffer 常被当作 SSBO/材质块，**着色器可直接写**，
      * 引擎没有任何可观测回调。只要能力位允许 `STORAGE_BUFFER`，就不得声明无损；
      * 仅当它明确不是存储缓冲（UBO/纯传输目标等）时才认为写入全部受管。
      */
@@ -84,14 +84,14 @@ public:
             void    Unmap   ();
     virtual void    Flush   (VkDeviceSize start,VkDeviceSize size);
     virtual void    Flush   (VkDeviceSize size);
-        virtual void    FlushRanges(const IGPUBuffer::DirtyRange *ranges,size_t count);
+        virtual void    FlushRanges(const GPUBuffer::DirtyRange *ranges,size_t count);
 
     virtual bool    Write   (const void *ptr,uint32_t start,uint32_t size);
     virtual bool    Write   (const void *ptr,uint32_t size);
     [[deprecated("Use GetGPUBuffer()->Write(ptr,0,GetSize()) instead.")]]
             bool    Write   (const void *ptr);
 
-};//class DeviceBuffer
+};//class Buffer
 
 }//namespace hgl::vk
 

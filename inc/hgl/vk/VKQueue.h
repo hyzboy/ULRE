@@ -10,7 +10,7 @@
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
-struct VulkanDevAttr;
+struct DeviceAttribute;
 
 /**
  * 一次提交的等待/信号项。
@@ -56,15 +56,15 @@ struct SemaphoreSubmit
  * 提交状态的所有权已上移到 `SubmissionTracker`：本类不再自持 `submit_count` /
  * fence 环游标，也不再在析构时删除在飞 fence。一次提交必须走
  * 「预留 → vkQueueSubmit → 绑定（或中止）」三段式，预留失败绝不触碰驱动。
- * 生命周期约束：**wrapper 必须先于 `VulkanDevAttr`（含 tracker）销毁**。
+ * 生命周期约束：**wrapper 必须先于 `DeviceAttribute`（含 tracker）销毁**。
  */
-class DeviceQueue : public ISubmissionQuerySource
+class Queue : public ISubmissionQuerySource
 {
     OBJECT_LOGGER
 
 protected:
 
-    const VulkanDevAttr *dev_attr;
+    const DeviceAttribute *dev_attr;
     VkDevice device;
     VkQueue queue;
 
@@ -85,15 +85,15 @@ protected:
 
 private:
 
-    friend class VulkanDevice;
+    friend class Device;
 
-    DeviceQueue(const VulkanDevAttr *attr,VkQueue q,Fence **,const uint32_t fc);
+    Queue(const DeviceAttribute *attr,VkQueue q,Fence **,const uint32_t fc);
 
 public:
 
-    virtual ~DeviceQueue();
-    DeviceQueue(const DeviceQueue &) = delete;
-    DeviceQueue &operator=(const DeviceQueue &) = delete;
+    virtual ~Queue();
+    Queue(const Queue &) = delete;
+    Queue &operator=(const Queue &) = delete;
 
     operator VkQueue(){return queue;}
 
@@ -155,7 +155,7 @@ public:
     /// 设备实例代际；与 queue instance 一起构成 token 的身份部分。
     uint64_t GetDeviceGeneration() const override { return device_generation; }
 
-    const VulkanDevAttr *GetDevAttr() const noexcept { return dev_attr; }
+    const DeviceAttribute *GetDevAttr() const noexcept { return dev_attr; }
 
     /// fence 环槽位数。
     uint32_t GetFenceCount() const;
@@ -205,7 +205,7 @@ public:
                 const SemaphoreSubmit *signals,uint32_t signal_count,
                 GpuSubmissionToken *out_token = nullptr);
 
-    bool Submit(VulkanCmdBuffer *cmd_buf,
+    bool Submit(CommandBuffer *cmd_buf,
                 const SemaphoreSubmit *waits,uint32_t wait_count,
                 const SemaphoreSubmit *signals,uint32_t signal_count,
                 GpuSubmissionToken *out_token = nullptr);
@@ -225,7 +225,7 @@ public:
                                 const SemaphoreSubmit *waits,uint32_t wait_count,
                                 const SemaphoreSubmit *signals,uint32_t signal_count);
 
-    SubmitResult SubmitDetailed(VulkanCmdBuffer *cmd_buf,
+    SubmitResult SubmitDetailed(CommandBuffer *cmd_buf,
                                 const SemaphoreSubmit *waits,uint32_t wait_count,
                                 const SemaphoreSubmit *signals,uint32_t signal_count);
 
@@ -236,10 +236,10 @@ public:
      * 预留、对去重后的每个帧事务只预留一次；任一步失败即全量回滚并在触碰驱动之前
      * 返回 `NotSubmitted`。驱动成功后零分配绑定，失败/不可判定按三态分派。
      */
-    SubmitResult SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,uint32_t cb_count,
+    SubmitResult SubmitDetailed(CommandBuffer *const *cmd_bufs,uint32_t cb_count,
                                 const SemaphoreSubmit *waits,uint32_t wait_count,
                                 const SemaphoreSubmit *signals,uint32_t signal_count);
-};//class DeviceQueue
+};//class Queue
 }//namespace hgl::vk
 
 #include<hgl/vk/VkFwd.h>

@@ -10,7 +10,7 @@ namespace hgl
 namespace vk
 {
 class IRenderTarget;
-class DeviceBuffer;
+class Buffer;
 }
 }
 
@@ -36,7 +36,7 @@ public:
         RequestKind kind = RequestKind::None;
         char name[128] = {};
         IRenderTarget *render_target = nullptr;
-        DeviceBuffer *buffer = nullptr;
+        Buffer *buffer = nullptr;
         uint32_t color_index = 0;
         uint32_t buffer_offset = 0;
         uint32_t buffer_size = 0;
@@ -267,7 +267,7 @@ public:
 
     static uint32_t RequestColor(IRenderTarget *target,const char *name,uint32_t color_index=0);
     static uint32_t RequestDepth(IRenderTarget *target,const char *name);
-    static uint32_t RequestBuffer(DeviceBuffer *buffer,const char *name,uint32_t offset=0,uint32_t size=0);
+    static uint32_t RequestBuffer(Buffer *buffer,const char *name,uint32_t offset=0,uint32_t size=0);
 
     static uint32_t CollectPending();
     static uint32_t GetResultCount();

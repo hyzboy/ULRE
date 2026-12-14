@@ -6,7 +6,7 @@
 
 namespace hgl::vk{
 
-bool VulkanDevice::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint32_t cmd_count,const uint32_t cmd_size,const ObjectNameBuilder &name,SharingMode sharing_mode)
+bool Device::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint32_t cmd_count,const uint32_t cmd_size,const ObjectNameBuilder &name,SharingMode sharing_mode)
 {
 
     const uint32_t size=cmd_count*cmd_size;
@@ -16,7 +16,7 @@ bool VulkanDevice::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint3
     return CreateBuffer(buf,VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,size,size,nullptr,sharing_mode,name);
 }
 
-bool VulkanDevice::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint32_t cmd_count,const uint32_t cmd_size,BufferAllocPolicy policy,IGPUBuffer **staged_out,const ObjectNameBuilder &name,VkBufferUsageFlags extra_usage,SharingMode sharing_mode)
+bool Device::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint32_t cmd_count,const uint32_t cmd_size,BufferAllocPolicy policy,IGPUBuffer **staged_out,const ObjectNameBuilder &name,VkBufferUsageFlags extra_usage,SharingMode sharing_mode)
 {
 
     if(staged_out)
@@ -72,12 +72,12 @@ bool VulkanDevice::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint3
     return(true);
 }
 
-IndirectMeshTaskBuffer *VulkanDevice::CreateIndirectMeshTaskBuffer(const uint32_t cmd_count,const ObjectNameBuilder &name,SharingMode sm)
+IndirectMeshTaskBuffer *Device::CreateIndirectMeshTaskBuffer(const uint32_t cmd_count,const ObjectNameBuilder &name,SharingMode sm)
 {
     return CreateIndirectMeshTaskBuffer(cmd_count,BufferAllocPolicy::Auto,name,0,sm);
 }
 
-IndirectMeshTaskBuffer *VulkanDevice::CreateIndirectMeshTaskBuffer(const uint32_t cmd_count,BufferAllocPolicy policy,const ObjectNameBuilder &name,VkBufferUsageFlags extra_usage,SharingMode sm)
+IndirectMeshTaskBuffer *Device::CreateIndirectMeshTaskBuffer(const uint32_t cmd_count,BufferAllocPolicy policy,const ObjectNameBuilder &name,VkBufferUsageFlags extra_usage,SharingMode sm)
 {
     DeviceBufferData buf;
     IGPUBuffer *staged=nullptr;
@@ -95,12 +95,12 @@ IndirectMeshTaskBuffer *VulkanDevice::CreateIndirectMeshTaskBuffer(const uint32_
     return(new IndirectMeshTaskBuffer(attr->device,buf,cmd_count));
 }
 
-IndirectDispatchBuffer *VulkanDevice::CreateIndirectDispatchBuffer(const uint32_t cmd_count,const ObjectNameBuilder &name,SharingMode sm)
+IndirectDispatchBuffer *Device::CreateIndirectDispatchBuffer(const uint32_t cmd_count,const ObjectNameBuilder &name,SharingMode sm)
 {
     return CreateIndirectDispatchBuffer(cmd_count,BufferAllocPolicy::Auto,name,sm);
 }
 
-IndirectDispatchBuffer *VulkanDevice::CreateIndirectDispatchBuffer(const uint32_t cmd_count,BufferAllocPolicy policy,const ObjectNameBuilder &name,SharingMode sm)
+IndirectDispatchBuffer *Device::CreateIndirectDispatchBuffer(const uint32_t cmd_count,BufferAllocPolicy policy,const ObjectNameBuilder &name,SharingMode sm)
 {
     DeviceBufferData buf;
     IGPUBuffer *staged=nullptr;

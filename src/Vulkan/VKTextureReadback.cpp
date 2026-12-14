@@ -597,12 +597,12 @@ namespace hgl::vk
     {
         // L3-1a：无设备的帧边界调用点不维护进程级静态数组，而是遍历在世设备，
         // 各自收割本设备账本（返回各设备释放数量之和）。
-        return VulkanDevice::HarvestAllReadbackRetirements();
+        return Device::HarvestAllReadbackRetirements();
     }
 
     uint32_t GetPendingReadbackRetirementCount()
     {
-        return VulkanDevice::CountAllReadbackRetirements();
+        return Device::CountAllReadbackRetirements();
     }
 
     uint32_t GetPendingReadbackRetirementCount(VulkanDevice *device)

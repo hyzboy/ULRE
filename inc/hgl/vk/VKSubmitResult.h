@@ -3,7 +3,7 @@
 /**
  * 队列提交结果（R3-B：契约 §4.1「未提交」与「提交失败」必须是两种不同事实）。
  *
- * 背景：`DeviceQueue::Submit()` 历史上只返回 `bool`，调用方无法区分
+ * 背景：`Queue::Submit()` 历史上只返回 `bool`，调用方无法区分
  *  - 「驱动调用从未发生」（参数非法、fence 环预留失败、device lost 前置拦截……），
  *  - 「驱动调用发生了但返回错误」（可能已部分进入队列，不可当作未提交回滚），
  *  - 「结果不可判定」（提交成功后内部绑定失败等极端一致性缺陷）。
@@ -15,7 +15,7 @@
  *
  * 硬约束（R3 §6）：
  *  - `reason` 恒为**静态字符串字面量**，不分配内存，禁止为空；
- *  - `identity` 恒为发起提交的 `DeviceQueue::GetInstanceId()`，0 表示未归因（缺陷）；
+ *  - `identity` 恒为发起提交的 `Queue::GetInstanceId()`，0 表示未归因（缺陷）；
  *  - `token` 只在 `Submitted` 时有效，且与本次成功的驱动调用**成对**产生；
  *  - 本结构是纯值对象（POD 语义），可安全拷贝、可放进无锁快照。
  */
@@ -42,7 +42,7 @@ namespace hgl::vk
         ///< 静态字面量，说明判定依据（可审计）；禁止为空
         const char *reason = "not-attempted";
 
-        ///< 发起提交的队列身份（DeviceQueue::GetInstanceId()），0 = 未归因
+        ///< 发起提交的队列身份（Queue::GetInstanceId()），0 = 未归因
         uint64_t identity = 0;
 
         bool IsSubmitted() const

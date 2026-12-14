@@ -4,7 +4,7 @@
 namespace hgl::vk{
 Semaphore::~Semaphore()
 {
-    VulkanDevice *owner = VulkanDevice::FromDevice(device);
+    VulkanDevice *owner = Device::FromDevice(device);
     if (owner)
         owner->UntrackObject(VK_OBJECT_TYPE_SEMAPHORE, (uint64_t)(uintptr_t)sem);
 

@@ -7,8 +7,8 @@
 namespace hgl::vk{
 
 // Out-of-line destructor: provides the symbol expected by stale OBJ files compiled
-// before VKBuffer.h switched to ~DeviceBuffer() = default.  Cleanup is in BufferOwner.
-DeviceBuffer::~DeviceBuffer()
+// before VKBuffer.h switched to ~Buffer() = default.  Cleanup is in BufferOwner.
+Buffer::~Buffer()
 {
 #if ULRE_ENABLE_DEBUG_BRIDGE
     if(debug_capture_id)
@@ -16,7 +16,7 @@ DeviceBuffer::~DeviceBuffer()
 #endif
 }
 
-void *DeviceBuffer::Map()
+void *Buffer::Map()
 {
     void *ptr = staged_source
         ? staged_source->Map(0, staged_source->GetSize())
@@ -29,7 +29,7 @@ void *DeviceBuffer::Map()
     return ptr;
 }
 
-void *DeviceBuffer::Map(VkDeviceSize start, VkDeviceSize size)
+void *Buffer::Map(VkDeviceSize start, VkDeviceSize size)
 {
     void *ptr = staged_source
         ? staged_source->Map(start, size)
@@ -41,7 +41,7 @@ void *DeviceBuffer::Map(VkDeviceSize start, VkDeviceSize size)
     return ptr;
 }
 
-void DeviceBuffer::Unmap()
+void Buffer::Unmap()
 {
     if(staged_source)
     {
@@ -53,7 +53,7 @@ void DeviceBuffer::Unmap()
         buf.memory->Unmap();
 }
 
-void DeviceBuffer::Flush(VkDeviceSize start, VkDeviceSize size)
+void Buffer::Flush(VkDeviceSize start, VkDeviceSize size)
 {
     if(staged_source)
     {
@@ -65,7 +65,7 @@ void DeviceBuffer::Flush(VkDeviceSize start, VkDeviceSize size)
         buf.memory->Flush(start, size);
 }
 
-void DeviceBuffer::Flush(VkDeviceSize size)
+void Buffer::Flush(VkDeviceSize size)
 {
     if(staged_source)
     {
@@ -77,7 +77,7 @@ void DeviceBuffer::Flush(VkDeviceSize size)
         buf.memory->Flush(size);
 }
 
-void DeviceBuffer::FlushRanges(const IGPUBuffer::DirtyRange *ranges, size_t count)
+void Buffer::FlushRanges(const GPUBuffer::DirtyRange *ranges, size_t count)
 {
     if(!ranges || count == 0)
         return;
@@ -110,7 +110,7 @@ void DeviceBuffer::FlushRanges(const IGPUBuffer::DirtyRange *ranges, size_t coun
     }
 }
 
-bool DeviceBuffer::Write(const void *ptr, uint32_t start, uint32_t size)
+bool Buffer::Write(const void *ptr, uint32_t start, uint32_t size)
 {
     const bool ok = staged_source
         ? staged_source->Write(ptr, (VkDeviceSize)start, (VkDeviceSize)size)
@@ -124,7 +124,7 @@ bool DeviceBuffer::Write(const void *ptr, uint32_t start, uint32_t size)
     return ok;
 }
 
-bool DeviceBuffer::Write(const void *ptr, uint32_t size)
+bool Buffer::Write(const void *ptr, uint32_t size)
 {
     const bool ok = staged_source
         ? staged_source->Write(ptr, 0, (VkDeviceSize)size)
@@ -136,7 +136,7 @@ bool DeviceBuffer::Write(const void *ptr, uint32_t size)
     return ok;
 }
 
-bool DeviceBuffer::Write(const void *ptr)
+bool Buffer::Write(const void *ptr)
 {
     const bool ok = staged_source
         ? staged_source->Write(ptr, 0, staged_source->GetSize())

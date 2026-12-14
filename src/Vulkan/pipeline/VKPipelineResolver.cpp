@@ -36,12 +36,12 @@ namespace hgl::vk
                 // 句柄在 module 销毁后会被新建模块复用，两个不同的 shader 会算出同一个
                 // key → 错误复用 pipeline（D2；与 resolvedRuntimePipelineMap 无 program
                 // 键控同构）。句柄查不到内容 hash 时直接判键不完整（fail-fast：所有模块
-                // 都经 VulkanDevice::CreateShaderModule 创建并登记）。
+                // 都经 Device::CreateShaderModule 创建并登记）。
                 const uint64_t module_hash = device->GetShaderModuleHash(stages[i].module);
                 if(module_hash == 0)
                 {
                     GLogError("[PipelineResolver] shader module 0x%llx (stage 0x%x) has no registered SPIRV hash"
-                              " -- not created via VulkanDevice::CreateShaderModule? pipeline key cannot be built",
+                              " -- not created via Device::CreateShaderModule? pipeline key cannot be built",
                               (unsigned long long)(uintptr_t)stages[i].module,
                               (unsigned)stages[i].stage);
                     return 0;

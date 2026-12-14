@@ -98,7 +98,7 @@ namespace hgl::vk
          * 纹理，shader 静默采到别人的图（bindless 的 ABA，比崩溃更难查）。
          *
          * @param ready_epoch 最早可回收的「已成功提交」计数，由调用方经
-         *        `TextureRetireEpochFromSubmit(DeviceQueue::GetSubmitCount())` 推出。
+         *        `TextureRetireEpochFromSubmit(Queue::GetSubmitCount())` 推出。
          *        本函数**原样记录**，不再自行加宽限：阈值算法只有一份（R3-G）。
          *        默认 `UINT64_MAX` = 无凭据 ⇒ 永久 pin，运行期水位永不放行，
          *        由关闭序列（`BindlessTextureManager::Destroy`）整体清理。
@@ -124,7 +124,7 @@ namespace hgl::vk
         /**
          * 按「已证明完成」水位有界回收。
          *
-         * @param proven_completed_epoch 同一 `DeviceQueue` 的
+         * @param proven_completed_epoch 同一 `Queue` 的
          *        `GetProvenCompletedSerial()`；0 = 没有水位 ⇒ 一个都不收（fail-closed）。
          *        无凭据（`ready_epoch == UINT64_MAX`）的记录本函数永不放行。
          */

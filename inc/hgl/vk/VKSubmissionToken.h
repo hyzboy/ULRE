@@ -8,7 +8,7 @@ namespace hgl::vk
     /**
     * 不可变提交凭据（contract §0.1b C4-A）。
     *
-    * 只在 `DeviceQueue::Submit()` 的 `vkQueueSubmit2` 成功瞬间生成；提交失败、参数非法、
+    * 只在 `Queue::Submit()` 的 `vkQueueSubmit2` 成功瞬间生成；提交失败、参数非法、
     * device lost 都不产生有效 token。调用方必须原样保存本值，禁止在提交返回后重新调用
     * `GetQueue()` / `GetSubmitCount()` / `GetLastSubmittedFenceIndex()` 组装。
     *
@@ -16,7 +16,7 @@ namespace hgl::vk
     */
     struct GpuSubmissionToken
     {
-        uint64_t queue_instance = 0;      ///< DeviceQueue wrapper 的进程唯一身份
+        uint64_t queue_instance = 0;      ///< Queue wrapper 的进程唯一身份
         uint64_t device_generation = 0;   ///< 设备实例代际（同一 VkDevice 生命周期内不变）
         uint64_t submit_serial = 0;       ///< 成功提交序号（从 1 开始）
         uint32_t fence_index = 0;         ///< 本次提交占用的 fence 环槽

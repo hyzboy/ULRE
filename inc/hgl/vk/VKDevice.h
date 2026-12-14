@@ -33,22 +33,22 @@ namespace hgl::vk{
 class IndirectDispatchBuffer;
 class IndirectMeshTaskBuffer;
 class StagedBuffer;
-class IGPUBuffer;
+class GPUBuffer;
 class ComputePipeline;
 class ComputeCmdBuffer;
 class ShaderProgram;
 class Texture;
 class Fence;
-class DeviceQueue;
+class Queue;
 class ReadbackRetirementBook;
 class Semaphore;
 
 
-class VulkanDevice
+class Device
 {
     OBJECT_LOGGER
 
-    VulkanDevAttr *attr;
+    DeviceAttribute *attr;
     bool draw_phase_active = false;
 
     /* ── R2-B：设备关闭仲裁状态 ──────────────────────────────────────────
@@ -80,13 +80,13 @@ class VulkanDevice
 
     /// rh6-readback：帧外读回专用的持久托管提交 wrapper（懒创建，绑定图形物理队列）。
     /// 读回提交由此进入 SubmissionTracker 三段式记录，完成判定走 token 证据而非自持 fence。
-    /// 生命周期：必须早于 `VulkanDevAttr`（含 tracker）销毁 —— 由 `CloseDestroyDependents` 负责。
-    DeviceQueue *readback_queue = nullptr;
+    /// 生命周期：必须早于 `DeviceAttribute`（含 tracker）销毁 —— 由 `CloseDestroyDependents` 负责。
+    Queue *readback_queue = nullptr;
     mutable Mutex readback_queue_mutex;
 
     /// L3-1a：本设备独享的读回退休账本（懒创建）。容量/收割/关闭清空都只作用于本设备。
     ReadbackRetirementBook *readback_retirement = nullptr;
-    std::vector<IGPUBuffer*> gpu_buffer_registry;  // All Layer2 buffers, iterated by ECS UploadSystem
+    std::vector<GPUBuffer*> gpu_buffer_registry;  // All Layer2 buffers, iterated by ECS UploadSystem
 
     struct ObjectDebugRecord
     {
@@ -131,9 +131,9 @@ class VulkanDevice
 
 private:
 
-    friend class VulkanDeviceCreater;
+    friend class DeviceCreator;
 
-    VulkanDevice(VulkanDevAttr *da);
+    Device(DeviceAttribute *da);
 
 public:
 
@@ -146,14 +146,14 @@ public:
      */
     friend struct ::hgl::vk::VulkanDeviceTestAccess;
 
-    virtual ~VulkanDevice();
+    virtual ~Device();
 
     operator    VkDevice                                ()      {return attr->device;}
-                VulkanDevAttr *     GetDevAttr          ()      {return attr;}
+                DeviceAttribute *     GetDevAttr          ()      {return attr;}
 
-    const       VulkanSurface *     GetSurface          ()const {return attr->surface;}
+    const       Surface *     GetSurface          ()const {return attr->surface;}
                 VkDevice            GetDevice           ()const {return attr->device;}
-    const       VulkanPhyDevice *   GetPhyDevice        ()const {return attr->physical_device;}
+    const       PhysicalDevice *   GetPhyDevice        ()const {return attr->physical_device;}
 
                 VkPipelineCache     GetPipelineCache    ()      {return attr->pipeline_cache;}
 
@@ -297,12 +297,12 @@ public: //R2-B 关闭阶段实现（由 VulkanDeviceCloseHooks 转调；宿主�
                 DebugUtils *        GetDebugUtils       (){return attr->debug_utils;}
 #endif//_DEBUG
 
-                static VulkanDevice *FromDevice         (VkDevice device);
+                static Device *FromDevice         (VkDevice device);
 
     /**
      * B-2（R2-F）：进程内**活动设备**枚举 —— 「漏网宿主」必须可发现，不能只靠约定。
      *
-     * 口径：只统计尚未析构的 `VulkanDevice`（`g_device_map` 的键集）。宿主若既不
+     * 口径：只统计尚未析构的 `Device`（`g_device_map` 的键集）。宿主若既不
      * `Close()` 也不销毁设备（O1=`leak_and_report` 的有意保活形态），它仍然出现在这里，
      * 因此 `CountUnclosedLiveDevices()>0` 就是「存在未走完仲裁的设备」的可断言事实。
      *
@@ -341,7 +341,7 @@ public: //R2-B 关闭阶段实现（由 VulkanDeviceCloseHooks 转调；宿主�
 
                     if (!payload->HasObjectIdentity())
                     {
-                        GLogError("[VulkanDevice] 缓冲本体身份登记失败，拒绝出厂：%s",
+                        GLogError("[Device] 缓冲本体身份登记失败，拒绝出厂：%s",
                                   name.base_name[0] ? name.base_name : "Buffer");
                         BufferLifecycleAccess::Destroy(payload);
                         return nullptr;
@@ -383,10 +383,10 @@ public: //内存相关
     void SetDrawPhaseActive(bool active) { draw_phase_active = active; }
     bool IsDrawPhaseActive() const { return draw_phase_active; }
 
-    // ---- IGPUBuffer Registry (used by RenderBufferUploadSystem) ----
-    void RegisterGPUBuffer  (IGPUBuffer *buf);
-    void UnregisterGPUBuffer(IGPUBuffer *buf);
-    const std::vector<IGPUBuffer*> &GetGPUBufferRegistry() const { return gpu_buffer_registry; }
+    // ---- GPUBuffer Registry (used by RenderBufferUploadSystem) ----
+    void RegisterGPUBuffer  (GPUBuffer *buf);
+    void UnregisterGPUBuffer(GPUBuffer *buf);
+    const std::vector<GPUBuffer*> &GetGPUBufferRegistry() const { return gpu_buffer_registry; }
 
 private: //Buffer相关
 
@@ -396,21 +396,21 @@ private: //Buffer相关
 
 public: //Buffer相关
 
-    DeviceBuffer *  CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,   SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
-    DeviceBuffer *  CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,                    SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()){return CreateBuffer(buf_usage,range,size,nullptr,sm,loc);}
+    Buffer *  CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,   SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
+    Buffer *  CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,                    SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()){return CreateBuffer(buf_usage,range,size,nullptr,sm,loc);}
 
-    DeviceBuffer *  CreateBuffer(VkBufferUsageFlags buf_usage,                   VkDeviceSize size,const void *data,   SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()){return CreateBuffer(buf_usage,size,size,data,sm,loc);}
-    DeviceBuffer *  CreateBuffer(VkBufferUsageFlags buf_usage,                   VkDeviceSize size,                    SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()){return CreateBuffer(buf_usage,size,size,nullptr,sm,loc);}
+    Buffer *  CreateBuffer(VkBufferUsageFlags buf_usage,                   VkDeviceSize size,const void *data,   SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()){return CreateBuffer(buf_usage,size,size,data,sm,loc);}
+    Buffer *  CreateBuffer(VkBufferUsageFlags buf_usage,                   VkDeviceSize size,                    SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()){return CreateBuffer(buf_usage,size,size,nullptr,sm,loc);}
 
-    DeviceBuffer *  CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,BufferAllocPolicy policy,SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
-    DeviceBuffer *  CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,BufferAllocPolicy policy,SharingMode sm,BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current());
-    DeviceBuffer *  CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,SharingMode sm,BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current());
-    DeviceBuffer *  CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,BufferAllocPolicy policy,SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()){return CreateBuffer(buf_usage,range,size,nullptr,policy,sm,loc);}
+    Buffer *  CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,BufferAllocPolicy policy,SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
+    Buffer *  CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,BufferAllocPolicy policy,SharingMode sm,BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current());
+    Buffer *  CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,SharingMode sm,BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current());
+    Buffer *  CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,BufferAllocPolicy policy,SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()){return CreateBuffer(buf_usage,range,size,nullptr,policy,sm,loc);}
 
-    DeviceBuffer *  CreateBuffer(VkBufferUsageFlags buf_usage,                   VkDeviceSize size,const void *data,BufferAllocPolicy policy,SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()){return CreateBuffer(buf_usage,size,size,data,policy,sm,loc);}
-    DeviceBuffer *  CreateBuffer(VkBufferUsageFlags buf_usage,                   VkDeviceSize size,BufferAllocPolicy policy,SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()){return CreateBuffer(buf_usage,size,size,nullptr,policy,sm,loc);}
+    Buffer *  CreateBuffer(VkBufferUsageFlags buf_usage,                   VkDeviceSize size,const void *data,BufferAllocPolicy policy,SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()){return CreateBuffer(buf_usage,size,size,data,policy,sm,loc);}
+    Buffer *  CreateBuffer(VkBufferUsageFlags buf_usage,                   VkDeviceSize size,BufferAllocPolicy policy,SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()){return CreateBuffer(buf_usage,size,size,nullptr,policy,sm,loc);}
 
-    DeviceBuffer *  CreateBuffer(const ObjectNameBuilder &name,
+    Buffer *  CreateBuffer(const ObjectNameBuilder &name,
                                  VkBufferUsageFlags buf_usage,
                                  VkDeviceSize range,
                                  VkDeviceSize size,
@@ -469,7 +469,7 @@ public: //Buffer相关
     }
 
     template<typename T>
-    static void LogCreateBufferEnd(const char *name,DeviceBuffer *buf)
+    static void LogCreateBufferEnd(const char *name,Buffer *buf)
     {
 #ifdef _DEBUG
         GLogWarning("[Create%s] type=%s buffer=%p mem=%p memSize=%llu bufRange=%llu",
@@ -496,21 +496,21 @@ public: //Buffer相关
         return new T(std::forward<Args>(args)...);
     }
 
-#define CREATE_BUFFER_OBJECT(LargeName,type,bda)    DeviceBuffer *Create##LargeName(                   VkDeviceSize size,void *data,BufferAllocPolicy policy,SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),size ,size,data,      policy,sm,loc);} \
-                                                DeviceBuffer *Create##LargeName(                   VkDeviceSize size,             SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),size ,size,nullptr,   BufferAllocPolicy::Auto,sm,loc);} \
-                                                DeviceBuffer *Create##LargeName(                   VkDeviceSize size,void *data,  SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),size ,size,data,      BufferAllocPolicy::Auto,sm,loc);} \
-                                                DeviceBuffer *Create##LargeName(VkDeviceSize range,VkDeviceSize size,void *data,BufferAllocPolicy policy,SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),range,size,data,      policy,sm,loc);} \
-                                                DeviceBuffer *Create##LargeName(VkDeviceSize range,VkDeviceSize size,             SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),range,size,nullptr,   BufferAllocPolicy::Auto,sm,loc);} \
-                                                DeviceBuffer *Create##LargeName(VkDeviceSize range,VkDeviceSize size,void *data,  SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),range,size,data,      BufferAllocPolicy::Auto,sm,loc);} \
+#define CREATE_BUFFER_OBJECT(LargeName,type,bda)    Buffer *Create##LargeName(                   VkDeviceSize size,void *data,BufferAllocPolicy policy,SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),size ,size,data,      policy,sm,loc);} \
+                                                Buffer *Create##LargeName(                   VkDeviceSize size,             SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),size ,size,nullptr,   BufferAllocPolicy::Auto,sm,loc);} \
+                                                Buffer *Create##LargeName(                   VkDeviceSize size,void *data,  SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),size ,size,data,      BufferAllocPolicy::Auto,sm,loc);} \
+                                                Buffer *Create##LargeName(VkDeviceSize range,VkDeviceSize size,void *data,BufferAllocPolicy policy,SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),range,size,data,      policy,sm,loc);} \
+                                                Buffer *Create##LargeName(VkDeviceSize range,VkDeviceSize size,             SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),range,size,nullptr,   BufferAllocPolicy::Auto,sm,loc);} \
+                                                Buffer *Create##LargeName(VkDeviceSize range,VkDeviceSize size,void *data,  SharingMode sm=SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),range,size,data,      BufferAllocPolicy::Auto,sm,loc);} \
 \
-    DeviceBuffer *Create##LargeName(                   VkDeviceSize size,void *data,BufferAllocPolicy policy,SharingMode sm,BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),size ,size,data,      policy,sm,update_class,loc);} \
-    DeviceBuffer *Create##LargeName(VkDeviceSize range,VkDeviceSize size,void *data,BufferAllocPolicy policy,SharingMode sm,BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),range,size,data,      policy,sm,update_class,loc);} \
+    Buffer *Create##LargeName(                   VkDeviceSize size,void *data,BufferAllocPolicy policy,SharingMode sm,BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),size ,size,data,      policy,sm,update_class,loc);} \
+    Buffer *Create##LargeName(VkDeviceSize range,VkDeviceSize size,void *data,BufferAllocPolicy policy,SharingMode sm,BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current())  {return CreateBuffer((VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)),range,size,data,      policy,sm,update_class,loc);} \
 \
     template<typename T> T *Create##LargeName(const DescriptorSetType &set_type,const AnsiString &name, const std::source_location &loc = std::source_location::current())  \
     {   \
         const VkDeviceSize range_size = T::GetSize();    \
         const VkDeviceSize alloc_size = AlignStructuredBufferSize(range_size, (VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)));    \
-        DeviceBuffer *buf=Create##LargeName(range_size, alloc_size, nullptr, BufferAllocPolicy::Auto, SharingMode::Exclusive, BufferUpdateClass::Default, loc);    \
+        Buffer *buf=Create##LargeName(range_size, alloc_size, nullptr, BufferAllocPolicy::Auto, SharingMode::Exclusive, BufferUpdateClass::Default, loc);    \
         return(buf?CreateBufferObjectWithAligned<T>(alloc_size, buf, set_type, name, true):nullptr);  \
     }   \
 \
@@ -518,7 +518,7 @@ public: //Buffer相关
     {   \
         const VkDeviceSize range_size = T::GetSize();    \
         const VkDeviceSize alloc_size = AlignStructuredBufferSize(range_size, (VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)));    \
-        DeviceBuffer *buf=CreateBuffer(name, (VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)), range_size, alloc_size, nullptr, BufferAllocPolicy::Auto, SharingMode::Exclusive, BufferUpdateClass::Default, loc);    \
+        Buffer *buf=CreateBuffer(name, (VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)), range_size, alloc_size, nullptr, BufferAllocPolicy::Auto, SharingMode::Exclusive, BufferUpdateClass::Default, loc);    \
         return(buf?CreateBufferObjectWithAligned<T>(alloc_size, buf, true):nullptr);  \
     }   \
 \
@@ -526,7 +526,7 @@ public: //Buffer相关
     {   \
         const VkDeviceSize range_size = T::GetSize();    \
         const VkDeviceSize alloc_size = AlignStructuredBufferSize(range_size, (VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)));    \
-        DeviceBuffer *buf=CreateBuffer(name, (VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)), range_size, alloc_size, nullptr, BufferAllocPolicy::Auto, SharingMode::Exclusive, BufferUpdateClass::Default, loc);    \
+        Buffer *buf=CreateBuffer(name, (VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)), range_size, alloc_size, nullptr, BufferAllocPolicy::Auto, SharingMode::Exclusive, BufferUpdateClass::Default, loc);    \
         return(buf?CreateBufferObjectWithAligned<T>(alloc_size, buf, desc, true):nullptr);  \
     }   \
 \
@@ -534,7 +534,7 @@ public: //Buffer相关
     {   \
         const VkDeviceSize range_size = T::GetSize();    \
         const VkDeviceSize alloc_size = AlignStructuredBufferSize(range_size, (VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)));    \
-        DeviceBuffer *buf=CreateBuffer(name, (VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)), range_size, alloc_size, nullptr, BufferAllocPolicy::Auto, SharingMode::Exclusive, update_class, loc);    \
+        Buffer *buf=CreateBuffer(name, (VK_BUFFER_USAGE_##type##_BUFFER_BIT|(bda)), range_size, alloc_size, nullptr, BufferAllocPolicy::Auto, SharingMode::Exclusive, update_class, loc);    \
         return(buf?CreateBufferObjectWithAligned<T>(alloc_size, buf, desc, true):nullptr);  \
     }
 
@@ -544,34 +544,34 @@ public: //Buffer相关
 
 #undef CREATE_BUFFER_OBJECT
 
-    DeviceBuffer *CreateUBO(const AnsiString &name, VkDeviceSize size, void *data, BufferAllocPolicy policy, SharingMode sm, BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current())
+    Buffer *CreateUBO(const AnsiString &name, VkDeviceSize size, void *data, BufferAllocPolicy policy, SharingMode sm, BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current())
     {
-        DeviceBuffer *buf = CreateUBO(size, data, policy, sm, update_class);
+        Buffer *buf = CreateUBO(size, data, policy, sm, update_class);
         return AdmitBufferPayload(buf, name, loc);
     }
 
-    DeviceBuffer *CreateUBO(const AnsiString &name, VkDeviceSize size, void *data, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())
+    Buffer *CreateUBO(const AnsiString &name, VkDeviceSize size, void *data, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())
     {
         return CreateUBO(name, size, data, BufferAllocPolicy::Auto, sm, BufferUpdateClass::Default, loc);
     }
 
-    DeviceBuffer *CreateUBO(const AnsiString &name, VkDeviceSize size, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())
+    Buffer *CreateUBO(const AnsiString &name, VkDeviceSize size, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())
     {
         return CreateUBO(name, size, nullptr, BufferAllocPolicy::Auto, sm, BufferUpdateClass::Default, loc);
     }
 
-    DeviceBuffer *CreateSSBO(const AnsiString &name, VkDeviceSize size, void *data, BufferAllocPolicy policy, SharingMode sm, BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current())
+    Buffer *CreateSSBO(const AnsiString &name, VkDeviceSize size, void *data, BufferAllocPolicy policy, SharingMode sm, BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current())
     {
-        DeviceBuffer *buf = CreateSSBO(size, data, policy, sm, update_class);
+        Buffer *buf = CreateSSBO(size, data, policy, sm, update_class);
         return AdmitBufferPayload(buf, name, loc);
     }
 
-    DeviceBuffer *CreateSSBO(const AnsiString &name, VkDeviceSize size, void *data, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())
+    Buffer *CreateSSBO(const AnsiString &name, VkDeviceSize size, void *data, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())
     {
         return CreateSSBO(name, size, data, BufferAllocPolicy::Auto, sm, BufferUpdateClass::Default, loc);
     }
 
-    DeviceBuffer *CreateSSBO(const AnsiString &name, VkDeviceSize size, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())
+    Buffer *CreateSSBO(const AnsiString &name, VkDeviceSize size, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())
     {
         return CreateSSBO(name, size, nullptr, BufferAllocPolicy::Auto, sm, BufferUpdateClass::Default, loc);
     }
@@ -579,7 +579,7 @@ public: //Buffer相关
     // 材质数据 Arena 专用：STORAGE|SHADER_DEVICE_ADDRESS usage，
     // 内存以 VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT 分配，强制 CPU 可见（HOST_VISIBLE|HOST_COHERENT，
     // ReBAR 设备优先 DEVICE_LOCAL），可整块持久映射。不可 realloc（地址稳定性红线）。
-    DeviceBuffer *CreateArenaBuffer(const AnsiString &name, VkDeviceSize size, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
+    Buffer *CreateArenaBuffer(const AnsiString &name, VkDeviceSize size, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());
 
     // 查询 buffer 的设备地址（vkGetBufferDeviceAddress）。要求 buffer 以
     // SHADER_DEVICE_ADDRESS usage 创建、其内存以 DEVICE_ADDRESS flag 分配。
@@ -589,18 +589,18 @@ public: //Buffer相关
     // BDA 编码规范：buffer_reference_align=16 的承诺必须由基址兑现。
     uint64_t GetBufferDeviceAddressAligned16(VkBuffer buf) const;
 
-    DeviceBuffer *CreateINBO(const AnsiString &name, VkDeviceSize size, void *data, BufferAllocPolicy policy, SharingMode sm, BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current())
+    Buffer *CreateINBO(const AnsiString &name, VkDeviceSize size, void *data, BufferAllocPolicy policy, SharingMode sm, BufferUpdateClass update_class, const std::source_location &loc = std::source_location::current())
     {
-        DeviceBuffer *buf = CreateINBO(size, data, policy, sm, update_class);
+        Buffer *buf = CreateINBO(size, data, policy, sm, update_class);
         return AdmitBufferPayload(buf, name, loc);
     }
 
-    DeviceBuffer *CreateINBO(const AnsiString &name, VkDeviceSize size, void *data, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())
+    Buffer *CreateINBO(const AnsiString &name, VkDeviceSize size, void *data, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())
     {
         return CreateINBO(name, size, data, BufferAllocPolicy::Auto, sm, BufferUpdateClass::Default, loc);
     }
 
-    DeviceBuffer *CreateINBO(const AnsiString &name, VkDeviceSize size, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())
+    Buffer *CreateINBO(const AnsiString &name, VkDeviceSize size, SharingMode sm = SharingMode::Exclusive, const std::source_location &loc = std::source_location::current())
     {
         return CreateINBO(name, size, nullptr, BufferAllocPolicy::Auto, sm, BufferUpdateClass::Default, loc);
     }
@@ -608,10 +608,10 @@ public: //Buffer相关
     // 间接绘制计数缓冲（INDIRECT|STORAGE|TRANSFER_DST|SHADER_DEVICE_ADDRESS，支持 Compute Shader 写入
     // 与 DrawMeshTasksIndirectCount 读取）。带 BDA usage：compute 侧地址经 push constant 下发后
     // 用 buffer_reference 直接写计数值（无描述符集）。
-    DeviceBuffer *CreateDrawCountBuffer(const AnsiString &name, uint32_t count = 1, BufferAllocPolicy policy = BufferAllocPolicy::Auto, const std::source_location &loc = std::source_location::current())
+    Buffer *CreateDrawCountBuffer(const AnsiString &name, uint32_t count = 1, BufferAllocPolicy policy = BufferAllocPolicy::Auto, const std::source_location &loc = std::source_location::current())
     {
         const VkDeviceSize bytes = sizeof(uint32_t) * (count > 0 ? count : 1);
-        DeviceBuffer *buf = CreateBuffer(name,
+        Buffer *buf = CreateBuffer(name,
                                          VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT,
                                          bytes, bytes, nullptr, policy, SharingMode::Exclusive, BufferUpdateClass::Default, loc);
         return buf;
@@ -620,7 +620,7 @@ public: //Buffer相关
 public: //间接绘制
 
     bool CreateIndirectCommandBuffer(DeviceBufferData *,const uint32_t cmd_count,const uint32_t cmd_size,const ObjectNameBuilder &name,SharingMode sm=SharingMode::Exclusive);
-    bool CreateIndirectCommandBuffer(DeviceBufferData *,const uint32_t cmd_count,const uint32_t cmd_size,BufferAllocPolicy policy,IGPUBuffer **staged_out,const ObjectNameBuilder &name,VkBufferUsageFlags extra_usage=0,SharingMode sm=SharingMode::Exclusive);
+    bool CreateIndirectCommandBuffer(DeviceBufferData *,const uint32_t cmd_count,const uint32_t cmd_size,BufferAllocPolicy policy,GPUBuffer **staged_out,const ObjectNameBuilder &name,VkBufferUsageFlags extra_usage=0,SharingMode sm=SharingMode::Exclusive);
 
     // 间接绘制缓冲创建（必须传入名字用于追踪）
     IndirectDispatchBuffer *    CreateIndirectDispatchBuffer(   const uint32_t cmd_count,const ObjectNameBuilder &name,SharingMode sm=SharingMode::Exclusive);
@@ -661,8 +661,8 @@ public:
     /// 仅在该次 queue submit 成功后用 Semaphore::CommitSignalValue() 落地。
     Semaphore *  CreateTimelineSemaphore(const ObjectNameBuilder &name, const uint64_t initial_value = 0, const std::source_location &loc = std::source_location::current());
 
-    DeviceQueue *CreateQueue(const ObjectNameBuilder &name, const uint32_t fence_count=1, const bool create_signaled=false, const std::source_location &loc = std::source_location::current());
-    DeviceQueue *CreateTransferQueue(const ObjectNameBuilder &name, const uint32_t fence_count=1, const bool create_signaled=false, const std::source_location &loc = std::source_location::current());
+    Queue *CreateQueue(const ObjectNameBuilder &name, const uint32_t fence_count=1, const bool create_signaled=false, const std::source_location &loc = std::source_location::current());
+    Queue *CreateTransferQueue(const ObjectNameBuilder &name, const uint32_t fence_count=1, const bool create_signaled=false, const std::source_location &loc = std::source_location::current());
 
     /// 帧外读回（buffer/texture/批量）共用的持久托管提交 wrapper。
     ///
@@ -670,7 +670,7 @@ public:
     /// （环满时 `Submit` 内部有界等待旧槽，绝不无界阻塞创建路径）。
     /// 返回的 wrapper 所有权属于设备：调用方不得删除，也不得缓存跨设备关闭使用。
     /// 设备未注册 tracker 或创建失败时返回 nullptr（fail closed，调用方须按失败处理）。
-    DeviceQueue *GetReadbackQueue(const std::source_location &loc = std::source_location::current());
+    Queue *GetReadbackQueue(const std::source_location &loc = std::source_location::current());
 
     /// L3-1a：取得本设备的读回退休账本（懒创建，所有权属设备）。
     /// 读回入口必须用本设备的账本做容量预留；nullptr ⇒ 调用方 fail closed。
@@ -699,7 +699,7 @@ public: // Compute Pipeline相关
      */
     ComputePipeline *CreateComputePipeline(const AnsiString &name, VkShaderModule shader_module, VkPipelineLayout pipeline_layout, const bool owns_pipeline_layout=false);
 
-};//class VulkanDevice
+};//class Device
 }//namespace hgl::vk
 
 #include<hgl/vk/VkFwd.h>

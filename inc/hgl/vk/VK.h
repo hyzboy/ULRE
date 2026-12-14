@@ -95,12 +95,12 @@ struct VertexAttribDataPtr
 using BindingMap        =UnorderedMap<AnsiString,int>;
 using BindingMapArray   =BindingMap[VK_DESCRIPTOR_TYPE_RANGE_SIZE];
 
-class VulkanInstance;
-class VulkanPhyDevice;
-class VulkanSurface;
-class VulkanDevice;
-struct VulkanDevAttr;
-class DeviceQueue;
+class Instance;
+class PhysicalDevice;
+class Surface;
+class Device;
+struct DeviceAttribute;
+class Queue;
 class ImageView;
 class Framebuffer;
 struct Swapchain;
@@ -125,7 +125,7 @@ class TextureCubeArray;
 class Sampler;
 
 class DeviceMemory;
-class DeviceBuffer;
+class Buffer;
 struct DeviceBufferData;
 
 
@@ -134,7 +134,7 @@ using VAB=VertexAttribBuffer;
 
 class IndexBuffer;
 
-class VulkanCmdBuffer;
+class CommandBuffer;
 class RenderCmdBuffer;
 class TextureCmdBuffer;
 class ComputeCmdBuffer;

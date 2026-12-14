@@ -2,7 +2,7 @@
 #include<hgl/vk/VKSampler.h>
 #include<hgl/vk/VkContractAliases.h>
 namespace hgl::vk{
-Sampler *VulkanDevice::CreateSampler(VkSamplerCreateInfo *sci)
+Sampler *Device::CreateSampler(VkSamplerCreateInfo *sci)
 {
     static VkSamplerCreateInfo default_sampler_create_info=
     {

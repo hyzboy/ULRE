@@ -11,7 +11,7 @@ namespace hgl::vk{
 
 struct SubmissionRing
 {
-    uint64_t    ring_id             = 0;    ///< 提交环进程唯一身份（DeviceQueue::instance_id）
+    uint64_t    ring_id             = 0;    ///< 提交环进程唯一身份（Queue::instance_id）
     VkQueue     vk_queue            = (VkQueue)0;
     uint32_t    fence_count         = 0;    ///< fence 环槽位数（>=1）
     uint64_t    submit_count        = 0;    ///< 成功提交总数（只在 CommitSubmission 推进）
@@ -1180,7 +1180,7 @@ VkResult SubmissionTracker::RecycleFenceSlot(const uint64_t ring_id,const uint32
     {
         MutexLock fence_guard(&ring->fence_lock);
 
-        // 与 DeviceQueue::Submit 的既有语义一致：只有「已提交且可能仍在飞」的 fence 才等。
+        // 与 Queue::Submit 的既有语义一致：只有「已提交且可能仍在飞」的 fence 才等。
         if(fence->queue_submitted)
         {
             VkResult status=fence->GetStatus();

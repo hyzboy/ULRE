@@ -13,7 +13,7 @@ ReBarBuffer::~ReBarBuffer()
     // ReBarBuffer owns both the VkBuffer and DeviceMemory.  Mirror StagedBuffer:
     // untrack the buffer object before destroying it, otherwise the device's
     // tracked_objects map keeps a stale BUFFER entry and reports a false leak.
-    VulkanDevice *owner = VulkanDevice::FromDevice(device);
+    VulkanDevice *owner = Device::FromDevice(device);
     if (owner && buffer)
         owner->UntrackObject(VK_OBJECT_TYPE_BUFFER, (uint64_t)(uintptr_t)buffer);
 

@@ -17,7 +17,7 @@ namespace hgl::vk{
  * 使「哪个资源代际能被退休」成为可判定、可审计、且在故障注入下仍然保守的事实。
  *
  * 刻意保持**设备无关**：本类不调用 `SubmissionTracker`、不触碰 `VkQueue`/`VkDevice`，
- * 只做簿记与判定。真实 token 由调用方（`DeviceQueue::Submit` / RenderTarget）在
+ * 只做簿记与判定。真实 token 由调用方（`Queue::Submit` / RenderTarget）在
  * 成功提交的那一瞬间原样交付（§4.2「不得事后读取 `GetQueue()` 或一份会被清空的
  * last-token」）；完成证明由调用方查询 tracker 后回报（见三阶段流程）。因此
  *   - 提交点不需要持有任何设备锁（§4.6：`CommitSubmitted` 无堆分配、无容器增长、

@@ -56,7 +56,7 @@ enum class SubmissionRecordState:uint8_t
 /**
  * 一次提交的设备级记录。
  *
- * 生命周期不再依附于 `DeviceQueue` wrapper：wrapper 注销后记录仍然可查询，
+ * 生命周期不再依附于 `Queue` wrapper：wrapper 注销后记录仍然可查询，
  * 这是「凭据在持有者存活期内始终可判定」的基础（方案 A §4.1）。
  */
 struct SubmissionRecord
@@ -88,7 +88,7 @@ struct ShutdownBlockage
      * 仅诊断用，不参与 `BlocksClose()` 判定。
      */
     uint32_t blocking_rings          = 0;   ///< 持有未证明记录的环数量
-    uint64_t first_blocking_ring_id  = 0;   ///< 首个这样的环身份（= DeviceQueue::instance_id）
+    uint64_t first_blocking_ring_id  = 0;   ///< 首个这样的环身份（= Queue::instance_id）
     uint64_t first_blocking_queue    = 0;   ///< 该环的 `VkQueue` 句柄值（转整数便于打日志）
 
     bool BlocksClose() const
@@ -101,7 +101,7 @@ struct ShutdownBlockage
  * 「这条记录对应的 GPU 工作完成了吗」的后端探针。
  *
  * 抽出来的目的：记录状态机、租约、同步域这些逻辑必须能在纯 CPU 台架里测；
- * 真实实现（查 `Fence` 状态）由 `DeviceQueue` 侧注册。
+ * 真实实现（查 `Fence` 状态）由 `Queue` 侧注册。
  *
  * 实现约束：**不得**实现为无界等待；`timeout_ns==0` 必须等价于非阻塞轮询。
  */
@@ -120,7 +120,7 @@ public:
 /**
  * 完成判定所需的**队列身份来源**（R3 `rh3-completion-query`）。
  *
- * 把「我是谁 / 我的环还在不在 / 我的记录权威在哪」从 `DeviceQueue` 抽出来，
+ * 把「我是谁 / 我的环还在不在 / 我的记录权威在哪」从 `Queue` 抽出来，
  * 使生产判定器 `DeviceQueueCompletionOracle` 只依赖结构化查询，
  * 且能在无 `VkDevice` 的纯 CPU 台架上被逐条驱动（伪造 token / 注销 / 回收 / 设备丢失）。
  *
@@ -197,7 +197,7 @@ public:
  *
  * 一个物理 `VkQueue` 一把锁：`Submit` / `Present` / `vkQueueWaitIdle` 共享同一域，
  * 因为它们是同一个 `VkQueue` 上的 external synchronization 对象。
- * 多个 `DeviceQueue` wrapper 指向同一物理队列时自动归并到同一域。
+ * 多个 `Queue` wrapper 指向同一物理队列时自动归并到同一域。
  *
  * 加锁顺序（方案 A §4.1，全局约定，禁止违反）：
  *   1. `QueueSyncGuard`（队列域锁）→ tracker 状态锁：**允许**且必须是这个顺序。
@@ -208,7 +208,7 @@ public:
  *      `vkQueueWaitIdle` 这类按队列序列化的无界操作只允许持有域锁。
  *
  * ⚠ `hgl::Mutex` **不可重入**：已持有某域锁的调用栈内绝不能再调用同队列的
- *   `DeviceQueue::Submit` / `Present` / `WaitQueue`，否则自死锁。需要嵌套时先 `Unlock()`。
+ *   `Queue::Submit` / `Present` / `WaitQueue`，否则自死锁。需要嵌套时先 `Unlock()`。
  *   目前仓库内不存在这种调用点；新增调用点时必须复查。
  */
 class QueueSyncGuard
@@ -295,7 +295,7 @@ public:
     SubmissionTracker() = delete;
 
     /**
-     * @param device_generation_    本 `VkDevice` 实例的代际（`VulkanDevAttr::device_generation`）
+     * @param device_generation_    本 `VkDevice` 实例的代际（`DeviceAttribute::device_generation`）
      * @param max_records_per_ring_ 每环记录上限，至少为 1
      * @param serial_freeze_limit_  回绕冻结阈值；可下调以便纯 CPU 台架验证 fail-closed 行为
      */
@@ -328,16 +328,16 @@ public:
     void SetProbe(ISubmissionProbe *probe_);
     ISubmissionProbe * GetProbe() const { return probe; }
 
-    /* ── 环生命周期（由 DeviceQueue wrapper 调用） ──────────────────────── */
+    /* ── 环生命周期（由 Queue wrapper 调用） ──────────────────────── */
 
     /**
-     * 注册一个提交环。`ring_id` 必须是 wrapper 的进程唯一身份（`DeviceQueue::instance_id`），
+     * 注册一个提交环。`ring_id` 必须是 wrapper 的进程唯一身份（`Queue::instance_id`），
      * 且在该 tracker 内未被占用。`vk_queue` 为真实物理队列句柄，用于同步域归并。
      *
      * `fences` 为 wrapper 的 fence 环（长度 `fence_count`，`new Fence*[n]` 分配）。
      * **传入即移交所有权**：tracker 负责在自身销毁时释放全部槽位并 `delete[]` 数组，
      * wrapper 不得再自行销毁 —— 这样「wrapper 注销后 token 仍可判定」才成立，
-     * 也消除了 `~DeviceQueue` 删除在飞 fence 的缺陷（方案 A §5 R1-1）。
+     * 也消除了 `~Queue` 删除在飞 fence 的缺陷（方案 A §5 R1-1）。
      * 传 `nullptr` = 无真实 fence（CPU 场景），此时只能依赖外部 `ISubmissionProbe` 证明完成。
      *
      * @return false = 参数非法、重复注册，或 tracker 已关闭
@@ -347,7 +347,7 @@ public:
 
     /**
      * 注销 wrapper。**记录与 fence 环不随之失效**：环对象连同其 fence 一直存活到
-     * tracker 自身销毁（`~VulkanDevAttr` 早于 `vkDestroyDevice`），这样
+     * tracker 自身销毁（`~DeviceAttribute` 早于 `vkDestroyDevice`），这样
      * 「wrapper 注销后已签发 token 仍可判定」与 fence 引用不被悬空同时成立。
      * 注销后该环不再接受新的预留。
      *
@@ -426,14 +426,14 @@ public:
     /**
      * 等待「当前占用 `slot` 槽位的最近一次提交」结束。
      *
-     * 语义与既有 `DeviceQueue::WaitFenceAt` 对齐：该槽位没有仍在飞记录 ⇒ `Complete`
+     * 语义与既有 `Queue::WaitFenceAt` 对齐：该槽位没有仍在飞记录 ⇒ `Complete`
      * （视为可安全复用），有则有限等待。`timeout_ns==0` = 非阻塞轮询。
      */
     SubmissionQueryResult WaitSlot(const uint64_t ring_id,const uint32_t slot,const uint64_t timeout_ns) const;
 
     /**
      * 原始 fence 等待：返回 `VkResult`，用于需要保留驱动返回码语义的既有调用点
-     * （如 `DeviceQueue::WaitLastSubmitFence` 的日志）。与 `RecycleFenceSlot` 共用
+     * （如 `Queue::WaitLastSubmitFence` 的日志）。与 `RecycleFenceSlot` 共用
      * 环 `fence_lock`，因此不会与槽位复用（`vkResetFences`）竞态。
      *
      * @return fence 的 `vkWaitForFences` 结果；环/槽位/fence 无效 ⇒ `VK_ERROR_INITIALIZATION_FAILED`。
@@ -474,7 +474,7 @@ public:
      *
      * 语义：返回值 `W` 表示**该环上所有 `submit_serial <= W` 的提交都已证明完成**，
      * 因此以同一序号域记账的资源使用（`ready_epoch` / `last_touch_serial`）凡 `<= W`
-     * 即可安全回收。与 `GetSubmitCount()` 同一序号域（见 `DeviceQueue::GetSubmitCount`），
+     * 即可安全回收。与 `GetSubmitCount()` 同一序号域（见 `Queue::GetSubmitCount`），
      * 可直接喂给 `ActiveRowPool::ReleaseDeferred` 的 `completed_epoch`。
      *
      * 「已证明」的判定复用 `IsProvableCompleteLocked`，不新造口径：
@@ -536,7 +536,7 @@ public:
 
     /**
      * 关闭 tracker：拒绝新的注册/预留/租约，已有租约查询返回 `Error`。
-     * 必须在所有 `DeviceQueue` wrapper 注销**之后**、`vkDestroyDevice` **之前**调用。
+     * 必须在所有 `Queue` wrapper 注销**之后**、`vkDestroyDevice` **之前**调用。
      */
     void BeginShutdown();
 
@@ -630,7 +630,7 @@ public:
  * 在物理队列同步域内执行一次 raw 队列操作（R1-4「未迁移路径」的统一入口）。
  *
  * 用于 readback 一类自带临时 fence、不产生可退休证据的提交/排空：它们必须与
- * `DeviceQueue::Submit/Present/WaitQueue` 互斥于同一个 `VkQueue` 域，但不进 tracker
+ * `Queue::Submit/Present/WaitQueue` 互斥于同一个 `VkQueue` 域，但不进 tracker
  * 记录。`tracker` 为空时直接执行——此时设备上不存在任何受追踪提交（`CreateQueue`
  * fail closed），无竞争对象。
  *

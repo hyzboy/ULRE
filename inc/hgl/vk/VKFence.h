@@ -19,7 +19,7 @@ public:
 
     HGL_OBJECT(Fence,hgl::Object)
 
-    friend class DeviceQueue;
+    friend class Queue;
 
     VkDevice device;
     VkFence fence;
@@ -33,7 +33,7 @@ protected:
 
 private:
 
-    friend class VulkanDevice;
+    friend class Device;
 
     Fence(VkDevice d,VkFence f,const OSString &fence_name=OS_TEXT("Fence"));
 

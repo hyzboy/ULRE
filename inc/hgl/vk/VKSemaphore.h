@@ -23,7 +23,7 @@ class Semaphore
 
 private:
 
-    friend class VulkanDevice;
+    friend class Device;
 
     Semaphore(VkDevice d,VkSemaphore s,SemaphoreType t=SemaphoreType::Binary,const uint64_t v=0)
     {

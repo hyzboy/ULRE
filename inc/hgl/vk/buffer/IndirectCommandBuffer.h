@@ -20,7 +20,7 @@ public:
 
 private:
 
-    friend class VulkanDevice;
+    friend class Device;
 
     IndirectCommandBuffer(VkDevice d,const DeviceBufferData &vb,const uint32_t mc):BufferOwner(d,vb)
     {
@@ -52,7 +52,7 @@ public:
 
     /**
      * Returns the underlying VkBuffer handle for vkCmdDrawIndirect / vkCmdDispatchIndirect.
-     * Prefer this over GetBuffer() — does not require DeviceBuffer inheritance.
+     * Prefer this over GetBuffer() — does not require Buffer inheritance.
      */
     VkBuffer GetVkBuffer() const { return GetGPUBuffer()->GetVkDeviceBuffer(); }
 };//class IndirectCommandBuffer:public BufferOwner
@@ -66,7 +66,7 @@ public:
  */
 class IndirectMeshTaskBuffer:public IndirectCommandBuffer<VkDrawMeshTasksIndirectCommandEXT>
 {
-    friend class VulkanDevice;
+    friend class Device;
 
 protected:
 
@@ -81,7 +81,7 @@ public:
 
 class IndirectDispatchBuffer:public IndirectCommandBuffer<VkDispatchIndirectCommand>
 {
-    friend class VulkanDevice;
+    friend class Device;
 
 protected:
 

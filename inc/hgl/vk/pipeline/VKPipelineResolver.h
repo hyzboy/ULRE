@@ -36,11 +36,11 @@ namespace hgl::vk
         }
     };
 
-    class VulkanDevice;
+    class Device;
 
     struct FinalPipelineResolveRequest
     {
-        VulkanDevice *device = nullptr;
+        Device *device = nullptr;
         VkPipelineCache pipeline_cache = VK_NULL_HANDLE;
 
         FrameOutputConfig frame_output{};
@@ -73,11 +73,11 @@ namespace hgl::vk
 
         /// Release a final pipeline reference held by the resolver cache.
         /// Destroys the underlying VkPipeline handle and untracks it when the reference count drops to 0.
-        static PipelineReleaseResult ReleaseFinalPipeline(VulkanDevice *device, VkPipeline pipeline);
+        static PipelineReleaseResult ReleaseFinalPipeline(Device *device, VkPipeline pipeline);
 
         /// Remove all cached pipelines created for the given device.
         /// Must be called before the device is destroyed.
-        static void ClearCacheForDevice(VulkanDevice *device);
+        static void ClearCacheForDevice(Device *device);
 
     };
 }//namespace hgl::vk

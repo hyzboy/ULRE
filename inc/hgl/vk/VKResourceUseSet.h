@@ -29,7 +29,7 @@ struct UseSetUseEvidence
 /*
  * R3 / rh3-recording-uses：命令单元级资源使用集合。
  *
- * 一条命令缓冲（`VulkanCmdBuffer`）就是一个命令单元。本类记录「这条命令单元用到了
+ * 一条命令缓冲（`CommandBuffer`）就是一个命令单元。本类记录「这条命令单元用到了
  * 哪些资源代际」，并把这些用途的保活/释放与命令单元自己的录制—提交—重置生命周期绑定。
  *
  * 与 `FrameSubmission` 的分工（不建立第二套竞争事实）：

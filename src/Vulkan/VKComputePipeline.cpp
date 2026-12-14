@@ -9,7 +9,7 @@ ComputePipeline::~ComputePipeline()
 {
     // 追踪表必须与物理销毁一一配对；否则设备销毁时会把这些已销毁对象当成残留
     // 报告（假阳性），真实泄漏反而被淹没。
-    VulkanDevice *owner = VulkanDevice::FromDevice(device);
+    VulkanDevice *owner = Device::FromDevice(device);
 
     if(pipeline)
     {

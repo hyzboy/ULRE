@@ -22,7 +22,7 @@ namespace
     hgl::atom_uint64 next_queue_instance_id{1};
 }
 
-DeviceQueue::DeviceQueue(const VulkanDevAttr *attr,VkQueue q,Fence **fl,const uint32_t fc)
+Queue::Queue(const VulkanDevAttr *attr,VkQueue q,Fence **fl,const uint32_t fc)
 {
     dev_attr=attr;
     device=attr?attr->device:VK_NULL_HANDLE;
@@ -59,9 +59,9 @@ DeviceQueue::DeviceQueue(const VulkanDevAttr *attr,VkQueue q,Fence **fl,const ui
     }
 }
 
-DeviceQueue::~DeviceQueue()
+Queue::~Queue()
 {
-    LogDebug("DeviceQueue::~DeviceQueue() - fence_count=%u instance=%llu registered=%d",
+    LogDebug("Queue::~Queue() - fence_count=%u instance=%llu registered=%d",
              fence_count,(unsigned long long)instance_id,ring_registered?1:0);
 
     // 只注销身份，不删除 fence：仍在飞（或仍被证据引用）的记录与 fence 由 tracker 保活，
@@ -71,10 +71,10 @@ DeviceQueue::~DeviceQueue()
 
     // 仅未成功移交 tracker 的兜底路径才会走到这里（正常路径 fence_list 已为 nullptr）。
     SAFE_CLEAR_OBJECT_ARRAY_OBJECT(fence_list,fence_count)
-    LogDebug("DeviceQueue::~DeviceQueue() - Complete");
+    LogDebug("Queue::~Queue() - Complete");
 }
 
-bool DeviceQueue::WaitQueue()
+bool Queue::WaitQueue()
 {
     if(device_lost)
         return false;
@@ -111,7 +111,7 @@ bool DeviceQueue::WaitQueue()
     return true;
 }
 
-bool DeviceQueue::WaitQueueBounded(const uint64_t time_out_ns)
+bool Queue::WaitQueueBounded(const uint64_t time_out_ns)
 {
     if(device_lost)
         return false;
@@ -156,7 +156,7 @@ bool DeviceQueue::WaitQueueBounded(const uint64_t time_out_ns)
     return false;
 }
 
-VkResult DeviceQueue::Present(const VkPresentInfoKHR *pi)
+VkResult Queue::Present(const VkPresentInfoKHR *pi)
 {
     if(device_lost)
         return VK_ERROR_DEVICE_LOST;
@@ -177,7 +177,7 @@ VkResult DeviceQueue::Present(const VkPresentInfoKHR *pi)
     return result;
 }
 
-bool DeviceQueue::WaitLastSubmitFence(const bool wait_all,uint64_t time_out)
+bool Queue::WaitLastSubmitFence(const bool wait_all,uint64_t time_out)
 {
     // wait_all 对单 fence 等待无意义，保留参数以维持既有调用契约。
     (void)wait_all;
@@ -229,7 +229,7 @@ bool DeviceQueue::WaitLastSubmitFence(const bool wait_all,uint64_t time_out)
     return(true);
 }
 
-bool DeviceQueue::WaitFenceAt(const uint32_t fence_index,const uint64_t time_out)
+bool Queue::WaitFenceAt(const uint32_t fence_index,const uint64_t time_out)
 {
     if(device_lost)
         return false;
@@ -274,7 +274,7 @@ bool DeviceQueue::WaitFenceAt(const uint32_t fence_index,const uint64_t time_out
     return false;
 }
 
-bool DeviceQueue::IsLastSubmitComplete() const
+bool Queue::IsLastSubmitComplete() const
 {
     if(!ring_registered || tracker==nullptr)
         return true;
@@ -303,7 +303,7 @@ bool DeviceQueue::IsLastSubmitComplete() const
     return result==SubmissionQueryResult::Complete;
 }
 
-bool DeviceQueue::IsSubmissionComplete(const GpuSubmissionToken &token) const
+bool Queue::IsSubmissionComplete(const GpuSubmissionToken &token) const
 {
     if (!token.IsValid())
         return false;
@@ -315,7 +315,7 @@ bool DeviceQueue::IsSubmissionComplete(const GpuSubmissionToken &token) const
     return tracker->QueryToken(token)==SubmissionQueryResult::Complete;
 }
 
-bool DeviceQueue::WaitSubmissionComplete(const GpuSubmissionToken &token, const uint64_t time_out)
+bool Queue::WaitSubmissionComplete(const GpuSubmissionToken &token, const uint64_t time_out)
 {
     if (!token.IsValid() || device_lost)
         return false;
@@ -327,7 +327,7 @@ bool DeviceQueue::WaitSubmissionComplete(const GpuSubmissionToken &token, const 
     return tracker->WaitToken(token,time_out)==SubmissionQueryResult::Complete;
 }
 
-bool DeviceQueue::IsSubmissionComplete(const uint64_t submit_serial,const uint32_t fence_index) const
+bool Queue::IsSubmissionComplete(const uint64_t submit_serial,const uint32_t fence_index) const
 {
     if(device_lost || !submit_serial)
         return false;
@@ -354,32 +354,32 @@ bool DeviceQueue::IsSubmissionComplete(const uint64_t submit_serial,const uint32
     return tracker->QueryToken(token)==SubmissionQueryResult::Complete;
 }
 
-uint32_t DeviceQueue::GetCurrentFenceIndex() const
+uint32_t Queue::GetCurrentFenceIndex() const
 {
     return (ring_registered && tracker!=nullptr)?tracker->GetCurrentFenceIndex(instance_id):0u;
 }
 
-uint32_t DeviceQueue::GetLastSubmittedFenceIndex() const
+uint32_t Queue::GetLastSubmittedFenceIndex() const
 {
     return (ring_registered && tracker!=nullptr)?tracker->GetLastSubmittedFenceIndex(instance_id):0u;
 }
 
-uint64_t DeviceQueue::GetSubmitCount() const
+uint64_t Queue::GetSubmitCount() const
 {
     return (ring_registered && tracker!=nullptr)?tracker->GetSubmitCount(instance_id):0ull;
 }
 
-uint64_t DeviceQueue::GetProvenCompletedSerial() const
+uint64_t Queue::GetProvenCompletedSerial() const
 {
     return (ring_registered && tracker!=nullptr)?tracker->GetProvenCompletedSerial(instance_id):0ull;
 }
 
-uint32_t DeviceQueue::GetFenceCount() const
+uint32_t Queue::GetFenceCount() const
 {
     return (ring_registered && tracker!=nullptr)?tracker->GetFenceCount(instance_id):fence_count;
 }
 
-SubmitResult DeviceQueue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
+SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
                                          const SemaphoreSubmit *waits,const uint32_t wait_count,
                                          const SemaphoreSubmit *signals,const uint32_t signal_count)
 {
@@ -719,7 +719,7 @@ SubmitResult DeviceQueue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const ui
     return SubmitResult::Failed(instance_id,"vkqueuesubmit2-failed");
 }
 
-bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
+bool Queue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
                          const SemaphoreSubmit *waits,const uint32_t wait_count,
                          const SemaphoreSubmit *signals,const uint32_t signal_count,
                          GpuSubmissionToken *out_token)
@@ -739,7 +739,7 @@ bool DeviceQueue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
     return result.IsSubmitted();
 }
 
-SubmitResult DeviceQueue::SubmitDetailed(VulkanCmdBuffer *cmd_buf,
+SubmitResult Queue::SubmitDetailed(VulkanCmdBuffer *cmd_buf,
                                          const SemaphoreSubmit *waits,const uint32_t wait_count,
                                          const SemaphoreSubmit *signals,const uint32_t signal_count)
 {
@@ -749,7 +749,7 @@ SubmitResult DeviceQueue::SubmitDetailed(VulkanCmdBuffer *cmd_buf,
     return SubmitDetailed(&cmd_buf,1,waits,wait_count,signals,signal_count);
 }
 
-SubmitResult DeviceQueue::SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,const uint32_t cb_count,
+SubmitResult Queue::SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,const uint32_t cb_count,
                                          const SemaphoreSubmit *waits,const uint32_t wait_count,
                                          const SemaphoreSubmit *signals,const uint32_t signal_count)
 {
@@ -876,7 +876,7 @@ SubmitResult DeviceQueue::SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,const 
     return result;
 }
 
-bool DeviceQueue::Submit(VulkanCmdBuffer *cmd_buf,
+bool Queue::Submit(VulkanCmdBuffer *cmd_buf,
                          const SemaphoreSubmit *waits,const uint32_t wait_count,
                          const SemaphoreSubmit *signals,const uint32_t signal_count,
                          GpuSubmissionToken *out_token)

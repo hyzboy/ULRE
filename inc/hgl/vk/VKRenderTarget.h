@@ -20,7 +20,7 @@
 
 namespace hgl::vk{
 
-class VulkanDevice; // Forward declaration
+class Device; // Forward declaration
 
 // Dynamic Rendering 附件描述：image view + format + 布局
 // （替代传统 render pass 的 attachment 声明——渲染循环直接据此构造 VkRenderingInfoKHR）
@@ -56,7 +56,7 @@ class IRenderTarget
 {
 protected:
 
-    VulkanDevice *      device = nullptr;   ///< 只持设备：RT 不需要知道 ECS 世界的存在
+    Device *      device = nullptr;   ///< 只持设备：RT 不需要知道 ECS 世界的存在
 
     VkExtent2D extent;
     ViewportInfo viewport_info;
@@ -81,7 +81,7 @@ public:
     friend class ::hgl::scene::RenderTargetManager;
     friend class ::hgl::scene::SwapchainModule;
 
-    VulkanDevice *      GetDevice           ()const;
+    Device *      GetDevice           ()const;
     VkDevice            GetVkDevice         ()const;
 
     const   VkExtent2D &GetExtent       ()const{return extent;}
@@ -95,7 +95,7 @@ public:
 
 public:
 
-    IRenderTarget(VulkanDevice *,const VkExtent2D &);
+    IRenderTarget(Device *,const VkExtent2D &);
 
 protected:
 
@@ -142,7 +142,7 @@ public:
 
 public: // Command Buffer
 
-    virtual DeviceQueue *       GetQueue            ()=0;
+    virtual Queue *       GetQueue            ()=0;
 
     virtual RenderCmdBuffer *   GetRenderCmdBuffer  ()=0;
 

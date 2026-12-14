@@ -3,12 +3,12 @@
 /**
  * BufferLifecycleAccess —— GPU 缓冲销毁入口的**引擎内部**适配层。
  *
- * `BufferOwner` / `DeviceBuffer` / `IndexBuffer` / `VertexAttribBuffer` /
- * `IndirectCommandBuffer<T>` / `IGPUBuffer` / `StagedBuffer` / `ReBarBuffer`
+ * `BufferOwner` / `Buffer` / `IndexBuffer` / `VertexAttribBuffer` /
+ * `IndirectCommandBuffer<T>` / `GPUBuffer` / `StagedBuffer` / `ReBarBuffer`
  * 的析构函数已收为 `protected`：业务层不能再 `delete` 一个受管缓冲。
  *
  * 引擎内部仍有三类合法销毁点：
- *   · 工厂失败回滚（`VulkanDevice::AdmitBufferPayload`、上传队列取消）；
+ *   · 工厂失败回滚（`Device::AdmitBufferPayload`、上传队列取消）；
  *   · 未进 `BufferManager` 的 staging / readback 缓冲（由创建方独占回收）；
  *   · 关闭期已证明静默的整表拆除。
  *
@@ -43,7 +43,7 @@ namespace hgl::vk
     };
 
     /**
-     * 引擎内部的独占缓冲 RAII（替代 `AutoDelete<DeviceBuffer>`）。
+     * 引擎内部的独占缓冲 RAII（替代 `AutoDelete<Buffer>`）。
      *
      * 只用于「从未进入 BufferManager、由创建方独占」的 staging / readback /
      * 内部池载荷；受管缓冲的释放仍走句柄退休入口。
