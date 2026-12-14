@@ -1,5 +1,6 @@
 ﻿#include<hgl/vk/Device.h>
 #include<hgl/vk/buffer/DeviceMemory.h>
+#include<hgl/vk/buffer/DeviceMemoryPool.h>
 #include<hgl/vk/PhysicalDevice.h>
 #include<hgl/log/Log.h>
 #include<cstdint>
@@ -114,6 +115,9 @@ DeviceMemory::~DeviceMemory()
     {
         // 池化子分配：底层 VkDeviceMemory 由 DeviceMemoryPool 持有，
         // 析构时由池归还区间与解除持久映射，不在这里 Untrack/Unmap/Free。
+        if(pool_owner && pool_chunk)
+            pool_owner->ReleaseAllocation(pool_chunk,pool_node);
+
         return;
     }
 
@@ -144,8 +148,8 @@ void *DeviceMemory::Map()
         mapped_ptr=persistent_ptr;
         mapped_offset=0;
         mapped_size=req.size;
-        mapped_base_offset=0;
-        mapped_base_size=allocation_size;
+        mapped_base_offset=memory_offset;
+        mapped_base_size=allocation_size - memory_offset;
         return mapped_ptr;
     }
 
@@ -213,8 +217,8 @@ void *DeviceMemory::Map(const VkDeviceSize offset,const VkDeviceSize size)
         mapped_ptr=persistent_ptr;
         mapped_offset=0;
         mapped_size=req.size;
-        mapped_base_offset=0;
-        mapped_base_size=allocation_size;
+        mapped_base_offset=memory_offset;
+        mapped_base_size=allocation_size - memory_offset;
         return (char*)mapped_ptr + offset;
     }
 

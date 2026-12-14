@@ -100,6 +100,7 @@ SET(BUFFER_SOURCE_PATH  buffer)
 
 SET(VK_BUFFER_FILES     ${BUFFER_HEADER_PATH}/BufferOwner.h
                         ${BUFFER_HEADER_PATH}/DeviceMemory.h
+                        ${BUFFER_HEADER_PATH}/DeviceMemoryPool.h
                         ${BUFFER_HEADER_PATH}/BufferPolicy.h
                         ${BUFFER_HEADER_PATH}/Buffer.h
                         ${BUFFER_HEADER_PATH}/VertexAttribBuffer.h
@@ -119,6 +120,7 @@ SET(VK_BUFFER_FILES     ${BUFFER_HEADER_PATH}/BufferOwner.h
                         ${BUFFER_SOURCE_PATH}/BufferOwner.cpp
                         ${BUFFER_SOURCE_PATH}/BufferObjectRegistry.cpp
                         ${BUFFER_SOURCE_PATH}/BufferMemory.cpp
+                        ${BUFFER_SOURCE_PATH}/DeviceMemoryPool.cpp
                         ${BUFFER_HEADER_PATH}/BufferContentSource.h
                         ${BUFFER_SOURCE_PATH}/BufferContentSource.cpp
                         ${BUFFER_SOURCE_PATH}/DeviceBuffer.cpp

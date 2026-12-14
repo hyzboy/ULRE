@@ -910,6 +910,8 @@ add_ecs_test(TestBufferUploadUsesGPU tests/TestBufferUploadUsesGPU.cpp)
 # rhp-buffer-retire：IBO 生产退休路径的真机验收（GPU 在飞时退休 / 借用与完成两种次序 /
 # 拒绝可重试 / 无证明保守保留 / 关闭 Blocked 后收敛，全部走生产退休环与完成预言机）。
 add_ecs_test(TestBufferRetireGPU tests/TestBufferRetireGPU.cpp)
+# Phase M2：DeviceMemoryPool 真机验收（Chunk 共享/热复用/持久映射/直通独占/分桶隔离）。
+add_ecs_test(TestDeviceMemoryPoolGPU tests/TestDeviceMemoryPoolGPU.cpp)
 # rh11-gpu-geometry：几何资产凭据 scoped 退休的真机验收（在飞受理不销毁 / 证明后归还行资源
 # 并清零基址行 / 有限水位回收后清零绘制参数行 / 无凭据被拒后可经派发簿补救）。
 add_ecs_test(TestGeometryRetireGPU tests/TestGeometryRetireGPU.cpp)
@@ -1657,6 +1659,15 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestHotUnloadStressGPU
         PROPERTIES LABELS "ecs;render;synchronization;gpu;retirement" TIMEOUT 600 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    # Phase M2：DeviceMemoryPool 真机用例（同样串行）
+    add_test(
+        NAME TestDeviceMemoryPoolGPU
+        COMMAND TestDeviceMemoryPoolGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestDeviceMemoryPoolGPU
+        PROPERTIES LABELS "ecs;render;gpu;buffer;memory" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # rhp-buffer-transfer-cap：IBO transfer 能力真机用例（同样串行）
     add_test(
