@@ -1,15 +1,17 @@
 #pragma once
 
-// TEMPORARY A-phase namespace bridge (Phase A only, removed in Phase B).
-// 把 hgl::vk 的类型以 using-directive 暴露回 hgl::graph / hgl::ecs 等，
-// 让尚未迁移的代码继续以原写法访问。
+// Vulkan 后端的对外接口聚合头。
+//
+// 分层原则：**后端不得向其它命名空间注入 using-directive**。
+// 各域通过自己的 compat 头显式引入 vk 可见性：
+//   scene -> inc/hgl/scene/SceneCompat.h
+//   mtl   -> inc/hgl/mtl/MtlCompat.h
+//   world -> inc/hgl/world/WorldCompat.h
+//   app   -> inc/hgl/app/AppCompat.h
+//
+// 仍待迁移的域（ecs / gui）暂时在此保留注入，迁移完成后删除本文件。
 
 #include<hgl/vk/VkFwd.h>
 
-namespace hgl::scene { using namespace ::hgl::vk; }
-namespace hgl::mtl { using namespace ::hgl::vk; }
 namespace hgl::ecs { using namespace ::hgl::vk; }
-namespace hgl::app { using namespace ::hgl::vk; }
-namespace hgl::world { using namespace ::hgl::vk; }
 namespace hgl::gui { using namespace ::hgl::vk; }
-namespace hgl::graph { using namespace ::hgl::vk; }

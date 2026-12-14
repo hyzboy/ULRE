@@ -257,21 +257,6 @@ namespace hgl::vk
 
 #include<hgl/vk/VkCompat.h>
 
-namespace hgl::graph
-{
-    using ::hgl::scene::GeometryVertexFormat;
-    using ::hgl::scene::TextureManager;
-    using ::hgl::scene::VertexDataManager;
-    using namespace ::hgl::vk;
-}
-
-namespace hgl::mtl
-{
-    using ::hgl::scene::GeometryVertexFormat;
-    using ::hgl::scene::TextureManager;
-    using ::hgl::scene::VertexDataManager;
-    using namespace ::hgl::vk;
-}
 
 namespace hgl::ecs
 {
@@ -281,21 +266,9 @@ namespace hgl::ecs
     using namespace ::hgl::vk;
 }
 
-namespace hgl::app
-{
-    using ::hgl::scene::GeometryVertexFormat;
-    using ::hgl::scene::TextureManager;
-    using ::hgl::scene::VertexDataManager;
-    using namespace ::hgl::vk;
-}
 
-namespace hgl::world
-{
-    using ::hgl::scene::GeometryVertexFormat;
-    using ::hgl::scene::TextureManager;
-    using ::hgl::scene::VertexDataManager;
-    using namespace ::hgl::vk;
-}
+
+
 
 namespace hgl::gui
 {
