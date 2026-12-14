@@ -1,8 +1,12 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/mtl/MaterialRecipe.h>
 
-namespace hgl::graph::mtl
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::mtl
 {
     // ═══════════════════════════════════════════════════════════════════════════
     // 材质源贴图的**投影表示**（projection）
@@ -67,4 +71,4 @@ namespace hgl::graph::mtl
 
     /// 投影表示 → 稳定字符串（诊断/日志用）。
     const char *GetMaterialTextureProjectionName(MaterialTextureProjection projection) noexcept;
-}// namespace hgl::graph::mtl
+}// namespace hgl::mtl

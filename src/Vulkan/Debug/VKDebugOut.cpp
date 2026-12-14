@@ -2,8 +2,9 @@
 #include<hgl/log/Log.h>
 
 #include<iostream>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 namespace
 {
     const char VkDebugReportObjectTypename[][32]=
@@ -242,4 +243,4 @@ VkBool32 VKDebugOut::OnDebugReport(VkDebugReportFlagsEXT msgFlags,VkDebugReportO
 {
     return DefaultVulkanDebugReport(msgFlags,objType,srcObject,location,msgCode,pLayerPrefix,pMsg);
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

@@ -17,7 +17,7 @@
  * ── 域边界（不要混）───────────────────────────────────────────────────────
  *
  * 本表只有 CPU 侧参数（`EnvironmentSpec`）。GPU 侧的 env profile（`ambient_env`
- * 参数块 / 天空贴图句柄）归 `graph::EnvironmentManager`（`GraphicsContext` 模块）。
+ * 参数块 / 天空贴图句柄）归 `scene::EnvironmentManager`（`GraphicsContext` 模块）。
  * 两者之间**没有**份额：`SetupSkyEnvironment()` 在**同一次调用内**把 spec 拷进
  * `SkyEnvironmentConfig`，删掉一份环境资产不会让任何 profile 失效。
  *
@@ -39,7 +39,7 @@
 namespace
 {
     using namespace hgl;
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     int g_failed = 0;
     int g_checks = 0;

@@ -20,7 +20,7 @@
 
 #include "PresetWriter.h"
 
-namespace hgl::graph::builtin
+namespace hgl::scene::builtin
 {
     /// 内置环境预设的数量（`ExportEnvironmentPresets()` 成功时应等于它）
     inline constexpr int kEnvironmentPresetCount = 1;
@@ -32,4 +32,4 @@ namespace hgl::graph::builtin
      * @return 成功导出的预设数量；任何一份失败都立即返回已成功的计数（< 本值）
      */
     int ExportEnvironmentPresets(PresetWriter &writer);
-}//namespace hgl::graph::builtin
+}//namespace hgl::scene::builtin

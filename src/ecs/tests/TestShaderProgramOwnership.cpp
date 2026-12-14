@@ -33,13 +33,17 @@
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace
 {
     using namespace hgl;
-    using namespace hgl::graph;   // 退役环 / 提交凭据 / 预言机均在 hgl::graph（与 compute 先例一致）
-    using hgl::graph::ShaderProgramLinkCache;
-    using hgl::graph::mtl::ShaderProgramKey;
-    using hgl::graph::ShaderProgram;
+    using namespace hgl::scene;   // 退役环 / 提交凭据 / 预言机均在 hgl::graph（与 compute 先例一致）
+    using hgl::scene::ShaderProgramLinkCache;
+    using hgl::mtl::ShaderProgramKey;
+    using hgl::vk::ShaderProgram;
 
     int g_failed = 0;
     int g_passed = 0;
@@ -330,7 +334,7 @@ namespace
               "SP-6 缓存不得以 ShaderProgram* 作键");
         Check(strstr(hdr.c_str(), "UnorderedMap<void *") == nullptr,
               "SP-6 缓存不得以 void* 作键");
-        Check(strstr(hdr.c_str(), "UnorderedMap<uint64, mtl::ShaderProgramKey>") != nullptr,
+        Check(strstr(hdr.c_str(), "UnorderedMap<uint64, ::hgl::mtl::ShaderProgramKey>") != nullptr,
               "SP-6 变体缓存存 program link 键而非指针");
 
         // 模块释放：两张内存缓存都要清，且实例释放不遗漏。

@@ -1,10 +1,14 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKVertexInputFormat.h>
 #include<hgl/core/ResourceHandle.h>
 
-namespace hgl::graph{
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene{
 
 
 /**
@@ -211,6 +215,6 @@ public:
 
     bool Update(const Geometry *);
 };//struct GeometryDataBuffer
-}//namespace hgl::graph
+}//namespace hgl::scene
 
 

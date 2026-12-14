@@ -24,3 +24,5 @@
     #include<vulkan/vulkan_xcb.h>
     #define HGL_VK_SURFACE_EXTENSION_NAME VK_KHR_XCB_SURFACE_EXTENSION_NAME
 #endif
+
+#include<hgl/vk/VkCompat.h>

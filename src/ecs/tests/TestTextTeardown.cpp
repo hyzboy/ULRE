@@ -127,7 +127,7 @@ namespace
                               "entry.ready_epoch <= proven_completed"),
               "T4/L3-text-watermark 运行期放行只认已证明完成水位线，不认帧计数");
         Check(ContainsInOrder(src, "bool RebuildTextSSBO",
-                              "graph::DeviceBuffer *candidate = device->CreateSSBO(name, bytes);"),
+                              "vk::DeviceBuffer *candidate = device->CreateSSBO(name, bytes);"),
               "T5 扩容必须先创建候选 SSBO");
         Check(ContainsInOrder(src, "bool RebuildTextSSBO",
                               "slot_view.reset();"),

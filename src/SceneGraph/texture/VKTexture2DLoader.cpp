@@ -3,7 +3,9 @@
 #include<hgl/io/MemoryInputStream.h>
 #include<hgl/graph/texture/TextureMemoryLoader.h>
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 template<> void VkTextureLoader<Texture2D,Texture2DLoader>::OnExtent(VkExtent3D &extent)
 {
     extent.width    =file_header.width;
@@ -164,4 +166,4 @@ uint64 CreateTexture2DFromStagingAsync(TextureManager *tm,
     return tm->CreateTexture2DAsync(tci,priority,bindless_handle,callback,user_data,
                                     /*staging_reclaimed_by_caller=*/true);
 }
-}//namespace hgl::graph
+}//namespace hgl::scene

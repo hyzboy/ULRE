@@ -46,7 +46,7 @@ namespace hgl::ecs
         impl_->RunBatching();
     }
 
-    void PrimitiveRenderPipeline::Render(hgl::graph::RenderCmdBuffer* /*cmd*/)
+    void PrimitiveRenderPipeline::Render(hgl::vk::RenderCmdBuffer* /*cmd*/)
     {
         // Draw commands are recorded by PrimitiveRenderSystem which reads from
         // context's render_frame_cache directly (via PipelineMaterialRenderer).

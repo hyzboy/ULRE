@@ -25,14 +25,14 @@ namespace hgl::ecs
     }
 
     const TemplateFactCache::Facts *
-    TemplateFactCache::Resolve(graph::GlobalSSBOBufferRegistry *pool,
+    TemplateFactCache::Resolve(scene::GlobalSSBOBufferRegistry *pool,
                                const uint32_t template_id,
                                Result &result,
                                uint32_t *out_vram_reads)
     {
         result = Result::Ok;
 
-        if (!pool || template_id == graph::ssbo::kInvalidModelTemplateID)
+        if (!pool || template_id == scene::ssbo::kInvalidModelTemplateID)
         {
             result = Result::RowMissing;
             return nullptr;
@@ -46,8 +46,8 @@ namespace hgl::ecs
 
         ++misses;
 
-        const graph::ssbo::ModelTemplateRow *tpl = pool->GetTypedRow<graph::ssbo::ModelTemplateRow>(
-            graph::GlobalSSBOType::ModelTemplatePool, template_id);
+        const scene::ssbo::ModelTemplateRow *tpl = pool->GetTypedRow<scene::ssbo::ModelTemplateRow>(
+            scene::GlobalSSBOType::ModelTemplatePool, template_id);
 
         if (!tpl || tpl->part_offset == 0u || tpl->part_count == 0u
                 || tpl->part_bucket_count == 0u)
@@ -67,8 +67,8 @@ namespace hgl::ecs
 
         for (uint32_t k = 0; k < built.part_count; ++k)
         {
-            const graph::ssbo::ModelPartRow *part = pool->GetTypedRow<graph::ssbo::ModelPartRow>(
-                graph::GlobalSSBOType::ModelPartPool, built.part_offset + k);
+            const scene::ssbo::ModelPartRow *part = pool->GetTypedRow<scene::ssbo::ModelPartRow>(
+                scene::GlobalSSBOType::ModelPartPool, built.part_offset + k);
 
             if (!part)
             {
@@ -88,7 +88,7 @@ namespace hgl::ecs
         if (out_vram_reads)
             *out_vram_reads += reads;
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        graph::RenderHealthLedger::ReportVRAMReadback("BatchPhase", reads, "TemplateFactCache ModelPartRow PCIe read");
+        vk::RenderHealthLedger::ReportVRAMReadback("BatchPhase", reads, "TemplateFactCache ModelPartRow PCIe read");
 #endif
 
         Facts &slot = facts[template_id];

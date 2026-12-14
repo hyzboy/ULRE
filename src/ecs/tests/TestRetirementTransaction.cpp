@@ -36,8 +36,10 @@
 #include <hgl/core/ResourceDependencyGraph.h>
 #include <hgl/core/ResourceUnloadAdmission.h>
 
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {

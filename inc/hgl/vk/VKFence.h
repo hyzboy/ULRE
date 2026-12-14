@@ -3,8 +3,9 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/object/Object.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /**
  * Fence - Vulkan栅栏对象的RAII包装
@@ -61,5 +62,5 @@ public:
 
 };//class Fence
 
-}//namespace hgl::graph
+}//namespace hgl::vk
 #endif//HGL_VULKAN_GRAPH_FENCE_INCLUDE

@@ -30,16 +30,18 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
+
+
 using namespace hgl;
 
 namespace
 {
     /// 挂在真实设备上的观测贡献者：次序、静默点、重入保护三件事都只能在这里取样，
     /// 因为它们是「设备阶段进行中」的事实，事后无从还原。
-    class WatchContributor final : public graph::IDeviceCloseContributor
+    class WatchContributor final : public vk::IDeviceCloseContributor
     {
         AppFramework *app_;
-        graph::VulkanDevice *dev_;
+        vk::VulkanDevice *dev_;
 
     public:
         bool stop_called = false;
@@ -49,14 +51,14 @@ namespace
         uint32_t contributor_count_at_retire = 0xFFFFFFFFu;
         bool quiesce_proven_at_retire = false;
         bool reentry_seen = false;
-        graph::DeviceCloseStatus reentry_status = graph::DeviceCloseStatus::Closed;
-        graph::DeviceCloseStage reentry_stage = graph::DeviceCloseStage::None;
+        vk::DeviceCloseStatus reentry_status = vk::DeviceCloseStatus::Closed;
+        vk::DeviceCloseStage reentry_stage = vk::DeviceCloseStage::None;
         AnsiString reentry_reason;
 
         bool hold_managed_access_on_retire = false;
-        graph::ResourceUseIndexAccess held_managed_access;
+        vk::ResourceUseIndexAccess held_managed_access;
 
-        WatchContributor(AppFramework *app, graph::VulkanDevice *dev)
+        WatchContributor(AppFramework *app, vk::VulkanDevice *dev)
             : app_(app), dev_(dev)
         {
         }
@@ -73,7 +75,7 @@ namespace
 
             // N2：在关闭回调里重入宿主。必须拿到 Blocked，且外层不受影响
             //（外层结束时仍是 Closed）。
-            const graph::DeviceCloseReport inner = app_->Close();
+            const vk::DeviceCloseReport inner = app_->Close();
             reentry_seen = true;
             reentry_status = inner.status;
             reentry_stage = inner.stage;
@@ -109,9 +111,9 @@ namespace
         return ok;
     }
 
-    const char *StatusText(graph::DeviceCloseStatus s)
+    const char *StatusText(vk::DeviceCloseStatus s)
     {
-        return graph::DeviceCloseStatusName(s);
+        return scene::DeviceCloseStatusName(s);
     }
 
     // P1：真实设备上的显式关闭 + 次序/静默/重入/幂等取证。
@@ -127,7 +129,7 @@ namespace
             return 1;
         }
 
-        graph::VulkanDevice *device = app.GetDevice();
+        vk::VulkanDevice *device = app.GetDevice();
         if (!Check(device != nullptr, "P1a Init 后设备存在"))
             return 2;
         if (!Check(app.GetECSContext() != nullptr, "P1b Init 后默认世界存在"))
@@ -138,7 +140,7 @@ namespace
             return 2;
 
         auto *graphics = app.GetECSContext()->Environment().GetGraphicsContext();
-        if (!Check(graphics && graphics->Close().status == graph::DeviceCloseStatus::Blocked
+        if (!Check(graphics && graphics->Close().status == vk::DeviceCloseStatus::Blocked
                    && !app.GetECSContext()->IsClosed(),
                    "P1d2 图形上下文必须等待活动世界关闭"))
             return 2;
@@ -157,11 +159,11 @@ namespace
         auto *world = app.GetECSContext();
         const uint32 contributors = device->GetCloseContributorCount();
         auto access = device->GetDevAttr()->AcquireUseIndex();
-        graph::DeviceClosePolicy prepare_policy;
+        vk::DeviceClosePolicy prepare_policy;
         prepare_policy.use_index_timeout_ns = 1000000ull;
-        const graph::DeviceCloseReport blocked = app.PrepareClose(prepare_policy);
+        const vk::DeviceCloseReport blocked = app.PrepareClose(prepare_policy);
         const bool preparation_blocked = Check(access.IsValid()
-            && blocked.status == graph::DeviceCloseStatus::Blocked && !blocked.reason.IsEmpty()
+            && blocked.status == vk::DeviceCloseStatus::Blocked && !blocked.reason.IsEmpty()
             && !app.IsClosed() && !world->IsClosed()
             && graphics->GetBufferManager() && !device->IsDeviceClosed(),
             "blocked preparation preserves host resources and reports failure");
@@ -169,8 +171,8 @@ namespace
         if (!preparation_blocked)
             return 2;
 
-        const graph::DeviceCloseReport prepared = app.PrepareClose();
-        if (!Check(prepared.status == graph::DeviceCloseStatus::GatePrepared
+        const vk::DeviceCloseReport prepared = app.PrepareClose();
+        if (!Check(prepared.status == vk::DeviceCloseStatus::GatePrepared
                    && prepared.use_index_gate_drained && prepared.quiesce_proven && !app.IsClosed(),
                    "prepare close proves quiescence without reporting terminal success")
             || !Check(!device->AreAdmissionsOpen() && device->IsQuiesceProven(),
@@ -181,18 +183,18 @@ namespace
                       "prepare close preserves the world, managers and device")
             || !Check(device->GetCloseContributorCount() == contributors && !watch.retire_called,
                       "prepare close does not retire contributors")
-            || !Check(app.PrepareClose().status == graph::DeviceCloseStatus::GatePrepared,
+            || !Check(app.PrepareClose().status == vk::DeviceCloseStatus::GatePrepared,
                       "prepare close is retryable before final close"))
             return 2;
 
-        const graph::DeviceCloseReport report = app.Close();
+        const vk::DeviceCloseReport report = app.Close();
 
-        if (!Check(report.status == graph::DeviceCloseStatus::Closed, "P1f 显式关闭达 Closed"))
+        if (!Check(report.status == vk::DeviceCloseStatus::Closed, "P1f 显式关闭达 Closed"))
         {
             GLogError(u8"  实况：%s", report.ToString().c_str());
             return 2;
         }
-        if (!Check(report.stage == graph::DeviceCloseStage::DestroyDevice, "P1g 终态落在 DestroyDevice"))
+        if (!Check(report.stage == vk::DeviceCloseStage::DestroyDevice, "P1g 终态落在 DestroyDevice"))
             return 2;
         if (!Check(report.IsTerminalSuccess(), "P1h IsTerminalSuccess 为真"))
             return 2;
@@ -216,9 +218,9 @@ namespace
         // 重入保护（N2）
         if (!Check(watch.reentry_seen, "P1p 关闭回调内的重入已发生"))
             return 2;
-        if (!Check(watch.reentry_status == graph::DeviceCloseStatus::Blocked, "P1q 重入返回 Blocked"))
+        if (!Check(watch.reentry_status == vk::DeviceCloseStatus::Blocked, "P1q 重入返回 Blocked"))
             return 2;
-        if (!Check(watch.reentry_stage == graph::DeviceCloseStage::StopProducers, "P1r 重入停在 StopProducers"))
+        if (!Check(watch.reentry_stage == vk::DeviceCloseStage::StopProducers, "P1r 重入停在 StopProducers"))
             return 2;
         if (!Check(!watch.reentry_reason.IsEmpty(), "P1s 重入报告带原因"))
             return 2;
@@ -227,8 +229,8 @@ namespace
             return 2;
 
         // 幂等重放：不得重复拆除，报告一致
-        const graph::DeviceCloseReport replay = app.Close();
-        if (!Check(replay.status == graph::DeviceCloseStatus::Closed, "P1u 二次 Close 重放终态"))
+        const vk::DeviceCloseReport replay = app.Close();
+        if (!Check(replay.status == vk::DeviceCloseStatus::Closed, "P1u 二次 Close 重放终态"))
             return 2;
         if (!Check(replay.stage == report.stage && replay.device_identity == report.device_identity,
                    "P1v 二次 Close 与缓存报告一致"))
@@ -248,18 +250,18 @@ namespace
             return 1;
         }
 
-        graph::VulkanDevice *device = app.GetDevice();
-        graph::GraphicsContext *graphics =
+        vk::VulkanDevice *device = app.GetDevice();
+        scene::GraphicsContext *graphics =
             app.GetECSContext() ? app.GetECSContext()->Environment().GetGraphicsContext() : nullptr;
         if (!Check(device && graphics && graphics->GetBufferManager(),
                    "正常关闭多贡献者用例必须有活动图形模块"))
             return 7;
 
-        graph::DeviceClosePolicy policy;
+        vk::DeviceClosePolicy policy;
         policy.use_index_timeout_ns = 10000000ull;
 
-        const graph::DeviceCloseReport gate = device->PrepareCloseGate(policy);
-        if (!Check(gate.status == graph::DeviceCloseStatus::GatePrepared,
+        const vk::DeviceCloseReport gate = device->PrepareCloseGate(policy);
+        if (!Check(gate.status == vk::DeviceCloseStatus::GatePrepared,
                    "正常关闭多贡献者用例预检门必须准备完成"))
             return 7;
 
@@ -268,9 +270,9 @@ namespace
                    "预检门通过后、封门前必须能取得退休期管理访问"))
             return 7;
 
-        const graph::DeviceCloseReport blocked = app.Close(policy);
-        if (!Check(blocked.status == graph::DeviceCloseStatus::Blocked &&
-                   blocked.stage == graph::DeviceCloseStage::SealUseIndex,
+        const vk::DeviceCloseReport blocked = app.Close(policy);
+        if (!Check(blocked.status == vk::DeviceCloseStatus::Blocked &&
+                   blocked.stage == vk::DeviceCloseStage::SealUseIndex,
                    "正常关闭持有管理访问时必须阻塞在 SealUseIndex"))
         {
             GLogError(u8"  实况：%s", blocked.ToString().c_str());
@@ -286,8 +288,8 @@ namespace
         }
 
         managed_access.Reset();
-        const graph::DeviceCloseReport retry = app.Close(policy);
-        if (!Check(retry.status == graph::DeviceCloseStatus::Closed && app.IsClosed(),
+        const vk::DeviceCloseReport retry = app.Close(policy);
+        if (!Check(retry.status == vk::DeviceCloseStatus::Closed && app.IsClosed(),
                    "释放管理访问后多贡献者重试必须收敛到 Closed"))
         {
             GLogError(u8"  重试实况：%s", retry.ToString().c_str());
@@ -308,19 +310,19 @@ namespace
             return 1;
         }
 
-        graph::VulkanDevice *device = app.GetDevice();
-        graph::GraphicsContext *graphics =
+        vk::VulkanDevice *device = app.GetDevice();
+        scene::GraphicsContext *graphics =
             app.GetECSContext()->Environment().GetGraphicsContext();
         if (!Check(device && graphics && graphics->GetBufferManager(),
                    "设备丢失用例必须有活动图形模块"))
             return 6;
 
-        graph::DeviceClosePolicy policy;
+        vk::DeviceClosePolicy policy;
         policy.use_index_timeout_ns = 10000000ull;
-        graph::SubmissionFaults::Arm(graph::kSubmissionFaultQuiesceDeviceLost, 1u);
-        const graph::DeviceCloseReport prepared = app.PrepareClose(policy);
-        graph::SubmissionFaults::Clear();
-        if (!Check(prepared.status == graph::DeviceCloseStatus::DeviceLostLeaked
+        vk::SubmissionFaults::Arm(scene::kSubmissionFaultQuiesceDeviceLost, 1u);
+        const vk::DeviceCloseReport prepared = app.PrepareClose(policy);
+        vk::SubmissionFaults::Clear();
+        if (!Check(prepared.status == vk::DeviceCloseStatus::DeviceLostLeaked
                    && prepared.device_lost && !prepared.IsTerminalSuccess()
                    && !prepared.quiesce_proven && !app.IsClosed()
                    && !app.GetECSContext()->IsClosed()
@@ -328,11 +330,11 @@ namespace
                    "device loss during preparation reports failure without retiring host resources"))
             return 6;
 
-        graph::SubmissionFaults::Arm(graph::kSubmissionFaultQuiesceDeviceLost, 1u);
-        const graph::DeviceCloseReport report = app.Close(policy);
-        graph::SubmissionFaults::Clear();
+        vk::SubmissionFaults::Arm(scene::kSubmissionFaultQuiesceDeviceLost, 1u);
+        const vk::DeviceCloseReport report = app.Close(policy);
+        vk::SubmissionFaults::Clear();
 
-        if (!Check(report.status == graph::DeviceCloseStatus::DeviceLostLeaked,
+        if (!Check(report.status == vk::DeviceCloseStatus::DeviceLostLeaked,
                    "宿主静默期间设备丢失必须转入设备终态仲裁并保留未收敛资源"))
         {
             GLogError(u8"  实况：%s", report.ToString().c_str());
@@ -343,8 +345,8 @@ namespace
                    "设备丢失且资源未收敛时必须保留贡献者模块与设备"))
             return 6;
 
-        const graph::DeviceCloseReport retry = app.Close(policy);
-        if (!Check(retry.status == graph::DeviceCloseStatus::DeviceLostFinalized,
+        const vk::DeviceCloseReport retry = app.Close(policy);
+        if (!Check(retry.status == vk::DeviceCloseStatus::DeviceLostFinalized,
                    "资源退休重试必须到达设备丢失终态"))
             return 6;
         if (!Check(app.IsClosed(), "设备丢失终态必须结束宿主关闭"))
@@ -364,8 +366,8 @@ namespace
             return 1;
         }
 
-        graph::VulkanDevice *device = app.GetDevice();
-        graph::GraphicsContext *graphics =
+        vk::VulkanDevice *device = app.GetDevice();
+        scene::GraphicsContext *graphics =
             app.GetECSContext()->Environment().GetGraphicsContext();
         if (!Check(device && graphics && graphics->GetBufferManager(),
                    "管理访问用例必须有活动图形模块"))
@@ -376,11 +378,11 @@ namespace
                    "设备丢失用例必须持有退休期管理访问"))
             return 6;
 
-        graph::DeviceClosePolicy policy;
+        vk::DeviceClosePolicy policy;
         policy.use_index_timeout_ns = 10000000ull;
         device->NotifyDeviceLost(VK_ERROR_DEVICE_LOST);
-        const graph::DeviceCloseReport blocked = device->Close(policy);
-        if (!Check(blocked.status == graph::DeviceCloseStatus::Blocked,
+        const vk::DeviceCloseReport blocked = device->Close(policy);
+        if (!Check(blocked.status == vk::DeviceCloseStatus::Blocked,
                    "设备丢失时退休管理访问仍在飞必须保留上下文"))
         {
             GLogError(u8"  实况：%s", blocked.ToString().c_str());
@@ -391,8 +393,8 @@ namespace
             return 6;
 
         managed_access.Reset();
-        const graph::DeviceCloseReport report = device->Close(policy);
-        if (!Check(report.status == graph::DeviceCloseStatus::DeviceLostLeaked,
+        const vk::DeviceCloseReport report = device->Close(policy);
+        if (!Check(report.status == vk::DeviceCloseStatus::DeviceLostLeaked,
                    "释放管理访问后仍未退休资源必须继续保留"))
         {
             GLogError(u8"  实况：%s", report.ToString().c_str());
@@ -403,7 +405,7 @@ namespace
                    "资源未收敛时仍不得销毁依赖或设备"))
             return 6;
 
-        const graph::DeviceCloseReport host_report = app.Close(policy);
+        const vk::DeviceCloseReport host_report = app.Close(policy);
         if (!Check(host_report.IsTerminalSuccess() && app.IsClosed(),
                    "设备终态完成后宿主关闭仍须收敛"))
         {
@@ -442,8 +444,8 @@ namespace
             return 3;
         }
 
-        const graph::DeviceCloseReport report = app.Close();
-        if (!Check(report.status == graph::DeviceCloseStatus::Closed, "P3a 二次框架仍能 Closed"))
+        const vk::DeviceCloseReport report = app.Close();
+        if (!Check(report.status == vk::DeviceCloseStatus::Closed, "P3a 二次框架仍能 Closed"))
         {
             GLogError(u8"  实况：%s", report.ToString().c_str());
             return 3;
@@ -460,33 +462,33 @@ namespace
 
     class PoolWork final : public WorkObject
     {
-        graph::VertexDataManager *pool=nullptr;
-        AutoDelete<graph::OffscreenWorld> child_world;
+        scene::VertexDataManager *pool=nullptr;
+        AutoDelete<hgl::world::OffscreenWorld> child_world;
 
     public:
         bool Init() override
         {
-            auto *manager=GetManager<graph::GeometryManager>();
+            auto *manager=GetManager<scene::GeometryManager>();
             if(!manager)
                 return false;
 
-            const graph::GeometryVertexFormat format{
+            const scene::GeometryVertexFormat format{
                 {graph::VertexSemantic::Position,VF_V3F}};
             pool=manager->CreateVertexDataManager(format);
-            if(!pool || !pool->Init(4096,4096,graph::IndexType::U32))
+            if(!pool || !pool->Init(4096,4096,vk::IndexType::U32))
                 return false;
 
-            graph::GeometryCreater creater(pool);
-            graph::SharedCreaterScope scope(GetGeometryAssetRegistry(),&creater);
+            scene::GeometryCreater creater(pool);
+            scene::SharedCreaterScope scope(GetGeometryAssetRegistry(),&creater);
             if (!GetGeometry("geo:builtin:cube"))
                 return false;
 
-            graph::OffscreenWorldDesc desc;
+            hgl::world::OffscreenWorldDesc desc;
             desc.width = 64;
             desc.height = 64;
             desc.name = "PoolWorkChild";
             desc.resource_prefix = "PoolWorkChild:RT";
-            child_world = graph::OffscreenWorld::Create(GetGraphicsContext(), GetECSContext(), desc).release();
+            child_world = hgl::world::OffscreenWorld::Create(GetGraphicsContext(), GetECSContext(), desc).release();
             if (!child_world)
                 return false;
             return !fail_pool_work_init;
@@ -535,15 +537,15 @@ namespace
     {
         AppFramework app(OS_TEXT("TestAppFrameworkClose-P4"));
 
-        const graph::DeviceCloseReport report = app.Close();
+        const vk::DeviceCloseReport report = app.Close();
         if (!Check(report.IsTerminalSuccess(), "P4a 空框架 Close 达终态"))
             return 4;
-        if (!Check(report.status == graph::DeviceCloseStatus::Closed, "P4b 空框架判为 Closed 而非 Error"))
+        if (!Check(report.status == vk::DeviceCloseStatus::Closed, "P4b 空框架判为 Closed 而非 Error"))
             return 4;
         if (!Check(app.IsClosed(), "P4c 空框架状态位已置终态"))
             return 4;
 
-        const graph::DeviceCloseReport replay = app.Close();
+        const vk::DeviceCloseReport replay = app.Close();
         if (!Check(replay.status == report.status, "P4d 空框架二次 Close 幂等"))
             return 4;
 

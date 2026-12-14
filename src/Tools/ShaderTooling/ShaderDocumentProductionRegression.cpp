@@ -30,9 +30,11 @@
 #include <cstring>
 #include <vector>
 
+#include<hgl/mtl/MtlCompat.h>
+
 using namespace hgl;
-using namespace hgl::graph;
-using namespace hgl::graph::mtl;
+using namespace hgl::scene;
+using namespace hgl::mtl;
 
 namespace
 {

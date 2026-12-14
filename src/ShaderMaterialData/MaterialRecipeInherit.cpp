@@ -1,7 +1,9 @@
 #include <hgl/mtl/MaterialRecipeInherit.h>
 #include <hgl/utf.h>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     namespace
     {
@@ -363,4 +365,4 @@ namespace hgl::graph::mtl
         MergeRenderState(parent.render_state, child.render_state, out.render_state);
         MergeTextures(parent.textures, child.textures, out.textures);
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

@@ -1,9 +1,11 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/ubo/ViewportInfo.h>
 #include<hgl/graph/CameraInfo.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * 摄像机数据结构
@@ -61,4 +63,4 @@ namespace hgl::graph
     void RefreshCameraInfoCamera(CameraInfo *,const Camera *);
 
     void RefreshCameraInfo(CameraInfo *,const ViewportInfo *,const Camera *);
-}//namespace hgl::graph
+}//namespace hgl::scene

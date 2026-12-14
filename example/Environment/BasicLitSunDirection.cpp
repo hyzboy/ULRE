@@ -32,8 +32,10 @@
 #include<memory>
 #include<string>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
+using namespace hgl::world;
 using namespace hgl::ecs;
 
 namespace
@@ -87,7 +89,7 @@ private:
     /// T6b：太阳方向写进**世界私有光源行 0**（sky 已不含光源参数）。
     std::shared_ptr<LightSystem> light_system;
     Geometry* sky_geometry = nullptr;
-    graph::mtl::MaterialRecipe sky_recipe{};
+    ::hgl::mtl::MaterialRecipe sky_recipe{};
     PrimitiveAsset             sky_asset{};
 #endif//DRAW_SKY_SPHERE
 
@@ -95,8 +97,8 @@ private:
     std::shared_ptr<SunDirectionControlSystem> sun_gizmo_system;
 #endif//DRAW_GIZMO
 
-    graph::mtl::MaterialRecipe mesh_recipe{};
-    graph::GlobalSSBOBinding material_data_ssbo_accessor{};
+    ::hgl::mtl::MaterialRecipe mesh_recipe{};
+    scene::GlobalSSBOBinding material_data_ssbo_accessor{};
     VertexDataManager* mesh_vdm = nullptr;
 
     MeshEntry* floor_mesh = nullptr;
@@ -162,7 +164,7 @@ private:
         if (!sky_geometry)
             return false;
 
-        const mtl::MaterialRecipe *loaded_sky_recipe =
+        const ::hgl::mtl::MaterialRecipe *loaded_sky_recipe =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/BasicLitSunDirection.Sky");
         if (!loaded_sky_recipe)
             return false;
@@ -175,7 +177,7 @@ private:
 
     bool InitMaterial()
     {
-        const mtl::MaterialRecipe *loaded_mesh_recipe =
+        const ::hgl::mtl::MaterialRecipe *loaded_mesh_recipe =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/BasicLitSunDirection.Lit");
         if (!loaded_mesh_recipe)
             return false;

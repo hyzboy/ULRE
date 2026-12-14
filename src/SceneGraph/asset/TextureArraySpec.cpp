@@ -11,7 +11,7 @@
 
 #include<climits>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     namespace
     {
@@ -461,4 +461,4 @@ namespace hgl::graph
         return ParseTextureArraySpecText(reinterpret_cast<const char *>(buffer.data()),
                                          static_cast<int>(size),out,out_error);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

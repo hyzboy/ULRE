@@ -4,7 +4,7 @@
 #include <cmath>
 #include <cfloat>
 
-namespace hgl::graph{
+namespace hgl::scene{
 
 namespace
 {
@@ -933,4 +933,4 @@ ClusterAbiResult BuildClusterCameraCut(const ClusterGeometryData &clusters,
     return result;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

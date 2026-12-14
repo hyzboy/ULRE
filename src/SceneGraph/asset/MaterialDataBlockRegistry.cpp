@@ -14,7 +14,11 @@
 
 #include <climits>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+
+
+namespace hgl::mtl
 {
     namespace
     {
@@ -676,4 +680,4 @@ namespace hgl::graph::mtl
         MaterialDataBlockAsset *detached = asset;
         blocks.DetachByValue(detached);
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

@@ -4,8 +4,9 @@
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     /**
      * GPU 缓冲区读回（GPU → CPU）。
@@ -27,3 +28,5 @@ namespace hgl::graph
 
     bool ReadbackBuffer(DeviceBuffer *buffer, void *out_data);
 }
+
+#include<hgl/vk/VkCompat.h>

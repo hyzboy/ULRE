@@ -1,8 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     /**
     * 不可变提交凭据（contract §0.1b C4-A）。
@@ -41,4 +42,6 @@ namespace hgl::graph
 
     static_assert(sizeof(GpuSubmissionToken) == 32);
     static_assert(alignof(GpuSubmissionToken) == 8);
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

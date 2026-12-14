@@ -54,7 +54,7 @@ namespace hgl::shader::contract
 
     /// 文本距离场传播半径（像素，GLSL 宏 `TEXT_SDF_SPREAD` 为 float）。
     ///
-    /// C++ 侧 `hgl::graph::TEXT_SDF_SPREAD`（`FontSource.h`）也是这个值：SDF 位图四周要
+    /// C++ 侧 `hgl::scene::TEXT_SDF_SPREAD`（`FontSource.h`）也是这个值：SDF 位图四周要
     /// 额外扩这么多像素，勾边宽度上限亦由它钳制。GLSL 侧以 `8.0` 形式参与除法。
     enum class HGL_SHADER_ENUM TextSdfSpread : uint32_t
     {

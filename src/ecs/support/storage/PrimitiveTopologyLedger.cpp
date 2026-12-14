@@ -7,8 +7,8 @@
 namespace hgl::ecs
 {
     // 池代数表的宽度必须覆盖真实枚举项数，否则 `PollDeviceRowPools` 会静默漏采样。
-    static_assert(static_cast<size_t>(graph::GlobalSSBOTypeCount) <= PrimitiveTopologyLedger::kPoolSlotCount,
-                  "PrimitiveTopologyLedger::kPoolSlotCount 小于 GlobalSSBOTypeCount，"
+    static_assert(static_cast<size_t>(scene::GlobalSSBOTypeCount) <= PrimitiveTopologyLedger::kPoolSlotCount,
+                  "PrimitiveTopologyLedger::kPoolSlotCount 小于 ::hgl::scene::GlobalSSBOTypeCount，"
                   "请同步放大 kPoolSlotCount，否则池代数轮询会漏采样");
 
     namespace
@@ -61,13 +61,13 @@ namespace hgl::ecs
         };
 
         /// 池类型 → 拓扑/事实类别的唯一映射。
-        /// 新增 `GlobalSSBOType` 时这里必须给出归类，否则 `PollDeviceRowPools`
+        /// 新增 `::hgl::scene::GlobalSSBOType` 时这里必须给出归类，否则 `PollDeviceRowPools`
         /// 只会在 debug 日志里报一次「未归类」，而漏掉的池等于未封闭的失效源。
-        bool MapPoolType(const graph::GlobalSSBOType type,
+        bool MapPoolType(const scene::GlobalSSBOType type,
                          TopologyChange &out_topology,
                          DynamicFactChange &out_fact)
         {
-            using T = graph::GlobalSSBOType;
+            using T = scene::GlobalSSBOType;
 
             switch (type)
             {
@@ -123,19 +123,19 @@ namespace hgl::ecs
         fact_total               += count;
     }
 
-    bool PrimitiveTopologyLedger::PollDeviceRowPools(graph::GlobalSSBOBufferRegistry *registry)
+    bool PrimitiveTopologyLedger::PollDeviceRowPools(scene::GlobalSSBOBufferRegistry *registry)
     {
         if (!registry || !registry->IsInitialized())
             return false;
 
         bool changed = false;
 
-        for (uint32_t i = 0; i < static_cast<uint32_t>(graph::GlobalSSBOTypeCount); ++i)
+        for (uint32_t i = 0; i < static_cast<uint32_t>(scene::GlobalSSBOTypeCount); ++i)
         {
             if (i >= kPoolSlotCount)
                 break;
 
-            const auto type = static_cast<graph::GlobalSSBOType>(i);
+            const auto type = static_cast<scene::GlobalSSBOType>(i);
 
             TopologyChange    topology = TopologyChange::EntityStructure;
             DynamicFactChange fact     = DynamicFactChange::MaterialContent;
@@ -143,7 +143,7 @@ namespace hgl::ecs
             if (!MapPoolType(type, topology, fact))
                 continue;
 
-            const graph::ActiveRowPool *pool = registry->GetPool(type);
+            const vk::ActiveRowPool *pool = registry->GetPool(type);
             if (!pool)
                 continue;
 

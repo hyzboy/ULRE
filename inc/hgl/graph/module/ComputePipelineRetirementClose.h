@@ -1,9 +1,13 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/vk/DeferredRetirementQueue.h>
 #include<hgl/type/ValueArray.h>
 
-namespace hgl::graph::detail
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene::detail
 {
     enum class ComputeRetirementCloseDrainResult : uint8
     {

@@ -19,9 +19,11 @@
 
 #include <cmath>
 
+#include<hgl/mtl/MtlCompat.h>
+
 using namespace hgl;
 
-namespace mtl = hgl::graph::mtl;
+namespace mtl = hgl::mtl;
 namespace graph = hgl::graph;
 
 namespace
@@ -56,49 +58,49 @@ namespace
     struct BlockExpect
     {
         const char *          stem;
-        graph::GlobalSSBOType target;
+        scene::GlobalSSBOType target;
         int                   rows;
     };
 
     const BlockExpect kBlocks[] =
     {
-        { "simple_sphere",                 graph::GlobalSSBOType::PBRSurface,       1 },
-        { "simple_cube",                   graph::GlobalSSBOType::EmissiveSurface, 1 },
-        { "atmosphere_sky_ambient",        graph::GlobalSSBOType::PBRSurface,       1 },
-        { "basic_lit_sun_direction",       graph::GlobalSSBOType::PBRSurface,       1 },
-        { "mixed_buffer_meshes",           graph::GlobalSSBOType::PBRSurface,       1 },
-        { "full_precision_lit_meshes",     graph::GlobalSSBOType::PBRSurface,       1 },
-        { "ibl_environment",               graph::GlobalSSBOType::PBRSurface,       5 },
-        { "compute_indirect_count",        graph::GlobalSSBOType::EmissiveSurface, 1 },
-        { "debug_plane_grid_3d",           graph::GlobalSSBOType::EmissiveSurface, 3 },
-        { "material_recipe_entry",         graph::GlobalSSBOType::EmissiveSurface, 1 },
-        { "recursive_cube",                graph::GlobalSSBOType::EmissiveSurface, 1 },
-        { "gizmo_usage",                   graph::GlobalSSBOType::EmissiveSurface, 2 },
-        { "clock_use",                     graph::GlobalSSBOType::EmissiveSurface, 4 },
-        { "ray_picking",                   graph::GlobalSSBOType::EmissiveSurface, 2 },
-        { "alpha_test_shadow",             graph::GlobalSSBOType::PBRSurface,       1 },
-        { "dual_world_shadows",            graph::GlobalSSBOType::PBRSurface,       1 },
-        { "material_error_fallback",       graph::GlobalSSBOType::PBRSurface,       1 },
-        { "single_sphere_material_switch", graph::GlobalSSBOType::PBRSurface,       2 },
-        { "render_to_texture",             graph::GlobalSSBOType::PBRSurface,       2 },
-        { "render_to_texture_color_depth", graph::GlobalSSBOType::PBRSurface,       2 },
-        { "render_bound_box",              graph::GlobalSSBOType::EmissiveSurface, 16 },
-        { "load_geometry",                 graph::GlobalSSBOType::EmissiveSurface, 9 },
-        { "load_model",                    graph::GlobalSSBOType::EmissiveSurface, 8 },
-        { "ABeautifulGame",                graph::GlobalSSBOType::PBRSurface,      15 },
-        { "DamagedHelmet",                 graph::GlobalSSBOType::PBRSurface,      1 },
-        { "FlightHelmet",                  graph::GlobalSSBOType::PBRSurface,      6 },
-        { "auto_merge_material_instance",  graph::GlobalSSBOType::EmissiveSurface, 12 },
-        { "gpu_driven_cull",               graph::GlobalSSBOType::EmissiveSurface, 64 },
-        { "gpu_model_chessboard",          graph::GlobalSSBOType::EmissiveSurface, 1 },
-        { "gpu_model_multi_material",      graph::GlobalSSBOType::EmissiveSurface, 3 },
-        { "alpha_modes",                   graph::GlobalSSBOType::PBRSurface,      28 },
-        { "cull_identity_pbr",             graph::GlobalSSBOType::PBRSurface,      8 },
-        { "coverage_variants",             graph::GlobalSSBOType::PBRSurface,      20 },
-        { "cascade_shadow_map",            graph::GlobalSSBOType::PBRSurface,      11 },
-        { "pbr_10x10_grid",                graph::GlobalSSBOType::PBRSurface,     100 },
-        { "pbr_matrix_10x10",              graph::GlobalSSBOType::PBRSurface,     100 },
-        { "pbr_advanced_matrix",           graph::GlobalSSBOType::PBRAdvancedSurface, 40 },
+        { "simple_sphere",                 scene::GlobalSSBOType::PBRSurface,       1 },
+        { "simple_cube",                   scene::GlobalSSBOType::EmissiveSurface, 1 },
+        { "atmosphere_sky_ambient",        scene::GlobalSSBOType::PBRSurface,       1 },
+        { "basic_lit_sun_direction",       scene::GlobalSSBOType::PBRSurface,       1 },
+        { "mixed_buffer_meshes",           scene::GlobalSSBOType::PBRSurface,       1 },
+        { "full_precision_lit_meshes",     scene::GlobalSSBOType::PBRSurface,       1 },
+        { "ibl_environment",               scene::GlobalSSBOType::PBRSurface,       5 },
+        { "compute_indirect_count",        scene::GlobalSSBOType::EmissiveSurface, 1 },
+        { "debug_plane_grid_3d",           scene::GlobalSSBOType::EmissiveSurface, 3 },
+        { "material_recipe_entry",         scene::GlobalSSBOType::EmissiveSurface, 1 },
+        { "recursive_cube",                scene::GlobalSSBOType::EmissiveSurface, 1 },
+        { "gizmo_usage",                   scene::GlobalSSBOType::EmissiveSurface, 2 },
+        { "clock_use",                     scene::GlobalSSBOType::EmissiveSurface, 4 },
+        { "ray_picking",                   scene::GlobalSSBOType::EmissiveSurface, 2 },
+        { "alpha_test_shadow",             scene::GlobalSSBOType::PBRSurface,       1 },
+        { "dual_world_shadows",            scene::GlobalSSBOType::PBRSurface,       1 },
+        { "material_error_fallback",       scene::GlobalSSBOType::PBRSurface,       1 },
+        { "single_sphere_material_switch", scene::GlobalSSBOType::PBRSurface,       2 },
+        { "render_to_texture",             scene::GlobalSSBOType::PBRSurface,       2 },
+        { "render_to_texture_color_depth", scene::GlobalSSBOType::PBRSurface,       2 },
+        { "render_bound_box",              scene::GlobalSSBOType::EmissiveSurface, 16 },
+        { "load_geometry",                 scene::GlobalSSBOType::EmissiveSurface, 9 },
+        { "load_model",                    scene::GlobalSSBOType::EmissiveSurface, 8 },
+        { "ABeautifulGame",                scene::GlobalSSBOType::PBRSurface,      15 },
+        { "DamagedHelmet",                 scene::GlobalSSBOType::PBRSurface,      1 },
+        { "FlightHelmet",                  scene::GlobalSSBOType::PBRSurface,      6 },
+        { "auto_merge_material_instance",  scene::GlobalSSBOType::EmissiveSurface, 12 },
+        { "gpu_driven_cull",               scene::GlobalSSBOType::EmissiveSurface, 64 },
+        { "gpu_model_chessboard",          scene::GlobalSSBOType::EmissiveSurface, 1 },
+        { "gpu_model_multi_material",      scene::GlobalSSBOType::EmissiveSurface, 3 },
+        { "alpha_modes",                   scene::GlobalSSBOType::PBRSurface,      28 },
+        { "cull_identity_pbr",             scene::GlobalSSBOType::PBRSurface,      8 },
+        { "coverage_variants",             scene::GlobalSSBOType::PBRSurface,      20 },
+        { "cascade_shadow_map",            scene::GlobalSSBOType::PBRSurface,      11 },
+        { "pbr_10x10_grid",                scene::GlobalSSBOType::PBRSurface,     100 },
+        { "pbr_matrix_10x10",              scene::GlobalSSBOType::PBRSurface,     100 },
+        { "pbr_advanced_matrix",           scene::GlobalSSBOType::PBRAdvancedSurface, 40 },
     };
 
     bool ReadText(const OSString &path, AnsiString &out_text)
@@ -148,7 +150,7 @@ namespace
         return path;
     }
 
-    bool LoadSpec(const char *stem, graph::MaterialDataBlockSpec &out_spec)
+    bool LoadSpec(const char *stem, scene::MaterialDataBlockSpec &out_spec)
     {
         AnsiString text;
 
@@ -260,7 +262,7 @@ namespace
     {
         for (const BlockExpect &e : kBlocks)
         {
-            graph::MaterialDataBlockSpec spec;
+            scene::MaterialDataBlockSpec spec;
 
             if (!LoadSpec(e.stem, spec))
             {
@@ -285,11 +287,11 @@ namespace
     bool TestSingleRowValues()
     {
         {
-            graph::MaterialDataBlockSpec spec;
+            scene::MaterialDataBlockSpec spec;
 
             if (LoadSpec("simple_sphere", spec) && spec.rows.GetCount() == 1)
             {
-                const graph::MaterialDataRowSpec &row = spec.rows[0];
+                const scene::MaterialDataRowSpec &row = spec.rows[0];
 
                 Check(NearColor(row.base_color, 1.0f, 1.0f, 1.0f, 1.0f), "simple_sphere 底色为白");
                 Check(Near(row.metallic, 0.08f), "simple_sphere metallic 0.08");
@@ -303,12 +305,12 @@ namespace
         }
 
         {
-            graph::MaterialDataBlockSpec spec;
+            scene::MaterialDataBlockSpec spec;
 
             // BlenderAxisBlue = (0x35,0x77,0xCD)
             if (LoadSpec("simple_cube", spec) && spec.rows.GetCount() == 1)
             {
-                const graph::MaterialDataRowSpec &row = spec.rows[0];
+                const scene::MaterialDataRowSpec &row = spec.rows[0];
 
                 Check(NearColor(row.color, 53.0f / 255.0f, 119.0f / 255.0f,
                                 205.0f / 255.0f, 1.0f),
@@ -321,11 +323,11 @@ namespace
         }
 
         {
-            graph::MaterialDataBlockSpec spec;
+            scene::MaterialDataBlockSpec spec;
 
             if (LoadSpec("material_error_fallback", spec) && spec.rows.GetCount() == 1)
             {
-                const graph::MaterialDataRowSpec &row = spec.rows[0];
+                const scene::MaterialDataRowSpec &row = spec.rows[0];
 
                 Check(NearColor(row.base_color, 0.85f, 0.72f, 0.45f, 1.0f),
                       "material_error_fallback 底色为暖砂");
@@ -345,14 +347,14 @@ namespace
     bool TestGeneratedBlockValues()
     {
         {
-            graph::MaterialDataBlockSpec spec;
+            scene::MaterialDataBlockSpec spec;
 
             if (LoadSpec("alpha_modes", spec) && spec.rows.GetCount() == 28)
             {
                 // row * 7 + col，alpha = 1 - 0.15 * col
                 for (int col = 0; col < 7; ++col)
                 {
-                    const graph::MaterialDataRowSpec &row = spec.rows[3 * 7 + col];
+                    const scene::MaterialDataRowSpec &row = spec.rows[3 * 7 + col];
 
                     Check(Near(row.base_color.a, 1.0f - 0.15f * float(col)),
                           "alpha_modes alpha 逐列递减 0.15");
@@ -367,7 +369,7 @@ namespace
         }
 
         {
-            graph::MaterialDataBlockSpec spec;
+            scene::MaterialDataBlockSpec spec;
 
             if (LoadSpec("coverage_variants", spec) && spec.rows.GetCount() == 20)
             {
@@ -383,13 +385,13 @@ namespace
         }
 
         {
-            graph::MaterialDataBlockSpec spec;
+            scene::MaterialDataBlockSpec spec;
 
             if (LoadSpec("cascade_shadow_map", spec) && spec.rows.GetCount() == 11)
             {
                 for (int i = 0; i < 10; ++i)
                 {
-                    const graph::MaterialDataRowSpec &row = spec.rows[i];
+                    const scene::MaterialDataRowSpec &row = spec.rows[i];
 
                     Check(Near(row.metallic, 0.05f + 0.1f * float(i % 5)),
                           "cascade_shadow_map metallic = 0.05 + 0.1*(i%5)");
@@ -398,7 +400,7 @@ namespace
                     Check(Near(row.normal_scale, 0.5f), "cascade_shadow_map normal_scale 0.5");
                 }
 
-                const graph::MaterialDataRowSpec &ground = spec.rows[10];
+                const scene::MaterialDataRowSpec &ground = spec.rows[10];
 
                 Check(NearColor(ground.base_color, 0.6f, 0.6f, 0.62f, 1.0f),
                       "cascade_shadow_map 地面底色 0.6/0.6/0.62");
@@ -411,7 +413,7 @@ namespace
         }
 
         {
-            graph::MaterialDataBlockSpec spec;
+            scene::MaterialDataBlockSpec spec;
 
             if (LoadSpec("gpu_driven_cull", spec) && spec.rows.GetCount() == 64)
             {
@@ -436,7 +438,7 @@ namespace
     bool TestRowOrder()
     {
         {
-            graph::MaterialDataBlockSpec spec;
+            scene::MaterialDataBlockSpec spec;
 
             if (LoadSpec("ABeautifulGame", spec) && spec.rows.GetCount() == 15)
             {
@@ -464,7 +466,7 @@ namespace
         }
 
         {
-            graph::MaterialDataBlockSpec spec;
+            scene::MaterialDataBlockSpec spec;
 
             if (LoadSpec("clock_use", spec) && spec.rows.GetCount() == 4)
             {
@@ -480,7 +482,7 @@ namespace
         }
 
         {
-            graph::MaterialDataBlockSpec spec;
+            scene::MaterialDataBlockSpec spec;
 
             if (LoadSpec("ray_picking", spec) && spec.rows.GetCount() == 2)
             {
@@ -494,7 +496,7 @@ namespace
         }
 
         {
-            graph::MaterialDataBlockSpec spec;
+            scene::MaterialDataBlockSpec spec;
 
             if (LoadSpec("render_to_texture", spec) && spec.rows.GetCount() == 2)
             {
@@ -512,13 +514,13 @@ namespace
         }
 
         {
-            graph::MaterialDataBlockSpec spec;
+            scene::MaterialDataBlockSpec spec;
 
             if (LoadSpec("single_sphere_material_switch", spec) && spec.rows.GetCount() == 2)
             {
                 for (int i = 0; i < 2; ++i)
                 {
-                    const graph::MaterialDataRowSpec &row = spec.rows[i];
+                    const scene::MaterialDataRowSpec &row = spec.rows[i];
 
                     Check(NearColor(row.base_color, 0.72f, 0.72f, 0.72f, 1.0f),
                           "single_sphere_material_switch 两行底色相同");

@@ -8,7 +8,7 @@ namespace hgl { template<typename T> class DataArray; }
 #include <ft2build.h>
 #include FT_FREETYPE_H
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * FreeType-based font bitmap implementation for cross-platform support.
@@ -27,4 +27,4 @@ namespace hgl::graph
 
         bool MakeCharBitmap(FontBitmap *bmp, u32char ch) override;  ///< 产生字体数据
     }; // class FreeTypeBitmapFont
-} // namespace hgl::graph
+} // namespace hgl::scene

@@ -1,12 +1,14 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/module/GraphModule.h>
 #include<hgl/graph/geo/VKGeometry.h>
 #include<hgl/type/ObjectManager.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/graph/geo/VertexDataManager.h>
 
-namespace hgl::graph{
+namespace hgl::scene{
 
 class Geometry;
 
@@ -92,4 +94,4 @@ public:
     void Release() override;
 };//class GeometryManager
 
-}//namespace hgl::graph
+}//namespace hgl::scene

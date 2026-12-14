@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * LifecycleTestAccess —— 关闭仲裁动作的**测试专用**访问器。
  *
@@ -22,7 +24,7 @@
 #include <hgl/graph/font/FontSourceRegistry.h>
 #include <hgl/graph/module/TextureManager.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     struct GeometryAssetRegistryTestAccess
     {
@@ -70,12 +72,12 @@ namespace hgl::graph
         /// 整表关闭是宿主关闭仲裁的职责；测试需要验证「借用阻塞 → 计数 → 归还后收敛」。
         static bool Clear(FontSourceRegistry &registry) { return registry.Clear(); }
     };
-}//namespace hgl::graph
+}//namespace hgl::scene
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     struct MaterialDataBlockRegistryTestAccess
     {
         static bool Clear(MaterialDataBlockRegistry &registry) { return registry.Clear(); }
     };
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

@@ -19,10 +19,10 @@
 #include<hgl/vk/TextureRetireClock.h>
 #include<hgl/log/Log.h>
 
-using hgl::graph::BindlessSlotAllocator;
-using hgl::graph::kTextureRetireEpochDelay;
-using hgl::graph::TextureRetireEpochFromSubmit;
-using hgl::graph::TextureRetireEpochProven;
+using hgl::vk::BindlessSlotAllocator;
+using hgl::scene::kTextureRetireEpochDelay;
+using hgl::scene::TextureRetireEpochFromSubmit;
+using hgl::scene::TextureRetireEpochProven;
 
 namespace
 {

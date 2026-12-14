@@ -1,6 +1,7 @@
 ﻿#include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKSampler.h>
-namespace hgl::graph{
+#include<hgl/vk/VkCompatGraphTypes.h>
+namespace hgl::vk{
 Sampler *VulkanDevice::CreateSampler(VkSamplerCreateInfo *sci)
 {
     static VkSamplerCreateInfo default_sampler_create_info=
@@ -43,4 +44,4 @@ Sampler *VulkanDevice::CreateSampler(VkSamplerCreateInfo *sci)
     return(new Sampler(attr->device,sampler));
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

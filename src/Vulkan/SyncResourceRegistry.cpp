@@ -1,6 +1,7 @@
 #include<hgl/vk/SyncResourceRegistry.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     uint32_t SyncResourceRegistry::AllocateSlot()
     {
@@ -166,4 +167,4 @@ namespace hgl::graph
 
         return count;
     }
-}//namespace hgl::graph
+}//namespace hgl::vk

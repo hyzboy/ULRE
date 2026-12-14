@@ -60,6 +60,8 @@
 
 #include <cstdint>
 
+
+
 using namespace hgl;
 
 namespace
@@ -87,7 +89,7 @@ namespace
 
     /// 追加世界：与默认世界共享 GraphicsContext / RenderContext / 交换链目标，
     /// 这是生产里「多世界同设备」的同一形态（见 OffscreenWorld::Init 的取法）。
-    bool MakeExtraWorld(ecs::ECSContext *main, graph::VulkanDevice *device,
+    bool MakeExtraWorld(ecs::ECSContext *main, vk::VulkanDevice *device,
                         const char *name, ecs::ECSContext *&out)
     {
         out = nullptr;
@@ -95,9 +97,9 @@ namespace
         if (!main || !device)
             return false;
 
-        graph::GraphicsContext *gc = main->Environment().GetGraphicsContext();
-        graph::RenderContext *rc = main->Environment().GetRenderContext();
-        graph::IRenderTarget *target = main->Environment().GetRenderTarget();
+        scene::GraphicsContext *gc = main->Environment().GetGraphicsContext();
+        scene::RenderContext *rc = main->Environment().GetRenderContext();
+        vk::IRenderTarget *target = main->Environment().GetRenderTarget();
 
         if (!gc || !target)
             return false;
@@ -148,7 +150,7 @@ namespace
             return 1;
         }
 
-        graph::VulkanDevice *device = app.GetDevice();
+        vk::VulkanDevice *device = app.GetDevice();
         ecs::ECSContext *main_world = app.GetECSContext();
 
         if (!Check(device != nullptr, "MW-1a Init 后设备存在"))
@@ -184,8 +186,8 @@ namespace
         // **不能**退休 GPU 对象：别的世界随时可能提交，而它们借用的正是本世界
         // 即将释放的对象。世界只能自证「某一刻无在飞工作」，不能阻止下一刻的
         // 新提交 ⇒ 必须在退休任何资源之前 fail-closed。
-        const graph::DeviceCloseReport r3 = w3->Close();
-        Check(r3.status == graph::DeviceCloseStatus::Blocked,
+        const vk::DeviceCloseReport r3 = w3->Close();
+        Check(r3.status == vk::DeviceCloseStatus::Blocked,
               "MW-2a 设备仍开放提交时 w3 独立关闭必须 Blocked");
         Check(!r3.reason.IsEmpty(), "MW-2b 阻塞必须带可追溯原因");
         Check(!w3->IsClosed(), "MW-2c 阻塞不得把世界标记为已关闭");
@@ -200,13 +202,13 @@ namespace
               "MW-2f2 Blocked 的独立关闭不得冻结共享用途索引准入");
         shared_use.Reset();
 
-        const graph::DeviceCloseReport r3_replay = w3->Close();
-        Check(r3_replay.status == graph::DeviceCloseStatus::Blocked,
+        const vk::DeviceCloseReport r3_replay = w3->Close();
+        Check(r3_replay.status == vk::DeviceCloseStatus::Blocked,
               "MW-2g 重复独立关闭仍为 Blocked（幂等，不越权退休）");
 
         // ── 逆序：再 w2 ──
-        const graph::DeviceCloseReport r2 = w2->Close();
-        Check(r2.status == graph::DeviceCloseStatus::Blocked,
+        const vk::DeviceCloseReport r2 = w2->Close();
+        Check(r2.status == vk::DeviceCloseStatus::Blocked,
               "MW-3a w2 独立关闭同样必须 Blocked");
         Check(!w2->IsClosed(), "MW-3b w2 不得被标记为已关闭");
         Check(device->GetTrackedObjectCount() == tracked_three,
@@ -214,12 +216,12 @@ namespace
 
         // MW-3c2: 独立关闭连续 Blocked 之后，同设备另一队列仍必须允许真实录制与提交并可证明完成。
         {
-            graph::DeviceQueue *shared_queue =
-                device->CreateQueue(graph::ObjectNameBuilder("MW2SharedRecordQueue"), 2);
-            graph::RenderCmdBuffer *shared_cmd =
-                device->CreateRenderCommandBuffer(graph::ObjectNameBuilder("MW2SharedRecordCmd"));
+            vk::DeviceQueue *shared_queue =
+                device->CreateQueue(ObjectNameBuilder("MW2SharedRecordQueue"), 2);
+            vk::RenderCmdBuffer *shared_cmd =
+                device->CreateRenderCommandBuffer(ObjectNameBuilder("MW2SharedRecordCmd"));
             bool rec_ok = shared_queue && shared_cmd && shared_cmd->Begin() && shared_cmd->End();
-            graph::SubmitResult sub_res;
+            vk::SubmitResult sub_res;
             if (rec_ok)
                 sub_res = shared_queue->SubmitDetailed(shared_cmd, nullptr, 0, nullptr, 0);
             Check(rec_ok && sub_res.IsSubmitted(),
@@ -246,8 +248,8 @@ namespace
         // ── 宿主关闭开始：关闭设备提交准入并建立静默证明。
         //    仍活动的世界会让宿主停在 GraphicsContext（close dependents），但设备
         //    序列已经推进到静默点 —— 这才是独立关闭的安全前提。
-        const graph::DeviceCloseReport host_first = app.Close();
-        Check(host_first.status == graph::DeviceCloseStatus::Blocked,
+        const vk::DeviceCloseReport host_first = app.Close();
+        Check(host_first.status == vk::DeviceCloseStatus::Blocked,
               "MW-3d 仍有活动世界时宿主关闭必须 Blocked");
         Check(!device->AreAdmissionsOpen(),
               "MW-3e 宿主关闭必须已关闭设备提交准入");
@@ -262,23 +264,23 @@ namespace
               "MW-3g 宿主关闭必须已注销默认世界（其余世界保留）");
 
         // ── 安全前提成立后，独立关闭按原逆序收敛 ──
-        const graph::DeviceCloseReport r3_done = w3->Close();
+        const vk::DeviceCloseReport r3_done = w3->Close();
         Check(r3_done.IsTerminalSuccess(), "MW-3h 设备开始关闭后 w3 重试达终态");
         Check(w3->IsClosed(), "MW-3i w3 状态位为已关闭");
         Check(device->GetCloseContributorCount() == contrib_after_host - 1u,
               "MW-3j w3 关闭后从贡献者表注销");
         CheckDetached(w3, "MW-3k");
 
-        const graph::DeviceCloseReport r2_done = w2->Close();
+        const vk::DeviceCloseReport r2_done = w2->Close();
         Check(r2_done.IsTerminalSuccess(), "MW-3l w2 重试达终态");
         Check(device->GetCloseContributorCount() == contrib_after_host - 2u,
               "MW-3m 追加世界全部从贡献者表注销");
         CheckDetached(w2, "MW-3n");
 
         // 走到这里就说明「关闭后的世界析构」没有访问宿主对象：历史 AV 在此处。
-        const graph::DeviceCloseReport host = app.Close();
+        const vk::DeviceCloseReport host = app.Close();
         Check(host.IsTerminalSuccess(), "MW-3o 多世界关闭后宿主达终态");
-        Check(host.stage == graph::DeviceCloseStage::DestroyDevice,
+        Check(host.stage == vk::DeviceCloseStage::DestroyDevice,
               "MW-3p 宿主终态落在 DestroyDevice");
 
         // 宿主已销毁设备与默认世界：此时析构已关闭的追加世界不得访问宿主对象。
@@ -302,7 +304,7 @@ namespace
             return 1;
         }
 
-        graph::VulkanDevice *device = app.GetDevice();
+        vk::VulkanDevice *device = app.GetDevice();
         ecs::ECSContext *main_world = app.GetECSContext();
 
         if (!Check(device != nullptr && main_world != nullptr, "MW-4a P2 设备与世界存在"))
@@ -319,8 +321,8 @@ namespace
             return 2;
 
         // 宿主先关：GraphicsContext 必须拒绝越过仍活动的世界，返回 Blocked 并保活整棵树。
-        const graph::DeviceCloseReport blocked = app.Close();
-        Check(blocked.status == graph::DeviceCloseStatus::Blocked,
+        const vk::DeviceCloseReport blocked = app.Close();
+        Check(blocked.status == vk::DeviceCloseStatus::Blocked,
               "MW-4d 仍有活动世界时宿主关闭必须 Blocked");
         Check(!app.IsClosed(), "MW-4e Blocked 时宿主状态位不得置终态");
         Check(!device->IsDeviceClosed(), "MW-4f Blocked 时设备不得被销毁");
@@ -329,9 +331,9 @@ namespace
         Check(w3->Close().IsTerminalSuccess(), "MW-4g P2 w3 关闭达终态");
         Check(w2->Close().IsTerminalSuccess(), "MW-4h P2 w2 关闭达终态");
 
-        const graph::DeviceCloseReport done = app.Close();
+        const vk::DeviceCloseReport done = app.Close();
         Check(done.IsTerminalSuccess(), "MW-4i 世界关完后宿主重试达终态");
-        Check(done.stage == graph::DeviceCloseStage::DestroyDevice,
+        Check(done.stage == vk::DeviceCloseStage::DestroyDevice,
               "MW-4j 重试终态落在 DestroyDevice");
 
         // 宿主已关闭设备：此时析构已关闭的世界仍不得访问宿主对象（历史 AV 回归点）。
@@ -353,7 +355,7 @@ namespace
             return 1;
         }
 
-        graph::VulkanDevice *device = app.GetDevice();
+        vk::VulkanDevice *device = app.GetDevice();
         ecs::ECSContext *main_world = app.GetECSContext();
 
         if (!Check(device != nullptr && main_world != nullptr, "MW-5a P3 设备与世界存在"))
@@ -372,7 +374,7 @@ namespace
             return 2;
 
         // 正序：先 w2。设备仍在接收提交 ⇒ 与逆序一样必须 Blocked。
-        Check(w2->Close().status == graph::DeviceCloseStatus::Blocked,
+        Check(w2->Close().status == vk::DeviceCloseStatus::Blocked,
               "MW-5d P3 设备仍开放提交时 w2 独立关闭必须 Blocked");
         auto shared_use = device->GetDevAttr()->AcquireUseIndex();
         Check(shared_use.IsValid(),
@@ -380,8 +382,8 @@ namespace
         shared_use.Reset();
         Check(!w2->IsClosed(), "MW-5e P3 阻塞不得把 w2 标记为已关闭");
 
-        const graph::DeviceCloseReport host_first = app.Close();
-        Check(host_first.status == graph::DeviceCloseStatus::Blocked,
+        const vk::DeviceCloseReport host_first = app.Close();
+        Check(host_first.status == vk::DeviceCloseStatus::Blocked,
               "MW-5f P3 仍有活动世界时宿主关闭必须 Blocked");
         Check(!device->AreAdmissionsOpen() && device->IsQuiesceProven(),
               "MW-5g P3 宿主关闭已关闭准入并证明静默");
@@ -395,7 +397,7 @@ namespace
         Check(device->GetCloseContributorCount() + 1u == contrib_base,
               "MW-5l 正序关闭后追加世界同样全部从贡献者表注销");
 
-        const graph::DeviceCloseReport host = app.Close();
+        const vk::DeviceCloseReport host = app.Close();
         Check(host.IsTerminalSuccess(), "MW-5m 正序关闭后宿主达终态");
 
         delete w2;
@@ -417,25 +419,25 @@ namespace
             return 1;
         }
 
-        graph::VulkanDevice *device = app.GetDevice();
+        vk::VulkanDevice *device = app.GetDevice();
         ecs::ECSContext *world = app.GetECSContext();
 
         if (!Check(device != nullptr && world != nullptr, "MW-6a 设备与世界必须存在"))
             return 2;
 
-        graph::DeviceCloseReport admissions;
+        vk::DeviceCloseReport admissions;
         Check(device->CloseStopAdmissions(admissions), "MW-6b 必须能关闭设备提交准入");
         Check(!device->IsQuiesceProven(), "MW-6c 关闭准入本身不产生静默证明");
 
-        const graph::DeviceCloseReport blocked = world->Close();
+        const vk::DeviceCloseReport blocked = world->Close();
 
-        Check(blocked.status == graph::DeviceCloseStatus::Blocked,
+        Check(blocked.status == vk::DeviceCloseStatus::Blocked,
               "MW-6d 未证明 GPU 静默时 ECS 必须拒绝退休");
         Check(!blocked.quiesce_proven, "MW-6e 阻塞报告不得伪造静默");
         Check(device->GetTrackedObjectCount() > 0,
               "MW-6f 阻塞路径不得销毁 GPU 对象");
 
-        const graph::DeviceCloseReport host = app.Close();
+        const vk::DeviceCloseReport host = app.Close();
 
         Check(host.IsTerminalSuccess(),
               "MW-6g 宿主必须能推进设备静默并完成关闭（不得与上下文互等）");

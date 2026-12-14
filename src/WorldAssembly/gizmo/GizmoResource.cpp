@@ -1,4 +1,5 @@
 #include<hgl/graph/geo/VKGeometry.h>
+#include <hgl/vk/VkFwd.h>
 #include<hgl/graph/geo/VertexDataManager.h>
 #include<hgl/graph/geo/GeometryCreater.h>
 #include<hgl/mtl/MaterialResolver.h>
@@ -17,8 +18,25 @@
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include"GizmoResource.h"
 
-namespace hgl::graph
+#include<hgl/mtl/MtlCompat.h>
+
+
+
+namespace hgl::world
 {
+
+namespace
+{
+    constexpr const COLOR gizmo_color[size_t(GizmoColor::RANGE_SIZE)] =
+    {
+        COLOR::MozillaCharcoal,
+        COLOR::AntiqueWhite,
+        COLOR::BlenderAxisRed,
+        COLOR::BlenderAxisGreen,
+        COLOR::BlenderAxisBlue,
+        COLOR::GoldenYellow,
+    };
+}
     //bool InitGizmoScaleMesh();
     //void ClearGizmoScaleMesh();
     //
@@ -44,7 +62,7 @@ namespace hgl::graph
             ColorDataAccessor color_row_accessors[size_t(GizmoColor::RANGE_SIZE)]{};
             GlobalSSBOBinding color_bindings[size_t(GizmoColor::RANGE_SIZE)]{};
             VertexDataManager * vdm = nullptr;
-            mtl::MaterialRecipe base_recipe{};
+            ::hgl::mtl::MaterialRecipe base_recipe{};
 
             GeometryCreater *  prim_creater = nullptr;
         };
@@ -119,14 +137,14 @@ namespace hgl::graph
                         return false;
                 }
 
-                gr->base_recipe = mtl::MaterialRecipe{};
+                gr->base_recipe = ::hgl::mtl::MaterialRecipe{};
                 gr->base_recipe.recipe_name = "Gizmo3D";
-                gr->base_recipe.domain = mtl::MaterialDomain::UnlitSolid;
+                gr->base_recipe.domain = ::hgl::mtl::MaterialDomain::UnlitSolid;
                 gr->base_recipe.render_state_overrides.has_pipeline_config = true;
-                gr->base_recipe.render_state_overrides.pipeline_config = mtl::MakeGizmoOverlayConfig();
+                gr->base_recipe.render_state_overrides.pipeline_config = ::hgl::mtl::MakeGizmoOverlayConfig();
                 gr->base_recipe.textures.clear();
                 gr->base_recipe.material_ssbo_binding = gr->color_bindings[0];
-                mtl::NormalizeRecipe(gr->base_recipe);
+                ::hgl::mtl::NormalizeRecipe(gr->base_recipe);
 
                 return true;
             }
@@ -279,17 +297,17 @@ namespace hgl::graph
         for (auto &binding : gizmo_triangle.color_bindings)
             binding = {};
 
-        gizmo_triangle.base_recipe = mtl::MaterialRecipe{};
+        gizmo_triangle.base_recipe = ::hgl::mtl::MaterialRecipe{};
 
         graphics_context = nullptr;
     }
 
-    const mtl::MaterialRecipe *GetGizmoRecipe3D()
+    const ::hgl::mtl::MaterialRecipe *GetGizmoRecipe3D()
     {
         return &gizmo_triangle.base_recipe;
     }
 
-    const mtl::MaterialRecipe *GetGizmoRecipe3D(const GizmoColor &color)
+    const ::hgl::mtl::MaterialRecipe *GetGizmoRecipe3D(const GizmoColor &color)
     {
         (void)color;
         return &gizmo_triangle.base_recipe;
@@ -310,4 +328,4 @@ namespace hgl::graph
 
         return &(gizmo_mesh[size_t(shape)].asset);
     }
-}//namespace hgl::graph
+}//namespace hgl::world

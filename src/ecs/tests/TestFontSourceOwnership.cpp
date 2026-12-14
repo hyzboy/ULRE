@@ -275,7 +275,7 @@ namespace
     // **槽表借用计数**保证，而不是靠调用方自觉或 RefCount 兜底。
     void TestAggregateHoldsBorrow()
     {
-        using namespace hgl::graph;
+        using namespace hgl::scene;
 
         constexpr const os_char *kFont = OS_TEXT("微软雅黑");
         constexpr uint32_t       kSize = 32;
@@ -315,7 +315,7 @@ namespace
     // DrainFontSourceDestroy 收割；PendingFontSourceDestroyCount 如实反映挂起量。
     void TestDeferredDestroyByBorrow()
     {
-        using namespace hgl::graph;
+        using namespace hgl::scene;
 
         constexpr const os_char *kFont = OS_TEXT("微软雅黑");
         constexpr uint32_t       kSize = 36;
@@ -368,7 +368,7 @@ namespace
     // 前者不阻止**显式**全局退休；后者使退休保持 Waiting，直到最后一份归还。
     void TestHolderSharesGateRetirement()
     {
-        using namespace hgl::graph;
+        using namespace hgl::scene;
 
         constexpr const os_char *kFont = OS_TEXT("微软雅黑");
         constexpr uint32_t       kSize = 40;
@@ -442,7 +442,7 @@ namespace
     // 而 `ReleaseMappedShare` 只归还第一份 —— 残留的份额让源永远无法退休。
     void TestMappedShareHoleDedup()
     {
-        using namespace hgl::graph;
+        using namespace hgl::scene;
 
         constexpr const os_char *kFont = OS_TEXT("微软雅黑");
 
@@ -495,7 +495,7 @@ namespace
     // 份额归还时，责任必须被自动交接到退休执行器并当场收敛。
     void TestLastConsumerAutoConvergence()
     {
-        using namespace hgl::graph;
+        using namespace hgl::scene;
 
         constexpr const os_char *kFont = OS_TEXT("微软雅黑");
         constexpr uint32_t       kSize = 52;
@@ -538,7 +538,7 @@ namespace
     // ── F10 映射源容量不得是静默的固定上限（行为，真实字体） ─────────────
     void TestMappedShareCapacity()
     {
-        using namespace hgl::graph;
+        using namespace hgl::scene;
 
         constexpr const os_char *kFont = OS_TEXT("微软雅黑");
         constexpr int            kFill  = 16;
@@ -600,7 +600,7 @@ namespace
     // ── F11 份额发行必须经过本缓存权威（行为） ───────────────────────────
     void TestForeignDomainShareRejected()
     {
-        using namespace hgl::graph;
+        using namespace hgl::scene;
 
         constexpr const os_char *kFont = OS_TEXT("微软雅黑");
 
@@ -643,7 +643,7 @@ namespace
     // 阻塞，且**不得**进入破坏性失效阶段 —— 身份必须仍然有效。
     void TestCloseBlockedByConsumerShares()
     {
-        using namespace hgl::graph;
+        using namespace hgl::scene;
 
         constexpr const os_char *kFont = OS_TEXT("微软雅黑");
         constexpr uint32_t       kSize = 56;

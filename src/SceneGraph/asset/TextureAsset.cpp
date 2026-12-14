@@ -4,7 +4,9 @@
 #include<hgl/log/Log.h>
 #include<hgl/utf.h>
 
-namespace hgl::graph
+
+
+namespace hgl::scene
 {
     TextureAsset::TextureAsset(TextureManager *tm)
         :tex_manager(tm)
@@ -422,4 +424,4 @@ namespace hgl::graph
         id+=U8String::numberOf(texture->GetID());
         return id;
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

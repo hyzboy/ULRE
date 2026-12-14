@@ -1,13 +1,15 @@
 ﻿#pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/CoreType.h>
 #include <hgl/type/String.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <cstdint>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /// program 级身份 = 两个 stage 的身份 + 一条 link 契约摘要。
     ///

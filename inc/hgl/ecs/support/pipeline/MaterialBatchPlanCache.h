@@ -5,15 +5,18 @@
 #include<hgl/type/PtrArray.h>
 #include<hgl/type/ValueArray.h>
 #include<cstdint>
+#include <hgl/vk/VkFwd.h>
+
+namespace hgl::scene
+{
+    class BufferManager;
+    class RenderPassManager;
+}
 
 namespace hgl
 {
     namespace graph
     {
-        class BufferManager;
-        class VulkanDevice;
-        class RenderPass;
-        class RenderPassManager;
         struct CameraInfo;
     }
 }
@@ -53,7 +56,7 @@ namespace hgl::ecs
         };
 
         /// 每个 render pass 一份计划。
-        /// Main / Shadow 用的是**不同**的 `RenderPass*`，共用一份会让两个 pass
+        /// Main / Shadow 用的是**不同**的 `vk::RenderPass*`，共用一份会让两个 pass
         /// 每帧互相覆盖 ⇒ 永不命中。故按 pass 指针分槽。
         ///
         /// `render_pass` 此前是 `const void*`（inventory「批次键」行记为类型被抹掉、
@@ -61,7 +64,7 @@ namespace hgl::ecs
         /// 核对管线身份，类型抹掉就没法核对。
         struct Slot
         {
-            const graph::RenderPass *render_pass = nullptr;
+            const vk::RenderPass *render_pass = nullptr;
             uint64_t    topology_rev = 0;
             uint64_t    fact_rev     = 0;
             uint64_t    item_sig     = 0;
@@ -80,14 +83,14 @@ namespace hgl::ecs
         uint64_t misses = 0;
         uint64_t builds = 0;
 
-        Slot *Find(const graph::RenderPass *render_pass);
+        Slot *Find(const vk::RenderPass *render_pass);
 
     public:
         /// 全部计划作废（保留槽，只清内容）
         void Reset();
 
         /// 取（必要时新建）某 pass 的槽
-        Slot *Acquire(const graph::RenderPass *render_pass);
+        Slot *Acquire(const vk::RenderPass *render_pass);
 
         /**
          * 项序列指纹：只读 `RenderItem` 的内联字段（实体 index/generation + 可见性），
@@ -110,12 +113,12 @@ namespace hgl::ecs
          */
         bool TryReplay(RenderFrameCache &cache,
                        Slot &slot,
-                       graph::RenderPass &render_pass,
-                       graph::RenderPassManager *render_pass_manager,
+                       vk::RenderPass &render_pass,
+                       scene::RenderPassManager *render_pass_manager,
                        const PrimitiveTopologyLedger &ledger,
                        TransformAssignmentBuffer *shared_transform_buffer,
-                       graph::BufferManager *buffer_manager,
-                       graph::VulkanDevice *device);
+                       scene::BufferManager *buffer_manager,
+                       vk::VulkanDevice *device);
 
         /// 逐项路径跑完后整体重存（只有跑完全程才提交）
         void Store(Slot &slot,

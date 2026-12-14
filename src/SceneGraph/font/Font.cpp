@@ -1,7 +1,7 @@
 ﻿#include<hgl/graph/font/Font.h>
 #include<hgl/type/StrChar.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     Font::Font()
     {
@@ -22,4 +22,4 @@ namespace hgl::graph
 
         anti=aa;
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

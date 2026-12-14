@@ -512,17 +512,17 @@ message = "ULRE_ARENA_PASSES 与 GPUCullSystem::kArenaPasses 漂移（竞技场�
 
 [[assert]]
 contract = "hgl::shader::contract::ModelExpansionFlag::Enabled"
-legacy = "hgl::graph::kModelExpansionFlagEnabled"
+legacy = "hgl::scene::kModelExpansionFlagEnabled"
 message = "MODEL_EXPANSION_FLAG_ENABLED 与 C++ 展开开关漂移"
 
 [[assert]]
 contract = "hgl::shader::contract::ModelExpansionFlag::CullBypass"
-legacy = "hgl::graph::kModelExpansionFlagCullBypass"
+legacy = "hgl::scene::kModelExpansionFlagCullBypass"
 message = "MODEL_EXPANSION_FLAG_CULL_BYPASS 与 C++ 诊断开关漂移"
 
 [[assert]]
 contract = "hgl::shader::contract::ModelExpansionHistoryFlag::Valid"
-legacy = "hgl::graph::kModelExpansionHistoryFlagValid"
+legacy = "hgl::scene::kModelExpansionHistoryFlagValid"
 message = "MODEL_EXPANSION_HISTORY_FLAG_VALID 与 C++ history_flags 契约漂移"
 
 [[assert]]
@@ -557,47 +557,47 @@ message = "INVALID_HANDLE 与 TransformDataStorage::INVALID_HANDLE 漂移（父�
 
 [[assert]]
 contract = "hgl::shader::contract::LightTypeId::Direction"
-legacy = "hgl::graph::LightType::Direction"
+legacy = "hgl::scene::LightType::Direction"
 message = "LIGHT_TYPE_DIRECTION 与 LightType::Direction 漂移"
 
 [[assert]]
 contract = "hgl::shader::contract::LightShadowKindId::None"
-legacy = "hgl::graph::LightShadowKind::None"
+legacy = "hgl::scene::LightShadowKind::None"
 message = "LIGHT_SHADOW_NONE 与 LightShadowKind::None 漂移"
 
 [[assert]]
 contract = "hgl::shader::contract::LightShadowKindId::CSM"
-legacy = "hgl::graph::LightShadowKind::CSM"
+legacy = "hgl::scene::LightShadowKind::CSM"
 message = "LIGHT_SHADOW_CSM 与 LightShadowKind::CSM 漂移"
 
 [[assert]]
 contract = "hgl::shader::contract::LightFlag::Enabled"
-legacy = "hgl::graph::kLightFlagEnabled"
+legacy = "hgl::scene::kLightFlagEnabled"
 message = "LIGHT_FLAG_ENABLED 与 kLightFlagEnabled 漂移"
 
 [[assert]]
 contract = "hgl::shader::contract::LightFlag::CastShadow"
-legacy = "hgl::graph::kLightFlagCastShadow"
+legacy = "hgl::scene::kLightFlagCastShadow"
 message = "LIGHT_FLAG_CAST_SHADOW 与 kLightFlagCastShadow 漂移"
 
 [[assert]]
 contract = "hgl::shader::contract::MaterialShadowFlag::NoReceive"
-legacy = "hgl::graph::mtl::kMaterialShadowFlagNoReceive"
+legacy = "hgl::mtl::kMaterialShadowFlagNoReceive"
 message = "HGL_MATERIAL_SHADOW_FLAG_NO_RECEIVE 与 kMaterialShadowFlagNoReceive 漂移（阴影接收位错 ⇒ 逐图元恒受光/恒黑）"
 
 [[assert]]
 contract = "hgl::shader::contract::TextSdfSpread::Pixels"
-legacy = "hgl::graph::TEXT_SDF_SPREAD"
+legacy = "hgl::scene::TEXT_SDF_SPREAD"
 message = "TEXT_SDF_SPREAD 与 FontSource.h 的 TEXT_SDF_SPREAD 漂移（距离场码率与勾边宽度同时偏移）"
 
 [[assert]]
 contract = "hgl::shader::contract::ShadowPcfPoissonTaps::Count"
-legacy = "hgl::graph::mtl::DomainOptionsInput{}.shadow_pcf_poisson_taps"
+legacy = "hgl::mtl::DomainOptionsInput{}.shadow_pcf_poisson_taps"
 message = "HGL_SHADOW_PCF_POISSON_TAPS 与 DomainOptionsInput 默认值漂移"
 
 [[assert]]
 contract = "hgl::shader::contract::ShadowNormalOffset::Pixels"
-legacy = "hgl::graph::mtl::DomainOptionsInput{}.shadow_normal_offset"
+legacy = "hgl::mtl::DomainOptionsInput{}.shadow_normal_offset"
 message = "HGL_SHADOW_NORMAL_OFFSET 与 DomainOptionsInput 默认值漂移"
 
 # ── 契约枚举数值钉桩（M-11 补盲）──────────────────────────────────────────────

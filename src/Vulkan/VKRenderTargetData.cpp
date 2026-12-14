@@ -11,8 +11,9 @@
 #include<hgl/vk/DebugSnapshotGPU.h>
 #endif
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /* ── R3-C/R3-D：帧提交事务的进程级审计计数 ─────────────────────────────────
  *
@@ -890,4 +891,4 @@ void RenderTargetData::Clear()
     depth_texture = nullptr;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

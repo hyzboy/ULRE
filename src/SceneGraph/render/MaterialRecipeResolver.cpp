@@ -9,7 +9,9 @@
 #include <hgl/log/Log.h>
 #include <cstring>
 
-namespace hgl::graph
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::scene
 {
     namespace
     {
@@ -173,7 +175,7 @@ namespace hgl::graph
         return false;
     }
 
-    const mtl::MaterialRecipe *MaterialRecipeResolver::Resolve(const char *request,
+    const ::hgl::mtl::MaterialRecipe *MaterialRecipeResolver::Resolve(const char *request,
                                                                const int depth)
     {
         if (!request || !request[0])
@@ -185,7 +187,7 @@ namespace hgl::graph
         if (!registry)
             return nullptr;
 
-        if (const mtl::MaterialRecipe *recipe = registry->FindByName(request))
+        if (const ::hgl::mtl::MaterialRecipe *recipe = registry->FindByName(request))
             return recipe;
 
         const AnsiString key(request);
@@ -197,7 +199,7 @@ namespace hgl::graph
                 return nullptr;   // 已确认取不到，不再重试取流
 
             registered = *cached;
-            if (const mtl::MaterialRecipe *recipe = registry->FindByName(registered.c_str()))
+            if (const ::hgl::mtl::MaterialRecipe *recipe = registry->FindByName(registered.c_str()))
                 return recipe;
         }
         else
@@ -221,11 +223,11 @@ namespace hgl::graph
             registered = name;
             lookup_cache.Add(key, registered);
 
-            if (const mtl::MaterialRecipe *recipe = registry->FindByName(registered.c_str()))
+            if (const ::hgl::mtl::MaterialRecipe *recipe = registry->FindByName(registered.c_str()))
             {
                 GLogDebug(u8"[MaterialRecipeResolver] 材质配方已按需加载: request=%s uri=%ls domain=%s",
                           request, uri_text.c_str(),
-                          mtl::GetMaterialDomainName(recipe->domain));
+                          ::hgl::mtl::GetMaterialDomainName(recipe->domain));
                 return recipe;
             }
         }
@@ -240,7 +242,7 @@ namespace hgl::graph
             return nullptr;
         }
 
-        const mtl::MaterialRecipeAsset *asset = registry->FindAssetByName(registered.c_str());
+        const ::hgl::mtl::MaterialRecipeAsset *asset = registry->FindAssetByName(registered.c_str());
         if (!asset)
         {
             // 句柄在等待期间被摘除（校验失败 / 父链成环收尾）⇒ 本请求不可满足。
@@ -250,9 +252,9 @@ namespace hgl::graph
         }
 
         const AnsiString &parent_text = asset->GetSpec().parent;
-        mtl::MaterialRecipeParentRef parent_ref;
+        ::hgl::mtl::MaterialRecipeParentRef parent_ref;
         if (parent_text.IsEmpty() ||
-            !mtl::ParseMaterialRecipeParentRef(parent_text.c_str(), parent_ref) ||
+            !::hgl::mtl::ParseMaterialRecipeParentRef(parent_text.c_str(), parent_ref) ||
             parent_ref.IsNone())
         {
             GLogError(u8"[MaterialRecipeResolver] 配方停在等待态但父引用不可解析: recipe=%s parent=%s",
@@ -262,7 +264,7 @@ namespace hgl::graph
         }
 
         bool parent_loaded = false;
-        if (parent_ref.kind == mtl::MaterialRecipeParentRefKind::ByName)
+        if (parent_ref.kind == ::hgl::mtl::MaterialRecipeParentRefKind::ByName)
         {
             parent_loaded = Resolve(parent_ref.name.c_str(), depth + 1) != nullptr;
         }
@@ -271,13 +273,13 @@ namespace hgl::graph
             AnsiString parent_name;
             if (LoadFromURI(parent_ref.path, parent_name) && !parent_name.IsEmpty())
             {
-                const mtl::MaterialRecipeAsset *parent_asset =
+                const ::hgl::mtl::MaterialRecipeAsset *parent_asset =
                     registry->FindAssetByName(parent_name.c_str());
                 parent_loaded = parent_asset && parent_asset->IsReady();
             }
         }
 
-        if (const mtl::MaterialRecipe *recipe = registry->FindByName(registered.c_str()))
+        if (const ::hgl::mtl::MaterialRecipe *recipe = registry->FindByName(registered.c_str()))
             return recipe;
 
         GLogError(u8"[MaterialRecipeResolver] 材质配方父链无法解析: recipe=%s parent=%s parent_loaded=%d",

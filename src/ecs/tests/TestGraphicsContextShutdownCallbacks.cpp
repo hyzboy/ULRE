@@ -10,7 +10,7 @@ namespace
     void FirstCallback() { ++first_count; }
     void SecondCallback() { ++second_count; }
 
-    class Dependent final : public hgl::graph::IDeviceCloseContributor
+    class Dependent final : public hgl::vk::IDeviceCloseContributor
     {
     public:
         const char *CloseContributorName() const override { return "TestDependent"; }
@@ -24,7 +24,7 @@ int main()
     hgl::logger::InitLogger(OS_TEXT("TestGraphicsContextShutdownCallbacks"));
 
     {
-        hgl::graph::GraphicsContext graphics(nullptr);
+        hgl::scene::GraphicsContext graphics(nullptr);
         graphics.AddShutdownCallback(nullptr);
         graphics.AddShutdownCallback(&FirstCallback);
         graphics.AddShutdownCallback(&FirstCallback);
@@ -32,7 +32,7 @@ int main()
         Dependent dependent;
         if (!graphics.RegisterCloseDependent(&dependent)
          || !graphics.RegisterCloseDependent(&dependent)
-         || graphics.Close().status != hgl::graph::DeviceCloseStatus::Blocked
+         || graphics.Close().status != hgl::vk::DeviceCloseStatus::Blocked
          || first_count != 0 || second_count != 0)
         {
             GLogError(u8"GraphicsContext did not preserve live dependents");

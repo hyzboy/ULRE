@@ -1,16 +1,19 @@
 ﻿#pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/CoreType.h>
 #include <hgl/common/VertexAttribDef.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class GeometryVertexFormat;
 }
 
-namespace hgl::graph::mtl
+
+namespace hgl::mtl
 {
     constexpr uint32 InvalidShaderSemanticLocation = uint32(-1);
 
@@ -155,4 +158,4 @@ namespace hgl::graph::mtl
     /// 由 GLSL 宏名反查语义；未知宏名返回 InterStageSemantic::Unknown。
     InterStageSemantic FindInterStageSemanticByLocationMacro(
         const char *location_macro) noexcept;
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

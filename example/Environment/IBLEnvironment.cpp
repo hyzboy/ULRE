@@ -35,8 +35,10 @@
 #include<memory>
 #include<string>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
+using namespace hgl::world;
 using namespace hgl::ecs;
 
 namespace
@@ -162,9 +164,9 @@ private:
     std::shared_ptr<SunDirectionControlSystem> sun_gizmo_system;
 #endif//DRAW_GIZMO
 
-    graph::mtl::MaterialRecipe mesh_recipe{};
+    ::hgl::mtl::MaterialRecipe mesh_recipe{};
     /// 每个物体一行 PBR 参数；行数固定，内容在块文件里
-    graph::GlobalSSBOBinding mesh_rows[kMeshRowCount]{};
+    scene::GlobalSSBOBinding mesh_rows[kMeshRowCount]{};
     VertexDataManager* mesh_vdm = nullptr;
 
     MeshEntry* floor_mesh = nullptr;
@@ -250,7 +252,7 @@ private:
     bool InitMaterial()
     {
         // 与默认 Lit 材质同一套 PBR 表面：环境光**算法**由环境层决定（见 InitSkyEnvironment）
-        const mtl::MaterialRecipe *loaded_mesh_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/IBLEnvironment.Lit");
+        const ::hgl::mtl::MaterialRecipe *loaded_mesh_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/IBLEnvironment.Lit");
         if (!loaded_mesh_recipe)
             return false;
         mesh_recipe = *loaded_mesh_recipe;

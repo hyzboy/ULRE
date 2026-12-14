@@ -10,8 +10,9 @@
 #include<hgl/type/String.h>
 #include<hgl/sync/Mutex.h>
 #include "ReadbackRetirement.h"
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     namespace
     {
@@ -608,4 +609,4 @@ namespace hgl::graph
     {
         return device ? device->GetReadbackRetirementCount() : 0u;
     }
-}//namespace hgl::graph
+}//namespace hgl::vk

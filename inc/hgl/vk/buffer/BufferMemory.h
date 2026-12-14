@@ -3,7 +3,8 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/log/Log.h>
-namespace hgl::graph{
+#include<hgl/vk/VkCompatGraphTypes.h>
+namespace hgl::vk{
 
 /**
  * Memory usage patterns for Vulkan buffers
@@ -87,5 +88,5 @@ public:
     void    Flush       (VkDeviceSize size){Flush(0,size);}
     bool    InvalidateMapped();
 };//class DeviceMemory
-}//namespace hgl::graph
+}//namespace hgl::vk
 #endif//HGL_GRAPH_VULKAN_MEMORY_INCLUDE

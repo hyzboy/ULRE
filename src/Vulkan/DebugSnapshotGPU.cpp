@@ -17,8 +17,9 @@
 #include<hgl/log/Log.h>
 #include<cstdio>
 #include<cstring>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     namespace
     {
@@ -53,7 +54,7 @@ namespace hgl::graph
             uint32_t member_index=0;
             uint64_t frame_token=0;
             VulkanCmdBuffer *cmd=nullptr;
-            hgl::graph::BufferAutoDelete<DeviceBuffer> staging;
+            hgl::scene::BufferAutoDelete<DeviceBuffer> staging;
             uint64_t staging_bytes=0;
             DeviceQueue *queue=nullptr;
             SubmissionTracker *tracker=nullptr;
@@ -904,4 +905,4 @@ namespace hgl::graph
         state.next_frame_token=1;
         state.stats=Stats{};
     }
-}//namespace hgl::graph
+}//namespace hgl::vk

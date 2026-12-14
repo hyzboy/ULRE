@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/module/GraphModule.h>
 #include<hgl/graph/core/BufferLifecycleBook.h>
 #include<hgl/graph/core/CredentialRetireBook.h>
@@ -16,7 +18,9 @@
 #include<hgl/log/Log.h>
 #include<source_location>
 
-namespace hgl::graph{
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene{
 
 /// 测试访问器：只用于构造/析构模块（构造函数是私有的）。
 struct BufferManagerTestAccess;
@@ -568,4 +572,4 @@ public: // DeviceBuffer 通用句柄工厂（任意 usage，供 cull/streaming �
 
 };//class BufferManager
 
-}//namespace hgl::graph
+}//namespace hgl::scene

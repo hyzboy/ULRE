@@ -3,19 +3,19 @@
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/vk/VK.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
 namespace hgl
 {
-namespace graph
+namespace vk
 {
 class IRenderTarget;
 class DeviceBuffer;
 }
 }
 
-namespace hgl::graph
+namespace hgl::vk
 {
-struct CameraInfo;
 
 class FrameDebugger
 {
@@ -295,4 +295,6 @@ public:
     static AnsiString TraceEntityPipelineJSON(const char *name_or_id,
                                                uint64_t world_id=0,uint32_t frame_serial=0);
 };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

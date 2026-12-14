@@ -22,7 +22,9 @@
 #include<hgl/type/String.h>
 #include<hgl/common/DebugChannel.h>
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 
 namespace
 {
@@ -465,4 +467,4 @@ bool SwapchainModule::AcquireNextImage()const
     return sc_render_target->NextFrame();
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

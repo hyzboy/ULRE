@@ -15,7 +15,7 @@
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
 
 uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *registry,
@@ -57,22 +57,22 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
 
     // 2) 部件连续区间 + 模板行各发一次号。任何一步失败都把已发的号全部还回去
     //    （全有或全无：不留半截区间在池里）。
-    const uint32_t template_id = registry->Acquire(GlobalSSBOType::ModelTemplatePool);
+    const uint32_t template_id = registry->Acquire(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
 
     if (template_id == ActiveRowPool::InvalidRowID)
     {
         GLogError(u8"[ModelTemplateManager] 模板行发号失败：池容量 %u 已满",
-                  registry->GetCapacity(GlobalSSBOType::ModelTemplatePool));
+                  registry->GetCapacity(::hgl::scene::GlobalSSBOType::ModelTemplatePool));
         return kInvalidModelTemplateID;
     }
 
-    const uint32_t part_first = registry->AcquireRowRange(GlobalSSBOType::ModelPartPool, part_count);
+    const uint32_t part_first = registry->AcquireRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_count);
 
     if (part_first == ActiveRowPool::InvalidRowID)
     {
         GLogError(u8"[ModelTemplateManager] 部件区间发号失败：需要 %u 行 / 池容量 %u",
-                  part_count, registry->GetCapacity(GlobalSSBOType::ModelPartPool));
-        registry->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_id);
+                  part_count, registry->GetCapacity(::hgl::scene::GlobalSSBOType::ModelPartPool));
+        registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
         return kInvalidModelTemplateID;
     }
 
@@ -173,19 +173,19 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
     {
         GLogError(u8"[ModelTemplateManager] 部件行数与发号不符：rows=%d expect=%u",
                   rows.GetCount(), part_count);
-        registry->ReleaseRowRange(GlobalSSBOType::ModelPartPool, part_first, part_count);
-        registry->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_id);
+        registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, part_count);
+        registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
         return kInvalidModelTemplateID;
     }
 
     // 4) 写部件区间（行宽在 WriteRowRange 内校验 = 128B）。
-    if (!registry->WriteRowRange(GlobalSSBOType::ModelPartPool, part_first,
+    if (!registry->WriteRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first,
                                  rows.GetData(), part_count))
     {
         GLogError(u8"[ModelTemplateManager] 部件区间写入失败：first=%u count=%u",
                   part_first, part_count);
-        registry->ReleaseRowRange(GlobalSSBOType::ModelPartPool, part_first, part_count);
-        registry->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_id);
+        registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, part_count);
+        registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
         return kInvalidModelTemplateID;
     }
 
@@ -212,11 +212,11 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
                                                              GlobalSSBOBufferRegistry::kAlwaysVisibleRadius);
     }
 
-    if (!registry->Write(GlobalSSBOType::ModelTemplatePool, template_id, trow))
+    if (!registry->Write(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id, trow))
     {
         GLogError(u8"[ModelTemplateManager] 模板行写入失败：id=%u", template_id);
-        registry->ReleaseRowRange(GlobalSSBOType::ModelPartPool, part_first, part_count);
-        registry->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_id);
+        registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, part_count);
+        registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
         return kInvalidModelTemplateID;
     }
 
@@ -230,10 +230,10 @@ uint32_t ModelTemplateManager::RegisterModelTemplate(GlobalSSBOBufferRegistry *r
 bool ModelTemplateManager::CanRetireModelTemplate(GlobalSSBOBufferRegistry *registry,
                                                  const uint32_t template_id)
 {
-    auto *templates = registry ? registry->GetPool(GlobalSSBOType::ModelTemplatePool) : nullptr;
-    auto *parts = registry ? registry->GetPool(GlobalSSBOType::ModelPartPool) : nullptr;
+    auto *templates = registry ? registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool) : nullptr;
+    auto *parts = registry ? registry->GetPool(::hgl::scene::GlobalSSBOType::ModelPartPool) : nullptr;
     const auto *row = registry ? registry->GetTypedRow<ssbo::ModelTemplateRow>(
-        GlobalSSBOType::ModelTemplatePool, template_id) : nullptr;
+        ::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id) : nullptr;
 
     if (!templates || !parts || template_id == 0u || !templates->IsActive(template_id)
      || templates->IsPendingRelease(template_id) || !row || row->part_count == 0u
@@ -277,9 +277,9 @@ bool ModelTemplateManager::RetireModelTemplate(GlobalSSBOBufferRegistry *registr
     if (!CanRetireModelTemplate(registry, template_id))
         return false;
 
-    auto *parts = registry->GetPool(GlobalSSBOType::ModelPartPool);
+    auto *parts = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelPartPool);
     const auto *row = registry->GetTypedRow<ssbo::ModelTemplateRow>(
-        GlobalSSBOType::ModelTemplatePool, template_id);
+        ::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
     if (!parts || !row)
         return false;
 
@@ -372,7 +372,7 @@ bool ModelTemplateManager::HandoffRetireOnOwnerLoss(GlobalSSBOBufferRegistry *re
         registry->ModelTemplateHasShares(registry->GetModelTemplateHandle(template_id));
 
     const auto *row = registry->GetTypedRow<ssbo::ModelTemplateRow>(
-        GlobalSSBOType::ModelTemplatePool, template_id);
+        ::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
 
     if (!row || row->part_count == 0u)
     {
@@ -417,7 +417,7 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
     }
 
     const ModelTemplateRow *base_row =
-        registry->GetTypedRow<ModelTemplateRow>(GlobalSSBOType::ModelTemplatePool, template_id);
+        registry->GetTypedRow<ModelTemplateRow>(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
 
     if (!base_row || base_row->part_count == 0u || base_row->part_offset == 0u)
     {
@@ -433,7 +433,7 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
             return false;
 
         const ModelTemplateRow *row =
-            registry->GetTypedRow<ModelTemplateRow>(GlobalSSBOType::ModelTemplatePool, id);
+            registry->GetTypedRow<ModelTemplateRow>(::hgl::scene::GlobalSSBOType::ModelTemplatePool, id);
 
         return row && row->part_count != 0u && row->part_offset != 0u;
     };
@@ -563,7 +563,7 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
         for (uint32_t pi = 0; pi < participant_count; ++pi)
         {
             const ModelTemplateRow *prow =
-                registry->GetTypedRow<ModelTemplateRow>(GlobalSSBOType::ModelTemplatePool, participants[pi]);
+                registry->GetTypedRow<ModelTemplateRow>(::hgl::scene::GlobalSSBOType::ModelTemplatePool, participants[pi]);
 
             if (!prow || prow->shading_group_count > 1u)
             {
@@ -595,7 +595,7 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
         for (uint32_t pi = 0; pi < participant_count && !unbounded; ++pi)
         {
             const ModelTemplateRow *prow =
-                registry->GetTypedRow<ModelTemplateRow>(GlobalSSBOType::ModelTemplatePool, participants[pi]);
+                registry->GetTypedRow<ModelTemplateRow>(::hgl::scene::GlobalSSBOType::ModelTemplatePool, participants[pi]);
 
             if (!prow || prow->local_bound_center_radius.w < 0.0f)
             {
@@ -636,10 +636,10 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
         for (uint32_t pi = 0; pi < participant_count; ++pi)
         {
             const ModelTemplateRow *prow =
-                registry->GetTypedRow<ModelTemplateRow>(GlobalSSBOType::ModelTemplatePool, participants[pi]);
+                registry->GetTypedRow<ModelTemplateRow>(::hgl::scene::GlobalSSBOType::ModelTemplatePool, participants[pi]);
 
             const ModelPartRow *parts =
-                registry->GetTypedRow<ModelPartRow>(GlobalSSBOType::ModelPartPool, prow->part_offset);
+                registry->GetTypedRow<ModelPartRow>(::hgl::scene::GlobalSSBOType::ModelPartPool, prow->part_offset);
 
             if (!parts)
             {
@@ -676,10 +676,10 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
         for (uint32_t pi = 0; pi < participant_count; ++pi)
         {
             const ModelTemplateRow *prow =
-                registry->GetTypedRow<ModelTemplateRow>(GlobalSSBOType::ModelTemplatePool, participants[pi]);
+                registry->GetTypedRow<ModelTemplateRow>(::hgl::scene::GlobalSSBOType::ModelTemplatePool, participants[pi]);
 
             const ModelPartRow *parts =
-                registry->GetTypedRow<ModelPartRow>(GlobalSSBOType::ModelPartPool, prow->part_offset);
+                registry->GetTypedRow<ModelPartRow>(::hgl::scene::GlobalSSBOType::ModelPartPool, prow->part_offset);
 
             scratch.Clear();
             scratch.Reserve(static_cast<int>(prow->part_count));
@@ -707,7 +707,7 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
                 scratch.Add(r);
             }
 
-            if (!registry->WriteRowRange(GlobalSSBOType::ModelPartPool, prow->part_offset,
+            if (!registry->WriteRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, prow->part_offset,
                                          scratch.GetData(), prow->part_count))
             {
                 GLogError(u8"[ModelTemplateManager] 代理回填失败：模板 %u 部件段重编号写入失败",
@@ -720,7 +720,7 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
             updated.local_bound_center_radius = union_center_radius;
             updated.local_bound_extents       = union_extents;
 
-            if (!registry->Write(GlobalSSBOType::ModelTemplatePool, participants[pi], updated))
+            if (!registry->Write(::hgl::scene::GlobalSSBOType::ModelTemplatePool, participants[pi], updated))
             {
                 GLogError(u8"[ModelTemplateManager] 代理回填失败：模板 %u 行写入失败", participants[pi]);
                 return false;
@@ -736,7 +736,7 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
         trow.local_bound_extents       = union_extents;
     }
 
-    if (!registry->Write(GlobalSSBOType::ModelTemplatePool, template_id, trow))
+    if (!registry->Write(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id, trow))
     {
         GLogError(u8"[ModelTemplateManager] 代理回填写入失败：id=%u", template_id);
         return false;
@@ -754,4 +754,4 @@ bool ModelTemplateManager::SetModelTemplateProxies(GlobalSSBOBufferRegistry *reg
     return true;
 }
 
-} // namespace hgl::graph
+} // namespace hgl::scene

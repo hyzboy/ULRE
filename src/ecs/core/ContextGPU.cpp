@@ -18,6 +18,8 @@
 #include <cstdio>
 #include <vector>
 
+
+
 namespace hgl::ecs
 {
         uint64_t ECSContext::ResolveTransformDeviceAddress() const
@@ -49,7 +51,7 @@ namespace hgl::ecs
                     Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
                 return base + uint64_t(slot)
                     * uint64_t(GPUCullSystem::kMeshletWorkItemCapacity)
-                    * sizeof(graph::ssbo::MeshletWorkItem);
+                    * sizeof(scene::ssbo::MeshletWorkItem);
             }
             return 0;
         }
@@ -102,7 +104,7 @@ namespace hgl::ecs
         }
 
         graph::EnvProfileID ECSContext::CreateEnvProfile(const AnsiString &name,
-                                                         const graph::EnvironmentInfo &init)
+                                                         const scene::EnvironmentInfo &init)
         {
             const graph::EnvProfileID id = render_environment.CreateEnvProfile(name, init);
             if (id != graph::kEnvProfileInvalid)

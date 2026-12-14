@@ -7,9 +7,11 @@
 #include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 
+
+
 namespace hgl::ecs
 {
-    MaterialBatch::MaterialBatch(const ShaderProgramPipelineKey& k, graph::VulkanDevice* dev, graph::BufferManager* bm)
+    MaterialBatch::MaterialBatch(const ShaderProgramPipelineKey& k, vk::VulkanDevice* dev, scene::BufferManager* bm)
         : key(k)
         , pipeline_config(k.pipeline_config)
         , depth_prepass_role(k.depth_prepass_role)

@@ -21,8 +21,11 @@
 #include<hgl/log/Log.h>
 #include<cstdint>
 
+
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -160,7 +163,7 @@ public:
         // 直接源码创建 compute 管线（编译 GLSL → ShaderModule → ComputePipeline）。
         // 源码从 ShaderLibrary 读入，走的仍是「直接给源码」这条路径（不经 ShaderGen 生成器）。
         const AnsiString compute_glsl =
-            mtl::LoadShaderLibrarySourceText(COMPUTE_GLSL_RELATIVE_PATH);
+            ::hgl::mtl::LoadShaderLibrarySourceText(COMPUTE_GLSL_RELATIVE_PATH);
         if (compute_glsl.IsEmpty())
             return false;
 

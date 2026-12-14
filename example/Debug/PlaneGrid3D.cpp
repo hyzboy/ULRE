@@ -35,8 +35,9 @@
 #include<vector>
 #include<cstring>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -66,10 +67,10 @@ private:
 
     hgl::ecs::ECSContext *ecs_context = nullptr;
     hgl::ecs::Entity *camera_entity = nullptr;
-    graph::GlobalSSBOBinding material_data_accessors[3]{};
+    scene::GlobalSSBOBinding material_data_accessors[3]{};
 
     Geometry *         geom_plane_grid     =nullptr;
-    graph::mtl::MaterialRecipe plane_grid_recipe{};
+    ::hgl::mtl::MaterialRecipe plane_grid_recipe{};
     PrimitiveAsset             plane_grid_asset{};
 
     bool InitCull()
@@ -105,7 +106,7 @@ private:
 
     bool Add(
         const char *name,
-        const graph::GlobalSSBOBinding &material_ssbo_binding,
+        const scene::GlobalSSBOBinding &material_ssbo_binding,
         const glm::quat &rotation)
     {
         if (!material_ssbo_binding.IsValid())
@@ -135,7 +136,7 @@ private:
         if(!ecs_context)
             return false;
 
-        const mtl::MaterialRecipe *loaded_recipe =
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Interaction/PlaneGrid3D.VertexLuminance");
         if (!loaded_recipe)
             return false;

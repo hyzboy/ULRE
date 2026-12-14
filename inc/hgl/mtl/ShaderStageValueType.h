@@ -1,10 +1,12 @@
 #pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/CoreType.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // 2026-09 死代码清扫：本头原名 ShaderStageBuildContext.h，曾承载
     // ShaderStageBuildContext 结构家族（stage key 测试辅助）——生产零消费，

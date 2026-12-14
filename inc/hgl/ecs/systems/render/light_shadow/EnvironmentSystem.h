@@ -10,16 +10,17 @@
 #include<hgl/vk/VK.h>
 #include<hgl/type/String.h>
 #include<memory>
+#include <hgl/vk/VkFwd.h>
+
+namespace hgl::scene
+{
+    class RenderContext;
+    class EnvironmentManager;
+    class GraphicsContext;
+}
 
 namespace hgl
 {
-    namespace graph
-    {
-        class RenderContext;
-        class EnvironmentManager;
-        class GraphicsContext;
-        class Texture;
-    }
 
     namespace ecs
     {
@@ -42,7 +43,7 @@ namespace hgl
         {
         private:
 
-            graph::RenderContext *render_context = nullptr;
+            scene::RenderContext *render_context = nullptr;
 
             // ── 天空实体托管的运行时状态（`SetupSkyEnvironment` 写入）──
             //
@@ -51,8 +52,8 @@ namespace hgl
             // `sky_variant`，两者都得活到实体销毁。
             EntityID  sky_entity_id = EntityID::Invalid();
 
-            graph::PrimitiveVariant sky_variant{};
-            graph::PrimitiveAsset   sky_primitive{};
+            scene::PrimitiveVariant sky_variant{};
+            scene::PrimitiveAsset   sky_primitive{};
 
         public:
 
@@ -125,13 +126,13 @@ namespace hgl
             ///
             /// **域边界**：这里只有 CPU 侧参数（`EnvironmentSpec`）；GPU 侧的 env
             /// profile（`ambient_env` 参数块 / 天空贴图句柄）归
-            /// `graph::EnvironmentManager`。两者之间没有份额 —— 本表删掉一份资产
+            /// `scene::EnvironmentManager`。两者之间没有份额 —— 本表删掉一份资产
             /// 不会让任何 profile 失效。
-            graph::EnvironmentAssetRegistry environment_registry;
+            scene::EnvironmentAssetRegistry environment_registry;
 
             graph::EnvProfileID ResolveProfileID() const;
-            graph::EnvironmentManager *ResolveManager();
-            graph::GraphicsContext *ResolveGraphicsContext();
+            scene::EnvironmentManager *ResolveManager();
+            scene::GraphicsContext *ResolveGraphicsContext();
 
             /// 装载单张贴图并按投影形态注册 bindless。
             /// 成功时把「身份 + 槽 + mip + 格式」写进 `binding_out`（失败置默认值并返回 false）；
@@ -177,7 +178,7 @@ namespace hgl
             /// 归还三张天空贴图的份额并清空绑定（幂等）。
             void ReleaseSkyBindings();
 
-            void SetRenderContext(graph::RenderContext *ctx) { render_context = ctx; }
+            void SetRenderContext(scene::RenderContext *ctx) { render_context = ctx; }
 
             /// 三张天空贴图的绑定记录（诊断 / 热切核对用；无 IBL 数据时皆为未绑定）。
             const SkyTextureBinding &GetSkyIrradianceBinding() const { return sky_irradiance_binding; }
@@ -186,7 +187,7 @@ namespace hgl
 
             // 环境光 provider 槽（`ambient_light_provider`）的参数块。
             // 修改后需调用 MarkAmbientEnvDirty()。
-            graph::AmbientEnvInfo *EditAmbientEnvInfo();
+            scene::AmbientEnvInfo *EditAmbientEnvInfo();
             // 2026-10-10（审计 §1.1）：`GetAmbientEnvInfo()` / `SetAmbientEnvInfo()` 全仓零调用者 ⇒ 删除
             //（读写都走 `EditAmbientEnvInfo()` + `MarkAmbientEnvDirty()`）。
             void MarkAmbientEnvDirty();
@@ -274,7 +275,7 @@ namespace hgl
                                           int *out_error_count = nullptr);
 
             /// 本系统持有的 `env:` URI 资产表（诊断 / 外部注册入口）。
-            graph::EnvironmentAssetRegistry &GetEnvironmentRegistry()
+            scene::EnvironmentAssetRegistry &GetEnvironmentRegistry()
             {
                 return environment_registry;
             }
@@ -291,7 +292,7 @@ namespace hgl
             /**
              * 写入一组**解析天空梯度** SH9 系数（上冷亮、下暗），仅供没有烘焙数据时兜底。
              *
-             * 走 `graph::ComputeSkySH9()`：天空被建模成「天顶→地平线线性渐变 +
+             * 走 `scene::ComputeSkySH9()`：天空被建模成「天顶→地平线线性渐变 +
              * 下半球地面色 + 太阳方向辐照度」，取闭式 SH 投影。太阳方向 / 颜色 / 强度
              * 取自光源行 0，所以结果与当前光照一致（不是一组写死的常数）。
              */

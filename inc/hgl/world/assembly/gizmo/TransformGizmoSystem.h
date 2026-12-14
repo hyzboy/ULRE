@@ -1,6 +1,9 @@
 #pragma once
 
+#include<hgl/world/WorldCompat.h>
+
 #include <hgl/world/assembly/gizmo/GizmoTypes.h>
+#include <hgl/vk/VkFwd.h>
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<memory>
@@ -13,7 +16,7 @@ namespace hgl
     }
 }
 
-namespace hgl::graph{
+namespace hgl::world{
 
 class TransformGizmoSystem : public hgl::ecs::RenderSystem
 {
@@ -69,4 +72,4 @@ private:
     float fixed_pixel_diameter = 640.0f;
 };
 
-}//namespace hgl::graph
+}//namespace hgl::world

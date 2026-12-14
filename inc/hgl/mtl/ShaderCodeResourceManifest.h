@@ -1,9 +1,11 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/GlslModule.h>
 #include <hgl/type/ValueArray.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     class GlslModuleRegistry;
     constexpr uint32 MaxShaderCodeResourceManifestCodeModules = 64u;

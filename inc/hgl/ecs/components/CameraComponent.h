@@ -9,7 +9,6 @@
 
 namespace hgl::graph
 {
-    struct ViewportInfo;
 }
 
 namespace hgl::ecs
@@ -75,7 +74,7 @@ namespace hgl::ecs
         // === 本相机的解算输入与结果 / This camera's own solve input & result ===
 
         /// 解算输入（位置/方向/视锥参数），CPU 权威
-        graph::Camera camera_data;
+        scene::Camera camera_data;
 
         /// 解算结果（view/projection + 派生量），CPU 权威 —— 世界相机行的来源
         graph::CameraInfo camera_info;

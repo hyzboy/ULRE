@@ -1,12 +1,14 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/CoreType.h>
 #include <hgl/serialize/EnumMeta.h>
 
 #include <cstdint>
 #include <cstring>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // mesh shader 生成模式（材质 TOML [mesh_shader] mode；缺省 = VertexPassthrough）
     enum class MeshShaderMode : uint8_t
@@ -50,9 +52,9 @@ namespace hgl::graph::mtl
 }
 // ── 枚举登记（拼写与 GUI 说明的唯一真源）─────────────────────────────────────
 
-HGL_ENUM_BEGIN(hgl::graph::mtl::MeshShaderMode)
+HGL_ENUM_BEGIN(hgl::mtl::MeshShaderMode)
     HGL_ENUM_ITEM(VertexPassthrough, "每线程 1 顶点（默认，模拟 VS）")
     HGL_ENUM_ITEM(LineQuad,          "每线程 1 线段 → quad")
     HGL_ENUM_ITEM(CharQuad,          "每线程 1 字符实例 → quad（6 顶点 2 三角形）")
     HGL_ENUM_ITEM(LineList,          "每线程 1 线段 → 原生线图元（2 顶点 1 line，1px）")
-HGL_ENUM_END(hgl::graph::mtl::MeshShaderMode)
+HGL_ENUM_END(hgl::mtl::MeshShaderMode)

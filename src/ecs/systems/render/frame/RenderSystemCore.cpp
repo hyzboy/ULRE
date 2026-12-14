@@ -10,6 +10,8 @@
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/log/Log.h>
 
+
+
 namespace hgl::ecs {
 
 RenderSystemCore::RenderSystemCore(ECSContext* ctx)
@@ -28,7 +30,7 @@ RenderSystemCore::~RenderSystemCore() {
         // 语义不变：仍是析构时的阻塞静默等待；device 已丢失时 vkDeviceWaitIdle
         // 快速返回 VK_ERROR_DEVICE_LOST（WaitIdleResult 已落设备级丢失位）。
         auto *tracker = gpu_device->GetSubmissionTracker();
-        const VkResult idle = hgl::graph::RunRawQueueOp(tracker,
+        const VkResult idle = hgl::scene::RunRawQueueOp(tracker,
             gpu_device->GetGraphicsQueue(),
             [this]() { return gpu_device->WaitIdleResult(); });
         if (idle != VK_SUCCESS)
@@ -99,7 +101,7 @@ bool RenderSystemCore::BeginFrame() {
     return true;
 }
 
-bool RenderSystemCore::BeginRenderPass(const hgl::graph::RenderPassOptions *options)
+bool RenderSystemCore::BeginRenderPass(const hgl::vk::RenderPassOptions *options)
 {
     if (!frame_begun || !render_cmd)
     {
@@ -139,7 +141,7 @@ bool RenderSystemCore::EndRenderPass()
     return true;
 }
 
-bool RenderSystemCore::CompleteScheduledRenderPass(const hgl::graph::RenderPassOptions *options)
+bool RenderSystemCore::CompleteScheduledRenderPass(const hgl::vk::RenderPassOptions *options)
 {
     if(!frame_begun || render_pass_begun || !render_cmd)
         return false;

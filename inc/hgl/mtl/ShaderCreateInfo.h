@@ -1,6 +1,8 @@
 #pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/common/ShaderStageDef.h>
 #include <hgl/type/ValueArray.h>
@@ -8,10 +10,9 @@ namespace hgl::graph::mtl {}
 #include<hgl/log/Log.h>
 #include<string>
 
-namespace hgl::graph {}  // force open for forward decl
 namespace hgl::graph { struct SPVData; }
 
-namespace hgl{namespace graph::mtl
+namespace hgl{namespace mtl
 {
     using hgl::graph::SPVData;
 
@@ -72,4 +73,4 @@ public:
     const uint32 *GetSPVData()const;
     const size_t GetSPVSize()const;
 };//class ShaderCreateInfo
-}}//namespace hgl::graph::mtl
+}}//namespace hgl::mtl

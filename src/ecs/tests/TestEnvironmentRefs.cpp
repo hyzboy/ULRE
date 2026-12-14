@@ -177,9 +177,9 @@ namespace
     {
         g_phase = 4;
 
-        Check(!Contains(header, "const graph::Texture *sky_irradiance_tex"),
+        Check(!Contains(header, "const vk::Texture *sky_irradiance_tex"),
               "ER-4 环境不得再跨帧持有裸纹理指针（辐照度）");
-        Check(!Contains(header, "const graph::Texture *sky_prefilter_tex"),
+        Check(!Contains(header, "const vk::Texture *sky_prefilter_tex"),
               "ER-4 环境不得再跨帧持有裸纹理指针（预滤波）");
         Check(Contains(header, "struct SkyTextureBinding"),
               "ER-4 必须显式声明天空贴图的引用形态");

@@ -9,8 +9,9 @@
 #include<hgl/log/Log.h>
 #include<cstdio>
 #include<cstring>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     namespace
     {
@@ -1372,4 +1373,4 @@ namespace hgl::graph
             entry=PointEntry{};
         state.next_request=1;
     }
-}//namespace hgl::graph
+}//namespace hgl::vk

@@ -4,7 +4,7 @@
 #include <hgl/log/Log.h>
 #include <hgl/utf.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     namespace
     {
@@ -86,4 +86,4 @@ namespace hgl::graph
         return hgl::asset::AssetFactory::Instance().Unregister(
             hgl::asset::AssetType::Environment);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

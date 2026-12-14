@@ -4,12 +4,13 @@
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/ValueArray.h>
 
+namespace hgl::scene
+{
+    class GlobalSSBOBufferRegistry;
+}
+
 namespace hgl
 {
-    namespace graph
-    {
-        class GlobalSSBOBufferRegistry;
-    }
 }
 
 namespace hgl::ecs
@@ -64,7 +65,7 @@ namespace hgl::ecs
         void Refresh(const PrimitiveTopologyLedger &ledger);
 
         /// 查缓存，未命中则从池行建表并记忆化；失败返回 nullptr 并置 result
-        const Facts *Resolve(graph::GlobalSSBOBufferRegistry *pool,
+        const Facts *Resolve(scene::GlobalSSBOBufferRegistry *pool,
                              uint32_t template_id,
                              Result &result,
                              uint32_t *out_vram_reads = nullptr);

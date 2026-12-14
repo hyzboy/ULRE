@@ -1,8 +1,9 @@
 ﻿#pragma once
 
 #include<hgl/vk/buffer/BufferOwner.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 template<typename T>
 class IndirectCommandBuffer:public BufferOwner
@@ -97,4 +98,6 @@ public:
         vkCmdDispatchIndirect(cmd_buf,GetVkBuffer(),offset);
     }
 };//class IndirectDispatchBuffer:public IndirectCommandBuffer<VkDispatchIndirectCommand>
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

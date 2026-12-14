@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/BufferAnnotation.h>
 #include <hgl/math/Vector.h>
 #include <cstddef>
@@ -9,7 +11,7 @@
 // 见 doc/meshlet-lod-build-contract.md §4：文件 ABI 与 GPU ABI 不同，
 // 转换在 GeometryLoader 内一次性完成（i32 -1 哨兵 -> 0xFFFFFFFF）。
 // 阶段 B 只定义结构与断言，阶段 C/D 才参与上传与着色。
-namespace hgl::graph::ssbo
+namespace hgl::scene::ssbo
 {
     using hgl::math::Vector4f;
 

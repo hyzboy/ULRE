@@ -1,17 +1,20 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/ecs/core/render/RenderItem.h>
 #include<hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl
 {
-    namespace graph
+    namespace scene
     {
-        class ShaderProgram;
+
         class DescriptorBindingSet;
-        class Pipeline;
-        class RenderPass;
+
+
     }
 }
 
@@ -37,7 +40,7 @@ namespace hgl::ecs
         TransformAccessor transform;          ///< 变换薄句柄（存储行 + 世界；零副本）
         mutable MaterialRuntimePipelineTable::PipelineBorrow pipeline_borrow;
         mutable MaterialRuntimePipelineTable::PipelineBorrow depth_pipeline_borrow;
-        graph::RenderPassManager *GetRenderPassManager() const;
+        scene::RenderPassManager *GetRenderPassManager() const;
 
         /// A4：材质运行期**共享行**号（材质绑定状态的唯一载体；原材质运行期组件已删除）。
         /// 行归所属世界的 `MaterialRuntimeTable` 所有，由该图元所属实体的 slot 持引用
@@ -70,22 +73,22 @@ namespace hgl::ecs
         /// A4：材质运行期共享行（按行号去世界表取；行无效/已回收 ⇒ nullptr）
         const MaterialRuntimeRow *GetMaterialRuntimeRow() const;
 
-        // ShaderProgram batching interface
-        hgl::graph::ShaderProgram* GetShaderProgram() const override;
-        hgl::graph::Pipeline* GetPipeline(hgl::graph::RenderPass* render_pass) const override;
-        hgl::graph::mtl::MaterialPipelineConfig GetPipelineConfig(
-            hgl::graph::RenderPass* render_pass) const override;
+        // vk::ShaderProgram batching interface
+        hgl::vk::ShaderProgram* GetShaderProgram() const override;
+        hgl::vk::Pipeline* GetPipeline(hgl::vk::RenderPass* render_pass) const override;
+        hgl::mtl::MaterialPipelineConfig GetPipelineConfig(
+            hgl::vk::RenderPass* render_pass) const override;
         virtual MaterialDepthPrepassRole GetDepthPrepassRole(
-            hgl::graph::RenderPass *render_pass) const;
-        virtual hgl::graph::Pipeline *GetDepthPrepassPipeline(
-            hgl::graph::RenderPass *render_pass) const;
+            hgl::vk::RenderPass *render_pass) const;
+        virtual hgl::vk::Pipeline *GetDepthPrepassPipeline(
+            hgl::vk::RenderPass *render_pass) const;
         PipelineHandle GetBorrowedPipelineHandle() const { return pipeline_borrow.GetHandle(); }
         PipelineHandle GetBorrowedDepthPipelineHandle() const { return depth_pipeline_borrow.GetHandle(); }
-        virtual RenderPassHandle GetDepthPrepassPassHandle(graph::RenderPass *render_pass) const;
-        virtual hgl::graph::ShaderProgram *GetDepthPrepassProgram(
-            hgl::graph::RenderPass *render_pass) const;
-        virtual hgl::graph::mtl::MaterialPipelineConfig GetDepthPrepassConfig(
-            hgl::graph::RenderPass *render_pass) const;
+        virtual RenderPassHandle GetDepthPrepassPassHandle(vk::RenderPass *render_pass) const;
+        virtual hgl::vk::ShaderProgram *GetDepthPrepassProgram(
+            hgl::vk::RenderPass *render_pass) const;
+        virtual hgl::mtl::MaterialPipelineConfig GetDepthPrepassConfig(
+            hgl::vk::RenderPass *render_pass) const;
 
         // Update world matrix from transform
         void UpdateWorldMatrix();

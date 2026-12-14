@@ -4,7 +4,7 @@
 
 #include<utility>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     FontSourceLease::FontSourceLease(FontSourceRegistry *reg, const FontAggregateHandle h)
         : registry(reg), handle(h)
@@ -409,4 +409,4 @@ namespace hgl::graph
 
         return s->GetCLA(ch);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

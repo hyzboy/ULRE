@@ -6,7 +6,11 @@
 
 #include<cstring>
 
-namespace hgl::graph
+#include<hgl/mtl/MtlCompat.h>
+
+
+
+namespace hgl::scene
 {
     ModelStreamingRequest::~ModelStreamingRequest()
     {
@@ -173,12 +177,12 @@ namespace hgl::graph
     bool ModelStreamingRequest::Build(VulkanDevice *device,
                                       GeometryAssetRegistry *geo_registry,
                                       const GeometryVertexFormat &geometry_vertex_format,
-                                      const mtl::MaterialRecipe *recipe,
+                                      const ::hgl::mtl::MaterialRecipe *recipe,
                                       const OSString &base_dir,
                                       std::vector<PrimitiveAsset> &out_assets,
                                       std::vector<StaticMeshNode> &out_nodes,
                                       std::vector<int32_t>        &out_root_nodes,
-                                      const mtl::MaterialRecipe *const *material_recipes,
+                                      const ::hgl::mtl::MaterialRecipe *const *material_recipes,
                                       const uint32_t material_recipe_count)
     {
         if(state!=ModelStreamingState::Ready||!pack_bytes||pack_size==0)
@@ -208,4 +212,4 @@ namespace hgl::graph
 
         return(ok);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

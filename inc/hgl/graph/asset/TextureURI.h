@@ -1,8 +1,10 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/type/String.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * 纹理寻址方式。资源句柄（`TextureAsset`）统一用 URI 描述「这张纹理从哪来」，
@@ -171,4 +173,4 @@ namespace hgl::graph
      */
     AnsiString ToRenderTargetName(const OSString &os_name);
     OSString   FromRenderTargetName(const AnsiString &ansi_name);
-}//namespace hgl::graph
+}//namespace hgl::scene

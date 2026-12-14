@@ -1,20 +1,24 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/ShaderProgramKey.h>
 #include <hgl/type/String.h>
 #include <hgl/type/UnorderedMap.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    class ShaderProgram;
 
     class ShaderProgramLinkCache
     {
         UnorderedMap<AnsiString, ShaderProgram *> programs;
 
     public:
-        ShaderProgram *Find(const mtl::ShaderProgramKey &key) const
+        ShaderProgram *Find(const ::hgl::mtl::ShaderProgramKey &key) const
         {
             return FindName(key.ToString());
         }
@@ -26,7 +30,7 @@ namespace hgl::graph
             return program;
         }
 
-        bool Add(const mtl::ShaderProgramKey &key, ShaderProgram *program)
+        bool Add(const ::hgl::mtl::ShaderProgramKey &key, ShaderProgram *program)
         {
             return AddName(key.ToString(), program);
         }
@@ -44,7 +48,7 @@ namespace hgl::graph
             return programs.DeleteByKey(name);
         }
 
-        bool Remove(const mtl::ShaderProgramKey &key)
+        bool Remove(const ::hgl::mtl::ShaderProgramKey &key)
         {
             return RemoveName(key.ToString());
         }

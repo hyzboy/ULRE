@@ -1,10 +1,12 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/mtl/MaterialTextureProjection.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // ═══════════════════════════════════════════════════════════════════════════
     // frag_options.glsl —— 主着色器唯一的可变输入
@@ -223,4 +225,4 @@ namespace hgl::graph::mtl
     bool EmitMeshOptions(
         const MeshOptionsInput &input,
         AnsiString &out_mesh_options_glsl);
-}// namespace hgl::graph::mtl
+}// namespace hgl::mtl

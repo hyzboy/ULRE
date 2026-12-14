@@ -1,8 +1,9 @@
 ﻿#pragma once
 
 #include<hgl/vk/buffer/BufferOwner.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /**
  * IBO 的 VkBuffer usage 唯一口径 —— 三条创建路径必须共用本函数。
@@ -151,4 +152,6 @@ public:
     VkBuffer GetVkBuffer() const { return GetGPUBuffer()->GetVkDeviceBuffer(); }
 };//class IndexBuffer:public BufferOwner
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

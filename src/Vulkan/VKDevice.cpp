@@ -30,8 +30,9 @@
 #include <cstdint>
 #include <unordered_map>
 #include <string>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 namespace
 {
     std::unordered_map<VkDevice, VulkanDevice *> g_device_map;
@@ -420,8 +421,8 @@ bool VulkanDevice::CloseResolveRecorded(DeviceCloseReport &io)
     // 变成 Error，而「外部持有者尚未解除占用」的正确语义是 Blocked，由静默点前的
     // BlocksBeforeQuiesce() 闸门给出。
     {
-        const int64_t rec = graph::UseSetAuditRecording();
-        const int64_t rdy = graph::UseSetAuditRecorded();
+        const int64_t rec = scene::UseSetAuditRecording();
+        const int64_t rdy = scene::UseSetAuditRecorded();
         if(rec>0 || rdy>0)
             GLogInfo("[CLOSE] ResolveRecorded: 派发窗未收敛 recording=%lld recorded=%lld",
                      static_cast<long long>(rec),static_cast<long long>(rdy));
@@ -963,8 +964,8 @@ void VulkanDevice::CloseSampleResidual(DeviceCloseReport &io) const
     // 必须在静默点之前如实阻塞，否则设备会在命令单元仍持有资源时判 Closed。
     // 放在贡献者累加之后、tracker 早退分支之前 ⇒ 两条分支都覆盖。
     {
-        const int64_t rec = graph::UseSetAuditRecording();
-        const int64_t rdy = graph::UseSetAuditRecorded();
+        const int64_t rec = scene::UseSetAuditRecording();
+        const int64_t rdy = scene::UseSetAuditRecorded();
         io.resource_blockage.recording_units += (rec>0)?static_cast<uint32_t>(rec):0u;
         io.resource_blockage.recorded_units  += (rdy>0)?static_cast<uint32_t>(rdy):0u;
     }
@@ -977,9 +978,9 @@ void VulkanDevice::CloseSampleResidual(DeviceCloseReport &io) const
 
         // tracker 不存在（早期失败路径）时，事务侧计数仍要给出可读值：此时若有残余，
         // 说明 RT 未经 Clear() 就被丢弃，同样是审计事实。
-        io.resource_refs     = graph::RenderTargetData::GetAuditResourceRefs();
-        io.resource_discards = graph::RenderTargetData::GetAuditPendingDiscards();
-        io.resource_live_tx  = graph::RenderTargetData::GetAuditLiveTransactions();
+        io.resource_refs     = scene::RenderTargetData::GetAuditResourceRefs();
+        io.resource_discards = scene::RenderTargetData::GetAuditPendingDiscards();
+        io.resource_live_tx  = scene::RenderTargetData::GetAuditLiveTransactions();
         return;
     }
 
@@ -992,9 +993,9 @@ void VulkanDevice::CloseSampleResidual(DeviceCloseReport &io) const
 
     // R3-C：帧提交事务的残余（进程级计数，见 VKRenderTargetData.cpp）。离屏 RT 的
     // 生命周期属于 world/场景层，关停顺序上先于设备关闭 ⇒ 正常应为 0/0。
-    io.resource_refs     = graph::RenderTargetData::GetAuditResourceRefs();
-    io.resource_discards = graph::RenderTargetData::GetAuditPendingDiscards();
-    io.resource_live_tx  = graph::RenderTargetData::GetAuditLiveTransactions();
+    io.resource_refs     = scene::RenderTargetData::GetAuditResourceRefs();
+    io.resource_discards = scene::RenderTargetData::GetAuditPendingDiscards();
+    io.resource_live_tx  = scene::RenderTargetData::GetAuditLiveTransactions();
 }
 
 DeviceCloseReport VulkanDevice::Close(const DeviceClosePolicy &policy)
@@ -1624,4 +1625,4 @@ ComputePipeline *VulkanDevice::CreateComputePipeline(const AnsiString &name, VkS
     return new ComputePipeline(name, attr->device, pipeline, pipeline_layout, owns_pipeline_layout);
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

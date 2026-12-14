@@ -6,7 +6,7 @@
 #include<hgl/type/ValueArray.h>
 #include<cmath>
 
-namespace hgl::graph::layout
+namespace hgl::scene::layout
 {
     TextLayout::TextLayout(TileFont *tf)
     {
@@ -1416,4 +1416,4 @@ namespace hgl::graph::layout
 
         return(true);
     }
-}//namespace hgl::graph::layout
+}//namespace hgl::scene::layout

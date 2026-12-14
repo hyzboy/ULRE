@@ -21,7 +21,9 @@
  */
 #pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/CoreType.h>
 #include <hgl/asset/AssetAnnotation.h>
@@ -30,7 +32,7 @@ namespace hgl::graph::mtl {}
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     class ShaderArtifactStore;
 
@@ -153,4 +155,4 @@ namespace hgl::graph::mtl
         const char *program_name,
         ValueArray<uint8> &out_spv,
         uint32 *out_push_constant_size = nullptr);
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

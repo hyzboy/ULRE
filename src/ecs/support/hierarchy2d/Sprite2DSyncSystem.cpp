@@ -18,6 +18,8 @@
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
 
+
+
 namespace hgl::ecs
 {
     namespace
@@ -44,9 +46,9 @@ namespace hgl::ecs
             1,1
         };
 
-        graph::GeometryVertexFormat MakeRectVertexFormat()
+        scene::GeometryVertexFormat MakeRectVertexFormat()
         {
-            graph::GeometryVertexFormat gvf{
+            scene::GeometryVertexFormat gvf{
                 {graph::VertexSemantic::Position, VF_V2F},
                 {graph::VertexSemantic::TexCoord, VF_V2F},
             };
@@ -74,7 +76,7 @@ namespace hgl::ecs
             return false;
 
         auto *device          = graphics->GetDevice();
-        auto *buffer_manager  = graphics->GetManager<graph::BufferManager>();
+        auto *buffer_manager  = graphics->GetManager<scene::BufferManager>();
         auto *geometry_registry = graphics->GetGeometryAssetRegistry();
         if (!device || !buffer_manager || !geometry_registry)
             return false;
@@ -83,10 +85,10 @@ namespace hgl::ecs
         if (!recipe)
             return false;
 
-        graph::GeometryCreater gc(device, MakeRectVertexFormat(), buffer_manager);
+        scene::GeometryCreater gc(device, MakeRectVertexFormat(), buffer_manager);
         if (!gc.Init("Sprite2DRect", 6) ||
-            !gc.WriteVAB(graph::VAN::Position, VF_V2F, kRectPosition) ||
-            !gc.WriteVAB(graph::VAN::TexCoord, VF_V2F, kRectTexCoord))
+            !gc.WriteVAB(scene::VAN::Position, VF_V2F, kRectPosition) ||
+            !gc.WriteVAB(scene::VAN::TexCoord, VF_V2F, kRectTexCoord))
         {
             GLogWarning(u8"[Sprite2DSyncSystem] 单位矩形几何创建失败");
             return false;
@@ -102,7 +104,7 @@ namespace hgl::ecs
 
         // PrimitiveAsset 只存配方指针 ⇒ 快照进成员，保证指针比注册表条目更长寿
         recipe_copy = *recipe;
-        rect_asset = graph::PrimitiveAsset(geometry, &recipe_copy, graph::PrimitiveType::Triangles);
+        rect_asset = scene::PrimitiveAsset(geometry, &recipe_copy, graph::PrimitiveType::Triangles);
 
         resources_ready = true;
         return true;
@@ -206,7 +208,7 @@ namespace hgl::ecs
                     // 句柄 → 资产必须经表解析：失效（表已 ReleaseAll / 设备换代）时
                     // 返回 nullptr，此处 fail-closed 跳过下发，绝不强解引用。
                     // T3a：落库的是句柄本身，解析只用来确认它仍可借用。
-                    hgl::graph::TextureAsset *asset = tex_manager
+                    hgl::scene::TextureAsset *asset = tex_manager
                         ? tex_manager->ResolveTextureAsset(sprite->texture_handle)
                         : nullptr;
 

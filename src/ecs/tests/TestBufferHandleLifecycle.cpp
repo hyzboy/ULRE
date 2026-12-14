@@ -40,9 +40,11 @@
 #include <type_traits>
 #include <new>
 
+
+
 using namespace hgl;
 using hgl::test::StopThreadOrExit;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -649,7 +651,7 @@ namespace
                               "MemoryUsage mem_usage=MemoryUsage::CPUOnly;", "IndexBufferUsage()"),
               "BO-11 StagedUpload/GPUOnly 路径必须用统一掩码");
         Check(SegmentContains(ibo_src, "MemoryUsage mem_usage=MemoryUsage::CPUOnly;",
-                              "}//namespace hgl::graph", "IndexBufferUsage()"),
+                              "}//namespace hgl::vk", "IndexBufferUsage()"),
               "BO-11 ReBar/Readback 路径必须用统一掩码");
 
         Check(!strstr(ibo_src.c_str(), "VK_BUFFER_USAGE_INDEX_BUFFER_BIT |"),
@@ -849,7 +851,7 @@ namespace
 
         // ── 纯 device-local 缓冲销毁前必须注销对象台账（否则报假泄漏）──
         const char *owner_dtor_begin = "BufferOwner::~BufferOwner()";
-        const char *owner_dtor_end   = "}//namespace hgl::graph";
+        const char *owner_dtor_end   = "}//namespace hgl::vk";
         Check(SegmentContains(owner_src, owner_dtor_begin, owner_dtor_end,
                               "UntrackObject(VK_OBJECT_TYPE_BUFFER"),
               "BO-12 BufferOwner 析构必须注销 BUFFER 台账");
@@ -2455,7 +2457,7 @@ namespace
                                      "return false;"),
               "BO-41 HZB 释放必须检查三态，Failed 时保留句柄并报告未受理");
         Check(SegmentContains(cull_src,
-                              "if (status == graph::BufferReleaseStatus::Failed)",
+                              "if (status == scene::BufferReleaseStatus::Failed)",
                               "hzb_depth_buffer_ = nullptr;",
                               "return false;"),
               "BO-41 Failed 分支必须先返回，不能清除 HZB 本地所有权信息");
@@ -2520,7 +2522,7 @@ namespace
                                      "buffer = nullptr;"),
               "BO-42 GPUCull shutdown helper must check retirement status before clearing identity");
         Check(SegmentContains(cull_src,
-                              "if (status == graph::BufferReleaseStatus::Failed)",
+                              "if (status == scene::BufferReleaseStatus::Failed)",
                               "buffer = nullptr;",
                               "return false;"),
               "BO-42 GPUCull helper must return on Failed before clearing the pointer");
@@ -2554,7 +2556,7 @@ namespace
               "BO-42 partial GPUCull initialization must retire any resources already registered");
 
         Check(SegmentContains(part_hdr,
-                              "bool Initialize(graph::VulkanDevice *device,",
+                              "bool Initialize(vk::VulkanDevice *device,",
                               "bool RecordClearWriteBuffer(",
                               "bool Shutdown();")
                   && SegmentContains(part_src,
@@ -2567,7 +2569,7 @@ namespace
                                       "SAFE_CLEAR(buffers_[i])"),
               "BO-42 part-history shutdown must report Failed and never directly delete managed buffers");
         Check(SegmentContains(part_src,
-                              "if(status == graph::BufferReleaseStatus::Failed)",
+                              "if(status == scene::BufferReleaseStatus::Failed)",
                               "buffers_[i] = nullptr;",
                               "continue;"),
               "BO-42 part-history failure branch must preserve its buffer and handle");
@@ -2848,10 +2850,10 @@ namespace
             return;
         }
         Check(SegmentContains(ba, "inline bool LivenessMatches(",
-                              "}//namespace detail", "handle.Generation() != version"),
+                              "}//namespace vk_detail", "handle.Generation() != version"),
               "BO-30 LivenessMatches 必须比较句柄代际与捕获版本");
         Check(SegmentContains(ba, "inline bool LivenessMatches(",
-                              "}//namespace detail", "alive->owner_id == owner_id && alive->generation == version"),
+                              "}//namespace vk_detail", "alive->owner_id == owner_id && alive->generation == version"),
               "BO-30 LivenessMatches 必须同时核验 owner_id 与 generation");
 
         // 30b：RawDataAccess 继承 BufferViewProof，全部入口 AccessAllowed() 守卫
@@ -3003,57 +3005,57 @@ namespace
         }
 
         // 32a：头文件只暴露两个入口，且都不再向外吐租约（裸 BufferBorrow 出参已归零）。
-        Check(CountOccurrences(hdr, "static graph::FrameDiag RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,") == 2,
+        Check(CountOccurrences(hdr, "static vk::FrameDiag RecordIndirectDrawUse(vk::RenderCmdBuffer *cmd,") == 2,
               "BO-32 必须声明句柄入口与身份入口两个登记函数");
-        Check(CountOccurrences(hdr, "graph::BufferManager *buffer_manager,") == 1,
+        Check(CountOccurrences(hdr, "scene::BufferManager *buffer_manager,") == 1,
               "BO-32 句柄入口必须经 BufferManager 借用");
-        Check(CountOccurrences(hdr, "const graph::BufferOwner *icb_owner);") == 1,
+        Check(CountOccurrences(hdr, "const vk::BufferOwner *icb_owner);") == 1,
               "BO-32 身份入口必须以 BufferOwner 取身份");
         Check(CountOccurrences(hdr, "BufferBorrow *out_borrow") == 0,
               "BO-32 不得回潮向外泄漏租约出参");
 
         // 32b：实现侧两个定义 + 唯一委托点（三层只负责「句柄 → 借用 → 委托」）。
-        Check(CountOccurrences(src, "graph::FrameDiag PipelineMaterialRenderer::RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,") == 2,
+        Check(CountOccurrences(src, "vk::FrameDiag PipelineMaterialRenderer::RecordIndirectDrawUse(vk::RenderCmdBuffer *cmd,") == 2,
               "BO-32 两个入口都必须有定义");
         Check(CountOccurrences(src, "return RecordIndirectDrawUse(cmd, borrow.Get());") == 1,
               "BO-32 句柄入口必须委托身份入口（不得存在两套登记语义）");
 
         // 32c：借用失败如实返回 Invalid，绝不降级成「静默不登记」。
-        Check(SegmentContains(src, "graph::BufferManager *buffer_manager,",
+        Check(SegmentContains(src, "scene::BufferManager *buffer_manager,",
                               "return RecordIndirectDrawUse(cmd, borrow.Get());",
                               "\"indirect-draw-icb-borrow-failed\""),
               "BO-32 借用失败必须点名 indirect-draw-icb-borrow-failed");
         // 32d：参数校验次序——先 cmd 再 buffer_manager（三层与两层的失败口径一致）。
-        Check(SegmentContains(src, "graph::FrameDiag PipelineMaterialRenderer::RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,",
+        Check(SegmentContains(src, "vk::FrameDiag PipelineMaterialRenderer::RecordIndirectDrawUse(vk::RenderCmdBuffer *cmd,",
                               "\"indirect-draw-buffer-manager-null\"",
                               "\"indirect-draw-cmd-null\""),
               "BO-32 句柄入口必须先验 cmd 再验 buffer_manager");
 
         // 32e：身份入口——先验 owner，再按集合状态拒绝，reason 取状态名（不猜、不静默接受）。
-        Check(SegmentContains(src, "const graph::BufferOwner *icb_owner)",
+        Check(SegmentContains(src, "const vk::BufferOwner *icb_owner)",
                               "void PipelineMaterialRenderer::ProcIndirectRender(",
                               "\"indirect-draw-icb-owner-null\""),
               "BO-32 身份入口必须点名 indirect-draw-icb-owner-null");
         Check(CountOccurrences(src,"return RecordDrawReadUse(cmd,icb_owner);")==1
-              && SegmentContains(src, "graph::FrameDiag RecordDrawReadUse(",
+              && SegmentContains(src, "vk::FrameDiag RecordDrawReadUse(",
                                  "PipelineMaterialRenderer::PipelineMaterialRenderer(",
-                                 "uses.GetState()!=graph::ResourceUseSetState::Recording"),
+                                 "uses.GetState()!=vk::ResourceUseSetState::Recording"),
               "BO-32 身份入口必须委托共用 Recording 状态门");
-        Check(SegmentContains(src, "graph::FrameDiag RecordDrawReadUse(",
+        Check(SegmentContains(src, "vk::FrameDiag RecordDrawReadUse(",
                               "PipelineMaterialRenderer::PipelineMaterialRenderer(",
-                              "graph::ResourceUseSetStateName(uses.GetState())"),
+                              "scene::ResourceUseSetStateName(uses.GetState())"),
               "BO-32 状态门拒绝的 reason 必须是当前状态名");
 
         // 两个身份入口共用同一读用途覆盖判定，不在批次/流路径各自申请用途。
-        Check(CountOccurrences(src, "graph::ResourceUseSet &uses=cmd->GetUseSet();") == 1,
+        Check(CountOccurrences(src, "vk::ResourceUseSet &uses=cmd->GetUseSet();") == 1,
               "BO-32 两个身份入口共用一个用途集合判定");
-        Check(CountOccurrences(src, "cmd->RecordResourceUse(key,graph::ResourceUsage::Read,lease)") == 1,
+        Check(CountOccurrences(src, "cmd->RecordResourceUse(key,vk::ResourceUsage::Read,lease)") == 1,
               "BO-32 共用身份→用途登记必须只有一处，且口径为 Read");
         Check(CountOccurrences(src, "cmd->GetUseSet().RecordUse") == 0,
               "BO-32 不得绕过 RecordResourceUse 裸写用途集合");
 
         // 32g：生产下发点必须真的消费登记结果（失败即放弃该命令）。
-        Check(CountOccurrences(src, "const graph::FrameDiag use_diag = RecordIndirectDrawUse(cmd_buf,") == 1,
+        Check(CountOccurrences(src, "const vk::FrameDiag use_diag = RecordIndirectDrawUse(cmd_buf,") == 1,
               "BO-32 批处理下发点必须经统一入口登记");
         Check(CountOccurrences(src, "if (false == use_diag.Ok())") == 1,
               "BO-32 登记失败必须被消费");
@@ -3081,9 +3083,9 @@ namespace
         }
 
         // 33a：两个登记入口（身份 / 句柄）+ 一个收敛入口，不多不少。
-        Check(CountOccurrences(hdr, "graph::FrameDiag RecordComputeUse(graph::VulkanCmdBuffer *cmd,") == 2,
+        Check(CountOccurrences(hdr, "vk::FrameDiag RecordComputeUse(vk::VulkanCmdBuffer *cmd,") == 2,
               "BO-33 必须声明身份入口与句柄入口两个登记函数");
-        Check(CountOccurrences(hdr, "graph::FrameDiag SettleComputeSubmission(graph::VulkanCmdBuffer *cmd,") == 1,
+        Check(CountOccurrences(hdr, "vk::FrameDiag SettleComputeSubmission(vk::VulkanCmdBuffer *cmd,") == 1,
               "BO-33 必须声明唯一的提交收敛入口");
         Check(CountOccurrences(src, "return cmd->RecordDispatchUse(owner->GetResourceIdentity(),usage);") == 1,
               "BO-33 身份→用途登记必须只有一处（compute 走 RecordDispatchUse）");
@@ -3122,8 +3124,8 @@ namespace
         Check(CountOccurrences(src, "\"settle-unknown-submission\"") == 1,
               "BO-33 身份不符必须点名 settle-unknown-submission");
         Check(SegmentContains(src, "\"settle-unknown-submission\"",
-                              "const graph::FrameDiag diag = use_set.ReportCompletion(",
-                              "const graph::DeviceQueueCompletionOracle oracle(queue);"),
+                              "const vk::FrameDiag diag = use_set.ReportCompletion(",
+                              "const vk::DeviceQueueCompletionOracle oracle(queue);"),
               "BO-33 身份门必须先于完成查询");
         Check(CountOccurrences(src, "completion = oracle.Query(token);") == 2,
               "BO-33 等待前后都须经统一判定器，支持历史完成记录回收");
@@ -3135,25 +3137,25 @@ namespace
               "BO-33 身份门必须同时核验队列实例与设备代际");
         Check(CountOccurrences(src, "wait_for_completion?\"settle-wait-failed\":\"settle-in-flight\"") == 1,
               "BO-33 未证明完成必须按等待模式区分 settle-wait-failed / settle-in-flight");
-        Check(CountOccurrences(src, "token = graph::GpuSubmissionToken{};") == 1,
+        Check(CountOccurrences(src, "token = vk::GpuSubmissionToken{};") == 1,
               "BO-33 收敛成功必须恰好一处作废凭据（拒绝路径不得作废）");
 
         // 33d：生产侧统一登记函数——写表 11 条（7 输出 + 4 meshlet）、读表 4 条 + HZB 读 1 条，全部经 helper。
-        Check(CountOccurrences(cull, "void GPUCullSystem::RecordCullDispatchUses(graph::VulkanCmdBuffer *cmd)") == 1,
+        Check(CountOccurrences(cull, "void GPUCullSystem::RecordCullDispatchUses(vk::VulkanCmdBuffer *cmd)") == 1,
               "BO-33 cull 必须有唯一的统一登记函数定义");
         Check(CountOccurrences(cull, "RecordCullDispatchUses(cmd);") == 2,
               "BO-33 主 cull 与 shadow cull 两处 dispatch 都必须经统一登记函数");
-        Check(SegmentContains(cull, "void GPUCullSystem::RecordCullDispatchUses(graph::VulkanCmdBuffer *cmd)",
+        Check(SegmentContains(cull, "void GPUCullSystem::RecordCullDispatchUses(vk::VulkanCmdBuffer *cmd)",
                               "bool GPUCullSystem::RecordInlineMainCull(",
                               "if (!cmd || !buffer_manager_)"),
               "BO-33 统一登记函数必须先过 cmd / buffer_manager 门");
         Check(CountOccurrences(cull, "RecordComputeUse(cmd,buffer_manager_,") == 17,
               "BO-33 cull 全部用途必须经 RecordComputeUse 句柄入口（17 条）");
-        Check(CountOccurrences(cull, "graph::ResourceUsage::Write);") == 12,
+        Check(CountOccurrences(cull, "vk::ResourceUsage::Write);") == 12,
               "BO-33 写用途必须是 7 条输出表 + 4 条 meshlet + 1 条 HZB");
-        Check(CountOccurrences(cull, "hzb_depth_handle_,graph::ResourceUsage::Write);") == 1,
+        Check(CountOccurrences(cull, "hzb_depth_handle_,vk::ResourceUsage::Write);") == 1,
               "BO-33 HZB 压缩站点必须登记写用途");
-        Check(CountOccurrences(cull, "hzb_depth_handle_,graph::ResourceUsage::Read);") == 1,
+        Check(CountOccurrences(cull, "hzb_depth_handle_,vk::ResourceUsage::Read);") == 1,
               "BO-33 HZB 读用途只在 cull dispatch 登记一次（写独占已覆盖压缩站点的读）");
 
         // 33e：提交凭据必须被保存，且两条槽位复用路径都按精确 token 收敛。
@@ -3173,9 +3175,9 @@ namespace
                                "cull_cmd_submitted_[slot] = false;",
                                "WaitFenceAt("),
               "BO-33 槽位复用不得以 fence 槽替代命令的提交凭据");
-        Check(CountOccurrences(cull, "cull_submit_tokens_[i] = graph::GpuSubmissionToken{};") == 1,
+        Check(CountOccurrences(cull, "cull_submit_tokens_[i] = vk::GpuSubmissionToken{};") == 1,
               "BO-33 关闭收尾必须清零全部槽位凭据");
-        Check(CountOccurrences(cull, "cull_submit_tokens_[batch_slot] = graph::GpuSubmissionToken{};") == 1,
+        Check(CountOccurrences(cull, "cull_submit_tokens_[batch_slot] = vk::GpuSubmissionToken{};") == 1,
               "BO-33 提交失败必须清零该槽位凭据");
 
         // 33f：End / Submit 失败必须走丢弃协议并点名原因（不留悬挂用途）。
@@ -3206,9 +3208,9 @@ namespace
         }
 
         // 34a：两个入口（单缓冲身份 / 批级聚合）+ 每实例一次性告警闩，不多不少。
-        Check(CountOccurrences(hdr, "static graph::FrameDiag RecordModelIndirectUse(graph::RenderCmdBuffer *cmd,") == 1,
+        Check(CountOccurrences(hdr, "static vk::FrameDiag RecordModelIndirectUse(vk::RenderCmdBuffer *cmd,") == 1,
               "BO-34 必须声明唯一的单缓冲身份入口");
-        Check(CountOccurrences(hdr, "static graph::FrameDiag RecordModelIndirectUses(graph::RenderCmdBuffer *cmd,") == 1,
+        Check(CountOccurrences(hdr, "static vk::FrameDiag RecordModelIndirectUses(vk::RenderCmdBuffer *cmd,") == 1,
               "BO-34 必须声明唯一的批级聚合入口");
         Check(CountOccurrences(hdr, "bool model_indirect_use_refused_logged_ = false;") == 1,
               "BO-34 必须有每实例一次性「模型数据用途被拒」告警闩");
@@ -3222,51 +3224,51 @@ namespace
               "BO-34 单缓冲入口必须点名 model-indirect-owner-null");
         Check(CountOccurrences(src, "\"model-indirect-batch-null\"") == 1,
               "BO-34 聚合入口必须点名 model-indirect-batch-null");
-        Check(SegmentContains(src, "PipelineMaterialRenderer::RecordModelIndirectUse(graph::RenderCmdBuffer *cmd,",
+        Check(SegmentContains(src, "PipelineMaterialRenderer::RecordModelIndirectUse(vk::RenderCmdBuffer *cmd,",
                               "PipelineMaterialRenderer::RecordModelIndirectUses(",
                               "\"model-indirect-owner-null\""),
               "BO-34 单缓冲入口必须先验 cmd 再验 owner");
-        Check(SegmentContains(src, "PipelineMaterialRenderer::RecordModelIndirectUses(graph::RenderCmdBuffer *cmd,",
+        Check(SegmentContains(src, "PipelineMaterialRenderer::RecordModelIndirectUses(vk::RenderCmdBuffer *cmd,",
                               "void PipelineMaterialRenderer::ProcIndirectRender(",
                               "\"model-indirect-batch-null\""),
               "BO-34 聚合入口必须先验 cmd 再验 batch");
 
         // 34c：共享状态门；同键 Write 覆盖只限相同资源身份与代际。
-        Check(SegmentContains(src, "PipelineMaterialRenderer::RecordModelIndirectUse(graph::RenderCmdBuffer *cmd,",
+        Check(SegmentContains(src, "PipelineMaterialRenderer::RecordModelIndirectUse(vk::RenderCmdBuffer *cmd,",
                               "PipelineMaterialRenderer::RecordModelIndirectUses(",
                               "return RecordDrawReadUse(cmd,data_owner);"),
               "BO-34 单缓冲入口必须委托共享状态门");
-        Check(SegmentContains(src, "graph::FrameDiag RecordDrawReadUse(",
+        Check(SegmentContains(src, "vk::FrameDiag RecordDrawReadUse(",
                               "PipelineMaterialRenderer::PipelineMaterialRenderer(",
-                              "uses.QueryUse(key,usage,closure) && usage==graph::ResourceUsage::Write"),
+                              "uses.QueryUse(key,usage,closure) && usage==vk::ResourceUsage::Write"),
               "BO-34 只能复用同代际已登记的 Write 保活");
 
         // 34d：身份→用途登记只有一处，口径为 Read（间接绘制只读模型数据）。
-        Check(CountOccurrences(src, "cmd->RecordResourceUse(key,graph::ResourceUsage::Read,lease)") == 1,
+        Check(CountOccurrences(src, "cmd->RecordResourceUse(key,vk::ResourceUsage::Read,lease)") == 1,
               "BO-34 身份→用途登记必须只有一处，且口径为 Read");
         Check(CountOccurrences(src, "RecordModelIndirectUse(cmd, owner)") == 1,
               "BO-34 聚合入口必须逐条委托单缓冲入口（不得存在两套登记语义）");
 
         // 34e：聚合覆盖四类数据，第四类取自 TransformAssignmentBuffer 的 L2W 表。
-        Check(SegmentContains(src, "const graph::BufferOwner *owners[4] =",
-                              "graph::FrameDiag first_refusal{",
+        Check(SegmentContains(src, "const vk::BufferOwner *owners[4] =",
+                              "vk::FrameDiag first_refusal{",
                               "batch->mesh_draw_params_buffer,"),
               "BO-34 聚合必须覆盖 per-draw 参数表");
-        Check(SegmentContains(src, "const graph::BufferOwner *owners[4] =",
-                              "graph::FrameDiag first_refusal{",
+        Check(SegmentContains(src, "const vk::BufferOwner *owners[4] =",
+                              "vk::FrameDiag first_refusal{",
                               "batch->l2w_index_buffer,"),
               "BO-34 聚合必须覆盖 L2W 索引表");
-        Check(SegmentContains(src, "const graph::BufferOwner *owners[4] =",
-                              "graph::FrameDiag first_refusal{",
+        Check(SegmentContains(src, "const vk::BufferOwner *owners[4] =",
+                              "vk::FrameDiag first_refusal{",
                               "batch->material_data_index_rows_buffer,"),
               "BO-34 聚合必须覆盖 DataIndex 行表");
-        Check(SegmentContains(src, "const graph::BufferOwner *owners[4] =",
-                              "graph::FrameDiag first_refusal{",
+        Check(SegmentContains(src, "const vk::BufferOwner *owners[4] =",
+                              "vk::FrameDiag first_refusal{",
                               "transform_buffer ? transform_buffer->GetTransformDataBuffer() : nullptr"),
               "BO-34 聚合必须覆盖 L2W 变换表，且 transform_buffer 为空时取空");
 
         // 34f：空指针跳过不计失败；失败逐条计数并保留首个诊断。
-        Check(SegmentContains(src, "for (const graph::BufferOwner *owner : owners)",
+        Check(SegmentContains(src, "for (const vk::BufferOwner *owner : owners)",
                               "if (refused_count)",
                               "if (nullptr == owner)"),
               "BO-34 空数据指针必须跳过（批本来就可能没有该类数据）");
@@ -3284,12 +3286,12 @@ namespace
               "BO-34 生产下发点必须经批级聚合入口登记");
         Check(SegmentContains(src, "uint32_t model_use_refused = 0;",
                               "owner_batch->material_data_index_rows_buffer",
-                              "graph::PushRootAddresses("),
+                              "scene::PushRootAddresses("),
               "BO-34 登记必须先于根地址下发（下发即产生 GPU 读依赖）");
         Check(CountOccurrences(src, "if (0 != model_use_refused)") == 1,
               "BO-34 登记失败必须被消费");
         Check(SegmentContains(src, "if (0 != model_use_refused)",
-                              "graph::PushRootAddresses(",
+                              "scene::PushRootAddresses(",
                               "continue;"),
               "BO-34 登记被拒必须跳过本批（不得按未登记的地址继续读）");
         Check(CountOccurrences(src, "model_indirect_use_refused_logged_ = true;") == 1,
@@ -3332,9 +3334,9 @@ namespace
               "BO-35 交换链事务必须全部改用统一身份");
 
         // 35b：两个入口（单附件身份 / 目标聚合）+ 生产告警闩，不多不少。
-        Check(CountOccurrences(use_hdr, "graph::FrameDiag RecordShadowAttachmentUse(graph::RenderCmdBuffer *cmd,") == 1,
+        Check(CountOccurrences(use_hdr, "vk::FrameDiag RecordShadowAttachmentUse(vk::RenderCmdBuffer *cmd,") == 1,
               "BO-35 必须声明唯一的单附件身份入口");
-        Check(CountOccurrences(use_hdr, "graph::FrameDiag RecordShadowTargetUses(graph::RenderCmdBuffer *cmd,") == 1,
+        Check(CountOccurrences(use_hdr, "vk::FrameDiag RecordShadowTargetUses(vk::RenderCmdBuffer *cmd,") == 1,
               "BO-35 必须声明唯一的目标聚合入口");
         Check(CountOccurrences(use_hdr, "uint32_t *refused_count = nullptr);") == 1,
               "BO-35 聚合入口必须可回填被拒条数（默认参数不强制调用方接收）");
@@ -3350,35 +3352,35 @@ namespace
               "BO-35 聚合入口必须点名 shadow-use-target-null");
         Check(CountOccurrences(use_src, "\"shadow-target-no-attachment\"") == 1,
               "BO-35 无附件目标必须 fail-closed（不静默当成成功）");
-        Check(SegmentContains(use_src, "graph::FrameDiag RecordShadowAttachmentUse(graph::RenderCmdBuffer *cmd,",
-                              "graph::FrameDiag RecordShadowTargetUses(",
+        Check(SegmentContains(use_src, "vk::FrameDiag RecordShadowAttachmentUse(vk::RenderCmdBuffer *cmd,",
+                              "vk::FrameDiag RecordShadowTargetUses(",
                               "\"shadow-use-attachment-null\""),
               "BO-35 单附件入口必须先验 cmd 再验 attachment");
-        Check(SegmentContains(use_src, "graph::FrameDiag RecordShadowTargetUses(graph::RenderCmdBuffer *cmd,",
-                              "graph::FrameDiag first_refusal{",
+        Check(SegmentContains(use_src, "vk::FrameDiag RecordShadowTargetUses(vk::RenderCmdBuffer *cmd,",
+                              "vk::FrameDiag first_refusal{",
                               "\"shadow-use-target-null\""),
               "BO-35 聚合入口必须先验 cmd 再验 target");
         Check(SegmentContains(use_src, "const uint32_t color_count = target->GetColorCount();",
-                              "graph::FrameDiag first_refusal{",
+                              "vk::FrameDiag first_refusal{",
                               "if (0 == color_count && nullptr == depth)"),
               "BO-35 空目标门必须同时看颜色数与深度");
 
         // 35d：状态门 reason 取当前状态名（不猜完成、不替调用方丢弃旧用途）。
-        Check(SegmentContains(use_src, "graph::FrameDiag RecordShadowAttachmentUse(graph::RenderCmdBuffer *cmd,",
-                              "graph::FrameDiag RecordShadowTargetUses(",
-                              "graph::ResourceUseSetState::Recording != use_set.GetState()"),
+        Check(SegmentContains(use_src, "vk::FrameDiag RecordShadowAttachmentUse(vk::RenderCmdBuffer *cmd,",
+                              "vk::FrameDiag RecordShadowTargetUses(",
+                              "vk::ResourceUseSetState::Recording != use_set.GetState()"),
               "BO-35 单附件入口必须先过 Recording 状态门");
-        Check(SegmentContains(use_src, "graph::FrameDiag RecordShadowAttachmentUse(graph::RenderCmdBuffer *cmd,",
-                              "graph::FrameDiag RecordShadowTargetUses(",
-                              "graph::ResourceUseSetStateName(use_set.GetState())"),
+        Check(SegmentContains(use_src, "vk::FrameDiag RecordShadowAttachmentUse(vk::RenderCmdBuffer *cmd,",
+                              "vk::FrameDiag RecordShadowTargetUses(",
+                              "scene::ResourceUseSetStateName(use_set.GetState())"),
               "BO-35 状态门拒绝的 reason 必须是当前状态名");
 
         // 35e：身份→用途登记只有一处，且与事务侧同一身份实现。
-        Check(CountOccurrences(use_src, "cmd->RecordResourceUse(graph::MakeAttachmentResourceIdentity(attachment), usage, lease)") == 1,
+        Check(CountOccurrences(use_src, "cmd->RecordResourceUse(scene::MakeAttachmentResourceIdentity(attachment), usage, lease)") == 1,
               "BO-35 身份→用途登记必须只有一处，且用统一附件身份");
-        Check(CountOccurrences(use_src, "RecordShadowAttachmentUse(cmd, color, graph::ResourceUsage::Write)") == 1,
+        Check(CountOccurrences(use_src, "RecordShadowAttachmentUse(cmd, color, vk::ResourceUsage::Write)") == 1,
               "BO-35 颜色附件必须逐槽委托单附件入口且口径为 Write");
-        Check(CountOccurrences(use_src, "RecordShadowAttachmentUse(cmd, depth, graph::ResourceUsage::Write)") == 1,
+        Check(CountOccurrences(use_src, "RecordShadowAttachmentUse(cmd, depth, vk::ResourceUsage::Write)") == 1,
               "BO-35 深度附件必须委托同一入口且口径为 Write");
 
         // 35f：缺省附件跳过不计失败；失败逐条计数并保留首个诊断。
@@ -3575,7 +3577,7 @@ namespace
         //（归 c24d-material-texture-uses）。这两处是引擎自己知道纹理是谁的站点：
         //   · compute（HZB 归约）——把自己当输入的深度纹理登记为 Read；
         //   · Text——字体图集纹理经同一 Text 写入口登记为 Read。
-        Check(CountOccurrences(cull_sys, "RecordComputeTextureUse(cmd, depth, graph::ResourceUsage::Read)") == 1,
+        Check(CountOccurrences(cull_sys, "RecordComputeTextureUse(cmd, depth, vk::ResourceUsage::Read)") == 1,
               "CG-10 HZB 归约必须登记深度纹理 Read 用途（唯一站点）");
         Check(CountOccurrences(cull_use, "RecordDispatchUse(identity,usage)") == 1,
               "CG-10 纹理用途必须经统一 compute 写入口（不得另开一套）");
@@ -4269,7 +4271,7 @@ void TestVDMSuballocationAccountingContract()
                           "accounting underflow"),
           "L3-3a ReleaseIB 必须拒绝把 ibo_cur_size 减成负数");
     Check(SegmentContains(vdm_cpp, "VertexDataManager::ReleaseVAB",
-                          "}//namespace hgl::graph",
+                          "}//namespace hgl::scene",
                           "accounting underflow"),
           "L3-3a ReleaseVAB 必须拒绝把 vab_cur_size 减成负数");
 
@@ -4279,7 +4281,7 @@ void TestVDMSuballocationAccountingContract()
     Check(CountOccurrences(geo_data_cpp, "HasSubranges() const") >= 1,
           "L3-3a 必须提供「子范围是否完整」的判据");
     Check(SegmentContains(geo_data_cpp, "GeometryData *CreateGeometryData(VertexDataManager *vdm",
-                          "}//namespace hgl::graph",
+                          "}//namespace hgl::scene",
                           "GeometryDataLifecycleAccess::Destroy(data);"),
           "L3-3a 子范围申请失败必须丢弃对象并返回 nullptr，不得发布半成品");
     Check(SegmentContains(geo_data_cpp, "int32_t             GetVertexOffset",
@@ -4431,7 +4433,7 @@ void TestVDMDeferredRetirementContract()
                           "vdm->SetRetireClockQueue(queue)"),
           "L3-3b 时钟绑定必须对现有池生效");
     Check(SegmentContains(geo_mgr_cpp, "void GeometryManager::PumpRetiredRanges",
-                          "}//namespace hgl::graph",
+                          "}//namespace hgl::scene",
                           "retire_clock_queue_->GetProvenCompletedSerial()"),
           "L3-3b 帧边界泵必须用已证明水位线");
     Check(SegmentContains(runner_src, "if (auto *geometry_manager = graphics->GetGeometryManager())",
@@ -4465,7 +4467,7 @@ void TestTextDrawUseContract()
               "L3-4a Text 必须为每张自有缓冲登记 Read 用途");
     }
 
-    Check(CountOccurrences(text_src, "cmd->RecordResourceUse(key, graph::ResourceUsage::Read, lease)") == 1,
+    Check(CountOccurrences(text_src, "cmd->RecordResourceUse(key, vk::ResourceUsage::Read, lease)") == 1,
           "L3-4a Text 用途登记必须收敛在单一 helper（不得各自直写用途集合）");
 
     // c24a-texture-use-reg：缓冲与纹理两种来源共用同一个写入口 ⇒ 单一 helper 承载
@@ -4484,7 +4486,7 @@ void TestTextDrawUseContract()
           "L3-4a 三张字符表必须都在批次登记清单里");
 
     // 登记必须早于 push 常量与 DrawMeshTasks（否则命令单元先被收口）。
-    Check(OrderedBefore(text_src, "RecordTextDrawUses(cmd,", "graph::PushRootAddresses("),
+    Check(OrderedBefore(text_src, "RecordTextDrawUses(cmd,", "scene::PushRootAddresses("),
           "L3-4a 用途登记必须早于 PushRootAddresses");
     Check(OrderedBefore(text_src, "RecordTextDrawUses(cmd,", "cmd->DrawMeshTasks(group_count)"),
           "L3-4a 用途登记必须早于 DrawMeshTasks");

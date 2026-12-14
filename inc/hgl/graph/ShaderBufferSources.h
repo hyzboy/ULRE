@@ -1,9 +1,13 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/graph/ShaderBufferSource.h>
 #include <cstddef>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // mesh per-draw 参数行——与 MeshTemplateEmitter 生成的 GLSL struct MeshDrawParams
     // 严格同构（std430 头部 9×4B 成员 + 4B 对齐填充 + 8×uint64 设备地址尾 = 104B；

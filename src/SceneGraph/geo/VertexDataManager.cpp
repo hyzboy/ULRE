@@ -5,9 +5,11 @@
 #include<hgl/vk/VertexBufferAllocator.h>
 #include<hgl/vk/VKQueue.h>
 
+
+
 DEFINE_LOGGER_MODULE(VertexDataManager)
 
-namespace hgl::graph
+namespace hgl::scene
 {
     VertexDataManager::VertexDataManager(VulkanDevice *dev,const GeometryVertexFormat &gvf)
     {
@@ -444,4 +446,4 @@ namespace hgl::graph
     {
         return retire_clock_queue?retire_clock_queue->GetProvenCompletedSerial():0ull;
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

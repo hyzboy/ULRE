@@ -1,9 +1,13 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/vk/VK.h>
 #include<hgl/type/UnorderedMap.h>
 
-namespace hgl::graph{
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene{
 
 class GraphModule;
 class GraphicsContext;
@@ -64,4 +68,4 @@ public:
     }
 };//class GraphModuleManager
 
-}//namespace hgl::graph
+}//namespace hgl::scene

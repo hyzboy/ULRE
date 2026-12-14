@@ -21,6 +21,10 @@
 
 #include <type_traits>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 using namespace hgl;
 using namespace hgl::ecs;
 
@@ -63,12 +67,12 @@ namespace
 
         // 用一个"假管线"地址即可：本用例只验证缓存条目的返回路径，
         // 不触碰任何 Vulkan 对象。
-        auto *fake_pipeline = reinterpret_cast<graph::Pipeline *>(0x1000);
+        auto *fake_pipeline = reinterpret_cast<vk::Pipeline *>(0x1000);
 
         const EntityID id(7u, 1u);
 
         // pass = nullptr ⇒ 无法登记句柄，必须拒绝借用。
-        table.Set(id, nullptr, nullptr, fake_pipeline, graph::mtl::MaterialPipelineConfig{}, 0, nullptr);
+        table.Set(id, nullptr, nullptr, fake_pipeline, ::hgl::mtl::MaterialPipelineConfig{}, 0, nullptr);
 
         const MaterialRuntimePipelineTable::Entry *entry = table.GetEntry(id, nullptr, 0);
         Check(entry != nullptr, "P2-5 登记后必须能取到条目");
@@ -77,12 +81,12 @@ namespace
         Check(!table.Borrow(id, nullptr, nullptr, 0),
               "P2-5 无句柄时不得借出缓存值");
         Check(table.GetConfig(id, nullptr, 0).cull_mode ==
-                  graph::mtl::MaterialPipelineConfig{}.cull_mode,
+                  ::hgl::mtl::MaterialPipelineConfig{}.cull_mode,
               "P2-5 无句柄时配置读取不得改变");
 
         table.SetDepthPrepass(id, nullptr, nullptr, MaterialDepthPrepassRole::AlphaTestDepth, nullptr, {},
                               fake_pipeline, nullptr,
-                              graph::mtl::MaterialPipelineConfig{}, 0);
+                              ::hgl::mtl::MaterialPipelineConfig{}, 0);
 
         entry = table.GetEntry(id, nullptr, 0);
         Check(entry && !entry->depth_prepass_pipeline_handle.IsValid(),
@@ -94,7 +98,7 @@ namespace
               "P2-5 深度预通道角色必须原样可读");
 
         table.SetDepthPrepass(id, nullptr, nullptr, MaterialDepthPrepassRole::None, nullptr, {},
-                              nullptr, nullptr, graph::mtl::MaterialPipelineConfig{}, 0);
+                              nullptr, nullptr, ::hgl::mtl::MaterialPipelineConfig{}, 0);
         Check(!table.BorrowDepthPrepassPipeline(id, nullptr, nullptr, 0),
               "深度管线为空时不得返回主管线");
         Check(!table.Borrow(id, nullptr, nullptr, 0),

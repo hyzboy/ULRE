@@ -27,8 +27,10 @@
 #include<hgl/type/Smart.h>
 #include<stdlib.h>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
+using namespace hgl::world;
 using namespace hgl::ecs;
 
 int os_main(int argc,os_char **argv)
@@ -136,9 +138,9 @@ int os_main(int argc,os_char **argv)
             auto *ref=entity?entity->AddComponent<GPUModelRefComponent>():nullptr;
             if(!registry || !ref)
                 return 16;
-            custom_row=registry->GetAccessor(GlobalSSBOType::InstanceCustomDataPool);
+            custom_row=registry->GetAccessor(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
             if(!custom_row || !custom_row.GetDataID()
-               || !registry->Write(GlobalSSBOType::InstanceCustomDataPool,custom_row.GetDataID(),
+               || !registry->Write(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool,custom_row.GetDataID(),
                                    ssbo::InstanceCustomData(math::Vector4f(0.5f,0.75f,1.0f,0.25f))))
                 return 17;
             ref->custom_data_index=custom_row.GetDataID();
@@ -208,13 +210,13 @@ int os_main(int argc,os_char **argv)
             ready_reported=false;
         }
         const uint64_t target=DebugViewPass::GetTargetID();
-        if(remaining==0 && mode!=mtl::DebugViewMode::Off &&
+        if(remaining==0 && mode!=::hgl::mtl::DebugViewMode::Off &&
            DebugViewPass::GetAppliedMode()==mode && target)
         {
             if(!ready_reported)
             {
                 GLogInfo(u8"DIAGNOSTIC_FIXTURE_READY mode=%s target=%llu warmup=%u",
-                         mtl::GetDebugViewModeName(mode),
+                         ::hgl::mtl::GetDebugViewModeName(mode),
                          static_cast<unsigned long long>(target),warmup_frames);
                 ready_reported=true;
             }
@@ -227,7 +229,7 @@ int os_main(int argc,os_char **argv)
                 continue;
             }
         }
-        else if(remaining==0 && mode==mtl::DebugViewMode::Off)
+        else if(remaining==0 && mode==::hgl::mtl::DebugViewMode::Off)
         {
             if(!ready_reported)
             {

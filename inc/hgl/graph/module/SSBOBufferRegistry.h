@@ -1,5 +1,9 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/graph/module/GraphModule.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/graph/module/MaterialTextureReferencePool.h>
@@ -7,15 +11,15 @@
 #include <hgl/type/ManagedArray.h>
 #include <unordered_map>
 #include <hgl/log/Log.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
-class DeviceBuffer;
-class IGPUBuffer;
+
 
 struct SSBOBufferBinding
 {
-    mtl::SSBOType ssbo_type = mtl::SSBOType::UserDefined;
+    ::hgl::mtl::SSBOType ssbo_type = ::hgl::mtl::SSBOType::UserDefined;
     uint32_t ssbo_id = 0;
     DeviceBuffer *buffer = nullptr;
     uint32_t element_capacity = 0;
@@ -42,12 +46,12 @@ private:
 
 private:
 
-    static uint64_t MakeKey(const mtl::SSBOAddress &address) noexcept;
-    SSBOBufferBinding *FindMutable(const mtl::SSBOAddress &address);
-    const SSBOBufferBinding *Find(const mtl::SSBOAddress &address) const;
+    static uint64_t MakeKey(const ::hgl::mtl::SSBOAddress &address) noexcept;
+    SSBOBufferBinding *FindMutable(const ::hgl::mtl::SSBOAddress &address);
+    const SSBOBufferBinding *Find(const ::hgl::mtl::SSBOAddress &address) const;
     MaterialTextureReferencePool *FindMaterialTextureReferencePool(
-        const mtl::ResolvedMaterial &definition,
-        const mtl::MaterialTextureReferenceLayout &layout);
+        const ::hgl::mtl::ResolvedMaterial &definition,
+        const ::hgl::mtl::MaterialTextureReferenceLayout &layout);
     MaterialTextureReferencePool *FindMaterialTextureReferencePool(
         const MaterialTextureConfigurationAllocation &allocation);
 
@@ -55,16 +59,16 @@ public:
 
     void Release() override;
 
-    bool Touch(const mtl::SSBOAddress &address);
+    bool Touch(const ::hgl::mtl::SSBOAddress &address);
 
-    bool RegisterBuffer(const mtl::SSBOAddress &address, DeviceBuffer *buffer, uint32_t element_capacity = 0);
+    bool RegisterBuffer(const ::hgl::mtl::SSBOAddress &address, DeviceBuffer *buffer, uint32_t element_capacity = 0);
 
-    bool ClearDomain(const mtl::SSBOAddress &address);
+    bool ClearDomain(const ::hgl::mtl::SSBOAddress &address);
 
-    bool HasBinding(const mtl::SSBOAddress &address) const;
-    bool TryGetBinding(const mtl::SSBOAddress &address, SSBOBufferBinding &out_binding) const;
+    bool HasBinding(const ::hgl::mtl::SSBOAddress &address) const;
+    bool TryGetBinding(const ::hgl::mtl::SSBOAddress &address, SSBOBufferBinding &out_binding) const;
 
-    uint32_t GetElementCapacity(const mtl::SSBOAddress &address) const;
+    uint32_t GetElementCapacity(const ::hgl::mtl::SSBOAddress &address) const;
 
     uint32_t GetCount() const { return static_cast<uint32_t>(domain_map.size()); }
 
@@ -74,8 +78,8 @@ public:
      * permanently reserved as a safe all-zero fallback.
      */
     bool AcquireMaterialTextureConfiguration(
-        const mtl::ResolvedMaterial &definition,
-        const mtl::MaterialTextureReferenceLayout &layout,
+        const ::hgl::mtl::ResolvedMaterial &definition,
+        const ::hgl::mtl::MaterialTextureReferenceLayout &layout,
         MaterialTextureConfigurationAllocation &out_allocation);
 
     /**
@@ -84,13 +88,13 @@ public:
      */
     bool WriteMaterialTextureConfiguration(
         const MaterialTextureConfigurationAllocation &allocation,
-        const mtl::MaterialTextureReference *references,
+        const ::hgl::mtl::MaterialTextureReference *references,
         uint32_t reference_count);
     bool IsMaterialTextureConfigurationValid(
         const MaterialTextureConfigurationAllocation &allocation);
     uint64_t GetMaterialTextureConfigurationZeroRowAddress(
-        const mtl::ResolvedMaterial &definition,
-        const mtl::MaterialTextureReferenceLayout &layout);
+        const ::hgl::mtl::ResolvedMaterial &definition,
+        const ::hgl::mtl::MaterialTextureReferenceLayout &layout);
 
     /**
      * Defers row reuse until the caller's completed GPU epoch reaches
@@ -146,4 +150,4 @@ public:
      */
     uint64_t GetNullRowAddress();
 };
-} // namespace hgl::graph
+} // namespace hgl::scene

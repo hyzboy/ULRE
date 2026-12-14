@@ -1,12 +1,14 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/CoreType.h>
 #include<hgl/color/Color4f.h>
 #include<hgl/graph/BufferAnnotation.h>
 #include<hgl/graph/ssbo/LitMaterialData.h>
 #include<cstddef>
 
-namespace hgl::graph::ssbo
+namespace hgl::scene::ssbo
 {
     /**
      * 材质实例数据行结构（Arena+BDA 路径的 C++ 唯一真源）
@@ -88,4 +90,4 @@ namespace hgl::graph::ssbo
     static_assert(offsetof(PBRAdvancedSurfaceRow, roughness)  == offsetof(PBRSurfaceRow, roughness));
     static_assert(offsetof(PBRAdvancedSurfaceRow, normal_scale)== offsetof(PBRSurfaceRow, normal_scale));
     static_assert(offsetof(PBRAdvancedSurfaceRow, fresnel)    == offsetof(PBRSurfaceRow, fresnel));
-}//namespace hgl::graph::ssbo
+}//namespace hgl::scene::ssbo

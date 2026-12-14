@@ -15,10 +15,11 @@
 
 #include <hgl/type/String.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class ModelAsset;
 }
+
 
 namespace hgl::ecs
 {

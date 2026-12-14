@@ -1,18 +1,31 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/vk/VK.h>
 #include<hgl/graph/GraphTypes.h>
 #include<hgl/type/TypeInfo.h>
 
-namespace hgl::graph{
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::mtl::contract
+{
+    struct PhysicalDeviceProfileLite;
+}
+namespace hgl::mtl::contract
+{
+    struct PhysicalDeviceProfileLite;
+}
+
+namespace hgl::scene{
 
 class TextureManager;
 class RenderTargetManager;
 class RenderPassManager;
 class GraphicsContext;
 
-namespace mtl::contract { struct PhysicalDeviceProfileLite; }
-namespace mtl::contract { struct PhysicalDeviceProfileLite; }
 
 class GraphModule
 {
@@ -30,7 +43,7 @@ public:
                 VulkanDevice *      GetDevice           ();                                             ///<取得GPU设备
                 VkDevice            GetVkDevice         ()const;                                        ///<取得VkDevice
         const   VulkanPhyDevice *   GetPhyDevice        ()const;                                        ///<取得物理设备
-            const   mtl::contract::PhysicalDeviceProfileLite *GetPhysicalDeviceProfile()const;             ///<取得物理设备Profile
+            const   ::hgl::mtl::contract::PhysicalDeviceProfileLite *GetPhysicalDeviceProfile()const;             ///<取得物理设备Profile
                 VulkanDevAttr *     GetDevAttr          ()const;                                        ///<取得设备属性
                 VulkanSurface *     GetSurface          ()const;                                        ///<取得表面
                 VkPipelineCache     GetPipelineCache    ()const;                                        ///<取得PipelineCache
@@ -94,4 +107,4 @@ public:
 
 #define GRAPH_MODULE_CONSTRUCT(class_name) class_name::class_name(GraphicsContext *gc):GraphModuleInherit<class_name,GraphModule>(gc,#class_name)
 
-}//namespace hgl::graph
+}//namespace hgl::scene

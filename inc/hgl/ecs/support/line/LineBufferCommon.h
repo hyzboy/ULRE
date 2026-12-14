@@ -17,19 +17,19 @@
 #include <hgl/type/String.h>
 #include <hgl/vk/ResourceIdentity.h>
 #include <cstdint>
+#include <hgl/vk/VkFwd.h>
+
+namespace hgl::scene
+{
+    class BufferManager;
+    class Geometry;
+    class GeometryVertexFormat;
+    struct GeometryDataBuffer;
+    struct GeometryDrawRange;
+}
 
 namespace hgl
 {
-    namespace graph
-    {
-        class VulkanDevice;
-        class BufferManager;
-        class Geometry;
-        class RenderCmdBuffer;
-        class GeometryVertexFormat;
-        struct GeometryDataBuffer;
-        struct GeometryDrawRange;
-    }
 }
 
 namespace hgl::ecs::detail
@@ -97,18 +97,18 @@ namespace hgl::ecs::detail
      */
     struct LineBufferCandidate
     {
-        graph::Geometry           *geometry    = nullptr;
-        graph::GeometryDataBuffer *data_buffer = nullptr;
-        graph::GeometryDrawRange  *draw_range  = nullptr;
+        scene::Geometry           *geometry    = nullptr;
+        scene::GeometryDataBuffer *data_buffer = nullptr;
+        scene::GeometryDrawRange  *draw_range  = nullptr;
 
         /// 按 `capacity_lines` 行（= `capacity_lines * 2` 顶点）建立候补三元组
         /// @param log_tag 失败日志前缀（`"[LineRenderPipeline]"` / `"[SimpleLineRenderPipeline]"`）
         ///
         /// @param bm 非空时经 `BufferManager` 托管创建（VAB/IBO 有本体身份，可登记用途
         ///        与持有份额）；为空则退回 device 直连路径（无托管身份、不可声明覆盖）。
-        bool Create(graph::VulkanDevice *dev,
-                    graph::BufferManager *bm,
-                    const graph::GeometryVertexFormat &format,
+        bool Create(vk::VulkanDevice *dev,
+                    scene::BufferManager *bm,
+                    const scene::GeometryVertexFormat &format,
                     const AnsiString &name,
                     uint32_t capacity_lines,
                     const char *log_tag);
@@ -116,9 +116,9 @@ namespace hgl::ecs::detail
         void Discard();
 
         /// 把候补移交给调用方（候补自身置空）。旧资源的退休由调用方在此之前完成。
-        void Install(graph::Geometry *&out_geometry,
-                     graph::GeometryDataBuffer *&out_data_buffer,
-                     graph::GeometryDrawRange *&out_draw_range);
+        void Install(scene::Geometry *&out_geometry,
+                     scene::GeometryDataBuffer *&out_data_buffer,
+                     scene::GeometryDrawRange *&out_draw_range);
     };
 
     /**
@@ -154,7 +154,7 @@ namespace hgl::ecs::detail
      * @brief 被替换下来的旧线段缓冲三元组 + 它的有界退休阈值。
      *
      * 为什么需要它（L3-line-watermark）：扩容替换旧缓冲原本要求
-     * `VulkanDevice::WaitIdleResult()` 成功才允许销毁 —— 那是**设备级**停顿，
+     * `vk::VulkanDevice::WaitIdleResult()` 成功才允许销毁 —— 那是**设备级**停顿，
      * 每涨一次容量就卡一次全设备。但扩容路径已经强制要求 `BufferManager`
      * （device 直连几何在 `EnsureCapacity` 里被拒绝），因此有资格做**有界退休**：
      * 旧三元组保持存活，等「已证明完成」水位越过阈值再释放。
@@ -164,9 +164,9 @@ namespace hgl::ecs::detail
      */
     struct RetiredLineBuffer
     {
-        graph::Geometry           *geometry    = nullptr;
-        graph::GeometryDataBuffer *data_buffer = nullptr;
-        graph::GeometryDrawRange  *draw_range  = nullptr;
+        scene::Geometry           *geometry    = nullptr;
+        scene::GeometryDataBuffer *data_buffer = nullptr;
+        scene::GeometryDrawRange  *draw_range  = nullptr;
 
         /// 最早可销毁的「已成功提交」计数（R3-G 口径）。
         /// `UINT64_MAX` = 无凭据 ⇒ 永久挂起，只在静默已证明/设备丢失时释放。
@@ -188,19 +188,19 @@ namespace hgl::ecs::detail
                                 uint64_t proven_completed,
                                 bool proof_all);
 
-    bool RecordGeometryReadUses(graph::RenderCmdBuffer *cmd, const graph::Geometry *geometry);
+    bool RecordGeometryReadUses(RenderCmdBuffer *cmd, const scene::Geometry *geometry);
 
     /**
-     * @brief 在发绘制命令前登记一个自有 DeviceBuffer 的 Read 用途。
+     * @brief 在发绘制命令前登记一个自有 vk::DeviceBuffer 的 Read 用途。
      *
      * 线条把 per-draw 参数表的设备地址写进 push constant（BDA），shader 会直接读取
      * 该缓冲；它不在几何 VAB 里，`RecordGeometryReadUses` 覆盖不到（L3-2a）。
      *
-     * @param identity 缓冲的本体身份（`DeviceBuffer::GetResourceIdentity()`）
+     * @param identity 缓冲的本体身份（`vk::DeviceBuffer::GetResourceIdentity()`）
      * @param what     诊断标签（`"Line:mesh_draw_params"` 等）
      * @return false 表示身份不可用或登记被拒 —— 调用方必须放弃本次绘制。
      */
-    bool RecordBufferReadUse(graph::RenderCmdBuffer *cmd,
-                             const graph::ResourceIdentity &identity,
+    bool RecordBufferReadUse(RenderCmdBuffer *cmd,
+                             const ResourceIdentity &identity,
                              const char *what);
 }//namespace hgl::ecs::detail

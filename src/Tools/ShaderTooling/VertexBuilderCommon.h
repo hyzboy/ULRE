@@ -1,11 +1,13 @@
 ﻿#pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/SerializedVertexEntry.h>
 #include <vector>
 
-namespace hgl::graph::mtl::vertex_builder_common
+namespace hgl::mtl::vertex_builder_common
 {
-    using namespace hgl::graph::mtl;
+    using namespace hgl::mtl;
 
 struct VertexSemanticDecl
 {
@@ -94,4 +96,4 @@ inline LuminanceVertexBuildResult BuildLuminanceVertexEntries(
     return result;
 }
 
-} // namespace hgl::graph::mtl::vertex_builder_common
+} // namespace hgl::mtl::vertex_builder_common

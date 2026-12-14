@@ -1,6 +1,7 @@
 #pragma once
 
 #include<cstdint>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
 /**
  * @brief 纹理 / bindless 槽位的退休时钟（rh7-texture-bindless-clock-migration，R3-G）。
@@ -30,7 +31,7 @@
  * 不声称已经具备完整的 GPU 完成证明。
  */
 
-namespace hgl::graph
+namespace hgl::vk
 {
     /**
      * @brief 有界退休的宽限：以「已成功提交」次数计。
@@ -71,4 +72,6 @@ namespace hgl::graph
             && 0ull!=proven_completed_epoch
             && proven_completed_epoch>=ready_epoch;
     }
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

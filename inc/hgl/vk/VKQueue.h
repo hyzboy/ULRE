@@ -7,8 +7,9 @@
 #include<hgl/vk/VKFence.h>
 #include<hgl/time/TimeConst.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 struct VulkanDevAttr;
 
 /**
@@ -239,4 +240,6 @@ public:
                                 const SemaphoreSubmit *waits,uint32_t wait_count,
                                 const SemaphoreSubmit *signals,uint32_t signal_count);
 };//class DeviceQueue
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

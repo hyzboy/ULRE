@@ -1,8 +1,10 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/PassProfile.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // Render-preparation output. Provider roots and include paths are always
     // explicit; this resolver never invents identity or fallback modules.

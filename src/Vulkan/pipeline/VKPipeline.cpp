@@ -3,8 +3,9 @@
 #include<hgl/vk/VKDevice.h>
 #include<cstdint>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 Pipeline::~Pipeline()
 {
     GLogDebug("[Pipeline::~Pipeline] Destroying Pipeline '%s' (VkPipeline=0x%llx, Pipeline*=0x%llx)",
@@ -37,4 +38,4 @@ Pipeline::~Pipeline()
         vkDestroyPipeline(device, pipeline, nullptr);
     }
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

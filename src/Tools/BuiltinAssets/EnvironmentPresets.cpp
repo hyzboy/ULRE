@@ -2,7 +2,7 @@
 
 #include <hgl/graph/asset/EnvironmentAsset.h>
 
-namespace hgl::graph::builtin
+namespace hgl::scene::builtin
 {
     namespace
     {
@@ -119,4 +119,4 @@ namespace hgl::graph::builtin
 
         return count;
     }
-}//namespace hgl::graph::builtin
+}//namespace hgl::scene::builtin

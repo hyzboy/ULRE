@@ -26,12 +26,16 @@
 #include <string>
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 // StaticMesh.h → BoundingVolumes.h → Matrix.h / VectorTypes.h / Quaternion.h
 // 所以 Matrix4f / Vector3f / Quatf / BoundingVolumes / BoundingVolumesData 均可用
 
 DEFINE_LOGGER_MODULE(LoadStaticMesh)
 
-namespace hgl::graph
+namespace hgl::scene
 {
 
 namespace
@@ -44,7 +48,7 @@ void ComposeNodeMatrices(std::vector<StaticMeshNode> &nodes);
 // MDL2 表词汇表（ModelTableType / ModelPackHeader / PackedXXX / FindTableDesc /
 // TryGetTableRange）统一来自 <hgl/graph/mesh/ModelPackFormat.h>，与依赖图提取、
 // 异步场景流送共用同一份声明，避免多处副本漂移。
-using namespace hgl::graph::modelpack;
+using namespace hgl::scene::modelpack;
 
 std::vector<std::string> ParseNameTable(const void *raw, uint32_t bytes);
 
@@ -500,14 +504,14 @@ static bool BuildModelFromMiniPack(
     VulkanDevice                     *device,
     GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
-    const mtl::MaterialRecipe        *recipe,
+    const ::hgl::mtl::MaterialRecipe        *recipe,
     hgl::io::minipack::MiniPackMemory *mpm,
     const OSString                   &pack_path,
     const OSString                   &base_dir,
     std::vector<PrimitiveAsset>      &out_assets,
     std::vector<StaticMeshNode>      &out_nodes,
     std::vector<int32_t>             &out_root_nodes,
-    const mtl::MaterialRecipe *const *material_recipes,
+    const ::hgl::mtl::MaterialRecipe *const *material_recipes,
     const uint32_t                    material_recipe_count)
 {
     using namespace hgl::math;
@@ -523,7 +527,7 @@ static bool BuildModelFromMiniPack(
     }
 
     // 按源材质下标选取配方；缺失/越界/空条目回退到默认 recipe（既有单材质行为）。
-    auto pick_recipe = [&](int32_t material_index) -> const mtl::MaterialRecipe *
+    auto pick_recipe = [&](int32_t material_index) -> const ::hgl::mtl::MaterialRecipe *
     {
         if (material_recipes
             && material_index >= 0
@@ -564,7 +568,7 @@ static bool BuildModelFromMiniPack(
     {
         Geometry *geo = geometry_list[i];
         const int32_t mat_index = (i < material_indices.size()) ? material_indices[i] : -1;
-        const mtl::MaterialRecipe *prim_recipe = pick_recipe(mat_index);
+        const ::hgl::mtl::MaterialRecipe *prim_recipe = pick_recipe(mat_index);
 
         if (!geo)
         {
@@ -585,13 +589,13 @@ bool LoadModelAsPrimitiveAssets(
     VulkanDevice                     *device,
     GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
-    const mtl::MaterialRecipe        *recipe,
+    const ::hgl::mtl::MaterialRecipe        *recipe,
     const OSString                   &pack_path,
     const OSString                   &base_dir,
     std::vector<PrimitiveAsset>      &out_assets,
     std::vector<StaticMeshNode>      &out_nodes,
     std::vector<int32_t>             &out_root_nodes,
-    const mtl::MaterialRecipe *const *material_recipes,
+    const ::hgl::mtl::MaterialRecipe *const *material_recipes,
     const uint32_t                    material_recipe_count)
 {
     using namespace hgl::io::minipack;
@@ -622,7 +626,7 @@ bool LoadModelFromMemory(
     VulkanDevice                     *device,
     GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
-    const mtl::MaterialRecipe        *recipe,
+    const ::hgl::mtl::MaterialRecipe        *recipe,
     const void                       *pack_bytes,
     const uint32                      pack_size,
     const OSString                   &pack_name,
@@ -630,7 +634,7 @@ bool LoadModelFromMemory(
     std::vector<PrimitiveAsset>      &out_assets,
     std::vector<StaticMeshNode>      &out_nodes,
     std::vector<int32_t>             &out_root_nodes,
-    const mtl::MaterialRecipe *const *material_recipes,
+    const ::hgl::mtl::MaterialRecipe *const *material_recipes,
     const uint32_t                    material_recipe_count)
 {
     using namespace hgl::io::minipack;
@@ -652,14 +656,14 @@ bool LoadModelFromStream(
     VulkanDevice                     *device,
     GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
-    const mtl::MaterialRecipe        *recipe,
+    const ::hgl::mtl::MaterialRecipe        *recipe,
     io::InputStream                  *stream,
     const OSString                   &pack_name,
     const OSString                   &base_dir,
     std::vector<PrimitiveAsset>      &out_assets,
     std::vector<StaticMeshNode>      &out_nodes,
     std::vector<int32_t>             &out_root_nodes,
-    const mtl::MaterialRecipe *const *material_recipes,
+    const ::hgl::mtl::MaterialRecipe *const *material_recipes,
     const uint32_t                    material_recipe_count)
 {
     if (!stream)
@@ -743,7 +747,7 @@ namespace
     }
 
     // 配方名最后一段 == 材质名（ASCII 大小写不敏感）
-    bool RecipeMatchesMaterialName(const mtl::MaterialRecipe &recipe, const std::string &material_name)
+    bool RecipeMatchesMaterialName(const ::hgl::mtl::MaterialRecipe &recipe, const std::string &material_name)
     {
         const std::string &full = recipe.recipe_name;
         const size_t dot = full.find_last_of('.');
@@ -963,8 +967,8 @@ bool ResolveSelfContainedModelMaterials(
 
     // 3. 配方集合：只认注册表 —— 索引口径命中的路径先问表，空手回退
     //    「注册表全量 + 目录前缀过滤」。本函数永不触发装载（碰盘由调用方负责）。
-    std::vector<const mtl::MaterialRecipe *> dir_recipes;
-    const mtl::MaterialRecipeRegistry *registry = ctx.GetMaterialRecipeRegistry();
+    std::vector<const ::hgl::mtl::MaterialRecipe *> dir_recipes;
+    const ::hgl::mtl::MaterialRecipeRegistry *registry = ctx.GetMaterialRecipeRegistry();
     if (!registry)
     {
         MLogError(LoadStaticMesh,
@@ -980,7 +984,7 @@ bool ResolveSelfContainedModelMaterials(
         {
             const OSString path = idx_root + OS_TEXT("/") +
                                   hgl::ToOSString(recipe_entries[i]->physical_path);
-            const mtl::MaterialRecipeAsset *asset = registry->FindAssetByPath(path);
+            const ::hgl::mtl::MaterialRecipeAsset *asset = registry->FindAssetByPath(path);
             if (asset) dir_recipes.push_back(&asset->GetRecipe());
         }
     }
@@ -988,7 +992,7 @@ bool ResolveSelfContainedModelMaterials(
     {
         for (int i = 0; i < registry->GetCount(); ++i)
         {
-            const mtl::MaterialRecipeAsset *asset = registry->GetAssetAt(i);
+            const ::hgl::mtl::MaterialRecipeAsset *asset = registry->GetAssetAt(i);
             if (asset && HasOsCharPrefixI(asset->GetSourcePath().c_str(), model_dir.c_str()))
                 dir_recipes.push_back(&asset->GetRecipe());
         }
@@ -1003,7 +1007,7 @@ bool ResolveSelfContainedModelMaterials(
     // 4. 材质数据块：同样只认注册表 —— 索引口径先问表；空手回退 hint 直查 /
     //    「注册表全量 + 目录前缀 + 块扩展名」过滤。命中判据与车道落地键同源
     //    （`FindAssetByPath` 折叠绝对路径/大小写/分隔符，口径拼写差异无害）。
-    mtl::MaterialDataBlockRegistry *blocks = ctx.GetMaterialDataBlockRegistry();
+    ::hgl::mtl::MaterialDataBlockRegistry *blocks = ctx.GetMaterialDataBlockRegistry();
     GlobalSSBOBufferRegistry       *pool   = ctx.GetGlobalSSBOBufferRegistry();
     if (!blocks || !pool)
     {
@@ -1070,7 +1074,7 @@ bool ResolveSelfContainedModelMaterials(
             int found = 0;
             for (int i = 0; i < blocks->GetCount(); ++i)
             {
-                mtl::MaterialDataBlockAsset *b = blocks->GetAssetAt(i);
+                ::hgl::mtl::MaterialDataBlockAsset *b = blocks->GetAssetAt(i);
                 if (!b || b->GetSourcePath().IsEmpty())
                     continue;
                 if (!HasOsCharPrefixI(b->GetSourcePath().c_str(), model_dir.c_str()))
@@ -1108,8 +1112,8 @@ bool ResolveSelfContainedModelMaterials(
 
     for (size_t i = 0; i < count; ++i)
     {
-        const mtl::MaterialRecipe *picked = nullptr;
-        for (const mtl::MaterialRecipe *r : dir_recipes)
+        const ::hgl::mtl::MaterialRecipe *picked = nullptr;
+        for (const ::hgl::mtl::MaterialRecipe *r : dir_recipes)
         {
             if (RecipeMatchesMaterialName(*r, material_names[i]))
             {
@@ -1215,9 +1219,9 @@ bool BuildSelfContainedModelMaterials(
     IndexProbe probe;
     bool landed_from_index = false;
     bool blocks_from_index = false;
-    mtl::MaterialRecipeRegistry    *registry = ctx.GetMaterialRecipeRegistry();
-    mtl::MaterialDataBlockRegistry *blocks   = ctx.GetMaterialDataBlockRegistry();
-    mtl::MaterialAsyncLoadLane     *lane     = ctx.GetMaterialAsyncLoadLane();
+    ::hgl::mtl::MaterialRecipeRegistry    *registry = ctx.GetMaterialRecipeRegistry();
+    ::hgl::mtl::MaterialDataBlockRegistry *blocks   = ctx.GetMaterialDataBlockRegistry();
+    ::hgl::mtl::MaterialAsyncLoadLane     *lane     = ctx.GetMaterialAsyncLoadLane();
     const bool use_lane = (registry || blocks) && lane && lane->EnsureStarted();
 
     // 原地泵送：IO 完成回调 + 车道解析成品提交，直到在途清零（或预算耗尽）。
@@ -1393,4 +1397,4 @@ bool BuildSelfContainedModelMaterials(
     return true;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

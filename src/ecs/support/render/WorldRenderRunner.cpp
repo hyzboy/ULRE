@@ -48,14 +48,16 @@
 #include <hgl/log/Log.h>
 #include <hgl/sync/Mutex.h>
 
+
+
 namespace hgl::ecs
 {
     namespace
     {
         struct ScheduledTargetSetup
         {
-            graph::IRenderTarget *target = nullptr;
-            graph::RenderPassOptions options;
+            vk::IRenderTarget *target = nullptr;
+            vk::RenderPassOptions options;
             FramePassScheduler::GraphicsRecordFn record = nullptr;
             void *record_user_data = nullptr;
             // 批次 C1：调用方声明的真实资源使用（nullptr = 本步无额外声明，
@@ -74,8 +76,8 @@ namespace hgl::ecs
         // C5：附件初态优先取调度器的**帧快照**（pending → committed → 本帧声明初态），
         // 不再把对象上的 `GetImageLayout()` 当成帧内唯一事实。
         VkImageLayout FrameAttachmentInitialLayout(FramePassScheduler &scheduler,
-                                                   graph::IRenderTarget *target,
-                                                   graph::Texture2D *texture)
+                                                   vk::IRenderTarget *target,
+                                                   vk::Texture2D *texture)
         {
             if(!texture)
                 return VK_IMAGE_LAYOUT_UNDEFINED;
@@ -127,7 +129,7 @@ namespace hgl::ecs
                         return false;
                     }
 
-                    graph::SyncImageSubresource range;
+                    vk::SyncImageSubresource range;
                     range.aspect      = use.aspect ? use.aspect : use.texture->GetAspect();
                     range.base_mip    = use.base_mip;
                     range.level_count = use.level_count ? use.level_count : 1u;
@@ -163,7 +165,7 @@ namespace hgl::ecs
             {
                 for(uint32_t i=0;i<setup->target->GetColorCount();++i)
                 {
-                    graph::Texture2D *texture = setup->target->GetColorTexture(i);
+                    vk::Texture2D *texture = setup->target->GetColorTexture(i);
                     const VkImageLayout initial_layout = FrameAttachmentInitialLayout(
                         scheduler,setup->target,texture);
                     const FramePassTextureHandle handle = scheduler.TrackTexture(texture,initial_layout);
@@ -184,7 +186,7 @@ namespace hgl::ecs
 
             if(setup->options.bind_depth && setup->target->hasDepth())
             {
-                graph::Texture2D *texture = setup->target->GetDepthTexture();
+                vk::Texture2D *texture = setup->target->GetDepthTexture();
                 // C5：与 color 分支同理，初态取帧快照而非热读对象布局。
                 const VkImageLayout initial_layout = FrameAttachmentInitialLayout(
                     scheduler,setup->target,texture);
@@ -210,13 +212,13 @@ namespace hgl::ecs
             return true;
         }
 
-        bool RecordScheduledTarget(graph::RenderCmdBuffer *cmd,void *user_data)
+        bool RecordScheduledTarget(vk::RenderCmdBuffer *cmd,void *user_data)
         {
             auto *setup = static_cast<ScheduledTargetSetup *>(user_data);
             return setup && setup->record && setup->record(cmd,setup->record_user_data);
         }
 
-        bool RecordDrawOnlyPass(graph::RenderCmdBuffer *,void *user_data)
+        bool RecordDrawOnlyPass(vk::RenderCmdBuffer *,void *user_data)
         {
             auto *draw = static_cast<RenderDrawOnlyContext *>(user_data);
             if(!draw || !draw->runner)
@@ -242,7 +244,7 @@ namespace hgl::ecs
         };
 
         void RecordTransparentPrimitiveOverride(System *,
-                                                graph::RenderCmdBuffer *cmd,
+                                                vk::RenderCmdBuffer *cmd,
                                                 float,
                                                 void *user_data)
         {
@@ -252,7 +254,7 @@ namespace hgl::ecs
                     setup->context,cmd);
         }
 
-        bool RecordScheduledPrimitivePass(graph::RenderCmdBuffer *cmd,
+        bool RecordScheduledPrimitivePass(vk::RenderCmdBuffer *cmd,
                                           void *user_data)
         {
             auto *setup = static_cast<ScheduledPrimitivePassSetup *>(user_data);
@@ -456,7 +458,7 @@ namespace hgl::ecs
         if (!context)
             return facts;
 
-        graph::IRenderTarget *target = context->Environment().GetRenderTarget();
+        vk::IRenderTarget *target = context->Environment().GetRenderTarget();
         if (!target)
             return facts;
 
@@ -552,7 +554,7 @@ namespace hgl::ecs
         render_submission_serial = 0;
     }
 
-    void WorldRenderRunner::OnSwapchainTargetChanged(graph::IRenderTarget *target)
+    void WorldRenderRunner::OnSwapchainTargetChanged(vk::IRenderTarget *target)
     {
         frame_pass_scheduler.ClearTrackedResources();
         if (context)
@@ -562,13 +564,13 @@ namespace hgl::ecs
         }
     }
 
-    void WorldRenderRunner::BindRetirementClockQueue(graph::IRenderTarget *target)
+    void WorldRenderRunner::BindRetirementClockQueue(vk::IRenderTarget *target)
     {
         if (!context)
             return;
 
-        graph::DeviceQueue *queue = target ? target->GetQueue() : nullptr;
-        graph::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
+        vk::DeviceQueue *queue = target ? target->GetQueue() : nullptr;
+        scene::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
         if (!graphics)
             return;
 
@@ -582,7 +584,7 @@ namespace hgl::ecs
             geometry_registry->SetRetireClockQueue(queue);
     }
 
-    void WorldRenderRunner::OnRenderTargetResized(graph::IRenderTarget *target, uint32 width, uint32 height)
+    void WorldRenderRunner::OnRenderTargetResized(vk::IRenderTarget *target, uint32 width, uint32 height)
     {
         if (context && target && context->Environment().GetRenderTarget() == target)
         {
@@ -628,7 +630,7 @@ namespace hgl::ecs
         context->GetComponents<GPUModelRefComponent>(model_refs);
         for (GPUModelRefComponent *ref : model_refs)
         {
-            if (!ref || ref->GetTemplateID() == graph::ssbo::kInvalidModelTemplateID)
+            if (!ref || ref->GetTemplateID() == scene::ssbo::kInvalidModelTemplateID)
                 continue;
 
             if (HasPendingMaterialResources(ref->GetOwner()))
@@ -686,7 +688,7 @@ namespace hgl::ecs
         // 最外层入口提前退出：中止已 PrepareFrame 的外层帧上下文（未起帧时 AbortFrame 自noop）。
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if (managed_frame_depth == 1)
-            graph::DebugSnapshotGPU::AbortFrame(GetRenderDiagnosticWorldID(), capture_epoch_id);
+            vk::DebugSnapshotGPU::AbortFrame(GetRenderDiagnosticWorldID(), capture_epoch_id);
 #endif
         if (managed_frame_depth > 0)
             --managed_frame_depth;
@@ -722,9 +724,9 @@ namespace hgl::ecs
         if (outermost)
         {
             if (success)
-                graph::DebugSnapshotGPU::EndOuterFrame();
+                vk::DebugSnapshotGPU::EndOuterFrame();
             else
-                graph::DebugSnapshotGPU::AbortFrame(GetRenderDiagnosticWorldID(), capture_epoch_id);
+                vk::DebugSnapshotGPU::AbortFrame(GetRenderDiagnosticWorldID(), capture_epoch_id);
         }
 #else
         (void)outermost;
@@ -732,7 +734,7 @@ namespace hgl::ecs
 #endif
     }
 
-    bool WorldRenderRunner::BeginManagedRenderFrame(float deltaTime, const bool need_swapchain_acquire, const graph::RenderPassOptions *options)
+    bool WorldRenderRunner::BeginManagedRenderFrame(float deltaTime, const bool need_swapchain_acquire, const vk::RenderPassOptions *options)
     {
         // P3 捕获代次：仅最外层主帧入口分配进程级唯一 epoch；嵌套 CSM/离屏帧继承，
         // 保证本帧（含全部嵌套派生帧）所有边界证据共享同一代次（§3.2）。
@@ -762,7 +764,7 @@ namespace hgl::ecs
         // 由首个作用域 BeginFrame 以真实值校正。嵌套帧不重复准备。
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if (managed_frame_depth == 1)
-            graph::DebugSnapshotGPU::PrepareFrame(GetRenderDiagnosticWorldID(), capture_epoch_id,
+            vk::DebugSnapshotGPU::PrepareFrame(GetRenderDiagnosticWorldID(), capture_epoch_id,
                                                   render_frame_cache.frame_serial, 0u);
 #endif
 
@@ -821,19 +823,19 @@ namespace hgl::ecs
         SetCurrentRenderCmd(render_core->GetRenderCmd());
         auto *target = context->Environment().GetRenderTarget();
         PrepareRenderPassSetup(target ? target->GetCurrentFrameIndex() : 0u, deltaTime);
-        frame_render_options = options ? *options : graph::RenderPassOptions{};
+        frame_render_options = options ? *options : vk::RenderPassOptions{};
 
         // 帧作用域：身份与开关在进入时确定；提交结果在 EndManagedRenderFrame 收口。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        graph::SyncTrace::RefreshEnabledFromChannel();
-        graph::SyncTrace::BeginFrame(GetRenderDiagnosticWorldID(), render_frame_cache.frame_serial);
+        vk::SyncTrace::RefreshEnabledFromChannel();
+        vk::SyncTrace::BeginFrame(GetRenderDiagnosticWorldID(), render_frame_cache.frame_serial);
         // 附件捕获（独立源深度）与 HZB 缓冲捕获共用此真实帧身份，供 D4 同帧绑定。
-        graph::DebugCaptureQueue::SetFrameSource(GetRenderDiagnosticWorldID(), render_frame_cache.frame_serial);
+        vk::DebugCaptureQueue::SetFrameSource(GetRenderDiagnosticWorldID(), render_frame_cache.frame_serial);
 
         // P3：按 Pass 边界快照开启帧作用域（无活跃请求/DebugBridge 关闭时返回 0，零 GPU
         // 工作）。嵌套 CSM/离屏帧继承外层已起帧请求；压栈保存外层令牌，End 时弹栈恢复。
         snapshot_token_stack.Add(snapshot_frame_token);
-        snapshot_frame_token = graph::DebugSnapshotGPU::BeginFrame(
+        snapshot_frame_token = vk::DebugSnapshotGPU::BeginFrame(
             GetRenderDiagnosticWorldID(), capture_epoch_id,
             render_frame_cache.frame_serial,
             target ? target->GetCurrentFrameIndex() : 0u,
@@ -850,7 +852,7 @@ namespace hgl::ecs
             // 没有 render_core 也结束了这个托管帧：解除冻结，避免快照跨帧残留。
             fixed_path_snapshot.frozen = false;
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            graph::DebugSnapshotGPU::OnRecordAborted(snapshot_frame_token);
+            vk::DebugSnapshotGPU::OnRecordAborted(snapshot_frame_token);
 #endif
             FinishManagedFrame(false);
             return false;
@@ -871,28 +873,28 @@ namespace hgl::ecs
         {
             // 录制阶段就被中止，根本没走到提交——不能记成 Failed。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            graph::SyncTrace::MarkRecordAborted();
-            graph::SyncTrace::EndFrame(graph::SyncSubmitStatus::NotSubmitted);
+            vk::SyncTrace::MarkRecordAborted();
+            vk::SyncTrace::EndFrame(vk::SyncSubmitStatus::NotSubmitted);
 #endif
             // R2：录制中止 ⇒ 帧内 pending 一律作废（含已在帧中提交的离屏 RT 的
             // 跨帧状态——无法证明主命令缓冲的前提成立，保守回 UNKNOWN）。
             frame_pass_scheduler.PublishCommittedState(false);
             // P2：录制中止 ⇒ 本帧快照成员显式 record_aborted，绝不静默丢弃。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            graph::DebugSnapshotGPU::OnRecordAborted(snapshot_frame_token);
+            vk::DebugSnapshotGPU::OnRecordAborted(snapshot_frame_token);
 #endif
             FinishManagedFrame(false);
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            hgl::graph::FrameDebugger::CommitHeldPipelineInspection(
+            hgl::vk::FrameDebugger::CommitHeldPipelineInspection(
                 GetRenderDiagnosticWorldID(),
                 render_frame_cache.frame_serial,
-                hgl::graph::FrameDebugger::CullDiagnosticsUpdate{});
+                hgl::vk::FrameDebugger::CullDiagnosticsUpdate{});
 #endif
             return false;
         }
 
         bool submitted = false;
-        graph::SyncSubmitStatus queue_submit = graph::SyncSubmitStatus::Unknown;
+        vk::SyncSubmitStatus queue_submit = vk::SyncSubmitStatus::Unknown;
         {
             FrameProfileSpan submit_span(FrameProfileSlot::SubmitPresent);
             submitted = SubmitFrameToRenderTarget(deltaTime, &queue_submit);
@@ -911,7 +913,7 @@ namespace hgl::ecs
                     submitted);
                 // P4：主视图 inline 剔除读回在真实提交后发布，flag 取队列提交结果。
                 cull_system->PublishMainCullDiagnostics(
-                    queue_submit == graph::SyncSubmitStatus::Submitted);
+                    queue_submit == vk::SyncSubmitStatus::Submitted);
 #endif
             }
         }
@@ -925,7 +927,7 @@ namespace hgl::ecs
         if (IsMainFrameTopologyPass())
         {
 #if ULRE_ENABLE_PROFILING
-            hgl::graph::FrameDebugger::PipelineInspectionSnapshot timings{};
+            hgl::vk::FrameDebugger::PipelineInspectionSnapshot timings{};
             timings.scene_prepass_us = FrameProfiler::GetUs(FrameProfileSlot::ScenePrePass);
             timings.pre_begin_frame_us = FrameProfiler::GetUs(FrameProfileSlot::PreBeginFrame);
             timings.transform_submit_us = FrameProfiler::GetUs(FrameProfileSlot::TransformSubmit);
@@ -945,7 +947,7 @@ namespace hgl::ecs
             timings.vram_readback_other = render_frame_cache.vram_readback_other;
 #endif
 
-            hgl::graph::FrameDebugger::CullDiagnosticsUpdate cull_update;
+            hgl::vk::FrameDebugger::CullDiagnosticsUpdate cull_update;
             if (auto cull_system = context->GetSystem<GPUCullSystem>())
             {
                 const CullDiagnostics diag = cull_system->CollectCullDiagnostics();
@@ -966,18 +968,18 @@ namespace hgl::ecs
                 cull_update.hzb_build_mask        = diag.hzb_build_mask;
                 cull_update.hzb_reduce_count      = diag.hzb_reduce_count;
             }
-            hgl::graph::FrameDebugger::CommitHeldPipelineInspection(
+            hgl::vk::FrameDebugger::CommitHeldPipelineInspection(
                 GetRenderDiagnosticWorldID(),
                 render_frame_cache.frame_serial,
                 cull_update);
 
 #if ULRE_ENABLE_PROFILING
-            hgl::graph::FrameDebugger::UpdatePipelineInspectionTimings(
+            hgl::vk::FrameDebugger::UpdatePipelineInspectionTimings(
                 GetRenderDiagnosticWorldID(),
                 render_frame_cache.frame_serial,
                 timings);
 
-            hgl::graph::FrameDebugger::CpuProfileSnapshot cpu_profile;
+            hgl::vk::FrameDebugger::CpuProfileSnapshot cpu_profile;
             cpu_profile.valid = true;
             cpu_profile.frame_time_us = FrameProfiler::SumUs();
             cpu_profile.scene_prepass_us = timings.scene_prepass_us;
@@ -1005,26 +1007,26 @@ namespace hgl::ecs
             cpu_profile.vram_readback_batch = render_frame_cache.vram_readback_batch;
             cpu_profile.vram_readback_other = render_frame_cache.vram_readback_other;
 
-            hgl::graph::FrameDebugger::SetCpuProfile(cpu_profile);
+            hgl::vk::FrameDebugger::SetCpuProfile(cpu_profile);
 #endif
         }
 #endif
 
         // R2：跨帧状态只在**真实 queue submit 成功**后发布为 committed；
         // 失败/未知一律丢弃 pending 并作废被触及项，下一帧退回声明初态（UNKNOWN）。
-        // 放在 SyncTrace::EndFrame 之前：两者共享同一事实来源。
+        // 放在 vk::SyncTrace::EndFrame 之前：两者共享同一事实来源。
         frame_pass_scheduler.PublishCommittedState(
-            queue_submit == graph::SyncSubmitStatus::Submitted);
+            queue_submit == vk::SyncSubmitStatus::Submitted);
 
         // R3：trace 记录**队列提交**真实结果，不再用"提交+present+重建"合成 bool
         //（旧写法把「队列成功、present 失败」记成 Failed、把「队列失败、重建成功」
         //  记成 Submitted）。拿不到事实来源时保持 Unknown，绝不假 PASS/FAIL。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        graph::SyncTrace::EndFrame(queue_submit);
+        vk::SyncTrace::EndFrame(queue_submit);
 
         // P3：关闭本帧快照作用域（未执行 pass → Missing；提交证据已在 OnSubmit 绑定）。
         // 嵌套帧仅弹出作用域；最外层帧随后由 FinishManagedFrame 统一收口外层帧上下文。
-        graph::DebugSnapshotGPU::EndFrame(snapshot_frame_token);
+        vk::DebugSnapshotGPU::EndFrame(snapshot_frame_token);
 #endif
         FinishManagedFrame(true);
 
@@ -1037,7 +1039,7 @@ namespace hgl::ecs
     void WorldRenderRunner::EmitShadowCoverageTable()
     {
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        graph::SyncTraceReadLease lease;
+        vk::SyncTraceReadLease lease;
 
         const uint64_t world_id = GetRenderDiagnosticWorldID();
 
@@ -1061,7 +1063,7 @@ namespace hgl::ecs
                          frame_pass_scheduler.GetLastAbortReason()));
         }
 
-        if(!graph::SyncTrace::AcquireFrame(world_id,render_frame_cache.frame_serial,lease))
+        if(!vk::SyncTrace::AcquireFrame(world_id,render_frame_cache.frame_serial,lease))
         {
             GLogInfo("[SYNC-SHADOW] capture unavailable world=%llu serial=%llu plan_status=%u plan=%u",
                      static_cast<unsigned long long>(world_id),
@@ -1080,12 +1082,12 @@ namespace hgl::ecs
             if(frame_pass_scheduler.IsPassCompute(i))
                 compute_passes[compute_count++] = i;
 
-        graph::SyncContrastOptions options;
+        vk::SyncContrastOptions options;
         options.compute_pass_indices = compute_passes;
         options.compute_pass_count   = compute_count;
 
-        graph::SyncContrastReport report;
-        graph::BuildSyncContrast(frame_pass_scheduler.GetShadowPlanBarriers(),
+        vk::SyncContrastReport report;
+        scene::BuildSyncContrast(frame_pass_scheduler.GetShadowPlanBarriers(),
                                  frame_pass_scheduler.GetShadowPlanFailures(),
                                  frame_pass_scheduler.GetShadowPlanStatus(),
                                  lease.Get(),
@@ -1109,7 +1111,7 @@ namespace hgl::ecs
 
         for(uint32_t i=0;i<report.missing_detail_count;++i)
         {
-            const graph::SyncContrastDetail &detail = report.missing[i];
+            const vk::SyncContrastDetail &detail = report.missing[i];
             GLogInfo("[SYNC-SHADOW]   missing resource=0x%llx kind=%u reason=0x%x",
                      static_cast<unsigned long long>(detail.resource),
                      detail.kind,detail.reason);
@@ -1117,7 +1119,7 @@ namespace hgl::ecs
 
         for(uint32_t i=0;i<report.extra_detail_count;++i)
         {
-            const graph::SyncContrastDetail &detail = report.extra[i];
+            const vk::SyncContrastDetail &detail = report.extra[i];
             GLogInfo("[SYNC-SHADOW]   extra resource=0x%llx kind=%u pass=%s",
                      static_cast<unsigned long long>(detail.resource),
                      detail.kind,
@@ -1128,7 +1130,7 @@ namespace hgl::ecs
 
         for(uint32_t i=0;i<report.failure_detail_count;++i)
         {
-            const graph::SyncContrastDetail &detail = report.failures[i];
+            const vk::SyncContrastDetail &detail = report.failures[i];
             GLogInfo("[SYNC-SHADOW]   plan-failure use=%u status=%u detail=%u",
                      detail.pass_index,detail.reason,detail.kind);
         }
@@ -1161,7 +1163,7 @@ namespace hgl::ecs
         RunRenderSystemsInRange(minPhase, maxPhase, deltaTime);
     }
 
-    void WorldRenderRunner::RenderDrawOnly(graph::RenderCmdBuffer* cmd, float deltaTime)
+    void WorldRenderRunner::RenderDrawOnly(vk::RenderCmdBuffer* cmd, float deltaTime)
     {
         if (!context || !context->IsActive())
             return;
@@ -1186,17 +1188,17 @@ namespace hgl::ecs
         /* R3-D（§4.6）：把调度器声明的 pass 租约并入交换链主事务。
          * 只有交换链目标需要这一步 —— 离屏目标的事务在 R3-C 里已按各自附件建好。
          * 这里用 dynamic_cast 与 `AcquireSwapchainImage()` 等处取目标的方式保持一致。 */
-        auto *swapchain_rt = dynamic_cast<graph::SwapchainRenderTarget *>(
+        auto *swapchain_rt = dynamic_cast<vk::SwapchainRenderTarget *>(
             context->Environment().GetRenderTarget());
         if(!swapchain_rt)
             return;
 
         const uint32_t use_count = frame_pass_scheduler.GetTextureUseCount();
 
-        ValueArray<graph::Texture2D *> leases;
+        ValueArray<vk::Texture2D *> leases;
         for(uint32_t i = 0u; i < use_count; ++i)
         {
-            graph::Texture2D *texture = frame_pass_scheduler.GetTextureUseTexture(i);
+            vk::Texture2D *texture = frame_pass_scheduler.GetTextureUseTexture(i);
             if(texture)
                 leases.Add(texture);
         }
@@ -1209,7 +1211,7 @@ namespace hgl::ecs
          *
          * 取的是 `UseBufferGroup` 与影子通道声明的**并集**：两者都对应真实的 GPU 访问，
          * 只取一半会让活跃帧的覆盖率取决于调用方用了哪套 API，而不是资源是否被碰过。
-         * 身份必须是**生产者的本体身份**（`BufferOwner` 沿声明传进同步登记的
+         * 身份必须是**生产者的本体身份**（`vk::BufferOwner` 沿声明传进同步登记的
          * `authority_identity`）：只拿原生 `VkBuffer` 的声明保持未知，覆盖游标据此
          * 返回 false，本函数就不覆盖它 —— 用同步规划身份或硬凑一个键都会让同一个
          * buffer 在账本里出现第二种身份，污染覆盖口径。 */
@@ -1218,13 +1220,13 @@ namespace hgl::ecs
         if(legacy_count == 0u && shadow_count == 0u)
             return;
 
-        ValueArray<graph::SwapchainAdvisoryBufferLease> buffer_leases;
+        ValueArray<vk::SwapchainAdvisoryBufferLease> buffer_leases;
         for(uint32_t list = 0u; list < 2u; ++list)
         {
             const uint32_t count = (list == 0u) ? legacy_count : shadow_count;
             for(uint32_t i = 0u; i < count; ++i)
             {
-                graph::ResourceIdentity identity;
+                vk::ResourceIdentity identity;
                 bool is_write = false;
                 const bool located = (list == 0u)
                     ? frame_pass_scheduler.GetBufferUseIdentity(i,identity,is_write)
@@ -1237,7 +1239,7 @@ namespace hgl::ecs
                 bool duplicate = false;
                 for(int k = 0; k < buffer_leases.GetCount(); ++k)
                 {
-                    if(graph::SameResourceIdentity(buffer_leases[k].key,identity))
+                    if(scene::SameResourceIdentity(buffer_leases[k].key,identity))
                     {
                         duplicate = true;
                         break;
@@ -1246,11 +1248,11 @@ namespace hgl::ecs
                 if(duplicate)
                     continue;
 
-                graph::SwapchainAdvisoryBufferLease lease;
+                vk::SwapchainAdvisoryBufferLease lease;
                 lease.key = identity;
                 // 声明里带写意图就记 Write；Write 与 Read 引用在退休语义上都算「事务持有该键」，
                 // 但 Write 更真实地描述当前访问。
-                lease.usage = is_write ? graph::ResourceUsage::Write : graph::ResourceUsage::Read;
+                lease.usage = is_write ? vk::ResourceUsage::Write : vk::ResourceUsage::Read;
                 buffer_leases.Add(lease);
             }
         }
@@ -1269,8 +1271,8 @@ namespace hgl::ecs
         if(!context || !context->IsActive() || !render_core || !name || !record)
             return false;
 
-        graph::IRenderTarget *target = context->Environment().GetRenderTarget();
-        graph::RenderCmdBuffer *cmd = current_render_cmd
+        vk::IRenderTarget *target = context->Environment().GetRenderTarget();
+        vk::RenderCmdBuffer *cmd = current_render_cmd
                                     ? current_render_cmd
                                     : render_core->GetRenderCmd();
         if(!target || !cmd)
@@ -1368,7 +1370,7 @@ namespace hgl::ecs
         if(!context)
             return false;
 
-        graph::IRenderTarget *target = context->Environment().GetRenderTarget();
+        vk::IRenderTarget *target = context->Environment().GetRenderTarget();
         auto cull_system = context->GetSystem<GPUCullSystem>();
 
         // 冻结为固定 MRT 路径时，单 pass 主帧不是合法的降级形态：直接拒绝，
@@ -1399,8 +1401,8 @@ namespace hgl::ecs
             || PassScope().IsShadowPass())
             return false;
 
-        graph::IRenderTarget *target = context->Environment().GetRenderTarget();
-        graph::RenderCmdBuffer *cmd = current_render_cmd
+        vk::IRenderTarget *target = context->Environment().GetRenderTarget();
+        vk::RenderCmdBuffer *cmd = current_render_cmd
                                     ? current_render_cmd
                                     : render_core->GetRenderCmd();
         auto cull_system = context->GetSystem<GPUCullSystem>();
@@ -1415,24 +1417,24 @@ namespace hgl::ecs
         if(target->GetColorCount()>0)
             cmd->SetClearColor(0,target->GetClearColor());
 
-        graph::RenderPassOptions early_depth_options = frame_render_options;
+        vk::RenderPassOptions early_depth_options = frame_render_options;
         early_depth_options.bind_color = false;
         early_depth_options.load_color = false;
         early_depth_options.bind_depth = true;
         early_depth_options.load_depth = false;
         early_depth_options.depth_read_only = false;
 
-        graph::RenderPassOptions late_depth_options = early_depth_options;
+        vk::RenderPassOptions late_depth_options = early_depth_options;
         late_depth_options.load_depth = true;
 
-        graph::RenderPassOptions unified_options = frame_render_options;
+        vk::RenderPassOptions unified_options = frame_render_options;
         unified_options.bind_color = true;
         unified_options.load_color = false;
         unified_options.bind_depth = true;
         unified_options.load_depth = true;
         unified_options.depth_read_only = true;
 
-        graph::RenderPassOptions transparent_options = frame_render_options;
+        vk::RenderPassOptions transparent_options = frame_render_options;
         transparent_options.bind_color = true;
         transparent_options.load_color = true;
         transparent_options.bind_depth = true;
@@ -1586,8 +1588,8 @@ namespace hgl::ecs
             return false;
         }
 
-        graph::IRenderTarget *frame_target = context->Environment().GetRenderTarget();
-        graph::RenderCmdBuffer *cmd = current_render_cmd
+        vk::IRenderTarget *frame_target = context->Environment().GetRenderTarget();
+        vk::RenderCmdBuffer *cmd = current_render_cmd
                                     ? current_render_cmd
                                     : render_core->GetRenderCmd();
         if(!frame_target || !cmd)
@@ -1597,7 +1599,7 @@ namespace hgl::ecs
             return false;
         }
 
-        ValueArray<graph::RenderPassOptions> options;
+        ValueArray<vk::RenderPassOptions> options;
         ValueArray<ScheduledTargetSetup> setups;
         options.Reserve(static_cast<uint32_t>(test_mrt_executed_steps.GetCount()));
         setups.Reserve(static_cast<uint32_t>(test_mrt_executed_steps.GetCount()));
@@ -1605,7 +1607,7 @@ namespace hgl::ecs
         for(const uint32_t index:test_mrt_executed_steps)
         {
             const TestMRTStep &step = steps[index];
-            graph::IRenderTarget *target = step.target ? step.target : frame_target;
+            vk::IRenderTarget *target = step.target ? step.target : frame_target;
             if(!target || !step.record)
             {
                 GLogError(u8"[WorldRenderRunner] TestMRT 步骤 '%s' 缺少目标或录制回调",
@@ -1632,7 +1634,7 @@ namespace hgl::ecs
         for(uint32_t i=0u;i<static_cast<uint32_t>(test_mrt_executed_steps.GetCount());++i)
         {
             const TestMRTStep &step = steps[test_mrt_executed_steps[i]];
-            graph::IRenderTarget *target = step.target ? step.target : frame_target;
+            vk::IRenderTarget *target = step.target ? step.target : frame_target;
 
             ScheduledTargetSetup setup;
             setup.target = target;
@@ -1680,7 +1682,7 @@ namespace hgl::ecs
             }
         }
 
-        const graph::RenderPassOptions &last_options = setups.GetCount()>0
+        const vk::RenderPassOptions &last_options = setups.GetCount()>0
                                                      ? setups[static_cast<uint32_t>(setups.GetCount())-1u].options
                                                      : frame_render_options;
         if(!pass_ok || !render_core->CompleteScheduledRenderPass(
@@ -1708,24 +1710,24 @@ namespace hgl::ecs
         uint64_t probe_draw_ns = 0;
         uint64_t probe_submit_ns = 0;
 
-        graph::IRenderTarget *rt = req.target;
+        vk::IRenderTarget *rt = req.target;
         if (!rt)
         {
             GLogError("[WorldRenderRunner::RenderTo] render target is null");
             return false;
         }
 
-        graph::IRenderTarget *saved_target = context->Environment().GetRenderTarget();
+        vk::IRenderTarget *saved_target = context->Environment().GetRenderTarget();
 
         if (saved_target)
         {
-            if (graph::Semaphore *main_lane = saved_target->GetMainLane())
+            if (vk::Semaphore *main_lane = saved_target->GetMainLane())
             {
                 const uint64_t main_value = saved_target->GetMainLaneValue();
 
                 if (main_value > 0)
                 {
-                    const graph::SemaphoreSubmit main_wait = graph::SemaphoreSubmit::Wait(main_lane, main_value);
+                    const vk::SemaphoreSubmit main_wait = vk::SemaphoreSubmit::Wait(main_lane, main_value);
                     SetSubmitWaits(&main_wait, 1);
 
                     static bool s_a1_wait_logged = false;
@@ -1750,7 +1752,7 @@ namespace hgl::ecs
             rt->SetClearColor(req.clear);
 
         auto rts = context->GetSystem<RenderTargetSystem>();
-        graph::IRenderTarget *rts_saved = rts ? rts->GetRenderTarget() : nullptr;
+        vk::IRenderTarget *rts_saved = rts ? rts->GetRenderTarget() : nullptr;
         if (rts)
             rts->SetRenderTarget(rt);
 
@@ -1762,12 +1764,12 @@ namespace hgl::ecs
         struct RenderToStateGuard
         {
             WorldRenderRunner* runner;
-            graph::IRenderTarget* saved_target;
-            graph::IRenderTarget* current_rt;
+            vk::IRenderTarget* saved_target;
+            vk::IRenderTarget* current_rt;
             const hgl::Color4f saved_clear;
             bool restore_clear;
             RenderTargetSystem* rts;
-            graph::IRenderTarget* rts_saved;
+            vk::IRenderTarget* rts_saved;
             CameraSystem* cs;
             bool use_override;
 
@@ -1844,7 +1846,7 @@ namespace hgl::ecs
             }
         }
 
-        graph::RenderPassOptions pass_options;
+        vk::RenderPassOptions pass_options;
         pass_options.load_depth = req.load_depth;
         pass_options.use_scissor = req.use_scissor;
         pass_options.scissor = req.scissor;
@@ -1852,7 +1854,7 @@ namespace hgl::ecs
         pass_options.clear_depth_value = 0.0f;
         pass_options.cull_mode = static_cast<int>(req.cull_mode);
 
-        const graph::RenderPassOptions *p_options =
+        const vk::RenderPassOptions *p_options =
             (req.load_depth || req.use_scissor || req.clear_scissor_depth
              || req.cull_mode != CullMode::Inherit) ? &pass_options : nullptr;
 
@@ -1887,7 +1889,7 @@ namespace hgl::ecs
             if (req.is_shadow_pass)
             {
                 uint32_t shadow_use_refused = 0;
-                const graph::FrameDiag shadow_use_diag =
+                const vk::FrameDiag shadow_use_diag =
                     RecordShadowTargetUses(render_core->GetRenderCmd(), current_target, &shadow_use_refused);
 
                 if (!shadow_use_diag.Ok())
@@ -1900,7 +1902,7 @@ namespace hgl::ecs
                         GLogWarning("[WorldRenderRunner::RenderTo] 阴影附件用途登记被拒 %u 条："
                                     "status=%s reason=%s（放弃本 pass 绘制，避免无账命令）",
                                     shadow_use_refused,
-                                    graph::FrameSubmitStatusName(shadow_use_diag.status), shadow_use_diag.reason);
+                                    scene::FrameSubmitStatusName(shadow_use_diag.status), shadow_use_diag.reason);
                     }
                 }
             }
@@ -1947,7 +1949,7 @@ namespace hgl::ecs
         return ok;
     }
 
-    bool WorldRenderRunner::RenderTo(graph::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime, CullMode cull_mode)
+    bool WorldRenderRunner::RenderTo(vk::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime, CullMode cull_mode)
     {
         TargetPassRequest req;
         req.target           = rt;
@@ -2028,7 +2030,7 @@ namespace hgl::ecs
         {
             if (auto *target = context->Environment().GetRenderTarget())
             {
-                auto *swapchain_rt = dynamic_cast<graph::SwapchainRenderTarget *>(target);
+                auto *swapchain_rt = dynamic_cast<vk::SwapchainRenderTarget *>(target);
                 if (swapchain_rt && swapchain_rt->NeedsResize())
                     return false;
             }
@@ -2049,7 +2051,7 @@ namespace hgl::ecs
         {
             if (auto* target = context->Environment().GetRenderTarget())
             {
-                if (auto swapchain_rt = dynamic_cast<graph::SwapchainRenderTarget*>(target))
+                if (auto swapchain_rt = dynamic_cast<vk::SwapchainRenderTarget*>(target))
                     swapchain_ok = swapchain_rt->NextFrame();
             }
         }
@@ -2164,7 +2166,7 @@ namespace hgl::ecs
         if (!context)
             return;
 
-        graph::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
+        scene::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
         if (!graphics)
             return;
 
@@ -2177,8 +2179,8 @@ namespace hgl::ecs
         //    注册表在门禁未解除时也不会读水位（见 GeometryAssetRegistry::IsBoundedRetireEvidenceActive）。
         //    S3（rh7-open-geometry-gate）走的是另一条通道：不可变提交 token + 完成证明，
         //    由下面的 oracle 逐条查询，与这条 legacy 水位线互不相干。
-        graph::IRenderTarget *target = context->Environment().GetRenderTarget();
-        graph::DeviceQueue    *queue  = target ? target->GetQueue() : nullptr;
+        vk::IRenderTarget *target = context->Environment().GetRenderTarget();
+        vk::DeviceQueue    *queue  = target ? target->GetQueue() : nullptr;
 
         // 纹理本体与 bindless 槽的退休时钟（rh7-texture-bindless-clock-migration）：
         // 与 geometry 取**同一个** DeviceQueue，保证阈值与水位同域（R3-G）。
@@ -2216,7 +2218,7 @@ namespace hgl::ecs
         //    oracle 必须栈上短生命周期 —— 它只存来源裸指针，队列随 RT 重建即失效。
         //    只登记 RT 的图形队列：几何记录的行资源全部由该队列上的绘制命令消费。
         constexpr int kRecordBudgetPerFrame = 64;
-        graph::MultiQueueCompletionOracle geometry_oracle;
+        vk::MultiQueueCompletionOracle geometry_oracle;
         if (queue)
             geometry_oracle.Add(queue);
         geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame, &geometry_oracle);
@@ -2229,17 +2231,17 @@ namespace hgl::ecs
     }
 
     bool WorldRenderRunner::SubmitFrameToRenderTarget(float deltaTime,
-                                                      graph::SyncSubmitStatus *queue_submit)
+                                                      vk::SyncSubmitStatus *queue_submit)
     {
         if (queue_submit)
-            *queue_submit = graph::SyncSubmitStatus::Unknown;
+            *queue_submit = vk::SyncSubmitStatus::Unknown;
 
         if (!context || !context->IsActive())
             return false;
 
         bool submit_ok = false;
         bool submit_system_present = false;
-        graph::SyncSubmitStatus queue_status = graph::SyncSubmitStatus::Unknown;
+        vk::SyncSubmitStatus queue_status = vk::SyncSubmitStatus::Unknown;
 
         RenderSubmit(deltaTime);
 
@@ -2271,9 +2273,9 @@ namespace hgl::ecs
                 // present 失败会错误回退双缓冲，下一帧可能与在飞 GPU 写撞车）。
                 // 状态 Unknown（无跟踪路径）时退回旧合成 bool 语义，避免行为漂移。
                 const bool history_submitted =
-                    queue_status == graph::SyncSubmitStatus::Submitted ? true :
-                    (queue_status == graph::SyncSubmitStatus::Failed ||
-                     queue_status == graph::SyncSubmitStatus::NotSubmitted) ? false
+                    queue_status == vk::SyncSubmitStatus::Submitted ? true :
+                    (queue_status == vk::SyncSubmitStatus::Failed ||
+                     queue_status == vk::SyncSubmitStatus::NotSubmitted) ? false
                                                                           : submit_ok;
                 const bool history_commit_ok =
                     cull_system->CommitPartHistoryFrame(history_submitted);
@@ -2292,12 +2294,12 @@ namespace hgl::ecs
             return false;
 
         auto *target = context->Environment().GetRenderTarget();
-        auto *swapchain_rt = dynamic_cast<graph::SwapchainRenderTarget *>(target);
+        auto *swapchain_rt = dynamic_cast<vk::SwapchainRenderTarget *>(target);
         if (!swapchain_rt || !swapchain_rt->NeedsResize() || !context->Environment().GetGraphicsContext())
             return false;
 
         auto *module_manager = context->Environment().GetGraphicsContext()->GetModuleManager();
-        auto *swapchain_module = module_manager ? module_manager->Get<graph::SwapchainModule>() : nullptr;
+        auto *swapchain_module = module_manager ? module_manager->Get<scene::SwapchainModule>() : nullptr;
         if (!swapchain_module)
             return false;
 

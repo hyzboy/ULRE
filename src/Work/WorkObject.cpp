@@ -14,6 +14,8 @@
 #include<hgl/time/Time.h>
 #include<hgl/utf.h>
 #include<hgl/log/Log.h>
+
+#include<hgl/mtl/MtlCompat.h>
 //#include<iostream>
 
 namespace hgl
@@ -29,7 +31,7 @@ namespace hgl
         world = ctx;
     }
 
-    const graph::mtl::MaterialRecipe *WorkObject::GetRecipe(const char *name)
+    const ::hgl::mtl::MaterialRecipe *WorkObject::GetRecipe(const char *name)
     {
         auto *graphics = GetGraphicsContext();
         if (!graphics)
@@ -41,8 +43,8 @@ namespace hgl
         return graphics->FindOrLoadMaterialRecipe(name);
     }
 
-    const graph::GeometryAsset *WorkObject::GetGeometryAsset(const char *uri,
-                                                             const graph::GeometryVertexFormat *format_override)
+    const scene::GeometryAsset *WorkObject::GetGeometryAsset(const char *uri,
+                                                             const scene::GeometryVertexFormat *format_override)
     {
         auto *graphics = GetGraphicsContext();
         if (!graphics)
@@ -61,22 +63,22 @@ namespace hgl
         return graphics->GetGeometryAssetRegistry()->GetOrLoadURI(ToOSString(uri), format_override);
     }
 
-    graph::Geometry *WorkObject::GetGeometry(const char *uri,
-                                             const graph::GeometryVertexFormat *format_override)
+    scene::Geometry *WorkObject::GetGeometry(const char *uri,
+                                             const scene::GeometryVertexFormat *format_override)
     {
-        const graph::GeometryAsset *asset = GetGeometryAsset(uri, format_override);
+        const scene::GeometryAsset *asset = GetGeometryAsset(uri, format_override);
 
         return asset ? asset->GetGeometry() : nullptr;
     }
 
-    graph::GeometryAssetRegistry *WorkObject::GetGeometryAssetRegistry()const
+    scene::GeometryAssetRegistry *WorkObject::GetGeometryAssetRegistry()const
     {
         auto *graphics = GetGraphicsContext();
         return graphics ? graphics->GetGeometryAssetRegistry() : nullptr;
     }
 
     bool WorkObject::GetMaterialDataBinding(const char *uri, const uint32_t row_index,
-                                            graph::GlobalSSBOBinding &out)
+                                            scene::GlobalSSBOBinding &out)
     {
         if (!uri || !uri[0])
         {
@@ -98,7 +100,7 @@ namespace hgl
             return false;
         }
 
-        return blocks->GetRowBinding(GetManager<graph::GlobalSSBOBufferRegistry>(),
+        return blocks->GetRowBinding(GetManager<scene::GlobalSSBOBufferRegistry>(),
                                      ToOSString(uri), row_index, out);
     }
 
@@ -168,4 +170,4 @@ namespace hgl
     // 系统绘制之前），基类无操作。
 
     // Resource helpers removed. Use RenderContext/GraphicsContext directly.
-}//namespace hgl
+}//namespace hgl::app

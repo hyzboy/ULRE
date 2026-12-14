@@ -53,7 +53,7 @@ namespace hgl::ecs::assembly
 
     bool AdvanceModelAssembly(ECSContext &context,
                               ModelRefComponent &ref,
-                              graph::ModelAssetRegistry *registry,
+                              scene::ModelAssetRegistry *registry,
                               const MaterialRowsProvider &provider)
     {
         if (ref.IsSettled())
@@ -64,12 +64,12 @@ namespace hgl::ecs::assembly
         // 借用把载荷钉住：装配途中 `registry->Clear()` 只能推迟销毁，本帧读到的
         // `asset` 与 `content` 不会在脚下被释放。租约解析失败（表被清空/重建、
         // 域已关闭）⇒ 身份陈旧，按失败收口，绝不用裸指针兜底。
-        graph::ModelAssetRegistry::ModelAssetBorrow asset_borrow =
+        scene::ModelAssetRegistry::ModelAssetBorrow asset_borrow =
             (registry && ref.asset_handle.IsValid())
                 ? registry->BorrowModelAsset(ref.asset_handle)
-                : graph::ModelAssetRegistry::ModelAssetBorrow();
+                : scene::ModelAssetRegistry::ModelAssetBorrow();
 
-        graph::ModelAsset *asset = asset_borrow ? asset_borrow.Get() : nullptr;
+        scene::ModelAsset *asset = asset_borrow ? asset_borrow.Get() : nullptr;
 
         if (ref.asset_handle.IsValid() && !asset)
         {
@@ -127,7 +127,7 @@ namespace hgl::ecs::assembly
             return true;
         }
 
-        const graph::ModelAssetContent &content = asset->GetContent();
+        const scene::ModelAssetContent &content = asset->GetContent();
 
         // ── 段一：骨架（节点树到位即建，一次）──────────────────────────
         if (!ref.skeleton_done)
@@ -160,7 +160,7 @@ namespace hgl::ecs::assembly
         {
             if (!ref.options.material_rows && provider.resolve)
             {
-                const graph::GlobalSSBOBinding *rows = nullptr;
+                const scene::GlobalSSBOBinding *rows = nullptr;
                 uint32_t row_count = 0;
                 if (provider.resolve(provider.user, ref.asset_handle, rows, row_count))
                 {

@@ -23,7 +23,7 @@
 #include "SerializeSnapshot.h"
 
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 namespace codec = hgl::asset::generated;
 
 namespace
@@ -249,7 +249,7 @@ namespace
             {
                 if (prop.kind != hgl::asset::PropertyKind::Enum)
                     return false;
-                if (!prop.enum_name || hgl::strcmp(prop.enum_name, "hgl::graph::NTBType") != 0)
+                if (!prop.enum_name || hgl::strcmp(prop.enum_name, "hgl::scene::NTBType") != 0)
                     return false;
             }
             else if (hgl::strcmp(prop.name, "tex_coord") == 0)

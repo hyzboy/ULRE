@@ -1,7 +1,7 @@
 ﻿#include "InlineGeometryCommon.h"
 #include<hgl/graph/geo/GeometryBuilder.h>
 
-namespace hgl::graph::inline_geometry
+namespace hgl::scene::inline_geometry
 {
     using namespace hgl::math;
 

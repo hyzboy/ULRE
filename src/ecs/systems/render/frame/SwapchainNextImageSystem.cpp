@@ -22,7 +22,7 @@ namespace hgl::ecs
         if (!render_target)
             return;
 
-        auto *swapchain_rt = dynamic_cast<graph::SwapchainRenderTarget*>(render_target);
+        auto *swapchain_rt = dynamic_cast<vk::SwapchainRenderTarget*>(render_target);
         if (!swapchain_rt)
             return;
 

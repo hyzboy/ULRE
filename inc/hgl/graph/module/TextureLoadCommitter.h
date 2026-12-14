@@ -1,9 +1,13 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/asset/LoadedFile.h>
 #include<hgl/graph/module/TextureManager.h>
 
-namespace hgl::graph
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene
 {
     /**
      * @brief CN: 把已加载文件提交到纹理上传队列的主线程提交者。
@@ -120,4 +124,4 @@ namespace hgl::graph
                                        Texture2DArray *array,
                                        uint32 layer);
     };//class TextureLoadCommitter
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -1,7 +1,8 @@
 ﻿#pragma once
 
 #include<hgl/vk/VK.h>
-namespace hgl::graph{
+#include<hgl/vk/VkCompatGraphTypes.h>
+namespace hgl::vk{
 struct TextureCreateInfo
 {
     VkImageViewType     type;
@@ -403,4 +404,6 @@ public:
         image_layout=tci->image_layout;
     }
 };//struct TextureData
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

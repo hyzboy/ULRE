@@ -1,6 +1,6 @@
 ﻿#include<hgl/graph/texture/Bitmap2DLoader.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     Bitmap2DLoader::~Bitmap2DLoader()
     {
@@ -38,4 +38,4 @@ namespace hgl::graph
 
         return loader.GetBitmap();
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

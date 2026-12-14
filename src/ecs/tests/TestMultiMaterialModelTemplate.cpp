@@ -22,6 +22,10 @@
 #include <hgl/type/ValueArray.h>
 #include "../systems/render/collect/RenderCollectInternal.h"
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace
 {
     using namespace hgl;
@@ -411,13 +415,13 @@ namespace
 
         // 纯 CPU 表键隔离 / 配置缓存：无通道的假管线不得借出。
         int tokens[5]{};
-        auto *pipeline_a = reinterpret_cast<graph::Pipeline *>(&tokens[0]);
-        auto *pipeline_b = reinterpret_cast<graph::Pipeline *>(&tokens[1]);
-        auto *pipeline_c = reinterpret_cast<graph::Pipeline *>(&tokens[2]);
-        auto *program_a = reinterpret_cast<graph::ShaderProgram *>(&tokens[3]);
-        auto *program_b = reinterpret_cast<graph::ShaderProgram *>(&tokens[4]);
-        graph::mtl::MaterialPipelineConfig config_a{};
-        graph::mtl::MaterialPipelineConfig config_b{};
+        auto *pipeline_a = reinterpret_cast<vk::Pipeline *>(&tokens[0]);
+        auto *pipeline_b = reinterpret_cast<vk::Pipeline *>(&tokens[1]);
+        auto *pipeline_c = reinterpret_cast<vk::Pipeline *>(&tokens[2]);
+        auto *program_a = reinterpret_cast<vk::ShaderProgram *>(&tokens[3]);
+        auto *program_b = reinterpret_cast<vk::ShaderProgram *>(&tokens[4]);
+        ::hgl::mtl::MaterialPipelineConfig config_a{};
+        ::hgl::mtl::MaterialPipelineConfig config_b{};
         config_b.cull_mode = VK_CULL_MODE_NONE;
         config_b.alpha_blend = true;
 
@@ -531,7 +535,7 @@ namespace
 
         // 设置专属材质数据行 (data_index = 42u, 属于 PBRSurface 池)
         MaterialData::MaterialDataAuthoringResource res{};
-        res.ssbo_type = graph::GlobalSSBOType::PBRSurface;
+        res.ssbo_type = scene::GlobalSSBOType::PBRSurface;
         res.ssbo_id = 1u;
         res.data_index = 42u;
 
@@ -566,7 +570,7 @@ namespace
 
         // 验证写入实体 4-ID 事实表
         const uint32_t pass_index = 0u;
-        graph::RenderItemDescriptor ids{};
+        scene::RenderItemDescriptor ids{};
         ids.transform_id = 10u;
         ids.geometry_id = 0u;
         ids.material_id = material_id;

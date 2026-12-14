@@ -43,8 +43,9 @@
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -85,7 +86,7 @@ private:
     ECSContext *  ecs_world     = nullptr;
     Entity *      camera_entity = nullptr;
 
-    graph::mtl::MaterialRecipe adv_recipe{};
+    ::hgl::mtl::MaterialRecipe adv_recipe{};
 
     VertexDataManager * mesh_vdm  = nullptr;
     Geometry *          sphere_geo = nullptr;
@@ -98,7 +99,7 @@ private:
 private:
     bool InitMaterial()
     {
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/PBRAdvanced.Lit");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/PBRAdvanced.Lit");
         if (!loaded_recipe)
         {
             GLogError(u8"PBRAdvanced: 配方 PBRAdvanced.Lit 加载失败");
@@ -185,7 +186,7 @@ private:
             return false;
         }
 
-        graph::mtl::MaterialDataBlockAsset *adv_data_block = blocks->Resolve(adv_data_block_handle);
+        ::hgl::mtl::MaterialDataBlockAsset *adv_data_block = blocks->Resolve(adv_data_block_handle);
         if (!adv_data_block)
         {
             GLogError(u8"PBRAdvanced: 数据块解析失败：%s", ADV_DATA_PATH);
@@ -224,7 +225,7 @@ private:
         auto *blocks_es = GetGraphicsContext()
                               ? GetGraphicsContext()->GetMaterialDataBlockRegistry()
                               : nullptr;
-        graph::mtl::MaterialDataBlockAsset *adv_data_block =
+        ::hgl::mtl::MaterialDataBlockAsset *adv_data_block =
             blocks_es ? blocks_es->Resolve(adv_data_block_handle) : nullptr;
         if (!adv_data_block)
         {
@@ -233,7 +234,7 @@ private:
         }
 
         // 配方 material SSBO 绑定 = 块所在池 + 块首行；逐球行号由 per-entity 4-ID 表承载
-        const graph::GlobalSSBOBinding block_binding{
+        const scene::GlobalSSBOBinding block_binding{
             adv_data_block->GetGlobalSSBOType(),
             adv_data_block->GetSSBOId(),
             adv_data_block->RowIDAt(0)};

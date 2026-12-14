@@ -91,8 +91,12 @@
 
 #include <cstring>  // strstr：PL7 源码契约
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // 领域构建后端显式接线（定义在 ULRE.ShaderProgramBuild）。与 AppFramework 同款
     // 前向声明：探针自行安装/复原，不依赖框架生命周期钩子。
@@ -102,7 +106,7 @@ namespace hgl::graph::mtl
 #endif
 
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -209,7 +213,7 @@ namespace
         "asset = \"res/image/owner.Tex2D\"\n"
         "layer = 2\n";
 
-    bool RegisterOwnerRecipe(mtl::MaterialRecipeRegistry &registry, TextureManager &tm)
+    bool RegisterOwnerRecipe(::hgl::mtl::MaterialRecipeRegistry &registry, TextureManager &tm)
     {
         return registry.RegisterRecipeSource(OS_TEXT("pl-owner-test"),
                                              kOwnerRecipe,
@@ -244,7 +248,7 @@ namespace
             return false;
         }
 
-        if (!hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset))
+        if (!hgl::scene::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset))
         {
             GLogError(u8"测试几何登记失败");
             return false;
@@ -323,7 +327,7 @@ namespace
 
         {
             TextureManager tm(nullptr);
-            mtl::MaterialRecipeRegistry registry;
+            ::hgl::mtl::MaterialRecipeRegistry registry;
 
             if (!Check(RegisterOwnerRecipe(registry, tm), "PL2 前置：配方注册必须成功"))
                 return;
@@ -346,7 +350,7 @@ namespace
         for (int i = 0; i < 80; ++i)
         {
             TextureManager tm(nullptr);
-            mtl::MaterialRecipeRegistry registry;
+            ::hgl::mtl::MaterialRecipeRegistry registry;
             RegisterOwnerRecipe(registry, tm);
             tm.Release();
         }
@@ -397,7 +401,7 @@ namespace
         {
             GeometryAssetRegistry geo;
             TextureManager tm(nullptr);
-            mtl::MaterialRecipeRegistry recipes;
+            ::hgl::mtl::MaterialRecipeRegistry recipes;
 
             if (!Check(RegisterOwnerRecipe(recipes, tm), "PL4 前置：配方注册必须成功"))
                 return;
@@ -763,7 +767,7 @@ namespace
         }
 
         // ── 1. 真实 SSBO 发布者 ────────────────────────────────────────────
-        const uint32_t template_row = ssbo->Acquire(GlobalSSBOType::ModelTemplatePool);
+        const uint32_t template_row = ssbo->Acquire(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
         if (template_row == ActiveRowPool::InvalidRowID)
         {
             Check(false, "PL8 设备池已初始化，ModelTemplate 行申请必须成功（失败即缺陷，不算环境跳过）");
@@ -784,7 +788,7 @@ namespace
               "PL8 真实发布后发布者计数必须上升");
 
         // 归还 ⇒ 身份失效 ⇒ 第二次 Publish 把 live 推回 0（生产入口，非手工喂数）。
-        Check(ssbo->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_row),
+        Check(ssbo->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_row),
               "PL8 真实模板行归还必须被受理");
         ledger.RefreshAll();
         Check(0 == ledger.Get(ResourceKind::ModelTemplate).live,
@@ -852,7 +856,7 @@ namespace
                     pass = nullptr;
                 }
                 if (program) { spm->Release(program); program = nullptr; }
-                if (backend_up) { mtl::UninstallDomainShaderBuildBackend(); backend_up = false; }
+                if (backend_up) { ::hgl::mtl::UninstallDomainShaderBuildBackend(); backend_up = false; }
                 if (compiler_up) { CloseShaderCompiler(); compiler_up = false; }
             };
 
@@ -864,25 +868,25 @@ namespace
                 cleanup();
                 break;
             }
-            mtl::InstallDomainShaderBuildBackend();
+            ::hgl::mtl::InstallDomainShaderBuildBackend();
             backend_up = true;
 
             // 最小零资源配方：UnlitSolid 纯色。领域契约编译期内建（MaterialDomain.cpp
             // constexpr 表），无需挂载 ShaderLibrary 包裹即可解析；GLSL 发射读物理根。
-            mtl::MaterialRecipe recipe;
-            recipe.domain = mtl::MaterialDomain::UnlitSolid;
-            mtl::NormalizeRecipe(recipe);
+            ::hgl::mtl::MaterialRecipe recipe;
+            recipe.domain = ::hgl::mtl::MaterialDomain::UnlitSolid;
+            ::hgl::mtl::NormalizeRecipe(recipe);
 
             const GeometryVertexFormat gvf = GetStandardGeometryVertexFormat();
 
-            mtl::MaterialBuildRequest request;
+            ::hgl::mtl::MaterialBuildRequest request;
             request.recipe                 = recipe;
             request.primitive_type         = PrimitiveType::Triangles;
             request.geometry_vertex_format = &gvf;
-            request.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
+            request.shader_program_purpose = ::hgl::mtl::ShaderProgramPurpose::ForwardColor;
 
-            mtl::ResolvedMaterial definition{};
-            if (!Check(mtl::ResolveMaterialFromRecipe(recipe, definition),
+            ::hgl::mtl::ResolvedMaterial definition{};
+            if (!Check(::hgl::mtl::ResolveMaterialFromRecipe(recipe, definition),
                        "PL8 UnlitSolid 配方必须可解析（领域契约编译期内建，失败即缺陷）"))
             {
                 cleanup();
@@ -917,7 +921,7 @@ namespace
                 break;
             }
 
-            mtl::MaterialPipelineConfig config;
+            ::hgl::mtl::MaterialPipelineConfig config;
             Pipeline *pipeline = pass->CreatePipeline(program, config);
             if (!Check(pipeline != nullptr,
                        "PL8 真机必须能由 ShaderProgram 建出管线（失败即缺陷）"))

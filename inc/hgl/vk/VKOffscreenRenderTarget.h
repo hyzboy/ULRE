@@ -7,8 +7,9 @@
 #include<hgl/vk/DebugCaptureQueue.h>
 #endif
 #include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /**
  * 离屏（单帧）渲染目标
@@ -35,8 +36,8 @@ class OffscreenRenderTarget:public IRenderTarget
 
 protected:
 
-    friend class SwapchainModule;
-    friend class RenderTargetManager;
+    friend class ::hgl::scene::SwapchainModule;
+    friend class ::hgl::scene::RenderTargetManager;
 
     OffscreenRenderTarget(RenderTargetData *rtd):IRenderTarget(rtd->device,rtd->fbo->GetExtent())
     {
@@ -330,4 +331,6 @@ public:
     bool IsRenderRecordingValid() const override { return render_recording_valid; }
 };//class OffscreenRenderTarget
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

@@ -1,6 +1,7 @@
-﻿#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VKDevice.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 DeviceMemory *VulkanDevice::CreateMemory(VkImage image,const uint32_t flag, const ObjectNameBuilder &name, const std::source_location &loc)
 {
     VkMemoryRequirements memReqs;
@@ -19,4 +20,4 @@ DeviceMemory *VulkanDevice::CreateMemory(VkImage image,const uint32_t flag, cons
 
     return(mem);
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

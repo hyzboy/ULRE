@@ -16,8 +16,9 @@
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 #include "../Shared/ExampleAppBase.h"
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -53,7 +54,7 @@ private:
     hgl::ecs::Entity *camera_entity = nullptr;
 
     Geometry *          prim_sky_sphere     =nullptr;
-    graph::mtl::MaterialRecipe sky_recipe{};
+    ::hgl::mtl::MaterialRecipe sky_recipe{};
     PrimitiveAsset             sky_asset{};
 
 private:
@@ -62,7 +63,7 @@ private:
     {
         if (!prim_sky_sphere)
             return false;
-        const mtl::MaterialRecipe *loaded_recipe =
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/AtmosphereSkyMinimal.Sky");
         if (!loaded_recipe)
             return false;

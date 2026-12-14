@@ -27,8 +27,9 @@
 #include<ostream>
 #include<string>
 #include<vector>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 class IndirectDispatchBuffer;
 class IndirectMeshTaskBuffer;
 class StagedBuffer;
@@ -42,7 +43,6 @@ class DeviceQueue;
 class ReadbackRetirementBook;
 class Semaphore;
 
-struct CopyBufferToImageInfo;
 
 class VulkanDevice
 {
@@ -144,7 +144,7 @@ public:
      * （ODR 不一致），并让 Release 测试目标直接编译失败。生产代码看不到任何
      * 可调用的构造入口。
      */
-    friend struct VulkanDeviceTestAccess;
+    friend struct ::hgl::vk::VulkanDeviceTestAccess;
 
     virtual ~VulkanDevice();
 
@@ -700,4 +700,6 @@ public: // Compute Pipeline相关
     ComputePipeline *CreateComputePipeline(const AnsiString &name, VkShaderModule shader_module, VkPipelineLayout pipeline_layout, const bool owns_pipeline_layout=false);
 
 };//class VulkanDevice
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

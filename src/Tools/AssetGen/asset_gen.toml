@@ -29,8 +29,8 @@ aliases = ["view_model", "free", "look_at", "first_person"]
 [[enum]]
 name        = "VkCullModeFlagBits"
 fq          = "::VkCullModeFlagBits"
-extern_from = "hgl::graph::mtl::ParseVkCullMode"
-extern_to   = "hgl::graph::mtl::GetVkCullModeName"
+extern_from = "hgl::mtl::ParseVkCullMode"
+extern_to   = "hgl::mtl::GetVkCullModeName"
 # `VkCullModeFlags` 只是 `uint32_t` 的 typedef，若直接拿它挂 EnumTraits 会退化
 # 成 `EnumTraits<uint32_t>` 特化、误伤所有 uint32 字段；所以这里用真正的枚举
 # `VkCullModeFlagBits`，转发时经中转型换到拼写表要求的 `VkCullModeFlags`。
@@ -40,15 +40,15 @@ extern_include  = "hgl/mtl/VkEnumText.h"
 [[enum]]
 name        = "VkCompareOp"
 fq          = "::VkCompareOp"
-extern_from = "hgl::graph::mtl::ParseVkCompareOp"
-extern_to   = "hgl::graph::mtl::GetVkCompareOpName"
+extern_from = "hgl::mtl::ParseVkCompareOp"
+extern_to   = "hgl::mtl::GetVkCompareOpName"
 extern_include = "hgl/mtl/VkEnumText.h"
 
 [[enum]]
 name        = "VkBlendFactor"
 fq          = "::VkBlendFactor"
-extern_from = "hgl::graph::mtl::ParseVkBlendFactor"
-extern_to   = "hgl::graph::mtl::GetVkBlendFactorName"
+extern_from = "hgl::mtl::ParseVkBlendFactor"
+extern_to   = "hgl::mtl::GetVkBlendFactorName"
 extern_include = "hgl/mtl/VkEnumText.h"
 
 # ── 引擎侧枚举：真源是枚举定义旁的 `HGL_ENUM_BEGIN` 登记块 ───────────────────
@@ -58,38 +58,38 @@ extern_include = "hgl/mtl/VkEnumText.h"
 # `extern_include` 只用来让生成的 Meta.gen.h 能看见那个登记块。
 [[enum]]
 name           = "MaterialDomain"
-fq             = "hgl::graph::mtl::MaterialDomain"
-extern_from    = "hgl::graph::mtl::ParseMaterialDomain"
-extern_to      = "hgl::graph::mtl::GetMaterialDomainName"
+fq             = "hgl::mtl::MaterialDomain"
+extern_from    = "hgl::mtl::ParseMaterialDomain"
+extern_to      = "hgl::mtl::GetMaterialDomainName"
 extern_include = "hgl/mtl/MaterialDomain.h"
 
 [[enum]]
 name           = "VertexInputMode"
-fq             = "hgl::graph::mtl::VertexInputMode"
+fq             = "hgl::mtl::VertexInputMode"
 enum_meta      = true
 extern_include = "hgl/mtl/VertexShaderNodeConfig.h"
 
 [[enum]]
 name           = "PositionMappingMode"
-fq             = "hgl::graph::mtl::PositionMappingMode"
+fq             = "hgl::mtl::PositionMappingMode"
 enum_meta      = true
 extern_include = "hgl/mtl/VertexShaderNodeConfig.h"
 
 [[enum]]
 name           = "OrientationMode"
-fq             = "hgl::graph::mtl::OrientationMode"
+fq             = "hgl::mtl::OrientationMode"
 enum_meta      = true
 extern_include = "hgl/mtl/VertexShaderNodeConfig.h"
 
 [[enum]]
 name           = "ScaleMode"
-fq             = "hgl::graph::mtl::ScaleMode"
+fq             = "hgl::mtl::ScaleMode"
 enum_meta      = true
 extern_include = "hgl/mtl/VertexShaderNodeConfig.h"
 
 [[enum]]
 name           = "ProjectionMode"
-fq             = "hgl::graph::mtl::ProjectionMode"
+fq             = "hgl::mtl::ProjectionMode"
 enum_meta      = true
 extern_include = "hgl/mtl/VertexShaderNodeConfig.h"
 

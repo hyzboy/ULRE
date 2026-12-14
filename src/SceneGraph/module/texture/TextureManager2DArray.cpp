@@ -1,5 +1,6 @@
 ﻿#include<hgl/graph/module/TextureManager.h>
 #include<hgl/vk/VKImageCreateInfo.h>
+#include<hgl/vk/Texture/GenMipmaps.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/vk/VKTexture.h>
@@ -7,14 +8,9 @@
 #include<hgl/vk/VKFormat.h>
 #include<hgl/log/Log.h>
 #include"CopyBufferToImage.h"
-namespace hgl::graph{
-void GenerateMipmaps(TextureCmdBuffer *texture_cmd_buf,
-                     VkImage image,
-                     VkImageAspectFlags aspect_mask,
-                     VkExtent3D extent,
-                     const uint32_t mipLevels,
-                     const uint32_t base_array_layer,
-                     const uint32_t layer_count);
+
+
+namespace hgl::scene{
 
 Texture2DArray *TextureManager::CreateTexture2DArray(TextureData *tex_data)
 {
@@ -258,4 +254,4 @@ bool TextureManager::GenerateTexture2DArrayMipmaps(Texture2DArray *tex, const ui
     texture_cmd_buf->End();
     return SubmitTexture(texture_cmd_buf);
 }
-}//namespace hgl::graph
+}//namespace hgl::scene

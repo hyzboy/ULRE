@@ -1,6 +1,7 @@
 ﻿#include<hgl/vk/VKSemaphore.h>
 #include<hgl/vk/VKDevice.h>
-namespace hgl::graph{
+#include<hgl/vk/VkCompatGraphTypes.h>
+namespace hgl::vk{
 Semaphore::~Semaphore()
 {
     VulkanDevice *owner = VulkanDevice::FromDevice(device);
@@ -9,4 +10,4 @@ Semaphore::~Semaphore()
 
     vkDestroySemaphore(device,sem,nullptr);
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

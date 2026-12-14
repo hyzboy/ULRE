@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/BufferAnnotation.h>
 #include <cstddef>
 #include <cstdint>
@@ -22,7 +24,7 @@
 *   3. 追加只能经 `AppendClusterSelected` / `AppendClusterVisible`（原子序位 + 满即置 overflow，
 *      绝不部分写入）。溢出时整批结果作废，不得提交半幅图（plan §9.1）。
 */
-namespace hgl::graph::ssbo
+namespace hgl::scene::ssbo
 {
     /// 选中项 / 可见项（16 字节，四个字段前向一致：Visible 只是 Selected 的子集流）。
     struct alignas(16) HGL_SSBO_ROW ClusterSelectedRow
@@ -86,4 +88,4 @@ namespace hgl::graph::ssbo
     inline constexpr uint32_t kClusterStageReady = 3u;
 
     inline constexpr uint32_t kClusterStageCount = 4u;
-}//namespace hgl::graph::ssbo
+}//namespace hgl::scene::ssbo

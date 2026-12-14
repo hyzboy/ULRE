@@ -1,15 +1,20 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/type/String.h>
 
-namespace hgl::graph
+namespace hgl::mtl
+{
+    class ShaderCreateInfoMap;
+    class ShaderBuildContext;
+}
+
+namespace hgl::scene
 {
 
-    namespace mtl
-    {
-        class ShaderCreateInfoMap;
-        class ShaderBuildContext;
-    }
 
     enum class ShaderProgramCreatePrecheckDecision
     {
@@ -19,10 +24,10 @@ namespace hgl::graph
 
     struct ShaderProgramCreatePrecheckResult
     {
-        const mtl::ShaderCreateInfoMap *shader_map = nullptr;
+        const ::hgl::mtl::ShaderCreateInfoMap *shader_map = nullptr;
     };
 
-    ShaderProgramCreatePrecheckDecision RunShaderProgramCreatePrecheck(const mtl::ShaderBuildContext *ctx,
+    ShaderProgramCreatePrecheckDecision RunShaderProgramCreatePrecheck(const ::hgl::mtl::ShaderBuildContext *ctx,
                                                              const AnsiString &material_name,
                                                              ShaderProgramCreatePrecheckResult &out_result);
 }

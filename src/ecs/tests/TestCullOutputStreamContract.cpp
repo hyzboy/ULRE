@@ -8,6 +8,8 @@
 #include<hgl/shader/contract/GpuCullContract.h>
 #include<hgl/log/Log.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace
 {
     bool Check(const bool condition,const char *message)
@@ -26,9 +28,9 @@ int main()
     using hgl::ecs::GPUCullSystem;
     using hgl::ecs::BatchLayoutStaging;
     using hgl::ecs::CullOutputStreamMask;
-    using hgl::graph::kModelExpansionHeaderBytes;
-    using hgl::graph::ModelExpansionArena;
-    using hgl::graph::mtl::RootAddresses;
+    using hgl::scene::kModelExpansionHeaderBytes;
+    using hgl::scene::ModelExpansionArena;
+    using hgl::mtl::RootAddresses;
     using hgl::shader::contract::CullOutputStream;
     using hgl::shader::contract::CullPhaseMode;
     using hgl::shader::contract::DrawPassFlag;
@@ -36,7 +38,7 @@ int main()
     using hgl::shader::contract::ModelExpansionHistoryFlag;
     using hgl::shader::contract::BatchDispatchFlag;
 
-    hgl::graph::mtl::ResolvedMaterialRenderState depth_state{};
+    hgl::mtl::ResolvedMaterialRenderState depth_state{};
     bool depth_role_classification_ok =
         hgl::ecs::ClassifyMaterialDepthPrepassRole(depth_state,true)
             == MaterialDepthPrepassRole::OpaqueDepthOnly;
@@ -60,7 +62,7 @@ int main()
         hgl::ecs::ClassifyMaterialDepthPrepassRole(depth_state,true)
             == MaterialDepthPrepassRole::None;
     depth_state.pipeline_config.depth_write = true;
-    depth_state.pipeline_config.render_layer = hgl::graph::mtl::RenderLayer::UI2D;
+    depth_state.pipeline_config.render_layer = hgl::mtl::RenderLayer::UI2D;
     depth_role_classification_ok &=
         hgl::ecs::ClassifyMaterialDepthPrepassRole(depth_state,true)
             == MaterialDepthPrepassRole::None
@@ -82,8 +84,8 @@ int main()
 
     hgl::ecs::MaterialRuntimePipelineTable pipeline_table;
     const hgl::ecs::EntityID table_test_id(123u,1u);
-    const hgl::graph::mtl::MaterialPipelineConfig forward_config{};
-    hgl::graph::mtl::MaterialPipelineConfig depth_config{};
+    const hgl::mtl::MaterialPipelineConfig forward_config{};
+    hgl::mtl::MaterialPipelineConfig depth_config{};
     depth_config.depth_write = true;
     pipeline_table.Set(table_test_id,nullptr,nullptr,nullptr,forward_config);
     pipeline_table.SetDepthPrepass(

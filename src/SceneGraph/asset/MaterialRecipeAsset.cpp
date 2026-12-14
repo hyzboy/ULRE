@@ -7,7 +7,9 @@
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/utf.h>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     MaterialRecipeAsset::MaterialRecipeAsset(const MaterialRecipeFileData &data,
                                              MaterialRecipeSpec            &&parsed_spec)
@@ -112,4 +114,4 @@ namespace hgl::graph::mtl
     {
         return GetPendingTextureCount(textures) == 0;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

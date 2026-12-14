@@ -49,8 +49,8 @@ namespace
         ledger.Reset();
 
         {
-            auto *a = new graph::TextureAssetTable(nullptr);
-            auto *b = new graph::TextureAssetTable(nullptr);
+            auto *a = new scene::TextureAssetTable(nullptr);
+            auto *b = new scene::TextureAssetTable(nullptr);
 
             a->GetOrCreateRenderTarget(OS_TEXT("TL2A0"), OS_TEXT("color"));
             b->GetOrCreateRenderTarget(OS_TEXT("TL2B0"), OS_TEXT("color"));
@@ -84,7 +84,7 @@ namespace
         auto &ledger = GetResourceTelemetryLedger();
         ledger.Reset();
 
-        auto *table = new graph::TextureAssetTable(nullptr);
+        auto *table = new scene::TextureAssetTable(nullptr);
         table->GetOrCreateRenderTarget(OS_TEXT("TL2C0"), OS_TEXT("color"));
         Check(1 == ledger.GetPublisherCount(), "TL2-2 前置：必须登记一行发布者");
 
@@ -106,7 +106,7 @@ namespace
         auto &ledger = GetResourceTelemetryLedger();
         ledger.Reset();
 
-        auto *table = new graph::TextureAssetTable(nullptr);
+        auto *table = new scene::TextureAssetTable(nullptr);
         table->GetOrCreateRenderTarget(OS_TEXT("TL2D0"), OS_TEXT("color"));
         Check(1 == ledger.GetPublisherCount(), "TL2-3 前置：必须登记一行发布者");
 
@@ -130,7 +130,7 @@ namespace
         auto &ledger = GetResourceTelemetryLedger();
         ledger.Reset();
 
-        auto *table = new graph::TextureAssetTable(nullptr);
+        auto *table = new scene::TextureAssetTable(nullptr);
         table->GetOrCreateRenderTarget(OS_TEXT("TL2E0"), OS_TEXT("color"));
 
         // 故意不注销：直接销毁，模拟属主违约（漏 Unpublish）

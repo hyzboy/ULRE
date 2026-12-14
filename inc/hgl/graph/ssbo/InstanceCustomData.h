@@ -1,4 +1,6 @@
 #pragma once
+
+#include<hgl/graph/SceneCompat.h>
 // InstanceCustomData.h —— 「逐实例个性化数据」的 ABI 定义（落地计划 T4.4，空壳）
 //
 // ## 为什么单独一张表而不是塞进 EntityGPU 行
@@ -28,7 +30,7 @@
 #include <hgl/graph/BufferAnnotation.h>
 #include <cstdint>
 
-namespace hgl::graph::ssbo
+namespace hgl::scene::ssbo
 {
     /**
      * 逐实例自定义数据行（**恰 16 字节**，对齐 16）。

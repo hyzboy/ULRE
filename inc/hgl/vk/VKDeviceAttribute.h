@@ -12,9 +12,10 @@
 
 #ifdef _DEBUG
 #include<hgl/vk/VKDebugUtils.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 #endif//_DEBUG
 
-namespace hgl::graph{
+namespace hgl::vk{
 class SubmissionTracker;
 class ResourceUseIndex;
 struct VulkanDevAttr
@@ -336,5 +337,6 @@ public:
         const VulkanDevAttr *operator->() const noexcept { return attr; }
         explicit operator bool() const noexcept { return attr != nullptr; }
     };
-}//namespace hgl::graph
+}//namespace hgl::vk
 
+#include<hgl/vk/VkCompat.h>

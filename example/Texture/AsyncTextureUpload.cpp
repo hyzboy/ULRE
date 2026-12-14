@@ -38,8 +38,11 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 class AsyncTextureUploadApp;
@@ -149,7 +152,7 @@ public:
             if (!switched_asset)
                 return;
 
-            mtl::MaterialRecipe switched_recipe = quad_recipe;
+            ::hgl::mtl::MaterialRecipe switched_recipe = quad_recipe;
 
             if (!switched_recipe.AddTexture("base_color",
                                             switched,
@@ -174,7 +177,7 @@ private:
 
     Texture2D *         placeholder_tex     = nullptr;
     TextureHandle placeholder_asset;              ///< 占位纹理句柄（配方 base_color 的初值）
-    mtl::MaterialRecipe quad_recipe{};
+    ::hgl::mtl::MaterialRecipe quad_recipe{};
     PrimitiveAsset      quad_asset{};
 
     LoadedFileManager       load_manager;           //!< 第一段：后台读盘
@@ -253,7 +256,7 @@ private:
         geometry = geometry_registry->AdoptRuntimeGeometry(geometry, U8String(u8"runtime:AsyncTextureUpload.Quad"), "[AsyncTextureUpload]");
         if (!geometry) return false;
 
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/TextureQuad");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/TextureQuad");
         if (!loaded_recipe)
             return false;
         quad_recipe = *loaded_recipe;

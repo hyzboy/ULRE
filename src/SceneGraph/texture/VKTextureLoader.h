@@ -8,7 +8,7 @@
 #include<hgl/graph/module/detail/TextureLifecycleAccess.h>
 #include<hgl/vk/VKTextureCreateInfo.h>
 
-namespace hgl::graph{
+namespace hgl::scene{
 template<typename T,typename TL> class VkTextureLoader:public TL
 {
 protected:
@@ -131,4 +131,4 @@ public:
         return result;
     }
 };//class VkTextureLoader
-}//namespace hgl::graph
+}//namespace hgl::scene

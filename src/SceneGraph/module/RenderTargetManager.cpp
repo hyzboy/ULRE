@@ -26,7 +26,9 @@
 #include <hgl/vk/VKTextureCreateInfo.h>
 #include <vulkan/vulkan_core.h>
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 
 RenderTargetManager::RenderTargetManager(GraphicsContext *gc,RenderTargetObserver *observer,TextureManager *tm,RenderPassManager *rpm)
     :GraphModuleInherit<RenderTargetManager,GraphModule>(gc,"RenderTargetManager")
@@ -967,4 +969,4 @@ void RenderTargetManager::OnResize(const VkExtent2D &extent)
     }
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

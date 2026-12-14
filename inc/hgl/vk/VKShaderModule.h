@@ -2,8 +2,9 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKVertexInputFormat.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /**
  * Shader模块<br>
@@ -43,4 +44,6 @@ public:
 
     operator VkShaderModule                                 ()const{return stage_create_info->module;}
 };//class ShaderModule
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

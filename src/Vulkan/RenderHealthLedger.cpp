@@ -2,8 +2,9 @@
 #include "DebugBridgeJson.h"
 #include<cstring>
 #include<cstdio>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
 namespace
 {
@@ -151,4 +152,4 @@ AnsiString RenderHealthLedger::GetStatusJSON()
         document["coverage_reason"]="no_registered_production_alert_producer";
     return debug_bridge::DebugJsonToText(document);
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

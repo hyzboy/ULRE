@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <vulkan/vulkan.h>
 #include <hgl/type/String.h>
 #include <hgl/type/UnorderedMap.h>
@@ -15,7 +17,7 @@
 
 #include <hgl/asset/AssetAnnotation.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /**
      * contract/sampler.toml 里一个 [[samplers]] 条目的字段规约（文本契约层）。
@@ -93,4 +95,4 @@ namespace hgl::graph::mtl
         std::vector<VkSamplerCreateInfo> infos_;              // 索引 = 数组顺序
         hgl::UnorderedMap<AnsiString, uint32> name_to_index_; // 名字 → 索引
     };
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

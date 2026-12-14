@@ -84,13 +84,13 @@ namespace hgl::ecs
         return true;
     }
 
-    void ApplyEnvironmentSpec(const graph::EnvironmentSpec &spec, SkyEnvironmentConfig &cfg,
+    void ApplyEnvironmentSpec(const scene::EnvironmentSpec &spec, SkyEnvironmentConfig &cfg,
                               SkyTechnique technique)
     {
         // ── [sun]（schema 2；纯数据承接，光源同步是 EnvironmentSystem 的事）────
         if (spec.sun.present)
         {
-            const graph::EnvironmentSunSpec &sun = spec.sun.value;
+            const scene::EnvironmentSunSpec &sun = spec.sun.value;
 
             cfg.sun_present = true;
 
@@ -165,7 +165,7 @@ namespace hgl::ecs
             // 整组覆盖：缺项补 0 而不是保留旧值 —— 半新半旧的系数没有任何物理含义。
             for (int i = 0; i < 9; ++i)
             {
-                const graph::EnvironmentSH9BandSpec *band =
+                const scene::EnvironmentSH9BandSpec *band =
                     (i < static_cast<int>(spec.sh9.bands.value.GetCount()))
                         ? spec.sh9.bands.value.GetData() + i
                         : nullptr;
@@ -199,7 +199,7 @@ namespace hgl::ecs
 
         if (spec.base.present)
         {
-            const graph::EnvironmentBaseSpec &base = spec.base.value;
+            const scene::EnvironmentBaseSpec &base = spec.base.value;
 
             if (base.geometry.present)
                 cfg.sky_geometry_uri = base.geometry.value;
@@ -213,8 +213,8 @@ namespace hgl::ecs
 
         // SH9 / None 没有视觉技术段（FindTechniqueSection 返回 nullptr），
         // 天光数据仍走上面的顶层 [sh9]；IBL 贴图刻意保持为空。
-        const graph::EnvironmentTechniqueSpec *tech =
-            graph::FindTechniqueSection(spec, target_mode);
+        const scene::EnvironmentTechniqueSpec *tech =
+            scene::FindTechniqueSection(spec, target_mode);
 
         if (!tech)
             return;

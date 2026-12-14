@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/buffer/BufferMemory.h>
@@ -7,7 +9,9 @@
 #include<hgl/graph/geo/GeometryVertexFormat.h>
 #include <vector>
 
-namespace hgl::graph{
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene{
 
 class BufferManager;
 /*
@@ -122,4 +126,4 @@ GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexForm
 /// 最后一条用途的提交序号；销毁时按该阈值推迟归还（见 `VertexDataManager::Retire*`）。
 GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexFormat &gvf,const uint32_t vc,
                                  const uint64_t retire_epoch);
-}//namespace hgl::graph
+}//namespace hgl::scene

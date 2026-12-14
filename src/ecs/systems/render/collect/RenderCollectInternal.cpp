@@ -17,6 +17,10 @@
 #include <hgl/vk/VKShaderProgram.h>
 #include <hgl/vk/VKTexture.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace hgl::ecs
 {
     namespace detail
@@ -86,7 +90,7 @@ namespace hgl::ecs
             void GetPrimitiveProgramBuildInputs(
                 Entity *primitive_comp,
                 graph::PrimitiveType &out_primitive_type,
-                const graph::GeometryVertexFormat *&out_geometry_vertex_format)
+                const scene::GeometryVertexFormat *&out_geometry_vertex_format)
             {
                 out_primitive_type = graph::PrimitiveType::Triangles;
                 out_geometry_vertex_format = nullptr;
@@ -110,7 +114,7 @@ namespace hgl::ecs
             bool ResolveTemplateGroupBuildInputs(
                 ECSContext *world,
                 const ValueArray<uint32_t> &slot_geometry,
-                const graph::GeometryVertexFormat *&out_geometry_vertex_format)
+                const scene::GeometryVertexFormat *&out_geometry_vertex_format)
             {
                 if (out_geometry_vertex_format)
                     return true;
@@ -152,13 +156,13 @@ namespace hgl::ecs
             }
 
             bool ClassifyDepthPrepassRole(
-                const graph::mtl::MaterialRecipe &recipe,
+                const ::hgl::mtl::MaterialRecipe &recipe,
                 const graph::PrimitiveType primitive_type,
                 MaterialDepthPrepassRole &role,
-                graph::mtl::MaterialPipelineConfig &source_config)
+                ::hgl::mtl::MaterialPipelineConfig &source_config)
             {
-                graph::mtl::ResolvedMaterialRenderState state{};
-                if(!graph::mtl::TryGetNormalizedRecipeRenderState(recipe,state))
+                ::hgl::mtl::ResolvedMaterialRenderState state{};
+                if(!::hgl::mtl::TryGetNormalizedRecipeRenderState(recipe,state))
                 {
                     GLogError(u8"[RenderCollect] Depth-role classification requires a normalized material recipe");
                     return false;
@@ -172,10 +176,10 @@ namespace hgl::ecs
 
             bool ResolveDepthPrepassPipeline(
                 ECSContext *world,
-                const graph::mtl::MaterialRecipe &recipe,
-                const graph::mtl::MaterialPipelineConfig &source_config,
-                graph::ShaderProgram *forward_program,
-                graph::ShaderProgram *shadow_program,
+                const ::hgl::mtl::MaterialRecipe &recipe,
+                const ::hgl::mtl::MaterialPipelineConfig &source_config,
+                vk::ShaderProgram *forward_program,
+                vk::ShaderProgram *shadow_program,
                 const MaterialDepthPrepassRole role,
                 DepthPrepassPipeline &result)
             {
@@ -202,7 +206,7 @@ namespace hgl::ecs
                 if(!render_pass_manager)
                     return false;
 
-                graph::RenderPass *depth_pass =
+                vk::RenderPass *depth_pass =
                     render_pass_manager->AcquireDepthOnlyRenderPass(depth->GetFormat());
                 if(!depth_pass)
                 {
@@ -253,11 +257,11 @@ namespace hgl::ecs
                 return true;
             }
 
-            graph::ShaderProgram *AcquireDepthPrepassProgram(
+            vk::ShaderProgram *AcquireDepthPrepassProgram(
                 ECSContext *world,
-                const graph::mtl::MaterialRecipe &recipe,
+                const ::hgl::mtl::MaterialRecipe &recipe,
                 const graph::PrimitiveType primitive_type,
-                const graph::GeometryVertexFormat *vertex_format,
+                const scene::GeometryVertexFormat *vertex_format,
                 const bool use_meshlet_task_pipeline)
             {
                 auto *graphics = world
@@ -270,18 +274,18 @@ namespace hgl::ecs
                     return nullptr;
                 }
 
-                graph::mtl::ResolvedMaterial definition{};
+                ::hgl::mtl::ResolvedMaterial definition{};
                 if(!ResolveResolvedMaterial(recipe,definition))
                     return nullptr;
 
-                graph::mtl::MaterialBuildRequest request{};
+                ::hgl::mtl::MaterialBuildRequest request{};
                 request.recipe = recipe;
                 request.primitive_type = primitive_type;
                 request.geometry_vertex_format = vertex_format;
                 request.shader_program_purpose =
-                    graph::mtl::ShaderProgramPurpose::ShadowDepth;
+                    ::hgl::mtl::ShaderProgramPurpose::ShadowDepth;
                 request.use_meshlet_task_pipeline = use_meshlet_task_pipeline;
-                if(!graph::SelectCurrentScenePassProfileRequest(
+                if(!scene::SelectCurrentScenePassProfileRequest(
                         definition,request,request.render_template_request))
                 {
                     GLogWarning(u8"[RenderCollect] Could not select ShadowDepth depth-prepass program");
@@ -291,7 +295,7 @@ namespace hgl::ecs
                 return material_manager->AcquireShaderProgram(request);
             }
 
-            bool ProgramUsesMeshletTask(const graph::ShaderProgram *program)
+            bool ProgramUsesMeshletTask(const vk::ShaderProgram *program)
             {
                 if(!program)
                     return false;

@@ -2,8 +2,9 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/core/ResourceHandle.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     class Texture;
     class ImageView;
@@ -67,4 +68,6 @@ namespace hgl::graph
          */
         virtual bool ReleaseImageView(ImageView *) { return false; }
     };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

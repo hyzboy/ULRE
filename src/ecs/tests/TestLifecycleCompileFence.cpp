@@ -30,14 +30,16 @@
 #include <type_traits>
 #include <utility>
 
+
+
 namespace
 {
-    using hgl::graph::VertexDataManager;
-    using hgl::graph::GeometryManager;
-    using hgl::graph::GeometryVertexFormat;
+    using hgl::scene::VertexDataManager;
+    using hgl::scene::GeometryManager;
+    using hgl::scene::GeometryVertexFormat;
 
     static_assert(
-        !std::is_constructible_v<VertexDataManager, hgl::graph::VulkanDevice *, const GeometryVertexFormat &>,
+        !std::is_constructible_v<VertexDataManager, hgl::vk::VulkanDevice *, const GeometryVertexFormat &>,
         "共享顶点池必须由 GeometryManager::CreateVertexDataManager 创建");
 
     static_assert(
@@ -54,35 +56,35 @@ namespace
         "CreateVertexDataManager 必须返回借用指针");
 
     // ── B-1：受管缓冲的物理销毁权只在 BufferManager 句柄入口 ─────────────
-    static_assert(!std::is_destructible_v<hgl::graph::BufferOwner>,
+    static_assert(!std::is_destructible_v<hgl::vk::BufferOwner>,
                   "BufferOwner 只能经 BufferManager 句柄退休销毁");
-    static_assert(!std::is_destructible_v<hgl::graph::DeviceBuffer>,
+    static_assert(!std::is_destructible_v<hgl::vk::DeviceBuffer>,
                   "DeviceBuffer 只能经 BufferManager 句柄退休销毁");
-    static_assert(!std::is_destructible_v<hgl::graph::IndexBuffer>,
+    static_assert(!std::is_destructible_v<hgl::vk::IndexBuffer>,
                   "IndexBuffer 只能经 ReleaseIBO / ReleaseByHandle 销毁");
-    static_assert(!std::is_destructible_v<hgl::graph::VertexAttribBuffer>,
+    static_assert(!std::is_destructible_v<hgl::vk::VertexAttribBuffer>,
                   "VertexAttribBuffer 只能经 ReleaseVAB / ReleaseByHandle 销毁");
-    static_assert(!std::is_destructible_v<hgl::graph::IGPUBuffer>,
+    static_assert(!std::is_destructible_v<hgl::vk::IGPUBuffer>,
                   "IGPUBuffer 视图只能由缓冲所有权一侧销毁");
-    static_assert(!std::is_destructible_v<hgl::graph::StagedBuffer>,
+    static_assert(!std::is_destructible_v<hgl::vk::StagedBuffer>,
                   "StagedBuffer 只能由引擎内部访问器销毁");
-    static_assert(!std::is_destructible_v<hgl::graph::ReBarBuffer>,
+    static_assert(!std::is_destructible_v<hgl::vk::ReBarBuffer>,
                   "ReBarBuffer 只能由引擎内部访问器销毁");
 
     // ── RT-3：渲染目标的物理销毁权只在管理器 ─────────────────────────────
-    static_assert(!std::is_destructible_v<hgl::graph::IRenderTarget>,
+    static_assert(!std::is_destructible_v<hgl::vk::IRenderTarget>,
                   "IRenderTarget 只能由 RenderTargetManager / SwapchainModule 销毁");
-    static_assert(!std::is_destructible_v<hgl::graph::OffscreenRenderTarget>,
+    static_assert(!std::is_destructible_v<hgl::vk::OffscreenRenderTarget>,
                   "离屏目标只能由 RenderTargetManager 销毁");
-    static_assert(!std::is_destructible_v<hgl::graph::SwapchainRenderTarget>,
+    static_assert(!std::is_destructible_v<hgl::vk::SwapchainRenderTarget>,
                   "交换链目标只能由 SwapchainModule 销毁");
 
     // ── FT-1：字体聚合体 / 图集壳体 / 点阵数据源的销毁权只在注册表 ──────────
-    static_assert(!std::is_destructible_v<hgl::graph::FontSource>,
+    static_assert(!std::is_destructible_v<hgl::scene::FontSource>,
                   "字体聚合体只能经 FontSourceRegistry 释放");
-    static_assert(!std::is_destructible_v<hgl::graph::TileFont>,
+    static_assert(!std::is_destructible_v<hgl::scene::TileFont>,
                   "图集壳体只能由 FontSourceRegistry 托管销毁");
-    static_assert(!std::is_destructible_v<hgl::graph::MonoBitmapFontSource>,
+    static_assert(!std::is_destructible_v<hgl::scene::MonoBitmapFontSource>,
                   "点阵数据源只能经 AdoptMonoBitmapFont / DestroyUnadoptedDataSource 处理");
 }//namespace
 

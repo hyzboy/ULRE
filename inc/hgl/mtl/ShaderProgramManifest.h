@@ -16,6 +16,8 @@
  */
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/CoreType.h>
 #include <hgl/asset/AssetAnnotation.h>
 #include <hgl/mtl/ShaderArtifactContract.h>
@@ -23,7 +25,7 @@
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /// 一条已编译完成的程序。本结构不保存变体身份（变体身份已经哈希进
     /// `lookup_key`，再存一份只会给缓存投毒留下第二套口径）。
@@ -124,4 +126,4 @@ namespace hgl::graph::mtl
 
     /// 清单默认路径：`<cache_root>/program_manifest.pmf`（与 stage/ program/ 平级）。
     OSString MakeShaderProgramManifestPath(const OSString &cache_root);
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

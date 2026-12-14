@@ -2,14 +2,10 @@
 
 #include<hgl/color/Color4f.h>
 #include<vulkan/vulkan.h>
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl
 {
-    namespace graph
-    {
-        class IRenderTarget;
-    }
-
     namespace ecs
     {
         class CameraComponent;
@@ -42,7 +38,7 @@ namespace hgl
         struct TargetPassRequest
         {
             /// 本 pass 渲染目标（必填）
-            graph::IRenderTarget *target = nullptr;
+            vk::IRenderTarget *target = nullptr;
 
             /// 清屏色覆盖。use_target_clear 为真（默认）时忽略本字段，
             /// 采用 target 上声明的值（RenderTargetDesc::clear_color / SetClearColor）

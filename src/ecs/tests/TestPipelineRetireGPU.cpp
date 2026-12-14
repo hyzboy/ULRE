@@ -79,8 +79,12 @@
 
 #include "TestVKValidationCount.h"
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // 领域构建后端显式接线（定义在 ULRE.ShaderProgramBuild）。与 AppFramework 同款
     // 前向声明：探针自行安装/复原，不依赖框架生命周期钩子。
@@ -90,7 +94,7 @@ namespace hgl::graph::mtl
 #endif
 
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -124,7 +128,7 @@ namespace
             pipeline_borrow = table.Borrow(entity_id, pass, manager);
             return pipeline_borrow.Get();
         }
-        mtl::MaterialPipelineConfig GetPipelineConfig(RenderPass *pass) const override
+        ::hgl::mtl::MaterialPipelineConfig GetPipelineConfig(RenderPass *pass) const override
         {
             return table.GetConfig(entity_id, pass);
         }
@@ -400,7 +404,7 @@ namespace
                 pass = nullptr;
             }
             if (program && spm) { spm->Release(program); program = nullptr; }
-            if (backend_up) { mtl::UninstallDomainShaderBuildBackend(); backend_up = false; }
+            if (backend_up) { ::hgl::mtl::UninstallDomainShaderBuildBackend(); backend_up = false; }
             if (compiler_up) { CloseShaderCompiler(); compiler_up = false; }
             pipeline = nullptr;
         }
@@ -418,23 +422,23 @@ namespace
                 Cleanup(rpm, spm);
                 return false;
             }
-            mtl::InstallDomainShaderBuildBackend();
+            ::hgl::mtl::InstallDomainShaderBuildBackend();
             backend_up = true;
 
-            mtl::MaterialRecipe recipe;
-            recipe.domain = mtl::MaterialDomain::UnlitSolid;
-            mtl::NormalizeRecipe(recipe);
+            ::hgl::mtl::MaterialRecipe recipe;
+            recipe.domain = ::hgl::mtl::MaterialDomain::UnlitSolid;
+            ::hgl::mtl::NormalizeRecipe(recipe);
 
             const GeometryVertexFormat gvf = GetStandardGeometryVertexFormat();
 
-            mtl::MaterialBuildRequest request;
+            ::hgl::mtl::MaterialBuildRequest request;
             request.recipe                 = recipe;
             request.primitive_type         = PrimitiveType::Triangles;
             request.geometry_vertex_format = &gvf;
-            request.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
+            request.shader_program_purpose = ::hgl::mtl::ShaderProgramPurpose::ForwardColor;
 
-            mtl::ResolvedMaterial definition{};
-            if (!Check(mtl::ResolveMaterialFromRecipe(recipe, definition),
+            ::hgl::mtl::ResolvedMaterial definition{};
+            if (!Check(::hgl::mtl::ResolveMaterialFromRecipe(recipe, definition),
                        "UnlitSolid 配方必须可解析（领域契约编译期内建，失败即缺陷）"))
             {
                 Cleanup(rpm, spm);
@@ -464,7 +468,7 @@ namespace
 
             objs_before = device.GetTrackedObjectCount();
 
-            mtl::MaterialPipelineConfig config;
+            ::hgl::mtl::MaterialPipelineConfig config;
             pipeline = pass->CreatePipeline(program, config);
             if (!Check(pipeline != nullptr, "真机必须能由 ShaderProgram 建出管线（失败即缺陷）"))
             {
@@ -515,7 +519,7 @@ namespace
 
         const RenderPassHandle pass_handle = rpm->HandleOf(pass);
 
-        mtl::MaterialPipelineConfig config;
+        ::hgl::mtl::MaterialPipelineConfig config;
         Pipeline *const pl = pass->CreatePipeline(program, config);
         const PipelineHandle handle = pl ? pass->HandleOfPipeline(pl) : PipelineHandle();
 
@@ -664,7 +668,7 @@ namespace
 
             hgl::ecs::MaterialRuntimePipelineTable table;
             const hgl::ecs::EntityID entity(7u, 1u);
-            const mtl::MaterialPipelineConfig config{};
+            const ::hgl::mtl::MaterialPipelineConfig config{};
             table.Set(entity, fx.pass, rpm, fx.pipeline, config);
             table.SetDepthPrepass(entity, fx.pass, rpm, hgl::ecs::MaterialDepthPrepassRole::None,
                                   nullptr, {}, nullptr, nullptr, config);
@@ -884,7 +888,7 @@ namespace
         // 材质程序与管线退役无关，照常归还；只有通道刻意不归还，交给上下文关闭路径。
         gc.GetMaterialManager()->Release(fx.program);
         fx.program = nullptr;
-        if (fx.backend_up) { mtl::UninstallDomainShaderBuildBackend(); fx.backend_up = false; }
+        if (fx.backend_up) { ::hgl::mtl::UninstallDomainShaderBuildBackend(); fx.backend_up = false; }
         if (fx.compiler_up) { CloseShaderCompiler(); fx.compiler_up = false; }
         fx.pass = nullptr;
 

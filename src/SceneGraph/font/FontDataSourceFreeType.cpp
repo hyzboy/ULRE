@@ -2,7 +2,7 @@
 #include <string>
 #include <cstring>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     FreeTypeBitmapFont::FreeTypeBitmapFont(const Font &f) : FontBitmapDataSource(f)
     {
@@ -171,4 +171,4 @@ namespace hgl::graph
     {
         return new FreeTypeBitmapFont(f);
     }
-} // namespace hgl::graph
+} // namespace hgl::scene

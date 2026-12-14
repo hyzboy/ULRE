@@ -1,14 +1,18 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/type/EnumUtil.h>
 #include <hgl/CoreType.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * GlobalSSBOType - 全局单一数组池类型枚举
      * 统一管理由 GlobalSSBOBufferRegistry 托管的固定上限 Arena 行池
-     * （MeshDrawParams + 材质表面字段；原 mtl::MaterialSSBOType 已并入本枚举）。
+     * （MeshDrawParams + 材质表面字段；原 ::hgl::mtl::MaterialSSBOType 已并入本枚举）。
      * 每个类型在 GPU 侧拥有唯一持久 BDA，地址登记进全局地址表（GlobalAddresses SSBO，
      * 经 pc_root.addr_global_addresses 寻址——原 Set 0 的 GlobalAddressesInfo UBO 已退役）。
      *
@@ -53,9 +57,13 @@ namespace hgl::graph
     constexpr uint32_t GlobalSSBOTypeCount = static_cast<uint32_t>(GlobalSSBOType::RANGE_SIZE);
 }
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // SSBO 类型枚举：用于在 Recipe/Spec 中以稳定整数传递“结构体数据落在哪类缓冲”。
+    // B2 兼容：场景侧的全局 SSBO 行类型枚举在材质域仍以非限定名使用
+    using ::hgl::scene::GlobalSSBOType;
+    using ::hgl::scene::GlobalSSBOTypeCount;
+
     enum class SSBOType : uint16_t
     {
         MeshDrawParams=0,

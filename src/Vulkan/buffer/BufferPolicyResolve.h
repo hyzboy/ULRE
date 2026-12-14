@@ -1,8 +1,9 @@
 #pragma once
 
 #include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /**
  * 内部辅助（仅 src/Vulkan/buffer 使用）：把 BufferAllocPolicy::Auto 解析为具体策略。
@@ -19,4 +20,4 @@ inline BufferAllocPolicy ResolveBufferPolicy(VulkanDevice *device, BufferAllocPo
     return BufferAllocPolicy::StagedUpload;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

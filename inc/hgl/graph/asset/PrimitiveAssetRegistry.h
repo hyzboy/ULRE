@@ -1,5 +1,9 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/graph/asset/PrimitiveAsset.h>
 #include <hgl/graph/asset/PrimitiveAssetSpec.h>
 #include <hgl/graph/core/AssetAdmissionGate.h>
@@ -15,18 +19,18 @@
 
 namespace hgl
 {
-    namespace graph
+    namespace scene
     {
         class GeometryAssetRegistry;
     }
 
-    namespace graph::mtl
+    namespace mtl
     {
         class MaterialRecipeRegistry;
     }
 }
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * 图元资产注册器 —— 「几何 + 材质配方」绑定结果的**唯一真值**。
@@ -67,7 +71,7 @@ namespace hgl::graph
         };
 
         GeometryAssetRegistry *                 geometry_registry = nullptr;
-        hgl::graph::mtl::MaterialRecipeRegistry *recipe_registry = nullptr;
+        hgl::mtl::MaterialRecipeRegistry *recipe_registry = nullptr;
 
         /// 跨域依赖图（rh4-pc-3）。不拥有；nullptr = 不登记依赖边（接入前行为）。
         ResourceDependencyGraph *               dependency_graph = nullptr;
@@ -190,7 +194,7 @@ namespace hgl::graph
     public:
 
         void SetSources(GeometryAssetRegistry *geo,
-                        hgl::graph::mtl::MaterialRecipeRegistry *recipe)
+                        hgl::mtl::MaterialRecipeRegistry *recipe)
         {
             geometry_registry=geo;
             recipe_registry=recipe;
@@ -497,4 +501,4 @@ namespace hgl::graph
         /// 生产/业务层不可见：`Clear()` 必须是关闭仲裁的专属动作。
         friend struct PrimitiveAssetRegistryTestAccess;
     };//class PrimitiveAssetRegistry
-}//namespace hgl::graph
+}//namespace hgl::scene

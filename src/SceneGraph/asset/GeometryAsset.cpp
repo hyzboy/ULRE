@@ -8,7 +8,9 @@
 #include<hgl/log/Log.h>
 #include<hgl/utf.h>
 
-namespace hgl::graph
+
+
+namespace hgl::scene
 {
     GeometryAsset::GeometryAsset(GeometryAssetRegistry *reg,VulkanDevice *dev,BufferManager *bm)
         :registry(reg)
@@ -410,4 +412,4 @@ namespace hgl::graph
 
         return id;
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

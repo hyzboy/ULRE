@@ -24,9 +24,11 @@
 #include<cfloat>
 #include<cmath>
 
+
+
 DEFINE_LOGGER_MODULE(LoadGeometry)
 
-namespace hgl::graph{
+namespace hgl::scene{
 namespace
 {
 #pragma pack(push,1)
@@ -1936,4 +1938,4 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
         }
         // 否则：等待后续在途子任务回调以封口状态触发 Finalize
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

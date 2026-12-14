@@ -10,8 +10,9 @@
 #include<hgl/type/String.h>
 #include<cstdint>
 #include<source_location>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     class VulkanDevice;
     class BufferOwner;
@@ -134,4 +135,6 @@ namespace hgl::graph
         /// 归还一条由本分配器创建的 **VAB**（IBO 走 `ReleaseAllocatorIBO`）。
         virtual void ReleaseAllocatedBuffer(BufferOwner *buffer) = 0;
     };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

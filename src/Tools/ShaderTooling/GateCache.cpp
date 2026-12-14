@@ -1,6 +1,10 @@
 // 阶段 5 拆分自 ShaderResourceSchemaRegressionGate.cpp：组 cache 的 case 实现。
 #include "GateTestSupport.h"
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace gate
 {
 
@@ -8,11 +12,11 @@ namespace gate
     {
         GateResult result;
         result.name = "task-stage-compilation-cache";
-        if ((hgl::graph::kTaskMeshFragment
+        if ((hgl::scene::kTaskMeshFragment
              & static_cast<uint32_t>(VK_SHADER_STAGE_TASK_BIT_EXT)) == 0
-         || (hgl::graph::kTaskMeshFragment
+         || (hgl::scene::kTaskMeshFragment
              & static_cast<uint32_t>(VK_SHADER_STAGE_MESH_BIT_EXT)) == 0
-         || (hgl::graph::kTaskMeshFragment
+         || (hgl::scene::kTaskMeshFragment
              & static_cast<uint32_t>(VK_SHADER_STAGE_FRAGMENT_BIT)) == 0)
             result.diagnostics.emplace_back(
                 "Task/Mesh/Fragment push constant stage mask is incomplete");
@@ -339,12 +343,12 @@ namespace gate
             hgl::filesystem::Path metadata_path(
                 RepoRootOSPath("build"));
             metadata_path /=
-                hgl::ToOSString(hgl::graph::mtl::ShaderArtifactCacheDirectory);
+                hgl::ToOSString(hgl::mtl::ShaderArtifactCacheDirectory);
             metadata_path /=
-                hgl::ToOSString(hgl::graph::mtl::ShaderArtifactProgramDirectory);
+                hgl::ToOSString(hgl::mtl::ShaderArtifactProgramDirectory);
             metadata_path /= hgl::ToOSString(
                 (program_link.BuildKey().ToString()
-                    + hgl::AnsiString(hgl::graph::mtl::ShaderArtifactMetadataExtension)).c_str());
+                    + hgl::AnsiString(hgl::mtl::ShaderArtifactMetadataExtension)).c_str());
             hgl::int64 metadata_file_size = 0;
             void *metadata_file =
                 hgl::filesystem::LoadFileToMemory(
@@ -1331,7 +1335,7 @@ namespace gate
                             "manifest key must not depend on texture bindings (instance identity)");
 
                     MaterialBuildRequest ssbo = base;
-                    ssbo.recipe.material_ssbo_binding.ssbo_type = GlobalSSBOType::PBRSurface;
+                    ssbo.recipe.material_ssbo_binding.ssbo_type = ::hgl::scene::GlobalSSBOType::PBRSurface;
                     ssbo.recipe.material_ssbo_binding.ssbo_id = 7;
                     ssbo.recipe.material_ssbo_binding.data_index = 3;
                     if (ComputeMaterialProgramManifestKey(definition, ssbo, nullptr)
@@ -1617,7 +1621,7 @@ namespace gate
                     second_instance.recipe, "base_color",
                     "gate/secondary-texture", true);
                 second_instance.recipe.material_ssbo_binding.ssbo_type =
-                    GlobalSSBOType::PBRSurface;
+                    ::hgl::scene::GlobalSSBOType::PBRSurface;
                 second_instance.recipe.material_ssbo_binding.ssbo_id = 11;
                 second_instance.recipe.material_ssbo_binding.data_index = 5;
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/geo/MeshletGeometryData.h>
 #include <hgl/type/ValueArray.h>
 
@@ -16,7 +18,7 @@
 *   1. 输入行的 `bounds_index` 必须等于它的行号（行号 = 稳定 cluster ID 的唯一真源）；
 *   2. 每个 cluster 的顶点/三角形区间必须落在本次申请的池区间内。
 */
-namespace hgl::graph
+namespace hgl::scene
 {
     struct ClusterUploadRowsResult
     {
@@ -32,4 +34,4 @@ namespace hgl::graph
         uint32_t mesh_triangle_base, uint32_t mesh_triangle_count,
         uint32_t cluster_bounds_base,
         hgl::ValueArray<ssbo::MeshletDescriptorRow> &out);
-}//namespace hgl::graph
+}//namespace hgl::scene

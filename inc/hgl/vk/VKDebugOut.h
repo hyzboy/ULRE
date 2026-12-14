@@ -2,8 +2,9 @@
 #define HGL_GRAPH_VULKAN_DEBUG_OUT_INCLUDE
 
 #include<hgl/vk/VK.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 const char *GetVkDebugReportObjectTypename(VkDebugReportObjectTypeEXT objType);
 
@@ -37,5 +38,5 @@ public:
     virtual bool Init(VkInstance);
 };//class VKDebugOut
 
-}//namespace hgl::graph
+}//namespace hgl::vk
 #endif//HGL_GRAPH_VULKAN_DEBUG_OUT_INCLUDE

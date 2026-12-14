@@ -26,9 +26,11 @@
 #include <hgl/time/Time.h>
 #include <hgl/type/ManagedArray.h>
 
+
+
 using namespace hgl;
 using namespace hgl::asset;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {

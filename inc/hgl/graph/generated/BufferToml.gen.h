@@ -8,6 +8,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <toml.hpp>
 #include <hgl/graph/ssbo/ClusterCutParams.h>
 #include <hgl/graph/ssbo/ClusterRows.h>
@@ -27,7 +29,7 @@
 #include <hgl/graph/ubo/WorldAddresses.h>
 #include <hgl/graphics/contracts/ViewportInfo.h>
 
-namespace hgl::graph::generated
+namespace hgl::scene::generated
 {
     namespace detail
     {
@@ -180,68 +182,68 @@ namespace hgl::graph::generated
         }
     } // namespace detail
 
-    inline bool ReadAmbientEnvInfo(const toml::value &table, hgl::graph::AmbientEnvInfo &out);
+    inline bool ReadAmbientEnvInfo(const toml::value &table, hgl::scene::AmbientEnvInfo &out);
     inline bool ReadViewportInfo(const toml::value &table, hgl::graph::ViewportInfo &out);
-    inline bool ReadColorPalette(const toml::value &table, hgl::graph::ColorPalette &out);
-    inline bool ReadShadowInfo(const toml::value &table, hgl::graph::ShadowInfo &out);
-    inline bool ReadShadowCascadeInfo(const toml::value &table, hgl::graph::ShadowCascadeInfo &out);
-    inline bool ReadGlobalAddresses(const toml::value &table, hgl::graph::GlobalAddresses &out);
-    inline bool ReadWorldAddresses(const toml::value &table, hgl::graph::WorldAddresses &out);
-    inline bool ReadLightRow(const toml::value &table, hgl::graph::LightRow &out);
-    inline bool ReadPBRSurfaceRow(const toml::value &table, hgl::graph::ssbo::PBRSurfaceRow &out);
-    inline bool ReadEmissiveSurfaceRow(const toml::value &table, hgl::graph::ssbo::EmissiveSurfaceRow &out);
-    inline bool ReadTransmissionSurfaceRow(const toml::value &table, hgl::graph::ssbo::TransmissionSurfaceRow &out);
-    inline bool ReadPBRAdvancedSurfaceRow(const toml::value &table, hgl::graph::ssbo::PBRAdvancedSurfaceRow &out);
-    inline bool ReadModelTemplateRow(const toml::value &table, hgl::graph::ssbo::ModelTemplateRow &out);
-    inline bool ReadModelPartRow(const toml::value &table, hgl::graph::ssbo::ModelPartRow &out);
-    inline bool ReadModelExpansionArena(const toml::value &table, hgl::graph::ModelExpansionArena &out);
-    inline bool ReadInstanceCustomData(const toml::value &table, hgl::graph::ssbo::InstanceCustomData &out);
-    inline bool ReadMeshletDescriptorRow(const toml::value &table, hgl::graph::ssbo::MeshletDescriptorRow &out);
-    inline bool ReadMeshletBoundsRow(const toml::value &table, hgl::graph::ssbo::MeshletBoundsRow &out);
-    inline bool ReadMeshletVertexRow(const toml::value &table, hgl::graph::ssbo::MeshletVertexRow &out);
-    inline bool ReadMeshletTriangleRow(const toml::value &table, hgl::graph::ssbo::MeshletTriangleRow &out);
-    inline bool ReadMeshletWorkItem(const toml::value &table, hgl::graph::ssbo::MeshletWorkItem &out);
-    inline bool ReadClusterMetaRow(const toml::value &table, hgl::graph::ssbo::ClusterMetaRow &out);
-    inline bool ReadClusterGroupRow(const toml::value &table, hgl::graph::ssbo::ClusterGroupRow &out);
-    inline bool ReadClusterMemberRow(const toml::value &table, hgl::graph::ssbo::ClusterMemberRow &out);
-    inline bool ReadClusterWorkItem(const toml::value &table, hgl::graph::ssbo::ClusterWorkItem &out);
-    inline bool ReadClusterCutParams(const toml::value &table, hgl::graph::ssbo::ClusterCutParams &out);
-    inline bool ReadClusterSelectedRow(const toml::value &table, hgl::graph::ssbo::ClusterSelectedRow &out);
-    inline bool ReadClusterVisibleRow(const toml::value &table, hgl::graph::ssbo::ClusterVisibleRow &out);
-    inline bool ReadClusterSelectionHeader(const toml::value &table, hgl::graph::ssbo::ClusterSelectionHeader &out);
-    inline bool ReadClusterGeometryBaseRow(const toml::value &table, hgl::graph::ssbo::ClusterGeometryBaseRow &out);
-    inline toml::value WriteAmbientEnvInfo(const hgl::graph::AmbientEnvInfo &in);
+    inline bool ReadColorPalette(const toml::value &table, hgl::scene::ColorPalette &out);
+    inline bool ReadShadowInfo(const toml::value &table, hgl::scene::ShadowInfo &out);
+    inline bool ReadShadowCascadeInfo(const toml::value &table, hgl::scene::ShadowCascadeInfo &out);
+    inline bool ReadGlobalAddresses(const toml::value &table, hgl::scene::GlobalAddresses &out);
+    inline bool ReadWorldAddresses(const toml::value &table, hgl::scene::WorldAddresses &out);
+    inline bool ReadLightRow(const toml::value &table, hgl::scene::LightRow &out);
+    inline bool ReadPBRSurfaceRow(const toml::value &table, hgl::scene::ssbo::PBRSurfaceRow &out);
+    inline bool ReadEmissiveSurfaceRow(const toml::value &table, hgl::scene::ssbo::EmissiveSurfaceRow &out);
+    inline bool ReadTransmissionSurfaceRow(const toml::value &table, hgl::scene::ssbo::TransmissionSurfaceRow &out);
+    inline bool ReadPBRAdvancedSurfaceRow(const toml::value &table, hgl::scene::ssbo::PBRAdvancedSurfaceRow &out);
+    inline bool ReadModelTemplateRow(const toml::value &table, hgl::scene::ssbo::ModelTemplateRow &out);
+    inline bool ReadModelPartRow(const toml::value &table, hgl::scene::ssbo::ModelPartRow &out);
+    inline bool ReadModelExpansionArena(const toml::value &table, hgl::scene::ModelExpansionArena &out);
+    inline bool ReadInstanceCustomData(const toml::value &table, hgl::scene::ssbo::InstanceCustomData &out);
+    inline bool ReadMeshletDescriptorRow(const toml::value &table, hgl::scene::ssbo::MeshletDescriptorRow &out);
+    inline bool ReadMeshletBoundsRow(const toml::value &table, hgl::scene::ssbo::MeshletBoundsRow &out);
+    inline bool ReadMeshletVertexRow(const toml::value &table, hgl::scene::ssbo::MeshletVertexRow &out);
+    inline bool ReadMeshletTriangleRow(const toml::value &table, hgl::scene::ssbo::MeshletTriangleRow &out);
+    inline bool ReadMeshletWorkItem(const toml::value &table, hgl::scene::ssbo::MeshletWorkItem &out);
+    inline bool ReadClusterMetaRow(const toml::value &table, hgl::scene::ssbo::ClusterMetaRow &out);
+    inline bool ReadClusterGroupRow(const toml::value &table, hgl::scene::ssbo::ClusterGroupRow &out);
+    inline bool ReadClusterMemberRow(const toml::value &table, hgl::scene::ssbo::ClusterMemberRow &out);
+    inline bool ReadClusterWorkItem(const toml::value &table, hgl::scene::ssbo::ClusterWorkItem &out);
+    inline bool ReadClusterCutParams(const toml::value &table, hgl::scene::ssbo::ClusterCutParams &out);
+    inline bool ReadClusterSelectedRow(const toml::value &table, hgl::scene::ssbo::ClusterSelectedRow &out);
+    inline bool ReadClusterVisibleRow(const toml::value &table, hgl::scene::ssbo::ClusterVisibleRow &out);
+    inline bool ReadClusterSelectionHeader(const toml::value &table, hgl::scene::ssbo::ClusterSelectionHeader &out);
+    inline bool ReadClusterGeometryBaseRow(const toml::value &table, hgl::scene::ssbo::ClusterGeometryBaseRow &out);
+    inline toml::value WriteAmbientEnvInfo(const hgl::scene::AmbientEnvInfo &in);
     inline toml::value WriteViewportInfo(const hgl::graph::ViewportInfo &in);
-    inline toml::value WriteColorPalette(const hgl::graph::ColorPalette &in);
-    inline toml::value WriteShadowInfo(const hgl::graph::ShadowInfo &in);
-    inline toml::value WriteShadowCascadeInfo(const hgl::graph::ShadowCascadeInfo &in);
-    inline toml::value WriteGlobalAddresses(const hgl::graph::GlobalAddresses &in);
-    inline toml::value WriteWorldAddresses(const hgl::graph::WorldAddresses &in);
-    inline toml::value WriteLightRow(const hgl::graph::LightRow &in);
-    inline toml::value WritePBRSurfaceRow(const hgl::graph::ssbo::PBRSurfaceRow &in);
-    inline toml::value WriteEmissiveSurfaceRow(const hgl::graph::ssbo::EmissiveSurfaceRow &in);
-    inline toml::value WriteTransmissionSurfaceRow(const hgl::graph::ssbo::TransmissionSurfaceRow &in);
-    inline toml::value WritePBRAdvancedSurfaceRow(const hgl::graph::ssbo::PBRAdvancedSurfaceRow &in);
-    inline toml::value WriteModelTemplateRow(const hgl::graph::ssbo::ModelTemplateRow &in);
-    inline toml::value WriteModelPartRow(const hgl::graph::ssbo::ModelPartRow &in);
-    inline toml::value WriteModelExpansionArena(const hgl::graph::ModelExpansionArena &in);
-    inline toml::value WriteInstanceCustomData(const hgl::graph::ssbo::InstanceCustomData &in);
-    inline toml::value WriteMeshletDescriptorRow(const hgl::graph::ssbo::MeshletDescriptorRow &in);
-    inline toml::value WriteMeshletBoundsRow(const hgl::graph::ssbo::MeshletBoundsRow &in);
-    inline toml::value WriteMeshletVertexRow(const hgl::graph::ssbo::MeshletVertexRow &in);
-    inline toml::value WriteMeshletTriangleRow(const hgl::graph::ssbo::MeshletTriangleRow &in);
-    inline toml::value WriteMeshletWorkItem(const hgl::graph::ssbo::MeshletWorkItem &in);
-    inline toml::value WriteClusterMetaRow(const hgl::graph::ssbo::ClusterMetaRow &in);
-    inline toml::value WriteClusterGroupRow(const hgl::graph::ssbo::ClusterGroupRow &in);
-    inline toml::value WriteClusterMemberRow(const hgl::graph::ssbo::ClusterMemberRow &in);
-    inline toml::value WriteClusterWorkItem(const hgl::graph::ssbo::ClusterWorkItem &in);
-    inline toml::value WriteClusterCutParams(const hgl::graph::ssbo::ClusterCutParams &in);
-    inline toml::value WriteClusterSelectedRow(const hgl::graph::ssbo::ClusterSelectedRow &in);
-    inline toml::value WriteClusterVisibleRow(const hgl::graph::ssbo::ClusterVisibleRow &in);
-    inline toml::value WriteClusterSelectionHeader(const hgl::graph::ssbo::ClusterSelectionHeader &in);
-    inline toml::value WriteClusterGeometryBaseRow(const hgl::graph::ssbo::ClusterGeometryBaseRow &in);
+    inline toml::value WriteColorPalette(const hgl::scene::ColorPalette &in);
+    inline toml::value WriteShadowInfo(const hgl::scene::ShadowInfo &in);
+    inline toml::value WriteShadowCascadeInfo(const hgl::scene::ShadowCascadeInfo &in);
+    inline toml::value WriteGlobalAddresses(const hgl::scene::GlobalAddresses &in);
+    inline toml::value WriteWorldAddresses(const hgl::scene::WorldAddresses &in);
+    inline toml::value WriteLightRow(const hgl::scene::LightRow &in);
+    inline toml::value WritePBRSurfaceRow(const hgl::scene::ssbo::PBRSurfaceRow &in);
+    inline toml::value WriteEmissiveSurfaceRow(const hgl::scene::ssbo::EmissiveSurfaceRow &in);
+    inline toml::value WriteTransmissionSurfaceRow(const hgl::scene::ssbo::TransmissionSurfaceRow &in);
+    inline toml::value WritePBRAdvancedSurfaceRow(const hgl::scene::ssbo::PBRAdvancedSurfaceRow &in);
+    inline toml::value WriteModelTemplateRow(const hgl::scene::ssbo::ModelTemplateRow &in);
+    inline toml::value WriteModelPartRow(const hgl::scene::ssbo::ModelPartRow &in);
+    inline toml::value WriteModelExpansionArena(const hgl::scene::ModelExpansionArena &in);
+    inline toml::value WriteInstanceCustomData(const hgl::scene::ssbo::InstanceCustomData &in);
+    inline toml::value WriteMeshletDescriptorRow(const hgl::scene::ssbo::MeshletDescriptorRow &in);
+    inline toml::value WriteMeshletBoundsRow(const hgl::scene::ssbo::MeshletBoundsRow &in);
+    inline toml::value WriteMeshletVertexRow(const hgl::scene::ssbo::MeshletVertexRow &in);
+    inline toml::value WriteMeshletTriangleRow(const hgl::scene::ssbo::MeshletTriangleRow &in);
+    inline toml::value WriteMeshletWorkItem(const hgl::scene::ssbo::MeshletWorkItem &in);
+    inline toml::value WriteClusterMetaRow(const hgl::scene::ssbo::ClusterMetaRow &in);
+    inline toml::value WriteClusterGroupRow(const hgl::scene::ssbo::ClusterGroupRow &in);
+    inline toml::value WriteClusterMemberRow(const hgl::scene::ssbo::ClusterMemberRow &in);
+    inline toml::value WriteClusterWorkItem(const hgl::scene::ssbo::ClusterWorkItem &in);
+    inline toml::value WriteClusterCutParams(const hgl::scene::ssbo::ClusterCutParams &in);
+    inline toml::value WriteClusterSelectedRow(const hgl::scene::ssbo::ClusterSelectedRow &in);
+    inline toml::value WriteClusterVisibleRow(const hgl::scene::ssbo::ClusterVisibleRow &in);
+    inline toml::value WriteClusterSelectionHeader(const hgl::scene::ssbo::ClusterSelectionHeader &in);
+    inline toml::value WriteClusterGeometryBaseRow(const hgl::scene::ssbo::ClusterGeometryBaseRow &in);
 
-    inline bool ReadAmbientEnvInfo(const toml::value &table, hgl::graph::AmbientEnvInfo &out)
+    inline bool ReadAmbientEnvInfo(const toml::value &table, hgl::scene::AmbientEnvInfo &out)
     {
         if (!table.is_table())
             return false;
@@ -283,7 +285,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadColorPalette(const toml::value &table, hgl::graph::ColorPalette &out)
+    inline bool ReadColorPalette(const toml::value &table, hgl::scene::ColorPalette &out)
     {
         if (!table.is_table())
             return false;
@@ -294,7 +296,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadShadowInfo(const toml::value &table, hgl::graph::ShadowInfo &out)
+    inline bool ReadShadowInfo(const toml::value &table, hgl::scene::ShadowInfo &out)
     {
         if (!table.is_table())
             return false;
@@ -333,7 +335,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadShadowCascadeInfo(const toml::value &table, hgl::graph::ShadowCascadeInfo &out)
+    inline bool ReadShadowCascadeInfo(const toml::value &table, hgl::scene::ShadowCascadeInfo &out)
     {
         if (!table.is_table())
             return false;
@@ -376,7 +378,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadGlobalAddresses(const toml::value &table, hgl::graph::GlobalAddresses &out)
+    inline bool ReadGlobalAddresses(const toml::value &table, hgl::scene::GlobalAddresses &out)
     {
         if (!table.is_table())
             return false;
@@ -471,7 +473,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadWorldAddresses(const toml::value &table, hgl::graph::WorldAddresses &out)
+    inline bool ReadWorldAddresses(const toml::value &table, hgl::scene::WorldAddresses &out)
     {
         if (!table.is_table())
             return false;
@@ -550,7 +552,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadLightRow(const toml::value &table, hgl::graph::LightRow &out)
+    inline bool ReadLightRow(const toml::value &table, hgl::scene::LightRow &out)
     {
         if (!table.is_table())
             return false;
@@ -581,7 +583,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadPBRSurfaceRow(const toml::value &table, hgl::graph::ssbo::PBRSurfaceRow &out)
+    inline bool ReadPBRSurfaceRow(const toml::value &table, hgl::scene::ssbo::PBRSurfaceRow &out)
     {
         if (!table.is_table())
             return false;
@@ -608,7 +610,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadEmissiveSurfaceRow(const toml::value &table, hgl::graph::ssbo::EmissiveSurfaceRow &out)
+    inline bool ReadEmissiveSurfaceRow(const toml::value &table, hgl::scene::ssbo::EmissiveSurfaceRow &out)
     {
         if (!table.is_table())
             return false;
@@ -619,7 +621,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadTransmissionSurfaceRow(const toml::value &table, hgl::graph::ssbo::TransmissionSurfaceRow &out)
+    inline bool ReadTransmissionSurfaceRow(const toml::value &table, hgl::scene::ssbo::TransmissionSurfaceRow &out)
     {
         if (!table.is_table())
             return false;
@@ -630,7 +632,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadPBRAdvancedSurfaceRow(const toml::value &table, hgl::graph::ssbo::PBRAdvancedSurfaceRow &out)
+    inline bool ReadPBRAdvancedSurfaceRow(const toml::value &table, hgl::scene::ssbo::PBRAdvancedSurfaceRow &out)
     {
         if (!table.is_table())
             return false;
@@ -685,7 +687,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadModelTemplateRow(const toml::value &table, hgl::graph::ssbo::ModelTemplateRow &out)
+    inline bool ReadModelTemplateRow(const toml::value &table, hgl::scene::ssbo::ModelTemplateRow &out)
     {
         if (!table.is_table())
             return false;
@@ -736,7 +738,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadModelPartRow(const toml::value &table, hgl::graph::ssbo::ModelPartRow &out)
+    inline bool ReadModelPartRow(const toml::value &table, hgl::scene::ssbo::ModelPartRow &out)
     {
         if (!table.is_table())
             return false;
@@ -787,7 +789,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadModelExpansionArena(const toml::value &table, hgl::graph::ModelExpansionArena &out)
+    inline bool ReadModelExpansionArena(const toml::value &table, hgl::scene::ModelExpansionArena &out)
     {
         if (!table.is_table())
             return false;
@@ -858,7 +860,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadInstanceCustomData(const toml::value &table, hgl::graph::ssbo::InstanceCustomData &out)
+    inline bool ReadInstanceCustomData(const toml::value &table, hgl::scene::ssbo::InstanceCustomData &out)
     {
         if (!table.is_table())
             return false;
@@ -869,7 +871,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadMeshletDescriptorRow(const toml::value &table, hgl::graph::ssbo::MeshletDescriptorRow &out)
+    inline bool ReadMeshletDescriptorRow(const toml::value &table, hgl::scene::ssbo::MeshletDescriptorRow &out)
     {
         if (!table.is_table())
             return false;
@@ -892,7 +894,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadMeshletBoundsRow(const toml::value &table, hgl::graph::ssbo::MeshletBoundsRow &out)
+    inline bool ReadMeshletBoundsRow(const toml::value &table, hgl::scene::ssbo::MeshletBoundsRow &out)
     {
         if (!table.is_table())
             return false;
@@ -911,7 +913,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadMeshletVertexRow(const toml::value &table, hgl::graph::ssbo::MeshletVertexRow &out)
+    inline bool ReadMeshletVertexRow(const toml::value &table, hgl::scene::ssbo::MeshletVertexRow &out)
     {
         if (!table.is_table())
             return false;
@@ -922,7 +924,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadMeshletTriangleRow(const toml::value &table, hgl::graph::ssbo::MeshletTriangleRow &out)
+    inline bool ReadMeshletTriangleRow(const toml::value &table, hgl::scene::ssbo::MeshletTriangleRow &out)
     {
         if (!table.is_table())
             return false;
@@ -933,7 +935,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadMeshletWorkItem(const toml::value &table, hgl::graph::ssbo::MeshletWorkItem &out)
+    inline bool ReadMeshletWorkItem(const toml::value &table, hgl::scene::ssbo::MeshletWorkItem &out)
     {
         if (!table.is_table())
             return false;
@@ -972,7 +974,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadClusterMetaRow(const toml::value &table, hgl::graph::ssbo::ClusterMetaRow &out)
+    inline bool ReadClusterMetaRow(const toml::value &table, hgl::scene::ssbo::ClusterMetaRow &out)
     {
         if (!table.is_table())
             return false;
@@ -991,7 +993,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadClusterGroupRow(const toml::value &table, hgl::graph::ssbo::ClusterGroupRow &out)
+    inline bool ReadClusterGroupRow(const toml::value &table, hgl::scene::ssbo::ClusterGroupRow &out)
     {
         if (!table.is_table())
             return false;
@@ -1022,7 +1024,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadClusterMemberRow(const toml::value &table, hgl::graph::ssbo::ClusterMemberRow &out)
+    inline bool ReadClusterMemberRow(const toml::value &table, hgl::scene::ssbo::ClusterMemberRow &out)
     {
         if (!table.is_table())
             return false;
@@ -1033,7 +1035,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadClusterWorkItem(const toml::value &table, hgl::graph::ssbo::ClusterWorkItem &out)
+    inline bool ReadClusterWorkItem(const toml::value &table, hgl::scene::ssbo::ClusterWorkItem &out)
     {
         if (!table.is_table())
             return false;
@@ -1088,7 +1090,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadClusterCutParams(const toml::value &table, hgl::graph::ssbo::ClusterCutParams &out)
+    inline bool ReadClusterCutParams(const toml::value &table, hgl::scene::ssbo::ClusterCutParams &out)
     {
         if (!table.is_table())
             return false;
@@ -1195,7 +1197,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadClusterSelectedRow(const toml::value &table, hgl::graph::ssbo::ClusterSelectedRow &out)
+    inline bool ReadClusterSelectedRow(const toml::value &table, hgl::scene::ssbo::ClusterSelectedRow &out)
     {
         if (!table.is_table())
             return false;
@@ -1218,7 +1220,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadClusterVisibleRow(const toml::value &table, hgl::graph::ssbo::ClusterVisibleRow &out)
+    inline bool ReadClusterVisibleRow(const toml::value &table, hgl::scene::ssbo::ClusterVisibleRow &out)
     {
         if (!table.is_table())
             return false;
@@ -1241,7 +1243,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadClusterSelectionHeader(const toml::value &table, hgl::graph::ssbo::ClusterSelectionHeader &out)
+    inline bool ReadClusterSelectionHeader(const toml::value &table, hgl::scene::ssbo::ClusterSelectionHeader &out)
     {
         if (!table.is_table())
             return false;
@@ -1268,7 +1270,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline bool ReadClusterGeometryBaseRow(const toml::value &table, hgl::graph::ssbo::ClusterGeometryBaseRow &out)
+    inline bool ReadClusterGeometryBaseRow(const toml::value &table, hgl::scene::ssbo::ClusterGeometryBaseRow &out)
     {
         if (!table.is_table())
             return false;
@@ -1319,7 +1321,7 @@ namespace hgl::graph::generated
         return true;
     }
 
-    inline toml::value WriteAmbientEnvInfo(const hgl::graph::AmbientEnvInfo &in)
+    inline toml::value WriteAmbientEnvInfo(const hgl::scene::AmbientEnvInfo &in)
     {
         toml::table t;
         t["env_tex"] = detail::FromIntegerArray(&in.env_tex.x, 4);
@@ -1338,14 +1340,14 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteColorPalette(const hgl::graph::ColorPalette &in)
+    inline toml::value WriteColorPalette(const hgl::scene::ColorPalette &in)
     {
         toml::table t;
         t["color"] = detail::FromIntegerArray(in.color, 256);
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteShadowInfo(const hgl::graph::ShadowInfo &in)
+    inline toml::value WriteShadowInfo(const hgl::scene::ShadowInfo &in)
     {
         toml::table t;
         t["shadow_vp"] = detail::FromFloatArray(&in.shadow_vp[0][0], 16);
@@ -1364,7 +1366,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteShadowCascadeInfo(const hgl::graph::ShadowCascadeInfo &in)
+    inline toml::value WriteShadowCascadeInfo(const hgl::scene::ShadowCascadeInfo &in)
     {
         toml::table t;
         t["shadow_vp"] = detail::FromFloatArray(&in.shadow_vp[0][0], 16);
@@ -1379,7 +1381,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteGlobalAddresses(const hgl::graph::GlobalAddresses &in)
+    inline toml::value WriteGlobalAddresses(const hgl::scene::GlobalAddresses &in)
     {
         toml::table t;
         t["addr_mesh_draw_params_pool"] = detail::FromInteger(in.addr_mesh_draw_params_pool);
@@ -1407,7 +1409,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteWorldAddresses(const hgl::graph::WorldAddresses &in)
+    inline toml::value WriteWorldAddresses(const hgl::scene::WorldAddresses &in)
     {
         toml::table t;
         t["addr_camera_info"] = detail::FromInteger(in.addr_camera_info);
@@ -1431,7 +1433,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteLightRow(const hgl::graph::LightRow &in)
+    inline toml::value WriteLightRow(const hgl::scene::LightRow &in)
     {
         toml::table t;
         t["type"] = detail::FromInteger(in.type);
@@ -1443,7 +1445,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WritePBRSurfaceRow(const hgl::graph::ssbo::PBRSurfaceRow &in)
+    inline toml::value WritePBRSurfaceRow(const hgl::scene::ssbo::PBRSurfaceRow &in)
     {
         toml::table t;
         t["base_color"] = detail::FromFloatArray(&in.base_color.x, 4);
@@ -1454,21 +1456,21 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteEmissiveSurfaceRow(const hgl::graph::ssbo::EmissiveSurfaceRow &in)
+    inline toml::value WriteEmissiveSurfaceRow(const hgl::scene::ssbo::EmissiveSurfaceRow &in)
     {
         toml::table t;
         t["color"] = detail::FromFloatArray(&in.color.x, 4);
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteTransmissionSurfaceRow(const hgl::graph::ssbo::TransmissionSurfaceRow &in)
+    inline toml::value WriteTransmissionSurfaceRow(const hgl::scene::ssbo::TransmissionSurfaceRow &in)
     {
         toml::table t;
         t["trans_color"] = detail::FromInteger(in.trans_color);
         return toml::value(std::move(t));
     }
 
-    inline toml::value WritePBRAdvancedSurfaceRow(const hgl::graph::ssbo::PBRAdvancedSurfaceRow &in)
+    inline toml::value WritePBRAdvancedSurfaceRow(const hgl::scene::ssbo::PBRAdvancedSurfaceRow &in)
     {
         toml::table t;
         t["base_color"] = detail::FromFloatArray(&in.base_color.x, 4);
@@ -1486,7 +1488,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteModelTemplateRow(const hgl::graph::ssbo::ModelTemplateRow &in)
+    inline toml::value WriteModelTemplateRow(const hgl::scene::ssbo::ModelTemplateRow &in)
     {
         toml::table t;
         t["part_offset"] = detail::FromInteger(in.part_offset);
@@ -1503,7 +1505,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteModelPartRow(const hgl::graph::ssbo::ModelPartRow &in)
+    inline toml::value WriteModelPartRow(const hgl::scene::ssbo::ModelPartRow &in)
     {
         toml::table t;
         t["local_matrix"] = detail::FromFloatArray(&in.local_matrix[0][0], 16);
@@ -1520,7 +1522,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteModelExpansionArena(const hgl::graph::ModelExpansionArena &in)
+    inline toml::value WriteModelExpansionArena(const hgl::scene::ModelExpansionArena &in)
     {
         toml::table t;
         t["flags"] = detail::FromInteger(in.flags);
@@ -1542,14 +1544,14 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteInstanceCustomData(const hgl::graph::ssbo::InstanceCustomData &in)
+    inline toml::value WriteInstanceCustomData(const hgl::scene::ssbo::InstanceCustomData &in)
     {
         toml::table t;
         t["custom_color"] = detail::FromFloatArray(&in.custom_color.x, 4);
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteMeshletDescriptorRow(const hgl::graph::ssbo::MeshletDescriptorRow &in)
+    inline toml::value WriteMeshletDescriptorRow(const hgl::scene::ssbo::MeshletDescriptorRow &in)
     {
         toml::table t;
         t["vertex_offset"] = detail::FromInteger(in.vertex_offset);
@@ -1559,7 +1561,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteMeshletBoundsRow(const hgl::graph::ssbo::MeshletBoundsRow &in)
+    inline toml::value WriteMeshletBoundsRow(const hgl::scene::ssbo::MeshletBoundsRow &in)
     {
         toml::table t;
         t["center_radius"] = detail::FromFloatArray(&in.center_radius.x, 4);
@@ -1568,21 +1570,21 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteMeshletVertexRow(const hgl::graph::ssbo::MeshletVertexRow &in)
+    inline toml::value WriteMeshletVertexRow(const hgl::scene::ssbo::MeshletVertexRow &in)
     {
         toml::table t;
         t["vertex_index"] = detail::FromInteger(in.vertex_index);
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteMeshletTriangleRow(const hgl::graph::ssbo::MeshletTriangleRow &in)
+    inline toml::value WriteMeshletTriangleRow(const hgl::scene::ssbo::MeshletTriangleRow &in)
     {
         toml::table t;
         t["packed_indices"] = detail::FromInteger(in.packed_indices);
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteMeshletWorkItem(const hgl::graph::ssbo::MeshletWorkItem &in)
+    inline toml::value WriteMeshletWorkItem(const hgl::scene::ssbo::MeshletWorkItem &in)
     {
         toml::table t;
         t["instance_row"] = detail::FromInteger(in.instance_row);
@@ -1596,7 +1598,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteClusterMetaRow(const hgl::graph::ssbo::ClusterMetaRow &in)
+    inline toml::value WriteClusterMetaRow(const hgl::scene::ssbo::ClusterMetaRow &in)
     {
         toml::table t;
         t["owner_group"] = detail::FromInteger(in.owner_group);
@@ -1605,7 +1607,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteClusterGroupRow(const hgl::graph::ssbo::ClusterGroupRow &in)
+    inline toml::value WriteClusterGroupRow(const hgl::scene::ssbo::ClusterGroupRow &in)
     {
         toml::table t;
         t["center_radius"] = detail::FromFloatArray(&in.center_radius.x, 4);
@@ -1617,14 +1619,14 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteClusterMemberRow(const hgl::graph::ssbo::ClusterMemberRow &in)
+    inline toml::value WriteClusterMemberRow(const hgl::scene::ssbo::ClusterMemberRow &in)
     {
         toml::table t;
         t["cluster_index"] = detail::FromInteger(in.cluster_index);
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteClusterWorkItem(const hgl::graph::ssbo::ClusterWorkItem &in)
+    inline toml::value WriteClusterWorkItem(const hgl::scene::ssbo::ClusterWorkItem &in)
     {
         toml::table t;
         t["instance_row"] = detail::FromInteger(in.instance_row);
@@ -1642,7 +1644,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteClusterCutParams(const hgl::graph::ssbo::ClusterCutParams &in)
+    inline toml::value WriteClusterCutParams(const hgl::scene::ssbo::ClusterCutParams &in)
     {
         toml::table t;
         t["addr_work_item"] = detail::FromInteger(in.addr_work_item);
@@ -1673,7 +1675,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteClusterSelectedRow(const hgl::graph::ssbo::ClusterSelectedRow &in)
+    inline toml::value WriteClusterSelectedRow(const hgl::scene::ssbo::ClusterSelectedRow &in)
     {
         toml::table t;
         t["instance_row"] = detail::FromInteger(in.instance_row);
@@ -1683,7 +1685,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteClusterVisibleRow(const hgl::graph::ssbo::ClusterVisibleRow &in)
+    inline toml::value WriteClusterVisibleRow(const hgl::scene::ssbo::ClusterVisibleRow &in)
     {
         toml::table t;
         t["instance_row"] = detail::FromInteger(in.instance_row);
@@ -1693,7 +1695,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteClusterSelectionHeader(const hgl::graph::ssbo::ClusterSelectionHeader &in)
+    inline toml::value WriteClusterSelectionHeader(const hgl::scene::ssbo::ClusterSelectionHeader &in)
     {
         toml::table t;
         t["selected_count"] = detail::FromInteger(in.selected_count);
@@ -1704,7 +1706,7 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteClusterGeometryBaseRow(const hgl::graph::ssbo::ClusterGeometryBaseRow &in)
+    inline toml::value WriteClusterGeometryBaseRow(const hgl::scene::ssbo::ClusterGeometryBaseRow &in)
     {
         toml::table t;
         t["cluster_first"] = detail::FromInteger(in.cluster_first);
@@ -1721,4 +1723,4 @@ namespace hgl::graph::generated
         return toml::value(std::move(t));
     }
 
-} // namespace hgl::graph::generated
+} // namespace hgl::scene::generated

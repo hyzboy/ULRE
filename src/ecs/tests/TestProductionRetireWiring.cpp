@@ -43,10 +43,12 @@
 
 #include <cstring>
 
+
+
 namespace
 {
     using namespace hgl;
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     int g_failed = 0;
     int g_checks = 0;
@@ -424,13 +426,13 @@ namespace
                            "\n    }", "RetireByEvidence()"),
               "PW-6a4 RetireRows 被拒时保留租约（不得用会清租约的入口丢掉归还能力）");
 
-        Check(SegmentContains(table_hdr, "bool Retire(graph::GlobalSSBOBufferRegistry *registry",
+        Check(SegmentContains(table_hdr, "bool Retire(scene::GlobalSSBOBufferRegistry *registry",
                               "int ClearAll", "lease->RetireByEvidence()"),
               "PW-6b1 自定义行台账被拒后也走证据兜底");
-        Check(SegmentContains(table_hdr, "bool Retire(graph::GlobalSSBOBufferRegistry *registry",
+        Check(SegmentContains(table_hdr, "bool Retire(scene::GlobalSSBOBufferRegistry *registry",
                               "int ClearAll", "lease->Release();"),
               "PW-6b2 兜底失败仍退回 Release，不留无主行");
-        Check(SegmentContains(table_hdr, "bool Retire(graph::GlobalSSBOBufferRegistry *registry",
+        Check(SegmentContains(table_hdr, "bool Retire(scene::GlobalSSBOBufferRegistry *registry",
                               "int ClearAll", "rows.DeleteByKey(id)"),
               "PW-6b3 无论受理与否都必须摘账");
         Check(SegmentContains(table_hdr, "int ClearAll", "hgl::UnorderedMap<EntityID",
@@ -520,7 +522,7 @@ namespace
                                 const AnsiString &simple_line_src)
     {
         Check(SegmentContains(line_common_src, "bool LineBufferCandidate::Create",
-                              "GeometryDataBuffer *", "graph::BufferManager *bm"),
+                              "GeometryDataBuffer *", "scene::BufferManager *bm"),
               "PW-7a1 候补创建必须接收 BufferManager");
         Check(SegmentContains(line_common_src, "bool LineBufferCandidate::Create",
                               "GeometryDataBuffer::Update", "bm,"),
@@ -531,7 +533,7 @@ namespace
               "PW-7b1 用途登记必须先判身份可用");
         Check(SegmentContains(line_common_src, "bool RecordGeometryReadUses",
                               "}//namespace hgl::ecs::detail",
-                              "RecordResourceUse(key, graph::ResourceUsage::Read, lease)"),
+                              "RecordResourceUse(key, vk::ResourceUsage::Read, lease)"),
               "PW-7b2 必须以 Read 用途登记 VAB");
 
         Check(SegmentContains(line_src, "void LineRenderPipeline::LineBuffer::Draw",

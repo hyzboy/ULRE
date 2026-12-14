@@ -11,14 +11,16 @@
 #include <algorithm>
 #include <vector>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace hgl::ecs
 {
     namespace
     {
-        hgl::graph::mtl::RenderLayer GetBatchRenderLayer(const MaterialBatch* batch)
+        hgl::mtl::RenderLayer GetBatchRenderLayer(const MaterialBatch* batch)
         {
             if (!batch || !batch->key.pipeline)
-                return hgl::graph::mtl::RenderLayer::Scene;
+                return hgl::mtl::RenderLayer::Scene;
 
             // EDS：渲染分段标记属于**渲染形态**（材质/批次事实），不在 Pipeline 对象上
             //（两个 recipe 只差 render_layer 时会共用同一 Pipeline ⇒ 读 Pipeline 会串味）。
@@ -39,8 +41,8 @@ namespace hgl::ecs
     }
 
     void PrimitiveRenderSystem::RenderBatches(ECSContext* context,
-                                              hgl::graph::RenderCmdBuffer* cmdBuffer,
-                                              hgl::graph::mtl::RenderLayer layer,
+                                              hgl::vk::RenderCmdBuffer* cmdBuffer,
+                                              hgl::mtl::RenderLayer layer,
                                               CullOutputStreamMask output_stream_mask,
                                               const PrimitiveBatchRenderMode mode,
                                               const bool enable_meshlet_hiz)
@@ -77,7 +79,7 @@ namespace hgl::ecs
             if (!batch || batch->items.empty())
                 continue;
 
-            const hgl::graph::mtl::RenderLayer batch_layer = GetBatchRenderLayer(batch);
+            const hgl::mtl::RenderLayer batch_layer = GetBatchRenderLayer(batch);
             if (mode!=PrimitiveBatchRenderMode::TransparentAndOverlay
                 && layer != batch_layer)
                 continue;
@@ -102,8 +104,8 @@ namespace hgl::ecs
             if (!renderer)
                 continue;
 
-            graph::mtl::MaterialPipelineConfig unified_config{};
-            const graph::mtl::MaterialPipelineConfig *config_override = nullptr;
+            ::hgl::mtl::MaterialPipelineConfig unified_config{};
+            const ::hgl::mtl::MaterialPipelineConfig *config_override = nullptr;
             if(mode==PrimitiveBatchRenderMode::DepthPrepass)
                 config_override = &batch->depth_prepass_config;
             else if(mode==PrimitiveBatchRenderMode::UnifiedOpaque)
@@ -130,7 +132,7 @@ namespace hgl::ecs
 
     void PrimitiveRenderSystem::RenderDepthPrepass(
         ECSContext *context,
-        hgl::graph::RenderCmdBuffer *cmdBuffer,
+        hgl::vk::RenderCmdBuffer *cmdBuffer,
         const hgl::shader::contract::CullOutputStream stream,
         const bool enable_meshlet_hiz)
     {
@@ -145,31 +147,31 @@ namespace hgl::ecs
             return;
         }
 
-        RenderBatches(context,cmdBuffer,hgl::graph::mtl::RenderLayer::Scene,
+        RenderBatches(context,cmdBuffer,hgl::mtl::RenderLayer::Scene,
                       mask,PrimitiveBatchRenderMode::DepthPrepass,
                       enable_meshlet_hiz);
     }
 
     void PrimitiveRenderSystem::RenderUnifiedOpaque(
         ECSContext *context,
-        hgl::graph::RenderCmdBuffer *cmdBuffer)
+        hgl::vk::RenderCmdBuffer *cmdBuffer)
     {
-        RenderBatches(context,cmdBuffer,hgl::graph::mtl::RenderLayer::Scene,
+        RenderBatches(context,cmdBuffer,hgl::mtl::RenderLayer::Scene,
                       CullOutputStreamMask::EarlyAndLate,
                       PrimitiveBatchRenderMode::UnifiedOpaque,true);
     }
 
     void PrimitiveRenderSystem::RenderTransparentAndOverlay(
         ECSContext *context,
-        hgl::graph::RenderCmdBuffer *cmdBuffer)
+        hgl::vk::RenderCmdBuffer *cmdBuffer)
     {
-        RenderBatches(context,cmdBuffer,hgl::graph::mtl::RenderLayer::Scene,
+        RenderBatches(context,cmdBuffer,hgl::mtl::RenderLayer::Scene,
                       CullOutputStreamMask::LateOnly,
                       PrimitiveBatchRenderMode::TransparentAndOverlay,true);
     }
 
-    void PrimitiveRenderSystem::OnRender(RenderPipelineBase* /*pipeline*/, hgl::graph::RenderCmdBuffer* cmdBuffer)
+    void PrimitiveRenderSystem::OnRender(RenderPipelineBase* /*pipeline*/, hgl::vk::RenderCmdBuffer* cmdBuffer)
     {
-        RenderBatches(context, cmdBuffer, hgl::graph::mtl::RenderLayer::Scene);
+        RenderBatches(context, cmdBuffer, hgl::mtl::RenderLayer::Scene);
     }
 }

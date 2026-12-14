@@ -56,7 +56,7 @@ namespace hgl::ecs
         {
             registry->RetireMaterialTextureConfiguration(
                 row.material_texture_configuration,
-                graph::MaterialTextureConfigurationRetireEpoch(
+                scene::MaterialTextureConfigurationRetireEpoch(
                     render_data->GetGraphicsSubmitSerial()));
         }
 

@@ -51,19 +51,19 @@
 #include<hgl/ecs/core/render/ShaderProgramPipelineKey.h>
 #include<hgl/color/Color4f.h>
 #include<glm/glm.hpp>
+#include <hgl/vk/VkFwd.h>
+
+namespace hgl::scene
+{
+    class GraphicsContext;
+    class RenderContext;
+    struct WorldAddresses;
+}
 
 namespace hgl {
-    namespace graph {
-        class RenderCmdBuffer;
+    namespace graph
+    {
         struct CameraInfo;
-        class IRenderTarget;
-        class GraphicsContext;  // 图形资源管理器（原IGraphicsContext）
-        class VulkanDevice;
-        class RenderContext;
-        class DeviceBuffer;
-        template<typename T> class StructView;
-        struct WorldAddresses;
-        struct RenderPassOptions;
     }
 }
 
@@ -89,8 +89,8 @@ namespace hgl
          * ECSContext manages all entities and systems
          * Acts as the main container for the ECS simulation
          */
-        class ECSContext : public ECSCoreContext, public graph::RenderTargetObserver, public IWorldSpatialObserver,
-                           public graph::IDeviceCloseContributor
+        class ECSContext : public ECSCoreContext, public scene::RenderTargetObserver, public IWorldSpatialObserver,
+                           public vk::IDeviceCloseContributor
         {
         private:
             friend class WorldRenderRunner;
@@ -112,15 +112,15 @@ namespace hgl
             friend struct RenderPassSetupTestAccess;
 
             // ── R2-D 关闭状态机 ──
-            graph::DeviceCloseReport close_report_;      ///< 最近一次 Close() 结果（终态缓存）
+            vk::DeviceCloseReport close_report_;      ///< 最近一次 Close() 结果（终态缓存）
             bool in_close_ = false;                      ///< 正在 Close() 内（重入 ⇒ 合成 Blocked）
             bool close_was_active_ = false;              ///< 首次进入时世界是否 active（Blocked 重试沿用）
             /// `close_was_active_` 是否已由本次关闭的第一个进入点定档（修2.5）。
             bool close_entry_active_recorded_ = false;
             bool close_contributor_registered_ = false;  ///< 已挂到设备的贡献者表（幂等注册/注销）
-            graph::GraphicsContext *close_dependency_context_ = nullptr;
+            scene::GraphicsContext *close_dependency_context_ = nullptr;
 
-            bool RegisterCloseDependency(graph::GraphicsContext *graphics);
+            bool RegisterCloseDependency(scene::GraphicsContext *graphics);
 
             /// 定档「进入关闭前世界是否激活」：先到者记录，同一次关闭（含 Blocked 重试）不再覆盖。
             /// 必须允许 `ContributorStopProducers()` 先于 `Close()` 定档 —— 设备驱动关闭时它先把
@@ -211,7 +211,7 @@ namespace hgl
             /// @param device GPU 设备
             /// @param target 渲染目标
             /// @return 成功返回 true
-            bool Initialize(hgl::graph::VulkanDevice* device, hgl::graph::IRenderTarget* target);
+            bool Initialize(hgl::vk::VulkanDevice* device, hgl::vk::IRenderTarget* target);
 
             /**
              * R2-D：分阶段、可报告的世界关闭（§4.4）。
@@ -226,23 +226,23 @@ namespace hgl
              *
              * @param policy 退休推进预算与设备丢失终态策略（默认值即可）
              */
-            graph::DeviceCloseReport Close(const graph::DeviceClosePolicy &policy = graph::DeviceClosePolicy::Default());
+            vk::DeviceCloseReport Close(const vk::DeviceClosePolicy &policy = vk::DeviceClosePolicy::Default());
 
             /// 最近一次 `Close()` 的报告（含 `Blocked` 的中间态）
-            const graph::DeviceCloseReport &GetCloseReport() const { return close_report_; }
+            const vk::DeviceCloseReport &GetCloseReport() const { return close_report_; }
 
-            /// 是否已达终态（`Closed` 或 `DeviceLostFinalized`）
+            /// 是否已达终态（`vk::Closed` 或 `DeviceLostFinalized`）
             bool IsClosed() const
             {
-                return close_report_.status == graph::DeviceCloseStatus::Closed
-                    || close_report_.status == graph::DeviceCloseStatus::DeviceLostFinalized;
+                return close_report_.status == vk::DeviceCloseStatus::Closed
+                    || close_report_.status == vk::DeviceCloseStatus::DeviceLostFinalized;
             }
 
             /// Shut down the world
             /// R2-D 起降级为 `Close()` 的 void 适配器：只保留调用方签名，不再决定关闭语义。
             void Shutdown() override;
 
-        public: //graph::IDeviceCloseContributor（设备走关闭流程时被反调）
+        public: //vk::IDeviceCloseContributor（设备走关闭流程时被反调）
 
             virtual const char *CloseContributorName() const override { return "ECSContext"; }
 
@@ -272,7 +272,7 @@ namespace hgl
             bool RenderTo(const TargetPassRequest &req);
 
             /// 便捷重载：显式清屏色（等价于 request{target=rt, clear, use_target_clear=false}）
-            bool RenderTo(graph::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime = 0.0f, CullMode cull_mode = CullMode::Inherit);
+            bool RenderTo(vk::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime = 0.0f, CullMode cull_mode = CullMode::Inherit);
 
             /// Run a full render frame with a pre-render callback
             /// （主窗口帧驱动唯一公共入口，由 WorkManager 调用）
@@ -305,8 +305,8 @@ namespace hgl
             WorldRenderEnvironment &Environment() { return render_environment; }
             const WorldRenderEnvironment &Environment() const { return render_environment; }
 
-            void OnSwapchainTargetChanged(hgl::graph::IRenderTarget *target) override;
-            void OnRenderTargetResized(hgl::graph::IRenderTarget *target, uint32 width, uint32 height) override;
+            void OnSwapchainTargetChanged(hgl::vk::IRenderTarget *target) override;
+            void OnRenderTargetResized(hgl::vk::IRenderTarget *target, uint32 width, uint32 height) override;
 
             /// 本 pass 活跃相机的**槽号**（世界内；PushConstants 的 `camera_row` 由它算出行号）。
             /// 只由本世界的 pass 设置路径（`RenderTo`）写 —— 不做公开 setter，避免出现第二个写者。
@@ -338,7 +338,7 @@ namespace hgl
             /// 建一个**本世界拥有**的 env profile 并立刻选用（Shutdown 时自动 `Release`）。
             /// 返回 `kEnvProfileInvalid` 表示管理不可用 / 创建失败。
             graph::EnvProfileID CreateEnvProfile(const AnsiString &name,
-                                                 const graph::EnvironmentInfo &init = {});
+                                                 const scene::EnvironmentInfo &init = {});
 
             /// 本世界生效 profile 的 **ambient provider 模块名**（`ambient_light_provider` 槽的
             /// GLSL 模块；**空 = 用场景渲染模板默认** `indirect_sky_ambient`）。

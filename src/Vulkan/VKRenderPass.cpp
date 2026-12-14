@@ -9,7 +9,10 @@
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/common/DebugChannel.h>
 #include<hgl/log/Log.h>
-namespace hgl::graph{
+#include<hgl/vk/VkCompatGraphTypes.h>
+
+#include<hgl/mtl/MtlCompat.h>
+namespace hgl::vk{
 RenderPass::RenderPass(VulkanDevice *dev,const AnsiString &n,VkRenderPass rp,const VkFormatList &cf,VkFormat df)
     : pipeline_retire_ring_(pipeline_slots, pipeline_retirement_, false)
 {
@@ -154,7 +157,7 @@ RenderPass::~RenderPass()
 Pipeline *RenderPass::CreatePipeline(const AnsiString &name,
                                       const ShaderStageCreateInfoList &ssci_list,
                                       VkPipelineLayout pl,
-                                      const mtl::MaterialPipelineConfig &config,
+                                      const ::hgl::mtl::MaterialPipelineConfig &config,
                                       bool keep_fragment_shader)
 {
 
@@ -241,7 +244,7 @@ Pipeline *RenderPass::CreatePipeline(const AnsiString &name,
 }
 
 Pipeline *RenderPass::CreatePipelineForProgram(ShaderProgram *mtl,
-                                               const mtl::MaterialPipelineConfig &config,
+                                               const ::hgl::mtl::MaterialPipelineConfig &config,
                                                bool keep_fragment_shader)
 {
     if(!mtl)
@@ -354,7 +357,7 @@ Pipeline *RenderPass::CreatePipelineForProgram(ShaderProgram *mtl,
     return p;
 }
 
-Pipeline *RenderPass::CreatePipeline(ShaderProgram *mtl,const mtl::MaterialPipelineConfig &config)
+Pipeline *RenderPass::CreatePipeline(ShaderProgram *mtl,const ::hgl::mtl::MaterialPipelineConfig &config)
 {
     if(!mtl)
         return(nullptr);
@@ -365,8 +368,8 @@ Pipeline *RenderPass::CreatePipeline(ShaderProgram *mtl,const mtl::MaterialPipel
     return CreatePipelineForProgram(mtl, config, false);
 }
 
-Pipeline *RenderPass::CreatePipeline(ShaderProgram *mtl,const mtl::MaterialRecipe &recipe,
-                                     mtl::MaterialPipelineConfig *out_config)
+Pipeline *RenderPass::CreatePipeline(ShaderProgram *mtl,const ::hgl::mtl::MaterialRecipe &recipe,
+                                     ::hgl::mtl::MaterialPipelineConfig *out_config)
 {
     if(!mtl)
         return(nullptr);
@@ -374,12 +377,12 @@ Pipeline *RenderPass::CreatePipeline(ShaderProgram *mtl,const mtl::MaterialRecip
     // recipe 必须已完成 NormalizeRecipe（组件/acquire 边界负责），此处直接从
     // 规范化 overrides 重建渲染状态，不再反查 ResolvedMaterial——Vulkan 层
     // 由此不依赖材质注册表。
-    mtl::ResolvedMaterialRenderState render_state{};
-    if(!mtl::TryGetNormalizedRecipeRenderState(recipe, render_state))
+    ::hgl::mtl::ResolvedMaterialRenderState render_state{};
+    if(!::hgl::mtl::TryGetNormalizedRecipeRenderState(recipe, render_state))
     {
         // 唯一取用口（S4b/D4）：未归一化 ⇒ 明确失败，不再有"静默给默认值"的第二条路。
         GLogError(u8"[RenderPass::CreatePipeline] recipe not normalized (call NormalizeRecipe at the authoring/acquire boundary): '%s' domain=%s",
-                  recipe.recipe_name.c_str(), mtl::GetMaterialDomainName(recipe.domain));
+                  recipe.recipe_name.c_str(), ::hgl::mtl::GetMaterialDomainName(recipe.domain));
         return nullptr;
     }
 
@@ -652,4 +655,4 @@ int RenderPass::PumpPipelineRetirement(const SubmissionCompletionOracle *oracle)
 
     return released;
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

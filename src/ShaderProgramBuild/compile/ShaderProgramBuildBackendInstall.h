@@ -10,11 +10,13 @@
 
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/MaterialDomain.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /// 唯一的构建后端：领域后端。
     ///
@@ -121,4 +123,4 @@ namespace hgl::graph::mtl
 
     void InstallShaderCreateInfoSPVReleaser();
     void UninstallShaderCreateInfoSPVReleaser();
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

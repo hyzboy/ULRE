@@ -3,8 +3,9 @@
 #include<hgl/vk/buffer/BufferMemory.h>
 #include<hgl/log/Log.h>
 #include<string.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 StagedBuffer::StagedBuffer(const std::string &name,
                            VkDevice dev,
@@ -171,4 +172,4 @@ void StagedBuffer::ClearDirty()
     ClearTrackedDirty();
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

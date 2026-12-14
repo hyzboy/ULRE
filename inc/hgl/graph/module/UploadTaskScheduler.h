@@ -1,11 +1,13 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/module/GpuUploadTask.h>
 #include<hgl/type/OrderedSet.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/ValueArray.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * 上传任务的调度与状态机（`GpuUploadQueue` 私有，不含任何 Vulkan 调用）。

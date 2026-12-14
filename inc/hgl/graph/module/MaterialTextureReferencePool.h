@@ -1,5 +1,9 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/String.h>
@@ -7,10 +11,10 @@
 #include <hgl/vk/buffer/ActiveRowPool.h>
 #include <hgl/vk/buffer/ActiveRowView.h>
 #include <cstdint>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
-class DeviceBuffer;
 
 /// 退休延迟：以「已成功提交数」为单位（DeviceQueue::GetSubmitCount 口径，R3-G）。
 /// 基准若误用帧计数（未提交帧也推进），到期会先于 GPU 真实完成。
@@ -88,8 +92,8 @@ public:
         const MaterialTextureReferencePool &) = delete;
 
     static uint64_t MakePoolKey(
-        const mtl::ResolvedMaterial &definition,
-        const mtl::MaterialTextureReferenceLayout &layout) noexcept
+        const ::hgl::mtl::ResolvedMaterial &definition,
+        const ::hgl::mtl::MaterialTextureReferenceLayout &layout) noexcept
     {
         if (definition.domain_name.empty()
          || layout.layout_hash == 0
@@ -106,18 +110,18 @@ public:
     }
 
     bool Matches(
-        const mtl::ResolvedMaterial &definition,
-        const mtl::MaterialTextureReferenceLayout &layout) const noexcept;
+        const ::hgl::mtl::ResolvedMaterial &definition,
+        const ::hgl::mtl::MaterialTextureReferenceLayout &layout) const noexcept;
     bool Initialize(
         VulkanDevice *device,
-        const mtl::ResolvedMaterial &definition,
-        const mtl::MaterialTextureReferenceLayout &layout);
+        const ::hgl::mtl::ResolvedMaterial &definition,
+        const ::hgl::mtl::MaterialTextureReferenceLayout &layout);
     void Release();
 
     bool Acquire(MaterialTextureConfigurationAllocation &out_allocation);
     bool Write(
         const MaterialTextureConfigurationAllocation &allocation,
-        const mtl::MaterialTextureReference *references,
+        const ::hgl::mtl::MaterialTextureReference *references,
         uint32_t reference_count);
     /// retire_epoch/completed_epoch 时钟契约见 ActiveRowPool::ReleaseDeferred（R3-G）：
     /// 成功提交数口径；CollectRetired 只应在 GPU 静默点用当前提交数调用。

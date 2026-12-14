@@ -132,8 +132,9 @@
 #include<vector>
 #include<algorithm>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -242,8 +243,8 @@ private:
     // 共享几何 / 材质（模板部件与实体代表图元用**同一个** PrimitiveAsset）
     Geometry *                 cube_geometry = nullptr;
     PrimitiveAsset             cube_asset{};
-    graph::mtl::MaterialRecipe board_recipe{};
-    graph::GlobalSSBOBinding   base_row{};
+    ::hgl::mtl::MaterialRecipe board_recipe{};
+    scene::GlobalSSBOBinding   base_row{};
 
     // GPU 模板与自定义数据行号（Init 期注册，终身有效）
     uint32_t template_id  = 0;
@@ -339,7 +340,7 @@ private:
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, base_row))
             return false;
 
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Instancing/GPUModelChessboard.Board");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Instancing/GPUModelChessboard.Board");
         if (!loaded_recipe)
             return false;
         board_recipe = *loaded_recipe;
@@ -429,8 +430,8 @@ private:
         }
 
         // 逐实例自定义色：池 reserve_rows=1 ⇒ Acquire 不会碰到哨兵行 0
-        custom_light = ssbo_registry->Acquire(GlobalSSBOType::InstanceCustomDataPool);
-        custom_dark  = ssbo_registry->Acquire(GlobalSSBOType::InstanceCustomDataPool);
+        custom_light = ssbo_registry->Acquire(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
+        custom_dark  = ssbo_registry->Acquire(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
 
         if (custom_light == 0 || custom_dark == 0)
         {
@@ -438,9 +439,9 @@ private:
             return false;
         }
 
-        if (!ssbo_registry->Write(GlobalSSBOType::InstanceCustomDataPool, custom_light,
+        if (!ssbo_registry->Write(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool, custom_light,
                                   ssbo::InstanceCustomData(kLightColor))
-         || !ssbo_registry->Write(GlobalSSBOType::InstanceCustomDataPool, custom_dark,
+         || !ssbo_registry->Write(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool, custom_dark,
                                   ssbo::InstanceCustomData(kDarkColor)))
         {
             printf("[ERROR] RegisterBoardTemplate: 自定义数据行写入失败\n");
@@ -449,9 +450,9 @@ private:
 
         for (uint32_t i = 0; i < 4; ++i)
         {
-            dice_rows[i] = ssbo_registry->Acquire(GlobalSSBOType::InstanceCustomDataPool);
+            dice_rows[i] = ssbo_registry->Acquire(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
             if (dice_rows[i] == 0
-             || !ssbo_registry->Write(GlobalSSBOType::InstanceCustomDataPool, dice_rows[i],
+             || !ssbo_registry->Write(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool, dice_rows[i],
                                       ssbo::InstanceCustomData(kDiceColors[i])))
             {
                 printf("[ERROR] RegisterBoardTemplate: 骰子自定义色行 %u 失败\n", i);

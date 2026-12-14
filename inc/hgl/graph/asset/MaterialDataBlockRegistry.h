@@ -1,5 +1,9 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * 材质数据块注册表 —— 「`mtldata:` 的 URI 进，句柄出」的门面。
  *
@@ -39,12 +43,12 @@
 #include <hgl/core/ResourceRetireBook.h>
 #include <hgl/type/ManagedArray.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class GraphicsContext;
 }
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     class MaterialDataBlockRegistry : public AssetAdmissionGate
     {
@@ -289,7 +293,7 @@ namespace hgl::graph::mtl
             return(true);
         }
 
-        friend class ::hgl::graph::GraphicsContext;
+        friend class ::hgl::scene::GraphicsContext;
         friend struct MaterialDataBlockRegistryTestAccess;
 
     public:
@@ -511,4 +515,4 @@ namespace hgl::graph::mtl
                 holders_->Forget(handles[i]);
         }
     };//class MaterialDataBlockRegistry
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

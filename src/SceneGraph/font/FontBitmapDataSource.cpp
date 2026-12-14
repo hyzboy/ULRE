@@ -3,7 +3,7 @@
 #include<cstring>
 #include<vector>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     void FontBitmapDataSource::SetSDFEnabled(bool enabled)
     {
@@ -118,4 +118,4 @@ namespace hgl::graph
         adv_info=bmp->metrics_info;
         return(true);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

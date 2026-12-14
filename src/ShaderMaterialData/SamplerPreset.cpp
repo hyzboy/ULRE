@@ -10,7 +10,9 @@
 
 #include <cstring>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     namespace
     {
@@ -246,4 +248,4 @@ namespace hgl::graph::mtl
         GLogInfo("[SamplerPreset] 加载 %u 个 sampler: %s", static_cast<uint32>(count), origin.c_str());
         return true;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

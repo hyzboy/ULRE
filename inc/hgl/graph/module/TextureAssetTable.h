@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/asset/TextureAsset.h>
 #include<hgl/graph/asset/TextureURI.h>
 #include<hgl/core/GenerationalSlotMap.h>
@@ -11,11 +13,12 @@
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/type/UnorderedMap.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class TextureManager;
-    class Texture;
+
     struct TextureArraySpec;
 
     /**

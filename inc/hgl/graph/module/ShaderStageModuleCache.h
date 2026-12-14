@@ -1,5 +1,9 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/common/ShaderStageDef.h>
 #include <hgl/mtl/ShaderStageKey.h>
 #include <hgl/type/String.h>
@@ -7,7 +11,9 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/VKShaderModule.h>
 
-namespace hgl::graph
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene
 {
     class ShaderStageModuleCache
     {
@@ -19,7 +25,7 @@ namespace hgl::graph
         }
 
     public:
-        ShaderModule *Find(const mtl::ShaderStageKey &key) const
+        ShaderModule *Find(const ::hgl::mtl::ShaderStageKey &key) const
         {
             return FindName(key.stage, key.ToString());
         }
@@ -31,7 +37,7 @@ namespace hgl::graph
             return module;
         }
 
-        bool Add(const mtl::ShaderStageKey &key, ShaderModule *module)
+        bool Add(const ::hgl::mtl::ShaderStageKey &key, ShaderModule *module)
         {
             return AddName(key.stage, key.ToString(), module);
         }

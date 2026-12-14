@@ -29,20 +29,24 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/log/Log.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace hgl::ecs
 {
     namespace
     {
-        using namespace hgl::graph;
-        using namespace hgl::graph::mtl;
+        using namespace hgl::scene;
+        using namespace hgl::mtl;
 
         struct WorldState
         {
             RenderTargetManager *manager=nullptr;
-            OffscreenRenderTarget *target=nullptr;
+            vk::OffscreenRenderTarget *target=nullptr;
             uint64_t target_id=0;
             uint64_t recorded_frame=0;
-            IRenderTarget *recorded_main=nullptr;
+            vk::IRenderTarget *recorded_main=nullptr;
             DebugViewMode recorded_mode=DebugViewMode::Off;
             uint32_t recorded_batches=0;
             uint32_t recorded_entities=0;
@@ -65,9 +69,9 @@ namespace hgl::ecs
                        uint32_t batches,const char *error,uint32_t entities=0)
         {
             if(mode==DebugViewMode::Off && error
-               && DebugViewState::GetRequestedMode()==DebugViewMode::CullIdentity)
-                DebugViewState::RequestMode(DebugViewMode::Off);
-            DebugViewState::SetStatus(world,mode,target_id,batches,error,entities);
+               && vk::DebugViewState::GetRequestedMode()==DebugViewMode::CullIdentity)
+                vk::DebugViewState::RequestMode(DebugViewMode::Off);
+            vk::DebugViewState::SetStatus(world,mode,target_id,batches,error,entities);
         }
 
         bool DropWorld(ECSContext *world,bool shutdown=false)
@@ -82,7 +86,7 @@ namespace hgl::ecs
             if(state->target_id)
             {
 #if ULRE_ENABLE_DEBUG_BRIDGE
-                DebugCaptureQueue::UnregisterTarget(state->target_id);
+                vk::DebugCaptureQueue::UnregisterTarget(state->target_id);
 #endif
             }
             Worlds().DeleteByKey(world);
@@ -91,10 +95,10 @@ namespace hgl::ecs
 
         void ClearStatus(ECSContext *world,bool shutdown)
         {
-            DebugViewState::ClearStatus(world,shutdown && Worlds().IsEmpty());
+            vk::DebugViewState::ClearStatus(world,shutdown && Worlds().IsEmpty());
         }
 
-        bool CreateTarget(ECSContext *world,IRenderTarget *main,DebugViewMode mode,
+        bool CreateTarget(ECSContext *world,vk::IRenderTarget *main,DebugViewMode mode,
                           WorldState &state,const char *&error)
         {
             GraphicsContext *graphics=world->Environment().GetGraphicsContext();
@@ -113,7 +117,7 @@ namespace hgl::ecs
             if(mode==DebugViewMode::WorldPosition
                || mode==DebugViewMode::CullIdentity)
             {
-                const VulkanPhyDevice *physical=graphics->GetPhyDevice();
+                const vk::VulkanPhyDevice *physical=graphics->GetPhyDevice();
                 const VkFormatFeatureFlags required=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
                                                      |VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
                 if(!physical || !physical->OptimalSupport(color_format,required))
@@ -123,7 +127,7 @@ namespace hgl::ecs
                     return false;
                 }
             }
-            FramebufferInfo info;
+            vk::FramebufferInfo info;
             if(!info.AddColor(color_format)
                || !info.SetDepth(main->GetDepthTexture()->GetFormat()))
             {
@@ -137,7 +141,7 @@ namespace hgl::ecs
             info.SetExtent(extent.width,extent.height);
             static uint64_t serial=0;
             const AnsiString name=AnsiString("DebugView_")+AnsiString::numberOf(++serial);
-            OffscreenRenderTarget *target=manager->CreateOffscreenRT(world,name,&info,1,false);
+            vk::OffscreenRenderTarget *target=manager->CreateOffscreenRT(world,name,&info,1,false);
             if(!target)
             {
                 error=mode==DebugViewMode::WorldPosition
@@ -147,8 +151,8 @@ namespace hgl::ecs
                 return false;
             }
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            const uint64_t id=DebugCaptureQueue::RegisterTarget(
-                true,true,DebugCaptureQueue::Source::DebugView);
+            const uint64_t id=vk::DebugCaptureQueue::RegisterTarget(
+                true,true,vk::DebugCaptureQueue::Source::DebugView);
             if(!id)
             {
                 if(!manager->Destroy(target))
@@ -162,7 +166,7 @@ namespace hgl::ecs
 #endif
             target->SetClearColor(Color4f(0,0,0,0));
             // 批次 F：把真实附件事实（VkImage/格式/尺寸/TRANSFER_SRC）登记到这个 id 上。
-            // 本 pass 自持 id（Source::DebugView）而不走 RegisterDebugCapture，不补齐声明的话
+            // 本 pass 自持 id（vk::Source::DebugView）而不走 RegisterDebugCapture，不补齐声明的话
             // 多附件同帧捕获组会被判为 attachment_capability_undeclared。
             // DebugView 目标只由本 pass 在图形队列上写入，等价于托管 opt-in。
             target->DeclareDebugCaptureAttachments(id,true);
@@ -176,9 +180,9 @@ namespace hgl::ecs
         struct PreparedBatch
         {
             MaterialBatch *batch=nullptr;
-            ShaderProgram *program=nullptr;
-            Pipeline *pipeline=nullptr;
-            // 绘制前要按本体身份登记管线 Read 用途（C03 门），裸 Pipeline* 不够。
+            vk::ShaderProgram *program=nullptr;
+            vk::Pipeline *pipeline=nullptr;
+            // 绘制前要按本体身份登记管线 Read 用途（C03 门），裸 vk::Pipeline* 不够。
             PipelineHandle pipeline_handle;
         };
 
@@ -198,7 +202,7 @@ namespace hgl::ecs
 
         // 返回 nullptr=可绘制；否则为**具体**拒绝原因（D1/U11：把真实错误传到 Bridge，
         // 不再把所有失败压成一个 unsupported_scene_batch）。
-        const char *PrepareBatch(ECSContext *world,GraphicsContext *graphics,RenderPass *pass,
+        const char *PrepareBatch(ECSContext *world,GraphicsContext *graphics,vk::RenderPass *pass,
                           MaterialBatch *batch,DebugViewMode mode,PreparedBatch &prepared)
         {
             if(!batch->gpu_driven_override || !batch->icb_mesh_tasks || !batch->renderer
@@ -253,7 +257,7 @@ namespace hgl::ecs
                 const MaterialRecipe &recipe=row->cached_normalized_recipe;
                 if(recipe.domain!=MaterialDomain::StandardOpaque) return "domain_not_standard_opaque";
                 const auto &binding=row->cached_effective_recipe.material_ssbo_binding;
-                if(!binding.IsValid() || binding.ssbo_type!=GlobalSSBOType::PBRSurface)
+                if(!binding.IsValid() || binding.ssbo_type!=::hgl::scene::GlobalSSBOType::PBRSurface)
                     return "material_rows_not_pbr_surface";
                 ResolvedMaterial definition{};
                 if(!ResolveMaterialFromRecipe(recipe,definition)) return "material_resolve_failed";
@@ -313,10 +317,10 @@ namespace hgl::ecs
                || !SelectCurrentScenePassProfileRequest(definition,request,request.render_template_request))
                 return "debug_pass_profile_request_failed";
             ShaderProgramManager *manager=graphics->GetMaterialManager();
-            ShaderProgram *program=manager?manager->AcquireShaderProgram(request):nullptr;
-            Pipeline *pipeline=program?pass->CreatePipeline(program,batch->pipeline_config):nullptr;
+            vk::ShaderProgram *program=manager?manager->AcquireShaderProgram(request):nullptr;
+            vk::Pipeline *pipeline=program?pass->CreatePipeline(program,batch->pipeline_config):nullptr;
             if(!pipeline) return "pipeline_creation_failed";
-            // 管线身份由所属 RenderPass 分配；没有它，PipelineUseGate 会拒绝本次绘制，
+            // 管线身份由所属 vk::RenderPass 分配；没有它，PipelineUseGate 会拒绝本次绘制，
             // 表现为「视图请求成功但屏幕/离屏结果为空」。
             const PipelineHandle pipeline_handle=pass->HandleOfPipeline(pipeline);
             if(!pipeline_handle.IsValid()) return "pipeline_identity_unavailable";
@@ -344,10 +348,10 @@ namespace hgl::ecs
             return true;
         }
 
-        bool BlitToSwapchain(RenderCmdBuffer *cmd,Texture2D *src_tex,SwapchainRenderTarget *swapchain)
+        bool BlitToSwapchain(RenderCmdBuffer *cmd,vk::Texture2D *src_tex,vk::SwapchainRenderTarget *swapchain)
         {
             if(!cmd || !src_tex || !swapchain) return false;
-            Texture2D *dst_tex=swapchain->GetColorTexture(0);
+            vk::Texture2D *dst_tex=swapchain->GetColorTexture(0);
             if(!dst_tex) return false;
 
             const VkExtent2D &extent=swapchain->GetExtent();
@@ -433,48 +437,48 @@ namespace hgl::ecs
 
     bool DebugViewPass::RequestMode(DebugViewMode mode)
     {
-        return DebugViewState::RequestMode(mode);
+        return vk::DebugViewState::RequestMode(mode);
     }
 
     DebugViewMode DebugViewPass::GetRequestedMode()
     {
-        return DebugViewState::GetRequestedMode();
+        return vk::DebugViewState::GetRequestedMode();
     }
 
     DebugViewMode DebugViewPass::GetAppliedMode()
     {
-        return DebugViewState::GetAppliedMode();
+        return vk::DebugViewState::GetAppliedMode();
     }
 
     uint64_t DebugViewPass::GetTargetID()
     {
-        return DebugViewState::GetTargetID();
+        return vk::DebugViewState::GetTargetID();
     }
 
     uint32_t DebugViewPass::GetTrackedCount()
     {
-        return DebugViewState::GetTrackedCount();
+        return vk::DebugViewState::GetTrackedCount();
     }
 
     AnsiString DebugViewPass::GetStatusJSON()
     {
-        return DebugViewState::GetStatusJSON();
+        return vk::DebugViewState::GetStatusJSON();
     }
 
-    void DebugViewPass::Record(ECSContext *world,RenderCmdBuffer *cmd,IRenderTarget *main)
+    void DebugViewPass::Record(ECSContext *world,RenderCmdBuffer *cmd,vk::IRenderTarget *main)
     {
         if(!world || !cmd || !main || !main->IsSwapchain()) return;
-        auto *swapchain=dynamic_cast<SwapchainRenderTarget *>(main);
+        auto *swapchain=dynamic_cast<vk::SwapchainRenderTarget *>(main);
         if(!swapchain) return;
         hgl::MutexLock world_lock(&WorldLock());
-        const DebugViewMode mode=DebugViewState::GetRequestedMode();
+        const DebugViewMode mode=vk::DebugViewState::GetRequestedMode();
         if(mode==DebugViewMode::Off)
         {
             if(!DropWorld(world))
             {
                 WorldState *state=Worlds().GetValuePointer(world);
 #if ULRE_ENABLE_DEBUG_BRIDGE
-                DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
+                vk::DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
 #endif
                 SetStatus(world,DebugViewMode::Off,state->target_id,0,"target_destroy_failed");
                 return;
@@ -500,7 +504,7 @@ namespace hgl::ecs
             {
 #if ULRE_ENABLE_DEBUG_BRIDGE
                 if(capture_requested)
-                    DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
+                    vk::DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
 #endif
                 SetStatus(world,DebugViewMode::Off,state->target_id,0,"target_destroy_failed");
                 return;
@@ -522,7 +526,7 @@ namespace hgl::ecs
         state->recorded_frame=0;
         state->recorded_main=nullptr;
         GraphicsContext *graphics=world->Environment().GetGraphicsContext();
-        RenderPass *pass=state->target->GetRenderPass();
+        vk::RenderPass *pass=state->target->GetRenderPass();
         ValueArray<PreparedBatch> prepared;
         const char *error=nullptr;
         if(!graphics || !pass) error="render_context_unavailable";
@@ -556,7 +560,7 @@ namespace hgl::ecs
         {
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(capture_requested)
-                DebugCaptureQueue::FailQueued(state->target_id,error);
+                vk::DebugCaptureQueue::FailQueued(state->target_id,error);
 #endif
             SetStatus(world,DebugViewMode::Off,state->target_id,0,error);
             return;
@@ -564,10 +568,10 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if(capture_requested)
         {
-            DebugCaptureQueue::BeginFrame(state->target_id,frame,static_cast<uint32_t>(mode));
-            if(!DebugCaptureQueue::CopyCamera(capture_target_id,state->target_id,frame))
+            vk::DebugCaptureQueue::BeginFrame(state->target_id,frame,static_cast<uint32_t>(mode));
+            if(!vk::DebugCaptureQueue::CopyCamera(capture_target_id,state->target_id,frame))
             {
-                DebugCaptureQueue::FailQueued(state->target_id,"camera_snapshot_unavailable");
+                vk::DebugCaptureQueue::FailQueued(state->target_id,"camera_snapshot_unavailable");
                 SetStatus(world,DebugViewMode::Off,state->target_id,0,"camera_snapshot_unavailable");
                 return;
             }
@@ -576,13 +580,13 @@ namespace hgl::ecs
         cmd->SetClearColor(0,state->target->GetClearColor());
         if(mode==DebugViewMode::CullIdentity)
             cmd->SetClearColorUint(0,UINT32_MAX,UINT32_MAX,UINT32_MAX,UINT32_MAX);
-        RenderPassOptions render_options;
+        vk::RenderPassOptions render_options;
         render_options.clear_depth_value=camera->use_reversed_z?0.0f:1.0f;
         if(!cmd->BeginRendering(state->target,&render_options))
         {
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(capture_requested)
-                DebugCaptureQueue::FailQueued(state->target_id,"begin_render_failed");
+                vk::DebugCaptureQueue::FailQueued(state->target_id,"begin_render_failed");
 #endif
             SetStatus(world,DebugViewMode::Off,state->target_id,0,"begin_render_failed");
             return;
@@ -620,7 +624,7 @@ namespace hgl::ecs
         }
     }
 
-    void DebugViewPass::ProcessSubmitted(IRenderTarget *main,uint64_t frame_id)
+    void DebugViewPass::ProcessSubmitted(vk::IRenderTarget *main,uint64_t frame_id)
     {
         hgl::MutexLock world_lock(&WorldLock());
         for(auto &[world,state]:Worlds())
@@ -629,14 +633,14 @@ namespace hgl::ecs
             SetStatus(world,state.recorded_mode,state.target_id,state.recorded_batches,nullptr,
                       state.recorded_entities);
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            DebugCaptureQueue::Process(state.target,state.target_id,frame_id);
+            vk::DebugCaptureQueue::Process(state.target,state.target_id,frame_id);
 #endif
             state.recorded_frame=0;
             state.recorded_main=nullptr;
         }
     }
 
-    void DebugViewPass::SubmissionFailed(IRenderTarget *main,uint64_t frame_id)
+    void DebugViewPass::SubmissionFailed(vk::IRenderTarget *main,uint64_t frame_id)
     {
         hgl::MutexLock world_lock(&WorldLock());
         for(auto &[world,state]:Worlds())
@@ -645,7 +649,7 @@ namespace hgl::ecs
             state.recorded_frame=0;
             state.recorded_main=nullptr;
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            DebugCaptureQueue::FailQueued(state.target_id,"submission_failed");
+            vk::DebugCaptureQueue::FailQueued(state.target_id,"submission_failed");
 #endif
             SetStatus(world,DebugViewMode::Off,state.target_id,0,"submission_failed");
         }

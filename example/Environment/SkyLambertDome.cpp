@@ -14,8 +14,9 @@
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -50,7 +51,7 @@ private:
     Entity* camera_entity = nullptr;
 
     Geometry* dome_geometry = nullptr;
-    graph::mtl::MaterialRecipe dome_recipe{};
+    ::hgl::mtl::MaterialRecipe dome_recipe{};
     PrimitiveAsset             dome_asset{};
 
 private:
@@ -66,7 +67,7 @@ private:
         if (!dome_geometry)
             return false;
 
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/SkyLambertDome.Unlit");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/SkyLambertDome.Unlit");
         if (!loaded_recipe)
             return false;
         dome_recipe = *loaded_recipe;

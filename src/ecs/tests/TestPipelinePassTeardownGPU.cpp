@@ -25,8 +25,10 @@
 
 #include "TestVKValidationCount.h"
 
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -86,7 +88,7 @@ namespace
 
             if (device)
             {
-                const graph::DeviceCloseReport report = device->Close(graph::DeviceClosePolicy::Default());
+                const vk::DeviceCloseReport report = device->Close(vk::DeviceClosePolicy::Default());
                 Check(report.IsTerminalSuccess(), "设备关闭必须终态成功");
                 Check(device->GetTrackedObjectCount() == 0, "设备关闭后不得残留被跟踪对象");
 
@@ -113,16 +115,16 @@ namespace
 
     void RunPassTeardown(Probe &p)
     {
-        hgl::AutoDelete<graph::GraphicsContext> graphics{ new graph::GraphicsContext(p.device) };
+        hgl::AutoDelete<scene::GraphicsContext> graphics{ new scene::GraphicsContext(p.device) };
 
         auto close_terminal = [&p, &graphics]() -> bool {
             if (p.device)
             {
-                graph::DeviceCloseReport step;
-                Check(p.device->PrepareCloseGate(graph::DeviceClosePolicy::Default()).status != graph::DeviceCloseStatus::Error, "设备预检门不得以 Error 结束");
+                vk::DeviceCloseReport step;
+                Check(p.device->PrepareCloseGate(vk::DeviceClosePolicy::Default()).status != vk::DeviceCloseStatus::Error, "设备预检门不得以 Error 结束");
                 Check(p.device->CloseStopAdmissions(step), "关闭必须关闭提交准入");
                 Check(p.device->CloseResolveRecorded(step), "关闭必须解析已录制命令单元");
-                Check(p.device->CloseDrainSubmitted(graph::DeviceClosePolicy::Default(), step), "关闭必须排空已提交工作");
+                Check(p.device->CloseDrainSubmitted(vk::DeviceClosePolicy::Default(), step), "关闭必须排空已提交工作");
                 Check(p.device->CloseQuiesce(step), "关闭必须证明静默");
             }
 
@@ -132,7 +134,7 @@ namespace
             if (graphics->IsClosed())
                 return true;
 
-            const graph::DeviceCloseReport &report = graphics->GetCloseReport();
+            const vk::DeviceCloseReport &report = graphics->GetCloseReport();
             GLogError(u8"上下文关闭未到终态：status=%d stage=%d，丢弃所有权以免中止套件",
                       static_cast<int>(report.status), static_cast<int>(report.stage));
             graphics.Discard();
@@ -153,8 +155,8 @@ namespace
         }
 
         // 两条 depth-only 通道：走真实的 CreateRenderPass / 槽表登记 / 遥测 Publish
-        graph::RenderPass *pass_a = rpm->AcquireDepthOnlyRenderPass(VK_FORMAT_D32_SFLOAT);
-        graph::RenderPass *pass_b = rpm->AcquireDepthOnlyRenderPass(VK_FORMAT_D32_SFLOAT);
+        vk::RenderPass *pass_a = rpm->AcquireDepthOnlyRenderPass(VK_FORMAT_D32_SFLOAT);
+        vk::RenderPass *pass_b = rpm->AcquireDepthOnlyRenderPass(VK_FORMAT_D32_SFLOAT);
 
         Check(pass_a != nullptr, "第一条 depth-only 通道必须创建成功");
         Check(pass_b != nullptr, "第二条 depth-only 通道必须创建成功");

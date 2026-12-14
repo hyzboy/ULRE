@@ -28,7 +28,7 @@ namespace hgl::shader::contract
     /// 竞技场（arena）按 pass 分扇区的份数（GLSL 宏 `ULRE_ARENA_PASSES`）。
     ///
     /// 两遍的绘制集不同 ⇒ 各写各的扇区：扇区 0 = 主帧 pass，扇区 1 = 阴影 pass。
-    /// 必须与 `hgl::graph::RenderPassSlot::Count` 相等。
+    /// 必须与 `hgl::scene::RenderPassSlot::Count` 相等。
     enum class HGL_SHADER_ENUM ArenaPassCount : uint32_t
     {
         Passes = 2,

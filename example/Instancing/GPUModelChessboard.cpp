@@ -73,8 +73,9 @@
 #include<string>
 #include<vector>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -152,8 +153,8 @@ private:
     // 共享几何 / 材质（模板部件与实体代表图元用**同一个** PrimitiveAsset）
     Geometry *                 cube_geometry = nullptr;
     PrimitiveAsset             cube_asset{};
-    graph::mtl::MaterialRecipe board_recipe{};
-    graph::GlobalSSBOBinding   base_row{};
+    ::hgl::mtl::MaterialRecipe board_recipe{};
+    scene::GlobalSSBOBinding   base_row{};
 
     // GPU 模板与自定义数据行号（Init 期注册，终身有效）
     uint32_t template_id    = 0;
@@ -294,7 +295,7 @@ private:
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, base_row))
             return false;
 
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Instancing/GPUModelChessboard.Board");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Instancing/GPUModelChessboard.Board");
         if (!loaded_recipe)
             return false;
         board_recipe = *loaded_recipe;
@@ -384,8 +385,8 @@ private:
         }
 
         // 逐实例自定义色两行：池 reserve_rows=1 ⇒ Acquire 不会碰到哨兵行 0
-        custom_light = ssbo_registry->Acquire(GlobalSSBOType::InstanceCustomDataPool);
-        custom_dark  = ssbo_registry->Acquire(GlobalSSBOType::InstanceCustomDataPool);
+        custom_light = ssbo_registry->Acquire(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
+        custom_dark  = ssbo_registry->Acquire(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
 
         if (custom_light == 0 || custom_dark == 0)
         {
@@ -393,9 +394,9 @@ private:
             return false;
         }
 
-        if (!ssbo_registry->Write(GlobalSSBOType::InstanceCustomDataPool, custom_light,
+        if (!ssbo_registry->Write(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool, custom_light,
                                   ssbo::InstanceCustomData(kLightColor))
-         || !ssbo_registry->Write(GlobalSSBOType::InstanceCustomDataPool, custom_dark,
+         || !ssbo_registry->Write(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool, custom_dark,
                                   ssbo::InstanceCustomData(kDarkColor)))
         {
             printf("[ERROR] RegisterBoardTemplate: 自定义数据行写入失败\n");
@@ -570,8 +571,8 @@ public:
         if (const char * debug_view = getenv("CB_DEBUG_VIEW"))
         {
 #if ULRE_ENABLE_DEBUG_VIEW
-            graph::mtl::DebugViewMode mode = graph::mtl::DebugViewMode::Off;
-            if (!graph::mtl::ParseDebugViewMode(debug_view, mode))
+            ::hgl::mtl::DebugViewMode mode = ::hgl::mtl::DebugViewMode::Off;
+            if (!::hgl::mtl::ParseDebugViewMode(debug_view, mode))
             {
                 printf("[ERROR] CB_DEBUG_VIEW='%s' is not a valid debug view mode\n",
                        debug_view);
@@ -586,7 +587,7 @@ public:
                 return false;
             }
             printf("[GPUModelChessboard] CB_DEBUG_VIEW=%s\n",
-                   graph::mtl::GetDebugViewModeName(mode));
+                   ::hgl::mtl::GetDebugViewModeName(mode));
             fflush(stdout);
 #else
             GLogError(u8"CB_DEBUG_VIEW is unavailable when ULRE_ENABLE_DEBUG_VIEW=OFF");

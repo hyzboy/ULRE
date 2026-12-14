@@ -33,10 +33,12 @@
 #include <string>
 #include <vector>
 
-namespace hgl::graph::mtl {
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {
 // 发射层（文件末尾）里的判定函数，供本文件较早的调用点前向可见。
 bool ResolvedMaterialRequiresPayloadRow(
-    GlobalSSBOType material_private_data,
+    ::hgl::scene::GlobalSSBOType material_private_data,
     const ResolvedMaterial *material_definition,
     bool &out_required) noexcept;
 
@@ -356,7 +358,7 @@ static bool CreateBuildContext(
 static bool ResolveEffectiveMaterialPrivateData(
     const StageSPVCompileConfig &config,
     CompileContext &c,
-    GlobalSSBOType &out_material_private_data)
+    ::hgl::scene::GlobalSSBOType &out_material_private_data)
 {
     (void)c;
     out_material_private_data = config.material_private_data;
@@ -478,7 +480,7 @@ ShaderBuildContext *CompileMaterialStages(
     ShaderBuildContext *ctx = c.ctx;
 
     // ── Step 3: 材质私有数据 SSBO 类型（编译配置单一声明）──
-    GlobalSSBOType effective_material_private_data = GlobalSSBOType::PBRSurface;
+    ::hgl::scene::GlobalSSBOType effective_material_private_data = ::hgl::scene::GlobalSSBOType::PBRSurface;
     if (!ResolveEffectiveMaterialPrivateData(config, c, effective_material_private_data))
         return FailCompile(c);
 
@@ -696,7 +698,7 @@ static bool MaterialProviderRequiresPayloadRow(
 }
 
 bool ResolvedMaterialRequiresPayloadRow(
-    const GlobalSSBOType material_private_data,
+    const ::hgl::scene::GlobalSSBOType material_private_data,
     const ResolvedMaterial *material_definition,
     bool &out_required) noexcept
 {
@@ -735,4 +737,4 @@ bool ResolvedMaterialRequiresPayloadRow(
 }
 
 
-}  // namespace hgl::graph::mtl
+}  // namespace hgl::mtl

@@ -34,8 +34,9 @@
 #include<hgl/type/String.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
 
 class VulkanDevice;
@@ -256,4 +257,6 @@ private:
     void PushHistory(const FrameMetric &metric);
 };//class GpuQueryProfiler
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

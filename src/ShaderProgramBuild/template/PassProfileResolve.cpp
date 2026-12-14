@@ -4,6 +4,8 @@
 #include <hgl/mtl/ShaderCodeResourceManifest.h>
 #include <hgl/mtl/ShaderLibraryPath.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 // 渲染模板的「生成期面」：只有这里才需要读 ShaderLibrary 里的 GLSL 模块清单，
 // 用来核对 module root 的 include 路径、构建整张模块图、闭合能力声明。
 //
@@ -11,7 +13,7 @@
 // 跟着 ULRE.ShaderProgramBuild 一起退出构建；运行时的结构校验在
 // src/ShaderMaterialData/PassProfile.cpp（同名重载，不吃 registry）。
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     namespace
     {

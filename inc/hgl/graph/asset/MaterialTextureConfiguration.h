@@ -1,10 +1,12 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/asset/AssetAnnotation.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     inline constexpr uint32 MaterialTextureConfigurationSchema = 2;
 

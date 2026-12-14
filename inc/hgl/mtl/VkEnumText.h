@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <vulkan/vulkan.h>
 
 #include <cstring>
@@ -19,7 +21,7 @@
 //   SamplerPreset.cpp 有 4 份（filter/mipmap_mode/address_mode/compare_op），
 //   另有 src/Vulkan/VKString.{h,cpp} 一套同类注册表（全仓 0 消费者），已于 2026-10-11 整删。
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     template<typename E>
     struct VkEnumText
@@ -151,4 +153,4 @@ namespace hgl::graph::mtl
 
     inline const char *GetVkSamplerAddressModeName(const VkSamplerAddressMode &value) noexcept
     { return FindVkEnumTextName(kSamplerAddressModeText,value); }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

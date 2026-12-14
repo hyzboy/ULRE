@@ -55,7 +55,9 @@
 #include <cstring>
 #include <string>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     namespace
     {
@@ -964,4 +966,4 @@ namespace hgl::graph::mtl
         UninstallShaderCreateInfoSPVReleaser();
         SetShaderProgramBuildBackend(nullptr);
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

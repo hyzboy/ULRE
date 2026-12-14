@@ -26,42 +26,46 @@
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/DebugBridgeServer.h>
 #include <hgl/vk/DebugCaptureQueue.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
+
 #endif
 
 namespace hgl
 {
+#if ULRE_ENABLE_SHADER_PROGRAM_BUILD
     namespace graph
     {
-#if ULRE_ENABLE_SHADER_PROGRAM_BUILD
         bool InitShaderCompiler();
         void CloseShaderCompiler();
+    }//namespace graph
 
-        // 领域构建后端的显式接线（定义在 ULRE.ShaderProgramBuild，随本文件的
-        // 引用被常规静态链接拉入 —— 不再有静态注册对象，也就没有整库链接）。
-        // 只在 AppFramework 被链接进最终可执行文件时才生效：
-        // 发行形态走 EnsureShaderProgramManifestBackend()，与此无关。
-        namespace mtl
-        {
-            void InstallDomainShaderBuildBackend();
-            void UninstallDomainShaderBuildBackend();
-        }
+    // 领域构建后端的显式接线（定义在 ULRE.ShaderProgramBuild，随本文件的
+    // 引用被常规静态链接拉入 —— 不再有静态注册对象，也就没有整库链接）。
+    // 只在 AppFramework 被链接进最终可执行文件时才生效：
+    // 发行形态走 EnsureShaderProgramManifestBackend()，与此无关。
+    namespace mtl
+    {
+        void InstallDomainShaderBuildBackend();
+        void UninstallDomainShaderBuildBackend();
+    }//namespace mtl
 #endif
-    }
 
     namespace
     {
         static int APP_FRAMEWORK_COUNT = 0;
 
-        graph::VulkanInstance *CreateVulkanInstance(const U8String &app_name)
+        vk::VulkanInstance *CreateVulkanInstance(const U8String &app_name)
         {
-            graph::CreateInstanceLayerInfo cili;
+            vk::CreateInstanceLayerInfo cili;
 
             mem_zero(cili);
 
             cili.lunarg.standard_validation = true;
             cili.khronos.validation = true;
 
-            graph::InitVulkanInstanceProperties();
+            scene::InitVulkanInstanceProperties();
 
             return CreateInstance(app_name, nullptr, &cili);
         }
@@ -82,7 +86,7 @@ namespace hgl
             GLogError(u8"[AppFramework] 宿主未显式 Close()，析构兜底仲裁");
         }
 
-        const graph::DeviceCloseReport report = Close();
+        const vk::DeviceCloseReport report = Close();
         if (!report.IsTerminalSuccess())
         {
             GLogFatal(u8"[AppFramework] 析构期关闭未达终态，不能销毁依赖树：%s",
@@ -108,35 +112,35 @@ namespace hgl
         {
             // B-2（R2-F）：最后一个宿主收尾时全量扫描活动设备。本宿主的设备若未达终态，
             // 上面已按自己的报告记过一次；这里补的是「别的宿主建的、没人仲裁的」设备。
-            graph::VulkanDevice::ReportUnclosedLiveDevices("AppFramework last host");
+            vk::VulkanDevice::ReportUnclosedLiveDevices("AppFramework last host");
 
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
             // 先摘后端再关插件（原 on_close 钩子的时序等价）：
             // 避免关闭窗口期还有 TU 拿旧后端指针乱转
-            graph::mtl::UninstallDomainShaderBuildBackend();
-            graph::CloseShaderCompiler();
+            ::hgl::mtl::UninstallDomainShaderBuildBackend();
+            scene::CloseShaderCompiler();
 #endif
             // 与 Init 的挂载成对：此时图形上下文与各装载器均已销毁，
             // 注销全部包裹不会让任何在途读盘踩空。
-            graph::UnmountAllAssetSources();
+            scene::UnmountAllAssetSources();
         }
     }
 
-    graph::DeviceCloseReport AppFramework::Close(const graph::DeviceClosePolicy &policy)
+    vk::DeviceCloseReport AppFramework::Close(const vk::DeviceClosePolicy &policy)
     {
         return CloseImpl(policy, false);
     }
 
-    graph::DeviceCloseReport AppFramework::PrepareClose(const graph::DeviceClosePolicy &policy)
+    vk::DeviceCloseReport AppFramework::PrepareClose(const vk::DeviceClosePolicy &policy)
     {
         return CloseImpl(policy, true);
     }
 
-    graph::DeviceCloseReport AppFramework::CloseImpl(const graph::DeviceClosePolicy &policy, bool prepare_only)
+    vk::DeviceCloseReport AppFramework::CloseImpl(const vk::DeviceClosePolicy &policy, bool prepare_only)
     {
-        using graph::DeviceCloseReport;
-        using graph::DeviceCloseStage;
-        using graph::DeviceCloseStatus;
+        using vk::DeviceCloseReport;
+        using vk::DeviceCloseStage;
+        using vk::DeviceCloseStatus;
 
         // ── 幂等：整棵树拆完才算终态；只重放到设备终态时仍要继续拆宿主对象 ──
         if (close_attempted_ && host_trees_destroyed_ && close_report_.IsTerminalSuccess())
@@ -199,7 +203,7 @@ namespace hgl
             if (prepare_only && close_report_.IsTerminalSuccess())
                 close_report_.status = DeviceCloseStatus::Blocked;
             close_report_.reason = AnsiString("host retained at ") +
-                                   AnsiString(graph::DeviceCloseStageName(inner.stage)) +
+                                   AnsiString(scene::DeviceCloseStageName(inner.stage)) +
                                    AnsiString(" [") + AnsiString(layer) +
                                    AnsiString("] ") + inner.reason;
             GLogError(u8"[AppFramework] 关闭未达终态，保留依赖树与设备（leak_and_report，可重试）：%s",
@@ -213,8 +217,8 @@ namespace hgl
         report.stage = DeviceCloseStage::StopProducers;
 
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        graph::DebugBridgeServer::StopActive();
-        graph::DebugCaptureQueue::ResetAllTargets();
+        vk::DebugBridgeServer::StopActive();
+        vk::DebugCaptureQueue::ResetAllTargets();
 #endif
 
         if (graphics_context)
@@ -414,7 +418,7 @@ namespace hgl
 
         GLogInfo(u8"[AppFramework] 关闭完成 status=%d stage=%s 设备已仲裁=%d "
                  u8"拒绝新建=%u 残留(环=%u 域=%u 记录=%u 租约=%u)：%s",
-                 (int)close_report_.status, graph::DeviceCloseStageName(close_report_.stage),
+                 (int)close_report_.status, scene::DeviceCloseStageName(close_report_.stage),
                  device_arbitrated ? 1 : 0, refused_admissions,
                  close_report_.rings_left, close_report_.domains_left,
                  close_report_.records_left, close_report_.leases_left,
@@ -458,11 +462,11 @@ namespace hgl
             // 发行形态（ULRE_ENABLE_SHADER_PROGRAM_BUILD=0）不带 GLSL→SPIR-V 编译器：
             // 此时 SPV 全部来自预烘焙资产，生成器初始化必须整段消失，否则会拉入 glslang。
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
-            if (!graph::InitShaderCompiler())
+            if (!scene::InitShaderCompiler())
                 return false;
             // 插件就绪后立刻装领域构建后端（原先由生命周期钩子在 InitShaderCompiler
             // 内部触发；改为显式调用，链接器凭引用自然拉入后端 TU）。
-            graph::mtl::InstallDomainShaderBuildBackend();
+            ::hgl::mtl::InstallDomainShaderBuildBackend();
 #endif
 
             logger::InitLogger(app_name);
@@ -475,14 +479,14 @@ namespace hgl
                 AnsiString mount_error;
                 const OSString mount_config = OS_TEXT("asset_mount.toml");
 
-                if (!graph::MountAssetSourcesFromToml(mount_config, &mount_error))
+                if (!scene::MountAssetSourcesFromToml(mount_config, &mount_error))
                 {
                     if (!mount_error.IsEmpty() &&
                         mount_error != AnsiString("mount toml: cannot open file"))
                         GLogWarning("资产挂载配置未生效（%s），退回默认包裹",
                                     mount_error.c_str());
 
-                    if (!graph::MountDefaultAssetSources(&mount_error) &&
+                    if (!scene::MountDefaultAssetSources(&mount_error) &&
                         !mount_error.IsEmpty())
                         GLogWarning("默认资产包裹挂载失败：%s", mount_error.c_str());
                 }
@@ -540,7 +544,7 @@ namespace hgl
             return false;
 
         // Create Vulkan device
-        graph::VulkanHardwareRequirement vh_req;
+        vk::VulkanHardwareRequirement vh_req;
 
         device = CreateRenderDevice(inst, win, &vh_req);
         if (!device)
@@ -549,7 +553,7 @@ namespace hgl
         win->AddChildDispatcher(this);
 
         // Create graphics context
-        graphics_context = new graph::GraphicsContext(device);
+        graphics_context = new scene::GraphicsContext(device);
         if (!graphics_context)
             return false;
 
@@ -557,7 +561,7 @@ namespace hgl
             return false;
 
         // Create render context
-        render_context = std::make_unique<graph::RenderContext>();
+        render_context = std::make_unique<scene::RenderContext>();
 
         // Create default ECS context early so modules can access it
         default_ecs_context = new ecs::ECSContext("DefaultECSWorld");
@@ -568,7 +572,7 @@ namespace hgl
         }
 
         // Create render target manager (needs ECS context)
-        auto *rt_manager = new graph::RenderTargetManager(
+        auto *rt_manager = new scene::RenderTargetManager(
             graphics_context,
             default_ecs_context,
             graphics_context->GetTextureManager(),
@@ -577,7 +581,7 @@ namespace hgl
         graphics_context->GetModuleManager()->Register(rt_manager);
 
         // Create swapchain module
-        sc_module = new graph::SwapchainModule(
+        sc_module = new scene::SwapchainModule(
             graphics_context,
             default_ecs_context,
             graphics_context->GetTextureManager(),
@@ -649,4 +653,4 @@ namespace hgl
         }
     }
 
-    } // namespace hgl
+    } // namespace hgl::app

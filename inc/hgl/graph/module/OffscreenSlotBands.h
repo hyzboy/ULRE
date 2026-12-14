@@ -1,10 +1,12 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/common/RenderOptions.h>
 #include<hgl/log/Log.h>
 #include<cstdint>
 
-namespace hgl::graph{
+namespace hgl::scene{
 
 /**
  * OffscreenSlotBands —— 离屏 RT 的 per-frame 数据槽带分配器（纯算术，无设备依赖）
@@ -148,4 +150,4 @@ public:
     void Reset() { occupied = 0; }
 };//class OffscreenSlotBands
 
-}//namespace hgl::graph
+}//namespace hgl::scene

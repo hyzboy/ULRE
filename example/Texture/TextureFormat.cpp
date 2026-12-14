@@ -5,8 +5,10 @@
 #include<hgl/vk/VKInstance.h>
 #include<hgl/type/Smart.h>
 
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 VulkanInstance *InitVulkanInstance()
 {

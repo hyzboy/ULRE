@@ -1,6 +1,11 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
+#include<hgl/world/WorldCompat.h>
+
 #include <hgl/ecs/core/entity/EntityHandle.h>
+#include <hgl/vk/VkFwd.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/graph/asset/PrimitiveAsset.h>
 #include <hgl/graph/asset/GeometryAsset.h>
@@ -9,6 +14,15 @@
 #include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/type/ManagedArray.h>
 
+namespace hgl::scene
+{
+    class Geometry;
+    class GeometryCreater;
+    class GeometryAssetRegistry;
+    class LevelAsset;
+    class LevelAssetRegistry;
+}
+
 namespace hgl
 {
     namespace ecs
@@ -16,13 +30,14 @@ namespace hgl
         class ECSContext;
     }
 
-    namespace graph
+
+    namespace world
     {
-        class GeometryCreater;
-        class GeometryAssetRegistry;
-        class Geometry;
-        class LevelAsset;
-        class LevelAssetRegistry;
+        using ::hgl::scene::Geometry;
+        using ::hgl::scene::GeometryAssetRegistry;
+        using ::hgl::scene::GeometryCreater;
+        using ::hgl::scene::LevelAsset;
+        using ::hgl::scene::LevelAssetRegistry;
 
         class LevelInstance
         {
@@ -56,7 +71,7 @@ namespace hgl
                  */
                 hgl::GeometryHandle geometry_handle;
 
-                mtl::MaterialRecipe recipe;
+                ::hgl::mtl::MaterialRecipe recipe;
                 PrimitiveVariant variant;
                 PrimitiveAsset primitive;
                 /// `model = "xxx.model"` 节点：实例化后的模型句柄（自带资产副本）

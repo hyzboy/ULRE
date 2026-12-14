@@ -1,12 +1,14 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/BufferAnnotation.h>
 #include <hgl/math/Vector.h>
 #include <hgl/shader/contract/GpuCullContract.h>
 #include <cstddef>
 #include <cstdint>
 
-namespace hgl::graph::ssbo
+namespace hgl::scene::ssbo
 {
     using hgl::math::Vector4f;
 

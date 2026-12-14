@@ -4,7 +4,7 @@
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/log/Log.h>
 
-namespace hgl::graph::builtin
+namespace hgl::scene::builtin
 {
     PresetWriter::PresetWriter(const OSString &in_output_dir, bool in_export_toml, bool in_export_flat)
         : output_dir(in_output_dir)
@@ -96,4 +96,4 @@ namespace hgl::graph::builtin
 
         return true;
     }
-}//namespace hgl::graph::builtin
+}//namespace hgl::scene::builtin

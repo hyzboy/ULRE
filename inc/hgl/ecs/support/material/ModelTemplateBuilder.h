@@ -7,12 +7,13 @@
 #include <hgl/ecs/support/material/ModelTemplateMaterialTable.h>
 #include <hgl/math/geometry/AABB.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class GlobalSSBOBufferRegistry;
     class Geometry;
     class PrimitiveAsset;
 }
+
 
 namespace hgl::ecs
 {
@@ -59,7 +60,7 @@ namespace hgl::ecs
 
     struct ModelTemplatePartInput
     {
-        graph::Geometry *geometry = nullptr;
+        scene::Geometry *geometry = nullptr;
         /**
          * @brief `geometry` 的注册表代际身份（rh7-geometry-retire / R5-c3 图强制）。
          *
@@ -75,7 +76,7 @@ namespace hgl::ecs
     };
 
     /// Publishes nothing until all required geometry and runtime rows are ready.
-    uint32_t BuildMultiMaterialModelTemplate(graph::GlobalSSBOBufferRegistry *registry,
+    uint32_t BuildMultiMaterialModelTemplate(scene::GlobalSSBOBufferRegistry *registry,
                                             ECSContext *context,
                                             const ModelTemplatePartInput *parts,
                                             uint32_t part_count,
@@ -94,9 +95,9 @@ namespace hgl::ecs
      *
      * @return 模板池行号 (template_id != 0)，失败返回 0
      */
-    uint32_t BuildMultiMaterialModelTemplate(graph::GlobalSSBOBufferRegistry *registry,
+    uint32_t BuildMultiMaterialModelTemplate(scene::GlobalSSBOBufferRegistry *registry,
                                             ECSContext *context,
-                                            const graph::ModelAssetContent &content,
+                                            const scene::ModelAssetContent &content,
                                             const MultiMaterialModelTemplateDesc &desc);
 
     /**
@@ -107,7 +108,7 @@ namespace hgl::ecs
      *
      * @return 模板池行号 (template_id != 0)，失败返回 0
      */
-    uint32_t BuildSinglePrimitiveModelTemplate(graph::GlobalSSBOBufferRegistry *registry,
+    uint32_t BuildSinglePrimitiveModelTemplate(scene::GlobalSSBOBufferRegistry *registry,
                                               ECSContext *context,
                                               uint32_t geometry_id,
                                               const hgl::math::AABB &local_aabb,
@@ -115,14 +116,14 @@ namespace hgl::ecs
                                               uint32_t meshlet_offset = 0u,
                                               uint32_t meshlet_count = 0u);
 
-    uint32_t BuildSinglePrimitiveModelTemplate(graph::GlobalSSBOBufferRegistry *registry,
+    uint32_t BuildSinglePrimitiveModelTemplate(scene::GlobalSSBOBufferRegistry *registry,
                                               ECSContext *context,
-                                              graph::Geometry *geo,
+                                              scene::Geometry *geo,
                                               const SinglePrimitiveModelTemplateDesc &desc);
 
-    uint32_t BuildSinglePrimitiveModelTemplate(graph::GlobalSSBOBufferRegistry *registry,
+    uint32_t BuildSinglePrimitiveModelTemplate(scene::GlobalSSBOBufferRegistry *registry,
                                               ECSContext *context,
-                                              const graph::PrimitiveAsset *asset,
+                                              const scene::PrimitiveAsset *asset,
                                               const SinglePrimitiveModelTemplateDesc &desc);
 
     /**
@@ -132,7 +133,7 @@ namespace hgl::ecs
      *        `template_id` 才允许退休；行号被复用后旧句柄失效 ⇒ 拒绝，避免误杀新模板。
      *        缺省（无效）用于刚构建、尚无复用风险的清理路径。
      */
-    bool DestroyMultiMaterialModelTemplate(graph::GlobalSSBOBufferRegistry *registry,
+    bool DestroyMultiMaterialModelTemplate(scene::GlobalSSBOBufferRegistry *registry,
                                           ECSContext *context,
                                           uint32_t template_id,
                                           hgl::ModelTemplateHandle expected_handle = hgl::ModelTemplateHandle());

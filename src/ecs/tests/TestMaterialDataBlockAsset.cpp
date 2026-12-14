@@ -26,10 +26,12 @@
 
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
 using namespace hgl;
 
 namespace asset = hgl::asset;
-namespace mtl = hgl::graph::mtl;
+namespace mtl = hgl::mtl;
 
 namespace
 {
@@ -73,7 +75,7 @@ namespace
         "metallic_v2 = 0.5\n";
 
     /// 参照物：直接走文件层解析得到的规约 + 物理行
-    bool ParseReference(hgl::graph::MaterialDataBlockSpec &out_spec, mtl::MaterialDataBlock &out_block)
+    bool ParseReference(hgl::scene::MaterialDataBlockSpec &out_spec, mtl::MaterialDataBlock &out_block)
     {
         mtl::MaterialDataBlockFileData data;
         const auto size = static_cast<int>(strlen(kPbrBlock));
@@ -112,12 +114,12 @@ namespace
 
         return meta == &asset::generated::Class_MaterialDataBlockSpec
             && meta->property_count == 5
-            && meta->struct_size == sizeof(hgl::graph::MaterialDataBlockSpec);
+            && meta->struct_size == sizeof(hgl::scene::MaterialDataBlockSpec);
     }
 
     bool TestTomlHandle()
     {
-        hgl::graph::MaterialDataBlockSpec ref_spec;
+        hgl::scene::MaterialDataBlockSpec ref_spec;
         mtl::MaterialDataBlock ref_block;
 
         if (!ParseReference(ref_spec, ref_block))
@@ -139,7 +141,7 @@ namespace
             return false;
         if (handle->GetSpec().name != "pbr_grid")
             return false;
-        if (handle->GetGlobalSSBOType() != hgl::graph::GlobalSSBOType::PBRSurface)
+        if (handle->GetGlobalSSBOType() != hgl::scene::GlobalSSBOType::PBRSurface)
             return false;
         if (handle->GetRowBytes() != 32)
             return false;
@@ -153,8 +155,8 @@ namespace
         // 未上船 ⇒ 没有行区间，且不是 Failed。
         if (handle->IsUploaded() || handle->IsReady())
             return false;
-        if (handle->GetFirstRow() != hgl::graph::ActiveRowPool::InvalidRowID
-         || handle->RowIDAt(0) != hgl::graph::ActiveRowPool::InvalidRowID)
+        if (handle->GetFirstRow() != hgl::vk::ActiveRowPool::InvalidRowID
+         || handle->RowIDAt(0) != hgl::vk::ActiveRowPool::InvalidRowID)
             return false;
 
         // 有名字 ⇒ 身份走 `mtldata:@<name>`，来源路径仍记着。
@@ -196,7 +198,7 @@ namespace
 
     bool TestBinaryHandle()
     {
-        hgl::graph::MaterialDataBlockSpec ref_spec;
+        hgl::scene::MaterialDataBlockSpec ref_spec;
         mtl::MaterialDataBlock ref_block;
 
         if (!ParseReference(ref_spec, ref_block))
@@ -232,7 +234,7 @@ namespace
 
     bool TestFlatHandle()
     {
-        hgl::graph::MaterialDataBlockSpec ref_spec;
+        hgl::scene::MaterialDataBlockSpec ref_spec;
         mtl::MaterialDataBlock ref_block;
 
         if (!ParseReference(ref_spec, ref_block))
@@ -394,7 +396,7 @@ namespace
         const OSString mdb_path = TempPath("__t_grid.material_data.mdb");
         const OSString unknown_path = TempPath("__t_grid.txt");
 
-        hgl::graph::MaterialDataBlockSpec ref_spec;
+        hgl::scene::MaterialDataBlockSpec ref_spec;
         mtl::MaterialDataBlock ref_block;
 
         if (!ParseReference(ref_spec, ref_block))

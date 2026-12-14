@@ -1,5 +1,9 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * 材质装载车道 —— 把「池 + 编译器 + 泵送节奏」这三件套收成一个可复用对象。
  *
@@ -61,12 +65,12 @@
 #include <hgl/graph/core/AssetAdmissionGate.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class TextureManager;
 }
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     class MaterialRecipeRegistry;
     class MaterialDataBlockRegistry;
@@ -77,7 +81,7 @@ namespace hgl
     class LoadedFileManager;
 }
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /**
      * 材质异步装载车道。
@@ -173,7 +177,7 @@ namespace hgl::graph::mtl
          */
         void Shutdown(MaterialRecipeRegistry *recipes = nullptr,
                       MaterialDataBlockRegistry *blocks = nullptr,
-                      hgl::graph::TextureManager *texture_manager = nullptr);
+                      hgl::scene::TextureManager *texture_manager = nullptr);
 
         bool IsRunning() const { return compiler != nullptr; }
 
@@ -201,7 +205,7 @@ namespace hgl::graph::mtl
          */
         int Pump(MaterialRecipeRegistry *recipes,
                  MaterialDataBlockRegistry *blocks,
-                 hgl::graph::TextureManager *texture_manager);
+                 hgl::scene::TextureManager *texture_manager);
 
         // ── 状态（门禁用）────────────────────────────────────────────────
 
@@ -215,4 +219,4 @@ namespace hgl::graph::mtl
         int GetSkippedCount() const { return skipped_existing; }
         int GetFailedCount() const;
     };//class MaterialAsyncLoadLane
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

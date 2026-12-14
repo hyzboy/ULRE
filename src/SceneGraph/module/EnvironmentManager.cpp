@@ -7,7 +7,9 @@
 #include<hgl/vk/buffer/StructView.h>
 #include<hgl/log/Log.h>
 
-namespace hgl::graph
+
+
+namespace hgl::scene
 {
     EnvironmentManager::Profile *EnvironmentManager::FindProfile(EnvProfileID id) const
     {
@@ -290,4 +292,4 @@ namespace hgl::graph
             return;
         }
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

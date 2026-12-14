@@ -1,7 +1,7 @@
 ﻿#include <hgl/graph/geo/AttributeCompatibility.h>
 #include <vector>
 
-namespace hgl::graph
+namespace hgl::scene
 {
 namespace
 {
@@ -71,4 +71,4 @@ const AttributeCompatibilityRule *FindAttributeCompatibilityRule(
     return nullptr;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

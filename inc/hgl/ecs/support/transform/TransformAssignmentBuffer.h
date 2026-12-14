@@ -15,12 +15,13 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/math/Vector.h>
 #include<vector>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class BufferManager;
-    class DeviceBuffer;
 }
+
 
 namespace hgl::ecs
 {
@@ -65,7 +66,7 @@ namespace hgl::ecs
 
     private:
         uint32_t MaxTransformCount;             ///<单个SSBO最大支持的变换数量
-        graph::BufferManager* buffer_manager;   ///<BufferManager用于创建缓冲区
+        scene::BufferManager* buffer_manager;   ///<BufferManager用于创建缓冲区
 
         // ── 声明式行预算（T10/B1a）──
         // 容量在**启动期一次性**按预算建好，此后**不再重建**（行号/基址因此固定）；
@@ -76,9 +77,9 @@ namespace hgl::ecs
 
     private:    // LocalToWorld矩阵数据
         uint32_t transform_buffer_max_count;    ///<LocalToWorld矩阵行数（由预算算出的固定值）
-        graph::DeviceBuffer* transform_buffer;  ///<LocalToWorld矩阵数据(SSBO)
+        vk::DeviceBuffer* transform_buffer;  ///<LocalToWorld矩阵数据(SSBO)
 
-        graph::RingLayout ring_layout;   ///<静态段 + 动态段×帧数 的环形行布局算术（不持有 buffer）
+        vk::RingLayout ring_layout;   ///<静态段 + 动态段×帧数 的环形行布局算术（不持有 buffer）
         uint32_t frame_epoch = 0;        ///<SetFrameIndex 单调计数 = 帧入口序号（W5 同帧去重键）
 
         /// 按预算**一次性**建立 L2W SSBO（只在首次调用时创建，永不重建）
@@ -94,13 +95,13 @@ namespace hgl::ecs
                                        const std::vector<uint32_t>& dirty_indices);
 
     public:
-        TransformAssignmentBuffer(graph::BufferManager* bm,
+        TransformAssignmentBuffer(scene::BufferManager* bm,
                                   uint32_t ring_frames,
                                   uint32_t max_static_rows,
                                   uint32_t max_dynamic_rows);
         ~TransformAssignmentBuffer() { Clear(); }
 
-        graph::DeviceBuffer* GetTransformDataBuffer() const { return transform_buffer; }
+        vk::DeviceBuffer* GetTransformDataBuffer() const { return transform_buffer; }
 
         /// 每帧入口：只做「预算内校验」，**不扩容、不重建**（容量在首次调用时按预算一次性建好）。
         /// 注：旧全局 index 行表已删（B1b-2）——`addr_l2w_index` 由 per-batch 行表供给。

@@ -1,7 +1,7 @@
 #pragma once
 #include<hgl/vk/VKTexture.h>
 #include<hgl/type/RectScope.h>
-namespace hgl::graph{
+namespace hgl::scene{
 struct BufferImageCopy:public VkBufferImageCopy
 {
 public:
@@ -89,4 +89,4 @@ public:
         imageExtent.depth   =1;
     }
 };//
-}//namespace hgl::graph
+}//namespace hgl::scene

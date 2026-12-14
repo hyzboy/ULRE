@@ -1,7 +1,7 @@
 #include <hgl/graph/geo/GeometryFactory.h>
 #include <hgl/graph/geo/VKGeometry.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     Geometry * GeometryFactory::Create(const AnsiString &name, GeometryData *data)
     {
@@ -12,4 +12,4 @@ namespace hgl::graph
     {
         delete geometry;
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 /**
  * 环境配置资产表（`env:` URI 的唯一入口）。
  *
@@ -39,7 +41,7 @@ namespace hgl::ecs
     class EnvironmentSystem;
 }
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * 环境配置资产表。
@@ -384,4 +386,4 @@ namespace hgl::graph
         friend class ::hgl::ecs::EnvironmentSystem;
         friend struct EnvironmentAssetRegistryTestAccess;
     };//class EnvironmentAssetRegistry
-}//namespace hgl::graph
+}//namespace hgl::scene

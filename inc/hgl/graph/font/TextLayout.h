@@ -1,12 +1,14 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/font/FontSource.h>
 #include<hgl/graph/font/TextCharSSBO.h>
 #include<hgl/math/Vector.h>
 #include<hgl/type/StringView.h>
 #include<cstdint>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class TileFont;
 
@@ -285,4 +287,4 @@ namespace hgl::graph
         */
         void SolidQuadMetrics(CharMetricsInfo &out,uint32_t w_px,uint32_t h_px,float scale,int base_char_height);
     }//namespace layout
-}//namespace hgl::graph
+}//namespace hgl::scene

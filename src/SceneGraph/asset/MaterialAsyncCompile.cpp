@@ -9,7 +9,9 @@
 #include <climits>
 #include <utility>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     namespace
     {
@@ -442,7 +444,7 @@ namespace hgl::graph::mtl
     void MaterialAsyncCompiler::HandleTaskEvent(const hgl::thread::TaskEvent &event,
                                                 MaterialRecipeRegistry *recipes,
                                                 MaterialDataBlockRegistry *blocks,
-                                                hgl::graph::TextureManager *texture_manager,
+                                                hgl::scene::TextureManager *texture_manager,
                                                 int &committed)
     {
         // 每个在途名额恰好对应一个终态事件：进门先结算
@@ -564,7 +566,7 @@ namespace hgl::graph::mtl
 
     int MaterialAsyncCompiler::Pump(MaterialRecipeRegistry *recipes,
                                     MaterialDataBlockRegistry *blocks,
-                                    hgl::graph::TextureManager *texture_manager)
+                                    hgl::scene::TextureManager *texture_manager)
     {
         int committed = 0;
 
@@ -576,4 +578,4 @@ namespace hgl::graph::mtl
 
         return committed;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

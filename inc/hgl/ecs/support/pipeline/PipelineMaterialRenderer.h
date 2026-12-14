@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/ecs/support/pipeline/RenderPassSlot.h>
 
 #include<hgl/vk/VK.h>
@@ -21,18 +23,16 @@
 #include <hgl/core/ResourceHandle.h>
 #include<hgl/vk/VKFrameSubmission.h>
 #include <hgl/shader/contract/GpuCullContract.h>
+#include <hgl/vk/VkFwd.h>
+
+namespace hgl::scene
+{
+    class RenderContext;
+    class BufferManager;
+}
 
 namespace hgl
 {
-    namespace graph
-    {
-        class RenderContext;
-        class ShaderProgram;
-        class Pipeline;
-        class RenderCmdBuffer;
-        class BufferManager;
-        class BufferOwner;
-    }
 
     namespace ecs
     {
@@ -56,8 +56,8 @@ namespace hgl::ecs
     /// 该值经 `GPUCullSystem::SetBatchLayout` 下发进批信息行（`BatchInfoRow.group_size`）。
     inline uint32_t MeshDispatchGroupSize(const bool is_lines)
     {
-        return is_lines ? graph::mtl::kMeshLineQuadMaxInvocations
-                        : graph::mtl::kMeshVertexPassthroughMaxVertices;
+        return is_lines ? ::hgl::mtl::kMeshLineQuadMaxInvocations
+                        : ::hgl::mtl::kMeshVertexPassthroughMaxVertices;
     }
 
 
@@ -70,15 +70,15 @@ namespace hgl::ecs
     {
     private:
         // === 核心标识 ===
-        graph::ShaderProgram* material;                          ///<材质
-        graph::Pipeline* pipeline;                          ///<管线
+        vk::ShaderProgram* material;                          ///<材质
+        vk::Pipeline* pipeline;                          ///<管线
 
-        /// 管线的**本体身份**（图形管线句柄由所属 `RenderPass` 分配）。
-        /// 绘制前必须据此登记 Read 用途：`Pipeline*` 只是裸指针，退休侧看不到它。
+        /// 管线的**本体身份**（图形管线句柄由所属 `vk::RenderPass` 分配）。
+        /// 绘制前必须据此登记 Read 用途：`vk::Pipeline*` 只是裸指针，退休侧看不到它。
         PipelineHandle pipeline_handle;
 
         // === 渲染状态缓存 ===
-        graph::RenderCmdBuffer* cmd_buf;                    ///<当前渲染命令缓冲
+        RenderCmdBuffer* cmd_buf;                    ///<当前渲染命令缓冲
 
         bool material_is_mesh = false;                      ///<材质是否含 mesh stage（间接 flush 分派）
         const MaterialBatch *cur_owner_batch = nullptr;     ///<当前材质批（间接 flush 取 icb_mesh_tasks）
@@ -95,7 +95,7 @@ namespace hgl::ecs
 
 
     public:
-        PipelineMaterialRenderer(graph::ShaderProgram* m, graph::Pipeline* p,
+        PipelineMaterialRenderer(vk::ShaderProgram* m, vk::Pipeline* p,
                                  PipelineHandle h = PipelineHandle());
 
         /**
@@ -106,14 +106,14 @@ namespace hgl::ecs
          */
         /// T4c4-3：CPU 绘制批（`DrawBatch`）已删 ⇒ 不再有 `batches`/`batch_count` 入参；
         /// 批的绘制一律走 GPU 剔除输出的切片（接管批），无 CPU 兜底。
-        void Render(graph::RenderCmdBuffer* rcb,
+        void Render(RenderCmdBuffer* rcb,
                     TransformAssignmentBuffer* transform_buffer,
                     const MaterialBatch *owner_batch,
-                    graph::RenderContext *render_context,
+                    scene::RenderContext *render_context,
                     uint32_t camera_row,
                     uint32_t pass_index,
                     CullOutputStreamMask output_stream_mask = CullOutputStreamMask::EarlyOnly,
-                    const graph::mtl::MaterialPipelineConfig *pipeline_config_override = nullptr,
+                    const ::hgl::mtl::MaterialPipelineConfig *pipeline_config_override = nullptr,
                     bool enable_meshlet_hiz = false);
 
         /**
@@ -136,20 +136,20 @@ namespace hgl::ecs
          *
          * 公开为静态入口，是为了让契约测试跑**同一份实现**，而不是复刻一份语义。
          */
-        static graph::FrameDiag RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,
-                                                     graph::BufferManager *buffer_manager,
+        static vk::FrameDiag RecordIndirectDrawUse(vk::RenderCmdBuffer *cmd,
+                                                     scene::BufferManager *buffer_manager,
                                                      BufferHandle icb_handle);
 
         /**
-         * 同一登记逻辑的身份入口：调用方已经持有 `BufferOwner`（真机测试、或已自行借用的路径）
+         * 同一登记逻辑的身份入口：调用方已经持有 `vk::BufferOwner`（真机测试、或已自行借用的路径）
          * 时直接用它取 `GetResourceIdentity()`，省掉一次句柄借用。
          *
          * 拆成两层是为了让「身份 → 用途」这段可在没有 `BufferManager`（即没有
          * `GraphicsContext`）的环境下被真实命令缓冲验证；上面那个入口只负责
          * 「句柄 → 借用 → 委托」，生产下发点用的仍是它。
          */
-        static graph::FrameDiag RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,
-                                                     const graph::BufferOwner *icb_owner);
+        static vk::FrameDiag RecordIndirectDrawUse(vk::RenderCmdBuffer *cmd,
+                                                     const vk::BufferOwner *icb_owner);
 
         /**
          * rh6-model-indirect「模型数据登记」：间接绘制除了读 ICB，mesh/task 阶段还按根地址读
@@ -159,8 +159,8 @@ namespace hgl::ecs
          * 与 `RecordIndirectDrawUse` 同语义（Read 共享、同键去重返回 `Already`、非 Recording 拒绝），
          * 只是 reason 前缀换成 `model-indirect-`，便于证据链区分是哪一类读缺口。
          */
-        static graph::FrameDiag RecordModelIndirectUse(graph::RenderCmdBuffer *cmd,
-                                                      const graph::BufferOwner *data_owner);
+        static vk::FrameDiag RecordModelIndirectUse(vk::RenderCmdBuffer *cmd,
+                                                      const vk::BufferOwner *data_owner);
 
         /**
          * 批级聚合入口：把本批本次间接绘制会读到的模型数据缓冲逐个登记。
@@ -172,7 +172,7 @@ namespace hgl::ecs
          * 返回首个非 Ok 诊断（全部成功时返回 Ok/"model-indirect-uses-registered"）；
          * `refused_count` 非空时回填被拒条数。失败同样**不阻断绘制**。
          */
-        static graph::FrameDiag RecordModelIndirectUses(graph::RenderCmdBuffer *cmd,
+        static vk::FrameDiag RecordModelIndirectUses(vk::RenderCmdBuffer *cmd,
                                                        const MaterialBatch *batch,
                                                        TransformAssignmentBuffer *transform_buffer,
                                                        uint32_t *refused_count = nullptr);

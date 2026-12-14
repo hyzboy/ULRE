@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 /// MaterialProgramAssembler.h — phase-split generic material compilation.
 ///
 /// AssembleMaterialProgram is decomposed into five ordered phases that
@@ -15,7 +17,7 @@
 #include <hgl/mtl/ResolvedPassProfile.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     class ShaderBuildContext;
     namespace contract
@@ -24,7 +26,7 @@ namespace hgl::graph::mtl
     }
 }
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     struct ResolvedMaterial;
     struct MaterialBuildRequest;

@@ -6,8 +6,9 @@
 #include<hgl/common/DebugChannel.h>
 #include<hgl/log/Log.h>
 #include<cstring>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     namespace
     {
@@ -491,4 +492,4 @@ namespace hgl::graph
     }
 
 
-}//namespace hgl::graph
+}//namespace hgl::vk

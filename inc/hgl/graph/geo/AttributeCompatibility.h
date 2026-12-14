@@ -1,9 +1,11 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/common/VertexAttribDef.h>
 #include <hgl/vk/VKVertexInputFormat.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     enum class AttributePrecisionGrade : uint8
     {

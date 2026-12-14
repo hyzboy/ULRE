@@ -28,8 +28,9 @@
 #include <hgl/core/ManagedResource.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/vk/DeferredRetirementQueue.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     template<typename Tag, typename Payload>
     class ResourceRetirementRing
@@ -745,5 +746,6 @@ namespace hgl::graph
             }
         }
     };
-}//namespace hgl::graph
+}//namespace hgl::vk
 
+#include<hgl/vk/VkCompat.h>

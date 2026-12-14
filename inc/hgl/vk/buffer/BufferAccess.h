@@ -1,10 +1,11 @@
 #pragma once
 
 #include<hgl/vk/buffer/BufferOwner.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
-namespace detail{
+namespace vk_detail{
 
 /**
  * 令牌与记录身份的一次核对（`BufferAddress` / `MappedWindow` 共用同一判据）。
@@ -39,7 +40,7 @@ inline bool LivenessMatches(const hgl::WeakPtr<BufferLiveness> &token,
     return alive->owner_id == 0 && alive->generation == 0;
 }
 
-}//namespace detail
+}//namespace vk_detail
 
 /**
  * BufferAddress —— 自校验的设备地址值类型。
@@ -81,7 +82,7 @@ public:
     /// 来源仍存活、且身份与捕获瞬间完全一致时才认为有效；销毁或同址重建都会让旧值失效。
     bool IsValid() const
     {
-        return address_ != 0 && detail::LivenessMatches(liveness_, handle_, owner_id_, version_);
+        return address_ != 0 && vk_detail::LivenessMatches(liveness_, handle_, owner_id_, version_);
     }
 
     /// 有效地址；失效一律给 0，调用方无法把死地址交给 GPU。
@@ -128,7 +129,7 @@ public:
 
     bool IsValid() const
     {
-        return ptr_ != nullptr && detail::LivenessMatches(liveness_, handle_, owner_id_, version_);
+        return ptr_ != nullptr && vk_detail::LivenessMatches(liveness_, handle_, owner_id_, version_);
     }
 
     /// 可写指针；失效给 nullptr。
@@ -142,4 +143,6 @@ public:
     uint32_t     GetVersion() const { return version_; }
 };//class MappedWindow
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

@@ -1,8 +1,9 @@
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKSubmissionFaults.h>
 #include<hgl/vk/VKFence.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /* ============================================================================
  * SubmissionRing / QueueDomain —— 定义在实现文件内，头文件只前向声明。
@@ -1615,4 +1616,4 @@ uint32_t SubmissionTracker::GetOutstandingLeaseCount() const
     return GetOutstandingLeaseCountLocked();
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

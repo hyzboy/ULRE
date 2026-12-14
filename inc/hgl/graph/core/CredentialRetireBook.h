@@ -1,9 +1,11 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/type/ValueArray.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * 凭据退休请求簿（rh7-production-retire-wiring）。
@@ -119,4 +121,4 @@ namespace hgl::graph
             shader_program_requests.Clear();
         }
     };
-}//namespace hgl::graph
+}//namespace hgl::scene

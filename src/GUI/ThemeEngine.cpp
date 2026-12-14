@@ -25,6 +25,8 @@
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKDevice.h>
 
+
+
 namespace hgl
 {
     namespace gui
@@ -120,7 +122,7 @@ namespace hgl
                 }
             }
 
-            graph::RenderTarget *rt=CreateRT(w,h,format);
+            vk::RenderTarget *rt=CreateRT(w,h,format);
 
             if(!rt)return(false);
 

@@ -52,8 +52,9 @@
 #include<cstring>
 #include<cstdlib>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -93,7 +94,7 @@ private:
 
     struct MaterialData
     {
-        graph::GlobalSSBOBinding material_data_ssbo_accessors[COLOR_COUNT]{};
+        scene::GlobalSSBOBinding material_data_ssbo_accessors[COLOR_COUNT]{};
     };
 
     struct MeshEntry
@@ -118,8 +119,8 @@ private:
 
     MaterialData solid;
     MaterialData wire;
-    graph::mtl::MaterialRecipe solid_recipe{};
-    graph::mtl::MaterialRecipe wire_recipe{};
+    ::hgl::mtl::MaterialRecipe solid_recipe{};
+    ::hgl::mtl::MaterialRecipe wire_recipe{};
 
     VertexDataManager *mesh_vdm = nullptr;
 
@@ -177,7 +178,7 @@ private:
         if (!md)
             return false;
 
-        graph::GlobalSSBOBinding first{};
+        scene::GlobalSSBOBinding first{};
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, first))
             return false;
 
@@ -191,8 +192,8 @@ private:
 
     bool InitMaterialRecipes()
     {
-        const mtl::MaterialRecipe *loaded_solid = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Debug/RenderBoundBox.Solid");
-        const mtl::MaterialRecipe *loaded_wire = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Debug/RenderBoundBox.Wire");
+        const ::hgl::mtl::MaterialRecipe *loaded_solid = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Debug/RenderBoundBox.Solid");
+        const ::hgl::mtl::MaterialRecipe *loaded_wire = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Debug/RenderBoundBox.Wire");
         if (!loaded_solid || !loaded_wire)
             return false;
         solid_recipe = *loaded_solid;

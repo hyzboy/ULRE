@@ -18,8 +18,9 @@
 #include<hgl/type/String.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/sync/Atomic.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     enum class SyncBarrierOrigin : uint8_t
     {
@@ -379,4 +380,6 @@ namespace hgl::graph
         /// 简短统计行，用于日志；不产生 JSON。
         static AnsiString GetSummary();
     };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

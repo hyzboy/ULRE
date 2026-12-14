@@ -18,6 +18,8 @@
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/utf.h>
 
+
+
 namespace hgl::ecs
 {
     namespace
@@ -45,15 +47,15 @@ namespace hgl::ecs
         /// 只带 `task_id`。回填目标按 id 回表取**句柄**再解析成临时借用 ——
         /// 回调**不持裸壳体指针**，因此 `ReleaseAll()` 让身份失效后，这里解析失败，
         /// 直接销毁这趟上传的结果（否则就是真实 GPU 纹理泄漏），绝不触碰旧对象。
-        void OnTextureUploadFinished(graph::GpuUploadTask *task, void *user_data)
+        void OnTextureUploadFinished(scene::GpuUploadTask *task, void *user_data)
         {
-            auto *tm = static_cast<graph::TextureManager *>(user_data);
+            auto *tm = static_cast<scene::TextureManager *>(user_data);
 
             if (!task || !tm)
                 return;
 
             const hgl::TextureHandle handle = tm->TakeTextureUploadHandle(task->task_id);
-            graph::TextureAsset *asset = handle.IsValid()
+            scene::TextureAsset *asset = handle.IsValid()
                 ? tm->ResolveTextureAsset(handle)
                 : nullptr;
 
@@ -63,7 +65,7 @@ namespace hgl::ecs
                 // 目标纹理已由上传队列创建并归本管理器记账，必须显式销毁。
                 if (task->target_texture)
                 {
-                    graph::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
+                    scene::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
                     task->target_texture = nullptr;
 
                     GLogWarning(u8"[TextureStreaming] 上传完成但句柄已失效，丢弃目标纹理（task=%llu）",
@@ -72,14 +74,14 @@ namespace hgl::ecs
                 return;
             }
 
-            if (task->state != graph::UploadTaskState::Completed || !task->target_texture)
+            if (task->state != scene::UploadTaskState::Completed || !task->target_texture)
             {
                 // 取消/丢弃/失败同为终态：这趟上传的目标纹理尚未登记 filename
                 // 缓存，必须显式销毁，否则是真实 GPU 纹理泄漏。失败不自动重试
                 // （与 FailTask 口径一致），避免坏任务每帧重提刷屏。
                 if (task->target_texture)
                 {
-                    graph::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
+                    scene::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
                     task->target_texture = nullptr;
                 }
 
@@ -87,18 +89,18 @@ namespace hgl::ecs
                 return;
             }
 
-            graph::Texture *resolved = tm->FindTextureByFilename(asset->GetFilename(),
+            vk::Texture *resolved = tm->FindTextureByFilename(asset->GetFilename(),
                                                                  asset->GetAutoMipmaps());
             if (resolved && resolved != task->target_texture)
             {
                 // This upload completed but was never published; a synchronous load won the race.
-                graph::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
+                scene::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
                 task->target_texture = resolved;
             }
             else if (!resolved && !tm->RegisterTextureFilename(asset->GetFilename(), task->target_texture,
                                                                 asset->GetAutoMipmaps()))
             {
-                graph::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
+                scene::TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture);
                 task->target_texture = nullptr;
                 asset->FailAsyncLoad("纹理缓存登记失败");
                 return;
@@ -136,8 +138,8 @@ namespace hgl::ecs
         // ── Direct-to-Staging 登记表：请求编号 -> 发起时预分配的映射 staging 缓冲 ──
         // IO 线程只负责往 Map 指针写字节；缓冲的最终去向(转交上传/作废回收)永远发生在
         // Pump 线程的回调里，所以这里和三个回调一样无需加锁。
-        UnorderedMap<uint64, graph::DeviceBuffer *> direct_buffers;
-        ValueArray<graph::DeviceBuffer *>           direct_all;   ///< 未取走的缓冲(供析构兜底遍历)
+        UnorderedMap<uint64, vk::DeviceBuffer *> direct_buffers;
+        ValueArray<vk::DeviceBuffer *>           direct_all;   ///< 未取走的缓冲(供析构兜底遍历)
         uint64 direct_bytes = 0;                                  ///< 在途直写 staging 总字节，预算门控用
 
     public:
@@ -154,12 +156,12 @@ namespace hgl::ecs
             GLogError(u8"[TextureStreaming] %d in-flight staging buffer(s) reclaimed at handler teardown",
                       direct_all.GetCount());
 
-            graph::DeviceBuffer **bufs = direct_all.GetData();
+            vk::DeviceBuffer **bufs = direct_all.GetData();
 
             for (int i = 0; i < direct_all.GetCount(); ++i)
             {
                 bufs[i]->Unmap();
-                hgl::graph::BufferLifecycleAccess::Destroy(bufs[i]);
+                hgl::vk::BufferLifecycleAccess::Destroy(bufs[i]);
             }
         }
 
@@ -171,7 +173,7 @@ namespace hgl::ecs
         uint64 GetPendingDirectBytes()const{return direct_bytes;}
 
         /** @brief CN: 记下"编号 id 的请求要把字节写进 buf"。 EN: Record that request `id` writes bytes into `buf`. */
-        void RegisterDirectBuffer(uint64 id, graph::DeviceBuffer *buf, uint64 bytes)
+        void RegisterDirectBuffer(uint64 id, vk::DeviceBuffer *buf, uint64 bytes)
         {
             direct_buffers.Add(id, buf);
             direct_all.Add(buf);
@@ -179,20 +181,20 @@ namespace hgl::ecs
         }
 
         /** @brief CN: 取走(并注销)编号对应的 staging；不是直写请求就返回 nullptr。 EN: Take (and unregister) the staging for `id`; nullptr if not a direct request. */
-        graph::DeviceBuffer *TakeDirectBuffer(uint64 id)
+        vk::DeviceBuffer *TakeDirectBuffer(uint64 id)
         {
-            graph::DeviceBuffer **p = direct_buffers.GetValuePointer(id);
+            vk::DeviceBuffer **p = direct_buffers.GetValuePointer(id);
 
             if (!p)
                 return nullptr;
 
-            const graph::DeviceBuffer *found = *p;
+            const vk::DeviceBuffer *found = *p;
 
             direct_buffers.DeleteByKey(id);
-            direct_all.Remove(const_cast<graph::DeviceBuffer*>(found));
+            direct_all.Remove(const_cast<vk::DeviceBuffer*>(found));
             direct_bytes -= found->GetSize();
 
-            return const_cast<graph::DeviceBuffer*>(found);
+            return const_cast<vk::DeviceBuffer*>(found);
         }
 
         void OnFileLoaded(const FileLoadTicket &ticket, LoadedFile *file) override;
@@ -205,13 +207,13 @@ namespace hgl::ecs
         if (owner)
             owner->ForgetRequest(ticket.id);
 
-        graph::DeviceBuffer *staging = TakeDirectBuffer(ticket.id);
+        vk::DeviceBuffer *staging = TakeDirectBuffer(ticket.id);
 
         // T3c：按 request_id 反查句柄，指针只在本次回调内借用。
         const hgl::TextureHandle handle = (owner && file)
             ? owner->FindHandleByRequest(ticket.id)
             : hgl::TextureHandle();
-        graph::TextureAsset *asset = (handle.IsValid() && owner->tex_manager)
+        scene::TextureAsset *asset = (handle.IsValid() && owner->tex_manager)
             ? owner->tex_manager->ResolveTextureAsset(handle)
             : nullptr;
 
@@ -222,20 +224,20 @@ namespace hgl::ecs
                 ? owner->committer.CommitTexture2DDirect(file,
                                                          staging,
                                                          asset->GetAutoMipmaps(),
-                                                         graph::UploadPriority::Normal,
+                                                         scene::UploadPriority::Normal,
                                                          0,
                                                          OnTextureUploadFinished,
                                                          owner->tex_manager)
                 : owner->committer.CommitTexture2D(file,
                                                    asset->GetAutoMipmaps(),
-                                                   graph::UploadPriority::Normal,
+                                                   scene::UploadPriority::Normal,
                                                    0,
                                                    OnTextureUploadFinished,
                                                    owner->tex_manager);
             if (task_id == 0)
             {
                 if (staging)
-                    hgl::graph::BufferLifecycleAccess::Destroy(staging);     ///< CommitTexture2DDirect 各口径都已内部 Unmap，这里只回收内存
+                    hgl::vk::BufferLifecycleAccess::Destroy(staging);     ///< CommitTexture2DDirect 各口径都已内部 Unmap，这里只回收内存
 
                 asset->FailAsyncLoad("GPU 上传任务提交失败");
             }
@@ -251,7 +253,7 @@ namespace hgl::ecs
             // 句柄已消失或 owner 已脱钩：直写进来的字节随之作废。
             // 这副缓冲还没走过 loader，仍处于映射态，先解映射再释放。
             staging->Unmap();
-            hgl::graph::BufferLifecycleAccess::Destroy(staging);
+            hgl::vk::BufferLifecycleAccess::Destroy(staging);
         }
 
         Release();      ///< 此后不得再访问成员
@@ -262,11 +264,11 @@ namespace hgl::ecs
         if (owner)
             owner->ForgetRequest(ticket.id);
 
-        if (graph::DeviceBuffer *staging = TakeDirectBuffer(ticket.id))
+        if (vk::DeviceBuffer *staging = TakeDirectBuffer(ticket.id))
         {
             // IO 线程只写了(或没写完)字节，映射始终由发起方在这里关闭
             staging->Unmap();
-            hgl::graph::BufferLifecycleAccess::Destroy(staging);
+            hgl::vk::BufferLifecycleAccess::Destroy(staging);
         }
 
         if (owner && owner->tex_manager)
@@ -279,7 +281,7 @@ namespace hgl::ecs
                     // 查询大小之后文件变大了：临时且可恢复，退回待办集合，下帧重新查尺寸再提交
                     owner->tex_manager->ClearTextureAssetAsyncRequest(handle);
                 }
-                else if (graph::TextureAsset *asset =
+                else if (scene::TextureAsset *asset =
                             owner->tex_manager->ResolveTextureAsset(handle))
                 {
                     const AnsiString reason = AnsiString("文件读取失败(AsyncFileLoadError=")
@@ -301,10 +303,10 @@ namespace hgl::ecs
         if (owner)
             owner->ForgetRequest(ticket.id);
 
-        if (graph::DeviceBuffer *staging = TakeDirectBuffer(ticket.id))
+        if (vk::DeviceBuffer *staging = TakeDirectBuffer(ticket.id))
         {
             staging->Unmap();
-            hgl::graph::BufferLifecycleAccess::Destroy(staging);
+            hgl::vk::BufferLifecycleAccess::Destroy(staging);
         }
 
         if (owner && owner->tex_manager)
@@ -429,7 +431,7 @@ namespace hgl::ecs
         if (!context)
             return false;
 
-        graph::GraphicsContext *gc = context->Environment().GetGraphicsContext();
+        scene::GraphicsContext *gc = context->Environment().GetGraphicsContext();
 
         if (!gc)
             return false;
@@ -476,7 +478,7 @@ namespace hgl::ecs
 
         for (int handle_index = 0; handle_index < handle_table.GetCount(); ++handle_index)
         {
-            graph::TextureAsset *asset = tex_manager->ResolveTextureAsset(handle_table[handle_index]);
+            scene::TextureAsset *asset = tex_manager->ResolveTextureAsset(handle_table[handle_index]);
 
             if (!asset)
                 continue;
@@ -527,7 +529,7 @@ namespace hgl::ecs
             }
 
             // 收敛捷径：同步路径已经加载过这个文件 ⇒ 直接认领那张纹理，不重复读盘建纹理。
-            if (graph::Texture *ready = tex_manager->FindTextureByFilename(filename, asset->GetAutoMipmaps()))
+            if (vk::Texture *ready = tex_manager->FindTextureByFilename(filename, asset->GetAutoMipmaps()))
             {
                 asset->CommitAsyncTexture(ready);
                 ++claimed;
@@ -546,7 +548,7 @@ namespace hgl::ecs
             // 在 IO 线程经 OpenAssetStream 分派取流，主线程不同步读整包。
             OSString physical_path;
 
-            const bool foldable = graph::ResolveAssetPhysicalPath(filename, physical_path);
+            const bool foldable = scene::ResolveAssetPhysicalPath(filename, physical_path);
 
             OSString key_path = filename;
             io::AsyncFileByteSource *source = nullptr;
@@ -560,7 +562,7 @@ namespace hgl::ecs
                 if (uri.IsMounted())
                 {
                     OSString route;                 // 挂载根只用于选物理盘；取不到
-                    graph::GetAssetMountRoot(uri.pack_name, route);     // 就退回默认通道
+                    scene::GetAssetMountRoot(uri.pack_name, route);     // 就退回默认通道
 
                     source = new asset::AssetURIByteSource(route, uri);
                 }
@@ -569,15 +571,15 @@ namespace hgl::ecs
             // 优先 Direct-to-Staging：先分配一副映射 staging，让 IO 线程把字节直接写进去，
             // 主线程之后只解析 32B 头并把缓冲挂进上传任务，全程零 CPU 拷贝。
             // 文件解析不到物理路径、预算不够或缓冲创建失败时，自动退回经典 Submit 路径。
-            graph::DeviceBuffer *staging = nullptr;
+            vk::DeviceBuffer *staging = nullptr;
             void *map_ptr = nullptr;
             uint64 payload = 0;
 
-            if (graph::GpuUploadQueue *queue = tex_manager->GetUploadQueue())
+            if (scene::GpuUploadQueue *queue = tex_manager->GetUploadQueue())
             {
                 payload = QueryPayloadBytes(key_path);
 
-                if (payload >= graph::TextureFileHeaderLength &&
+                if (payload >= scene::TextureFileHeaderLength &&
                     handler->GetPendingDirectBytes() + payload <=
                         static_cast<uint64>(queue->GetMaxStagingMemory()))
                 {
@@ -589,7 +591,7 @@ namespace hgl::ecs
 
                         if (!map_ptr)
                         {
-                            hgl::graph::BufferLifecycleAccess::Destroy(staging);       ///< 映射未建立，无需 Unmap
+                            hgl::vk::BufferLifecycleAccess::Destroy(staging);       ///< 映射未建立，无需 Unmap
                             staging = nullptr;
                         }
                     }
@@ -620,7 +622,7 @@ namespace hgl::ecs
                 if (staging)
                 {
                     staging->Unmap();
-                    hgl::graph::BufferLifecycleAccess::Destroy(staging);
+                    hgl::vk::BufferLifecycleAccess::Destroy(staging);
                 }
 
                 continue;

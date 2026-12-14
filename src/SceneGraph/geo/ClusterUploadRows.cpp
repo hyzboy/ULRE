@@ -1,6 +1,6 @@
 #include<hgl/graph/geo/ClusterUploadRows.h>
 
-namespace hgl::graph{
+namespace hgl::scene{
 
 ClusterUploadRowsResult BuildClusterUploadDescriptors(
     const ClusterGeometryData &clusters,
@@ -53,4 +53,4 @@ ClusterUploadRowsResult BuildClusterUploadDescriptors(
     return result;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

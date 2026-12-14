@@ -1,5 +1,9 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * 材质数据块资产的 `AssetObject` 外壳与工厂加载器（`AssetType::MaterialData`）。
  *
@@ -27,7 +31,7 @@
 #include <hgl/graph/asset/MaterialDataBlockAsset.h>
 #include <hgl/graph/asset/MaterialDataBlockRegistry.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /// `MaterialDataBlockAsset` 的 `AssetObject` 外壳（不拥有载荷，持一份身份 + 份额）
     class MaterialDataBlockObject final : public hgl::asset::AssetObject
@@ -124,4 +128,4 @@ namespace hgl::graph::mtl
 
     /// 摘掉加载器（之后 `MaterialData` 走 `GenericAssetObject` 降级路径）
     bool UnregisterMaterialDataBlockAssetLoader();
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

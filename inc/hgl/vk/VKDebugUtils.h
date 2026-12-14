@@ -4,8 +4,9 @@
 #include<hgl/vk/VK.h>
 #include<hgl/color/Color4f.h>
 #include<hgl/vk/VKTexture.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 struct DebugUtilsFunction
 {
     PFN_vkSetDebugUtilsObjectNameEXT    SetName;
@@ -116,5 +117,5 @@ public:
     void CmdEnd      (VkCommandBuffer cmd_buf){duf.CmdEnd(cmd_buf);}
     void CmdInsert   (VkCommandBuffer cmd_buf,const char *,const Color4f &color=Color4f(1,1,1,1));
 };//class DebugUtils
-}//namespace hgl::graph
+}//namespace hgl::vk
 #endif//HGL_GRAPH_VULKAN_DEBUG_UTILS_INCLUDE

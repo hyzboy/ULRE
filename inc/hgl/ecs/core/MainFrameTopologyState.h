@@ -58,7 +58,7 @@ namespace hgl::ecs
         void InvalidateSnapshot() { snapshot.Invalidate(); }
 
         /// 世界帧边界：推进台帐帧序号并轮询设备级行池代数
-        void BeginFrame(graph::GlobalSSBOBufferRegistry *registry)
+        void BeginFrame(scene::GlobalSSBOBufferRegistry *registry)
         {
             ledger.BeginFrame();
 

@@ -1,12 +1,14 @@
 ﻿#pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/mtl/CanonicalShaderContract.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // 契约错误 X 列表（单一真源——枚举与 GetXxxErrorName 同源，新增错误只改此处）
 #define HGL_MATERIAL_STAGE_INTERFACE_ERROR_LIST \

@@ -2,8 +2,9 @@
 
 #include <climits>
 #include <cstring>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     bool BufferContentSource::Capture(const void *data, const uint64 byte_size,
                                       const uint64 content_version) noexcept
@@ -78,4 +79,4 @@ namespace hgl::graph
         out_version = version;
         return true;
     }
-}//namespace hgl::graph
+}//namespace hgl::vk

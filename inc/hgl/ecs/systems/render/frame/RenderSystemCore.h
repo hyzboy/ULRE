@@ -6,14 +6,9 @@
 #include <memory>
 #include <vector>
 #include <vulkan/vulkan.h>
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl {
-    namespace graph {
-        class IRenderTarget;
-        class VulkanDevice;
-        class RenderCmdBuffer;
-        struct RenderPassOptions;
-    }
 }
 
 namespace hgl::ecs {
@@ -52,8 +47,8 @@ class RenderSystemCore
 
 private:
     ECSContext* world;
-    hgl::graph::VulkanDevice* gpu_device;
-    hgl::graph::IRenderTarget* render_target;
+    hgl::vk::VulkanDevice* gpu_device;
+    hgl::vk::IRenderTarget* render_target;
 
     // 帧同步由渲染目标自身持有（SwapchainRenderTarget 的 sync_slots /
     // 离屏 RT 的队列 fence），本类不重复管理同步原语
@@ -69,7 +64,7 @@ private:
     float capture_clear_depth = 0.0f;
 
     // 渲染命令缓冲区
-    hgl::graph::RenderCmdBuffer* render_cmd = nullptr;
+    hgl::vk::RenderCmdBuffer* render_cmd = nullptr;
 
 public:
     /**
@@ -119,14 +114,14 @@ public:
      * Begin render pass on current frame command buffer.
      * Must be called after BeginFrame() and before issuing draw commands.
      */
-    bool BeginRenderPass(const hgl::graph::RenderPassOptions *options = nullptr);
+    bool BeginRenderPass(const hgl::vk::RenderPassOptions *options = nullptr);
 
     /// End an intermediate Dynamic Rendering pass without presenting.
     /// The caller may begin another pass on the same frame command buffer.
     bool EndRenderPass();
 
     /// 标记由 FramePassScheduler 录制并结束的帧末 Graphics Pass。
-    bool CompleteScheduledRenderPass(const hgl::graph::RenderPassOptions *options = nullptr);
+    bool CompleteScheduledRenderPass(const hgl::vk::RenderPassOptions *options = nullptr);
 
     /**
      * 结束一帧的渲染
@@ -157,7 +152,7 @@ public:
      *   }
      * @endcode
      */
-    hgl::graph::RenderCmdBuffer* GetRenderCmd() {
+    hgl::vk::RenderCmdBuffer* GetRenderCmd() {
         return frame_begun ? render_cmd : nullptr;
     }
 

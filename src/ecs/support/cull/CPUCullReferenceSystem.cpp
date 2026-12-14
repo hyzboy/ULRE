@@ -21,6 +21,8 @@
 #include <cstring>
 #include <cstdlib>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace hgl::ecs
 {
     CPUCullReferenceSystem::CPUCullReferenceSystem()
@@ -177,9 +179,9 @@ namespace hgl::ecs
             if (n == 0)
                 continue;
 
-            const auto *mtl_rows = static_cast<const graph::mtl::MaterialInstanceAddresses *>(
-                mtl_buf->Map(VkDeviceSize(row_base) * sizeof(graph::mtl::MaterialInstanceAddresses),
-                             VkDeviceSize(n) * sizeof(graph::mtl::MaterialInstanceAddresses)));
+            const auto *mtl_rows = static_cast<const ::hgl::mtl::MaterialInstanceAddresses *>(
+                mtl_buf->Map(VkDeviceSize(row_base) * sizeof(::hgl::mtl::MaterialInstanceAddresses),
+                             VkDeviceSize(n) * sizeof(::hgl::mtl::MaterialInstanceAddresses)));
             const uint32_t *l2w_rows = static_cast<const uint32_t *>(
                 l2w_buf->Map(VkDeviceSize(row_base) * sizeof(uint32_t),
                              VkDeviceSize(n) * sizeof(uint32_t)));
@@ -228,7 +230,7 @@ namespace hgl::ecs
                 const Entity *owner = alive_owner_[entity_index];
                 const float bias_for_row = NormalizeShadowBiasToRow(GetShadowBiasMultiplier(owner));
                 const uint32_t flags_for_row = CanReceiveShadow(owner) ? 0u
-                    : uint32_t(graph::mtl::kMaterialShadowFlagNoReceive);
+                    : uint32_t(::hgl::mtl::kMaterialShadowFlagNoReceive);
 
                 const bool nondefault = (flags_for_row != 0u) || (bias_for_row != 1.0f);
 
@@ -246,7 +248,7 @@ namespace hgl::ecs
 
                 // 段二（实体行）+ 段三（gather 行）：逐字节比
                 if (row->shadow_bias_multiplier != bias_for_row
-                 || (row->shadow_receive == 0u ? graph::mtl::kMaterialShadowFlagNoReceive : 0u)
+                 || (row->shadow_receive == 0u ? ::hgl::mtl::kMaterialShadowFlagNoReceive : 0u)
                  != flags_for_row
                  || mtl_rows[r].shadow_bias_multiplier != bias_for_row
                  || mtl_rows[r].shadow_flags != flags_for_row)
@@ -386,10 +388,10 @@ namespace hgl::ecs
             float     bound_radius_w = -1.0f;   // < 0 = 「始终可见」哨兵
 
             if (expansion_enabled
-                && row->model_template_id != graph::ssbo::kInvalidModelTemplateID)
+                && row->model_template_id != scene::ssbo::kInvalidModelTemplateID)
             {
-                const auto *tpl = global_registry->GetTypedRow<graph::ssbo::ModelTemplateRow>(
-                    graph::GlobalSSBOType::ModelTemplatePool, row->model_template_id);
+                const auto *tpl = global_registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
+                    scene::GlobalSSBOType::ModelTemplatePool, row->model_template_id);
 
                 // 空壳模板：GPU 端直接 return（不写可见表）⇒ CPU 同口径跳过
                 if (!tpl || tpl->part_count == 0u || tpl->part_offset == 0u)
@@ -412,14 +414,14 @@ namespace hgl::ecs
             {
                 // T3d-3a：geometry_id 取**实体 4-ID 表**（池口径，与 GPU 剔除逐字同式；
                 // `row[Geometry]` 是组件池行、与 AABB 池不同口径 —— 旧版两端错得同源，见 §8.2d）
-                const graph::RenderItemDescriptor *ids = render_ids.Row(0u /*pass: 主帧*/, i);
+                const scene::RenderItemDescriptor *ids = render_ids.Row(0u /*pass: 主帧*/, i);
 
                 if (!ids || ids->geometry_id == 0) continue;
 
                 const uint32_t geometry_id = ids->geometry_id;
 
                 // 获取 GeometryAABB（从全局池）
-                const graph::mtl::GeometryAABB* aabb = global_registry->GetGeometryAABB(geometry_id);
+                const ::hgl::mtl::GeometryAABB* aabb = global_registry->GetGeometryAABB(geometry_id);
                 if (!aabb) continue;
 
                 // 变换 AABB 中心到世界空间
@@ -500,7 +502,7 @@ namespace hgl::ecs
 
         const uint32_t read_count = (gpu_count < kMaxVisible) ? gpu_count : kMaxVisible;
 
-        graph::MappedWindow window = bm->MapDeviceBuffer(vi_handle, 0, read_count * sizeof(uint32_t));
+        vk::MappedWindow window = bm->MapDeviceBuffer(vi_handle, 0, read_count * sizeof(uint32_t));
         void* mapped = window.Resolve();
         if (mapped)
         {

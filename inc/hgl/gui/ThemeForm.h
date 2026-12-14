@@ -8,7 +8,7 @@ namespace hgl
 {
     namespace gui
     {
-        using namespace hgl::graph;
+        using namespace hgl::scene;
 
         class ThemeForm
         {

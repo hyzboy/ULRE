@@ -7,16 +7,18 @@
 #include <hgl/math/Vector.h>
 #include <hgl/graph/module/SwapchainModule.h>
 #include <memory>
+#include <hgl/vk/VkFwd.h>
+#include<hgl/framework/AppCompat.h>
+
+namespace hgl::scene
+{
+    class GraphicsContext;
+    class SwapchainModule;
+    class RenderContext;
+}
 
 namespace hgl
 {
-    namespace graph
-    {
-        class GraphicsContext;
-        class SwapchainModule;
-        class SwapchainRenderTarget;
-        class RenderContext;
-    }
 
     namespace ecs
     {
@@ -52,24 +54,24 @@ namespace hgl
 
         Window *win = nullptr;
         bool owns_window = true;        ///< 窗口是否由 AppFramework 创建并拥有（外部注入时为 false）
-        graph::VulkanInstance *inst = nullptr;
-        graph::VulkanDevice *device = nullptr;
+        VulkanInstance *inst = nullptr;
+        VulkanDevice *device = nullptr;
 
-        graph::GraphicsContext *graphics_context = nullptr;
-        graph::SwapchainModule *sc_module = nullptr;
+        scene::GraphicsContext *graphics_context = nullptr;
+        scene::SwapchainModule *sc_module = nullptr;
 
         ecs::ECSContext *default_ecs_context = nullptr;
-        std::unique_ptr<graph::RenderContext> render_context;
+        std::unique_ptr<scene::RenderContext> render_context;
 
         // ── 方案 A / R2-E：显式关闭仲裁状态 ──────────────────────────────
         // 宿主是仲裁者而不是设备贡献者：Close() 自顶向下驱动
         // ECS → GraphicsContext → device，任何一步非终态即 leak_and_report(O1)。
-        graph::DeviceCloseReport close_report_;
+        DeviceCloseReport close_report_;
         bool in_close_ = false;             ///< 重入保护（ECS/GC 关闭期可能回调宿主）
         bool close_attempted_ = false;      ///< 宿主是否已显式尝试过关闭（析构据此区分漏调用）
         bool host_trees_destroyed_ = false; ///< 宿主拥有的依赖树是否已真正拆除
 
-        graph::DeviceCloseReport CloseImpl(const graph::DeviceClosePolicy &policy, bool prepare_only);
+        DeviceCloseReport CloseImpl(const DeviceClosePolicy &policy, bool prepare_only);
 
     protected:
 
@@ -77,11 +79,11 @@ namespace hgl
 
         /// [框架内部接线] 仅供 AppFramework 初始化/resize 时使用。
         /// 应用代码要取"当前渲染目标"，请统一用 ecs::ECSContext::Environment().GetRenderTarget()（唯一权威入口）。
-        graph::SwapchainRenderTarget *GetSwapchainRenderTarget()
+        SwapchainRenderTarget *GetSwapchainRenderTarget()
         {
             return sc_module ? sc_module->GetRenderTarget() : nullptr;
         }
-        const graph::SwapchainRenderTarget *GetSwapchainRenderTarget() const
+        const SwapchainRenderTarget *GetSwapchainRenderTarget() const
         {
             return sc_module ? sc_module->GetRenderTarget() : nullptr;
         }
@@ -117,7 +119,7 @@ namespace hgl
          * GatePrepared permits destruction of work-object dependents while their host stays alive.
          * On failure retain those dependents; after releasing them, call Close() to finish shutdown.
          */
-        graph::DeviceCloseReport PrepareClose(const graph::DeviceClosePolicy &policy = graph::DeviceClosePolicy::Default());
+        DeviceCloseReport PrepareClose(const DeviceClosePolicy &policy = DeviceClosePolicy::Default());
 
         /**
          * 显式关闭整条依赖树（方案 A / R2-E）。返回终态或阻塞态报告，永不抛异常。
@@ -131,9 +133,9 @@ namespace hgl
          *   只记审计日志并正常返回；证据被消除后可再次调用重试。
          * - 析构兜底仍走同一仲裁；若未达终态则报告并终止进程，避免成员析构破坏依赖树。
          */
-        graph::DeviceCloseReport Close(const graph::DeviceClosePolicy &policy = graph::DeviceClosePolicy::Default());
+        DeviceCloseReport Close(const DeviceClosePolicy &policy = DeviceClosePolicy::Default());
 
-        const graph::DeviceCloseReport &GetCloseReport() const { return close_report_; }
+        const DeviceCloseReport &GetCloseReport() const { return close_report_; }
 
         /// 只有到达 Closed / DeviceLostFinalized 才算关闭完成。
         bool IsClosed() const { return close_report_.IsTerminalSuccess(); }
@@ -145,11 +147,11 @@ namespace hgl
     public:
         // Application state access
         Window *GetWindow() const { return win; }
-        graph::VulkanDevice *GetDevice() const { return device; }
+        VulkanDevice *GetDevice() const { return device; }
 
         // ECS access
         ecs::ECSContext *GetECSContext() { return default_ecs_context; }
         const ecs::ECSContext *GetECSContext() const { return default_ecs_context; }
     };
 
-} // namespace hgl
+} // namespace hgl::app

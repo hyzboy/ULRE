@@ -1,10 +1,12 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <cstdint>
 
 #include <hgl/mtl/MeshShaderMode.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // mesh shader 每工作组 invocation 的理想值（设备 profile 缺失/未填时的默认）。
     // 实际 group size = min(理想值, 设备能力上限)（见 MaterialProgramAssembler 的
@@ -63,4 +65,4 @@ namespace hgl::graph::mtl
 
         return capacity;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

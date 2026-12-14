@@ -19,7 +19,7 @@
 #include<hgl/utf.h>
 #include<hgl/log/Log.h>
 
-using hgl::graph::BindlessHandleOwnership;
+using hgl::vk::BindlessHandleOwnership;
 
 namespace
 {

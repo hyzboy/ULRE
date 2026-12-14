@@ -13,13 +13,13 @@ namespace hgl
     namespace ecs
     {
         /**
-         * LightRowTable —— **光源行表**（`graph::LightRow` 行数组）的世界私有存储（T6b）。
+         * LightRowTable —— **光源行表**（`scene::LightRow` 行数组）的世界私有存储（T6b）。
          *
          * 设计依据（`doc/future/lighting-shadow-domain-split-plan.md` §2/§3）：
-         *   · **行 0 = 主方向光**（`graph::kMainLightRowIndex`）：阴影域与 shader 都按这条假设取光；
+         *   · **行 0 = 主方向光**（`scene::kMainLightRowIndex`）：阴影域与 shader 都按这条假设取光；
          *   · 光源定义是**世界私有**（D2）—— 不跟 `EnvProfile`（profile 可被多世界共享 ⇒ 互踩：
          *     影子数据当年挂 profile、CSM 资源挂世界，两个世界共用 `kEnvProfileDefault` 时就互相覆写）；
-         *   · 容量 `graph::kLightRowCapacity`（拍板冻结 16；超限 = **fail-fast**，不扩容、不静默截断）；
+         *   · 容量 `scene::kLightRowCapacity`（拍板冻结 16；超限 = **fail-fast**，不扩容、不静默截断）；
          *   · GPU 侧是它的**设备镜像**（按帧槽切份 + 脏行上传，与 `EntityGPUTable` 同范式）：
          *     光参数可由作者逐帧改（示例里太阳方向就是逐帧写的）⇒ 行内容随帧变 ⇒ 必须按帧槽分份，
          *     单份表会被本帧写入覆盖上一帧正在被读的内容（跨帧别名）。
@@ -31,12 +31,12 @@ namespace hgl
         {
         public:
 
-            /// 容量（`graph::kLightRowCapacity` 冻结值；超限 = 项目 bug）
-            static constexpr uint32_t kCapacity = graph::kLightRowCapacity;
+            /// 容量（`scene::kLightRowCapacity` 冻结值；超限 = 项目 bug）
+            static constexpr uint32_t kCapacity = scene::kLightRowCapacity;
 
         private:
 
-            std::vector<graph::LightRow> rows;        ///< 按行号直索引（行 0 = 主方向光）
+            std::vector<scene::LightRow> rows;        ///< 按行号直索引（行 0 = 主方向光）
             /// 行脏位 + 「超容量只报一次」闩（与两张实体表共用 `DirtyRowSet`）
             DirtyRowSet dirty;
 
@@ -63,19 +63,19 @@ namespace hgl
                 if (!rows.empty())
                     return;
 
-                rows.assign(kCapacity, graph::LightRow{});
+                rows.assign(kCapacity, scene::LightRow{});
                 dirty.Reset(kCapacity);
 
-                rows[graph::kMainLightRowIndex] = graph::MakeDefaultMainLight();
-                dirty.MarkDirty(graph::kMainLightRowIndex, rows.size());
+                rows[scene::kMainLightRowIndex] = scene::MakeDefaultMainLight();
+                dirty.MarkDirty(scene::kMainLightRowIndex, rows.size());
             }
 
-            const graph::LightRow *Row(uint32_t index) const
+            const scene::LightRow *Row(uint32_t index) const
             {
                 return index < rows.size() ? &rows[index] : nullptr;
             }
 
-            graph::LightRow *Row(uint32_t index)
+            scene::LightRow *Row(uint32_t index)
             {
                 return index < rows.size() ? &rows[index] : nullptr;
             }
@@ -84,11 +84,11 @@ namespace hgl
 
             /// 写一行（**值变才标脏**：光参数在多数帧里不变 ⇒ 无条件标脏 = 每帧整表重传，
             /// 脏行上传的意义会被吃掉；与 `EntityGPUTable::SetTransformRow` 同纪律）。
-            void SetRow(uint32_t index, const graph::LightRow &row)
+            void SetRow(uint32_t index, const scene::LightRow &row)
             {
                 Ensure();
 
-                graph::LightRow *dst = Row(index);
+                scene::LightRow *dst = Row(index);
 
                 if (!dst)
                 {
@@ -96,7 +96,7 @@ namespace hgl
                     return;
                 }
 
-                if (std::memcmp(dst, &row, sizeof(graph::LightRow)) == 0)
+                if (std::memcmp(dst, &row, sizeof(scene::LightRow)) == 0)
                     return;
 
                 *dst = row;

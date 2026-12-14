@@ -5,9 +5,13 @@
 #include<hgl/graph/geo/GeometryVertexFormat.h>
 #include<cstdint>
 
-namespace hgl::graph{
+#include<hgl/mtl/MtlCompat.h>
 
-ShaderProgram::ShaderProgram(const AnsiString &n,const mtl::ShaderBuildContext *ctx)
+
+
+namespace hgl::vk{
+
+ShaderProgram::ShaderProgram(const AnsiString &n,const hgl::mtl::ShaderBuildContext *ctx)
 {
     name=n;
     geometry=ctx->GetPrimitiveType();
@@ -36,4 +40,4 @@ const VkPipelineLayout ShaderProgram::GetPipelineLayout()const
     return pipeline_layout;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

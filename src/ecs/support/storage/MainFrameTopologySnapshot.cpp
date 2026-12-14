@@ -7,6 +7,8 @@
 #include<algorithm>
 #include<cstdlib>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace hgl::ecs
 {
     namespace
@@ -153,7 +155,7 @@ namespace hgl::ecs
 
             SnapshotBatchRecord record;
             record.key_identity = key_hasher.Result();
-            record.key_config   = static_cast<uint64_t>(graph::mtl::HashMaterialPipelineConfig(batch->key.pipeline_config));
+            record.key_config   = static_cast<uint64_t>(::hgl::mtl::HashMaterialPipelineConfig(batch->key.pipeline_config));
             record.first_item   = cursor;
             record.item_count   = static_cast<uint32_t>(batch->items.size());
 

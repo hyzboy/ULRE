@@ -75,7 +75,7 @@ namespace ulre_example
     ///
     /// 只解 UNORM 打包格式；其它格式退化成**字节均值**（仍是可比单调量，只是不是物理亮度）。
     inline void AccumulateLuma(const hgl::ValueArray<uint8_t> & pixels,
-                               const hgl::graph::TextureReadbackInfo & info,
+                               const hgl::scene::TextureReadbackInfo & info,
                                double & sum, float & max)
     {
         auto luma = [](float r, float g, float b) { return 0.2126f * r + 0.7152f * g + 0.0722f * b; };
@@ -140,12 +140,12 @@ namespace ulre_example
     }
 
     /// 单帧摘要（对**打包字节**算；与 `*_DUMP` 落盘字节同源）
-    inline bool ComputeFrameDigest(hgl::graph::IRenderTarget * rt, FrameDigest & out)
+    inline bool ComputeFrameDigest(hgl::scene::IRenderTarget * rt, FrameDigest & out)
     {
         hgl::ValueArray<uint8_t> pixels;
-        hgl::graph::TextureReadbackInfo info;
+        hgl::scene::TextureReadbackInfo info;
 
-        if (!hgl::graph::ReadbackColorTarget(rt, pixels, 0, &info) || pixels.empty())
+        if (!hgl::scene::ReadbackColorTarget(rt, pixels, 0, &info) || pixels.empty())
             return false;
 
         uint8_t seen[256] = {};
@@ -168,7 +168,7 @@ namespace ulre_example
         out.bytes                = pixels.size();
         out.distinct_byte_values = distinct;
         out.fnv1a64              = hasher;
-        out.format_name          = hgl::graph::GetVulkanFormatName(info.format);
+        out.format_name          = hgl::scene::GetVulkanFormatName(info.format);
 
         double luma_sum = 0.0;
         AccumulateLuma(pixels, info, luma_sum, out.max_luma);
@@ -181,7 +181,7 @@ namespace ulre_example
 
     /// 装**一次性帧内回读钩子**并按判据收尾（打印实测/期望两行 + 退出码）。
     /// `tag` = 打印前缀（如 "GCSELF"）；`expected` 里 `distinct_byte_values` 是**下限**。
-    inline void InstallFrameDigestHook(hgl::graph::SwapchainRenderTarget * rt,
+    inline void InstallFrameDigestHook(hgl::scene::SwapchainRenderTarget * rt,
                                        const FrameDigest & expected,
                                        const char * tag)
     {
@@ -286,7 +286,7 @@ namespace ulre_example
     }
 
     /// 安装 Raw RenderTarget 回读落盘钩子并在写盘后请求统一退出
-    inline void InstallRawDumpHook(hgl::graph::IRenderTarget * rt,
+    inline void InstallRawDumpHook(hgl::scene::IRenderTarget * rt,
                                    const char * prefix,
                                    const char * tag)
     {
@@ -297,7 +297,7 @@ namespace ulre_example
             return;
         }
 
-        auto * srt = dynamic_cast<hgl::graph::SwapchainRenderTarget *>(rt);
+        auto * srt = dynamic_cast<hgl::scene::SwapchainRenderTarget *>(rt);
         if (!srt)
         {
             GLogError(u8"[%sDUMP] not a swapchain RT", prefix ? prefix : "");
@@ -311,8 +311,8 @@ namespace ulre_example
         srt->SetInFrameReadbackHook([srt, safe_prefix, safe_tag]()
         {
             hgl::ValueArray<uint8_t> pixels;
-            hgl::graph::TextureReadbackInfo info;
-            if (!hgl::graph::ReadbackColorTarget(srt, pixels, 0, &info) || pixels.empty())
+            hgl::scene::TextureReadbackInfo info;
+            if (!hgl::scene::ReadbackColorTarget(srt, pixels, 0, &info) || pixels.empty())
             {
                 GLogError(u8"[%sDUMP] readback failed", safe_prefix.c_str());
                 hgl::RequestAppExit(2);
@@ -321,7 +321,7 @@ namespace ulre_example
 
             const hgl::AnsiString filename = safe_prefix + "_" + safe_tag + "_"
                 + hgl::AnsiString::numberOf(info.width) + "x" + hgl::AnsiString::numberOf(info.height) + "_"
-                + hgl::graph::GetVulkanFormatName(info.format) + ".raw";
+                + hgl::scene::GetVulkanFormatName(info.format) + ".raw";
 
             if (hgl::filesystem::SaveMemoryToFile(hgl::ToOSString(filename), pixels.GetData(), pixels.size()) != static_cast<hgl::int64>(pixels.size()))
             {
@@ -336,7 +336,7 @@ namespace ulre_example
     }
 
     /// 判定并在到达目标帧时安装 Raw Dump 钩子（引用自增 dump_frame）
-    inline bool CheckAndInstallDumpHook(hgl::graph::IRenderTarget * rt,
+    inline bool CheckAndInstallDumpHook(hgl::scene::IRenderTarget * rt,
                                         const char * dump_tag,
                                         uint32_t & dump_frame,
                                         const char * prefix,
@@ -350,7 +350,7 @@ namespace ulre_example
         return false;
     }
 
-    inline bool CheckAndInstallDumpHook(hgl::graph::IRenderTarget * rt,
+    inline bool CheckAndInstallDumpHook(hgl::scene::IRenderTarget * rt,
                                         const hgl::AnsiString & dump_tag,
                                         uint32_t & dump_frame,
                                         const char * prefix,
@@ -360,7 +360,7 @@ namespace ulre_example
     }
 
     /// 判定并在到达目标帧时安装 Raw Dump 钩子（按指定当前帧判断）
-    inline bool CheckAndInstallDumpHookAtFrame(hgl::graph::IRenderTarget * rt,
+    inline bool CheckAndInstallDumpHookAtFrame(hgl::scene::IRenderTarget * rt,
                                                const hgl::AnsiString & dump_tag,
                                                uint32_t current_frame,
                                                const char * prefix,
@@ -375,7 +375,7 @@ namespace ulre_example
     }
 
     /// 判定并在到达目标帧时安装 SelfCheck 帧摘要钩子（引用自增 selfcheck_frame）
-    inline bool CheckAndInstallSelfCheckHook(hgl::graph::IRenderTarget * rt,
+    inline bool CheckAndInstallSelfCheckHook(hgl::scene::IRenderTarget * rt,
                                              bool selfcheck_enabled,
                                              uint32_t & selfcheck_frame,
                                              const FrameDigest & expected,
@@ -384,7 +384,7 @@ namespace ulre_example
     {
         if (selfcheck_enabled && ++selfcheck_frame == target_frame)
         {
-            auto * srt = dynamic_cast<hgl::graph::SwapchainRenderTarget *>(rt);
+            auto * srt = dynamic_cast<hgl::scene::SwapchainRenderTarget *>(rt);
             if (!srt)
             {
                 GLogError(u8"[%s] no swapchain RT", tag ? tag : "SELF");
@@ -398,14 +398,14 @@ namespace ulre_example
     }
 
     /// 判定并在到达目标帧时安装 SelfCheck 帧摘要钩子（直接给定布尔触发条件）
-    inline bool CheckAndInstallSelfCheckHook(hgl::graph::IRenderTarget * rt,
+    inline bool CheckAndInstallSelfCheckHook(hgl::scene::IRenderTarget * rt,
                                              bool should_install,
                                              const FrameDigest & expected,
                                              const char * tag)
     {
         if (should_install)
         {
-            auto * srt = dynamic_cast<hgl::graph::SwapchainRenderTarget *>(rt);
+            auto * srt = dynamic_cast<hgl::scene::SwapchainRenderTarget *>(rt);
             if (!srt)
             {
                 GLogError(u8"[%s] no swapchain RT", tag ? tag : "SELF");

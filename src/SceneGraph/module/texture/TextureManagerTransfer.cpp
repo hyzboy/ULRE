@@ -5,7 +5,9 @@
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include"CopyBufferToImage.h"
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 DeviceBuffer *TextureManager::CreateTransferSourceBuffer(const VkDeviceSize size,const void *data,const std::source_location &loc)
 {
     if(size<=0||!GetDevice())
@@ -128,4 +130,4 @@ bool TextureManager::SubmitTexture(TextureCmdBuffer *cmd_buf)
 
     return(true);
 }
-}//namespace hgl::graph
+}//namespace hgl::scene

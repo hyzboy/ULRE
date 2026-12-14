@@ -18,8 +18,9 @@
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/vk/ResourceIdentity.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     struct SyncResourceHandle
     {
@@ -209,4 +210,6 @@ namespace hgl::graph
 
         uint32_t Capacity() const { return static_cast<uint32_t>(slots.GetCount()); }
     };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

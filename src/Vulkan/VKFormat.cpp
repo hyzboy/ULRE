@@ -1,7 +1,8 @@
 ﻿#include<hgl/vk/VKFormat.h>
 #include<hgl/type/StrChar.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 namespace
 {
     //enum class ColorDataTypeEnum:uint8
@@ -338,4 +339,4 @@ const VulkanColorSpace *GetVulkanColorSpace(const VkColorSpaceKHR &cs)
 
     return nullptr;
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

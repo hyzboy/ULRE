@@ -10,7 +10,9 @@
 #include <hgl/mtl/contract/ShaderGenProfileTargetVersion.h>
 #include <hgl/utf.h>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     namespace
     {
@@ -333,4 +335,4 @@ namespace hgl::graph::mtl
         const ManifestState *state = store ? FindStateFor(store) : nullptr;
         return state ? state->manifest.GetEntryCount() : 0;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

@@ -31,7 +31,7 @@
  *
  * 键的规矩（**只放"随授权态"的维度**；判据 = 这一维变没变"该行承载的绑定"）：
  *   · `program_build_context` —— program 身份（图元类型 + 顶点格式 + 设备 profile + purpose）；
- *   · `recipe_hash`           —— 材质配方身份（`graph::mtl::HashMaterialRecipe`）；
+ *   · `recipe_hash`           —— 材质配方身份（`::hgl::mtl::HashMaterialRecipe`）；
  *   · `data_index_row`        —— 材质 SSBO 行号（**自有 SSBO 行**的判据）。
  *     ⚠ **必须入键**：`HashMaterialRecipe` **不含** `material_ssbo_binding.data_index`
  *     （见 `inc/hgl/mtl/MaterialRecipe.h:641-648`，只哈希 ssbo_type/ssbo_id）——只按
@@ -51,6 +51,8 @@
  */
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/ecs/support/material/MaterialVariantTable.h>
 #include<hgl/ecs/core/entity/EntityHandle.h>
 #include<hgl/graph/module/MaterialTextureReferencePool.h>
@@ -62,16 +64,10 @@
 #include<type_traits>
 #include<vector>
 #include<unordered_map>
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl
 {
-    namespace graph
-    {
-        class RenderPass;
-        class Pipeline;
-        class DeviceBuffer;
-        class IndirectMeshTaskBuffer;
-    }
 }
 
 namespace hgl::ecs
@@ -211,7 +207,7 @@ namespace hgl::ecs
         uint64_t material_row_gpu = 0;
 
         // ── 纹理引用配置（MaterialTextureReferencePool 的按 definition 池行）──
-        graph::MaterialTextureConfigurationAllocation
+        scene::MaterialTextureConfigurationAllocation
                 material_texture_configuration;
         uint64_t material_texture_row_gpu = 0;
         uint64_t material_texture_zero_row_gpu = 0;
@@ -219,10 +215,10 @@ namespace hgl::ecs
 
         // ── 已解析配方缓存（同键实体共享同一份；program 解析的产物）──
         uint64_t recipe_hash = 0;
-        graph::mtl::MaterialRecipe cached_normalized_recipe{};
-        graph::mtl::MaterialRecipe cached_effective_recipe{};
+        ::hgl::mtl::MaterialRecipe cached_normalized_recipe{};
+        ::hgl::mtl::MaterialRecipe cached_effective_recipe{};
         uint64_t cached_effective_recipe_hash = 0;
-        graph::mtl::MaterialRecipe shadow_cached_normalized_recipe{};
+        ::hgl::mtl::MaterialRecipe shadow_cached_normalized_recipe{};
 
         // ── 行管理（不是绑定内容；探针/测试用）──
         uint32_t refcount = 0;

@@ -8,8 +8,9 @@
 #include<hgl/log/Log.h>
 #include "ReadbackRetirement.h"
 #include<string.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     /// 同步读回的有界等待预算：总预算耗尽仍未证明完成 ⇒ 残局移交共享退休队列。
     constexpr uint64_t kBufferReadbackTimeoutMs = 30000;

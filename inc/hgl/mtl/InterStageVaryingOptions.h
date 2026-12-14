@@ -1,9 +1,11 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/ShaderSemanticRegistry.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // ═══════════════════════════════════════════════════════════════════════════
     // common_options.glsl —— 阶段间 varying 的唯一开关源
@@ -52,4 +54,4 @@ namespace hgl::graph::mtl
     /// @return 成功返回 true
     bool EmitInterStageVaryingOptions(InterStageSemanticMask mask,
                                       AnsiString &out_text);
-}// namespace hgl::graph::mtl
+}// namespace hgl::mtl

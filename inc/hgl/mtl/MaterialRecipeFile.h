@@ -1,10 +1,12 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/graph/asset/MaterialRecipeSpec.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     enum class MaterialRecipeFileParseResult : uint8
     {

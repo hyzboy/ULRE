@@ -37,6 +37,8 @@
 
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/CoreType.h>
 #include <hgl/graph/asset/ModelLoadPlan.h>
 #include <hgl/graph/mesh/LoadStaticMesh.h>
@@ -47,12 +49,13 @@
 #include <hgl/core/ResourceDomain.h>
 
 #include <vector>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class ModelAsset;
     class ModelAssetRegistry;
-    class VulkanDevice;
+
     class GeometryManager;
     class GraphicsContext;
 
@@ -504,4 +507,4 @@ namespace hgl::graph
      * @return 有效句柄 = 表已受理；无效 = 默认表未登记或 URI 为空
      */
     ModelAssetHandle RequestModelAssetHandle(const AnsiString &uri);
-}//namespace hgl::graph
+}//namespace hgl::scene

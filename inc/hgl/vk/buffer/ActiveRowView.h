@@ -1,8 +1,9 @@
 #pragma once
 
 #include <hgl/vk/buffer/ActiveRowPool.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
 
 /**
@@ -203,4 +204,6 @@ public:
     }
 };
 
-} // namespace hgl::graph
+} // namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

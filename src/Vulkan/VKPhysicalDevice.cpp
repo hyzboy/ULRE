@@ -3,8 +3,11 @@
 #include<hgl/log/Log.h>
 #include<hgl/mtl/contract/ShaderGenPhysicalDeviceProfileAdapter.h>
 #include"DebugOutProperties.h"
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::vk{
 namespace
 {
     void debug_queue_family_properties_out(const char *front,const ValueArray<VkQueueFamilyProperties> &qfp_list)
@@ -307,7 +310,7 @@ VulkanPhyDevice::VulkanPhyDevice(VkInstance inst,VkPhysicalDevice pd)
              (size_t)descriptor_buffer_properties.samplerDescriptorSize,
              (size_t)descriptor_buffer_properties.descriptorBufferOffsetAlignment);
 
-    physical_device_profile = mtl::contract::BuildPhysicalDeviceProfileFromVulkanPhyDevice(*this);
+    physical_device_profile = ::hgl::mtl::contract::BuildPhysicalDeviceProfileFromVulkanPhyDevice(*this);
 
 }
 
@@ -401,5 +404,5 @@ uint32_t VulkanPhyDevice::GetTransferFamilyIndex(uint32_t graphics_family) const
     // 3. 回退为图形队列族（图形队列族强制隐式支持传输）
     return graphics_family;
 }
-}//namespace hgl::graph
+}//namespace hgl::vk
 

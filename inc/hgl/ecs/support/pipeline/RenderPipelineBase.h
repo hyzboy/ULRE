@@ -1,11 +1,7 @@
 #pragma once
 
 #include <hgl/type/String.h>
-
-namespace hgl::graph
-{
-    class RenderCmdBuffer;
-}
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl::ecs
 {
@@ -44,7 +40,7 @@ namespace hgl::ecs
 
         /// RenderDrawSubmit phase: record GPU draw commands for all batches
         /// @param cmd: render command buffer (inside open render pass)
-        virtual void Render(graph::RenderCmdBuffer* cmd) = 0;
+        virtual void Render(RenderCmdBuffer* cmd) = 0;
 
         /// Shutdown and cleanup thread-local resources
         virtual void Shutdown() {}

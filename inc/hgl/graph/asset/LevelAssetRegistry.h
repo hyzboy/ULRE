@@ -16,12 +16,14 @@
 
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/asset/LevelSpec.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/type/ManagedArray.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class LevelAsset
     {

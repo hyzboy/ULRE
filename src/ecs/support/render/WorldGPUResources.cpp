@@ -23,6 +23,8 @@
 #include <cstdio>
 #include <vector>
 
+
+
 namespace hgl::ecs
 {
     namespace
@@ -41,7 +43,7 @@ namespace hgl::ecs
             if (!base)
                 return;
 
-            constexpr uint32_t kCopies = uint32_t(graph::kWorldAddressesSlotCount);
+            constexpr uint32_t kCopies = uint32_t(scene::kWorldAddressesSlotCount);
 
             for (uint32_t copy = 0; copy < kCopies; ++copy)
             {
@@ -61,12 +63,12 @@ namespace hgl::ecs
 
         template<typename RowType>
         bool BuildWorldRowTable(const char *tag, const char *name_suffix, VkDeviceSize bytes,
-                                hgl::graph::GraphicsContext *gc,
-                                hgl::graph::VulkanDevice *gpu_device,
+                                hgl::scene::GraphicsContext *gc,
+                                hgl::vk::VulkanDevice *gpu_device,
                                 const char *world_name,
-                                graph::BufferUpdateClass update_class,
-                                graph::DeviceBuffer *&out_buffer,
-                                graph::StructView<RowType> *&out_view,
+                                vk::BufferUpdateClass update_class,
+                                vk::DeviceBuffer *&out_buffer,
+                                vk::StructView<RowType> *&out_view,
                                 uint64_t &out_addr)
         {
             if (!gc)
@@ -94,10 +96,10 @@ namespace hgl::ecs
 
             out_buffer->SetUpdateClass(update_class);
 
-            out_view = graph::StructView<RowType>::Create(out_buffer, false);
+            out_view = vk::StructView<RowType>::Create(out_buffer, false);
             if (!out_view)
             {
-                GLogError("[%s] StructView create failed", tag);
+                GLogError("[%s] vk::StructView create failed", tag);
                 return false;
             }
 
@@ -129,7 +131,7 @@ namespace hgl::ecs
     {
     }
 
-    void WorldGPUResources::Release(graph::BufferManager *bm)
+    void WorldGPUResources::Release(scene::BufferManager *bm)
     {
         if (world_addresses_table)
         {
@@ -145,7 +147,7 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
                 if (world_addresses_capture_id)
                 {
-                    graph::DebugCaptureQueue::UnregisterTarget(world_addresses_capture_id);
+                    vk::DebugCaptureQueue::UnregisterTarget(world_addresses_capture_id);
                     world_addresses_capture_id = 0;
                 }
 #endif
@@ -158,7 +160,7 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
                 if (entity_gpu_capture_id)
                 {
-                    graph::DebugCaptureQueue::UnregisterTarget(entity_gpu_capture_id);
+                    vk::DebugCaptureQueue::UnregisterTarget(entity_gpu_capture_id);
                     entity_gpu_capture_id = 0;
                 }
 #endif
@@ -212,26 +214,26 @@ namespace hgl::ecs
         auto *gpu_device = environment->GetGPUDevice();
         const char *world_name_cstr = world_name.c_str();
 
-        if (!BuildWorldRowTable<graph::WorldAddresses>(
+        if (!BuildWorldRowTable<scene::WorldAddresses>(
                 "WorldGPUResources::InitializeWorldAddressesTable", "AddressesTable",
-                VkDeviceSize(graph::kWorldAddressesSlotStride) * graph::kWorldAddressesSlotCount,
+                VkDeviceSize(scene::kWorldAddressesSlotStride) * scene::kWorldAddressesSlotCount,
                 gc, gpu_device, world_name_cstr,
-                graph::BufferUpdateClass::Default,
+                vk::BufferUpdateClass::Default,
                 world_addresses_buffer, world_addresses_table, world_addresses_addr))
             return false;
 
         if (auto *base = reinterpret_cast<uint8_t *>(world_addresses_table->Data()))
         {
-            for (uint32_t slot = 0; slot < graph::kWorldAddressesSlotCount; ++slot)
-                *reinterpret_cast<graph::WorldAddresses *>(
-                    base + size_t(slot) * graph::kWorldAddressesSlotStride) = graph::WorldAddresses{};
+            for (uint32_t slot = 0; slot < scene::kWorldAddressesSlotCount; ++slot)
+                *reinterpret_cast<scene::WorldAddresses *>(
+                    base + size_t(slot) * scene::kWorldAddressesSlotStride) = scene::WorldAddresses{};
         }
 
         world_addresses_table->Commit();
 
         // P4：世界地址表（CreateSSBO，含 TRANSFER_SRC）接入诊断快照能力表。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        world_addresses_capture_id = graph::DebugCaptureQueue::RegisterBuffer(
+        world_addresses_capture_id = vk::DebugCaptureQueue::RegisterBuffer(
             world_addresses_buffer,
             (AnsiString("World:") + world_name + ":AddressesTable").c_str());
 #endif
@@ -269,7 +271,7 @@ namespace hgl::ecs
             return;
 
         auto &entity_render_id_table = entity_render_state->EntityRenderIDs();
-        UploadDirtyRowsHelper<EntityRenderIDTable, graph::RenderItemDescriptor>(
+        UploadDirtyRowsHelper<EntityRenderIDTable, scene::RenderItemDescriptor>(
             entity_render_id_table, entity_render_id_table.GetDirtySet(), entity_render_id_view, EntityRenderIDTable::kRowStride,
             [](const EntityRenderIDTable &t, uint32_t idx) { return t.FlatRow(idx); });
     }
@@ -280,7 +282,7 @@ namespace hgl::ecs
             return;
 
         auto &light_row_table = render_data->Lights();
-        UploadDirtyRowsHelper<LightRowTable, graph::LightRow>(
+        UploadDirtyRowsHelper<LightRowTable, scene::LightRow>(
             light_row_table, light_row_table.GetDirtySet(), light_row_view, LightRowTable::kCapacity,
             [](const LightRowTable &t, uint32_t idx) { return t.Row(idx); });
     }
@@ -297,21 +299,21 @@ namespace hgl::ecs
         auto *gpu_device = environment->GetGPUDevice();
         const char *world_name_cstr = world_name.c_str();
 
-        if (!BuildWorldRowTable<graph::RenderItemDescriptor>(
+        if (!BuildWorldRowTable<scene::RenderItemDescriptor>(
                 "WorldGPUResources::InitializeEntityRenderIDTable", "EntityRenderIDTable",
-                VkDeviceSize(graph::kWorldAddressesSlotCount)
+                VkDeviceSize(scene::kWorldAddressesSlotCount)
                     * VkDeviceSize(EntityRenderIDTable::kRowStride)
-                    * VkDeviceSize(sizeof(graph::RenderItemDescriptor)),
+                    * VkDeviceSize(sizeof(scene::RenderItemDescriptor)),
                 gc, gpu_device, world_name_cstr,
-                graph::BufferUpdateClass::Default,
+                vk::BufferUpdateClass::Default,
                 entity_render_id_buffer, entity_render_id_view, entity_render_id_table_addr))
             return false;
 
-        if (auto *rows = reinterpret_cast<graph::RenderItemDescriptor *>(
+        if (auto *rows = reinterpret_cast<scene::RenderItemDescriptor *>(
                 entity_render_id_view->Data()))
         {
-            for (uint32_t i = 0; i < EntityRenderIDTable::kRowStride * graph::kWorldAddressesSlotCount; ++i)
-                rows[i] = graph::RenderItemDescriptor{};
+            for (uint32_t i = 0; i < EntityRenderIDTable::kRowStride * scene::kWorldAddressesSlotCount; ++i)
+                rows[i] = scene::RenderItemDescriptor{};
         }
 
         entity_render_id_view->Commit();
@@ -320,11 +322,11 @@ namespace hgl::ecs
                 "帧槽 0 基址=0x%llX（消费者：GPU 剔除 / CPU 参考对拍 / 形态 B gather；"
                 "每帧地址=基址+帧槽×每份字节，经 WorldAddresses.addr_entity_render_ids 下发）",
                 world_name_cstr, EntityRenderIDTable::kRowStride,
-                sizeof(graph::RenderItemDescriptor),
-                size_t(EntityRenderIDTable::kRowStride) * sizeof(graph::RenderItemDescriptor) / 1024,
-                uint32_t(graph::kWorldAddressesSlotCount),
-                size_t(graph::kWorldAddressesSlotCount) * EntityRenderIDTable::kRowStride
-                    * sizeof(graph::RenderItemDescriptor) / 1024,
+                sizeof(scene::RenderItemDescriptor),
+                size_t(EntityRenderIDTable::kRowStride) * sizeof(scene::RenderItemDescriptor) / 1024,
+                uint32_t(scene::kWorldAddressesSlotCount),
+                size_t(scene::kWorldAddressesSlotCount) * EntityRenderIDTable::kRowStride
+                    * sizeof(scene::RenderItemDescriptor) / 1024,
                 (unsigned long long)entity_render_id_table_addr);
 
         return true;
@@ -344,16 +346,16 @@ namespace hgl::ecs
 
         if (!BuildWorldRowTable<EntityGPU>(
                 "WorldGPUResources::InitializeEntityGPUTable", "EntityGPUTable",
-                VkDeviceSize(graph::kWorldAddressesSlotCount)
+                VkDeviceSize(scene::kWorldAddressesSlotCount)
                     * VkDeviceSize(EntityGPUTable::kCapacity) * VkDeviceSize(sizeof(EntityGPU)),
                 gc, gpu_device, world_name_cstr,
-                graph::BufferUpdateClass::Default,
+                vk::BufferUpdateClass::Default,
                 entity_gpu_buffer, entity_gpu_view, entity_gpu_table_addr))
             return false;
 
         if (auto *base = reinterpret_cast<EntityGPU *>(entity_gpu_view->Data()))
         {
-            for (uint32_t copy = 0; copy < graph::kWorldAddressesSlotCount; ++copy)
+            for (uint32_t copy = 0; copy < scene::kWorldAddressesSlotCount; ++copy)
             {
                 EntityGPU *rows = base + size_t(copy) * EntityGPUTable::kCapacity;
 
@@ -366,7 +368,7 @@ namespace hgl::ecs
 
         // P4：实体行表（CreateSSBO，含 TRANSFER_SRC）接入诊断快照能力表。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        entity_gpu_capture_id = graph::DebugCaptureQueue::RegisterBuffer(
+        entity_gpu_capture_id = vk::DebugCaptureQueue::RegisterBuffer(
             entity_gpu_buffer,
             (AnsiString("World:") + world_name + ":EntityGPUTable").c_str());
 #endif
@@ -376,8 +378,8 @@ namespace hgl::ecs
                 "经 WorldAddresses.addr_entity_gpu 下发）",
                 world_name_cstr, EntityGPUTable::kCapacity, sizeof(EntityGPU),
                 size_t(EntityGPUTable::kCapacity) * sizeof(EntityGPU) / 1024,
-                uint32_t(graph::kWorldAddressesSlotCount),
-                size_t(graph::kWorldAddressesSlotCount) * EntityGPUTable::kCapacity
+                uint32_t(scene::kWorldAddressesSlotCount),
+                size_t(scene::kWorldAddressesSlotCount) * EntityGPUTable::kCapacity
                     * sizeof(EntityGPU) / 1024,
                 (unsigned long long)entity_gpu_table_addr);
 
@@ -396,30 +398,30 @@ namespace hgl::ecs
         light_row_table.Ensure();
 
         const VkDeviceSize one_copy = VkDeviceSize(LightRowTable::kCapacity)
-                                    * VkDeviceSize(sizeof(graph::LightRow));
+                                    * VkDeviceSize(sizeof(scene::LightRow));
 
         auto *gc = environment->GetGraphicsContext();
         auto *gpu_device = environment->GetGPUDevice();
         const char *world_name_cstr = world_name.c_str();
 
-        if (!BuildWorldRowTable<graph::LightRow>(
+        if (!BuildWorldRowTable<scene::LightRow>(
                 "WorldGPUResources::InitializeLightRowTable", "LightRows",
-                one_copy * VkDeviceSize(graph::kWorldAddressesSlotCount),
+                one_copy * VkDeviceSize(scene::kWorldAddressesSlotCount),
                 gc, gpu_device, world_name_cstr,
-                graph::BufferUpdateClass::Default,
+                vk::BufferUpdateClass::Default,
                 light_row_buffer, light_row_view, light_row_table_addr))
             return false;
 
-        if (auto *base = reinterpret_cast<graph::LightRow *>(light_row_view->Data()))
+        if (auto *base = reinterpret_cast<scene::LightRow *>(light_row_view->Data()))
         {
-            for (uint32_t copy = 0; copy < graph::kWorldAddressesSlotCount; ++copy)
+            for (uint32_t copy = 0; copy < scene::kWorldAddressesSlotCount; ++copy)
             {
-                graph::LightRow *rows = base + size_t(copy) * LightRowTable::kCapacity;
+                scene::LightRow *rows = base + size_t(copy) * LightRowTable::kCapacity;
 
                 for (uint32_t i = 0; i < LightRowTable::kCapacity; ++i)
-                    rows[i] = (i == graph::kMainLightRowIndex)
-                            ? graph::MakeDefaultMainLight()
-                            : graph::LightRow{};
+                    rows[i] = (i == scene::kMainLightRowIndex)
+                            ? scene::MakeDefaultMainLight()
+                            : scene::LightRow{};
             }
         }
 
@@ -429,9 +431,9 @@ namespace hgl::ecs
         GLogInfo("[WorldGPUResources] 光源行表就绪：%s  %u 行 × %zu B = %zu B／份 × %u 份（帧槽），"
                 "帧槽 0 基址=0x%llX（行 0 = 主方向光；每帧地址=基址+帧槽×每份字节，"
                 "经 WorldAddresses.addr_lights 下发）",
-                world_name_cstr, LightRowTable::kCapacity, sizeof(graph::LightRow),
+                world_name_cstr, LightRowTable::kCapacity, sizeof(scene::LightRow),
                 size_t(one_copy),
-                uint32_t(graph::kWorldAddressesSlotCount),
+                uint32_t(scene::kWorldAddressesSlotCount),
                 (unsigned long long)light_row_table_addr);
 
         return true;
@@ -445,24 +447,24 @@ namespace hgl::ecs
         if (!environment || !entity_render_state || !render_data)
             return false;
 
-        const VkDeviceSize one_copy = VkDeviceSize(sizeof(graph::ShadowInfo));
+        const VkDeviceSize one_copy = VkDeviceSize(sizeof(scene::ShadowInfo));
 
         auto *gc = environment->GetGraphicsContext();
         auto *gpu_device = environment->GetGPUDevice();
         const char *world_name_cstr = world_name.c_str();
 
-        if (!BuildWorldRowTable<graph::ShadowInfo>(
+        if (!BuildWorldRowTable<scene::ShadowInfo>(
                 "WorldGPUResources::InitializeShadowInfoTable", "ShadowInfo",
-                one_copy * VkDeviceSize(graph::kWorldAddressesSlotCount),
+                one_copy * VkDeviceSize(scene::kWorldAddressesSlotCount),
                 gc, gpu_device, world_name_cstr,
-                graph::BufferUpdateClass::Deferred,
+                vk::BufferUpdateClass::Deferred,
                 shadow_info_buffer, shadow_info_view, shadow_info_addr))
             return false;
 
-        if (auto *base = reinterpret_cast<graph::ShadowInfo *>(shadow_info_view->Data()))
+        if (auto *base = reinterpret_cast<scene::ShadowInfo *>(shadow_info_view->Data()))
         {
-            for (uint32_t copy = 0; copy < graph::kWorldAddressesSlotCount; ++copy)
-                base[copy] = graph::ShadowInfo{};
+            for (uint32_t copy = 0; copy < scene::kWorldAddressesSlotCount; ++copy)
+                base[copy] = scene::ShadowInfo{};
         }
 
         shadow_info_view->Commit();
@@ -471,8 +473,8 @@ namespace hgl::ecs
                 "（世界私有；写者 = MainLightShadowSystem 的 EditShadowInfo + 提交点 CommitShadowInfo；"
                 "每帧地址=基址+帧槽×每份字节，经 WorldAddresses.addr_shadow 下发）",
                 world_name_cstr, size_t(one_copy),
-                uint32_t(graph::kWorldAddressesSlotCount),
-                size_t(graph::kWorldAddressesSlotCount) * size_t(one_copy) / 1024,
+                uint32_t(scene::kWorldAddressesSlotCount),
+                size_t(scene::kWorldAddressesSlotCount) * size_t(one_copy) / 1024,
                 (unsigned long long)shadow_info_addr);
 
         return true;
@@ -483,11 +485,11 @@ namespace hgl::ecs
         if (!shadow_info_view || !render_data)
             return;
 
-        auto *base = reinterpret_cast<graph::ShadowInfo *>(shadow_info_view->Data());
+        auto *base = reinterpret_cast<scene::ShadowInfo *>(shadow_info_view->Data());
         if (!base)
             return;
 
-        const uint32_t slot = frame_slot % graph::kWorldAddressesSlotCount;
+        const uint32_t slot = frame_slot % scene::kWorldAddressesSlotCount;
 
         base[slot] = render_data->Shadow();
         shadow_info_view->Commit();
@@ -499,8 +501,8 @@ namespace hgl::ecs
             return 0;
 
         return world_addresses_addr
-             + uint64_t(frame_slot % graph::kWorldAddressesSlotCount)
-             * uint64_t(graph::kWorldAddressesSlotStride);
+             + uint64_t(frame_slot % scene::kWorldAddressesSlotCount)
+             * uint64_t(scene::kWorldAddressesSlotStride);
     }
 
     bool WorldGPUResources::SyncWorldAddresses(const uint32_t frame_index,
@@ -522,12 +524,12 @@ namespace hgl::ecs
         if (!base)
             return false;
 
-        const uint32_t slot = frame_index % graph::kWorldAddressesSlotCount;
+        const uint32_t slot = frame_index % scene::kWorldAddressesSlotCount;
 
-        auto *dst = reinterpret_cast<graph::WorldAddresses *>(
-            base + size_t(slot) * graph::kWorldAddressesSlotStride);
+        auto *dst = reinterpret_cast<scene::WorldAddresses *>(
+            base + size_t(slot) * scene::kWorldAddressesSlotStride);
 
-        graph::WorldAddresses want{};
+        scene::WorldAddresses want{};
 
         const auto pick = [](const uint64_t resolved, const uint64_t previous) -> uint64_t
         { return resolved != 0 ? resolved : previous; };
@@ -547,12 +549,12 @@ namespace hgl::ecs
         want.addr_entity_render_ids = pick(
             slot_offset(entity_render_id_table_addr,
                         static_cast<uint64_t>(EntityRenderIDTable::kRowStride)
-                        * sizeof(graph::RenderItemDescriptor)),
+                        * sizeof(scene::RenderItemDescriptor)),
             dst->addr_entity_render_ids);
 
         want.addr_lights = pick(
             slot_offset(light_row_table_addr,
-                        static_cast<uint64_t>(LightRowTable::kCapacity) * sizeof(graph::LightRow)),
+                        static_cast<uint64_t>(LightRowTable::kCapacity) * sizeof(scene::LightRow)),
             dst->addr_lights);
 
         {
@@ -587,13 +589,13 @@ namespace hgl::ecs
         }
 
         want.addr_shadow = pick(
-            slot_offset(shadow_info_addr, sizeof(graph::ShadowInfo)),
+            slot_offset(shadow_info_addr, sizeof(scene::ShadowInfo)),
             dst->addr_shadow);
 
         const uint64_t old_shadow = dst->addr_shadow;
         const uint64_t old_ambient_env = dst->addr_ambient_env;
 
-        if (std::memcmp(dst, &want, sizeof(graph::WorldAddresses)) == 0)
+        if (std::memcmp(dst, &want, sizeof(scene::WorldAddresses)) == 0)
             return false;
 
         *dst = want;

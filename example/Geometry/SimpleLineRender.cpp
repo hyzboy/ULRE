@@ -13,7 +13,7 @@
 #include<cmath>
 
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 // CN: 随机调色板索引，范围 = COLOR 枚举全部颜色

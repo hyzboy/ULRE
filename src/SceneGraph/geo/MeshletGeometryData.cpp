@@ -2,7 +2,7 @@
 #include <hgl/log/Log.h>
 #include <meshoptimizer.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     bool BuildMeshletGeometryData(const float *positions,
                                   const uint32_t vertex_count,

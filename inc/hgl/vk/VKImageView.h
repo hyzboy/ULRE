@@ -4,10 +4,10 @@
 #include<hgl/vk/VK.h>
 #include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/core/ResourceBorrow.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 class Texture;
-class TextureManager;
 class BindlessTextureManager;
 class ImageView
 {
@@ -32,7 +32,7 @@ private:
      * 与借用计数同时失真。
      */
     friend class Texture;
-    friend class TextureManager;
+    friend class ::hgl::scene::TextureManager;
     friend class BindlessTextureManager;
 
     ImageView(VkDevice dev,VkImageView iv,ImageViewCreateInfo *ci,const VkExtent3D &ext)
@@ -98,5 +98,5 @@ using ImageViewBorrow  = ResourceBorrow<ImageViewTag,ImageView>;
     CREATE_IMAGE_VIEW(2DArray,2D_ARRAY);
     CREATE_IMAGE_VIEW(CubeArray,CUBE_ARRAY);
 #undef CREATE_IMAGE_VIEW
-}//namespace hgl::graph
+}//namespace hgl::vk
 #endif//HGL_GRAPH_VULKAN_IMAGE_VIEW_INCLUDE

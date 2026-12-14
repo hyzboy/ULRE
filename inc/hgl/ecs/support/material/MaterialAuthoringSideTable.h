@@ -1,12 +1,14 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 // MaterialAuthoringSideTable.h — 材质授权记录 `MaterialData` 本体 + 世界级存储（2026-11 定稿）
 //
 // 为什么长这样：`MaterialData` 承载**每实体**的授权状态（配方覆盖 + 具名纹理覆盖 +
 // 内容行绑定引用 + 授权代数），里面装着 `MaterialRecipe`（含 `AnsiString`/`U8String`/
 // `hgl::ArrayList`）与 `hgl::UnorderedMap` —— 全都不是 POD，不该进任何设备侧行 arena。
 // 2026-11 两步退役后本文件成为唯一真源：
-//   · 第一步：`GlobalSSBOType::MaterialData` 设备级组件行池整体删除（GPU 从未消费，
+//   · 第一步：`::hgl::scene::GlobalSSBOType::MaterialData` 设备级组件行池整体删除（GPU 从未消费，
 //     1024 行预算反而给每实体场景造成「行池分配失败」假错误）；
 //   · 第二步：`ComponentType::MaterialData` ECS 组件退役 —— 组件层只是旁表的转发壳，
 //     实体只要被收集就先得建壳再建条目，纯多余。
@@ -21,22 +23,18 @@
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/graph/asset/TextureAsset.h>
 #include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>       // hgl::graph::GlobalSSBOBinding（内容行三元组）
+#include<hgl/graph/ssbo/GlobalSSBOTypes.h>       // hgl::scene::GlobalSSBOBinding（内容行三元组）
 #include<hgl/graph/ssbo/MaterialSSBOLayout.h>    // SetMaterialDataRow 的行类型特征/版本
-#include<hgl/graph/module/GlobalSSBOBufferRegistry.h> // hgl::graph::GlobalSSBODataAccessor
+#include<hgl/graph/module/GlobalSSBOBufferRegistry.h> // hgl::scene::GlobalSSBODataAccessor
 #include<hgl/ecs/core/entity/EntityHandle.h>     // hgl::ecs::EntityID（键类型）
 #include<hgl/type/String.h>
 #include<hgl/type/UnorderedMap.h>
 #include<cstdint>
 #include<string>
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl
 {
-    namespace graph
-    {
-        class ShaderProgram;
-        class Texture;
-    }
 }
 
 namespace hgl::ecs
@@ -54,7 +52,7 @@ namespace hgl::ecs
     /// 组件不再持有它 —— 类型名与限定名在 `hgl::ecs` 内保持不变，调用点零改动）。
     ///
     /// **统一句柄（2026-10 定稿 / T3a 收口）**：纹理来源只有一个字段 `texture`（`TextureHandle`）。
-    /// 未加载时句柄停在 `MetaOnly`（只带文件名），已加载时带完整 `Texture`；作者不再需要
+    /// 未加载时句柄停在 `MetaOnly`（只带文件名），已加载时带完整 `vk::Texture`；作者不再需要
     /// 在「自己先同步加载」与「异步回填」之间二选一 —— ECS 侧判断 `IsReady()`，未就绪就自动
     /// 驱动异步加载，等就绪后再让图元进入可渲染状态。
     ///
@@ -64,7 +62,7 @@ namespace hgl::ecs
     ///
     /// **没有 `sampler` 字段（2026-10-29 解耦）**：Vulkan 侧是 Bindless —— 采样器由
     /// `contract/sampler.toml` 的预设集中写入 `binding=1` 的 `samplers[]`，片元着色器按预设名字
-    /// 索引采样；材质侧传进来的 `Sampler*` 从未进入任何描述符（旧描述符时代残留）。
+    /// 索引采样；材质侧传进来的 `vk::Sampler*` 从未进入任何描述符（旧描述符时代残留）。
     /// 因此本结构只表达「哪张纹理」，采样状态不是每纹理的授权数据。
     struct MaterialTextureAuthoringResource
     {
@@ -77,8 +75,8 @@ namespace hgl::ecs
         bool required = false;
 
         /// 现场借用资产；`nullptr` = 句柄无效 / 表已释放 / 换代 / 没有管理器
-        const hgl::graph::TextureAsset *Borrow(
-            const hgl::graph::TextureManager *textures) const
+        const hgl::scene::TextureAsset *Borrow(
+            const hgl::scene::TextureManager *textures) const
         {
             return (textures && texture.IsValid())
                 ? textures->ResolveTextureAsset(texture)
@@ -86,10 +84,10 @@ namespace hgl::ecs
         }
 
         /// 句柄是否带了可绑定的纹理（= 已就绪）
-        hgl::graph::Texture *GetTexture(
-            const hgl::graph::TextureManager *textures) const
+        hgl::vk::Texture *GetTexture(
+            const hgl::scene::TextureManager *textures) const
         {
-            const hgl::graph::TextureAsset *asset = Borrow(textures);
+            const hgl::scene::TextureAsset *asset = Borrow(textures);
             return asset ? asset->GetTexture() : nullptr;
         }
 
@@ -98,16 +96,16 @@ namespace hgl::ecs
         /// RT 来源的句柄在附件纹理创建后就已经有 `GetTexture()`，但此时离屏 pass 还
         /// 没画过任何东西。若这里只看容器，主世界会在离屏 pass 产出内容之前就采样
         /// 一张只有清屏色的纹理，且此后永远不重画 ⇒ 改用句柄的 `IsReady()`。
-        bool IsReady(const hgl::graph::TextureManager *textures) const
+        bool IsReady(const hgl::scene::TextureManager *textures) const
         {
-            const hgl::graph::TextureAsset *asset = Borrow(textures);
+            const hgl::scene::TextureAsset *asset = Borrow(textures);
             return asset && asset->IsReady();
         }
 
         /// 是否表达了「某个纹理」（已就绪的纹理，或只有来源待加载/待绘制）
-        bool HasSource(const hgl::graph::TextureManager *textures) const
+        bool HasSource(const hgl::scene::TextureManager *textures) const
         {
-            const hgl::graph::TextureAsset *asset = Borrow(textures);
+            const hgl::scene::TextureAsset *asset = Borrow(textures);
             return asset && (asset->GetTexture() || !asset->GetFilename().IsEmpty());
         }
 
@@ -120,9 +118,9 @@ namespace hgl::ecs
          * `if (handle == 0u)` 的 fallback 兜底（白色基色、未扰动法线），
          * 而不是让整条材质链失败、把整个图元永久藏在收集之外。
          */
-        bool IsTerminallyFailed(const hgl::graph::TextureManager *textures) const
+        bool IsTerminallyFailed(const hgl::scene::TextureManager *textures) const
         {
-            const hgl::graph::TextureAsset *asset = Borrow(textures);
+            const hgl::scene::TextureAsset *asset = Borrow(textures);
             return asset
                 && !asset->IsReady()
                 && asset->GetPayloadState() == hgl::PayloadState::LoadFailed;
@@ -159,7 +157,7 @@ namespace hgl::ecs
 
     public:
         struct MaterialDataAuthoringResource
-            : hgl::graph::GlobalSSBOBinding
+            : hgl::scene::GlobalSSBOBinding
         {
             // B4-i：GPU 面只剩**类型 + 行号**（基类 `GlobalSSBOBinding`）——原先还挂着每实体的
             // 缓冲指针 + 元素容量 + 字节步长三个**死字段**（实测外部读者 0、示例赋值 0 处；容量与
@@ -174,8 +172,8 @@ namespace hgl::ecs
             MaterialDataAuthoringResource(
                 const MaterialDataAuthoringResource &) = default;
             MaterialDataAuthoringResource(
-                const hgl::graph::GlobalSSBOBinding &binding) noexcept
-                : hgl::graph::GlobalSSBOBinding(binding)
+                const hgl::scene::GlobalSSBOBinding &binding) noexcept
+                : hgl::scene::GlobalSSBOBinding(binding)
             {
             }
 
@@ -183,13 +181,13 @@ namespace hgl::ecs
                 const MaterialDataAuthoringResource &) = default;
 
             MaterialDataAuthoringResource &operator=(
-                const hgl::graph::GlobalSSBOBinding &binding) noexcept
+                const hgl::scene::GlobalSSBOBinding &binding) noexcept
             {
-                hgl::graph::GlobalSSBOBinding::operator=(binding);
+                hgl::scene::GlobalSSBOBinding::operator=(binding);
                 return *this;
             }
 
-            hgl::graph::GlobalSSBOBinding
+            hgl::scene::GlobalSSBOBinding
                 GetGlobalSSBOBinding() const noexcept
             {
                 return {ssbo_type, ssbo_id, data_index};
@@ -200,14 +198,14 @@ namespace hgl::ecs
 
         // ── 授权数据（唯一真源 = 本记录；住世界级旁表，键 = EntityID）──
         bool has_recipe_override = false;
-        hgl::graph::mtl::MaterialRecipe recipe_override;
+        hgl::mtl::MaterialRecipe recipe_override;
         hgl::UnorderedMap<hgl::AnsiString, MaterialTextureAuthoringResource>
             named_texture_resources;
 
         // ── 2026-11 从退役的 MaterialData 设备组件行吸收的字段 ──────────────
         /// 授权的内容行三元组（= 旧组件行 surface_type/ssbo_id/data_index）。
         /// `has_data_resource == false` 时本字段无意义。
-        hgl::graph::GlobalSSBOBinding data_resource{};
+        hgl::scene::GlobalSSBOBinding data_resource{};
         bool has_data_resource = false;
         /// 授权代数（= 旧组件行高 24 位 revision 的行内镜像）。每次授权变更 ++，
         /// 收集路径据此判断「配方是否需要在下一帧重解析」。
@@ -224,14 +222,14 @@ namespace hgl::ecs
         WorldRenderData *GetWorldRenderData() const { return render_data; }
 
         // ── 配方覆盖 ──
-        void SetRecipe(const hgl::graph::mtl::MaterialRecipe &recipe);
+        void SetRecipe(const hgl::mtl::MaterialRecipe &recipe);
 
         /// 撤销配方覆盖，回到「asset 默认配方」。
         ///
         /// 与 `SetRecipe({})` 不同，此操作不会留下一个空的覆盖。
         void ClearRecipeOverride();
 
-        const hgl::graph::mtl::MaterialRecipe *GetRecipeOverride() const;
+        const hgl::mtl::MaterialRecipe *GetRecipeOverride() const;
         bool HasRecipeOverride() const { return GetRecipeOverride() != nullptr; }
         uint64_t GetRecipeGeneration() const { return recipe_generation; }
 
@@ -248,7 +246,7 @@ namespace hgl::ecs
         /// 采样器由 Vulkan Bindless 预设（`contract/sampler.toml` → `samplers[]`）统一管理，
         /// 材质侧**不存在**采样器参数（2026-10-29 起彻底移除）。
         bool SetTextureResource(const std::string &name,
-                                hgl::graph::Texture *texture,
+                                hgl::vk::Texture *texture,
                                 MaterialTextureResourceKind kind = MaterialTextureResourceKind::Texture2D,
                                 uint32_t array_layer = 0,
                                 bool required = false);
@@ -273,7 +271,7 @@ namespace hgl::ecs
         const MaterialTextureAuthoringResource *GetTextureResource(const std::string &name) const;
 
         /// 本记录解析纹理句柄用的管理器（未挂世界 ⇒ `nullptr`）
-        const hgl::graph::TextureManager *GetTextureManager() const;
+        const hgl::scene::TextureManager *GetTextureManager() const;
 
         /// 是否仍有**必需的**纹理句柄未就绪（`required && !IsReady()`）。
         /// 渲染决策据此判定「资源未加载完成时不渲染」：任一必需贴图缺席 ⇒ 整个图元暂不进入收集。
@@ -307,13 +305,13 @@ namespace hgl::ecs
         /// The accessor must outlive this record's use of the bound row.
         template<typename T>
         bool SetMaterialDataRow(
-            hgl::graph::GlobalSSBODataAccessor &accessor,
+            hgl::scene::GlobalSSBODataAccessor &accessor,
             const T &data)
         {
-            constexpr hgl::graph::GlobalSSBOType type =
-                hgl::graph::ssbo::GlobalRowTypeTraits<T>::TYPE;
+            constexpr hgl::scene::GlobalSSBOType type =
+                hgl::scene::ssbo::GlobalRowTypeTraits<T>::TYPE;
             static_assert(
-                hgl::graph::GetGlobalSSBOTypeStructVersion(type) != 0,
+                hgl::scene::GetGlobalSSBOTypeStructVersion(type) != 0,
                 "SetMaterialDataRow requires a registered material row type");
 
             if (!accessor
@@ -350,9 +348,9 @@ namespace hgl::ecs
 
         // ── 解析（本层唯一出口）──
         /// @param asset_default_recipe asset 里的默认配方（基底；可为 nullptr）
-        bool BuildResolvedRecipe(hgl::graph::mtl::MaterialRecipe &out_recipe,
-                                 const hgl::graph::ShaderProgram *material_program,
-                                 const hgl::graph::mtl::MaterialRecipe *asset_default_recipe) const;
+        bool BuildResolvedRecipe(hgl::mtl::MaterialRecipe &out_recipe,
+                                 const hgl::vk::ShaderProgram *material_program,
+                                 const hgl::mtl::MaterialRecipe *asset_default_recipe) const;
 
     private:
 
@@ -367,7 +365,7 @@ namespace hgl::ecs
     /**
      * 材质授权**旁表**（`MaterialData` 记录的世界级存储）。
      *
-     * 为什么存在：配方覆盖（`mtl::MaterialRecipe`）、具名纹理资源（`UnorderedMap<AnsiString, …>`）
+     * 为什么存在：配方覆盖（`::hgl::mtl::MaterialRecipe`）、具名纹理资源（`UnorderedMap<AnsiString, …>`）
      * 是重类型 ⇒ 不能进任何设备侧行 arena；它们本来就只被 CPU 侧的收集路径消费。
      * **键 = `EntityID`**。
      *
@@ -418,7 +416,7 @@ namespace hgl::ecs
      */
     inline RequiredTextureReadiness EvaluateRequiredTextureReadiness(
         const MaterialData *record,
-        const hgl::graph::TextureManager *textures)
+        const hgl::scene::TextureManager *textures)
     {
         if (!record)
             return RequiredTextureReadiness::Ready;

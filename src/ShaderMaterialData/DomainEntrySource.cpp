@@ -3,7 +3,9 @@
 #include <cstdio>
 #include <cstring>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     namespace
     {
@@ -201,4 +203,4 @@ namespace hgl::graph::mtl
     {
         return FindDomainEntry(domain) != nullptr;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

@@ -51,8 +51,9 @@
 #include <cstdlib>
 #include <vector>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -178,10 +179,10 @@ private:
     Geometry *alpha_geometry = nullptr;
     PrimitiveAsset alpha_primitive{};
 
-    graph::mtl::MaterialRecipe lit_recipe{};
-    graph::mtl::MaterialRecipe alpha_recipe{}; // A1-4: alpha_test=true → ShadowCasterMasked 路由
-    graph::GlobalSSBOBinding material_accessors[kPBRTextureCount]{};
-    graph::GlobalSSBOBinding ground_accessor{};
+    ::hgl::mtl::MaterialRecipe lit_recipe{};
+    ::hgl::mtl::MaterialRecipe alpha_recipe{}; // A1-4: alpha_test=true → ShadowCasterMasked 路由
+    scene::GlobalSSBOBinding material_accessors[kPBRTextureCount]{};
+    scene::GlobalSSBOBinding ground_accessor{};
 
     // 静态太阳光方向（指向场景地面）
 
@@ -285,14 +286,14 @@ private:
 private:
 
     /// 读回某级联深度图（物理贴图，float 行主序 y*M+x）。诊断用：走引擎回读（同步、帧外）。
-    bool ReadbackCascadeDepth(graph::IRenderTarget *rt, std::vector<float> &out)
+    bool ReadbackCascadeDepth(scene::IRenderTarget *rt, std::vector<float> &out)
     {
         out.clear();
 
         hgl::ValueArray<uint8_t> pixels;
-        graph::TextureReadbackInfo info;
+        scene::TextureReadbackInfo info;
 
-        if (!graph::ReadbackDepthTarget(rt, pixels, &info))
+        if (!scene::ReadbackDepthTarget(rt, pixels, &info))
             return false;
 
         if (info.pixel_size != sizeof(float))
@@ -825,13 +826,13 @@ private:
 
     bool InitMaterial()
     {
-        const mtl::MaterialRecipe *lit_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/CascadeShadowMap.Lit");
-        const mtl::MaterialRecipe *alpha_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/CascadeShadowMap.AlphaTest");
+        const ::hgl::mtl::MaterialRecipe *lit_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/CascadeShadowMap.Lit");
+        const ::hgl::mtl::MaterialRecipe *alpha_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/CascadeShadowMap.AlphaTest");
         if (!lit_loaded || !alpha_loaded)
             return false;
         lit_recipe = *lit_loaded;
 
-        graph::GlobalSSBOBinding first{};
+        scene::GlobalSSBOBinding first{};
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, first))
             return false;
 
@@ -1065,9 +1066,9 @@ private:
 
             // 每个物体是同一张数组纹理的不同图层 ⇒ 只覆盖配方里各纹理槽的 array_layer。
             {
-                graph::mtl::MaterialRecipe obj_recipe = lit_recipe;
+                ::hgl::mtl::MaterialRecipe obj_recipe = lit_recipe;
 
-                for (graph::mtl::RecipeTextureBinding &binding : obj_recipe.textures)
+                for (::hgl::mtl::RecipeTextureBinding &binding : obj_recipe.textures)
                     binding.array_layer = tex_idx;
 
                 material_data_comp->SetRecipe(obj_recipe);

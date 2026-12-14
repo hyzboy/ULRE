@@ -1,11 +1,13 @@
 ﻿#pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/vk/VK.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <hgl/mtl/RenderLayer.h>
 #include <cstdint>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /**
      * CN: 材质管线配置（纯数据，替代旧的 PipelinePreset 枚举）。
@@ -268,4 +270,4 @@ namespace hgl::graph::mtl
 
         return h;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

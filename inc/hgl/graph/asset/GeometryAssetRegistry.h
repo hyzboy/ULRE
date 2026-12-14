@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/asset/GeometryAsset.h>
 #include <hgl/graph/asset/GeometryRetirement.h>
 #include <hgl/graph/core/AssetAdmissionGate.h>
@@ -11,15 +13,15 @@
 #include <hgl/sync/Atomic.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/VKSubmissionToken.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    class VulkanDevice;
+
     class BufferManager;
     class GeometryCreater;
-    class DeviceQueue;
+
     class CredentialRetireBook;
-    class SubmissionCompletionOracle;
 
     /**
      * 几何资产注册器 —— 句柄表的**唯一真值**（对标 `TextureManager` 的纹理句柄表）。
@@ -759,4 +761,4 @@ namespace hgl::graph
         SharedCreaterScope(const SharedCreaterScope &)=delete;
         SharedCreaterScope &operator=(const SharedCreaterScope &)=delete;
     };//class SharedCreaterScope
-}//namespace hgl::graph
+}//namespace hgl::scene

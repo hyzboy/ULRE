@@ -2,8 +2,9 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/buffer/StagedBuffer.h>
 #include<hgl/vk/buffer/ReBarBuffer.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 bool VulkanDevice::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint32_t cmd_count,const uint32_t cmd_size,const ObjectNameBuilder &name,SharingMode sharing_mode)
 {
@@ -117,4 +118,4 @@ IndirectDispatchBuffer *VulkanDevice::CreateIndirectDispatchBuffer(const uint32_
     return(new IndirectDispatchBuffer(attr->device,buf,cmd_count));
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

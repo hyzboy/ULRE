@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/module/GraphModule.h>
 #include<hgl/core/ResourceHolderRights.h>
 #include<hgl/graph/core/CredentialRetireBook.h>
@@ -18,16 +20,16 @@
 #include<hgl/vk/VKDeviceAttribute.h>
 #include<hgl/graph/module/TextureAssetTable.h>
 #include<hgl/type/ValueArray.h>
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl::ecs{ class TextureStreamingSystem; }//namespace hgl::ecs
 
-namespace hgl::graph{
+namespace hgl::scene{
 
 // 公开签名里的 RectScope2ui 来自 CMMath；不要再依赖 ViewportInfo.h 的
 // `using namespace hgl::math` 传递可见性（契约层移走后该路径不再成立）。
 using namespace hgl::math;
 
-class BindlessTextureManager;
 class RenderTargetManager;
 
 GRAPH_MODULE_CLASS(TextureManager), public TextureOwner, public UploadLaneProvider
@@ -606,4 +608,4 @@ public: // TextureAsset
     bool RegisterTextureFilename(const OSString &filename,Texture *texture,bool auto_mipmaps=false);
 
 };//class TextureManager
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -2,8 +2,9 @@
 
 #include<hgl/vk/VK.h>
 #include<string>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 enum class BufferCommitPolicy
 {
@@ -118,4 +119,6 @@ struct BufferPolicy
     std::string         devNotes;                                                   // 开发备注
 };//struct BufferPolicy
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

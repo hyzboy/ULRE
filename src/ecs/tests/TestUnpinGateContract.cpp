@@ -46,10 +46,12 @@
 
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace
 {
     using namespace hgl;
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     int g_failed = 0;
     int g_checks = 0;
@@ -149,7 +151,7 @@ namespace
     // ── UG-2：注册表凭据序号簿的真实行为（纯 CPU）────────────────────────────
     void TestRegistrySerialBook()
     {
-        mtl::MaterialDataBlockRegistry registry;
+        ::hgl::mtl::MaterialDataBlockRegistry registry;
 
         Check(0ull == registry.GetRetireSubmitSerial(),
               "新建注册表没有任何凭据，序号必须是 0（换算给永久 pin）");
@@ -174,10 +176,10 @@ namespace
               "记下的序号换算出的阈值必须晚于该次提交");
 
         // 空表在两种闸门状态下都必须安全，且不产生残留。
-        mtl::MaterialDataBlockRegistryTestAccess::Clear(registry);
+        ::hgl::mtl::MaterialDataBlockRegistryTestAccess::Clear(registry);
         Check(0 == registry.GetRetainedCount(), "退休位关闭时空表不得计入残留");
         registry.SetGPURetireOpen(true);
-        mtl::MaterialDataBlockRegistryTestAccess::Clear(registry);
+        ::hgl::mtl::MaterialDataBlockRegistryTestAccess::Clear(registry);
         Check(0 == registry.GetRetainedCount(), "退休位开启时空表不得计入残留");
         Check(0 == registry.GetCount(), "空表清空后仍为空");
         Check(30ull == registry.GetRetireSubmitSerial(),
@@ -190,7 +192,7 @@ namespace
                                 const AnsiString &collect_src)
     {
         const char *helper = "MaterialTextureConfigurationRetireEpoch(";
-        const char *bare_qualified = "+ graph::MaterialTextureConfigurationRetireEpochDelay";
+        const char *bare_qualified = "+ scene::MaterialTextureConfigurationRetireEpochDelay";
         const char *bare_plain = "+ MaterialTextureConfigurationRetireEpochDelay";
 
         Check(ContainsToken(runtime_src, helper),

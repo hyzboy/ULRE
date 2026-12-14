@@ -37,10 +37,12 @@
 
 #include <cstring>
 
+
+
 namespace
 {
     using namespace hgl;
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     int g_failed = 0;
     int g_checks = 0;
@@ -394,7 +396,7 @@ namespace
 
         Check(asset->CommitGeometry(geo), "GG-4b4 先提交负载");
         Check(geo->MarkGeometryActive(), "GG-4b5 发布过才可退休");
-        Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset), "GG-4b6 资产入表（所有权移交本表）");
+        Check(hgl::scene::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset), "GG-4b6 资产入表（所有权移交本表）");
 
         const GeometryHandle handle = registry.HandleOf(asset);
         Check(handle.IsValid(), "GG-4b7 取得可解析句柄");
@@ -472,7 +474,7 @@ namespace
 
         Check(asset->CommitGeometry(geo), "GG-5b1 先提交负载");
         Check(geo->MarkGeometryActive(), "GG-5b2 发布过才可退休");
-        Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset), "GG-5b3 资产入表");
+        Check(hgl::scene::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset), "GG-5b3 资产入表");
 
         const GeometryHandle handle = registry.HandleOf(asset);
         Check(handle.IsValid(), "GG-5b4 句柄可解析");
@@ -600,14 +602,14 @@ namespace
         Check(SegmentContains(ctx_src, B_DISP, E_DISP, "credential_retire_book_.GeometryRequests()"),
               "GG-6f5 派发端消费的是请求簿几何列");
         Check(SegmentContains(runner_src, B_FRAME, E_FRAME,
-                              "graph::MultiQueueCompletionOracle geometry_oracle;"),
+                              "vk::MultiQueueCompletionOracle geometry_oracle;"),
               "GG-6g1 帧边界栈上建 oracle（只存来源裸指针，必须短生命周期）");
         Check(SegmentContains(runner_src, B_FRAME, E_FRAME, "geometry_oracle.Add(queue);"),
               "GG-6g2 只登记 RT 的图形队列");
         Check(SegmentContains(runner_src, B_FRAME, E_FRAME,
                               "geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame, &geometry_oracle);"),
               "GG-6g3 帧边界改调带 oracle 的泵");
-        Check(OrderedBefore(runner_src, "graph::MultiQueueCompletionOracle geometry_oracle;",
+        Check(OrderedBefore(runner_src, "vk::MultiQueueCompletionOracle geometry_oracle;",
                             "geometry_registry->PumpGeometryRetirement(kRecordBudgetPerFrame, &geometry_oracle);"),
               "GG-6g4 先建 oracle 再泵");
         Check(!ContainsToken(runner_src, "geometry_registry->OpenGeometryUnloadGate()"),

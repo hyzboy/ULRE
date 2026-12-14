@@ -2,8 +2,9 @@
 
 #include<hgl/vk/buffer/IGPUBuffer.h>
 #include<hgl/vk/buffer/BufferMemory.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /**
  * ReBarBuffer — IGPUBuffer implementation for ReBAR / CPUVisible memory.
@@ -112,4 +113,6 @@ public:
     }
 };//class ReBarBuffer
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

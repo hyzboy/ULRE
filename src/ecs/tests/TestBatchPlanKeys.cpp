@@ -28,6 +28,10 @@
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace
 {
     using namespace hgl;
@@ -99,8 +103,8 @@ namespace
     {
         // 键只保存指针与身份、不解引用；测试用假对象替身，故意重解释。
         ShaderProgramPipelineKey key(nullptr,
-                                     reinterpret_cast<graph::Pipeline *>(pipeline),
-                                     graph::mtl::MaterialPipelineConfig{});
+                                     reinterpret_cast<vk::Pipeline *>(pipeline),
+                                     ::hgl::mtl::MaterialPipelineConfig{});
         key.pipeline_handle = handle;
         return key;
     }
@@ -263,11 +267,11 @@ namespace
         if (!Check(ok, "BK-4 契约校验所需源文件必须可读"))
             return;
 
-        Check(Contains(plan_header, "const graph::RenderPass *render_pass"),
+        Check(Contains(plan_header, "const vk::RenderPass *render_pass"),
               "BK-4 计划槽的 pass 必须是强类型，不得退化为 void*");
         Check(!Contains(plan_header, "const void *render_pass"),
               "BK-4 计划槽不得保留 void* 形式的 pass");
-        Check(Contains(plan_header, "graph::RenderPass &render_pass"),
+        Check(Contains(plan_header, "vk::RenderPass &render_pass"),
               "BK-4 重放签名必须接收本帧通道");
 
         const int identity_check = IndexOf(plan_impl, "plan.key.IsCurrent(render_pass, render_pass_manager)");

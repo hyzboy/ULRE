@@ -1,17 +1,17 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/module/GraphModule.h>
 #include<hgl/graph/ubo/EnvironmentInfo.h>
 #include<hgl/type/String.h>
 #include<hgl/type/Smart.h>
 #include<hgl/type/PtrArray.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class BufferManager;
-    class IGPUBuffer;
-
-    template<typename T> class StructView;
 
     /**
      * EnvironmentManager - 环境综合信息统一管理器
@@ -122,4 +122,4 @@ namespace hgl::graph
         /// （内置 default 可共享）。归还后再用该 id 会回退 default（`GetAmbientEnvAddress` 语义同 `Get`）。
         void Release(EnvProfileID id);
     };//class EnvironmentManager
-}//namespace hgl::graph
+}//namespace hgl::scene

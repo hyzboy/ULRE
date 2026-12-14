@@ -1,14 +1,19 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include <hgl/graph/core/GraphicsContext.h>
-namespace hgl::graph
+
+namespace hgl::mtl
 {
-    namespace mtl
-    {
-        class ShaderBuildContext;
-    }
+    class ShaderBuildContext;
+}
+namespace hgl::scene
+{
 
     /**
      * RenderContext: 渲染执行上下文
@@ -48,4 +53,4 @@ namespace hgl::graph
             return graphics_context?graphics_context->GetManager<T>():nullptr;
         }
     }; // class RenderContext
-} // namespace hgl::graph
+} // namespace hgl::scene

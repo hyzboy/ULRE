@@ -1,7 +1,7 @@
 ﻿#include <hgl/graph/camera/ReversedZProj.h>
 #include <cmath>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     Matrix4f MakeInfiniteReversedZProj(float fov_y_radians, float aspect, float near_z)
     {

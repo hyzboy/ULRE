@@ -6,7 +6,9 @@
 #include <hgl/filesystem/Path.h>
 #include <hgl/utf.h>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     void ShaderProgramManifest::Clear()
     {
@@ -117,4 +119,4 @@ namespace hgl::graph::mtl
         path /= ToOSString(ShaderArtifactManifestFilename);
         return path.ToOSString();
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

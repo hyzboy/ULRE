@@ -2,8 +2,9 @@
 
 #include<hgl/type/String.h>
 #include<hgl/vk/VK.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     /**
      * 按 Pass 边界的 GPU Buffer 快照队列（doc/phase-buffer-snapshot-design-and-plan.md）。
@@ -236,4 +237,6 @@ namespace hgl::graph
     private:
         DebugSnapshotQueue()=delete;
     };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

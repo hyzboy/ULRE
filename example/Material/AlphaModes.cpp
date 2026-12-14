@@ -71,8 +71,9 @@
 #include<cstdlib>
 #include<cstring>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -142,13 +143,13 @@ private:
     Entity *      camera_entity = nullptr;
 
     // 一份基础配方 + 三种变体（第一种 = 基础配方本身）
-    graph::mtl::MaterialRecipe opaque_recipe{};
-    graph::mtl::MaterialRecipe blend_recipe{};
-    graph::mtl::MaterialRecipe alpha_test_recipe{};
-    graph::mtl::MaterialRecipe dither_recipe{};
+    ::hgl::mtl::MaterialRecipe opaque_recipe{};
+    ::hgl::mtl::MaterialRecipe blend_recipe{};
+    ::hgl::mtl::MaterialRecipe alpha_test_recipe{};
+    ::hgl::mtl::MaterialRecipe dither_recipe{};
 
     // A3（AM_PARTIAL=1）：**独立 program** 配方：Lit + billboard 顶点节点 ⇒ 自成一批
-    graph::mtl::MaterialRecipe partial_recipe{};
+    ::hgl::mtl::MaterialRecipe partial_recipe{};
     PrimitiveAsset partial_asset{};
     bool partial_enabled = false;
 
@@ -156,7 +157,7 @@ private:
     Geometry *      cube_geometry = nullptr;
     PrimitiveAsset  mode_asset[MODE_ROWS]{};
 
-    graph::GlobalSSBOBinding surface_rows[MODE_ROWS][ALPHA_STEPS]{};
+    scene::GlobalSSBOBinding surface_rows[MODE_ROWS][ALPHA_STEPS]{};
 
     hgl::ecs::TransformAccessor item_transforms[MODE_ROWS][ALPHA_STEPS]{};
 
@@ -166,10 +167,10 @@ private:
     {
         // 基础配方：Lit，实心（Opaque 就是它）。五种模式的纹理都来自 Opaque 配方，
         // 变体只声明 parent 与自己的 render_state ⇒ 这里不再 AddTexture。
-        const mtl::MaterialRecipe *opaque_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitOpaque");
-        const mtl::MaterialRecipe *blend_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaBlend");
-        const mtl::MaterialRecipe *alpha_test_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaTest");
-        const mtl::MaterialRecipe *dither_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaDither");
+        const ::hgl::mtl::MaterialRecipe *opaque_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitOpaque");
+        const ::hgl::mtl::MaterialRecipe *blend_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaBlend");
+        const ::hgl::mtl::MaterialRecipe *alpha_test_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaTest");
+        const ::hgl::mtl::MaterialRecipe *dither_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitAlphaDither");
         if (!opaque_loaded || !blend_loaded || !alpha_test_loaded || !dither_loaded)
             return false;
         opaque_recipe = *opaque_loaded;
@@ -183,7 +184,7 @@ private:
 
         if (partial_enabled)
         {
-            const mtl::MaterialRecipe *partial_loaded =
+            const ::hgl::mtl::MaterialRecipe *partial_loaded =
                 GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/AlphaModes.LitOpaqueBillboard");
             if (!partial_loaded)
                 return false;
@@ -203,7 +204,7 @@ private:
 
     bool CreateSurfaceRows()
     {
-        graph::GlobalSSBOBinding first{};
+        scene::GlobalSSBOBinding first{};
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, first))
             return false;
 

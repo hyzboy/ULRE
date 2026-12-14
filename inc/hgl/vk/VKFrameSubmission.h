@@ -6,8 +6,9 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/type/String.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /*
  * 方案 A / R3-A：帧提交事务（§4.2）+ GPU 资源引用租约（§4.5 第 3 类）。
@@ -534,4 +535,6 @@ int64_t  TxAuditLive();
 ///命令所有者取号（从 1 起号，0 保留为「无」）
 uint64_t TxAuditNextOwnerId();
 
-};//namespace hgl::graph
+};//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

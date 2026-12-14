@@ -1,18 +1,16 @@
 ﻿#pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/mtl/contract/ShaderGenContract.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::mtl::contract
 {
-    class VulkanPhyDevice;
-}
-
-namespace hgl::graph::mtl::contract
-{
-    const char *ResolveCapabilityTier(const ::hgl::graph::VulkanPhyDevice &pd);
+    const char *ResolveCapabilityTier(const ::hgl::vk::VulkanPhyDevice &pd);
     const char *ResolveDeviceTypeName(uint32_t physical_device_type);
 
-    PhysicalDeviceProfileLite BuildPhysicalDeviceProfileFromVulkanPhyDevice(const ::hgl::graph::VulkanPhyDevice &pd);
+    PhysicalDeviceProfileLite BuildPhysicalDeviceProfileFromVulkanPhyDevice(const ::hgl::vk::VulkanPhyDevice &pd);
 }

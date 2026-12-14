@@ -39,8 +39,9 @@
 #include "../../Shared/ExampleAppBase.h"
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -134,19 +135,19 @@ private:
     struct MaterialData
     {
         GeometryVertexFormat geometry_vertex_format;
-        graph::GlobalSSBOBinding material_data_ssbo_accessors[COLOR_COUNT]{};
+        scene::GlobalSSBOBinding material_data_ssbo_accessors[COLOR_COUNT]{};
     };
 
     MaterialData solid;
     MaterialData wire;
-    graph::mtl::MaterialRecipe solid_recipe{};
-    graph::mtl::MaterialRecipe wire_recipe{};
+    ::hgl::mtl::MaterialRecipe solid_recipe{};
+    ::hgl::mtl::MaterialRecipe wire_recipe{};
 
     // PBR 棋盘模式：pack 自装配材质 + 选中的棋盘配方
     bool pack_mode_ = true;
-    graph::SelfContainedModelMaterials pack_materials_;
-    const graph::mtl::MaterialRecipe *board_recipe_ = nullptr;
-    graph::GlobalSSBOBinding board_binding_{};
+    scene::SelfContainedModelMaterials pack_materials_;
+    const ::hgl::mtl::MaterialRecipe *board_recipe_ = nullptr;
+    scene::GlobalSSBOBinding board_binding_{};
 
     std::shared_ptr<hgl::ecs::EnvironmentSystem> environment_system;
     std::shared_ptr<hgl::ecs::LightSystem>       light_system;
@@ -188,7 +189,7 @@ private:
         if (md->geometry_vertex_format.GetCount() == 0)
             return false;
 
-        graph::GlobalSSBOBinding first{};
+        scene::GlobalSSBOBinding first{};
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, first))
             return false;
 
@@ -202,9 +203,9 @@ private:
 
     bool InitMaterialRecipes()
     {
-        const mtl::MaterialRecipe *loaded_solid =
+        const ::hgl::mtl::MaterialRecipe *loaded_solid =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Geometry/LoadGeometry.DebugNormalColor");
-        const mtl::MaterialRecipe *loaded_wire = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Geometry/LoadGeometry.Wire");
+        const ::hgl::mtl::MaterialRecipe *loaded_wire = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Geometry/LoadGeometry.Wire");
         if (!loaded_solid || !loaded_wire)
             return false;
         solid_recipe = *loaded_solid;
@@ -249,7 +250,7 @@ private:
     }
 
     MeshEntry *CreateMeshEntry(Geometry *geometry,const int color,
-                               const mtl::MaterialRecipe *recipe = nullptr)
+                               const ::hgl::mtl::MaterialRecipe *recipe = nullptr)
     {
         if(!geometry)
             return(nullptr);
@@ -273,7 +274,7 @@ private:
         if (!graphics)
             return false;
 
-        if (!graph::BuildSelfContainedModelMaterials(
+        if (!scene::BuildSelfContainedModelMaterials(
                 *graphics, ModelPackPath(), "ABeautifulGame", pack_materials_))
             return false;
 

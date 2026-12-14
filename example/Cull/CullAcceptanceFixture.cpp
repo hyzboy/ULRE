@@ -54,8 +54,9 @@
 
 #include "../Shared/ExampleAppBase.h"
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -95,9 +96,9 @@ private:
     Geometry * cube_geometry = nullptr;
     
 
-    mtl::MaterialRecipe cube_recipe{};
-    mtl::MaterialRecipe alpha_test_recipe{};
-    mtl::MaterialRecipe alpha_blend_recipe{};
+    ::hgl::mtl::MaterialRecipe cube_recipe{};
+    ::hgl::mtl::MaterialRecipe alpha_test_recipe{};
+    ::hgl::mtl::MaterialRecipe alpha_blend_recipe{};
 
     GlobalSSBOBinding cube_rows[kMaterialRows]{};
     GlobalSSBOBinding alpha_rows[kMaterialRows]{};
@@ -119,7 +120,7 @@ private:
     // DebugViewPass 会按 `unsupported_scene_batch` 失败并锁存复位），
     // 等批进入稳态后再请求，避免瞬态失败把视图永久关掉。
     static constexpr uint32_t kDebugViewRequestFrame = 10u;
-    mtl::DebugViewMode debug_view_mode = mtl::DebugViewMode::Off;
+    ::hgl::mtl::DebugViewMode debug_view_mode = ::hgl::mtl::DebugViewMode::Off;
     bool debug_view_pending = false;
 
     Entity * occluder_entity = nullptr;
@@ -129,9 +130,9 @@ private:
 
     bool LoadRecipesAndRows()
     {
-        const mtl::MaterialRecipe * cube_loaded = GetRecipe(kCubeRecipeURI);
-        const mtl::MaterialRecipe * test_loaded = GetRecipe(kAlphaTestRecipeURI);
-        const mtl::MaterialRecipe * blend_loaded = GetRecipe(kAlphaBlendRecipeURI);
+        const ::hgl::mtl::MaterialRecipe * cube_loaded = GetRecipe(kCubeRecipeURI);
+        const ::hgl::mtl::MaterialRecipe * test_loaded = GetRecipe(kAlphaTestRecipeURI);
+        const ::hgl::mtl::MaterialRecipe * blend_loaded = GetRecipe(kAlphaBlendRecipeURI);
         if (!cube_loaded || !test_loaded || !blend_loaded)
         {
             GLogError(u8"[CAF] 材质配方缺失（Cull cube / AlphaModes test+blend）");
@@ -418,8 +419,8 @@ public:
         // 让 GPU-driven 批先接管（否则首帧瞬态失败会锁存关闭视图）。
         if (const char * debug_view = getenv("CAF_DEBUG_VIEW"))
         {
-            graph::mtl::DebugViewMode mode = graph::mtl::DebugViewMode::Off;
-            if (!graph::mtl::ParseDebugViewMode(debug_view, mode))
+            ::hgl::mtl::DebugViewMode mode = ::hgl::mtl::DebugViewMode::Off;
+            if (!::hgl::mtl::ParseDebugViewMode(debug_view, mode))
             {
                 GLogError(u8"[CAF] Invalid CAF_DEBUG_VIEW='%s'", debug_view);
                 return false;
@@ -427,7 +428,7 @@ public:
             debug_view_mode = mode;
             debug_view_pending = true;
             GLogInfo(u8"[CAF] CAF_DEBUG_VIEW=%s (deferred to frame %u)",
-                     graph::mtl::GetDebugViewModeName(mode), kDebugViewRequestFrame);
+                     ::hgl::mtl::GetDebugViewModeName(mode), kDebugViewRequestFrame);
         }
 
         GLogInfo(u8"[CAF] scenario=E%u static=%d dynamic_frame=%u",
@@ -452,7 +453,7 @@ public:
             {
                 debug_view_pending = false;
                 GLogInfo(u8"[CAF] debug view applied: %s (frame %u)",
-                         graph::mtl::GetDebugViewModeName(debug_view_mode), frame_index);
+                         ::hgl::mtl::GetDebugViewModeName(debug_view_mode), frame_index);
             }
             else if (!DebugViewController::RequestMode(debug_view_mode))
             {

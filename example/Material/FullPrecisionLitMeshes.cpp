@@ -30,8 +30,9 @@
 #include<cstring>
 #include<string>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -69,8 +70,8 @@ private:
     ECSContext* ecs_context = nullptr;
     Entity* camera_entity = nullptr;
 
-    graph::mtl::MaterialRecipe mesh_recipe{};
-    graph::GlobalSSBOBinding material_data_ssbo_accessor{};
+    ::hgl::mtl::MaterialRecipe mesh_recipe{};
+    scene::GlobalSSBOBinding material_data_ssbo_accessor{};
     VertexDataManager* mesh_vdm = nullptr;
 
     MeshEntry* floor_mesh = nullptr;
@@ -96,7 +97,7 @@ private:
     {
         if (!material_data_ssbo_accessor)
             return false;
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/06c.FullPrecisionLit.Lit");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/06c.FullPrecisionLit.Lit");
         if (!loaded_recipe)
             return false;
         mesh_recipe = *loaded_recipe;

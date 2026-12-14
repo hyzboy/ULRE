@@ -14,7 +14,7 @@
 #include<assimp/scene.h>
 
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 const Color4f pure_black_color(0,0,0,1);
 const Color4f pure_white_color(1,1,1,1);

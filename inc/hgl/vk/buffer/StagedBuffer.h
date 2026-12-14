@@ -5,8 +5,9 @@
 #include<hgl/vk/buffer/BufferMemory.h>
 #include<hgl/vk/buffer/IGPUBuffer.h>
 #include<vector>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 class DeviceMemory;
 
@@ -80,5 +81,5 @@ public:
     }
 };//class StagedBuffer
 
-}//namespace hgl::graph
+}//namespace hgl::vk
 #endif//HGL_GRAPH_VULKAN_STAGED_BUFFER_INCLUDE

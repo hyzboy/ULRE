@@ -17,7 +17,9 @@
 #include<string>
 #include<cstring>
 
-namespace hgl::graph
+
+
+namespace hgl::scene
 {
     namespace
     {
@@ -533,4 +535,4 @@ namespace hgl::graph
 
         return(true);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

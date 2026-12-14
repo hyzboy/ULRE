@@ -30,11 +30,13 @@
 #include "TestThreadTeardown.h"
 #include <hgl/time/Time.h>
 
+
+
 using namespace hgl;
 using hgl::test::StopThreadOrExit;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
-namespace hgl::graph
+namespace hgl::scene
 {
     struct BufferManagerTestAccess
     {

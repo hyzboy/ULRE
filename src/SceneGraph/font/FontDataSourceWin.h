@@ -4,7 +4,7 @@
 #include<vector>
 #include<windows.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class WinBitmapFont:public FontBitmapDataSource
     {
@@ -25,4 +25,4 @@ namespace hgl::graph
 
         bool MakeCharBitmap(FontBitmap *,u32char) override;                 ///<产生字体数据
     };//class WinBitmapFont
-}//namespace hgl::graph
+}//namespace hgl::scene

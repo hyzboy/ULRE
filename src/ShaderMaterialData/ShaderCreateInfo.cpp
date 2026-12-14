@@ -2,7 +2,9 @@
 #include<hgl/mtl/ShaderArtifactContract.h>
 #include<hgl/mtl/ShaderCompilerSPVData.h>
 #include<cstring>
-namespace hgl{namespace graph::mtl{
+
+#include<hgl/mtl/MtlCompat.h>
+namespace hgl{namespace mtl{
 ShaderCreateInfo::SPVReleaser ShaderCreateInfo::spv_releaser=nullptr;
 
 ShaderCreateInfo::ShaderCreateInfo(const ShaderStage stage)
@@ -63,4 +65,4 @@ const size_t ShaderCreateInfo::GetSPVSize()const
         ?spv_data->spv_length
         :static_cast<size_t>(cached_spv_data.GetCount())*sizeof(uint32);
 }
-}}//namespace hgl::graph::mtl
+}}//namespace hgl::mtl

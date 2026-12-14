@@ -4,7 +4,9 @@
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/utf.h>
 
-namespace hgl::graph
+
+
+namespace hgl::scene
 {
     namespace
     {
@@ -486,4 +488,4 @@ namespace hgl::graph
 
         return(uri);                                  // 全部落空：不改写
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

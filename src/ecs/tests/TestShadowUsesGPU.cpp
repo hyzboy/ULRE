@@ -1,7 +1,7 @@
 // TestShadowUsesGPU.cpp — rh6-shadow：阴影 pass 附件写用途登记真机验收
 //
 // 被测实现：`hgl::ecs::RecordShadowAttachmentUse` / `hgl::ecs::RecordShadowTargetUses`
-//           与 `graph::MakeAttachmentResourceIdentity`（跑生产同一份代码，不是复刻语义）。
+//           与 `scene::MakeAttachmentResourceIdentity`（跑生产同一份代码，不是复刻语义）。
 //
 // 背景：阴影 pass 把级联深度图当附件写。此前只有 RenderTargetData 的**事务引用**一套账
 // 认识这些附件，命令单元的用途集合（RecordResourceUse）里一条都没有 ⇒ 提交完成证据覆盖
@@ -62,8 +62,10 @@
 
 #include <cstdint>
 
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using hgl::ecs::RecordShadowAttachmentUse;
 using hgl::ecs::RecordShadowTargetUses;
 

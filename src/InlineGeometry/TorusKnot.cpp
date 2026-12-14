@@ -1,6 +1,6 @@
 ﻿#include"InlineGeometryCommon.h"
 
-namespace hgl::graph::inline_geometry
+namespace hgl::scene::inline_geometry
 {
     using namespace hgl::math;
 
@@ -149,4 +149,4 @@ namespace hgl::graph::inline_geometry
             Vector3f(-max_extent, -max_extent, -R - r),
             Vector3f(max_extent, max_extent, R + r));
     }
-}//namespace hgl::graph::inline_geometry
+}//namespace hgl::scene::inline_geometry

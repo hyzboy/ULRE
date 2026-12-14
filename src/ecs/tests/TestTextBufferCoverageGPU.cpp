@@ -23,9 +23,11 @@
 #include <hgl/log/Logger.h>
 #include <hgl/type/String.h>
 
+
+
 using namespace hgl;
 using namespace hgl::ecs;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {

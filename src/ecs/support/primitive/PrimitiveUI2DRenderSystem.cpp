@@ -3,6 +3,8 @@
 #include <hgl/ecs/support/primitive/PrimitiveRenderPipeline.h>
 #include <hgl/ecs/core/Context.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace hgl::ecs
 {
     PrimitiveUI2DRenderSystem::PrimitiveUI2DRenderSystem(const std::string& name)
@@ -17,8 +19,8 @@ namespace hgl::ecs
         return context->PipelineRegistry().Get("Primitive");
     }
 
-    void PrimitiveUI2DRenderSystem::OnRender(RenderPipelineBase* /*pipeline*/, hgl::graph::RenderCmdBuffer* cmdBuffer)
+    void PrimitiveUI2DRenderSystem::OnRender(RenderPipelineBase* /*pipeline*/, hgl::vk::RenderCmdBuffer* cmdBuffer)
     {
-        PrimitiveRenderSystem::RenderBatches(context, cmdBuffer, hgl::graph::mtl::RenderLayer::UI2D);
+        PrimitiveRenderSystem::RenderBatches(context, cmdBuffer, hgl::mtl::RenderLayer::UI2D);
     }
 }

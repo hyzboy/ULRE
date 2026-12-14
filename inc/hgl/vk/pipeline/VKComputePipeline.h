@@ -2,8 +2,9 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/type/String.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 class ShaderProgram;
 
@@ -41,7 +42,7 @@ public:
      * `ShaderProgramManager::DestroyComputePipeline`（借用中会被拒绝；设备未证明
      * 静默时改为 park + 凭据退休）。业务层 `delete` 会绕过身份表与在飞保活。
      */
-    friend class ShaderProgramManager;
+    friend class ::hgl::scene::ShaderProgramManager;
 
     virtual ~ComputePipeline();
 
@@ -50,4 +51,6 @@ public:
     VkPipelineLayout GetPipelineLayout() const { return pipeline_layout; }
 };//class ComputePipeline
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

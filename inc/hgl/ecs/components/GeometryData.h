@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/ecs/support/storage/ComponentTypeTable.h>
 #include<hgl/graph/asset/PrimitiveAsset.h>
@@ -9,6 +11,14 @@
 #include<hgl/mtl/MaterialRecipe.h>
 #include<cstdint>
 #include<utility>
+#include <hgl/vk/VkFwd.h>
+
+namespace hgl::scene
+{
+    struct GeometryDataBuffer;
+    struct GeometryDrawRange;
+    class Geometry;
+}
 
 // Forward declarations to avoid heavy includes
 namespace hgl
@@ -18,13 +28,6 @@ namespace hgl
         class AABB;
     }
 
-    namespace graph
-    {
-        struct GeometryDataBuffer;
-        struct GeometryDrawRange;
-        class Geometry;
-        class ShaderProgram;
-    }
 }
 
 namespace hgl::ecs
@@ -61,7 +64,7 @@ namespace hgl::ecs
          *    只是被显式隔离到这一条路径上，不再与注册表资产混为一谈。
          */
         hgl::PrimitiveHandle primitive_handle;
-        const hgl::graph::PrimitiveAsset *inline_asset = nullptr;
+        const hgl::scene::PrimitiveAsset *inline_asset = nullptr;
 
         /**
          * 注册表来源的**消费者份额**（c43d）：跨帧持有必须有它，否则管理侧
@@ -74,8 +77,8 @@ namespace hgl::ecs
         hgl::ResourceHolderShare<hgl::PrimitiveAssetTag> primitive_share;
 
         uint32_t primitiveVariantIndex = 0;
-        hgl::graph::PrimitiveVariantPurpose primitiveVariantPurpose =
-            hgl::graph::PrimitiveVariantPurpose::Surface;
+        hgl::scene::PrimitiveVariantPurpose primitiveVariantPurpose =
+            hgl::scene::PrimitiveVariantPurpose::Surface;
 
         /// 几何/变体变化 ⇒ 同实体 slot 上按-pass 解析出的运行期管线不再可信（A5b：管线缓存归 slot）
         void InvalidateOwnerRuntimePipeline();
@@ -109,7 +112,7 @@ namespace hgl::ecs
          *
          * 需要显式走注册表句柄时用 `SetPrimitiveAssetHandle()`。
          */
-        void SetPrimitiveAsset(const hgl::graph::PrimitiveAsset *asset);
+        void SetPrimitiveAsset(const hgl::scene::PrimitiveAsset *asset);
 
         /// 直接绑定注册表句柄（不经过指针反查；句柄失效后 `BorrowPrimitiveAsset()` 借用失败）。
         ///
@@ -135,17 +138,17 @@ namespace hgl::ecs
          */
         class PrimitiveAssetView
         {
-            hgl::ResourceBorrow<hgl::PrimitiveAssetTag, hgl::graph::PrimitiveAsset> borrow;
-            const hgl::graph::PrimitiveAsset *inline_asset = nullptr;
+            hgl::ResourceBorrow<hgl::PrimitiveAssetTag, hgl::scene::PrimitiveAsset> borrow;
+            const hgl::scene::PrimitiveAsset *inline_asset = nullptr;
 
         public:
 
             PrimitiveAssetView() = default;
 
-            explicit PrimitiveAssetView(hgl::ResourceBorrow<hgl::PrimitiveAssetTag, hgl::graph::PrimitiveAsset> &&lease)
+            explicit PrimitiveAssetView(hgl::ResourceBorrow<hgl::PrimitiveAssetTag, hgl::scene::PrimitiveAsset> &&lease)
                 : borrow(std::move(lease)) {}
 
-            explicit PrimitiveAssetView(const hgl::graph::PrimitiveAsset *asset)
+            explicit PrimitiveAssetView(const hgl::scene::PrimitiveAsset *asset)
                 : inline_asset(asset) {}
 
             PrimitiveAssetView(const PrimitiveAssetView &) = delete;
@@ -169,13 +172,13 @@ namespace hgl::ecs
             }
 
             /// 两来源互斥：租约成功时必有载荷，否则只剩内联指针（可为 nullptr）。
-            const hgl::graph::PrimitiveAsset *Get() const
+            const hgl::scene::PrimitiveAsset *Get() const
             {
                 return borrow.Get() ? borrow.Get() : inline_asset;
             }
 
             explicit operator bool() const { return Get() != nullptr; }
-            const hgl::graph::PrimitiveAsset *operator->() const { return Get(); }
+            const hgl::scene::PrimitiveAsset *operator->() const { return Get(); }
         };
 
         /**
@@ -192,8 +195,8 @@ namespace hgl::ecs
         /// **不是**裸 setter：值变时让运行期管线与材质授权代失效，并记一次拓扑变更。
         void SetPrimitiveVariantIndex(const uint32_t index);
         uint32_t GetPrimitiveVariantIndex() const { return primitiveVariantIndex; }
-        void SetPrimitiveVariantPurpose(const hgl::graph::PrimitiveVariantPurpose purpose);
-        hgl::graph::PrimitiveVariantPurpose GetPrimitiveVariantPurpose() const { return primitiveVariantPurpose; }
+        void SetPrimitiveVariantPurpose(const hgl::scene::PrimitiveVariantPurpose purpose);
+        hgl::scene::PrimitiveVariantPurpose GetPrimitiveVariantPurpose() const { return primitiveVariantPurpose; }
 
         // ── 几何行号（GPU 可用形态；B3-iii 取代原先的三个运行期指针）──
         /// 几何在设备级 `MeshDrawParams` 池里的行号（= 4-ID 的 `geometry_id`）；0 = 无几何。
@@ -206,7 +209,7 @@ namespace hgl::ecs
         // Asset 里的默认配方——材质解析链的**基底来源**。作者把材质授权搬到数据层
         // （MaterialData）之后，本访问器仍是 asset 归属的数据，由调用方作为
         // `MaterialData::BuildResolvedRecipe` 的 asset_default_recipe 传入。
-        const hgl::graph::mtl::MaterialRecipe *GetAssetMaterialRecipe() const;
+        const hgl::mtl::MaterialRecipe *GetAssetMaterialRecipe() const;
 
         // 本地包围盒 / 包围球半径（几何派生量）
         bool GetLocalAABB(hgl::math::AABB& outAABB) const;

@@ -8,6 +8,8 @@
 #include <hgl/log/Log.h>
 #include <stdlib.h>
 
+
+
 namespace hgl::ecs
 {
     WorldRenderData::WorldRenderData(WorldRenderEnvironment *env, WorldRenderRunner *runner,
@@ -38,7 +40,7 @@ namespace hgl::ecs
         }
     }
 
-    bool WorldRenderData::InitializeDeviceResources(graph::VulkanDevice *device, const AnsiString &world_name)
+    bool WorldRenderData::InitializeDeviceResources(vk::VulkanDevice *device, const AnsiString &world_name)
     {
         if (camera_info_storage && !camera_info_storage->IsReady())
         {
@@ -94,7 +96,7 @@ namespace hgl::ecs
             instance_custom_data_row_table->Retire(EditGlobalSSBORegistry(), id, GetGraphicsSubmitSerial());
     }
 
-    graph::GlobalSSBOBufferRegistry *WorldRenderData::EditGlobalSSBORegistry()
+    scene::GlobalSSBOBufferRegistry *WorldRenderData::EditGlobalSSBORegistry()
     {
         auto *graphics = GetGraphicsContext();
         return graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
@@ -104,7 +106,7 @@ namespace hgl::ecs
     {
         return instance_custom_data_row_table
             ? instance_custom_data_row_table->Acquire(EditGlobalSSBORegistry(), id)
-            : graph::ssbo::kInstanceCustomDataNone;
+            : scene::ssbo::kInstanceCustomDataNone;
     }
 
     // 非 const：核心 HGLAutoDelete 只提供非 const 的 operator->/operator*，
@@ -113,7 +115,7 @@ namespace hgl::ecs
     {
         return instance_custom_data_row_table
             ? instance_custom_data_row_table->RowOf(id)
-            : graph::ssbo::kInstanceCustomDataNone;
+            : scene::ssbo::kInstanceCustomDataNone;
     }
 
     int WorldRenderData::GetCustomDataRowOwnedCount()
@@ -189,17 +191,17 @@ namespace hgl::ecs
         render_runner->MarkSceneStructureDirty();
     }
 
-    graph::GraphicsContext *WorldRenderData::GetGraphicsContext()
+    scene::GraphicsContext *WorldRenderData::GetGraphicsContext()
     {
         return environment ? environment->GetGraphicsContext() : nullptr;
     }
 
-    graph::IRenderTarget *WorldRenderData::GetRenderTarget()
+    vk::IRenderTarget *WorldRenderData::GetRenderTarget()
     {
         return environment ? environment->GetRenderTarget() : nullptr;
     }
 
-    graph::TextureManager *WorldRenderData::GetTextureManager()
+    scene::TextureManager *WorldRenderData::GetTextureManager()
     {
         auto *graphics = GetGraphicsContext();
         return graphics ? graphics->GetTextureManager() : nullptr;

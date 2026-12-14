@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/vk/VK.h>
 #include<hgl/type/String.h>
 #include<hgl/type/Smart.h>
@@ -7,15 +9,16 @@
 #include <hgl/mtl/ShaderProgramKey.h>
 #include<hgl/log/Log.h>
 #include<unordered_set>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::mtl
+{
+    class ShaderBuildContext;
+}
+
+namespace hgl::vk{
 
 class IGPUBuffer;
-class GeometryVertexFormat;
-
-namespace mtl {}
-namespace mtl { class ShaderBuildContext; }
-
 
 using ShaderStageCreateInfoList=ValueArray<VkPipelineShaderStageCreateInfo>;
 
@@ -41,7 +44,7 @@ class ShaderProgram
     /// `material_ssbo_binding`。纯纹理材质为 false（只走 `MTL_TEX`）。
     /// 见 ShaderBuildContext 同名字段注释。
     bool requires_recipe_payload_row = false;
-    mtl::ShaderProgramKey program_key;
+    ::hgl::mtl::ShaderProgramKey program_key;
 
     ShaderStageCreateInfoList shader_stage_list;
 
@@ -49,9 +52,9 @@ class ShaderProgram
 
 private:
 
-    friend class ShaderProgramManager;
+    friend class ::hgl::scene::ShaderProgramManager;
 
-    ShaderProgram(const AnsiString &,const mtl::ShaderBuildContext *);
+    ShaderProgram(const AnsiString &,const ::hgl::mtl::ShaderBuildContext *);
 
     /**
      * @brief 析构只对**登记了它的管理器**开放。
@@ -74,7 +77,7 @@ public:
     const   bool                                    RequiresRecipeRuntimeRows    ()const{return requires_recipe_runtime_rows;}
 
     const   bool                                    RequiresRecipePayloadRow     ()const{return requires_recipe_payload_row;}
-    const   mtl::ShaderProgramKey &             GetProgramKey          ()const{return program_key;}
+    const   ::hgl::mtl::ShaderProgramKey &             GetProgramKey          ()const{return program_key;}
 
     const   PrimitiveType &                     GetPrimitiveType        ()const{return geometry;}
 
@@ -88,4 +91,6 @@ public:
 };//class ShaderProgram
 
 using MaterialSet=std::unordered_set<ShaderProgram *>;
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

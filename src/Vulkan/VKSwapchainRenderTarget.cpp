@@ -17,8 +17,9 @@
 #include<hgl/common/DebugChannel.h>
 #include<hgl/Macro.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 SwapchainRenderTarget::SwapchainRenderTarget(
     VulkanDevice* dev,
@@ -1571,4 +1572,4 @@ void SwapchainRenderTarget::EndRender()
     TxMarkEnd(ended,ended ? nullptr : "end-failed");
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

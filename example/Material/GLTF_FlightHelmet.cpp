@@ -53,7 +53,7 @@
 #include<vector>
 
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -172,7 +172,7 @@ private:
 
         // 请求串可以是裸路径或包裹 URI：先经挂载索引反查成物理路径，再上盘核验存在性
         hgl::OSString resolved;
-        if (!hgl::graph::ResolveAssetPhysicalPath(hgl::ToOSString(ModelPackPath()), resolved) || resolved.IsEmpty())
+        if (!hgl::scene::ResolveAssetPhysicalPath(hgl::ToOSString(ModelPackPath()), resolved) || resolved.IsEmpty())
         {
             AnsiString p = AnsiString(ModelPackPath().c_str());
             GLogError(u8"GLTF_FlightHelmet: 场景资产不存在：%s", p.c_str());

@@ -11,7 +11,7 @@
 
 using namespace hgl;
 using namespace hgl::ecs;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 constexpr const uint32_t WINDOW_WIDTH   = 1600;
 constexpr const uint32_t WINDOW_HEIGHT  = 900;

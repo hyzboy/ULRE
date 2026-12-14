@@ -149,7 +149,7 @@ namespace
               "TL-3 不得用旧行号查当前句柄延后升级");
 
         const int decide  = IndexOf(impl, "DecideLegacyTemplate(legacy_template_id, registry != nullptr");
-        const int invalid = IndexOf(impl, "return graph::ssbo::kInvalidModelTemplateID;");
+        const int invalid = IndexOf(impl, "return scene::ssbo::kInvalidModelTemplateID;");
         const int bare    = IndexOf(impl, "return legacy_template_id;");
 
         Check(decide >= 0, "TL-3 旧行号取值必须走判据");

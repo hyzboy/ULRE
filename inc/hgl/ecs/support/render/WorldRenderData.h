@@ -11,15 +11,15 @@
 #include <hgl/ecs/support/material/ModelTemplateMaterialTable.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/components/CameraComponent.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    class VulkanDevice;
     class GraphicsContext;
-    class IRenderTarget;
     class TextureManager;
     class GlobalSSBOBufferRegistry;
 }
+
 
 namespace hgl::ecs
 {
@@ -53,7 +53,7 @@ namespace hgl::ecs
         LightRowTable light_row_table;
 
         /// 影子数据的 CPU 权威（世界私有）
-        graph::ShadowInfo shadow_info;
+        scene::ShadowInfo shadow_info;
 
         /// 材质变体表
         AutoDelete<MaterialVariantTable> material_variant_table;
@@ -89,7 +89,7 @@ namespace hgl::ecs
         WorldRenderData(const WorldRenderData &) = delete;
         WorldRenderData &operator=(const WorldRenderData &) = delete;
 
-        bool InitializeDeviceResources(graph::VulkanDevice *device, const AnsiString &world_name);
+        bool InitializeDeviceResources(vk::VulkanDevice *device, const AnsiString &world_name);
 
         bool Clear();
         void DestroyEntityData(EntityID id);
@@ -99,10 +99,10 @@ namespace hgl::ecs
         const LightRowTable &Lights() const { return light_row_table; }
 
         // ── 阴影信息 ──
-        graph::ShadowInfo *EditShadow() { return &shadow_info; }
-        graph::ShadowInfo &Shadow() { return shadow_info; }
-        const graph::ShadowInfo &Shadow() const { return shadow_info; }
-        void SetShadow(const graph::ShadowInfo &info) { shadow_info = info; }
+        scene::ShadowInfo *EditShadow() { return &shadow_info; }
+        scene::ShadowInfo &Shadow() { return shadow_info; }
+        const scene::ShadowInfo &Shadow() const { return shadow_info; }
+        void SetShadow(const scene::ShadowInfo &info) { shadow_info = info; }
 
         // ── 材质表访问器 ──
         MaterialVariantTable *Variants() { return material_variant_table; }
@@ -135,9 +135,9 @@ namespace hgl::ecs
         void NotifyPipelineInvalidated() const;
         void NotifyModelTemplateChanged() const;
 
-        graph::GraphicsContext *GetGraphicsContext();
-        graph::IRenderTarget *GetRenderTarget();
-        graph::TextureManager *GetTextureManager();
+        scene::GraphicsContext *GetGraphicsContext();
+        vk::IRenderTarget *GetRenderTarget();
+        scene::TextureManager *GetTextureManager();
         uint64_t GetRenderSubmissionSerial() const;
         bool IsGPUQuiescent() const;
         /// R3-G：行退休/回收完成凭据时钟（主图形队列成功提交数；见 WorldRenderEnvironment）。
@@ -191,7 +191,7 @@ namespace hgl::ecs
          */
         uint32_t CollectRetiredSSBORowPools(uint32_t max_rows = UINT32_MAX);
 
-        // owner 域限制：注册表域排期的行以 `retire_gate` 为 owner（见 `ActiveRowPool` 的
+        // owner 域限制：注册表域排期的行以 `retire_gate` 为 owner（见 `vk::ActiveRowPool` 的
         // PendingRelease.owner），只有同 owner 的收割能放行。以世界身份为 owner 排期的行
         // （模板域 `RetireModelTemplate`）由 `ModelTemplateMaterialTable` 自己收，本泵不收。
         // 自定义数据行走注册表域排期（`RetireCustomDataRow` ⇒ owner = `retire_gate`），因此
@@ -217,6 +217,6 @@ namespace hgl::ecs
     private:
         /// 全局 SSBO 内容行池注册表（`GlobalSSBOBufferRegistry`，非纹理配置行池的那个）。
         /// 无上下文 / 未建注册表 ⇒ nullptr，自定义数据行的取得与退休一律 fail-closed。
-        graph::GlobalSSBOBufferRegistry *EditGlobalSSBORegistry();
+        scene::GlobalSSBOBufferRegistry *EditGlobalSSBORegistry();
     };
 }

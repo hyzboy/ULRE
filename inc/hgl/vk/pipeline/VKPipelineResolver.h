@@ -5,8 +5,9 @@
 #include<hgl/common/PrimitiveType.h>
 #include<hgl/type/String.h>
 #include<cstdint>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     struct FrameOutputConfig
     {
@@ -79,4 +80,6 @@ namespace hgl::graph
         static void ClearCacheForDevice(VulkanDevice *device);
 
     };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

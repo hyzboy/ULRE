@@ -1,7 +1,7 @@
 ﻿#include"FontDataSourceWin.h"
 #include<hgl/color/sRGBConvert.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     namespace
     {
@@ -143,4 +143,4 @@ namespace hgl::graph
     {
         return(new WinBitmapFont(f));
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

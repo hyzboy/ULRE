@@ -1,5 +1,6 @@
 #pragma once
 
+
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
 #include <hgl/ecs/systems/render/collect/RenderCollectSystem.h>
@@ -16,7 +17,7 @@ namespace ulre_example
     enum class InstancingGroups { Single, PipelineHalves, MeshColumns };
 
     inline bool CheckInstancingRows(hgl::ecs::ECSContext *world,
-                                    const hgl::graph::mtl::MaterialDataBlockAsset *data_block,
+                                    const hgl::mtl::MaterialDataBlockAsset *data_block,
                                     InstancingGroups grouping, const char *tag)
     {
         constexpr uint32_t grid_size = 10u;
@@ -55,9 +56,9 @@ namespace ulre_example
                 ok = false;
                 break;
             }
-            const auto *rows = static_cast<const hgl::graph::mtl::MaterialInstanceAddresses *>(
-                buffer->GetGPUBuffer()->Map(uint64_t(base) * sizeof(hgl::graph::mtl::MaterialInstanceAddresses),
-                                            uint64_t(count) * sizeof(hgl::graph::mtl::MaterialInstanceAddresses)));
+            const auto *rows = static_cast<const hgl::mtl::MaterialInstanceAddresses *>(
+                buffer->GetGPUBuffer()->Map(uint64_t(base) * sizeof(hgl::mtl::MaterialInstanceAddresses),
+                                            uint64_t(count) * sizeof(hgl::mtl::MaterialInstanceAddresses)));
             if (!rows)
             {
                 ok = false;
@@ -97,7 +98,7 @@ namespace ulre_example
         VkDrawMeshTasksIndirectCommandEXT commands[grid_size]{};
         auto *indirect = cull->GetIndirectCommandsBuffer();
         if (buckets != expected_buckets || !indirect
-         || !hgl::graph::ReadbackBuffer(world->Environment().GetGPUDevice(), indirect->GetVkBuffer(), 0,
+         || !hgl::scene::ReadbackBuffer(world->Environment().GetGPUDevice(), indirect->GetVkBuffer(), 0,
                                         sizeof(commands[0]) * expected_buckets, commands))
             ok = false;
         else

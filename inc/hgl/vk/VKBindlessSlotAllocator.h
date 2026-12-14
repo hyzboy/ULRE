@@ -3,8 +3,9 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/vk/TextureRetireClock.h>
 #include<cstdint>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     class BindlessSlotAllocator
     {
@@ -172,3 +173,5 @@ namespace hgl::graph
         uint32_t GetRetiringCount() const noexcept {return static_cast<uint32_t>(retiring_slots_.GetCount());}
     };
 }
+
+#include<hgl/vk/VkCompat.h>

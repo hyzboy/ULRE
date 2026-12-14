@@ -5,7 +5,7 @@
 #include <hgl/ecs/core/render/ScenePipelineMode.h>
 #include <hgl/type/ValueArray.h>
 
-namespace hgl::graph { class Texture2D; }
+#include<hgl/vk/VkFwd.h>
 
 namespace hgl::ecs
 {
@@ -59,7 +59,7 @@ namespace hgl::ecs
         bool     is_swapchain= false;   ///< 交换链目标不受本固定路径接管
     };
 
-    /// 校验/规划结果（稳定枚举，供日志、测试断言与 SyncTrace 复用）。
+    /// 校验/规划结果（稳定枚举，供日志、测试断言与 vk::SyncTrace 复用）。
     enum class FixedPathValidation : uint8_t
     {
         Ok = 0,
@@ -107,7 +107,7 @@ namespace hgl::ecs
         FixedPathOptions    options;
         FixedPathTargetFacts facts;   ///< 冻结时读到的目标事实（诊断/证据用，不参与帧内决策）
         uint64_t            frame_serial = 0u;
-        uint32_t            frame_index  = 0u;   ///< 冻结时的帧槽索引（与 SyncTrace 帧号对齐）
+        uint32_t            frame_index  = 0u;   ///< 冻结时的帧槽索引（与 vk::SyncTrace 帧号对齐）
         bool                frozen  = false;   ///< 本帧是否已有有效快照
         FixedPathValidation status  = FixedPathValidation::Ok;
 
@@ -199,7 +199,7 @@ namespace hgl::ecs
      */
     struct FixedPathStepUse
     {
-        graph::Texture2D *texture = nullptr;   ///< 非拥有：本帧真实存在的纹理
+        vk::Texture2D *texture = nullptr;   ///< 非拥有：本帧真实存在的纹理
         const char       *name    = nullptr;   ///< 诊断名（可空）
 
         uint64_t stage  = 0u;                  ///< VkPipelineStageFlags2（64 位，不得为 NONE）
@@ -292,7 +292,7 @@ namespace hgl::ecs
      * 3. OptionalTransform 必须夹在 Producer 与首个 Consumer 之间；
      *    `enable_optional_sample=false` 时跳过它，Consumer 仍直接消费 Producer 产物
      *    （即**重建** producer→consumer 边，而不是引用被跳过步骤的产物）。
-     * 4. 每步必须有名字，供 SyncTrace / 日志 / 断言使用。
+     * 4. 每步必须有名字，供 vk::SyncTrace / 日志 / 断言使用。
      */
     inline FixedPathValidation PlanFixedPathSteps(const FixedPathSnapshot &snapshot,
                                                   const FixedPathStepDesc *steps,

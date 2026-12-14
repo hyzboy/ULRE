@@ -162,9 +162,9 @@ int main(int, char **)
     g_phase = 2;
 
     // 登记侧与退休侧必须是同一个派生函数：PipelineUseGate 是唯一登记入口。
-    Check(Has(gate, "graph::MakeResourceIdentity(handle)"),
+    Check(Has(gate, "scene::MakeResourceIdentity(handle)"),
           "KM-1 管线登记侧必须用同一派生函数");
-    Check(Has(gate, "graph::IsUsableResourceIdentity(identity)"),
+    Check(Has(gate, "scene::IsUsableResourceIdentity(identity)"),
           "KM-1 登记前必须校验身份可用");
 
     g_phase = 3;

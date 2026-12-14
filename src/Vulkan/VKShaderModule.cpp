@@ -2,8 +2,9 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/util/hash/FNV1a.h>
 #include<cstdint>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 struct ShaderModuleCreateInfo:public vkstruct_flag<VkShaderModuleCreateInfo,VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO>
 {
 public:
@@ -92,4 +93,4 @@ ShaderModule::~ShaderModule()
     vkDestroyShaderModule(device,stage_create_info->module,nullptr);
     //这里不用删除stage_create_info，材质中会删除的
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

@@ -1,14 +1,17 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/type/String.h>
 #include <hgl/serialize/EnumMeta.h>
 #include <hgl/asset/AssetAnnotation.h>
 #include <hgl/graph/geo/InlineGeometry.h>
 #include <hgl/graph/geo/GeometryVertexFormat.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    class VulkanDevice;
+
     class BufferManager;
     class Geometry;
 
@@ -44,7 +47,7 @@ namespace hgl::graph
     /**
      * @brief 顶点法线格式（几何资产 `[vertex_format] normal` 的契约枚举）
      *
-     * 名字 / 解析的**唯一真源**是本文件末尾的 `HGL_ENUM_BEGIN(hgl::graph::VertexNormalFormat)`
+     * 名字 / 解析的**唯一真源**是本文件末尾的 `HGL_ENUM_BEGIN(hgl::scene::VertexNormalFormat)`
      * 登记块：写出用短名（`v2un8`），读入时短名、历史 `VF_` 宏名与 Vulkan 原名都接受。
      * 下面的 `VertexNormalFormatTable` 只负责「枚举 → `VkFormat`」这一件事。
      */
@@ -81,7 +84,7 @@ namespace hgl::graph
         return VF_V2UN8;
     }
 
-    // 名字↔值的唯一真源 = 文件末尾的 `HGL_ENUM_BEGIN(hgl::graph::VertexNormalFormat)`
+    // 名字↔值的唯一真源 = 文件末尾的 `HGL_ENUM_BEGIN(hgl::scene::VertexNormalFormat)`
     // 登记块（见 `hgl::serialize::EnumNameOf` / `EnumParse`）。
 
     struct HGL_ASSET_STRUCT BuiltinSphereParams
@@ -315,16 +318,16 @@ namespace hgl::graph
     // （`BuiltinShapeKind` / `GeometryAssetKind` / `NTBType`），
     // 取名字用 `hgl::serialize::EnumNameOf`，解析用 `hgl::serialize::EnumParse`。
 
-}//namespace hgl::graph
+}//namespace hgl::scene
 
 // ── 枚举登记（拼写与 GUI 说明的唯一真源）─────────────────────────────────────
 
-HGL_ENUM_BEGIN(hgl::graph::GeometryAssetKind)
+HGL_ENUM_BEGIN(hgl::scene::GeometryAssetKind)
     HGL_ENUM_ITEM_NAME(Builtin, "builtin", "内置程序化几何")
     HGL_ENUM_ITEM_NAME(File,    "file",    "外部几何文件")
-HGL_ENUM_END(hgl::graph::GeometryAssetKind)
+HGL_ENUM_END(hgl::scene::GeometryAssetKind)
 
-HGL_ENUM_BEGIN(hgl::graph::BuiltinShapeKind)
+HGL_ENUM_BEGIN(hgl::scene::BuiltinShapeKind)
     HGL_ENUM_ITEM_NAME(Sphere,         "sphere",          "球体")
     HGL_ENUM_ITEM_NAME(Dome,           "dome",            "半球屋顶")
     HGL_ENUM_ITEM_NAME(Cube,           "cube",            "立方体")
@@ -341,11 +344,11 @@ HGL_ENUM_BEGIN(hgl::graph::BuiltinShapeKind)
     HGL_ENUM_ITEM_NAME(TaperedCapsule, "tapered_capsule", "锥形胶囊")
     HGL_ENUM_ITEM_NAME(Frustum,        "frustum",         "视锥线框")
     HGL_ENUM_ITEM_NAME(Axis,           "axis",            "坐标轴")
-HGL_ENUM_END(hgl::graph::BuiltinShapeKind)
+HGL_ENUM_END(hgl::scene::BuiltinShapeKind)
 
-HGL_ENUM_BEGIN(hgl::graph::VertexNormalFormat)
+HGL_ENUM_BEGIN(hgl::scene::VertexNormalFormat)
     HGL_ENUM_ITEM_ALIAS(V2UN8,  "v2un8",  "VF_V2UN8|r8g8_unorm",       "8 位压缩法线（缺省）")
     HGL_ENUM_ITEM_ALIAS(V2HF,   "v2hf",   "VF_V2HF|r16g16_sfloat",     "半精度浮点法线")
     HGL_ENUM_ITEM_ALIAS(V3F,    "v3f",    "VF_V3F|r32g32b32_sfloat",   "全精度浮点法线")
     HGL_ENUM_ITEM_ALIAS(V3SN16, "v3sn16", "VF_V3SN16|r16g16b16_snorm", "16 位有符号归一化法线")
-HGL_ENUM_END(hgl::graph::VertexNormalFormat)
+HGL_ENUM_END(hgl::scene::VertexNormalFormat)

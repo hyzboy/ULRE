@@ -3,8 +3,9 @@
 #include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2：HGL_VK_DESCRIPTOR_POOL_FALLBACK）
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 class VulkanSurface;
 
 struct VulkanHardwareRequirement
@@ -352,4 +353,6 @@ inline VulkanDevice *CreateRenderDeviceHDR(VulkanInstance *vi,
 {
     return CreateRenderDevice(vi,win,req,&PreferHDR,&PreferLinear,&PreferDepth);
 }
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

@@ -14,26 +14,26 @@ namespace hgl::ecs
         /// 单点解析，避免每个消费点各自记一份注册表指针（多一份就多一处可能过期）。
         /// 取非 const 指针：`GetGraphicsContext` / `GetGlobalSSBOBufferRegistry` 都未声明
         /// const 版本，而这里只读它们的表 —— 不为一行查询去改那两个公共接口的签名。
-        const graph::GlobalSSBOBufferRegistry *ResolveTemplateIdentitySourceOf(
+        const scene::GlobalSSBOBufferRegistry *ResolveTemplateIdentitySourceOf(
             WorldRenderData *render_data)
         {
             if (!render_data)
                 return nullptr;
 
-            graph::GraphicsContext *gc = render_data->GetGraphicsContext();
+            scene::GraphicsContext *gc = render_data->GetGraphicsContext();
             return gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;
         }
     }
 
-    const graph::GlobalSSBOBufferRegistry *ModelTemplateMaterialTable::ResolveTemplateIdentitySource() const
+    const scene::GlobalSSBOBufferRegistry *ModelTemplateMaterialTable::ResolveTemplateIdentitySource() const
     {
         return ResolveTemplateIdentitySourceOf(render_data);
     }
 
-    graph::GlobalSSBOBufferRegistry *ModelTemplateMaterialTable::ResolveTemplateIdentityOwner()
+    scene::GlobalSSBOBufferRegistry *ModelTemplateMaterialTable::ResolveTemplateIdentityOwner()
     {
         // 与 const 版同源同址，只是要拿非 const 指针去发行份额（c44）。
-        return const_cast<graph::GlobalSSBOBufferRegistry *>(ResolveTemplateIdentitySource());
+        return const_cast<scene::GlobalSSBOBufferRegistry *>(ResolveTemplateIdentitySource());
     }
 
     ModelTemplateMaterialTable::~ModelTemplateMaterialTable()
@@ -121,7 +121,7 @@ namespace hgl::ecs
         // 补身份 —— 那只会拿到当前 occupant 的身份，行号被复用后会把别人的模板认作本绑定
         // （ABA）。身份源可用时缺身份 / 解析不到本行 ⇒ fail-closed 拒绝登记。
         copy->template_handle = binding.template_handle;
-        if (const graph::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource())
+        if (const scene::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource())
         {
             if (!copy->template_handle.IsValid()
              || identity->ResolveModelTemplateID(copy->template_handle) != binding.template_id)
@@ -135,7 +135,7 @@ namespace hgl::ecs
 
         // 消费者份额（c44）：身份源可用 ⇒ 必须取到份额，否则这份绑定挡不住任何人的
         // 退休，模板被另一位拥有者退休后本模型的部件会静默全部不画。
-        if (graph::GlobalSSBOBufferRegistry *owner = ResolveTemplateIdentityOwner())
+        if (scene::GlobalSSBOBufferRegistry *owner = ResolveTemplateIdentityOwner())
         {
             if (!owner->AcquireModelTemplateShare(copy->template_handle, copy->share))
             {
@@ -209,7 +209,7 @@ namespace hgl::ecs
         // 身份源可用时绑定必须携带有效身份且仍解析到本行，缺身份一律 fail-closed；
         // 宁可让调用方走「没有绑定」的既有降级路径，也不把别人的材质行画上去。
         // 无身份源（离屏 / 无图形上下文）才沿用直接命中语义。
-        const graph::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource();
+        const scene::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource();
 
         if (identity)
         {
@@ -231,7 +231,7 @@ namespace hgl::ecs
         if (!ptr || !*ptr)
             return nullptr;
 
-        const graph::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource();
+        const scene::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource();
 
         if (identity)
         {
@@ -322,9 +322,9 @@ namespace hgl::ecs
                                                  : render_data->GetProvenCompletedSerial();
             if (completed != 0ull)
             {
-                if (auto *pool = registry->GetPool(graph::GlobalSSBOType::ModelTemplatePool))
+                if (auto *pool = registry->GetPool(scene::GlobalSSBOType::ModelTemplatePool))
                     pool->CollectRecyclable(completed, nullptr, render_data->GetWorldIdentity());
-                if (auto *pool = registry->GetPool(graph::GlobalSSBOType::ModelPartPool))
+                if (auto *pool = registry->GetPool(scene::GlobalSSBOType::ModelPartPool))
                     pool->CollectRecyclable(completed, nullptr, render_data->GetWorldIdentity());
             }
         }
@@ -346,7 +346,7 @@ namespace hgl::ecs
             return 0u;
         // 缓存命中必须核对身份（模型模板身份 P0）：行号被复用后旧缓存会指向别人的模板
         // （ABA）。身份源可用时缺身份 / 解析不到本行 ⇒ fail-closed 视为未命中。
-        if (const graph::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource())
+        if (const scene::GlobalSSBOBufferRegistry *identity = ResolveTemplateIdentitySource())
         {
             if (!entry->template_handle.IsValid()
              || identity->ResolveModelTemplateID(entry->template_handle) != entry->template_id)
@@ -391,7 +391,7 @@ namespace hgl::ecs
         return Clear(graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr);
     }
 
-    bool ModelTemplateMaterialTable::Clear(graph::GlobalSSBOBufferRegistry *registry)
+    bool ModelTemplateMaterialTable::Clear(scene::GlobalSSBOBufferRegistry *registry)
     {
         if (bindings.IsEmpty() && retired_bindings.IsEmpty())
             return true;
@@ -438,7 +438,7 @@ namespace hgl::ecs
                 // 先交份额再发现退不了，会留下「绑定仍在、却没有份额保护」的窗口。
                 if (registry->ResolveModelTemplateID(binding->template_handle) == id)
                 {
-                    if (!graph::ModelTemplateManager::CanRetireModelTemplate(registry, id))
+                    if (!scene::ModelTemplateManager::CanRetireModelTemplate(registry, id))
                     {
                         GLogError(u8"[ModelTemplateMaterialTable] Clear: preflight failed for row=%u "
                                   u8"(binding and share kept for retry)", id);
@@ -462,9 +462,9 @@ namespace hgl::ecs
                         continue;
                     }
 
-                    if (!graph::ModelTemplateManager::RetireModelTemplate(
+                    if (!scene::ModelTemplateManager::RetireModelTemplate(
                             registry, id,
-                            graph::MaterialTextureConfigurationRetireEpoch(
+                            scene::MaterialTextureConfigurationRetireEpoch(
                                 render_data->GetGraphicsSubmitSerial()),
                             render_data->GetWorldIdentity()))
                     {
@@ -491,7 +491,7 @@ namespace hgl::ecs
                     if (!ReleaseTemplateShare(id))
                         GLogError(u8"[ModelTemplateMaterialTable] Clear: cannot release stale share for row=%u", id);
 
-                    auto *pool = registry->GetPool(graph::GlobalSSBOType::ModelTemplatePool);
+                    auto *pool = registry->GetPool(scene::GlobalSSBOType::ModelTemplatePool);
                     const auto current = registry->GetModelTemplateHandle(id);
                     if (!pool || (!current.IsValid() && pool->IsActive(id) && !pool->IsPendingRelease(id)))
                     {

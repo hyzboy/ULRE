@@ -99,7 +99,7 @@ int main()
 
     // C3：默认模式选择 = 证据完整性 + 生成基线（当前全 false）双重门禁。
     if (IsTwoPhaseDefaultAllowed(HZBProductionEvidence{})
-        || IsTwoPhaseDefaultAllowed(hzb_evidence::kMeasuredEvidence))
+        || IsTwoPhaseDefaultAllowed(hgl::ecs::generated::kMeasuredEvidence))
     {
         GLogError(u8"HZB default mode gate accepted incomplete evidence");
         return 12;
@@ -109,7 +109,7 @@ int main()
         GLogError(u8"HZB default mode gate rejected complete evidence");
         return 13;
     }
-    if (hzb_evidence::kMeasuredEvidence.IsComplete())
+    if (hgl::ecs::generated::kMeasuredEvidence.IsComplete())
     {
         GLogError(u8"HZB measured-evidence baseline claims unproven PASS");
         return 14;

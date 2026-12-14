@@ -6,7 +6,7 @@
 DEFINE_LOGGER_MODULE(ModelAssetStream)
 USE_MODULE_LOGGER(ModelAssetStream)
 
-namespace hgl::graph
+namespace hgl::scene
 {
     namespace
     {
@@ -556,4 +556,4 @@ namespace hgl::graph
         // 当场折成身份：调用方不得把这张裸指针存起来跨帧用。
         return registry->HandleOf(asset);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

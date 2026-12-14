@@ -22,10 +22,12 @@
 
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/asset/AssetLoadGraph.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /// 计划单里的一项：一个待装载的资产。
     struct ModelLoadTask
@@ -105,4 +107,4 @@ namespace hgl::graph
 
     /// 诊断用：把计划单打到日志（按类型汇总 + 逐项）。
     void DumpModelLoadPlan(const AnsiString &scene_ref, const ModelLoadPlan &plan);
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/geo/MeshletGeometryData.h>
 #include <hgl/graph/geo/ClusterSelectionBuilder.h>
 #include <hgl/graph/ssbo/ClusterSelectionRows.h>
@@ -20,7 +22,7 @@
 *
 * 与 C2 的 ABI 完全一致：本函数只负责「填 Selected + 统计」，不写 Visible、不碰设备。
 */
-namespace hgl::graph
+namespace hgl::scene
 {
     /// 参考 cut 的统计（对拍与报告用）
     struct ClusterCutStats
@@ -188,4 +190,4 @@ namespace hgl::graph
                                            uint32_t capacity,
                                            ssbo::ClusterSelectedRow *rows,
                                            ClusterCutStats &stats);
-}//namespace hgl::graph
+}//namespace hgl::scene

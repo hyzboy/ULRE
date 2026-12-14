@@ -2,17 +2,18 @@
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
 
+namespace hgl::scene
+{
+    class GeometryAsset;
+    class GeometryAssetRegistry;
+    class TextureManager;
+    class GpuUploadQueue;
+}
+
 namespace hgl
 {
     class LoadedFileManager;
 
-    namespace graph
-    {
-        class GeometryAsset;
-        class GeometryAssetRegistry;
-        class TextureManager;
-        class GpuUploadQueue;
-    }
 }
 
 namespace hgl::ecs
@@ -68,9 +69,9 @@ namespace hgl::ecs
 
         StreamHandler *handler = nullptr;                       ///<读盘回调接收者(活到最后一个回调)
         LoadedFileManager *load_manager = nullptr;
-        graph::GeometryAssetRegistry *geometry_registry = nullptr;
-        graph::TextureManager *tex_manager = nullptr;           ///<借道其上传队列做 Direct-to-Staging
-        graph::GpuUploadQueue *upload_queue = nullptr;          ///<BufferToBuffer DMA 队列(可空⇒经典路径)
+        scene::GeometryAssetRegistry *geometry_registry = nullptr;
+        scene::TextureManager *tex_manager = nullptr;           ///<借道其上传队列做 Direct-to-Staging
+        scene::GpuUploadQueue *upload_queue = nullptr;          ///<BufferToBuffer DMA 队列(可空⇒经典路径)
 
         /// 本系统上传任务的归属标记：关闭时只结算自己的任务，不取消别的 owner。
         uint32_t upload_owner_tag = 0;
@@ -79,7 +80,7 @@ namespace hgl::ecs
 
         bool EnsureManagers();                                  ///<惰性抓取上下文里的管理器
         void AcquireOneFrame();                                 ///<提交本帧该发起的读取
-        graph::GeometryAsset *FindAssetByRequest(uint64 request_id)const;
+        scene::GeometryAsset *FindAssetByRequest(uint64 request_id)const;
 
     public:
 

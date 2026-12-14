@@ -7,7 +7,9 @@
 #include<hgl/graph/texture/TextureMemoryLoader.h>
 #include<hgl/log/Log.h>
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 /**
  * 把已装载进 loader 的 2D 纹理数据提交进 Texture2DArray 的指定层。
  *
@@ -127,4 +129,4 @@ bool LoadTexture2DLayerFromMemory(TextureManager *tm,Texture2DArray *ta,const ui
 
     return CommitTexture2DLayer(tm,ta,layer,loader,source_name);
 }
-}//namespace hgl::graph
+}//namespace hgl::scene

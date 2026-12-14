@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 /**
  * TextureLifecycleAccess —— 纹理物理销毁入口的**引擎内部**适配层。
  *
@@ -19,7 +21,9 @@
 
 #include <hgl/graph/module/TextureManager.h>
 
-namespace hgl::graph
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene
 {
     struct TextureLifecycleAccess
     {
@@ -41,4 +45,4 @@ namespace hgl::graph
             return manager.DestroyOwnedTextureOnShutdown(tex);
         }
     };
-}//namespace hgl::graph
+}//namespace hgl::scene

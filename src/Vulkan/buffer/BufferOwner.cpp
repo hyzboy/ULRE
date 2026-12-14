@@ -3,8 +3,9 @@
 #include<hgl/vk/buffer/ReBarBuffer.h>    // complete type for ~ReBarBuffer via IGPUBuffer*
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/VKDevice.h>              // VulkanDevice::FromDevice / UntrackObject
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 BufferOwner::~BufferOwner()
 {
@@ -40,4 +41,4 @@ BufferOwner::~BufferOwner()
     }
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

@@ -30,11 +30,13 @@
 #include<unordered_set>
 #include<string>
 
+
+
 namespace hgl::ecs
 {
     namespace
     {
-        graph::BufferManager *GetBufferManager(hgl::ecs::ECSContext *ctx)
+        scene::BufferManager *GetBufferManager(hgl::ecs::ECSContext *ctx)
         {
             if (!ctx)
                 return nullptr;
@@ -51,7 +53,7 @@ namespace hgl::ecs
             return nullptr;
         }
 
-        graph::SSBOBufferRegistry *GetSSBOBufferRegistry(hgl::ecs::ECSContext *ctx)
+        scene::SSBOBufferRegistry *GetSSBOBufferRegistry(hgl::ecs::ECSContext *ctx)
         {
             if (!ctx)
                 return nullptr;
@@ -93,12 +95,12 @@ namespace hgl::ecs
         // BDA：viewport 数据自 S2 起经 global_addresses.addr_viewport 解引用（单份 buffer ⇒
         // 全帧槽同址），不再吃 Scene 集绑定 ⇒ 必须以带 SHADER_DEVICE_ADDRESS usage 的方式创建
         //（只有 CreateSSBO 带该 usage）。
-        auto *buf = bm->CreateSSBO("ViewportInfoUBO", graph::StructView<graph::ViewportInfo>::GetSize());
+        auto *buf = bm->CreateSSBO("ViewportInfoUBO", vk::StructView<graph::ViewportInfo>::GetSize());
         if (!buf)
             return;
 
-        buf->SetUpdateClass(graph::BufferUpdateClass::CriticalPerFrame);
-        viewport_ubo = graph::StructView<graph::ViewportInfo>::Create(buf, false);
+        buf->SetUpdateClass(vk::BufferUpdateClass::CriticalPerFrame);
+        viewport_ubo = vk::StructView<graph::ViewportInfo>::Create(buf, false);
         if (!viewport_ubo)
             return;
 
@@ -114,7 +116,7 @@ namespace hgl::ecs
 
         // 地址进表：**在物化处注册**（地址唯一会变的地方，取不到即 fail-fast）。viewport 是
         // 单份 buffer（内容按 pass/RT 覆盖写、地址恒定）⇒ 一个地址写满所有帧槽。
-        graph::GraphicsContext *gc = nullptr;
+        scene::GraphicsContext *gc = nullptr;
         if (auto *rc = context->Environment().GetRenderContext())
             gc = rc->GetGraphicsContext();
         if (!gc)
@@ -157,7 +159,7 @@ namespace hgl::ecs
             if (auto *bm = GetBufferManager(context))
             {
                 // Failed ⇒ 一字未改，责任仍在调用方；必须上报而不是静默丢弃。
-                if (bm->ReleaseByHandle(buf->GetHandle(), buf->GetBufferKind(), "scene-ubo") == graph::BufferReleaseStatus::Failed)
+                if (bm->ReleaseByHandle(buf->GetHandle(), buf->GetBufferKind(), "scene-ubo") == scene::BufferReleaseStatus::Failed)
                     GLogError(u8"[SceneUBO] viewport 缓冲释放被拒（身份未变），责任仍在系统侧");
             }
         }
@@ -234,8 +236,8 @@ namespace hgl::ecs
     }
 
     uint32_t RenderSceneUBOSystem::RegisterTextureResource(const std::string &resource_id,
-                                                                    graph::Texture *tex,
-                                                                    graph::BindlessTextureManager *bindless_mgr)
+                                                                    vk::Texture *tex,
+                                                                    vk::BindlessTextureManager *bindless_mgr)
     {
         if (!tex || !bindless_mgr)
             return 0;
@@ -268,7 +270,7 @@ namespace hgl::ecs
         SyncBindingsForCurrentCommand();
     }
 
-    void RenderSceneUBOSystem::Render(graph::RenderCmdBuffer *cmd, float /*deltaTime*/)
+    void RenderSceneUBOSystem::Render(vk::RenderCmdBuffer *cmd, float /*deltaTime*/)
     {
         // Critical for RenderDrawOnly path: Update() is not called there.
         SyncBindingsForCurrentCommand();

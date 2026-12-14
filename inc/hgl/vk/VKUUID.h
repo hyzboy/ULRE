@@ -1,7 +1,8 @@
 ﻿#pragma once
 #include<hgl/type/String.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 template<typename T>
 inline hgl::String<T> VkUUID2String(const hgl::uint8 *pipelineCacheUUID)
 {
@@ -15,4 +16,6 @@ inline hgl::String<T> VkUUID2String(const hgl::uint8 *pipelineCacheUUID)
 
     return uuid_string;
 }
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

@@ -20,8 +20,9 @@
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/GeometryData.h>
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -73,7 +74,7 @@ private:
 
     // 传统渲染资源
     Geometry *          geom_triangle       =nullptr;
-    graph::mtl::MaterialRecipe triangle_recipe{};
+    ::hgl::mtl::MaterialRecipe triangle_recipe{};
     PrimitiveAsset             triangle_asset{};
 
 private:
@@ -139,7 +140,7 @@ private:
         // 几何/资产侧状态由 GeometryData 承载
         // 注意：需要明确使用 hgl::ecs 命名空间
         auto ecs_primitive = triangle_entity->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(triangle_entity);
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/GettingStarted/DrawTriangle.VertexColor");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/GettingStarted/DrawTriangle.VertexColor");
         if (!loaded_recipe)
             return false;
         triangle_recipe = *loaded_recipe;

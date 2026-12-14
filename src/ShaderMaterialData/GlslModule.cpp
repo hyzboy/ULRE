@@ -2,7 +2,9 @@
 
 #include <hgl/type/StrChar.h>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     uint64 GetGlslModuleDefinitionHash(
         const GlslModuleDefinition &definition) noexcept

@@ -14,7 +14,9 @@
 #include<hgl/vk/DeferredRetirementQueue.h>
 #include<hgl/vk/VKQueue.h>
 
-namespace hgl::graph
+
+
+namespace hgl::scene
 {
     namespace
     {
@@ -977,4 +979,4 @@ namespace hgl::graph
         PumpRetainedGeometry();
         SealOutstandingRetirements("GeometryAssetRegistry::Clear");
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

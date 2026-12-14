@@ -1,5 +1,9 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 // RootAddressPush.h — RootAddresses push constant 填充与下发（地址根入口）
 //
 // SSBO 全 BDA 化后，shader 每个 buffer_reference 起点都需要一个地址来源。地址分两类：
@@ -27,7 +31,9 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/shader/contract/GpuCullContract.h>
 
-namespace hgl::graph
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene
 {
     inline void PushRootAddresses(RenderCmdBuffer *cmd,
                                   VulkanDevice *dev,
@@ -68,7 +74,7 @@ namespace hgl::graph
             }
         }
 
-        mtl::RootAddresses ra{};
+        ::hgl::mtl::RootAddresses ra{};
 
         const auto fill = [&](uint64_t &slot, IGPUBuffer *gpu, VkDeviceSize offset = 0)
         {
@@ -91,4 +97,4 @@ namespace hgl::graph
 
         cmd->PushConstants(layout, &ra, sizeof(ra));
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

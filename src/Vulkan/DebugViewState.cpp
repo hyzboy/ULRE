@@ -2,12 +2,15 @@
 #include<hgl/sync/Mutex.h>
 #include<hgl/log/Log.h>
 #include<stdlib.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::vk
 {
     namespace
     {
-        using namespace mtl;
+        using namespace hgl::mtl;
 
         struct Status
         {
@@ -40,23 +43,23 @@ namespace hgl::graph
         }
     }
 
-    bool DebugViewState::RequestMode(mtl::DebugViewMode mode)
+    bool DebugViewState::RequestMode(::hgl::mtl::DebugViewMode mode)
     {
-        if(static_cast<uint32_t>(mode)>=mtl::DebugViewModeCount) return false;
+        if(static_cast<uint32_t>(mode)>=::hgl::mtl::DebugViewModeCount) return false;
         Status &status=SharedStatus();
         hgl::MutexLock lock(&status.lock);
         status.requested=mode;
         return true;
     }
 
-    mtl::DebugViewMode DebugViewState::GetRequestedMode()
+    ::hgl::mtl::DebugViewMode DebugViewState::GetRequestedMode()
     {
         Status &status=SharedStatus();
         hgl::MutexLock lock(&status.lock);
         return status.requested;
     }
 
-    mtl::DebugViewMode DebugViewState::GetAppliedMode()
+    ::hgl::mtl::DebugViewMode DebugViewState::GetAppliedMode()
     {
         Status &status=SharedStatus();
         hgl::MutexLock lock(&status.lock);
@@ -89,9 +92,9 @@ namespace hgl::graph
         Status &status=SharedStatus();
         hgl::MutexLock lock(&status.lock);
         AnsiString json="{\"valid\":true,\"mode\":\"";
-        json+=mtl::GetDebugViewModeName(status.applied);
+        json+=::hgl::mtl::GetDebugViewModeName(status.applied);
         json+="\",\"requested_mode\":\"";
-        json+=mtl::GetDebugViewModeName(status.requested);
+        json+=::hgl::mtl::GetDebugViewModeName(status.requested);
         json+="\",\"target_id\":";
         json+=AnsiString::numberOf(status.target_id);
         json+=",\"batches\":";
@@ -114,7 +117,7 @@ namespace hgl::graph
         return json;
     }
 
-    void DebugViewState::SetStatus(const void *owner,mtl::DebugViewMode mode,uint64_t target_id,
+    void DebugViewState::SetStatus(const void *owner,::hgl::mtl::DebugViewMode mode,uint64_t target_id,
                                    uint32_t batches,const char *error,uint32_t entities)
     {
         Status &status=SharedStatus();
@@ -133,8 +136,8 @@ namespace hgl::graph
         Status &status=SharedStatus();
         hgl::MutexLock lock(&status.lock);
         if(status.owner!=owner) return;
-        if(reset_requested) status.requested=mtl::DebugViewMode::Off;
-        status.applied=mtl::DebugViewMode::Off;
+        if(reset_requested) status.requested=::hgl::mtl::DebugViewMode::Off;
+        status.applied=::hgl::mtl::DebugViewMode::Off;
         status.owner=nullptr;
         status.target_id=0;
         status.batches=0;

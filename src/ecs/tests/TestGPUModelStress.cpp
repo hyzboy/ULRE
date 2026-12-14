@@ -29,8 +29,8 @@ namespace
 {
     using namespace hgl;
     using namespace hgl::math;
-    using namespace hgl::graph;
-    using namespace hgl::graph::ssbo;
+    using namespace hgl::scene;
+    using namespace hgl::scene::ssbo;
 
     int g_failed = 0;
 

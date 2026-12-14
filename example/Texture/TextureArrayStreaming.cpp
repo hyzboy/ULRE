@@ -40,8 +40,9 @@
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -130,7 +131,7 @@ private:
 
     Texture2DArray *    icon_array = nullptr;
     TextureHandle   icon_handle;        ///< 数组纹理的统一句柄（T2：入口只交句柄，材质侧按需用临时借用）
-    graph::mtl::MaterialRecipe icon_recipe{};
+    ::hgl::mtl::MaterialRecipe icon_recipe{};
     PrimitiveAsset      icon_asset{};
 
     U8StringList        icon_names;                 // list.txt 逐行（文件名，无扩展名）
@@ -204,7 +205,7 @@ private:
 
     bool InitMaterial()
     {
-        const mtl::MaterialRecipe *loaded_recipe =
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Texture/TextureArrayStreaming.UnlitTexture");
         if (!loaded_recipe)
             return false;
@@ -451,7 +452,7 @@ bool TextureArrayStreamingApp::AttachIcon(const uint32_t index,const U8String &i
 
     // 每格的差别只有「数组图层号」——它是配方的固有属性，所以给该实体挂一份配方覆盖。
     // 采样器由 Bindless 预设统一管理，这里不再有 sampler。
-    graph::mtl::MaterialRecipe layer_recipe = icon_recipe;
+    ::hgl::mtl::MaterialRecipe layer_recipe = icon_recipe;
 
     // T3a：配方落库的是句柄，资产只在本次装配里临时借用（解析失败 = 表已换代）。
     auto *tex_manager = GetManager<TextureManager>();

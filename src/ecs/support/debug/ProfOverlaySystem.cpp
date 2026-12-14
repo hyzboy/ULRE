@@ -15,6 +15,8 @@
 
 #include<cstdio>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace hgl::ecs
 {
     namespace
@@ -90,7 +92,7 @@ namespace hgl::ecs
         // 点阵字体：创建 + 加载 + 接管一步完成（数据源与聚合体都归注册表）。
         // `data_source` 由工厂回填为**非拥有**观察指针（有效期 = 租约有效期）。
         data_source = nullptr;
-        font_source = graph::AdoptMonoBitmapFont(OS_TEXT("res/font/FM-T-437.F08"), 8, 8, "ProfOverlay", &data_source);
+        font_source = scene::AdoptMonoBitmapFont(OS_TEXT("res/font/FM-T-437.F08"), 8, 8, "ProfOverlay", &data_source);
 
         if (!font_source || !data_source)
         {
@@ -103,7 +105,7 @@ namespace hgl::ecs
         // 点阵字体的字格是 char_width × char_height 的固定格子（metrics.adv_x = char_width）。
         // 但 ParagraphStyle::space_size 默认 0.5（字高系数）⇒ 空格只推进半格，
         // 用空格对齐的定宽列会随 name 长度整体左移。这里把空格设成恰好一格宽。
-        graph::layout::ParagraphStyle para;
+        scene::layout::ParagraphStyle para;
 
         if (data_source->GetCharHeight() > 0)
             para.space_size = static_cast<float>(data_source->GetCharWidth())
@@ -135,8 +137,8 @@ namespace hgl::ecs
 
             l.comp->SetFontSource(font_source.Get());
             l.comp->SetParagraphStyle(para);
-            l.comp->SetStartPosition(graph::layout::TEXT_COORD_VEC{ 6, 6 + i * 10 });
-            l.comp->SetRenderLayer(graph::mtl::RenderLayer::Overlay);
+            l.comp->SetStartPosition(scene::layout::TEXT_COORD_VEC{ 6, 6 + i * 10 });
+            l.comp->SetRenderLayer(::hgl::mtl::RenderLayer::Overlay);
         }
 
         return true;
@@ -276,7 +278,7 @@ namespace hgl::ecs
 
         l.comp->SetText(MakeU16(ascii, len));
 
-        graph::layout::CharStyle cs;
+        scene::layout::CharStyle cs;
         cs.text_color = color;
         cs.scale      = 1.0f;   // 原生 8x8，不放大；行距 10px
         l.comp->SetCharStyle(cs);

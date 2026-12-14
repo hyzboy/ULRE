@@ -1,9 +1,10 @@
 ﻿#include<hgl/vk/buffer/DeviceBuffer.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugCaptureQueue.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 #endif
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 // Out-of-line destructor: provides the symbol expected by stale OBJ files compiled
 // before VKBuffer.h switched to ~DeviceBuffer() = default.  Cleanup is in BufferOwner.
@@ -147,4 +148,4 @@ bool DeviceBuffer::Write(const void *ptr)
     return ok;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

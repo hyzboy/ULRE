@@ -1,9 +1,11 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * 材质数据块的**运行期形态**：一段与 GPU 行逐字节同构的连续 payload。
  *
- * 上游是 `hgl::graph::MaterialDataBlockSpec`（文件里的授权形态，见
+ * 上游是 `hgl::scene::MaterialDataBlockSpec`（文件里的授权形态，见
  * `inc/hgl/graph/asset/MaterialDataBlockSpec.h`）；本结构只关心「往哪个池、
  * 多少行、每行多少字节」，不含任何字段语义 —— 摊平之后 shader 侧的结构体布局
  * 才是唯一真源（`inc/hgl/graph/ssbo/MaterialDataRows.h`）。
@@ -24,7 +26,7 @@
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /// 二进制块文件头长度（`MDB1` 4 + version 2 + row_type 1 + reserved 1 + 4 + 4）。
     inline constexpr uint32 kMaterialDataBlockBinaryHeaderSize = 16;
@@ -39,7 +41,7 @@ namespace hgl::graph::mtl
     /// 一个块（拥有 payload）。
     struct MaterialDataBlock
     {
-        GlobalSSBOType     type      = GlobalSSBOType::PBRSurface;  ///<内容行类型（决定落哪个池）
+        ::hgl::scene::GlobalSSBOType     type      = ::hgl::scene::GlobalSSBOType::PBRSurface;  ///<内容行类型（决定落哪个池）
         uint32             row_bytes = 0;                           ///<物理行宽（= GetGlobalSSBOTypeStructStride）
         ValueArray<uint8>  payload;                                 ///<row_bytes * row_count 字节
 
@@ -69,7 +71,7 @@ namespace hgl::graph::mtl
     /// 一个块（**不拥有** payload，指向调用方缓冲）。零拷贝上传用。
     struct MaterialDataBlockView
     {
-        GlobalSSBOType type      = GlobalSSBOType::PBRSurface;
+        ::hgl::scene::GlobalSSBOType type      = ::hgl::scene::GlobalSSBOType::PBRSurface;
         uint32         row_bytes = 0;
         uint32         row_count = 0;
         const uint8   *rows      = nullptr;
@@ -95,4 +97,4 @@ namespace hgl::graph::mtl
         view.rows      = block.IsValid() ? block.payload.GetData() : nullptr;
         return view;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

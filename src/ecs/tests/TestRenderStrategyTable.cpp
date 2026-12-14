@@ -7,9 +7,11 @@
 #include <hgl/log/Logger.h>
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
 using namespace hgl;
 using namespace hgl::ecs;
-using namespace hgl::graph::mtl;
+using namespace hgl::mtl;
 
 namespace
 {
@@ -420,13 +422,13 @@ int main(int argc, char** argv)
         // 故用断言钉住"换过了"而不只是"表里有"。
         {
             // ① 未声明领域（`Custom` = 无材质来源）
-            graph::mtl::MaterialRecipe bare_recipe{};
+            ::hgl::mtl::MaterialRecipe bare_recipe{};
             bare_recipe.recipe_name = "no_domain_recipe";
 
-            graph::mtl::NormalizeRecipe(bare_recipe);
+            ::hgl::mtl::NormalizeRecipe(bare_recipe);
 
             if (bare_recipe.fallback_error_kind
-                    != graph::mtl::MaterialErrorKind::MissingMaterialSource)
+                    != ::hgl::mtl::MaterialErrorKind::MissingMaterialSource)
             {
                 GLogError(u8"Test 6 Failed: 未声明领域未被分类为 MissingMaterialSource"
                           u8"（回退分类静默化？）kind=%u",
@@ -434,21 +436,21 @@ int main(int argc, char** argv)
                 return 15;
             }
 
-            if (bare_recipe.domain != graph::mtl::MaterialDomain::ErrorChecker3D)
+            if (bare_recipe.domain != ::hgl::mtl::MaterialDomain::ErrorChecker3D)
             {
                 GLogError(u8"Test 6 Failed: 未声明领域未回退到错误棋盘格领域（实际 %s）",
-                          graph::mtl::GetMaterialDomainName(bare_recipe.domain));
+                          ::hgl::mtl::GetMaterialDomainName(bare_recipe.domain));
                 return 15;
             }
 
             // ② 领域非法（枚举值不可解析）
-            graph::mtl::MaterialRecipe bogus_recipe{};
-            bogus_recipe.domain = static_cast<graph::mtl::MaterialDomain>(255);
+            ::hgl::mtl::MaterialRecipe bogus_recipe{};
+            bogus_recipe.domain = static_cast<::hgl::mtl::MaterialDomain>(255);
 
-            graph::mtl::NormalizeRecipe(bogus_recipe);
+            ::hgl::mtl::NormalizeRecipe(bogus_recipe);
 
             if (bogus_recipe.fallback_error_kind
-                    != graph::mtl::MaterialErrorKind::UnknownMaterialDomain)
+                    != ::hgl::mtl::MaterialErrorKind::UnknownMaterialDomain)
             {
                 GLogError(u8"Test 6 Failed: 非法领域未被分类为 UnknownMaterialDomain"
                           u8"（回退分类静默化？）kind=%u",
@@ -456,10 +458,10 @@ int main(int argc, char** argv)
                 return 15;
             }
 
-            if (bogus_recipe.domain != graph::mtl::MaterialDomain::ErrorChecker3D)
+            if (bogus_recipe.domain != ::hgl::mtl::MaterialDomain::ErrorChecker3D)
             {
                 GLogError(u8"Test 6 Failed: 非法领域未回退到错误棋盘格领域（实际 %s）",
-                          graph::mtl::GetMaterialDomainName(bogus_recipe.domain));
+                          ::hgl::mtl::GetMaterialDomainName(bogus_recipe.domain));
                 return 15;
             }
         }
@@ -477,7 +479,7 @@ int main(int argc, char** argv)
     //   它的双向判据；错误种类必须落到「青色」规则上（示例靠颜色区分种类）。
     // ─────────────────────────────────────────────────────────────
     {
-        using namespace graph::mtl;
+        using namespace hgl::mtl;
 
         ResolvedMaterial definition{};
 
@@ -643,7 +645,7 @@ int main(int argc, char** argv)
     //   不允许静默降级（否则「法线数据坏了」会被面法线平面着色掩盖）。
     // ─────────────────────────────────────────────────────────────
     {
-        using namespace graph::mtl;
+        using namespace hgl::mtl;
 
         // ① 不知道顶点格式 ⇒ 一律不判定（宁可不报，避免离线/测试路径误伤）
         {

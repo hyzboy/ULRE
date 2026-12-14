@@ -6,7 +6,7 @@
 #include<typeindex>
 #include<memory>
 
-namespace hgl { namespace graph { class RenderCmdBuffer; } }
+#include<hgl/vk/VkFwd.h>
 
 namespace hgl
 {
@@ -88,7 +88,7 @@ namespace hgl
             virtual void Update(float deltaTime) {}
 
             /// Render hook (optional). Default no-op.
-            virtual void Render(graph::RenderCmdBuffer *, float /*deltaTime*/ ) {}
+            virtual void Render(RenderCmdBuffer *, float /*deltaTime*/ ) {}
 
             void SetEnabled(bool value) { enabled = value; }
             bool IsEnabled() const { return enabled; }

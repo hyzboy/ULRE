@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/ecs/support/pipeline/RenderPipelineBase.h>
 #include <hgl/ecs/support/line/LineBufferCommon.h>
 #include <hgl/common/RenderOptions.h>
@@ -7,20 +9,17 @@
 #include <hgl/mtl/PipelineConfig.h>
 #include <hgl/type/ValueArray.h>
 #include <cstdint>
+#include <hgl/vk/VkFwd.h>
+
+namespace hgl::scene
+{
+    class Geometry;
+    struct GeometryDataBuffer;
+    struct GeometryDrawRange;
+}
 
 namespace hgl
 {
-    namespace graph
-    {
-        class VulkanDevice;
-        class DeviceBuffer;
-        class ShaderProgram;
-        class Pipeline;
-        class Geometry;
-        struct GeometryDataBuffer;
-        struct GeometryDrawRange;
-        class RenderCmdBuffer;
-    }
     namespace ecs
     {
         class SimpleLinesComponent;
@@ -73,34 +72,34 @@ namespace hgl::ecs
         uint32_t     prepared_frame_    = UINT32_MAX;
 
         // ------- GPU resources (created in Initialize()) -------
-        graph::VulkanDevice*    device_         = nullptr;
-        graph::ShaderProgram*        material_       = nullptr;
-        graph::Pipeline*        pipeline_       = nullptr;
-        graph::RenderPass*      pipeline_render_pass_ = nullptr;
+        vk::VulkanDevice*    device_         = nullptr;
+        vk::ShaderProgram*        material_       = nullptr;
+        vk::Pipeline*        pipeline_       = nullptr;
+        vk::RenderPass*      pipeline_render_pass_ = nullptr;
 
         /// 管线的本体身份（由 `pipeline_render_pass_->HandleOfPipeline()` 取得）。
         PipelineHandle          pipeline_handle_;
 
         /// 建管线时的那份配置留在这里，绘制期下发（同 Line：双面 + 深度 test/write）。
-        graph::mtl::MaterialPipelineConfig pipeline_config_{};
+        ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
 
         // ------- Line buffer for one render-target frame slot -------
         struct LineBuffer
         {
-            using TransformIDAccessor = hgl::graph::TypedArrayView<hgl::graph::RawDataAccess<uint32_t>>;
+            using TransformIDAccessor = hgl::vk::TypedArrayView<hgl::vk::RawDataAccess<uint32_t>>;
 
             uint32_t line_count   = 0;
             uint32_t gpu_capacity = 0;   ///< current VAB capacity in line-count
             detail::LineBufferBackoff backoff;  ///< 扩容失败退避（与 Line 共用同一策略）
 
-            graph::Geometry*  geometry  = nullptr;
-            graph::GeometryDataBuffer* data_buffer = nullptr;
-            graph::GeometryDrawRange*  draw_range  = nullptr;
-            graph::ShaderProgram* material  = nullptr;   ///<SSBO 绑定用材质（SimpleLineRenderPipeline 设置）
-            graph::DeviceBuffer* mesh_draw_params = nullptr;  ///<mesh per-draw 参数表（row 0——单 draw 非实例化）
+            scene::Geometry*  geometry  = nullptr;
+            scene::GeometryDataBuffer* data_buffer = nullptr;
+            scene::GeometryDrawRange*  draw_range  = nullptr;
+            vk::ShaderProgram* material  = nullptr;   ///<SSBO 绑定用材质（SimpleLineRenderPipeline 设置）
+            vk::DeviceBuffer* mesh_draw_params = nullptr;  ///<mesh per-draw 参数表（row 0——单 draw 非实例化）
 
-            graph::TypedArrayView3f  va_pos;       ///< maps to StagedBuffer for positions
-            graph::TypedArrayView1u8 va_color;     ///< maps to StagedBuffer for color indices
+            TypedArrayView3f  va_pos;       ///< maps to vk::StagedBuffer for positions
+            TypedArrayView1u8 va_color;     ///< maps to vk::StagedBuffer for color indices
             TransformIDAccessor      va_transform; ///< per-vertex TransformID stream
             /// 注意：**没有宽度流**——LineList 恒 1px，顶点 ABI 无 Size 语义。
 
@@ -115,8 +114,8 @@ namespace hgl::ecs
             int FlushRetired(uint64_t proven_completed, bool proof_all);
 
             bool EnsureCapacity(uint32_t needed,
-                                graph::VulkanDevice*     dev,
-                                graph::BufferManager*    bm,
+                                vk::VulkanDevice*     dev,
+                                scene::BufferManager*    bm,
                                 uint32_t                 frame_serial,
                                 uint32_t                 frame_slot,
                                 uint64_t                 retire_epoch);
@@ -124,7 +123,7 @@ namespace hgl::ecs
                             const hgl::math::Vector3f& to,
                             uint8_t                     color_index,
                             uint32_t                    transform_index);
-            void Draw(graph::RenderCmdBuffer* cmd);
+            void Draw(RenderCmdBuffer* cmd);
         };
 
         // A slot may be reused only after its render target has waited for its previous submission.
@@ -136,7 +135,7 @@ namespace hgl::ecs
         SimpleLineCollectStats stats_;
         uint32_t total_line_count_ = 0;
         TransformAssignmentBuffer* bound_transform_buffer_ = nullptr;
-        graph::DeviceBuffer* bound_transform_data_buffer_ = nullptr;
+        vk::DeviceBuffer* bound_transform_data_buffer_ = nullptr;
 
     public:
         static const AnsiString kName;  ///< "SimpleLine"
@@ -154,7 +153,7 @@ namespace hgl::ecs
         void RunSort()        override {}   // Not used for lines
         void RunBuild()       override;
         void RunSync()        override {}   // Not used for lines
-        void Render(hgl::graph::RenderCmdBuffer* cmd) override;
+        void Render(hgl::vk::RenderCmdBuffer* cmd) override;
         void Shutdown()       override;
 
         // ---- Line-specific API ----

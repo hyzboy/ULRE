@@ -4,7 +4,8 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/log/Log.h>
 #include<cstdint>
-namespace hgl::graph{
+#include<hgl/vk/VkCompatGraphTypes.h>
+namespace hgl::vk{
 Texture::~Texture()
 {
     if(owner)
@@ -114,4 +115,4 @@ VkImageView Texture2D::GetBindlessArrayView()
 
     return data->array_view ? data->array_view->GetImageView() : VK_NULL_HANDLE;
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

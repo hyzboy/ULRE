@@ -10,7 +10,7 @@
 
 namespace
 {
-    using Queue=hgl::graph::DebugCaptureQueue;
+    using Queue=hgl::vk::DebugCaptureQueue;
     using Attachment=Queue::Attachment;
     using State=Queue::State;
     using Source=Queue::Source;

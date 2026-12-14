@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
@@ -40,7 +42,7 @@ namespace hgl::ecs
             Mobility mobility = Mobility::Movable);
 
         RenderableBuilder &WithPrimitiveAsset(
-            const hgl::graph::PrimitiveAsset *asset,
+            const hgl::scene::PrimitiveAsset *asset,
             uint32_t variant_index = 0);
 
         /**
@@ -69,14 +71,14 @@ namespace hgl::ecs
          */
         RenderableBuilder &WithGeometry(
             const hgl::OSString &geometry_uri,
-            const hgl::graph::mtl::MaterialRecipe &recipe,
+            const hgl::mtl::MaterialRecipe &recipe,
             hgl::graph::PrimitiveType primitive_type = hgl::graph::PrimitiveType::Triangles);
 
         RenderableBuilder &WithRecipe(
-            const hgl::graph::mtl::MaterialRecipe &recipe);
+            const hgl::mtl::MaterialRecipe &recipe);
 
         RenderableBuilder &WithMaterialDataResource(
-            const hgl::graph::GlobalSSBOBinding &binding);
+            const hgl::scene::GlobalSSBOBinding &binding);
 
         /**
          * @brief 按 `mtldata` URI 引用**数据块内的一行**（批量材质示例的行绑定入口）。
@@ -107,7 +109,7 @@ namespace hgl::ecs
 
         template<typename T>
         RenderableBuilder &WithMaterialRow(
-            hgl::graph::GlobalSSBODataAccessor &accessor,
+            hgl::scene::GlobalSSBODataAccessor &accessor,
             const T &data)
         {
             if (failed || !entity)

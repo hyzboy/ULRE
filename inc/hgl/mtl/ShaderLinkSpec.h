@@ -1,6 +1,8 @@
 ﻿#pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/CoreType.h>
 #include <hgl/asset/AssetAnnotation.h>
@@ -8,7 +10,7 @@ namespace hgl::graph::mtl {}
 #include <hgl/mtl/ShaderStageKey.h>
 #include <hgl/mtl/ShaderProgramKey.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /// 字段序列化由 `[group.ShaderCache]` 生成的反射表驱动（派生逻辑
     /// `IsValid` / `BuildKey` 不参与序列化，留在本文件手写）。

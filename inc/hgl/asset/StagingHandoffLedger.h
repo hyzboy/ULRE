@@ -41,6 +41,8 @@
 #include <hgl/CoreType.h>
 #include <hgl/vk/DeferredRetirementQueue.h>
 
+#include<hgl/vk/VkFwd.h>
+
 namespace hgl::asset
 {
     /// staging 的阶段。
@@ -135,7 +137,7 @@ namespace hgl::asset
             uint64        id    = 0;
             uint64        bytes = 0;
             StagingPhase  phase = StagingPhase::Invalid;
-            graph::GpuSubmissionToken submission;
+            vk::GpuSubmissionToken submission;
         };
 
     private:
@@ -306,7 +308,7 @@ namespace hgl::asset
         }
 
         /// 唯一 GPU 使用已提交；凭据必须来自实际成功的提交。
-        StagingHandoffResult Submit(const uint64 id, const graph::GpuSubmissionToken &submission)
+        StagingHandoffResult Submit(const uint64 id, const vk::GpuSubmissionToken &submission)
         {
             if (!submission.IsValid())
                 return StagingHandoffResult::InvalidSubmission;
@@ -338,7 +340,7 @@ namespace hgl::asset
         }
 
         /// 根据绑定的提交凭据确认 GPU 完成；Pending/Unknown 不改变状态。
-        StagingHandoffResult CompleteGpu(const uint64 id, const graph::SubmissionCompletionOracle &oracle)
+        StagingHandoffResult CompleteGpu(const uint64 id, const vk::SubmissionCompletionOracle &oracle)
         {
             const int index = Find(id);
 
@@ -361,9 +363,9 @@ namespace hgl::asset
 
             switch (oracle.Query(entry.submission))
             {
-                case graph::SubmissionCompletion::Pending: return StagingHandoffResult::GpuPending;
-                case graph::SubmissionCompletion::Unknown: return StagingHandoffResult::GpuUnknown;
-                case graph::SubmissionCompletion::Complete:
+                case vk::SubmissionCompletion::Pending: return StagingHandoffResult::GpuPending;
+                case vk::SubmissionCompletion::Unknown: return StagingHandoffResult::GpuUnknown;
+                case vk::SubmissionCompletion::Complete:
                     entry.phase = StagingPhase::Released;
                     ++stats.completed;
                     return StagingHandoffResult::Ok;

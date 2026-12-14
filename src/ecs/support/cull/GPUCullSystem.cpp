@@ -56,12 +56,16 @@
 #include <hgl/common/RenderOptions.h>
 #include <hgl/time/Time.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace hgl::ecs
 {
     namespace
     {
         template<typename BufferT>
-        bool ReleaseManagedBuffer(graph::BufferManager *manager,
+        bool ReleaseManagedBuffer(scene::BufferManager *manager,
                                   BufferT *&buffer,
                                   BufferHandle &handle,
                                   const char *name)
@@ -75,8 +79,8 @@ namespace hgl::ecs
                 return false;
             }
 
-            const graph::BufferReleaseStatus status = manager->ReleaseByHandle(buffer->GetHandle(), buffer->GetBufferKind(), "gpu-cull");
-            if (status == graph::BufferReleaseStatus::Failed)
+            const scene::BufferReleaseStatus status = manager->ReleaseByHandle(buffer->GetHandle(), buffer->GetBufferKind(), "gpu-cull");
+            if (status == scene::BufferReleaseStatus::Failed)
             {
                 GLogError(u8"[GPUCullSystem] %s retirement rejected; buffer identity retained", name);
                 return false;
@@ -131,7 +135,7 @@ namespace hgl::ecs
         // 默认模式由**实测证据**决定：五项齐 ⇒ TwoPhase，否则 Single。
         // env（ULRE_HZB_MODE / ULRE_HZB_CULL）存在时仍以 env 为准。
         const bool evidence_default_two_phase =
-            IsTwoPhaseDefaultAllowed(hzb_evidence::kMeasuredEvidence);
+            IsTwoPhaseDefaultAllowed(hgl::ecs::generated::kMeasuredEvidence);
         hzb_mode_ = evidence_default_two_phase ? HZBMode::TwoPhase : HZBMode::Single;
 
         const char *env_mode = getenv("ULRE_HZB_MODE");
@@ -214,32 +218,32 @@ namespace hgl::ecs
         };
 
         // 派发资源显式释放（T3g 泄漏修复的另一半：与 CreateDispatchResources 一次
-        // new 对应；fence/cmd 的最终归属由 DeviceQueue/DeviceBuffer 析构链处理）
+        // new 对应；fence/cmd 的最终归属由 DeviceQueue/vk::DeviceBuffer 析构链处理）
         // rh6-compute：关闭前收敛在飞提交的用途（阻塞等待证据，最多 1 秒/槽）。
         // 必须在释放 cull_queue_ 之前做——回报完成需要队列的证明链。
         for (uint32_t i = 0; i < HGL_FRAME_SLOT_TOTAL; ++i)
         {
             if (!cull_cmd_submitted_[i])
                 continue;
-            const graph::FrameDiag settle = SettleComputeSubmission(cull_cmds_[i],
+            const vk::FrameDiag settle = SettleComputeSubmission(cull_cmds_[i],
                                                                     cull_queue_,
                                                                     cull_submit_tokens_[i],
                                                                     true);
-            if(graph::FrameSubmitStatus::Ok!=settle.status
-               && graph::FrameSubmitStatus::Already!=settle.status)
+            if(vk::FrameSubmitStatus::Ok!=settle.status
+               && vk::FrameSubmitStatus::Already!=settle.status)
             {
                 GLogWarning(u8"[GPUCullSystem] shutdown cannot settle cull slot=%u: %s",
                             i,settle.reason);
             }
         }
         SAFE_CLEAR(cull_queue_);
-        for (graph::ComputeCmdBuffer *&cmd : cull_cmds_)
+        for (vk::ComputeCmdBuffer *&cmd : cull_cmds_)
             SAFE_CLEAR(cmd);
         for (uint32_t i = 0; i < HGL_FRAME_SLOT_TOTAL; ++i)
         {
             cull_cmd_submitted_[i] = false;
             cull_cmd_fence_slots_[i] = 0;
-            cull_submit_tokens_[i] = graph::GpuSubmissionToken{};
+            cull_submit_tokens_[i] = vk::GpuSubmissionToken{};
         }
 
         AbortBatchTagWrite();
@@ -252,7 +256,7 @@ namespace hgl::ecs
         hzb_capture_serial_ = 0;
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if (cull_diagnostic_capture_id_)
-            graph::DebugCaptureQueue::UnregisterTarget(
+            vk::DebugCaptureQueue::UnregisterTarget(
                 cull_diagnostic_capture_id_);
 #endif
         cull_diagnostic_capture_id_ = 0;
@@ -411,49 +415,49 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if (ULRE_DEBUG_ON(DebugBridge))
         {
-            draw_count_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+            draw_count_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                 draw_count_buffer_, "GPUCullSystem.DrawCount");
 
             // 两阶段诊断必需：Late 侧工作项/计数与 arena 头（历史有效位、Late 扇区偏移、
             // 各段地址）此前完全不可读，"ICB 有命令但无几何"无法在 GPU 侧收敛。
             if (expansion_arena_buffer_)
-                expansion_arena_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                expansion_arena_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                     expansion_arena_buffer_, "GPUCullSystem.ModelExpansionArena");
             if (meshlet_work_item_buffer_)
-                meshlet_work_item_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                meshlet_work_item_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                     meshlet_work_item_buffer_, "GPUCullSystem.MeshletWorkItems");
             if (meshlet_work_item_count_buffer_)
-                meshlet_work_item_count_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                meshlet_work_item_count_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                     meshlet_work_item_count_buffer_, "GPUCullSystem.MeshletWorkItemCount");
             if (late_meshlet_work_item_buffer_)
-                late_meshlet_work_item_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                late_meshlet_work_item_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                     late_meshlet_work_item_buffer_, "GPUCullSystem.LateMeshletWorkItems");
             if (late_meshlet_work_item_count_buffer_)
-                late_meshlet_work_item_count_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                late_meshlet_work_item_count_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                     late_meshlet_work_item_count_buffer_, "GPUCullSystem.LateMeshletWorkItemCount");
             if (cmds_out_buffer_)
-                cmds_out_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                cmds_out_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                     cmds_out_buffer_, "GPUCullSystem.CmdsOut");
             if (batch_counter_buffer_)
-                batch_counter_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                batch_counter_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                     batch_counter_buffer_, "GPUCullSystem.BatchCounter");
             if (batch_info_buffer_)
-                batch_info_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                batch_info_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                     batch_info_buffer_, "GPUCullSystem.BatchInfo");
             if (batch_tag_buffer_)
-                batch_tag_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                batch_tag_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                     batch_tag_buffer_, "GPUCullSystem.BatchTag");
             if (visible_indices_buffer_)
-                visible_indices_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                visible_indices_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                     visible_indices_buffer_, "GPUCullSystem.VisibleIndices");
             if (l2w_out_buffer_)
-                l2w_out_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                l2w_out_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                     l2w_out_buffer_, "GPUCullSystem.L2WOut");
             if (mtl_out_buffer_)
-                mtl_out_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                mtl_out_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                     mtl_out_buffer_, "GPUCullSystem.MtlOut");
             if (custom_data_out_buffer_)
-                custom_data_out_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+                custom_data_out_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                     custom_data_out_buffer_, "GPUCullSystem.CustomDataOut");
         }
 #endif
@@ -503,7 +507,7 @@ namespace hgl::ecs
         // 包内访问：经 pack(ShaderLibrary) 读着色器源码（未挂载时回退物理根）。
         const OSString shader_rel(OS_TEXT("module/descriptor/ecs/entity_gpu_cull.glsl"));
         AnsiString shader_source;
-        if (!graph::mtl::ReadShaderLibraryText(shader_rel, shader_source)
+        if (!::hgl::mtl::ReadShaderLibraryText(shader_rel, shader_source)
             || shader_source.IsEmpty())
         {
             GLogError(u8"[GPUCullSystem] CreateComputePipeline: Failed to load shader source: %ls",
@@ -569,7 +573,7 @@ namespace hgl::ecs
     #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
         const OSString shader_rel(OS_TEXT("module/cull/hzb_reduce.comp"));
         AnsiString shader_source;
-        if (!graph::mtl::ReadShaderLibraryText(shader_rel, shader_source)
+        if (!::hgl::mtl::ReadShaderLibraryText(shader_rel, shader_source)
             || shader_source.IsEmpty())
         {
             GLogError(u8"[GPUCullSystem] Failed to load HZB shader: %ls",
@@ -610,9 +614,9 @@ namespace hgl::ecs
             return false;
         }
 
-        const graph::BufferReleaseStatus status =
+        const scene::BufferReleaseStatus status =
             buffer_manager_->ReleaseDeviceBuffer(hzb_depth_handle_);
-        if (status == graph::BufferReleaseStatus::Failed)
+        if (status == scene::BufferReleaseStatus::Failed)
         {
             GLogError(u8"[GPUCullSystem] HZB retirement was not accepted; handle retained for retry");
             return false;
@@ -628,7 +632,7 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if (hzb_capture_id_)
         {
-            graph::DebugCaptureQueue::UnregisterTarget(hzb_capture_id_);
+            vk::DebugCaptureQueue::UnregisterTarget(hzb_capture_id_);
             hzb_capture_id_ = 0;
         }
 #endif
@@ -658,17 +662,17 @@ namespace hgl::ecs
         part_history_buffer_.Invalidate();
     }
 
-    bool GPUCullSystem::ShouldPublishPartHistory(graph::mtl::DebugViewMode mode)
+    bool GPUCullSystem::ShouldPublishPartHistory(::hgl::mtl::DebugViewMode mode)
     {
         // CullIdentity 旁路剔除后 gather 出的部件集合与两阶段剔除结果无关，
         // 发布它等于把"全可见"冒充成本帧剔除产物 ⇒ 只对常规属性视图发布。
-        return mode != graph::mtl::DebugViewMode::CullIdentity;
+        return mode != ::hgl::mtl::DebugViewMode::CullIdentity;
     }
 
     bool GPUCullSystem::CommitPartHistoryFrame(const bool submission_succeeded)
     {
 #if ULRE_ENABLE_DEBUG_VIEW
-        if(!ShouldPublishPartHistory(graph::DebugViewState::GetRequestedMode()))
+        if(!ShouldPublishPartHistory(vk::DebugViewState::GetRequestedMode()))
         {
             InvalidateHistory();
             return true;
@@ -729,7 +733,7 @@ namespace hgl::ecs
             if (counters_sync_frame_ == frame)
             {
                 uint32_t counts[kCullOutputStreamCount] = {};
-                if (graph::ReadbackBuffer(draw_count_buffer_, 0, sizeof(counts), counts))
+                if (scene::ReadbackBuffer(draw_count_buffer_, 0, sizeof(counts), counts))
                 {
                     diag.counts_available = true;
                     diag.early_draw_count =
@@ -781,7 +785,7 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if (hzb_capture_id_)
         {
-            graph::DebugCaptureQueue::UnregisterTarget(hzb_capture_id_);
+            vk::DebugCaptureQueue::UnregisterTarget(hzb_capture_id_);
             hzb_capture_id_ = 0;
         }
 #endif
@@ -819,11 +823,11 @@ namespace hgl::ecs
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
                 | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             bytes, bytes, nullptr,
-            graph::BufferAllocPolicy::GPUOnly, graph::SharingMode::Exclusive);
+            vk::BufferAllocPolicy::GPUOnly, vk::SharingMode::Exclusive);
         if (!hzb_depth_buffer_)
             return false;
         hzb_depth_handle_ = buffer_manager_->RegisterDeviceBuffer(hzb_depth_buffer_);
-        if (!hzb_depth_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(hzb_depth_buffer_); hzb_depth_buffer_=nullptr; return false; }
+        if (!hzb_depth_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(hzb_depth_buffer_); hzb_depth_buffer_=nullptr; return false; }
 
         // P2-2 诊断台架：整条 Mip 链是普通 SSBO，按区间读回即可与 CPU Oracle 逐层对拍。
         // 只在 DebugBridge 打开时注册（生产路径不产生额外注册表项）。
@@ -833,7 +837,7 @@ namespace hgl::ecs
             const auto *hzb_camera = context_ ? context_->GetActiveCameraInfo() : nullptr;
             const bool hzb_reversed_z =
                 hzb_camera ? hzb_camera->use_reversed_z : false;
-            hzb_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+            hzb_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                 hzb_depth_buffer_, "GPUCullSystem.HZBDepth",
                 width, height, mip_count, hzb_reversed_z);
         }
@@ -850,7 +854,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool GPUCullSystem::DispatchHZB(graph::ComputeCmdBuffer *cmd, uint32_t)
+    bool GPUCullSystem::DispatchHZB(vk::ComputeCmdBuffer *cmd, uint32_t)
     {
         if (depth_rendered_frames_ < 1)
             return false;
@@ -873,7 +877,7 @@ namespace hgl::ecs
     }
 
     bool GPUCullSystem::AddScheduledHZBReduction(FramePassScheduler &scheduler,
-                                                  graph::Texture2D *depth_tex,
+                                                  vk::Texture2D *depth_tex,
                                                   const char *pass_name,
                                                   const HZBReductionPass pass)
     {
@@ -1029,7 +1033,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool GPUCullSystem::RecordScheduledCull(graph::RenderCmdBuffer *cmd,
+    bool GPUCullSystem::RecordScheduledCull(vk::RenderCmdBuffer *cmd,
                                             void *user_data)
     {
         auto *context = static_cast<ScheduledCullContext *>(user_data);
@@ -1062,7 +1066,7 @@ namespace hgl::ecs
 
         if(phase_mode == CullPhaseMode::TwoPhaseEarly)
         {
-            graph::DeviceBuffer *history = part_history_buffer_.GetWriteBuffer();
+            vk::DeviceBuffer *history = part_history_buffer_.GetWriteBuffer();
 
             if(history && part_history_buffer_.GetLayout().total_bytes
                         > PartHistoryVisibilityLayout::kHeaderBytes)
@@ -1111,7 +1115,7 @@ namespace hgl::ecs
 
             if(indirect_commands_buffer_)
             {
-                graph::IGPUBuffer *gpu = indirect_commands_buffer_->GetGPUBuffer();
+                vk::IGPUBuffer *gpu = indirect_commands_buffer_->GetGPUBuffer();
                 const uint64_t indirect_bytes = gpu
                                               ? static_cast<uint64_t>(gpu->GetSize())
                                               : static_cast<uint64_t>(indirect_commands_buffer_->GetSize());
@@ -1125,7 +1129,7 @@ namespace hgl::ecs
             }
         }
 
-        graph::DeviceBuffer *work_item_count_buffer =
+        vk::DeviceBuffer *work_item_count_buffer =
             output_stream == CullOutputStream::MainLate
                 ? late_meshlet_work_item_count_buffer_
                 : meshlet_work_item_count_buffer_;
@@ -1187,7 +1191,7 @@ namespace hgl::ecs
         // S3：影子声明——精确 range，只进规划器。
         // aspect 必须与 legacy 声明同源（纹理真实 aspect），否则规划器会把
         // DEPTH 读与 DEPTH|STENCIL 写当成不同段，丢掉写者依赖。
-        graph::SyncImageSubresource depth_range;
+        vk::SyncImageSubresource depth_range;
         depth_range.aspect      = system->scheduled_hzb_depth_->GetAspect();
         if(depth_range.aspect==0)
             depth_range.aspect  = VK_IMAGE_ASPECT_DEPTH_BIT;
@@ -1213,7 +1217,7 @@ namespace hgl::ecs
                                              system->hzb_initialized_ ? false : true);
     }
 
-    bool GPUCullSystem::RecordScheduledHZBReduction(graph::RenderCmdBuffer *cmd,
+    bool GPUCullSystem::RecordScheduledHZBReduction(vk::RenderCmdBuffer *cmd,
                                                     void *user_data)
     {
         auto *context = static_cast<ScheduledHZBReductionContext *>(user_data);
@@ -1239,8 +1243,8 @@ namespace hgl::ecs
         return true;
     }
 
-    bool GPUCullSystem::RecordReduceToCmd(graph::RenderCmdBuffer *cmd,
-                                           graph::Texture2D *depth_tex)
+    bool GPUCullSystem::RecordReduceToCmd(vk::RenderCmdBuffer *cmd,
+                                           vk::Texture2D *depth_tex)
     {
         if(!cmd || !cmd->IsBegin() || !depth_tex)
         {
@@ -1258,8 +1262,8 @@ namespace hgl::ecs
         return RecordHZBReduction(cmd,depth_tex,false);
     }
 
-    bool GPUCullSystem::RecordHZBReduction(graph::VulkanCmdBuffer *cmd,
-                                            graph::Texture2D *depth,
+    bool GPUCullSystem::RecordHZBReduction(vk::VulkanCmdBuffer *cmd,
+                                            vk::Texture2D *depth,
                                             const bool transition_depth_layout)
     {
         if(!cmd || !context_ || !hzb_compute_pipeline_ || !hzb_depth_buffer_ || !depth)
@@ -1329,13 +1333,13 @@ namespace hgl::ecs
         // c24a-texture-use-reg：HZB 归约逐 mip 采样这张深度纹理 ⇒ 登记纹理本体 Read 用途。
         // 没有它，纹理退休侧对「归约命令仍在飞时采样它」完全无证可查。
         {
-            const graph::FrameDiag depth_use =
-                RecordComputeTextureUse(cmd, depth, graph::ResourceUsage::Read);
+            const vk::FrameDiag depth_use =
+                RecordComputeTextureUse(cmd, depth, vk::ResourceUsage::Read);
 
             if (!depth_use.Ok())
             {
                 GLogError(u8"[GPUCullSystem] HZB 深度纹理用途登记被拒 status=%s reason=%s",
-                          graph::FrameSubmitStatusName(depth_use.status),
+                          scene::FrameSubmitStatusName(depth_use.status),
                           depth_use.reason ? depth_use.reason : "");
                 return false;
             }
@@ -1397,7 +1401,7 @@ namespace hgl::ecs
             // 同一键只登记 Write：写用途是独占的，再记 Read 会被预检拒（
             // dependency-cycle-or-conflict），而写独占本身已覆盖同资源的读保活。
             // 深度纹理是纹理资源而非 BufferHandle，其生命周期由渲染目标自己保证。
-            RecordComputeUse(cmd,buffer_manager_,hzb_depth_handle_,graph::ResourceUsage::Write);
+            RecordComputeUse(cmd,buffer_manager_,hzb_depth_handle_,vk::ResourceUsage::Write);
             cmd->Dispatch((dst_width + 7u) >> 3,
                           (dst_height + 7u) >> 3, 1);
 
@@ -1414,7 +1418,7 @@ namespace hgl::ecs
         // 后置屏障保留（S5 结论）：本 HZB 的两个消费者中，
         //  · cull shader 经 device-address 采样 → 已由 S5 的 per-buffer 计划边
         //    （COMPUTE WRITE → COMPUTE READ）覆盖；
-        //  · DebugCaptureQueue::ProcessBuffer 用独立 transfer 命令读回（诊断捕获），
+        //  · vk::DebugCaptureQueue::ProcessBuffer 用独立 transfer 命令读回（诊断捕获），
         //    计划器不覆盖 transfer 读，只有这里的 ALL_COMMANDS 能表达。
         // 因此按"未覆盖消费者保留旧屏障"的规则，这条屏障不删；重复覆盖无害。
         cmd->BufferMemoryBarrier2(buffer_manager_->GetDeviceVkBuffer(hzb_depth_handle_),
@@ -1463,20 +1467,20 @@ namespace hgl::ecs
             kMaxVisibleEntities * sizeof(uint32_t),
             kMaxVisibleEntities * sizeof(uint32_t),
             nullptr,
-            graph::BufferAllocPolicy::Auto,
-            graph::SharingMode::Exclusive
+            vk::BufferAllocPolicy::Auto,
+            vk::SharingMode::Exclusive
         );
         if (!visible_indices_buffer_) return false;
         visible_indices_handle_ = buffer_manager_->RegisterDeviceBuffer(visible_indices_buffer_);
-        if (!visible_indices_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(visible_indices_buffer_); visible_indices_buffer_=nullptr; return false; }
+        if (!visible_indices_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(visible_indices_buffer_); visible_indices_buffer_=nullptr; return false; }
         visible_indices_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(visible_indices_handle_).Resolve();
 
-        // 间接绘制命令表（IndirectMeshTaskBuffer）
+        // 间接绘制命令表（vk::IndirectMeshTaskBuffer）
         // VkDrawMeshTasksIndirectCommandEXT = { groupCountX, groupCountY, groupCountZ }
         // 每个物理输出流都有独立的 batch-command block；MainLate 不得覆盖 MainEarly。
         indirect_commands_buffer_ = device_->CreateIndirectMeshTaskBuffer(
             kCullOutputCommandCount,
-            graph::BufferAllocPolicy::Auto,
+            vk::BufferAllocPolicy::Auto,
             "GPUCullSystem.IndirectCommands",
             // T5：ICB 现在**每桶一条命令、每帧先清零再原子累加实例数** ⇒ 必须带
             // TRANSFER_DST（`vkCmdFillBuffer` 的 VUID-vkCmdFillBuffer-dstBuffer-00031）。
@@ -1485,7 +1489,7 @@ namespace hgl::ecs
         );
         if (!indirect_commands_buffer_) return false;
         indirect_commands_handle_ = buffer_manager_->RegisterDeviceBuffer(indirect_commands_buffer_);
-        if (!indirect_commands_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(indirect_commands_buffer_); indirect_commands_buffer_=nullptr; return false; }
+        if (!indirect_commands_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(indirect_commands_buffer_); indirect_commands_buffer_=nullptr; return false; }
         indirect_commands_addr_ = buffer_manager_->GetIndirectBufferAddressAligned16(indirect_commands_handle_).Resolve();
 
         // 可见计数（每个 CullOutputStream 一个 u32，末尾填充到 16B 对齐）
@@ -1498,12 +1502,12 @@ namespace hgl::ecs
             kDrawCountBufferBytes,
             kDrawCountBufferBytes,
             nullptr,
-            graph::BufferAllocPolicy::Auto,
-            graph::SharingMode::Exclusive
+            vk::BufferAllocPolicy::Auto,
+            vk::SharingMode::Exclusive
         );
         if (!draw_count_buffer_) return false;
         draw_count_handle_ = buffer_manager_->RegisterDeviceBuffer(draw_count_buffer_);
-        if (!draw_count_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(draw_count_buffer_); draw_count_buffer_=nullptr; return false; }
+        if (!draw_count_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(draw_count_buffer_); draw_count_buffer_=nullptr; return false; }
         draw_count_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(draw_count_handle_).Resolve();
 
         // ── 形态 B（T3f-2）gather 输出表：输入 pass 两块 + MainLate 独立第三扇区 ──
@@ -1523,26 +1527,26 @@ namespace hgl::ecs
 
         l2w_out_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.L2WOut", gather_usage, l2w_bytes, l2w_bytes, nullptr,
-            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+            vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
         if (!l2w_out_buffer_) return false;
         l2w_out_handle_ = buffer_manager_->RegisterDeviceBuffer(l2w_out_buffer_);
-        if (!l2w_out_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(l2w_out_buffer_); l2w_out_buffer_=nullptr; return false; }
+        if (!l2w_out_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(l2w_out_buffer_); l2w_out_buffer_=nullptr; return false; }
         l2w_out_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(l2w_out_handle_).Resolve();
 
         cmds_out_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.CmdsOut", gather_usage, cmds_bytes, cmds_bytes, nullptr,
-            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+            vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
         if (!cmds_out_buffer_) return false;
         cmds_out_handle_ = buffer_manager_->RegisterDeviceBuffer(cmds_out_buffer_);
-        if (!cmds_out_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(cmds_out_buffer_); cmds_out_buffer_=nullptr; return false; }
+        if (!cmds_out_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(cmds_out_buffer_); cmds_out_buffer_=nullptr; return false; }
         cmds_out_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(cmds_out_handle_).Resolve();
 
         mtl_out_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.MtlOut", gather_usage, mtl_bytes, mtl_bytes, nullptr,
-            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+            vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
         if (!mtl_out_buffer_) return false;
         mtl_out_handle_ = buffer_manager_->RegisterDeviceBuffer(mtl_out_buffer_);
-        if (!mtl_out_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(mtl_out_buffer_); mtl_out_buffer_=nullptr; return false; }
+        if (!mtl_out_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(mtl_out_buffer_); mtl_out_buffer_=nullptr; return false; }
         mtl_out_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(mtl_out_handle_).Resolve();
 
         // ⚠ usage 必带 TRANSFER_DST：首帧派发时用 `vkCmdFillBuffer` 把整表充填为中性色
@@ -1551,10 +1555,10 @@ namespace hgl::ecs
             "GPUCullSystem.CustomDataOut",
             gather_usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             custom_data_bytes, custom_data_bytes, nullptr,
-            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+            vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
         if (!custom_data_out_buffer_) return false;
         custom_data_out_handle_ = buffer_manager_->RegisterDeviceBuffer(custom_data_out_buffer_);
-        if (!custom_data_out_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(custom_data_out_buffer_); custom_data_out_buffer_=nullptr; return false; }
+        if (!custom_data_out_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(custom_data_out_buffer_); custom_data_out_buffer_=nullptr; return false; }
         custom_data_out_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(custom_data_out_handle_).Resolve();
 
         // Meshlet work-item pool（每帧槽一份，32 B/项，初值全零）。
@@ -1562,7 +1566,7 @@ namespace hgl::ecs
         // never silently truncate.
         {
             const VkDeviceSize item_bytes =
-                VkDeviceSize(kMeshletWorkItemCapacity) * sizeof(graph::ssbo::MeshletWorkItem);
+                VkDeviceSize(kMeshletWorkItemCapacity) * sizeof(scene::ssbo::MeshletWorkItem);
             const VkDeviceSize work_item_bytes =
                 item_bytes * VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
             hgl::ValueArray<hgl::uint8> work_item_init;
@@ -1576,11 +1580,11 @@ namespace hgl::ecs
                     | VK_BUFFER_USAGE_TRANSFER_DST_BIT
                     | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                 work_item_bytes, work_item_bytes, work_item_init.GetData(),
-                graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+                vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
             if (!meshlet_work_item_buffer_)
                 return false;
             meshlet_work_item_handle_ = buffer_manager_->RegisterDeviceBuffer(meshlet_work_item_buffer_);
-            if (!meshlet_work_item_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(meshlet_work_item_buffer_); meshlet_work_item_buffer_=nullptr; return false; }
+            if (!meshlet_work_item_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(meshlet_work_item_buffer_); meshlet_work_item_buffer_=nullptr; return false; }
             meshlet_work_item_addr_ =
                 buffer_manager_->GetDeviceBufferAddressAligned16(meshlet_work_item_handle_).Resolve();
 
@@ -1606,12 +1610,12 @@ namespace hgl::ecs
                 VkDeviceSize(kMeshletWorkItemCountSlotBytes) * HGL_FRAME_SLOT_TOTAL,
                 VkDeviceSize(kMeshletWorkItemCountSlotBytes) * HGL_FRAME_SLOT_TOTAL,
                 count_init,
-                graph::BufferAllocPolicy::Auto,
-                graph::SharingMode::Exclusive);
+                vk::BufferAllocPolicy::Auto,
+                vk::SharingMode::Exclusive);
             if (!meshlet_work_item_count_buffer_)
                 return false;
             meshlet_work_item_count_handle_ = buffer_manager_->RegisterDeviceBuffer(meshlet_work_item_count_buffer_);
-            if (!meshlet_work_item_count_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(meshlet_work_item_count_buffer_); meshlet_work_item_count_buffer_=nullptr; return false; }
+            if (!meshlet_work_item_count_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(meshlet_work_item_count_buffer_); meshlet_work_item_count_buffer_=nullptr; return false; }
             meshlet_work_item_count_addr_ =
                 buffer_manager_->GetDeviceBufferAddressAligned16(meshlet_work_item_count_handle_).Resolve();
         }
@@ -1619,7 +1623,7 @@ namespace hgl::ecs
         {
             const VkDeviceSize item_bytes =
                 VkDeviceSize(kLateMeshletWorkItemCapacity)
-                * sizeof(graph::ssbo::MeshletWorkItem);
+                * sizeof(scene::ssbo::MeshletWorkItem);
             const VkDeviceSize work_item_bytes =
                 item_bytes * VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
             hgl::ValueArray<hgl::uint8> work_item_init;
@@ -1635,11 +1639,11 @@ namespace hgl::ecs
                     | VK_BUFFER_USAGE_TRANSFER_DST_BIT
                     | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                 work_item_bytes,work_item_bytes,work_item_init.GetData(),
-                graph::BufferAllocPolicy::Auto,graph::SharingMode::Exclusive);
+                vk::BufferAllocPolicy::Auto,vk::SharingMode::Exclusive);
             if(!late_meshlet_work_item_buffer_)
                 return false;
             late_meshlet_work_item_handle_ = buffer_manager_->RegisterDeviceBuffer(late_meshlet_work_item_buffer_);
-            if (!late_meshlet_work_item_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(late_meshlet_work_item_buffer_); late_meshlet_work_item_buffer_=nullptr; return false; }
+            if (!late_meshlet_work_item_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(late_meshlet_work_item_buffer_); late_meshlet_work_item_buffer_=nullptr; return false; }
             late_meshlet_work_item_addr_ =
                 buffer_manager_->GetDeviceBufferAddressAligned16(late_meshlet_work_item_handle_).Resolve();
 
@@ -1660,11 +1664,11 @@ namespace hgl::ecs
                     | VK_BUFFER_USAGE_TRANSFER_DST_BIT
                     | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                 count_bytes,count_bytes,count_init.GetData(),
-                graph::BufferAllocPolicy::Auto,graph::SharingMode::Exclusive);
+                vk::BufferAllocPolicy::Auto,vk::SharingMode::Exclusive);
             if(!late_meshlet_work_item_count_buffer_)
                 return false;
             late_meshlet_work_item_count_handle_ = buffer_manager_->RegisterDeviceBuffer(late_meshlet_work_item_count_buffer_);
-            if (!late_meshlet_work_item_count_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(late_meshlet_work_item_count_buffer_); late_meshlet_work_item_count_buffer_=nullptr; return false; }
+            if (!late_meshlet_work_item_count_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(late_meshlet_work_item_count_buffer_); late_meshlet_work_item_count_buffer_=nullptr; return false; }
             late_meshlet_work_item_count_addr_ =
                 buffer_manager_->GetDeviceBufferAddressAligned16(late_meshlet_work_item_count_handle_).Resolve();
         }
@@ -1679,18 +1683,18 @@ namespace hgl::ecs
                     | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
                     | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                 diagnostic_bytes, diagnostic_bytes, nullptr,
-                graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+                vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
             if (!cull_diagnostic_buffer_)
                 return false;
             cull_diagnostic_handle_ = buffer_manager_->RegisterDeviceBuffer(cull_diagnostic_buffer_);
-            if (!cull_diagnostic_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(cull_diagnostic_buffer_); cull_diagnostic_buffer_=nullptr; return false; }
+            if (!cull_diagnostic_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(cull_diagnostic_buffer_); cull_diagnostic_buffer_=nullptr; return false; }
             cull_diagnostic_addr_ =
                 buffer_manager_->GetDeviceBufferAddressAligned16(cull_diagnostic_handle_).Resolve();
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if (ULRE_DEBUG_ON(DebugBridge))
             {
                 cull_diagnostic_capture_id_ =
-                    graph::DebugCaptureQueue::RegisterBuffer(
+                    vk::DebugCaptureQueue::RegisterBuffer(
                         cull_diagnostic_buffer_,
                         "GPUCullSystem.CullDiagnostic");
                 if (!cull_diagnostic_capture_id_)
@@ -1733,19 +1737,19 @@ namespace hgl::ecs
         batch_tag_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.BatchTag", batch_usage,
             tag_slot_bytes * batch_slots, tag_slot_bytes * batch_slots, tag_init.data(),
-            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+            vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
         if (!batch_tag_buffer_) return false;
         batch_tag_handle_ = buffer_manager_->RegisterDeviceBuffer(batch_tag_buffer_);
-        if (!batch_tag_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(batch_tag_buffer_); batch_tag_buffer_=nullptr; return false; }
+        if (!batch_tag_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(batch_tag_buffer_); batch_tag_buffer_=nullptr; return false; }
         batch_tag_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(batch_tag_handle_).Resolve();
 
         batch_info_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.BatchInfo", batch_usage,
             info_slot_bytes * batch_slots, info_slot_bytes * batch_slots, zero_init.data(),
-            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+            vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
         if (!batch_info_buffer_) return false;
         batch_info_handle_ = buffer_manager_->RegisterDeviceBuffer(batch_info_buffer_);
-        if (!batch_info_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(batch_info_buffer_); batch_info_buffer_=nullptr; return false; }
+        if (!batch_info_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(batch_info_buffer_); batch_info_buffer_=nullptr; return false; }
         batch_info_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(batch_info_handle_).Resolve();
 
         // ⚠ 必带 INDIRECT_BUFFER：本缓冲当 `vkCmdDrawMeshTasksIndirectCountEXT` 的
@@ -1755,10 +1759,10 @@ namespace hgl::ecs
             "GPUCullSystem.BatchCounter",
             batch_usage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             counter_slot_bytes * batch_slots, counter_slot_bytes * batch_slots, counter_zero_init.data(),
-            graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+            vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
         if (!batch_counter_buffer_) return false;
         batch_counter_handle_ = buffer_manager_->RegisterDeviceBuffer(batch_counter_buffer_);
-        if (!batch_counter_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(batch_counter_buffer_); batch_counter_buffer_=nullptr; return false; }
+        if (!batch_counter_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(batch_counter_buffer_); batch_counter_buffer_=nullptr; return false; }
         batch_counter_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(batch_counter_handle_).Resolve();
 
         GLogInfo(u8"[GPUCullSystem] T3i batch buffers ready: tag=%p info=%p counter=%p（slots=%u, max_batches=%u）",
@@ -1766,7 +1770,7 @@ namespace hgl::ecs
                  uint32_t(HGL_FRAME_SLOT_TOTAL), kMaxBatches);
 
         // ── T3.1：GPU 模型展开竞技场（按帧槽分份；CPU 每帧写当前槽）──
-        // 槽内容 = 头部（`graph::ModelExpansionArena`）+ 实体桶组基址表（u32 一行）。
+        // 槽内容 = 头部（`scene::ModelExpansionArena`）+ 实体桶组基址表（u32 一行）。
         {
             const VkDeviceSize arena_slot_bytes = kExpansionSlotBytes;
             const VkDeviceSize arena_bytes = arena_slot_bytes * VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
@@ -1781,14 +1785,14 @@ namespace hgl::ecs
                 uint32_t *table = reinterpret_cast<uint32_t *>(
                     slot_base + size_t(kExpansionHeaderBytes));
 
-                for (uint32_t r = 0; r < graph::kModelExpansionMaxBucketBaseRows; ++r)
-                    table[r] = graph::kModelExpansionInvalidBucketBase;
+                for (uint32_t r = 0; r < scene::kModelExpansionMaxBucketBaseRows; ++r)
+                    table[r] = scene::kModelExpansionInvalidBucketBase;
 
                 auto *group_table = reinterpret_cast<math::Vector4u *>(
                     slot_base + size_t(kExpansionGroupBucketOffset));
 
-                for (uint32_t r = 0; r < graph::kModelExpansionMaxGroupBucketSlots; ++r)
-                    group_table[r] = {graph::kModelExpansionInvalidBucketBase, 0u, 0u, 0u};
+                for (uint32_t r = 0; r < scene::kModelExpansionMaxGroupBucketSlots; ++r)
+                    group_table[r] = {scene::kModelExpansionInvalidBucketBase, 0u, 0u, 0u};
             }
 
             expansion_arena_buffer_ = device_->CreateBuffer(
@@ -1796,18 +1800,18 @@ namespace hgl::ecs
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
                     | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
                 arena_bytes, arena_bytes, arena_init.data(),
-                graph::BufferAllocPolicy::Auto, graph::SharingMode::Exclusive);
+                vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
             if (!expansion_arena_buffer_) return false;
             expansion_arena_handle_ = buffer_manager_->RegisterDeviceBuffer(expansion_arena_buffer_);
-            if (!expansion_arena_handle_.IsValid()) { hgl::graph::BufferLifecycleAccess::Destroy(expansion_arena_buffer_); expansion_arena_buffer_=nullptr; return false; }
+            if (!expansion_arena_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(expansion_arena_buffer_); expansion_arena_buffer_=nullptr; return false; }
             expansion_arena_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(expansion_arena_handle_).Resolve();
 
             model_group_routes.Create();
 
             GLogInfo(u8"[GPUCullSystem] T3.1 model expansion arena ready: addr=%p（slots=%u, slot_bytes=%llu, bucket_base_rows=%u, group_slots=%u）",
                      (void*)expansion_arena_addr_, uint32_t(HGL_FRAME_SLOT_TOTAL),
-                     (unsigned long long)arena_slot_bytes, graph::kModelExpansionMaxBucketBaseRows,
-                     graph::kModelExpansionMaxGroupBucketSlots);
+                     (unsigned long long)arena_slot_bytes, scene::kModelExpansionMaxBucketBaseRows,
+                     scene::kModelExpansionMaxGroupBucketSlots);
         }
 
         auto *graphics_context = context_
@@ -1817,7 +1821,7 @@ namespace hgl::ecs
                               ? graphics_context->GetGlobalSSBOBufferRegistry()
                               : nullptr;
         const auto *model_part_pool = global_registry
-                                    ? global_registry->GetPool(graph::GlobalSSBOType::ModelPartPool)
+                                    ? global_registry->GetPool(scene::GlobalSSBOType::ModelPartPool)
                                     : nullptr;
         if(!model_part_pool)
         {
@@ -1919,7 +1923,7 @@ namespace hgl::ecs
 
         if (!submission_succeeded)
         {
-            graph::DebugCaptureQueue::FailQueued(
+            vk::DebugCaptureQueue::FailQueued(
                 cull_diagnostic_capture_id_, "submission_failed");
             if (has_run
                 && (snapshot.status == CullDiagnosticStatus::Running
@@ -1941,7 +1945,7 @@ namespace hgl::ecs
 
             device_->WaitIdle();
             CullDiagnosticGPUBufferHeader header;
-            if (!graph::ReadbackBuffer(
+            if (!scene::ReadbackBuffer(
                     cull_diagnostic_buffer_,
                     capture.buffer_offset,
                     sizeof(header),
@@ -1983,7 +1987,7 @@ namespace hgl::ecs
             const VkDeviceSize record_bytes =
                 VkDeviceSize(header.count) * sizeof(CullDiagnosticGPURecord);
             if (record_bytes != 0u
-                && !graph::ReadbackBuffer(
+                && !scene::ReadbackBuffer(
                     cull_diagnostic_buffer_,
                     capture.buffer_offset + sizeof(header),
                     record_bytes,
@@ -2136,7 +2140,7 @@ namespace hgl::ecs
             has_run && capture.resource_id != 0u
                 ? capture.frame_serial
                 : frame_serial;
-        graph::DebugCaptureQueue::ProcessBuffer(
+        vk::DebugCaptureQueue::ProcessBuffer(
             cull_diagnostic_capture_id_,
             cull_diagnostic_buffer_,
             ++cull_diagnostic_capture_serial_,
@@ -2151,11 +2155,11 @@ namespace hgl::ecs
         {
             if (capture.request_id != 0u)
             {
-                graph::DebugCaptureQueue::Result capture_result;
-                if (!graph::DebugCaptureQueue::GetResult(
+                vk::DebugCaptureQueue::Result capture_result;
+                if (!vk::DebugCaptureQueue::GetResult(
                         capture.request_id, capture_result)
                     || capture_result.state
-                        != graph::DebugCaptureQueue::State::Succeeded)
+                        != vk::DebugCaptureQueue::State::Succeeded)
                 {
                     diagnostic.Fail(
                         run_id, CullDiagnosticError::GPUIncomplete);
@@ -2190,7 +2194,7 @@ namespace hgl::ecs
         }
 
         uint8_t *base = static_cast<uint8_t *>(dst);
-        graph::ModelExpansionArena arena{};
+        scene::ModelExpansionArena arena{};
 
         uint32_t l2w_base = 0;
         uint32_t prev_l2w_base = 0;
@@ -2212,16 +2216,16 @@ namespace hgl::ecs
 
         // 无 L2W 展开段 ⇒ 关掉展开（否则 shader 会往段外写矩阵 = 越界写）。
         arena.flags = (model_expansion_enabled_ && l2w_capacity > 0)
-                          ? graph::kModelExpansionFlagEnabled : 0u;
+                          ? scene::kModelExpansionFlagEnabled : 0u;
 #if ULRE_ENABLE_DEBUG_VIEW
-        if (graph::DebugViewState::GetRequestedMode()
-            == graph::mtl::DebugViewMode::CullIdentity)
-            arena.flags |= graph::kModelExpansionFlagCullBypass;
+        if (vk::DebugViewState::GetRequestedMode()
+            == ::hgl::mtl::DebugViewMode::CullIdentity)
+            arena.flags |= scene::kModelExpansionFlagCullBypass;
 #endif
         arena.flags |= cull_diagnostic_flags_ | cull_fault_env_mask_;
         arena.l2w_base_row      = l2w_base;
         arena.l2w_row_capacity  = l2w_capacity;
-        arena.bucket_base_count = graph::kModelExpansionMaxBucketBaseRows;
+        arena.bucket_base_count = scene::kModelExpansionMaxBucketBaseRows;
         arena.bucket_base_addr  = expansion_arena_addr_
                                 + uint64_t(slot) * uint64_t(kExpansionSlotBytes)
                                 + uint64_t(kExpansionHeaderBytes);
@@ -2233,7 +2237,7 @@ namespace hgl::ecs
         arena.part_history_read_addr = part_history_buffer_.GetReadAddress();
         arena.part_history_write_addr = part_history_buffer_.GetWriteAddress();
         arena.history_flags = part_history_buffer_.IsHistoryValid()
-                                ? graph::kModelExpansionHistoryFlagValid
+                                ? scene::kModelExpansionHistoryFlagValid
                                 : 0u;
         arena.late_l2w_base_row = late_l2w_base;
         arena.shadow_l2w_base_row = shadow_l2w_base;
@@ -2243,7 +2247,7 @@ namespace hgl::ecs
             arena.late_meshlet_work_items_addr =
                 late_meshlet_work_item_addr_
                 + VkDeviceSize(slot) * VkDeviceSize(kLateMeshletWorkItemCapacity)
-                    * sizeof(graph::ssbo::MeshletWorkItem);
+                    * sizeof(scene::ssbo::MeshletWorkItem);
         }
         if(late_meshlet_work_item_count_addr_)
         {
@@ -2257,12 +2261,12 @@ namespace hgl::ecs
         // 实体桶组基址表（整表上传：32 KB/槽，且内容逐帧重写 ⇒ 不做脏区间跟踪）
         if (const uint32_t *src = model_group_routes.BucketBaseData())
             std::memcpy(base + kExpansionHeaderBytes, src,
-                        size_t(graph::kModelExpansionMaxBucketBaseRows) * sizeof(uint32_t));
+                        size_t(scene::kModelExpansionMaxBucketBaseRows) * sizeof(uint32_t));
 
         // 二级组路由表（每槽 16 B，同样整表上传）
         if (const auto *src = model_group_routes.GroupRouteData())
             std::memcpy(base + kExpansionGroupBucketOffset, src,
-                        size_t(graph::kModelExpansionMaxGroupBucketSlots) * sizeof(math::Vector4u));
+                        size_t(scene::kModelExpansionMaxGroupBucketSlots) * sizeof(math::Vector4u));
 
         buffer_manager_->UnmapDeviceBuffer(expansion_arena_handle_);
     }
@@ -2526,12 +2530,12 @@ namespace hgl::ecs
 
         // 按该命令的确切 token 收敛：在飞提交有限等待，历史记录回收后由统一
         // 完成判定器核验身份与已证明水位，不能仅凭当前 fence 槽状态判断历史提交。
-        const graph::FrameDiag settle = SettleComputeSubmission(cull_cmds_[slot],
+        const vk::FrameDiag settle = SettleComputeSubmission(cull_cmds_[slot],
                                                                cull_queue_,
                                                                cull_submit_tokens_[slot],
                                                                true);
-        if(graph::FrameSubmitStatus::Ok!=settle.status
-           && graph::FrameSubmitStatus::Already!=settle.status)
+        if(vk::FrameSubmitStatus::Ok!=settle.status
+           && vk::FrameSubmitStatus::Already!=settle.status)
         {
             GLogError(u8"[GPUCullSystem] cannot settle cull slot=%u fence_slot=%u submit=%llu: %s",
                       slot, cull_cmd_fence_slots_[slot],
@@ -2544,37 +2548,37 @@ namespace hgl::ecs
         return true;
     }
 
-    void GPUCullSystem::RecordCullDispatchUses(graph::VulkanCmdBuffer *cmd)
+    void GPUCullSystem::RecordCullDispatchUses(vk::VulkanCmdBuffer *cmd)
     {
         if (!cmd || !buffer_manager_)
             return;
 
         // cull 写入的输出表。
-        RecordComputeUse(cmd,buffer_manager_,visible_indices_handle_,graph::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,indirect_commands_handle_,graph::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,draw_count_handle_,graph::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,l2w_out_handle_,graph::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,cmds_out_handle_,graph::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,mtl_out_handle_,graph::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,batch_counter_handle_,graph::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,visible_indices_handle_,vk::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,indirect_commands_handle_,vk::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,draw_count_handle_,vk::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,l2w_out_handle_,vk::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,cmds_out_handle_,vk::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,mtl_out_handle_,vk::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,batch_counter_handle_,vk::ResourceUsage::Write);
 
         // Cluster meshlet 展开的输出表（§83.2/§83.4）：工作项与计数由 meshlet 展开核写入。
         // 句柄无效（未启用 meshlet）时 RecordComputeUse 自动跳过。
-        RecordComputeUse(cmd,buffer_manager_,meshlet_work_item_handle_,graph::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,meshlet_work_item_count_handle_,graph::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,late_meshlet_work_item_handle_,graph::ResourceUsage::Write);
-        RecordComputeUse(cmd,buffer_manager_,late_meshlet_work_item_count_handle_,graph::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,meshlet_work_item_handle_,vk::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,meshlet_work_item_count_handle_,vk::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,late_meshlet_work_item_handle_,vk::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,late_meshlet_work_item_count_handle_,vk::ResourceUsage::Write);
 
         // cull 读取的输入表（CPU 侧 arena / staging 产出，dispatch 只消费）。
-        RecordComputeUse(cmd,buffer_manager_,batch_tag_handle_,graph::ResourceUsage::Read);
-        RecordComputeUse(cmd,buffer_manager_,batch_info_handle_,graph::ResourceUsage::Read);
-        RecordComputeUse(cmd,buffer_manager_,custom_data_out_handle_,graph::ResourceUsage::Read);
-        RecordComputeUse(cmd,buffer_manager_,expansion_arena_handle_,graph::ResourceUsage::Read);
+        RecordComputeUse(cmd,buffer_manager_,batch_tag_handle_,vk::ResourceUsage::Read);
+        RecordComputeUse(cmd,buffer_manager_,batch_info_handle_,vk::ResourceUsage::Read);
+        RecordComputeUse(cmd,buffer_manager_,custom_data_out_handle_,vk::ResourceUsage::Read);
+        RecordComputeUse(cmd,buffer_manager_,expansion_arena_handle_,vk::ResourceUsage::Read);
         // 深度遮挡测试按帧读 HZB Mip 链；该表的 Write 由 HZB 压缩站点自行登记。
-        RecordComputeUse(cmd,buffer_manager_,hzb_depth_handle_,graph::ResourceUsage::Read);
+        RecordComputeUse(cmd,buffer_manager_,hzb_depth_handle_,vk::ResourceUsage::Read);
     }
 
-    bool GPUCullSystem::RecordInlineMainCull(graph::RenderCmdBuffer *cmd,
+    bool GPUCullSystem::RecordInlineMainCull(vk::RenderCmdBuffer *cmd,
                                              const CullPhaseMode phase_mode)
     {
         if(!cmd || !cmd->IsBegin())
@@ -2701,7 +2705,7 @@ namespace hgl::ecs
                                       command_offset,command_bytes);
         }
 
-        graph::DeviceBuffer *work_item_count_buffer =
+        vk::DeviceBuffer *work_item_count_buffer =
             output_stream == CullOutputStream::MainLate
                 ? late_meshlet_work_item_count_buffer_
                 : meshlet_work_item_count_buffer_;
@@ -2839,10 +2843,10 @@ namespace hgl::ecs
         const VkQueue queue = device_->GetGraphicsQueue();
         const uint64_t world_id = context_->Runner().GetRenderDiagnosticWorldID();
 
-        auto publish = [&](const uint64_t capture_id,graph::DeviceBuffer *buffer,uint64_t &serial)
+        auto publish = [&](const uint64_t capture_id,vk::DeviceBuffer *buffer,uint64_t &serial)
         {
             if(capture_id && buffer)
-                graph::DebugCaptureQueue::ProcessBuffer(
+                vk::DebugCaptureQueue::ProcessBuffer(
                     capture_id,buffer,++serial,queue,submission_succeeded,world_id,frame_serial);
         };
 
@@ -2867,7 +2871,7 @@ namespace hgl::ecs
 
         // L2W 展开段矩阵表：指针每帧由 WriteModelExpansionArena 取得，注册只做一次。
         if(!l2w_data_capture_id_ && l2w_data_buffer_)
-            l2w_data_capture_id_ = graph::DebugCaptureQueue::RegisterBuffer(
+            l2w_data_capture_id_ = vk::DebugCaptureQueue::RegisterBuffer(
                 l2w_data_buffer_, "ECS.LocalToWorld");
         publish(l2w_data_capture_id_,l2w_data_buffer_,l2w_data_capture_serial_);
 #else
@@ -2910,7 +2914,7 @@ namespace hgl::ecs
 
         // 命令缓冲按帧槽取用（T3g：环一次建好，这里只重录——旧版每帧 Create 是泄漏）
         const uint32_t batch_slot = frame_slot % HGL_FRAME_SLOT_TOTAL;
-        graph::ComputeCmdBuffer *cmd = cull_cmds_[batch_slot];
+        vk::ComputeCmdBuffer *cmd = cull_cmds_[batch_slot];
         if (!cmd) return;
 
         // Frame-slot reuse must wait for the submission that last used this exact cmd.
@@ -2922,7 +2926,7 @@ namespace hgl::ecs
                       cull_cmd_fence_slots_[batch_slot]);
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(draw_count_capture_id_)
-                graph::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"frame_unavailable");
+                vk::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"frame_unavailable");
 #endif
             return;
         }
@@ -3010,15 +3014,15 @@ namespace hgl::ecs
 
                 uint32_t diagnostic_flags = 0u;
                 if (diagnostic_request->execution == CullDiagnosticExecution::Baseline)
-                    diagnostic_flags = graph::kModelExpansionFlagCullBypass;
+                    diagnostic_flags = scene::kModelExpansionFlagCullBypass;
                 else if (target_stage != 0u)
                 {
                     diagnostic_flags =
                         (diagnostic_request->execution == CullDiagnosticExecution::Isolated
-                         ? graph::kModelExpansionFlagDiagnosticIsolated
-                         : graph::kModelExpansionFlagDiagnosticCumulative);
+                         ? scene::kModelExpansionFlagDiagnosticIsolated
+                         : scene::kModelExpansionFlagDiagnosticCumulative);
                     diagnostic_flags |= target_stage
-                        << graph::kModelExpansionDiagnosticStageShift;
+                        << scene::kModelExpansionDiagnosticStageShift;
                 }
 
                 const uint32_t recorded_diagnostic_stages =
@@ -3030,19 +3034,19 @@ namespace hgl::ecs
                     | CullDiagnosticStageMask(CullDiagnosticFilterStage::S8MeshletHiZ);
                 if ((diagnostic_request->stage_mask
                      & recorded_diagnostic_stages) != 0u)
-                    diagnostic_flags |= graph::kModelExpansionFlagDiagnosticRecords;
+                    diagnostic_flags |= scene::kModelExpansionFlagDiagnosticRecords;
 
                 diagnostic_flags |= diagnostic_request->fault_mask
-                    & (graph::kModelExpansionFlagFaultWrongZComparison
-                        | graph::kModelExpansionFlagFaultShrinkBounds
-                        | graph::kModelExpansionFlagFaultReverseCone
-                        | graph::kModelExpansionFlagFaultForceHZBMiss
-                        | graph::kModelExpansionFlagFaultForceMip0
-                        | graph::kModelExpansionFlagFaultWrongIdentity
-                        | graph::kModelExpansionFlagFaultWrongWorldTransform);
+                    & (scene::kModelExpansionFlagFaultWrongZComparison
+                        | scene::kModelExpansionFlagFaultShrinkBounds
+                        | scene::kModelExpansionFlagFaultReverseCone
+                        | scene::kModelExpansionFlagFaultForceHZBMiss
+                        | scene::kModelExpansionFlagFaultForceMip0
+                        | scene::kModelExpansionFlagFaultWrongIdentity
+                        | scene::kModelExpansionFlagFaultWrongWorldTransform);
 
                 if ((diagnostic_flags
-                     & graph::kModelExpansionFlagDiagnosticRecords) != 0u
+                     & scene::kModelExpansionFlagDiagnosticRecords) != 0u
                     && cull_diagnostic_capture_id_ == 0u)
                 {
                     diagnostic.Fail(
@@ -3087,7 +3091,7 @@ namespace hgl::ecs
                       frame_slot,batch_slot,(void*)(VkCommandBuffer)*cmd);
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(draw_count_capture_id_)
-                graph::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
+                vk::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
 #endif
             return;
         }
@@ -3222,21 +3226,21 @@ namespace hgl::ecs
             static bool s_shadowcull_point_registered=false;
             if(!s_shadowcull_point_registered)
             {
-                graph::DebugSnapshotQueue::PointCapability capability{};
+                vk::DebugSnapshotQueue::PointCapability capability{};
                 ::snprintf(capability.pass,sizeof(capability.pass),"%s","ShadowCull");
                 capability.before_supported=true;
                 capability.after_supported=true;
-                capability.pass_type=graph::DebugSnapshotQueue::PassType::Compute;
-                capability.pass_source=graph::DebugSnapshotQueue::PassSource::Independent;
+                capability.pass_type=vk::DebugSnapshotQueue::PassType::Compute;
+                capability.pass_source=vk::DebugSnapshotQueue::PassSource::Independent;
                 capability.owner_world=0;
-                graph::DebugSnapshotQueue::RegisterPoint(capability);
+                vk::DebugSnapshotQueue::RegisterPoint(capability);
                 s_shadowcull_point_registered=true;
             }
         }
 
         // P3：独立 ShadowCull 嵌套帧作用域——复用 runner 已 PrepareFrame 的 world/epoch/serial。
         // 无活跃请求或 DebugBridge 关闭时返回 0，边界钩子随之空转（零 GPU 工作）。
-        const uint64_t snapshot_token = graph::DebugSnapshotGPU::BeginFrame(
+        const uint64_t snapshot_token = vk::DebugSnapshotGPU::BeginFrame(
             context_->Runner().GetRenderDiagnosticWorldID(),
             context_->Runner().GetCaptureEpochID(),
             context_->Runner().FrameCache().frame_serial,
@@ -3244,7 +3248,7 @@ namespace hgl::ecs
 #endif
 
 #if ULRE_ENABLE_PROFILING
-        graph::GpuQueryProfiler *query_profiler = graph::GpuQueryProfiler::GetActive();
+        vk::GpuQueryProfiler *query_profiler = vk::GpuQueryProfiler::GetActive();
         if(query_profiler)
             query_profiler->PassBegin(*cmd,"ShadowCull",0,0);
 #endif
@@ -3267,7 +3271,7 @@ namespace hgl::ecs
         uint32_t group_count = (entity_count + kWorkGroupSize - 1) / kWorkGroupSize;
         // P3：independent before_dispatch 边界——明确标记的 dispatch 前（清零/准备可能已执行）。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        graph::DebugSnapshotGPU::RecordIndependentBefore(cmd,"ShadowCull",0);
+        vk::DebugSnapshotGPU::RecordIndependentBefore(cmd,"ShadowCull",0);
 #endif
         RecordCullDispatchUses(cmd);
         cmd->Dispatch(group_count, 1, 1);
@@ -3284,7 +3288,7 @@ namespace hgl::ecs
 
         // P3：independent after_dispatch 边界——同次 dispatch 及必要写入依赖之后、End/Submit 之前。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        graph::DebugSnapshotGPU::RecordIndependentAfter(cmd,"ShadowCull",0);
+        vk::DebugSnapshotGPU::RecordIndependentAfter(cmd,"ShadowCull",0);
 #endif
 
 #if ULRE_ENABLE_PROFILING
@@ -3298,14 +3302,14 @@ namespace hgl::ecs
                                && (frame_slot < HGL_FRAME_SLOT_MAIN);
 #if ULRE_ENABLE_DEBUG_BRIDGE
         bool hzb_diagnostic_dispatch = false;
-        const bool has_capture_req = is_main_pass && ULRE_DEBUG_ON(DebugBridge) && hzb_capture_id_ && graph::DebugCaptureQueue::HasQueued(hzb_capture_id_);
+        const bool has_capture_req = is_main_pass && ULRE_DEBUG_ON(DebugBridge) && hzb_capture_id_ && vk::DebugCaptureQueue::HasQueued(hzb_capture_id_);
         const bool need_hzb = is_main_pass && has_capture_req;
         if (need_hzb && EnsureHZBResources())
         {
             if (!hzb_compute_pipeline_ && !CreateHZBComputePipeline())
             {
                 if (has_capture_req)
-                    graph::DebugCaptureQueue::FailQueued(hzb_capture_id_, "hzb_pipeline_unavailable");
+                    vk::DebugCaptureQueue::FailQueued(hzb_capture_id_, "hzb_pipeline_unavailable");
             }
             else
             {
@@ -3323,7 +3327,7 @@ namespace hgl::ecs
                     if (dispatched)
                         hzb_diagnostic_dispatch = true;
                     else
-                        graph::DebugCaptureQueue::FailQueued(hzb_capture_id_, "hzb_dispatch_unavailable");
+                        vk::DebugCaptureQueue::FailQueued(hzb_capture_id_, "hzb_dispatch_unavailable");
                 }
             }
         }
@@ -3339,8 +3343,8 @@ namespace hgl::ecs
             cmd->ConfirmUseDiscard("cull-end-failed");
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(draw_count_capture_id_)
-                graph::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
-            graph::DebugSnapshotGPU::OnRecordAborted(snapshot_token);
+                vk::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
+            vk::DebugSnapshotGPU::OnRecordAborted(snapshot_token);
 #endif
             return;
         }
@@ -3348,7 +3352,7 @@ namespace hgl::ecs
         // 提交即返回（T3g：删 WaitLastSubmitFence——旧版每帧同步等待 = 流水线自杀；
         // 生产路径不需要 CPU 侧知道结果，接管 guard 用 dispatch_count_ 纯 CPU 判据）
         const uint32_t submit_fence_slot=cull_queue_->GetCurrentFenceIndex();
-        graph::GpuSubmissionToken cull_token;
+        vk::GpuSubmissionToken cull_token;
         if(!cull_queue_->Submit(cmd, nullptr, 0, nullptr, 0, &cull_token))
         {
             GLogError(u8"[GPUCullSystem] command buffer submit failed frame=%u slot=%u cmd=%p dispatch_count=%llu",
@@ -3356,14 +3360,14 @@ namespace hgl::ecs
                       static_cast<unsigned long long>(dispatch_count_));
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(draw_count_capture_id_)
-                graph::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
-            graph::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,false);
-            graph::DebugSnapshotGPU::EndFrame(snapshot_token);
+                vk::DebugCaptureQueue::FailQueued(draw_count_capture_id_,"submission_failed");
+            vk::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,false);
+            vk::DebugSnapshotGPU::EndFrame(snapshot_token);
 #endif
             // 未提交成功 ⇒ 用途没有对应的在飞提交，丢弃以免阻塞后续重录。
             cmd->RequestUseDiscard("cull-submit-failed");
             cmd->ConfirmUseDiscard("cull-submit-failed");
-            cull_submit_tokens_[batch_slot] = graph::GpuSubmissionToken{};
+            cull_submit_tokens_[batch_slot] = vk::GpuSubmissionToken{};
             cull_cmd_submitted_[batch_slot] = false;
             return;
         }
@@ -3375,10 +3379,10 @@ namespace hgl::ecs
         cull_submit_tokens_[batch_slot]=cull_token;
         // P3：独立 ShadowCull 提交证据绑定 + 嵌套作用域收口（外层帧上下文由 runner 统一收口）。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        graph::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,true,&cull_token);
-        graph::DebugSnapshotGPU::EndFrame(snapshot_token);
+        vk::DebugSnapshotGPU::OnSubmit(cmd,cull_queue_,true,&cull_token);
+        vk::DebugSnapshotGPU::EndFrame(snapshot_token);
         if (hzb_diagnostic_dispatch)
-            graph::DebugCaptureQueue::ProcessBuffer(hzb_capture_id_, hzb_depth_buffer_,
+            vk::DebugCaptureQueue::ProcessBuffer(hzb_capture_id_, hzb_depth_buffer_,
                                                     ++hzb_capture_serial_,
                                                     static_cast<VkQueue>(*cull_queue_), true,
                                                     context_->Runner().GetRenderDiagnosticWorldID(),
@@ -3519,7 +3523,7 @@ namespace hgl::ecs
             ValueArray<uint32_t> counters;
             counters.Resize(static_cast<int>(total_counter_bytes / sizeof(uint32_t)));
 
-            if (graph::ReadbackBuffer(batch_counter_buffer_, 0, total_counter_bytes, counters.GetData()))
+            if (scene::ReadbackBuffer(batch_counter_buffer_, 0, total_counter_bytes, counters.GetData()))
             {
                 for (uint32_t s = 0; s < HGL_FRAME_SLOT_TOTAL; ++s)
                 {
@@ -3560,7 +3564,7 @@ namespace hgl::ecs
             // 而 BatchLayoutStaging::Row 必须与 GLSL 逐字段同序同型（字段数受门对拍）⇒ 不加成员函数
             std::vector<BatchLayoutStaging::Row> infos(size_t(kArenaPasses) * kBatchBlockStride);
 
-            if (graph::ReadbackBuffer(batch_info_buffer_, VkDeviceSize(current_slot) * slot_info_bytes,
+            if (scene::ReadbackBuffer(batch_info_buffer_, VkDeviceSize(current_slot) * slot_info_bytes,
                                       slot_info_bytes, infos.data()))
             {
                 for (uint32_t p = 0; p < kArenaPasses; ++p)
@@ -3584,7 +3588,7 @@ namespace hgl::ecs
             ValueArray<uint32_t> tags;
             tags.Resize(kArenaPasses * kMaxVisibleEntities);
 
-            if (graph::ReadbackBuffer(batch_tag_buffer_, VkDeviceSize(current_slot) * slot_tag_bytes,
+            if (scene::ReadbackBuffer(batch_tag_buffer_, VkDeviceSize(current_slot) * slot_tag_bytes,
                                       slot_tag_bytes, tags.GetData()))
             {
                 for (uint32_t p = 0; p < kArenaPasses; ++p)
@@ -3621,7 +3625,7 @@ namespace hgl::ecs
         {
             constexpr uint32_t kDumpCmds = 8;
             VkDrawMeshTasksIndirectCommandEXT cmds[kDumpCmds] = {};
-            if (graph::ReadbackBuffer(device_, buffer_manager_->GetIndirectVkBuffer(indirect_commands_handle_), 0,
+            if (scene::ReadbackBuffer(device_, buffer_manager_->GetIndirectVkBuffer(indirect_commands_handle_), 0,
                                       sizeof(cmds), cmds))
             {
                 for (uint32_t i = 0; i < kDumpCmds; ++i)

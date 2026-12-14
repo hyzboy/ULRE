@@ -2,7 +2,8 @@
 #define HGL_GRAPH_VULKAN_FRAMEBUFFER_INCLUDE
 
 #include<hgl/vk/VKRenderPass.h>
-namespace hgl::graph{
+#include<hgl/vk/VkCompatGraphTypes.h>
+namespace hgl::vk{
 class Framebuffer
 {
     VkDevice device;
@@ -16,7 +17,7 @@ class Framebuffer
 
 private:
 
-    friend class RenderTargetManager;
+    friend class ::hgl::scene::RenderTargetManager;
 
     Framebuffer(VkDevice,VkFramebuffer,const VkExtent2D &,RenderPass *,uint32_t color_count,bool depth);
 
@@ -37,5 +38,5 @@ public:
 };//class Framebuffer
 
 using FBO=Framebuffer;
-}//namespace hgl::graph
+}//namespace hgl::vk
 #endif//HGL_GRAPH_VULKAN_FRAMEBUFFER_INCLUDE

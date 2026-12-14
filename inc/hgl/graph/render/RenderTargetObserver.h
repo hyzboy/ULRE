@@ -1,10 +1,12 @@
 #pragma once
 
-#include <stdint.h>
+#include<hgl/graph/SceneCompat.h>
 
-namespace hgl::graph
+#include <stdint.h>
+#include <hgl/vk/VkFwd.h>
+
+namespace hgl::scene
 {
-    class IRenderTarget;
 
     class RenderTargetObserver
     {

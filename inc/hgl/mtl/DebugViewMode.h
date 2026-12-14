@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/CoreType.h>
 #include<hgl/type/EnumUtil.h>
 #include<hgl/type/String.h>
@@ -39,7 +41,7 @@
 // 世界坐标默认由同帧深度与 inverse_vp 反投影。`WorldPosition` 是可选的
 // RGBA32F 输出，用于按需直接采样和与深度反投影交叉验证；其实际误差取决于
 // shader/interpolation 精度及距离，不承诺固定物理误差。
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     enum class DebugViewMode : uint8
     {
@@ -91,4 +93,4 @@ namespace hgl::graph::mtl
     bool BuildDebugViewRecipe(DebugViewMode mode,
                               const MaterialRecipe *base_recipe,
                               MaterialRecipe &out_recipe);
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

@@ -68,3 +68,5 @@ namespace hgl
         }
     }
 }//namespace hgl
+
+#include<hgl/vk/VkCompat.h>

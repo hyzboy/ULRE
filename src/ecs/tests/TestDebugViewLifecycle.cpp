@@ -11,22 +11,24 @@
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/io/event/KeyboardEvent.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 int main()
 {
     using hgl::ecs::DebugViewController;
     using hgl::ecs::ECSContext;
     using hgl::ecs::ViewModeSystem;
-    using hgl::graph::mtl::DebugViewMode;
-    using hgl::graph::mtl::MaterialDomain;
-    using hgl::graph::mtl::MaterialRecipe;
-    using hgl::graph::mtl::ResolvedMaterial;
-    using hgl::graph::mtl::ResolveMaterialFromRecipe;
-    using hgl::graph::mtl::ResolveMaterialRenderState;
-    using hgl::graph::mtl::BuildDebugViewRecipe;
-    using hgl::graph::mtl::GetDebugViewCompileDefine;
-    using hgl::graph::mtl::GetDebugViewModeName;
-    using hgl::graph::mtl::ParseDebugViewMode;
-    using hgl::graph::mtl::DebugViewModeCount;
+    using hgl::mtl::DebugViewMode;
+    using hgl::mtl::MaterialDomain;
+    using hgl::mtl::MaterialRecipe;
+    using hgl::mtl::ResolvedMaterial;
+    using hgl::mtl::ResolveMaterialFromRecipe;
+    using hgl::mtl::ResolveMaterialRenderState;
+    using hgl::mtl::BuildDebugViewRecipe;
+    using hgl::mtl::GetDebugViewCompileDefine;
+    using hgl::mtl::GetDebugViewModeName;
+    using hgl::mtl::ParseDebugViewMode;
+    using hgl::mtl::DebugViewModeCount;
 
     DebugViewMode parsed_mode=DebugViewMode::Off;
     if(hgl::strcmp(GetDebugViewModeName(DebugViewMode::MeshletID),"meshlet")!=0
@@ -49,45 +51,45 @@ int main()
         return 24;
 
     int owner=0,other_owner=0;
-    hgl::graph::DebugViewState::RequestMode(DebugViewMode::WorldPosition);
-    hgl::graph::DebugViewState::SetStatus(&owner,DebugViewMode::WorldNormal,42,3,"test_error",5);
-    hgl::graph::DebugViewState::ClearStatus(&other_owner,true);
-    if(hgl::graph::DebugViewState::GetRequestedMode()!=DebugViewMode::WorldPosition
-       || hgl::graph::DebugViewState::GetAppliedMode()!=DebugViewMode::WorldNormal
-       || hgl::graph::DebugViewState::GetTargetID()!=42
-       || hgl::graph::DebugViewState::GetTrackedCount()!=5)
+    hgl::vk::DebugViewState::RequestMode(DebugViewMode::WorldPosition);
+    hgl::vk::DebugViewState::SetStatus(&owner,DebugViewMode::WorldNormal,42,3,"test_error",5);
+    hgl::vk::DebugViewState::ClearStatus(&other_owner,true);
+    if(hgl::vk::DebugViewState::GetRequestedMode()!=DebugViewMode::WorldPosition
+       || hgl::vk::DebugViewState::GetAppliedMode()!=DebugViewMode::WorldNormal
+       || hgl::vk::DebugViewState::GetTargetID()!=42
+       || hgl::vk::DebugViewState::GetTrackedCount()!=5)
         return 13;
-    hgl::graph::DebugViewState::ClearStatus(&owner,true);
-    if(hgl::graph::DebugViewState::GetRequestedMode()!=DebugViewMode::Off
-       || hgl::graph::DebugViewState::GetAppliedMode()!=DebugViewMode::Off
-       || hgl::graph::DebugViewState::GetTargetID()!=0
-       || hgl::graph::DebugViewState::GetTrackedCount()!=0)
+    hgl::vk::DebugViewState::ClearStatus(&owner,true);
+    if(hgl::vk::DebugViewState::GetRequestedMode()!=DebugViewMode::Off
+       || hgl::vk::DebugViewState::GetAppliedMode()!=DebugViewMode::Off
+       || hgl::vk::DebugViewState::GetTargetID()!=0
+       || hgl::vk::DebugViewState::GetTrackedCount()!=0)
         return 14;
 
     // D1(U11)：`cull_identity` 首错发生在建目标/批次阶段时，`SetStatus(Off, error)`
     // 会把 requested 复位；下一帧 Off 路径的 ClearStatus 又抹掉 error 与 target_id，
     // 桥接侧只能看到 off/0 而丢失原因。last_error 必须活过逐帧清理，直到下次成功。
-    hgl::graph::DebugViewState::RequestMode(DebugViewMode::CullIdentity);
-    hgl::graph::DebugViewState::SetStatus(&owner,DebugViewMode::Off,0,0,"identity_format_unavailable");
-    if(hgl::graph::DebugViewState::GetLastError()==nullptr
-       || hgl::strcmp(hgl::graph::DebugViewState::GetLastError(),
+    hgl::vk::DebugViewState::RequestMode(DebugViewMode::CullIdentity);
+    hgl::vk::DebugViewState::SetStatus(&owner,DebugViewMode::Off,0,0,"identity_format_unavailable");
+    if(hgl::vk::DebugViewState::GetLastError()==nullptr
+       || hgl::strcmp(hgl::vk::DebugViewState::GetLastError(),
                       "identity_format_unavailable")!=0)
         return 28;
-    hgl::graph::DebugViewState::ClearStatus(&owner,false);
-    if(hgl::graph::DebugViewState::GetTargetID()!=0
-       || hgl::strcmp(hgl::graph::DebugViewState::GetLastError(),
+    hgl::vk::DebugViewState::ClearStatus(&owner,false);
+    if(hgl::vk::DebugViewState::GetTargetID()!=0
+       || hgl::strcmp(hgl::vk::DebugViewState::GetLastError(),
                       "identity_format_unavailable")!=0)
         return 29;
     {
-        const hgl::AnsiString json=hgl::graph::DebugViewState::GetStatusJSON();
+        const hgl::AnsiString json=hgl::vk::DebugViewState::GetStatusJSON();
         if(json.FindString(hgl::AnsiString("\"last_error\":\"identity_format_unavailable\""))<0)
             return 30;
     }
-    hgl::graph::DebugViewState::SetStatus(&owner,DebugViewMode::CullIdentity,9,1,nullptr,3);
-    if(hgl::graph::DebugViewState::GetLastError()!=nullptr
-       || hgl::graph::DebugViewState::GetTargetID()!=9)
+    hgl::vk::DebugViewState::SetStatus(&owner,DebugViewMode::CullIdentity,9,1,nullptr,3);
+    if(hgl::vk::DebugViewState::GetLastError()!=nullptr
+       || hgl::vk::DebugViewState::GetTargetID()!=9)
         return 31;
-    hgl::graph::DebugViewState::ClearStatus(&owner,true);
+    hgl::vk::DebugViewState::ClearStatus(&owner,true);
 
     MaterialRecipe coverage;
     coverage.domain=MaterialDomain::StandardOpaque;

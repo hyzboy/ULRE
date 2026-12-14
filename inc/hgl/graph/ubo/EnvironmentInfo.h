@@ -1,11 +1,13 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/BufferAnnotation.h>
 #include<hgl/graph/ubo/AmbientEnvInfo.h>
 #include<hgl/graphics/contracts/EnvironmentProfile.h>   // EnvProfileID：后端无关契约
 #include<cstdint>
 
-namespace hgl::graph
+namespace hgl::scene
 {
 
     /**
@@ -32,4 +34,4 @@ namespace hgl::graph
 
         // 预留：FogInfo fog; ...
     };
-}//namespace hgl::graph
+}//namespace hgl::scene

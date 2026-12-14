@@ -45,6 +45,8 @@
 #include<glm/glm.hpp>
 #include<cstring>
 
+
+
 namespace hgl::ecs
 {
     using namespace hgl::ecs::detail::render_collect;
@@ -83,7 +85,7 @@ namespace hgl::ecs
             if (!pool || !dev)
                 return false;
 
-            const_cast<graph::Geometry *>(asset->GetGeometry())->EnsureMeshDrawParams(pool,dev);
+            const_cast<scene::Geometry *>(asset->GetGeometry())->EnsureMeshDrawParams(pool,dev);
 
             if (geometry_comp->GetGeometryID() == 0)
             {
@@ -122,7 +124,7 @@ namespace hgl::ecs
 
             const GPUModelRefComponent *ref = entity->GetComponent<GPUModelRefComponent>();
 
-            return ref && ref->GetTemplateID() != graph::ssbo::kInvalidModelTemplateID;
+            return ref && ref->GetTemplateID() != scene::ssbo::kInvalidModelTemplateID;
         }
 
         /// 实体 + 世界 ⇒ 收集策略（表是唯一判据）
@@ -275,7 +277,7 @@ namespace hgl::ecs
             // 若在 ModelTemplateMaterialTable 中已注册绑定（自包含 Shading Groups），或无 GeometryData，
             // 则其部件几何与材质常驻 GPU SSBO，无需参与单图元 slot 预扫描。
             const GPUModelRefComponent *scan_model_ref = entity->GetComponent<GPUModelRefComponent>();
-            if (scan_model_ref && scan_model_ref->GetTemplateID() != graph::ssbo::kInvalidModelTemplateID)
+            if (scan_model_ref && scan_model_ref->GetTemplateID() != scene::ssbo::kInvalidModelTemplateID)
             {
                 const ModelTemplateMaterialTable *template_mat_table = world->RenderData().TemplateMaterials();
                 const bool has_template_binding = template_mat_table && template_mat_table->FindBinding(scan_model_ref->GetTemplateID()) != nullptr;
@@ -299,7 +301,7 @@ namespace hgl::ecs
                 ? runtime_table->Get(material_slot.row)
                 : nullptr;
 
-            const graph::ShaderProgram *forward_program =
+            const vk::ShaderProgram *forward_program =
                 GetForwardProgram(GetVariantTable(world), material_row);
 
             const bool runtime_rows =
@@ -372,10 +374,10 @@ namespace hgl::ecs
         auto& cache = world->Runner().FrameCache();
         cache.cameraInfo = cameraInfo;
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        hgl::graph::FrameDebugger::SetCameraSnapshot(cameraInfo);
+        hgl::vk::FrameDebugger::SetCameraSnapshot(cameraInfo);
 #endif
         if(!world->Runner().PassScope().IsShadowPass())
-            if(auto *swapchain=dynamic_cast<hgl::graph::SwapchainRenderTarget *>(world->Environment().GetRenderTarget()))
+            if(auto *swapchain=dynamic_cast<hgl::vk::SwapchainRenderTarget *>(world->Environment().GetRenderTarget()))
                 swapchain->RecordCaptureCamera(cameraInfo);
 
         // P1：每 pass 一次资格判定（只统计，不改变本帧任何行为）。

@@ -3,7 +3,7 @@
 
 #include <cstdint>
 
-namespace hgl { namespace graph { namespace layout {
+namespace hgl { namespace scene { namespace layout {
 
     // Per-unique-char info (16 bytes, std430) -> GPU SSBO binding 14
     struct TextCharInfo
@@ -119,6 +119,6 @@ namespace hgl { namespace graph { namespace layout {
     static_assert(sizeof(CharStyle) == 40, "CharStyle 必须与 GLSL CharStyleData 一致（40B）");
     static_assert(sizeof(CharInstance) == 12, "CharInstance 必须与 GLSL CharInstanceData 一致（12B，alignas(4)）");
 
-}}}// namespace hgl::graph::layout
+}}}// namespace hgl::scene::layout
 
 #endif

@@ -2,8 +2,9 @@
 
 #include<hgl/type/String.h>
 #include<hgl/sync/Mutex.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
 enum class RenderHealthSeverity : uint32_t
 {
@@ -35,4 +36,6 @@ public:
     static const RenderHealthAlert *Get(uint32_t index);
     static AnsiString GetStatusJSON();
 };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

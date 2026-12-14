@@ -10,6 +10,7 @@
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/sync/Atomic.h>
 #include<hgl/type/Smart.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
 namespace hgl{
 /**
@@ -19,7 +20,7 @@ namespace hgl{
 template<typename Tag, typename Payload> class ResourceControlStore;
 }//namespace hgl
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 class BufferOwner;
 
@@ -258,7 +259,7 @@ public:
 
     /**
      * 绑定句柄表身份。**只由登记事务在 `CommitRegistration` 成功后调用**
-     * （生产路径见 `hgl::graph::CommitBufferRegistration`，工厂与调用方共用同一函数）。
+     * （生产路径见 `hgl::scene::CommitBufferRegistration`，工厂与调用方共用同一函数）。
      *
      * 一次性写入：同值重复调用幂等返回 true（因此工厂内部绑定后调用方再绑一次无害）；
      * 换值重绑直接拒绝并返回 false —— 若允许改绑，旧句柄的所有持有者会在毫无察觉的
@@ -319,7 +320,7 @@ public:
 
     /**
      * 盖入登记所在控制存储的弱引用。**只由登记事务调用**
-     * （生产路径见 `hgl::graph::CommitBufferRegistration`，与 `BindHandle` 同处提交点）。
+     * （生产路径见 `hgl::scene::CommitBufferRegistration`，与 `BindHandle` 同处提交点）。
      *
      * 一次性写入：已有值时保持不变并返回 false —— 换表意味着句柄身份与解析后端脱节，
      * 视图会拿着 A 表的租约去 B 表归还。未登记（无令牌）时也返回 false。
@@ -422,4 +423,6 @@ public:
 
 };//class BufferOwner
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

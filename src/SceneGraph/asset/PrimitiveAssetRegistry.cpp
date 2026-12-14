@@ -9,7 +9,9 @@
 #include<hgl/log/Log.h>
 #include<hgl/utf.h>
 
-namespace hgl::graph
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::scene
 {
     namespace
     {
@@ -93,7 +95,7 @@ namespace hgl::graph
             return(nullptr);
         }
 
-        const mtl::MaterialRecipe *surface_recipe=
+        const ::hgl::mtl::MaterialRecipe *surface_recipe=
             recipe_registry->FindByName(spec.recipe_name.c_str());
 
         if(!surface_recipe)
@@ -124,7 +126,7 @@ namespace hgl::graph
 
         for(PrimitiveVariantSpec *variant_spec:spec.extra_variants)
         {
-            const mtl::MaterialRecipe *recipe=
+            const ::hgl::mtl::MaterialRecipe *recipe=
                 recipe_registry->FindByName(variant_spec->recipe_name.c_str());
 
             if(!recipe)
@@ -628,4 +630,4 @@ namespace hgl::graph
         // 已归还借用的条目在此收敛（先摘边、再销毁）。
         ReapDeferredEntries();
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

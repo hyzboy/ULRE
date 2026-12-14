@@ -1,7 +1,8 @@
 ﻿#include<hgl/vk/VKDebugUtils.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 DebugUtils *CreateDebugUtils(VkDevice device)
 {
     DebugUtilsFunction duf;
@@ -87,4 +88,4 @@ void DebugUtils::CmdInsert(VkCommandBuffer cmd_buf,const char *name,const Color4
 
     duf.CmdInsert(cmd_buf,&label);
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

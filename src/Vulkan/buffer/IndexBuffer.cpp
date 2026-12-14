@@ -6,8 +6,9 @@
 #include<hgl/log/Log.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include"BufferPolicyResolve.h"
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 const bool VulkanDevice::IsSupport(const IndexType &type)const
 {
@@ -117,4 +118,4 @@ IndexBuffer *VulkanDevice::CreateIBO(IndexType index_type,uint32_t count,const v
     return CreateIBO(ObjectNameBuilder("IBO"), index_type, count, data, policy, sharing_mode, update_class, loc);
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

@@ -32,10 +32,12 @@
 
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace
 {
     using namespace hgl;
-    using namespace hgl::graph::mtl;
+    using namespace hgl::mtl;
 
     int g_failed = 0;
     int g_checks = 0;
@@ -116,7 +118,7 @@ namespace
         "alpha_cutoff = 0.5\n";
 
     bool RegisterRecipe(MaterialRecipeRegistry &registry,
-                        hgl::graph::TextureManager &tm,
+                        hgl::scene::TextureManager &tm,
                         MaterialRecipeHandle &out_handle)
     {
         if (!registry.RegisterRecipeSource(OS_TEXT("mrl-test"),
@@ -137,7 +139,7 @@ namespace
     // ── MR-1：有在世份额 ⇒ 退休必须等待 ────────────────────────────────────
     void TestSharesBlockRetirement()
     {
-        hgl::graph::TextureManager tm(nullptr);
+        hgl::scene::TextureManager tm(nullptr);
         MaterialRecipeRegistry registry;
         ResourceHolderRegistry<MaterialRecipeTag> holders;
 
@@ -180,7 +182,7 @@ namespace
     // ── MR-2：无份额 ⇒ 一次泵动即退休 ──────────────────────────────────────
     void TestRetirementWithoutShares()
     {
-        hgl::graph::TextureManager tm(nullptr);
+        hgl::scene::TextureManager tm(nullptr);
         MaterialRecipeRegistry registry;
         ResourceHolderRegistry<MaterialRecipeTag> holders;
 
@@ -206,7 +208,7 @@ namespace
     // ── MR-3：未注入份额注册表时，退休走同一条路（份额门自动放行）──────────
     void TestRetirementWithoutRegistry()
     {
-        hgl::graph::TextureManager tm(nullptr);
+        hgl::scene::TextureManager tm(nullptr);
         MaterialRecipeRegistry registry;
 
         MaterialRecipeHandle handle;
@@ -230,7 +232,7 @@ namespace
     // ── MR-4：Clear() 之后份额必须失效，且在世计数归零（不得泄漏容量）──────
     void TestClearInvalidatesShares()
     {
-        hgl::graph::TextureManager tm(nullptr);
+        hgl::scene::TextureManager tm(nullptr);
         MaterialRecipeRegistry registry;
         ResourceHolderRegistry<MaterialRecipeTag> holders;
 
@@ -270,7 +272,7 @@ namespace
     // ── MR-5：无效/未受理的退休请求必须 fail-closed ────────────────────────
     void TestRejectsInvalidRequests()
     {
-        hgl::graph::TextureManager tm(nullptr);
+        hgl::scene::TextureManager tm(nullptr);
         MaterialRecipeRegistry registry;
 
         Check(registry.RequestRelease(MaterialRecipeHandle()) == RetireAcceptStatus::RejectedInvalid,
@@ -300,7 +302,7 @@ namespace
     // ── MR-9：无退休意图的最后归还不得销毁资产（fix-last-return-intent）───
     void TestLastReturnWithoutIntent()
     {
-        hgl::graph::TextureManager tm(nullptr);
+        hgl::scene::TextureManager tm(nullptr);
         MaterialRecipeRegistry registry;
         ResourceHolderRegistry<MaterialRecipeTag> holders;
 

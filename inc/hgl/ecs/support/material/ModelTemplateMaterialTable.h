@@ -11,7 +11,12 @@
 #include <hgl/util/hash/FNV1a.h>
 #include <cstdint>
 
-namespace hgl::graph { class GeometryVertexFormat; class GlobalSSBOBufferRegistry; }
+namespace hgl::scene
+{
+    class GeometryVertexFormat;
+    class GlobalSSBOBufferRegistry;
+}
+
 
 namespace hgl::ecs
 {
@@ -67,7 +72,7 @@ namespace hgl::ecs
         ValueArray<uint32_t> slot_count;    ///< 组内各 bucket_slot 在单实例中出现的部件次数
         ValueArray<uint32_t> slot_meshlet_counts; ///< 各 bucket_slot 几何体的 Meshlet 数量
         bool casts_shadow = true;           ///< 组内是否存在 CanCastShadow 部件
-        const graph::GeometryVertexFormat *vertex_format = nullptr; ///< Borrowed from the retained geometry asset.
+        const scene::GeometryVertexFormat *vertex_format = nullptr; ///< Borrowed from the retained geometry asset.
         graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
         uint32_t synced_material_id = uint32_t(-1); ///< 上次同步至 GPU 部件行的 material_id
         uint32_t synced_texture_id = uint32_t(-1);  ///< 上次同步至 GPU 部件行的 texture_id
@@ -180,10 +185,10 @@ namespace hgl::ecs
         TemplateRenderBinding *FindBindingRaw(uint32_t template_id) const;
 
         /// 模板行号身份的来源（世界 → 图形上下文 → 全局 SSBO 注册表；未就绪为 nullptr）
-        const graph::GlobalSSBOBufferRegistry *ResolveTemplateIdentitySource() const;
+        const scene::GlobalSSBOBufferRegistry *ResolveTemplateIdentitySource() const;
 
         /// 同源的非 const 入口（发行份额需要，c44）
-        graph::GlobalSSBOBufferRegistry *ResolveTemplateIdentityOwner();
+        scene::GlobalSSBOBufferRegistry *ResolveTemplateIdentityOwner();
 
     public:
         explicit ModelTemplateMaterialTable(WorldRenderData *data = nullptr) : render_data(data) {}
@@ -234,6 +239,6 @@ namespace hgl::ecs
         void CollectRetiredTemplates();        // Partial cleanup is possible on failure; failed bindings remain for retry.
         bool Clear();
         // The supplied registry must own every retained GPU-row identity.
-        bool Clear(graph::GlobalSSBOBufferRegistry *registry);
+        bool Clear(scene::GlobalSSBOBufferRegistry *registry);
     };
 }

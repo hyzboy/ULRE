@@ -1,9 +1,13 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 /**
  * Graph-level forward declarations that are not part of Vulkan-specific headers.
  */
-namespace hgl::graph
+namespace hgl::graph { struct CameraInfo; }   // CMMath 提供，属图形契约层
+
+namespace hgl::scene
 {
     class GraphModule;
 
@@ -17,7 +21,6 @@ namespace hgl::graph
 
     class TileData;
 
-    struct CameraInfo;
     struct Camera;
 
     class RenderCollector;

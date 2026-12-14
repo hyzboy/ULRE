@@ -1,9 +1,11 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/CoreType.h>
 #include <cstdint>
 
-namespace hgl::graph
+namespace hgl::scene
 {
 #pragma pack(push, 4)
     /**

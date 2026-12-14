@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/type/StrChar.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/ManagedArray.h>
@@ -15,7 +17,7 @@
 
 using namespace hgl;
 
-namespace hgl::graph
+namespace hgl::scene
 {
     constexpr int TEXT_SDF_SPREAD=8;      ///<SDF距离场传播半径(象素)，同时作为勾边宽度的上限
 
@@ -451,4 +453,4 @@ namespace hgl::graph
     * @param size 字体象素高度
     */
     FontSourceLease CreateCJKFontSource(const os_char *latin_font,const os_char *cjk_font,const uint32_t size);
-}//namespace hgl::graph
+}//namespace hgl::scene

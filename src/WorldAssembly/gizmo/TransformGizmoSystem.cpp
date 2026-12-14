@@ -1,4 +1,5 @@
 #include<hgl/world/assembly/gizmo/TransformGizmoSystem.h>
+#include <hgl/vk/VkFwd.h>
 #include"Gizmo.h"
 #include"GizmoInternal.h"
 #include"GizmoResource.h"
@@ -11,7 +12,12 @@
 #include<hgl/graph/ubo/ViewportInfo.h>
 #include<hgl/io/event/KeyboardEvent.h>
 
-namespace hgl::graph{
+namespace hgl::graph
+{
+struct ViewportInfo;
+}
+
+namespace hgl::world{
 
 namespace
 {
@@ -240,4 +246,4 @@ void TransformGizmoSystem::Update(float)
     UpdateTransformGizmo(gizmo, frame_input);
 }
 
-}//namespace hgl::graph
+}//namespace hgl::world

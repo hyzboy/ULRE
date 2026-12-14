@@ -2,8 +2,9 @@
 
 #include<hgl/type/String.h>
 #include<hgl/util/json/JsonTool.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph::debug_bridge
+namespace hgl::vk::debug_bridge
 {
     /**
      * Debug Bridge 内部 JSON 文本互转辅助。
@@ -32,4 +33,4 @@ namespace hgl::graph::debug_bridge
             return value;
         return nlohmann::json{{"valid",false},{"error","internal_json_parse_error"}};
     }
-}//namespace hgl::graph::debug_bridge
+}//namespace hgl::vk::debug_bridge

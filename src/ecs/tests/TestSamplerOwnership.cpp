@@ -33,6 +33,8 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
+
+
 namespace
 {
     using namespace hgl;
@@ -249,7 +251,7 @@ namespace
         Check(SegmentContains(cpp, "SamplerSlotMap::CloseResult SamplerManager::CloseAll", "\n}",
                               "delete alive[i];"),
               "SM-6 移交载荷逐条销毁（三种结论下都要处置）");
-        Check(SegmentContains(cpp, "void SamplerManager::Release()", "}//namespace hgl::graph",
+        Check(SegmentContains(cpp, "void SamplerManager::Release()", "}//namespace hgl::scene",
                               "DrainDeferredDestroy();"),
               "SM-6 释放尾段收割已归还的推迟载荷");
         Check(CountOccurrences(cpp, "sampler_slots.TryCloseAndTakeAlive(") == 1,

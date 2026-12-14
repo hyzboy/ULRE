@@ -4,7 +4,9 @@
 #include <hgl/log/Log.h>
 #include <hgl/utf.h>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     namespace
     {
@@ -102,4 +104,4 @@ namespace hgl::graph::mtl
         return hgl::asset::AssetFactory::Instance().Unregister(
             hgl::asset::AssetType::MaterialData);
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

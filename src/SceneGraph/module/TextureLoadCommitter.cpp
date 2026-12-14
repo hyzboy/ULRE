@@ -3,7 +3,9 @@
 #include<hgl/log/Log.h>
 #include<hgl/utf.h>
 
-namespace hgl::graph
+
+
+namespace hgl::scene
 {
     uint64 TextureLoadCommitter::CommitTexture2D(const LoadedFile *file,
                                                 bool auto_mipmaps,
@@ -116,4 +118,4 @@ namespace hgl::graph
 
         return(task_id);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

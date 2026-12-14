@@ -9,7 +9,7 @@
 
 using namespace hgl;
 using namespace hgl::ecs;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 constexpr uint SCREEN_WIDTH=2560;
 constexpr uint SCREEN_HEIGHT=1440;
@@ -61,7 +61,7 @@ protected:
         para.text_direction = layout::TextDirection::Vertical;
         text_comp->SetParagraphStyle(para);
 
-        hgl::graph::layout::CharStyle cs{};
+        hgl::scene::layout::CharStyle cs{};
 
         cs.text_color = Color4ub(255, 255, 255, 255).packUnorm4x8();   // 白（packUnorm4x8 序）
 

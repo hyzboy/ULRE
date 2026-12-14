@@ -1,10 +1,14 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/tile/TileData.h>
 #include<hgl/graph/font/FontSource.h>
 #include<hgl/type/RefObjectPool.h>
 
-namespace hgl::graph
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene
 {
     using TileResPool=RefObjectPool<u32char,TileObject *>;
 
@@ -62,4 +66,4 @@ namespace hgl::graph
         bool Registry(TileUVFloatMap &,U32CharSet &chars_sets);                                 ///<注册要使用的字符
         void Unregistry(const std::vector<u32char> &);                                            ///<注销要使用的字符
     };//class TileFont
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -1,14 +1,18 @@
 ﻿#pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include "Gizmo.h"
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl::graph
 {
-    class PrimitiveAsset;
-    namespace mtl
-    {
-        struct MaterialRecipe;
-    }
+struct ViewportInfo;
+}
+
+namespace hgl::world
+{
+    
     // Global resident state for gizmo system
     struct GizmoSystemResidentState
     {
@@ -88,13 +92,12 @@ namespace hgl::graph
     void ForceReleaseGizmoSystemResources();
     bool IsGizmoSystemResourcesResident();
 
-    struct GlobalSSBOBinding;
 
-    const mtl::MaterialRecipe *GetGizmoRecipe3D();
-    const mtl::MaterialRecipe *GetGizmoRecipe3D(const GizmoColor &color);
+    const ::hgl::mtl::MaterialRecipe *GetGizmoRecipe3D();
+    const ::hgl::mtl::MaterialRecipe *GetGizmoRecipe3D(const GizmoColor &color);
     const GlobalSSBOBinding *GetGizmoColorBinding(const GizmoColor &color);
     const PrimitiveAsset *GetGizmoMeshAsset(const GizmoShape &shape);
 
     // 辅助函数
     hgl::ecs::Entity *GetGizmoRootEntity(const GizmoECS *gizmo);
-    }//namespace hgl::graph
+    }//namespace hgl::world

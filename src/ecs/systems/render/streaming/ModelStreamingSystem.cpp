@@ -17,6 +17,8 @@
 #include<hgl/log/Log.h>
 #include<hgl/utf.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace hgl::ecs
 {
     namespace
@@ -127,7 +129,7 @@ namespace hgl::ecs
         if (!context)
             return;
 
-        if (graph::GraphicsContext *gc = context->Environment().GetGraphicsContext())
+        if (scene::GraphicsContext *gc = context->Environment().GetGraphicsContext())
             gc->PumpMaterialAsyncLoadLane();
     }
 
@@ -138,13 +140,13 @@ namespace hgl::ecs
         if (!context || !stream)
             return;
 
-        graph::GraphicsContext *gc = context->Environment().GetGraphicsContext();
+        scene::GraphicsContext *gc = context->Environment().GetGraphicsContext();
 
         if (!gc)
             return;
 
         // 身份解析只为确认「这条流对应的资产还在表里」；解析不到就没有同目录可扇出。
-        graph::ModelAssetRegistry *registry = graph::GetDefaultModelAssetRegistry();
+        scene::ModelAssetRegistry *registry = scene::GetDefaultModelAssetRegistry();
         if (!registry || !registry->BorrowModelAsset(stream->handle))
             return;
 
@@ -164,7 +166,7 @@ namespace hgl::ecs
             OSString located = pack_path;
             if (asset::AssetURI::Parse(pack_path).IsMounted())
             {
-                if (!graph::ResolveAssetPhysicalPath(pack_path, located)
+                if (!scene::ResolveAssetPhysicalPath(pack_path, located)
                     || located.IsEmpty())
                     return;
             }
@@ -175,7 +177,7 @@ namespace hgl::ecs
         if (scene_dir.IsEmpty())
             return;
 
-        graph::mtl::MaterialAsyncLoadLane *lane = gc->GetMaterialAsyncLoadLane();
+        ::hgl::mtl::MaterialAsyncLoadLane *lane = gc->GetMaterialAsyncLoadLane();
 
         if (!lane)
             return;             ///< 起不了线程 ⇒ 退回同步装载，行为与门禁之前一致
@@ -190,9 +192,9 @@ namespace hgl::ecs
                   scene_dir.c_str(), recipes);
     }
 
-    void ModelStreamingSystem::SetBuildSettings(const graph::GeometryVertexFormat &gvf,
-                                                const graph::mtl::MaterialRecipe *default_recipe,
-                                                const graph::mtl::MaterialRecipe *const *recipe_table,
+    void ModelStreamingSystem::SetBuildSettings(const scene::GeometryVertexFormat &gvf,
+                                                const ::hgl::mtl::MaterialRecipe *default_recipe,
+                                                const ::hgl::mtl::MaterialRecipe *const *recipe_table,
                                                 uint32_t recipe_table_count,
                                                 const OSString &base_dir,
                                                 bool auto_scene_materials)
@@ -213,7 +215,7 @@ namespace hgl::ecs
 
         if (!load_manager)
         {
-            if (graph::GraphicsContext *gc = context->Environment().GetGraphicsContext())
+            if (scene::GraphicsContext *gc = context->Environment().GetGraphicsContext())
                 load_manager = gc->GetLoadedFileManager();
         }
 
@@ -238,7 +240,7 @@ namespace hgl::ecs
             return nullptr;
 
         for (AssetStream *stream : streams)
-            if (stream && stream->request.GetState() == graph::ModelStreamingState::Loading
+            if (stream && stream->request.GetState() == scene::ModelStreamingState::Loading
                      && stream->request.GetRequestID() == request_id)
                 return stream;
 
@@ -288,21 +290,21 @@ namespace hgl::ecs
         return stream;
     }
 
-    void ModelStreamingSystem::CountPrimitives(const graph::ModelAssetContent &content,
+    void ModelStreamingSystem::CountPrimitives(const scene::ModelAssetContent &content,
                                                int &total,
                                                int &ready,
                                                int &failed,
-                                               graph::GeometryAssetRegistry *geometry_registry)
+                                               scene::GeometryAssetRegistry *geometry_registry)
     {
         total  = 0;
         ready  = 0;
         failed = 0;
 
-        for (const graph::PrimitiveAsset &primitive : content.assets)
+        for (const scene::PrimitiveAsset &primitive : content.assets)
         {
             ++total;
 
-            if (graph::IsPrimitiveGeometryReady(primitive, geometry_registry))
+            if (scene::IsPrimitiveGeometryReady(primitive, geometry_registry))
             {
                 ++ready;
                 continue;
@@ -345,7 +347,7 @@ namespace hgl::ecs
 
     void ModelStreamingSystem::PruneStreams()
     {
-        graph::ModelAssetRegistry *registry = graph::GetDefaultModelAssetRegistry();
+        scene::ModelAssetRegistry *registry = scene::GetDefaultModelAssetRegistry();
 
         if (!registry)
         {
@@ -387,7 +389,7 @@ namespace hgl::ecs
 
     void ModelStreamingSystem::AcquireOneFrame()
     {
-        graph::ModelAssetRegistry *registry = graph::GetDefaultModelAssetRegistry();
+        scene::ModelAssetRegistry *registry = scene::GetDefaultModelAssetRegistry();
 
         if (!registry)
             return;
@@ -396,9 +398,9 @@ namespace hgl::ecs
         {
             // 没有几何顶点格式与配方就无法解析 —— 与其画出一个空场景，
             // 不如把原因写进句柄，调用方一眼能看出是「忘了配置」。
-            for (graph::ModelAsset *asset : registry->GetAssets())
+            for (scene::ModelAsset *asset : registry->GetAssets())
             {
-                if (asset && asset->GetState() == graph::ModelAssetState::Unloaded)
+                if (asset && asset->GetState() == scene::ModelAssetState::Unloaded)
                     asset->Fail("场景流送系统尚未配置几何顶点格式 / 材质配方（SetBuildSettings）");
             }
 
@@ -407,12 +409,12 @@ namespace hgl::ecs
 
         int submitted = 0;
 
-        for (graph::ModelAsset *asset : registry->GetAssets())
+        for (scene::ModelAsset *asset : registry->GetAssets())
         {
             if (submitted >= kMaxSubmitPerFrame)
                 break;
 
-            if (!asset || asset->GetState() != graph::ModelAssetState::Unloaded)
+            if (!asset || asset->GetState() != scene::ModelAssetState::Unloaded)
                 continue;
 
             AssetStream *stream = EnsureStream(registry->HandleOf(asset),
@@ -441,7 +443,7 @@ namespace hgl::ecs
             OSString                 key_path = ToOSString(uri_text.c_str());
             io::AsyncFileByteSource *source   = nullptr;
 
-            if (graph::ResolveAssetPhysicalPath(key_path, physical_path))
+            if (scene::ResolveAssetPhysicalPath(key_path, physical_path))
             {
                 key_path = physical_path;           // 裸路径通道：查表键就是真实文件
             }
@@ -451,7 +453,7 @@ namespace hgl::ecs
                                                                     asset::AssetType::Model);
 
                 OSString route;                     // 挂载根只用于选物理盘；取不到
-                graph::GetAssetMountRoot(uri.pack_name, route);   // 就退回默认通道
+                scene::GetAssetMountRoot(uri.pack_name, route);   // 就退回默认通道
 
                 source = new asset::AssetURIByteSource(route, uri);
             }
@@ -519,13 +521,13 @@ namespace hgl::ecs
     bool ModelStreamingSystem::AdvanceOne(AssetStream *stream)
     {
         // 身份 → 载荷：整段推进期间持租约（推进里会改资产状态、登记计划单与产物）。
-        graph::ModelAssetRegistry *registry = graph::GetDefaultModelAssetRegistry();
+        scene::ModelAssetRegistry *registry = scene::GetDefaultModelAssetRegistry();
 
-        graph::ModelAssetRegistry::ModelAssetBorrow asset_borrow =
+        scene::ModelAssetRegistry::ModelAssetBorrow asset_borrow =
             registry ? registry->BorrowModelAsset(stream->handle)
-                     : graph::ModelAssetRegistry::ModelAssetBorrow();
+                     : scene::ModelAssetRegistry::ModelAssetBorrow();
 
-        graph::ModelAsset *asset = asset_borrow ? asset_borrow.Get() : nullptr;
+        scene::ModelAsset *asset = asset_borrow ? asset_borrow.Get() : nullptr;
 
         if (!asset)
             return true;                    ///< 身份已失效：本流收口（PruneStreams 会清掉）
@@ -535,21 +537,21 @@ namespace hgl::ecs
             return true;
 
         // 4c 安全门禁（§23.3）：就绪判定经代际句柄作用域借用，注册表取自系统上下文。
-        graph::GeometryAssetRegistry *geometry_registry = nullptr;
+        scene::GeometryAssetRegistry *geometry_registry = nullptr;
         if (context)
-            if (graph::GraphicsContext *gc = context->Environment().GetGraphicsContext())
+            if (scene::GraphicsContext *gc = context->Environment().GetGraphicsContext())
                 geometry_registry = gc->GetGeometryAssetRegistry();
 
-        graph::ModelAssetState state = asset->GetState();
+        scene::ModelAssetState state = asset->GetState();
 
-        if (state == graph::ModelAssetState::Failed)
+        if (state == scene::ModelAssetState::Failed)
             return true;
 
-        if (state == graph::ModelAssetState::Unloaded)
+        if (state == scene::ModelAssetState::Unloaded)
             return false;                   ///< 还没轮到它
 
         // ── 阶段 B-1：读盘完成 ⇒ 用同一份字节建计划单（不再读第二遍盘） ──────
-        if (state == graph::ModelAssetState::Loading)
+        if (state == scene::ModelAssetState::Loading)
         {
             if (stream->request.HasFailed())
             {
@@ -560,10 +562,10 @@ namespace hgl::ecs
             if (!stream->request.IsReady())
                 return false;               ///< 还在读
 
-            graph::ModelLoadPlan plan;
+            scene::ModelLoadPlan plan;
             AnsiString           plan_error;
 
-            if (!graph::BuildModelLoadPlanFromBytes(asset->GetURI(),
+            if (!scene::BuildModelLoadPlanFromBytes(asset->GetURI(),
                                                     stream->request.GetPackBytes(),
                                                     stream->request.GetPackSize(),
                                                     plan,
@@ -595,7 +597,7 @@ namespace hgl::ecs
         // ── 阶段 B-2：解析产物（图元 + 节点树） ───────────────────────────────
         if (!stream->content_built)
         {
-            if (state == graph::ModelAssetState::Failed)
+            if (state == scene::ModelAssetState::Failed)
                 return true;
 
             // 配方门禁：等场景目录的配方在后台落地。`Build()` 之后紧接着的材质
@@ -604,7 +606,7 @@ namespace hgl::ecs
             //
             // 车道起不了 / 目录不可枚举 / 调用方关掉预载时这一步立刻放行。
             if (settings.preload_scene_recipes && context)
-                if (graph::GraphicsContext *gc = context->Environment().GetGraphicsContext())
+                if (scene::GraphicsContext *gc = context->Environment().GetGraphicsContext())
                     if (gc->IsMaterialAsyncLoadPending())
                         return false;
 
@@ -612,18 +614,18 @@ namespace hgl::ecs
             // 门禁放行后，材质车道落在注册表里的配方与数据块已经够一次纯绑定
             // 解析 —— 全程零同步扫盘。只尝试一次：装配不成则回退调用方给的
             // `default_recipe`；两者皆空 ⇒ 终态失败（与旧版启动失败同语义）。
-            const graph::mtl::MaterialRecipe *default_eff     = settings.default_recipe;
-            const graph::mtl::MaterialRecipe *const *table_eff = settings.recipe_table;
+            const ::hgl::mtl::MaterialRecipe *default_eff     = settings.default_recipe;
+            const ::hgl::mtl::MaterialRecipe *const *table_eff = settings.recipe_table;
             uint32_t table_count_eff = settings.recipe_table_count;
 
             if (!table_eff && settings.auto_scene_materials && !stream->mats_resolved && context)
             {
                 stream->mats_resolved = true;
 
-                if (graph::GraphicsContext *gc = context->Environment().GetGraphicsContext())
+                if (scene::GraphicsContext *gc = context->Environment().GetGraphicsContext())
                 {
                     std::vector<std::string> names;
-                    if (graph::ReadModelPackMaterialNamesFromBytes(
+                    if (scene::ReadModelPackMaterialNamesFromBytes(
                             stream->request.GetPackBytes(),
                             stream->request.GetPackSize(),
                             stream->request.GetPackPath(),
@@ -638,7 +640,7 @@ namespace hgl::ecs
                         const OSString hint =
                             hgl::filesystem::Path(stream->request.GetPackPath()).GetStem();
 
-                        if (graph::ResolveSelfContainedModelMaterials(
+                        if (scene::ResolveSelfContainedModelMaterials(
                                 *gc, names, dir, hint, stream->mats) &&
                             !stream->mats.table.empty())
                         {
@@ -656,8 +658,8 @@ namespace hgl::ecs
                 }
             }
 
-            graph::ModelAssetRegistry *registry = asset->GetRegistry();
-            graph::ModelAssetContent  &content  = asset->GetMutableContent();
+            scene::ModelAssetRegistry *registry = asset->GetRegistry();
+            scene::ModelAssetContent  &content  = asset->GetMutableContent();
 
             if (!geometry_registry)
             {
@@ -689,7 +691,7 @@ namespace hgl::ecs
             stream->content_built = true;
 
             // 计划单已判为空依赖（`SetPlan` 当时就提交了）：产物补完即完成。
-            if (asset->GetState() == graph::ModelAssetState::Ready)
+            if (asset->GetState() == scene::ModelAssetState::Ready)
                 return true;
 
             // 子项口径换成「图元数」：几何才是场景就绪的真门禁（见头文件说明）。
@@ -772,7 +774,7 @@ namespace hgl::ecs
 
         // registry::Clear() 会直接析构句柄；组件只借观察指针，用前先对一遍表
         // （与 PruneStreams 对 streams 的防悬垂同一口径）。
-        graph::ModelAssetRegistry *registry = graph::GetDefaultModelAssetRegistry();
+        scene::ModelAssetRegistry *registry = scene::GetDefaultModelAssetRegistry();
 
         // 装配规则本身在 `assembly::AdvanceModelAssembly`（纯状态机）；
         // 这里只提供「材质行绑定从哪来」——车道内部结构不外泄给装配驱动。
@@ -780,7 +782,7 @@ namespace hgl::ecs
         provider.user = this;
         provider.resolve = [](void *user,
                               ModelAssetHandle handle,
-                              const graph::GlobalSSBOBinding *&out_rows,
+                              const scene::GlobalSSBOBinding *&out_rows,
                               uint32_t &out_row_count) -> bool
         {
             auto *self = static_cast<ModelStreamingSystem *>(user);
@@ -805,7 +807,7 @@ namespace hgl::ecs
 
     int ModelStreamingSystem::GetReadyModelCount()const
     {
-        graph::ModelAssetRegistry *registry = graph::GetDefaultModelAssetRegistry();
+        scene::ModelAssetRegistry *registry = scene::GetDefaultModelAssetRegistry();
 
         return registry ? registry->GetReadyCount() : 0;
     }

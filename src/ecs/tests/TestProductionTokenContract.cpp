@@ -44,6 +44,8 @@
 
 #include <cstring>
 
+
+
 namespace
 {
     using namespace hgl;
@@ -556,10 +558,10 @@ namespace
     void TestEpochRetireEntries(const AnsiString &global_ssbo_hdr, const AnsiString &material_data_hdr,
                                 const AnsiString &template_hdr)
     {
-        const char *B_BND = "bool RetireRowRangeBounded(GlobalSSBOType type, uint32_t first, uint32_t count, uint64_t ready_epoch)";
+        const char *B_BND = "bool RetireRowRangeBounded(::hgl::scene::GlobalSSBOType type, uint32_t first, uint32_t count, uint64_t ready_epoch)";
         const char *E_BND = "bool RetireRowRangeByEvidence(";
         const char *B_CUS = "bool RetireCustomDataRow(const uint32_t row, const uint64_t submit_serial)";
-        const char *E_CUS = "bool IsRowLive(GlobalSSBOType type, uint32_t row) const";
+        const char *E_CUS = "bool IsRowLive(::hgl::scene::GlobalSSBOType type, uint32_t row) const";
         const char *B_TPL = "bool RetireModelTemplateDeferred(uint32_t template_id, uint64_t ready_epoch, const void *owner)";
         const char *E_TPL = "bool RetireRowRangeBounded(";
 
@@ -613,7 +615,7 @@ namespace
         const char *E_ONE  = "bool ActiveRowPool::ReleaseRunByEvidence(const RowID first, const uint32_t count)";
         const char *B_RUN  = "bool ActiveRowPool::ReleaseRunByEvidence(const RowID first, const uint32_t count)";
         const char *E_RUN  = "bool ActiveRowPool::CommitRun(const RowID first, const uint32_t count)";
-        const char *B_EVID = "bool RetireRowRangeByEvidence(GlobalSSBOType type, uint32_t first, uint32_t count)";
+        const char *B_EVID = "bool RetireRowRangeByEvidence(::hgl::scene::GlobalSSBOType type, uint32_t first, uint32_t count)";
         const char *E_EVID = "bool RetireCustomDataRow(";
 
         Check(ContainsToken(mtrp_hdr, "bool RetireByEvidence("),

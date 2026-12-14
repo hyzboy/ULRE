@@ -54,8 +54,9 @@
 #include<cstdio>
 #include<cstdlib>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -111,11 +112,11 @@ private:
 
     Geometry *                   cube_geometry = nullptr;
     PrimitiveAsset               cube_asset{};
-    graph::mtl::MaterialRecipe   cube_recipe{};
+    ::hgl::mtl::MaterialRecipe   cube_recipe{};
 
     // 每实体一行材质行（同配方、不同颜色）——**行不同不成批**：批键 = {program, pipeline}，
     // 行只影响 per-item 材质绑定 ⇒ 仍是 **1 个批**（CoverageVariants 已验证同一现象）。
-    graph::GlobalSSBOBinding color_rows[CUBE_COUNT]{};
+    scene::GlobalSSBOBinding color_rows[CUBE_COUNT]{};
 
     bool  static_camera = false;
     float orbit_speed   = 18.0f;
@@ -144,7 +145,7 @@ public:
 
     bool InitMaterial()
     {
-        graph::GlobalSSBOBinding first{};
+        scene::GlobalSSBOBinding first{};
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, first))
             return false;
 
@@ -152,7 +153,7 @@ public:
         for (uint i = 0; i < CUBE_COUNT; ++i)
             color_rows[i] = first.RowOffset(i);
 
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Cull/GPUDrivenCull.Cube");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Cull/GPUDrivenCull.Cube");
         if (!loaded_recipe)
             return false;
         cube_recipe = *loaded_recipe;

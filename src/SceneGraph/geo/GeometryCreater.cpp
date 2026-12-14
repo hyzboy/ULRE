@@ -14,7 +14,9 @@
 #include<hgl/graph/core/GraphicsContext.h>
 #include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 GeometryCreater::GeometryCreater(VulkanDevice *dev,const GeometryVertexFormat &gvf,BufferManager *bm)
 {
     device          =dev;
@@ -489,4 +491,4 @@ Geometry* GeometryCreater::CreateWithAABB(const math::Vector3f& min_bounds, cons
     return p;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

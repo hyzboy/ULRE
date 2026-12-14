@@ -2,8 +2,9 @@
 
 #include<hgl/type/ValueArray.h>
 #include<cstdint>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     /**
      * bindless 句柄归属表（rh5-material-runtime）
@@ -80,3 +81,5 @@ namespace hgl::graph
     };//BindlessHandleOwnership
 
 }//hgl::graph
+
+#include<hgl/vk/VkCompat.h>

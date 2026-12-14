@@ -74,7 +74,7 @@ namespace
         return system;
     }
 
-    bool InstallPrimitiveGroup(hgl::ecs::ECSContext* ctx, hgl::graph::IRenderTarget* /*default_rt*/)
+    bool InstallPrimitiveGroup(hgl::ecs::ECSContext* ctx, hgl::vk::IRenderTarget* /*default_rt*/)
     {
         if (!ctx)
             return false;
@@ -150,7 +150,7 @@ namespace
         return true;
     }
 
-    bool InstallTextGroup(hgl::ecs::ECSContext* ctx, hgl::graph::IRenderTarget* /*default_rt*/)
+    bool InstallTextGroup(hgl::ecs::ECSContext* ctx, hgl::vk::IRenderTarget* /*default_rt*/)
     {
         if (!ctx)
             return false;
@@ -171,7 +171,7 @@ namespace
     }
 
 
-    bool InstallLineGroup(hgl::ecs::ECSContext* ctx, hgl::graph::IRenderTarget* /*default_rt*/)
+    bool InstallLineGroup(hgl::ecs::ECSContext* ctx, hgl::vk::IRenderTarget* /*default_rt*/)
     {
         if (!ctx)
             return false;
@@ -212,7 +212,7 @@ namespace
         return true;
     }
 
-    bool InstallHierarchy2DGroup(hgl::ecs::ECSContext* ctx, hgl::graph::IRenderTarget* /*default_rt*/)
+    bool InstallHierarchy2DGroup(hgl::ecs::ECSContext* ctx, hgl::vk::IRenderTarget* /*default_rt*/)
     {
         if (!ctx)
             return false;
@@ -254,7 +254,7 @@ namespace
 
 namespace hgl::ecs
 {
-    void EnsureCoreEcsSystems(ECSContext *ctx, graph::IRenderTarget *default_rt)
+    void EnsureCoreEcsSystems(ECSContext *ctx, vk::IRenderTarget *default_rt)
     {
         if (!ctx)
             return;
@@ -300,7 +300,7 @@ namespace hgl::ecs
         }
     }
 
-    bool EnsureSystemGroupSystems(ECSContext *ctx, SystemGroupID group, graph::IRenderTarget *default_rt)
+    bool EnsureSystemGroupSystems(ECSContext *ctx, SystemGroupID group, vk::IRenderTarget *default_rt)
     {
         if (!ctx || group == SystemGroupID::None)
             return false;
@@ -320,7 +320,7 @@ namespace hgl::ecs
         return true;
     }
 
-    DefaultEcsSystems RegisterDefaultEcsSystems(ECSContext *ctx, graph::IRenderTarget *default_rt)
+    DefaultEcsSystems RegisterDefaultEcsSystems(ECSContext *ctx, vk::IRenderTarget *default_rt)
     {
         DefaultEcsSystems systems;
         if (!ctx)

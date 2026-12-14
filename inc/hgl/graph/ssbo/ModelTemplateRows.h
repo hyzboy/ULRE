@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/CoreType.h>
 #include <hgl/graph/BufferAnnotation.h>
 #include <hgl/math/Matrix.h>
@@ -7,7 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace hgl::graph::ssbo
+namespace hgl::scene::ssbo
 {
     using hgl::math::Matrix4f;
     using hgl::math::Vector4f;

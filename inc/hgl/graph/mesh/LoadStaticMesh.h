@@ -1,9 +1,14 @@
 #pragma once
+
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
 #include <hgl/type/String.h>
 #include <hgl/graph/asset/PrimitiveAsset.h>
 #include <hgl/graph/mesh/StaticMesh.h>
 #include <hgl/graph/ssbo/GlobalSSBOTypes.h>
 #include <vector>
+#include <hgl/vk/VkFwd.h>
 namespace hgl
 {
     namespace io
@@ -11,9 +16,9 @@ namespace hgl
         class InputStream;
     }//namespace io
 }
-namespace hgl::graph
+namespace hgl::scene
 {
-    class VulkanDevice;
+
     class GeometryAssetRegistry;
     class GeometryVertexFormat;
     class GraphicsContext;
@@ -40,13 +45,13 @@ namespace hgl::graph
         VulkanDevice                     *device,
         GeometryAssetRegistry            *geo_registry,
         const GeometryVertexFormat       &geometry_vertex_format,
-        const mtl::MaterialRecipe        *recipe,
+        const ::hgl::mtl::MaterialRecipe        *recipe,
         const OSString                   &pack_path,
         const OSString                   &base_dir,
         std::vector<PrimitiveAsset>      &out_assets,
         std::vector<StaticMeshNode>      &out_nodes,
         std::vector<int32_t>             &out_root_nodes,
-        const mtl::MaterialRecipe *const *material_recipes = nullptr,
+        const ::hgl::mtl::MaterialRecipe *const *material_recipes = nullptr,
         const uint32_t                    material_recipe_count = 0);
 
     /**
@@ -66,7 +71,7 @@ namespace hgl::graph
         VulkanDevice                     *device,
         GeometryAssetRegistry            *geo_registry,
         const GeometryVertexFormat       &geometry_vertex_format,
-        const mtl::MaterialRecipe        *recipe,
+        const ::hgl::mtl::MaterialRecipe        *recipe,
         const void                       *pack_bytes,
         const uint32                      pack_size,
         const OSString                   &pack_name,
@@ -74,7 +79,7 @@ namespace hgl::graph
         std::vector<PrimitiveAsset>      &out_assets,
         std::vector<StaticMeshNode>      &out_nodes,
         std::vector<int32_t>             &out_root_nodes,
-        const mtl::MaterialRecipe *const *material_recipes = nullptr,
+        const ::hgl::mtl::MaterialRecipe *const *material_recipes = nullptr,
         const uint32_t                    material_recipe_count = 0);
 
     /**
@@ -96,14 +101,14 @@ namespace hgl::graph
         VulkanDevice                     *device,
         GeometryAssetRegistry            *geo_registry,
         const GeometryVertexFormat       &geometry_vertex_format,
-        const mtl::MaterialRecipe        *recipe,
+        const ::hgl::mtl::MaterialRecipe        *recipe,
         io::InputStream                  *stream,
         const OSString                   &pack_name,
         const OSString                   &base_dir,
         std::vector<PrimitiveAsset>      &out_assets,
         std::vector<StaticMeshNode>      &out_nodes,
         std::vector<int32_t>             &out_root_nodes,
-        const mtl::MaterialRecipe *const *material_recipes = nullptr,
+        const ::hgl::mtl::MaterialRecipe *const *material_recipes = nullptr,
         const uint32_t                    material_recipe_count = 0);
 
     /**
@@ -116,10 +121,10 @@ namespace hgl::graph
      */
     struct SelfContainedModelMaterials
     {
-        std::vector<mtl::MaterialRecipe>        recipes;    ///< 每材质一份副本（含行绑定）
+        std::vector<::hgl::mtl::MaterialRecipe>        recipes;    ///< 每材质一份副本（含行绑定）
         std::vector<GlobalSSBOBinding>          bindings;   ///< 与 `recipes` 平行
-        std::vector<const mtl::MaterialRecipe*> table;      ///< 指向 `recipes`
-        const mtl::MaterialRecipe              *fallback = nullptr; ///< = `recipes[0]`
+        std::vector<const ::hgl::mtl::MaterialRecipe*> table;      ///< 指向 `recipes`
+        const ::hgl::mtl::MaterialRecipe              *fallback = nullptr; ///< = `recipes[0]`
     };
 
     /**
@@ -179,4 +184,4 @@ namespace hgl::graph
         const char                  *material_data_block_hint,
         SelfContainedModelMaterials &out);
 
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -2,21 +2,19 @@
 
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class BufferManager;
-    class BufferOwner;
-    class DeviceQueue;
-    class Texture2D;
-    struct GpuSubmissionToken;
-}//namespace hgl::graph
+}
+
 
 /**
  * rh6-compute：compute dispatch 的**资源用途登记**入口（消费方统一走这里）。
  *
  * 做什么：把「本命令单元在 compute 阶段读了/写了哪块缓冲」记进命令缓冲自带的
- * `ResourceUseSet`，使提交后这些资源被用途**保活**，直到真实完成证据到达并被
+ * `vk::ResourceUseSet`，使提交后这些资源被用途**保活**，直到真实完成证据到达并被
  * 命令所有者确认收敛——这是 `rh8-retire-gate` 退休门禁在 compute 路径的输入。
  *
  * 为什么单独成文件：三个 compute 消费者（`GPUCullSystem` 的 HZB/cull 批、
@@ -32,7 +30,7 @@ namespace hgl::graph
  *     ⇒ `Invalid`，reason=`compute-use-buffer-borrow-failed`；
  *   * 命令单元不在 `Recording` 态 ⇒ `Rejected`，reason 是**当前状态名**
  *     （`ResourceUseSetStateName`），调用方据此判断该走丢弃/关闭协议；
- *   * 其余交 `VulkanCmdBuffer::RecordDispatchUse` → `ResourceUseSet::AddUse`：
+ *   * 其余交 `vk::VulkanCmdBuffer::RecordDispatchUse` → `vk::ResourceUseSet::AddUse`：
  *     同键去重由集合负责：读用途共享，重复读返回 `Already`（`read-reused`）并递增
  *     复用计数；写用途独占，同键再登记（读或写）在预检阶段返回 `Rejected`
  *     （`dependency-cycle-or-conflict`），既有写槽不变——写独占已覆盖同资源的读保活。
@@ -44,15 +42,15 @@ namespace hgl::graph
 namespace hgl::ecs
 {
     /// 直接面向 owner 的重载（测试与已持有 owner 的调用方使用）。
-    graph::FrameDiag RecordComputeUse(graph::VulkanCmdBuffer *cmd,
-                                      const graph::BufferOwner *owner,
-                                      graph::ResourceUsage usage);
+    vk::FrameDiag RecordComputeUse(vk::VulkanCmdBuffer *cmd,
+                                      const vk::BufferOwner *owner,
+                                      vk::ResourceUsage usage);
 
     /// 消费方主用入口：句柄 → BufferManager 解析 → 登记用途。
-    graph::FrameDiag RecordComputeUse(graph::VulkanCmdBuffer *cmd,
-                                      graph::BufferManager *buffer_manager,
+    vk::FrameDiag RecordComputeUse(vk::VulkanCmdBuffer *cmd,
+                                      scene::BufferManager *buffer_manager,
                                       const BufferHandle &handle,
-                                      graph::ResourceUsage usage);
+                                      vk::ResourceUsage usage);
 
     /**
      * c24a-texture-use-reg：登记「本 compute 命令单元采样了这张纹理」。
@@ -67,15 +65,15 @@ namespace hgl::ecs
      *   * 不在 `Recording` ⇒ `Rejected`，reason 为当前状态名；
      *   * 其余交 `RecordDispatchUse`（同键读共享、重复读返回 `Already`）。
      */
-    graph::FrameDiag RecordComputeTextureUse(graph::VulkanCmdBuffer *cmd,
-                                             graph::Texture2D *texture,
-                                             graph::ResourceUsage usage);
+    vk::FrameDiag RecordComputeTextureUse(vk::VulkanCmdBuffer *cmd,
+                                             vk::Texture2D *texture,
+                                             vk::ResourceUsage usage);
 
     /**
      * 收敛「一次已提交的 compute 命令单元」的用途登记。
      *
      * 做什么：拿提交凭据 `token` 向队列求证完成，成功后把结论回报给该命令单元的
-     * `ResourceUseSet`（`ReportCompletion(..., Complete)`）并清空 `token`，使被保活
+     * `vk::ResourceUseSet`（`ReportCompletion(..., Complete)`）并清空 `token`，使被保活
      * 的资源随槽位复用自然释放；命令单元自己的 `Begin()` 会完成 reset 确认。
      *
      * 为什么需要：`Submit` 只把用途标成「已提交」，**不代替所有者判断完成**。缺这一步
@@ -88,7 +86,7 @@ namespace hgl::ecs
      *   * `token` 无效：本命令单元仍持有活跃用途 ⇒ `Invalid`，
      *     reason=`settle-token-missing`（说明提交凭据丢了，必须排查，不能静默放过）；
      *     无活跃用途 ⇒ `Ok`，reason=`settle-nothing`（幂等空操作）；
-     *   * 统一通过 `DeviceQueueCompletionOracle` 判定；历史记录已回收时，仅在身份
+     *   * 统一通过 `vk::DeviceQueueCompletionOracle` 判定；历史记录已回收时，仅在身份
      *     结构合法且已证明水位覆盖该提交后收敛，不把「记录缺失」误判为仍在飞；
      *   * `wait_for_completion=true`（槽位复用/关闭路径）时有限等待该提交完成；
      *     `false`（热路径）时只查非阻塞状态；仍在飞 ⇒ `Rejected`，
@@ -98,12 +96,12 @@ namespace hgl::ecs
      *     reason=`settle-proof-unavailable`，不得等待或释放用途；
      *   * token 的队列身份或设备代际不匹配 ⇒ `Rejected`，
      *     reason=`settle-unknown-submission`，`token` 保留；
-     *   * 其余交 `ResourceUseSet::ReportCompletion`，其去重/隔离语义原样返回。
+     *   * 其余交 `vk::ResourceUseSet::ReportCompletion`，其去重/隔离语义原样返回。
      *
      * 不做什么：不 `WaitIdle`、不销毁命令缓冲、不代替调用方决定是否重录该槽位。
      */
-    graph::FrameDiag SettleComputeSubmission(graph::VulkanCmdBuffer *cmd,
-                                             graph::DeviceQueue *queue,
-                                             graph::GpuSubmissionToken &token,
+    vk::FrameDiag SettleComputeSubmission(vk::VulkanCmdBuffer *cmd,
+                                             DeviceQueue *queue,
+                                             vk::GpuSubmissionToken &token,
                                              bool wait_for_completion);
 }//namespace hgl::ecs

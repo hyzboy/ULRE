@@ -13,8 +13,9 @@
 #include<hgl/log/Log.h>
 #include<cstdint>
 #include<cstdlib>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 namespace
 {
@@ -890,4 +891,4 @@ bool DeviceQueue::Submit(VulkanCmdBuffer *cmd_buf,
 
     return result.IsSubmitted();
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

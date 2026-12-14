@@ -8,7 +8,9 @@
 
 #include <utility>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     MaterialDataBlockAsset::MaterialDataBlockAsset(MaterialDataBlockFileData &&in_data,
                                                    MaterialDataBlockSpec      &&in_spec,
@@ -150,4 +152,4 @@ namespace hgl::graph::mtl
 
         return true;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

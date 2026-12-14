@@ -1,8 +1,10 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/asset/PrimitiveAssetSpec.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * @brief 从 TOML 文件加载图元资产规约（`*.primitive.toml`）
@@ -15,4 +17,4 @@ namespace hgl::graph
     bool ParsePrimitiveAssetSpec(const char *content, size_t size,
                                  const os_char *debug_name,
                                  PrimitiveAssetSpec &out_spec);
-}//namespace hgl::graph
+}//namespace hgl::scene

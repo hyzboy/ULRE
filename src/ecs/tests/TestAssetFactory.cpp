@@ -297,20 +297,20 @@ namespace
         Check(!f.IsRegistered(AssetType::Geometry), "初始状态不应有几何加载器");
 
         // 空注册器 ⇒ 等同于摘除，返回 false 且不留下加载器
-        Check(!hgl::graph::RegisterGeometryAssetLoader(nullptr), "绑空注册器应返回 false");
+        Check(!hgl::scene::RegisterGeometryAssetLoader(nullptr), "绑空注册器应返回 false");
         Check(!f.IsRegistered(AssetType::Geometry), "绑空注册器后不应登记加载器");
 
         // 有注册器但未绑设备 ⇒ 加载器被装上，但解析必然失败（ParseFailed）
-        hgl::graph::GeometryAssetRegistry registry;
+        hgl::scene::GeometryAssetRegistry registry;
         Check(!registry.GetDevice(), "测试用注册器不应有设备");
 
-        Check(hgl::graph::RegisterGeometryAssetLoader(&registry), "绑注册器应成功");
+        Check(hgl::scene::RegisterGeometryAssetLoader(&registry), "绑注册器应成功");
         Check(f.IsRegistered(AssetType::Geometry), "绑注册器后应登记几何加载器");
 
         // 替换注册器：工厂允许覆盖注册 ⇒ 全局槽位随之切换；失败回滚只在
         // `Register` 返回 false 时发生（见加载器实现的 previous 恢复）。
-        hgl::graph::GeometryAssetRegistry other;
-        Check(hgl::graph::RegisterGeometryAssetLoader(&other),
+        hgl::scene::GeometryAssetRegistry other;
+        Check(hgl::scene::RegisterGeometryAssetLoader(&other),
               "替换注册器必须成功（工厂覆盖注册）");
         Check(f.IsRegistered(AssetType::Geometry),
               "替换后加载器必须仍登记");
@@ -321,7 +321,7 @@ namespace
         Check(!object, "无设备时几何加载应失败");
         Check(status == AssetLoadStatus::ParseFailed, "无设备时的状态应为 ParseFailed");
 
-        Check(hgl::graph::UnregisterGeometryAssetLoader(), "摘除加载器应成功");
+        Check(hgl::scene::UnregisterGeometryAssetLoader(), "摘除加载器应成功");
         Check(!f.IsRegistered(AssetType::Geometry), "摘除后不应再登记加载器");
 
         // 摘除之后同样的 URI 会走降级路径
@@ -331,7 +331,7 @@ namespace
         Check(dynamic_cast<GenericAssetObject *>((AssetObject *)object) != nullptr,
               "降级结果应是 GenericAssetObject");
 
-        hgl::graph::UnregisterGeometryAssetLoader();
+        hgl::scene::UnregisterGeometryAssetLoader();
         f.Clear();
     }
 

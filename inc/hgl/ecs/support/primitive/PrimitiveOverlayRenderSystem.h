@@ -19,7 +19,7 @@ namespace hgl::ecs
         RenderPipelineBase* GetPipeline(ECSContext* context) override;
 
     private:
-        void OnRender(RenderPipelineBase* pipeline, hgl::graph::RenderCmdBuffer* cmd) override;
+        void OnRender(RenderPipelineBase* pipeline, hgl::vk::RenderCmdBuffer* cmd) override;
     };
 
 }  // namespace hgl::ecs

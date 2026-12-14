@@ -37,15 +37,15 @@
 namespace
 {
     using namespace hgl;
-    using hgl::graph::Geometry;
-    using hgl::graph::GeometryAsset;
-    using hgl::graph::GeometryAssetRegistry;
-    using hgl::graph::GeometryAssetRegistryTestAccess;
+    using hgl::scene::Geometry;
+    using hgl::scene::GeometryAsset;
+    using hgl::scene::GeometryAssetRegistry;
+    using hgl::scene::GeometryAssetRegistryTestAccess;
 
     // ── 编译期权限负例（c-passkey）──────────────────────────────────────────
     // 构造/析构只对 GeometryFactory 开放：业务层既不能 new，也不能 delete。
     // 这两条断言若失败，说明权限又被放开（它们本身就是负例，不需要运行）。
-    static_assert(!std::is_constructible_v<Geometry, const AnsiString &, hgl::graph::GeometryData *>,
+    static_assert(!std::is_constructible_v<Geometry, const AnsiString &, hgl::scene::GeometryData *>,
                   "业务层不得直接构造 Geometry（必须走 GeometryFactory::Create）");
     static_assert(!std::is_destructible_v<Geometry>,
                   "业务层不得直接 delete Geometry（必须走 GeometryFactory::Destroy）");
@@ -439,7 +439,7 @@ namespace
             return(nullptr);
         }
 
-        if(!hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset))
+        if(!hgl::scene::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset))
         {
             delete asset;
             return(nullptr);
@@ -451,7 +451,7 @@ namespace
     /// 末段销毁的借用守卫：记录级判据，不依赖注册表。
     void TestBorrowHeldBlocksFinish()
     {
-        using namespace hgl::graph;
+        using namespace hgl::scene;
 
         CountedGeometry *geo  =new CountedGeometry("borrow-finish");
         GeometryAsset   *asset=new GeometryAsset(nullptr,nullptr,nullptr);
@@ -467,7 +467,7 @@ namespace
         Check(!GeometryRetireFinish(record),"PC-2 借用持有期不得销毁对象");
         Check(!record.HasBit(RB_GEOMETRY_DELETED | RB_ASSET_DETACHED),"PC-2 被拦下不得置销毁位");
         Check(CountedGeometry::live==live0,"PC-2 被拦下时对象必须原样存活");
-        Check(!hgl::graph::GeometryRetireIsPermanentlyPinned(record),
+        Check(!hgl::scene::GeometryRetireIsPermanentlyPinned(record),
               "PC-2 BorrowHeld 是可恢复阻塞，不得冒充永久挂住");
 
         record.identity_deferred=false;             //等价于泵接回载荷后清位
@@ -483,7 +483,7 @@ namespace
     /// 真实注册表：借用中受理退休 ⇒ 停步等归还，归还后泵一次恰好销毁。
     void TestBorrowedRetireDefersDestruction()
     {
-        using hgl::graph::GeometryRetireGate;
+        using hgl::scene::GeometryRetireGate;
 
         GeometryAssetRegistry registry;
         registry.OpenGeometryUnloadGate();          //解除 R4-e pin 模式，否则单资产卸载被拒
@@ -719,7 +719,7 @@ namespace
 
         // 失效顺序：先身份、后容器/销毁。
         Check(SegmentContains(cpp,"void GeometryAssetRegistry::Clear()",
-                              "}//namespace hgl::graph",
+                              "}//namespace hgl::scene",
                               "slot_map.InvalidateAll();"),
               "GO-1 Clear 必须让全部身份失效");
         Check(SegmentContains(cpp,"void GeometryAssetRegistry::Clear()",
@@ -731,7 +731,7 @@ namespace
                               "delete asset"),
               "GO-1 Clear 的失效必须先于 delete");
         Check(SegmentContains(cpp,"void GeometryAssetRegistry::Clear()",
-                              "}//namespace hgl::graph",
+                              "}//namespace hgl::scene",
                               "RetainDeferredAsset(asset);"),
               "GO-1 载荷未交还的资产必须转入退休记录，绝不在借用持有期 delete");
         Check(SegmentContains(cpp,"bool GeometryAssetRegistry::BeginRetire",

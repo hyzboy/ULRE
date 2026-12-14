@@ -11,7 +11,7 @@ namespace
     constexpr float kShadowOrthoNearZ = 0.1f;
 }
 
-namespace hgl::graph
+namespace hgl::scene
 {
     namespace
     {

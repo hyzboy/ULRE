@@ -11,10 +11,12 @@
 
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <cstdint>
 #include <cstring>
 
-namespace hgl::graph::modelpack
+namespace hgl::scene::modelpack
 {
     constexpr uint32_t kModelPackV2Magic = 0x324C444Du; // 'MDL2'
 
@@ -172,4 +174,4 @@ namespace hgl::graph::modelpack
         out_dir = reinterpret_cast<const ModelTableDesc *>(payload + out_header.dir_offset);
         return true;
     }
-}//namespace hgl::graph::modelpack
+}//namespace hgl::scene::modelpack

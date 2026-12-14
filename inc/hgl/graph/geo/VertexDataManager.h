@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/vk/VK.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/VertexBufferAllocator.h>
@@ -7,15 +9,14 @@
 #include<hgl/type/BlockAllocator.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/log/Logger.h>
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl
 {
     template<typename T> class ManagedArray;
 }
 
-namespace hgl::graph{
-
-class DeviceQueue;
+namespace hgl::scene{
 
 /**
  * 顶点数据管理器——所有模型共享的大 VBO/SSBO（超级大缓冲）
@@ -175,4 +176,4 @@ public:
 };//class VertexDataManager
 
 using VDM=VertexDataManager;
-}//namespace hgl::graph
+}//namespace hgl::scene

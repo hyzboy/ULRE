@@ -1,9 +1,11 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/BufferAnnotation.h>
 #include <hgl/CoreType.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * 顶点调色板（无绑定无集）：地址经 global_addresses.addr_color_palette 以 BDA 读取。

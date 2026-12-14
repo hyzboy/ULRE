@@ -1,11 +1,13 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/CoreType.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/graph/ssbo/ModelTemplateRows.h>
 #include <cstdint>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class GlobalSSBOBufferRegistry;
     struct ModelAssetContent;
@@ -15,7 +17,7 @@ namespace hgl::graph
      *
      * 分工：本类只做**打包**（`ModelAssetContent` 的节点树 → 模板行 + 连续部件行）与
      * **池生命周期**（发号 / 还号）；模板池本体由 `GlobalSSBOBufferRegistry` 托管
-     * （`GlobalSSBOType::ModelTemplatePool / ModelPartPool`，BDA 地址经
+     * （`::hgl::scene::GlobalSSBOType::ModelTemplatePool / ModelPartPool`，BDA 地址经
      * `GlobalAddresses.addr_model_template_pool / addr_model_part_pool` 下发给着色器）。
      *
      * 语义约定（详见 `ModelTemplateRows.h` 头注释）：

@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/vk/VK.h>
 #include<hgl/vk/pipeline/VKPipeline.h>
 #include<hgl/vk/VKShaderProgram.h>
@@ -11,8 +13,9 @@
 #include<hgl/type/ManagedArray.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 using VkFormatList=ValueArray<VkFormat>;
 /**
@@ -62,7 +65,7 @@ protected:
      *   `vkDestroyPipeline`，一个句柄两个包装对象 = 双重销毁），所以"同程序同通道
      *   形态"必须复用同一个包装对象——这与既有的"扫 pipeline_list 找同
      *   VkPipeline"语义逐字一致，只是把 O(全局管线数) 的锁+线性扫描换成 O(1) 摘要比较；
-     * - 键用 `mtl::ShaderProgramKey::GetDigest()`（内容派生，非指针身份——D2：
+     * - 键用 `::hgl::mtl::ShaderProgramKey::GetDigest()`（内容派生，非指针身份——D2：
      *   对象地址复用会误判）。
      *
      * 命中的收益：不再进 `PipelineResolver::ResolveFinalPipeline`（全局互斥 +
@@ -203,13 +206,13 @@ public:
      * 未命中才走 `CreatePipeline(name, stages, layout, config, keep_fs)` 的完整路径。
      */
     Pipeline *CreatePipelineForProgram(ShaderProgram *,
-                                       const mtl::MaterialPipelineConfig &config,
+                                       const ::hgl::mtl::MaterialPipelineConfig &config,
                                        bool keep_fragment_shader);
 
     Pipeline *CreatePipeline(const AnsiString &,
                              const ShaderStageCreateInfoList &,
                              VkPipelineLayout,
-                             const mtl::MaterialPipelineConfig &config,
+                             const ::hgl::mtl::MaterialPipelineConfig &config,
                              bool keep_fragment_shader = false);
 
 private:
@@ -221,7 +224,7 @@ private:
     DeferredRetirementQueue pipeline_retirement_;
     ResourceRetirementRing<PipelineTag, Pipeline> pipeline_retire_ring_;
 
-    friend class RenderPassManager;
+    friend class ::hgl::scene::RenderPassManager;
     RenderPass(VulkanDevice *,const AnsiString &name,VkRenderPass rp,const VkFormatList &cf,VkFormat df);
 
     /**
@@ -256,7 +259,7 @@ public:
 
 public:
 
-    Pipeline *CreatePipeline(ShaderProgram *,const mtl::MaterialPipelineConfig &config);
+    Pipeline *CreatePipeline(ShaderProgram *,const ::hgl::mtl::MaterialPipelineConfig &config);
 
     /**
      * recipe 重载：从 recipe 解析出 `ResolvedMaterialRenderState` 后建管线。
@@ -265,8 +268,8 @@ public:
      * 必须带走的那一份（绘制期用它下发动态状态）。给了 `out_config` 就回传，没给则丢弃
      * ——调用方若还要画这一批，就必须取。
      */
-    Pipeline *CreatePipeline(ShaderProgram *,const mtl::MaterialRecipe &recipe,
-                             mtl::MaterialPipelineConfig *out_config = nullptr);
+    Pipeline *CreatePipeline(ShaderProgram *,const ::hgl::mtl::MaterialRecipe &recipe,
+                             ::hgl::mtl::MaterialPipelineConfig *out_config = nullptr);
 
     /**
      * 从原始着色器阶段 + Pipeline Layout 创建管线（供 Compositor 系统使用）
@@ -275,4 +278,6 @@ public:
                              const ShaderStageCreateInfoList &ssci,
                              VkPipelineLayout layout);
 };//class RenderPass
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

@@ -39,19 +39,19 @@ namespace hgl::ecs
     {
         out_fault_mask = 0u;
         if (name == "wrong_z_comparison")
-            out_fault_mask = graph::kModelExpansionFlagFaultWrongZComparison;
+            out_fault_mask = scene::kModelExpansionFlagFaultWrongZComparison;
         else if (name == "shrink_bounds")
-            out_fault_mask = graph::kModelExpansionFlagFaultShrinkBounds;
+            out_fault_mask = scene::kModelExpansionFlagFaultShrinkBounds;
         else if (name == "reverse_cone")
-            out_fault_mask = graph::kModelExpansionFlagFaultReverseCone;
+            out_fault_mask = scene::kModelExpansionFlagFaultReverseCone;
         else if (name == "force_hzb_miss")
-            out_fault_mask = graph::kModelExpansionFlagFaultForceHZBMiss;
+            out_fault_mask = scene::kModelExpansionFlagFaultForceHZBMiss;
         else if (name == "force_mip0")
-            out_fault_mask = graph::kModelExpansionFlagFaultForceMip0;
+            out_fault_mask = scene::kModelExpansionFlagFaultForceMip0;
         else if (name == "wrong_identity")
-            out_fault_mask = graph::kModelExpansionFlagFaultWrongIdentity;
+            out_fault_mask = scene::kModelExpansionFlagFaultWrongIdentity;
         else if (name == "wrong_world_transform")
-            out_fault_mask = graph::kModelExpansionFlagFaultWrongWorldTransform;
+            out_fault_mask = scene::kModelExpansionFlagFaultWrongWorldTransform;
         else if (name == "none")
             return true;
         else
@@ -97,13 +97,13 @@ namespace hgl::ecs
         const uint32_t fault_mask)
     {
         const uint32_t known_mask =
-            graph::kModelExpansionFlagFaultWrongZComparison
-            | graph::kModelExpansionFlagFaultShrinkBounds
-            | graph::kModelExpansionFlagFaultReverseCone
-            | graph::kModelExpansionFlagFaultForceHZBMiss
-            | graph::kModelExpansionFlagFaultForceMip0
-            | graph::kModelExpansionFlagFaultWrongIdentity
-            | graph::kModelExpansionFlagFaultWrongWorldTransform;
+            scene::kModelExpansionFlagFaultWrongZComparison
+            | scene::kModelExpansionFlagFaultShrinkBounds
+            | scene::kModelExpansionFlagFaultReverseCone
+            | scene::kModelExpansionFlagFaultForceHZBMiss
+            | scene::kModelExpansionFlagFaultForceMip0
+            | scene::kModelExpansionFlagFaultWrongIdentity
+            | scene::kModelExpansionFlagFaultWrongWorldTransform;
         if ((fault_mask & ~known_mask) != 0u)
             return false;
         return true;

@@ -19,8 +19,11 @@
 #include<hgl/mtl/ShaderCompilerProfileAPI.h>
 
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::vk{
 VkPipelineCache CreatePipelineCache(VkDevice device,const VkPhysicalDeviceProperties &);
 
 #ifdef _DEBUG
@@ -1033,7 +1036,7 @@ VulkanDevice *VulkanDeviceCreater::Create()
     // 把设备极限推给 GLSL 编译器做校验门槛。发行形态（ULRE_ENABLE_SHADER_PROGRAM_BUILD=0）没有
     // 编译器可推，整段消失；设备极限本身仍留在 PhysicalDeviceProfile 里给能力门槛用。
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
-    mtl::SetShaderCompilerPhysicalDeviceProfile(physical_device->GetPhysicalDeviceProfile());
+    ::hgl::mtl::SetShaderCompilerPhysicalDeviceProfile(physical_device->GetPhysicalDeviceProfile());
 #endif
 
     if(!RequirementCheck())
@@ -1059,4 +1062,4 @@ VulkanDevice *VulkanDeviceCreater::Create()
 
     return device;
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

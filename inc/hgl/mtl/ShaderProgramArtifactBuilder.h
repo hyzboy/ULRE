@@ -1,12 +1,14 @@
 ﻿#pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/mtl/ShaderArtifactContract.h>
 
 #include <cstddef>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     namespace contract
     {

@@ -3,7 +3,9 @@
 
 #include <cstdint>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     // CharQuad mesh shader 每工作组字符数上限（mesh shader invocation 数）。
     //

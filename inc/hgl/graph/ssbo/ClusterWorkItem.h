@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/BufferAnnotation.h>
 #include <cstddef>
 #include <cstdint>
@@ -8,7 +10,7 @@
 // 见 doc/meshlet-lod-build-contract.md §4。阶段 B 只定义契约，不接入任何上传/绘制路径；
 // 阶段 D 用它取代既有 32 字节 MeshletWorkItem（后者是「一组 meshlet 的连续区间」，
 // 无法表达 LOD cut 之后非连续的选中集）。
-namespace hgl::graph::ssbo
+namespace hgl::scene::ssbo
 {
     // 每个「实例 × part × cluster 段」一行；cluster_first/cluster_count 指向
     // ClusterMetaPool 的连续段（同一 Geometry 内 cluster 按深度重排后即可保持连续）。

@@ -19,8 +19,9 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/vk/SyncPlan.h>
 #include<hgl/vk/VKSyncTrace.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     constexpr uint32_t kMaxSyncContrastDetails = 64;
 
@@ -69,4 +70,6 @@ namespace hgl::graph
                            const SyncTraceFrame *actual,
                            const SyncContrastOptions &options,
                            SyncContrastReport &out);
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

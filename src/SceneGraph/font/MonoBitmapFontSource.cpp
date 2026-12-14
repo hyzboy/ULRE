@@ -5,7 +5,7 @@
 #include<hgl/Macro.h>
 #include<hgl/utf.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     MonoBitmapFontSource::MonoBitmapFontSource(const int width, const int height, const int count)
     {
@@ -176,4 +176,4 @@ namespace hgl::graph
         cmi = metrics;
         return(true);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -10,6 +10,10 @@
 #include<hgl/graph/module/TextureManager.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace hgl::ecs
 {
     // ── 能力判定 ──
@@ -24,9 +28,9 @@ namespace hgl::ecs
     /// （无管理器 / 表已释放 / 换代）按「没有绑定」处理，与历史 `!texture.asset` 同义。
     static bool IsRecipeTextureReady(const MaterialData *material_data,
                                      const GeometryData *geometry,
-                                     const hgl::graph::TextureManager *textures)
+                                     const hgl::scene::TextureManager *textures)
     {
-        const hgl::graph::mtl::MaterialRecipe *recipe =
+        const hgl::mtl::MaterialRecipe *recipe =
             (material_data && material_data->GetRecipeOverride())
             ? material_data->GetRecipeOverride()
             : (geometry ? geometry->GetAssetMaterialRecipe() : nullptr);
@@ -43,7 +47,7 @@ namespace hgl::ecs
              && material_data->GetTextureResource(texture.texture_name))
                 continue;
 
-            const hgl::graph::TextureAsset *asset =
+            const hgl::scene::TextureAsset *asset =
                 (textures && texture.texture.IsValid())
                 ? textures->ResolveTextureAsset(texture.texture)
                 : nullptr;
@@ -90,7 +94,7 @@ namespace hgl::ecs
             return false;
 
         const auto *model_ref = entity->GetComponent<GPUModelRefComponent>();
-        if (model_ref && model_ref->GetTemplateID() != graph::ssbo::kInvalidModelTemplateID)
+        if (model_ref && model_ref->GetTemplateID() != scene::ssbo::kInvalidModelTemplateID)
             return true;
 
         ECSContext *context = entity->GetContextAs<hgl::ecs::ECSContext>();
@@ -111,10 +115,10 @@ namespace hgl::ecs
         // 几何侧门禁（4c 安全解析，§23.3）：注册几何经代际句柄作用域借用判就绪，
         // 借用失败 / 无注册表上下文一律 fail-closed；手工无句柄来源沿用 IsGeometryReady，
         // 因此既有示例行为不变。
-        graph::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
-        graph::GeometryAssetRegistry *geometry_registry =
+        scene::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
+        scene::GeometryAssetRegistry *geometry_registry =
             graphics ? graphics->GetGeometryAssetRegistry() : nullptr;
-        if (!graph::IsPrimitiveGeometryReady(*prim_view.Get(), geometry_registry))
+        if (!scene::IsPrimitiveGeometryReady(*prim_view.Get(), geometry_registry))
             return false;
 
         // 资源未就绪不渲染：贴图仍在流式加载时该图元不进收集（不占实例槽、不产生 DrawCall），
@@ -140,10 +144,10 @@ namespace hgl::ecs
         if (!prim_view)
             return false;
 
-        graph::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
-        graph::GeometryAssetRegistry *geometry_registry =
+        scene::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
+        scene::GeometryAssetRegistry *geometry_registry =
             graphics ? graphics->GetGeometryAssetRegistry() : nullptr;
-        return !graph::IsPrimitiveGeometryReady(*prim_view.Get(), geometry_registry);
+        return !scene::IsPrimitiveGeometryReady(*prim_view.Get(), geometry_registry);
     }
 
     bool HasPendingMaterialResources(const Entity *entity)
@@ -164,7 +168,7 @@ namespace hgl::ecs
             return false;
 
         const auto *model_ref = entity->GetComponent<GPUModelRefComponent>();
-        if (model_ref && model_ref->GetTemplateID() != graph::ssbo::kInvalidModelTemplateID)
+        if (model_ref && model_ref->GetTemplateID() != scene::ssbo::kInvalidModelTemplateID)
             return true;
 
         ECSContext *context = entity->GetContextAs<hgl::ecs::ECSContext>();

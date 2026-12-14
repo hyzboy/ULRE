@@ -2,8 +2,9 @@
 #include<hgl/vk/DeferredRetirementQueue.h>
 #include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/sync/Atomic.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 namespace{
 
@@ -2204,4 +2205,4 @@ uint32_t UseSetSubmitGroup::GetCount() const { return set_count; }
 uint32_t UseSetSubmitGroup::GetTransactionCount() const { return tx_count; }
 bool UseSetSubmitGroup::IsPrepared() const { return prepared && !settled; }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

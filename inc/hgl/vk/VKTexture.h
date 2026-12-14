@@ -9,7 +9,8 @@
 #include<hgl/sync/Atomic.h>
 #include<hgl/vk/VKTextureOwner.h>
 #include<hgl/core/ResourceHandle.h>
-namespace hgl::graph{
+#include<hgl/vk/VkCompatGraphTypes.h>
+namespace hgl::vk{
 
 using TextureID=int;
 class Texture
@@ -111,7 +112,7 @@ protected:
      * 退休证据成立后执行。纹理对象的析构会把 VkImage/ImageView 交给设备，
      * 在这里放开一句 `delete` 就等于把设备状态赌在析构顺序上。
      */
-    friend class TextureManager;
+    friend class ::hgl::scene::TextureManager;
 
     Texture(TextureOwner *tm,const TextureID &id,TextureData *td)
     {
@@ -154,7 +155,7 @@ class Texture2D:public Texture
 {
 protected:
 
-    friend class TextureManager;
+    friend class ::hgl::scene::TextureManager;
 
     using Texture::Texture;
     virtual ~Texture2D()=default;
@@ -177,7 +178,7 @@ class Texture2DArray:public Texture
 {
 protected:
 
-    friend class TextureManager;
+    friend class ::hgl::scene::TextureManager;
 
     using Texture::Texture;
     virtual ~Texture2DArray()=default;
@@ -200,7 +201,7 @@ class TextureCube:public Texture
 {
 protected:
 
-    friend class TextureManager;
+    friend class ::hgl::scene::TextureManager;
 
     using Texture::Texture;
     ~TextureCube()=default;
@@ -228,5 +229,5 @@ public:
 //    uint32_t width,height,count;
 //};//class TextureCubeArray:public Texture
 
-}//namespace hgl::graph
+}//namespace hgl::vk
 #endif//HGL_GRAPH_VULKAN_TEXTURE_INCLUDE

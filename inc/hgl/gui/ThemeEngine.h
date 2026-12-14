@@ -4,13 +4,14 @@
 #include<hgl/type/RectScope.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/gui/ThemeForm.h>
+#include <hgl/vk/VkFwd.h>
 namespace hgl
 {
     namespace gui
     {
         namespace vulkan
         {
-            class VulkanDevice;
+
         }//namespace vulkan
 
         constexpr VkFormat DefaultRenderTargetFormat=UPF_ABGR8;                ///<缺省窗体绘图表面格式
@@ -19,7 +20,7 @@ namespace hgl
         {
         protected:
 
-            VulkanDevice *device;
+            vk::VulkanDevice *device;
 
             ObjectMap<Form *,ThemeForm> form_list;
 
@@ -33,7 +34,7 @@ namespace hgl
 
         public:
 
-            ThemeEngine(VulkanDevice *dev){device=dev;}
+            ThemeEngine(vk::VulkanDevice *dev){device=dev;}
             virtual ~ThemeEngine()=default;
 
             virtual bool Init()=0;

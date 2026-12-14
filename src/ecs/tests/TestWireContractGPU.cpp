@@ -60,8 +60,10 @@
 #include <cstdint>
 #include <cstddef>
 
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -817,7 +819,7 @@ namespace
         const uint32_t frame = ledger.BeginFrame();
         WC(frame == 1u, 409, "WC-A2 BeginFrame 必须返回递增帧序");
 
-        ActiveRowPool *mesh_pool = registry->GetPool(GlobalSSBOType::MeshDrawParams);
+        ActiveRowPool *mesh_pool = registry->GetPool(::hgl::scene::GlobalSSBOType::MeshDrawParams);
         WC(mesh_pool != nullptr && mesh_pool->IsReady(), 410, "WC-A2 MeshDrawParams 池必须已建（已归类）");
 
         const uint64_t mesh_layout_before = mesh_pool->GetLayoutVersion();
@@ -855,7 +857,7 @@ namespace
            426, "WC-A2 CommitRow 必须折算成 MaterialContent 事实修订");
 
         // 4. 未归类类型：Poll 不受影响（MapPoolType==false 路径）
-        ActiveRowPool *meshlet_pool = registry->GetPool(GlobalSSBOType::MeshletDescriptorPool);
+        ActiveRowPool *meshlet_pool = registry->GetPool(::hgl::scene::GlobalSSBOType::MeshletDescriptorPool);
         WC(meshlet_pool != nullptr && meshlet_pool->IsReady(),
            427, "WC-A2 Meshlet 描述符池必须已建（用于未归类路径）");
         const ActiveRowPool::RowID meshlet_row = meshlet_pool->Acquire();
@@ -868,7 +870,7 @@ namespace
         WC(ledger.GetTopologyRevision() == 1, 432, "WC-A2 未归类池变化不得推进拓扑修订总数");
 
         // 5. 其余归类槽位各走一遍（映射表全覆盖的抽样）
-        ActiveRowPool *pbr_pool = registry->GetPool(GlobalSSBOType::PBRSurface);
+        ActiveRowPool *pbr_pool = registry->GetPool(::hgl::scene::GlobalSSBOType::PBRSurface);
         WC(pbr_pool != nullptr, 433, "WC-A2 PBRSurface 池必须已建");
         const ActiveRowPool::RowID pbr_row = pbr_pool->Acquire();
         WC(pbr_row != ActiveRowPool::InvalidRowID, 434, "WC-A2 PBRSurface 必须能申请行");
@@ -877,7 +879,7 @@ namespace
            436, "WC-A2 PBRSurface 必须折算到 MaterialBinding 槽位");
         WC(ledger.GetStatPoolLayoutChanges() == 2, 437, "WC-A2 layout 折算必须累加到 2");
 
-        ActiveRowPool *tmpl_pool = registry->GetPool(GlobalSSBOType::ModelTemplatePool);
+        ActiveRowPool *tmpl_pool = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
         WC(tmpl_pool != nullptr, 438, "WC-A2 ModelTemplate 池必须已建");
         const ActiveRowPool::RowID tmpl_row = tmpl_pool->Acquire();
         WC(tmpl_row != ActiveRowPool::InvalidRowID, 439, "WC-A2 ModelTemplate 必须能申请行");
@@ -885,7 +887,7 @@ namespace
         WC(ledger.GetTopologyRevision(Topo::ModelTemplate) == 1,
            441, "WC-A2 ModelTemplatePool 必须折算到 ModelTemplate 槽位");
 
-        ActiveRowPool *custom_pool = registry->GetPool(GlobalSSBOType::InstanceCustomDataPool);
+        ActiveRowPool *custom_pool = registry->GetPool(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
         WC(custom_pool != nullptr, 442, "WC-A2 InstanceCustomData 池必须已建");
         const ActiveRowPool::RowID custom_row = custom_pool->Acquire();
         WC(custom_row != ActiveRowPool::InvalidRowID, 443, "WC-A2 自定义数据必须能申请行");

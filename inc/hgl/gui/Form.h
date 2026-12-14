@@ -7,7 +7,7 @@ namespace hgl
 {
     namespace gui
     {
-        using namespace hgl::graph;
+        using namespace hgl::scene;
 
         /**
          * 窗体组件，窗体是承载所有GUI控件的基本装置

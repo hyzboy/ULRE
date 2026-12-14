@@ -39,8 +39,9 @@
 #include<memory>
 #include<vector>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -99,8 +100,8 @@ private:
         PrimitiveAsset asset{};
     };
 
-    graph::mtl::MaterialRecipe mesh_recipe{};
-    graph::GlobalSSBOBinding material_data_ssbo_accessor{};
+    ::hgl::mtl::MaterialRecipe mesh_recipe{};
+    scene::GlobalSSBOBinding material_data_ssbo_accessor{};
 
     std::shared_ptr<EnvironmentSystem> environment_system;   ///< 天空实体 + 天光 provider 的唯一装配者
 
@@ -113,7 +114,7 @@ private:
         if (!material_data_ssbo_accessor.IsValid())
             return false;
 
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/AtmosphereSkyAmbient.Lit");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/AtmosphereSkyAmbient.Lit");
         if (!loaded_recipe)
             return false;
         mesh_recipe = *loaded_recipe;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 /**
  * 环境配置**资产句柄**（`hgl::asset::AssetObject` 派生）。
  *
@@ -32,7 +34,7 @@
 #include <hgl/graph/asset/EnvironmentAssetSpec.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * 一份环境配置的资产句柄。
@@ -94,4 +96,4 @@ namespace hgl::graph
         /// 记录来源并生成身份（`label` 为路径或空）
         void SetSource(const os_char *label);
     };//class EnvironmentAsset
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * ShaderLibrary 包内访问统一入口。
  *
@@ -28,7 +30,7 @@
 #include <hgl/type/String.h>
 #include <hgl/utf.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /// ShaderLibrary 包的挂载名（与 asset_mount.toml 的 [[mount]] name 一致）。
     inline constexpr const char *SHADER_LIBRARY_PACK_NAME = "ShaderLibrary";
@@ -43,7 +45,7 @@ namespace hgl::graph::mtl
         out_root.Clear();
 
         OSString root;
-        if (hgl::graph::GetAssetMountRoot(AnsiString(SHADER_LIBRARY_PACK_NAME), root)
+        if (hgl::scene::GetAssetMountRoot(AnsiString(SHADER_LIBRARY_PACK_NAME), root)
             && !root.IsEmpty())
         {
             // 挂载根可能写成相对路径：相对当前工作目录绝对化后归一化，
@@ -76,7 +78,7 @@ namespace hgl::graph::mtl
     {
         if (rel_path.IsEmpty())
             return nullptr;
-        if (hgl::graph::GetMountedAssetSource(SHADER_LIBRARY_PACK_NAME) == nullptr)
+        if (hgl::scene::GetMountedAssetSource(SHADER_LIBRARY_PACK_NAME) == nullptr)
             return nullptr;
 
         OSString uri = ToOSString("pack(");
@@ -84,7 +86,7 @@ namespace hgl::graph::mtl
         uri += ToOSString("):");
         uri += rel_path;
 
-        return hgl::graph::OpenAssetInputStream(uri, hgl::asset::AssetType::Unknown, out_error);
+        return hgl::scene::OpenAssetInputStream(uri, hgl::asset::AssetType::Unknown, out_error);
     }
 
     /// 把流一次性读入 AnsiString；尺寸非法或读取不完整返回 false（out_text 保持空）。
@@ -115,7 +117,7 @@ namespace hgl::graph::mtl
         if (rel_path.IsEmpty())
             return false;
 
-        if (hgl::graph::GetMountedAssetSource(SHADER_LIBRARY_PACK_NAME) != nullptr)
+        if (hgl::scene::GetMountedAssetSource(SHADER_LIBRARY_PACK_NAME) != nullptr)
         {
             AnsiString err;
             hgl::io::InputStream *stream = OpenShaderLibraryStream(rel_path, &err);

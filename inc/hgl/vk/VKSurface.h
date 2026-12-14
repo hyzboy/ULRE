@@ -2,8 +2,9 @@
 
 #include<hgl/vk/VKPhysicalDevice.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 constexpr const uint32_t ERROR_FAMILY_INDEX=UINT32_MAX;
 
@@ -61,4 +62,6 @@ public:
     void RefreshCaps();
 };//class VulkanSurface
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

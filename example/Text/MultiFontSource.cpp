@@ -11,7 +11,7 @@
 
 using namespace hgl;
 using namespace hgl::ecs;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 constexpr const uint32_t WINDOW_WIDTH   = 2560;
 constexpr const uint32_t WINDOW_HEIGHT  = 1440;
@@ -38,7 +38,7 @@ private:
 
 protected:
 
-    bool CreateTextLine(FontSource *fs, const hgl::graph::layout::CharStyle &cs, const U16String &text, const math::Vector2i &position)
+    bool CreateTextLine(FontSource *fs, const hgl::scene::layout::CharStyle &cs, const U16String &text, const math::Vector2i &position)
     {
         auto* entity = ecs_world->CreateEntity();
         if(!entity)
@@ -67,7 +67,7 @@ protected:
         const Color4ub BLUE (  0,   0, 255, 255);
         const Color4ub GREEN(  0, 200,   0, 255);
 
-        hgl::graph::layout::CharStyle cs;
+        hgl::scene::layout::CharStyle cs;
         math::Vector2i pos = {60, 60};
 
         // ===== 字体源1：微软雅黑 36 号（SDF 距离场路径）=====

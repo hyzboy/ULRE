@@ -272,7 +272,7 @@ namespace hgl::ecs
         free_mode = std::make_unique<FreeCameraMode>();
     }
 
-    void CameraSystem::SetRenderContext(graph::RenderContext* ctx)
+    void CameraSystem::SetRenderContext(scene::RenderContext* ctx)
     {
         if (render_context == ctx)
             return;
@@ -615,9 +615,9 @@ namespace hgl::ecs
                 // （ShaderLibrary/module/provider/shadow/shadow_pcf.glsl EvalPCFShadow），
                 // camera_facing_* 是 billboard 的输入（orient_camera_facing.glsl），
                 // 两条路径曾各自实现而漂移。
-                graph::RefreshCameraInfoDerived(&camera->camera_info);
+                scene::RefreshCameraInfoDerived(&camera->camera_info);
 
-                graph::RefreshCameraInfoCamera(&camera->camera_info, &camera->camera_data);
+                scene::RefreshCameraInfoCamera(&camera->camera_info, &camera->camera_data);
             }
             else if (camera->viewport_info)
             {
@@ -636,7 +636,7 @@ namespace hgl::ecs
                 );
 
                 // 调用RefreshCameraInfo更新所有矩阵
-                graph::RefreshCameraInfo(
+                scene::RefreshCameraInfo(
                     &camera->camera_info,
                     camera->viewport_info,
                     &camera->camera_data

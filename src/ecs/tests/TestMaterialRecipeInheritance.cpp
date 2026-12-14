@@ -26,7 +26,9 @@
 
 #include <cstring>
 
-using namespace hgl::graph::mtl;
+#include<hgl/mtl/MtlCompat.h>
+
+using namespace hgl::mtl;
 using hgl::serialize::Archive;
 using hgl::serialize::FromTomlText;
 using hgl::serialize::StructSerializer;
@@ -481,7 +483,7 @@ namespace
             "name = \"base_color\"\n"
             "asset = \"res/image/other.Tex2D\"\n";
 
-        hgl::graph::TextureManager texture_manager(nullptr);
+        hgl::scene::TextureManager texture_manager(nullptr);
         MaterialRecipeRegistry registry;
 
         // 先注册子：父还不存在 ⇒ 留在 `Parsed` 态等待，注册本身不算失败。
@@ -554,7 +556,7 @@ namespace
             "name = \"Reg.Orphan\"\n"
             "parent = \"rcp:@Reg.Nonexistent\"\n";
 
-        hgl::graph::TextureManager texture_manager(nullptr);
+        hgl::scene::TextureManager texture_manager(nullptr);
         MaterialRecipeRegistry registry;
 
         Check(registry.RegisterRecipeSource(OS_TEXT("reg-orphan"),
@@ -582,7 +584,7 @@ namespace
             "name = \"Reg.CycleB\"\n"
             "parent = \"rcp:@Reg.CycleA\"\n";
 
-        hgl::graph::TextureManager texture_manager(nullptr);
+        hgl::scene::TextureManager texture_manager(nullptr);
         MaterialRecipeRegistry registry;
 
         Check(registry.RegisterRecipeSource(OS_TEXT("reg-cycle-a"),
@@ -613,7 +615,7 @@ namespace
         constexpr char kB[] = "schema = 1\nname = \"Close.B\"\ndomain = \"UnlitSolid\"\n";
         constexpr char kC[] = "schema = 1\nname = \"Close.C\"\ndomain = \"UnlitSolid\"\n";
 
-        hgl::graph::TextureManager texture_manager(nullptr);
+        hgl::scene::TextureManager texture_manager(nullptr);
         MaterialRecipeRegistry registry;
 
         Check(registry.RegisterRecipeSource(OS_TEXT("close-a"), kA,
@@ -649,7 +651,7 @@ namespace
         constexpr char kB[] = "schema = 1\nname = \"Borrow.B\"\ndomain = \"UnlitSolid\"\n";
         constexpr char kC[] = "schema = 1\nname = \"Borrow.C\"\ndomain = \"UnlitSolid\"\n";
 
-        hgl::graph::TextureManager texture_manager(nullptr);
+        hgl::scene::TextureManager texture_manager(nullptr);
         MaterialRecipeRegistry registry;
 
         Check(registry.RegisterRecipeSource(OS_TEXT("borrow-a"), kA,

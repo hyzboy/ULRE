@@ -17,6 +17,8 @@
 #include <hgl/mtl/ScenePassProfileResolver.h>
 #include <glm/gtc/quaternion.hpp>
 
+#include<hgl/mtl/MtlCompat.h>
+
 DEFINE_LOGGER_MODULE(StaticMeshModel)
 USE_MODULE_LOGGER(StaticMeshModel)
 
@@ -28,17 +30,17 @@ namespace hgl::ecs
         const math::Quatf kUnitRotation(1.0f, 0.0f, 0.0f, 0.0f);
         const math::Vector3f kUnitScale(1.0f, 1.0f, 1.0f);
 
-        graph::mtl::ShaderProgramPurpose GetForwardPurpose(
-            const graph::PrimitiveVariantPurpose purpose)
+        ::hgl::mtl::ShaderProgramPurpose GetForwardPurpose(
+            const scene::PrimitiveVariantPurpose purpose)
         {
             switch (purpose)
             {
-            case graph::PrimitiveVariantPurpose::DepthOnly:
-                return graph::mtl::ShaderProgramPurpose::DepthOnly;
-            case graph::PrimitiveVariantPurpose::ShadowCaster:
-                return graph::mtl::ShaderProgramPurpose::ShadowDepth;
+            case scene::PrimitiveVariantPurpose::DepthOnly:
+                return ::hgl::mtl::ShaderProgramPurpose::DepthOnly;
+            case scene::PrimitiveVariantPurpose::ShadowCaster:
+                return ::hgl::mtl::ShaderProgramPurpose::ShadowDepth;
             default:
-                return graph::mtl::ShaderProgramPurpose::ForwardColor;
+                return ::hgl::mtl::ShaderProgramPurpose::ForwardColor;
             }
         }
     }
@@ -95,9 +97,9 @@ namespace hgl::ecs
         // 由后续 Release 重试注销；这比「模板残留 + 几何已回收」安全得多。
         if (world && model_template_id != 0u)
         {
-            graph::GraphicsContext *graphics =
+            scene::GraphicsContext *graphics =
                 world->Environment().GetGraphicsContext();
-            graph::GlobalSSBOBufferRegistry *registry =
+            scene::GlobalSSBOBufferRegistry *registry =
                 graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
 
             if (!DestroyMultiMaterialModelTemplate(registry, world, model_template_id, model_template_handle))
@@ -111,9 +113,9 @@ namespace hgl::ecs
 
                 // 析构期没有「下一次重试」：把退休责任移交给寿命足够的管理侧，
                 // 实例只放弃所有权（c45b）。移交失败才保活登记并如实上报。
-                const bool handed = graph::ModelTemplateManager::HandoffRetireOnOwnerLoss(
+                const bool handed = scene::ModelTemplateManager::HandoffRetireOnOwnerLoss(
                     registry, model_template_id, model_template_handle,
-                    graph::MaterialTextureConfigurationRetireEpoch(
+                    scene::MaterialTextureConfigurationRetireEpoch(
                         world->RenderData().GetGraphicsSubmitSerial()),
                     world->RenderData().GetWorldIdentity());
 
@@ -144,7 +146,7 @@ namespace hgl::ecs
 
     bool StaticMeshModelInstance::InstantiateSkeleton(
         ecs::ECSContext *ctx,
-        const std::vector<graph::StaticMeshNode> &nodes,
+        const std::vector<scene::StaticMeshNode> &nodes,
         const std::vector<int32_t> &root_nodes,
         const SkeletonOptions &options,
         ecs::Entity *existing_root)
@@ -212,7 +214,7 @@ namespace hgl::ecs
         math::AABB merged_box;
         merged_box.Clear();
         bool any_box = false;
-        for (const graph::StaticMeshNode &node : nodes)
+        for (const scene::StaticMeshNode &node : nodes)
         {
             if (!node.boundsValid || node.nodeBounds.aabb.IsEmpty())
                 continue;
@@ -234,17 +236,17 @@ namespace hgl::ecs
     }
 
     bool StaticMeshModelInstance::BuildTemplate(
-        const std::vector<graph::StaticMeshNode> &nodes,
+        const std::vector<scene::StaticMeshNode> &nodes,
         const Options &options)
     {
         if (!world || !root_entity.IsValid() || model_template_id != 0u)
             return false;
 
-        graph::GraphicsContext *graphics =
+        scene::GraphicsContext *graphics =
             world->Environment().GetGraphicsContext();
-        graph::GlobalSSBOBufferRegistry *registry =
+        scene::GlobalSSBOBufferRegistry *registry =
             graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
-        graph::GeometryAssetRegistry *geometry_registry =
+        scene::GeometryAssetRegistry *geometry_registry =
             graphics ? graphics->GetGeometryAssetRegistry() : nullptr;
         MaterialRuntimeTable *runtime_table = world->RenderData().RuntimeMaterials();
         MaterialVariantTable *variant_table = world->RenderData().Variants();
@@ -267,7 +269,7 @@ namespace hgl::ecs
             acquired_rows.Clear();
         };
 
-        for (const graph::StaticMeshNode &node : nodes)
+        for (const scene::StaticMeshNode &node : nodes)
         {
             for (const int32_t primitive_index : node.primitiveIndices)
             {
@@ -279,11 +281,11 @@ namespace hgl::ecs
                     return false;
                 }
 
-                const graph::PrimitiveAsset *asset = owned_assets.At(primitive_index);
-                graph::Geometry *geometry = asset ? asset->GetGeometry() : nullptr;
-                const graph::PrimitiveVariant *variant =
+                const scene::PrimitiveAsset *asset = owned_assets.At(primitive_index);
+                scene::Geometry *geometry = asset ? asset->GetGeometry() : nullptr;
+                const scene::PrimitiveVariant *variant =
                     asset ? asset->GetDefaultVariant() : nullptr;
-                if (!asset || !graph::IsPrimitiveGeometryReady(*asset, geometry_registry) || !geometry
+                if (!asset || !scene::IsPrimitiveGeometryReady(*asset, geometry_registry) || !geometry
                     || !variant || !variant->material_recipe)
                 {
                     FLogWarning(u8"BuildTemplate: 图元几何或配方尚未就绪（index=%d）",
@@ -305,8 +307,8 @@ namespace hgl::ecs
                     total_meshlet_count += geometry->GetMeshletCount();
                 }
 
-                graph::mtl::MaterialRecipe recipe = *variant->material_recipe;
-                graph::GlobalSSBOBinding material_binding =
+                ::hgl::mtl::MaterialRecipe recipe = *variant->material_recipe;
+                scene::GlobalSSBOBinding material_binding =
                     recipe.material_ssbo_binding;
                 if (options.material_rows && options.material_row_count > 0)
                 {
@@ -323,17 +325,17 @@ namespace hgl::ecs
                 const AnsiString &ambient_provider =
                     world->Environment().GetAmbientProviderName();
                 const char *ambient_name = ambient_provider.IsEmpty()
-                    ? graph::mtl::kAmbientLightProviderNone
+                    ? ::hgl::mtl::kAmbientLightProviderNone
                     : ambient_provider.c_str();
                 const uint64_t build_context =
-                    graph::mtl::HashMaterialProgramBuildContext(
+                    ::hgl::mtl::HashMaterialProgramBuildContext(
                         asset->GetPrimitiveType(),
                         &geometry->GetGeometryVertexFormat(),
                         graphics->GetPhysicalDeviceProfile(),
                         GetForwardPurpose(variant->purpose),
                         ambient_name);
                 const uint64_t recipe_hash =
-                    graph::mtl::HashMaterialRecipe(recipe);
+                    ::hgl::mtl::HashMaterialRecipe(recipe);
                 const MaterialRuntimeKey key{
                     build_context, recipe_hash, data_index};
                 const MaterialRuntimeRowID row_id = runtime_table->Intern(key);
@@ -397,7 +399,7 @@ namespace hgl::ecs
             registry, world, parts.GetData(),
             static_cast<uint32_t>(parts.GetCount()), &status);
         release_acquired_rows();
-        if (template_id == graph::ssbo::kInvalidModelTemplateID)
+        if (template_id == scene::ssbo::kInvalidModelTemplateID)
         {
             FLogError(u8"BuildTemplate: 多材质 GPU 模型模板构建失败（status=%u）",
                       static_cast<uint32_t>(status));
@@ -427,8 +429,8 @@ namespace hgl::ecs
     }
 
     bool StaticMeshModelInstance::AttachGeometries(
-        const std::vector<graph::PrimitiveAsset> &assets,
-        const std::vector<graph::StaticMeshNode> &nodes,
+        const std::vector<scene::PrimitiveAsset> &assets,
+        const std::vector<scene::StaticMeshNode> &nodes,
         const Options &options)
     {
         if (!world || !root_entity.IsValid())
@@ -454,12 +456,12 @@ namespace hgl::ecs
             }
         }
 
-        graph::GraphicsContext *attach_graphics = world->Environment().GetGraphicsContext();
-        graph::GeometryAssetRegistry *geometry_registry =
+        scene::GraphicsContext *attach_graphics = world->Environment().GetGraphicsContext();
+        scene::GeometryAssetRegistry *geometry_registry =
             attach_graphics ? attach_graphics->GetGeometryAssetRegistry() : nullptr;
 
         bool all_geometry_ready = true;
-        for (const graph::StaticMeshNode &node : nodes)
+        for (const scene::StaticMeshNode &node : nodes)
         {
             for (const int32_t primitive_index : node.primitiveIndices)
             {
@@ -471,8 +473,8 @@ namespace hgl::ecs
                     return false;
                 }
 
-                const graph::PrimitiveAsset *asset = owned_assets.At(primitive_index);
-                if (!asset || !graph::IsPrimitiveGeometryReady(*asset, geometry_registry))
+                const scene::PrimitiveAsset *asset = owned_assets.At(primitive_index);
+                if (!asset || !scene::IsPrimitiveGeometryReady(*asset, geometry_registry))
                 {
                     all_geometry_ready = false;
                     continue;
@@ -494,8 +496,8 @@ namespace hgl::ecs
 
     bool StaticMeshModelInstance::Instantiate(
         ecs::ECSContext *ctx,
-        const std::vector<graph::PrimitiveAsset> &assets,
-        const std::vector<graph::StaticMeshNode> &nodes,
+        const std::vector<scene::PrimitiveAsset> &assets,
+        const std::vector<scene::StaticMeshNode> &nodes,
         const std::vector<int32_t> &root_nodes,
         const Options &options)
     {
@@ -524,7 +526,7 @@ namespace hgl::ecs
     }
 
     uint32_t StaticMeshModelInstance::ResolveMaterialRowIndex(
-        const graph::PrimitiveAsset &asset,
+        const scene::PrimitiveAsset &asset,
         const Options &options,
         const uint32_t mount_order)
     {

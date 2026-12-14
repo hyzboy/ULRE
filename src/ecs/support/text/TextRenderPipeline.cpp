@@ -45,12 +45,16 @@
 #include<cmath>
 #include<algorithm>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace hgl::ecs
 {
     namespace
     {
-        graph::TileFont* CreateTileFont(graph::RenderContext* rc,
-                                        graph::FontSource* fs,
+        scene::TileFont* CreateTileFont(scene::RenderContext* rc,
+                                        scene::FontSource* fs,
                                         int limit_count,
                                         const VkExtent2D* extent)
         {
@@ -62,7 +66,7 @@ namespace hgl::ecs
                 return nullptr;
 
             const uint32_t height = fs->IsSDFEnabled()
-                ? hgl_align_pow2(fs->GetCharHeight() + 2 + 2 * graph::TEXT_SDF_SPREAD, 4)   //SDF tile 需要四周额外 spread 空间
+                ? hgl_align_pow2(fs->GetCharHeight() + 2 + 2 * scene::TEXT_SDF_SPREAD, 4)   //SDF tile 需要四周额外 spread 空间
                 : hgl_align_pow2(fs->GetCharHeight() + 2, 4);
 
             if (limit_count <= 0)
@@ -84,7 +88,7 @@ namespace hgl::ecs
             if (!td)
                 return nullptr;
 
-            return new graph::TileFont(td, fs);
+            return new scene::TileFont(td, fs);
         }
     }
 
@@ -153,7 +157,7 @@ namespace hgl::ecs
                 ? graphics_context->GetSSBOBufferRegistry()
                 : nullptr;
         const uint64_t texture_retire_epoch =
-            graph::MaterialTextureConfigurationRetireEpoch(
+            scene::MaterialTextureConfigurationRetireEpoch(
                 world ? world->Environment().GetGraphicsSubmitSerial() : 0u);
 
         if (!force && !resources_by_font.empty())
@@ -166,21 +170,21 @@ namespace hgl::ecs
             // L3-4b：被替换下来的旧 SSBO 在析构阶段一律释放（关闭序列保证设备静默
             // 或已丢失）；先放它们，再放当前在用的三表。
             for (int i = 0; i < res.retired_ssbo.GetCount(); ++i)
-                hgl::graph::BufferLifecycleAccess::Destroy(res.retired_ssbo[i].buffer);
+                hgl::vk::BufferLifecycleAccess::Destroy(res.retired_ssbo[i].buffer);
 
             res.retired_ssbo.Clear();
 
-            hgl::graph::BufferLifecycleAccess::Destroy(res.mesh_draw_params); res.mesh_draw_params=nullptr;
+            hgl::vk::BufferLifecycleAccess::Destroy(res.mesh_draw_params); res.mesh_draw_params=nullptr;
 
             // 每字体独立描述符集（多 FontSource 互不覆盖）
 
-            // 三表：先释放视图（其 Unmap 需要 buffer 存活），再释放 L1 DeviceBuffer
+            // 三表：先释放视图（其 Unmap 需要 buffer 存活），再释放 L1 vk::DeviceBuffer
             res.char_info_view.reset();
             res.char_style_view.reset();
             res.char_instance_view.reset();
-            hgl::graph::BufferLifecycleAccess::Destroy(res.char_info_buffer); res.char_info_buffer=nullptr;
-            hgl::graph::BufferLifecycleAccess::Destroy(res.char_style_buffer); res.char_style_buffer=nullptr;
-            hgl::graph::BufferLifecycleAccess::Destroy(res.char_instance_buffer); res.char_instance_buffer=nullptr;
+            hgl::vk::BufferLifecycleAccess::Destroy(res.char_info_buffer); res.char_info_buffer=nullptr;
+            hgl::vk::BufferLifecycleAccess::Destroy(res.char_style_buffer); res.char_style_buffer=nullptr;
+            hgl::vk::BufferLifecycleAccess::Destroy(res.char_instance_buffer); res.char_instance_buffer=nullptr;
 
             if (res.material && material_manager)
             {
@@ -202,12 +206,12 @@ namespace hgl::ecs
                 else if (texture_registry)
                 {
                     GLogWarning(
-                        "[TextRenderPipeline] Texture configuration was already invalid during font teardown");
+                        "[TextRenderPipeline] vk::Texture configuration was already invalid during font teardown");
                 }
                 else
                 {
                     GLogWarning(
-                        "[TextRenderPipeline] Texture configuration registry unavailable during font teardown");
+                        "[TextRenderPipeline] vk::Texture configuration registry unavailable during font teardown");
                 }
                 res.texture_configuration = {};
             }
@@ -222,7 +226,7 @@ namespace hgl::ecs
             {
                 // c50-font：图集贴图的 bindless 槽**必须先注销**，再丢壳体。
                 //
-                // 此前这里只 delete TileFont，句柄就永久留在 BindlessTextureManager 的
+                // 此前这里只 delete TileFont，句柄就永久留在 vk::BindlessTextureManager 的
                 // 槽表里（直到设备销毁）：`tex_cache_` 里那条 unique_id → handle 的映射
                 // 再没人摘除，槽也不会进退休表。图集本体归 `TextureManager` 所有、
                 // 不会被这里销毁，所以注销后槽仍可被下一次装载重新分配。
@@ -344,26 +348,26 @@ namespace hgl::ecs
     {
         /// L3-4a / c24a-texture-use-reg：Text 用途登记的**唯一**写入口。
         ///
-        /// 缓冲与纹理两种来源都收敛到这里：`ResourceUseSet` 只有一处被直写，
+        /// 缓冲与纹理两种来源都收敛到这里：`vk::ResourceUseSet` 只有一处被直写，
         /// 新增来源（纹理图集）因此不会出现第二份「判空/身份/被拒」语义。
-        bool RecordTextResourceUse(graph::RenderCmdBuffer *cmd,
-                                   const graph::ResourceIdentity &key,
+        bool RecordTextResourceUse(vk::RenderCmdBuffer *cmd,
+                                   const vk::ResourceIdentity &key,
                                    const char *what)
         {
             if (!cmd)
                 return false;
 
-            if (!graph::IsUsableResourceIdentity(key))
+            if (!scene::IsUsableResourceIdentity(key))
             {
                 GLogError("[TextRenderPipeline] %s 无可用本体身份，放弃本次绘制", what);
                 return false;
             }
 
-            graph::ResourceLease lease;
-            const graph::FrameDiag diag =
-                cmd->RecordResourceUse(key, graph::ResourceUsage::Read, lease);
+            vk::ResourceLease lease;
+            const vk::FrameDiag diag =
+                cmd->RecordResourceUse(key, vk::ResourceUsage::Read, lease);
 
-            if (!diag.Ok() && diag.status != graph::FrameSubmitStatus::Already)
+            if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)
             {
                 GLogError("[TextRenderPipeline] %s 用途登记被拒(%s)，放弃本次绘制",
                           what, diag.reason ? diag.reason : "unknown");
@@ -375,7 +379,7 @@ namespace hgl::ecs
 
         /// L3-4a：登记一张 Text 自有缓冲的 Read 用途。
         /// 缓冲尚未创建（本批不含该资源）⇒ 跳过；有缓冲但无本体身份/登记被拒 ⇒ 失败。
-        bool RecordTextBufferUse(graph::RenderCmdBuffer *cmd, graph::DeviceBuffer *buffer,
+        bool RecordTextBufferUse(vk::RenderCmdBuffer *cmd, vk::DeviceBuffer *buffer,
                                  const char *what)
         {
             if (!cmd || !buffer)
@@ -386,22 +390,22 @@ namespace hgl::ecs
 
         /// c24a-texture-use-reg：登记一张被采样的纹理的 Read 用途。
         /// 纹理缺失（本批不含该资源）⇒ 跳过；有纹理但无本体身份/登记被拒 ⇒ 失败。
-        bool RecordTextTextureUse(graph::RenderCmdBuffer *cmd, graph::Texture2D *texture,
+        bool RecordTextTextureUse(vk::RenderCmdBuffer *cmd, vk::Texture2D *texture,
                                   const char *what)
         {
             if (!cmd || !texture)
                 return true;
 
-            return RecordTextResourceUse(cmd, graph::MakeAttachmentResourceIdentity(texture), what);
+            return RecordTextResourceUse(cmd, scene::MakeAttachmentResourceIdentity(texture), what);
         }
 
-        bool RecordTextDrawUses(graph::RenderCmdBuffer *cmd,
-                                graph::DeviceBuffer *mesh_draw_params,
-                                graph::DeviceBuffer *material_instance_addresses,
-                                graph::DeviceBuffer *char_info,
-                                graph::DeviceBuffer *char_style,
-                                graph::DeviceBuffer *char_instance,
-                                graph::Texture2D *atlas_texture)
+        bool RecordTextDrawUses(vk::RenderCmdBuffer *cmd,
+                                vk::DeviceBuffer *mesh_draw_params,
+                                vk::DeviceBuffer *material_instance_addresses,
+                                vk::DeviceBuffer *char_info,
+                                vk::DeviceBuffer *char_style,
+                                vk::DeviceBuffer *char_instance,
+                                vk::Texture2D *atlas_texture)
         {
             return RecordTextBufferUse(cmd, mesh_draw_params, "Text:mesh_draw_params")
                 && RecordTextBufferUse(cmd, material_instance_addresses,
@@ -424,11 +428,11 @@ namespace hgl::ecs
          * 下一帧仍会因容量不足重试。
          */
         template<typename T>
-        bool RebuildTextSSBO(graph::VulkanDevice *device,
+        bool RebuildTextSSBO(vk::VulkanDevice *device,
                              const char *name,
                              const size_t element_count,
-                             graph::DeviceBuffer *&slot_buffer,
-                             std::unique_ptr<graph::ArrayView<T>> &slot_view,
+                             vk::DeviceBuffer *&slot_buffer,
+                             std::unique_ptr<vk::ArrayView<T>> &slot_view,
                              ValueArray<TextRenderPipeline::RetiredTextSSBO> &retired,
                              const uint64_t ready_epoch)
         {
@@ -438,7 +442,7 @@ namespace hgl::ecs
             const VkDeviceSize bytes =
                 static_cast<VkDeviceSize>(element_count) * sizeof(T);
 
-            graph::DeviceBuffer *candidate = device->CreateSSBO(name, bytes);
+            vk::DeviceBuffer *candidate = device->CreateSSBO(name, bytes);
             if (!candidate)
             {
                 GLogError("[TextRenderPipeline] %s 扩容失败：SSBO 创建失败（bytes=%llu）",
@@ -446,13 +450,13 @@ namespace hgl::ecs
                 return false;
             }
 
-            std::unique_ptr<graph::ArrayView<T>> candidate_view(
-                graph::ArrayView<T>::Create(candidate, static_cast<uint32_t>(element_count)));
+            std::unique_ptr<vk::ArrayView<T>> candidate_view(
+                vk::ArrayView<T>::Create(candidate, static_cast<uint32_t>(element_count)));
 
             if (!candidate_view || !candidate_view->IsValid())
             {
                 GLogError("[TextRenderPipeline] %s 扩容失败：映射视图无效", name);
-                hgl::graph::BufferLifecycleAccess::Destroy(candidate);
+                hgl::vk::BufferLifecycleAccess::Destroy(candidate);
                 return false;
             }
 
@@ -472,7 +476,7 @@ namespace hgl::ecs
         }
     }//namespace
 
-    void TextRenderPipeline::FlushRetiredSSBOs(graph::VulkanDevice *device)
+    void TextRenderPipeline::FlushRetiredSSBOs(vk::VulkanDevice *device)
     {
         if (!device)
             return;
@@ -503,7 +507,7 @@ namespace hgl::ecs
                 // 只有 `ready_epoch == UINT64_MAX` 的条目会一直挂到静默/丢设备。
                 if (entry.buffer && entry.ready_epoch <= proven_completed)
                 {
-                    hgl::graph::BufferLifecycleAccess::Destroy(entry.buffer);
+                    hgl::vk::BufferLifecycleAccess::Destroy(entry.buffer);
                     continue;
                 }
 
@@ -515,22 +519,22 @@ namespace hgl::ecs
         }
     }
 
-    void TextRenderPipeline::Render(graph::RenderCmdBuffer* cmd)
+    void TextRenderPipeline::Render(vk::RenderCmdBuffer* cmd)
     {
-        RenderLayer(cmd, graph::mtl::RenderLayer::UI2D);
+        RenderLayer(cmd, ::hgl::mtl::RenderLayer::UI2D);
     }
 
-    void TextRenderPipeline::RenderLayer(graph::RenderCmdBuffer* cmd, graph::mtl::RenderLayer layer)
+    void TextRenderPipeline::RenderLayer(vk::RenderCmdBuffer* cmd, ::hgl::mtl::RenderLayer layer)
     {
         if (!cmd)
             return;
 
-        // 深度专用 pass（CSM 级联等：RenderPass 颜色附件数 0）里不得绘制文字。
+        // 深度专用 pass（CSM 级联等：vk::RenderPass 颜色附件数 0）里不得绘制文字。
         // 文字片元着色器静态写 outColor ⇒ Vulkan 硬性要求 VkRenderingInfo 有对应颜色附件
         // （VUID-interface 的 "writes to outColor but no pColorAttachment"）；即便管线
         // 正是为该 pass 建的也不合法（`MakeAlpha2DConfig()` 的 alpha blend 不让
         // `strip_fragment_shader` 生效）。文字属 UI 层，本就与阴影贴图无关 ⇒ 整段跳过。
-        if (graph::RenderPass* active_pass = ResolveActiveRenderPass())
+        if (vk::RenderPass* active_pass = ResolveActiveRenderPass())
         {
             if (active_pass->GetColorCount() == 0)
                 return;
@@ -576,14 +580,14 @@ namespace hgl::ecs
 
             // 全局地址表基址 = 本次 push 的根入口（render_context 在本函数后段才赋值，
             // 故先取已有值，缺失时回退到 world 的 RenderContext）
-            graph::RenderContext *addr_rc = render_context;
+            scene::RenderContext *addr_rc = render_context;
             if (!addr_rc && world)
                 addr_rc = world->Environment().GetRenderContext();
-            graph::GraphicsContext *addr_gc = addr_rc ? addr_rc->GetGraphicsContext() : nullptr;
+            scene::GraphicsContext *addr_gc = addr_rc ? addr_rc->GetGraphicsContext() : nullptr;
             // 表按帧槽多份：用本批次所属帧槽（= active_cam_row 的低位）取本槽表地址。
             const uint64_t addr_global_addresses =
                 addr_gc ? addr_gc->GetGlobalAddressesAddress(
-                              graph::GlobalAddressesSlotFromCameraRow(active_cam_row)) : 0;
+                              scene::GlobalAddressesSlotFromCameraRow(active_cam_row)) : 0;
 
             // L3-4a：Text 的每张表都经 BDA push 给 shader，必须先登记 Read 用途。
             // 任一登记失败 ⇒ 放弃本字体层本帧的 draw，绝不发出依赖未登记用途的工作。
@@ -600,7 +604,7 @@ namespace hgl::ecs
                 continue;
             }
 
-            graph::PushRootAddresses(
+            scene::PushRootAddresses(
                 cmd,
                 frame_device,
                 res.material->GetPipelineLayout(),
@@ -629,8 +633,8 @@ namespace hgl::ecs
             // 生成侧必须**锁死**同一数值（MaterialProgramAssembler::ResolveMeshStageMode
             // 拒绝任何更小的 group size），否则尾部字符会整段漏画且无报错。
             const uint32_t char_count = res.last_draw_char_count;
-            const uint32_t group_count = (char_count + graph::mtl::TEXT_CHARQUAD_MAX_INVOCATIONS - 1u)
-                                        / graph::mtl::TEXT_CHARQUAD_MAX_INVOCATIONS;
+            const uint32_t group_count = (char_count + ::hgl::mtl::TEXT_CHARQUAD_MAX_INVOCATIONS - 1u)
+                                        / ::hgl::mtl::TEXT_CHARQUAD_MAX_INVOCATIONS;
             cmd->DrawMeshTasks(group_count);
         }
     }
@@ -653,12 +657,12 @@ namespace hgl::ecs
 
         // b4b：聚合体由注册表唯一拥有。这里取一份**函数内**借用用于建壳体；
         // 一旦壳体被注册表接管，它自己会持有一份借用，确保聚合体不会先于壳体回收。
-        graph::FontSourceRegistry* font_registry = graphics_context->GetFontSourceRegistry();
+        scene::FontSourceRegistry* font_registry = graphics_context->GetFontSourceRegistry();
         if (!font_registry)
             return nullptr;
 
-        graph::FontAggregateBorrow font_borrow = font_registry->Borrow(key.font_handle);
-        graph::FontSource* font_source = font_borrow ? font_borrow.Get() : nullptr;
+        scene::FontAggregateBorrow font_borrow = font_registry->Borrow(key.font_handle);
+        scene::FontSource* font_source = font_borrow ? font_borrow.Get() : nullptr;
 
         if (!font_source)
         {
@@ -672,23 +676,23 @@ namespace hgl::ecs
         }
 
         RenderResources resources;
-        graph::ShaderProgramManager* material_manager = nullptr;
-        graph::BufferManager* buffer_manager = nullptr;
+        scene::ShaderProgramManager* material_manager = nullptr;
+        scene::BufferManager* buffer_manager = nullptr;
 
         struct BuildGuard
         {
-            graph::ShaderProgramManager* material_manager = nullptr;
-            graph::ShaderProgram* material = nullptr;
-            graph::BufferManager* buffer_manager = nullptr;
-            graph::SSBOBufferRegistry* texture_registry = nullptr;
-            graph::MaterialTextureConfigurationAllocation
+            scene::ShaderProgramManager* material_manager = nullptr;
+            vk::ShaderProgram* material = nullptr;
+            scene::BufferManager* buffer_manager = nullptr;
+            scene::SSBOBufferRegistry* texture_registry = nullptr;
+            scene::MaterialTextureConfigurationAllocation
                 texture_configuration;
             uint64_t texture_retire_epoch = 0;
-            graph::DeviceBuffer* material_instance_addresses_buffer =
+            vk::DeviceBuffer* material_instance_addresses_buffer =
                 nullptr;
             /// b4b：壳体在建好之后、被注册表接管之前由本守卫负责回滚销毁。
-            graph::FontSourceRegistry* font_registry = nullptr;
-            graph::TileFont* tile_font = nullptr;
+            scene::FontSourceRegistry* font_registry = nullptr;
+            scene::TileFont* tile_font = nullptr;
             bool committed = false;
 
             ~BuildGuard()
@@ -737,10 +741,10 @@ namespace hgl::ecs
         {
             return nullptr;
         }
-        graph::mtl::MaterialRecipe recipe{};
+        ::hgl::mtl::MaterialRecipe recipe{};
         // SDF 与原始位图走不同解码路径：**领域相同（Text2D）**，差别只在采样器预设与
         // 编译宏 —— 即「同一领域的两种表面形态」，由配方覆盖项表达（整表替换契约预设）。
-        recipe.domain = graph::mtl::MaterialDomain::Text2D;
+        recipe.domain = ::hgl::mtl::MaterialDomain::Text2D;
         if (!font_source->IsSDFEnabled())
         {
             // 位图形态：最近邻采样、无 SDF 解码宏。
@@ -749,7 +753,7 @@ namespace hgl::ecs
             recipe.has_compile_defines = true;
             recipe.compile_defines.clear();
         }
-        recipe.render_state_overrides.pipeline_config = graph::mtl::MakeSolid2DConfig();
+        recipe.render_state_overrides.pipeline_config = ::hgl::mtl::MakeSolid2DConfig();
 
         material_manager = graphics_context->GetMaterialManager();
         if (!material_manager)
@@ -758,15 +762,15 @@ namespace hgl::ecs
         guard.material_manager = material_manager;
 
         {
-            graph::mtl::MaterialBuildRequest mtl_request{};
+            ::hgl::mtl::MaterialBuildRequest mtl_request{};
             mtl_request.recipe = recipe;
             mtl_request.primitive_type = graph::PrimitiveType::Triangles;
             // CharQuad mode: no geometry_vertex_format needed (self-declares SSBOs)
-            graph::mtl::PassProfileValidationDiagnostic template_diagnostic{};
-            if (!graph::mtl::ResolveScenePassProfileRequest(
-                    graph::mtl::PassProfileID::ForwardUnlit,
+            ::hgl::mtl::PassProfileValidationDiagnostic template_diagnostic{};
+            if (!::hgl::mtl::ResolveScenePassProfileRequest(
+                    ::hgl::mtl::PassProfileID::ForwardUnlit,
                     graph::ShaderStage::Fragment,
-                    graph::mtl::MakeForwardUnlitProfile(),
+                    ::hgl::mtl::MakeForwardUnlitProfile(),
                     mtl_request.render_template_request, template_diagnostic))
                 return nullptr;
             guard.material = material_manager->AcquireShaderProgram(mtl_request);
@@ -790,7 +794,7 @@ namespace hgl::ecs
 
         // 将字库图集注册进全局 bindless 纹理池，并写入文本材质自己的
         // MaterialTextureReferencePool 行。CharQuad 固定使用 dataIndex 0。
-        auto *bindless_mgr = render_context->GetManager<graph::BindlessTextureManager>();
+        auto *bindless_mgr = render_context->GetManager<vk::BindlessTextureManager>();
         if (!bindless_mgr || !bindless_mgr->IsValid())
         {
             return nullptr;
@@ -804,24 +808,24 @@ namespace hgl::ecs
 
         resources.bindless_atlas_handle = atlas_handle;
 
-        graph::mtl::ResolvedMaterial text_definition{};
-        if (!graph::mtl::ResolveMaterialFromRecipe(
+        ::hgl::mtl::ResolvedMaterial text_definition{};
+        if (!::hgl::mtl::ResolveMaterialFromRecipe(
                 recipe,
                 text_definition))
         {
             GLogError(
                 "[TextRenderPipeline] Text material definition lookup failed: recipe=%s domain=%s",
                 recipe.recipe_name.c_str(),
-                graph::mtl::GetMaterialDomainName(recipe.domain));
+                ::hgl::mtl::GetMaterialDomainName(recipe.domain));
             return nullptr;
         }
 
-        graph::mtl::MaterialTextureReferenceLayout texture_layout{};
+        ::hgl::mtl::MaterialTextureReferenceLayout texture_layout{};
         const int atlas_texture_index =
-            graph::mtl::FindMaterialTextureDeclaration(
+            ::hgl::mtl::FindMaterialTextureDeclaration(
                 text_definition,
                 "base_color");
-        if (!graph::mtl::BuildMaterialTextureReferenceLayout(
+        if (!::hgl::mtl::BuildMaterialTextureReferenceLayout(
                 text_definition,
                 texture_layout)
          || texture_layout.reference_count != 1
@@ -837,7 +841,7 @@ namespace hgl::ecs
         if (!texture_registry)
         {
             GLogError(
-                "[TextRenderPipeline] Texture configuration registry unavailable");
+                "[TextRenderPipeline] vk::Texture configuration registry unavailable");
             return nullptr;
         }
         // R3-G：退休基准与 RenderCollect 同口径（成功提交数，不是帧计数）。
@@ -849,7 +853,7 @@ namespace hgl::ecs
 
         guard.texture_registry = texture_registry;
         guard.texture_retire_epoch =
-            graph::MaterialTextureConfigurationRetireEpoch(graphics_submit_serial);
+            scene::MaterialTextureConfigurationRetireEpoch(graphics_submit_serial);
         if (!texture_registry->AcquireMaterialTextureConfiguration(
                 text_definition,
                 texture_layout,
@@ -860,7 +864,7 @@ namespace hgl::ecs
             return nullptr;
         }
 
-        const graph::mtl::MaterialTextureReference atlas_reference{
+        const ::hgl::mtl::MaterialTextureReference atlas_reference{
             atlas_handle,
             0u};
         if (!texture_registry->WriteMaterialTextureConfiguration(
@@ -876,13 +880,13 @@ namespace hgl::ecs
         // CharQuad still consumes a one-row MaterialInstanceAddresses table,
         // but it now addresses only the independent texture-reference row.
         constexpr uint32_t data_index_row_bytes =
-            sizeof(graph::mtl::MaterialInstanceAddresses);
+            sizeof(::hgl::mtl::MaterialInstanceAddresses);
 
         guard.material_instance_addresses_buffer =
             buffer_manager->CreateSSBO(
                 "Text2D_MaterialInstanceAddresses",
                 data_index_row_bytes,
-                graph::SharingMode::Exclusive);
+                vk::SharingMode::Exclusive);
         if (!guard.material_instance_addresses_buffer)
         {
             return nullptr;
@@ -892,7 +896,7 @@ namespace hgl::ecs
             - uint64_t(guard.texture_configuration.row_index) * uint64_t(guard.texture_configuration.row_stride);
 
         {
-            const graph::mtl::MaterialInstanceAddresses address_row{
+            const ::hgl::mtl::MaterialInstanceAddresses address_row{
                 0u,
                 guard.texture_configuration.row_index};
             guard.material_instance_addresses_buffer->GetGPUBuffer()->Write(
@@ -929,11 +933,11 @@ namespace hgl::ecs
         return &resources_by_font.find(key)->second;
     }
 
-    bool TextRenderPipeline::PrepareFrameResources(graph::GraphicsContext*& graphics_context,
-                                                   graph::ShaderProgramManager*& material_manager,
-                                                   graph::RenderPass*& render_pass,
-                                                   graph::VulkanDevice*& device,
-                                                   graph::IRenderTarget*& render_target)
+    bool TextRenderPipeline::PrepareFrameResources(scene::GraphicsContext*& graphics_context,
+                                                   scene::ShaderProgramManager*& material_manager,
+                                                   vk::RenderPass*& render_pass,
+                                                   vk::VulkanDevice*& device,
+                                                   vk::IRenderTarget*& render_target)
     {
         if (!world)
             return false;
@@ -965,10 +969,10 @@ namespace hgl::ecs
         return true;
     }
 
-    graph::RenderPass* TextRenderPipeline::ResolveActiveRenderPass() const
+    vk::RenderPass* TextRenderPipeline::ResolveActiveRenderPass() const
     {
         // 当前渲染目标唯一权威：world->Environment().GetRenderTarget()（`RenderTo` 期间它指向本次离屏 RT）
-        graph::IRenderTarget* active_target = world ? world->Environment().GetRenderTarget() : nullptr;
+        vk::IRenderTarget* active_target = world ? world->Environment().GetRenderTarget() : nullptr;
         return active_target ? active_target->GetRenderPass() : nullptr;
     }
 
@@ -989,7 +993,7 @@ namespace hgl::ecs
                 if (auto *t2 = owner->GetComponent<Transform2DComponent>())
                 {
                     const math::Vector2f &wp = t2->GetWorldPosition();
-                    graph::layout::TEXT_COORD_VEC pos;
+                    scene::layout::TEXT_COORD_VEC pos;
                     pos.x = static_cast<int>(std::lround(wp.x));
                     pos.y = static_cast<int>(std::lround(wp.y));
                     if (pos != text_comp->GetStartPosition())
@@ -1036,8 +1040,8 @@ namespace hgl::ecs
     }
 
     void TextRenderPipeline::ProcessInputs(std::unordered_map<TextLayerKey, BatchInput, TextLayerKeyHash>& inputs,
-                                           graph::RenderPass* render_pass,
-                                           graph::VulkanDevice* device)
+                                           vk::RenderPass* render_pass,
+                                           vk::VulkanDevice* device)
     {
         // L3-4b / L3-text-watermark：每帧开头尝试回收「上一轮替换下来的旧 SSBO」。
         // 已证明完成水位越过的条目当场销毁；无凭据/未越过的保持挂起（宁可留着，
@@ -1069,14 +1073,14 @@ namespace hgl::ecs
                 input.dirty = true;
             }
 
-            // 管线与 RenderPass 是**绑定关系**：`VkPipelineRenderingCreateInfo` 里的
+            // 管线与 vk::RenderPass 是**绑定关系**：`VkPipelineRenderingCreateInfo` 里的
             // colorAttachmentCount / colorAttachmentFormats / depthAttachmentFormat 全部取自
-            // 建它时那个 RenderPass ⇒ 同一份 `pipeline` 不能跨 pass 复用。
+            // 建它时那个 vk::RenderPass ⇒ 同一份 `pipeline` 不能跨 pass 复用。
             // 一个世界每帧会走多个 pass（CSM 级联 = 0 颜色附件、主 pass = 1 颜色附件），
             // 若只在 `pipeline == nullptr` 时建，则**第一个** pass（阴影）建的管线会被后续
             // 主 pass 一直沿用 ⇒ vkCmdDrawMeshTasks 报 VUID-pColorAttachments-08963 /
             // colorAttachmentCount-06179 / dynamicRenderingUnusedAttachments-08914。
-            // ⇒ 判据必须带上 RenderPass 指针。同 pass 反复进入无成本：
+            // ⇒ 判据必须带上 vk::RenderPass 指针。同 pass 反复进入无成本：
             // `CreatePipelineForProgram` 自带 (program_digest, strip_fragment_shader) 备忘。
             // 深度专用 pass（颜色附件数 0）**不建管线**：`RenderLayer` 在该 pass 直接跳过绘制
             // （见其守卫），建了也用不上，反而把 `pipeline_render_pass` 拉到该 pass 上。
@@ -1085,7 +1089,7 @@ namespace hgl::ecs
             {
                 // CharQuad mesh shader self-declares all vertex SSBOs; no geometry_vertex_format
                 // EDS 1/2/3：管线只带 shader 部分 ⇒ 这份配置随资源留存，绘制期动态下发。
-                resources->pipeline_config = graph::mtl::MakeAlpha2DConfig();
+                resources->pipeline_config = ::hgl::mtl::MakeAlpha2DConfig();
                 // 层级只影响提交时机（由哪个系统绘制），不影响混合/深度状态：
                 // MakeAlpha2DConfig 默认 UI2D，这里按本桶实际层级覆盖。
                 resources->pipeline_config.render_layer = input.render_layer;
@@ -1105,19 +1109,19 @@ namespace hgl::ecs
 
             if (should_layout)
             {
-                graph::layout::TextLayout layout_engine(resources->tile_font);
+                scene::layout::TextLayout layout_engine(resources->tile_font);
                 if (layout_engine.Begin(&resources->chars_sets, input.total_chars))
                 {
                     for (size_t ti = 0; ti < input.texts.size(); ++ti)
                     {
                         const auto* text_comp = input.texts[ti];
                         const uint16_t comp_style_id = (ti < input.style_ids.size()) ? input.style_ids[ti] : 0;
-                        const graph::layout::CharStyle* comp_char_style =
+                        const scene::layout::CharStyle* comp_char_style =
                             (comp_style_id < static_cast<uint16_t>(input.styles.size()))
                             ? &input.styles[comp_style_id] : nullptr;
 
-                        graph::layout::TextDrawStyle draw_style;
-                        graph::layout::BuildDrawStyle(draw_style,
+                        scene::layout::TextDrawStyle draw_style;
+                        scene::layout::BuildDrawStyle(draw_style,
                                                       text_comp->GetParagraphStyle(),
                                                       text_comp->GetStartPosition(),
                                                       resources->tile_font->GetFontSource()->GetCharHeight(),
@@ -1138,7 +1142,7 @@ namespace hgl::ecs
                         // === Phase A: Build GPU three-layer data model ===
                         if (device)
                         {
-                            // 1. Use char_info_table and gpu_char_instances directly from TextLayout
+                            // 1. vk::Use char_info_table and gpu_char_instances directly from TextLayout
                             //    (TextLayout now builds the unique char table and assigns char_id during sl_l2r)
                             const auto& unique_chars = layout_engine.GetCharInfoTable();
                             const auto& gpu_instances = layout_engine.GetGpuCharInstances();
@@ -1156,8 +1160,8 @@ namespace hgl::ecs
                                     const float du = off_px / static_cast<float>(atlas->GetWidth());
                                     const float dv = off_px / static_cast<float>(atlas->GetHeight());
 
-                                    shadow_uv_offset = (static_cast<uint32_t>(graph::FloatToHalf(dv)) << 16)
-                                                     |  static_cast<uint32_t>(graph::FloatToHalf(du));
+                                    shadow_uv_offset = (static_cast<uint32_t>(scene::FloatToHalf(dv)) << 16)
+                                                     |  static_cast<uint32_t>(scene::FloatToHalf(du));
                                 }
                             }
 
@@ -1166,12 +1170,12 @@ namespace hgl::ecs
                             //    只作用于"上传副本"——绝不写 resources->styles，否则下一帧
                             //    resources->styles != input.styles 恒成立（注入值 vs 原始值），
                             //    style_changed/dirty 每帧为 true，触发每帧重建 + 三表全量重写上传。
-                            std::vector<graph::layout::CharStyle> upload_styles;
+                            std::vector<scene::layout::CharStyle> upload_styles;
                             if (resources->styles.empty())
                             {
                                 // fallback: one default style（颜色为 packUnorm4x8 序：
                                 // 白 = 0xFFFFFFFF、黑 = 0xFF000000，与 CharStyle 约定一致）
-                                graph::layout::CharStyle s{};
+                                scene::layout::CharStyle s{};
                                 s.text_color    = 0xFFFFFFFF;   // 白
                                 s.outline_color = 0;
                                 s.shadow_color  = 0xFF000000;   // 黑
@@ -1191,14 +1195,14 @@ namespace hgl::ecs
                             for (auto& s : upload_styles)
                             {
                                 s.shadow_uv_offset = shadow_uv_offset;
-                                s.outline_px = std::min(s.outline_px, static_cast<float>(graph::TEXT_SDF_SPREAD));
+                                s.outline_px = std::min(s.outline_px, static_cast<float>(scene::TEXT_SDF_SPREAD));
                             }
 
                             // 3. SSBO 元素 stride = sizeof(T)：std430 期望 stride = sizeof(struct)，
                             //    不做额外填充（minStorageBufferOffsetAlignment 只约束绑定起始偏移，
                             //    不影响 buffer 内部元素 stride）。
                             //
-                            // 4. 创建/重建三表：L1 DeviceBuffer（本管线拥有）+ L3 数组视图（写/dirty）。
+                            // 4. 创建/重建三表：L1 vk::DeviceBuffer（本管线拥有）+ L3 数组视图（写/dirty）。
                             //    容量不足才重建；新表映射区先清零，尾部未被本帧写入的槽位不留垃圾。
                             const bool need_rebuild_char_info = !resources->char_info_view || resources->char_info_view->GetCount() < unique_chars.size();
                             const bool need_rebuild_style     = !resources->char_style_view || resources->char_style_view->GetCount() < upload_styles.size();
@@ -1207,7 +1211,7 @@ namespace hgl::ecs
                             // L3-text-watermark：旧 SSBO 的退休阈值按「成功提交序号 + 余量」排期。
                             // 与材质纹理配置行同口径：0（无凭据）⇒ UINT64_MAX ⇒ 永久挂起，fail-closed。
                             const uint64_t ssbo_retire_epoch =
-                                graph::MaterialTextureConfigurationRetireEpoch(graphics_submit_serial);
+                                scene::MaterialTextureConfigurationRetireEpoch(graphics_submit_serial);
 
                             if (need_rebuild_char_info)
                             {
@@ -1217,7 +1221,7 @@ namespace hgl::ecs
                                                     ssbo_retire_epoch)
                                  && resources->char_info_view && resources->char_info_view->IsValid())
                                     memset(resources->char_info_view->GetData(), 0,
-                                           unique_chars.size() * sizeof(graph::layout::TextCharInfo));
+                                           unique_chars.size() * sizeof(scene::layout::TextCharInfo));
                             }
                             if (need_rebuild_style)
                             {
@@ -1227,7 +1231,7 @@ namespace hgl::ecs
                                                     ssbo_retire_epoch)
                                  && resources->char_style_view && resources->char_style_view->IsValid())
                                     memset(resources->char_style_view->GetData(), 0,
-                                           upload_styles.size() * sizeof(graph::layout::CharStyle));
+                                           upload_styles.size() * sizeof(scene::layout::CharStyle));
                             }
                             if (need_rebuild_instance)
                             {
@@ -1237,16 +1241,16 @@ namespace hgl::ecs
                                                     ssbo_retire_epoch)
                                  && resources->char_instance_view && resources->char_instance_view->IsValid())
                                     memset(resources->char_instance_view->GetData(), 0,
-                                           gpu_instances.size() * sizeof(graph::layout::CharInstance));
+                                           gpu_instances.size() * sizeof(scene::layout::CharInstance));
                             }
 
-                            // 5. 写入视图映射区（StagedBuffer=staging / ReBarBuffer=设备内存直写），
+                            // 5. 写入视图映射区（vk::StagedBuffer=staging / vk::ReBarBuffer=设备内存直写），
                             //    只标记脏范围；上传由 RenderBufferUploadSystem 本帧统一执行
-                            //    （StagedBuffer::Unmap 原本也是标记脏范围，时序等价）
+                            //    （vk::StagedBuffer::Unmap 原本也是标记脏范围，时序等价）
                             if (resources->char_info_view && resources->char_info_view->IsValid())
                             {
                                 memcpy(resources->char_info_view->GetData(), unique_chars.data(),
-                                       unique_chars.size() * sizeof(graph::layout::TextCharInfo));
+                                       unique_chars.size() * sizeof(scene::layout::TextCharInfo));
                                 resources->char_info_view->MarkDirty();
                             }
                             if (resources->char_style_view && resources->char_style_view->IsValid())
@@ -1254,13 +1258,13 @@ namespace hgl::ecs
                                 // 颜色字段已是 packUnorm4x8 序（见 TextCharSSBO.h 约定），
                                 // GPU 端直接用标准 unpackUnorm4x8 解包。
                                 memcpy(resources->char_style_view->GetData(), upload_styles.data(),
-                                       upload_styles.size() * sizeof(graph::layout::CharStyle));
+                                       upload_styles.size() * sizeof(scene::layout::CharStyle));
                                 resources->char_style_view->MarkDirty();
                             }
                             if (resources->char_instance_view && resources->char_instance_view->IsValid())
                             {
                                 memcpy(resources->char_instance_view->GetData(), gpu_instances.data(),
-                                       gpu_instances.size() * sizeof(graph::layout::CharInstance));
+                                       gpu_instances.size() * sizeof(scene::layout::CharInstance));
                                 resources->char_instance_view->MarkDirty();
                             }
                         }
@@ -1283,13 +1287,13 @@ namespace hgl::ecs
             {
                 if (!resources->mesh_draw_params)
                     resources->mesh_draw_params = device->CreateSSBO(
-                        "ECS:Text:MeshDrawParams", sizeof(graph::mtl::MeshDrawParams));
+                        "ECS:Text:MeshDrawParams", sizeof(::hgl::mtl::MeshDrawParams));
 
                 if (resources->mesh_draw_params)
                 {
                     auto *gpu = resources->mesh_draw_params->GetGPUBuffer();
-                    auto *row = gpu ? static_cast<graph::mtl::MeshDrawParams *>(
-                        gpu->Map(0, sizeof(graph::mtl::MeshDrawParams))) : nullptr;
+                    auto *row = gpu ? static_cast<::hgl::mtl::MeshDrawParams *>(
+                        gpu->Map(0, sizeof(::hgl::mtl::MeshDrawParams))) : nullptr;
 
                     if (row)
                     {

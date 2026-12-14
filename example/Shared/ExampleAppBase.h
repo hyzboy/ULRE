@@ -126,7 +126,7 @@ namespace ulre_example
         }
 
         /// 派生类可重载以提供自定义渲染目标（默认从 ECSContext 取）
-        virtual hgl::graph::IRenderTarget * GetActiveRenderTarget()
+        virtual hgl::scene::IRenderTarget * GetActiveRenderTarget()
         {
             auto * ctx = GetECSContext();
             return ctx ? ctx->Environment().GetRenderTarget() : nullptr;

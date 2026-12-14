@@ -1,9 +1,13 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/geo/GeometryCreater.h>
 #include<hgl/vk/VertexAttribDataAccess.h>
 
-namespace hgl::graph::inline_geometry
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene::inline_geometry
 {
     /**
      * 索引生成器

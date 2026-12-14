@@ -1,6 +1,8 @@
 #pragma once
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     struct MaterialVertexVaryingConfig
     {

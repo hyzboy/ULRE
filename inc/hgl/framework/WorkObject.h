@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/object/TickObject.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/graph/render/RenderContext.h>
@@ -8,21 +10,34 @@
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/type/String.h>
 #include <memory>
+#include<hgl/framework/AppCompat.h>
+
+namespace hgl::scene
+{
+    class RenderContext;
+    class Camera;
+    class Geometry;
+    class GeometryAsset;
+    class GeometryAssetRegistry;
+    class GeometryVertexFormat;
+    struct GlobalSSBOBinding;
+}
+
+namespace hgl::mtl
+{
+    struct MaterialRecipe;
+}
+
+namespace hgl::graph
+{
+struct ViewportInfo;
+}
 
 namespace hgl
 {
     namespace graph
     {
-        class RenderContext;
-        class Camera;
-        class Geometry;
-        class GeometryAsset;
-        class GeometryAssetRegistry;
-    class GeometryVertexFormat;
-        struct ViewportInfo;
         struct CameraInfo;
-        struct GlobalSSBOBinding;
-        namespace mtl { struct MaterialRecipe; }
     }
 
     /**
@@ -55,18 +70,18 @@ namespace hgl
         /// ECS 世界（唯一权威）。图形资源一律经它派生，见下方便捷方法。
         ecs::ECSContext *           GetECSContext       ()const{return world;}
 
-        graph::RenderContext *      GetRenderContext    ()const
+        scene::RenderContext *      GetRenderContext    ()const
         {
             return world ? world->Environment().GetRenderContext() : nullptr;
         }
 
-        graph::GraphicsContext *    GetGraphicsContext  ()const
+        scene::GraphicsContext *    GetGraphicsContext  ()const
         {
             return world ? world->Environment().GetGraphicsContext() : nullptr;
         }
 
         /// Find a loaded material recipe, loading the default recipe directory on first miss.
-        const graph::mtl::MaterialRecipe *GetRecipe(const char *name);
+        const ::hgl::mtl::MaterialRecipe *GetRecipe(const char *name);
 
         /**
          * @brief 按 `AssetURI` 取几何句柄（无则建）。
@@ -80,8 +95,8 @@ namespace hgl
          * 返回的句柄由 `GraphicsContext` 的几何资产注册器持有，**不要**自行 delete，
          * 也不要交给其它容器托管（注册器是唯一销毁权威）。
          */
-        const graph::GeometryAsset *GetGeometryAsset(const char *uri,
-                                                    const graph::GeometryVertexFormat *format_override=nullptr);
+        const scene::GeometryAsset *GetGeometryAsset(const char *uri,
+                                                    const scene::GeometryVertexFormat *format_override=nullptr);
 
         /**
          * @brief `GetGeometryAsset()` 的裸几何便捷入口。
@@ -90,8 +105,8 @@ namespace hgl
          * `format_override` 语义同 `GetGeometryAsset()`。
          * 返回的几何可能是异步流送的载体，`file:` 来源需要渲染门禁判断是否就绪。
          */
-        graph::Geometry *GetGeometry(const char *uri,
-                                      const graph::GeometryVertexFormat *format_override=nullptr);
+        scene::Geometry *GetGeometry(const char *uri,
+                                      const scene::GeometryVertexFormat *format_override=nullptr);
 
         /**
          * @brief 按 `mtldata` URI + 行号取材质数据行的全局绑定。
@@ -112,20 +127,20 @@ namespace hgl
          * `MaterialDataBlockRegistry::GetOrLoadURI`。失败时 `out` 保持不动并返回 false。
          */
         bool GetMaterialDataBinding(const char *uri, uint32_t row_index,
-                                    graph::GlobalSSBOBinding &out);
+                                    scene::GlobalSSBOBinding &out);
 
         bool LoadRecipeFile(const OSString &path);
         bool LoadRecipeDirectory(const OSString &path);
 
-        graph::VulkanDevice *       GetDevice           ()const
+        VulkanDevice *       GetDevice           ()const
         {
             auto *gc = GetGraphicsContext();
             return gc ? gc->GetDevice() : nullptr;
         }
 
         /// 几何资产注册器（设备级；`GetGeometry` / `GetGeometryAsset` 的真身）。
-        /// 需要挂共享顶点池创建器时用 `graph::SharedCreaterScope`。
-        graph::GeometryAssetRegistry * GetGeometryAssetRegistry()const;
+        /// 需要挂共享顶点池创建器时用 `scene::SharedCreaterScope`。
+        scene::GeometryAssetRegistry * GetGeometryAssetRegistry()const;
 
         /**
          * 管理器查询转发（`GraphicsContext::GetManager<T>()`）。
@@ -174,7 +189,7 @@ namespace hgl
          * @brief 宿主关闭前的显式作用域收尾（唯一合法的子世界/外部树拆除入口）。
          *
          * `RunFramework` 在 `PrepareClose()` 证明设备静默之后、`WorkObject` 析构之前
-         * 调用它。拥有子世界（如 `graph::OffscreenWorld`）或外部事件循环宿主的
+         * 调用它。拥有子世界（如 `scene::OffscreenWorld`）或外部事件循环宿主的
          * 派生类必须在这里完成拆除，而不是依赖析构顺序。
          *
          * @param io_reason 失败时填写仍未拆完的原因
@@ -217,4 +232,4 @@ namespace hgl
 
         // Use RenderContext/GraphicsContext directly for resource creation.
     };//class WorkObject
-}//namespace hgl
+}//namespace hgl::app

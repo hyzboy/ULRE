@@ -75,15 +75,15 @@ namespace
         system->Update(0.0f);
         system->Update(0.0f);
 
-        EXPECT(graph::GetDefaultModelAssetRegistry() == nullptr);
+        EXPECT(scene::GetDefaultModelAssetRegistry() == nullptr);
     }
 
     // ── 判据 2：策略负值逐帧再问；放行后投递且不再询问 ────────────────────
 
     void TestPolicyDeferAndSubmit()
     {
-        graph::ModelAssetRegistry registry;
-        graph::SetDefaultModelAssetRegistry(&registry);
+        scene::ModelAssetRegistry registry;
+        scene::SetDefaultModelAssetRegistry(&registry);
 
         ECSContext ctx;
         auto system = ctx.RegisterSystem<ModelStreamingSystem>();
@@ -112,7 +112,7 @@ namespace
         EXPECT(ref->request_started);
         EXPECT(ref->asset_handle.IsValid());
         // 无设备 ⇒ 泵不跑：句柄只进表停在 Unloaded，不该被误判失败。
-        EXPECT(registry.BorrowModelAsset(ref->asset_handle)->GetState() == graph::ModelAssetState::Unloaded);
+        EXPECT(registry.BorrowModelAsset(ref->asset_handle)->GetState() == scene::ModelAssetState::Unloaded);
         EXPECT(!ref->failed_reported);
 
         // 已提交 ⇒ 请求段封口：OnBeforeRequest 不再被问。
@@ -122,15 +122,15 @@ namespace
         EXPECT(policy.before_calls == calls);
 
         // 收尾：先拆世界再清表，保证没有谁在中间拿悬垂指针。
-        graph::SetDefaultModelAssetRegistry(nullptr);
+        scene::SetDefaultModelAssetRegistry(nullptr);
     }
 
     // ── 判据 3：无策略直接投；空 uri 原地停住、永不落终态 ──────────────────
 
     void TestRequestGuardsWithoutPolicy()
     {
-        graph::ModelAssetRegistry registry;
-        graph::SetDefaultModelAssetRegistry(&registry);
+        scene::ModelAssetRegistry registry;
+        scene::SetDefaultModelAssetRegistry(&registry);
 
         ECSContext ctx;
         auto system = ctx.RegisterSystem<ModelStreamingSystem>();
@@ -153,15 +153,15 @@ namespace
         system->Update(0.0f);
         EXPECT(!ref2->IsSettled());
 
-        graph::SetDefaultModelAssetRegistry(nullptr);
+        scene::SetDefaultModelAssetRegistry(nullptr);
     }
 
     // ── 判据 4：句柄被 registry 回收 ⇒ 防悬垂守卫落终态，只报一次 ──────────
 
     void TestDanglingHandleFailsOnce()
     {
-        graph::ModelAssetRegistry registry;
-        graph::SetDefaultModelAssetRegistry(&registry);
+        scene::ModelAssetRegistry registry;
+        scene::SetDefaultModelAssetRegistry(&registry);
 
         ECSContext ctx;
         auto system = ctx.RegisterSystem<ModelStreamingSystem>();
@@ -177,7 +177,7 @@ namespace
         EXPECT(ref->asset_handle.IsValid());
 
         // Clear() 直接析构句柄；组件只剩观察指针 —— 下一帧必须先对表。
-        graph::ModelAssetRegistryTestAccess::Clear(registry);
+        scene::ModelAssetRegistryTestAccess::Clear(registry);
 
         system->Update(0.0f);
         EXPECT(policy.failed_calls == 1);
@@ -193,14 +193,14 @@ namespace
         EXPECT(policy.failed_calls == 1);
         EXPECT(policy.before_calls == before);
 
-        graph::SetDefaultModelAssetRegistry(nullptr);
+        scene::SetDefaultModelAssetRegistry(nullptr);
     }
 
     // ── 判据 5：默认表缺席 ⇒ 投递被拒即刻终态 ──────────────────────────────
 
     void TestRequestWithoutRegistryFails()
     {
-        graph::SetDefaultModelAssetRegistry(nullptr);
+        scene::SetDefaultModelAssetRegistry(nullptr);
 
         ECSContext ctx;
         auto system = ctx.RegisterSystem<ModelStreamingSystem>();
@@ -231,9 +231,9 @@ namespace
 
     void TestAssemblyKeepsSingleRegistry()
     {
-        graph::ModelAssetRegistry default_table;   // A：进程默认表，本次不该被碰
-        graph::ModelAssetRegistry owner_table;     // B：宿主交给驱动的表
-        graph::SetDefaultModelAssetRegistry(&default_table);
+        scene::ModelAssetRegistry default_table;   // A：进程默认表，本次不该被碰
+        scene::ModelAssetRegistry owner_table;     // B：宿主交给驱动的表
+        scene::SetDefaultModelAssetRegistry(&default_table);
 
         ECSContext ctx;
         Entity *root = ctx.CreateEntity<Entity>("CrossTable");
@@ -262,7 +262,7 @@ namespace
         EXPECT((bool)owner_table.BorrowModelAsset(ref->asset_handle));
         EXPECT(!default_table.IsModelAssetHandleAlive(ref->asset_handle));
 
-        graph::SetDefaultModelAssetRegistry(nullptr);
+        scene::SetDefaultModelAssetRegistry(nullptr);
     }
 
     // ── 判据 7：registry 传空 ⇒ fail-closed，只报一次终态 ──────────────────
@@ -270,8 +270,8 @@ namespace
     void TestNullRegistryFailsClosed()
     {
         // 即使默认表在场，驱动也不得自行退回它：口径由调用方定。
-        graph::ModelAssetRegistry default_table;
-        graph::SetDefaultModelAssetRegistry(&default_table);
+        scene::ModelAssetRegistry default_table;
+        scene::SetDefaultModelAssetRegistry(&default_table);
 
         ECSContext ctx;
         Entity *root = ctx.CreateEntity<Entity>("NullTable");
@@ -294,7 +294,7 @@ namespace
         EXPECT(policy.failed_calls == 1);
         EXPECT(policy.before_calls == 1);
 
-        graph::SetDefaultModelAssetRegistry(nullptr);
+        scene::SetDefaultModelAssetRegistry(nullptr);
     }
 }
 

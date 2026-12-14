@@ -28,8 +28,10 @@
 
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
 using namespace hgl;
-using namespace hgl::graph::mtl;
+using namespace hgl::mtl;
 
 using hgl::uint8;
 
@@ -166,7 +168,7 @@ namespace
     bool PumpUntilIdle(MaterialAsyncLoadLane &lane,
                        MaterialRecipeRegistry *recipes,
                        MaterialDataBlockRegistry *blocks,
-                       hgl::graph::TextureManager *texture_manager,
+                       hgl::scene::TextureManager *texture_manager,
                        const int timeout_ms = 5000)
     {
         for (int i = 0; i < timeout_ms; ++i)
@@ -220,7 +222,7 @@ namespace
 
         MaterialRecipeRegistry recipes;
         MaterialDataBlockRegistry blocks;
-        hgl::graph::TextureManager texture_manager(nullptr);
+        hgl::scene::TextureManager texture_manager(nullptr);
 
         const int recipe_count = lane.BeginRecipeDirectory(TempPath("recipe"));
         Check(recipe_count == 2, "目录用例：配方目录挑出两份");
@@ -274,7 +276,7 @@ namespace
 
         MaterialRecipeRegistry recipes;
         MaterialDataBlockRegistry blocks;
-        hgl::graph::TextureManager texture_manager(nullptr);
+        hgl::scene::TextureManager texture_manager(nullptr);
 
         Check(lane.BeginRecipeDirectory(TempPath("recipe")) == 2, "收尾用例：投递配方");
         Check(lane.BeginDataBlockDirectory(TempPath("data")) == 2, "收尾用例：投递数据块");
@@ -324,7 +326,7 @@ namespace
         Check(lane.IsRunning(), "重启用例：重新运行");
 
         MaterialRecipeRegistry recipes;
-        hgl::graph::TextureManager texture_manager(nullptr);
+        hgl::scene::TextureManager texture_manager(nullptr);
 
         Check(lane.BeginRecipeFile(TempPath("recipe/base.recipe.toml")),
               "重启用例：再次投递");
@@ -345,7 +347,7 @@ namespace
 
         MaterialRecipeRegistry recipes;
         MaterialDataBlockRegistry blocks;
-        hgl::graph::TextureManager texture_manager(nullptr);
+        hgl::scene::TextureManager texture_manager(nullptr);
 
         lane.SetDedupRegistries(&recipes, &blocks);
 
@@ -408,7 +410,7 @@ namespace
 
         MaterialRecipeRegistry recipes;
         MaterialDataBlockRegistry blocks;
-        hgl::graph::TextureManager texture_manager(nullptr);
+        hgl::scene::TextureManager texture_manager(nullptr);
 
         lane.SetDedupRegistries(&recipes, &blocks);
 

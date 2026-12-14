@@ -9,8 +9,9 @@
 #include <climits>
 #include <cstdlib>
 #include <cstring>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
 
 bool ActiveRowPool::Create(VulkanDevice *device,
@@ -853,4 +854,4 @@ IGPUBuffer *ActiveRowPool::GetGPUBuffer() const
     return buffer ? buffer->GetGPUBuffer() : nullptr;
 }
 
-} // namespace hgl::graph
+} // namespace hgl::vk

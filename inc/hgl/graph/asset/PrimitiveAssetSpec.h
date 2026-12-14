@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/common/PrimitiveType.h>
 #include <hgl/asset/AssetAnnotation.h>
 #include <hgl/serialize/EnumMeta.h>
@@ -7,7 +9,7 @@
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /// 一个图元变体（`[[variants]]` 表）的声明。
     struct HGL_ASSET_STRUCT PrimitiveVariantSpec
@@ -83,16 +85,16 @@ namespace hgl::graph
         bool IsValid() const { return !geometry_path.IsEmpty() && !recipe_name.IsEmpty(); }
     };
 
-    // 名字↔值的唯一真源 = 文件末尾的 `HGL_ENUM_BEGIN(hgl::graph::PrimitiveVariantPurpose)`
+    // 名字↔值的唯一真源 = 文件末尾的 `HGL_ENUM_BEGIN(hgl::scene::PrimitiveVariantPurpose)`
     // 登记块（见 `hgl::serialize::EnumNameOf` / `EnumParse`）。
-}//namespace hgl::graph
+}//namespace hgl::scene
 
 // ── 枚举登记（拼写与 GUI 说明的唯一真源）─────────────────────────────────────
 
-HGL_ENUM_BEGIN(hgl::graph::PrimitiveVariantPurpose)
+HGL_ENUM_BEGIN(hgl::scene::PrimitiveVariantPurpose)
     HGL_ENUM_ITEM_NAME(Surface,      "surface",       "表面渲染变体（默认）")
     HGL_ENUM_ITEM_NAME(DepthOnly,    "depth_only",    "仅深度变体（阴影/深度预填）")
     HGL_ENUM_ITEM_NAME(ShadowCaster, "shadow_caster", "投影体变体")
     HGL_ENUM_ITEM_NAME(Picking,      "picking",       "拾取变体（ID 写入）")
     HGL_ENUM_ITEM_NAME(Debug,        "debug",         "调试变体")
-HGL_ENUM_END(hgl::graph::PrimitiveVariantPurpose)
+HGL_ENUM_END(hgl::scene::PrimitiveVariantPurpose)

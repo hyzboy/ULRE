@@ -12,12 +12,12 @@ namespace hgl::ecs
         SetExecutionPhase(ExecutionPhase::RenderPreBeginFrame);
     }
 
-    void RenderTargetSystem::SetRenderContext(graph::RenderContext *ctx)
+    void RenderTargetSystem::SetRenderContext(scene::RenderContext *ctx)
     {
         render_context = ctx;
     }
 
-    void RenderTargetSystem::SetRenderTarget(graph::IRenderTarget *rt)
+    void RenderTargetSystem::SetRenderTarget(vk::IRenderTarget *rt)
     {
         render_target = rt;
         SyncSubsystems();

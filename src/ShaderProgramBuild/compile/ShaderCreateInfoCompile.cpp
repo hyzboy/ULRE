@@ -3,7 +3,9 @@
 // 属纯数据面，发行形态也要用。
 #include<hgl/mtl/ShaderCreateInfo.h>
 #include<hgl/ShaderCompilerAPI.h>
-namespace hgl{namespace graph::mtl{
+
+#include<hgl/mtl/MtlCompat.h>
+namespace hgl{namespace mtl{
 
 namespace
 {
@@ -86,4 +88,4 @@ void UninstallShaderCreateInfoSPVReleaser()
     ShaderCreateInfo::SetSPVReleaser(nullptr);
 }
 
-}}//namespace hgl::graph::mtl
+}}//namespace hgl::mtl

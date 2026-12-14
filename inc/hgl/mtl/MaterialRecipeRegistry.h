@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * 材质配方注册表。
  *
@@ -38,17 +40,18 @@
 #include <hgl/log/Log.h>
 #include <hgl/type/ManagedArray.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class TextureManager;
 }
+
 
 namespace hgl::io
 {
     class InputStream;
 }
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     class MaterialRecipeRegistry
     {
@@ -85,12 +88,12 @@ namespace hgl::graph::mtl
 
 
         bool ResolveAndValidate(MaterialRecipeAsset &asset,
-                                hgl::graph::TextureManager *texture_manager);
+                                hgl::scene::TextureManager *texture_manager);
 
         /// 单份 `Parsed` 句柄就绪后走完「合并父配方 → 重建配方 → 契约校验」
         /// @return `1` = 已就绪，`0` = 父配方还没就绪（保留待下轮），`-1` = 失败
         int ResolveOne(MaterialRecipeAsset &asset,
-                       hgl::graph::TextureManager *texture_manager);
+                       hgl::scene::TextureManager *texture_manager);
 
         /**
          * 多轮推进：每轮把「父已 `Ready`」的 `Parsed` 句柄解析掉，直到本轮无进展。
@@ -101,7 +104,7 @@ namespace hgl::graph::mtl
          *
          * @return 本轮新就绪的句柄数
          */
-        int ResolvePending(hgl::graph::TextureManager *texture_manager);
+        int ResolvePending(hgl::scene::TextureManager *texture_manager);
 
         /// 父链上是否存在环（诊断用；只对已解析不动的 `Parsed` 句柄调用）
         bool HasParentCycle(const MaterialRecipeAsset &asset) const;
@@ -196,7 +199,7 @@ namespace hgl::graph::mtl
          */
         int FinalizePending();
         bool LoadFile(const OSString &path,
-                      hgl::graph::TextureManager *texture_manager);
+                      hgl::scene::TextureManager *texture_manager);
 
         /**
          * 从**任意输入流**按需加载单个配方（URI/索引取流的落地入口）。
@@ -215,16 +218,16 @@ namespace hgl::graph::mtl
          */
         bool LoadFromStream(hgl::io::InputStream *stream,
                             const os_char *label,
-                            hgl::graph::TextureManager *texture_manager,
+                            hgl::scene::TextureManager *texture_manager,
                             AnsiString *out_recipe_name = nullptr);
         bool LoadDirectory(const OSString &directory,
-                           hgl::graph::TextureManager *texture_manager,
+                           hgl::scene::TextureManager *texture_manager,
                            int *out_file_count = nullptr,
                            int *out_error_count = nullptr);
         bool RegisterRecipeSource(const os_char *label,
                                   const char *content,
                                   int content_size,
-                                  hgl::graph::TextureManager *texture_manager,
+                                  hgl::scene::TextureManager *texture_manager,
                                   AnsiString *out_recipe_name = nullptr);
 
         /**
@@ -240,7 +243,7 @@ namespace hgl::graph::mtl
         bool RegisterParsedRecipe(const os_char *label,
                                   const MaterialRecipeFileData &data,
                                   MaterialRecipeSpec &&spec,
-                                  hgl::graph::TextureManager *texture_manager,
+                                  hgl::scene::TextureManager *texture_manager,
                                   AnsiString *out_recipe_name = nullptr);
 
         /// 按配方名取运行时结果（既有调用点契约）

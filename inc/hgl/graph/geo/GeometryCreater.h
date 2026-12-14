@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 // VKBufferMap.h is transitively included via VKVertexAttribBuffer.h below.
 // Direct include removed — new code should use VKTypedArrayView.h directly.
 #include<hgl/vk/buffer/TypedArrayView.h>
@@ -10,7 +12,9 @@
 #include<hgl/graph/geo/GeometryVertexFormat.h>
 #include<hgl/graph/geo/MeshletGeometryData.h>
 
-namespace hgl::graph{
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene{
 class BufferManager;
 
 /**
@@ -301,4 +305,4 @@ Geometry *CreateGeometry(         VulkanDevice *  device,
                                     IndexType       it          = IndexType::AUTO,
                                     BufferManager * bm          = nullptr,
                                     BufferAllocPolicy policy    = BufferAllocPolicy::GPUOnly);
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -1,13 +1,15 @@
 ﻿#pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/CoreType.h>
 #include <hgl/asset/AssetAnnotation.h>
 #include <hgl/common/ShaderStageDef.h>
 #include <cstdint>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     constexpr uint32 ShaderArtifactFileMagic = 0x554C5350u; // "ULSP"
     constexpr uint32 ShaderArtifactSPVMagic = 0x07230203u;

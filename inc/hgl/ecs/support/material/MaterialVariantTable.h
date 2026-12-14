@@ -14,18 +14,18 @@
  *   同一条记录、被后写覆盖）；不决定 ⇒ 绝不能入键（放进去只会让表无界膨胀）。
  *
  *   · **必须入键**（两维，缺一不可）：
- *       ① `program_build_context` = `graph::mtl::HashMaterialProgramBuildContext(
+ *       ① `program_build_context` = `::hgl::mtl::HashMaterialProgramBuildContext(
  *          primitive_type, 顶点格式, 设备 profile, purpose, ambient provider 模块名)`
  *          （purpose 已区分 ForwardColor / ShadowDepth / DepthOnly ⇒ 前向与阴影天然
  *          落在不同键上，不会互相驱逐；ambient provider 只在前向 purpose 下折入
  *          —— 它换的是 fragment 源码，属 program 身份，且 depth/shadow 模板无该槽）；
  *       ② `recipe_hash` = **材质侧**决定 program 身份的那一维（当前 = 对本次解析
- *          所用 effective recipe 求 `graph::mtl::HashMaterialRecipe`）。**同一
+ *          所用 effective recipe 求 `::hgl::mtl::HashMaterialRecipe`）。**同一
  *          build context 下不同材质必须落不同记录**——只按 ① 去重会让两种材质共用
  *          一条记录，后解析者的 program 覆盖先解析者（先解析者拿到别人的 program）。
  *          A3 之前"是否需要重解析"的判据就是 `(recipe_hash, build_context_hash)`
  *          两量同时比对，这里把该身份固化进键。
- *          更贴切的取值本是已构造好的 `mtl::ShaderProgramKey` 摘要（fragment stage
+ *          更贴切的取值本是已构造好的 `::hgl::mtl::ShaderProgramKey` 摘要（fragment stage
  *          digest 才是 program 真身份），但它只能在 `AcquireShaderProgram` 成功
  *          之后经 `ShaderProgram::GetProgramKey()` 拿到（键在
  *          `src/SceneGraph/module/ShaderProgramManager.cpp` 内部构造，acquire 前
@@ -66,17 +66,20 @@
  */
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<cstdint>
 #include<cstddef>
 #include<vector>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/util/hash/FNV1a.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    class ShaderProgram;
     class ShaderProgramManager;
 }
+
 
 namespace hgl::ecs
 {
@@ -97,7 +100,7 @@ namespace hgl::ecs
         uint64_t program_build_context = 0;
 
         /// ② 材质侧 program 身份 = 本次解析所用 effective recipe 的哈希
-        /// （`graph::mtl::HashMaterialRecipe`）。同 ① 的约束：静态、有界、先归一化。
+        /// （`::hgl::mtl::HashMaterialRecipe`）。同 ① 的约束：静态、有界、先归一化。
         uint64_t recipe_hash = 0;
 
         bool operator==(const MaterialVariantKey &rhs) const noexcept
@@ -150,7 +153,7 @@ namespace hgl::ecs
     struct MaterialVariantRecord
     {
         MaterialVariantKey key{};
-        hgl::graph::ShaderProgram *program = nullptr;
+        hgl::vk::ShaderProgram *program = nullptr;
     };
 
     class MaterialVariantTable
@@ -195,7 +198,7 @@ namespace hgl::ecs
         uint32_t GetOverflowWarnCount() const { return overflow_warn_count; }
 
         /// 释放所有记录持有的 ShaderProgram 借用并置空
-        void ReleaseAllPrograms(hgl::graph::ShaderProgramManager *material_manager);
+        void ReleaseAllPrograms(hgl::scene::ShaderProgramManager *material_manager);
 
         void Clear();
     };

@@ -37,8 +37,10 @@
 
 #include <cstdint>
 
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {

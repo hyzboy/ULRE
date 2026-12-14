@@ -42,8 +42,11 @@
 #include<memory>
 #include<cmath>
 
+
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -118,9 +121,9 @@ private:
     Entity     *camera_entity = nullptr;
 
     Geometry             *geometry = nullptr;
-    graph::mtl::MaterialRecipe cube_recipe{};
+    ::hgl::mtl::MaterialRecipe cube_recipe{};
     PrimitiveAsset             cube_asset{};
-    graph::GlobalSSBOBinding mtl_data_ssbo_accessor{};
+    scene::GlobalSSBOBinding mtl_data_ssbo_accessor{};
 
     DeviceBuffer     *count_buffer = nullptr;          // 归 BufferManager 持有
     BufferHandle      count_buffer_handle;
@@ -167,7 +170,7 @@ private:
         if (!ecs_context)
             return false;
 
-        const mtl::MaterialRecipe *loaded_recipe =
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/ApiValidation/ComputeIndirectCount.CubeMaterial");
         if (!loaded_recipe)
             return false;
@@ -248,7 +251,7 @@ private:
             return false;
 
         const AnsiString compute_glsl =
-            mtl::LoadShaderLibrarySourceText(COMPUTE_COUNT_GLSL_RELATIVE_PATH);
+            ::hgl::mtl::LoadShaderLibrarySourceText(COMPUTE_COUNT_GLSL_RELATIVE_PATH);
         if (compute_glsl.IsEmpty())
             return false;
 

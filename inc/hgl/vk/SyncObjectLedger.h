@@ -27,8 +27,9 @@
 #include <hgl/type/String.h>
 #include <hgl/vk/VKFence.h>
 #include <hgl/vk/VKSemaphore.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     using SyncFenceHandle     = ResourceHandle<FenceTag>;
     using SyncSemaphoreHandle = ResourceHandle<SemaphoreTag>;
@@ -148,4 +149,6 @@ namespace hgl::graph
         /// 关闭：报出仍未收敛的条目并让全部身份失效（**不销毁载荷**，所有权归调用方）。
         CloseReport Close();
     };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

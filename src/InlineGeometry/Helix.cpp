@@ -3,7 +3,7 @@
 
 #include "InlineGeometryCommon.h"
 
-namespace hgl::graph::inline_geometry
+namespace hgl::scene::inline_geometry
 {
     using namespace hgl::math;
 
@@ -183,4 +183,4 @@ namespace hgl::graph::inline_geometry
             math::Vector3f(-max_radius, -max_radius, 0.0f),
             Vector3f(max_radius, max_radius, height));
     }
-} // namespace hgl::graph::inline_geometry
+} // namespace hgl::scene::inline_geometry

@@ -20,7 +20,7 @@
 #include <hgl/asset/AssetObject.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph::builtin
+namespace hgl::scene::builtin
 {
     /**
      * 把内置预设写到固定输出目录。
@@ -69,4 +69,4 @@ namespace hgl::graph::builtin
 
         const OSString &GetOutputDir() const { return output_dir; }
     };//class PresetWriter
-}//namespace hgl::graph::builtin
+}//namespace hgl::scene::builtin

@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/common/TextureSamplerTypeDef.h>
 #include <hgl/common/VertexAttribDef.h>
 #include <hgl/graph/ssbo/SSBOTypes.h>
@@ -48,7 +50,7 @@
 // 本层也就失去意义。确实需要新形态时请新增领域。
 // ═══════════════════════════════════════════════════════════════════════════════
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     struct ResolvedMaterial;
 
@@ -269,7 +271,7 @@ namespace hgl::graph::mtl
         // 不会报错，只会读到一堆看似合理的垃圾值。
         //
         // 必须显式填写（枚举 0 是 MeshDrawParams，不是材质表面类型）。
-        GlobalSSBOType material_data_type;
+        ::hgl::scene::GlobalSSBOType material_data_type;
 
         // 领域规范默认 Varying 语义掩码（双 Stage 接口契约）：
         // 若资产未手动声明 [vertex] varyings，解析层以此掩码为默认值自动推导。
@@ -347,7 +349,7 @@ namespace hgl::graph::mtl
 
     // 领域规范材质私有数据 SSBO 类型。Custom / 未知领域返回 false。
     bool GetMaterialDomainCanonicalMaterialDataType(
-        MaterialDomain domain, GlobalSSBOType &out) noexcept;
+        MaterialDomain domain, ::hgl::scene::GlobalSSBOType &out) noexcept;
 
     // 领域规范采样器预设名 / 编译期宏名表。Custom / 未知领域或契约未声明时
     // 返回 nullptr 且 *out_count 归零（调用方按「无预设」处理）。
@@ -388,4 +390,4 @@ namespace hgl::graph::mtl
         MaterialDomain domain,
         ValueArray<GlslModuleSemanticRequirement> &out) noexcept;
 
-}// namespace hgl::graph::mtl
+}// namespace hgl::mtl

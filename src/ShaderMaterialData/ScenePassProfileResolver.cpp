@@ -1,6 +1,8 @@
 #include <hgl/mtl/ScenePassProfileResolver.h>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     ScenePassProfile MakeIdentityForwardLitProfile() noexcept
     {

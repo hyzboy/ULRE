@@ -1,10 +1,14 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/mtl/MaterialRecipeRegistry.h>
 #include<hgl/type/String.h>
 #include<hgl/type/UnorderedMap.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class TextureManager;
 
@@ -32,14 +36,14 @@ namespace hgl::graph
     private:
         static constexpr int kMaxParentDepth = 8;
 
-        mtl::MaterialRecipeRegistry *registry = nullptr;
+        ::hgl::mtl::MaterialRecipeRegistry *registry = nullptr;
         TextureManagerGetter texture_manager_getter = nullptr;
         void *owner = nullptr;
 
         /// 请求串 → 注册表内配方名（空串 = 已确认取不到）
         UnorderedMap<AnsiString, AnsiString> lookup_cache;
 
-        const mtl::MaterialRecipe *Resolve(const char *request, int depth);
+        const ::hgl::mtl::MaterialRecipe *Resolve(const char *request, int depth);
 
         /// 把任意请求形态定位成「可交给 `OpenAssetInputStream` 的 URI 文本」
         static bool LocateURI(const char *request, OSString &out_uri);
@@ -54,7 +58,7 @@ namespace hgl::graph
 
     public:
         /// 绑定注册表与纹理管理器取用方式（注册表须比本解析器活得久）
-        void Bind(mtl::MaterialRecipeRegistry *recipe_registry,
+        void Bind(::hgl::mtl::MaterialRecipeRegistry *recipe_registry,
                   TextureManagerGetter getter, void *owner_ptr)
         {
             registry = recipe_registry;
@@ -67,6 +71,6 @@ namespace hgl::graph
         void ClearCache() { lookup_cache.Clear(); }
 
         /// 公开入口：解析（找不到/解析失败 ⇒ nullptr）
-        const mtl::MaterialRecipe *Resolve(const char *request) { return Resolve(request, 0); }
+        const ::hgl::mtl::MaterialRecipe *Resolve(const char *request) { return Resolve(request, 0); }
     };
 }

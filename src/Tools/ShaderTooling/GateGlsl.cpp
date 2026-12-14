@@ -1,6 +1,8 @@
 // 阶段 5 拆分自 ShaderResourceSchemaRegressionGate.cpp：组 descriptor,glsl,module_invariants,reflection 的 case 实现。
 #include "GateTestSupport.h"
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace gate
 {
     GateResult RunUnifiedMaterialContractCase()
@@ -21,7 +23,7 @@ namespace gate
         }
         else
         {
-            if (pure_color.material_private_data != GlobalSSBOType::EmissiveSurface
+            if (pure_color.material_private_data != ::hgl::scene::GlobalSSBOType::EmissiveSurface
              || pure_color.vertex_semantic_requirements.GetCount() != 1)
                 result.diagnostics.emplace_back("PureColor contract is not canonical");
         }
@@ -37,7 +39,7 @@ namespace gate
 
         MaterialRecipe recipe{};
         recipe.material_ssbo_binding = {
-            GlobalSSBOType::EmissiveSurface,
+            ::hgl::scene::GlobalSSBOType::EmissiveSurface,
             11,
             7};
         if (!recipe.material_ssbo_binding.IsValid())
@@ -47,7 +49,7 @@ namespace gate
         }
 
         recipe.material_ssbo_binding = {
-            GlobalSSBOType::EmissiveSurface,
+            ::hgl::scene::GlobalSSBOType::EmissiveSurface,
             44,
             9};
         if (!recipe.material_ssbo_binding.IsValid())
@@ -58,7 +60,7 @@ namespace gate
 
         MaterialRecipe missing_row_id_recipe{};
         missing_row_id_recipe.material_ssbo_binding = {
-            GlobalSSBOType::EmissiveSurface,
+            ::hgl::scene::GlobalSSBOType::EmissiveSurface,
             55,
             uint32_t(-1)};
         if (missing_row_id_recipe.material_ssbo_binding.IsValid())
@@ -72,14 +74,14 @@ namespace gate
                 ? &recipe.material_ssbo_binding : nullptr;
         if (!material_data || material_data->ssbo_id != 44
          || material_data->data_index != 9
-         || material_data->ssbo_type != GlobalSSBOType::EmissiveSurface)
+         || material_data->ssbo_type != ::hgl::scene::GlobalSSBOType::EmissiveSurface)
         {
             result.diagnostics.emplace_back(
                 "material SSBO binding replacement did not preserve its identity");
         }
 
         if (!material_data
-         || material_data->ssbo_type != GlobalSSBOType::EmissiveSurface)
+         || material_data->ssbo_type != ::hgl::scene::GlobalSSBOType::EmissiveSurface)
         {
             result.diagnostics.emplace_back(
                 "material SSBO binding type did not remain explicit");
@@ -88,16 +90,16 @@ namespace gate
         MaterialRecipe no_binding_recipe{};
         if (ResolveRecipeSSBOType(
                 recipe,
-                GlobalSSBOType::PBRSurface)
-                != GlobalSSBOType::EmissiveSurface
+                ::hgl::scene::GlobalSSBOType::PBRSurface)
+                != ::hgl::scene::GlobalSSBOType::EmissiveSurface
          || ResolveRecipeSSBOType(
                 no_binding_recipe,
-                GlobalSSBOType::PBRSurface)
-                != GlobalSSBOType::PBRSurface
+                ::hgl::scene::GlobalSSBOType::PBRSurface)
+                != ::hgl::scene::GlobalSSBOType::PBRSurface
          || ResolveRecipeSSBOType(
                 recipe,
-                GlobalSSBOType::EmissiveSurface)
-                != GlobalSSBOType::EmissiveSurface)
+                ::hgl::scene::GlobalSSBOType::EmissiveSurface)
+                != ::hgl::scene::GlobalSSBOType::EmissiveSurface)
         {
             result.diagnostics.emplace_back(
                 "material authoring must inherit recipe SSBO type unless an explicit material override is supplied");
@@ -641,77 +643,77 @@ namespace gate
         result.name = "C.vk-enum-text";
 
         // ① 每个条目：正查能命中且值一致，反查名字一致。
-        for (const auto &e : hgl::graph::mtl::kCullModeText)
+        for (const auto &e : hgl::mtl::kCullModeText)
         {
             VkCullModeFlags parsed = VK_CULL_MODE_NONE;
-            if (!hgl::graph::mtl::ParseVkCullMode(e.text, parsed) || parsed != e.value)
+            if (!hgl::mtl::ParseVkCullMode(e.text, parsed) || parsed != e.value)
                 result.diagnostics.emplace_back(std::string("CullMode 条目不可正查: ") + e.text);
-            if (hgl::graph::mtl::GetVkCullModeName(e.value) == nullptr)
+            if (hgl::mtl::GetVkCullModeName(e.value) == nullptr)
                 result.diagnostics.emplace_back(std::string("CullMode 条目不可反查: ") + e.text);
         }
-        for (const auto &e : hgl::graph::mtl::kCompareOpText)
+        for (const auto &e : hgl::mtl::kCompareOpText)
         {
             VkCompareOp parsed = VK_COMPARE_OP_NEVER;
-            if (!hgl::graph::mtl::ParseVkCompareOp(e.text, parsed) || parsed != e.value)
+            if (!hgl::mtl::ParseVkCompareOp(e.text, parsed) || parsed != e.value)
                 result.diagnostics.emplace_back(std::string("CompareOp 条目不可正查: ") + e.text);
-            if (hgl::graph::mtl::GetVkCompareOpName(e.value) == nullptr)
+            if (hgl::mtl::GetVkCompareOpName(e.value) == nullptr)
                 result.diagnostics.emplace_back(std::string("CompareOp 条目不可反查: ") + e.text);
         }
-        for (const auto &e : hgl::graph::mtl::kBlendFactorText)
+        for (const auto &e : hgl::mtl::kBlendFactorText)
         {
             VkBlendFactor parsed = VK_BLEND_FACTOR_ZERO;
-            if (!hgl::graph::mtl::ParseVkBlendFactor(e.text, parsed) || parsed != e.value)
+            if (!hgl::mtl::ParseVkBlendFactor(e.text, parsed) || parsed != e.value)
                 result.diagnostics.emplace_back(std::string("BlendFactor 条目不可正查: ") + e.text);
-            if (hgl::graph::mtl::GetVkBlendFactorName(e.value) == nullptr)
+            if (hgl::mtl::GetVkBlendFactorName(e.value) == nullptr)
                 result.diagnostics.emplace_back(std::string("BlendFactor 条目不可反查: ") + e.text);
         }
-        for (const auto &e : hgl::graph::mtl::kFilterText)
+        for (const auto &e : hgl::mtl::kFilterText)
         {
             VkFilter parsed = VK_FILTER_LINEAR;
-            if (!hgl::graph::mtl::ParseVkFilter(e.text, parsed) || parsed != e.value)
+            if (!hgl::mtl::ParseVkFilter(e.text, parsed) || parsed != e.value)
                 result.diagnostics.emplace_back(std::string("Filter 条目不可正查: ") + e.text);
-            if (hgl::graph::mtl::GetVkFilterName(e.value) == nullptr)
+            if (hgl::mtl::GetVkFilterName(e.value) == nullptr)
                 result.diagnostics.emplace_back(std::string("Filter 条目不可反查: ") + e.text);
         }
-        for (const auto &e : hgl::graph::mtl::kSamplerMipmapModeText)
+        for (const auto &e : hgl::mtl::kSamplerMipmapModeText)
         {
             VkSamplerMipmapMode parsed = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-            if (!hgl::graph::mtl::ParseVkSamplerMipmapMode(e.text, parsed) || parsed != e.value)
+            if (!hgl::mtl::ParseVkSamplerMipmapMode(e.text, parsed) || parsed != e.value)
                 result.diagnostics.emplace_back(std::string("MipmapMode 条目不可正查: ") + e.text);
-            if (hgl::graph::mtl::GetVkSamplerMipmapModeName(e.value) == nullptr)
+            if (hgl::mtl::GetVkSamplerMipmapModeName(e.value) == nullptr)
                 result.diagnostics.emplace_back(std::string("MipmapMode 条目不可反查: ") + e.text);
         }
-        for (const auto &e : hgl::graph::mtl::kSamplerAddressModeText)
+        for (const auto &e : hgl::mtl::kSamplerAddressModeText)
         {
             VkSamplerAddressMode parsed = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-            if (!hgl::graph::mtl::ParseVkSamplerAddressMode(e.text, parsed) || parsed != e.value)
+            if (!hgl::mtl::ParseVkSamplerAddressMode(e.text, parsed) || parsed != e.value)
                 result.diagnostics.emplace_back(std::string("AddressMode 条目不可正查: ") + e.text);
-            if (hgl::graph::mtl::GetVkSamplerAddressModeName(e.value) == nullptr)
+            if (hgl::mtl::GetVkSamplerAddressModeName(e.value) == nullptr)
                 result.diagnostics.emplace_back(std::string("AddressMode 条目不可反查: ") + e.text);
         }
 
         // ② 未知名 / 空名必须被拒（不静默落默认值）。
         {
             VkCompareOp op = VK_COMPARE_OP_NEVER;
-            if (hgl::graph::mtl::ParseVkCompareOp("Bogus", op)
-             || hgl::graph::mtl::ParseVkCompareOp("", op)
-             || hgl::graph::mtl::ParseVkCompareOp(nullptr, op))
+            if (hgl::mtl::ParseVkCompareOp("Bogus", op)
+             || hgl::mtl::ParseVkCompareOp("", op)
+             || hgl::mtl::ParseVkCompareOp(nullptr, op))
                 result.diagnostics.emplace_back("CompareOp 未知名/空名必须被拒");
 
             VkFilter f = VK_FILTER_LINEAR;
-            if (hgl::graph::mtl::ParseVkFilter("Trilinear", f))
+            if (hgl::mtl::ParseVkFilter("Trilinear", f))
                 result.diagnostics.emplace_back("Filter 未知名必须被拒");
 
             VkSamplerAddressMode am = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-            if (hgl::graph::mtl::ParseVkSamplerAddressMode("Clamp", am))
+            if (hgl::mtl::ParseVkSamplerAddressMode("Clamp", am))
                 result.diagnostics.emplace_back("AddressMode 未知名必须被拒");
 
             VkBlendFactor bf = VK_BLEND_FACTOR_ZERO;
-            if (hgl::graph::mtl::ParseVkBlendFactor("Src", bf))
+            if (hgl::mtl::ParseVkBlendFactor("Src", bf))
                 result.diagnostics.emplace_back("BlendFactor 未知名必须被拒");
 
             VkCullModeFlags cm = VK_CULL_MODE_NONE;
-            if (hgl::graph::mtl::ParseVkCullMode("FrontAndBackBit", cm))
+            if (hgl::mtl::ParseVkCullMode("FrontAndBackBit", cm))
                 result.diagnostics.emplace_back("CullMode 未知名必须被拒");
         }
 
@@ -768,7 +770,7 @@ void main()
             return result;
         }
 
-        hgl::graph::mtl::ShaderReflectionData extracted;
+        hgl::mtl::ShaderReflectionData extracted;
         if (!extracted.Extract(view))
         {
             result.diagnostics.emplace_back("ShaderReflectionData extraction failed");
@@ -867,7 +869,7 @@ void main()
             return result;
         }
 
-        hgl::graph::mtl::ShaderReflectionData extracted;
+        hgl::mtl::ShaderReflectionData extracted;
         if (!extracted.Extract(view))
         {
             result.diagnostics.emplace_back(
@@ -1349,7 +1351,7 @@ void main()
         // 没有它，编译器一旦退回「静默 false」，本门就只会输出「没编过」。
         {
             hgl::AnsiString broken_log;
-            if (hgl::graph::CompileShader(
+            if (hgl::scene::CompileShader(
                     uint32_t(VK_SHADER_STAGE_FRAGMENT_BIT),
                     "layout(location=0) out vec4 c;\nvoid main() { c = not_declared; }\n",
                     &broken_log) != nullptr)
@@ -1395,32 +1397,32 @@ void main()
             // 网格主着色器里有 `#include "generated/mesh_options.glsl"`：先在
             // 片段 options 已落盘的那个根下把它写出来，下面手写编译才有第二根可读。
             if (!mesh_options_text.IsEmpty()
-             && !hgl::graph::mtl::WriteMeshOptionsSource(
+             && !hgl::mtl::WriteMeshOptionsSource(
                     fixed_source.options_root, mesh_options_text))
             {
                 result.diagnostics.emplace_back(
                     std::string(variant.variant_slug)
                     + ": cannot write generated/mesh_options.glsl | "
-                    + hgl::graph::mtl::GetLastDomainShaderBuildBackendError());
+                    + hgl::mtl::GetLastDomainShaderBuildBackendError());
                 continue;
             }
 
             // 网格主着色器同时也 include `generated/common_options.glsl`
             //（阶段间 varying 开关）：它与片段共用一份，必须落在同一个根。
             if (!common_options_text.IsEmpty()
-             && !hgl::graph::mtl::WriteInterStageVaryingOptionsSource(
+             && !hgl::mtl::WriteInterStageVaryingOptionsSource(
                     fixed_source.options_root, common_options_text))
             {
                 result.diagnostics.emplace_back(
                     std::string(variant.variant_slug)
                     + ": cannot write generated/common_options.glsl | "
-                    + hgl::graph::mtl::GetLastDomainShaderBuildBackendError());
+                    + hgl::mtl::GetLastDomainShaderBuildBackendError());
                 continue;
             }
 
             const std::string label = variant.variant_slug;
 
-            hgl::graph::mtl::ShaderReflectionData reflection[2];
+            hgl::mtl::ShaderReflectionData reflection[2];
             const uint32_t stage_bits[2] =
             {
                 VK_SHADER_STAGE_MESH_BIT_EXT,
@@ -1542,10 +1544,10 @@ void main()
             // ② 片元 input ⊆ mesh output（同 location、同 basetype、同 vec_size）
             for (int i = 0; i < reflection[1].stage_inputs.GetCount(); ++i)
             {
-                const hgl::graph::mtl::ShaderReflectionAttribute &fin =
+                const hgl::mtl::ShaderReflectionAttribute &fin =
                     reflection[1].stage_inputs[i];
 
-                const hgl::graph::mtl::ShaderReflectionAttribute *match = nullptr;
+                const hgl::mtl::ShaderReflectionAttribute *match = nullptr;
                 for (int j = 0; j < reflection[0].stage_outputs.GetCount(); ++j)
                 {
                     if (reflection[0].stage_outputs[j].location == fin.location)

@@ -3,8 +3,9 @@
 #include<hgl/vk/buffer/StagedBuffer.h>
 #include<hgl/vk/VKPhysicalDevice.h>
 #include<cassert>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 DeviceMemory *VulkanDevice::CreateMemory(const VkMemoryRequirements &req, MemoryUsage usage, const ObjectNameBuilder &name, const std::source_location &loc, const VkMemoryAllocateFlags alloc_flags)
 {
@@ -192,4 +193,4 @@ StagedBuffer *VulkanDevice::CreateStagedBuffer(VkBufferUsageFlags usage, VkDevic
     return CreateStagedBuffer(ObjectNameBuilder("StagedBuffer"), usage, size, data, sharing_mode, loc);
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

@@ -6,7 +6,7 @@
 #include<vector>
 #include<unordered_map>
 
-namespace hgl::graph::layout
+namespace hgl::scene::layout
 {
     // 单字符排版属性（命名空间级：sl_* 排版函数与禁断决策共用）
     struct CharDrawAttr
@@ -228,5 +228,5 @@ namespace hgl::graph::layout
             hit_text_length =0;
         }
     };//class TextLayout
-}//namespace hgl::graph::layout
+}//namespace hgl::scene::layout
 

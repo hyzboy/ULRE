@@ -4,14 +4,13 @@
 #include <hgl/core/ResourceHandle.h>
 #include <cstddef>
 #include <cstdint>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    class DeviceBuffer;
-    class RenderCmdBuffer;
-    class VulkanDevice;
     class BufferManager;
 }
+
 
 namespace hgl::ecs
 {
@@ -72,14 +71,14 @@ namespace hgl::ecs
     class PartHistoryVisibilityBuffer
     {
     public:
-        bool Initialize(graph::VulkanDevice *device,
-                        graph::BufferManager *buffer_manager,
+        bool Initialize(vk::VulkanDevice *device,
+                        scene::BufferManager *buffer_manager,
                         uint32_t entity_capacity,
                         uint32_t part_row_capacity);
         /// Returns false and preserves failed buffer identities so teardown can be retried.
         bool Shutdown();
 
-        bool RecordClearWriteBuffer(graph::RenderCmdBuffer *cmd);
+        bool RecordClearWriteBuffer(RenderCmdBuffer *cmd);
         bool MarkWriteContentsProduced();
         bool CommitFrame(bool submission_succeeded);
         void Invalidate();
@@ -93,7 +92,7 @@ namespace hgl::ecs
         const PartHistoryVisibilityLayout &GetLayout() const { return layout_; }
         const PartHistoryFrameState &GetFrameState() const { return frame_state_; }
         /// S3：当前写入缓冲（只读访问，供同步声明使用；不参与清写）。
-        graph::DeviceBuffer *GetWriteBuffer() const
+        vk::DeviceBuffer *GetWriteBuffer() const
         {
             return initialized_ ? buffers_[GetWriteIndex()] : nullptr;
         }
@@ -143,9 +142,9 @@ namespace hgl::ecs
         }
 
     private:
-        graph::VulkanDevice *device_ = nullptr;
-        graph::BufferManager *buffer_manager_ = nullptr;
-        graph::DeviceBuffer *buffers_[2] = {};
+        vk::VulkanDevice *device_ = nullptr;
+        scene::BufferManager *buffer_manager_ = nullptr;
+        vk::DeviceBuffer *buffers_[2] = {};
         BufferHandle handles_[2];
         uint64_t addresses_[2] = {};
         PartHistoryVisibilityLayout layout_;

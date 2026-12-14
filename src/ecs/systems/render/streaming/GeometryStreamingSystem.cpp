@@ -23,6 +23,8 @@
 #include<hgl/time/Time.h>
 #include<hgl/utf.h>
 
+
+
 namespace hgl::ecs
 {
     namespace
@@ -65,8 +67,8 @@ namespace hgl::ecs
         // ── Direct-to-Staging 登记表：请求编号 -> 发起时预分配的映射 staging 缓冲 ──
         // IO 线程只负责往 Map 指针写字节；缓冲的最终去向(转交异步装载器/作废回收)永远
         // 发生在 Pump 线程的回调里，所以这里和三个回调一样无需加锁。
-        UnorderedMap<uint64, graph::DeviceBuffer *> direct_buffers;
-        ValueArray<graph::DeviceBuffer *>           direct_all;   ///< 未取走的缓冲(供析构兜底遍历)
+        UnorderedMap<uint64, vk::DeviceBuffer *> direct_buffers;
+        ValueArray<vk::DeviceBuffer *>           direct_all;   ///< 未取走的缓冲(供析构兜底遍历)
         uint64 direct_bytes = 0;                                  ///< 在途直写 staging 总字节，预算门控用
 
         int upload_jobs = 0;      ///< 已转交异步装载器、尚未收到上传完成回调的作业数
@@ -92,12 +94,12 @@ namespace hgl::ecs
             GLogError(u8"[GeometryStreaming] %d in-flight staging buffer(s) reclaimed at handler teardown",
                       direct_all.GetCount());
 
-            graph::DeviceBuffer **bufs = direct_all.GetData();
+            vk::DeviceBuffer **bufs = direct_all.GetData();
 
             for (int i = 0; i < direct_all.GetCount(); ++i)
             {
                 bufs[i]->Unmap();
-                hgl::graph::BufferLifecycleAccess::Destroy(bufs[i]);
+                hgl::vk::BufferLifecycleAccess::Destroy(bufs[i]);
             }
         }
 
@@ -112,7 +114,7 @@ namespace hgl::ecs
         int GetInFlightUploadJobs()const{return upload_jobs;}
 
         /** @brief CN: 记下"编号 id 的请求要把字节写进 buf"。 EN: Record that request `id` writes bytes into `buf`. */
-        void RegisterDirectBuffer(uint64 id, graph::DeviceBuffer *buf, uint64 bytes)
+        void RegisterDirectBuffer(uint64 id, vk::DeviceBuffer *buf, uint64 bytes)
         {
             direct_buffers.Add(id, buf);
             direct_all.Add(buf);
@@ -120,20 +122,20 @@ namespace hgl::ecs
         }
 
         /** @brief CN: 取走(并注销)编号对应的 staging；不是直写请求就返回 nullptr。 EN: Take (and unregister) the staging for `id`; nullptr if not a direct request. */
-        graph::DeviceBuffer *TakeDirectBuffer(uint64 id)
+        vk::DeviceBuffer *TakeDirectBuffer(uint64 id)
         {
-            graph::DeviceBuffer **p = direct_buffers.GetValuePointer(id);
+            vk::DeviceBuffer **p = direct_buffers.GetValuePointer(id);
 
             if (!p)
                 return nullptr;
 
-            const graph::DeviceBuffer *found = *p;
+            const vk::DeviceBuffer *found = *p;
 
             direct_buffers.DeleteByKey(id);
-            direct_all.Remove(const_cast<graph::DeviceBuffer*>(found));
+            direct_all.Remove(const_cast<vk::DeviceBuffer*>(found));
             direct_bytes -= found->GetSize();
 
-            return const_cast<graph::DeviceBuffer*>(found);
+            return const_cast<vk::DeviceBuffer*>(found);
         }
 
         void OnFileLoaded(const FileLoadTicket &ticket, LoadedFile *file) override;
@@ -143,14 +145,14 @@ namespace hgl::ecs
     private:
 
         /// DMA 上传(或同步回退)全部落定后的唯一收尾点：转正句柄、注销作业计数、放引用。
-        static void OnGeometryUploadDone(graph::Geometry *geometry, bool success, void *user_data);
+        static void OnGeometryUploadDone(scene::Geometry *geometry, bool success, void *user_data);
     };
 
     void GeometryStreamingSystem::StreamHandler::OnFileLoaded(const FileLoadTicket &ticket, LoadedFile *file)
     {
-        graph::DeviceBuffer *staging = TakeDirectBuffer(ticket.id);
+        vk::DeviceBuffer *staging = TakeDirectBuffer(ticket.id);
 
-        graph::GeometryAsset *asset = (owner && file) ? owner->FindAssetByRequest(ticket.id) : nullptr;
+        scene::GeometryAsset *asset = (owner && file) ? owner->FindAssetByRequest(ticket.id) : nullptr;
 
         if (asset)
         {
@@ -169,7 +171,7 @@ namespace hgl::ecs
                     ++upload_jobs;
                     AddRef();     ///< 装载作业的引用挂到完成回调上
 
-                    graph::LoadGeometryFromStagingAsync(asset->GetDevice(),
+                    scene::LoadGeometryFromStagingAsync(asset->GetDevice(),
                                                         asset->GetVertexFormat(),
                                                         owner->upload_queue,
                                                         staging,
@@ -183,14 +185,14 @@ namespace hgl::ecs
                 else
                 {
                     staging->Unmap();
-                    hgl::graph::BufferLifecycleAccess::Destroy(staging);
+                    hgl::vk::BufferLifecycleAccess::Destroy(staging);
                     asset->FailAsyncLoad("staging 映射失效");
                 }
             }
             else
             {
                 // 经典路径：`file` 只在回调期间有效，主线程同步解析 Minipack 并建 GPU buffer。
-                graph::Geometry *geometry = graph::LoadGeometryFromMiniPackBytes(
+                scene::Geometry *geometry = scene::LoadGeometryFromMiniPackBytes(
                     asset->GetDevice(),
                     asset->GetVertexFormat(),
                     file->GetData(),
@@ -218,22 +220,22 @@ namespace hgl::ecs
         {
             // 句柄已消失或 owner 已脱钩：直写进来的字节随之作废。
             staging->Unmap();
-            hgl::graph::BufferLifecycleAccess::Destroy(staging);
+            hgl::vk::BufferLifecycleAccess::Destroy(staging);
         }
 
         Release();      ///< 此后不得再访问成员
     }
 
-    void GeometryStreamingSystem::StreamHandler::OnGeometryUploadDone(graph::Geometry *geometry, bool success, void *user_data)
+    void GeometryStreamingSystem::StreamHandler::OnGeometryUploadDone(scene::Geometry *geometry, bool success, void *user_data)
     {
         UploadCtx *ctx = static_cast<UploadCtx *>(user_data);
         StreamHandler *handler = ctx->handler;
 
-        graph::Geometry *owned = (success ? geometry : nullptr);
+        scene::Geometry *owned = (success ? geometry : nullptr);
 
         if (handler->owner && handler->owner->geometry_registry && owned)
         {
-            graph::GeometryAsset *asset = handler->owner->FindAssetByRequest(ctx->request_id);
+            scene::GeometryAsset *asset = handler->owner->FindAssetByRequest(ctx->request_id);
 
             if (asset)
             {
@@ -245,17 +247,17 @@ namespace hgl::ecs
             }
             else
             {
-                graph::GeometryFactoryInternal::Destroy(owned);   ///< 句柄已消失：未发布的几何就地销毁
+                scene::GeometryFactoryInternal::Destroy(owned);   ///< 句柄已消失：未发布的几何就地销毁
             }
         }
         else if (owned)
         {
-            graph::GeometryFactoryInternal::Destroy(owned);
+            scene::GeometryFactoryInternal::Destroy(owned);
         }
 
         if (handler->owner && handler->owner->geometry_registry && !owned)
         {
-            if (graph::GeometryAsset *asset = handler->owner->FindAssetByRequest(ctx->request_id))
+            if (scene::GeometryAsset *asset = handler->owner->FindAssetByRequest(ctx->request_id))
                 asset->FailAsyncLoad("几何 Direct-to-Staging 装载失败");
             // 句柄已消失 ⇒ 无处标记；下一轮扫描自然不会再见到它。
         }
@@ -267,16 +269,16 @@ namespace hgl::ecs
 
     void GeometryStreamingSystem::StreamHandler::OnFileFailed(const FileLoadTicket &ticket, io::AsyncFileLoadError error)
     {
-        if (graph::DeviceBuffer *staging = TakeDirectBuffer(ticket.id))
+        if (vk::DeviceBuffer *staging = TakeDirectBuffer(ticket.id))
         {
             // IO 线程只写了(或没写完)字节，映射始终由发起方在这里关闭
             staging->Unmap();
-            hgl::graph::BufferLifecycleAccess::Destroy(staging);
+            hgl::vk::BufferLifecycleAccess::Destroy(staging);
         }
 
         if (owner && owner->geometry_registry)
         {
-            if (graph::GeometryAsset *asset = owner->FindAssetByRequest(ticket.id))
+            if (scene::GeometryAsset *asset = owner->FindAssetByRequest(ticket.id))
             {
                 if (error == io::AsyncFileLoadError::BufferTooSmall)
                 {
@@ -299,17 +301,17 @@ namespace hgl::ecs
 
     void GeometryStreamingSystem::StreamHandler::OnFileCancelled(const FileLoadTicket &ticket)
     {
-        if (graph::DeviceBuffer *staging = TakeDirectBuffer(ticket.id))
+        if (vk::DeviceBuffer *staging = TakeDirectBuffer(ticket.id))
         {
             staging->Unmap();
-            hgl::graph::BufferLifecycleAccess::Destroy(staging);
+            hgl::vk::BufferLifecycleAccess::Destroy(staging);
         }
 
         if (owner && owner->geometry_registry)
         {
             // 取消只回退「已提交」标记（Loading ⇒ MetaOnly），句柄留在待办集合里，
             // 下一帧重新排队 —— 取消不该把资源变成永久不可用。
-            if (graph::GeometryAsset *asset = owner->FindAssetByRequest(ticket.id))
+            if (scene::GeometryAsset *asset = owner->FindAssetByRequest(ticket.id))
                 asset->ClearAsyncRequest();
         }
 
@@ -361,9 +363,9 @@ namespace hgl::ecs
                 // 设备级完成证明，再让队列结算**本系统**的任务 —— 不波及同一队列上
                 // 其他 owner 正在进行的上传。
                 const auto outcome = upload_queue->QuiesceOwner(upload_owner_tag);
-                if (outcome != graph::GpuUploadQueue::QuiesceOutcome::Quiesced
-                 && outcome != graph::GpuUploadQueue::QuiesceOutcome::DeviceLostFinalized
-                 && outcome != graph::GpuUploadQueue::QuiesceOutcome::Empty)
+                if (outcome != scene::GpuUploadQueue::QuiesceOutcome::Quiesced
+                 && outcome != scene::GpuUploadQueue::QuiesceOutcome::DeviceLostFinalized
+                 && outcome != scene::GpuUploadQueue::QuiesceOutcome::Empty)
                 {
                     GLogError(u8"[GeometryStreaming] upload queue could not prove device idle; "
                                  u8"%d job(s) stay in flight and keep their staging",
@@ -393,7 +395,7 @@ namespace hgl::ecs
         if (!context)
             return false;
 
-        graph::GraphicsContext *gc = context->Environment().GetGraphicsContext();
+        scene::GraphicsContext *gc = context->Environment().GetGraphicsContext();
 
         if (!gc)
             return false;
@@ -416,12 +418,12 @@ namespace hgl::ecs
         return load_manager && geometry_registry;
     }
 
-    graph::GeometryAsset *GeometryStreamingSystem::FindAssetByRequest(const uint64 request_id)const
+    scene::GeometryAsset *GeometryStreamingSystem::FindAssetByRequest(const uint64 request_id)const
     {
         if (!geometry_registry || request_id == 0)
             return nullptr;
 
-        for (graph::GeometryAsset *asset : geometry_registry->GetAssets())
+        for (scene::GeometryAsset *asset : geometry_registry->GetAssets())
         {
             if (asset && asset->IsAsyncRequested() && asset->GetAsyncRequestID() == request_id)
                 return asset;
@@ -434,7 +436,7 @@ namespace hgl::ecs
     {
         int submitted = 0;
 
-        for (graph::GeometryAsset *asset : geometry_registry->GetAssets())
+        for (scene::GeometryAsset *asset : geometry_registry->GetAssets())
         {
             if (submitted >= kMaxSubmitPerFrame)
                 break;
@@ -467,7 +469,7 @@ namespace hgl::ecs
             // 在 IO 线程经 OpenAssetStream 分派取流，主线程不同步读整包。
             OSString physical_path;
 
-            const bool foldable = graph::ResolveAssetPhysicalPath(filename, physical_path);
+            const bool foldable = scene::ResolveAssetPhysicalPath(filename, physical_path);
 
             OSString key_path = filename;
             io::AsyncFileByteSource *source = nullptr;
@@ -481,7 +483,7 @@ namespace hgl::ecs
                 if (uri.IsMounted())
                 {
                     OSString route;             // 挂载根只用于选物理盘；取不到
-                    graph::GetAssetMountRoot(uri.pack_name, route);     // 就退回默认通道
+                    scene::GetAssetMountRoot(uri.pack_name, route);     // 就退回默认通道
 
                     source = new asset::AssetURIByteSource(route, uri);
                 }
@@ -491,7 +493,7 @@ namespace hgl::ecs
             // 映射缓冲并让 IO 线程直写其中；否则退回经典 Submit(内存副本)路径。
             // 预算门控与 TextureStreamingSystem 同口径：全部在途直写 staging 之和
             // 不得超过队列的 staging 上限，超限自然回退，不阻塞不重试风暴。
-            graph::DeviceBuffer *staging = nullptr;
+            vk::DeviceBuffer *staging = nullptr;
             void *map_ptr = nullptr;
             uint64 payload = 0;
 
@@ -511,7 +513,7 @@ namespace hgl::ecs
                         if (!map_ptr)
                         {
                             staging->Unmap();
-                            hgl::graph::BufferLifecycleAccess::Destroy(staging);
+                            hgl::vk::BufferLifecycleAccess::Destroy(staging);
                             staging = nullptr;
                         }
                     }
@@ -541,7 +543,7 @@ namespace hgl::ecs
                 if (staging)
                 {
                     staging->Unmap();
-                    hgl::graph::BufferLifecycleAccess::Destroy(staging);
+                    hgl::vk::BufferLifecycleAccess::Destroy(staging);
                 }
 
                 continue;
@@ -580,7 +582,7 @@ namespace hgl::ecs
 
         int count = 0;
 
-        for (graph::GeometryAsset *asset : geometry_registry->GetAssets())
+        for (scene::GeometryAsset *asset : geometry_registry->GetAssets())
         {
             if (asset && asset->IsAsyncRequested())
                 ++count;

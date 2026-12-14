@@ -5,8 +5,9 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/log/Log.h>
 #include<cstdint>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 SwapchainImage::~SwapchainImage()
 {
     /* color/depth 的物理销毁归 `TextureOwner`（`TextureManager`），已由 `~Swapchain`
@@ -61,4 +62,4 @@ Swapchain::~Swapchain()
 
     image_count=0;
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

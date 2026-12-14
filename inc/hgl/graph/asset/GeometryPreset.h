@@ -1,10 +1,12 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/asset/GeometryAssetSpec.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class GeometryCreater;
 
@@ -80,4 +82,4 @@ namespace hgl::graph
     {
         return GeometryPresetLibrary::Instance().Create(creater,name);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

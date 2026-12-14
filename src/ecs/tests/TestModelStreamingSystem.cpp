@@ -12,6 +12,8 @@
 #include<hgl/log/Logger.h>
 #include<hgl/type/String.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * 判据：`ModelStreamingSystem` 的守卫与外部设定。
  *
@@ -39,7 +41,7 @@ static int g_fail = 0;
 namespace
 {
     using namespace hgl;
-    using hgl::graph::ModelAssetRegistryTestAccess;
+    using hgl::scene::ModelAssetRegistryTestAccess;
     using namespace hgl::ecs;
 
     // ── 判据 1：构造即自洽，析构可重入 ────────────────────────────────────
@@ -71,10 +73,10 @@ namespace
     {
         ModelStreamingSystem system;
 
-        graph::GeometryVertexFormat gvf;
-        graph::mtl::MaterialRecipe  recipe;
+        scene::GeometryVertexFormat gvf;
+        ::hgl::mtl::MaterialRecipe  recipe;
 
-        const graph::mtl::MaterialRecipe *table[2] = { &recipe, nullptr };
+        const ::hgl::mtl::MaterialRecipe *table[2] = { &recipe, nullptr };
 
         system.SetBuildSettings(gvf, &recipe, table, 2, OS_TEXT("res/Scene"));
         EXPECT(system.HasBuildSettings());
@@ -94,10 +96,10 @@ namespace
 
     void TestUpdateWithoutContext()
     {
-        graph::ModelAssetRegistry registry;
-        graph::SetDefaultModelAssetRegistry(&registry);
+        scene::ModelAssetRegistry registry;
+        scene::SetDefaultModelAssetRegistry(&registry);
 
-        graph::ModelAsset *asset = graph::RequestModelAsset("pack(res):Probe/NoContext.Scene.model");
+        scene::ModelAsset *asset = scene::RequestModelAsset("pack(res):Probe/NoContext.Scene.model");
         EXPECT(asset != nullptr);
 
         {
@@ -108,16 +110,16 @@ namespace
             for (int i = 0; i < 3; ++i)
                 system.Update(1.0f / 60.0f);
 
-            EXPECT(asset->GetState() == graph::ModelAssetState::Unloaded);
+            EXPECT(asset->GetState() == scene::ModelAssetState::Unloaded);
             EXPECT(asset->GetFailReason().IsEmpty());
             EXPECT(system.GetStreamCount() == 0);
         }
 
-        EXPECT(asset->GetState() == graph::ModelAssetState::Unloaded);
+        EXPECT(asset->GetState() == scene::ModelAssetState::Unloaded);
 
-        graph::SetDefaultModelAssetRegistry(nullptr);
+        scene::SetDefaultModelAssetRegistry(nullptr);
 
-        EXPECT(graph::GetDefaultModelAssetRegistry() == nullptr);
+        EXPECT(scene::GetDefaultModelAssetRegistry() == nullptr);
         EXPECT(registry.GetCount() == 1);
         EXPECT(registry.GetPendingCount() == 1);
     }
@@ -126,13 +128,13 @@ namespace
 
     void TestRegistryClearWhileStreaming()
     {
-        graph::ModelAssetRegistry registry;
-        graph::SetDefaultModelAssetRegistry(&registry);
+        scene::ModelAssetRegistry registry;
+        scene::SetDefaultModelAssetRegistry(&registry);
 
         ModelStreamingSystem system;
 
         {
-            graph::ModelAsset *asset = graph::RequestModelAsset("pack(res):Probe/Dropped.Scene.model");
+            scene::ModelAsset *asset = scene::RequestModelAsset("pack(res):Probe/Dropped.Scene.model");
             EXPECT(asset != nullptr);
         }
 
@@ -149,7 +151,7 @@ namespace
 
         system.Shutdown();
 
-        graph::SetDefaultModelAssetRegistry(nullptr);
+        scene::SetDefaultModelAssetRegistry(nullptr);
     }
 
     // ── 判据 5~8：空几何占位不得让场景永久停在 Assembling ────────────────
@@ -165,8 +167,8 @@ namespace
     // `Geometry(name,nullptr)` 没有池资源，析构走 `NothingToRelease`。
 
     /// 复刻 `AdvanceOne` 阶段 C 的逐帧收敛循环；返回是否在限帧内离开「还在装」。
-    bool PumpUntilSettled(graph::ModelAsset &asset, int max_frames,
-                          graph::GeometryAssetRegistry *geometry_registry = nullptr)
+    bool PumpUntilSettled(scene::ModelAsset &asset, int max_frames,
+                          scene::GeometryAssetRegistry *geometry_registry = nullptr)
     {
         for (int frame = 0; frame < max_frames; ++frame)
         {
@@ -194,15 +196,15 @@ namespace
     }
 
     /// 造一个已进入 `Assembling`、子任务数按 plan 估算的句柄（与阶段 B-1 一致）。
-    graph::ModelAsset *BeginAssembling(const char *uri, int planned_children)
+    scene::ModelAsset *BeginAssembling(const char *uri, int planned_children)
     {
-        graph::ModelAsset *asset = graph::RequestModelAsset(AnsiString(uri));
+        scene::ModelAsset *asset = scene::RequestModelAsset(AnsiString(uri));
         if (!asset || !asset->BeginStreaming(1))
             return nullptr;
 
-        graph::ModelLoadPlan plan;
-        graph::ModelLoadTask task;
-        task.kind      = graph::AssetDepKind::Geometry;
+        scene::ModelLoadPlan plan;
+        scene::ModelLoadTask task;
+        task.kind      = scene::AssetDepKind::Geometry;
         task.ref_count = 1;
 
         for (int i = 0; i < planned_children; ++i)
@@ -216,19 +218,19 @@ namespace
     {
         // rh4-pc-4e：终态检测经几何代际身份借用，故在途/失败资产必须**入表**携带
         // 有效句柄（栈资产无注册表上下文，借用拿不到载荷状态会被误判终态）。
-        graph::GeometryAssetRegistry geo;
+        scene::GeometryAssetRegistry geo;
         geo.OpenGeometryUnloadGate();
 
-        graph::GeometryAsset *pending = new graph::GeometryAsset(&geo, nullptr, nullptr); ///<MetaOnly：真异步在途
-        graph::GeometryAsset *broken  = new graph::GeometryAsset(&geo, nullptr, nullptr);
-        EXPECT(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(geo,pending));
-        EXPECT(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(geo,broken));
+        scene::GeometryAsset *pending = new scene::GeometryAsset(&geo, nullptr, nullptr); ///<MetaOnly：真异步在途
+        scene::GeometryAsset *broken  = new scene::GeometryAsset(&geo, nullptr, nullptr);
+        EXPECT(hgl::scene::GeometryAssetRegistryTestAccess::RegisterOwned(geo,pending));
+        EXPECT(hgl::scene::GeometryAssetRegistryTestAccess::RegisterOwned(geo,broken));
         broken->FailAsyncLoad("Probe: geometry read failed");
 
-        graph::Geometry           *inline_geo = graph::GeometryFactory::Create(AnsiString("Probe/Inline"), nullptr);
-        graph::mtl::MaterialRecipe recipe;
+        scene::Geometry           *inline_geo = scene::GeometryFactory::Create(AnsiString("Probe/Inline"), nullptr);
+        ::hgl::mtl::MaterialRecipe recipe;
 
-        graph::ModelAssetContent content;
+        scene::ModelAssetContent content;
         content.assets.emplace_back();                                  ///<空占位 ⇒ 终态
         content.assets.emplace_back(nullptr, pending, nullptr, 0);      ///<在途 ⇒ 继续等
         content.assets.emplace_back(nullptr, broken,  nullptr, 0);      ///<LoadFailed ⇒ 终态
@@ -247,18 +249,18 @@ namespace
 
     void TestEmptyGeometryPlaceholderConverges()
     {
-        graph::ModelAssetRegistry registry;
-        graph::SetDefaultModelAssetRegistry(&registry);
+        scene::ModelAssetRegistry registry;
+        scene::SetDefaultModelAssetRegistry(&registry);
 
-        graph::ModelAsset *asset =
+        scene::ModelAsset *asset =
             BeginAssembling("pack(res):Probe/EmptyGeometry.Scene.model", 2);
         EXPECT(asset != nullptr);
 
         if (asset)
         {
-            EXPECT(asset->GetState() == graph::ModelAssetState::Assembling);
+            EXPECT(asset->GetState() == scene::ModelAssetState::Assembling);
 
-            graph::ModelAssetContent &content = asset->GetMutableContent();
+            scene::ModelAssetContent &content = asset->GetMutableContent();
             content.assets.emplace_back();
             content.assets.emplace_back();
 
@@ -270,7 +272,7 @@ namespace
 
             // 缺陷复现点：修复前 failed 恒为 0，这里永远落不定。
             EXPECT(PumpUntilSettled(*asset, 8));
-            EXPECT(asset->GetState() == graph::ModelAssetState::Ready);
+            EXPECT(asset->GetState() == scene::ModelAssetState::Ready);
             EXPECT(asset->GetPendingChildCount() == 0);
             EXPECT(asset->GetFailedChildCount()  == 2);
 
@@ -278,28 +280,28 @@ namespace
             EXPECT(asset->GetFailReason().IsEmpty());
         }
 
-        graph::SetDefaultModelAssetRegistry(nullptr);
+        scene::SetDefaultModelAssetRegistry(nullptr);
         ModelAssetRegistryTestAccess::Clear(registry);
     }
 
     void TestAsyncGeometryKeepsWaiting()
     {
-        graph::ModelAssetRegistry registry;
-        graph::SetDefaultModelAssetRegistry(&registry);
+        scene::ModelAssetRegistry registry;
+        scene::SetDefaultModelAssetRegistry(&registry);
 
         // rh4-pc-4e：在途资产入表携带有效句柄，settle 循环经注册表借用读载荷状态。
-        graph::GeometryAssetRegistry geo;
+        scene::GeometryAssetRegistry geo;
         geo.OpenGeometryUnloadGate();
-        graph::GeometryAsset *pending = new graph::GeometryAsset(&geo, nullptr, nullptr);
-        EXPECT(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(geo,pending));
+        scene::GeometryAsset *pending = new scene::GeometryAsset(&geo, nullptr, nullptr);
+        EXPECT(hgl::scene::GeometryAssetRegistryTestAccess::RegisterOwned(geo,pending));
 
-        graph::ModelAsset *asset =
+        scene::ModelAsset *asset =
             BeginAssembling("pack(res):Probe/AsyncGeometry.Scene.model", 2);
         EXPECT(asset != nullptr);
 
         if (asset)
         {
-            graph::ModelAssetContent &content = asset->GetMutableContent();
+            scene::ModelAssetContent &content = asset->GetMutableContent();
             content.assets.emplace_back();                                ///<终态占位
             content.assets.emplace_back(nullptr, pending, nullptr, 0);    ///<真异步在途
 
@@ -309,7 +311,7 @@ namespace
 
             // 只有占位能落定；在途那一项**不得**被误判成失败。
             EXPECT(!PumpUntilSettled(*asset, 4, &geo));
-            EXPECT(asset->GetState() == graph::ModelAssetState::Assembling);
+            EXPECT(asset->GetState() == scene::ModelAssetState::Assembling);
             EXPECT(asset->GetFailedChildCount()  == 1);
             EXPECT(asset->GetPendingChildCount() == 1);
 
@@ -317,30 +319,30 @@ namespace
             pending->FailAsyncLoad("Probe: async geometry failed");
 
             EXPECT(PumpUntilSettled(*asset, 4, &geo));
-            EXPECT(asset->GetState() == graph::ModelAssetState::Ready);
+            EXPECT(asset->GetState() == scene::ModelAssetState::Ready);
             EXPECT(asset->GetPendingChildCount() == 0);
             EXPECT(asset->GetFailedChildCount()  == 2);
         }
 
-        graph::SetDefaultModelAssetRegistry(nullptr);
+        scene::SetDefaultModelAssetRegistry(nullptr);
         ModelAssetRegistryTestAccess::Clear(registry);
     }
 
     void TestMixedReadyAndFailedConverges()
     {
-        graph::ModelAssetRegistry registry;
-        graph::SetDefaultModelAssetRegistry(&registry);
+        scene::ModelAssetRegistry registry;
+        scene::SetDefaultModelAssetRegistry(&registry);
 
-        graph::Geometry           *inline_geo = graph::GeometryFactory::Create(AnsiString("Probe/Mixed"), nullptr);
-        graph::mtl::MaterialRecipe recipe;
+        scene::Geometry           *inline_geo = scene::GeometryFactory::Create(AnsiString("Probe/Mixed"), nullptr);
+        ::hgl::mtl::MaterialRecipe recipe;
 
-        graph::ModelAsset *asset =
+        scene::ModelAsset *asset =
             BeginAssembling("pack(res):Probe/MixedGeometry.Scene.model", 2);
         EXPECT(asset != nullptr);
 
         if (asset)
         {
-            graph::ModelAssetContent &content = asset->GetMutableContent();
+            scene::ModelAssetContent &content = asset->GetMutableContent();
             content.assets.emplace_back(inline_geo, &recipe);    ///<就绪
             content.assets.emplace_back();                        ///<终态占位
 
@@ -349,13 +351,13 @@ namespace
             asset->SetChildTotal(total);
 
             EXPECT(PumpUntilSettled(*asset, 8));
-            EXPECT(asset->GetState() == graph::ModelAssetState::Ready);
+            EXPECT(asset->GetState() == scene::ModelAssetState::Ready);
             EXPECT(asset->GetReadyChildCount()   == 1);
             EXPECT(asset->GetFailedChildCount()  == 1);
             EXPECT(asset->GetPendingChildCount() == 0);
         }
 
-        graph::SetDefaultModelAssetRegistry(nullptr);
+        scene::SetDefaultModelAssetRegistry(nullptr);
         ModelAssetRegistryTestAccess::Clear(registry);
     }
 }

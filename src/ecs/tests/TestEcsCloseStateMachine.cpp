@@ -36,7 +36,7 @@ namespace hgl::ecs
     {
         static void Activate(ECSContext &context) { context.active = true; }
         static bool IsActive(ECSContext &context) { return context.active; }
-        static bool RegisterDependency(ECSContext &context, graph::GraphicsContext *graphics)
+        static bool RegisterDependency(ECSContext &context, scene::GraphicsContext *graphics)
         {
             context.Environment().SetGraphicsContext(graphics);
             return context.RegisterCloseDependency(graphics);
@@ -48,7 +48,7 @@ namespace
 {
     ECSContext *g_probe_context = nullptr;
 
-    graph::DeviceCloseStatus g_reentry_status = graph::DeviceCloseStatus::Closed;
+    vk::DeviceCloseStatus g_reentry_status = vk::DeviceCloseStatus::Closed;
     bool g_reentry_seen = false;
     int g_shutdown_count = 0;
     AnsiString g_reentry_reason;
@@ -85,7 +85,7 @@ namespace
             ++g_shutdown_count;
             if(g_probe_context)
             {
-                const graph::DeviceCloseReport inner = g_probe_context->Close();
+                const vk::DeviceCloseReport inner = g_probe_context->Close();
                 g_reentry_seen = true;
                 g_reentry_status = inner.status;
                 g_reentry_reason = inner.reason;
@@ -115,11 +115,11 @@ int main()
             return 1;
 
         // 未 Initialize 的世界走 inactive 直清路径（与 R2 之前的 Shutdown 同序）
-        const graph::DeviceCloseReport first = context.Close();
+        const vk::DeviceCloseReport first = context.Close();
 
-        if(!Check(first.status == graph::DeviceCloseStatus::Closed,"C1c 无设备关闭达 Closed"))
+        if(!Check(first.status == vk::DeviceCloseStatus::Closed,"C1c 无设备关闭达 Closed"))
             return 1;
-        if(!Check(first.stage == graph::DeviceCloseStage::DestroyDependents,"C1d 终态阶段为 DestroyDependents"))
+        if(!Check(first.stage == vk::DeviceCloseStage::DestroyDependents,"C1d 终态阶段为 DestroyDependents"))
             return 1;
         if(!Check(first.IsTerminalSuccess(),"C1e IsTerminalSuccess 为真"))
             return 1;
@@ -131,8 +131,8 @@ int main()
             return 1;
 
         // ── C2: 重复调用必须回放同一终态，且不得再次拆树 ──
-        const graph::DeviceCloseReport second = context.Close();
-        if(!Check(second.status == graph::DeviceCloseStatus::Closed,"C2a 二次 Close 仍为 Closed"))
+        const vk::DeviceCloseReport second = context.Close();
+        if(!Check(second.status == vk::DeviceCloseStatus::Closed,"C2a 二次 Close 仍为 Closed"))
             return 1;
         if(!Check(second.stage == first.stage && second.status == context.GetCloseReport().status,
                   "C2b 二次 Close 与缓存报告一致"))
@@ -156,15 +156,15 @@ int main()
         // 必须 active，否则 `ShutdownSystems()` 不参与，重入窗口不存在
         RenderPassSetupTestAccess::Activate(context);
 
-        const graph::DeviceCloseReport outer = context.Close();
+        const vk::DeviceCloseReport outer = context.Close();
 
         if(!Check(g_reentry_seen && g_shutdown_count == 1,"C3a 探针系统收到一次 Shutdown"))
             return 1;
-        if(!Check(g_reentry_status == graph::DeviceCloseStatus::Blocked,"C3b 重入返回 Blocked"))
+        if(!Check(g_reentry_status == vk::DeviceCloseStatus::Blocked,"C3b 重入返回 Blocked"))
             return 1;
         if(!Check(g_reentry_reason.FindString(AnsiString("re-entered")) >= 0,"C3c 重入原因可诊断"))
             return 1;
-        if(!Check(outer.status == graph::DeviceCloseStatus::Closed,"C3d 外层终态未被内层污染"))
+        if(!Check(outer.status == vk::DeviceCloseStatus::Closed,"C3d 外层终态未被内层污染"))
             return 1;
         if(!Check(context.IsClosed(),"C3e 世界最终达终态"))
             return 1;
@@ -186,7 +186,7 @@ int main()
         if(!Check(!RenderPassSetupTestAccess::IsActive(context),"C6b 心跳已停"))
             return 1;
 
-        const graph::DeviceCloseReport report = context.Close();
+        const vk::DeviceCloseReport report = context.Close();
         if(!Check(report.IsTerminalSuccess(),"C6c 设备驱动顺序仍达终态"))
             return 1;
         if(!Check(g_counting_shutdown_count == 1,"C6d 关闭被识别为「曾激活」，系统 Shutdown 已执行"))
@@ -199,22 +199,22 @@ int main()
         context.Shutdown();
         if(!Check(context.IsClosed(),"C5a Shutdown() 适配器仍达终态"))
             return 1;
-        if(!Check(context.GetCloseReport().status == graph::DeviceCloseStatus::Closed,"C5b 适配器报告为 Closed"))
+        if(!Check(context.GetCloseReport().status == vk::DeviceCloseStatus::Closed,"C5b 适配器报告为 Closed"))
             return 1;
 
         // 适配器之后再 Close 必须幂等（不重复拆树）
-        const graph::DeviceCloseReport again = context.Close();
+        const vk::DeviceCloseReport again = context.Close();
         if(!Check(again.IsTerminalSuccess(),"C5c 适配器后 Close 幂等"))
             return 1;
     }
 
     {
-        graph::GraphicsContext graphics(nullptr);
+        scene::GraphicsContext graphics(nullptr);
         ECSContext context("DependencyProbe");
         if(!Check(RenderPassSetupTestAccess::RegisterDependency(context, &graphics),
                   "C7a 世界登记图形上下文依赖"))
             return 1;
-        if(!Check(graphics.Close().status == graph::DeviceCloseStatus::Blocked,
+        if(!Check(graphics.Close().status == vk::DeviceCloseStatus::Blocked,
                   "C7b 活动世界阻止图形上下文关闭"))
             return 1;
         if(!Check(context.Close().IsTerminalSuccess(), "C7c 世界关闭成功"))

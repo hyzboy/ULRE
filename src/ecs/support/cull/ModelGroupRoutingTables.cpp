@@ -6,16 +6,16 @@ namespace hgl::ecs
     bool ModelGroupRoutingTables::Create()
     {
         bucket_bases.ClearAndDeallocate();
-        bucket_bases.Reserve(int(graph::kModelExpansionMaxBucketBaseRows));
+        bucket_bases.Reserve(int(scene::kModelExpansionMaxBucketBaseRows));
 
-        for (uint32_t r = 0; r < graph::kModelExpansionMaxBucketBaseRows; ++r)
-            bucket_bases.Add(graph::kModelExpansionInvalidBucketBase);
+        for (uint32_t r = 0; r < scene::kModelExpansionMaxBucketBaseRows; ++r)
+            bucket_bases.Add(scene::kModelExpansionInvalidBucketBase);
 
         group_routes.ClearAndDeallocate();
-        group_routes.Reserve(int(graph::kModelExpansionMaxGroupBucketSlots));
+        group_routes.Reserve(int(scene::kModelExpansionMaxGroupBucketSlots));
 
-        for (uint32_t r = 0; r < graph::kModelExpansionMaxGroupBucketSlots; ++r)
-            group_routes.Add({graph::kModelExpansionInvalidBucketBase, 0u, 0u, 0u});
+        for (uint32_t r = 0; r < scene::kModelExpansionMaxGroupBucketSlots; ++r)
+            group_routes.Add({scene::kModelExpansionInvalidBucketBase, 0u, 0u, 0u});
 
         for (uint32_t p = 0; p < kPasses; ++p)
             group_slot_next[p] = 0u;
@@ -30,16 +30,16 @@ namespace hgl::ecs
         static bool s_row_warned = false;
 
         if (pass_index >= kPasses
-         || entity_index >= graph::kModelExpansionBucketBaseRowsPerPass
-         || group_table_offset >= graph::kModelExpansionGroupBucketSlotsPerPass)
+         || entity_index >= scene::kModelExpansionBucketBaseRowsPerPass
+         || group_table_offset >= scene::kModelExpansionGroupBucketSlotsPerPass)
         {
             if (!s_row_warned)
             {
                 s_row_warned = true;
                 GLogError(u8"[ModelGroupRoutingTables] 组表偏移写入越界：pass=%u(≥%u) 实体=%u(≥%u) 偏移=%u(≥%u) ⇒ 丢弃",
                           pass_index, kPasses,
-                          entity_index, graph::kModelExpansionBucketBaseRowsPerPass,
-                          group_table_offset, graph::kModelExpansionGroupBucketSlotsPerPass);
+                          entity_index, scene::kModelExpansionBucketBaseRowsPerPass,
+                          group_table_offset, scene::kModelExpansionGroupBucketSlotsPerPass);
             }
             return;
         }
@@ -49,8 +49,8 @@ namespace hgl::ecs
         if (!table)
             return;
 
-        table[size_t(pass_index) * graph::kModelExpansionBucketBaseRowsPerPass + entity_index] =
-            pass_index * graph::kModelExpansionGroupBucketSlotsPerPass + group_table_offset;
+        table[size_t(pass_index) * scene::kModelExpansionBucketBaseRowsPerPass + entity_index] =
+            pass_index * scene::kModelExpansionGroupBucketSlotsPerPass + group_table_offset;
     }
 
     void ModelGroupRoutingTables::ResetPassEntityBases(const uint32_t pass_index)
@@ -63,17 +63,17 @@ namespace hgl::ecs
         if (!table)
             return;
 
-        uint32_t *block = table + size_t(pass_index) * graph::kModelExpansionBucketBaseRowsPerPass;
+        uint32_t *block = table + size_t(pass_index) * scene::kModelExpansionBucketBaseRowsPerPass;
 
-        for (uint32_t r = 0; r < graph::kModelExpansionBucketBaseRowsPerPass; ++r)
-            block[r] = graph::kModelExpansionInvalidBucketBase;
+        for (uint32_t r = 0; r < scene::kModelExpansionBucketBaseRowsPerPass; ++r)
+            block[r] = scene::kModelExpansionInvalidBucketBase;
     }
 
     bool ModelGroupRoutingTables::AllocateGroupSlots(const uint32_t pass_index,
                                                      const uint32_t group_count,
                                                      uint32_t &out_offset)
     {
-        out_offset = graph::kModelExpansionInvalidBucketBase;
+        out_offset = scene::kModelExpansionInvalidBucketBase;
 
         if (pass_index >= kPasses || group_count == 0u)
             return false;
@@ -85,7 +85,7 @@ namespace hgl::ecs
 
         uint32_t &next = group_slot_next[pass_index];
 
-        if (group_count > graph::kModelExpansionGroupBucketSlotsPerPass - next)
+        if (group_count > scene::kModelExpansionGroupBucketSlotsPerPass - next)
         {
             static bool s_warned = false;
 
@@ -95,16 +95,16 @@ namespace hgl::ecs
                 GLogError(u8"[ModelGroupRoutingTables] 组基址表槽位耗尽：pass=%u 需要 %u 槽，已用 %u / 容量 %u"
                           u8"（模板/组数超设计上限 ⇒ 该批本帧不接管）",
                           pass_index, group_count, next,
-                          graph::kModelExpansionGroupBucketSlotsPerPass);
+                          scene::kModelExpansionGroupBucketSlotsPerPass);
             }
 
             return false;
         }
 
-        auto *block = table + size_t(pass_index) * graph::kModelExpansionGroupBucketSlotsPerPass;
+        auto *block = table + size_t(pass_index) * scene::kModelExpansionGroupBucketSlotsPerPass;
 
         for (uint32_t g = 0; g < group_count; ++g)
-            block[next + g] = {graph::kModelExpansionInvalidBucketBase, 0u, 0u, 0u};
+            block[next + g] = {scene::kModelExpansionInvalidBucketBase, 0u, 0u, 0u};
 
         out_offset = next;
         next += group_count;
@@ -120,8 +120,8 @@ namespace hgl::ecs
                                                 const bool has_material)
     {
         if (pass_index >= kPasses
-         || offset >= graph::kModelExpansionGroupBucketSlotsPerPass
-         || group_index >= graph::kModelExpansionGroupBucketSlotsPerPass - offset)
+         || offset >= scene::kModelExpansionGroupBucketSlotsPerPass
+         || group_index >= scene::kModelExpansionGroupBucketSlotsPerPass - offset)
         {
             GLogError(u8"[ModelGroupRoutingTables] Invalid group route: pass=%u offset=%u group=%u",
                       pass_index, offset, group_index);
@@ -133,7 +133,7 @@ namespace hgl::ecs
         if (!table)
             return;
 
-        table[size_t(pass_index) * graph::kModelExpansionGroupBucketSlotsPerPass
+        table[size_t(pass_index) * scene::kModelExpansionGroupBucketSlotsPerPass
               + offset + group_index] = {bucket_base, material_id, texture_id, has_material ? 1u : 0u};
     }
 
@@ -149,10 +149,10 @@ namespace hgl::ecs
         if (!table)
             return;
 
-        auto *block = table + size_t(pass_index) * graph::kModelExpansionGroupBucketSlotsPerPass;
+        auto *block = table + size_t(pass_index) * scene::kModelExpansionGroupBucketSlotsPerPass;
 
-        for (uint32_t r = 0; r < graph::kModelExpansionGroupBucketSlotsPerPass; ++r)
-            block[r] = {graph::kModelExpansionInvalidBucketBase, 0u, 0u, 0u};
+        for (uint32_t r = 0; r < scene::kModelExpansionGroupBucketSlotsPerPass; ++r)
+            block[r] = {scene::kModelExpansionInvalidBucketBase, 0u, 0u, 0u};
     }
 
     void ModelGroupRoutingTables::ResetAllGroupRoutes()

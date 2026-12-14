@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/graph/asset/ModelAsset.h>
 #include<hgl/graph/mesh/ModelStreaming.h>
@@ -9,15 +11,16 @@
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 
+namespace hgl::scene
+{
+    class GeometryManager;
+    class GeometryAssetRegistry;
+}
+
 namespace hgl
 {
     class LoadedFileManager;
 
-    namespace graph
-    {
-        class GeometryManager;
-        class GeometryAssetRegistry;
-    }
 }
 
 namespace hgl::ecs
@@ -95,13 +98,13 @@ namespace hgl::ecs
         /// 解析模型包所需的外部设定。
         struct BuildSettings
         {
-            graph::GeometryVertexFormat geometry_vertex_format;
+            scene::GeometryVertexFormat geometry_vertex_format;
 
             /// 缺少配方时的兜底材质（可为空 ⇒ 走引擎默认）
-            const graph::mtl::MaterialRecipe *default_recipe = nullptr;
+            const ::hgl::mtl::MaterialRecipe *default_recipe = nullptr;
 
             /// 场景内材质名 → 配方的查表（可为空 ⇒ 全部走兜底）
-            const graph::mtl::MaterialRecipe *const *recipe_table = nullptr;
+            const ::hgl::mtl::MaterialRecipe *const *recipe_table = nullptr;
             uint32_t recipe_table_count = 0;
 
             /// 几何文件的基准目录；空则取模型包所在目录
@@ -143,11 +146,11 @@ namespace hgl::ecs
             /// 解析不到就按「已被 registry 回收」收口（`PruneStreams` 同判据）。
             ModelAssetHandle handle;
 
-            graph::ModelStreamingRequest request;   ///<阶段 A：读盘 + 持字节
+            scene::ModelStreamingRequest request;   ///<阶段 A：读盘 + 持字节
 
             /// 阶段 B-2 自装配的材质数据（`auto_scene_materials` 生效时填充）。
             /// 必须与句柄同寿命：`PrimitiveAsset` 存的是配方**指针**。
-            graph::SelfContainedModelMaterials mats;
+            scene::SelfContainedModelMaterials mats;
             bool mats_resolved = false;             ///<已尝试过装配（成功与否都不再重试）
 
             bool plan_built    = false;             ///<计划单已生成并登记到句柄
@@ -225,9 +228,9 @@ namespace hgl::ecs
          *
          * 必须在请求场景之前调用；同一进程内多份约定共存时，以最后一次为准。
          */
-        void SetBuildSettings(const graph::GeometryVertexFormat &gvf,
-                              const graph::mtl::MaterialRecipe *default_recipe,
-                              const graph::mtl::MaterialRecipe *const *recipe_table,
+        void SetBuildSettings(const scene::GeometryVertexFormat &gvf,
+                              const ::hgl::mtl::MaterialRecipe *default_recipe,
+                              const ::hgl::mtl::MaterialRecipe *const *recipe_table,
                               uint32_t recipe_table_count,
                               const OSString &base_dir = OSString(),
                               bool auto_scene_materials = false);
@@ -256,8 +259,8 @@ namespace hgl::ecs
          *
          * 有句柄但仍在 `MetaOnly`/`Loading` 的图元**不算失败**：那是真异步在途。
          */
-        static void CountPrimitives(const graph::ModelAssetContent &content,
+        static void CountPrimitives(const scene::ModelAssetContent &content,
                                     int &total, int &ready, int &failed,
-                                    graph::GeometryAssetRegistry *geometry_registry = nullptr);
+                                    scene::GeometryAssetRegistry *geometry_registry = nullptr);
     };//class ModelStreamingSystem
 }//namespace hgl::ecs

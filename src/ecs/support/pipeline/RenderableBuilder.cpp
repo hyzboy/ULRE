@@ -10,6 +10,8 @@
 #include <hgl/asset/AssetURI.h>
 #include <hgl/log/Log.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace hgl::ecs
 {
     RenderableBuilder::RenderableBuilder(
@@ -77,7 +79,7 @@ namespace hgl::ecs
     }
 
     RenderableBuilder &RenderableBuilder::WithPrimitiveAsset(
-        const hgl::graph::PrimitiveAsset *asset,
+        const hgl::scene::PrimitiveAsset *asset,
         const uint32_t variant_index)
     {
         if (failed || !entity)
@@ -108,21 +110,21 @@ namespace hgl::ecs
         if (failed || !entity)
             return *this;
 
-        hgl::graph::GraphicsContext *gc = world->Environment().GetGraphicsContext();
+        hgl::scene::GraphicsContext *gc = world->Environment().GetGraphicsContext();
         if (!gc)
         {
             Fail("WithPrimitiveAssetPath: no GraphicsContext");
             return *this;
         }
 
-        hgl::graph::PrimitiveAssetRegistry *registry = gc->GetPrimitiveAssetRegistry();
+        hgl::scene::PrimitiveAssetRegistry *registry = gc->GetPrimitiveAssetRegistry();
         if (!registry)
         {
             Fail("WithPrimitiveAssetPath: no PrimitiveAssetRegistry");
             return *this;
         }
 
-        const hgl::graph::PrimitiveAsset *asset = registry->GetOrLoad(primitive_path);
+        const hgl::scene::PrimitiveAsset *asset = registry->GetOrLoad(primitive_path);
         if (!asset)
         {
             Fail("WithPrimitiveAssetPath: GetOrLoad");
@@ -134,7 +136,7 @@ namespace hgl::ecs
 
     RenderableBuilder &RenderableBuilder::WithGeometry(
         const hgl::OSString &geometry_uri,
-        const hgl::graph::mtl::MaterialRecipe &recipe,
+        const hgl::mtl::MaterialRecipe &recipe,
         const hgl::graph::PrimitiveType primitive_type)
     {
         if (failed || !entity)
@@ -146,14 +148,14 @@ namespace hgl::ecs
             return *this;
         }
 
-        hgl::graph::GraphicsContext *gc = world->Environment().GetGraphicsContext();
+        hgl::scene::GraphicsContext *gc = world->Environment().GetGraphicsContext();
         if (!gc)
         {
             Fail("WithGeometry: no GraphicsContext");
             return *this;
         }
 
-        hgl::graph::PrimitiveAssetRegistry *registry = gc->GetPrimitiveAssetRegistry();
+        hgl::scene::PrimitiveAssetRegistry *registry = gc->GetPrimitiveAssetRegistry();
         if (!registry)
         {
             Fail("WithGeometry: no PrimitiveAssetRegistry");
@@ -162,7 +164,7 @@ namespace hgl::ecs
 
         // 资源 id 必须同时编码「几何 + 配方」：只按几何去重会让同几何不同配方的
         // 实体共享到第一个配方。`name` 非空 ⇒ 注册器用 `prm:@<name>` 作 id。
-        hgl::graph::PrimitiveAssetSpec spec;
+        hgl::scene::PrimitiveAssetSpec spec;
 
         spec.name  = hgl::asset::AssetURISegmentToAnsi(geometry_uri);
         spec.name += "@";
@@ -172,7 +174,7 @@ namespace hgl::ecs
         spec.recipe_name    = recipe.recipe_name.c_str();
         spec.primitive_type = primitive_type;
 
-        const hgl::graph::PrimitiveAsset *asset = registry->GetOrCreate(spec);
+        const hgl::scene::PrimitiveAsset *asset = registry->GetOrCreate(spec);
         if (!asset)
         {
             Fail("WithGeometry: PrimitiveAssetRegistry::GetOrCreate");
@@ -183,7 +185,7 @@ namespace hgl::ecs
     }
 
     RenderableBuilder &RenderableBuilder::WithRecipe(
-        const hgl::graph::mtl::MaterialRecipe &recipe)
+        const hgl::mtl::MaterialRecipe &recipe)
     {
         if (failed || !entity)
             return *this;
@@ -200,7 +202,7 @@ namespace hgl::ecs
     }
 
     RenderableBuilder &RenderableBuilder::WithMaterialDataResource(
-        const hgl::graph::GlobalSSBOBinding &binding)
+        const hgl::scene::GlobalSSBOBinding &binding)
     {
         if (failed || !entity)
             return *this;
@@ -231,16 +233,16 @@ namespace hgl::ecs
         if (failed || !entity)
             return *this;
 
-        hgl::graph::GraphicsContext *gc = world->Environment().GetGraphicsContext();
+        hgl::scene::GraphicsContext *gc = world->Environment().GetGraphicsContext();
         if (!gc)
         {
             Fail("WithMaterialDataRow: no GraphicsContext");
             return *this;
         }
 
-        hgl::graph::mtl::MaterialDataBlockRegistry *blocks =
+        hgl::mtl::MaterialDataBlockRegistry *blocks =
             gc->GetMaterialDataBlockRegistry();
-        hgl::graph::GlobalSSBOBufferRegistry *pool =
+        hgl::scene::GlobalSSBOBufferRegistry *pool =
             gc->GetGlobalSSBOBufferRegistry();
         if (!blocks || !pool)
         {
@@ -248,7 +250,7 @@ namespace hgl::ecs
             return *this;
         }
 
-        hgl::graph::mtl::MaterialDataBlockAsset *block = blocks->GetOrLoadURI(block_uri);
+        hgl::mtl::MaterialDataBlockAsset *block = blocks->GetOrLoadURI(block_uri);
         if (!block)
         {
             Fail("WithMaterialDataRow: GetOrLoadURI");
@@ -268,7 +270,7 @@ namespace hgl::ecs
             return *this;
         }
 
-        hgl::graph::GlobalSSBOBinding binding{};
+        hgl::scene::GlobalSSBOBinding binding{};
         binding.ssbo_type  = block->GetGlobalSSBOType();
         binding.ssbo_id    = block->GetSSBOId();
         binding.data_index = block->RowIDAt(row_index);

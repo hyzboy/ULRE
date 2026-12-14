@@ -13,7 +13,9 @@
 #include<hgl/type/String.h>
 #include<cstring>
 
-namespace hgl::graph::mtl{
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl{
 
 namespace
 {
@@ -293,4 +295,4 @@ bool BuildResolvedMaterialVertexABI(
                                   out_abi.vertex_input_glsl);
 }
 
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

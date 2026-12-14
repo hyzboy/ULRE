@@ -6,7 +6,9 @@
 #include <hgl/mtl/contract/ShaderGenProfileTargetVersion.h>
 #include <hgl/util/hash/FNV1a.h>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     uint64 ComputeGeneratedSourceDigest(
         const char *mesh_glsl,

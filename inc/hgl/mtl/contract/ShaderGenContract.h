@@ -1,12 +1,14 @@
 ﻿#pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <cstdint>
 #include <string>
 #include <vector>
 
-namespace hgl::graph::mtl::contract
+namespace hgl::mtl::contract
 {
     struct PhysicalDeviceLimitsLite
     {

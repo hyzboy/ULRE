@@ -15,7 +15,9 @@
 #include<hgl/asset/LoadedFile.h>
 #include<hgl/log/Log.h>
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 const VkFormatProperties TextureManager::GetFormatProperties(const VkFormat format) const
 {
     return GetPhyDevice()->GetFormatProperties(format);
@@ -1280,4 +1282,4 @@ DeferredRetirementQueue::Stats TextureManager::GetTextureRetirementStats() const
     return texture_asset_table.GetTextureRetirementStats();
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

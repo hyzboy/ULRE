@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * 材质数据块的文件层：TOML 授权 → 运行期 payload，以及 `MDB1` 二进制直通形态。
  *
@@ -14,7 +16,7 @@
  * ```
  * 偏移 0   u8[4]  'M','D','B','1'
  * 偏移 4   u16    version (1)
- * 偏移 6   u8     row_type (GlobalSSBOType)
+ * 偏移 6   u8     row_type (::hgl::scene::GlobalSSBOType)
  * 偏移 7   u8     reserved (0)
  * 偏移 8   u32    row_bytes
  * 偏移 12  u32    row_count
@@ -34,7 +36,7 @@
 #include <hgl/mtl/MaterialDataBlock.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     enum class MaterialDataBlockParseResult : uint8
     {
@@ -119,4 +121,4 @@ namespace hgl::graph::mtl
                                      uint64 size,
                                      MaterialDataBlock &out_block,
                                      AnsiString &out_error) noexcept;
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

@@ -31,12 +31,13 @@
 #include<cstddef>
 #include<cstdint>
 
+namespace hgl::scene
+{
+    class GlobalSSBOBufferRegistry;
+}
+
 namespace hgl
 {
-    namespace graph
-    {
-        class GlobalSSBOBufferRegistry;
-    }
 }
 
 namespace hgl::ecs
@@ -115,7 +116,7 @@ namespace hgl::ecs
     {
     public:
 
-        /// 池代数表的固定宽度。取 `hgl::graph::GlobalSSBOTypeCount` 的编译期上界，
+        /// 池代数表的固定宽度。取 `hgl::scene::GlobalSSBOTypeCount` 的编译期上界，
         /// 但**不**在本头引入 `GlobalSSBOTypes.h`（它拖 EnumUtil/String/EnumMeta 进来，
         /// 而本头会被组件头间接包含）。`.cpp` 里有 static_assert 守住这个上界够用。
         static constexpr size_t kPoolSlotCount = 24;
@@ -138,7 +139,7 @@ namespace hgl::ecs
         /// 每类拓扑变更**最后一次**发生的帧序号（诊断用：报表能指出「这帧谁动了拓扑」）
         uint32_t topology_last_frame[static_cast<size_t>(TopologyChange::Count)] = {};
 
-        /// 上一次 `PollDeviceRowPools` 见过的池代数（按 `GlobalSSBOType` 取值下标）
+        /// 上一次 `PollDeviceRowPools` 见过的池代数（按 `::hgl::scene::GlobalSSBOType` 取值下标）
         uint64_t polled_layout[kPoolSlotCount]  = {};
         uint64_t polled_content[kPoolSlotCount] = {};
 
@@ -189,7 +190,7 @@ namespace hgl::ecs
          * @param registry 可为空（无设备/未初始化时）；空则跳过一次采样。
          * @return 本次采样是否检出了变化
          */
-        bool PollDeviceRowPools(graph::GlobalSSBOBufferRegistry *registry);
+        bool PollDeviceRowPools(scene::GlobalSSBOBufferRegistry *registry);
 
         /// 帧序号自增并返回新值（由 collect 每帧调用一次）
         uint32_t BeginFrame() { return ++frame_serial; }

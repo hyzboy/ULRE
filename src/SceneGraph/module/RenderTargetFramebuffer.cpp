@@ -4,7 +4,9 @@
 #include<hgl/vk/VKFramebuffer.h>
 #include<hgl/vk/VKDevice.h>
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 VkFramebuffer CreateVulkanFramebuffer(VkDevice device,RenderPass *rp,const VkExtent2D &extent,VkImageView *attachments,const uint attachmentCount)
 {
     FramebufferCreateInfo fb_info;
@@ -121,4 +123,4 @@ Framebuffer *RenderTargetManager::CreateFBO(RenderPass *rp,ImageView *iv)
     else
         return nullptr;
 }
-}//namespace hgl::graph
+}//namespace hgl::scene

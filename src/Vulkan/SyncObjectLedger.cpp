@@ -1,8 +1,9 @@
 #include<hgl/vk/SyncObjectLedger.h>
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     AnsiString SyncObjectLedger::CloseReport::ToString() const
     {
@@ -261,4 +262,4 @@ namespace hgl::graph
 
         return report;
     }
-}//namespace hgl::graph
+}//namespace hgl::vk

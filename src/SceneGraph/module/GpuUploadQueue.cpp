@@ -1,4 +1,5 @@
 #include <hgl/graph/module/GpuUploadQueue.h>
+#include<hgl/vk/Texture/GenMipmaps.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKQueue.h>
@@ -13,15 +14,10 @@
 #include <hgl/time/Time.h>
 #include <hgl/log/Log.h>
 
-namespace hgl::graph
+
+
+namespace hgl::scene
 {
-    void GenerateMipmaps(TextureCmdBuffer *texture_cmd_buf,
-                         VkImage image,
-                         VkImageAspectFlags aspect_mask,
-                         VkExtent3D extent,
-                         const uint32_t mipLevels,
-                         const uint32_t base_array_layer,
-                         const uint32_t layer_count);
 
     class StagingRingBuffer
     {

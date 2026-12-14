@@ -4,7 +4,7 @@
  * WC-C：SyncResourceHandle ↔ ResourceHandle 的显式映射（rh5-wire-contract）。
  *
  * 背景（migration-plan L108 / r4-reference-gate :149）：
- * `hgl::graph::SyncResourceHandle`（同步规划域）与 `hgl::ResourceHandle<Tag>`
+ * `hgl::scene::SyncResourceHandle`（同步规划域）与 `hgl::ResourceHandle<Tag>`
  * （统一资源句柄域）此前互不相通。要求是「语义对齐，不得造出第二套代际定义」，
  * 因此本头文件只做**无损转换**，不引入任何新的代际状态：
  *
@@ -33,7 +33,7 @@ namespace hgl
 {
     /// sync 句柄 → 统一句柄。`domain_id` 必须是本 kind 的已分配域（见 MakeSyncResourceDomainDesc）。
     inline ResourceHandle<SyncResourceTag> MakeSyncResourceHandle(uint64 domain_id,
-                                                                  const graph::SyncResourceHandle &sync) noexcept
+                                                                  const scene::SyncResourceHandle &sync) noexcept
     {
         using Handle = ResourceHandle<SyncResourceTag>;
 
@@ -58,11 +58,11 @@ namespace hgl
      * `handle.Domain()` 属于同一域；本函数无法自行验证域归属，故要求
      * `domain_matches` 由调用点显式给出（域解析失败时传 false → 返回无效句柄）。
      */
-    inline graph::SyncResourceHandle ToSyncResourceHandle(const ResourceHandle<SyncResourceTag> &handle,
+    inline scene::SyncResourceHandle ToSyncResourceHandle(const ResourceHandle<SyncResourceTag> &handle,
                                                           uint64 device_generation,
                                                           bool domain_matches) noexcept
     {
-        graph::SyncResourceHandle out;
+        scene::SyncResourceHandle out;
 
         if (!domain_matches || !handle.IsValid() || !handle.IsKindOfTag())
             return out;
@@ -82,3 +82,5 @@ namespace hgl
                                           device_generation);
     }
 }//namespace hgl
+
+#include<hgl/vk/VkCompat.h>

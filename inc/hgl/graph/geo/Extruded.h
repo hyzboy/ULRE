@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/vk/VK.h>
 #include<hgl/math/Vector.h>
 #include<hgl/type/RectScope.h>
@@ -7,7 +9,7 @@
 #include<hgl/color/Color4f.h>
 #include<hgl/math/geometry/AABB.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class GeometryCreater;
 
@@ -51,4 +53,4 @@ namespace hgl::graph
          */
         Geometry *CreateExtrudedCircle(GeometryCreater *pc, float radius, float height, uint segments = 16, const Vector3f &extrudeAxis = Vector3f(0, 0, 1));
     }//namespace inline_geometry
-}//namespace hgl::graph
+}//namespace hgl::scene

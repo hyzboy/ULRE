@@ -1,0 +1,775 @@
+{
+  "task": "rh11-push-remotes",
+  "kind": "push",
+  "status": "done",
+  "commit": "99a982e4cf9ea1da2c1c79fcff865d8e9c40d067",
+  "prerequisites": [
+    {
+      "id": "rh0-baseline",
+      "status": "done",
+      "commit": "cc2ae8d40"
+    },
+    {
+      "id": "rh0-evidence-gate",
+      "status": "done",
+      "commit": "d450c3242a02e9f9f7fc80cee121490d65a6c915"
+    },
+    {
+      "id": "rh0-inventory",
+      "status": "done",
+      "commit": "19f41f8b3"
+    },
+    {
+      "id": "rh0-reaudit",
+      "status": "done",
+      "commit": "0e17d6116"
+    },
+    {
+      "id": "rh0-reconcile",
+      "status": "done",
+      "commit": "3ef25dc32"
+    },
+    {
+      "id": "rh0-tool-source",
+      "status": "done",
+      "commit": "93c7e9a1b4359009354a27e9a7fa8d6c1ed62b8a"
+    },
+    {
+      "id": "rh1-authority-access",
+      "status": "done",
+      "commit": "fed4435be"
+    },
+    {
+      "id": "rh1-codec-hash",
+      "status": "done",
+      "commit": "e7a95bb50"
+    },
+    {
+      "id": "rh1-control-store",
+      "status": "done",
+      "commit": "91d7ddbbc"
+    },
+    {
+      "id": "rh1-device-resolve",
+      "status": "done",
+      "commit": "d8281737a"
+    },
+    {
+      "id": "rh1-domain",
+      "status": "done",
+      "commit": "864aab8f9"
+    },
+    {
+      "id": "rh1-domain-close",
+      "status": "done",
+      "commit": "9ba155b1e"
+    },
+    {
+      "id": "rh1-handle128",
+      "status": "done",
+      "commit": "e831536ab"
+    },
+    {
+      "id": "rh1-result-contract",
+      "status": "done",
+      "commit": "f5d8d3eed"
+    },
+    {
+      "id": "rh1-slot-exhaustion",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh1-slot-exhaustion.json"
+    },
+    {
+      "id": "rh10-tool-audit",
+      "status": "done",
+      "commit": "8cdbf7b2d0652408017c0ffc1a86df402749a88b"
+    },
+    {
+      "id": "rh10-tool-contract",
+      "status": "done",
+      "commit": "f2f8dc2ab89ef49e5517e8b76ae7661f3ee6d5ac"
+    },
+    {
+      "id": "rh10-tool-e2e",
+      "status": "done",
+      "commit": "f5e07065633e09dce78f8b3007b806419ca459b9"
+    },
+    {
+      "id": "rh10-tool-metrics",
+      "status": "done",
+      "commit": "0e765a974822c4b418ea77e6fd1ca91059f70945"
+    },
+    {
+      "id": "rh11-final-handoff",
+      "status": "done",
+      "commit": "3b182fa57"
+    },
+    {
+      "id": "rh11-gpu-evidence-harness",
+      "status": "done",
+      "commit": "c89c83d3374c09850a7fba7d2acaf18ac15fc47d"
+    },
+    {
+      "id": "rh11-gpu-geometry",
+      "status": "done",
+      "commit": "320ab855839dfd0501579ccac36813e67368794d"
+    },
+    {
+      "id": "rh11-gpu-pipeline",
+      "status": "done",
+      "commit": "8d8f7b39d7da5de12fe7323f7148e94f2e61c913"
+    },
+    {
+      "id": "rh11-gpu-texture",
+      "status": "done",
+      "commit": "0f0df1356f47799dd19c735143adeaf540d0dc24"
+    },
+    {
+      "id": "rh11-multiworld-close",
+      "status": "done",
+      "commit": "e532222c3076a15d15dc30eeaf04f56fb485bbe0"
+    },
+    {
+      "id": "rh11-performance",
+      "status": "done",
+      "commit": "56b959bf69a9a8d80fce55abb0253277b39c75fd"
+    },
+    {
+      "id": "rh2-borrow",
+      "status": "done",
+      "commit": "fadf1b2e2"
+    },
+    {
+      "id": "rh2-core-gate",
+      "status": "done",
+      "commit": "1edb382e0530122a5e8abf9f7f33588f3375aacb"
+    },
+    {
+      "id": "rh2-dependencies",
+      "status": "done",
+      "commit": "0ab95f45c"
+    },
+    {
+      "id": "rh2-dependency-admission",
+      "status": "done",
+      "commit": "04a6569d91e00c4a04a39e6b00ce34762773a268"
+    },
+    {
+      "id": "rh2-domain-close-leases",
+      "status": "done",
+      "commit": "105f0783c"
+    },
+    {
+      "id": "rh2-interaction-tests",
+      "status": "done",
+      "commit": "143a7adea398d6df7fdba4f76d67b10da78c7e68"
+    },
+    {
+      "id": "rh2-registry-commit",
+      "status": "done",
+      "commit": "b4f50a5fa7b44002be031b34fa6c718b3c25e3ba"
+    },
+    {
+      "id": "rh2-release-context",
+      "status": "done",
+      "commit": "ddff7d38d"
+    },
+    {
+      "id": "rh2-retire-reserve",
+      "status": "done",
+      "commit": "675cf1ff1e12d373738ebae00c88874b02ec0c1d"
+    },
+    {
+      "id": "rh2-retire-transaction",
+      "status": "done",
+      "commit": "8ef814d6b99cffc39d91a943b3a8d27e1c8ce61e"
+    },
+    {
+      "id": "rh2-retirement-pump",
+      "status": "done",
+      "commit": "cd956f295fa71f85c78acfed0b2fc299bc89a795"
+    },
+    {
+      "id": "rh2-single-owner",
+      "status": "done",
+      "commit": "7bff78aef"
+    },
+    {
+      "id": "rh3-close-protocol",
+      "status": "done",
+      "commit": "bb7cb0e3808ae3726d12420cf4c2adda903b779f"
+    },
+    {
+      "id": "rh3-completion-query",
+      "status": "done",
+      "commit": "d8a3c66524b0aaed51a34a2cbbd7cf951e2362bb"
+    },
+    {
+      "id": "rh3-evidence-reserve",
+      "status": "done",
+      "commit": "75988015dea05e191857691d3f69b90e723a46de"
+    },
+    {
+      "id": "rh3-multi-queue",
+      "status": "done",
+      "commit": "d939af281c4cded5bf6432f682f125050917afa3"
+    },
+    {
+      "id": "rh3-recording-uses",
+      "status": "done",
+      "commit": "24ebfe63c9f569fda4b1839a2e6370f0d7048fb6"
+    },
+    {
+      "id": "rh4-batches-keys",
+      "status": "done",
+      "commit": "90a45dccdcaa3724cd0b7bb452b559639cf5121e"
+    },
+    {
+      "id": "rh4-buffer-refs",
+      "status": "done",
+      "commit": "b8fe7377b872a1c0326bcb789a633f4513dac09b"
+    },
+    {
+      "id": "rh4-compute-pipeline",
+      "status": "done",
+      "commit": "03418d1e7b53f6e6fd8f23468e8a2d30796e26a4"
+    },
+    {
+      "id": "rh4-environment-refs",
+      "status": "done",
+      "commit": "31a1a52249eccc634ae36c6ce207603e15ba459b"
+    },
+    {
+      "id": "rh4-font-owner",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-font-owner.json"
+    },
+    {
+      "id": "rh4-geometry-owner",
+      "status": "done",
+      "commit": "5cc82cbb9aba4c02b76d9c3a145b39d27762bb32"
+    },
+    {
+      "id": "rh4-graphics-pipeline",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-graphics-pipeline.json"
+    },
+    {
+      "id": "rh4-inline-callers",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-inline-callers.json"
+    },
+    {
+      "id": "rh4-level-refs",
+      "status": "done",
+      "commit": "809d0297d31c1fdfe1de6ca4835146dca2b5600c"
+    },
+    {
+      "id": "rh4-material-textures",
+      "status": "done",
+      "commit": "79109046d8ae4ed61c24935e646e4c4d882af582"
+    },
+    {
+      "id": "rh4-model-owner",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-model-owner.json"
+    },
+    {
+      "id": "rh4-model-streaming",
+      "status": "done",
+      "commit": "b1091f9475258c1e6aaa283424eb169dc309b6e1"
+    },
+    {
+      "id": "rh4-primitive-consumers",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-primitive-consumers.json"
+    },
+    {
+      "id": "rh4-recipe-consumers",
+      "status": "done",
+      "commit": "839fe83ec29902a426542c8f59f7c19a2af4d7d0"
+    },
+    {
+      "id": "rh4-recipe-owner",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-recipe-owner.json"
+    },
+    {
+      "id": "rh4-reference-gate",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-reference-gate.json"
+    },
+    {
+      "id": "rh4-render-pass",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-render-pass.json"
+    },
+    {
+      "id": "rh4-sampler-refs",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-sampler-refs.json"
+    },
+    {
+      "id": "rh4-shader-program",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-shader-program.json"
+    },
+    {
+      "id": "rh4-sprite-texture",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-sprite-texture.json"
+    },
+    {
+      "id": "rh4-target-consumers",
+      "status": "done",
+      "commit": "e38de8c35d67f24a954efac65e558ac68af9037f"
+    },
+    {
+      "id": "rh4-target-owner",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-target-owner.json"
+    },
+    {
+      "id": "rh4-text-font",
+      "status": "done",
+      "commit": "5b25108961f727be5106e3a165b719d399f6869c"
+    },
+    {
+      "id": "rh4-texture-owner",
+      "status": "done",
+      "commit": "8d1712579c804cbe2ad07c8a4145fc5f0f7e56cd"
+    },
+    {
+      "id": "rh5-bindless-slots",
+      "status": "done",
+      "commit": "20ffacd4646ac7289a171a197b3629985b49b444"
+    },
+    {
+      "id": "rh5-cull-history",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-cull-history.json"
+    },
+    {
+      "id": "rh5-custom-data",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-custom-data.json"
+    },
+    {
+      "id": "rh5-material-runtime",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-material-runtime.json"
+    },
+    {
+      "id": "rh5-range-allocations",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-range-allocations.json"
+    },
+    {
+      "id": "rh5-template-links",
+      "status": "done",
+      "commit": "efb21518542c808bdd0ad71a1d66abd0aa1c6c5d"
+    },
+    {
+      "id": "rh5-template-owner",
+      "status": "done",
+      "commit": "0f054b97a78cfe9d9a75ce5aa8ad4b064e5448d9"
+    },
+    {
+      "id": "rh5-wire-contract",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh5-wire-contract.json"
+    },
+    {
+      "id": "rh6-compute",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-compute.json"
+    },
+    {
+      "id": "rh6-coverage-gate",
+      "status": "done",
+      "commit": "17b624ec39ea767b7dc582aed6ee0a245abcc0c2"
+    },
+    {
+      "id": "rh6-main-draw",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-main-draw.json"
+    },
+    {
+      "id": "rh6-model-indirect",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-model-indirect.json"
+    },
+    {
+      "id": "rh6-offscreen",
+      "status": "done",
+      "commit": "8ede33b8a0f3357bcf6714e0c02e709a5b7acc69"
+    },
+    {
+      "id": "rh6-readback",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-readback.json"
+    },
+    {
+      "id": "rh6-shadow",
+      "status": "done",
+      "commit": "0322667e77c88672e8659759ea217c28ea911eb0"
+    },
+    {
+      "id": "rh6-upload",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh6-upload.json"
+    },
+    {
+      "id": "rh7-buffer-retire",
+      "status": "done",
+      "commit": "0b6c71aac0d8cb0908edd2ed4ded2a5f5c0e20ba"
+    },
+    {
+      "id": "rh7-compute-retire",
+      "status": "done",
+      "commit": "11eb3df0df6a3ff2fa3617717d2a5a60144b2f81"
+    },
+    {
+      "id": "rh7-custom-retire",
+      "status": "done",
+      "commit": "eadd040fcf5186f46c30304fc1890af6334cf0e2"
+    },
+    {
+      "id": "rh7-font-retire",
+      "status": "done",
+      "commit": "008c1ea5ea698fd12aa18a73d9e390468a89ad24"
+    },
+    {
+      "id": "rh7-geometry-retire",
+      "status": "done",
+      "commit": "d094e5d57a8d8dc145e7dc765b25f89b7009c51c"
+    },
+    {
+      "id": "rh7-graphics-retire",
+      "status": "done",
+      "commit": "0dd9ddd0e423f999089acac22102b1845747cdd3"
+    },
+    {
+      "id": "rh7-material-data-retire",
+      "status": "done",
+      "commit": "3774db0ec3b4468634201d274dbb9174f1265feb"
+    },
+    {
+      "id": "rh7-material-runtime-retire",
+      "status": "done",
+      "commit": "211e90cfc34504e1f514870c7f05b4f2b8722bbf"
+    },
+    {
+      "id": "rh7-pass-retire",
+      "status": "done",
+      "commit": "38bca5c152baa38313f744069e838cc8c96532ae"
+    },
+    {
+      "id": "rh7-program-retire",
+      "status": "done",
+      "commit": "b6e88d9f2d6ca8dd6d5f173dc73ff23ff568fc27"
+    },
+    {
+      "id": "rh7-sampler-retire",
+      "status": "done",
+      "commit": "bf9f29134b253aa502227485ac919af36b881d1b"
+    },
+    {
+      "id": "rh7-target-retire",
+      "status": "done",
+      "commit": "d750a4d8b44b16c5d09d3d18a33e2e45e6c95dca"
+    },
+    {
+      "id": "rh7-template-retire",
+      "status": "done",
+      "commit": "2d1e6b8aed81e2a8d6cc58dcc1b917a853e6e81d"
+    },
+    {
+      "id": "rh7-texture-retire",
+      "status": "done",
+      "commit": "64517034888de0fe54ec2612db866bd89ef52d2a"
+    },
+    {
+      "id": "rh7-texture-bindless-clock-migration",
+      "status": "done",
+      "commit": "68699044f85c90d0fde1373e6545b092a02ba4b7"
+    },
+    {
+      "id": "rh7-texture-row-retire",
+      "status": "done",
+      "commit": "0ef8367cad9bfb43fd41568de2c7ffc71e338db3"
+    },
+    {
+      "id": "rh7-open-geometry-gate",
+      "status": "done",
+      "commit": "ba5e20ea658db6e4390350ccb28b400610dc87b4"
+    },
+    {
+      "id": "rh7-pass-reality-audit",
+      "status": "done",
+      "commit": "5827ead8ff1d0616132466291f59c8ac21212668"
+    },
+    {
+      "id": "rh7-production-retire-wiring",
+      "status": "done",
+      "commit": "b290a6fdddefdd637f7dc8c631de7d1f1847b9fa"
+    },
+    {
+      "id": "rh7-production-token-contract",
+      "status": "done",
+      "commit": "635e2f051d560adb4a4dcd74df09d833c5e8995c"
+    },
+    {
+      "id": "rh7-unpin-gate",
+      "status": "done",
+      "commit": "ca6d954940f7d528ef873c4fe42e8a6edaf9ef70"
+    },
+    {
+      "id": "rh8-dangling-audit",
+      "status": "done",
+      "commit": "bc0ebd220570457ccce0b3ae6ad3a7d25132ac67"
+    },
+    {
+      "id": "rh8-lifecycle-metrics",
+      "status": "done",
+      "commit": "49ef519cba3b6ff66b78335b79044b83c55d62c1"
+    },
+    {
+      "id": "rh8-profile",
+      "status": "done",
+      "commit": "64e77023488739dfa02910728ea7983a91b23cd8"
+    },
+    {
+      "id": "rh8-reference-snapshot",
+      "status": "done",
+      "commit": "c660034e9eba9295a6e61ff90eca87bc0324df41"
+    },
+    {
+      "id": "rh8-snapshots",
+      "status": "done",
+      "commit": "742677029945e4bd09a2dd5be79315196a6e58a0"
+    },
+    {
+      "id": "rh8-source-ledger",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh8-source-ledger.json"
+    },
+    {
+      "id": "rh9-audit",
+      "status": "done",
+      "commit": "083483826e8dce611f6c4fa71fefa4a3c242d067"
+    },
+    {
+      "id": "rh9-build-matrix",
+      "status": "done",
+      "commit": "fbfe0ee31c5db2b17c31d41af4cdad579b957f64"
+    },
+    {
+      "id": "rh9-dispatch-lifecycle",
+      "status": "done",
+      "commit": "713146758d4b2c807f50f6e9f2d6f64463ba66f0"
+    },
+    {
+      "id": "rh9-metrics",
+      "status": "done",
+      "commit": "271aca2d383910b7bc8bfc8d08c7218170b6a1b7"
+    },
+    {
+      "id": "rh9-schema",
+      "status": "done",
+      "commit": "fcc6fe053a4c7806c4aecf288f40280338b8b687"
+    },
+    {
+      "id": "rhp-buffer-owner",
+      "status": "done",
+      "commit": "6d53f40bbe1fcb5a44b02a53175eb87186236372"
+    },
+    {
+      "id": "rhp-buffer-retire",
+      "status": "done",
+      "commit": "1d214a3d6c0f4fc402f09c8f7d4cf74d656de3bf"
+    },
+    {
+      "id": "rhp-buffer-transfer-cap",
+      "status": "done",
+      "commit": "5526cc63c7098364b9bf50a71d3e753d480500ca"
+    },
+    {
+      "id": "rhp-buffer-uses",
+      "status": "done",
+      "commit": "30a47c8916963134415bce450d0e26f16e85d14d"
+    },
+    {
+      "id": "rhp-gate",
+      "status": "done",
+      "commit": "975ce49dd68d9da1c267039e97635d6767e2e081"
+    },
+    {
+      "id": "rh4-decouple-identity",
+      "status": "done",
+      "commit": "2274e2922597195ec36bbb1dea76d6da3d0f89c4"
+    },
+    {
+      "id": "rh4-decouple-factories",
+      "status": "done",
+      "commit": "673bbb5b2cd8af9bcb059a588690f1f5c2e518f5"
+    },
+    {
+      "id": "rh4-decouple-access",
+      "status": "done",
+      "commit": "88ba5e78fbb3e5604a25e0dfefc5cc3d5dca52bc"
+    },
+    {
+      "id": "rh4-decouple-retirement",
+      "status": "done",
+      "commit": "ef4024b5b37b2ca7e2746e9d958eb891f788f8d2"
+    },
+    {
+      "id": "rh4-correct-baseline",
+      "status": "done",
+      "commit": "f4386980e7cdad0cc8ebb543682dc35dc8a0d55f"
+    },
+    {
+      "id": "rh4-weakptr-fix",
+      "status": "done",
+      "evidence": "scripts/ci/evidence/rh4-weakptr-fix.json"
+    },
+    {
+      "id": "rh4-buffer-access-contract",
+      "status": "done",
+      "commit": "72f498938de7b47caffddec1698351b293bfd96b"
+    },
+    {
+      "id": "rh4-buffer-family-ibo",
+      "status": "done",
+      "commit": "e23ae82e9"
+    },
+    {
+      "id": "rh4-buffer-family-vab",
+      "status": "done",
+      "commit": "988f037b9"
+    },
+    {
+      "id": "rh4-buffer-family-device",
+      "status": "done",
+      "commit": "4d8e7b823"
+    },
+    {
+      "id": "rh4-buffer-family-device-access",
+      "status": "done",
+      "commit": "950a6bc3244ecc4ad4e0c4417cb3b10192f334ba"
+    },
+    {
+      "id": "rh4-buffer-family-device-consumers",
+      "status": "done",
+      "commit": "8832f5213c0b0759c0d761f578f34685842c1ae3"
+    },
+    {
+      "id": "rh4-buffer-family-indirect",
+      "status": "done",
+      "commit": "f7db70c153ef2e0c4146276b75b5f7fe6ec7bea2"
+    },
+    {
+      "id": "rh4-buffer-consumer-migration",
+      "status": "done",
+      "commit": "951164bc6a4485a98df7cffbadc923475c51679b"
+    },
+    {
+      "id": "rh4-buffer-consumer-asset",
+      "status": "done",
+      "commit": "f54086d3f2dbdcbc9295f981a1237284df146ce1"
+    },
+    {
+      "id": "rh4-buffer-consumer-audit",
+      "status": "done",
+      "commit": "8352467747fd14a696fb2f3ab3002db19aa29943"
+    },
+    {
+      "id": "rh6-cluster-bare-cb-migration",
+      "status": "done",
+      "commit": "7ed2a673f5b3488de4cb5b2274ed0b826593c881"
+    },
+    {
+      "id": "rh6-cluster-cb-audit",
+      "status": "done",
+      "commit": "de7358a5521013c9df2c1a601ff8a5c9cce92483"
+    },
+    {
+      "id": "rh11-validation-gaps-audit",
+      "status": "done",
+      "commit": "71f9a422d312fcf2c33cde2c8a95572cbb247502"
+    },
+    {
+      "id": "rh6-cull-diagnostic-lifecycle",
+      "status": "done",
+      "commit": "dacd3adc3cb025a27b1404f2fa9db80eea001b92"
+    },
+    {
+      "id": "rh6-swapchain-use-set",
+      "status": "done",
+      "commit": "06bb2e84927d1eed93c86e4758947e83e13aab1f"
+    }
+  ],
+  "acceptance": [
+    {
+      "item": "任务图 142 个节点中其余 141 个必须全部 done 且各有证据",
+      "status": "met",
+      "evidence": "权威任务图 rh11-push-remotes 的 prerequisites 共 141 项，逐项核验其标准路径证据文件 scripts/ci/evidence/ 下均存在（缺失 0 项）。全量自检在本节点取证前运行并通过：G1 142 节点 / 568 边 / 无环 / 推送依赖 141，G2 141 个 status 节点与 141 份证据互不矛盾，93 项门禁自测全通过，退出码 0。"
+    },
+    {
+      "item": "两个远端都必须把目标 ref 推进到 HEAD，且为 fast-forward",
+      "status": "met",
+      "evidence": "推送前两个远端的目标 ref 都停在 78c8d1d772f49b0c98088f87ece5bb73c6504c23，本次推送把 feat/resource-handle-infrastructure 推进到 99a982e4cf9ea1da2c1c79fcff865d8e9c40d067，跨度 75 个提交，属 fast-forward（旧 tip 是 HEAD 的祖先），未使用 force，未改动任何其他 ref，未改 main。push 输出：github 与 hyzgame 均为 78c8d1d77..99a982e4c，退出码 0。"
+    },
+    {
+      "item": "推送结果必须以远端实际 ref 值核验，不能只看 push 退出码",
+      "status": "met",
+      "evidence": "推送后用 git ls-remote --heads 分别读取两个远端的目标 ref：github = 99a982e4cf9ea1da2c1c79fcff865d8e9c40d067，hyzgame = 99a982e4cf9ea1da2c1c79fcff865d8e9c40d067，与本地 HEAD 逐字相等。remotes[].actual_sha 记录的就是这次实测值，不是从退出码推断的期望值。"
+    },
+    {
+      "item": "推送不得依赖交互式凭据提示，避免在无人值守时挂起",
+      "status": "met",
+      "evidence": "两次推送都以 GIT_TERMINAL_PROMPT=0 与 GCM_INTERACTIVE=never 运行，远端若需要交互式凭据会立即失败而不是挂起。实际两次都在 10 秒内完成（github 6.3 秒、hyzgame 2.0 秒），说明凭据已在本地配置就位。github 走 SSH、hyzgame 走 HTTPS，两条通道都无需交互。"
+    },
+    {
+      "item": "推送只涉及本会话的分支，不得顺带推送 main 或其他分支",
+      "status": "met",
+      "evidence": "两次推送都显式指定分支名 feat/resource-handle-infrastructure，未使用 --all / --mirror / --tags。推送后两个远端的 main 仍停在 135981f555c86c8efeced75f114c6321a7638178，未被改动。"
+    }
+  ],
+  "remotes": [
+    {
+      "remote": "github",
+      "ref": "refs/heads/feat/resource-handle-infrastructure",
+      "expected_sha": "99a982e4cf9ea1da2c1c79fcff865d8e9c40d067",
+      "actual_sha": "99a982e4cf9ea1da2c1c79fcff865d8e9c40d067",
+      "exit_code": 0,
+      "url": "git@github.com:hyzboy/ULRE.git",
+      "previous_sha": "78c8d1d772f49b0c98088f87ece5bb73c6504c23"
+    },
+    {
+      "remote": "hyzgame",
+      "ref": "refs/heads/feat/resource-handle-infrastructure",
+      "expected_sha": "99a982e4cf9ea1da2c1c79fcff865d8e9c40d067",
+      "actual_sha": "99a982e4cf9ea1da2c1c79fcff865d8e9c40d067",
+      "exit_code": 0,
+      "url": "https://git.hyzgame.com/hyzboy/ULRE.git",
+      "previous_sha": "78c8d1d772f49b0c98088f87ece5bb73c6504c23"
+    }
+  ],
+  "sources": [
+    "scripts/ci/evidence/rh11-push-remotes.json"
+  ],
+  "deliverables": [],
+  "notes": [
+    "本节点是推送节点：不产生源码或文档改动，交付物就是两个远端的目标 ref 推进到 HEAD。commit 字段记录的是被推送的 HEAD（99a982e4c），不是本节点的提交（本节点自己没有实现提交）。",
+    "推送的合法性来源：用户在会话开始时明确要求「按计划执行，每步独立提交，全部完成后推送所有远端」，「所有远端」即 git remote -v 列出的 github 与 hyzgame。推送时用户已不可应答，按该已下达的指令执行；若与本意不符，回退方式是再次推送旧的 tip（78c8d1d77），两个远端都仍保留该提交对象。",
+    "为什么没有 force：旧 tip 78c8d1d77 是 HEAD 的祖先（rev-list --count 78c8d1d77..HEAD = 75），远端只做 fast-forward 即可，不需要也不应该用 force。若有非 fast-forward 会直接失败，不会有静默覆盖。",
+    "为什么推送前后都读 ref：push 的退出码只说明「本地认为成功了」，远端实际 ref 才是权威事实。ls-remote 读出的两个 SHA 与 HEAD 逐字相等，才把 remotes[].actual_sha 填成这个值。",
+    "github 推送时远端回报了 51 个 Dependabot 漏洞提示（2 critical / 15 high / 30 moderate / 4 low），这是仓库既有状态、与本整改无关，也不阻塞推送；此处记录以免后继者误以为是本次引入的。",
+    "两次推送都设置了 GIT_TERMINAL_PROMPT=0 与 GCM_INTERACTIVE=never。这一点很重要：hyzgame 走 HTTPS，如果凭据过期会弹出交互提示；在无人值守的会话里那会挂起到超时而不是给出可诊断的失败。",
+    "推送范围有意收窄到单个分支：没有 --all、没有 --tags、没有 --mirror。两个远端的 main 都未改动，其他特性分支（如 shadergen-phase1-mainline、feature/shader-domains-contract 等）也未被触碰。",
+    "推送完成后任务图为 142/142 全部 done；本节点是全图唯一 kind=push 的节点，它的 141 条前置边就是「其余全部节点」的字面表达，因此它天然是整个整改的最后一步。",
+    "前置声明方式：141 项中有 116 项直接给出该节点的实现提交（提交主题以任务 id 开头），其余 25 项给出证据文件路径。这样做的原因是门禁的递归证据链有 6 层深度上限，而本图的依赖链远超 6 层：只给证据文件时，最深的那几条链会以「证据链过深」判失败。两种声明方式都仍受 evidence 文件 status=done 的交叉核验保护。"
+  ]
+}

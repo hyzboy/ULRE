@@ -1,12 +1,14 @@
 ﻿#pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/type/String.h>
 #include <cstdlib>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /// 环境变量：覆盖默认 SPV 磁盘缓存根目录
     inline constexpr const wchar_t *kShaderCachePathEnvironmentVariable =

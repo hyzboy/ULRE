@@ -3,8 +3,9 @@
 #include<hgl/vk/buffer/BufferView.h>
 
 #include<type_traits>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /**
  * 结构化缓冲区访问器
@@ -291,4 +292,6 @@ public:
     }
 };
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

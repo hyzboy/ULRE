@@ -1,12 +1,14 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/io/InputStream.h>
 #include<hgl/type/String.h>
 #include<hgl/vk/VKFormat.h>
 #include<hgl/graph/data/BitmapData.h>
 #include<hgl/log/log.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     #pragma pack(push,1)
     struct TexPixelFormat
@@ -314,4 +316,4 @@ namespace hgl::graph
         using TextureLoader::TextureLoader;
         virtual ~TextureCubeArrayLoader()=default;
     };//class TextureCubeArrayLoader
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -16,7 +16,7 @@ DEFINE_LOGGER_MODULE(ModelAsset)
 USE_MODULE_LOGGER(ModelAsset)
 
 
-namespace hgl::graph
+namespace hgl::scene
 {
     namespace
     {

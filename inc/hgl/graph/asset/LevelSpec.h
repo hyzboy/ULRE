@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/asset/AssetAnnotation.h>
 #include <hgl/CoreType.h>
 #include <hgl/color/Color4f.h>
@@ -7,7 +9,7 @@
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     enum class LevelMaterialType : uint8
     {

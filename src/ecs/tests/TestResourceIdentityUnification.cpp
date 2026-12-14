@@ -24,8 +24,10 @@
 #include<hgl/log/Logger.h>
 #include<hgl/io/FileInputStream.h>
 
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {

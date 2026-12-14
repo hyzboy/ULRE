@@ -1,14 +1,17 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/asset/TextureArraySpec.h>
 #include<hgl/graph/asset/TextureURI.h>
 #include<hgl/object/MetaObject.h>
 #include<hgl/object/RefObject.h>
 #include<hgl/type/String.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    class Texture;
+
     class TextureManager;
 
     /**
@@ -179,4 +182,4 @@ namespace hgl::graph
          */
         void MarkContentReady();
     };//class TextureAsset
-}//namespace hgl::graph
+}//namespace hgl::scene

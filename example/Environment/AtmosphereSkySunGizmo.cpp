@@ -22,8 +22,10 @@
 
 #include<hgl/world/assembly/gizmo/SunDirectionControlSystem.h>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
+using namespace hgl::world;
 
 namespace
 {
@@ -45,10 +47,10 @@ private:
 
     /// T6b：太阳方向写进**世界私有光源行 0**（sky 已不含光源参数）。
     std::shared_ptr<hgl::ecs::LightSystem> light_system;
-    std::shared_ptr<hgl::graph::SunDirectionControlSystem> sun_gizmo_system;
+    std::shared_ptr<hgl::world::SunDirectionControlSystem> sun_gizmo_system;
 
     Geometry *prim_sky_sphere = nullptr;
-    graph::mtl::MaterialRecipe sky_recipe{};
+    ::hgl::mtl::MaterialRecipe sky_recipe{};
     PrimitiveAsset             sky_asset{};
 
 private:
@@ -56,7 +58,7 @@ private:
     {
         if (!prim_sky_sphere)
             return false;
-        const mtl::MaterialRecipe *loaded_recipe =
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/AtmosphereSkySunGizmo.Sky");
         if (!loaded_recipe)
             return false;
@@ -136,9 +138,9 @@ private:
             light_system->SetMainLightDirection(math::Vector3f(0.2f, 0.7f, 0.68f));
         }
 
-        sun_gizmo_system = ecs_context->GetSystem<hgl::graph::SunDirectionControlSystem>();
+        sun_gizmo_system = ecs_context->GetSystem<hgl::world::SunDirectionControlSystem>();
         if (!sun_gizmo_system)
-            sun_gizmo_system = ecs_context->RegisterSystem<hgl::graph::SunDirectionControlSystem>();
+            sun_gizmo_system = ecs_context->RegisterSystem<hgl::world::SunDirectionControlSystem>();
 
         if (!sun_gizmo_system)
             return false;

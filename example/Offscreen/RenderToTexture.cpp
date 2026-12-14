@@ -55,8 +55,12 @@
 #include <cstdlib>
 #include <numbers>
 
+
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
+using namespace hgl::world;
 using namespace hgl::ecs;
 
 namespace
@@ -111,16 +115,16 @@ namespace
 class OffscreenPass
 {
 private:
-    std::unique_ptr<graph::OffscreenWorld> offscreen;
+    std::unique_ptr<hgl::world::OffscreenWorld> offscreen;
 
     RenderContext *render_context = nullptr;
-    graph::EnvProfileID offscreen_env_profile = graph::kEnvProfileDefault;
+    graph::EnvProfileID offscreen_env_profile = scene::kEnvProfileDefault;
 
     Geometry *geometry = nullptr;
     PrimitiveAsset sphere_asset;
-    graph::mtl::MaterialRecipe sphere_recipe{};
+    ::hgl::mtl::MaterialRecipe sphere_recipe{};
 
-    graph::GlobalSSBOBinding material_data_ssbo_accessor{};
+    scene::GlobalSSBOBinding material_data_ssbo_accessor{};
     Entity *sphere_entity = nullptr;
     hgl::ecs::GeometryData *sphere_primitive_comp = nullptr;
 
@@ -183,7 +187,7 @@ public:
                  (void *)owner, width, height);
 
         // 离屏世界：一行描述 + 一次 Create，RT / ECSContext / 渲染系统全部就位
-        graph::OffscreenWorldDesc desc;
+        hgl::world::OffscreenWorldDesc desc;
         desc.width  = width;
         desc.height = height;
         desc.name   = "RenderToTexture_Offscreen";
@@ -194,7 +198,7 @@ public:
         // 离屏用亮天蓝补偿，避免贴到立方体上整体发黑。
         desc.clear_color = GetColor4f(COLOR::LightSkyBlue, 1.0f);
 
-        offscreen = graph::OffscreenWorld::Create(owner->GetGraphicsContext(),
+        offscreen = hgl::world::OffscreenWorld::Create(owner->GetGraphicsContext(),
                                                   owner->GetECSContext(),
                                                   desc);
         if (!offscreen)
@@ -206,11 +210,11 @@ public:
         {
             if (auto *env_manager = gc->GetEnvironmentManager())
             {
-                graph::EnvironmentInfo info{};
+                scene::EnvironmentInfo info{};
 
                 // T6b：光源参数已迁到**世界私有光源行**（不再跟 profile）—— profile 里只剩天空外观
                 // （底色 / 光晕强度；光晕色恒为主光色，故不需要也写入）。
-                const graph::SunLightSample sun = graph::EvaluateSunLight(8.0f, 30.0f, 0.0f);
+                const scene::SunLightSample sun = scene::EvaluateSunLight(8.0f, 30.0f, 0.0f);
 
                 offscreen_env_profile = env_manager->Create("RenderToTexture.OffscreenBright", info);
                 if (offscreen->GetRenderTarget())
@@ -220,16 +224,16 @@ public:
                 // ⇒ 直接写它的**光源行**（行表归世界所有，不需要系统在场）。
                 if (auto *world = offscreen->GetWorld())
                 {
-                    if (auto *row = world->RenderData().Lights().Row(graph::kMainLightRowIndex))
+                    if (auto *row = world->RenderData().Lights().Row(scene::kMainLightRowIndex))
                     {
-                        graph::LightRow light = *row;
+                        scene::LightRow light = *row;
 
                         light.direction_intensity = math::Vector4f(sun.direction.x, sun.direction.y, sun.direction.z, 4.0f);
                         light.color_angle.x = sun.color.r;
                         light.color_angle.y = sun.color.g;
                         light.color_angle.z = sun.color.b;
 
-                        world->RenderData().Lights().SetRow(graph::kMainLightRowIndex, light);
+                        world->RenderData().Lights().SetRow(scene::kMainLightRowIndex, light);
                     }
                 }
             }
@@ -271,7 +275,7 @@ public:
         if (!geometry)
             return LogStageFail("OffscreenPass::BuildSphere", "CreateSphere geometry failed");
 
-        const mtl::MaterialRecipe *loaded_sphere_recipe =
+        const ::hgl::mtl::MaterialRecipe *loaded_sphere_recipe =
             owner->GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Offscreen/RenderToTexture.OffscreenSphere");
         if (!loaded_sphere_recipe)
             return LogStageFail("OffscreenPass::BuildSphere", "material recipe not found");
@@ -371,9 +375,9 @@ private:
     Entity *cube_entity = nullptr;
 
     PrimitiveAsset cube_asset;
-    graph::mtl::MaterialRecipe cube_recipe{};
+    ::hgl::mtl::MaterialRecipe cube_recipe{};
 
-    graph::GlobalSSBOBinding cube_material_data_ssbo_accessor{};
+    scene::GlobalSSBOBinding cube_material_data_ssbo_accessor{};
 
     /// 材质授权统一走配方文件：底座是 `rt:` URI，其余是文件 URI，
     /// 就绪判定（含离屏内容是否已画出）由 ECS 侧统一负责，示例不再持有纹理句柄。
@@ -452,7 +456,7 @@ private:
         if (!cube_geometry)
             return LogStageFail("RenderToTextureApp::CreateCube", "CreateCube geometry failed");
 
-        const mtl::MaterialRecipe *loaded_cube_recipe =
+        const ::hgl::mtl::MaterialRecipe *loaded_cube_recipe =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Offscreen/RenderToTexture.Cube");
         if (!loaded_cube_recipe)
             return LogStageFail("RenderToTextureApp::CreateCube", "material recipe not found");
@@ -562,8 +566,8 @@ public:
             if (auto *ort = offscreen ? offscreen->GetRenderTarget() : nullptr)
             {
                 hgl::ValueArray<uint8_t> px;
-                graph::TextureReadbackInfo oinfo;
-                if (graph::ReadbackColorTarget(ort, px, 0, &oinfo))
+                scene::TextureReadbackInfo oinfo;
+                if (scene::ReadbackColorTarget(ort, px, 0, &oinfo))
                 {
                     uint32_t d = 0;
                     {

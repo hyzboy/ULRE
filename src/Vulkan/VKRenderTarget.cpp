@@ -1,7 +1,8 @@
 ﻿#include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKRenderTarget.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 VulkanDevice *IRenderTarget::GetDevice  ()const
 {
@@ -42,4 +43,4 @@ void IRenderTarget::OnResize(const VkExtent2D &ext)
     //（见 `SyncViewportExtentForActiveRT`）。
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

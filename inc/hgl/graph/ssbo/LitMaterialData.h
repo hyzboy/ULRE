@@ -1,10 +1,12 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/CoreType.h>
 #include <hgl/color/Color4f.h>
 #include <hgl/graph/BufferAnnotation.h>
 
-namespace hgl::graph::ssbo
+namespace hgl::scene::ssbo
 {
     constexpr float kDefaultLitMaterialNormalStrength = 0.35f;
     constexpr float kDefaultLitMaterialFresnel = 0.04f;

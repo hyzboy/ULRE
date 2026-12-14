@@ -10,7 +10,7 @@
 
 using namespace hgl;
 using namespace hgl::ecs;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 constexpr const uint32_t WINDOW_WIDTH = 2560;
 constexpr const uint32_t WINDOW_HEIGHT = 1440;
@@ -80,7 +80,7 @@ protected:
             if(!text_comp)
                 continue;
 
-            hgl::graph::layout::CharStyle cs{};
+            hgl::scene::layout::CharStyle cs{};
 
             cs.text_color = palette[line_index % PALETTE_SIZE].toRGBA8();
 

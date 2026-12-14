@@ -1,6 +1,7 @@
-﻿#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VKDevice.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 // BDA 终态（S3：Scene 集亦退场后）：描述符集只剩 Bindless(0) 一个设备级全局集，
 // 全材质共享同一 pipeline layout——不再 per-material 创建（desc_manager 时代遗留）。
 // 单例由 ShaderProgramManager 惰建缓存；材质只持裸句柄、不拥有。
@@ -29,4 +30,4 @@ VkPipelineLayout VulkanDevice::CreateGlobalPipelineLayout(VkDescriptorSetLayout 
 
     return pipeline_layout;
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

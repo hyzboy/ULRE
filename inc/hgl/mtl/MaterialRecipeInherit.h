@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * 材质配方的**差量继承**（UE Material Instance 语义）。
  *
@@ -50,7 +52,7 @@
 #include <hgl/graph/asset/MaterialRecipeSpec.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /// `parent` 字段解析出来的引用目标形态
     enum class MaterialRecipeParentRefKind : uint8
@@ -96,4 +98,4 @@ namespace hgl::graph::mtl
     void MergeMaterialRecipeSpec(const MaterialRecipeSpec &parent,
                                  const MaterialRecipeSpec &child,
                                  MaterialRecipeSpec &out);
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

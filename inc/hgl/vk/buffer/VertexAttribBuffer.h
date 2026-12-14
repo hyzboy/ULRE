@@ -1,8 +1,9 @@
 ﻿#pragma once
 
 #include<hgl/vk/buffer/BufferOwner.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /**
  * VAB 的 VkBuffer usage 唯一口径 —— VAB 的三条创建路径必须共用本函数。
@@ -100,4 +101,6 @@ public:
 
 using VAB=VertexAttribBuffer;
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

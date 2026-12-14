@@ -1,10 +1,11 @@
 ﻿#pragma once
 
 #include<hgl/math/VectorTypes.h>
+#include <hgl/vk/VkFwd.h>
 #include<glm/gtc/quaternion.hpp>
 #include<functional>
 
-namespace hgl::graph
+namespace hgl::world
 {
     // 统一 Gizmo 模式枚举
     enum class GizmoMode : int
@@ -37,4 +38,4 @@ namespace hgl::graph
 
     // Gizmo ECS 内部实现结构（不透明类型）
     struct GizmoECS;
-}//namespace hgl::graph
+}//namespace hgl::world

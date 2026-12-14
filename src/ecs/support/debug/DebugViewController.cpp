@@ -1,19 +1,21 @@
 #include<hgl/ecs/support/debug/DebugViewController.h>
 #include<hgl/ecs/support/debug/DebugViewPass.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace hgl::ecs
 {
-    bool DebugViewController::RequestMode(graph::mtl::DebugViewMode mode)
+    bool DebugViewController::RequestMode(::hgl::mtl::DebugViewMode mode)
     {
         return DebugViewPass::RequestMode(mode);
     }
 
-    graph::mtl::DebugViewMode DebugViewController::GetRequestedMode()
+    ::hgl::mtl::DebugViewMode DebugViewController::GetRequestedMode()
     {
         return DebugViewPass::GetRequestedMode();
     }
 
-    graph::mtl::DebugViewMode DebugViewController::GetAppliedMode()
+    ::hgl::mtl::DebugViewMode DebugViewController::GetAppliedMode()
     {
         return DebugViewPass::GetAppliedMode();
     }

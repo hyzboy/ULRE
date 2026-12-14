@@ -7,7 +7,7 @@
 DEFINE_LOGGER_MODULE(AssetDep)
 USE_MODULE_LOGGER(AssetDep)
 
-namespace hgl::graph
+namespace hgl::scene
 {
     using namespace hgl;
 
@@ -509,4 +509,4 @@ namespace hgl::graph
             FLogInfo(OS_TEXT("  [") + OSString::numberOf(i) + OS_TEXT("] ")
                      + ToOSString(closure[i].MakeId().c_str()));
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

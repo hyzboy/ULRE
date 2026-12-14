@@ -2,9 +2,11 @@
 #include <hgl/mtl/ShaderBuildContext.h>
 #include <hgl/log/Log.h>
 
-namespace hgl::graph
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::scene
 {
-    ShaderProgramCreatePrecheckDecision RunShaderProgramCreatePrecheck(const mtl::ShaderBuildContext *ctx,
+    ShaderProgramCreatePrecheckDecision RunShaderProgramCreatePrecheck(const ::hgl::mtl::ShaderBuildContext *ctx,
                                                              const AnsiString &material_name,
                                                              ShaderProgramCreatePrecheckResult &out_result)
     {
@@ -16,7 +18,7 @@ namespace hgl::graph
             return ShaderProgramCreatePrecheckDecision::Abort;
         }
 
-        const mtl::ShaderCreateInfoMap &sci_map = ctx->GetShaderMap();
+        const ::hgl::mtl::ShaderCreateInfoMap &sci_map = ctx->GetShaderMap();
         if (sci_map.GetCount() < 2)
         {
             GLogError("[ShaderProgramPrecheck] incomplete shader map: name=%s count=%d",

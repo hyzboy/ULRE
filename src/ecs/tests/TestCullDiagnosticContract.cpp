@@ -11,15 +11,15 @@ int main()
     uint32_t failed = 0;
 
     const uint32_t diagnostic_records =
-        hgl::graph::kModelExpansionFlagDiagnosticRecords;
+        hgl::scene::kModelExpansionFlagDiagnosticRecords;
     const uint32_t diagnostic_stage_bits =
-        hgl::graph::kModelExpansionDiagnosticStageMask
-        << hgl::graph::kModelExpansionDiagnosticStageShift;
+        hgl::scene::kModelExpansionDiagnosticStageMask
+        << hgl::scene::kModelExpansionDiagnosticStageShift;
     if ((diagnostic_records & diagnostic_stage_bits) != 0u
         || (diagnostic_records
-            & (hgl::graph::kModelExpansionFlagCullBypass
-               | hgl::graph::kModelExpansionFlagDiagnosticCumulative
-               | hgl::graph::kModelExpansionFlagDiagnosticIsolated)) != 0u)
+            & (hgl::scene::kModelExpansionFlagCullBypass
+               | hgl::scene::kModelExpansionFlagDiagnosticCumulative
+               | hgl::scene::kModelExpansionFlagDiagnosticIsolated)) != 0u)
     {
         ++failed;
         GLogError(u8"Cull diagnostic record flag overlaps control or stage bits");
@@ -80,12 +80,12 @@ int main()
     }
 
     const uint32_t cumulative =
-        hgl::graph::kModelExpansionFlagDiagnosticCumulative
+        hgl::scene::kModelExpansionFlagDiagnosticCumulative
         | (static_cast<uint32_t>(CullDiagnosticFilterStage::S5PartHiZ)
-           << hgl::graph::kModelExpansionDiagnosticStageShift);
-    if ((cumulative & hgl::graph::kModelExpansionFlagDiagnosticCumulative) == 0u
-        || ((cumulative >> hgl::graph::kModelExpansionDiagnosticStageShift)
-            & hgl::graph::kModelExpansionDiagnosticStageMask)
+           << hgl::scene::kModelExpansionDiagnosticStageShift);
+    if ((cumulative & hgl::scene::kModelExpansionFlagDiagnosticCumulative) == 0u
+        || ((cumulative >> hgl::scene::kModelExpansionDiagnosticStageShift)
+            & hgl::scene::kModelExpansionDiagnosticStageMask)
            != static_cast<uint32_t>(CullDiagnosticFilterStage::S5PartHiZ))
     {
         ++failed;
@@ -93,12 +93,12 @@ int main()
     }
 
     const uint32_t isolated =
-        hgl::graph::kModelExpansionFlagDiagnosticIsolated
+        hgl::scene::kModelExpansionFlagDiagnosticIsolated
         | (static_cast<uint32_t>(CullDiagnosticFilterStage::S8MeshletHiZ)
-           << hgl::graph::kModelExpansionDiagnosticStageShift);
-    if ((isolated & hgl::graph::kModelExpansionFlagDiagnosticIsolated) == 0u
-        || ((isolated >> hgl::graph::kModelExpansionDiagnosticStageShift)
-            & hgl::graph::kModelExpansionDiagnosticStageMask)
+           << hgl::scene::kModelExpansionDiagnosticStageShift);
+    if ((isolated & hgl::scene::kModelExpansionFlagDiagnosticIsolated) == 0u
+        || ((isolated >> hgl::scene::kModelExpansionDiagnosticStageShift)
+            & hgl::scene::kModelExpansionDiagnosticStageMask)
            != static_cast<uint32_t>(CullDiagnosticFilterStage::S8MeshletHiZ))
     {
         ++failed;

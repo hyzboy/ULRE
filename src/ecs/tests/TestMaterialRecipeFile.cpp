@@ -9,8 +9,10 @@
 
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
 using namespace hgl;
-using namespace hgl::graph::mtl;
+using namespace hgl::mtl;
 
 namespace
 {
@@ -528,7 +530,7 @@ namespace
          || pbr_spheres.recipe.render_state_overrides.has_pipeline_config)
             return false;
 
-        hgl::graph::TextureManager texture_manager(nullptr);
+        hgl::scene::TextureManager texture_manager(nullptr);
         MaterialRecipeRegistry example_registry;
         if (!example_registry.LoadFile(
                 OS_TEXT("ShaderLibrary/asset/recipe/PBRSpheres.recipe.toml"), &texture_manager)
@@ -564,7 +566,7 @@ namespace
 
     bool CheckLookupFailures()
     {
-        hgl::graph::GraphicsContext graphics(nullptr);
+        hgl::scene::GraphicsContext graphics(nullptr);
         if (graphics.LoadMaterialRecipeDirectory(
                 OS_TEXT("ShaderLibrary/asset/recipe/__missing_recipe_directory__")))
             return false;
@@ -573,7 +575,7 @@ namespace
 
         // 按需加载改造后，短名解析走「包裹索引的文件名检索」，不再有全量目录兜底。
         // 因此查找前必须像 AppFramework 那样先挂载包裹（cwd = 仓库根）。
-        if (!hgl::graph::MountAssetSourcesFromToml(OS_TEXT("asset_mount.toml")))
+        if (!hgl::scene::MountAssetSourcesFromToml(OS_TEXT("asset_mount.toml")))
             return false;
 
         if (!graphics.FindOrLoadMaterialRecipe("PBRSpheres.Lit"))
@@ -581,7 +583,7 @@ namespace
         if (graphics.FindOrLoadMaterialRecipe("RecipeParser.Nonexistent") != nullptr)
             return false;
 
-        hgl::graph::UnmountAllAssetSources();
+        hgl::scene::UnmountAllAssetSources();
         return true;
     }
 }

@@ -1,12 +1,14 @@
 ﻿#include<hgl/graph/module/TextureManager.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/vk/Texture/GenMipmaps.h>
 #include<hgl/vk/VKImageCreateInfo.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/vk/VKDevice.h>
 #include"BufferImageCopy2D.h"
-namespace hgl::graph{
-void GenerateMipmaps(TextureCmdBuffer *texture_cmd_buf,VkImage image,VkImageAspectFlags aspect_mask,VkExtent3D extent,const uint32_t mipLevels,const uint32_t layer_count);
+
+
+namespace hgl::scene{
 
 TextureCube *TextureManager::CreateTextureCube(TextureData *tex_data)
 {
@@ -238,4 +240,4 @@ bool TextureManager::CommitTextureCubeMipmaps(TextureCube *tex,VkBuffer buf,cons
 //    delete buf;
 //    return(result);
 //}
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -13,7 +13,9 @@
 
 #include <cstring>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     namespace
     {
@@ -416,7 +418,7 @@ namespace hgl::graph::mtl
     {
         if (!pack_name || !*pack_name)
             return false;
-        if (hgl::graph::GetMountedAssetSource(pack_name) == nullptr)
+        if (hgl::scene::GetMountedAssetSource(pack_name) == nullptr)
             return false;
 
         // ListAssetDirectory 只返回单层条目；自挂载根起 BFS 收集全部 .glsl。
@@ -427,7 +429,7 @@ namespace hgl::graph::mtl
         for (int d = 0; d < dirs.GetCount(); ++d)
         {
             ManagedArray<asset::SourceEntry> entries;
-            const int listed = hgl::graph::ListAssetDirectory(dirs[d], entries, pack_name);
+            const int listed = hgl::scene::ListAssetDirectory(dirs[d], entries, pack_name);
             if (listed < 0)
             {
                 GLogError(u8"[GlslModuleRegistry] Pack directory not enumerable: %s",
@@ -476,7 +478,7 @@ namespace hgl::graph::mtl
 
             AnsiString text;
             AnsiString err;
-            hgl::io::InputStream *stream = hgl::graph::OpenAssetInputStream(
+            hgl::io::InputStream *stream = hgl::scene::OpenAssetInputStream(
                 uri, asset::AssetType::Unknown, &err);
             const bool ok = ReadStreamToText(stream, text);
             if (stream)

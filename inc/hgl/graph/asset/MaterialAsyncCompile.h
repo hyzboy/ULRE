@@ -1,5 +1,9 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * 材质子系统的异步解析落地层（三级流水线的 Tier 2 → Tier 3 桥）。
  *
@@ -76,12 +80,12 @@ namespace hgl
     class LoadedFileManager;
 }
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class TextureManager;
 }
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /**
      * 配方异步解析任务：**纯内存解析，不碰盘**（字节由 `LoadedFileManager` 或调用方备好）。
@@ -223,7 +227,7 @@ namespace hgl::graph::mtl
         void HandleTaskEvent(const hgl::thread::TaskEvent &event,
                              MaterialRecipeRegistry *recipes,
                              MaterialDataBlockRegistry *blocks,
-                             hgl::graph::TextureManager *texture_manager,
+                             hgl::scene::TextureManager *texture_manager,
                              int &committed);
 
     public:
@@ -292,7 +296,7 @@ namespace hgl::graph::mtl
          */
         int Pump(MaterialRecipeRegistry *recipes,
                  MaterialDataBlockRegistry *blocks,
-                 hgl::graph::TextureManager *texture_manager);
+                 hgl::scene::TextureManager *texture_manager);
 
         // ── 状态 ─────────────────────────────────────────────────────────
 
@@ -311,4 +315,4 @@ namespace hgl::graph::mtl
             cancelled   = 0;
         }
     };//class MaterialAsyncCompiler
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

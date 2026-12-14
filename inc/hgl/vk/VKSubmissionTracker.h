@@ -7,8 +7,9 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/time/TimeConst.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 struct SubmissionRing;
 struct QueueDomain;
@@ -648,4 +649,6 @@ inline VkResult RunRawQueueOp(SubmissionTracker *tracker,const VkQueue queue,Op 
     return op();
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

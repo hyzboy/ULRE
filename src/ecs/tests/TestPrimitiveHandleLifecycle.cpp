@@ -29,8 +29,10 @@
 #include <type_traits>
 #include <utility>
 
+#include<hgl/mtl/MtlCompat.h>
+
 using namespace hgl;
-using hgl::graph::PrimitiveAssetRegistryTestAccess;
+using hgl::scene::PrimitiveAssetRegistryTestAccess;
 using namespace hgl::ecs;
 
 namespace
@@ -66,7 +68,7 @@ namespace
                   "PC4D BorrowPrimitiveAsset 是唯一读取入口（返回瞬态视图）");
 
     static_assert(std::is_same_v<decltype(((GeometryData::PrimitiveAssetView *)nullptr)->Get()),
-                                 const hgl::graph::PrimitiveAsset *>,
+                                 const hgl::scene::PrimitiveAsset *>,
                   "PC4D 视图解包必须是 const 图元载荷指针");
 
     static_assert(!std::is_copy_constructible_v<GeometryData::PrimitiveAssetView>
@@ -80,20 +82,20 @@ namespace
     static_assert(PrimitiveHandle::Kind == ResourceKind::Primitive,
                   "P2-2 PrimitiveHandle 的 kind 必须是 Primitive");
 
-    static_assert(std::is_same_v<decltype(((const hgl::graph::PrimitiveAsset *)nullptr)->GetGeometryHandle()),
+    static_assert(std::is_same_v<decltype(((const hgl::scene::PrimitiveAsset *)nullptr)->GetGeometryHandle()),
                                  GeometryHandle>,
                   "PC4B PrimitiveAsset 携带的几何身份必须是代际句柄（不是裸指针）");
 
-    static_assert(std::is_trivially_copyable_v<hgl::graph::PrimitiveVariant>,
+    static_assert(std::is_trivially_copyable_v<hgl::scene::PrimitiveVariant>,
                   "PC4F PrimitiveVariant 必须平凡可拷贝（ValueArray 元素约束，自持存储的前提）");
-    static_assert(!std::is_nothrow_move_constructible_v<hgl::graph::PrimitiveAsset>,
+    static_assert(!std::is_nothrow_move_constructible_v<hgl::scene::PrimitiveAsset>,
                   "PC4F ValueArray 无缓冲窃取移动 ⇒ MoveFrom 会分配 ⇒ 移动不得是 noexcept");
 
     // ── 内联资产：语义必须与改造前一致 ───────────────────────────────────
     void TestInlineAssetPath()
     {
         // 无 owner/context ⇒ 只能是内联资产路径（示例的绝大多数用法）。
-        hgl::graph::PrimitiveAsset asset;
+        hgl::scene::PrimitiveAsset asset;
 
         GeometryData data;
 
@@ -131,11 +133,11 @@ namespace
     // ── 注册表句柄机制 ───────────────────────────────────────────────────
     void TestRegistryHandleMechanics()
     {
-        hgl::graph::PrimitiveAssetRegistry registry;
+        hgl::scene::PrimitiveAssetRegistry registry;
 
         Check(0 == registry.GetCount(), "P2-2 新注册表必须为空");
 
-        hgl::graph::PrimitiveAsset foreign;
+        hgl::scene::PrimitiveAsset foreign;
 
         Check(!registry.HandleOf(nullptr).IsValid(), "P2-2 空指针反查必须无效");
         Check(!registry.HandleOf(&foreign).IsValid(), "P2-2 表外资产反查必须无效");
@@ -155,9 +157,9 @@ namespace
     // 资源域仍被占用时判 Closed，域随后被静默关掉并记一次违约。
     void TestRegistryDomainAdmittedClose()
     {
-        using SlotMap = hgl::graph::PrimitiveAssetRegistry::HandleSlotMap;
+        using SlotMap = hgl::scene::PrimitiveAssetRegistry::HandleSlotMap;
 
-        hgl::graph::PrimitiveAssetRegistry registry;
+        hgl::scene::PrimitiveAssetRegistry registry;
 
         Check(0 != registry.GetHandleDomain(), "R3-E 注册表构造时必须建域");
         Check(!registry.HandlesClosedViaAdmission(), "R3-E 新表不得被记为已准入关闭");
@@ -201,7 +203,7 @@ namespace
     // ── R3-E：占用未清时准入关闭必须被拒（域不得被静默抹掉）────────────────
     void TestRegistryDomainCloseRefusesOccupancy()
     {
-        using SlotMap = hgl::graph::PrimitiveAssetRegistry::HandleSlotMap;
+        using SlotMap = hgl::scene::PrimitiveAssetRegistry::HandleSlotMap;
 
         // 注册表的槽表是私有的，这里用同一份底层契约验证「有借用 ⇒ 拒绝关闭」，
         // 与 PrimitiveAssetRegistry::CloseHandles 委托的正是同一个 TryClose。
@@ -210,11 +212,11 @@ namespace
                   ResourceDomainDesc::CpuOnly(ResourceKind::Primitive))),
               "R3-E 槽表建域必须成功");
 
-        hgl::graph::PrimitiveAsset asset;
+        hgl::scene::PrimitiveAsset asset;
         const PrimitiveHandle handle = slots.Acquire(&asset);
         Check(handle.IsValid(), "R3-E 入表必须给出有效句柄");
 
-        hgl::graph::PrimitiveAsset *borrowed = nullptr;
+        hgl::scene::PrimitiveAsset *borrowed = nullptr;
         Check(slots.TryBorrow(handle, borrowed) == BorrowStatus::Ok && borrowed == &asset,
               "R3-E 借用必须成功");
 
@@ -292,7 +294,7 @@ namespace
     }
 
     /// 建一个真实存活的图元身份（依赖边的 dependent 端必须探得活）
-    bool BindPrimitiveSlots(hgl::graph::PrimitiveAssetRegistry::HandleSlotMap &slots)
+    bool BindPrimitiveSlots(hgl::scene::PrimitiveAssetRegistry::HandleSlotMap &slots)
     {
         return slots.BindDomain(GetResourceDomainRegistry().Allocate(
             ResourceDomainDesc::CpuOnly(ResourceKind::Primitive)));
@@ -304,12 +306,12 @@ namespace
     // A 表的句柄静默解析成自己的载荷（跨表 ABA）。本用例钉住该形态必须 fail-closed。
     void TestWrongDomainRejected()
     {
-        using SlotMap = hgl::graph::PrimitiveAssetRegistry::HandleSlotMap;
-        using PrimitiveBorrow = hgl::graph::PrimitiveAssetRegistry::PrimitiveBorrow;
+        using SlotMap = hgl::scene::PrimitiveAssetRegistry::HandleSlotMap;
+        using PrimitiveBorrow = hgl::scene::PrimitiveAssetRegistry::PrimitiveBorrow;
 
         // 1) 真实注册表：同 kind 两表必须各持独立非零域。
-        hgl::graph::PrimitiveAssetRegistry registry_a;
-        hgl::graph::PrimitiveAssetRegistry registry_b;
+        hgl::scene::PrimitiveAssetRegistry registry_a;
+        hgl::scene::PrimitiveAssetRegistry registry_b;
         Check(registry_a.GetHandleDomain() != 0 && registry_b.GetHandleDomain() != 0,
               "WD1 注册表构造即须绑定非零域");
         Check(registry_a.GetHandleDomain() != registry_b.GetHandleDomain(),
@@ -322,7 +324,7 @@ namespace
             || !Check(BindPrimitiveSlots(slots_b), "WD1 B 表建域必须成功"))
             return;
 
-        hgl::graph::PrimitiveAsset asset_a, asset_b;
+        hgl::scene::PrimitiveAsset asset_a, asset_b;
         const PrimitiveHandle handle_a = slots_a.Acquire(&asset_a);
         const PrimitiveHandle handle_b = slots_b.Acquire(&asset_b);
         Check(handle_a.IsValid() && handle_b.IsValid(), "WD1 入表必须给出有效句柄");
@@ -337,7 +339,7 @@ namespace
               "WD1 跨域窥探必须计入陈旧解析统计");
 
         // 4) 借用：跨域必须以 StaleIdentity 失败（不是 Closing），且不交出载荷。
-        hgl::graph::PrimitiveAsset *wrong = nullptr;
+        hgl::scene::PrimitiveAsset *wrong = nullptr;
         Check(slots_b.TryBorrow(handle_a, wrong) == BorrowStatus::StaleIdentity,
               "WD1 跨域借用必须归因为身份陈旧");
         Check(wrong == nullptr, "WD1 被拒借用不得交出载荷");
@@ -401,14 +403,14 @@ namespace
     {
         ResourceDependencyGraph graph;
 
-        hgl::graph::GeometryAssetRegistry registry;
+        hgl::scene::GeometryAssetRegistry registry;
         registry.OpenGeometryUnloadGate();
         registry.SetDependencyGraph(&graph);
         Check(registry.GetDependencyGraph() == &graph, "PC3 几何表必须持有接线后的依赖图");
 
-        hgl::graph::GeometryAsset *asset = new hgl::graph::GeometryAsset(&registry, nullptr, nullptr);
+        hgl::scene::GeometryAsset *asset = new hgl::scene::GeometryAsset(&registry, nullptr, nullptr);
 
-        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset), "PC3 无设备入表必须成功"))
+        if (!Check(hgl::scene::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset), "PC3 无设备入表必须成功"))
             return;
 
         const GeometryHandle geo_handle = registry.HandleOf(asset);
@@ -419,8 +421,8 @@ namespace
         Check(registry.ProbeUnloadAdmission(asset) == UnloadAdmission::Allowed,
               "PC3 没有依赖者时必须放行（普查不得凭空拒绝）");
 
-        hgl::graph::PrimitiveAsset prim;
-        hgl::graph::PrimitiveAssetRegistry::HandleSlotMap slots;
+        hgl::scene::PrimitiveAsset prim;
+        hgl::scene::PrimitiveAssetRegistry::HandleSlotMap slots;
 
         if (!Check(BindPrimitiveSlots(slots), "PC3 图元槽表建域必须成功"))
             return;
@@ -461,19 +463,19 @@ namespace
     {
         ResourceDependencyGraph graph;
 
-        hgl::graph::GeometryAssetRegistry registry;
+        hgl::scene::GeometryAssetRegistry registry;
         registry.OpenGeometryUnloadGate();
         registry.SetDependencyGraph(&graph);
 
-        hgl::graph::GeometryAsset *asset = new hgl::graph::GeometryAsset(&registry, nullptr, nullptr);
+        hgl::scene::GeometryAsset *asset = new hgl::scene::GeometryAsset(&registry, nullptr, nullptr);
 
-        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset), "PC3 等量替换用例入表必须成功"))
+        if (!Check(hgl::scene::GeometryAssetRegistryTestAccess::RegisterOwned(registry,asset), "PC3 等量替换用例入表必须成功"))
             return;
 
         const ResourceRef geo_ref = ResourceRef::Of(registry.HandleOf(asset));
 
-        hgl::graph::PrimitiveAsset first, second;
-        hgl::graph::PrimitiveAssetRegistry::HandleSlotMap slots;
+        hgl::scene::PrimitiveAsset first, second;
+        hgl::scene::PrimitiveAssetRegistry::HandleSlotMap slots;
 
         if (!Check(BindPrimitiveSlots(slots), "PC3 等量替换用例建域必须成功"))
             return;
@@ -510,20 +512,20 @@ namespace
     {
         ResourceDependencyGraph graph;
 
-        hgl::graph::GeometryAssetRegistry geo;
+        hgl::scene::GeometryAssetRegistry geo;
         geo.OpenGeometryUnloadGate();
         geo.SetDependencyGraph(&graph);
 
-        hgl::graph::GeometryAsset *asset = new hgl::graph::GeometryAsset(&geo, nullptr, nullptr);
+        hgl::scene::GeometryAsset *asset = new hgl::scene::GeometryAsset(&geo, nullptr, nullptr);
 
-        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(geo,asset), "PC3 原子登记用例入表必须成功"))
+        if (!Check(hgl::scene::GeometryAssetRegistryTestAccess::RegisterOwned(geo,asset), "PC3 原子登记用例入表必须成功"))
             return;
 
         const GeometryHandle geo_handle = geo.HandleOf(asset);
         const ResourceRef    geo_ref    = ResourceRef::Of(geo_handle);
 
-        hgl::graph::PrimitiveAsset prim;
-        hgl::graph::PrimitiveAssetRegistry::HandleSlotMap slots;
+        hgl::scene::PrimitiveAsset prim;
+        hgl::scene::PrimitiveAssetRegistry::HandleSlotMap slots;
 
         if (!Check(BindPrimitiveSlots(slots), "PC3 原子登记用例建域必须成功"))
             return;
@@ -533,7 +535,7 @@ namespace
         spec.reason     = "primitive.geometry";
 
         // 与 PrimitiveAssetRegistry::RegisterEntry 完全同一调用形态
-        ResourceRegistryTransaction<PrimitiveAssetTag, hgl::graph::PrimitiveAsset> tx;
+        ResourceRegistryTransaction<PrimitiveAssetTag, hgl::scene::PrimitiveAsset> tx;
 
         Check(tx.PrepareUnnamed(slots, &prim, &graph, &spec, 1) == RegistryPrepareResult::Ok,
               "PC3 带几何依赖的身份预留必须成功");
@@ -561,8 +563,8 @@ namespace
         dead_spec.dependency = ResourceRef::Of(dead);
         dead_spec.reason     = "primitive.geometry";
 
-        hgl::graph::PrimitiveAsset orphan;
-        ResourceRegistryTransaction<PrimitiveAssetTag, hgl::graph::PrimitiveAsset> bad;
+        hgl::scene::PrimitiveAsset orphan;
+        ResourceRegistryTransaction<PrimitiveAssetTag, hgl::scene::PrimitiveAsset> bad;
 
         Check(bad.PrepareUnnamed(slots, &orphan, &graph, &dead_spec, 1) != RegistryPrepareResult::Ok,
               "PC3 依赖已死的几何身份时预留必须失败");
@@ -578,45 +580,45 @@ namespace
     {
         ResourceDependencyGraph graph;
 
-        hgl::graph::GeometryAssetRegistry geo;
+        hgl::scene::GeometryAssetRegistry geo;
         geo.OpenGeometryUnloadGate();
         geo.SetDependencyGraph(&graph);
 
-        hgl::graph::GeometryAsset *asset = new hgl::graph::GeometryAsset(&geo, nullptr, nullptr);
+        hgl::scene::GeometryAsset *asset = new hgl::scene::GeometryAsset(&geo, nullptr, nullptr);
 
-        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(geo,asset), "PC4B 用例入表必须成功"))
+        if (!Check(hgl::scene::GeometryAssetRegistryTestAccess::RegisterOwned(geo,asset), "PC4B 用例入表必须成功"))
             return;
 
         const GeometryHandle geo_handle = geo.HandleOf(asset);
 
-        hgl::graph::mtl::MaterialRecipe recipe;
-        hgl::graph::PrimitiveVariant variant{};
+        hgl::mtl::MaterialRecipe recipe;
+        hgl::scene::PrimitiveVariant variant{};
         variant.material_recipe = &recipe;
 
         // 1) 5 参构造对**入表**资产经既有 GetRegistry() 观察面回填身份
-        hgl::graph::PrimitiveAsset prim(asset->GetGeometry(), asset, &variant, 1);
+        hgl::scene::PrimitiveAsset prim(asset->GetGeometry(), asset, &variant, 1);
 
         Check(prim.GetGeometryHandle().IsValid(), "PC4B 入表资产的构造必须携带有效几何身份");
         Check(prim.GetGeometryHandle() == geo_handle, "PC4B 携带的身份必须与表内权威身份同源");
 
         // 2) 拷贝 / 移动按值语义传递身份
-        hgl::graph::PrimitiveAsset copy(prim);
+        hgl::scene::PrimitiveAsset copy(prim);
         Check(copy.GetGeometryHandle() == geo_handle, "PC4B 拷贝必须携带同一几何身份");
 
-        hgl::graph::PrimitiveAsset moved(std::move(prim));
+        hgl::scene::PrimitiveAsset moved(std::move(prim));
         Check(moved.GetGeometryHandle() == geo_handle, "PC4B 移动必须携带同一几何身份");
         Check(!prim.GetGeometryHandle().IsValid(), "PC4B 移动后源对象身份必须清空");
 
         // 3) 同步手工来源（default / recipe 构造）没有几何身份 —— 行为不变
-        hgl::graph::PrimitiveAsset manual;
+        hgl::scene::PrimitiveAsset manual;
         Check(!manual.GetGeometryHandle().IsValid(), "PC4B 默认构造不得凭空产生几何身份");
 
-        hgl::graph::PrimitiveAsset recipe_asset(nullptr, &recipe);
+        hgl::scene::PrimitiveAsset recipe_asset(nullptr, &recipe);
         Check(!recipe_asset.GetGeometryHandle().IsValid(), "PC4B recipe 构造不得产生几何身份");
 
         // 4) 未入表（栈上）资产 ⇒ registry 为空 ⇒ 句柄无效，行为与改造前一致
-        hgl::graph::GeometryAsset stack_asset(nullptr, nullptr, nullptr);
-        hgl::graph::PrimitiveAsset stack_prim(nullptr, &stack_asset, &variant, 1);
+        hgl::scene::GeometryAsset stack_asset(nullptr, nullptr, nullptr);
+        hgl::scene::PrimitiveAsset stack_prim(nullptr, &stack_asset, &variant, 1);
         Check(!stack_prim.GetGeometryHandle().IsValid(), "PC4B 未入表资产不得产生几何身份");
 
         // 5) 代不匹配的句柄确定失配（同域同槽、代 +1）
@@ -657,16 +659,16 @@ namespace
     {
         ResourceDependencyGraph graph;
 
-        hgl::graph::GeometryAssetRegistry geo;
+        hgl::scene::GeometryAssetRegistry geo;
         geo.OpenGeometryUnloadGate();
         geo.SetDependencyGraph(&graph);
 
-        hgl::graph::GeometryAsset *asset = new hgl::graph::GeometryAsset(&geo, nullptr, nullptr);
-        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(geo,asset), "PC4C 用例入表必须成功"))
+        hgl::scene::GeometryAsset *asset = new hgl::scene::GeometryAsset(&geo, nullptr, nullptr);
+        if (!Check(hgl::scene::GeometryAssetRegistryTestAccess::RegisterOwned(geo,asset), "PC4C 用例入表必须成功"))
             return;
 
         // 发布一份无设备几何 ⇒ Resident（析构走 NothingToRelease，不碰 GPU）。
-        hgl::graph::Geometry *geo_obj = hgl::graph::GeometryFactory::Create(AnsiString("PC4C/Ready"), nullptr);
+        hgl::scene::Geometry *geo_obj = hgl::scene::GeometryFactory::Create(AnsiString("PC4C/Ready"), nullptr);
         if (!Check(asset->CommitGeometry(geo_obj),
                    "PC4C 无设备几何提交必须成功"))
             return;
@@ -674,19 +676,19 @@ namespace
 
         const GeometryHandle handle = geo.HandleOf(asset);
 
-        hgl::graph::mtl::MaterialRecipe recipe;
-        hgl::graph::PrimitiveVariant variant{};
+        hgl::mtl::MaterialRecipe recipe;
+        hgl::scene::PrimitiveVariant variant{};
         variant.material_recipe = &recipe;
-        hgl::graph::PrimitiveAsset prim(asset->GetGeometry(), asset, &variant, 1);
+        hgl::scene::PrimitiveAsset prim(asset->GetGeometry(), asset, &variant, 1);
         Check(prim.GetGeometryHandle() == handle, "PC4C 图元必须携带表内权威几何身份");
         Check(prim.GetGeometry() != nullptr, "PC4C 就绪图元的裸几何观察面非空（对照用）");
 
         // 1) 借用成功且载荷就绪 ⇒ 放行
-        Check(hgl::graph::IsPrimitiveGeometryReady(prim, &geo),
+        Check(hgl::scene::IsPrimitiveGeometryReady(prim, &geo),
               "PC4C 借用成功且就绪必须放行");
 
         // 2) 无注册表上下文 ⇒ fail-closed（即便裸观察面非空、载荷本身就绪）
-        Check(!hgl::graph::IsPrimitiveGeometryReady(prim, nullptr),
+        Check(!hgl::scene::IsPrimitiveGeometryReady(prim, nullptr),
               "PC4C 有效身份但无注册表必须 fail-closed，不得回退裸指针");
 
         // 3) 借用是作用域内的：上面两次调用归还后，退休必须可立即推进（无残留租约）
@@ -696,29 +698,29 @@ namespace
 
         // 4) 退休后借用失败 ⇒ fail-closed。prim 仍携带（已失效的）身份与非空裸观察面，
         //    门禁只经句柄借用判活，绝不回退解引用可能已退休的观察指针。
-        Check(!hgl::graph::IsPrimitiveGeometryReady(prim, &geo),
+        Check(!hgl::scene::IsPrimitiveGeometryReady(prim, &geo),
               "PC4C 退休后借用失败必须 fail-closed（不回退裸几何指针）");
-        Check(!hgl::graph::IsPrimitiveGeometryReady(prim, nullptr),
+        Check(!hgl::scene::IsPrimitiveGeometryReady(prim, nullptr),
               "PC4C 退休后无注册表同样 fail-closed");
 
         // 5) 同步手工来源（无几何身份）行为不变：沿用 IsGeometryReady。
-        hgl::graph::Geometry *inline_geo = hgl::graph::GeometryFactory::Create(AnsiString("PC4C/Inline"), nullptr);
-        hgl::graph::PrimitiveAsset inline_prim(inline_geo, &recipe);
+        hgl::scene::Geometry *inline_geo = hgl::scene::GeometryFactory::Create(AnsiString("PC4C/Inline"), nullptr);
+        hgl::scene::PrimitiveAsset inline_prim(inline_geo, &recipe);
         Check(!inline_prim.GetGeometryHandle().IsValid(), "PC4C 内联来源不得产生几何身份");
-        Check(hgl::graph::IsPrimitiveGeometryReady(inline_prim, &geo) == inline_prim.IsGeometryReady(),
+        Check(hgl::scene::IsPrimitiveGeometryReady(inline_prim, &geo) == inline_prim.IsGeometryReady(),
               "PC4C 内联来源门禁必须与 IsGeometryReady 一致（有几何即就绪）");
-        Check(hgl::graph::IsPrimitiveGeometryReady(inline_prim, nullptr),
+        Check(hgl::scene::IsPrimitiveGeometryReady(inline_prim, nullptr),
               "PC4C 内联就绪来源无注册表也放行（合法同步来源，非 fail-closed 对象）");
 
-        hgl::graph::PrimitiveAsset empty_prim;
-        Check(!hgl::graph::IsPrimitiveGeometryReady(empty_prim, &geo),
+        hgl::scene::PrimitiveAsset empty_prim;
+        Check(!hgl::scene::IsPrimitiveGeometryReady(empty_prim, &geo),
               "PC4C 空占位（无几何无身份）必须不就绪");
 
         // 6) 未入表栈资产（身份无效）⇒ 过渡观察路径，行为与改造前一致。
-        hgl::graph::GeometryAsset stack_asset(nullptr, nullptr, nullptr);
-        hgl::graph::PrimitiveAsset stack_prim(nullptr, &stack_asset, &variant, 1);
+        hgl::scene::GeometryAsset stack_asset(nullptr, nullptr, nullptr);
+        hgl::scene::PrimitiveAsset stack_prim(nullptr, &stack_asset, &variant, 1);
         Check(!stack_prim.GetGeometryHandle().IsValid(), "PC4C 栈资产不得产生几何身份");
-        Check(hgl::graph::IsPrimitiveGeometryReady(stack_prim, &geo) == stack_prim.IsGeometryReady(),
+        Check(hgl::scene::IsPrimitiveGeometryReady(stack_prim, &geo) == stack_prim.IsGeometryReady(),
               "PC4C 栈资产门禁必须沿用 IsGeometryReady（过渡观察）");
 
         // 7) 源码契约：门禁 helper 存在且经借用解析，消费门禁已接入。
@@ -735,11 +737,11 @@ namespace
               "PC4C 必须提供消费边界就绪门禁 helper");
         Check(ContainsToken(asset_hdr, "registry->BorrowGeometry(handle)"),
               "PC4C 门禁必须经注册表作用域借用解析几何");
-        Check(ContainsToken(prim_state, "graph::IsPrimitiveGeometryReady"),
+        Check(ContainsToken(prim_state, "scene::IsPrimitiveGeometryReady"),
               "PC4C PrimitiveState 门禁必须接入安全解析");
-        Check(ContainsToken(smi, "graph::IsPrimitiveGeometryReady"),
+        Check(ContainsToken(smi, "scene::IsPrimitiveGeometryReady"),
               "PC4C StaticMeshModelInstance 门禁必须接入安全解析");
-        Check(ContainsToken(mss, "graph::IsPrimitiveGeometryReady"),
+        Check(ContainsToken(mss, "scene::IsPrimitiveGeometryReady"),
               "PC4C ModelStreamingSystem 门禁必须接入安全解析");
     }
 
@@ -812,11 +814,11 @@ namespace
     // 直测；真实注册表只测可直测的失败路径。集成成功路径由 Step 5 GPU 验收兜底。
     void TestPrimitiveBorrowLease()
     {
-        using SlotMap = hgl::graph::PrimitiveAssetRegistry::HandleSlotMap;
-        using PrimitiveBorrow = hgl::graph::PrimitiveAssetRegistry::PrimitiveBorrow;
+        using SlotMap = hgl::scene::PrimitiveAssetRegistry::HandleSlotMap;
+        using PrimitiveBorrow = hgl::scene::PrimitiveAssetRegistry::PrimitiveBorrow;
 
         // 1) 真实注册表：无效句柄借用必须 fail-closed 且计入拦截统计。
-        hgl::graph::PrimitiveAssetRegistry registry;
+        hgl::scene::PrimitiveAssetRegistry registry;
         const PrimitiveHandle bogus = PrimitiveHandle::Make(0x7FFFFFFF, PrimitiveHandle::SlotRef{3, 7});
         {
             const auto rejected = registry.BorrowPrimitive(bogus);
@@ -830,7 +832,7 @@ namespace
         SlotMap slots;
         Check(BindPrimitiveSlots(slots), "PC4D 槽表建域必须成功");
 
-        hgl::graph::PrimitiveAsset asset;
+        hgl::scene::PrimitiveAsset asset;
         const PrimitiveHandle handle = slots.Acquire(&asset);
         Check(handle.IsValid(), "PC4D 入表必须给出有效句柄");
 
@@ -869,7 +871,7 @@ namespace
     // ── PC4D：GeometryData 视图语义（inline 转发 / fail-closed / 移动）────────
     void TestPrimitiveAssetViewSemantics()
     {
-        hgl::graph::PrimitiveAsset asset;
+        hgl::scene::PrimitiveAsset asset;
         GeometryData data;
         data.SetPrimitiveAsset(&asset);
 
@@ -1001,19 +1003,19 @@ namespace
     // ── 4f：变体自持存储（拷贝/移动按值，外部数组销毁后仍可读）──────────────
     void TestVariantSelfOwnership()
     {
-        hgl::graph::mtl::MaterialRecipe recipe_a;
-        hgl::graph::mtl::MaterialRecipe recipe_b;
+        hgl::mtl::MaterialRecipe recipe_a;
+        hgl::mtl::MaterialRecipe recipe_b;
 
         // 1) 外部变体数组销毁后资产仍可读 —— 自持存储消除寿命依赖（4f 核心）。
         //    改造前 variants_ 裸借此栈数组，出作用域即悬垂；改造后构造时已复制。
-        hgl::graph::PrimitiveAsset prim;
+        hgl::scene::PrimitiveAsset prim;
         {
-            hgl::graph::PrimitiveVariant arr[2]{};
+            hgl::scene::PrimitiveVariant arr[2]{};
             arr[0].material_recipe = &recipe_a;
-            arr[0].purpose = hgl::graph::PrimitiveVariantPurpose::Surface;
+            arr[0].purpose = hgl::scene::PrimitiveVariantPurpose::Surface;
             arr[1].material_recipe = &recipe_b;
-            arr[1].purpose = hgl::graph::PrimitiveVariantPurpose::ShadowCaster;
-            prim = hgl::graph::PrimitiveAsset(nullptr, arr, 2);
+            arr[1].purpose = hgl::scene::PrimitiveVariantPurpose::ShadowCaster;
+            prim = hgl::scene::PrimitiveAsset(nullptr, arr, 2);
         }
         Check(prim.GetVariantCount() == 2, "PC4F 外部数组销毁后变体计数必须保持");
         Check(prim.GetVariant(0) != nullptr && prim.GetVariant(0)->material_recipe == &recipe_a,
@@ -1023,32 +1025,32 @@ namespace
         Check(prim.GetVariant(99) == nullptr, "PC4F 越界索引必须返回 nullptr");
 
         // 2) 拷贝：变体可读、索引/用途一致，且缓冲独立（深拷贝，非共享裸指针）。
-        hgl::graph::PrimitiveAsset copy(prim);
+        hgl::scene::PrimitiveAsset copy(prim);
         Check(copy.GetVariantCount() == 2, "PC4F 拷贝必须保持变体计数");
         Check(copy.GetVariant(0) != nullptr
               && copy.GetVariant(0)->material_recipe == &recipe_a
-              && copy.GetVariant(0)->purpose == hgl::graph::PrimitiveVariantPurpose::Surface,
+              && copy.GetVariant(0)->purpose == hgl::scene::PrimitiveVariantPurpose::Surface,
               "PC4F 拷贝变体 0 配方/用途必须一致");
         Check(copy.GetVariant(1) != nullptr
               && copy.GetVariant(1)->material_recipe == &recipe_b
-              && copy.GetVariant(1)->purpose == hgl::graph::PrimitiveVariantPurpose::ShadowCaster,
+              && copy.GetVariant(1)->purpose == hgl::scene::PrimitiveVariantPurpose::ShadowCaster,
               "PC4F 拷贝变体 1 配方/用途必须一致");
         Check(copy.GetVariant(0) != prim.GetVariant(0),
               "PC4F 拷贝必须自持独立缓冲（不得与源共享变体地址）");
 
         // 3) purpose 查找回退链不变：精确命中 / 非 Surface 回退 Surface / preferred_index。
-        Check(copy.FindVariantByPurpose(hgl::graph::PrimitiveVariantPurpose::ShadowCaster)
+        Check(copy.FindVariantByPurpose(hgl::scene::PrimitiveVariantPurpose::ShadowCaster)
                   == copy.GetVariant(1),
               "PC4F FindVariantByPurpose 必须精确命中 ShadowCaster 变体");
-        Check(copy.FindVariantByPurpose(hgl::graph::PrimitiveVariantPurpose::Picking)
+        Check(copy.FindVariantByPurpose(hgl::scene::PrimitiveVariantPurpose::Picking)
                   == copy.GetVariant(0),
               "PC4F 无 Picking 变体时必须回退到 Surface");
-        Check(copy.FindVariantByPurpose(hgl::graph::PrimitiveVariantPurpose::ShadowCaster, 1)
+        Check(copy.FindVariantByPurpose(hgl::scene::PrimitiveVariantPurpose::ShadowCaster, 1)
                   == copy.GetVariant(1),
               "PC4F preferred_index 命中时必须优先返回该变体");
 
         // 4) 移动：目标可读，源清空（ValueArray 深拷贝+清源）。
-        hgl::graph::PrimitiveAsset moved(std::move(prim));
+        hgl::scene::PrimitiveAsset moved(std::move(prim));
         Check(moved.GetVariantCount() == 2, "PC4F 移动后目标变体计数必须保持");
         Check(moved.GetVariant(0) != nullptr && moved.GetVariant(0)->material_recipe == &recipe_a,
               "PC4F 移动后目标变体必须可读");
@@ -1056,16 +1058,16 @@ namespace
               "PC4F 移动后源变体必须清空");
 
         // 5) 单配方构造：恰好 1 个 Surface 变体。
-        hgl::graph::PrimitiveAsset recipe_asset(nullptr, &recipe_a);
+        hgl::scene::PrimitiveAsset recipe_asset(nullptr, &recipe_a);
         Check(recipe_asset.GetVariantCount() == 1, "PC4F 单配方构造必须产生 1 个变体");
         Check(recipe_asset.GetMaterialRecipe() == &recipe_a,
               "PC4F 单配方构造 GetMaterialRecipe 必须返回该配方");
         Check(recipe_asset.GetDefaultVariant() != nullptr
-              && recipe_asset.GetDefaultVariant()->purpose == hgl::graph::PrimitiveVariantPurpose::Surface,
+              && recipe_asset.GetDefaultVariant()->purpose == hgl::scene::PrimitiveVariantPurpose::Surface,
               "PC4F 单配方变体用途必须为 Surface");
 
         // 6) 空变体：计数 0、首变体空、IsValid/IsDeclared 假。
-        hgl::graph::PrimitiveAsset empty(nullptr, nullptr, 0);
+        hgl::scene::PrimitiveAsset empty(nullptr, nullptr, 0);
         Check(empty.GetVariantCount() == 0 && empty.GetVariant(0) == nullptr,
               "PC4F 空变体资产计数必须为 0 且首变体为空");
         Check(!empty.IsValid() && !empty.IsDeclared(),
@@ -1130,7 +1132,7 @@ namespace
     // 进统一入口 ⇒ 必然命中 HandleOf 升级为句柄。
     void TestInlineCallerBindingContract()
     {
-        hgl::graph::PrimitiveAsset asset;
+        hgl::scene::PrimitiveAsset asset;
         GeometryData data;
 
         const PrimitiveHandle bogus =
@@ -1171,7 +1173,7 @@ namespace
         Check(ContainsToken(geo_src, "handle = registry->HandleOf(asset);"),
               "IC 统一入口必须先试注册表身份（表内资产不得落内联）");
         Check(SegmentContains(geo_src,
-                              "void GeometryData::SetPrimitiveAsset(const hgl::graph::PrimitiveAsset *asset)",
+                              "void GeometryData::SetPrimitiveAsset(const hgl::scene::PrimitiveAsset *asset)",
                               "inline_asset = asset;",
                               "handle = registry->HandleOf(asset);"),
               "IC 分类探测必须发生在落内联之前");
@@ -1233,8 +1235,8 @@ namespace
     {
         ResourceDependencyGraph graph;
 
-        hgl::graph::GeometryAssetRegistry geo;
-        hgl::graph::PrimitiveAssetRegistry prim;
+        hgl::scene::GeometryAssetRegistry geo;
+        hgl::scene::PrimitiveAssetRegistry prim;
 
         // 从未接入：保持接入前行为，不要求准入。
         Check(!geo.IsDependencyAdmissionRequired() && !geo.HasDependencyAdmission(),
@@ -1260,10 +1262,10 @@ namespace
               "PC4 图元表绑定失败不得保留没有寿命证明的裸指针");
 
         // 失败之后，几何卸载普查必须拒绝，而不是当成「没有依赖者」。
-        hgl::graph::GeometryAsset *asset =
-            new hgl::graph::GeometryAsset(&geo, nullptr, nullptr);
+        hgl::scene::GeometryAsset *asset =
+            new hgl::scene::GeometryAsset(&geo, nullptr, nullptr);
 
-        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(geo,asset), "PC4 无设备入表必须成功"))
+        if (!Check(hgl::scene::GeometryAssetRegistryTestAccess::RegisterOwned(geo,asset), "PC4 无设备入表必须成功"))
             return;
 
         Check(geo.ProbeUnloadAdmission(asset) == UnloadAdmission::InvalidTarget,
@@ -1289,7 +1291,7 @@ namespace
     // ── c43b：单条退休与消费者份额（无设备可验证的部分）────────────────────
     void TestRetirementQueueBasics()
     {
-        hgl::graph::PrimitiveAssetRegistry registry;
+        hgl::scene::PrimitiveAssetRegistry registry;
 
         // 未注入份额注册表 ⇒ 发行一律 fail-closed（不声称有证据）。
         ResourceHolderShare<PrimitiveAssetTag> share;
@@ -1367,22 +1369,22 @@ namespace
 
         // ⑤ Clear 必须与单条退休同一口径（不得直接 delete 借用中的条目）。
         Check(SegmentContains(cpp, "void PrimitiveAssetRegistry::Clear()",
-                              "}//namespace hgl::graph",
+                              "}//namespace hgl::scene",
                               "SettleEntry(entry, true)")
            && !SegmentContains(cpp, "void PrimitiveAssetRegistry::Clear()",
-                               "}//namespace hgl::graph",
+                               "}//namespace hgl::scene",
                                "delete entry;"),
               "C43B-C8 Clear 必须走三态结算，不得直接 delete 条目");
 
         // ⑥ c43c：Clear 不得在有借用/份额时提前作废身份，且不得无脑清请求簿。
         Check(SegmentContains(cpp, "void PrimitiveAssetRegistry::Clear()",
-                              "}//namespace hgl::graph",
+                              "}//namespace hgl::scene",
                               "if (entries.IsEmpty() && deferred_entries_.IsEmpty())")
            && SegmentContains(cpp, "void PrimitiveAssetRegistry::Clear()",
-                              "}//namespace hgl::graph",
+                              "}//namespace hgl::scene",
                               "if (HasShares(entry->handle))")
            && SegmentContains(cpp, "void PrimitiveAssetRegistry::Clear()",
-                              "}//namespace hgl::graph",
+                              "}//namespace hgl::scene",
                               "invalidate_on_drain_ = true;"),
               "C43C-C8 Clear 必须先判份额/借用，身份作废推迟到收敛之后");
     }
@@ -1395,14 +1397,14 @@ namespace
     // 谁若再把「失效句柄 + BorrowCountOf」当作判活依据，就会在这里看到自相矛盾。
     void TestBorrowIdentityInvalidationTrap()
     {
-        using SlotMap = hgl::graph::PrimitiveAssetRegistry::HandleSlotMap;
-        using PrimitiveBorrow = hgl::graph::PrimitiveAssetRegistry::PrimitiveBorrow;
+        using SlotMap = hgl::scene::PrimitiveAssetRegistry::HandleSlotMap;
+        using PrimitiveBorrow = hgl::scene::PrimitiveAssetRegistry::PrimitiveBorrow;
 
         SlotMap slots;
         if (!Check(BindPrimitiveSlots(slots), "C43C-T1 建域必须成功"))
             return;
 
-        hgl::graph::PrimitiveAsset payload;
+        hgl::scene::PrimitiveAsset payload;
         const PrimitiveHandle handle = slots.Acquire(&payload);
 
         if (!Check(handle.IsValid(), "C43C-T1 入表必须给出有效句柄"))
@@ -1415,7 +1417,7 @@ namespace
 
         Check(1u == slots.BorrowCountOf(handle), "C43C-T1 存活身份的借用数必须可查");
 
-        hgl::graph::PrimitiveAsset *handed = nullptr;
+        hgl::scene::PrimitiveAsset *handed = nullptr;
         Check(slots.ReleaseSlot(handle, handed) == SlotMap::ReleaseResult::DeferredUses,
               "C43C-T1 有借用时释放必须推迟");
         Check(handed == nullptr, "C43C-T1 推迟释放不得交出载荷");
@@ -1425,7 +1427,7 @@ namespace
 
         borrow.Reset();
 
-        ValueArray<hgl::graph::PrimitiveAsset *> handed_back;
+        ValueArray<hgl::scene::PrimitiveAsset *> handed_back;
         slots.TakePendingReleased(handed_back);
         Check(handed_back.GetCount() == 1 && handed_back[0] == &payload,
               "C43C-T1 借用归还后载荷必须交回一次（实际凭据，而非计数推断）");
@@ -1435,7 +1437,7 @@ namespace
     void TestReleaseResponsibilityContract()
     {
         using hgl::ecs::StaticMeshModelInstance;
-        using hgl::graph::LevelInstance;
+        using hgl::world::LevelInstance;
 
         static_assert(std::is_same_v<decltype(std::declval<StaticMeshModelInstance &>().Release()), bool>,
                       "C45B 实例 Release 必须报告「是否真的释放完成」");

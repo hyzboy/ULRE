@@ -2,7 +2,8 @@
 #define HGL_GRAPH_VULKAN_SAMPLER_INCLUDE
 
 #include<hgl/vk/VK.h>
-namespace hgl::graph{
+#include<hgl/vk/VkCompatGraphTypes.h>
+namespace hgl::vk{
 class Device;
 
 class Sampler
@@ -13,7 +14,7 @@ class Sampler
 protected:
 
     friend class VulkanDevice;
-    friend class SamplerManager;
+    friend class ::hgl::scene::SamplerManager;
 
     Sampler(VkDevice dev,VkSampler s)
     {
@@ -35,5 +36,5 @@ public:
     operator VkSampler(){return sampler;}
     operator const VkSampler()const{return sampler;}
 };//class Sampler
-}//namespace hgl::graph
+}//namespace hgl::vk
 #endif//HGL_GRAPH_VULKAN_SAMPLER_INCLUDE

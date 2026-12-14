@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/BufferAnnotation.h>
 #include<hgl/math/Vector.h>
 #include<hgl/color/Color4f.h>
@@ -7,7 +9,7 @@
 #include<cstdint>
 #include<cstddef>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     // 与 ShadowInfo.h 同款：本头会被大量 TU（含无 `using namespace math` 的）直接包含，
     // 裸写 `Vector4f` 会因查找不到而报 C3861 ⇒ 在本命名空间内显式引入 math 名（保证自足）。
@@ -167,4 +169,4 @@ namespace hgl::graph
         return row;
     }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

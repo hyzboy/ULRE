@@ -25,13 +25,15 @@
  */
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/CoreType.h>
 #include <hgl/mtl/MaterialResolver.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     uint64 ComputeMaterialProgramManifestKey(
         const ResolvedMaterial &definition,
         const MaterialBuildRequest &request,
         const contract::PhysicalDeviceProfileLite *profile) noexcept;
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

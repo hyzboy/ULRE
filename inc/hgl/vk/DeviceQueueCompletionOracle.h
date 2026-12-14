@@ -44,8 +44,9 @@
 
 #include <hgl/vk/DeferredRetirementQueue.h>
 #include <hgl/vk/VKQueue.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     class DeviceQueueCompletionOracle final : public SubmissionCompletionOracle
     {
@@ -335,4 +336,6 @@ namespace hgl::graph
             return single.Query(token);
         }
     };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

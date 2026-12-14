@@ -1,6 +1,8 @@
 // 阶段 5 拆分自 ShaderResourceSchemaRegressionGate.cpp：组 pipeline 的 case 实现。
 #include "GateTestSupport.h"
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace gate
 {
     GateResult RunUnifiedMaterialBaselineCase()
@@ -13,7 +15,7 @@ namespace gate
         {
             result.diagnostics.emplace_back("canonical UnlitSolid must exist");
         }
-        else if (pure_color.material_private_data != GlobalSSBOType::EmissiveSurface
+        else if (pure_color.material_private_data != ::hgl::scene::GlobalSSBOType::EmissiveSurface
                || pure_color.vertex_semantic_requirements.GetCount() != 1)
             result.diagnostics.emplace_back("canonical PureColor contract is not semantic-only");
 
@@ -638,12 +640,12 @@ namespace gate
             root_bindings + "\n" + emissive_bindings_expanded;
 
         StageSPVCompileConfig config{};
-        config.material_private_data = GlobalSSBOType::EmissiveSurface;
+        config.material_private_data = ::hgl::scene::GlobalSSBOType::EmissiveSurface;
         config.defer_finalize = true;
         config.fixed_mesh_source = "#version 460\nvoid main(){}\n";
         config.fixed_fragment_source = emissive_frag_source.c_str();
         // mesh 化后顶点路径统一走 Mesh stage（VS 已彻底废弃）
-        config.shader_stage_flag_bits = uint32_t(hgl::graph::mtl::ShaderStage::MeshFragment);
+        config.shader_stage_flag_bits = uint32_t(hgl::mtl::ShaderStage::MeshFragment);
 
         ShaderBuildContext *build_spec = CompileMaterialStages(
             nullptr,
@@ -779,13 +781,13 @@ namespace gate
             "MaterialTextureReferenceOnly",
             PrimitiveType::Triangles};
         StageSPVCompileConfig texture_config{};
-        texture_config.material_private_data = GlobalSSBOType::PBRSurface;
+        texture_config.material_private_data = ::hgl::scene::GlobalSSBOType::PBRSurface;
         texture_config.material_definition = &texture_definition;
         texture_config.defer_finalize = true;
         texture_config.fixed_mesh_source = "#version 460\nvoid main(){}\n";
         texture_config.fixed_fragment_source = texture_frag_source.c_str();
         texture_config.shader_stage_flag_bits =
-            uint32_t(hgl::graph::mtl::ShaderStage::MeshFragment);
+            uint32_t(hgl::mtl::ShaderStage::MeshFragment);
 
         ShaderBuildContext *texture_build_spec = CompileMaterialStages(
             nullptr,
@@ -860,13 +862,13 @@ namespace gate
             "MaterialPayloadFreeVertexColor",
             PrimitiveType::Triangles};
         StageSPVCompileConfig vertex_color_config{};
-        vertex_color_config.material_private_data = GlobalSSBOType::PBRSurface;
+        vertex_color_config.material_private_data = ::hgl::scene::GlobalSSBOType::PBRSurface;
         vertex_color_config.material_definition = &vertex_color_definition;
         vertex_color_config.defer_finalize = true;
         vertex_color_config.fixed_mesh_source = "#version 460\nvoid main(){}\n";
         vertex_color_config.fixed_fragment_source = root_bindings.c_str();
         vertex_color_config.shader_stage_flag_bits =
-            uint32_t(hgl::graph::mtl::ShaderStage::MeshFragment);
+            uint32_t(hgl::mtl::ShaderStage::MeshFragment);
 
         ShaderBuildContext *vertex_color_build_spec = CompileMaterialStages(
             nullptr,
@@ -920,13 +922,13 @@ namespace gate
             "MaterialPayloadDeclaredNoTexture",
             PrimitiveType::Triangles};
         StageSPVCompileConfig pbr_config{};
-        pbr_config.material_private_data = GlobalSSBOType::PBRSurface;
+        pbr_config.material_private_data = ::hgl::scene::GlobalSSBOType::PBRSurface;
         pbr_config.material_definition = &pbr_definition;
         pbr_config.defer_finalize = true;
         pbr_config.fixed_mesh_source = "#version 460\nvoid main(){}\n";
         pbr_config.fixed_fragment_source = root_bindings.c_str();
         pbr_config.shader_stage_flag_bits =
-            uint32_t(hgl::graph::mtl::ShaderStage::MeshFragment);
+            uint32_t(hgl::mtl::ShaderStage::MeshFragment);
 
         ShaderBuildContext *pbr_build_spec = CompileMaterialStages(
             nullptr,
@@ -1119,7 +1121,7 @@ namespace gate
         config.defer_finalize = true;
         config.fixed_mesh_source = kMeshSource;
         config.fixed_fragment_source = kFragSource;
-        config.shader_stage_flag_bits = uint32_t(hgl::graph::mtl::ShaderStage::MeshFragment);
+        config.shader_stage_flag_bits = uint32_t(hgl::mtl::ShaderStage::MeshFragment);
 
         ShaderBuildContext *build_spec = CompileMaterialStages(
             nullptr,

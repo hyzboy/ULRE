@@ -36,8 +36,10 @@
 #include <type_traits>
 #include <utility>
 
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 // ── 编译期权限负例（s3-domain-texture）────────────────────────────────────
 // 纹理对象的构造/析构只对 `TextureManager` 开放：业务层既不能 `new Texture2D`，
@@ -991,7 +993,7 @@ namespace
                    "T4 源码契约：必须能读到 TextureStreamingSystem 实现"))
             return;
 
-        Check(OrderAfter(src, "if (task->state != graph::UploadTaskState::Completed",
+        Check(OrderAfter(src, "if (task->state != scene::UploadTaskState::Completed",
                          "TextureLifecycleAccess::DiscardUnpublished(*tm, task->target_texture)",
                          "asset->FailAsyncLoad"),
               "T4 非完成终态必须先销毁本趟上传的目标纹理，再置资产失败");

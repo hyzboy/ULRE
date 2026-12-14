@@ -1,9 +1,11 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/asset/MaterialTextureConfiguration.h>
 #include <hgl/type/ValueArray.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     bool EncodeMaterialTextureConfiguration(const MaterialTextureConfiguration &configuration,
                                             ValueArray<uint8> &out, AnsiString &error);

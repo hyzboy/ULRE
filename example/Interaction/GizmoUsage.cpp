@@ -46,8 +46,12 @@
 #include<memory>
 #include<string>
 
+
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
+using namespace hgl::world;
 
 namespace
 {
@@ -90,14 +94,14 @@ private:
 
     std::shared_ptr<TransformGizmoSystem> gizmo_system;
 
-    graph::mtl::MaterialRecipe grid_recipe{};
+    ::hgl::mtl::MaterialRecipe grid_recipe{};
     PrimitiveAsset             grid_asset{};
-    graph::GlobalSSBOBinding grid_mtl_data_ssbo_accessor{};
+    scene::GlobalSSBOBinding grid_mtl_data_ssbo_accessor{};
     Geometry *grid_geometry = nullptr;
 
-    graph::mtl::MaterialRecipe cube_recipe{};
+    ::hgl::mtl::MaterialRecipe cube_recipe{};
     PrimitiveAsset             cube_asset{};
-    graph::GlobalSSBOBinding cube_mtl_data_ssbo_accessor{};
+    scene::GlobalSSBOBinding cube_mtl_data_ssbo_accessor{};
     Geometry *cube_geometry = nullptr;
 
     std::string debug_cache;
@@ -144,9 +148,9 @@ private:
                 break;
             }
             if (!count) continue;
-            const auto *rows = static_cast<const hgl::graph::mtl::MaterialInstanceAddresses *>(
-                buffer->GetGPUBuffer()->Map(uint64_t(base) * sizeof(hgl::graph::mtl::MaterialInstanceAddresses),
-                                            uint64_t(count) * sizeof(hgl::graph::mtl::MaterialInstanceAddresses)));
+            const auto *rows = static_cast<const hgl::mtl::MaterialInstanceAddresses *>(
+                buffer->GetGPUBuffer()->Map(uint64_t(base) * sizeof(hgl::mtl::MaterialInstanceAddresses),
+                                            uint64_t(count) * sizeof(hgl::mtl::MaterialInstanceAddresses)));
             if (!rows)
             {
                 ok = false;
@@ -179,7 +183,7 @@ private:
             if (!GetMaterialDataBinding(MATERIAL_DATA_URI, 0, grid_mtl_data_ssbo_accessor))
                 return false;
 
-            const mtl::MaterialRecipe *loaded_grid_recipe =
+            const ::hgl::mtl::MaterialRecipe *loaded_grid_recipe =
                 GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Interaction/GizmoUsage.VertexLuminance");
             if (!loaded_grid_recipe)
                 return false;
@@ -200,7 +204,7 @@ private:
             if (!GetMaterialDataBinding(MATERIAL_DATA_URI, 1, cube_mtl_data_ssbo_accessor))
                 return false;
 
-            const mtl::MaterialRecipe *loaded_cube_recipe =
+            const ::hgl::mtl::MaterialRecipe *loaded_cube_recipe =
                 GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Interaction/GizmoUsage.DebugNormalColor");
             if (!loaded_cube_recipe)
                 return false;

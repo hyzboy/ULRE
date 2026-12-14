@@ -5,7 +5,7 @@
 #include <hgl/serialize/FlatCodec.h>
 #include "FlatMaterialAssetFile.h"
 
-namespace hgl::graph
+namespace hgl::scene
 {
     namespace
     {

@@ -3,6 +3,8 @@
 #include <hgl/log/Log.h>
 #include <hgl/vk/VKQueue.h>
 
+
+
 namespace hgl::ecs
 {
 namespace
@@ -185,7 +187,7 @@ bool ClusterSelectionSlot::MarkRecorded(AnsiString &error)
     return true;
 }
 
-bool ClusterSelectionSlot::BindSubmission(const graph::GpuSubmissionToken &token, AnsiString &error)
+bool ClusterSelectionSlot::BindSubmission(const vk::GpuSubmissionToken &token, AnsiString &error)
 {
     error.Clear();
     if (state_ != ClusterSelectionSlotState::Recorded)
@@ -203,7 +205,7 @@ bool ClusterSelectionSlot::BindSubmission(const graph::GpuSubmissionToken &token
     return true;
 }
 
-bool ClusterSelectionSlot::TryRetire(graph::DeviceQueue &queue, AnsiString &error)
+bool ClusterSelectionSlot::TryRetire(vk::DeviceQueue &queue, AnsiString &error)
 {
     error.Clear();
     if ((state_ != ClusterSelectionSlotState::Submitted
@@ -267,7 +269,7 @@ bool ClusterSelectionSlot::ResetInvalid(AnsiString &error)
     return true;
 }
 
-bool ClusterSelectionSlot::ApplyFinalize(const graph::ssbo::ClusterSelectionHeader &header,
+bool ClusterSelectionSlot::ApplyFinalize(const scene::ssbo::ClusterSelectionHeader &header,
                                          const uint32_t *diag,
                                          AnsiString &error)
 {
@@ -289,7 +291,7 @@ bool ClusterSelectionSlot::ApplyFinalize(const graph::ssbo::ClusterSelectionHead
         Invalidate("selected_count > capacity");
         return false;
     }
-    if (header.stage != graph::ssbo::kClusterStageReady)
+    if (header.stage != scene::ssbo::kClusterStageReady)
     {
         SetError(error, "选择批次未到达 Ready");
         Invalidate("stage != Ready");

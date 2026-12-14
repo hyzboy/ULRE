@@ -48,6 +48,10 @@
 #include<string>
 #include<unordered_map>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace hgl::ecs
 {
     namespace
@@ -65,7 +69,7 @@ namespace hgl::ecs
             uint32_t group_bucket  = 0;
             uint32_t bucket_count  = 0;
             uint32_t group_count   = 1;
-            uint32_t group_table_offset = graph::kModelExpansionInvalidBucketBase;
+            uint32_t group_table_offset = scene::kModelExpansionInvalidBucketBase;
         };
 
         struct BatchLayoutDraft
@@ -125,7 +129,7 @@ namespace hgl::ecs
         // 材质来源判据已收敛为实体级自由函数 HasAnyMaterialSource(Entity*)（support/PrimitiveState.h）。
 
         // 材质是否含 mesh stage（ShaderGen 材质恒是——mesh 为唯一顶点路径）
-        bool ProgramHasMeshStage(const graph::ShaderProgram *program)
+        bool ProgramHasMeshStage(const vk::ShaderProgram *program)
         {
             if (!program)
                 return false;
@@ -159,7 +163,7 @@ namespace hgl::ecs
                 const GPUModelRefComponent *ref =
                     owner ? owner->GetComponent<GPUModelRefComponent>() : nullptr;
 
-                if (ref && ref->GetTemplateID() != graph::ssbo::kInvalidModelTemplateID)
+                if (ref && ref->GetTemplateID() != scene::ssbo::kInvalidModelTemplateID)
                     return true;
             }
 
@@ -169,7 +173,7 @@ namespace hgl::ecs
         bool BuildBatchLayoutDraft(ECSContext *world,
                                    GPUCullSystem *gpu_cull,
                                    TemplateFactCache &template_facts,
-                                   graph::GlobalSSBOBufferRegistry *pool,
+                                   scene::GlobalSSBOBufferRegistry *pool,
                                    uint32_t pass_index,
                                    uint32_t geometry_batch,
                                    MaterialBatch *batch,
@@ -196,7 +200,7 @@ namespace hgl::ecs
                 const GPUModelRefComponent *ref =
                     owner ? owner->GetComponent<GPUModelRefComponent>() : nullptr;
 
-                if (!ref || ref->GetTemplateID() == graph::ssbo::kInvalidModelTemplateID
+                if (!ref || ref->GetTemplateID() == scene::ssbo::kInvalidModelTemplateID
                     || ref->GetTemplateID() != tpl_item->GetTemplateID())
                 {
                     why = "批内项缺少有效模型模板";
@@ -233,7 +237,7 @@ namespace hgl::ecs
                 const TemplateRenderBinding *binding = template_mat_table
                     ? template_mat_table->FindBinding(ref->GetTemplateID()) : nullptr;
 
-                uint32_t group_table_offset = graph::kModelExpansionInvalidBucketBase;
+                uint32_t group_table_offset = scene::kModelExpansionInvalidBucketBase;
                 if (!route_cache.Resolve(gpu_cull,
                                          pass_index,
                                          ref->GetTemplateID(),
@@ -316,7 +320,7 @@ namespace hgl::ecs
             return true;
         }
 
-        uint32_t GetBatchDispatchMode(const graph::ShaderProgram *program)
+        uint32_t GetBatchDispatchMode(const vk::ShaderProgram *program)
         {
             if (!program)
                 return GPUCullSystem::kBatchDispatchDirect;
@@ -605,7 +609,7 @@ namespace hgl::ecs
     }
 
 
-    graph::BufferManager* RenderBatchPipeline::GetBufferManager() const
+    scene::BufferManager* RenderBatchPipeline::GetBufferManager() const
     {
         // W7：GetGraphicsContext() 已内置 render_ctx fallback
         auto *gc = world ? world->Environment().GetGraphicsContext() : nullptr;
@@ -736,11 +740,11 @@ namespace hgl::ecs
                 prim_item
                     ? prim_item->GetDepthPrepassRole(current_render_pass)
                     : MaterialDepthPrepassRole::None;
-            graph::Pipeline *depth_prepass_pipeline =
+            vk::Pipeline *depth_prepass_pipeline =
                 prim_item
                     ? prim_item->GetDepthPrepassPipeline(current_render_pass)
                     : nullptr;
-            graph::ShaderProgram *depth_prepass_program =
+            vk::ShaderProgram *depth_prepass_program =
                 prim_item
                     ? prim_item->GetDepthPrepassProgram(current_render_pass)
                     : nullptr;
@@ -763,7 +767,7 @@ namespace hgl::ecs
                                          pipeline,
                                          prim_item
                                             ? prim_item->GetPipelineConfig(current_render_pass)
-                                            : graph::mtl::MaterialPipelineConfig{},
+                                            : ::hgl::mtl::MaterialPipelineConfig{},
                                          depth_prepass_pipeline,
                                          depth_prepass_program,
                                          depth_prepass_role,
@@ -1206,7 +1210,7 @@ namespace hgl::ecs
 
         if (world && world->Runner().IsMainFrameTopologyPass())
         {
-            hgl::graph::FrameDebugger::PipelineInspectionSnapshot snapshot{};
+            hgl::vk::FrameDebugger::PipelineInspectionSnapshot snapshot{};
             snapshot.valid = true;
             snapshot.world_id = world->Runner().GetRenderDiagnosticWorldID();
             snapshot.frame_serial = cache.frame_serial;
@@ -1309,10 +1313,10 @@ namespace hgl::ecs
             snapshot.vram_readback_other = cache.vram_readback_other;
 #endif
 
-            hgl::graph::FrameDebugger::HoldPipelineInspection(snapshot);
+            hgl::vk::FrameDebugger::HoldPipelineInspection(snapshot);
 
 #if ULRE_ENABLE_PROFILING
-            hgl::graph::FrameDebugger::CpuProfileSnapshot cpu_profile;
+            hgl::vk::FrameDebugger::CpuProfileSnapshot cpu_profile;
             cpu_profile.valid = true;
             cpu_profile.frame_time_us = FrameProfiler::SumUs();
             cpu_profile.scene_prepass_us = snapshot.scene_prepass_us;
@@ -1339,7 +1343,7 @@ namespace hgl::ecs
             cpu_profile.vram_readback_collect = cache.vram_readback_collect;
             cpu_profile.vram_readback_batch = cache.vram_readback_batch;
             cpu_profile.vram_readback_other = cache.vram_readback_other;
-            hgl::graph::FrameDebugger::SetCpuProfile(cpu_profile);
+            hgl::vk::FrameDebugger::SetCpuProfile(cpu_profile);
 #endif
         }
 #endif

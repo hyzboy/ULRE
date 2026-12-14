@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 /**
  * 环境资产规约（`*.env` 二进制 / `*.env.toml` 文本的字段契约真源）。
  *
@@ -113,7 +115,7 @@
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * 天空外观来源。只决定"默认用哪个几何体"与"默认用哪个天光 provider"，
@@ -249,7 +251,7 @@ namespace hgl::graph
      *
      * 两条互斥的来源：
      *
-     *   · `auto = true`  ⇒ 由 `graph::ComputeSkySH9()` 按**主光源**现算（日落时天光
+     *   · `auto = true`  ⇒ 由 `scene::ComputeSkySH9()` 按**主光源**现算（日落时天光
      *     自己变暖变暗），`bands` 被忽略；
      *   · `auto = false` ⇒ 用 `bands` 里离线算好的系数（必须正好 9 条）。
      *
@@ -398,4 +400,4 @@ namespace hgl::graph
 
     /// 取某技术对应的配置段（schema 2）；未配置返回 nullptr。
     const EnvironmentTechniqueSpec *FindTechniqueSection(const EnvironmentSpec &spec, SkyMode mode);
-}//namespace hgl::graph
+}//namespace hgl::scene

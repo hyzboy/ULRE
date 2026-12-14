@@ -30,8 +30,11 @@
 #include<cmath>
 #include<vector>
 
+
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -327,7 +330,7 @@ public:
             return false;
 
         const AnsiString compute_glsl =
-            mtl::LoadShaderLibrarySourceText(COMPUTE_TRANSFORM_GLSL_RELATIVE_PATH);
+            ::hgl::mtl::LoadShaderLibrarySourceText(COMPUTE_TRANSFORM_GLSL_RELATIVE_PATH);
         if (compute_glsl.IsEmpty())
             return false;
 

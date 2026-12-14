@@ -44,10 +44,14 @@
 #include <cstdint>
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace
 {
     using namespace hgl;
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     int g_failed = 0;
     int g_checks = 0;
@@ -154,25 +158,25 @@ namespace
     };
 
     /// 两张声明的纹理引用行：行距 16B，容量 4（物理 5 行，行 0 恒为零行）。
-    void MakeDefinition(mtl::ResolvedMaterial &definition,
-                        mtl::MaterialTextureReferenceLayout &layout,
+    void MakeDefinition(::hgl::mtl::ResolvedMaterial &definition,
+                        ::hgl::mtl::MaterialTextureReferenceLayout &layout,
                         const char *domain)
     {
-        definition = mtl::ResolvedMaterial{};
+        definition = ::hgl::mtl::ResolvedMaterial{};
         definition.domain_name = domain;
 
-        layout = mtl::MaterialTextureReferenceLayout{};
+        layout = ::hgl::mtl::MaterialTextureReferenceLayout{};
         layout.layout_hash = 0x7A5E11u;
         layout.reference_count = 2;
         layout.row_stride =
-            layout.reference_count * static_cast<uint32_t>(sizeof(mtl::MaterialTextureReference));
+            layout.reference_count * static_cast<uint32_t>(sizeof(::hgl::mtl::MaterialTextureReference));
         layout.max_configuration_count = 4;
     }
 
     void RunBehavior(Fixture &f)
     {
-        mtl::ResolvedMaterial definition;
-        mtl::MaterialTextureReferenceLayout layout;
+        ::hgl::mtl::ResolvedMaterial definition;
+        ::hgl::mtl::MaterialTextureReferenceLayout layout;
         MakeDefinition(definition, layout, "TextureRowEvidence");
 
         MaterialTextureReferencePool pool;
@@ -184,7 +188,7 @@ namespace
         if (!Check(pool.Acquire(a), "TR-0 必须能申请一行配置"))
             return;
 
-        mtl::MaterialTextureReference refs[2] = { {7u, 0u}, {9u, 0u} };
+        ::hgl::mtl::MaterialTextureReference refs[2] = { {7u, 0u}, {9u, 0u} };
         Check(pool.Write(a, refs, 2), "TR-0 整行写入必须成功");
         Check(pool.GetLiveConfigurationCount() == 1, "TR-0 活跃计数必须为 1");
 
@@ -256,7 +260,7 @@ namespace
         Check(!pool.ReferencesTextureHandle(7), "TR-15 收割后旧句柄不得再算引用");
 
         // TR-16 判据按行的**当前内容**：复用行写入新句柄后，旧句柄不再是引用。
-        mtl::MaterialTextureReference reused_refs[2] = { {11u, 0u}, {13u, 0u} };
+        ::hgl::mtl::MaterialTextureReference reused_refs[2] = { {11u, 0u}, {13u, 0u} };
         Check(pool.Write(c, reused_refs, 2), "TR-16 复用行整行写入必须成功");
         Check(pool.ReferencesTextureHandle(11), "TR-16 复用行写入的句柄必须判为引用");
         Check(pool.ReferencesTextureHandle(13), "TR-16 复用行写入的第二个句柄必须判为引用");
@@ -288,8 +292,8 @@ namespace
               "TR-10 收割后活跃数必须下降");
 
         // TR-11 跨池分配拒绝
-        mtl::ResolvedMaterial other_definition;
-        mtl::MaterialTextureReferenceLayout other_layout;
+        ::hgl::mtl::ResolvedMaterial other_definition;
+        ::hgl::mtl::MaterialTextureReferenceLayout other_layout;
         MakeDefinition(other_definition, other_layout, "TextureRowEvidenceOther");
 
         MaterialTextureReferencePool other_pool;

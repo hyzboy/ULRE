@@ -1,8 +1,9 @@
-﻿#include <hgl/mtl/MaterialStageInterface.h>
+#include<hgl/mtl/MtlCompat.h>
+#include <hgl/mtl/MaterialStageInterface.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
-    using namespace hgl::graph::mtl;
+    using namespace hgl::mtl;
     namespace
     {
         bool SetFailure(

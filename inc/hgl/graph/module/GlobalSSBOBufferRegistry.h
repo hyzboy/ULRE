@@ -1,5 +1,9 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/log/Log.h>
 #include <hgl/core/ResourceUnloadAdmission.h>
 #include <hgl/graph/core/AssetAdmissionGate.h>
@@ -24,17 +28,17 @@
 
 #include <hgl/graph/CameraInfo.h>
 #include <hgl/common/RenderOptions.h>
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl
 {
     class ResourceDependencyGraph;
 }//namespace hgl
 
-namespace hgl::graph
+namespace hgl::scene
 {
 
-class DeviceBuffer;
-class IGPUBuffer;
+
 class GlobalSSBOBufferRegistry;
 class GlobalSSBORowRangeLease;
 
@@ -97,19 +101,19 @@ enum class ModelTemplateGeometryBind : uint8_t
  * GlobalSSBODataAccessor —— 全局 SSBO 行的 RAII 访问器。
  *
  * = 通用行租约 ActiveRowLease（关联池 + 申请行号 + 析构自动归还）
- *   + 全局类型与 SSBO 标识（GlobalSSBOType / ssbo_id）。
+ *   + 全局类型与 SSBO 标识（::hgl::scene::GlobalSSBOType / ssbo_id）。
  *
  * 既支持材质字段（PBRSurface / EmissiveSurface / TransmissionSurface），
  * 也支持几何绘制参数（MeshDrawParams）。
  */
 class GlobalSSBODataAccessor : public ActiveRowLease
 {
-    GlobalSSBOType global_ssbo_type = GlobalSSBOType::MeshDrawParams;
+    ::hgl::scene::GlobalSSBOType global_ssbo_type = ::hgl::scene::GlobalSSBOType::MeshDrawParams;
     uint32_t ssbo_id = 0;
 
     GlobalSSBODataAccessor(
         ActiveRowPool *pool,
-        const GlobalSSBOType in_type,
+        const ::hgl::scene::GlobalSSBOType in_type,
         const uint32_t in_ssbo_id)
         : ActiveRowLease(pool)
         , global_ssbo_type(in_type)
@@ -126,7 +130,7 @@ public:
 
     uint32_t GetDataID() const { return GetRowID(); }
     uint32_t GetSSBOId() const { return ssbo_id; }
-    GlobalSSBOType GetGlobalSSBOType() const { return global_ssbo_type; }
+    ::hgl::scene::GlobalSSBOType GetGlobalSSBOType() const { return global_ssbo_type; }
 
     GlobalSSBOBinding GetGlobalSSBOBinding() const
     {
@@ -136,7 +140,7 @@ public:
 
 struct GlobalRowBufferInfo
 {
-    GlobalSSBOType global_ssbo_type = GlobalSSBOType::PBRSurface;
+    ::hgl::scene::GlobalSSBOType global_ssbo_type = ::hgl::scene::GlobalSSBOType::PBRSurface;
     void *cpu_base = nullptr;
     uint64_t gpu_base = 0;
     uint32_t row_bytes = 0;
@@ -189,7 +193,7 @@ private:
     /// 退休闸门（必须先于 pools 声明：池持有它的裸指针）。见类注释「退休闸门」。
     AssetAdmissionGate retire_gate;
 
-    ActiveRowPool pools[GlobalSSBOTypeCount];
+    ActiveRowPool pools[::hgl::scene::GlobalSSBOTypeCount];
     DeviceBuffer *global_addresses_table_buffer = nullptr;
     StructView<GlobalAddresses> *global_addresses_table = nullptr;
     uint64_t      global_addresses_addr = 0;      ///< 表**第 0 槽**基址；第 n 槽 = 基址 + n*槽步长
@@ -204,7 +208,7 @@ private:
     /// P4 诊断快照注册 id（DebugBridge 关闭时恒为 0）。设备级全局资源 ⇒ owner_world=0。
     /// Release 时**先注销再释放缓冲**，避免能力表/快照持有悬空 buffer 指针；注册/注销
     /// 均在渲染线程（见 DebugCaptureQueue 生命周期契约）。
-    uint64_t pool_capture_ids[GlobalSSBOTypeCount]{};
+    uint64_t pool_capture_ids[::hgl::scene::GlobalSSBOTypeCount]{};
     uint64_t global_addresses_capture_id = 0;
 
     /// CPU 侧镜像：全局字段（所有帧槽相同）+ 每帧槽字段（sky / viewport / shadow 地址）。
@@ -396,21 +400,21 @@ public:
      */
     uint32_t CollectRetiredRowPools(uint64_t completed_epoch, uint32_t max_rows = UINT32_MAX);
 
-    ActiveRowPool *GetPool(GlobalSSBOType type)
+    ActiveRowPool *GetPool(::hgl::scene::GlobalSSBOType type)
     {
         if (!IsGlobalSSBOType(type))
             return nullptr;
         return &pools[static_cast<uint32_t>(type)];
     }
 
-    const ActiveRowPool *GetPool(GlobalSSBOType type) const
+    const ActiveRowPool *GetPool(::hgl::scene::GlobalSSBOType type) const
     {
         if (!IsGlobalSSBOType(type))
             return nullptr;
         return &pools[static_cast<uint32_t>(type)];
     }
 
-    uint64_t GetGPUBase(GlobalSSBOType type) const
+    uint64_t GetGPUBase(::hgl::scene::GlobalSSBOType type) const
     {
         const auto *pool = GetPool(type);
         return pool ? pool->GetGPUBase() : 0;
@@ -431,7 +435,7 @@ public:
     /// 调色板地址（BDA）：内容长期有效，地址只在 buffer 重建时才变（当前实现不重建）。
     void UpdateColorPaletteAddress(uint64_t addr_color_palette);
 
-    uint32_t Acquire(GlobalSSBOType type)
+    uint32_t Acquire(::hgl::scene::GlobalSSBOType type)
     {
         auto *pool = GetPool(type);
         if (!pool)
@@ -442,7 +446,7 @@ public:
             return id;
 
         // 模板行：登记代际身份（P2-3）。同一行号被复用时旧句柄必然失效。
-        if (type == GlobalSSBOType::ModelTemplatePool)
+        if (type == ::hgl::scene::GlobalSSBOType::ModelTemplatePool)
         {
             auto *slot = model_template_slot_store.Create();
             if (!slot)
@@ -476,7 +480,7 @@ public:
     /// 归还单行。退休未开闸时由池转为 pin（行保持占用、计入退休拒绝），
     /// 返回 true 只表示「归还已受理」。
     /// `ready_epoch` 有限 ⇒ 有界退休（见 `ActiveRowPool::Release`），与闸门开启状态无关。
-    bool ReleaseID(GlobalSSBOType type, uint32_t id, uint64_t ready_epoch = UINT64_MAX)
+    bool ReleaseID(::hgl::scene::GlobalSSBOType type, uint32_t id, uint64_t ready_epoch = UINT64_MAX)
     {
         auto *pool = GetPool(type);
         if (!pool)
@@ -489,7 +493,7 @@ public:
         //
         // c44b：发布态是**独立**判据 —— 「此刻恰好没有份额」不等于「从未发布」，
         // 绑定表仍可能在引用这一行。
-        if (type == GlobalSSBOType::ModelTemplatePool
+        if (type == ::hgl::scene::GlobalSSBOType::ModelTemplatePool
          && IsModelTemplatePublished(id))
         {
             GLogError(u8"[GlobalSSBOBufferRegistry] ReleaseID 被拒绝：模板行 %u 已发布"
@@ -497,7 +501,7 @@ public:
             return false;
         }
 
-        if (type == GlobalSSBOType::ModelTemplatePool
+        if (type == ::hgl::scene::GlobalSSBOType::ModelTemplatePool
          && ModelTemplateHasShares(GetModelTemplateHandle(id)))
         {
             GLogError(u8"[GlobalSSBOBufferRegistry] ReleaseID 被拒绝：模板行 %u 仍有消费者份额"
@@ -511,7 +515,7 @@ public:
 
         // 模板行：让该行号对应的句柄立即失效（P2-3）。先失效、后销毁载荷 ——
         // 反过来的话，释放与消费方一次 Resolve 之间会出现「句柄有效、对象已没了」。
-        if (type == GlobalSSBOType::ModelTemplatePool)
+        if (type == ::hgl::scene::GlobalSSBOType::ModelTemplatePool)
             InvalidateModelTemplateIdentity(id);
 
         return true;
@@ -526,7 +530,7 @@ public:
     /// 追平水印后才真正清零复用 —— 旧句柄在此期间恒不可解析，杜绝行号 ABA。
     bool RetireModelTemplateDeferred(uint32_t template_id, uint64_t ready_epoch, const void *owner)
     {
-        auto *pool = GetPool(GlobalSSBOType::ModelTemplatePool);
+        auto *pool = GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
         if (!pool)
             return false;
 
@@ -683,7 +687,7 @@ public:
         {
             PendingModelTemplateRetire rec = pending_model_template_retires_[i];
 
-            auto *parts = GetPool(GlobalSSBOType::ModelPartPool);
+            auto *parts = GetPool(::hgl::scene::GlobalSSBOType::ModelPartPool);
 
             if (!parts)
                 continue;                       // 池不在 ⇒ 责任保留，等可推进时再试
@@ -791,7 +795,7 @@ public:
         return true;
     }
 
-    bool Write(GlobalSSBOType type, uint32_t id, const void *data, uint32_t bytes)
+    bool Write(::hgl::scene::GlobalSSBOType type, uint32_t id, const void *data, uint32_t bytes)
     {
         auto *pool = GetPool(type);
         if (!pool || !data || bytes == 0)
@@ -804,7 +808,7 @@ public:
         // 模板行代际戳（rh5-cull-history）：所有模板行写入都在此唯一收口盖写，
         // 调用方新构造 / 读改写都不需要（也不应该）自己维护该字段。身份已失效
         // （退休窗口内）或未登记时盖 0，消费侧的 epoch 锚定据此保守失效。
-        if (type == GlobalSSBOType::ModelTemplatePool
+        if (type == ::hgl::scene::GlobalSSBOType::ModelTemplatePool
             && bytes == sizeof(ssbo::ModelTemplateRow))
         {
             static_cast<ssbo::ModelTemplateRow *>(dst)->template_generation =
@@ -815,12 +819,12 @@ public:
     }
 
     template<typename T>
-    bool Write(GlobalSSBOType type, uint32_t id, const T &val)
+    bool Write(::hgl::scene::GlobalSSBOType type, uint32_t id, const T &val)
     {
         return Write(type, id, &val, sizeof(T));
     }
 
-    bool IsActive(GlobalSSBOType type, uint32_t id) const
+    bool IsActive(::hgl::scene::GlobalSSBOType type, uint32_t id) const
     {
         const auto *pool = GetPool(type);
         return pool ? pool->IsActive(id) : false;
@@ -911,7 +915,7 @@ public:
     // 行号，块内第 i 行 ⇒ 池行号 `first + i`（调用方不需要持有行号表）。
 
     /// 申请 count 行连续区间，返回首行号；失败返回 InvalidRowID（全有或全无）。
-    uint32_t AcquireRowRange(GlobalSSBOType type, uint32_t count)
+    uint32_t AcquireRowRange(::hgl::scene::GlobalSSBOType type, uint32_t count)
     {
         auto *pool = GetPool(type);
         return pool ? pool->AcquireRun(count) : ActiveRowPool::InvalidRowID;
@@ -919,7 +923,7 @@ public:
 
     /// 归还连续区间。退休未开闸时逐行转为 pin（见 ActiveRowPool::ReleaseRun）。
     /// `ready_epoch` 有限 ⇒ 有界退休（同上），与闸门开启状态无关。
-    bool ReleaseRowRange(GlobalSSBOType type, uint32_t first, uint32_t count,
+    bool ReleaseRowRange(::hgl::scene::GlobalSSBOType type, uint32_t first, uint32_t count,
                          uint64_t ready_epoch = UINT64_MAX)
     {
         auto *pool = GetPool(type);
@@ -939,7 +943,7 @@ public:
      * 与 `RetireRowRangeByEvidence` 的区别：后者取逐行触碰记账的最大值，任一行未记账
      * 就整段退回 pin；本入口由调用方直接给出提交序号换算的阈值，不依赖触碰记账接线。
      */
-    bool RetireRowRangeBounded(GlobalSSBOType type, uint32_t first, uint32_t count, uint64_t ready_epoch)
+    bool RetireRowRangeBounded(::hgl::scene::GlobalSSBOType type, uint32_t first, uint32_t count, uint64_t ready_epoch)
     {
         const uint64_t epoch = (ready_epoch > 0ull && ready_epoch != UINT64_MAX)
                                  ? ready_epoch
@@ -956,7 +960,7 @@ public:
      *
      * 写行与记账必须在同一线程（与 `Write`/`CommitRow` 同规格）。
      */
-    uint32_t StampRowRangeTouch(GlobalSSBOType type, uint32_t first, uint32_t count, uint64_t serial)
+    uint32_t StampRowRangeTouch(::hgl::scene::GlobalSSBOType type, uint32_t first, uint32_t count, uint64_t serial)
     {
         auto *pool = GetPool(type);
         return pool ? pool->StampRangeTouch(first, count, serial) : 0u;
@@ -969,7 +973,7 @@ public:
      * 有界阈值与闸门开启状态**无关**：只要注册表持有退休闸门（创建即有），
      * 有限阈值就能受理，回收由 `CollectRetiredRowPools(已证明完成水位)` 放行。
      */
-    bool RetireRowRangeByEvidence(GlobalSSBOType type, uint32_t first, uint32_t count)
+    bool RetireRowRangeByEvidence(::hgl::scene::GlobalSSBOType type, uint32_t first, uint32_t count)
     {
         auto *pool = GetPool(type);
         return pool ? pool->ReleaseRunByEvidence(first, count) : false;
@@ -998,7 +1002,7 @@ public:
         if (row == ssbo::kInstanceCustomDataNone)
             return false;
 
-        const ActiveRowPool *pool = GetPool(GlobalSSBOType::InstanceCustomDataPool);
+        const ActiveRowPool *pool = GetPool(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
 
         if (!pool || !pool->IsReady())
             return false;
@@ -1032,7 +1036,7 @@ public:
         if (!IsCustomDataRowUsable(row))
             return false;
 
-        return RetireRowRangeBounded(GlobalSSBOType::InstanceCustomDataPool, row, 1u,
+        return RetireRowRangeBounded(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool, row, 1u,
                                     CustomDataRowRetireEpoch(submit_serial));
     }
 
@@ -1050,7 +1054,7 @@ public:
      *
      * 类型无池、池未就绪、越界、非活跃（含已挂起延迟回收）⇒ false。
      */
-    bool IsRowLive(GlobalSSBOType type, uint32_t row) const
+    bool IsRowLive(::hgl::scene::GlobalSSBOType type, uint32_t row) const
     {
         if (row == ActiveRowPool::InvalidRowID)
             return false;
@@ -1067,7 +1071,7 @@ public:
     }
 
     /// 把 count 行原始字节写入区间起点，并整段标脏（一次 MarkDirty，不是 count 次）。
-    bool WriteRowRange(GlobalSSBOType type, uint32_t first, const void *data, uint32_t count)
+    bool WriteRowRange(::hgl::scene::GlobalSSBOType type, uint32_t first, const void *data, uint32_t count)
     {
         auto *pool = GetPool(type);
         if (!pool || !data || count == 0)
@@ -1087,7 +1091,7 @@ public:
 
     /// 类型化批量写：行宽必须与 T 完全一致（否则跨池强转 = 静默写坏相邻行）。
     template<typename T>
-    bool WriteRowRange(GlobalSSBOType type, uint32_t first, const T *rows, uint32_t count)
+    bool WriteRowRange(::hgl::scene::GlobalSSBOType type, uint32_t first, const T *rows, uint32_t count)
     {
         // 块视图的行指针是 `const uint8 *`。若让它悄悄绑到这个模板，T 会被推成 uint8，
         // 而行距检查必然失败 —— 那是运行期才能发现的蠢错，这里直接变成编译期错误。
@@ -1109,7 +1113,7 @@ public:
     }
 
     /// RAII 版本：拿到即占用，离开作用域整段归还。
-    GlobalSSBORowRangeLease AcquireRowRangeLease(GlobalSSBOType type, uint32_t count);
+    GlobalSSBORowRangeLease AcquireRowRangeLease(::hgl::scene::GlobalSSBOType type, uint32_t count);
 
     /**
      * @brief 把一个物理数据块整块上传：申请区间 → 校验行宽 → 整段拷贝 → 整段标脏。
@@ -1117,28 +1121,28 @@ public:
      * 「文件里的数据块」和「池里的行」之间唯一的口径检查点：块的 `type` 决定进哪个池，
      * 块的 `row_bytes` 必须等于池行宽。任何一项不符都不写，避免按错误行距铺满整池。
      */
-    bool UploadMaterialDataBlock(const mtl::MaterialDataBlockView &view,
+    bool UploadMaterialDataBlock(const ::hgl::mtl::MaterialDataBlockView &view,
                                  GlobalSSBORowRangeLease &out_lease);
 
-    DeviceBuffer *GetBuffer(GlobalSSBOType type) const
+    DeviceBuffer *GetBuffer(::hgl::scene::GlobalSSBOType type) const
     {
         const auto *pool = GetPool(type);
         return pool ? pool->GetBuffer() : nullptr;
     }
 
-    uint32_t GetCapacity(GlobalSSBOType type) const
+    uint32_t GetCapacity(::hgl::scene::GlobalSSBOType type) const
     {
         const auto *pool = GetPool(type);
         return pool ? pool->GetRowCapacity() : 0;
     }
 
-    uint32_t GetActiveCount(GlobalSSBOType type) const
+    uint32_t GetActiveCount(::hgl::scene::GlobalSSBOType type) const
     {
         const auto *pool = GetPool(type);
         return pool ? pool->GetActiveCount() : 0;
     }
 
-    GlobalSSBODataAccessor GetAccessor(GlobalSSBOType type)
+    GlobalSSBODataAccessor GetAccessor(::hgl::scene::GlobalSSBOType type)
     {
         auto *pool = GetPool(type);
         if (!initialized || !pool || !pool->IsReady() || pool->GetSSBOId() == 0)
@@ -1185,14 +1189,14 @@ public:
     static constexpr float kAlwaysVisibleRadius = -1.0f;
 
     /// 写一行 GeometryAABB（id 必须来自 MeshDrawParams 池；越界/行未激活返回 false）
-    bool WriteGeometryAABB(uint32_t id,const mtl::GeometryAABB &aabb);
+    bool WriteGeometryAABB(uint32_t id,const ::hgl::mtl::GeometryAABB &aabb);
 
     /// 读一行 GeometryAABB（CPU 侧；未初始化或越界返回 nullptr）
     /// 泛型类型化行读口：越界 / 池未建 / **行宽与 T 不符** ⇒ nullptr（不越界、不跨池强转）。
     /// 与既有三个专用读口同语义：**不做 IsActive 校验**（行池预分配；「未授权」由行 0 哨兵
     /// 与 `authored_flags` 表达，读取未激活行得到的是该行初值/残留，不会崩）。
     template<typename T>
-    const T *GetTypedRow(GlobalSSBOType type, uint32_t row_id) const
+    const T *GetTypedRow(::hgl::scene::GlobalSSBOType type, uint32_t row_id) const
     {
         const ActiveRowPool *pool = GetPool(type);
 
@@ -1202,51 +1206,51 @@ public:
         return static_cast<const T *>(pool->RowCPU(row_id));
     }
 
-    const mtl::GeometryAABB *GetGeometryAABB(uint32_t id) const;
+    const ::hgl::mtl::GeometryAABB *GetGeometryAABB(uint32_t id) const;
 
     /// 读一行 MeshDrawParams（CPU 侧，行号 = geometry_id）。
     /// B3-iii：CPU 侧组 ICB / 批聚簇键一律改读这一行（"CPU 也以这套数据跑"），
     /// 不再依赖每实体那份 `GeometryDataBuffer` / `GeometryDrawRange` CPU 副本。
-    const mtl::MeshDrawParams *GetMeshDrawParamsRow(uint32_t geometry_id) const;
+    const ::hgl::mtl::MeshDrawParams *GetMeshDrawParamsRow(uint32_t geometry_id) const;
 
     // ---- MeshDrawParams 便捷接口（平滑过渡 GlobalSSBOBufferRegistry） ----
 
-    uint32_t Acquire(const mtl::MeshDrawParams &params)
+    uint32_t Acquire(const ::hgl::mtl::MeshDrawParams &params)
     {
-        uint32_t id = Acquire(GlobalSSBOType::MeshDrawParams);
+        uint32_t id = Acquire(::hgl::scene::GlobalSSBOType::MeshDrawParams);
         if (id != ActiveRowPool::InvalidRowID)
-            Write(GlobalSSBOType::MeshDrawParams, id, params);
+            Write(::hgl::scene::GlobalSSBOType::MeshDrawParams, id, params);
         return id;
     }
 
-    bool Write(uint32_t id, const mtl::MeshDrawParams &params)
+    bool Write(uint32_t id, const ::hgl::mtl::MeshDrawParams &params)
     {
-        return Write(GlobalSSBOType::MeshDrawParams, id, params);
+        return Write(::hgl::scene::GlobalSSBOType::MeshDrawParams, id, params);
     }
 
     bool ReleaseID(uint32_t id, uint64_t ready_epoch = UINT64_MAX)
     {
-        return ReleaseID(GlobalSSBOType::MeshDrawParams, id, ready_epoch);
+        return ReleaseID(::hgl::scene::GlobalSSBOType::MeshDrawParams, id, ready_epoch);
     }
 
     uint64_t GetMeshDrawParamsGPUBase() const
     {
-        return GetGPUBase(GlobalSSBOType::MeshDrawParams);
+        return GetGPUBase(::hgl::scene::GlobalSSBOType::MeshDrawParams);
     }
 
     uint64_t GetRowGPU(uint32_t id) const
     {
-        const auto *pool = GetPool(GlobalSSBOType::MeshDrawParams);
+        const auto *pool = GetPool(::hgl::scene::GlobalSSBOType::MeshDrawParams);
         return pool ? pool->RowGPU(id) : 0;
     }
 
     DeviceBuffer *GetMeshDrawParamsBuffer() const
     {
-        return GetBuffer(GlobalSSBOType::MeshDrawParams);
+        return GetBuffer(::hgl::scene::GlobalSSBOType::MeshDrawParams);
     }
 
     // 相机行**已下沉世界级**（`CameraInfoStorage`，16 槽 × HGL_FRAME_SLOT_TOTAL 帧槽，0 号槽=本世界默认相机）：
-    // 本 registry 不再持有 `GlobalSSBOType::CameraInfo` 行池、全局相机号位图与 8 相机上限
+    // 本 registry 不再持有 `::hgl::scene::GlobalSSBOType::CameraInfo` 行池、全局相机号位图与 8 相机上限
     // （定稿见 doc/world-addresses-and-camera-model-plan.md §2；旧 API AcquireCamera / ReleaseCamera /
     //  CameraRow / WriteCameraRow / WriteCamera 已随之下线，改由 `CameraInfoStorage` 承担）。
 
@@ -1256,9 +1260,9 @@ public:
     {
         uint64_t total = 0;
 
-        for (uint32_t i = 0; i < GlobalSSBOTypeCount; ++i)
+        for (uint32_t i = 0; i < ::hgl::scene::GlobalSSBOTypeCount; ++i)
         {
-            const auto *pool = GetPool(static_cast<GlobalSSBOType>(i));
+            const auto *pool = GetPool(static_cast<::hgl::scene::GlobalSSBOType>(i));
 
             if (pool)
                 total += pool->GetCommitRejectCount();
@@ -1282,12 +1286,12 @@ public:
 class GlobalSSBORowRangeLease
 {
     GlobalSSBOBufferRegistry *registry = nullptr;
-    GlobalSSBOType type = GlobalSSBOType::PBRSurface;
+    ::hgl::scene::GlobalSSBOType type = ::hgl::scene::GlobalSSBOType::PBRSurface;
     uint32_t first = ActiveRowPool::InvalidRowID;
     uint32_t count = 0;
 
     GlobalSSBORowRangeLease(GlobalSSBOBufferRegistry *in_registry,
-                            const GlobalSSBOType in_type,
+                            const ::hgl::scene::GlobalSSBOType in_type,
                             const uint32_t in_first,
                             const uint32_t in_count)
         : registry(in_registry)
@@ -1340,7 +1344,7 @@ public:
     uint32_t GetRowCount() const { return count; }
     uint32_t GetLastRow() const { return IsValid() ? first + count - 1 : ActiveRowPool::InvalidRowID; }
 
-    GlobalSSBOType GetGlobalSSBOType() const { return type; }
+    ::hgl::scene::GlobalSSBOType GetGlobalSSBOType() const { return type; }
 
     uint32_t GetSSBOId() const
     {
@@ -1427,7 +1431,7 @@ public:
     }
 };
 
-inline GlobalSSBORowRangeLease GlobalSSBOBufferRegistry::AcquireRowRangeLease(const GlobalSSBOType type,
+inline GlobalSSBORowRangeLease GlobalSSBOBufferRegistry::AcquireRowRangeLease(const ::hgl::scene::GlobalSSBOType type,
                                                                              const uint32_t count)
 {
     const uint32_t first = AcquireRowRange(type, count);
@@ -1444,8 +1448,8 @@ inline GlobalSSBORowRangeLease GlobalSSBOBufferRegistry::AcquireRowRangeLease(co
 
 inline GlobalSSBORowRangeLease GlobalSSBOBufferRegistry::AcquireCustomDataRow()
 {
-    return AcquireRowRangeLease(GlobalSSBOType::InstanceCustomDataPool, 1);
+    return AcquireRowRangeLease(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool, 1);
 }
 
 
-} // namespace hgl::graph
+} // namespace hgl::scene

@@ -6,8 +6,9 @@
 #include<hgl/log/Log.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include"BufferPolicyResolve.h"
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 VAB *VulkanDevice::CreateVAB(VkFormat format,uint32_t count,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
 {
@@ -168,4 +169,4 @@ VAB *VulkanDevice::CreateVAB(const ObjectNameBuilder &name,
     return AdmitBufferPayload(vab, name, loc);
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

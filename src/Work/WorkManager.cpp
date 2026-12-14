@@ -107,4 +107,4 @@ namespace hgl
         cur_work_object = nullptr;
         UnbindAppExitTarget(wo);
     }
-}//namespace hgl
+}//namespace hgl::app

@@ -25,12 +25,14 @@
 
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
 using namespace hgl;
 
-namespace mtl = hgl::graph::mtl;
-using hgl::graph::GlobalSSBOBinding;
-using hgl::graph::GlobalSSBOType;
-using hgl::graph::ActiveRowPool;
+namespace mtl = hgl::mtl;
+using hgl::scene::GlobalSSBOBinding;
+using hgl::scene::GlobalSSBOType;
+using hgl::vk::ActiveRowPool;
 
 namespace
 {
@@ -100,7 +102,7 @@ roughness = 0.20
 
         // 模拟上传后的形态（ssbo_id 与行号都由池给出）：同一个组合表达式必须合法。
         GlobalSSBOBinding uploaded{};
-        uploaded.ssbo_type  = GlobalSSBOType::PBRSurface;
+        uploaded.ssbo_type  = ::hgl::scene::GlobalSSBOType::PBRSurface;
         uploaded.ssbo_id    = 1;
         uploaded.data_index = 7;
 

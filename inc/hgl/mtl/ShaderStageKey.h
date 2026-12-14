@@ -1,6 +1,8 @@
 ﻿#pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/CoreType.h>
 #include <hgl/asset/AssetAnnotation.h>
@@ -9,7 +11,7 @@ namespace hgl::graph::mtl {}
 #include <hgl/util/hash/FNV1a.h>
 #include <cstdint>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /// 一个 stage 的缓存身份 = 它**实际吃进去的全部输入** + 编译器 profile。
     ///

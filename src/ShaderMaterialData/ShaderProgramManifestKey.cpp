@@ -4,7 +4,9 @@
 #include <hgl/mtl/MaterialTextureProjection.h>
 #include <hgl/util/hash/FNV1a.h>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     uint64 ComputeMaterialProgramManifestKey(
         const ResolvedMaterial &definition,
@@ -72,4 +74,4 @@ namespace hgl::graph::mtl
 
         return h;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

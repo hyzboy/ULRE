@@ -96,8 +96,9 @@
 #include<glm/gtc/quaternion.hpp>
 #include<cstdlib>     // getenv / atoi
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -118,8 +119,8 @@ namespace
     static_assert(kCaseColumns * kCaseRows == kCaseCount, "列 × 行必须等于示例数量");
 
     /// 领域名解析失败时写入的越界枚举值：引擎按下标取契约必定失败 ⇒ UnknownMaterialDomain。
-    constexpr graph::mtl::MaterialDomain kUnresolvableMaterialDomain =
-        static_cast<graph::mtl::MaterialDomain>(255);
+    constexpr ::hgl::mtl::MaterialDomain kUnresolvableMaterialDomain =
+        static_cast<::hgl::mtl::MaterialDomain>(255);
 
     /// 每个演示例子的说明（只用于日志对照表）。
     struct ErrorCaseDesc
@@ -226,10 +227,10 @@ private:
     hgl::ecs::ECSContext *ecs_context = nullptr;
 
     Geometry *     geoms[kCaseCount]   = {};
-    graph::mtl::MaterialRecipe recipes[kCaseCount] = {};
+    ::hgl::mtl::MaterialRecipe recipes[kCaseCount] = {};
     PrimitiveAsset assets[kCaseCount]  = {};
 
-    graph::GlobalSSBOBinding material_data_ssbo_accessor{};
+    scene::GlobalSSBOBinding material_data_ssbo_accessor{};
 
     uint32_t exit_frames = 0;
     uint32_t frame_seen  = 0;
@@ -301,19 +302,19 @@ private:
             return;
         }
 
-        graph::mtl::MaterialRecipe & recipe = recipes[index];
+        ::hgl::mtl::MaterialRecipe & recipe = recipes[index];
 
         recipe.recipe_name = desc.recipe_name;
-        recipe.render_state_overrides.pipeline_config = mtl::MakeSolid3DConfig();
+        recipe.render_state_overrides.pipeline_config = ::hgl::mtl::MakeSolid3DConfig();
 
         // #01：配方存在但不声明领域 ⇒ 无契约 ⇒ MissingMaterialSource。
         // #03~#05：领域名解析失败时故意写入**越界枚举值**，等价于「引用了不存在的领域」，
         //           引擎按下标取契约必定失败 ⇒ UnknownMaterialDomain。
         if (desc.domain_name && desc.domain_name[0])
         {
-            graph::mtl::MaterialDomain domain = graph::mtl::MaterialDomain::Custom;
+            ::hgl::mtl::MaterialDomain domain = ::hgl::mtl::MaterialDomain::Custom;
 
-            if (!graph::mtl::ParseMaterialDomain(desc.domain_name, domain))
+            if (!::hgl::mtl::ParseMaterialDomain(desc.domain_name, domain))
                 domain = kUnresolvableMaterialDomain;
 
             recipe.domain = domain;
@@ -428,7 +429,7 @@ private:
         }
 
         GLogInfo(u8"[MaterialErrorFallback] 回退规则表（%u 种错误）见 inc/hgl/mtl/MaterialRecipe.h:"
-                 u8"kFallbackMaterialRules", graph::mtl::MATERIAL_ERROR_KIND_COUNT);
+                 u8"kFallbackMaterialRules", ::hgl::mtl::MATERIAL_ERROR_KIND_COUNT);
     }
 
 public:

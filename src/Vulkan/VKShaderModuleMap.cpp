@@ -1,7 +1,8 @@
 ﻿#include<hgl/vk/VKShaderModuleMap.h>
 #include<hgl/vk/VKShaderModule.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 bool ShaderModuleMap::Add(const ShaderModule *sm)
 {
     if(!sm)return(false);
@@ -12,4 +13,4 @@ bool ShaderModuleMap::Add(const ShaderModule *sm)
 
     return UnorderedMap<VkShaderStageFlagBits,const ShaderModule *>::Add(stage,sm);
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

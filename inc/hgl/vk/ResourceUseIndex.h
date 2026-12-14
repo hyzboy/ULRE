@@ -39,8 +39,9 @@
 #include <hgl/sync/Atomic.h>
 #include <hgl/time/Time.h>
 #include <hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     class ResourceUseSet;
     class ResourceUseIndexAccess;
@@ -922,4 +923,6 @@ namespace hgl::graph
 
         index = nullptr;
     }
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

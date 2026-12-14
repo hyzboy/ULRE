@@ -12,6 +12,10 @@
 #include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace hgl::ecs
 {
     using namespace hgl::ecs::detail::render_collect;
@@ -23,7 +27,7 @@ namespace hgl::ecs
                                                       uint64_t &shadow_pass_idsum)
     {
         const auto *model_ref = entity->GetComponent<GPUModelRefComponent>();
-        if (!model_ref || model_ref->GetTemplateID() == graph::ssbo::kInvalidModelTemplateID)
+        if (!model_ref || model_ref->GetTemplateID() == scene::ssbo::kInvalidModelTemplateID)
             return false;
 
         auto &cache = world->Runner().FrameCache();
@@ -96,7 +100,7 @@ namespace hgl::ecs
             }
 
             graph::PrimitiveType primitive_type;
-            const graph::GeometryVertexFormat *vertex_format = grp_desc.vertex_format;
+            const scene::GeometryVertexFormat *vertex_format = grp_desc.vertex_format;
             if (!ResolveTemplateGroupBuildInputs(
                     world, grp_desc.slot_geometry, vertex_format))
                 GetPrimitiveProgramBuildInputs(entity, primitive_type, vertex_format);
@@ -104,7 +108,7 @@ namespace hgl::ecs
             if (!shadow_pass
                 && grp_desc.primitive_type == graph::PrimitiveType::Triangles)
                 use_meshlet_task_pipeline = grp_desc.HasCompleteMeshletData();
-            graph::ShaderProgram *program = EnsureTemplateGroupProgram(
+            vk::ShaderProgram *program = EnsureTemplateGroupProgram(
                 world, variant_table, runtime_table, row_id, shadow_pass,
                 grp_desc.primitive_type, vertex_format,
                 use_meshlet_task_pipeline);
@@ -114,13 +118,13 @@ namespace hgl::ecs
                 continue;
             }
 
-            graph::mtl::MaterialRecipe effective_recipe = shadow_pass
+            ::hgl::mtl::MaterialRecipe effective_recipe = shadow_pass
                 ? row->shadow_cached_normalized_recipe : row->cached_effective_recipe;
             if (!shadow_pass && row->recipe_hash == row->cached_effective_recipe_hash)
                 effective_recipe = row->cached_normalized_recipe;
 
-            graph::mtl::MaterialPipelineConfig pipeline_config{};
-            graph::Pipeline *pipeline = render_pass->CreatePipeline(program, effective_recipe, &pipeline_config);
+            ::hgl::mtl::MaterialPipelineConfig pipeline_config{};
+            vk::Pipeline *pipeline = render_pass->CreatePipeline(program, effective_recipe, &pipeline_config);
             if (!pipeline)
             {
                 drop_group(g, "TemplatePipelineUnavailable", "Template group pipeline could not be resolved");
@@ -129,8 +133,8 @@ namespace hgl::ecs
 
             DepthPrepassPipeline depth_prepass;
             MaterialDepthPrepassRole depth_role = MaterialDepthPrepassRole::None;
-            graph::mtl::MaterialPipelineConfig depth_source_config{};
-            graph::ShaderProgram *depth_shadow_program = nullptr;
+            ::hgl::mtl::MaterialPipelineConfig depth_source_config{};
+            vk::ShaderProgram *depth_shadow_program = nullptr;
             if(!shadow_pass
                 && ClassifyDepthPrepassRole(
                     effective_recipe,grp_desc.primitive_type,

@@ -11,8 +11,8 @@ namespace hgl::ecs
 
     // 天空模式与 LDR 策略的**唯一定义**在环境资产规约里（`*.env.toml` 要按名写出它们），
     // 这里只做转出，避免同一个枚举出现两份定义、两份拼写表。
-    using graph::SkyMode;
-    using graph::SkyAmbientLDR;
+    using scene::SkyMode;
+    using scene::SkyAmbientLDR;
 
     /**
      * 天空**技术档位**（画质选择的输入，不是资产内容）。
@@ -122,7 +122,7 @@ namespace hgl::ecs
         Vector4f sh[9] = {};
 
         /**
-         * 是否由 `EnvironmentSystem` 用**解析合成器**（`graph::ComputeSkySH9`）生成 SH9。
+         * 是否由 `EnvironmentSystem` 用**解析合成器**（`scene::ComputeSkySH9`）生成 SH9。
          *
          * 打开后，即使一张 IBL 贴图都没烘焙，场景也有与太阳方向物理一致的低频天光：
          * 天空被建模成「天顶→地平线线性渐变 + 下半球地面色 + 太阳方向辐照度」，
@@ -134,7 +134,7 @@ namespace hgl::ecs
         bool sh_track_sun = true;
 
         /// 解析合成参数。三段色的**亮度量级**、`exposure` 都在这里调。
-        graph::SkySH9Params sh_params;
+        scene::SkySH9Params sh_params;
 
         /// 太阳辐照度标定：`sun_irradiance = 主光强度 × 本值`；0 = 天光不含太阳项。
         float sh_sun_irradiance_scale = 0.35f;
@@ -201,6 +201,6 @@ namespace hgl::ecs
      * 资产里没配该技术段时得到一个"干净的空形态"（无 recipe / 无 IBL 贴图），
      * 由调用方决定回退 —— 数据层不猜。
      */
-    void ApplyEnvironmentSpec(const graph::EnvironmentSpec &spec, SkyEnvironmentConfig &cfg,
+    void ApplyEnvironmentSpec(const scene::EnvironmentSpec &spec, SkyEnvironmentConfig &cfg,
                               SkyTechnique technique = SkyTechnique::Default);
 }//namespace hgl::ecs

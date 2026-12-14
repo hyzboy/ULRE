@@ -4,12 +4,13 @@
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/type/String.h>
 #include<cstdint>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    class Texture;
     class TextureAsset;
 }
+
 
 namespace hgl::ecs
 {

@@ -1,11 +1,13 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/math/Vector.h>
 #include <hgl/math/Matrix.h>
 #include <hgl/graph/ubo/ShadowInfo.h>
 #include <hgl/graph/camera/Camera.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     using namespace math;
 

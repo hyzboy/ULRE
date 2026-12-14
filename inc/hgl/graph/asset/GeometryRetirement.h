@@ -1,8 +1,12 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/type/ValueArray.h>
 #include<hgl/graph/geo/VKGeometry.h>
 #include<hgl/vk/VKSubmissionToken.h>
+
+#include<hgl/vk/VkFwd.h>
 
 /**
  * GeometryRetirement —— Geometry 的**退休记录**与分步归还（批次 R4 ③④）。
@@ -34,7 +38,7 @@
  * 记录本身是 POD（无字符串、无智能指针、无非平凡析构），因此可以放进 `hgl::ValueArray`。
  * 拒绝原因等字符串只在受理点用于日志，不进入记录。
  */
-namespace hgl::graph
+namespace hgl::scene
 {
 
 class GeometryAsset;
@@ -344,4 +348,4 @@ inline bool GeometryRetireIsPermanentlyPinned(const GeometryRetireRecord &record
     return GeometryRetireGate::PoolMissing == gate || GeometryRetireGate::PoolStale == gate;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

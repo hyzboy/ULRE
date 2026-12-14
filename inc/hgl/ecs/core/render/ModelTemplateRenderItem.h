@@ -1,15 +1,12 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/ecs/core/render/PrimitiveRenderItem.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include <hgl/mtl/PipelineConfig.h>
-
-namespace hgl::graph
-{
-    class Pipeline;
-    class RenderPass;
-}
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl::ecs
 {
@@ -25,7 +22,7 @@ namespace hgl::ecs
     private:
         uint32_t shading_group = 0;
         uint32_t template_id = 0;
-        graph::RenderPass *cached_pass = nullptr;
+        vk::RenderPass *cached_pass = nullptr;
 
     public:
         ModelTemplateRenderItem(
@@ -34,7 +31,7 @@ namespace hgl::ecs
             MaterialRuntimeRowID mat_row,
             uint32_t group_idx,
             uint32_t t_id,
-            graph::RenderPass *pass,
+            vk::RenderPass *pass,
             ECSContext *ctx)
             : PrimitiveRenderItem(ent_id, trans, mat_row, ctx)
             , shading_group(group_idx)
@@ -48,14 +45,14 @@ namespace hgl::ecs
         uint32_t GetShadingGroup() const { return shading_group; }
         uint32_t GetTemplateID() const { return template_id; }
 
-        graph::ShaderProgram *GetShaderProgram() const override
+        vk::ShaderProgram *GetShaderProgram() const override
         {
             auto *program = context ? context->RenderData().GetMaterialRuntimePipelineTable().GetProgram(
                 entity_id, cached_pass, shading_group) : nullptr;
             return program ? program : PrimitiveRenderItem::GetShaderProgram();
         }
 
-        graph::Pipeline *GetPipeline(graph::RenderPass *render_pass) const override
+        vk::Pipeline *GetPipeline(vk::RenderPass *render_pass) const override
         {
             pipeline_borrow = context
                 ? context->RenderData().GetMaterialRuntimePipelineTable().Borrow(entity_id, render_pass, GetRenderPassManager(), shading_group)
@@ -63,16 +60,16 @@ namespace hgl::ecs
             return pipeline_borrow.Get();
         }
 
-        graph::mtl::MaterialPipelineConfig GetPipelineConfig(
-            graph::RenderPass *render_pass) const override
+        ::hgl::mtl::MaterialPipelineConfig GetPipelineConfig(
+            vk::RenderPass *render_pass) const override
         {
             return context
                 ? context->RenderData().GetMaterialRuntimePipelineTable().GetConfig(entity_id, render_pass, shading_group)
-                : graph::mtl::MaterialPipelineConfig{};
+                : ::hgl::mtl::MaterialPipelineConfig{};
         }
 
         MaterialDepthPrepassRole GetDepthPrepassRole(
-            graph::RenderPass *render_pass) const override
+            vk::RenderPass *render_pass) const override
         {
             return context
                 ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassRole(
@@ -80,8 +77,8 @@ namespace hgl::ecs
                 : MaterialDepthPrepassRole::None;
         }
 
-        graph::Pipeline *GetDepthPrepassPipeline(
-            graph::RenderPass *render_pass) const override
+        vk::Pipeline *GetDepthPrepassPipeline(
+            vk::RenderPass *render_pass) const override
         {
             depth_pipeline_borrow = context
                 ? context->RenderData().GetMaterialRuntimePipelineTable().BorrowDepthPrepassPipeline(
@@ -90,7 +87,7 @@ namespace hgl::ecs
             return depth_pipeline_borrow.Get();
         }
 
-        RenderPassHandle GetDepthPrepassPassHandle(graph::RenderPass *render_pass) const override
+        RenderPassHandle GetDepthPrepassPassHandle(vk::RenderPass *render_pass) const override
         {
             return context
                 ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassPassHandle(
@@ -98,8 +95,8 @@ namespace hgl::ecs
                 : RenderPassHandle();
         }
 
-        graph::ShaderProgram *GetDepthPrepassProgram(
-            graph::RenderPass *render_pass) const override
+        vk::ShaderProgram *GetDepthPrepassProgram(
+            vk::RenderPass *render_pass) const override
         {
             return context
                 ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassProgram(
@@ -107,13 +104,13 @@ namespace hgl::ecs
                 : nullptr;
         }
 
-        graph::mtl::MaterialPipelineConfig GetDepthPrepassConfig(
-            graph::RenderPass *render_pass) const override
+        ::hgl::mtl::MaterialPipelineConfig GetDepthPrepassConfig(
+            vk::RenderPass *render_pass) const override
         {
             return context
                 ? context->RenderData().GetMaterialRuntimePipelineTable().GetDepthPrepassConfig(
                       entity_id,render_pass,shading_group)
-                : graph::mtl::MaterialPipelineConfig{};
+                : ::hgl::mtl::MaterialPipelineConfig{};
         }
     };
 }

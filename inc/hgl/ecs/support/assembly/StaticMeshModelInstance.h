@@ -10,13 +10,14 @@
 #include <vector>
 #include <cstdint>
 
+namespace hgl::scene
+{
+    class PrimitiveAsset;
+    struct StaticMeshNode;
+}
+
 namespace hgl
 {
-    namespace graph
-    {
-        class PrimitiveAsset;
-        struct StaticMeshNode;
-    }
 
     namespace ecs
     {
@@ -59,7 +60,7 @@ namespace hgl
                 /// 变换行的最终移动性（默认 Static：`.model` 场景节点通常不动）
                 ecs::Mobility mobility = ecs::Mobility::Static;
                 /// 材质数据 SSBO 行（可空；非空时按图元挂载顺序轮转绑定）
-                const graph::GlobalSSBOBinding *material_rows = nullptr;
+                const scene::GlobalSSBOBinding *material_rows = nullptr;
                 uint32_t                 material_row_count = 0;
                 /**
                  * @brief 多材质模式：`material_rows` 按**材质下标**索引
@@ -78,7 +79,7 @@ namespace hgl
 
         private:
             ecs::ECSContext *world = nullptr;
-            ManagedArray<graph::PrimitiveAsset> owned_assets;   ///< 稳定指针的资产副本（逐项 new）
+            ManagedArray<scene::PrimitiveAsset> owned_assets;   ///< 稳定指针的资产副本（逐项 new）
             ecs::EntityID root_entity = ecs::EntityID::Invalid();
             ecs::TransformID root_transform = ecs::INVALID_TRANSFORM_ID;
             uint32_t model_template_id = 0;
@@ -90,7 +91,7 @@ namespace hgl
             math::BoundingVolumes skeleton_bounds;             ///< 骨架阶段算出的整体包围盒
             bool            skeleton_bounds_valid = false;
 
-            bool BuildTemplate(const std::vector<graph::StaticMeshNode> &nodes,
+            bool BuildTemplate(const std::vector<scene::StaticMeshNode> &nodes,
                                const Options &options);
 
         public:
@@ -105,8 +106,8 @@ namespace hgl
              * @note 几何未就绪、材质运行期行无效或 GPU 池耗尽时整体失败。
              */
             bool Instantiate(ecs::ECSContext               *world,
-                             const std::vector<graph::PrimitiveAsset> &assets,
-                             const std::vector<graph::StaticMeshNode> &nodes,
+                             const std::vector<scene::PrimitiveAsset> &assets,
+                             const std::vector<scene::StaticMeshNode> &nodes,
                              const std::vector<int32_t>        &root_nodes,
                              const Options                     &options = {});
 
@@ -119,7 +120,7 @@ namespace hgl
              * @note 可传入 ModelRefComponent 的 owner 作为 root，避免额外请求实体。
              */
             bool InstantiateSkeleton(ecs::ECSContext                  *world,
-                                     const std::vector<graph::StaticMeshNode> &nodes,
+                                     const std::vector<scene::StaticMeshNode> &nodes,
                                      const std::vector<int32_t>        &root_nodes,
                                      const SkeletonOptions             &options = {},
                                      ecs::Entity                       *root_entity = nullptr);
@@ -128,8 +129,8 @@ namespace hgl
              * @brief 几何全部就绪后构建 Template/Part/Meshlet 表，并绑定 GPUModelRef。
              * @return 模板本次建成返回 true；仍有几何流送时返回 false。
              */
-            bool AttachGeometries(const std::vector<graph::PrimitiveAsset> &assets,
-                                  const std::vector<graph::StaticMeshNode> &nodes,
+            bool AttachGeometries(const std::vector<scene::PrimitiveAsset> &assets,
+                                  const std::vector<scene::StaticMeshNode> &nodes,
                                   const Options &options = {});
 
             /// 模板构建时已把材质行装入 Part/绑定表；该入口用于装配阶段完成通知。
@@ -168,7 +169,7 @@ namespace hgl
             uint32_t GetModelTemplateID() const { return model_template_id; }
 
             /// 实例持有的资产副本（`GeometryData` 引用的即这些指针）
-            const graph::PrimitiveAsset *GetOwnedAsset(int asset_index) const
+            const scene::PrimitiveAsset *GetOwnedAsset(int asset_index) const
             {
                 return asset_index >= 0 && asset_index < owned_assets.GetCount()
                      ? owned_assets.At(asset_index) : nullptr;
@@ -183,7 +184,7 @@ namespace hgl
              *   即既有单材质行为。
              * @note `material_row_count == 0` 时返回 0（调用方应先判空跳过绑定）。
              */
-            static uint32_t ResolveMaterialRowIndex(const graph::PrimitiveAsset &asset,
+            static uint32_t ResolveMaterialRowIndex(const scene::PrimitiveAsset &asset,
                                                     const Options &options,
                                                     uint32_t mount_order);
         };

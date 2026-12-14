@@ -7,8 +7,9 @@
 #include<hgl/vk/VKDevice.h>
 
 #include<type_traits>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /**
  * 原始类型数据访问器（单元素类型）
@@ -462,4 +463,6 @@ using RawAccessorU32   = TypedArrayView<RawDataAccess<uint32>>;
 using RawAccessorI32   = TypedArrayView<RawDataAccess<int32>>;
 using RawAccessorFloat = TypedArrayView<RawDataAccess<float>>;
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

@@ -4,8 +4,9 @@
 #include<hgl/vk/VKSubmissionToken.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 class SubmissionCompletionOracle;
 class ResourceUseIndex;
@@ -607,4 +608,6 @@ void    UseSetAuditAddRecorded(int64_t delta);    ///<已录制未提交的命�
 int64_t UseSetAuditRecording();
 int64_t UseSetAuditRecorded();
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

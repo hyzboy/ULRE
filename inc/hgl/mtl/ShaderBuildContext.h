@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/mtl/ShaderCreateInfoMap.h>
 #include<hgl/mtl/ShaderCreateInfo.h>
 #include<hgl/mtl/ShaderLinkSpec.h>
@@ -10,7 +12,7 @@
 #include <hgl/common/TextureSamplerTypeDef.h>
 #include <hgl/graph/ssbo/SSBOTypes.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
         using hgl::graph::ShaderStage;
         using hgl::graph::DescriptorSetType;
@@ -161,4 +163,4 @@ namespace hgl::graph::mtl
                 return(true);
             }
         };//class ShaderBuildContext
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

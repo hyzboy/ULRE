@@ -20,8 +20,9 @@
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/GeometryData.h>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -63,7 +64,7 @@ private:
 
     // 传统渲染资源（共享）
     Geometry *          geom_triangle       =nullptr;
-    graph::mtl::MaterialRecipe triangle_recipe{};
+    ::hgl::mtl::MaterialRecipe triangle_recipe{};
     PrimitiveAsset             triangle_asset{};
 
     // 存储所有创建的实体
@@ -76,7 +77,7 @@ private:
         if (!geom_triangle)
             return false;
 
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Instancing/AutoInstance.VertexColor");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Instancing/AutoInstance.VertexColor");
         if (!loaded_recipe)
             return false;
         triangle_recipe = *loaded_recipe;

@@ -45,6 +45,10 @@
 #include<glm/glm.hpp>
 #include<cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace hgl::ecs
 {
     using namespace hgl::ecs::detail::render_collect;
@@ -77,7 +81,7 @@ namespace hgl::ecs
             return table ? table->GetMutable(id) : nullptr;
         }
 
-        graph::ShaderProgram *GetForwardProgram(MaterialVariantTable *table,
+        vk::ShaderProgram *GetForwardProgram(MaterialVariantTable *table,
                                                 const MaterialRuntimeRow *row)
         {
             const MaterialVariantRecord *record = (table && row)
@@ -87,7 +91,7 @@ namespace hgl::ecs
             return record ? record->program : nullptr;
         }
 
-        graph::ShaderProgram *GetShadowProgram(MaterialVariantTable *table,
+        vk::ShaderProgram *GetShadowProgram(MaterialVariantTable *table,
                                                const MaterialRuntimeRow *row)
         {
             const MaterialVariantRecord *record = (table && row)
@@ -98,7 +102,7 @@ namespace hgl::ecs
         }
 
         /// 当前 pass 的 program（阴影 pass = ShadowDepth 变体，主帧 = 前向变体）。
-        graph::ShaderProgram *GetCurrentPassProgram(MaterialVariantTable *table,
+        vk::ShaderProgram *GetCurrentPassProgram(MaterialVariantTable *table,
                                                     const MaterialRuntimeRow *row,
                                                     const bool shadow_pass)
         {
@@ -109,7 +113,7 @@ namespace hgl::ecs
         /// 退掉某条变体记录的 program 引用（记录仍是同键实体共享；program 本体归
         /// ShaderProgramManager 缓存持有）。同键实体会走完整解析从缓存里重新拿到同一
         /// program——渲染结果不变，只是多一次解析。
-        void ClearVariantProgram(MaterialVariantTable *table, const MaterialVariantID id, graph::ShaderProgramManager *material_manager = nullptr)
+        void ClearVariantProgram(MaterialVariantTable *table, const MaterialVariantID id, scene::ShaderProgramManager *material_manager = nullptr)
         {
             if (MaterialVariantRecord *record = GetVariantRecordMutable(table, id))
             {
@@ -124,19 +128,19 @@ namespace hgl::ecs
 
         /// 前向槽的 program purpose。A4 起阴影 pass 也要用它还原**同一行键**
         /// （运行期共享行的 program 身份维度恒取前向 purpose，两个 pass 落在同一行上）。
-        graph::mtl::ShaderProgramPurpose GetEffectiveForwardPurpose(Entity *primitive_comp)
+        ::hgl::mtl::ShaderProgramPurpose GetEffectiveForwardPurpose(Entity *primitive_comp)
         {
             const GeometryData *geometry = FindGeometryOf(primitive_comp);
 
             switch (geometry ? geometry->GetPrimitiveVariantPurpose()
-                             : graph::PrimitiveVariantPurpose::Surface)
+                             : scene::PrimitiveVariantPurpose::Surface)
             {
-            case graph::PrimitiveVariantPurpose::DepthOnly:
-                return graph::mtl::ShaderProgramPurpose::DepthOnly;
-            case graph::PrimitiveVariantPurpose::ShadowCaster:
-                return graph::mtl::ShaderProgramPurpose::ShadowDepth;
+            case scene::PrimitiveVariantPurpose::DepthOnly:
+                return ::hgl::mtl::ShaderProgramPurpose::DepthOnly;
+            case scene::PrimitiveVariantPurpose::ShadowCaster:
+                return ::hgl::mtl::ShaderProgramPurpose::ShadowDepth;
             default:
-                return graph::mtl::ShaderProgramPurpose::ForwardColor;
+                return ::hgl::mtl::ShaderProgramPurpose::ForwardColor;
             }
         }
 
@@ -144,7 +148,7 @@ namespace hgl::ecs
         /// ⚠ 必须入键：`HashMaterialRecipe` 不含 `material_ssbo_binding.data_index`
         /// （inc/hgl/mtl/MaterialRecipe.h:641-648），只按配方去重会让"同配方、不同
         /// 数据行"的实体共用一行（PBRSpheres 每球一行数据 ⇒ 整体串味）。
-        uint32_t ResolveRowDataIndex(const graph::mtl::MaterialRecipe &recipe)
+        uint32_t ResolveRowDataIndex(const ::hgl::mtl::MaterialRecipe &recipe)
         {
             return recipe.material_ssbo_binding.IsValid()
                 ? recipe.material_ssbo_binding.data_index
@@ -198,7 +202,7 @@ namespace hgl::ecs
         /// （`RenderNeed::FallbackMaterial` = 几何槽位 + 禁 `HasMaterialSource` 事实），
         /// 种类再经 mtl 侧分类表（`ClassifyMaterialErrorKind`）给出 —— 两级都是数据驱动表。
         /// 事实只作输入，不是判据本身。
-        graph::mtl::MaterialErrorKind ResolveFallbackMaterialErrorKind(Entity *owner)
+        ::hgl::mtl::MaterialErrorKind ResolveFallbackMaterialErrorKind(Entity *owner)
         {
             StrategyFacts facts;
             facts.has_material_source = HasAnyMaterialSource(owner);
@@ -209,22 +213,22 @@ namespace hgl::ecs
                 owner ? owner->BuildComponentMask() : 0u, facts.ToMask());
 
             if (!HasRenderNeed(needs, RenderNeed::FallbackMaterial))
-                return graph::mtl::MaterialErrorKind::None;
+                return ::hgl::mtl::MaterialErrorKind::None;
 
-            return graph::mtl::ClassifyMaterialErrorKind(facts.has_material_source);
+            return ::hgl::mtl::ClassifyMaterialErrorKind(facts.has_material_source);
         }
 
         /// 回退（错误）材质的**根颜色宿主**：按 (注册表, 错误种类) 缓存行号。
         /// 种类是有界枚举 ⇒ 行数有界（每种错误一行），不会随实体/帧增长。
         struct FallbackMarkerRows
         {
-            graph::GlobalSSBOBufferRegistry *registry = nullptr;
-            uint32_t row[graph::mtl::MATERIAL_ERROR_KIND_COUNT];
+            scene::GlobalSSBOBufferRegistry *registry = nullptr;
+            uint32_t row[::hgl::mtl::MATERIAL_ERROR_KIND_COUNT];
 
             FallbackMarkerRows()
             {
-                for (uint32_t i = 0; i < graph::mtl::MATERIAL_ERROR_KIND_COUNT; ++i)
-                    row[i] = graph::ActiveRowPool::InvalidRowID;
+                for (uint32_t i = 0; i < ::hgl::mtl::MATERIAL_ERROR_KIND_COUNT; ++i)
+                    row[i] = vk::ActiveRowPool::InvalidRowID;
             }
         };
 
@@ -234,13 +238,13 @@ namespace hgl::ecs
         /// 一帧回退材质消失为止（与示例长期持有 accessor 同义）。缓存按注册表指针 +
         /// `IsActive` 双重校验 ⇒ 图形上下文重建（新注册表/新池）时会重新申请，绝不会
         /// 读到别人的行。
-        uint32_t AcquireFallbackMarkerRow(graph::GlobalSSBOBufferRegistry *registry,
-                                          const graph::mtl::MaterialErrorKind kind)
+        uint32_t AcquireFallbackMarkerRow(scene::GlobalSSBOBufferRegistry *registry,
+                                          const ::hgl::mtl::MaterialErrorKind kind)
         {
             const uint32_t index = static_cast<uint32_t>(kind);
 
-            if (!registry || index >= graph::mtl::MATERIAL_ERROR_KIND_COUNT)
-                return graph::ActiveRowPool::InvalidRowID;
+            if (!registry || index >= ::hgl::mtl::MATERIAL_ERROR_KIND_COUNT)
+                return vk::ActiveRowPool::InvalidRowID;
 
             if (g_fallback_marker_rows.registry != registry)
             {
@@ -248,25 +252,25 @@ namespace hgl::ecs
                 g_fallback_marker_rows.registry = registry;
             }
 
-            const graph::GlobalSSBOType type = graph::GlobalSSBOType::EmissiveSurface;
+            const scene::GlobalSSBOType type = scene::GlobalSSBOType::EmissiveSurface;
 
             if (registry->IsActive(type, g_fallback_marker_rows.row[index]))
                 return g_fallback_marker_rows.row[index];
 
             const uint32_t row = registry->Acquire(type);
-            if (row == graph::ActiveRowPool::InvalidRowID)
-                return graph::ActiveRowPool::InvalidRowID;
+            if (row == vk::ActiveRowPool::InvalidRowID)
+                return vk::ActiveRowPool::InvalidRowID;
 
-            graph::ssbo::EmissiveSurfaceRow marker{};
-            const graph::mtl::FallbackMaterialRule &rule =
-                graph::mtl::GetFallbackMaterialRule(kind);
+            scene::ssbo::EmissiveSurfaceRow marker{};
+            const ::hgl::mtl::FallbackMaterialRule &rule =
+                ::hgl::mtl::GetFallbackMaterialRule(kind);
             marker.color = Color4f(rule.marker_color[0], rule.marker_color[1],
                                    rule.marker_color[2], rule.marker_color[3]);
 
             if (!registry->Write(type, row, marker))
             {
                 registry->ReleaseID(type, row);
-                return graph::ActiveRowPool::InvalidRowID;
+                return vk::ActiveRowPool::InvalidRowID;
             }
 
             g_fallback_marker_rows.row[index] = row;
@@ -278,13 +282,13 @@ namespace hgl::ecs
         /// 不新建并行机制。无图形设备（单元测试路径）时回退配方依然成立，只是颜色不下发；
         /// **绝不因此剔除图元**。
         bool AttachFallbackMarkerColor(Entity *primitive_comp,
-                                       graph::mtl::MaterialRecipe &out_recipe)
+                                       ::hgl::mtl::MaterialRecipe &out_recipe)
         {
-            if (out_recipe.fallback_error_kind == graph::mtl::MaterialErrorKind::None)
+            if (out_recipe.fallback_error_kind == ::hgl::mtl::MaterialErrorKind::None)
                 return true;
 
             ECSContext *context = primitive_comp ? primitive_comp->GetContextAs<hgl::ecs::ECSContext>() : nullptr;
-            graph::GraphicsContext *graphics = context ? context->Environment().GetGraphicsContext() : nullptr;
+            scene::GraphicsContext *graphics = context ? context->Environment().GetGraphicsContext() : nullptr;
 
             if (!graphics)
             {
@@ -296,7 +300,7 @@ namespace hgl::ecs
             const uint32_t row = AcquireFallbackMarkerRow(registry,
                                                           out_recipe.fallback_error_kind);
 
-            if (row == graph::ActiveRowPool::InvalidRowID)
+            if (row == vk::ActiveRowPool::InvalidRowID)
             {
                 // 标记色行拿不到 ⇒ **必须降级到零依赖的灰度棋盘格**：规则表里的
                 // `ErrorChecker3D` 领域声明了 `require Resource MaterialData`，
@@ -304,18 +308,18 @@ namespace hgl::ecs
                 // （退化成第一起回归的报错形态）。降级后配方不需要 payload 行，且切到
                 // Checker3D 领域 ⇒ program 会按新领域重新解析（三次 BuildResolvedRecipe
                 // 走同一条路 ⇒ 一致）。
-                out_recipe.domain = graph::mtl::kMarkerlessFallbackMaterialDomain;
+                out_recipe.domain = ::hgl::mtl::kMarkerlessFallbackMaterialDomain;
                 out_recipe.recipe_name = "fallback_without_marker";
-                out_recipe.material_ssbo_binding = graph::GlobalSSBOBinding{};
+                out_recipe.material_ssbo_binding = scene::GlobalSSBOBinding{};
 
                 GLogWarning(u8"[MaterialFallback] marker row unavailable (no graphics device or pool not ready); degrade to markerless domain %s: owner=%s",
-                            graph::mtl::GetMaterialDomainName(out_recipe.domain), GetOwnerName(primitive_comp));
+                            ::hgl::mtl::GetMaterialDomainName(out_recipe.domain), GetOwnerName(primitive_comp));
                 return true;
             }
 
-            const graph::GlobalSSBOType type = graph::GlobalSSBOType::EmissiveSurface;
+            const scene::GlobalSSBOType type = scene::GlobalSSBOType::EmissiveSurface;
 
-            graph::GlobalSSBOBinding binding{};
+            scene::GlobalSSBOBinding binding{};
             binding.ssbo_type  = type;
             binding.ssbo_id    = registry->GetPool(type)
                 ? registry->GetPool(type)->GetSSBOId() : 0u;
@@ -330,13 +334,13 @@ namespace hgl::ecs
 
         /// 采集「几何级材质错误」所需事实：顶点格式是否存在、是否含 Normal / TexCoord。
         /// 无几何资产 ⇒ `has_geometry_format = false` ⇒ 判据一律不成立（宁可不报）。
-        graph::mtl::MaterialGeometryFacts BuildMaterialGeometryFacts(
+        ::hgl::mtl::MaterialGeometryFacts BuildMaterialGeometryFacts(
             Entity *primitive_comp)
         {
-            graph::mtl::MaterialGeometryFacts facts{};
+            ::hgl::mtl::MaterialGeometryFacts facts{};
 
             graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
-            const graph::GeometryVertexFormat *geometry_vertex_format = nullptr;
+            const scene::GeometryVertexFormat *geometry_vertex_format = nullptr;
             GetPrimitiveProgramBuildInputs(primitive_comp, primitive_type,
                                            geometry_vertex_format);
 
@@ -357,18 +361,18 @@ namespace hgl::ecs
     /// 取配方对应的材质定义：由领域契约 + 配方合成。失败（配方无有效领域）⇒
     /// 用回退领域合成，绝不剔除图元。
     bool detail::render_collect::ResolveResolvedMaterial(
-        const graph::mtl::MaterialRecipe &recipe,
-        graph::mtl::ResolvedMaterial &out_definition)
+        const ::hgl::mtl::MaterialRecipe &recipe,
+        ::hgl::mtl::ResolvedMaterial &out_definition)
     {
-        if (graph::mtl::ResolveMaterialFromRecipe(recipe, out_definition))
+        if (::hgl::mtl::ResolveMaterialFromRecipe(recipe, out_definition))
             return true;
 
-        graph::mtl::MaterialRecipe fallback_recipe;
-        if (!graph::mtl::BuildFallbackMaterialRecipe(
-                fallback_recipe, graph::mtl::MaterialErrorKind::MissingMaterialSource))
+        ::hgl::mtl::MaterialRecipe fallback_recipe;
+        if (!::hgl::mtl::BuildFallbackMaterialRecipe(
+                fallback_recipe, ::hgl::mtl::MaterialErrorKind::MissingMaterialSource))
             return false;
 
-        return graph::mtl::ResolveMaterialFromRecipe(
+        return ::hgl::mtl::ResolveMaterialFromRecipe(
             fallback_recipe, out_definition);
     }
 
@@ -390,33 +394,33 @@ namespace hgl::ecs
          * 失败语义：合成回退配方失败 ⇒ 保持原配方（宁可画得不对也不剔除图元）。
          */
         void ApplyGeometryErrorFallback(Entity *primitive_comp,
-                                        graph::mtl::MaterialRecipe &out_recipe)
+                                        ::hgl::mtl::MaterialRecipe &out_recipe)
         {
-            graph::mtl::ResolvedMaterial definition{};
+            ::hgl::mtl::ResolvedMaterial definition{};
 
             if (!ResolveResolvedMaterial(out_recipe, definition))
                 return;
 
-            const graph::mtl::MaterialErrorKind geometry_error =
-                graph::mtl::ClassifyMaterialGeometryError(
+            const ::hgl::mtl::MaterialErrorKind geometry_error =
+                ::hgl::mtl::ClassifyMaterialGeometryError(
                     definition, BuildMaterialGeometryFacts(primitive_comp));
 
-            if (geometry_error == graph::mtl::MaterialErrorKind::None)
+            if (geometry_error == ::hgl::mtl::MaterialErrorKind::None)
                 return;
 
-            const graph::mtl::FallbackMaterialRule &rule =
-                graph::mtl::GetFallbackMaterialRule(geometry_error);
+            const ::hgl::mtl::FallbackMaterialRule &rule =
+                ::hgl::mtl::GetFallbackMaterialRule(geometry_error);
 
             GLogError(u8"[MaterialFallback] 材质 \"%s\" 与几何顶点格式不匹配（错误种类 %s）"
                       u8"=> 回退错误材质 %s（棋盘格，颜色=(%.2f,%.2f,%.2f,%.2f)）owner=%s",
                       out_recipe.recipe_name.c_str(),
                       rule.marker_name,
-                      graph::mtl::GetMaterialDomainName(rule.domain),
+                      ::hgl::mtl::GetMaterialDomainName(rule.domain),
                       rule.marker_color[0], rule.marker_color[1],
                       rule.marker_color[2], rule.marker_color[3],
                       GetOwnerName(primitive_comp));
 
-            if (!graph::mtl::BuildFallbackMaterialRecipe(out_recipe, geometry_error))
+            if (!::hgl::mtl::BuildFallbackMaterialRecipe(out_recipe, geometry_error))
             {
                 GLogError(u8"[MaterialFallback] 错误材质合成失败（错误种类 %s）=> 保留原配方 owner=%s",
                           rule.marker_name,
@@ -425,8 +429,8 @@ namespace hgl::ecs
         }
 
         bool BuildResolvedRecipe(Entity *primitive_comp,
-                                 const graph::ShaderProgram *material_program,
-                                 graph::mtl::MaterialRecipe &out_recipe)
+                                 const vk::ShaderProgram *material_program,
+                                 ::hgl::mtl::MaterialRecipe &out_recipe)
         {
             if (!primitive_comp)
                 return false;
@@ -450,7 +454,7 @@ namespace hgl::ecs
                 // A7d：几何级材质错误 —— 定义与配方都合法，错在顶点格式对不上需求
                 //（缺 Normal / 缺 UV0）。必须在**成功路径**上也判：这正是「材质没写错、
                 // 网格做错了」的场景，数据层与 ShaderGen 都不会报。
-                if (out_recipe.fallback_error_kind == graph::mtl::MaterialErrorKind::None)
+                if (out_recipe.fallback_error_kind == ::hgl::mtl::MaterialErrorKind::None)
                     ApplyGeometryErrorFallback(primitive_comp, out_recipe);
 
                 // A7b ②：构建"成功"，但 mtl 侧可能已把**无法解析的材质定义 ID** 换成保底材质
@@ -459,7 +463,7 @@ namespace hgl::ecs
                 // 报错由各自的判定点承担（见 MaterialResolver.cpp / 上面的
                 // ApplyGeometryErrorFallback），这里**不重复出声**；该位同时是"这帧真的走了
                 // 错误材质"的取数口（配合上面的每帧汇总行）。
-                if (out_recipe.fallback_error_kind != graph::mtl::MaterialErrorKind::None)
+                if (out_recipe.fallback_error_kind != ::hgl::mtl::MaterialErrorKind::None)
                     ++g_fallback_recipe_builds;
 
                 return AttachFallbackMarkerColor(primitive_comp, out_recipe);
@@ -471,19 +475,19 @@ namespace hgl::ecs
             // 合成**回退（错误）材质**，照常产出渲染项（根颜色标注错误种类）。
             // 有材质来源却构建失败（纹理名非法等）⇒ 种类为 None ⇒ 保持既有失败语义，
             // 回退不掩盖真错误。
-            const graph::mtl::MaterialErrorKind fallback_kind =
+            const ::hgl::mtl::MaterialErrorKind fallback_kind =
                 ResolveFallbackMaterialErrorKind(primitive_comp);
 
-            if (fallback_kind == graph::mtl::MaterialErrorKind::None)
+            if (fallback_kind == ::hgl::mtl::MaterialErrorKind::None)
                 return false;
 
-            if (!graph::mtl::BuildFallbackMaterialRecipe(out_recipe, fallback_kind))
+            if (!::hgl::mtl::BuildFallbackMaterialRecipe(out_recipe, fallback_kind))
                 return false;
 
             ++g_fallback_recipe_builds;
 
-            const graph::mtl::FallbackMaterialRule &rule =
-                graph::mtl::GetFallbackMaterialRule(fallback_kind);
+            const ::hgl::mtl::FallbackMaterialRule &rule =
+                ::hgl::mtl::GetFallbackMaterialRule(fallback_kind);
 
             GLogWarning(u8"[MaterialFallback] material error (%s) => fallback material %s color=(%.2f,%.2f,%.2f,%.2f) owner=%s",
                         rule.marker_name,
@@ -497,8 +501,8 @@ namespace hgl::ecs
 
         bool ResolveGraphicsAndMaterialManager(
             ECSContext *world,
-            graph::GraphicsContext *&out_graphics,
-            graph::ShaderProgramManager *&out_material_manager)
+            scene::GraphicsContext *&out_graphics,
+            scene::ShaderProgramManager *&out_material_manager)
         {
             out_graphics = world->Environment().GetGraphicsContext();
             if (!out_graphics)
@@ -526,7 +530,7 @@ namespace hgl::ecs
         // 声明"没有天光"，前向材质仍有天光项参与计算（恒零），不出现 `#if` 分支。
         const AnsiString &ResolveAmbientProviderModule(ECSContext *world)
         {
-            static const AnsiString none(graph::mtl::kAmbientLightProviderNone);
+            static const AnsiString none(::hgl::mtl::kAmbientLightProviderNone);
 
             if (!world)
                 return none;
@@ -592,8 +596,8 @@ namespace hgl::ecs
             {
                 // A3：退掉该键变体记录的 program 引用（同键实体共享该记录，它们下帧
                 // 会从 ShaderProgramManager 缓存重新拿到同一 program）。
-                graph::GraphicsContext *graphics = nullptr;
-                graph::ShaderProgramManager *material_manager = nullptr;
+                scene::GraphicsContext *graphics = nullptr;
+                scene::ShaderProgramManager *material_manager = nullptr;
                 ResolveGraphicsAndMaterialManager(world, graphics, material_manager);
                 ClearVariantProgram(variant_table, forward_variant, material_manager);
                 slot.program_dirty = true;
@@ -602,14 +606,14 @@ namespace hgl::ecs
 
     }
 
-    graph::ShaderProgram *detail::render_collect::EnsureTemplateGroupProgram(
+    vk::ShaderProgram *detail::render_collect::EnsureTemplateGroupProgram(
         ECSContext *world,
         MaterialVariantTable *variant_table,
         MaterialRuntimeTable *runtime_table,
         MaterialRuntimeRowID row_id,
         bool shadow_pass,
         graph::PrimitiveType primitive_type,
-        const graph::GeometryVertexFormat *vertex_format,
+        const scene::GeometryVertexFormat *vertex_format,
         bool use_meshlet_task_pipeline)
     {
         if (!world || !variant_table || !runtime_table || row_id == INVALID_MATERIAL_RUNTIME_ROW_ID)
@@ -619,29 +623,29 @@ namespace hgl::ecs
         if (!row)
             return nullptr;
 
-        const graph::mtl::MaterialRecipe &effective_recipe = row->cached_effective_recipe;
+        const ::hgl::mtl::MaterialRecipe &effective_recipe = row->cached_effective_recipe;
 
         if (effective_recipe.recipe_name.empty())
             return nullptr;
 
-        graph::GraphicsContext *graphics = nullptr;
-        graph::ShaderProgramManager *material_manager = nullptr;
+        scene::GraphicsContext *graphics = nullptr;
+        scene::ShaderProgramManager *material_manager = nullptr;
         if (!ResolveGraphicsAndMaterialManager(world, graphics, material_manager) || !material_manager)
             return nullptr;
 
         const AnsiString &ambient_provider = ResolveAmbientProviderModule(world);
-        const auto purpose = shadow_pass ? graph::mtl::ShaderProgramPurpose::ShadowDepth
-                                         : graph::mtl::ShaderProgramPurpose::ForwardColor;
+        const auto purpose = shadow_pass ? ::hgl::mtl::ShaderProgramPurpose::ShadowDepth
+                                         : ::hgl::mtl::ShaderProgramPurpose::ForwardColor;
         const bool build_meshlet_task_pipeline =
             !shadow_pass
             && primitive_type == graph::PrimitiveType::Triangles
             && use_meshlet_task_pipeline;
-        const auto build_hash = graph::mtl::HashMaterialProgramBuildContext(
+        const auto build_hash = ::hgl::mtl::HashMaterialProgramBuildContext(
             primitive_type, vertex_format,
             graphics->GetPhysicalDeviceProfile(), purpose, ambient_provider.c_str(),
             build_meshlet_task_pipeline);
         const auto variant_id = variant_table->Intern(MaterialVariantKey{
-            build_hash, graph::mtl::HashMaterialRecipe(effective_recipe)});
+            build_hash, ::hgl::mtl::HashMaterialRecipe(effective_recipe)});
         auto *record = variant_table->GetMutable(variant_id);
         if (!record)
             return nullptr;
@@ -657,7 +661,7 @@ namespace hgl::ecs
         if (record->program)
             return record->program;
 
-        graph::mtl::MaterialBuildRequest mtl_request{};
+        ::hgl::mtl::MaterialBuildRequest mtl_request{};
         mtl_request.recipe = effective_recipe;
         mtl_request.primitive_type = primitive_type;
         mtl_request.geometry_vertex_format = vertex_format;
@@ -665,16 +669,16 @@ namespace hgl::ecs
         mtl_request.ambient_module_name = ambient_provider.c_str();
         mtl_request.use_meshlet_task_pipeline = build_meshlet_task_pipeline;
 
-        graph::mtl::ResolvedMaterial template_definition{};
+        ::hgl::mtl::ResolvedMaterial template_definition{};
         if (!ResolveResolvedMaterial(effective_recipe, template_definition))
             return nullptr;
 
-        if (!graph::SelectCurrentScenePassProfileRequest(
+        if (!scene::SelectCurrentScenePassProfileRequest(
                 template_definition, mtl_request,
                 mtl_request.render_template_request))
             return nullptr;
 
-        graph::ShaderProgram *resolved_program =
+        vk::ShaderProgram *resolved_program =
             material_manager->AcquireShaderProgram(mtl_request);
 
         if (resolved_program)
@@ -702,12 +706,12 @@ namespace hgl::ecs
         MaterialRuntimeTable *runtime_table = GetRuntimeTable(world);
 
         graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
-        const graph::GeometryVertexFormat *geometry_vertex_format = nullptr;
+        const scene::GeometryVertexFormat *geometry_vertex_format = nullptr;
         GetPrimitiveProgramBuildInputs(primitive_comp, primitive_type,
                                        geometry_vertex_format);
 
-        graph::GraphicsContext *graphics = nullptr;
-        graph::ShaderProgramManager *material_manager = nullptr;
+        scene::GraphicsContext *graphics = nullptr;
+        scene::ShaderProgramManager *material_manager = nullptr;
         if (!ResolveGraphicsAndMaterialManager(world, graphics, material_manager))
         {
             GLogWarning("[RenderCollectSystem] ShadowCaster resolve failed: graphics/material manager null for %s",
@@ -720,11 +724,11 @@ namespace hgl::ecs
         // authored generation，只看 generation 会漏掉顶点格式变化；authored
         // generation 再覆盖 recipe/纹理 authored 变化。
         const uint64_t build_context_hash =
-            graph::mtl::HashMaterialProgramBuildContext(
+            ::hgl::mtl::HashMaterialProgramBuildContext(
                 primitive_type,
                 geometry_vertex_format,
                 graphics->GetPhysicalDeviceProfile(),
-                graph::mtl::ShaderProgramPurpose::ShadowDepth);
+                ::hgl::mtl::ShaderProgramPurpose::ShadowDepth);
 
         // A3 快路径：上次登记的阴影变体键两维都未变、program 已就绪、材质授权代
         // 未推进 ⇒ 本帧无事可做。旧实现先 Intern 再查记录（键一变自然落到新记录），
@@ -756,7 +760,7 @@ namespace hgl::ecs
         //   · 只有 BuildResolvedRecipe 自身失败这一窄路径由"已登记"变为"未登记"：
         //     AdvanceShadowRetry 无变体键可记账 ⇒ 不 bump（与 graphics 缺失同类，
         //     该失败本身逐帧有独立告警）。代价换来"不同材质不再共用一条记录"。
-        graph::mtl::MaterialRecipe effective_recipe{};
+        ::hgl::mtl::MaterialRecipe effective_recipe{};
         if (!BuildResolvedRecipe(primitive_comp, nullptr, effective_recipe))
         {
             GLogWarning("[RenderCollectSystem] ShadowCaster BuildResolvedRecipe failed for %s",
@@ -764,7 +768,7 @@ namespace hgl::ecs
             return false;
         }
 
-        const uint64_t recipe_hash = graph::mtl::HashMaterialRecipe(effective_recipe);
+        const uint64_t recipe_hash = ::hgl::mtl::HashMaterialRecipe(effective_recipe);
 
         // A4：先把**运行期共享行**挂好——键里的 program 身份取**前向** purpose，
         // 于是"阴影 pass 先于主帧"（首帧 prepass / 只有阴影帧的条带重画）也会落在与
@@ -775,7 +779,7 @@ namespace hgl::ecs
             // 行键取**前向** purpose，ambient provider 也必须同口径折入：
             // 否则世界换 ambient 模块后行键不变，阴影侧会认回旧行。
             const uint64_t forward_build_context =
-                graph::mtl::HashMaterialProgramBuildContext(
+                ::hgl::mtl::HashMaterialProgramBuildContext(
                     primitive_type,
                     geometry_vertex_format,
                     graphics->GetPhysicalDeviceProfile(),
@@ -822,15 +826,15 @@ namespace hgl::ecs
 
         // purpose 固定为 ShadowDepth：SelectCurrentScenePassProfileRequest
         // 依此分派 ShadowCasterOpaque/Masked（按 recipe 的 alpha_test）。
-        graph::mtl::MaterialBuildRequest mtl_request{};
+        ::hgl::mtl::MaterialBuildRequest mtl_request{};
         mtl_request.recipe = effective_recipe;
         mtl_request.primitive_type = primitive_type;
         mtl_request.geometry_vertex_format = geometry_vertex_format;
         mtl_request.shader_program_purpose =
-            graph::mtl::ShaderProgramPurpose::ShadowDepth;
+            ::hgl::mtl::ShaderProgramPurpose::ShadowDepth;
         // 阴影 Pass 暂不开启 meshlet task 管线（GPU Cull 阴影 Pass 暂未发射 WorkItem 且避免 VUID-09631）
         mtl_request.use_meshlet_task_pipeline = false;
-        graph::mtl::ResolvedMaterial template_definition{};
+        ::hgl::mtl::ResolvedMaterial template_definition{};
         if (!ResolveResolvedMaterial(effective_recipe, template_definition))
         {
             GLogWarning(
@@ -838,7 +842,7 @@ namespace hgl::ecs
                 effective_recipe.recipe_name.c_str());
             return false;
         }
-        if (!graph::SelectCurrentScenePassProfileRequest(
+        if (!scene::SelectCurrentScenePassProfileRequest(
                 template_definition, mtl_request,
                 mtl_request.render_template_request))
         {
@@ -848,7 +852,7 @@ namespace hgl::ecs
             return false;
         }
 
-        graph::ShaderProgram *resolved_program =
+        vk::ShaderProgram *resolved_program =
             material_manager->AcquireShaderProgram(mtl_request);
         if (!resolved_program)
         {
@@ -914,7 +918,7 @@ namespace hgl::ecs
                 == MaterialAuthoredGenerationOf(primitive_comp))
             return true;
 
-        graph::mtl::MaterialRecipe effective_recipe{};
+        ::hgl::mtl::MaterialRecipe effective_recipe{};
         if (!BuildResolvedRecipe(primitive_comp, nullptr, effective_recipe))
         {
             GLogWarning("[RenderCollectSystem] BuildResolvedRecipe failed for %s",
@@ -922,9 +926,9 @@ namespace hgl::ecs
             return false;
         }
 
-        const uint64_t recipe_hash = graph::mtl::HashMaterialRecipe(effective_recipe);
-        graph::GraphicsContext *graphics = nullptr;
-        graph::ShaderProgramManager *material_manager = nullptr;
+        const uint64_t recipe_hash = ::hgl::mtl::HashMaterialRecipe(effective_recipe);
+        scene::GraphicsContext *graphics = nullptr;
+        scene::ShaderProgramManager *material_manager = nullptr;
         if (!ResolveGraphicsAndMaterialManager(world, graphics, material_manager))
         {
             GLogWarning("[RenderCollectSystem] ResolveMaterialProgram failed: graphics/material manager null for %s",
@@ -933,13 +937,13 @@ namespace hgl::ecs
         }
 
         graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
-        const graph::GeometryVertexFormat *geometry_vertex_format = nullptr;
+        const scene::GeometryVertexFormat *geometry_vertex_format = nullptr;
         GetPrimitiveProgramBuildInputs(primitive_comp, primitive_type,
                                        geometry_vertex_format);
 
         // 渲染变体 purpose 必须先于脏检查解析——若 Forward↔Shadow 切换而
         // recipe/geometry/profile 不变，哈希不含 purpose 会复用错误的 program
-        const graph::mtl::ShaderProgramPurpose effective_purpose =
+        const ::hgl::mtl::ShaderProgramPurpose effective_purpose =
             GetEffectiveForwardPurpose(primitive_comp);
 
         // 环境层选定的 ambient provider 是本路径 program 身份的一部分：
@@ -947,7 +951,7 @@ namespace hgl::ecs
         const AnsiString &ambient_provider = ResolveAmbientProviderModule(world);
 
         const uint64_t build_context_hash =
-            graph::mtl::HashMaterialProgramBuildContext(
+            ::hgl::mtl::HashMaterialProgramBuildContext(
                 primitive_type,
                 geometry_vertex_format,
                 graphics->GetPhysicalDeviceProfile(),
@@ -989,7 +993,7 @@ namespace hgl::ecs
                 {
                     refresh->cached_effective_recipe = effective_recipe;
                     refresh->cached_effective_recipe_hash =
-                        graph::mtl::HashMaterialRecipe(effective_recipe);
+                        ::hgl::mtl::HashMaterialRecipe(effective_recipe);
                 }
                 slot.runtime_dirty = true;
                 slot.tracked_material_data_generation =
@@ -1000,14 +1004,14 @@ namespace hgl::ecs
 
         // SceneGraph owns the existing provider-shape routing policy. It
         // selects a concrete template request before ShaderGen is invoked.
-        graph::mtl::MaterialBuildRequest mtl_request{};
+        ::hgl::mtl::MaterialBuildRequest mtl_request{};
         mtl_request.recipe = effective_recipe;
         mtl_request.primitive_type = primitive_type;
         mtl_request.geometry_vertex_format = geometry_vertex_format;
         mtl_request.shader_program_purpose = effective_purpose;
         // 环境层（世界）决定用哪个 ambient provider；材质只声明表面。
         mtl_request.ambient_module_name = ambient_provider.c_str();
-        graph::mtl::ResolvedMaterial template_definition{};
+        ::hgl::mtl::ResolvedMaterial template_definition{};
         if (!ResolveResolvedMaterial(effective_recipe, template_definition))
         {
             GLogWarning(
@@ -1020,14 +1024,14 @@ namespace hgl::ecs
         const MaterialVariantID pre_variant_id = variant_table->Intern(pre_variant_key);
         MaterialVariantRecord *pre_variant_record = variant_table->GetMutable(pre_variant_id);
 
-        graph::ShaderProgram *resolved_program = nullptr;
+        vk::ShaderProgram *resolved_program = nullptr;
         if (pre_variant_record && pre_variant_record->program)
         {
             resolved_program = pre_variant_record->program;
         }
         else
         {
-            if (!graph::SelectCurrentScenePassProfileRequest(
+            if (!scene::SelectCurrentScenePassProfileRequest(
                     template_definition, mtl_request,
                     mtl_request.render_template_request))
             {
@@ -1050,7 +1054,7 @@ namespace hgl::ecs
                 pre_variant_record->program = resolved_program;
         }
 
-        graph::mtl::MaterialRecipe material_binding_recipe{};
+        ::hgl::mtl::MaterialRecipe material_binding_recipe{};
         if (!BuildResolvedRecipe(
                 primitive_comp,
                 resolved_program,
@@ -1156,7 +1160,7 @@ namespace hgl::ecs
         // direct resource preparation and BDA materialization.
         row->cached_effective_recipe = material_binding_recipe;
         row->cached_effective_recipe_hash =
-            graph::mtl::HashMaterialRecipe(material_binding_recipe);
+            ::hgl::mtl::HashMaterialRecipe(material_binding_recipe);
 
         slot.tracked_material_data_generation = MaterialAuthoredGenerationOf(primitive_comp);
 
@@ -1183,9 +1187,9 @@ namespace hgl::ecs
 
         // A1：阴影 pass 用 ShadowCaster 槽的 program/recipe。运行期管线按 render_pass
         // 键控缓存在**每实例 slot** 上（A5b：渲染组件已删），两槽各自对应不同
-        // RenderPass，互不驱逐。
+        // vk::RenderPass，互不驱逐。
         const bool shadow_pass = world->Runner().PassScope().IsShadowPass();
-        graph::ShaderProgram *program = GetCurrentPassProgram(
+        vk::ShaderProgram *program = GetCurrentPassProgram(
             GetVariantTable(world), row, shadow_pass);
         if (!program)
             return false;
@@ -1197,15 +1201,15 @@ namespace hgl::ecs
         if (!render_pass)
             return false;
 
-        // 每个 RenderPass 各自有解析好的管线（跨 RT 不互相驱逐）；
+        // 每个 vk::RenderPass 各自有解析好的管线（跨 RT 不互相驱逐）；
         // 复用校验含 program 身份——shader 更新（新 program 对象）时重建，
         // 防止旧 program 的 pipeline 被无限复用（masked 阴影失效根因）。
         // A5b：不在组件/slot 上另做 program 身份缓存（D2：指针身份会因对象地址复用误判）——
-        // 管线复用交给 RenderPass::CreatePipeline 内部（按 shader 内容 hash 键控）。
+        // 管线复用交给 vk::RenderPass::CreatePipeline 内部（按 shader 内容 hash 键控）。
 
         // ShadowCaster 无绑定 recipe，直接用解析槽里缓存的 normalized
         // recipe；forward 保持 effective/normalized 复用逻辑。
-        graph::mtl::MaterialRecipe effective_recipe =
+        ::hgl::mtl::MaterialRecipe effective_recipe =
             shadow_pass
                 ? row->shadow_cached_normalized_recipe
                 : row->cached_effective_recipe;
@@ -1215,8 +1219,8 @@ namespace hgl::ecs
                 == row->cached_effective_recipe_hash)
             effective_recipe = row->cached_normalized_recipe;
 
-        graph::mtl::MaterialPipelineConfig resolved_pipeline_config{};
-        graph::Pipeline *resolved_pipeline = render_pass->CreatePipeline(program,
+        ::hgl::mtl::MaterialPipelineConfig resolved_pipeline_config{};
+        vk::Pipeline *resolved_pipeline = render_pass->CreatePipeline(program,
                                                                          effective_recipe,
                                                                          &resolved_pipeline_config);
         if (!resolved_pipeline)
@@ -1229,12 +1233,12 @@ namespace hgl::ecs
 
         DepthPrepassPipeline depth_prepass;
         MaterialDepthPrepassRole depth_role = MaterialDepthPrepassRole::None;
-        graph::mtl::MaterialPipelineConfig depth_source_config{};
-        graph::ShaderProgram *depth_shadow_program = nullptr;
+        ::hgl::mtl::MaterialPipelineConfig depth_source_config{};
+        vk::ShaderProgram *depth_shadow_program = nullptr;
         if(!shadow_pass)
         {
             graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
-            const graph::GeometryVertexFormat *vertex_format = nullptr;
+            const scene::GeometryVertexFormat *vertex_format = nullptr;
             GetPrimitiveProgramBuildInputs(
                 primitive_comp,primitive_type,vertex_format);
 

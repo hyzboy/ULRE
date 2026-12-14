@@ -2,8 +2,9 @@
 #include<hgl/vk/VKResourceUseSet.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     ResourceUseIndex::ResourceUseIndex(const int capacity, const int closed_capacity)
         : capacity_limit(capacity > 0 ? capacity : kDefaultCapacity),
@@ -894,4 +895,4 @@ namespace hgl::graph
             query_drain_cond.Wait(&lock, remaining);
         }
     }
-}//namespace hgl::graph
+}//namespace hgl::vk

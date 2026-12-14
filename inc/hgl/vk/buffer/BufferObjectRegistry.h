@@ -28,8 +28,9 @@
  */
 
 #include<hgl/core/ResourceHandle.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     class BufferOwner;
 
@@ -56,4 +57,6 @@ namespace hgl::graph
 
     /// 仍在世的本体身份数量（只读；用于验证登记/释放成对）。
     uint32 GetBufferObjectIdentityLiveCount();
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

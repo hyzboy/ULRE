@@ -11,7 +11,7 @@ namespace hgl::ecs
     namespace
     {
         /// 取本实体所在上下文的模板行注册表；不可用返回 nullptr（⇒ fail-closed）。
-        hgl::graph::GlobalSSBOBufferRegistry *ResolveTemplateRegistry(const Entity *owner)
+        hgl::scene::GlobalSSBOBufferRegistry *ResolveTemplateRegistry(const Entity *owner)
         {
             if (!owner)
                 return nullptr;
@@ -41,13 +41,13 @@ namespace hgl::ecs
                 case LegacyTemplateDecision::NoTemplate:  break;
             }
 
-            return graph::ssbo::kInvalidModelTemplateID;
+            return scene::ssbo::kInvalidModelTemplateID;
         }
 
         // 句柄路径：每次解析。行号被归还/复用后解析返回 0 ⇒ 本实体不画，
         // 而不是拿旧行号去画成别人的模型（ABA）。
         if (!registry)
-            return graph::ssbo::kInvalidModelTemplateID;
+            return scene::ssbo::kInvalidModelTemplateID;
 
         return registry->ResolveModelTemplateID(template_handle);
     }

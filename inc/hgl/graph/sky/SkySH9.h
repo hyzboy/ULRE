@@ -1,11 +1,13 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/math/Vector.h>
 #include<hgl/color/Color4f.h>
 
 namespace hgl
 {
-    namespace graph
+    namespace scene
     {
         // 本头会被无 `using namespace math` 的 TU 直接包含（与 LightRow.h 同款写法）
         using namespace math;
@@ -256,5 +258,5 @@ namespace hgl
             out_ground .w = 1.0f;
         }
 
-    }//namespace graph
+    }//namespace scene
 }//namespace hgl

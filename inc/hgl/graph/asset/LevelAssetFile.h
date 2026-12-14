@@ -1,8 +1,10 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/asset/LevelSpec.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     bool LoadLevelSpecFromFile(const OSString &filename,
                                LevelSpec &out_spec);

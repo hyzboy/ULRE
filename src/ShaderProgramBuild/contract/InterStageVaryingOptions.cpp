@@ -3,7 +3,9 @@
 #include <cstddef>
 #include <cstring>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     namespace
     {
@@ -100,4 +102,4 @@ namespace hgl::graph::mtl
         out_text = text_buffer;
         return true;
     }
-}// namespace hgl::graph::mtl
+}// namespace hgl::mtl

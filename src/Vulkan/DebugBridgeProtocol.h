@@ -6,8 +6,9 @@
 
 #include<hgl/type/String.h>
 #include<hgl/util/json/JsonTool.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph::debug_bridge
+namespace hgl::vk::debug_bridge
 {
     /**
      * Debug Bridge JSON-RPC 2.0 请求（严格解析）。
@@ -247,4 +248,4 @@ namespace hgl::graph::debug_bridge
             return AnsiString();
         }
     };
-}//namespace hgl::graph::debug_bridge
+}//namespace hgl::vk::debug_bridge

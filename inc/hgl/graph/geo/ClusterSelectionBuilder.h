@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/geo/MeshletGeometryData.h>
 #include <hgl/graph/ssbo/ClusterSelectionRows.h>
 #include <hgl/graph/ssbo/ClusterWorkItem.h>
@@ -13,7 +15,7 @@
 * C3 的参考 cut 与 oracle 对拍都用这里：先按几何与池区间造出 WorkItem，再按 ID 追加
 * Selected/Visible 行；任何越界一律返回 false + 错误串，不做静默夹紧。
 */
-namespace hgl::graph
+namespace hgl::scene
 {
     /// 三个 cluster 池的容量（用于越界自证；来源 = GlobalSSBOBufferRegistry 的配置表）。
     struct ClusterPoolRanges
@@ -81,4 +83,4 @@ namespace hgl::graph
     bool FinalizeClusterSelectionHeader(ssbo::ClusterSelectionHeader &header,
                                         uint32_t selected_capacity, uint32_t visible_capacity,
                                         uint32_t work_item_capacity);
-}//namespace hgl::graph
+}//namespace hgl::scene

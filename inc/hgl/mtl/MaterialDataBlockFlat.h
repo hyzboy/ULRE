@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * 材质数据块的 **FlatBuffers 形态**（工具侧）。
  *
@@ -41,7 +43,7 @@
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /**
      * @brief 授权规约 → FlatBuffers 缓冲（完整缓冲，含根偏移）。
@@ -136,4 +138,4 @@ namespace hgl::graph::mtl
 
         return true;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

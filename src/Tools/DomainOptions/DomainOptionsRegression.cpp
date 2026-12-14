@@ -21,8 +21,12 @@
 #include <cstdio>
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 using namespace hgl;
-using namespace hgl::graph::mtl;
+using namespace hgl::mtl;
 
 namespace
 {

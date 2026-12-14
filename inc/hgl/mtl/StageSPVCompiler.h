@@ -1,6 +1,8 @@
 #pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 /// StageSPVCompiler.h — canonical material input → ShaderBuildContext
 ///
@@ -22,13 +24,17 @@ namespace hgl::graph::mtl {}
 #include <string>
 #include <vector>
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    struct ShaderBufferSource;
     class GeometryVertexFormat;
 }
 
-namespace hgl::graph::mtl{
+namespace hgl::graph
+{
+    struct ShaderBufferSource;
+}
+
+namespace hgl::mtl{
 struct StageSPVCompilerInput
 {
     const char *debug_name = nullptr;
@@ -42,7 +48,7 @@ struct StageSPVCompileConfig
     // Per-material SSBO 单一声明（名称为 DefaultMaterialPrivateDataName）。
     // Material payloads are tracked with the material-specific enum, not the generic
     // runtime SSBO enum.
-    GlobalSSBOType material_private_data = GlobalSSBOType::PBRSurface;
+    ::hgl::scene::GlobalSSBOType material_private_data = ::hgl::scene::GlobalSSBOType::PBRSurface;
     // Optional: definition view for texture-reference validation + 运行时数据行需求直判。
     const mtl::ResolvedMaterial *material_definition = nullptr;
     // Optional unified stage/link contract. When supplied, the compiler
@@ -104,7 +110,7 @@ void DumpStageGLSL(const char *stage, const AnsiString &text);
  * 判定材质定义是否需要 payload 行（MTL_ROW）。
  */
 bool ResolvedMaterialRequiresPayloadRow(
-    GlobalSSBOType material_private_data,
+    ::hgl::scene::GlobalSSBOType material_private_data,
     const ResolvedMaterial *material_definition,
     bool &out_required) noexcept;
 
@@ -125,4 +131,4 @@ ShaderBuildContext *CompileMaterialStages(
     const StageSPVCompilerInput &input,
     const StageSPVCompileConfig &config);
 
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

@@ -10,6 +10,7 @@
 */
 
 #include"Gizmo.h"
+#include <hgl/vk/VkFwd.h>
 #include"GizmoInternal.h"
 #include"GizmoResource.h"
 #include"modes/GizmoModeRuntime.h"
@@ -19,6 +20,11 @@
 #include<hgl/common/RenderOptions.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
+
+namespace hgl::graph
+{
+struct ViewportInfo;
+}
 
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/GeometryData.h>
@@ -38,7 +44,7 @@
 #include<vector>
 #include<utility>
 
-namespace hgl::graph{
+namespace hgl::world{
 
 namespace
 {
@@ -477,7 +483,7 @@ bool IsGizmoSystemResourcesResident()
     return g_gizmo_resident_state.resources_ready;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::world
 
 
 

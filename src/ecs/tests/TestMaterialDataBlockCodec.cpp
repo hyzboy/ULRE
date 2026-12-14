@@ -27,11 +27,13 @@
 
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 namespace codec = hgl::asset::generated;
-namespace mtl = hgl::graph::mtl;
-namespace ssbo = hgl::graph::ssbo;
+namespace mtl = hgl::mtl;
+namespace ssbo = hgl::scene::ssbo;
 
 namespace
 {
@@ -106,12 +108,12 @@ namespace
 
     bool TestStrideTable()
     {
-        return GetGlobalSSBOTypeStructStride(GlobalSSBOType::PBRSurface) == sizeof(ssbo::PBRSurfaceRow)
-            && GetGlobalSSBOTypeStructStride(GlobalSSBOType::EmissiveSurface) == sizeof(ssbo::EmissiveSurfaceRow)
-            && GetGlobalSSBOTypeStructStride(GlobalSSBOType::TransmissionSurface) == sizeof(ssbo::TransmissionSurfaceRow)
-            && GetGlobalSSBOTypeStructStride(GlobalSSBOType::PBRAdvancedSurface) == sizeof(ssbo::PBRAdvancedSurfaceRow)
+        return GetGlobalSSBOTypeStructStride(::hgl::scene::GlobalSSBOType::PBRSurface) == sizeof(ssbo::PBRSurfaceRow)
+            && GetGlobalSSBOTypeStructStride(::hgl::scene::GlobalSSBOType::EmissiveSurface) == sizeof(ssbo::EmissiveSurfaceRow)
+            && GetGlobalSSBOTypeStructStride(::hgl::scene::GlobalSSBOType::TransmissionSurface) == sizeof(ssbo::TransmissionSurfaceRow)
+            && GetGlobalSSBOTypeStructStride(::hgl::scene::GlobalSSBOType::PBRAdvancedSurface) == sizeof(ssbo::PBRAdvancedSurfaceRow)
             // 绘制参数行不是「可摊平的内容行」（原组件行 MaterialData 池已退役）。
-            && GetGlobalSSBOTypeStructStride(GlobalSSBOType::MeshDrawParams) == 0
+            && GetGlobalSSBOTypeStructStride(::hgl::scene::GlobalSSBOType::MeshDrawParams) == 0
             && sizeof(ssbo::PBRSurfaceRow) % 16 == 0
             && sizeof(ssbo::EmissiveSurfaceRow) % 16 == 0
             && sizeof(ssbo::TransmissionSurfaceRow) % 16 == 0
@@ -129,7 +131,7 @@ namespace
             return false;
 
         const auto &block = data.block;
-        if (block.type != GlobalSSBOType::PBRSurface)
+        if (block.type != ::hgl::scene::GlobalSSBOType::PBRSurface)
             return false;
         if (block.row_bytes != 32)
             return false;
@@ -435,7 +437,7 @@ namespace
         MaterialDataBlockSpec spec;
         spec.schema = 1;
         spec.name = "bad";
-        spec.target = GlobalSSBOType::ModelTemplatePool;
+        spec.target = ::hgl::scene::GlobalSSBOType::ModelTemplatePool;
         spec.rows.Resize(1);
 
         mtl::MaterialDataBlock block;
@@ -542,7 +544,7 @@ namespace
         MaterialDataBlockSpec bad;
         bad.schema = 1;
         bad.name = "bad";
-        bad.target = GlobalSSBOType::ModelTemplatePool;
+        bad.target = ::hgl::scene::GlobalSSBOType::ModelTemplatePool;
         bad.rows.Resize(1);
 
         return !mtl::EncodeMaterialDataBlockFlat(bad, flat, &error);

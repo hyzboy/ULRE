@@ -32,8 +32,9 @@
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/systems/tick/TransformSystem.h>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -82,10 +83,10 @@ private:
 
     // 传统渲染资源
     Geometry* geometry = nullptr;
-    graph::mtl::MaterialRecipe clock_recipe{};
+    ::hgl::mtl::MaterialRecipe clock_recipe{};
     PrimitiveAsset clock_asset{};
-    graph::GlobalSSBOBinding tick_data_ssbo_accessor{};
-    graph::GlobalSSBOBinding hand_data_ssbo_accessors[3]{};
+    scene::GlobalSSBOBinding tick_data_ssbo_accessor{};
+    scene::GlobalSSBOBinding hand_data_ssbo_accessors[3]{};
 
     // 刻度数据
     struct TickData
@@ -113,7 +114,7 @@ private:
          || !tick_data_ssbo_accessor.IsValid())
             return false;
 
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Transform/Clock.PureColor");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Transform/Clock.PureColor");
         if (!loaded_recipe)
             return false;
         clock_recipe = *loaded_recipe;

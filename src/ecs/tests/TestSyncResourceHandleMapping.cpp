@@ -14,7 +14,7 @@
 namespace
 {
     using namespace hgl;
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     bool Check(const bool condition,const char *message)
     {

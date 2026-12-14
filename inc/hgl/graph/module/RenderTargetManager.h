@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/module/GraphModule.h>
 #include<hgl/graph/module/OffscreenSlotBands.h>
 #include<hgl/graph/render/RenderTargetDesc.h>
@@ -9,15 +11,15 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/vk/DeferredRetirementQueue.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph{
+namespace hgl::scene{
 
 class RenderTargetObserver;
 class TextureManager;
 class RenderPassManager;
 class GraphicsContext;
-class OffscreenRenderTarget;
-struct RenderTargetData;
+
 
 class RenderTargetManager;
 
@@ -364,4 +366,4 @@ public: // 生命周期
     void OnResize(const VkExtent2D &extent) override;
 };//class RenderTargetManager
 
-}//namespace hgl::graph
+}//namespace hgl::scene

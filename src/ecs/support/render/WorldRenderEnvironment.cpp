@@ -8,7 +8,7 @@
 
 namespace hgl::ecs
 {
-    hgl::graph::GraphicsContext *WorldRenderEnvironment::GetGraphicsContext()
+    hgl::scene::GraphicsContext *WorldRenderEnvironment::GetGraphicsContext()
     {
         if (!graphics_context && render_context)
             graphics_context = render_context->GetGraphicsContext();
@@ -16,7 +16,7 @@ namespace hgl::ecs
         return graphics_context;
     }
 
-    const hgl::graph::GraphicsContext *WorldRenderEnvironment::GetGraphicsContext() const
+    const hgl::scene::GraphicsContext *WorldRenderEnvironment::GetGraphicsContext() const
     {
         if (graphics_context)
             return graphics_context;
@@ -24,7 +24,7 @@ namespace hgl::ecs
         return render_context ? render_context->GetGraphicsContext() : nullptr;
     }
 
-    void WorldRenderEnvironment::SetRenderTarget(hgl::graph::IRenderTarget *target)
+    void WorldRenderEnvironment::SetRenderTarget(hgl::vk::IRenderTarget *target)
     {
         render_target = target;
         render_target_handle = hgl::RenderTargetHandle();
@@ -35,39 +35,39 @@ namespace hgl::ecs
         // 只有 RenderTargetManager 注册的离屏目标才有身份；swapchain 目标归
         // SwapchainModule 所有，HandleOf 返回无效句柄 —— 那是**正常**结果，
         // 不是失败（调用方用 GetRenderTarget() 的外部拥有指针）。
-        if (hgl::graph::GraphicsContext *gc = GetGraphicsContext())
-            if (hgl::graph::RenderTargetManager *rtm = gc->GetRenderTargetManager())
+        if (hgl::scene::GraphicsContext *gc = GetGraphicsContext())
+            if (hgl::scene::RenderTargetManager *rtm = gc->GetRenderTargetManager())
                 render_target_handle = rtm->HandleOf(target);
     }
 
     RenderTargetBorrow WorldRenderEnvironment::BorrowRenderTarget()
     {
-        hgl::graph::GraphicsContext *gc = GetGraphicsContext();
+        hgl::scene::GraphicsContext *gc = GetGraphicsContext();
 
         if (!gc || !render_target_handle.IsValid())
             return RenderTargetBorrow();
 
-        if (hgl::graph::RenderTargetManager *rtm = gc->GetRenderTargetManager())
+        if (hgl::scene::RenderTargetManager *rtm = gc->GetRenderTargetManager())
             return rtm->BorrowRenderTarget(render_target_handle);
 
         return RenderTargetBorrow();
     }
 
-    hgl::graph::IRenderTarget *WorldRenderEnvironment::ResolveRenderTargetForDiagnostics()
+    hgl::vk::IRenderTarget *WorldRenderEnvironment::ResolveRenderTargetForDiagnostics()
     {
-        hgl::graph::GraphicsContext *gc = GetGraphicsContext();
+        hgl::scene::GraphicsContext *gc = GetGraphicsContext();
 
         if (!gc || !render_target_handle.IsValid())
             return nullptr;
 
-        if (hgl::graph::RenderTargetManager *rtm = gc->GetRenderTargetManager())
+        if (hgl::scene::RenderTargetManager *rtm = gc->GetRenderTargetManager())
             return rtm->ResolveForDiagnostics(render_target_handle);
 
         return nullptr;
     }
 
-    hgl::graph::EnvironmentManager *WorldRenderEnvironment::ResolveEnvManager() const    {
-        hgl::graph::GraphicsContext *graphics = nullptr;
+    hgl::scene::EnvironmentManager *WorldRenderEnvironment::ResolveEnvManager() const    {
+        hgl::scene::GraphicsContext *graphics = nullptr;
         if (render_context)
             graphics = render_context->GetGraphicsContext();
         if (!graphics)
@@ -115,7 +115,7 @@ namespace hgl::ecs
     }
 
     hgl::graph::EnvProfileID WorldRenderEnvironment::CreateEnvProfile(
-        const AnsiString &name, const hgl::graph::EnvironmentInfo &init)
+        const AnsiString &name, const hgl::scene::EnvironmentInfo &init)
     {
         auto *manager = ResolveEnvManager();
         if (!manager)

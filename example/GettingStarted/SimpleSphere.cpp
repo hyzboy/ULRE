@@ -37,8 +37,9 @@
 #include<memory>
 #include<cstring>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -61,8 +62,8 @@ private:
     Entity *      sphere_entity  =nullptr;
     Entity *      camera_entity  =nullptr;
 
-    graph::mtl::MaterialRecipe sphere_recipe{};
-    graph::GlobalSSBOBinding   material_binding{};
+    ::hgl::mtl::MaterialRecipe sphere_recipe{};
+    scene::GlobalSSBOBinding   material_binding{};
 
     Geometry *          sphere_geometry = nullptr;
     PrimitiveAsset      sphere_asset{};
@@ -81,7 +82,7 @@ private:
 
     bool InitMaterial()
     {
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/GettingStarted/SimpleSphere.Lit");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/GettingStarted/SimpleSphere.Lit");
         if (!loaded_recipe)
             return false;
         sphere_recipe = *loaded_recipe;

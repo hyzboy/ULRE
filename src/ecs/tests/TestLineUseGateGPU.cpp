@@ -39,8 +39,10 @@
 
 #include <cstdint>
 
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -58,29 +60,29 @@ namespace
         return ok;
     }
 
-    void RunLineUseGate(graph::VulkanDevice *device)
+    void RunLineUseGate(vk::VulkanDevice *device)
     {
         // L1：空命令单元必须被拒。
-        Check(!ecs::detail::RecordBufferReadUse(nullptr, graph::ResourceIdentity(), "line-test"),
+        Check(!ecs::detail::RecordBufferReadUse(nullptr, ResourceIdentity(), "line-test"),
               "L1 空命令单元必须拒绝用途登记（不得静默放行）");
 
-        graph::BufferAutoDelete<graph::DeviceBuffer> buffer(device->CreateBuffer(
+        vk::BufferAutoDelete<vk::DeviceBuffer> buffer(device->CreateBuffer(
             ObjectNameBuilder(AnsiString("LineUseGateSrc")),
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 4096, 4096, nullptr,
             BufferAllocPolicy::GPUOnly, SharingMode::Exclusive));
         if (!Check(buffer && buffer->GetGPUBuffer(), "前置：探针缓冲必须创建成功"))
             return;
 
-        const graph::ResourceIdentity valid_key = buffer->GetResourceIdentity();
-        if (!Check(graph::IsUsableResourceIdentity(valid_key), "前置：探针缓冲必须有可用身份"))
+        const vk::ResourceIdentity valid_key = buffer->GetResourceIdentity();
+        if (!Check(scene::IsUsableResourceIdentity(valid_key), "前置：探针缓冲必须有可用身份"))
             return;
 
-        graph::RenderCmdBuffer *cmd = device->CreateRenderCommandBuffer(
+        vk::RenderCmdBuffer *cmd = device->CreateRenderCommandBuffer(
             ObjectNameBuilder(AnsiString("LineUseGateCmd")));
         if (!Check(cmd != nullptr, "前置：命令单元必须创建成功"))
             return;
 
-        graph::DeviceQueue *queue = device->CreateQueue(ObjectNameBuilder(AnsiString("LineUseGateQueue")), 4);
+        vk::DeviceQueue *queue = device->CreateQueue(ObjectNameBuilder(AnsiString("LineUseGateQueue")), 4);
         if (!Check(queue != nullptr, "前置：探针队列必须创建成功"))
         {
             delete cmd;
@@ -97,11 +99,11 @@ namespace
 
         // L2：身份不可用必须拒绝，且不得留下任何用途槽。
         {
-            const graph::ResourceIdentity empty_key;
+            const vk::ResourceIdentity empty_key;
             Check(!ecs::detail::RecordBufferReadUse(cmd, empty_key, "line-test"),
                   "L2 身份不可用时必须拒绝登记（线条入口据此放弃绘制）");
 
-            graph::UseSetUseEvidence evidence;
+            vk::UseSetUseEvidence evidence;
             cmd->GetUseSet().QueryUseEvidence(empty_key, evidence);
             Check(!evidence.present, "L2 被拒登记不得在命令单元里留下用途槽");
         }
@@ -110,9 +112,9 @@ namespace
         Check(ecs::detail::RecordBufferReadUse(cmd, valid_key, "line-test"),
               "L3 可用身份必须被接受（缺这条就等于线条绘制没有保活证据）");
         {
-            graph::UseSetUseEvidence evidence;
+            vk::UseSetUseEvidence evidence;
             cmd->GetUseSet().QueryUseEvidence(valid_key, evidence);
-            Check(evidence.present && evidence.usage == graph::ResourceUsage::Read,
+            Check(evidence.present && evidence.usage == vk::ResourceUsage::Read,
                   "L3 登记的用途必须是 Read（shader 经 BDA 读取该表）");
         }
 
@@ -129,7 +131,7 @@ namespace
             return;
         }
 
-        const graph::SubmitResult res = queue->SubmitDetailed(cmd, nullptr, 0, nullptr, 0);
+        const vk::SubmitResult res = queue->SubmitDetailed(cmd, nullptr, 0, nullptr, 0);
         Check(res.IsSubmitted(), "前置：闸门允许的命令必须能真实提交");
 
         bool proven = false;
@@ -172,7 +174,7 @@ int main()
 
     InitVulkanInstanceProperties();
     auto *validation = new vk_validation_test::ValidationCountOut;
-    graph::VulkanInstance *inst = CreateInstance(U8_TEXT("TestLineUseGateGPU"), validation, &cili);
+    vk::VulkanInstance *inst = CreateInstance(U8_TEXT("TestLineUseGateGPU"), validation, &cili);
 
     if (!inst)
     {
@@ -182,7 +184,7 @@ int main()
         return 77;
     }
 
-    graph::VulkanDevice *device = CreateRenderDevice(inst, win, nullptr);
+    vk::VulkanDevice *device = CreateRenderDevice(inst, win, nullptr);
 
     if (!device)
     {
@@ -195,7 +197,7 @@ int main()
 
     RunLineUseGate(device);
 
-    const graph::DeviceCloseReport report = device->Close(graph::DeviceClosePolicy::Default());
+    const vk::DeviceCloseReport report = device->Close(vk::DeviceClosePolicy::Default());
     Check(report.IsTerminalSuccess(), "设备关闭必须终态成功");
     delete device;
 

@@ -19,7 +19,7 @@
 
 namespace
 {
-    using namespace hgl::graph;
+    using namespace hgl::scene;
     using hgl::AnsiString;
 
     int g_failed = 0;

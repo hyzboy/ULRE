@@ -1,8 +1,10 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/asset/GeometryAssetSpec.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class GeometryCreater;
     /**
@@ -50,4 +52,4 @@ namespace hgl::graph
     Geometry *CreateGeometryFromAssetFile(GeometryCreater *creater,
                                           const OSString &toml_filename);
 
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * RenderCollectInternal.h —— 收集系统**跨实现单元**的内部辅助。
  *
@@ -22,13 +24,7 @@
 #include <hgl/graph/geo/GeometryVertexFormat.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <cstdint>
-
-namespace hgl::graph
-{
-    class Pipeline;
-    class RenderPass;
-    class ShaderProgram;
-}
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl::ecs
 {
@@ -57,7 +53,7 @@ namespace hgl::ecs
             uint32_t MaterialAuthoredGenerationOf(Entity *entity);
             extern uint32_t g_fallback_recipe_builds;
             MaterialVariantTable *GetVariantTable(ECSContext *world);
-            graph::ShaderProgram *GetForwardProgram(MaterialVariantTable *table,
+            vk::ShaderProgram *GetForwardProgram(MaterialVariantTable *table,
                                                     const MaterialRuntimeRow *row);
             const AnsiString &ResolveAmbientProviderModule(ECSContext *world);
             uint64_t HashAmbientProviderModule(const AnsiString &name);
@@ -68,63 +64,63 @@ namespace hgl::ecs
                                       const MaterialRuntimeRow *row,
                                       uint32_t &material_id, uint32_t &texture_id);
 
-            graph::ShaderProgram *EnsureTemplateGroupProgram(
+            vk::ShaderProgram *EnsureTemplateGroupProgram(
                 ECSContext *world, MaterialVariantTable *variant_table,
                 MaterialRuntimeTable *runtime_table, MaterialRuntimeRowID row_id,
                 bool shadow_pass, graph::PrimitiveType primitive_type,
-                const graph::GeometryVertexFormat *vertex_format,
+                const scene::GeometryVertexFormat *vertex_format,
                 bool use_meshlet_task_pipeline);
 
-            bool ResolveResolvedMaterial(const graph::mtl::MaterialRecipe &recipe,
-                                         graph::mtl::ResolvedMaterial &definition);
-            bool ValidateMaterialRecipeForRuntime(const graph::mtl::MaterialRecipe &recipe,
-                                                  const graph::ShaderProgram *program,
-                                                  const graph::mtl::ResolvedMaterial &definition,
+            bool ResolveResolvedMaterial(const ::hgl::mtl::MaterialRecipe &recipe,
+                                         ::hgl::mtl::ResolvedMaterial &definition);
+            bool ValidateMaterialRecipeForRuntime(const ::hgl::mtl::MaterialRecipe &recipe,
+                                                  const vk::ShaderProgram *program,
+                                                  const ::hgl::mtl::ResolvedMaterial &definition,
                                                   const char *owner_name);
 
             struct DepthPrepassPipeline
             {
                 MaterialDepthPrepassRole role = MaterialDepthPrepassRole::None;
-                graph::Pipeline *pipeline = nullptr;
-                graph::RenderPass *pass = nullptr;
+                vk::Pipeline *pipeline = nullptr;
+                vk::RenderPass *pass = nullptr;
                 RenderPassHandle pass_handle;
-                graph::ShaderProgram *program = nullptr;
-                graph::mtl::MaterialPipelineConfig config;
+                vk::ShaderProgram *program = nullptr;
+                ::hgl::mtl::MaterialPipelineConfig config;
             };
 
             bool ClassifyDepthPrepassRole(
-                const graph::mtl::MaterialRecipe &recipe,
+                const ::hgl::mtl::MaterialRecipe &recipe,
                 graph::PrimitiveType primitive_type,
                 MaterialDepthPrepassRole &role,
-                graph::mtl::MaterialPipelineConfig &source_config);
+                ::hgl::mtl::MaterialPipelineConfig &source_config);
 
             bool ResolveDepthPrepassPipeline(
                 ECSContext *world,
-                const graph::mtl::MaterialRecipe &recipe,
-                const graph::mtl::MaterialPipelineConfig &source_config,
-                graph::ShaderProgram *forward_program,
-                graph::ShaderProgram *shadow_program,
+                const ::hgl::mtl::MaterialRecipe &recipe,
+                const ::hgl::mtl::MaterialPipelineConfig &source_config,
+                vk::ShaderProgram *forward_program,
+                vk::ShaderProgram *shadow_program,
                 MaterialDepthPrepassRole role,
                 DepthPrepassPipeline &result);
-            graph::ShaderProgram *AcquireDepthPrepassProgram(
+            vk::ShaderProgram *AcquireDepthPrepassProgram(
                 ECSContext *world,
-                const graph::mtl::MaterialRecipe &recipe,
+                const ::hgl::mtl::MaterialRecipe &recipe,
                 graph::PrimitiveType primitive_type,
-                const graph::GeometryVertexFormat *vertex_format,
+                const scene::GeometryVertexFormat *vertex_format,
                 bool use_meshlet_task_pipeline);
-            bool ProgramUsesMeshletTask(const graph::ShaderProgram *program);
+            bool ProgramUsesMeshletTask(const vk::ShaderProgram *program);
 
             /// program 构建与几何级错误判据共用的采集口径（无 asset ⇒ Triangles + 空格式）
             void GetPrimitiveProgramBuildInputs(
                 Entity *primitive_comp,
                 graph::PrimitiveType &out_primitive_type,
-                const graph::GeometryVertexFormat *&out_geometry_vertex_format);
+                const scene::GeometryVertexFormat *&out_geometry_vertex_format);
 
             /// 优先保留组已有格式，否则按部件 geometry_id 查找；失败不修改输出。
             bool ResolveTemplateGroupBuildInputs(
                 ECSContext *world,
                 const ValueArray<uint32_t> &slot_geometry,
-                const graph::GeometryVertexFormat *&out_geometry_vertex_format);
+                const scene::GeometryVertexFormat *&out_geometry_vertex_format);
         }//namespace render_collect
     }//namespace detail
 }//namespace hgl::ecs

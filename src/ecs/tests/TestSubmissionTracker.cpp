@@ -19,7 +19,9 @@
 
 #include <utility>
 
-using namespace hgl::graph;
+
+
+using namespace hgl::scene;
 using hgl::AnsiString;      // VKDeviceClose.h 内的字段类型（声明在 namespace hgl 而非 hgl::graph）
 
 namespace{

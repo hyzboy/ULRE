@@ -21,23 +21,23 @@ namespace hgl::ecs
         static constexpr uint32_t kMaxLaneWaits = 16;
 
     private:
-        graph::SemaphoreSubmit frame_lane_waits[kMaxLaneWaits];
+        vk::SemaphoreSubmit frame_lane_waits[kMaxLaneWaits];
         uint32_t frame_lane_wait_count = 0;
 
-        graph::SemaphoreSubmit submit_waits[kMaxLaneWaits];
+        vk::SemaphoreSubmit submit_waits[kMaxLaneWaits];
         uint32_t submit_wait_count = 0;
 
     public:
         /// 设置下一次提交的额外等待列表（空信号量条目被跳过；超出上限的尾部被丢弃）
-        void SetSubmitWaits(const graph::SemaphoreSubmit *waits, uint32_t count);
+        void SetSubmitWaits(const vk::SemaphoreSubmit *waits, uint32_t count);
 
         /// 登记一条本帧已提交的离屏 RT 车道（lane 为空或 value==0 时忽略）
-        void AddFrameLaneWait(graph::Semaphore *lane, uint64_t value);
+        void AddFrameLaneWait(Semaphore *lane, uint64_t value);
 
         /// 把帧车道累积提升为下一次提交的额外等待
         void SetSubmitWaitsFromFrameLanes();
 
         /// 取走并清空下一次提交的等待列表；`is_main_frame` 为真时同时清空帧车道累积
-        const graph::SemaphoreSubmit *TakeSubmitWaits(uint32_t &count, bool is_main_frame);
+        const vk::SemaphoreSubmit *TakeSubmitWaits(uint32_t &count, bool is_main_frame);
     };
 }

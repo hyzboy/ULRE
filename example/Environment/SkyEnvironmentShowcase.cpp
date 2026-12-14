@@ -54,8 +54,10 @@
 
 #include "../Shared/FrameDigest.h"   // 帧摘要（自检判据共用件）
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
+using namespace hgl::world;
 using namespace hgl::ecs;
 
 namespace
@@ -175,8 +177,8 @@ private:
     static constexpr int kMeshCount = 5;
     MeshEntry meshes[kMeshCount];
 
-    graph::mtl::MaterialRecipe mesh_recipe{};
-    graph::GlobalSSBOBinding   material_data_ssbo_accessor{};
+    ::hgl::mtl::MaterialRecipe mesh_recipe{};
+    scene::GlobalSSBOBinding   material_data_ssbo_accessor{};
 
     int  current_mode = -1;
     bool key_prev[kModeCount] = {};
@@ -202,7 +204,7 @@ private:
         if (!material_data_ssbo_accessor.IsValid())
             return false;
 
-        const mtl::MaterialRecipe * loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/AtmosphereSkyAmbient.Lit");
+        const ::hgl::mtl::MaterialRecipe * loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/AtmosphereSkyAmbient.Lit");
         if (!loaded_recipe)
             return false;
 

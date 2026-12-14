@@ -7,7 +7,9 @@
 #include<hgl/vk/VKObjectNameBuilder.h>
 #include<cstdint>
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 void CreateSubpassDependency(ValueArray<VkSubpassDependency> &subpass_dependency_list,const uint32_t count)
 {
     if(count<=0)return;
@@ -567,4 +569,4 @@ RenderPass *RenderPassManager::AcquireDepthOnlyRenderPass(const VkFormat depth_f
 
     return AcquireRenderPass(&rbi);
 }
-}//namespace hgl::graph
+}//namespace hgl::scene

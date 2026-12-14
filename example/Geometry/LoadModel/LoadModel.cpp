@@ -58,8 +58,9 @@
 #include<string>
 #include<vector>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -104,7 +105,7 @@ namespace
     static bool LocateScenePhysical(const std::string &request, std::string &out_physical)
     {
         hgl::OSString resolved;
-        if (!hgl::graph::ResolveAssetPhysicalPath(hgl::ToOSString(request), resolved))
+        if (!hgl::scene::ResolveAssetPhysicalPath(hgl::ToOSString(request), resolved))
             return false;
         out_physical = hgl::ToStdString(resolved);
         return !out_physical.empty();
@@ -116,14 +117,14 @@ namespace
 
     // ModelRefComponent 只存身份（rh4-model-owner），解析走默认注册表的租约：
     // 借用在调用方作用域内有效，持有期间载荷不会被 registry 回收。
-    static graph::ModelAssetRegistry::ModelAssetBorrow BorrowRefAsset(const hgl::ecs::ModelRefComponent *ref)
+    static scene::ModelAssetRegistry::ModelAssetBorrow BorrowRefAsset(const hgl::ecs::ModelRefComponent *ref)
     {
-        using Borrow = graph::ModelAssetRegistry::ModelAssetBorrow;
+        using Borrow = scene::ModelAssetRegistry::ModelAssetBorrow;
 
         if (!ref || !ref->asset_handle.IsValid())
             return Borrow();
 
-        graph::ModelAssetRegistry *registry = graph::GetDefaultModelAssetRegistry();
+        scene::ModelAssetRegistry *registry = scene::GetDefaultModelAssetRegistry();
 
         return registry ? registry->BorrowModelAsset(ref->asset_handle) : Borrow();
     }
@@ -154,11 +155,11 @@ private:
     {
         GeometryVertexFormat geometry_vertex_format;
         // 调试法线（EmissiveSurface，8 行）；PBR 行走自装配（chess_materials_）
-        graph::GlobalSSBOBinding debug_rows[COLOR_COUNT]{};
+        scene::GlobalSSBOBinding debug_rows[COLOR_COUNT]{};
     };
 
     MaterialData solid;
-    graph::mtl::MaterialRecipe scene_recipe{};
+    ::hgl::mtl::MaterialRecipe scene_recipe{};
     // PBR 模式：按 material_index 索引的自装配材质集
     SelfContainedModelMaterials chess_materials_;
     bool pbr_mode_ = true;
@@ -195,12 +196,12 @@ private:
 
 private:
 
-    bool InitMaterialRows(const char *uri, uint32_t count, graph::GlobalSSBOBinding *rows)
+    bool InitMaterialRows(const char *uri, uint32_t count, scene::GlobalSSBOBinding *rows)
     {
         if (!uri || !rows || count == 0)
             return false;
 
-        graph::GlobalSSBOBinding first{};
+        scene::GlobalSSBOBinding first{};
         if (!GetMaterialDataBinding(uri, MATERIAL_DATA_ROW, first))
             return false;
 
@@ -225,8 +226,8 @@ private:
 
     // 场景配方表：PBR 自装配 15 个棋件配方，或调试法线单配方。
     // 仅供**同步**装载通路使用；异步通路由系统扇出 + 自装配，启动段零扫盘。
-    bool BuildSceneRecipes(const mtl::MaterialRecipe *&out_default,
-                           const mtl::MaterialRecipe *const *&out_table,
+    bool BuildSceneRecipes(const ::hgl::mtl::MaterialRecipe *&out_default,
+                           const ::hgl::mtl::MaterialRecipe *const *&out_table,
                            uint32_t &out_table_count)
     {
         out_default     = nullptr;
@@ -250,7 +251,7 @@ private:
             return true;
         }
 
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Geometry/LoadModel.DebugNormalColor");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Geometry/LoadModel.DebugNormalColor");
         if (!loaded_recipe)
             return false;
 
@@ -282,8 +283,8 @@ private:
         const OSString pack_path = hgl::ToOSString(scene_path.string());
         const OSString base_dir  = hgl::ToOSString(scene_dir.string());
 
-        const mtl::MaterialRecipe *default_recipe = nullptr;
-        const mtl::MaterialRecipe *const *recipe_table = nullptr;
+        const ::hgl::mtl::MaterialRecipe *default_recipe = nullptr;
+        const ::hgl::mtl::MaterialRecipe *const *recipe_table = nullptr;
         uint32_t recipe_table_count = 0;
 
         if (!BuildSceneRecipes(default_recipe, recipe_table, recipe_table_count))
@@ -321,8 +322,8 @@ private:
 
         const OSString base_dir = hgl::ToOSString(path(physical).parent_path().string());
 
-        const mtl::MaterialRecipe *default_recipe = nullptr;
-        const mtl::MaterialRecipe *const *recipe_table = nullptr;
+        const ::hgl::mtl::MaterialRecipe *default_recipe = nullptr;
+        const ::hgl::mtl::MaterialRecipe *const *recipe_table = nullptr;
         uint32_t recipe_table_count = 0;
         bool auto_scene_materials   = false;
 
@@ -335,7 +336,7 @@ private:
         else
         {
             // 调试法线模式：单配方覆盖全部材质，不能被目录里的 PBR 配方抢走。
-            const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Geometry/LoadModel.DebugNormalColor");
+            const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Geometry/LoadModel.DebugNormalColor");
             if (!loaded_recipe)
                 return false;
 
@@ -541,9 +542,9 @@ private:
             int node_count = 0, root_count = 0;
 
             const auto asset_borrow = BorrowRefAsset(&ref);
-            if (const graph::ModelAsset *asset = asset_borrow ? asset_borrow.Get() : nullptr)
+            if (const scene::ModelAsset *asset = asset_borrow ? asset_borrow.Get() : nullptr)
             {
-                const graph::ModelAssetContent &content = asset->GetContent();
+                const scene::ModelAssetContent &content = asset->GetContent();
                 node_count = content.GetNodeCount();
                 root_count = content.GetRootCount();
             }
@@ -570,7 +571,7 @@ private:
         void OnMaterialAttached(hgl::ecs::ModelRefComponent &ref) override
         {
             const auto asset_borrow = BorrowRefAsset(&ref);
-            const graph::ModelAsset *asset = asset_borrow ? asset_borrow.Get() : nullptr;
+            const scene::ModelAsset *asset = asset_borrow ? asset_borrow.Get() : nullptr;
 
             printf("[LSASYNC] materials attached (frame %u), scene state=%s\n",
                    app_->GetCurrentFrame(), asset ? asset->GetStateName() : "?");
@@ -720,14 +721,14 @@ public:
             && (GetCurrentFrame() % 20) == 0)
         {
             const auto asset_borrow = BorrowRefAsset(async_ref_);
-            const graph::ModelAsset *scene = asset_borrow ? asset_borrow.Get() : nullptr;
-            auto *registry = GetManager<graph::GlobalSSBOBufferRegistry>();
+            const scene::ModelAsset *scene = asset_borrow ? asset_borrow.Get() : nullptr;
+            auto *registry = GetManager<scene::GlobalSSBOBufferRegistry>();
             if (scene && scene->IsReady() && registry)
             {
                 bool ready = !scene->GetContent().assets.empty();
                 for (const auto &asset : scene->GetContent().assets)
                 {
-                    const graph::Geometry *geometry = asset.GetGeometry();
+                    const scene::Geometry *geometry = asset.GetGeometry();
                     if (!geometry || !geometry->GetMeshletCount())
                         ready = false;
                 }
@@ -735,21 +736,21 @@ public:
                 {
                     for (const auto &asset : scene->GetContent().assets)
                     {
-                        const graph::Geometry *geometry = asset.GetGeometry();
+                        const scene::Geometry *geometry = asset.GetGeometry();
                         const uint32_t first = geometry->GetMeshletOffset();
                         const uint32_t count = geometry->GetMeshletCount();
                         GLogInfo(u8"[LSMESHLET] geometry first=%u count=%u", first, count);
                         for (uint32_t i = 0; i < count; ++i)
                         {
-                            const auto *descriptor = registry->GetTypedRow<graph::ssbo::MeshletDescriptorRow>(
-                                graph::GlobalSSBOType::MeshletDescriptorPool, first + i);
+                            const auto *descriptor = registry->GetTypedRow<scene::ssbo::MeshletDescriptorRow>(
+                                scene::GlobalSSBOType::MeshletDescriptorPool, first + i);
                             if (!descriptor)
                             {
                                 GLogError(u8"[LSMESHLET] invalid descriptor row");
                                 return;
                             }
-                            const auto *bound = registry->GetTypedRow<graph::ssbo::MeshletBoundsRow>(
-                                graph::GlobalSSBOType::MeshletBoundsPool, descriptor->bounds_index);
+                            const auto *bound = registry->GetTypedRow<scene::ssbo::MeshletBoundsRow>(
+                                scene::GlobalSSBOType::MeshletBoundsPool, descriptor->bounds_index);
                             if (!bound)
                             {
                                 GLogError(u8"[LSMESHLET] invalid bounds row");
@@ -767,8 +768,8 @@ public:
                             for (uint32_t v = 0; v < vertex_count; ++v)
                             {
                                 const uint32_t index = descriptor->vertex_offset + v;
-                                const auto *row = registry->GetTypedRow<graph::ssbo::MeshletVertexRow>(
-                                    graph::GlobalSSBOType::MeshletVertexPool, index);
+                                const auto *row = registry->GetTypedRow<scene::ssbo::MeshletVertexRow>(
+                                    scene::GlobalSSBOType::MeshletVertexPool, index);
                                 if (!row)
                                 {
                                     GLogError(u8"[LSMESHLET] invalid vertex row");
@@ -779,8 +780,8 @@ public:
                             for (uint32_t t = 0; t < triangle_count; ++t)
                             {
                                 const uint32_t index = descriptor->triangle_offset + t;
-                                const auto *row = registry->GetTypedRow<graph::ssbo::MeshletTriangleRow>(
-                                    graph::GlobalSSBOType::MeshletTrianglePool, index);
+                                const auto *row = registry->GetTypedRow<scene::ssbo::MeshletTriangleRow>(
+                                    scene::GlobalSSBOType::MeshletTrianglePool, index);
                                 if (!row)
                                 {
                                     GLogError(u8"[LSMESHLET] invalid triangle row");
@@ -800,7 +801,7 @@ public:
         if (async_mode_ && getenv("LS_TRACE") && (GetCurrentFrame() % 20) == 0)
         {
             const auto asset_borrow = BorrowRefAsset(async_ref_);
-            if (const graph::ModelAsset *scene = asset_borrow ? asset_borrow.Get() : nullptr)
+            if (const scene::ModelAsset *scene = asset_borrow ? asset_borrow.Get() : nullptr)
                 printf("[LSASYNC-DBG] frame %u state=%s ready=%d failed=%d pending=%d\n",
                        GetCurrentFrame(), scene->GetStateName(),
                        scene->GetReadyChildCount(),

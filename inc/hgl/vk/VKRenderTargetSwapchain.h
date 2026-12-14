@@ -7,11 +7,11 @@
 #include<hgl/common/RenderOptions.h>
 #include<hgl/log/Log.h>
 #include<functional>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 
-struct CameraInfo;
 /**
  * Per-slot (in-flight frame) synchronization objects.
  * slot_count == swapchain image_count (configurable later).
@@ -145,7 +145,7 @@ class SwapchainRenderTarget : public IRenderTarget
     void             TxRetireAll(const char *proof);
     void             TxDestroy();
     CommandOwner TxOwner();
-    friend class SwapchainModule;
+    friend class ::hgl::scene::SwapchainModule;
 
     SwapchainRenderTarget(VulkanDevice* dev,
                           Swapchain* sc,
@@ -155,11 +155,11 @@ class SwapchainRenderTarget : public IRenderTarget
     /// 上传车道来源（由 `SwapchainModule` 注入）：本 RT 不再持有 ECS 世界句柄，
     /// 提交期需要等待的「纹理上传车道」经**下层契约**取一个纯值（无则跳过等待）。
     /// 注入方是纹理管理器（它实现该契约）⇒ 本层不认识任何上层具体类型。
-    graph::UploadLaneProvider *upload_lane_provider = nullptr;
+    scene::UploadLaneProvider *upload_lane_provider = nullptr;
 
 public:
 
-    void SetUploadLaneProvider(graph::UploadLaneProvider *provider) { upload_lane_provider = provider; }
+    void SetUploadLaneProvider(scene::UploadLaneProvider *provider) { upload_lane_provider = provider; }
 
     /**
      * 关闭期由**所有者**收敛全部槽与全部 image 命令单元（c06-bare-render-path）。
@@ -182,7 +182,7 @@ public:
     bool ConvergeCommandUsesForClose(const char *why);
 
     /// RT-3：交换链目标只由 `SwapchainModule` 销毁（与离屏目标同口径）。
-    friend class SwapchainModule;
+    friend class ::hgl::scene::SwapchainModule;
 
 protected:
 
@@ -212,7 +212,7 @@ public:
     /// 这是读回交换链颜色图的**唯一合法时点**——此时本帧绘制已提交且 image 仍处于 acquire 态；
     /// 帧外（Tick / Present 之后）读回会触发
     /// `vkQueueSubmit(): ... presentable VkImage ..., but the image has not been acquired`。
-    /// 钩子内直接调 `graph::ReadbackColorTarget(本 RT, ...)` 即可（引擎回读自身会排空图形队列，
+    /// 钩子内直接调 `scene::ReadbackColorTarget(本 RT, ...)` 即可（引擎回读自身会排空图形队列，
     /// 故拷贝读到的是本帧已完成的画面）。
     ///
     /// @note 一次性：执行后即清除。需要连续多帧回读就每帧重设。
@@ -332,4 +332,6 @@ public:
 
 };//class SwapchainRenderTarget
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

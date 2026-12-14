@@ -40,8 +40,9 @@
 #include<glm/gtc/quaternion.hpp>
 #include<cstring>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -88,11 +89,11 @@ private:
     hgl::ecs::GeometryData *sphere_primitive_component = nullptr;
     hgl::ecs::MaterialData *sphere_material_data = nullptr;
 
-    graph::mtl::MaterialRecipe near_recipe{};
-    graph::mtl::MaterialRecipe far_recipe{};
+    ::hgl::mtl::MaterialRecipe near_recipe{};
+    ::hgl::mtl::MaterialRecipe far_recipe{};
 
-    graph::GlobalSSBOBinding near_material_data_ssbo_accessor{};
-    graph::GlobalSSBOBinding far_material_data_ssbo_accessor{};
+    scene::GlobalSSBOBinding near_material_data_ssbo_accessor{};
+    scene::GlobalSSBOBinding far_material_data_ssbo_accessor{};
 
     /// 材质授权统一走配方：纹理句柄由 `MaterialRecipeRegistry` 按配方文件里的
     /// `[[textures]]` 自动创建，示例不再持有 TextureAsset 指针。
@@ -122,7 +123,7 @@ private:
         if (!tex_manager)
             return LogFail("InitTextures", "no TextureManager");
 
-        for (mtl::RecipeTextureBinding &binding : far_recipe.textures)
+        for (::hgl::mtl::RecipeTextureBinding &binding : far_recipe.textures)
         {
             TextureAsset *asset = binding.texture.IsValid()
                 ? tex_manager->ResolveTextureAsset(binding.texture)
@@ -144,9 +145,9 @@ private:
          || !GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW_FAR,  far_material_data_ssbo_accessor))
             return LogFail("InitMaterials", "material data block binding failed");
 
-        const mtl::MaterialRecipe *near_loaded_recipe =
+        const ::hgl::mtl::MaterialRecipe *near_loaded_recipe =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/06e.SingleSphereSwitch.Near");
-        const mtl::MaterialRecipe *far_loaded_recipe =
+        const ::hgl::mtl::MaterialRecipe *far_loaded_recipe =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/06e.SingleSphereSwitch.Far");
         if (!near_loaded_recipe || !far_loaded_recipe)
             return LogFail("InitMaterials", "material recipe not found");

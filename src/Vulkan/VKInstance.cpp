@@ -3,8 +3,9 @@
 #include<hgl/vk/VKPhysicalDevice.h>
 #include<hgl/vk/VKDebugOut.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 VulkanDevice *CreateRenderDevice(VkInstance,const VulkanPhyDevice *,Window *);
 
 void CheckInstanceLayer(CharPointerList &layer_list,CreateInstanceLayerInfo *layer_info);
@@ -110,4 +111,4 @@ const VulkanPhyDevice *VulkanInstance::GetDevice(VkPhysicalDeviceType type)const
 
     return(nullptr);
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

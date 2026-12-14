@@ -22,8 +22,11 @@
 #include<hgl/type/ValueArray.h>
 #include "DebugBridgeProtocol.h"
 #include "DebugBridgeJson.h"
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::vk
 {
 #ifdef _WIN32
 static nlohmann::json MakeMetricsJSON()
@@ -94,9 +97,9 @@ static nlohmann::json MakeCameraViewportJSON()
 static nlohmann::json SetDebugViewFromRequest(const char *mode_name)
 {
 #if ULRE_ENABLE_DEBUG_VIEW
-    hgl::graph::mtl::DebugViewMode mode;
+    ::hgl::mtl::DebugViewMode mode;
 
-    if(!hgl::graph::mtl::ParseDebugViewMode(mode_name,mode))
+    if(!::hgl::mtl::ParseDebugViewMode(mode_name,mode))
         return nlohmann::json{{"valid",false},{"error","unknown_debug_view_mode"}};
 
     DebugViewState::RequestMode(mode);
@@ -1482,8 +1485,8 @@ bool DebugBridgeServer::Execute()
         else if(method=="set_offscreen_debug_view")
         {
 #if ULRE_ENABLE_DEBUG_VIEW
-            hgl::graph::mtl::DebugViewMode view_mode;
-            if(!hgl::graph::mtl::ParseDebugViewMode(mode.c_str(),view_mode))
+            ::hgl::mtl::DebugViewMode view_mode;
+            if(!::hgl::mtl::ParseDebugViewMode(mode.c_str(),view_mode))
                 result=nlohmann::json{{"valid",false},{"error","unknown_debug_view_mode"}};
             else
             {
@@ -2054,4 +2057,4 @@ bool DebugBridgeServer::Execute()
     return false;
 #endif
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

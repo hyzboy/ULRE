@@ -3,7 +3,7 @@
 
 namespace hgl
 {
-    namespace graph
+    namespace scene
     {
         template<typename Point_t, typename Real_t>
         Spline<Point_t, Real_t>::Spline(
@@ -192,5 +192,5 @@ namespace hgl
 
             return eval_rec(u, p_out, (k - 1), node_out);
         }
-    }//namespace graph
+    }//namespace scene
 }//namespace hgl

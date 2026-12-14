@@ -1,8 +1,10 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <cstdint>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /**
      * CN: 渲染分段（固定渲染层级，替代「按内容自适应派生的 pass」）。
@@ -23,4 +25,4 @@ namespace hgl::graph::mtl
 
     /** 有效层级数量（不含非法哨兵）*/
     constexpr uint8_t kRenderLayerCount = 4;
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

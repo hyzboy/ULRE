@@ -2,7 +2,9 @@
 #include<hgl/graph/module/GraphModuleManager.h>
 #include<hgl/graph/core/GraphicsContext.h>
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 
 VulkanDevice *GraphModuleManager::GetDevice()const
 {
@@ -96,4 +98,4 @@ GraphModuleManager::~GraphModuleManager()
     module_list.Clear();
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

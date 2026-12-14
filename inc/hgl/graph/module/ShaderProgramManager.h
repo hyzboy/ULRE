@@ -1,5 +1,9 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/graph/module/GraphModule.h>
 #include<hgl/graph/core/CredentialRetireBook.h>
 #include<hgl/graph/module/ShaderProgramLinkCache.h>
@@ -12,35 +16,36 @@
 #include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/vk/VKDeviceAttribute.h>
 #include<hgl/type/UnorderedMap.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph{
-
-class GeometryVertexFormat;
-class ComputePipeline;
-
-/// compute 管线身份（与图形管线同一资源大类 `Pipeline`，域独立）。
-using ComputePipelineHandle = ResourceHandle<PipelineTag>;
-
-namespace mtl
+namespace hgl::mtl
 {
     struct MaterialBuildRequest;
     struct ResolvedMaterial;
     struct PassProfileRequest;
-}//namespace mtl
-
-namespace mtl
+}
+namespace hgl::mtl
 {
     class ShaderCreateInfo;
     class ShaderCreateInfoMap;
     class ShaderBuildContext;
-}//namespace mtl
+}
+
+namespace hgl::scene{
+
+class GeometryVertexFormat;
+
+/// compute 管线身份（与图形管线同一资源大类 `Pipeline`，域独立）。
+using ComputePipelineHandle = ResourceHandle<PipelineTag>;
+
+
 
 // SceneGraph policy for the existing material provider shapes. Callers that
 // need a route selected from material data use this before acquiring a program.
 bool SelectCurrentScenePassProfileRequest(
-    const mtl::ResolvedMaterial &definition,
-    const mtl::MaterialBuildRequest &request,
-    mtl::PassProfileRequest &out_request);
+    const ::hgl::mtl::ResolvedMaterial &definition,
+    const ::hgl::mtl::MaterialBuildRequest &request,
+    ::hgl::mtl::PassProfileRequest &out_request);
 
 GRAPH_MODULE_CLASS(ShaderProgramManager)
 {
@@ -51,13 +56,13 @@ private:
 
     /// L1：变体键 → program link 键。
     ///
-    /// 变体键（`mtl::ComputeMaterialProgramManifestKey`：材质定义 + 已解析构建请求
+    /// 变体键（`::hgl::mtl::ComputeMaterialProgramManifestKey`：材质定义 + 已解析构建请求
     /// + 设备 profile 的纯内存哈希）**完整决定** program link —— 发行形态本来就
     /// 靠这条不变量查表取 SPV，这里只是同一不变量在内存里的复用。
     ///
     /// 存键而不是存指针：program 销毁走 `Destroy()`，那样会留下悬垂指针；存键则
     /// 由 `shader_program_cache` 的删除自然失效（查不到即当 miss）。
-    UnorderedMap<uint64, mtl::ShaderProgramKey> variant_program_cache;
+    UnorderedMap<uint64, ::hgl::mtl::ShaderProgramKey> variant_program_cache;
 
     /// 材质程序身份表（rh7-program-retire）：管理器是**唯一所有者**。
     ///
@@ -99,14 +104,14 @@ private:
 
 private: // Helper methods with integrated DebugUtils
 
-    ShaderProgram *AcquireShaderProgram(const mtl::ShaderProgramKey &, const mtl::ShaderBuildContext *);
+    ShaderProgram *AcquireShaderProgram(const ::hgl::mtl::ShaderProgramKey &, const ::hgl::mtl::ShaderBuildContext *);
     /// 缓存命中并**取一次引用**（与 `Release` 成对）。
     ///
     /// 同一 program link 键可能有多个消费者：命中直接返回而不计数时，
     /// 任一消费者 `Destroy` 都会把仍被他人使用的实例删掉。因此命中路径必须
     /// 经注册表把引用加一，只有最后一个归还者才摘缓存并销毁。
     /// 缓存里有、注册表里没有属于脏条目：就地摘除后按 miss 处理。
-    ShaderProgram *AcquireCachedShaderProgram(const mtl::ShaderProgramKey &key)
+    ShaderProgram *AcquireCachedShaderProgram(const ::hgl::mtl::ShaderProgramKey &key)
     {
         ShaderProgram *program = shader_program_cache.Find(key);
 
@@ -133,14 +138,14 @@ private: // Helper methods with integrated DebugUtils
     ShaderProgram *TryGetCachedByVariantKey(const uint64 variant_key);
     /// 登记变体键 → program link 键（幂等；同键重复登记直接覆盖）。
     void RecordVariantProgramKey(const uint64 variant_key,
-                                 const mtl::ShaderProgramKey &program_key);
+                                 const ::hgl::mtl::ShaderProgramKey &program_key);
     VkPipelineLayout GetOrCreateGlobalPipelineLayout();
     /// 装配 ShaderProgram：ShaderModule + stage 列表 + 共享 pipeline layout。
     /// **不创建 VkPipeline**（那是渲染侧 RenderPass::CreatePipeline 的职责）。
     bool BuildRuntimeShaderProgram(ShaderProgram *mtl,
                                    const AnsiString &mtl_name,
-                                   const mtl::ShaderBuildContext *ctx,
-                                   const mtl::ShaderCreateInfoMap &sci_map);
+                                   const ::hgl::mtl::ShaderBuildContext *ctx,
+                                   const ::hgl::mtl::ShaderCreateInfoMap &sci_map);
 
 public: //Add
 
@@ -213,7 +218,7 @@ public: //Release
             return;                         // 未登记或重复归还：不误删他人实例
 
         // 键必须在载荷可能被销毁前取出：归零会 delete 掉 mtl。
-        const mtl::ShaderProgramKey program_key = mtl->GetProgramKey();
+        const ::hgl::mtl::ShaderProgramKey program_key = mtl->GetProgramKey();
 
         if (0 != shader_program_slots.BorrowCountOf(handle))
             return TraceProgramEvent("Release.Decrement", handle, mtl);
@@ -277,13 +282,13 @@ public: // Override Release from GraphModule - cleanup all resources
 
 public: //Shader
 
-    const ShaderModule *CreateShaderModule(const AnsiString &shader_module_name, const mtl::ShaderCreateInfo *);
-    const ShaderModule *CreateShaderModule(const mtl::ShaderStageKey &, const mtl::ShaderCreateInfo *);
+    const ShaderModule *CreateShaderModule(const AnsiString &shader_module_name, const ::hgl::mtl::ShaderCreateInfo *);
+    const ShaderModule *CreateShaderModule(const ::hgl::mtl::ShaderStageKey &, const ::hgl::mtl::ShaderCreateInfo *);
     const ShaderModule *CreateShaderModuleFromSPV(const AnsiString &shader_module_name,
                                                   const VkShaderStageFlagBits stage,
                                                   const uint32_t *spv_data,
                                                   const size_t spv_size);
-    const ShaderModule *CreateShaderModuleFromSPV(const mtl::ShaderStageKey &,
+    const ShaderModule *CreateShaderModuleFromSPV(const ::hgl::mtl::ShaderStageKey &,
                                                   const uint32_t *spv_data,
                                                   const size_t spv_size);
 
@@ -455,8 +460,8 @@ private:
 public: //ShaderProgram
 
     ShaderProgram *AcquireShaderProgram(
-        const mtl::MaterialBuildRequest &request);
+        const ::hgl::mtl::MaterialBuildRequest &request);
 
 };//class ShaderProgramManager
 
-}//namespace hgl::graph
+}//namespace hgl::scene

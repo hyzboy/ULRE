@@ -180,7 +180,7 @@ namespace
         const asset::AssetURI uri = asset::AssetURI::Parse(uri_text, default_type);
 
         OSString route;
-        graph::GetAssetMountRoot(uri.pack_name, route);
+        scene::GetAssetMountRoot(uri.pack_name, route);
 
         Recorder *rec = new Recorder();
 
@@ -211,7 +211,7 @@ int main()
         return 1;
     }
 
-    graph::AssetSourceMountConfig config;
+    scene::AssetSourceMountConfig config;
 
     config.name          = AnsiString(kPackName);
     config.root          = ToOSString(kTempRoot);
@@ -222,7 +222,7 @@ int main()
 
     AnsiString mount_error;
 
-    if (!graph::MountAssetSource(config, &mount_error))
+    if (!scene::MountAssetSource(config, &mount_error))
     {
         GLogError(u8"挂载临时包裹失败: %s", mount_error.c_str());
         return 1;
@@ -235,7 +235,7 @@ int main()
     {
         OSString path;
 
-        Check(graph::ResolveAssetPhysicalPath(MakeURI(OS_TEXT("models/hero")),
+        Check(scene::ResolveAssetPhysicalPath(MakeURI(OS_TEXT("models/hero")),
                                               asset::AssetType::Geometry,
                                               path),
               "带类型段的逻辑路径必须能解析成物理路径");
@@ -245,7 +245,7 @@ int main()
 
         OSString raw_path;
 
-        Check(graph::ResolveAssetPhysicalPath(MakeURI(ToOSString(kRawFile)), raw_path),
+        Check(scene::ResolveAssetPhysicalPath(MakeURI(ToOSString(kRawFile)), raw_path),
               "索引外的原始素材退回直通拼接");
         Check(ToU8String(raw_path).EndsWith(raw_suffix), "原始素材路径正确");
     }
@@ -259,9 +259,9 @@ int main()
 
         OSString root;
 
-        Check(graph::GetAssetMountRoot(AnsiString(kPackName), root) && !root.IsEmpty(),
+        Check(scene::GetAssetMountRoot(AnsiString(kPackName), root) && !root.IsEmpty(),
               "挂载根必须能查到");
-        Check(!graph::GetAssetMountRoot(AnsiString("NoSuchPack"), root),
+        Check(!scene::GetAssetMountRoot(AnsiString("NoSuchPack"), root),
               "未挂载的包裹名必须返回 false");
 
         asset::AssetIndexEntry entry;
@@ -278,7 +278,7 @@ int main()
         {
             OSString path;
 
-            Check(graph::ResolveAssetPhysicalPath(MakeURI(ToOSString(asset::MakeAssetIDTarget(entry.id))),
+            Check(scene::ResolveAssetPhysicalPath(MakeURI(ToOSString(asset::MakeAssetIDTarget(entry.id))),
                                                   asset::AssetType::Unknown,
                                                   path),
                   "id 寻址必须能反查出物理路径");
@@ -287,7 +287,7 @@ int main()
 
         OSString path;
 
-        Check(!graph::ResolveAssetPhysicalPath(MakeURI(OS_TEXT("id:00000000000000000000000000000000")),
+        Check(!scene::ResolveAssetPhysicalPath(MakeURI(OS_TEXT("id:00000000000000000000000000000000")),
                                                asset::AssetType::Unknown,
                                                path),
               "不存在的 id 必须解析失败");
@@ -350,7 +350,7 @@ int main()
         const asset::AssetURI uri = asset::AssetURI::Parse(uri_text, asset::AssetType::Geometry);
 
         OSString root;
-        graph::GetAssetMountRoot(AnsiString(kPackName), root);
+        scene::GetAssetMountRoot(AnsiString(kPackName), root);
 
         Recorder *a = new Recorder();
         Recorder *b = new Recorder();
@@ -390,7 +390,7 @@ int main()
     manager.Stop(thread::ShutdownMode::Drain);
     manager.Collect();
 
-    graph::UnmountAssetSource(AnsiString(kPackName));
+    scene::UnmountAssetSource(AnsiString(kPackName));
 
     if (g_fail > 0 || g_pass == 0)
     {

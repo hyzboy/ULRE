@@ -20,6 +20,10 @@
 
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace hgl::ecs
 {
 namespace
@@ -72,7 +76,7 @@ ClusterWorkItemGen::~ClusterWorkItemGen()
     Shutdown();
 }
 
-bool ClusterWorkItemGen::Init(graph::GraphicsContext *context)
+bool ClusterWorkItemGen::Init(scene::GraphicsContext *context)
 {
     if (pipeline_)
         return true;
@@ -100,7 +104,7 @@ bool ClusterWorkItemGen::Init(graph::GraphicsContext *context)
 
     AnsiString source;
     const OSString rel = OS_TEXT("module/cluster/cluster_work_item_gen.comp");
-    if (!graph::mtl::ReadShaderLibraryText(rel, source) || source.IsEmpty())
+    if (!::hgl::mtl::ReadShaderLibraryText(rel, source) || source.IsEmpty())
     {
         GLogError(u8"[ClusterWorkItemGen] Init: 读不到着色器 %ls", rel.c_str());
         context_ = nullptr;
@@ -139,7 +143,7 @@ void ClusterWorkItemGen::Shutdown()
 }
 
 bool ClusterWorkItemGen::BuildReference(const ClusterWorkItemGenInput &in,
-                                        const graph::ssbo::ClusterGeometryBaseRow *base_rows,
+                                        const scene::ssbo::ClusterGeometryBaseRow *base_rows,
                                         ClusterWorkItemGenResult &result)
 {
     auto reject = [&result](const char *why)
@@ -161,7 +165,7 @@ bool ClusterWorkItemGen::BuildReference(const ClusterWorkItemGenInput &in,
     result.capacity = in.capacity;
     result.emitted.Resize(int(in.capacity));
 
-    using namespace graph::ssbo;
+    using namespace scene::ssbo;
     uint32_t valid = 0, rejected = 0;
     for (uint32_t i = 0; i < in.candidate_count; ++i)
     {
@@ -244,9 +248,9 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     // 计数初值 [0, 0, capacity, 0]：count/overflow/rejected 靠 atomicAdd 累加，初值必须为 0
     uint32_t count_init[kGenCountWords] = { 0u, 0u, in.capacity, 0u };
 
-    graph::DeviceBuffer *buf_candidate = nullptr;
-    graph::DeviceBuffer *buf_emitted = nullptr;
-    graph::DeviceBuffer *buf_count = nullptr;
+    vk::DeviceBuffer *buf_candidate = nullptr;
+    vk::DeviceBuffer *buf_emitted = nullptr;
+    vk::DeviceBuffer *buf_count = nullptr;
     BufferHandle h_candidate, h_emitted, h_count;
 
     auto cleanup = [&]()
@@ -259,29 +263,29 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
         }
         else
         {
-            hgl::graph::BufferLifecycleAccess::Destroy(buf_candidate);
-            hgl::graph::BufferLifecycleAccess::Destroy(buf_emitted);
-            hgl::graph::BufferLifecycleAccess::Destroy(buf_count);
+            hgl::vk::BufferLifecycleAccess::Destroy(buf_candidate);
+            hgl::vk::BufferLifecycleAccess::Destroy(buf_emitted);
+            hgl::vk::BufferLifecycleAccess::Destroy(buf_count);
         }
     };
 
     buf_candidate = device->CreateBuffer(kUsage,
-                                         sizeof(graph::ssbo::ClusterWorkItem) * in.candidate_count,
-                                         in.candidates, graph::BufferAllocPolicy::CPUVisible);
+                                         sizeof(scene::ssbo::ClusterWorkItem) * in.candidate_count,
+                                         in.candidates, vk::BufferAllocPolicy::CPUVisible);
     // 0xDEADBEEF 填充：任何「写了半行」或「读到未发射行」都能一眼看出
     {
         hgl::ValueArray<uint32_t> sentinel;
-        const int words = int(in.capacity) * int(sizeof(graph::ssbo::ClusterWorkItem) / sizeof(uint32_t));
+        const int words = int(in.capacity) * int(sizeof(scene::ssbo::ClusterWorkItem) / sizeof(uint32_t));
         sentinel.Resize(words);
         uint32_t *sv = sentinel.GetData();
         for (int i = 0; i < words; ++i)
             sv[i] = 0xDEADBEEFu;
         buf_emitted = device->CreateBuffer(kUsage,
-                                           sizeof(graph::ssbo::ClusterWorkItem) * in.capacity,
-                                           sentinel.GetData(), graph::BufferAllocPolicy::CPUVisible);
+                                           sizeof(scene::ssbo::ClusterWorkItem) * in.capacity,
+                                           sentinel.GetData(), vk::BufferAllocPolicy::CPUVisible);
     }
     buf_count = device->CreateBuffer(kUsage, sizeof(count_init), count_init,
-                                     graph::BufferAllocPolicy::CPUVisible);
+                                     vk::BufferAllocPolicy::CPUVisible);
 
     if (!buf_candidate || !buf_emitted || !buf_count)
     {
@@ -308,7 +312,7 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     pc.mode_flags = 0u;
     pc.reserved = 0u;
 
-    graph::DeviceQueue *queue = device->CreateQueue("ClusterWorkItemGen.Queue", 1);
+    vk::DeviceQueue *queue = device->CreateQueue("ClusterWorkItemGen.Queue", 1);
     if (!queue)
     {
         cleanup();
@@ -316,10 +320,10 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     }
 
     bool submitted = false;
-    hgl::AutoDelete<graph::VulkanCmdBuffer> cb_holder(
+    hgl::AutoDelete<vk::VulkanCmdBuffer> cb_holder(
         device->CreateComputeCommandBuffer("ClusterWorkItemGen.Cmd"));
     {
-        graph::VulkanCmdBuffer *cb = cb_holder;
+        vk::VulkanCmdBuffer *cb = cb_holder;
         if (!cb)
         {
             delete queue;
@@ -346,9 +350,9 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
         vkCmdPushConstants(static_cast<VkCommandBuffer>(*cb), pipeline_->GetPipelineLayout(),
                            VK_SHADER_STAGE_COMPUTE_BIT, 0, kGenPushBytes, &pc);
         // §83.4：候选表 Read / 发射表 Write / 计数表 Write 登记进用途集，提交后保活。
-        RecordComputeUse(cb, buffer_manager_, h_candidate, graph::ResourceUsage::Read);
-        RecordComputeUse(cb, buffer_manager_, h_emitted, graph::ResourceUsage::Write);
-        RecordComputeUse(cb, buffer_manager_, h_count, graph::ResourceUsage::Write);
+        RecordComputeUse(cb, buffer_manager_, h_candidate, vk::ResourceUsage::Read);
+        RecordComputeUse(cb, buffer_manager_, h_emitted, vk::ResourceUsage::Write);
+        RecordComputeUse(cb, buffer_manager_, h_count, vk::ResourceUsage::Write);
         cb->Dispatch((in.candidate_count + kGenLocalSize - 1) / kGenLocalSize, 1, 1);
 
         if (!cb->End())
@@ -358,7 +362,7 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
             return reject("vkEndCommandBuffer 失败");
         }
 
-        graph::SubmitResult sr = queue->SubmitDetailed(cb, nullptr, 0, nullptr, 0);
+        vk::SubmitResult sr = queue->SubmitDetailed(cb, nullptr, 0, nullptr, 0);
         submitted = sr.IsSubmitted();
         if (sr.IsPossiblyIssued())
         {
@@ -414,15 +418,15 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     result.emitted.Resize(int(in.capacity));
     if (in.capacity != 0)
     {
-        const auto *mapped = static_cast<const graph::ssbo::ClusterWorkItem *>(
-            buffer_manager_->MapDeviceBuffer(h_emitted, 0, sizeof(graph::ssbo::ClusterWorkItem) * in.capacity).Resolve());
+        const auto *mapped = static_cast<const scene::ssbo::ClusterWorkItem *>(
+            buffer_manager_->MapDeviceBuffer(h_emitted, 0, sizeof(scene::ssbo::ClusterWorkItem) * in.capacity).Resolve());
         if (!mapped)
         {
             cleanup();
             return reject("emitted 映射失败");
         }
         std::memcpy(result.emitted.GetData(), mapped,
-                    sizeof(graph::ssbo::ClusterWorkItem) * in.capacity);
+                    sizeof(scene::ssbo::ClusterWorkItem) * in.capacity);
         buffer_manager_->UnmapDeviceBuffer(h_emitted);
     }
 
@@ -443,7 +447,7 @@ bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
     // R3-E 注入点④：重置失败 ⇒ 已录制未提交的缓冲不得释放/不得退回可用态。
     // 注入时跳过真实 vkResetCommandBuffer（避免把缓冲置于不确定状态），
     // 直接报告失败并保持 pending_run_ 原样 —— 保守即正确。
-    if (graph::SubmissionFaults::Consume(graph::kSubmissionFaultResetFail))
+    if (vk::SubmissionFaults::Consume(scene::kSubmissionFaultResetFail))
     {
         GLogError(u8"[ClusterWorkItemGen] 自有提交完成后命令缓冲重置失败（injected-reset-fail）");
         return false;
@@ -460,7 +464,7 @@ bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
         delete pending_run_.cmd;
         pending_run_.cmd = nullptr;
     }
-    hgl::AutoDelete<graph::DeviceQueue> queue(pending_run_.queue);
+    hgl::AutoDelete<vk::DeviceQueue> queue(pending_run_.queue);
     if (buffer_manager_)
     {
         buffer_manager_->ReleaseByHandle((pending_run_.candidate)->GetHandle(), (pending_run_.candidate)->GetBufferKind(), "cluster-workitem");
@@ -469,9 +473,9 @@ bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
     }
     else
     {
-        hgl::graph::BufferLifecycleAccess::Destroy(pending_run_.candidate);
-        hgl::graph::BufferLifecycleAccess::Destroy(pending_run_.emitted);
-        hgl::graph::BufferLifecycleAccess::Destroy(pending_run_.count);
+        hgl::vk::BufferLifecycleAccess::Destroy(pending_run_.candidate);
+        hgl::vk::BufferLifecycleAccess::Destroy(pending_run_.emitted);
+        hgl::vk::BufferLifecycleAccess::Destroy(pending_run_.count);
     }
     pending_run_ = PendingRun{};
     return true;
@@ -484,7 +488,7 @@ bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
 // 互相覆写。当前槽数为 `HGL_FRAME_SLOT_TOTAL`；通过本类提交的单次命令缓冲
 // 须以原队列的 fence 证明完成后退役。生产帧和共享几何的寿命仍未接入。
 
-bool ClusterWorkItemGen::CheckDispatchBound(graph::VulkanDevice *device, uint32_t group_count_x,
+bool ClusterWorkItemGen::CheckDispatchBound(vk::VulkanDevice *device, uint32_t group_count_x,
                                             const char *&why)
 {
     if (!device)
@@ -556,9 +560,9 @@ void ClusterWorkItemGen::ReleaseSlot(StreamSlot &s)
     }
     else
     {
-        hgl::graph::BufferLifecycleAccess::Destroy(s.candidate);
-        hgl::graph::BufferLifecycleAccess::Destroy(s.emitted);
-        hgl::graph::BufferLifecycleAccess::Destroy(s.count);
+        hgl::vk::BufferLifecycleAccess::Destroy(s.candidate);
+        hgl::vk::BufferLifecycleAccess::Destroy(s.emitted);
+        hgl::vk::BufferLifecycleAccess::Destroy(s.count);
     }
     // §83.4：释放本槽自建的命令缓冲（外部 CB 的 owned_cmd 恒空）。能走到这里
     // 说明槽已非 Recording/Submitted（StreamRelease 门禁），GPU 已完成，可安全销毁。
@@ -591,22 +595,22 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
 
     constexpr VkBufferUsageFlags kUsage =
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-    const uint32_t row_bytes = uint32_t(sizeof(graph::ssbo::ClusterWorkItem));
+    const uint32_t row_bytes = uint32_t(sizeof(scene::ssbo::ClusterWorkItem));
 
     // ── 候选表：分配只增不减，本批只上传 candidate_count 行 ──
     if (!s.candidate || s.candidate_rows < in.candidate_count)
     {
-        if (buffer_manager_) buffer_manager_->ReleaseByHandle((s.candidate)->GetHandle(), (s.candidate)->GetBufferKind(), "cluster-workitem"); else hgl::graph::BufferLifecycleAccess::Destroy(s.candidate);
+        if (buffer_manager_) buffer_manager_->ReleaseByHandle((s.candidate)->GetHandle(), (s.candidate)->GetBufferKind(), "cluster-workitem"); else hgl::vk::BufferLifecycleAccess::Destroy(s.candidate);
         s.candidate = nullptr;
         s.candidate_handle = BufferHandle();
         s.candidate_rows = 0;
         s.candidate = device->CreateBuffer(kUsage, row_bytes * in.candidate_count, in.candidates,
-                                           graph::BufferAllocPolicy::CPUVisible);
+                                           vk::BufferAllocPolicy::CPUVisible);
         if (!s.candidate)
         { GLogError(u8"[ClusterWorkItemGen] 帧槽候选表分配失败"); return false; }
         s.candidate_handle = buffer_manager_->RegisterDeviceBuffer(s.candidate);
         if (!s.candidate_handle.IsValid())
-        { hgl::graph::BufferLifecycleAccess::Destroy(s.candidate); s.candidate=nullptr; GLogError(u8"[ClusterWorkItemGen] 帧槽候选表登记失败"); return false; }
+        { hgl::vk::BufferLifecycleAccess::Destroy(s.candidate); s.candidate=nullptr; GLogError(u8"[ClusterWorkItemGen] 帧槽候选表登记失败"); return false; }
         s.candidate_rows = in.candidate_count;
     }
     else if (!buffer_manager_->WriteDeviceBuffer(s.candidate_handle, in.candidates, 0,
@@ -633,17 +637,17 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
 
     if (!s.emitted || s.emitted_rows < in.capacity)
     {
-        if (buffer_manager_) buffer_manager_->ReleaseByHandle((s.emitted)->GetHandle(), (s.emitted)->GetBufferKind(), "cluster-workitem"); else hgl::graph::BufferLifecycleAccess::Destroy(s.emitted);
+        if (buffer_manager_) buffer_manager_->ReleaseByHandle((s.emitted)->GetHandle(), (s.emitted)->GetBufferKind(), "cluster-workitem"); else hgl::vk::BufferLifecycleAccess::Destroy(s.emitted);
         s.emitted = nullptr;
         s.emitted_handle = BufferHandle();
         s.emitted_rows = 0;
         s.emitted = device->CreateBuffer(kUsage, row_bytes * in.capacity, nullptr,
-                                          graph::BufferAllocPolicy::CPUVisible);
+                                          vk::BufferAllocPolicy::CPUVisible);
         if (!s.emitted)
         { GLogError(u8"[ClusterWorkItemGen] 帧槽发射表分配失败"); return false; }
         s.emitted_handle = buffer_manager_->RegisterDeviceBuffer(s.emitted);
         if (!s.emitted_handle.IsValid())
-        { hgl::graph::BufferLifecycleAccess::Destroy(s.emitted); s.emitted=nullptr; GLogError(u8"[ClusterWorkItemGen] 帧槽发射表登记失败"); return false; }
+        { hgl::vk::BufferLifecycleAccess::Destroy(s.emitted); s.emitted=nullptr; GLogError(u8"[ClusterWorkItemGen] 帧槽发射表登记失败"); return false; }
         s.emitted_rows = in.capacity;
         if (!fill_sentinel(in.capacity))
         { GLogError(u8"[ClusterWorkItemGen] 帧槽发射表预置哨兵失败"); return false; }
@@ -659,12 +663,12 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
     if (!s.count)
     {
         s.count = device->CreateBuffer(kUsage, sizeof(count_init), count_init,
-                                       graph::BufferAllocPolicy::CPUVisible);
+                                       vk::BufferAllocPolicy::CPUVisible);
         if (!s.count)
         { GLogError(u8"[ClusterWorkItemGen] 帧槽计数表分配失败"); return false; }
         s.count_handle = buffer_manager_->RegisterDeviceBuffer(s.count);
         if (!s.count_handle.IsValid())
-        { hgl::graph::BufferLifecycleAccess::Destroy(s.count); s.count=nullptr; GLogError(u8"[ClusterWorkItemGen] 帧槽计数表登记失败"); return false; }
+        { hgl::vk::BufferLifecycleAccess::Destroy(s.count); s.count=nullptr; GLogError(u8"[ClusterWorkItemGen] 帧槽计数表登记失败"); return false; }
     }
     else if (!buffer_manager_->WriteDeviceBuffer(s.count_handle, count_init, 0, sizeof(count_init)))
     {
@@ -735,7 +739,7 @@ bool ClusterWorkItemGen::StreamQuery(uint32_t slot, ClusterWorkItemGenStreamDesc
     return desc.addr_emitted != 0 && desc.addr_count != 0;
 }
 
-bool ClusterWorkItemGen::StreamRecord(uint32_t slot, graph::VulkanCmdBuffer *cmd)
+bool ClusterWorkItemGen::StreamRecord(uint32_t slot, vk::VulkanCmdBuffer *cmd)
 {
     if (!cmd)
     { GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 命令缓冲为空", slot); return false; }
@@ -774,31 +778,31 @@ bool ClusterWorkItemGen::StreamRecord(uint32_t slot, graph::VulkanCmdBuffer *cmd
     vkCmdPushConstants(static_cast<VkCommandBuffer>(*cmd), pipeline_->GetPipelineLayout(),
                        VK_SHADER_STAGE_COMPUTE_BIT, 0, kGenPushBytes, &pc);
     // §83.4：候选表 Read / 发射表 Write / 计数表 Write 登记进 cmd 用途集（含 BDA 访问）。
-    RecordComputeUse(cmd, buffer_manager_, s.candidate_handle, graph::ResourceUsage::Read);
-    RecordComputeUse(cmd, buffer_manager_, s.emitted_handle, graph::ResourceUsage::Write);
-    RecordComputeUse(cmd, buffer_manager_, s.count_handle, graph::ResourceUsage::Write);
+    RecordComputeUse(cmd, buffer_manager_, s.candidate_handle, vk::ResourceUsage::Read);
+    RecordComputeUse(cmd, buffer_manager_, s.emitted_handle, vk::ResourceUsage::Write);
+    RecordComputeUse(cmd, buffer_manager_, s.count_handle, vk::ResourceUsage::Write);
     cmd->Dispatch((desc.candidate_count + kGenLocalSize - 1) / kGenLocalSize, 1, 1);
     s.recorded_cmd = cmd;
     s.state = StreamSlot::State::Recording;
     return true;
 }
 
-graph::SubmitResult ClusterWorkItemGen::StreamSubmit(uint32_t slot, graph::DeviceQueue &queue,
-                                                     graph::VulkanCmdBuffer *cmd,
-                                                     const graph::SemaphoreSubmit *waits,
+vk::SubmitResult ClusterWorkItemGen::StreamSubmit(uint32_t slot, vk::DeviceQueue &queue,
+                                                     vk::VulkanCmdBuffer *cmd,
+                                                     const vk::SemaphoreSubmit *waits,
                                                      uint32_t wait_count,
-                                                     const graph::SemaphoreSubmit *signals,
+                                                     const vk::SemaphoreSubmit *signals,
                                                      uint32_t signal_count)
 {
     if (slot >= kStreamSlots || streams_[slot].state != StreamSlot::State::Recording ||
         !cmd || streams_[slot].recorded_cmd != cmd)
     {
         GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 提交与录制不匹配", slot);
-        return graph::SubmitResult::NotSubmitted(queue.GetInstanceId(), "stream-record-mismatch");
+        return vk::SubmitResult::NotSubmitted(queue.GetInstanceId(), "stream-record-mismatch");
     }
     StreamSlot &s = streams_[slot];
     // §83.4：走 wrapper SubmitDetailed，驱动前收口录制并把用途集绑定到本次提交。
-    const graph::SubmitResult sr = queue.SubmitDetailed(cmd, waits, wait_count, signals, signal_count);
+    const vk::SubmitResult sr = queue.SubmitDetailed(cmd, waits, wait_count, signals, signal_count);
     if (sr.IsSubmitted())
     {
         s.token = sr.token;
@@ -823,7 +827,7 @@ bool ClusterWorkItemGen::StreamCancel(uint32_t slot)
     StreamSlot &s = streams_[slot];
     // R3-E 注入点④：Recording（已录制未提交）状态下重置失败 ⇒ 必须留在 Recording，
     // 不得清空 recorded_cmd、不得退回 Prepared（A4/A5）。
-    if (graph::SubmissionFaults::Consume(graph::kSubmissionFaultResetFail))
+    if (vk::SubmissionFaults::Consume(scene::kSubmissionFaultResetFail))
     {
         GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 命令缓冲重置失败（injected-reset-fail）", slot);
         return false;
@@ -842,7 +846,7 @@ bool ClusterWorkItemGen::StreamCancel(uint32_t slot)
     return true;
 }
 
-bool ClusterWorkItemGen::StreamTryRetire(uint32_t slot, graph::DeviceQueue &queue)
+bool ClusterWorkItemGen::StreamTryRetire(uint32_t slot, vk::DeviceQueue &queue)
 {
     if (slot >= kStreamSlots || streams_[slot].state != StreamSlot::State::Submitted)
     {
@@ -853,7 +857,7 @@ bool ClusterWorkItemGen::StreamTryRetire(uint32_t slot, graph::DeviceQueue &queu
     if (!queue.IsSubmissionComplete(s.token))
         return false;
     // R3-E 注入点④：完成后重置失败 ⇒ token 不得清空、状态不得进入 Complete。
-    if (graph::SubmissionFaults::Consume(graph::kSubmissionFaultResetFail))
+    if (vk::SubmissionFaults::Consume(scene::kSubmissionFaultResetFail))
     {
         GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 完成后命令缓冲重置失败（injected-reset-fail）", slot);
         return false;
@@ -891,7 +895,7 @@ bool ClusterWorkItemGen::StreamWaitOwned(uint32_t slot, uint64_t timeout_ns)
         !StreamTryRetire(slot, *s.owned_queue))
         return false;
 
-    hgl::AutoDelete<graph::DeviceQueue> finished(s.owned_queue);
+    hgl::AutoDelete<vk::DeviceQueue> finished(s.owned_queue);
     s.owned_queue = nullptr;
     // §83.4：恢复成功（TryRetire 已 reset 并确认用途集）⇒ 释放自建命令缓冲。
     delete s.owned_cmd;
@@ -929,11 +933,11 @@ bool ClusterWorkItemGen::StreamReadback(uint32_t slot, ClusterWorkItemGenResult 
         return false;
     }
 
-    const uint32_t row_bytes = uint32_t(sizeof(graph::ssbo::ClusterWorkItem));
+    const uint32_t row_bytes = uint32_t(sizeof(scene::ssbo::ClusterWorkItem));
     result.emitted.Resize(int(s.capacity));
     if (s.capacity != 0)
     {
-        const auto *mapped = static_cast<const graph::ssbo::ClusterWorkItem *>(
+        const auto *mapped = static_cast<const scene::ssbo::ClusterWorkItem *>(
             buffer_manager_->MapDeviceBuffer(s.emitted_handle, 0, row_bytes * s.capacity).Resolve());
         if (!mapped)
         { GLogError(u8"[ClusterWorkItemGen] 帧槽 %u emitted 映射失败", slot); return false; }
@@ -953,7 +957,7 @@ bool ClusterWorkItemGen::StreamRun(uint32_t slot, const ClusterWorkItemGenInput 
     { result.error = "帧槽准备失败"; return false; }
 
     auto *device = context_->GetDevice();
-    hgl::AutoDelete<graph::DeviceQueue> queue(device->CreateQueue("ClusterWorkItemGen.Stream.Queue", 1));
+    hgl::AutoDelete<vk::DeviceQueue> queue(device->CreateQueue("ClusterWorkItemGen.Stream.Queue", 1));
     if (!queue)
     { result.error = "队列创建失败"; GLogError(u8"[ClusterWorkItemGen] %s", result.error); return false; }
 
@@ -964,7 +968,7 @@ bool ClusterWorkItemGen::StreamRun(uint32_t slot, const ClusterWorkItemGenInput 
         StreamSlot &s = streams_[slot];
         delete s.owned_cmd;
         s.owned_cmd = device->CreateComputeCommandBuffer("ClusterWorkItemGen.Stream.Cmd");
-        graph::VulkanCmdBuffer *cb = s.owned_cmd;
+        vk::VulkanCmdBuffer *cb = s.owned_cmd;
         if (cb)
         {
             bool recorded = false;
@@ -972,7 +976,7 @@ bool ClusterWorkItemGen::StreamRun(uint32_t slot, const ClusterWorkItemGenInput 
                 (recorded = StreamRecord(slot, cb)) &&
                 cb->End())
             {
-                const graph::SubmitResult sr = StreamSubmit(slot, *queue, cb, nullptr, 0, nullptr, 0);
+                const vk::SubmitResult sr = StreamSubmit(slot, *queue, cb, nullptr, 0, nullptr, 0);
                 if (!sr.IsSubmitted())
                 {
                     if (sr.IsDeterministicNotSubmitted())

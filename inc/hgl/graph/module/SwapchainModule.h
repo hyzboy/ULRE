@@ -1,9 +1,13 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/module/GraphModule.h>
 #include<hgl/log/Log.h>
 
-namespace hgl::graph{
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene{
 
 class RenderTargetObserver;
 
@@ -51,4 +55,4 @@ public:
 
 };//class SwapchainModule:public GraphModule
 
-}//namespace hgl::graph
+}//namespace hgl::scene

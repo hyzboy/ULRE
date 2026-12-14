@@ -1,10 +1,12 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/MaterialDomain.h>
 #include <hgl/mtl/CanonicalShaderContract.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // ═══════════════════════════════════════════════════════════════════════════
     // 领域入口源表（Domain Entry Source）
@@ -72,4 +74,4 @@ namespace hgl::graph::mtl
     {
         return purpose != ShaderProgramPurpose::ForwardColor;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

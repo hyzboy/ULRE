@@ -14,12 +14,19 @@
 #include <unordered_map>
 #include <vector>
 
+namespace hgl::graph
+{
+struct ViewportInfo;
+}
+
 namespace hgl
 {
     namespace graph
     {
         struct CameraInfo;
-        struct ViewportInfo;
+    }
+    namespace graphics
+    {
     }
 
     namespace ecs

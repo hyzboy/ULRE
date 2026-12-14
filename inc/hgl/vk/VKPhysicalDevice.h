@@ -1,9 +1,12 @@
 ﻿#pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/vk/VK.h>
 #include<hgl/type/String.h>
 #include<hgl/mtl/contract/ShaderGenContract.h>
 #include<cstring>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
 // Comparison operators for Vulkan structures used in ValueArray
 inline bool operator==(const VkExtensionProperties& lhs, const VkExtensionProperties& rhs) {
@@ -27,7 +30,7 @@ inline bool operator==(const VkQueueFamilyProperties& lhs, const VkQueueFamilyPr
            lhs.minImageTransferGranularity.depth == rhs.minImageTransferGranularity.depth;
 }
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 using VkQueueFamilyPropertiesList=ValueArray<VkQueueFamilyProperties>;
 
@@ -56,7 +59,7 @@ class VulkanPhyDevice
 
     VkQueueFamilyPropertiesList         queue_family_properties;
 
-    mtl::contract::PhysicalDeviceProfileLite physical_device_profile;
+    ::hgl::mtl::contract::PhysicalDeviceProfileLite physical_device_profile;
 
 private:
 
@@ -100,7 +103,7 @@ public:
     const bool              CheckExtensionSupport(const AnsiString &name)const;
 
     const VkQueueFamilyPropertiesList &GetQueueFamilyProperties()const{return queue_family_properties;}
-    const mtl::contract::PhysicalDeviceProfileLite &GetPhysicalDeviceProfile()const{return physical_device_profile;}
+    const ::hgl::mtl::contract::PhysicalDeviceProfileLite &GetPhysicalDeviceProfile()const{return physical_device_profile;}
 
     const uint32_t          GetUBORange     ()const{return properties.limits.maxUniformBufferRange;}
     const VkDeviceSize      GetUBOAlign     ()const{return properties.limits.minUniformBufferOffsetAlignment;}
@@ -264,5 +267,6 @@ public: // Vulkan API
         return vkCreateDevice(physical_device,create_info,nullptr,device);
     }
 };//class VulkanPhyDevice
-}//namespace hgl::graph
+}//namespace hgl::vk
 
+#include<hgl/vk/VkCompat.h>

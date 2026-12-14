@@ -273,7 +273,7 @@ namespace
     /// E：选择槽 —— 只有证明完成才清凭据；在途作废批次不得重置。
     void TestSelectionSlotDiscipline(const AnsiString &slot_src)
     {
-        const char *kRetire = "bool ClusterSelectionSlot::TryRetire(graph::DeviceQueue &queue, AnsiString &error)";
+        const char *kRetire = "bool ClusterSelectionSlot::TryRetire(vk::DeviceQueue &queue, AnsiString &error)";
 
         Check(SegmentContains(slot_src, kRetire, "bool ClusterSelectionSlot::Cancel",
                               "if (!queue.IsSubmissionComplete(token_))"),
@@ -294,12 +294,12 @@ namespace
                            "return false;"),
               "已提交批次不得取消（必须等 token 完成）");
 
-        Check(SegmentContains(slot_src, "bool ClusterSelectionSlot::BindSubmission(const graph::GpuSubmissionToken &token, AnsiString &error)",
+        Check(SegmentContains(slot_src, "bool ClusterSelectionSlot::BindSubmission(const vk::GpuSubmissionToken &token, AnsiString &error)",
                               "token_ = token;",
                               "if (!token.IsValid())"),
               "绑定入口必须拒绝无效 token（不接收未提交凭据）");
 
-        Check(SegmentContains(slot_src, "bool ClusterSelectionSlot::BindSubmission(const graph::GpuSubmissionToken &token, AnsiString &error)",
+        Check(SegmentContains(slot_src, "bool ClusterSelectionSlot::BindSubmission(const vk::GpuSubmissionToken &token, AnsiString &error)",
                               "token_ = token;",
                               "if (state_ != ClusterSelectionSlotState::Recorded)"),
               "只能从 Recorded 绑定提交（Prepared/Recording 不得跳过录制）");

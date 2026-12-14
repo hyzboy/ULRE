@@ -1,4 +1,5 @@
 #pragma once
+
 // PhysicsAppCommon.h —— JoltPhysics 范例 1~4 的公共「渲染 + 交互」层（header-only）
 //
 // 职责：
@@ -104,29 +105,29 @@ namespace hgl::example
         bool InitRecipes();
         bool InitVDM();
         bool InitGeometries();
-        graph::PrimitiveAsset *PushAsset(graph::Geometry *geo,
-                                         const graph::mtl::MaterialRecipe &recipe,
+        scene::PrimitiveAsset *PushAsset(scene::Geometry *geo,
+                                         const ::hgl::mtl::MaterialRecipe &recipe,
                                          graph::PrimitiveType type);
         void Shutdown();
 
         WorkObject *app_ = nullptr;
         ecs::ECSContext *ctx_ = nullptr;
 
-        graph::VertexDataManager *vdm_ = nullptr;
-        graph::mtl::MaterialRecipe solid_recipe_{};
-        graph::mtl::MaterialRecipe wire_recipe_{};
-        graph::GlobalSSBOBinding solid_rows_[kPhysicsColorCount]{};
-        graph::GlobalSSBOBinding wire_rows_[kPhysicsColorCount]{};
+        scene::VertexDataManager *vdm_ = nullptr;
+        ::hgl::mtl::MaterialRecipe solid_recipe_{};
+        ::hgl::mtl::MaterialRecipe wire_recipe_{};
+        scene::GlobalSSBOBinding solid_rows_[kPhysicsColorCount]{};
+        scene::GlobalSSBOBinding wire_rows_[kPhysicsColorCount]{};
 
-        graph::Geometry *cube_geo_    = nullptr;
-        graph::Geometry *capsule_geo_ = nullptr;
-        graph::Geometry *bbox_geo_    = nullptr;
+        scene::Geometry *cube_geo_    = nullptr;
+        scene::Geometry *capsule_geo_ = nullptr;
+        scene::Geometry *bbox_geo_    = nullptr;
 
-        std::deque<graph::PrimitiveAsset> assets_;
-        graph::PrimitiveAsset *cube_solid_    = nullptr;
-        graph::PrimitiveAsset *capsule_solid_ = nullptr;
-        graph::PrimitiveAsset *cube_wire_     = nullptr;
-        graph::PrimitiveAsset *capsule_wire_  = nullptr;
+        std::deque<scene::PrimitiveAsset> assets_;
+        scene::PrimitiveAsset *cube_solid_    = nullptr;
+        scene::PrimitiveAsset *capsule_solid_ = nullptr;
+        scene::PrimitiveAsset *cube_wire_     = nullptr;
+        scene::PrimitiveAsset *capsule_wire_  = nullptr;
 
         std::unordered_map<ecs::Entity *, std::vector<ecs::EntityID>> visuals_;
         uint32_t vis_counter_ = 0;
@@ -152,8 +153,8 @@ namespace hgl::example
         const char *const kMtlUri =
             "mtldata:pack(ShaderLibrary):asset/material_data/render_bound_box";
 
-        const graph::mtl::MaterialRecipe *loaded_solid = app_->GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Debug/RenderBoundBox.Solid");
-        const graph::mtl::MaterialRecipe *loaded_wire  = app_->GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Debug/RenderBoundBox.Wire");
+        const ::hgl::mtl::MaterialRecipe *loaded_solid = app_->GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Debug/RenderBoundBox.Solid");
+        const ::hgl::mtl::MaterialRecipe *loaded_wire  = app_->GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Debug/RenderBoundBox.Wire");
         if(loaded_solid == nullptr || loaded_wire == nullptr)
         {
             GLogError("[PhysicsKit] RenderBoundBox recipes not available");
@@ -162,7 +163,7 @@ namespace hgl::example
         solid_recipe_ = *loaded_solid;
         wire_recipe_  = *loaded_wire;
 
-        graph::GlobalSSBOBinding first{};
+        scene::GlobalSSBOBinding first{};
         if(!app_->GetMaterialDataBinding(kMtlUri, 0, first))
         {
             GLogError("[PhysicsKit] material_data.toml binding failed");
@@ -186,7 +187,7 @@ namespace hgl::example
 
     inline bool PhysicsVisualKit::InitVDM()
     {
-        auto *geometry_manager = app_->GetManager<graph::GeometryManager>();
+        auto *geometry_manager = app_->GetManager<scene::GeometryManager>();
         if(geometry_manager == nullptr)
         {
             GLogError("[PhysicsKit] GeometryManager unavailable");
@@ -199,7 +200,7 @@ namespace hgl::example
                 {graph::VertexSemantic::Position, VF_V3F},
                 {graph::VertexSemantic::Normal,   VF_V3F},
             });
-        if(vdm_ == nullptr || !vdm_->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, graph::IndexType::U32))
+        if(vdm_ == nullptr || !vdm_->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, scene::IndexType::U32))
         {
             GLogError("[PhysicsKit] shared vertex pool init failed");
             return false;
@@ -209,8 +210,8 @@ namespace hgl::example
 
     inline bool PhysicsVisualKit::InitGeometries()
     {
-        graph::GeometryCreater pc(vdm_);
-        graph::SharedCreaterScope scope(app_->GetGeometryAssetRegistry(), &pc);
+        scene::GeometryCreater pc(vdm_);
+        scene::SharedCreaterScope scope(app_->GetGeometryAssetRegistry(), &pc);
 
         cube_geo_    = app_->GetGeometry("geo:builtin:cube_2x2x2");
         capsule_geo_ = app_->GetGeometry("geo:builtin:capsule");
@@ -221,7 +222,7 @@ namespace hgl::example
         }
 
         // 线框盒：独立纯色顶点布局（仅 Position）⇒ format_override
-        const graph::GeometryVertexFormat bbox_format{
+        const scene::GeometryVertexFormat bbox_format{
             {graph::VertexSemantic::Position, VF_V3F},
         };
         bbox_geo_ = app_->GetGeometry("geo:builtin:bounding_box", &bbox_format);
@@ -239,12 +240,12 @@ namespace hgl::example
         return cube_solid_ != nullptr && capsule_solid_ != nullptr && cube_wire_ != nullptr;
     }
 
-    inline graph::PrimitiveAsset *PhysicsVisualKit::PushAsset(graph::Geometry *geo,
-                                                              const graph::mtl::MaterialRecipe &recipe,
+    inline scene::PrimitiveAsset *PhysicsVisualKit::PushAsset(scene::Geometry *geo,
+                                                              const ::hgl::mtl::MaterialRecipe &recipe,
                                                               graph::PrimitiveType type)
     {
         assets_.emplace_back(geo, &recipe, type);
-        graph::PrimitiveAsset *asset = &assets_.back();
+        scene::PrimitiveAsset *asset = &assets_.back();
         if(!asset->IsValid())
         {
             GLogError("[PhysicsKit] PrimitiveAsset invalid");
@@ -335,7 +336,7 @@ namespace hgl::example
             }
             t.SetLocalTRS(pos, rot, scale);
 
-            graph::PrimitiveAsset *asset = nullptr;
+            scene::PrimitiveAsset *asset = nullptr;
             if(wire)
             {
                 asset = cube_wire_;   // 线框统一 bbox 几何
@@ -369,7 +370,7 @@ namespace hgl::example
         {
             return;
         }
-        const graph::GlobalSSBOBinding &binding = solid_rows_[RowClamp(row)];
+        const scene::GlobalSSBOBinding &binding = solid_rows_[RowClamp(row)];
         for(const ecs::EntityID material_entity : it->second)
         {
             ecs::MaterialData *mat = ctx_->RenderData().GetMaterialData(material_entity);

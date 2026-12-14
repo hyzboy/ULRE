@@ -1,7 +1,7 @@
 /**
  * TestNativeSyncObjectRetireGPU.cpp —— c17-native-sync-objects：原生同步对象的身份与退役前置
  *
- * 被验收对象：`graph::SyncObjectLedger`（`inc/hgl/vk/SyncObjectLedger.h`）。
+ * 被验收对象：`vk::SyncObjectLedger`（`inc/hgl/vk/SyncObjectLedger.h`）。
  *
  * 为什么需要它：`Fence`/`Semaphore` 原本只有 `TrackObject`/`UntrackObject`（泄漏可见性），
  * 没有身份、没有「现在能不能销毁」的判据。于是「在飞提交仍引用时销毁」只能靠调用方
@@ -41,8 +41,10 @@
 
 #include "TestVKValidationCount.h"
 
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {

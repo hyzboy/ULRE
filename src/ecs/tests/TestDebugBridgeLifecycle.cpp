@@ -15,6 +15,8 @@
 #include "../../Vulkan/DebugBridgeProtocol.h"
 #include<hgl/vk/VKSyncTrace.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 #ifdef _WIN32
 namespace
 {
@@ -36,7 +38,7 @@ namespace
 int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestDebugBridgeLifecycle"));
-    using hgl::graph::debug_bridge::Request;
+    using hgl::vk::debug_bridge::Request;
     const char valid[]="{\"jsonrpc\":\"2.0\",\"id\":\"a\\\"b\",\"method\":\"set_debug_view\","
                        "\"params\":{\"irrelevant\":\"world_normal\",\"mode\":\"\\u006fff\"}}";
     Request parsed;
@@ -106,7 +108,7 @@ int main()
     hgl::debug::SetEnabled(hgl::debug::Channel::DebugBridge,true);
     hgl::AnsiString name="\\\\.\\pipe\\ulre-debug-test-";
     name+=hgl::AnsiString::numberOf(static_cast<uint32_t>(GetCurrentProcessId()));
-    hgl::graph::DebugBridgeServer server(name.c_str());
+    hgl::vk::DebugBridgeServer server(name.c_str());
 
     if(!server.StartServer())
         return 1;
@@ -136,7 +138,7 @@ int main()
     ::memset(response,0,sizeof(response));
     if(!ReadFile(pipe,response,sizeof(response)-1,&received,nullptr)
        || !::strstr(response,"\"requested_mode\":\"world_normal\"")
-       || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::graph::mtl::DebugViewMode::WorldNormal)
+       || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::mtl::DebugViewMode::WorldNormal)
         return 22;
     CloseHandle(pipe);
     pipe=Connect(name);
@@ -150,7 +152,7 @@ int main()
     ::memset(response,0,sizeof(response));
     if(!ReadFile(pipe,response,sizeof(response)-1,&received,nullptr)
        || !::strstr(response,"unknown_debug_view_mode")
-       || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::graph::mtl::DebugViewMode::WorldNormal)
+       || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::mtl::DebugViewMode::WorldNormal)
         return 25;
     CloseHandle(pipe);
     pipe=Connect(name);
@@ -164,7 +166,7 @@ int main()
     ::memset(response,0,sizeof(response));
     if(!ReadFile(pipe,response,sizeof(response)-1,&received,nullptr)
        || !::strstr(response,"\"requested_mode\":\"cull_identity\"")
-       || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::graph::mtl::DebugViewMode::CullIdentity)
+       || hgl::ecs::DebugViewController::GetRequestedMode()!=hgl::mtl::DebugViewMode::CullIdentity)
         return 32;
     CloseHandle(pipe);
 #endif
@@ -294,18 +296,18 @@ int main()
         CloseHandle(pipe);
     }
 #if ULRE_ENABLE_DEBUG_VIEW
-    if(!hgl::ecs::DebugViewController::RequestMode(hgl::graph::mtl::DebugViewMode::Off))
+    if(!hgl::ecs::DebugViewController::RequestMode(hgl::mtl::DebugViewMode::Off))
         return 26;
 #endif
 
     // ── get_sync_trace：关闭态 / 参数校验 / 分页 / 过期 ────────────────
     {
-        using hgl::graph::SyncTrace;
-        using hgl::graph::SyncUseAccess;
-        using hgl::graph::SyncUseRecord;
-        using hgl::graph::SyncResourceKind;
-        using hgl::graph::SyncDeclarationSource;
-        using hgl::graph::SyncSubmitStatus;
+        using hgl::vk::SyncTrace;
+        using hgl::vk::SyncUseAccess;
+        using hgl::vk::SyncUseRecord;
+        using hgl::vk::SyncResourceKind;
+        using hgl::vk::SyncDeclarationSource;
+        using hgl::vk::SyncSubmitStatus;
 
         auto ask = [&](const char *text, char *out, size_t out_size) -> bool
         {
@@ -490,7 +492,7 @@ int main()
             return 66;
 
         // 7) 过期：翻过 8 帧历史后按旧 capture 分页必须报 capture_expired。
-        for(uint32_t i=0;i<=hgl::graph::kMaxSyncFrames;++i)
+        for(uint32_t i=0;i<=hgl::scene::kMaxSyncFrames;++i)
         {
             SyncTrace::BeginFrame(trace_world,100u+i);
             SyncTrace::EndFrame(SyncSubmitStatus::Submitted);
@@ -570,7 +572,7 @@ int main()
     CloseHandle(pipe);
     // ── 批次 E：多附件捕获组的桥接协议（组路由、选择器互斥、submitted/completed 区分）──
     {
-        using Queue=hgl::graph::DebugCaptureQueue;
+        using Queue=hgl::vk::DebugCaptureQueue;
         using Attachment=Queue::Attachment;
         char group_response[4096]={};
         auto ask_group=[&](const char *text)->bool
@@ -779,8 +781,8 @@ int main()
     }
     // ── 批次 G：Pass 边界缓冲快照的桥接协议（十进制字符串 ID、选择器解析、稳定错误）──
     {
-        using SnapQueue=hgl::graph::DebugSnapshotQueue;
-        using Queue=hgl::graph::DebugCaptureQueue;
+        using SnapQueue=hgl::vk::DebugSnapshotQueue;
+        using Queue=hgl::vk::DebugCaptureQueue;
         char snap_response[4096]={};
         auto ask_snap=[&](const char *text)->bool
         {
@@ -888,7 +890,7 @@ int main()
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT,4242);
         if(!buf)
             return 124;
-        hgl::graph::CaptureBufferInfo buf_info;
+        hgl::vk::CaptureBufferInfo buf_info;
         if(!Queue::GetBufferInfo(buf,buf_info))
             return 124;
         char request[512];
@@ -984,7 +986,7 @@ int main()
     //    transfer_src_missing（与快照拒绝原因一致）；所有者显式原因优先；
     //    含 SRC 的缓冲不带该原因。逐对象判据，避免跨对象误匹配。──
     {
-        using Queue=hgl::graph::DebugCaptureQueue;
+        using Queue=hgl::vk::DebugCaptureQueue;
         const uint64_t no_src=Queue::RegisterBufferMeta(
             "cap_no_src",4096,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT

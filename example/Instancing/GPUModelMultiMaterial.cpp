@@ -38,8 +38,11 @@
 #include "../Shared/ExampleAppBase.h"
 #include <cstdlib>
 
+
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -61,18 +64,18 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
     Entity *lit_seeds[2]{};
     Geometry *cube = nullptr;
     Geometry *sphere = nullptr;
-    mtl::MaterialRecipe recipes[3];
+    ::hgl::mtl::MaterialRecipe recipes[3];
     PrimitiveAsset assets[3];
     PrimitiveAsset sphere_asset;
     PrimitiveAsset line_asset;
     PrimitiveAsset lit_assets[2];
     PrimitiveAsset ground_asset;
-    mtl::MaterialRecipe lit_recipes[2];
-    mtl::MaterialRecipe ground_recipe;
+    ::hgl::mtl::MaterialRecipe lit_recipes[2];
+    ::hgl::mtl::MaterialRecipe ground_recipe;
 
     /// T3a：配方绑定只存句柄（表所有）。自查需要读就绪/改状态时必须现场借用；
     /// 解析失败返回 nullptr（表已换代 / 未就绪），调用点一律按「不可用」处理。
-    TextureAsset *BorrowRecipeTexture(mtl::MaterialRecipe &recipe, size_t index)
+    TextureAsset *BorrowRecipeTexture(::hgl::mtl::MaterialRecipe &recipe, size_t index)
     {
         auto *textures = GetManager<TextureManager>();
         return (textures && index < recipe.textures.size())
@@ -215,8 +218,8 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
 
     void CheckPendingReplacement()
     {
-        auto *templates = registry->GetPool(GlobalSSBOType::ModelTemplatePool);
-        auto *part_pool = registry->GetPool(GlobalSSBOType::ModelPartPool);
+        auto *templates = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
+        auto *part_pool = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelPartPool);
         const auto template_count = templates->GetActiveCount();
         const auto part_count = part_pool->GetActiveCount();
         const auto old_id = models[2]->GetComponent<GPUModelRefComponent>()->GetTemplateID();
@@ -239,8 +242,8 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
 
     void CheckFailedPublication()
     {
-        auto *templates = registry->GetPool(GlobalSSBOType::ModelTemplatePool);
-        auto *part_pool = registry->GetPool(GlobalSSBOType::ModelPartPool);
+        auto *templates = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
+        auto *part_pool = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelPartPool);
         const auto template_count = templates->GetActiveCount();
         const auto part_count = part_pool->GetActiveCount();
         const auto *binding = world->RenderData().TemplateMaterials()->FindBinding(template_id);
@@ -276,17 +279,17 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
     void InstallLegacyPartMaterialFixture()
     {
         const auto *source = registry->GetTypedRow<ssbo::ModelTemplateRow>(
-            GlobalSSBOType::ModelTemplatePool, template_id);
+            ::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
         const auto *source_part = source ? registry->GetTypedRow<ssbo::ModelPartRow>(
-            GlobalSSBOType::ModelPartPool, source->part_offset) : nullptr;
+            ::hgl::scene::GlobalSSBOType::ModelPartPool, source->part_offset) : nullptr;
         const auto *lit_row = world->RenderData().RuntimeMaterials()->Get(EntityRow(lit_seeds[0]));
         if (!source || !source_part || !lit_row || !lit_row->material_texture_configuration.IsValid())
             Fail("legacy material fixture source unavailable");
 
         ssbo::ModelTemplateRow model = *source;
         ssbo::ModelPartRow part = *source_part;
-        legacy_template_id = registry->Acquire(GlobalSSBOType::ModelTemplatePool);
-        legacy_part_id = registry->Acquire(GlobalSSBOType::ModelPartPool);
+        legacy_template_id = registry->Acquire(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
+        legacy_part_id = registry->Acquire(::hgl::scene::GlobalSSBOType::ModelPartPool);
         if (legacy_template_id == ActiveRowPool::InvalidRowID || legacy_part_id == ActiveRowPool::InvalidRowID)
             Fail("legacy material fixture allocation failed");
         model.part_offset = legacy_part_id;
@@ -300,8 +303,8 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         legacy_texture_id = lit_row->material_texture_configuration.row_index;
         part.texture_id = legacy_texture_id;
         part.part_flags |= ssbo::kModelPartFlagHasMaterial;
-        if (!registry->Write(GlobalSSBOType::ModelPartPool, legacy_part_id, part)
-         || !registry->Write(GlobalSSBOType::ModelTemplatePool, legacy_template_id, model))
+        if (!registry->Write(::hgl::scene::GlobalSSBOType::ModelPartPool, legacy_part_id, part)
+         || !registry->Write(::hgl::scene::GlobalSSBOType::ModelTemplatePool, legacy_template_id, model))
             Fail("legacy material fixture publication failed");
         probe->GetComponent<GPUModelRefComponent>()->SetTemplateBinding(legacy_template_id);
     }
@@ -311,8 +314,8 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         probe->GetComponent<GPUModelRefComponent>()->SetTemplateBinding(0u);
         if (!GetDevice()->WaitIdle()
          || !world->RenderData().TemplateMaterials()->UnregisterBinding(legacy_template_id)
-         || !registry->ReleaseID(GlobalSSBOType::ModelTemplatePool, legacy_template_id)
-         || !registry->ReleaseID(GlobalSSBOType::ModelPartPool, legacy_part_id))
+         || !registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, legacy_template_id)
+         || !registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelPartPool, legacy_part_id))
             Fail("legacy material fixture cleanup failed");
         legacy_template_id = legacy_part_id = legacy_texture_id = 0u;
     }
@@ -320,7 +323,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
     void RetireInstances()
     {
         const auto *row = registry->GetTypedRow<ssbo::ModelTemplateRow>(
-            GlobalSSBOType::ModelTemplatePool, template_id);
+            ::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
         retired_id = template_id;
         retired_first = row->part_offset;
         for (auto *&model : models)
@@ -330,7 +333,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         }
         if (!DestroyMultiMaterialModelTemplate(registry, world, template_id)
          || world->RenderData().TemplateMaterials()->FindBinding(template_id)
-         || !registry->GetPool(GlobalSSBOType::ModelTemplatePool)->IsPendingRelease(template_id))
+         || !registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool)->IsPendingRelease(template_id))
             Fail("template retirement did not detach and defer GPU rows");
         template_id = 0u;
         lifecycle_frames = 0u;
@@ -339,7 +342,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
     void BeginLifecycle()
     {
         world->RenderData().TemplateMaterials()->CollectRetiredTemplates();
-        auto *pool = registry->GetPool(GlobalSSBOType::ModelTemplatePool);
+        auto *pool = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
         const auto a = pool->Acquire();
         const auto b = pool->Acquire();
         if (a == ActiveRowPool::InvalidRowID || b == ActiveRowPool::InvalidRowID
@@ -352,8 +355,8 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
          || pool->CollectRecyclable(1u, nullptr, &lifecycle_cycles) != 1u
          || pool->IsActive(b))
             Fail("retirement completion epochs or owner domains crossed");
-        baseline_templates = registry->GetPool(GlobalSSBOType::ModelTemplatePool)->GetActiveCount() - 1u;
-        baseline_parts = registry->GetPool(GlobalSSBOType::ModelPartPool)->GetActiveCount() - 3u;
+        baseline_templates = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool)->GetActiveCount() - 1u;
+        baseline_parts = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelPartPool)->GetActiveCount() - 3u;
         for (uint32_t i = 0; i < 3; ++i)
             baseline_refs[i] = world->RenderData().RuntimeMaterials()->GetRefCount(SeedRow(i)) - (i < 2u ? 1u : 0u);
         phase = 17u;
@@ -370,8 +373,8 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
                 RetireInstances();
             return;
         }
-        auto *templates = registry->GetPool(GlobalSSBOType::ModelTemplatePool);
-        auto *part_pool = registry->GetPool(GlobalSSBOType::ModelPartPool);
+        auto *templates = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
+        auto *part_pool = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelPartPool);
         if (templates->IsActive(retired_id))
             return;
         if (templates->GetActiveCount() != baseline_templates || part_pool->GetActiveCount() != baseline_parts)
@@ -387,7 +390,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             if (!Publish())
                 Fail("retired template could not be rebuilt");
             const auto *row = registry->GetTypedRow<ssbo::ModelTemplateRow>(
-                GlobalSSBOType::ModelTemplatePool, template_id);
+                ::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             if (row->part_offset != retired_first)
                 Fail("contiguous part rows were not reused after retirement");
             return;
@@ -479,9 +482,9 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             if (!count)
                 continue;
             auto *buffer = cull->GetMtlOutBuffer();
-            const auto *rows = static_cast<const mtl::MaterialInstanceAddresses *>(
-                buffer->GetGPUBuffer()->Map(uint64_t(base) * sizeof(mtl::MaterialInstanceAddresses),
-                            uint64_t(count) * sizeof(mtl::MaterialInstanceAddresses)));
+            const auto *rows = static_cast<const ::hgl::mtl::MaterialInstanceAddresses *>(
+                buffer->GetGPUBuffer()->Map(uint64_t(base) * sizeof(::hgl::mtl::MaterialInstanceAddresses),
+                            uint64_t(count) * sizeof(::hgl::mtl::MaterialInstanceAddresses)));
             if (!rows)
             {
                 ok = false;
@@ -533,9 +536,9 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         if (phase == 9u)
         {
             const auto *model = registry->GetTypedRow<ssbo::ModelTemplateRow>(
-                GlobalSSBOType::ModelTemplatePool, lit_templates[0]);
+                ::hgl::scene::GlobalSSBOType::ModelTemplatePool, lit_templates[0]);
             const auto *part = registry->GetTypedRow<ssbo::ModelPartRow>(
-                GlobalSSBOType::ModelPartPool, model->part_offset);
+                ::hgl::scene::GlobalSSBOType::ModelPartPool, model->part_offset);
             ok &= lit_row && lit_row->material_texture_configuration_hash != placeholder_hash
                && part->texture_id == lit_row->material_texture_configuration.row_index;
         }

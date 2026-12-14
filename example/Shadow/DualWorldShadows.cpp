@@ -63,8 +63,10 @@
 #include<cstdio>
 #include<cstdlib>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
+using namespace hgl::world;
 using namespace hgl::ecs;
 
 namespace
@@ -118,15 +120,15 @@ private:
     Geometry *ground_geometry = nullptr;
     PrimitiveAsset ground_asset;
 
-    graph::mtl::MaterialRecipe lit_recipe{};
-    graph::GlobalSSBOBinding material_accessor{};
+    ::hgl::mtl::MaterialRecipe lit_recipe{};
+    scene::GlobalSSBOBinding material_accessor{};
     TextureManager *texture_manager = nullptr;
 
     std::shared_ptr<MainLightShadowSystem> main_csm;
     std::shared_ptr<MainLightShadowSystem> child_csm;
 
     // ── 离屏世界（第二个 ECS 世界）──
-    std::unique_ptr<graph::OffscreenWorld> child;
+    std::unique_ptr<hgl::world::OffscreenWorld> child;
     ECSContext *child_world = nullptr;
     PrimitiveAsset child_screen_asset;
     Geometry *child_screen_geometry = nullptr;
@@ -234,7 +236,7 @@ private:
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, material_accessor))
             return LogStageFail("CreateSharedResources", "material data block binding failed");
 
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/DualWorldShadows.Lit");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/DualWorldShadows.Lit");
         if (!loaded_recipe)
             return LogStageFail("CreateSharedResources", "material recipe not found");
         lit_recipe = *loaded_recipe;
@@ -360,14 +362,14 @@ private:
 
     bool CreateOffscreenWorld()
     {
-        graph::OffscreenWorldDesc desc;
+        hgl::world::OffscreenWorldDesc desc;
         desc.width           = 512;
         desc.height          = 512;
         desc.name            = "DualWorldShadows_Child";
         desc.resource_prefix = "DualWorldShadows:ChildRT";
         desc.clear_color     = GetColor4f(COLOR::LightSkyBlue, 1.0f);
 
-        child = graph::OffscreenWorld::Create(GetGraphicsContext(), ecs_context, desc);
+        child = hgl::world::OffscreenWorld::Create(GetGraphicsContext(), ecs_context, desc);
         if (!child || !child->IsValid())
             return LogStageFail("CreateOffscreenWorld", "OffscreenWorld::Create failed");
 
@@ -462,11 +464,11 @@ private:
 
         // 只有这块屏幕贴这张图 ⇒ 给它挂一份派生配方（其余几何继续用无纹理的共享配方）。
         // 采样器由 Bindless 预设统一管理，材质侧不再持有 Sampler。
-        const mtl::MaterialRecipe *screen_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/DualWorldShadows.Screen");
+        const ::hgl::mtl::MaterialRecipe *screen_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/DualWorldShadows.Screen");
         if (!screen_loaded)
             return LogStageFail("BindChildScreenTexture", "screen recipe not found");
 
-        graph::mtl::MaterialRecipe screen_recipe = *screen_loaded;
+        ::hgl::mtl::MaterialRecipe screen_recipe = *screen_loaded;
         if (!(screen_recipe.material_ssbo_binding = lit_recipe.material_ssbo_binding).IsValid())
             return LogStageFail("BindChildScreenTexture", "screen recipe SSBO binding invalid");
 
@@ -526,7 +528,7 @@ public:
 
     void InstallIsolationHook()
     {
-        auto *rt = dynamic_cast<graph::SwapchainRenderTarget *>(
+        auto *rt = dynamic_cast<scene::SwapchainRenderTarget *>(
             ecs_context ? ecs_context->Environment().GetRenderTarget() : nullptr);
         if (!rt)
         {

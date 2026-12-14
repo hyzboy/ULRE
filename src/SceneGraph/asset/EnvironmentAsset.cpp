@@ -3,7 +3,7 @@
 #include <hgl/asset/generated/EnvironmentSerialize.gen.h>
 #include <hgl/utf.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     namespace
     {
@@ -156,4 +156,4 @@ namespace hgl::graph
         if (asset_name.IsEmpty())
             asset_name = source_path.IsEmpty() ? AnsiString("<memory>") : ToAnsi(source_path);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

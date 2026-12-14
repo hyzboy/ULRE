@@ -9,12 +9,12 @@
 
 namespace hgl::ecs
 {
-    void ECSContext::OnSwapchainTargetChanged(graph::IRenderTarget *target)
+    void ECSContext::OnSwapchainTargetChanged(vk::IRenderTarget *target)
     {
         render_runner.OnSwapchainTargetChanged(target);
     }
 
-    void ECSContext::OnRenderTargetResized(graph::IRenderTarget *target, uint32 width, uint32 height)
+    void ECSContext::OnRenderTargetResized(vk::IRenderTarget *target, uint32 width, uint32 height)
     {
         render_runner.OnRenderTargetResized(target, width, height);
     }
@@ -24,7 +24,7 @@ namespace hgl::ecs
         return render_runner.RenderTo(req);
     }
 
-    bool ECSContext::RenderTo(graph::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime, CullMode cull_mode)
+    bool ECSContext::RenderTo(vk::IRenderTarget *rt, const hgl::Color4f &clear, float deltaTime, CullMode cull_mode)
     {
         return render_runner.RenderTo(rt, clear, deltaTime, cull_mode);
     }

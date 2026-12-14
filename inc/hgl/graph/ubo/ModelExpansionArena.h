@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/CoreType.h>
 #include <hgl/graph/BufferAnnotation.h>        // HGL_SSBO_ROW（BufferGen 整结构注解）
 #include <hgl/common/RenderOptions.h>          // §1b ULRE_MAX_VISIBLE_ENTITIES（容量单源）
@@ -7,7 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * GPU 模型展开竞技场（**世界私有**，地址经 WorldAddresses.addr_model_expansion 下发；

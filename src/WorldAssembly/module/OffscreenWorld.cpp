@@ -1,4 +1,5 @@
 #include<hgl/world/assembly/OffscreenWorld.h>
+#include <hgl/vk/VkFwd.h>
 #include<hgl/graph/core/GraphicsContext.h>
 #include<hgl/graph/module/TextureManager.h>
 #include<hgl/graph/asset/TextureURI.h>
@@ -9,7 +10,14 @@
 #include<hgl/log/Log.h>
 #include<stdlib.h>
 
+
+
 namespace hgl::graph
+{
+struct ViewportInfo;
+}
+
+namespace hgl::world
 {
     namespace
     {
@@ -315,4 +323,4 @@ namespace hgl::graph
         return rt_ ? rt_->GetDepthTexture() : nullptr;
     }
 
-}//namespace hgl::graph
+}//namespace hgl::world

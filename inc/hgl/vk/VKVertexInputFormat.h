@@ -2,8 +2,9 @@
 
 #include<vulkan/vulkan.h>
 #include<hgl/common/VertexAttribDef.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     struct VertexInputFormat
     {
@@ -17,4 +18,6 @@ namespace hgl::graph
     };//struct VertexInputFormat
 
     using VIF=VertexInputFormat;
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

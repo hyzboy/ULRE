@@ -10,15 +10,19 @@
 #include<hgl/ecs/core/render/MaterialBatch.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VKObjectNameBuilder.h>
+#include <hgl/vk/VkFwd.h>
+
+namespace hgl::scene
+{
+    class BufferManager;
+    class GlobalSSBOBufferRegistry;
+}
 
 namespace hgl
 {
     namespace graph
     {
         struct CameraInfo;
-        class VulkanDevice;
-        class BufferManager;
-        class GlobalSSBOBufferRegistry;
     }
 }
 
@@ -36,7 +40,7 @@ namespace hgl::ecs
     private:
         ECSContext* world = nullptr;
         const graph::CameraInfo* camera_info = nullptr;
-        graph::VulkanDevice* device = nullptr;
+        vk::VulkanDevice* device = nullptr;
         math::Frustum frustum;
         // 2026-10-10（审计 §1.1）：`prepared_frame_index` 已删除 —— 它只被"读一次再写回"、
         // 没有任何 early return 用它 ⇒ 不是守卫（TextRenderPipeline 里同名字段是**真守卫**，勿混）。
@@ -127,7 +131,7 @@ namespace hgl::ecs
         bool     prepared_frame_ok_   = false;        ///< 该帧的准备结果（同帧重复调用直接复用）
         uint32_t prepare_frame_count_ = 0;            ///< 真正做过准备的次数（判据用）
 
-        graph::BufferManager* GetBufferManager() const;
+        scene::BufferManager* GetBufferManager() const;
 
         void FinalizeBatch(MaterialBatch& batch);
     };

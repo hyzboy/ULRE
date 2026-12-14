@@ -30,32 +30,36 @@
 #include<hgl/graph/module/BufferManager.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace hgl::ecs
 {
     namespace
     {
-        graph::FrameDiag RecordDrawReadUse(graph::RenderCmdBuffer *cmd,
-                                           const graph::BufferOwner *owner)
+        vk::FrameDiag RecordDrawReadUse(vk::RenderCmdBuffer *cmd,
+                                           const vk::BufferOwner *owner)
         {
-            graph::ResourceUseSet &uses=cmd->GetUseSet();
-            if(uses.GetState()!=graph::ResourceUseSetState::Recording)
-                return graph::FrameDiag{graph::FrameSubmitStatus::Rejected,
-                                       graph::ResourceUseSetStateName(uses.GetState()),0};
+            vk::ResourceUseSet &uses=cmd->GetUseSet();
+            if(uses.GetState()!=vk::ResourceUseSetState::Recording)
+                return vk::FrameDiag{vk::FrameSubmitStatus::Rejected,
+                                       scene::ResourceUseSetStateName(uses.GetState()),0};
 
-            const graph::ResourceIdentity key=owner->GetResourceIdentity();
-            graph::ResourceUsage usage;
+            const vk::ResourceIdentity key=owner->GetResourceIdentity();
+            vk::ResourceUsage usage;
             uint32_t closure=0u;
             // 同命令的 compute 写已保活该代际，后续 draw 读不再申请第二份独占用途。
-            if(uses.QueryUse(key,usage,closure) && usage==graph::ResourceUsage::Write)
-                return graph::FrameDiag{graph::FrameSubmitStatus::Already,
+            if(uses.QueryUse(key,usage,closure) && usage==vk::ResourceUsage::Write)
+                return vk::FrameDiag{vk::FrameSubmitStatus::Already,
                                        "read-covered-by-write",key.LowWord()};
 
-            graph::ResourceLease lease;
-            return cmd->RecordResourceUse(key,graph::ResourceUsage::Read,lease);
+            vk::ResourceLease lease;
+            return cmd->RecordResourceUse(key,vk::ResourceUsage::Read,lease);
         }
     }
 
-    PipelineMaterialRenderer::PipelineMaterialRenderer(graph::ShaderProgram* m, graph::Pipeline* p,
+    PipelineMaterialRenderer::PipelineMaterialRenderer(vk::ShaderProgram* m, vk::Pipeline* p,
                                                        PipelineHandle h)
         : material(m)
         , pipeline(p)
@@ -64,48 +68,48 @@ namespace hgl::ecs
     {
     }
 
-    graph::FrameDiag PipelineMaterialRenderer::RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,
-                                                                     graph::BufferManager *buffer_manager,
+    vk::FrameDiag PipelineMaterialRenderer::RecordIndirectDrawUse(vk::RenderCmdBuffer *cmd,
+                                                                     scene::BufferManager *buffer_manager,
                                                                      BufferHandle icb_handle)
     {
         if (nullptr == cmd)
-            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-cmd-null", 0 };
+            return vk::FrameDiag{ vk::FrameSubmitStatus::Invalid, "indirect-draw-cmd-null", 0 };
 
         if (nullptr == buffer_manager)
-            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-buffer-manager-null", 0 };
+            return vk::FrameDiag{ vk::FrameSubmitStatus::Invalid, "indirect-draw-buffer-manager-null", 0 };
 
         const auto borrow = buffer_manager->BorrowIndirectBuffer(icb_handle);
         if (false == borrow.IsValid())
-            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-icb-borrow-failed", 0 };
+            return vk::FrameDiag{ vk::FrameSubmitStatus::Invalid, "indirect-draw-icb-borrow-failed", 0 };
 
         return RecordIndirectDrawUse(cmd, borrow.Get());
     }
 
-    graph::FrameDiag PipelineMaterialRenderer::RecordIndirectDrawUse(graph::RenderCmdBuffer *cmd,
-                                                                    const graph::BufferOwner *icb_owner)
+    vk::FrameDiag PipelineMaterialRenderer::RecordIndirectDrawUse(vk::RenderCmdBuffer *cmd,
+                                                                    const vk::BufferOwner *icb_owner)
     {
         if (nullptr == cmd)
-            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-cmd-null", 0 };
+            return vk::FrameDiag{ vk::FrameSubmitStatus::Invalid, "indirect-draw-cmd-null", 0 };
 
         if (nullptr == icb_owner)
-            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "indirect-draw-icb-owner-null", 0 };
+            return vk::FrameDiag{ vk::FrameSubmitStatus::Invalid, "indirect-draw-icb-owner-null", 0 };
 
         return RecordDrawReadUse(cmd,icb_owner);
     }
 
-    graph::FrameDiag PipelineMaterialRenderer::RecordModelIndirectUse(graph::RenderCmdBuffer *cmd,
-                                                                     const graph::BufferOwner *data_owner)
+    vk::FrameDiag PipelineMaterialRenderer::RecordModelIndirectUse(vk::RenderCmdBuffer *cmd,
+                                                                     const vk::BufferOwner *data_owner)
     {
         if (nullptr == cmd)
-            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "model-indirect-cmd-null", 0 };
+            return vk::FrameDiag{ vk::FrameSubmitStatus::Invalid, "model-indirect-cmd-null", 0 };
 
         if (nullptr == data_owner)
-            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "model-indirect-owner-null", 0 };
+            return vk::FrameDiag{ vk::FrameSubmitStatus::Invalid, "model-indirect-owner-null", 0 };
 
         return RecordDrawReadUse(cmd,data_owner);
     }
 
-    graph::FrameDiag PipelineMaterialRenderer::RecordModelIndirectUses(graph::RenderCmdBuffer *cmd,
+    vk::FrameDiag PipelineMaterialRenderer::RecordModelIndirectUses(vk::RenderCmdBuffer *cmd,
                                                                       const MaterialBatch *batch,
                                                                       TransformAssignmentBuffer *transform_buffer,
                                                                       uint32_t *refused_count)
@@ -115,12 +119,12 @@ namespace hgl::ecs
             *refused_count = 0;
 
         if (nullptr == cmd)
-            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "model-indirect-cmd-null", 0 };
+            return vk::FrameDiag{ vk::FrameSubmitStatus::Invalid, "model-indirect-cmd-null", 0 };
 
         if (nullptr == batch)
-            return graph::FrameDiag{ graph::FrameSubmitStatus::Invalid, "model-indirect-batch-null", 0 };
+            return vk::FrameDiag{ vk::FrameSubmitStatus::Invalid, "model-indirect-batch-null", 0 };
 
-        const graph::BufferOwner *owners[4] =
+        const vk::BufferOwner *owners[4] =
         {
             batch->mesh_draw_params_buffer,
             batch->l2w_index_buffer,
@@ -128,13 +132,13 @@ namespace hgl::ecs
             transform_buffer ? transform_buffer->GetTransformDataBuffer() : nullptr
         };
 
-        graph::FrameDiag first_refusal{ graph::FrameSubmitStatus::Ok, "model-indirect-uses-registered", 0 };
-        for (const graph::BufferOwner *owner : owners)
+        vk::FrameDiag first_refusal{ vk::FrameSubmitStatus::Ok, "model-indirect-uses-registered", 0 };
+        for (const vk::BufferOwner *owner : owners)
         {
             if (nullptr == owner)
                 continue;                       // 本批没有这类数据 ⇒ 无读依赖可登记
 
-            const graph::FrameDiag diag = RecordModelIndirectUse(cmd, owner);
+            const vk::FrameDiag diag = RecordModelIndirectUse(cmd, owner);
             if (diag.Ok())
                 continue;
 
@@ -173,10 +177,10 @@ namespace hgl::ecs
             // "ICB 有命令但 flush 没发/发错偏移" 与 "flush 发了、问题在更下游"。
 #if ULRE_ENABLE_DEBUG_BRIDGE
             {
-                graph::FrameDebugger::DispatchTraceEntry trace{};
+                vk::FrameDebugger::DispatchTraceEntry trace{};
                 trace.timestamp_ms     = hgl::GetUptimeMs();
                 trace.stage            = static_cast<uint32_t>(
-                                             graph::FrameDebugger::DispatchStage::IndirectFlush);
+                                             vk::FrameDebugger::DispatchStage::IndirectFlush);
                 trace.stream           = static_cast<uint32_t>(stream);
                 trace.pass_index       = cur_pass_index;
                 trace.cmd_base         = first;
@@ -188,7 +192,7 @@ namespace hgl::ecs
                 trace.has_icb          = 1u;
                 trace.slice_valid      = slice_valid ? 1u : 0u;
                 trace.issued           = (slice_valid && cmd_count) ? 1u : 0u;
-                graph::FrameDebugger::RecordDispatchTrace(trace);
+                vk::FrameDebugger::RecordDispatchTrace(trace);
             }
 #endif
 
@@ -233,7 +237,7 @@ namespace hgl::ecs
             // 登记失败必须**放弃这条命令**：身份已闭入时继续绘制会读到正在受理退休的
             // 缓冲（use-after-free）；其他失败（容量/漏账）虽然不会立即释放资源，但
             // 会让「本帧读过它」这件事无账可查，同样不能假装已覆盖。
-            const graph::FrameDiag use_diag = RecordIndirectDrawUse(cmd_buf,
+            const vk::FrameDiag use_diag = RecordIndirectDrawUse(cmd_buf,
                                                                     cur_owner_batch->buffer_manager,
                                                                     cur_owner_batch->icb_mesh_tasks_handle);
             if (false == use_diag.Ok())
@@ -242,7 +246,7 @@ namespace hgl::ecs
                 {
                     indirect_use_refused_logged_ = true;
                     GLogWarning(u8"[IndirectMeshDraw] ICB use registration refused, draw skipped: status=%s reason=%s",
-                                graph::FrameSubmitStatusName(use_diag.status), use_diag.reason);
+                                scene::FrameSubmitStatusName(use_diag.status), use_diag.reason);
                 }
 
                 return;
@@ -257,30 +261,30 @@ namespace hgl::ecs
         {
             // 批未指向 ICB（未接管 / 被守卫拒）⇒ 本流一条命令都发不出去。
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            graph::FrameDebugger::DispatchTraceEntry trace{};
+            vk::FrameDebugger::DispatchTraceEntry trace{};
             trace.timestamp_ms = hgl::GetUptimeMs();
             trace.stage        = static_cast<uint32_t>(
-                                     graph::FrameDebugger::DispatchStage::IndirectFlush);
+                                     vk::FrameDebugger::DispatchStage::IndirectFlush);
             trace.stream       = static_cast<uint32_t>(stream);
             trace.pass_index   = cur_pass_index;
             trace.gpu_driven   = (cur_owner_batch && cur_owner_batch->gpu_driven_override) ? 1u : 0u;
             trace.has_icb      = 0u;
             trace.issued       = 0u;
-            graph::FrameDebugger::RecordDispatchTrace(trace);
+            vk::FrameDebugger::RecordDispatchTrace(trace);
 #endif
         }
 
         // 重置间接绘制状态（命令序号累计到本批次已提交段）
     }
 
-    void PipelineMaterialRenderer::Render(graph::RenderCmdBuffer* rcb,
+    void PipelineMaterialRenderer::Render(vk::RenderCmdBuffer* rcb,
                                           TransformAssignmentBuffer* transform_buffer,
                                           const MaterialBatch *owner_batch,
-                                          graph::RenderContext *render_context,
+                                          scene::RenderContext *render_context,
                                           uint32_t camera_row,
                                           uint32_t pass_index,
                                           const CullOutputStreamMask output_stream_mask,
-                                          const graph::mtl::MaterialPipelineConfig *pipeline_config_override,
+                                          const ::hgl::mtl::MaterialPipelineConfig *pipeline_config_override,
                                           const bool enable_meshlet_hiz)
     {
         // 前置条件检查
@@ -303,7 +307,7 @@ namespace hgl::ecs
         cmd_buf = rcb;
 
         // ── C03：先登记管线的 Read 用途，再绑定 ────────────────────────────
-        // `Pipeline*` 是裸指针，退休侧只认句柄身份。登记失败（身份不可用/集合
+        // `vk::Pipeline*` 是裸指针，退休侧只认句柄身份。登记失败（身份不可用/集合
         // 不在录制态/容量耗尽）就放弃本次绘制：管线可能在命令仍在飞时被销毁。
         if (!detail::RecordPipelineReadUse(rcb, pipeline_handle, "material-pipeline"))
         {
@@ -315,7 +319,7 @@ namespace hgl::ecs
         cmd_buf->BindPipeline(pipeline);
 
         // ── EDS 1/2/3：管线只管 shader ──────────────────────────────────────────
-        // `Pipeline` 只由 Shader Stages + FBO 附件格式决定（见 `VKPipeline.h`），
+        // `vk::Pipeline` 只由 Shader Stages + FBO 附件格式决定（见 `VKPipeline.h`），
         // 渲染状态一律动态下发，且**取自本批次**（`MaterialBatch::pipeline_config`）：
         // 它在合批键里 ⇒ 形态不同的图元已被拆成不同批，本批只需下发一次。
         // ⚠ 不要再回读管线取状态（`pipeline->GetConfig()` 已随架构删除）——
@@ -378,10 +382,10 @@ namespace hgl::ecs
             // 用来区分 "pass 根本没跑到这条流" 与 "跑了但 flush 没发"）。
 #if ULRE_ENABLE_DEBUG_BRIDGE
             {
-                graph::FrameDebugger::DispatchTraceEntry trace{};
+                vk::FrameDebugger::DispatchTraceEntry trace{};
                 trace.timestamp_ms = hgl::GetUptimeMs();
                 trace.stage        = static_cast<uint32_t>(
-                                         graph::FrameDebugger::DispatchStage::PassStreamExpansion);
+                                         vk::FrameDebugger::DispatchStage::PassStreamExpansion);
                 trace.stream       = static_cast<uint32_t>(stream);
                 trace.pass_index   = cur_pass_index;
                 trace.gpu_driven   = (owner_batch && owner_batch->gpu_driven_override) ? 1u : 0u;
@@ -396,13 +400,13 @@ namespace hgl::ecs
                     trace.slice_valid     = s.cmd_base >= GPUCullSystem::BatchBlockBase(cur_pass_index)
                                           ? 1u : 0u;
                 }
-                graph::FrameDebugger::RecordDispatchTrace(trace);
+                vk::FrameDebugger::RecordDispatchTrace(trace);
             }
 #endif
 
             if (material_is_mesh && owner_batch && owner_batch->device)
             {
-                graph::IGPUBuffer *l2w_gpu = nullptr;
+                vk::IGPUBuffer *l2w_gpu = nullptr;
                 if (transform_buffer)
                 {
                     auto *l2w_buf = transform_buffer->GetTransformDataBuffer();
@@ -410,11 +414,11 @@ namespace hgl::ecs
                         l2w_gpu = l2w_buf->GetGPUBuffer();
                 }
 
-                graph::GraphicsContext *addr_gc =
+                scene::GraphicsContext *addr_gc =
                     render_context ? render_context->GetGraphicsContext() : nullptr;
                 const uint64_t addr_global_addresses =
                     addr_gc ? addr_gc->GetGlobalAddressesAddress(
-                                  graph::GlobalAddressesSlotFromCameraRow(camera_row)) : 0;
+                                  scene::GlobalAddressesSlotFromCameraRow(camera_row)) : 0;
 
                 const MaterialBatch::GpuSlice &slice =
                     owner_batch->GetGpuSlice(cur_pass_index);
@@ -436,7 +440,7 @@ namespace hgl::ecs
                 // 被拒必须跳过本批次的推送与绘制：身份已闭入说明对应缓冲正在受理退休，
                 // 继续按地址读取就是 use-after-free；其余失败也不允许「读了却无账」。
                 uint32_t model_use_refused = 0;
-                const graph::FrameDiag model_use_diag =
+                const vk::FrameDiag model_use_diag =
                     RecordModelIndirectUses(cmd_buf, owner_batch, transform_buffer, &model_use_refused);
                 if (0 != model_use_refused)
                 {
@@ -445,14 +449,14 @@ namespace hgl::ecs
                         model_indirect_use_refused_logged_ = true;
                         GLogWarning(u8"[IndirectMeshDraw] model data use registration refused, batch skipped: count=%u status=%s reason=%s",
                                     model_use_refused,
-                                    graph::FrameSubmitStatusName(model_use_diag.status),
+                                    scene::FrameSubmitStatusName(model_use_diag.status),
                                     model_use_diag.reason);
                     }
 
                     continue;
                 }
 
-                graph::PushRootAddresses(
+                scene::PushRootAddresses(
                     cmd_buf,
                     owner_batch->device,
                     material->GetPipelineLayout(),

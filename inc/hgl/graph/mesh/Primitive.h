@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/geo/VKGeometry.h>
 #include<hgl/graph/geo/GeometryVertexFormat.h>
 #include<hgl/vk/pipeline/VKPipeline.h>
@@ -8,7 +10,9 @@
 #include<hgl/graph/mesh/GeometryDataBuffer.h>
 #include<hgl/graph/mesh/GeometryDrawRange.h>
 
-namespace hgl::graph{
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene{
 class PrimitiveAsset;
 
 /*
@@ -86,4 +90,4 @@ public:
 
 Primitive *DirectCreatePrimitive(Geometry *,ShaderProgram *,Pipeline * = nullptr);
 Primitive *CreatePrimitiveRuntime(Geometry *,ShaderProgram *,Pipeline * = nullptr);
-}//namespace hgl::graph
+}//namespace hgl::scene

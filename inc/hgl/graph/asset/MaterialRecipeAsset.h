@@ -1,5 +1,9 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * 材质配方**资产句柄**（`hgl::asset::AssetObject` 派生）。
  *
@@ -42,12 +46,12 @@
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class TextureManager;
 }
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /**
      * 配方资产的装配阶段。
@@ -170,4 +174,4 @@ namespace hgl::graph::mtl
         /// 尚未驻留的纹理槽数量（0 ⇒ `AreTexturesResident()` 为真）
         int GetPendingTextureCount(const TextureManager *textures) const;
     };//class MaterialRecipeAsset
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

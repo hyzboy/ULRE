@@ -2,8 +2,9 @@
 
 #include<hgl/vk/buffer/BufferView.h>
 #include<cassert>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /**
  * 结构化缓冲区数组访问器
@@ -302,4 +303,6 @@ public:
 
 };//class ArrayView
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

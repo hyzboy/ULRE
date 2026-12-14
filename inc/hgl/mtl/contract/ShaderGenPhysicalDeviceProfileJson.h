@@ -1,6 +1,8 @@
 ﻿#pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/mtl/contract/ShaderGenContract.h>
 #include <hgl/mtl/contract/ShaderGenProfileTargetVersion.h>
@@ -8,7 +10,7 @@ namespace hgl::graph::mtl {}
 #include <cstdint>
 #include <string>
 
-namespace hgl::graph::mtl::contract
+namespace hgl::mtl::contract
 {
     namespace detail
     {

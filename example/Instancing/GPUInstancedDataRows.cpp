@@ -31,8 +31,9 @@
 
 #include <glm/glm.hpp>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -51,8 +52,8 @@ class GPUInstancedDataRowsApp final : public ulre_example::ExampleAppBase
     Geometry *sphere_geometry = nullptr;
     PrimitiveAsset sphere_primitive{};
     PrimitiveAsset alternate_primitive{};
-    graph::mtl::MaterialRecipe recipe{};
-    graph::mtl::MaterialRecipe alternate_recipe{};
+    ::hgl::mtl::MaterialRecipe recipe{};
+    ::hgl::mtl::MaterialRecipe alternate_recipe{};
     /// 数据块跨帧身份（c42）：不得再存裸指针 —— 表清空/重建后旧指针会悬空。
     hgl::MaterialDataHandle data_block_handle;
     hgl::ResourceHolderShare<hgl::MaterialDataTag> data_block_share;
@@ -77,7 +78,7 @@ public:
 private:
     bool InitRecipe()
     {
-        const graph::mtl::MaterialRecipe *loaded =
+        const ::hgl::mtl::MaterialRecipe *loaded =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/PBRMatrix.Lit");
         if (!loaded)
         {
@@ -139,7 +140,7 @@ private:
             return false;
         }
 
-        graph::mtl::MaterialDataBlockAsset *data_block = blocks->Resolve(data_block_handle);
+        ::hgl::mtl::MaterialDataBlockAsset *data_block = blocks->Resolve(data_block_handle);
         if (!data_block || !data_block->Upload(pool))
         {
             GLogError(u8"GPUInstancedDataRows: data block upload failed");
@@ -153,7 +154,7 @@ private:
             return false;
         }
 
-        const graph::GlobalSSBOBinding block_binding{
+        const scene::GlobalSSBOBinding block_binding{
             data_block->GetGlobalSSBOType(),
             data_block->GetSSBOId(),
             data_block->RowIDAt(0)};
@@ -176,7 +177,7 @@ private:
             alternate_recipe = recipe;
             alternate_recipe.render_state_overrides.pipeline_config.cull_mode = VK_CULL_MODE_NONE;
             alternate_recipe.render_state_overrides.pipeline_config_mask =
-                static_cast<graph::mtl::MaterialPipelineFieldMask>(graph::mtl::MaterialPipelineField::CullMode);
+                static_cast<::hgl::mtl::MaterialPipelineFieldMask>(::hgl::mtl::MaterialPipelineField::CullMode);
             alternate_primitive = PrimitiveAsset(sphere_geometry, &alternate_recipe, PrimitiveType::Triangles);
         }
         const float offset = (GRID_SIZE - 1) * SPACING * 0.5f;
@@ -286,7 +287,7 @@ public:
 
             // 帧内按句柄取一次性观测指针：不外存、不跨帧。
             auto *blocks = GetGraphicsContext() ? GetGraphicsContext()->GetMaterialDataBlockRegistry() : nullptr;
-            graph::mtl::MaterialDataBlockAsset *data_block = blocks ? blocks->Resolve(data_block_handle) : nullptr;
+            ::hgl::mtl::MaterialDataBlockAsset *data_block = blocks ? blocks->Resolve(data_block_handle) : nullptr;
 
             if (!data_block || !ulre_example::CheckInstancingRows(world, data_block, grouping, "GID"))
             {

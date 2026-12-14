@@ -13,25 +13,25 @@
 
 namespace hgl::serialize
 {
-    template<> struct EnumTraits<hgl::graph::SkyMode>
+    template<> struct EnumTraits<hgl::scene::SkyMode>
     {
         static constexpr bool defined = true;
-        static const char *ToName(hgl::graph::SkyMode v)
+        static const char *ToName(hgl::scene::SkyMode v)
         { return hgl::asset::generated::AssetEnumName_SkyMode(v); }
-        static bool FromName(const char *s, hgl::graph::SkyMode &out)
+        static bool FromName(const char *s, hgl::scene::SkyMode &out)
         { return hgl::asset::generated::AssetEnumParse_SkyMode(s, out); }
     };
 
-    template<> struct EnumTraits<hgl::graph::SkyAmbientLDR>
+    template<> struct EnumTraits<hgl::scene::SkyAmbientLDR>
     {
         static constexpr bool defined = true;
-        static const char *ToName(hgl::graph::SkyAmbientLDR v)
+        static const char *ToName(hgl::scene::SkyAmbientLDR v)
         { return hgl::asset::generated::AssetEnumName_SkyAmbientLDR(v); }
-        static bool FromName(const char *s, hgl::graph::SkyAmbientLDR &out)
+        static bool FromName(const char *s, hgl::scene::SkyAmbientLDR &out)
         { return hgl::asset::generated::AssetEnumParse_SkyAmbientLDR(s, out); }
     };
 
-    template<> struct StructSerializer<hgl::graph::EnvironmentVisualSpec>
+    template<> struct StructSerializer<hgl::scene::EnvironmentVisualSpec>
     {
         static constexpr bool defined = true;
 
@@ -47,7 +47,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_EnvironmentVisualSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::EnvironmentAmbientSpec>
+    template<> struct StructSerializer<hgl::scene::EnvironmentAmbientSpec>
     {
         static constexpr bool defined = true;
 
@@ -61,7 +61,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_EnvironmentAmbientSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::EnvironmentIBLSpec>
+    template<> struct StructSerializer<hgl::scene::EnvironmentIBLSpec>
     {
         static constexpr bool defined = true;
 
@@ -76,7 +76,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_EnvironmentIBLSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::EnvironmentLDRSpec>
+    template<> struct StructSerializer<hgl::scene::EnvironmentLDRSpec>
     {
         static constexpr bool defined = true;
 
@@ -92,7 +92,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_EnvironmentLDRSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::EnvironmentSH9BandSpec>
+    template<> struct StructSerializer<hgl::scene::EnvironmentSH9BandSpec>
     {
         static constexpr bool defined = true;
 
@@ -107,7 +107,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_EnvironmentSH9BandSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::EnvironmentSH9Spec>
+    template<> struct StructSerializer<hgl::scene::EnvironmentSH9Spec>
     {
         static constexpr bool defined = true;
 
@@ -124,7 +124,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_EnvironmentSH9Spec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::EnvironmentSunSpec>
+    template<> struct StructSerializer<hgl::scene::EnvironmentSunSpec>
     {
         static constexpr bool defined = true;
 
@@ -139,7 +139,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_EnvironmentSunSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::EnvironmentBaseSpec>
+    template<> struct StructSerializer<hgl::scene::EnvironmentBaseSpec>
     {
         static constexpr bool defined = true;
 
@@ -154,7 +154,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_EnvironmentBaseSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::EnvironmentTechniqueSpec>
+    template<> struct StructSerializer<hgl::scene::EnvironmentTechniqueSpec>
     {
         static constexpr bool defined = true;
 
@@ -177,7 +177,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_EnvironmentTechniqueSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::EnvironmentSpec>
+    template<> struct StructSerializer<hgl::scene::EnvironmentSpec>
     {
         static constexpr bool defined = true;
 

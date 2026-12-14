@@ -62,8 +62,10 @@
 
 #include <cstdint>
 
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using hgl::ecs::PipelineMaterialRenderer;
 
 namespace

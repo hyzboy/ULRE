@@ -1,6 +1,6 @@
 ﻿#include<hgl/graph/font/FontSource.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     void FontDataSource::RefAcquire(void *ptr)
     {
@@ -101,4 +101,4 @@ namespace hgl::graph
         cla_cache.Add(ch,char_draw_style);
         return char_draw_style;
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

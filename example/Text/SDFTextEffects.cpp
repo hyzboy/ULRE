@@ -11,7 +11,7 @@
 
 using namespace hgl;
 using namespace hgl::ecs;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 constexpr const uint32_t WINDOW_WIDTH   = 2560;
 constexpr const uint32_t WINDOW_HEIGHT  = 1440;
@@ -29,7 +29,7 @@ private:
 
 protected:
 
-    bool CreateTextLine(FontSource *fs, const hgl::graph::layout::CharStyle &cs, const U16String &text, const math::Vector2i &position)
+    bool CreateTextLine(FontSource *fs, const hgl::scene::layout::CharStyle &cs, const U16String &text, const math::Vector2i &position)
     {
         auto* entity = ecs_world->CreateEntity();
         if(!entity)
@@ -67,7 +67,7 @@ protected:
         const Color4ub RED  (255,   0,   0, 255);
         const Color4ub BLUE (  0,   0, 255, 255);
 
-        hgl::graph::layout::CharStyle cs;
+        hgl::scene::layout::CharStyle cs;
         math::Vector2i pos = {START_X, START_Y};
 
         uint line_gap=FONT_SIZE*1.4;  // 行间距
@@ -104,7 +104,7 @@ protected:
         cs.text_color = WHITE.packUnorm4x8();
         cs.shadow_color = Color4ub(64, 64, 64, 128).packUnorm4x8();
         cs.flags = 1;  // shadow enabled
-        cs.shadow_uv_offset = hgl::graph::packHalf2x16(2.0f, 2.0f);
+        cs.shadow_uv_offset = hgl::scene::packHalf2x16(2.0f, 2.0f);
         if(!CreateTextLine(fs, cs, U16String(OS_TEXT("阴影 Shadow (2,2)")), pos))
             return(false);
 
@@ -118,7 +118,7 @@ protected:
         cs.outline_color = BLUE.packUnorm4x8();
         cs.shadow_color = Color4ub(0, 0, 0, 96).packUnorm4x8();
         cs.flags = 1;
-        cs.shadow_uv_offset = hgl::graph::packHalf2x16(3.0f, 3.0f);
+        cs.shadow_uv_offset = hgl::scene::packHalf2x16(3.0f, 3.0f);
         if(!CreateTextLine(fs, cs, U16String(OS_TEXT("叠加 Bold+Outline+Shadow")), pos))
             return(false);
 

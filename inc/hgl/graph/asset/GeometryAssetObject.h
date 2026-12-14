@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 /**
  * 几何资产的 `AssetObject` 外壳与工厂加载器。
  *
@@ -31,7 +33,7 @@
 #include <hgl/graph/asset/GeometryAsset.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * `GeometryAsset` 的 `AssetObject` 外壳（**不拥有**底层句柄）。
@@ -129,4 +131,4 @@ namespace hgl::graph
 
     /// 摘掉几何加载器（`AssetFactory` 之后对 `Geometry` 走降级路径）
     bool UnregisterGeometryAssetLoader();
-}//namespace hgl::graph
+}//namespace hgl::scene

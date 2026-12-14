@@ -1,8 +1,9 @@
 ﻿#include<hgl/type/ValueArray.h>
 #include<vulkan/vulkan.h>
 #include<iostream>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 inline void debug_out_vk_version(const uint32_t version)
 {
@@ -49,4 +50,4 @@ inline void debug_out(const char *front,const hgl::ValueArray<VkExtensionPropert
         ++ep;
     }
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

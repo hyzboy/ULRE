@@ -1,13 +1,10 @@
 #pragma once
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl
 {
-    namespace graph
-    {
-        class VulkanDevice;
-    }
 }
 
 namespace hgl::ecs
@@ -17,7 +14,7 @@ namespace hgl::ecs
     /**
      * RenderBufferUploadSystem
      *
-     * Iterates the VulkanDevice's IGPUBuffer registry each frame,
+     * Iterates the vk::VulkanDevice's vk::IGPUBuffer registry each frame,
      * calls CopyToDevice on dirty buffers, and inserts a memory barrier
      * before the render pass begins.
      *
@@ -28,7 +25,7 @@ namespace hgl::ecs
     private:
 
         ECSContext* world = nullptr;
-        graph::VulkanDevice* device = nullptr;
+        vk::VulkanDevice* device = nullptr;
 
     public:
 
@@ -38,7 +35,7 @@ namespace hgl::ecs
     public:
 
         void SetWorld(ECSContext* w) { world = w; }
-        void SetDevice(graph::VulkanDevice* dev) { device = dev; }
+        void SetDevice(vk::VulkanDevice* dev) { device = dev; }
 
         void Update(float deltaTime) override;
     };

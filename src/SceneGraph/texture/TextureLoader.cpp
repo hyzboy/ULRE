@@ -3,7 +3,7 @@
 #include<hgl/io/FileInputStream.h>
 #include<hgl/utf.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     namespace
     {
@@ -444,4 +444,4 @@ namespace hgl::graph
         LogVerbose(OS_TEXT("load texture file<") + filename + OS_TEXT("> successed!"));
         return(true);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

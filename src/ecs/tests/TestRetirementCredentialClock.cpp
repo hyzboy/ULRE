@@ -400,19 +400,19 @@ namespace
         // 2) 身份游标必须「只查不注册」：读取路径改状态会让同一输入序列产不同身份。
         if (!Check(SegmentContains(sched.text,
                      "bool FramePassScheduler::BufferUseIdentity",
-                     "FramePassTextureHandle FramePassScheduler::TrackTexture(graph::Texture2D *texture)",
+                     "FramePassTextureHandle FramePassScheduler::TrackTexture(vk::Texture2D *texture)",
                      "sync_registry.IsValid"),
                    "BufferUseIdentity 必须经 SyncResourceRegistry 校验身份"))
             ok = false;
         if (!Check(!SegmentContains(sched.text,
                      "bool FramePassScheduler::BufferUseIdentity",
-                     "FramePassTextureHandle FramePassScheduler::TrackTexture(graph::Texture2D *texture)",
+                     "FramePassTextureHandle FramePassScheduler::TrackTexture(vk::Texture2D *texture)",
                      "RegisterBuffer"),
                    "BufferUseIdentity 是只读游标，不得注册身份"))
             ok = false;
         if (!Check(!SegmentContains(sched.text,
                      "bool FramePassScheduler::BufferUseIdentity",
-                     "FramePassTextureHandle FramePassScheduler::TrackTexture(graph::Texture2D *texture)",
+                     "FramePassTextureHandle FramePassScheduler::TrackTexture(vk::Texture2D *texture)",
                      "sync_registry.Destroy"),
                    "BufferUseIdentity 不得销毁/重建注册项"))
             ok = false;

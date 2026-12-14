@@ -2,12 +2,12 @@
 
 #include<hgl/type/String.h>
 #include<hgl/vk/VK.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     class IRenderTarget;
     class DeviceBuffer;
-    struct CameraInfo;
 
     /// 缓冲注册表对快照模块暴露的身份/能力视图（值拷贝，脱离锁后仍可用）。
     /// owner_world=0 表示设备级全局资源；unavailable_reason 由资源所有者提供，
@@ -263,3 +263,5 @@ namespace hgl::graph
         static void ResetAllTargets();
     };
 }
+
+#include<hgl/vk/VkCompat.h>

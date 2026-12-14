@@ -1,8 +1,9 @@
 ﻿#pragma once
 #include<hgl/type/ValueArray.h>
 #include<hgl/vk/VKFormat.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 class RenderbufferInfo
 {
 protected:
@@ -222,4 +223,6 @@ public:
 };//class FramebufferInfo:public RenderbufferFormatInfo
 
 using FBOInfo=FramebufferInfo;
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

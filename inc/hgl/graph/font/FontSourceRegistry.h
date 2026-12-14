@@ -1,7 +1,9 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 /**
- * FontSourceRegistry —— 字体**聚合体**（`graph::FontSource`）的引擎级所有者。
+ * FontSourceRegistry —— 字体**聚合体**（`scene::FontSource`）的引擎级所有者。
  *
  * 为什么要它（b4a / 清单 FT-1）：
  *
@@ -35,7 +37,7 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/ManagedArray.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     using FontAggregateSlotMap = GenerationalSlotMap<FontAggregateTag, FontSource>;
 
@@ -263,4 +265,4 @@ namespace hgl::graph
      * 走，业务层不得调用。
      */
     void DestroyUnadoptedDataSource(FontDataSource *data_source);
-}//namespace hgl::graph
+}//namespace hgl::scene

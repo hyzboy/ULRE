@@ -3,8 +3,9 @@
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/type/StringList.h>
 #include<hgl/type/StrChar.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 namespace
 {
     using namespace hgl::filesystem;
@@ -99,4 +100,4 @@ void SavePipelineCacheData(VkDevice device,VkPipelineCache cache,const VkPhysica
 
     SaveMemoryToFile(fullname,data,size);
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

@@ -1,8 +1,9 @@
 ﻿#include<hgl/vk/VKSubmissionFaults.h>
 
 #include<stdlib.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 namespace{
 
@@ -274,4 +275,4 @@ void SubmissionFaults::InitFromEnvironment()
     GLogInfo(u8"[SUBMIT-FAULT] ULRE_SUBMIT_FAULTS='%s' -> mask=0x%X",env,armed);
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

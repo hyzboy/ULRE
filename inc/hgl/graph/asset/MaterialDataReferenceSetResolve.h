@@ -1,9 +1,13 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/graph/asset/MaterialDataReferenceSet.h>
 #include <hgl/type/ValueArray.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     class MaterialDataBlockAsset;
     class MaterialDataBlockRegistry;

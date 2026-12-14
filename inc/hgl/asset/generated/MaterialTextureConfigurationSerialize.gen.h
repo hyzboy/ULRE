@@ -13,7 +13,7 @@
 
 namespace hgl::serialize
 {
-    template<> struct StructSerializer<hgl::graph::MaterialTextureAssetReference>
+    template<> struct StructSerializer<hgl::scene::MaterialTextureAssetReference>
     {
         static constexpr bool defined = true;
 
@@ -28,7 +28,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_MaterialTextureAssetReference; }
     };
 
-    template<> struct StructSerializer<hgl::graph::MaterialTextureConfiguration>
+    template<> struct StructSerializer<hgl::scene::MaterialTextureConfiguration>
     {
         static constexpr bool defined = true;
 

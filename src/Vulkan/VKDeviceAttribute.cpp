@@ -10,8 +10,9 @@
 #include<hgl/sync/Atomic.h>
 #include<hgl/time/Time.h>
 #include<iostream>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 namespace
 {
     hgl::atom_uint64 next_device_generation{1};
@@ -413,4 +414,4 @@ int VulkanDevAttr::GetMemoryType(uint32_t typeBits,VkMemoryPropertyFlags propert
     return physical_device->GetMemoryType(typeBits,properties);
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

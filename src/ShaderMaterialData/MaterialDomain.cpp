@@ -5,7 +5,9 @@
 
 #include <cstring>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     const char *GetMaterialDomainName(const MaterialDomain domain) noexcept
     {
@@ -87,7 +89,7 @@ namespace hgl::graph::mtl
         // ── 契约表 ──────────────────────────────────────────────────────────────
         // 纹理槽规范列表已迁移至单一真源：ShaderLibrary/contract/material_domain_slots.toml
         // C++ 结构声明由 inc/hgl/mtl/generated/MaterialDomainSlots.gen.h 生成。
-        using namespace hgl::graph::mtl::generated;
+        using namespace hgl::mtl::generated;
 
         constexpr uint32 Sem(VertexSemantic semantic) noexcept
         {
@@ -141,7 +143,7 @@ namespace hgl::graph::mtl
                 false,
                 {},
                 // 通用硬表面 = PBR 表面字段组。
-                GlobalSSBOType::PBRSurface,
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
                 VarSem(InterStageSemantic::DataIndexID)
                     | VarSem(InterStageSemantic::WorldPosition)
                     | VarSem(InterStageSemantic::WorldNormal)
@@ -162,7 +164,7 @@ namespace hgl::graph::mtl
                 false,
                 false,
                 {},
-                GlobalSSBOType::PBRSurface,
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
                 VarSem(InterStageSemantic::DataIndexID)
                     | VarSem(InterStageSemantic::WorldPosition)
                     | VarSem(InterStageSemantic::WorldNormal)
@@ -179,7 +181,7 @@ namespace hgl::graph::mtl
                 false,
                 false,
                 {},
-                GlobalSSBOType::PBRSurface,
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
                 VarSem(InterStageSemantic::DataIndexID)
                     | VarSem(InterStageSemantic::WorldPosition)
                     | VarSem(InterStageSemantic::WorldNormal)
@@ -194,7 +196,7 @@ namespace hgl::graph::mtl
                 false,
                 false,
                 {},
-                GlobalSSBOType::PBRSurface,
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
                 VarSem(InterStageSemantic::DataIndexID)
                     | VarSem(InterStageSemantic::UV0)
                     | VarSem(InterStageSemantic::Color),
@@ -211,7 +213,7 @@ namespace hgl::graph::mtl
                 false,
                 false,
                 {},
-                GlobalSSBOType::PBRSurface,
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
                 VarSem(InterStageSemantic::DataIndexID)
                     | VarSem(InterStageSemantic::WorldPosition)
                     | VarSem(InterStageSemantic::WorldNormal)
@@ -243,7 +245,7 @@ namespace hgl::graph::mtl
                 false,
                 {},
                 // 无光照：颜色直出，Emissive 字段组足够（PBR 字段读不到也没意义）。
-                GlobalSSBOType::EmissiveSurface,
+                ::hgl::scene::GlobalSSBOType::EmissiveSurface,
                 VarSem(InterStageSemantic::DataIndexID),
             },
             {
@@ -259,7 +261,7 @@ namespace hgl::graph::mtl
                 false,
                 false,
                 {},
-                GlobalSSBOType::PBRSurface,
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
                 VarSem(InterStageSemantic::Color),
             },
             {
@@ -278,7 +280,7 @@ namespace hgl::graph::mtl
                 false,
                 false,
                 {},
-                GlobalSSBOType::PBRSurface,
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
                 VarSem(InterStageSemantic::Color),
                 nullptr,
                 0,
@@ -301,7 +303,7 @@ namespace hgl::graph::mtl
                 false,
                 {},
                 // 逐顶点亮度 → 片元查调色板直出颜色：Emissive 字段组。
-                GlobalSSBOType::EmissiveSurface,
+                ::hgl::scene::GlobalSSBOType::EmissiveSurface,
                 VarSem(InterStageSemantic::DataIndexID)
                     | VarSem(InterStageSemantic::Luminance),
             },
@@ -322,7 +324,7 @@ namespace hgl::graph::mtl
                                        OrientationMode::World,
                                        ScaleMode::World,
                                        ProjectionMode::LocalToWorldOnly},
-                GlobalSSBOType::PBRSurface,
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
                 VarSem(InterStageSemantic::DataIndexID)
                     | VarSem(InterStageSemantic::UV0),
                 TextureSurfaceSamplers,
@@ -350,7 +352,7 @@ namespace hgl::graph::mtl
                 false,
                 // 世界几何：走默认 3D 顶点通路（与 StandardOpaque 一致）。
                 {},
-                GlobalSSBOType::PBRSurface,
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
                 VarSem(InterStageSemantic::DataIndexID)
                     | VarSem(InterStageSemantic::UV0),
                 TextureSurfaceSamplers,
@@ -374,7 +376,7 @@ namespace hgl::graph::mtl
                                        OrientationMode::World,
                                        ScaleMode::World,
                                        ProjectionMode::OrthoViewport},
-                GlobalSSBOType::PBRSurface,
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
                 VarSem(InterStageSemantic::DataIndexID)
                     | VarSem(InterStageSemantic::UV0)
                     | VarSem(InterStageSemantic::StyleID)
@@ -407,7 +409,7 @@ namespace hgl::graph::mtl
                 true,
                 {},
                 // 天空不走材质 payload 行；类型只为满足契约完整性。
-                GlobalSSBOType::PBRSurface,
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
                 VarSem(InterStageSemantic::DataIndexID)
                     | VarSem(InterStageSemantic::FragDirection),
                 SkySamplers,
@@ -427,7 +429,7 @@ namespace hgl::graph::mtl
                 false,
                 {},
                 // 法线→颜色直出：Emissive 字段组（与既有资产一致）。
-                GlobalSSBOType::EmissiveSurface,
+                ::hgl::scene::GlobalSSBOType::EmissiveSurface,
                 VarSem(InterStageSemantic::DataIndexID)
                     | VarSem(InterStageSemantic::WorldPosition)
                     | VarSem(InterStageSemantic::WorldNormal),
@@ -448,7 +450,7 @@ namespace hgl::graph::mtl
                                        OrientationMode::World,
                                        ScaleMode::World,
                                        ProjectionMode::LocalToWorldOnly},
-                GlobalSSBOType::PBRSurface,
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
                 0,
             },
             {
@@ -461,7 +463,7 @@ namespace hgl::graph::mtl
                 false,
                 false,
                 {},
-                GlobalSSBOType::PBRSurface,
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
                 VarSem(InterStageSemantic::WorldPosition),
                 // 采样器/宏/默认渲染状态全部走缺省（位置初始化不能跳字段）。
                 nullptr, 0, nullptr, 0,
@@ -480,7 +482,7 @@ namespace hgl::graph::mtl
                 false,
                 {},
                 // 错误回退棋盘格：Emissive 字段组（与既有资产一致）。
-                GlobalSSBOType::EmissiveSurface,
+                ::hgl::scene::GlobalSSBOType::EmissiveSurface,
                 VarSem(InterStageSemantic::DataIndexID)
                     | VarSem(InterStageSemantic::WorldPosition),
                 // 采样器/宏/默认渲染状态全部走缺省（位置初始化不能跳字段）。
@@ -504,7 +506,7 @@ namespace hgl::graph::mtl
                 false,
                 false,
                 {},
-                GlobalSSBOType::PBRSurface,
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
                 VarSem(InterStageSemantic::Color),
                 nullptr,
                 0,
@@ -519,7 +521,7 @@ namespace hgl::graph::mtl
             {
                 // Filament 高级 PBR：与 StandardOpaque 逐字段同构，差异只有三处——
                 //   · 材质源 = material_source_pbr_advanced（读 64B 高级行）；
-                //   · payload 行 = GlobalSSBOType::PBRAdvancedSurface；
+                //   · payload 行 = ::hgl::scene::GlobalSSBOType::PBRAdvancedSurface；
                 //   · 域模板把清漆/绒面/次表面/高光槽绑到 filament 实现。
                 // 贴图槽走 ref_slots 别名（StandardAdvancedSlots == StandardOpaqueSlots）。
                 MaterialDomain::StandardAdvanced, "StandardAdvanced",
@@ -532,7 +534,7 @@ namespace hgl::graph::mtl
                 false,
                 {},
                 // 高级 PBR 表面字段组（前 32B 与 PBRSurface 同构 + 高级参数区）。
-                GlobalSSBOType::PBRAdvancedSurface,
+                ::hgl::scene::GlobalSSBOType::PBRAdvancedSurface,
                 VarSem(InterStageSemantic::DataIndexID)
                     | VarSem(InterStageSemantic::WorldPosition)
                     | VarSem(InterStageSemantic::WorldNormal)
@@ -561,7 +563,7 @@ namespace hgl::graph::mtl
                 false,
                 false,
                 {},
-                GlobalSSBOType::PBRSurface,
+                ::hgl::scene::GlobalSSBOType::PBRSurface,
                 VarSem(InterStageSemantic::DataIndexID)
                     | VarSem(InterStageSemantic::WorldPosition)
                     | VarSem(InterStageSemantic::WorldNormal)
@@ -588,10 +590,10 @@ namespace hgl::graph::mtl
             {
                 switch (contract.material_data_type)
                 {
-                case GlobalSSBOType::PBRSurface:
-                case GlobalSSBOType::EmissiveSurface:
-                case GlobalSSBOType::TransmissionSurface:
-                case GlobalSSBOType::PBRAdvancedSurface:
+                case ::hgl::scene::GlobalSSBOType::PBRSurface:
+                case ::hgl::scene::GlobalSSBOType::EmissiveSurface:
+                case ::hgl::scene::GlobalSSBOType::TransmissionSurface:
+                case ::hgl::scene::GlobalSSBOType::PBRAdvancedSurface:
                     break;
                 default:
                     return false;
@@ -701,7 +703,7 @@ namespace hgl::graph::mtl
     }
 
     bool GetMaterialDomainCanonicalMaterialDataType(
-        const MaterialDomain domain, GlobalSSBOType &out) noexcept
+        const MaterialDomain domain, ::hgl::scene::GlobalSSBOType &out) noexcept
     {
         const MaterialDomainContract *contract = GetMaterialDomainContract(domain);
         if (!contract)
@@ -743,5 +745,5 @@ namespace hgl::graph::mtl
         const MaterialDomainContract *contract = GetMaterialDomainContract(domain);
         return contract ? contract->default_varying_semantic_mask : 0;
     }
-}// namespace hgl::graph::mtl
+}// namespace hgl::mtl
 

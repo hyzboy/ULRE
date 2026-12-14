@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 /// MaterialResourceManifestBuilder.h — 材质 code-module 资源清单构建（单一职责）
 ///
 /// 2026-10-11（S1）：本档由 DescriptorBuilderCommon.h + DefinitionDescriptorBuilder.h 合并改名而来 ——
@@ -14,7 +16,7 @@
 #include <cstring>
 #include <cstdint>
 
-namespace hgl::graph::mtl::resource_manifest_builder
+namespace hgl::mtl::resource_manifest_builder
 {
     /// 字符串比较包装（null 安全）。
     /// 2026-10-11（S1）：原实现另有「指针值 < 0x10000 即视为损坏指针」的防御分支 —— x64 上合法
@@ -51,4 +53,4 @@ namespace hgl::graph::mtl::resource_manifest_builder
 
         return BuildShaderCodeResourceManifest(roots, root_count, manifest, registry);
     }
-} // namespace hgl::graph::mtl::resource_manifest_builder
+} // namespace hgl::mtl::resource_manifest_builder

@@ -3,7 +3,9 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKFormat.h>
 
-namespace hgl::graph
+
+
+namespace hgl::scene
 {
     TileFont::TileFont(TileData *td,FontSource *fs)
     {
@@ -137,4 +139,4 @@ namespace hgl::graph
         for(const u32char &ch:ch_list)
             to_res.Release(ch);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

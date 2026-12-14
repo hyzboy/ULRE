@@ -11,7 +11,8 @@
 #include <hgl/ecs/core/Context.h>
 
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
+using namespace hgl::world;
 using namespace hgl::ecs;
 
 namespace

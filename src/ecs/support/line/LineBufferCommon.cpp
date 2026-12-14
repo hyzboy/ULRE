@@ -12,6 +12,8 @@
 #include <hgl/log/Log.h>
 #include <hgl/common/DebugChannel.h>
 
+
+
 namespace hgl::ecs::detail
 {
     int FlushRetiredLineBuffers(ValueArray<RetiredLineBuffer> &retired,
@@ -40,7 +42,7 @@ namespace hgl::ecs::detail
 
             SAFE_CLEAR(entry.draw_range);
             SAFE_CLEAR(entry.data_buffer);
-            hgl::graph::GeometryFactoryInternal::DestroyRef(entry.geometry);
+            hgl::scene::GeometryFactoryInternal::DestroyRef(entry.geometry);
             ++destroyed;
         }
 
@@ -106,21 +108,21 @@ namespace hgl::ecs::detail
         last_failure_frame = frame_serial;
     }
 
-    bool LineBufferCandidate::Create(graph::VulkanDevice *dev,
-                                     graph::BufferManager *bm,
-                                     const graph::GeometryVertexFormat &format,
+    bool LineBufferCandidate::Create(vk::VulkanDevice *dev,
+                                     scene::BufferManager *bm,
+                                     const scene::GeometryVertexFormat &format,
                                      const AnsiString &name,
                                      uint32_t capacity_lines,
                                      const char *log_tag)
     {
-        geometry = graph::CreateGeometry(dev,
+        geometry = scene::CreateGeometry(dev,
                                          format,
                                          name,
                                          capacity_lines * 2u,
                                          0,
-                                         graph::IndexType::AUTO,
+                                         vk::IndexType::AUTO,
                                          bm,
-                                         graph::BufferAllocPolicy::StagedUpload);
+                                         vk::BufferAllocPolicy::StagedUpload);
         if (!geometry)
         {
             GLogError("%s Failed to create replacement LineBuffer geometry (capacity=%u)", log_tag, capacity_lines);
@@ -130,7 +132,7 @@ namespace hgl::ecs::detail
         // 顶点输入统一为 SSBO：GeometryDataBuffer 槽位数 = Geometry 语义数
         const uint32_t semantic_count = geometry->GetGeometryVertexFormat().GetCount();
 
-        data_buffer = new graph::GeometryDataBuffer(semantic_count,
+        data_buffer = new scene::GeometryDataBuffer(semantic_count,
                                                     geometry->GetIBO(),
                                                     geometry->GetVDM());
         if (!data_buffer || !data_buffer->Update(geometry))
@@ -140,7 +142,7 @@ namespace hgl::ecs::detail
             return false;
         }
 
-        draw_range = new graph::GeometryDrawRange();
+        draw_range = new scene::GeometryDrawRange();
         if (!draw_range)
         {
             GLogError("%s Failed to create replacement LineBuffer draw range (capacity=%u)", log_tag, capacity_lines);
@@ -157,12 +159,12 @@ namespace hgl::ecs::detail
     {
         SAFE_CLEAR(data_buffer);
         SAFE_CLEAR(draw_range);
-        hgl::graph::GeometryFactoryInternal::DestroyRef(geometry);
+        hgl::scene::GeometryFactoryInternal::DestroyRef(geometry);
     }
 
-    void LineBufferCandidate::Install(graph::Geometry *&out_geometry,
-                                      graph::GeometryDataBuffer *&out_data_buffer,
-                                      graph::GeometryDrawRange *&out_draw_range)
+    void LineBufferCandidate::Install(scene::Geometry *&out_geometry,
+                                      scene::GeometryDataBuffer *&out_data_buffer,
+                                      scene::GeometryDrawRange *&out_draw_range)
     {
         out_geometry    = geometry;
         out_data_buffer = data_buffer;
@@ -173,7 +175,7 @@ namespace hgl::ecs::detail
         draw_range  = nullptr;
     }
 
-    bool RecordGeometryReadUses(graph::RenderCmdBuffer *cmd, const graph::Geometry *geometry)
+    bool RecordGeometryReadUses(vk::RenderCmdBuffer *cmd, const scene::Geometry *geometry)
     {
         if (!cmd || !geometry)
             return true;
@@ -182,26 +184,26 @@ namespace hgl::ecs::detail
 
         for (uint32_t i = 0; i < vab_count; ++i)
         {
-            graph::VAB *const vab = geometry->GetVAB(static_cast<int>(i));
+            vk::VAB *const vab = geometry->GetVAB(static_cast<int>(i));
 
             if (!vab)
                 continue;
 
-            const graph::ResourceIdentity key = vab->GetResourceIdentity();
+            const vk::ResourceIdentity key = vab->GetResourceIdentity();
 
             // L3-2a：存在 VAB 却拿不到本体身份 = 这条流在退休侧不可见。
             // 静默跳过会让「已声明的顶点流」缺少用途证据，因此按失败处理。
-            if (!graph::IsUsableResourceIdentity(key))
+            if (!scene::IsUsableResourceIdentity(key))
             {
                 GLogError("[LineBuffer] VAB %u 无可用本体身份，放弃本次绘制（用途证据不可缺失）", i);
                 return false;
             }
 
-            graph::ResourceLease lease;
-            const graph::FrameDiag diag =
-                cmd->RecordResourceUse(key, graph::ResourceUsage::Read, lease);
+            vk::ResourceLease lease;
+            const vk::FrameDiag diag =
+                cmd->RecordResourceUse(key, vk::ResourceUsage::Read, lease);
 
-            if (!diag.Ok() && diag.status != graph::FrameSubmitStatus::Already)
+            if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)
             {
                 GLogError("[LineBuffer] VAB 用途登记被拒(%s)，放弃本次绘制",
                           diag.reason ? diag.reason : "unknown");
@@ -212,25 +214,25 @@ namespace hgl::ecs::detail
         return true;
     }
 
-    bool RecordBufferReadUse(graph::RenderCmdBuffer *cmd,
-                             const graph::ResourceIdentity &identity,
+    bool RecordBufferReadUse(vk::RenderCmdBuffer *cmd,
+                             const vk::ResourceIdentity &identity,
                              const char *what)
     {
         if (!cmd)
             return false;
 
-        if (!graph::IsUsableResourceIdentity(identity))
+        if (!scene::IsUsableResourceIdentity(identity))
         {
             GLogError("[LineBuffer] %s 无可用本体身份，放弃本次绘制",
                       what ? what : "buffer");
             return false;
         }
 
-        graph::ResourceLease lease;
-        const graph::FrameDiag diag =
-            cmd->RecordResourceUse(identity, graph::ResourceUsage::Read, lease);
+        vk::ResourceLease lease;
+        const vk::FrameDiag diag =
+            cmd->RecordResourceUse(identity, vk::ResourceUsage::Read, lease);
 
-        if (!diag.Ok() && diag.status != graph::FrameSubmitStatus::Already)
+        if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)
         {
             GLogError("[LineBuffer] %s 用途登记被拒(%s)，放弃本次绘制",
                       what ? what : "buffer",

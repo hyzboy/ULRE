@@ -8,6 +8,8 @@
 #include <hgl/util/hash/FNV1a.h>
 #include <hgl/ecs/support/storage/FrameProfiler.h>
 
+
+
 namespace hgl::ecs
 {
     void MaterialBatchPlanCache::Reset()
@@ -22,7 +24,7 @@ namespace hgl::ecs
         }
     }
 
-    MaterialBatchPlanCache::Slot *MaterialBatchPlanCache::Find(const graph::RenderPass *render_pass)
+    MaterialBatchPlanCache::Slot *MaterialBatchPlanCache::Find(const vk::RenderPass *render_pass)
     {
         for (Slot &slot : plans)
         {
@@ -33,7 +35,7 @@ namespace hgl::ecs
         return nullptr;
     }
 
-    MaterialBatchPlanCache::Slot *MaterialBatchPlanCache::Acquire(const graph::RenderPass *render_pass)
+    MaterialBatchPlanCache::Slot *MaterialBatchPlanCache::Acquire(const vk::RenderPass *render_pass)
     {
         if (Slot *slot = Find(render_pass))
             return slot;
@@ -86,12 +88,12 @@ namespace hgl::ecs
 
     bool MaterialBatchPlanCache::TryReplay(RenderFrameCache &cache,
                                            Slot &slot,
-                                           graph::RenderPass &render_pass,
-                                           graph::RenderPassManager *render_pass_manager,
+                                           vk::RenderPass &render_pass,
+                                           scene::RenderPassManager *render_pass_manager,
                                            const PrimitiveTopologyLedger &ledger,
                                            TransformAssignmentBuffer *shared_transform_buffer,
-                                           graph::BufferManager *buffer_manager,
-                                           graph::VulkanDevice *device)
+                                           scene::BufferManager *buffer_manager,
+                                           vk::VulkanDevice *device)
     {
         if (!slot.valid || slot.batches.IsEmpty())
         {

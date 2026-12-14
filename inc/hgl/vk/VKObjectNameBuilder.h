@@ -6,8 +6,9 @@
 #include<cstring>
 #include<typeinfo>
 #include<cassert>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 // 对象名字缓冲区大小常量
 constexpr size_t OBJECT_NAME_BUFFER_SIZE = 128;
@@ -150,4 +151,6 @@ struct ObjectNameBuilder
 #define VK_NAME_WITH_TYPE(obj_name, caller_type) \
     ObjectNameBuilder(obj_name).AppendCallerType(typeid(caller_type))
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

@@ -1,11 +1,13 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/CoreType.h>
 #include <hgl/common/RenderOptions.h>
 #include <hgl/graph/BufferAnnotation.h>
 #include <cstdint>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * 全局地址表（**无绑定无集**）：本表是 SSBO，基址经 pc_root.addr_global_addresses 下发

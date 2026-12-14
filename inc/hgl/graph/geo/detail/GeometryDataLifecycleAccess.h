@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 /**
  * GeometryDataLifecycleAccess —— 几何数据销毁入口的**引擎内部**适配层。
  *
@@ -19,7 +21,7 @@
 
 #include <hgl/graph/geo/VKGeometryData.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     struct GeometryDataLifecycleAccess
     {
@@ -29,4 +31,4 @@ namespace hgl::graph
             delete payload;
         }
     };
-}//namespace hgl::graph
+}//namespace hgl::scene

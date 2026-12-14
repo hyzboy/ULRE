@@ -6,7 +6,7 @@
 #include<hgl/io/MemoryOutputStream.h>
 
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 #define LOG_BR  GLogInfo(OS_TEXT("------------------------------------------------------------"));
 

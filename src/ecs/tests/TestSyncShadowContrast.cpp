@@ -3,7 +3,7 @@
 
 namespace
 {
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     bool Check(const bool condition,const char *message)
     {
@@ -87,7 +87,7 @@ namespace
 
 int main()
 {
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     const VkImage image_a = reinterpret_cast<VkImage>(static_cast<uintptr_t>(0x1000));
     const VkImage image_b = reinterpret_cast<VkImage>(static_cast<uintptr_t>(0x2000));

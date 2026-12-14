@@ -45,8 +45,9 @@
 #include<hgl/vk/VKTextureReadback.h>
 #include "../Shared/ExampleAppBase.h"
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -105,17 +106,17 @@ private:
     Entity *      camera_entity = nullptr;
 
     // CV_STRESS 台架行数由运行期决定，无法固化进文件 ⇒ 仍用 RAII 行租约访问器
-    using MaterialDataAccessor = graph::GlobalSSBODataAccessor;
+    using MaterialDataAccessor = scene::GlobalSSBODataAccessor;
 
     // 一种配方 + 它的覆盖变体（变体 = 同源拷贝 + 覆盖字段）
-    graph::mtl::MaterialRecipe opaque_recipe{};
-    graph::mtl::MaterialRecipe dither_recipe{};
+    ::hgl::mtl::MaterialRecipe opaque_recipe{};
+    ::hgl::mtl::MaterialRecipe dither_recipe{};
 
     // ── A4 容量台架（CV_STRESS=N）──
     static constexpr uint  STRESS_MAX         = 512;
     static constexpr float STRESS_CUTOFF_STEP = 0.001f;
 
-    graph::mtl::MaterialRecipe stress_recipe[STRESS_MAX]{};
+    ::hgl::mtl::MaterialRecipe stress_recipe[STRESS_MAX]{};
     PrimitiveAsset             stress_asset[STRESS_MAX]{};
     MaterialDataAccessor       stress_rows[STRESS_MAX]{};
     bool stress_enabled = false;
@@ -126,7 +127,7 @@ private:
     PrimitiveAsset  opaque_asset{};
     PrimitiveAsset  dither_asset{};
 
-    graph::GlobalSSBOBinding surface_rows[GRID_ROWS][GRID_COLS]{};
+    scene::GlobalSSBOBinding surface_rows[GRID_ROWS][GRID_COLS]{};
 
     hgl::ecs::TransformAccessor item_transforms[GRID_ROWS][GRID_COLS]{};
 
@@ -136,8 +137,8 @@ private:
     {
         // 纹理绑定由配方文件声明（`[[textures]]`），配方的 `parent` 继承让
         // DitherMask 变体只补自己的 `opacity_mask`；这里不再创建句柄、不再 AddTexture。
-        const mtl::MaterialRecipe *opaque_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/CoverageVariants.LitOpaque");
-        const mtl::MaterialRecipe *dither_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/CoverageVariants.LitDitherMask");
+        const ::hgl::mtl::MaterialRecipe *opaque_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/CoverageVariants.LitOpaque");
+        const ::hgl::mtl::MaterialRecipe *dither_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/CoverageVariants.LitDitherMask");
         if (!opaque_loaded || !dither_loaded)
             return false;
 
@@ -162,7 +163,7 @@ private:
 
             for (uint i = 0; i < stress_count; ++i)
             {
-                graph::mtl::MaterialRecipe & r = stress_recipe[i];
+                ::hgl::mtl::MaterialRecipe & r = stress_recipe[i];
 
                 // 从 dither 变体复制（它自带 base_color/normal/opacity_mask），
                 // 再把 dither 关掉、只留 alpha_test + 各自的 cutoff。
@@ -189,7 +190,7 @@ private:
 
     bool CreateSurfaceRows()
     {
-        graph::GlobalSSBOBinding first{};
+        scene::GlobalSSBOBinding first{};
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, first))
             return false;
 
@@ -206,11 +207,11 @@ private:
         // A4：台架实体各占一行（cutoff 不同 ⇒ 颜色/粗糙度统一，便于逐像素对照）
         for (uint i = 0; i < stress_count; ++i)
         {
-            stress_rows[i] = domain_manager->GetAccessor<graph::ssbo::PBRSurfaceRow>();
+            stress_rows[i] = domain_manager->GetAccessor<scene::ssbo::PBRSurfaceRow>();
             if (!stress_rows[i])
                 return false;
 
-            graph::ssbo::PBRSurfaceRow stress_data{};
+            scene::ssbo::PBRSurfaceRow stress_data{};
             stress_data.base_color   = Color4f(0.72f, 0.72f, 0.72f, 1.0f);
             stress_data.normal_scale = 0.35f;
             stress_data.metallic     = 0.10f;

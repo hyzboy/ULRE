@@ -24,8 +24,9 @@
 #include<glm/gtc/quaternion.hpp>
 #include<memory>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -47,7 +48,7 @@ private:
     hgl::ecs::Entity *camera_entity = nullptr;
 
     Geometry *          geom_axis           =nullptr;
-    graph::mtl::MaterialRecipe axis_recipe{};
+    ::hgl::mtl::MaterialRecipe axis_recipe{};
     PrimitiveAsset             axis_asset{};
 
 private:
@@ -86,7 +87,7 @@ private:
         transform.SetLocalScale(glm::vec3(1.0f, 1.0f, 1.0f));
         transform.SetMobility(hgl::ecs::Mobility::Static);
 
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Debug/SimplestAxis.VertexColor");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Debug/SimplestAxis.VertexColor");
         if (!loaded_recipe)
             return false;
         axis_recipe = *loaded_recipe;

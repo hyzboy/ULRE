@@ -31,8 +31,9 @@
 #include <hgl/vk/DeferredRetirementQueue.h>
 #include <hgl/vk/VKSubmissionToken.h>
 #include <hgl/type/ValueArray.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     /// 证据汇合结论。
     enum class UseEvidenceState : uint8
@@ -279,4 +280,6 @@ namespace hgl::graph
             return true;
         }
     };//class ResourceUseEvidence
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

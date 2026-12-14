@@ -15,61 +15,65 @@
 #include <hgl/sync/Atomic.h>
 #include <hgl/log/Log.h>
 
-namespace hgl::graph
+#include<hgl/mtl/MtlCompat.h>
+
+
+
+namespace hgl::scene
 {
 
 namespace
 {
-    static constexpr GlobalSSBOConfig kGlobalSSBOConfigs[GlobalSSBOTypeCount] =
+    static constexpr GlobalSSBOConfig kGlobalSSBOConfigs[::hgl::scene::GlobalSSBOTypeCount] =
     {
-        { GlobalSSBOType::MeshDrawParams,       "MeshDrawParams",       sizeof(mtl::MeshDrawParams), 16384u, 1u },
-        { GlobalSSBOType::PBRSurface,          "PBRSurface",          sizeof(ssbo::PBRSurfaceRow), 1024u, 1u },
-        { GlobalSSBOType::EmissiveSurface,     "EmissiveSurface",     sizeof(ssbo::EmissiveSurfaceRow), 1024u, 1u },
-        { GlobalSSBOType::TransmissionSurface, "TransmissionSurface", sizeof(ssbo::TransmissionSurfaceRow), 1024u, 1u },
+        { ::hgl::scene::GlobalSSBOType::MeshDrawParams,       "MeshDrawParams",       sizeof(::hgl::mtl::MeshDrawParams), 16384u, 1u },
+        { ::hgl::scene::GlobalSSBOType::PBRSurface,          "PBRSurface",          sizeof(ssbo::PBRSurfaceRow), 1024u, 1u },
+        { ::hgl::scene::GlobalSSBOType::EmissiveSurface,     "EmissiveSurface",     sizeof(ssbo::EmissiveSurfaceRow), 1024u, 1u },
+        { ::hgl::scene::GlobalSSBOType::TransmissionSurface, "TransmissionSurface", sizeof(ssbo::TransmissionSurfaceRow), 1024u, 1u },
         // Filament 高级材质扩展行（64B 超集：前 32B 与 PBRSurfaceRow 同构）。
         // 与 TransmissionSurface 同款口径：数据先行注册，shader 消费侧随领域契约接入。
-        { GlobalSSBOType::PBRAdvancedSurface,  "PBRAdvancedSurface",  sizeof(ssbo::PBRAdvancedSurfaceRow), 1024u, 1u },
+        { ::hgl::scene::GlobalSSBOType::PBRAdvancedSurface,  "PBRAdvancedSurface",  sizeof(ssbo::PBRAdvancedSurfaceRow), 1024u, 1u },
         // 与 MeshDrawParams **同 ID 索引**的平行表（一号双表）：容量必须与主表一致（InitializePools 有断言），
         // 行号唯一来源 = MeshDrawParams 池 ⇒ 本池从不 Acquire，只被静态写入。
         // reserve_rows 必须为 **0**：ActivateAllRows 的前提就是「调用时行号空间为空」，
         // 预留行会让首批 512 号相对 start 偏移导致 fail（实测：reserve=1 时只激活 513 行）。
         // 行 0 的「始终可见」哨兵由写入侧显式写（B3-ii），不靠预留。
-        { GlobalSSBOType::GeometryAABB,        "GeometryAABB",        sizeof(mtl::GeometryAABB),  16384u, 0u },
+        { ::hgl::scene::GlobalSSBOType::GeometryAABB,        "GeometryAABB",        sizeof(::hgl::mtl::GeometryAABB),  16384u, 0u },
         // （原 MaterialData 组件行池已退役 —— 材质数据是每实体 CPU 授权状态，
         //  落 MaterialAuthoringSideTable（键 = EntityID）；GPU 只经 BDA 读内容行，从不读组件行。）
         // GPU 常驻模型模板池（plan T1）：模板 = 一行，部件 = ModelPartPool 的连续区间。
         // 两池 reserve_rows = 1 ⇒ 行 0 恒为「无模板 / 无部件」哨兵（kInvalidModelTemplateID）。
         // 容量为初始预算（4096 模型 × 16384 部件 ≈ 512K + 2M 行字节），不够再调表，不改结构。
-        { GlobalSSBOType::ModelTemplatePool,   "ModelTemplatePool",   sizeof(ssbo::ModelTemplateRow), 4096u,  1u },
-        { GlobalSSBOType::ModelPartPool,       "ModelPartPool",       sizeof(ssbo::ModelPartRow),     16384u, 1u },
+        { ::hgl::scene::GlobalSSBOType::ModelTemplatePool,   "ModelTemplatePool",   sizeof(ssbo::ModelTemplateRow), 4096u,  1u },
+        { ::hgl::scene::GlobalSSBOType::ModelPartPool,       "ModelPartPool",       sizeof(ssbo::ModelPartRow),     16384u, 1u },
         // T6.2：实例自定义数据池（微调颜色/不透明度，16 B 行）。reserve_rows = 1 ⇒ 行 0 为缺省哨兵。
-        { GlobalSSBOType::InstanceCustomDataPool, "InstanceCustomDataPool", sizeof(ssbo::InstanceCustomData), 16384u, 1u },
-        { GlobalSSBOType::MeshletDescriptorPool, "MeshletDescriptorPool", sizeof(ssbo::MeshletDescriptorRow), 65536u, 0u },
-        { GlobalSSBOType::MeshletBoundsPool, "MeshletBoundsPool", sizeof(ssbo::MeshletBoundsRow), 65536u, 0u },
+        { ::hgl::scene::GlobalSSBOType::InstanceCustomDataPool, "InstanceCustomDataPool", sizeof(ssbo::InstanceCustomData), 16384u, 1u },
+        { ::hgl::scene::GlobalSSBOType::MeshletDescriptorPool, "MeshletDescriptorPool", sizeof(ssbo::MeshletDescriptorRow), 65536u, 0u },
+        { ::hgl::scene::GlobalSSBOType::MeshletBoundsPool, "MeshletBoundsPool", sizeof(ssbo::MeshletBoundsRow), 65536u, 0u },
         // Meshlet 明细池预算（C3-3 实测上调）：单个参考资产 nordic_forest_rock_small（10950 meshlet）
         // 就要 vertex 1,585,867 行 / triangle 2,065,796 行，原 1,048,576 行连一份都放不下，
         // 两 Geometry 共享池对拍需 ×2。仍是「调表不改结构」（见上方 ModelTemplatePool 注释）。
-        { GlobalSSBOType::MeshletVertexPool, "MeshletVertexPool", sizeof(ssbo::MeshletVertexRow), 4194304u, 0u },
-        { GlobalSSBOType::MeshletTrianglePool, "MeshletTrianglePool", sizeof(ssbo::MeshletTriangleRow), 8388608u, 0u },
+        { ::hgl::scene::GlobalSSBOType::MeshletVertexPool, "MeshletVertexPool", sizeof(ssbo::MeshletVertexRow), 4194304u, 0u },
+        { ::hgl::scene::GlobalSSBOType::MeshletTrianglePool, "MeshletTrianglePool", sizeof(ssbo::MeshletTriangleRow), 8388608u, 0u },
         // C1：Cluster DAG 全量表。行号 = 稳定 cluster / group ID（不用发布行号），
         // 因此 C2/C3 的 cut 可以按 ID 直接寻址；描述符行只指向上面 Meshlet*Vertex/Triangle 池的同一段数据。
-        { GlobalSSBOType::ClusterMetaPool,       "ClusterMetaPool",       sizeof(ssbo::ClusterMetaRow),       262144u, 0u },
-        { GlobalSSBOType::ClusterDescriptorPool, "ClusterDescriptorPool", sizeof(ssbo::MeshletDescriptorRow), 262144u, 0u },
-        { GlobalSSBOType::ClusterBoundsPool,     "ClusterBoundsPool",     sizeof(ssbo::MeshletBoundsRow),     262144u, 0u },
-        { GlobalSSBOType::ClusterGroupPool,      "ClusterGroupPool",      sizeof(ssbo::ClusterGroupRow),       65536u, 0u },
-        { GlobalSSBOType::ClusterMemberPool,     "ClusterMemberPool",     sizeof(ssbo::ClusterMemberRow),    1048576u, 0u },
-        { GlobalSSBOType::ClusterLeafIdPool,     "ClusterLeafIdPool",     sizeof(ssbo::ClusterMemberRow),     262144u, 0u },
+        { ::hgl::scene::GlobalSSBOType::ClusterMetaPool,       "ClusterMetaPool",       sizeof(ssbo::ClusterMetaRow),       262144u, 0u },
+        { ::hgl::scene::GlobalSSBOType::ClusterDescriptorPool, "ClusterDescriptorPool", sizeof(ssbo::MeshletDescriptorRow), 262144u, 0u },
+        { ::hgl::scene::GlobalSSBOType::ClusterBoundsPool,     "ClusterBoundsPool",     sizeof(ssbo::MeshletBoundsRow),     262144u, 0u },
+        { ::hgl::scene::GlobalSSBOType::ClusterGroupPool,      "ClusterGroupPool",      sizeof(ssbo::ClusterGroupRow),       65536u, 0u },
+        { ::hgl::scene::GlobalSSBOType::ClusterMemberPool,     "ClusterMemberPool",     sizeof(ssbo::ClusterMemberRow),    1048576u, 0u },
+        { ::hgl::scene::GlobalSSBOType::ClusterLeafIdPool,     "ClusterLeafIdPool",     sizeof(ssbo::ClusterMemberRow),     262144u, 0u },
         // C3-W5：第二个**一号双表**（与 MeshDrawParams 同 ID 索引，行号 = geometry_id）。
         // 与 GeometryAABB 同款：reserve_rows = 0（ActivateAllRows 要求行号空间为空），本池从不 Acquire。
         // 容量必须与 MeshDrawParams 主表一致（InitializePools 有不变量断言）。
-        { GlobalSSBOType::ClusterGeometryBasePool,"ClusterGeometryBasePool",sizeof(ssbo::ClusterGeometryBaseRow),16384u, 0u },
+        { ::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool,"ClusterGeometryBasePool",sizeof(ssbo::ClusterGeometryBaseRow),16384u, 0u },
     };
 
     /// 配置表覆盖性（遍历全枚举，不手列清单）：聚合数组缺一项**不会编译报错**（值初始化），
     /// 会以 row_bytes=0 建池失败 —— 那是运行期才显形，所以在这里编译期先钉死。
     constexpr bool GlobalSSBOConfigTableValid() noexcept
     {
-        for (uint32_t i = 0; i < GlobalSSBOTypeCount; ++i)
+        for (uint32_t i = 0; i < ::hgl::scene::GlobalSSBOTypeCount; ++i)
         {
             const GlobalSSBOConfig &config = kGlobalSSBOConfigs[i];
 
@@ -83,7 +87,7 @@ namespace
         return true;
     }
     static_assert(GlobalSSBOConfigTableValid(),
-        "kGlobalSSBOConfigs 必须逐项覆盖 GlobalSSBOType（表序 = 枚举序、row_bytes/capacity 非零）");
+        "kGlobalSSBOConfigs 必须逐项覆盖 ::hgl::scene::GlobalSSBOType（表序 = 枚举序、row_bytes/capacity 非零）");
 
     // rh7-geometry-retire：模板→几何出边的原因标签。
     //
@@ -171,7 +175,7 @@ void GlobalSSBOBufferRegistry::Release()
         global_addresses_table_buffer = nullptr;
     }
 
-    for (uint32_t index = 0; index < GlobalSSBOTypeCount; ++index)
+    for (uint32_t index = 0; index < ::hgl::scene::GlobalSSBOTypeCount; ++index)
     {
         // 模块销毁前把还挂在 pin 队列里的行报出来：这些行号随池 Reset 一起消失，
         // 若此处非 0，说明关闭流程没有走到「证明静默后回收」那一步（退休被拒绝）。
@@ -274,22 +278,22 @@ bool GlobalSSBOBufferRegistry::InitializeHostBackedForTest(uint32_t part_reserve
     // 行生命周期 / 身份 / 延迟退休 / 收割与真机同源；不建全局地址表、不接诊断快照。
     // 自定义数据池在此建池，是为了让 rh7-custom-retire 的「排阈值 → 水位放行 → 行复用」
     // 全链路可在无 GPU 下执行；生产路径仍走 CreatePool（真机带 buffer 与全局地址导出）。
-    const GlobalSSBOType types[] = { GlobalSSBOType::ModelTemplatePool,
-                                     GlobalSSBOType::ModelPartPool,
-                                     GlobalSSBOType::InstanceCustomDataPool };
-    for (const GlobalSSBOType type : types)
+    const ::hgl::scene::GlobalSSBOType types[] = { ::hgl::scene::GlobalSSBOType::ModelTemplatePool,
+                                     ::hgl::scene::GlobalSSBOType::ModelPartPool,
+                                     ::hgl::scene::GlobalSSBOType::InstanceCustomDataPool };
+    for (const ::hgl::scene::GlobalSSBOType type : types)
     {
         const GlobalSSBOConfig &config = kGlobalSSBOConfigs[static_cast<uint32_t>(type)];
         auto *pool = GetPool(type);
         if (!pool)
             return false;
 
-        const uint32_t reserve = (type == GlobalSSBOType::ModelPartPool)
+        const uint32_t reserve = (type == ::hgl::scene::GlobalSSBOType::ModelPartPool)
             ? part_reserve_rows : config.reserve_rows;
 
         // 与 CreatePool 同口径：先挂闸门再建池，归还点受退休 pin 保护。
         pool->SetRetireGate(&retire_gate);
-        const uint32_t ssbo_id = mtl::MakeRecipeSSBOId(static_cast<uint32_t>(type) + 1u);
+        const uint32_t ssbo_id = ::hgl::mtl::MakeRecipeSSBOId(static_cast<uint32_t>(type) + 1u);
         if (!pool->CreateHostBacked(AnsiString("Global:") + config.name,
                                     config.row_bytes,
                                     config.default_capacity,
@@ -316,7 +320,7 @@ bool GlobalSSBOBufferRegistry::CreatePool(const GlobalSSBOConfig &config)
     if (!pool || pool->GetBuffer())
         return false;
 
-    const uint32_t ssbo_id = mtl::MakeRecipeSSBOId(static_cast<uint32_t>(config.type) + 1u);
+    const uint32_t ssbo_id = ::hgl::mtl::MakeRecipeSSBOId(static_cast<uint32_t>(config.type) + 1u);
     const AnsiString pool_name = AnsiString("Global:") + config.name;
 
     // 先挂闸门再建池：Create 之后的任何归还点（含失败回滚）都受退休 pin 保护。
@@ -395,27 +399,27 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
     }
 
     global_addresses_global = GlobalAddresses{};
-    global_addresses_global.addr_mesh_draw_params_pool = GetGPUBase(GlobalSSBOType::MeshDrawParams);
-    global_addresses_global.addr_geometry_aabb         = GetGPUBase(GlobalSSBOType::GeometryAABB);
-    global_addresses_global.addr_pbr_surface          = GetGPUBase(GlobalSSBOType::PBRSurface);
-    global_addresses_global.addr_emissive_surface     = GetGPUBase(GlobalSSBOType::EmissiveSurface);
-    global_addresses_global.addr_transmission_surface = GetGPUBase(GlobalSSBOType::TransmissionSurface);
-    global_addresses_global.addr_pbr_advanced_surface = GetGPUBase(GlobalSSBOType::PBRAdvancedSurface);
+    global_addresses_global.addr_mesh_draw_params_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::MeshDrawParams);
+    global_addresses_global.addr_geometry_aabb         = GetGPUBase(::hgl::scene::GlobalSSBOType::GeometryAABB);
+    global_addresses_global.addr_pbr_surface          = GetGPUBase(::hgl::scene::GlobalSSBOType::PBRSurface);
+    global_addresses_global.addr_emissive_surface     = GetGPUBase(::hgl::scene::GlobalSSBOType::EmissiveSurface);
+    global_addresses_global.addr_transmission_surface = GetGPUBase(::hgl::scene::GlobalSSBOType::TransmissionSurface);
+    global_addresses_global.addr_pbr_advanced_surface = GetGPUBase(::hgl::scene::GlobalSSBOType::PBRAdvancedSurface);
     global_addresses_global.addr_color_palette        = 0;   // 由 ColorPaletteSystem 注册（UpdateColorPaletteAddress）
-    global_addresses_global.addr_model_template_pool  = GetGPUBase(GlobalSSBOType::ModelTemplatePool);
-    global_addresses_global.addr_model_part_pool      = GetGPUBase(GlobalSSBOType::ModelPartPool);
-    global_addresses_global.addr_instance_custom_data = GetGPUBase(GlobalSSBOType::InstanceCustomDataPool);
-    global_addresses_global.addr_meshlet_descriptor_pool = GetGPUBase(GlobalSSBOType::MeshletDescriptorPool);
-    global_addresses_global.addr_meshlet_bounds_pool = GetGPUBase(GlobalSSBOType::MeshletBoundsPool);
-    global_addresses_global.addr_meshlet_vertex_pool = GetGPUBase(GlobalSSBOType::MeshletVertexPool);
-    global_addresses_global.addr_meshlet_triangle_pool = GetGPUBase(GlobalSSBOType::MeshletTrianglePool);
-    global_addresses_global.addr_cluster_meta_pool = GetGPUBase(GlobalSSBOType::ClusterMetaPool);
-    global_addresses_global.addr_cluster_descriptor_pool = GetGPUBase(GlobalSSBOType::ClusterDescriptorPool);
-    global_addresses_global.addr_cluster_bounds_pool = GetGPUBase(GlobalSSBOType::ClusterBoundsPool);
-    global_addresses_global.addr_cluster_group_pool = GetGPUBase(GlobalSSBOType::ClusterGroupPool);
-    global_addresses_global.addr_cluster_member_pool = GetGPUBase(GlobalSSBOType::ClusterMemberPool);
-    global_addresses_global.addr_cluster_leaf_id_pool = GetGPUBase(GlobalSSBOType::ClusterLeafIdPool);
-    global_addresses_global.addr_cluster_geometry_base_pool = GetGPUBase(GlobalSSBOType::ClusterGeometryBasePool);
+    global_addresses_global.addr_model_template_pool  = GetGPUBase(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
+    global_addresses_global.addr_model_part_pool      = GetGPUBase(::hgl::scene::GlobalSSBOType::ModelPartPool);
+    global_addresses_global.addr_instance_custom_data = GetGPUBase(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
+    global_addresses_global.addr_meshlet_descriptor_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletDescriptorPool);
+    global_addresses_global.addr_meshlet_bounds_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletBoundsPool);
+    global_addresses_global.addr_meshlet_vertex_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletVertexPool);
+    global_addresses_global.addr_meshlet_triangle_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletTrianglePool);
+    global_addresses_global.addr_cluster_meta_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterMetaPool);
+    global_addresses_global.addr_cluster_descriptor_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterDescriptorPool);
+    global_addresses_global.addr_cluster_bounds_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterBoundsPool);
+    global_addresses_global.addr_cluster_group_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterGroupPool);
+    global_addresses_global.addr_cluster_member_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterMemberPool);
+    global_addresses_global.addr_cluster_leaf_id_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterLeafIdPool);
+    global_addresses_global.addr_cluster_geometry_base_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool);
 
     // 每帧槽字段（sky / viewport / shadow）在各自 buffer 就绪后由 Set*Address 填；先整表清 0。
     for (uint32_t slot = 0; slot < kGlobalAddressesSlotCount; ++slot)
@@ -506,7 +510,7 @@ bool GlobalSSBOBufferRegistry::InitializePools()
     if (initialized)
         return true;
 
-    for (uint32_t index = 0; index < GlobalSSBOTypeCount; ++index)
+    for (uint32_t index = 0; index < ::hgl::scene::GlobalSSBOTypeCount; ++index)
     {
         if (!CreatePool(kGlobalSSBOConfigs[index]))
         {
@@ -521,8 +525,8 @@ bool GlobalSSBOBufferRegistry::InitializePools()
     // ── 一号双表（B3-i）：GeometryAABB 与 MeshDrawParams 同 ID 索引 ──
     // 同构是**结构保证**，不是两个池碰巧一致：AABB 池从不发号（Acquire），只把 [0, capacity)
     // 整块置 Active，行号唯一来源 = MeshDrawParams 池 ⇒ 用 geometry_id 取两表必然同一行。
-    auto *mdp_pool  = GetPool(GlobalSSBOType::MeshDrawParams);
-    auto *aabb_pool = GetPool(GlobalSSBOType::GeometryAABB);
+    auto *mdp_pool  = GetPool(::hgl::scene::GlobalSSBOType::MeshDrawParams);
+    auto *aabb_pool = GetPool(::hgl::scene::GlobalSSBOType::GeometryAABB);
 
     if (!mdp_pool || !aabb_pool
      || !aabb_pool->ActivateAllRows()
@@ -539,7 +543,7 @@ bool GlobalSSBOBufferRegistry::InitializePools()
     }
 
     // 行 0 哨兵：radius < 0 = 始终可见（缺 AABB 数据不得导致物体被静默剔除）
-    mtl::GeometryAABB sentinel{};
+    ::hgl::mtl::GeometryAABB sentinel{};
     sentinel.center[3] = kAlwaysVisibleRadius;
 
     if (!WriteGeometryAABB(0u,sentinel))
@@ -557,7 +561,7 @@ bool GlobalSSBOBufferRegistry::InitializePools()
     // ── 一号双表（C3-W5）：ClusterGeometryBasePool 与 MeshDrawParams 同 ID 索引 ──
     // 与 AABB 同一不变量：本池从不发号 ⇒ 整块置 Active；行号唯一来源 = MeshDrawParams 池，
     // 因此容量必须一致，否则「同号取到别人的基址」= 生成内核静默读到别家几何的表。
-    auto *base_pool = GetPool(GlobalSSBOType::ClusterGeometryBasePool);
+    auto *base_pool = GetPool(::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool);
 
     if (!base_pool
      || !base_pool->ActivateAllRows()
@@ -575,7 +579,7 @@ bool GlobalSSBOBufferRegistry::InitializePools()
     // 行 0 哨兵：cluster_count = 0 ⇒ 「该 geometry_id 无 DAG」，生成内核据此跳过（缺数据不得误读池）
     const ssbo::ClusterGeometryBaseRow base_sentinel{};
 
-    if (!Write(GlobalSSBOType::ClusterGeometryBasePool, 0u, base_sentinel))
+    if (!Write(::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool, 0u, base_sentinel))
     {
         GLogError("[GlobalSSBOBufferRegistry] ClusterGeometryBase 行 0 哨兵写入失败（一号双表未就位）");
         Release();
@@ -604,13 +608,13 @@ bool GlobalSSBOBufferRegistry::TryGetRowBuffer(
     if (ssbo_id == 0)
         return false;
 
-    for (uint32_t index = 0; index < GlobalSSBOTypeCount; ++index)
+    for (uint32_t index = 0; index < ::hgl::scene::GlobalSSBOTypeCount; ++index)
     {
         const auto &pool = pools[index];
         if (pool.GetSSBOId() != ssbo_id || !pool.GetBuffer())
             continue;
 
-        const auto gtype = static_cast<GlobalSSBOType>(index);
+        const auto gtype = static_cast<::hgl::scene::GlobalSSBOType>(index);
         out_info.global_ssbo_type = gtype;
         out_info.cpu_base = pool.GetCPUBase();
         out_info.gpu_base = pool.GetGPUBase();
@@ -623,9 +627,9 @@ bool GlobalSSBOBufferRegistry::TryGetRowBuffer(
     return false;
 }
 
-bool GlobalSSBOBufferRegistry::WriteGeometryAABB(const uint32_t id,const mtl::GeometryAABB &aabb)
+bool GlobalSSBOBufferRegistry::WriteGeometryAABB(const uint32_t id,const ::hgl::mtl::GeometryAABB &aabb)
 {
-    auto *pool = GetPool(GlobalSSBOType::GeometryAABB);
+    auto *pool = GetPool(::hgl::scene::GlobalSSBOType::GeometryAABB);
 
     if (!pool || !pool->IsReady() || id >= pool->GetRowCapacity() || !pool->IsActive(id))
     {
@@ -637,7 +641,7 @@ bool GlobalSSBOBufferRegistry::WriteGeometryAABB(const uint32_t id,const mtl::Ge
         return false;
     }
 
-    auto *row = static_cast<mtl::GeometryAABB *>(pool->RowCPU(id));
+    auto *row = static_cast<::hgl::mtl::GeometryAABB *>(pool->RowCPU(id));
     if (!row)
         return false;
 
@@ -654,7 +658,7 @@ bool GlobalSSBOBufferRegistry::WriteGeometryAABB(const uint32_t id,const mtl::Ge
     return pool->CommitRow(id);
 }
 
-bool GlobalSSBOBufferRegistry::UploadMaterialDataBlock(const mtl::MaterialDataBlockView &view,
+bool GlobalSSBOBufferRegistry::UploadMaterialDataBlock(const ::hgl::mtl::MaterialDataBlockView &view,
                                                       GlobalSSBORowRangeLease &out_lease)
 {
     out_lease.Release();
@@ -706,24 +710,24 @@ bool GlobalSSBOBufferRegistry::UploadMaterialDataBlock(const mtl::MaterialDataBl
     return true;
 }
 
-const mtl::MeshDrawParams *GlobalSSBOBufferRegistry::GetMeshDrawParamsRow(const uint32_t geometry_id) const
+const ::hgl::mtl::MeshDrawParams *GlobalSSBOBufferRegistry::GetMeshDrawParamsRow(const uint32_t geometry_id) const
 {
     // B4-ii：三个专用读口=泛型口薄包装（行 0 是「无」哨兵 ⇒ 专用口显式挡掉，泛型口只挡越界）
     return geometry_id == 0
         ? nullptr
-        : GetTypedRow<mtl::MeshDrawParams>(GlobalSSBOType::MeshDrawParams, geometry_id);
+        : GetTypedRow<::hgl::mtl::MeshDrawParams>(::hgl::scene::GlobalSSBOType::MeshDrawParams, geometry_id);
 }
 
-const mtl::GeometryAABB *GlobalSSBOBufferRegistry::GetGeometryAABB(const uint32_t id) const
+const ::hgl::mtl::GeometryAABB *GlobalSSBOBufferRegistry::GetGeometryAABB(const uint32_t id) const
 {
     // GeometryAABB 池行 0 是「始终可见」负半径哨兵 ⇒ 不挡 0
-    return GetTypedRow<mtl::GeometryAABB>(GlobalSSBOType::GeometryAABB, id);
+    return GetTypedRow<::hgl::mtl::GeometryAABB>(::hgl::scene::GlobalSSBOType::GeometryAABB, id);
 }
 
 uint32_t GlobalSSBOBufferRegistry::GetPinnedRowCount() const
 {
     uint32_t total = 0;
-    for (uint32_t index = 0; index < GlobalSSBOTypeCount; ++index)
+    for (uint32_t index = 0; index < ::hgl::scene::GlobalSSBOTypeCount; ++index)
         total += pools[index].GetPendingReleaseCount();
     return total;
 }
@@ -742,7 +746,7 @@ uint32_t GlobalSSBOBufferRegistry::CollectRetiredRowPools(const uint64_t complet
     uint32_t total  = 0;
     uint32_t budget = max_rows;
 
-    for (uint32_t index = 0; index < GlobalSSBOTypeCount; ++index)
+    for (uint32_t index = 0; index < ::hgl::scene::GlobalSSBOTypeCount; ++index)
     {
         if (budget == 0u)
             break;                      //成本护栏：剩下的池留到下一帧
@@ -756,4 +760,4 @@ uint32_t GlobalSSBOBufferRegistry::CollectRetiredRowPools(const uint64_t complet
     return total;
 }
 
-} // namespace hgl::graph
+} // namespace hgl::scene

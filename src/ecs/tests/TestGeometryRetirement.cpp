@@ -50,50 +50,52 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
+
+
 namespace
 {
     using namespace hgl;
-    using hgl::graph::GeometryAssetRegistryTestAccess;
-    using hgl::graph::PrimitiveAssetRegistryTestAccess;
-    using hgl::graph::Geometry;
-    using hgl::graph::GeometryState;
-    using hgl::graph::GeometryStateName;
-    using hgl::graph::GeometryAsset;
-    using hgl::graph::GeometryAssetRegistry;
-    using hgl::graph::GeometryRetirePayload;
-    using hgl::graph::GeometryRetireRecord;
-    using hgl::graph::GeometryRetireStage;
-    using hgl::graph::GeometryRetireBit;
-    using hgl::graph::kGeometryRetireInvalidRow;
-    using hgl::graph::GeometryRetireClearBaseRow;
-    using hgl::graph::GeometryRetireReleaseRanges;
-    using hgl::graph::GeometryRetireReleaseID;
-    using hgl::graph::GeometryRetireFinish;
-    using hgl::graph::GeometryRetireAdvance;
-    using hgl::graph::GeometryRetireIsComplete;
-    using hgl::graph::GeometryRetireGate;
-    using hgl::graph::GeometryRetireProbeGate;
-    using hgl::graph::GeometryRetireEpochProven;
-    using hgl::graph::GeometryRetireEpochFromSubmit;
-    using hgl::graph::kGeometryRetireEpochDelay;
-    using hgl::graph::GeometryRetireGateName;
-    using hgl::graph::GeometryRetireIsPermanentlyPinned;
-    using hgl::graph::GeometryDtorDisposition;
+    using hgl::scene::GeometryAssetRegistryTestAccess;
+    using hgl::scene::PrimitiveAssetRegistryTestAccess;
+    using hgl::scene::Geometry;
+    using hgl::scene::GeometryState;
+    using hgl::scene::GeometryStateName;
+    using hgl::scene::GeometryAsset;
+    using hgl::scene::GeometryAssetRegistry;
+    using hgl::scene::GeometryRetirePayload;
+    using hgl::scene::GeometryRetireRecord;
+    using hgl::scene::GeometryRetireStage;
+    using hgl::scene::GeometryRetireBit;
+    using hgl::scene::kGeometryRetireInvalidRow;
+    using hgl::scene::GeometryRetireClearBaseRow;
+    using hgl::scene::GeometryRetireReleaseRanges;
+    using hgl::scene::GeometryRetireReleaseID;
+    using hgl::scene::GeometryRetireFinish;
+    using hgl::scene::GeometryRetireAdvance;
+    using hgl::scene::GeometryRetireIsComplete;
+    using hgl::scene::GeometryRetireGate;
+    using hgl::scene::GeometryRetireProbeGate;
+    using hgl::scene::GeometryRetireEpochProven;
+    using hgl::scene::GeometryRetireEpochFromSubmit;
+    using hgl::scene::kGeometryRetireEpochDelay;
+    using hgl::scene::GeometryRetireGateName;
+    using hgl::scene::GeometryRetireIsPermanentlyPinned;
+    using hgl::scene::GeometryDtorDisposition;
 
     // 进度位（`GeometryRetireBit` 的枚举项，用 using 引入以便按名字断言）
-    using hgl::graph::RB_NONE;
-    using hgl::graph::RB_BASE_ROW_CLEARED;
-    using hgl::graph::RB_CLUSTER_META;
-    using hgl::graph::RB_CLUSTER_ALL;
-    using hgl::graph::RB_CLUSTER_GROUP;
-    using hgl::graph::RB_CLUSTER_MEMBER;
-    using hgl::graph::RB_CLUSTER_LEAF;
-    using hgl::graph::RB_MESHLET_ALL;
-    using hgl::graph::RB_GEOMETRY_ID;
-    using hgl::graph::RB_GEOMETRY_DELETED;
-    using hgl::graph::RB_ASSET_DETACHED;
-    using hgl::graph::RB_POOL_RELEASED_ALL;
-    using hgl::graph::RB_ALL;
+    using hgl::scene::RB_NONE;
+    using hgl::scene::RB_BASE_ROW_CLEARED;
+    using hgl::scene::RB_CLUSTER_META;
+    using hgl::scene::RB_CLUSTER_ALL;
+    using hgl::scene::RB_CLUSTER_GROUP;
+    using hgl::scene::RB_CLUSTER_MEMBER;
+    using hgl::scene::RB_CLUSTER_LEAF;
+    using hgl::scene::RB_MESHLET_ALL;
+    using hgl::scene::RB_GEOMETRY_ID;
+    using hgl::scene::RB_GEOMETRY_DELETED;
+    using hgl::scene::RB_ASSET_DETACHED;
+    using hgl::scene::RB_POOL_RELEASED_ALL;
+    using hgl::scene::RB_ALL;
 
     int g_failed = 0;
     int g_passed = 0;
@@ -668,7 +670,7 @@ namespace
         Check(!asset->IsReady(),"空句柄不再就绪");
         Check(geo_live + 1 == CountedGeometry::live,"detach 不销毁任何东西");
 
-        hgl::graph::GeometryFactoryInternal::Destroy(geo);                                   //未经记录接管 ⇒ 仍归调用方
+        hgl::scene::GeometryFactoryInternal::Destroy(geo);                                   //未经记录接管 ⇒ 仍归调用方
         delete asset;
     }
 
@@ -1160,7 +1162,7 @@ namespace
         // ④ 模板池/部件行只能在自己的 owner 域里收：world 级 collector 不得跨域收走别处的行。
         //    rh7-template-retire 起回收水位线改成「已证明完成」凭据（不再只在静默态用
         //    UINT64_MAX 清场），故此处钉的是同源 owner + 凭据水位线两个 token。
-        Check(SegmentContains(material_src,"auto *pool = registry->GetPool(graph::GlobalSSBOType::ModelTemplatePool)",
+        Check(SegmentContains(material_src,"auto *pool = registry->GetPool(scene::GlobalSSBOType::ModelTemplatePool)",
                               "single_primitive_cache",
                               "CollectRecyclable(completed, nullptr, render_data->GetWorldIdentity())"),
               "模板行回收必须限定在 world 身份域内");
@@ -1522,7 +1524,7 @@ namespace
         Check(ContainsToken(reg,"const bool acquired_geometry_id = geometry_id == 0;"),
               "必须先记住「本次是否新申请」，否则重注册失败会误还别人的行");
         Check(SegmentContains(reg,"if (!meshlet_data.IsValid())","const uint32_t descriptor_count",
-                              "pool->ReleaseID(GlobalSSBOType::MeshDrawParams, geometry_id);")
+                              "pool->ReleaseID(::hgl::scene::GlobalSSBOType::MeshDrawParams, geometry_id);")
               && SegmentContains(reg,"if (!meshlet_data.IsValid())","const uint32_t descriptor_count",
                                  "geometry_id = 0;"),
               "畸形 meshlet 数据分支必须抹号");
@@ -1531,7 +1533,7 @@ namespace
                               "geometry_id = 0;"),
               "Meshlet 段申请失败分支必须抹号");
         Check(OrderedBefore(reg,"void Geometry::RollbackMeshDrawParamsRegistration",
-                            "ReleaseID(GlobalSSBOType::MeshDrawParams, id_to_release)"),
+                            "ReleaseID(::hgl::scene::GlobalSSBOType::MeshDrawParams, id_to_release)"),
               "Rollback 必须先抹 geometry_id 再归还（反了就留下悬空行号）");
         Check(SegmentContains(reg,"cluster_*_offset 已全部就位","return true;",
                               "RollbackMeshDrawParamsRegistration(pool)"),
@@ -1569,7 +1571,7 @@ namespace
         }
 
         {
-            using hgl::graph::PrimitiveAssetRegistry;
+            using hgl::scene::PrimitiveAssetRegistry;
 
             PrimitiveAssetRegistry primitives;
 
@@ -1625,9 +1627,9 @@ namespace
         // ── 源码侧：Primitive 注册表的 Clear 不得反向驱动几何注册表（不得代为退休） ──
         const char *kPrimClear = "void PrimitiveAssetRegistry::Clear()";
 
-        Check(!SegmentContains(prim_src,kPrimClear,"}//namespace hgl::graph",
+        Check(!SegmentContains(prim_src,kPrimClear,"}//namespace hgl::scene",
                                "BeginRetire(")
-              && !SegmentContains(prim_src,kPrimClear,"}//namespace hgl::graph",
+              && !SegmentContains(prim_src,kPrimClear,"}//namespace hgl::scene",
                                   "GetGeometry("),
               "Primitive 注册表不持有几何所有权，Clear 里不得调用几何退休/取几何指针");
     }
@@ -1760,9 +1762,9 @@ namespace
               "两个拒绝计数必须是 atom_uint32（非主线程递增，普通计数会丢）");
 
         // 退回到普通 bool/uint32_t 一定带 "= true/false/0;" 初值，成员区里没有它就没退路。
-        Check(!SegmentContains(gate_hdr,"protected:","}//namespace hgl::graph","= true;")
-              && !SegmentContains(gate_hdr,"protected:","}//namespace hgl::graph","= false;")
-              && !SegmentContains(gate_hdr,"protected:","}//namespace hgl::graph","= 0;"),
+        Check(!SegmentContains(gate_hdr,"protected:","}//namespace hgl::scene","= true;")
+              && !SegmentContains(gate_hdr,"protected:","}//namespace hgl::scene","= false;")
+              && !SegmentContains(gate_hdr,"protected:","}//namespace hgl::scene","= 0;"),
               "成员区不得出现普通初值写法（对齐方式会变，初值写法不会）");
 
         // ── 日志参数必须先取标量：把 hgl::atom 直接塞进 varargs 是 UB ──
@@ -1853,7 +1855,7 @@ namespace
                               "close_contributor_registered_ = true;"),
               "RegisterCloseContributor 之后必须置位，否则终态出口永远不会注销");
         Check(SegmentContains(ecs_src,"device->RegisterCloseContributor(this);",
-                              "graph::DeviceCloseReport ECSContext::Close",
+                              "vk::DeviceCloseReport ECSContext::Close",
                               "close_contributor_registered_ = true;"),
               "ECSContext 同样必须注册即置位，两个上下文口径一致");
 
@@ -1868,13 +1870,13 @@ namespace
                                   "void GraphicsContext::Shutdown()",
                                   "close_contributor_registered_ = false;"),
               "GraphicsContext::Close 终态出口必须按位注销并清位（否则重复注销掩盖真实状态）");
-        Check(SegmentContains(ecs_src,"graph::DeviceCloseReport ECSContext::Close(const graph::DeviceClosePolicy &policy)",
+        Check(SegmentContains(ecs_src,"vk::DeviceCloseReport ECSContext::Close(const vk::DeviceClosePolicy &policy)",
                               "void ECSContext::Shutdown()",
                               "if (close_contributor_registered_)")
-               && SegmentContains(ecs_src,"graph::DeviceCloseReport ECSContext::Close(const graph::DeviceClosePolicy &policy)",
+               && SegmentContains(ecs_src,"vk::DeviceCloseReport ECSContext::Close(const vk::DeviceClosePolicy &policy)",
                                   "void ECSContext::Shutdown()",
                                   "dev->UnregisterCloseContributor(this);")
-               && SegmentContains(ecs_src,"graph::DeviceCloseReport ECSContext::Close(const graph::DeviceClosePolicy &policy)",
+               && SegmentContains(ecs_src,"vk::DeviceCloseReport ECSContext::Close(const vk::DeviceClosePolicy &policy)",
                                   "void ECSContext::Shutdown()",
                                   "close_contributor_registered_ = false;"),
               "ECSContext::Close 终态出口必须按位注销并清位");
@@ -1934,13 +1936,13 @@ void TestLineDrawUseEvidenceContract()
 
     // ① VAB 有对象却拿不到本体身份 ⇒ 必须失败，不能 continue 静默跳过。
     Check(SegmentContains(common_src,
-                          "if (!graph::IsUsableResourceIdentity(key))",
-                          "graph::ResourceLease lease;",
+                          "if (!scene::IsUsableResourceIdentity(key))",
+                          "vk::ResourceLease lease;",
                           "return false;"),
           "L3-2a 无本体身份的 VAB 必须 fail-closed，不得静默跳过（证据缺失=不可画）");
     Check(!SegmentContains(common_src,
-                           "if (!graph::IsUsableResourceIdentity(key))",
-                           "graph::ResourceLease lease;",
+                           "if (!scene::IsUsableResourceIdentity(key))",
+                           "vk::ResourceLease lease;",
                            "continue;"),
           "L3-2a 不得保留「查不到身份就 continue」的老行为");
 

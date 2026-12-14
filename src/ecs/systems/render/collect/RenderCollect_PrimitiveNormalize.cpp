@@ -43,16 +43,16 @@ namespace hgl::ecs
             if (!world || !runtime_row)
                 return false;
 
-            graph::GraphicsContext *graphics =
+            scene::GraphicsContext *graphics =
                 world->Environment().GetGraphicsContext();
-            graph::GlobalSSBOBufferRegistry *registry =
+            scene::GlobalSSBOBufferRegistry *registry =
                 graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
             if (!registry)
                 return false;
 
-            const graph::ssbo::ModelTemplateRow *template_row =
-                registry->GetTypedRow<graph::ssbo::ModelTemplateRow>(
-                    graph::GlobalSSBOType::ModelTemplatePool, template_id);
+            const scene::ssbo::ModelTemplateRow *template_row =
+                registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
+                    scene::GlobalSSBOType::ModelTemplatePool, template_id);
             if (!template_row)
                 return false;
 
@@ -69,23 +69,23 @@ namespace hgl::ecs
                  part_index < template_row->part_count;
                  ++part_index)
             {
-                const graph::ssbo::ModelPartRow *part =
-                    registry->GetTypedRow<graph::ssbo::ModelPartRow>(
-                        graph::GlobalSSBOType::ModelPartPool,
+                const scene::ssbo::ModelPartRow *part =
+                    registry->GetTypedRow<scene::ssbo::ModelPartRow>(
+                        scene::GlobalSSBOType::ModelPartPool,
                         template_row->part_offset + part_index);
                 ++reads;
                 if (!part
                     || part->shading_group != group_index
-                    || (part->part_flags & graph::ssbo::kModelPartFlagHasMaterial) == 0u
+                    || (part->part_flags & scene::ssbo::kModelPartFlagHasMaterial) == 0u
                     || (part->material_id == material_id
                         && part->texture_id == texture_id))
                     continue;
 
-                graph::ssbo::ModelPartRow updated = *part;
+                scene::ssbo::ModelPartRow updated = *part;
                 updated.material_id = material_id;
                 updated.texture_id = texture_id;
                 if (!registry->Write(
-                        graph::GlobalSSBOType::ModelPartPool,
+                        scene::GlobalSSBOType::ModelPartPool,
                         template_row->part_offset + part_index,
                         updated))
                 {
@@ -100,7 +100,7 @@ namespace hgl::ecs
                 world->Runner().FrameCache().vram_readback_count += reads;
                 world->Runner().FrameCache().vram_readback_collect += reads;
 #if ULRE_ENABLE_DEBUG_BRIDGE
-                graph::RenderHealthLedger::ReportVRAMReadback("CollectPhase", reads, "ModelPartRow PCIe read");
+                vk::RenderHealthLedger::ReportVRAMReadback("CollectPhase", reads, "ModelPartRow PCIe read");
 #endif
             }
 
@@ -120,7 +120,7 @@ namespace hgl::ecs
 
         // 分支 1：实体本身已经拥有合法的模型模板 ID（例如通过 RegisterModelTemplate 注册的多部件模板）
         if (ref && !ref->IsAutomaticallyNormalized()
-         && ref->GetTemplateID() != graph::ssbo::kInvalidModelTemplateID)
+         && ref->GetTemplateID() != scene::ssbo::kInvalidModelTemplateID)
         {
             if (auto *binding = mat_table ? mat_table->FindBinding(ref->GetTemplateID()) : nullptr)
             {
@@ -189,8 +189,8 @@ namespace hgl::ecs
             if (!registry || !mat_table)
                 return false;
 
-            const auto *tpl_row = registry->GetTypedRow<graph::ssbo::ModelTemplateRow>(
-                graph::GlobalSSBOType::ModelTemplatePool, ref->GetTemplateID());
+            const auto *tpl_row = registry->GetTypedRow<scene::ssbo::ModelTemplateRow>(
+                scene::GlobalSSBOType::ModelTemplatePool, ref->GetTemplateID());
             if (!tpl_row || tpl_row->part_count == 0 || tpl_row->part_offset == 0)
                 return false;
 
@@ -246,8 +246,8 @@ namespace hgl::ecs
 
                     for (uint32_t p = 0; p < tpl_row->part_count; ++p)
                     {
-                        const auto *part = registry->GetTypedRow<graph::ssbo::ModelPartRow>(
-                            graph::GlobalSSBOType::ModelPartPool, tpl_row->part_offset + p);
+                        const auto *part = registry->GetTypedRow<scene::ssbo::ModelPartRow>(
+                            scene::GlobalSSBOType::ModelPartPool, tpl_row->part_offset + p);
                         if (!part || part->geometry_id == 0 || part->bucket_slot >= b_count)
                             continue;
                         if (shading_group_count > 1 && part->shading_group != g)
@@ -265,7 +265,7 @@ namespace hgl::ecs
 
                 GetPrimitiveProgramBuildInputs(
                     entity, grp.primitive_type, grp.vertex_format);
-                const graph::GeometryVertexFormat *resolved_vertex_format = nullptr;
+                const scene::GeometryVertexFormat *resolved_vertex_format = nullptr;
                 if (ResolveTemplateGroupBuildInputs(
                         world, grp.slot_geometry, resolved_vertex_format))
                 {
@@ -277,7 +277,7 @@ namespace hgl::ecs
             world->Runner().FrameCache().vram_readback_count += (1 + tpl_row->part_count);
             world->Runner().FrameCache().vram_readback_collect += (1 + tpl_row->part_count);
 #if ULRE_ENABLE_DEBUG_BRIDGE
-            graph::RenderHealthLedger::ReportVRAMReadback("CollectPhase", 1 + tpl_row->part_count, "EnsurePrimitiveModelTemplate ModelPartRow PCIe read");
+            vk::RenderHealthLedger::ReportVRAMReadback("CollectPhase", 1 + tpl_row->part_count, "EnsurePrimitiveModelTemplate ModelPartRow PCIe read");
 #endif
 
             return mat_table->RegisterBinding(binding);
@@ -297,8 +297,8 @@ namespace hgl::ecs
         // 调用，只把值写进模板行、不留存 asset 指针，租约覆盖即足够。
         const auto prim_view = geom_comp ? geom_comp->BorrowPrimitiveAsset()
                                          : GeometryData::PrimitiveAssetView{};
-        const graph::PrimitiveAsset *prim_asset = prim_view.Get();
-        graph::Geometry *geo = prim_asset ? prim_asset->GetGeometry() : nullptr;
+        const scene::PrimitiveAsset *prim_asset = prim_view.Get();
+        scene::Geometry *geo = prim_asset ? prim_asset->GetGeometry() : nullptr;
         if (!geo || !registry)
             return false;
 
@@ -334,7 +334,7 @@ namespace hgl::ecs
         const uint32_t auto_template_id = BuildSinglePrimitiveModelTemplate(
             registry, world, prim_asset, tmpl_desc);
 
-        if (auto_template_id == graph::ssbo::kInvalidModelTemplateID)
+        if (auto_template_id == scene::ssbo::kInvalidModelTemplateID)
             return false;
 
         if (!ref)

@@ -7,6 +7,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/serialize/Archive.h>
 #include <hgl/mtl/ShaderArtifactContract.h>
 #include <hgl/mtl/ShaderComputeProgramManifest.h>
@@ -17,7 +19,7 @@
 
 namespace hgl::serialize
 {
-    template<> struct StructSerializer<hgl::graph::mtl::ShaderStageKey>
+    template<> struct StructSerializer<hgl::mtl::ShaderStageKey>
     {
         static constexpr bool defined = true;
 
@@ -34,7 +36,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_ShaderStageKey; }
     };
 
-    template<> struct StructSerializer<hgl::graph::mtl::ShaderLinkSpec>
+    template<> struct StructSerializer<hgl::mtl::ShaderLinkSpec>
     {
         static constexpr bool defined = true;
 
@@ -51,7 +53,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_ShaderLinkSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::mtl::ShaderProgramArtifactMetadata>
+    template<> struct StructSerializer<hgl::mtl::ShaderProgramArtifactMetadata>
     {
         static constexpr bool defined = true;
 
@@ -65,7 +67,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_ShaderProgramArtifactMetadata; }
     };
 
-    template<> struct StructSerializer<hgl::graph::mtl::ShaderProgramManifestEntry>
+    template<> struct StructSerializer<hgl::mtl::ShaderProgramManifestEntry>
     {
         static constexpr bool defined = true;
 
@@ -81,7 +83,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_ShaderProgramManifestEntry; }
     };
 
-    template<> struct StructSerializer<hgl::graph::mtl::ShaderProgramManifestPayload>
+    template<> struct StructSerializer<hgl::mtl::ShaderProgramManifestPayload>
     {
         static constexpr bool defined = true;
 
@@ -95,7 +97,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_ShaderProgramManifestPayload; }
     };
 
-    template<> struct StructSerializer<hgl::graph::mtl::ShaderComputeProgramManifestEntry>
+    template<> struct StructSerializer<hgl::mtl::ShaderComputeProgramManifestEntry>
     {
         static constexpr bool defined = true;
 
@@ -110,7 +112,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_ShaderComputeProgramManifestEntry; }
     };
 
-    template<> struct StructSerializer<hgl::graph::mtl::ShaderComputeProgramManifestPayload>
+    template<> struct StructSerializer<hgl::mtl::ShaderComputeProgramManifestPayload>
     {
         static constexpr bool defined = true;
 

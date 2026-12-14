@@ -6,6 +6,8 @@
 #include <hgl/ecs/core/Context.h>
 #include <hgl/mtl/RenderLayer.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace hgl::ecs
 {
     TextRenderSystem::TextRenderSystem(const std::string& name)
@@ -21,10 +23,10 @@ namespace hgl::ecs
         return context->PipelineRegistry().Get("Text");
     }
 
-    void TextRenderSystem::OnRender(RenderPipelineBase* pipeline, hgl::graph::RenderCmdBuffer* cmd)
+    void TextRenderSystem::OnRender(RenderPipelineBase* pipeline, hgl::vk::RenderCmdBuffer* cmd)
     {
         static_cast<TextRenderPipeline*>(pipeline)->RenderLayer(
-            cmd, hgl::graph::mtl::RenderLayer::UI2D);
+            cmd, hgl::mtl::RenderLayer::UI2D);
     }
 
 }  // namespace hgl::ecs

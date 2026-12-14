@@ -1,11 +1,13 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/GlslModule.h>
 #include <hgl/mtl/GlslModuleFile.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/ValueArray.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     class GlslModuleRegistry
     {

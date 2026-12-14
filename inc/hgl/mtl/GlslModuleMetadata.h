@@ -1,8 +1,10 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/GlslModuleRegistry.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // 契约错误 X 列表（单一真源——枚举与 GetXxxErrorName 同源，新增错误只改此处）
     //

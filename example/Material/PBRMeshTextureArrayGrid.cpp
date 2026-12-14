@@ -37,8 +37,9 @@
 #include<hgl/vk/VKTextureReadback.h>
 #include "../Shared/ExampleAppBase.h"
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -98,13 +99,13 @@ private:
     ECSContext *  ecs_world     = nullptr;
     Entity *      camera_entity = nullptr;
 
-    graph::mtl::MaterialRecipe sphere_recipe{};
+    ::hgl::mtl::MaterialRecipe sphere_recipe{};
 
     // T3i（③ 多批/混材质）判据（PBR_MULTIBATCH=1）：网格后半（col >= GRID_SIZE/2）
     // 走**第二套配方**——同 mtl_def + 不同顶点节点（billboard 朝向）⇒ 不同 vertex
     // program ⇒ 两个 MaterialBatch ⇒ 走"单次 cull 派发 + 批标签/切片"的多批路径。
     //（改 pipeline 配置不成批：EDS 后 Pipeline 只留 shader 部分，见 InitMaterial 注释。）
-    graph::mtl::MaterialRecipe sphere_recipe_b{};
+    ::hgl::mtl::MaterialRecipe sphere_recipe_b{};
     PrimitiveAsset base_primitives_b[GRID_SIZE]{};
     bool multibatch_enabled = false;
 
@@ -154,7 +155,7 @@ private:
 
     bool InitMaterial()
     {
-        const mtl::MaterialRecipe *loaded_recipe =
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/PBRSpheres");
         if (!loaded_recipe)
             return false;
@@ -172,7 +173,7 @@ private:
             //     纹理/数据行）⇒ 那些实体没有渲染项，不是"第二个批"。
             // ⇒ 用**同 def + 不同顶点节点配置**（billboard 朝向 ⇒ 不同 vertex program，
             //   资源/材质行路径完全一致）拿到真正的第二个批。
-            const mtl::MaterialRecipe *billboard_recipe =
+            const ::hgl::mtl::MaterialRecipe *billboard_recipe =
                 GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/PBRSpheres.LitBillboard");
             if (!billboard_recipe)
                 return false;
@@ -232,7 +233,7 @@ private:
             return false;
         }
 
-        graph::mtl::MaterialDataBlockAsset *sphere_data_block =
+        ::hgl::mtl::MaterialDataBlockAsset *sphere_data_block =
             blocks->Resolve(sphere_data_block_handle);
         if (!sphere_data_block)
         {
@@ -347,7 +348,7 @@ private:
         auto *blocks_es = GetGraphicsContext()
                               ? GetGraphicsContext()->GetMaterialDataBlockRegistry()
                               : nullptr;
-        graph::mtl::MaterialDataBlockAsset *sphere_data_block =
+        ::hgl::mtl::MaterialDataBlockAsset *sphere_data_block =
             blocks_es ? blocks_es->Resolve(sphere_data_block_handle) : nullptr;
         if (!sphere_data_block)
         {
@@ -356,7 +357,7 @@ private:
         }
 
         // 配方的 material SSBO 绑定 = 数据块所在池 + 块首行；具体球的行走 per-entity 4-ID 表。
-        const graph::GlobalSSBOBinding block_binding{
+        const scene::GlobalSSBOBinding block_binding{
             sphere_data_block->GetGlobalSSBOType(),
             sphere_data_block->GetSSBOId(),
             sphere_data_block->RowIDAt(0)};
@@ -426,10 +427,10 @@ private:
 
                 // 每格的差别只有「数组图层号」= 行号 ⇒ 图层号属于配方，给该实体挂一份配方覆盖。
                 // 纹理本身由配方文件声明（texarray:@pbr_10x10_*），采样器由 Bindless 预设统一管理。
-                graph::mtl::MaterialRecipe cell_recipe =
+                ::hgl::mtl::MaterialRecipe cell_recipe =
                     use_recipe_b ? sphere_recipe_b : sphere_recipe;
 
-                for (graph::mtl::RecipeTextureBinding &binding : cell_recipe.textures)
+                for (::hgl::mtl::RecipeTextureBinding &binding : cell_recipe.textures)
                     if (binding.texture_name == "base_color" || binding.texture_name == "normal")
                         binding.array_layer = row;
 

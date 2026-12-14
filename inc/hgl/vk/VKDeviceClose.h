@@ -3,8 +3,9 @@
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/type/String.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /**
  * 设备关闭仲裁（方案 A §4.4 状态机 / §4.6 接口；批次 R2-B）。
@@ -482,4 +483,6 @@ RingTeardownVerdict EvaluateRingTeardown(uint32_t registered_rings,uint32_t tota
  */
 DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const DeviceClosePolicy &policy,DeviceCloseReport &report);
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

@@ -21,6 +21,8 @@
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace
 {
     using namespace hgl;
@@ -101,17 +103,17 @@ namespace
     // ── MT-1 行为：句柄跨表存活，Release 后 fail-closed ────────────────────
     void TestHandlesSurviveAndFailClosed()
     {
-        graph::TextureManager manager(nullptr);
+        scene::TextureManager manager(nullptr);
 
         const TextureHandle handle =
             manager.CreateTextureAsset(OS_TEXT("material-tex-test.Tex2D"), false);
         Check(handle.IsValid(), "MT-1 前置：纹理句柄必须有效");
 
-        graph::TextureAsset *asset = manager.ResolveTextureAsset(handle);
+        scene::TextureAsset *asset = manager.ResolveTextureAsset(handle);
         Check(asset != nullptr, "MT-1 前置：句柄必须能解析到资产");
 
         // RecipeTextureBinding 只存句柄：走 AddTexture（借用资产仅用于推导身份）
-        graph::mtl::MaterialRecipe recipe;
+        ::hgl::mtl::MaterialRecipe recipe;
         recipe.recipe_name = "material-tex-test";
 
         Check(recipe.AddTexture("base_color", handle, asset, true, 0),
@@ -164,7 +166,7 @@ namespace
                                  "Texture2D *"),
               "MT-2 旁表资源不得含 Texture2D 指针成员");
         Check(SegmentContains(side_hdr, "struct MaterialTextureAuthoringResource", "};",
-                              "const hgl::graph::TextureAsset *Borrow("),
+                              "const hgl::scene::TextureAsset *Borrow("),
               "MT-2 旁表只能经 const 访问器瞬时借用资产");
         // 注：该结构体内多个访问器把借用结果存进**局部变量**（`TextureAsset *asset = Borrow(...)`），
         // 无法用子串区分成员与局部；上面的「只经 const 访问器借用」已足以钉住约定。
@@ -178,10 +180,10 @@ namespace
               "MT-2 AddTexture 不得把借用资产写进绑定");
 
         // 收集路径：两条来源都必须现场借用
-        Check(SegmentContains(collect_cpp, "const graph::TextureAsset *binding_asset =", ";",
+        Check(SegmentContains(collect_cpp, "const scene::TextureAsset *binding_asset =", ";",
                               "resource->Borrow(texture_manager)"),
               "MT-2 实体级来源必须现场借用");
-        Check(SegmentContains(collect_cpp, "const graph::TextureAsset *binding_asset =", ";",
+        Check(SegmentContains(collect_cpp, "const scene::TextureAsset *binding_asset =", ";",
                               "ResolveTextureAsset(binding.texture)"),
               "MT-2 配方级来源必须现场解析句柄");
     }

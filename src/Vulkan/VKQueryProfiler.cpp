@@ -7,8 +7,9 @@
 #include<hgl/vk/VKPhysicalDevice.h>
 #include<hgl/vk/VKQueue.h>
 #include<hgl/vk/VKSubmissionTracker.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
 
 GpuQueryProfiler *GpuQueryProfiler::active = nullptr;
@@ -653,4 +654,4 @@ uint32_t GpuQueryProfiler::GetHistorySnapshot(FrameMetric *snapshots,uint32_t ma
     return count;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

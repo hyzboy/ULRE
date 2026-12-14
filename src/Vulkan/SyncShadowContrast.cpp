@@ -1,7 +1,8 @@
 #include<hgl/vk/SyncShadowContrast.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     namespace
     {
@@ -203,4 +204,4 @@ namespace hgl::graph
 
         return true;
     }
-}//namespace hgl::graph
+}//namespace hgl::vk

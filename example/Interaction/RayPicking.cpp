@@ -41,8 +41,11 @@
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
 
+
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -94,13 +97,13 @@ private:
 
     // 传统渲染资源
     Geometry *          geom_plane_grid     =nullptr;
-    graph::mtl::MaterialRecipe plane_recipe{};
+    ::hgl::mtl::MaterialRecipe plane_recipe{};
     PrimitiveAsset             plane_asset{};
-    graph::GlobalSSBOBinding plane_material_data_accessor{};
-    graph::GlobalSSBOBinding line_material_data_accessor{};
+    scene::GlobalSSBOBinding plane_material_data_accessor{};
+    scene::GlobalSSBOBinding line_material_data_accessor{};
 
     Geometry *          geom_line           =nullptr;
-    graph::mtl::MaterialRecipe line_recipe{};
+    ::hgl::mtl::MaterialRecipe line_recipe{};
     PrimitiveAsset             line_asset{};
     VAB *               prim_line_vab       =nullptr;
 
@@ -117,8 +120,8 @@ private:
 
     bool InitMaterialAndPipeline()
     {
-        const mtl::MaterialRecipe *plane_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Interaction/RayPicking.PlaneGrid");
-        const mtl::MaterialRecipe *line_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Interaction/RayPicking.Line");
+        const ::hgl::mtl::MaterialRecipe *plane_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Interaction/RayPicking.PlaneGrid");
+        const ::hgl::mtl::MaterialRecipe *line_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Interaction/RayPicking.Line");
         if (!plane_loaded || !line_loaded)
             return false;
         plane_recipe = *plane_loaded;

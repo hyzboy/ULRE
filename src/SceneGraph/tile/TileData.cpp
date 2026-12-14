@@ -4,7 +4,9 @@
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/graph/module/TextureManager.h>
 
-namespace hgl::graph
+
+
+namespace hgl::scene
 {
     TileData::TileData(TextureManager *tm,Texture2D *tt,const uint tw,const uint th)
     {
@@ -243,4 +245,4 @@ namespace hgl::graph
     {
         to_pool.ReleaseAllActive();
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

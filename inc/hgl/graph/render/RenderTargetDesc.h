@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 /**
  * RenderTargetDesc —— 渲染目标的声明式描述
  *
@@ -19,7 +21,9 @@
 #include<hgl/color/Color4f.h>
 #include<hgl/type/ValueArray.h>
 
-namespace hgl::graph{
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene{
 
 enum class RenderTargetKind : uint8
 {
@@ -158,4 +162,4 @@ public:
     }
 };//struct RenderTargetDesc
 
-}//namespace hgl::graph
+}//namespace hgl::scene

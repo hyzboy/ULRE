@@ -1,8 +1,10 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/CoreType.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     struct BitmapData
     {
@@ -20,4 +22,4 @@ namespace hgl::graph
             delete[] data;
         }
     };//struct BitmapData
-}//namespace hgl::graph
+}//namespace hgl::scene

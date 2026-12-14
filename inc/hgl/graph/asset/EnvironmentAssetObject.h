@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 /**
  * 环境资产的 `AssetObject` 外壳与工厂加载器（`AssetType::Environment`）。
  *
@@ -25,7 +27,7 @@
 #include <hgl/graph/asset/EnvironmentAsset.h>
 #include <hgl/graph/asset/EnvironmentAssetRegistry.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /// `EnvironmentAsset` 的 `AssetObject` 外壳（不拥有载荷，持一份身份 + 份额）
     class EnvironmentAssetObject final : public hgl::asset::AssetObject
@@ -122,4 +124,4 @@ namespace hgl::graph
 
     /// 摘掉加载器（之后 `Environment` 走 `GenericAssetObject` 降级路径）
     bool UnregisterEnvironmentAssetLoader();
-}//namespace hgl::graph
+}//namespace hgl::scene

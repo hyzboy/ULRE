@@ -1,6 +1,8 @@
 // 阶段 5 拆分自 ShaderResourceSchemaRegressionGate.cpp：组 interface 的 case 实现。
 #include "GateTestSupport.h"
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace gate
 {
     GateResult RunMaterialVertexABICharacterizationCase()
@@ -641,12 +643,12 @@ namespace gate
             {
                 compile_log = "material build failed (no options root)";
             }
-            else if (!hgl::graph::mtl::WriteInterStageVaryingOptionsSource(
+            else if (!hgl::mtl::WriteInterStageVaryingOptionsSource(
                          toggle_fixed.options_root,
                          toggle_capture.interstage_varying_options))
             {
                 compile_log =
-                    hgl::graph::mtl::GetLastDomainShaderBuildBackendError();
+                    hgl::mtl::GetLastDomainShaderBuildBackendError();
             }
             else if (!CompileFixedMeshSource(*toggle_ctx, toggle_fixed,
                                              compile_log))

@@ -17,6 +17,8 @@
 #include<hgl/vk/SyncShadowContrast.h>
 #include<hgl/log/Log.h>
 
+
+
 namespace
 {
     using hgl::ecs::FixedPathStepDesc;
@@ -26,11 +28,11 @@ namespace
     using hgl::ecs::FixedSyncEdge;
     using hgl::ecs::FixedSyncEdgeState;
 
-    using hgl::graph::SyncBarrierOrigin;
-    using hgl::graph::SyncPlanBarrier;
-    using hgl::graph::SyncPlanFailure;
-    using hgl::graph::SyncPlanStatus;
-    using hgl::graph::SyncTraceFrame;
+    using hgl::vk::SyncBarrierOrigin;
+    using hgl::vk::SyncPlanBarrier;
+    using hgl::vk::SyncPlanFailure;
+    using hgl::vk::SyncPlanStatus;
+    using hgl::vk::SyncTraceFrame;
 
     bool Check(const bool condition,const char *message)
     {
@@ -56,12 +58,12 @@ namespace
     }
 
     // 只作为身份使用：校验器只判空，永不解引用。
-    hgl::graph::Texture2D *FakeTexture(const uintptr_t id)
+    hgl::vk::Texture2D *FakeTexture(const uintptr_t id)
     {
-        return reinterpret_cast<hgl::graph::Texture2D*>(id);
+        return reinterpret_cast<hgl::vk::Texture2D*>(id);
     }
 
-    FixedPathStepUse MakeUse(hgl::graph::Texture2D *texture,
+    FixedPathStepUse MakeUse(hgl::vk::Texture2D *texture,
                              uint64_t stage,
                              uint64_t access,
                              uint32_t layout,
@@ -91,7 +93,7 @@ namespace
     {
         SyncPlanBarrier barrier;
         barrier.is_image          = true;
-        barrier.reason            = hgl::graph::kSyncPlanReasonRAW|hgl::graph::kSyncPlanReasonLayout;
+        barrier.reason            = hgl::scene::kSyncPlanReasonRAW|hgl::scene::kSyncPlanReasonLayout;
         barrier.resource.index    = pass_index;
         barrier.resource.generation = 1u;
 
@@ -225,8 +227,8 @@ int main()
         return 8;
 
     // ── 3. 步骤真实使用声明（C1）────────────────────────────────────────────
-    hgl::graph::Texture2D *tex_a = FakeTexture(static_cast<uintptr_t>(0x2000u));
-    hgl::graph::Texture2D *tex_b = FakeTexture(static_cast<uintptr_t>(0x2100u));
+    hgl::vk::Texture2D *tex_a = FakeTexture(static_cast<uintptr_t>(0x2000u));
+    hgl::vk::Texture2D *tex_b = FakeTexture(static_cast<uintptr_t>(0x2100u));
 
     const uint64_t stage_write  = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
     const uint64_t access_write = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
@@ -488,10 +490,10 @@ int main()
         actual.event_count = 0u;
         actual.use_count   = 0u;
 
-        hgl::graph::SyncContrastOptions options;
-        hgl::graph::SyncContrastReport report;
+        hgl::vk::SyncContrastOptions options;
+        hgl::vk::SyncContrastReport report;
 
-        const bool built = hgl::graph::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,
+        const bool built = hgl::scene::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,
                                                          &actual,options,report);
 
         if(!Check(built && report.valid,"contrast must be computable against an empty frame"))
@@ -517,8 +519,8 @@ int main()
             return 27;
 
         // 同一输入重复对照得到同一结论（批次 E 的 Bridge 侧要能缓存这个结果）。
-        hgl::graph::SyncContrastReport repeat;
-        hgl::graph::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,&actual,options,repeat);
+        hgl::vk::SyncContrastReport repeat;
+        hgl::scene::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,&actual,options,repeat);
 
         if(!Check(repeat.planned_barriers==report.planned_barriers
                && repeat.planned_missing==report.planned_missing
@@ -530,8 +532,8 @@ int main()
         // 计划本身失败 ⇒ 分类为「计划不完整」（对应整帧回退 PlanIncomplete）。
         failures.Add(SyncPlanFailure{ 2u,SyncPlanStatus::UnsupportedAccess,7u });
 
-        hgl::graph::SyncContrastReport incomplete;
-        hgl::graph::BuildSyncContrast(plan,failures,SyncPlanStatus::UnsupportedAccess,
+        hgl::vk::SyncContrastReport incomplete;
+        hgl::scene::BuildSyncContrast(plan,failures,SyncPlanStatus::UnsupportedAccess,
                                       &actual,options,incomplete);
 
         if(!Check(incomplete.planner_failures==1u
@@ -543,8 +545,8 @@ int main()
             return 29;
 
         // 无采集帧：必须区分「没采到」与「无缺口」，不能把 valid=false 当成 0 缺口。
-        hgl::graph::SyncContrastReport unavailable;
-        if(!Check(!hgl::graph::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,
+        hgl::vk::SyncContrastReport unavailable;
+        if(!Check(!hgl::scene::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,
                                                  nullptr,options,unavailable)
                && !unavailable.valid
                && unavailable.planned_barriers==3u,

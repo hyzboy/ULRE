@@ -8,14 +8,21 @@
 #include<vector>
 #include<memory>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     struct Camera;
-    struct CameraInfo;
-    struct ViewportInfo;
     class RenderContext;
     class GlobalSSBOBufferRegistry;
-    template<typename T> class StructView;
+}
+
+namespace hgl::graph
+{
+struct ViewportInfo;
+}
+
+namespace hgl::graph
+{
+    struct CameraInfo;
 }
 
 namespace hgl
@@ -92,7 +99,7 @@ namespace hgl
 
             CameraInputMapping input_mapping;
 
-            graph::RenderContext* render_context = nullptr;
+            scene::RenderContext* render_context = nullptr;
             const graph::ViewportInfo* viewport_info = nullptr;
             bool first_update_pending = true;
             uint cached_viewport_width = 0;
@@ -135,7 +142,7 @@ namespace hgl
             /// （RT 槽带）之后才确定，tick 时拿到的是上一帧的槽。
             void PublishCameraRows(uint32_t frame_slot);
 
-            void SetRenderContext(graph::RenderContext* ctx);
+            void SetRenderContext(scene::RenderContext* ctx);
             void SetViewportInfo(const graph::ViewportInfo* vp);
 
             /// pass 级相机覆盖（RenderTo 期间由 ECSContext 设置/解除）

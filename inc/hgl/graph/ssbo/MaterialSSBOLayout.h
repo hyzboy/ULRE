@@ -1,12 +1,14 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/CoreType.h>
 #include <hgl/graph/ssbo/SSBOTypes.h>
 #include <hgl/graph/ssbo/GlobalSSBOTypes.h>
 #include <cstddef>
 #include <hgl/graph/ssbo/MaterialDataRows.h>
 
-namespace hgl::graph::ssbo
+namespace hgl::scene::ssbo
 {
     // ⚠ 本文件**不再**持有任何 GLSL 文本。
     //

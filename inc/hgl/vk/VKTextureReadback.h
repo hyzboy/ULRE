@@ -4,6 +4,7 @@
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
 /**
  * 纹理/渲染目标读回（GPU → CPU）。
@@ -26,7 +27,7 @@
  * 窗口外的请求；帧内入口是 `SwapchainRenderTarget::SetInFrameReadbackHook()`——在该回调里
  * 调用 `ReadbackColorTarget` 即可。离屏 RT 不受此限（其附件不是可呈现图）。
  */
-namespace hgl::graph
+namespace hgl::vk
 {
     /// 读回结果描述（像素本体在调用方的 ValueArray 里）
     struct TextureReadbackInfo
@@ -125,4 +126,6 @@ namespace hgl::graph
 
     /// 指定设备的挂账数量（不创建账本）。多设备时必须用这个重载，不能取全局和。
     uint32_t GetPendingReadbackRetirementCount(VulkanDevice *device);
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

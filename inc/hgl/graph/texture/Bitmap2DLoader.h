@@ -1,8 +1,10 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/texture/TextureLoader.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
     * 2D位图加载类
@@ -25,4 +27,4 @@ namespace hgl::graph
     };//class Bitmap2DLoader
 
     BitmapData *LoadBitmapFromFile(const OSString &filename);
-}//namespace hgl::graph
+}//namespace hgl::scene

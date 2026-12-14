@@ -13,7 +13,9 @@
 
 #include <climits>
 
-namespace hgl::graph
+
+
+namespace hgl::scene
 {
     namespace
     {
@@ -637,4 +639,4 @@ namespace hgl::graph
         for (int i = 0; i < handles.GetCount(); ++i)
             holders_->Forget(handles[i]);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 // MaterialResolver.h —— 材质**数据面**入口（配方 → ResolvedMaterial / 构建请求）。
 //
 // 本头只描述「读配方 + 解析为 ResolvedMaterial + 组装构建请求」这些运行时也要做的事，
@@ -19,13 +21,17 @@
 #include<hgl/common/VertexAttribDef.h>
 #include<hgl/common/RenderTargetOutputConfig.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class GeometryVertexFormat;
+}
+
+namespace hgl::graph
+{
     struct ShaderBufferSource;
 }
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
 class ShaderArtifactStore;
 namespace contract
@@ -36,7 +42,7 @@ namespace contract
 struct MaterialCoverageContract;
 }
 
-namespace hgl::graph::mtl{
+namespace hgl::mtl{
 
 // ── Layer 3: MaterialBuildRequest = Build Context ──────────────────
 // 描述"构建此帧 ShaderProgram 时的额外上下文"。包含 recipe（Layer 2）加上
@@ -183,4 +189,4 @@ bool BuildFallbackMaterialRecipe(MaterialRecipe &out_recipe,
  */
 void NormalizeRecipe(MaterialRecipe &recipe);
 
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

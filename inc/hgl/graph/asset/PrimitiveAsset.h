@@ -1,5 +1,9 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/graph/geo/VKGeometry.h>
 #include <hgl/graph/asset/GeometryAsset.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
@@ -8,7 +12,7 @@
 #include <hgl/common/PrimitiveType.h>
 #include <hgl/type/ValueArray.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class GeometryAsset;
 
@@ -23,7 +27,7 @@ namespace hgl::graph
 
     struct PrimitiveVariant
     {
-        const mtl::MaterialRecipe *material_recipe = nullptr;
+        const ::hgl::mtl::MaterialRecipe *material_recipe = nullptr;
 
         /**
          * 配方的代际身份（P2-4）。
@@ -128,7 +132,7 @@ namespace hgl::graph
         }
 
         PrimitiveAsset(Geometry *geo,
-                       const mtl::MaterialRecipe *recipe,
+                       const ::hgl::mtl::MaterialRecipe *recipe,
                        const PrimitiveType primitive_type = PrimitiveType::Triangles,
                        const int32_t material_index = -1)
             : geometry_(geo), primitive_type_(primitive_type), material_index_(material_index)
@@ -269,7 +273,7 @@ namespace hgl::graph
                 ? preferred : GetDefaultVariant();
         }
 
-        const mtl::MaterialRecipe *GetMaterialRecipe() const
+        const ::hgl::mtl::MaterialRecipe *GetMaterialRecipe() const
         {
             const PrimitiveVariant *variant = GetDefaultVariant();
             return variant ? variant->material_recipe : nullptr;
@@ -305,4 +309,4 @@ namespace hgl::graph
 
         return asset.IsGeometryReady();
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

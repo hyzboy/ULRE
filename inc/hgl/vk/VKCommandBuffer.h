@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/vk/VK.h>
 #include<hgl/vk/pipeline/VKPipeline.h>
 #include<hgl/vk/pipeline/VKComputePipeline.h>
@@ -15,7 +17,8 @@
 #include<hgl/vk/VKResourceUseSet.h>
 #include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/vk/VKDeviceAttribute.h>
-namespace hgl::graph{
+#include<hgl/vk/VkCompatGraphTypes.h>
+namespace hgl::vk{
 class IRenderTarget;
 
 class VulkanCmdBuffer
@@ -406,7 +409,7 @@ public:
                                && ri->pDepthAttachment->imageLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
     }
 
-    using RenderPassOptions = hgl::graph::RenderPassOptions;
+    using RenderPassOptions = hgl::scene::RenderPassOptions;
 
     // Dynamic Rendering：直接从 render target 取附件构造 VkRenderingInfo
     // （替代 BeginRenderPass 的 framebuffer 路径——无 render pass/framebuffer 依赖）
@@ -460,11 +463,11 @@ public:
     // 显式 layout 版（pipeline_layout 成员可能未设置——owner_batch 单集绑定分支）
     void PushConstants(VkPipelineLayout layout,const void *data,const uint32_t size)
     {
-        vkCmdPushConstants(cmd_buf,layout,(VkShaderStageFlags)(hgl::graph::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),0,size,data);
+        vkCmdPushConstants(cmd_buf,layout,(VkShaderStageFlags)(hgl::scene::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),0,size,data);
     }
 
-    void PushConstants(const void *data,const uint32_t size)                        {vkCmdPushConstants(cmd_buf,pipeline_layout,(VkShaderStageFlags)(hgl::graph::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),0,       size,data);}
-    void PushConstants(const void *data,const uint32_t offset,const uint32_t size)  {vkCmdPushConstants(cmd_buf,pipeline_layout,(VkShaderStageFlags)(hgl::graph::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),offset,  size,data);}
+    void PushConstants(const void *data,const uint32_t size)                        {vkCmdPushConstants(cmd_buf,pipeline_layout,(VkShaderStageFlags)(hgl::scene::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),0,       size,data);}
+    void PushConstants(const void *data,const uint32_t offset,const uint32_t size)  {vkCmdPushConstants(cmd_buf,pipeline_layout,(VkShaderStageFlags)(hgl::scene::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),offset,  size,data);}
 
     void SetViewport        (uint32_t first,uint32_t count,const VkViewport *vp)    {vkCmdSetViewport(cmd_buf,first,count,vp);}
     void SetScissor         (uint32_t first,uint32_t count,const VkRect2D *sci)     {vkCmdSetScissor(cmd_buf,first,count,sci);}
@@ -495,7 +498,7 @@ public: //dynamic state
 
     // EDS 1/2/3 全动态状态：材质配置渲染侧应用（pipeline 只保留 shader 部分）。
     // 实现见 VKCommandBufferRender.cpp
-    void ApplyPipelineState(const mtl::MaterialPipelineConfig &config);
+    void ApplyPipelineState(const ::hgl::mtl::MaterialPipelineConfig &config);
 
 public:
 
@@ -539,4 +542,6 @@ public:
     template<typename ...ARGS> void CopyImageToBuffer   (ARGS...args){vkCmdCopyImageToBuffer(cmd_buf,args...);}
     template<typename ...ARGS> void BlitImage           (ARGS...args){vkCmdBlitImage        (cmd_buf,args...);}
 };//class TextureCmdBuffer:public VulkanCmdBuffer
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

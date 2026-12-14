@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/ecs/support/pipeline/RenderPassSlot.h>
 
 #include<hgl/ecs/core/render/ShaderProgramPipelineKey.h>
@@ -10,15 +12,18 @@
 #include<hgl/vk/VK.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/core/ResourceHandle.h>
+#include <hgl/vk/VkFwd.h>
+
+namespace hgl::scene
+{
+    class BufferManager;
+}
 
 namespace hgl
 {
     namespace graph
     {
         struct CameraInfo;
-        class BufferManager;
-        class VulkanDevice;
-        class IndirectMeshTaskBuffer;
     }
 
     namespace ecs
@@ -34,8 +39,8 @@ namespace hgl::ecs
     class RenderItem;
 
     /**
-     * ShaderProgram batch - holds render items with same material/pipeline
-     * Similar to hgl::graph::PipelineMaterialBatch
+     * vk::ShaderProgram batch - holds render items with same material/pipeline
+     * Similar to hgl::scene::PipelineMaterialBatch
      *
      * Manages rendering of all items with the same material/pipeline combination
      * Supports both direct and indirect rendering
@@ -51,32 +56,32 @@ namespace hgl::ecs
         /// `inc/hgl/vk/pipeline/VKPipeline.h`），绘制期由 `PipelineMaterialRenderer` 用本字段
         /// 下发一次 `ApplyPipelineState`。它来自 `key`（合批键的一部分）⇒ 形态不同的图元
         /// 不会落进同一批。
-        graph::mtl::MaterialPipelineConfig      pipeline_config;                            ///<本批动态渲染状态
+        ::hgl::mtl::MaterialPipelineConfig      pipeline_config;                            ///<本批动态渲染状态
 
         hgl::shader::contract::MaterialDepthPrepassRole depth_prepass_role =
             hgl::shader::contract::MaterialDepthPrepassRole::None;
-        graph::Pipeline *                       depth_prepass_pipeline = nullptr;           ///<深度预通道管线（非拥有）
-        graph::mtl::MaterialPipelineConfig      depth_prepass_config;                       ///<深度预通道动态状态
+        vk::Pipeline *                       depth_prepass_pipeline = nullptr;           ///<深度预通道管线（非拥有）
+        ::hgl::mtl::MaterialPipelineConfig      depth_prepass_config;                       ///<深度预通道动态状态
 
         ValueArray<RenderItem *>                items;                                      ///<渲染项列表
-        graph::VulkanDevice *                   device                  = nullptr;          ///<设备指针
-        graph::BufferManager *                  buffer_manager          = nullptr;          ///<缓冲区管理器
+        vk::VulkanDevice *                   device                  = nullptr;          ///<设备指针
+        scene::BufferManager *                  buffer_manager          = nullptr;          ///<缓冲区管理器
 
         // IndirectMeshDraw：mesh shader 间接命令（{X=组数, Y=实例数, Z=1}）+ per-draw 参数表。
         // ⚠ 本组指针**非拥有**：接管后指向 GPU 剔除的输出（`GPUCullSystem::ApplyGPUCullOverrideHook`），
         //   CPU 侧构建链已随 T4c4-3 的遗留整删（非接管批不画 ⇒ 无需 CPU 表）。
-        graph::IndirectMeshTaskBuffer *          icb_mesh_tasks          = nullptr;          ///<mesh 间接命令缓冲（非拥有；CPU 侧观测）
+        vk::IndirectMeshTaskBuffer *          icb_mesh_tasks          = nullptr;          ///<mesh 间接命令缓冲（非拥有；CPU 侧观测）
         BufferHandle                             icb_mesh_tasks_handle;                      ///<mesh 间接命令缓冲句柄（GPU 侧门控访问凭证）
-        graph::DeviceBuffer *                    icb_count_buffer        = nullptr;          ///<mesh 间接绘制计数缓冲（非拥有；GPU 动态计数）
-        graph::DeviceBuffer *                    mesh_draw_params_buffer = nullptr;          ///<mesh per-draw 参数表 SSBO（非拥有）
+        vk::DeviceBuffer *                    icb_count_buffer        = nullptr;          ///<mesh 间接绘制计数缓冲（非拥有；GPU 动态计数）
+        vk::DeviceBuffer *                    mesh_draw_params_buffer = nullptr;          ///<mesh per-draw 参数表 SSBO（非拥有）
 
         // Per-batch L2W index rows SSBO — written in draw order so gl_InstanceIndex
         // directly maps to the correct L2W matrix slot.
-        graph::DeviceBuffer *                   l2w_index_buffer        = nullptr;      ///<每批 L2W 索引表 SSBO（非拥有；接管后 = 剔除输出）
+        vk::DeviceBuffer *                   l2w_index_buffer        = nullptr;      ///<每批 L2W 索引表 SSBO（非拥有；接管后 = 剔除输出）
 
         // Per-batch material instance address rows SSBO — each row carries the
         // payload and texture-reference index for one draw item.
-        graph::DeviceBuffer *                   material_data_index_rows_buffer   = nullptr;  ///<每批 DataIndex 行表 SSBO（非拥有；接管后 = 剔除输出）
+        vk::DeviceBuffer *                   material_data_index_rows_buffer   = nullptr;  ///<每批 DataIndex 行表 SSBO（非拥有；接管后 = 剔除输出）
         uint64_t                                texture_reference_base_addr       = 0;        ///<当前材质对应的 MaterialTextureReferencePool GPU 基址
         uint64_t                                world_addresses_address           = 0;        ///<本批次所属**世界表**（WorldAddresses）本帧槽的基址；pc_root 用
 
@@ -127,7 +132,7 @@ namespace hgl::ecs
 
     public:
 
-        MaterialBatch(const ShaderProgramPipelineKey& k, graph::VulkanDevice* dev = nullptr, graph::BufferManager* bm = nullptr);
+        MaterialBatch(const ShaderProgramPipelineKey& k, vk::VulkanDevice* dev = nullptr, scene::BufferManager* bm = nullptr);
         ~MaterialBatch();
 
         void Clear();

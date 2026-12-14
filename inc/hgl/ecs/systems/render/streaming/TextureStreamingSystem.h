@@ -5,15 +5,16 @@
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 
+namespace hgl::scene
+{
+    class TextureAsset;
+    class TextureManager;
+}
+
 namespace hgl
 {
     class LoadedFileManager;
 
-    namespace graph
-    {
-        class TextureAsset;
-        class TextureManager;
-    }
 }
 
 namespace hgl::ecs
@@ -22,7 +23,7 @@ namespace hgl::ecs
      * 纹理流式加载系统 —— 把"句柄"变成"可绑定的纹理"。
      *
      * 为什么需要它：作者只在配方里写 `recipe.AddTexture("Diffuse", asset)`，
-     * 这时材质手里的 `graph::TextureAsset` 只有文件名（`MetaOnly`），显存里什么都没有。
+     * 这时材质手里的 `scene::TextureAsset` 只有文件名（`MetaOnly`），显存里什么都没有。
      * 谁来把文件读进来、谁在上传完成后把句柄转成 `Resident`、谁决定图元何时可以渲染,
      * 这些问题**不能散落在每个示例里**（那就退化成手工两段式 `AsyncTextureUpload`）。
      * 本系统是这条链路的唯一引擎侧驱动者。
@@ -62,8 +63,8 @@ namespace hgl::ecs
 
         StreamHandler *handler          = nullptr;  ///< 读盘回调接收者(活到最后一个回调)
         LoadedFileManager *load_manager = nullptr;
-        graph::TextureManager *tex_manager = nullptr;
-        graph::TextureLoadCommitter committer;
+        scene::TextureManager *tex_manager = nullptr;
+        scene::TextureLoadCommitter committer;
 
         /// 句柄表扫描摘要日志的开关：首次扫描必打一条，之后只在有提交时打
         bool first_scan_logged = false;

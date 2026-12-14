@@ -8,8 +8,9 @@
 #include <hgl/type/UnorderedMap.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     class Texture;
     class Sampler;
@@ -282,4 +283,6 @@ namespace hgl::graph
                        VkPipelineBindPoint bind_point = VK_PIPELINE_BIND_POINT_GRAPHICS) const;
     };
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

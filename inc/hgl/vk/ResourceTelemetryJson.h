@@ -11,8 +11,9 @@
 
 #include <hgl/type/String.h>
 #include <hgl/core/ResourceHandleCodec.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     /**
      * 协议 schema 标识（rh9-schema）。
@@ -148,4 +149,6 @@ namespace hgl::graph
      * 也拿到可比对文本。失败时 `valid` 为假、`error` 给出原因，不抛异常。
      */
     AnsiString SaveResourceTelemetryBaselineJSON();
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

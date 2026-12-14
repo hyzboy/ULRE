@@ -24,6 +24,8 @@
 
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/asset/AssetURI.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
@@ -31,7 +33,9 @@
 
 #include <cstdint>
 
-namespace hgl::graph
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene
 {
     /// 依赖边种类：决定「前置就绪」由哪条流水线负责。
     /// 与 `asset::AssetType` 保持一一对应（另加 `Material` —— MDL2 每材质
@@ -140,4 +144,4 @@ namespace hgl::graph
         int  EnsureNode(const AssetDepKey &key);
         void AddRef(const AnsiString &id, int delta);
     };
-}//namespace hgl::graph
+}//namespace hgl::scene

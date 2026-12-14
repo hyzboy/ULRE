@@ -7,14 +7,15 @@
 #include<hgl/graph/module/RenderTargetManager.h>
 #include<memory>
 
+namespace hgl::scene
+{
+    class RenderContext;
+    struct CascadedShadowConfig;
+    class CascadedShadowController;
+}
+
 namespace hgl
 {
-    namespace graph
-    {
-        class RenderContext;
-        struct CascadedShadowConfig;
-        class CascadedShadowController;
-    }
 
     namespace ecs
     {
@@ -40,20 +41,20 @@ namespace hgl
         {
         private:
 
-            graph::RenderContext *render_context = nullptr;
+            scene::RenderContext *render_context = nullptr;
 
             // controller 由本系统独占持有（unique_ptr）；类型在此仅前向声明，
             // 析构在 .cpp 中定义以支持不完整类型成员。
-            std::unique_ptr<graph::CascadedShadowController> shadow_controller;
-            graph::RenderTargetOwnership cascade_rts[graph::kMaxShadowCascades]{};
+            std::unique_ptr<scene::CascadedShadowController> shadow_controller;
+            scene::RenderTargetOwnership cascade_rts[scene::kMaxShadowCascades]{};
             std::shared_ptr<CameraComponent> light_camera;
 
             /// 光相机占的**本世界**相机槽的 RAII 拥有者（C3）：Enable 申请、Disable/系统销毁归还
             CameraSlotGuard light_camera_slot;
             bool shadow_enabled = false;
             uint32_t cascade_mask = 0; // bit c == 1 表示屏蔽级联 c
-            uint32_t cascade_handles[graph::kMaxShadowCascades] = {};
-            float cascade_depth_range[graph::kMaxShadowCascades] = {};
+            uint32_t cascade_handles[scene::kMaxShadowCascades] = {};
+            float cascade_depth_range[scene::kMaxShadowCascades] = {};
 
             // A3：上次消费的 static_scene_revision——与 context 当前值不等即
             // 静态级联失效重建一次，随后追平不再触发。
@@ -67,16 +68,16 @@ namespace hgl
             MainLightShadowSystem(const std::string &name = "MainLightShadowSystem");
             ~MainLightShadowSystem() override;
 
-            void SetRenderContext(graph::RenderContext *ctx) { render_context = ctx; }
+            void SetRenderContext(scene::RenderContext *ctx) { render_context = ctx; }
 
             // 编辑影子数据（T6b/P4：CPU 权威在**世界** `ECSContext::shadow_info`，
             // 本系统只是写者；设备侧提交点 = `ECSContext::CommitShadowInfo`）
-            graph::ShadowInfo *EditShadow();
+            scene::ShadowInfo *EditShadow();
 
-            void SetShadow(const graph::ShadowInfo &info);
+            void SetShadow(const scene::ShadowInfo &info);
 
             // ── 主光源级联阴影自动化托管 ──
-            bool EnableMainLightShadow(const graph::CascadedShadowConfig &config, uint32_t shadow_map_size = 1024);
+            bool EnableMainLightShadow(const scene::CascadedShadowConfig &config, uint32_t shadow_map_size = 1024);
             void DisableMainLightShadow();
             bool IsMainLightShadowEnabled() const { return shadow_enabled; }
 
@@ -92,7 +93,7 @@ namespace hgl
             uint32_t GetCascadeMask() const { return cascade_mask; }
             void SetCascadeEnabled(uint32_t c, bool enabled)
             {
-                if (c < graph::kMaxShadowCascades)
+                if (c < scene::kMaxShadowCascades)
                 {
                     if (enabled) cascade_mask &= ~(1u << c);
                     else cascade_mask |= (1u << c);
@@ -100,14 +101,14 @@ namespace hgl
             }
             bool IsCascadeEnabled(uint32_t c) const
             {
-                return (c < graph::kMaxShadowCascades) && ((cascade_mask & (1u << c)) == 0);
+                return (c < scene::kMaxShadowCascades) && ((cascade_mask & (1u << c)) == 0);
             }
 
-            graph::CascadedShadowController *GetShadowController() const { return shadow_controller.get(); }
-            graph::IRenderTarget *GetCascadeRenderTarget(uint32_t cascade_index) const;
+            scene::CascadedShadowController *GetShadowController() const { return shadow_controller.get(); }
+            vk::IRenderTarget *GetCascadeRenderTarget(uint32_t cascade_index) const;
             float GetCascadeDepthRange(uint32_t cascade_index) const
             {
-                return (cascade_index < graph::kMaxShadowCascades) ? cascade_depth_range[cascade_index] : 0.0f;
+                return (cascade_index < scene::kMaxShadowCascades) ? cascade_depth_range[cascade_index] : 0.0f;
             }
 
             /// 驱动主光源阴影 Pass（全自动解算 4 级联、更新 UBO 并光栅化深度图）

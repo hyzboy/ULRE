@@ -2,7 +2,7 @@
 
 #include<hgl/graph/geo/GeometryCreater.h>
 
-namespace hgl::graph::inline_geometry
+namespace hgl::scene::inline_geometry
 {
     // Shared constants used by multiple geometry creators
     inline constexpr uint GLUS_VERTICES_FACTOR =4;

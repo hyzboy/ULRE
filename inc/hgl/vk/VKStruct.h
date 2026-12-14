@@ -1,7 +1,8 @@
 ﻿#pragma once
 #include <vulkan/vulkan.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 template<typename T,VkStructureType ST> struct vkstruct:public T
 {
 public:
@@ -261,4 +262,6 @@ public:
         pName               ="main";
     }
 };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

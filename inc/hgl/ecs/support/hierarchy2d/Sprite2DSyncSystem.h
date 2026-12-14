@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/ecs/core/system/System.h>
 #include<hgl/graph/asset/PrimitiveAsset.h>
 #include<hgl/mtl/MaterialRecipe.h>
@@ -33,8 +35,8 @@ namespace hgl::ecs
         bool resources_ready = false;      ///< 共享资产已建立
         bool warned_no_resources = false;  ///< 建不起来只记一次日志
 
-        hgl::graph::mtl::MaterialRecipe recipe_copy{};  ///< 配方快照（PrimitiveAsset 需稳定指针）
-        hgl::graph::PrimitiveAsset      rect_asset{};   ///< 单位矩形图元资产（全部精灵共享）
+        hgl::mtl::MaterialRecipe recipe_copy{};  ///< 配方快照（PrimitiveAsset 需稳定指针）
+        hgl::scene::PrimitiveAsset      rect_asset{};   ///< 单位矩形图元资产（全部精灵共享）
 
     public:
         explicit Sprite2DSyncSystem(const AnsiString& name = "Sprite2DSyncSystem");
@@ -44,7 +46,7 @@ namespace hgl::ecs
         void Update(float deltaTime) override;
 
         /// 共享单位矩形图元资产（演示/调试可直接引用）
-        const hgl::graph::PrimitiveAsset *GetRectAsset() const
+        const hgl::scene::PrimitiveAsset *GetRectAsset() const
         {
             return resources_ready ? &rect_asset : nullptr;
         }

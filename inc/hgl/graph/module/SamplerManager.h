@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/module/GraphModule.h>
 #include <hgl/vk/VKSampler.h>
 #include <hgl/core/GenerationalSlotMap.h>
@@ -7,7 +9,9 @@
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/type/ValueArray.h>
 
-namespace hgl::graph{
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene{
 
 /// 采样器身份表（c22-sampler）。设备/上下文重建后旧句柄必然失效，不会在同址新表里静默命中。
 using SamplerSlotMap = GenerationalSlotMap<SamplerTag,Sampler>;
@@ -100,4 +104,4 @@ public:
     void Release() override;
 };
 
-}//namespace hgl::graph
+}//namespace hgl::scene

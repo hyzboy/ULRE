@@ -1,6 +1,7 @@
 ﻿#include <hgl/graph/mesh/StaticMesh.h>
 
-namespace hgl::graph{
+
+namespace hgl::scene{
 
 StaticMesh::StaticMesh()
 {
@@ -137,4 +138,4 @@ int32_t StaticMesh::AddNode(StaticMeshNode &&node)
     return idx;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

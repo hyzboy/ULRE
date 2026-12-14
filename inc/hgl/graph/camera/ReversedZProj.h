@@ -1,8 +1,10 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/math/Matrix.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     using namespace hgl::math;
 

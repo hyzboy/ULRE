@@ -1,7 +1,8 @@
 ﻿#include<hgl/vk/buffer/BufferView.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 BufferView::~BufferView()
 {
@@ -194,4 +195,4 @@ BufferViewAccess BufferView::BeginAccess()
     return access;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

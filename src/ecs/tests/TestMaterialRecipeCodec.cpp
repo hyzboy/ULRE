@@ -22,9 +22,11 @@
 
 #include "SerializeSnapshot.h"
 
+#include<hgl/mtl/MtlCompat.h>
+
 using namespace hgl;
 using namespace hgl::asset;
-using namespace hgl::graph::mtl;
+using namespace hgl::mtl;
 namespace codec = hgl::asset::generated;
 
 namespace

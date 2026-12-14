@@ -46,8 +46,10 @@
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using hgl::AnsiString;
 
 namespace{

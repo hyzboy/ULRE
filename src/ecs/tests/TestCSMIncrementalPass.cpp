@@ -14,10 +14,10 @@
 
 // T6b 光源行结构契约（编译期）：布局/对齐/容量/枚举覆盖性 —— 任一漂移当场失败。
 // 枚举覆盖性由头里的 kAll* 表判定（新增枚举值而不更新表 ⇒ 编译期失败，自动 scale）。
-static_assert(sizeof(hgl::graph::LightRow) == 64, "LightRow 必须 64B");
-static_assert(alignof(hgl::graph::LightRow) == 64, "LightRow 必须 alignas(64)");
-static_assert(hgl::graph::kLightRowCapacity == 16, "光源行容量冻结为 16（超限 fail-fast，不扩容）");
-static_assert(hgl::graph::kMainLightRowIndex == 0, "主方向光恒为 0 号行（阴影域与 shader 均按此假设）");
+static_assert(sizeof(hgl::scene::LightRow) == 64, "LightRow 必须 64B");
+static_assert(alignof(hgl::scene::LightRow) == 64, "LightRow 必须 alignas(64)");
+static_assert(hgl::scene::kLightRowCapacity == 16, "光源行容量冻结为 16（超限 fail-fast，不扩容）");
+static_assert(hgl::scene::kMainLightRowIndex == 0, "主方向光恒为 0 号行（阴影域与 shader 均按此假设）");
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/support/storage/CameraSlotGuard.h>
 #include <hgl/graph/render/shadow/CascadedShadowController.h>
@@ -40,6 +40,8 @@ static_assert(hgl::graph::kMainLightRowIndex == 0, "主方向光恒为 0 号行�
 #include <string>
 #include <utility>
 #include <vector>
+
+#include<hgl/mtl/MtlCompat.h>
 
 // 源码计数助手（Test 28）：verify_source_contracts 只能判「有没有」，判不了「有几条」——
 // 而「指针版是否又走了一次 GetEntity」这种不变量必须按**条数**钉（同一段直通体 const/非 const 各一条）。
@@ -289,7 +291,7 @@ static int CheckMaterialInstanceAddressesRowMirror()
 
 using namespace hgl;
 using namespace hgl::ecs;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 int main(int argc, char** argv)
 {
@@ -3847,8 +3849,8 @@ int main(int argc, char** argv)
             return 21;
         }
 
-        if (!ats.Contains("graph::ReadbackDepthTarget(")
-         || !ats.Contains("graph::ReadbackColorTarget(")
+        if (!ats.Contains("scene::ReadbackDepthTarget(")
+         || !ats.Contains("scene::ReadbackColorTarget(")
          || !ats.Contains("bitmap::SaveBitmapToTGA(")
          || !ats.Contains("MakeDumpName(")
          || !ats.Contains("SaveRaw("))
@@ -3857,7 +3859,7 @@ int main(int argc, char** argv)
             return 21;
         }
 
-        if (!csm.Contains("graph::ReadbackDepthTarget(")
+        if (!csm.Contains("scene::ReadbackDepthTarget(")
          || !csm.Contains("bitmap::SaveBitmapToTGA(")
          || !csm.Contains("MakeDumpName(")
          || !csm.Contains("SaveRaw("))
@@ -3907,7 +3909,7 @@ int main(int argc, char** argv)
     //   · 世界私有存储都是 ECSContext 的**实例成员**（每世界一份），地址表也是每世界一张；
     //   · 世界表写入端（SyncWorldAddresses）取的是**本世界**存储的地址、按帧槽轮转；
     //   · 相机行写入只走本世界存储（GetCameraInfoStorage + WriteCameraRow），
-    //     并且**禁止**重新接入设备级注册表（GlobalSSBOBufferRegistry / GlobalSSBOType::CameraInfo）
+    //     并且**禁止**重新接入设备级注册表（GlobalSSBOBufferRegistry / ::hgl::scene::GlobalSSBOType::CameraInfo）
     //     或把世界私有地址塞回全局表（GlobalAddresses 里的 addr_camera_info 等）。
     // ─────────────────────────────────────────────────────────────
     {
@@ -3918,7 +3920,7 @@ int main(int argc, char** argv)
               "std::shared_ptr<CameraInfoStorage> camera_info_storage",
               "相机行存储不再是每世界一份（退化成全局 ⇒ 两世界同帧互相覆写）" },
             { "WorldGPUResources.h", OS_TEXT("inc/hgl/ecs/support/render/WorldGPUResources.h"),
-              "graph::StructView<graph::WorldAddresses> *world_addresses_table",
+              "vk::StructView<scene::WorldAddresses> *world_addresses_table",
               "世界地址表不再是每世界一张（共表 ⇒ 两世界的地址互相覆盖）" },
             { "Context.h", OS_TEXT("inc/hgl/ecs/core/Context.h"),
               "WorldRenderData render_data;",
@@ -3931,7 +3933,7 @@ int main(int argc, char** argv)
               "want.addr_camera_info = pick((camera_info_storage && camera_info_storage->IsReady())",
               "相机行地址不来自本世界存储（跨世界共用一份 ⇒ 同帧互相覆写）；2026-10-07 起同走 0 地址统一口径" },
             { "WorldGPUResources.cpp", OS_TEXT("src/ecs/support/render/WorldGPUResources.cpp"),
-              "frame_index % graph::kWorldAddressesSlotCount",
+              "frame_index % scene::kWorldAddressesSlotCount",
               "世界表不再按帧槽轮转（在途帧之间会互踩）" },
             // ③ 相机行写入路径 = 本世界存储；pass 相机必须属本世界
             { "CameraSystem.cpp", OS_TEXT("src/ecs/systems/tick/CameraSystem.cpp"),
@@ -3953,7 +3955,7 @@ int main(int argc, char** argv)
               "相机路径重新接入设备级注册表（相机行必须只来自本世界存储）",
               true },
             { "CameraSystem.cpp", OS_TEXT("src/ecs/systems/tick/CameraSystem.cpp"),
-              "GlobalSSBOType::CameraInfo",
+              "::hgl::scene::GlobalSSBOType::CameraInfo",
               "设备级 CameraInfo 行池已按 C1-3 整删（复活 = 多世界共用一份相机行）",
               true },
             { "GlobalAddresses.h", OS_TEXT("inc/hgl/graph/ubo/GlobalAddresses.h"),
@@ -4005,7 +4007,7 @@ int main(int argc, char** argv)
             //    以前影子挂在 env profile（EnvironmentInfo::shadow）而 CSM 的 RT/控制器挂世界 ⇒
             //    两个世界共享 kEnvProfileDefault 时会互相覆写同一份影子数据（今天没爆只是因为离屏世界不开 CSM）。
             { "WorldRenderData.h", OS_TEXT("inc/hgl/ecs/support/render/WorldRenderData.h"),
-              "graph::ShadowInfo shadow_info;",
+              "scene::ShadowInfo shadow_info;",
               "影子数据不再是每世界一份（退回挂 env profile ⇒ 两世界同帧互相覆写）" },
             { "WorldRenderData.h", OS_TEXT("inc/hgl/ecs/support/render/WorldRenderData.h"),
               "LightRowTable light_row_table;",
@@ -4427,7 +4429,7 @@ int main(int argc, char** argv)
               "组件里又出现第二套名字的解算数据（A6 已删：一份数据只有一个名字）",
               true },
             { "CameraComponent.h", OS_TEXT("inc/hgl/ecs/components/CameraComponent.h"),
-              "graph::Camera* camera_data",
+              "scene::Camera* camera_data",
               "指向解算数据的裸指针别名复活（可被外部改指世界共享载体 = 第二份真值）",
               true },
             // ② 世界级访问器（终态形状）：哪个世界 / 哪个槽只走这组 API
@@ -4816,19 +4818,19 @@ int main(int argc, char** argv)
             //    `Get*Name` / `Parse*` 纯转发壳已删（取名字 = `hgl::serialize::EnumNameOf`，
             //    解析 = `hgl::serialize::EnumParse`）。
             { "VertexShaderNodeConfig.h", OS_TEXT("inc/hgl/mtl/VertexShaderNodeConfig.h"),
-              "HGL_ENUM_BEGIN(hgl::graph::mtl::VertexInputMode)",
+              "HGL_ENUM_BEGIN(hgl::mtl::VertexInputMode)",
               "顶点输入模式的拼写登记块丢失（名字↔值真源必须随枚举定义同址）" },
             { "VertexShaderNodeConfig.h", OS_TEXT("inc/hgl/mtl/VertexShaderNodeConfig.h"),
-              "HGL_ENUM_BEGIN(hgl::graph::mtl::PositionMappingMode)",
+              "HGL_ENUM_BEGIN(hgl::mtl::PositionMappingMode)",
               "位置映射模式的拼写登记块丢失" },
             { "VertexShaderNodeConfig.h", OS_TEXT("inc/hgl/mtl/VertexShaderNodeConfig.h"),
-              "HGL_ENUM_BEGIN(hgl::graph::mtl::OrientationMode)",
+              "HGL_ENUM_BEGIN(hgl::mtl::OrientationMode)",
               "朝向模式的拼写登记块丢失" },
             { "VertexShaderNodeConfig.h", OS_TEXT("inc/hgl/mtl/VertexShaderNodeConfig.h"),
-              "HGL_ENUM_BEGIN(hgl::graph::mtl::ScaleMode)",
+              "HGL_ENUM_BEGIN(hgl::mtl::ScaleMode)",
               "缩放模式的拼写登记块丢失" },
             { "VertexShaderNodeConfig.h", OS_TEXT("inc/hgl/mtl/VertexShaderNodeConfig.h"),
-              "HGL_ENUM_BEGIN(hgl::graph::mtl::ProjectionMode)",
+              "HGL_ENUM_BEGIN(hgl::mtl::ProjectionMode)",
               "投影模式的拼写登记块丢失" },
             { "MaterialDomain.h", OS_TEXT("inc/hgl/mtl/MaterialDomain.h"),
               "inline const char *GetMaterialVertexNormalModeName(",
@@ -4853,7 +4855,7 @@ int main(int argc, char** argv)
               "u8\"[MaterialFallback] %s: \\\"%s\\\" => 回退错误材质 %s\"",
               "未知材质定义 ID 的唯一报错点丢失（该路径曾静默：mtl 侧替换 + ECS 侧当成功）" },
             { "RenderCollectSystem.cpp", OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"),
-              "if (out_recipe.fallback_error_kind != graph::mtl::MaterialErrorKind::None)",
+              "if (out_recipe.fallback_error_kind != ::hgl::mtl::MaterialErrorKind::None)",
               "ECS 侧未统计「构建成功但配方已被换成错误材质」这条（回退取数口丢失）" },
             // ⑫ B2（2026-10-14，2026-11 改判）：材质配方解析失败的诊断必须带**全路径**
             //    （render_state.pipeline.cull_mode）。原实现靠「表路径栈 + RAII 作用域」
@@ -5391,12 +5393,12 @@ int main(int argc, char** argv)
             // ① 类型与池
             { "SSBOTypes.h", OS_TEXT("inc/hgl/graph/ssbo/SSBOTypes.h"),
               "GeometryAABB,           // 几何本地 AABB（32 B），与 MeshDrawParams 同 ID 索引的平行表",
-              "GeometryAABB 不在 GlobalSSBOType 里（AABB 无处成表，只能塞回 MeshDrawParams 行）" },
+              "GeometryAABB 不在 ::hgl::scene::GlobalSSBOType 里（AABB 无处成表，只能塞回 MeshDrawParams 行）" },
             { "GlobalSSBOTypes.h", OS_TEXT("inc/hgl/graph/ssbo/GlobalSSBOTypes.h"),
-              "HGL_ENUM_BEGIN(hgl::graph::GlobalSSBOType)",
+              "HGL_ENUM_BEGIN(hgl::scene::GlobalSSBOType)",
               "类型名拼写登记块丢失（覆盖性断言与诊断日志失去判据）" },
             { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),
-              "sizeof(mtl::GeometryAABB)",
+              "sizeof(::hgl::mtl::GeometryAABB)",
               "AABB 池配置缺失（32 B/行、与主表同容量）" },
             { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),
               "aabb_pool->ActivateAllRows()",
@@ -5455,7 +5457,7 @@ int main(int argc, char** argv)
             { "stage_body.glsl", OS_TEXT("ShaderLibrary/module/stage/stage_body.glsl"),
               "draw_params.total_vertices", "网格阶段主体又读混装字段", true },
             { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),
-              "sizeof(mtl::GeometryAABB),  16384u, 1u",
+              "sizeof(::hgl::mtl::GeometryAABB),  16384u, 1u",
               "AABB 池又预留行（ActivateAllRows 前提被破坏 ⇒ 实测只激活 513 行）", true },
             { "GeometryData.h", OS_TEXT("inc/hgl/ecs/components/GeometryData.h"),
               "bounding_radius", "几何组件又缓存第二份半径（与 AABB 行各算一份会漂）", true },
@@ -5566,7 +5568,7 @@ int main(int argc, char** argv)
             //    与 Clear()（实体销毁清两半）及剔除侧 geometry_id == 0 ⇒ 跳过本帧 同一约定。
             { "RenderCollectSystem.cpp",
               OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"),
-              "world->EntityRenderState().EntityRenderIDs().SetRenderIDs(pass_index, entity_id, graph::RenderItemDescriptor{});",
+              "world->EntityRenderState().EntityRenderIDs().SetRenderIDs(pass_index, entity_id, scene::RenderItemDescriptor{});",
               "时点 2（几何行不成立）必须显式清零本 pass 那一半（删掉 = 退回留旧值 ⇒ 剔除按旧几何记账）" },
             { "RenderCollectSystem.cpp",
               OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"),
@@ -5618,7 +5620,7 @@ int main(int argc, char** argv)
             // ① 仍在：类型 + 行号（三者缺一即 "GPU 面" 塌掉）
             //    2026-11：MaterialData 组件退役为纯旁表记录，GPU 面字段随记录住旁表头。
             { "MaterialAuthoringSideTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h"),
-              "hgl::graph::GlobalSSBOBinding", "材质授权记录的 GPU 面不再是「类型 + 行号」" },
+              "hgl::scene::GlobalSSBOBinding", "材质授权记录的 GPU 面不再是「类型 + 行号」" },
             // B4-i 续（2026-10-10）：`authored` 与上面三个字段**同判据**（`.authored` 全仓读写 0 处、
             // 且与「GPU 面只剩类型 + 行号」相矛盾）⇒ 原正向 needle 失去载体，改钉**禁复活**。
             { "MaterialAuthoringSideTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h"),
@@ -5671,10 +5673,10 @@ int main(int argc, char** argv)
             // ① 枚举、池、行结构零残留（禁复活）
             { "SSBOTypes.h", OS_TEXT("inc/hgl/graph/ssbo/SSBOTypes.h"),
               "        MaterialData,",
-              "GlobalSSBOType 又登记了 MaterialData 组件行类型（退役被回退）", true },
+              "::hgl::scene::GlobalSSBOType 又登记了 MaterialData 组件行类型（退役被回退）", true },
             { "GlobalSSBOTypes.h", OS_TEXT("inc/hgl/graph/ssbo/GlobalSSBOTypes.h"),
               "HGL_ENUM_ITEM(MaterialData",
-              "GlobalSSBOType 名字表又登记 MaterialData（退役被回退）", true },
+              "::hgl::scene::GlobalSSBOType 名字表又登记 MaterialData（退役被回退）", true },
             { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),
               "GetMaterialDataRow",
               "registry 又出现组件行专用读口（退役被回退）", true },
@@ -5691,7 +5693,7 @@ int main(int argc, char** argv)
               "uint32_t GetAuthoredRowRevision() const;",
               "「读行内 revision」的旧读数口复活", true },
             { "MaterialData.cpp", OS_TEXT("src/ecs/components/MaterialData.cpp"),
-              "registry->Acquire(hgl::graph::GlobalSSBOType::MaterialData)",
+              "registry->Acquire(hgl::scene::GlobalSSBOType::MaterialData)",
               "授权记录又从设备级池取行（每实体行预算复活 = 压测报错的根因）", true },
 
             // ③ 旁表收口：写入按 EntityID 建记录、清空落记录字段、摘除在 ~Entity
@@ -5842,13 +5844,13 @@ int main(int argc, char** argv)
 
             // ② 泛型类型化读口在位 + 内容行读口全委托（防「只改一个」的半改状态）
             { "GlobalSSBOBufferRegistry.h", OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"),
-              "const T *GetTypedRow(GlobalSSBOType type, uint32_t row_id) const",
+              "const T *GetTypedRow(::hgl::scene::GlobalSSBOType type, uint32_t row_id) const",
               "缺泛型类型化行读口（读行又得裸 RowCPU + 强转）" },
             { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),
-              "GetTypedRow<mtl::MeshDrawParams>(GlobalSSBOType::MeshDrawParams, geometry_id)",
+              "GetTypedRow<::hgl::mtl::MeshDrawParams>(::hgl::scene::GlobalSSBOType::MeshDrawParams, geometry_id)",
               "MeshDrawParams 读口未走泛型口（半改状态）" },
             { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),
-              "GetTypedRow<mtl::GeometryAABB>(GlobalSSBOType::GeometryAABB, id)",
+              "GetTypedRow<::hgl::mtl::GeometryAABB>(::hgl::scene::GlobalSSBOType::GeometryAABB, id)",
               "GeometryAABB 读口未走泛型口（半改状态）" },
 
             // ③ 授权变更唯一入口 + 授权点都走它
@@ -5888,7 +5890,7 @@ int main(int argc, char** argv)
     // ──────────────────────────────────────────────────────
     // Test 36: B4-iii-b 契约（重类型落世界级旁表；2026-11 改键 = EntityID，组件零字段）
     //
-    // 背景：设备级组件行只能放 POD；配方覆盖（`mtl::MaterialRecipe`）与具名纹理资源
+    // 背景：设备级组件行只能放 POD；配方覆盖（`::hgl::mtl::MaterialRecipe`）与具名纹理资源
     // （`UnorderedMap<AnsiString,…>`）是重类型 ⇒ 落**世界级旁表** `MaterialAuthoringSideTable`
     // （`ECSContext` 持有）。2026-11 起**键 = `EntityID`**（原「键 = 材质组件行行号」的
     // 间接层随组件行池退役，见 Test 32）；组件收敛为**薄代理**，零字段。
@@ -6003,10 +6005,10 @@ int main(int argc, char** argv)
               "世界缺管线旁表取用口" },
             // ③ slot 变全 POD：两个指针禁复活 + 行宽冻结断言在位
             { "MaterialRuntimeTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialRuntimeTable.h"),
-              "graph::RenderPass *runtime_pipeline_pass",
+              "vk::RenderPass *runtime_pipeline_pass",
               "RenderPass 指针又回到 slot（行内不放指针）", true },
             { "MaterialRuntimeTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialRuntimeTable.h"),
-              "graph::Pipeline   *runtime_pipeline",
+              "vk::Pipeline   *runtime_pipeline",
               "Pipeline 指针又回到 slot（行内不放指针）", true },
             { "MaterialRuntimeTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialRuntimeTable.h"),
               "static_assert(sizeof(MaterialRuntimeSlot) == 32,",
@@ -6391,7 +6393,7 @@ int main(int argc, char** argv)
     // RTM 的归还点与「游标禁复活」。
     // ─────────────────────────────────────────────────────────────
     {
-        using hgl::graph::OffscreenSlotBands;
+        using hgl::scene::OffscreenSlotBands;
         OffscreenSlotBands bands;
 
         // (a) 初始全空闲
@@ -6679,7 +6681,7 @@ int main(int argc, char** argv)
               "T6b：脏行上传接线（缺这条 = CPU 改了光参数但设备镜像不更新）" },
 
             { "LightRowTable.h", OS_TEXT("inc/hgl/ecs/support/storage/LightRowTable.h"),
-              "static constexpr uint32_t kCapacity = graph::kLightRowCapacity;",
+              "static constexpr uint32_t kCapacity = scene::kLightRowCapacity;",
               "T6b：行表容量 = 冻结值（单一真源；两处各写一个数字 = 迟早漂移）" },
 
             // 2026-10-18（CMake 阶段 2）：源文件清单从 22 份手工列表改为目录递归扫描，
@@ -6759,7 +6761,7 @@ int main(int argc, char** argv)
 
             { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
               "SetTime",
-              "T6b 禁复活：时刻模型只住 graph::EvaluateSunLight（光源域）",
+              "T6b 禁复活：时刻模型只住 scene::EvaluateSunLight（光源域）",
               true },
 
             { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
@@ -6823,7 +6825,7 @@ int main(int argc, char** argv)
               "T6b：Mie 光晕色读主光色；2026-10-07：强度乘子改为 shader 内常量（天空块整删）" },
 
             { "MainLightShadowSystem.cpp", OS_TEXT("src/ecs/systems/render/light_shadow/MainLightShadowSystem.cpp"),
-              "const auto *light_row = context->RenderData().Lights().Row(graph::kMainLightRowIndex);",
+              "const auto *light_row = context->RenderData().Lights().Row(scene::kMainLightRowIndex);",
               "T6b：阴影解算改成读**世界光源行 0**（T6a 的临时依赖删除）" },
 
             { "MainLightShadowSystem.cpp", OS_TEXT("src/ecs/systems/render/light_shadow/MainLightShadowSystem.cpp"),
@@ -6832,7 +6834,7 @@ int main(int argc, char** argv)
               true },
 
             { "LightSystem.cpp", OS_TEXT("src/ecs/systems/render/light_shadow/LightSystem.cpp"),
-              "context->RenderData().Lights().SetRow(graph::kMainLightRowIndex, row);",
+              "context->RenderData().Lights().SetRow(scene::kMainLightRowIndex, row);",
               "T6b：光源域的唯一写入口（值变才标脏由行表判定）" },
 
             { "CMakeLists.txt", OS_TEXT("src/SceneGraph/CMakeLists.txt"),
@@ -6876,7 +6878,7 @@ int main(int argc, char** argv)
         {
             // ① 归属搬家：世界持有 CPU 权威 + 世界私有设备镜像
             { "WorldGPUResources.h", OS_TEXT("inc/hgl/ecs/support/render/WorldGPUResources.h"),
-              "graph::StructView<graph::ShadowInfo> *shadow_info_view = nullptr;",
+              "vk::StructView<scene::ShadowInfo> *shadow_info_view = nullptr;",
               "T6b/P4：影子数据设备镜像不在世界（退回 profile ⇒ 两世界互踩）" },
 
             { "WorldGPUResources.h", OS_TEXT("inc/hgl/ecs/support/render/WorldGPUResources.h"),
@@ -6900,7 +6902,7 @@ int main(int argc, char** argv)
               "T6b/P4：影子提交源不是本世界的 CPU 权威" },
 
             { "WorldGPUResources.cpp", OS_TEXT("src/ecs/support/render/WorldGPUResources.cpp"),
-              "slot_offset(shadow_info_addr, sizeof(graph::ShadowInfo)),",
+              "slot_offset(shadow_info_addr, sizeof(scene::ShadowInfo)),",
               "T6b/P4：影子表按帧槽各一份的步长口径丢失（地址 = 基址 + 帧槽 × 每份字节；2026-10-07 起经 slot_offset 统一口径）" },
 
             // ② 提交时序 + 写者
@@ -6913,7 +6915,7 @@ int main(int argc, char** argv)
               "T6b/P4：阴影域不再写世界影子数据（写者单源丢失）" },
 
             { "MainLightShadowSystem.h", OS_TEXT("inc/hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h"),
-              "void SetShadow(const graph::ShadowInfo &info);",
+              "void SetShadow(const scene::ShadowInfo &info);",
               "T6b/P4：影子数据写入口签名丢失（旧 immediate 参数属 profile 脏标记时代）" },
 
             // ③ 旧形态禁复活
@@ -7034,7 +7036,7 @@ int main(int argc, char** argv)
               "T1：脏标记未覆盖新段（改数据不落 GPU ⇒ shader 读旧句柄）" },
 
             { "EnvironmentSystem.h", OS_TEXT("inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h"),
-              "graph::AmbientEnvInfo *EditAmbientEnvInfo();",
+              "scene::AmbientEnvInfo *EditAmbientEnvInfo();",
               "T1：写者入口缺失（真实消费者无路可写）" },
 
             { "EnvironmentSystem.cpp", OS_TEXT("src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp"),
@@ -7133,7 +7135,7 @@ int main(int argc, char** argv)
               true },
 
             { "EnvironmentSystem.h", OS_TEXT("inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h"),
-              "graph::SkyInfo *EditSkyInfo()",
+              "scene::SkyInfo *EditSkyInfo()",
               "2026-10-07 禁复活：天空外观编辑入口不得复活（要写天空就按 R1 建它**自己的**参数块）",
               true },
 
@@ -7237,7 +7239,7 @@ int main(int argc, char** argv)
         static const SourceContract kV7IsolationContracts[] =
         {
             { "MainLightShadowSystem.cpp", OS_TEXT("src/ecs/systems/render/light_shadow/MainLightShadowSystem.cpp"),
-              "? config.cascade_count : graph::kMaxShadowCascades;",
+              "? config.cascade_count : scene::kMaxShadowCascades;",
               "V7①：级联 RT 数不再固定 4 —— 不按配置创建则两个世界各自开 CSM 会耗尽离屏帧槽带" },
 
             { "MainLightShadowSystem.cpp", OS_TEXT("src/ecs/systems/render/light_shadow/MainLightShadowSystem.cpp"),

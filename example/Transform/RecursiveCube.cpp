@@ -30,8 +30,9 @@
 #include<vector>
 #include<string>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -60,9 +61,9 @@ private:
     ECSContext *ecs_context = nullptr;
     Entity *camera_entity = nullptr;
 
-    graph::mtl::MaterialRecipe cube_recipe{};
+    ::hgl::mtl::MaterialRecipe cube_recipe{};
     PrimitiveAsset             cube_asset{};
-    graph::GlobalSSBOBinding mtl_data_ssbo_accessor{};
+    scene::GlobalSSBOBinding mtl_data_ssbo_accessor{};
 
     Geometry *geometry = nullptr;
     struct CubeNode
@@ -125,7 +126,7 @@ private:
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, mtl_data_ssbo_accessor))
             return false;
 
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Transform/RecursiveCube.DebugNormalColor");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Transform/RecursiveCube.DebugNormalColor");
         if (!loaded_recipe)
             return false;
         cube_recipe = *loaded_recipe;

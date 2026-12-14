@@ -62,7 +62,7 @@
  * 历史上这是一组散落的 `4096` 字面量（"三道 4096 硬墙"）：
  *   · `EntityGPUTable::kCapacity`                     —— 实体行上限
  *   · `GPUCullSystem::kMaxVisibleEntities`            —— 可见实体/竞技场每 pass 行上限
- *   · `graph::kModelExpansionBucketBaseRowsPerPass`   —— 桶组基址表每 pass 行上限
+ *   · `scene::kModelExpansionBucketBaseRowsPerPass`   —— 桶组基址表每 pass 行上限
  *   · `TransformDataStorage::kDefaultMaxStaticRows` / `kDefaultMaxDynamicRows` —— 变换行预算
  *   · `TransformAssignmentBuffer::kModelExpansionRowsPerSlot` —— 展开段 = 4 × 每 pass 容量
  *     （MainEarly 当前 / 前帧 / MainLate 当前 / Shadow 当前矩阵段）
@@ -178,7 +178,7 @@
  * 本开关管**三件事**：
  *  1) 链接图：`ULRE::Engine` 里是否含 `ULRE.ShaderProgramBuild`；`ULRE::Runtime` 永不含它。
  *  2) 构建图：`src/ShaderProgramBuild`、`src/Tools/ShaderTooling`（回归门）、`example/` 是否参与构建。
- *  3) 运行期：`AppFramework` 是否调用 `graph::InitShaderCompiler()` / `CloseShaderCompiler()`。
+ *  3) 运行期：`AppFramework` 是否调用 `scene::InitShaderCompiler()` / `CloseShaderCompiler()`。
  *
  * ⚠ 值为 0 时**运行时仍然会算 ShaderProgramKey**（那是找 SPV 的身份，不是编译）——
  *   「不算键」是另一件事，见 §4 处置记录与 shadergen-decoupling 设计文档。

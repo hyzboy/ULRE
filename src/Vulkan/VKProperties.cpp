@@ -1,8 +1,9 @@
 ﻿#include<hgl/vk/VK.h>
 #include<hgl/vk/VKInstance.h>
 #include"DebugOutProperties.h"
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 namespace
 {
@@ -103,4 +104,4 @@ const bool CheckInstanceExtensionSupport(const AnsiString &name)
 
     return(false);
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

@@ -26,11 +26,13 @@
 #include <hgl/mtl/MeshShaderLimits.h>
 #include <hgl/type/ValueArray.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace
 {
     using namespace hgl;
     using namespace hgl::ecs;
-    using namespace hgl::graph::ssbo;
+    using namespace hgl::scene::ssbo;
 
     int g_failed = 0;
 
@@ -319,8 +321,8 @@ namespace
         bool ok = true;
 
         // 组大小单一真源：线 = 64 段/组；其余 = 192 顶点/组
-        if (MeshDispatchGroupSize(false) != graph::mtl::kMeshVertexPassthroughMaxVertices
-            || MeshDispatchGroupSize(true) != graph::mtl::kMeshLineQuadMaxInvocations)
+        if (MeshDispatchGroupSize(false) != ::hgl::mtl::kMeshVertexPassthroughMaxVertices
+            || MeshDispatchGroupSize(true) != ::hgl::mtl::kMeshLineQuadMaxInvocations)
         {
             ok = false;
             GLogError(u8"TestGPUModelExpansionAggregation 失败: MeshDispatchGroupSize 必须直取"

@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/graph/font/TextLayout.h>
 #include<hgl/graph/font/FontSourceRegistry.h>
@@ -10,13 +12,14 @@
 #include<cstdint>
 #include<utility>
 
+namespace hgl::scene
+{
+    class FontSource;
+    class FontSourceRegistry;
+}
+
 namespace hgl
 {
-    namespace graph
-    {
-        class FontSource;
-        class FontSourceRegistry;
-    }
 }
 
 namespace hgl::ecs
@@ -43,13 +46,13 @@ namespace hgl::ecs
 
         U16String text;
 
-        graph::layout::ParagraphStyle paragraph_style;
-        graph::layout::CharStyle char_style;
-        graph::layout::TEXT_COORD_VEC start_position{0, 0};
+        scene::layout::ParagraphStyle paragraph_style;
+        scene::layout::CharStyle char_style;
+        scene::layout::TEXT_COORD_VEC start_position{0, 0};
 
-        ValueArray<graph::layout::TextDecorationSpan> decoration_spans;
+        ValueArray<scene::layout::TextDecorationSpan> decoration_spans;
 
-        /// 字体聚合体**身份**（b4b）。所有权在 `graph::FontSourceRegistry`：
+        /// 字体聚合体**身份**（b4b）。所有权在 `scene::FontSourceRegistry`：
         /// 组件只存句柄，不存裸指针 —— 同址重建的聚合体不会命中旧句柄，
         /// 也不会因为所有者先销毁而留下悬垂指针。
         hgl::FontAggregateHandle font_handle;
@@ -57,7 +60,7 @@ namespace hgl::ecs
         // 渲染分段：决定该文本由哪个 phase 的系统提交（UI2D → TextRenderSystem，
         // Overlay → TextOverlayRenderSystem）。层级只影响提交时机，不影响排版；
         // 修改后下一帧 BuildInputs 按 (font, layer) 重新分桶，无需 TouchChange。
-        graph::mtl::RenderLayer render_layer = graph::mtl::RenderLayer::UI2D;
+        ::hgl::mtl::RenderLayer render_layer = ::hgl::mtl::RenderLayer::UI2D;
 
     public:
 
@@ -101,25 +104,25 @@ namespace hgl::ecs
             TouchChange(static_cast<uint32_t>(TextChange::Content));
         }
 
-        const graph::layout::ParagraphStyle& GetParagraphStyle() const { return paragraph_style; }
+        const scene::layout::ParagraphStyle& GetParagraphStyle() const { return paragraph_style; }
 
-        void SetParagraphStyle(const graph::layout::ParagraphStyle& value)
+        void SetParagraphStyle(const scene::layout::ParagraphStyle& value)
         {
             paragraph_style = value;
             TouchChange(static_cast<uint32_t>(TextChange::Layout));
         }
 
-        const graph::layout::CharStyle& GetCharStyle() const { return char_style; }
+        const scene::layout::CharStyle& GetCharStyle() const { return char_style; }
 
-        void SetCharStyle(const graph::layout::CharStyle& value)
+        void SetCharStyle(const scene::layout::CharStyle& value)
         {
             char_style = value;
             TouchChange(static_cast<uint32_t>(TextChange::Style));
         }
 
-        const graph::layout::TEXT_COORD_VEC& GetStartPosition() const { return start_position; }
+        const scene::layout::TEXT_COORD_VEC& GetStartPosition() const { return start_position; }
 
-        void SetStartPosition(const graph::layout::TEXT_COORD_VEC& value)
+        void SetStartPosition(const scene::layout::TEXT_COORD_VEC& value)
         {
             start_position = value;
             TouchChange(static_cast<uint32_t>(TextChange::Layout));
@@ -140,18 +143,18 @@ namespace hgl::ecs
          * 指针不属于任何注册表 ⇒ 句柄无效（等价于「没有字体」，该文本不会被提交），
          * 这条路径如实记录，绝不把裸指针留进组件。
          */
-        void SetFontSource(graph::FontSource *fs)
+        void SetFontSource(scene::FontSource *fs)
         {
-            font_handle = fs ? graph::GetDefaultFontSourceRegistry()->HandleOf(fs)
+            font_handle = fs ? scene::GetDefaultFontSourceRegistry()->HandleOf(fs)
                              : hgl::FontAggregateHandle();
 
             TouchChange(static_cast<uint32_t>(TextChange::Font));
         }
 
         /// 诊断用解析（不得跨帧持有返回值）。生产路径请用 `GetFontHandle()` + 借用。
-        graph::FontSource *GetFontSource() const
+        scene::FontSource *GetFontSource() const
         {
-            graph::FontSourceRegistry *registry = graph::PeekDefaultFontSourceRegistry();
+            scene::FontSourceRegistry *registry = scene::PeekDefaultFontSourceRegistry();
 
             if (!registry || !font_handle.IsValid())
                 return nullptr;
@@ -159,9 +162,9 @@ namespace hgl::ecs
             return registry->PeekForDiagnostics(font_handle);
         }
 
-        graph::mtl::RenderLayer GetRenderLayer() const { return render_layer; }
+        ::hgl::mtl::RenderLayer GetRenderLayer() const { return render_layer; }
 
-        void SetRenderLayer(graph::mtl::RenderLayer layer) { render_layer = layer; }
+        void SetRenderLayer(::hgl::mtl::RenderLayer layer) { render_layer = layer; }
 
     public: // ── 矩形(RECT)排版 ──────────────────────────────────────────
 
@@ -187,22 +190,22 @@ namespace hgl::ecs
         }
 
         /// 自动折行模式(需要先设置矩形宽度)
-        void SetTextWrap(graph::layout::TextWrapMode mode)
+        void SetTextWrap(scene::layout::TextWrapMode mode)
         {
             paragraph_style.wrap_mode = mode;
             TouchChange(static_cast<uint32_t>(TextChange::Layout));
         }
 
-        graph::layout::TextWrapMode GetTextWrap() const { return paragraph_style.wrap_mode; }
+        scene::layout::TextWrapMode GetTextWrap() const { return paragraph_style.wrap_mode; }
 
         /// 溢出处理(Clip/Ellipsis 才会按矩形高度与最大行数截断)
-        void SetTextOverflow(graph::layout::TextOverflowMode mode)
+        void SetTextOverflow(scene::layout::TextOverflowMode mode)
         {
             paragraph_style.overflow_mode = mode;
             TouchChange(static_cast<uint32_t>(TextChange::Layout));
         }
 
-        graph::layout::TextOverflowMode GetTextOverflow() const { return paragraph_style.overflow_mode; }
+        scene::layout::TextOverflowMode GetTextOverflow() const { return paragraph_style.overflow_mode; }
 
         /// 最大行数(0=不限制)
         void SetMaxLines(uint32_t lines)
@@ -214,22 +217,22 @@ namespace hgl::ecs
         uint32_t GetMaxLines() const { return paragraph_style.max_lines; }
 
         /// 水平对齐(Left/Center/Right；Fill 按 Left 处理)
-        void SetHorizontalAlign(graph::layout::TextAlign align)
+        void SetHorizontalAlign(scene::layout::TextAlign align)
         {
             paragraph_style.align = align;
             TouchChange(static_cast<uint32_t>(TextChange::Layout));
         }
 
-        graph::layout::TextAlign GetHorizontalAlign() const { return paragraph_style.align; }
+        scene::layout::TextAlign GetHorizontalAlign() const { return paragraph_style.align; }
 
         /// 垂直对齐(需要先设置矩形高度)
-        void SetVerticalAlign(graph::layout::TextVerticalAlign align)
+        void SetVerticalAlign(scene::layout::TextVerticalAlign align)
         {
             paragraph_style.v_align = align;
             TouchChange(static_cast<uint32_t>(TextChange::Layout));
         }
 
-        graph::layout::TextVerticalAlign GetVerticalAlign() const { return paragraph_style.v_align; }
+        scene::layout::TextVerticalAlign GetVerticalAlign() const { return paragraph_style.v_align; }
 
     public: // ── 装饰线(纯色 TILE：下划线/删除线) ────────────────────────
         //
@@ -259,7 +262,7 @@ namespace hgl::ecs
         {
             if(count>0)
             {
-                decoration_spans.Add({start, count, graph::layout::TextDecorationType::Underline});
+                decoration_spans.Add({start, count, scene::layout::TextDecorationType::Underline});
                 TouchChange(static_cast<uint32_t>(TextChange::Layout));
             }
         }
@@ -269,7 +272,7 @@ namespace hgl::ecs
         {
             if(count>0)
             {
-                decoration_spans.Add({start, count, graph::layout::TextDecorationType::Strikethrough});
+                decoration_spans.Add({start, count, scene::layout::TextDecorationType::Strikethrough});
                 TouchChange(static_cast<uint32_t>(TextChange::Layout));
             }
         }
@@ -282,13 +285,13 @@ namespace hgl::ecs
         }
 
         /// 设置所有字符级装饰区间
-        void SetDecorationSpans(const ValueArray<graph::layout::TextDecorationSpan>& spans)
+        void SetDecorationSpans(const ValueArray<scene::layout::TextDecorationSpan>& spans)
         {
             decoration_spans = spans;
             TouchChange(static_cast<uint32_t>(TextChange::Layout));
         }
 
-        const ValueArray<graph::layout::TextDecorationSpan>& GetDecorationSpans() const { return decoration_spans; }
+        const ValueArray<scene::layout::TextDecorationSpan>& GetDecorationSpans() const { return decoration_spans; }
 
         /// 下划线粗细/位置(相对字高的比例；<=0 表示用引擎默认值)
         void SetUnderlineStyle(float thickness_ratio, float position_ratio)

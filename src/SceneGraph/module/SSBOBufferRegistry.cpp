@@ -6,16 +6,20 @@
 #include <hgl/log/Log.h>
 #include <hgl/type/Smart.h>
 
-namespace hgl::graph
+#include<hgl/mtl/MtlCompat.h>
+
+
+
+namespace hgl::scene
 {
 namespace
 {
-    bool ValidateStructStrideForDomain(const mtl::SSBOAddress &address,
+    bool ValidateStructStrideForDomain(const ::hgl::mtl::SSBOAddress &address,
                                        const uint32_t element_stride,
                                        const char *source_tag)
     {
-        const uint32_t expected_version = mtl::GetSSBOTypeStructVersion(address.ssbo_type);
-        const uint32_t expected_stride = mtl::GetSSBOTypeStructStride(address.ssbo_type);
+        const uint32_t expected_version = ::hgl::mtl::GetSSBOTypeStructVersion(address.ssbo_type);
+        const uint32_t expected_stride = ::hgl::mtl::GetSSBOTypeStructStride(address.ssbo_type);
 
         if (expected_version == 0 || expected_stride == 0)
             return true;
@@ -25,7 +29,7 @@ namespace
 
         GLogError("[R11] %s rejected SSBO domain binding: type=%s ssbo_id=%u version=%u expected_stride=%u actual_stride=%u",
                   source_tag ? source_tag : "SSBOBufferRegistry",
-                  mtl::GetSSBOTypeName(address.ssbo_type),
+                  ::hgl::mtl::GetSSBOTypeName(address.ssbo_type),
                   address.ssbo_id,
                   expected_version,
                   expected_stride,
@@ -38,18 +42,18 @@ GRAPH_MODULE_CONSTRUCT(SSBOBufferRegistry)
 {
 }
 
-uint64_t SSBOBufferRegistry::MakeKey(const mtl::SSBOAddress &address) noexcept
+uint64_t SSBOBufferRegistry::MakeKey(const ::hgl::mtl::SSBOAddress &address) noexcept
 {
     return (static_cast<uint64_t>(address.ssbo_type) << 32) | static_cast<uint64_t>(address.ssbo_id);
 }
 
-SSBOBufferBinding *SSBOBufferRegistry::FindMutable(const mtl::SSBOAddress &address)
+SSBOBufferBinding *SSBOBufferRegistry::FindMutable(const ::hgl::mtl::SSBOAddress &address)
 {
     auto it = domain_map.find(MakeKey(address));
     return it == domain_map.end() ? nullptr : &it->second;
 }
 
-const SSBOBufferBinding *SSBOBufferRegistry::Find(const mtl::SSBOAddress &address) const
+const SSBOBufferBinding *SSBOBufferRegistry::Find(const ::hgl::mtl::SSBOAddress &address) const
 {
     auto it = domain_map.find(MakeKey(address));
     return it == domain_map.end() ? nullptr : &it->second;
@@ -57,8 +61,8 @@ const SSBOBufferBinding *SSBOBufferRegistry::Find(const mtl::SSBOAddress &addres
 
 MaterialTextureReferencePool *
     SSBOBufferRegistry::FindMaterialTextureReferencePool(
-        const mtl::ResolvedMaterial &definition,
-        const mtl::MaterialTextureReferenceLayout &layout)
+        const ::hgl::mtl::ResolvedMaterial &definition,
+        const ::hgl::mtl::MaterialTextureReferenceLayout &layout)
 {
     for (int i = 0;
          i < material_texture_reference_pools.GetCount();
@@ -152,8 +156,8 @@ void SSBOBufferRegistry::Release()
 }
 
 bool SSBOBufferRegistry::AcquireMaterialTextureConfiguration(
-    const mtl::ResolvedMaterial &definition,
-    const mtl::MaterialTextureReferenceLayout &layout,
+    const ::hgl::mtl::ResolvedMaterial &definition,
+    const ::hgl::mtl::MaterialTextureReferenceLayout &layout,
     MaterialTextureConfigurationAllocation &out_allocation)
 {
     out_allocation = {};
@@ -193,7 +197,7 @@ bool SSBOBufferRegistry::AcquireMaterialTextureConfiguration(
 
 bool SSBOBufferRegistry::WriteMaterialTextureConfiguration(
     const MaterialTextureConfigurationAllocation &allocation,
-    const mtl::MaterialTextureReference *references,
+    const ::hgl::mtl::MaterialTextureReference *references,
     const uint32_t reference_count)
 {
     MaterialTextureReferencePool *pool =
@@ -221,8 +225,8 @@ bool SSBOBufferRegistry::IsMaterialTextureConfigurationValid(
 }
 
 uint64_t SSBOBufferRegistry::GetMaterialTextureConfigurationZeroRowAddress(
-    const mtl::ResolvedMaterial &definition,
-    const mtl::MaterialTextureReferenceLayout &layout)
+    const ::hgl::mtl::ResolvedMaterial &definition,
+    const ::hgl::mtl::MaterialTextureReferenceLayout &layout)
 {
     MaterialTextureReferencePool *pool =
         FindMaterialTextureReferencePool(definition, layout);
@@ -321,7 +325,7 @@ bool SSBOBufferRegistry::IsTextureHandleReferenced(
     return false;
 }
 
-bool SSBOBufferRegistry::Touch(const mtl::SSBOAddress &address)
+bool SSBOBufferRegistry::Touch(const ::hgl::mtl::SSBOAddress &address)
 {
     const uint64_t key = MakeKey(address);
     auto it = domain_map.find(key);
@@ -335,7 +339,7 @@ bool SSBOBufferRegistry::Touch(const mtl::SSBOAddress &address)
     return true;
 }
 
-bool SSBOBufferRegistry::RegisterBuffer(const mtl::SSBOAddress &address,
+bool SSBOBufferRegistry::RegisterBuffer(const ::hgl::mtl::SSBOAddress &address,
                                            DeviceBuffer *buffer,
                                            const uint32_t element_capacity)
 {
@@ -349,7 +353,7 @@ bool SSBOBufferRegistry::RegisterBuffer(const mtl::SSBOAddress &address,
         if (bytes == 0 || (bytes % element_capacity) != 0)
         {
             GLogError("[R11] RegisterBuffer rejected SSBO domain binding: type=%s ssbo_id=%u buffer_bytes=%llu element_capacity=%u",
-                      mtl::GetSSBOTypeName(address.ssbo_type),
+                      ::hgl::mtl::GetSSBOTypeName(address.ssbo_type),
                       address.ssbo_id,
                       static_cast<unsigned long long>(bytes),
                       element_capacity);
@@ -373,7 +377,7 @@ bool SSBOBufferRegistry::RegisterBuffer(const mtl::SSBOAddress &address,
         GLogError("[R11] RegisterBuffer rejected: SSBO domain already bound to another buffer "
                   "(type=%s ssbo_id=%u old_buffer=%p new_buffer=%p)。"
                   "如确需替换，请先调用 ClearDomain，并确保旧 buffer 的持有者已不再引用它。",
-                  mtl::GetSSBOTypeName(address.ssbo_type),
+                  ::hgl::mtl::GetSSBOTypeName(address.ssbo_type),
                   address.ssbo_id,
                   static_cast<void *>(binding.buffer),
                   static_cast<void *>(buffer));
@@ -388,7 +392,7 @@ bool SSBOBufferRegistry::RegisterBuffer(const mtl::SSBOAddress &address,
     return true;
 }
 
-bool SSBOBufferRegistry::ClearDomain(const mtl::SSBOAddress &address)
+bool SSBOBufferRegistry::ClearDomain(const ::hgl::mtl::SSBOAddress &address)
 {
     auto it = domain_map.find(MakeKey(address));
     if (it == domain_map.end())
@@ -411,12 +415,12 @@ bool SSBOBufferRegistry::ClearDomain(const mtl::SSBOAddress &address)
     return true;
 }
 
-bool SSBOBufferRegistry::HasBinding(const mtl::SSBOAddress &address) const
+bool SSBOBufferRegistry::HasBinding(const ::hgl::mtl::SSBOAddress &address) const
 {
     return Find(address) != nullptr;
 }
 
-bool SSBOBufferRegistry::TryGetBinding(const mtl::SSBOAddress &address, SSBOBufferBinding &out_binding) const
+bool SSBOBufferRegistry::TryGetBinding(const ::hgl::mtl::SSBOAddress &address, SSBOBufferBinding &out_binding) const
 {
     const auto *binding = Find(address);
     if (!binding)
@@ -426,9 +430,9 @@ bool SSBOBufferRegistry::TryGetBinding(const mtl::SSBOAddress &address, SSBOBuff
     return true;
 }
 
-uint32_t SSBOBufferRegistry::GetElementCapacity(const mtl::SSBOAddress &address) const
+uint32_t SSBOBufferRegistry::GetElementCapacity(const ::hgl::mtl::SSBOAddress &address) const
 {
     const auto *binding = Find(address);
     return binding ? binding->element_capacity : 0;
 }
-} // namespace hgl::graph
+} // namespace hgl::scene

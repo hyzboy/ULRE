@@ -30,8 +30,9 @@
 
 #include <glm/glm.hpp>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -64,7 +65,7 @@ class GPUInstancedMultiMeshApp final : public ulre_example::ExampleAppBase
     VertexDataManager *mesh_vdm = nullptr;
     Geometry *mesh_variants[MESH_VARIANT_COUNT]{};
     PrimitiveAsset mesh_primitives[MESH_VARIANT_COUNT]{};
-    graph::mtl::MaterialRecipe recipe{};
+    ::hgl::mtl::MaterialRecipe recipe{};
     /// 数据块跨帧身份（c42）：不得再存裸指针。
     hgl::MaterialDataHandle data_block_handle;
     hgl::ResourceHolderShare<hgl::MaterialDataTag> data_block_share;
@@ -88,7 +89,7 @@ public:
 private:
     bool InitRecipe()
     {
-        const graph::mtl::MaterialRecipe *loaded =
+        const ::hgl::mtl::MaterialRecipe *loaded =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/PBRMatrix.Lit");
         if (!loaded)
         {
@@ -156,7 +157,7 @@ private:
             return false;
         }
 
-        graph::mtl::MaterialDataBlockAsset *data_block = blocks->Resolve(data_block_handle);
+        ::hgl::mtl::MaterialDataBlockAsset *data_block = blocks->Resolve(data_block_handle);
         if (!data_block || !data_block->Upload(pool))
         {
             GLogError(u8"GPUInstancedMultiMesh: data block upload failed");
@@ -170,7 +171,7 @@ private:
             return false;
         }
 
-        const graph::GlobalSSBOBinding block_binding{
+        const scene::GlobalSSBOBinding block_binding{
             data_block->GetGlobalSSBOType(),
             data_block->GetSSBOId(),
             data_block->RowIDAt(0)};
@@ -297,7 +298,7 @@ public:
         {
             // 帧内按句柄取一次性观测指针。
             auto *blocks = GetGraphicsContext() ? GetGraphicsContext()->GetMaterialDataBlockRegistry() : nullptr;
-            graph::mtl::MaterialDataBlockAsset *data_block = blocks ? blocks->Resolve(data_block_handle) : nullptr;
+            ::hgl::mtl::MaterialDataBlockAsset *data_block = blocks ? blocks->Resolve(data_block_handle) : nullptr;
 
             if (!data_block
              || !ulre_example::CheckInstancingRows(world, data_block,

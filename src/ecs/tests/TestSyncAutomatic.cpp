@@ -3,7 +3,7 @@
 
 namespace
 {
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     constexpr VkPipelineStageFlags2 kCompute  = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     constexpr VkPipelineStageFlags2 kFragment = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
@@ -70,7 +70,7 @@ namespace
 
 int main()
 {
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     // ── 1. swapchain 首帧：UNDEFINED 初态 → 仅 layout 依赖，src 为 NONE ──
     //    对应 SetupScheduledTarget 对 swapchain 传 initial_layout=UNDEFINED。

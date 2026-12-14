@@ -3,8 +3,9 @@
 #include<hgl/type/String.h>
 #include<hgl/sync/Atomic.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /**
  * 提交链路故障注入开关（方案 A §R3-E / 关闭 B-7）。
@@ -114,4 +115,6 @@ private:
     static int BitIndex(uint32_t bit);
 };
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

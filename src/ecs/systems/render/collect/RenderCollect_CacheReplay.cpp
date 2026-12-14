@@ -141,7 +141,7 @@ namespace hgl::ecs
                 const ModelTemplateMaterialTable *template_table = world->RenderData().TemplateMaterials();
                 const TemplateRenderBinding *binding = model_ref && template_table
                     ? template_table->FindBinding(model_ref->GetTemplateID()) : nullptr;
-                if (!model_ref || model_ref->GetTemplateID() == graph::ssbo::kInvalidModelTemplateID
+                if (!model_ref || model_ref->GetTemplateID() == scene::ssbo::kInvalidModelTemplateID
                     || !binding || group_idx >= static_cast<uint32_t>(binding->groups.GetCount()))
                 {
                     ok = false;

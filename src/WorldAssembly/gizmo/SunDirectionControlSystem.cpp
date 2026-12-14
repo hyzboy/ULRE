@@ -1,4 +1,5 @@
 #include<hgl/world/assembly/gizmo/SunDirectionControlSystem.h>
+#include <hgl/vk/VkFwd.h>
 #include"Gizmo.h"
 #include"GizmoInternal.h"
 #include"GizmoResource.h"
@@ -13,7 +14,12 @@
 #include<glm/gtc/quaternion.hpp>
 #include<hgl/math/Quaternion.h>
 
-namespace hgl::graph{
+namespace hgl::graph
+{
+struct ViewportInfo;
+}
+
+namespace hgl::world{
 
 SunDirectionControlSystem::SunDirectionControlSystem()
     : hgl::ecs::RenderSystem("SunDirectionControlSystem")
@@ -148,7 +154,7 @@ void SunDirectionControlSystem::Shutdown()
 void SunDirectionControlSystem::SetGizmoVisible(bool visible)
 {
     if (gizmo)
-        hgl::graph::SetTransformGizmoVisible(gizmo, visible);
+        hgl::world::SetTransformGizmoVisible(gizmo, visible);
 }
 
 void SunDirectionControlSystem::Update(float)
@@ -231,4 +237,4 @@ void SunDirectionControlSystem::Update(float)
     }
 }
 
-}//namespace hgl::graph
+}//namespace hgl::world

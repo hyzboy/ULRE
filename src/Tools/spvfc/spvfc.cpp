@@ -40,8 +40,8 @@
 #include <string>
 #include <vector>
 
-namespace core = hgl::graph::core;
-using hgl::graph::SPVData;
+namespace core = hgl::scene::core;
+using hgl::SPVData;
 
 /* =========================================================================
  * Helper: readable names for shader stage flags

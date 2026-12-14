@@ -4,9 +4,9 @@
 
 namespace
 {
-    using hgl::graph::IsUsableResourceIdentity;
-    using hgl::graph::ResourceIdentity;
-    using hgl::graph::SameResourceIdentity;
+    using hgl::scene::IsUsableResourceIdentity;
+    using hgl::vk::ResourceIdentity;
+    using hgl::scene::SameResourceIdentity;
 
     bool Check(const bool condition,const char *message)
     {
@@ -69,7 +69,7 @@ namespace
                                              VK_ACCESS_2_SHADER_STORAGE_READ_BIT);
     }
 
-    bool R4ProbeRecord(hgl::graph::RenderCmdBuffer *, void *)
+    bool R4ProbeRecord(hgl::vk::RenderCmdBuffer *, void *)
     {
         return true;
     }
@@ -462,10 +462,10 @@ int main()
     // ── R7：trace 身份解析器所有者生命周期（世界切换/析构不得悬空或串身份）──
     // B 先创建（存活最久）、A 后创建（先析构），覆盖「A 绑定→B 覆盖→A 销毁→B 继续→B 销毁」。
     {
-        using hgl::graph::SyncTrace;
-        using hgl::graph::SyncTraceReadLease;
-        using hgl::graph::SyncTraceFrame;
-        using hgl::graph::kSyncEventIdentityUnknown;
+        using hgl::vk::SyncTrace;
+        using hgl::vk::SyncTraceReadLease;
+        using hgl::vk::SyncTraceFrame;
+        using hgl::scene::kSyncEventIdentityUnknown;
 
         const uint64_t world    = 0x5151ull;
         const uint64_t native_a = 0xA0ull;
@@ -676,13 +676,13 @@ int main()
         hgl::ResourceHandle<hgl::BufferObjectTag>::SlotRef slot_a{};
         slot_a.index = 3u;
         slot_a.generation = 1u;
-        const hgl::graph::ResourceIdentity authority_a = hgl::graph::ResourceIdentity::Of(
+        const hgl::vk::ResourceIdentity authority_a = hgl::vk::ResourceIdentity::Of(
             hgl::ResourceHandle<hgl::BufferObjectTag>::Make(authority_domain,slot_a));
 
         hgl::ResourceHandle<hgl::BufferObjectTag>::SlotRef slot_b{};
         slot_b.index = 3u;
         slot_b.generation = 2u;
-        const hgl::graph::ResourceIdentity authority_b = hgl::graph::ResourceIdentity::Of(
+        const hgl::vk::ResourceIdentity authority_b = hgl::vk::ResourceIdentity::Of(
             hgl::ResourceHandle<hgl::BufferObjectTag>::Make(authority_domain,slot_b));
 
         if(!Check(authority_domain != 0u

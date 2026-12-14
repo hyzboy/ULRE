@@ -40,8 +40,11 @@
 #include<glm/gtc/quaternion.hpp>
 #include<vector>
 
+
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -119,7 +122,7 @@ private:
 
     /// 每行一个配方：三行是**三张不同纹理**，纹理身份是配方的固有属性
     /// （层清单在 `ShaderLibrary/asset/texarray/mip_levels_*.texarray.toml` 里）。
-    graph::mtl::MaterialRecipe  ruler_recipe[3];
+    ::hgl::mtl::MaterialRecipe  ruler_recipe[3];
     PrimitiveAsset              ruler_asset[3]{};
 
     Entity *            row_entities[3]{};
@@ -144,7 +147,7 @@ private:
 
         for (uint32_t row = 0; row < 3; row++)
         {
-            const mtl::MaterialRecipe *loaded_recipe = GetRecipe(row_recipe_name[row]);
+            const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe(row_recipe_name[row]);
 
             if (!loaded_recipe)
             {
@@ -176,7 +179,7 @@ private:
 
         for (uint32_t row = 0; row < 3; row++)
         {
-            for (const mtl::RecipeTextureBinding &binding : ruler_recipe[row].textures)
+            for (const ::hgl::mtl::RecipeTextureBinding &binding : ruler_recipe[row].textures)
             {
                 if (binding.texture_name != "base_color")
                     continue;

@@ -1,12 +1,14 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include "SPVParseFlat.h"
 
 #include <cstring>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     #pragma pack(push, 1)
     struct ShaderReflectionAttribute

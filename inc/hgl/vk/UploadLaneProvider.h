@@ -2,8 +2,9 @@
 
 #include<hgl/vk/VK.h>
 #include<cstdint>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     class Semaphore;
 
@@ -35,4 +36,6 @@ namespace hgl::graph
         /// 当前上传车道的等待项（未就绪 ⇒ `IsValid()` 为假）
         virtual UploadLaneSignal GetUploadLaneSignal() const = 0;
     };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

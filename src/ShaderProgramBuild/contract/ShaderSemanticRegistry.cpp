@@ -4,11 +4,13 @@
 #include <hgl/shader/contract/PipelineContract.h>
 #include <cstring>
 
-namespace hgl::graph::mtl
-{
-    using namespace hgl::graph::mtl;
+#include<hgl/mtl/MtlCompat.h>
 
-    /// 契约枚举在 hgl::shader::contract（与 hgl::graph::mtl::contract 是不同分支），
+namespace hgl::mtl
+{
+    using namespace hgl::mtl;
+
+    /// 契约枚举在 hgl::shader::contract（与 hgl::mtl::contract 是不同分支），
     /// 这里起短名以免整表被全限定名淹没。
     namespace shader_contract = ::hgl::shader::contract;
 

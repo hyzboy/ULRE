@@ -6,7 +6,7 @@
 
 #include<hgl/core/ResourceDependencyGraph.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     FontDataSource *CreateFontSource(const Font &f);        //各平台独立提供
 
@@ -834,4 +834,4 @@ namespace hgl::graph
 
         return FontSourceLease(registry,handle);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

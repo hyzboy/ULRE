@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/type/String.h>
 
 /**
@@ -24,7 +26,7 @@
  * GeometryFactory`），不会出现「谁都能拿到钥匙」的伪权限。
  */
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class Geometry;
     class GeometryData;
@@ -70,4 +72,4 @@ namespace hgl::graph
 
         friend struct GeometryFactoryInternal;
     };
-}//namespace hgl::graph
+}//namespace hgl::scene

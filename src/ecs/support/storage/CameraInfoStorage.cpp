@@ -6,9 +6,11 @@
 #include <cstdio>
 #include <cstring>
 
+
+
 namespace hgl::ecs
 {
-    bool CameraInfoStorage::Create(graph::VulkanDevice *device, const std::string &world_name)
+    bool CameraInfoStorage::Create(vk::VulkanDevice *device, const std::string &world_name)
     {
         if (pool.GetBuffer())
             return true;   // 已建

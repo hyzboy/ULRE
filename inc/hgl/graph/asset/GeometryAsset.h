@@ -1,13 +1,16 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/asset/GeometryAssetSpec.h>
 #include <hgl/graph/geo/GeometryVertexFormat.h>
 #include <hgl/object/MetaObject.h>
 #include <hgl/type/String.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    class VulkanDevice;
+
     class BufferManager;
     class Geometry;
     class GeometryAssetRegistry;
@@ -180,4 +183,4 @@ namespace hgl::graph
         /// 注册器建键与 `GetResourceId()` 必须用同一份实现，避免两处规则漂移。
         static U8String MakeFormatOverrideSuffix(const GeometryVertexFormat *format_override);
     };//class GeometryAsset
-}//namespace hgl::graph
+}//namespace hgl::scene

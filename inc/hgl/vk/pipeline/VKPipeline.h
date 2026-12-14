@@ -1,8 +1,9 @@
 ﻿#pragma once
 
 #include<hgl/vk/VK.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 /**
  * `VkPipeline` 的**薄包装**（只管「句柄 + 名字 + 设备」）。
  *
@@ -63,4 +64,6 @@ public:
 
     operator VkPipeline(){return pipeline;}
 };//class Pipeline
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

@@ -10,6 +10,8 @@
 #include<hgl/common/DebugChannel.h>
 #include<hgl/type/StringList.h>
 
+
+
 DEFINE_LOGGER_MODULE(PhaseGraph)
 
 namespace hgl
@@ -25,7 +27,7 @@ namespace hgl
                 float delta_time = 0.0f;
             };
 
-            bool RecordPhaseGraph(graph::RenderCmdBuffer *,void *user_data)
+            bool RecordPhaseGraph(vk::RenderCmdBuffer *,void *user_data)
             {
                 auto *record = static_cast<PhaseGraphRecordContext *>(user_data);
                 if(!record || !record->context || !record->graph)

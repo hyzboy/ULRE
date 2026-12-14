@@ -74,7 +74,7 @@ namespace hgl::ecs
     // ─────────────────────────────────────────────────────────────
     // RenderPipelineDrawSystem
     // ─────────────────────────────────────────────────────────────
-    void RenderPipelineDrawSystem::Render(hgl::graph::RenderCmdBuffer* cmd, float dt)
+    void RenderPipelineDrawSystem::Render(hgl::vk::RenderCmdBuffer* cmd, float dt)
     {
         auto pipeline = GetValidatedPipeline(context);
         if (!pipeline)

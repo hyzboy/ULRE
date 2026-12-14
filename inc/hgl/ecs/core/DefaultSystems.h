@@ -3,14 +3,10 @@
 #include <memory>
 #include <string>
 #include<hgl/ecs/support/storage/ComponentTypeTable.h>
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl
 {
-    namespace graph
-    {
-        class IRenderTarget;
-    }
-
     namespace ecs
     {
         class ECSContext;
@@ -24,10 +20,10 @@ namespace hgl
             std::shared_ptr<InputSystem> input_system;
         };
 
-        void EnsureCoreEcsSystems(ECSContext *ctx, graph::IRenderTarget *default_rt = nullptr);
+        void EnsureCoreEcsSystems(ECSContext *ctx, vk::IRenderTarget *default_rt = nullptr);
         /// 安装某系统组的全部系统（A2：按枚举，组名只在内部桥接一次性路径）
-        bool EnsureSystemGroupSystems(ECSContext *ctx, SystemGroupID group, graph::IRenderTarget *default_rt = nullptr);
+        bool EnsureSystemGroupSystems(ECSContext *ctx, SystemGroupID group, vk::IRenderTarget *default_rt = nullptr);
 
-        DefaultEcsSystems RegisterDefaultEcsSystems(ECSContext *ctx, graph::IRenderTarget *default_rt);
+        DefaultEcsSystems RegisterDefaultEcsSystems(ECSContext *ctx, vk::IRenderTarget *default_rt);
     }
 }

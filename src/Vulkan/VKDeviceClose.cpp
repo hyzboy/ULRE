@@ -1,8 +1,9 @@
 #include<hgl/vk/VKDeviceClose.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 const char * DeviceCloseStatusName(DeviceCloseStatus status)
 {
@@ -670,4 +671,4 @@ DeviceCloseStatus RunDeviceCloseStateMachine(IDeviceCloseHooks &hooks,const Devi
     return report.status;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

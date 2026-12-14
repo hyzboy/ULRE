@@ -8,7 +8,9 @@
 #include<hgl/graph/module/BufferManager.h>
 #include<hgl/core/ResourceHolderRights.h>
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 
 GeometryData::GeometryData(const GeometryVertexFormat &gvf,const uint32_t vc)
 {
@@ -635,4 +637,4 @@ GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexForm
 
     return(data);
 }
-}//namespace hgl::graph
+}//namespace hgl::scene

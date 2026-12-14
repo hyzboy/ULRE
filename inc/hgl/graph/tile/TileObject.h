@@ -1,9 +1,11 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/type/RectScope.h>
 #include<hgl/type/UnorderedMap.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     using namespace hgl::math;
 
@@ -19,4 +21,4 @@ namespace hgl::graph
 
     using TileUVFloat=RectScope2f;
     using TileUVFloatMap=UnorderedMap<u32char,RectScope2f>;
-}//hgl::namespace graph
+}//hgl::namespace scene

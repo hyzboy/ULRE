@@ -1,10 +1,12 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/BufferAnnotation.h>
 #include <cstddef>
 #include <cstdint>
 
-namespace hgl::graph::ssbo
+namespace hgl::scene::ssbo
 {
     // One row per meshlet-bearing part instance, keyed for dispatch by instance_row.
     // entity_index links diagnostics back to the stable EntityGPU slot; the

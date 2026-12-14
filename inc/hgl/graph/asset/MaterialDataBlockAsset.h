@@ -1,5 +1,9 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * 材质数据块**资产句柄**（`hgl::asset::AssetObject` 派生）。
  *
@@ -46,7 +50,7 @@
 #include <hgl/mtl/MaterialDataBlockFile.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /// 数据块资产的装配阶段（见文件头「状态只有三态」）
     ///
@@ -132,7 +136,7 @@ namespace hgl::graph::mtl
 
     public:     // 行信息（不论是否上传都能回答）
 
-        GlobalSSBOType GetGlobalSSBOType() const { return block.type; }
+        ::hgl::scene::GlobalSSBOType GetGlobalSSBOType() const { return block.type; }
 
         uint32 GetRowBytes() const { return block.row_bytes; }
 
@@ -194,5 +198,5 @@ namespace hgl::graph::mtl
          */
         bool RetireRows(uint64_t submit_serial);
     };//class MaterialDataBlockAsset
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl
 

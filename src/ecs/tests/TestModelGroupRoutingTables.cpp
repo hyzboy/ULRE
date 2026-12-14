@@ -11,13 +11,13 @@ namespace
     /// 一级表里某实体的登记值（含 pass 分区起点）
     uint32_t EntityBaseAt(const ModelGroupRoutingTables &t, uint32_t pass, uint32_t entity)
     {
-        return t.BucketBaseData()[size_t(pass) * graph::kModelExpansionBucketBaseRowsPerPass + entity];
+        return t.BucketBaseData()[size_t(pass) * scene::kModelExpansionBucketBaseRowsPerPass + entity];
     }
 
     /// 二级表里某组的首桶号
     uint32_t GroupBaseAt(const ModelGroupRoutingTables &t, uint32_t pass, uint32_t offset, uint32_t group)
     {
-        return t.GroupRouteData()[size_t(pass) * graph::kModelExpansionGroupBucketSlotsPerPass
+        return t.GroupRouteData()[size_t(pass) * scene::kModelExpansionGroupBucketSlotsPerPass
                                   + offset + group].x;
     }
 }
@@ -33,10 +33,10 @@ int main()
         }
 
         // 建表后整表是哨兵
-        if (EntityBaseAt(t, 0, 0) != graph::kModelExpansionInvalidBucketBase
-         || EntityBaseAt(t, kPasses - 1, graph::kModelExpansionBucketBaseRowsPerPass - 1)
-                != graph::kModelExpansionInvalidBucketBase
-         || GroupBaseAt(t, 0, 0, 0) != graph::kModelExpansionInvalidBucketBase)
+        if (EntityBaseAt(t, 0, 0) != scene::kModelExpansionInvalidBucketBase
+         || EntityBaseAt(t, kPasses - 1, scene::kModelExpansionBucketBaseRowsPerPass - 1)
+                != scene::kModelExpansionInvalidBucketBase
+         || GroupBaseAt(t, 0, 0, 0) != scene::kModelExpansionInvalidBucketBase)
         {
             GLogError(u8"ModelGroupRoutingTables: 建表后必须全为哨兵");
             return 2;
@@ -53,8 +53,8 @@ int main()
         t.SetEntityGroupOffset(0, 7, 100);
         t.SetEntityGroupOffset(1, 7, 100);
 
-        const uint32_t expect0 = 0u * graph::kModelExpansionGroupBucketSlotsPerPass + 100u;
-        const uint32_t expect1 = 1u * graph::kModelExpansionGroupBucketSlotsPerPass + 100u;
+        const uint32_t expect0 = 0u * scene::kModelExpansionGroupBucketSlotsPerPass + 100u;
+        const uint32_t expect1 = 1u * scene::kModelExpansionGroupBucketSlotsPerPass + 100u;
 
         if (EntityBaseAt(t, 0, 7) != expect0 || EntityBaseAt(t, 1, 7) != expect1)
         {
@@ -66,7 +66,7 @@ int main()
         // 只清本 pass 那半块，另一 pass 不受影响
         t.ResetPassEntityBases(0);
 
-        if (EntityBaseAt(t, 0, 7) != graph::kModelExpansionInvalidBucketBase)
+        if (EntityBaseAt(t, 0, 7) != scene::kModelExpansionInvalidBucketBase)
         {
             GLogError(u8"ModelGroupRoutingTables: ResetPassEntityBases 必须清掉本 pass 的登记");
             return 4;
@@ -86,8 +86,8 @@ int main()
         t.Create();
 
         // 二级表：分配不重叠，且初始为哨兵
-        uint32_t off_a = graph::kModelExpansionInvalidBucketBase;
-        uint32_t off_b = graph::kModelExpansionInvalidBucketBase;
+        uint32_t off_a = scene::kModelExpansionInvalidBucketBase;
+        uint32_t off_b = scene::kModelExpansionInvalidBucketBase;
 
         if (!t.AllocateGroupSlots(0, 3, off_a) || !t.AllocateGroupSlots(0, 2, off_b))
         {
@@ -101,8 +101,8 @@ int main()
             return 7;
         }
 
-        if (GroupBaseAt(t, 0, off_a, 0) != graph::kModelExpansionInvalidBucketBase
-         || GroupBaseAt(t, 0, off_b, 1) != graph::kModelExpansionInvalidBucketBase)
+        if (GroupBaseAt(t, 0, off_a, 0) != scene::kModelExpansionInvalidBucketBase
+         || GroupBaseAt(t, 0, off_b, 1) != scene::kModelExpansionInvalidBucketBase)
         {
             GLogError(u8"ModelGroupRoutingTables: 新分配的槽必须是哨兵");
             return 8;
@@ -118,13 +118,13 @@ int main()
         }
 
         // 另一个 pass 的同偏移槽必须仍是哨兵（分区隔离）
-        if (GroupBaseAt(t, 1, off_a, 2) != graph::kModelExpansionInvalidBucketBase)
+        if (GroupBaseAt(t, 1, off_a, 2) != scene::kModelExpansionInvalidBucketBase)
         {
             GLogError(u8"ModelGroupRoutingTables: 组路由必须按 pass 隔离");
             return 10;
         }
 
-        const auto &route = t.GroupRouteData()[size_t(0) * graph::kModelExpansionGroupBucketSlotsPerPass
+        const auto &route = t.GroupRouteData()[size_t(0) * scene::kModelExpansionGroupBucketSlotsPerPass
                                                + off_a + 2];
         if (route.y != 9u || route.z != 11u || route.w != 1u)
         {
@@ -140,7 +140,7 @@ int main()
         t.Create();
 
         // 容量边界：恰好填满成功，再多一个必须失败（fail-fast，不静默截断）
-        const uint32_t full = graph::kModelExpansionGroupBucketSlotsPerPass;
+        const uint32_t full = scene::kModelExpansionGroupBucketSlotsPerPass;
         uint32_t off = 0;
         if (!t.AllocateGroupSlots(0, full, off) || off != 0u)
         {
@@ -155,7 +155,7 @@ int main()
             return 13;
         }
 
-        if (over != graph::kModelExpansionInvalidBucketBase)
+        if (over != scene::kModelExpansionInvalidBucketBase)
         {
             GLogError(u8"ModelGroupRoutingTables: 分配失败必须回写哨兵偏移");
             return 14;
@@ -178,11 +178,11 @@ int main()
 
         // 越界 pass / 越界实体：静默丢弃，不得踩内存
         t.SetEntityGroupOffset(kPasses, 0, 1);
-        t.SetEntityGroupOffset(0, graph::kModelExpansionBucketBaseRowsPerPass, 1);
-        t.SetEntityGroupOffset(0, 0, graph::kModelExpansionGroupBucketSlotsPerPass);
+        t.SetEntityGroupOffset(0, scene::kModelExpansionBucketBaseRowsPerPass, 1);
+        t.SetEntityGroupOffset(0, 0, scene::kModelExpansionGroupBucketSlotsPerPass);
 
         for (uint32_t p = 0; p < kPasses; ++p)
-            if (EntityBaseAt(t, p, 0) != graph::kModelExpansionInvalidBucketBase)
+            if (EntityBaseAt(t, p, 0) != scene::kModelExpansionInvalidBucketBase)
             {
                 GLogError(u8"ModelGroupRoutingTables: 越界写入必须被丢弃");
                 return 16;

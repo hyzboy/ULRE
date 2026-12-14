@@ -24,7 +24,7 @@ namespace hgl::shader::contract
     /// 改走 BDA（地址进 `global_addresses`，基址经 `pc_root.addr_global_addresses` 下发）
     /// ⇒ 唯一集合就是 Bindless，集号收敛为 0。
     ///
-    /// 必须与 `hgl::graph::DescriptorSetType::Bindless` 相等
+    /// 必须与 `hgl::vk::DescriptorSetType::Bindless` 相等
     ///（由 `ShaderConstantsParity.gen.h` 的 `static_assert` 守住）。
     enum class HGL_SHADER_ENUM DescriptorSetId : int
     {

@@ -6,10 +6,12 @@
 // ============================================================================
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/MaterialDomain.h>
 #include <hgl/common/TextureSamplerTypeDef.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     namespace generated
     {
@@ -147,4 +149,4 @@ namespace hgl::graph::mtl
         }
 
     } // namespace generated
-} // namespace hgl::graph::mtl
+} // namespace hgl::mtl

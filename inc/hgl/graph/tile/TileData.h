@@ -1,12 +1,16 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/type/ActiveDataManager.h>
 #include<hgl/graph/data/BitmapData.h>
 #include<hgl/graph/data/ImageRegion.h>
 #include<hgl/graph/tile/TileObject.h>
 #include<hgl/vk/VKTexture.h>
 
-namespace hgl::graph
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene
 {
     class TextureManager;
 
@@ -75,4 +79,4 @@ namespace hgl::graph
         bool Delete(TileObject *);                                                                                  ///<删除一个Tile
         void Clear();                                                                                               ///<清除Tile数据
     };//class TileData
-}//namespace hgl::graph
+}//namespace hgl::scene

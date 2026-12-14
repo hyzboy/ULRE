@@ -10,6 +10,7 @@
 #include<hgl/vk/VKStruct.h>
 #include<hgl/vk/VKRenderbufferInfo.h>
 #include<cstring>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
 inline bool operator==(const VkAttachmentReference& lhs, const VkAttachmentReference& rhs)
 {
@@ -70,7 +71,7 @@ inline bool operator==(const VkPipelineShaderStageCreateInfo& lhs, const VkPipel
            strcmp(lhs.pName, rhs.pName) == 0;
 }
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 #ifndef VK_DESCRIPTOR_TYPE_BEGIN_RANGE
 constexpr size_t VK_DESCRIPTOR_TYPE_BEGIN_RANGE=VK_DESCRIPTOR_TYPE_SAMPLER;
@@ -111,7 +112,6 @@ class SwapchainRenderTarget;
 /// 新代码请用 OffscreenRenderTarget；此别名保留一个版本周期后移除。
 using RenderTarget = OffscreenRenderTarget;
 
-struct CopyBufferToImageInfo;
 
 class Texture;
 class Texture1D;
@@ -128,8 +128,6 @@ class DeviceMemory;
 class DeviceBuffer;
 struct DeviceBufferData;
 
-struct GeometryDataBuffer;
-struct GeometryDrawRange;
 
 class VertexAttribBuffer;
 using VAB=VertexAttribBuffer;
@@ -250,10 +248,7 @@ struct VAConfig;
 struct VertexInputFormat;
 using VIF=VertexInputFormat;
 
-class GeometryData;
-class Geometry;
 
-class VertexDataManager;
 using VDM=VertexDataManager;
 
 class IndirectDrawBuffer;
@@ -318,4 +313,6 @@ inline void copy(VkExtent3D &e3d,const VkExtent2D &e2d,const uint32 depth=1)
     e3d.depth   =depth;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

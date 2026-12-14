@@ -1,6 +1,10 @@
 #include<hgl/mtl/MaterialTextureProjection.h>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+
+
+namespace hgl::mtl
 {
     namespace
     {
@@ -142,4 +146,4 @@ namespace hgl::graph::mtl
 
         return "Unknown";
     }
-}// namespace hgl::graph::mtl
+}// namespace hgl::mtl

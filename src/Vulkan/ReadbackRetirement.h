@@ -31,8 +31,9 @@
 #include <hgl/vk/ResourceIdentity.h>
 #include <hgl/vk/ResourceUseIndex.h>
 #include <hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     /**
      * 读回命令登记源资源 Read 用途（L3-1b）。

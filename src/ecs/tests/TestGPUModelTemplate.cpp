@@ -37,10 +37,12 @@
 #include <hgl/type/ValueArray.h>
 #include "../systems/render/collect/RenderCollectInternal.h"
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace
 {
     using namespace hgl;
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     int g_failed = 0;
 
@@ -57,8 +59,8 @@ namespace
 
     bool TestTemplateGroupFormatFallback()
     {
-        graph::GeometryVertexFormat format;
-        const graph::GeometryVertexFormat *resolved = &format;
+        scene::GeometryVertexFormat format;
+        const scene::GeometryVertexFormat *resolved = &format;
         ValueArray<uint32_t> slots;
         slots.Add(123u);
 
@@ -73,7 +75,7 @@ namespace
 
     bool TestTaskStageContext()
     {
-        using namespace hgl::graph::mtl;
+        using namespace hgl::mtl;
         const uint32_t stages = uint32_t(ShaderStage::Task)
                               | uint32_t(ShaderStage::Mesh)
                               | uint32_t(ShaderStage::Fragment);
@@ -818,9 +820,9 @@ namespace
 
         // BDA：两个池地址都是**全局**（不是 per-world），展开侧才能跨世界只读。
         static const char *const kTplAddrTokens[] =
-            { "addr_model_template_pool", "GetGPUBase(GlobalSSBOType::ModelTemplatePool)" };
+            { "addr_model_template_pool", "GetGPUBase(::hgl::scene::GlobalSSBOType::ModelTemplatePool)" };
         static const char *const kPartAddrTokens[] =
-            { "addr_model_part_pool", "GetGPUBase(GlobalSSBOType::ModelPartPool)" };
+            { "addr_model_part_pool", "GetGPUBase(::hgl::scene::GlobalSSBOType::ModelPartPool)" };
 
         static const char *const kMeshletPoolTokens[] =
         {
@@ -831,10 +833,10 @@ namespace
         };
         static const char *const kMeshletAddressTokens[] =
         {
-            "addr_meshlet_descriptor_pool", "GetGPUBase(GlobalSSBOType::MeshletDescriptorPool)",
-            "addr_meshlet_bounds_pool", "GetGPUBase(GlobalSSBOType::MeshletBoundsPool)",
-            "addr_meshlet_vertex_pool", "GetGPUBase(GlobalSSBOType::MeshletVertexPool)",
-            "addr_meshlet_triangle_pool", "GetGPUBase(GlobalSSBOType::MeshletTrianglePool)"
+            "addr_meshlet_descriptor_pool", "GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletDescriptorPool)",
+            "addr_meshlet_bounds_pool", "GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletBoundsPool)",
+            "addr_meshlet_vertex_pool", "GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletVertexPool)",
+            "addr_meshlet_triangle_pool", "GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletTrianglePool)"
         };
 
         const bool tpl_pool  = ContainsInOrder(registry_src, kTplPoolTokens,  4);
@@ -847,14 +849,14 @@ namespace
             registry_src, kMeshletAddressTokens, sizeof(kMeshletAddressTokens) / sizeof(kMeshletAddressTokens[0]));
         static const char *const kMeshletUploadTokens[] =
         {
-            "AcquireRowRange(GlobalSSBOType::MeshletDescriptorPool",
-            "AcquireRowRange(GlobalSSBOType::MeshletBoundsPool",
-            "AcquireRowRange(GlobalSSBOType::MeshletVertexPool",
-            "AcquireRowRange(GlobalSSBOType::MeshletTrianglePool",
-            "WriteRowRange(GlobalSSBOType::MeshletDescriptorPool",
-            "WriteRowRange(GlobalSSBOType::MeshletBoundsPool",
-            "WriteRowRange(GlobalSSBOType::MeshletVertexPool",
-            "WriteRowRange(GlobalSSBOType::MeshletTrianglePool"
+            "AcquireRowRange(::hgl::scene::GlobalSSBOType::MeshletDescriptorPool",
+            "AcquireRowRange(::hgl::scene::GlobalSSBOType::MeshletBoundsPool",
+            "AcquireRowRange(::hgl::scene::GlobalSSBOType::MeshletVertexPool",
+            "AcquireRowRange(::hgl::scene::GlobalSSBOType::MeshletTrianglePool",
+            "WriteRowRange(::hgl::scene::GlobalSSBOType::MeshletDescriptorPool",
+            "WriteRowRange(::hgl::scene::GlobalSSBOType::MeshletBoundsPool",
+            "WriteRowRange(::hgl::scene::GlobalSSBOType::MeshletVertexPool",
+            "WriteRowRange(::hgl::scene::GlobalSSBOType::MeshletTrianglePool"
         };
         const bool meshlet_uploads = ContainsInOrder(
             geometry_src, kMeshletUploadTokens,

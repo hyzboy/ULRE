@@ -3,7 +3,7 @@
 #include<hgl/graph/font/MonoBitmapFontSource.h>
 #include<hgl/log/Log.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     // ── 进程级默认注册表 ────────────────────────────────────────────────────
     //
@@ -554,4 +554,4 @@ namespace hgl::graph
         // `domain_bound` 保持 true：下次 `EnsureDomain` 会识别到已关闭域并重建存储。
         return true;
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include<hgl/CoreType.h>
 #include<hgl/mtl/DebugViewMode.h>
 
@@ -15,13 +17,13 @@ namespace hgl::ecs
     {
     public:
         /// 任意线程：登记期望模式。返回 false = 模式未知（未做任何改动）。
-        static bool RequestMode(graph::mtl::DebugViewMode mode);
+        static bool RequestMode(::hgl::mtl::DebugViewMode mode);
 
         /// 任意线程：当前登记的模式。
-        static graph::mtl::DebugViewMode GetRequestedMode();
+        static ::hgl::mtl::DebugViewMode GetRequestedMode();
 
         /// 最近成功提交的离屏视图模式。
-        static graph::mtl::DebugViewMode GetAppliedMode();
+        static ::hgl::mtl::DebugViewMode GetAppliedMode();
 
         /// 兼容旧调用：不再修改世界；离屏绘制由帧调度自动执行，恒返回 false。
         static bool Apply(ECSContext *world);

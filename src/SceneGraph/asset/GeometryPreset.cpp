@@ -5,7 +5,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/utf.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     GeometryPresetLibrary::GeometryPresetLibrary()
         :root(OS_TEXT("res/geo/presets"))
@@ -96,4 +96,4 @@ namespace hgl::graph
 
         return geo;
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -3,5 +3,5 @@
 #include<hgl/graph/module/TextureManager.h>
 #include<hgl/graph/module/SwapchainModule.h>
 
-namespace hgl::graph{
-}//namespace hgl::graph
+namespace hgl::scene{
+}//namespace hgl::scene

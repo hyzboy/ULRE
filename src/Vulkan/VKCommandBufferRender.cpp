@@ -12,10 +12,13 @@
 #endif
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugCaptureQueue.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
+
+#include<hgl/mtl/MtlCompat.h>
 #endif
 
 
-namespace hgl::graph
+namespace hgl::vk
 {
 RenderCmdBuffer::RenderCmdBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb):VulkanCmdBuffer(attr,cb)
 {
@@ -228,7 +231,7 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
         // dynamic rendering 下 color/depth 的 clear 值分别从 clear_values[0..color_count) 与 [color_count] 取
     }
 
-    // 深度清屏值：本引擎为 **Reversed-Z**——`mtl::PipelineConfig::depth_compare_op`
+    // 深度清屏值：本引擎为 **Reversed-Z**——`::hgl::mtl::PipelineConfig::depth_compare_op`
     // 默认 VK_COMPARE_OP_GREATER_OR_EQUAL，`Camera::use_reversed_z` 默认 true，
     // 投影走 MakeInfiniteReversedZProj（近平面 1.0 / 远平面 0.0）。
     // 因此深度附件必须清 **0.0f**（远平面）。清 1.0f 会让 GREATER_OR_EQUAL 拒绝
@@ -499,7 +502,7 @@ void RenderCmdBuffer::EndRenderingPresent(IRenderTarget *rt)
     EndRegion();    // sampled transition
 }
 
-void RenderCmdBuffer::ApplyPipelineState(const mtl::MaterialPipelineConfig &config)
+void RenderCmdBuffer::ApplyPipelineState(const ::hgl::mtl::MaterialPipelineConfig &config)
 {
     // EDS 1/2/3 动态状态应用（与 Resolver 的 pDynamicState 列表一一对应）：
     // pipeline 只保留 shader 部分，材质渲染状态全部在渲染侧设置。
@@ -620,4 +623,4 @@ void RenderCmdBuffer::DrawMeshTasksIndirectCount(VkBuffer buffer,VkDeviceSize of
     dev_attr->cmd_draw_mesh_tasks_indirect_count(cmd_buf,buffer,offset,countBuffer,countBufferOffset,maxDrawCount,stride);
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

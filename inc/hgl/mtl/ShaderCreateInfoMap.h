@@ -1,13 +1,15 @@
 ﻿#pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include<cstdint>
 #include <hgl/common/ShaderStageDef.h>
 #include <hgl/mtl/ShaderCreateInfo.h>
 #include <hgl/type/ManagedArray.h>
 
-namespace hgl{namespace graph{namespace mtl{
+namespace hgl{namespace mtl{
 class ShaderCreateInfoMap
 {
     hgl::ManagedArray<ShaderCreateInfo> stages;
@@ -51,4 +53,4 @@ public:
         return nullptr;
     }
 };
-}}}//namespace hgl::graph::mtl
+}}//namespace hgl::mtl

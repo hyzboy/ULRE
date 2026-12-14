@@ -5,8 +5,9 @@
 #include <hgl/vk/VKSampler.h>
 #include <hgl/log/Log.h>
 #include <cstring>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
 
 bool BindlessTextureManager::InitDescriptorBuffer()
@@ -787,4 +788,4 @@ void BindlessTextureManager::BindToCmd(VkCommandBuffer cmd,
     BindOffsetToCmd(cmd, pipeline_layout, set_index, 0, bind_point);
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

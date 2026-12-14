@@ -14,14 +14,18 @@
 #include <hgl/common/DebugChannel.h>
 #include <hgl/log/Log.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace hgl::ecs
 {
     using namespace hgl::ecs::detail::render_collect;
 
     namespace
     {
-        const graph::mtl::RecipeTextureBinding *FindRecipeTextureBinding(
-            const graph::mtl::MaterialRecipe &recipe,
+        const ::hgl::mtl::RecipeTextureBinding *FindRecipeTextureBinding(
+            const ::hgl::mtl::MaterialRecipe &recipe,
             const auto &texture_name) noexcept
         {
             for (const auto &binding : recipe.textures)
@@ -35,9 +39,9 @@ namespace hgl::ecs
     }
 
     bool detail::render_collect::ValidateMaterialRecipeForRuntime(
-        const graph::mtl::MaterialRecipe &recipe,
-        const graph::ShaderProgram *material_program,
-        const graph::mtl::ResolvedMaterial &definition,
+        const ::hgl::mtl::MaterialRecipe &recipe,
+        const vk::ShaderProgram *material_program,
+        const ::hgl::mtl::ResolvedMaterial &definition,
         const char *owner_name)
     {
         if (!material_program)
@@ -46,7 +50,7 @@ namespace hgl::ecs
         for (size_t i = 0; i < recipe.textures.size(); ++i)
         {
             const auto &binding = recipe.textures[i];
-            if (!graph::mtl::IsValidMaterialTextureName(
+            if (!::hgl::mtl::IsValidMaterialTextureName(
                     binding.texture_name))
             {
                 GLogError(
@@ -79,7 +83,7 @@ namespace hgl::ecs
             }
 
             const int declaration_index =
-                graph::mtl::FindMaterialTextureDeclaration(
+                ::hgl::mtl::FindMaterialTextureDeclaration(
                     definition,
                     binding.texture_name);
             if (!definition.texture_declarations.empty()
@@ -99,7 +103,7 @@ namespace hgl::ecs
                     definition.texture_declarations[
                         static_cast<size_t>(declaration_index)];
                 if (binding.array_layer != 0
-                 && !graph::mtl::IsMaterialTextureArraySampler(
+                 && !::hgl::mtl::IsMaterialTextureArraySampler(
                         declaration.sampler_type))
                 {
                     GLogError(
@@ -194,13 +198,13 @@ namespace hgl::ecs
         bool PrepareActivePlanResources(
             ECSContext *world,
             Entity *primitive_comp,
-            graph::ShaderProgram *material_program,
-            const graph::mtl::MaterialRecipe &active_recipe)
+            vk::ShaderProgram *material_program,
+            const ::hgl::mtl::MaterialRecipe &active_recipe)
         {
             if (!world || !primitive_comp || !material_program)
                 return false;
 
-            graph::mtl::ResolvedMaterial definition{};
+            ::hgl::mtl::ResolvedMaterial definition{};
             if (!ResolveResolvedMaterial(active_recipe, definition)
              || !ValidateMaterialRecipeForRuntime(
                     active_recipe,
@@ -216,7 +220,7 @@ namespace hgl::ecs
                 : world->Environment().GetGraphicsContext();
             auto *bindless_mgr = graphics_context
                 ? graphics_context->
-                    GetManager<graph::BindlessTextureManager>()
+                    GetManager<vk::BindlessTextureManager>()
                 : nullptr;
             // T3a：材质绑定只存句柄；指针必须现场借用，这里取一次管理器供整段使用。
             auto *texture_manager = graphics_context
@@ -243,13 +247,13 @@ namespace hgl::ecs
                 // 未就绪的句柄（只有文件名 / RT 尚未出图）不该走到这里 —— `CanRender` 会先把图元
                 // 拦下；走到这里说明就绪判定与收集判定脱节，直接报错更容易定位。
                 // 采样器不参与判据：Bindless 预设（`contract/sampler.toml` → `samplers[]`）统一管理。
-                const graph::TextureAsset *binding_asset =
+                const scene::TextureAsset *binding_asset =
                     resource
                     ? resource->Borrow(texture_manager)
                     : (texture_manager && binding.texture.IsValid()
                         ? texture_manager->ResolveTextureAsset(binding.texture)
                         : nullptr);
-                graph::Texture *resource_texture =
+                vk::Texture *resource_texture =
                     (binding_asset && binding_asset->IsReady())
                     ? binding_asset->GetTexture()
                     : nullptr;
@@ -345,7 +349,7 @@ namespace hgl::ecs
 
         const MaterialVariantTable *variants = world->RenderData().Variants();
         const MaterialVariantRecord *variant = variants ? variants->Get(row->forward_variant) : nullptr;
-        graph::ShaderProgram *material_program = variant ? variant->program : nullptr;
+        vk::ShaderProgram *material_program = variant ? variant->program : nullptr;
 
         if (!material_program
          || !material_program->RequiresRecipeRuntimeRows())
@@ -358,9 +362,9 @@ namespace hgl::ecs
 
         // Consume the normalized, program-resolved recipe directly. It is
         // the source for both texture references and BDA material rows.
-        const graph::mtl::MaterialRecipe &effective_recipe =
+        const ::hgl::mtl::MaterialRecipe &effective_recipe =
             row->cached_effective_recipe;
-        const graph::mtl::MaterialRecipe &material_binding_recipe =
+        const ::hgl::mtl::MaterialRecipe &material_binding_recipe =
             row->cached_effective_recipe;
         if (row->cached_effective_recipe_hash == 0)
         {
@@ -406,7 +410,7 @@ namespace hgl::ecs
                 auto *material_domain = graphics_context
                     ? graphics_context->GetGlobalSSBOBufferRegistry()
                     : nullptr;
-                graph::GlobalRowBufferInfo material_buffer{};
+                scene::GlobalRowBufferInfo material_buffer{};
                 if (!material_domain
                  || !material_domain->TryGetRowBuffer(
                         asset_binding.ssbo_id,
@@ -475,13 +479,13 @@ namespace hgl::ecs
             ? texture_graphics_context->GetTextureManager()
             : nullptr;
 
-        graph::mtl::ResolvedMaterial texture_definition{};
-        graph::mtl::MaterialTextureReferenceLayout texture_layout{};
+        ::hgl::mtl::ResolvedMaterial texture_definition{};
+        ::hgl::mtl::MaterialTextureReferenceLayout texture_layout{};
         const bool has_texture_definition =
             ResolveResolvedMaterial(effective_recipe, texture_definition);
 
         if (!has_texture_definition
-         || !graph::mtl::BuildMaterialTextureReferenceLayout(
+         || !::hgl::mtl::BuildMaterialTextureReferenceLayout(
                 texture_definition,
                 texture_layout))
         {
@@ -502,11 +506,11 @@ namespace hgl::ecs
             world->Environment().GetGraphicsSubmitSerial();
 
         const uint64_t retire_epoch =
-            graph::MaterialTextureConfigurationRetireEpoch(graphics_submit_serial);
+            scene::MaterialTextureConfigurationRetireEpoch(graphics_submit_serial);
 
         if (texture_layout.HasReferences())
         {
-            ValueArray<graph::mtl::MaterialTextureReference> references;
+            ValueArray<::hgl::mtl::MaterialTextureReference> references;
             references.Resize(static_cast<int>(texture_layout.reference_count));
             for (int i = 0; i < references.GetCount(); ++i)
                 references[i] = {};
@@ -517,7 +521,7 @@ namespace hgl::ecs
             {
                 const auto &declaration =
                     texture_definition.texture_declarations[declaration_index];
-                const graph::mtl::RecipeTextureBinding *recipe_binding = nullptr;
+                const ::hgl::mtl::RecipeTextureBinding *recipe_binding = nullptr;
                 for (const auto &candidate : material_binding_recipe.textures)
                 {
                     if (candidate.texture_name == declaration.name)
@@ -541,7 +545,7 @@ namespace hgl::ecs
                 }
 
                 if (recipe_binding->array_layer != 0
-                 && !graph::mtl::IsMaterialTextureArraySampler(
+                 && !::hgl::mtl::IsMaterialTextureArraySampler(
                         declaration.sampler_type))
                 {
                     GLogError(
@@ -568,7 +572,7 @@ namespace hgl::ecs
                             ? material_data->GetTextureResource(declaration.name)
                             : nullptr;
                         // T3a：两条来源都只存句柄，指针现场借用。
-                        const graph::TextureAsset *fallback_asset =
+                        const scene::TextureAsset *fallback_asset =
                             authoring
                             ? authoring->Borrow(texture_manager)
                             : (texture_manager && recipe_binding->texture.IsValid()
@@ -591,7 +595,7 @@ namespace hgl::ecs
                     // 若照样硬失败，一个坏文件就会让整个图元永远进不了收集（画面里静默少一块）。
                     // 这里改为留句柄 0 —— shader 侧 `SampleOptional()` / `if (handle == 0u)`
                     // 会取 fallback（白基色、未扰动法线），图元照常画出来。
-                    const graph::TextureAsset *slot_asset =
+                    const scene::TextureAsset *slot_asset =
                         (texture_manager && recipe_binding->texture.IsValid())
                         ? texture_manager->ResolveTextureAsset(recipe_binding->texture)
                         : nullptr;
@@ -647,7 +651,7 @@ namespace hgl::ecs
             }
 
             const uint64_t pool_key =
-                graph::MaterialTextureReferencePool::MakePoolKey(
+                scene::MaterialTextureReferencePool::MakePoolKey(
                     texture_definition,
                     texture_layout);
             const auto old_allocation =
@@ -665,7 +669,7 @@ namespace hgl::ecs
              && row->material_texture_configuration_hash
                     == reference_configuration_hash;
 
-            graph::MaterialTextureConfigurationAllocation new_allocation =
+            scene::MaterialTextureConfigurationAllocation new_allocation =
                 old_allocation;
             if (!can_reuse)
             {

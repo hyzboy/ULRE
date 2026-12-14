@@ -2,7 +2,7 @@
 
 #include <hgl/ecs/support/cull/HZBDiagnosticHistoryGate.h>
 
-namespace hgl::ecs::hzb_evidence
+namespace hgl::ecs::generated
 {
     /// 本文件由 `tools/hzb-acceptance/update_production_evidence.py` 自动生成，禁止手改。
     /// 门禁：五项证据全绿才允许 `SelectDefaultHZBMode` 切两阶段；否则全 false ⇒ Single。
@@ -20,4 +20,4 @@ namespace hgl::ecs::hzb_evidence
         /* dynamic_recovery_valid   */ false,
         /* performance_gain_valid   */ false,
     };
-}//namespace hgl::ecs::hzb_evidence
+}//namespace hgl::ecs::generated

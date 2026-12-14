@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 /**
  * 材质数据块规约（`*.material_data.toml` 的字段契约真源）。
  *
@@ -48,7 +50,7 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
      * 一行材质数据的**授权形态**（四种内容行的并集）。
@@ -122,7 +124,7 @@ namespace hgl::graph
         AnsiString name;                                            ///<块名（注册表去重 / 诊断）
 
         HGL_PROPERTY(EditAnywhere, Category = "Block")
-        GlobalSSBOType target = GlobalSSBOType::PBRSurface;         ///<内容行类型（决定行宽与物理布局）
+        ::hgl::scene::GlobalSSBOType target = ::hgl::scene::GlobalSSBOType::PBRSurface;         ///<内容行类型（决定行宽与物理布局）
 
         HGL_PROPERTY(EditAnywhere, Category = "Block")
         ValueArray<MaterialDataRowSpec> rows;                       ///<行数据（顺序即池内行序）
@@ -130,4 +132,4 @@ namespace hgl::graph
         HGL_PROPERTY(EditAnywhere, Category = "Block")
         AnsiString id;                                              ///<持久资产身份；旧资产可以为空
     };
-}//namespace hgl::graph
+}//namespace hgl::scene

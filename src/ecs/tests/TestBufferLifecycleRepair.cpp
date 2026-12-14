@@ -22,10 +22,12 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
-using namespace hgl;
-using namespace hgl::graph;
 
-namespace hgl::graph
+
+using namespace hgl;
+using namespace hgl::scene;
+
+namespace hgl::scene
 {
     /// 测试访问器：只用于构造/析构模块并走生产的「发布前登记」事务。
     struct BufferManagerTestAccess

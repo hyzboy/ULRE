@@ -1,12 +1,14 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/GlslModule.h>
 #include <hgl/type/String.h>
 #include <hgl/type/StringList.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/ValueArray.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /**
      * Parse result of a GLSL code-module file header metadata block.

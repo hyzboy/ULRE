@@ -5,7 +5,9 @@
 #include<hgl/log/Log.h>
 #include<hgl/vk/VKQueue.h>
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 
 GRAPH_MODULE_CONSTRUCT(GeometryManager){}
 
@@ -138,4 +140,4 @@ void GeometryManager::PumpRetiredRanges()
     CollectRetiredRanges(retire_clock_queue_->GetProvenCompletedSerial());
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

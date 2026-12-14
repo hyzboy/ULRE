@@ -12,6 +12,8 @@
 #include<hgl/Macro.h>
 #include<hgl/log/Log.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace hgl::ecs
 {
     void GeometryData::InvalidateOwnerRuntimePipeline()
@@ -47,7 +49,7 @@ namespace hgl::ecs
             context->MarkTopologyChanged(TopologyChange::GeometryBinding);
     }
 
-    void GeometryData::SetPrimitiveAsset(const hgl::graph::PrimitiveAsset *asset)
+    void GeometryData::SetPrimitiveAsset(const hgl::scene::PrimitiveAsset *asset)
     {
         // 统一入口：先判断它是不是注册表资产 —— 是则升级为句柄，否则按内联资产借用。
         hgl::PrimitiveHandle handle;
@@ -100,7 +102,7 @@ namespace hgl::ecs
          && (!handle.IsValid() || primitive_share.IsValid()))
             return;
 
-        hgl::graph::PrimitiveAssetRegistry *registry = nullptr;
+        hgl::scene::PrimitiveAssetRegistry *registry = nullptr;
 
         if (handle.IsValid())
         {
@@ -164,7 +166,7 @@ namespace hgl::ecs
         return PrimitiveAssetView(inline_asset);
     }
 
-    void GeometryData::SetPrimitiveVariantPurpose(const hgl::graph::PrimitiveVariantPurpose purpose)
+    void GeometryData::SetPrimitiveVariantPurpose(const hgl::scene::PrimitiveVariantPurpose purpose)
     {
         if (primitiveVariantPurpose == purpose)
             return;
@@ -204,10 +206,10 @@ namespace hgl::ecs
         context->MarkTopologyChanged(TopologyChange::GeometryBinding);
     }
 
-    const hgl::graph::mtl::MaterialRecipe *GeometryData::GetAssetMaterialRecipe() const
+    const hgl::mtl::MaterialRecipe *GeometryData::GetAssetMaterialRecipe() const
     {
         const auto view = BorrowPrimitiveAsset();
-        const hgl::graph::PrimitiveAsset *asset = view.Get();
+        const hgl::scene::PrimitiveAsset *asset = view.Get();
         if (!asset)
             return nullptr;
 
@@ -240,7 +242,7 @@ namespace hgl::ecs
     bool GeometryData::GetLocalAABB(hgl::math::AABB& outAABB) const
     {
         const auto view = BorrowPrimitiveAsset();
-        const hgl::graph::PrimitiveAsset *asset = view.Get();
+        const hgl::scene::PrimitiveAsset *asset = view.Get();
         if (!asset || !asset->GetGeometry())
             return false;
 
@@ -252,7 +254,7 @@ namespace hgl::ecs
     uint32_t GeometryData::GetGeometryID() const
     {
         const auto view = BorrowPrimitiveAsset();
-        const hgl::graph::PrimitiveAsset *asset = view.Get();
+        const hgl::scene::PrimitiveAsset *asset = view.Get();
         if (!asset || !asset->GetGeometry())
             return 0;
 
@@ -264,7 +266,7 @@ namespace hgl::ecs
     float GeometryData::GetBoundingRadius() const
     {
         const auto view = BorrowPrimitiveAsset();
-        const hgl::graph::PrimitiveAsset *asset = view.Get();
+        const hgl::scene::PrimitiveAsset *asset = view.Get();
         if (!asset || !asset->GetGeometry())
             return 0.0f;
 

@@ -27,8 +27,9 @@
 #include <hgl/vk/VKSubmissionToken.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/sync/Atomic.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     using hgl::ValueArray;
 
@@ -545,4 +546,6 @@ namespace hgl::graph
             return true;
         }
     };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

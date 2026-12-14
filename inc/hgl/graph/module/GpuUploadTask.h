@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/vk/VK.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/type/String.h>
@@ -11,12 +13,12 @@
 #include <hgl/vk/VKSemaphore.h>
 #include <hgl/vk/VKFence.h>
 #include<hgl/vk/VKFrameSubmission.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    class Texture;
-    class BufferOwner;
-    class TextureCmdBuffer;
+
+
 
     enum class UploadPriority : uint8_t
     {
@@ -67,8 +69,6 @@ namespace hgl::graph
             return src_offset == o.src_offset && dst_offset == o.dst_offset && size == o.size;
         }
     };
-
-    class Fence;
 
     /**
      * 通用 GPU 异步上传任务描述。

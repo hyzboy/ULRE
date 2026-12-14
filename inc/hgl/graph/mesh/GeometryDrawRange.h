@@ -1,9 +1,11 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/vk/VK.h>
 #include<compare>
 
-namespace hgl::graph{
+namespace hgl::scene{
 /**
 * 网格绘制范围数据
 * 用于描述渲染时可绘制的顶点/索引范围，以及缓冲区中数据容量
@@ -50,4 +52,4 @@ public:
 
     bool operator==(const GeometryDrawRange &other) const = default;
 };
-}//namespace hgl::graph
+}//namespace hgl::scene

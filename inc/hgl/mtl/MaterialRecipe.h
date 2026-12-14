@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/VertexShaderNodeConfig.h>
 #include <hgl/mtl/MaterialDomain.h>
 #include <hgl/mtl/PipelineConfig.h>
@@ -28,7 +30,7 @@
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/graph/asset/TextureAsset.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     constexpr const char DefaultMaterialPrivateDataName[] = "mtl_private_data";
 
@@ -186,8 +188,8 @@ namespace hgl::graph::mtl
         std::string domain_name;
 
         // Part-B: 材质私有数据 SSBO（单一声明，名字为 DefaultMaterialPrivateDataName）。
-        // GlobalSSBOType：统一的全局 SSBO 池类型（材质表面字段与 MeshDrawParams 共用）。
-        GlobalSSBOType material_private_data = GlobalSSBOType::PBRSurface;
+        // ::hgl::scene::GlobalSSBOType：统一的全局 SSBO 池类型（材质表面字段与 MeshDrawParams 共用）。
+        ::hgl::scene::GlobalSSBOType material_private_data = ::hgl::scene::GlobalSSBOType::PBRSurface;
 
         // Part-B0: 表面领域（Fixed-Code Domain Shaders）。
         // `domain = "StandardOpaque"` → 解析期按领域契约校验顶点语义与纹理槽
@@ -608,7 +610,7 @@ namespace hgl::graph::mtl
         MaterialRenderStateOverrides render_state_overrides;
 
         std::vector<RecipeTextureBinding> textures; // 所有纹理语义绑定
-        GlobalSSBOBinding material_ssbo_binding; // 可选的唯一材质数据运行时绑定
+        ::hgl::scene::GlobalSSBOBinding material_ssbo_binding; // 可选的唯一材质数据运行时绑定
 
         // A7b：本配方是否是**回退（错误）材质** —— 种类与根颜色同属配方身份。
         // `None` = 正常配方；非 None 由 `kFallbackMaterialRules`（本文件）唯一决定
@@ -641,7 +643,7 @@ namespace hgl::graph::mtl
          */
         bool AddTexture(const std::string &texture_name,
                         hgl::TextureHandle texture,
-                        const hgl::graph::TextureAsset *borrowed_asset,
+                        const hgl::scene::TextureAsset *borrowed_asset,
                         bool required = true,
                         uint32_t array_layer = 0);
     };
@@ -721,11 +723,11 @@ namespace hgl::graph::mtl
         return true;
     }
 
-    inline GlobalSSBOType ResolveRecipeSSBOType(
+    inline ::hgl::scene::GlobalSSBOType ResolveRecipeSSBOType(
         const MaterialRecipe &recipe,
-        const GlobalSSBOType authored_type) noexcept
+        const ::hgl::scene::GlobalSSBOType authored_type) noexcept
     {
-        if (authored_type != GlobalSSBOType::PBRSurface)
+        if (authored_type != ::hgl::scene::GlobalSSBOType::PBRSurface)
             return authored_type;
 
         if (recipe.material_ssbo_binding.IsValid())
@@ -776,7 +778,7 @@ namespace hgl::graph::mtl
 
     inline bool MaterialRecipe::AddTexture(const std::string &texture_name,
                                            const hgl::TextureHandle texture,
-                                           const hgl::graph::TextureAsset *borrowed_asset,
+                                           const hgl::scene::TextureAsset *borrowed_asset,
                                            const bool required,
                                            const uint32_t array_layer)
     {

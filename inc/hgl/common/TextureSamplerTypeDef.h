@@ -3,6 +3,8 @@
 #include <hgl/type/EnumUtil.h>
 #include <hgl/type/StrChar.h>
 
+#include<hgl/vk/VkFwd.h>
+
 namespace hgl::graph
 {
     enum class TextureType:uint8

@@ -4,7 +4,8 @@
 #include<hgl/log/Log.h>
 #include<cstdint>
 #include<cassert>
-namespace hgl::graph{
+#include<hgl/vk/VkCompatGraphTypes.h>
+namespace hgl::vk{
 
 const VkDeviceSize VulkanDevice::GetUBOAlign   (){return attr->physical_device->GetUBOAlign();}
 const VkDeviceSize VulkanDevice::GetSSBOAlign  (){return attr->physical_device->GetSSBOAlign();}
@@ -294,4 +295,4 @@ bool DeviceMemory::BindImage(VkImage image)
 
     return(vkBindImageMemory(device,image,memory,0)==VK_SUCCESS);
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

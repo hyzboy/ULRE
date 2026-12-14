@@ -31,10 +31,12 @@
 
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace
 {
     using namespace hgl;
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     int g_failed = 0;
 
@@ -93,14 +95,14 @@ namespace
         "metallic = 1.0\n"
         "roughness = 1.0\n";
 
-    bool BuildBlock(mtl::MaterialDataBlock &out_block, MaterialDataBlockSpec &out_spec)
+    bool BuildBlock(::hgl::mtl::MaterialDataBlock &out_block, MaterialDataBlockSpec &out_spec)
     {
-        mtl::MaterialDataBlockFileData data;
+        ::hgl::mtl::MaterialDataBlockFileData data;
 
-        if (mtl::ParseMaterialDataBlockFile(kBlock8Rows,
+        if (::hgl::mtl::ParseMaterialDataBlockFile(kBlock8Rows,
                                           static_cast<int>(strlen(kBlock8Rows)),
                                           data, &out_spec)
-            != mtl::MaterialDataBlockParseResult::OK)
+            != ::hgl::mtl::MaterialDataBlockParseResult::OK)
             return false;
 
         out_block = std::move(data.block);
@@ -110,7 +112,7 @@ namespace
     // ── A 层：块 → 视图（零解析、零拷贝） ────────────────────────────────────
     bool TestBlockViewFromToml()
     {
-        mtl::MaterialDataBlock block;
+        ::hgl::mtl::MaterialDataBlock block;
         MaterialDataBlockSpec spec;
 
         if (!BuildBlock(block, spec))
@@ -119,13 +121,13 @@ namespace
         // 行宽口径：文件摊平出来的行距必须恰好等于 GPU 物理行宽。
         if (block.GetRowCount() != 8
             || block.row_bytes != sizeof(ssbo::PBRSurfaceRow)
-            || block.row_bytes != GetGlobalSSBOTypeStructStride(GlobalSSBOType::PBRSurface))
+            || block.row_bytes != GetGlobalSSBOTypeStructStride(::hgl::scene::GlobalSSBOType::PBRSurface))
             return false;
 
-        const mtl::MaterialDataBlockView view = mtl::MakeBlockView(block);
+        const ::hgl::mtl::MaterialDataBlockView view = ::hgl::mtl::MakeBlockView(block);
 
         if (!view.IsValid()
-            || view.type != GlobalSSBOType::PBRSurface
+            || view.type != ::hgl::scene::GlobalSSBOType::PBRSurface
             || view.row_bytes != block.row_bytes
             || view.row_count != block.GetRowCount()
             || view.rows != block.GetData()
@@ -148,38 +150,38 @@ namespace
         }
 
         // 空块 ⇒ 非法视图（没有行区就不可上船）。
-        const mtl::MaterialDataBlockView empty = mtl::MakeBlockView(mtl::MaterialDataBlock{});
+        const ::hgl::mtl::MaterialDataBlockView empty = ::hgl::mtl::MakeBlockView(::hgl::mtl::MaterialDataBlock{});
         return !empty.IsValid() && empty.rows == nullptr;
     }
 
     // ── A 层：MDB1 字节 → 视图（零拷贝直通 GPU 的依据） ──────────────────────
     bool TestBinaryViewIsZeroCopy()
     {
-        mtl::MaterialDataBlock block;
+        ::hgl::mtl::MaterialDataBlock block;
         MaterialDataBlockSpec spec;
 
         if (!BuildBlock(block, spec))
             return false;
 
         ValueArray<uint8> binary;
-        if (!mtl::WriteMaterialDataBlockBinary(block, binary))
+        if (!::hgl::mtl::WriteMaterialDataBlockBinary(block, binary))
             return false;
 
-        if (binary.GetCount() != static_cast<int>(mtl::kMaterialDataBlockBinaryHeaderSize)
+        if (binary.GetCount() != static_cast<int>(::hgl::mtl::kMaterialDataBlockBinaryHeaderSize)
                                      + static_cast<int>(block.GetByteSize()))
             return false;
 
-        mtl::MaterialDataBlockView view;
+        ::hgl::mtl::MaterialDataBlockView view;
         AnsiString error;
 
-        if (!mtl::ViewMaterialDataBlockBinary(binary.GetData(),
+        if (!::hgl::mtl::ViewMaterialDataBlockBinary(binary.GetData(),
                                             static_cast<uint64>(binary.GetCount()),
                                             view, error))
             return false;
 
         // 零解析：视图行区就是缓冲 + 16，且与拥有型 payload 逐字节相同 ——
         // 上传时只需一次 memcpy，没有任何逐字段搬运。
-        if (view.rows != binary.GetData() + mtl::kMaterialDataBlockBinaryHeaderSize)
+        if (view.rows != binary.GetData() + ::hgl::mtl::kMaterialDataBlockBinaryHeaderSize)
             return false;
 
         if (!view.IsValid()
@@ -195,24 +197,24 @@ namespace
     // ── A 层：坏头必须挡在视图层（不让错行距走到池边上） ────────────────────
     bool TestBinaryViewRejectsBadRowBytes()
     {
-        mtl::MaterialDataBlock block;
+        ::hgl::mtl::MaterialDataBlock block;
         MaterialDataBlockSpec spec;
 
         if (!BuildBlock(block, spec))
             return false;
 
         ValueArray<uint8> binary;
-        if (!mtl::WriteMaterialDataBlockBinary(block, binary))
+        if (!::hgl::mtl::WriteMaterialDataBlockBinary(block, binary))
             return false;
 
         // 行距改成 16（Emissive 宽度）但行数不变 —— 铺开就会跨行踩坏相邻数据。
         const uint32 bad_row_bytes = sizeof(ssbo::EmissiveSurfaceRow);
         memcpy(binary.GetData() + 8, &bad_row_bytes, sizeof(bad_row_bytes));
 
-        mtl::MaterialDataBlockView view;
+        ::hgl::mtl::MaterialDataBlockView view;
         AnsiString error;
 
-        if (mtl::ViewMaterialDataBlockBinary(binary.GetData(),
+        if (::hgl::mtl::ViewMaterialDataBlockBinary(binary.GetData(),
                                             static_cast<uint64>(binary.GetCount()),
                                             view, error))
             return false;
@@ -222,13 +224,13 @@ namespace
 
         // 行区被截断（头声明 8 行但只给 4 行字节）同样必须拒绝。
         ValueArray<uint8> truncated;
-        if (!mtl::WriteMaterialDataBlockBinary(block, truncated))
+        if (!::hgl::mtl::WriteMaterialDataBlockBinary(block, truncated))
             return false;
 
         const uint64 keep = static_cast<uint64>(truncated.GetCount())
                           - static_cast<uint64>(block.row_bytes) * 4;
 
-        return !mtl::ViewMaterialDataBlockBinary(truncated.GetData(), keep, view, error);
+        return !::hgl::mtl::ViewMaterialDataBlockBinary(truncated.GetData(), keep, view, error);
     }
 
     // ── B 层：无效租约全程 fail-closed、Release 幂等 ─────────────────────────
@@ -509,7 +511,7 @@ namespace
 
         const bool acquire_uses_pool =
             SegmentContains(hdr, "inline GlobalSSBORowRangeLease GlobalSSBOBufferRegistry::AcquireCustomDataRow()",
-                            "\n}", "AcquireRowRangeLease(GlobalSSBOType::InstanceCustomDataPool, 1)");
+                            "\n}", "AcquireRowRangeLease(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool, 1)");
         const bool usable_rejects_zero =
             SegmentContains(hdr, "bool IsCustomDataRowUsable(uint32_t row) const", "\n    }",
                             "row == ssbo::kInstanceCustomDataNone");
@@ -570,8 +572,8 @@ namespace
             Check(0 == orphan.ClearAll(nullptr, 9ull), "无注册表时清空不得报条数");
         }
 
-        graph::GraphModuleManager mgr;
-        auto *registry = mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        scene::GraphModuleManager mgr;
+        auto *registry = mgr.GetOrCreate<scene::GlobalSSBOBufferRegistry>();
 
         if (!registry || !registry->InitializeHostBackedForTest())
         {
@@ -579,7 +581,7 @@ namespace
             return before == g_failed;
         }
 
-        auto *pool = registry->GetPool(graph::GlobalSSBOType::InstanceCustomDataPool);
+        auto *pool = registry->GetPool(scene::GlobalSSBOType::InstanceCustomDataPool);
 
         if (!pool || !pool->IsReady())
         {
@@ -633,7 +635,7 @@ namespace
         // 注册表直连入口：组件侧只拿得到裸行号（custom_data_index 是可被任意写的裸字段），
         // 所以那条路径必须能凭行号 + 凭据退休；哨兵行与陈旧/越界行号一律拒绝且不改动状态。
         {
-            const uint32_t direct_row = registry->Acquire(graph::GlobalSSBOType::InstanceCustomDataPool);
+            const uint32_t direct_row = registry->Acquire(scene::GlobalSSBOType::InstanceCustomDataPool);
             const uint32_t pending2 = pool->GetPendingReleaseCount();
 
             Check(ssbo::kInstanceCustomDataNone != direct_row && registry->IsCustomDataRowUsable(direct_row),
@@ -705,13 +707,13 @@ namespace
 
         // 台账：只经由带凭据的有界退休交回；被拒时必须退回 Release（宁可 pin 不可 UAF）；
         // 无论受理与否都必须摘账（悬账 = 同一行被两个实体同时宣称拥有）。
-        Check(SegmentContains(table_src, "bool Retire(graph::GlobalSSBOBufferRegistry *registry",
-            "int ClearAll", "RetireBounded(graph::CustomDataRowRetireEpoch(submit_serial))"),
+        Check(SegmentContains(table_src, "bool Retire(scene::GlobalSSBOBufferRegistry *registry",
+            "int ClearAll", "RetireBounded(scene::CustomDataRowRetireEpoch(submit_serial))"),
             "台账：退休阈值只由提交序号换算");
-        Check(SegmentContains(table_src, "bool Retire(graph::GlobalSSBOBufferRegistry *registry",
+        Check(SegmentContains(table_src, "bool Retire(scene::GlobalSSBOBufferRegistry *registry",
             "int ClearAll", "lease->Release()"),
             "台账：退休被拒必须退回 Release，不留无主行");
-        Check(SegmentContains(table_src, "bool Retire(graph::GlobalSSBOBufferRegistry *registry",
+        Check(SegmentContains(table_src, "bool Retire(scene::GlobalSSBOBufferRegistry *registry",
             "int ClearAll", "rows.DeleteByKey(id)"),
             "台账：无论受理与否都必须摘账");
         Check(SegmentContains(table_src, "int ClearAll", "hgl::UnorderedMap<EntityID",
@@ -904,7 +906,7 @@ namespace
             "pool->ReleaseRun(first, count, ready_epoch)");        const bool record_carries_epoch = ContainsToken(retirement_hdr,
             "uint64_t                   ready_epoch     = UINT64_MAX")
             && ContainsToken(retirement_src, "count, record.ready_epoch")
-            && ContainsToken(retirement_src, "ReleaseID(GlobalSSBOType::MeshDrawParams, record.payload.geometry_id,");
+            && ContainsToken(retirement_src, "ReleaseID(::hgl::scene::GlobalSSBOType::MeshDrawParams, record.payload.geometry_id,");
 
             // ── R5-d：帧末泵与成本护栏 ──
             AnsiString runner_src;
@@ -919,7 +921,7 @@ namespace
             // （S1 起帧末泵不再按提交水印做有界回收，见 runner_defers_row_collect）。
             const bool pump_uint64_only_needs_gate = SegmentContains(registry_src,
                 "uint32_t GlobalSSBOBufferRegistry::CollectRetiredRowPools",
-                "GlobalSSBOTypeCount",
+                "::hgl::scene::GlobalSSBOTypeCount",
                 "UINT64_MAX == completed_epoch");
             // 行预算：到上限即停，不得把整帧成本堆在一次回收里。
             const bool pump_row_budget = SegmentContains(registry_src,
@@ -1004,10 +1006,10 @@ namespace
             "(submit_serial > 0ull) ? (submit_serial + MaterialDataRowRetireEpochDelay) : UINT64_MAX");
         // 有界入口必须把 0 / UINT64_MAX 归一成 UINT64_MAX：epoch 0 在池里是「立刻可收」= UAF。
         const bool bounded_entry_clamps_epoch = SegmentContains(registry_hdr,
-            "bool RetireRowRangeBounded(GlobalSSBOType type", "\n    }",
+            "bool RetireRowRangeBounded(::hgl::scene::GlobalSSBOType type", "\n    }",
             "ready_epoch != UINT64_MAX")
             && SegmentContains(registry_hdr,
-            "bool RetireRowRangeBounded(GlobalSSBOType type", "\n    }",
+            "bool RetireRowRangeBounded(::hgl::scene::GlobalSSBOType type", "\n    }",
             "ReleaseRowRange(type, first, count, epoch)");
         // 租约有界退休：只有整段受理才清空；被拒时保留租约（丢了它 = 行永久泄漏，比 pin 更糟）。
         const bool bounded_lease_clears_only_on_accept = SegmentContains(registry_hdr,
@@ -1021,13 +1023,13 @@ namespace
             "ReleaseRowRange(");
         // 行活性判定必须过 IsReady / 容量 / IsActive 三关（无代际 ⇒ 只回答「当前在册」）。
         const bool row_live_validates_pool = SegmentContains(registry_hdr,
-            "bool IsRowLive(GlobalSSBOType type, uint32_t row) const", "\n    }",
+            "bool IsRowLive(::hgl::scene::GlobalSSBOType type, uint32_t row) const", "\n    }",
             "!pool->IsReady()")
             && SegmentContains(registry_hdr,
-            "bool IsRowLive(GlobalSSBOType type, uint32_t row) const", "\n    }",
+            "bool IsRowLive(::hgl::scene::GlobalSSBOType type, uint32_t row) const", "\n    }",
             "row >= pool->GetRowCapacity()")
             && SegmentContains(registry_hdr,
-            "bool IsRowLive(GlobalSSBOType type, uint32_t row) const", "\n    }",
+            "bool IsRowLive(::hgl::scene::GlobalSSBOType type, uint32_t row) const", "\n    }",
             "pool->IsActive(row)");
         // 无 serial 的 MarkFailed 必须仍然 pin（与引入本特性之前逐字节等价）。
         const bool failed_without_credential_still_pins = ContainsToken(mdb_src,

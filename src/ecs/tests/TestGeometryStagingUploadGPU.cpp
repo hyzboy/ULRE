@@ -51,10 +51,12 @@
 
 #include "TestVKValidationCount.h"
 
+
+
 namespace
 {
     using namespace hgl;
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     int g_checks = 0;
     int g_failed = 0;
@@ -293,7 +295,7 @@ namespace
 
         // 必须写全限定名：LoadGeometry.h 在 hgl 命名空间留下一份同名前置声明，
         // 未加限定时会解析到那个不完整类型（与生产装载函数参数不兼容）。
-        hgl::graph::VulkanDevice *device = nullptr;
+        hgl::vk::VulkanDevice *device = nullptr;
 
         DeviceQueue    *obs_queue = nullptr;
         RenderCmdBuffer *obs_cmd  = nullptr;
@@ -520,7 +522,7 @@ namespace
             contents_ok = VerifyDeviceBuffer(f, geometry->GetIBO(), src.indices, kIndexBytes,
                                              "indices 必须被生产上传真的写入设备侧");
 
-            hgl::graph::GeometryFactoryInternal::Destroy(geometry);
+            hgl::scene::GeometryFactoryInternal::Destroy(geometry);
         }
 
         // 注：不在此断言「设备被跟踪对象数回到基线」。队列首次提交会惰性分配

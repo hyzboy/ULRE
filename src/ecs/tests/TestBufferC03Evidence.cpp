@@ -34,19 +34,24 @@
 #include "TestThreadTeardown.h"
 #include <hgl/time/Time.h>
 
+
+
 using namespace hgl;
 using hgl::test::StopThreadOrExit;
 using hgl::test::WaitThreadOrExit;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
-namespace hgl::graph
+namespace hgl::vk
 {
     /// 借用 `VulkanDevice` 的友元声明取得私有构造；只存在于测试编译单元。
     struct VulkanDeviceTestAccess
     {
         static VulkanDevice *Create(VulkanDevAttr *attr) { return new VulkanDevice(attr); }
     };
+}
 
+namespace hgl::scene
+{
     struct BufferManagerTestAccess
     {
         static BufferManager *Create(GraphicsContext *gc) { return new BufferManager(gc); }

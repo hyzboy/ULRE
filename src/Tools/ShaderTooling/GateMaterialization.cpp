@@ -21,7 +21,7 @@ namespace gate
         recipe.textures.emplace_back(texture);
 
         GlobalSSBOBinding asset{
-            GlobalSSBOType::PBRSurface,
+            ::hgl::scene::GlobalSSBOType::PBRSurface,
             41,
             3};
         recipe.material_ssbo_binding = asset;

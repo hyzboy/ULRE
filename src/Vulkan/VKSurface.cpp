@@ -1,6 +1,7 @@
-﻿#include<hgl/vk/VKSurface.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VKSurface.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 using VkQueueFamilyPropertiesList=ValueArray<VkQueueFamilyProperties>;
 
 VulkanSurface::VulkanSurface(const VulkanPhyDevice *phy_dev,VkSurfaceKHR sface)
@@ -120,4 +121,4 @@ void VulkanSurface::RefreshCaps()
     }
 
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

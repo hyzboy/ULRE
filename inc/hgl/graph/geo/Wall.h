@@ -1,10 +1,12 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/vk/VK.h>
 #include<hgl/math/Vector.h>
 #include<hgl/color/Color4f.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     using namespace hgl::math;
 
@@ -116,4 +118,4 @@ namespace hgl::graph
             return CreateWallsFromLines2D(pc, &wci);
         }
     }//namespace inline_geometry
-}//namespace hgl::graph
+}//namespace hgl::scene

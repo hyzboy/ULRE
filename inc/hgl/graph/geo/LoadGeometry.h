@@ -1,13 +1,15 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/geo/GeometryVertexFormat.h>
 #include <hgl/graph/geo/VKGeometry.h>
 #include <hgl/type/String.h>
 #include <cstdint>
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl
 {
-    class VulkanDevice;
 
     namespace io
     {
@@ -15,9 +17,9 @@ namespace hgl
     }//namespace io
 }
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    class DeviceBuffer;
+
     class GpuUploadQueue;
 
     Geometry *LoadGeometry(VulkanDevice *device,

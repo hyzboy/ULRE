@@ -38,7 +38,7 @@ namespace hgl::ecs
         void RunSort() override;
         void RunBuild() override;
         void RunSync() override {}       // Not used for Primitive
-        void Render(hgl::graph::RenderCmdBuffer* cmd) override;
+        void Render(hgl::vk::RenderCmdBuffer* cmd) override;
         void Shutdown() override;
 
         // Access to underlying pipeline for system integration

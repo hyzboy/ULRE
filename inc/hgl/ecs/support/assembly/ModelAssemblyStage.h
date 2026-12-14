@@ -26,13 +26,14 @@
 #include <hgl/graph/ssbo/GlobalSSBOTypes.h>
 #include <cstdint>
 
+namespace hgl::scene
+{
+    class ModelAsset;
+    class ModelAssetRegistry;
+}
+
 namespace hgl
 {
-    namespace graph
-    {
-        class ModelAsset;
-        class ModelAssetRegistry;
-    }
 
     namespace ecs
     {
@@ -72,7 +73,7 @@ namespace hgl
                 void *user = nullptr;
                 bool (*resolve)(void *user,
                                 ModelAssetHandle handle,
-                                const graph::GlobalSSBOBinding *&out_rows,
+                                const scene::GlobalSSBOBinding *&out_rows,
                                 uint32_t &out_row_count) = nullptr;
             };
 
@@ -86,7 +87,7 @@ namespace hgl
              */
             bool AdvanceModelAssembly(ECSContext &context,
                                       ModelRefComponent &ref,
-                                      graph::ModelAssetRegistry *registry,
+                                      scene::ModelAssetRegistry *registry,
                                       const MaterialRowsProvider &provider);
         }//namespace assembly
     }//namespace ecs

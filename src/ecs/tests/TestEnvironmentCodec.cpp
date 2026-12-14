@@ -26,7 +26,7 @@
 
 using namespace hgl;
 using namespace hgl::asset;
-using namespace hgl::graph;
+using namespace hgl::scene;
 namespace codec = hgl::asset::generated;
 
 namespace
@@ -396,7 +396,7 @@ namespace
         REQUIRE(mode != nullptr);
         REQUIRE(mode->kind == PropertyKind::Enum);
         REQUIRE(mode->enum_name != nullptr);
-        REQUIRE(AnsiString(mode->enum_name) == "hgl::graph::SkyMode");
+        REQUIRE(AnsiString(mode->enum_name) == "hgl::scene::SkyMode");
         REQUIRE(mode->enum_parse != nullptr);
         REQUIRE(mode->enum_to_name != nullptr);
         REQUIRE(IsPresenceProperty(*mode));

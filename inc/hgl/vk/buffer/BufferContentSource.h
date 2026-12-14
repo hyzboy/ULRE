@@ -30,8 +30,9 @@
 
 #include <hgl/CoreType.h>
 #include <hgl/type/ValueArray.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     /// 内容可恢复能力。没有能力时不得声称「无损卸载」。
     enum class BufferContentAbility : uint8
@@ -107,4 +108,6 @@ namespace hgl::graph
         bool CopyLatest(void *out, const uint64 capacity,
                         const uint64 wanted_version, uint64 &out_version) const noexcept;
     };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

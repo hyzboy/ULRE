@@ -1,6 +1,9 @@
 #pragma once
 
+#include<hgl/world/WorldCompat.h>
+
 #include <hgl/world/assembly/gizmo/GizmoTypes.h>
+#include <hgl/vk/VkFwd.h>
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<memory>
@@ -14,7 +17,7 @@ namespace hgl
     }
 }
 
-namespace hgl::graph{
+namespace hgl::world{
 
 class SunDirectionControlSystem : public hgl::ecs::RenderSystem
 {
@@ -58,4 +61,4 @@ private:
     bool EnsureGizmo();
 };
 
-}//namespace hgl::graph
+}//namespace hgl::world

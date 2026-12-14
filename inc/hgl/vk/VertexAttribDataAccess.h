@@ -8,8 +8,9 @@
 #include<hgl/vk/VKFormat.h>
 #include<hgl/math/geometry/AABB.h>
 #include<cstring>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     using namespace hgl::math;
 
@@ -1325,4 +1326,6 @@ namespace hgl::graph
     typedef VertexAttribDataAccess4<uint8 ,PF_RGBA8UN >  VB4uf8;            //输入0-255,但使用为0-1
     typedef VertexAttribDataAccess4<uint16,PF_RGBA16UN>  VB4uf16;           //输入0-65535,但使用为0-1
     typedef VertexAttribDataAccess4<half_float,PF_RGBA16F >  VB4hf;             //half float
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

@@ -67,8 +67,12 @@
 #include <cstddef>
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -86,7 +90,7 @@ namespace
         return ok;
     }
 
-    constexpr uint32       kDrawRowBytes  = uint32(sizeof(mtl::MeshDrawParams));
+    constexpr uint32       kDrawRowBytes  = uint32(sizeof(::hgl::mtl::MeshDrawParams));
     constexpr uint32       kBaseRowBytes  = uint32(sizeof(ssbo::ClusterGeometryBaseRow));
     constexpr uint32       kBaseDstOffset = 128;      // 16 对齐，且大于绘制参数行宽
     constexpr uint32       kReadbackBytes = 256;
@@ -184,8 +188,8 @@ namespace
     bool RecordRows(GlobalSSBOBufferRegistry &ssbo, const uint32 row,
                     DeviceBuffer &dst, const VkCommandBuffer cb)
     {
-        const GlobalSSBOType types[2] = { GlobalSSBOType::MeshDrawParams,
-                                          GlobalSSBOType::ClusterGeometryBasePool };
+        const ::hgl::scene::GlobalSSBOType types[2] = { ::hgl::scene::GlobalSSBOType::MeshDrawParams,
+                                          ::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool };
         for (int i = 0; i < 2; ++i)
         {
             ActiveRowPool *pool = ssbo.GetPool(types[i]);
@@ -325,8 +329,8 @@ namespace
         Check(ssbo->AreAdmissionsOpen(), "SSBO 准入必须开启");
         Check(ssbo->IsGPURetireOpen(), "SSBO 退役闸门必须开启");
 
-        ActiveRowPool *draw_pool = ssbo->GetPool(GlobalSSBOType::MeshDrawParams);
-        ActiveRowPool *base_pool = ssbo->GetPool(GlobalSSBOType::ClusterGeometryBasePool);
+        ActiveRowPool *draw_pool = ssbo->GetPool(::hgl::scene::GlobalSSBOType::MeshDrawParams);
+        ActiveRowPool *base_pool = ssbo->GetPool(::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool);
         if (!Check(draw_pool != nullptr && base_pool != nullptr, "两张观测池必须存在"))
             return false;
         Check(draw_pool->GetRowBytes() == kDrawRowBytes, "绘制参数行宽必须与 CPU 结构一致");
@@ -345,9 +349,9 @@ namespace
         if (!Check(row != 0, "真实上下文下几何必须自动登记到 MeshDrawParams 池"))
             return false;
         Check(GeometryState::Active == geo->GetGeometryState(), "新建几何必须处于 Active");
-        Check(ssbo->IsActive(GlobalSSBOType::MeshDrawParams, row), "登记后的行必须 Active");
+        Check(ssbo->IsActive(::hgl::scene::GlobalSSBOType::MeshDrawParams, row), "登记后的行必须 Active");
 
-        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(*registry,asset), "资产必须登记进几何注册表"))
+        if (!Check(hgl::scene::GeometryAssetRegistryTestAccess::RegisterOwned(*registry,asset), "资产必须登记进几何注册表"))
             return false;
         const GeometryHandle handle = registry->HandleOf(asset);
         if (!Check(handle.IsValid() && registry->IsGeometryHandleAlive(handle), "登记后句柄必须可解析"))
@@ -366,7 +370,7 @@ namespace
         if (!SampleNow(p, *ssbo, row, *readback, baseline))
             return false;
 
-        const uint64_t addr_position = ReadU64(baseline, offsetof(mtl::MeshDrawParams, addr_position));
+        const uint64_t addr_position = ReadU64(baseline, offsetof(::hgl::mtl::MeshDrawParams, addr_position));
         Check(addr_position != 0, "基线绘制参数行必须带有真实顶点基址");
         const uint32 cluster_count = ReadU32(baseline, kBaseDstOffset + offsetof(ssbo::ClusterGeometryBaseRow, cluster_count));
         const uint32 base_flags    = ReadU32(baseline, kBaseDstOffset + offsetof(ssbo::ClusterGeometryBaseRow, flags));
@@ -416,7 +420,7 @@ namespace
         Check(!registry->IsGeometryHandleAlive(handle), "受理即逻辑失效");
         Check(registry->GetResidentCount() == resident0 - 1, "受理后常驻计数必须减一");
         Check(CountedAsset::live == 1, "受理不等于销毁：资产对象必须仍存活");
-        Check(ssbo->IsActive(GlobalSSBOType::MeshDrawParams, row), "受理不等于归还：行必须仍 Active");
+        Check(ssbo->IsActive(::hgl::scene::GlobalSSBOType::MeshDrawParams, row), "受理不等于归还：行必须仍 Active");
 
         // BeginRetire 末尾自泵一次，基线必须在受理之后取。
         const int rounds0   = registry->GetRetirePumpRounds();
@@ -444,7 +448,7 @@ namespace
         Check(registry->GetRetirePumpReleased() == released0 + 1, "释放计数必须恰好加一");
         Check(registry->GetRetiringCount() == 0, "退休表必须清空");
         Check(CountedAsset::live == 0, "资产对象必须恰好销毁一次");
-        Check(ssbo->IsActive(GlobalSSBOType::MeshDrawParams, row),
+        Check(ssbo->IsActive(::hgl::scene::GlobalSSBOType::MeshDrawParams, row),
               "有限水位归还在回收之前行仍 Active");
         Check(ssbo->GetPinnedRowCount() > pinned_before, "有限水位归还必须留下待回收行");
 
@@ -461,10 +465,10 @@ namespace
 
         const uint64_t epoch = GeometryRetireEpochFromSubmit(token.submit_serial);
         Check(epoch != UINT64_MAX, "凭据派生的水位必须有限");
-        const uint32 active_before = ssbo->GetActiveCount(GlobalSSBOType::MeshDrawParams);
+        const uint32 active_before = ssbo->GetActiveCount(::hgl::scene::GlobalSSBOType::MeshDrawParams);
         Check(ssbo->CollectRetiredRowPools(epoch) >= 1u, "到达水位后必须回收到行");
-        Check(!ssbo->IsActive(GlobalSSBOType::MeshDrawParams, row), "回收后行必须不再 Active");
-        Check(ssbo->GetActiveCount(GlobalSSBOType::MeshDrawParams) == active_before - 1u,
+        Check(!ssbo->IsActive(::hgl::scene::GlobalSSBOType::MeshDrawParams, row), "回收后行必须不再 Active");
+        Check(ssbo->GetActiveCount(::hgl::scene::GlobalSSBOType::MeshDrawParams) == active_before - 1u,
               "活跃行计数必须恰好减一");
 
         unsigned char recycled[kReadbackBytes] = {};
@@ -488,7 +492,7 @@ namespace
         CountedAsset *asset = new CountedAsset(registry, p.device, gc.GetBufferManager());
         if (!Check(asset->SetupFromSpec(MakeCubeSpec("gpu-geo-retire-b")), "第二个内置立方体必须装配成功"))
             return false;
-        if (!Check(hgl::graph::GeometryAssetRegistryTestAccess::RegisterOwned(*registry,asset), "第二个资产必须登记进几何注册表"))
+        if (!Check(hgl::scene::GeometryAssetRegistryTestAccess::RegisterOwned(*registry,asset), "第二个资产必须登记进几何注册表"))
             return false;
         const GeometryHandle handle = registry->HandleOf(asset);
         if (!Check(handle.IsValid(), "第二个资产句柄必须有效"))

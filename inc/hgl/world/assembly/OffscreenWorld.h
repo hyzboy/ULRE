@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/world/WorldCompat.h>
+
 /**
  * OffscreenWorld —— 离屏世界（子世界）的标准设施
  *
@@ -9,12 +11,12 @@
  *
  * 典型用法：
  * @code
- *   graph::OffscreenWorldDesc d;
+ *   scene::OffscreenWorldDesc d;
  *   d.width = d.height = 512;
  *   d.resource_prefix = "RTT:Offscreen";
  *   d.clear_color = GetColor4f(COLOR::LightSkyBlue, 1.0f);
  *
- *   auto offscreen = graph::OffscreenWorld::Create(gc, main_world, d);
+ *   auto offscreen = scene::OffscreenWorld::Create(gc, main_world, d);
  *
  *   Texture2D *tex = offscreen->GetColorTexture(0);
  *   offscreen->Render();            // 用 RT 上声明的清屏色
@@ -22,6 +24,7 @@
  */
 
 #include<hgl/graph/render/RenderTargetDesc.h>
+#include <hgl/vk/VkFwd.h>
 #include<hgl/graph/module/RenderTargetManager.h>
 #include<hgl/graph/render/RenderContext.h>
 #include<hgl/ecs/core/Context.h>
@@ -35,10 +38,8 @@
 #include<memory>
 #include<hgl/type/String.h>
 
-namespace hgl::graph
+namespace hgl::world
 {
-    class GraphicsContext;
-    class Texture2D;
 
     struct OffscreenWorldDesc
     {
@@ -205,4 +206,4 @@ namespace hgl::graph
         std::shared_ptr<ecs::CameraSystem>                  camera_system_;
     };//class OffscreenWorld
 
-}//namespace hgl::graph
+}//namespace hgl::world

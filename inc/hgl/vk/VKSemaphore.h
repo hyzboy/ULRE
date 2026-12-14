@@ -2,7 +2,8 @@
 #define HGL_GRAPH_VULKAN_SEMAPHORE_INCLUDE
 
 #include<hgl/vk/VK.h>
-namespace hgl::graph{
+#include<hgl/vk/VkCompatGraphTypes.h>
+namespace hgl::vk{
 
 /// 信号量类型。二进制信号量（WSI 的 acquire/present）value 恒 0；
 /// timeline 信号量用 value 表达时点，允许跨帧、多等待方、重复信号（A1/A7 的车道排序）。
@@ -77,5 +78,5 @@ public:
         return vkGetSemaphoreCounterValue(device,sem,&out);
     }
 };//class Semaphore
-}//namespace hgl::graph
+}//namespace hgl::vk
 #endif//HGL_GRAPH_VULKAN_SEMAPHORE_INCLUDE

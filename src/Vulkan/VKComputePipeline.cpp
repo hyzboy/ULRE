@@ -1,8 +1,9 @@
 ﻿#include<hgl/vk/pipeline/VKComputePipeline.h>
 #include<hgl/vk/VKDevice.h>
 #include<cstdint>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 ComputePipeline::~ComputePipeline()
 {
@@ -29,4 +30,4 @@ ComputePipeline::~ComputePipeline()
     }
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

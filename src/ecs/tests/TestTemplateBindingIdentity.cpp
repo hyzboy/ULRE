@@ -234,7 +234,7 @@ namespace
               "TB-3 所有权不得跨代际继承");
         Check(Contains(impl, "identity->ResolveModelTemplateID(entry->template_handle) != entry->template_id"),
               "TB-3 单图元缓存命中必须核对身份");
-        Check(Contains(impl, "if (!graph::ModelTemplateManager::RetireModelTemplate("),
+        Check(Contains(impl, "if (!scene::ModelTemplateManager::RetireModelTemplate("),
               "TB-3 Clear 必须检查退休返回值，不得把失败伪装成成功");
         Check(Contains(impl, "const auto *previous = FindBindingRaw(binding.template_id)"),
               "TB-3 合并上一份绑定必须用原始命中（陈旧行也要能摘掉）");
@@ -254,23 +254,23 @@ namespace
     {
         g_phase = 4;
 
-        graph::GraphModuleManager mgr;
-        auto *registry = mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        scene::GraphModuleManager mgr;
+        auto *registry = mgr.GetOrCreate<scene::GlobalSSBOBufferRegistry>();
         if (!Check(registry && registry->InitializeHostBackedForTest(1),
                    "TB-4 host-backed 注册表无设备可初始化"))
             return;
 
-        auto *templates = registry->GetPool(graph::GlobalSSBOType::ModelTemplatePool);
-        auto *parts = registry->GetPool(graph::GlobalSSBOType::ModelPartPool);
+        auto *templates = registry->GetPool(scene::GlobalSSBOType::ModelTemplatePool);
+        auto *parts = registry->GetPool(scene::GlobalSSBOType::ModelPartPool);
         const void *owner = reinterpret_cast<const void *>(0x3456);
         const uint64_t ready_epoch = 80;
 
-        const uint32_t tid = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
-        const uint32_t p0 = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
-        graph::ssbo::ModelTemplateRow row{};
+        const uint32_t tid = registry->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t p0 = registry->Acquire(scene::GlobalSSBOType::ModelPartPool);
+        scene::ssbo::ModelTemplateRow row{};
         row.part_offset = p0;
         row.part_count = 1;
-        registry->Write(graph::GlobalSSBOType::ModelTemplatePool, tid, row);
+        registry->Write(scene::GlobalSSBOType::ModelTemplatePool, tid, row);
 
         const ModelTemplateHandle old_handle = registry->GetModelTemplateHandle(tid);
         if (!Check(old_handle.IsValid(), "TB-4 创建时捕获权威身份"))
@@ -284,7 +284,7 @@ namespace
         Check(TemplateRenderBinding::IsCurrent(binding, registry->ResolveModelTemplateID(old_handle)),
               "TB-4 存活绑定身份解析到本行必须成立");
 
-        Check(graph::ModelTemplateManager::RetireModelTemplate(registry, tid, ready_epoch, owner),
+        Check(scene::ModelTemplateManager::RetireModelTemplate(registry, tid, ready_epoch, owner),
               "TB-4 退休受理成功");
 
         // 退休即失效身份：同一判据必须 fail-closed（FindBinding 会拒绝并计陈旧）。
@@ -295,7 +295,7 @@ namespace
         parts->CollectRecyclable(ready_epoch, nullptr, owner);
 
         // 行号被复用给新模板：旧绑定仍不得成立，新身份才成立。
-        const uint32_t tid2 = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t tid2 = registry->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
         Check(tid2 == tid, "TB-4 收割后行号被复用（FIFO）");
         const ModelTemplateHandle new_handle = registry->GetModelTemplateHandle(tid2);
         Check(new_handle.IsValid() && new_handle != old_handle, "TB-4 复用身份必须换代");
@@ -328,7 +328,7 @@ namespace
               "TB-5 收集重建绑定必须携带实体权威身份");
 
         const int binding_lookup = IndexOf(builder_impl, "const bool has_binding = table && table->HasBinding(template_id)");
-        const int retire = IndexOf(builder_impl, "if (!graph::ModelTemplateManager::RetireModelTemplate(");
+        const int retire = IndexOf(builder_impl, "if (!scene::ModelTemplateManager::RetireModelTemplate(");
         const int unregister = IndexOf(builder_impl, "return table->UnregisterBinding(template_id)");
         Check(binding_lookup >= 0 && binding_lookup < retire && retire < unregister,
               "TB-5 注销判定必须在退休失效身份之前，实际注销必须在受理之后");
@@ -350,8 +350,8 @@ namespace
     void TestDestroyUnregistersBinding()
     {
         g_phase = 6;
-        graph::GraphModuleManager mgr;
-        auto *registry = mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        scene::GraphModuleManager mgr;
+        auto *registry = mgr.GetOrCreate<scene::GlobalSSBOBufferRegistry>();
         if (!Check(registry && registry->InitializeHostBackedForTest(),
                    "TB-6 注册表初始化"))
             return;
@@ -359,12 +359,12 @@ namespace
         ECSContext context("TemplateDestroy");
         auto *table = context.RenderData().TemplateMaterials();
         auto *runtime = context.RenderData().RuntimeMaterials();
-        const uint32_t tid = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
-        const uint32_t part = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
-        graph::ssbo::ModelTemplateRow row{};
+        const uint32_t tid = registry->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t part = registry->Acquire(scene::GlobalSSBOType::ModelPartPool);
+        scene::ssbo::ModelTemplateRow row{};
         row.part_offset = part;
         row.part_count = 1;
-        if (!Check(registry->Write(graph::GlobalSSBOType::ModelTemplatePool, tid, row),
+        if (!Check(registry->Write(scene::GlobalSSBOType::ModelTemplatePool, tid, row),
                    "TB-6 模板行写入"))
             return;
 
@@ -399,8 +399,8 @@ namespace
     void TestClearRetirementIdentityAndRetry()
     {
         g_phase = 7;
-        graph::GraphModuleManager mgr;
-        auto *registry = mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        scene::GraphModuleManager mgr;
+        auto *registry = mgr.GetOrCreate<scene::GlobalSSBOBufferRegistry>();
         if (!Check(registry && registry->InitializeHostBackedForTest(),
                    "TB-7 注册表初始化"))
             return;
@@ -408,18 +408,18 @@ namespace
         ECSContext context("TemplateClear");
         auto *table = context.RenderData().TemplateMaterials();
         auto *runtime = context.RenderData().RuntimeMaterials();
-        auto *templates = registry->GetPool(graph::GlobalSSBOType::ModelTemplatePool);
-        auto *parts = registry->GetPool(graph::GlobalSSBOType::ModelPartPool);
+        auto *templates = registry->GetPool(scene::GlobalSSBOType::ModelTemplatePool);
+        auto *parts = registry->GetPool(scene::GlobalSSBOType::ModelPartPool);
         const auto material = runtime->Intern(MaterialRuntimeKey{1u, 992u, 0u});
         const uint32_t refs = runtime->GetRefCount(material);
 
-        const uint32_t tid = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
-        const uint32_t part = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
+        const uint32_t tid = registry->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t part = registry->Acquire(scene::GlobalSSBOType::ModelPartPool);
         const auto handle = registry->GetModelTemplateHandle(tid);
-        graph::ssbo::ModelTemplateRow row{};
+        scene::ssbo::ModelTemplateRow row{};
         row.part_offset = part;
         row.part_count = 0;
-        registry->Write(graph::GlobalSSBOType::ModelTemplatePool, tid, row);
+        registry->Write(scene::GlobalSSBOType::ModelTemplatePool, tid, row);
         TemplateRenderBinding binding;
         binding.template_id = tid;
         binding.template_handle = handle;
@@ -433,11 +433,11 @@ namespace
         if (!Check(table->RegisterBinding(binding), "TB-7 登记绑定"))
             return;
 
-        graph::GraphModuleManager other_mgr;
-        auto *other = other_mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        scene::GraphModuleManager other_mgr;
+        auto *other = other_mgr.GetOrCreate<scene::GlobalSSBOBufferRegistry>();
         if (!Check(other && other->InitializeHostBackedForTest(), "TB-7 第二注册域初始化"))
             return;
-        const uint32_t other_id = other->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t other_id = other->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
         const auto other_handle = other->GetModelTemplateHandle(other_id);
         Check(!table->Clear(other), "TB-7 错域清理必须阻塞");
         Check(table->GetCount() == 1 && other->ResolveModelTemplateID(other_handle) == other_id,
@@ -450,26 +450,26 @@ namespace
               "TB-7 失败时保留身份和行");
 
         row.part_count = 1;
-        registry->Write(graph::GlobalSSBOType::ModelTemplatePool, tid, row);
+        registry->Write(scene::GlobalSSBOType::ModelTemplatePool, tid, row);
         Check(table->Clear(registry), "TB-7 修复后可重试清理");
         Check(table->GetCount() == 0 && runtime->GetRefCount(material) == refs,
               "TB-7 重试成功释放绑定引用");
         templates->CollectRecyclable(UINT64_MAX, nullptr, &context);
         parts->CollectRecyclable(UINT64_MAX, nullptr, &context);
 
-        const uint32_t old_id = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
-        const uint32_t old_part = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
+        const uint32_t old_id = registry->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t old_part = registry->Acquire(scene::GlobalSSBOType::ModelPartPool);
         row.part_offset = old_part;
-        registry->Write(graph::GlobalSSBOType::ModelTemplatePool, old_id, row);
+        registry->Write(scene::GlobalSSBOType::ModelTemplatePool, old_id, row);
         binding.template_id = old_id;
         binding.template_handle = registry->GetModelTemplateHandle(old_id);
         if (!Check(table->RegisterBinding(binding), "TB-7 登记旧代际"))
             return;
-        Check(graph::ModelTemplateManager::RetireModelTemplate(registry, old_id, 10u, &context),
+        Check(scene::ModelTemplateManager::RetireModelTemplate(registry, old_id, 10u, &context),
               "TB-7 外部退休旧代际");
         templates->CollectRecyclable(10u, nullptr, &context);
         parts->CollectRecyclable(10u, nullptr, &context);
-        const uint32_t new_id = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t new_id = registry->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
         const auto new_handle = registry->GetModelTemplateHandle(new_id);
         Check(new_id == old_id && new_handle != binding.template_handle,
               "TB-7 行号被新代际复用");
@@ -478,17 +478,17 @@ namespace
            && !templates->IsPendingRelease(new_id),
               "TB-7 清理旧绑定不得退休新代际");
         Check(runtime->GetRefCount(material) == refs, "TB-7 陈旧绑定归还引用");
-        registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, new_id);
+        registry->ReleaseID(scene::GlobalSSBOType::ModelTemplatePool, new_id);
 
-        const uint32_t close_id = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
-        const uint32_t close_part = registry->Acquire(graph::GlobalSSBOType::ModelPartPool);
+        const uint32_t close_id = registry->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t close_part = registry->Acquire(scene::GlobalSSBOType::ModelPartPool);
         row.part_offset = close_part;
-        registry->Write(graph::GlobalSSBOType::ModelTemplatePool, close_id, row);
+        registry->Write(scene::GlobalSSBOType::ModelTemplatePool, close_id, row);
         binding.template_id = close_id;
         binding.template_handle = registry->GetModelTemplateHandle(close_id);
         if (!Check(table->RegisterBinding(binding), "TB-7 登记关闭时的绑定"))
             return;
-        Check(context.Close().status == graph::DeviceCloseStatus::Blocked,
+        Check(context.Close().status == vk::DeviceCloseStatus::Blocked,
               "TB-7 无法取得注册表时世界关闭必须阻塞");
         Check(table->GetCount() == 1 && runtime->GetRefCount(material) == refs + 1,
               "TB-7 阻塞后保留模板绑定和材质引用");
@@ -500,16 +500,16 @@ namespace
     void TestSinglePrimitiveCacheReplacement()
     {
         g_phase = 8;
-        graph::GraphModuleManager mgr;
-        auto *registry = mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        scene::GraphModuleManager mgr;
+        auto *registry = mgr.GetOrCreate<scene::GlobalSSBOBufferRegistry>();
         if (!Check(registry && registry->InitializeHostBackedForTest(), "TB-8 注册表初始化"))
             return;
 
         ECSContext context("TemplateCache");
         auto *table = context.RenderData().TemplateMaterials();
-        const uint32_t first = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
-        const uint32_t second = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
-        const uint32_t third = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t first = registry->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t second = registry->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t third = registry->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
         TemplateRenderBinding binding;
         binding.uses_instance_material = true;
         TemplateShadingGroupDesc group;
@@ -553,8 +553,8 @@ namespace
               "TB-8 不同键独立清理");
 
         const auto old_handle = registry->GetModelTemplateHandle(second);
-        registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, second);
-        const uint32_t reused = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        registry->ReleaseID(scene::GlobalSSBOType::ModelTemplatePool, second);
+        const uint32_t reused = registry->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
         binding.template_id = reused;
         binding.template_handle = registry->GetModelTemplateHandle(reused);
         Check(reused == second && binding.template_handle != old_handle, "TB-8 行号换代复用");
@@ -564,9 +564,9 @@ namespace
         Check(table->UnregisterBinding(reused)
            && table->FindSinglePrimitiveTemplate(other) == 0u,
               "TB-8 新代际注销清理缓存");
-        registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, first);
-        registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, third);
-        registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, reused);
+        registry->ReleaseID(scene::GlobalSSBOType::ModelTemplatePool, first);
+        registry->ReleaseID(scene::GlobalSSBOType::ModelTemplatePool, third);
+        registry->ReleaseID(scene::GlobalSSBOType::ModelTemplatePool, reused);
     }
 
     // ── TB-9 行为：模板 → 几何 依赖边（rh7-geometry-retire / R5-c3 图强制）──
@@ -592,8 +592,8 @@ namespace
         ResourceUnloadAdmission admission(dep_graph);
         GeoPayload geometry_payload;
         GenerationalSlotMap<GeometryAssetTag, GeoPayload> geometries;
-        graph::GraphModuleManager mgr;
-        graph::GraphModuleManager unbound_mgr;
+        scene::GraphModuleManager mgr;
+        scene::GraphModuleManager unbound_mgr;
 
         geometries.BindDomain(GetResourceDomainRegistry().Allocate(
             ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)));
@@ -602,37 +602,37 @@ namespace
         if (!Check(geometry_handle.IsValid(), "TB-9 几何身份夹具"))
             return;
 
-        auto *registry = mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        auto *registry = mgr.GetOrCreate<scene::GlobalSSBOBufferRegistry>();
         if (!Check(registry && registry->InitializeHostBackedForTest(), "TB-9 注册表初始化"))
             return;
         registry->SetDependencyGraph(&dep_graph);
         Check(registry->GetDependencyGraph() == &dep_graph, "TB-9 图绑定必须可读回");
 
-        auto *unbound = unbound_mgr.GetOrCreate<graph::GlobalSSBOBufferRegistry>();
+        auto *unbound = unbound_mgr.GetOrCreate<scene::GlobalSSBOBufferRegistry>();
         if (!Check(unbound && unbound->InitializeHostBackedForTest(), "TB-9 未接图注册表初始化"))
             return;
 
         UnloadAdmission decision;
 
         // 未绑定依赖图 ⇒ Unavailable，且绝不产生边（行为与接入前逐字一致）。
-        const uint32_t probe = unbound->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
-        Check(graph::ModelTemplateGeometryBind::Unavailable
+        const uint32_t probe = unbound->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
+        Check(scene::ModelTemplateGeometryBind::Unavailable
                   == unbound->BindModelTemplateGeometry(probe, geometry_handle),
               "TB-9 未绑定依赖图必须返回 Unavailable");
         Check(dep_graph.GetStats().edge_count == 0, "TB-9 Unavailable 不得产生依赖边");
 
-        const uint32_t tid = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
+        const uint32_t tid = registry->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
 
         // fail-closed 判定顺序：图 → 几何身份 → 模板身份。
-        Check(graph::ModelTemplateGeometryBind::NoIdentity
+        Check(scene::ModelTemplateGeometryBind::NoIdentity
                   == registry->BindModelTemplateGeometry(tid, GeometryHandle()),
               "TB-9 无效几何句柄必须是 NoIdentity（跳过登记，不是错误）");
-        Check(graph::ModelTemplateGeometryBind::Rejected
+        Check(scene::ModelTemplateGeometryBind::Rejected
                   == registry->BindModelTemplateGeometry(0u, geometry_handle),
               "TB-9 无效模板行必须是 Rejected");
         Check(dep_graph.GetStats().edge_count == 0, "TB-9 失败判定不得产生依赖边");
 
-        Check(graph::ModelTemplateGeometryBind::Bound
+        Check(scene::ModelTemplateGeometryBind::Bound
                   == registry->BindModelTemplateGeometry(tid, geometry_handle),
               "TB-9 两端身份有效且已接图时必须 Bound");
         Check(dep_graph.GetStats().edge_count == 1, "TB-9 成功登记必须留下一条出边");
@@ -641,21 +641,21 @@ namespace
               "TB-9 模板在世期间几何退休普查必须 BlockedByDependents");
 
         // 同一几何被多个部件共享：三元组相同 ⇒ 幂等复用同一条边。
-        Check(graph::ModelTemplateGeometryBind::Bound
+        Check(scene::ModelTemplateGeometryBind::Bound
                   == registry->BindModelTemplateGeometry(tid, geometry_handle),
               "TB-9 同模板重复绑定同一几何必须幂等");
         Check(dep_graph.GetStats().edge_count == 1, "TB-9 幂等绑定不得产生第二条边");
 
         // 不同模板共享同一几何：各自一条边，摘掉一条仍被另一条 pin 住。
-        const uint32_t other = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
-        Check(graph::ModelTemplateGeometryBind::Bound
+        const uint32_t other = registry->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
+        Check(scene::ModelTemplateGeometryBind::Bound
                   == registry->BindModelTemplateGeometry(other, geometry_handle),
               "TB-9 第二个模板必须能各自 pin 同一几何");
         Check(dep_graph.GetStats().edge_count == 2, "TB-9 不同 dependent 必须是独立的边");
 
         // 摘边的唯一收口是「模板身份失效」：闸门放开后归还行号即失效身份。
         registry->SetGPURetireOpen(true);
-        if (!Check(registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, other),
+        if (!Check(registry->ReleaseID(scene::GlobalSSBOType::ModelTemplatePool, other),
                    "TB-9 前置：第二个模板行必须能归还"))
             return;
         Check(dep_graph.GetStats().edge_count == 1,
@@ -664,7 +664,7 @@ namespace
            && UnloadAdmission::BlockedByDependents == decision,
               "TB-9 另一个模板在世时几何仍必须阻塞");
 
-        Check(registry->ReleaseID(graph::GlobalSSBOType::ModelTemplatePool, tid),
+        Check(registry->ReleaseID(scene::GlobalSSBOType::ModelTemplatePool, tid),
               "TB-9 前置：模板行必须能归还");
         Check(dep_graph.GetStats().edge_count == 0, "TB-9 最后一个依赖者消失后不得残留边");
         Check(0u == admission.Prepare(geometry_ref, decision)
@@ -672,8 +672,8 @@ namespace
               "TB-9 模板注销后几何必须转为可退休（R5-c3 由图强制）");
 
         // 关闭兜底：整表释放必须摘净在世边，否则设备关闭普查会被自己的出边拒掉。
-        const uint32_t third = registry->Acquire(graph::GlobalSSBOType::ModelTemplatePool);
-        Check(graph::ModelTemplateGeometryBind::Bound
+        const uint32_t third = registry->Acquire(scene::GlobalSSBOType::ModelTemplatePool);
+        Check(scene::ModelTemplateGeometryBind::Bound
                   == registry->BindModelTemplateGeometry(third, geometry_handle),
               "TB-9 前置：关闭兜底需要一条在世边");
         registry->Release();
@@ -706,7 +706,7 @@ int main(int argc, char **argv)
             hgl::ecs::ECSContext context("BlockedDestructor");
             if (!RegisterBlockedBinding(context.RenderData().TemplateMaterials()))
                 return 72;
-            if (context.Close().status != hgl::graph::DeviceCloseStatus::Blocked)
+            if (context.Close().status != hgl::vk::DeviceCloseStatus::Blocked)
                 return 73;
             return 0;
         }
@@ -728,9 +728,9 @@ int main(int argc, char **argv)
         if (mode == "--blocked-graphics")
         {
             hgl::ecs::ECSContext context("Dependent");
-            hgl::graph::GraphicsContext graphics(nullptr);
+            hgl::scene::GraphicsContext graphics(nullptr);
             if (!graphics.RegisterCloseDependent(&context)
-             || graphics.Close().status != hgl::graph::DeviceCloseStatus::Blocked)
+             || graphics.Close().status != hgl::vk::DeviceCloseStatus::Blocked)
                 return 72;
             return 0;
         }

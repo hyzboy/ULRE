@@ -1,8 +1,9 @@
 ﻿#include<vulkan/vulkan.h>
 #include<hgl/type/MemoryUtil.h>
 #include<hgl/math/FloatPrecision.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     const bool Compare(const VkPipelineShaderStageCreateInfo &a,const VkPipelineShaderStageCreateInfo &b)
     {
@@ -194,4 +195,4 @@ namespace hgl::graph
 
         return(true);
     }
-}//namespace hgl::graph
+}//namespace hgl::vk

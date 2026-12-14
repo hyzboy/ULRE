@@ -5,13 +5,15 @@
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/log/Log.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 using namespace hgl::asset;
-using namespace hgl::graph::modelpack;
+using namespace hgl::scene::modelpack;
 
 DEFINE_LOGGER_MODULE(SceneDep)
 USE_MODULE_LOGGER(SceneDep)
 
-namespace hgl::graph
+namespace hgl::scene
 {
     AnsiString JoinAssetRef(const AnsiString &base_dir, const AnsiString &name)
     {
@@ -305,21 +307,21 @@ namespace hgl::graph
             return false;
         }
 
-        mtl::MaterialRecipeFileData data;
-        mtl::MaterialRecipeSpec       spec;
+        ::hgl::mtl::MaterialRecipeFileData data;
+        ::hgl::mtl::MaterialRecipeSpec       spec;
 
-        const mtl::MaterialRecipeFileParseResult result =
-            mtl::ParseMaterialRecipeFile(content, content_size, data, &spec);
+        const ::hgl::mtl::MaterialRecipeFileParseResult result =
+            ::hgl::mtl::ParseMaterialRecipeFile(content, content_size, data, &spec);
 
-        if(result != mtl::MaterialRecipeFileParseResult::OK
-           && result != mtl::MaterialRecipeFileParseResult::Skipped)
+        if(result != ::hgl::mtl::MaterialRecipeFileParseResult::OK
+           && result != ::hgl::mtl::MaterialRecipeFileParseResult::Skipped)
         {
             const char *detail = data.parse_error.detail.IsEmpty()
                                ? "-" : data.parse_error.detail.c_str();
 
             FLogError(u8"提取配方依赖失败：%s（%s，第 %d 行 %s）",
                       recipe_ref.c_str(),
-                      mtl::GetMaterialRecipeFileParseResultName(result),
+                      ::hgl::mtl::GetMaterialRecipeFileParseResultName(result),
                       data.parse_error.line, detail);
             return false;
         }
@@ -329,12 +331,12 @@ namespace hgl::graph
         // `spec` 是字段契约的真源（差量配方也一定被填），`data.recipe` 只在无父配方时成型
         for(int i = 0; i < spec.textures.GetCount(); i++)
         {
-            const mtl::RecipeTextureSpec *tex_ptr = spec.textures[i];
+            const ::hgl::mtl::RecipeTextureSpec *tex_ptr = spec.textures[i];
 
             if(!tex_ptr)
                 continue;
 
-            const mtl::RecipeTextureSpec &tex = *tex_ptr;
+            const ::hgl::mtl::RecipeTextureSpec &tex = *tex_ptr;
 
             if(!tex.resource_id.present || tex.resource_id.value.IsEmpty())
                 continue;
@@ -377,4 +379,4 @@ namespace hgl::graph
 
         return true;
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -2,6 +2,8 @@
 #include<hgl/graph/tile/TileData.h>
 #include<hgl/graph/module/TextureManager.h>
 
+
+
 namespace
 {
     using namespace hgl;
@@ -45,7 +47,7 @@ namespace
     }//void AnalyseSize
 }//namespace
 
-namespace hgl::graph{
+namespace hgl::scene{
 TileData *TextureManager::CreateTileData(const VkFormat format,const uint width,const uint height,const uint count)
 {
     if(!CheckVulkanFormat(format))
@@ -85,4 +87,4 @@ TileData *TextureManager::CreateTileData(const VkFormat format,const uint width,
 
     return(new TileData(this,tex,width,height));
 }
-}//namespace hgl::graph
+}//namespace hgl::scene

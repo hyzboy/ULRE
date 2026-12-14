@@ -1,12 +1,14 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/type/EnumUtil.h>
 #include <hgl/type/String.h>
 #include <hgl/serialize/EnumMeta.h>
 #include <hgl/CoreType.h>
 #include <hgl/graph/ssbo/SSBOTypes.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     // GlobalSSBOType 枚举定义于 SSBOTypes.h（供仅含 SSBOTypes.h 的 mtl 头直接使用）。
 
@@ -15,7 +17,7 @@ namespace hgl::graph
         return type >= GlobalSSBOType::BEGIN_RANGE && type <= GlobalSSBOType::END_RANGE;
     }
 
-    // 名字↔值的唯一真源 = 本文件末尾的 `HGL_ENUM_BEGIN(hgl::graph::GlobalSSBOType)`
+    // 名字↔值的唯一真源 = 本文件末尾的 `HGL_ENUM_BEGIN(hgl::scene::GlobalSSBOType)`
     // 登记块；取名字用 `hgl::serialize::EnumNameOf`，解析用 `hgl::serialize::EnumParse`。
     // 登记块项数与 `GlobalSSBOTypeCount` 的一致性由末尾的 `static_assert` 编译期守住。
 
@@ -120,7 +122,7 @@ namespace hgl::graph
 }
 // ── 枚举登记（拼写与 GUI 说明的唯一真源）─────────────────────────────────────
 
-HGL_ENUM_BEGIN(hgl::graph::GlobalSSBOType)
+HGL_ENUM_BEGIN(hgl::scene::GlobalSSBOType)
     HGL_ENUM_ITEM(MeshDrawParams,        "网格绘制参数行")
     HGL_ENUM_ITEM(PBRSurface,            "PBR 表面材质字段行")
     HGL_ENUM_ITEM(EmissiveSurface,       "自发光表面材质字段行")
@@ -141,7 +143,12 @@ HGL_ENUM_BEGIN(hgl::graph::GlobalSSBOType)
     HGL_ENUM_ITEM(ClusterMemberPool,     "Cluster DAG 组成员下标行")
     HGL_ENUM_ITEM(ClusterLeafIdPool,     "Cluster DAG 叶 cluster 下标行")
     HGL_ENUM_ITEM(ClusterGeometryBasePool,"Cluster DAG geometry 基址行（一号双表，行号 = geometry_id）")
-HGL_ENUM_END(hgl::graph::GlobalSSBOType)
+HGL_ENUM_END(hgl::scene::GlobalSSBOType)
 
-static_assert(::hgl::serialize::EnumMeta<::hgl::graph::GlobalSSBOType>::Count == ::hgl::graph::GlobalSSBOTypeCount,
+static_assert(::hgl::serialize::EnumMeta<::hgl::scene::GlobalSSBOType>::Count == ::hgl::scene::GlobalSSBOTypeCount,
     "GlobalSSBOType 登记块必须覆盖全部枚举项（漏登记会让 EnumNameOf 静默返回 nullptr）");
+
+namespace hgl::mtl
+{
+    using ::hgl::scene::GlobalSSBOBinding;
+}

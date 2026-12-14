@@ -2,7 +2,9 @@
 #include<hgl/vk/VKImageCreateInfo.h>
 #include<hgl/vk/VKDevice.h>
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 VkImage TextureManager::CreateImage(VkImageCreateInfo *ici)
 {
     if(!ici)return(VK_NULL_HANDLE);
@@ -26,4 +28,4 @@ void TextureManager::DestroyImage(VkImage img)
 
     vkDestroyImage(GetVkDevice(),img,nullptr);
 }
-}//namespace hgl::graph
+}//namespace hgl::scene

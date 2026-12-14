@@ -4,8 +4,9 @@
 
 #include<iostream>
 #include<iomanip>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 namespace
 {
     void DebugOut(const VkPhysicalDeviceFeatures &features)
@@ -411,4 +412,4 @@ void OutputPhysicalDeviceCaps(const VulkanPhyDevice *pd)
     if(pdp.apiVersion>=VK_MAKE_VERSION(1,3,0))DebugOut(pd->GetFeatures13());
     if(pdp.apiVersion>=VK_MAKE_VERSION(1,4,0))DebugOut(pd->GetFeatures14());
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

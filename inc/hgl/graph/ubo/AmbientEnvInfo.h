@@ -1,10 +1,12 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/BufferAnnotation.h>
 #include <hgl/math/Vector.h>
 #include <cstddef>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     using namespace math;
 

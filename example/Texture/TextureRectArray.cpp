@@ -18,8 +18,9 @@
 #include<glm/gtc/quaternion.hpp>
 #include<memory>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -66,7 +67,7 @@ private:
     ECSContext *        ecs_world           = nullptr;
 
     /// 每格一个配方：四格是同一张数组纹理的不同 layer，图层号是配方的固有属性。
-    graph::mtl::MaterialRecipe rect_recipe[TexCount];
+    ::hgl::mtl::MaterialRecipe rect_recipe[TexCount];
     PrimitiveAsset      rect_asset[TexCount];
 
     struct
@@ -78,7 +79,7 @@ private:
 
     bool InitMaterial()
     {
-        const mtl::MaterialRecipe *loaded_recipe =
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Texture/TextureRectArray.UnlitTexture");
         if (!loaded_recipe)
             return false;
@@ -90,7 +91,7 @@ private:
             // 纹理由配方文件声明（`texarray:@freepik_icons`）；四格之间唯一的差别是图层号，
             // 而图层号属于「同一张纹理的不同用法」，配方里留 0，由示例按格子改写。
             // 采样器由 Bindless 预设统一管理，材质侧不再持有 Sampler。
-            for(graph::mtl::RecipeTextureBinding &binding:rect_recipe[i].textures)
+            for(::hgl::mtl::RecipeTextureBinding &binding:rect_recipe[i].textures)
                 if(binding.texture_name=="base_color")
                     binding.array_layer=i;
         }

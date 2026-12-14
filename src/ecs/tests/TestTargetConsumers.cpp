@@ -22,6 +22,8 @@
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
 
+
+
 namespace
 {
     using namespace hgl;
@@ -133,7 +135,7 @@ namespace
               "TC-2 环境必须暴露借用入口");
         Check(strstr(env_hdr.c_str(), "IRenderTarget *ResolveRenderTargetForDiagnostics();") != nullptr,
               "TC-2 环境必须暴露诊断解析入口");
-        Check(!SegmentContains(env_hdr, "void SetRenderTarget(hgl::graph::IRenderTarget *target)",
+        Check(!SegmentContains(env_hdr, "void SetRenderTarget(hgl::vk::IRenderTarget *target)",
                                "\n", "{ render_target = target; }"),
               "TC-2 SetRenderTarget 必须出线（内联无法刷新身份）");
         Check(SegmentContains(env_cpp, "void WorldRenderEnvironment::SetRenderTarget(", "\n    }",
@@ -144,7 +146,7 @@ namespace
               "TC-2 借用必须走管理器身份入口");
 
         // 2. 拥有者：用租约，不得回退成裸指针成员
-        Check(strstr(shadow_hdr.c_str(), "graph::RenderTargetOwnership cascade_rts[graph::kMaxShadowCascades]") != nullptr,
+        Check(strstr(shadow_hdr.c_str(), "scene::RenderTargetOwnership cascade_rts[scene::kMaxShadowCascades]") != nullptr,
               "TC-2 阴影级联用拥有型租约");
         Check(strstr(world_hdr.c_str(), "RenderTargetOwnership  rt_;") != nullptr,
               "TC-2 离屏世界用拥有型租约");

@@ -4,7 +4,9 @@
 #include <hgl/graph/asset/MaterialDataBlockRegistry.h>
 #include <hgl/utf.h>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     bool ResolveMaterialDataReferenceSet(const MaterialDataReferenceSet &set,
                                          MaterialDataBlockRegistry &registry,

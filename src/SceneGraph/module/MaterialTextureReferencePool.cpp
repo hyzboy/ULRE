@@ -3,7 +3,11 @@
 
 #include <cstring>
 
-namespace hgl::graph
+#include<hgl/mtl/MtlCompat.h>
+
+
+
+namespace hgl::scene
 {
 MaterialTextureReferencePool::~MaterialTextureReferencePool()
 {
@@ -11,8 +15,8 @@ MaterialTextureReferencePool::~MaterialTextureReferencePool()
 }
 
 bool MaterialTextureReferencePool::Matches(
-    const mtl::ResolvedMaterial &definition,
-    const mtl::MaterialTextureReferenceLayout &layout) const noexcept
+    const ::hgl::mtl::ResolvedMaterial &definition,
+    const ::hgl::mtl::MaterialTextureReferenceLayout &layout) const noexcept
 {
     return pool_key != 0
         && pool_key == MakePoolKey(definition, layout)
@@ -25,8 +29,8 @@ bool MaterialTextureReferencePool::Matches(
 
 bool MaterialTextureReferencePool::Initialize(
     VulkanDevice *device,
-    const mtl::ResolvedMaterial &definition,
-    const mtl::MaterialTextureReferenceLayout &layout)
+    const ::hgl::mtl::ResolvedMaterial &definition,
+    const ::hgl::mtl::MaterialTextureReferenceLayout &layout)
 {
     if (row_pool.IsReady() || !device || !layout.HasReferences()
      || layout.row_stride == 0
@@ -172,7 +176,7 @@ bool MaterialTextureReferencePool::Acquire(
 
 bool MaterialTextureReferencePool::Write(
     const MaterialTextureConfigurationAllocation &allocation,
-    const mtl::MaterialTextureReference *references,
+    const ::hgl::mtl::MaterialTextureReference *references,
     const uint32_t in_reference_count)
 {
     if (!IsOwnedAllocation(allocation)
@@ -183,7 +187,7 @@ bool MaterialTextureReferencePool::Write(
 
     const uint32_t byte_count = static_cast<uint32_t>(
         static_cast<size_t>(reference_count)
-            * sizeof(mtl::MaterialTextureReference));
+            * sizeof(::hgl::mtl::MaterialTextureReference));
 
     // 整行写（先清零整行再拷贝）+ 按行提交
     return row_view.WriteRow(allocation.row_index, references, byte_count);
@@ -265,7 +269,7 @@ bool MaterialTextureReferencePool::ReferencesTextureHandle(
         if (!row_pool.IsActive(row_index))
             continue;
 
-        const auto *references = static_cast<const mtl::MaterialTextureReference *>(
+        const auto *references = static_cast<const ::hgl::mtl::MaterialTextureReference *>(
             row_pool.RowCPU(row_index));
 
         if (!references)

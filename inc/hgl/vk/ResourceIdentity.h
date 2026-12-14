@@ -4,7 +4,7 @@
  * ResourceIdentity —— Vulkan 用途账本 / 帧事务使用的**核心资源身份**。
  *
  * 为什么需要这个头：
- *  - 旧的 `graph::ResourceKey`（`uint64 owner_id` + `uint32 generation`）把「谁」和
+ *  - 旧的 `scene::ResourceKey`（`uint64 owner_id` + `uint32 generation`）把「谁」和
  *    「第几代」压进两套互不相干的数字空间：buffer 的对象序号、纹理的 unique_id、
  *    同步注册表的描述 id 各自从 1 开始，键相等仅比较这两个字段。于是三个来源的
  *    首项完全可能取出同一个键，账本会把它们当成同一资源（误去重、错误独占冲突、
@@ -30,8 +30,9 @@
 
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceDependencyGraph.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     /// 用途账本与帧事务的唯一身份类型（核心 128 位资源引用，无类型擦除损失）。
     using ResourceIdentity = hgl::ResourceRef;
@@ -97,4 +98,6 @@ namespace hgl::graph
     {
         return a.low == b.low && a.high == b.high;
     }
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

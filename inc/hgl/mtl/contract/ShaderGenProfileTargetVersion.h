@@ -1,12 +1,14 @@
 #pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/type/DataType.h>
 #include <hgl/mtl/contract/ShaderGenContract.h>
 #include <hgl/util/hash/FNV1a.h>
 
-namespace hgl::graph::mtl::contract
+namespace hgl::mtl::contract
 {
     // 硬性 Vulkan 1.4（vulkan1.4.md 第 1 项）：版本/SPIR-V 阶梯整体塌缩为常量。
     // 1.3 起 SPIR-V 1.6 即核心，1.4 下无条件成立——不再按 api_version 探测。

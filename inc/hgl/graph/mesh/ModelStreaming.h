@@ -1,10 +1,15 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/asset/LoadedFileHandler.h>
 #include <hgl/graph/asset/PrimitiveAsset.h>
 #include <hgl/graph/mesh/StaticMesh.h>
 #include <hgl/type/String.h>
 #include <vector>
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl
 {
@@ -16,9 +21,9 @@ namespace hgl
     }//namespace io
 }
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    class VulkanDevice;
+
     class GeometryAssetRegistry;
     class GeometryVertexFormat;
     enum class ModelStreamingState : uint8
@@ -141,12 +146,12 @@ namespace hgl::graph
         bool Build(VulkanDevice *device,
                    GeometryAssetRegistry *geo_registry,
                    const GeometryVertexFormat &geometry_vertex_format,
-                   const mtl::MaterialRecipe *recipe,
+                   const ::hgl::mtl::MaterialRecipe *recipe,
                    const OSString &base_dir,
                    std::vector<PrimitiveAsset> &out_assets,
                    std::vector<StaticMeshNode> &out_nodes,
                    std::vector<int32_t>        &out_root_nodes,
-                   const mtl::MaterialRecipe *const *material_recipes = nullptr,
+                   const ::hgl::mtl::MaterialRecipe *const *material_recipes = nullptr,
                    const uint32_t material_recipe_count = 0);
 
     public:     // LoadedFileHandler
@@ -155,4 +160,4 @@ namespace hgl::graph
         void OnFileFailed   (const FileLoadTicket &ticket,io::AsyncFileLoadError error) override;
         void OnFileCancelled(const FileLoadTicket &ticket) override;
     };//class ModelStreamingRequest
-}//namespace hgl::graph
+}//namespace hgl::scene

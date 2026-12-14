@@ -1,6 +1,7 @@
 ﻿#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/Texture/GenMipmaps.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 void GenerateMipmaps(TextureCmdBuffer *texture_cmd_buf,
                      VkImage image,
                      VkImageAspectFlags aspect_mask,
@@ -84,4 +85,4 @@ void GenerateMipmaps(TextureCmdBuffer *texture_cmd_buf,
 {
     GenerateMipmaps(texture_cmd_buf, image, aspect_mask, extent, mipLevels, 0, layer_count);
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

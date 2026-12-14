@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/vk/VK.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/UnorderedMap.h>
@@ -9,13 +11,14 @@
 #include <hgl/graph/module/GpuUploadTask.h>
 #include <hgl/graph/module/UploadTaskScheduler.h>
 #include <hgl/vk/SyncObjectLedger.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    class VulkanDevice;
-    class DeviceQueue;
-    class TextureCmdBuffer;
-    class Semaphore;
+
+
+
+
     class StagingRingBuffer;
 
     /**
@@ -64,7 +67,7 @@ namespace hgl::graph
          * 等待失败而没有真正静默，那时删掉仍在被 DMA 引用的 timeline 信号量就是 UAF。
          * 现在把这句话变成可执行的检查 —— 只有证明「已无批次引用」才删，否则保留并如实上报。
          */
-        graph::SyncObjectLedger sync_ledger_;
+        SyncObjectLedger sync_ledger_;
         SyncSemaphoreHandle     upload_lane_handle_;
 
         Mutex         mutex_;

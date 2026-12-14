@@ -1,6 +1,8 @@
 #pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/CoreType.h>
 #include <hgl/common/VertexAttribDef.h>
@@ -9,7 +11,7 @@ namespace hgl::graph::mtl {}
 #include <hgl/type/ValueArray.h>
 #include <hgl/util/hash/FNV1a.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     using ShaderContractStableID = uint64;
 

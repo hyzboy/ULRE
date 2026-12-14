@@ -1,5 +1,9 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * 材质配方规约（`*.recipe.toml` 的字段契约真源）。
  *
@@ -57,7 +61,7 @@
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /// 一条纹理解析声明（`[[textures]]` 表）。纯输入，不含任何运行时句柄。
     ///
@@ -234,4 +238,4 @@ namespace hgl::graph::mtl
         HGL_PROPERTY(EditAnywhere, Category = "Texture")
         hgl::ManagedArray<RecipeTextureSpec> textures;
     };
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

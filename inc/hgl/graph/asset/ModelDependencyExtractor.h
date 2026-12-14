@@ -13,13 +13,15 @@
 
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/asset/AssetLoadGraph.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ManagedArray.h>
 
 #include <cstdint>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /// 把包内相对名接到基准目录上。`base_dir` 为空时原样返回；
     /// 否则保证中间只有一个 `/`（`base_dir` 末尾带不带分隔符都可以）。
@@ -79,4 +81,4 @@ namespace hgl::graph
                                    const AnsiString &recipe_ref,
                                    AssetLoadGraph &graph,
                                    int *out_edge_count = nullptr);
-}//namespace hgl::graph
+}//namespace hgl::scene

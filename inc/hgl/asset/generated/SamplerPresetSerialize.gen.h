@@ -7,13 +7,15 @@
 // ─────────────────────────────────────────────────────────────────────────────
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/serialize/Archive.h>
 #include <hgl/mtl/SamplerPreset.h>
 #include <hgl/asset/generated/SamplerPresetMeta.gen.h>
 
 namespace hgl::serialize
 {
-    template<> struct StructSerializer<hgl::graph::mtl::SamplerPresetSpec>
+    template<> struct StructSerializer<hgl::mtl::SamplerPresetSpec>
     {
         static constexpr bool defined = true;
 
@@ -34,7 +36,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_SamplerPresetSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::mtl::SamplerPresetFileSpec>
+    template<> struct StructSerializer<hgl::mtl::SamplerPresetFileSpec>
     {
         static constexpr bool defined = true;
 

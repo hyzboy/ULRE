@@ -11,6 +11,8 @@
 #include<hgl/common/DebugChannel.h>
 #include<hgl/log/Log.h>
 
+
+
 namespace hgl::ecs
 {
     ColorPaletteSystem::ColorPaletteSystem(const std::string &name)
@@ -20,7 +22,7 @@ namespace hgl::ecs
 
         // 使用 Color.h 的命名颜色表填充默认调色板（不足 256 项时循环填充）。
         const int color_count = int(hgl::COLOR::RANGE_SIZE);
-        for (int i = 0; i < graph::ColorPalette::kSize; ++i)
+        for (int i = 0; i < scene::ColorPalette::kSize; ++i)
             palette_cpu_.color[i] = hgl::GetABGR(static_cast<hgl::COLOR>(i % color_count));
 
         // 初始白板需在首次 EnsureResources 后写入 GPU。
@@ -31,13 +33,13 @@ namespace hgl::ecs
     {
         if (palette_ubo)
         {
-            graph::BufferOwner *buf = palette_ubo->GetBuffer();
+            vk::BufferOwner *buf = palette_ubo->GetBuffer();
             delete palette_ubo;
             palette_ubo = nullptr;
 
             if (palette_ubo_managed && buf)
             {
-                graph::BufferManager *buffer_manager = nullptr;
+                scene::BufferManager *buffer_manager = nullptr;
                 if (render_context)
                 {
                     if (auto *gc = render_context->GetGraphicsContext())
@@ -61,10 +63,10 @@ namespace hgl::ecs
         if (!palette_dirty_ || !palette_ubo)
             return;
 
-        const bool ok = palette_ubo->Write(palette_cpu_.color, 0, uint32_t(sizeof(graph::ColorPalette)));
+        const bool ok = palette_ubo->Write(palette_cpu_.color, 0, uint32_t(sizeof(scene::ColorPalette)));
         if (ULRE_DEBUG_ON(Upload))
             GLogInfo(u8"[ColorPaletteSystem] Flush: Write result=%d size=%zu bytes",
-                     ok ? 1 : 0, sizeof(graph::ColorPalette));
+                     ok ? 1 : 0, sizeof(scene::ColorPalette));
         palette_dirty_ = false;
     }
 
@@ -106,7 +108,7 @@ namespace hgl::ecs
         if (!buf)
             return;
 
-        buf->SetUpdateClass(graph::BufferUpdateClass::Default);
+        buf->SetUpdateClass(vk::BufferUpdateClass::Default);
 
         palette_ubo = UBOColorPalette::Create(buf, false);
         if (!palette_ubo)
@@ -116,7 +118,7 @@ namespace hgl::ecs
 
         // 地址注册进全局地址表：调色板属于「长期有效」的数据，**不进 pc_root**
         //（后者只承载每 pass / 每帧变化的地址）。buffer 全程不 realloc ⇒ 地址稳定。
-        graph::VulkanDevice *device = bm->GetDevice();
+        vk::VulkanDevice *device = bm->GetDevice();
         if (!device)
             return;
 
@@ -133,6 +135,6 @@ namespace hgl::ecs
 
         GLogInfo(u8"[ColorPaletteSystem] ColorPaletteSSBO 就绪: addr=0x%llx size=%zu",
                  static_cast<unsigned long long>(palette_addr),
-                 sizeof(graph::ColorPalette));
+                 sizeof(scene::ColorPalette));
     }
 }//namespace hgl::ecs

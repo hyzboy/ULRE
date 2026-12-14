@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 /**
  * GeometryFactoryInternal —— `GeometryFactory` 销毁入口的**引擎内部**适配层。
  *
@@ -19,7 +21,7 @@
 
 #include <hgl/graph/geo/GeometryFactory.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     struct GeometryFactoryInternal
     {
@@ -33,4 +35,4 @@ namespace hgl::graph
             GeometryFactory::DestroyRef(geometry);
         }
     };
-}//namespace hgl::graph
+}//namespace hgl::scene

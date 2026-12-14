@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/type/String.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/asset/AssetURI.h>
@@ -12,7 +14,7 @@ namespace hgl
         class InputStream;
     }//namespace io
 
-    namespace graph
+    namespace scene
     {
     /**
      * 资产包裹挂载配置。
@@ -220,5 +222,5 @@ namespace hgl
      */
     bool GetAssetMountRoot(const AnsiString &name,OSString &out_root);
 
-    }//namespace graph
+    }//namespace scene
 }//namespace hgl

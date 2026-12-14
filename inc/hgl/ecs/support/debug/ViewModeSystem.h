@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/ecs/systems/render/RenderSystem.h>
 #include <hgl/mtl/DebugViewMode.h>
 
@@ -22,7 +24,7 @@ namespace hgl::ecs
         /// 快捷键没有排障价值。它仍然可用：MCP `set_debug_view emissive` 或
         /// 环境变量 `ULRE_DEBUG_VIEW=emissive`。
         static constexpr uint32 kUnboundModeMask =
-            1u << static_cast<uint32>(graph::mtl::DebugViewMode::Emissive);
+            1u << static_cast<uint32>(::hgl::mtl::DebugViewMode::Emissive);
 
     private:
         InputSystem *input_system = nullptr;
@@ -34,6 +36,6 @@ namespace hgl::ecs
 
         /// digit 取键盘上的数字（0..9），返回该键绑定的视图模式；越界返回 Off。
         /// 键位表见 `ViewModeSystem.cpp::kAltBindings`。
-        static graph::mtl::DebugViewMode ModeForAltDigit(uint32 digit);
+        static ::hgl::mtl::DebugViewMode ModeForAltDigit(uint32 digit);
     };
 }

@@ -22,8 +22,9 @@
  */
 
 #include <hgl/vk/buffer/BufferOwner.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     struct BufferLifecycleAccess
     {
@@ -80,4 +81,6 @@ namespace hgl::graph
             return result;
         }
     };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

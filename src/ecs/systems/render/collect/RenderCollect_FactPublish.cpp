@@ -36,7 +36,7 @@ namespace hgl::ecs
                 carrier_owner->GetComponent<GPUModelRefComponent>();
 
             is_template_carrier = (model_ref
-                && model_ref->GetTemplateID() != graph::ssbo::kInvalidModelTemplateID);
+                && model_ref->GetTemplateID() != scene::ssbo::kInvalidModelTemplateID);
         }
 
         if (item)
@@ -89,7 +89,7 @@ namespace hgl::ecs
         {
             // T3d-3a：实体 4-ID 表随"本项进批"同一判据上行
             //（消费者 = GPU 剔除 / CPU 批行写入 / 形态 B）
-            graph::RenderItemDescriptor render_ids{};
+            scene::RenderItemDescriptor render_ids{};
             render_ids.transform_id = transform_id;
             render_ids.geometry_id  = geometry_id;
             render_ids.material_id  = material_id;
@@ -197,12 +197,12 @@ namespace hgl::ecs
             // 被 tags 跳过 —— 但剔除账与计数会偏）；零 = 未上行，与 `EntityRenderIDTable::Clear()`
             //（实体销毁清两半）以及剔除侧 `geometry_id == 0 ⇒ 跳过本帧` 是同一约定。
             // 成本：表的 setter 值变才标脏 ⇒ 稳态只在"有 → 无"那一帧脏一次。
-            world->EntityRenderState().EntityRenderIDs().SetRenderIDs(pass_index, entity_id, graph::RenderItemDescriptor{});
+            world->EntityRenderState().EntityRenderIDs().SetRenderIDs(pass_index, entity_id, scene::RenderItemDescriptor{});
 
 #if ULRE_ECS_DEBUG_API
-            const graph::RenderItemDescriptor *verif_row =
+            const scene::RenderItemDescriptor *verif_row =
                 world->EntityRenderState().EntityRenderIDs().Row(pass_index, entity_id.index);
-            if (verif_row && !(*verif_row == graph::RenderItemDescriptor{}))
+            if (verif_row && !(*verif_row == scene::RenderItemDescriptor{}))
             {
                 GLogError("[EntityRenderIDTable] 几何行不成立但本 pass 行未清零：entity_index=%u pass=%u geometry_id=%u",
                           entity_id.index, pass_index, geometry_id);

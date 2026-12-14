@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 // StageBuildContextTest.h — 回归门专用的 stage key/接口一致性测试辅助。
 // 原生产头 ShaderStageBuildContext.h（2026-09 清扫迁出）：生产路径构建
 // ShaderStageKey 的唯一位置是 ShaderKeyUtility/MaterialProgramAssembler，
@@ -15,9 +17,9 @@
 #include <hgl/mtl/ShaderStageKey.h>
 #include <hgl/mtl/ShaderStageValueType.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
-    using namespace hgl::graph::mtl;
+    using namespace hgl::mtl;
 
     struct ShaderStageInterfaceVariable
     {

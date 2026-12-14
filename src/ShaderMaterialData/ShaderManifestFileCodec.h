@@ -17,7 +17,9 @@
 #include <hgl/util/hash/FNV1a.h>
 #include <cstring>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     /// 一段字节的 FNV-1a（空指针或零长 = 初值哈希）。
     inline uint64 ManifestHashBytes(const void *data, const uint64 byte_size)
@@ -154,6 +156,6 @@ namespace hgl::graph::mtl
 
         return success;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl
 
 #endif

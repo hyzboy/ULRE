@@ -68,10 +68,14 @@
 #endif
 #include <windows.h>
 #include <commdlg.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
+
 #endif
 
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -165,7 +169,7 @@ private:
     Geometry *          geom_line = nullptr;
     VAB *               line_vab  = nullptr;
     PrimitiveAsset      line_asset{};
-    mtl::MaterialRecipe line_recipe{};
+    ::hgl::mtl::MaterialRecipe line_recipe{};
     GlobalSSBOBinding   line_material_data_accessor{};
 
     // ── 输入边沿检测 ──
@@ -380,7 +384,7 @@ private:
 
     bool InitLineMaterial()
     {
-        const mtl::MaterialRecipe *loaded = GetRecipe("RayPicking.Line");
+        const ::hgl::mtl::MaterialRecipe *loaded = GetRecipe("RayPicking.Line");
         if (!loaded)
         {
             GLogError(u8"[EnvSunPicker] 找不到配方 RayPicking.Line");

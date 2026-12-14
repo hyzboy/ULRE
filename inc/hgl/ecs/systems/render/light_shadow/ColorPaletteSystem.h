@@ -5,16 +5,19 @@
 #include<hgl/graph/ubo/ColorPalette.h>
 #include<hgl/color/Color4f.h>
 
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene
+{
+    class RenderContext;
+}
+
 namespace hgl
 {
-    namespace graph
-    {
-        class RenderContext;
-    }
 
     namespace ecs
     {
-        using UBOColorPalette = graph::StructView<graph::ColorPalette>;
+        using UBOColorPalette = vk::StructView<scene::ColorPalette>;
 
         /**
          * ColorPaletteSystem
@@ -27,11 +30,11 @@ namespace hgl
         {
         private:
 
-            graph::RenderContext *render_context = nullptr;
+            scene::RenderContext *render_context = nullptr;
             UBOColorPalette *palette_ubo = nullptr;
             bool palette_ubo_managed = false;
 
-            graph::ColorPalette palette_cpu_;   ///< CPU 侧调色板（RGBA8 打包），构造期以 COLOR 命名色表填充
+            scene::ColorPalette palette_cpu_;   ///< CPU 侧调色板（RGBA8 打包），构造期以 COLOR 命名色表填充
             bool palette_dirty_ = false;
 
         public:
@@ -39,7 +42,7 @@ namespace hgl
             ColorPaletteSystem(const std::string &name = "ColorPaletteSystem");
             ~ColorPaletteSystem() override;
 
-            void SetRenderContext(graph::RenderContext *ctx) { render_context = ctx; }
+            void SetRenderContext(scene::RenderContext *ctx) { render_context = ctx; }
             // 2026-10-10（审计 §1.1）：整个编辑 API（`GetPaletteUBO()` / `SetColor()` / `ResetToWhite()`）
             // 全仓零调用者 ⇒ 删除。`palette_ubo` 成员与 `Flush()` 仍由系统自身的初始化/更新路径在用。
 

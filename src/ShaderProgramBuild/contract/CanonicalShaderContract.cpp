@@ -2,9 +2,11 @@
 
 #include "contract/CanonicalContractWriter.h"
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
-    using namespace hgl::graph::mtl;
+    using namespace hgl::mtl;
     namespace
     {
         using contract_detail::CanonicalContractWriter;

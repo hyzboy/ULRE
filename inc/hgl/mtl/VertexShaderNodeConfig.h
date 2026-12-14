@@ -1,10 +1,12 @@
 ﻿#pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/type/EnumUtil.h>
 #include <hgl/serialize/EnumMeta.h>
 #include <cstring>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // Stage 1 — 顶点位置输入格式
     enum class VertexInputMode : uint8_t
@@ -172,17 +174,17 @@ namespace hgl::graph::mtl
         return cfg;
     }
 
-} // namespace hgl::graph::mtl
+} // namespace hgl::mtl
 // ── 枚举登记（拼写与 GUI 说明的唯一真源）─────────────────────────────────────
 
-HGL_ENUM_BEGIN(hgl::graph::mtl::VertexInputMode)
+HGL_ENUM_BEGIN(hgl::mtl::VertexInputMode)
     HGL_ENUM_ITEM(Vec2Position,   "layout(location=0) in vec2 Position")
     HGL_ENUM_ITEM(Vec3Position,   "layout(location=0) in vec3 Position")
     HGL_ENUM_ITEM(Vec2IntPosition,"layout(location=0) in ivec2 Position（整数，如文字像素坐标）")
     HGL_ENUM_ITEM(None,           "无外部顶点输入（CharQuad 等自持全部 SSBO）")
-HGL_ENUM_END(hgl::graph::mtl::VertexInputMode)
+HGL_ENUM_END(hgl::mtl::VertexInputMode)
 
-HGL_ENUM_BEGIN(hgl::graph::mtl::PositionMappingMode)
+HGL_ENUM_BEGIN(hgl::mtl::PositionMappingMode)
     HGL_ENUM_ITEM(Passthrough3D, "vec4(Position,1.0)，标准 3D")
     HGL_ENUM_ITEM(LiftXY_XY0,    "2D→3D 抬升，Z=0")
     HGL_ENUM_ITEM(LiftXY_X0Y,    "2D→3D 抬升，贴地，Y 向上")
@@ -190,23 +192,23 @@ HGL_ENUM_BEGIN(hgl::graph::mtl::PositionMappingMode)
     HGL_ENUM_ITEM(NDCLift,       "输入已是 NDC XY，直接升维")
     HGL_ENUM_ITEM(ZeroOneToNDC,  "[0,1] 映射到 [-1,1] 后再升维")
     HGL_ENUM_ITEM(PixelToLocal,  "像素坐标直接作为本地坐标传递")
-HGL_ENUM_END(hgl::graph::mtl::PositionMappingMode)
+HGL_ENUM_END(hgl::mtl::PositionMappingMode)
 
-HGL_ENUM_BEGIN(hgl::graph::mtl::OrientationMode)
+HGL_ENUM_BEGIN(hgl::mtl::OrientationMode)
     HGL_ENUM_ITEM(World,              "应用 LocalToWorld 矩阵（标准 3D / 2D L2W）")
     HGL_ENUM_ITEM(CameraFacingFree,   "Billboard：朝向相机，无轴约束")
     HGL_ENUM_ITEM(CameraFacingAxisY,  "Billboard：朝向相机，Y 轴固定")
-HGL_ENUM_END(hgl::graph::mtl::OrientationMode)
+HGL_ENUM_END(hgl::mtl::OrientationMode)
 
-HGL_ENUM_BEGIN(hgl::graph::mtl::ScaleMode)
+HGL_ENUM_BEGIN(hgl::mtl::ScaleMode)
     HGL_ENUM_ITEM(World,          "世界空间缩放（普通 L2W 缩放）")
     HGL_ENUM_ITEM(FixedPixelSize, "固定像素大小（UI/HUD billboard）")
-HGL_ENUM_END(hgl::graph::mtl::ScaleMode)
+HGL_ENUM_END(hgl::mtl::ScaleMode)
 
-HGL_ENUM_BEGIN(hgl::graph::mtl::ProjectionMode)
+HGL_ENUM_BEGIN(hgl::mtl::ProjectionMode)
     HGL_ENUM_ITEM(WorldCameraVP,          "camera.vp * world_pos（标准 3D 透视/正射）")
     HGL_ENUM_ITEM(LocalToWorldOnly,       "l2w * local_pos（无相机投影）")
     HGL_ENUM_ITEM(OrthoViewport,          "viewport.ortho_matrix * local_pos（2D Ortho）")
     HGL_ENUM_ITEM(OrthoThenLocalToWorld,  "l2w * (viewport.ortho_matrix * local_pos)")
     HGL_ENUM_ITEM(ClipPassthrough,        "已在 clip 空间，直接输出")
-HGL_ENUM_END(hgl::graph::mtl::ProjectionMode)
+HGL_ENUM_END(hgl::mtl::ProjectionMode)

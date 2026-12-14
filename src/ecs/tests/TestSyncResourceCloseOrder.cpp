@@ -23,7 +23,7 @@
 namespace
 {
     using namespace hgl;
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     int g_passed = 0;
     int g_failed = 0;

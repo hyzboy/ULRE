@@ -38,6 +38,10 @@
 #include <hgl/common/RenderOptions.h>
 #include <glm/glm.hpp>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace hgl::ecs
 {
     // A5 限流日志：日志系统无级别过滤（GLogVerbose 与 GLogInfo 同输出），
@@ -52,9 +56,9 @@ namespace hgl::ecs
     }
     namespace
     {
-        graph::GeometryVertexFormat CreateLineGeometryVertexFormat()
+        scene::GeometryVertexFormat CreateLineGeometryVertexFormat()
         {
-            graph::GeometryVertexFormat gvf;
+            scene::GeometryVertexFormat gvf;
 
             gvf.Add(graph::VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3, sizeof(float) * 3);
             gvf.Add(graph::VertexSemantic::Color, VK_FORMAT_R8_UINT, 1, sizeof(uint8_t));
@@ -109,8 +113,8 @@ namespace hgl::ecs
 
         SAFE_CLEAR(data_buffer);
         SAFE_CLEAR(draw_range);
-        hgl::graph::GeometryFactoryInternal::DestroyRef(geometry);
-        hgl::graph::BufferLifecycleAccess::Destroy(mesh_draw_params); mesh_draw_params=nullptr;
+        hgl::scene::GeometryFactoryInternal::DestroyRef(geometry);
+        hgl::vk::BufferLifecycleAccess::Destroy(mesh_draw_params); mesh_draw_params=nullptr;
         line_count   = 0;
         gpu_capacity = 0;
         backoff.Reset();
@@ -124,8 +128,8 @@ namespace hgl::ecs
 
     bool LineRenderPipeline::LineBuffer::EnsureCapacity(
         uint32_t needed,
-        graph::VulkanDevice*     dev,
-        graph::BufferManager*    bm,
+        vk::VulkanDevice*     dev,
+        scene::BufferManager*    bm,
         uint32_t                 frame_serial,
         uint32_t                 frame_slot,
         uint64_t                 retire_epoch)
@@ -209,7 +213,7 @@ namespace hgl::ecs
             return record_failure();
         }
 
-        graph::Geometry *candidate_geometry = candidate.geometry;
+        scene::Geometry *candidate_geometry = candidate.geometry;
 
         const int pos_idx = candidate_geometry->GetVABIndex(graph::VertexSemantic::Position);
         const int color_idx = candidate_geometry->GetVABIndex(graph::VertexSemantic::Color);
@@ -225,8 +229,8 @@ namespace hgl::ecs
 
         bool replacement_installed = false;
         {
-            graph::TypedArrayView3f candidate_va_pos(candidate_geometry->GetVAB(pos_idx));
-            graph::TypedArrayView1u8 candidate_va_color(candidate_geometry->GetVAB(color_idx));
+            vk::TypedArrayView3f candidate_va_pos(candidate_geometry->GetVAB(pos_idx));
+            vk::TypedArrayView1u8 candidate_va_color(candidate_geometry->GetVAB(color_idx));
             TransformIDAccessor candidate_va_transform(candidate_geometry->GetVAB(transform_idx));
             SizeAccessor candidate_va_width(candidate_geometry->GetVAB(size_idx));
             const bool pos_valid = candidate_va_pos.IsValid();
@@ -243,8 +247,8 @@ namespace hgl::ecs
             }
             else
             {
-                va_pos = static_cast<graph::TypedArrayView3f &&>(candidate_va_pos);
-                va_color = static_cast<graph::TypedArrayView1u8 &&>(candidate_va_color);
+                va_pos = static_cast<vk::TypedArrayView3f &&>(candidate_va_pos);
+                va_color = static_cast<vk::TypedArrayView1u8 &&>(candidate_va_color);
                 va_transform = static_cast<TransformIDAccessor &&>(candidate_va_transform);
                 va_width = static_cast<SizeAccessor &&>(candidate_va_width);
 
@@ -258,7 +262,7 @@ namespace hgl::ecs
                         // 是因为证据已经成立，没必要再排期。
                         SAFE_CLEAR(draw_range);
                         SAFE_CLEAR(data_buffer);
-                        hgl::graph::GeometryFactoryInternal::DestroyRef(geometry);
+                        hgl::scene::GeometryFactoryInternal::DestroyRef(geometry);
                     }
                     else
                     {
@@ -366,7 +370,7 @@ namespace hgl::ecs
         return true;
     }
 
-    void LineRenderPipeline::LineBuffer::Draw(graph::RenderCmdBuffer* cmd)
+    void LineRenderPipeline::LineBuffer::Draw(vk::RenderCmdBuffer* cmd)
     {
         if (!cmd)
         {
@@ -472,7 +476,7 @@ namespace hgl::ecs
         if (!rt)
             return false;
 
-        graph::RenderPass* rp = rt->GetRenderPass();
+        vk::RenderPass* rp = rt->GetRenderPass();
         if (!rp)
             return false;
 
@@ -480,26 +484,26 @@ namespace hgl::ecs
         if (!device_)
             return false;
 
-        const graph::GeometryVertexFormat line_gvf = CreateLineGeometryVertexFormat();
+        const scene::GeometryVertexFormat line_gvf = CreateLineGeometryVertexFormat();
 
         // ------- Create material -------
-        graph::mtl::MaterialRecipe recipe{};
-        recipe.domain = graph::mtl::MaterialDomain::VertexPalette;
+        ::hgl::mtl::MaterialRecipe recipe{};
+        recipe.domain = ::hgl::mtl::MaterialDomain::VertexPalette;
 
         auto* mat_mgr = gc->GetMaterialManager();
         if (!mat_mgr)
             return false;
 
         {
-            graph::mtl::MaterialBuildRequest mtl_request{};
+            ::hgl::mtl::MaterialBuildRequest mtl_request{};
             mtl_request.recipe = recipe;
             mtl_request.primitive_type = graph::PrimitiveType::Lines;
             mtl_request.geometry_vertex_format = &line_gvf;
-            graph::mtl::PassProfileValidationDiagnostic template_diagnostic{};
-            if (!graph::mtl::ResolveScenePassProfileRequest(
-                    graph::mtl::PassProfileID::ForwardUnlit,
+            ::hgl::mtl::PassProfileValidationDiagnostic template_diagnostic{};
+            if (!::hgl::mtl::ResolveScenePassProfileRequest(
+                    ::hgl::mtl::PassProfileID::ForwardUnlit,
                     graph::ShaderStage::Fragment,
-                    graph::mtl::MakeForwardUnlitProfile(),
+                    ::hgl::mtl::MakeForwardUnlitProfile(),
                     mtl_request.render_template_request, template_diagnostic))
                 return false;
             material_ = mat_mgr->AcquireShaderProgram(mtl_request);
@@ -508,8 +512,8 @@ namespace hgl::ecs
             return false;
 
         // ------- Create pipeline -------
-        // 管线按 RenderPass 创建；初始化时不绑定当前 RT，Render() 按实际 pass 重建。
-        pipeline_config_ = graph::mtl::MakeLineMeshConfig();
+        // 管线按 vk::RenderPass 创建；初始化时不绑定当前 RT，Render() 按实际 pass 重建。
+        pipeline_config_ = ::hgl::mtl::MakeLineMeshConfig();
 
         SyncTransformBinding();
 
@@ -550,7 +554,7 @@ namespace hgl::ecs
         // L3-line-watermark：本帧先尝试释放已到期的旧三元组（保序，只放行水位线已越过
         // 的条目）。无凭据（未知水位线）时一条都不放，与接线前同行为。
         {
-            graph::VulkanDevice *const flush_dev = device_;
+            vk::VulkanDevice *const flush_dev = device_;
             const bool proof_all = flush_dev
                 && (flush_dev->IsQuiesceProven() || flush_dev->IsDeviceLost());
             const uint64_t proven = proof_all
@@ -731,9 +735,9 @@ namespace hgl::ecs
 
         // 托管创建：VAB 有本体身份才能登记用途/持有份额；无 GraphicsContext 时退回
         // device 直连（该路径仍不可声明覆盖）。
-        graph::GraphicsContext *const line_gc =
+        scene::GraphicsContext *const line_gc =
             context_ ? context_->Environment().GetGraphicsContext() : nullptr;
-        graph::BufferManager *const line_bm = line_gc ? line_gc->GetBufferManager() : nullptr;
+        scene::BufferManager *const line_bm = line_gc ? line_gc->GetBufferManager() : nullptr;
 
         if (!line_buffer_.EnsureCapacity(expected_total, device_, line_bm, frame_serial,
                                          context_->Runner().GetFrameIndex(),
@@ -803,7 +807,7 @@ namespace hgl::ecs
         {
             if (!line_buffer_.mesh_draw_params)
                 line_buffer_.mesh_draw_params = device_->CreateSSBO(
-                    "ECS:Line:MeshDrawCommands", sizeof(graph::mtl::MeshDrawCommand));
+                    "ECS:Line:MeshDrawCommands", sizeof(::hgl::mtl::MeshDrawCommand));
 
             auto *gc_l = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
             auto *pool = gc_l ? gc_l->GetGlobalSSBOBufferRegistry() : nullptr;
@@ -817,7 +821,7 @@ namespace hgl::ecs
 
             if (pool && geometry_id != 0)
             {
-                graph::mtl::MeshDrawParams row{};
+                ::hgl::mtl::MeshDrawParams row{};
                 row.index_base      = 0;
                 row.vertex_base     = 0;
                 row.is_indexed         = 0;
@@ -856,8 +860,8 @@ namespace hgl::ecs
             if (line_buffer_.mesh_draw_params)
             {
                 auto *gpu = line_buffer_.mesh_draw_params->GetGPUBuffer();
-                auto *cmd = gpu ? static_cast<graph::mtl::MeshDrawCommand *>(
-                    gpu->Map(0, sizeof(graph::mtl::MeshDrawCommand))) : nullptr;
+                auto *cmd = gpu ? static_cast<::hgl::mtl::MeshDrawCommand *>(
+                    gpu->Map(0, sizeof(::hgl::mtl::MeshDrawCommand))) : nullptr;
 
                 if (cmd)
                 {
@@ -869,7 +873,7 @@ namespace hgl::ecs
         }
     }
 
-    void LineRenderPipeline::Render(hgl::graph::RenderCmdBuffer* cmd)
+    void LineRenderPipeline::Render(hgl::vk::RenderCmdBuffer* cmd)
     {
         if (!cmd)
         {
@@ -900,11 +904,11 @@ namespace hgl::ecs
             return;
         }
 
-        graph::IRenderTarget* active_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
-        graph::RenderPass* active_pass = active_target ? active_target->GetRenderPass() : nullptr;
+        vk::IRenderTarget* active_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
+        vk::RenderPass* active_pass = active_target ? active_target->GetRenderPass() : nullptr;
         if (!active_pass)
         {
-            GLogWarning("[LineRenderPipeline] Render skipped: no active RenderPass");
+            GLogWarning("[LineRenderPipeline] Render skipped: no active vk::RenderPass");
             return;
         }
         if (active_pass->GetColorCount() == 0)
@@ -952,7 +956,7 @@ namespace hgl::ecs
         // l2w 表地址（A3-2：LineQuad 每段 l2w.mats[transform_id] 直查——palette 材质
         // 走 transform_id 流，不经 l2w_index）。l2w 表 = SyncTransformBinding 缓存的
         // transform_data_buffer（地址稳定，与 BindTransform(material_) 同一 buffer）。
-        graph::IGPUBuffer *l2w_gpu = nullptr;
+        vk::IGPUBuffer *l2w_gpu = nullptr;
         if (bound_transform_data_buffer_)
             l2w_gpu = bound_transform_data_buffer_->GetGPUBuffer();
 
@@ -961,16 +965,16 @@ namespace hgl::ecs
         const uint32_t active_cam_row = context_ ? context_->GetActiveCameraRow() : 0;
 
         // 全局地址表基址 = 本次 push 的根入口
-        graph::GraphicsContext *addr_gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
+        scene::GraphicsContext *addr_gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
         if (!addr_gc)
             if (auto *addr_rc = context_ ? context_->Environment().GetRenderContext() : nullptr)
                 addr_gc = addr_rc->GetGraphicsContext();
         // 表按帧槽多份：用本批次所属帧槽（= active_cam_row 的低位）取本槽表地址。
         const uint64_t addr_global_addresses =
             addr_gc ? addr_gc->GetGlobalAddressesAddress(
-                          graph::GlobalAddressesSlotFromCameraRow(active_cam_row)) : 0;
+                          scene::GlobalAddressesSlotFromCameraRow(active_cam_row)) : 0;
 
-        graph::PushRootAddresses(
+        scene::PushRootAddresses(
             cmd,
             device_,
             material_->GetPipelineLayout(),
@@ -1042,7 +1046,7 @@ namespace hgl::ecs
             }
         }
 
-        pipeline_    = nullptr; // owned by RenderPass
+        pipeline_    = nullptr; // owned by vk::RenderPass
         device_      = nullptr;
         initialized_ = false;
         shutdown_deferred_ = false;

@@ -34,7 +34,7 @@ namespace
     using namespace hgl;
     using namespace hgl::ecs;
     using namespace hgl::math;
-    using hgl::graph::StaticMeshNode;
+    using hgl::scene::StaticMeshNode;
     using hgl::ecs::StaticMeshModelInstance;
 
     constexpr float kEps = 1e-5f;
@@ -213,7 +213,7 @@ namespace
 
         std::vector<StaticMeshNode>        nodes;
         std::vector<int32_t>               roots;
-        std::vector<graph::PrimitiveAsset> no_assets;
+        std::vector<scene::PrimitiveAsset> no_assets;
 
         BuildTwoNodeScene(nodes, roots);
 
@@ -252,7 +252,7 @@ namespace
 
         std::vector<StaticMeshNode>        nodes;
         std::vector<int32_t>               roots;
-        std::vector<graph::PrimitiveAsset> no_assets;
+        std::vector<scene::PrimitiveAsset> no_assets;
 
         StaticMeshModelInstance instance;
         EXPECT(instance.InstantiateSkeleton(&world, nodes, roots));

@@ -27,7 +27,9 @@
 
 #include <cstring>
 
-using namespace hgl::graph::mtl;
+#include<hgl/mtl/MtlCompat.h>
+
+using namespace hgl::mtl;
 
 using hgl::uint8;
 using hgl::uint32;
@@ -54,7 +56,7 @@ namespace
     bool PumpUntilIdle(MaterialAsyncCompiler &compiler,
                        MaterialRecipeRegistry *recipes,
                        MaterialDataBlockRegistry *blocks,
-                       hgl::graph::TextureManager *texture_manager,
+                       hgl::scene::TextureManager *texture_manager,
                        const int timeout_ms = 5000)
     {
         for (int i = 0; i < timeout_ms; ++i)
@@ -149,7 +151,7 @@ namespace
         Check(!compiler.Detach(), "有在途任务时摘除应失败");
 
         MaterialRecipeRegistry registry;
-        hgl::graph::TextureManager texture_manager(nullptr);
+        hgl::scene::TextureManager texture_manager(nullptr);
         Check(PumpUntilIdle(compiler, &registry, nullptr, &texture_manager), "追平在途任务");
         Check(compiler.Detach(), "空闲后摘除成功");
 
@@ -167,7 +169,7 @@ namespace
         Check(compiler.Attach(&pool), "配方用例：挂接");
 
         MaterialRecipeRegistry registry;
-        hgl::graph::TextureManager texture_manager(nullptr);
+        hgl::scene::TextureManager texture_manager(nullptr);
 
         // 子先投、父后投：两个任务的完成顺序不确定，提交顺序也不确定，
         // 但 `RegisterParsedRecipe` 的多轮推进必须保证最终都就绪。
@@ -211,7 +213,7 @@ namespace
         Check(compiler.Attach(&pool), "坏配方用例：挂接");
 
         MaterialRecipeRegistry registry;
-        hgl::graph::TextureManager texture_manager(nullptr);
+        hgl::scene::TextureManager texture_manager(nullptr);
 
         Check(compiler.SubmitRecipeSource(OS_TEXT("async-broken"), kBrokenRecipe,
                                           static_cast<int>(strlen(kBrokenRecipe))),
@@ -324,7 +326,7 @@ namespace
         compiler.AttachFileManager(&lfm);
 
         MaterialRecipeRegistry registry;
-        hgl::graph::TextureManager texture_manager(nullptr);
+        hgl::scene::TextureManager texture_manager(nullptr);
 
         hgl::OSString dir;
         dir = OS_TEXT("build/test_matcompiler");

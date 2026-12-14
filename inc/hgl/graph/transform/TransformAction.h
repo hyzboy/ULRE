@@ -5,6 +5,8 @@
  */
 
 #pragma once
+
+#include<hgl/graph/SceneCompat.h>
 #include<hgl/type/TypeInfo.h>
 #include<hgl/math/VectorOperations.h>
 #include<hgl/math/VectorTypes.h>

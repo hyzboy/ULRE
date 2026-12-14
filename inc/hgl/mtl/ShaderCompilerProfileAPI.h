@@ -1,12 +1,14 @@
 ﻿#pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/type/DataType.h>
 #include <hgl/type/String.h>
 #include <hgl/mtl/contract/ShaderGenContract.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     void SetShaderCompilerPhysicalDeviceProfile(const contract::PhysicalDeviceProfileLite &profile);
     bool SetShaderCompilerPhysicalDeviceProfileFromJson(const char *json_text);

@@ -32,23 +32,23 @@ namespace hgl::ecs
     // T6b/P4：影子数据的 CPU 权威在**世界**（`ECSContext::shadow_info`），不再挂 env profile。
     // 本系统只是它的写者（prepass 里逐帧解算级联），GPU 侧由提交点的
     // `ECSContext::CommitShadowInfo` 写本帧槽。
-    graph::ShadowInfo *MainLightShadowSystem::EditShadow()
+    scene::ShadowInfo *MainLightShadowSystem::EditShadow()
     {
         return context ? context->RenderData().EditShadow() : nullptr;
     }
 
-    void MainLightShadowSystem::SetShadow(const graph::ShadowInfo &info)
+    void MainLightShadowSystem::SetShadow(const scene::ShadowInfo &info)
     {
         if (context)
             context->RenderData().SetShadow(info);
     }
 
-    bool MainLightShadowSystem::EnableMainLightShadow(const graph::CascadedShadowConfig &config, uint32_t shadow_map_size)
+    bool MainLightShadowSystem::EnableMainLightShadow(const scene::CascadedShadowConfig &config, uint32_t shadow_map_size)
     {
         if (shadow_enabled)
             DisableMainLightShadow();
 
-        graph::GraphicsContext *gc = nullptr;
+        scene::GraphicsContext *gc = nullptr;
         if (render_context)
             gc = render_context->GetGraphicsContext();
         else if (context)
@@ -68,7 +68,7 @@ namespace hgl::ecs
             return false;
         }
 
-        shadow_controller = std::make_unique<graph::CascadedShadowController>();
+        shadow_controller = std::make_unique<scene::CascadedShadowController>();
         shadow_controller->SetConfig(config);
 
         // 只建**配置里声明**的级联数（1..kMaxShadowCascades）。为什么不能一律建满 4：
@@ -80,12 +80,12 @@ namespace hgl::ecs
         // 少建的级联：`cascade_rts[c] == nullptr`（渲染循环跳过）+ `cascade_handles[c] == 0`
         //（shader 侧"该级无阴影"哨兵）⇒ 等价于"该级不参与"，不是半残状态。
         const uint32_t cascade_count =
-            (config.cascade_count > 0 && config.cascade_count <= graph::kMaxShadowCascades)
-            ? config.cascade_count : graph::kMaxShadowCascades;
+            (config.cascade_count > 0 && config.cascade_count <= scene::kMaxShadowCascades)
+            ? config.cascade_count : scene::kMaxShadowCascades;
 
         for (uint32_t c = 0; c < cascade_count; ++c)
         {
-            graph::RenderTargetDesc desc = graph::RenderTargetDesc::OffscreenDepthOnly(
+            scene::RenderTargetDesc desc = scene::RenderTargetDesc::OffscreenDepthOnly(
                 shadow_map_size, shadow_map_size,
                 AnsiString("CSM_Cascade_") + AnsiString::numberOf(c),
                 PF_D32F);
@@ -128,15 +128,15 @@ namespace hgl::ecs
         // 光行是影子的**归属方**（阴影从属于光源），本系统只是机制的执行者。
         if (context)
         {
-            if (auto *row = context->RenderData().Lights().Row(graph::kMainLightRowIndex))
+            if (auto *row = context->RenderData().Lights().Row(scene::kMainLightRowIndex))
             {
-                graph::LightRow light = *row;
+                scene::LightRow light = *row;
 
-                light.flags       |= graph::kLightFlagCastShadow;
-                light.shadow_kind  = uint32_t(graph::LightShadowKind::CSM);
+                light.flags       |= scene::kLightFlagCastShadow;
+                light.shadow_kind  = uint32_t(scene::LightShadowKind::CSM);
                 light.shadow_index = 0;
 
-                context->RenderData().Lights().SetRow(graph::kMainLightRowIndex, light);
+                context->RenderData().Lights().SetRow(scene::kMainLightRowIndex, light);
             }
         }
 
@@ -149,7 +149,7 @@ namespace hgl::ecs
 
     void MainLightShadowSystem::DisableMainLightShadow()
     {
-        for (uint32_t c = 0; c < graph::kMaxShadowCascades; ++c)
+        for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
         {
             cascade_rts[c].reset();
             cascade_handles[c] = 0;
@@ -166,24 +166,24 @@ namespace hgl::ecs
         // 影随光（T6b）：光行上的阴影开关随机制一起清（不投阴影 / 机制 None / 索引归零）
         if (context)
         {
-            if (auto *row = context->RenderData().Lights().Row(graph::kMainLightRowIndex))
+            if (auto *row = context->RenderData().Lights().Row(scene::kMainLightRowIndex))
             {
-                graph::LightRow light = *row;
+                scene::LightRow light = *row;
 
-                light.flags       &= ~graph::kLightFlagCastShadow;
-                light.shadow_kind  = uint32_t(graph::LightShadowKind::None);
+                light.flags       &= ~scene::kLightFlagCastShadow;
+                light.shadow_kind  = uint32_t(scene::LightShadowKind::None);
                 light.shadow_index = 0;
 
-                context->RenderData().Lights().SetRow(graph::kMainLightRowIndex, light);
+                context->RenderData().Lights().SetRow(scene::kMainLightRowIndex, light);
             }
         }
 
         shadow_enabled = false;
     }
 
-    graph::IRenderTarget *MainLightShadowSystem::GetCascadeRenderTarget(uint32_t cascade_index) const
+    vk::IRenderTarget *MainLightShadowSystem::GetCascadeRenderTarget(uint32_t cascade_index) const
     {
-        if (cascade_index < graph::kMaxShadowCascades)
+        if (cascade_index < scene::kMaxShadowCascades)
             return cascade_rts[cascade_index].get();
         return nullptr;
     }
@@ -219,8 +219,8 @@ namespace hgl::ecs
 
         // 光源定义 = **本世界的光源行 0**（T6b；写者是 `LightSystem`，本系统只读 —— 阴影从属于
         // 光源、单向依赖）。不经 `GetSystem<LightSystem>()` 取，避免反向依赖：行表归世界所有。
-        const auto *light_row = context->RenderData().Lights().Row(graph::kMainLightRowIndex);
-        if (!light_row || (light_row->flags & graph::kLightFlagEnabled) == 0)
+        const auto *light_row = context->RenderData().Lights().Row(scene::kMainLightRowIndex);
+        if (!light_row || (light_row->flags & scene::kLightFlagEnabled) == 0)
         {
             if (!disabled_light_reported)
             {
@@ -237,7 +237,7 @@ namespace hgl::ecs
         math::Vector3f light_dir_math(-to_light.x, -to_light.y, -to_light.z);
 
         // 主相机当前视锥数据
-        graph::Camera main_cam;
+        scene::Camera main_cam;
         main_cam.pos = main_camera->position;
         main_cam.viewDirection = main_camera->forward;
         main_cam.world_up = main_camera->world_up;
@@ -267,15 +267,15 @@ namespace hgl::ecs
             }
         }
 
-        graph::CascadeUpdateResult updates[graph::kMaxShadowCascades];
+        scene::CascadeUpdateResult updates[scene::kMaxShadowCascades];
         shadow_controller->Update(main_cam, aspect, light_dir_math, *shadow_info, updates);
 
-        for (uint32_t c = 0; c < graph::kMaxShadowCascades; ++c)
+        for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
             cascade_depth_range[c] = updates[c].depth_range;
 
         // 级联屏蔽处理：若某级被关闭，将 shadow_tex 置 0，使 Shader 判定该级全受光（无阴影）
         uint32_t active_global_tex = 0;
-        for (uint32_t c = 0; c < graph::kMaxShadowCascades; ++c)
+        for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
         {
             if (!IsCascadeEnabled(c))
             {
@@ -289,7 +289,7 @@ namespace hgl::ecs
 
         shadow_info->shadow_tex.x = active_global_tex;
 
-        for (uint32_t c = 0; c < graph::kMaxShadowCascades; ++c)
+        for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
         {
             if (!IsCascadeEnabled(c))
                 continue; // 该级联被关闭，跳过渲染

@@ -1,6 +1,7 @@
 #include<hgl/vk/SyncPlan.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     namespace
     {
@@ -902,4 +903,4 @@ namespace hgl::graph
         barriers.Clear();
         failures.Clear();
     }
-}//namespace hgl::graph
+}//namespace hgl::vk

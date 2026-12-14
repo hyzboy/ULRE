@@ -72,8 +72,12 @@
 
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -285,17 +289,17 @@ namespace
     };
 
     /// 两张声明的纹理引用行：行距 16B，容量 4（物理 5 行，行 0 恒为零行）。
-    void MakeTextureRowDefinition(mtl::ResolvedMaterial &definition,
-                                  mtl::MaterialTextureReferenceLayout &layout)
+    void MakeTextureRowDefinition(::hgl::mtl::ResolvedMaterial &definition,
+                                  ::hgl::mtl::MaterialTextureReferenceLayout &layout)
     {
-        definition = mtl::ResolvedMaterial{};
+        definition = ::hgl::mtl::ResolvedMaterial{};
         definition.domain_name = "RH11TextureRowReference";
 
-        layout = mtl::MaterialTextureReferenceLayout{};
+        layout = ::hgl::mtl::MaterialTextureReferenceLayout{};
         layout.layout_hash = 0x51D0CEu;
         layout.reference_count = 2;
         layout.row_stride =
-            layout.reference_count * static_cast<uint32_t>(sizeof(mtl::MaterialTextureReference));
+            layout.reference_count * static_cast<uint32_t>(sizeof(::hgl::mtl::MaterialTextureReference));
         layout.max_configuration_count = 4;
     }
 
@@ -721,8 +725,8 @@ namespace
                 return;
             }
 
-            mtl::ResolvedMaterial                     definition;
-            mtl::MaterialTextureReferenceLayout       layout;
+            ::hgl::mtl::ResolvedMaterial                     definition;
+            ::hgl::mtl::MaterialTextureReferenceLayout       layout;
             MakeTextureRowDefinition(definition, layout);
 
             MaterialTextureConfigurationAllocation allocation{};
@@ -748,7 +752,7 @@ namespace
             Check(!tm->HasLiveMaterialTextureReferences(tex5),
                   "R4 未写入材质行时不得判为被引用");
 
-            const mtl::MaterialTextureReference refs[2] = {
+            const ::hgl::mtl::MaterialTextureReference refs[2] = {
                 { tex_handle, 0u },
                 { 0u,         0u }
             };

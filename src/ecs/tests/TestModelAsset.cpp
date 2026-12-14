@@ -20,7 +20,7 @@
 #include <hgl/log/Logger.h>
 
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 #define EXPECT(cond)                                                            \
     do {                                                                        \

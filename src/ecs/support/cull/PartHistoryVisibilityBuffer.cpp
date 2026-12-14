@@ -9,6 +9,8 @@
 #include <hgl/vk/buffer/DeviceBuffer.h>
 #include <hgl/graph/module/BufferManager.h>
 
+
+
 namespace hgl::ecs
 {
     namespace
@@ -85,8 +87,8 @@ namespace hgl::ecs
         valid = false;
     }
 
-    bool PartHistoryVisibilityBuffer::Initialize(graph::VulkanDevice *device,
-                                                 graph::BufferManager *buffer_manager,
+    bool PartHistoryVisibilityBuffer::Initialize(vk::VulkanDevice *device,
+                                                 scene::BufferManager *buffer_manager,
                                                  const uint32_t entity_capacity,
                                                  const uint32_t part_row_capacity)
     {
@@ -154,7 +156,7 @@ namespace hgl::ecs
             buffers_[i] = device->CreateBuffer(
                 name,usage,layout_.total_bytes,layout_.total_bytes,
                 initial_data.GetData(),
-                graph::BufferAllocPolicy::Auto,graph::SharingMode::Exclusive);
+                vk::BufferAllocPolicy::Auto,vk::SharingMode::Exclusive);
             if(!buffers_[i])
             {
                 GLogError("[PartHistoryVisibilityBuffer] Failed to create ping-pong buffer %u",i);
@@ -165,7 +167,7 @@ namespace hgl::ecs
             handles_[i] = buffer_manager->RegisterDeviceBuffer(buffers_[i]);
             if(!handles_[i].IsValid())
             {
-                hgl::graph::BufferLifecycleAccess::Destroy(buffers_[i]);
+                hgl::vk::BufferLifecycleAccess::Destroy(buffers_[i]);
                 buffers_[i] = nullptr;
                 GLogError("[PartHistoryVisibilityBuffer] Failed to register buffer %u",i);
                 Shutdown();
@@ -210,9 +212,9 @@ namespace hgl::ecs
                 continue;
             }
 
-            const graph::BufferReleaseStatus status =
+            const scene::BufferReleaseStatus status =
                 buffer_manager_->ReleaseDeviceBuffer(handles_[i]);
-            if(status == graph::BufferReleaseStatus::Failed)
+            if(status == scene::BufferReleaseStatus::Failed)
             {
                 GLogError("[PartHistoryVisibilityBuffer] Buffer %u retirement rejected; handle retained",i);
                 retired_all = false;
@@ -243,7 +245,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool PartHistoryVisibilityBuffer::RecordClearWriteBuffer(graph::RenderCmdBuffer *cmd)
+    bool PartHistoryVisibilityBuffer::RecordClearWriteBuffer(vk::RenderCmdBuffer *cmd)
     {
         if(!initialized_ || !cmd || !cmd->IsBegin())
         {

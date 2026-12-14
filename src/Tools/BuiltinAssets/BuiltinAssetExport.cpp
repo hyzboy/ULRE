@@ -44,13 +44,13 @@ namespace
     {
         const char *id;                             ///<命令行/日志里的分组标识
         int         expected_count;                 ///<期望导出的预设数量（不符即失败）
-        int       (*export_fn)(hgl::graph::builtin::PresetWriter &writer);
+        int       (*export_fn)(hgl::scene::builtin::PresetWriter &writer);
     };
 
     constexpr PresetGroup kGroups[] =
     {
-        { "environment", hgl::graph::builtin::kEnvironmentPresetCount,
-          &hgl::graph::builtin::ExportEnvironmentPresets },
+        { "environment", hgl::scene::builtin::kEnvironmentPresetCount,
+          &hgl::scene::builtin::ExportEnvironmentPresets },
     };
 
     void PrintUsage()
@@ -120,7 +120,7 @@ int main(int argc, char **argv)
     GLogInfo(u8"内置资产导出 → %ls（文本=%d 二进制=%d）",
              output_dir.c_str(), export_toml ? 1 : 0, export_flat ? 1 : 0);
 
-    hgl::graph::builtin::PresetWriter writer(output_dir, export_toml, export_flat);
+    hgl::scene::builtin::PresetWriter writer(output_dir, export_toml, export_flat);
 
     int failed_groups = 0;
 

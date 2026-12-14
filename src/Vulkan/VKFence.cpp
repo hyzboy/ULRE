@@ -1,7 +1,8 @@
 ﻿#include<hgl/vk/VKFence.h>
 #include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 Fence::Fence(VkDevice d,VkFence f,const OSString &fence_name)
     :Object()
@@ -31,4 +32,4 @@ void Fence::OnRelease()
     fence=VK_NULL_HANDLE;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::vk

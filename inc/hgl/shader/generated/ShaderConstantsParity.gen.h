@@ -26,11 +26,11 @@ static_assert(static_cast<int64_t>(hgl::shader::contract::EntityGpuSlotCount::Co
               "ENTITY_GPU_SLOT_COUNT 与 kEntityGPUSlotCount 漂移（EntityGPU 定长行错位）");
 static_assert(static_cast<int64_t>(hgl::shader::contract::ArenaPassCount::Passes) == static_cast<int64_t>(hgl::ecs::GPUCullSystem::kArenaPasses),
               "ULRE_ARENA_PASSES 与 GPUCullSystem::kArenaPasses 漂移（竞技场扇区与 shader 循环次数不一致）");
-static_assert(static_cast<int64_t>(hgl::shader::contract::ModelExpansionFlag::Enabled) == static_cast<int64_t>(hgl::graph::kModelExpansionFlagEnabled),
+static_assert(static_cast<int64_t>(hgl::shader::contract::ModelExpansionFlag::Enabled) == static_cast<int64_t>(hgl::scene::kModelExpansionFlagEnabled),
               "MODEL_EXPANSION_FLAG_ENABLED 与 C++ 展开开关漂移");
-static_assert(static_cast<int64_t>(hgl::shader::contract::ModelExpansionFlag::CullBypass) == static_cast<int64_t>(hgl::graph::kModelExpansionFlagCullBypass),
+static_assert(static_cast<int64_t>(hgl::shader::contract::ModelExpansionFlag::CullBypass) == static_cast<int64_t>(hgl::scene::kModelExpansionFlagCullBypass),
               "MODEL_EXPANSION_FLAG_CULL_BYPASS 与 C++ 诊断开关漂移");
-static_assert(static_cast<int64_t>(hgl::shader::contract::ModelExpansionHistoryFlag::Valid) == static_cast<int64_t>(hgl::graph::kModelExpansionHistoryFlagValid),
+static_assert(static_cast<int64_t>(hgl::shader::contract::ModelExpansionHistoryFlag::Valid) == static_cast<int64_t>(hgl::scene::kModelExpansionHistoryFlagValid),
               "MODEL_EXPANSION_HISTORY_FLAG_VALID 与 C++ history_flags 契约漂移");
 static_assert(static_cast<int64_t>(hgl::shader::contract::BatchTopology::Triangles) == static_cast<int64_t>(hgl::ecs::GPUCullSystem::kBatchTopologyTriangles),
               "TOPOLOGY_TRIANGLES 与 kBatchTopologyTriangles 漂移（gather 线程数公式错）");
@@ -44,23 +44,23 @@ static_assert(static_cast<int64_t>(hgl::shader::contract::MeshletWorkItemFlag::A
               "MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING 与 C++ WorkItem 标志漂移");
 static_assert(static_cast<int64_t>(hgl::shader::contract::GpuHandleSentinel::InvalidHandle) == static_cast<int64_t>(hgl::ecs::TransformDataStorage::INVALID_HANDLE),
               "INVALID_HANDLE 与 TransformDataStorage::INVALID_HANDLE 漂移（父子链遍历读到错行）");
-static_assert(static_cast<int64_t>(hgl::shader::contract::LightTypeId::Direction) == static_cast<int64_t>(hgl::graph::LightType::Direction),
+static_assert(static_cast<int64_t>(hgl::shader::contract::LightTypeId::Direction) == static_cast<int64_t>(hgl::scene::LightType::Direction),
               "LIGHT_TYPE_DIRECTION 与 LightType::Direction 漂移");
-static_assert(static_cast<int64_t>(hgl::shader::contract::LightShadowKindId::None) == static_cast<int64_t>(hgl::graph::LightShadowKind::None),
+static_assert(static_cast<int64_t>(hgl::shader::contract::LightShadowKindId::None) == static_cast<int64_t>(hgl::scene::LightShadowKind::None),
               "LIGHT_SHADOW_NONE 与 LightShadowKind::None 漂移");
-static_assert(static_cast<int64_t>(hgl::shader::contract::LightShadowKindId::CSM) == static_cast<int64_t>(hgl::graph::LightShadowKind::CSM),
+static_assert(static_cast<int64_t>(hgl::shader::contract::LightShadowKindId::CSM) == static_cast<int64_t>(hgl::scene::LightShadowKind::CSM),
               "LIGHT_SHADOW_CSM 与 LightShadowKind::CSM 漂移");
-static_assert(static_cast<int64_t>(hgl::shader::contract::LightFlag::Enabled) == static_cast<int64_t>(hgl::graph::kLightFlagEnabled),
+static_assert(static_cast<int64_t>(hgl::shader::contract::LightFlag::Enabled) == static_cast<int64_t>(hgl::scene::kLightFlagEnabled),
               "LIGHT_FLAG_ENABLED 与 kLightFlagEnabled 漂移");
-static_assert(static_cast<int64_t>(hgl::shader::contract::LightFlag::CastShadow) == static_cast<int64_t>(hgl::graph::kLightFlagCastShadow),
+static_assert(static_cast<int64_t>(hgl::shader::contract::LightFlag::CastShadow) == static_cast<int64_t>(hgl::scene::kLightFlagCastShadow),
               "LIGHT_FLAG_CAST_SHADOW 与 kLightFlagCastShadow 漂移");
-static_assert(static_cast<int64_t>(hgl::shader::contract::MaterialShadowFlag::NoReceive) == static_cast<int64_t>(hgl::graph::mtl::kMaterialShadowFlagNoReceive),
+static_assert(static_cast<int64_t>(hgl::shader::contract::MaterialShadowFlag::NoReceive) == static_cast<int64_t>(hgl::mtl::kMaterialShadowFlagNoReceive),
               "HGL_MATERIAL_SHADOW_FLAG_NO_RECEIVE 与 kMaterialShadowFlagNoReceive 漂移（阴影接收位错 ⇒ 逐图元恒受光/恒黑）");
-static_assert(static_cast<int64_t>(hgl::shader::contract::TextSdfSpread::Pixels) == static_cast<int64_t>(hgl::graph::TEXT_SDF_SPREAD),
+static_assert(static_cast<int64_t>(hgl::shader::contract::TextSdfSpread::Pixels) == static_cast<int64_t>(hgl::scene::TEXT_SDF_SPREAD),
               "TEXT_SDF_SPREAD 与 FontSource.h 的 TEXT_SDF_SPREAD 漂移（距离场码率与勾边宽度同时偏移）");
-static_assert(static_cast<int64_t>(hgl::shader::contract::ShadowPcfPoissonTaps::Count) == static_cast<int64_t>(hgl::graph::mtl::DomainOptionsInput{}.shadow_pcf_poisson_taps),
+static_assert(static_cast<int64_t>(hgl::shader::contract::ShadowPcfPoissonTaps::Count) == static_cast<int64_t>(hgl::mtl::DomainOptionsInput{}.shadow_pcf_poisson_taps),
               "HGL_SHADOW_PCF_POISSON_TAPS 与 DomainOptionsInput 默认值漂移");
-static_assert(static_cast<int64_t>(hgl::shader::contract::ShadowNormalOffset::Pixels) == static_cast<int64_t>(hgl::graph::mtl::DomainOptionsInput{}.shadow_normal_offset),
+static_assert(static_cast<int64_t>(hgl::shader::contract::ShadowNormalOffset::Pixels) == static_cast<int64_t>(hgl::mtl::DomainOptionsInput{}.shadow_normal_offset),
               "HGL_SHADOW_NORMAL_OFFSET 与 DomainOptionsInput 默认值漂移");
 static_assert(static_cast<int64_t>(hgl::shader::contract::SamplerPresetId::Nearest) == static_cast<int64_t>(0),
               "SamplerPresetId::Nearest 数值漂移（采样器槽位整体错位 ⇒ 静默降级为 Nearest）");

@@ -48,8 +48,9 @@
 
 #include "../Shared/FrameDigest.h"   // 帧摘要自检（A6-d 判据重建共用件）
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -156,9 +157,9 @@ private:
     Geometry *cube_geometry = nullptr;
     PrimitiveAsset cube_primitive{};
 
-    graph::mtl::MaterialRecipe alpha_recipe{};
-    graph::mtl::MaterialRecipe ground_recipe{}; // 无 alpha_test：地面实心，避免镂空干扰影子判读
-    graph::GlobalSSBOBinding material_accessor{};
+    ::hgl::mtl::MaterialRecipe alpha_recipe{};
+    ::hgl::mtl::MaterialRecipe ground_recipe{}; // 无 alpha_test：地面实心，避免镂空干扰影子判读
+    scene::GlobalSSBOBinding material_accessor{};
 
     // ── D1 契约：深度图镂空自动判读 ─────────────────────────────────────────
     // 分别统计两对象在深度图中的包围盒填充率，不能用整体填充率判定归属。
@@ -232,7 +233,7 @@ private:
     }
 
     // ── 深度图读回取证（用户建议：直接看 shadow map depth）──────────────────
-    // 回读走引擎基础功能（graph::ReadbackDepthTarget）：暂存缓冲、布局转换、围栏与释放全在
+    // 回读走引擎基础功能（scene::ReadbackDepthTarget）：暂存缓冲、布局转换、围栏与释放全在
     // 引擎侧；示例把 float 深度按原精度落裸 .raw，另存一份 8bit 灰度 .tga 供人眼判读
     //（8bit 足够分辨"镂空（clear 值）vs 实心"，但会压平反 Z 的远景层次 ⇒ 数值结论一律用 .raw）。
     // 可同时计算两个投影区域的 D1 填充统计。
@@ -261,7 +262,7 @@ private:
         return stats;
     }
 
-    bool DumpCascadeDepth(graph::IRenderTarget *rt, const char *filename,
+    bool DumpCascadeDepth(scene::IRenderTarget *rt, const char *filename,
                           DepthFillStats *out_masked = nullptr,
                           DepthFillStats *out_fallback = nullptr)
     {
@@ -269,9 +270,9 @@ private:
             return false;
 
         hgl::ValueArray<uint8_t> pixels;
-        graph::TextureReadbackInfo info;
+        scene::TextureReadbackInfo info;
 
-        if (!graph::ReadbackDepthTarget(rt, pixels, &info))
+        if (!scene::ReadbackDepthTarget(rt, pixels, &info))
         {
             GLogWarning("[DepthDump] %s 读回失败", filename);
             return false;
@@ -341,16 +342,16 @@ private:
     // 由引擎在渲染结束时同步进纹理跟踪布局，示例不再硬编码布局。
     // 调用点唯一：帧内读回窗口（RequestColorDump 装的钩子）——帧外调会被引擎直接拒绝。
     // 解码 A2B10G10R10 打包通道，再量化为 RGB8 供 D3 逐像素比较与 TGA 可视化。
-    bool DumpColorTarget(graph::IRenderTarget *rt, const char *filename,
+    bool DumpColorTarget(scene::IRenderTarget *rt, const char *filename,
                          hgl::ValueArray<uint8_t> *out_rgb8)
     {
         if (!rt)
             return false;
 
         hgl::ValueArray<uint8_t> pixels;
-        graph::TextureReadbackInfo info;
+        scene::TextureReadbackInfo info;
 
-        if (!graph::ReadbackColorTarget(rt, pixels, 0, &info))
+        if (!scene::ReadbackColorTarget(rt, pixels, 0, &info))
         {
             GLogWarning("[ColorDump] %s 读回失败", filename);
             return false;
@@ -434,13 +435,13 @@ private:
     // ── 帧内读回请求：交换链颜色图只能在帧内「提交之后、present 之前」访问 ──────────
     // 帧外（Tick 里直接）读回会触发真 VUID：presentable VkImage has not been acquired。
     // 所以示例不在 Tick 里直接读颜色，而是给主帧 RT 装**一次性**钩子，由引擎在该窗口内回调，
-    // 回调里照常走 graph::ReadbackColorTarget（引擎回读会排空图形队列 ⇒ 读到的是本帧画面）。
+    // 回调里照常走 scene::ReadbackColorTarget（引擎回读会排空图形队列 ⇒ 读到的是本帧画面）。
     // 注意帧号口径：钩子在**本帧**提交窗口内执行，请求发生在 Tick（本帧渲染之前）⇒ 读到的是
     // 本帧渲染结果（旧实现读的是上一帧结果——因为它发生在 Tick，那时本帧还没渲染）。
-    bool RequestColorDump(graph::IRenderTarget *rt, const char *filename,
+    bool RequestColorDump(scene::IRenderTarget *rt, const char *filename,
                           hgl::ValueArray<uint8_t> *out_rgb8)
     {
-        auto *sc_rt = dynamic_cast<graph::SwapchainRenderTarget *>(rt);
+        auto *sc_rt = dynamic_cast<scene::SwapchainRenderTarget *>(rt);
         if (!sc_rt)
         {
             GLogError(u8"[ColorDump] %s 请求失败：主帧渲染目标不是交换链 RT", filename);
@@ -494,8 +495,8 @@ private:
 public:
     bool InitMaterial()
     {
-        const mtl::MaterialRecipe *alpha_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/AlphaTestShadow.Lit");
-        const mtl::MaterialRecipe *ground_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/AlphaTestShadow.Ground");
+        const ::hgl::mtl::MaterialRecipe *alpha_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/AlphaTestShadow.Lit");
+        const ::hgl::mtl::MaterialRecipe *ground_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/AlphaTestShadow.Ground");
         if (!alpha_loaded || !ground_loaded)
             return false;
         alpha_recipe = *alpha_loaded;
@@ -602,11 +603,11 @@ public:
             // 差别只在配方上，所以挂一份配方覆盖，实体端不再出现纹理授权。
             if (bind_opacity[i])
             {
-                const mtl::MaterialRecipe *masked_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/AlphaTestShadow.LitMasked");
+                const ::hgl::mtl::MaterialRecipe *masked_loaded = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Shadow/AlphaTestShadow.LitMasked");
                 if (!masked_loaded)
                     return false;
 
-                graph::mtl::MaterialRecipe masked_recipe = *masked_loaded;
+                ::hgl::mtl::MaterialRecipe masked_recipe = *masked_loaded;
 
                 // 配方只带纹理与渲染状态，材质数据行仍要按本块绑一次
                 masked_recipe.material_ssbo_binding = material_accessor;
@@ -644,7 +645,7 @@ public:
 
     bool InitCSMTargets()
     {
-        graph::CascadedShadowConfig cfg;
+        scene::CascadedShadowConfig cfg;
         cfg.cascade_count = 2;
         cfg.split_distances[0] = 20.0f;
         cfg.split_distances[1] = 40.0f;
@@ -694,7 +695,7 @@ public:
             // 第 45 帧 = 本示例 D1/D3 契约所在的帧 ⇒ readback 必然发生、内容稳定。
             if ((s_digest || s_perframe) && ++s_frame == 45)
             {
-                auto * rt = dynamic_cast<graph::SwapchainRenderTarget *>( ecs_context ? ecs_context->Environment().GetRenderTarget() : nullptr );
+                auto * rt = dynamic_cast<scene::SwapchainRenderTarget *>( ecs_context ? ecs_context->Environment().GetRenderTarget() : nullptr );
                 if (!rt)
                 {
                     printf("[ATSSELF] no swapchain RT\n");

@@ -8,7 +8,7 @@
 #include<hgl/vk/SyncPlan.h>
 #include<hgl/vk/SyncResourceRegistry.h>
 
-namespace hgl::graph { class DeviceBuffer; }
+#include<hgl/vk/VkFwd.h>
 
 namespace hgl::ecs
 {
@@ -35,8 +35,8 @@ namespace hgl::ecs
     {
     public:
         using PassSetupFn = bool (*)(FramePassScheduler &, void *);
-        using ComputeRecordFn = bool (*)(graph::RenderCmdBuffer *, void *);
-        using GraphicsRecordFn = bool (*)(graph::RenderCmdBuffer *, void *);
+        using ComputeRecordFn = bool (*)(RenderCmdBuffer *, void *);
+        using GraphicsRecordFn = bool (*)(RenderCmdBuffer *, void *);
 
     public:
         /**
@@ -98,7 +98,7 @@ namespace hgl::ecs
         enum class FrameSyncFallbackReason : uint8_t
         {
             None,               ///< 未启用 automatic，或 automatic 正常接管
-            PlanIncomplete,     ///< SyncPlanBuilder 判计划不完整
+            PlanIncomplete,     ///< vk::SyncPlanBuilder 判计划不完整
             ScopeViolation,     ///< 存在未证明的边（不在批次 C 白名单内）
         };
 
@@ -129,7 +129,7 @@ namespace hgl::ecs
 
         struct TextureRecord
         {
-            graph::Texture2D *texture = nullptr;
+            vk::Texture2D *texture = nullptr;
             FramePassResourceState state;
             /// C5：登记时记录的 VkImage 身份。resize/recreate 会让对象上的布局
             /// 与本帧快照脱节，靠它把过期历史判为 UNKNOWN。
@@ -151,8 +151,8 @@ namespace hgl::ecs
         {
             uint32_t texture_index = 0;
             FramePassResourceState state;
-            graph::SyncImageSubresource range;   ///< 声明的精确范围（S3 起；legacy 为整资源）
-            graph::SyncAccessIntent intent = graph::SyncAccessIntent::Read;
+            vk::SyncImageSubresource range;   ///< 声明的精确范围（S3 起；legacy 为整资源）
+            vk::SyncAccessIntent intent = vk::SyncAccessIntent::Read;
             bool discard = false;
         };
 
@@ -164,7 +164,7 @@ namespace hgl::ecs
             VkAccessFlags2 access = VK_ACCESS_2_NONE;
             uint64_t offset = 0;
             uint64_t size = 0;                   ///< 0 = 到 buffer 末尾（整资源）
-            graph::SyncAccessIntent intent = graph::SyncAccessIntent::Read;
+            vk::SyncAccessIntent intent = vk::SyncAccessIntent::Read;
             bool discard = false;
         };
 
@@ -172,8 +172,8 @@ namespace hgl::ecs
         {
             const char *name = nullptr;
             PassType type = PassType::Compute;
-            graph::IRenderTarget *render_target = nullptr;
-            graph::RenderPassOptions render_options;
+            vk::IRenderTarget *render_target = nullptr;
+            vk::RenderPassOptions render_options;
             PassSetupFn setup = nullptr;
             ComputeRecordFn compute_record = nullptr;
             GraphicsRecordFn graphics_record = nullptr;
@@ -200,9 +200,9 @@ namespace hgl::ecs
         ValueArray<BufferUse> shadow_buffer_uses;
 
         // S3：原生句柄 → 规划器身份。键用句柄数值，仅作查表；身份由 registry 决定。
-        graph::SyncResourceRegistry sync_registry;
-        UnorderedMap<uint64_t, graph::SyncResourceHandle> texture_handles;
-        UnorderedMap<uint64_t, graph::SyncResourceHandle> buffer_handles;
+        vk::SyncResourceRegistry sync_registry;
+        UnorderedMap<uint64_t, vk::SyncResourceHandle> texture_handles;
+        UnorderedMap<uint64_t, vk::SyncResourceHandle> buffer_handles;
         UnorderedMap<uint64_t, uint64_t> buffer_sizes;
 
         bool collecting_setup = false;
@@ -212,12 +212,12 @@ namespace hgl::ecs
         uint32_t shadow_buffer_use_begin = 0;
 
         // S3 shadow：只算计划，不产生命令。
-        graph::SyncPlanBuilder shadow_builder;
+        vk::SyncPlanBuilder shadow_builder;
         bool shadow_enabled = false;
-        graph::SyncPlanStatus shadow_status = graph::SyncPlanStatus::Ok;
+        vk::SyncPlanStatus shadow_status = vk::SyncPlanStatus::Ok;
 
         // S4 automatic：附件 barrier 由规划器产生。与 shadow 互斥，auto 优先。
-        graph::SyncPlanBuilder auto_builder;
+        vk::SyncPlanBuilder auto_builder;
         bool auto_enabled = false;
 
         /// 本帧冻结的同步策略（在 `ResetFrame()` 播种，`Execute()` 只读此值）。
@@ -240,7 +240,7 @@ namespace hgl::ecs
         uint32_t attachment_layout_unknown_count = 0u;
         /// 批次 C2：影子计划被要求写入命令缓冲的次数（零注入不变量，应恒为 0）。
         uint32_t shadow_injection_refusals = 0u;
-        graph::SyncPlanStatus auto_status = graph::SyncPlanStatus::Ok;
+        vk::SyncPlanStatus auto_status = vk::SyncPlanStatus::Ok;
         /// auto 计划里每条 barrier 对应的 pass（与 auto_builder.GetBarriers() 对齐）。
         ValueArray<uint32_t> auto_barrier_pass;
         /// 本帧被 automatic 接管的附件 texture_index（其余仍走 legacy）。
@@ -249,7 +249,7 @@ namespace hgl::ecs
         bool BuildShadowPlan();
         bool BuildAutomaticPlan();
         /// 取某 pass 在 auto 计划里的 image/buffer barrier 并提交；返回 false 表示失败。
-        bool ApplyAutomaticBarriers(graph::RenderCmdBuffer *cmd, uint32_t pass_index);
+        bool ApplyAutomaticBarriers(RenderCmdBuffer *cmd, uint32_t pass_index);
         bool IsAutoAttachment(uint32_t texture_index) const;
 
         // S4：附件跨帧收尾布局。automatic 模式的显式初态来源，**不**读 legacy 覆盖态。
@@ -284,7 +284,7 @@ namespace hgl::ecs
         void ClearPendingState();
 
         static FramePassResourceState InitialTextureState(VkImageLayout layout);
-        graph::SyncImageSubresource DefaultImageRange(uint32_t texture_index) const;
+        vk::SyncImageSubresource DefaultImageRange(uint32_t texture_index) const;
         int FindBufferState(VkBuffer buffer) const;
 
         /// R4-pre-c：公开只读游标的实现（见 `GetBufferUseIdentity` 的口径说明）。
@@ -292,20 +292,20 @@ namespace hgl::ecs
         void BindSyncIdentityDomainOnce();
 
         bool BufferUseIdentity(const ValueArray<BufferUse> &uses, uint32_t use_index,
-                               graph::ResourceIdentity &out_identity, bool &is_write) const;
+                               ResourceIdentity &out_identity, bool &is_write) const;
 
         /// S3：登记/复用图片身份；失败返回无效 handle。
-        graph::SyncResourceHandle EnsureTextureHandle(uint32_t texture_index);
+        vk::SyncResourceHandle EnsureTextureHandle(uint32_t texture_index);
         bool AddPass(ScheduledPass &pass);
-        bool ExecutePass(graph::RenderCmdBuffer *cmd,
+        bool ExecutePass(RenderCmdBuffer *cmd,
                          const ScheduledPass &pass,
                          uint32_t pass_index,
                          bool finalize_target);
-        bool ApplyPassResources(graph::RenderCmdBuffer *cmd,
+        bool ApplyPassResources(RenderCmdBuffer *cmd,
                                 const ScheduledPass &pass,
                                 uint32_t pass_index);
 
-        /// S6：把本 pass 的 use 声明写进 SyncTrace（§4.1 `use` 事件）。
+        /// S6：把本 pass 的 use 声明写进 vk::SyncTrace（§4.1 `use` 事件）。
         /// 只在帧作用域内调用；关闭态为空操作。不改变任何同步决策。
         void RecordPassUses(const ScheduledPass &pass, uint32_t pass_index);
 
@@ -333,7 +333,7 @@ namespace hgl::ecs
         /**
          * 登记/复用一条 buffer 的同步身份。
          *
-         * `authority_identity`：调用方从生产者（`DeviceBuffer`/`BufferOwner`）拿到的
+         * `authority_identity`：调用方从生产者（`vk::DeviceBuffer`/`vk::BufferOwner`）拿到的
          * **本体身份**。只持有原生 `VkBuffer` 的声明传空 ⇒ 该资源身份未知，覆盖
          * 游标会拒绝它，不会被同步规划身份顶替。
          *
@@ -341,8 +341,8 @@ namespace hgl::ecs
          * 与已有证据不同，则重建同步登记，以处理 native handle 复用后的新生命周期。
          * 没有新证据时不会把已知身份降级。
          */
-        graph::SyncResourceHandle EnsureBufferHandle(VkBuffer buffer, uint64_t byte_size,
-                                                     const graph::ResourceIdentity &authority_identity = graph::ResourceIdentity());
+        vk::SyncResourceHandle EnsureBufferHandle(VkBuffer buffer, uint64_t byte_size,
+                                                     const ResourceIdentity &authority_identity = ResourceIdentity());
 
         void ResetFrame();
         void ClearTrackedResources();
@@ -357,18 +357,18 @@ namespace hgl::ecs
         /// 帧内是否还有未发布的 pending 状态（BeginFrame 安全网用它判断上一帧异常退出）。
         bool HasUnpublishedState() const { return has_pending_state; }
         /// 只读访问器，供诊断与测试；不参与同步决策。
-        const graph::SyncResourceRegistry &GetSyncRegistry() const { return sync_registry; }
+        const vk::SyncResourceRegistry &GetSyncRegistry() const { return sync_registry; }
 
         /**
          * R3-D（§4.6）：只读枚举本帧已声明的 texture use，供上层把这些租约**建议性**
-         * 并入帧主事务（`SwapchainRenderTarget::MergeAdvisoryLeases`）。
+         * 并入帧主事务（`vk::SwapchainRenderTarget::MergeAdvisoryLeases`）。
          *
          * 口径：索引是 `texture_uses` 的扁平下标（跨 pass 累加，同一纹理会出现多次，
          * 由事务侧按键去重成 `Already`）。这里**只读**：不产生命令、不改变 barrier、
          * 不参与任何同步决策；影子/legacy 模式下读到的都是同一份声明层。
          */
         uint32_t GetTextureUseCount() const { return (uint32_t)texture_uses.GetCount(); }
-        graph::Texture2D *GetTextureUseTexture(uint32_t use_index) const
+        vk::Texture2D *GetTextureUseTexture(uint32_t use_index) const
         {
             if(use_index>=(uint32_t)texture_uses.GetCount())
                 return nullptr;
@@ -384,26 +384,26 @@ namespace hgl::ecs
         /// 两者描述的都是本帧真实发生的访问，只是产 barrier 的方式不同，事务侧需要的是
         /// 「这一帧到底动了哪些 buffer」。
         ///
-        /// 与纹理版的差异（务必按此口径审计）：这里返回的是 `SyncResourceRegistry` 的
-        /// 稳定身份 `(owner_id, generation)`，与 `SyncTrace` 里 use 记录的归因同源
+        /// 与纹理版的差异（务必按此口径审计）：这里返回的是 `vk::SyncResourceRegistry` 的
+        /// 稳定身份 `(owner_id, generation)`，与 `vk::SyncTrace` 里 use 记录的归因同源
         /// （见 `RecordPassUses` 的 `emit_buffer`）。**只查不注册**：身份尚未登记的项
         /// 返回 false，事务侧就不覆盖它——不在读取路径上改注册状态，才能保持
         /// 「同一输入序列 → 同一身份序列」的可复现性；这类 buffer 依旧照常产 barrier，
         /// 只是无法用稳定键归并。`is_write` 由访问意图推出（读写按写计，保守）。
         uint32_t GetBufferUseCount() const { return (uint32_t)buffer_uses.GetCount(); }
-        bool GetBufferUseIdentity(uint32_t use_index, graph::ResourceIdentity &out_identity,
+        bool GetBufferUseIdentity(uint32_t use_index, ResourceIdentity &out_identity,
                                   bool &is_write) const
         {
             return BufferUseIdentity(buffer_uses, use_index, out_identity, is_write);
         }
-        bool GetShadowBufferUseIdentity(uint32_t use_index, graph::ResourceIdentity &out_identity,
+        bool GetShadowBufferUseIdentity(uint32_t use_index, ResourceIdentity &out_identity,
                                         bool &is_write) const
         {
             return BufferUseIdentity(shadow_buffer_uses, use_index, out_identity, is_write);
         }
 
-        FramePassTextureHandle TrackTexture(graph::Texture2D *texture);
-        FramePassTextureHandle TrackTexture(graph::Texture2D *texture,
+        FramePassTextureHandle TrackTexture(vk::Texture2D *texture);
+        FramePassTextureHandle TrackTexture(vk::Texture2D *texture,
                                             VkImageLayout initial_layout);
         FramePassBufferGroupHandle TrackBufferGroup(uint32_t group_key);
 
@@ -416,7 +416,7 @@ namespace hgl::ecs
                         VkPipelineStageFlags2 stage,
                         VkAccessFlags2 access,
                         VkImageLayout layout,
-                        const graph::SyncImageSubresource &range,
+                        const vk::SyncImageSubresource &range,
                         bool discard = false);
 
         bool UseBufferGroup(FramePassBufferGroupHandle group,
@@ -429,9 +429,9 @@ namespace hgl::ecs
                             uint64_t size,
                             VkPipelineStageFlags2 stage,
                             VkAccessFlags2 access);
-        /// size 由 DeviceBuffer::GetBufferSize() 归一化；offset + size 超界直接失败。
+        /// size 由 vk::DeviceBuffer::GetBufferSize() 归一化；offset + size 超界直接失败。
         bool UseBufferGroup(FramePassBufferGroupHandle group,
-                            graph::DeviceBuffer *buffer,
+                            vk::DeviceBuffer *buffer,
                             uint64_t offset,
                             uint64_t size,
                             VkPipelineStageFlags2 stage,
@@ -442,15 +442,15 @@ namespace hgl::ecs
                                   VkPipelineStageFlags2 stage,
                                   VkAccessFlags2 access,
                                   VkImageLayout layout,
-                                  const graph::SyncImageSubresource &range,
+                                  const vk::SyncImageSubresource &range,
                                   bool discard = false);
-        bool DeclareShadowBuffer(graph::DeviceBuffer *buffer,
+        bool DeclareShadowBuffer(vk::DeviceBuffer *buffer,
                                  uint64_t offset,
                                  uint64_t size,
                                  VkPipelineStageFlags2 stage,
                                  VkAccessFlags2 access,
                                  bool discard = false);
-        /// 非 DeviceBuffer 的资源（如 IndirectMeshTaskBuffer）用这个入口，容量由调用方给出。
+        /// 非 vk::DeviceBuffer 的资源（如 vk::IndirectMeshTaskBuffer）用这个入口，容量由调用方给出。
         bool DeclareShadowBuffer(VkBuffer buffer,
                                  uint64_t byte_size,
                                  uint64_t offset,
@@ -459,7 +459,7 @@ namespace hgl::ecs
                                  VkAccessFlags2 access,
                                  bool discard = false);
         /// S5：纯读声明（HZB 等经 device-address 隐式读的资源）。只进规划器，不产生 legacy barrier。
-        bool DeclareShadowBufferRead(graph::DeviceBuffer *buffer,
+        bool DeclareShadowBufferRead(vk::DeviceBuffer *buffer,
                                      uint64_t offset,
                                      uint64_t size,
                                      VkPipelineStageFlags2 stage,
@@ -475,12 +475,12 @@ namespace hgl::ecs
 
         // ── S3 shadow 结果（只读；仅供对照与诊断） ──────────────────────────
         bool IsShadowPlanningEnabled() const { return shadow_enabled; }
-        graph::SyncPlanStatus GetShadowPlanStatus() const { return shadow_status; }
-        const ValueArray<graph::SyncPlanBarrier> &GetShadowPlanBarriers() const
+        vk::SyncPlanStatus GetShadowPlanStatus() const { return shadow_status; }
+        const ValueArray<vk::SyncPlanBarrier> &GetShadowPlanBarriers() const
         {
             return shadow_builder.GetBarriers();
         }
-        const ValueArray<graph::SyncPlanFailure> &GetShadowPlanFailures() const
+        const ValueArray<vk::SyncPlanFailure> &GetShadowPlanFailures() const
         {
             return shadow_builder.GetFailures();
         }
@@ -511,7 +511,7 @@ namespace hgl::ecs
          * 返回 false 表示没有可证明的来源（未跟踪、无历史且无声明、或 VkImage 已换代），
          * 此时调用方必须显式声明 UNDEFINED（丢弃语义），并计入 UNKNOWN 计数。
          */
-        bool GetAttachmentFrameLayout(graph::Texture2D *texture, VkImageLayout &layout);
+        bool GetAttachmentFrameLayout(vk::Texture2D *texture, VkImageLayout &layout);
 
         /// 本帧「附件布局无法由帧快照证明」的次数（UNKNOWN 证据缺口，供测试与诊断读取）。
         uint32_t GetAttachmentLayoutUnknownCount() const { return attachment_layout_unknown_count; }
@@ -529,7 +529,7 @@ namespace hgl::ecs
 
         // ── S5：buffer 跨帧状态（HZB 依赖的显式初态来源） ──────────────────
         /// 帧末回写 buffer 收尾 stage/access。
-        void NoteBufferFinalLayout(graph::DeviceBuffer *buffer,
+        void NoteBufferFinalLayout(vk::DeviceBuffer *buffer,
                                    VkPipelineStageFlags2 stage,
                                    VkAccessFlags2 access);
         void NoteBufferFinalLayout(VkBuffer buffer,
@@ -545,13 +545,13 @@ namespace hgl::ecs
                             ComputeRecordFn record,
                             void *user_data = nullptr);
         bool AddGraphicsPass(const char *name,
-                             graph::IRenderTarget *render_target,
-                             const graph::RenderPassOptions &options,
+                             vk::IRenderTarget *render_target,
+                             const vk::RenderPassOptions &options,
                              PassSetupFn setup,
                              GraphicsRecordFn record,
                              void *user_data = nullptr);
 
-        bool Execute(graph::RenderCmdBuffer *cmd);
+        bool Execute(RenderCmdBuffer *cmd);
 
         static bool BuildTextureBarrier(VkImage image,
                                         const FramePassResourceState &before,

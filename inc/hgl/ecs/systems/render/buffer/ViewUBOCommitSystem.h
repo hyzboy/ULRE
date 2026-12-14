@@ -2,12 +2,13 @@
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
 
+namespace hgl::scene
+{
+    class GraphicsContext;
+}
+
 namespace hgl
 {
-    namespace graph
-    {
-        class GraphicsContext;
-    }
 
     namespace ecs
     {

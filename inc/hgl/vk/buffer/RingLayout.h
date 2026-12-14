@@ -2,8 +2,9 @@
 
 #include<hgl/common/RenderOptions.h>
 #include<cstdint>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     /**
      * RingLayout — 静态段 + 动态段×帧数 的**环形行布局算术**
@@ -59,3 +60,5 @@ namespace hgl::graph
         }
     };
 }
+
+#include<hgl/vk/VkCompat.h>

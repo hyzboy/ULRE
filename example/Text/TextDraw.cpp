@@ -9,7 +9,7 @@
 
 using namespace hgl;
 using namespace hgl::ecs;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 class TextDrawApp:public WorkObject
 {
@@ -53,7 +53,7 @@ protected:
         if(!text_comp)
             return(false);
 
-        hgl::graph::layout::CharStyle cs{};
+        hgl::scene::layout::CharStyle cs{};
 
         cs.text_color = HGL_U8_TO_RGBA8(255, 255, 255, 255);
 

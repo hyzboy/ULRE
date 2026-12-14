@@ -19,6 +19,8 @@
 #include<hgl/utf.h>
 #include<hgl/log/Log.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace hgl::ecs
 {
     EnvironmentSystem::EnvironmentSystem(const std::string &name)
@@ -43,7 +45,7 @@ namespace hgl::ecs
         return graph::kEnvProfileDefault;
     }
 
-    graph::EnvironmentManager *EnvironmentSystem::ResolveManager()
+    scene::EnvironmentManager *EnvironmentSystem::ResolveManager()
     {
         if (render_context)
         {
@@ -70,7 +72,7 @@ namespace hgl::ecs
     //  ⚠ 原 `sky` 三件套（EditSkyInfo/GetSkyInfo/SetSkyInfo/MarkSkyDirty）已于 2026-10-07
     //  随 sky 段整删（两个字段全仓无写者 ⇒ 取值搬成 shader 常量；`addr_sky` 退出世界表）。
 
-    graph::AmbientEnvInfo *EnvironmentSystem::EditAmbientEnvInfo()
+    scene::AmbientEnvInfo *EnvironmentSystem::EditAmbientEnvInfo()
     {
         auto *manager = ResolveManager();
         if (!manager)
@@ -127,7 +129,7 @@ namespace hgl::ecs
     // 天空 + 天光统一托管
     // ═══════════════════════════════════════════════════════════════════════
 
-    graph::GraphicsContext *EnvironmentSystem::ResolveGraphicsContext()
+    scene::GraphicsContext *EnvironmentSystem::ResolveGraphicsContext()
     {
         if (render_context)
             if (auto *gc = render_context->GetGraphicsContext())
@@ -179,9 +181,9 @@ namespace hgl::ecs
 
         /// `ResolveMaterialTextureProjection` 只吃 `const char*`，而资源 id 在引擎里是
         /// UTF-8（`u8char`）。后缀判定是纯 ASCII ⇒ 直接重解释即可，不做字符集转换。
-        inline graph::mtl::MaterialTextureProjection ResolveProjectionOf(const U8String &uri)
+        inline ::hgl::mtl::MaterialTextureProjection ResolveProjectionOf(const U8String &uri)
         {
-            return graph::mtl::ResolveMaterialTextureProjection(
+            return ::hgl::mtl::ResolveMaterialTextureProjection(
                 reinterpret_cast<const char *>(uri.c_str()));
         }
     }
@@ -216,16 +218,16 @@ namespace hgl::ecs
         //   `texoct:`              → 八面体展开图，仍是 **2D 容器**（单层 + 完整 mip 链）→ LoadTexture2D
         //   裸路径 / `tex2d:file:` → 按容器后缀判：`.TexCube` → 立方体；其余 → 2D
         // 八面体绝不能走 LoadTextureCube：那会把每层当 cube face，装出来是垃圾。
-        const graph::TextureURI tex_uri = graph::TextureURI::Parse(uri);
+        const scene::TextureURI tex_uri = scene::TextureURI::Parse(uri);
 
         const bool cube_route =
                tex_uri.IsCubeFile()
-            || (tex_uri.kind == graph::TextureURIKind::File
-                && ResolveProjectionOf(u8_uri) == graph::mtl::MaterialTextureProjection::CubeMap);
+            || (tex_uri.kind == scene::TextureURIKind::File
+                && ResolveProjectionOf(u8_uri) == ::hgl::mtl::MaterialTextureProjection::CubeMap);
 
-        graph::Texture *texture = cube_route
-            ? static_cast<graph::Texture *>(texture_manager->LoadTextureCube(uri, false))
-            : static_cast<graph::Texture *>(texture_manager->LoadTexture2D(uri, false));
+        vk::Texture *texture = cube_route
+            ? static_cast<vk::Texture *>(texture_manager->LoadTextureCube(uri, false))
+            : static_cast<vk::Texture *>(texture_manager->LoadTexture2D(uri, false));
 
         if (!texture)
         {
@@ -326,8 +328,8 @@ namespace hgl::ecs
 
         if (context)
         {
-            const graph::LightRow *row =
-                context->RenderData().Lights().Row(graph::kMainLightRowIndex);
+            const scene::LightRow *row =
+                context->RenderData().Lights().Row(scene::kMainLightRowIndex);
 
             if (row)
             {
@@ -364,10 +366,10 @@ namespace hgl::ecs
         const float len = sqrtf(sun_dir.x * sun_dir.x + sun_dir.y * sun_dir.y + sun_dir.z * sun_dir.z);
         const float elevation_sin = (len > 1e-6f) ? (sun_dir.z / len) : 1.0f;
 
-        graph::SkySH9Params params = sky_config.sh_params;
+        scene::SkySH9Params params = sky_config.sh_params;
 
         // 三段色随仰角走：日落变暖、夜里变暗 —— 这是"天光自动跟着太阳调"的核心。
-        graph::EvaluateSkyGradientForSun(elevation_sin,
+        scene::EvaluateSkyGradientForSun(elevation_sin,
                                          params.zenith_color,
                                          params.horizon_color,
                                          params.ground_color);
@@ -376,7 +378,7 @@ namespace hgl::ecs
         params.sun_color      = sun_color;
         params.sun_irradiance = sun_intensity * sky_config.sh_sun_irradiance_scale;
 
-        graph::ComputeSkySH9(params, info->sh);
+        scene::ComputeSkySH9(params, info->sh);
 
         sky_last_sun_dir       = sun_dir;
         sky_last_sun_color     = sun_color;
@@ -423,7 +425,7 @@ namespace hgl::ecs
 
     bool EnvironmentSystem::SetupSkyEnvironment(const OSString &env_uri, SkyTechnique technique)
     {
-        graph::EnvironmentAsset *asset = environment_registry.GetOrLoadURI(env_uri);
+        scene::EnvironmentAsset *asset = environment_registry.GetOrLoadURI(env_uri);
 
         if (!asset)
         {
@@ -483,7 +485,7 @@ namespace hgl::ecs
             if (sky_config.HasSkyVisual() || sky_config.HasIBLData())
                 GLogWarning(u8"[EnvironmentSystem] mode=None 忽略 sky_recipe/IBL 贴图：该模式只声明无天光");
 
-            const AnsiString provider(graph::mtl::kAmbientLightProviderNone);
+            const AnsiString provider(::hgl::mtl::kAmbientLightProviderNone);
 
             if (!SetAmbientProvider(provider))
             {
@@ -520,7 +522,7 @@ namespace hgl::ecs
             // 顶点流按模式声明：半球穹顶的顶点自带 UV（UV 就是方位投影结果），
             // 全天球只有位置（方向由片元侧从位置反推）。多声明/少声明属性都会让
             // 顶点输入布局与几何体不一致。
-            graph::GeometryVertexFormat sky_format;
+            scene::GeometryVertexFormat sky_format;
             sky_format.Add(graph::VertexSemantic::Position, VF_V3F);
 
             if (SkyModeGeometryHasUV(sky_config.mode))
@@ -536,7 +538,7 @@ namespace hgl::ecs
 
             // 走**资产句柄**而不是裸 `Geometry*`：`PrimitiveAsset` 有了句柄就能在
             // 几何尚未就绪时被渲染门禁挡下，而不是拿半个几何去画。
-            const graph::GeometryAsset *geometry_asset =
+            const scene::GeometryAsset *geometry_asset =
                 registry->GetOrLoadURI(ToOSString(geometry_uri), &sky_format);
 
             if (!geometry_asset || !geometry_asset->GetGeometry())
@@ -546,7 +548,7 @@ namespace hgl::ecs
                 return false;
             }
 
-            const graph::mtl::MaterialRecipe *recipe =
+            const ::hgl::mtl::MaterialRecipe *recipe =
                 gc->FindOrLoadMaterialRecipe(sky_config.sky_recipe.c_str());
 
             if (!recipe)
@@ -566,13 +568,13 @@ namespace hgl::ecs
 
             sky_entity_id = sky_entity->GetEntityID();
 
-            sky_variant = graph::PrimitiveVariant{};
+            sky_variant = scene::PrimitiveVariant{};
             sky_variant.material_recipe = recipe;
-            sky_variant.purpose         = graph::PrimitiveVariantPurpose::Surface;
+            sky_variant.purpose         = scene::PrimitiveVariantPurpose::Surface;
 
             // `GeometryData` 只存 `PrimitiveAsset*`，所以 `sky_primitive` / `sky_variant`
             // 必须是本系统的成员（活到实体销毁），不能用栈上临时对象。
-            sky_primitive = graph::PrimitiveAsset(geometry_asset->GetGeometry(),
+            sky_primitive = scene::PrimitiveAsset(geometry_asset->GetGeometry(),
                                                  geometry_asset,
                                                  &sky_variant,
                                                  1,
@@ -695,7 +697,7 @@ namespace hgl::ecs
                 const U8String u8_prefilter = ToU8String(sky_config.prefilter_texture);
 
                 provider = (ResolveProjectionOf(u8_prefilter)
-                                == graph::mtl::MaterialTextureProjection::Octahedral)
+                                == ::hgl::mtl::MaterialTextureProjection::Octahedral)
                     ? AnsiString("ambient_light_ibl_oct")
                     : AnsiString("ambient_light_ibl");
             }
@@ -742,8 +744,8 @@ namespace hgl::ecs
         }
 
         // 先把指向成员变体的句柄断开，再清变体本身。
-        sky_primitive = graph::PrimitiveAsset{};
-        sky_variant   = graph::PrimitiveVariant{};
+        sky_primitive = scene::PrimitiveAsset{};
+        sky_variant   = scene::PrimitiveVariant{};
 
         sky_irradiance_binding = SkyTextureBinding{};
         sky_prefilter_binding  = SkyTextureBinding{};
@@ -770,8 +772,8 @@ namespace hgl::ecs
         // 算法轴回到规范兜底（`ambient_light_none`），而不是清成空串：空串等于
         // "让模板自己猜"，前向材质的 program 身份也会跟着落到"不折入 provider"
         // 的那一档，与"显式无天光"分裂成两个 program。
-        if (GetAmbientProvider() != AnsiString(graph::mtl::kAmbientLightProviderNone))
-            SetAmbientProvider(AnsiString(graph::mtl::kAmbientLightProviderNone));
+        if (GetAmbientProvider() != AnsiString(::hgl::mtl::kAmbientLightProviderNone))
+            SetAmbientProvider(AnsiString(::hgl::mtl::kAmbientLightProviderNone));
 
         sky_config = SkyEnvironmentConfig{};
     }

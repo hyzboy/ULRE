@@ -14,8 +14,10 @@
 
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -168,15 +170,15 @@ namespace
                 break;
             }
 
-            mtl::MaterialDataBlockRegistry registry;
+            ::hgl::mtl::MaterialDataBlockRegistry registry;
             MaterialDataReferenceSet set;
             set.id = asset::AssetID::Create().ToString();
             set.instances.Create()->uri = uri;
             auto *second = set.instances.Create();
             second->uri = uri;
             second->row = 1;
-            ValueArray<mtl::ResolvedMaterialDataReference> resolved;
-            ok = mtl::ResolveMaterialDataReferenceSet(set, registry, resolved, error)
+            ValueArray<::hgl::mtl::ResolvedMaterialDataReference> resolved;
+            ok = ::hgl::mtl::ResolveMaterialDataReferenceSet(set, registry, resolved, error)
               && resolved.GetCount() == 2 && resolved[0].asset == resolved[1].asset
               && resolved[0].asset->GetSpec().id == id.ToString()
               && resolved[1].row == 1;
@@ -220,8 +222,8 @@ namespace
         {
             const OSString uri = OSString(OS_TEXT("mtldata:pack(material_stale_index_test):"))
                                + ToOSString(asset::MakeAssetIDTarget(indexed_id));
-            mtl::MaterialDataBlockRegistry uncached;
-            mtl::MaterialDataBlockRegistry cached;
+            ::hgl::mtl::MaterialDataBlockRegistry uncached;
+            ::hgl::mtl::MaterialDataBlockRegistry cached;
             auto *physical = cached.GetOrLoadURI(path);
             ok = physical && !physical->IsFailed() && physical->GetSpec().id == actual_id.ToString()
               && !uncached.GetOrLoadURI(uri) && !cached.GetOrLoadURI(uri)
@@ -324,7 +326,7 @@ int main()
     const char block[] =
         "schema = 1\nname = \"oak\"\ntarget = \"PBRSurface\"\n"
         "[[rows]]\nmetallic = 0.1\n[[rows]]\nmetallic = 0.2\n";
-    mtl::MaterialDataBlockRegistry registry;
+    ::hgl::mtl::MaterialDataBlockRegistry registry;
     auto *asset = registry.RegisterFromToml(OS_TEXT("oak.material_data.toml"),
                                              block, static_cast<int>(strlen(block)));
     if (!asset || asset->IsFailed())
@@ -336,8 +338,8 @@ int main()
     other->uri = OS_TEXT("mtldata:@oak");
     other->row = 1;
     refs.instances.Create()->uri = OS_TEXT("mtldata:@oak");
-    ValueArray<mtl::ResolvedMaterialDataReference> resolved;
-    if (!mtl::ResolveMaterialDataReferenceSet(refs, registry, resolved, error)
+    ValueArray<::hgl::mtl::ResolvedMaterialDataReference> resolved;
+    if (!::hgl::mtl::ResolveMaterialDataReferenceSet(refs, registry, resolved, error)
         || resolved.GetCount() != 3 || resolved[0].asset != asset
         || resolved[1].asset != asset || resolved[1].row != 1
         || resolved[2].asset != asset || resolved[2].row != 0)
@@ -347,7 +349,7 @@ int main()
     }
     const AnsiString refs_id = refs.id;
     refs.id = "invalid";
-    if (mtl::ResolveMaterialDataReferenceSet(refs, registry, resolved, error)
+    if (::hgl::mtl::ResolveMaterialDataReferenceSet(refs, registry, resolved, error)
         || error.IsEmpty() || resolved.GetCount() != 3 || resolved[1].asset != asset)
     {
         GLogError(u8"Invalid reference set ID did not preserve the previous result");
@@ -355,7 +357,7 @@ int main()
     }
     refs.id = refs_id;
     refs.schema = 1;
-    if (mtl::ResolveMaterialDataReferenceSet(refs, registry, resolved, error)
+    if (::hgl::mtl::ResolveMaterialDataReferenceSet(refs, registry, resolved, error)
         || error.IsEmpty() || resolved.GetCount() != 3 || resolved[1].asset != asset)
     {
         GLogError(u8"Unsupported reference set schema did not preserve the previous result");
@@ -363,14 +365,14 @@ int main()
     }
     refs.schema = MaterialDataReferenceSetSchema;
     other->row = 2;
-    if (mtl::ResolveMaterialDataReferenceSet(refs, registry, resolved, error)
+    if (::hgl::mtl::ResolveMaterialDataReferenceSet(refs, registry, resolved, error)
         || error.IsEmpty() || resolved.GetCount() != 3 || resolved[1].row != 1)
     {
         GLogError(u8"Out-of-range resolution did not preserve the previous result");
         return 9;
     }
     other->uri = OS_TEXT("mtldata:@missing");
-    if (mtl::ResolveMaterialDataReferenceSet(refs, registry, resolved, error)
+    if (::hgl::mtl::ResolveMaterialDataReferenceSet(refs, registry, resolved, error)
         || error.IsEmpty() || resolved.GetCount() != 3 || resolved[1].row != 1)
     {
         GLogError(u8"Missing asset did not preserve the previous result");
@@ -380,14 +382,14 @@ int main()
     other->row = 1;
     registry.RegisterFromToml(OS_TEXT("other-oak.material_data.toml"),
                               block, static_cast<int>(strlen(block)));
-    if (mtl::ResolveMaterialDataReferenceSet(refs, registry, resolved, error)
+    if (::hgl::mtl::ResolveMaterialDataReferenceSet(refs, registry, resolved, error)
         || error.IsEmpty() || resolved.GetCount() != 3 || resolved[1].asset != asset)
     {
         GLogError(u8"Ambiguous asset name was not rejected");
         return 11;
     }
     refs.instances[0]->uri = OS_TEXT("mtldata:pack(res):@oak");
-    if (mtl::ResolveMaterialDataReferenceSet(refs, registry, resolved, error)
+    if (::hgl::mtl::ResolveMaterialDataReferenceSet(refs, registry, resolved, error)
         || error != "ambiguous material data name at instance 0"
         || resolved.GetCount() != 3 || resolved[0].asset != asset)
     {

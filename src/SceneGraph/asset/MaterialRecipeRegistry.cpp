@@ -17,7 +17,9 @@
 
 #include <climits>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     namespace
     {
@@ -110,7 +112,7 @@ namespace hgl::graph::mtl
 
     bool MaterialRecipeRegistry::ResolveAndValidate(
         MaterialRecipeAsset &asset,
-        hgl::graph::TextureManager *texture_manager)
+        hgl::scene::TextureManager *texture_manager)
     {
         MaterialRecipe &recipe = asset.EditRecipe();
 
@@ -224,7 +226,7 @@ namespace hgl::graph::mtl
 
             // T3a：句柄直接进配方；资产只作为**装配期临时借用**用于推导资源身份，
             // 不写入绑定字段。解析失败说明表已换代，按创建失败处理。
-            const hgl::graph::TextureAsset *texture_asset =
+            const hgl::scene::TextureAsset *texture_asset =
                 texture_manager->ResolveTextureAsset(texture_handle);
 
             if (!texture_asset)
@@ -273,7 +275,7 @@ namespace hgl::graph::mtl
 
     bool MaterialRecipeRegistry::LoadFile(
         const OSString &path,
-        hgl::graph::TextureManager *texture_manager)
+        hgl::scene::TextureManager *texture_manager)
     {
         hgl::io::OpenFileInputStream opener(path);
         if (!opener)
@@ -288,7 +290,7 @@ namespace hgl::graph::mtl
     bool MaterialRecipeRegistry::LoadFromStream(
         hgl::io::InputStream *stream,
         const os_char *label,
-        hgl::graph::TextureManager *texture_manager,
+        hgl::scene::TextureManager *texture_manager,
         AnsiString *out_recipe_name)
     {
         if (!stream)
@@ -325,7 +327,7 @@ namespace hgl::graph::mtl
 
     bool MaterialRecipeRegistry::LoadDirectory(
         const OSString &directory,
-        hgl::graph::TextureManager *texture_manager,
+        hgl::scene::TextureManager *texture_manager,
         int *out_file_count,
         int *out_error_count)
     {
@@ -390,7 +392,7 @@ namespace hgl::graph::mtl
         const os_char *label,
         const char *content,
         const int content_size,
-        hgl::graph::TextureManager *texture_manager,
+        hgl::scene::TextureManager *texture_manager,
         AnsiString *out_recipe_name)
     {
         const os_char *source_label = label ? label : OS_TEXT("<memory>");
@@ -413,7 +415,7 @@ namespace hgl::graph::mtl
         const os_char *label,
         const MaterialRecipeFileData &data,
         MaterialRecipeSpec &&spec,
-        hgl::graph::TextureManager *texture_manager,
+        hgl::scene::TextureManager *texture_manager,
         AnsiString *out_recipe_name)
     {
         const os_char *source_label = label ? label : OS_TEXT("<memory>");
@@ -454,7 +456,7 @@ namespace hgl::graph::mtl
             return false;
         }
 
-        GetResourceTelemetryLedger().Publish(this, slot_map, sizeof(mtl::MaterialRecipeAsset));
+        GetResourceTelemetryLedger().Publish(this, slot_map, sizeof(::hgl::mtl::MaterialRecipeAsset));
 
         // 名字取注册时定下的值：`ResolvePending` 可能摘掉别的记录（含本条的失败态），
         // 之后指针不再可信，只按名字回查。
@@ -491,7 +493,7 @@ namespace hgl::graph::mtl
 
     int MaterialRecipeRegistry::ResolveOne(
         MaterialRecipeAsset &asset,
-        hgl::graph::TextureManager *texture_manager)
+        hgl::scene::TextureManager *texture_manager)
     {
         const MaterialRecipeSpec &own_spec = asset.GetSpec();
         const char *parent_text = own_spec.parent.c_str();
@@ -540,7 +542,7 @@ namespace hgl::graph::mtl
         return 1;
     }
 
-    int MaterialRecipeRegistry::ResolvePending(hgl::graph::TextureManager *texture_manager)
+    int MaterialRecipeRegistry::ResolvePending(hgl::scene::TextureManager *texture_manager)
     {
         int ready_count = 0;
         bool progressed = true;

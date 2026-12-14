@@ -34,10 +34,12 @@
 
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace
 {
     using namespace hgl;
-    using namespace hgl::graph::mtl;
+    using namespace hgl::mtl;
 
     int g_failed = 0;
     int g_checks = 0;

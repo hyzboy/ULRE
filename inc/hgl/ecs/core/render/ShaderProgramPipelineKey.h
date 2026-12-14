@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/PipelineConfig.h>
 #include <hgl/shader/contract/GpuCullContract.h>
 #include <hgl/core/ResourceHandle.h>
@@ -7,14 +9,10 @@
 #include <hgl/graph/module/RenderPassManager.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <cstdint>
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl
 {
-    namespace graph
-    {
-        class ShaderProgram;
-        class Pipeline;
-    }
 }
 
 namespace hgl::ecs
@@ -38,11 +36,11 @@ namespace hgl::ecs
      */
     struct ShaderProgramPipelineKey
     {
-        hgl::graph::ShaderProgram* shader_program;
-        hgl::graph::Pipeline* pipeline;
-        hgl::graph::Pipeline* depth_prepass_pipeline;
-        hgl::graph::ShaderProgram* depth_prepass_program;
-        hgl::graph::mtl::MaterialPipelineConfig pipeline_config;
+        hgl::vk::ShaderProgram* shader_program;
+        hgl::vk::Pipeline* pipeline;
+        hgl::vk::Pipeline* depth_prepass_pipeline;
+        hgl::vk::ShaderProgram* depth_prepass_program;
+        hgl::mtl::MaterialPipelineConfig pipeline_config;
         hgl::shader::contract::MaterialDepthPrepassRole depth_prepass_role;
 
         /**
@@ -61,11 +59,11 @@ namespace hgl::ecs
         PipelineHandle depth_prepass_pipeline_handle;
         RenderPassHandle depth_prepass_pass_handle;
 
-        ShaderProgramPipelineKey(hgl::graph::ShaderProgram* m = nullptr,
-                            hgl::graph::Pipeline* p = nullptr,
-                            const hgl::graph::mtl::MaterialPipelineConfig& cfg = {},
-                            hgl::graph::Pipeline* depth_p = nullptr,
-                            hgl::graph::ShaderProgram* depth_m = nullptr,
+        ShaderProgramPipelineKey(hgl::vk::ShaderProgram* m = nullptr,
+                            hgl::vk::Pipeline* p = nullptr,
+                            const hgl::mtl::MaterialPipelineConfig& cfg = {},
+                            hgl::vk::Pipeline* depth_p = nullptr,
+                            hgl::vk::ShaderProgram* depth_m = nullptr,
                             hgl::shader::contract::MaterialDepthPrepassRole depth_role =
                                 hgl::shader::contract::MaterialDepthPrepassRole::None)
             : shader_program(m),
@@ -76,12 +74,12 @@ namespace hgl::ecs
               depth_prepass_role(depth_role) {}
 
         /// 生产路径构造：管线指针与它们的身份**同源取自通道**，不给调用方漏填的机会。
-        ShaderProgramPipelineKey(const hgl::graph::RenderPass* pass,
-                            hgl::graph::ShaderProgram* m,
-                            hgl::graph::Pipeline* p,
-                            const hgl::graph::mtl::MaterialPipelineConfig& cfg,
-                            hgl::graph::Pipeline* depth_p = nullptr,
-                            hgl::graph::ShaderProgram* depth_m = nullptr,
+        ShaderProgramPipelineKey(const hgl::vk::RenderPass* pass,
+                            hgl::vk::ShaderProgram* m,
+                            hgl::vk::Pipeline* p,
+                            const hgl::mtl::MaterialPipelineConfig& cfg,
+                            hgl::vk::Pipeline* depth_p = nullptr,
+                            hgl::vk::ShaderProgram* depth_m = nullptr,
                             hgl::shader::contract::MaterialDepthPrepassRole depth_role =
                                 hgl::shader::contract::MaterialDepthPrepassRole::None,
                             PipelineHandle depth_handle = {},
@@ -107,8 +105,8 @@ namespace hgl::ecs
          * 深度管线必须通过其所属的深度通道核对。
          * 返回 false ⇒ 键已陈旧，任何基于它的缓存（批计划、拓扑快照）都必须作废。
          */
-        bool IsCurrent(const hgl::graph::RenderPass& pass,
-                       hgl::graph::RenderPassManager *manager) const
+        bool IsCurrent(const hgl::vk::RenderPass& pass,
+                       hgl::scene::RenderPassManager *manager) const
         {
             if (!pipeline || !pass.IsPipelineCurrent(pipeline_handle, pipeline))
                 return false;
@@ -137,10 +135,10 @@ namespace hgl::ecs
             if (depth_prepass_pass_handle != other.depth_prepass_pass_handle) return false;
             if (depth_prepass_program < other.depth_prepass_program) return true;
             if (depth_prepass_program > other.depth_prepass_program) return false;
-            if (hgl::graph::mtl::LessMaterialPipelineConfig(pipeline_config,
+            if (hgl::mtl::LessMaterialPipelineConfig(pipeline_config,
                                                            other.pipeline_config))
                 return true;
-            if (hgl::graph::mtl::LessMaterialPipelineConfig(other.pipeline_config,
+            if (hgl::mtl::LessMaterialPipelineConfig(other.pipeline_config,
                                                            pipeline_config))
                 return false;
             return depth_prepass_role < other.depth_prepass_role;
@@ -176,7 +174,7 @@ namespace hgl::ecs
               << key.depth_prepass_pass_handle.LowWord()
               << key.depth_prepass_pass_handle.HighWord()
               << reinterpret_cast<uintptr_t>(key.depth_prepass_program)
-              << hgl::graph::mtl::HashMaterialPipelineConfig(key.pipeline_config)
+              << hgl::mtl::HashMaterialPipelineConfig(key.pipeline_config)
               << static_cast<uint32_t>(key.depth_prepass_role);
 
             return static_cast<size_t>(h.Result());

@@ -22,7 +22,7 @@ namespace hgl::serialize
         { return hgl::asset::generated::AssetEnumParse_PrimitiveType(s, out); }
     };
 
-    template<> struct StructSerializer<hgl::graph::PrimitiveVariantSpec>
+    template<> struct StructSerializer<hgl::scene::PrimitiveVariantSpec>
     {
         static constexpr bool defined = true;
 
@@ -37,7 +37,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_PrimitiveVariantSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::PrimitiveAssetSpec>
+    template<> struct StructSerializer<hgl::scene::PrimitiveAssetSpec>
     {
         static constexpr bool defined = true;
 

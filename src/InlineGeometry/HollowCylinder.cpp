@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <cmath>
 
-namespace hgl::graph::inline_geometry
+
+
+namespace hgl::scene::inline_geometry
 {
     using namespace hgl::math;
 
@@ -187,4 +189,4 @@ namespace hgl::graph::inline_geometry
             math::Vector3f(-r1, -r1, -he),
             Vector3f(r1, r1, he));
     }
-}//namespace hgl::graph::inline_geometry
+}//namespace hgl::scene::inline_geometry

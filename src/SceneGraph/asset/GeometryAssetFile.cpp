@@ -9,6 +9,8 @@
 #include <hgl/log/Log.h>
 #include <hgl/utf.h>
 
+
+
 DEFINE_LOGGER_MODULE(GeometryAsset)
 USE_MODULE_LOGGER(GeometryAsset)
 
@@ -16,7 +18,7 @@ USE_MODULE_LOGGER(GeometryAsset)
 // 枚举拼写表在各枚举定义处的 `HGL_ENUM_BEGIN` 登记块里，本文件只保留文本入口与
 // 跨字段策略。
 
-namespace hgl::graph
+namespace hgl::scene
 {
     namespace
     {
@@ -386,4 +388,4 @@ namespace hgl::graph
         return CreateGeometryFromSpec(&creater, spec);
     }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

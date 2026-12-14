@@ -1,6 +1,7 @@
 ﻿#include<hgl/vk/VKSampler.h>
 #include<hgl/vk/VKDevice.h>
-namespace hgl::graph{
+#include<hgl/vk/VkCompatGraphTypes.h>
+namespace hgl::vk{
 Sampler::~Sampler()
 {
     VulkanDevice *owner = VulkanDevice::FromDevice(device);
@@ -9,4 +10,4 @@ Sampler::~Sampler()
 
     vkDestroySampler(device,sampler,nullptr);
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

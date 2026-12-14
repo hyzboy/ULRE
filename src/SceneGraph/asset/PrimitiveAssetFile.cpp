@@ -13,7 +13,7 @@ DEFINE_LOGGER_MODULE(PrimitiveAsset)
 USE_MODULE_LOGGER(PrimitiveAsset)
 
 
-namespace hgl::graph
+namespace hgl::scene
 {
 
     bool ParsePrimitiveAssetSpec(const char *content, size_t size,
@@ -181,4 +181,4 @@ namespace hgl::graph
 
         return ParsePrimitiveAssetSpec(buffer.data(), static_cast<size_t>(size), filename.c_str(), out_spec);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

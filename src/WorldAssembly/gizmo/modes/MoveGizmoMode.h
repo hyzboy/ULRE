@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <memory>
+#include <hgl/vk/VkFwd.h>
 #include <vector>
 #include "GizmoModeRuntime.h"
 
@@ -12,11 +13,9 @@ struct EntityID;
 class InputSystem;
 } // namespace hgl::ecs
 
-namespace hgl::graph
+namespace hgl::world
 {
 
-struct CameraInfo;
-struct ViewportInfo;
 
 // Owns all visual + drag state for the Move gizmo mode.
 // No method here takes GizmoECS* — all dependencies pass through explicit parameters.
@@ -70,4 +69,4 @@ public:
     bool IsDragging() const { return drag.active; }
 };
 
-} // namespace hgl::graph
+} // namespace hgl::world

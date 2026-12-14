@@ -7,6 +7,10 @@
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/log/Log.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 namespace hgl::ecs
 {
     namespace
@@ -24,10 +28,10 @@ namespace hgl::ecs
         }
 
         bool AppendTextureBinding(
-            hgl::graph::mtl::MaterialRecipe &recipe,
+            hgl::mtl::MaterialRecipe &recipe,
             const std::string &name,
             const MaterialTextureAuthoringResource &resource,
-            const hgl::graph::TextureManager *textures)
+            const hgl::scene::TextureManager *textures)
         {
             // 统一句柄语义：只要有来源就产出绑定 —— 只有文件名的句柄同样产出绑定，
             // 身份用 `texfile:<path>`（就绪前后不变），图元就绪后即可直接命中 bindless 资源。
@@ -36,7 +40,7 @@ namespace hgl::ecs
                 return true;
 
             // 装配边界就地借用：只用来推 `resource_id`，落库的仍然是句柄。
-            const hgl::graph::TextureAsset *borrowed = resource.Borrow(textures);
+            const hgl::scene::TextureAsset *borrowed = resource.Borrow(textures);
             if (!borrowed)
                 return false;
 
@@ -44,7 +48,7 @@ namespace hgl::ecs
             if (resource_id.empty())
                 return false;
 
-            return hgl::graph::mtl::UpsertRecipeTextureBinding(
+            return hgl::mtl::UpsertRecipeTextureBinding(
                 recipe,
                 name,
                 resource_id,
@@ -54,7 +58,7 @@ namespace hgl::ecs
         }
     }
 
-    void MaterialData::SetRecipe(const hgl::graph::mtl::MaterialRecipe &recipe)
+    void MaterialData::SetRecipe(const hgl::mtl::MaterialRecipe &recipe)
     {
         // 配方是重类型 ⇒ 直接写在旁表持有的本记录上。
         recipe_override = recipe;
@@ -69,14 +73,14 @@ namespace hgl::ecs
         if(!has_recipe_override)
             return;     // 本来就没有覆盖 ⇒ 不推进代数（避免无意义的重解析）
 
-        recipe_override = hgl::graph::mtl::MaterialRecipe{};
+        recipe_override = hgl::mtl::MaterialRecipe{};
         has_recipe_override = false;
         ++recipe_generation;
 
         TouchAuthored();
     }
 
-    const hgl::graph::mtl::MaterialRecipe *MaterialData::GetRecipeOverride() const
+    const hgl::mtl::MaterialRecipe *MaterialData::GetRecipeOverride() const
     {
         return has_recipe_override ? &recipe_override : nullptr;
     }
@@ -85,7 +89,7 @@ namespace hgl::ecs
         const std::string &name,
         const MaterialTextureAuthoringResource &resource)
     {
-        if (!hgl::graph::mtl::IsValidMaterialTextureName(name))
+        if (!hgl::mtl::IsValidMaterialTextureName(name))
         {
             GLogError(
                 "[MaterialData] Texture authoring rejected invalid name=%s",
@@ -120,7 +124,7 @@ namespace hgl::ecs
 
     bool MaterialData::SetTextureResource(
         const std::string &name,
-        hgl::graph::Texture *texture,
+        hgl::vk::Texture *texture,
         MaterialTextureResourceKind kind,
         const uint32_t array_layer,
         const bool required)
@@ -134,7 +138,7 @@ namespace hgl::ecs
         }
 
         // 便捷重载不新增行为路径：把现成纹理包成句柄（Resident）后走统一入口。
-        hgl::graph::TextureManager *tex_manager = nullptr;
+        hgl::scene::TextureManager *tex_manager = nullptr;
         if (render_data)
             tex_manager = render_data->GetTextureManager();
 
@@ -191,7 +195,7 @@ namespace hgl::ecs
         return SetTextureResource(name, resource);
     }
 
-    const hgl::graph::TextureManager *
+    const hgl::scene::TextureManager *
         MaterialData::GetTextureManager() const
     {
         return render_data ? render_data->GetTextureManager() : nullptr;
@@ -201,7 +205,7 @@ namespace hgl::ecs
         MaterialData::GetTextureResource(
             const std::string &name) const
     {
-        if (!hgl::graph::mtl::IsValidMaterialTextureName(name))
+        if (!hgl::mtl::IsValidMaterialTextureName(name))
             return nullptr;
 
         const hgl::AnsiString key(name.c_str());
@@ -265,7 +269,7 @@ namespace hgl::ecs
             return false;
         }
 
-        const hgl::graph::GlobalSSBOBinding binding = resource.GetGlobalSSBOBinding();
+        const hgl::scene::GlobalSSBOBinding binding = resource.GetGlobalSSBOBinding();
 
         data_resource = binding;
         has_data_resource = true;
@@ -305,13 +309,13 @@ namespace hgl::ecs
             render_data->NotifyPipelineInvalidated();
     }
 
-    bool MaterialData::BuildResolvedRecipe(hgl::graph::mtl::MaterialRecipe &out_recipe,
-                                           const hgl::graph::ShaderProgram *material_program,
-                                           const hgl::graph::mtl::MaterialRecipe *asset_default_recipe) const
+    bool MaterialData::BuildResolvedRecipe(hgl::mtl::MaterialRecipe &out_recipe,
+                                           const hgl::vk::ShaderProgram *material_program,
+                                           const hgl::mtl::MaterialRecipe *asset_default_recipe) const
     {
         (void)material_program;
 
-        const hgl::graph::mtl::MaterialRecipe *override_recipe = GetRecipeOverride();
+        const hgl::mtl::MaterialRecipe *override_recipe = GetRecipeOverride();
 
         if (asset_default_recipe)
             out_recipe = *asset_default_recipe;
@@ -324,19 +328,19 @@ namespace hgl::ecs
         if (asset_default_recipe && override_recipe)
             out_recipe = *override_recipe;
 
-        hgl::graph::mtl::ResolvedMaterial definition{};
+        hgl::mtl::ResolvedMaterial definition{};
         const bool has_definition =
-            hgl::graph::mtl::ResolveMaterialFromRecipe(out_recipe, definition);
+            hgl::mtl::ResolveMaterialFromRecipe(out_recipe, definition);
 
         // 具名纹理资源就住在本记录上（唯一真源）——解析路径直接读记录字段。
         for (const auto &[named_key, resource] : named_texture_resources)
         {
             const std::string name = named_key.c_str();
-            if (!hgl::graph::mtl::IsValidMaterialTextureName(name))
+            if (!hgl::mtl::IsValidMaterialTextureName(name))
                 return false;
 
             const int declaration_index = has_definition
-                ? hgl::graph::mtl::FindMaterialTextureDeclaration(
+                ? hgl::mtl::FindMaterialTextureDeclaration(
                     definition,
                     name)
                 : -1;
@@ -349,7 +353,7 @@ namespace hgl::ecs
                     definition.texture_declarations[
                         static_cast<size_t>(declaration_index)];
                 const bool declaration_uses_array =
-                    hgl::graph::mtl::IsMaterialTextureArraySampler(
+                    hgl::mtl::IsMaterialTextureArraySampler(
                         declaration.sampler_type);
                 const bool authoring_uses_array =
                     resource.kind
@@ -381,7 +385,7 @@ namespace hgl::ecs
                     if (binding.texture_name == declaration.name)
                     {
                         has_recipe_binding = true;
-                        if (!hgl::graph::mtl::IsMaterialTextureArraySampler(
+                        if (!hgl::mtl::IsMaterialTextureArraySampler(
                                 declaration.sampler_type)
                          && binding.array_layer != 0)
                             return false;
@@ -389,7 +393,7 @@ namespace hgl::ecs
                     }
                 }
                 if (!has_recipe_binding
-                 && !hgl::graph::mtl::UpsertRecipeTextureBinding(
+                 && !hgl::mtl::UpsertRecipeTextureBinding(
                         out_recipe,
                         declaration.name,
                         std::string(),
@@ -401,10 +405,10 @@ namespace hgl::ecs
         // 绑定真源 = 本记录字段（2026-11：设备级组件行退役后唯一的一处）
         if (has_data_resource)
         {
-            hgl::graph::GlobalSSBOBinding material_ssbo_binding =
+            hgl::scene::GlobalSSBOBinding material_ssbo_binding =
                 data_resource;
             material_ssbo_binding.ssbo_type =
-                hgl::graph::mtl::ResolveRecipeSSBOType(
+                hgl::mtl::ResolveRecipeSSBOType(
                     out_recipe,
                     material_ssbo_binding.ssbo_type);
 
@@ -416,7 +420,7 @@ namespace hgl::ecs
 
         // 数据层边界规范化：写回领域契约默认值与解析后的渲染状态，
         // 下游（acquire / 管线创建）不再重复。
-        hgl::graph::mtl::NormalizeRecipe(out_recipe);
+        hgl::mtl::NormalizeRecipe(out_recipe);
 
         // A7c：资源级材质错误 —— 定义声明了 `required` 纹理，但配方里没有实际纹理资源。
         // NormalizeRecipe 只认**定义 ID 级**错误（无来源 / ID 不可解析）；纹理是否真的给了
@@ -425,25 +429,25 @@ namespace hgl::ecs
         // 语义选择：这类错误**回退成错误棋盘格**（标记色青）而不是剔除图元 —— 作者写了
         // `required = true` 表达「该材质必须带这张纹理」，缺内容必须被看见，而不是让图元
         // 静默消失。（纹理名非法/重复/未声明仍是硬错误，见图元校验。）
-        if (out_recipe.fallback_error_kind == hgl::graph::mtl::MaterialErrorKind::None)
+        if (out_recipe.fallback_error_kind == hgl::mtl::MaterialErrorKind::None)
         {
-            const hgl::graph::mtl::MaterialErrorKind resource_error =
-                hgl::graph::mtl::ClassifyMaterialResourceError(definition, out_recipe);
+            const hgl::mtl::MaterialErrorKind resource_error =
+                hgl::mtl::ClassifyMaterialResourceError(definition, out_recipe);
 
-            if (resource_error != hgl::graph::mtl::MaterialErrorKind::None)
+            if (resource_error != hgl::mtl::MaterialErrorKind::None)
             {
-                const hgl::graph::mtl::FallbackMaterialRule &rule =
-                    hgl::graph::mtl::GetFallbackMaterialRule(resource_error);
+                const hgl::mtl::FallbackMaterialRule &rule =
+                    hgl::mtl::GetFallbackMaterialRule(resource_error);
 
                 GLogError(u8"[MaterialFallback] 材质 \"%s\" 声明为 required 的纹理缺少实际资源 "
                           u8"=> 回退错误材质 %s（棋盘格；错误种类 %s，颜色=(%.2f,%.2f,%.2f,%.2f)）",
                           out_recipe.recipe_name.c_str(),
-                          hgl::graph::mtl::GetMaterialDomainName(rule.domain),
+                          hgl::mtl::GetMaterialDomainName(rule.domain),
                           rule.marker_name,
                           rule.marker_color[0], rule.marker_color[1],
                           rule.marker_color[2], rule.marker_color[3]);
 
-                hgl::graph::mtl::BuildFallbackMaterialRecipe(out_recipe, resource_error);
+                hgl::mtl::BuildFallbackMaterialRecipe(out_recipe, resource_error);
             }
         }
 

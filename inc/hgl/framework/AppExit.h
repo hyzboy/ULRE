@@ -29,4 +29,4 @@ namespace hgl
      *         false = 当前没有绑定宿主（调用方必须报告错误，不得自行终结进程）。
      */
     bool RequestAppExit(int exit_code);
-}//namespace hgl
+}//namespace hgl::app

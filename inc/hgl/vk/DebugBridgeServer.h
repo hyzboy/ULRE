@@ -5,9 +5,10 @@
 
 #ifdef _WIN32
 #include<Windows.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 #endif
 
-namespace hgl::graph
+namespace hgl::vk
 {
 class DebugBridgeServer : public hgl::Thread
 {
@@ -32,4 +33,6 @@ public:
     static bool StartActive();
     static void StopActive();
 };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

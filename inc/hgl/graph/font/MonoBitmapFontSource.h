@@ -1,10 +1,12 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/font/FontSource.h>
 #include<hgl/type/String.h>
 #include<hgl/log/Log.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
     * 单色点阵字体源
@@ -135,4 +137,4 @@ namespace hgl::graph
         int GetCharHeight() const override { return char_height; }
         int GetCharCount()  const { return char_count; }
     };//class MonoBitmapFontSource:public FontDataSource
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -16,7 +16,9 @@
 #include <vector>
 #include <string>
 
-namespace hgl::graph::mtl{
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl{
 
 namespace
 {
@@ -487,4 +489,4 @@ void NormalizeRecipe(MaterialRecipe &recipe)
     recipe.render_state_overrides.pipeline_config_mask = 0;
 }
 
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

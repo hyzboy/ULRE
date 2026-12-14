@@ -10,17 +10,14 @@
 #include <hgl/vk/VKSubmitResult.h>
 
 #include <cstdint>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class GraphicsContext;
-    class ComputePipeline;
-    class DeviceBuffer;
-    class DeviceQueue;
-    class VulkanDevice;
     class BufferManager;
-    struct SemaphoreSubmit;
-}//namespace hgl::graph
+}
+
 
 /**
 * 阶段 C3-W5（contract §4.2g）：Cluster work item **生成核**宿主侧封装。
@@ -62,7 +59,7 @@ namespace hgl::ecs
     /// 一次生成的输入（全部是宿主内存；本类不持有所有权）
     struct ClusterWorkItemGenInput
     {
-        const graph::ssbo::ClusterWorkItem *candidates = nullptr;
+        const scene::ssbo::ClusterWorkItem *candidates = nullptr;
         uint32_t candidate_count = 0;
 
         /// 发射表容量。保守上界 = candidate_count（一条候选最多发射一行），
@@ -92,7 +89,7 @@ namespace hgl::ecs
         /// 之后的行必须仍是调用方预置的 0xDEADBEEF 哨兵（据此自证「没多写一行」）。
         /// 行序由核内 atomicAdd 抢槽决定，跨 invocation 不确定 ⇒ 对拍与消费一律按身份
         /// (instance_row, part_row) 配对，禁止按行号比较（§4.2g）。
-        hgl::ValueArray<graph::ssbo::ClusterWorkItem> emitted;
+        hgl::ValueArray<scene::ssbo::ClusterWorkItem> emitted;
     };
 
     /// §4.2h 一个帧槽的生成流：地址 + 容量快照（宿主侧只读，供 cut 链填 push）
@@ -117,7 +114,7 @@ namespace hgl::ecs
 
         /// 一行的字数（发射表按字预置哨兵）
         static constexpr uint32_t kEmittedWordsPerRow =
-            uint32_t(sizeof(graph::ssbo::ClusterWorkItem) / sizeof(uint32_t));
+            uint32_t(sizeof(scene::ssbo::ClusterWorkItem) / sizeof(uint32_t));
 
         ClusterWorkItemGen() = default;
         ~ClusterWorkItemGen();
@@ -126,7 +123,7 @@ namespace hgl::ecs
         ClusterWorkItemGen &operator=(const ClusterWorkItemGen &) = delete;
 
         /// 现编 `module/cluster/cluster_work_item_gen.comp` 建管线（48B push）。
-        bool Init(graph::GraphicsContext *context);
+        bool Init(scene::GraphicsContext *context);
         void Shutdown();
 
         bool IsReady() const { return pipeline_ != nullptr; }
@@ -138,11 +135,11 @@ namespace hgl::ecs
         bool RunWaitPending(uint64_t timeout_ns);
 
         /// CPU 侧同规则生成（与 `cluster_work_item_gen.comp` 一一对应），用于对拍。
-        /// `base_rows` 是基址表的宿主镜像（`ActiveRowPool::RowCPU` 那一侧），
+        /// `base_rows` 是基址表的宿主镜像（`vk::ActiveRowPool::RowCPU` 那一侧），
         /// 与 GPU 读到的是同一份已上传数据 ⇒ 两侧只差求值顺序，不差数据。
         /// 只填 `count/overflow/rejected/emitted`（capacity 与 candidate_count 由调用方给定）。
         static bool BuildReference(const ClusterWorkItemGenInput &in,
-                                   const graph::ssbo::ClusterGeometryBaseRow *base_rows,
+                                   const scene::ssbo::ClusterGeometryBaseRow *base_rows,
                                    ClusterWorkItemGenResult &result);
 
         //── §4.2h 帧槽流：让 cut 链在**同一次提交**里消费 GPU 生成的工作项 ────────────
@@ -177,23 +174,23 @@ namespace hgl::ecs
         /// Begin/End 与屏障由调用方负责，提交必须通过 StreamSubmit。
         /// §83.4：cmd 为引擎 compute 命令缓冲；本槽候选表 Read / 发射表 Write /
         /// 计数表 Write 一并登记进其用途集，提交后保活到完成证据到达。
-        bool StreamRecord(uint32_t slot, graph::VulkanCmdBuffer *cmd);
+        bool StreamRecord(uint32_t slot, vk::VulkanCmdBuffer *cmd);
 
         /// Submit exactly the command buffer recorded for this slot, binding real queue evidence.
-        /// §83.4：走 wrapper SubmitDetailed 绑定用途集并取 token，返回四态 SubmitResult。
+        /// §83.4：走 wrapper SubmitDetailed 绑定用途集并取 token，返回四态 vk::SubmitResult。
         /// Submitted 才推进到 Submitted 态；Failed/Unknown（可能已下发）冻结槽（Submitted
         /// 态但 token 无效，Cancel/Prepare/Retire 全拒），绝不按未提交回滚；NotSubmitted
         /// 保持 Recording 供调用方安全 Cancel。
-        graph::SubmitResult StreamSubmit(uint32_t slot, graph::DeviceQueue &queue,
-                                         graph::VulkanCmdBuffer *cmd,
-                                         const graph::SemaphoreSubmit *waits, uint32_t wait_count,
-                                         const graph::SemaphoreSubmit *signals, uint32_t signal_count);
+        vk::SubmitResult StreamSubmit(uint32_t slot, DeviceQueue &queue,
+                                         vk::VulkanCmdBuffer *cmd,
+                                         const vk::SemaphoreSubmit *waits, uint32_t wait_count,
+                                         const vk::SemaphoreSubmit *signals, uint32_t signal_count);
 
         /// Cancel an unsubmitted recording by resetting its command buffer.
         bool StreamCancel(uint32_t slot);
 
         /// Retire a submitted slot only with the original live queue and its completed fence.
-        bool StreamTryRetire(uint32_t slot, graph::DeviceQueue &queue);
+        bool StreamTryRetire(uint32_t slot, DeviceQueue &queue);
 
         /// Recover a queue retained by StreamRun after a failed fence wait; timeout must be finite.
         bool StreamWaitOwned(uint32_t slot, uint64_t timeout_ns);
@@ -231,25 +228,25 @@ namespace hgl::ecs
     private:
         struct PendingRun
         {
-            graph::DeviceQueue *queue = nullptr;
-            graph::DeviceBuffer *candidate = nullptr;
-            graph::DeviceBuffer *emitted = nullptr;
-            graph::DeviceBuffer *count = nullptr;
+            DeviceQueue *queue = nullptr;
+            vk::DeviceBuffer *candidate = nullptr;
+            vk::DeviceBuffer *emitted = nullptr;
+            vk::DeviceBuffer *count = nullptr;
             BufferHandle candidate_handle;
             BufferHandle emitted_handle;
             BufferHandle count_handle;
             // §83.4：引擎 compute 命令缓冲（自带用途集）。等待失败时由本结构持有所有权，
             // 直到 RunWaitPending 证明完成并 reset 后才释放，绝不在飞销毁。
-            graph::VulkanCmdBuffer *cmd = nullptr;
+            vk::VulkanCmdBuffer *cmd = nullptr;
         };
 
         /// 一个帧槽的常驻缓冲（宿主指针，本类持有所有权；分配量只增不减）
         struct StreamSlot
         {
             enum class State : uint8_t { Idle, Prepared, Recording, Submitted, Complete };
-            graph::DeviceBuffer *candidate = nullptr;
-            graph::DeviceBuffer *emitted = nullptr;
-            graph::DeviceBuffer *count = nullptr;
+            vk::DeviceBuffer *candidate = nullptr;
+            vk::DeviceBuffer *emitted = nullptr;
+            vk::DeviceBuffer *count = nullptr;
             BufferHandle candidate_handle;
             BufferHandle emitted_handle;
             BufferHandle count_handle;
@@ -262,13 +259,13 @@ namespace hgl::ecs
             bool prepared = false;
             State state = State::Idle;
             // §83.4：本槽当前录制到的引擎 compute 命令缓冲（非 owning，外部 CB 也走这里）。
-            graph::VulkanCmdBuffer *recorded_cmd = nullptr;
+            vk::VulkanCmdBuffer *recorded_cmd = nullptr;
             // StreamRun 自建 CB 的所有权落点：等待失败保留路径与成功后都由槽持有，
             // ReleaseSlot / StreamWaitOwned 负责释放；外部（example）CB 此字段恒空。
-            graph::VulkanCmdBuffer *owned_cmd = nullptr;
+            vk::VulkanCmdBuffer *owned_cmd = nullptr;
             /// C4-A：提交瞬间生成的不可变凭据；退役只认它，不再重新采样队列状态。
-            graph::GpuSubmissionToken token;
-            graph::DeviceQueue *owned_queue = nullptr;
+            vk::GpuSubmissionToken token;
+            DeviceQueue *owned_queue = nullptr;
         };
 
         bool PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInput &in, bool prefill_sentinel);
@@ -276,13 +273,13 @@ namespace hgl::ecs
 
         /// §4.2h：单派 x 维边界检查。`limit` 取不到（0）时**按不通过处理**——
         /// 宁可拒绝提交，也不能派一个可能被设备静默截断的 dispatch。
-        static bool CheckDispatchBound(graph::VulkanDevice *device, uint32_t group_count_x,
+        static bool CheckDispatchBound(vk::VulkanDevice *device, uint32_t group_count_x,
                                        const char *&why);
 
     private:
-        graph::GraphicsContext *context_ = nullptr;
-        graph::BufferManager *buffer_manager_ = nullptr;
-        graph::ComputePipeline *pipeline_ = nullptr;   ///< cluster_work_item_gen.comp
+        scene::GraphicsContext *context_ = nullptr;
+        scene::BufferManager *buffer_manager_ = nullptr;
+        vk::ComputePipeline *pipeline_ = nullptr;   ///< cluster_work_item_gen.comp
 
         /// 本体身份（建管线时取得）：派发前据此登记 Read 用途。
         PipelineHandle pipeline_handle_;

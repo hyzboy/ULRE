@@ -9,8 +9,10 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -18,8 +20,8 @@ namespace
     // 材质下标透传：构造入参、默认值、setter、拷贝/移动语义。
     bool TestPrimitiveAssetMaterialIndex()
     {
-        mtl::MaterialRecipe recipe_a{};
-        mtl::MaterialRecipe recipe_b{};
+        ::hgl::mtl::MaterialRecipe recipe_a{};
+        ::hgl::mtl::MaterialRecipe recipe_b{};
 
         // 默认构造 ⇒ 无材质下标（既有单材质/手工资产保持 -1）。
         PrimitiveAsset empty;
@@ -73,7 +75,7 @@ namespace
         // 行数组内容无关紧要，只用下标做断言。
         GlobalSSBOBinding rows[4]{};
 
-        mtl::MaterialRecipe recipe{};
+        ::hgl::mtl::MaterialRecipe recipe{};
         const StaticMeshModelInstance::Options cycle = MakeRowOptions(rows, 4, false);
         const StaticMeshModelInstance::Options direct = MakeRowOptions(rows, 4, true);
 

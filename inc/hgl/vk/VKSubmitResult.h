@@ -22,8 +22,9 @@
 
 #include<hgl/vk/VKSubmissionToken.h>
 #include<hgl/vk/VKSyncTrace.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     /**
     * 一次队列提交的结构化结果。
@@ -169,4 +170,6 @@ namespace hgl::graph
 
     static_assert(sizeof(SubmitResult) == 56);
     static_assert(alignof(SubmitResult) == 8);
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

@@ -9,7 +9,9 @@
 
 #include <hgl/mtl/ShaderProgramBuildBackend.h>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     namespace
     {
@@ -25,4 +27,4 @@ namespace hgl::graph::mtl
     {
         return g_shader_program_build_backend;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

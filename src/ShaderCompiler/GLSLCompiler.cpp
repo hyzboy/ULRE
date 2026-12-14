@@ -16,6 +16,8 @@
 
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace hgl
 {
     namespace graph
@@ -38,11 +40,11 @@ namespace hgl
 
             const char *        preamble        = nullptr;
 
-            uint32_t            vulkan_version  = mtl::contract::TARGET_VULKAN_VERSION;
-            uint32_t            spv_version     = mtl::contract::TARGET_SPV_VERSION;
+            uint32_t            vulkan_version  = ::hgl::mtl::contract::TARGET_VULKAN_VERSION;
+            uint32_t            spv_version     = ::hgl::mtl::contract::TARGET_SPV_VERSION;
         };
 
-        static mtl::contract::PhysicalDeviceProfileLite g_pd_profile{};
+        static ::hgl::mtl::contract::PhysicalDeviceProfileLite g_pd_profile{};
         static bool g_pd_profile_valid = false;
 
         static CompileInfo compile_info;
@@ -100,7 +102,7 @@ namespace hgl
             return value > 0x7fffffffull ? 0x7fffffff : static_cast<int>(value);
         }
 
-        static void ApplyPhysicalDeviceProfileToCompilerLimits(const mtl::contract::PhysicalDeviceProfileLite &profile)
+        static void ApplyPhysicalDeviceProfileToCompilerLimits(const ::hgl::mtl::contract::PhysicalDeviceProfileLite &profile)
         {
             if(!gsi || !gsi->GetLimit || !gsi->SetLimit)
                 return;
@@ -175,28 +177,30 @@ namespace hgl
             gsi->SetLimit(&bir, sizeof(TBuiltInResourceCompat));
         }
 
-        static void ApplyShaderCompilerPhysicalDeviceProfile(const mtl::contract::PhysicalDeviceProfileLite &profile)
+        static void ApplyShaderCompilerPhysicalDeviceProfile(const ::hgl::mtl::contract::PhysicalDeviceProfileLite &profile)
         {
             g_pd_profile = profile;
             g_pd_profile_valid = true;
 
-            compile_info.vulkan_version = mtl::contract::TARGET_VULKAN_VERSION;
-            compile_info.spv_version = mtl::contract::TARGET_SPV_VERSION;
+            compile_info.vulkan_version = ::hgl::mtl::contract::TARGET_VULKAN_VERSION;
+            compile_info.spv_version = ::hgl::mtl::contract::TARGET_SPV_VERSION;
 
             GLogInfo("[GLSLCompiler] target vulkan=%u.%u spv=%u.%u",
-                     mtl::contract::VkVersionMajor(compile_info.vulkan_version),
-                     mtl::contract::VkVersionMinor(compile_info.vulkan_version),
+                     ::hgl::mtl::contract::VkVersionMajor(compile_info.vulkan_version),
+                     ::hgl::mtl::contract::VkVersionMinor(compile_info.vulkan_version),
                      (compile_info.spv_version >> 16) & 0xff,
                      (compile_info.spv_version >> 8) & 0xff);
 
             ApplyPhysicalDeviceProfileToCompilerLimits(g_pd_profile);
         }
 
+        }//namespace graph
+
         namespace mtl
         {
-        void SetShaderCompilerPhysicalDeviceProfile(const mtl::contract::PhysicalDeviceProfileLite &profile)
+        void SetShaderCompilerPhysicalDeviceProfile(const ::hgl::mtl::contract::PhysicalDeviceProfileLite &profile)
         {
-            ApplyShaderCompilerPhysicalDeviceProfile(profile);
+            ::hgl::scene::ApplyShaderCompilerPhysicalDeviceProfile(profile);
         }
 
         bool SetShaderCompilerPhysicalDeviceProfileFromJson(const char *json_text)
@@ -204,8 +208,8 @@ namespace hgl
             if(!json_text)
                 return false;
 
-            mtl::contract::PhysicalDeviceProfileLite profile;
-            if(!mtl::contract::BuildPhysicalDeviceProfileFromCollectorJson(json_text,profile))
+            ::hgl::mtl::contract::PhysicalDeviceProfileLite profile;
+            if(!::hgl::mtl::contract::BuildPhysicalDeviceProfileFromCollectorJson(json_text,profile))
                 return false;
 
             SetShaderCompilerPhysicalDeviceProfile(profile);
@@ -213,6 +217,9 @@ namespace hgl
         }
 
         }//namespace mtl
+
+        namespace graph
+        {
 
         static ExternalModule *gsi_module=nullptr;
 
@@ -292,7 +299,7 @@ namespace hgl
                         if(g_pd_profile_valid)
                             ApplyPhysicalDeviceProfileToCompilerLimits(g_pd_profile);
 
-                        if (mtl::GetShaderIncludeRoot().IsEmpty())
+                        if (::hgl::mtl::GetShaderIncludeRoot().IsEmpty())
                         {
                             CloseShaderCompiler();
                             return false;
@@ -300,7 +307,7 @@ namespace hgl
 
                         // 插件就绪。运行时构建后端由消费方显式安装
                         // （AppFramework / 门禁 / 工具各自调用
-                        //  mtl::InstallDomainShaderBuildBackend()，
+                        //  ::hgl::mtl::InstallDomainShaderBuildBackend()，
                         //  见 src/ShaderProgramBuild/compile/ShaderProgramBuildBackendInstall.h）。
                         return(true);
                     }
@@ -347,6 +354,8 @@ namespace hgl
                 gsi_module=nullptr;
             }
         }
+
+        }//namespace graph
 
         namespace mtl
         {
@@ -461,6 +470,9 @@ namespace hgl
             g_shader_compile_ctx_mutex.Unlock();
         }
         }//namespace mtl
+
+        namespace graph
+        {
 
         void FreeSPVData(SPVData *spv_data)
         {
@@ -588,7 +600,7 @@ namespace hgl
                     view))
                 return false;
 
-            mtl::ShaderReflectionData reflection;
+            ::hgl::mtl::ShaderReflectionData reflection;
             if(!reflection.Extract(view)
              || !reflection.GetPushConstantEnd(out_end))
             {

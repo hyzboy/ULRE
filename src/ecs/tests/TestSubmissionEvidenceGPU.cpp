@@ -40,10 +40,12 @@
 
 #include<cstdint>
 
+
+
 namespace
 {
     using namespace hgl;
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     int g_checks = 0;
     int g_failed = 0;

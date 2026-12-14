@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 /**
  * RenderTargetAsset —— 可命名的离屏渲染目标规约
  *
@@ -23,11 +25,11 @@
 
 #include<hgl/graph/render/RenderTargetDesc.h>
 #include<hgl/type/String.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    class IRenderTarget;
-    class Texture2D;
+
 
     /**
      * RT 尺寸口径。
@@ -120,4 +122,4 @@ namespace hgl::graph
      * ```
      */
     bool LoadRenderTargetAssetSpecFromTOML(const OSString &filename,RenderTargetAssetSpec &out);
-}//namespace hgl::graph
+}//namespace hgl::scene

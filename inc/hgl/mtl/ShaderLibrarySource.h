@@ -1,10 +1,12 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/ShaderLibraryPack.h>
 #include <hgl/log/Log.h>
 #include <hgl/type/String.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /**
      * 按 ShaderLibrary 包（挂载名 `ShaderLibrary`）读入一份 GLSL/compute 源文本。
@@ -33,4 +35,4 @@ namespace hgl::graph::mtl
 
         return text;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

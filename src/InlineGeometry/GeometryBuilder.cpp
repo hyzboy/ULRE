@@ -1,7 +1,7 @@
 ﻿#include<hgl/graph/geo/GeometryBuilder.h>
 #include<hgl/graph/geo/VKGeometry.h>
 
-namespace hgl::graph::inline_geometry
+namespace hgl::scene::inline_geometry
 {
     GeometryBuilder::GeometryBuilder(GeometryCreater *pc)
         : creater(pc)

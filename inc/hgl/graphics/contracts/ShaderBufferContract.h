@@ -13,7 +13,7 @@ namespace hgl::graph
 {
     struct ShaderBufferDesc
     {
-        const DescriptorSetType set_type;
+        const hgl::graph::DescriptorSetType set_type;
 
         const char *name;
     };

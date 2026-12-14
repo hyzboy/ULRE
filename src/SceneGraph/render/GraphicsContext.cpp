@@ -34,7 +34,11 @@
 #include <hgl/type/StdString.h>
 #include <hgl/log/Log.h>
 
-namespace hgl::graph
+#include<hgl/mtl/MtlCompat.h>
+
+
+
+namespace hgl::scene
 {
     namespace
     {
@@ -355,11 +359,11 @@ namespace hgl::graph
         return true;
     }
 
-    mtl::MaterialAsyncLoadLane *GraphicsContext::GetMaterialAsyncLoadLane()
+    ::hgl::mtl::MaterialAsyncLoadLane *GraphicsContext::GetMaterialAsyncLoadLane()
     {
         if (!material_async_lane_)
         {
-            mtl::MaterialAsyncLoadLane *created = new mtl::MaterialAsyncLoadLane();
+            ::hgl::mtl::MaterialAsyncLoadLane *created = new ::hgl::mtl::MaterialAsyncLoadLane();
 
             // 全局 CPU 池已就位 ⇒ 借用它，不再自建（线程数不再各池一份）。
             if (asset_cpu_pool_)
@@ -415,20 +419,20 @@ namespace hgl::graph
         return true;
     }
 
-    const mtl::MaterialRecipe *GraphicsContext::FindMaterialRecipe(
+    const ::hgl::mtl::MaterialRecipe *GraphicsContext::FindMaterialRecipe(
         const char *name) const
     {
         return material_recipe_registry_.FindByName(name);
     }
 
-    const mtl::MaterialRecipeAsset *GraphicsContext::FindMaterialRecipeAsset(
+    const ::hgl::mtl::MaterialRecipeAsset *GraphicsContext::FindMaterialRecipeAsset(
         const char *name) const
     {
         return material_recipe_registry_.FindAssetByName(name);
     }
 
     // 按需配方解析已抽到 MaterialRecipeResolver（本文件只保留绑定与转发）
-    const mtl::MaterialRecipe *GraphicsContext::FindOrLoadMaterialRecipe(const char *name)
+    const ::hgl::mtl::MaterialRecipe *GraphicsContext::FindOrLoadMaterialRecipe(const char *name)
     {
         return material_recipe_resolver_.Resolve(name);
     }
@@ -684,8 +688,8 @@ namespace hgl::graph
             AnsiString sampler_text;
             const OSString sampler_origin(OS_TEXT("pack(ShaderLibrary):contract/sampler.toml"));
 
-            auto &preset_lib = mtl::SamplerPresetLibrary::Instance();
-            if (mtl::ReadShaderLibraryText(OS_TEXT("contract/sampler.toml"), sampler_text)
+            auto &preset_lib = ::hgl::mtl::SamplerPresetLibrary::Instance();
+            if (::hgl::mtl::ReadShaderLibraryText(OS_TEXT("contract/sampler.toml"), sampler_text)
                 && preset_lib.LoadFromText(sampler_text, sampler_origin))
             {
                 const uint32 count = preset_lib.GetCount();
@@ -1206,8 +1210,8 @@ namespace hgl::graph
         // 提交。这一步与设备是否存在无关 —— 空上下文同样可能有录制中的命令单元，
         // 把它们当成「没有 GPU 就无需处理」会掩盖未收敛的用途。
         {
-            const int64_t recording_units = hgl::graph::UseSetAuditRecording();
-            const int64_t recorded_units  = hgl::graph::UseSetAuditRecorded();
+            const int64_t recording_units = hgl::scene::UseSetAuditRecording();
+            const int64_t recorded_units  = hgl::scene::UseSetAuditRecorded();
 
             if (recording_units != 0 || recorded_units != 0)
             {
@@ -2095,7 +2099,7 @@ namespace hgl::graph
         return device ? const_cast<VulkanPhyDevice *>(device->GetPhyDevice()) : nullptr;
     }
 
-    const mtl::contract::PhysicalDeviceProfileLite *GraphicsContext::GetPhysicalDeviceProfile() const
+    const ::hgl::mtl::contract::PhysicalDeviceProfileLite *GraphicsContext::GetPhysicalDeviceProfile() const
     {
         auto *pd = GetPhyDevice();
         return pd ? &pd->GetPhysicalDeviceProfile() : nullptr;
@@ -2141,7 +2145,7 @@ namespace hgl::graph
             {
                 bindless_mgr->BindOffsetToCmd(cmd_buf,
                                               layout,
-                                              static_cast<uint32_t>(graph::DescriptorSetType::Bindless),
+                                              static_cast<uint32_t>(vk::DescriptorSetType::Bindless),
                                               bindless_buffer_index,
                                               bind_point);
             }
@@ -2153,7 +2157,7 @@ namespace hgl::graph
             {
                 bindless_mgr->BindToCmd(cmd_buf,
                                         layout,
-                                        static_cast<uint32_t>(graph::DescriptorSetType::Bindless),
+                                        static_cast<uint32_t>(vk::DescriptorSetType::Bindless),
                                         bind_point);
             }
         }
@@ -2181,4 +2185,4 @@ namespace hgl::graph
         cmd->global_sets_bound = true;
     }
 
-} // namespace hgl::graph
+} // namespace hgl::scene

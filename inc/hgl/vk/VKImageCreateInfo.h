@@ -1,7 +1,8 @@
 ﻿#pragma once
 #include<hgl/vk/VKStruct.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 struct ImageCreateInfo:public vkstruct_flag<VkImageCreateInfo,VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO>
 {
 public:
@@ -182,4 +183,6 @@ public:
 
     ~ImageCubeArrayCreateInfo()=default;
 };//
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

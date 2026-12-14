@@ -7,7 +7,7 @@
 DEFINE_LOGGER_MODULE(LevelAssetRegistry)
 USE_MODULE_LOGGER(LevelAssetRegistry)
 
-namespace hgl::graph
+namespace hgl::scene
 {
     LevelAssetRegistry::LevelAssetRegistry()
     {

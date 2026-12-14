@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 /**
  * BufferLifecycleBook —— Buffer 托管生命周期的**退休意图权威**（薄外观）。
  *
@@ -21,7 +23,7 @@
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceLifecycleCore.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /// 退休请求的受理结论。`Accepted` 不等于身份失效，更不等于物理销毁。
     using BufferLifecycleAccept = LifecycleAccept;
@@ -100,4 +102,4 @@ namespace hgl::graph
             return out;
         }
     };
-}//namespace hgl::graph
+}//namespace hgl::scene

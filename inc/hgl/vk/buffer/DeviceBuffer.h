@@ -3,8 +3,9 @@
 #include<hgl/vk/buffer/BufferOwner.h>          // defines BufferOwner + DeviceBufferData
 
 #include<string>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /**
  * Layer1: Pure GPU buffer container for UBO / SSBO / plain device buffers.
@@ -92,4 +93,6 @@ public:
 
 };//class DeviceBuffer
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

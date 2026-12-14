@@ -3,8 +3,9 @@
 #include<hgl/log/Log.h>
 
 #include<cstring>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     namespace
     {
@@ -857,4 +858,4 @@ namespace hgl::graph
         text += AnsiString::numberOf(static_cast<uint64_t>(LatestCaptureId()));
         return text;
     }
-}//namespace hgl::graph
+}//namespace hgl::vk

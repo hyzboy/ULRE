@@ -13,25 +13,25 @@
 
 namespace hgl::serialize
 {
-    template<> struct EnumTraits<hgl::graph::LevelMaterialType>
+    template<> struct EnumTraits<hgl::scene::LevelMaterialType>
     {
         static constexpr bool defined = true;
-        static const char *ToName(hgl::graph::LevelMaterialType v)
+        static const char *ToName(hgl::scene::LevelMaterialType v)
         { return hgl::asset::generated::AssetEnumName_LevelMaterialType(v); }
-        static bool FromName(const char *s, hgl::graph::LevelMaterialType &out)
+        static bool FromName(const char *s, hgl::scene::LevelMaterialType &out)
         { return hgl::asset::generated::AssetEnumParse_LevelMaterialType(s, out); }
     };
 
-    template<> struct EnumTraits<hgl::graph::LevelCameraMode>
+    template<> struct EnumTraits<hgl::scene::LevelCameraMode>
     {
         static constexpr bool defined = true;
-        static const char *ToName(hgl::graph::LevelCameraMode v)
+        static const char *ToName(hgl::scene::LevelCameraMode v)
         { return hgl::asset::generated::AssetEnumName_LevelCameraMode(v); }
-        static bool FromName(const char *s, hgl::graph::LevelCameraMode &out)
+        static bool FromName(const char *s, hgl::scene::LevelCameraMode &out)
         { return hgl::asset::generated::AssetEnumParse_LevelCameraMode(s, out); }
     };
 
-    template<> struct StructSerializer<hgl::graph::LevelTransformSpec>
+    template<> struct StructSerializer<hgl::scene::LevelTransformSpec>
     {
         static constexpr bool defined = true;
 
@@ -47,7 +47,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_LevelTransformSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::LevelTextureSpec>
+    template<> struct StructSerializer<hgl::scene::LevelTextureSpec>
     {
         static constexpr bool defined = true;
 
@@ -62,7 +62,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_LevelTextureSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::LevelMaterialSpec>
+    template<> struct StructSerializer<hgl::scene::LevelMaterialSpec>
     {
         static constexpr bool defined = true;
 
@@ -91,7 +91,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_LevelMaterialSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::LevelNodeSpec>
+    template<> struct StructSerializer<hgl::scene::LevelNodeSpec>
     {
         static constexpr bool defined = true;
 
@@ -112,7 +112,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_LevelNodeSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::LevelCameraSpec>
+    template<> struct StructSerializer<hgl::scene::LevelCameraSpec>
     {
         static constexpr bool defined = true;
 
@@ -135,7 +135,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_LevelCameraSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::LevelClearColorSpec>
+    template<> struct StructSerializer<hgl::scene::LevelClearColorSpec>
     {
         static constexpr bool defined = true;
 
@@ -149,7 +149,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_LevelClearColorSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::LevelSpec>
+    template<> struct StructSerializer<hgl::scene::LevelSpec>
     {
         static constexpr bool defined = true;
 

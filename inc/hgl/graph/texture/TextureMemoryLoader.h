@@ -1,8 +1,12 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/module/TextureManager.h>
 
-namespace hgl::graph
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene
 {
     /**
      * @brief CN: 从内存中的纹理文件字节同步创建一张 2D 纹理。
@@ -122,4 +126,4 @@ namespace hgl::graph
                                       const void *data,
                                       int64 size,
                                       const OSString &source_name=OSString());
-}//namespace hgl::graph
+}//namespace hgl::scene

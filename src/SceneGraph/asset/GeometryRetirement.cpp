@@ -4,7 +4,7 @@
 #include<hgl/graph/asset/GeometryAsset.h>
 #include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
 
 GeometryRetireRecord::GeometryRetireRecord(GeometryAsset *in_asset,
@@ -100,7 +100,7 @@ const char * GeometryRetireGateName(GeometryRetireGate gate)
 // 置位规则：只有池真的返回 true（归还已受理，闸门关闭时=转 pin）才置位；
 // 失败则保持原位，下一轮重试时已成功段不会重复归还。
 static bool ReleaseOneRange(GeometryRetireRecord &record,
-                            GlobalSSBOType type,
+                            ::hgl::scene::GlobalSSBOType type,
                             uint32_t first,
                             uint32_t count,
                             uint32_t bit,
@@ -155,7 +155,7 @@ bool GeometryRetireClearBaseRow(GeometryRetireRecord &record)
 
     // 与 ~Geometry() 同一口径：行号在池里已不 Active（池被 Reset）⇒ 基行不再属于本记录，
     // 空转即可；否则写全零行会让生成内核把本几何当成「无 DAG」而不是读脏基址。
-    if (!record.pool->IsActive(GlobalSSBOType::MeshDrawParams, record.payload.geometry_id))
+    if (!record.pool->IsActive(::hgl::scene::GlobalSSBOType::MeshDrawParams, record.payload.geometry_id))
     {
         record.SetBit(RB_BASE_ROW_CLEARED);
         return true;
@@ -177,35 +177,35 @@ bool GeometryRetireReleaseRanges(GeometryRetireRecord &record)
 
     bool ok = true;
 
-    ok = ReleaseOneRange(record, GlobalSSBOType::ClusterMetaPool,
+    ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::ClusterMetaPool,
                          p.cluster_meta_offset, p.cluster_meta_count,
                          RB_CLUSTER_META, "cluster_meta") && ok;
-    ok = ReleaseOneRange(record, GlobalSSBOType::ClusterDescriptorPool,
+    ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::ClusterDescriptorPool,
                          p.cluster_descriptor_offset, p.cluster_descriptor_count,
                          RB_CLUSTER_DESCRIPTOR, "cluster_descriptor") && ok;
-    ok = ReleaseOneRange(record, GlobalSSBOType::ClusterBoundsPool,
+    ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::ClusterBoundsPool,
                          p.cluster_bounds_offset, p.cluster_bounds_count,
                          RB_CLUSTER_BOUNDS, "cluster_bounds") && ok;
-    ok = ReleaseOneRange(record, GlobalSSBOType::ClusterGroupPool,
+    ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::ClusterGroupPool,
                          p.cluster_group_offset, p.cluster_group_count,
                          RB_CLUSTER_GROUP, "cluster_group") && ok;
-    ok = ReleaseOneRange(record, GlobalSSBOType::ClusterMemberPool,
+    ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::ClusterMemberPool,
                          p.cluster_member_offset, p.cluster_member_count,
                          RB_CLUSTER_MEMBER, "cluster_member") && ok;
-    ok = ReleaseOneRange(record, GlobalSSBOType::ClusterLeafIdPool,
+    ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::ClusterLeafIdPool,
                          p.cluster_leaf_id_offset, p.cluster_leaf_count,
                          RB_CLUSTER_LEAF, "cluster_leaf") && ok;
 
-    ok = ReleaseOneRange(record, GlobalSSBOType::MeshletDescriptorPool,
+    ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::MeshletDescriptorPool,
                          p.meshlet_descriptor_offset, p.meshlet_descriptor_count,
                          RB_MESHLET_DESCRIPTOR, "meshlet_descriptor") && ok;
-    ok = ReleaseOneRange(record, GlobalSSBOType::MeshletBoundsPool,
+    ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::MeshletBoundsPool,
                          p.meshlet_bounds_offset, p.meshlet_bounds_count,
                          RB_MESHLET_BOUNDS, "meshlet_bounds") && ok;
-    ok = ReleaseOneRange(record, GlobalSSBOType::MeshletVertexPool,
+    ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::MeshletVertexPool,
                          p.meshlet_vertex_offset, p.meshlet_vertex_count,
                          RB_MESHLET_VERTEX, "meshlet_vertex") && ok;
-    ok = ReleaseOneRange(record, GlobalSSBOType::MeshletTrianglePool,
+    ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::MeshletTrianglePool,
                          p.meshlet_triangle_offset, p.meshlet_triangle_count,
                          RB_MESHLET_TRIANGLE, "meshlet_triangle") && ok;
 
@@ -233,8 +233,8 @@ bool GeometryRetireReleaseID(GeometryRetireRecord &record)
         return false;
     }
 
-    if (record.pool->IsActive(GlobalSSBOType::MeshDrawParams, record.payload.geometry_id)
-     && !record.pool->ReleaseID(GlobalSSBOType::MeshDrawParams, record.payload.geometry_id,
+    if (record.pool->IsActive(::hgl::scene::GlobalSSBOType::MeshDrawParams, record.payload.geometry_id)
+     && !record.pool->ReleaseID(::hgl::scene::GlobalSSBOType::MeshDrawParams, record.payload.geometry_id,
                                 record.ready_epoch))
     {
         GLogError(u8"[GeometryRetire] MeshDrawParams 行号归还失败：geometry_id=%u",
@@ -311,4 +311,4 @@ bool GeometryRetireAdvance(GeometryRetireRecord &record,
     return true;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

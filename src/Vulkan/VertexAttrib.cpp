@@ -1,9 +1,10 @@
 #include<hgl/common/VertexAttribDef.h>
 #include<hgl/vk/VKFormat.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
 namespace hgl
 {
-    namespace graph
+    namespace vk
     {
         bool ParseVertexAttribType(VAType *vat,const char *str)
         {
@@ -97,5 +98,5 @@ namespace hgl
 
             return vk_format_by_basetype[size_t(type->basetype)][type->vec_size-1];
         }
-    }//namespace graph
+    }//namespace vk
 }//namespace hgl

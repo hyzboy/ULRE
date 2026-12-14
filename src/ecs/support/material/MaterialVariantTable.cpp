@@ -51,7 +51,7 @@ namespace hgl::ecs
         return id < records.size() ? &records[id] : nullptr;
     }
 
-    void MaterialVariantTable::ReleaseAllPrograms(hgl::graph::ShaderProgramManager *material_manager)
+    void MaterialVariantTable::ReleaseAllPrograms(hgl::scene::ShaderProgramManager *material_manager)
     {
         if (!material_manager)
             return;

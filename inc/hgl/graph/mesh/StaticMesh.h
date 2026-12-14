@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/OrderedSet.h>
 #include <hgl/type/ValueArray.h>
@@ -8,7 +10,9 @@
 #include <vector>
 #include <cstdint>
 
-namespace hgl::graph{
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene{
 
 /**
  * StaticMeshNode - 场景树节点
@@ -109,4 +113,4 @@ public: // 场景树
     const std::vector<int32_t> &            GetRootNodes    ()const{ return rootNodes_; }
 
 };//class StaticMesh
-}//namespace hgl::graph
+}//namespace hgl::scene

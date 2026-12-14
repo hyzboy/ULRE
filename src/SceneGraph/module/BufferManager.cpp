@@ -5,7 +5,9 @@
 #include<hgl/log/Log.h>
 #include <cstdint>
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 
 GRAPH_MODULE_CONSTRUCT(BufferManager)
 {
@@ -1177,4 +1179,4 @@ BufferReleaseStatus BufferManager::Release(BufferOwner *buf)
     return status;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

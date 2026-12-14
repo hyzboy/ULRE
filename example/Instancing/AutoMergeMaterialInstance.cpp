@@ -29,8 +29,9 @@
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/ecs/components/GeometryData.h>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -75,11 +76,11 @@ private:
 
     // 传统渲染资源
     Geometry* geometry = nullptr;
-    graph::mtl::MaterialRecipe triangle_recipe{};
+    ::hgl::mtl::MaterialRecipe triangle_recipe{};
     PrimitiveAsset triangle_asset{};
 
     // MI 结构体 SSBO：每行来自数据块文件，代码里只有基行 + 序号
-    graph::GlobalSSBOBinding triangle_data_accessors[DRAW_OBJECT_COUNT]{};
+    scene::GlobalSSBOBinding triangle_data_accessors[DRAW_OBJECT_COUNT]{};
 
     // 每个三角形的数据
     struct TriangleData
@@ -96,7 +97,7 @@ private:
          || !triangle_data_accessors[0])
             return false;
 
-        const mtl::MaterialRecipe *loaded_recipe =
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Instancing/AutoMergeMaterialData.PureColor");
         if (!loaded_recipe)
             return false;
@@ -208,7 +209,7 @@ private:
         if (!ecs_world)
             return false;
 
-        graph::GlobalSSBOBinding first{};
+        scene::GlobalSSBOBinding first{};
         if (!GetMaterialDataBinding(MATERIAL_DATA_URI, MATERIAL_DATA_ROW, first))
             return false;
 

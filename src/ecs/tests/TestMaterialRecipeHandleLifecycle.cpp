@@ -34,8 +34,10 @@
 #include <cstring>
 #include <type_traits>
 
+#include<hgl/mtl/MtlCompat.h>
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -70,7 +72,7 @@ namespace
     // ── M2/M3/M5：空表语义 ───────────────────────────────────────────────
     void TestEmptyRegistry()
     {
-        mtl::MaterialRecipeRegistry registry;
+        ::hgl::mtl::MaterialRecipeRegistry registry;
 
         Check(0 == registry.GetCount(), "P2-4 新注册表必须为空");
 
@@ -79,10 +81,10 @@ namespace
         Check(1u == registry.GetHandleStats().stale_resolve_count, "P2-4 失败解析必须计入拦截");
 
         Check(!registry.HandleOf(nullptr).IsValid(), "P2-4 空指针反查必须无效");
-        Check(!registry.HandleOf(reinterpret_cast<const mtl::MaterialRecipeAsset *>(0x1)).IsValid(),
+        Check(!registry.HandleOf(reinterpret_cast<const ::hgl::mtl::MaterialRecipeAsset *>(0x1)).IsValid(),
               "P2-4 表外资产反查必须无效");
         Check(!registry.HandleOfRecipe(nullptr).IsValid(), "P2-4 空配方反查必须无效");
-        Check(!registry.HandleOfRecipe(reinterpret_cast<const mtl::MaterialRecipe *>(0x1)).IsValid(),
+        Check(!registry.HandleOfRecipe(reinterpret_cast<const ::hgl::mtl::MaterialRecipe *>(0x1)).IsValid(),
               "P2-4 表外配方反查必须无效");
 
         registry.Clear(); // 空表 Clear 必须安全
@@ -108,7 +110,7 @@ namespace
     // ── 内联配方路径：不产生句柄，语义不变 ───────────────────────────────
     void TestInlineRecipeKeepsNoHandle()
     {
-        mtl::MaterialRecipe inline_recipe;
+        ::hgl::mtl::MaterialRecipe inline_recipe;
 
         PrimitiveVariant variant;
         variant.material_recipe = &inline_recipe;
@@ -143,8 +145,8 @@ namespace
         "name = \"Owner.Orphan\"\n"
         "parent = \"rcp:@Owner.Nonexistent\"\n";
 
-    bool RegisterOwnerRecipe(mtl::MaterialRecipeRegistry &registry,
-                             hgl::graph::TextureManager &tm)
+    bool RegisterOwnerRecipe(::hgl::mtl::MaterialRecipeRegistry &registry,
+                             hgl::scene::TextureManager &tm)
     {
         return registry.RegisterRecipeSource(OS_TEXT("owner-test"),
                                              kOwnerRecipe,
@@ -155,12 +157,12 @@ namespace
     // ── R1：注册往返 ─────────────────────────────────────────────────────
     void TestRegistrationRoundTrip()
     {
-        hgl::graph::TextureManager tm(nullptr);
-        mtl::MaterialRecipeRegistry registry;
+        hgl::scene::TextureManager tm(nullptr);
+        ::hgl::mtl::MaterialRecipeRegistry registry;
 
         Check(RegisterOwnerRecipe(registry, tm), "R1 合法配方注册成功");
 
-        const mtl::MaterialRecipeAsset *asset = registry.FindAssetByName("Owner.Base");
+        const ::hgl::mtl::MaterialRecipeAsset *asset = registry.FindAssetByName("Owner.Base");
         Check(asset && asset->IsReady(), "R1 注册后配方就绪");
 
         const MaterialRecipeHandle handle = registry.HandleOf(asset);
@@ -176,8 +178,8 @@ namespace
     // ── R2：失败回滚 ─────────────────────────────────────────────────────
     void TestFailureRollback()
     {
-        hgl::graph::TextureManager tm(nullptr);
-        mtl::MaterialRecipeRegistry registry;
+        hgl::scene::TextureManager tm(nullptr);
+        ::hgl::mtl::MaterialRecipeRegistry registry;
 
         Check(!registry.RegisterRecipeSource(OS_TEXT("owner-broken"),
                                              kOwnerBroken,
@@ -187,7 +189,7 @@ namespace
         Check(0 == registry.GetCount(), "R2 解析失败不得留下半登记");
 
         Check(RegisterOwnerRecipe(registry, tm), "R2 合法配方注册成功");
-        const mtl::MaterialRecipeAsset *asset = registry.FindAssetByName("Owner.Base");
+        const ::hgl::mtl::MaterialRecipeAsset *asset = registry.FindAssetByName("Owner.Base");
         const MaterialRecipeHandle handle = registry.HandleOf(asset);
 
         AnsiString out_name;
@@ -207,8 +209,8 @@ namespace
     // ── R3：关闭 / 重建 ──────────────────────────────────────────────────
     void TestClearAndRebuild()
     {
-        hgl::graph::TextureManager tm(nullptr);
-        mtl::MaterialRecipeRegistry registry;
+        hgl::scene::TextureManager tm(nullptr);
+        ::hgl::mtl::MaterialRecipeRegistry registry;
 
         Check(RegisterOwnerRecipe(registry, tm), "R3 首次注册成功");
         const MaterialRecipeHandle old_handle =
@@ -221,7 +223,7 @@ namespace
         Check(registry.GetHandleStats().stale_resolve_count >= 1u, "R3 失效解析必须计入拦截");
 
         Check(RegisterOwnerRecipe(registry, tm), "R3 同名重建成功");
-        const mtl::MaterialRecipeAsset *asset = registry.FindAssetByName("Owner.Base");
+        const ::hgl::mtl::MaterialRecipeAsset *asset = registry.FindAssetByName("Owner.Base");
         const MaterialRecipeHandle new_handle = registry.HandleOf(asset);
         Check(new_handle.IsValid(), "R3 重建必须发出新句柄");
         Check(registry.Resolve(new_handle) == asset, "R3 新句柄解析回重建资产");
@@ -234,9 +236,9 @@ namespace
     // ── R4：跨域失效 ─────────────────────────────────────────────────────
     void TestCrossRegistryFailClosed()
     {
-        hgl::graph::TextureManager tm(nullptr);
-        mtl::MaterialRecipeRegistry registry_a;
-        mtl::MaterialRecipeRegistry registry_b;
+        hgl::scene::TextureManager tm(nullptr);
+        ::hgl::mtl::MaterialRecipeRegistry registry_a;
+        ::hgl::mtl::MaterialRecipeRegistry registry_b;
 
         Check(RegisterOwnerRecipe(registry_a, tm), "R4 表 A 注册成功");
         const MaterialRecipeHandle handle_a =
@@ -248,7 +250,7 @@ namespace
         // 即使 B 里有同名配方，A 的身份也不得命中 B 的对象
         Check(RegisterOwnerRecipe(registry_b, tm), "R4 表 B 同名注册成功");
         Check(nullptr == registry_b.Resolve(handle_a), "R4 同名不得让跨表句柄命中");
-        const mtl::MaterialRecipeAsset *asset_b = registry_b.FindAssetByName("Owner.Base");
+        const ::hgl::mtl::MaterialRecipeAsset *asset_b = registry_b.FindAssetByName("Owner.Base");
         Check(registry_b.Resolve(registry_b.HandleOf(asset_b)) == asset_b,
               "R4 表 B 自己的句柄必须正常解析");
 
@@ -258,15 +260,15 @@ namespace
     // ── R5：失败摘除同步失效句柄 ─────────────────────────────────────────
     void TestFinalizeInvalidatesHandle()
     {
-        hgl::graph::TextureManager tm(nullptr);
-        mtl::MaterialRecipeRegistry registry;
+        hgl::scene::TextureManager tm(nullptr);
+        ::hgl::mtl::MaterialRecipeRegistry registry;
 
         Check(registry.RegisterRecipeSource(OS_TEXT("owner-orphan"),
                                             kOwnerOrphan,
                                             static_cast<int>(strlen(kOwnerOrphan)),
                                             &tm),
               "R5 父缺失时注册仍先登记");
-        const mtl::MaterialRecipeAsset *asset = registry.FindAssetByName("Owner.Orphan");
+        const ::hgl::mtl::MaterialRecipeAsset *asset = registry.FindAssetByName("Owner.Orphan");
         Check(asset != nullptr, "R5 等待态资产在表内");
         const MaterialRecipeHandle handle = registry.HandleOf(asset);
         Check(handle.IsValid(), "R5 等待态也已发出句柄（两阶段登记先于解析推进）");
@@ -296,11 +298,11 @@ namespace
         hgl::asset::AssetCPUTaskPool pool;
         Check(pool.Start(1), "R6 任务池启动");
 
-        mtl::MaterialAsyncCompiler compiler;
+        ::hgl::mtl::MaterialAsyncCompiler compiler;
         Check(compiler.Attach(&pool), "R6 编译器挂接");
 
-        hgl::graph::TextureManager tm(nullptr);
-        mtl::MaterialRecipeRegistry registry;
+        hgl::scene::TextureManager tm(nullptr);
+        ::hgl::mtl::MaterialRecipeRegistry registry;
 
         // 先同步注册同名配方，拿到旧身份
         Check(RegisterOwnerRecipe(registry, tm), "R6 同步注册成功");
@@ -332,7 +334,7 @@ namespace
         Check(1 == committed, "R6 Clear 之后在途结果恰好提交一次");
         Check(1 == registry.GetCount(), "R6 落地是新注册而非回写旧对象");
 
-        const mtl::MaterialRecipeAsset *asset = registry.FindAssetByName("Owner.Base");
+        const ::hgl::mtl::MaterialRecipeAsset *asset = registry.FindAssetByName("Owner.Base");
         Check(asset && asset->IsReady(), "R6 落地配方就绪");
         const MaterialRecipeHandle new_handle = registry.HandleOf(asset);
         Check(new_handle.IsValid() && registry.Resolve(new_handle) == asset,

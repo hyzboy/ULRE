@@ -11,16 +11,14 @@
 #include <hgl/core/ResourceHandle.h>
 
 #include <cstdint>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     class GraphicsContext;
     class BufferManager;
-    class DeviceBuffer;
-    class DeviceQueue;
-    class ComputePipeline;
-    class VulkanCmdBuffer;
-}//namespace hgl::graph
+}
+
 
 /**
 * 阶段 C3b-2：GPU compute cut 探针（**只做验证，不参与渲染**）。
@@ -127,7 +125,7 @@ namespace hgl::ecs
         /// 只有 GPU 生成链口径需要它：派发前用它跑 `ClusterWorkItemGen::BuildReference`
         /// 预测发射表，从而把 NF/selected 缓冲**按容量**开够（活行数提交前宿主不知道）。
         /// `RunGpuGenChain` 不用它则保持空指针。
-        const graph::ssbo::ClusterGeometryBaseRow *base_rows = nullptr;
+        const scene::ssbo::ClusterGeometryBaseRow *base_rows = nullptr;
         uint32_t base_rows_count = 0;     ///< 镜像行数（= 池容量，geometry_id 越界即 rejected）
         uint64_t addr_geometry_base = 0;  ///< GlobalAddresses::addr_cluster_geometry_base_pool
     };
@@ -135,8 +133,8 @@ namespace hgl::ecs
     /// 一批里的一个 work item 及其 CPU 同源数据（对拍用）。
     struct ClusterCutProbeItem
     {
-        const graph::ClusterGeometryData *clusters = nullptr;
-        graph::ssbo::ClusterWorkItem work_item{};
+        const scene::ClusterGeometryData *clusters = nullptr;
+        scene::ssbo::ClusterWorkItem work_item{};
     };
 
     /// 多 work item 批次的结果：逐项对拍 + 跨项串扰诊断。
@@ -187,7 +185,7 @@ namespace hgl::ecs
         ClusterCutProbe &operator=(const ClusterCutProbe &) = delete;
 
         /// 建 compute 管线（从 ShaderLibrary 现编 `module/cluster/cluster_cut.comp`）。
-        bool Init(graph::GraphicsContext *context);
+        bool Init(scene::GraphicsContext *context);
         void Shutdown();
 
         /// A failed wait retains private resources. Keep the context, shared pool, and, for
@@ -202,8 +200,8 @@ namespace hgl::ecs
         const ClusterCutProbePool &GetPoolSource() const { return pool_; }
 
         /// 跑一次统一阈值 cut 并对拍。`work_item` 的 `descriptor_first` 必须是**探针本地口径**（见实现）。
-        bool Run(const graph::ClusterGeometryData &clusters,
-                 const graph::ssbo::ClusterWorkItem &work_item,
+        bool Run(const scene::ClusterGeometryData &clusters,
+                 const scene::ssbo::ClusterWorkItem &work_item,
                  float threshold,
                  ClusterCutProbeResult &result);
 
@@ -212,9 +210,9 @@ namespace hgl::ecs
         /// CPU oracle 使用与 GPU **同一口径**的量化后参数（float 化的 eye/scale/near/thr 与定点 px），
         /// 两侧只剩 float/double 求值差异，由 `decision_margin` 门槛把关。
         /// compare_exact_boundary 仅用于输入可精确表示且具有独立预期结果的边界测试。
-        bool RunCamera(const graph::ClusterGeometryData &clusters,
-                       const graph::ssbo::ClusterWorkItem &work_item,
-                       const graph::ClusterCameraParams &camera,
+        bool RunCamera(const scene::ClusterGeometryData &clusters,
+                       const scene::ssbo::ClusterWorkItem &work_item,
+                       const scene::ClusterCameraParams &camera,
                        ClusterCutProbeResult &result,
                        bool compare_exact_boundary = false);
 
@@ -224,7 +222,7 @@ namespace hgl::ecs
         /// 逐项与 CPU 对拍，并额外校验：命中行可按 (instance_row,part_row) 完整划分、
         /// 无外来行、无重复项 ⇒ 证明非零基址下多几何互不串扰。
         bool RunCameraBatch(const hgl::ValueArray<ClusterCutProbeItem> &items,
-                            const graph::ClusterCameraParams &camera,
+                            const scene::ClusterCameraParams &camera,
                             ClusterCutProbeBatch &batch);
 
         /// C3-3：同上的统一阈值版本（只跑 cut 一趟，逐项 `BuildClusterReferenceCut` 对拍）。
@@ -247,23 +245,23 @@ namespace hgl::ecs
         bool RunGpuGenChain(ClusterWorkItemGen &gen,
                             uint32_t slot,
                             const hgl::ValueArray<ClusterCutProbeItem> &items,
-                            const graph::ClusterCameraParams &camera,
+                            const scene::ClusterCameraParams &camera,
                             uint32_t work_item_capacity,
                             ClusterCutProbeBatch &batch);
 
     private:
         struct PendingDispatch
         {
-            graph::DeviceQueue *queue = nullptr;
-            graph::DeviceBuffer *work_item = nullptr;
-            graph::DeviceBuffer *meta = nullptr;
-            graph::DeviceBuffer *group = nullptr;
-            graph::DeviceBuffer *selected = nullptr;
-            graph::DeviceBuffer *header = nullptr;
-            graph::DeviceBuffer *nf = nullptr;
-            graph::DeviceBuffer *diag = nullptr;
-            graph::DeviceBuffer *l2w = nullptr;
-            graph::DeviceBuffer *params = nullptr;
+            DeviceQueue *queue = nullptr;
+            vk::DeviceBuffer *work_item = nullptr;
+            vk::DeviceBuffer *meta = nullptr;
+            vk::DeviceBuffer *group = nullptr;
+            vk::DeviceBuffer *selected = nullptr;
+            vk::DeviceBuffer *header = nullptr;
+            vk::DeviceBuffer *nf = nullptr;
+            vk::DeviceBuffer *diag = nullptr;
+            vk::DeviceBuffer *l2w = nullptr;
+            vk::DeviceBuffer *params = nullptr;
             BufferHandle work_item_handle;
             BufferHandle meta_handle;
             BufferHandle group_handle;
@@ -273,8 +271,8 @@ namespace hgl::ecs
             BufferHandle diag_handle;
             BufferHandle l2w_handle;
             BufferHandle params_handle;
-            graph::VulkanCmdBuffer *cmd = nullptr;   ///< owning：探针自建引擎 compute CB（§83.4）
-            graph::GpuSubmissionToken token;         ///< 本次提交凭据（等待失败保留路径据此收敛）
+            vk::VulkanCmdBuffer *cmd = nullptr;   ///< owning：探针自建引擎 compute CB（§83.4）
+            vk::GpuSubmissionToken token;         ///< 本次提交凭据（等待失败保留路径据此收敛）
             uint32_t slot = 0;
             bool chain = false;
         };
@@ -286,7 +284,7 @@ namespace hgl::ecs
         bool RunBatchCommon(const hgl::ValueArray<ClusterCutProbeItem> &items,
                             bool camera_mode,
                             float threshold,
-                            const graph::ClusterCameraParams *camera,
+                            const scene::ClusterCameraParams *camera,
                             ClusterCutProbeBatch &batch,
                             const ClusterCutProbeGenChain *chain = nullptr);
 
@@ -298,34 +296,34 @@ namespace hgl::ecs
                       uint32_t item_count,
                       bool camera_mode,
                       float threshold,
-                      const graph::ClusterCameraParams *camera,
+                      const scene::ClusterCameraParams *camera,
                       uint32_t selected_capacity,
                       uint32_t nf_stride,
-                      hgl::ValueArray<graph::ssbo::ClusterSelectedRow> &rows_out,
-                      graph::ssbo::ClusterSelectionHeader &header_out,
+                      hgl::ValueArray<scene::ssbo::ClusterSelectedRow> &rows_out,
+                      scene::ssbo::ClusterSelectionHeader &header_out,
                       uint32_t *diag_out,
                       const char *&why,
                       const ClusterCutProbeGenChain *chain = nullptr);
 
     private:
         /// 共用的「上传 → 派发 → 回读 → 对拍」段；`camera_mode` 决定是否先跑 NF 与闭包两趟。
-        bool RunGpu(const graph::ClusterGeometryData &clusters,
-                    const graph::ssbo::ClusterWorkItem &work_item,
+        bool RunGpu(const scene::ClusterGeometryData &clusters,
+                    const scene::ssbo::ClusterWorkItem &work_item,
                     uint32_t capacity,
-                    const hgl::ValueArray<graph::ssbo::ClusterSelectedRow> &ref_rows,
+                    const hgl::ValueArray<scene::ssbo::ClusterSelectedRow> &ref_rows,
                     bool camera_mode,
                     float threshold,
-                    const graph::ClusterCameraParams *camera,
+                    const scene::ClusterCameraParams *camera,
                     ClusterCutProbeResult &result);
 
-        graph::GraphicsContext *context_ = nullptr;
-        graph::BufferManager *buffer_manager_ = nullptr;
-        graph::ComputePipeline *pipeline_ = nullptr;         ///< cluster_cut.comp
-        graph::ComputePipeline *pipeline_nf_ = nullptr;      ///< cluster_group_nf.comp
-        graph::ComputePipeline *pipeline_closure_ = nullptr; ///< cluster_closure.comp
+        scene::GraphicsContext *context_ = nullptr;
+        scene::BufferManager *buffer_manager_ = nullptr;
+        vk::ComputePipeline *pipeline_ = nullptr;         ///< cluster_cut.comp
+        vk::ComputePipeline *pipeline_nf_ = nullptr;      ///< cluster_group_nf.comp
+        vk::ComputePipeline *pipeline_closure_ = nullptr; ///< cluster_closure.comp
 
         /// 三核的本体身份（建管线时由 `HandleOfComputePipeline` 取得）：
-        /// 派发前据此登记 Read 用途，裸 `ComputePipeline*` 在退休侧不可见。
+        /// 派发前据此登记 Read 用途，裸 `vk::ComputePipeline*` 在退休侧不可见。
         PipelineHandle pipeline_handle_;
         PipelineHandle pipeline_nf_handle_;
         PipelineHandle pipeline_closure_handle_;

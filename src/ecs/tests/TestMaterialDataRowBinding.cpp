@@ -25,12 +25,14 @@
 
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
 using namespace hgl;
 
-namespace mtl = hgl::graph::mtl;
-using hgl::graph::GlobalSSBOBinding;
-using hgl::graph::GlobalSSBOType;
-using hgl::graph::ActiveRowPool;
+namespace mtl = hgl::mtl;
+using hgl::scene::GlobalSSBOBinding;
+using hgl::scene::GlobalSSBOType;
+using hgl::vk::ActiveRowPool;
 
 namespace
 {
@@ -116,7 +118,7 @@ roughness = 0.20
             return false;
 
         GlobalSSBOBinding sentinel{};
-        sentinel.ssbo_type  = GlobalSSBOType::EmissiveSurface;
+        sentinel.ssbo_type  = ::hgl::scene::GlobalSSBOType::EmissiveSurface;
         sentinel.ssbo_id    = 42;
         sentinel.data_index = 7;
 
@@ -146,7 +148,7 @@ roughness = 0.20
               "类型段不是 mtldata 的 URI 被拒（不当路径读盘）");
 
         GlobalSSBOBinding sentinel{};
-        sentinel.ssbo_type  = GlobalSSBOType::TransmissionSurface;
+        sentinel.ssbo_type  = ::hgl::scene::GlobalSSBOType::TransmissionSurface;
         sentinel.ssbo_id    = 9;
         sentinel.data_index = 3;
 
@@ -177,7 +179,7 @@ roughness = 0.20
 
         Check(block->GetAssetName() == "pbr_10x10_grid", "真文件块名 pbr_10x10_grid");
         Check(block->GetRowCount() == 100, "真文件 100 行");
-        Check(block->GetGlobalSSBOType() == GlobalSSBOType::PBRSurface, "真文件行类型 PBRSurface");
+        Check(block->GetGlobalSSBOType() == ::hgl::scene::GlobalSSBOType::PBRSurface, "真文件行类型 PBRSurface");
 
         // 未上传：任何行号都取不到，binding 必须无效（这正是 builder / 门面必须先 Upload 的原因）。
         Check(block->GetRowLease().GetGlobalSSBOBindingAt(0).IsValid() == false,
@@ -262,7 +264,7 @@ roughness = 0.20
         Check(ContainsToken(src, "graphics->GetMaterialDataBlockRegistry()"),
               "框架层从 GraphicsContext 取数据块注册表");
 
-        Check(ContainsToken(src, "GetManager<graph::GlobalSSBOBufferRegistry>()"),
+        Check(ContainsToken(src, "GetManager<scene::GlobalSSBOBufferRegistry>()"),
               "框架层把全局池一起交给门面（示例不必自己取池）");
 
         Check(ContainsToken(src, "blocks->GetRowBinding("),

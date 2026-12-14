@@ -27,7 +27,7 @@
 
 using namespace hgl;
 using namespace hgl::asset;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace

@@ -44,24 +44,24 @@ namespace hgl::ecs
          * 取得实体的自定义数据行号（幂等：已持有则直接回既有行，不重复占行）。
          *
          * @return 行号（恒 >= 1，池以 `reserve_rows=1` 把行 0 留给哨兵）；
-         *         实体非法 / 无注册表 / 池满 ⇒ `graph::ssbo::kInstanceCustomDataNone`（= 0，
+         *         实体非法 / 无注册表 / 池满 ⇒ `scene::ssbo::kInstanceCustomDataNone`（= 0，
          *         发布点据此写缺省值，GPU 侧不读表）。
          */
-        uint32_t Acquire(graph::GlobalSSBOBufferRegistry *registry, const EntityID &id)
+        uint32_t Acquire(scene::GlobalSSBOBufferRegistry *registry, const EntityID &id)
         {
             if (!id.IsValid())
-                return graph::ssbo::kInstanceCustomDataNone;
+                return scene::ssbo::kInstanceCustomDataNone;
 
             if (auto *held = rows.GetValuePointer(id))
                 return held->GetFirstRow();
 
             if (!registry)
-                return graph::ssbo::kInstanceCustomDataNone;
+                return scene::ssbo::kInstanceCustomDataNone;
 
-            graph::GlobalSSBORowRangeLease lease = registry->AcquireCustomDataRow();
+            scene::GlobalSSBORowRangeLease lease = registry->AcquireCustomDataRow();
 
             if (!lease.IsValid())
-                return graph::ssbo::kInstanceCustomDataNone;
+                return scene::ssbo::kInstanceCustomDataNone;
 
             const uint32_t row = lease.GetFirstRow();
 
@@ -69,20 +69,20 @@ namespace hgl::ecs
             // 真撞上也不能让行号失去所有者——租约已被 move 清空，必须直接用行号归还。
             if (!rows.Add(id, std::move(lease)))
             {
-                registry->ReleaseRowRange(graph::GlobalSSBOType::InstanceCustomDataPool, row, 1u);
+                registry->ReleaseRowRange(scene::GlobalSSBOType::InstanceCustomDataPool, row, 1u);
                 GLogError("[InstanceCustomDataRowTable] 行入表失败（重复键），已按 pin 归还：row=%u", row);
-                return graph::ssbo::kInstanceCustomDataNone;
+                return scene::ssbo::kInstanceCustomDataNone;
             }
 
             return row;
         }
 
-        /// 实体当前持有的行号；未持有 ⇒ `graph::ssbo::kInstanceCustomDataNone`（0）。
+        /// 实体当前持有的行号；未持有 ⇒ `scene::ssbo::kInstanceCustomDataNone`（0）。
         /// 发布 `custom_data_index` 前应取这里（再经注册表校验），而不是回读组件裸字段。
         uint32_t RowOf(const EntityID &id) const
         {
             const auto *lease = rows.GetValuePointer(id);
-            return lease ? lease->GetFirstRow() : graph::ssbo::kInstanceCustomDataNone;
+            return lease ? lease->GetFirstRow() : scene::ssbo::kInstanceCustomDataNone;
         }
 
         bool IsOwned(const EntityID &id) const { return rows.ContainsKey(id); }
@@ -100,7 +100,7 @@ namespace hgl::ecs
          *         未持有该实体 / 池层校验拒绝 ⇒ false；无论真假，条目都会从表里摘除，
          *         拒绝时改用 `Release()` 归还，不留无主行。
          */
-        bool Retire(graph::GlobalSSBOBufferRegistry *registry, const EntityID &id,
+        bool Retire(scene::GlobalSSBOBufferRegistry *registry, const EntityID &id,
                     const uint64_t submit_serial)
         {
             auto *lease = rows.GetValuePointer(id);
@@ -111,7 +111,7 @@ namespace hgl::ecs
             bool accepted = false;
 
             if (registry)
-                accepted = lease->RetireBounded(graph::CustomDataRowRetireEpoch(submit_serial));
+                accepted = lease->RetireBounded(scene::CustomDataRowRetireEpoch(submit_serial));
 
             // RetireBounded 只在**受理**时清空租约；被拒则行仍活跃，此时必须显式归还，
             // 否则条目一删就再没人碰这一行（永久占用，比长期 pin 更难查）。
@@ -137,11 +137,11 @@ namespace hgl::ecs
          *
          * @return 处理掉的条目数。
          */
-        int ClearAll(graph::GlobalSSBOBufferRegistry *registry, const uint64_t submit_serial)
+        int ClearAll(scene::GlobalSSBOBufferRegistry *registry, const uint64_t submit_serial)
         {
             const int count = rows.GetCount();
 
-            const uint64_t epoch = graph::CustomDataRowRetireEpoch(submit_serial);
+            const uint64_t epoch = scene::CustomDataRowRetireEpoch(submit_serial);
 
             for (auto &entry : rows)
             {
@@ -162,6 +162,6 @@ namespace hgl::ecs
         }
 
     private:
-        hgl::UnorderedMap<EntityID, graph::GlobalSSBORowRangeLease> rows;
+        hgl::UnorderedMap<EntityID, scene::GlobalSSBORowRangeLease> rows;
     };
 }

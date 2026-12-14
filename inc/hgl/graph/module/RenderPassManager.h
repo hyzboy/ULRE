@@ -1,18 +1,18 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/module/GraphModule.h>
 #include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/core/ResourceBorrow.h>
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/ValueArray.h>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph{
-
-class RenderPass;
+namespace hgl::scene{
 
 /// 提交完成预言机（GPU 在飞退役的证明来源）。
-class SubmissionCompletionOracle;
 
 using RenderPassSlotMap = GenerationalSlotMap<RenderPassTag,RenderPass>;
 
@@ -114,4 +114,4 @@ public: // Override Release from GraphModule - cleanup all resources
     void Release() override;
 };//class RenderPassManager
 
-}//namespace hgl::graph
+}//namespace hgl::scene

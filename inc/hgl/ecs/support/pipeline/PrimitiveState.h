@@ -3,14 +3,10 @@
 #include<hgl/ecs/core/entity/EntityHandle.h>
 #include<hgl/graph/render/RenderItemDescriptor.h>
 #include<cstdint>
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl
 {
-    namespace graph
-    {
-        class DeviceBuffer;
-        class IndirectMeshTaskBuffer;
-    }
 }
 
 namespace hgl::ecs

@@ -2,15 +2,17 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
+
+
 using namespace hgl;
 using namespace hgl::ecs;
 
 namespace
 {
     /// 造一个非空 program 占位指针（只验证"记录可读写"，不解引用）。
-    hgl::graph::ShaderProgram *FakeProgram(const uintptr_t v)
+    hgl::vk::ShaderProgram *FakeProgram(const uintptr_t v)
     {
-        return reinterpret_cast<hgl::graph::ShaderProgram *>(v);
+        return reinterpret_cast<hgl::vk::ShaderProgram *>(v);
     }
 }
 

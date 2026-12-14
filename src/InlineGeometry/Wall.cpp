@@ -10,7 +10,9 @@
 #include <cmath>
 #include <cfloat>
 
-namespace hgl::graph::inline_geometry
+
+
+namespace hgl::scene::inline_geometry
 {
     using namespace math;
 

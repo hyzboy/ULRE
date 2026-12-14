@@ -1,10 +1,12 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/CoreType.h>
 #include<hgl/type/OrderedSet.h>
 #include<compare>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     constexpr size_t MAX_FONT_NAME_LENGTH=128;
 
@@ -97,21 +99,21 @@ namespace hgl::graph
     };//struct Font
 
     using U32CharSet=OrderedSet<u32char>;    ///<字符合集
-}//namespace hgl::graph
+}//namespace hgl::scene
 
 // Hash function for Font to use with UnorderedMap
 namespace std
 {
     template<>
-    struct hash<hgl::graph::Font>
+    struct hash<hgl::scene::Font>
     {
-        size_t operator()(const hgl::graph::Font& font) const noexcept
+        size_t operator()(const hgl::scene::Font& font) const noexcept
         {
             // Combine hashes of all font attributes
             size_t h = 0;
 
             // Hash the name (character by character)
-            for(size_t i = 0; i < hgl::graph::MAX_FONT_NAME_LENGTH && font.name[i] != 0; ++i)
+            for(size_t i = 0; i < hgl::scene::MAX_FONT_NAME_LENGTH && font.name[i] != 0; ++i)
             {
                 // Directly combine character value into hash
                 h = h * 31 + static_cast<size_t>(font.name[i]);

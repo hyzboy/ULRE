@@ -45,8 +45,10 @@
 #include <cmath>
 #include <cfloat>
 
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 namespace
 {
@@ -103,9 +105,9 @@ namespace
         return float(mid);
     }
 
-    hgl::graph::GeometryVertexFormat MakeStandardFormat()
+    hgl::scene::GeometryVertexFormat MakeStandardFormat()
     {
-        hgl::graph::GeometryVertexFormat gvf{
+        hgl::scene::GeometryVertexFormat gvf{
             {hgl::graph::VertexSemantic::Position, VF_V3F},
             {hgl::graph::VertexSemantic::TexCoord, VF_V2HF},
             {hgl::graph::VertexSemantic::Normal,   VF_V2UN8},
@@ -113,9 +115,9 @@ namespace
         return gvf;
     }
 
-    hgl::graph::GeometryVertexFormat MakeColorFormat()
+    hgl::scene::GeometryVertexFormat MakeColorFormat()
     {
-        hgl::graph::GeometryVertexFormat gvf{
+        hgl::scene::GeometryVertexFormat gvf{
             {hgl::graph::VertexSemantic::Position, VF_V3F},
             {hgl::graph::VertexSemantic::TexCoord, VF_V2HF},
             {hgl::graph::VertexSemantic::Normal,   VF_V2UN8},
@@ -161,16 +163,16 @@ public:
 
 private:
     hgl::ecs::ClusterCutProbe probe_;
-    hgl::graph::Geometry *geometry_ = nullptr;
+    hgl::scene::Geometry *geometry_ = nullptr;
     // C3-3：第二个带 DAG 的 Geometry（默认与第一个同一资产文件），用来验证「真实共享池的
     // 非零基址 + 多 work item 同批不串扰」。两段池区间必须互不重叠。
-    hgl::graph::Geometry *geometry2_ = nullptr;
-    hgl::graph::ssbo::ClusterWorkItem wi_a_{};
-    hgl::graph::ssbo::ClusterWorkItem wi_b_{};
-    hgl::graph::ClusterPoolRanges pool_ranges_{};
+    hgl::scene::Geometry *geometry2_ = nullptr;
+    hgl::scene::ssbo::ClusterWorkItem wi_a_{};
+    hgl::scene::ssbo::ClusterWorkItem wi_b_{};
+    hgl::scene::ClusterPoolRanges pool_ranges_{};
     hgl::ecs::ClusterCutProbePool probe_pool_{};   // SetupSharedPool 定型的池口径（W5 在此基础上加 l2w 表）
     hgl::ecs::ClusterWorkItemGen gen_;             // W5：WorkItem 生成核（contract §4.2g）
-    hgl::ValueArray<hgl::graph::ssbo::ClusterWorkItem> gen_rows_;   // W5：clean 跑生成的行
+    hgl::ValueArray<hgl::scene::ssbo::ClusterWorkItem> gen_rows_;   // W5：clean 跑生成的行
     bool pool_ready_ = false;
     int pool_retry_ = 0;
     uint64_t pool_set_frame_ = 0;
@@ -195,9 +197,9 @@ private:
         const OSString path = hgl::ToOSString(env_path && env_path[0] ? env_path : kDefaultGeometry);
 
         // 顶点格式必须与文件一致；先按标准 PBR 布局试，再试带顶点色的布局。
-        geometry_ = hgl::graph::LoadGeometry(device, MakeStandardFormat(), path);
+        geometry_ = hgl::scene::LoadGeometry(device, MakeStandardFormat(), path);
         if (!geometry_)
-            geometry_ = hgl::graph::LoadGeometry(device, MakeColorFormat(), path);
+            geometry_ = hgl::scene::LoadGeometry(device, MakeColorFormat(), path);
 
         if (!geometry_)
         {
@@ -221,9 +223,9 @@ private:
             (env_path2 && env_path2[0]) ? env_path2
                                         : (env_path && env_path[0] ? env_path : kDefaultGeometry));
 
-        geometry2_ = hgl::graph::LoadGeometry(device, MakeStandardFormat(), path2);
+        geometry2_ = hgl::scene::LoadGeometry(device, MakeStandardFormat(), path2);
         if (!geometry2_)
-            geometry2_ = hgl::graph::LoadGeometry(device, MakeColorFormat(), path2);
+            geometry2_ = hgl::scene::LoadGeometry(device, MakeColorFormat(), path2);
 
         if (!geometry2_)
         {
@@ -326,9 +328,9 @@ private:
             return false;
         }
 
-        pool_ranges_.meta_capacity = pool->GetCapacity(GlobalSSBOType::ClusterMetaPool);
-        pool_ranges_.descriptor_capacity = pool->GetCapacity(GlobalSSBOType::ClusterDescriptorPool);
-        pool_ranges_.group_capacity = pool->GetCapacity(GlobalSSBOType::ClusterGroupPool);
+        pool_ranges_.meta_capacity = pool->GetCapacity(::hgl::scene::GlobalSSBOType::ClusterMetaPool);
+        pool_ranges_.descriptor_capacity = pool->GetCapacity(::hgl::scene::GlobalSSBOType::ClusterDescriptorPool);
+        pool_ranges_.group_capacity = pool->GetCapacity(::hgl::scene::GlobalSSBOType::ClusterGroupPool);
         if (pool_ranges_.meta_capacity == 0 || pool_ranges_.group_capacity == 0 ||
             pool_ranges_.descriptor_capacity == 0)
         {
@@ -339,9 +341,9 @@ private:
             return false;
         }
 
-        const uint64_t addr_meta = pool->GetGPUBase(GlobalSSBOType::ClusterMetaPool);
-        const uint64_t addr_group = pool->GetGPUBase(GlobalSSBOType::ClusterGroupPool);
-        const uint64_t addr_desc = pool->GetGPUBase(GlobalSSBOType::ClusterDescriptorPool);
+        const uint64_t addr_meta = pool->GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterMetaPool);
+        const uint64_t addr_group = pool->GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterGroupPool);
+        const uint64_t addr_desc = pool->GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterDescriptorPool);
         if (addr_meta == 0 || addr_group == 0 || addr_desc == 0)
         {
             printf("[CUTPROBE] FAIL pool: 池 GPU 基址为 0（meta=%llu group=%llu desc=%llu）\n",
@@ -362,19 +364,19 @@ private:
         probe_.SetPoolSource(probe_pool);
 
         // ── WorkItem：只认 BuildClusterWorkItem 的口径（含区间越界自证）──
-        hgl::graph::ClusterGeometryPoolRows rows_a{};
+        hgl::scene::ClusterGeometryPoolRows rows_a{};
         rows_a.cluster_meta_base = a_meta;
         rows_a.cluster_descriptor_base = a_desc;
         rows_a.cluster_group_base = a_grp;
 
-        hgl::graph::ClusterWorkItemRequest req_a{};
+        hgl::scene::ClusterWorkItemRequest req_a{};
         req_a.instance_row = 1;                     // 探针本地身份，批内唯一即可
         req_a.part_row = 0;
         req_a.geometry_id = geometry_->GetGeometryID();
         req_a.view_error_scale = 65536;             // 统一阈值档不用；相机档由探针覆写
-        req_a.flags = hgl::graph::ssbo::kClusterWorkItemFlagHasLod;
+        req_a.flags = hgl::scene::ssbo::kClusterWorkItemFlagHasLod;
 
-        const hgl::graph::ClusterAbiResult build_a = BuildClusterWorkItem(
+        const hgl::scene::ClusterAbiResult build_a = BuildClusterWorkItem(
             geometry_->GetClusterData(), rows_a, pool_ranges_, req_a, wi_a_);
         if (!build_a.ok)
         {
@@ -383,16 +385,16 @@ private:
             return false;
         }
 
-        hgl::graph::ClusterGeometryPoolRows rows_b{};
+        hgl::scene::ClusterGeometryPoolRows rows_b{};
         rows_b.cluster_meta_base = b_meta;
         rows_b.cluster_descriptor_base = b_desc;
         rows_b.cluster_group_base = b_grp;
 
-        hgl::graph::ClusterWorkItemRequest req_b = req_a;
+        hgl::scene::ClusterWorkItemRequest req_b = req_a;
         req_b.part_row = 1;                         // 与 A 不同的 (instance,part)，供命中划分
         req_b.geometry_id = geometry2_->GetGeometryID();
 
-        const hgl::graph::ClusterAbiResult build_b = BuildClusterWorkItem(
+        const hgl::scene::ClusterAbiResult build_b = BuildClusterWorkItem(
             geometry2_->GetClusterData(), rows_b, pool_ranges_, req_b, wi_b_);
         if (!build_b.ok)
         {
@@ -430,7 +432,7 @@ private:
         p.near_plane = double(float(camera.near_plane));
 
         bool overflowed = false;
-        out_px = hgl::graph::EncodeViewErrorScale(p.PixelScale(), &overflowed);
+        out_px = hgl::scene::EncodeViewErrorScale(p.PixelScale(), &overflowed);
         if (overflowed || out_px == 0)
         {
             printf("[CUTPROBE] FAIL px 编码无效（overflow=%d enc=%u）\n",
@@ -536,7 +538,7 @@ private:
 
         // C3-3：work item 由 BuildClusterWorkItem 从真实池偏移生成（含越界自证），不再手填 0
 
-        const hgl::graph::ssbo::ClusterWorkItem &work_item = wi_a_;
+        const hgl::scene::ssbo::ClusterWorkItem &work_item = wi_a_;
 
         uint32_t previous_triangles = 0xFFFFFFFFu;
         uint64_t cover_low = 0, cover_high = 0;
@@ -971,7 +973,7 @@ private:
 
     void RunCameraBoundaryCase()
     {
-        using namespace hgl::graph;
+        using namespace hgl::scene;
         ClusterGeometryData dag;
         dag.metas.Resize(2);
         dag.bounds.Resize(2);
@@ -1078,7 +1080,7 @@ private:
 
     // ── C3-2 相机梯度（contract §4.2f）：GPU 三核（NF→闭包→cut）与 CPU 参考相机 cut 对拍 ──
     void RunCameraProbeOnce(const ClusterGeometryData &clusters,
-                            const hgl::graph::ssbo::ClusterWorkItem &work_item)
+                            const hgl::scene::ssbo::ClusterWorkItem &work_item)
     {
         struct CameraCase
         {
@@ -1100,7 +1102,7 @@ private:
         double bound = 1.0;
         for (int g = 0; g < clusters.groups.GetCount(); ++g)
         {
-            const hgl::graph::ssbo::ClusterGroupRow &row = clusters.groups[g];
+            const hgl::scene::ssbo::ClusterGroupRow &row = clusters.groups[g];
             double cx = double(row.center_radius.x); if (cx < 0.0) cx = -cx;
             double cy = double(row.center_radius.y); if (cy < 0.0) cy = -cy;
             double cz = double(row.center_radius.z); if (cz < 0.0) cz = -cz;
@@ -1278,13 +1280,13 @@ private:
             ib.work_item = wi_b_;
             // 两侧共用同一相机 ⇒ 同一 16.16 px；正交位与 RunCamera 同源
             const bool case_ortho = (case_cams[i].ortho != false);
-            auto apply_px = [encoded_px, case_ortho](hgl::graph::ssbo::ClusterWorkItem &wi)
+            auto apply_px = [encoded_px, case_ortho](hgl::scene::ssbo::ClusterWorkItem &wi)
             {
                 wi.view_error_scale = encoded_px;
                 if (case_ortho)
-                    wi.flags |= hgl::graph::ssbo::kClusterWorkItemFlagOrtho;
+                    wi.flags |= hgl::scene::ssbo::kClusterWorkItemFlagOrtho;
                 else
-                    wi.flags &= ~hgl::graph::ssbo::kClusterWorkItemFlagOrtho;
+                    wi.flags &= ~hgl::scene::ssbo::kClusterWorkItemFlagOrtho;
             };
             apply_px(ia.work_item);
             apply_px(ib.work_item);
@@ -1343,7 +1345,7 @@ private:
     // 这就是 §6.19 预算等式在运行时侧的形态；terminal 集与全叶集的三角形数/个数在此
     // **独立重算**（不取参考 cut 自报的界），用来同时钉住 `tri_leaf`/`tri_lowest` 两个界。
     void RunThresholdMatrixCase(const ClusterGeometryData &clusters,
-                                const hgl::graph::ssbo::ClusterWorkItem &work_item)
+                                const hgl::scene::ssbo::ClusterWorkItem &work_item)
     {
         auto cluster_tri = [&clusters](uint32_t c) -> uint64_t
         {
@@ -1358,7 +1360,7 @@ private:
 
         for (int g = 0; g < clusters.groups.GetCount(); ++g)
         {
-            const hgl::graph::ssbo::ClusterGroupRow &row = clusters.groups[int(g)];
+            const hgl::scene::ssbo::ClusterGroupRow &row = clusters.groups[int(g)];
             if (uint64_t(row.member_first) + row.member_count > uint64_t(clusters.members.GetCount()))
             {
                 printf("[CUTPROBE] FAIL 6.23 成员区间越界 group=%d\n", g);
@@ -1726,12 +1728,12 @@ private:
             return;
         }
 
-        typedef hgl::graph::ssbo::ClusterGeometryBaseRow BaseRow;
+        typedef hgl::scene::ssbo::ClusterGeometryBaseRow BaseRow;
         const uint32_t gid = geometry_->GetGeometryID();
-        const uint64_t addr_base = pool->GetGPUBase(GlobalSSBOType::ClusterGeometryBasePool);
-        const uint32_t cap_base = pool->GetCapacity(GlobalSSBOType::ClusterGeometryBasePool);
-        const BaseRow *brow = pool->GetTypedRow<BaseRow>(GlobalSSBOType::ClusterGeometryBasePool, gid);
-        const BaseRow *base_rows = pool->GetTypedRow<BaseRow>(GlobalSSBOType::ClusterGeometryBasePool, 0);
+        const uint64_t addr_base = pool->GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool);
+        const uint32_t cap_base = pool->GetCapacity(::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool);
+        const BaseRow *brow = pool->GetTypedRow<BaseRow>(::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool, gid);
+        const BaseRow *base_rows = pool->GetTypedRow<BaseRow>(::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool, 0);
         if (addr_base == 0 || cap_base == 0 || brow == nullptr || base_rows == nullptr)
         {
             printf("[CUTPROBE] FAIL gen: 基址表未就绪（addr=%llu cap=%u row=%d mirror=%d gid=%u）\n",
@@ -1740,7 +1742,7 @@ private:
             probe_failed_ = true;
             return;
         }
-        if ((brow->flags & hgl::graph::ssbo::kClusterGeometryBaseFlagHasDag) == 0 ||
+        if ((brow->flags & hgl::scene::ssbo::kClusterGeometryBaseFlagHasDag) == 0 ||
             brow->cluster_count == 0 || brow->group_count == 0)
         {
             printf("[CUTPROBE] FAIL gen: 基行没标 HasDag（flags=%u cluster=%u group=%u）\n",
@@ -1786,7 +1788,7 @@ private:
         double bound = 1.0;
         for (int g = 0; g < clusters.groups.GetCount(); ++g)
         {
-            const hgl::graph::ssbo::ClusterGroupRow &row = clusters.groups[g];
+            const hgl::scene::ssbo::ClusterGroupRow &row = clusters.groups[g];
             double cx = double(row.center_radius.x); if (cx < 0.0) cx = -cx;
             double cy = double(row.center_radius.y); if (cy < 0.0) cy = -cy;
             double cz = double(row.center_radius.z); if (cz < 0.0) cz = -cz;
@@ -1867,16 +1869,16 @@ private:
         }
 
         // ── 候选：只有身份，没有基址（自带基址正是核要拒的形态）──
-        hgl::ValueArray<hgl::graph::ssbo::ClusterWorkItem> cands;
+        hgl::ValueArray<hgl::scene::ssbo::ClusterWorkItem> cands;
         for (uint32_t i = 0; i < kInstances; ++i)
         {
-            hgl::graph::ssbo::ClusterWorkItem c{};
+            hgl::scene::ssbo::ClusterWorkItem c{};
             c.instance_row = i;                    // 相对 L2W 基行的行号
             c.part_row = 40 + i;                   // 与 W3/W4 用例的 (1,0)/(1,1) 不撞
             c.geometry_id = gid;
             c.entity_index = 7000 + i;
             c.view_error_scale = encoded_px;       // 生成核原样保留（逐项阈值随身份走）
-            c.flags = kOrtho[i] ? hgl::graph::ssbo::kClusterWorkItemFlagOrtho : 0u;
+            c.flags = kOrtho[i] ? hgl::scene::ssbo::kClusterWorkItemFlagOrtho : 0u;
             cands.Add(c);
         }
 
@@ -1890,7 +1892,7 @@ private:
         // 发射顺序由 atomicAdd 抢占决定（同一 dispatch 内跨 invocation 无序），
         // 因此只能按身份 (instance_row, part_row) 配对比较，禁止按行号对拍。
         // 返回值：-1 = 没有该身份；-2 = 同一身份出现多次（发射重复）。
-        auto find_row = [](const hgl::ValueArray<hgl::graph::ssbo::ClusterWorkItem> &rows,
+        auto find_row = [](const hgl::ValueArray<hgl::scene::ssbo::ClusterWorkItem> &rows,
                            uint32_t n, uint32_t instance_row, uint32_t part_row) -> int
         {
             int found = -1;
@@ -1935,11 +1937,11 @@ private:
             for (uint32_t i = 0; i < written_ref; ++i)
             {
                 // 每个参考行都必须在 GPU 侧唯一出现且逐字节相同（行序无关）
-                const hgl::graph::ssbo::ClusterWorkItem &r = ref.emitted[int(i)];
+                const hgl::scene::ssbo::ClusterWorkItem &r = ref.emitted[int(i)];
                 const int g = find_row(gpu.emitted, written, r.instance_row, r.part_row);
                 if (g < 0 ||
                     std::memcmp(&gpu.emitted[g], &r,
-                                sizeof(hgl::graph::ssbo::ClusterWorkItem)) != 0)
+                                sizeof(hgl::scene::ssbo::ClusterWorkItem)) != 0)
                 {
                     ++mismatch;
                 }
@@ -1998,14 +2000,14 @@ private:
         // 生成行必须已带绝对基址（= 基行给出的池偏移），且正交位逐项保留
         for (uint32_t i = 0; i < kInstances; ++i)
         {
-            const hgl::graph::ssbo::ClusterWorkItem &e = gen_rows_[int(i)];
-            const bool want_ortho = (cands[int(i)].flags & hgl::graph::ssbo::kClusterWorkItemFlagOrtho) != 0u;
-            const bool got_ortho = (e.flags & hgl::graph::ssbo::kClusterWorkItemFlagOrtho) != 0u;
+            const hgl::scene::ssbo::ClusterWorkItem &e = gen_rows_[int(i)];
+            const bool want_ortho = (cands[int(i)].flags & hgl::scene::ssbo::kClusterWorkItemFlagOrtho) != 0u;
+            const bool got_ortho = (e.flags & hgl::scene::ssbo::kClusterWorkItemFlagOrtho) != 0u;
             if (e.cluster_first != brow->cluster_first || e.cluster_count != brow->cluster_count ||
                 e.group_first != brow->group_first || e.group_count != brow->group_count ||
                 e.descriptor_first != brow->descriptor_first || e.geometry_id != gid ||
                 e.instance_row != i || e.view_error_scale != encoded_px ||
-                (e.flags & hgl::graph::ssbo::kClusterWorkItemFlagHasLod) == 0 || got_ortho != want_ortho)
+                (e.flags & hgl::scene::ssbo::kClusterWorkItemFlagHasLod) == 0 || got_ortho != want_ortho)
             {
                 printf("[CUTPROBE] FAIL gen: 第 %u 行字段不符（first=%u/%u/%u flags=%u px=%u）\n",
                        i, e.cluster_first, e.group_first, e.descriptor_first, e.flags,
@@ -2018,13 +2020,13 @@ private:
 
         // ── 非法候选插在合法行中间：rejected 计数正确，且合法行内容不受影响 ──
         {
-            hgl::ValueArray<hgl::graph::ssbo::ClusterWorkItem> mixed;
+            hgl::ValueArray<hgl::scene::ssbo::ClusterWorkItem> mixed;
             mixed.Add(cands[0]);
-            hgl::graph::ssbo::ClusterWorkItem selfbase = cands[1];
+            hgl::scene::ssbo::ClusterWorkItem selfbase = cands[1];
             selfbase.cluster_first = 7;                    // 自带基址 ⇒ 非法
             mixed.Add(selfbase);
             mixed.Add(cands[1]);
-            hgl::graph::ssbo::ClusterWorkItem oob = cands[2];
+            hgl::scene::ssbo::ClusterWorkItem oob = cands[2];
             oob.geometry_id = cap_base;                    // 越界 ⇒ 非法
             mixed.Add(oob);
             mixed.Add(cands[2]);
@@ -2059,11 +2061,11 @@ private:
             const uint32_t mwritten = (mgpu.count < min_.capacity) ? mgpu.count : min_.capacity;
             for (int i = 0; i < gen_rows_.GetCount(); ++i)
             {
-                const hgl::graph::ssbo::ClusterWorkItem &r = gen_rows_[i];
+                const hgl::scene::ssbo::ClusterWorkItem &r = gen_rows_[i];
                 const int g = find_row(mgpu.emitted, mwritten, r.instance_row, r.part_row);
                 if (g < 0 ||
                     std::memcmp(&mgpu.emitted[g], &r,
-                                sizeof(hgl::graph::ssbo::ClusterWorkItem)) != 0)
+                                sizeof(hgl::scene::ssbo::ClusterWorkItem)) != 0)
                 {
                     printf("[CUTPROBE] FAIL gen-reject: 身份 %u/%u 的行被非法候选影响\n",
                            r.instance_row, r.part_row);
@@ -2405,10 +2407,10 @@ private:
         // (5) 帧槽隔离：两个槽各自持有可写区，后一次跑不得覆写前一槽在飞的发射表
         {
             hgl::ecs::ClusterWorkItemGenResult ra{}, rb{}, ra2{};
-            hgl::ValueArray<hgl::graph::ssbo::ClusterWorkItem> cand_a;
+            hgl::ValueArray<hgl::scene::ssbo::ClusterWorkItem> cand_a;
             for (uint32_t i = 0; i < kInstances; ++i)
             {
-                hgl::graph::ssbo::ClusterWorkItem c = chain_items[int(i)].work_item;
+                hgl::scene::ssbo::ClusterWorkItem c = chain_items[int(i)].work_item;
                 c.cluster_first = c.group_first = c.descriptor_first = 0u;
                 cand_a.Add(c);
             }
@@ -2419,10 +2421,10 @@ private:
             in_a.addr_geometry_base = addr_base;
             in_a.geometry_base_capacity = cap_base;
 
-            hgl::ValueArray<hgl::graph::ssbo::ClusterWorkItem> cand_b;
+            hgl::ValueArray<hgl::scene::ssbo::ClusterWorkItem> cand_b;
             for (uint32_t i = 0; i < kInstances; ++i)
             {
-                hgl::graph::ssbo::ClusterWorkItem c = cand_a[int(i)];
+                hgl::scene::ssbo::ClusterWorkItem c = cand_a[int(i)];
                 c.part_row += 100;                     // 换身份：B 槽的表与 A 槽必须可分辨
                 cand_b.Add(c);
             }
@@ -2449,7 +2451,7 @@ private:
                 if (g < 0 || ra2.emitted[g].part_row != want)
                     ++dirty;
                 if (std::memcmp(&ra.emitted[int(i)], &ra2.emitted[int(i)],
-                                sizeof(hgl::graph::ssbo::ClusterWorkItem)) != 0)
+                                sizeof(hgl::scene::ssbo::ClusterWorkItem)) != 0)
                     ++dirty;         // 后一次 B 槽跑写花了 A 槽
             }
             for (uint32_t i = 0; i < rb.count && i < kInstances; ++i)
@@ -2487,7 +2489,7 @@ private:
     // 扫不到反例（该 DAG 的像素判据天然单调）时如实打印，不伪造用例。
     void RunClosureCaseSearch(const ClusterGeometryData &clusters,
                               ClusterGroupIndex &index,
-                              const hgl::graph::ssbo::ClusterWorkItem &work_item,
+                              const hgl::scene::ssbo::ClusterWorkItem &work_item,
                               double bound)
     {
         static const double kDistFactors[] = { 0.125, 0.25, 0.5, 1.0, 2.0, 4.0, 8.0, 16.0 };

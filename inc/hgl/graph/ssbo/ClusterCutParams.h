@@ -1,10 +1,12 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/BufferAnnotation.h>
 #include <cstddef>
 #include <cstdint>
 
-namespace hgl::graph::ssbo
+namespace hgl::scene::ssbo
 {
     struct alignas(16) HGL_SSBO_BDA ClusterCutParams
     {

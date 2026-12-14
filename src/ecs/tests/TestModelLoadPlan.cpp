@@ -27,8 +27,8 @@
 #include <cstring>
 
 using namespace hgl;
-using namespace hgl::graph;
-using namespace hgl::graph::modelpack;
+using namespace hgl::scene;
+using namespace hgl::scene::modelpack;
 
 namespace
 {

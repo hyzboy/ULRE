@@ -2,7 +2,7 @@
 #include"AssimpLoader.h"
 
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace VK_NAMESPACE;
 
 int os_main(int argc,os_char **argv)

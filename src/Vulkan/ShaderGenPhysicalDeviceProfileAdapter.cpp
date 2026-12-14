@@ -2,10 +2,13 @@
 
 #include <hgl/mtl/contract/ShaderGenProfileTargetVersion.h>
 #include <hgl/vk/VKPhysicalDevice.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph::mtl::contract
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl::contract
 {
-    const char *ResolveCapabilityTier(const ::hgl::graph::VulkanPhyDevice &pd)
+    const char *ResolveCapabilityTier(const ::hgl::vk::VulkanPhyDevice &pd)
     {
         const auto &limits = pd.GetLimits();
 
@@ -41,7 +44,7 @@ namespace hgl::graph::mtl::contract
         }
     }
 
-    PhysicalDeviceProfileLite BuildPhysicalDeviceProfileFromVulkanPhyDevice(const ::hgl::graph::VulkanPhyDevice &pd)
+    PhysicalDeviceProfileLite BuildPhysicalDeviceProfileFromVulkanPhyDevice(const ::hgl::vk::VulkanPhyDevice &pd)
     {
         PhysicalDeviceProfileLite profile;
 

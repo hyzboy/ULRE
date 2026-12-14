@@ -13,7 +13,9 @@
 
 #include <hgl/thread/ShutdownMode.h>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     MaterialAsyncLoadLane::~MaterialAsyncLoadLane()
     {
@@ -87,7 +89,7 @@ namespace hgl::graph::mtl
 
     void MaterialAsyncLoadLane::Shutdown(MaterialRecipeRegistry *recipes,
                                          MaterialDataBlockRegistry *blocks,
-                                         hgl::graph::TextureManager *texture_manager)
+                                         hgl::scene::TextureManager *texture_manager)
     {
         if (!pool)
             return;
@@ -282,7 +284,7 @@ namespace hgl::graph::mtl
 
     int MaterialAsyncLoadLane::Pump(MaterialRecipeRegistry *recipes,
                                     MaterialDataBlockRegistry *blocks,
-                                    hgl::graph::TextureManager *texture_manager)
+                                    hgl::scene::TextureManager *texture_manager)
     {
         if (!compiler)
             return 0;
@@ -311,4 +313,4 @@ namespace hgl::graph::mtl
     {
         return compiler ? compiler->GetFailedCount() : 0;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

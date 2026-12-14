@@ -146,10 +146,10 @@ namespace hgl::ecs
             : RenderPipelineSystem(name) {}
 
     protected:
-        void Render(hgl::graph::RenderCmdBuffer* cmd, float dt) override final;
+        void Render(hgl::vk::RenderCmdBuffer* cmd, float dt) override final;
 
     private:
-        virtual void OnRender(RenderPipelineBase* pipeline, hgl::graph::RenderCmdBuffer* cmd) = 0;
+        virtual void OnRender(RenderPipelineBase* pipeline, hgl::vk::RenderCmdBuffer* cmd) = 0;
     };
 
 }  // namespace hgl::ecs

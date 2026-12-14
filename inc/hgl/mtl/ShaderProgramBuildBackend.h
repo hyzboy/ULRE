@@ -29,9 +29,11 @@
  */
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/MaterialResolver.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     class ShaderBuildContext;
 
@@ -54,4 +56,4 @@ namespace hgl::graph::mtl
 
     /** 当前后端；nullptr = 本形态下没有可用的构建后端。 */
     ShaderProgramBuildBackend *GetShaderProgramBuildBackend();
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

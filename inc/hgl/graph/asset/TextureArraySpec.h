@@ -1,5 +1,7 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/graph/asset/TextureURI.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/type/String.h>
@@ -35,7 +37,7 @@
  * 表现，个别用法（alpha test 遮罩）需要钉死成 1 层 mip，不能跟着探针走。
  */
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /// 规约版本；不匹配直接判非法（避免旧代码读新文件时静默按默认值跑）
     inline constexpr int kTextureArraySpecSchema = 1;
@@ -123,4 +125,4 @@ namespace hgl::graph
      * 只做**路径映射**，不检查文件是否存在 —— 存在性由解析入口报 `IoError`。
      */
     OSString ResolveTextureArraySpecPath(const TextureURI &uri);
-}//namespace hgl::graph
+}//namespace hgl::scene

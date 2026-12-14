@@ -13,7 +13,7 @@
 
 namespace hgl::serialize
 {
-    template<> struct StructSerializer<hgl::graph::BuiltinSphereParams>
+    template<> struct StructSerializer<hgl::scene::BuiltinSphereParams>
     {
         static constexpr bool defined = true;
 
@@ -26,7 +26,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_BuiltinSphereParams; }
     };
 
-    template<> struct StructSerializer<hgl::graph::BuiltinDomeParams>
+    template<> struct StructSerializer<hgl::scene::BuiltinDomeParams>
     {
         static constexpr bool defined = true;
 
@@ -39,7 +39,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_BuiltinDomeParams; }
     };
 
-    template<> struct StructSerializer<hgl::graph::BuiltinCubeParams>
+    template<> struct StructSerializer<hgl::scene::BuiltinCubeParams>
     {
         static constexpr bool defined = true;
 
@@ -56,7 +56,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_BuiltinCubeParams; }
     };
 
-    template<> struct StructSerializer<hgl::graph::BuiltinPlaneGridParams>
+    template<> struct StructSerializer<hgl::scene::BuiltinPlaneGridParams>
     {
         static constexpr bool defined = true;
 
@@ -75,7 +75,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_BuiltinPlaneGridParams; }
     };
 
-    template<> struct StructSerializer<hgl::graph::BuiltinCylinderParams>
+    template<> struct StructSerializer<hgl::scene::BuiltinCylinderParams>
     {
         static constexpr bool defined = true;
 
@@ -90,7 +90,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_BuiltinCylinderParams; }
     };
 
-    template<> struct StructSerializer<hgl::graph::BuiltinHollowCylinderParams>
+    template<> struct StructSerializer<hgl::scene::BuiltinHollowCylinderParams>
     {
         static constexpr bool defined = true;
 
@@ -108,7 +108,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_BuiltinHollowCylinderParams; }
     };
 
-    template<> struct StructSerializer<hgl::graph::BuiltinTorusParams>
+    template<> struct StructSerializer<hgl::scene::BuiltinTorusParams>
     {
         static constexpr bool defined = true;
 
@@ -126,7 +126,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_BuiltinTorusParams; }
     };
 
-    template<> struct StructSerializer<hgl::graph::BuiltinConeParams>
+    template<> struct StructSerializer<hgl::scene::BuiltinConeParams>
     {
         static constexpr bool defined = true;
 
@@ -142,7 +142,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_BuiltinConeParams; }
     };
 
-    template<> struct StructSerializer<hgl::graph::BuiltinCapsuleParams>
+    template<> struct StructSerializer<hgl::scene::BuiltinCapsuleParams>
     {
         static constexpr bool defined = true;
 
@@ -158,7 +158,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_BuiltinCapsuleParams; }
     };
 
-    template<> struct StructSerializer<hgl::graph::BuiltinRectangleParams>
+    template<> struct StructSerializer<hgl::scene::BuiltinRectangleParams>
     {
         static constexpr bool defined = true;
 
@@ -178,7 +178,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_BuiltinRectangleParams; }
     };
 
-    template<> struct StructSerializer<hgl::graph::BuiltinAxisParams>
+    template<> struct StructSerializer<hgl::scene::BuiltinAxisParams>
     {
         static constexpr bool defined = true;
 
@@ -191,7 +191,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_BuiltinAxisParams; }
     };
 
-    template<> struct StructSerializer<hgl::graph::BuiltinBoundingBoxParams>
+    template<> struct StructSerializer<hgl::scene::BuiltinBoundingBoxParams>
     {
         static constexpr bool defined = true;
 
@@ -204,7 +204,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_BuiltinBoundingBoxParams; }
     };
 
-    template<> struct StructSerializer<hgl::graph::BuiltinHexSphereParams>
+    template<> struct StructSerializer<hgl::scene::BuiltinHexSphereParams>
     {
         static constexpr bool defined = true;
 
@@ -220,7 +220,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_BuiltinHexSphereParams; }
     };
 
-    template<> struct StructSerializer<hgl::graph::BuiltinTaperedCapsuleParams>
+    template<> struct StructSerializer<hgl::scene::BuiltinTaperedCapsuleParams>
     {
         static constexpr bool defined = true;
 
@@ -237,7 +237,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_BuiltinTaperedCapsuleParams; }
     };
 
-    template<> struct StructSerializer<hgl::graph::BuiltinFrustumParams>
+    template<> struct StructSerializer<hgl::scene::BuiltinFrustumParams>
     {
         static constexpr bool defined = true;
 
@@ -254,7 +254,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_BuiltinFrustumParams; }
     };
 
-    template<> struct StructSerializer<hgl::graph::GeometryVertexFormatSpec>
+    template<> struct StructSerializer<hgl::scene::GeometryVertexFormatSpec>
     {
         static constexpr bool defined = true;
 
@@ -267,7 +267,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_GeometryVertexFormatSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::GeometryBuiltinParamsSpec>
+    template<> struct StructSerializer<hgl::scene::GeometryBuiltinParamsSpec>
     {
         static constexpr bool defined = true;
 
@@ -294,7 +294,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_GeometryBuiltinParamsSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::GeometryAssetSpec>
+    template<> struct StructSerializer<hgl::scene::GeometryAssetSpec>
     {
         static constexpr bool defined = true;
 

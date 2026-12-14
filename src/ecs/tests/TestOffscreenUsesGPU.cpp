@@ -1,6 +1,6 @@
 // TestOffscreenUsesGPU.cpp — rh6-offscreen：离屏提交的完成回报与用途收敛真机验收
 //
-// 被测实现：`graph::RenderTargetData::TxConvergeUseSet`（槽复用与 Clear 两条路径），
+// 被测实现：`vk::RenderTargetData::TxConvergeUseSet`（槽复用与 Clear 两条路径），
 //           以及它在 `BeginRender` / `Clear` 中的接线（跑生产同一份代码）。
 //
 // 背景（本节点修复的真实缺口）：离屏提交经 `DeviceQueue::SubmitDetailed` 会把命令单元的
@@ -62,8 +62,10 @@
 
 #include <cstdint>
 
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using hgl::ecs::RecordShadowTargetUses;
 
 namespace

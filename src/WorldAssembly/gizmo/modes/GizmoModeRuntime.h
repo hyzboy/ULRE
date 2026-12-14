@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include <memory>
+#include <hgl/vk/VkFwd.h>
 #include <vector>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include "../GizmoInternal.h"  // 引入 GizmoShape
@@ -13,7 +14,7 @@ namespace hgl::ecs
     class Entity;
 } // namespace hgl::ecs
 
-namespace hgl::graph
+namespace hgl::world
 {
     // 由 `GizmoMode` 对象拥有的可视原语条目。
     // （原为 `GizmoECS::AssetVisualPrimitive` — 已提取以便各 Mode 类可以拥有自己的列表。）
@@ -65,4 +66,4 @@ namespace hgl::graph
         glm::quat            rot{1.0f, 0.0f, 0.0f, 0.0f};
         hgl::math::Vector3f  scale{1.0f, 1.0f, 1.0f};
     };
-} // namespace hgl::graph
+} // namespace hgl::world

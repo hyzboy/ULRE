@@ -38,9 +38,9 @@
 namespace
 {
     using namespace hgl;
-    using hgl::graph::ModelAssetRegistryTestAccess;
-    using hgl::graph::ModelAsset;
-    using hgl::graph::ModelAssetRegistry;
+    using hgl::scene::ModelAssetRegistryTestAccess;
+    using hgl::scene::ModelAsset;
+    using hgl::scene::ModelAssetRegistry;
 
     int g_failed = 0;
     int g_passed = 0;
@@ -338,7 +338,7 @@ namespace
         ModelAssetRegistry registry;
 
         // 空指针登记必须 fail-closed，不留半登记。
-        Check(hgl::graph::ModelAssetRegistryTestAccess::RegisterOwned(registry,nullptr) == false, "MO-2 空资产登记必须失败");
+        Check(hgl::scene::ModelAssetRegistryTestAccess::RegisterOwned(registry,nullptr) == false, "MO-2 空资产登记必须失败");
         Check(registry.GetHandleStats().live_count == 0, "MO-2 失败登记不得留下存活身份");
         Check(registry.GetCount() == 0, "MO-2 失败登记不得入表");
 

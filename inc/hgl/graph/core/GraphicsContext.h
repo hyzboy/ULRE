@@ -1,5 +1,9 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
+#include<hgl/mtl/MtlCompat.h>
+
 /**
  * GraphicsContext - 图形系统资源管理
  *
@@ -36,6 +40,16 @@
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/graph/core/BufferLifecycleBook.h>
 #include <hgl/graph/core/CredentialRetireBook.h>
+#include <hgl/vk/VkFwd.h>
+
+namespace hgl::mtl::contract
+{
+    struct PhysicalDeviceProfileLite;
+}
+namespace hgl::mtl
+{
+    class MaterialAsyncLoadLane;
+}
 
 namespace hgl
 {
@@ -47,12 +61,8 @@ namespace hgl
     }
 }//namespace hgl
 
-namespace hgl::graph
+namespace hgl::scene
 {
-    namespace mtl::contract
-    {
-        struct PhysicalDeviceProfileLite;
-    }
 
     // Forward declarations
     class GraphModuleManager;
@@ -66,12 +76,7 @@ namespace hgl::graph
     class SSBOBufferRegistry;
     class GlobalSSBOBufferRegistry;
     class EnvironmentManager;
-    class BindlessTextureManager;
 
-    namespace mtl
-    {
-        class MaterialAsyncLoadLane;
-    }
 
     /**
      * GraphicsContext - Vulkan图形资源管理器聚合类
@@ -133,7 +138,7 @@ namespace hgl::graph
 
         /// Recipe data contains non-owning TextureAsset handles; its registry must
         /// outlive every PrimitiveAsset authored from it and remain device-scoped.
-        mtl::MaterialRecipeRegistry material_recipe_registry_;
+        ::hgl::mtl::MaterialRecipeRegistry material_recipe_registry_;
 
         /// 按需配方解析（URI 定位 + 取流注册 + 父链补载 + 失败记忆）。
         /// 注册表归本上下文；纹理管理器只经 getter 现取（可能到 Initialize 后才建）。
@@ -269,12 +274,12 @@ namespace hgl::graph
         /// 材质数据块注册表（`mtldata:` URI → 句柄）。整块上传需要全局池，
         /// 因此必须在模块（含 `GlobalSSBOBufferRegistry`）销毁之前清空，
         /// 否则句柄析构时无处归还行区间。
-        mtl::MaterialDataBlockRegistry material_data_block_registry_;
+        ::hgl::mtl::MaterialDataBlockRegistry material_data_block_registry_;
 
         /// 材质异步装载车道（池 + 编译器 + 泵送节奏）。懒创建：只有真正走过
         /// 异步装载路径的进程才会起线程。必须在配方表 / 数据块表 `Clear()`
         /// 之前收掉 —— 池线程还在解析时清表就是 use-after-free。
-        mtl::MaterialAsyncLoadLane *material_async_lane_ = nullptr;
+        ::hgl::mtl::MaterialAsyncLoadLane *material_async_lane_ = nullptr;
         bool async_producers_stopped_ = false;
 
         /// R2-C：`Close()` 的结果缓存（`Blocked` 时调用方可读证据后重试）。
@@ -408,7 +413,7 @@ namespace hgl::graph
         VulkanDevice *GetDevice() const { return device; }
         VulkanDevAttr *GetDevAttr() const;
         VulkanPhyDevice *GetPhyDevice() const;
-        const mtl::contract::PhysicalDeviceProfileLite *GetPhysicalDeviceProfile() const;
+        const ::hgl::mtl::contract::PhysicalDeviceProfileLite *GetPhysicalDeviceProfile() const;
         VkDevice GetVkDevice() const;
 
         // 模块管理器访问
@@ -483,16 +488,16 @@ namespace hgl::graph
         bool LoadMaterialRecipeDirectory(const OSString &path,
                                          int *out_file_count = nullptr,
                                          int *out_error_count = nullptr);
-        const mtl::MaterialRecipe *FindMaterialRecipe(const char *name) const;
-        const mtl::MaterialRecipe *FindOrLoadMaterialRecipe(const char *name);
+        const ::hgl::mtl::MaterialRecipe *FindMaterialRecipe(const char *name) const;
+        const ::hgl::mtl::MaterialRecipe *FindOrLoadMaterialRecipe(const char *name);
 
         /// 配方资产句柄（规约 + 运行时结果 + 身份 + 纹理就绪度）
-        const mtl::MaterialRecipeAsset *FindMaterialRecipeAsset(const char *name) const;
+        const ::hgl::mtl::MaterialRecipeAsset *FindMaterialRecipeAsset(const char *name) const;
 
         /// 配方注册表直访（自包含模型目录装配需要按来源目录遍历句柄）。
         /// 表仍归 GraphicsContext 所有，调用方只观察不持有。
-        mtl::MaterialRecipeRegistry *GetMaterialRecipeRegistry() { return &material_recipe_registry_; }
-        const mtl::MaterialRecipeRegistry *GetMaterialRecipeRegistry() const { return &material_recipe_registry_; }
+        ::hgl::mtl::MaterialRecipeRegistry *GetMaterialRecipeRegistry() { return &material_recipe_registry_; }
+        const ::hgl::mtl::MaterialRecipeRegistry *GetMaterialRecipeRegistry() const { return &material_recipe_registry_; }
 
         /// 跨域资源依赖图（设备级；`Initialize` 里绑给几何表与图元表）。
         ResourceDependencyGraph *GetResourceDependencyGraph() { return &resource_dependency_graph_; }
@@ -528,8 +533,8 @@ namespace hgl::graph
 
         /// 材质数据块表（`mtldata:@<name>` / `mtldata:file:<path>` 进，`MaterialDataBlockAsset*` 出）。
         /// 设备起来之后 `UploadAll(GetGlobalSSBOBufferRegistry())` 才会真正上船。
-        mtl::MaterialDataBlockRegistry *GetMaterialDataBlockRegistry() { return &material_data_block_registry_; }
-        const mtl::MaterialDataBlockRegistry *GetMaterialDataBlockRegistry() const { return &material_data_block_registry_; }
+        ::hgl::mtl::MaterialDataBlockRegistry *GetMaterialDataBlockRegistry() { return &material_data_block_registry_; }
+        const ::hgl::mtl::MaterialDataBlockRegistry *GetMaterialDataBlockRegistry() const { return &material_data_block_registry_; }
 
         /**
          * @brief 材质异步装载车道（懒创建）。
@@ -540,7 +545,7 @@ namespace hgl::graph
          *
          * @return 池启动失败时返回 `nullptr`（此时退化为原有的同步装载路径）
          */
-        mtl::MaterialAsyncLoadLane *GetMaterialAsyncLoadLane();
+        ::hgl::mtl::MaterialAsyncLoadLane *GetMaterialAsyncLoadLane();
 
         /**
          * @brief 泵一次材质车道（主线程，微秒级）。
@@ -667,5 +672,5 @@ namespace hgl::graph
         return GetBindlessTextureManager();
     }
 
-} // namespace hgl::graph
+} // namespace hgl::scene
 

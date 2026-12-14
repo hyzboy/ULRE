@@ -18,25 +18,27 @@
 
 #include <cstddef>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace
 {
     // 把身份类型的字段布局钉死。烘焙端（ShaderGen / 离线工具）写出的 Manifest
     // 与运行时的读法必须对同一份结构解释一致；字段一旦增删或换序，这里立刻断编译，
     // 而不是留到「烘焙端写、运行端读」时静默错位。真要改布局，请同步升级
     // ShaderGenProfileTargetVersion.h 里的 MATERIAL_CODEGEN_GENERATION。
-    static_assert(sizeof(hgl::graph::mtl::ShaderProgramKey) == 5 * sizeof(hgl::uint64),
+    static_assert(sizeof(hgl::mtl::ShaderProgramKey) == 5 * sizeof(hgl::uint64),
                   "ShaderProgramKey 布局属于 Manifest 身份契约");
-    static_assert(offsetof(hgl::graph::mtl::ShaderProgramKey, link_contract_hash)
+    static_assert(offsetof(hgl::mtl::ShaderProgramKey, link_contract_hash)
                       == 2 * sizeof(hgl::uint64),
                   "ShaderProgramKey 字段顺序属于 Manifest 身份契约");
-    static_assert(offsetof(hgl::graph::mtl::ShaderProgramKey, task_stage_digest)
+    static_assert(offsetof(hgl::mtl::ShaderProgramKey, task_stage_digest)
                       == 3 * sizeof(hgl::uint64),
                   "Task stage 身份属于 Manifest 身份契约");
-    static_assert(offsetof(hgl::graph::mtl::ShaderProgramKey, has_task_stage)
+    static_assert(offsetof(hgl::mtl::ShaderProgramKey, has_task_stage)
                       == 4 * sizeof(hgl::uint64),
                   "Task stage 存在性属于 Manifest 身份契约");
-    static_assert(offsetof(hgl::graph::mtl::ShaderStageKey, definition_hash) == 8,
+    static_assert(offsetof(hgl::mtl::ShaderStageKey, definition_hash) == 8,
                   "ShaderStageKey 首字段之后必须紧跟 definition_hash");
-    static_assert(offsetof(hgl::graph::mtl::ShaderStageKey, compiler_hash) == 32,
+    static_assert(offsetof(hgl::mtl::ShaderStageKey, compiler_hash) == 32,
                   "ShaderStageKey 末字段必须是 compiler_hash");
 }

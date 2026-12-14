@@ -3,48 +3,48 @@
 #include <hgl/graph/ubo/EnvironmentInfo.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/type/String.h>
+#include <hgl/vk/VkFwd.h>
+
+namespace hgl::scene
+{
+    class GraphicsContext;
+    class RenderContext;
+    class EnvironmentManager;
+}
 
 namespace hgl
 {
-    namespace graph
-    {
-        class VulkanDevice;
-        class IRenderTarget;
-        class GraphicsContext;
-        class RenderContext;
-        class EnvironmentManager;
-    }
 
     namespace ecs
     {
-        /// 目标借用（与 `hgl::graph::RenderTargetBorrow` 是同一类型）：此处只声明由
+        /// 目标借用（与 `hgl::scene::RenderTargetBorrow` 是同一类型）：此处只声明由
         /// core 模板实例化的同义别名，避免为一句返回类型引入管理器的重量级头文件。
-        using RenderTargetBorrow = hgl::ResourceBorrow<hgl::RenderTargetTag, hgl::graph::IRenderTarget>;
+        using RenderTargetBorrow = hgl::ResourceBorrow<hgl::RenderTargetTag, hgl::vk::IRenderTarget>;
 
         class WorldRenderEnvironment
         {
         private:
-            hgl::graph::VulkanDevice *gpu_device = nullptr;
-            hgl::graph::IRenderTarget *render_target = nullptr;
+            hgl::vk::VulkanDevice *gpu_device = nullptr;
+            hgl::vk::IRenderTarget *render_target = nullptr;
             /// 当前目标的**身份**（rh4-target-consumers）：离屏目标由
             /// `RenderTargetManager` 注册，因此有代际句柄；swapchain 目标归
             /// `SwapchainModule` 所有、不在该注册表内，句柄恒无效。
             hgl::RenderTargetHandle    render_target_handle;
-            hgl::graph::GraphicsContext *graphics_context = nullptr;
-            hgl::graph::RenderContext *render_context = nullptr;
+            hgl::scene::GraphicsContext *graphics_context = nullptr;
+            hgl::scene::RenderContext *render_context = nullptr;
 
             hgl::graph::EnvProfileID env_profile = hgl::graph::kEnvProfileDefault;
             bool env_profile_explicit = false;
             bool env_profile_owned = false;
 
         public:
-            hgl::graph::VulkanDevice *GetGPUDevice() const { return gpu_device; }
-            void SetGPUDevice(hgl::graph::VulkanDevice *device) { gpu_device = device; }
+            hgl::vk::VulkanDevice *GetGPUDevice() const { return gpu_device; }
+            void SetGPUDevice(hgl::vk::VulkanDevice *device) { gpu_device = device; }
 
-            hgl::graph::IRenderTarget *GetRenderTarget() const { return render_target; }
+            hgl::vk::IRenderTarget *GetRenderTarget() const { return render_target; }
 
             /// 设置当前目标，并同步刷新它的身份（离屏目标有身份，swapchain 目标没有）。
-            void SetRenderTarget(hgl::graph::IRenderTarget *target);
+            void SetRenderTarget(hgl::vk::IRenderTarget *target);
 
             /// 当前目标身份。无效 ⇒ 要么没有目标，要么目标是 swapchain（外部拥有）。
             const hgl::RenderTargetHandle &GetRenderTargetHandle() const { return render_target_handle; }
@@ -55,20 +55,20 @@ namespace hgl
             RenderTargetBorrow BorrowRenderTarget();
 
             /// 诊断用无租约解析（计入 unleased_peek）：不得跨帧持有。
-            hgl::graph::IRenderTarget *ResolveRenderTargetForDiagnostics();
+            hgl::vk::IRenderTarget *ResolveRenderTargetForDiagnostics();
 
-            hgl::graph::GraphicsContext *GetGraphicsContext();
-            void SetGraphicsContext(hgl::graph::GraphicsContext *context) { graphics_context = context; }
+            hgl::scene::GraphicsContext *GetGraphicsContext();
+            void SetGraphicsContext(hgl::scene::GraphicsContext *context) { graphics_context = context; }
 
-            hgl::graph::RenderContext *GetRenderContext() const { return render_context; }
-            void SetRenderContext(hgl::graph::RenderContext *context) { render_context = context; }
+            hgl::scene::RenderContext *GetRenderContext() const { return render_context; }
+            void SetRenderContext(hgl::scene::RenderContext *context) { render_context = context; }
 
             hgl::graph::EnvProfileID GetEnvProfileID() const;
             hgl::graph::EnvProfileID GetExplicitEnvProfileID() const { return env_profile; }
             bool IsEnvProfileExplicit() const { return env_profile_explicit; }
 
-            const hgl::graph::GraphicsContext *GetGraphicsContext() const;
-            hgl::graph::EnvironmentManager *ResolveEnvManager() const;
+            const hgl::scene::GraphicsContext *GetGraphicsContext() const;
+            hgl::scene::EnvironmentManager *ResolveEnvManager() const;
             bool IsGPUQuiescent() const;
 
             /// R3-G 行退休/回收的**完成凭据时钟**：主图形队列「已成功提交」次数
@@ -81,7 +81,7 @@ namespace hgl
             /// 有界退休的回收泵只认它；无 render_target/队列时返回 0（= 没有凭据）。
             uint64_t GetProvenCompletedSerial() const;
             hgl::graph::EnvProfileID CreateEnvProfile(const AnsiString &name,
-                                                      const hgl::graph::EnvironmentInfo &init);
+                                                      const hgl::scene::EnvironmentInfo &init);
             void SetEnvProfileID(hgl::graph::EnvProfileID id, bool take_ownership);
             void ReleaseOwnedEnvProfile();
             const AnsiString &GetAmbientProviderName() const;

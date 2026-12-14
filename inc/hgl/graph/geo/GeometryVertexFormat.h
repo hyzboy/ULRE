@@ -1,5 +1,7 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/common/VertexAttribDef.h>
 #include <hgl/graph/geo/AttributeCompatibility.h>
 #include <hgl/vk/VKFormat.h>
@@ -9,7 +11,9 @@
 #include <vector>
 #include <cstring>
 
-namespace hgl::graph
+#include<hgl/vk/VkFwd.h>
+
+namespace hgl::scene
 {
     struct GeometryVertexAttributeFormat
     {

@@ -1,15 +1,12 @@
 #pragma once
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
-#include<hgl/vk/VKSyncTrace.h>   // graph::SyncSubmitStatus（R3 结构化队列提交结果）
-#include<hgl/vk/VKSubmitResult.h> // graph::SubmitResult（R3-B：队列提交的结构化结果通道）
+#include<hgl/vk/VKSyncTrace.h>   // vk::SyncSubmitStatus（R3 结构化队列提交结果）
+#include<hgl/vk/VKSubmitResult.h> // vk::SubmitResult（R3-B：队列提交的结构化结果通道）
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl
 {
-    namespace graph
-    {
-        class IRenderTarget;
-    }
 }
 
 namespace hgl::ecs
@@ -24,7 +21,7 @@ namespace hgl::ecs
      * 供 trace、剔除历史提交与 R2 状态发布作为事实来源。
      *
      * R3-B：`LastSubmitResult()` 给出同一事实的结构化版本（status/token/reason/identity）。
-     * R3-D：交换链路径已接线 `IRenderTarget::SubmitDetailed`，因此这里承载的是
+     * R3-D：交换链路径已接线 `vk::IRenderTarget::SubmitDetailed`，因此这里承载的是
      * `DeviceQueue::SubmitDetailed` 的确定性结果（含 reason），不再由适配层推导；
      * `WasSuccessful()` = `IsSubmitted() && LastPresentOk()`，与历史 bool 语义一致。
      */
@@ -34,9 +31,9 @@ namespace hgl::ecs
 
         bool last_submit_ok = true;
 
-        graph::SyncSubmitStatus last_queue_submit = graph::SyncSubmitStatus::Unknown;
+        vk::SyncSubmitStatus last_queue_submit = vk::SyncSubmitStatus::Unknown;
 
-        graph::SubmitResult last_submit_result;
+        vk::SubmitResult last_submit_result;
 
     public:
 
@@ -49,9 +46,9 @@ namespace hgl::ecs
 
         bool WasSuccessful() const { return last_submit_ok; }
 
-        graph::SyncSubmitStatus LastQueueSubmit() const { return last_queue_submit; }
+        vk::SyncSubmitStatus LastQueueSubmit() const { return last_queue_submit; }
 
         /// R3-B：最近一次队列提交的结构化结果（含 token 与可审计 reason）
-        const graph::SubmitResult& LastSubmitResult() const { return last_submit_result; }
+        const vk::SubmitResult& LastSubmitResult() const { return last_submit_result; }
     };
 }//namespace hgl::ecs

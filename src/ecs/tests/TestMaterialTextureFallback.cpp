@@ -38,11 +38,11 @@ namespace
     using namespace hgl;
     using namespace hgl::ecs;
 
-    using TextureTable = hgl::graph::TextureManager;
+    using TextureTable = hgl::scene::TextureManager;
 
     /// 只用作「句柄已就绪」的标记值：没有任何代码路径会解引用它
     /// （`IsReady()`/`GetTexture()` 只比较与返回指针）。
-    graph::Texture *const kReadySentinel = reinterpret_cast<graph::Texture *>(uintptr_t(1));
+    vk::Texture *const kReadySentinel = reinterpret_cast<vk::Texture *>(uintptr_t(1));
 
     // T3a：授权记录只存 `TextureHandle`，因此样本必须**真的登记在表里**才有身份。
     // 表拥有资产，用例只经句柄借用 —— 这也顺带钉住「跨帧身份唯一来源是句柄表」。
@@ -65,7 +65,7 @@ namespace
                               const os_char *uri = OS_TEXT("texfile:loading.Tex2D"))
     {
         const TextureHandle handle = MakeMetaOnly(textures, uri);
-        if (graph::TextureAsset *asset = textures.ResolveTextureAsset(handle))
+        if (scene::TextureAsset *asset = textures.ResolveTextureAsset(handle))
             asset->MarkAsyncRequested(1);
         return handle;
     }
@@ -75,7 +75,7 @@ namespace
                              const os_char *uri = OS_TEXT("texfile:failed.Tex2D"))
     {
         const TextureHandle handle = MakeMetaOnly(textures, uri);
-        if (graph::TextureAsset *asset = textures.ResolveTextureAsset(handle))
+        if (scene::TextureAsset *asset = textures.ResolveTextureAsset(handle))
             asset->FailAsyncLoad("判据构造的失败样本");
         return handle;
     }
@@ -115,9 +115,9 @@ namespace
         const TextureHandle failed    = MakeFailed(textures);
 
         // 前提自检：造出来的样本确实是三种状态，否则后面全是空测。
-        const graph::TextureAsset *meta_asset = textures.ResolveTextureAsset(meta_only);
-        const graph::TextureAsset *ready_asset = textures.ResolveTextureAsset(ready);
-        const graph::TextureAsset *failed_asset = textures.ResolveTextureAsset(failed);
+        const scene::TextureAsset *meta_asset = textures.ResolveTextureAsset(meta_only);
+        const scene::TextureAsset *ready_asset = textures.ResolveTextureAsset(ready);
+        const scene::TextureAsset *failed_asset = textures.ResolveTextureAsset(failed);
 
         EXPECT(meta_asset && !meta_asset->IsReady()
             && meta_asset->GetPayloadState() == PayloadState::MetaOnly);
@@ -186,7 +186,7 @@ namespace
         const TextureHandle failed_b = MakeFailed(textures, OS_TEXT("texfile:failed_b.Tex2D"));
         const TextureHandle ready    = MakeReady(textures);
 
-        const graph::TextureAsset *loading_asset = textures.ResolveTextureAsset(loading);
+        const scene::TextureAsset *loading_asset = textures.ResolveTextureAsset(loading);
         EXPECT(loading_asset && loading_asset->GetPayloadState() == PayloadState::Loading);
 
         {
@@ -235,7 +235,7 @@ namespace
 
         EXPECT(EvaluateRequiredTextureReadiness(&entry, &textures) == Readiness::Pending);
 
-        graph::TextureAsset *asset = textures.ResolveTextureAsset(handle);
+        scene::TextureAsset *asset = textures.ResolveTextureAsset(handle);
         EXPECT(asset != nullptr);
         if (!asset)
             return;

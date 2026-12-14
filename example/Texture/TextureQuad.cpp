@@ -19,8 +19,9 @@
 
 #include "../Shared/ExampleBoundedRun.h"
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -68,7 +69,7 @@ private:
     ECSContext *        ecs_world           = nullptr;
     Entity *            quad_entity         = nullptr;
 
-    const graph::mtl::MaterialRecipe *quad_recipe = nullptr;
+    const ::hgl::mtl::MaterialRecipe *quad_recipe = nullptr;
     PrimitiveAsset      quad_asset{};
 
 private:

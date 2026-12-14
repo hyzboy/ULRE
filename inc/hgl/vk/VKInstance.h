@@ -6,8 +6,9 @@
 #include<hgl/platform/Window.h>
 #include<hgl/vk/VKPhysicalDevice.h>
 #include<hgl/vk/VKDebugOut.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
     #define VK_BOOL1BIT(name)   bool name:1;
     struct CreateInstanceLayerInfo
     {
@@ -104,5 +105,5 @@ namespace hgl::graph{
     const   bool                            CheckInstanceExtensionSupport(const AnsiString &);
 
     VulkanInstance *CreateInstance(const U8String &,VKDebugOut *,CreateInstanceLayerInfo *);                            ///<创建一个Vulkan实例
-}//namespace hgl::graph
+}//namespace hgl::vk
 #endif//HGL_GRAPH_VULKAN_INSTANCE_INCLUDE

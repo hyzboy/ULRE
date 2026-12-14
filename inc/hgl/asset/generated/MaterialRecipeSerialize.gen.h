@@ -7,6 +7,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/serialize/Archive.h>
 #include <hgl/graph/asset/MaterialRecipeSpec.h>
 #include <hgl/asset/generated/MaterialRecipeMeta.gen.h>
@@ -40,16 +42,16 @@ namespace hgl::serialize
         { return hgl::asset::generated::AssetEnumParse_VkBlendFactor(s, out); }
     };
 
-    template<> struct EnumTraits<hgl::graph::mtl::MaterialDomain>
+    template<> struct EnumTraits<hgl::mtl::MaterialDomain>
     {
         static constexpr bool defined = true;
-        static const char *ToName(hgl::graph::mtl::MaterialDomain v)
+        static const char *ToName(hgl::mtl::MaterialDomain v)
         { return hgl::asset::generated::AssetEnumName_MaterialDomain(v); }
-        static bool FromName(const char *s, hgl::graph::mtl::MaterialDomain &out)
+        static bool FromName(const char *s, hgl::mtl::MaterialDomain &out)
         { return hgl::asset::generated::AssetEnumParse_MaterialDomain(s, out); }
     };
 
-    template<> struct StructSerializer<hgl::graph::mtl::RecipeTextureSpec>
+    template<> struct StructSerializer<hgl::mtl::RecipeTextureSpec>
     {
         static constexpr bool defined = true;
 
@@ -66,7 +68,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_RecipeTextureSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::mtl::RecipePipelineSpec>
+    template<> struct StructSerializer<hgl::mtl::RecipePipelineSpec>
     {
         static constexpr bool defined = true;
 
@@ -89,7 +91,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_RecipePipelineSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::mtl::RecipeRenderStateSpec>
+    template<> struct StructSerializer<hgl::mtl::RecipeRenderStateSpec>
     {
         static constexpr bool defined = true;
 
@@ -105,7 +107,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_RecipeRenderStateSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::mtl::RecipeFragmentSpec>
+    template<> struct StructSerializer<hgl::mtl::RecipeFragmentSpec>
     {
         static constexpr bool defined = true;
 
@@ -120,7 +122,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_RecipeFragmentSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::mtl::RecipeTransformSpec>
+    template<> struct StructSerializer<hgl::mtl::RecipeTransformSpec>
     {
         static constexpr bool defined = true;
 
@@ -137,7 +139,7 @@ namespace hgl::serialize
         { return &hgl::asset::generated::Class_RecipeTransformSpec; }
     };
 
-    template<> struct StructSerializer<hgl::graph::mtl::MaterialRecipeSpec>
+    template<> struct StructSerializer<hgl::mtl::MaterialRecipeSpec>
     {
         static constexpr bool defined = true;
 

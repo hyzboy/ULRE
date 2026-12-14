@@ -1,11 +1,13 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/CoreType.h>
 #include <hgl/mtl/PassProfile.h>
 #include <hgl/type/StrChar.h>
 #include <hgl/util/hash/FNV1a.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // Reusable GLSL code is stage-agnostic. A module may be used by vertex,
     // fragment, or shared shader generation paths.

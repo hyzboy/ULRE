@@ -1,13 +1,10 @@
 #pragma once
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
+#include <hgl/vk/VkFwd.h>
 
 namespace hgl
 {
-    namespace graph
-    {
-        class IRenderTarget;
-    }
 }
 
 namespace hgl::ecs

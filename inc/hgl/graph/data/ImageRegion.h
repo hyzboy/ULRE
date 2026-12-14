@@ -1,9 +1,11 @@
 ﻿#pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include<hgl/CoreType.h>
 namespace hgl
 {
-    namespace graph
+    namespace scene
     {
         struct Image2DRegion
         {
@@ -19,5 +21,5 @@ namespace hgl
                        bytes == other.bytes;
             }
         };//struct Image2DRegion
-    }//namespace graph
+    }//namespace scene
 }//namespace hgl

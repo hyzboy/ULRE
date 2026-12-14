@@ -7,23 +7,17 @@
 #include<vector>
 #include<unordered_map>
 #include<unordered_set>
+#include <hgl/vk/VkFwd.h>
 
-namespace hgl::graph {
-    template<typename> class StructView;
-    struct ViewportInfo;
+namespace hgl::scene
+{
     struct GlobalAddresses;
-    class DeviceBuffer;
 }
+
 
 namespace hgl::graph
 {
-    class RenderCmdBuffer;
-    class ShaderProgram;
-    class IRenderTarget;
-    class IGPUBuffer;
-    class Texture;
-    class Sampler;
-    class BindlessTextureManager;
+    struct ViewportInfo;
 }
 
 namespace hgl::ecs
@@ -44,7 +38,7 @@ namespace hgl::ecs
     private:
 
         // Viewport UBO — owned here, stable across swapchain resize.
-        graph::StructView<graph::ViewportInfo> *viewport_ubo = nullptr;
+        vk::StructView<graph::ViewportInfo> *viewport_ubo = nullptr;
         uint32_t pending_viewport_width  = 0;
         uint32_t pending_viewport_height = 0;
         // resource_id → bindless descriptor index (1-based, 0 = not found).
@@ -65,17 +59,17 @@ namespace hgl::ecs
         void CommitViewportUBO();
 
         void Update(float deltaTime) override;
-        void Render(graph::RenderCmdBuffer *cmd, float deltaTime) override;
+        void Render(RenderCmdBuffer *cmd, float deltaTime) override;
 
         /**
-         * 便利版本：向 BindlessTextureManager 注册纹理并预注册 pool 映射。
+         * 便利版本：向 vk::BindlessTextureManager 注册纹理并预注册 pool 映射。
          * 所有纹理（2D / 2DArray）统一注册到 sampler2DArray[]（binding=0）；2D 走单层 array view。
-         * sampler 已由统一 Sampler 注册机制（binding=1）按名字提供，此处只注册纹理本身。
+         * sampler 已由统一 vk::Sampler 注册机制（binding=1）按名字提供，此处只注册纹理本身。
          * @return 1-based tex_handle，失败返回 0
          */
         uint32_t RegisterTextureResource(const std::string &resource_id,
-                                         graph::Texture *tex,
-                                         graph::BindlessTextureManager *bindless_mgr);
+                                         vk::Texture *tex,
+                                         vk::BindlessTextureManager *bindless_mgr);
 
         /**
          * 查询 resource_id 对应的 bindless descriptor index（1-based）。

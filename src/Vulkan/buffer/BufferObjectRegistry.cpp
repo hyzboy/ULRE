@@ -4,8 +4,9 @@
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     namespace
     {
@@ -192,4 +193,4 @@ namespace hgl::graph
         hgl::MutexLock lock(&RegistryLock());
         return ObjectSlots().GetStats().live_count;
     }
-}//namespace hgl::graph
+}//namespace hgl::vk

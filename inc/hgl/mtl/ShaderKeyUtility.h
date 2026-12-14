@@ -1,11 +1,13 @@
 ﻿#pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/mtl/ShaderStageKey.h>
 #include <hgl/util/hash/FNV1a.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /// 一段着色器文本（主着色器、options 文件）的逐字节摘要。空文本返回 0。
     inline uint64 HashFinalShaderSource(

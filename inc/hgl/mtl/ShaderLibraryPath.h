@@ -1,6 +1,8 @@
 ﻿#pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/filesystem/Path.h>
 #include <hgl/log/Log.h>
@@ -10,7 +12,7 @@ namespace hgl::graph::mtl {}
 #include <vector>
 #include <cstdlib>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /// Resolve only against root; no common/local fallback or absolute/escaping includes.
     inline OSString ResolveShaderLibraryModulePath(

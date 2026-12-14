@@ -12,6 +12,10 @@
 #include <hgl/log/Logger.h>
 #include <hgl/type/ValueArray.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
+
+
 /**
  * 判据（落地计划 T2.1/T2.2/T2.3）：GPU 模型引用组件与动静 TRS 接入约定。
  *
@@ -149,7 +153,7 @@ namespace
         EXPECT(!batch.cpu_dirty);
 
         // GPU 权威缓冲存在时优先于 cpu_matrices 计数
-        batch.device_matrices = reinterpret_cast<graph::DeviceBuffer*>(1);
+        batch.device_matrices = reinterpret_cast<vk::DeviceBuffer*>(1);
         batch.device_instance_count = 5u;
         EXPECT(batch.GetInstanceCount() == 5u);
         batch.device_matrices = nullptr;
@@ -175,7 +179,7 @@ namespace
         auto *material = ctx.RenderData().GetOrCreateMaterialData(e1);
         EXPECT(geometry && material);
         const auto authored = material->GetAuthoredGeneration();
-        geometry->SetPrimitiveVariantPurpose(graph::PrimitiveVariantPurpose::DepthOnly);
+        geometry->SetPrimitiveVariantPurpose(scene::PrimitiveVariantPurpose::DepthOnly);
         EXPECT(material->GetAuthoredGeneration() == authored + 1);
         auto *shadow = e1->AddComponent<ShadowProxy>();
         EXPECT(shadow);
@@ -184,7 +188,7 @@ namespace
         EXPECT(ctx.Spatial().GetStaticSceneRevision() == shadow_revision + 1);
         shadow->SetMaxDistance(25.0f);
         EXPECT(ctx.Spatial().GetStaticSceneRevision() == shadow_revision + 1);
-        geometry->SetPrimitiveVariantPurpose(graph::PrimitiveVariantPurpose::DepthOnly);
+        geometry->SetPrimitiveVariantPurpose(scene::PrimitiveVariantPurpose::DepthOnly);
         EXPECT(material->GetAuthoredGeneration() == authored + 1);
         GPUModelRefComponent *ref = e1->AddComponent<GPUModelRefComponent>();
         EXPECT(ref != nullptr);
@@ -272,7 +276,7 @@ namespace
 
     void TestRingLayoutPrevBase()
     {
-        graph::RingLayout ring(3);
+        vk::RingLayout ring(3);
         const uint32_t static_count = 100;
         const uint32_t dynamic_count = 50;
 
@@ -394,17 +398,17 @@ namespace
         EXPECT(row != nullptr);
         EXPECT(row && EntityGPUTable::IsActive(*row));
 
-        const graph::RenderItemDescriptor ids{1u, 2u, 3u, 4u};
+        const scene::RenderItemDescriptor ids{1u, 2u, 3u, 4u};
         state.EntityRenderIDs().SetRenderIDs(0, id, ids);
-        const graph::RenderItemDescriptor *published = state.EntityRenderIDs().Row(0, id.index);
+        const scene::RenderItemDescriptor *published = state.EntityRenderIDs().Row(0, id.index);
         EXPECT(published != nullptr);
         EXPECT(published && *published == ids);
 
         state.DeactivateEntityRow(id);
         EXPECT(row && !EntityGPUTable::IsActive(*row));
-        const graph::RenderItemDescriptor *cleared = state.EntityRenderIDs().Row(0, id.index);
+        const scene::RenderItemDescriptor *cleared = state.EntityRenderIDs().Row(0, id.index);
         EXPECT(cleared != nullptr);
-        EXPECT(cleared && *cleared == graph::RenderItemDescriptor{});
+        EXPECT(cleared && *cleared == scene::RenderItemDescriptor{});
     }
 
     void TestContextEntityRenderStateFacade()
@@ -418,13 +422,13 @@ namespace
         const EntityID id = entity->GetEntityID();
         const EntityGPU *row = ctx.EntityRenderState().EntityGPU().Row(id);
         EXPECT(row && EntityGPUTable::IsActive(*row));
-        const graph::RenderItemDescriptor ids{5u, 6u, 7u, 8u};
+        const scene::RenderItemDescriptor ids{5u, 6u, 7u, 8u};
         ctx.EntityRenderState().EntityRenderIDs().SetRenderIDs(0, id, ids);
         ctx.DestroyEntity(id);
 
         EXPECT(row && !EntityGPUTable::IsActive(*row));
-        const graph::RenderItemDescriptor *cleared = ctx.EntityRenderState().EntityRenderIDs().Row(0, id.index);
-        EXPECT(cleared && *cleared == graph::RenderItemDescriptor{});
+        const scene::RenderItemDescriptor *cleared = ctx.EntityRenderState().EntityRenderIDs().Row(0, id.index);
+        EXPECT(cleared && *cleared == scene::RenderItemDescriptor{});
     }
 
     void TestEntityRenderDataCleanup()
@@ -444,7 +448,7 @@ namespace
         EXPECT(ctx.RenderData().GetOrCreateMaterialData(second) != nullptr);
         ctx.RenderData().GetOrCreateMaterialRuntimeSlot(first_id);
 
-        graph::mtl::MaterialPipelineConfig config;
+        ::hgl::mtl::MaterialPipelineConfig config;
         config.wireframe = true;
         auto &pipelines = ctx.RenderData().GetMaterialRuntimePipelineTable();
         pipelines.Set(first_id, nullptr, nullptr, nullptr, config);

@@ -4,7 +4,7 @@
 #include<hgl/math/geometry/Frustum.h>
 #include<hgl/graph/ubo/ViewportInfo.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     void RefreshCameraInfoDerived(CameraInfo *ci)
     {
@@ -77,4 +77,4 @@ namespace hgl::graph
         RefreshCameraInfoDerived(ci);
         RefreshCameraInfoCamera(ci,cam);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

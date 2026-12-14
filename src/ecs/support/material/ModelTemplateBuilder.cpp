@@ -17,7 +17,7 @@
 
 namespace hgl::ecs
 {
-    using namespace hgl::graph;
+    using namespace hgl::scene;
 
     namespace
     {
@@ -28,7 +28,7 @@ namespace hgl::ecs
             ValueArray<uint32_t> slot_counts;
             ValueArray<uint32_t> slot_meshlet_counts;
             bool casts_shadow = false;
-            const graph::GeometryVertexFormat *vertex_format = nullptr;
+            const scene::GeometryVertexFormat *vertex_format = nullptr;
             graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
         };
 
@@ -41,7 +41,7 @@ namespace hgl::ecs
             uint32_t material_id = 0;
             uint32_t texture_id = 0;
             uint32_t group_index = 0;
-            uint32_t bucket_slot = graph::ssbo::kModelPartBucketSlotNone;
+            uint32_t bucket_slot = scene::ssbo::kModelPartBucketSlotNone;
             bool can_cast_shadow = true;
             bool is_opaque = true;
             hgl::math::Vector3f part_center{0.0f, 0.0f, 0.0f};
@@ -50,9 +50,9 @@ namespace hgl::ecs
         };
     }
 
-    uint32_t BuildMultiMaterialModelTemplate(graph::GlobalSSBOBufferRegistry *registry,
+    uint32_t BuildMultiMaterialModelTemplate(scene::GlobalSSBOBufferRegistry *registry,
                                             ECSContext *context,
-                                            const graph::ModelAssetContent &content,
+                                            const scene::ModelAssetContent &content,
                                             const MultiMaterialModelTemplateDesc &desc)
     {
         ValueArray<ModelTemplatePartInput> parts;
@@ -90,15 +90,15 @@ namespace hgl::ecs
                                                 static_cast<uint32_t>(parts.GetCount()));
     }
 
-    uint32_t BuildMultiMaterialModelTemplate(graph::GlobalSSBOBufferRegistry *registry,
+    uint32_t BuildMultiMaterialModelTemplate(scene::GlobalSSBOBufferRegistry *registry,
                                             ECSContext *context,
                                             const ModelTemplatePartInput *parts,
                                             const uint32_t part_count,
                                             ModelTemplateBuildStatus *status)
     {
-        using graph::ssbo::ModelTemplateRow;
-        using graph::ssbo::ModelPartRow;
-        using graph::ssbo::kInvalidModelTemplateID;
+        using scene::ssbo::ModelTemplateRow;
+        using scene::ssbo::ModelPartRow;
+        using scene::ssbo::kInvalidModelTemplateID;
 
         if (status)
             *status = ModelTemplateBuildStatus::Failed;
@@ -117,7 +117,7 @@ namespace hgl::ecs
             return kInvalidModelTemplateID;
         }
         auto *graphics = context->Environment().GetGraphicsContext();
-        const auto *part_pool = registry->GetPool(GlobalSSBOType::ModelPartPool);
+        const auto *part_pool = registry->GetPool(::hgl::scene::GlobalSSBOType::ModelPartPool);
         if (!graphics || graphics->GetGlobalSSBOBufferRegistry() != registry
          || !part_pool || part_count >= part_pool->GetRowCapacity()
          || part_count > uint32_t(INT32_MAX))
@@ -149,7 +149,7 @@ namespace hgl::ecs
                 return kInvalidModelTemplateID;
             }
             if (input.geometry->GetMeshDrawParamsRegistry() != registry
-             || !registry->IsActive(GlobalSSBOType::MeshDrawParams,
+             || !registry->IsActive(::hgl::scene::GlobalSSBOType::MeshDrawParams,
                                     input.geometry->GetPublishedGeometryID()))
             {
                 GLogError(u8"[BuildMultiMaterialModelTemplate] Geometry belongs to an unavailable domain: part=%u", p);
@@ -175,7 +175,7 @@ namespace hgl::ecs
             const hgl::math::Vector3f part_extent = bounds_ok ? input.local_bounds.GetExtent()
                                                               : hgl::math::Vector3f(0.0f, 0.0f, 0.0f);
             const float part_radius = bounds_ok ? input.local_bounds.GetDiagonal() * 0.5f
-                                                : graph::GlobalSSBOBufferRegistry::kAlwaysVisibleRadius;
+                                                : scene::GlobalSSBOBufferRegistry::kAlwaysVisibleRadius;
 
             if (bounds_ok)
             {
@@ -184,7 +184,7 @@ namespace hgl::ecs
             }
 
             {
-                graph::Geometry *geo = input.geometry;
+                scene::Geometry *geo = input.geometry;
                 const MultiMaterialPartInput &part_input = input.material;
 
                 uint32_t mat_id = part_input.material_id;
@@ -239,7 +239,7 @@ namespace hgl::ecs
                     target_grp.casts_shadow = true;
 
                 // 3. 组内计算 bucket_slot
-                uint32_t slot = graph::ssbo::kModelPartBucketSlotNone;
+                uint32_t slot = scene::ssbo::kModelPartBucketSlotNone;
                 if (geo_id != 0u)
                 {
                     for (int s = 0; s < target_grp.slot_geometries.GetCount(); ++s)
@@ -252,7 +252,7 @@ namespace hgl::ecs
                         }
                     }
 
-                    if (slot == graph::ssbo::kModelPartBucketSlotNone)
+                    if (slot == scene::ssbo::kModelPartBucketSlotNone)
                     {
                         slot = static_cast<uint32_t>(target_grp.slot_geometries.GetCount());
                         target_grp.slot_geometries.Add(geo_id);
@@ -288,18 +288,18 @@ namespace hgl::ecs
         }
 
         // 5. 申请 GPU SSBO 行号
-        const uint32_t template_id = registry->Acquire(GlobalSSBOType::ModelTemplatePool);
-        if (template_id == ActiveRowPool::InvalidRowID)
+        const uint32_t template_id = registry->Acquire(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
+        if (template_id == vk::ActiveRowPool::InvalidRowID)
         {
             GLogError(u8"[BuildMultiMaterialModelTemplate] ModelTemplatePool 发号失败");
             return kInvalidModelTemplateID;
         }
 
-        const uint32_t part_first = registry->AcquireRowRange(GlobalSSBOType::ModelPartPool, part_count);
-        if (part_first == ActiveRowPool::InvalidRowID)
+        const uint32_t part_first = registry->AcquireRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_count);
+        if (part_first == vk::ActiveRowPool::InvalidRowID)
         {
             GLogError(u8"[BuildMultiMaterialModelTemplate] ModelPartPool 发号失败，count=%u", part_count);
-            registry->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_id);
+            registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
         }
 
@@ -322,21 +322,21 @@ namespace hgl::ecs
             row.shading_group = info.group_index;
             row.bucket_slot = info.bucket_slot;
 
-            row.part_flags = graph::ssbo::kModelPartFlagHasMaterial;
+            row.part_flags = scene::ssbo::kModelPartFlagHasMaterial;
             if (info.geometry_id != 0u && info.can_cast_shadow)
-                row.part_flags |= graph::ssbo::kModelPartFlagCanCastShadow;
+                row.part_flags |= scene::ssbo::kModelPartFlagCanCastShadow;
             if (info.is_opaque)
-                row.part_flags |= graph::ssbo::kModelPartFlagIsOpaque;
+                row.part_flags |= scene::ssbo::kModelPartFlagIsOpaque;
 
             part_rows.Add(row);
         }
 
         // 7. 写入 GPU 部件区间
-        if (!registry->WriteRowRange(GlobalSSBOType::ModelPartPool, part_first, part_rows.GetData(), part_count))
+        if (!registry->WriteRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, part_rows.GetData(), part_count))
         {
             GLogError(u8"[BuildMultiMaterialModelTemplate] ModelPartPool 写入失败");
-            registry->ReleaseRowRange(GlobalSSBOType::ModelPartPool, part_first, part_count);
-            registry->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_id);
+            registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, part_count);
+            registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
         }
 
@@ -355,11 +355,11 @@ namespace hgl::ecs
             trow.local_bound_extents = hgl::math::Vector4f(e.x, e.y, e.z, 0.0f);
         }
 
-        if (!registry->Write(GlobalSSBOType::ModelTemplatePool, template_id, trow))
+        if (!registry->Write(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id, trow))
         {
             GLogError(u8"[BuildMultiMaterialModelTemplate] ModelTemplatePool 写入失败");
-            registry->ReleaseRowRange(GlobalSSBOType::ModelPartPool, part_first, part_count);
-            registry->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_id);
+            registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, part_count);
+            registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
         }
 
@@ -394,8 +394,8 @@ namespace hgl::ecs
         if (!mat_table->RegisterBinding(binding))
         {
             GLogError(u8"[BuildMultiMaterialModelTemplate] Binding publication failed: template=%u", template_id);
-            registry->ReleaseRowRange(GlobalSSBOType::ModelPartPool, part_first, part_count);
-            registry->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_id);
+            registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, part_count);
+            registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
         }
 
@@ -419,7 +419,7 @@ namespace hgl::ecs
 
             switch (registry->BindModelTemplateGeometry(template_id, parts[p].geometry_handle))
             {
-                case graph::ModelTemplateGeometryBind::Rejected:
+                case scene::ModelTemplateGeometryBind::Rejected:
                     GLogError(u8"[BuildMultiMaterialModelTemplate] 模板→几何依赖边登记失败: template=%u part=%u",
                               template_id, p);
                     if (!DestroyMultiMaterialModelTemplate(registry, context, template_id,
@@ -440,7 +440,7 @@ namespace hgl::ecs
         return template_id;
     }
 
-    uint32_t BuildSinglePrimitiveModelTemplate(graph::GlobalSSBOBufferRegistry *registry,
+    uint32_t BuildSinglePrimitiveModelTemplate(scene::GlobalSSBOBufferRegistry *registry,
                                               ECSContext *context,
                                               uint32_t geometry_id,
                                               const hgl::math::AABB &local_aabb,
@@ -448,11 +448,11 @@ namespace hgl::ecs
                                               const uint32_t meshlet_offset,
                                               const uint32_t meshlet_count)
     {
-        using graph::ssbo::ModelTemplateRow;
-        using graph::ssbo::ModelPartRow;
-        using graph::ssbo::kInvalidModelTemplateID;
-        using graph::ssbo::kModelPartFlagCanCastShadow;
-        using graph::ssbo::kModelPartFlagIsOpaque;
+        using scene::ssbo::ModelTemplateRow;
+        using scene::ssbo::ModelPartRow;
+        using scene::ssbo::kInvalidModelTemplateID;
+        using scene::ssbo::kModelPartFlagCanCastShadow;
+        using scene::ssbo::kModelPartFlagIsOpaque;
 
         if (!registry || !context || geometry_id == 0)
         {
@@ -482,18 +482,18 @@ namespace hgl::ecs
         }
 
         // 申请 GPU SSBO 行号
-        const uint32_t template_id = registry->Acquire(GlobalSSBOType::ModelTemplatePool);
-        if (template_id == ActiveRowPool::InvalidRowID)
+        const uint32_t template_id = registry->Acquire(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
+        if (template_id == vk::ActiveRowPool::InvalidRowID)
         {
             GLogError(u8"[BuildSinglePrimitiveModelTemplate] ModelTemplatePool 发号失败");
             return kInvalidModelTemplateID;
         }
 
-        const uint32_t part_first = registry->AcquireRowRange(GlobalSSBOType::ModelPartPool, 1);
-        if (part_first == ActiveRowPool::InvalidRowID)
+        const uint32_t part_first = registry->AcquireRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, 1);
+        if (part_first == vk::ActiveRowPool::InvalidRowID)
         {
             GLogError(u8"[BuildSinglePrimitiveModelTemplate] ModelPartPool 发号失败");
-            registry->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_id);
+            registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
         }
 
@@ -503,7 +503,7 @@ namespace hgl::ecs
         const hgl::math::Vector3f part_extent = bounds_ok ? local_aabb.GetExtent()
                                                           : hgl::math::Vector3f(0.0f, 0.0f, 0.0f);
         const float part_radius = bounds_ok ? local_aabb.GetDiagonal() * 0.5f
-                                            : graph::GlobalSSBOBufferRegistry::kAlwaysVisibleRadius;
+                                            : scene::GlobalSSBOBufferRegistry::kAlwaysVisibleRadius;
 
         // 拼装 ModelPartRow
         ModelPartRow part_row;
@@ -523,11 +523,11 @@ namespace hgl::ecs
         if (desc.is_opaque)
             part_row.part_flags |= kModelPartFlagIsOpaque;
 
-        if (!registry->WriteRowRange(GlobalSSBOType::ModelPartPool, part_first, &part_row, 1))
+        if (!registry->WriteRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, &part_row, 1))
         {
             GLogError(u8"[BuildSinglePrimitiveModelTemplate] ModelPartPool 写入失败");
-            registry->ReleaseRowRange(GlobalSSBOType::ModelPartPool, part_first, 1);
-            registry->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_id);
+            registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, 1);
+            registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
         }
 
@@ -540,11 +540,11 @@ namespace hgl::ecs
         tmpl_row.local_bound_center_radius = hgl::math::Vector4f(part_center.x, part_center.y, part_center.z, part_radius);
         tmpl_row.local_bound_extents = hgl::math::Vector4f(part_extent.x, part_extent.y, part_extent.z, 0.0f);
 
-        if (!registry->Write(GlobalSSBOType::ModelTemplatePool, template_id, tmpl_row))
+        if (!registry->Write(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id, tmpl_row))
         {
             GLogError(u8"[BuildSinglePrimitiveModelTemplate] ModelTemplatePool 写入失败");
-            registry->ReleaseRowRange(GlobalSSBOType::ModelPartPool, part_first, 1);
-            registry->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_id);
+            registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, 1);
+            registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
         }
 
@@ -567,8 +567,8 @@ namespace hgl::ecs
         if (!mat_table->RegisterBinding(binding))
         {
             GLogError(u8"[BuildSinglePrimitiveModelTemplate] RegisterBinding 失败");
-            registry->ReleaseRowRange(GlobalSSBOType::ModelPartPool, part_first, 1);
-            registry->ReleaseID(GlobalSSBOType::ModelTemplatePool, template_id);
+            registry->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ModelPartPool, part_first, 1);
+            registry->ReleaseID(::hgl::scene::GlobalSSBOType::ModelTemplatePool, template_id);
             return kInvalidModelTemplateID;
         }
 
@@ -580,13 +580,13 @@ namespace hgl::ecs
         return template_id;
     }
 
-    uint32_t BuildSinglePrimitiveModelTemplate(graph::GlobalSSBOBufferRegistry *registry,
+    uint32_t BuildSinglePrimitiveModelTemplate(scene::GlobalSSBOBufferRegistry *registry,
                                               ECSContext *context,
-                                              graph::Geometry *geo,
+                                              scene::Geometry *geo,
                                               const SinglePrimitiveModelTemplateDesc &desc)
     {
         if (!geo)
-            return graph::ssbo::kInvalidModelTemplateID;
+            return scene::ssbo::kInvalidModelTemplateID;
 
         // S2：模板行跨帧常驻并进 GPU，取行号只认「已发布」状态（不变量 I1）。
         if (geo->GetPublishedGeometryID() == 0 && registry && context)
@@ -600,13 +600,13 @@ namespace hgl::ecs
                                                  geo->GetMeshletOffset(), geo->GetMeshletCount());
     }
 
-    uint32_t BuildSinglePrimitiveModelTemplate(graph::GlobalSSBOBufferRegistry *registry,
+    uint32_t BuildSinglePrimitiveModelTemplate(scene::GlobalSSBOBufferRegistry *registry,
                                               ECSContext *context,
-                                              const graph::PrimitiveAsset *asset,
+                                              const scene::PrimitiveAsset *asset,
                                               const SinglePrimitiveModelTemplateDesc &desc)
     {
         if (!asset)
-            return graph::ssbo::kInvalidModelTemplateID;
+            return scene::ssbo::kInvalidModelTemplateID;
 
         auto asset_desc = desc;
         asset_desc.primitive_type = asset->GetPrimitiveType();
@@ -619,17 +619,17 @@ namespace hgl::ecs
 
         const uint32_t template_id =
             BuildSinglePrimitiveModelTemplate(registry, context, asset->GetGeometry(), asset_desc);
-        if (template_id == graph::ssbo::kInvalidModelTemplateID || !registry)
+        if (template_id == scene::ssbo::kInvalidModelTemplateID || !registry)
             return template_id;
 
         switch (registry->BindModelTemplateGeometry(template_id, geometry_handle))
         {
-            case graph::ModelTemplateGeometryBind::Bound:
-            case graph::ModelTemplateGeometryBind::Unavailable:   // 未接入依赖图 ⇒ 维持接入前行为
-            case graph::ModelTemplateGeometryBind::NoIdentity:    // 同步手工来源，不经资产表退休
+            case scene::ModelTemplateGeometryBind::Bound:
+            case scene::ModelTemplateGeometryBind::Unavailable:   // 未接入依赖图 ⇒ 维持接入前行为
+            case scene::ModelTemplateGeometryBind::NoIdentity:    // 同步手工来源，不经资产表退休
                 return template_id;
 
-            case graph::ModelTemplateGeometryBind::Rejected:
+            case scene::ModelTemplateGeometryBind::Rejected:
                 break;
         }
 
@@ -643,10 +643,10 @@ namespace hgl::ecs
         {
             GLogError(u8"[BuildSinglePrimitiveModelTemplate] 回滚失败，模板 row=%u 仍驻留", template_id);
         }
-        return graph::ssbo::kInvalidModelTemplateID;
+        return scene::ssbo::kInvalidModelTemplateID;
     }
 
-    bool DestroyMultiMaterialModelTemplate(graph::GlobalSSBOBufferRegistry *registry,
+    bool DestroyMultiMaterialModelTemplate(scene::GlobalSSBOBufferRegistry *registry,
                                           ECSContext *context,
                                           uint32_t template_id,
                                           hgl::ModelTemplateHandle expected_handle)
@@ -687,7 +687,7 @@ namespace hgl::ecs
 
         // ① 预检：模板行与全部部件行都必须走得通。走不通 ⇒ 一个字节都不改
         //    （绑定、份额、身份全保留），调用方可以稍后重试。
-        if (!graph::ModelTemplateManager::CanRetireModelTemplate(registry, template_id))
+        if (!scene::ModelTemplateManager::CanRetireModelTemplate(registry, template_id))
             return false;
 
         // ② 还有**别的**消费者 ⇒ 同样什么都不动。
@@ -712,9 +712,9 @@ namespace hgl::ecs
         // ECSContext 构造 render_data 时把 this 当世界身份传了进去
         // （src/ecs/core/Context.cpp）。写成同源表达式后，身份口径若被改动，
         // 退休与回收会一起漂移，不会静默留下无人清扫的域（= 永久 pin）。
-        if (!graph::ModelTemplateManager::RetireModelTemplate(
+        if (!scene::ModelTemplateManager::RetireModelTemplate(
                 registry, template_id,
-                graph::MaterialTextureConfigurationRetireEpoch(
+                scene::MaterialTextureConfigurationRetireEpoch(
                     context->RenderData().GetGraphicsSubmitSerial()),
                 context->RenderData().GetWorldIdentity()))
         {

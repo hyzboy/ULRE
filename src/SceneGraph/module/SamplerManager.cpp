@@ -3,7 +3,9 @@
 #include <hgl/log/Log.h>
 #include <cstdint>
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 
 GRAPH_MODULE_CONSTRUCT(SamplerManager)
 {
@@ -128,4 +130,4 @@ void SamplerManager::Release()
     DrainDeferredDestroy();
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

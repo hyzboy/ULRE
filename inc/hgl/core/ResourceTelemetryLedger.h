@@ -150,7 +150,7 @@ namespace hgl
         template<typename Tag, typename Payload>
         struct SafetySourceFor : SafetySource
         {
-            using Store = ResourceControlStore<Tag, Payload>;
+            using Store = hgl::ResourceControlStore<Tag, Payload>;
             WeakPtr<Store> store;
 
             SafetySourceFor(ResourceKind kind, const SharedPtr<Store> &s)
@@ -383,7 +383,7 @@ namespace hgl
          */
         template<typename Tag, typename Payload>
         static void FillRowFromStore(Row &row, const ResourceKind kind,
-                                     const ResourceControlStore<Tag, Payload> &store,
+                                     const hgl::ResourceControlStore<Tag, Payload> &store,
                                      const uint64 bytes_per_slot)
         {
             const auto stats = store.GetStats();

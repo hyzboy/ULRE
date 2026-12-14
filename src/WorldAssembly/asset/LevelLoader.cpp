@@ -1,4 +1,5 @@
 #include <hgl/world/assembly/LevelLoader.h>
+#include <hgl/vk/VkFwd.h>
 #include <hgl/graph/asset/LevelAssetRegistry.h>
 #include <hgl/graph/asset/GeometryAssetRegistry.h>
 #include <hgl/graph/asset/PrimitiveAssetRegistry.h>
@@ -21,10 +22,12 @@
 
 #include <cstring>
 
+#include<hgl/mtl/MtlCompat.h>
+
 DEFINE_LOGGER_MODULE(LevelLoader)
 USE_MODULE_LOGGER(LevelLoader)
 
-namespace hgl::graph
+namespace hgl::world
 {
     namespace
     {
@@ -371,7 +374,7 @@ namespace hgl::graph
             /// 资产表清表/重建后裸指针既不能自证有效也无从核对（rh4-level-refs）。
             GeometryAsset *node_geometry_asset = nullptr;
 
-            const mtl::MaterialRecipe *recipe = nullptr;
+            const ::hgl::mtl::MaterialRecipe *recipe = nullptr;
             if (!uses_primitive_asset)
                 recipe = gc->FindOrLoadMaterialRecipe(node_spec.recipe.c_str());
             if (!uses_primitive_asset && !recipe)

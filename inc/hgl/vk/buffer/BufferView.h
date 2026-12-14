@@ -3,8 +3,9 @@
 #include<hgl/vk/buffer/BufferOwner.h>
 #include<hgl/vk/buffer/BufferAccess.h>
 #include<hgl/core/ResourceBorrow.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 class VulkanDevice;
 
@@ -382,4 +383,6 @@ protected:
     bool HasStaleProof() const { return view_ && !view_->IsOwnerAlive(); }
 };//class BufferViewProof
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

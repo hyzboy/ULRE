@@ -12,8 +12,9 @@
 #include "DebugBridgeJson.h"
 #include<cstring>
 #include<cstdio>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
 namespace
 {
@@ -1063,4 +1064,4 @@ AnsiString FrameDebugger::TraceEntityPipelineJSON(const char *name_or_id,
         {"reason",snap.trace_sample_truncated?"trace_samples_truncated":"entity_not_sampled"}};
     return debug_bridge::DebugJsonToText(unknown);
 }
-}//namespace hgl::graph
+}//namespace hgl::vk

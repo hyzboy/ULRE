@@ -14,8 +14,9 @@
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -53,7 +54,7 @@ private:
     Entity* camera_entity = nullptr;
 
     Geometry* sky_geometry = nullptr;
-    graph::mtl::MaterialRecipe sky_recipe{};
+    ::hgl::mtl::MaterialRecipe sky_recipe{};
     PrimitiveAsset             sky_asset{};
 
 private:
@@ -69,7 +70,7 @@ private:
         if (!sky_geometry)
             return false;
 
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/SkyCubeSphere.Unlit");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/SkyCubeSphere.Unlit");
         if (!loaded_recipe)
             return false;
         sky_recipe = *loaded_recipe;

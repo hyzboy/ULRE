@@ -1,8 +1,9 @@
 #pragma once
 
 #include<hgl/vk/VK.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph
+namespace hgl::vk
 {
     class VulkanCmdBuffer;
     class RenderCmdBuffer;
@@ -98,4 +99,6 @@ namespace hgl::graph
     private:
         DebugSnapshotGPU()=delete;
     };
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

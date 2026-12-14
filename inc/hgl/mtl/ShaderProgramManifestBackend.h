@@ -11,11 +11,13 @@
  */
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/CoreType.h>
 #include <hgl/mtl/ShaderProgramManifest.h>
 #include <hgl/mtl/contract/ShaderGenProfileTargetVersion.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     class ShaderArtifactStore;
     struct ShaderProgramBuildBackend;
@@ -35,4 +37,4 @@ namespace hgl::graph::mtl
 
     /// 已装载清单条目数（诊断/回归门用）；未装载返回 0。
     uint32 GetShaderProgramManifestEntryCount();
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

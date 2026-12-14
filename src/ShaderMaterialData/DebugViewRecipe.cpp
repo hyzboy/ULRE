@@ -4,7 +4,9 @@
 #include<hgl/log/Log.h>
 #include<cstring>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     const char *GetDebugViewModeName(const DebugViewMode mode) noexcept
     {
@@ -143,4 +145,4 @@ namespace hgl::graph::mtl
         NormalizeRecipe(out_recipe);
         return true;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

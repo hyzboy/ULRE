@@ -13,12 +13,12 @@
 #include <cstring>
 
 using namespace hgl::asset;
-using namespace hgl::graph::modelpack;
+using namespace hgl::scene::modelpack;
 
 DEFINE_LOGGER_MODULE(ModelPlan)
 USE_MODULE_LOGGER(ModelPlan)
 
-namespace hgl::graph
+namespace hgl::scene
 {
     namespace
     {
@@ -584,4 +584,4 @@ namespace hgl::graph
                      task.ref_count);
         }
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

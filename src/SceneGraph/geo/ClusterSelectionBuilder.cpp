@@ -1,6 +1,6 @@
 #include<hgl/graph/geo/ClusterSelectionBuilder.h>
 
-namespace hgl::graph{
+namespace hgl::scene{
 
 namespace
 {
@@ -171,4 +171,4 @@ bool FinalizeClusterSelectionHeader(ssbo::ClusterSelectionHeader &header,
     return true;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

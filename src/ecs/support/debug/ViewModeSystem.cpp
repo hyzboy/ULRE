@@ -5,11 +5,13 @@
 #include <hgl/io/event/KeyboardEvent.h>
 #include <hgl/log/Log.h>
 
+#include<hgl/mtl/MtlCompat.h>
+
 namespace hgl::ecs
 {
     namespace
     {
-        using graph::mtl::DebugViewMode;
+        using ::hgl::mtl::DebugViewMode;
 
         struct AltDigitBinding
         {
@@ -69,7 +71,7 @@ namespace hgl::ecs
         }
 
         constexpr uint32 kBoundModeMask = BoundModeMask();
-        constexpr uint32 kAllModeMask = (1u << graph::mtl::DebugViewModeCount) - 1u;
+        constexpr uint32 kAllModeMask = (1u << ::hgl::mtl::DebugViewModeCount) - 1u;
 
         static_assert(kAltBindingCount == ViewModeSystem::kAltDigitCount,
                       "Alt+数字 键位表必须覆盖主键盘 0-9");
@@ -91,7 +93,7 @@ namespace hgl::ecs
         }
     }
 
-    graph::mtl::DebugViewMode ViewModeSystem::ModeForAltDigit(uint32 digit)
+    ::hgl::mtl::DebugViewMode ViewModeSystem::ModeForAltDigit(uint32 digit)
     {
         for (const AltDigitBinding &binding : kAltBindings)
         {
@@ -99,7 +101,7 @@ namespace hgl::ecs
                 return binding.mode;
         }
 
-        return graph::mtl::DebugViewMode::Off;
+        return ::hgl::mtl::DebugViewMode::Off;
     }
 
     ViewModeSystem::ViewModeSystem()
@@ -155,7 +157,7 @@ namespace hgl::ecs
         {
             LogInfo(u8"Alt+%d pressed: Switched ViewMode to %s",
                     static_cast<int>(binding.digit),
-                    graph::mtl::GetDebugViewModeName(binding.mode));
+                    ::hgl::mtl::GetDebugViewModeName(binding.mode));
         }
     }
 }

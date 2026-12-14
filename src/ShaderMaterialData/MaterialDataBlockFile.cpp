@@ -11,7 +11,9 @@
 
 #include <cstring>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     namespace
     {
@@ -70,13 +72,13 @@ namespace hgl::graph::mtl
             key = AnsiString(last_dot + 1);
         }
 
-        uint32 RowBytesFor(const GlobalSSBOType type) noexcept
+        uint32 RowBytesFor(const ::hgl::scene::GlobalSSBOType type) noexcept
         {
             return GetGlobalSSBOTypeStructStride(type);
         }
 
         /// 该类型是不是「材质内容行」（四种表面数据行之一）。
-        bool IsContentRowType(const GlobalSSBOType type) noexcept
+        bool IsContentRowType(const ::hgl::scene::GlobalSSBOType type) noexcept
         {
             return RowBytesFor(type) > 0;
         }
@@ -87,27 +89,27 @@ namespace hgl::graph::mtl
         /// 偏移（那是 AssetGen 的唯一真源），只回答「这个键对这类行有没有意义」。
         /// 给 `PBRSurface` 的块写 `trans_color` 是明确的错误，不能静默忽略 ——
         /// 静默忽略会让「我明明写了却没有任何效果」变成最难查的一类问题。
-        bool KeyAllowedForTarget(const GlobalSSBOType type, const char *key) noexcept
+        bool KeyAllowedForTarget(const ::hgl::scene::GlobalSSBOType type, const char *key) noexcept
         {
             if (!key || !key[0])
                 return false;
 
             switch (type)
             {
-            case GlobalSSBOType::PBRSurface:
+            case ::hgl::scene::GlobalSSBOType::PBRSurface:
                 return strcmp(key, "base_color") == 0
                     || strcmp(key, "metallic") == 0
                     || strcmp(key, "roughness") == 0
                     || strcmp(key, "normal_scale") == 0
                     || strcmp(key, "fresnel") == 0;
 
-            case GlobalSSBOType::EmissiveSurface:
+            case ::hgl::scene::GlobalSSBOType::EmissiveSurface:
                 return strcmp(key, "color") == 0;
 
-            case GlobalSSBOType::TransmissionSurface:
+            case ::hgl::scene::GlobalSSBOType::TransmissionSurface:
                 return strcmp(key, "trans_color") == 0;
 
-            case GlobalSSBOType::PBRAdvancedSurface:
+            case ::hgl::scene::GlobalSSBOType::PBRAdvancedSurface:
                 return strcmp(key, "base_color") == 0
                     || strcmp(key, "metallic") == 0
                     || strcmp(key, "roughness") == 0
@@ -128,14 +130,14 @@ namespace hgl::graph::mtl
 
         /// 授权行 → 物理行（逐字节等于 `MaterialDataRows.h` 的结构体）。
         bool PackRow(const MaterialDataRowSpec &src,
-                     const GlobalSSBOType type,
+                     const ::hgl::scene::GlobalSSBOType type,
                      uint8 *dst) noexcept
         {
             switch (type)
             {
-            case GlobalSSBOType::PBRSurface:
+            case ::hgl::scene::GlobalSSBOType::PBRSurface:
             {
-                ssbo::PBRSurfaceRow row;
+                ::hgl::scene::ssbo::PBRSurfaceRow row;
                 row.base_color   = src.base_color;
                 row.metallic     = src.metallic;
                 row.roughness    = src.roughness;
@@ -144,23 +146,23 @@ namespace hgl::graph::mtl
                 memcpy(dst, &row, sizeof(row));
                 return true;
             }
-            case GlobalSSBOType::EmissiveSurface:
+            case ::hgl::scene::GlobalSSBOType::EmissiveSurface:
             {
-                ssbo::EmissiveSurfaceRow row;
+                ::hgl::scene::ssbo::EmissiveSurfaceRow row;
                 row.color = src.color;
                 memcpy(dst, &row, sizeof(row));
                 return true;
             }
-            case GlobalSSBOType::TransmissionSurface:
+            case ::hgl::scene::GlobalSSBOType::TransmissionSurface:
             {
-                ssbo::TransmissionSurfaceRow row{};
+                ::hgl::scene::ssbo::TransmissionSurfaceRow row{};
                 row.trans_color = src.trans_color.packUnorm4x8();
                 memcpy(dst, &row, sizeof(row));
                 return true;
             }
-            case GlobalSSBOType::PBRAdvancedSurface:
+            case ::hgl::scene::GlobalSSBOType::PBRAdvancedSurface:
             {
-                ssbo::PBRAdvancedSurfaceRow row;
+                ::hgl::scene::ssbo::PBRAdvancedSurfaceRow row;
                 row.base_color          = src.base_color;
                 row.metallic            = src.metallic;
                 row.roughness           = src.roughness;
@@ -184,7 +186,7 @@ namespace hgl::graph::mtl
         /// 严格键校验：schema 层（`Class_MaterialDataBlockSpec`）之后逐行再过一遍
         /// 「本 target 认不认这个键」。
         bool ValidateRowKeysForTarget(const hgl::serialize::Value &root,
-                                      const GlobalSSBOType type,
+                                      const ::hgl::scene::GlobalSSBOType type,
                                       ParseErrorContext &error)
         {
             const hgl::serialize::Value *rows = root.FindFieldExact("rows");
@@ -602,13 +604,13 @@ namespace hgl::graph::mtl
         }
 
         const uint32 row_type = data[6];
-        if (row_type >= GlobalSSBOTypeCount)
+        if (row_type >= ::hgl::scene::GlobalSSBOTypeCount)
         {
             out_error = "块头 row_type 越界";
             return false;
         }
 
-        const auto type = static_cast<GlobalSSBOType>(row_type);
+        const auto type = static_cast<::hgl::scene::GlobalSSBOType>(row_type);
         if (!IsContentRowType(type))
         {
             out_error = "块头 row_type 不是材质内容行";
@@ -671,4 +673,4 @@ namespace hgl::graph::mtl
         out_block.payload   = std::move(payload);
         return true;
     }
-}//namespace hgl::graph::mtl
+}//namespace hgl::mtl

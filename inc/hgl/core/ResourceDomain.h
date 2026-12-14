@@ -38,6 +38,8 @@
 #include <hgl/sync/Atomic.h>
 #include <hgl/sync/Mutex.h>
 
+#include<hgl/vk/VkFwd.h>
+
 namespace hgl
 {
     /// 域身份。0 = 无效；有效值单调递增、永不复用。

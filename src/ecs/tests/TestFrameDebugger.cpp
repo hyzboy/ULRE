@@ -7,39 +7,41 @@
 #include<hgl/time/Time.h>
 #include<cstring>
 
+
+
 namespace
 {
-    class EmptyTarget final : public hgl::graph::IRenderTarget
+    class EmptyTarget final : public hgl::vk::IRenderTarget
     {
     public:
         EmptyTarget():IRenderTarget(nullptr,VkExtent2D{1,1}){}
         uint32_t GetColorCount() override { return 1; }
         bool hasDepth() override { return false; }
-        hgl::graph::Framebuffer *GetFramebuffer() override { return nullptr; }
-        hgl::graph::RenderPass *GetRenderPass() override { return nullptr; }
-        hgl::graph::Texture2D *GetColorTexture(int) override { return nullptr; }
-        hgl::graph::Texture2D *GetDepthTexture() override { return nullptr; }
-        hgl::graph::DeviceQueue *GetQueue() override { return nullptr; }
-        hgl::graph::RenderCmdBuffer *GetRenderCmdBuffer() override { return nullptr; }
-        bool Submit(const hgl::graph::SemaphoreSubmit *,uint32_t) override { return false; }
+        hgl::vk::Framebuffer *GetFramebuffer() override { return nullptr; }
+        hgl::vk::RenderPass *GetRenderPass() override { return nullptr; }
+        hgl::vk::Texture2D *GetColorTexture(int) override { return nullptr; }
+        hgl::vk::Texture2D *GetDepthTexture() override { return nullptr; }
+        hgl::vk::DeviceQueue *GetQueue() override { return nullptr; }
+        hgl::vk::RenderCmdBuffer *GetRenderCmdBuffer() override { return nullptr; }
+        bool Submit(const hgl::vk::SemaphoreSubmit *,uint32_t) override { return false; }
         bool WaitQueue() override { return false; }
         bool WaitFence() override { return false; }
-        hgl::graph::RenderCmdBuffer *BeginRender() override { return nullptr; }
+        hgl::vk::RenderCmdBuffer *BeginRender() override { return nullptr; }
         void EndRender() override {}
     };
 }
 
 int main()
 {
-    using hgl::graph::FrameDebugger;
-    using hgl::graph::RenderHealthLedger;
+    using hgl::vk::FrameDebugger;
+    using hgl::vk::RenderHealthLedger;
 
     RenderHealthLedger::Clear();
     const hgl::AnsiString health_unavailable=RenderHealthLedger::GetStatusJSON();
     if(!::strstr(health_unavailable.c_str(),"\"coverage\":\"unavailable\"")
        || !::strstr(health_unavailable.c_str(),"no_registered_production_alert_producer"))
         return 9;
-    RenderHealthLedger::Add(hgl::graph::RenderHealthSeverity::Warning,
+    RenderHealthLedger::Add(hgl::vk::RenderHealthSeverity::Warning,
                             "Texture\"Manager","missing\\texture");
     const hgl::AnsiString escaped=RenderHealthLedger::GetStatusJSON();
     if(!::strstr(escaped.c_str(),"Texture\\\"Manager")
@@ -81,7 +83,7 @@ int main()
         GLogError(u8"Latest failure did not identify the new capture");
         return 1;
     }
-    using hgl::graph::DebugCaptureQueue;
+    using hgl::vk::DebugCaptureQueue;
     if(!DebugCaptureQueue::SupportsFormat(VK_FORMAT_R8G8B8A8_UNORM,DebugCaptureQueue::Attachment::Color)
        || !DebugCaptureQueue::SupportsFormat(VK_FORMAT_R32G32B32A32_UINT,DebugCaptureQueue::Attachment::Color)
        || !DebugCaptureQueue::SupportsFormat(VK_FORMAT_D32_SFLOAT,DebugCaptureQueue::Attachment::Depth)

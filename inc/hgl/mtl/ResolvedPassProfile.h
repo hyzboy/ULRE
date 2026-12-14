@@ -1,9 +1,11 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/PassProfile.h>
 #include <hgl/mtl/ShaderCodeResourceManifest.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     // Immutable composition identity. A composer consumes this resolved form,
     // rather than independently reinterpreting Definition module paths.

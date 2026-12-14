@@ -3,7 +3,7 @@
 
 namespace hgl::ecs
 {
-    void FrameLaneWaitSet::SetSubmitWaits(const graph::SemaphoreSubmit *waits, const uint32_t count)
+    void FrameLaneWaitSet::SetSubmitWaits(const vk::SemaphoreSubmit *waits, const uint32_t count)
     {
         submit_wait_count = 0;
 
@@ -12,7 +12,7 @@ namespace hgl::ecs
                 submit_waits[submit_wait_count++] = waits[i];
     }
 
-    void FrameLaneWaitSet::AddFrameLaneWait(graph::Semaphore *lane, const uint64_t value)
+    void FrameLaneWaitSet::AddFrameLaneWait(vk::Semaphore *lane, const uint64_t value)
     {
         if (!lane || value == 0)
             return;
@@ -25,7 +25,7 @@ namespace hgl::ecs
             return;
         }
 
-        frame_lane_waits[frame_lane_wait_count++] = graph::SemaphoreSubmit::Wait(lane, value);
+        frame_lane_waits[frame_lane_wait_count++] = vk::SemaphoreSubmit::Wait(lane, value);
     }
 
     void FrameLaneWaitSet::SetSubmitWaitsFromFrameLanes()
@@ -33,7 +33,7 @@ namespace hgl::ecs
         SetSubmitWaits(frame_lane_waits, frame_lane_wait_count);
     }
 
-    const graph::SemaphoreSubmit *FrameLaneWaitSet::TakeSubmitWaits(uint32_t &count, const bool is_main_frame)
+    const vk::SemaphoreSubmit *FrameLaneWaitSet::TakeSubmitWaits(uint32_t &count, const bool is_main_frame)
     {
         count = submit_wait_count;
         submit_wait_count = 0;

@@ -18,7 +18,7 @@
 
 using namespace hgl;
 using namespace hgl::ecs;
-using namespace hgl::graph;
+using namespace hgl::scene;
 
 class Hierarchy2DShowcaseApp:public WorkObject
 {
@@ -61,7 +61,7 @@ private:
         tc->SetText(content);
         tc->SetFontSource(font.Get());
 
-        hgl::graph::layout::CharStyle cs{};
+        hgl::scene::layout::CharStyle cs{};
         cs.text_color = color;
         tc->SetCharStyle(cs);
 

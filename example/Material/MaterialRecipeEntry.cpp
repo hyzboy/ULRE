@@ -41,8 +41,9 @@
 #include<memory>
 #include<cstring>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -74,8 +75,8 @@ private:
     Entity *      camera_entity  =nullptr;
 
     Geometry *            geometry = nullptr;
-    graph::GlobalSSBOBinding material_data_ssbo_accessor{};
-    graph::mtl::MaterialRecipe cube_recipe{};
+    scene::GlobalSSBOBinding material_data_ssbo_accessor{};
+    ::hgl::mtl::MaterialRecipe cube_recipe{};
     PrimitiveAsset             cube_asset{};
 
 private:
@@ -125,7 +126,7 @@ private:
 
         auto primitive_comp = cube_entity->GetContextAs<hgl::ecs::ECSContext>()->GetOrCreateGeometryData(cube_entity);
         hgl::ecs::MaterialData *material_data_comp = cube_entity->GetContextAs<hgl::ecs::ECSContext>()->RenderData().GetOrCreateMaterialData(cube_entity);
-        const mtl::MaterialRecipe *loaded_recipe =
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe =
             GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Material/Phase2.MaterialRecipeEntry.Cube");
         if (!loaded_recipe)
             return false;

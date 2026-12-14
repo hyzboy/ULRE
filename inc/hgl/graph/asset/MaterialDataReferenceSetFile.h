@@ -1,9 +1,11 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/asset/MaterialDataReferenceSet.h>
 #include <hgl/type/ValueArray.h>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     bool ValidateMaterialDataReferenceSet(const MaterialDataReferenceSet &set, AnsiString &error);
     bool EncodeMaterialDataReferenceSet(const MaterialDataReferenceSet &set,

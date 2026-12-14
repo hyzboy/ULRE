@@ -1,11 +1,13 @@
 #pragma once
 
+#include<hgl/graph/SceneCompat.h>
+
 #include <hgl/graph/ssbo/ClusterRows.h>
 #include <hgl/graph/ssbo/MeshletRows.h>
 #include <hgl/type/ValueArray.h>
 #include <cstdint>
 
-namespace hgl::graph
+namespace hgl::scene
 {
     /**
     * Cluster DAG（Meshlet LOD）的 CPU 侧全量数据，来自 Geometry v2 的 cluster_* 段。

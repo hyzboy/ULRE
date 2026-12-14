@@ -1,13 +1,15 @@
 #pragma once
 
-namespace hgl::graph::mtl {}
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl {}
 
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/mtl/CanonicalShaderContract.h>
 #include <hgl/mtl/PassProfile.h>
 #include <string>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     enum class MaterialCoverageMode : uint8
     {

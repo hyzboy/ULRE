@@ -5,7 +5,9 @@
 #include<hgl/graph/geo/GeometryVertexFormat.h>
 #include<hgl/vk/VKFormat.h>
 
-namespace hgl::graph{
+
+
+namespace hgl::scene{
 GeometryDataBuffer::GeometryDataBuffer(const uint32_t c,IndexBuffer *ib,VertexDataManager *_vdm,
                                        BufferHandle _ibo_handle)
 {
@@ -196,4 +198,4 @@ bool Primitive::SetDrawRange(int32_t vertex_offset,uint32_t first_index,uint32_t
     return true;
 }
 
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -39,7 +39,9 @@
 #include <hgl/type/UnorderedMap.h>
 #include <hgl/utf.h>
 
-namespace hgl::graph::mtl
+#include<hgl/mtl/MtlCompat.h>
+
+namespace hgl::mtl
 {
     // thread_local：并发装配时各线程读回各自的失败原因；getter 返回的引用
     // 不会指向被其它线程改写中的缓冲。

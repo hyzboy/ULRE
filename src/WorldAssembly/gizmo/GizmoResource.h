@@ -1,23 +1,13 @@
 ﻿#pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include"GizmoInternal.h"
+#include <hgl/vk/VkFwd.h>
 #include<hgl/color/Color.h>
 
-namespace hgl::graph{
+namespace hgl::world{
 
-class GeometryCreater;
-
-constexpr const COLOR gizmo_color[size_t(GizmoColor::RANGE_SIZE)]=
-{
-    COLOR::MozillaCharcoal,         ///<黑色
-    COLOR::AntiqueWhite,            ///<白色
-
-    COLOR::BlenderAxisRed,
-    COLOR::BlenderAxisGreen,
-    COLOR::BlenderAxisBlue,
-
-    COLOR::GoldenYellow,
-};
 
 constexpr const float GIZMO_ARROW_LENGTH        =10.0f;                                                                 ///<箭头整体长度
 constexpr const float GIZMO_CENTER_SPHERE_RADIUS=1.0f;                                                                  ///<中心球半径
@@ -36,11 +26,10 @@ constexpr const float GIZMO_TWO_AXIS_OFFSET     =5.0F;                          
 
 constexpr const float GIZMO_FIXED_PIXEL_DIAMETER=320.0f;                                                                ///<Gizmo目标像素直径(固定屏幕尺寸)
 
-struct GlobalSSBOBinding;
 
 const PrimitiveAsset *GetGizmoMeshAsset(const GizmoShape &shape);
-const mtl::MaterialRecipe *GetGizmoRecipe3D();
-const mtl::MaterialRecipe *GetGizmoRecipe3D(const GizmoColor &color);
+const ::hgl::mtl::MaterialRecipe *GetGizmoRecipe3D();
+const ::hgl::mtl::MaterialRecipe *GetGizmoRecipe3D(const GizmoColor &color);
 const GlobalSSBOBinding *GetGizmoColorBinding(const GizmoColor &color);
 
-}//namespace hgl::graph
+}//namespace hgl::world

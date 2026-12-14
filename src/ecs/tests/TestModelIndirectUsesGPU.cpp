@@ -57,8 +57,10 @@
 
 #include <cstdint>
 
+
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using hgl::ecs::MaterialBatch;
 using hgl::ecs::PipelineMaterialRenderer;
 using hgl::ecs::ShaderProgramPipelineKey;

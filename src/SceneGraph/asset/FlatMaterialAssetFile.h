@@ -7,7 +7,7 @@
 #include <hgl/type/Smart.h>
 #include <hgl/type/ValueArray.h>
 
-namespace hgl::graph::detail
+namespace hgl::scene::detail
 {
     constexpr int64 MaterialAssetMaximumFileSize = 64 * 1024 * 1024;
 

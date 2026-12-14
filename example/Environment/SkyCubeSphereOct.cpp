@@ -14,8 +14,9 @@
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
 
+
 using namespace hgl;
-using namespace hgl::graph;
+using namespace hgl::scene;
 using namespace hgl::ecs;
 
 namespace
@@ -52,7 +53,7 @@ private:
     Entity* camera_entity = nullptr;
 
     Geometry* ball_geometry = nullptr;
-    graph::mtl::MaterialRecipe ball_recipe{};
+    ::hgl::mtl::MaterialRecipe ball_recipe{};
     PrimitiveAsset             ball_asset{};
 
 private:
@@ -68,7 +69,7 @@ private:
         if (!ball_geometry)
             return false;
 
-        const mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/SkyCubeSphereOct.Unlit");
+        const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe("rcp:pack(ShaderLibrary):asset/recipe/Examples/Environment/SkyCubeSphereOct.Unlit");
         if (!loaded_recipe)
             return false;
         ball_recipe = *loaded_recipe;

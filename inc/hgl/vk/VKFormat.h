@@ -2,8 +2,9 @@
 
 #include<vulkan/vulkan.h>
 #include<hgl/common/VertexAttribDef.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 #define PF_UNDEFINED   VK_FORMAT_UNDEFINED
 
@@ -641,4 +642,6 @@ struct VulkanColorSpace
 
 const VulkanColorSpace *GetVulkanColorSpace(const VkColorSpaceKHR &cs);
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

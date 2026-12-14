@@ -12,7 +12,7 @@ int main()
     if (!CullDiagnosticComparator::ParseFaultName(
             hgl::AnsiString("wrong_z_comparison"), parsed_mask)
         || parsed_mask
-            != hgl::graph::kModelExpansionFlagFaultWrongZComparison
+            != hgl::scene::kModelExpansionFlagFaultWrongZComparison
         || !CullDiagnosticComparator::ValidateFaultMask(parsed_mask)
         || CullDiagnosticComparator::ParseFaultName(
             hgl::AnsiString("unknown_fault"), parsed_mask))
@@ -23,11 +23,11 @@ int main()
     if (!CullDiagnosticComparator::ParseFaultName(
             hgl::AnsiString("wrong_world_transform"), parsed_mask)
         || parsed_mask
-            != hgl::graph::kModelExpansionFlagFaultWrongWorldTransform
+            != hgl::scene::kModelExpansionFlagFaultWrongWorldTransform
         || !CullDiagnosticComparator::ParseFaultName(
             hgl::AnsiString("wrong_identity"), parsed_mask)
         || parsed_mask
-            != hgl::graph::kModelExpansionFlagFaultWrongIdentity)
+            != hgl::scene::kModelExpansionFlagFaultWrongIdentity)
     {
         GLogError(u8"Cull diagnostic transform/identity fault parsing failed");
         return 12;
@@ -37,8 +37,8 @@ int main()
     if (!CullDiagnosticComparator::ParseFaultList(
             hgl::AnsiString(" wrong_z_comparison , force_mip0 "), list_mask)
         || list_mask
-            != (hgl::graph::kModelExpansionFlagFaultWrongZComparison
-                | hgl::graph::kModelExpansionFlagFaultForceMip0))
+            != (hgl::scene::kModelExpansionFlagFaultWrongZComparison
+                | hgl::scene::kModelExpansionFlagFaultForceMip0))
     {
         GLogError(u8"Cull diagnostic fault list parsing failed");
         return 13;
@@ -46,8 +46,8 @@ int main()
     if (!CullDiagnosticComparator::ParseFaultList(
             hgl::AnsiString("shrink_bounds|wrong_identity"), list_mask)
         || list_mask
-            != (hgl::graph::kModelExpansionFlagFaultShrinkBounds
-                | hgl::graph::kModelExpansionFlagFaultWrongIdentity)
+            != (hgl::scene::kModelExpansionFlagFaultShrinkBounds
+                | hgl::scene::kModelExpansionFlagFaultWrongIdentity)
         || !CullDiagnosticComparator::ParseFaultList(
             hgl::AnsiString("none"), list_mask)
         || list_mask != 0u)

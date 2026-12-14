@@ -8,8 +8,9 @@
 #include<hgl/common/RenderOptions.h>
 #include<hgl/sync/Atomic.h>
 #include<hgl/log/Log.h>
+#include<hgl/vk/VkCompatGraphTypes.h>
 
-namespace hgl::graph{
+namespace hgl::vk{
 
 /**
  * 离屏渲染目标的设备侧资源集合。
@@ -196,4 +197,6 @@ protected: // R3-C 事务推进（只在 BeginRender/EndRender/Submit*/Clear 内
 
 };//struct RenderTargetData
 
-}//namespace hgl::graph
+}//namespace hgl::vk
+
+#include<hgl/vk/VkCompat.h>

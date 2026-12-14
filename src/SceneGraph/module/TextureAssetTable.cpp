@@ -9,7 +9,9 @@
 #include<hgl/asset/LoadedFile.h>
 #include<hgl/log/Log.h>
 
-namespace hgl::graph
+
+
+namespace hgl::scene
 {
     void TextureAssetTable::ReleaseAll()
     {
@@ -812,4 +814,4 @@ namespace hgl::graph
 
         return(count);
     }
-}//namespace hgl::graph
+}//namespace hgl::scene

@@ -1,10 +1,12 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/common/ShaderStageDef.h>
 #include <hgl/type/String.h>
 #include <hgl/util/hash/FNV1a.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     class GlslModuleRegistry;
     // 仅作指针参数使用；完整定义见 ShaderCodeResourceManifest.h。

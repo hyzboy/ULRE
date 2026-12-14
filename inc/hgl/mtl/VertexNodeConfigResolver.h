@@ -1,10 +1,12 @@
 #pragma once
 
+#include<hgl/mtl/MtlCompat.h>
+
 #include <hgl/mtl/VertexShaderNodeConfig.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <hgl/log/Log.h>
 
-namespace hgl::graph::mtl
+namespace hgl::mtl
 {
     /// Pure-static utility for resolving GLSL vertex stage module paths
     /// and querying transform properties from a VertexShaderNodeConfig.

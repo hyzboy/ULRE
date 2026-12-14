@@ -3,9 +3,9 @@
 /**
  * 管线用途登记门（c03-pipeline-use-registration）。
  *
- * 为什么需要单独一个门：`Pipeline` 不持自身句柄，`VKCommandBuffer::BindPipeline`
+ * 为什么需要单独一个门：`vk::Pipeline` 不持自身句柄，`VKCommandBuffer::BindPipeline`
  * 也拿不到管理器，所以「这条管线被哪次绘制读」只能在**已经持有 `PipelineHandle`
- * 的调用点**登记。图形的句柄归各自 `RenderPass`（`HandleOfPipeline`），compute 的
+ * 的调用点**登记。图形的句柄归各自 `vk::RenderPass`（`HandleOfPipeline`），compute 的
  * 句柄归 `ShaderProgramManager`（`HandleOfComputePipeline`）。
  *
  * 登记失败（身份不可用 / 集合不在录制态 / 容量耗尽）必须让调用方**放弃本次绘制**：
@@ -22,9 +22,9 @@ namespace hgl::ecs::detail
 {
     /// 登记一条管线本体身份的 Read 用途；返回 false ⇒ 调用方必须放弃本次绘制/派发。
     ///
-    /// 取 `VulkanCmdBuffer` 而不是 `RenderCmdBuffer`：图形与 compute 的绑定点都派生自它，
+    /// 取 `vk::VulkanCmdBuffer` 而不是 `RenderCmdBuffer`：图形与 compute 的绑定点都派生自它，
     /// 用途登记本身只依赖基类的 `RecordResourceUse`。
-    inline bool RecordPipelineReadUse(graph::VulkanCmdBuffer *cmd,
+    inline bool RecordPipelineReadUse(vk::VulkanCmdBuffer *cmd,
                                       const PipelineHandle &handle,
                                       const char *what)
     {
@@ -38,20 +38,20 @@ namespace hgl::ecs::detail
             return false;
         }
 
-        const graph::ResourceIdentity identity = graph::MakeResourceIdentity(handle);
+        const ResourceIdentity identity = scene::MakeResourceIdentity(handle);
 
-        if (!graph::IsUsableResourceIdentity(identity))
+        if (!scene::IsUsableResourceIdentity(identity))
         {
             GLogError("[PipelineUse] %s 本体身份不可用，放弃本次绘制",
                       what ? what : "pipeline");
             return false;
         }
 
-        graph::ResourceLease lease;
-        const graph::FrameDiag diag =
-            cmd->RecordResourceUse(identity, graph::ResourceUsage::Read, lease);
+        vk::ResourceLease lease;
+        const vk::FrameDiag diag =
+            cmd->RecordResourceUse(identity, vk::ResourceUsage::Read, lease);
 
-        if (!diag.Ok() && diag.status != graph::FrameSubmitStatus::Already)
+        if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)
         {
             GLogError("[PipelineUse] %s 用途登记被拒(%s)，放弃本次绘制",
                       what ? what : "pipeline",
