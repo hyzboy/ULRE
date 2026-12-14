@@ -1936,12 +1936,12 @@ void TestLineDrawUseEvidenceContract()
 
     // ① VAB 有对象却拿不到本体身份 ⇒ 必须失败，不能 continue 静默跳过。
     Check(SegmentContains(common_src,
-                          "if (!scene::IsUsableResourceIdentity(key))",
+                          "if (!vk::IsUsableResourceIdentity(key))",
                           "vk::ResourceLease lease;",
                           "return false;"),
           "L3-2a 无本体身份的 VAB 必须 fail-closed，不得静默跳过（证据缺失=不可画）");
     Check(!SegmentContains(common_src,
-                           "if (!scene::IsUsableResourceIdentity(key))",
+                           "if (!vk::IsUsableResourceIdentity(key))",
                            "vk::ResourceLease lease;",
                            "continue;"),
           "L3-2a 不得保留「查不到身份就 continue」的老行为");

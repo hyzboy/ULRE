@@ -54,7 +54,7 @@ namespace hgl::vk
             uint32_t member_index=0;
             uint64_t frame_token=0;
             VulkanCmdBuffer *cmd=nullptr;
-            hgl::scene::BufferAutoDelete<DeviceBuffer> staging;
+            hgl::vk::BufferAutoDelete<DeviceBuffer> staging;
             uint64_t staging_bytes=0;
             DeviceQueue *queue=nullptr;
             SubmissionTracker *tracker=nullptr;

@@ -152,7 +152,7 @@ private:
     std::unique_ptr<hgl::world::OffscreenWorld> offscreen;
 
     RenderContext *render_context = nullptr;
-    graph::EnvProfileID offscreen_env_profile = scene::kEnvProfileDefault;
+    graph::EnvProfileID offscreen_env_profile = graph::kEnvProfileDefault;
 
     Geometry *geometry = nullptr;
     PrimitiveAsset sphere_asset;
@@ -243,7 +243,7 @@ public:
             return LogStageFail("OffscreenPass::Init", "OffscreenWorld::Create failed");
 
         if(s_capture_on_request)
-            if(auto *target=dynamic_cast<scene::OffscreenRenderTarget *>(offscreen->GetRenderTarget()))
+            if(auto *target=dynamic_cast<vk::OffscreenRenderTarget *>(offscreen->GetRenderTarget()))
                 target->EnableManagedDebugCapture();
 
         // RTT 内容会被主场景 Lit 材质再乘一次光照，离屏用高太阳强度 profile 补偿
@@ -387,9 +387,9 @@ public:
             return LogStageFail("OffscreenPass::RenderOffscreenFrame", "offscreen world is null");
 
 #if ULRE_ENABLE_DEBUG_BRIDGE
-        auto *target=dynamic_cast<scene::OffscreenRenderTarget *>(offscreen->GetRenderTarget());
+        auto *target=dynamic_cast<vk::OffscreenRenderTarget *>(offscreen->GetRenderTarget());
         if(s_capture_on_request && getenv("RTTCD_UNSAFE_CAPTURE_TEST") && offscreen->IsContentReady()
-           && target && scene::DebugCaptureQueue::HasQueued(target->GetDebugCaptureTargetID()))
+           && target && vk::DebugCaptureQueue::HasQueued(target->GetDebugCaptureTargetID()))
         {
             ecs::TargetPassRequest request;
             request.target=target;
@@ -452,10 +452,10 @@ private:
     /// [0] = 贴离屏颜色纹理，[1] = 贴离屏深度纹理
     DisplayCube cubes[2];
 #if ULRE_ENABLE_DEBUG_BRIDGE
-    scene::DeviceBuffer *capture_buffer = nullptr;              // 归 BufferManager 持有
-    scene::DeviceBuffer *unavailable_capture_buffer = nullptr;  // 归 BufferManager 持有
-    scene::BufferHandle capture_buffer_handle;
-    scene::BufferHandle unavailable_capture_buffer_handle;
+    vk::DeviceBuffer *capture_buffer = nullptr;              // 归 BufferManager 持有
+    vk::DeviceBuffer *unavailable_capture_buffer = nullptr;  // 归 BufferManager 持有
+    ::hgl::BufferHandle capture_buffer_handle;
+    ::hgl::BufferHandle unavailable_capture_buffer_handle;
     uint64_t capture_buffer_id=0;
     uint64_t unavailable_capture_buffer_id=0;
     uint64_t capture_buffer_frame=0;
@@ -478,38 +478,38 @@ private:
         uint32_t upload[16];
         for(uint32_t &value:upload) value=0xa5a5a5a5u;
         capture_buffer=device->CreateBuffer(
-            scene::ObjectNameBuilder("CaptureFixtureSSBO"),
+            vk::ObjectNameBuilder("CaptureFixtureSSBO"),
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            sizeof(upload),sizeof(upload),upload,scene::BufferAllocPolicy::GPUOnly,scene::SharingMode::Exclusive);
+            sizeof(upload),sizeof(upload),upload,vk::BufferAllocPolicy::GPUOnly,vk::SharingMode::Exclusive);
         if(!capture_buffer)
             return false;
 
         scene::BufferManager *buffers = GetManager<scene::BufferManager>();
-        capture_buffer_handle = buffers ? buffers->RegisterDeviceBuffer(capture_buffer) : scene::BufferHandle();
+        capture_buffer_handle = buffers ? buffers->RegisterDeviceBuffer(capture_buffer) : ::hgl::BufferHandle();
         if(!capture_buffer_handle.IsValid())
             return false;
 
-        capture_buffer_id=scene::DebugCaptureQueue::RegisterBuffer(capture_buffer,"fixture_ssbo");
+        capture_buffer_id=vk::DebugCaptureQueue::RegisterBuffer(capture_buffer,"fixture_ssbo");
         unavailable_capture_buffer=device->CreateBuffer(
-            scene::ObjectNameBuilder("UnavailableFixtureSSBO"),
+            vk::ObjectNameBuilder("UnavailableFixtureSSBO"),
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-            sizeof(upload),sizeof(upload),nullptr,scene::BufferAllocPolicy::GPUOnly,scene::SharingMode::Exclusive);
+            sizeof(upload),sizeof(upload),nullptr,vk::BufferAllocPolicy::GPUOnly,vk::SharingMode::Exclusive);
         if(!unavailable_capture_buffer)
             return false;
 
         unavailable_capture_buffer_handle =
-            buffers ? buffers->RegisterDeviceBuffer(unavailable_capture_buffer) : scene::BufferHandle();
+            buffers ? buffers->RegisterDeviceBuffer(unavailable_capture_buffer) : ::hgl::BufferHandle();
         if(!unavailable_capture_buffer_handle.IsValid())
             return false;
 
-        unavailable_capture_buffer_id=scene::DebugCaptureQueue::RegisterBuffer(
+        unavailable_capture_buffer_id=vk::DebugCaptureQueue::RegisterBuffer(
             unavailable_capture_buffer,"fixture_no_transfer_src");
         return capture_buffer_id && unavailable_capture_buffer_id;
     }
 
     void ProcessCaptureBufferFixture()
     {
-        if(!capture_buffer_id || !scene::DebugCaptureQueue::HasQueued(capture_buffer_id))
+        if(!capture_buffer_id || !vk::DebugCaptureQueue::HasQueued(capture_buffer_id))
             return;
         auto *device=ecs_context->Environment().GetGPUDevice();
         if(getenv("RTTCD_BUFFER_DESTROY_TEST"))
@@ -520,20 +520,20 @@ private:
         }
         if(getenv("RTTCD_BUFFER_FAIL_TEST"))
         {
-            scene::DebugCaptureQueue::ProcessBuffer(capture_buffer_id,capture_buffer,
+            vk::DebugCaptureQueue::ProcessBuffer(capture_buffer_id,capture_buffer,
                                                      0,device->GetGraphicsQueue(),false);
             return;
         }
         if(getenv("RTTCD_BUFFER_QUEUE_TEST"))
         {
-            scene::DebugCaptureQueue::ProcessBuffer(capture_buffer_id,capture_buffer,
+            vk::DebugCaptureQueue::ProcessBuffer(capture_buffer_id,capture_buffer,
                                                      1,VK_NULL_HANDLE,true);
             return;
         }
         const VkQueue graphics_queue=device->GetGraphicsQueue();
-        scene::SubmissionTracker *tracker=device->GetSubmissionTracker();
-        hgl::AutoDelete<scene::TextureCmdBuffer> cmd(
-            device->CreateTextureCommandBuffer(scene::ObjectNameBuilder("CaptureFixtureWrite")));
+        vk::SubmissionTracker *tracker=device->GetSubmissionTracker();
+        hgl::AutoDelete<vk::TextureCmdBuffer> cmd(
+            device->CreateTextureCommandBuffer(vk::ObjectNameBuilder("CaptureFixtureWrite")));
         bool submitted=false;
         if(cmd && cmd->Begin())
         {
@@ -548,13 +548,13 @@ private:
                 submit.commandBufferCount=1;
                 submit.pCommandBuffers=&raw;
                 // R1-4：示例侧的裸提交/排空不进 tracker 记录，但共用同一 VkQueue 同步域
-                submitted=scene::RunRawQueueOp(tracker,graphics_queue,
+                submitted=vk::RunRawQueueOp(tracker,graphics_queue,
                     [graphics_queue,&submit](){ return vkQueueSubmit(graphics_queue,1,&submit,VK_NULL_HANDLE); })==VK_SUCCESS;
             }
         }
-        scene::DebugCaptureQueue::ProcessBuffer(capture_buffer_id,capture_buffer,
+        vk::DebugCaptureQueue::ProcessBuffer(capture_buffer_id,capture_buffer,
                                                  capture_buffer_frame,graphics_queue,submitted);
-        if(submitted && scene::RunRawQueueOp(tracker,graphics_queue,
+        if(submitted && vk::RunRawQueueOp(tracker,graphics_queue,
                 [graphics_queue](){ return vkQueueWaitIdle(graphics_queue); })!=VK_SUCCESS)
             GLogError(u8"[CaptureFixture] queue wait failed");
     }
@@ -730,12 +730,12 @@ public:
             // 先注销捕获登记，再把缓冲交回管理器。
             if (capture_buffer_id)
             {
-                scene::DebugCaptureQueue::UnregisterTarget(capture_buffer_id);
+                vk::DebugCaptureQueue::UnregisterTarget(capture_buffer_id);
                 capture_buffer_id = 0;
             }
             if (unavailable_capture_buffer_id)
             {
-                scene::DebugCaptureQueue::UnregisterTarget(unavailable_capture_buffer_id);
+                vk::DebugCaptureQueue::UnregisterTarget(unavailable_capture_buffer_id);
                 unavailable_capture_buffer_id = 0;
             }
 
@@ -753,7 +753,7 @@ public:
                     io_reason = "capture buffer release rejected";
                     return false;
                 }
-                capture_buffer_handle = scene::BufferHandle();
+                capture_buffer_handle = ::hgl::BufferHandle();
             }
 
             if (unavailable_capture_buffer_handle.IsValid())
@@ -763,7 +763,7 @@ public:
                     io_reason = "unavailable capture buffer release rejected";
                     return false;
                 }
-                unavailable_capture_buffer_handle = scene::BufferHandle();
+                unavailable_capture_buffer_handle = ::hgl::BufferHandle();
             }
 
             capture_buffer            = nullptr;
@@ -783,9 +783,9 @@ public:
     {
 #if ULRE_ENABLE_DEBUG_BRIDGE
         if(capture_buffer_id)
-            scene::DebugCaptureQueue::UnregisterTarget(capture_buffer_id);
+            vk::DebugCaptureQueue::UnregisterTarget(capture_buffer_id);
         if(unavailable_capture_buffer_id)
-            scene::DebugCaptureQueue::UnregisterTarget(unavailable_capture_buffer_id);
+            vk::DebugCaptureQueue::UnregisterTarget(unavailable_capture_buffer_id);
         capture_buffer=nullptr;
         unavailable_capture_buffer=nullptr;
 #endif
@@ -855,9 +855,9 @@ public:
         // 推进，不调 Render() 就没有帧，资源也就永远不会到齐。
 #if ULRE_ENABLE_DEBUG_BRIDGE
         auto *capture_target=offscreen && s_capture_on_request
-            ?dynamic_cast<scene::OffscreenRenderTarget *>(offscreen->GetRenderTarget()):nullptr;
+            ?dynamic_cast<vk::OffscreenRenderTarget *>(offscreen->GetRenderTarget()):nullptr;
         if (offscreen && (!offscreen->IsContentReady()
-            || (capture_target && scene::DebugCaptureQueue::HasQueued(capture_target->GetDebugCaptureTargetID()))))
+            || (capture_target && vk::DebugCaptureQueue::HasQueued(capture_target->GetDebugCaptureTargetID()))))
         {
             offscreen->RenderOffscreenFrame();
         }

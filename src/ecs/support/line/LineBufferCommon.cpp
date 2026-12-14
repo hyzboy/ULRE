@@ -193,7 +193,7 @@ namespace hgl::ecs::detail
 
             // L3-2a：存在 VAB 却拿不到本体身份 = 这条流在退休侧不可见。
             // 静默跳过会让「已声明的顶点流」缺少用途证据，因此按失败处理。
-            if (!scene::IsUsableResourceIdentity(key))
+            if (!vk::IsUsableResourceIdentity(key))
             {
                 GLogError("[LineBuffer] VAB %u 无可用本体身份，放弃本次绘制（用途证据不可缺失）", i);
                 return false;
@@ -221,7 +221,7 @@ namespace hgl::ecs::detail
         if (!cmd)
             return false;
 
-        if (!scene::IsUsableResourceIdentity(identity))
+        if (!vk::IsUsableResourceIdentity(identity))
         {
             GLogError("[LineBuffer] %s 无可用本体身份，放弃本次绘制",
                       what ? what : "buffer");

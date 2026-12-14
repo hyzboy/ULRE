@@ -30,7 +30,7 @@ RenderSystemCore::~RenderSystemCore() {
         // 语义不变：仍是析构时的阻塞静默等待；device 已丢失时 vkDeviceWaitIdle
         // 快速返回 VK_ERROR_DEVICE_LOST（WaitIdleResult 已落设备级丢失位）。
         auto *tracker = gpu_device->GetSubmissionTracker();
-        const VkResult idle = hgl::scene::RunRawQueueOp(tracker,
+        const VkResult idle = hgl::vk::RunRawQueueOp(tracker,
             gpu_device->GetGraphicsQueue(),
             [this]() { return gpu_device->WaitIdleResult(); });
         if (idle != VK_SUCCESS)

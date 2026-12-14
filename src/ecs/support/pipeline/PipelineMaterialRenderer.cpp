@@ -44,7 +44,7 @@ namespace hgl::ecs
             vk::ResourceUseSet &uses=cmd->GetUseSet();
             if(uses.GetState()!=vk::ResourceUseSetState::Recording)
                 return vk::FrameDiag{vk::FrameSubmitStatus::Rejected,
-                                       scene::ResourceUseSetStateName(uses.GetState()),0};
+                                       vk::ResourceUseSetStateName(uses.GetState()),0};
 
             const vk::ResourceIdentity key=owner->GetResourceIdentity();
             vk::ResourceUsage usage;
@@ -246,7 +246,7 @@ namespace hgl::ecs
                 {
                     indirect_use_refused_logged_ = true;
                     GLogWarning(u8"[IndirectMeshDraw] ICB use registration refused, draw skipped: status=%s reason=%s",
-                                scene::FrameSubmitStatusName(use_diag.status), use_diag.reason);
+                                vk::FrameSubmitStatusName(use_diag.status), use_diag.reason);
                 }
 
                 return;
@@ -449,7 +449,7 @@ namespace hgl::ecs
                         model_indirect_use_refused_logged_ = true;
                         GLogWarning(u8"[IndirectMeshDraw] model data use registration refused, batch skipped: count=%u status=%s reason=%s",
                                     model_use_refused,
-                                    scene::FrameSubmitStatusName(model_use_diag.status),
+                                    vk::FrameSubmitStatusName(model_use_diag.status),
                                     model_use_diag.reason);
                     }
 

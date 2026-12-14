@@ -279,7 +279,7 @@ namespace
             OSString root;
             ~RestoreCompilerRoot()
             {
-                hgl::scene::CloseShaderCompiler();
+                hgl::graph::CloseShaderCompiler();
                 const U8String utf8 = ToU8String(root);
                 if (!SetShaderIncludeRoot(reinterpret_cast<const char *>(utf8.c_str())))
                     GLogError(u8"Cannot restore shader include root");
@@ -290,11 +290,11 @@ namespace
             const AnsiString source = AnsiString("#version 460\n#include ") + include
                 + "\nlayout(location=0) out vec4 color;\n"
                   "void main() { color = FixtureValue(); }\n";
-            auto *spv = hgl::scene::CompileShader(
+            auto *spv = hgl::graph::CompileShader(
                 uint32(hgl::graph::ShaderStage::Fragment), source.c_str());
             const bool success = spv != nullptr;
             if (spv)
-                hgl::scene::FreeSPVData(spv);
+                hgl::graph::FreeSPVData(spv);
             return Check(success == expected, include.c_str());
         };
         const AnsiString quoted_shared = "\"shared.glsl\"";
@@ -306,8 +306,8 @@ namespace
         const U8String fixture_utf8 = ToU8String(fixtures.root);
         if (!Check(SetShaderIncludeRoot(
                     reinterpret_cast<const char *>(fixture_utf8.c_str()))
-                && hgl::scene::InitShaderCompiler()
-                && hgl::scene::InitShaderCompiler(),
+                && hgl::graph::InitShaderCompiler()
+                && hgl::graph::InitShaderCompiler(),
                 "initialize root-only compiler idempotently"))
             return false;
         if (!compile("\"common/entry.glsl\"", true)

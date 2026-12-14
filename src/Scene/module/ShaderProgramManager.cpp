@@ -1297,7 +1297,7 @@ VkPipelineLayout ShaderProgramManager::GetOrCreateGlobalPipelineLayout()
     // FS 读 mtl_data_addrs，compute 管线复用同一全局 layout 时按需读全局表地址。
     const VkPushConstantRange root_address_range =
     {
-        VkShaderStageFlags(hgl::scene::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),
+        VkShaderStageFlags(hgl::graph::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),
         0,
         uint32_t(sizeof(hgl::mtl::RootAddresses))
     };

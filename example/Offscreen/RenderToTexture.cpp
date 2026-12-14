@@ -118,7 +118,7 @@ private:
     std::unique_ptr<hgl::world::OffscreenWorld> offscreen;
 
     RenderContext *render_context = nullptr;
-    graph::EnvProfileID offscreen_env_profile = scene::kEnvProfileDefault;
+    graph::EnvProfileID offscreen_env_profile = graph::kEnvProfileDefault;
 
     Geometry *geometry = nullptr;
     PrimitiveAsset sphere_asset;
@@ -566,8 +566,8 @@ public:
             if (auto *ort = offscreen ? offscreen->GetRenderTarget() : nullptr)
             {
                 hgl::ValueArray<uint8_t> px;
-                scene::TextureReadbackInfo oinfo;
-                if (scene::ReadbackColorTarget(ort, px, 0, &oinfo))
+                vk::TextureReadbackInfo oinfo;
+                if (vk::ReadbackColorTarget(ort, px, 0, &oinfo))
                 {
                     uint32_t d = 0;
                     {

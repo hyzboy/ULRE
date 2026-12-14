@@ -733,7 +733,7 @@ namespace hgl::ecs
             if (counters_sync_frame_ == frame)
             {
                 uint32_t counts[kCullOutputStreamCount] = {};
-                if (scene::ReadbackBuffer(draw_count_buffer_, 0, sizeof(counts), counts))
+                if (vk::ReadbackBuffer(draw_count_buffer_, 0, sizeof(counts), counts))
                 {
                     diag.counts_available = true;
                     diag.early_draw_count =
@@ -1339,7 +1339,7 @@ namespace hgl::ecs
             if (!depth_use.Ok())
             {
                 GLogError(u8"[GPUCullSystem] HZB 深度纹理用途登记被拒 status=%s reason=%s",
-                          scene::FrameSubmitStatusName(depth_use.status),
+                          vk::FrameSubmitStatusName(depth_use.status),
                           depth_use.reason ? depth_use.reason : "");
                 return false;
             }
@@ -1945,7 +1945,7 @@ namespace hgl::ecs
 
             device_->WaitIdle();
             CullDiagnosticGPUBufferHeader header;
-            if (!scene::ReadbackBuffer(
+            if (!vk::ReadbackBuffer(
                     cull_diagnostic_buffer_,
                     capture.buffer_offset,
                     sizeof(header),
@@ -1987,7 +1987,7 @@ namespace hgl::ecs
             const VkDeviceSize record_bytes =
                 VkDeviceSize(header.count) * sizeof(CullDiagnosticGPURecord);
             if (record_bytes != 0u
-                && !scene::ReadbackBuffer(
+                && !vk::ReadbackBuffer(
                     cull_diagnostic_buffer_,
                     capture.buffer_offset + sizeof(header),
                     record_bytes,
@@ -3523,7 +3523,7 @@ namespace hgl::ecs
             ValueArray<uint32_t> counters;
             counters.Resize(static_cast<int>(total_counter_bytes / sizeof(uint32_t)));
 
-            if (scene::ReadbackBuffer(batch_counter_buffer_, 0, total_counter_bytes, counters.GetData()))
+            if (vk::ReadbackBuffer(batch_counter_buffer_, 0, total_counter_bytes, counters.GetData()))
             {
                 for (uint32_t s = 0; s < HGL_FRAME_SLOT_TOTAL; ++s)
                 {
@@ -3564,7 +3564,7 @@ namespace hgl::ecs
             // 而 BatchLayoutStaging::Row 必须与 GLSL 逐字段同序同型（字段数受门对拍）⇒ 不加成员函数
             std::vector<BatchLayoutStaging::Row> infos(size_t(kArenaPasses) * kBatchBlockStride);
 
-            if (scene::ReadbackBuffer(batch_info_buffer_, VkDeviceSize(current_slot) * slot_info_bytes,
+            if (vk::ReadbackBuffer(batch_info_buffer_, VkDeviceSize(current_slot) * slot_info_bytes,
                                       slot_info_bytes, infos.data()))
             {
                 for (uint32_t p = 0; p < kArenaPasses; ++p)
@@ -3588,7 +3588,7 @@ namespace hgl::ecs
             ValueArray<uint32_t> tags;
             tags.Resize(kArenaPasses * kMaxVisibleEntities);
 
-            if (scene::ReadbackBuffer(batch_tag_buffer_, VkDeviceSize(current_slot) * slot_tag_bytes,
+            if (vk::ReadbackBuffer(batch_tag_buffer_, VkDeviceSize(current_slot) * slot_tag_bytes,
                                       slot_tag_bytes, tags.GetData()))
             {
                 for (uint32_t p = 0; p < kArenaPasses; ++p)
@@ -3625,7 +3625,7 @@ namespace hgl::ecs
         {
             constexpr uint32_t kDumpCmds = 8;
             VkDrawMeshTasksIndirectCommandEXT cmds[kDumpCmds] = {};
-            if (scene::ReadbackBuffer(device_, buffer_manager_->GetIndirectVkBuffer(indirect_commands_handle_), 0,
+            if (vk::ReadbackBuffer(device_, buffer_manager_->GetIndirectVkBuffer(indirect_commands_handle_), 0,
                                       sizeof(cmds), cmds))
             {
                 for (uint32_t i = 0; i < kDumpCmds; ++i)

@@ -113,7 +113,7 @@ namespace
 
     const char *StatusText(vk::DeviceCloseStatus s)
     {
-        return scene::DeviceCloseStatusName(s);
+        return vk::DeviceCloseStatusName(s);
     }
 
     // P1：真实设备上的显式关闭 + 次序/静默/重入/幂等取证。

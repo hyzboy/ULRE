@@ -357,7 +357,7 @@ namespace hgl::ecs
             if (!cmd)
                 return false;
 
-            if (!scene::IsUsableResourceIdentity(key))
+            if (!vk::IsUsableResourceIdentity(key))
             {
                 GLogError("[TextRenderPipeline] %s 无可用本体身份，放弃本次绘制", what);
                 return false;
@@ -396,7 +396,7 @@ namespace hgl::ecs
             if (!cmd || !texture)
                 return true;
 
-            return RecordTextResourceUse(cmd, scene::MakeAttachmentResourceIdentity(texture), what);
+            return RecordTextResourceUse(cmd, vk::MakeAttachmentResourceIdentity(texture), what);
         }
 
         bool RecordTextDrawUses(vk::RenderCmdBuffer *cmd,

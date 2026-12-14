@@ -492,7 +492,7 @@ int main()
             return 66;
 
         // 7) 过期：翻过 8 帧历史后按旧 capture 分页必须报 capture_expired。
-        for(uint32_t i=0;i<=hgl::scene::kMaxSyncFrames;++i)
+        for(uint32_t i=0;i<=hgl::vk::kMaxSyncFrames;++i)
         {
             SyncTrace::BeginFrame(trace_world,100u+i);
             SyncTrace::EndFrame(SyncSubmitStatus::Submitted);

@@ -262,7 +262,7 @@ private:
         return stats;
     }
 
-    bool DumpCascadeDepth(scene::IRenderTarget *rt, const char *filename,
+    bool DumpCascadeDepth(vk::IRenderTarget *rt, const char *filename,
                           DepthFillStats *out_masked = nullptr,
                           DepthFillStats *out_fallback = nullptr)
     {
@@ -270,9 +270,9 @@ private:
             return false;
 
         hgl::ValueArray<uint8_t> pixels;
-        scene::TextureReadbackInfo info;
+        vk::TextureReadbackInfo info;
 
-        if (!scene::ReadbackDepthTarget(rt, pixels, &info))
+        if (!vk::ReadbackDepthTarget(rt, pixels, &info))
         {
             GLogWarning("[DepthDump] %s 读回失败", filename);
             return false;
@@ -342,16 +342,16 @@ private:
     // 由引擎在渲染结束时同步进纹理跟踪布局，示例不再硬编码布局。
     // 调用点唯一：帧内读回窗口（RequestColorDump 装的钩子）——帧外调会被引擎直接拒绝。
     // 解码 A2B10G10R10 打包通道，再量化为 RGB8 供 D3 逐像素比较与 TGA 可视化。
-    bool DumpColorTarget(scene::IRenderTarget *rt, const char *filename,
+    bool DumpColorTarget(vk::IRenderTarget *rt, const char *filename,
                          hgl::ValueArray<uint8_t> *out_rgb8)
     {
         if (!rt)
             return false;
 
         hgl::ValueArray<uint8_t> pixels;
-        scene::TextureReadbackInfo info;
+        vk::TextureReadbackInfo info;
 
-        if (!scene::ReadbackColorTarget(rt, pixels, 0, &info))
+        if (!vk::ReadbackColorTarget(rt, pixels, 0, &info))
         {
             GLogWarning("[ColorDump] %s 读回失败", filename);
             return false;
@@ -438,10 +438,10 @@ private:
     // 回调里照常走 scene::ReadbackColorTarget（引擎回读会排空图形队列 ⇒ 读到的是本帧画面）。
     // 注意帧号口径：钩子在**本帧**提交窗口内执行，请求发生在 Tick（本帧渲染之前）⇒ 读到的是
     // 本帧渲染结果（旧实现读的是上一帧结果——因为它发生在 Tick，那时本帧还没渲染）。
-    bool RequestColorDump(scene::IRenderTarget *rt, const char *filename,
+    bool RequestColorDump(vk::IRenderTarget *rt, const char *filename,
                           hgl::ValueArray<uint8_t> *out_rgb8)
     {
-        auto *sc_rt = dynamic_cast<scene::SwapchainRenderTarget *>(rt);
+        auto *sc_rt = dynamic_cast<vk::SwapchainRenderTarget *>(rt);
         if (!sc_rt)
         {
             GLogError(u8"[ColorDump] %s 请求失败：主帧渲染目标不是交换链 RT", filename);
@@ -695,7 +695,7 @@ public:
             // 第 45 帧 = 本示例 D1/D3 契约所在的帧 ⇒ readback 必然发生、内容稳定。
             if ((s_digest || s_perframe) && ++s_frame == 45)
             {
-                auto * rt = dynamic_cast<scene::SwapchainRenderTarget *>( ecs_context ? ecs_context->Environment().GetRenderTarget() : nullptr );
+                auto * rt = dynamic_cast<vk::SwapchainRenderTarget *>( ecs_context ? ecs_context->Environment().GetRenderTarget() : nullptr );
                 if (!rt)
                 {
                     printf("[ATSSELF] no swapchain RT\n");

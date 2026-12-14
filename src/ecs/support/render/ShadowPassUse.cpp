@@ -19,11 +19,11 @@ namespace hgl::ecs
         vk::ResourceUseSet &use_set = cmd->GetUseSet();
         if (vk::ResourceUseSetState::Recording != use_set.GetState())
             return vk::FrameDiag{ vk::FrameSubmitStatus::Rejected,
-                                     scene::ResourceUseSetStateName(use_set.GetState()), 0 };
+                                     vk::ResourceUseSetStateName(use_set.GetState()), 0 };
 
         // 出参租约只是槽位值凭据（≠ 完成证明）；用途本身由集合保活，不需要跨帧持有它。
         vk::ResourceLease lease;
-        return cmd->RecordResourceUse(scene::MakeAttachmentResourceIdentity(attachment), usage, lease);
+        return cmd->RecordResourceUse(vk::MakeAttachmentResourceIdentity(attachment), usage, lease);
     }
 
     vk::FrameDiag RecordShadowTargetUses(vk::RenderCmdBuffer *cmd,

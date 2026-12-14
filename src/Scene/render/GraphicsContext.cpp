@@ -1210,8 +1210,8 @@ namespace hgl::scene
         // 提交。这一步与设备是否存在无关 —— 空上下文同样可能有录制中的命令单元，
         // 把它们当成「没有 GPU 就无需处理」会掩盖未收敛的用途。
         {
-            const int64_t recording_units = hgl::scene::UseSetAuditRecording();
-            const int64_t recorded_units  = hgl::scene::UseSetAuditRecorded();
+            const int64_t recording_units = hgl::vk::UseSetAuditRecording();
+            const int64_t recorded_units  = hgl::vk::UseSetAuditRecorded();
 
             if (recording_units != 0 || recorded_units != 0)
             {
@@ -2145,7 +2145,7 @@ namespace hgl::scene
             {
                 bindless_mgr->BindOffsetToCmd(cmd_buf,
                                               layout,
-                                              static_cast<uint32_t>(vk::DescriptorSetType::Bindless),
+                                              static_cast<uint32_t>(graph::DescriptorSetType::Bindless),
                                               bindless_buffer_index,
                                               bind_point);
             }
@@ -2157,7 +2157,7 @@ namespace hgl::scene
             {
                 bindless_mgr->BindToCmd(cmd_buf,
                                         layout,
-                                        static_cast<uint32_t>(vk::DescriptorSetType::Bindless),
+                                        static_cast<uint32_t>(graph::DescriptorSetType::Bindless),
                                         bind_point);
             }
         }

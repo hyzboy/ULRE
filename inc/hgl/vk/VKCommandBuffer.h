@@ -409,7 +409,6 @@ public:
                                && ri->pDepthAttachment->imageLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
     }
 
-    using RenderPassOptions = hgl::scene::RenderPassOptions;
 
     // Dynamic Rendering：直接从 render target 取附件构造 VkRenderingInfo
     // （替代 BeginRenderPass 的 framebuffer 路径——无 render pass/framebuffer 依赖）
@@ -463,11 +462,11 @@ public:
     // 显式 layout 版（pipeline_layout 成员可能未设置——owner_batch 单集绑定分支）
     void PushConstants(VkPipelineLayout layout,const void *data,const uint32_t size)
     {
-        vkCmdPushConstants(cmd_buf,layout,(VkShaderStageFlags)(hgl::scene::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),0,size,data);
+        vkCmdPushConstants(cmd_buf,layout,(VkShaderStageFlags)(hgl::graph::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),0,size,data);
     }
 
-    void PushConstants(const void *data,const uint32_t size)                        {vkCmdPushConstants(cmd_buf,pipeline_layout,(VkShaderStageFlags)(hgl::scene::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),0,       size,data);}
-    void PushConstants(const void *data,const uint32_t offset,const uint32_t size)  {vkCmdPushConstants(cmd_buf,pipeline_layout,(VkShaderStageFlags)(hgl::scene::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),offset,  size,data);}
+    void PushConstants(const void *data,const uint32_t size)                        {vkCmdPushConstants(cmd_buf,pipeline_layout,(VkShaderStageFlags)(hgl::graph::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),0,       size,data);}
+    void PushConstants(const void *data,const uint32_t offset,const uint32_t size)  {vkCmdPushConstants(cmd_buf,pipeline_layout,(VkShaderStageFlags)(hgl::graph::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),offset,  size,data);}
 
     void SetViewport        (uint32_t first,uint32_t count,const VkViewport *vp)    {vkCmdSetViewport(cmd_buf,first,count,vp);}
     void SetScissor         (uint32_t first,uint32_t count,const VkRect2D *sci)     {vkCmdSetScissor(cmd_buf,first,count,sci);}

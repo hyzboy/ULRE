@@ -20,9 +20,9 @@
 #include<hgl/log/Log.h>
 
 using hgl::vk::BindlessSlotAllocator;
-using hgl::scene::kTextureRetireEpochDelay;
-using hgl::scene::TextureRetireEpochFromSubmit;
-using hgl::scene::TextureRetireEpochProven;
+using hgl::vk::kTextureRetireEpochDelay;
+using hgl::vk::TextureRetireEpochFromSubmit;
+using hgl::vk::TextureRetireEpochProven;
 
 namespace
 {

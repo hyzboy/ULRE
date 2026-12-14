@@ -40,7 +40,7 @@
 #include <string>
 #include <vector>
 
-namespace core = hgl::scene::core;
+namespace core = ::hgl::core;
 using hgl::SPVData;
 
 /* =========================================================================

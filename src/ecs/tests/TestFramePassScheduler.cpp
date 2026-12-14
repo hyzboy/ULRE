@@ -4,9 +4,9 @@
 
 namespace
 {
-    using hgl::scene::IsUsableResourceIdentity;
+    using hgl::vk::IsUsableResourceIdentity;
     using hgl::vk::ResourceIdentity;
-    using hgl::scene::SameResourceIdentity;
+    using hgl::vk::SameResourceIdentity;
 
     bool Check(const bool condition,const char *message)
     {

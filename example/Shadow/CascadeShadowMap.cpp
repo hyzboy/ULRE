@@ -286,14 +286,14 @@ private:
 private:
 
     /// 读回某级联深度图（物理贴图，float 行主序 y*M+x）。诊断用：走引擎回读（同步、帧外）。
-    bool ReadbackCascadeDepth(scene::IRenderTarget *rt, std::vector<float> &out)
+    bool ReadbackCascadeDepth(vk::IRenderTarget *rt, std::vector<float> &out)
     {
         out.clear();
 
         hgl::ValueArray<uint8_t> pixels;
-        scene::TextureReadbackInfo info;
+        vk::TextureReadbackInfo info;
 
-        if (!scene::ReadbackDepthTarget(rt, pixels, &info))
+        if (!vk::ReadbackDepthTarget(rt, pixels, &info))
             return false;
 
         if (info.pixel_size != sizeof(float))

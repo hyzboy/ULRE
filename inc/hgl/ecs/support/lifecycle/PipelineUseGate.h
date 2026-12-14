@@ -38,9 +38,9 @@ namespace hgl::ecs::detail
             return false;
         }
 
-        const ResourceIdentity identity = scene::MakeResourceIdentity(handle);
+        const ResourceIdentity identity = vk::MakeResourceIdentity(handle);
 
-        if (!scene::IsUsableResourceIdentity(identity))
+        if (!vk::IsUsableResourceIdentity(identity))
         {
             GLogError("[PipelineUse] %s 本体身份不可用，放弃本次绘制",
                       what ? what : "pipeline");

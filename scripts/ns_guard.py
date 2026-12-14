@@ -67,7 +67,8 @@ DOMAINS = {
 # belongs to hgl::graph even though its header lives in the CMMath submodule.
 SOURCE_DIRS = {
     "vk": ("inc/hgl/vk",),
-    "graph": ("inc/hgl/graph", "inc/hgl/common", "CMMath/inc/hgl/graph"),
+    "graph": ("inc/hgl/graph", "inc/hgl/common", "inc/hgl/ShaderCompilerAPI.h",
+              "CMMath/inc/hgl/graph"),
     "scene": ("inc/hgl/scene",),
     "mtl": ("inc/hgl/mtl",),
     "ecs": ("inc/hgl/ecs",),
@@ -126,6 +127,10 @@ def is_generated(path: str) -> bool:
 
 def iter_files(base_rel: str):
     base = os.path.join(ROOT, base_rel)
+    if os.path.isfile(base):
+        if base.endswith(SOURCE_EXTS):
+            yield base
+        return
     if not os.path.isdir(base):
         return
     for dp, dns, fns in os.walk(base):
@@ -507,12 +512,27 @@ def collect_symbols_from_text(text: str):
 
         if tok == "using" and at_ns:
             j = i + 1
+            if j < n and tokens[j][0] == "namespace":
+                i = j + 1
+                continue
             if j < n and re.match(r"^[A-Za-z_]\w*$", tokens[j][0]):
                 name = tokens[j][0]
-                # using X = ... OR using ns::X;
                 k = j + 1
                 if k < n and tokens[k][0] == "=":
                     add(ns, name)
+                elif k < n and tokens[k][0] == ";":
+                    # using some::Type; imports Type into the current namespace.
+                    add(ns, name)
+                else:
+                    # using a::b::Type; -> imported name is the final identifier.
+                    last_ident = None
+                    q = j
+                    while q < n and tokens[q][0] != ";":
+                        if re.match(r"^[A-Za-z_]\w*$", tokens[q][0]):
+                            last_ident = tokens[q][0]
+                        q += 1
+                    if last_ident:
+                        add(ns, last_ident)
             i += 1
             continue
 
@@ -573,12 +593,30 @@ def collect_symbols(source_dirs):
     table = collections.defaultdict(set)
     for rd in source_dirs:
         for path in iter_files(rd):
-            if is_generated(path):
-                continue
+            # Generated headers are never edited, but their declarations are part
+            # of the symbol ledger so hand-written references can be classified.
             text = open(path, encoding="utf-8", errors="ignore").read()
             found = collect_symbols_from_text(text)
             for ns, names in found.items():
                 table[ns].update(names)
+    return table
+
+
+def collect_global_symbols():
+    """Global engine symbol ledger, keyed by actual declared namespace.
+
+    Several headers declare a type in another domain's namespace (e.g.
+    inc/hgl/mtl/ShaderCompilerSPVData.h declares hgl::graph::SPVData), so
+    directory-local tables are not reliable for ownership checks.
+    """
+    table = collections.defaultdict(set)
+    for rd in ("inc/hgl",):
+        for path in iter_files(rd):
+            text = open(path, encoding="utf-8", errors="ignore").read()
+            found = collect_symbols_from_text(text)
+            for ns, names in found.items():
+                table[ns].update(names)
+    table["hgl::graph"].add("CameraInfo")  # CMMath submodule source of truth
     return table
 
 
@@ -599,22 +637,19 @@ def names_in(table, prefixes, include_root: bool = False):
 # Reporting
 # ---------------------------------------------------------------------------
 
-def scan_domain(domain: str, symbol_tables):
+def scan_domain(domain: str, symbol_table):
     cfg = DOMAINS[domain]
     own = set()
-    for d in cfg["dirs"]:
-        own |= names_in(collect_symbols((d,)), prefixes=("hgl",), include_root=True)
+    for pfx in OWN_NAMESPACES[domain]:
+        own |= names_in(symbol_table, (pfx,), include_root=False)
     own = {n for n in own if re.match(r"^[A-Za-z_]\w*$", n)}
 
-    # Use each source's own namespace; root/hgl functions are not candidates here.
     source_map = []
     all_ns_names = collections.defaultdict(set)
     for src in ("vk", "graph", "scene"):
-        table = symbol_tables.get(src, {})
-        names = set(names_in(table, ("hgl::" + src,), include_root=False))
+        names = set(names_in(symbol_table, ("hgl::" + src,), include_root=False))
         # Keep type/function/constant style names only (HGL public names are
-        # PascalCase or kPascalCase).  This removes primitive aliases and
-        # parameter/variable noise from the candidate set.
+        # PascalCase). This removes primitive aliases and local variable noise.
         names = {n for n in names
                  if re.match(r"^[A-Z]", n) and len(n) >= 3 and n not in own}
         for nm in names:
@@ -781,14 +816,12 @@ def main():
         return self_test()
 
     if args.report:
-        tables = {}
-        for src, dirs in SOURCE_DIRS.items():
-            tables[src] = collect_symbols(dirs)
-            total = sum(len(v) for v in tables[src].values())
-            print(f"symbols {src:6s}: {total:6d} names across {len(tables[src])} namespaces")
+        global_table = collect_global_symbols()
+        total = sum(len(v) for v in global_table.values())
+        print(f"symbols global: {total:6d} names across {len(global_table)} namespaces")
         reports = []
         for domain in DOMAINS:
-            r = scan_domain(domain, tables)
+            r = scan_domain(domain, global_table)
             reports.append(r)
             print(f"\n== {domain} ==")
             for k in sorted(r["stats"]):

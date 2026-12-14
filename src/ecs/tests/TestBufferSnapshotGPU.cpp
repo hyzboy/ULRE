@@ -164,11 +164,11 @@ namespace
             hgl::vk::CreateInstanceLayerInfo cili{};
             cili.lunarg.standard_validation=true;
             cili.khronos.validation=true;
-            hgl::scene::InitVulkanInstanceProperties();
-            inst=hgl::scene::CreateInstance(U8_TEXT("TestBufferSnapshotGPU"),nullptr,&cili);
+            hgl::vk::InitVulkanInstanceProperties();
+            inst=hgl::vk::CreateInstance(U8_TEXT("TestBufferSnapshotGPU"),nullptr,&cili);
             if(!inst) return false;
 
-            device=hgl::scene::CreateRenderDevice(inst,win,nullptr);
+            device=hgl::vk::CreateRenderDevice(inst,win,nullptr);
             if(!device) return false;
 
             queue=device->CreateQueue(hgl::vk::ObjectNameBuilder("SnapshotTestQueue"),4);
@@ -294,7 +294,7 @@ namespace
             // 关闭报告的 untracked_ops 里；DEVICE_LOST 与旧 bool 语义一致地容忍。
             if(device)
             {
-                const VkResult idle = hgl::scene::RunRawQueueOp(
+                const VkResult idle = hgl::vk::RunRawQueueOp(
                     device->GetSubmissionTracker(),device->GetGraphicsQueue(),
                     [this](){ return device->WaitIdleResult(); });
                 if(idle!=VK_SUCCESS && idle!=VK_ERROR_DEVICE_LOST)

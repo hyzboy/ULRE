@@ -528,7 +528,7 @@ public:
 
     void InstallIsolationHook()
     {
-        auto *rt = dynamic_cast<scene::SwapchainRenderTarget *>(
+        auto *rt = dynamic_cast<vk::SwapchainRenderTarget *>(
             ecs_context ? ecs_context->Environment().GetRenderTarget() : nullptr);
         if (!rt)
         {

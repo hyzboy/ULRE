@@ -1087,7 +1087,7 @@ namespace hgl::ecs
         options.compute_pass_count   = compute_count;
 
         vk::SyncContrastReport report;
-        scene::BuildSyncContrast(frame_pass_scheduler.GetShadowPlanBarriers(),
+        vk::BuildSyncContrast(frame_pass_scheduler.GetShadowPlanBarriers(),
                                  frame_pass_scheduler.GetShadowPlanFailures(),
                                  frame_pass_scheduler.GetShadowPlanStatus(),
                                  lease.Get(),
@@ -1239,7 +1239,7 @@ namespace hgl::ecs
                 bool duplicate = false;
                 for(int k = 0; k < buffer_leases.GetCount(); ++k)
                 {
-                    if(scene::SameResourceIdentity(buffer_leases[k].key,identity))
+                    if(vk::SameResourceIdentity(buffer_leases[k].key,identity))
                     {
                         duplicate = true;
                         break;
@@ -1902,7 +1902,7 @@ namespace hgl::ecs
                         GLogWarning("[WorldRenderRunner::RenderTo] 阴影附件用途登记被拒 %u 条："
                                     "status=%s reason=%s（放弃本 pass 绘制，避免无账命令）",
                                     shadow_use_refused,
-                                    scene::FrameSubmitStatusName(shadow_use_diag.status), shadow_use_diag.reason);
+                                    vk::FrameSubmitStatusName(shadow_use_diag.status), shadow_use_diag.reason);
                     }
                 }
             }

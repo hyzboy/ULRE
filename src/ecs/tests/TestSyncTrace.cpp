@@ -86,7 +86,7 @@ namespace
 
     bool IsCoherentTaggedFrame(const hgl::vk::SyncTraceFrame &frame,const R5Context &ctx)
     {
-        if(frame.schema_version != hgl::scene::kSyncTraceSchemaVersion) return false;
+        if(frame.schema_version != hgl::vk::kSyncTraceSchemaVersion) return false;
         if(frame.world_id != ctx.world) return false;
         if(frame.frame_serial < ctx.serial_begin || frame.frame_serial >= ctx.serial_end)
             return false;

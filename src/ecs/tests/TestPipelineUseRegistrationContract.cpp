@@ -140,7 +140,7 @@ namespace
               "PUC-2 无命令缓冲必须拒绝");
         Check(strstr(gate.c_str(), "if (!handle.IsValid())") != nullptr,
               "PUC-2 无效句柄必须拒绝");
-        Check(strstr(gate.c_str(), "if (!scene::IsUsableResourceIdentity(identity))") != nullptr,
+        Check(strstr(gate.c_str(), "if (!vk::IsUsableResourceIdentity(identity))") != nullptr,
               "PUC-2 身份不可用必须拒绝");
         Check(strstr(gate.c_str(), "if (!diag.Ok() && diag.status != vk::FrameSubmitStatus::Already)") != nullptr,
               "PUC-2 登记被拒必须放弃（Already 幂等不算失败）");

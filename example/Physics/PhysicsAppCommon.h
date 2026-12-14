@@ -200,7 +200,7 @@ namespace hgl::example
                 {graph::VertexSemantic::Position, VF_V3F},
                 {graph::VertexSemantic::Normal,   VF_V3F},
             });
-        if(vdm_ == nullptr || !vdm_->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, scene::IndexType::U32))
+        if(vdm_ == nullptr || !vdm_->Init(HGL_SIZE_1MB, HGL_SIZE_1MB, vk::IndexType::U32))
         {
             GLogError("[PhysicsKit] shared vertex pool init failed");
             return false;

@@ -74,7 +74,7 @@ namespace
             return;
 
         const vk::ResourceIdentity valid_key = buffer->GetResourceIdentity();
-        if (!Check(scene::IsUsableResourceIdentity(valid_key), "前置：探针缓冲必须有可用身份"))
+        if (!Check(vk::IsUsableResourceIdentity(valid_key), "前置：探针缓冲必须有可用身份"))
             return;
 
         vk::RenderCmdBuffer *cmd = device->CreateRenderCommandBuffer(

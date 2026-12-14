@@ -61,9 +61,9 @@ namespace hgl::ecs
         if(nullptr == texture)
             return vk::FrameDiag{vk::FrameSubmitStatus::Ok,"compute-use-texture-empty",0};
 
-        const vk::ResourceIdentity identity = scene::MakeAttachmentResourceIdentity(texture);
+        const vk::ResourceIdentity identity = vk::MakeAttachmentResourceIdentity(texture);
 
-        if(!scene::IsUsableResourceIdentity(identity))
+        if(!vk::IsUsableResourceIdentity(identity))
             return vk::FrameDiag{vk::FrameSubmitStatus::Invalid,"compute-use-texture-unregistered",0};
 
         return cmd->RecordDispatchUse(identity,usage);

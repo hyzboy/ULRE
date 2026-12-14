@@ -87,8 +87,8 @@ namespace hgl::ecs
 
         scene::GeometryCreater gc(device, MakeRectVertexFormat(), buffer_manager);
         if (!gc.Init("Sprite2DRect", 6) ||
-            !gc.WriteVAB(scene::VAN::Position, VF_V2F, kRectPosition) ||
-            !gc.WriteVAB(scene::VAN::TexCoord, VF_V2F, kRectTexCoord))
+            !gc.WriteVAB(graph::VAN::Position, VF_V2F, kRectPosition) ||
+            !gc.WriteVAB(graph::VAN::TexCoord, VF_V2F, kRectTexCoord))
         {
             GLogWarning(u8"[Sprite2DSyncSystem] 单位矩形几何创建失败");
             return false;

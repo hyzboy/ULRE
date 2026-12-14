@@ -21,7 +21,7 @@
 namespace hgl::vk
 {
     using hgl::scene::AssetAdmissionGate;
-    using hgl::scene::DESCRIPTOR_SET_TYPE_COUNT;
+    using hgl::graph::DESCRIPTOR_SET_TYPE_COUNT;
     using hgl::graph::DescriptorSetType;
     using hgl::graph::EnvProfileID;
     using hgl::graph::kEnvProfileDefault;

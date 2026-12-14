@@ -404,13 +404,13 @@ namespace hgl::ecs
                 const vk::SyncResourceDesc *desc = sync_registry.Get(handle);
 
                 const bool known_authority =
-                    desc && scene::IsUsableResourceIdentity(desc->authority_identity);
+                    desc && vk::IsUsableResourceIdentity(desc->authority_identity);
                 const bool incoming_authority =
-                    scene::IsUsableResourceIdentity(authority_identity);
+                    vk::IsUsableResourceIdentity(authority_identity);
 
                 if((known_authority
                         && (!incoming_authority
-                            || scene::SameResourceIdentity(desc->authority_identity,authority_identity)))
+                            || vk::SameResourceIdentity(desc->authority_identity,authority_identity)))
                    || (!known_authority && !incoming_authority))
                     return handle;
 
@@ -467,7 +467,7 @@ namespace hgl::ecs
         // 「这是哪条同步登记」，与用途账本的对象身份不是同一权威，拿它顶替会让
         // 同一个 buffer 在账本里出现两种身份。身份未知 ⇒ 游标失败，调用方据此
         // 把它记为「覆盖未知」，不得伪造。
-        if(!scene::IsUsableResourceIdentity(desc->authority_identity))
+        if(!vk::IsUsableResourceIdentity(desc->authority_identity))
             return false;
 
         out_identity = desc->authority_identity;
@@ -696,7 +696,7 @@ namespace hgl::ecs
 
         // 生产者身份沿声明传入：这是同一 buffer 在用途账本与同步路径上收敛的唯一来源。
         EnsureBufferHandle(native,byte_size,
-                           scene::MakeResourceIdentity(buffer->GetObjectHandle()));
+                           vk::MakeResourceIdentity(buffer->GetObjectHandle()));
 
         return UseBufferGroup(group,native,offset,size,stage,access);
     }
@@ -878,7 +878,7 @@ namespace hgl::ecs
         // 先按生产者身份登记同步条目，再走原生重载（它只做声明、不覆盖身份）。
         EnsureBufferHandle(buffer->GetBuffer(),
                            static_cast<uint64_t>(buffer->GetBufferSize()),
-                           scene::MakeResourceIdentity(buffer->GetObjectHandle()));
+                           vk::MakeResourceIdentity(buffer->GetObjectHandle()));
 
         return DeclareShadowBuffer(buffer->GetBuffer(),
                                    static_cast<uint64_t>(buffer->GetBufferSize()),
@@ -1144,7 +1144,7 @@ namespace hgl::ecs
         // R9：分类逻辑收敛到 scene::ClassifySyncAccess（VKSyncTrace.h），可直接单测。
         auto make_access = [](const VkAccessFlags2 access) -> uint32_t
         {
-            return scene::ClassifySyncAccess(access);
+            return vk::ClassifySyncAccess(access);
         };
 
         auto emit_texture = [&](const TextureUse &use)
@@ -1638,7 +1638,7 @@ namespace hgl::ecs
         // 同 DeclareShadowBuffer：先按生产者身份登记，再走原生重载做声明。
         EnsureBufferHandle(buffer->GetBuffer(),
                            static_cast<uint64_t>(buffer->GetBufferSize()),
-                           scene::MakeResourceIdentity(buffer->GetObjectHandle()));
+                           vk::MakeResourceIdentity(buffer->GetObjectHandle()));
 
         return DeclareShadowBufferRead(buffer->GetBuffer(),
                                        static_cast<uint64_t>(buffer->GetBufferSize()),

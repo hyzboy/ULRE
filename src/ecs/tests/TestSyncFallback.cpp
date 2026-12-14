@@ -493,7 +493,7 @@ int main()
         hgl::vk::SyncContrastOptions options;
         hgl::vk::SyncContrastReport report;
 
-        const bool built = hgl::scene::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,
+        const bool built = hgl::vk::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,
                                                          &actual,options,report);
 
         if(!Check(built && report.valid,"contrast must be computable against an empty frame"))
@@ -520,7 +520,7 @@ int main()
 
         // 同一输入重复对照得到同一结论（批次 E 的 Bridge 侧要能缓存这个结果）。
         hgl::vk::SyncContrastReport repeat;
-        hgl::scene::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,&actual,options,repeat);
+        hgl::vk::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,&actual,options,repeat);
 
         if(!Check(repeat.planned_barriers==report.planned_barriers
                && repeat.planned_missing==report.planned_missing
@@ -533,7 +533,7 @@ int main()
         failures.Add(SyncPlanFailure{ 2u,SyncPlanStatus::UnsupportedAccess,7u });
 
         hgl::vk::SyncContrastReport incomplete;
-        hgl::scene::BuildSyncContrast(plan,failures,SyncPlanStatus::UnsupportedAccess,
+        hgl::vk::BuildSyncContrast(plan,failures,SyncPlanStatus::UnsupportedAccess,
                                       &actual,options,incomplete);
 
         if(!Check(incomplete.planner_failures==1u
@@ -546,7 +546,7 @@ int main()
 
         // 无采集帧：必须区分「没采到」与「无缺口」，不能把 valid=false 当成 0 缺口。
         hgl::vk::SyncContrastReport unavailable;
-        if(!Check(!hgl::scene::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,
+        if(!Check(!hgl::vk::BuildSyncContrast(plan,failures,SyncPlanStatus::Ok,
                                                  nullptr,options,unavailable)
                && !unavailable.valid
                && unavailable.planned_barriers==3u,
