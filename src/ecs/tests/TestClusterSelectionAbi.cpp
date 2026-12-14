@@ -262,7 +262,7 @@ int main()
 
     // ── 1b. C3-W5：geometry 基址行（**第二个一号双表**，行号 = geometry_id）──
     // 它是工作项生成内核唯一的基址来源：字段顺序 = 池偏移语义，改动即 ABI 破坏。
-    Check(sizeof(ssbo::ClusterGeometryBaseRow) == 48, "ClusterGeometryBaseRow 必须 48B");
+    Check(sizeof(ssbo::ClusterGeometryBaseRow) == 64, "ClusterGeometryBaseRow 必须 64B");
     Check(alignof(ssbo::ClusterGeometryBaseRow) == 16, "ClusterGeometryBaseRow 必须 16B 对齐");
     Check(offsetof(ssbo::ClusterGeometryBaseRow, cluster_first) == 0
               && offsetof(ssbo::ClusterGeometryBaseRow, cluster_count) == 4,
@@ -279,7 +279,10 @@ int main()
     Check(offsetof(ssbo::ClusterGeometryBaseRow, flags) == 40
               && offsetof(ssbo::ClusterGeometryBaseRow, triangle_first) == 44,
           "flags/triangle_first 必须在 40/44");
+    Check(offsetof(ssbo::ClusterGeometryBaseRow, dgf_first) == 48,
+          "dgf_first 必须在 48");
     Check(ssbo::kClusterGeometryBaseFlagHasDag == 1u, "HasDag 位必须是 bit0");
+    Check(ssbo::kClusterGeometryBaseFlagDgf == 2u, "Dgf 位必须是 bit1");
 
     // ── 2. WorkItem 构造 ──
     ssbo::ClusterWorkItem wi;

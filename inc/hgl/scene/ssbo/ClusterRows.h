@@ -114,15 +114,18 @@ namespace hgl::scene::ssbo
         uint32_t bounds_first = 0;       // ClusterBoundsPool 起始行（与 cluster 平行索引）
         uint32_t member_first = 0;       // ClusterMemberPool 起始行
         uint32_t member_count = 0;
-        uint32_t vertex_first = 0;       // MeshletVertexPool 起始行（全局池绝对行号）
+        uint32_t vertex_first = 0;       // MeshletVertexPool 起始行（全局池绝对行号）；DGF 模式为顶点映射表基址
         uint32_t leaf_count = 0;         // 叶 cluster 数（叶恒位于本几何 ClusterDescriptorPool 的 [0, leaf_count)）
         uint32_t flags = 0;              // kClusterGeometryBaseFlag* 位掩码
-        uint32_t triangle_first = 0;     // MeshletTrianglePool 起始行（全局池绝对行号）
+        uint32_t triangle_first = 0;     // MeshletTrianglePool 起始行（Standard 模式；DGF 模式为 0）
+        uint32_t dgf_first = 0;          // ClusterDgfBlockPool 起始行（DGF 模式；Standard 模式为 0）
+        uint32_t reserved[3] = { 0, 0, 0 };
     };
 
     inline constexpr uint32_t kClusterGeometryBaseFlagHasDag = 1u << 0;   // cluster_count != 0
+    inline constexpr uint32_t kClusterGeometryBaseFlagDgf = 1u << 1;      // DGF 几何（descriptor.geometry_format == DGF）
 
-    static_assert(sizeof(ClusterGeometryBaseRow) == 48);
+    static_assert(sizeof(ClusterGeometryBaseRow) == 64);
     static_assert(alignof(ClusterGeometryBaseRow) == 16);
     static_assert(offsetof(ClusterGeometryBaseRow, cluster_first) == 0);
     static_assert(offsetof(ClusterGeometryBaseRow, cluster_count) == 4);
@@ -136,4 +139,6 @@ namespace hgl::scene::ssbo
     static_assert(offsetof(ClusterGeometryBaseRow, leaf_count) == 36);
     static_assert(offsetof(ClusterGeometryBaseRow, flags) == 40);
     static_assert(offsetof(ClusterGeometryBaseRow, triangle_first) == 44);
+    static_assert(offsetof(ClusterGeometryBaseRow, dgf_first) == 48);
+    static_assert(offsetof(ClusterGeometryBaseRow, reserved) == 52);
 }

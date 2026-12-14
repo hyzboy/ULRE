@@ -24,6 +24,7 @@
 #include<cfloat>
 #include<cmath>
 #include<cstdlib>
+#include<cstring>
 
 
 
@@ -45,8 +46,8 @@ namespace
         uint8_t  flags;          // R7: bit0 = 带 cluster_* 八段
     };
 
-    // 当前几何格式版本 v4：GPU-Native 7 段 Cluster 布局（叶前置、局部偏移）。
-    constexpr uint16_t kGeometryFormatVersion = 4;
+    // 当前几何格式版本 v5：GPU-Native Cluster 布局（Standard 七段 / DGF 七段+128B 块）。
+    constexpr uint16_t kGeometryFormatVersion = 5;
     constexpr uint8_t kGeometryFlagHasCluster = 0x01;
 #pragma pack(pop)
 
@@ -107,7 +108,7 @@ namespace
             return false;
         }
 
-        // R7：只接受当前格式版本（3）。cluster 段是否存在由 header.flags bit0 声明。
+        // 只接受当前格式版本（5）。cluster 段是否存在由 header.flags bit0 声明。
         if(header.version != kGeometryFormatVersion)
         {
             MLogError(LoadGeometry, OS_TEXT("几何格式版本 ") + OSString::numberOf(header.version)
@@ -698,8 +699,8 @@ namespace
     struct FileClusterHeader
     {
         uint32_t magic;                 // 'CLOD'
-        uint16_t format_version;        // 2 = GPU-Native 七段
-        uint16_t flags;                 // bit0 = 含 BVH 段（v4 暂不支持）
+        uint16_t format_version;        // 3 = GPU-Native（Standard / DGF 双模式）
+        uint16_t flags;                 // bit0 = DGF 模式；bit1 = 含 BVH 段（当前不支持）
         uint32_t cluster_count;
         uint32_t group_count;
         uint32_t member_total;
@@ -724,6 +725,62 @@ namespace
     constexpr uint32_t kClusterSectionBytesLimit = 0x7FFFFFFFu;
 
     inline bool IsFiniteF(const float v) { return std::isfinite(v) != 0; }
+
+    // DGF 块头（仅解析前 20B 位域，字段布局对照 DGFLib/DGF.cpp 与 DGFDecompression.hlsl）。
+    struct DgfBlockHeaderInfo
+    {
+        uint32_t num_tris = 0;
+        uint32_t num_verts = 0;
+        uint32_t bits_per_index = 0;
+        uint32_t bits_per_component[3] = { 0, 0, 0 };
+        int32_t  anchor[3] = { 0, 0, 0 };
+        float    scale = 0.0f;
+        uint32_t bit_size = 0;
+        uint32_t geom_id_meta = 0;
+        bool     have_geom_palette = false;
+        bool     have_user_data = false;
+    };
+
+    bool ParseDgfBlockHeader(const ssbo::DgfBlockRow &row, DgfBlockHeaderInfo &out)
+    {
+        const uint32_t h0 = row.words[0];
+        const uint32_t h1 = row.words[1];
+        const uint32_t h2 = row.words[2];
+        const uint32_t h3 = row.words[3];
+        const uint32_t h4 = row.words[4];
+
+        out.num_tris = ((h0 >> 16u) & 0x3Fu) + 1u;
+        out.num_verts = ((h0 >> 10u) & 0x3Fu) + 1u;
+        out.bits_per_index = ((h0 >> 8u) & 3u) + 3u;
+        out.bits_per_component[0] = (h2 & 0xFu) + 1u;
+        out.bits_per_component[1] = ((h2 >> 4u) & 0xFu) + 1u;
+        out.bits_per_component[2] = (h3 & 0xFu) + 1u;
+        out.anchor[0] = static_cast<int32_t>(h1) >> 8;
+        out.anchor[1] = static_cast<int32_t>(h2) >> 8;
+        out.anchor[2] = static_cast<int32_t>(h3) >> 8;
+        const uint32_t scale_bits = (h1 & 0xFFu) << 23u;
+        std::memcpy(&out.scale, &scale_bits, sizeof(out.scale));
+        out.have_user_data = ((h4 >> 29u) & 1u) != 0u;
+        out.bit_size = 32u * (5u + (out.have_user_data ? 1u : 0u));
+        out.geom_id_meta = h0 >> 22u;
+        out.have_geom_palette = (h3 & 0x80u) != 0u;
+
+        if (out.num_tris == 0u || out.num_tris > 64u
+            || out.num_verts == 0u || out.num_verts > 64u)
+            return false;
+        if (out.bits_per_index < 3u || out.bits_per_index > 6u)
+            return false;
+        for (uint32_t b : out.bits_per_component)
+        {
+            if (b == 0u || b > 16u)
+                return false;
+        }
+        if (!IsFiniteF(out.scale) || out.scale <= 0.0f)
+            return false;
+        if (out.bit_size > 128u * 8u)
+            return false;
+        return true;
+    }
 
     bool ReadRawInto(hgl::io::minipack::MiniPackReader *mpr,
                      const char *name,
@@ -766,7 +823,7 @@ namespace
     {
         auto reject = [&](const char *what, const uint64_t index) -> bool
         {
-            MLogError(LoadGeometry, OS_TEXT("Geometry v4 Cluster DAG 校验失败：") + ToOSString(what)
+            MLogError(LoadGeometry, OS_TEXT("Geometry v5 Cluster DAG 校验失败：") + ToOSString(what)
                 + OS_TEXT(" #") + OSString::numberOf(static_cast<unsigned int>(index))
                 + OS_TEXT("：") + filename);
             out.Clear();
@@ -779,18 +836,20 @@ namespace
 
         if (header.magic != 0x444F4C43u)
             return reject("cluster_header magic 不是 'CLOD'", header.magic);
-        if (header.format_version != 2u)
-            return reject("cluster_header format_version 必须为 2", header.format_version);
+        if (header.format_version != 3u)
+            return reject("cluster_header format_version 必须为 3", header.format_version);
         if (header.cluster_record_size != 16u
             || header.group_record_size != 48u
             || header.bounds_record_size != 32u)
             return reject("GPU-Native 段行宽必须为 descriptor=16/group=48/bounds=32", header.cluster_record_size);
-        if (header.max_cluster_vertices != 64u || header.max_cluster_triangles != 124u)
+        if ((header.flags & ~uint16_t(1u)) != 0u)
+            return reject("cluster_header flags 含未定义位", header.flags);
+        const bool is_dgf = (header.flags & 1u) != 0u;
+        if (header.max_cluster_vertices != 64u
+            || header.max_cluster_triangles != (is_dgf ? 64u : 124u))
             return reject("max_cluster_vertices/triangles 与读取器不一致", header.max_cluster_vertices);
         if (header.reserved0[0] != 0u || header.reserved0[1] != 0u || header.reserved0[2] != 0u)
             return reject("cluster_header reserved 非 0", 0);
-        if ((header.flags & ~uint16_t(1u)) != 0u)
-            return reject("cluster_header flags 含未定义位", header.flags);
         if (header.bvh_node_count != 0u || header.bvh_root_count != 0u)
             return reject("本读取器尚不支持含 BVH 段的 Cluster DAG", header.bvh_node_count);
         if (header.max_depth > 255u)
@@ -822,16 +881,26 @@ namespace
         out.clusters.members.Resize(int(member_total));
         out.clusters.leaf_ids.Resize(int(leaf_count));
         out.vertices.Resize(int(vertex_total));
-        out.triangles.Resize(int(triangle_total));
+        if (is_dgf)
+            out.dgf_blocks.Resize(int(cluster_count));
+        else
+            out.triangles.Resize(int(triangle_total));
         out.clusters.max_depth = header.max_depth;
 
         if (!out.clusters.metas.GetData() || !out.clusters.descriptors.GetData()
             || !out.clusters.bounds.GetData() || !out.clusters.groups.GetData()
             || !out.clusters.members.GetData() || !out.clusters.leaf_ids.GetData()
-            || !out.vertices.GetData() || !out.triangles.GetData())
+            || !out.vertices.GetData()
+            || (is_dgf ? !out.dgf_blocks.GetData() : !out.triangles.GetData()))
             return reject("cluster 段分配失败", cluster_count);
 
-        // 七段直接字节读取进 GPU 行镜像（小端、布局与 GPU 行完全一致，零逐字段转换）。
+        // DGF 模式禁止 cluster_triangles；Standard 模式禁止 cluster_dgf_blocks（双向一致）。
+        const int32_t forbidden_cluster_section = mpr->FindFile(
+            AnsiStringView(is_dgf ? "cluster_triangles" : "cluster_dgf_blocks"));
+        if (forbidden_cluster_section >= 0)
+            return reject(is_dgf ? "DGF 模式禁止出现 cluster_triangles 段" : "Standard 模式禁止出现 cluster_dgf_blocks 段", 0);
+
+        // GPU-Native 段直接字节读取进 GPU 行镜像（小端、布局与 GPU 行完全一致，零逐字段转换）。
         if (!ReadRawInto(mpr, "cluster_metas", uint64_t(cluster_count) * sizeof(ssbo::ClusterMetaRow),
                          out.clusters.metas.GetData(), filename)
          || !ReadRawInto(mpr, "cluster_descriptors", uint64_t(cluster_count) * sizeof(ssbo::MeshletDescriptorRow),
@@ -843,12 +912,30 @@ namespace
          || !ReadRawInto(mpr, "cluster_members", uint64_t(member_total) * sizeof(ssbo::ClusterMemberRow),
                          out.clusters.members.GetData(), filename)
          || !ReadRawInto(mpr, "cluster_vertices", uint64_t(vertex_total) * sizeof(ssbo::MeshletVertexRow),
-                         out.vertices.GetData(), filename)
-         || !ReadRawInto(mpr, "cluster_triangles", uint64_t(triangle_total) * sizeof(ssbo::MeshletTriangleRow),
-                         out.triangles.GetData(), filename))
+                         out.vertices.GetData(), filename))
         {
             out.Clear();
             return false;
+        }
+        if (is_dgf)
+        {
+            if (!ReadRawInto(mpr, "cluster_dgf_blocks",
+                    uint64_t(cluster_count) * sizeof(ssbo::DgfBlockRow),
+                    out.dgf_blocks.GetData(), filename))
+            {
+                out.Clear();
+                return false;
+            }
+        }
+        else
+        {
+            if (!ReadRawInto(mpr, "cluster_triangles",
+                    uint64_t(triangle_total) * sizeof(ssbo::MeshletTriangleRow),
+                    out.triangles.GetData(), filename))
+            {
+                out.Clear();
+                return false;
+            }
         }
 
         // ── 快速安全校验：仅 O(1) + O(cluster/group/vertex/triangle)，不做重排序/语义重证 ──
@@ -858,7 +945,8 @@ namespace
         const auto *groups = out.clusters.groups.GetData();
         const auto *members = out.clusters.members.GetData();
         const auto *verts = out.vertices.GetData();
-        const auto *tris = out.triangles.GetData();
+        const auto *tris = is_dgf ? nullptr : out.triangles.GetData();
+        const auto *dgf_blocks = is_dgf ? out.dgf_blocks.GetData() : nullptr;
 
         uint64_t leaf_triangles = 0;
         for (uint32_t i = 0; i < cluster_count; ++i)
@@ -886,16 +974,41 @@ namespace
             const uint32_t tcount = (d.packed_counts >> 8u) & 0xFFu;
             const uint32_t format = (d.packed_counts >> 16u) & 0xFFu;
             const uint32_t dflags = (d.packed_counts >> 24u) & 0xFFu;
-            if (vcount == 0u || vcount > 64u || tcount == 0u || tcount > 124u)
+            if (vcount == 0u || vcount > 64u || tcount == 0u || tcount > (is_dgf ? 64u : 124u))
                 return reject("cluster descriptor 顶点/三角形计数越界", i);
-            if (format != 0u || dflags != 0u)
-                return reject("cluster descriptor 格式/标志非标准值", i);
+            if (format != (is_dgf ? 1u : 0u) || dflags != 0u)
+                return reject("cluster descriptor 格式/标志与 cluster_header 不一致", i);
             if (d.bounds_index != i)
                 return reject("cluster descriptor bounds_index 必须为几何内局部下标", i);
             if (uint64_t(d.vertex_offset) + vcount > vertex_total)
                 return reject("cluster descriptor 顶点区间越界", i);
-            if (uint64_t(d.triangle_offset) + tcount > triangle_total)
-                return reject("cluster descriptor 三角形区间越界", i);
+            if (is_dgf)
+            {
+                if (d.triangle_offset != 0u)
+                    return reject("DGF cluster descriptor triangle_offset 必须为 0", i);
+                DgfBlockHeaderInfo bh{};
+                if (!dgf_blocks || !ParseDgfBlockHeader(dgf_blocks[i], bh))
+                    return reject("DGF 块头非法", i);
+                if (bh.num_verts != vcount || bh.num_tris != tcount)
+                    return reject("DGF 块头计数与 descriptor 不一致", i);
+                if (uint64_t(tcount) > triangle_total)
+                    return reject("DGF 三角形总数越界", i);
+            }
+            else
+            {
+                if (uint64_t(d.triangle_offset) + tcount > triangle_total)
+                    return reject("cluster descriptor 三角形区间越界", i);
+                // 该 cluster 的每个三角形局部顶点索引必须 < vcount。
+                for (uint32_t t = 0; t < tcount; ++t)
+                {
+                    const uint32_t packed = tris[d.triangle_offset + t].packed_indices;
+                    const uint32_t l0 = packed & 0xFFu;
+                    const uint32_t l1 = (packed >> 8u) & 0xFFu;
+                    const uint32_t l2 = (packed >> 16u) & 0xFFu;
+                    if (l0 >= vcount || l1 >= vcount || l2 >= vcount)
+                        return reject("cluster_triangles 局部索引越界", i);
+                }
+            }
             if (leaf)
                 leaf_triangles += tcount;
 
@@ -904,17 +1017,15 @@ namespace
                 || !IsFiniteF(b.center_radius.z) || !IsFiniteF(b.center_radius.w)
                 || b.center_radius.w < 0.0f)
                 return reject("cluster bounds 非有限或半径为负", i);
+        }
 
-            // 该 cluster 的每个三角形局部顶点索引必须 < vcount。
-            for (uint32_t t = 0; t < tcount; ++t)
-            {
-                const uint32_t packed = tris[d.triangle_offset + t].packed_indices;
-                const uint32_t l0 = packed & 0xFFu;
-                const uint32_t l1 = (packed >> 8u) & 0xFFu;
-                const uint32_t l2 = (packed >> 16u) & 0xFFu;
-                if (l0 >= vcount || l1 >= vcount || l2 >= vcount)
-                    return reject("cluster_triangles 局部索引越界", i);
-            }
+        if (is_dgf)
+        {
+            uint64_t dgf_triangles = 0;
+            for (uint32_t i = 0; i < cluster_count; ++i)
+                dgf_triangles += (desc[i].packed_counts >> 8u) & 0xFFu;
+            if (dgf_triangles != triangle_total)
+                return reject("DGF 块三角形总数与 cluster_triangle_total 不符", dgf_triangles);
         }
 
         if (geometry_triangle_count > 0u && leaf_triangles != uint64_t(geometry_triangle_count))
@@ -970,12 +1081,13 @@ namespace
             + OS_TEXT("（cluster ") + OSString::numberOf(cluster_count)
             + OS_TEXT(", group ") + OSString::numberOf(group_count)
             + OS_TEXT(", 叶 ") + OSString::numberOf(leaf_count)
-            + OS_TEXT(", 深度 ") + OSString::numberOf(header.max_depth) + OS_TEXT("）"));
+            + OS_TEXT(", 深度 ") + OSString::numberOf(header.max_depth)
+            + OS_TEXT(", 格式 ") + (is_dgf ? OS_TEXT("DGF") : OS_TEXT("Standard")) + OS_TEXT("）"));
         return true;
     }
 
-    // 当前格式只有一个版本（v4），cluster 段由 header.flags 声明。
-    // 声明有 → 必须八段齐全（ReadClusterData 内的 ReadRawInto 会逐段拒绝缺失/尺寸不符）；
+    // 当前格式只有一个版本（v5），cluster 段由 header.flags 声明。
+    // 声明有 → 必须对应模式的段齐全（ReadClusterData 内的 ReadRawInto 会逐段拒绝缺失/尺寸不符）；
     // 声明无 → 不得出现任何 cluster_* 段。
     bool ReadMeshletData(hgl::io::minipack::MiniPackReader *mpr,
                          const OSString &filename,
@@ -988,7 +1100,8 @@ namespace
         if (has_cluster)
             return ReadClusterData(mpr, filename, geometry_vertex_count, geometry_triangle_count, out);
 
-        if (mpr->FindFile(AnsiStringView("cluster_header")) >= 0)
+        if (mpr->FindFile(AnsiStringView("cluster_header")) >= 0
+            || mpr->FindFile(AnsiStringView("cluster_dgf_blocks")) >= 0)
         {
             MLogError(LoadGeometry, OS_TEXT("GeometryHeader 未声明 cluster 数据，但文件含 cluster 段：") + filename);
             return false;

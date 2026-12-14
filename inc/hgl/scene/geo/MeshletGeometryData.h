@@ -4,6 +4,7 @@
 
 #include <hgl/scene/ssbo/ClusterRows.h>
 #include <hgl/scene/ssbo/MeshletRows.h>
+#include <hgl/scene/ssbo/DgfBlockRow.h>
 #include <hgl/type/ValueArray.h>
 #include <cstdint>
 
@@ -65,12 +66,15 @@ namespace hgl::scene
         hgl::ValueArray<ssbo::MeshletBoundsRow> bounds;
         hgl::ValueArray<ssbo::MeshletVertexRow> vertices;
         hgl::ValueArray<ssbo::MeshletTriangleRow> triangles;
+        // DGF 模式：1 Cluster = 1 个 128B 块；Standard 模式为空。
+        hgl::ValueArray<ssbo::DgfBlockRow> dgf_blocks;
 
-        // GPU-Native 路径（Geometry v4 或运行时 BuildMeshletGeometryData）填充；
+        // GPU-Native 路径（Geometry v5 Standard / DGF 或运行时 BuildMeshletGeometryData）填充；
         // 旧独立 descriptors/bounds 仅保留给历史遗留的纯 CPU 测试形态。
         ClusterGeometryData clusters;
 
         bool HasClusterDag() const { return !clusters.IsEmpty(); }
+        bool IsDgf() const { return !dgf_blocks.IsEmpty(); }
 
         void Clear()
         {
@@ -78,13 +82,22 @@ namespace hgl::scene
             bounds.Clear();
             vertices.Clear();
             triangles.Clear();
+            dgf_blocks.Clear();
             clusters.Clear();
         }
 
         bool IsValid() const
         {
             if (HasClusterDag())
+            {
+                if (IsDgf())
+                    return clusters.IsValid() && vertices.GetCount() > 0
+                        && dgf_blocks.GetCount() == clusters.descriptors.GetCount();
                 return clusters.IsValid() && vertices.GetCount() > 0 && triangles.GetCount() > 0;
+            }
+
+            if (IsDgf())
+                return false;
 
             return descriptors.GetCount() > 0
                 && descriptors.GetCount() == bounds.GetCount()
