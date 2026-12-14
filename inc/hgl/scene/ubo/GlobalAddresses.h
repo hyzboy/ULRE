@@ -40,8 +40,6 @@ namespace hgl::scene
         uint64_t addr_model_template_pool = 0;        // 模型模板池基址（行号 = template_id，见 ModelTemplateRows.h；行 0 哨兵）
         uint64_t addr_model_part_pool = 0;            // 模型部件池基址（行号 = part_offset..+part_count-1；与模板池同族 BDA 只读）
         uint64_t addr_instance_custom_data = 0;       // T6.2 实例自定义数据池基址（行号 = custom_data_index；行 0 哨兵）
-        uint64_t addr_meshlet_descriptor_pool = 0;    // Meshlet 描述符池基址
-        uint64_t addr_meshlet_bounds_pool = 0;        // Meshlet 包围体池基址
         uint64_t addr_meshlet_vertex_pool = 0;        // Meshlet 局部顶点映射池基址
         uint64_t addr_meshlet_triangle_pool = 0;      // Meshlet 打包三角形池基址
 uint64_t addr_cluster_meta_pool = 0;          // C1：Cluster DAG 元信息池基址（行号 = 稳定 cluster ID）
@@ -49,7 +47,6 @@ uint64_t addr_cluster_descriptor_pool = 0;    // C1：全量 cluster 描述符�
 uint64_t addr_cluster_bounds_pool = 0;        // C1：全量 cluster 包围体池基址（行号 = 稳定 cluster ID）
 uint64_t addr_cluster_group_pool = 0;         // C1：group 池基址（行号 = group ID）
 uint64_t addr_cluster_member_pool = 0;        // C1：group 成员池基址
-uint64_t addr_cluster_leaf_id_pool = 0;       // C1：叶 cluster 下标池基址
 uint64_t addr_cluster_geometry_base_pool = 0;  // C3-W5：**一号双表**（与 MeshDrawParams 同 ID 索引）
         //   行号 = geometry_id，一行汇总该几何 Cluster DAG 六张池表的基址偏移与计数，
         //   供「工作项生成内核」按 geometry_id 查表填 ClusterWorkItem 的绝对基址段。
@@ -67,8 +64,8 @@ uint64_t addr_cluster_geometry_base_pool = 0;  // C3-W5：**一号双表**（与
 
     /// 槽步长：**上界**，不是 sizeof —— 表内每个槽占这么多字节，槽地址 = 基址 + 槽号*步长。
     /// 取整到 16B 对齐（buffer_reference_align=16）；留出余量，后续往表里加字段不用改步长。
-    /// 2026-12-02 C1：加入 6 个 cluster 池地址后 168B ⇒ 抬到 192（仍留 24B 余量）。
-    /// C3-W5：再加 geometry 基址表地址 = 176B（余 16B = 还能放 2 个 u64，够 W6/W7 用）。
+    /// 从 0 到 1 精简：去掉 Meshlet 描述符/包围体与叶 ID 三个冗余池地址后为 152B；
+    /// 保持 192 步长（16B 对齐并留扩展余量）。
     inline constexpr uint32_t kGlobalAddressesSlotStride = 192;
 
     static_assert(sizeof(GlobalAddresses) <= kGlobalAddressesSlotStride,

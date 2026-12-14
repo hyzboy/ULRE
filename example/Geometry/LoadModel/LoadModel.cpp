@@ -747,14 +747,14 @@ public:
                         for (uint32_t i = 0; i < count; ++i)
                         {
                             const auto *descriptor = registry->GetTypedRow<scene::ssbo::MeshletDescriptorRow>(
-                                scene::GlobalSSBOType::MeshletDescriptorPool, first + i);
+                                scene::GlobalSSBOType::ClusterDescriptorPool, first + i);
                             if (!descriptor)
                             {
                                 GLogError(u8"[LSMESHLET] invalid descriptor row");
                                 return;
                             }
                             const auto *bound = registry->GetTypedRow<scene::ssbo::MeshletBoundsRow>(
-                                scene::GlobalSSBOType::MeshletBoundsPool, descriptor->bounds_index);
+                                scene::GlobalSSBOType::ClusterBoundsPool, descriptor->bounds_index);
                             if (!bound)
                             {
                                 GLogError(u8"[LSMESHLET] invalid bounds row");

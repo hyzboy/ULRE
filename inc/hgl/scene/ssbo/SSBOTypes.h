@@ -34,21 +34,16 @@ namespace hgl::scene
         ModelTemplatePool,      // 模型模板行（128 B）：部件段索引 + LOD/阴影代理槽（GPU 常驻模板池，plan T1）
         ModelPartPool,          // 模型部件行（128 B）：模板内连续部件段（local_matrix + AABB + geometry/material id）
         InstanceCustomDataPool, // 实例自定义数据行（16 B）：Vector4f custom_color（T6.2）
-        MeshletDescriptorPool,  // Meshlet 描述符（16 B）：局部顶点/三角形偏移、bounds 索引与计数
-        MeshletBoundsPool,      // Meshlet 包围球与法线锥（32 B）
         MeshletVertexPool,      // Meshlet 局部顶点到 Geometry 顶点的映射（4 B）
         MeshletTrianglePool,    // 每行一个打包的三角形局部索引（4 B）
-        // ── 阶段 C1：Cluster DAG 全量表（行号 = 稳定 cluster ID，与发布表分离）──
-        // 表本身不复制几何：ClusterDescriptorPool 行里的 vertex/triangle/bounds 偏移
-        // 仍指向上面三个 Meshlet* 池的同一段数据（只是基址不同）。
+        // ── Cluster DAG GPU-Native 全量表（7 个几何明细池）──
+        // 叶 cluster 固定位于 ClusterDescriptorPool/ClusterBoundsPool 本几何区间的 [0, leaf_count)。
         ClusterMetaPool,        // ClusterMetaRow（16 B）：owner_group / refined_group / depth+flags
-        ClusterDescriptorPool,  // MeshletDescriptorRow（16 B）：**全部** cluster 的可绘制描述符
-        ClusterBoundsPool,      // MeshletBoundsRow（32 B）：**全部** cluster 的可见性 bounds（含累计误差）
+        ClusterDescriptorPool,  // MeshletDescriptorRow（16 B）：全部 cluster（前 leaf_count 行即叶）
+        ClusterBoundsPool,      // MeshletBoundsRow（32 B）：全部 cluster 的可见性 bounds
         ClusterGroupPool,       // ClusterGroupRow（48 B）：误差球 + 成员段
         ClusterMemberPool,      // ClusterMemberRow（4 B）：group 成员 cluster 下标
-        ClusterLeafIdPool,      // ClusterMemberRow（4 B）：叶 cluster 下标（升序，发布集合的真源）
-        // C3-W5：**一号双表**（第二个）——行号 = geometry_id（与 MeshDrawParams 同 ID 索引），
-        // 汇总一个几何的 Cluster DAG 六表基址偏移/计数，供工作项生成内核查表。
+        // **一号双表**（与 MeshDrawParams 同 ID 索引）：汇总一个几何的 7 表基址与计数。
         ClusterGeometryBasePool,
 
         ENUM_CLASS_RANGE(MeshDrawParams, ClusterGeometryBasePool)

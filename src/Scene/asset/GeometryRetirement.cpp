@@ -192,16 +192,10 @@ bool GeometryRetireReleaseRanges(GeometryRetireRecord &record)
     ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::ClusterMemberPool,
                          p.cluster_member_offset, p.cluster_member_count,
                          RB_CLUSTER_MEMBER, "cluster_member") && ok;
-    ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::ClusterLeafIdPool,
-                         p.cluster_leaf_id_offset, p.cluster_leaf_count,
-                         RB_CLUSTER_LEAF, "cluster_leaf") && ok;
 
-    ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::MeshletDescriptorPool,
-                         p.meshlet_descriptor_offset, p.meshlet_descriptor_count,
-                         RB_MESHLET_DESCRIPTOR, "meshlet_descriptor") && ok;
-    ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::MeshletBoundsPool,
-                         p.meshlet_bounds_offset, p.meshlet_bounds_count,
-                         RB_MESHLET_BOUNDS, "meshlet_bounds") && ok;
+    // 叶集与叶子描述符/包围体已合并到 ClusterDescriptorPool / ClusterBoundsPool 的前 leaf_count 行，
+    // 不再存在独立池区间；对应进度位视为自动完成。
+    record.SetBit(RB_CLUSTER_LEAF | RB_MESHLET_DESCRIPTOR | RB_MESHLET_BOUNDS);
     ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::MeshletVertexPool,
                          p.meshlet_vertex_offset, p.meshlet_vertex_count,
                          RB_MESHLET_VERTEX, "meshlet_vertex") && ok;

@@ -420,14 +420,6 @@ namespace hgl::scene::generated
         {
             if (!detail::AsUnsigned(*v, out.addr_instance_custom_data)) return false;
         }
-        if (const toml::value *v = detail::Find(table, "addr_meshlet_descriptor_pool"))
-        {
-            if (!detail::AsUnsigned(*v, out.addr_meshlet_descriptor_pool)) return false;
-        }
-        if (const toml::value *v = detail::Find(table, "addr_meshlet_bounds_pool"))
-        {
-            if (!detail::AsUnsigned(*v, out.addr_meshlet_bounds_pool)) return false;
-        }
         if (const toml::value *v = detail::Find(table, "addr_meshlet_vertex_pool"))
         {
             if (!detail::AsUnsigned(*v, out.addr_meshlet_vertex_pool)) return false;
@@ -455,10 +447,6 @@ namespace hgl::scene::generated
         if (const toml::value *v = detail::Find(table, "addr_cluster_member_pool"))
         {
             if (!detail::AsUnsigned(*v, out.addr_cluster_member_pool)) return false;
-        }
-        if (const toml::value *v = detail::Find(table, "addr_cluster_leaf_id_pool"))
-        {
-            if (!detail::AsUnsigned(*v, out.addr_cluster_leaf_id_pool)) return false;
         }
         if (const toml::value *v = detail::Find(table, "addr_cluster_geometry_base_pool"))
         {
@@ -1304,9 +1292,9 @@ namespace hgl::scene::generated
         {
             if (!detail::AsUnsigned(*v, out.member_count)) return false;
         }
-        if (const toml::value *v = detail::Find(table, "leaf_first"))
+        if (const toml::value *v = detail::Find(table, "vertex_first"))
         {
-            if (!detail::AsUnsigned(*v, out.leaf_first)) return false;
+            if (!detail::AsUnsigned(*v, out.vertex_first)) return false;
         }
         if (const toml::value *v = detail::Find(table, "leaf_count"))
         {
@@ -1315,6 +1303,10 @@ namespace hgl::scene::generated
         if (const toml::value *v = detail::Find(table, "flags"))
         {
             if (!detail::AsUnsigned(*v, out.flags)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "triangle_first"))
+        {
+            if (!detail::AsUnsigned(*v, out.triangle_first)) return false;
         }
         return true;
     }
@@ -1392,8 +1384,6 @@ namespace hgl::scene::generated
         t["addr_model_template_pool"] = detail::FromInteger(in.addr_model_template_pool);
         t["addr_model_part_pool"] = detail::FromInteger(in.addr_model_part_pool);
         t["addr_instance_custom_data"] = detail::FromInteger(in.addr_instance_custom_data);
-        t["addr_meshlet_descriptor_pool"] = detail::FromInteger(in.addr_meshlet_descriptor_pool);
-        t["addr_meshlet_bounds_pool"] = detail::FromInteger(in.addr_meshlet_bounds_pool);
         t["addr_meshlet_vertex_pool"] = detail::FromInteger(in.addr_meshlet_vertex_pool);
         t["addr_meshlet_triangle_pool"] = detail::FromInteger(in.addr_meshlet_triangle_pool);
         t["addr_cluster_meta_pool"] = detail::FromInteger(in.addr_cluster_meta_pool);
@@ -1401,7 +1391,6 @@ namespace hgl::scene::generated
         t["addr_cluster_bounds_pool"] = detail::FromInteger(in.addr_cluster_bounds_pool);
         t["addr_cluster_group_pool"] = detail::FromInteger(in.addr_cluster_group_pool);
         t["addr_cluster_member_pool"] = detail::FromInteger(in.addr_cluster_member_pool);
-        t["addr_cluster_leaf_id_pool"] = detail::FromInteger(in.addr_cluster_leaf_id_pool);
         t["addr_cluster_geometry_base_pool"] = detail::FromInteger(in.addr_cluster_geometry_base_pool);
         t["addr_viewport"] = detail::FromInteger(in.addr_viewport);
         return toml::value(std::move(t));
@@ -1715,9 +1704,10 @@ namespace hgl::scene::generated
         t["bounds_first"] = detail::FromInteger(in.bounds_first);
         t["member_first"] = detail::FromInteger(in.member_first);
         t["member_count"] = detail::FromInteger(in.member_count);
-        t["leaf_first"] = detail::FromInteger(in.leaf_first);
+        t["vertex_first"] = detail::FromInteger(in.vertex_first);
         t["leaf_count"] = detail::FromInteger(in.leaf_count);
         t["flags"] = detail::FromInteger(in.flags);
+        t["triangle_first"] = detail::FromInteger(in.triangle_first);
         return toml::value(std::move(t));
     }
 

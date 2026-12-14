@@ -100,10 +100,10 @@ namespace hgl::scene::ssbo
     // ── C3-W5：geometry 基址表（ClusterGeometryBasePool）────────────────────────
     // **一号双表**：与 MeshDrawParams 同 ID 索引（行号 = geometry_id），本池从不 Acquire，
     // 只由 Geometry::RegisterMeshDrawParams 成对静态写入；行 0 恒为「无 DAG」哨兵。
-    // 存在的理由：Cluster DAG 的六张池表各自独立发号，一个几何拿到的是 6 个**互不相干**的
-    // 基址；工作项生成内核只有 geometry_id（来自真实部件行），必须一次查全才能填出
-    // ClusterWorkItem 的 cluster_first/group_first/desc… 段。几何级只读数据 ⇒ 放全局共享表；
-    // selected/header 等可写状态属于世界/视图/帧槽，**不得**进本表。
+    // 7 张几何明细池（Meta/Descriptor/Bounds/Group/Member/Vertex/Triangle）各自独立分配，
+    // 一个几何拿到的是 7 个互不相干的基址；GPU 侧只有 geometry_id，必须一次查全基址才能寻址。
+    // 叶 cluster 恒位于 ClusterDescriptorPool 本几何区间的 [0, leaf_count)，因此不再有独立叶池；
+    // descriptor/bounds/vertex/triangle 中的偏移均为几何内 0 基相对偏移，GPU 侧加本表基址。
     struct alignas(16) HGL_SSBO_ROW ClusterGeometryBaseRow
     {
         uint32_t cluster_first = 0;      // ClusterMetaPool 起始行（行号 = 稳定 cluster ID）
@@ -114,10 +114,10 @@ namespace hgl::scene::ssbo
         uint32_t bounds_first = 0;       // ClusterBoundsPool 起始行（与 cluster 平行索引）
         uint32_t member_first = 0;       // ClusterMemberPool 起始行
         uint32_t member_count = 0;
-        uint32_t leaf_first = 0;         // ClusterLeafIdPool 起始行
-        uint32_t leaf_count = 0;
+        uint32_t vertex_first = 0;       // MeshletVertexPool 起始行（全局池绝对行号）
+        uint32_t leaf_count = 0;         // 叶 cluster 数（叶恒位于本几何 ClusterDescriptorPool 的 [0, leaf_count)）
         uint32_t flags = 0;              // kClusterGeometryBaseFlag* 位掩码
-        uint32_t reserved = 0;           // 恒 0（便于逐字节比对与后续扩展）
+        uint32_t triangle_first = 0;     // MeshletTrianglePool 起始行（全局池绝对行号）
     };
 
     inline constexpr uint32_t kClusterGeometryBaseFlagHasDag = 1u << 0;   // cluster_count != 0
@@ -132,8 +132,8 @@ namespace hgl::scene::ssbo
     static_assert(offsetof(ClusterGeometryBaseRow, bounds_first) == 20);
     static_assert(offsetof(ClusterGeometryBaseRow, member_first) == 24);
     static_assert(offsetof(ClusterGeometryBaseRow, member_count) == 28);
-    static_assert(offsetof(ClusterGeometryBaseRow, leaf_first) == 32);
+    static_assert(offsetof(ClusterGeometryBaseRow, vertex_first) == 32);
     static_assert(offsetof(ClusterGeometryBaseRow, leaf_count) == 36);
     static_assert(offsetof(ClusterGeometryBaseRow, flags) == 40);
-    static_assert(offsetof(ClusterGeometryBaseRow, reserved) == 44);
+    static_assert(offsetof(ClusterGeometryBaseRow, triangle_first) == 44);
 }

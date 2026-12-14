@@ -561,11 +561,11 @@ WorkItem 一律由 `BuildClusterWorkItem` 依 `Geometry::GetCluster*Offset()`（
 |---|---|
 | 行类型 | `ClusterGeometryBaseRow`（`ClusterRows.h`，48B = 12×u32，`alignas(16)`，逐字段 `static_assert` 钉偏移） |
 | 索引 | **行号 = `geometry_id`**，与 `MeshDrawParams` 同 ID 空间；本池**从不 `Acquire`**，只由 `Geometry::RegisterMeshDrawParams` 成对静态写入（`VKGeometry::RefreshClusterGeometryBaseRow`） |
-| 内容 | 该几何 Cluster DAG 六张池表的 `cluster_first/count`、`group_first/count`、`descriptor_first`、`bounds_first`、`member_first/count`、`leaf_first/count` + `flags` + `reserved`（恒 0，便于逐字节比对） |
-| 存在理由 | 六张池表各自独立发号，一个几何拿到 6 个互不相干的基址；生成内核只有 `geometry_id`，必须一次查全才能填出 `ClusterWorkItem` 的绝对基址段 |
+| 内容 | 该几何 7 张几何明细池的 `cluster_first/count`、`group_first/count`、`descriptor_first`、`bounds_first`、`member_first/count`、`vertex_first`、`leaf_count`、`flags`、`triangle_first`（48B 布局不变） |
+| 存在理由 | 7 张池表各自独立分配，一个几何拿到 7 个互不相干的基址；GPU 侧只有 `geometry_id`，必须一次查全。叶 cluster 固定位于 `ClusterDescriptorPool` / `ClusterBoundsPool` 的 `[0, leaf_count)`，已取消独立的 `MeshletDescriptorPool` / `MeshletBoundsPool` / `ClusterLeafIdPool` |
 | 哨兵 | 行 0 恒为「无 DAG」；`kClusterGeometryBaseFlagHasDag = bit0`（= `cluster_count != 0`） |
 | 边界 | 只放**几何级只读资产数据**。`selected` / `header` / `nf` 等可写状态属世界/视图/帧槽，**禁止**进本表 |
-| 地址 | `GlobalAddresses::addr_cluster_geometry_base_pool`（表 176B / `kGlobalAddressesSlotStride = 192`，余 16B = 还能放 2 个 u64）；BufferGen 登记 `ClusterGeometryBaseRow → ClusterGeometryBaseData / ClusterGeometryBaseBufferRef` |
+| 地址 | `GlobalAddresses::addr_cluster_geometry_base_pool`（精简后表 152B / `kGlobalAddressesSlotStride = 192`）；BufferGen 登记 `ClusterGeometryBaseRow → ClusterGeometryBaseData / ClusterGeometryBaseBufferRef` |
 
 **生成核 `cluster_work_item_gen.comp`（候选压实）**
 
@@ -890,7 +890,12 @@ cluster 25161 / group 748 / 叶 10950 / 深度 12，`CUTPROBE_FRAMES=40`）**
 | `ClusterBoundsPool` | `MeshletBoundsRow` / 32B | cluster 数 | 262144 | **全部** cluster 的可见性 bounds（含累计误差） |
 | `ClusterGroupPool` | `ClusterGroupRow` / 48B | group 数 | 65536 | 误差球 + 成员段（cut 判定真源） |
 | `ClusterMemberPool` | `ClusterMemberRow` / 4B | member 总数 | 1048576 | group 成员 cluster 下标 |
-| `ClusterLeafIdPool` | `ClusterMemberRow` / 4B | 叶数 | 262144 | 叶 cluster 下标（升序，发布集合真源） |
+
+> 从 0 到 1 精简（2026-12）：叶 cluster 固定排在 `ClusterDescriptorPool` / `ClusterBoundsPool`
+> 的本几何区间 `[0, leaf_count)`，取消 `MeshletDescriptorPool`、`MeshletBoundsPool`、`ClusterLeafIdPool`
+> 三个冗余池；7 个几何明细池均由 `ArenaRangePool` 按连续区间分配与整段退休。
+> `MeshletDescriptorRow` 的 `vertex_offset` / `triangle_offset` / `bounds_index` 为几何内 0 基相对偏移，
+> GPU 侧经 `ClusterGeometryBasePool[geometry_id]` 取基址相加。
 
 * **不产生第二份几何池**：`ClusterDescriptorPool` 行里的 `vertex_offset` / `triangle_offset`
   指向本次申请的同一段 `MeshletVertexPool` / `MeshletTrianglePool` 数据，只是基址不同；

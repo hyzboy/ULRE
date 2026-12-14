@@ -274,11 +274,11 @@ int main()
               && offsetof(ssbo::ClusterGeometryBaseRow, bounds_first) == 20,
           "descriptor_first/bounds_first 必须在 16/20");
     Check(offsetof(ssbo::ClusterGeometryBaseRow, member_first) == 24
-              && offsetof(ssbo::ClusterGeometryBaseRow, leaf_first) == 32,
-          "member_first/leaf_first 必须在 24/32");
+              && offsetof(ssbo::ClusterGeometryBaseRow, vertex_first) == 32,
+          "member_first/vertex_first 必须在 24/32");
     Check(offsetof(ssbo::ClusterGeometryBaseRow, flags) == 40
-              && offsetof(ssbo::ClusterGeometryBaseRow, reserved) == 44,
-          "flags/reserved 必须在 40/44");
+              && offsetof(ssbo::ClusterGeometryBaseRow, triangle_first) == 44,
+          "flags/triangle_first 必须在 40/44");
     Check(ssbo::kClusterGeometryBaseFlagHasDag == 1u, "HasDag 位必须是 bit0");
 
     // ── 2. WorkItem 构造 ──

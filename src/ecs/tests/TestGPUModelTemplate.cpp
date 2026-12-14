@@ -147,18 +147,18 @@ namespace
             || hgl::ecs::GPUCullSystem::kMeshletWorkItemCountSlotBytes != 16u
             || hgl::ecs::GPUCullSystem::kMeshletWorkItemCapacity
                 != hgl::ecs::GPUCullSystem::kArenaRows
-            || sizeof(GlobalAddresses) != 176
-            // C1 加入 6 个 cluster 全量表池地址（be4addd85 把 120B 抬到 168B，槽步长 192B 仍留 24B 余量）。
-            // C3-W5 再加 geometry 基址表地址（一号双表）⇒ 176B，余 16B。
+            || sizeof(GlobalAddresses) != 152
+            // 精简掉 Meshlet 描述符/包围体与叶 ID 三个冗余池地址后为 152B。
             // 运行期口径与 GlobalAddresses.h 的字段顺序一致：任何人插字段都要在这里同步。
-            || offsetof(GlobalAddresses, addr_cluster_meta_pool) != 112
-            || offsetof(GlobalAddresses, addr_cluster_descriptor_pool) != 120
-            || offsetof(GlobalAddresses, addr_cluster_bounds_pool) != 128
-            || offsetof(GlobalAddresses, addr_cluster_group_pool) != 136
-            || offsetof(GlobalAddresses, addr_cluster_member_pool) != 144
-            || offsetof(GlobalAddresses, addr_cluster_leaf_id_pool) != 152
-            || offsetof(GlobalAddresses, addr_cluster_geometry_base_pool) != 160
-            || offsetof(GlobalAddresses, addr_viewport) != 168
+            || offsetof(GlobalAddresses, addr_meshlet_vertex_pool) != 80
+            || offsetof(GlobalAddresses, addr_meshlet_triangle_pool) != 88
+            || offsetof(GlobalAddresses, addr_cluster_meta_pool) != 96
+            || offsetof(GlobalAddresses, addr_cluster_descriptor_pool) != 104
+            || offsetof(GlobalAddresses, addr_cluster_bounds_pool) != 112
+            || offsetof(GlobalAddresses, addr_cluster_group_pool) != 120
+            || offsetof(GlobalAddresses, addr_cluster_member_pool) != 128
+            || offsetof(GlobalAddresses, addr_cluster_geometry_base_pool) != 136
+            || offsetof(GlobalAddresses, addr_viewport) != 144
             || sizeof(GlobalAddresses) > kGlobalAddressesSlotStride)
             return false;
 
@@ -828,15 +828,11 @@ namespace
 
         static const char *const kMeshletPoolTokens[] =
         {
-            "MeshletDescriptorPool", "sizeof(ssbo::MeshletDescriptorRow)", "65536u", "0u",
-            "MeshletBoundsPool", "sizeof(ssbo::MeshletBoundsRow)", "65536u", "0u",
             "MeshletVertexPool", "sizeof(ssbo::MeshletVertexRow)", "4194304u", "0u",
             "MeshletTrianglePool", "sizeof(ssbo::MeshletTriangleRow)", "8388608u", "0u"
         };
         static const char *const kMeshletAddressTokens[] =
         {
-            "addr_meshlet_descriptor_pool", "GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletDescriptorPool)",
-            "addr_meshlet_bounds_pool", "GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletBoundsPool)",
             "addr_meshlet_vertex_pool", "GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletVertexPool)",
             "addr_meshlet_triangle_pool", "GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletTrianglePool)"
         };
@@ -851,12 +847,8 @@ namespace
             registry_src, kMeshletAddressTokens, sizeof(kMeshletAddressTokens) / sizeof(kMeshletAddressTokens[0]));
         static const char *const kMeshletUploadTokens[] =
         {
-            "AcquireRowRange(::hgl::scene::GlobalSSBOType::MeshletDescriptorPool",
-            "AcquireRowRange(::hgl::scene::GlobalSSBOType::MeshletBoundsPool",
             "AcquireRowRange(::hgl::scene::GlobalSSBOType::MeshletVertexPool",
             "AcquireRowRange(::hgl::scene::GlobalSSBOType::MeshletTrianglePool",
-            "WriteRowRange(::hgl::scene::GlobalSSBOType::MeshletDescriptorPool",
-            "WriteRowRange(::hgl::scene::GlobalSSBOType::MeshletBoundsPool",
             "WriteRowRange(::hgl::scene::GlobalSSBOType::MeshletVertexPool",
             "WriteRowRange(::hgl::scene::GlobalSSBOType::MeshletTrianglePool"
         };

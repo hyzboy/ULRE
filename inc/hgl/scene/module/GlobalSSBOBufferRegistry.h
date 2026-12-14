@@ -198,8 +198,6 @@ private:
     {
         switch (type)
         {
-            case ::hgl::scene::GlobalSSBOType::MeshletDescriptorPool:
-            case ::hgl::scene::GlobalSSBOType::MeshletBoundsPool:
             case ::hgl::scene::GlobalSSBOType::MeshletVertexPool:
             case ::hgl::scene::GlobalSSBOType::MeshletTrianglePool:
             case ::hgl::scene::GlobalSSBOType::ClusterMetaPool:
@@ -207,7 +205,6 @@ private:
             case ::hgl::scene::GlobalSSBOType::ClusterBoundsPool:
             case ::hgl::scene::GlobalSSBOType::ClusterGroupPool:
             case ::hgl::scene::GlobalSSBOType::ClusterMemberPool:
-            case ::hgl::scene::GlobalSSBOType::ClusterLeafIdPool:
                 return true;
             default:
                 return false;

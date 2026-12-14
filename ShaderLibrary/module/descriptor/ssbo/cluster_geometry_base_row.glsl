@@ -19,10 +19,10 @@ struct ClusterGeometryBaseData
     uint bounds_first;
     uint member_first;
     uint member_count;
-    uint leaf_first;
+    uint vertex_first;
     uint leaf_count;
     uint flags;
-    uint reserved;
+    uint triangle_first;
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer ClusterGeometryBaseBufferRef

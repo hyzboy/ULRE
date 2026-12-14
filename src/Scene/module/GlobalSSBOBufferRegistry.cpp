@@ -48,8 +48,6 @@ namespace
         { ::hgl::scene::GlobalSSBOType::ModelPartPool,       "ModelPartPool",       sizeof(ssbo::ModelPartRow),     16384u, 1u },
         // T6.2：实例自定义数据池（微调颜色/不透明度，16 B 行）。reserve_rows = 1 ⇒ 行 0 为缺省哨兵。
         { ::hgl::scene::GlobalSSBOType::InstanceCustomDataPool, "InstanceCustomDataPool", sizeof(ssbo::InstanceCustomData), 16384u, 1u },
-        { ::hgl::scene::GlobalSSBOType::MeshletDescriptorPool, "MeshletDescriptorPool", sizeof(ssbo::MeshletDescriptorRow), 65536u, 0u },
-        { ::hgl::scene::GlobalSSBOType::MeshletBoundsPool, "MeshletBoundsPool", sizeof(ssbo::MeshletBoundsRow), 65536u, 0u },
         // Meshlet 明细池预算（C3-3 实测上调）：单个参考资产 nordic_forest_rock_small（10950 meshlet）
         // 就要 vertex 1,585,867 行 / triangle 2,065,796 行，原 1,048,576 行连一份都放不下，
         // 两 Geometry 共享池对拍需 ×2。仍是「调表不改结构」（见上方 ModelTemplatePool 注释）。
@@ -62,7 +60,6 @@ namespace
         { ::hgl::scene::GlobalSSBOType::ClusterBoundsPool,     "ClusterBoundsPool",     sizeof(ssbo::MeshletBoundsRow),     262144u, 0u },
         { ::hgl::scene::GlobalSSBOType::ClusterGroupPool,      "ClusterGroupPool",      sizeof(ssbo::ClusterGroupRow),       65536u, 0u },
         { ::hgl::scene::GlobalSSBOType::ClusterMemberPool,     "ClusterMemberPool",     sizeof(ssbo::ClusterMemberRow),    1048576u, 0u },
-        { ::hgl::scene::GlobalSSBOType::ClusterLeafIdPool,     "ClusterLeafIdPool",     sizeof(ssbo::ClusterMemberRow),     262144u, 0u },
         // C3-W5：第二个**一号双表**（与 MeshDrawParams 同 ID 索引，行号 = geometry_id）。
         // 与 GeometryAABB 同款：reserve_rows = 0（ActivateAllRows 要求行号空间为空），本池从不 Acquire。
         // 容量必须与 MeshDrawParams 主表一致（InitializePools 有不变量断言）。
@@ -451,8 +448,6 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
     global_addresses_global.addr_model_template_pool  = GetGPUBase(::hgl::scene::GlobalSSBOType::ModelTemplatePool);
     global_addresses_global.addr_model_part_pool      = GetGPUBase(::hgl::scene::GlobalSSBOType::ModelPartPool);
     global_addresses_global.addr_instance_custom_data = GetGPUBase(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
-    global_addresses_global.addr_meshlet_descriptor_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletDescriptorPool);
-    global_addresses_global.addr_meshlet_bounds_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletBoundsPool);
     global_addresses_global.addr_meshlet_vertex_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletVertexPool);
     global_addresses_global.addr_meshlet_triangle_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::MeshletTrianglePool);
     global_addresses_global.addr_cluster_meta_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterMetaPool);
@@ -460,7 +455,6 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
     global_addresses_global.addr_cluster_bounds_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterBoundsPool);
     global_addresses_global.addr_cluster_group_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterGroupPool);
     global_addresses_global.addr_cluster_member_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterMemberPool);
-    global_addresses_global.addr_cluster_leaf_id_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterLeafIdPool);
     global_addresses_global.addr_cluster_geometry_base_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool);
 
     // 每帧槽字段（sky / viewport / shadow）在各自 buffer 就绪后由 Set*Address 填；先整表清 0。

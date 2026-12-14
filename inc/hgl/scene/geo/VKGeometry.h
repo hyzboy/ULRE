@@ -345,8 +345,8 @@ public:
         return GeometryState::Unpublished == geometry_state ? 0u : geometry_id;
     }
 
-    uint32_t            GetMeshletOffset() const { return meshlet_descriptor_offset; }
-    uint32_t            GetMeshletCount() const { return meshlet_count; }
+    uint32_t            GetMeshletOffset() const { return cluster_descriptor_offset; }
+    uint32_t            GetMeshletCount() const { return cluster_leaf_count != 0 ? cluster_leaf_count : meshlet_count; }
     bool                SetMeshletData(const MeshletGeometryData &data);
 
     /// Geometry v2 的 Cluster DAG 是否已随几何体载入（阶段 B 仅驻留 CPU，不参与绘制）。

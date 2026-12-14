@@ -859,7 +859,7 @@ namespace
            426, "WC-A2 CommitRow 必须折算成 MaterialContent 事实修订");
 
         // 4. 未归类类型：Poll 不受影响（MapPoolType==false 路径）
-        ArenaRangePool *meshlet_pool = registry->GetRangePool(::hgl::scene::GlobalSSBOType::MeshletDescriptorPool);
+        ArenaRangePool *meshlet_pool = registry->GetRangePool(::hgl::scene::GlobalSSBOType::MeshletVertexPool);
         WC(meshlet_pool != nullptr && meshlet_pool->IsReady(),
            427, "WC-A2 Meshlet 描述符池必须已建（用于未归类路径）");
         const ArenaRangePool::RowID meshlet_row = meshlet_pool->AcquireRange(1);

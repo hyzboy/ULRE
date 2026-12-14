@@ -124,8 +124,6 @@ table GlobalAddresses
   addr_model_template_pool: ulong;
   addr_model_part_pool: ulong;
   addr_instance_custom_data: ulong;
-  addr_meshlet_descriptor_pool: ulong;
-  addr_meshlet_bounds_pool: ulong;
   addr_meshlet_vertex_pool: ulong;
   addr_meshlet_triangle_pool: ulong;
   addr_cluster_meta_pool: ulong;
@@ -133,7 +131,6 @@ table GlobalAddresses
   addr_cluster_bounds_pool: ulong;
   addr_cluster_group_pool: ulong;
   addr_cluster_member_pool: ulong;
-  addr_cluster_leaf_id_pool: ulong;
   addr_cluster_geometry_base_pool: ulong;
   addr_viewport: ulong;
 }
@@ -423,8 +420,9 @@ table ClusterGeometryBaseRow
   bounds_first: uint;
   member_first: uint;
   member_count: uint;
-  leaf_first: uint;
+  vertex_first: uint;
   leaf_count: uint;
   flags: uint;
+  triangle_first: uint;
 }
 
