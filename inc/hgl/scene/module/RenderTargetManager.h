@@ -297,7 +297,12 @@ public: // 生命周期
     ///   借用方手里的载荷在整个租约期内恒有效，不需要靠 pin。
     /// - 无借用 ⇒ 先让身份失效（此后任何句柄解析失败），再静默设备并回收。
     /// - 失败（在飞无法静默）⇒ 返回 false，登记与身份保持不变，可重试。
-    bool Destroy(vk::IRenderTarget *rt);
+    ///
+    /// @param usage_token 可选：目标没有通过自身队列提交、而是被录制在其他目标的
+    ///        命令缓冲里（例如 DebugViewPass 直接写入主交换链命令缓冲）时，由调用方
+    ///        提供覆盖该次使用的真实提交凭据；为空或无效时退回目标自身的
+    ///        GetLastQueueSubmission()。
+    bool Destroy(vk::IRenderTarget *rt, const vk::GpuSubmissionToken *usage_token = nullptr);
 
     /// 目标 → 身份；不在本管理器内返回无效句柄。
     RenderTargetHandle HandleOf(const vk::IRenderTarget *rt) const { return target_slots.FindHandle(rt); }

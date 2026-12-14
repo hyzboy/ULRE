@@ -635,7 +635,7 @@ void RenderTargetManager::ReleaseTargetNow(void *owner, void *payload)
         static_cast<vk::IRenderTarget *>(payload));
 }
 
-bool RenderTargetManager::Destroy(vk::IRenderTarget *rt)
+bool RenderTargetManager::Destroy(vk::IRenderTarget *rt, const vk::GpuSubmissionToken *usage_token)
 {
     if(!rt)
         return(false);
@@ -690,9 +690,13 @@ bool RenderTargetManager::Destroy(vk::IRenderTarget *rt)
             return ReleaseTargetEntry(rt);
         }
 
-        // RT-2：设备未静默。用目标自己最近一次成功提交的凭据推迟回收，绝不在这里
+        // RT-2：设备未静默。用目标最近一次成功提交的凭据推迟回收，绝不在这里
         // 同步 WaitIdle —— 那会让一次目标销毁停顿整个设备（所有队列）。
-        const vk::GpuSubmissionToken &token = rt->GetLastQueueSubmission();
+        // 目标若没有自己的队列提交（如 DebugView 目标直接写入主交换链命令缓冲），
+        // 调用方可提供覆盖这次使用的提交凭据。
+        const vk::GpuSubmissionToken &own_token = rt->GetLastQueueSubmission();
+        const vk::GpuSubmissionToken &token =
+            (usage_token && usage_token->IsValid()) ? *usage_token : own_token;
 
         if(token.IsValid() &&
            retired_targets_.Enqueue(rt, this, ReleaseTargetNow, token, "render-target"))

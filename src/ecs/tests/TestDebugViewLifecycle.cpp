@@ -10,10 +10,51 @@
 #include<hgl/mtl/DebugViewMode.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/io/event/KeyboardEvent.h>
+#include<hgl/io/FileInputStream.h>
+#include<hgl/type/String.h>
+#include<cstring>
 
 #include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::graph;
 using namespace hgl::vk;
+
+namespace
+{
+    bool ReadSourceFile(const hgl::OSString &path,hgl::AnsiString &out_text)
+    {
+        hgl::io::OpenFileInputStream fis(path);
+        if(!fis || fis->GetSize()<=0) return false;
+        char chunk[4096];
+        hgl::int64 got=0;
+        while((got=fis->Read(chunk,static_cast<hgl::int64>(sizeof(chunk))))>0)
+            out_text.Strcat(chunk,static_cast<int>(got));
+        return true;
+    }
+
+    bool SegmentContains(const hgl::AnsiString &src,const char *begin_needle,
+                         const char *end_needle,const char *needle)
+    {
+        const char *begin=::strstr(src.c_str(),begin_needle);
+        if(!begin) return false;
+        const char *end=::strstr(begin,end_needle);
+        if(!end) return false;
+        const hgl::AnsiString segment(begin,static_cast<int>(end-begin));
+        return ::strstr(segment.c_str(),needle)!=nullptr;
+    }
+
+    int CountOccurrences(const hgl::AnsiString &src,const char *needle)
+    {
+        int count=0;
+        const char *at=src.c_str();
+        const size_t len=::strlen(needle);
+        while((at=::strstr(at,needle))!=nullptr)
+        {
+            ++count;
+            at+=len;
+        }
+        return count;
+    }
+}
 
 int main()
 {
@@ -309,6 +350,33 @@ int main()
         for(const DebugViewMode mode:publishing_modes)
             if(!GPUCullSystem::ShouldPublishPartHistory(mode))
                 return 27;
+    }
+
+    // DebugView 离屏目标与主交换链共用同一次提交，自身没有队列提交凭据：
+    // 关闭/重建目标时必须把主目标的真实提交凭据交给 RenderTargetManager::Destroy，
+    // 否则退休队列永远等不到完成证明，切换回 Alt+1 会逐帧报销毁失败；
+    // 全屏/窗口 resize 后也会因旧尺寸目标无法销毁而无法重建。
+    {
+        hgl::AnsiString debug_pass_src;
+        hgl::AnsiString rtm_src;
+        hgl::AnsiString rtm_hdr;
+        if(!ReadSourceFile(OS_TEXT("src/ecs/support/debug/DebugViewPass.cpp"),debug_pass_src)
+           || !ReadSourceFile(OS_TEXT("src/Scene/module/RenderTargetManager.cpp"),rtm_src)
+           || !ReadSourceFile(OS_TEXT("inc/hgl/scene/module/RenderTargetManager.h"),rtm_hdr))
+            return 39;
+        if(!SegmentContains(debug_pass_src,"bool DropWorld(","bool CreateTarget(",
+                            "manager->Destroy(state->target,usage_token)"))
+            return 40;
+        if(CountOccurrences(debug_pass_src,
+                            "DropWorld(world,&main->GetLastQueueSubmission())")!=2)
+            return 41;
+        if(!SegmentContains(rtm_src,"bool RenderTargetManager::Destroy(","\n}",
+                            "usage_token && usage_token->IsValid()")
+           || !SegmentContains(rtm_src,"bool RenderTargetManager::Destroy(","\n}",
+                               "retired_targets_.Enqueue(rt, this, ReleaseTargetNow, token")
+           || !::strstr(rtm_hdr.c_str(),
+                        "bool Destroy(vk::IRenderTarget *rt, const vk::GpuSubmissionToken *usage_token = nullptr);"))
+            return 42;
     }
 
     return 0;

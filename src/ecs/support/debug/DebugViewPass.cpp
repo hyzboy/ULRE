@@ -74,11 +74,12 @@ namespace hgl::ecs
             vk::DebugViewState::SetStatus(world,mode,target_id,batches,error,entities);
         }
 
-        bool DropWorld(ECSContext *world,bool shutdown=false)
+        bool DropWorld(ECSContext *world,const vk::GpuSubmissionToken *usage_token=nullptr,bool shutdown=false)
         {
             WorldState *state=Worlds().GetValuePointer(world);
             if(!state) return true;
-            if(state->target && state->manager && !state->manager->Destroy(state->target))
+            if(state->target && state->manager
+               && !state->manager->Destroy(state->target,usage_token))
             {
                 GLogError(u8"[DebugViewPass] Failed to destroy debug target");
                 if(!shutdown) return false;
@@ -474,7 +475,7 @@ namespace hgl::ecs
         const mtl::DebugViewMode mode=vk::DebugViewState::GetRequestedMode();
         if(mode==mtl::DebugViewMode::Off)
         {
-            if(!DropWorld(world))
+            if(!DropWorld(world,&main->GetLastQueueSubmission()))
             {
                 WorldState *state=Worlds().GetValuePointer(world);
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -500,7 +501,7 @@ namespace hgl::ecs
                      || state->target->GetExtent().width!=main->GetExtent().width
                      || state->target->GetExtent().height!=main->GetExtent().height))
         {
-            if(!DropWorld(world))
+            if(!DropWorld(world,&main->GetLastQueueSubmission()))
             {
 #if ULRE_ENABLE_DEBUG_BRIDGE
                 if(capture_requested)
@@ -658,7 +659,8 @@ namespace hgl::ecs
     void DebugViewPass::Reset(ECSContext *world)
     {
         hgl::MutexLock world_lock(&WorldLock());
-        DropWorld(world,true);
+        vk::IRenderTarget *main=world ? world->Environment().GetRenderTarget() : nullptr;
+        DropWorld(world,main ? &main->GetLastQueueSubmission() : nullptr,true);
         ClearStatus(world,true);
     }
 }
