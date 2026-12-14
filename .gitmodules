@@ -60,3 +60,6 @@
 [submodule "CMHash"]
 	path = CMHash
 	url = https://git.hyzgame.com/hyzboy/CMHash.git
+[submodule "3rdpty/DGF-SDK"]
+	path = 3rdpty/DGF-SDK
+	url = https://github.com/GPUOpen-LibrariesAndSDKs/DGF-SDK.git

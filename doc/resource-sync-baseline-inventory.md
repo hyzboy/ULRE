@@ -137,7 +137,7 @@ S1 已收敛：`VKBufferReadback.cpp` 改走 `cmd->PipelineBarrier2(&dependency)
 
 ### 2.6 外部边界
 
-`src\Tools\GLTFConvert\DGF-SDK\external\**`（imgui / vma / Vulkan-Headers）内的 `vkCmdPipelineBarrier*` 全部标 `external`，不纳入统计。
+`3rdpty\DGF-SDK\external\**`（imgui / vma / Vulkan-Headers）内的 `vkCmdPipelineBarrier*` 全部标 `external`，不纳入统计。
 
 ---
 

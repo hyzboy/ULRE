@@ -21,7 +21,7 @@
 且 `MESHOPT_BUILD_DEMO=OFF`，demo 目录当前根本不参与编译。Vendor 到工具自有目录既保留上游可追溯性，
 又不改动第三方仓库。
 
-被否决的候选：`src/Tools/GLTFConvert/DGF-SDK/external/meshoptimizer/demo/clusterlod.h`
+被否决的候选：`3rdpty/DGF-SDK/external/meshoptimizer/demo/clusterlod.h`
 （29514 字节，v1.2.0，**没有** `clodBuildHierarchy` / `clodNode` 层级 API，字段也不完整），不使用。
 
 ### 1.1 使用的构建器配置（固定）
