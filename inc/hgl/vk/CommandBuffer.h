@@ -320,6 +320,18 @@ private:
     uint32_t active_color_attachment_count_ = 0;
     bool active_depth_read_only_ = false;
 
+    bool has_cached_pipeline_state_ = false;
+    ::hgl::mtl::MaterialPipelineConfig cached_pipeline_config_{};
+    uint32_t cached_effective_cull_mode_ = 0;
+    bool cached_effective_depth_write_ = false;
+    bool cached_color_blend_applied_ = false;
+
+    void ResetPipelineStateCache()
+    {
+        has_cached_pipeline_state_ = false;
+        cached_color_blend_applied_ = false;
+    }
+
     bool CanRecordCompute(const char *operation) override;
 
     /// 本 pass 生效的剔除模式（-1 = 沿用材质配置）；由 BeginRendering 从
@@ -340,6 +352,15 @@ public:
 
     RenderCmdBuffer(const DeviceAttribute *attr,VkCommandBuffer cb);
     ~RenderCmdBuffer();
+
+    bool Begin() override
+    {
+        if(!CommandBuffer::Begin())
+            return false;
+
+        ResetPipelineStateCache();
+        return true;
+    }
 
     bool End() override
     {
@@ -391,6 +412,7 @@ public:
     void SetLineWidth(float w)
     {
         vkCmdSetLineWidth(cmd_buf,w);
+        ResetPipelineStateCache();
     }
 
     //以上设定在Begin开始后即不可改变
@@ -407,6 +429,7 @@ public:
         active_color_attachment_count_ = ri->colorAttachmentCount;
         active_depth_read_only_ = ri->pDepthAttachment
                                && ri->pDepthAttachment->imageLayout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+        ResetPipelineStateCache();
     }
 
 
@@ -422,6 +445,7 @@ public:
         is_rendering_active_ = false;
         active_color_attachment_count_ = 0;
         active_depth_read_only_ = false;
+        ResetPipelineStateCache();
 
         ProfilerPassEnd();  // GPU 查询 pass 结束（未配对 Begin 时安全空转）
     }
@@ -486,7 +510,7 @@ public:
 
     void SetDepthBias       (float constant_factor,float clamp,float slope_factor)  {vkCmdSetDepthBias(cmd_buf,constant_factor,clamp,slope_factor);}
     void SetDepthBounds     (float min_db,float max_db)                             {vkCmdSetDepthBounds(cmd_buf,min_db,max_db);}
-    void SetBlendConstants  (const float constants[4])                              {vkCmdSetBlendConstants(cmd_buf,constants);}
+    void SetBlendConstants  (const float constants[4])                              {vkCmdSetBlendConstants(cmd_buf,constants);ResetPipelineStateCache();}
 
     void SetStencilCompareMask  (VkStencilFaceFlags faceMask,uint32_t compareMask)  {vkCmdSetStencilCompareMask(cmd_buf,faceMask,compareMask);}
     void SetStencilWriteMask    (VkStencilFaceFlags faceMask,uint32_t compareMask)  {vkCmdSetStencilWriteMask(cmd_buf,faceMask,compareMask);}

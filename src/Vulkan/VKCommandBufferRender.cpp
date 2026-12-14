@@ -299,6 +299,7 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
     is_rendering_active_ = true;
     active_color_attachment_count_ = color_count;
     active_depth_read_only_ = options && options->depth_read_only;
+    ResetPipelineStateCache();
 #if ULRE_ENABLE_DEBUG_BRIDGE
     if(has_depth && rt->IsSwapchain())
     {
@@ -414,6 +415,7 @@ void RenderCmdBuffer::EndRenderingPresent(IRenderTarget *rt)
     is_rendering_active_ = false;
     active_color_attachment_count_ = 0;
     active_depth_read_only_ = false;
+    ResetPipelineStateCache();
 
     ProfilerPassEnd();
 
@@ -507,66 +509,140 @@ void RenderCmdBuffer::ApplyPipelineState(const ::hgl::mtl::MaterialPipelineConfi
     // EDS 1/2/3 动态状态应用（与 Resolver 的 pDynamicState 列表一一对应）：
     // pipeline 只保留 shader 部分，材质渲染状态全部在渲染侧设置。
     // 函数指针设备创建时 vkGetDeviceProcAddr 加载一次（DeviceAttribute）。
+    //
+    // 动态状态在 vkCmdBindPipeline 之间按 Vulkan 规范保留，因此可按命令缓冲当前值
+    // 做差异下发；缓存由 Begin()/BeginRendering()/EndRendering() 等 pass 边界重置。
 
     if(!dev_attr)
         return;
 
-    if(dev_attr->cmd_set_cull_mode)
+    // pass 级显式声明（如 shadow map 渲染背面）优先于材质配置；材质显式声明
+    // 双面（cull NONE——MaterialPipelineConfig 默认 Back；Lines 图元在管线创建时
+    // 被合并为 NONE）时保持双面，语义不被 pass 覆盖改写
+    CullModeFlags cull_mode_value = config.cull_mode;
+
+    if(cull_mode >= 0 && cull_mode_value != CullModeFlagBits::eNone)
+        cull_mode_value = CullModeFlags(static_cast<uint32_t>(cull_mode));
+
+    const uint32_t effective_cull_mode = cull_mode_value.ToMask();
+    const bool effective_depth_write = config.depth_write && !active_depth_read_only_;
+
+    if(!has_cached_pipeline_state_)
     {
-        // pass 级显式声明（如 shadow map 渲染背面）优先于材质配置；材质显式声明
-        // 双面（cull NONE——MaterialPipelineConfig 默认 Back；Lines 图元在管线创建时
-        // 被合并为 NONE）时保持双面，语义不被 pass 覆盖改写
-        CullModeFlags cull_mode_value = config.cull_mode;
+        if(dev_attr->cmd_set_cull_mode)
+            dev_attr->cmd_set_cull_mode(cmd_buf, effective_cull_mode);
+        if(dev_attr->cmd_set_depth_test_enable)
+            dev_attr->cmd_set_depth_test_enable(cmd_buf, config.depth_test ? VK_TRUE : VK_FALSE);
+        if(dev_attr->cmd_set_depth_write_enable)
+            dev_attr->cmd_set_depth_write_enable(cmd_buf, effective_depth_write ? VK_TRUE : VK_FALSE);
+        if(dev_attr->cmd_set_depth_compare_op)
+            dev_attr->cmd_set_depth_compare_op(cmd_buf, config.depth_compare_op);
 
-        if(cull_mode >= 0 && cull_mode_value != CullModeFlagBits::eNone)
-            cull_mode_value = CullModeFlags(static_cast<uint32_t>(cull_mode));
+        // 颜色混合：attachment 0（alpha 通道 src=ONE/dst=ZERO——RGB 通道混合、alpha 通道直通，
+        // 与旧 pipeline 烘焙路径的 SetAlphaBlend 一致）
+        const VkBool32 blend_enable = config.alpha_blend ? VK_TRUE : VK_FALSE;
 
-        dev_attr->cmd_set_cull_mode(cmd_buf, cull_mode_value.ToMask());
+        if(active_color_attachment_count_ > 0)
+        {
+            if(dev_attr->cmd_set_color_blend_enable)
+                dev_attr->cmd_set_color_blend_enable(cmd_buf, 0u, 1u, &blend_enable);
+
+            if(dev_attr->cmd_set_color_blend_equation)
+            {
+                VkColorBlendEquationEXT blend_equation{};
+                blend_equation.srcColorBlendFactor = config.blend_src;
+                blend_equation.dstColorBlendFactor = config.blend_dst;
+                blend_equation.colorBlendOp = VK_BLEND_OP_ADD;
+                blend_equation.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+                blend_equation.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+                blend_equation.alphaBlendOp = VK_BLEND_OP_ADD;
+                dev_attr->cmd_set_color_blend_equation(cmd_buf, 0u, 1u, &blend_equation);
+            }
+
+            if(dev_attr->cmd_set_color_write_mask)
+            {
+                const ColorComponentFlags write_mask =
+                    ColorComponentFlagBits::eR | ColorComponentFlagBits::eG
+                    | ColorComponentFlagBits::eB | ColorComponentFlagBits::eA;
+                const VkColorComponentFlags write_mask_raw = write_mask.ToMask();
+                dev_attr->cmd_set_color_write_mask(cmd_buf, 0u, 1u, &write_mask_raw);
+            }
+
+            cached_color_blend_applied_ = true;
+        }
+
+        const float blend_constants[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        vkCmdSetBlendConstants(cmd_buf, blend_constants);   // 1.0 核心函数（无 EXT 名）
+
+        if(dev_attr->cmd_set_polygon_mode)
+            dev_attr->cmd_set_polygon_mode(cmd_buf, config.wireframe ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL);
+
+        vkCmdSetLineWidth(cmd_buf, config.line_width);
+
+        cached_pipeline_config_ = config;
+        cached_effective_cull_mode_ = effective_cull_mode;
+        cached_effective_depth_write_ = effective_depth_write;
+        has_cached_pipeline_state_ = true;
+        return;
     }
 
-    if(dev_attr->cmd_set_depth_test_enable)
+    if(effective_cull_mode != cached_effective_cull_mode_ && dev_attr->cmd_set_cull_mode)
+        dev_attr->cmd_set_cull_mode(cmd_buf, effective_cull_mode);
+
+    if(config.depth_test != cached_pipeline_config_.depth_test && dev_attr->cmd_set_depth_test_enable)
         dev_attr->cmd_set_depth_test_enable(cmd_buf, config.depth_test ? VK_TRUE : VK_FALSE);
-    if(dev_attr->cmd_set_depth_write_enable)
-        dev_attr->cmd_set_depth_write_enable(cmd_buf, config.depth_write && !active_depth_read_only_ ? VK_TRUE : VK_FALSE);
-    if(dev_attr->cmd_set_depth_compare_op)
+
+    if(effective_depth_write != cached_effective_depth_write_ && dev_attr->cmd_set_depth_write_enable)
+        dev_attr->cmd_set_depth_write_enable(cmd_buf, effective_depth_write ? VK_TRUE : VK_FALSE);
+
+    if(config.depth_compare_op != cached_pipeline_config_.depth_compare_op && dev_attr->cmd_set_depth_compare_op)
         dev_attr->cmd_set_depth_compare_op(cmd_buf, config.depth_compare_op);
 
-    // 颜色混合：attachment 0（alpha 通道 src=ONE/dst=ZERO——RGB 通道混合、alpha 通道直通，
-    // 与旧 pipeline 烘焙路径的 SetAlphaBlend 一致）
-    const VkBool32 blend_enable = config.alpha_blend ? VK_TRUE : VK_FALSE;
-
-    if(active_color_attachment_count_ > 0 && dev_attr->cmd_set_color_blend_enable)
-        dev_attr->cmd_set_color_blend_enable(cmd_buf, 0u, 1u, &blend_enable);
-
-    if(active_color_attachment_count_ > 0 && dev_attr->cmd_set_color_blend_equation)
+    if(active_color_attachment_count_ > 0)
     {
-        VkColorBlendEquationEXT blend_equation{};
-        blend_equation.srcColorBlendFactor = config.blend_src;
-        blend_equation.dstColorBlendFactor = config.blend_dst;
-        blend_equation.colorBlendOp = VK_BLEND_OP_ADD;
-        blend_equation.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-        blend_equation.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-        blend_equation.alphaBlendOp = VK_BLEND_OP_ADD;
-        dev_attr->cmd_set_color_blend_equation(cmd_buf, 0u, 1u, &blend_equation);
+        if(!cached_color_blend_applied_ || config.alpha_blend != cached_pipeline_config_.alpha_blend)
+        {
+            const VkBool32 blend_enable = config.alpha_blend ? VK_TRUE : VK_FALSE;
+            if(dev_attr->cmd_set_color_blend_enable)
+                dev_attr->cmd_set_color_blend_enable(cmd_buf, 0u, 1u, &blend_enable);
+        }
+
+        if(!cached_color_blend_applied_
+           || config.blend_src != cached_pipeline_config_.blend_src
+           || config.blend_dst != cached_pipeline_config_.blend_dst)
+        {
+            VkColorBlendEquationEXT blend_equation{};
+            blend_equation.srcColorBlendFactor = config.blend_src;
+            blend_equation.dstColorBlendFactor = config.blend_dst;
+            blend_equation.colorBlendOp = VK_BLEND_OP_ADD;
+            blend_equation.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            blend_equation.dstAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            blend_equation.alphaBlendOp = VK_BLEND_OP_ADD;
+            if(dev_attr->cmd_set_color_blend_equation)
+                dev_attr->cmd_set_color_blend_equation(cmd_buf, 0u, 1u, &blend_equation);
+        }
+
+        if(!cached_color_blend_applied_ && dev_attr->cmd_set_color_write_mask)
+        {
+            const ColorComponentFlags write_mask =
+                ColorComponentFlagBits::eR | ColorComponentFlagBits::eG
+                | ColorComponentFlagBits::eB | ColorComponentFlagBits::eA;
+            const VkColorComponentFlags write_mask_raw = write_mask.ToMask();
+            dev_attr->cmd_set_color_write_mask(cmd_buf, 0u, 1u, &write_mask_raw);
+        }
+
+        cached_color_blend_applied_ = true;
     }
 
-    if(active_color_attachment_count_ > 0 && dev_attr->cmd_set_color_write_mask)
-    {
-        const ColorComponentFlags write_mask =
-            ColorComponentFlagBits::eR | ColorComponentFlagBits::eG
-            | ColorComponentFlagBits::eB | ColorComponentFlagBits::eA;
-        const VkColorComponentFlags write_mask_raw = write_mask.ToMask();
-        dev_attr->cmd_set_color_write_mask(cmd_buf, 0u, 1u, &write_mask_raw);
-    }
-
-    const float blend_constants[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    vkCmdSetBlendConstants(cmd_buf, blend_constants);   // 1.0 核心函数（无 EXT 名）
-
-    if(dev_attr->cmd_set_polygon_mode)
+    if(config.wireframe != cached_pipeline_config_.wireframe && dev_attr->cmd_set_polygon_mode)
         dev_attr->cmd_set_polygon_mode(cmd_buf, config.wireframe ? VK_POLYGON_MODE_LINE : VK_POLYGON_MODE_FILL);
 
-    vkCmdSetLineWidth(cmd_buf, config.line_width);
+    if(config.line_width != cached_pipeline_config_.line_width)
+        vkCmdSetLineWidth(cmd_buf, config.line_width);
 
+    cached_pipeline_config_ = config;
+    cached_effective_cull_mode_ = effective_cull_mode;
+    cached_effective_depth_write_ = effective_depth_write;
 }
 
 void RenderCmdBuffer::DrawMeshTasks(const uint32_t group_count_x,const uint32_t group_count_y,const uint32_t group_count_z)
