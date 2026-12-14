@@ -1530,9 +1530,12 @@ namespace
               && SegmentContains(reg,"if (!meshlet_data.IsValid())","const uint32_t descriptor_count",
                                  "geometry_id = 0;"),
               "畸形 meshlet 数据分支必须抹号");
-        Check(SegmentContains(reg,"if (descriptor_offset == uint32_t(-1)",
-                              "hgl::ValueArray<ssbo::MeshletDescriptorRow> upload_descriptors;",
-                              "geometry_id = 0;"),
+        Check(SegmentContains(reg,"if (vertex_offset == uint32_t(-1)",
+                              "// 阶段 C1：全量 cluster 表",
+                              "geometry_id = 0;")
+              && SegmentContains(reg,"if (vertex_offset == uint32_t(-1)",
+                                 "// 阶段 C1：全量 cluster 表",
+                                 "pool->ReleaseID(::hgl::scene::GlobalSSBOType::MeshDrawParams, geometry_id);"),
               "Meshlet 段申请失败分支必须抹号");
         Check(OrderedBefore(reg,"void Geometry::RollbackMeshDrawParamsRegistration",
                             "ReleaseID(::hgl::scene::GlobalSSBOType::MeshDrawParams, id_to_release)"),

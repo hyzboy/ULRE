@@ -99,108 +99,83 @@
 
 ---
 
-## 3. 文件 ABI（A2，`Geometry` MiniPack 新段）
+## 3. 文件 ABI（Geometry v4：GPU-Native 七段）
 
 ### 3.1 通则
 
-1. 全部小端；所有字段**逐字段写入**，禁止把 C++ 结构体按 padding 直接 dump（§7.1）。
-2. ID 哨兵：无引用 = `0xFFFFFFFF`；文件里用 `int32 -1` 表示 `refined`，读取后立即规范化为 `0xFFFFFFFF`。
-3. 段名（ASCII，与既有 `GeometryHeader`/`AttributeMeta`/`BoundingVolumes`/`indices` 并列）：
+1. 全部小端；GPU-Native 段直接按 GPU 行结构逐字段序列化（无 padding 差异），读取端 `ReadRawInto` 整段直达行数组，零逐字段转换/零重排。
+2. ID 哨兵：无引用 = `0xFFFFFFFF`；文件内 `refined_group` 叶直接写 `0xFFFFFFFF`。
+3. 段名（ASCII，与 `GeometryHeader`/`AttributeMeta`/`BoundingVolumes`/`indices` 并列）：
 
 ```text
-cluster_header      # 计数、记录宽度、flags、最大深度
-cluster_meshlets    # ClusterRecord[cluster_count]        所有深度的可绘制 cluster
-cluster_vertices    # uint32[cluster_vertex_total]        共享顶点映射（几何局部索引）
-cluster_triangles   # 3×u8[cluster_triangle_total]        cluster 局部三角形
-cluster_bounds      # ClusterBounds[cluster_count]        每 cluster 的球+锥可见性 bounds
-cluster_groups      # ClusterGroupRecord[group_count]     深度、误差 sphere、terminal 标志
-cluster_members     # uint32[member_total]                每组 cluster 索引连续拼接
-cluster_leaf_ids    # uint32[leaf_count]                  原始表面叶 cluster 集（禁 LOD 时使用）
+cluster_header      # 64B 计数/宽度/深度；format_version=2
+cluster_metas       # ClusterMetaRow[cluster_count]          16B
+cluster_descriptors # MeshletDescriptorRow[cluster_count]    16B
+cluster_bounds      # MeshletBoundsRow[cluster_count]        32B
+cluster_groups      # ClusterGroupRow[group_count]           48B
+cluster_members     # uint32[member_total]                   4B（ClusterMemberRow）
+cluster_vertices    # uint32[cluster_vertex_total]           4B（MeshletVertexRow）
+cluster_triangles   # uint32[cluster_triangle_total]         4B（MeshletTriangleRow，打包 a|(b<<8)|(c<<16)）
 ```
 
-`cluster_bvh_nodes` / `cluster_bvh_roots` 为**可选**加速结构，阶段 B 不写入（§7.1 标注可选，阶段 C/D 再定）。
-`cluster_links` 按 §7.1「或并入描述符」合并进 `ClusterRecord`，不单独成段。
-
-4. **旧段废止**：`meshlets`、`meshlet_vertices`、`meshlet_triangles`、`meshlet_bounds` 不再写出，也不再读取（§7.3.1 不走历史读取路径）。
-5. `GeometryHeader`：`version` 恒为**当前版本 3**，末尾新增 `flags`（u8，bit0 = 本文件带
-   `cluster_*` 八段，其余位必须为 0）。读取端**只接受** `version == 3`：
-   - `flags bit0 == 1` → 必须存在完整的 8 个 cluster 段，按 §6 全量校验后发布；缺段由逐段读取拒绝。
-   - `flags bit0 == 0` → 合法（非三角形图元、`--no-meshlet`）：只读基础几何走 Direct 路径；
-     若同时出现 `cluster_header` 段则**拒绝加载**（声明与段不一致）。
-   - `version ∈ {1, 2}` 或未知版本 → 拒绝并提示「用 GLTFConvert 重新转换」。
-     > R7 之前这里曾允许 v1 并「忽略旧 meshlet 段」；MedievalVillage 的源已从
-     > `G:\itch.io\quaternius\Medieval Village MegaKit[Standard]` 恢复并重转，
-     > 因此不再保留任何历史读取路径（旧 `meshlets`/`meshlet_*` 段既不写也不读）。
+4. **旧段废止**：`cluster_meshlets`、`cluster_leaf_ids` 及旧 `meshlets`/`meshlet_*` 不再写出也不再读取；叶 cluster 恒位于所有 cluster 表的 `[0, leaf_count)` 前缀。
+5. `GeometryHeader`：`version` 恒为 **4**，`flags` bit0 = 带 `cluster_*` 段。读取端只接受 `version == 4`：
+   - `flags bit0 == 1` → 8 段（header + 7 个数据段）必须齐全且字节数精确等于 `count * sizeof(Row)`；
+   - `flags bit0 == 0` 不允许出现 `cluster_header`。
+   - 离线导出先运行完整 `lod::ValidateClusterDag`，再做叶子前置稳定重排（同步重映射 `lod_members` 与 `bounds_index`）。
 
 ### 3.2 `cluster_header`（64 字节）
 
 | 偏移 | 字段 | 类型 | 含义 |
 |---|---|---|---|
-| 0 | `magic` | u32 | `0x444F4C43`（内存字节序 `'C','L','O','D'`） |
-| 4 | `format_version` | u16 | 固定 1（cluster 段自身的 schema 版本，独立于 GeometryHeader.version） |
-| 6 | `flags` | u16 | bit0=有 BVH 段；其余保留，必须为 0 |
+| 0 | `magic` | u32 | `0x444F4C43` |
+| 4 | `format_version` | u16 | 固定 2 |
+| 6 | `flags` | u16 | bit0=有 BVH 段；其余保留必须为 0 |
 | 8 | `cluster_count` | u32 | |
 | 12 | `group_count` | u32 | |
-| 16 | `member_total` | u32 | `cluster_members` 元素数 |
-| 20 | `leaf_count` | u32 | `cluster_leaf_ids` 元素数 |
+| 16 | `member_total` | u32 | 必须等于 `cluster_count` |
+| 20 | `leaf_count` | u32 | 叶前缀长度，`0 < leaf_count <= cluster_count` |
 | 24 | `cluster_vertex_total` | u32 | `cluster_vertices` 元素数 |
-| 28 | `cluster_triangle_total` | u32 | `cluster_triangles` 元素（三角形）数 |
-| 32 | `bvh_node_count` | u32 | 阶段 B 恒 0 |
-| 36 | `bvh_root_count` | u32 | 阶段 B 恒 0 |
+| 28 | `cluster_triangle_total` | u32 | `cluster_triangles` 元素数 |
+| 32 | `bvh_node_count` | u32 | v4 暂不支持 BVH，必须为 0 |
+| 36 | `bvh_root_count` | u32 | 必须为 0 |
 | 40 | `max_depth` | u16 | `max(group.depth)` |
-| 42 | `cluster_record_size` | u16 | 必须等于 32 |
-| 44 | `group_record_size` | u16 | 必须等于 48 |
-| 46 | `bounds_record_size` | u16 | 必须等于 48 |
-| 48 | `max_cluster_vertices` | u16 | 写出侧上限（64） |
-| 50 | `max_cluster_triangles` | u16 | 写出侧上限（124） |
+| 42 | `cluster_record_size` | u16 | 必须为 16（descriptor 行宽） |
+| 44 | `group_record_size` | u16 | 必须为 48 |
+| 46 | `bounds_record_size` | u16 | 必须为 32 |
+| 48 | `max_cluster_vertices` | u16 | 必须为 64 |
+| 50 | `max_cluster_triangles` | u16 | 必须为 124 |
 | 52 | `reserved0` | u32 ×3 | 必须为 0 |
 
-`sizeof(ClusterHeader) == 64`。内存镜像与 `static_assert` 见 `src/Tools/GLTFConvert/pure/ClusterLod.h`
-（`#pragma pack(push,1)`）；写出仍逐字段序列化，不 dump 结构体。
+### 3.3 `cluster_metas` / `cluster_descriptors` / `cluster_bounds`
 
-### 3.3 `ClusterRecord`（32 字节，`cluster_meshlets`）
+与 GPU 行结构逐字节同布局，见 `inc/hgl/scene/ssbo/ClusterRows.h` 与 `MeshletRows.h`：
+- `ClusterMetaRow`：`owner_group`、`refined_group`（叶=`0xFFFFFFFF`）、`depth_flags`（bits0..7 depth、8..15 flags、16..31 保留=0）、`reserved=0`；叶必须严格在 `[0, leaf_count)` 且 `refined_group==0xFFFFFFFF`、leaf flag 一致。
+- `MeshletDescriptorRow`：`vertex_offset`/`triangle_offset` 为几何内 0 基局部偏移，`bounds_index == cluster 下标 i`；`packed_counts` 低 8 位顶点数（1..64）、次 8 位三角形数（1..124）、bits16..23 格式=0（STANDARD）、bits24..31 标志=0。
+- `MeshletBoundsRow`：`center_radius`（半径非负、有限）+ `cone_apex[3]` + `cone_axis_cutoff_packed`（32B）。
 
-| 偏移 | 字段 | 类型 | 含义 |
-|---|---|---|---|
-| 0 | `vertex_offset` | u32 | 在 `cluster_vertices` 中的起点（单位：u32 元素） |
-| 4 | `triangle_offset` | u32 | 在 `cluster_triangles` 中的起点（单位：三角形，即 3 字节组） |
-| 8 | `bounds_index` | u32 | `cluster_bounds` 下标（当前写出恒等于 cluster 自身下标，读取侧校验） |
-| 12 | `owner_group` | u32 | 所属 group；哨兵 `0xFFFFFFFF` 非法（每个 cluster 必须属于且仅属于一个 group） |
-| 16 | `refined_group` | i32 | **生产**本 cluster 的更细 group（其 `error` 即本 cluster 自身误差）；叶 = `-1` |
-| 20 | `vertex_count` | u8 | ≤ 64 |
-| 21 | `triangle_count` | u8 | ≤ 124 |
-| 22 | `depth` | u8 | 等于 `groups[owner_group].depth`（冗余存储，读取侧校验一致） |
-| 23 | `reserved8` | u8 | 0 |
-| 24 | `flags` | u16 | bit0=leaf；其余保留，必须为 0 |
-| 26 | `reserved16` | u16 | 0 |
-| 28 | `reserved32` | u32 | 0 |
+### 3.4 `cluster_groups`（48 字节，`ClusterGroupRow`）
 
-`flags` 的保留位与 `reserved*` 全部必须为 0，读取侧遇到非 0 直接拒绝（避免未来语义冲突）。
+| 偏移 | 字段 | 说明 |
+|---|---|---|
+| 0 | `center_radius` | xyz 误差球中心 + w 半径（有限、非负） |
+| 16 | `error_ext` | x=累计跃变误差；terminal 必为 `FLT_MAX`，否则有限非负；y/z/w 保留 0 |
+| 32 | `depth` | DAG 层号，0 = 最细层，`0 <= depth <= max_depth` |
+| 36 | `member_first` | `cluster_members` 起点，`member_first + member_count <= member_total` |
+| 40 | `member_count` | ≥ 1 |
+| 44 | `flags` | bit0=terminal，其余保留必须为 0 |
 
-### 3.4 `ClusterGroupRecord`（48 字节，`cluster_groups`）
+### 3.5 `cluster_members` / `cluster_vertices` / `cluster_triangles`
 
-| 偏移 | 字段 | 类型 | 含义 |
-|---|---|---|---|
-| 0 | `depth` | i32 | DAG 层号，0 = 最细（叶所在层） |
-| 4 | `member_offset` | u32 | 在 `cluster_members` 中的起点 |
-| 8 | `member_count` | u32 | ≥ 1 |
-| 12 | `flags` | u32 | bit0=terminal（无更粗替代，`error` 必为 FLT_MAX）；其余保留，必须为 0 |
-| 16 | `center[3]` | f32 ×3 | 粗替代物的误差 sphere 中心（局部空间） |
-| 28 | `radius` | f32 | 误差 sphere 半径（局部空间） |
-| 32 | `error` | f32 | **跃变误差**：由本组简化出的「更粗」cluster 的累计误差（局部空间，非负）；terminal 组写出 `FLT_MAX` |
-| 36 | `cluster_first` | u32 | 该组 cluster 在数组中的起始提示 |
-| 40 | `cluster_limit` | u32 | 该组 cluster 数量提示 |
-| 44 | `reserved32` | u32 | 0 |
+- `cluster_members`：u32 cluster 下标（离线已重映射到叶子前置后的新 ID），每个必须 `< cluster_count`。
+- `cluster_vertices`：u32 几何局部顶点下标，必须 `< GeometryHeader.vertexCount`。
+- `cluster_triangles`：4B packed `a | (b<<8) | (c<<16)`；读取端校验每个局部索引 `< 该 cluster descriptor.vertex_count`，叶集三角形总数必须等于 `GeometryHeader.indexCount / 3`。
 
-> `cluster_first/cluster_limit` 仅是写出顺序的提示（真正成员关系以 `cluster_members` 为准），读取侧只校验范围合法，不作为依据。
->
-> **center/radius/error 三者是一体的**：它们都来自 `clodGroup::simplified`，描述「本组 → 更粗替代」这一步的偏差区域与幅度。
-> cluster 自身误差取 `error(groups[refined_group])`（叶取 0），GPU 侧选择规则见 §2 与 `inc/hgl/scene/ssbo/ClusterRows.h` 头注释。
+### 3.6 校验分层
 
-### 3.5 `ClusterBounds`（48 字节，`cluster_bounds`）
-
-与既有 `meshlet_bounds` 布局逐字段一致（`center[3] radius cone_apex[3] cone_axis[3] cone_cutoff cone_axis_s8[3] cone_cutoff_s8`），
-便于与 `meshopt_Bounds` 对齐；仍按字段写出，不做结构体 dump。
+- **常驻快速安全门（同步/异步共用，O(1)+O(C)）**：版本/头字段/行宽、段精确字节数、meta/descriptor/group/member/vertex/triangle 全部下标与范围边界、有限值、flags/reserved 约束。
+- **离线门禁**：`GLTFConvert` 写出前完整执行 `ValidateClusterDag`（结构与源几何一致性）。
+- **显式诊断（默认关闭）**：`VerifyLeafContent` 全量三角形对拍仅在 `ULRE_ENABLE_GEOMETRY_DIAGNOSTIC_VERIFY` 构建下启用；`UploadClusterTables` 回读 `memcmp` 仅在环境变量 `ULRE_GEOMETRY_DIAGNOSTIC` 设置时启用。
 
 ---
 
@@ -535,19 +510,19 @@ WorkItem 一律由 `BuildClusterWorkItem` 依 `Geometry::GetCluster*Offset()`（
 
 ### 4.1 阶段 B 的运行时发布策略（B6 决定）
 
-`src/Scene/geo/GeometryLoader.cpp::ReadClusterData` 读取当前 v3 Geometry 的 cluster 段，
-按下述方式向已有绘制通道发布叶集合；全量 GPU 表另见 §4.2。
+`src/Scene/geo/GeometryLoader.cpp::ReadClusterData` 读取 Geometry v4 的 7 个 GPU-Native 数据段并整段直达行数组，
+不做逐字段转换、偏移重定位或三角形排序；快速安全门见 §3.6，离线全量校验由 GLTFConvert 承担。
 
 | 目标 | 内容 |
 |------|------|
-| `MeshletGeometryData::descriptors` / `bounds` | **仅叶 cluster 子集**，顺序 = `cluster_leaf_ids` 升序，`descriptor.bounds_index = i`（与 `bounds` 平行，同 v1） |
-| `MeshletGeometryData::vertices` / `triangles` | **全量** cluster 顶点映射池 / 三角形池（叶描述符按绝对偏移引用） |
-| `MeshletGeometryData::clusters`（`ClusterGeometryData`） | 完整 DAG（含全量 `descriptors`、`metas`、`bounds`、`groups`、`members`、`leaf_ids`、`max_depth`）；C1 同时上传对应 GPU 表 |
+| `MeshletGeometryData::descriptors` / `bounds` | v4 不再单独填充；叶即 `clusters.descriptors` / `clusters.bounds` 的 `[0, leaf_count)` 前缀 |
+| `MeshletGeometryData::vertices` / `triangles` | 全量 cluster 顶点映射池 / 打包三角形池 |
+| `MeshletGeometryData::clusters`（`ClusterGeometryData`） | 完整 DAG（`metas`、`descriptors`、`bounds`、`groups`、`members`、合成的 `leaf_ids[k].cluster_index=k`、`max_depth`）；`UploadClusterTables` 直接整段上传 |
 
-* 叶集按 §6.15/§6.20 验证源三角形，`ModelPartRow.meshlet_count` 仍是叶数；不承诺与旧格式逐字节或画面完全相同。
-* `VKGeometry` 同时上传全量 cluster 表；上传后回收四个 meshlet 池 CPU 数组，`clusters` 元数据仍保留。生产绘制当前仍只消费叶发布行。
-* 加载器只接受当前 Geometry v3：是否有 cluster 段由 flags 声明。v1/v2 旧文件拒绝并需重新转换，不忽略旧段后回退 Direct。
-* 含 cluster 数据的文件走需要 CPU 校验和重定位的加载路径。
+* `ModelPartRow.meshlet_count` / `Geometry::GetMeshletCount()` 仍是叶 cluster 数；`GetMeshletOffset()` 已指 `ClusterDescriptorPool` 偏移（叶恒从 0 开始）。
+* `VKGeometry` 上传 7 段后回收 `vertices`/`triangles` 与旧独立数组 CPU 副本，`clusters` 元数据仍可供 CPU 参考路径读取。
+* 加载器只接受当前 Geometry v4；旧 v1/v2/v3 文件拒绝并需用新版 GLTFConvert 重新转换。
+* 同步与异步路径共享同一快速安全门；全量对拍/排序只作为显式诊断或离线门禁。
 
 ### 4.2g C3-4：工作项生成核与逐实例 LocalToWorld（2026-12-03，W5 判据真源）
 
@@ -898,17 +873,13 @@ cluster 25161 / group 748 / 叶 10950 / 深度 12，`CUTPROBE_FRAMES=40`）**
 > GPU 侧经 `ClusterGeometryBasePool[geometry_id]` 取基址相加。
 
 * **不产生第二份几何池**：`ClusterDescriptorPool` 行里的 `vertex_offset` / `triangle_offset`
-  指向本次申请的同一段 `MeshletVertexPool` / `MeshletTrianglePool` 数据，只是基址不同；
-  `bounds_index` 换成 `ClusterBoundsPool` 行号（加载期 `bounds_index == cluster ID`，有自证）。
-* 纯变换与两条硬拒在 `inc/hgl/scene/geo/ClusterUploadRows.h::BuildClusterUploadDescriptors`
-  （`bounds_index != 行号` ⇒ 拒；顶点/三角形区间越出本次申请的池区间 ⇒ 拒），
-  由 `TestClusterUploadRows` 钉住正例 + 三个反例 + 空表。
-* 上传后立刻**回读逐字段对拍**（`memcmp` 六张表 + 叶下标升序且 `< cluster 数`），
-  任一不一致即 `ReleaseClusterTables` 回滚并返回 false；失败路径不回收 CPU 侧数组 ⇒ 可重试。
-* 地址进 `GlobalAddresses::addr_cluster_*`（归为**设备级全局**，已登记进
-  `kAddressOwnershipTable`）；单槽步长因此 128 → 192（结构 168B）。
-* 阶段 B 的发布策略（§4.1）不变：`MeshletGeometryData::descriptors/bounds` 仍是叶集，
-  绘制与剔除仍读那两个池 ⇒ 三例 GUI 自检的判据帧摘要逐字节不变（实测见 §0.12a）。
+  为几何内 0 基局部偏移，指向本次申请的同一段 `MeshletVertexPool` / `MeshletTrianglePool`；`bounds_index` 即行号 `i`。
+  GPU 侧经 `ClusterGeometryBasePool[geometry_id]` 的 `vertex_first` / `triangle_first` / `bounds_first` 相加。
+* **零 CPU 重定位**：`UploadClusterTables` 直接把 `src.metas/descriptors/bounds/groups/members` 整段写入 7 个 `ArenaRangePool`；
+  `BuildClusterUploadDescriptors` 不再参与生产路径。
+* **默认不回读**：逐字段 `memcmp` 对拍仅在 `ULRE_GEOMETRY_DIAGNOSTIC` 环境变量设置时执行；失败路径整体回滚区间并保留 CPU 数组可重试。
+* 地址进 `GlobalAddresses::addr_cluster_*`（6 个 Cluster 地址；结构 152B，单槽步长保持 192B）。
+* 叶前置约定：`[0, leaf_count)` 为叶 cluster，GPU 绘制/剔除只需 `ClusterMetaRow + MeshletDescriptorRow + MeshletBoundsRow` 的 0 基相对寻址。
 
 ---
 

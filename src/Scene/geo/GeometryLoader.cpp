@@ -23,6 +23,7 @@
 #include<algorithm>
 #include<cfloat>
 #include<cmath>
+#include<cstdlib>
 
 
 
@@ -44,8 +45,8 @@ namespace
         uint8_t  flags;          // R7: bit0 = 带 cluster_* 八段
     };
 
-    // 当前几何格式版本（R7：只有一个版本；v1/v2 一律拒绝并提示重转）。
-    constexpr uint16_t kGeometryFormatVersion = 3;
+    // 当前几何格式版本 v4：GPU-Native 7 段 Cluster 布局（叶前置、局部偏移）。
+    constexpr uint16_t kGeometryFormatVersion = 4;
     constexpr uint8_t kGeometryFlagHasCluster = 0x01;
 #pragma pack(pop)
 
@@ -491,6 +492,7 @@ namespace
     //
     // 比较口径与写出侧（lod/ClusterLodValidate.cpp）一致但独立实现：循环旋转
     // (a,b,c)/(b,c,a)/(c,a,b) 等价并取字典序最小者；反向排列不等价。
+#ifdef ULRE_ENABLE_GEOMETRY_DIAGNOSTIC_VERIFY
     struct LoadTriKey
     {
         uint32_t v[3];
@@ -672,8 +674,10 @@ namespace
         return true;
     }
 
+#endif // ULRE_ENABLE_GEOMETRY_DIAGNOSTIC_VERIFY
+
     // ═══════════════════════════════════════════════════════════════════════════
-    // Geometry v3：Cluster DAG（Meshlet LOD）段的读取与强制校验
+    // Geometry v4：GPU-Native Cluster DAG 七段的零重排读取与快速安全校验
     //
     // 唯一权威：doc/meshlet-lod-build-contract.md §3（文件 ABI）与 §6（规则 1~21）。
     // 与写出侧（GLTFConvert 的 lod/ClusterLodValidate.cpp）相互独立实现，用于交叉验证。
@@ -690,23 +694,12 @@ namespace
     // ═══════════════════════════════════════════════════════════════════════════
 
 #pragma pack(push, 1)
-    struct FileMeshletBounds
-    {
-        float center[3];
-        float radius;
-        float cone_apex[3];
-        float cone_axis[3];
-        float cone_cutoff;
-        int8_t cone_axis_s8[3];
-        int8_t cone_cutoff_s8;
-    };
-
-    // ClusterHeader（contract §3.2，64 字节）
+    // ClusterHeader（Geometry v4 / cluster format v2，64 字节）
     struct FileClusterHeader
     {
         uint32_t magic;                 // 'CLOD'
-        uint16_t format_version;        // 1
-        uint16_t flags;                 // bit0 = 含 BVH 段
+        uint16_t format_version;        // 2 = GPU-Native 七段
+        uint16_t flags;                 // bit0 = 含 BVH 段（v4 暂不支持）
         uint32_t cluster_count;
         uint32_t group_count;
         uint32_t member_total;
@@ -716,92 +709,39 @@ namespace
         uint32_t bvh_node_count;
         uint32_t bvh_root_count;
         uint16_t max_depth;
-        uint16_t cluster_record_size;   // 32
-        uint16_t group_record_size;     // 48
-        uint16_t bounds_record_size;    // 48
+        uint16_t cluster_record_size;   // 16 = MeshletDescriptorRow
+        uint16_t group_record_size;     // 48 = ClusterGroupRow
+        uint16_t bounds_record_size;    // 32 = MeshletBoundsRow
         uint16_t max_cluster_vertices;  // 64
         uint16_t max_cluster_triangles; // 124
         uint32_t reserved0[3];
     };
-
-    // ClusterRecord（§3.3，32 字节）
-    struct FileClusterRecord
-    {
-        uint32_t vertex_offset;
-        uint32_t triangle_offset;
-        uint32_t bounds_index;
-        uint32_t owner_group;
-        int32_t refined_group;          // -1 = 叶（原始表面）
-        uint8_t vertex_count;
-        uint8_t triangle_count;
-        uint8_t depth;
-        uint8_t reserved8;
-        uint16_t flags;                 // bit0 = leaf
-        uint16_t reserved16;
-        uint32_t reserved32;
-    };
-
-    // ClusterGroupRecord（§3.4，48 字节）
-    struct FileClusterGroupRecord
-    {
-        uint32_t depth;
-        uint32_t member_offset;
-        uint32_t member_count;
-        uint32_t flags;                 // bit0 = terminal（error == FLT_MAX）
-        float center[3];
-        float radius;
-        float error;
-        uint32_t cluster_first;
-        uint32_t cluster_limit;
-        uint32_t reserved32;
-    };
 #pragma pack(pop)
 
-    static_assert(sizeof(FileMeshletBounds) == 48, "FileMeshletBounds must be 48 bytes");
     static_assert(sizeof(FileClusterHeader) == 64, "ClusterHeader must be 64 bytes");
-    static_assert(sizeof(FileClusterRecord) == 32, "ClusterRecord must be 32 bytes");
-    static_assert(sizeof(FileClusterGroupRecord) == 48, "ClusterGroupRecord must be 48 bytes");
 
     constexpr uint32_t kClusterHeaderBytes = 64u;
-    constexpr uint32_t kClusterRecordBytes = 32u;
-    constexpr uint32_t kClusterGroupRecordBytes = 48u;
-    constexpr uint32_t kClusterBoundsRecordBytes = 48u;
     constexpr uint32_t kClusterSectionBytesLimit = 0x7FFFFFFFu;
 
     inline bool IsFiniteF(const float v) { return std::isfinite(v) != 0; }
 
-    void ConvertMeshletBounds(const FileMeshletBounds &src, ssbo::MeshletBoundsRow &dst)
-    {
-        dst.center_radius = math::Vector4f(src.center[0], src.center[1], src.center[2], src.radius);
-        dst.cone_apex[0] = src.cone_apex[0];
-        dst.cone_apex[1] = src.cone_apex[1];
-        dst.cone_apex[2] = src.cone_apex[2];
-        dst.cone_axis_cutoff_packed =
-            uint32_t(static_cast<uint8_t>(src.cone_axis_s8[0]))
-            | (uint32_t(static_cast<uint8_t>(src.cone_axis_s8[1])) << 8)
-            | (uint32_t(static_cast<uint8_t>(src.cone_axis_s8[2])) << 16)
-            | (uint32_t(static_cast<uint8_t>(src.cone_cutoff_s8)) << 24);
-    }
-
-    // 读取一个段并核对精确字节数（先核对长度再分配，避免恶意计数导致过度分配）。
-    bool ReadRawSection(hgl::io::minipack::MiniPackReader *mpr,
-                        const char *name,
-                        const uint64_t expect_bytes,
-                        ValueArray<uint8_t> &data,
-                        const OSString &filename)
+    bool ReadRawInto(hgl::io::minipack::MiniPackReader *mpr,
+                     const char *name,
+                     const uint64_t expect_bytes,
+                     void *dst,
+                     const OSString &filename)
     {
         const int32_t index = mpr->FindFile(AnsiStringView(name));
         if (index < 0)
         {
-            MLogError(LoadGeometry, OS_TEXT("Geometry v3 缺少数据段 ") + ToOSString(name)
-                + OS_TEXT("：") + filename);
+            MLogError(LoadGeometry, OS_TEXT("Geometry v4 缺少数据段 ") + ToOSString(name) + OS_TEXT("：") + filename);
             return false;
         }
 
         const uint32_t bytes = mpr->GetFileLength(index);
-        if (bytes > kClusterSectionBytesLimit || uint64_t(bytes) != expect_bytes)
+        if (expect_bytes > uint64_t(kClusterSectionBytesLimit) || uint64_t(bytes) != expect_bytes)
         {
-            MLogError(LoadGeometry, OS_TEXT("Geometry v3 数据段 ") + ToOSString(name)
+            MLogError(LoadGeometry, OS_TEXT("Geometry v4 数据段 ") + ToOSString(name)
                 + OS_TEXT(" 尺寸与 ClusterHeader 不符：") + filename
                 + OS_TEXT("（实际 ") + OSString::numberOf(bytes)
                 + OS_TEXT("，期望 ") + OSString::numberOf(static_cast<unsigned int>(expect_bytes > 0xFFFFFFFFu ? 0xFFFFFFFFu : expect_bytes))
@@ -809,11 +749,9 @@ namespace
             return false;
         }
 
-        data.Resize(int(bytes));
-        if (bytes > 0 && mpr->ReadFile(index, data.GetData(), 0, bytes) != bytes)
+        if (bytes > 0 && (!dst || mpr->ReadFile(index, dst, 0, bytes) != bytes))
         {
-            MLogError(LoadGeometry, OS_TEXT("无法读取 Geometry v3 数据段 ") + ToOSString(name)
-                + OS_TEXT("：") + filename);
+            MLogError(LoadGeometry, OS_TEXT("无法读取 Geometry v4 数据段 ") + ToOSString(name) + OS_TEXT("：") + filename);
             return false;
         }
 
@@ -826,36 +764,37 @@ namespace
                          const uint32_t geometry_triangle_count,
                          MeshletGeometryData &out)
     {
-        auto reject = [&](int rule, const char *what, const uint64_t index) -> bool
+        auto reject = [&](const char *what, const uint64_t index) -> bool
         {
-            MLogError(LoadGeometry, OS_TEXT("Geometry v3 Cluster DAG 校验失败（contract §6.")
-                + OSString::numberOf(static_cast<unsigned int>(rule)) + OS_TEXT("）：") + ToOSString(what)
+            MLogError(LoadGeometry, OS_TEXT("Geometry v4 Cluster DAG 校验失败：") + ToOSString(what)
                 + OS_TEXT(" #") + OSString::numberOf(static_cast<unsigned int>(index))
                 + OS_TEXT("：") + filename);
             out.Clear();
             return false;
         };
 
-        // ── §3.2 ClusterHeader ──
-        ValueArray<uint8_t> header_bytes;
-        if (!ReadRawSection(mpr, "cluster_header", kClusterHeaderBytes, header_bytes, filename))
+        FileClusterHeader header{};
+        if (!ReadRawInto(mpr, "cluster_header", kClusterHeaderBytes, &header, filename))
             return false;
 
-        const FileClusterHeader header = *reinterpret_cast<const FileClusterHeader *>(header_bytes.GetData());
         if (header.magic != 0x444F4C43u)
-            return reject(1, "cluster_header magic 不是 'CLOD'", header.magic);
-        if (header.format_version != 1u)
-            return reject(1, "cluster_header format_version 不受支持", header.format_version);
-        if (header.cluster_record_size != kClusterRecordBytes
-            || header.group_record_size != kClusterGroupRecordBytes
-            || header.bounds_record_size != kClusterBoundsRecordBytes)
-            return reject(1, "cluster 记录宽度不是 32/48/48", header.cluster_record_size);
+            return reject("cluster_header magic 不是 'CLOD'", header.magic);
+        if (header.format_version != 2u)
+            return reject("cluster_header format_version 必须为 2", header.format_version);
+        if (header.cluster_record_size != 16u
+            || header.group_record_size != 48u
+            || header.bounds_record_size != 32u)
+            return reject("GPU-Native 段行宽必须为 descriptor=16/group=48/bounds=32", header.cluster_record_size);
         if (header.max_cluster_vertices != 64u || header.max_cluster_triangles != 124u)
-            return reject(2, "max_cluster_vertices/triangles 与读取器不一致", header.max_cluster_vertices);
+            return reject("max_cluster_vertices/triangles 与读取器不一致", header.max_cluster_vertices);
         if (header.reserved0[0] != 0u || header.reserved0[1] != 0u || header.reserved0[2] != 0u)
-            return reject(1, "cluster_header reserved 非 0", 0);
+            return reject("cluster_header reserved 非 0", 0);
+        if ((header.flags & ~uint16_t(1u)) != 0u)
+            return reject("cluster_header flags 含未定义位", header.flags);
+        if (header.bvh_node_count != 0u || header.bvh_root_count != 0u)
+            return reject("本读取器尚不支持含 BVH 段的 Cluster DAG", header.bvh_node_count);
         if (header.max_depth > 255u)
-            return reject(11, "max_depth 超出 u8 记录范围", header.max_depth);
+            return reject("max_depth 超出 u8 范围", header.max_depth);
 
         const uint32_t cluster_count = header.cluster_count;
         const uint32_t group_count = header.group_count;
@@ -864,481 +803,164 @@ namespace
         const uint32_t vertex_total = header.cluster_vertex_total;
         const uint32_t triangle_total = header.cluster_triangle_total;
 
-        // §6.16 空集合法：无 cluster 的几何根本不写 cluster 段，走到这里就必须非空。
         if (cluster_count == 0u || group_count == 0u || leaf_count == 0u
             || vertex_total == 0u || triangle_total == 0u)
-            return reject(16, "cluster 段计数为 0", cluster_count);
+            return reject("cluster 段计数为 0", cluster_count);
         if (leaf_count > cluster_count)
-            return reject(9, "leaf_count 大于 cluster_count", leaf_count);
-        // §6.6 每个 cluster 恰好属于一个 group ⇒ member 表长度就是 cluster 数
+            return reject("leaf_count 大于 cluster_count", leaf_count);
         if (member_total != cluster_count)
-            return reject(6, "member_total 与 cluster_count 不符", member_total);
-        // 每个 cluster 至少 1 顶点 1 三角形，否则计数是伪造的
-        if (vertex_total < cluster_count || triangle_total < cluster_count)
-            return reject(2, "cluster 池总量小于 cluster 数", vertex_total);
-        // §3.2：flags 只有 bit0（有 BVH 段），其余保留位必须为 0。
-        // 先拒绝未定义位，避免未来语义与「bit0 对得上」的旧判据相互掩盖。
-        if ((header.flags & ~uint16_t(1u)) != 0u)
-            return reject(1, "cluster_header flags 含未定义位", header.flags);
+            return reject("member_total 与 cluster_count 不符", member_total);
+        if (cluster_count > 0x7FFFFFFFu || group_count > 0x7FFFFFFFu
+            || member_total > 0x7FFFFFFFu || leaf_count > 0x7FFFFFFFu
+            || vertex_total > 0x7FFFFFFFu || triangle_total > 0x7FFFFFFFu)
+            return reject("cluster 段计数超出可索引上限", cluster_count);
 
-        // §6.1 BVH 段（阶段 D 之前不写）必须与 flags 一致且为空
-        const bool header_bvh = (header.flags & 1u) != 0u;
-        if (header_bvh != (header.bvh_node_count > 0u || header.bvh_root_count > 0u))
-            return reject(1, "cluster_header flags 与 bvh_*_count 不一致", header.flags);
-        if (header.bvh_node_count != 0u || header.bvh_root_count != 0u)
-            return reject(1, "本读取器尚不支持含 BVH 段的 Cluster DAG", header.bvh_node_count);
-
-        // ── §3.1 段清单与长度（先核对长度，再分配）──
-        ValueArray<uint8_t> record_bytes, vertex_bytes, triangle_bytes, bounds_bytes;
-        ValueArray<uint8_t> group_bytes, member_bytes, leaf_bytes;
-        if (!ReadRawSection(mpr, "cluster_meshlets", uint64_t(cluster_count) * kClusterRecordBytes,
-                            record_bytes, filename))
-            return false;
-        if (!ReadRawSection(mpr, "cluster_vertices", uint64_t(vertex_total) * sizeof(uint32_t),
-                            vertex_bytes, filename))
-            return false;
-        if (!ReadRawSection(mpr, "cluster_triangles", uint64_t(triangle_total) * 3u,
-                            triangle_bytes, filename))
-            return false;
-        if (!ReadRawSection(mpr, "cluster_bounds", uint64_t(cluster_count) * kClusterBoundsRecordBytes,
-                            bounds_bytes, filename))
-            return false;
-        if (!ReadRawSection(mpr, "cluster_groups", uint64_t(group_count) * kClusterGroupRecordBytes,
-                            group_bytes, filename))
-            return false;
-        if (!ReadRawSection(mpr, "cluster_members", uint64_t(member_total) * sizeof(uint32_t),
-                            member_bytes, filename))
-            return false;
-        if (!ReadRawSection(mpr, "cluster_leaf_ids", uint64_t(leaf_count) * sizeof(uint32_t),
-                            leaf_bytes, filename))
-            return false;
-
-        const auto *records = reinterpret_cast<const FileClusterRecord *>(record_bytes.GetData());
-        const auto *grecords = reinterpret_cast<const FileClusterGroupRecord *>(group_bytes.GetData());
-        const auto *fbounds = reinterpret_cast<const FileMeshletBounds *>(bounds_bytes.GetData());
-        const auto *vmap = reinterpret_cast<const uint32_t *>(vertex_bytes.GetData());
-        const auto *member_ids = reinterpret_cast<const uint32_t *>(member_bytes.GetData());
-        const auto *leaf_ids = reinterpret_cast<const uint32_t *>(leaf_bytes.GetData());
-        const uint8_t *tri_data = triangle_bytes.GetData();
-
-        // ── §6.1/6.2/6.4/6.7/6.8 逐 cluster 内联字段 ──
-        uint64_t vertex_sum = 0;
-        uint64_t triangle_sum = 0;
-        uint32_t leaf_seen = 0;
-        for (uint32_t i = 0; i < cluster_count; ++i)
-        {
-            const FileClusterRecord &c = records[i];
-            if (c.vertex_count == 0u || c.vertex_count > 64u)
-                return reject(2, "cluster vertex_count 越界", i);
-            if (c.triangle_count == 0u || c.triangle_count > 124u)
-                return reject(2, "cluster triangle_count 越界", i);
-            if (c.reserved8 != 0u || c.reserved16 != 0u || c.reserved32 != 0u)
-                return reject(1, "cluster reserved 字段非 0", i);
-            if ((uint32_t(c.flags) & ~uint32_t(ssbo::kClusterFlagLeaf)) != 0u)
-                return reject(1, "cluster flags 含未定义位", i);
-            if (c.owner_group >= group_count)
-                return reject(7, "cluster owner_group 越界", i);
-            if (c.bounds_index >= cluster_count)
-                return reject(4, "cluster bounds_index 越界", i);
-            if (uint64_t(c.vertex_offset) + c.vertex_count > vertex_total)
-                return reject(2, "cluster_vertices 区间越界", i);
-            if ((uint64_t(c.triangle_offset) + c.triangle_count) * 3u > uint64_t(triangle_total) * 3u)
-                return reject(2, "cluster_triangles 区间越界", i);
-            if (uint32_t(c.depth) > header.max_depth)
-                return reject(11, "cluster depth 超过 max_depth", i);
-            // §6.8 refined_group 只允许 -1（叶）或合法组 id；-2 之类的负值不得当作叶
-            if (c.refined_group < -1)
-                return reject(8, "refined_group 只允许 -1（叶）或合法组 id", i);
-            // §6.7 leaf 标志与 refined_group 一致
-            const bool leaf = (c.refined_group == -1);
-            if (leaf != ((uint32_t(c.flags) & ssbo::kClusterFlagLeaf) != 0u))
-                return reject(7, "cluster leaf 标志与 refined_group 不一致", i);
-            if (uint32_t(c.depth) != grecords[c.owner_group].depth)
-                return reject(7, "cluster depth 与 owner group 不一致", i);
-            if (leaf)
-            {
-                // §6.8 叶 cluster 当且仅当它是 depth 0 的初始 cluster
-                if (c.depth != 0u)
-                    return reject(8, "叶 cluster 不在 depth 0", i);
-                ++leaf_seen;
-            }
-            else
-            {
-                const uint32_t r = uint32_t(c.refined_group);
-                if (r >= group_count)
-                    return reject(8, "cluster refined_group 越界", i);
-                if (r == c.owner_group)
-                    return reject(8, "cluster refined_group 等于 owner_group", i);
-                // 生产者组深度恰为 owner 深度 - 1：由此自动保证无环与深度单调
-                if (grecords[r].depth + 1u != uint32_t(c.depth))
-                    return reject(8, "refined_group 深度不是 owner 深度 - 1", i);
-            }
-
-            vertex_sum += c.vertex_count;
-            triangle_sum += c.triangle_count;
-        }
-
-        // §6.2 池必须被 cluster **严格**拼满：既不能重叠，也不能有空洞。
-        // 只比较总和会放过「区间重叠 + 末尾补数」的畸形布局（R4），故用覆盖位图逐元素核对。
-        {
-            hgl::ValueArray<uint8_t> covered;
-            covered.Resize(int(vertex_total));
-            for (uint32_t v = 0; v < vertex_total; ++v)
-                covered[int(v)] = 0;
-            for (uint32_t i = 0; i < cluster_count; ++i)
-            {
-                const FileClusterRecord &c = records[i];
-                for (uint32_t k = 0; k < c.vertex_count; ++k)
-                {
-                    uint8_t &slot = covered[int(c.vertex_offset + k)];
-                    if (slot != 0)
-                        return reject(2, "cluster_vertices 区间重叠", i);
-                    slot = 1;
-                }
-            }
-            for (uint32_t v = 0; v < vertex_total; ++v)
-                if (covered[int(v)] == 0)
-                    return reject(2, "cluster_vertices 存在未被覆盖的元素", v);
-        }
-        {
-            hgl::ValueArray<uint8_t> covered;
-            covered.Resize(int(triangle_total));
-            for (uint32_t t = 0; t < triangle_total; ++t)
-                covered[int(t)] = 0;
-            for (uint32_t i = 0; i < cluster_count; ++i)
-            {
-                const FileClusterRecord &c = records[i];
-                for (uint32_t k = 0; k < c.triangle_count; ++k)
-                {
-                    uint8_t &slot = covered[int(c.triangle_offset + k)];
-                    if (slot != 0)
-                        return reject(2, "cluster_triangles 区间重叠", i);
-                    slot = 1;
-                }
-            }
-            for (uint32_t t = 0; t < triangle_total; ++t)
-                if (covered[int(t)] == 0)
-                    return reject(2, "cluster_triangles 存在未被覆盖的元素", t);
-        }
-        // §6.4/§6.14 全部 cluster 的可见性 bounds 必须有限且半径非负（在派生容差之前先验输入）
-        for (uint32_t i = 0; i < cluster_count; ++i)
-        {
-            const FileMeshletBounds &b = fbounds[i];
-            if (!IsFiniteF(b.center[0]) || !IsFiniteF(b.center[1]) || !IsFiniteF(b.center[2])
-                || !IsFiniteF(b.radius) || b.radius < 0.0f)
-                return reject(4, "cluster bounds 非有限或半径为负", i);
-        }
-        // §6.9 叶计数与 header.leaf_count 一致
-        if (leaf_seen != leaf_count)
-            return reject(9, "refined_group==-1 的 cluster 数与 leaf_count 不符", leaf_seen);
-
-        // ── §6.3/6.4 池内容合法性（全部 cluster，含各 LOD 层）──
-        for (uint32_t v = 0; v < vertex_total; ++v)
-        {
-            if (vmap[v] >= geometry_vertex_count)
-                return reject(3, "cluster_vertices 索引超出 Geometry 顶点数", v);
-        }
-        for (uint32_t i = 0; i < cluster_count; ++i)
-        {
-            const FileClusterRecord &c = records[i];
-            const uint32_t base = c.triangle_offset * 3u;
-            for (uint32_t t = 0; t < c.triangle_count; ++t)
-            {
-                for (int k = 0; k < 3; ++k)
-                {
-                    if (tri_data[int(base + t * 3u + uint32_t(k))] >= c.vertex_count)
-                        return reject(4, "cluster_triangles 局部索引越界", i);
-                }
-            }
-        }
-
-        // ── cluster bounds：§6.14 有限性 + §6.13 的自动容差需要整体 extent ──
-        float lo[3] = { FLT_MAX, FLT_MAX, FLT_MAX };
-        float hi[3] = { -FLT_MAX, -FLT_MAX, -FLT_MAX };
-        for (uint32_t i = 0; i < cluster_count; ++i)
-        {
-            const FileMeshletBounds &b = fbounds[i];
-            for (int k = 0; k < 3; ++k)
-            {
-                if (!IsFiniteF(b.center[k]))
-                    return reject(14, "cluster bounds center 非有限", i);
-                lo[k] = (std::min)(lo[k], b.center[k] - b.radius);
-                hi[k] = (std::max)(hi[k], b.center[k] + b.radius);
-            }
-            if (!IsFiniteF(b.radius) || b.radius < 0.0f)
-                return reject(14, "cluster bounds radius 非法", i);
-        }
-        double extent2 = 0.0;
-        for (int k = 0; k < 3; ++k)
-            extent2 += double(hi[k] - lo[k]) * double(hi[k] - lo[k]);
-        const float eps = 1e-4f * (static_cast<float>(std::sqrt(extent2)) + 1.0f);
-
-        // ── §6.6/6.11/6.14/6.21 逐 group + 成员划分 ──
-        ValueArray<uint32_t> member_owner;
-        member_owner.Resize(int(cluster_count));
-        for (uint32_t i = 0; i < cluster_count; ++i)
-            member_owner[int(i)] = 0xFFFFFFFFu;
-
-        ValueArray<uint8_t> has_child;
-        has_child.Resize(int(group_count));
-        for (uint32_t g = 0; g < group_count; ++g)
-            has_child[int(g)] = 0u;
-
-        uint64_t member_sum = 0;
-        uint64_t span_sum = 0;
-        uint32_t deepest = 0;
-        uint32_t terminal_groups = 0;
-        for (uint32_t g = 0; g < group_count; ++g)
-        {
-            const FileClusterGroupRecord &gr = grecords[g];
-            if (gr.depth > 255u || uint32_t(gr.depth) > header.max_depth)
-                return reject(11, "group depth 越界", g);
-            if (gr.member_count == 0u)
-                return reject(11, "group member_count 为 0", g);
-            if (gr.cluster_limit == 0u
-                || uint64_t(gr.cluster_first) + gr.cluster_limit > cluster_count)
-                return reject(6, "group cluster 区间越界或为空", g);
-            if (uint64_t(gr.member_offset) + gr.member_count > member_total)
-                return reject(6, "group member 区间越界", g);
-            if ((gr.flags & ~uint32_t(ssbo::kClusterGroupFlagTerminal)) != 0u)
-                return reject(1, "group flags 含未定义位", g);
-            if (gr.reserved32 != 0u)
-                return reject(1, "group reserved32 非 0", g);
-            for (int k = 0; k < 3; ++k)
-            {
-                if (!IsFiniteF(gr.center[k]))
-                    return reject(14, "group center 非有限", g);
-            }
-            if (!IsFiniteF(gr.radius) || gr.radius < 0.0f)
-                return reject(14, "group radius 非法", g);
-
-            const bool terminal = (gr.flags & ssbo::kClusterGroupFlagTerminal) != 0u;
-            // §6.14 terminal ⟺ error == FLT_MAX，且原样保留（不得清洗）
-            if (terminal)
-            {
-                if (gr.error != FLT_MAX)
-                    return reject(14, "terminal group error 非 FLT_MAX", g);
-                ++terminal_groups;
-            }
-            else
-            {
-                if (!IsFiniteF(gr.error) || gr.error < 0.0f)
-                    return reject(16, "非 terminal group error 为 Inf/NaN/负值", g);
-            }
-
-            member_sum += gr.member_count;
-            span_sum += gr.cluster_limit;
-            if (uint32_t(gr.depth) > deepest)
-                deepest = uint32_t(gr.depth);
-
-            for (uint32_t k = 0; k < gr.member_count; ++k)
-            {
-                const uint32_t cid = member_ids[gr.member_offset + k];
-                if (cid >= cluster_count)
-                    return reject(6, "cluster_members 下标越界", cid);
-                if (member_owner[int(cid)] != 0xFFFFFFFFu)
-                    return reject(6, "cluster 出现在多个 group 中", cid);
-                member_owner[int(cid)] = g;
-                if (records[cid].owner_group != g)
-                    return reject(7, "cluster owner_group 与 cluster_members 不一致", cid);
-            }
-        }
-        if (member_sum != member_total)
-            return reject(6, "cluster_members 未被 group 恰好覆盖", member_sum);
-        if (span_sum != cluster_count)
-            return reject(6, "group cluster 区间总数与 cluster 数不符", span_sum);
-        // §6.6/§6.6a 严格划分：成员表与 group 的 cluster 区间都必须既无重叠也无空洞
-        {
-            hgl::ValueArray<uint8_t> covered;
-            covered.Resize(int(member_total));
-            for (uint32_t m = 0; m < member_total; ++m)
-                covered[int(m)] = 0;
-            for (uint32_t g = 0; g < group_count; ++g)
-            {
-                const FileClusterGroupRecord &gr = grecords[g];
-                for (uint32_t k = 0; k < gr.member_count; ++k)
-                {
-                    uint8_t &slot = covered[int(gr.member_offset + k)];
-                    if (slot != 0)
-                        return reject(6, "cluster_members 区间重叠", g);
-                    slot = 1;
-                }
-            }
-            for (uint32_t m = 0; m < member_total; ++m)
-                if (covered[int(m)] == 0)
-                    return reject(6, "cluster_members 存在未被覆盖的元素", m);
-        }
-        {
-            hgl::ValueArray<uint8_t> covered;
-            covered.Resize(int(cluster_count));
-            for (uint32_t c = 0; c < cluster_count; ++c)
-                covered[int(c)] = 0;
-            for (uint32_t g = 0; g < group_count; ++g)
-            {
-                const FileClusterGroupRecord &gr = grecords[g];
-                if (gr.cluster_limit == 0u)
-                    return reject(6, "group cluster_limit 为 0", g);
-                for (uint32_t k = 0; k < gr.cluster_limit; ++k)
-                {
-                    uint8_t &slot = covered[int(gr.cluster_first + k)];
-                    if (slot != 0)
-                        return reject(6, "group cluster 区间重叠", g);
-                    slot = 1;
-                }
-            }
-            for (uint32_t c = 0; c < cluster_count; ++c)
-                if (covered[int(c)] == 0)
-                    return reject(6, "group cluster 区间存在空洞", c);
-        }
-        for (uint32_t i = 0; i < cluster_count; ++i)
-        {
-            if (member_owner[int(i)] == 0xFFFFFFFFu)
-                return reject(6, "cluster 不属于任何 group", i);
-        }
-        if (deepest != header.max_depth)
-            return reject(11, "没有任何 group 达到 max_depth", deepest);
-        if (terminal_groups == 0u)
-            return reject(21, "没有任何 terminal group", 0);
-
-        // ── §6.10/6.21 terminal ⟺ 无下游；§6.12 误差链单调；§6.13 保守包含 ──
-        for (uint32_t i = 0; i < cluster_count; ++i)
-        {
-            const FileClusterRecord &c = records[i];
-            if (c.refined_group >= 0)
-                has_child[int(uint32_t(c.refined_group))] = 1u;
-        }
-        for (uint32_t g = 0; g < group_count; ++g)
-        {
-            const bool terminal = (grecords[g].flags & ssbo::kClusterGroupFlagTerminal) != 0u;
-            if (terminal == (has_child[int(g)] != 0u))
-                return reject(10, "terminal 标志与 DAG 引用关系不一致", g);
-        }
-
-        for (uint32_t i = 0; i < cluster_count; ++i)
-        {
-            const FileClusterRecord &c = records[i];
-            if (c.refined_group < 0)
-                continue;   // 叶：生产者是自己所在的 depth-0 组之下，无链可比
-
-            const FileClusterGroupRecord &owner = grecords[c.owner_group];
-            const FileClusterGroupRecord &producer = grecords[uint32_t(c.refined_group)];
-            // §6.12 向粗方向跃变误差单调不减（owner 为 terminal 时左端 FLT_MAX，自然成立）
-            if (owner.error < producer.error)
-                return reject(12, "误差链非单调（owner < refined）", i);
-            // §6.13 存储 bounds 已含自身累计误差；判定放宽 2 * producer.error + eps
-            const FileMeshletBounds &b = fbounds[c.bounds_index];
-            const double dx = double(producer.center[0]) - b.center[0];
-            const double dy = double(producer.center[1]) - b.center[1];
-            const double dz = double(producer.center[2]) - b.center[2];
-            const double dist = std::sqrt(dx * dx + dy * dy + dz * dz);
-            const double slack = double(producer.radius) + 2.0 * double(producer.error)
-                + double(eps) - (dist + double(b.radius));
-            if (slack < 0.0)
-                return reject(13, "cluster bounds 未被生产组误差球覆盖", i);
-        }
-
-        // ── §6.9 leaf_ids 与叶集合完全一致（升序、无重复）+ §6.20 计数级覆盖 ──
-        uint64_t leaf_triangles = 0;
-        uint32_t prev_leaf = 0;
-        for (uint32_t k = 0; k < leaf_count; ++k)
-        {
-            const uint32_t cid = leaf_ids[k];
-            if (cid >= cluster_count)
-                return reject(9, "cluster_leaf_ids 下标越界", cid);
-            if (k > 0 && cid <= prev_leaf)
-                return reject(9, "cluster_leaf_ids 非严格升序", k);
-            prev_leaf = cid;
-            if (records[cid].refined_group >= 0)
-                return reject(9, "cluster_leaf_ids 引用了非叶 cluster", cid);
-            leaf_triangles += records[cid].triangle_count;
-        }
-        if (geometry_triangle_count > 0u && leaf_triangles != uint64_t(geometry_triangle_count))
-            return reject(20, "叶集三角形总数与 Geometry 索引数不符", leaf_triangles);
-
-        // ── 发布：descriptors/bounds = 叶子集；vertices/triangles = 全量池；DAG 全量入 clusters ──
-        out.descriptors.Resize(int(leaf_count));
-        out.bounds.Resize(int(leaf_count));
-        out.vertices.Resize(int(vertex_total));
-        out.triangles.Resize(int(triangle_total));
         out.clusters.metas.Resize(int(cluster_count));
-        out.clusters.bounds.Resize(int(cluster_count));
         out.clusters.descriptors.Resize(int(cluster_count));
+        out.clusters.bounds.Resize(int(cluster_count));
         out.clusters.groups.Resize(int(group_count));
         out.clusters.members.Resize(int(member_total));
         out.clusters.leaf_ids.Resize(int(leaf_count));
+        out.vertices.Resize(int(vertex_total));
+        out.triangles.Resize(int(triangle_total));
         out.clusters.max_depth = header.max_depth;
 
+        if (!out.clusters.metas.GetData() || !out.clusters.descriptors.GetData()
+            || !out.clusters.bounds.GetData() || !out.clusters.groups.GetData()
+            || !out.clusters.members.GetData() || !out.clusters.leaf_ids.GetData()
+            || !out.vertices.GetData() || !out.triangles.GetData())
+            return reject("cluster 段分配失败", cluster_count);
+
+        // 七段直接字节读取进 GPU 行镜像（小端、布局与 GPU 行完全一致，零逐字段转换）。
+        if (!ReadRawInto(mpr, "cluster_metas", uint64_t(cluster_count) * sizeof(ssbo::ClusterMetaRow),
+                         out.clusters.metas.GetData(), filename)
+         || !ReadRawInto(mpr, "cluster_descriptors", uint64_t(cluster_count) * sizeof(ssbo::MeshletDescriptorRow),
+                         out.clusters.descriptors.GetData(), filename)
+         || !ReadRawInto(mpr, "cluster_bounds", uint64_t(cluster_count) * sizeof(ssbo::MeshletBoundsRow),
+                         out.clusters.bounds.GetData(), filename)
+         || !ReadRawInto(mpr, "cluster_groups", uint64_t(group_count) * sizeof(ssbo::ClusterGroupRow),
+                         out.clusters.groups.GetData(), filename)
+         || !ReadRawInto(mpr, "cluster_members", uint64_t(member_total) * sizeof(ssbo::ClusterMemberRow),
+                         out.clusters.members.GetData(), filename)
+         || !ReadRawInto(mpr, "cluster_vertices", uint64_t(vertex_total) * sizeof(ssbo::MeshletVertexRow),
+                         out.vertices.GetData(), filename)
+         || !ReadRawInto(mpr, "cluster_triangles", uint64_t(triangle_total) * sizeof(ssbo::MeshletTriangleRow),
+                         out.triangles.GetData(), filename))
+        {
+            out.Clear();
+            return false;
+        }
+
+        // ── 快速安全校验：仅 O(1) + O(cluster/group/vertex/triangle)，不做重排序/语义重证 ──
+        const auto *metas = out.clusters.metas.GetData();
+        const auto *desc = out.clusters.descriptors.GetData();
+        const auto *bounds = out.clusters.bounds.GetData();
+        const auto *groups = out.clusters.groups.GetData();
+        const auto *members = out.clusters.members.GetData();
+        const auto *verts = out.vertices.GetData();
+        const auto *tris = out.triangles.GetData();
+
+        uint64_t leaf_triangles = 0;
         for (uint32_t i = 0; i < cluster_count; ++i)
         {
-            const FileClusterRecord &c = records[i];
-            ssbo::ClusterMetaRow &meta = out.clusters.metas[int(i)];
-            meta.owner_group = c.owner_group;
-            meta.refined_group = (c.refined_group < 0) ? ssbo::kClusterGroupNone
-                : uint32_t(c.refined_group);
-            meta.reserved = 0u;
-            ssbo::SetClusterDepthFlags(meta, uint32_t(c.depth), uint32_t(c.flags));
-            ConvertMeshletBounds(fbounds[i], out.clusters.bounds[int(i)]);
+            const ssbo::ClusterMetaRow &m = metas[i];
+            const ssbo::MeshletDescriptorRow &d = desc[i];
 
-            // R3：全量可绘制描述符（与 metas/bounds 同序）。阶段 B 不发布它，
-            // 但必须保留到阶段 C 能一次上传整张表；发布集合仍是叶子子集。
-            ssbo::MeshletDescriptorRow &all = out.clusters.descriptors[int(i)];
-            all.vertex_offset = c.vertex_offset;
-            all.triangle_offset = c.triangle_offset;
-            all.packed_counts =
-                uint32_t(c.vertex_count) | (uint32_t(c.triangle_count) << 8);
-            all.bounds_index = i;
+            if (m.owner_group >= group_count)
+                return reject("cluster owner_group 越界", i);
+            const bool leaf = (m.refined_group == ssbo::kClusterGroupNone);
+            if (!leaf && m.refined_group >= group_count)
+                return reject("cluster refined_group 越界", i);
+            if (leaf != (i < leaf_count))
+                return reject("叶 cluster 必须位于 [0, leaf_count) 前缀且非叶在其后", i);
+            if (m.reserved != 0u)
+                return reject("cluster meta reserved 非 0", i);
+            const uint32_t depth = ssbo::GetClusterDepth(m);
+            const uint32_t flags = ssbo::GetClusterFlags(m);
+            if (depth > header.max_depth || (flags & ~ssbo::kClusterFlagLeaf) != 0u)
+                return reject("cluster depth/flags 非法", i);
+            if (leaf != ((flags & ssbo::kClusterFlagLeaf) != 0u))
+                return reject("cluster leaf 标志与 refined_group 不一致", i);
+
+            const uint32_t vcount = d.packed_counts & 0xFFu;
+            const uint32_t tcount = (d.packed_counts >> 8u) & 0xFFu;
+            const uint32_t format = (d.packed_counts >> 16u) & 0xFFu;
+            const uint32_t dflags = (d.packed_counts >> 24u) & 0xFFu;
+            if (vcount == 0u || vcount > 64u || tcount == 0u || tcount > 124u)
+                return reject("cluster descriptor 顶点/三角形计数越界", i);
+            if (format != 0u || dflags != 0u)
+                return reject("cluster descriptor 格式/标志非标准值", i);
+            if (d.bounds_index != i)
+                return reject("cluster descriptor bounds_index 必须为几何内局部下标", i);
+            if (uint64_t(d.vertex_offset) + vcount > vertex_total)
+                return reject("cluster descriptor 顶点区间越界", i);
+            if (uint64_t(d.triangle_offset) + tcount > triangle_total)
+                return reject("cluster descriptor 三角形区间越界", i);
+            if (leaf)
+                leaf_triangles += tcount;
+
+            const ssbo::MeshletBoundsRow &b = bounds[i];
+            if (!IsFiniteF(b.center_radius.x) || !IsFiniteF(b.center_radius.y)
+                || !IsFiniteF(b.center_radius.z) || !IsFiniteF(b.center_radius.w)
+                || b.center_radius.w < 0.0f)
+                return reject("cluster bounds 非有限或半径为负", i);
+
+            // 该 cluster 的每个三角形局部顶点索引必须 < vcount。
+            for (uint32_t t = 0; t < tcount; ++t)
+            {
+                const uint32_t packed = tris[d.triangle_offset + t].packed_indices;
+                const uint32_t l0 = packed & 0xFFu;
+                const uint32_t l1 = (packed >> 8u) & 0xFFu;
+                const uint32_t l2 = (packed >> 16u) & 0xFFu;
+                if (l0 >= vcount || l1 >= vcount || l2 >= vcount)
+                    return reject("cluster_triangles 局部索引越界", i);
+            }
+        }
+
+        if (geometry_triangle_count > 0u && leaf_triangles != uint64_t(geometry_triangle_count))
+            return reject("叶集三角形总数与 Geometry 索引数不符", leaf_triangles);
+
+        for (uint32_t v = 0; v < vertex_total; ++v)
+        {
+            if (verts[v].vertex_index >= geometry_vertex_count)
+                return reject("cluster_vertices 索引超出 Geometry 顶点数", v);
         }
 
         for (uint32_t g = 0; g < group_count; ++g)
         {
-            const FileClusterGroupRecord &gr = grecords[g];
-            ssbo::ClusterGroupRow &row = out.clusters.groups[int(g)];
-            row.center_radius = math::Vector4f(gr.center[0], gr.center[1], gr.center[2], gr.radius);
-            row.error_ext = math::Vector4f(gr.error, 0.0f, 0.0f, 0.0f);
-            row.depth = int32_t(gr.depth);
-            row.member_first = gr.member_offset;
-            row.member_count = gr.member_count;
-            row.flags = gr.flags;
+            const ssbo::ClusterGroupRow &gr = groups[g];
+            if (gr.depth < 0 || uint32_t(gr.depth) > header.max_depth)
+                return reject("group depth 越界", g);
+            if (gr.member_count == 0u
+                || uint64_t(gr.member_first) + gr.member_count > member_total)
+                return reject("group member 区间越界或为空", g);
+            if ((gr.flags & ~uint32_t(ssbo::kClusterGroupFlagTerminal)) != 0u)
+                return reject("group flags 含未定义位", g);
+            if (!IsFiniteF(gr.center_radius.x) || !IsFiniteF(gr.center_radius.y)
+                || !IsFiniteF(gr.center_radius.z) || !IsFiniteF(gr.center_radius.w)
+                || gr.center_radius.w < 0.0f)
+                return reject("group center/radius 非法", g);
+            const float err = gr.error_ext.x;
+            if ((gr.flags & ssbo::kClusterGroupFlagTerminal) != 0u)
+            {
+                if (err != FLT_MAX)
+                    return reject("terminal group error 非 FLT_MAX", g);
+            }
+            else if (!IsFiniteF(err) || err < 0.0f)
+                return reject("非 terminal group error 非法", g);
         }
 
-        for (uint32_t k = 0; k < member_total; ++k)
-            out.clusters.members[int(k)].cluster_index = member_ids[k];
-        for (uint32_t k = 0; k < leaf_count; ++k)
-            out.clusters.leaf_ids[int(k)].cluster_index = leaf_ids[k];
-
-        for (uint32_t k = 0; k < leaf_count; ++k)
+        for (uint32_t m = 0; m < member_total; ++m)
         {
-            const uint32_t cid = leaf_ids[k];
-            const FileClusterRecord &c = records[cid];
-            ssbo::MeshletDescriptorRow &descriptor = out.descriptors[int(k)];
-            descriptor.vertex_offset = c.vertex_offset;
-            descriptor.triangle_offset = c.triangle_offset;
-            descriptor.bounds_index = k;   // 与 out.bounds 平行
-            descriptor.packed_counts =
-                uint32_t(c.vertex_count) | (uint32_t(c.triangle_count) << 8);
-            ConvertMeshletBounds(fbounds[c.bounds_index], out.bounds[int(k)]);
-
-            // R3 自检：发布行必须能精确映射回全量资产表的同一 cluster，
-            // 不允许把「发布行号」当成稳定 cluster ID。
-            const ssbo::MeshletDescriptorRow &all = out.clusters.descriptors[int(cid)];
-            if (all.vertex_offset != descriptor.vertex_offset
-                || all.triangle_offset != descriptor.triangle_offset
-                || all.packed_counts != descriptor.packed_counts)
-                return reject(21, "叶发布行与全量描述符不一致", k);
+            if (members[m].cluster_index >= cluster_count)
+                return reject("cluster_members 下标越界", m);
         }
 
-        for (uint32_t v = 0; v < vertex_total; ++v)
-            out.vertices[int(v)].vertex_index = vmap[v];
-        for (uint32_t t = 0; t < triangle_total; ++t)
-        {
-            const uint32_t byte_index = t * 3u;
-            out.triangles[int(t)].packed_indices =
-                uint32_t(tri_data[int(byte_index)])
-                | (uint32_t(tri_data[int(byte_index + 1u)]) << 8)
-                | (uint32_t(tri_data[int(byte_index + 2u)]) << 16);
-        }
+        // 叶下标合成：v4 约定叶恒为 [0, leaf_count)，无需再从文件读取叶表。
+        for (uint32_t k = 0; k < leaf_count; ++k)
+            out.clusters.leaf_ids[int(k)].cluster_index = k;
 
-        if (!out.IsValid() || !out.clusters.IsValid())
+        if (!out.clusters.IsValid() || !out.IsValid())
         {
             out.Clear();
             return false;
@@ -1352,9 +974,9 @@ namespace
         return true;
     }
 
-    // R7：当前格式只有一个版本，cluster 段由 header.flags 声明。
-    // 声明有 → 必须八段齐全（ReadClusterData 内的 ReadRawSection 会逐段拒绝缺失）；
-    // 声明无 → 不得出现任何 cluster_* 段；旧 meshlet* 段不再识别（v1 已被拒绝）。
+    // 当前格式只有一个版本（v4），cluster 段由 header.flags 声明。
+    // 声明有 → 必须八段齐全（ReadClusterData 内的 ReadRawInto 会逐段拒绝缺失/尺寸不符）；
+    // 声明无 → 不得出现任何 cluster_* 段。
     bool ReadMeshletData(hgl::io::minipack::MiniPackReader *mpr,
                          const OSString &filename,
                          const uint8_t geometry_flags,
@@ -1420,11 +1042,12 @@ static Geometry *LoadGeometryFromReader(vk::Device *device,const GeometryVertexF
                             header.indexCount / 3u, meshlet_data))
         return nullptr;
 
-    // R4 后续（contract §6.15）：cluster 段读完后立刻与 `indices` 段做内容级对拍，
-    // 拒绝发生在任何资源发布之前（此时只读到了内存态表）。
+#ifdef ULRE_ENABLE_GEOMETRY_DIAGNOSTIC_VERIFY
+    // 显式诊断开关：仅开发/测试对拍使用，正常运行路径不做全量三角形重排。
     if (meshlet_data.IsValid() && header.indexCount > 0u
         && !VerifyLeafContent(mpr, header, meshlet_data, debug_name))
         return nullptr;
+#endif
 
     // 2) Read BoundingVolumes
     math::BoundingVolumes bounding_volumes;

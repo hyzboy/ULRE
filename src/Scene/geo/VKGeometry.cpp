@@ -1,5 +1,6 @@
 ﻿#include<hgl/scene/geo/VKGeometryData.h>
 #include<hgl/scene/geo/VKGeometry.h>
+#include<cstdlib>
 #include<hgl/scene/geo/ClusterUploadRows.h>
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/VKShaderModule.h>
@@ -628,24 +629,16 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
         return false;
     }
 
-    // 全量描述符：与加载期 clusters.descriptors 同序同长，只把三个偏移换成池内全局偏移。
-    // 变换与两条自证在 BuildClusterUploadDescriptors（纯函数，有单测）；这里只负责申请/写/回读。
-    hgl::ValueArray<ssbo::MeshletDescriptorRow> rows;
-    const ClusterUploadRowsResult built = BuildClusterUploadDescriptors(
-        src, mesh_vertex_base, mesh_vertex_count, mesh_triangle_base, mesh_triangle_count,
-        cluster_bounds_offset, rows);
-    if (!built.ok)
-    {
-        rollback();
-        GLogError("[Geometry] Cluster 全量描述符生成失败（%s）：%s",
-                  built.error ? built.error : "unknown", geometry_name.c_str());
-        return false;
-    }
+    // GPU-Native：src.descriptors 已带几何内 0 基局部偏移，直接整段上传，不做 CPU 重定位。
+    (void)mesh_vertex_base;
+    (void)mesh_vertex_count;
+    (void)mesh_triangle_base;
+    (void)mesh_triangle_count;
 
     const bool written = pool->WriteRowRange(::hgl::scene::GlobalSSBOType::ClusterMetaPool, cluster_meta_offset,
                                src.metas.GetData(), count)
         && pool->WriteRowRange(::hgl::scene::GlobalSSBOType::ClusterDescriptorPool, cluster_descriptor_offset,
-                               rows.GetData(), count)
+                               src.descriptors.GetData(), count)
         && pool->WriteRowRange(::hgl::scene::GlobalSSBOType::ClusterBoundsPool, cluster_bounds_offset,
                                src.bounds.GetData(), count)
         && pool->WriteRowRange(::hgl::scene::GlobalSSBOType::ClusterGroupPool, cluster_group_offset,
@@ -660,8 +653,11 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
         return false;
     }
 
+    // 全量回读对拍仅作为显式诊断：正常路径信任刚写入的 GPU-Native 段，不在每次加载做逐行 memcmp。
+    static const bool diagnostic_verify = (std::getenv("ULRE_GEOMETRY_DIAGNOSTIC") != nullptr);
+    if (diagnostic_verify)
+    {
     // 回读对拍（逐字段，不是只比长度）：池里必须是刚写进去的那张表。
-    // 顺带把叶下标表钉住「升序 + 全部 < cluster_count」，C2/C3 依赖这个顺序做发布。
     bool verified = true;
     const auto *back_meta =
         static_cast<const ssbo::ClusterMetaRow *>(pool->GetRangePool(::hgl::scene::GlobalSSBOType::ClusterMetaPool)->RowCPU(cluster_meta_offset));
@@ -679,7 +675,7 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
 
     for (uint32_t c = 0; verified && c < count; ++c)
         verified = memcmp(&back_meta[c], &src.metas[int(c)], sizeof(ssbo::ClusterMetaRow)) == 0
-            && memcmp(&back_desc[c], &rows[int(c)], sizeof(ssbo::MeshletDescriptorRow)) == 0
+            && memcmp(&back_desc[c], &src.descriptors[int(c)], sizeof(ssbo::MeshletDescriptorRow)) == 0
             && memcmp(&back_bounds[c], &src.bounds[int(c)], sizeof(ssbo::MeshletBoundsRow)) == 0;
     for (uint32_t g = 0; verified && g < group_count; ++g)
         verified = memcmp(&back_groups[g], &src.groups[int(g)], sizeof(ssbo::ClusterGroupRow)) == 0;
@@ -694,6 +690,7 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
         rollback();
         GLogError("[Geometry] Cluster 表回读对拍失败（已回滚）：%s", geometry_name.c_str());
         return false;
+    }
     }
 
     cluster_count = count;
@@ -931,7 +928,7 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device
             return false;
     }
 
-    if (!meshlet_data.descriptors.IsEmpty())
+    if (!meshlet_data.vertices.IsEmpty() || meshlet_data.HasClusterDag())
     {
         if (!meshlet_data.IsValid())
         {
@@ -946,8 +943,9 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device
             return false;
         }
 
-        const uint32_t descriptor_count =
-            static_cast<uint32_t>(meshlet_data.descriptors.GetCount());
+        const uint32_t descriptor_count = meshlet_data.HasClusterDag()
+            ? static_cast<uint32_t>(meshlet_data.clusters.descriptors.GetCount())
+            : static_cast<uint32_t>(meshlet_data.descriptors.GetCount());
         const uint32_t vertex_count =
             static_cast<uint32_t>(meshlet_data.vertices.GetCount());
         const uint32_t triangle_count =
@@ -1019,7 +1017,9 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device
         meshlet_bounds_offset = 0;
         meshlet_vertex_offset = vertex_offset;
         meshlet_triangle_offset = triangle_offset;
-        meshlet_count = descriptor_count;
+        meshlet_count = meshlet_data.HasClusterDag()
+            ? static_cast<uint32_t>(meshlet_data.clusters.leaf_ids.GetCount())
+            : descriptor_count;
         meshlet_vertex_count = vertex_count;
         meshlet_triangle_count = triangle_count;
         meshlet_data.descriptors.ClearAndDeallocate();

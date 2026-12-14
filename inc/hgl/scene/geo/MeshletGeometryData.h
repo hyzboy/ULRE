@@ -84,6 +84,9 @@ namespace hgl::scene
 
         bool IsValid() const
         {
+            if (HasClusterDag())
+                return clusters.IsValid() && vertices.GetCount() > 0 && triangles.GetCount() > 0;
+
             return descriptors.GetCount() > 0
                 && descriptors.GetCount() == bounds.GetCount()
                 && vertices.GetCount() > 0
