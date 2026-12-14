@@ -6,6 +6,9 @@
 #include<hgl/vk/VkContractAliases.h>
 namespace hgl::vk{
 
+class DeviceMemoryPool;
+struct DeviceMemoryPoolChunk;
+
 /**
  * Memory usage patterns for Vulkan buffers
  */
@@ -43,8 +46,20 @@ class DeviceMemory
 
     VkMappedMemoryRange     memory_range;
     VkDeviceSize            nonCoherentAtomSize;
-    VkDeviceSize            mapped_offset = 0;
-    VkDeviceSize            mapped_size = 0;
+    VkDeviceSize            mapped_offset = 0;  ///< 相对本子分配的映射起点
+    VkDeviceSize            mapped_size = 0;    ///< 相对本子分配的映射长度
+
+    VkDeviceSize            memory_offset = 0;      ///< 在底层 VkDeviceMemory 内的绑定字节偏移
+    VkDeviceSize            allocation_size = 0;    ///< 底层 VkDeviceMemory 的总字节数（独占=req.size，池化=Chunk 大小）
+    VkDeviceSize            mapped_base_offset = 0; ///< 实际 vkMapMemory 区间在底层 VkDeviceMemory 内的起点
+    VkDeviceSize            mapped_base_size = 0;   ///< 实际 vkMapMemory 区间长度
+
+    bool                    owns_memory = true;     ///< true=独占所有权，析构时 free+untrack
+    bool                    persistent_mapped = false; ///< 池化 Chunk 已持久映射（不可重复 vkMapMemory）
+    void *                  persistent_ptr = nullptr;  ///< 指向本子分配起始处的持久映射指针
+    DeviceMemoryPool *      pool_owner = nullptr;
+    DeviceMemoryPoolChunk * pool_chunk = nullptr;
+    void *                  pool_node = nullptr;
 
     bool                    is_mapped;  // Track mapping state to avoid double map/unmap
     void *                  mapped_ptr; // Store mapped pointer for reuse
@@ -52,8 +67,12 @@ class DeviceMemory
 private:
 
     friend class Device;
+    friend class DeviceMemoryPool;
 
     DeviceMemory(VkDevice dev,VkDeviceMemory dm,const VkMemoryRequirements &mr,const uint32 i,const uint32_t p,const VkDeviceSize cas);
+    DeviceMemory(VkDevice dev,VkDeviceMemory dm,VkDeviceSize offset,VkDeviceSize alloc_size,
+                 void *persistent_base,const VkMemoryRequirements &mr,const uint32 i,const uint32_t p,const VkDeviceSize cas,
+                 DeviceMemoryPool *pool,DeviceMemoryPoolChunk *chunk,void *node);
 
 public:
 
@@ -68,6 +87,12 @@ public:
     const VkDeviceSize          GetAlignment    ()const{return req.alignment;}
     const uint32_t              GetTypeIndex    ()const{return index;}
     const uint32_t              GetProperties   ()const{return properties;}
+
+    const VkDeviceSize          GetMemoryOffset ()const{return memory_offset;}
+    const VkDeviceSize          GetAllocationSize()const{return allocation_size;}
+    const bool                  OwnsMemory      ()const{return owns_memory;}
+    const bool                  IsPersistentMapped()const{return persistent_mapped;}
+    void *                      GetPersistentBase()const{return persistent_ptr;}
 
     bool    IsMapped    ()const{return is_mapped;}
     VkDeviceSize GetMappedOffset() const { return mapped_offset; }

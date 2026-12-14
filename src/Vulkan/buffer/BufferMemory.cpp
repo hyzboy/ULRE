@@ -51,6 +51,18 @@ DeviceMemory::DeviceMemory(VkDevice dev,VkDeviceMemory dm,const VkMemoryRequirem
     req=mr;
     index=i;
     properties=p;
+
+    memory_offset       =0;
+    allocation_size     =mr.size;
+    mapped_base_offset  =0;
+    mapped_base_size    =0;
+    owns_memory         =true;
+    persistent_mapped   =false;
+    persistent_ptr      =nullptr;
+    pool_owner          =nullptr;
+    pool_chunk          =nullptr;
+    pool_node           =nullptr;
+
     is_mapped=false;  // Initially not mapped
     mapped_ptr=nullptr; // No mapped pointer initially
 
@@ -61,10 +73,49 @@ DeviceMemory::DeviceMemory(VkDevice dev,VkDeviceMemory dm,const VkMemoryRequirem
     nonCoherentAtomSize=cas;
 }
 
+DeviceMemory::DeviceMemory(VkDevice dev,VkDeviceMemory dm,VkDeviceSize offset,VkDeviceSize alloc_size,
+                           void *persistent_base,const VkMemoryRequirements &mr,const uint32 i,const uint32_t p,const VkDeviceSize cas,
+                           DeviceMemoryPool *pool,DeviceMemoryPoolChunk *chunk,void *node)
+{
+    device=dev;
+    memory=dm;
+    req=mr;
+    index=i;
+    properties=p;
+
+    memory_offset       =offset;
+    allocation_size     =alloc_size;
+    mapped_base_offset  =0;
+    mapped_base_size    =alloc_size;
+    owns_memory         =false;
+    persistent_mapped   =(persistent_base!=nullptr);
+    persistent_ptr      =persistent_base;
+    pool_owner          =pool;
+    pool_chunk          =chunk;
+    pool_node           =node;
+
+    is_mapped=false;
+    mapped_ptr=nullptr;
+
+    memory_range.sType  =VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
+    memory_range.pNext  =nullptr;
+    memory_range.memory =memory;
+
+    nonCoherentAtomSize=cas;
+}
+
 DeviceMemory::~DeviceMemory()
 {
-    LogDebug("[DeviceMemory::~DeviceMemory] this=0x%llx VkDeviceMemory=0x%llx size=%zu",
-              (unsigned long long)(uintptr_t)this, (unsigned long long)(uintptr_t)memory, req.size);
+    LogDebug("[DeviceMemory::~DeviceMemory] this=0x%llx VkDeviceMemory=0x%llx offset=%llu size=%zu",
+              (unsigned long long)(uintptr_t)this, (unsigned long long)(uintptr_t)memory,
+              (unsigned long long)memory_offset, req.size);
+
+    if(!owns_memory)
+    {
+        // 池化子分配：底层 VkDeviceMemory 由 DeviceMemoryPool 持有，
+        // 析构时由池归还区间与解除持久映射，不在这里 Untrack/Unmap/Free。
+        return;
+    }
 
     Device *owner = Device::FromDevice(device);
     if (owner)
@@ -87,14 +138,27 @@ void *DeviceMemory::Map()
         return mapped_ptr;
     }
 
-    void *result;
+    if(persistent_mapped)
+    {
+        is_mapped=true;
+        mapped_ptr=persistent_ptr;
+        mapped_offset=0;
+        mapped_size=req.size;
+        mapped_base_offset=0;
+        mapped_base_size=allocation_size;
+        return mapped_ptr;
+    }
 
-    if(vkMapMemory(device,memory,0,req.size,0,&result)==VK_SUCCESS)
+    void *result=nullptr;
+
+    if(vkMapMemory(device,memory,memory_offset,req.size,0,&result)==VK_SUCCESS)
     {
         is_mapped=true;
         mapped_ptr=result;
         mapped_offset = 0;
         mapped_size = req.size;
+        mapped_base_offset = memory_offset;
+        mapped_base_size = req.size;
 
         /** 只要是MAP成功，那么数据就可以直接访问
 
@@ -143,15 +207,28 @@ void *DeviceMemory::Map(const VkDeviceSize offset,const VkDeviceSize size)
         return (char*)mapped_ptr + offset;
     }
 
-    // Always map the entire memory to avoid partial mapping conflicts
-    void *result;
+    if(persistent_mapped)
+    {
+        is_mapped=true;
+        mapped_ptr=persistent_ptr;
+        mapped_offset=0;
+        mapped_size=req.size;
+        mapped_base_offset=0;
+        mapped_base_size=allocation_size;
+        return (char*)mapped_ptr + offset;
+    }
 
-    if(vkMapMemory(device,memory,0,req.size,0,&result)==VK_SUCCESS)
+    // Always map the entire memory to avoid partial mapping conflicts
+    void *result=nullptr;
+
+    if(vkMapMemory(device,memory,memory_offset,req.size,0,&result)==VK_SUCCESS)
     {
         is_mapped=true;
         mapped_ptr=result;
         mapped_offset = 0;
         mapped_size = req.size;
+        mapped_base_offset = memory_offset;
+        mapped_base_size = req.size;
         // Return pointer with requested offset
         return (char*)result + offset;
     }
@@ -167,11 +244,15 @@ void DeviceMemory::Unmap()
         return;
     }
 
-    vkUnmapMemory(device,memory);
+    if(!persistent_mapped)
+        vkUnmapMemory(device,memory);
+
     is_mapped=false;
     mapped_ptr=nullptr;
     mapped_offset = 0;
     mapped_size = 0;
+    mapped_base_offset = 0;
+    mapped_base_size = 0;
 }
 
 bool DeviceMemory::InvalidateMapped()
@@ -182,11 +263,32 @@ bool DeviceMemory::InvalidateMapped()
         return false;
     }
 
+    const VkDeviceSize atom = nonCoherentAtomSize>1 ? nonCoherentAtomSize : 1;
+    const VkDeviceSize mapped_abs_begin = mapped_base_offset + mapped_offset;
+    const VkDeviceSize mapped_abs_end   = mapped_abs_begin + mapped_size;
+    const VkDeviceSize mapped_abs_limit = mapped_base_offset + mapped_base_size;
+    const VkDeviceSize alloc_limit      = allocation_size ? allocation_size : (memory_offset + req.size);
+
+    VkDeviceSize aligned_begin = (mapped_abs_begin / atom) * atom;
+    if(aligned_begin < mapped_base_offset)
+        aligned_begin = mapped_base_offset;
+
+    VkDeviceSize aligned_end = ((mapped_abs_end + atom - 1) / atom) * atom;
+    if(aligned_end > mapped_abs_limit)
+        aligned_end = mapped_abs_limit;
+    if(aligned_end > alloc_limit)
+        aligned_end = alloc_limit;
+    if(aligned_end < aligned_begin)
+        aligned_end = aligned_begin;
+
+    if(aligned_end == aligned_begin)
+        return true;
+
     VkMappedMemoryRange range{};
     range.sType=VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
     range.memory=memory;
-    range.offset=mapped_offset;
-    range.size=VK_WHOLE_SIZE;
+    range.offset=aligned_begin;
+    range.size=aligned_end - aligned_begin;
     const VkResult result=vkInvalidateMappedMemoryRanges(device,1,&range);
     if(result!=VK_SUCCESS)
     {
@@ -253,8 +355,55 @@ void DeviceMemory::Flush(VkDeviceSize offset,VkDeviceSize size)
                     static_cast<unsigned long long>(nonCoherentAtomSize));
     }
 
-    memory_range.offset = offset;
-    memory_range.size   = aligned_size;
+    if(size == VK_WHOLE_SIZE)
+    {
+        const VkDeviceSize atom = nonCoherentAtomSize>1 ? nonCoherentAtomSize : 1;
+        const VkDeviceSize mapped_abs_begin = mapped_base_offset + mapped_offset;
+        const VkDeviceSize mapped_abs_end   = mapped_abs_begin + mapped_size;
+        const VkDeviceSize mapped_abs_limit = mapped_base_offset + mapped_base_size;
+        const VkDeviceSize alloc_limit      = allocation_size ? allocation_size : (memory_offset + req.size);
+
+        VkDeviceSize aligned_begin = (mapped_abs_begin / atom) * atom;
+        if(aligned_begin < mapped_base_offset)
+            aligned_begin = mapped_base_offset;
+
+        VkDeviceSize aligned_end = ((mapped_abs_end + atom - 1) / atom) * atom;
+        if(aligned_end > mapped_abs_limit)
+            aligned_end = mapped_abs_limit;
+        if(aligned_end > alloc_limit)
+            aligned_end = alloc_limit;
+        if(aligned_end < aligned_begin)
+            aligned_end = aligned_begin;
+
+        memory_range.offset = aligned_begin;
+        memory_range.size   = aligned_end - aligned_begin;
+    }
+    else
+    {
+        const VkDeviceSize atom = nonCoherentAtomSize>1 ? nonCoherentAtomSize : 1;
+        const VkDeviceSize abs_begin = memory_offset + offset;
+        const VkDeviceSize abs_end   = abs_begin + aligned_size;
+        const VkDeviceSize mapped_abs_limit = mapped_base_offset + mapped_base_size;
+        const VkDeviceSize alloc_limit      = allocation_size ? allocation_size : (memory_offset + req.size);
+
+        VkDeviceSize aligned_begin = (abs_begin / atom) * atom;
+        if(aligned_begin < mapped_base_offset)
+            aligned_begin = mapped_base_offset;
+
+        VkDeviceSize aligned_end = ((abs_end + atom - 1) / atom) * atom;
+        if(aligned_end > mapped_abs_limit)
+            aligned_end = mapped_abs_limit;
+        if(aligned_end > alloc_limit)
+            aligned_end = alloc_limit;
+        if(aligned_end < aligned_begin)
+            aligned_end = aligned_begin;
+
+        memory_range.offset = aligned_begin;
+        memory_range.size   = aligned_end - aligned_begin;
+    }
+
+    if(memory_range.size == 0)
+        return;
 
     vkFlushMappedMemoryRanges(device,1,&memory_range);
 }
@@ -262,6 +411,9 @@ void DeviceMemory::Flush(VkDeviceSize offset,VkDeviceSize size)
 bool DeviceMemory::Write(const void *ptr,VkDeviceSize start,VkDeviceSize size)
 {
     if(!ptr)return(false);
+
+    if(start > req.size || size > req.size - start)
+        return(false);
 
     // Check if already mapped - use existing mapping
     if(is_mapped)
@@ -272,9 +424,16 @@ bool DeviceMemory::Write(const void *ptr,VkDeviceSize start,VkDeviceSize size)
         return true;
     }
 
-    void *dst;
+    if(persistent_mapped)
+    {
+        if(!persistent_ptr)return false;
+        memcpy((char*)persistent_ptr+start,ptr,size);
+        return true;
+    }
 
-    if(vkMapMemory(device,memory,start,size,0,&dst)!=VK_SUCCESS)
+    void *dst=nullptr;
+
+    if(vkMapMemory(device,memory,memory_offset+start,size,0,&dst)!=VK_SUCCESS)
         return(false);
 
     memcpy(dst,ptr,size);
@@ -286,13 +445,13 @@ bool DeviceMemory::BindBuffer(VkBuffer buffer)
 {
     if(!buffer)return(false);
 
-    return(vkBindBufferMemory(device,buffer,memory,0)==VK_SUCCESS);
+    return(vkBindBufferMemory(device,buffer,memory,memory_offset)==VK_SUCCESS);
 }
 
 bool DeviceMemory::BindImage(VkImage image)
 {
     if(!image)return(false);
 
-    return(vkBindImageMemory(device,image,memory,0)==VK_SUCCESS);
+    return(vkBindImageMemory(device,image,memory,memory_offset)==VK_SUCCESS);
 }
 }//namespace hgl::vk

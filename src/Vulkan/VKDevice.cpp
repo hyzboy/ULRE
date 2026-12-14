@@ -1233,7 +1233,6 @@ void Device::TrackBuffer(BufferOwner *buf, const ObjectNameBuilder &name, const 
         return;
 
     TrackObject(VK_OBJECT_TYPE_BUFFER, (uint64_t)(uintptr_t)buf->GetBuffer(), name.Append(ObjectTypeTag::VKBuffer), loc);
-    TrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY, (uint64_t)(uintptr_t)buf->GetVkMemory(), name.Append(ObjectTypeTag::VKMemory), loc);
 }
 
 void Device::TrackTexture(Texture *tex, const ObjectNameBuilder &name, const std::source_location &loc)
@@ -1243,7 +1242,6 @@ void Device::TrackTexture(Texture *tex, const ObjectNameBuilder &name, const std
 
     TrackObject(VK_OBJECT_TYPE_IMAGE, (uint64_t)(uintptr_t)tex->GetImage(), name.Append(ObjectTypeTag::VKImage), loc);
     TrackObject(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)(uintptr_t)tex->GetVulkanImageView(), name.Append(ObjectTypeTag::VKImageView), loc);
-    TrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY, (uint64_t)(uintptr_t)tex->GetDeviceMemory(), name.Append(ObjectTypeTag::VKMemory), loc);
 }
 
 bool Device::WaitIdle() const

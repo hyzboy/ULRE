@@ -158,14 +158,11 @@ StagedBuffer *Device::CreateStagedBuffer(const ObjectNameBuilder &name, BufferUs
     TrackObject(VK_OBJECT_TYPE_BUFFER, (uint64_t)(uintptr_t)staging_buffer,
                 staging_buffer_name, loc);
 
-    TrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY, (uint64_t)(uintptr_t)static_cast<VkDeviceMemory>(*staging_memory),
-                staging_memory_name, loc);
+    // VkDeviceMemory 的台账由 CreateMemory（物理分配点）唯一登记与注销；
+    // 池化后多块子分配共享同一物理 VkDeviceMemory，这里不得重复 Track。
     ObjectNameBuilder device_buffer_name = make_child_name(name, "Buffer");
     TrackObject(VK_OBJECT_TYPE_BUFFER, (uint64_t)(uintptr_t)device_buffer,
                 device_buffer_name, loc);
-
-    TrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY, (uint64_t)(uintptr_t)static_cast<VkDeviceMemory>(*device_memory),
-                device_memory_name, loc);
 
     // Create StagedBuffer wrapper
     StagedBuffer *staged_buffer = new StagedBuffer(
