@@ -20,14 +20,14 @@ namespace
 
 void SavePipelineCacheData(VkDevice device,VkPipelineCache cache,const VkPhysicalDeviceProperties &pdp);
 
-DeviceAttribute::DeviceAttribute(VulkanInstance *inst,const VulkanPhyDevice *pd,VulkanSurface *s)
+DeviceAttribute::DeviceAttribute(Instance *inst,const PhysicalDevice *pd,Surface *s)
 {
     instance=inst;
     physical_device=pd;
     surface=s;
     device_generation=next_device_generation++;
 
-    // 提交追踪器与设备实例同生命周期：所有 DeviceQueue wrapper 的提交记录、
+    // 提交追踪器与设备实例同生命周期：所有 Queue wrapper 的提交记录、
     // fence 环所有权、物理队列同步域都由它托管（方案 A §4.1 / R1-1）。
     submission_tracker=new SubmissionTracker(device_generation);
     submission_tracker->SetSubmitEpochCounter(&submit_epoch);
@@ -44,7 +44,7 @@ DeviceAttribute::~DeviceAttribute()
     // 因此只记一条错误并走「兜底终态拆除」，不做任何等待或补救。
     if(!vk_closed)
     {
-        GLogError(u8"[CLOSE] VulkanDevAttr 未经 Close 即析构（gen=%llu）：进入兜底终态拆除",
+        GLogError(u8"[CLOSE] DeviceAttribute 未经 Close 即析构（gen=%llu）：进入兜底终态拆除",
                   (unsigned long long)device_generation);
 
         // 非阻塞尝试：关闭准入并检查是否已无访问者。未排空 ⇒ 不拆除任何对象，
@@ -80,13 +80,13 @@ void DeviceAttribute::ReleaseLifetime() const noexcept
     {
         // 仍有 Vk 上下文：此处可能是任意线程（最后一个令牌的析构线程），
         // 不能进入兜底 Vk 拆除。整组保留并如实记录，而不是制造跨线程 Vk 调用。
-        GLogError(u8"[CLOSE] VulkanDevAttr 寿命归零但 Vk 上下文未拆除（gen=%llu）："
+        GLogError(u8"[CLOSE] DeviceAttribute 寿命归零但 Vk 上下文未拆除（gen=%llu）："
                     "整组保留，交由创建方处置",
                   (unsigned long long)device_generation);
         return;
     }
 
-    delete const_cast<VulkanDevAttr *>(this);
+    delete const_cast<DeviceAttribute *>(this);
 }
 
 ResourceUseIndexAccess DeviceAttribute::AcquireUseIndex() const noexcept
@@ -285,7 +285,7 @@ bool DeviceAttribute::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
     }
 
     // 必须最先处理：tracker 析构会释放各环移交的 fence（vkDestroyFence 需要活着的
-    // VkDevice），因此只能晚于全部 DeviceQueue wrapper 注销、早于 vkDestroyDevice。
+    // VkDevice），因此只能晚于全部 Queue wrapper 注销、早于 vkDestroyDevice。
     if(submission_tracker)
     {
         /* 两个口径必须分开：未注销的 wrapper 才是生命周期违规；已注销但仍保活的环
@@ -369,7 +369,7 @@ bool DeviceAttribute::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
 
     if(primary_pool)
     {
-        VulkanDevice *owner = Device::FromDevice(device);
+        Device *owner = Device::FromDevice(device);
         if (owner)
             owner->UntrackObject(VK_OBJECT_TYPE_COMMAND_POOL, (uint64_t)(uintptr_t)primary_pool);
         vkDestroyCommandPool(device,primary_pool,nullptr);
@@ -378,7 +378,7 @@ bool DeviceAttribute::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
 
     if(transfer_cmd_pool && transfer_cmd_pool != primary_pool)
     {
-        VulkanDevice *owner = Device::FromDevice(device);
+        Device *owner = Device::FromDevice(device);
         if (owner)
             owner->UntrackObject(VK_OBJECT_TYPE_COMMAND_POOL, (uint64_t)(uintptr_t)transfer_cmd_pool);
         vkDestroyCommandPool(device,transfer_cmd_pool,nullptr);

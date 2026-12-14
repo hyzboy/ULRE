@@ -83,7 +83,7 @@ ShaderModule::ShaderModule(VkDevice dev,VkPipelineShaderStageCreateInfo *sci,uin
 
 ShaderModule::~ShaderModule()
 {
-    VulkanDevice *owner = Device::FromDevice(device);
+    Device *owner = Device::FromDevice(device);
     if (owner)
     {
         owner->UnregisterShaderModuleHash(stage_create_info->module);

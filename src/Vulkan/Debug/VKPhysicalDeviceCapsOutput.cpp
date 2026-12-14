@@ -400,7 +400,7 @@ namespace
     }
 }//namespace
 
-void OutputPhysicalDeviceCaps(const VulkanPhyDevice *pd)
+void OutputPhysicalDeviceCaps(const PhysicalDevice *pd)
 {
     const VkPhysicalDeviceProperties &pdp=pd->GetProperties();
 

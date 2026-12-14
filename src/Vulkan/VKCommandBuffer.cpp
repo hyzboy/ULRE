@@ -15,7 +15,7 @@ namespace hgl::vk{
 // 命令单元所有者身份：进程内单调递增，绝不复用（防 ABA）。
 static hgl::atom<uint64_t> g_cmd_owner_seq{0u};
 
-CommandBuffer::CommandBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb,VkCommandPool pool)
+CommandBuffer::CommandBuffer(const DeviceAttribute *attr,VkCommandBuffer cb,VkCommandPool pool)
     : attr_lifetime(attr)
 {
     dev_attr=attr;
@@ -40,7 +40,7 @@ CommandBuffer::~CommandBuffer()
         return;
     }
 
-    VulkanDevice *owner = Device::FromDevice(dev_attr->device);
+    Device *owner = Device::FromDevice(dev_attr->device);
     if (owner)
         owner->UntrackObject(VK_OBJECT_TYPE_COMMAND_BUFFER, (uint64_t)(uintptr_t)cmd_buf);
 

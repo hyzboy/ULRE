@@ -22,7 +22,7 @@
 namespace hgl::vk{
 
 SwapchainRenderTarget::SwapchainRenderTarget(
-    VulkanDevice* dev,
+    Device* dev,
     Swapchain* sc,
     SwapchainFrameSync* slots,
     uint32_t slot_cnt)
@@ -50,7 +50,7 @@ SwapchainRenderTarget::SwapchainRenderTarget(
     present_info.pSwapchains        = &(swapchain->swap_chain);
 
     // Zero-initialise per-image ownership table
-    images_in_flight = new DeviceQueue*[swapchain->image_count]();
+    images_in_flight = new Queue*[swapchain->image_count]();
 
     // 主帧车道（A1）**不在此创建**：构造期 `ecs_context` 还没绑定 GPU 设备
     //（`ECSContext::Initialize(device, target)` 的入参就是本 RT ⇒ 本 RT 必须先存在）
@@ -67,7 +67,7 @@ Semaphore *SwapchainRenderTarget::EnsureMainLane()
     if (main_lane)
         return main_lane;
 
-    VulkanDevice *device = GetDevice();
+    Device *device = GetDevice();
     if (!device)
         return nullptr;             // 设备仍未就绪：按"无车道"降级（不刷屏、不报错）
 
@@ -208,7 +208,7 @@ bool SwapchainRenderTarget::TxProveSubmitted(uint32_t slot,const char *why)
      * 每个交换链槽绑定**自己的**队列（SwapchainModule 按槽建队列），该队列的提交序号
      * 单调递增且串行执行 ⇒ 比最近一次更早的依赖同样已完成（离屏 R3-C 同一论证）。
      * 跨队列依赖在这里判不出来（我们没有等那条队列）⇒ 交由调用方硬阻塞。 */
-    const DeviceQueue *queue = sync_slots[slot].queue;
+    const Queue *queue = sync_slots[slot].queue;
     const uint64_t      qid  = queue ? queue->GetInstanceId() : 0u;
 
     if(qid==0u)
@@ -711,7 +711,7 @@ void SwapchainRenderTarget::TxRetireAll(const char *proof)
         {
             // 设备已静默 ⇒ 各队列的提交都已完成；但外来依赖的 serial 归属仍按同一
             // 队列口径写，证明不了就保留事实（不凭空销账）。
-            const DeviceQueue *queue = sync_slots[slot].queue;
+            const Queue *queue = sync_slots[slot].queue;
             const uint64_t      qid  = queue ? queue->GetInstanceId() : 0u;
             bool                proven = true;
 
@@ -872,7 +872,7 @@ SwapchainRenderTarget::~SwapchainRenderTarget()
      * 否则审计会永远挂着不属于任何事务的份额。必须在队列/swapchain 销毁之前做。 */
     if(txs)
     {
-        VulkanDevice *device = GetDevice();
+        Device *device = GetDevice();
         if(device)
         {
             SubmissionTracker *tracker = device->GetSubmissionTracker();
@@ -1015,7 +1015,7 @@ bool SwapchainRenderTarget::NextFrame()
     }
 
     // 3. If this swapchain image is still in-flight from a different slot, wait that slot too
-    DeviceQueue* prev_owner = images_in_flight[acquired_image];
+    Queue* prev_owner = images_in_flight[acquired_image];
     if (prev_owner && prev_owner != slot.queue)
     {
         if(!prev_owner->WaitLastSubmitFence())
@@ -1063,7 +1063,7 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
     /* R3-D：本帧的结构化证据与 present 结果都写在这里，供 SwapchainSubmitSystem /
      * SyncTrace / 回读路径直接读取，不再由 `FromLegacy` 事后拼装（那是"猜测"而非证据）。
      * 队列在入口处就解析：三个「确定未提交」的早退出口也要给出可归因的 identity。 */
-    DeviceQueue *const q = (sync_slots && current_slot<slot_count) ? sync_slots[current_slot].queue : nullptr;
+    Queue *const q = (sync_slots && current_slot<slot_count) ? sync_slots[current_slot].queue : nullptr;
     const uint64_t     qid = q ? q->GetInstanceId() : 0u;
 
     last_submit_result = SubmitResult::NotSubmitted(qid,"not-attempted");
@@ -1110,7 +1110,7 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
 
     // Keep device-close submit admission across the entire outer FrameSubmission
     // transaction (PrepareSubmit -> queue->SubmitDetailed -> Commit/Cancel/MarkUnknown).
-    const VulkanDevAttr *dev_attr = slot.queue ? slot.queue->GetDevAttr() : nullptr;
+    const DeviceAttribute *dev_attr = slot.queue ? slot.queue->GetDevAttr() : nullptr;
     if(dev_attr && !dev_attr->BeginSubmitAdmission())
     {
         fail_not_submitted("device-admissions-closed");
@@ -1120,7 +1120,7 @@ bool SwapchainRenderTarget::Submit(const SemaphoreSubmit *extra_waits,const uint
 
     struct OuterSubmitAdmissionGuard
     {
-        const VulkanDevAttr *attr = nullptr;
+        const DeviceAttribute *attr = nullptr;
 
         ~OuterSubmitAdmissionGuard()
         {
@@ -1480,7 +1480,7 @@ Texture2D* SwapchainRenderTarget::GetDepthTexture()
     return swapchain->sc_image[acquired_image].depth;
 }
 
-DeviceQueue* SwapchainRenderTarget::GetQueue()
+Queue* SwapchainRenderTarget::GetQueue()
 {
     return sync_slots[current_slot].queue;
 }

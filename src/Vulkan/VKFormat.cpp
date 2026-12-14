@@ -72,7 +72,7 @@ namespace
 
     #define ASTC_SFLOAT_FORMAT_DEFINE(mat)      COMPRESS_FORMAT_DEFINE(PF_ASTC_##mat##UN,"ASTC" #mat "F",ASTC,SFLOAT)
 
-    constexpr VulkanFormat vulkan_color_format_list[]=
+    constexpr Format vulkan_color_format_list[]=
     {
         COLOR_FORMAT_DEFINE(UNDEFINED,     0,UNORM),
 
@@ -190,11 +190,11 @@ namespace
         ASTC_SFLOAT_FORMAT_DEFINE(12x12)
     };
 
-    const VulkanFormat *vulkan_yuv_format_list          =vulkan_color_format_list+PF_RANGE_SIZE;
-    const VulkanFormat *vulkan_pvrtc_format_list        =vulkan_color_format_list+PF_RANGE_SIZE+PF_YUV_RANGE_SIZE;
-    const VulkanFormat *vulkan_astc_sfloat_format_list  =vulkan_color_format_list+PF_RANGE_SIZE+PF_YUV_RANGE_SIZE+PF_PVRTC_RANGE_SIZE;
+    const Format *vulkan_yuv_format_list          =vulkan_color_format_list+PF_RANGE_SIZE;
+    const Format *vulkan_pvrtc_format_list        =vulkan_color_format_list+PF_RANGE_SIZE+PF_YUV_RANGE_SIZE;
+    const Format *vulkan_astc_sfloat_format_list  =vulkan_color_format_list+PF_RANGE_SIZE+PF_YUV_RANGE_SIZE+PF_PVRTC_RANGE_SIZE;
 
-    constexpr size_t TEXTURE_FORMAT_COUNT=sizeof(vulkan_color_format_list)/sizeof(VulkanFormat);
+    constexpr size_t TEXTURE_FORMAT_COUNT=sizeof(vulkan_color_format_list)/sizeof(Format);
 
 #ifdef _DEBUG
     uint32_t GetStrideBytesByFormat(const VkFormat &format)
@@ -251,7 +251,7 @@ namespace
 #ifdef _DEBUG
 bool CheckStrideBytesByFormat()
 {
-    const VulkanFormat *vcf=vulkan_color_format_list;
+    const Format *vcf=vulkan_color_format_list;
 
     for(uint32_t i=PF_BEGIN_RANGE;i<=PF_END_RANGE;i++)
     {
@@ -265,14 +265,14 @@ bool CheckStrideBytesByFormat()
 }
 #endif//_DEBUG
 
-const VulkanFormat *GetVulkanFormatList(uint32_t &count)
+const Format *GetVulkanFormatList(uint32_t &count)
 {
-    count=sizeof(vulkan_color_format_list)/sizeof(VulkanFormat);
+    count=sizeof(vulkan_color_format_list)/sizeof(Format);
 
     return vulkan_color_format_list;
 }
 
-const VulkanFormat *GetVulkanFormat(const VkFormat &format)
+const Format *GetVulkanFormat(const VkFormat &format)
 {
     if(format<=PF_BEGIN_RANGE)return(nullptr);
 
@@ -291,11 +291,11 @@ const VulkanFormat *GetVulkanFormat(const VkFormat &format)
     return nullptr;
 }
 
-const VulkanFormat *GetVulkanFormat(const char *fmt_name)
+const Format *GetVulkanFormat(const char *fmt_name)
 {
     if(!fmt_name||!*fmt_name)return(nullptr);
 
-    const VulkanFormat *vcf=vulkan_color_format_list;
+    const Format *vcf=vulkan_color_format_list;
 
     for(uint32_t i=PF_BEGIN_RANGE;i<=PF_END_RANGE;i++)
     {
@@ -310,7 +310,7 @@ const VulkanFormat *GetVulkanFormat(const char *fmt_name)
 
 namespace
 {
-    constexpr VulkanColorSpace vk_color_space_list[]=
+    constexpr ColorSpace vk_color_space_list[]=
     {
         {VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,         "sRGB Nonlinear",           false},
         {VK_COLOR_SPACE_DISPLAY_P3_NONLINEAR_EXT,   "Display P3 Nonlinear",     false},
@@ -331,9 +331,9 @@ namespace
     };
 }//namespace
 
-const VulkanColorSpace *GetVulkanColorSpace(const VkColorSpaceKHR &cs)
+const ColorSpace *GetVulkanColorSpace(const VkColorSpaceKHR &cs)
 {
-    for(const VulkanColorSpace &vcs:vk_color_space_list)
+    for(const ColorSpace &vcs:vk_color_space_list)
         if(vcs.cs==cs)
             return &vcs;
 

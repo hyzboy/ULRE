@@ -11,7 +11,7 @@ Pipeline::~Pipeline()
     GLogDebug("[Pipeline::~Pipeline] Destroying Pipeline '%s' (VkPipeline=0x%llx, Pipeline*=0x%llx)",
               name.c_str(), (unsigned long long)(uintptr_t)pipeline, (unsigned long long)(uintptr_t)this);
 
-    VulkanDevice *owner = Device::FromDevice(device);
+    Device *owner = Device::FromDevice(device);
     if (owner)
     {
         const PipelineReleaseResult result = PipelineResolver::ReleaseFinalPipeline(owner, pipeline);
@@ -34,7 +34,7 @@ Pipeline::~Pipeline()
     }
     else
     {
-        GLogWarning("[Pipeline::~Pipeline]   WARNING: VulkanDevice owner is NULL for Pipeline '%s', destroying handle directly", name.c_str());
+        GLogWarning("[Pipeline::~Pipeline]   WARNING: Device owner is NULL for Pipeline '%s', destroying handle directly", name.c_str());
         vkDestroyPipeline(device, pipeline, nullptr);
     }
 }

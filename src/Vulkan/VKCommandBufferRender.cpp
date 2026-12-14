@@ -20,7 +20,7 @@
 
 namespace hgl::vk
 {
-RenderCmdBuffer::RenderCmdBuffer(const VulkanDevAttr *attr,VkCommandBuffer cb):VulkanCmdBuffer(attr,cb)
+RenderCmdBuffer::RenderCmdBuffer(const DeviceAttribute *attr,VkCommandBuffer cb):CommandBuffer(attr,cb)
 {
     cv_count=0;
     clear_values=nullptr;
@@ -506,7 +506,7 @@ void RenderCmdBuffer::ApplyPipelineState(const ::hgl::mtl::MaterialPipelineConfi
 {
     // EDS 1/2/3 动态状态应用（与 Resolver 的 pDynamicState 列表一一对应）：
     // pipeline 只保留 shader 部分，材质渲染状态全部在渲染侧设置。
-    // 函数指针设备创建时 vkGetDeviceProcAddr 加载一次（VulkanDevAttr）。
+    // 函数指针设备创建时 vkGetDeviceProcAddr 加载一次（DeviceAttribute）。
 
     if(!dev_attr)
         return;

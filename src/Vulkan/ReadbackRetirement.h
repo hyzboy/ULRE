@@ -7,12 +7,12 @@
  * 原来只服务纹理批量路径的"自持 fence 挂账"机制，改为托管提交 token 挂账，
  * 并让 buffer 同步路径的超时/丢失残局复用同一队列：
  *
- *  - 读回提交经 `Device::GetReadbackQueue()` 的持久 `DeviceQueue` wrapper
+ *  - 读回提交经 `Device::GetReadbackQueue()` 的持久 `Queue` wrapper
  *    发出（`Submit(..., &token)`），完成判定不再靠调用方自持 `VkFence`；
  *  - 提交后未能同步证明完成的 (cmd, staging) 挂进本队列，由周期性收割
  *    （`RetirePendingReadbacks` 等调用点）在 token 证明完成（或设备丢失）后回收；
  *  - 队列有界：每次读回在提交前预留槽位，满时拒绝提交；
- *  - **L3-1a 起账本按设备持有**：`ReadbackRetirementBook` 由 `VulkanDevice` 拥有，
+ *  - **L3-1a 起账本按设备持有**：`ReadbackRetirementBook` 由 `Device` 拥有，
  *    任一设备的关闭/收割不再触碰其他设备的条目；全局入口只遍历在世设备。
  *
  * 完成判定语义： *  - `Queue::IsSubmissionComplete(token)`：环记录存活时探测 fence；
@@ -38,7 +38,7 @@ namespace hgl::vk
     /**
      * 读回命令登记源资源 Read 用途（L3-1b）。
      *
-     * - 托管来源（DeviceBuffer/Texture）必须给出可用身份：拿不到身份 ⇒ fail closed，
+     * - 托管来源（Buffer/Texture）必须给出可用身份：拿不到身份 ⇒ fail closed，
      *   不发出任何依赖未登记用途的 GPU 工作。
      * - 裸 VkBuffer/裸句柄没有身份：调用方按头文件契约自行保证源存活到完成证明，
      *   这里只如实跳过登记，不伪装成已保活。
@@ -98,10 +98,10 @@ namespace hgl::vk
     /// 一条待回收的读回资源（无 fence 字段：完成证据在 queue 的 tracker 里）。
     struct RetiredReadback
     {
-        DeviceQueue       *queue   = nullptr;   ///< 发出货存的 wrapper（不持有所有权）
+        Queue       *queue   = nullptr;   ///< 发出货存的 wrapper（不持有所有权）
         GpuSubmissionToken token   {};          ///< 提交凭据
         TextureCmdBuffer  *cmd     = nullptr;
-        DeviceBuffer      *staging = nullptr;
+        Buffer      *staging = nullptr;
     };
 
     /// 单设备队列容量：与纹理批量路径的背压阈值一致。
@@ -136,8 +136,8 @@ namespace hgl::vk
         }
 
         /// 把已预留的槽位发布为挂账条目；未持预留属调用方违约（fail closed）。
-        void Publish(DeviceQueue *queue, const GpuSubmissionToken &token,
-                     TextureCmdBuffer *cmd, DeviceBuffer *staging)
+        void Publish(Queue *queue, const GpuSubmissionToken &token,
+                     TextureCmdBuffer *cmd, Buffer *staging)
         {
             MutexLock guard(&lock);
             if(reserved == 0 || count >= kMaxRetiredReadbacks)
@@ -218,7 +218,7 @@ namespace hgl::vk
         }
 
         /// 设备关闭专用：此刻 GPU 不再运行，所有残局直接释放。
-        /// **只能**在静默已证明或设备丢失后调用（由 VulkanDevice 关闭路径保证）。
+        /// **只能**在静默已证明或设备丢失后调用（由 Device 关闭路径保证）。
         uint32_t DiscardAll()
         {
             MutexLock guard(&lock);
@@ -272,8 +272,8 @@ namespace hgl::vk
 
         bool IsHeld() const { return held; }
 
-        void Retire(DeviceQueue *queue, const GpuSubmissionToken &token,
-                    TextureCmdBuffer *cmd, DeviceBuffer *staging)
+        void Retire(Queue *queue, const GpuSubmissionToken &token,
+                    TextureCmdBuffer *cmd, Buffer *staging)
         {
             if(!held || !book)
             {
@@ -288,8 +288,8 @@ namespace hgl::vk
     };
 
     inline void RetireReadbackResources(ReadbackRetirementReservation &reservation,
-                                        DeviceQueue *queue, const GpuSubmissionToken &token,
-                                        TextureCmdBuffer *cmd, DeviceBuffer *staging)
+                                        Queue *queue, const GpuSubmissionToken &token,
+                                        TextureCmdBuffer *cmd, Buffer *staging)
     {
         reservation.Retire(queue, token, cmd, staging);
     }

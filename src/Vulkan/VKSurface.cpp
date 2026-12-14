@@ -4,7 +4,7 @@
 namespace hgl::vk{
 using VkQueueFamilyPropertiesList=ValueArray<VkQueueFamilyProperties>;
 
-Surface::Surface(const VulkanPhyDevice *phy_dev,VkSurfaceKHR sface)
+Surface::Surface(const PhysicalDevice *phy_dev,VkSurfaceKHR sface)
 {
     physical_device=phy_dev;
     surface=sface;

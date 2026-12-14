@@ -74,7 +74,7 @@ VAB *Device::CreateVAB(VkFormat format,uint32_t count,const void *data,BufferAll
     if(!CreateBuffer(&buf,VertexAttribBufferUsage(),size,size,data,sharing_mode,mem_usage,ObjectNameBuilder("VAB:Memory"),loc))
         return(nullptr);
 
-    // CPUVisible: install ReBarBuffer so GetGPUBuffer() always yields a valid IGPUBuffer*
+    // CPUVisible: install ReBarBuffer so GetGPUBuffer() always yields a valid GPUBuffer*
     ReBarBuffer *rebar = new ReBarBuffer("VAB", attr->device, buf.buffer, buf.memory, size);
     VertexAttribBuffer *vab = new VertexAttribBuffer(attr->device,buf,format,stride,count);
     vab->SetStagedSource(rebar);
@@ -159,7 +159,7 @@ VAB *Device::CreateVAB(const ObjectNameBuilder &name,
     if(!CreateBuffer(&buf,VertexAttribBufferUsage(),size,size,data,sharing_mode,mem_usage,memory_name,loc))
         return(nullptr);
 
-    // CPUVisible: install ReBarBuffer so GetGPUBuffer() always yields a valid IGPUBuffer*
+    // CPUVisible: install ReBarBuffer so GetGPUBuffer() always yields a valid GPUBuffer*
     ReBarBuffer *rebar = new ReBarBuffer(
         name.base_name[0] ? std::string(name.base_name) : std::string("VAB"),
         attr->device, buf.buffer, buf.memory, size);

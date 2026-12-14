@@ -119,9 +119,9 @@ void BufferView::UnmapWindow()
     if(!window_ptr)
         return;
 
-    // 归还得成只有在数据源还活着时才做：载荷已死时那块 IGPUBuffer 早已随
+    // 归还得成只有在数据源还活着时才做：载荷已死时那块 GPUBuffer 早已随
     // ~BufferOwner 一起释放，Unmap() 本身就是 use-after-free。
-    IGPUBuffer *release = (!window_external && AccessAllowed()) ? gpu_buf : nullptr;
+    GPUBuffer *release = (!window_external && AccessAllowed()) ? gpu_buf : nullptr;
 
     // 记录无条件清除：跳过 Unmap 不等于那块基址还能用。
     window_ptr      = nullptr;

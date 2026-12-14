@@ -25,7 +25,7 @@ namespace hgl::vk
 {
     namespace
     {
-        /// 捕获目标注册表容量。渲染目标（swapchain/离屏/调试视图）与 DeviceBuffer 共用
+        /// 捕获目标注册表容量。渲染目标（swapchain/离屏/调试视图）与 Buffer 共用
         /// 同一注册表：实测一个示例即可占用 20+ 槽（约 12 个 cull/HZB/诊断缓冲 + 各类离屏
         /// 目标与 swapchain），旧值 16 在启动时必然耗尽并使缓冲捕获整体不可用。
         // P4：按 P0 §2.3 表接入全局行池/地址表与逐 world 实体/地址表后，注册目标数
@@ -44,7 +44,7 @@ namespace hgl::vk
             uint64_t frame_id=0;
             DebugCaptureQueue::Source source=DebugCaptureQueue::Source::Swapchain;
             IRenderTarget *bound_target=nullptr;
-            DeviceBuffer *buffer=nullptr;
+            Buffer *buffer=nullptr;
             uint64_t buffer_size=0;
             VkBufferUsageFlags buffer_usage=0;
             uint32_t buffer_width=0;
@@ -252,9 +252,9 @@ namespace hgl::vk
             json+="\"";
         }
 
-        void RecordDevice(DebugCaptureQueue::Result &result,const VulkanDevice *device)
+        void RecordDevice(DebugCaptureQueue::Result &result,const Device *device)
         {
-            const VulkanPhyDevice *physical=device?device->GetPhyDevice():nullptr;
+            const PhysicalDevice *physical=device?device->GetPhyDevice():nullptr;
             if(!physical) return;
             const VkPhysicalDeviceProperties &properties=physical->GetProperties();
             auto &identity=result.device;
@@ -1075,7 +1075,7 @@ namespace hgl::vk
         return 0;
     }
 
-    uint64_t DebugCaptureQueue::RegisterBuffer(DeviceBuffer *buffer,const char *name,
+    uint64_t DebugCaptureQueue::RegisterBuffer(Buffer *buffer,const char *name,
                                                uint32_t buffer_width,uint32_t buffer_height,
                                                uint32_t buffer_mip_count,bool buffer_reversed_z,
                                                uint64_t owner_world)
@@ -1203,7 +1203,7 @@ namespace hgl::vk
         return true;
     }
 
-    DeviceBuffer *DebugCaptureQueue::AcquireSnapshotSource(uint64_t resource_id,uint64_t generation)
+    Buffer *DebugCaptureQueue::AcquireSnapshotSource(uint64_t resource_id,uint64_t generation)
     {
         QueueState &queue=Queue();
         hgl::MutexLock lock(&queue.lock);
@@ -2349,11 +2349,11 @@ namespace hgl::vk
         }
     }
 
-    void DebugCaptureQueue::ProcessBuffer(uint64_t resource_id,DeviceBuffer *buffer,uint64_t frame_id,
+    void DebugCaptureQueue::ProcessBuffer(uint64_t resource_id,Buffer *buffer,uint64_t frame_id,
                                           VkQueue submitted_queue,bool submission_succeeded,
                                           uint64_t source_world_id,uint64_t source_frame_serial)
     {
-        VulkanDevice *device=buffer && buffer->GetVkDevice()
+        Device *device=buffer && buffer->GetVkDevice()
             ?Device::FromDevice(buffer->GetVkDevice()):nullptr;
         const char *failure=nullptr;
         Result pending[kMaxRequests];

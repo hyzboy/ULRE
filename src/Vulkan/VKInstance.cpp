@@ -6,11 +6,11 @@
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
-VulkanDevice *CreateRenderDevice(VkInstance,const VulkanPhyDevice *,Window *);
+Device *CreateRenderDevice(VkInstance,const PhysicalDevice *,Window *);
 
 void CheckInstanceLayer(CharPointerList &layer_list,CreateInstanceLayerInfo *layer_info);
 
-VulkanInstance *CreateInstance(const U8String &app_name,VKDebugOut *out,CreateInstanceLayerInfo *layer_info)
+Instance *CreateInstance(const U8String &app_name,VKDebugOut *out,CreateInstanceLayerInfo *layer_info)
 {
     ApplicationInfo app_info;
     InstanceCreateInfo inst_info(&app_info);
@@ -70,7 +70,7 @@ VulkanInstance *CreateInstance(const U8String &app_name,VKDebugOut *out,CreateIn
     if(out)
         out->Init(inst);
 
-    return(new VulkanInstance(inst,out));
+    return(new Instance(inst,out));
 }
 
 Instance::Instance(VkInstance i,VKDebugOut *out)
@@ -87,7 +87,7 @@ Instance::Instance(VkInstance i,VKDebugOut *out)
         vkEnumeratePhysicalDevices(inst, &gpu_count,pd_list);
 
         for(uint32_t i=0;i<gpu_count;i++)
-            physical_devices.Add(new VulkanPhyDevice(inst,pd_list[i]));
+            physical_devices.Add(new PhysicalDevice(inst,pd_list[i]));
 
         delete[] pd_list;
     }
@@ -103,9 +103,9 @@ Instance::~Instance()
     vkDestroyInstance(inst,nullptr);
 }
 
-const VulkanPhyDevice *Instance::GetDevice(VkPhysicalDeviceType type)const
+const PhysicalDevice *Instance::GetDevice(VkPhysicalDeviceType type)const
 {
-    for(VulkanPhyDevice *pd:physical_devices)
+    for(PhysicalDevice *pd:physical_devices)
         if(pd->GetDeviceType()==type)
             return(pd);
 

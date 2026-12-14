@@ -34,11 +34,11 @@ static void CopyName(char *dst,size_t cap,const char *src)
     dst[i]=0;
 }
 
-GpuQueryProfiler::GpuQueryProfiler(VulkanDevice *device)
+GpuQueryProfiler::GpuQueryProfiler(Device *device)
 {
     for(uint32_t i=0;i<StatCount;i++) stats_result_map[i]=0xFFFFFFFFu;
 
-    const VulkanPhyDevice *phy = device->GetPhyDevice();
+    const PhysicalDevice *phy = device->GetPhyDevice();
     const VkPhysicalDeviceProperties &props = phy->GetProperties();
 
     timestamp_period_ns = props.limits.timestampPeriod;
@@ -87,7 +87,7 @@ void GpuQueryProfiler::ResetSlotQueries(uint32_t slot)
     (void)slot;
 }
 
-bool GpuQueryProfiler::IsSubmissionComplete(DeviceQueue *queue,const GpuSubmissionToken &token,uint64_t generation)
+bool GpuQueryProfiler::IsSubmissionComplete(Queue *queue,const GpuSubmissionToken &token,uint64_t generation)
 {
     (void)generation; // 代际仅供测试替身/可追溯；判据来自提交凭据的身份全等校验
     if(!token.IsValid())
@@ -108,7 +108,7 @@ bool GpuQueryProfiler::IsSubmissionComplete(DeviceQueue *queue,const GpuSubmissi
     return queue && !queue->IsDeviceLost() && queue->IsSubmissionComplete(token);
 }
 
-void GpuQueryProfiler::ForgetSubmitQueue(DeviceQueue *queue)
+void GpuQueryProfiler::ForgetSubmitQueue(Queue *queue)
 {
     if(submit_queue==queue)
         submit_queue=nullptr;
@@ -145,7 +145,7 @@ static const VkQueryPipelineStatisticFlagBits kStatBits[static_cast<int>(GpuQuer
     VK_QUERY_PIPELINE_STATISTIC_MESH_SHADER_INVOCATIONS_BIT_EXT,
 };
 
-bool GpuQueryProfiler::InitPools(VulkanDevice *device_)
+bool GpuQueryProfiler::InitPools(Device *device_)
 {
     device = device_->GetDevice();
 
@@ -228,7 +228,7 @@ bool GpuQueryProfiler::InitPools(VulkanDevice *device_)
     return true;
 }
 
-GpuQueryProfiler *GpuQueryProfiler::Create(VulkanDevice *device)
+GpuQueryProfiler *GpuQueryProfiler::Create(Device *device)
 {
     if(active) return active;
 
@@ -302,7 +302,7 @@ void GpuQueryProfiler::PassEnd(VkCommandBuffer cb)
     LogInfo(u8"GpuQueryProfiler: PassEnd [%s] pi=%u slot=%u cb=%p", ps.name, fs.pass_count-1, write_slot, (void*)cb);
 }
 
-void GpuQueryProfiler::FrameSubmitted(DeviceQueue *queue,const GpuSubmissionToken &token)
+void GpuQueryProfiler::FrameSubmitted(Queue *queue,const GpuSubmissionToken &token)
 {
     if(!enabled) return;
 
@@ -310,7 +310,7 @@ void GpuQueryProfiler::FrameSubmitted(DeviceQueue *queue,const GpuSubmissionToke
     // 旧实现在环满（write_slot 仍 submitted）时提前 return，永远不再 Collect，造成永久卡死。
     Collect();
 
-    // 记录本次提交的证据权威（tracker 由 DeviceQueue 从设备属性取得，生命周期晚于 wrapper）。
+    // 记录本次提交的证据权威（tracker 由 Queue 从设备属性取得，生命周期晚于 wrapper）。
     // 与 SetSubmitQueue 不同：这里每次帧边界都刷新，保证 ForgetSubmitQueue 后仍能凭 token 证明。
     if(queue)
         submit_tracker = queue->GetSubmissionTracker();

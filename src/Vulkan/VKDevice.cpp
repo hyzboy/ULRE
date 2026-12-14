@@ -35,12 +35,12 @@
 namespace hgl::vk{
 namespace
 {
-    std::unordered_map<VkDevice, VulkanDevice *> g_device_map;
+    std::unordered_map<VkDevice, Device *> g_device_map;
 
     // 按**值**摘除条目：DestroyDevice 阶段成功后 attr->device 已被清空，
     // 以句柄为键的 erase 会失效并在表里留下指向已析构包装器的假阳性条目
     //（B-2 的活动设备计数与 FromDevice 都依赖本表准确）。
-    void EraseDeviceMapEntry(VulkanDevice *dev)
+    void EraseDeviceMapEntry(Device *dev)
     {
         for(auto it = g_device_map.begin(); it != g_device_map.end(); )
         {
@@ -86,7 +86,7 @@ namespace
     }
 }
 
-Device::Device(VulkanDevAttr *da)
+Device::Device(DeviceAttribute *da)
 {
     attr=da;
 
@@ -123,8 +123,8 @@ Device::~Device()
 
     if(!use_index_quiescent)
     {
-        GLogError(u8"[CLOSE] VulkanDevice 析构时用途索引未排空（gen=%llu leases=%u in_flight=%u）："
-                    "保留依赖、tracker、VkDevice 与 VulkanDevAttr，不做任何部分拆除",
+        GLogError(u8"[CLOSE] Device 析构时用途索引未排空（gen=%llu leases=%u in_flight=%u）："
+                    "保留依赖、tracker、VkDevice 与 DeviceAttribute，不做任何部分拆除",
                   static_cast<unsigned long long>(attr?attr->device_generation:0ull),
                   attr->UseIndexAccessCount(),attr->UseIndexInFlightQueries());
 
@@ -143,7 +143,7 @@ Device::~Device()
     {
         if(!close_report_.IsTerminalSuccess())
         {
-            GLogError("[CLOSE] VulkanDevice destroyed without a successful Close() (gen=%llu): dependents and Vk teardown degrade to destructor fallback",
+            GLogError("[CLOSE] Device destroyed without a successful Close() (gen=%llu): dependents and Vk teardown degrade to destructor fallback",
                       static_cast<unsigned long long>(attr?attr->device_generation:0ull));
         }
 
@@ -164,30 +164,30 @@ Device::~Device()
         DeviceCloseReport fallback;
 
         if(!attr->CloseVkObjects(fallback,true,0.0))
-            GLogError(u8"[CLOSE] VulkanDevice 析构兜底拆除未完成（gen=%llu）：%s",
+            GLogError(u8"[CLOSE] Device 析构兜底拆除未完成（gen=%llu）：%s",
                       static_cast<unsigned long long>(attr->device_generation),
                       fallback.reason.IsEmpty()?AnsiString("unknown"):fallback.reason);
     }
 
     // 在设备销毁前，输出所有未销毁的对象以检测泄漏
-    LogInfo("\n=== VulkanDevice Destructor Called ===");
+    LogInfo("\n=== Device Destructor Called ===");
 
     DumpTrackedObjects();
 
-    LogInfo("=== End VulkanDevice Destructor ===");
+    LogInfo("=== End Device Destructor ===");
 
-    // 归还主人引用：仍有 `VulkanDevAttrAccess` 令牌时属性对象继续存活（Vk 上下文
+    // 归还主人引用：仍有 `DeviceAttributeAccess` 令牌时属性对象继续存活（Vk 上下文
     // 已在关闭阶段拆除），最后一个令牌归还时才析构。这样「读到门指针、尚未进入
     // 索引准入」的访问者不会踩到已释放的属性对象。
     if(attr)
     {
-        VulkanDevAttr *const releasing=attr;
+        DeviceAttribute *const releasing=attr;
         attr=nullptr;
         releasing->ReleaseLifetime();
     }
 }
 
-VulkanDevice *Device::FromDevice(VkDevice device)
+Device *Device::FromDevice(VkDevice device)
 {
     auto it = g_device_map.find(device);
     return it == g_device_map.end() ? nullptr : it->second;
@@ -218,7 +218,7 @@ uint32_t Device::ReportUnclosedLiveDevices(const char *tag)
     uint32_t unclosed = 0;
     for(auto &kv:g_device_map)
     {
-        VulkanDevice *dev = kv.second;
+        Device *dev = kv.second;
         if(!dev || dev->IsDeviceClosed()) continue;
 
         ++unclosed;
@@ -243,14 +243,14 @@ uint32_t Device::ReportUnclosedLiveDevices(const char *tag)
  */
 namespace
 {
-    /// 把仲裁器需要的动作转调回 VulkanDevice 的真实设备实现。
+    /// 把仲裁器需要的动作转调回 Device 的真实设备实现。
     class VulkanDeviceCloseHooks final : public IDeviceCloseHooks
     {
-        VulkanDevice *dev;
+        Device *dev;
 
     public:
 
-        explicit VulkanDeviceCloseHooks(VulkanDevice *d):dev(d) {}
+        explicit VulkanDeviceCloseHooks(Device *d):dev(d) {}
 
         bool StopAdmissions     (DeviceCloseReport &io) override { return dev->CloseStopAdmissions(io); }
         bool StopProducers      (DeviceCloseReport &io) override { return dev->CloseStopProducers(io); }
@@ -719,7 +719,7 @@ bool Device::CloseSealUseIndex(const DeviceClosePolicy &policy,DeviceCloseReport
 {
     if(!attr)
     {
-        io.reason = "no VulkanDevAttr: no retirement access to seal";
+        io.reason = "no DeviceAttribute: no retirement access to seal";
         return true;
     }
 
@@ -775,7 +775,7 @@ bool Device::CloseDrainUseIndex(const DeviceClosePolicy &policy,DeviceCloseRepor
 {
     if(!attr)
     {
-        io.reason = "no VulkanDevAttr: no use index to drain";
+        io.reason = "no DeviceAttribute: no use index to drain";
         return true;
     }
 
@@ -907,7 +907,7 @@ bool Device::CloseDestroyDevice(DeviceCloseReport &io)
 {
     if(!attr)
     {
-        io.reason = "no VulkanDevAttr to destroy";
+        io.reason = "no DeviceAttribute to destroy";
         return true;
     }
 
@@ -926,7 +926,7 @@ bool Device::CloseDestroyDeviceOnLost(DeviceCloseReport &io)
 {
     if(!attr)
     {
-        io.reason = "no VulkanDevAttr to destroy";
+        io.reason = "no DeviceAttribute to destroy";
         return true;
     }
 
@@ -1013,7 +1013,7 @@ DeviceCloseReport Device::Close(const DeviceClosePolicy &policy)
     {
         close_report_.status = DeviceCloseStatus::Error;
         close_report_.stage  = DeviceCloseStage::None;
-        close_report_.reason = "VulkanDevice has no VulkanDevAttr";
+        close_report_.reason = "Device has no DeviceAttribute";
         return close_report_;
     }
 
@@ -1044,7 +1044,7 @@ DeviceCloseReport Device::PrepareCloseGate(const DeviceClosePolicy &policy)
     {
         report.status = DeviceCloseStatus::Error;
         report.stage  = DeviceCloseStage::None;
-        report.reason = "VulkanDevice has no VulkanDevAttr";
+        report.reason = "Device has no DeviceAttribute";
         return report;
     }
 
@@ -1073,14 +1073,14 @@ DeviceCloseReport Device::PrepareCloseGate(const DeviceClosePolicy &policy)
     return report;
 }
 
-void Device::RegisterGPUBuffer(IGPUBuffer *buf)
+void Device::RegisterGPUBuffer(GPUBuffer *buf)
 {
     if (!buf)
         return;
     gpu_buffer_registry.push_back(buf);
 }
 
-void Device::UnregisterGPUBuffer(IGPUBuffer *buf)
+void Device::UnregisterGPUBuffer(GPUBuffer *buf)
 {
     if (!buf)
         return;
@@ -1285,7 +1285,7 @@ VkResult Device::WaitIdleResult() const
     // 本方法签名是 const（被大量只读调用点使用），因此这里用 const_cast 落原子位；
     // 该调用只更新丢失标志与 tracker，不触碰任何对象生命周期。
     if (res == VK_ERROR_DEVICE_LOST)
-        const_cast<VulkanDevice*>(this)->NotifyDeviceLost(res);
+        const_cast<Device*>(this)->NotifyDeviceLost(res);
 
     const auto tid = std::hash<std::thread::id>{}(std::this_thread::get_id());
     GLogError("Device::WaitIdle failed res=%d device=%p thread=%llu tracked_rings=%u domains=%u outstanding_records=%u untracked_ops=%llu",
@@ -1411,7 +1411,7 @@ Fence *Device::CreateFence(const ObjectNameBuilder &name, bool create_signaled, 
 
     if (!result->Init())
     {
-        GLogError(u8"[VulkanDevice] Fence object initialization failed: %s",
+        GLogError(u8"[Device] Fence object initialization failed: %s",
                   fence_name.c_str());
         return nullptr;
     }
@@ -1463,7 +1463,7 @@ Semaphore *Device::CreateTimelineSemaphore(const ObjectNameBuilder &name,const u
     return result;
 }
 
-DeviceQueue *Device::CreateQueue(const ObjectNameBuilder &name, const uint32_t fence_count, const bool create_signaled, const std::source_location &loc)
+Queue *Device::CreateQueue(const ObjectNameBuilder &name, const uint32_t fence_count, const bool create_signaled, const std::source_location &loc)
 {
     if(fence_count<=0)return(nullptr);
 
@@ -1494,14 +1494,14 @@ DeviceQueue *Device::CreateQueue(const ObjectNameBuilder &name, const uint32_t f
         }
     }
 
-    DeviceQueue *result = new DeviceQueue(attr, attr->graphics_queue, fence_list, fence_count);
+    Queue *result = new Queue(attr, attr->graphics_queue, fence_list, fence_count);
     // Note: We don't track VkQueue because it's retrieved via vkGetDeviceQueue and
-    // is implicitly destroyed when VkDevice is destroyed. Multiple DeviceQueue C++ wrappers
+    // is implicitly destroyed when VkDevice is destroyed. Multiple Queue C++ wrappers
     // may share the same VkQueue handle.
     return result;
 }
 
-DeviceQueue *Device::CreateTransferQueue(const ObjectNameBuilder &name, const uint32_t fence_count, const bool create_signaled, const std::source_location &loc)
+Queue *Device::CreateTransferQueue(const ObjectNameBuilder &name, const uint32_t fence_count, const bool create_signaled, const std::source_location &loc)
 {
     if(fence_count<=0)return(nullptr);
 
@@ -1530,11 +1530,11 @@ DeviceQueue *Device::CreateTransferQueue(const ObjectNameBuilder &name, const ui
     }
 
     VkQueue q = attr->transfer_queue ? attr->transfer_queue : attr->graphics_queue;
-    DeviceQueue *result = new DeviceQueue(attr, q, fence_list, fence_count);
+    Queue *result = new Queue(attr, q, fence_list, fence_count);
     return result;
 }
 
-DeviceQueue *Device::GetReadbackQueue(const std::source_location &loc)
+Queue *Device::GetReadbackQueue(const std::source_location &loc)
 {
     // 双检锁：读回路径低频（帧外），首个调用者承担创建成本，之后是无锁快路径的慢路径。
     if(readback_queue)

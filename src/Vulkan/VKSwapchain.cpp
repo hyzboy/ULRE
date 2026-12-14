@@ -52,7 +52,7 @@ Swapchain::~Swapchain()
 
     if(swap_chain)
     {
-        VulkanDevice *owner = Device::FromDevice(device);
+        Device *owner = Device::FromDevice(device);
         if (owner)
             owner->UntrackObject(VK_OBJECT_TYPE_SWAPCHAIN_KHR, (uint64_t)(uintptr_t)swap_chain);
 

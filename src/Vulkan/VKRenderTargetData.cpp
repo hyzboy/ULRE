@@ -46,7 +46,7 @@ SubmitResult RenderTargetData::SubmitDetailed(const SemaphoreSubmit *extra_waits
                                               const uint32_t extra_wait_count,
                                               GpuSubmissionToken *out_token)
 {
-    DeviceQueue *    queue   = GetQueue();
+    Queue *    queue   = GetQueue();
     RenderCmdBuffer *cmd_buf = GetCmdBuffer();
 
     const uint64_t qid = queue ? queue->GetInstanceId() : 0u;
@@ -56,13 +56,13 @@ SubmitResult RenderTargetData::SubmitDetailed(const SemaphoreSubmit *extra_waits
 
     // Keep device-close submit admission across the entire outer FrameSubmission
     // transaction (PrepareSubmit -> queue->SubmitDetailed -> Commit/Cancel/MarkUnknown).
-    const VulkanDevAttr *dev_attr = device ? device->GetDevAttr() : queue->GetDevAttr();
+    const DeviceAttribute *dev_attr = device ? device->GetDevAttr() : queue->GetDevAttr();
     if(dev_attr && !dev_attr->BeginSubmitAdmission())
         return(SubmitResult::NotSubmitted(qid,"device-admissions-closed"));
 
     struct OuterSubmitAdmissionGuard
     {
-        const VulkanDevAttr *attr = nullptr;
+        const DeviceAttribute *attr = nullptr;
 
         ~OuterSubmitAdmissionGuard()
         {
@@ -355,7 +355,7 @@ bool RenderTargetData::TxConvergeForReuse(uint32_t slot)
         // fence（WaitLastSubmitFence ⇒ 经 SubmissionTracker 的 fence 等待，非裸等待）。
         // 该 fence 对应本槽**最近**一次提交，而同一 queue 上的提交序号单调递增、
         // 且串行执行 ⇒ 更早的依赖同样已完成。（跨队列消费者属于 R3-D。）
-        const DeviceQueue *queue = queues ? queues[slot] : nullptr;
+        const Queue *queue = queues ? queues[slot] : nullptr;
         const uint64_t      qid  = queue ? queue->GetInstanceId() : 0u;
 
         if(qid==0u)
@@ -591,7 +591,7 @@ void RenderTargetData::TxRetireAll(const char *proof)
 
         if(st==FrameSubmissionState::Submitted)
         {
-            const DeviceQueue *queue = queues ? queues[slot] : nullptr;
+            const Queue *queue = queues ? queues[slot] : nullptr;
             const uint64_t      qid  = queue ? queue->GetInstanceId() : 0u;
             bool                proven = true;
 
@@ -718,7 +718,7 @@ RenderCmdBuffer *RenderTargetData::BeginRender()
     // 轮到下一个槽：复用前先等该槽自己的 fence。等待失败时不推进游标，
     // 避免下一帧跳过这个仍在使用的槽。
     const uint32_t next_slot_index=(slot_index+1)%slot_count;
-    DeviceQueue *queue=queues[next_slot_index];
+    Queue *queue=queues[next_slot_index];
     if(!queue)
     {
         LogError("[RenderTargetData] BeginRender missing queue for slot=%u",next_slot_index);
@@ -823,7 +823,7 @@ void RenderTargetData::Clear()
     // 那个队列不属于本结构 ⇒ 只等自己的 queue fence 不够（实测：世界存活时
     // DisableMainLightShadow ⇒ 级联 RT 析构即报
     // "vkDestroySemaphore(): ... in use by VkQueue"（VUID-vkDestroySemaphore-semaphore-05149）；
-    // cmd_buf 在途释放、DeviceQueue 的 fence 在途销毁同类）。
+    // cmd_buf 在途释放、Queue 的 fence 在途销毁同类）。
     // RT 销毁是低频路径（Enable/Disable、Resize、关停）⇒ 全局静默的代价可接受。
     // 注：创建失败路径也会调 Clear()（此时 device 可能为空/未提交）⇒ 必须守卫。
     //

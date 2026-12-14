@@ -116,7 +116,7 @@ bool Buffer::Write(const void *ptr, uint32_t start, uint32_t size)
         ? staged_source->Write(ptr, (VkDeviceSize)start, (VkDeviceSize)size)
         : (buf.memory ? buf.memory->Write(ptr, start, size) : false);
 
-    // 直接注册为托管载荷的 DeviceBuffer（RegisterDeviceBuffer 路径）在这里就是
+    // 直接注册为托管载荷的 Buffer（RegisterDeviceBuffer 路径）在这里就是
     // 写入权威：成功后必须让镜像失效，否则“无损卸载”会恢复旧字节。
     if (ok)
         InvalidateContent();

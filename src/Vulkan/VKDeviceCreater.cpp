@@ -31,8 +31,8 @@ DebugUtils *CreateDebugUtils(VkDevice);
 
 void LogSurfaceFormat(const VkSurfaceFormatKHR &sf)
 {
-    const VulkanFormat *    vf=GetVulkanFormat(sf.format);
-    const VulkanColorSpace *cs=GetVulkanColorSpace(sf.colorSpace);
+    const Format *    vf=GetVulkanFormat(sf.format);
+    const ColorSpace *cs=GetVulkanColorSpace(sf.colorSpace);
 
     GLogDebug("%-10s, %s", vf->name, cs->name);
 }
@@ -49,8 +49,8 @@ void LogSurfaceFormat(const VkSurfaceFormatList &surface_formats_list)
 namespace
 {
     void SetDeviceExtension(CharPointerList *ext_list,
-                            const VulkanPhyDevice *physical_device,
-                            const VulkanHardwareRequirement &require,
+                            const PhysicalDevice *physical_device,
+                            const HardwareRequirement &require,
                             const bool enable_descriptor_buffer)
     {
         ext_list->Add(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
@@ -98,7 +98,7 @@ namespace
         // indexTypeUint8 走 VkPhysicalDeviceVulkan14Features（1.4 核心），无需 EXT_INDEX_TYPE_UINT8 扩展
     }
 
-    void SetDeviceFeatures(VkPhysicalDeviceFeatures *features,const VkPhysicalDeviceFeatures &pdf,const VulkanHardwareRequirement &require)
+    void SetDeviceFeatures(VkPhysicalDeviceFeatures *features,const VkPhysicalDeviceFeatures &pdf,const HardwareRequirement &require)
     {
         #define FEATURE_COPY(name)  features->name=pdf.name;
         #define REQURE_FEATURE_COPY(name) if(require.name>=HardwareRequirement::SupportLevel::Want)features->name=pdf.name;
@@ -133,7 +133,7 @@ namespace
         #undef FEATURE_COPY
     }
 
-    void GetDeviceQueue(VulkanDevAttr *attr)
+    void GetDeviceQueue(DeviceAttribute *attr)
     {
         vkGetDeviceQueue(attr->device,attr->graphics_family_index,0,&attr->graphics_queue);
 
@@ -162,7 +162,7 @@ namespace
 
         if(vkCreateCommandPool(device,&cmd_pool_info,nullptr,&cmd_pool)==VK_SUCCESS)
         {
-            VulkanDevice *owner = Device::FromDevice(device);
+            Device *owner = Device::FromDevice(device);
             if (owner)
                 owner->TrackObject(VK_OBJECT_TYPE_COMMAND_POOL, (uint64_t)(uintptr_t)cmd_pool, "CommandPool");
             return cmd_pool;
@@ -333,7 +333,7 @@ constexpr size_t VK_DRIVER_ID_RANGE_SIZE=VK_DRIVER_ID_END_RANGE-VK_DRIVER_ID_BEG
 #endif//VK_DRIVER_ID_RANGE_SIZE
 
 #ifdef _DEBUG
-void OutputPhysicalDeviceCaps(const VulkanPhyDevice *);
+void OutputPhysicalDeviceCaps(const PhysicalDevice *);
 #endif//_DEBUG
 
 bool DeviceCreator::IsDescriptorBufferSupported() const
@@ -644,11 +644,11 @@ void DeviceCreator::ChooseSurfaceFormat()
 #endif//_DEBUG
 }
 
-VulkanDevice *DeviceCreator::CreateRenderDevice()
+Device *DeviceCreator::CreateRenderDevice()
 {
-    VulkanDevAttr *device_attr=new VulkanDevAttr(instance,physical_device,surface);
+    DeviceAttribute *device_attr=new DeviceAttribute(instance,physical_device,surface);
 
-    AutoDelete<VulkanDevAttr> auto_delete(device_attr);
+    AutoDelete<DeviceAttribute> auto_delete(device_attr);
 
     const uint32_t graphics_family=device_attr->surface->GetGraphicsFamilyIndex();
 
@@ -837,7 +837,7 @@ VulkanDevice *DeviceCreator::CreateRenderDevice()
         }
     #endif//_DEBUG
 
-    VulkanDevice *device = new VulkanDevice(device_attr);
+    Device *device = new Device(device_attr);
 
     /* 命令池在 :788/:795 创建，那时包装器尚未构造、g_device_map 未登记，
      * CreateCommandPool 里的 FromDevice 返回 nullptr，追踪被静默跳过。
@@ -860,9 +860,9 @@ VulkanDevice *DeviceCreator::CreateRenderDevice()
     return device;
 }
 
-DeviceCreator::DeviceCreator(   VulkanInstance *vi,
+DeviceCreator::DeviceCreator(   Instance *vi,
                                             Window *win,
-                                            const VulkanHardwareRequirement *req,
+                                            const HardwareRequirement *req,
                                             const PreferFormats *spf_color,
                                             const PreferColorSpaces *spf_color_space,
                                             const PreferFormats *spf_depth)
@@ -974,7 +974,7 @@ bool DeviceCreator::RequirementCheck()
         || !features12.descriptorBindingSampledImageUpdateAfterBind
         || !features12.runtimeDescriptorArray)
         {
-            GLogError(u8"[VulkanDeviceCreater] 物理设备不支持 descriptor indexing（bindless 硬需求）: "
+            GLogError(u8"[DeviceCreator] 物理设备不支持 descriptor indexing（bindless 硬需求）: "
                         u8"descriptorIndexing=%d shaderSampledImageArrayNonUniformIndexing=%d "
                         u8"descriptorBindingPartiallyBound=%d descriptorBindingSampledImageUpdateAfterBind=%d runtimeDescriptorArray=%d",
                 features12.descriptorIndexing,
@@ -991,7 +991,7 @@ bool DeviceCreator::RequirementCheck()
         if(!features12.bufferDeviceAddress
         || !features10.shaderInt64)
         {
-            GLogError(u8"[VulkanDeviceCreater] 物理设备不支持 bufferDeviceAddress/shaderInt64（材质数据 Arena 硬需求）: "
+            GLogError(u8"[DeviceCreator] 物理设备不支持 bufferDeviceAddress/shaderInt64（材质数据 Arena 硬需求）: "
                         u8"bufferDeviceAddress=%d shaderInt64=%d",
                 features12.bufferDeviceAddress,
                 features10.shaderInt64);
@@ -1008,7 +1008,7 @@ bool DeviceCreator::RequirementCheck()
         || limits.maxDescriptorSetSamplers             < BindlessTextureManager::kMaxSampler
         || props12.maxDescriptorSetUpdateAfterBindSamplers      < BindlessTextureManager::kMaxSampler)
         {
-            GLogError(u8"[VulkanDeviceCreater] 物理设备描述符集上限不足（bindless 硬需求）: "
+            GLogError(u8"[DeviceCreator] 物理设备描述符集上限不足（bindless 硬需求）: "
                         u8"需要 SampledImage=%u / Sampler=%u，实际 %u/%u %u/%u",
                 kRequiredSampledImages,
                 BindlessTextureManager::kMaxSampler,
@@ -1021,7 +1021,7 @@ bool DeviceCreator::RequirementCheck()
     return(true);
 }
 
-VulkanDevice *DeviceCreator::Create()
+Device *DeviceCreator::Create()
 {
     if(!instance||!window)
         return(nullptr);
@@ -1047,12 +1047,12 @@ VulkanDevice *DeviceCreator::Create()
     if(!vk_surface)
         return(nullptr);
 
-    surface=new VulkanSurface(physical_device,vk_surface);
+    surface=new Surface(physical_device,vk_surface);
 
     extent.width    =window->GetWidth();
     extent.height   =window->GetHeight();
 
-    VulkanDevice *device=CreateRenderDevice();
+    Device *device=CreateRenderDevice();
 
     if(!device)
     {

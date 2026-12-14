@@ -12,7 +12,7 @@ StagedBuffer::StagedBuffer(const std::string &name,
                            VkBuffer staging_buf, DeviceMemory *staging_mem,
                            VkBuffer device_buf, DeviceMemory *device_mem,
                            VkDeviceSize size, VkBufferUsageFlags usage_flags)
-    : IGPUBuffer(name)
+    : GPUBuffer(name)
 {
     device = dev;
     staging_buffer = staging_buf;
@@ -22,15 +22,15 @@ StagedBuffer::StagedBuffer(const std::string &name,
     buffer_size = size;
     usage = usage_flags;
 
-    // Register with the device's IGPUBuffer registry
-    VulkanDevice *owner = Device::FromDevice(device);
+    // Register with the device's GPUBuffer registry
+    Device *owner = Device::FromDevice(device);
     if (owner)
         owner->RegisterGPUBuffer(this);
 }
 
 StagedBuffer::~StagedBuffer()
 {
-    VulkanDevice *owner = Device::FromDevice(device);
+    Device *owner = Device::FromDevice(device);
     if (owner)
     {
         owner->UnregisterGPUBuffer(this);

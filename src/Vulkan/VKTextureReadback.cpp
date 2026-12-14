@@ -168,7 +168,7 @@ namespace hgl::vk
         constexpr uint64_t kSyncReadbackSliceMs = 100;
     }//namespace
 
-    bool ReadbackTexture(VulkanDevice *device, Texture *tex,
+    bool ReadbackTexture(Device *device, Texture *tex,
                          hgl::ValueArray<uint8_t> &out_pixels,
                          TextureReadbackInfo *out_info)
     {
@@ -225,7 +225,7 @@ namespace hgl::vk
         // 读回在帧外进行：先把图形队列排空，避免与在途帧竞争同一张图（内容也会更确定）。
         // rh6-readback：排空与提交统一走持久托管 wrapper（同物理队列、同 tracker 同步域），
         // 完成由提交 token 的有界等待证明，不再自持临时 fence / 无界等待。
-        DeviceQueue *readback_queue = device->GetReadbackQueue();
+        Queue *readback_queue = device->GetReadbackQueue();
         if(!readback_queue)
             return false;
 
@@ -236,7 +236,7 @@ namespace hgl::vk
             return false;
         }
 
-        DeviceBuffer *staging = device->CreateBuffer(
+        Buffer *staging = device->CreateBuffer(
             ObjectNameBuilder(AnsiString("TextureReadback:Staging")),
             VK_BUFFER_USAGE_TRANSFER_DST_BIT, bytes, bytes, nullptr,
             BufferAllocPolicy::Readback, SharingMode::Exclusive);
@@ -393,7 +393,7 @@ namespace hgl::vk
         return ReadbackTexture(rt->GetDevice(), rt->GetDepthTexture(), out_pixels, out_info);
     }
 
-    bool ReadbackTextureBatch(VulkanDevice *device, TextureBatchReadbackItem *items, uint32_t count,
+    bool ReadbackTextureBatch(Device *device, TextureBatchReadbackItem *items, uint32_t count,
                               hgl::ValueArray<uint8_t> &out_pixels, uint64_t max_total_bytes,
                               uint64_t timeout_ms, const char **out_error)
     {
@@ -464,7 +464,7 @@ namespace hgl::vk
         }
         if(total==0) return reject("capture_size_limit");
 
-        DeviceBuffer *staging=device->CreateBuffer(
+        Buffer *staging=device->CreateBuffer(
             ObjectNameBuilder(AnsiString("TextureReadback:BatchStaging")),
             VK_BUFFER_USAGE_TRANSFER_DST_BIT,VkDeviceSize(total),VkDeviceSize(total),nullptr,
             BufferAllocPolicy::Readback,SharingMode::Exclusive);
@@ -519,7 +519,7 @@ namespace hgl::vk
 
         // rh6-readback：提交经持久托管 wrapper 进入 tracker 三段式记录；
         // 完成由 token 的有界等待证明；残局（超时/丢失/不可判定）移交退休队列。
-        DeviceQueue *readback_queue=device->GetReadbackQueue();
+        Queue *readback_queue=device->GetReadbackQueue();
         if(ok && !readback_queue)
             ok=false;
 
@@ -605,7 +605,7 @@ namespace hgl::vk
         return Device::CountAllReadbackRetirements();
     }
 
-    uint32_t GetPendingReadbackRetirementCount(VulkanDevice *device)
+    uint32_t GetPendingReadbackRetirementCount(Device *device)
     {
         return device ? device->GetReadbackRetirementCount() : 0u;
     }

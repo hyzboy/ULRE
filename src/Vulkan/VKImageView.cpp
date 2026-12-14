@@ -6,7 +6,7 @@
 namespace hgl::vk{
 ImageView::~ImageView()
 {
-    VulkanDevice *owner = Device::FromDevice(device);
+    Device *owner = Device::FromDevice(device);
     if (owner)
         owner->UntrackObject(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)(uintptr_t)image_view);
 
@@ -88,7 +88,7 @@ ImageView *CreateImageView(VkDevice device,VkImageViewType type,VkFormat format,
     }
 
     ImageView *result = new ImageView(device,img_view,iv_createinfo,ext);
-    VulkanDevice *owner = Device::FromDevice(device);
+    Device *owner = Device::FromDevice(device);
     if (owner)
         owner->TrackObject(VK_OBJECT_TYPE_IMAGE_VIEW, (uint64_t)(uintptr_t)img_view, "ImageView");
     return result;

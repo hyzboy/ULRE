@@ -103,7 +103,7 @@ IndexBuffer *Device::CreateIBO(const ObjectNameBuilder &name, IndexType index_ty
     if(!CreateBuffer(&buf,IndexBufferUsage(),size,size,data,sharing_mode,mem_usage,memory_name,loc))
         return(nullptr);
 
-    // CPUVisible: install ReBarBuffer so GetGPUBuffer() always yields a valid IGPUBuffer*
+    // CPUVisible: install ReBarBuffer so GetGPUBuffer() always yields a valid GPUBuffer*
     ReBarBuffer *rebar = new ReBarBuffer(
         name.base_name[0] ? std::string(name.base_name) : std::string("IBO"),
         attr->device, buf.buffer, buf.memory, size);

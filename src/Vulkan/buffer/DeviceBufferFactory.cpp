@@ -88,12 +88,12 @@ bool Device::CreateBuffer(DeviceBufferData *buf,VkBufferUsageFlags buf_usage,VkD
     vkDestroyBuffer(attr->device,buf->buffer,nullptr);
     return(false);
 }
-DeviceBuffer *Device::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,SharingMode sharing_mode, const std::source_location &loc)
+Buffer *Device::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,SharingMode sharing_mode, const std::source_location &loc)
 {
     return CreateBuffer(buf_usage,range,size,data,BufferAllocPolicy::Auto,sharing_mode,loc);
 }
 
-DeviceBuffer *Device::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode, const std::source_location &loc)
+Buffer *Device::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode, const std::source_location &loc)
 {
     if(size<=0)return(nullptr);
 
@@ -126,7 +126,7 @@ DeviceBuffer *Device::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize ran
         buf.usage=buf_usage|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         buf.size=size;
 
-        DeviceBuffer *dev_buf = new DeviceBuffer(attr->device,buf);
+        Buffer *dev_buf = new Buffer(attr->device,buf);
         dev_buf->SetStagedSource(staged);
         return AdmitBufferPayload(dev_buf, ObjectNameBuilder(buffer_type), loc);
     }
@@ -153,14 +153,14 @@ DeviceBuffer *Device::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize ran
     if(!CreateBuffer(&buf,buf_usage,range,size,data,sharing_mode,mem_usage,ObjectNameBuilder(memory_name.c_str()),loc))
         return(nullptr);
 
-    // CPUVisible: install ReBarBuffer so GetGPUBuffer() always yields a valid IGPUBuffer*
+    // CPUVisible: install ReBarBuffer so GetGPUBuffer() always yields a valid GPUBuffer*
     ReBarBuffer *rebar = new ReBarBuffer(std::string(buffer_type), attr->device, buf.buffer, buf.memory, size);
-    DeviceBuffer *dev_buf = new DeviceBuffer(attr->device,buf);
+    Buffer *dev_buf = new Buffer(attr->device,buf);
     dev_buf->SetStagedSource(rebar);
     return AdmitBufferPayload(dev_buf, ObjectNameBuilder(buffer_type), loc);
 }
 
-DeviceBuffer *Device::CreateBuffer(const ObjectNameBuilder &name,
+Buffer *Device::CreateBuffer(const ObjectNameBuilder &name,
                                          VkBufferUsageFlags buf_usage,
                                          VkDeviceSize range,
                                          VkDeviceSize size,
@@ -192,7 +192,7 @@ DeviceBuffer *Device::CreateBuffer(const ObjectNameBuilder &name,
         buf.usage=buf_usage|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
         buf.size=size;
 
-        DeviceBuffer *dev_buf = new DeviceBuffer(attr->device,buf);
+        Buffer *dev_buf = new Buffer(attr->device,buf);
         dev_buf->SetStagedSource(staged);
         dev_buf->SetUpdateClass(update_class);
         return AdmitBufferPayload(dev_buf, name, loc);
@@ -212,17 +212,17 @@ DeviceBuffer *Device::CreateBuffer(const ObjectNameBuilder &name,
     if(!CreateBuffer(&buf,buf_usage,range,size,data,sharing_mode,mem_usage,memory_name,loc))
         return(nullptr);
 
-    // CPUVisible: install ReBarBuffer so GetGPUBuffer() always yields a valid IGPUBuffer*
+    // CPUVisible: install ReBarBuffer so GetGPUBuffer() always yields a valid GPUBuffer*
     ReBarBuffer *rebar = new ReBarBuffer(
         name.base_name[0] ? std::string(name.base_name) : std::string("Buffer"),
         attr->device, buf.buffer, buf.memory, size);
-    DeviceBuffer *dev_buf = new DeviceBuffer(attr->device,buf);
+    Buffer *dev_buf = new Buffer(attr->device,buf);
     dev_buf->SetStagedSource(rebar);
     dev_buf->SetUpdateClass(update_class);
     return AdmitBufferPayload(dev_buf, name, loc);
 }
 
-DeviceBuffer *Device::CreateArenaBuffer(const AnsiString &name,VkDeviceSize size,SharingMode sharing_mode, const std::source_location &loc)
+Buffer *Device::CreateArenaBuffer(const AnsiString &name,VkDeviceSize size,SharingMode sharing_mode, const std::source_location &loc)
 {
     if(size<=0)return(nullptr);
 
@@ -278,7 +278,7 @@ DeviceBuffer *Device::CreateArenaBuffer(const AnsiString &name,VkDeviceSize size
 
         ReBarBuffer *rebar = new ReBarBuffer(std::string(name.c_str()), attr->device, buf.buffer, dm, size);
 
-        DeviceBuffer *dev_buf = new DeviceBuffer(attr->device,buf);
+        Buffer *dev_buf = new Buffer(attr->device,buf);
         dev_buf->SetStagedSource(rebar);
         return AdmitBufferPayload(dev_buf, obj_name, loc);
     }
@@ -315,14 +315,14 @@ uint64_t Device::GetBufferDeviceAddressAligned16(VkBuffer buf) const
 
     return addr;
 }
-DeviceBuffer *Device::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
+Buffer *Device::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,BufferAllocPolicy policy,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
 {
-    DeviceBuffer *buf = CreateBuffer(buf_usage,range,size,data,policy,sharing_mode,loc);
+    Buffer *buf = CreateBuffer(buf_usage,range,size,data,policy,sharing_mode,loc);
     if(buf) buf->SetUpdateClass(update_class);
     return buf;
 }
 
-DeviceBuffer *Device::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
+Buffer *Device::CreateBuffer(VkBufferUsageFlags buf_usage,VkDeviceSize range,VkDeviceSize size,const void *data,SharingMode sharing_mode,BufferUpdateClass update_class, const std::source_location &loc)
 {
     return CreateBuffer(buf_usage,range,size,data,BufferAllocPolicy::Auto,sharing_mode,update_class,loc);
 }

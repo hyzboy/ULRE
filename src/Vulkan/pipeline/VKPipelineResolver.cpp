@@ -19,7 +19,7 @@ namespace hgl::vk
             return h;
         }
 
-        uint64_t HashShaderStages(VulkanDevice *device, const ShaderStageCreateInfoList *shader_stages)
+        uint64_t HashShaderStages(Device *device, const ShaderStageCreateInfoList *shader_stages)
         {
             if(!device || !shader_stages || shader_stages->IsEmpty())
                 return 0;
@@ -58,7 +58,7 @@ namespace hgl::vk
 
         struct FinalPipelineCacheEntry
         {
-            VulkanDevice *device = nullptr;
+            Device *device = nullptr;
             VkPipelineLayout pipeline_layout = VK_NULL_HANDLE;
             FinalPipelineKey key{};
             VkPipeline pipeline = VK_NULL_HANDLE;
@@ -422,7 +422,7 @@ namespace hgl::vk
         return true;
     }
 
-    PipelineReleaseResult PipelineResolver::ReleaseFinalPipeline(VulkanDevice *device, VkPipeline pipeline)
+    PipelineReleaseResult PipelineResolver::ReleaseFinalPipeline(Device *device, VkPipeline pipeline)
     {
         MutexLock resolver_lock(&g_resolver_mutex);
 
@@ -451,7 +451,7 @@ namespace hgl::vk
         return PipelineReleaseResult::NotFound;
     }
 
-    void PipelineResolver::ClearCacheForDevice(VulkanDevice *device)
+    void PipelineResolver::ClearCacheForDevice(Device *device)
     {
         MutexLock resolver_lock(&g_resolver_mutex);
 

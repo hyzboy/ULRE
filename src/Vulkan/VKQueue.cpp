@@ -22,7 +22,7 @@ namespace
     hgl::atom_uint64 next_queue_instance_id{1};
 }
 
-Queue::Queue(const VulkanDevAttr *attr,VkQueue q,Fence **fl,const uint32_t fc)
+Queue::Queue(const DeviceAttribute *attr,VkQueue q,Fence **fl,const uint32_t fc)
 {
     dev_attr=attr;
     device=attr?attr->device:VK_NULL_HANDLE;
@@ -47,13 +47,13 @@ Queue::Queue(const VulkanDevAttr *attr,VkQueue q,Fence **fl,const uint32_t fc)
         }
         else
         {
-            LogError("[QUEUE] DeviceQueue RegisterRing failed - instance=%llu fence_count=%u",
+            LogError("[QUEUE] Queue RegisterRing failed - instance=%llu fence_count=%u",
                      (unsigned long long)instance_id,fc);
         }
     }
     else
     {
-        LogError("[QUEUE] DeviceQueue has no submission tracker ring - instance=%llu tracker=%p "
+        LogError("[QUEUE] Queue has no submission tracker ring - instance=%llu tracker=%p "
                  "queue=%p fence_count=%u, submissions will be rejected",
                  (unsigned long long)instance_id,(void*)tracker,(void*)q,fc);
     }
@@ -424,7 +424,7 @@ SubmitResult Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t
 
     struct SubmitAdmissionGuard
     {
-        const VulkanDevAttr *attr = nullptr;
+        const DeviceAttribute *attr = nullptr;
 
         ~SubmitAdmissionGuard()
         {
@@ -739,7 +739,7 @@ bool Queue::Submit(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,
     return result.IsSubmitted();
 }
 
-SubmitResult Queue::SubmitDetailed(VulkanCmdBuffer *cmd_buf,
+SubmitResult Queue::SubmitDetailed(CommandBuffer *cmd_buf,
                                          const SemaphoreSubmit *waits,const uint32_t wait_count,
                                          const SemaphoreSubmit *signals,const uint32_t signal_count)
 {
@@ -749,7 +749,7 @@ SubmitResult Queue::SubmitDetailed(VulkanCmdBuffer *cmd_buf,
     return SubmitDetailed(&cmd_buf,1,waits,wait_count,signals,signal_count);
 }
 
-SubmitResult Queue::SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,const uint32_t cb_count,
+SubmitResult Queue::SubmitDetailed(CommandBuffer *const *cmd_bufs,const uint32_t cb_count,
                                          const SemaphoreSubmit *waits,const uint32_t wait_count,
                                          const SemaphoreSubmit *signals,const uint32_t signal_count)
 {
@@ -764,7 +764,7 @@ SubmitResult Queue::SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,const uint32
 
     struct SubmitTransactionGuard
     {
-        const VulkanDevAttr *attr = nullptr;
+        const DeviceAttribute *attr = nullptr;
 
         ~SubmitTransactionGuard()
         {
@@ -795,7 +795,7 @@ SubmitResult Queue::SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,const uint32
     // 提交成功后即刻收口，防止 UseSetAuditRecorded 永久滞留。
     ResourceUseSet *active_sets[kResourceUseSetMaxGroup];
     uint32_t active_count=0;
-    VulkanCmdBuffer *empty_recorded[kResourceUseSetMaxGroup];
+    CommandBuffer *empty_recorded[kResourceUseSetMaxGroup];
     uint32_t empty_recorded_count=0;
 
     for(uint32_t i=0;i<cb_count;i++)
@@ -876,7 +876,7 @@ SubmitResult Queue::SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,const uint32
     return result;
 }
 
-bool Queue::Submit(VulkanCmdBuffer *cmd_buf,
+bool Queue::Submit(CommandBuffer *cmd_buf,
                          const SemaphoreSubmit *waits,const uint32_t wait_count,
                          const SemaphoreSubmit *signals,const uint32_t signal_count,
                          GpuSubmissionToken *out_token)

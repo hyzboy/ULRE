@@ -16,7 +16,7 @@ bool Device::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint32_t cm
     return CreateBuffer(buf,VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,size,size,nullptr,sharing_mode,name);
 }
 
-bool Device::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint32_t cmd_count,const uint32_t cmd_size,BufferAllocPolicy policy,IGPUBuffer **staged_out,const ObjectNameBuilder &name,VkBufferUsageFlags extra_usage,SharingMode sharing_mode)
+bool Device::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint32_t cmd_count,const uint32_t cmd_size,BufferAllocPolicy policy,GPUBuffer **staged_out,const ObjectNameBuilder &name,VkBufferUsageFlags extra_usage,SharingMode sharing_mode)
 {
 
     if(staged_out)
@@ -62,7 +62,7 @@ bool Device::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint32_t cm
     if(!CreateBuffer(buf,usage,size,size,nullptr,sharing_mode,mem_usage,name))
         return(false);
 
-    // CPUVisible: install ReBarBuffer so GetGPUBuffer() always yields a valid IGPUBuffer*
+    // CPUVisible: install ReBarBuffer so GetGPUBuffer() always yields a valid GPUBuffer*
     if(staged_out)
     {
         const std::string buf_name = name.base_name[0] ? std::string(name.base_name) : std::string("IndirectBuffer");
@@ -80,7 +80,7 @@ IndirectMeshTaskBuffer *Device::CreateIndirectMeshTaskBuffer(const uint32_t cmd_
 IndirectMeshTaskBuffer *Device::CreateIndirectMeshTaskBuffer(const uint32_t cmd_count,BufferAllocPolicy policy,const ObjectNameBuilder &name,VkBufferUsageFlags extra_usage,SharingMode sm)
 {
     DeviceBufferData buf;
-    IGPUBuffer *staged=nullptr;
+    GPUBuffer *staged=nullptr;
 
     if(!CreateIndirectCommandBuffer(&buf,cmd_count,sizeof(VkDrawMeshTasksIndirectCommandEXT),policy,&staged,name,extra_usage,sm))
         return(nullptr);
@@ -103,7 +103,7 @@ IndirectDispatchBuffer *Device::CreateIndirectDispatchBuffer(const uint32_t cmd_
 IndirectDispatchBuffer *Device::CreateIndirectDispatchBuffer(const uint32_t cmd_count,BufferAllocPolicy policy,const ObjectNameBuilder &name,SharingMode sm)
 {
     DeviceBufferData buf;
-    IGPUBuffer *staged=nullptr;
+    GPUBuffer *staged=nullptr;
 
     if(!CreateIndirectCommandBuffer(&buf,cmd_count,sizeof(VkDispatchIndirectCommand),policy,&staged,name,0,sm))
         return(nullptr);

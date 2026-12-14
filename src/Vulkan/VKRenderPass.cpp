@@ -13,7 +13,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 namespace hgl::vk{
-RenderPass::RenderPass(VulkanDevice *dev,const AnsiString &n,VkRenderPass rp,const VkFormatList &cf,VkFormat df)
+RenderPass::RenderPass(Device *dev,const AnsiString &n,VkRenderPass rp,const VkFormatList &cf,VkFormat df)
     : pipeline_retire_ring_(pipeline_slots, pipeline_retirement_, false)
 {
     device=dev;
@@ -26,7 +26,7 @@ RenderPass::RenderPass(VulkanDevice *dev,const AnsiString &n,VkRenderPass rp,con
     // C03 用途证据：索引由设备控制块持有，取寿命令牌保证通道存活期内索引不消失。
     // 必须在构造时取（`device` 此刻才就绪）；延后到首次查询会让早退路径永远拿不到证据。
     if (device)
-        dev_attr_lifetime = VulkanDevAttrAccess(device->GetDevAttr());
+        dev_attr_lifetime = DeviceAttributeAccess(device->GetDevAttr());
 
     // R1：每个 RenderPass 是管线槽表的独立注册域。通道销毁/重建后，
     // 旧 PipelineHandle 不得命中新通道里的同槽位管线。

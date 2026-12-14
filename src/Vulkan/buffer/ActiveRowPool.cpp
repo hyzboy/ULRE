@@ -14,7 +14,7 @@
 namespace hgl::vk
 {
 
-bool ActiveRowPool::Create(VulkanDevice *device,
+bool ActiveRowPool::Create(Device *device,
                            const AnsiString &name,
                            const uint32_t in_row_bytes,
                            const uint32_t in_capacity,
@@ -37,7 +37,7 @@ bool ActiveRowPool::Create(VulkanDevice *device,
 
     const VkDeviceSize buffer_bytes = VkDeviceSize(in_row_bytes) * in_capacity;
 
-    BufferAutoDelete<DeviceBuffer> new_buffer(
+    BufferAutoDelete<Buffer> new_buffer(
         device->CreateArenaBuffer(name, buffer_bytes));
     if (!new_buffer)
     {
@@ -849,7 +849,7 @@ uint32_t ActiveRowPool::CollectRecyclable(const uint64_t completed_epoch,
     return collected;
 }
 
-IGPUBuffer *ActiveRowPool::GetGPUBuffer() const
+GPUBuffer *ActiveRowPool::GetGPUBuffer() const
 {
     return buffer ? buffer->GetGPUBuffer() : nullptr;
 }

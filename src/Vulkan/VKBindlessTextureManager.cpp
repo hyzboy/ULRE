@@ -79,7 +79,7 @@ bool BindlessTextureManager::InitDescriptorBuffer()
             return false;
         }
 
-        if (VulkanDevice *owner = Device::FromDevice(device_))
+        if (Device *owner = Device::FromDevice(device_))
             owner->TrackObject(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, (uint64_t)(uintptr_t)layout_,
                                "BindlessDescriptorLayout");
     }
@@ -117,7 +117,7 @@ bool BindlessTextureManager::InitDescriptorBuffer()
 
     // 泄漏台账：描述符缓冲是本管理器拥有的真实 VkBuffer，必须在创建处登记
     //（c23-descriptors）。此前它完全不在台账里，关闭报告看不见它。
-    if (VulkanDevice *owner = Device::FromDevice(device_))
+    if (Device *owner = Device::FromDevice(device_))
         owner->TrackObject(VK_OBJECT_TYPE_BUFFER, (uint64_t)(uintptr_t)desc_buffer_,
                            "BindlessDescriptorBuffer");
 
@@ -157,7 +157,7 @@ bool BindlessTextureManager::InitDescriptorBuffer()
         return false;
     }
 
-    if (VulkanDevice *owner = Device::FromDevice(device_))
+    if (Device *owner = Device::FromDevice(device_))
         owner->TrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY, (uint64_t)(uintptr_t)desc_memory_,
                            "BindlessDescriptorMemory");
 
@@ -271,7 +271,7 @@ bool BindlessTextureManager::InitDescriptorPool()
         return false;
     }
 
-    if (VulkanDevice *owner = Device::FromDevice(device_))
+    if (Device *owner = Device::FromDevice(device_))
         owner->TrackObject(VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT, (uint64_t)(uintptr_t)layout_,
                            "BindlessDescriptorLayout");
 
@@ -295,14 +295,14 @@ bool BindlessTextureManager::InitDescriptorPool()
 }
 #endif//HGL_VK_DESCRIPTOR_POOL_FALLBACK
 
-bool BindlessTextureManager::Init(VulkanDevice *device)
+bool BindlessTextureManager::Init(Device *device)
 {
     if (!device)
         return false;
     return Init(device->GetDevice(), device->GetDevAttr());
 }
 
-bool BindlessTextureManager::Init(VkDevice device, VulkanDevAttr *attr)
+bool BindlessTextureManager::Init(VkDevice device, DeviceAttribute *attr)
 {
     device_ = device;
     attr_   = attr;
@@ -362,7 +362,7 @@ void BindlessTextureManager::Destroy()
         LogWarning(u8"[BindlessTextureManager] 关闭时 %u 个纹理槽仍在等完成证明，"
                    u8"随描述符缓冲一并失效（无完成证明，故不计为已收敛）", retiring);
 
-    VulkanDevice *owner = Device::FromDevice(device_);
+    Device *owner = Device::FromDevice(device_);
 
 #if HGL_VK_DESCRIPTOR_POOL_FALLBACK
     if (pool_ != VK_NULL_HANDLE)

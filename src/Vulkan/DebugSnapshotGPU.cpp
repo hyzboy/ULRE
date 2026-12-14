@@ -53,10 +53,10 @@ namespace hgl::vk
             uint64_t request_id=0;
             uint32_t member_index=0;
             uint64_t frame_token=0;
-            VulkanCmdBuffer *cmd=nullptr;
-            hgl::vk::BufferAutoDelete<DeviceBuffer> staging;
+            CommandBuffer *cmd=nullptr;
+            hgl::vk::BufferAutoDelete<Buffer> staging;
             uint64_t staging_bytes=0;
-            DeviceQueue *queue=nullptr;
+            Queue *queue=nullptr;
             SubmissionTracker *tracker=nullptr;
             /// 提交凭据（有效=完成证明只查 tracker，可跨 wrapper 注销；无效=回退旧组装路径）
             GpuSubmissionToken submit_token;
@@ -73,14 +73,14 @@ namespace hgl::vk
         struct FrameScope
         {
             uint64_t token=0;
-            VulkanCmdBuffer *cmd=nullptr;
+            CommandBuffer *cmd=nullptr;
         };
 
         struct ExecutorState
         {
             uint64_t next_frame_token=1;
             uint64_t active_frame_token=0;
-            VulkanCmdBuffer *active_cmd=nullptr;
+            CommandBuffer *active_cmd=nullptr;
             /// 外层帧上下文：PrepareFrame 建立，最外层 EndFrame/AbortFrame 清除。
             /// 嵌套作用域共享 requests/occurrences，不重复起帧。
             uint64_t outer_world_id=0;
@@ -97,7 +97,7 @@ namespace hgl::vk
             uint32_t occurrence_count=0;
             PendingEntry entries[kMaxEntries];
             uint32_t entry_count=0;
-            hgl::UnorderedMap<DeviceQueue *,uint64_t> queue_tokens;
+            hgl::UnorderedMap<Queue *,uint64_t> queue_tokens;
             uint64_t next_queue_token=1;
             DebugSnapshotGPU::Stats stats;
         };
@@ -153,7 +153,7 @@ namespace hgl::vk
             bool retired=false;
             if(!e.orphaned && DSQ::CompleteMember(e.request_id,e.member_index))
             {
-                IGPUBuffer *gpu=e.staging->GetGPUBuffer();
+                GPUBuffer *gpu=e.staging->GetGPUBuffer();
                 void *mapped=gpu?gpu->Map(0,e.staging_bytes):nullptr;
                 if(mapped)
                 {
@@ -189,7 +189,7 @@ namespace hgl::vk
             RemoveEntry(state,index);
         }
 
-        uint64_t QueueToken(ExecutorState &state,DeviceQueue *queue)
+        uint64_t QueueToken(ExecutorState &state,Queue *queue)
         {
             if(uint64_t *found=state.queue_tokens.GetValuePointer(queue))
                 return *found;
@@ -270,7 +270,7 @@ namespace hgl::vk
             else if(src_offset+chunk_bytes>info.size)
                 fail_error="range_invalid";
 
-            DeviceBuffer *source=nullptr;
+            Buffer *source=nullptr;
             if(!fail_error)
             {
                 source=DebugCaptureQueue::AcquireSnapshotSource(resource_id,generation);
@@ -295,8 +295,8 @@ namespace hgl::vk
                 return;
             }
 
-            VulkanDevice *device=Device::FromDevice(source->GetVkDevice());
-            DeviceBuffer *staging=device?device->CreateBuffer(
+            Device *device=Device::FromDevice(source->GetVkDevice());
+            Buffer *staging=device?device->CreateBuffer(
                 ObjectNameBuilder(AnsiString("BufferSnapshot:Staging")),
                 VK_BUFFER_USAGE_TRANSFER_DST_BIT,chunk_bytes,chunk_bytes,nullptr,
                 BufferAllocPolicy::Readback,SharingMode::Exclusive):nullptr;
@@ -472,7 +472,7 @@ namespace hgl::vk
 
     uint64_t DebugSnapshotGPU::BeginFrame(uint64_t world_id,uint64_t capture_epoch_id,
                                           uint64_t world_frame_serial,uint32_t frame_slot,
-                                          VulkanCmdBuffer *cmd)
+                                          CommandBuffer *cmd)
     {
         if(!ULRE_DEBUG_ON(DebugBridge))
             return 0;
@@ -567,7 +567,7 @@ namespace hgl::vk
 
     // 通用 Pass 边界记录：按 boundary+pass 名匹配冻结选择，共享 occurrence，逐缓冲逐块录制。
     // pass_type/pass_source 由能力表在 OpenMember 时派生，此处只填边界运行时身份。
-    static void RecordPassBoundary(ExecutorState &state,VulkanCmdBuffer *cmd,const char *pass_name,
+    static void RecordPassBoundary(ExecutorState &state,CommandBuffer *cmd,const char *pass_name,
                                    uint32_t pass_ordinal,DSQ::Boundary boundary,const char *boundary_detail)
     {
         if(!ULRE_DEBUG_ON(DebugBridge))
@@ -616,43 +616,43 @@ namespace hgl::vk
         }
     }
 
-    void DebugSnapshotGPU::RecordComputeBefore(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
+    void DebugSnapshotGPU::RecordComputeBefore(CommandBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
     {
         RecordPassBoundary(State(),cmd,pass_name,pass_ordinal,
                            DSQ::Boundary::Before,"scheduler.compute.before_record");
     }
 
-    void DebugSnapshotGPU::RecordComputeAfter(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
+    void DebugSnapshotGPU::RecordComputeAfter(CommandBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
     {
         RecordPassBoundary(State(),cmd,pass_name,pass_ordinal,
                            DSQ::Boundary::After,"scheduler.compute.after_record");
     }
 
-    void DebugSnapshotGPU::RecordGraphicsBefore(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
+    void DebugSnapshotGPU::RecordGraphicsBefore(CommandBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
     {
         RecordPassBoundary(State(),cmd,pass_name,pass_ordinal,
                            DSQ::Boundary::Before,"scheduler.graphics.before_rendering");
     }
 
-    void DebugSnapshotGPU::RecordGraphicsAfter(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
+    void DebugSnapshotGPU::RecordGraphicsAfter(CommandBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
     {
         RecordPassBoundary(State(),cmd,pass_name,pass_ordinal,
                            DSQ::Boundary::After,"scheduler.graphics.after_rendering");
     }
 
-    void DebugSnapshotGPU::RecordIndependentBefore(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
+    void DebugSnapshotGPU::RecordIndependentBefore(CommandBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
     {
         RecordPassBoundary(State(),cmd,pass_name,pass_ordinal,
                            DSQ::Boundary::Before,"independent.compute.before_dispatch");
     }
 
-    void DebugSnapshotGPU::RecordIndependentAfter(VulkanCmdBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
+    void DebugSnapshotGPU::RecordIndependentAfter(CommandBuffer *cmd,const char *pass_name,uint32_t pass_ordinal)
     {
         RecordPassBoundary(State(),cmd,pass_name,pass_ordinal,
                            DSQ::Boundary::After,"independent.compute.after_dispatch");
     }
 
-    void DebugSnapshotGPU::OnSubmit(VulkanCmdBuffer *cmd,DeviceQueue *queue,bool success,
+    void DebugSnapshotGPU::OnSubmit(CommandBuffer *cmd,Queue *queue,bool success,
                                    const GpuSubmissionToken *token)
     {
         if(!ULRE_DEBUG_ON(DebugBridge))

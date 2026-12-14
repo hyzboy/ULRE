@@ -22,7 +22,7 @@ Texture::~Texture()
         //（它归 `VkSwapchain` 所有，由 vkDestroySwapchainKHR 统一销毁，wrapper 不销毁它，
         // 但登记仍然挂在 wrapper 生命周期上）。此前只对 owns_image 注销，导致关闭报告里
         // 恒有「与交换链图像数相同的 VkImage 存活」假阳性。
-        VulkanDevice *owner = Device::FromDevice(vk_dev);
+        Device *owner = Device::FromDevice(vk_dev);
         if (owner)
             owner->UntrackObject(VK_OBJECT_TYPE_IMAGE, (uint64_t)(uintptr_t)data->image);
     }

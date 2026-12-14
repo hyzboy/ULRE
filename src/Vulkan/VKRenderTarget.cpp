@@ -4,7 +4,7 @@
 
 namespace hgl::vk{
 
-VulkanDevice *IRenderTarget::GetDevice  ()const
+Device *IRenderTarget::GetDevice  ()const
 {
     return device;
 }
@@ -25,7 +25,7 @@ const ViewportInfo *IRenderTarget::GetViewportInfo() const
     return &viewport_info;
 }
 
-IRenderTarget::IRenderTarget(VulkanDevice *dev,const VkExtent2D &ext)
+IRenderTarget::IRenderTarget(Device *dev,const VkExtent2D &ext)
 {
     device=dev;
     OnResize(ext);

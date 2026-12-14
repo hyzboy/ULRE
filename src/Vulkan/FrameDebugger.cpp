@@ -147,7 +147,7 @@ uint32_t FrameDebugger::RequestDepth(IRenderTarget *target,const char *name)
     return AddRequest(request);
 }
 
-uint32_t FrameDebugger::RequestBuffer(DeviceBuffer *buffer,const char *name,uint32_t offset,uint32_t size)
+uint32_t FrameDebugger::RequestBuffer(Buffer *buffer,const char *name,uint32_t offset,uint32_t size)
 {
     if(!buffer||!IsSafeCaptureName(name)) return UINT32_MAX;
     if(offset>static_cast<uint32_t>(buffer->GetSize())) return UINT32_MAX;

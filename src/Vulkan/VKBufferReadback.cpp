@@ -20,7 +20,7 @@ namespace hgl::vk
      * （`RecordReadbackSourceReadUse`）：授权来源与裸句柄的差别都在那里说明。
      */
 
-    static bool ReadbackBufferImpl(VulkanDevice *device, const ResourceIdentity &src_identity,
+    static bool ReadbackBufferImpl(Device *device, const ResourceIdentity &src_identity,
                                    bool identity_required, VkBuffer buffer,
                                    VkDeviceSize offset, VkDeviceSize size, void *out_data)
     {
@@ -46,7 +46,7 @@ namespace hgl::vk
         // 读回前先排空图形队列，避免读到进行中的写入。
         // rh6-readback：排空与提交统一走持久托管 wrapper（同物理队列、同 tracker 同步域），
         // 完成由提交 token 的有界等待证明，不再自持临时 fence / 无界等待。
-        DeviceQueue *readback_queue = device->GetReadbackQueue();
+        Queue *readback_queue = device->GetReadbackQueue();
         if(!readback_queue)
             return false;
 
@@ -57,7 +57,7 @@ namespace hgl::vk
             return false;
         }
 
-        DeviceBuffer *staging = device->CreateBuffer(
+        Buffer *staging = device->CreateBuffer(
             ObjectNameBuilder(AnsiString("BufferReadback:Staging")),
             VK_BUFFER_USAGE_TRANSFER_DST_BIT, size, size, nullptr,
             BufferAllocPolicy::Readback, SharingMode::Exclusive);
@@ -176,14 +176,14 @@ namespace hgl::vk
         return ok;
     }
 
-    bool ReadbackBuffer(VulkanDevice *device, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size, void *out_data)
+    bool ReadbackBuffer(Device *device, VkBuffer buffer, VkDeviceSize offset, VkDeviceSize size, void *out_data)
     {
         // 裸句柄没有可登记的身份：按头文件契约由调用方保证源存活，见 RecordSourceReadUse。
         return ReadbackBufferImpl(device, ResourceIdentity(), false,
                                   buffer, offset, size, out_data);
     }
 
-    bool ReadbackBuffer(DeviceBuffer *buffer, VkDeviceSize offset, VkDeviceSize size, void *out_data)
+    bool ReadbackBuffer(Buffer *buffer, VkDeviceSize offset, VkDeviceSize size, void *out_data)
     {
         if (!buffer || size == 0 || !out_data)
             return false;
@@ -200,7 +200,7 @@ namespace hgl::vk
             return true;
         }
 
-        VulkanDevice *device = buffer->GetVkDevice() ? Device::FromDevice(buffer->GetVkDevice()) : nullptr;
+        Device *device = buffer->GetVkDevice() ? Device::FromDevice(buffer->GetVkDevice()) : nullptr;
         if (!device)
             return false;
 
@@ -209,7 +209,7 @@ namespace hgl::vk
                                   buffer->GetBuffer(), offset, size, out_data);
     }
 
-    bool ReadbackBuffer(DeviceBuffer *buffer, void *out_data)
+    bool ReadbackBuffer(Buffer *buffer, void *out_data)
     {
         if (!buffer)
             return false;
