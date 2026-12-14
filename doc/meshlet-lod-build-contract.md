@@ -158,6 +158,8 @@ cluster_dgf_blocks  # DGF 专用：DgfBlockRow[cluster_count]，固定 128B/块
 - `MeshletDescriptorRow`：`vertex_offset`/`triangle_offset` 为几何内 0 基局部偏移，`bounds_index == cluster 下标 i`；`packed_counts` 低 8 位顶点数、次 8 位三角形数、bits16..23 格式（0=STANDARD，1=DGF）、bits24..31 标志=0。Standard：1..64 顶点 / 1..124 三角形，`geometry_format=0`；DGF：1..64 顶点 / 1..64 三角形，`geometry_format=1`，`vertex_offset` 指向 `cluster_vertices` 映射表段，`triangle_offset` 恒 0。
 - `MeshletBoundsRow`：`center_radius`（半径非负、有限）+ `cone_apex[3]` + `cone_axis_cutoff_packed`（32B）。
 
+LOD 聚簇、位置重映射、包围球和背面锥计算必须使用内存中 POSITION 的实际字节步长（`sizeof(glm::vec3)`），不能假定为磁盘上的 12 字节。旧步长生成的分层资产需重新导出 `.geometry` 和 `.model`；MDL2 不再内嵌几何数据，`.model` 只保存外部 `.geometry` 引用与描述元数据（见 §10）。
+
 ### 3.4 `cluster_groups`（48 字节，`ClusterGroupRow`）
 
 | 偏移 | 字段 | 说明 |
@@ -179,7 +181,7 @@ cluster_dgf_blocks  # DGF 专用：DgfBlockRow[cluster_count]，固定 128B/块
 ### 3.6 校验分层
 
 - **常驻快速安全门（同步/异步共用，O(1)+O(C)）**：版本/头字段/行宽、段精确字节数、meta/descriptor/group/member/vertex/triangle 全部下标与范围边界、有限值、flags/reserved 约束；DGF 模式额外校验：互斥段禁止、descriptor `geometry_format=1` 且 `triangle_offset=0`、每块 `ParseDgfBlockHeader` 头解析合法、块头 `numVerts/numTris` 与 descriptor 一致、全部 DGF 块三角形总数等于 `cluster_triangle_total`。
-- **离线门禁**：`GLTFConvert` 写出前完整执行 `ValidateClusterDag`（结构与源几何一致性）；DGF 烘焙强制 1 Cluster = 1 个 128B 块（块头 `MAX_TRIS=64/MAX_VERTS=64`，前向位预算 768bit；离线 DGF 聚簇上限收紧为 16V/16T 以保证不会被 DGFBaker 拆成多块），任何拆多块/退化三角形计数变化/顶点表非法均硬失败。
+- **离线门禁**：`GLTFConvert` 写出前完整执行 `ValidateClusterDag`（结构与源几何一致性）；DGF 烘焙强制 1 Cluster = 1 个 128B 块（块头 `MAX_TRIS=64/MAX_VERTS=64`，前向位预算 768bit；离线 DGF 聚簇上限收紧为 16V/16T 以保证不会被 DGFBaker 拆成多块）。烘焙后用 DGFLib 解码顶点与三角形，对比源三角形面积与绕序；若量化造成有效三角形退化或翻转，仅该几何回退 Standard 并记录警告。块拆分、三角形计数变化、索引或顶点表非法等结构错误仍硬失败。
 - **显式诊断（默认关闭）**：`VerifyLeafContent` 全量三角形对拍仅在 `ULRE_ENABLE_GEOMETRY_DIAGNOSTIC_VERIFY` 构建下启用；`UploadClusterTables` 回读 `memcmp` 仅在环境变量 `ULRE_GEOMETRY_DIAGNOSTIC` 设置时启用。
 - **异步装载**：`LoadGeometryFromStagingAsync` 不再因 `cluster_header` 回退同步；VAB/IBO 走 `GpuUploadQueue` Direct-to-Staging DMA，v5 Cluster 段（含 DGF 128B 块段）在同一准备阶段经上述快速安全门直达 CPU 行镜像并挂到 `Geometry`，由拥有者线程的 `RegisterMeshDrawParams` 事务式分配/写入 `ArenaRangePool` 区间并发布基址行与 `Active`。格式不一致或解析/校验失败仍回退/失败关闭。
 - **DGF GPU 侧软解**：`ShaderLibrary/module/meshlet/decode_meshlet_dgf.glsl` 为 `DGFDecompression.hlsl` 的全平台 GLSL 460 软解移植；`meshlet_64.mesh` 按 descriptor `geometry_format` 分派 Standard/DGF。DGF 顶点位置由块内解码得到，属性由 `cluster_vertices` 指向 `MeshletVertexPool` 的 `LoadVertexData()` 读取，拓扑由 `DgfGetTriangle_BitScan_Lane` 解码。硬件 `VK_AMDX_dense_geometry_format` 仅作能力探测/前瞻（`[DGF] extension= feature= usable=`），缺失时不影响任何渲染。
@@ -1282,3 +1284,70 @@ GLTFConvert --meshlet --cluster-lod --lod-max-depth=0 --lod-error=auto --no-imag
 - `AssetManifestTool --check-only` 仍报 `新增 1`（`model/vulkan_logo/scene.staticmesh/scene` 的 `.model` 条目）
   与 299 条「内容变化」（清单里本就没有内容哈希）。写回清单会给全仓引入大量哈希变更，故未在 R7 执行。
 - 叶路径图像/golden 验收已执行（三例第 40 帧记录见设计计划 §0.12a）；真实混合 LOD 图像与接缝验收仍待 D/F。
+
+---
+
+## 10. MDL2 模型描述合集契约（无内嵌几何 + 可选描述扩展表）
+
+### 10.1 职责与单一数据源
+
+- **`.geometry`**：渲染几何唯一数据源（顶点/索引/包围体/Cluster DAG/DGF 块）；
+  由 `GeometryAssetRegistry` 按路径去重并拥有，`LoadModel` 通过外部 `.geometry` 文件名引用。
+- **`.model`（MDL2）**：模型描述合集（Prefab Descriptor），只保存：
+  - 场景装配核心表：`NameTable(1)`、`NodeTable(2)`、`NodePrimIndex(3)`、
+    `NodeChildIndex(4)`、`RootIndex(5)`、`TRSTable(6)`、`BoundsTable(7)`、
+    `PrimitiveTable(8)`、`MaterialTable(9)`、`GeometryTable(10)`、`StringPool(11)`；
+  - 可选描述扩展表（§10.2）。`GeometryViewTable(12)` 与 `GeometryBlob(13)` 已废弃：
+    GLTFConvert 不再写入，运行时 `LoadStaticMesh` 与 `ModelDependencyExtractor`
+    遇到旧表会报错并要求用当前工具重导，不再读取内嵌几何。
+
+### 10.2 扩展表（`ModelPackFormat.h` `ModelTableType`，全部可选）
+
+| type | Packed 结构 / 字节数 | 语义 |
+|---|---|---|
+| 20 | `PackedModelBoundsSummary` / 40B | 整模型局部汇聚包围体：AABB min/max + BoundingSphere center/radius；当前已由 GLTFConvert 导出并由 `LoadStaticMesh` 解析到 `ModelMeta::bounds` |
+| 21 | `PackedShadowProxyDesc` / 20B | 阴影代理指定：目标节点/图元、`proxy_mode`（Self/SimpleCollider/ConvexHull/ExternalGeometry）、多级凸包等级、`cast_only`、引用索引或 StringPool 文件 |
+| 30 | `PackedSimpleCollider` / 64B | JoltPhysics 基础碰撞体：Sphere/Box/Capsule/Cylinder/TaperedCapsule，节点挂载、局部 TRS、材质标签与尺寸参数 |
+| 31 | `PackedConvexHullLod` / 20B | 多级凸包分级：`lod_level`（0 最精细，数值越大越粗）、`max_error`、凸包区间 |
+| 32 | `PackedConvexHull` / 40B | 单个凸包：顶点/索引区间与局部 AABB |
+| 33/34 | `ConvexHullVertexBlob` / `ConvexHullIndexBlob` | 凸包顶点 `float[3]` 与索引 `uint32` 紧凑流 |
+| 40 | `PackedModelLight` / 36B | glTF `KHR_lights_punctual` 灯光描述（类型、颜色、强度、范围、内外锥角） |
+| 41 | `PackedModelSocket` / 48B | 命名挂点（节点、NameTable 下标、局部 TRS） |
+| 50 | `PackedSkeleton` / 24B | 骨骼蒙皮骨架描述（节点/根关节/关节区间，预留） |
+| 51 | `PackedJoint` / 72B | 关节节点、父关节、列主序 4×4 逆绑定矩阵（预留） |
+| 52 | `PackedAnimClip` / 24B | 关键帧/帧动画片段（名称、时长、循环、通道区间，预留） |
+| 53 | `PackedAnimChannel` / 24B | 目标节点、Translation/Rotation/Scale/Weights 路径、Step/Linear/CubicSpline、时间/值区间（预留） |
+| 54 | `AnimKeyframeBlob` | `float[]` 时间与关键帧值数据块（预留） |
+
+**未支持能力的边界**：当前仅表 20 完成装载；21..54 仅保留二进制结构、空解析占位与
+`StaticMesh::GetModelMeta()` / `ModelAsset::GetModelMeta()` 只读空接口（未导出即空集合）。
+不实现 JoltPhysics 世界、凸包分解算法、ShadowProxy 渲染切换、骨骼蒙皮或动画播放。
+安全校验规则：已知扩展表若存在，必须落在 payload 范围内且行宽/行数或 blob 元素对齐合法；
+未知 type 直接跳过；缺失表按空描述处理。
+
+### 10.3 GLTFConvert 导出与资产重导
+
+- `ModelExportPack.cpp` 不再读取/内嵌 `.geometry`，仅把外部文件名写入
+  `GeometryTable`/`PrimitiveTable`/`StringPool`；通过 `WriteOptionalExtensionTables`
+  写入 `ModelBoundsSummary(20)`，其余扩展表保留空导出钩子。
+- 已使用 Release `GLTFConvert` 以统一命令重导 `res` 中三个代表资产族：
+
+```text
+GLTFConvert --meshlet --cluster-lod --lod-max-depth=auto --lod-error=auto \
+  --lod-reduction=0.5 --lod-boundary-lock=triangles --dgf --no-images <源> <staging>
+# ABeautifulGame: res/model/Chess/ABeautifulGame.glb -> 15 geometries + 1 model (11,023 B)
+# DamagedHelmet:  res/model/DamagedHelmet/glTF/DamagedHelmet.gltf -> 1 geometry + 1 model (831 B)
+# FlightHelmet:   res/model/FlightHelmet/glTF/FlightHelmet.gltf -> 6 geometries + 1 model (2,031 B)
+```
+
+- 三个 `.model` 的目录均不含 type 12/13、含 type 20；仅复制 `.model` 与 `.geometry`，
+  保留原有 `.json`、配方（含 DamagedHelmet 手工 ORM）与贴图。资产文件被 res `.gitignore`
+  排除，其替换属于本地生成产物。
+
+### 10.4 验证摘要
+
+- `GLTFConvert` Release 构建通过；`check/verify_meshlets.py --exe build/out/Windows_64_Release/GLTFConvert.exe` 全套通过。
+- 引擎 Release：`ULRE.SceneGraph`、`LoadModel` 及 `TestModelAsset`、`TestModelDependencyExtractor`、
+  `TestModelLoadPlan`、`TestModelStreamingSystem`、`TestPrimitiveHandleLifecycle`、`TestPrimitiveAssetFile`
+  全部通过；`LoadModel` 以 `LS_SYNC=1` 与默认异步模式加载重导后的 ABeautifulGame 均成功，
+  日志显示从外部 `ABeautifulGame.0.geometry` … `.14.geometry` 载入，未再出现 `GeometryBlob`。
