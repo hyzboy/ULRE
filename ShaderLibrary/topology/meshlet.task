@@ -11,6 +11,7 @@
 #include "module/descriptor/ecs/entity_gpu.glsl"
 #include "module/descriptor/ssbo/meshlet_descriptor_row.glsl"
 #include "module/descriptor/ssbo/meshlet_bounds_row.glsl"
+#include "module/descriptor/ssbo/cluster_geometry_base_row.glsl"
 #include "module/descriptor/ssbo/meshlet_work_item.glsl"
 #include "module/meshlet/meshlet_task_payload.glsl"
 #include "module/cull/hzb_cull.glsl"
@@ -90,12 +91,14 @@ void main()
     if (visible)
     {
         const uint descriptor_row = item.meshlet_first + meshlet_local;
+        const ClusterGeometryBaseData geometry_base =
+            ClusterGeometryBaseBufferRef(global_addresses.addr_cluster_geometry_base_pool).rows[item.geometry_id];
         MeshletDescriptorBufferRef descriptors =
-            MeshletDescriptorBufferRef(global_addresses.addr_meshlet_descriptor_pool);
+            MeshletDescriptorBufferRef(global_addresses.addr_cluster_descriptor_pool);
         MeshletBoundsBufferRef bounds =
-            MeshletBoundsBufferRef(global_addresses.addr_meshlet_bounds_pool);
+            MeshletBoundsBufferRef(global_addresses.addr_cluster_bounds_pool);
         const MeshletDescriptorData descriptor = descriptors.rows[descriptor_row];
-        const MeshletBoundsData bound = bounds.rows[descriptor.bounds_index];
+        const MeshletBoundsData bound = bounds.rows[geometry_base.bounds_first + descriptor.bounds_index];
         const float local_radius = bound.center_radius.w;
         vec3 hzb_world_center = bound.center_radius.xyz;
         float hzb_world_radius = local_radius;

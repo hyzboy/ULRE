@@ -19,6 +19,7 @@ layout(triangles, max_vertices = 64, max_primitives = 124) out;
 #include "module/descriptor/ecs/entity_gpu.glsl"
 #include "module/descriptor/ssbo/meshlet_descriptor_row.glsl"
 #include "module/descriptor/ssbo/meshlet_vertex_row.glsl"
+#include "module/descriptor/ssbo/cluster_geometry_base_row.glsl"
 #include "module/descriptor/ssbo/meshlet_triangle_row.glsl"
 #include "module/descriptor/ssbo/meshlet_work_item.glsl"
 #include "module/meshlet/meshlet_task_payload.glsl"
@@ -75,14 +76,20 @@ void main()
         ? item.meshlet_first + payload.survivor_meshlet_indices[survivor_index]
         : 0u;
     MeshletDescriptorBufferRef descriptor_pool =
-        MeshletDescriptorBufferRef(global_addresses.addr_meshlet_descriptor_pool);
+        MeshletDescriptorBufferRef(global_addresses.addr_cluster_descriptor_pool);
     MeshletDecodeResult meshlet;
     meshlet.vertex_offset = 0u;
     meshlet.triangle_offset = 0u;
     meshlet.vertex_count = 0u;
     meshlet.triangle_count = 0u;
+    uint vertex_pool_base = 0u;
+    uint triangle_pool_base = 0u;
     if (valid)
     {
+        const ClusterGeometryBaseData geometry_base =
+            ClusterGeometryBaseBufferRef(global_addresses.addr_cluster_geometry_base_pool).rows[item.geometry_id];
+        vertex_pool_base = geometry_base.vertex_first;
+        triangle_pool_base = geometry_base.triangle_first;
         valid = DecodeMeshlet(descriptor_pool, descriptor_row, meshlet)
              && meshlet.vertex_count <= ULRE_MESH_MAX_VERTS
              && meshlet.triangle_count <= ULRE_MESH_MAX_PRIMITIVES;
@@ -111,7 +118,7 @@ void main()
          lid += ULRE_MESH_INVOCATIONS)
     {
         MeshletVertexData vertex =
-            vertex_pool.rows[meshlet.vertex_offset + lid];
+            vertex_pool.rows[vertex_pool_base + meshlet.vertex_offset + lid];
         MeshVertexIndex = vertex.vertex_index;
 
         LoadVertexData();
@@ -125,7 +132,7 @@ void main()
          lid += ULRE_MESH_INVOCATIONS)
     {
         MeshletTriangleData triangle =
-            triangle_pool.rows[meshlet.triangle_offset + lid];
+            triangle_pool.rows[triangle_pool_base + meshlet.triangle_offset + lid];
         const uint a = triangle.packed_indices & 255u;
         const uint b = (triangle.packed_indices >> 8) & 255u;
         const uint c = (triangle.packed_indices >> 16) & 255u;

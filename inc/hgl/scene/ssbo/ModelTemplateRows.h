@@ -162,8 +162,9 @@ namespace hgl::scene::ssbo
      *   半径为辅助快速球测，extents 供精确 AABB）。
      * - `geometry_id`：Geometry 池（MeshDrawParams 主表）行号，0 = 无几何跳过。
      *   口径与 EntityGPU 表的 4-ID（entity_render_ids.geometry）完全一致。
-     * - `meshlet_offset/meshlet_count`：MeshletDescriptorPool 中该几何体的连续区间；
-     *   MeshletVertex/Triangle/Bounds 的全局区间通过对应 descriptor 的偏移字段取得。
+     * - `meshlet_offset/meshlet_count`：ClusterDescriptorPool 中该几何体叶 cluster 连续区间
+     *   （叶恒位于本几何区间 [0, leaf_count)）；bounds 经 ClusterGeometryBasePool 基址 + 局部
+     *   descriptor.bounds_index 寻址。
      * - `material_id`：材质数据行号（MaterialData 池）。
      *   **仅当 `part_flags & kModelPartFlagHasMaterial` 置位时有效**；否则回退到宿主实体的
      *   `ids_blk.material_id`（旧单材质模板语义）。

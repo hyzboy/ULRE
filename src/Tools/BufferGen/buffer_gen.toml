@@ -208,7 +208,7 @@ glsl_struct = "MeshletWorkItemData"
 glsl_ref = "MeshletWorkItemBufferRef"
 ref_member = "rows"
 ref_array = 1
-note = "以 instance_row 为行号的 Part 实例工作项；meshlet_first/count 描述连续 MeshletDescriptorPool 行范围。"
+note = "以 instance_row 为行号的 Part 实例工作项；meshlet_first/count 描述连续 ClusterDescriptorPool 叶前缀行范围。"
 
 # ── Cluster DAG（阶段 C1：全量表；行号 = 稳定 cluster / group ID） ──────────────
 [[struct]]
@@ -301,7 +301,7 @@ glsl_struct = "ClusterGeometryBaseData"
 glsl_ref = "ClusterGeometryBaseBufferRef"
 ref_member = "rows"
 ref_array = 1
-note = "一个 Geometry 的 Cluster DAG 六表基址/计数汇总（48B，只读资产侧）。**一号双表**：行号 = geometry_id（与 MeshDrawParams 同 ID 索引，本池从不 Acquire）。地址 GlobalAddresses::addr_cluster_geometry_base_pool。"
+note = "一个 Geometry 的 7 张几何明细池基址/计数汇总（48B，只读资产侧）。**一号双表**：行号 = geometry_id。叶位于 ClusterDescriptorPool/ClusterBoundsPool 的 [0, leaf_count)，偏移为几何内 0 基局部值。地址 GlobalAddresses::addr_cluster_geometry_base_pool。"
 
 # ── CPU-only（位于独占目录但不上 GPU；不产出任何派生物） ──────────────────────
 [[struct]]
