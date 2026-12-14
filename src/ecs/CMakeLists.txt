@@ -1244,6 +1244,9 @@ add_ecs_test(TestClusterUploadRows tests/TestClusterUploadRows.cpp)
 # C2：WorkItem / Selected / Visible 冻结 ABI（布局 + 映射不变量 + 追加/溢出语义）。
 add_ecs_test(TestClusterSelectionAbi tests/TestClusterSelectionAbi.cpp)
 
+# AMD DGF：硬件能力快照（扩展 + 特性双条件，与真实设备解耦的纯数据单测）。
+add_ecs_test(TestDgfCapability tests/TestDgfCapability.cpp)
+
 # C3a：参考 cut（CPU）——单条判据、按 ID 升序、容量全有或全无、阈值单调性。
 add_ecs_test(TestClusterReferenceCut tests/TestClusterReferenceCut.cpp)
 
@@ -1338,6 +1341,13 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestClusterSelectionAbi
         PROPERTIES LABELS "ecs;meshlet;cluster" TIMEOUT 60)
+    add_test(
+        NAME TestDgfCapability
+        COMMAND TestDgfCapability
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestDgfCapability
+        PROPERTIES LABELS "ecs;meshlet;dgf" TIMEOUT 60)
     add_test(
         NAME TestClusterReferenceCut
         COMMAND TestClusterReferenceCut

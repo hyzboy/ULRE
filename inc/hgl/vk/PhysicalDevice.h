@@ -3,6 +3,7 @@
 #include<hgl/mtl/MtlIncludes.h>
 
 #include<hgl/vk/VK.h>
+#include<hgl/vk/VKDgfCapability.h>
 #include<hgl/type/String.h>
 #include<hgl/mtl/contract/ShaderGenContract.h>
 #include<cstring>
@@ -65,6 +66,8 @@ private:
 
     bool support_u8_index=false;
     bool support_descriptor_buffer=false;
+    DenseGeometryFormatCapability dense_geometry_capability;
+    VkPhysicalDeviceDenseGeometryFormatFeaturesAMDX dense_geometry_features{};
     VkPhysicalDeviceMeshShaderFeaturesEXT mesh_shader_features{};
     VkPhysicalDeviceMeshShaderPropertiesEXT mesh_shader_properties{};
     VkPhysicalDeviceDescriptorBufferFeaturesEXT descriptor_buffer_features{};
@@ -118,6 +121,10 @@ public:
     const bool              SupportSynchronization2()const{return features13.synchronization2;}
     const bool              SupportVulkan14         ()const{return properties.apiVersion >= VK_API_VERSION_1_4;}
     const bool              SupportDescriptorBuffer()const{return support_descriptor_buffer;}
+    /// VK_AMDX_dense_geometry_format 能力快照（仅诊断/前瞻，不作为光栅化前置条件）。
+    const DenseGeometryFormatCapability &GetDenseGeometryCapability()const{return dense_geometry_capability;}
+    const bool              SupportDenseGeometryFormatExtension()const{return dense_geometry_capability.extension;}
+    const bool              SupportDenseGeometryFormat()const{return dense_geometry_capability.Usable();}
     const VkPhysicalDeviceDescriptorBufferFeaturesEXT &GetDescriptorBufferFeatures()const{return descriptor_buffer_features;}
     const VkPhysicalDeviceDescriptorBufferPropertiesEXT &GetDescriptorBufferProperties()const{return descriptor_buffer_properties;}
 

@@ -84,6 +84,10 @@ PhysicalDevice::PhysicalDevice(VkInstance inst,VkPhysicalDevice pd)
         mem_zero(features12);
         mem_zero(features13);
         mem_zero(features14);
+        dense_geometry_capability = {};
+        mem_zero(dense_geometry_features);
+        dense_geometry_capability.extension =
+            CheckExtensionSupport(VK_AMDX_DENSE_GEOMETRY_FORMAT_EXTENSION_NAME);
 
         auto func=(PFN_vkGetPhysicalDeviceFeatures2KHR)vkGetInstanceProcAddr(inst,"vkGetPhysicalDeviceFeatures2KHR");
 
@@ -150,10 +154,21 @@ PhysicalDevice::PhysicalDevice(VkInstance inst,VkPhysicalDevice pd)
                 ppNext=&descriptor_buffer_features.pNext;
             }
 
+            // VK_AMDX_dense_geometry_format：仅在扩展存在时挂链查询，避免污染不支持设备的特性链
+            if(dense_geometry_capability.extension)
+            {
+                dense_geometry_features.sType=VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DENSE_GEOMETRY_FORMAT_FEATURES_AMDX;
+                dense_geometry_features.pNext=nullptr;
+                *ppNext=&dense_geometry_features;
+                ppNext=&dense_geometry_features.pNext;
+            }
+
             func(physical_device,&features2);
 
             mem_copy(features,features2.features);
             support_descriptor_buffer = descriptor_buffer_features.descriptorBuffer;
+            dense_geometry_capability.feature =
+                dense_geometry_capability.extension && dense_geometry_features.denseGeometryFormat;
         }
         else
         {
@@ -310,6 +325,13 @@ PhysicalDevice::PhysicalDevice(VkInstance inst,VkPhysicalDevice pd)
              (size_t)descriptor_buffer_properties.sampledImageDescriptorSize,
              (size_t)descriptor_buffer_properties.samplerDescriptorSize,
              (size_t)descriptor_buffer_properties.descriptorBufferOffsetAlignment);
+
+    // VK_AMDX_dense_geometry_format 能力记录：当前软解光栅化不依赖该能力
+    GLogInfo("[DGF] extension=%d feature=%d usable=%d device=%s",
+             dense_geometry_capability.extension ? 1 : 0,
+             dense_geometry_capability.feature ? 1 : 0,
+             dense_geometry_capability.Usable() ? 1 : 0,
+             properties.deviceName);
 
     physical_device_profile = ::hgl::mtl::contract::BuildPhysicalDeviceProfileFromVulkanPhyDevice(*this);
 

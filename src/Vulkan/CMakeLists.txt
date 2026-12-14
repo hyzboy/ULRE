@@ -22,6 +22,7 @@ SET(VK_DEVICE_INSTANCE_FILES    ${VK_INCLUDE_PATH}/Instance.h
 SOURCE_GROUP("Device\\Instance" FILES ${VK_DEVICE_INSTANCE_FILES})
 
 SET(VK_DEVICE_PHYSICAL_FILES    ${VK_INCLUDE_PATH}/PhysicalDevice.h
+                                ${VK_INCLUDE_PATH}/VKDgfCapability.h
                                 ${VK_INCLUDE_PATH}/Surface.h
                                 ${VK_INCLUDE_PATH}/VKSurfaceExtensionName.h
                                 VKPhysicalDevice.cpp
