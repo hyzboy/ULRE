@@ -1,6 +1,7 @@
 #include <hgl/scene/geo/MeshletGeometryData.h>
 #include <hgl/log/Log.h>
 #include <meshoptimizer.h>
+#include <cfloat>
 
 namespace hgl::scene
 {
@@ -75,8 +76,13 @@ namespace hgl::scene
             || triangle_count > static_cast<size_t>(0x7fffffffu))
             return false;
 
-        if (!out.descriptors.Resize(static_cast<int>(meshlet_count))
-            || !out.bounds.Resize(static_cast<int>(meshlet_count))
+        ClusterGeometryData &clusters = out.clusters;
+        if (!clusters.metas.Resize(static_cast<int>(meshlet_count))
+            || !clusters.descriptors.Resize(static_cast<int>(meshlet_count))
+            || !clusters.bounds.Resize(static_cast<int>(meshlet_count))
+            || !clusters.groups.Resize(static_cast<int>(meshlet_count))
+            || !clusters.members.Resize(static_cast<int>(meshlet_count))
+            || !clusters.leaf_ids.Resize(static_cast<int>(meshlet_count))
             || !out.vertices.Resize(static_cast<int>(vertex_total))
             || !out.triangles.Resize(static_cast<int>(triangle_count)))
         {
@@ -95,13 +101,25 @@ namespace hgl::scene
                 return false;
             }
 
+            const uint32_t cluster_index = static_cast<uint32_t>(meshlet_index);
+
+            // 运行时内置几何直接产出叶前置的 GPU-Native 叶 DAG：
+            // 每个 meshlet 自成一个 terminal group，偏移为几何内 0 基局部偏移。
+            ssbo::ClusterMetaRow &meta = clusters.metas[static_cast<int>(meshlet_index)];
+            meta.owner_group = cluster_index;
+            meta.refined_group = ssbo::kClusterGroupNone;
+            ssbo::SetClusterDepthFlags(meta, 0u, ssbo::kClusterFlagLeaf);
+            meta.reserved = 0u;
+
             ssbo::MeshletDescriptorRow &descriptor =
-                out.descriptors[static_cast<int>(meshlet_index)];
+                clusters.descriptors[static_cast<int>(meshlet_index)];
             descriptor.vertex_offset = source.vertex_offset;
             descriptor.triangle_offset = source.triangle_offset / 3;
-            descriptor.bounds_index = static_cast<uint32_t>(meshlet_index);
+            descriptor.bounds_index = cluster_index;
             descriptor.packed_counts =
                 (source.vertex_count & 0xFFu) | ((source.triangle_count & 0xFFu) << 8);
+            ssbo::SetMeshletGeometryFormat(
+                descriptor, hgl::shader::contract::MeshletGeometryFormat::Standard);
 
             const meshopt_Bounds source_bounds = meshopt_computeMeshletBounds(
                 meshlet_vertices.GetData() + source.vertex_offset,
@@ -111,7 +129,7 @@ namespace hgl::scene
                 vertex_count,
                 sizeof(float) * 3);
 
-            ssbo::MeshletBoundsRow &bounds = out.bounds[static_cast<int>(meshlet_index)];
+            ssbo::MeshletBoundsRow &bounds = clusters.bounds[static_cast<int>(meshlet_index)];
             bounds.center_radius =
                 hgl::math::Vector4f(source_bounds.center[0],
                                     source_bounds.center[1],
@@ -125,7 +143,19 @@ namespace hgl::scene
                 | (uint32_t(static_cast<uint8_t>(source_bounds.cone_axis_s8[1])) << 8)
                 | (uint32_t(static_cast<uint8_t>(source_bounds.cone_axis_s8[2])) << 16)
                 | (uint32_t(static_cast<uint8_t>(source_bounds.cone_cutoff_s8)) << 24);
+
+            ssbo::ClusterGroupRow &group = clusters.groups[static_cast<int>(meshlet_index)];
+            group.center_radius = bounds.center_radius;
+            group.error_ext = hgl::math::Vector4f(FLT_MAX, 0.0f, 0.0f, 0.0f);
+            group.depth = 0;
+            group.member_first = cluster_index;
+            group.member_count = 1u;
+            group.flags = ssbo::kClusterGroupFlagTerminal;
+
+            clusters.members[static_cast<int>(meshlet_index)].cluster_index = cluster_index;
+            clusters.leaf_ids[static_cast<int>(meshlet_index)].cluster_index = cluster_index;
         }
+        clusters.max_depth = 0u;
 
         for (size_t i = 0; i < vertex_total; ++i)
         {

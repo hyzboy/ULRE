@@ -524,6 +524,7 @@ WorkItem 一律由 `BuildClusterWorkItem` 依 `Geometry::GetCluster*Offset()`（
 * `VKGeometry` 上传 7 段后回收 `vertices`/`triangles` 与旧独立数组 CPU 副本，`clusters` 元数据仍可供 CPU 参考路径读取。
 * 加载器只接受当前 Geometry v4；旧 v1/v2/v3 文件拒绝并需用新版 GLTFConvert 重新转换。
 * 同步与异步路径共享同一快速安全门；全量对拍/排序只作为显式诊断或离线门禁。
+* **内置/程序化几何**：`GeometryCreater` 调用 `BuildMeshletGeometryData` 时不再写旧独立 `descriptors/bounds`，而是产出同一 v4 行布局的叶 DAG（`cluster_count = group_count = member_total = leaf_count = meshlet 数`，每个 meshlet 一个 depth=0 的 terminal group，`refined_group = kClusterGroupNone`，`vertex/triangle/bounds` 均为几何内 0 基局部偏移），经同一 `SetMeshletData` → `RegisterMeshDrawParams` 7 池上传与相对寻址绘制。
 
 ### 4.2g C3-4：工作项生成核与逐实例 LocalToWorld（2026-12-03，W5 判据真源）
 

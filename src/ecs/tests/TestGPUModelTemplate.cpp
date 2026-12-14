@@ -20,6 +20,7 @@
  *   展开侧的 `组基址 + part.bucket_slot` 与"代理球更小不得误剔除"）用源码契约钉住。
  */
 
+#include <cfloat>
 #include <hgl/scene/ssbo/InstanceCustomData.h>
 #include <hgl/scene/ssbo/MeshletRows.h>
 #include <hgl/scene/ssbo/MeshletWorkItem.h>
@@ -360,16 +361,42 @@ namespace
 
         MeshletGeometryData data;
         if (!BuildMeshletGeometryData(positions, 4, indices, 6, data)
-            || data.descriptors.GetCount() != 1
-            || data.bounds.GetCount() != 1
+            || !data.HasClusterDag()
+            || data.clusters.descriptors.GetCount() != 1
+            || data.clusters.bounds.GetCount() != 1
+            || data.clusters.metas.GetCount() != 1
+            || data.clusters.groups.GetCount() != 1
+            || data.clusters.members.GetCount() != 1
+            || data.clusters.leaf_ids.GetCount() != 1
             || data.vertices.GetCount() != 4
             || data.triangles.GetCount() != 2)
             return false;
 
-        const ssbo::MeshletDescriptorRow &descriptor = data.descriptors[0];
+        const ssbo::ClusterMetaRow &meta = data.clusters.metas[0];
+        if (meta.owner_group != 0u
+            || meta.refined_group != ssbo::kClusterGroupNone
+            || ssbo::GetClusterDepth(meta) != 0u
+            || ssbo::GetClusterFlags(meta) != ssbo::kClusterFlagLeaf
+            || meta.reserved != 0u
+            || data.clusters.members[0].cluster_index != 0u
+            || data.clusters.leaf_ids[0].cluster_index != 0u
+            || data.clusters.max_depth != 0u)
+            return false;
+
+        const ssbo::ClusterGroupRow &group = data.clusters.groups[0];
+        if (group.depth != 0
+            || group.member_first != 0u
+            || group.member_count != 1u
+            || group.flags != ssbo::kClusterGroupFlagTerminal
+            || group.error_ext.x != FLT_MAX)
+            return false;
+
+        const ssbo::MeshletDescriptorRow &descriptor = data.clusters.descriptors[0];
         if ((descriptor.packed_counts & 0xFFu) != 4u
             || ((descriptor.packed_counts >> 8) & 0xFFu) != 2u
             || descriptor.bounds_index != 0u
+            || descriptor.vertex_offset != 0u
+            || descriptor.triangle_offset != 0u
             || ssbo::GetMeshletGeometryFormat(descriptor)
                 != hgl::shader::contract::MeshletGeometryFormat::Standard)
             return false;
@@ -393,9 +420,10 @@ namespace
                 return false;
         }
 
-        const auto &bounds = data.bounds[0];
+        const auto &bounds = data.clusters.bounds[0];
         return bounds.center_radius.w >= 0.0f
-            && bounds.cone_axis_cutoff_packed != 0u;
+            && bounds.cone_axis_cutoff_packed != 0u
+            && group.center_radius.w == bounds.center_radius.w;
     }
 
     bool TestMeshletInvalidIndices()
@@ -416,6 +444,8 @@ namespace
 
                 indices[slot] = invalid;
                 if (BuildMeshletGeometryData(positions, 3, indices, 3, data)
+                    || data.HasClusterDag()
+                    || data.clusters.descriptors.GetCount() != 0 || data.clusters.bounds.GetCount() != 0
                     || data.descriptors.GetCount() != 0 || data.bounds.GetCount() != 0
                     || data.vertices.GetCount() != 0 || data.triangles.GetCount() != 0)
                     return false;
