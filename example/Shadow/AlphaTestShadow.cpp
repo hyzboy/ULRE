@@ -416,7 +416,7 @@ private:
         }
 
         // 另存原始 10-bit 打包数据和解码后的 RGB8 可视化副本。
-        const VulkanFormat *vf = GetVulkanFormat(info.format);
+        const Format *vf = GetVulkanFormat(info.format);
         const char *fmt_tag = vf ? vf->name : "unknown";
 
         const AnsiString raw_name = MakeDumpName(filename, w, h, fmt_tag, "raw");

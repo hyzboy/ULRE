@@ -56,7 +56,7 @@ namespace hgl::app
     {
         static int APP_FRAMEWORK_COUNT = 0;
 
-        vk::VulkanInstance *CreateVulkanInstance(const U8String &app_name)
+        vk::Instance *CreateVulkanInstance(const U8String &app_name)
         {
             vk::CreateInstanceLayerInfo cili;
 
@@ -112,7 +112,7 @@ namespace hgl::app
         {
             // B-2（R2-F）：最后一个宿主收尾时全量扫描活动设备。本宿主的设备若未达终态，
             // 上面已按自己的报告记过一次；这里补的是「别的宿主建的、没人仲裁的」设备。
-            vk::VulkanDevice::ReportUnclosedLiveDevices("AppFramework last host");
+            vk::Device::ReportUnclosedLiveDevices("AppFramework last host");
 
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
             // 先摘后端再关插件（原 on_close 钩子的时序等价）：
@@ -234,7 +234,7 @@ namespace hgl::app
 
             // 预检门只证明 CPU 访问者已排空：它不是终态，也不代表设备已静默。
             if (gate_report.status != vk::DeviceCloseStatus::GatePrepared)
-                return retain_and_report(gate_report, "VulkanDevice.PrepareCloseGate");
+                return retain_and_report(gate_report, "Device.PrepareCloseGate");
             report.use_index_gate_drained = gate_report.use_index_gate_drained;
         }
 
@@ -247,15 +247,15 @@ namespace hgl::app
         {
             report.stage = vk::DeviceCloseStage::StopAdmissions;
             if (!device->CloseStopAdmissions(report))
-                return retain_and_report(report, "VulkanDevice.StopAdmissions");
+                return retain_and_report(report, "Device.StopAdmissions");
 
             report.stage = vk::DeviceCloseStage::ResolveRecorded;
             if (!device->CloseResolveRecorded(report))
-                return retain_and_report(report, "VulkanDevice.ResolveRecorded");
+                return retain_and_report(report, "Device.ResolveRecorded");
 
             report.stage = vk::DeviceCloseStage::DrainSubmitted;
             if (!device->CloseDrainSubmitted(policy, report))
-                return retain_and_report(report, "VulkanDevice.DrainSubmitted");
+                return retain_and_report(report, "Device.DrainSubmitted");
 
             report.stage = vk::DeviceCloseStage::Quiesce;
             if (!device->CloseQuiesce(report))
@@ -265,17 +265,17 @@ namespace hgl::app
                     report.device_lost = device->IsDeviceLost();
                     report.status = report.device_lost ? vk::DeviceCloseStatus::DeviceLostLeaked
                                                       : vk::DeviceCloseStatus::Error;
-                    return retain_and_report(report, "VulkanDevice.Quiesce");
+                    return retain_and_report(report, "Device.Quiesce");
                 }
                 if (!device->IsDeviceLost())
-                    return retain_and_report(report, "VulkanDevice.Quiesce");
+                    return retain_and_report(report, "Device.Quiesce");
 
                 // DEVICE_LOST is owned by the device state machine. It must
                 // still drain CPU submitters, retire contributor resources,
                 // seal management access, and only then destroy dependencies.
                 const vk::DeviceCloseReport lost_report = device->Close(policy);
                 if (!lost_report.IsTerminalSuccess())
-                    return retain_and_report(lost_report, "VulkanDevice.DeviceLostFinalize");
+                    return retain_and_report(lost_report, "Device.DeviceLostFinalize");
 
                 report = lost_report;
             }
@@ -320,7 +320,7 @@ namespace hgl::app
             const vk::DeviceCloseReport sealed = device->SealRetirementAccess(policy);
 
             if (!sealed.use_index_retirement_closed)
-                return retain_and_report(sealed, "VulkanDevice.SealRetirementAccess");
+                return retain_and_report(sealed, "Device.SealRetirementAccess");
         }
 
         // ── 阶段 DestroyDependents：拆除宿主拥有的对象，不再依赖成员析构顺序。
@@ -359,13 +359,13 @@ namespace hgl::app
         {
             const vk::DeviceCloseReport device_report = device->Close(policy);
             if (!device_report.IsTerminalSuccess())
-                return retain_and_report(device_report, "VulkanDevice");
+                return retain_and_report(device_report, "Device");
 
             refused_admissions = device->GetRefusedAdmissionCount();
             device_report_holder = device_report;
             device_arbitrated = true;
 
-            GLogDebug("Step 7: Deleting VulkanDevice (will check for leaks)");
+            GLogDebug("Step 7: Deleting Device (will check for leaks)");
             SAFE_CLEAR(device);
             GLogDebug("Step 7 complete");
         }
@@ -544,7 +544,7 @@ namespace hgl::app
             return false;
 
         // Create Vulkan device
-        vk::VulkanHardwareRequirement vh_req;
+        vk::HardwareRequirement vh_req;
 
         device = vk::CreateRenderDevice(inst, win, &vh_req);
         if (!device)

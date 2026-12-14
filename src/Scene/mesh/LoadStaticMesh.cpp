@@ -54,7 +54,7 @@ std::vector<std::string> ParseNameTable(const void *raw, uint32_t bytes);
 
 static bool TryLoadModel(
     hgl::io::minipack::MiniPackMemory *mpm,
-    vk::VulkanDevice             *device,
+    vk::Device             *device,
     GeometryAssetRegistry    *geo_registry,
     const GeometryVertexFormat &geometry_vertex_format,
     const OSString           &pack_path,
@@ -501,7 +501,7 @@ void ComposeNodeMatrices(std::vector<StaticMeshNode> &nodes)
 /// 解析一个**已打开**的 minipack（内存映射或字节视图）。
 /// @note 本函数在返回前 `delete mpm`（接管所有权），调用方不得再使用该指针。
 static bool BuildModelFromMiniPack(
-    vk::VulkanDevice                     *device,
+    vk::Device                     *device,
     GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
     const ::hgl::mtl::MaterialRecipe        *recipe,
@@ -586,7 +586,7 @@ static bool BuildModelFromMiniPack(
 }
 
 bool LoadModelAsPrimitiveAssets(
-    vk::VulkanDevice                     *device,
+    vk::Device                     *device,
     GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
     const ::hgl::mtl::MaterialRecipe        *recipe,
@@ -623,7 +623,7 @@ bool LoadModelAsPrimitiveAssets(
 }
 
 bool LoadModelFromMemory(
-    vk::VulkanDevice                     *device,
+    vk::Device                     *device,
     GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
     const ::hgl::mtl::MaterialRecipe        *recipe,
@@ -653,7 +653,7 @@ bool LoadModelFromMemory(
 }
 
 bool LoadModelFromStream(
-    vk::VulkanDevice                     *device,
+    vk::Device                     *device,
     GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
     const ::hgl::mtl::MaterialRecipe        *recipe,

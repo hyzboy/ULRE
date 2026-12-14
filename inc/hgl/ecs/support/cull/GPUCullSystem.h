@@ -135,9 +135,9 @@ namespace hgl::ecs
 
 
         // 获取输出 buffer（供 MaterialBatch 使用）
-        vk::DeviceBuffer* GetVisibleIndicesBuffer() const { return visible_indices_buffer_; }
+        vk::Buffer* GetVisibleIndicesBuffer() const { return visible_indices_buffer_; }
         vk::IndirectMeshTaskBuffer* GetIndirectCommandsBuffer() const { return indirect_commands_buffer_; }
-        vk::DeviceBuffer* GetDrawCountBuffer() const { return draw_count_buffer_; }
+        vk::Buffer* GetDrawCountBuffer() const { return draw_count_buffer_; }
 
         BufferHandle GetVisibleIndicesHandle() const { return visible_indices_handle_; }
 
@@ -148,9 +148,9 @@ namespace hgl::ecs
         { return draw_count_addr_ + static_cast<uint64_t>(stream) * sizeof(uint32_t); }
 
         // 形态 B（T3f-2）gather 输出四表（icb 复用上面的 indirect_commands_buffer_）
-        vk::DeviceBuffer* GetL2WOutBuffer() const { return l2w_out_buffer_; }
-        vk::DeviceBuffer* GetCmdsOutBuffer() const { return cmds_out_buffer_; }
-        vk::DeviceBuffer* GetMtlOutBuffer() const { return mtl_out_buffer_; }
+        vk::Buffer* GetL2WOutBuffer() const { return l2w_out_buffer_; }
+        vk::Buffer* GetCmdsOutBuffer() const { return cmds_out_buffer_; }
+        vk::Buffer* GetMtlOutBuffer() const { return mtl_out_buffer_; }
 
         // ── T3i（③ 多批）：台架/对拍用只读视图 ────────────────────────────────
         // 本帧接管批数（0 = 无接管批 ⇒ cull 只为对拍出计数）。分区在 guard 装配、
@@ -296,7 +296,7 @@ namespace hgl::ecs
 
         /// 每桶计数缓冲（含末位 overflow 槽）：T5 起**不再当绘制 countBuffer**（绘制条数 =
         /// 桶数，CPU 已知），只作台架逐桶对拍与 overflow 硬判据用。
-        vk::DeviceBuffer *GetBatchCounterBuffer() const { return batch_counter_buffer_; }
+        vk::Buffer *GetBatchCounterBuffer() const { return batch_counter_buffer_; }
         /// 桶 b 的计数在缓冲内的字节偏移（当前帧槽 × pass 块 + 桶号）
         uint32_t GetBatchCounterByteOffset(uint32_t pass_index, uint32_t batch_index) const;
         /// overflow 计数（末位槽）的字节偏移
@@ -373,14 +373,14 @@ namespace hgl::ecs
         void ResetModelGroupBucketSlots(uint32_t pass_index) { model_group_routes.ResetPassGroupRoutes(pass_index); }
 
         /// T6.3：实例自定义数据输出缓冲及 GPU 基址（容量 = kCullOutputRows，16 B/行）
-        vk::DeviceBuffer *GetCustomDataOutBuffer() const { return custom_data_out_buffer_; }
+        vk::Buffer *GetCustomDataOutBuffer() const { return custom_data_out_buffer_; }
         uint64_t GetCustomDataOutAddress() const { return custom_data_out_addr_; }
-        vk::DeviceBuffer *GetMeshletWorkItemBuffer() const { return meshlet_work_item_buffer_; }
+        vk::Buffer *GetMeshletWorkItemBuffer() const { return meshlet_work_item_buffer_; }
         uint64_t GetMeshletWorkItemAddress() const { return meshlet_work_item_addr_; }
         uint64_t GetMeshletWorkItemCountAddress() const { return meshlet_work_item_count_addr_; }
-        vk::DeviceBuffer *GetLateMeshletWorkItemBuffer() const { return late_meshlet_work_item_buffer_; }
-        vk::DeviceBuffer *GetLateMeshletWorkItemCountBuffer() const { return late_meshlet_work_item_count_buffer_; }
-        vk::DeviceBuffer *GetCullDiagnosticBuffer() const { return cull_diagnostic_buffer_; }
+        vk::Buffer *GetLateMeshletWorkItemBuffer() const { return late_meshlet_work_item_buffer_; }
+        vk::Buffer *GetLateMeshletWorkItemCountBuffer() const { return late_meshlet_work_item_count_buffer_; }
+        vk::Buffer *GetCullDiagnosticBuffer() const { return cull_diagnostic_buffer_; }
         uint64_t GetCullDiagnosticAddress() const;
         uint32_t GetCullDiagnosticRecordCapacity() const;
         uint64_t GetCullDiagnosticCaptureResourceId() const
@@ -528,7 +528,7 @@ namespace hgl::ecs
         /// S3：把 cull 的每个 buffer 清理区间按与录制路径相同的公式声明到影子规划器。
         bool DeclareCullBufferRanges(FramePassScheduler &scheduler,
                                      CullPhaseMode phase_mode);
-        bool RecordHZBReduction(vk::VulkanCmdBuffer *cmd,
+        bool RecordHZBReduction(vk::CommandBuffer *cmd,
                                 vk::Texture2D *depth_tex,
                                 bool transition_depth_layout);
 
@@ -567,12 +567,12 @@ namespace hgl::ecs
         /// 句柄未创建时由 `RecordComputeUse` 静默跳过（可选缓冲不该在接线处漏判空）。
         /// 经 `GetWorldAddresses...` 裸设备地址访问的帧表不是 `BufferHandle`，
         /// 其生命周期由 `GPUResources` / `GlobalSSBOBufferRegistry` 自行管理，此处不登记。
-        void RecordCullDispatchUses(vk::VulkanCmdBuffer *cmd);
+        void RecordCullDispatchUses(vk::CommandBuffer *cmd);
         void AbortBatchTagWrite();
 
     private:
         ECSContext* context_ = nullptr;
-        vk::VulkanDevice* device_ = nullptr;
+        vk::Device* device_ = nullptr;
         scene::BufferManager* buffer_manager_ = nullptr;
         bool initialized_ = false;
         bool shutdown_resources_pending_ = false;
@@ -586,21 +586,21 @@ namespace hgl::ecs
         PipelineHandle hzb_compute_pipeline_handle_;
 
         // 输出 buffer
-        vk::DeviceBuffer *visible_indices_buffer_ = nullptr;
+        vk::Buffer *visible_indices_buffer_ = nullptr;
         vk::IndirectMeshTaskBuffer *indirect_commands_buffer_ = nullptr;  // 改为 vk::IndirectMeshTaskBuffer
-        vk::DeviceBuffer *draw_count_buffer_ = nullptr;
+        vk::Buffer *draw_count_buffer_ = nullptr;
 
         // ── T3i：批标签 / 分区 / 计数（按帧槽分份；CPU 只写当前份）──
-        vk::DeviceBuffer *batch_tag_buffer_ = nullptr;      // kSlots × kMaxVisibleEntities × u32
-        vk::DeviceBuffer *batch_info_buffer_ = nullptr;     // kSlots × kMaxBatches × 8 B
-        vk::DeviceBuffer *batch_counter_buffer_ = nullptr;  // kSlots × output streams × kBatchBlockStride × u32
+        vk::Buffer *batch_tag_buffer_ = nullptr;      // kSlots × kMaxVisibleEntities × u32
+        vk::Buffer *batch_info_buffer_ = nullptr;     // kSlots × kMaxBatches × 8 B
+        vk::Buffer *batch_counter_buffer_ = nullptr;  // kSlots × output streams × kBatchBlockStride × u32
         uint64_t batch_tag_addr_ = 0;
         uint64_t batch_info_addr_ = 0;
         uint64_t batch_counter_addr_ = 0;
 
         // ── T3.1：GPU 模型展开竞技场（按帧槽分份；内容由本系统在 Update 期写当前槽）──
         //   `l2w_base_row` 逐帧变 ⇒ 必须按槽分份（单份会被下一帧覆写在途矩阵段指针）。
-        vk::DeviceBuffer *expansion_arena_buffer_ = nullptr;  // kSlots × kExpansionSlotBytes
+        vk::Buffer *expansion_arena_buffer_ = nullptr;  // kSlots × kExpansionSlotBytes
         uint64_t expansion_arena_addr_ = 0;
         bool     model_expansion_enabled_ = true;                ///< 展开分支使能（写 arena.flags）
 
@@ -626,23 +626,23 @@ namespace hgl::ecs
         mutable bool readback_guard_warned_ = false;   ///< 自守卫的一次性告警（每实例，非进程级）
 
         // 形态 B（T3f-2）gather 输出（容量 = kMaxVisibleEntities；被接管批直接指向它们）
-        vk::DeviceBuffer *l2w_out_buffer_ = nullptr;
-        vk::DeviceBuffer *cmds_out_buffer_ = nullptr;
-        vk::DeviceBuffer *mtl_out_buffer_ = nullptr;
-        vk::DeviceBuffer *custom_data_out_buffer_ = nullptr;
-        vk::DeviceBuffer *meshlet_work_item_buffer_ = nullptr;
+        vk::Buffer *l2w_out_buffer_ = nullptr;
+        vk::Buffer *cmds_out_buffer_ = nullptr;
+        vk::Buffer *mtl_out_buffer_ = nullptr;
+        vk::Buffer *custom_data_out_buffer_ = nullptr;
+        vk::Buffer *meshlet_work_item_buffer_ = nullptr;
         uint64_t meshlet_work_item_addr_ = 0;
-        vk::DeviceBuffer *meshlet_work_item_count_buffer_ = nullptr;
+        vk::Buffer *meshlet_work_item_count_buffer_ = nullptr;
         uint64_t meshlet_work_item_count_addr_ = 0;
-        vk::DeviceBuffer *late_meshlet_work_item_buffer_ = nullptr;
+        vk::Buffer *late_meshlet_work_item_buffer_ = nullptr;
         uint64_t late_meshlet_work_item_addr_ = 0;
-        vk::DeviceBuffer *late_meshlet_work_item_count_buffer_ = nullptr;
+        vk::Buffer *late_meshlet_work_item_count_buffer_ = nullptr;
         uint64_t late_meshlet_work_item_count_addr_ = 0;
-        vk::DeviceBuffer *cull_diagnostic_buffer_ = nullptr;
+        vk::Buffer *cull_diagnostic_buffer_ = nullptr;
         uint64_t cull_diagnostic_addr_ = 0;
         uint64_t cull_diagnostic_capture_id_ = 0;
         uint64_t cull_diagnostic_capture_serial_ = 0;
-        vk::DeviceBuffer *hzb_depth_buffer_ = nullptr;
+        vk::Buffer *hzb_depth_buffer_ = nullptr;
         vk::Texture2D *scheduled_hzb_depth_ = nullptr;
         uint64_t hzb_depth_addr_ = 0;
         uint32_t hzb_width_ = 0;
@@ -663,9 +663,9 @@ namespace hgl::ecs
         bool custom_data_out_seeded_ = false;
 
         // ── 派发资源（T3g：生命周期一次化，修每帧 new 队列/命令缓冲的泄漏）──
-        // 队列一份：fence 环深度 = 帧槽数（DeviceQueue::Submit 自动轮转 fence）；
+        // 队列一份：fence 环深度 = 帧槽数（Queue::Submit 自动轮转 fence）；
         // 与绘制共用 attr->graphics_queue；共享输出的重用和消费还必须通过 GPU 内存屏障排序。
-        vk::DeviceQueue *cull_queue_ = nullptr;
+        vk::Queue *cull_queue_ = nullptr;
         // 命令缓冲环：槽号 = frame_index % HGL_FRAME_SLOT_TOTAL。重录前等待该 cmd
         // 上次提交对应的 fence 槽；帧槽与 fence 槽独立记账，避免跳过派发时错配。
         vk::ComputeCmdBuffer *cull_cmds_[HGL_FRAME_SLOT_TOTAL] = {};
@@ -710,7 +710,7 @@ namespace hgl::ecs
         uint64_t custom_data_out_capture_serial_ = 0;
         /// 展开段矩阵表的真身（`pc_root.addr_l2w`）：`mats[late_l2w_base_row + row]`。
         /// 该段若未写，矩阵为全零 ⇒ 几何塌到原点、剔除测试全部静默放行。
-        vk::DeviceBuffer *l2w_data_buffer_ = nullptr;
+        vk::Buffer *l2w_data_buffer_ = nullptr;
         uint64_t l2w_data_capture_id_ = 0;
         uint64_t l2w_data_capture_serial_ = 0;
         /// 两阶段（scheduled）剔除路径不经旧的 `cull_queue_->Submit` 汇总点，
@@ -768,7 +768,7 @@ namespace hgl::ecs
         bool reported_unsynced_map_    = false;
 
         // ── 句柄登记（rh4-dc-cull：身份 + 生命周期门控）──────────────────
-        // 与上方 vk::DeviceBuffer* 一一对应；Shutdown 走 ReleaseDeviceBuffer。
+        // 与上方 vk::Buffer* 一一对应；Shutdown 走 ReleaseDeviceBuffer。
         BufferHandle visible_indices_handle_;
         BufferHandle indirect_commands_handle_;
         BufferHandle draw_count_handle_;

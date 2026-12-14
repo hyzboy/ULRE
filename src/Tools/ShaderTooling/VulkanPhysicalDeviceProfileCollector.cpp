@@ -76,7 +76,7 @@ namespace
         }
     }
 
-    static const char *CapabilityTier(const vk::VulkanPhyDevice &pd)
+    static const char *CapabilityTier(const vk::PhysicalDevice &pd)
     {
         const auto &limits = pd.GetLimits();
 
@@ -99,7 +99,7 @@ namespace
         return "low";
     }
 
-    static void WriteQueueFamilies(std::ostream &out, const vk::VulkanPhyDevice &pd)
+    static void WriteQueueFamilies(std::ostream &out, const vk::PhysicalDevice &pd)
     {
         const auto &families = pd.GetQueueFamilyProperties();
 
@@ -125,7 +125,7 @@ int main(int argc, char **argv)
     (void)argc;
     (void)argv;
 
-    vk::VulkanInstance *instance = nullptr;
+    vk::Instance *instance = nullptr;
     {
         StdoutSilencer silencer;
 
@@ -158,7 +158,7 @@ int main(int argc, char **argv)
 
     for (int i = 0; i < device_count; ++i)
     {
-        const vk::VulkanPhyDevice *pd = devices[i];
+        const vk::PhysicalDevice *pd = devices[i];
         if (!pd)
             continue;
 

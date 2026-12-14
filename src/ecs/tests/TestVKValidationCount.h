@@ -8,7 +8,7 @@
  * `CreateInstance(app_name, VKDebugOut*, cili)` 的第二参，把验证层错误
  * 变成可断言的数值：测试收尾断言 `TotalErrors() == 0`。
  *
- * 所有权：`VulkanInstance` 接管并随实例销毁（`SAFE_CLEAR(debug_out)`）。
+ * 所有权：`Instance` 接管并随实例销毁（`SAFE_CLEAR(debug_out)`）。
  * 注意 `CreateInstance` 在 `vkCreateInstance` 失败时**不接管**入参，
  * 调用方须自行释放。
  *

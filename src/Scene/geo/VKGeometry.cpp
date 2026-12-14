@@ -860,7 +860,7 @@ void Geometry::RollbackMeshDrawParamsRegistration(GlobalSSBOBufferRegistry *pool
     // 状态保持 Unpublished：本次注册从未发布成功，不留「有行号但 GPU 读不到」的第三种情形。
 }
 
-bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::VulkanDevice *dev)
+bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device *dev)
 {
     if (!pool || !dev || !geometry_data)
         return false;

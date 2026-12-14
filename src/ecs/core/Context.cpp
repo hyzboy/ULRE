@@ -121,7 +121,7 @@ namespace hgl
             }
         }
 
-        bool ECSContext::Initialize(hgl::vk::VulkanDevice* device, hgl::vk::IRenderTarget* target)
+        bool ECSContext::Initialize(hgl::vk::Device* device, hgl::vk::IRenderTarget* target)
         {
             // W3 合并：原 InitializeGraphics 的 GPU 绑定 + 原 Initialize 的系统初始化
             if (!device || !target)
@@ -358,7 +358,7 @@ namespace hgl
                     // fail-closed（可重试 Blocked）。
                     //
                     // 收敛路径由所有者负责：宿主/设备所有者先关闭设备提交准入并建立
-                    // 静默（`AppFramework::Close` 或 `vk::VulkanDevice::Close`），设备随后在
+                    // 静默（`AppFramework::Close` 或 `vk::Device::Close`），设备随后在
                     // RetireResources 阶段反调 `ContributorRetireResources`，本世界届时
                     // 正常退休；直接关闭本世界则须等设备关闭开始之后再重试。
                     report.status   = vk::DeviceCloseStatus::Blocked;

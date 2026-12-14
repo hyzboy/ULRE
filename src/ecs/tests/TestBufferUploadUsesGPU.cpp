@@ -140,11 +140,11 @@ namespace
     struct Fixture
     {
         Window         *win    = nullptr;
-        VulkanInstance *inst   = nullptr;
-        VulkanDevice   *device = nullptr;
+        Instance *inst   = nullptr;
+        Device   *device = nullptr;
 
         // 仅用于「把 IBO 内容搬出来核对」的观测通道，不参与被测上传路径。
-        DeviceQueue     *obs_queue = nullptr;
+        Queue     *obs_queue = nullptr;
         RenderCmdBuffer *obs_cmd   = nullptr;
 
         bool Setup()
@@ -312,7 +312,7 @@ namespace
         }
     };
 
-    bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -327,7 +327,7 @@ namespace
     }
 
     /// 把 host-visible 目标映射出来逐字比对。
-    bool VerifyContents(DeviceBuffer &dst, const uint32_t *expect, const char *tag)
+    bool VerifyContents(Buffer &dst, const uint32_t *expect, const char *tag)
     {
         DeviceMemory *mem    = dst.GetMemory();
         uint32_t     *mapped = mem ? static_cast<uint32_t *>(mem->Map(0, kBytes)) : nullptr;
@@ -364,13 +364,13 @@ namespace
 
         RoundBuffers res(deferred);
 
-        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *staging = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder(tag), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
         if (!Check(staging != nullptr, "staging 源缓冲必须创建成功"))
             return false;
 
-        DeviceBuffer *target = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *target = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadUsesTarget"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
         if (!Check(target != nullptr, "目标缓冲必须创建成功"))
@@ -445,10 +445,10 @@ namespace
 
         RoundBuffers res(deferred);
 
-        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *staging = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadUsesImmSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
-        DeviceBuffer *target = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *target = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadUsesImmDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
         if (!Check(staging != nullptr && target != nullptr, "Immediate 轮两块缓冲必须创建成功"))
@@ -496,7 +496,7 @@ namespace
         Check(ibo->GetContentSource().NextVersion() == 1,
               "尚无内容时下一个版本必须是 1（0 永远不是合法版本）");
 
-        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *staging = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadUsesIboSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
         if (!Check(staging != nullptr, "IBO 轮的 staging 必须创建成功"))
@@ -517,8 +517,8 @@ namespace
               "登记的目标身份必须就是这块 IBO");
         Check(c.completion_reported, "IBO 上传必须回报完成");
 
-        // 观测通道：IBO → host-visible，走生产 DeviceQueue 提交并证明完成。
-        DeviceBuffer *readback = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        // 观测通道：IBO → host-visible，走生产 Queue 提交并证明完成。
+        Buffer *readback = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadUsesIboRead"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
         if (!Check(readback != nullptr, "IBO 读回缓冲必须创建成功"))
@@ -562,10 +562,10 @@ namespace
 
         RoundBuffers res(deferred);
 
-        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *staging = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadUsesNsSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
-        DeviceBuffer *target = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *target = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadUsesNsDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
         if (!Check(staging != nullptr && target != nullptr, "未提交轮两块缓冲必须创建成功"))
@@ -621,10 +621,10 @@ namespace
 
         RoundBuffers res(deferred);
 
-        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *staging = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadUsesUnkSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
-        DeviceBuffer *target = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *target = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadUsesUnkDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
         if (!Check(staging != nullptr && target != nullptr, "不可判定轮两块缓冲必须创建成功"))
@@ -686,7 +686,7 @@ namespace
         SubmissionFaults::Clear();
 
         // 证据链已断 ⇒ 后续上传必须诚实终态失败，而不是无证据继续或无限重试。
-        DeviceBuffer *staging2 = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *staging2 = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadUsesUnkSrc2"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
         if (Check(staging2 != nullptr, "隔离后的第二个 staging 必须创建成功"))
@@ -709,7 +709,7 @@ namespace
         return true;
     }
     /**
-     * 直接注册为托管载荷的 DeviceBuffer：它自己的 Write/Map/Flush 就是写入权威。
+     * 直接注册为托管载荷的 Buffer：它自己的 Write/Map/Flush 就是写入权威。
      * 写入成功之后镜像必须失效，否则无损卸载会恢复旧字节。
      *
      * 缓冲刻意不含 `STORAGE_BUFFER` 能力位：带该位的载荷可能被着色器写，
@@ -720,7 +720,7 @@ namespace
         uint32_t pattern[kIndexCount];
         FillPattern(pattern, 1234u);
 
-        DeviceBuffer *buf = f.device->CreateBuffer(
+        Buffer *buf = f.device->CreateBuffer(
             ObjectNameBuilder("ContentAuthority"),
             VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible);
@@ -733,7 +733,7 @@ namespace
         Check(buf->CaptureContent(pattern, kBytes, v1), "必须能捕获初始内容");
         Check(buf->GetContentSource().HasLatestContent(), "捕获后必须报告有最新内容");
 
-        Check(buf->Write(pattern, kBytes), "DeviceBuffer::Write 必须经真实写入路径成功");
+        Check(buf->Write(pattern, kBytes), "Buffer::Write 必须经真实写入路径成功");
         Check(!buf->GetContentSource().HasLatestContent(),
               "写入成功后镜像必须失效（不得恢复旧字节）");
 
@@ -779,7 +779,7 @@ namespace
         uint32_t pattern[kIndexCount];
         FillPattern(pattern, 777u);
 
-        DeviceBuffer *ssbo = f.device->CreateBuffer(
+        Buffer *ssbo = f.device->CreateBuffer(
             ObjectNameBuilder("ContentGateShaderWritable"),
             VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
             kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible);
@@ -849,10 +849,10 @@ namespace
 
         RoundBuffers res(deferred);
 
-        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *staging = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("ContentFailSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             kBytes, kBytes, new_pattern, BufferAllocPolicy::CPUVisible)));
-        DeviceBuffer *target = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *target = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("ContentFailDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             kBytes, kBytes, old_pattern, BufferAllocPolicy::CPUVisible)));
 
@@ -915,10 +915,10 @@ namespace
 
         RoundBuffers res(deferred);
 
-        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *staging = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("ContentOkSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             kBytes, kBytes, new_pattern, BufferAllocPolicy::CPUVisible)));
-        DeviceBuffer *target = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *target = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("ContentOkDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             kBytes, kBytes, old_pattern, BufferAllocPolicy::CPUVisible)));
 
@@ -1015,7 +1015,7 @@ namespace
 
         RoundBuffers res(deferred);
 
-        DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *staging = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadSharedSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
         if (!Check(staging != nullptr, "共享 staging 必须创建成功"))
@@ -1025,13 +1025,13 @@ namespace
         // vkCmdCopyBuffer 的偏移/长度必须 4 字节对齐，不能简单三等分。
         const VkDeviceSize part = kBytes / 4u;
 
-        DeviceBuffer *targets[kN] = {};
+        Buffer *targets[kN] = {};
 
         bool created = true;
 
         for (int i = 0; i < kN; ++i)
         {
-            targets[i] = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            targets[i] = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
                 ObjectNameBuilder("UploadSharedDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                 part, part, nullptr, BufferAllocPolicy::Readback)));
 
@@ -1124,10 +1124,10 @@ namespace
 
             RoundBuffers res(deferred);
 
-            DeviceBuffer *staging = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            Buffer *staging = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
                 ObjectNameBuilder("UploadAbandonSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                 kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
-            DeviceBuffer *target = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+            Buffer *target = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
                 ObjectNameBuilder("UploadAbandonDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                 kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
 
@@ -1179,10 +1179,10 @@ namespace
         DeferredBuffers deferred;
         RoundBuffers    res(deferred);
 
-        DeviceBuffer *src = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *src = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadLateSrc"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
-        DeviceBuffer *dst = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *dst = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadLateDst"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
         if (!Check(src != nullptr && dst != nullptr, "迟到回报轮两块缓冲必须创建成功"))
@@ -1267,16 +1267,16 @@ namespace
 
         RoundBuffers res(deferred);
 
-        DeviceBuffer *staging_a = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *staging_a = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadSyncSrcA"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
-        DeviceBuffer *target_a = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *target_a = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadSyncDstA"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
-        DeviceBuffer *staging_b = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *staging_b = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadSyncSrcB"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
-        DeviceBuffer *target_b = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *target_b = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadSyncDstB"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
 
@@ -1351,16 +1351,16 @@ namespace
 
         RoundBuffers res(deferred);
 
-        DeviceBuffer *staging_a = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *staging_a = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadScopeSrcA"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
-        DeviceBuffer *target_a = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *target_a = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadScopeDstA"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
-        DeviceBuffer *staging_b = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *staging_b = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadScopeSrcB"), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             kBytes, kBytes, pattern, BufferAllocPolicy::CPUVisible)));
-        DeviceBuffer *target_b = static_cast<DeviceBuffer *>(res.Own(f.device->CreateBuffer(
+        Buffer *target_b = static_cast<Buffer *>(res.Own(f.device->CreateBuffer(
             ObjectNameBuilder("UploadScopeDstB"), VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             kBytes, kBytes, nullptr, BufferAllocPolicy::Readback)));
 
@@ -1466,7 +1466,7 @@ int main()
         Check(reuse_ok, "同一命令缓冲连续 6 轮上传必须全部闭环（超过提交槽上限）");
 
         Check(RunDeviceBufferWriteAuthority(f),
-              "DeviceBuffer 写入/映射/MarkDirty 必须让内容镜像失效");
+              "Buffer 写入/映射/MarkDirty 必须让内容镜像失效");
         Check(RunShaderWritableContentGate(f),
               "着色器可写缓冲必须被能力门禁拒绝无损声明");
         Check(RunFailedUploadContentAuthority(f, upload, deferred),

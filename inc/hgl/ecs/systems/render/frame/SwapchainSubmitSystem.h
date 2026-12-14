@@ -22,7 +22,7 @@ namespace hgl::ecs
      *
      * R3-B：`LastSubmitResult()` 给出同一事实的结构化版本（status/token/reason/identity）。
      * R3-D：交换链路径已接线 `vk::IRenderTarget::SubmitDetailed`，因此这里承载的是
-     * `DeviceQueue::SubmitDetailed` 的确定性结果（含 reason），不再由适配层推导；
+     * `Queue::SubmitDetailed` 的确定性结果（含 reason），不再由适配层推导；
      * `WasSuccessful()` = `IsSubmitted() && LastPresentOk()`，与历史 bool 语义一致。
      */
     class SwapchainSubmitSystem : public RenderSystem

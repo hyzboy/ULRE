@@ -75,9 +75,9 @@ namespace
     struct Fixture
     {
         Window *        win    = nullptr;
-        VulkanInstance *inst   = nullptr;
-        VulkanDevice *  device = nullptr;
-        DeviceQueue *   queue  = nullptr;
+        Instance *inst   = nullptr;
+        Device *  device = nullptr;
+        Queue *   queue  = nullptr;
         RenderCmdBuffer*cmd    = nullptr;
 
         static constexpr uint32_t kFenceCount = 4;

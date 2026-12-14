@@ -11,7 +11,7 @@
 
 namespace hgl::ecs
 {
-    MaterialBatch::MaterialBatch(const ShaderProgramPipelineKey& k, vk::VulkanDevice* dev, scene::BufferManager* bm)
+    MaterialBatch::MaterialBatch(const ShaderProgramPipelineKey& k, vk::Device* dev, scene::BufferManager* bm)
         : key(k)
         , pipeline_config(k.pipeline_config)
         , depth_prepass_role(k.depth_prepass_role)

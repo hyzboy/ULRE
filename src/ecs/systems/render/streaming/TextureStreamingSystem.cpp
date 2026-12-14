@@ -138,8 +138,8 @@ namespace hgl::ecs
         // ── Direct-to-Staging 登记表：请求编号 -> 发起时预分配的映射 staging 缓冲 ──
         // IO 线程只负责往 Map 指针写字节；缓冲的最终去向(转交上传/作废回收)永远发生在
         // Pump 线程的回调里，所以这里和三个回调一样无需加锁。
-        UnorderedMap<uint64, vk::DeviceBuffer *> direct_buffers;
-        ValueArray<vk::DeviceBuffer *>           direct_all;   ///< 未取走的缓冲(供析构兜底遍历)
+        UnorderedMap<uint64, vk::Buffer *> direct_buffers;
+        ValueArray<vk::Buffer *>           direct_all;   ///< 未取走的缓冲(供析构兜底遍历)
         uint64 direct_bytes = 0;                                  ///< 在途直写 staging 总字节，预算门控用
 
     public:
@@ -156,7 +156,7 @@ namespace hgl::ecs
             GLogError(u8"[TextureStreaming] %d in-flight staging buffer(s) reclaimed at handler teardown",
                       direct_all.GetCount());
 
-            vk::DeviceBuffer **bufs = direct_all.GetData();
+            vk::Buffer **bufs = direct_all.GetData();
 
             for (int i = 0; i < direct_all.GetCount(); ++i)
             {
@@ -173,7 +173,7 @@ namespace hgl::ecs
         uint64 GetPendingDirectBytes()const{return direct_bytes;}
 
         /** @brief CN: 记下"编号 id 的请求要把字节写进 buf"。 EN: Record that request `id` writes bytes into `buf`. */
-        void RegisterDirectBuffer(uint64 id, vk::DeviceBuffer *buf, uint64 bytes)
+        void RegisterDirectBuffer(uint64 id, vk::Buffer *buf, uint64 bytes)
         {
             direct_buffers.Add(id, buf);
             direct_all.Add(buf);
@@ -181,20 +181,20 @@ namespace hgl::ecs
         }
 
         /** @brief CN: 取走(并注销)编号对应的 staging；不是直写请求就返回 nullptr。 EN: Take (and unregister) the staging for `id`; nullptr if not a direct request. */
-        vk::DeviceBuffer *TakeDirectBuffer(uint64 id)
+        vk::Buffer *TakeDirectBuffer(uint64 id)
         {
-            vk::DeviceBuffer **p = direct_buffers.GetValuePointer(id);
+            vk::Buffer **p = direct_buffers.GetValuePointer(id);
 
             if (!p)
                 return nullptr;
 
-            const vk::DeviceBuffer *found = *p;
+            const vk::Buffer *found = *p;
 
             direct_buffers.DeleteByKey(id);
-            direct_all.Remove(const_cast<vk::DeviceBuffer*>(found));
+            direct_all.Remove(const_cast<vk::Buffer*>(found));
             direct_bytes -= found->GetSize();
 
-            return const_cast<vk::DeviceBuffer*>(found);
+            return const_cast<vk::Buffer*>(found);
         }
 
         void OnFileLoaded(const FileLoadTicket &ticket, LoadedFile *file) override;
@@ -207,7 +207,7 @@ namespace hgl::ecs
         if (owner)
             owner->ForgetRequest(ticket.id);
 
-        vk::DeviceBuffer *staging = TakeDirectBuffer(ticket.id);
+        vk::Buffer *staging = TakeDirectBuffer(ticket.id);
 
         // T3c：按 request_id 反查句柄，指针只在本次回调内借用。
         const hgl::TextureHandle handle = (owner && file)
@@ -264,7 +264,7 @@ namespace hgl::ecs
         if (owner)
             owner->ForgetRequest(ticket.id);
 
-        if (vk::DeviceBuffer *staging = TakeDirectBuffer(ticket.id))
+        if (vk::Buffer *staging = TakeDirectBuffer(ticket.id))
         {
             // IO 线程只写了(或没写完)字节，映射始终由发起方在这里关闭
             staging->Unmap();
@@ -303,7 +303,7 @@ namespace hgl::ecs
         if (owner)
             owner->ForgetRequest(ticket.id);
 
-        if (vk::DeviceBuffer *staging = TakeDirectBuffer(ticket.id))
+        if (vk::Buffer *staging = TakeDirectBuffer(ticket.id))
         {
             staging->Unmap();
             hgl::vk::BufferLifecycleAccess::Destroy(staging);
@@ -571,7 +571,7 @@ namespace hgl::ecs
             // 优先 Direct-to-Staging：先分配一副映射 staging，让 IO 线程把字节直接写进去，
             // 主线程之后只解析 32B 头并把缓冲挂进上传任务，全程零 CPU 拷贝。
             // 文件解析不到物理路径、预算不够或缓冲创建失败时，自动退回经典 Submit 路径。
-            vk::DeviceBuffer *staging = nullptr;
+            vk::Buffer *staging = nullptr;
             void *map_ptr = nullptr;
             uint64 payload = 0;
 

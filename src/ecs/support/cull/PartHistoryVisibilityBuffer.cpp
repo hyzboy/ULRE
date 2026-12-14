@@ -87,7 +87,7 @@ namespace hgl::ecs
         valid = false;
     }
 
-    bool PartHistoryVisibilityBuffer::Initialize(vk::VulkanDevice *device,
+    bool PartHistoryVisibilityBuffer::Initialize(vk::Device *device,
                                                  scene::BufferManager *buffer_manager,
                                                  const uint32_t entity_capacity,
                                                  const uint32_t part_row_capacity)

@@ -209,7 +209,7 @@ namespace
         }
     };
 
-    /// 无设备查询源：四个访问器与 DeviceQueue 的同名方法一一对应。
+    /// 无设备查询源：四个访问器与 Queue 的同名方法一一对应。
     class BenchSource final : public ISubmissionQuerySource
     {
     public:

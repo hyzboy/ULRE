@@ -64,10 +64,10 @@ namespace hgl::ecs
         template<typename RowType>
         bool BuildWorldRowTable(const char *tag, const char *name_suffix, VkDeviceSize bytes,
                                 hgl::scene::GraphicsContext *gc,
-                                hgl::vk::VulkanDevice *gpu_device,
+                                hgl::vk::Device *gpu_device,
                                 const char *world_name,
                                 vk::BufferUpdateClass update_class,
-                                vk::DeviceBuffer *&out_buffer,
+                                vk::Buffer *&out_buffer,
                                 vk::StructView<RowType> *&out_view,
                                 uint64_t &out_addr)
         {

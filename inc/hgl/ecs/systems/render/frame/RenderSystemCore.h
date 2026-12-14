@@ -47,7 +47,7 @@ class RenderSystemCore
 
 private:
     ECSContext* world;
-    hgl::vk::VulkanDevice* gpu_device;
+    hgl::vk::Device* gpu_device;
     hgl::vk::IRenderTarget* render_target;
 
     // 帧同步由渲染目标自身持有（SwapchainRenderTarget 的 sync_slots /

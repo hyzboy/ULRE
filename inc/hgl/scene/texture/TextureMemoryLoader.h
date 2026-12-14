@@ -97,7 +97,7 @@ namespace hgl::scene
     uint64 CreateTexture2DFromStagingAsync(TextureManager *tm,
                                            const void *bytes,
                                            int64 size,
-                                           vk::DeviceBuffer *staging,
+                                           vk::Buffer *staging,
                                            bool auto_mipmaps,
                                            UploadPriority priority,
                                            uint32 bindless_handle,

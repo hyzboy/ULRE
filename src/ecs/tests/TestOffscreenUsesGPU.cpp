@@ -3,9 +3,9 @@
 // 被测实现：`vk::RenderTargetData::TxConvergeUseSet`（槽复用与 Clear 两条路径），
 //           以及它在 `BeginRender` / `Clear` 中的接线（跑生产同一份代码）。
 //
-// 背景（本节点修复的真实缺口）：离屏提交经 `DeviceQueue::SubmitDetailed` 会把命令单元的
+// 背景（本节点修复的真实缺口）：离屏提交经 `Queue::SubmitDetailed` 会把命令单元的
 // 用途集合自动绑定到真实提交凭据（UseSetSubmitGroup::Commit），但**完成之后没有任何人
-// 回报**。于是同一帧槽第二次 `BeginRender` 时，`VulkanCmdBuffer::Begin()` 里的
+// 回报**。于是同一帧槽第二次 `BeginRender` 时，`CommandBuffer::Begin()` 里的
 // `ConfirmReset("cmd-begin")` 因「在飞未证明」被拒 ⇒ 集合停在 Submitted、不再 Open/
 // BeginRecording ⇒ 新一轮 `RecordResourceUse` 全部 not-recording 被拒。生产后果：
 // rh6-shadow 的阴影登记从同一槽位第二轮起静默失效（dirty-rect 多 strip、跨帧复用都命中）。
@@ -102,8 +102,8 @@ namespace
     struct DeviceProbe
     {
         Window *win = nullptr;
-        VulkanInstance *inst = nullptr;
-        VulkanDevice *device = nullptr;
+        Instance *inst = nullptr;
+        Device *device = nullptr;
         vk_validation_test::ValidationCountOut *validation = nullptr;
         uint32_t validation_errors = 0;
 
@@ -158,7 +158,7 @@ namespace
         }
     };
 
-    bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::vk::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -175,7 +175,7 @@ namespace
     /// 一轮真实离屏帧：BeginRender → 登记附件写用途 → EndRender → 提交 → 等完成。
     /// **刻意不做 ReportCompletion / ConfirmUseReset**：那正是生产路径的形态，
     /// 收敛必须由 RenderTargetData 自己在槽复用/关闭时完成。
-    bool RunUnreportedRound(IRenderTarget *rt, DeviceQueue &queue, GpuSubmissionToken &token)
+    bool RunUnreportedRound(IRenderTarget *rt, hgl::vk::Queue &queue, GpuSubmissionToken &token)
     {
         RenderCmdBuffer *cmd = rt->BeginRender();
         if (!Check(cmd != nullptr, "OS-1 离屏目标必须可 BeginRender"))
@@ -208,7 +208,7 @@ namespace
     }
 
     // ── OS-1：多轮无手动收敛，槽位必然复用 ────────────────────────────────────
-    bool PhaseSlotReuse(IRenderTarget *rt, DeviceQueue &queue)
+    bool PhaseSlotReuse(IRenderTarget *rt, hgl::vk::Queue &queue)
     {
         // 轮数远超帧槽数（离屏帧槽 <= 4），保证每个槽都被复用到；同时用命令缓冲指针
         // 识别「真的复用了同一槽」，避免把结论建立在假设的槽数上。
@@ -269,7 +269,7 @@ namespace
     }
 
     // ── OS-3：同一凭据的重复回报必须幂等（收敛实现依赖这条口径）─────────────────
-    bool PhaseIdempotent(IRenderTarget *rt, DeviceQueue &queue)
+    bool PhaseIdempotent(IRenderTarget *rt, hgl::vk::Queue &queue)
     {
         GpuSubmissionToken token;
         if (!RunUnreportedRound(rt, queue, token))
@@ -316,7 +316,7 @@ namespace
     }
 
     // ── OS-4：未知凭据 / 零队列身份必须 fail-closed，且不释放任何用途 ───────────
-    bool PhaseUnknown(VulkanDevice *device, IRenderTarget *rt, uint64_t queue_id)
+    bool PhaseUnknown(Device *device, IRenderTarget *rt, uint64_t queue_id)
     {
         RenderCmdBuffer *cmd = device->CreateRenderCommandBuffer(ObjectNameBuilder("OffscreenUnknownCmd"));
         if (!Check(cmd != nullptr, "OS-4 必须能创建独立命令缓冲"))
@@ -412,7 +412,7 @@ int main()
                    "离屏颜色+深度目标必须创建成功且两类附件齐备"))
             break;
 
-        DeviceQueue *queue = rt->GetQueue();
+        hgl::vk::Queue *queue = rt->GetQueue();
         if (!Check(queue != nullptr, "离屏目标必须自带提交队列"))
             break;
 

@@ -41,7 +41,7 @@ namespace
     using hgl::scene::GeometryVertexFormat;
 
     static_assert(
-        !std::is_constructible_v<VertexDataManager, hgl::vk::VulkanDevice *, const GeometryVertexFormat &>,
+        !std::is_constructible_v<VertexDataManager, hgl::vk::Device *, const GeometryVertexFormat &>,
         "共享顶点池必须由 GeometryManager::CreateVertexDataManager 创建");
 
     static_assert(
@@ -60,14 +60,14 @@ namespace
     // ── B-1：受管缓冲的物理销毁权只在 BufferManager 句柄入口 ─────────────
     static_assert(!std::is_destructible_v<hgl::vk::BufferOwner>,
                   "BufferOwner 只能经 BufferManager 句柄退休销毁");
-    static_assert(!std::is_destructible_v<hgl::vk::DeviceBuffer>,
-                  "DeviceBuffer 只能经 BufferManager 句柄退休销毁");
+    static_assert(!std::is_destructible_v<hgl::vk::Buffer>,
+                  "Buffer 只能经 BufferManager 句柄退休销毁");
     static_assert(!std::is_destructible_v<hgl::vk::IndexBuffer>,
                   "IndexBuffer 只能经 ReleaseIBO / ReleaseByHandle 销毁");
     static_assert(!std::is_destructible_v<hgl::vk::VertexAttribBuffer>,
                   "VertexAttribBuffer 只能经 ReleaseVAB / ReleaseByHandle 销毁");
-    static_assert(!std::is_destructible_v<hgl::vk::IGPUBuffer>,
-                  "IGPUBuffer 视图只能由缓冲所有权一侧销毁");
+    static_assert(!std::is_destructible_v<hgl::vk::GPUBuffer>,
+                  "GPUBuffer 视图只能由缓冲所有权一侧销毁");
     static_assert(!std::is_destructible_v<hgl::vk::StagedBuffer>,
                   "StagedBuffer 只能由引擎内部访问器销毁");
     static_assert(!std::is_destructible_v<hgl::vk::ReBarBuffer>,

@@ -4,9 +4,9 @@
 // src/GUI 已在 src/CMakeLists.txt 中被注释掉（#add_subdirectory(GUI)），
 // 本文件长期未参与构建，已与当前引擎 API 脱节。已知问题（不止一处）：
 //
-//   1. CreateRT() 调用 device->CreateRT()，该方法在 VulkanDevice 上并不存在。
+//   1. CreateRT() 调用 device->CreateRT()，该方法在 Device 上并不存在。
 //      离屏 RT 现在的标准入口是 RenderTargetManager::Create(desc)，但
-//      ThemeEngine 只持有 VulkanDevice，拿不到 GraphicsContext，
+//      ThemeEngine 只持有 Device，拿不到 GraphicsContext，
 //      启用 GUI 前必须先给 ThemeEngine 注入 GraphicsContext。
 //   2. Resize() 中 `if(!old_rt)` 后却解引用 old_rt —— 条件写反（应为 if(old_rt)），
 //      是空指针解引用。
@@ -36,9 +36,9 @@ namespace hgl
             ThemeEngine *default_theme_engine=nullptr;
         }//namespace
 
-        ThemeEngine *CreateDefaultThemeEngine(vk::VulkanDevice *dev);
+        ThemeEngine *CreateDefaultThemeEngine(vk::Device *dev);
 
-        ThemeEngine *GetDefaultThemeEngine(vk::VulkanDevice *dev)
+        ThemeEngine *GetDefaultThemeEngine(vk::Device *dev)
         {
             if(!default_theme_engine)
                 default_theme_engine=CreateDefaultThemeEngine(dev);
@@ -46,7 +46,7 @@ namespace hgl
             return default_theme_engine;
         }
 
-        ThemeEngine *CreateThemeEngine(vk::VulkanDevice *dev)
+        ThemeEngine *CreateThemeEngine(vk::Device *dev)
         {
             return GetDefaultThemeEngine();
         }

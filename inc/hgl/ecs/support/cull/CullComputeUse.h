@@ -30,7 +30,7 @@ namespace hgl::scene
  *     ⇒ `Invalid`，reason=`compute-use-buffer-borrow-failed`；
  *   * 命令单元不在 `Recording` 态 ⇒ `Rejected`，reason 是**当前状态名**
  *     （`ResourceUseSetStateName`），调用方据此判断该走丢弃/关闭协议；
- *   * 其余交 `vk::VulkanCmdBuffer::RecordDispatchUse` → `vk::ResourceUseSet::AddUse`：
+ *   * 其余交 `vk::CommandBuffer::RecordDispatchUse` → `vk::ResourceUseSet::AddUse`：
  *     同键去重由集合负责：读用途共享，重复读返回 `Already`（`read-reused`）并递增
  *     复用计数；写用途独占，同键再登记（读或写）在预检阶段返回 `Rejected`
  *     （`dependency-cycle-or-conflict`），既有写槽不变——写独占已覆盖同资源的读保活。
@@ -42,12 +42,12 @@ namespace hgl::scene
 namespace hgl::ecs
 {
     /// 直接面向 owner 的重载（测试与已持有 owner 的调用方使用）。
-    vk::FrameDiag RecordComputeUse(vk::VulkanCmdBuffer *cmd,
+    vk::FrameDiag RecordComputeUse(vk::CommandBuffer *cmd,
                                       const vk::BufferOwner *owner,
                                       vk::ResourceUsage usage);
 
     /// 消费方主用入口：句柄 → BufferManager 解析 → 登记用途。
-    vk::FrameDiag RecordComputeUse(vk::VulkanCmdBuffer *cmd,
+    vk::FrameDiag RecordComputeUse(vk::CommandBuffer *cmd,
                                       scene::BufferManager *buffer_manager,
                                       const BufferHandle &handle,
                                       vk::ResourceUsage usage);
@@ -65,7 +65,7 @@ namespace hgl::ecs
      *   * 不在 `Recording` ⇒ `Rejected`，reason 为当前状态名；
      *   * 其余交 `RecordDispatchUse`（同键读共享、重复读返回 `Already`）。
      */
-    vk::FrameDiag RecordComputeTextureUse(vk::VulkanCmdBuffer *cmd,
+    vk::FrameDiag RecordComputeTextureUse(vk::CommandBuffer *cmd,
                                              vk::Texture2D *texture,
                                              vk::ResourceUsage usage);
 
@@ -100,8 +100,8 @@ namespace hgl::ecs
      *
      * 不做什么：不 `WaitIdle`、不销毁命令缓冲、不代替调用方决定是否重录该槽位。
      */
-    vk::FrameDiag SettleComputeSubmission(vk::VulkanCmdBuffer *cmd,
-                                             vk::DeviceQueue *queue,
+    vk::FrameDiag SettleComputeSubmission(vk::CommandBuffer *cmd,
+                                             vk::Queue *queue,
                                              vk::GpuSubmissionToken &token,
                                              bool wait_for_completion);
 }//namespace hgl::ecs

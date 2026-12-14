@@ -73,7 +73,7 @@ namespace hgl::ecs
         uint32_t     prepared_frame_    = UINT32_MAX;
 
         // ------- GPU resources (created in Initialize()) -------
-        vk::VulkanDevice*    device_         = nullptr;
+        vk::Device*    device_         = nullptr;
         vk::ShaderProgram*        material_       = nullptr;
         vk::Pipeline*        pipeline_       = nullptr;
         vk::RenderPass*      pipeline_render_pass_ = nullptr;
@@ -100,7 +100,7 @@ namespace hgl::ecs
             scene::GeometryDataBuffer* data_buffer = nullptr;
             scene::GeometryDrawRange*  draw_range  = nullptr;
             vk::ShaderProgram* material  = nullptr;   ///<SSBO 绑定用材质（LineRenderPipeline 设置）
-            vk::DeviceBuffer* mesh_draw_params = nullptr;  ///<mesh per-draw 参数表（row 0——单 draw 非实例化）
+            vk::Buffer* mesh_draw_params = nullptr;  ///<mesh per-draw 参数表（row 0——单 draw 非实例化）
 
             vk::TypedArrayView3f  va_pos;       ///< maps to vk::StagedBuffer for positions
             vk::TypedArrayView1u8 va_color;     ///< maps to vk::StagedBuffer for color indices
@@ -118,7 +118,7 @@ namespace hgl::ecs
             int FlushRetired(uint64_t proven_completed, bool proof_all);
 
             bool EnsureCapacity(uint32_t needed,
-                                vk::VulkanDevice*     dev,
+                                vk::Device*     dev,
                                 scene::BufferManager*    bm,
                                 uint32_t                 frame_serial,
                                 uint32_t                 frame_slot,
@@ -141,7 +141,7 @@ namespace hgl::ecs
         LineCollectStats stats_;
         uint32_t total_line_count_ = 0;
         TransformAssignmentBuffer* bound_transform_buffer_ = nullptr;
-        vk::DeviceBuffer* bound_transform_data_buffer_ = nullptr;
+        vk::Buffer* bound_transform_data_buffer_ = nullptr;
 
     public:
         static const AnsiString kName;  ///< "Line"

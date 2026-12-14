@@ -174,15 +174,15 @@ namespace hgl::ecs
         /// Begin/End 与屏障由调用方负责，提交必须通过 StreamSubmit。
         /// §83.4：cmd 为引擎 compute 命令缓冲；本槽候选表 Read / 发射表 Write /
         /// 计数表 Write 一并登记进其用途集，提交后保活到完成证据到达。
-        bool StreamRecord(uint32_t slot, vk::VulkanCmdBuffer *cmd);
+        bool StreamRecord(uint32_t slot, vk::CommandBuffer *cmd);
 
         /// Submit exactly the command buffer recorded for this slot, binding real queue evidence.
         /// §83.4：走 wrapper SubmitDetailed 绑定用途集并取 token，返回四态 vk::SubmitResult。
         /// Submitted 才推进到 Submitted 态；Failed/Unknown（可能已下发）冻结槽（Submitted
         /// 态但 token 无效，Cancel/Prepare/Retire 全拒），绝不按未提交回滚；NotSubmitted
         /// 保持 Recording 供调用方安全 Cancel。
-        vk::SubmitResult StreamSubmit(uint32_t slot, vk::DeviceQueue &queue,
-                                         vk::VulkanCmdBuffer *cmd,
+        vk::SubmitResult StreamSubmit(uint32_t slot, vk::Queue &queue,
+                                         vk::CommandBuffer *cmd,
                                          const vk::SemaphoreSubmit *waits, uint32_t wait_count,
                                          const vk::SemaphoreSubmit *signals, uint32_t signal_count);
 
@@ -190,7 +190,7 @@ namespace hgl::ecs
         bool StreamCancel(uint32_t slot);
 
         /// Retire a submitted slot only with the original live queue and its completed fence.
-        bool StreamTryRetire(uint32_t slot, vk::DeviceQueue &queue);
+        bool StreamTryRetire(uint32_t slot, vk::Queue &queue);
 
         /// Recover a queue retained by StreamRun after a failed fence wait; timeout must be finite.
         bool StreamWaitOwned(uint32_t slot, uint64_t timeout_ns);
@@ -228,25 +228,25 @@ namespace hgl::ecs
     private:
         struct PendingRun
         {
-            vk::DeviceQueue *queue = nullptr;
-            vk::DeviceBuffer *candidate = nullptr;
-            vk::DeviceBuffer *emitted = nullptr;
-            vk::DeviceBuffer *count = nullptr;
+            vk::Queue *queue = nullptr;
+            vk::Buffer *candidate = nullptr;
+            vk::Buffer *emitted = nullptr;
+            vk::Buffer *count = nullptr;
             BufferHandle candidate_handle;
             BufferHandle emitted_handle;
             BufferHandle count_handle;
             // §83.4：引擎 compute 命令缓冲（自带用途集）。等待失败时由本结构持有所有权，
             // 直到 RunWaitPending 证明完成并 reset 后才释放，绝不在飞销毁。
-            vk::VulkanCmdBuffer *cmd = nullptr;
+            vk::CommandBuffer *cmd = nullptr;
         };
 
         /// 一个帧槽的常驻缓冲（宿主指针，本类持有所有权；分配量只增不减）
         struct StreamSlot
         {
             enum class State : uint8_t { Idle, Prepared, Recording, Submitted, Complete };
-            vk::DeviceBuffer *candidate = nullptr;
-            vk::DeviceBuffer *emitted = nullptr;
-            vk::DeviceBuffer *count = nullptr;
+            vk::Buffer *candidate = nullptr;
+            vk::Buffer *emitted = nullptr;
+            vk::Buffer *count = nullptr;
             BufferHandle candidate_handle;
             BufferHandle emitted_handle;
             BufferHandle count_handle;
@@ -259,13 +259,13 @@ namespace hgl::ecs
             bool prepared = false;
             State state = State::Idle;
             // §83.4：本槽当前录制到的引擎 compute 命令缓冲（非 owning，外部 CB 也走这里）。
-            vk::VulkanCmdBuffer *recorded_cmd = nullptr;
+            vk::CommandBuffer *recorded_cmd = nullptr;
             // StreamRun 自建 CB 的所有权落点：等待失败保留路径与成功后都由槽持有，
             // ReleaseSlot / StreamWaitOwned 负责释放；外部（example）CB 此字段恒空。
-            vk::VulkanCmdBuffer *owned_cmd = nullptr;
+            vk::CommandBuffer *owned_cmd = nullptr;
             /// C4-A：提交瞬间生成的不可变凭据；退役只认它，不再重新采样队列状态。
             vk::GpuSubmissionToken token;
-            vk::DeviceQueue *owned_queue = nullptr;
+            vk::Queue *owned_queue = nullptr;
         };
 
         bool PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInput &in, bool prefill_sentinel);
@@ -273,7 +273,7 @@ namespace hgl::ecs
 
         /// §4.2h：单派 x 维边界检查。`limit` 取不到（0）时**按不通过处理**——
         /// 宁可拒绝提交，也不能派一个可能被设备静默截断的 dispatch。
-        static bool CheckDispatchBound(vk::VulkanDevice *device, uint32_t group_count_x,
+        static bool CheckDispatchBound(vk::Device *device, uint32_t group_count_x,
                                        const char *&why);
 
     private:

@@ -28,7 +28,7 @@ namespace hgl::scene{
 
 namespace
 {
-    VkSwapchainKHR CreateVulkanSwapChain(const vk::VulkanDevAttr *dev_attr, const VkExtent2D &extent, VkSwapchainKHR old_swapchain = VK_NULL_HANDLE)
+    VkSwapchainKHR CreateVulkanSwapChain(const vk::DeviceAttribute *dev_attr, const VkExtent2D &extent, VkSwapchainKHR old_swapchain = VK_NULL_HANDLE)
     {
         uint32_t image_count;
 
@@ -136,7 +136,7 @@ bool SwapchainModule::CreateSwapchainFBO(vk::Swapchain *swapchain)
     swapchain->sc_image=new vk::SwapchainImage[swapchain->image_count]();
 
     AnsiString num_string;
-    vk::VulkanDevice *device=GetDevice();
+    vk::Device *device=GetDevice();
     auto *dev_attr=GetDevAttr();
     const VkImageUsageFlags color_usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
         |(dev_attr->surface->GetCapabilities().supportedUsageFlags
@@ -255,7 +255,7 @@ bool SwapchainModule::CreateSwapchainRenderTarget(const VkExtent2D &extent, vk::
     if(!swapchain)
         return(false);
 
-    vk::VulkanDevice *device=GetDevice();
+    vk::Device *device=GetDevice();
     const uint32_t count=swapchain->image_count;   // slot_count == image_count
 
     // 主帧的 per-frame 数据槽固定为 [0, HGL_FRAME_SLOT_MAIN)，离屏 RT 的槽带接在其上
@@ -406,7 +406,7 @@ void SwapchainModule::OnResize(const VkExtent2D &extent)
     vk::SwapchainRenderTarget *old_rt=sc_render_target;
     sc_render_target=nullptr;
 
-    vk::VulkanSurface *surface=GetSurface();
+    vk::Surface *surface=GetSurface();
     if(!surface)
     {
         sc_render_target=old_rt;

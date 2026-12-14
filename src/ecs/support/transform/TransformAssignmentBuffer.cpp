@@ -30,7 +30,7 @@ namespace hgl::ecs
         // （EnsureBudget 里的死分支）一并删除；随它走的 `LogDeviceBufferSnapshot` 也成了零调用者 ⇒ 同删。
         // 需要时按 GLogInfo 的"budget:"行/设备快照重建即可（本轮不加回）。
 
-        static bool WriteIdentityToL2WSlot0(vk::DeviceBuffer *buffer)
+        static bool WriteIdentityToL2WSlot0(vk::Buffer *buffer)
         {
             if (!buffer)
                 return false;
@@ -46,7 +46,7 @@ namespace hgl::ecs
             if (!gpu->Write(&identity, byte_offset, byte_size))
                 return false;
 
-            vk::IGPUBuffer::DirtyRange range{ byte_offset, byte_size };
+            vk::GPUBuffer::DirtyRange range{ byte_offset, byte_size };
             buffer->FlushRanges(&range, 1);
             return true;
         }
@@ -109,8 +109,8 @@ namespace hgl::ecs
             return result;
         }
 
-        static void RebuildTrackedDirtyRanges(vk::IGPUBuffer *gpu_buffer,
-                                              const std::vector<vk::IGPUBuffer::DirtyRange> &ranges)
+        static void RebuildTrackedDirtyRanges(vk::GPUBuffer *gpu_buffer,
+                                              const std::vector<vk::GPUBuffer::DirtyRange> &ranges)
         {
             if (!gpu_buffer || ranges.empty())
                 return;
@@ -258,7 +258,7 @@ namespace hgl::ecs
             return;
         }
 
-        std::vector<vk::IGPUBuffer::DirtyRange> flush_ranges;
+        std::vector<vk::GPUBuffer::DirtyRange> flush_ranges;
         flush_ranges.reserve(merged_ranges.size());
 
         for (const auto &range : merged_ranges)

@@ -8,7 +8,7 @@
 
 
 namespace hgl::scene{
-vk::DeviceBuffer *TextureManager::CreateTransferSourceBuffer(const VkDeviceSize size,const void *data,const std::source_location &loc)
+vk::Buffer *TextureManager::CreateTransferSourceBuffer(const VkDeviceSize size,const void *data,const std::source_location &loc)
 {
     if(size<=0||!GetDevice())
         return(nullptr);

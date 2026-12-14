@@ -106,7 +106,7 @@ namespace hgl::ecs::detail
         ///
         /// @param bm 非空时经 `BufferManager` 托管创建（VAB/IBO 有本体身份，可登记用途
         ///        与持有份额）；为空则退回 device 直连路径（无托管身份、不可声明覆盖）。
-        bool Create(vk::VulkanDevice *dev,
+        bool Create(vk::Device *dev,
                     scene::BufferManager *bm,
                     const scene::GeometryVertexFormat &format,
                     const AnsiString &name,
@@ -154,7 +154,7 @@ namespace hgl::ecs::detail
      * @brief 被替换下来的旧线段缓冲三元组 + 它的有界退休阈值。
      *
      * 为什么需要它（L3-line-watermark）：扩容替换旧缓冲原本要求
-     * `vk::VulkanDevice::WaitIdleResult()` 成功才允许销毁 —— 那是**设备级**停顿，
+     * `vk::Device::WaitIdleResult()` 成功才允许销毁 —— 那是**设备级**停顿，
      * 每涨一次容量就卡一次全设备。但扩容路径已经强制要求 `BufferManager`
      * （device 直连几何在 `EnsureCapacity` 里被拒绝），因此有资格做**有界退休**：
      * 旧三元组保持存活，等「已证明完成」水位越过阈值再释放。
@@ -191,12 +191,12 @@ namespace hgl::ecs::detail
     bool RecordGeometryReadUses(vk::RenderCmdBuffer *cmd, const scene::Geometry *geometry);
 
     /**
-     * @brief 在发绘制命令前登记一个自有 vk::DeviceBuffer 的 Read 用途。
+     * @brief 在发绘制命令前登记一个自有 vk::Buffer 的 Read 用途。
      *
      * 线条把 per-draw 参数表的设备地址写进 push constant（BDA），shader 会直接读取
      * 该缓冲；它不在几何 VAB 里，`RecordGeometryReadUses` 覆盖不到（L3-2a）。
      *
-     * @param identity 缓冲的本体身份（`vk::DeviceBuffer::GetResourceIdentity()`）
+     * @param identity 缓冲的本体身份（`vk::Buffer::GetResourceIdentity()`）
      * @param what     诊断标签（`"Line:mesh_draw_params"` 等）
      * @return false 表示身份不可用或登记被拒 —— 调用方必须放弃本次绘制。
      */

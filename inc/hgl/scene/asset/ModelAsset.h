@@ -320,7 +320,7 @@ namespace hgl::scene
     {
     private:
 
-        vk::VulkanDevice *   device           = nullptr;    ///<不拥有，可为空（只算计划不需要设备）
+        vk::Device *   device           = nullptr;    ///<不拥有，可为空（只算计划不需要设备）
 
         ValueArray<ModelAsset *> assets;                ///<句柄表（拥有）
 
@@ -351,12 +351,12 @@ namespace hgl::scene
     public:
 
         /// 绑定目标设备（设备起来之后才拿得到）；几何由 `GeometryAssetRegistry` 持有。
-        void SetTargets(vk::VulkanDevice *dev)
+        void SetTargets(vk::Device *dev)
         {
             device = dev;
         }
 
-        vk::VulkanDevice *   GetDevice         ()const { return device; }
+        vk::Device *   GetDevice         ()const { return device; }
 
     public:
 

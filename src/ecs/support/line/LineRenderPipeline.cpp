@@ -128,7 +128,7 @@ namespace hgl::ecs
 
     bool LineRenderPipeline::LineBuffer::EnsureCapacity(
         uint32_t needed,
-        vk::VulkanDevice*     dev,
+        vk::Device*     dev,
         scene::BufferManager*    bm,
         uint32_t                 frame_serial,
         uint32_t                 frame_slot,
@@ -554,7 +554,7 @@ namespace hgl::ecs
         // L3-line-watermark：本帧先尝试释放已到期的旧三元组（保序，只放行水位线已越过
         // 的条目）。无凭据（未知水位线）时一条都不放，与接线前同行为。
         {
-            vk::VulkanDevice *const flush_dev = device_;
+            vk::Device *const flush_dev = device_;
             const bool proof_all = flush_dev
                 && (flush_dev->IsQuiesceProven() || flush_dev->IsDeviceLost());
             const uint64_t proven = proof_all
@@ -956,7 +956,7 @@ namespace hgl::ecs
         // l2w 表地址（A3-2：LineQuad 每段 l2w.mats[transform_id] 直查——palette 材质
         // 走 transform_id 流，不经 l2w_index）。l2w 表 = SyncTransformBinding 缓存的
         // transform_data_buffer（地址稳定，与 BindTransform(material_) 同一 buffer）。
-        vk::IGPUBuffer *l2w_gpu = nullptr;
+        vk::GPUBuffer *l2w_gpu = nullptr;
         if (bound_transform_data_buffer_)
             l2w_gpu = bound_transform_data_buffer_->GetGPUBuffer();
 

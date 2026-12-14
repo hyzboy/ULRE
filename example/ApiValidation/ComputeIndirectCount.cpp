@@ -90,10 +90,10 @@ namespace
     // ECS 渲染阶段系统：在 RenderFrameSync 阶段为每个活动 MaterialBatch 挂载 GPU count_buffer
     class GPUIndirectCountHookSystem : public RenderSystem
     {
-        DeviceBuffer *count_buffer = nullptr;
+        Buffer *count_buffer = nullptr;
 
     public:
-        explicit GPUIndirectCountHookSystem(DeviceBuffer *cb)
+        explicit GPUIndirectCountHookSystem(Buffer *cb)
             : RenderSystem("GPUIndirectCountHookSystem")
             , count_buffer(cb)
         {
@@ -129,11 +129,11 @@ private:
     PrimitiveAsset             cube_asset{};
     scene::GlobalSSBOBinding mtl_data_ssbo_accessor{};
 
-    DeviceBuffer     *count_buffer = nullptr;          // 归 BufferManager 持有
+    Buffer     *count_buffer = nullptr;          // 归 BufferManager 持有
     BufferHandle      count_buffer_handle;
     ComputePipeline  *compute_pipeline = nullptr;
     hgl::AutoDelete<ComputeCmdBuffer> compute_cmd;
-    DeviceQueue      *compute_queue    = nullptr;
+    hgl::vk::Queue      *compute_queue    = nullptr;
 
     ulre_example::BoundedRun bounded_run_{"CIC"};
 
@@ -230,7 +230,7 @@ private:
         return true;
     }
 
-    bool CreateComputeResources(VulkanDevice *dev)
+    bool CreateComputeResources(Device *dev)
     {
         // 1. 创建 DrawCountBuffer（INDIRECT|STORAGE|TRANSFER_DST, CPUVisible）
         count_buffer = dev->CreateDrawCountBuffer("ComputeIndirectCount.CountBuffer", 1, BufferAllocPolicy::CPUVisible);
@@ -313,7 +313,7 @@ public:
         // 验证 Step 2 基础设施：drawIndirectCount 必须被驱动支持并由引擎启用
         if (!dev->SupportDrawIndirectCount())
         {
-            GLogError(u8"[ComputeIndirectCount] FATAL: VulkanDevice does not support DrawIndirectCount or cmd_draw_mesh_tasks_indirect_count is null!");
+            GLogError(u8"[ComputeIndirectCount] FATAL: Device does not support DrawIndirectCount or cmd_draw_mesh_tasks_indirect_count is null!");
             return false;
         }
 
@@ -335,7 +335,7 @@ public:
     void Tick(double delta_time) override
     {
         bounded_run_.TickFrame();
-        VulkanDevice *dev = GetDevice();
+        Device *dev = GetDevice();
         if (!dev)
             return;
 

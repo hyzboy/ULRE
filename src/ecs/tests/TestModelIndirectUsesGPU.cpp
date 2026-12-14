@@ -95,9 +95,9 @@ namespace
     struct Fixture
     {
         Window          *win    = nullptr;
-        VulkanInstance  *inst   = nullptr;
-        VulkanDevice    *device = nullptr;
-        DeviceQueue     *queue  = nullptr;
+        Instance  *inst   = nullptr;
+        Device    *device = nullptr;
+        Queue     *queue  = nullptr;
         RenderCmdBuffer *cmd    = nullptr;
 
         vk_validation_test::ValidationCountOut *validation = nullptr;
@@ -168,7 +168,7 @@ namespace
         }
     };
 
-    bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -218,7 +218,7 @@ namespace
                              0, 0, nullptr, 1, &barrier, 0, nullptr);
     }
 
-    DeviceBuffer *CreateDataBuffer(Fixture &f, const char *name)
+    Buffer *CreateDataBuffer(Fixture &f, const char *name)
     {
         return f.device->CreateBuffer(ObjectNameBuilder(name),
                                       VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
@@ -229,7 +229,7 @@ namespace
     }
 
     // ── MI-1 参数门与状态门（Begin 之前，集合非 Recording）────────────────────
-    void PhaseArgAndStateGate(Fixture &f, MaterialBatch &batch, DeviceBuffer *params)
+    void PhaseArgAndStateGate(Fixture &f, MaterialBatch &batch, Buffer *params)
     {
         ResourceUseSet &us = Uses(f);
         const ResourceUseSetState state = us.GetState();
@@ -273,7 +273,7 @@ namespace
 
     // ── MI-2 聚合登记、同键去重、未登记资源不命中──────────────────────────────
     void PhaseRegisterAndDedupe(Fixture &f, MaterialBatch &batch, TransformAssignmentBuffer &tab,
-                                DeviceBuffer *unregistered)
+                                Buffer *unregistered)
     {
         ResourceUseSet &us = Uses(f);
 
@@ -335,7 +335,7 @@ namespace
         Check(ResourceUsage::Read == fourth, "单缓冲入口登记的也是读依赖");
     }
 
-    void PhaseWriteCoverage(Fixture &f,MaterialBatch &batch,DeviceBuffer *other)
+    void PhaseWriteCoverage(Fixture &f,MaterialBatch &batch,Buffer *other)
     {
         if(!Check(f.cmd->Begin(),"write coverage begins a fresh command"))
             return;
@@ -381,7 +381,7 @@ namespace
     }
 
     // ── MI-3 缺省容忍：空数据指针跳过且不计失败────────────────────────────────
-    void PhasePartialBatch(Fixture &f, DeviceBuffer *params)
+    void PhasePartialBatch(Fixture &f, Buffer *params)
     {
         ResourceUseSet &us = Uses(f);
 
@@ -409,10 +409,10 @@ namespace
 
     // ── MI-4 一轮完整闭环：登记 → GPU 读写 → 提交绑定 → 完成证明 → 收敛 → 读回比对 ──
     bool PhaseSubmitAndConverge(Fixture &f, MaterialBatch &batch, TransformAssignmentBuffer &tab,
-                                DeviceBuffer *dst)
+                                Buffer *dst)
     {
         ResourceUseSet &us = Uses(f);
-        DeviceBuffer *params = batch.mesh_draw_params_buffer;
+        Buffer *params = batch.mesh_draw_params_buffer;
         const ResourceIdentity key = params->GetResourceIdentity();
 
         if (ResourceUseSetState::Recording != us.GetState())
@@ -527,10 +527,10 @@ namespace
 
     // ── MI-5 在飞未回报：旧用途保活、新登记被拒，补报后才收敛──────────────────
     void PhaseInFlightKeepsUses(Fixture &f, MaterialBatch &batch, TransformAssignmentBuffer &tab,
-                                DeviceBuffer *dst)
+                                Buffer *dst)
     {
         ResourceUseSet &us = Uses(f);
-        DeviceBuffer *params = batch.mesh_draw_params_buffer;
+        Buffer *params = batch.mesh_draw_params_buffer;
         const ResourceIdentity key = params->GetResourceIdentity();
 
         if (ResourceUseSetState::Recording != us.GetState())
@@ -610,7 +610,7 @@ namespace
 
         one->SetUseResubmittable(false);
         ResourceUseSet   &us     = one->GetUseSet();
-        DeviceBuffer     *params = batch.mesh_draw_params_buffer;
+        Buffer     *params = batch.mesh_draw_params_buffer;
         const ResourceIdentity key    = params->GetResourceIdentity();
         bool              ok     = false;
 
@@ -678,11 +678,11 @@ int main()
         return 77;   // 环境缺失：CTest SKIP，绝不计通过
     }
 
-    DeviceBuffer *params    = CreateDataBuffer(f, "ModelDrawParams");
-    DeviceBuffer *l2w_index = CreateDataBuffer(f, "ModelL2WIndex");
-    DeviceBuffer *data_rows = CreateDataBuffer(f, "ModelDataIndexRows");
-    DeviceBuffer *extra     = CreateDataBuffer(f, "ModelUnregistered");
-    DeviceBuffer *dst       = f.device->CreateBuffer(ObjectNameBuilder("ModelIndirectReadback"),
+    Buffer *params    = CreateDataBuffer(f, "ModelDrawParams");
+    Buffer *l2w_index = CreateDataBuffer(f, "ModelL2WIndex");
+    Buffer *data_rows = CreateDataBuffer(f, "ModelDataIndexRows");
+    Buffer *extra     = CreateDataBuffer(f, "ModelUnregistered");
+    Buffer *dst       = f.device->CreateBuffer(ObjectNameBuilder("ModelIndirectReadback"),
                                                      VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                                      kBytes, kBytes, nullptr,
                                                      BufferAllocPolicy::Readback);

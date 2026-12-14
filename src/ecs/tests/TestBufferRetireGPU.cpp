@@ -112,12 +112,12 @@ namespace
     struct Fixture
     {
         Window         *win    = nullptr;
-        VulkanInstance *inst   = nullptr;
-        VulkanDevice   *device = nullptr;
+        Instance *inst   = nullptr;
+        Device   *device = nullptr;
 
         // 观测通道：把 IBO 内容搬出来核对。命令缓冲每次现建现销，避免用途集合
         // 的提交槽上限影响多轮读回（观测通道不参与被测退休路径）。
-        DeviceQueue *obs_queue = nullptr;
+        Queue *obs_queue = nullptr;
 
         vk_validation_test::ValidationCountOut *validation = nullptr;
         uint32_t validation_errors = 0;
@@ -192,9 +192,9 @@ namespace
 
         RetireFixture() : ring(slots, retirement, false) {}
 
-        bool Bind(VulkanDevice *device)
+        bool Bind(Device *device)
         {
-            const VulkanDevAttr *attr = device ? device->GetDevAttr() : nullptr;
+            const DeviceAttribute *attr = device ? device->GetDevAttr() : nullptr;
             const uint64 generation = attr ? attr->device_generation : 0;
             if (generation == 0)
                 return false;
@@ -240,7 +240,7 @@ namespace
         return -1;
     }
 
-    bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -255,7 +255,7 @@ namespace
     }
 
     /// 用独立观测命令缓冲把 IBO 的若干区段搬进 host-visible 缓冲，并证明该次提交完成。
-    bool ObsCopy(Fixture &f, IndexBuffer *ibo, DeviceBuffer &dst,
+    bool ObsCopy(Fixture &f, IndexBuffer *ibo, Buffer &dst,
                  const VkBufferCopy *regions, const uint32_t region_count)
     {
         RenderCmdBuffer *cmd = f.device->CreateRenderCommandBuffer(ObjectNameBuilder("RetireObsCmd"));
@@ -284,7 +284,7 @@ namespace
     /// 小块 IBO：全字比对。
     bool ReadbackSmall(Fixture &f, IndexBuffer *ibo, const uint32_t seed, const char *tag)
     {
-        DeviceBuffer *rb = f.device->CreateBuffer(ObjectNameBuilder("RetireSmallRead"),
+        Buffer *rb = f.device->CreateBuffer(ObjectNameBuilder("RetireSmallRead"),
                                                   VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                                   kSmallBytes, kSmallBytes, nullptr,
                                                   BufferAllocPolicy::Readback);
@@ -333,7 +333,7 @@ namespace
                                           kBigBytes / 2 - kSampleBytes / 2,
                                           kBigBytes - kSampleBytes };
 
-        DeviceBuffer *rb = f.device->CreateBuffer(ObjectNameBuilder("RetireBigRead"),
+        Buffer *rb = f.device->CreateBuffer(ObjectNameBuilder("RetireBigRead"),
                                                   VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                                   3 * kSampleBytes, 3 * kSampleBytes, nullptr,
                                                   BufferAllocPolicy::Readback);
@@ -424,7 +424,7 @@ namespace
         uint32_t pattern[kSmallCount];
         FillPattern(pattern, seed);
 
-        DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder(name),
+        Buffer *staging = f.device->CreateBuffer(ObjectNameBuilder(name),
                                                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                                        kSmallBytes, kSmallBytes, pattern,
                                                        BufferAllocPolicy::CPUVisible);
@@ -478,7 +478,7 @@ namespace
         Check(ibo->GetContentSource().GetVersion() == 1,
               "内容版本必须如实记录");
 
-        DeviceBuffer *rb = f.device->CreateBuffer(ObjectNameBuilder("ContentMirrorRead"),
+        Buffer *rb = f.device->CreateBuffer(ObjectNameBuilder("ContentMirrorRead"),
                                                   VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                                   kSmallBytes, kSmallBytes, nullptr,
                                                   BufferAllocPolicy::Readback);
@@ -612,7 +612,7 @@ namespace
         if (!Check(ibo != nullptr, "大块 IBO 必须创建成功"))
             return false;
 
-        DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder("RetireBigSrc"),
+        Buffer *staging = f.device->CreateBuffer(ObjectNameBuilder("RetireBigSrc"),
                                                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                                        kBigBytes, kBigBytes, nullptr,
                                                        BufferAllocPolicy::CPUVisible);
@@ -971,7 +971,7 @@ namespace
         if (!Check(ibo != nullptr, "撤销轮 IBO 必须创建成功"))
             return false;
 
-        DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder("CancelInflightSrc"),
+        Buffer *staging = f.device->CreateBuffer(ObjectNameBuilder("CancelInflightSrc"),
                                                        VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                                        kBigBytes, kBigBytes, nullptr,
                                                        BufferAllocPolicy::CPUVisible);

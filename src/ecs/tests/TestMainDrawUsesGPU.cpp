@@ -98,9 +98,9 @@ namespace
     struct Fixture
     {
         Window          *win    = nullptr;
-        VulkanInstance  *inst   = nullptr;
-        VulkanDevice    *device = nullptr;
-        DeviceQueue     *queue  = nullptr;
+        Instance  *inst   = nullptr;
+        Device    *device = nullptr;
+        hgl::vk::Queue     *queue  = nullptr;
         RenderCmdBuffer *cmd    = nullptr;
 
         vk_validation_test::ValidationCountOut *validation = nullptr;
@@ -172,7 +172,7 @@ namespace
         }
     };
 
-    bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::vk::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -301,7 +301,7 @@ namespace
     }
 
     // ── MD-3 一轮完整闭环：登记 → GPU 读写 → 提交绑定 → 完成证明 → 收敛 → 读回比对 ──
-    bool PhaseSubmitAndConverge(Fixture &f, IndirectMeshTaskBuffer *icb, DeviceBuffer *dst,
+    bool PhaseSubmitAndConverge(Fixture &f, IndirectMeshTaskBuffer *icb, Buffer *dst,
                                 const uint32_t bytes)
     {
         ResourceUseSet &us = Uses(f);
@@ -432,7 +432,7 @@ namespace
     }
 
     // ── MD-4 在飞未回报：旧用途保活、新登记被拒，补报后才收敛──────────────────
-    void PhaseInFlightKeepsUses(Fixture &f, IndirectMeshTaskBuffer *icb, DeviceBuffer *dst,
+    void PhaseInFlightKeepsUses(Fixture &f, IndirectMeshTaskBuffer *icb, Buffer *dst,
                                 const uint32_t bytes)
     {
         ResourceUseSet &us = Uses(f);
@@ -697,7 +697,7 @@ int main()
         VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT);
 
     const uint32_t bytes = icb ? uint32_t(icb->GetTotalBytes()) : 0u;
-    DeviceBuffer *dst = f.device->CreateBuffer(ObjectNameBuilder("MainDrawReadback"),
+    Buffer *dst = f.device->CreateBuffer(ObjectNameBuilder("MainDrawReadback"),
                                                VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                                bytes, bytes, nullptr,
                                                BufferAllocPolicy::Readback);

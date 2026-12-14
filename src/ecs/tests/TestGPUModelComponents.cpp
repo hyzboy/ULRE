@@ -155,7 +155,7 @@ namespace
         EXPECT(!batch.cpu_dirty);
 
         // GPU 权威缓冲存在时优先于 cpu_matrices 计数
-        batch.device_matrices = reinterpret_cast<vk::DeviceBuffer*>(1);
+        batch.device_matrices = reinterpret_cast<vk::Buffer*>(1);
         batch.device_instance_count = 5u;
         EXPECT(batch.GetInstanceCount() == 5u);
         batch.device_matrices = nullptr;

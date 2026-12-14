@@ -24,7 +24,7 @@ namespace hgl
         class WorldRenderEnvironment
         {
         private:
-            hgl::vk::VulkanDevice *gpu_device = nullptr;
+            hgl::vk::Device *gpu_device = nullptr;
             hgl::vk::IRenderTarget *render_target = nullptr;
             /// 当前目标的**身份**（rh4-target-consumers）：离屏目标由
             /// `RenderTargetManager` 注册，因此有代际句柄；swapchain 目标归
@@ -38,8 +38,8 @@ namespace hgl
             bool env_profile_owned = false;
 
         public:
-            hgl::vk::VulkanDevice *GetGPUDevice() const { return gpu_device; }
-            void SetGPUDevice(hgl::vk::VulkanDevice *device) { gpu_device = device; }
+            hgl::vk::Device *GetGPUDevice() const { return gpu_device; }
+            void SetGPUDevice(hgl::vk::Device *device) { gpu_device = device; }
 
             hgl::vk::IRenderTarget *GetRenderTarget() const { return render_target; }
 
@@ -72,11 +72,11 @@ namespace hgl
             bool IsGPUQuiescent() const;
 
             /// R3-G 行退休/回收的**完成凭据时钟**：主图形队列「已成功提交」次数
-            /// （`DeviceQueue::GetSubmitCount`，失败或未提交的帧不推进）。
+            /// （`Queue::GetSubmitCount`，失败或未提交的帧不推进）。
             /// 无 render_target/队列时返回 0（fail-closed：0+delay 的退休永远等不到到期）。
             uint64_t GetGraphicsSubmitSerial() const;
 
-            /// R5-c 的**已证明完成**水位线（`DeviceQueue::GetProvenCompletedSerial`）：
+            /// R5-c 的**已证明完成**水位线（`Queue::GetProvenCompletedSerial`）：
             /// 与 `GetGraphicsSubmitSerial` 同一个域，但只统计「连续前缀已由 fence 证明」的提交。
             /// 有界退休的回收泵只认它；无 render_target/队列时返回 0（= 没有凭据）。
             uint64_t GetProvenCompletedSerial() const;

@@ -1407,7 +1407,7 @@ namespace
     }
 }
 
-static Geometry *LoadGeometryFromReader(vk::VulkanDevice *device,const GeometryVertexFormat &geometry_vertex_format,hgl::io::minipack::MiniPackReader *mpr,const OSString &debug_name)
+static Geometry *LoadGeometryFromReader(vk::Device *device,const GeometryVertexFormat &geometry_vertex_format,hgl::io::minipack::MiniPackReader *mpr,const OSString &debug_name)
 {
     // 1) Read GeometryHeader
     GeometryHeader header{};
@@ -1477,7 +1477,7 @@ static Geometry *LoadGeometryFromReader(vk::VulkanDevice *device,const GeometryV
     return geometry;
 }
 
-Geometry *LoadGeometry(vk::VulkanDevice *device,const GeometryVertexFormat &geometry_vertex_format,const OSString &filename)
+Geometry *LoadGeometry(vk::Device *device,const GeometryVertexFormat &geometry_vertex_format,const OSString &filename)
 {
     // 统一取流：`filename` 既可以是历史裸路径，也可以是
     // `pack(res):geo/presets/torus`（无扩展名逻辑路径）或 `pack(res):id:<32 hex>`。
@@ -1496,7 +1496,7 @@ Geometry *LoadGeometry(vk::VulkanDevice *device,const GeometryVertexFormat &geom
     return LoadGeometryFromStream(device,geometry_vertex_format,stream,filename);
 }
 
-Geometry *LoadGeometryFromStream(vk::VulkanDevice *device,const GeometryVertexFormat &geometry_vertex_format,hgl::io::InputStream *stream,const OSString &debug_name)
+Geometry *LoadGeometryFromStream(vk::Device *device,const GeometryVertexFormat &geometry_vertex_format,hgl::io::InputStream *stream,const OSString &debug_name)
 {
     using namespace hgl::io::minipack;
 
@@ -1522,7 +1522,7 @@ Geometry *LoadGeometryFromStream(vk::VulkanDevice *device,const GeometryVertexFo
     return geometry;
 }
 
-Geometry *LoadGeometryFromMiniPackBytes(vk::VulkanDevice *device,const GeometryVertexFormat &geometry_vertex_format,const void *bytes,const uint32 size,const OSString &debug_name)
+Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexFormat &geometry_vertex_format,const void *bytes,const uint32 size,const OSString &debug_name)
 {
     using namespace hgl::io;
 
@@ -1602,7 +1602,7 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::VulkanDevice *device,const GeometryV
         struct StagedGeometryJob
         {
             Geometry                         *geometry     = nullptr;   // DMA 目标几何（含 GPUDeviceLocal 缓冲）
-            vk::DeviceBuffer                     *staging      = nullptr;   // 移交所有权；finalize 时 Unmap+delete
+            vk::Buffer                     *staging      = nullptr;   // 移交所有权；finalize 时 Unmap+delete
             ValueArray<StagedGeometrySubtask> subtasks;                 // 登记的子任务身份集合（禁止仅靠裸 pending）
             bool                              sealed       = false;     // 封口标志：所有子任务派发完毕后置 true
             bool                              failed       = false;
@@ -1731,10 +1731,10 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::VulkanDevice *device,const GeometryV
         }
     }//anonymous namespace
 
-    void LoadGeometryFromStagingAsync(vk::VulkanDevice *device,
+    void LoadGeometryFromStagingAsync(vk::Device *device,
                                       const GeometryVertexFormat &geometry_vertex_format,
                                       GpuUploadQueue *queue,
-                                      vk::DeviceBuffer *staging,
+                                      vk::Buffer *staging,
                                       const void *bytes,
                                       uint32 size,
                                       const OSString &debug_name,

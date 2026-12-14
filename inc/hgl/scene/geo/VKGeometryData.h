@@ -117,8 +117,8 @@ public:
 
 };//class GeometryData
 
-GeometryData *CreateGeometryData(vk::VulkanDevice *dev,const GeometryVertexFormat &gvf,const uint32_t vc);
-GeometryData *CreateGeometryData(vk::VulkanDevice *dev,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy policy);
+GeometryData *CreateGeometryData(vk::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc);
+GeometryData *CreateGeometryData(vk::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy policy);
 GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc);
 GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy policy);
 GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexFormat &gvf,const uint32_t vc);

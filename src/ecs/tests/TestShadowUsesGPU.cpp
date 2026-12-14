@@ -120,7 +120,7 @@ namespace
         RenderPass *    GetRenderPass() override { return nullptr; }
         Texture2D *     GetColorTexture(int index) override { return 0 == index ? color0 : color1; }
         Texture2D *     GetDepthTexture() override { return depth; }
-        DeviceQueue *   GetQueue() override { return nullptr; }
+        hgl::vk::Queue *   GetQueue() override { return nullptr; }
         RenderCmdBuffer *GetRenderCmdBuffer() override { return nullptr; }
         bool            Submit(const SemaphoreSubmit *, uint32_t) override { return false; }
         bool            WaitQueue() override { return false; }
@@ -132,8 +132,8 @@ namespace
     struct DeviceProbe
     {
         Window          *win    = nullptr;
-        VulkanInstance  *inst   = nullptr;
-        VulkanDevice    *device = nullptr;
+        Instance  *inst   = nullptr;
+        Device    *device = nullptr;
 
         vk_validation_test::ValidationCountOut *validation = nullptr;
         uint32_t validation_errors = 0;
@@ -189,7 +189,7 @@ namespace
         }
     };
 
-    bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::vk::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -334,7 +334,7 @@ namespace
         if (!Check(cmd != nullptr, "SH-3 离屏目标 BeginRender 必须给出命令缓冲"))
             return false;
 
-        DeviceQueue *queue = rt->GetQueue();
+        hgl::vk::Queue *queue = rt->GetQueue();
         if (!Check(queue != nullptr, "SH-3 离屏目标必须自带提交队列"))
             return false;
 

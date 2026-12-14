@@ -40,7 +40,7 @@ namespace hgl::ecs
     private:
         ECSContext* world = nullptr;
         const graph::CameraInfo* camera_info = nullptr;
-        vk::VulkanDevice* device = nullptr;
+        vk::Device* device = nullptr;
         math::Frustum frustum;
         // 2026-10-10（审计 §1.1）：`prepared_frame_index` 已删除 —— 它只被"读一次再写回"、
         // 没有任何 early return 用它 ⇒ 不是守卫（TextRenderPipeline 里同名字段是**真守卫**，勿混）。

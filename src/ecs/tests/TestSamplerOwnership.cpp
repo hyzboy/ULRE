@@ -311,7 +311,7 @@ namespace
               "SM-9 诊断解析必须走显式的无租约入口");
 
         // 追踪单点：创建与登记必须在同一处，否则绕过管理器的采样器对台账不可见。
-        Check(SegmentContains(dev_sampler, "Sampler *VulkanDevice::CreateSampler", "\n}",
+        Check(SegmentContains(dev_sampler, "Sampler *Device::CreateSampler", "\n}",
                               "TrackObject(VK_OBJECT_TYPE_SAMPLER"),
               "SM-9 泄漏追踪必须与 vkCreateSampler 同处（唯一登记点）");
         Check(CountOccurrences(dev_sampler, "vkCreateSampler(") == 1,

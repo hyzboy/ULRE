@@ -38,7 +38,7 @@ namespace hgl::ecs
         bool cpu_dirty = true;      ///< 上传节流:置位才重传 GPU(T3 消费)
 
         // ── GPU 权威外部设备缓冲(可空;非空时优先)───────────────────────
-        vk::DeviceBuffer *device_matrices = nullptr;
+        vk::Buffer *device_matrices = nullptr;
         uint32_t device_instance_count = 0;   ///< 外部缓冲内的实例数
 
         // ── 预留插槽(空壳,字段即 ABI,后续阶段接消费者)───────────────────

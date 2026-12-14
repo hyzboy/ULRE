@@ -20,7 +20,7 @@
  *   NS-7 关闭报告：仍有未收敛条目 ⇒ `ok=false` 且计数准确；关闭后全部身份失效。
  *
  * 诚实边界：本用例验证的是**簿的口径**，不覆盖五个持有者的迁移
- * （`DeviceQueue`/`GpuUploadQueue`/`SwapchainModule`/`VKSwapchainRenderTarget`/
+ * （`Queue`/`GpuUploadQueue`/`SwapchainModule`/`VKSwapchainRenderTarget`/
  * `RenderTargetManager`）。未迁移的持有者保持接线前行为（自行 delete），
  * 逐持有者接入归 `c20-staging-io` / `c33-render-target`。
  */
@@ -67,7 +67,7 @@ namespace
     using FenceHandle     = SyncFenceHandle;
     using SemaphoreHandle = SyncSemaphoreHandle;
 
-    void RunSyncObjectLedger(VulkanDevice *device)
+    void RunSyncObjectLedger(Device *device)
     {
         SyncObjectLedger ledger;
 
@@ -249,7 +249,7 @@ int main()
 
     InitVulkanInstanceProperties();
     auto *validation = new vk_validation_test::ValidationCountOut;
-    VulkanInstance *inst = CreateInstance(U8_TEXT("TestNativeSyncObjectRetireGPU"), validation, &cili);
+    Instance *inst = CreateInstance(U8_TEXT("TestNativeSyncObjectRetireGPU"), validation, &cili);
 
     if (!inst)
     {
@@ -259,7 +259,7 @@ int main()
         return 77;
     }
 
-    VulkanDevice *device = CreateRenderDevice(inst, win, nullptr);
+    Device *device = CreateRenderDevice(inst, win, nullptr);
 
     if (!device)
     {

@@ -65,16 +65,16 @@ class ComputeTransformHierarchyApp: public WorkObject
 {
     ecs::TransformDataStorage storage;
 
-    DeviceBuffer *pos_buffer        = nullptr;
-    DeviceBuffer *rot_buffer        = nullptr;
-    DeviceBuffer *scale_buffer      = nullptr;
-    DeviceBuffer *parent_buffer     = nullptr;
-    DeviceBuffer *eval_order_buffer = nullptr;
-    DeviceBuffer *world_buffer      = nullptr;
+    Buffer *pos_buffer        = nullptr;
+    Buffer *rot_buffer        = nullptr;
+    Buffer *scale_buffer      = nullptr;
+    Buffer *parent_buffer     = nullptr;
+    Buffer *eval_order_buffer = nullptr;
+    Buffer *world_buffer      = nullptr;
 
     ComputePipeline *compute_pipeline = nullptr;
     ComputeCmdBuffer *compute_cmd     = nullptr;
-    DeviceQueue      *compute_queue   = nullptr;
+    hgl::vk::Queue      *compute_queue   = nullptr;
 
     uint32_t total_node_count = 0;
 
@@ -194,7 +194,7 @@ private:
         GetGraphicsContext()->BindGlobalDescriptorSets(compute_cmd, compute_pipeline->GetPipelineLayout());
 
         // 六张表的设备地址（BDA）——每层 push 一次，随层 offset/count 一起下发
-        VulkanDevice *dev = GetDevice();
+        Device *dev = GetDevice();
         if (!dev)
             return false;
 
@@ -301,7 +301,7 @@ public:
     bool Init() override
     {
         GraphicsContext *gc  = GetGraphicsContext();
-        VulkanDevice    *dev = GetDevice();
+        Device    *dev = GetDevice();
 
         if (!gc || !dev)
             return false;

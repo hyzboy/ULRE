@@ -50,7 +50,7 @@ namespace hgl::scene
         AssetDomainFacade::Get().Register(slot_map.GetDomain(), this);
     }
 
-    GeometryAssetRegistry::GeometryAssetRegistry(vk::VulkanDevice *dev,BufferManager *bm)
+    GeometryAssetRegistry::GeometryAssetRegistry(vk::Device *dev,BufferManager *bm)
         :device(dev),buffer_manager(bm)
     {
         InitHandleDomain();
@@ -120,7 +120,7 @@ namespace hgl::scene
         return(true);
     }
 
-    Geometry *GeometryAssetRegistry::AdoptLoadedGeometry(vk::VulkanDevice *dev,BufferManager *bm,
+    Geometry *GeometryAssetRegistry::AdoptLoadedGeometry(vk::Device *dev,BufferManager *bm,
                                                          Geometry *geometry,
                                                          const OSString &filename,
                                                          const GeometryVertexFormat &format,
@@ -785,7 +785,7 @@ namespace hgl::scene
         // 生产路径没有任何代码解除门禁 ⇒ 运行期恒为 false，此时喂 0：
         // 有限阈值必然 >= 1（`GeometryRetireEpochFromSubmit` 只在 submit>0 时产有限值），
         // pin 阈值是 `UINT64_MAX`，两者都不会被 0 追平 ⇒ 本轮只可能由关闭期成对静默证据放行。
-        // 附带收益：门禁未解除时不会解引用那个可能已随 RT 重建失效的裸 `DeviceQueue*`。
+        // 附带收益：门禁未解除时不会解引用那个可能已随 RT 重建失效的裸 `Queue*`。
         const uint64_t proven_completed_epoch = IsBoundedRetireEvidenceActive() ? GetProvenCompletedEpoch() : 0ull;
 
         // 倒序推进：出表用 DeleteSwap，倒序遍历保证被换到当前位置的元素只是延后一轮，

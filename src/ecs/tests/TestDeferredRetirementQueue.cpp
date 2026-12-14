@@ -607,7 +607,7 @@ void TestReservationContract()
 
 // ── R3 rh3-completion-query：生产判定器只走结构化 query/evidence ──────────
 //
-// `DeviceQueue` 的构造函数私有（friend VulkanDevice），CPU 台架造不出真队列。
+// `Queue` 的构造函数私有（friend Device），CPU 台架造不出真队列。
 // 这里用 `ISubmissionQuerySource` 适配器接一个**真实** SubmissionTracker：
 // 判定链上的每一支都由真实 tracker 产生，而不是由假判定器编造。
 //
@@ -659,7 +659,7 @@ namespace
         }
     };
 
-    /// 无设备查询源：四个访问器与 DeviceQueue 的同名方法一一对应。
+    /// 无设备查询源：四个访问器与 Queue 的同名方法一一对应。
     class BenchSource final : public ISubmissionQuerySource
     {
     public:
@@ -1445,7 +1445,7 @@ void TestMultiQueueClearDropsAllSources()
 // 钉住的缺陷：退休泵此前按「上传队列 wrapper 身份」逐个登记来源，而派发端
 // （`DispatchCredentialRetires`）受理的是渲染目标队列的凭据。**接受面大于证明面**
 // ⇒ 那些记录永远 Unknown，既不释放也不报错，一路活到 vkDestroyDevice。
-// `VulkanDevice::CreateQueue` 不追踪 wrapper，调用方无法枚举全部队列，
+// `Device::CreateQueue` 不追踪 wrapper，调用方无法枚举全部队列，
 // 所以只能按设备级 tracker 装配；下面三例钉住覆盖面与全部 fail-closed 闸门。
 
 /// TQ-1：零登记即覆盖全部在册环；并钉住「只登记上传队列」的静默泄漏前提。

@@ -111,7 +111,7 @@ enum class GeometryRetireStage : uint8_t
  * - 运行期水位线（R5-c 引入）⇒ **尚未成立**。`ready_epoch = 归零时的提交数 + 宽限`
  *   只能说明「第 N+3 次提交已证明完成」，它覆盖不了三类事实：
  *     1. 归零时已录制但尚未提交的命令（不计入 `GetSubmitCount()`，宽限再大也不覆盖）；
- *     2. 其它队列/其它 frame-slot 的 `DeviceQueue` 序号域（各 wrapper 独立计数，跨域比较无意义）；
+ *     2. 其它队列/其它 frame-slot 的 `Queue` 序号域（各 wrapper 独立计数，跨域比较无意义）；
  *     3. 阈值与水印来自不同实例（RT 重建、帧槽轮转、多世界）。
  *   因此运行期有界证据默认关闭：只有注册表**显式解除门禁且绑定时钟**时泵才会采信
  *   （见 `GeometryAssetRegistry::IsBoundedRetireEvidenceActive`）。在生产接线换成
@@ -151,7 +151,7 @@ constexpr uint64_t kGeometryRetireEpochDelay = 3ull;
  * 「0 + 3」会被误当成一个真实且很容易追平的水位线（假证明 = UAF 方向），必须退回 pin。
  *
  * 注意本函数**只在时钟可信的前提下**才有意义：`submit_serial` 必须来自与水印同一个
- * `DeviceQueue` 实例（同一序号域）。跨域调用属于 S3 要消除的缺陷，不由本函数负责。
+ * `Queue` 实例（同一序号域）。跨域调用属于 S3 要消除的缺陷，不由本函数负责。
  */
 inline uint64_t GeometryRetireEpochFromSubmit(const uint64_t submit_serial)
 {

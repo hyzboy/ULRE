@@ -2259,7 +2259,7 @@ int main(int argc, char** argv)
     // 背景：`FinalPipelineKey::shader_stages_hash` 曾用 VkShaderModule **句柄值**
     // 计算——句柄在模块销毁后可被新建模块复用，两个不同的 shader 会算出同一个
     // key → 复用错误 pipeline（与已修复的 resolvedRuntimePipelineMap 无 program
-    // 键控同构）。现在键用 SPIRV 字节内容 hash：模块创建时在 VulkanDevice 登记、
+    // 键控同构）。现在键用 SPIRV 字节内容 hash：模块创建时在 Device 登记、
     // 析构时注销，resolver 按键时查内容 hash（查不到即 fail-fast 判键不完整）。
     // ─────────────────────────────────────────────────────────────
     {
@@ -5609,7 +5609,7 @@ int main(int argc, char** argv)
     // ─────────────────────────────────────────────────────────────
     // Test 31: B4-i 契约（`MaterialData` 组件 GPU 面只剩「类型 + 行号」）
     //
-    // 背景：B4-i 删除 `MaterialDataAuthoringResource` 的 `DeviceBuffer *buffer` /
+    // 背景：B4-i 删除 `MaterialDataAuthoringResource` 的 `Buffer *buffer` /
     // `element_capacity` / `byte_stride` —— 实测三者**外部读者 0、示例赋值 0 处**，
     // 容量/步长的真源在 `SSBOBufferRegistry::RegisterBuffer`（字节数 ÷ 容量反算 stride）。
     // 与 B3-iii「删几何三指针」同构：GPU 面只留 `GlobalSSBOBinding{ssbo_type, ssbo_id, data_index}`。
@@ -5642,7 +5642,7 @@ int main(int argc, char** argv)
             { "MaterialAuthoringSideTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h"),
               "byte_stride", "材质授权记录又持每实体字节步长（真源在 SSBOBufferRegistry）", true },
             { "MaterialAuthoringSideTable.h", OS_TEXT("inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h"),
-              "DeviceBuffer", "材质授权记录又挂 DeviceBuffer（每实体缓冲指针）", true },
+              "vk::Buffer", "材质授权记录又挂 vk::Buffer（每实体缓冲指针）", true },
             { "MaterialData.cpp", OS_TEXT("src/ecs/components/MaterialData.cpp"),
               "resource.buffer", "材质组件重置又在写每实体缓冲指针", true },
         };

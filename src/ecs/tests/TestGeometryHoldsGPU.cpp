@@ -62,8 +62,8 @@ namespace
     struct Probe
     {
         Window                                 *win       = nullptr;
-        VulkanInstance                         *inst      = nullptr;
-        VulkanDevice                           *device    = nullptr;
+        Instance                         *inst      = nullptr;
+        Device                           *device    = nullptr;
         vk_validation_test::ValidationCountOut *validation      = nullptr;
         uint32_t                                validation_errors = 0;
 

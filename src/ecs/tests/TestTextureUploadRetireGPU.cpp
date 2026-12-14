@@ -136,8 +136,8 @@ namespace
     struct DeviceProbe
     {
         Window         *win    = nullptr;
-        VulkanInstance *inst   = nullptr;
-        VulkanDevice   *device = nullptr;
+        Instance *inst   = nullptr;
+        Device   *device = nullptr;
 
         vk_validation_test::ValidationCountOut *validation = nullptr;
         uint32_t validation_errors       = 0;
@@ -252,7 +252,7 @@ namespace
         }
 
         GpuUploadQueue *queue  = tm->GetUploadQueue();
-        VulkanDevice   *device = probe.device;
+        Device   *device = probe.device;
 
         // 泵一轮让 EnsureResources 落地，再记录后端形态（transfer 支路存在与否都算真机证据）。
         tm->UpdateUploadQueue();
@@ -283,9 +283,9 @@ namespace
         // ── 退休时钟（rh7-texture-bindless-clock-migration）──────────────────
         // 阈值与水位都取自「已成功提交」计数（R3-G）：空转 UpdateUploadQueue 不再
         // 推进任何回收。这里绑定真实队列，并用空提交把时钟往前推。
-        DeviceQueue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
+        hgl::vk::Queue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
                                                              : queue->GetTransferQueue();
-        if (!Check(clock_queue != nullptr, "退休时钟必须绑定到真实 DeviceQueue（失败即缺陷）"))
+        if (!Check(clock_queue != nullptr, "退休时钟必须绑定到真实 Queue（失败即缺陷）"))
         {
             Check(close_terminal(), "上下文必须关闭到终态（时钟缺失退出路径）");
             probe.Teardown();

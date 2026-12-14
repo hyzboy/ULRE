@@ -28,7 +28,7 @@
  *     （`ResourceUseSetStateName`），不猜完成、也不替调用方丢弃旧用途；
  *   * 目标既无颜色也无深度附件 ⇒ `Invalid`，reason=`shadow-target-no-attachment`
  *     （没有附件的目标不可能被渲染，属调用方缺陷，不静默放过）；
- *   * 其余交 `vk::VulkanCmdBuffer::RecordResourceUse` → `vk::ResourceUseSet::AddUse`：
+ *   * 其余交 `vk::CommandBuffer::RecordResourceUse` → `vk::ResourceUseSet::AddUse`：
  *     写用途独占，同键再登记（读或写）在预检阶段返回 `Rejected`
  *     （`dependency-cycle-or-conflict`），既有写槽不变。
  *

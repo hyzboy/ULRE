@@ -28,7 +28,7 @@ bool MaterialTextureReferencePool::Matches(
 }
 
 bool MaterialTextureReferencePool::Initialize(
-    vk::VulkanDevice *device,
+    vk::Device *device,
     const ::hgl::mtl::ResolvedMaterial &definition,
     const ::hgl::mtl::MaterialTextureReferenceLayout &layout)
 {

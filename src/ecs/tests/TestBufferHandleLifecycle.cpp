@@ -2,7 +2,7 @@
 //
 // 判据分两类：
 //   1) 结构契约（编译期）：分配契约与 BufferManager 的 IBO 入口一律返回 `BufferHandle`，
-//      载荷取基类 `BufferOwner`（VAB / DeviceBuffer / 间接缓冲后续共用同一张表），
+//      载荷取基类 `BufferOwner`（VAB / Buffer / 间接缓冲后续共用同一张表），
 //      句柄表的寿命归 `GraphicsContext`（值成员 + 非拥有指针挂接）。
 //   2) 生命周期行为（运行期，纯 CPU、无需设备）：在**生产同一个** `BufferSlotMap`
 //      类型上验证唯一所有权、失败不留半登记、借用阻塞准入关闭、DeferredUses 推迟
@@ -838,9 +838,9 @@ namespace
 
         // ── 终态回调必须真的落到任务上（否则成功证据永远交不出去）──
         const char *enqueue_regions_begin =
-            "GpuUploadQueue::EnqueueBufferCopyRegions(vk::DeviceBuffer *staging, vk::BufferOwner *target,";
+            "GpuUploadQueue::EnqueueBufferCopyRegions(vk::Buffer *staging, vk::BufferOwner *target,";
         const char *enqueue_copy_begin =
-            "uint64_t GpuUploadQueue::EnqueueBufferCopy(vk::DeviceBuffer *staging, VkDeviceSize src_offset,";
+            "uint64_t GpuUploadQueue::EnqueueBufferCopy(vk::Buffer *staging, VkDeviceSize src_offset,";
         Check(SegmentContains(upload_src, enqueue_regions_begin, enqueue_copy_begin,
                               "task->on_complete"),
               "BO-12 缓冲入队必须把完成回调赋给任务");
@@ -1416,7 +1416,7 @@ namespace
         }
 
         Check(CountOccurrences(bm_src, "CommitManagedRegistration(buf)") == 4,
-              "BO-17 CreateIBO / DeviceBuffer 宏 / CreateDeviceBuffer / RegisterDeviceBuffer 必须经发布前登记（含生命周期记录）");
+              "BO-17 CreateIBO / Buffer 宏 / CreateDeviceBuffer / RegisterDeviceBuffer 必须经发布前登记（含生命周期记录）");
         Check(CountOccurrences(bm_src, "buffer_slots->CommitRegistration(") == 0,
               "BO-17 工厂不得再自带一份提交事务（副本会与载荷身份脱节）");
         Check(CountOccurrences(bm_src, "BindHandle(") == 0,
@@ -1685,8 +1685,8 @@ namespace
             view.Expose(host, store, store_bytes);
             Check(view.Allowed() && view.HasWindow() && view.GetWindowData() == store,
                   "BO-18 宿主存活时门必须开、窗口必须可用");
-            Check(view.GetGPUBuffer() == nullptr, "BO-18 替身载荷没有 IGPUBuffer");
-            Check(view.Write(store, 0, 4) == false, "BO-18 无 IGPUBuffer 时 Write 必须返回 false");
+            Check(view.GetGPUBuffer() == nullptr, "BO-18 替身载荷没有 GPUBuffer");
+            Check(view.Write(store, 0, 4) == false, "BO-18 无 GPUBuffer 时 Write 必须返回 false");
             Check(view.GetBindOwnerID() == host->GetUniqueID(),
                   "BO-18 绑定瞬间必须快照宿主身份（后续判据都取它，不再解引用载荷）");
 
@@ -1704,7 +1704,7 @@ namespace
             Check(view.HasWindowRecord(), "BO-18 判死不抹窗口记录：视图要能区分「没挂窗口」与「窗口已死」");
             Check(!view.HasWindow() && view.GetWindowData() == nullptr,
                   "BO-18 判死后不得再交出窗口基址");
-            Check(view.GetGPUBuffer() == nullptr, "BO-18 判死后不得再交出 IGPUBuffer");
+            Check(view.GetGPUBuffer() == nullptr, "BO-18 判死后不得再交出 GPUBuffer");
             Check(view.GetBuffer() != nullptr,
                   "BO-18 GetBuffer() 按设计保留为身份出口：不做生死复核（消费方自行承担）");
             Check(!view.Write(store, 0, 4), "BO-18 判死后 Write 必须拒绝");
@@ -1930,7 +1930,7 @@ namespace
                 Check(CountOccurrences(view_src, "GetLiveness()") == 1,
                       "BO-18 存活令牌只在绑定瞬间取一次，之后不得再向载荷索取");
                 Check(CountOccurrences(view_src, "AccessAllowed()") >= 5,
-                      "BO-18 触达窗口/IGPUBuffer 的路径必须都过生死门");
+                      "BO-18 触达窗口/GPUBuffer 的路径必须都过生死门");
             }
             else
             {
@@ -2038,7 +2038,7 @@ namespace
 
     void TestDeviceFamilyContract()
     {
-        // 编译期钉住 DeviceBuffer 句柄入口的类型口径
+        // 编译期钉住 Buffer 句柄入口的类型口径
         static_assert(std::is_same_v<decltype(((BufferManager *)nullptr)->BorrowDeviceBuffer(BufferHandle())),
                                      BufferBorrow>,
                       "BO-20 BorrowDeviceBuffer 必须返回带租约借用");
@@ -2054,19 +2054,19 @@ namespace
         // ── 创建与登记（身份同源）──
         FakeBuffer *dev = new FakeBuffer(BufferKind::Device, &destroyed);
         const BufferHandle h = Register(map, dev);
-        Check(h.IsValid(), "BO-20 DeviceBuffer 登记必须成功");
+        Check(h.IsValid(), "BO-20 Buffer 登记必须成功");
         Check(dev->HasHandle() && dev->GetHandle() == h, "BO-20 登记后载荷必须持有同源句柄");
         Check(dev->GetBufferKind() == BufferKind::Device, "BO-20 判别位必须是 Device");
 
         // ── 类型守卫：Device 不得被当 IBO 借用 ──
         {
             BufferBorrow wrong = BorrowIndexOnly(map, h);
-            Check(!wrong, "BO-20 按 IBO 借用 DeviceBuffer 必须被拒");
+            Check(!wrong, "BO-20 按 IBO 借用 Buffer 必须被拒");
         }
 
         // ── 正确借用 ──
         BufferBorrow borrow(map, h);
-        Check(borrow.IsValid(), "BO-20 DeviceBuffer 借用必须成功");
+        Check(borrow.IsValid(), "BO-20 Buffer 借用必须成功");
         Check(borrow->GetBufferKind() == BufferKind::Device, "BO-20 借用载荷必须是 Device");
 
         // ── 借用未归还时释放 ⇒ DeferredUses ──
@@ -2109,15 +2109,15 @@ namespace
             Check(SegmentContains(bm_src, "#define BUFFER_MANAGER_CREATE_BUFFER(name)",
                                   "BUFFER_MANAGER_CREATE_BUFFER(UBO)",
                                   "CommitManagedRegistration("),
-                  "BO-20 DeviceBuffer 宏必须经发布前登记");
+                  "BO-20 Buffer 宏必须经发布前登记");
             Check(!SegmentContains(bm_src, "#define BUFFER_MANAGER_CREATE_BUFFER(name)",
                                    "BUFFER_MANAGER_CREATE_BUFFER(UBO)",
                                    "rm_buffers.Add("),
-                  "BO-20 DeviceBuffer 宏不得再走 rm_buffers");
+                  "BO-20 Buffer 宏不得再走 rm_buffers");
             Check(SegmentContains(bm_src, "#define BUFFER_MANAGER_CREATE_BUFFER(name)",
                                   "BUFFER_MANAGER_CREATE_BUFFER(UBO)",
                                   "->TrackBuffer("),
-                  "BO-20 DeviceBuffer 宏必须保留 TrackBuffer 调试追踪");
+                  "BO-20 Buffer 宏必须保留 TrackBuffer 调试追踪");
         }
         else
             Check(false, "BO-20 BufferManager.cpp 必须可读（从仓库根运行本测试）");
@@ -2276,12 +2276,12 @@ namespace
         // 22c. Aligned16 BDA 门控。
         Check(SegmentContains(bm_src,
                               "BufferAddress BufferManager::GetDeviceBufferAddressAligned16(",
-                              "// ── DeviceBuffer 通用句柄工厂",
+                              "// ── Buffer 通用句柄工厂",
                               "GetBufferDeviceAddressAligned16(borrow->GetBuffer())"),
               "BO-22 Aligned16 必须路由到设备的对齐校验版");
         Check(SegmentContains(bm_src,
                               "BufferAddress BufferManager::GetDeviceBufferAddressAligned16(",
-                              "// ── DeviceBuffer 通用句柄工厂",
+                              "// ── Buffer 通用句柄工厂",
                               "BufferAddress(addr, borrow.Get())"),
               "BO-22 Aligned16 必须携带借用载荷身份");
 
@@ -2376,17 +2376,17 @@ namespace
 
         Check(SegmentContains(bm_src,
                               "BufferBorrow BufferManager::BorrowIndirectBuffer(",
-                              "// ── DeviceBuffer 通用句柄工厂",
+                              "// ── Buffer 通用句柄工厂",
                               "BufferKind::Indirect"),
               "BO-24 BorrowIndirectBuffer 必须含 Indirect 类型守卫");
         Check(SegmentContains(bm_src,
                               "VkBuffer BufferManager::GetIndirectVkBuffer(",
-                              "// ── DeviceBuffer 通用句柄工厂",
+                              "// ── Buffer 通用句柄工厂",
                               "BorrowIndirectBuffer(handle)"),
               "BO-24 GetIndirectVkBuffer 必须委托 BorrowIndirectBuffer");
         Check(SegmentContains(bm_src,
                               "BufferAddress BufferManager::GetIndirectBufferAddressAligned16(",
-                              "// ── DeviceBuffer 通用句柄工厂",
+                              "// ── Buffer 通用句柄工厂",
                               "BorrowIndirectBuffer(handle)"),
               "BO-24 GetIndirectBufferAddressAligned16 必须委托 BorrowIndirectBuffer");
 
@@ -2558,7 +2558,7 @@ namespace
               "BO-42 partial GPUCull initialization must retire any resources already registered");
 
         Check(SegmentContains(part_hdr,
-                              "bool Initialize(vk::VulkanDevice *device,",
+                              "bool Initialize(vk::Device *device,",
                               "bool RecordClearWriteBuffer(",
                               "bool Shutdown();")
                   && SegmentContains(part_src,
@@ -2779,7 +2779,7 @@ namespace
 
         // 28a：三家族 Retire 均经统一凭据入口；退休环调用收敛到唯一执行器。
         Check(CountOccurrences(bm_src, "RetireWithCredential(") == 4,
-              "BO-28 IBO/VAB/DeviceBuffer 三家族必须共用同一凭据退休入口");
+              "BO-28 IBO/VAB/Buffer 三家族必须共用同一凭据退休入口");
         Check(CountOccurrences(bm_src, "buffer_retire_ring->RetireDetailed(") == 2,
               "BO-28 退休环调用只允许唯一执行器与未登记兼容路径");
 
@@ -3085,9 +3085,9 @@ namespace
         }
 
         // 33a：两个登记入口（身份 / 句柄）+ 一个收敛入口，不多不少。
-        Check(CountOccurrences(hdr, "vk::FrameDiag RecordComputeUse(vk::VulkanCmdBuffer *cmd,") == 2,
+        Check(CountOccurrences(hdr, "vk::FrameDiag RecordComputeUse(vk::CommandBuffer *cmd,") == 2,
               "BO-33 必须声明身份入口与句柄入口两个登记函数");
-        Check(CountOccurrences(hdr, "vk::FrameDiag SettleComputeSubmission(vk::VulkanCmdBuffer *cmd,") == 1,
+        Check(CountOccurrences(hdr, "vk::FrameDiag SettleComputeSubmission(vk::CommandBuffer *cmd,") == 1,
               "BO-33 必须声明唯一的提交收敛入口");
         Check(CountOccurrences(src, "return cmd->RecordDispatchUse(owner->GetResourceIdentity(),usage);") == 1,
               "BO-33 身份→用途登记必须只有一处（compute 走 RecordDispatchUse）");
@@ -3143,11 +3143,11 @@ namespace
               "BO-33 收敛成功必须恰好一处作废凭据（拒绝路径不得作废）");
 
         // 33d：生产侧统一登记函数——写表 11 条（7 输出 + 4 meshlet）、读表 4 条 + HZB 读 1 条，全部经 helper。
-        Check(CountOccurrences(cull, "void GPUCullSystem::RecordCullDispatchUses(vk::VulkanCmdBuffer *cmd)") == 1,
+        Check(CountOccurrences(cull, "void GPUCullSystem::RecordCullDispatchUses(vk::CommandBuffer *cmd)") == 1,
               "BO-33 cull 必须有唯一的统一登记函数定义");
         Check(CountOccurrences(cull, "RecordCullDispatchUses(cmd);") == 2,
               "BO-33 主 cull 与 shadow cull 两处 dispatch 都必须经统一登记函数");
-        Check(SegmentContains(cull, "void GPUCullSystem::RecordCullDispatchUses(vk::VulkanCmdBuffer *cmd)",
+        Check(SegmentContains(cull, "void GPUCullSystem::RecordCullDispatchUses(vk::CommandBuffer *cmd)",
                               "bool GPUCullSystem::RecordInlineMainCull(",
                               "if (!cmd || !buffer_manager_)"),
               "BO-33 统一登记函数必须先过 cmd / buffer_manager 门");

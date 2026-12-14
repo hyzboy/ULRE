@@ -185,7 +185,7 @@ namespace
     */
     class GeometryDataPrivateBuffer:public GeometryData
     {
-        vk::VulkanDevice *device;
+        vk::Device *device;
         vk::BufferAllocPolicy policy;
 
     public:
@@ -197,7 +197,7 @@ namespace
 
     public:
 
-        GeometryDataPrivateBuffer(vk::VulkanDevice *dev,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy p):GeometryData(gvf,vc)
+        GeometryDataPrivateBuffer(vk::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy p):GeometryData(gvf,vc)
         {
             device=dev;
             policy=p;
@@ -574,7 +574,7 @@ namespace
     };//class GeometryDataVDM:public GeometryData
 }//namespace
 
-GeometryData *CreateGeometryData(vk::VulkanDevice *dev,const GeometryVertexFormat &gvf,const uint32_t vc)
+GeometryData *CreateGeometryData(vk::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc)
 {
     if(!dev)return(nullptr);
     if(vc<=0)return(nullptr);
@@ -584,7 +584,7 @@ GeometryData *CreateGeometryData(vk::VulkanDevice *dev,const GeometryVertexForma
     return(new GeometryDataPrivateBuffer(dev,gvf,vc,vk::BufferAllocPolicy::GPUOnly));
 }
 
-GeometryData *CreateGeometryData(vk::VulkanDevice *dev,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy policy)
+GeometryData *CreateGeometryData(vk::Device *dev,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy policy)
 {
     if(!dev)return(nullptr);
     if(vc<=0)return(nullptr);

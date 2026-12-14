@@ -93,7 +93,7 @@ namespace hgl::ecs
                                            const PrimitiveTopologyLedger &ledger,
                                            TransformAssignmentBuffer *shared_transform_buffer,
                                            scene::BufferManager *buffer_manager,
-                                           vk::VulkanDevice *device)
+                                           vk::Device *device)
     {
         if (!slot.valid || slot.batches.IsEmpty())
         {

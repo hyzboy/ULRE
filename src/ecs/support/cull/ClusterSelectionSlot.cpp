@@ -205,7 +205,7 @@ bool ClusterSelectionSlot::BindSubmission(const vk::GpuSubmissionToken &token, A
     return true;
 }
 
-bool ClusterSelectionSlot::TryRetire(vk::DeviceQueue &queue, AnsiString &error)
+bool ClusterSelectionSlot::TryRetire(vk::Queue &queue, AnsiString &error)
 {
     error.Clear();
     if ((state_ != ClusterSelectionSlotState::Submitted

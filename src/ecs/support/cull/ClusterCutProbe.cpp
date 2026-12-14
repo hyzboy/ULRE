@@ -107,7 +107,7 @@ bool ClusterCutProbe::WaitPending(ClusterWorkItemGen *gen, uint64_t timeout_ns)
         pending_.cmd = nullptr;
     }
 
-    hgl::AutoDelete<vk::DeviceQueue> queue(pending_.queue);
+    hgl::AutoDelete<vk::Queue> queue(pending_.queue);
     if (buffer_manager_)
     {
         buffer_manager_->ReleaseByHandle((pending_.work_item)->GetHandle(), (pending_.work_item)->GetBufferKind(), "cluster-cut");
@@ -400,15 +400,15 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     constexpr VkBufferUsageFlags kUsage =
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
-    vk::DeviceBuffer *buf_work_item = nullptr;
-    vk::DeviceBuffer *buf_meta = nullptr;
-    vk::DeviceBuffer *buf_group = nullptr;
-    vk::DeviceBuffer *buf_selected = nullptr;
-    vk::DeviceBuffer *buf_header = nullptr;
-    vk::DeviceBuffer *buf_nf = nullptr;
-    vk::DeviceBuffer *buf_diag = nullptr;
-    vk::DeviceBuffer *buf_l2w = nullptr;
-    vk::DeviceBuffer *buf_params = nullptr;
+    vk::Buffer *buf_work_item = nullptr;
+    vk::Buffer *buf_meta = nullptr;
+    vk::Buffer *buf_group = nullptr;
+    vk::Buffer *buf_selected = nullptr;
+    vk::Buffer *buf_header = nullptr;
+    vk::Buffer *buf_nf = nullptr;
+    vk::Buffer *buf_diag = nullptr;
+    vk::Buffer *buf_l2w = nullptr;
+    vk::Buffer *buf_params = nullptr;
     BufferHandle h_work_item, h_meta, h_group, h_selected, h_header, h_nf, h_diag, h_l2w, h_params;
 
     auto cleanup = [&]()
@@ -616,7 +616,7 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     }
 
     // ── 记录 + 提交 + 等待 ──
-    vk::DeviceQueue *queue = device->CreateQueue("ClusterCutProbe.Queue", 1);
+    vk::Queue *queue = device->CreateQueue("ClusterCutProbe.Queue", 1);
     if (!queue)
     {
         cleanup();
@@ -626,8 +626,8 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
     bool submitted = false;
     {
         // §83.4：探针自建引擎 compute 命令缓冲（AutoDelete 持有；保留路径 Finish 交 pending_）。
-        hgl::AutoDelete<vk::VulkanCmdBuffer> cb_holder(device->CreateComputeCommandBuffer("ClusterCutProbe.Cmd"));
-        vk::VulkanCmdBuffer *cb = cb_holder;
+        hgl::AutoDelete<vk::CommandBuffer> cb_holder(device->CreateComputeCommandBuffer("ClusterCutProbe.Cmd"));
+        vk::CommandBuffer *cb = cb_holder;
         if (!cb)
         {
             delete queue;

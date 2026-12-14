@@ -63,7 +63,7 @@ namespace
 
     /// 该条记录此刻是否已有**它自己队列**的完成证明（与判定器同一口径：
     /// 已证明水位 或 单次完成证明，任一成立）。绝不跨队列比序号。
-    bool ProvenOn(DeviceQueue *queue, const GpuSubmissionToken &token, const uint64_t serial)
+    bool ProvenOn(Queue *queue, const GpuSubmissionToken &token, const uint64_t serial)
     {
         if (queue == nullptr)
             return false;
@@ -77,7 +77,7 @@ namespace
     {
         void *             payload    = nullptr;
         GpuSubmissionToken token;
-        DeviceQueue *      queue      = nullptr;
+        Queue *      queue      = nullptr;
         uint64_t           serial     = 0;
         bool               released   = false;
 
@@ -117,7 +117,7 @@ namespace
     {
         void *             payload    = nullptr;
         GpuSubmissionToken token;
-        DeviceQueue *      queue      = nullptr;
+        Queue *      queue      = nullptr;
         uint64_t           serial     = 0;
         bool               released   = false;
         bool               verified_before_pump = false;
@@ -161,9 +161,9 @@ namespace
     struct Fixture
     {
         Window *        win    = nullptr;
-        VulkanInstance *inst   = nullptr;
-        VulkanDevice *  device = nullptr;
-        DeviceQueue *   queue  = nullptr;
+        Instance *inst   = nullptr;
+        Device *  device = nullptr;
+        Queue *   queue  = nullptr;
 
         static constexpr uint32_t kFenceCount  = 4;
         static constexpr int      kSubmitTotal = static_cast<int>(kFenceCount) + 4;
@@ -395,8 +395,8 @@ int main(int, char **)
         constexpr uint32_t kMqFenceCount = 2;
         constexpr int      kMqQueues     = 4;
 
-        DeviceQueue *    mq_queue[kMqQueues] = {};
-        VulkanCmdBuffer *mq_cmd[kMqQueues]   = {};
+        Queue *    mq_queue[kMqQueues] = {};
+        CommandBuffer *mq_cmd[kMqQueues]   = {};
 
         // g0/g1/compute 都来自 graphics 族（g0 与 g1 共用同一个 VkQueue）；
         // upload 来自 transfer 族（无专用 transfer 族时回落到 graphics 队列）。

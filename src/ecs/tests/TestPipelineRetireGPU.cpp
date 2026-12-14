@@ -236,9 +236,9 @@ namespace
     struct Probe
     {
         Window                                          *win        = nullptr;
-        VulkanInstance                                  *inst       = nullptr;
-        VulkanDevice                                    *device     = nullptr;
-        DeviceQueue                                     *obs_queue  = nullptr;
+        Instance                                  *inst       = nullptr;
+        Device                                    *device     = nullptr;
+        hgl::vk::Queue                                     *obs_queue  = nullptr;
         vk_validation_test::ValidationCountOut          *validation = nullptr;
         uint32_t                                         validation_errors = 0;
 
@@ -311,7 +311,7 @@ namespace
         }
     };
 
-    bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::vk::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -330,7 +330,7 @@ namespace
     /// 返回有效凭据；调用方负责 delete fill 与 cmd（cmd 必须在证明完成之后才删）。
     struct InflightWindow
     {
-        DeviceBuffer     *fill = nullptr;
+        Buffer     *fill = nullptr;
         RenderCmdBuffer  *cmd  = nullptr;
         GpuSubmissionToken token;
 
@@ -411,7 +411,7 @@ namespace
             pipeline = nullptr;
         }
 
-        bool Build(GraphicsContext &gc, VulkanDevice &device)
+        bool Build(GraphicsContext &gc, Device &device)
         {
             RenderPassManager    *rpm = gc.GetRenderPassManager();
             ShaderProgramManager *spm = gc.GetMaterialManager();
@@ -508,7 +508,7 @@ namespace
                    "C03 前置：通道管理器/程序/设备必须就绪"))
             return;
 
-        VulkanDevAttr *const attr = p.device->GetDevAttr();
+        DeviceAttribute *const attr = p.device->GetDevAttr();
         if (!Check(attr != nullptr, "C03 前置：设备属性必须可用"))
             return;
 

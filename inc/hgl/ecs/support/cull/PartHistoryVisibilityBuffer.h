@@ -71,7 +71,7 @@ namespace hgl::ecs
     class PartHistoryVisibilityBuffer
     {
     public:
-        bool Initialize(vk::VulkanDevice *device,
+        bool Initialize(vk::Device *device,
                         scene::BufferManager *buffer_manager,
                         uint32_t entity_capacity,
                         uint32_t part_row_capacity);
@@ -92,7 +92,7 @@ namespace hgl::ecs
         const PartHistoryVisibilityLayout &GetLayout() const { return layout_; }
         const PartHistoryFrameState &GetFrameState() const { return frame_state_; }
         /// S3：当前写入缓冲（只读访问，供同步声明使用；不参与清写）。
-        vk::DeviceBuffer *GetWriteBuffer() const
+        vk::Buffer *GetWriteBuffer() const
         {
             return initialized_ ? buffers_[GetWriteIndex()] : nullptr;
         }
@@ -142,9 +142,9 @@ namespace hgl::ecs
         }
 
     private:
-        vk::VulkanDevice *device_ = nullptr;
+        vk::Device *device_ = nullptr;
         scene::BufferManager *buffer_manager_ = nullptr;
-        vk::DeviceBuffer *buffers_[2] = {};
+        vk::Buffer *buffers_[2] = {};
         BufferHandle handles_[2];
         uint64_t addresses_[2] = {};
         PartHistoryVisibilityLayout layout_;

@@ -145,9 +145,9 @@ namespace
     struct Probe
     {
         Window                                 *win        = nullptr;
-        VulkanInstance                         *inst       = nullptr;
-        VulkanDevice                           *device     = nullptr;
-        DeviceQueue                            *obs_queue  = nullptr;
+        Instance                         *inst       = nullptr;
+        Device                           *device     = nullptr;
+        hgl::vk::Queue                            *obs_queue  = nullptr;
         vk_validation_test::ValidationCountOut *validation = nullptr;
         uint32_t                                validation_errors = 0;
 
@@ -220,7 +220,7 @@ namespace
         }
     };
 
-    bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::vk::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -238,7 +238,7 @@ namespace
     /// 基线必须取在窗口建好之后、受理之前。
     struct InflightWindow
     {
-        DeviceBuffer     *fill = nullptr;
+        Buffer     *fill = nullptr;
         RenderCmdBuffer  *cmd  = nullptr;
         GpuSubmissionToken token;
         size_t             objs_open = 0;
@@ -351,7 +351,7 @@ namespace
             return;
         }
 
-        VulkanDevice   *device = probe.device;
+        Device   *device = probe.device;
         GpuUploadQueue *queue  = tm->GetUploadQueue();
 
         tm->UpdateUploadQueue();
@@ -371,9 +371,9 @@ namespace
             return rec.calls > 0;
         };
 
-        DeviceQueue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
+        hgl::vk::Queue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
                                                              : queue->GetTransferQueue();
-        if (!Check(clock_queue != nullptr, "退休时钟必须绑定到真实 DeviceQueue（失败即缺陷）"))
+        if (!Check(clock_queue != nullptr, "退休时钟必须绑定到真实 Queue（失败即缺陷）"))
         {
             Check(close_terminal(), "上下文必须关闭到终态（时钟缺失退出路径）");
             return;

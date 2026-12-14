@@ -35,7 +35,7 @@ namespace hgl::ecs
             return;
         }
 
-        vk::VulkanDevice* active_device = device;
+        vk::Device* active_device = device;
         if (!active_device)
             active_device = ctx->Environment().GetGPUDevice();
 
@@ -58,7 +58,7 @@ namespace hgl::ecs
 
         const VkCommandBuffer vk_cmd = static_cast<VkCommandBuffer>(*cmdBuffer);
 
-        // Flush all dirty vk::IGPUBuffer objects
+        // Flush all dirty vk::GPUBuffer objects
         bool any_uploads = false;
 
         for (auto *buf : registry)

@@ -155,7 +155,7 @@ namespace
             if(!graphics_context)
                 return(false);
 
-            vk::VulkanDevice *device=graphics_context->GetDevice();
+            vk::Device *device=graphics_context->GetDevice();
 
             if(!device)
                 return(false);
@@ -274,7 +274,7 @@ namespace
 
         graphics_context=gc;
 
-        vk::VulkanDevice *device=graphics_context->GetDevice();
+        vk::Device *device=graphics_context->GetDevice();
         if(!device)
             return(false);
 

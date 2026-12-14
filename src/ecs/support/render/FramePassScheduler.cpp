@@ -678,7 +678,7 @@ namespace hgl::ecs
     }
 
     bool FramePassScheduler::UseBufferGroup(const FramePassBufferGroupHandle group,
-                                            vk::DeviceBuffer *buffer,
+                                            vk::Buffer *buffer,
                                             const uint64_t offset,
                                             const uint64_t size,
                                             const VkPipelineStageFlags2 stage,
@@ -690,7 +690,7 @@ namespace hgl::ecs
             return false;
         }
 
-        // 从 vk::DeviceBuffer 拿到真实容量：登记身份与归一化 size 都要用它。
+        // 从 vk::Buffer 拿到真实容量：登记身份与归一化 size 都要用它。
         const VkBuffer native = buffer->GetBuffer();
         const uint64_t byte_size = static_cast<uint64_t>(buffer->GetBufferSize());
 
@@ -862,7 +862,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool FramePassScheduler::DeclareShadowBuffer(vk::DeviceBuffer *buffer,
+    bool FramePassScheduler::DeclareShadowBuffer(vk::Buffer *buffer,
                                                  const uint64_t offset,
                                                  const uint64_t size,
                                                  const VkPipelineStageFlags2 stage,
@@ -1564,7 +1564,7 @@ namespace hgl::ecs
         return false;
     }
 
-    void FramePassScheduler::NoteBufferFinalLayout(vk::DeviceBuffer *buffer,
+    void FramePassScheduler::NoteBufferFinalLayout(vk::Buffer *buffer,
                                                    const VkPipelineStageFlags2 stage,
                                                    const VkAccessFlags2 access)
     {
@@ -1623,7 +1623,7 @@ namespace hgl::ecs
         return true;
     }
 
-    bool FramePassScheduler::DeclareShadowBufferRead(vk::DeviceBuffer *buffer,
+    bool FramePassScheduler::DeclareShadowBufferRead(vk::Buffer *buffer,
                                                      const uint64_t offset,
                                                      const uint64_t size,
                                                      const VkPipelineStageFlags2 stage,

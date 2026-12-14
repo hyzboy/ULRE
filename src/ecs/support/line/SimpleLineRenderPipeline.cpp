@@ -120,7 +120,7 @@ namespace hgl::ecs
 
     bool SimpleLineRenderPipeline::LineBuffer::EnsureCapacity(
         uint32_t needed,
-        vk::VulkanDevice*     dev,
+        vk::Device*     dev,
         scene::BufferManager*    bm,
         uint32_t                 frame_serial,
         uint32_t                 frame_slot,
@@ -508,7 +508,7 @@ namespace hgl::ecs
 
         // L3-line-watermark：本帧先尝试释放已到期的旧三元组。
         {
-            vk::VulkanDevice *const flush_dev = device_;
+            vk::Device *const flush_dev = device_;
             const bool proof_all = flush_dev
                 && (flush_dev->IsQuiesceProven() || flush_dev->IsDeviceLost());
             const uint64_t proven = proof_all
@@ -882,7 +882,7 @@ namespace hgl::ecs
         // RootAddresses push constant：单 draw（参数表 row 0，gl_DrawID=0）——
         // mesh shader 经 pc_root.addr_batch_mesh_draw_params 解引用参数表（A3-1）；
         // l2w 表地址（A3-2：palette 材质走 transform_id 流直查 l2w.mats[transform_id]）。
-        vk::IGPUBuffer *l2w_gpu = nullptr;
+        vk::GPUBuffer *l2w_gpu = nullptr;
         if (bound_transform_data_buffer_)
             l2w_gpu = bound_transform_data_buffer_->GetGPUBuffer();
 

@@ -252,16 +252,16 @@ namespace hgl::ecs
     private:
         struct PendingDispatch
         {
-            vk::DeviceQueue *queue = nullptr;
-            vk::DeviceBuffer *work_item = nullptr;
-            vk::DeviceBuffer *meta = nullptr;
-            vk::DeviceBuffer *group = nullptr;
-            vk::DeviceBuffer *selected = nullptr;
-            vk::DeviceBuffer *header = nullptr;
-            vk::DeviceBuffer *nf = nullptr;
-            vk::DeviceBuffer *diag = nullptr;
-            vk::DeviceBuffer *l2w = nullptr;
-            vk::DeviceBuffer *params = nullptr;
+            vk::Queue *queue = nullptr;
+            vk::Buffer *work_item = nullptr;
+            vk::Buffer *meta = nullptr;
+            vk::Buffer *group = nullptr;
+            vk::Buffer *selected = nullptr;
+            vk::Buffer *header = nullptr;
+            vk::Buffer *nf = nullptr;
+            vk::Buffer *diag = nullptr;
+            vk::Buffer *l2w = nullptr;
+            vk::Buffer *params = nullptr;
             BufferHandle work_item_handle;
             BufferHandle meta_handle;
             BufferHandle group_handle;
@@ -271,7 +271,7 @@ namespace hgl::ecs
             BufferHandle diag_handle;
             BufferHandle l2w_handle;
             BufferHandle params_handle;
-            vk::VulkanCmdBuffer *cmd = nullptr;   ///< owning：探针自建引擎 compute CB（§83.4）
+            vk::CommandBuffer *cmd = nullptr;   ///< owning：探针自建引擎 compute CB（§83.4）
             vk::GpuSubmissionToken token;         ///< 本次提交凭据（等待失败保留路径据此收敛）
             uint32_t slot = 0;
             bool chain = false;

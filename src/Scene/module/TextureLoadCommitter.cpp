@@ -64,7 +64,7 @@ namespace hgl::scene
     }
 
     uint64 TextureLoadCommitter::CommitTexture2DDirect(const LoadedFile *file,
-                                                       vk::DeviceBuffer *staging,
+                                                       vk::Buffer *staging,
                                                        bool auto_mipmaps,
                                                        UploadPriority priority,
                                                        uint32 bindless_handle,

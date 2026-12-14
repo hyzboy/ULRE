@@ -25,8 +25,8 @@ void BufferManager::AcquireDeviceAttrLifetime()
     if (dev_attr_lifetime)
         return;
 
-    if (vk::VulkanDevice *dev = GetDevice())
-        dev_attr_lifetime = vk::VulkanDevAttrAccess(dev->GetDevAttr());
+    if (vk::Device *dev = GetDevice())
+        dev_attr_lifetime = vk::DeviceAttributeAccess(dev->GetDevAttr());
 }
 
 void BufferManager::OnGraphicsContextChanged(GraphicsContext *)
@@ -36,7 +36,7 @@ void BufferManager::OnGraphicsContextChanged(GraphicsContext *)
 
 vk::VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sharing_mode, const std::source_location &loc)
 {
-    vk::VulkanDevice *device = GetDevice();
+    vk::Device *device = GetDevice();
     if (!device || !buffer_slots)
         return nullptr;
 
@@ -61,7 +61,7 @@ vk::VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *d
 
 vk::VAB *BufferManager::CreateVAB(const vk::ObjectNameBuilder &name, VkFormat format, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sharing_mode, const std::source_location &loc)
 {
-    vk::VulkanDevice *device = GetDevice();
+    vk::Device *device = GetDevice();
     if (!device || !buffer_slots)
         return nullptr;
 
@@ -84,12 +84,12 @@ vk::VAB *BufferManager::CreateVAB(const vk::ObjectNameBuilder &name, VkFormat fo
     return vb;
 }
 
-#define BUFFER_MANAGER_CREATE_BUFFER(name)    vk::DeviceBuffer *BufferManager::Create##name(const AnsiString &buf_name, VkDeviceSize size, void *data, vk::SharingMode sharing_mode, const std::source_location &loc) \
+#define BUFFER_MANAGER_CREATE_BUFFER(name)    vk::Buffer *BufferManager::Create##name(const AnsiString &buf_name, VkDeviceSize size, void *data, vk::SharingMode sharing_mode, const std::source_location &loc) \
                                               {   \
-                                                  vk::VulkanDevice *device = GetDevice(); \
+                                                  vk::Device *device = GetDevice(); \
                                                   if (!device || !buffer_slots) return(nullptr);    \
                                                   if (!buffer_slots->ReserveSlotCapacityForRegistration()) return(nullptr);    \
-                                                  vk::DeviceBuffer *buf = device->Create##name(buf_name, size, data, vk::BufferAllocPolicy::Auto, sharing_mode, vk::BufferUpdateClass::Default, loc);   \
+                                                  vk::Buffer *buf = device->Create##name(buf_name, size, data, vk::BufferAllocPolicy::Auto, sharing_mode, vk::BufferUpdateClass::Default, loc);   \
                                                   if (!buf) return(nullptr);    \
                                                   const ::hgl::BufferHandle handle = CommitManagedRegistration(buf);    \
                                                   if (!handle.IsValid()) { vk::BufferLifecycleAccess::Destroy(buf); return(nullptr); }    \
@@ -105,7 +105,7 @@ BUFFER_MANAGER_CREATE_BUFFER(INBO)
 
 BufferHandle BufferManager::CreateIBO(const vk::ObjectNameBuilder &name, vk::IndexType index_type, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sharing_mode, const std::source_location &loc)
 {
-    vk::VulkanDevice *device = GetDevice();
+    vk::Device *device = GetDevice();
 
     if (!device || !buffer_slots)
         return BufferHandle();
@@ -167,7 +167,7 @@ vk::BufferBorrow BufferManager::BorrowIBO(BufferHandle handle)
         return vk::BufferBorrow();
 
     // 载荷取基类，句柄里没有子类字段：错类型必须在这里拒绝，否则下游的
-    // static_cast<IndexBuffer *> 就是把 VAB/DeviceBuffer 当 IBO 用的类型混淆。
+    // static_cast<IndexBuffer *> 就是把 VAB/Buffer 当 IBO 用的类型混淆。
     if (borrow->GetBufferKind() != vk::BufferKind::Index)
         return vk::BufferBorrow();   // 析构自动归还租约
 
@@ -193,7 +193,7 @@ bool BufferManager::IsQuiesceProven()
     if (quiesce_override_active)
         return quiesce_proven_for_testing;
 
-    vk::VulkanDevice *device = GetDevice();
+    vk::Device *device = GetDevice();
     return device && device->IsQuiesceProven();
 }
 
@@ -958,7 +958,7 @@ BufferRetireRing::RetireResult BufferManager::RetireVAB(BufferHandle handle,
     return RetireWithCredential(handle, vk::BufferKind::VertexAttrib, token, reason);
 }
 
-// ── DeviceBuffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同一张表和同一个退休环）──
+// ── Buffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同一张表和同一个退休环）──
 
 vk::BufferBorrow BufferManager::BorrowDeviceBuffer(BufferHandle handle)
 {
@@ -996,7 +996,7 @@ vk::BufferAddress BufferManager::GetDeviceBufferAddress(BufferHandle handle)
     if (!borrow)
         return vk::BufferAddress();
 
-    vk::VulkanDevice *dev = GetDevice();
+    vk::Device *dev = GetDevice();
     if (!dev)
         return vk::BufferAddress();
 
@@ -1010,7 +1010,7 @@ vk::MappedWindow BufferManager::MapDeviceBuffer(BufferHandle handle, VkDeviceSiz
     if (!borrow)
         return vk::MappedWindow();
 
-    vk::DeviceBuffer *db = static_cast<vk::DeviceBuffer *>(borrow.Get());
+    vk::Buffer *db = static_cast<vk::Buffer *>(borrow.Get());
     void *ptr = db->Map(start, size);
     if (!ptr)
         return vk::MappedWindow();
@@ -1024,7 +1024,7 @@ void BufferManager::UnmapDeviceBuffer(BufferHandle handle)
     if (!borrow)
         return;
 
-    static_cast<vk::DeviceBuffer *>(borrow.Get())->Unmap();
+    static_cast<vk::Buffer *>(borrow.Get())->Unmap();
 }
 
 bool BufferManager::WriteDeviceBuffer(BufferHandle handle, const void *ptr, uint32_t start, uint32_t size)
@@ -1033,7 +1033,7 @@ bool BufferManager::WriteDeviceBuffer(BufferHandle handle, const void *ptr, uint
     if (!borrow)
         return false;
 
-    return static_cast<vk::DeviceBuffer *>(borrow.Get())->Write(ptr, start, size);
+    return static_cast<vk::Buffer *>(borrow.Get())->Write(ptr, start, size);
 }
 
 VkBuffer BufferManager::GetDeviceVkBuffer(BufferHandle handle)
@@ -1051,7 +1051,7 @@ vk::BufferAddress BufferManager::GetDeviceBufferAddressAligned16(BufferHandle ha
     if (!borrow)
         return vk::BufferAddress();
 
-    vk::VulkanDevice *dev = GetDevice();
+    vk::Device *dev = GetDevice();
     if (!dev)
         return vk::BufferAddress();
 
@@ -1092,7 +1092,7 @@ vk::BufferAddress BufferManager::GetIndirectBufferAddressAligned16(BufferHandle 
     if (!borrow)
         return vk::BufferAddress();
 
-    vk::VulkanDevice *dev = GetDevice();
+    vk::Device *dev = GetDevice();
     if (!dev)
         return vk::BufferAddress();
 
@@ -1100,7 +1100,7 @@ vk::BufferAddress BufferManager::GetIndirectBufferAddressAligned16(BufferHandle 
     return vk::BufferAddress(addr, borrow.Get());
 }
 
-// ── DeviceBuffer 通用句柄工厂 ─────────────────────────────────────────────────
+// ── Buffer 通用句柄工厂 ─────────────────────────────────────────────────
 
 BufferHandle BufferManager::CreateDeviceBuffer(const vk::ObjectNameBuilder &name,
                                                VkBufferUsageFlags usage,
@@ -1109,7 +1109,7 @@ BufferHandle BufferManager::CreateDeviceBuffer(const vk::ObjectNameBuilder &name
                                                vk::BufferAllocPolicy policy,
                                                vk::SharingMode sm)
 {
-    vk::VulkanDevice *device = GetDevice();
+    vk::Device *device = GetDevice();
     if (!device || !buffer_slots)
         return BufferHandle();
 
@@ -1119,7 +1119,7 @@ BufferHandle BufferManager::CreateDeviceBuffer(const vk::ObjectNameBuilder &name
     if (!buffer_slots->ReserveSlotCapacityForRegistration())
         return BufferHandle();
 
-    vk::DeviceBuffer *buf = device->CreateBuffer(name, usage, size, size, data, policy, sm);
+    vk::Buffer *buf = device->CreateBuffer(name, usage, size, size, data, policy, sm);
     if (!buf)
         return BufferHandle();
 
@@ -1130,7 +1130,7 @@ BufferHandle BufferManager::CreateDeviceBuffer(const vk::ObjectNameBuilder &name
         return BufferHandle();
     }
 
-    device->TrackBuffer(buf, "DeviceBuffer:" + name.ToString(), std::source_location::current());
+    device->TrackBuffer(buf, "Buffer:" + name.ToString(), std::source_location::current());
     return handle;
 }
 

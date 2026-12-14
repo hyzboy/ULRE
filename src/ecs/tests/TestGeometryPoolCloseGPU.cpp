@@ -68,7 +68,7 @@ namespace
             return;
         }
 
-        VulkanDevice *device = app.GetDevice();
+        Device *device = app.GetDevice();
         GraphicsContext *graphics =
             app.GetECSContext()->Environment().GetGraphicsContext();
 

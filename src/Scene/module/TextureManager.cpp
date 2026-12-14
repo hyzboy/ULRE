@@ -37,8 +37,8 @@ void TextureManager::AcquireDeviceAttrLifetime()
 {
     if (!dev_attr_lifetime)
     {
-        if (vk::VulkanDevice *dev = GetDevice())
-            dev_attr_lifetime = vk::VulkanDevAttrAccess(dev->GetDevAttr());
+        if (vk::Device *dev = GetDevice())
+            dev_attr_lifetime = vk::DeviceAttributeAccess(dev->GetDevAttr());
     }
 
     texture_asset_table.SetUseIndexProvider(this, &TextureManager::UseIndexProviderThunk);
@@ -62,7 +62,7 @@ TextureManager::~TextureManager()
     // 只摘引用不删除：对象按 leak_and_report 计入残留，比在状态未证明的设备上
     // 销毁 fence / 队列安全。
     //
-    // 先解绑退休时钟：它指向渲染目标持有的 DeviceQueue，目标随世界关闭先行销毁。
+    // 先解绑退休时钟：它指向渲染目标持有的 Queue，目标随世界关闭先行销毁。
     // `~GpuUploadQueue` 会给在途任务补发 on_complete，回调经
     // `TextureManager::Destory → GetRetireSubmitSerial` 读该队列；指针非空但目标
     // 已释放 ⇒ 判空无效，直接 AV（实测 MutexLock @ 0xFEEEFEEE）。
@@ -606,7 +606,7 @@ const vk::TextureID TextureManager::Add(vk::Texture *tex)
     texture_set.Add(tex);
     texture_by_id.Add(tex->GetID(),tex);
 
-    vk::VulkanDevice *dev = GetDevice();
+    vk::Device *dev = GetDevice();
     if (dev)
     {
         AnsiString name = "Texture_" + AnsiString::numberOf(static_cast<int>(tex->GetID()));
@@ -697,7 +697,7 @@ bool TextureManager::DestroyOwnedTextureOnShutdown(vk::Texture *tex)
     // T-3：关闭期唯一合法依据是「设备静默已证明」。没有该事实就不得物理销毁
     // —— 那等于用「关闭流程走到这里了」冒充完成证明。拒绝并记账（可见的泄漏），
     // 绝不放行一次可能仍在飞的删除。
-    vk::VulkanDevice *device=GetDevice();
+    vk::Device *device=GetDevice();
 
     if(!device||!device->IsQuiesceProven())
     {

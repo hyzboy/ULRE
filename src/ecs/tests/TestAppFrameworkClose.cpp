@@ -44,7 +44,7 @@ namespace
     class WatchContributor final : public vk::IDeviceCloseContributor
     {
         AppFramework *app_;
-        vk::VulkanDevice *dev_;
+        vk::Device *dev_;
 
     public:
         bool stop_called = false;
@@ -61,7 +61,7 @@ namespace
         bool hold_managed_access_on_retire = false;
         vk::ResourceUseIndexAccess held_managed_access;
 
-        WatchContributor(AppFramework *app, vk::VulkanDevice *dev)
+        WatchContributor(AppFramework *app, vk::Device *dev)
             : app_(app), dev_(dev)
         {
         }
@@ -132,7 +132,7 @@ namespace
             return 1;
         }
 
-        vk::VulkanDevice *device = app.GetDevice();
+        vk::Device *device = app.GetDevice();
         if (!Check(device != nullptr, "P1a Init 后设备存在"))
             return 2;
         if (!Check(app.GetECSContext() != nullptr, "P1b Init 后默认世界存在"))
@@ -253,7 +253,7 @@ namespace
             return 1;
         }
 
-        vk::VulkanDevice *device = app.GetDevice();
+        vk::Device *device = app.GetDevice();
         scene::GraphicsContext *graphics =
             app.GetECSContext() ? app.GetECSContext()->Environment().GetGraphicsContext() : nullptr;
         if (!Check(device && graphics && graphics->GetBufferManager(),
@@ -313,7 +313,7 @@ namespace
             return 1;
         }
 
-        vk::VulkanDevice *device = app.GetDevice();
+        vk::Device *device = app.GetDevice();
         scene::GraphicsContext *graphics =
             app.GetECSContext()->Environment().GetGraphicsContext();
         if (!Check(device && graphics && graphics->GetBufferManager(),
@@ -369,7 +369,7 @@ namespace
             return 1;
         }
 
-        vk::VulkanDevice *device = app.GetDevice();
+        vk::Device *device = app.GetDevice();
         scene::GraphicsContext *graphics =
             app.GetECSContext()->Environment().GetGraphicsContext();
         if (!Check(device && graphics && graphics->GetBufferManager(),

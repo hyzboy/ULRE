@@ -145,7 +145,7 @@ struct GlobalRowBufferInfo
     uint64_t gpu_base = 0;
     uint32_t row_bytes = 0;
     uint32_t row_capacity = 0;
-    vk::DeviceBuffer *buffer = nullptr;
+    vk::Buffer *buffer = nullptr;
 };
 
 /**
@@ -194,7 +194,7 @@ private:
     AssetAdmissionGate retire_gate;
 
     vk::ActiveRowPool pools[::hgl::scene::GlobalSSBOTypeCount];
-    vk::DeviceBuffer *global_addresses_table_buffer = nullptr;
+    vk::Buffer *global_addresses_table_buffer = nullptr;
     vk::StructView<GlobalAddresses> *global_addresses_table = nullptr;
     uint64_t      global_addresses_addr = 0;      ///< 表**第 0 槽**基址；第 n 槽 = 基址 + n*槽步长
     bool initialized = false;
@@ -1124,7 +1124,7 @@ public:
     bool UploadMaterialDataBlock(const ::hgl::mtl::MaterialDataBlockView &view,
                                  GlobalSSBORowRangeLease &out_lease);
 
-    vk::DeviceBuffer *GetBuffer(::hgl::scene::GlobalSSBOType type) const
+    vk::Buffer *GetBuffer(::hgl::scene::GlobalSSBOType type) const
     {
         const auto *pool = GetPool(type);
         return pool ? pool->GetBuffer() : nullptr;
@@ -1244,7 +1244,7 @@ public:
         return pool ? pool->RowGPU(id) : 0;
     }
 
-    vk::DeviceBuffer *GetMeshDrawParamsBuffer() const
+    vk::Buffer *GetMeshDrawParamsBuffer() const
     {
         return GetBuffer(::hgl::scene::GlobalSSBOType::MeshDrawParams);
     }

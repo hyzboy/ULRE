@@ -932,7 +932,7 @@ namespace
               "GeometryAsset 不得解除卸载门禁");
 
         // ── S1：帧末泵不再自动解除门禁，也不再做有界行回收 ──
-        // 提交计数证明不了 GPU 静默（已录制未提交的命令不进计数；每个 DeviceQueue wrapper
+        // 提交计数证明不了 GPU 静默（已录制未提交的命令不进计数；每个 Queue wrapper
         // 各自一套序号域），而回收会清零行内容并把行号放回可分配集 ⇒ 运行期一律保持 pin。
         AnsiString runner_src;
 
@@ -976,12 +976,12 @@ namespace
                             "if(!IsProvableCompleteLocked(*ring,record))"),
               "跳过 Abandoned 必须排在取值之前，否则同 serial 的真实在飞提交会被顶替");
         // 水位线与退休时钟必须同一序号域，否则凭据无法比对。
-        Check(SegmentContains(queue_src,"uint64_t DeviceQueue::GetProvenCompletedSerial",
-                              "uint32_t DeviceQueue::GetFenceCount",
+        Check(SegmentContains(queue_src,"uint64_t Queue::GetProvenCompletedSerial",
+                              "uint32_t Queue::GetFenceCount",
                               "tracker->GetProvenCompletedSerial(instance_id)"),
-              "DeviceQueue 必须按 instance_id 代理到同一环（与 GetSubmitCount 同序号域）");
-        Check(SegmentContains(queue_src,"uint64_t DeviceQueue::GetProvenCompletedSerial",
-                              "uint32_t DeviceQueue::GetFenceCount","ring_registered"),
+              "Queue 必须按 instance_id 代理到同一环（与 GetSubmitCount 同序号域）");
+        Check(SegmentContains(queue_src,"uint64_t Queue::GetProvenCompletedSerial",
+                              "uint32_t Queue::GetFenceCount","ring_registered"),
               "未注册环的队列必须返回 0（与 GetGraphicsSubmitSerial 的 fail-closed 语义一致）");
         // 与 CanClose 的有意差异：租约只阻塞账本回收，若据此停滞水位线会退化成无限 pin。
         Check(!SegmentContains(tracker_src,wm_begin,wm_end,"lease_count"),
@@ -1950,7 +1950,7 @@ void TestLineDrawUseEvidenceContract()
 
     // ② per-draw 参数表也必须登记（它不在 VAB 里，几何登记覆盖不到）。
     Check(ContainsToken(common_src, "bool RecordBufferReadUse("),
-          "L3-2a 必须提供自有 DeviceBuffer 的 Read 用途登记入口");
+          "L3-2a 必须提供自有 Buffer 的 Read 用途登记入口");
 
     for (const AnsiString *src : { &line_src, &sline_src })
     {

@@ -152,7 +152,7 @@ class GeometryCreater
 {
 protected:
 
-    vk::VulkanDevice *      device;
+    vk::Device *      device;
     BufferManager *     buffer_manager;
     VertexDataManager * vdm;
 
@@ -184,7 +184,7 @@ protected:
 
 public:
 
-    GeometryCreater(vk::VulkanDevice *,const GeometryVertexFormat &,BufferManager *bm=nullptr);
+    GeometryCreater(vk::Device *,const GeometryVertexFormat &,BufferManager *bm=nullptr);
     /// 共享 VDM 的创建器。顶点数据池只持有 `VertexBufferAllocator` 契约，不再回吐
     /// `BufferManager`；本层把它转回具体类型（VDM 由 BufferManager 构造时必然成功），
     /// 以便沿用既有的「有 GraphicsContext 就登记全局 SSBO」行为。
@@ -297,7 +297,7 @@ public: //创建可渲染对象
             Geometry *     CreateWithAABB(const math::Vector3f& min_bounds, const math::Vector3f& max_bounds);
 };//class GeometryCreater
 
-Geometry *CreateGeometry(         vk::VulkanDevice *  device,
+Geometry *CreateGeometry(         vk::Device *  device,
                             const   GeometryVertexFormat &geometry_vertex_format,
                             const   AnsiString &    name,
                             const   uint32_t        vertex_count,

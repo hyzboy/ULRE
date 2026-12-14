@@ -64,7 +64,7 @@ namespace hgl::ecs
         ::hgl::mtl::MaterialPipelineConfig      depth_prepass_config;                       ///<深度预通道动态状态
 
         ValueArray<RenderItem *>                items;                                      ///<渲染项列表
-        vk::VulkanDevice *                   device                  = nullptr;          ///<设备指针
+        vk::Device *                   device                  = nullptr;          ///<设备指针
         scene::BufferManager *                  buffer_manager          = nullptr;          ///<缓冲区管理器
 
         // IndirectMeshDraw：mesh shader 间接命令（{X=组数, Y=实例数, Z=1}）+ per-draw 参数表。
@@ -72,16 +72,16 @@ namespace hgl::ecs
         //   CPU 侧构建链已随 T4c4-3 的遗留整删（非接管批不画 ⇒ 无需 CPU 表）。
         vk::IndirectMeshTaskBuffer *          icb_mesh_tasks          = nullptr;          ///<mesh 间接命令缓冲（非拥有；CPU 侧观测）
         BufferHandle                             icb_mesh_tasks_handle;                      ///<mesh 间接命令缓冲句柄（GPU 侧门控访问凭证）
-        vk::DeviceBuffer *                    icb_count_buffer        = nullptr;          ///<mesh 间接绘制计数缓冲（非拥有；GPU 动态计数）
-        vk::DeviceBuffer *                    mesh_draw_params_buffer = nullptr;          ///<mesh per-draw 参数表 SSBO（非拥有）
+        vk::Buffer *                    icb_count_buffer        = nullptr;          ///<mesh 间接绘制计数缓冲（非拥有；GPU 动态计数）
+        vk::Buffer *                    mesh_draw_params_buffer = nullptr;          ///<mesh per-draw 参数表 SSBO（非拥有）
 
         // Per-batch L2W index rows SSBO — written in draw order so gl_InstanceIndex
         // directly maps to the correct L2W matrix slot.
-        vk::DeviceBuffer *                   l2w_index_buffer        = nullptr;      ///<每批 L2W 索引表 SSBO（非拥有；接管后 = 剔除输出）
+        vk::Buffer *                   l2w_index_buffer        = nullptr;      ///<每批 L2W 索引表 SSBO（非拥有；接管后 = 剔除输出）
 
         // Per-batch material instance address rows SSBO — each row carries the
         // payload and texture-reference index for one draw item.
-        vk::DeviceBuffer *                   material_data_index_rows_buffer   = nullptr;  ///<每批 DataIndex 行表 SSBO（非拥有；接管后 = 剔除输出）
+        vk::Buffer *                   material_data_index_rows_buffer   = nullptr;  ///<每批 DataIndex 行表 SSBO（非拥有；接管后 = 剔除输出）
         uint64_t                                texture_reference_base_addr       = 0;        ///<当前材质对应的 MaterialTextureReferencePool GPU 基址
         uint64_t                                world_addresses_address           = 0;        ///<本批次所属**世界表**（WorldAddresses）本帧槽的基址；pc_root 用
 
@@ -132,7 +132,7 @@ namespace hgl::ecs
 
     public:
 
-        MaterialBatch(const ShaderProgramPipelineKey& k, vk::VulkanDevice* dev = nullptr, scene::BufferManager* bm = nullptr);
+        MaterialBatch(const ShaderProgramPipelineKey& k, vk::Device* dev = nullptr, scene::BufferManager* bm = nullptr);
         ~MaterialBatch();
 
         void Clear();

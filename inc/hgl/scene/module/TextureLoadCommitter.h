@@ -92,7 +92,7 @@ namespace hgl::scene
          *              upload task owns it until the upload finishes.
          * @param file            CN: 直写模式的已加载文件(其数据指针必须等于 staging 的 Map 指针)。
          *                        EN: Direct-mode loaded file whose data pointer is the staging map pointer.
-         * @param staging         CN: file 字节所在的那个 DeviceBuffer。 EN: The DeviceBuffer backing file's bytes.
+         * @param staging         CN: file 字节所在的那个 Buffer。 EN: The Buffer backing file's bytes.
          * @param auto_mipmaps    CN: 源无 mip 链时是否自动生成。 EN: Whether to build mipmaps when the source has no chain.
          * @param priority        CN: GPU 上传优先级。 EN: GPU upload priority.
          * @param bindless_handle CN: 需要更新的 bindless 槽位，0=不绑定。 EN: Bindless slot to update, 0 for none.
@@ -101,7 +101,7 @@ namespace hgl::scene
          * @return CN: 上传任务编号，0 表示失败(staging 交还调用方)。 EN: Upload task id, or 0 on failure (staging returned to caller).
          */
         uint64 CommitTexture2DDirect(const LoadedFile *file,
-                                     vk::DeviceBuffer *staging,
+                                     vk::Buffer *staging,
                                      bool auto_mipmaps,
                                      UploadPriority priority=UploadPriority::Normal,
                                      uint32 bindless_handle=0,

@@ -34,7 +34,7 @@ class RenderTargetManager;
 
 GRAPH_MODULE_CLASS(TextureManager), public vk::TextureOwner, public vk::UploadLaneProvider
 {
-    vk::DeviceQueue *texture_queue=nullptr;
+    vk::Queue *texture_queue=nullptr;
     vk::TextureCmdBuffer *texture_cmd_buf=nullptr;
     GpuUploadQueue *upload_queue=nullptr;
 
@@ -67,7 +67,7 @@ private:
      * 之后才 `SetGraphicsContext`，构造期取不到设备 ⇒ 真正取得点在
      * `OnGraphicsContextChanged`。
      */
-    vk::VulkanDevAttrAccess dev_attr_lifetime;
+    vk::DeviceAttributeAccess dev_attr_lifetime;
 
     static vk::ResourceUseIndexAccess UseIndexProviderThunk(void *user) noexcept;
 
@@ -143,7 +143,7 @@ private:
 
     /// 退休时钟来源：主图形队列（由 ecs 侧每帧幂等绑定，见 SetRetireClockQueue）。
     /// 未绑定 ⇒ 提交计数与水位都按 0 处理 ⇒ 运行期一个都不回收，只在关闭静默点清。
-    vk::DeviceQueue *retire_clock_queue=nullptr;
+    vk::Queue *retire_clock_queue=nullptr;
 
     const vk::TextureID Add(vk::Texture *);
     const vk::TextureID Add(vk::Texture *,const OSString &,bool auto_mipmaps);
@@ -182,7 +182,7 @@ public:
 
 public:     //Buffer
 
-    vk::DeviceBuffer *CreateTransferSourceBuffer(const VkDeviceSize,const void *data_ptr=nullptr,
+    vk::Buffer *CreateTransferSourceBuffer(const VkDeviceSize,const void *data_ptr=nullptr,
                                              const std::source_location &loc=std::source_location::current());
 
 protected:
@@ -239,14 +239,14 @@ public: //Create/Chagne
     vk::TextureCube *CreateTextureCube(vk::TextureData *);
     vk::TextureCube *CreateTextureCube(vk::TextureCreateInfo *ci);
 
-    bool ChangeTexture2D(vk::Texture2D *,vk::DeviceBuffer *buf,                         const ValueArray<Image2DRegion> &,   VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
-    bool ChangeTexture2D(vk::Texture2D *,vk::DeviceBuffer *buf,                         const RectScope2ui &,               VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+    bool ChangeTexture2D(vk::Texture2D *,vk::Buffer *buf,                         const ValueArray<Image2DRegion> &,   VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+    bool ChangeTexture2D(vk::Texture2D *,vk::Buffer *buf,                         const RectScope2ui &,               VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
     bool ChangeTexture2D(vk::Texture2D *,const void *data,const VkDeviceSize size,  const RectScope2ui &,               VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 
-    bool ChangeTexture2DArray(vk::Texture2DArray *,vk::DeviceBuffer *buf,                       const RectScope2ui &,         const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+    bool ChangeTexture2DArray(vk::Texture2DArray *,vk::Buffer *buf,                       const RectScope2ui &,         const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 
     /// 整条 mip 链逐层拷入（源 buffer 布局 = .Tex2D 文件内的 level0..level(n-1) 连续排列）
-    bool ChangeTexture2DArrayMipmaps(vk::Texture2DArray *,vk::DeviceBuffer *buf,const VkExtent3D &extent,const uint32_t top_mipmap_bytes,const uint32_t base_layer,const uint32_t layer_count=1,VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
+    bool ChangeTexture2DArrayMipmaps(vk::Texture2DArray *,vk::Buffer *buf,const VkExtent3D &extent,const uint32_t top_mipmap_bytes,const uint32_t base_layer,const uint32_t layer_count=1,VkPipelineStageFlags2=VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 
 private:
     /**
@@ -417,8 +417,8 @@ public: // Async Upload Queue
      * 传 nullptr = 解绑：运行期退回永久 pin，纹理只在关闭静默点回收。
      * 与 `GeometryAssetRegistry::SetRetireClockQueue` 同一约定。
      */
-    void SetRetireClockQueue(vk::DeviceQueue *queue){retire_clock_queue=queue;}
-    vk::DeviceQueue *GetRetireClockQueue()const{return retire_clock_queue;}
+    void SetRetireClockQueue(vk::Queue *queue){retire_clock_queue=queue;}
+    vk::Queue *GetRetireClockQueue()const{return retire_clock_queue;}
 
 public: // ImageView（c21-images）
 

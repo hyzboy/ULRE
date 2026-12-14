@@ -394,8 +394,8 @@ void ShaderProgramManager::Release()
         if (compute_pipeline_retirement_.PendingCount()!=0
             || compute_pipeline_retire_ring_.WaitingBorrowCount()!=0)
         {
-            vk::VulkanDevice *device=GetDevice();
-            const vk::VulkanDevAttr *attr=device?device->GetDevAttr():nullptr;
+            vk::Device *device=GetDevice();
+            const vk::DeviceAttribute *attr=device?device->GetDevAttr():nullptr;
             ValueArray<vk::DeferredRetirementQueue::Record> pending;
 
             const detail::ComputeRetirementCloseDrainResult drain_result =
@@ -503,7 +503,7 @@ void ShaderProgramManager::Release()
     // VkPipelineLayout 与 VkPipeline 同为 VkDevice 的 child，先于管线销毁合法。
     if (shared_pipeline_layout_ != VK_NULL_HANDLE)
     {
-        if (vk::VulkanDevice *device = GetDevice())
+        if (vk::Device *device = GetDevice())
         {
             vkDestroyPipelineLayout(device->GetDevice(), shared_pipeline_layout_, nullptr);
             // 布局在 _DEBUG 经 DebugUtils::SetPipelineLayout 登记追踪；裸销毁必须
@@ -518,7 +518,7 @@ void ShaderProgramManager::Release()
 
 const vk::ShaderModule *ShaderProgramManager::CreateShaderModule(const AnsiString &sm_name,const ::hgl::mtl::ShaderCreateInfo *sci)
 {
-    vk::VulkanDevice *device = GetDevice();
+    vk::Device *device = GetDevice();
     if(!device)return(nullptr);
     if(sm_name.IsEmpty())return(nullptr);
 
@@ -562,7 +562,7 @@ const vk::ShaderModule *ShaderProgramManager::CreateShaderModuleFromSPV(const An
                                                                 const uint32_t *spv_data,
                                                                 const size_t spv_size)
 {
-    vk::VulkanDevice *device = GetDevice();
+    vk::Device *device = GetDevice();
     if(!device)return(nullptr);
     if(sm_name.IsEmpty())return(nullptr);
     if(!spv_data||spv_size==0)return(nullptr);
@@ -665,7 +665,7 @@ vk::ComputePipeline *ShaderProgramManager::BuildComputePipeline(const AnsiString
                                                             const vk::ShaderModule *sm,
                                                             const uint32_t push_constant_size)
 {
-    vk::VulkanDevice *device=GetDevice();
+    vk::Device *device=GetDevice();
     if(!device||!sm)return(nullptr);
 
     // 全局 Bindless 集必须已由 GraphicsContext::Init 就绪（Scene 集已退场）
@@ -753,8 +753,8 @@ void ShaderProgramManager::OnGraphicsContextChanged(GraphicsContext *gc)
         return;
 
     // 模块由 GetOrCreate 以 nullptr 上下文构造，设备要到这一刻才就绪。
-    if (vk::VulkanDevice *const dev = GetDevice())
-        dev_attr_lifetime = vk::VulkanDevAttrAccess(dev->GetDevAttr());
+    if (vk::Device *const dev = GetDevice())
+        dev_attr_lifetime = vk::DeviceAttributeAccess(dev->GetDevAttr());
 }
 
 vk::ResourceUseIndexAccess ShaderProgramManager::AcquireUseIndexForRetirement() const
@@ -1166,7 +1166,7 @@ vk::ComputePipeline *ShaderProgramManager::CreateComputePipeline(const AnsiStrin
 vk::ComputePipeline *ShaderProgramManager::CreateComputePipelineFromCache(const AnsiString &name,
                                                                       const uint32_t push_constant_size)
 {
-    vk::VulkanDevice *device=GetDevice();
+    vk::Device *device=GetDevice();
     if(!device)return(nullptr);
 
     if(name.IsEmpty())
@@ -1287,7 +1287,7 @@ VkPipelineLayout ShaderProgramManager::GetOrCreateGlobalPipelineLayout()
     if(shared_pipeline_layout_ != VK_NULL_HANDLE)
         return shared_pipeline_layout_;
 
-    vk::VulkanDevice *device = GetDevice();
+    vk::Device *device = GetDevice();
     if(!device)
         return VK_NULL_HANDLE;
 
@@ -1328,8 +1328,8 @@ vk::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
 
     if (ctx->has_task())
     {
-        vk::VulkanDevice *device = GetDevice();
-        const vk::VulkanPhyDevice *physical_device =
+        vk::Device *device = GetDevice();
+        const vk::PhysicalDevice *physical_device =
             device ? device->GetPhyDevice() : nullptr;
         if (!physical_device)
         {

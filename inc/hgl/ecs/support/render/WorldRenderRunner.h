@@ -265,7 +265,7 @@ namespace hgl::ecs
          *    所以只有「本就无池资源」的记录能即时完成，其余保持 pin。
          *
          * 原先的第 3 步 `CollectRetiredRowPools(提交水印, 行预算)` 已移除：提交计数证明不了
-         * GPU 静默（不覆盖已录制未提交的命令，各 `DeviceQueue` wrapper 还各自一套序号域），
+         * GPU 静默（不覆盖已录制未提交的命令，各 `Queue` wrapper 还各自一套序号域），
          * 而回收会清零行内容并把行号放回可分配集。到期行改由关闭静默点的
          * `CollectRetiredRowPools(UINT64_MAX)` 统一回收，对外表现为 leak_and_report。
          *

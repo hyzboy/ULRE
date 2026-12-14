@@ -4,7 +4,7 @@
 //   身份与槽位、租约计数、回收阻塞、注销后仍可判定、序号回绕冻结、
 //   DeviceLost、BeginShutdown、物理队列同步域归并、多线程预留唯一性、
 //   fence 槽位复用 API 与同域互斥（步骤 C）、未追踪 raw 路径记账与同域串行化（步骤 D）。
-// 后端由 FakeProbe 注入；真实 Fence 后端在步骤 B 接入 DeviceQueue。
+// 后端由 FakeProbe 注入；真实 Fence 后端在步骤 B 接入 Queue。
 
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKSubmissionFaults.h>
@@ -1431,7 +1431,7 @@ static int ScenarioUntrackedQueueOps()
 /* ── 场景 16：证据消费者侧的凭据语义（R1 步骤 E）─────────────────────────
  *
  * DebugSnapshotGPU::Poll 与 GpuQueryProfiler 的退休判据都改成「只持 token + tracker」，
- * 本场景锁定该用法依赖的性质（不依赖任何 DeviceQueue 实例）：
+ * 本场景锁定该用法依赖的性质（不依赖任何 Queue 实例）：
  *   1) 仅凭 tracker 即可判定，且环注销后证明能力保留（不再解引用可能悬垂的 wrapper）；
  *   2) 身份不符（误归属他环、旧设备代际、无效 token）绝不判 Complete；
  *   3) 按环隔离：他环提交不得影响本环判定；
@@ -1490,7 +1490,7 @@ static int ScenarioConsumerCredentials()
     if(!Check(tracker.QueryToken(a3)==SubmissionQueryResult::Pending,"他环提交不得影响本环判定"))
         return 330;
 
-    /* 16d：wrapper 注销（~DeviceQueue 只做这件事）后仍可由 tracker 判定 */
+    /* 16d：wrapper 注销（~Queue 只做这件事）后仍可由 tracker 判定 */
 
     if(!Check(tracker.UnregisterRing(61),"注销环 61 必须成功"))
         return 331;
@@ -1525,7 +1525,7 @@ static int ScenarioConsumerCredentials()
 
 /* ── 场景 17：可判定、可重试的关闭闸门（R2 步骤 A，D3 修复前置）────────────
  *
- * 现网缺陷：~VulkanDevAttr 无条件 BeginShutdown() 先摧毁 tracker 的证明能力，
+ * 现网缺陷：~DeviceAttribute 无条件 BeginShutdown() 先摧毁 tracker 的证明能力，
  * 使「关闭失败」与「无法证明」不可分辨。新闸门 TryBeginShutdown() 的契约：
  *   1) 无未决证据 ⇒ 关闭成功且幂等；
  *   2) 存在未证明的已提交记录 ⇒ 拒绝，且**完全不改状态**（仍可查询、仍可记账、
@@ -2918,7 +2918,7 @@ public:
 };
 
 /*
- * 贡献者驱动版假钩子：与 `VulkanDevice::CloseStopProducers` /
+ * 贡献者驱动版假钩子：与 `Device::CloseStopProducers` /
  * `CloseRetireResources` 同一口径 —— 逐个反调在册贡献者，任一拒绝即整阶段失败，
  * reason 必须带上拒绝者的名字（否则 [CLOSE] 日志无法定位是哪棵树）。
  */
@@ -3305,7 +3305,7 @@ static int ScenarioFaultInjection()
 
 /* 29：EvaluateRingTeardown 把「未注销」与「有意保活」分开。rc 561-566
  *
- * 真机缺陷复现口径：DeviceQueue 析构已注销唯一 wrapper，但记录/fence 仍被保活，
+ * 真机缺陷复现口径：Queue 析构已注销唯一 wrapper，但记录/fence 仍被保活，
  * 于是 GetRegisteredRingCount()==0 而 GetRingCount()==1。旧代码取后者当告警判据，
  * 报出「仍有 1 个提交环未注销」的假阳性，并在闸门拒绝路径上夸大 rings_left。 */
 static int ScenarioRingTeardownVerdict()

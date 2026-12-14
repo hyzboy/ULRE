@@ -118,7 +118,7 @@ namespace hgl::ecs
 
         // 地址注册进全局地址表：调色板属于「长期有效」的数据，**不进 pc_root**
         //（后者只承载每 pass / 每帧变化的地址）。buffer 全程不 realloc ⇒ 地址稳定。
-        vk::VulkanDevice *device = bm->GetDevice();
+        vk::Device *device = bm->GetDevice();
         if (!device)
             return;
 

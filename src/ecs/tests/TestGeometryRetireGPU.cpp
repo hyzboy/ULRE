@@ -103,9 +103,9 @@ namespace
     struct Probe
     {
         Window                                *win        = nullptr;
-        VulkanInstance                        *inst       = nullptr;
-        VulkanDevice                          *device     = nullptr;
-        DeviceQueue                           *obs_queue  = nullptr;
+        Instance                        *inst       = nullptr;
+        Device                          *device     = nullptr;
+        hgl::vk::Queue                           *obs_queue  = nullptr;
         vk_validation_test::ValidationCountOut *validation = nullptr;
         uint32_t                               validation_errors = 0;
 
@@ -173,7 +173,7 @@ namespace
         }
     };
 
-    bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::vk::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -188,7 +188,7 @@ namespace
 
     // 只录制、不提交：把两个观测池的脏行 flush 到设备侧，再拷进读回缓冲。
     bool RecordRows(GlobalSSBOBufferRegistry &ssbo, const uint32 row,
-                    DeviceBuffer &dst, const VkCommandBuffer cb)
+                    Buffer &dst, const VkCommandBuffer cb)
     {
         const ::hgl::scene::GlobalSSBOType types[2] = { ::hgl::scene::GlobalSSBOType::MeshDrawParams,
                                           ::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool };
@@ -197,7 +197,7 @@ namespace
             ActiveRowPool *pool = ssbo.GetPool(types[i]);
             if (!Check(pool != nullptr, "观测池必须存在"))
                 return false;
-            IGPUBuffer *gpu = pool->GetGPUBuffer();
+            GPUBuffer *gpu = pool->GetGPUBuffer();
             if (!Check(gpu != nullptr, "观测池必须有 GPU 缓冲"))
                 return false;
             if (gpu->IsDirty())
@@ -226,7 +226,7 @@ namespace
         return true;
     }
 
-    bool ReadBack(DeviceBuffer &dst, unsigned char *out)
+    bool ReadBack(Buffer &dst, unsigned char *out)
     {
         DeviceMemory *mem = dst.GetMemory();
         if (!Check(mem != nullptr, "读回缓冲必须有宿主可见内存"))
@@ -241,7 +241,7 @@ namespace
     }
 
     bool SampleNow(Probe &p, GlobalSSBOBufferRegistry &ssbo, const uint32 row,
-                   DeviceBuffer &dst, unsigned char *out)
+                   Buffer &dst, unsigned char *out)
     {
         RenderCmdBuffer *cmd = p.device->CreateRenderCommandBuffer(ObjectNameBuilder("GeoRetireSampleCmd"));
         if (!Check(cmd != nullptr, "采样命令缓冲必须创建成功"))
@@ -291,7 +291,7 @@ namespace
     public:
         static int live;
 
-        CountedAsset(GeometryAssetRegistry *reg, VulkanDevice *dev, BufferManager *bm)
+        CountedAsset(GeometryAssetRegistry *reg, Device *dev, BufferManager *bm)
             : GeometryAsset(reg, dev, bm)
         {
             ++live;
@@ -361,7 +361,7 @@ namespace
 
         const int resident0 = registry->GetResidentCount();
 
-        DeviceBuffer *readback = p.device->CreateBuffer(ObjectNameBuilder("GeoRetireReadback"),
+        Buffer *readback = p.device->CreateBuffer(ObjectNameBuilder("GeoRetireReadback"),
                                                         VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                                         kReadbackBytes, kReadbackBytes, nullptr,
                                                         BufferAllocPolicy::Readback);
@@ -381,7 +381,7 @@ namespace
 
         // 在飞窗口：同一命令缓冲里先拷观测行，再重复填充 128 MiB 设备缓冲。
         // 填充需要毫秒级，提交返回与预言机查询之间只有微秒级间隔，Pending 是可稳定观测的事实。
-        DeviceBuffer *fill = p.device->CreateBuffer(ObjectNameBuilder("GeoRetireFill"),
+        Buffer *fill = p.device->CreateBuffer(ObjectNameBuilder("GeoRetireFill"),
                                                     VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                                     kFillBytes, kFillBytes, nullptr,
                                                     BufferAllocPolicy::GPUDeviceLocal);

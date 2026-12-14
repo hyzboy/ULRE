@@ -8,12 +8,12 @@
 //   WC-B   连续区间 marker 回读 + shader/C++ 侧字段契约钉
 //
 // 真机部分严格复刻 TestRowRangeAllocationGPU 的初始化/销毁序列（窗口 + 校验层 +
-// 真实 VulkanDevice），回读走 TestBufferUploadUsesGPU 的观测通道
-// （独立 DeviceQueue + RenderCommandBuffer + vkCmdCopyBuffer → Readback 缓冲）。
+// 真实 Device），回读走 TestBufferUploadUsesGPU 的观测通道
+// （独立 Queue + RenderCommandBuffer + vkCmdCopyBuffer → Readback 缓冲）。
 //
 // 退出码约定：Debug 测试 exe 的 GLog 未必落 console，故每个检查点用**唯一递增**的
 // 非零退出码细分（参照 TestSyncResourceHandleMapping）。号段：
-//     9 = 建不出真机 VulkanDevice（环境，非契约违约）
+//     9 = 建不出真机 Device（环境，非契约违约）
 //    91 = 设备关闭未到终态
 //   1xx = WC-A1
 //   2xx = WC-B（真机区间）
@@ -112,11 +112,11 @@ namespace
     struct Fixture
     {
         Window         *win    = nullptr;
-        VulkanInstance *inst   = nullptr;
-        VulkanDevice   *device = nullptr;
+        Instance *inst   = nullptr;
+        Device   *device = nullptr;
 
         // 仅用于「把池内容搬出来核对」的观测通道，不参与被测路径。
-        DeviceQueue     *obs_queue = nullptr;
+        hgl::vk::Queue     *obs_queue = nullptr;
         RenderCmdBuffer *obs_cmd   = nullptr;
 
         bool Setup()
@@ -178,7 +178,7 @@ namespace
         }
     };
 
-    bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::vk::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -193,7 +193,7 @@ namespace
     }
 
     /// 整池搬到 Readback 缓冲（真机侧证据），提交并证明完成。
-    bool CopyPoolToReadback(Fixture &f, ActiveRowPool &pool, DeviceBuffer &dst)
+    bool CopyPoolToReadback(Fixture &f, ActiveRowPool &pool, Buffer &dst)
     {
         if (!pool.GetBuffer() || !f.obs_cmd || !f.obs_queue)
             return false;
@@ -222,7 +222,7 @@ namespace
         const uint32_t words = pool.GetRowCapacity() * (pool.GetRowBytes() / 4u);
         out.Resize(int(words));
 
-        DeviceBuffer *rb = f.device->CreateBuffer(ObjectNameBuilder("WireContractReadback"),
+        Buffer *rb = f.device->CreateBuffer(ObjectNameBuilder("WireContractReadback"),
                                                   VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                                   VkDeviceSize(words) * 4u,
                                                   VkDeviceSize(words) * 4u,
@@ -770,7 +770,7 @@ namespace
     }
 
     // ── WC-A2（PollDeviceRowPools 折算）────────────────────────────────────
-    bool CloseContextTerminal(VulkanDevice *device, GraphicsContext *graphics)
+    bool CloseContextTerminal(Device *device, GraphicsContext *graphics)
     {
         if (device)
         {
@@ -1057,7 +1057,7 @@ int main(int, char **)
         if (!f.Setup())
         {
             f.Teardown();
-            GLogError(u8"[WC] 真机 VulkanDevice 建立失败（窗口/实例/设备/观测通道任一环），线契约未验证");
+            GLogError(u8"[WC] 真机 Device 建立失败（窗口/实例/设备/观测通道任一环），线契约未验证");
             return 9;
         }
 

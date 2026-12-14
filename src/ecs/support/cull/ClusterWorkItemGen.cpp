@@ -248,9 +248,9 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     // 计数初值 [0, 0, capacity, 0]：count/overflow/rejected 靠 atomicAdd 累加，初值必须为 0
     uint32_t count_init[kGenCountWords] = { 0u, 0u, in.capacity, 0u };
 
-    vk::DeviceBuffer *buf_candidate = nullptr;
-    vk::DeviceBuffer *buf_emitted = nullptr;
-    vk::DeviceBuffer *buf_count = nullptr;
+    vk::Buffer *buf_candidate = nullptr;
+    vk::Buffer *buf_emitted = nullptr;
+    vk::Buffer *buf_count = nullptr;
     BufferHandle h_candidate, h_emitted, h_count;
 
     auto cleanup = [&]()
@@ -312,7 +312,7 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     pc.mode_flags = 0u;
     pc.reserved = 0u;
 
-    vk::DeviceQueue *queue = device->CreateQueue("ClusterWorkItemGen.Queue", 1);
+    vk::Queue *queue = device->CreateQueue("ClusterWorkItemGen.Queue", 1);
     if (!queue)
     {
         cleanup();
@@ -320,10 +320,10 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     }
 
     bool submitted = false;
-    hgl::AutoDelete<vk::VulkanCmdBuffer> cb_holder(
+    hgl::AutoDelete<vk::CommandBuffer> cb_holder(
         device->CreateComputeCommandBuffer("ClusterWorkItemGen.Cmd"));
     {
-        vk::VulkanCmdBuffer *cb = cb_holder;
+        vk::CommandBuffer *cb = cb_holder;
         if (!cb)
         {
             delete queue;
@@ -464,7 +464,7 @@ bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
         delete pending_run_.cmd;
         pending_run_.cmd = nullptr;
     }
-    hgl::AutoDelete<vk::DeviceQueue> queue(pending_run_.queue);
+    hgl::AutoDelete<vk::Queue> queue(pending_run_.queue);
     if (buffer_manager_)
     {
         buffer_manager_->ReleaseByHandle((pending_run_.candidate)->GetHandle(), (pending_run_.candidate)->GetBufferKind(), "cluster-workitem");
@@ -488,7 +488,7 @@ bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
 // 互相覆写。当前槽数为 `HGL_FRAME_SLOT_TOTAL`；通过本类提交的单次命令缓冲
 // 须以原队列的 fence 证明完成后退役。生产帧和共享几何的寿命仍未接入。
 
-bool ClusterWorkItemGen::CheckDispatchBound(vk::VulkanDevice *device, uint32_t group_count_x,
+bool ClusterWorkItemGen::CheckDispatchBound(vk::Device *device, uint32_t group_count_x,
                                             const char *&why)
 {
     if (!device)
@@ -739,7 +739,7 @@ bool ClusterWorkItemGen::StreamQuery(uint32_t slot, ClusterWorkItemGenStreamDesc
     return desc.addr_emitted != 0 && desc.addr_count != 0;
 }
 
-bool ClusterWorkItemGen::StreamRecord(uint32_t slot, vk::VulkanCmdBuffer *cmd)
+bool ClusterWorkItemGen::StreamRecord(uint32_t slot, vk::CommandBuffer *cmd)
 {
     if (!cmd)
     { GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 命令缓冲为空", slot); return false; }
@@ -787,8 +787,8 @@ bool ClusterWorkItemGen::StreamRecord(uint32_t slot, vk::VulkanCmdBuffer *cmd)
     return true;
 }
 
-vk::SubmitResult ClusterWorkItemGen::StreamSubmit(uint32_t slot, vk::DeviceQueue &queue,
-                                                     vk::VulkanCmdBuffer *cmd,
+vk::SubmitResult ClusterWorkItemGen::StreamSubmit(uint32_t slot, vk::Queue &queue,
+                                                     vk::CommandBuffer *cmd,
                                                      const vk::SemaphoreSubmit *waits,
                                                      uint32_t wait_count,
                                                      const vk::SemaphoreSubmit *signals,
@@ -846,7 +846,7 @@ bool ClusterWorkItemGen::StreamCancel(uint32_t slot)
     return true;
 }
 
-bool ClusterWorkItemGen::StreamTryRetire(uint32_t slot, vk::DeviceQueue &queue)
+bool ClusterWorkItemGen::StreamTryRetire(uint32_t slot, vk::Queue &queue)
 {
     if (slot >= kStreamSlots || streams_[slot].state != StreamSlot::State::Submitted)
     {
@@ -895,7 +895,7 @@ bool ClusterWorkItemGen::StreamWaitOwned(uint32_t slot, uint64_t timeout_ns)
         !StreamTryRetire(slot, *s.owned_queue))
         return false;
 
-    hgl::AutoDelete<vk::DeviceQueue> finished(s.owned_queue);
+    hgl::AutoDelete<vk::Queue> finished(s.owned_queue);
     s.owned_queue = nullptr;
     // §83.4：恢复成功（TryRetire 已 reset 并确认用途集）⇒ 释放自建命令缓冲。
     delete s.owned_cmd;
@@ -957,7 +957,7 @@ bool ClusterWorkItemGen::StreamRun(uint32_t slot, const ClusterWorkItemGenInput 
     { result.error = "帧槽准备失败"; return false; }
 
     auto *device = context_->GetDevice();
-    hgl::AutoDelete<vk::DeviceQueue> queue(device->CreateQueue("ClusterWorkItemGen.Stream.Queue", 1));
+    hgl::AutoDelete<vk::Queue> queue(device->CreateQueue("ClusterWorkItemGen.Stream.Queue", 1));
     if (!queue)
     { result.error = "队列创建失败"; GLogError(u8"[ClusterWorkItemGen] %s", result.error); return false; }
 
@@ -968,7 +968,7 @@ bool ClusterWorkItemGen::StreamRun(uint32_t slot, const ClusterWorkItemGenInput 
         StreamSlot &s = streams_[slot];
         delete s.owned_cmd;
         s.owned_cmd = device->CreateComputeCommandBuffer("ClusterWorkItemGen.Stream.Cmd");
-        vk::VulkanCmdBuffer *cb = s.owned_cmd;
+        vk::CommandBuffer *cb = s.owned_cmd;
         if (cb)
         {
             bool recorded = false;

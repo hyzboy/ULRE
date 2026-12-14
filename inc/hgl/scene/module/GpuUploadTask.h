@@ -85,7 +85,7 @@ namespace hgl::scene
         UploadBackendType   backend          = UploadBackendType::Auto;
         UploadTaskState     state            = UploadTaskState::Queued;
 
-        vk::DeviceBuffer *      staging_buffer   = nullptr;      // DMA 路径的暂存缓冲（非环形时由任务持有）
+        vk::Buffer *      staging_buffer   = nullptr;      // DMA 路径的暂存缓冲（非环形时由任务持有）
         VkDeviceSize        staging_bytes    = 0;
         bool                is_ring_staging  = false;        // 是否使用共享环形 Staging 缓冲
         bool                owns_staging     = true;         // 完成时是否由任务销毁 staging_buffer（共享 Staging 置 false）
@@ -112,7 +112,7 @@ namespace hgl::scene
         // 真实凭据只在驱动成功那一瞬间由 `SubmitDetailed` 交出，原样保存；
         // 禁止事后用 `GetSubmitCount()` / 水位重新组装（那就是假 token）。
         vk::GpuSubmissionToken  submission_token;                // 本次提交的真实凭据
-        vk::DeviceQueue *       submit_queue     = nullptr;      // 发起提交的 wrapper（队列所有，寿命长于任务）
+        vk::Queue *       submit_queue     = nullptr;      // 发起提交的 wrapper（队列所有，寿命长于任务）
         vk::TextureCmdBuffer *  submit_cmd_buf   = nullptr;      // 录制本次拷贝的命令单元（同上）
         vk::ResourceIdentity src_key;                         // 暂存源身份
         vk::ResourceIdentity dst_key;                         // 目标身份

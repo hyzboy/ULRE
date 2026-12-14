@@ -77,7 +77,7 @@ namespace hgl::ecs
 
     private:    // LocalToWorld矩阵数据
         uint32_t transform_buffer_max_count;    ///<LocalToWorld矩阵行数（由预算算出的固定值）
-        vk::DeviceBuffer* transform_buffer;  ///<LocalToWorld矩阵数据(SSBO)
+        vk::Buffer* transform_buffer;  ///<LocalToWorld矩阵数据(SSBO)
 
         vk::RingLayout ring_layout;   ///<静态段 + 动态段×帧数 的环形行布局算术（不持有 buffer）
         uint32_t frame_epoch = 0;        ///<SetFrameIndex 单调计数 = 帧入口序号（W5 同帧去重键）
@@ -101,7 +101,7 @@ namespace hgl::ecs
                                   uint32_t max_dynamic_rows);
         ~TransformAssignmentBuffer() { Clear(); }
 
-        vk::DeviceBuffer* GetTransformDataBuffer() const { return transform_buffer; }
+        vk::Buffer* GetTransformDataBuffer() const { return transform_buffer; }
 
         /// 每帧入口：只做「预算内校验」，**不扩容、不重建**（容量在首次调用时按预算一次性建好）。
         /// 注：旧全局 index 行表已删（B1b-2）——`addr_l2w_index` 由 per-batch 行表供给。

@@ -89,7 +89,7 @@ namespace hgl::ecs
         WorldRenderData(const WorldRenderData &) = delete;
         WorldRenderData &operator=(const WorldRenderData &) = delete;
 
-        bool InitializeDeviceResources(vk::VulkanDevice *device, const AnsiString &world_name);
+        bool InitializeDeviceResources(vk::Device *device, const AnsiString &world_name);
 
         bool Clear();
         void DestroyEntityData(EntityID id);

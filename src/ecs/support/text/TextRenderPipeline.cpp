@@ -178,7 +178,7 @@ namespace hgl::ecs
 
             // 每字体独立描述符集（多 FontSource 互不覆盖）
 
-            // 三表：先释放视图（其 Unmap 需要 buffer 存活），再释放 L1 vk::DeviceBuffer
+            // 三表：先释放视图（其 Unmap 需要 buffer 存活），再释放 L1 vk::Buffer
             res.char_info_view.reset();
             res.char_style_view.reset();
             res.char_instance_view.reset();
@@ -379,7 +379,7 @@ namespace hgl::ecs
 
         /// L3-4a：登记一张 Text 自有缓冲的 Read 用途。
         /// 缓冲尚未创建（本批不含该资源）⇒ 跳过；有缓冲但无本体身份/登记被拒 ⇒ 失败。
-        bool RecordTextBufferUse(vk::RenderCmdBuffer *cmd, vk::DeviceBuffer *buffer,
+        bool RecordTextBufferUse(vk::RenderCmdBuffer *cmd, vk::Buffer *buffer,
                                  const char *what)
         {
             if (!cmd || !buffer)
@@ -400,11 +400,11 @@ namespace hgl::ecs
         }
 
         bool RecordTextDrawUses(vk::RenderCmdBuffer *cmd,
-                                vk::DeviceBuffer *mesh_draw_params,
-                                vk::DeviceBuffer *material_instance_addresses,
-                                vk::DeviceBuffer *char_info,
-                                vk::DeviceBuffer *char_style,
-                                vk::DeviceBuffer *char_instance,
+                                vk::Buffer *mesh_draw_params,
+                                vk::Buffer *material_instance_addresses,
+                                vk::Buffer *char_info,
+                                vk::Buffer *char_style,
+                                vk::Buffer *char_instance,
                                 vk::Texture2D *atlas_texture)
         {
             return RecordTextBufferUse(cmd, mesh_draw_params, "Text:mesh_draw_params")
@@ -428,10 +428,10 @@ namespace hgl::ecs
          * 下一帧仍会因容量不足重试。
          */
         template<typename T>
-        bool RebuildTextSSBO(vk::VulkanDevice *device,
+        bool RebuildTextSSBO(vk::Device *device,
                              const char *name,
                              const size_t element_count,
-                             vk::DeviceBuffer *&slot_buffer,
+                             vk::Buffer *&slot_buffer,
                              std::unique_ptr<vk::ArrayView<T>> &slot_view,
                              ValueArray<TextRenderPipeline::RetiredTextSSBO> &retired,
                              const uint64_t ready_epoch)
@@ -442,7 +442,7 @@ namespace hgl::ecs
             const VkDeviceSize bytes =
                 static_cast<VkDeviceSize>(element_count) * sizeof(T);
 
-            vk::DeviceBuffer *candidate = device->CreateSSBO(name, bytes);
+            vk::Buffer *candidate = device->CreateSSBO(name, bytes);
             if (!candidate)
             {
                 GLogError("[TextRenderPipeline] %s 扩容失败：SSBO 创建失败（bytes=%llu）",
@@ -476,7 +476,7 @@ namespace hgl::ecs
         }
     }//namespace
 
-    void TextRenderPipeline::FlushRetiredSSBOs(vk::VulkanDevice *device)
+    void TextRenderPipeline::FlushRetiredSSBOs(vk::Device *device)
     {
         if (!device)
             return;
@@ -688,7 +688,7 @@ namespace hgl::ecs
             scene::MaterialTextureConfigurationAllocation
                 texture_configuration;
             uint64_t texture_retire_epoch = 0;
-            vk::DeviceBuffer* material_instance_addresses_buffer =
+            vk::Buffer* material_instance_addresses_buffer =
                 nullptr;
             /// b4b：壳体在建好之后、被注册表接管之前由本守卫负责回滚销毁。
             scene::FontSourceRegistry* font_registry = nullptr;
@@ -936,7 +936,7 @@ namespace hgl::ecs
     bool TextRenderPipeline::PrepareFrameResources(scene::GraphicsContext*& graphics_context,
                                                    scene::ShaderProgramManager*& material_manager,
                                                    vk::RenderPass*& render_pass,
-                                                   vk::VulkanDevice*& device,
+                                                   vk::Device*& device,
                                                    vk::IRenderTarget*& render_target)
     {
         if (!world)
@@ -1041,7 +1041,7 @@ namespace hgl::ecs
 
     void TextRenderPipeline::ProcessInputs(std::unordered_map<TextLayerKey, BatchInput, TextLayerKeyHash>& inputs,
                                            vk::RenderPass* render_pass,
-                                           vk::VulkanDevice* device)
+                                           vk::Device* device)
     {
         // L3-4b / L3-text-watermark：每帧开头尝试回收「上一轮替换下来的旧 SSBO」。
         // 已证明完成水位越过的条目当场销毁；无凭据/未越过的保持挂起（宁可留着，
@@ -1202,7 +1202,7 @@ namespace hgl::ecs
                             //    不做额外填充（minStorageBufferOffsetAlignment 只约束绑定起始偏移，
                             //    不影响 buffer 内部元素 stride）。
                             //
-                            // 4. 创建/重建三表：L1 vk::DeviceBuffer（本管线拥有）+ L3 数组视图（写/dirty）。
+                            // 4. 创建/重建三表：L1 vk::Buffer（本管线拥有）+ L3 数组视图（写/dirty）。
                             //    容量不足才重建；新表映射区先清零，尾部未被本帧写入的槽位不留垃圾。
                             const bool need_rebuild_char_info = !resources->char_info_view || resources->char_info_view->GetCount() < unique_chars.size();
                             const bool need_rebuild_style     = !resources->char_style_view || resources->char_style_view->GetCount() < upload_styles.size();

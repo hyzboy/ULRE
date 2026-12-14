@@ -17,7 +17,7 @@
 
 
 namespace hgl::scene{
-GeometryCreater::GeometryCreater(vk::VulkanDevice *dev,const GeometryVertexFormat &gvf,BufferManager *bm)
+GeometryCreater::GeometryCreater(vk::Device *dev,const GeometryVertexFormat &gvf,BufferManager *bm)
 {
     device          =dev;
     buffer_manager  =bm;
@@ -405,7 +405,7 @@ Geometry *GeometryCreater::Create()
 // -----------------------------------------------------------------------------
 //  新增：直接创建 Geometry 的便捷函数
 // -----------------------------------------------------------------------------
-Geometry *CreateGeometry(vk::VulkanDevice *device, const GeometryVertexFormat &geometry_vertex_format, const AnsiString &name, const uint32_t vertex_count, const uint32_t index_count , vk::IndexType it, BufferManager *bm, vk::BufferAllocPolicy policy)
+Geometry *CreateGeometry(vk::Device *device, const GeometryVertexFormat &geometry_vertex_format, const AnsiString &name, const uint32_t vertex_count, const uint32_t index_count , vk::IndexType it, BufferManager *bm, vk::BufferAllocPolicy policy)
 {
     if(!device || name.IsEmpty() || vertex_count==0)
         return nullptr;

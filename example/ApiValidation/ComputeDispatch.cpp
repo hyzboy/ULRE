@@ -54,20 +54,20 @@ namespace
 
 class ComputeDispatchApp: public WorkObject
 {
-    DeviceBuffer *input_buffer  = nullptr;
-    DeviceBuffer *output_buffer = nullptr;
+    Buffer *input_buffer  = nullptr;
+    Buffer *output_buffer = nullptr;
 
     ComputePipeline *compute_pipeline = nullptr;
 
     ComputeCmdBuffer *compute_cmd    = nullptr;
-    DeviceQueue      *compute_queue  = nullptr;
+    hgl::vk::Queue      *compute_queue  = nullptr;
 
 private:
 
     // 记录并提交一次 dispatch，然后读回输出验证
     bool DispatchAndVerify()
     {
-        VulkanDevice *dev = GetDevice();
+        Device *dev = GetDevice();
 
         compute_cmd   = dev->CreateComputeCommandBuffer("ComputeDispatch");
         compute_queue = dev->CreateQueue("ComputeDispatch");
@@ -142,7 +142,7 @@ public:
     bool Init() override
     {
         GraphicsContext *gc  = GetGraphicsContext();
-        VulkanDevice    *dev = GetDevice();
+        Device    *dev = GetDevice();
 
         if (!gc || !dev)
             return false;

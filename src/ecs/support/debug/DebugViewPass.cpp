@@ -117,7 +117,7 @@ namespace hgl::ecs
             if(mode==mtl::DebugViewMode::WorldPosition
                || mode==mtl::DebugViewMode::CullIdentity)
             {
-                const vk::VulkanPhyDevice *physical=graphics->GetPhyDevice();
+                const vk::PhysicalDevice *physical=graphics->GetPhyDevice();
                 const VkFormatFeatureFlags required=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
                                                      |VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
                 if(!physical || !physical->OptimalSupport(color_format,required))

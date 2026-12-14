@@ -106,7 +106,7 @@ namespace hgl::world
         if(main_world_)
             render_context_ = main_world_->Environment().GetRenderContext();
 
-        vk::VulkanDevice *device = gc->GetDevice();
+        vk::Device *device = gc->GetDevice();
         scene::RenderTargetManager *rtm = gc->GetRenderTargetManager();
 
         if(!device || !rtm)

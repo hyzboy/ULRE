@@ -39,8 +39,8 @@ namespace hgl::scene
         };
 
     private:
-        vk::VulkanDevice *      device_          = nullptr;
-        vk::DeviceBuffer *      buffer_          = nullptr;
+        vk::Device *      device_          = nullptr;
+        vk::Buffer *      buffer_          = nullptr;
         uint8_t *           mapped_ptr_      = nullptr;
         VkDeviceSize        capacity_        = 0;
         VkDeviceSize        head_            = 0;
@@ -52,7 +52,7 @@ namespace hgl::scene
         StagingRingBuffer() = default;
         ~StagingRingBuffer() { Cleanup(); }
 
-        bool Init(vk::VulkanDevice *device, VkDeviceSize size)
+        bool Init(vk::Device *device, VkDeviceSize size)
         {
             Cleanup();
             if (!device || size == 0)
@@ -222,11 +222,11 @@ namespace hgl::scene
             }
         }
 
-        vk::DeviceBuffer *GetBuffer() const { return buffer_; }
+        vk::Buffer *GetBuffer() const { return buffer_; }
         bool          IsInitialized() const { return buffer_ != nullptr; }
     };
 
-    GpuUploadQueue::GpuUploadQueue(vk::VulkanDevice *device)
+    GpuUploadQueue::GpuUploadQueue(vk::Device *device)
         : device_(device)
     {
         EnsureResources();
@@ -1299,7 +1299,7 @@ namespace hgl::scene
         return DispatchOutcome::Submitted;
     }
 
-    uint64_t GpuUploadQueue::EnqueueBufferCopyRegions(vk::DeviceBuffer *staging, vk::BufferOwner *target,
+    uint64_t GpuUploadQueue::EnqueueBufferCopyRegions(vk::Buffer *staging, vk::BufferOwner *target,
         const ValueArray<BufferCopyRegion> &regions, UploadPriority priority,
         void (*on_complete)(GpuUploadTask *, void *), void *user_data, bool owns_staging,
         uint32_t owner_tag)
@@ -1335,7 +1335,7 @@ namespace hgl::scene
         return Enqueue(task);
     }
 
-    uint64_t GpuUploadQueue::EnqueueBufferCopy(vk::DeviceBuffer *staging, VkDeviceSize src_offset,
+    uint64_t GpuUploadQueue::EnqueueBufferCopy(vk::Buffer *staging, VkDeviceSize src_offset,
         vk::BufferOwner *target, VkDeviceSize dst_offset, VkDeviceSize size, UploadPriority priority,
         void (*on_complete)(GpuUploadTask *, void *), void *user_data, bool owns_staging,
         uint32_t owner_tag)
@@ -1364,7 +1364,7 @@ namespace hgl::scene
         EnsureResources();
 
         const bool via_transfer = (task->backend == UploadBackendType::GpuTransferDma);
-        vk::DeviceQueue *queue      = via_transfer ? transfer_queue_      : graphics_queue_;
+        vk::Queue *queue      = via_transfer ? transfer_queue_      : graphics_queue_;
         vk::TextureCmdBuffer *cmd_buf = via_transfer ? transfer_cmd_buf_  : graphics_cmd_buf_;
         if (!queue || !cmd_buf)
         {

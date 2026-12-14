@@ -221,7 +221,7 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
     if(!fbi || !observer)
         return(nullptr);
 
-    vk::VulkanDevice *device = GetDevice();
+    vk::Device *device = GetDevice();
     if(!device)
         return(nullptr);
 
@@ -274,7 +274,7 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
     } band_guard{ &slot_bands, band_base, slots };
 
     rtd->cmd_bufs                   = new vk::RenderCmdBuffer *[slots]();
-    rtd->queues                     = new vk::DeviceQueue *[slots]();
+    rtd->queues                     = new vk::Queue *[slots]();
 
     if(!rtd->cmd_bufs || !rtd->queues)
     {
@@ -675,7 +675,7 @@ bool RenderTargetManager::Destroy(vk::IRenderTarget *rt)
             return false;
         }
 
-        vk::VulkanDevice *device = rt->GetDevice();
+        vk::Device *device = rt->GetDevice();
 
         // RT-2：设备已证明静默 ⇒ 立即回收。这是唯一的免凭据销毁依据。
         if(!device || device->IsQuiesceProven())
@@ -737,7 +737,7 @@ int RenderTargetManager::PumpRenderTargetRetirement(const vk::SubmissionCompleti
 {
     int released = retired_targets_.Pump(oracle, this);
 
-    vk::VulkanDevice *device = GetDevice();
+    vk::Device *device = GetDevice();
     const bool quiesced = device && device->IsQuiesceProven();
 
     // 倒序：ReleaseTargetEntry 会摘除登记。
@@ -817,7 +817,7 @@ void RenderTargetManager::Release()
     {
         // RT-2：关闭路径上「未来提交」不会再来，已入队记录只能靠设备静默兑现。
         // 静默已证明 ⇒ 兑现全部在册记录；未证明 ⇒ 保留并计入下方残留告警。
-        vk::VulkanDevice *device = GetDevice();
+        vk::Device *device = GetDevice();
 
         if (device && device->IsQuiesceProven())
         {

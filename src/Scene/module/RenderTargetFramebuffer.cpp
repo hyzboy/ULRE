@@ -81,7 +81,7 @@ vk::Framebuffer *RenderTargetManager::CreateFBO(vk::RenderPass *rp,vk::ImageView
     if(!fbo)
         return(nullptr);
 
-    vk::VulkanDevice *dev = GetDevice();
+    vk::Device *dev = GetDevice();
     if (dev)
     {
         AnsiString name = "Framebuffer_" + AnsiString::numberOf((uint64_t)(uintptr_t)fbo);

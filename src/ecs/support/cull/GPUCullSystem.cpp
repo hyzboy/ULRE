@@ -218,7 +218,7 @@ namespace hgl::ecs
         };
 
         // 派发资源显式释放（T3g 泄漏修复的另一半：与 CreateDispatchResources 一次
-        // new 对应；fence/cmd 的最终归属由 DeviceQueue/vk::DeviceBuffer 析构链处理）
+        // new 对应；fence/cmd 的最终归属由 Queue/vk::Buffer 析构链处理）
         // rh6-compute：关闭前收敛在飞提交的用途（阻塞等待证据，最多 1 秒/槽）。
         // 必须在释放 cull_queue_ 之前做——回报完成需要队列的证明链。
         for (uint32_t i = 0; i < HGL_FRAME_SLOT_TOTAL; ++i)
@@ -1066,7 +1066,7 @@ namespace hgl::ecs
 
         if(phase_mode == CullPhaseMode::TwoPhaseEarly)
         {
-            vk::DeviceBuffer *history = part_history_buffer_.GetWriteBuffer();
+            vk::Buffer *history = part_history_buffer_.GetWriteBuffer();
 
             if(history && part_history_buffer_.GetLayout().total_bytes
                         > PartHistoryVisibilityLayout::kHeaderBytes)
@@ -1115,7 +1115,7 @@ namespace hgl::ecs
 
             if(indirect_commands_buffer_)
             {
-                vk::IGPUBuffer *gpu = indirect_commands_buffer_->GetGPUBuffer();
+                vk::GPUBuffer *gpu = indirect_commands_buffer_->GetGPUBuffer();
                 const uint64_t indirect_bytes = gpu
                                               ? static_cast<uint64_t>(gpu->GetSize())
                                               : static_cast<uint64_t>(indirect_commands_buffer_->GetSize());
@@ -1129,7 +1129,7 @@ namespace hgl::ecs
             }
         }
 
-        vk::DeviceBuffer *work_item_count_buffer =
+        vk::Buffer *work_item_count_buffer =
             output_stream == CullOutputStream::MainLate
                 ? late_meshlet_work_item_count_buffer_
                 : meshlet_work_item_count_buffer_;
@@ -1262,7 +1262,7 @@ namespace hgl::ecs
         return RecordHZBReduction(cmd,depth_tex,false);
     }
 
-    bool GPUCullSystem::RecordHZBReduction(vk::VulkanCmdBuffer *cmd,
+    bool GPUCullSystem::RecordHZBReduction(vk::CommandBuffer *cmd,
                                             vk::Texture2D *depth,
                                             const bool transition_depth_layout)
     {
@@ -2548,7 +2548,7 @@ namespace hgl::ecs
         return true;
     }
 
-    void GPUCullSystem::RecordCullDispatchUses(vk::VulkanCmdBuffer *cmd)
+    void GPUCullSystem::RecordCullDispatchUses(vk::CommandBuffer *cmd)
     {
         if (!cmd || !buffer_manager_)
             return;
@@ -2705,7 +2705,7 @@ namespace hgl::ecs
                                       command_offset,command_bytes);
         }
 
-        vk::DeviceBuffer *work_item_count_buffer =
+        vk::Buffer *work_item_count_buffer =
             output_stream == CullOutputStream::MainLate
                 ? late_meshlet_work_item_count_buffer_
                 : meshlet_work_item_count_buffer_;
@@ -2843,7 +2843,7 @@ namespace hgl::ecs
         const VkQueue queue = device_->GetGraphicsQueue();
         const uint64_t world_id = context_->Runner().GetRenderDiagnosticWorldID();
 
-        auto publish = [&](const uint64_t capture_id,vk::DeviceBuffer *buffer,uint64_t &serial)
+        auto publish = [&](const uint64_t capture_id,vk::Buffer *buffer,uint64_t &serial)
         {
             if(capture_id && buffer)
                 vk::DebugCaptureQueue::ProcessBuffer(

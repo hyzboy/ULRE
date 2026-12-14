@@ -419,7 +419,7 @@ private:
      * 注意：本模块由 `GraphModuleManager::GetOrCreate` 以**空上下文**构造，之后才
      * `SetGraphicsContext`，所以只能在 `OnGraphicsContextChanged` 里取。
      */
-    vk::VulkanDevAttrAccess dev_attr_lifetime;
+    vk::DeviceAttributeAccess dev_attr_lifetime;
 
 public:
 

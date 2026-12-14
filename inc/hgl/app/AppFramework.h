@@ -54,8 +54,8 @@ namespace hgl::app
 
         Window *win = nullptr;
         bool owns_window = true;        ///< 窗口是否由 AppFramework 创建并拥有（外部注入时为 false）
-        vk::VulkanInstance *inst = nullptr;
-        vk::VulkanDevice *device = nullptr;
+        vk::Instance *inst = nullptr;
+        vk::Device *device = nullptr;
 
         scene::GraphicsContext *graphics_context = nullptr;
         scene::SwapchainModule *sc_module = nullptr;
@@ -147,7 +147,7 @@ namespace hgl::app
     public:
         // Application state access
         Window *GetWindow() const { return win; }
-        vk::VulkanDevice *GetDevice() const { return device; }
+        vk::Device *GetDevice() const { return device; }
 
         // ECS access
         ecs::ECSContext *GetECSContext() { return default_ecs_context; }

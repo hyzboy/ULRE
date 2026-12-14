@@ -68,9 +68,9 @@ namespace
     struct Probe
     {
         Window                                 *win       = nullptr;
-        VulkanInstance                         *inst      = nullptr;
-        VulkanDevice                           *device    = nullptr;
-        DeviceQueue                            *obs_queue = nullptr;
+        Instance                         *inst      = nullptr;
+        Device                           *device    = nullptr;
+        hgl::vk::Queue                            *obs_queue = nullptr;
         vk_validation_test::ValidationCountOut *validation      = nullptr;
         uint32_t                                validation_errors = 0;
 
@@ -137,7 +137,7 @@ namespace
         }
     };
 
-    bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(hgl::vk::Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -221,7 +221,7 @@ namespace
             return;
         }
 
-        DeviceQueue *queue = p.obs_queue;
+        hgl::vk::Queue *queue = p.obs_queue;
 
         // V1：时钟先于池绑定 ⇒ 新池必须继承，不能落在「无证据来源」状态。
         gm->SetRetireClockQueue(queue);
@@ -348,7 +348,7 @@ namespace
 
         // V6c：队列从未提交过 ⇒ 同样没有可证明的覆盖关系。
         {
-            DeviceQueue *fresh = p.device->CreateQueue(
+            hgl::vk::Queue *fresh = p.device->CreateQueue(
                 ObjectNameBuilder("V6FreshQueue"), 2);
             if (Check(fresh != nullptr, "V6c 前置：必须能创建未提交过的新队列"))
             {

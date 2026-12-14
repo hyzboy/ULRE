@@ -5,7 +5,7 @@ namespace hgl
 {
     namespace gui
     {
-        ThemeEngine *CreateDefaultThemeEngine(vk::VulkanDevice *dev)
+        ThemeEngine *CreateDefaultThemeEngine(vk::Device *dev)
         {
             return(new DefaultThemeEngine(dev));
         }

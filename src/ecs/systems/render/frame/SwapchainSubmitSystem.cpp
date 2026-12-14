@@ -32,7 +32,7 @@ namespace hgl::ecs
 
         /* R3-D：一次调用同时拿到「综合帧结果」与结构化证据（不再走 FromLegacy 适配层）。
          * `SubmitDetailed` 内部就是 `Submit()`：交换链实现用
-         * `DeviceQueue::SubmitDetailed` 分类（Submitted / 确定未提交 / 可能已发出），
+         * `Queue::SubmitDetailed` 分类（Submitted / 确定未提交 / 可能已发出），
          * present 结果单独放在 `LastPresentOk()`（A3）。
          * 旧的 bool 综合语义 = 队列已提交 且 present 未否定本帧。
          * 绝不能再补一次 `Submit()` —— 那是重复提交。 */

@@ -23,7 +23,7 @@ namespace
         hgl::vk::RenderPass *GetRenderPass() override { return nullptr; }
         hgl::vk::Texture2D *GetColorTexture(int) override { return nullptr; }
         hgl::vk::Texture2D *GetDepthTexture() override { return nullptr; }
-        hgl::vk::DeviceQueue *GetQueue() override { return nullptr; }
+        hgl::vk::Queue *GetQueue() override { return nullptr; }
         hgl::vk::RenderCmdBuffer *GetRenderCmdBuffer() override { return nullptr; }
         bool Submit(const hgl::vk::SemaphoreSubmit *,uint32_t) override { return false; }
         bool WaitQueue() override { return false; }

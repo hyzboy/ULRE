@@ -115,7 +115,7 @@ vk::Texture2DArray *TextureManager::CreateTexture2DArray(const uint32_t w,const 
     return CreateTexture2DArray(tci);
 }
 
-bool TextureManager::ChangeTexture2DArray(vk::Texture2DArray *tex,vk::DeviceBuffer *buf_dev,const RectScope2ui &scope,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::ChangeTexture2DArray(vk::Texture2DArray *tex,vk::Buffer *buf_dev,const RectScope2ui &scope,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||!buf_dev
         ||layer_count<=0
@@ -136,7 +136,7 @@ bool TextureManager::ChangeTexture2DArray(vk::Texture2DArray *tex,vk::DeviceBuff
     return result;
 }
 
-bool TextureManager::ChangeTexture2DArrayMipmaps(vk::Texture2DArray *tex,vk::DeviceBuffer *buf_dev,const VkExtent3D &extent,const uint32_t top_mipmap_bytes,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::ChangeTexture2DArrayMipmaps(vk::Texture2DArray *tex,vk::Buffer *buf_dev,const VkExtent3D &extent,const uint32_t top_mipmap_bytes,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||!buf_dev
         ||layer_count<=0

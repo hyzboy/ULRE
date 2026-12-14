@@ -4,7 +4,7 @@
 //   1) 四条生产 policy（GPUDeviceLocal / StagedUpload / GPUOnly / CPUVisible）各建一块 IBO；
 //   2) 按各自语义把已知索引数据送进设备侧内存（DMA copy / staging CopyToDevice / 直写）；
 //   3) 录一条以 **IBO 为源** 的 vkCmdCopyBuffer，目标是 host-visible 缓冲；
-//   4) 走生产 DeviceQueue 提交，拿到 token 并**证明完成**（不是 vkQueueWaitIdle 旁路）；
+//   4) 走生产 Queue 提交，拿到 token 并**证明完成**（不是 vkQueueWaitIdle 旁路）；
 //   5) 映射目标、invalidate、逐 uint32 比对内容。
 //
 // 为什么必须有真机这一段：TRANSFER_SRC 缺失在纯 CPU 侧完全不报错，只在真机 copy 时
@@ -66,9 +66,9 @@ namespace
     struct Fixture
     {
         Window           *win    = nullptr;
-        VulkanInstance   *inst   = nullptr;
-        VulkanDevice     *device = nullptr;
-        DeviceQueue      *queue  = nullptr;
+        Instance   *inst   = nullptr;
+        Device     *device = nullptr;
+        Queue      *queue  = nullptr;
         RenderCmdBuffer  *cmd    = nullptr;
 
         static constexpr uint32_t kFenceCount = 4;
@@ -129,7 +129,7 @@ namespace
         }
     };
 
-    bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -198,12 +198,12 @@ namespace
         Check(usage == IndexBufferUsage(), "实际 usage 必须与统一掩码逐位一致");
 
         // GPUDeviceLocal 没有 staged_source（纯设备内存，Map/Write 禁用），
-        // 所以一律走 BufferOwner 的裸 VkBuffer，不经 IGPUBuffer 视图。
+        // 所以一律走 BufferOwner 的裸 VkBuffer，不经 GPUBuffer 视图。
         const VkBuffer ibo_vk = ibo->GetBuffer();
         Check(ibo_vk != VK_NULL_HANDLE, "IBO 必须持有真实 VkBuffer");
 
         // 读回目标：host-visible，只作 copy 目标。
-        DeviceBuffer *dst = f.device->CreateBuffer(ObjectNameBuilder("TransferCapDst"),
+        Buffer *dst = f.device->CreateBuffer(ObjectNameBuilder("TransferCapDst"),
                                                    VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                                    kBytes, kBytes, nullptr,
                                                    BufferAllocPolicy::Readback);
@@ -214,7 +214,7 @@ namespace
         }
 
         // GPUDeviceLocal 忽略 inline data，需要一块 host-visible 源把数据 DMA 进去。
-        DeviceBuffer *src = nullptr;
+        Buffer *src = nullptr;
         if (policy == BufferAllocPolicy::GPUDeviceLocal)
         {
             src = f.device->CreateBuffer(ObjectNameBuilder("TransferCapSrc"),
@@ -241,8 +241,8 @@ namespace
         else if (policy == BufferAllocPolicy::StagedUpload || policy == BufferAllocPolicy::GPUOnly)
         {
             // staging 内容只有经 CopyToDevice 才落到设备侧内存——这正是生产上传路径。
-            IGPUBuffer *staging = ibo->GetGPUBuffer();
-            if (Check(staging != nullptr, "staging 路径必须有 IGPUBuffer 上传视图"))
+            GPUBuffer *staging = ibo->GetGPUBuffer();
+            if (Check(staging != nullptr, "staging 路径必须有 GPUBuffer 上传视图"))
             {
                 staging->CopyToDevice(cb);
                 TransferWriteBarrier(cb, ibo_vk);

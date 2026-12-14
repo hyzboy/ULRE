@@ -135,11 +135,11 @@ namespace
     struct Fixture
     {
         hgl::Window *win=nullptr;
-        hgl::vk::VulkanInstance *inst=nullptr;
-        hgl::vk::VulkanDevice *device=nullptr;
-        hgl::vk::DeviceQueue *queue=nullptr;
+        hgl::vk::Instance *inst=nullptr;
+        hgl::vk::Device *device=nullptr;
+        hgl::vk::Queue *queue=nullptr;
         hgl::vk::RenderCmdBuffer *cmd=nullptr;
-        hgl::vk::DeviceBuffer *src=nullptr;
+        hgl::vk::Buffer *src=nullptr;
         hgl::ecs::FramePassScheduler scheduler;
         RecordContext ctx_a{},ctx_b{};
         uint64_t resource_id=0;
@@ -309,17 +309,17 @@ namespace
             {
                 // R2-F：与宿主同一入口。先让设备自己走完阶段仲裁（唯一静默点在设备内），
                 // 再析构；Blocked/Error 时仲裁器不会销毁任何 Vk 句柄，析构仍作兜底。
-                live_before_close=hgl::vk::VulkanDevice::GetLiveDeviceCount();
+                live_before_close=hgl::vk::Device::GetLiveDeviceCount();
                 // B-2 正向证据：设备存活且尚未 Close ⇒ 漏网宿主可被数出来
-                unclosed_before_close=hgl::vk::VulkanDevice::CountUnclosedLiveDevices();
+                unclosed_before_close=hgl::vk::Device::CountUnclosedLiveDevices();
                 close_report=device->Close(hgl::vk::DeviceClosePolicy::Default());
                 closed_terminal=close_report.IsTerminalSuccess();
                 if(!closed_terminal)
                     GLogError(u8"TestBufferSnapshotGPU: 设备关闭未达终态：%s",
                               close_report.ToString().c_str());
             }
-            if(device) delete device;   // 已达终态 ⇒ ~VulkanDevice 只剩纯内存释放（幂等）
-            live_after_delete=hgl::vk::VulkanDevice::GetLiveDeviceCount();
+            if(device) delete device;   // 已达终态 ⇒ ~Device 只剩纯内存释放（幂等）
+            live_after_delete=hgl::vk::Device::GetLiveDeviceCount();
             if(inst) delete inst;
             if(win) delete win;
         }
@@ -707,7 +707,7 @@ int main()
 
     {
         // 14. 多资源：单请求两个缓冲，同一点同一边界展开为每缓冲一个成员，各自独立回读。
-        hgl::vk::DeviceBuffer *src2=f.device->CreateBuffer(
+        hgl::vk::Buffer *src2=f.device->CreateBuffer(
             hgl::vk::ObjectNameBuilder("SnapshotTestSrc2"),
             VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             kBytes,kBytes,nullptr,hgl::vk::BufferAllocPolicy::GPUOnly,
@@ -800,7 +800,7 @@ int main()
         // 16. 同边界分块：>4MiB 缓冲在单一 after 边界拆成 2 块（4MiB + 256B），
         //     两块同 occurrence/边界、各自独立 vkCmdCopyBuffer 与回读，chunk_count=2。
         const uint64_t big_bytes=DSQ::kMaxChunkBytes+256;
-        hgl::vk::DeviceBuffer *big=f.device->CreateBuffer(
+        hgl::vk::Buffer *big=f.device->CreateBuffer(
             hgl::vk::ObjectNameBuilder("SnapshotTestBig"),
             VK_BUFFER_USAGE_TRANSFER_SRC_BIT|VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             big_bytes,big_bytes,nullptr,hgl::vk::BufferAllocPolicy::GPUOnly,
@@ -877,9 +877,9 @@ int main()
     }
 
     {
-        // 17. 多队列包装（P3-5）：不同 DeviceQueue 提交产生不同 queue_token，
+        // 17. 多队列包装（P3-5）：不同 Queue 提交产生不同 queue_token，
         //     成员清单按提交队列区分；fence ring slot 复用已由段 4 覆盖。
-        hgl::vk::DeviceQueue *q2=f.device->CreateQueue(
+        hgl::vk::Queue *q2=f.device->CreateQueue(
             hgl::vk::ObjectNameBuilder("SnapshotTestQueue2"),4);
         CHECK(q2!=nullptr,17);
 
@@ -961,7 +961,7 @@ int main()
     f.Teardown();
 
     // 19. 自建宿主的关闭仲裁（R2-F，§5「多上下文/多宿主」与「正常关闭」行的第二宿主）：
-    //     本夹具不经 AppFramework，必须与宿主走同一 VulkanDevice::Close() 入口并收敛到
+    //     本夹具不经 AppFramework，必须与宿主走同一 Device::Close() 入口并收敛到
     //     终态；活动设备表随析构回落，且进程内不再留下未仲裁的设备（B-2 可发现化）。
     CHECK(f.closed_terminal,19);
     CHECK(f.close_report.status==hgl::vk::DeviceCloseStatus::Closed,19);
@@ -969,7 +969,7 @@ int main()
     CHECK(f.live_before_close>=1,19);
     CHECK(f.unclosed_before_close>=1,19);
     CHECK(f.live_after_delete+1==f.live_before_close,19);
-    CHECK(hgl::vk::VulkanDevice::CountUnclosedLiveDevices()==0,19);
+    CHECK(hgl::vk::Device::CountUnclosedLiveDevices()==0,19);
 
     hgl::debug::ClearOverrides();
     GLogInfo(u8"TestBufferSnapshotGPU: 全部 GPU 验收通过");

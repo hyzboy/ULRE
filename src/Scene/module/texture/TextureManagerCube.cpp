@@ -167,7 +167,7 @@ bool TextureManager::CommitTextureCubeMipmaps(vk::TextureCube *tex,VkBuffer buf,
     return CopyBufferToImageCube(tex,buf,buffer_image_copy,miplevel,VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 }
 
-//bool VulkanDevice::ChangeTexture2D(Texture2D *tex,DeviceBuffer *buf,const ValueArray<Image2DRegion> &ir_list,VkPipelineStageFlags destinationStage)
+//bool Device::ChangeTexture2D(Texture2D *tex,Buffer *buf,const ValueArray<Image2DRegion> &ir_list,VkPipelineStageFlags destinationStage)
 //{
 //    if(!tex||!buf||ir_list.GetCount()<=0)
 //        return(false);
@@ -207,7 +207,7 @@ bool TextureManager::CommitTextureCubeMipmaps(vk::TextureCube *tex,VkBuffer buf,
 //    return result;
 //}
 //
-//bool VulkanDevice::ChangeTexture2D(Texture2D *tex,DeviceBuffer *buf,uint32_t left,uint32_t top,uint32_t width,uint32_t height,VkPipelineStageFlags destinationStage)
+//bool Device::ChangeTexture2D(Texture2D *tex,Buffer *buf,uint32_t left,uint32_t top,uint32_t width,uint32_t height,VkPipelineStageFlags destinationStage)
 //{
 //    if(!tex||!buf
 //        ||left<0||left+width>tex->GetWidth()
@@ -224,7 +224,7 @@ bool TextureManager::CommitTextureCubeMipmaps(vk::TextureCube *tex,VkBuffer buf,
 //    return result;
 //}
 //
-//bool VulkanDevice::ChangeTexture2D(Texture2D *tex,void *data,uint32_t left,uint32_t top,uint32_t width,uint32_t height,uint32_t size,VkPipelineStageFlags destinationStage)
+//bool Device::ChangeTexture2D(Texture2D *tex,void *data,uint32_t left,uint32_t top,uint32_t width,uint32_t height,uint32_t size,VkPipelineStageFlags destinationStage)
 //{
 //    if(!tex||!data
 //        ||left<0||left+width>tex->GetWidth()
@@ -233,7 +233,7 @@ bool TextureManager::CommitTextureCubeMipmaps(vk::TextureCube *tex,VkBuffer buf,
 //        ||size<=0)
 //        return(false);
 //
-//    DeviceBuffer *buf=CreateBuffer(VK_BUFFER_USAGE_TRANSFER_SRC_BIT,size,data);
+//    Buffer *buf=CreateBuffer(VK_BUFFER_USAGE_TRANSFER_SRC_BIT,size,data);
 //
 //    bool result=ChangeTexture2D(tex,buf,left,top,width,height,destinationStage);
 //

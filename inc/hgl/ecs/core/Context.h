@@ -211,7 +211,7 @@ namespace hgl
             /// @param device GPU 设备
             /// @param target 渲染目标
             /// @return 成功返回 true
-            bool Initialize(hgl::vk::VulkanDevice* device, hgl::vk::IRenderTarget* target);
+            bool Initialize(hgl::vk::Device* device, hgl::vk::IRenderTarget* target);
 
             /**
              * R2-D：分阶段、可报告的世界关闭（§4.4）。

@@ -1145,7 +1145,7 @@ static int ScenarioCrossQueueProofNeedsCoverage()
     expect(LiveDeps(fs)==2,"两条依赖分别待证明（A6）");
 
     // 复用方只在图形队列上等待：计算队列的 token 无法被证明 ⇒ 整个收敛判失败。
-    // 交换链 TxProveSubmitted 正是这样拒绝的（deps[i].queue_instance != DeviceQueue ⇒ false
+    // 交换链 TxProveSubmitted 正是这样拒绝的（deps[i].queue_instance != Queue ⇒ false
     // ⇒ 硬阻塞，绝不带着未证明的在飞提交去复用图像）。
     expect(!ConvergeSubmitted(fs,kQueueWrite),"跨队列不能被当作完成证明");
     expect(fs.GetActiveRefCount()==1u,"跨队列失败后引用仍在（保守）");
@@ -1321,7 +1321,7 @@ static int ScenarioReferenceUsageQuery()
  *
  * 与场景 2/7/8 的区别：这里的失败**不是台架自造的布尔量**，而是由生产注入开关
  * （SubmissionFaults）在真实 SubmissionTracker::ReserveSubmission 内触发，再按
- * DeviceQueue::SubmitDetailed 的同一映射规则交给事务。Hits() 必须非零，否则说明
+ * Queue::SubmitDetailed 的同一映射规则交给事务。Hits() 必须非零，否则说明
  * 这一轮根本没走到生产分支，不得据此宣称通过（§7）。
  *
  * 注入点③（present）与④（vkResetCommandBuffer）需要真实 WSI/命令缓冲，
@@ -1517,7 +1517,7 @@ static int ScenarioFaultInjectionMatrix()
 //
 // 以下场景全部设备无关：不创建 VkDevice/VkQueue/Fence，也不调用任何 vk* 函数。
 // 「驱动前拒绝」在这里的判据是：PrepareSubmit 返回非 Ok 且集合状态/计数不变，
-// 因此调用方（DeviceQueue::SubmitDetailed）根本不会走到 vkQueueSubmit2。
+// 因此调用方（Queue::SubmitDetailed）根本不会走到 vkQueueSubmit2。
 
 static ResourceUseSetReport UseReportOf(ResourceUseSet &s)
 {

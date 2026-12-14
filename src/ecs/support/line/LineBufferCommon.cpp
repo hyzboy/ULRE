@@ -108,7 +108,7 @@ namespace hgl::ecs::detail
         last_failure_frame = frame_serial;
     }
 
-    bool LineBufferCandidate::Create(vk::VulkanDevice *dev,
+    bool LineBufferCandidate::Create(vk::Device *dev,
                                      scene::BufferManager *bm,
                                      const scene::GeometryVertexFormat &format,
                                      const AnsiString &name,

@@ -118,7 +118,7 @@ namespace hgl::ecs
                        const PrimitiveTopologyLedger &ledger,
                        TransformAssignmentBuffer *shared_transform_buffer,
                        scene::BufferManager *buffer_manager,
-                       vk::VulkanDevice *device);
+                       vk::Device *device);
 
         /// 逐项路径跑完后整体重存（只有跑完全程才提交）
         void Store(Slot &slot,

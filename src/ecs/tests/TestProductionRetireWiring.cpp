@@ -308,7 +308,7 @@ namespace
               "PW-3b3 VAB 走带凭据入口");
         Check(SegmentContains(ctx_src, B_DISP, E_DISP,
                               "buffer_manager->RetireDeviceBuffer(dev[i], token,"),
-              "PW-3b4 DeviceBuffer 走带凭据入口");
+              "PW-3b4 Buffer 走带凭据入口");
         Check(SegmentContains(ctx_src, B_DISP, E_DISP,
                               "material_manager->RetireComputePipeline(cp[i], token,"),
               "PW-3b5 compute 走带凭据入口");

@@ -84,7 +84,7 @@ namespace hgl
              */
             struct RetiredTextSSBO
             {
-                vk::DeviceBuffer *buffer = nullptr;
+                vk::Buffer *buffer = nullptr;
 
                 /// 最早可销毁的「已成功提交」计数（R3-G 口径）。
                 /// `UINT64_MAX` = 无凭据 ⇒ 永久挂起，只在静默已证明/设备丢失时释放。
@@ -119,16 +119,16 @@ namespace hgl
                 ::hgl::mtl::MaterialPipelineConfig pipeline_config{};
                 scene::MaterialTextureConfigurationAllocation
                     texture_configuration;
-                vk::DeviceBuffer* material_instance_addresses_buffer =
+                vk::Buffer* material_instance_addresses_buffer =
                     nullptr;
                 uint64_t texture_pool_base = 0;
-                vk::DeviceBuffer* mesh_draw_params = nullptr;    ///<mesh per-draw 参数表（row 0——每字体单 draw）
+                vk::Buffer* mesh_draw_params = nullptr;    ///<mesh per-draw 参数表（row 0——每字体单 draw）
                 uint32_t bindless_atlas_handle = 0;
 
-                // GPU path SSBOs：L1 vk::DeviceBuffer（本管线拥有）+ L3 数组视图（写/dirty）
-                vk::DeviceBuffer* char_info_buffer = nullptr;      // b14
-                vk::DeviceBuffer* char_style_buffer = nullptr;     // b15
-                vk::DeviceBuffer* char_instance_buffer = nullptr;  // b16
+                // GPU path SSBOs：L1 vk::Buffer（本管线拥有）+ L3 数组视图（写/dirty）
+                vk::Buffer* char_info_buffer = nullptr;      // b14
+                vk::Buffer* char_style_buffer = nullptr;     // b15
+                vk::Buffer* char_instance_buffer = nullptr;  // b16
                 std::unique_ptr<vk::ArrayView<scene::layout::TextCharInfo>> char_info_view;
                 std::unique_ptr<vk::ArrayView<scene::layout::CharStyle>>    char_style_view;
                 std::unique_ptr<vk::ArrayView<scene::layout::CharInstance>> char_instance_view;
@@ -175,7 +175,7 @@ namespace hgl
 
             /// 当前生效的 vk::RenderPass（取 `world->Environment().GetRenderTarget()`，绘制/建管线期都按它判等）
             vk::RenderPass* ResolveActiveRenderPass() const;
-            vk::VulkanDevice* frame_device = nullptr;
+            vk::Device* frame_device = nullptr;
             vk::IRenderTarget* frame_render_target = nullptr;
 
         public:
@@ -216,7 +216,7 @@ namespace hgl
             bool PrepareFrameResources(scene::GraphicsContext*& graphics_context,
                                        scene::ShaderProgramManager*& material_manager,
                                        vk::RenderPass*& render_pass,
-                                       vk::VulkanDevice*& device,
+                                       vk::Device*& device,
                                        vk::IRenderTarget*& render_target);
 
             void BuildInputs(ValueArray<TextComponent *> &texts,
@@ -224,7 +224,7 @@ namespace hgl
 
             void ProcessInputs(std::unordered_map<TextLayerKey, BatchInput, TextLayerKeyHash>& inputs,
                                vk::RenderPass* render_pass,
-                               vk::VulkanDevice* device);
+                               vk::Device* device);
 
             void ClearChanges(const ValueArray<TextComponent *> &texts);
 
@@ -233,7 +233,7 @@ namespace hgl
             /// 两条放行证据取并集：条目自己的 `ready_epoch` 已被**已证明完成**水位线
             /// 越过（运行期主路径），或设备静默已证明/已丢失（关闭期一次性排空）。
             /// 无凭据时一条都不放行（fail-closed：宁可留着，也不释放仍被读取的内存）。
-            void FlushRetiredSSBOs(vk::VulkanDevice* device);
+            void FlushRetiredSSBOs(vk::Device* device);
         };
     }
 }

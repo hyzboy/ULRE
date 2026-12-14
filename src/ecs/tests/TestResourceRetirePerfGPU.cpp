@@ -134,9 +134,9 @@ namespace
     struct Probe
     {
         Window                                 *win        = nullptr;
-        VulkanInstance                         *inst       = nullptr;
-        VulkanDevice                           *device     = nullptr;
-        DeviceQueue                            *obs_queue  = nullptr;
+        Instance                         *inst       = nullptr;
+        Device                           *device     = nullptr;
+        hgl::vk::Queue                            *obs_queue  = nullptr;
         vk_validation_test::ValidationCountOut *validation = nullptr;
         uint32_t                                validation_errors = 0;
 
@@ -281,7 +281,7 @@ namespace
             return;
         }
 
-        VulkanDevice   *device = probe.device;
+        Device   *device = probe.device;
         GpuUploadQueue *queue  = tm->GetUploadQueue();
 
         tm->UpdateUploadQueue();
@@ -290,9 +290,9 @@ namespace
         // 会永久落在轮次基线之外，令「回到基准」判据失真（陷阱 #71 / #89）。
         Check(device->GetReadbackQueue() != nullptr, "读回托管队列必须可创建（轮次基准预热）");
 
-        DeviceQueue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
+        hgl::vk::Queue *clock_queue = queue->GetGraphicsQueue() ? queue->GetGraphicsQueue()
                                                              : queue->GetTransferQueue();
-        if (!Check(clock_queue != nullptr, "退休时钟必须绑定到真实 DeviceQueue（失败即缺陷）"))
+        if (!Check(clock_queue != nullptr, "退休时钟必须绑定到真实 Queue（失败即缺陷）"))
         {
             Check(close_terminal(), "上下文必须关闭到终态（时钟缺失退出路径）");
             return;

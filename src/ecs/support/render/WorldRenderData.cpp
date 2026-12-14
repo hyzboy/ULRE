@@ -40,7 +40,7 @@ namespace hgl::ecs
         }
     }
 
-    bool WorldRenderData::InitializeDeviceResources(vk::VulkanDevice *device, const AnsiString &world_name)
+    bool WorldRenderData::InitializeDeviceResources(vk::Device *device, const AnsiString &world_name)
     {
         if (camera_info_storage && !camera_info_storage->IsReady())
         {

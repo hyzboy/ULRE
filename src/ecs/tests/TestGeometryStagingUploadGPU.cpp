@@ -293,13 +293,13 @@ namespace
     struct Fixture
     {
         Window         *win   = nullptr;
-        VulkanInstance *inst  = nullptr;
+        Instance *inst  = nullptr;
 
         // 必须写全限定名：LoadGeometry.h 在 hgl 命名空间留下一份同名前置声明，
         // 未加限定时会解析到那个不完整类型（与生产装载函数参数不兼容）。
-        hgl::vk::VulkanDevice *device = nullptr;
+        hgl::vk::Device *device = nullptr;
 
-        DeviceQueue    *obs_queue = nullptr;
+        Queue    *obs_queue = nullptr;
         RenderCmdBuffer *obs_cmd  = nullptr;
 
         vk_validation_test::ValidationCountOut *validation = nullptr;
@@ -382,7 +382,7 @@ namespace
         return -1;
     }
 
-    bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(Queue &queue, const GpuSubmissionToken &token)
     {
         if (!token.IsValid())
             return false;
@@ -396,14 +396,14 @@ namespace
         return false;
     }
 
-    /// 观测通道：设备侧缓冲 → host 可见，走生产 DeviceQueue 提交并证明完成，再逐字节比对。
+    /// 观测通道：设备侧缓冲 → host 可见，走生产 Queue 提交并证明完成，再逐字节比对。
     bool VerifyDeviceBuffer(Fixture &f, BufferOwner *src, const void *expect,
                             const VkDeviceSize bytes, const char *tag)
     {
         if (!Check(src != nullptr, "待核对缓冲必须存在"))
             return false;
 
-        DeviceBuffer *readback = f.device->CreateBuffer(ObjectNameBuilder("GeoStagingReadback"),
+        Buffer *readback = f.device->CreateBuffer(ObjectNameBuilder("GeoStagingReadback"),
                                                         VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                                         bytes, bytes, nullptr,
                                                         BufferAllocPolicy::Readback);
@@ -465,7 +465,7 @@ namespace
             GpuUploadQueue upload(f.device);
             LoadProbe      probe;
 
-            DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder("GeoStagingSrc"),
+            Buffer *staging = f.device->CreateBuffer(ObjectNameBuilder("GeoStagingSrc"),
                                                            VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                                            src.bytes.GetCount(),
                                                            src.bytes.GetCount(),
@@ -546,7 +546,7 @@ namespace
             GpuUploadQueue upload(f.device);
             LoadProbe      probe;
 
-            DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder("GeoStagingFailSrc"),
+            Buffer *staging = f.device->CreateBuffer(ObjectNameBuilder("GeoStagingFailSrc"),
                                                            VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                                            src.bytes.GetCount(),
                                                            src.bytes.GetCount(),
@@ -607,7 +607,7 @@ namespace
             GpuUploadQueue upload(f.device);
             LoadProbe      probe;
 
-            DeviceBuffer *staging = f.device->CreateBuffer(ObjectNameBuilder("GeoStagingUnkSrc"),
+            Buffer *staging = f.device->CreateBuffer(ObjectNameBuilder("GeoStagingUnkSrc"),
                                                            VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                                            src.bytes.GetCount(),
                                                            src.bytes.GetCount(),

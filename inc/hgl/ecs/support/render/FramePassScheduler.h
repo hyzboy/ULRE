@@ -333,7 +333,7 @@ namespace hgl::ecs
         /**
          * 登记/复用一条 buffer 的同步身份。
          *
-         * `authority_identity`：调用方从生产者（`vk::DeviceBuffer`/`vk::BufferOwner`）拿到的
+         * `authority_identity`：调用方从生产者（`vk::Buffer`/`vk::BufferOwner`）拿到的
          * **本体身份**。只持有原生 `VkBuffer` 的声明传空 ⇒ 该资源身份未知，覆盖
          * 游标会拒绝它，不会被同步规划身份顶替。
          *
@@ -429,9 +429,9 @@ namespace hgl::ecs
                             uint64_t size,
                             VkPipelineStageFlags2 stage,
                             VkAccessFlags2 access);
-        /// size 由 vk::DeviceBuffer::GetBufferSize() 归一化；offset + size 超界直接失败。
+        /// size 由 vk::Buffer::GetBufferSize() 归一化；offset + size 超界直接失败。
         bool UseBufferGroup(FramePassBufferGroupHandle group,
-                            vk::DeviceBuffer *buffer,
+                            vk::Buffer *buffer,
                             uint64_t offset,
                             uint64_t size,
                             VkPipelineStageFlags2 stage,
@@ -444,13 +444,13 @@ namespace hgl::ecs
                                   VkImageLayout layout,
                                   const vk::SyncImageSubresource &range,
                                   bool discard = false);
-        bool DeclareShadowBuffer(vk::DeviceBuffer *buffer,
+        bool DeclareShadowBuffer(vk::Buffer *buffer,
                                  uint64_t offset,
                                  uint64_t size,
                                  VkPipelineStageFlags2 stage,
                                  VkAccessFlags2 access,
                                  bool discard = false);
-        /// 非 vk::DeviceBuffer 的资源（如 vk::IndirectMeshTaskBuffer）用这个入口，容量由调用方给出。
+        /// 非 vk::Buffer 的资源（如 vk::IndirectMeshTaskBuffer）用这个入口，容量由调用方给出。
         bool DeclareShadowBuffer(VkBuffer buffer,
                                  uint64_t byte_size,
                                  uint64_t offset,
@@ -459,7 +459,7 @@ namespace hgl::ecs
                                  VkAccessFlags2 access,
                                  bool discard = false);
         /// S5：纯读声明（HZB 等经 device-address 隐式读的资源）。只进规划器，不产生 legacy barrier。
-        bool DeclareShadowBufferRead(vk::DeviceBuffer *buffer,
+        bool DeclareShadowBufferRead(vk::Buffer *buffer,
                                      uint64_t offset,
                                      uint64_t size,
                                      VkPipelineStageFlags2 stage,
@@ -529,7 +529,7 @@ namespace hgl::ecs
 
         // ── S5：buffer 跨帧状态（HZB 依赖的显式初态来源） ──────────────────
         /// 帧末回写 buffer 收尾 stage/access。
-        void NoteBufferFinalLayout(vk::DeviceBuffer *buffer,
+        void NoteBufferFinalLayout(vk::Buffer *buffer,
                                    VkPipelineStageFlags2 stage,
                                    VkAccessFlags2 access);
         void NoteBufferFinalLayout(VkBuffer buffer,

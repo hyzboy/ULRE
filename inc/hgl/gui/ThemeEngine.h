@@ -20,7 +20,7 @@ namespace hgl
         {
         protected:
 
-            vk::VulkanDevice *device;
+            vk::Device *device;
 
             ObjectMap<Form *,ThemeForm> form_list;
 
@@ -34,7 +34,7 @@ namespace hgl
 
         public:
 
-            ThemeEngine(vk::VulkanDevice *dev){device=dev;}
+            ThemeEngine(vk::Device *dev){device=dev;}
             virtual ~ThemeEngine()=default;
 
             virtual bool Init()=0;

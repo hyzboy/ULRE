@@ -28,7 +28,7 @@ using SamplerBorrow = ResourceBorrow<SamplerTag,vk::Sampler>;
  *    `SamplerSlotMap`：代际化句柄，释放即失效，不存在复活窗口。
  *  - 借用：旧实现的「引用计数」只表达「还有几个引用」，并不参与物理回收时序。
  *    现由 `SamplerBorrow` 表达：借用期内推迟物理销毁，最后一个归还者负责交出载荷。
- *  - 追踪：`TrackObject` 下沉到 `VulkanDevice::CreateSampler` 单点。旧位置在管理器
+ *  - 追踪：`TrackObject` 下沉到 `Device::CreateSampler` 单点。旧位置在管理器
  *    里事后补登名字，绕过管理器创建的采样器对泄漏台账完全不可见。
  */
 GRAPH_MODULE_CLASS(SamplerManager)

@@ -45,27 +45,27 @@ namespace hgl::ecs
 
         // 1. 世界地址表
         vk::StructView<scene::WorldAddresses> *world_addresses_table = nullptr;
-        vk::DeviceBuffer *world_addresses_buffer = nullptr;
+        vk::Buffer *world_addresses_buffer = nullptr;
         uint64_t world_addresses_addr = 0;
 
         // 2. 实体行表
         vk::StructView<EntityGPU> *entity_gpu_view = nullptr;
-        vk::DeviceBuffer *entity_gpu_buffer = nullptr;
+        vk::Buffer *entity_gpu_buffer = nullptr;
         uint64_t entity_gpu_table_addr = 0;
 
         // 3. 实体 4-ID 表
         vk::StructView<scene::RenderItemDescriptor> *entity_render_id_view = nullptr;
-        vk::DeviceBuffer *entity_render_id_buffer = nullptr;
+        vk::Buffer *entity_render_id_buffer = nullptr;
         uint64_t entity_render_id_table_addr = 0;
 
         // 4. 光源行表
         vk::StructView<scene::LightRow> *light_row_view = nullptr;
-        vk::DeviceBuffer *light_row_buffer = nullptr;
+        vk::Buffer *light_row_buffer = nullptr;
         uint64_t light_row_table_addr = 0;
 
         // 5. 影子数据表
         vk::StructView<scene::ShadowInfo> *shadow_info_view = nullptr;
-        vk::DeviceBuffer *shadow_info_buffer = nullptr;
+        vk::Buffer *shadow_info_buffer = nullptr;
         uint64_t shadow_info_addr = 0;
 
         /// P4 诊断快照注册 id（DebugBridge 关闭时恒为 0）。仅接入 P0 §2.3 点名的
@@ -111,23 +111,23 @@ namespace hgl::ecs
 
         // ── 访问器 ──
         vk::StructView<scene::WorldAddresses> *GetWorldAddressesTable() const { return world_addresses_table; }
-        vk::DeviceBuffer *GetWorldAddressesBuffer() const { return world_addresses_buffer; }
+        vk::Buffer *GetWorldAddressesBuffer() const { return world_addresses_buffer; }
         uint64_t GetWorldAddressesAddr() const { return world_addresses_addr; }
 
         vk::StructView<EntityGPU> *GetEntityGPUView() const { return entity_gpu_view; }
-        vk::DeviceBuffer *GetEntityGPUBuffer() const { return entity_gpu_buffer; }
+        vk::Buffer *GetEntityGPUBuffer() const { return entity_gpu_buffer; }
         uint64_t GetEntityGPUTableAddr() const { return entity_gpu_table_addr; }
 
         vk::StructView<scene::RenderItemDescriptor> *GetEntityRenderIDView() const { return entity_render_id_view; }
-        vk::DeviceBuffer *GetEntityRenderIDBuffer() const { return entity_render_id_buffer; }
+        vk::Buffer *GetEntityRenderIDBuffer() const { return entity_render_id_buffer; }
         uint64_t GetEntityRenderIDTableAddr() const { return entity_render_id_table_addr; }
 
         vk::StructView<scene::LightRow> *GetLightRowView() const { return light_row_view; }
-        vk::DeviceBuffer *GetLightRowBuffer() const { return light_row_buffer; }
+        vk::Buffer *GetLightRowBuffer() const { return light_row_buffer; }
         uint64_t GetLightRowTableAddr() const { return light_row_table_addr; }
 
         vk::StructView<scene::ShadowInfo> *GetShadowInfoView() const { return shadow_info_view; }
-        vk::DeviceBuffer *GetShadowInfoBuffer() const { return shadow_info_buffer; }
+        vk::Buffer *GetShadowInfoBuffer() const { return shadow_info_buffer; }
         uint64_t GetShadowInfoAddr() const { return shadow_info_addr; }
     };
 } // namespace hgl::ecs

@@ -45,10 +45,10 @@ using namespace hgl::scene;
 
 namespace hgl::vk
 {
-    /// 借用 `VulkanDevice` 的友元声明取得私有构造；只存在于测试编译单元。
+    /// 借用 `Device` 的友元声明取得私有构造；只存在于测试编译单元。
     struct VulkanDeviceTestAccess
     {
-        static VulkanDevice *Create(VulkanDevAttr *attr) { return new VulkanDevice(attr); }
+        static Device *Create(DeviceAttribute *attr) { return new Device(attr); }
     };
 }
 
@@ -2142,7 +2142,7 @@ namespace
     // ── G1：设备级访问门覆盖「已读指针、尚未进入索引」的窗口 ────────────────
     void TestDeviceUseIndexGate()
     {
-        VulkanDevAttr attr(nullptr, nullptr, nullptr);
+        DeviceAttribute attr(nullptr, nullptr, nullptr);
 
         Check(attr.HasUseIndex(), "G1 设备必须持有用途索引");
 
@@ -2165,7 +2165,7 @@ namespace
 
         // 兜底路径在索引仍有访问者时不得做部分拆除：只保留索引、继续销毁 tracker
         // 与设备会让访问者踩到已被拆掉的上下文。
-        VulkanDevAttr guarded(nullptr, nullptr, nullptr);
+        DeviceAttribute guarded(nullptr, nullptr, nullptr);
         ResourceUseIndexAccess guarded_lease = guarded.AcquireUseIndex();
 
         if(!Check(guarded_lease.IsValid(), "G1 兜底前置：准入开放时必须能取得租约"))
@@ -2189,7 +2189,7 @@ namespace
     // 已读取的指针。
     void TestDeviceUseIndexAcquireWindow()
     {
-        VulkanDevAttr attr(nullptr, nullptr, nullptr);
+        DeviceAttribute attr(nullptr, nullptr, nullptr);
 
         struct AcquireWindow
         {
@@ -2217,7 +2217,7 @@ namespace
 
         struct AcquireThread : public hgl::Thread
         {
-            VulkanDevAttr *attr = nullptr;
+            DeviceAttribute *attr = nullptr;
             ResourceUseIndexAccess lease;
 
             bool Execute() override
@@ -2279,9 +2279,9 @@ namespace
 
     void TestDeviceLostDrainsSubmitWindow()
     {
-        auto *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+        auto *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
         attr->device = reinterpret_cast<VkDevice>(static_cast<uintptr_t>(0x1));
-        VulkanDevice *device = VulkanDeviceTestAccess::Create(attr);
+        Device *device = VulkanDeviceTestAccess::Create(attr);
 
         DeviceCloseReport quiesce_report;
         Check(!device->CloseQuiesce(quiesce_report),
@@ -2299,7 +2299,7 @@ namespace
 
         struct SubmitterThread final : hgl::Thread
         {
-            VulkanDevAttr *attr = nullptr;
+            DeviceAttribute *attr = nullptr;
             SubmitWindow *window = nullptr;
             bool acquired = false;
 
@@ -2388,14 +2388,14 @@ namespace
         delete device;
     }
 
-    // ── G3：真实 VulkanDevice 析构不得销毁仍有访问者的门/索引 ─────────────
+    // ── G3：真实 Device 析构不得销毁仍有访问者的门/索引 ─────────────
     //
     // G1/G2 只直接调用属性上的关闭；真正危险的入口是宿主析构设备。若析构
     // 「只保留索引」却删除 attr（含门锁），仍持有租约或在飞 acquire 的线程
-    // 会踩到已析构对象。本用例走真实 ~VulkanDevice。
+    // 会踩到已析构对象。本用例走真实 ~Device。
     void TestDeviceDestructorRetainsUseIndexOwner()
     {
-        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
 
         if (!Check(attr->HasUseIndex(), "G3 前置：属性必须持有用途索引"))
         {
@@ -2408,9 +2408,9 @@ namespace
 
         const VkDevice fake_device = attr->device;
 
-        VulkanDevice *device = VulkanDeviceTestAccess::Create(attr);
+        Device *device = VulkanDeviceTestAccess::Create(attr);
 
-        if (!Check(VulkanDevice::FromDevice(fake_device) == device,
+        if (!Check(Device::FromDevice(fake_device) == device,
                    "G3 前置：伪句柄必须已登记设备表"))
         {
             attr->device = VK_NULL_HANDLE;
@@ -2438,7 +2438,7 @@ namespace
         Check(lease.IsValid(), "G3 析构后租约必须仍然可用");
 
         // 包装器已析构：设备表不得再指向它，否则 FromDevice 返回悬垂指针。
-        Check(VulkanDevice::FromDevice(fake_device) == nullptr,
+        Check(Device::FromDevice(fake_device) == nullptr,
               "G3 析构后设备表必须摘除指向已释放包装器的条目");
 
         // 门已关闭：新租约必须被拒绝，不能让析构后重新开放准入。
@@ -2464,7 +2464,7 @@ namespace
     // 救不了这次读取。因此调用方必须在本对象仍存活时取得令牌。
     void TestDeviceAttrLifetimeTokenCoversAcquireWindow()
     {
-        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device   = VK_NULL_HANDLE;
@@ -2484,7 +2484,7 @@ namespace
 
         struct Holder : public hgl::Thread
         {
-            const VulkanDevAttr *attr = nullptr;
+            const DeviceAttribute *attr = nullptr;
             AcquireWaiter *waiter = nullptr;
             ResourceUseIndexAccess lease;
 
@@ -2507,7 +2507,7 @@ namespace
         };
 
         // 创建边界：令牌把整个属性对象保活。
-        VulkanDevAttrAccess held(attr);
+        DeviceAttributeAccess held(attr);
 
         Holder holder;
         holder.attr   = attr;
@@ -2529,7 +2529,7 @@ namespace
             Check(waiter.entered, "G4 线程必须已就绪");
         }
 
-        // 设备交还主人引用（等价于 ~VulkanDevice 的 ReleaseLifetime）。此刻若
+        // 设备交还主人引用（等价于 ~Device 的 ReleaseLifetime）。此刻若
         // 没有令牌，属性即可被析构，线程下一步读取就是悬空访问。
         attr->ReleaseLifetime();
 
@@ -2553,7 +2553,7 @@ namespace
     // 属性析构时失效，关闭只影响准入。
     void TestDeviceGatePointerStableAcrossClose()
     {
-        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device    = VK_NULL_HANDLE;
@@ -2584,7 +2584,7 @@ namespace
     // ── G6：关门后管理侧仍能取得退休证据，外部准入仍被拒绝 ──────────────────
     void TestRetirementAccessSurvivesAdmissionClose()
     {
-        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device    = VK_NULL_HANDLE;
@@ -2612,7 +2612,7 @@ namespace
     // ── G7：退休期封门 —— 在飞管理访问可重试，封门后不得再取证 ──────────────
     void TestRetirementAccessSealsBeforeDestruction()
     {
-        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device    = VK_NULL_HANDLE;
@@ -2651,13 +2651,13 @@ namespace
     // ── G8：封门≠排空 —— 设备层重试不得在访问者仍在飞时误报成功 ────────────
     void TestDeviceSealRetryRequiresDrain()
     {
-        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device    = VK_NULL_HANDLE;
         attr->vk_closed = true;
 
-        VulkanDevice *device = VulkanDeviceTestAccess::Create(attr);
+        Device *device = VulkanDeviceTestAccess::Create(attr);
 
         DeviceClosePolicy policy;
         policy.use_index_timeout_ns = 1000000ull;   // 1ms：失败路径保持快速
@@ -2697,7 +2697,7 @@ namespace
     // ── G9：提交准入窗口协议（封门 → 等在飞窗口 → 排空）──────────────────
     void TestSubmitAdmissionDrainProtocol()
     {
-        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device    = VK_NULL_HANDLE;
@@ -2725,13 +2725,13 @@ namespace
     // ── G10：设备层提交排空必须等待已获准的提交窗口退出 ─────────────────
     void TestCloseDrainWaitsSubmitAdmission()
     {
-        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device    = VK_NULL_HANDLE;
         attr->vk_closed = true;
 
-        VulkanDevice *device = VulkanDeviceTestAccess::Create(attr);
+        Device *device = VulkanDeviceTestAccess::Create(attr);
 
         DeviceClosePolicy policy;
         policy.drain_timeout_ns = 1000000ull;
@@ -2773,7 +2773,7 @@ namespace
 
     struct AdmissionReleaser : public hgl::Thread
     {
-        const VulkanDevAttr *attr    = nullptr;
+        const DeviceAttribute *attr    = nullptr;
         uint64_t              hold_us = 0;
 
         bool Execute() override
@@ -2792,7 +2792,7 @@ namespace
         constexpr uint64_t kHoldUs   = 150000ull;   // 准入窗口占用 75% 预算
         constexpr uint64_t kLimitUs  = kBudgetUs + kBudgetUs / 2;
 
-        VulkanDevAttr *attr = new VulkanDevAttr(nullptr, nullptr, nullptr);
+        DeviceAttribute *attr = new DeviceAttribute(nullptr, nullptr, nullptr);
 
         attr->MarkHeapOwned();
         attr->device    = VK_NULL_HANDLE;
@@ -2815,7 +2815,7 @@ namespace
                    "G11 前置：必须能预留一条未提交记录（CanClose 恒为假）"))
             return;
 
-        VulkanDevice *device = VulkanDeviceTestAccess::Create(attr);
+        Device *device = VulkanDeviceTestAccess::Create(attr);
 
         DeviceClosePolicy policy;
         policy.drain_timeout_ns = kBudgetUs * 1000ull;

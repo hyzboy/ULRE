@@ -155,7 +155,7 @@ namespace
         const char *kRequiredTex[] = {
             "GetReadbackQueue()", "SubmitDetailed(", "WaitSubmissionComplete(",
             "IsDeterministicNotSubmitted()", "RetireReadbackResources(",
-            "GetReadbackRetirementBook()", "VulkanDevice::HarvestAllReadbackRetirements()"
+            "GetReadbackRetirementBook()", "Device::HarvestAllReadbackRetirements()"
         };
         for (const char *needle : kRequiredTex)
             Check(Contains(tex, needle), "VKTextureReadback.cpp 必须走托管提交+token 证据退休");
@@ -210,7 +210,7 @@ namespace
             const char *settle = strstr(queue.c_str(), "SubmitTransactionGuard");
             Check(admit != nullptr && settle != nullptr,
                   "L3-1c SubmitDetailed 必须在提交前取得准入租约，并由事务守卫覆盖收口");
-            Check(Contains(queue, "bool DeviceQueue::WaitQueueBounded("),
+            Check(Contains(queue, "bool Queue::WaitQueueBounded("),
                   "L3-1c 必须有界排空实现存在");
         }
     }
@@ -368,8 +368,8 @@ namespace
     struct DeviceProbe
     {
         Window         *win    = nullptr;
-        VulkanInstance *inst   = nullptr;
-        VulkanDevice   *device = nullptr;
+        Instance *inst   = nullptr;
+        Device   *device = nullptr;
 
         vk_validation_test::ValidationCountOut *validation = nullptr;
         uint32_t validation_errors       = 0;
@@ -428,7 +428,7 @@ namespace
         }
     };
 
-    void CheckRetiredFailure(VulkanDevice *device, DeviceQueue *queue, uint32_t expected,
+    void CheckRetiredFailure(Device *device, hgl::vk::Queue *queue, uint32_t expected,
                              const ResourceIdentity *src_key = nullptr)
     {
         RetiredReadback snapshot[kMaxRetiredReadbacks]{};
@@ -466,7 +466,7 @@ namespace
         }
     }
 
-    void TestReadbackCapacity(VulkanDevice *device, Texture *texture, DeviceBuffer *source)
+    void TestReadbackCapacity(Device *device, Texture *texture, Buffer *source)
     {
         ReadbackRetirementReservation reservations[kMaxRetiredReadbacks];
         for (uint32_t i = 0; i < kMaxRetiredReadbacks; ++i)
@@ -475,7 +475,7 @@ namespace
         ReadbackRetirementReservation overflow;
         Check(!overflow.TryAcquire(device->GetReadbackRetirementBook()), "capacity reservation must reject before any submission");
 
-        DeviceQueue *queue = device->GetReadbackQueue();
+        hgl::vk::Queue *queue = device->GetReadbackQueue();
         const uint64_t submits = queue->GetSubmitCount();
         uint32_t output[16 * 16]{};
         ValueArray<uint8_t> pixels;
@@ -501,8 +501,8 @@ namespace
     // 已有的 TestConcurrentReservation 只竞争预留、不真正提交；本用例补的正是
     // 「提交与收割交错」——满队时必须是背压拒绝（而非删掉可能在飞的资源），
     // 且任何时刻挂账数不得超过容量。
-    void TestConcurrentReadbackSubmit(VulkanDevice *device, Texture *texture,
-                                      DeviceBuffer *source, const uint32_t *pixels)
+    void TestConcurrentReadbackSubmit(Device *device, Texture *texture,
+                                      Buffer *source, const uint32_t *pixels)
     {
         constexpr uint32_t kThreads = 8;
         constexpr uint32_t kRounds  = 6;
@@ -517,9 +517,9 @@ namespace
 
         struct SubmitRacer : public hgl::Thread
         {
-            VulkanDevice     *device   = nullptr;
+            Device     *device   = nullptr;
             Texture          *texture  = nullptr;
-            DeviceBuffer     *source   = nullptr;
+            Buffer     *source   = nullptr;
             const uint32_t   *pixels   = nullptr;
             ReadbackRetirementBook *book = nullptr;
             uint32_t          index    = 0;
@@ -620,20 +620,20 @@ namespace
     // 来源身份与用途登记（L3-1b）：托管来源必须真的被登记成 Read 用途，
     // 且在没有完成证据（未知提交）时继续被命令的 UseSet 覆盖。
     // 裸 VkBuffer 入口按契约只要求调用方保活，不登记用途——这条差异也在这里钉住。
-    void TestReadbackSourceIdentity(VulkanDevice *device, DeviceBuffer *source, const uint32_t *pixels)
+    void TestReadbackSourceIdentity(Device *device, Buffer *source, const uint32_t *pixels)
     {
         if (!Check(device != nullptr && source != nullptr, "H 来源身份用例需要真机设备与托管源"))
             return;
 
         constexpr VkDeviceSize bytes = 16 * 16 * sizeof(uint32_t);
 
-        // H1：托管 DeviceBuffer 重载（identity_required=true）必须成功且字节正确。
+        // H1：托管 Buffer 重载（identity_required=true）必须成功且字节正确。
         {
             const uint32_t before = device->GetReadbackRetirementCount();
             uint32_t out[16 * 16]{};
             Check(ReadbackBuffer(source, 0, bytes, out)
                       && std::memcmp(out, pixels, sizeof(out)) == 0,
-                  "H1 托管 DeviceBuffer 读回必须成功且字节正确（身份可用时不得误拒）");
+                  "H1 托管 Buffer 读回必须成功且字节正确（身份可用时不得误拒）");
             Check(device->GetReadbackRetirementCount() == before,
                   "H1 托管成功路径不得新增退休挂账");
         }
@@ -657,10 +657,10 @@ namespace
         }
     }
 
-    void TestReadbackFailureStates(VulkanDevice *device, Texture *texture,
-                                   DeviceBuffer *source, const uint32_t *pixels)
+    void TestReadbackFailureStates(Device *device, Texture *texture,
+                                   Buffer *source, const uint32_t *pixels)
     {
-        DeviceQueue *queue = device->GetReadbackQueue();
+        hgl::vk::Queue *queue = device->GetReadbackQueue();
         if (!Check(queue != nullptr, "F readback queue must exist"))
             return;
 
@@ -817,7 +817,7 @@ namespace
             return;
         }
 
-        VulkanDevice *device = probe.device;
+        Device *device = probe.device;
 
         auto pump_until = [&](const UploadRecord &rec, int max_rounds) -> bool
         {
@@ -867,7 +867,7 @@ namespace
         // ── B buffer 读回：host 写图样 → GPU copy → 读回比对 ──
         {
             constexpr VkDeviceSize bytes = 16 * 16 * sizeof(uint32_t);
-            DeviceBuffer *src = device->CreateBuffer(
+            Buffer *src = device->CreateBuffer(
                 ObjectNameBuilder(AnsiString("ReadbackTrackedSrc")),
                 VK_BUFFER_USAGE_TRANSFER_SRC_BIT, bytes, bytes, nullptr,
                 BufferAllocPolicy::Readback, SharingMode::Exclusive);
@@ -929,7 +929,7 @@ namespace
             const char *err = nullptr;
             {
                 constexpr VkDeviceSize bytes = 16 * 16 * sizeof(uint32_t);
-                BufferAutoDelete<DeviceBuffer> source(device->CreateBuffer(
+                BufferAutoDelete<Buffer> source(device->CreateBuffer(
                     ObjectNameBuilder(AnsiString("ReadbackFailureSrc")),
                     VK_BUFFER_USAGE_TRANSFER_SRC_BIT, bytes, bytes, nullptr,
                     BufferAllocPolicy::Readback, SharingMode::Exclusive));

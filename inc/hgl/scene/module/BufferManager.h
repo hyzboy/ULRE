@@ -79,9 +79,9 @@ private:
      * 「取指针」与「加引用」之间关闭时，那段窗口没有任何寿命保证。持有令牌后，
      * `AcquireUseIndex()` 读到的控制块指针在整个模块寿命内都有效。
      */
-    mutable vk::VulkanDevAttrAccess dev_attr_lifetime;
+    mutable vk::DeviceAttributeAccess dev_attr_lifetime;
 
-    /// 测试专用：替代设备级静默事实位（生产始终读 `VulkanDevice::IsQuiesceProven()`）。
+    /// 测试专用：替代设备级静默事实位（生产始终读 `Device::IsQuiesceProven()`）。
     bool quiesce_proven_for_testing = false;
     bool quiesce_override_active    = false;
 
@@ -293,7 +293,7 @@ public:
     // 方法名刻意与既有 CreateVAB/CreateIBO/Release 区分：本类同时继承 GraphModule
     // 与契约，同名会让 `this->X()` 产生重载歧义。实现全部转发到既有入口，语义不变。
 
-    vk::VulkanDevice * GetAllocatorDevice() override { return GetDevice(); }
+    vk::Device * GetAllocatorDevice() override { return GetDevice(); }
 
     vk::VAB * CreateAllocatorVAB(VkFormat format, uint32_t vertex_count,
                              const std::source_location &loc) override
@@ -363,7 +363,7 @@ public:
             }
         }
 
-        vk::VulkanDevice *device = GetDevice();
+        vk::Device *device = GetDevice();
         if (device && device->GetTrackedObjectCount() > 0)
         {
             GLogWarning("[BufferManager::Release] WARNING: Found tracked Vulkan objects still alive before cleanup.");
@@ -380,8 +380,8 @@ public: // VAB/VAO
 
 public: // Buffer creation methods
 
-    #define BUFFER_MANAGER_CREATE_FUNC(name)  vk::DeviceBuffer *Create##name(const AnsiString &buf_name, VkDeviceSize size, void *data, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());   \
-                                              vk::DeviceBuffer *Create##name(const AnsiString &buf_name, VkDeviceSize size, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return Create##name(buf_name, size, nullptr, sm, loc); }
+    #define BUFFER_MANAGER_CREATE_FUNC(name)  vk::Buffer *Create##name(const AnsiString &buf_name, VkDeviceSize size, void *data, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current());   \
+                                              vk::Buffer *Create##name(const AnsiString &buf_name, VkDeviceSize size, vk::SharingMode sm = vk::SharingMode::Exclusive, const std::source_location &loc = std::source_location::current()) { return Create##name(buf_name, size, nullptr, sm, loc); }
 
     BUFFER_MANAGER_CREATE_FUNC(UBO)
     BUFFER_MANAGER_CREATE_FUNC(SSBO)
@@ -482,15 +482,15 @@ public: // VAB 句柄入口（与 IBO 共用同一张表和同一个退休环）
                                              const vk::GpuSubmissionToken &token,
                                              const char *reason = nullptr);
 
-public: // DeviceBuffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同一张表和同一个退休环）
+public: // Buffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同一张表和同一个退休环）
 
-    /// 取带租约的 DeviceBuffer 借用（RAII）。句柄失效 / 载荷不是 Device ⇒ 空借用。
+    /// 取带租约的 Buffer 借用（RAII）。句柄失效 / 载荷不是 Device ⇒ 空借用。
     vk::BufferBorrow BorrowDeviceBuffer(BufferHandle handle);
 
-    /// 释放 DeviceBuffer（语义同 ReleaseIBO：受理意图优先，证据不足时保持 Accepted）。
+    /// 释放 Buffer（语义同 ReleaseIBO：受理意图优先，证据不足时保持 Accepted）。
     BufferReleaseStatus ReleaseDeviceBuffer(BufferHandle handle);
 
-    /// 带提交凭据的 DeviceBuffer 退休（语义同 RetireIBO）。
+    /// 带提交凭据的 Buffer 退休（语义同 RetireIBO）。
     BufferRetireRing::RetireResult RetireDeviceBuffer(BufferHandle handle,
                                                       const vk::GpuSubmissionToken &token,
                                                       const char *reason = nullptr);
@@ -498,7 +498,7 @@ public: // DeviceBuffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同�
     /**
      * Device 家族门控访问面（rh4-buffer-family-device-access）。
      *
-     * 消费者不再直接拿 `DeviceBuffer*` 调 Map/Write/GetBufferDeviceAddress：
+     * 消费者不再直接拿 `Buffer*` 调 Map/Write/GetBufferDeviceAddress：
      * 一律先借句柄，借用成功才铸出自校验值。缓冲销毁或同址重建后，
      * 旧 `BufferAddress::Resolve()` 给 0、旧 `MappedWindow::Resolve()` 给 nullptr，
      * 消费者无法把死地址/死指针交给 GPU 或写入已释放内存。
@@ -514,7 +514,7 @@ public: // DeviceBuffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同�
     /// 解除映射。借用失败时静默无操作（缓冲已死，映射随销毁自动失效）。
     void                UnmapDeviceBuffer(BufferHandle handle);
 
-    /// 门控写入。借用失败返回 false；成功路由到 DeviceBuffer::Write。
+    /// 门控写入。借用失败返回 false；成功路由到 Buffer::Write。
     bool                WriteDeviceBuffer(BufferHandle handle, const void *ptr, uint32_t start, uint32_t size);
 
     /// 门控 VkBuffer 取值（供 barrier / FillBuffer 等命令录制）。
@@ -536,10 +536,10 @@ public: // Indirect 家族门控访问（BufferKind::Indirect 类型守卫）
     /// 16B 对齐 BDA（Indirect 缓冲同样承诺 buffer_reference_align=16）。
     vk::BufferAddress       GetIndirectBufferAddressAligned16(BufferHandle handle);
 
-public: // DeviceBuffer 通用句柄工厂（任意 usage，供 cull/streaming 等外部消费者）
+public: // Buffer 通用句柄工厂（任意 usage，供 cull/streaming 等外部消费者）
 
     /**
-     * 创建并登记一条任意 usage 的 DeviceBuffer，返回句柄。
+     * 创建并登记一条任意 usage 的 Buffer，返回句柄。
      * 失败（无设备/无表/GPU 分配失败/登记失败）返回无效句柄，不留半登记。
      * 所有权归 buffer_slots；销毁走 ReleaseDeviceBuffer / RetireDeviceBuffer。
      */
@@ -555,16 +555,16 @@ public: // DeviceBuffer 通用句柄工厂（任意 usage，供 cull/streaming �
                                     const void *data,
                                     vk::BufferAllocPolicy policy,
                                     vk::SharingMode sm = vk::SharingMode::Exclusive)
-    { return CreateDeviceBuffer(vk::ObjectNameBuilder("DeviceBuffer"), usage, size, data, policy, sm); }
+    { return CreateDeviceBuffer(vk::ObjectNameBuilder("Buffer"), usage, size, data, policy, sm); }
 
     BufferHandle CreateDeviceBuffer(VkBufferUsageFlags usage,
                                     VkDeviceSize size,
                                     vk::BufferAllocPolicy policy,
                                     vk::SharingMode sm = vk::SharingMode::Exclusive)
-    { return CreateDeviceBuffer(vk::ObjectNameBuilder("DeviceBuffer"), usage, size, nullptr, policy, sm); }
+    { return CreateDeviceBuffer(vk::ObjectNameBuilder("Buffer"), usage, size, nullptr, policy, sm); }
 
     /**
-     * 登记一条外部创建的缓冲（如 VulkanDevice 类型化工厂的产物）。
+     * 登记一条外部创建的缓冲（如 Device 类型化工厂的产物）。
      * 所有权移交 buffer_slots；销毁走 Release / ReleaseDeviceBuffer。
      * 失败返回无效句柄，不销毁载荷（调用方仍持有所有权）。
      */

@@ -89,9 +89,9 @@ namespace
     struct Fixture
     {
         Window *win = nullptr;
-        VulkanInstance *inst = nullptr;
-        VulkanDevice *device = nullptr;
-        DeviceQueue *queue = nullptr;
+        Instance *inst = nullptr;
+        Device *device = nullptr;
+        Queue *queue = nullptr;
         ComputeCmdBuffer *cmd = nullptr;
         vk_validation_test::ValidationCountOut *validation = nullptr;
         uint32_t validation_errors = 0;
@@ -160,7 +160,7 @@ namespace
         }
     };
 
-    bool WaitProven(DeviceQueue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(Queue &queue, const GpuSubmissionToken &token)
     {
         for (int i = 0; i < 500; ++i)
         {
@@ -324,7 +324,7 @@ namespace
     }
 
     // ── CU-3 一轮完整闭环：登记 → GPU 读写 → 提交 → 证明 → 收敛 → 读回比对 ────
-    bool PhaseSubmitAndSettle(Fixture &f, DeviceBuffer *ssbo, DeviceBuffer *dst)
+    bool PhaseSubmitAndSettle(Fixture &f, Buffer *ssbo, Buffer *dst)
     {
         ResourceUseSet &us = Uses(f);
         const ResourceIdentity key = ssbo->GetResourceIdentity();
@@ -458,7 +458,7 @@ namespace
     }
 
     // ── CU-4 在飞不可被 reset 抹掉；身份不符一律拒绝且保留凭据 ────────────────
-    void PhaseInFlightAndIdentity(Fixture &f, DeviceBuffer *ssbo)
+    void PhaseInFlightAndIdentity(Fixture &f, Buffer *ssbo)
     {
         ResourceUseSet &us = Uses(f);
 
@@ -507,7 +507,7 @@ namespace
     }
 
     // ── CU-5 一次性命令单元：证明后自动收敛并转 Retired ───────────────────────
-    bool PhaseOneShotConverge(Fixture &f, DeviceBuffer *ssbo)
+    bool PhaseOneShotConverge(Fixture &f, Buffer *ssbo)
     {
         ComputeCmdBuffer *one = f.device->CreateComputeCommandBuffer(ObjectNameBuilder("ComputeUsesOneShot"));
         if (!Check(one != nullptr, "一次性 compute 命令缓冲必须创建成功"))
@@ -564,9 +564,9 @@ namespace
     }
 
     // ── CU-6 多队列 wrapper：同物理队列不同身份，凭据不得互相背书 ─────────────
-    void PhaseCrossQueue(Fixture &f, DeviceBuffer *ssbo)
+    void PhaseCrossQueue(Fixture &f, Buffer *ssbo)
     {
-        DeviceQueue *other_queue = f.device->CreateQueue(ObjectNameBuilder("ComputeUsesQueueB"), 2);
+        Queue *other_queue = f.device->CreateQueue(ObjectNameBuilder("ComputeUsesQueueB"), 2);
         ComputeCmdBuffer *other_cmd =
             f.device->CreateComputeCommandBuffer(ObjectNameBuilder("ComputeUsesCmdB"));
 
@@ -607,7 +607,7 @@ namespace
         delete other_queue;
     }
 
-    void PhaseRecycledSubmission(Fixture &f, DeviceBuffer *ssbo)
+    void PhaseRecycledSubmission(Fixture &f, Buffer *ssbo)
     {
         AutoDelete<ComputeCmdBuffer> churn(
             f.device->CreateComputeCommandBuffer(ObjectNameBuilder("ComputeUsesRecordChurn")));
@@ -681,17 +681,17 @@ int main()
         return 77;   // 环境缺失：CTest SKIP，绝不计通过
     }
 
-    DeviceBuffer *ssbo = f.device->CreateBuffer(ObjectNameBuilder("ComputeUsesSSBO"),
+    Buffer *ssbo = f.device->CreateBuffer(ObjectNameBuilder("ComputeUsesSSBO"),
                                                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
                                                     | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
                                                     | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                                 kBytes, kBytes, nullptr,
                                                 BufferAllocPolicy::CPUVisible);
-    DeviceBuffer *input = f.device->CreateBuffer(ObjectNameBuilder("ComputeUsesInput"),
+    Buffer *input = f.device->CreateBuffer(ObjectNameBuilder("ComputeUsesInput"),
                                                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                                                  kBytes, kBytes, nullptr,
                                                  BufferAllocPolicy::CPUVisible);
-    DeviceBuffer *dst = f.device->CreateBuffer(ObjectNameBuilder("ComputeUsesReadback"),
+    Buffer *dst = f.device->CreateBuffer(ObjectNameBuilder("ComputeUsesReadback"),
                                                VK_BUFFER_USAGE_TRANSFER_DST_BIT,
                                                kBytes, kBytes, nullptr,
                                                BufferAllocPolicy::Readback);

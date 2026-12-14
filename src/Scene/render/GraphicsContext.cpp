@@ -53,7 +53,7 @@ namespace hgl::scene
         hgl::atom_uint64 next_graphics_context_id{1};
     }
 
-    GraphicsContext::GraphicsContext(vk::VulkanDevice *dev)
+    GraphicsContext::GraphicsContext(vk::Device *dev)
         : device(dev),
           buffer_retire_ring_(buffer_slots_, buffer_retirement_, false)
     {
@@ -124,7 +124,7 @@ namespace hgl::scene
     uint32 GraphicsContext::PumpAssetRetirement()
     {
         // 与 PumpBufferRetirement 同规格：栈上装配、按设备提交跟踪器判定全部在册环，
-        // 不持任何 DeviceQueue* ⇒ 上传队列先亡也不会解引用野指针。
+        // 不持任何 Queue* ⇒ 上传队列先亡也不会解引用野指针。
         vk::TrackerCompletionOracle oracle(device ? device->GetSubmissionTracker() : nullptr);
 
         int released = 0;
@@ -483,7 +483,7 @@ namespace hgl::scene
         // Buffer 句柄域：设备绑定（上下文序号 + 设备代）。表是本上下文的值成员，
         // 模块只拿到非拥有指针 —— 见 `buffer_slots_` 的寿命说明。
         {
-            const vk::VulkanDevAttr *attr = device->GetDevAttr();
+            const vk::DeviceAttribute *attr = device->GetDevAttr();
             const uint64 device_generation = attr ? attr->device_generation : 0;
             const uint64 domain = GetResourceDomainRegistry().Allocate(
                 ResourceDomainDesc::Device(ResourceKind::Buffer,
@@ -833,7 +833,7 @@ namespace hgl::scene
     // R3-E：资源句柄域的占用普查与准入关闭。
     //
     // 已接入两个域：图元资产域（`PrimitiveAssetRegistry`）与 Buffer 域
-    // （`buffer_slots_`，rhp-buffer-owner 起以 IBO 为试点，VAB / DeviceBuffer /
+    // （`buffer_slots_`，rhp-buffer-owner 起以 IBO 为试点，VAB / Buffer /
     // 间接缓冲在 R4 接入同一张表）。材质配方 / 纹理 / 模型模板 / 管线槽表仍走各自
     // 既有的关闭路径，等它们的 owner 改造时一并接入 —— 这里不做「看起来全都接了」的假象。
     //
@@ -873,7 +873,7 @@ namespace hgl::scene
                 out.first_blocking_domain = primitive_asset_registry_.GetHandleDomain();
         }
 
-        // Buffer 域（IBO 试点；VAB / DeviceBuffer / 间接缓冲后续接入同一张表）。
+        // Buffer 域（IBO 试点；VAB / Buffer / 间接缓冲后续接入同一张表）。
         // 域在 Initialize 里才分配：初始化没走到那一步的上下文没有 Buffer 域，
         // 既不该报占用，也不该被算成一个「活着的域」。
         const bool buffer_domain_bound = buffer_slots_.GetDomain() != 0;
@@ -1152,7 +1152,7 @@ namespace hgl::scene
         in_close_ = true;
 
         vk::DeviceCloseReport report;
-        if (const vk::VulkanDevAttr *attr = GetDevAttr())
+        if (const vk::DeviceAttribute *attr = GetDevAttr())
             report.device_identity = attr->device_generation;
 
         // ── 预检门：本上下文拥有缓冲退休路径，排空必须早于任何退休/销毁。
@@ -1251,7 +1251,7 @@ namespace hgl::scene
                 // fail-closed（可重试 Blocked）。
                 //
                 // 收敛路径由设备所有者负责：`AppFramework::Close`（或
-                // `VulkanDevice::Close`）先关闭设备提交准入并建立静默，再由设备的
+                // `Device::Close`）先关闭设备提交准入并建立静默，再由设备的
                 // RetireResources 阶段反调 `ContributorRetireResources`；等价的可重试
                 // 路径是等设备关闭开始之后再调本方法。
                 report.status   = vk::DeviceCloseStatus::Blocked;
@@ -2089,14 +2089,14 @@ namespace hgl::scene
         if (geometry_manager) geometry_manager->OnResize(extent);
     }
 
-    vk::VulkanDevAttr *GraphicsContext::GetDevAttr() const
+    vk::DeviceAttribute *GraphicsContext::GetDevAttr() const
     {
         return device ? device->GetDevAttr() : nullptr;
     }
 
-    vk::VulkanPhyDevice *GraphicsContext::GetPhyDevice() const
+    vk::PhysicalDevice *GraphicsContext::GetPhyDevice() const
     {
-        return device ? const_cast<vk::VulkanPhyDevice *>(device->GetPhyDevice()) : nullptr;
+        return device ? const_cast<vk::PhysicalDevice *>(device->GetPhyDevice()) : nullptr;
     }
 
     const ::hgl::mtl::contract::PhysicalDeviceProfileLite *GraphicsContext::GetPhysicalDeviceProfile() const
@@ -2113,7 +2113,7 @@ namespace hgl::scene
     static void BindGlobalDescriptorsInternal(VkCommandBuffer cmd_buf,
                                               VkPipelineLayout layout,
                                               VkPipelineBindPoint bind_point,
-                                              vk::VulkanDevice *device,
+                                              vk::Device *device,
                                               vk::BindlessTextureManager *bindless_mgr)
     {
         auto *attr = device ? device->GetDevAttr() : nullptr;

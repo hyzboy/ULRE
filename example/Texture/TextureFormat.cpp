@@ -13,7 +13,7 @@ using namespace hgl::mtl;
 using namespace hgl;
 using namespace hgl::scene;
 
-VulkanInstance *InitVulkanInstance()
+Instance *InitVulkanInstance()
 {
     #ifdef _DEBUG
         if(!CheckStrideBytesByFormat())
@@ -40,9 +40,9 @@ VulkanInstance *InitVulkanInstance()
 int main(int,char **)
 {
             Window *            win             =nullptr;
-            AutoDelete<VulkanInstance> inst;
-            VulkanDevice *         device          =nullptr;
-    const   VulkanPhyDevice * physical_device =nullptr;
+            AutoDelete<Instance> inst;
+            Device *         device          =nullptr;
+    const   PhysicalDevice * physical_device =nullptr;
 
     inst=InitVulkanInstance();
 
@@ -58,7 +58,7 @@ int main(int,char **)
         physical_device=inst->GetDevice(VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU);
 
     uint32_t count;
-    const VulkanFormat *vf=GetVulkanFormatList(count);
+    const Format *vf=GetVulkanFormatList(count);
 
     if(!count)return(255);
 

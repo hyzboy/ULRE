@@ -212,7 +212,7 @@ bool TextureManager::CommitTexture2DMipmaps(vk::Texture2D *tex,VkBuffer buf,cons
     return CopyBufferToImage2D(tex,buf,buffer_image_copy,miplevel,VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 }
 
-bool TextureManager::ChangeTexture2D(vk::Texture2D *tex,vk::DeviceBuffer *buf_dev,const ValueArray<Image2DRegion> &ir_list,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::ChangeTexture2D(vk::Texture2D *tex,vk::Buffer *buf_dev,const ValueArray<Image2DRegion> &ir_list,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||!buf_dev||ir_list.GetCount()<=0)
         return(false);
@@ -254,7 +254,7 @@ bool TextureManager::ChangeTexture2D(vk::Texture2D *tex,vk::DeviceBuffer *buf_de
     return result;
 }
 
-bool TextureManager::ChangeTexture2D(vk::Texture2D *tex,vk::DeviceBuffer *buf,const RectScope2ui &scope,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::ChangeTexture2D(vk::Texture2D *tex,vk::Buffer *buf,const RectScope2ui &scope,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||!buf
         ||scope.GetWidth()<=0
@@ -283,7 +283,7 @@ bool TextureManager::ChangeTexture2D(vk::Texture2D *tex,const void *data,const V
         ||scope.GetBottom()>tex->GetHeight())
         return(false);
 
-    vk::DeviceBuffer *buf=CreateTransferSourceBuffer(size,data);
+    vk::Buffer *buf=CreateTransferSourceBuffer(size,data);
 
     bool result=ChangeTexture2D(tex,buf,scope,destinationStage);
 

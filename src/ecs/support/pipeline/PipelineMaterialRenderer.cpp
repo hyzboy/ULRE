@@ -406,7 +406,7 @@ namespace hgl::ecs
 
             if (material_is_mesh && owner_batch && owner_batch->device)
             {
-                vk::IGPUBuffer *l2w_gpu = nullptr;
+                vk::GPUBuffer *l2w_gpu = nullptr;
                 if (transform_buffer)
                 {
                     auto *l2w_buf = transform_buffer->GetTransformDataBuffer();

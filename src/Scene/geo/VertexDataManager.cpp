@@ -11,7 +11,7 @@ DEFINE_LOGGER_MODULE(VertexDataManager)
 
 namespace hgl::scene
 {
-    VertexDataManager::VertexDataManager(vk::VulkanDevice *dev,const GeometryVertexFormat &gvf)
+    VertexDataManager::VertexDataManager(vk::Device *dev,const GeometryVertexFormat &gvf)
     {
         allocator=nullptr;
         device=dev;

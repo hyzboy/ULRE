@@ -9,7 +9,7 @@
  * 改回帧计数（F1/B-1 回归）：
  *
  * 1. 凭据时钟源：WorldRenderEnvironment::GetGraphicsSubmitSerial 必须走
- *    `DeviceQueue::GetSubmitCount`（只由成功提交推进），无队列时返回 0；
+ *    `Queue::GetSubmitCount`（只由成功提交推进），无队列时返回 0；
  * 2. WorldRenderData 镜像必须透传 environment，缺失时返回 0（fail-closed）；
  * 3. 危险 API `AdvanceRenderSubmissionSerial` 必须保持删除；
  * 4. 全部退休/回收调用点禁止出现 `GetRenderSubmissionSerial`（帧计数），
@@ -115,7 +115,7 @@ namespace
         if (!Check(SegmentContains(env.text,
                      "WorldRenderEnvironment::GetGraphicsSubmitSerial", "}",
                      "GetSubmitCount"),
-                   "GetGraphicsSubmitSerial 必须走 DeviceQueue::GetSubmitCount"))
+                   "GetGraphicsSubmitSerial 必须走 Queue::GetSubmitCount"))
             ok = false;
         if (!Check(SegmentContains(env.text,
                      "WorldRenderEnvironment::GetGraphicsSubmitSerial", "}",
@@ -539,7 +539,7 @@ namespace
                    "BindlessSlotAllocator 不得再自行加帧宽限"))
             ok = false;
 
-        // 3) 时钟读数：两个函数都走 DeviceQueue，且未绑定时 fail-closed 0。
+        // 3) 时钟读数：两个函数都走 Queue，且未绑定时 fail-closed 0。
         if (!Check(SegmentContains(tm.text,
                      "uint64_t TextureManager::GetRetireSubmitSerial()const", "}",
                      "GetSubmitCount")
@@ -556,7 +556,7 @@ namespace
                      "0ull"),
                    "GetProvenCompletedEpoch 必须走 GetProvenCompletedSerial，未绑定返回 0"))
             ok = false;
-        if (!Check(ContainsToken(tmh.text, "void SetRetireClockQueue(vk::DeviceQueue *queue)")
+        if (!Check(ContainsToken(tmh.text, "void SetRetireClockQueue(vk::Queue *queue)")
                 && ContainsToken(tmh.text, "uint64_t ready_epoch=UINT64_MAX;"),
                    "TextureManager 必须公开时钟绑定口，待删记录默认永久 pin"))
             ok = false;
@@ -596,7 +596,7 @@ namespace
                    "Retire 原样记录凭据、Reclaim 只认唯一判定纯函数"))
             ok = false;
 
-        // 6) 生产接线：与 geometry 取同一个 DeviceQueue，且不依赖注册表存在。
+        // 6) 生产接线：与 geometry 取同一个 Queue，且不依赖注册表存在。
         if (!Check(SegmentContains(runner.text,
                      "void WorldRenderRunner::PumpRetirementAfterSubmit()",
                      "bool WorldRenderRunner::SubmitFrameToRenderTarget",

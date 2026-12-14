@@ -456,8 +456,8 @@ private:
     /// [0] = 贴离屏颜色纹理，[1] = 贴离屏深度纹理
     DisplayCube cubes[2];
 #if ULRE_ENABLE_DEBUG_BRIDGE
-    vk::DeviceBuffer *capture_buffer = nullptr;              // 归 BufferManager 持有
-    vk::DeviceBuffer *unavailable_capture_buffer = nullptr;  // 归 BufferManager 持有
+    vk::Buffer *capture_buffer = nullptr;              // 归 BufferManager 持有
+    vk::Buffer *unavailable_capture_buffer = nullptr;  // 归 BufferManager 持有
     ::hgl::BufferHandle capture_buffer_handle;
     ::hgl::BufferHandle unavailable_capture_buffer_handle;
     uint64_t capture_buffer_id=0;

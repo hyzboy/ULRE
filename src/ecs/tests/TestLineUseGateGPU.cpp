@@ -62,13 +62,13 @@ namespace
         return ok;
     }
 
-    void RunLineUseGate(vk::VulkanDevice *device)
+    void RunLineUseGate(vk::Device *device)
     {
         // L1：空命令单元必须被拒。
         Check(!ecs::detail::RecordBufferReadUse(nullptr, ResourceIdentity(), "line-test"),
               "L1 空命令单元必须拒绝用途登记（不得静默放行）");
 
-        vk::BufferAutoDelete<vk::DeviceBuffer> buffer(device->CreateBuffer(
+        vk::BufferAutoDelete<vk::Buffer> buffer(device->CreateBuffer(
             ObjectNameBuilder(AnsiString("LineUseGateSrc")),
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 4096, 4096, nullptr,
             BufferAllocPolicy::GPUOnly, SharingMode::Exclusive));
@@ -84,7 +84,7 @@ namespace
         if (!Check(cmd != nullptr, "前置：命令单元必须创建成功"))
             return;
 
-        vk::DeviceQueue *queue = device->CreateQueue(ObjectNameBuilder(AnsiString("LineUseGateQueue")), 4);
+        vk::Queue *queue = device->CreateQueue(ObjectNameBuilder(AnsiString("LineUseGateQueue")), 4);
         if (!Check(queue != nullptr, "前置：探针队列必须创建成功"))
         {
             delete cmd;
@@ -176,7 +176,7 @@ int main()
 
     InitVulkanInstanceProperties();
     auto *validation = new vk_validation_test::ValidationCountOut;
-    vk::VulkanInstance *inst = CreateInstance(U8_TEXT("TestLineUseGateGPU"), validation, &cili);
+    vk::Instance *inst = CreateInstance(U8_TEXT("TestLineUseGateGPU"), validation, &cili);
 
     if (!inst)
     {
@@ -186,7 +186,7 @@ int main()
         return 77;
     }
 
-    vk::VulkanDevice *device = CreateRenderDevice(inst, win, nullptr);
+    vk::Device *device = CreateRenderDevice(inst, win, nullptr);
 
     if (!device)
     {

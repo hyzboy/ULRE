@@ -14,7 +14,7 @@ namespace hgl::ecs
     /**
      * RenderBufferUploadSystem
      *
-     * Iterates the vk::VulkanDevice's vk::IGPUBuffer registry each frame,
+     * Iterates the vk::Device's vk::GPUBuffer registry each frame,
      * calls CopyToDevice on dirty buffers, and inserts a memory barrier
      * before the render pass begins.
      *
@@ -25,7 +25,7 @@ namespace hgl::ecs
     private:
 
         ECSContext* world = nullptr;
-        vk::VulkanDevice* device = nullptr;
+        vk::Device* device = nullptr;
 
     public:
 
@@ -35,7 +35,7 @@ namespace hgl::ecs
     public:
 
         void SetWorld(ECSContext* w) { world = w; }
-        void SetDevice(vk::VulkanDevice* dev) { device = dev; }
+        void SetDevice(vk::Device* dev) { device = dev; }
 
         void Update(float deltaTime) override;
     };

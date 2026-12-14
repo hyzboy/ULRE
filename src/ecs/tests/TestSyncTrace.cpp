@@ -953,7 +953,7 @@ int main()
             void SubmitFrame(uint32_t passes,uint32_t fence_index)
             {
                 for(uint32_t i=0;i<passes;i++){ PassBegin(nullptr,"P",64,64); PassEnd(nullptr); }
-                // 合成一次「已提交」的凭据：生产路径由 DeviceQueue::Submit() 输出，测试替身
+                // 合成一次「已提交」的凭据：生产路径由 Queue::Submit() 输出，测试替身
                 // 只需身份字段有效；完成判据由下面的 IsSubmissionComplete 覆盖决定。
                 hgl::vk::GpuSubmissionToken tok;
                 tok.queue_instance    = 1;
@@ -976,7 +976,7 @@ int main()
             }
             VkResult ReadStatsResults(uint32_t,uint32_t,uint64_t*) override { return VK_SUCCESS; }
             void ResetSlotQueries(uint32_t) override { ++reset_calls; }
-            bool IsSubmissionComplete(hgl::vk::DeviceQueue *,const hgl::vk::GpuSubmissionToken &token,uint64_t generation) override
+            bool IsSubmissionComplete(hgl::vk::Queue *,const hgl::vk::GpuSubmissionToken &token,uint64_t generation) override
             { return token.IsValid() && fence_complete && generation<=complete_through; }
             void CmdBeginPassQueries(VkCommandBuffer,PassSlot&) override { ++begin_calls; }
             void CmdEndPassQueries(VkCommandBuffer,PassSlot&) override {}

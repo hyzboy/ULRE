@@ -202,8 +202,8 @@ namespace
     void TestSubmitAllOrNothing(const AnsiString &queue_src, const AnsiString &use_set_src,
                                 const AnsiString &use_set_hdr)
     {
-        const char *B_WRAP = "SubmitResult DeviceQueue::SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,const uint32_t cb_count,";
-        const char *E_WRAP = "bool DeviceQueue::Submit(VulkanCmdBuffer *cmd_buf,";
+        const char *B_WRAP = "SubmitResult Queue::SubmitDetailed(CommandBuffer *const *cmd_bufs,const uint32_t cb_count,";
+        const char *E_WRAP = "bool Queue::Submit(CommandBuffer *cmd_buf,";
         const char *B_PREP = "FrameDiag ResourceUseSet::PrepareSubmitShared(";
         const char *E_PREP = "void ResourceUseSet::CommitSubmit(";
         const char *B_CMT  = "void ResourceUseSet::CommitSubmitShared(";
@@ -299,8 +299,8 @@ namespace
     void TestUnsubmittedCancel(const AnsiString &queue_src, const AnsiString &use_set_src,
                                const AnsiString &cb_hdr)
     {
-        const char *B_WRAP = "SubmitResult DeviceQueue::SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,const uint32_t cb_count,";
-        const char *E_WRAP = "bool DeviceQueue::Submit(VulkanCmdBuffer *cmd_buf,";
+        const char *B_WRAP = "SubmitResult Queue::SubmitDetailed(CommandBuffer *const *cmd_bufs,const uint32_t cb_count,";
+        const char *E_WRAP = "bool Queue::Submit(CommandBuffer *cmd_buf,";
         const char *B_CAN  = "FrameDiag ResourceUseSet::CancelSubmitShared(";
         const char *E_CAN  = "FrameDiag ResourceUseSet::ReportCompletion(";
         const char *B_REQ  = "FrameDiag ResourceUseSet::RequestDiscard(const char *reason)";
@@ -385,8 +385,8 @@ namespace
     void TestUnknownQuarantine(const AnsiString &queue_src, const AnsiString &use_set_src,
                                const AnsiString &use_set_hdr)
     {
-        const char *B_WRAP = "SubmitResult DeviceQueue::SubmitDetailed(VulkanCmdBuffer *const *cmd_bufs,const uint32_t cb_count,";
-        const char *E_WRAP = "bool DeviceQueue::Submit(VulkanCmdBuffer *cmd_buf,";
+        const char *B_WRAP = "SubmitResult Queue::SubmitDetailed(CommandBuffer *const *cmd_bufs,const uint32_t cb_count,";
+        const char *E_WRAP = "bool Queue::Submit(CommandBuffer *cmd_buf,";
         const char *B_UNK  = "void ResourceUseSet::MarkSubmitUnknown(const char *reason)";
         const char *E_UNK  = "void ResourceUseSet::MarkDeviceLost(const char *reason)";
         const char *B_LOST = "void ResourceUseSet::MarkDeviceLost(const char *reason)";

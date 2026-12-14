@@ -127,7 +127,7 @@ namespace
               "只有 IsSubmitted 才允许把本次 token 交给调用方");
 
         // 成功路径顺序：先 MarkFenceSubmitted（认领 fence），再 CommitSubmission（写 token）。
-        Check(OrderedAfter(queue_src, "DeviceQueue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,",
+        Check(OrderedAfter(queue_src, "Queue::SubmitDetailed(const VkCommandBuffer *cmd_buf,const uint32_t cb_count,",
                            "tracker->MarkFenceSubmitted(instance_id,fence_slot);",
                            "if(!tracker->CommitSubmission(instance_id,submit_serial,fence_slot,&new_token))"),
               "成功路径必须先 MarkFenceSubmitted 再 CommitSubmission");
@@ -154,9 +154,9 @@ namespace
     /// B：token 的消费口 —— 身份/代际先校验，再由 tracker 判定完成。
     void TestTokenConsumption(const AnsiString &queue_src)
     {
-        const char *kBegin = "bool DeviceQueue::IsSubmissionComplete(const GpuSubmissionToken &token) const";
+        const char *kBegin = "bool Queue::IsSubmissionComplete(const GpuSubmissionToken &token) const";
 
-        Check(SegmentContains(queue_src, kBegin, "bool DeviceQueue::WaitSubmissionComplete",
+        Check(SegmentContains(queue_src, kBegin, "bool Queue::WaitSubmissionComplete",
                               "if (!token.IsValid())"),
               "IsSubmissionComplete 必须先拒绝无效 token");
 
@@ -173,14 +173,14 @@ namespace
                            "return tracker->QueryToken(token)==SubmissionQueryResult::Complete;"),
               "最终判定必须落到 tracker 的 QueryToken，且只有 Complete 才算完成");
 
-        Check(SegmentContains(queue_src, "bool DeviceQueue::WaitSubmissionComplete(const GpuSubmissionToken &token, const uint64_t time_out)",
-                              "bool DeviceQueue::IsSubmissionComplete(const uint64_t submit_serial",
+        Check(SegmentContains(queue_src, "bool Queue::WaitSubmissionComplete(const GpuSubmissionToken &token, const uint64_t time_out)",
+                              "bool Queue::IsSubmissionComplete(const uint64_t submit_serial",
                               "if (!token.IsValid() || device_lost)"),
               "WaitSubmissionComplete 必须同时拒绝 device_lost（不得等待已丢失设备）");
 
         // 没有「按序号/时间猜完成」的旁路：旧接口也必须走同一凭据判定。
-        Check(SegmentContains(queue_src, "bool DeviceQueue::IsSubmissionComplete(const uint64_t submit_serial,const uint32_t fence_index) const",
-                              "uint32_t DeviceQueue::GetCurrentFenceIndex",
+        Check(SegmentContains(queue_src, "bool Queue::IsSubmissionComplete(const uint64_t submit_serial,const uint32_t fence_index) const",
+                              "uint32_t Queue::GetCurrentFenceIndex",
                               "return tracker->QueryToken(token)==SubmissionQueryResult::Complete;"),
               "序号式查询也必须落到 tracker 的凭据判定，不得自行比较水位");
     }
@@ -273,7 +273,7 @@ namespace
     /// E：选择槽 —— 只有证明完成才清凭据；在途作废批次不得重置。
     void TestSelectionSlotDiscipline(const AnsiString &slot_src)
     {
-        const char *kRetire = "bool ClusterSelectionSlot::TryRetire(vk::DeviceQueue &queue, AnsiString &error)";
+        const char *kRetire = "bool ClusterSelectionSlot::TryRetire(vk::Queue &queue, AnsiString &error)";
 
         Check(SegmentContains(slot_src, kRetire, "bool ClusterSelectionSlot::Cancel",
                               "if (!queue.IsSubmissionComplete(token_))"),

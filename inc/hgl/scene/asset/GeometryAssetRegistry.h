@@ -54,7 +54,7 @@ namespace hgl::scene
     {
     private:
 
-        vk::VulkanDevice *  device          = nullptr;      ///<不拥有
+        vk::Device *  device          = nullptr;      ///<不拥有
         BufferManager * buffer_manager  = nullptr;      ///<不拥有，可为空
 
         GeometryCreater *shared_creater = nullptr;      ///<不拥有，可为空（共享顶点池）
@@ -62,21 +62,21 @@ namespace hgl::scene
         /**
          * @brief 有界退休的提交时钟源（R5-c）。非拥有，可为空。
          *
-         * 指向主图形队列的 `DeviceQueue`：`GetSubmitCount()` 是「已成功提交」计数，
+         * 指向主图形队列的 `Queue`：`GetSubmitCount()` 是「已成功提交」计数，
          * `GetProvenCompletedSerial()` 是「已证明完成」水位线 —— 两者同域，正是
          * `ActiveRowPool::ReleaseDeferred` 的 R3-G 时钟契约要求的那个时钟。
          *
          * 为空 ⇒ 本注册表没有运行期凭据：`BeginRetire` 一律按 `UINT64_MAX`（pin）登记，
          * 泵也只接受关闭期的成对静默证据（旧行为）。
          *
-         * ⚠ S1 起它**不再是可信时钟**：序号按 `DeviceQueue` 实例分域，而帧槽 / RT 重建会换
+         * ⚠ S1 起它**不再是可信时钟**：序号按 `Queue` 实例分域，而帧槽 / RT 重建会换
          * wrapper，所以绑定它并不能证明静默。默认不采信（见 `IsBoundedRetireEvidenceActive`）；
          * 保留字段只是为了 S3 换上真实提交凭据时不再改接线。绑定本身不解除卸载门禁。
          *
          * 线程约定：由渲染层在主线程装配期设置一次（提前于任何退休）；设置后只读。
          * 绑定的是一个**非拥有**指针，目标可能随 RT 重建先于本注册表失效 ⇒ 未开闸时不得解引用。
          */
-        vk::DeviceQueue *   retire_clock_queue = nullptr;
+        vk::Queue *   retire_clock_queue = nullptr;
 
         /**
          * @brief 凭据退休簿（S3）。非拥有，可为空。
@@ -210,7 +210,7 @@ namespace hgl::scene
     public:
 
         GeometryAssetRegistry(){InitHandleDomain();}
-        explicit GeometryAssetRegistry(vk::VulkanDevice *dev,BufferManager *bm=nullptr);
+        explicit GeometryAssetRegistry(vk::Device *dev,BufferManager *bm=nullptr);
         ~GeometryAssetRegistry();
 
         GeometryAssetRegistry(const GeometryAssetRegistry &)=delete;
@@ -219,8 +219,8 @@ namespace hgl::scene
     public:
 
         /// 绑定目标设备/缓冲管理器（`GraphicsContext::Initialize` 之后才拿得到）
-        void SetTargets(vk::VulkanDevice *dev,BufferManager *bm){device=dev;buffer_manager=bm;}
-        vk::VulkanDevice *  GetDevice       ()const{return device;}
+        void SetTargets(vk::Device *dev,BufferManager *bm){device=dev;buffer_manager=bm;}
+        vk::Device *  GetDevice       ()const{return device;}
         BufferManager * GetBufferManager()const{return buffer_manager;}
 
         /**
@@ -256,15 +256,15 @@ namespace hgl::scene
         /**
          * @brief 绑定有界退休的提交时钟源（R5-c）。
          *
-         * 传主图形队列的 `DeviceQueue`（渲染层在主线程装配期调用一次）。传 nullptr 解除绑定
+         * 传主图形队列的 `Queue`（渲染层在主线程装配期调用一次）。传 nullptr 解除绑定
          * ⇒ 退回「只在关闭静默点回收」的旧行为。本表**不拥有**该队列，队列必须比本表活得久。
          *
          * 为什么需要它：引用归零点（`GeometryAsset::OnUnloadPayload`）发生在任意线程、
          * 任何渲染上下文之外，那里拿不到提交序号。把时钟挂在设备级注册表上，让归零点
          * 只需读一次计数器就能把「最早可回收」绑定到 GPU 时间轴上。
          */
-        void SetRetireClockQueue(vk::DeviceQueue *queue){retire_clock_queue=queue;}
-        vk::DeviceQueue *GetRetireClockQueue()const{return retire_clock_queue;}
+        void SetRetireClockQueue(vk::Queue *queue){retire_clock_queue=queue;}
+        vk::Queue *GetRetireClockQueue()const{return retire_clock_queue;}
 
         /// 当前「已证明完成」水位线；未绑定时返回 0（= 没有运行期凭据）。
         uint64_t GetProvenCompletedEpoch()const;
@@ -513,7 +513,7 @@ namespace hgl::scene
          *
          * @return 成功的观察指针；失败返回 nullptr。
          */
-        Geometry * AdoptLoadedGeometry(vk::VulkanDevice *dev,BufferManager *bm,
+        Geometry * AdoptLoadedGeometry(vk::Device *dev,BufferManager *bm,
                                        Geometry *geometry,
                                        const OSString &filename,
                                        const GeometryVertexFormat &format,
@@ -662,7 +662,7 @@ namespace hgl::scene
         // - `submit + kGeometryRetireEpochDelay` 覆盖不了归零时**已录制未提交**的命令，
         //   也不覆盖归零之后由其它路径发出的提交；
         // - `GetSubmitCount()` / `GetProvenCompletedSerial()` 以 `instance_id` 分域
-        //   （`VKQueue.cpp`），每个 `DeviceQueue` wrapper 一套序号；`VKRenderTargetData`
+        //   （`VKQueue.cpp`），每个 `Queue` wrapper 一套序号；`VKRenderTargetData`
         //   每帧槽各有独立 wrapper，帧槽轮转 / RT 重建 / 多世界会让阈值与水印不同域；
         // - 一旦采信有限阈值，泵会**真的清零基行**并把行号放回可分配集（不只是 ID 复用，
         //   还包括在用最数据被改写）。

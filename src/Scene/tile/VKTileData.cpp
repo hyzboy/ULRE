@@ -62,7 +62,7 @@ TileData *TextureManager::CreateTileData(const VkFormat format,const uint width,
 
     AnalyseSize(tex_width,tex_height,width,height,count,max_2d_texture);
 
-    const vk::VulkanFormat *vf=vk::GetVulkanFormat(format);
+    const vk::Format *vf=vk::GetVulkanFormat(format);
 
     if(!vf)return(nullptr);
 

@@ -12,7 +12,7 @@
 
 namespace hgl::ecs
 {
-    vk::FrameDiag RecordComputeUse(vk::VulkanCmdBuffer *cmd,
+    vk::FrameDiag RecordComputeUse(vk::CommandBuffer *cmd,
                                       const vk::BufferOwner *owner,
                                       vk::ResourceUsage usage)
     {
@@ -25,7 +25,7 @@ namespace hgl::ecs
         return cmd->RecordDispatchUse(owner->GetResourceIdentity(),usage);
     }
 
-    vk::FrameDiag RecordComputeUse(vk::VulkanCmdBuffer *cmd,
+    vk::FrameDiag RecordComputeUse(vk::CommandBuffer *cmd,
                                       scene::BufferManager *buffer_manager,
                                       const BufferHandle &handle,
                                       vk::ResourceUsage usage)
@@ -50,7 +50,7 @@ namespace hgl::ecs
         return RecordComputeUse(cmd,borrow.Get(),usage);
     }
 
-    vk::FrameDiag RecordComputeTextureUse(vk::VulkanCmdBuffer *cmd,
+    vk::FrameDiag RecordComputeTextureUse(vk::CommandBuffer *cmd,
                                              vk::Texture2D *texture,
                                              vk::ResourceUsage usage)
     {
@@ -69,7 +69,7 @@ namespace hgl::ecs
         return cmd->RecordDispatchUse(identity,usage);
     }
 
-    vk::FrameDiag SettleComputeSubmission(vk::VulkanCmdBuffer *cmd,                                             vk::DeviceQueue *queue,
+    vk::FrameDiag SettleComputeSubmission(vk::CommandBuffer *cmd,                                             vk::Queue *queue,
                                              vk::GpuSubmissionToken &token,
                                              bool wait_for_completion)
     {

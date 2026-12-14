@@ -569,7 +569,7 @@ namespace hgl::ecs
         if (!context)
             return;
 
-        vk::DeviceQueue *queue = target ? target->GetQueue() : nullptr;
+        vk::Queue *queue = target ? target->GetQueue() : nullptr;
         scene::GraphicsContext *graphics = context->Environment().GetGraphicsContext();
         if (!graphics)
             return;
@@ -2180,10 +2180,10 @@ namespace hgl::ecs
         //    S3（rh7-open-geometry-gate）走的是另一条通道：不可变提交 token + 完成证明，
         //    由下面的 oracle 逐条查询，与这条 legacy 水位线互不相干。
         vk::IRenderTarget *target = context->Environment().GetRenderTarget();
-        vk::DeviceQueue    *queue  = target ? target->GetQueue() : nullptr;
+        vk::Queue    *queue  = target ? target->GetQueue() : nullptr;
 
         // 纹理本体与 bindless 槽的退休时钟（rh7-texture-bindless-clock-migration）：
-        // 与 geometry 取**同一个** DeviceQueue，保证阈值与水位同域（R3-G）。
+        // 与 geometry 取**同一个** Queue，保证阈值与水位同域（R3-G）。
         // 放在注册表早退之前 —— 纹理回收不依赖 geometry / row 注册表是否存在。
         BindRetirementClockQueue(target);
         if (auto *texture_manager = graphics->GetTextureManager())
@@ -2225,7 +2225,7 @@ namespace hgl::ecs
 
         // ③（原 R5-d1 运行期有界回收）已移除：`CollectRetiredRowPools(提交水印, 行预算)`
         //    会在没有完成凭据的情况下清零并复用行号 —— 提交计数覆盖不了「已录制未提交」的命令，
-        //    而且每个 DeviceQueue wrapper 一套序号，水印与阈值可能不同域。
+        //    而且每个 Queue wrapper 一套序号，水印与阈值可能不同域。
         //    到期行改由关闭静默点的 CollectRetiredRowPools(UINT64_MAX) 统一回收；
         //    S3 交出「不可变提交 token + 完成证明租约」后再按证据接回运行期回收。
     }

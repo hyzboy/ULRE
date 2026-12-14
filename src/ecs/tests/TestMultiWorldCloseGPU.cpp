@@ -1,7 +1,7 @@
 // TestMultiWorldCloseGPU.cpp — rh11-multiworld-close：多世界关闭期收敛的真机验收
 //
 // 被测实现：`AppFramework::Close()` 的宿主销毁次序、`ECSContext::Close()` 终态出口的
-//           宿主借用解除，以及 `VulkanDevice::Close()` 的贡献者逆序兜底。
+//           宿主借用解除，以及 `Device::Close()` 的贡献者逆序兜底。
 //
 // 背景（本节点修复的真实缺口）：`AppFramework::Close()` 在 DestroyDependents 阶段按
 // 「先删 GraphicsContext（Step 4），后删 ECSContext（Step 5）」的顺序拆树，而依赖方向恰
@@ -92,7 +92,7 @@ namespace
 
     /// 追加世界：与默认世界共享 GraphicsContext / RenderContext / 交换链目标，
     /// 这是生产里「多世界同设备」的同一形态（见 OffscreenWorld::Init 的取法）。
-    bool MakeExtraWorld(ecs::ECSContext *main, vk::VulkanDevice *device,
+    bool MakeExtraWorld(ecs::ECSContext *main, vk::Device *device,
                         const char *name, ecs::ECSContext *&out)
     {
         out = nullptr;
@@ -153,7 +153,7 @@ namespace
             return 1;
         }
 
-        vk::VulkanDevice *device = app.GetDevice();
+        vk::Device *device = app.GetDevice();
         ecs::ECSContext *main_world = app.GetECSContext();
 
         if (!Check(device != nullptr, "MW-1a Init 后设备存在"))
@@ -219,7 +219,7 @@ namespace
 
         // MW-3c2: 独立关闭连续 Blocked 之后，同设备另一队列仍必须允许真实录制与提交并可证明完成。
         {
-            vk::DeviceQueue *shared_queue =
+            vk::Queue *shared_queue =
                 device->CreateQueue(ObjectNameBuilder("MW2SharedRecordQueue"), 2);
             vk::RenderCmdBuffer *shared_cmd =
                 device->CreateRenderCommandBuffer(ObjectNameBuilder("MW2SharedRecordCmd"));
@@ -307,7 +307,7 @@ namespace
             return 1;
         }
 
-        vk::VulkanDevice *device = app.GetDevice();
+        vk::Device *device = app.GetDevice();
         ecs::ECSContext *main_world = app.GetECSContext();
 
         if (!Check(device != nullptr && main_world != nullptr, "MW-4a P2 设备与世界存在"))
@@ -358,7 +358,7 @@ namespace
             return 1;
         }
 
-        vk::VulkanDevice *device = app.GetDevice();
+        vk::Device *device = app.GetDevice();
         ecs::ECSContext *main_world = app.GetECSContext();
 
         if (!Check(device != nullptr && main_world != nullptr, "MW-5a P3 设备与世界存在"))
@@ -422,7 +422,7 @@ namespace
             return 1;
         }
 
-        vk::VulkanDevice *device = app.GetDevice();
+        vk::Device *device = app.GetDevice();
         ecs::ECSContext *world = app.GetECSContext();
 
         if (!Check(device != nullptr && world != nullptr, "MW-6a 设备与世界必须存在"))

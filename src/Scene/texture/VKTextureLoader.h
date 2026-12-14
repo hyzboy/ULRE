@@ -14,7 +14,7 @@ template<typename T,typename TL> class VkTextureLoader:public TL
 protected:
 
     TextureManager *tex_manager;
-    vk::DeviceBuffer *buf;
+    vk::Buffer *buf;
     T *tex;
 
     bool auto_mipmaps;
@@ -79,7 +79,7 @@ public:
         return(true);
     }
 
-    vk::DeviceBuffer *GetBuffer(){return buf;}
+    vk::Buffer *GetBuffer(){return buf;}
 
     vk::TextureCreateInfo *CreateTextureCreateInfo(const TextureFileHeader &tex_file_header,const VkFormat &tex_format,const uint32 top_mipmap_bytes)
     {

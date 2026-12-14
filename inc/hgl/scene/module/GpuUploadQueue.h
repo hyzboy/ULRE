@@ -35,12 +35,12 @@ namespace hgl::scene
         OBJECT_LOGGER
 
     private:
-        vk::VulkanDevice *      device_              = nullptr;
+        vk::Device *      device_              = nullptr;
 
-        vk::DeviceQueue *       transfer_queue_      = nullptr;
+        vk::Queue *       transfer_queue_      = nullptr;
         vk::TextureCmdBuffer *  transfer_cmd_buf_    = nullptr;
 
-        vk::DeviceQueue *       graphics_queue_      = nullptr;
+        vk::Queue *       graphics_queue_      = nullptr;
         vk::TextureCmdBuffer *  graphics_cmd_buf_    = nullptr;
 
         StagingRingBuffer * transfer_ring_       = nullptr;
@@ -154,7 +154,7 @@ namespace hgl::scene
             BlockedNotProven    ///< 静默未证明：**保留**全部资源，可重试
         };
 
-        GpuUploadQueue(vk::VulkanDevice *device);
+        GpuUploadQueue(vk::Device *device);
         ~GpuUploadQueue();
 
         /**
@@ -180,7 +180,7 @@ namespace hgl::scene
         uint64_t Enqueue(GpuUploadTask *task);
 
         /**
-         * 便捷入口：Staging -> DeviceBuffer 单段异步拷贝（BufferToBuffer）。
+         * 便捷入口：Staging -> Buffer 单段异步拷贝（BufferToBuffer）。
          * staging 需含 VK_BUFFER_USAGE_TRANSFER_SRC_BIT 且已写入数据；
          * target 需含 VK_BUFFER_USAGE_TRANSFER_DST_BIT（通常为 Device-Local 几何/SSBO 缓冲）。
          * owns_staging=true 时任务完成后销毁 staging（与零拷贝纹理所用约定一致）；
@@ -189,7 +189,7 @@ namespace hgl::scene
          * `owner_tag` 标记这条上传归哪个流送系统所有，使单个 owner 关闭时只结算
          * 自己的任务（见 `QuiesceOwner`）。0 = 未标注。
          */
-        uint64_t EnqueueBufferCopy(vk::DeviceBuffer *staging, VkDeviceSize src_offset,
+        uint64_t EnqueueBufferCopy(vk::Buffer *staging, VkDeviceSize src_offset,
                                    vk::BufferOwner *target, VkDeviceSize dst_offset, VkDeviceSize size,
                                    UploadPriority priority = UploadPriority::Normal,
                                    void (*on_complete)(GpuUploadTask *, void *) = nullptr,
@@ -198,7 +198,7 @@ namespace hgl::scene
                                    uint32_t owner_tag = 0);
 
         /** 便捷入口：Staging -> Device-Local 缓冲（BufferOwner）多段区域拷贝（一次提交、一次完成回调） */
-        uint64_t EnqueueBufferCopyRegions(vk::DeviceBuffer *staging, vk::BufferOwner *target,
+        uint64_t EnqueueBufferCopyRegions(vk::Buffer *staging, vk::BufferOwner *target,
                                    const ValueArray<BufferCopyRegion> &regions,
                                    UploadPriority priority = UploadPriority::Normal,
                                    void (*on_complete)(GpuUploadTask *, void *) = nullptr,
@@ -230,7 +230,7 @@ namespace hgl::scene
          */
         bool MarkTaskInFlightForTesting(uint64_t task_id);
 
-        /** 测试专用：模拟设备级空闲证明（纯 CPU 单元测试中替代 VulkanDevice::WaitIdleResult） */
+        /** 测试专用：模拟设备级空闲证明（纯 CPU 单元测试中替代 Device::WaitIdleResult） */
         void MarkDeviceIdleForTesting(bool idle = true) { test_device_idle_ = idle; }
 
         /** 同步等待某个任务完成（通常用于 Immediate 任务） */
@@ -277,7 +277,7 @@ namespace hgl::scene
         /**
          * 两条派发队列的**包装器**（未 EnsureResources 时为 nullptr）。
          *
-         * 退休环的完成预言机按包装器身份（`DeviceQueue::instance_id`）路由凭据，
+         * 退休环的完成预言机按包装器身份（`Queue::instance_id`）路由凭据，
          * 拿裸 `VkQueue` 无法查证。需要**只**证明这两条队列的调用方可据此登记进
          * `MultiQueueCompletionOracle`；指针寿命归本对象，登记方必须在析构前
          * 交出（或只在调用栈上临时装配预言机）。
@@ -286,7 +286,7 @@ namespace hgl::scene
          * 不再登记这里的包装器：派发端受理任意队列的凭据，只登记上传队列会让
          * 渲染目标队列的记录永远 Unknown。
          */
-        vk::DeviceQueue *GetTransferQueue() const { return transfer_queue_; }
-        vk::DeviceQueue *GetGraphicsQueue() const { return graphics_queue_; }
+        vk::Queue *GetTransferQueue() const { return transfer_queue_; }
+        vk::Queue *GetGraphicsQueue() const { return graphics_queue_; }
     };
 }

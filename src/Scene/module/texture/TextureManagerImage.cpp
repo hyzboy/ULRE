@@ -16,7 +16,7 @@ VkImage TextureManager::CreateImage(VkImageCreateInfo *ici)
     if(vkCreateImage(GetVkDevice(),ici, nullptr, &image)!=VK_SUCCESS)
         return(nullptr);
 
-    vk::VulkanDevice *owner = vk::VulkanDevice::FromDevice(GetVkDevice());
+    vk::Device *owner = vk::Device::FromDevice(GetVkDevice());
     if (owner)
         owner->TrackObject(VK_OBJECT_TYPE_IMAGE, (uint64_t)(uintptr_t)image, "Image");
     return image;

@@ -16,7 +16,7 @@
 namespace hgl::scene
 {
 
-/// 退休延迟：以「已成功提交数」为单位（DeviceQueue::GetSubmitCount 口径，R3-G）。
+/// 退休延迟：以「已成功提交数」为单位（Queue::GetSubmitCount 口径，R3-G）。
 /// 基准若误用帧计数（未提交帧也推进），到期会先于 GPU 真实完成。
 constexpr uint64_t MaterialTextureConfigurationRetireEpochDelay = 3u;
 
@@ -113,7 +113,7 @@ public:
         const ::hgl::mtl::ResolvedMaterial &definition,
         const ::hgl::mtl::MaterialTextureReferenceLayout &layout) const noexcept;
     bool Initialize(
-        vk::VulkanDevice *device,
+        vk::Device *device,
         const ::hgl::mtl::ResolvedMaterial &definition,
         const ::hgl::mtl::MaterialTextureReferenceLayout &layout);
     void Release();

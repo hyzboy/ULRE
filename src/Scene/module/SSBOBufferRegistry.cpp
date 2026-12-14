@@ -340,7 +340,7 @@ bool SSBOBufferRegistry::Touch(const ::hgl::mtl::SSBOAddress &address)
 }
 
 bool SSBOBufferRegistry::RegisterBuffer(const ::hgl::mtl::SSBOAddress &address,
-                                           vk::DeviceBuffer *buffer,
+                                           vk::Buffer *buffer,
                                            const uint32_t element_capacity)
 {
     if (!buffer)

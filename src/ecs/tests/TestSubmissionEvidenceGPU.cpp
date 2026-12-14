@@ -64,7 +64,7 @@ namespace
     }
 
     /// 轮询到「提交被证明完成」，最多约 5 秒。
-    bool WaitProven(const DeviceQueue &queue, const GpuSubmissionToken &token)
+    bool WaitProven(const Queue &queue, const GpuSubmissionToken &token)
     {
         for (int i = 0; i < 500; ++i)
         {
@@ -78,9 +78,9 @@ namespace
     struct Fixture
     {
         Window *      win    = nullptr;
-        VulkanInstance *inst = nullptr;
-        VulkanDevice * device = nullptr;
-        DeviceQueue *  queue = nullptr;
+        Instance *inst = nullptr;
+        Device * device = nullptr;
+        Queue *  queue = nullptr;
         RenderCmdBuffer *cmd = nullptr;
 
         static constexpr uint32_t kFenceCount = 4;
@@ -358,7 +358,7 @@ int main(int, char **)
 
         struct HandoffThread final : Thread
         {
-            DeviceQueue *queue = nullptr;
+            Queue *queue = nullptr;
             RenderCmdBuffer *cmd = nullptr;
             SubmitResult result;
 
@@ -402,7 +402,7 @@ int main(int, char **)
         Check(barrier.reached, "必须暂停在底层提交返回与事务交接之间");
         Check(f.cmd->GetUseSet().GetActiveUseCount() == 1u,
               "交接屏障必须覆盖一个实际活跃的 ResourceUseSet");
-        const VulkanDevAttr *attr = f.device->GetDevAttr();
+        const DeviceAttribute *attr = f.device->GetDevAttr();
         attr->CloseSubmitAdmission();
         Check(!attr->WaitSubmitAdmitters(0.01),
               "交接尚未完成时关闭必须仍观察到活动提交租约");
@@ -507,7 +507,7 @@ int main(int, char **)
             }
 
             Check(barrier.reached, "RTD 必须停在队列返回与 FrameSubmission 结算之间");
-            const VulkanDevAttr *rtd_attr = rtd_f.device->GetDevAttr();
+            const DeviceAttribute *rtd_attr = rtd_f.device->GetDevAttr();
             rtd_attr->CloseSubmitAdmission();
             Check(!rtd_attr->WaitSubmitAdmitters(0.01),
                   "队列返回后 FrameSubmission 尚未结算时，外层租约仍必须阻塞关闭");

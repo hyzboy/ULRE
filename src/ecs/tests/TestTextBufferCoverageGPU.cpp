@@ -71,7 +71,7 @@ int main()
         return 77;
     }
 
-    VulkanDevice *device = app.GetDevice();
+    Device *device = app.GetDevice();
     ECSContext *world = app.GetECSContext();
     if (!Check(device != nullptr && world != nullptr, "TB-0 初始化后设备与世界必须存在"))
     {

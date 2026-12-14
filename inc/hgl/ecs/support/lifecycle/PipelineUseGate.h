@@ -22,9 +22,9 @@ namespace hgl::ecs::detail
 {
     /// 登记一条管线本体身份的 Read 用途；返回 false ⇒ 调用方必须放弃本次绘制/派发。
     ///
-    /// 取 `vk::VulkanCmdBuffer` 而不是 `RenderCmdBuffer`：图形与 compute 的绑定点都派生自它，
+    /// 取 `vk::CommandBuffer` 而不是 `RenderCmdBuffer`：图形与 compute 的绑定点都派生自它，
     /// 用途登记本身只依赖基类的 `RecordResourceUse`。
-    inline bool RecordPipelineReadUse(vk::VulkanCmdBuffer *cmd,
+    inline bool RecordPipelineReadUse(vk::CommandBuffer *cmd,
                                       const PipelineHandle &handle,
                                       const char *what)
     {

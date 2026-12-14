@@ -34,7 +34,7 @@ static bool CommitTexture2DLayer(TextureManager *tm,
                                  VkTextureLoader<vk::Texture2D,Texture2DLoader> &loader,
                                  const OSString &source_name)
 {
-    vk::DeviceBuffer *buf=loader.GetBuffer();
+    vk::Buffer *buf=loader.GetBuffer();
 
     if(!buf)
         return(false);

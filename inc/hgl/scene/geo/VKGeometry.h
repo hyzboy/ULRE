@@ -434,8 +434,8 @@ public:
 
     void                SetGeometryID(uint32_t id) { geometry_id = id; }
 
-    bool                RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::VulkanDevice *dev);
-    bool                EnsureMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::VulkanDevice *dev)
+    bool                RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device *dev);
+    bool                EnsureMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device *dev)
     {
         if (geometry_id != 0)
             return true;

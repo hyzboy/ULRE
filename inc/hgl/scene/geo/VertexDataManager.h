@@ -46,7 +46,7 @@ class VertexDataManager
 {
     OBJECT_LOGGER
 
-    vk::VulkanDevice *device;
+    vk::Device *device;
 
     /// 顶点/索引缓冲的分配契约（可为空 ⇒ 退回直接向 device 申请）。
     /// 由 `BufferManager` 实现 ⇒ 本层不再认识任何上层模块类型。
@@ -78,13 +78,13 @@ protected:
         bool                      is_ibo= false;
         /// 该 `epoch` 取自哪个队列的提交序号。不同队列的序号不可比，
         /// 收集时必须校验身份，不能拿 B 队列的水位证明 A 队列的用途。
-        vk::DeviceQueue              *queue = nullptr;
+        vk::Queue              *queue = nullptr;
     };
 
     ValueArray<PendingRange> pending_ranges;
 
     /// L3-3b：退休时钟（渲染目标队列，非拥有）。未绑定时子范围立刻归还。
-    vk::DeviceQueue *retire_clock_queue = nullptr;
+    vk::Queue *retire_clock_queue = nullptr;
 
 protected:
 
@@ -95,7 +95,7 @@ private:
 
     /// 共享顶点池只能由 `GeometryManager` 创建与销毁（构造/析构均不对外）。
     /// 业务层通过 `GeometryManager::CreateVertexDataManager()` 取得借用指针。
-    VertexDataManager(vk::VulkanDevice *dev,const GeometryVertexFormat &gvf);
+    VertexDataManager(vk::Device *dev,const GeometryVertexFormat &gvf);
     VertexDataManager(vk::VertexBufferAllocator *alloc,const GeometryVertexFormat &gvf);
     ~VertexDataManager();
 
@@ -104,7 +104,7 @@ private:
 
 public:
 
-          vk::VulkanDevice *GetDevice       ()const{return device;}                                     ///<取得GPU设备
+          vk::Device *GetDevice       ()const{return device;}                                     ///<取得GPU设备
     vk::VertexBufferAllocator *GetAllocator()const{return allocator;}                                ///<取得缓冲分配器（可为空）
 
     const GeometryVertexFormat &GetGeometryVertexFormat()const{return geometry_vertex_format;}
@@ -148,7 +148,7 @@ public:
     uint32_t CollectRetiredRanges(uint64_t proven_epoch);
 
     /**
-     * L3-3b：绑定退休时钟（渲染目标队列，与纹理/几何注册表同一 `DeviceQueue`）。
+     * L3-3b：绑定退休时钟（渲染目标队列，与纹理/几何注册表同一 `Queue`）。
      *
      * 绑定后：
      *   · 新几何的 VDM 子范围在销毁时按 `GetRetireEpoch()`（当前提交序号）推迟归还；
@@ -159,8 +159,8 @@ public:
      * 未绑定时退回立刻归还（无证据来源，不假装安全），并由关闭静默点统一清理。
      * 生产路径由 `GeometryManager::CreateVertexDataManager` 继承模块级时钟。
      */
-    void SetRetireClockQueue(vk::DeviceQueue *queue){retire_clock_queue=queue;}
-    vk::DeviceQueue *GetRetireClockQueue()const{return retire_clock_queue;}
+    void SetRetireClockQueue(vk::Queue *queue){retire_clock_queue=queue;}
+    vk::Queue *GetRetireClockQueue()const{return retire_clock_queue;}
 
     /// 当前提交序号（未绑定时钟 ⇒ `UINT64_MAX`，表示「没有可用阈值」）。
     uint64_t GetRetireEpoch()const;
