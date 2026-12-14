@@ -179,11 +179,35 @@ namespace hgl
         ValueArray<PendingRelease> pending_released;
         UnorderedMap<const void *, uint32> payload_index;   ///< 存活载荷 → 槽位下标（FindHandle O(1) 快路径）
 
-        mutable bool   derived_stats_dirty  = true;
-        mutable uint32 derived_free_count   = 0;
-        mutable uint32 derived_sealed_count = 0;
+        uint32 derived_free_count   = 0;
+        uint32 derived_sealed_count = 0;
 
-        void MarkStatsDirty() const noexcept { derived_stats_dirty = true; }
+        static bool SlotCountsAsFree(const Slot &slot) noexcept
+        {
+            return !slot.alive && !slot.sealed && !slot.release_pending && !slot.reserved;
+        }
+
+        void UpdateDerivedStatsForSlot(const bool was_free, const bool was_sealed, const Slot &slot) noexcept
+        {
+            const bool now_free = SlotCountsAsFree(slot);
+            const bool now_sealed = slot.sealed;
+
+            if (was_free != now_free)
+            {
+                if (now_free)
+                    ++derived_free_count;
+                else if (derived_free_count > 0)
+                    --derived_free_count;
+            }
+
+            if (was_sealed != now_sealed)
+            {
+                if (now_sealed)
+                    ++derived_sealed_count;
+                else if (derived_sealed_count > 0)
+                    --derived_sealed_count;
+            }
+        }
 
         void IndexPayload(const Payload *payload, const uint32 index) noexcept
         {
@@ -492,6 +516,8 @@ namespace hgl
                         return Handle();
                     }
 
+                    ++derived_free_count;
+
                     // ③ 索引已有容量，登记不会失败；仍做最后一道防御。
                     try
                     {
@@ -503,6 +529,9 @@ namespace hgl
                         const int last = blocks.GetCount() - 1;
                         if (last >= 0)
                             blocks.DeleteAt(last);
+
+                        if (derived_free_count > 0)
+                            --derived_free_count;
 
                         ++stats.reject_count;
                         return Handle();
@@ -517,6 +546,9 @@ namespace hgl
                 const uint32 next = slot.generation + 1u;
                 if (next == 0u)
                 {
+                    const bool was_free = SlotCountsAsFree(slot);
+                    const bool was_sealed = slot.sealed;
+
                     if (slot.payload)
                         UnindexPayload(slot.payload);
                     slot.sealed          = true;
@@ -525,21 +557,27 @@ namespace hgl
                     slot.borrow_count    = 0;
                     slot.release_pending = false;
 
+                    UpdateDerivedStatsForSlot(was_free, was_sealed, slot);
                     ++stats.generation_wrap_count;
-                    MarkStatsDirty();
                     continue;
                 }
 
-                slot.generation      = next;
-                slot.payload         = payload;
-                slot.alive           = true;
-                slot.borrow_count    = 0;
-                slot.release_pending = false;
+                {
+                    const bool was_free = SlotCountsAsFree(slot);
+                    const bool was_sealed = slot.sealed;
+
+                    slot.generation      = next;
+                    slot.payload         = payload;
+                    slot.alive           = true;
+                    slot.borrow_count    = 0;
+                    slot.release_pending = false;
+
+                    UpdateDerivedStatsForSlot(was_free, was_sealed, slot);
+                }
 
                 ++stats.live_count;
                 ++stats.total_acquired;
                 IndexPayload(payload, index);
-                MarkStatsDirty();
 
                 return Handle::Make(domain, typename Handle::SlotRef{index, slot.generation});
             }
@@ -755,6 +793,8 @@ namespace hgl
                         return reservation;
                     }
 
+                    ++derived_free_count;
+
                     try
                     {
                         slot_index.Add(created);
@@ -764,6 +804,9 @@ namespace hgl
                         const int last = blocks.GetCount() - 1;
                         if (last >= 0)
                             blocks.DeleteAt(last);
+
+                        if (derived_free_count > 0)
+                            --derived_free_count;
 
                         ++stats.registration_rejected;
                         return reservation;
@@ -777,6 +820,9 @@ namespace hgl
                 const uint32 next = slot.generation + 1u;
                 if (next == 0u)
                 {
+                    const bool was_free = SlotCountsAsFree(slot);
+                    const bool was_sealed = slot.sealed;
+
                     if (slot.payload)
                         UnindexPayload(slot.payload);
                     slot.sealed          = true;
@@ -786,21 +832,27 @@ namespace hgl
                     slot.borrow_count    = 0;
                     slot.release_pending = false;
 
+                    UpdateDerivedStatsForSlot(was_free, was_sealed, slot);
                     ++stats.generation_wrap_count;
-                    MarkStatsDirty();
                     continue;
                 }
 
-                slot.generation      = next;
-                slot.payload         = payload;
-                slot.alive           = false;
-                slot.reserved        = true;
-                slot.borrow_count    = 0;
-                slot.release_pending = false;
+                {
+                    const bool was_free = SlotCountsAsFree(slot);
+                    const bool was_sealed = slot.sealed;
+
+                    slot.generation      = next;
+                    slot.payload         = payload;
+                    slot.alive           = false;
+                    slot.reserved        = true;
+                    slot.borrow_count    = 0;
+                    slot.release_pending = false;
+
+                    UpdateDerivedStatsForSlot(was_free, was_sealed, slot);
+                }
 
                 ++stats.reserved_count;
                 ++stats.registration_prepared;
-                MarkStatsDirty();
 
                 reservation.index      = index;
                 reservation.generation = slot.generation;
@@ -843,7 +895,6 @@ namespace hgl
             ++stats.total_acquired;
             ++stats.registration_committed;
             IndexPayload(slot->payload, reservation.index);
-            MarkStatsDirty();
 
             return Handle::Make(domain,
                 typename Handle::SlotRef{reservation.index, slot->generation});
@@ -1197,13 +1248,14 @@ namespace hgl
             if (!ReserveOneFreeSlot())
                 return SlotReleaseResult::Failed;
 
+            const bool was_free = SlotCountsAsFree(*slot);
+            const bool was_sealed = slot->sealed;
             const Payload *released_payload = slot->payload;
             UnindexPayload(released_payload);
             slot->alive = false;
             if (stats.live_count > 0)
                 --stats.live_count;
             ++stats.total_released;
-            MarkStatsDirty();
 
             if (slot->borrow_count != 0)
             {
@@ -1214,11 +1266,11 @@ namespace hgl
                     IndexPayload(released_payload, handle.Index());
                     ++stats.live_count;
                     --stats.total_released;
-                    MarkStatsDirty();
                     return SlotReleaseResult::Failed;
                 }
 
                 slot->release_pending = true;
+                UpdateDerivedStatsForSlot(was_free, was_sealed, *slot);
                 ++stats.blocked_release_count;
                 return SlotReleaseResult::DeferredUses;
             }
@@ -1229,6 +1281,7 @@ namespace hgl
             if (!slot->sealed)
                 PushFreeSlot(handle.Index());
 
+            UpdateDerivedStatsForSlot(was_free, was_sealed, *slot);
             return SlotReleaseResult::Released;
         }
 
@@ -1265,12 +1318,13 @@ namespace hgl
                 return SlotReleaseResult::DeferredUses;
             }
 
+            const bool was_free = SlotCountsAsFree(*slot);
+            const bool was_sealed = slot->sealed;
             UnindexPayload(slot->payload);
             slot->alive = false;
             if (stats.live_count > 0)
                 --stats.live_count;
             ++stats.total_released;
-            MarkStatsDirty();
 
             out_payload   = slot->payload;
             slot->payload = nullptr;
@@ -1282,12 +1336,12 @@ namespace hgl
                     // 不分配任何替代结构：封存槽位（容量代价）而不是留下悬空身份。
                     slot->sealed = true;
                     ++stats.reject_count;
-                    MarkStatsDirty();
                 }
                 else
                     PushFreeSlot(handle.Index());
             }
 
+            UpdateDerivedStatsForSlot(was_free, was_sealed, *slot);
             return SlotReleaseResult::Released;
         }
 
@@ -1303,23 +1357,6 @@ namespace hgl
 
         Stats GetStats() const noexcept
         {
-            if (derived_stats_dirty)
-            {
-                uint32 free_count = 0;
-                uint32 sealed_count = 0;
-                for (int i = 0; i < SlotCount(); ++i)
-                {
-                    const Slot &slot = At(i);
-                    if (!slot.alive && !slot.sealed && !slot.release_pending && !slot.reserved)
-                        ++free_count;
-                    if (slot.sealed)
-                        ++sealed_count;
-                }
-                derived_free_count   = free_count;
-                derived_sealed_count = sealed_count;
-                derived_stats_dirty  = false;
-            }
-
             Stats snapshot = stats;
             snapshot.slot_count   = static_cast<uint32>(slot_index.GetCount());
             snapshot.free_count   = derived_free_count;
@@ -1401,9 +1438,11 @@ namespace hgl
                 if (!slot.alive)
                     continue;
 
+                const bool was_free = SlotCountsAsFree(slot);
+                const bool was_sealed = slot.sealed;
+
                 UnindexPayload(slot.payload);
                 slot.alive = false;
-                MarkStatsDirty();
 
                 if (stats.live_count > 0)
                     --stats.live_count;
@@ -1420,6 +1459,7 @@ namespace hgl
                         // 预留失败：载荷仍留在槽位里（不丢），只是无法自动交出。
                         ++stats.reject_count;
                     }
+                    UpdateDerivedStatsForSlot(was_free, was_sealed, slot);
                     continue;
                 }
 
@@ -1427,6 +1467,8 @@ namespace hgl
 
                 if (!slot.sealed)
                     PushFreeSlot(static_cast<uint32>(i));
+
+                UpdateDerivedStatsForSlot(was_free, was_sealed, slot);
             }
         }
 
@@ -1469,9 +1511,11 @@ namespace hgl
                 if (!slot.alive)
                     continue;
 
+                const bool was_free = SlotCountsAsFree(slot);
+                const bool was_sealed = slot.sealed;
+
                 UnindexPayload(slot.payload);
                 slot.alive = false;
-                MarkStatsDirty();
 
                 if (stats.live_count > 0)
                     --stats.live_count;
@@ -1488,6 +1532,7 @@ namespace hgl
                         // 预留失败：载荷仍留在槽位里（不丢），只是无法自动交出。
                         ++stats.reject_count;
                     }
+                    UpdateDerivedStatsForSlot(was_free, was_sealed, slot);
                     continue;
                 }
 
@@ -1501,6 +1546,7 @@ namespace hgl
                     {
                         // 追加失败：保留载荷与槽位（身份已失效），不丢指针。
                         ++stats.reject_count;
+                        UpdateDerivedStatsForSlot(was_free, was_sealed, slot);
                         continue;
                     }
 
@@ -1511,6 +1557,8 @@ namespace hgl
 
                 if (!slot.sealed)
                     PushFreeSlot(static_cast<uint32>(i));
+
+                UpdateDerivedStatsForSlot(was_free, was_sealed, slot);
             }
 
             return taken;
@@ -1690,6 +1738,9 @@ namespace hgl
         /// 预留槽就地作废：清载荷、归还空闲位。不分配（容量已在预留时备妥）。
         void CancelReservedSlot(Slot &slot, const uint32 index) noexcept
         {
+            const bool was_free = SlotCountsAsFree(slot);
+            const bool was_sealed = slot.sealed;
+
             slot.reserved        = false;
             slot.payload         = nullptr;
             slot.borrow_count    = 0;
@@ -1699,7 +1750,8 @@ namespace hgl
                 --stats.reserved_count;
 
             ++stats.registration_cancelled;
-            MarkStatsDirty();
+
+            UpdateDerivedStatsForSlot(was_free, was_sealed, slot);
 
             if (!slot.sealed)
                 PushFreeSlot(index);
@@ -1730,14 +1782,17 @@ namespace hgl
                 }
             }
 
+            const bool was_free = SlotCountsAsFree(slot);
+            const bool was_sealed = slot.sealed;
+
             slot.payload         = nullptr;
             slot.release_pending = false;
 
             if (!slot.sealed)
                 PushFreeSlot(index);
 
+            UpdateDerivedStatsForSlot(was_free, was_sealed, slot);
             ++stats.deferred_released;
-            MarkStatsDirty();
             return true;
         }
     };
