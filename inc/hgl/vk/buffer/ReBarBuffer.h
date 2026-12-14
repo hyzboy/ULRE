@@ -1,7 +1,7 @@
 ﻿#pragma once
 
-#include<hgl/vk/buffer/IGPUBuffer.h>
-#include<hgl/vk/buffer/BufferMemory.h>
+#include<hgl/vk/buffer/GPUBuffer.h>
+#include<hgl/vk/buffer/DeviceMemory.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{

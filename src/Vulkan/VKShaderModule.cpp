@@ -1,5 +1,5 @@
 ﻿#include<hgl/vk/VKShaderModule.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/util/hash/FNV1a.h>
 #include<cstdint>
 #include<hgl/vk/VkContractAliases.h>

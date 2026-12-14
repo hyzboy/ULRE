@@ -1,8 +1,8 @@
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/buffer/BufferView.h>
 #include<hgl/vk/buffer/StagedBuffer.h>
 #include<hgl/vk/buffer/ReBarBuffer.h>
-#include<hgl/vk/VKPhysicalDevice.h>
+#include<hgl/vk/PhysicalDevice.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include"BufferPolicyResolve.h"

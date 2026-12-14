@@ -10,11 +10,11 @@
 #include <hgl/scene/geo/VertexDataManager.h>
 #include <hgl/scene/module/GeometryManager.h>
 #include <hgl/vk/buffer/BufferOwner.h>
-#include <hgl/vk/buffer/DeviceBuffer.h>
+#include <hgl/vk/buffer/Buffer.h>
 #include <hgl/vk/buffer/IndexBuffer.h>
 #include <hgl/vk/buffer/VertexAttribBuffer.h>
 #include <hgl/vk/buffer/IndirectCommandBuffer.h>
-#include <hgl/vk/buffer/IGPUBuffer.h>
+#include <hgl/vk/buffer/GPUBuffer.h>
 #include <hgl/vk/buffer/StagedBuffer.h>
 #include <hgl/vk/buffer/ReBarBuffer.h>
 #include <hgl/vk/VKRenderTarget.h>

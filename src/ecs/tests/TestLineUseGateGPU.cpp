@@ -19,15 +19,15 @@
  * 二者互补，不能单独以本用例代替入口级 GPU 绘制验证。
  */
 
-#include <hgl/vk/VKInstance.h>
+#include <hgl/vk/Instance.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include <hgl/vk/VKDeviceCreater.h>
-#include <hgl/vk/VKDevice.h>
-#include <hgl/vk/VKCommandBuffer.h>
-#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/DeviceCreator.h>
+#include <hgl/vk/Device.h>
+#include <hgl/vk/CommandBuffer.h>
+#include <hgl/vk/Queue.h>
 #include <hgl/vk/VKSubmitResult.h>
 #include <hgl/vk/VKSubmissionToken.h>
-#include <hgl/vk/buffer/DeviceBuffer.h>
+#include <hgl/vk/buffer/Buffer.h>
 #include <hgl/vk/VKResourceUseSet.h>
 #include <hgl/ecs/support/line/LineBufferCommon.h>
 #include <hgl/platform/Window.h>

@@ -22,7 +22,7 @@ static_assert(hgl::scene::kMainLightRowIndex == 0, "主方向光恒为 0 号行�
 #include <hgl/ecs/support/storage/CameraSlotGuard.h>
 #include <hgl/scene/render/shadow/CascadedShadowController.h>
 #include <hgl/scene/module/OffscreenSlotBands.h>
-#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/CommandBuffer.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/type/String.h>

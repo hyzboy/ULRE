@@ -1,11 +1,11 @@
 #include<hgl/vk/VKRenderTargetData.h>
 #include<hgl/vk/VKRenderTarget.h>     // MakeAttachmentResourceIdentity：事务与用途共用的附件身份
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/VKSemaphore.h>
 #include<hgl/vk/VKFramebuffer.h>
 #include<hgl/vk/VKTexture.h>
-#include<hgl/vk/VKQueue.h>
-#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/Queue.h>
+#include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugSnapshotGPU.h>

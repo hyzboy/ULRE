@@ -6,7 +6,7 @@ set(COMMON_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/graph/contracts)
 
 # --- 0. Core ---
 SET(VK_CORE_FILES               ${VK_INCLUDE_PATH}/VK.h
-                                ${VK_INCLUDE_PATH}/VKFormat.h
+                                ${VK_INCLUDE_PATH}/Format.h
                                 ${VK_INCLUDE_PATH}/VKStruct.h
                                 ${VK_INCLUDE_PATH}/VKObjectName.h
                                 ${VK_INCLUDE_PATH}/VKUUID.h
@@ -15,13 +15,13 @@ SET(VK_CORE_FILES               ${VK_INCLUDE_PATH}/VK.h
 SOURCE_GROUP("Core" FILES ${VK_CORE_FILES})
 
 # --- 1. Device & Instance ---
-SET(VK_DEVICE_INSTANCE_FILES    ${VK_INCLUDE_PATH}/VKInstance.h
+SET(VK_DEVICE_INSTANCE_FILES    ${VK_INCLUDE_PATH}/Instance.h
                                 VKInstance.cpp)
 
 SOURCE_GROUP("Device\\Instance" FILES ${VK_DEVICE_INSTANCE_FILES})
 
-SET(VK_DEVICE_PHYSICAL_FILES    ${VK_INCLUDE_PATH}/VKPhysicalDevice.h
-                                ${VK_INCLUDE_PATH}/VKSurface.h
+SET(VK_DEVICE_PHYSICAL_FILES    ${VK_INCLUDE_PATH}/PhysicalDevice.h
+                                ${VK_INCLUDE_PATH}/Surface.h
                                 ${VK_INCLUDE_PATH}/VKSurfaceExtensionName.h
                                 VKPhysicalDevice.cpp
                                 ShaderGenPhysicalDeviceProfileAdapter.cpp
@@ -32,9 +32,9 @@ SET(VK_DEVICE_PHYSICAL_FILES    ${VK_INCLUDE_PATH}/VKPhysicalDevice.h
 
 SOURCE_GROUP("Device\\PhysicalDevice" FILES ${VK_DEVICE_PHYSICAL_FILES})
 
-SET(VK_DEVICE_LOGICAL_FILES     ${VK_INCLUDE_PATH}/VKDevice.h
-                                ${VK_INCLUDE_PATH}/VKDeviceAttribute.h
-                                ${VK_INCLUDE_PATH}/VKDeviceCreater.h
+SET(VK_DEVICE_LOGICAL_FILES     ${VK_INCLUDE_PATH}/Device.h
+                                ${VK_INCLUDE_PATH}/DeviceAttribute.h
+                                ${VK_INCLUDE_PATH}/DeviceCreator.h
                                 VKDeviceAttribute.cpp
                                 VKDeviceCreater.cpp
                                 VKDevice.cpp)
@@ -98,13 +98,13 @@ SET(BUFFER_HEADER_PATH  ${VK_INCLUDE_PATH}/buffer)
 SET(BUFFER_SOURCE_PATH  buffer)
 
 SET(VK_BUFFER_FILES     ${BUFFER_HEADER_PATH}/BufferOwner.h
-                        ${BUFFER_HEADER_PATH}/BufferMemory.h
+                        ${BUFFER_HEADER_PATH}/DeviceMemory.h
                         ${BUFFER_HEADER_PATH}/BufferPolicy.h
-                        ${BUFFER_HEADER_PATH}/DeviceBuffer.h
+                        ${BUFFER_HEADER_PATH}/Buffer.h
                         ${BUFFER_HEADER_PATH}/VertexAttribBuffer.h
                         ${BUFFER_HEADER_PATH}/IndexBuffer.h
                         ${BUFFER_HEADER_PATH}/IndirectCommandBuffer.h
-                        ${BUFFER_HEADER_PATH}/IGPUBuffer.h
+                        ${BUFFER_HEADER_PATH}/GPUBuffer.h
                         ${BUFFER_HEADER_PATH}/StagedBuffer.h
                         ${BUFFER_HEADER_PATH}/ReBarBuffer.h
                         ${BUFFER_HEADER_PATH}/RingLayout.h
@@ -217,7 +217,7 @@ SET(VK_SWAPCHAIN_FILES          ${VK_INCLUDE_PATH}/VKSwapchain.h
 SOURCE_GROUP("Swapchain" FILES ${VK_SWAPCHAIN_FILES})
 
 # --- 11. Command Buffer ---
-SET(VK_COMMAND_BUFFER_FILES     ${VK_INCLUDE_PATH}/VKCommandBuffer.h
+SET(VK_COMMAND_BUFFER_FILES     ${VK_INCLUDE_PATH}/CommandBuffer.h
                                 VKCommandBuffer.cpp
                                 VKCommandBufferRender.cpp)
 
@@ -227,7 +227,7 @@ SOURCE_GROUP("CommandBuffer" FILES ${VK_COMMAND_BUFFER_FILES})
 SET(VK_SYNC_FILES               ${VK_INCLUDE_PATH}/VKSemaphore.h
                                 ${VK_INCLUDE_PATH}/SyncObjectLedger.h
                                 ${VK_INCLUDE_PATH}/VKFence.h
-                                ${VK_INCLUDE_PATH}/VKQueue.h
+                                ${VK_INCLUDE_PATH}/Queue.h
                                 ${VK_INCLUDE_PATH}/VKSubmissionToken.h
                                 ${VK_INCLUDE_PATH}/VKSubmitResult.h
                                 ${VK_INCLUDE_PATH}/VKSubmissionTracker.h

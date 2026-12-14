@@ -1,7 +1,7 @@
 #pragma once
 
 #include <hgl/core/ResourceHandle.h>
-#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/VkFwd.h>
 
 namespace hgl::scene

@@ -1,6 +1,6 @@
 ﻿#include<hgl/vk/buffer/StagedBuffer.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/buffer/BufferMemory.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/buffer/DeviceMemory.h>
 #include<hgl/log/Log.h>
 #include<string.h>
 #include<hgl/vk/VkContractAliases.h>

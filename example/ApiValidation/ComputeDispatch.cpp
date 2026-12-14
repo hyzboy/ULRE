@@ -15,9 +15,9 @@
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/mtl/ShaderLibrarySource.h>
 #include<hgl/scene/module/BufferManager.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VKCommandBuffer.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/CommandBuffer.h>
+#include<hgl/vk/buffer/Buffer.h>
 #include<hgl/log/Log.h>
 #include<cstdint>
 using namespace hgl::app;

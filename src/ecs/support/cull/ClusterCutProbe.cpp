@@ -15,11 +15,11 @@
 #include<hgl/type/Smart.h>
 #include<hgl/log/Log.h>
 #include<hgl/mtl/ShaderLibrarySource.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VKDeviceAttribute.h>
-#include<hgl/vk/VKQueue.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
-#include<hgl/vk/buffer/IGPUBuffer.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/Queue.h>
+#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/buffer/GPUBuffer.h>
 #include<hgl/vk/pipeline/VKComputePipeline.h>
 
 #include <cmath>

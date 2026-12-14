@@ -4,7 +4,7 @@
 #include<hgl/type/String.h>
 #include<hgl/type/ManagedArray.h>
 #include<hgl/platform/Window.h>
-#include<hgl/vk/VKPhysicalDevice.h>
+#include<hgl/vk/PhysicalDevice.h>
 #include<hgl/vk/VKDebugOut.h>
 #include<hgl/vk/VkContractAliases.h>
 

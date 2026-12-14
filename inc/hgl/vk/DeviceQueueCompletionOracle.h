@@ -43,7 +43,7 @@
  */
 
 #include <hgl/vk/DeferredRetirementQueue.h>
-#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/Queue.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk

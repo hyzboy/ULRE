@@ -1,10 +1,10 @@
 #include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2：HGL_VK_DESCRIPTOR_POOL_FALLBACK）
-#include<hgl/vk/VKDeviceAttribute.h>
-#include<hgl/vk/VKPhysicalDevice.h>
+#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/PhysicalDevice.h>
 #include<hgl/vk/VKImageView.h>
 #include<hgl/vk/VKTexture.h>
-#include<hgl/vk/VKSurface.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Surface.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/sync/Atomic.h>

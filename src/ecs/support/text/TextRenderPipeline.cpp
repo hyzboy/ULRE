@@ -17,7 +17,7 @@
 #include<hgl/color/Color4ub.h>
 #include<hgl/scene/geo/GeometryCreater.h>   // FloatToHalf
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/ScenePassProfileResolver.h>
@@ -30,9 +30,9 @@
 #include<hgl/scene/RootAddressPush.h>
 #include<hgl/vk/VKRenderPass.h>
 #include<hgl/scene/tile/TileData.h>
-#include<hgl/vk/VKFormat.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
-#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/Format.h>
+#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/VKBindlessTextureManager.h>
 #include<hgl/vk/VKRenderTarget.h>   // MakeAttachmentResourceIdentity：纹理用途登记与附件同一身份规则
 

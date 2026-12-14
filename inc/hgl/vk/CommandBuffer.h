@@ -16,7 +16,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/vk/VKResourceUseSet.h>
 #include<hgl/vk/ResourceUseIndex.h>
-#include<hgl/vk/VKDeviceAttribute.h>
+#include<hgl/vk/DeviceAttribute.h>
 #include<hgl/vk/VkContractAliases.h>
 namespace hgl::vk{
 class IRenderTarget;

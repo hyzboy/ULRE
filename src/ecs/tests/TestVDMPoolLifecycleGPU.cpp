@@ -15,14 +15,14 @@
  * （需要真实绘制在飞 + 内容校验）；该内容级验证仍属未覆盖项。
  */
 
-#include <hgl/vk/VKInstance.h>
-#include <hgl/vk/VKDeviceCreater.h>
-#include <hgl/vk/VKDevice.h>
-#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/Instance.h>
+#include <hgl/vk/DeviceCreator.h>
+#include <hgl/vk/Device.h>
+#include <hgl/vk/Queue.h>
 #include <hgl/vk/VKSubmitResult.h>
 #include <hgl/vk/VKSubmissionToken.h>
 #include <hgl/vk/VKSubmissionTracker.h>
-#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/CommandBuffer.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/GeometryManager.h>
 #include <hgl/scene/geo/VertexDataManager.h>

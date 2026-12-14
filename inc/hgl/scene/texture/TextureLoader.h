@@ -4,7 +4,7 @@
 
 #include<hgl/io/InputStream.h>
 #include<hgl/type/String.h>
-#include<hgl/vk/VKFormat.h>
+#include<hgl/vk/Format.h>
 #include<hgl/scene/data/BitmapData.h>
 #include<hgl/log/log.h>
 

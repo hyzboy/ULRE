@@ -1,7 +1,7 @@
 #include <hgl/vk/buffer/ActiveRowPool.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include <hgl/vk/buffer/DeviceBuffer.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/vk/Device.h>
 #include <hgl/log/Log.h>
 #include <hgl/type/Smart.h>
 #include <hgl/type/ValueArray.h>

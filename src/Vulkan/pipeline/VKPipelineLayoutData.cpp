@@ -1,5 +1,5 @@
 #include<hgl/vk/VkContractAliases.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 
 namespace hgl::vk{
 // BDA 终态（S3：Scene 集亦退场后）：描述符集只剩 Bindless(0) 一个设备级全局集，

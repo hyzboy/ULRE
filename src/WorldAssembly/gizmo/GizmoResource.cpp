@@ -6,7 +6,7 @@
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/mtl/ScenePassProfileResolver.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/color/Color.h>
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/scene/core/GraphicsContext.h>

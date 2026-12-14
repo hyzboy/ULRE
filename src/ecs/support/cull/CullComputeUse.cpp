@@ -3,7 +3,7 @@
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/log/Log.h>
 #include <hgl/vk/DeviceQueueCompletionOracle.h>
-#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/Queue.h>
 #include <hgl/vk/VKSubmissionToken.h>
 #include <hgl/vk/buffer/BufferOwner.h>
 #include <hgl/vk/VKRenderTarget.h>   // MakeAttachmentResourceIdentity（纹理用途与附件同一身份规则）

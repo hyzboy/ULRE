@@ -18,9 +18,9 @@
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/vk/ResourceUseIndex.h>
 #include <hgl/vk/VKResourceUseSet.h>
-#include <hgl/vk/VKDeviceAttribute.h>
+#include <hgl/vk/DeviceAttribute.h>
 #include <hgl/vk/VKSubmissionTracker.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Device.h>
 #include <hgl/time/Time.h>
 #include <hgl/scene/core/BufferLifecycleBook.h>
 #include <hgl/scene/module/BufferManager.h>

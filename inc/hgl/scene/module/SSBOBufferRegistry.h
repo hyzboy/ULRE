@@ -7,7 +7,7 @@
 #include <hgl/scene/module/GraphModule.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/scene/module/MaterialTextureReferencePool.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Device.h>
 #include <hgl/type/ManagedArray.h>
 #include <unordered_map>
 #include <hgl/log/Log.h>

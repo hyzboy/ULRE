@@ -1,5 +1,5 @@
-#include <hgl/vk/VKInstance.h>
-#include <hgl/vk/VKPhysicalDevice.h>
+#include <hgl/vk/Instance.h>
+#include <hgl/vk/PhysicalDevice.h>
 
 #include <cstdio>
 #include <ctime>

@@ -4,8 +4,8 @@
 #include <hgl/ecs/support/debug/DebugViewPass.h>
 #endif
 #include <hgl/scene/render/RenderContext.h>
-#include <hgl/vk/VKDevice.h>
-#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/Device.h>
+#include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/VKSubmissionTracker.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/log/Log.h>

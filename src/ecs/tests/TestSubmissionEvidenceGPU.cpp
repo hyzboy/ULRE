@@ -18,16 +18,16 @@
 //
 // 无 GPU/窗口环境时记录日志并跳过（返回 0），与 TestBufferSnapshotGPU 同口径。
 
-#include<hgl/vk/VKInstance.h>
-#include<hgl/vk/VKDeviceCreater.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/Instance.h>
+#include<hgl/vk/DeviceCreator.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/Queue.h>
 #include<hgl/vk/VKSubmitResult.h>
 #include<hgl/vk/VKSubmissionFaults.h>
 #include<hgl/vk/VKSubmissionTracker.h>
-#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/VKRenderTargetData.h>
-#include<hgl/vk/VKDeviceAttribute.h>
+#include<hgl/vk/DeviceAttribute.h>
 #include <hgl/core/ResourceDomain.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/sync/CondVar.h>

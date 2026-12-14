@@ -1,5 +1,5 @@
 #include <hgl/scene/module/SamplerManager.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Device.h>
 #include <hgl/log/Log.h>
 #include <cstdint>
 

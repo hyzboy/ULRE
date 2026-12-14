@@ -7,7 +7,7 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/graph/CameraInfo.h>
-#include <hgl/vk/buffer/DeviceBuffer.h>
+#include <hgl/vk/buffer/Buffer.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/DebugCaptureQueue.h>
 #endif

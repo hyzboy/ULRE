@@ -30,15 +30,15 @@
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/VKBufferReadback.h>
-#include <hgl/vk/VKDevice.h>
-#include <hgl/vk/VKDeviceCreater.h>
-#include <hgl/vk/VKFormat.h>
-#include <hgl/vk/VKInstance.h>
+#include <hgl/vk/Device.h>
+#include <hgl/vk/DeviceCreator.h>
+#include <hgl/vk/Format.h>
+#include <hgl/vk/Instance.h>
 #include <hgl/vk/VKSubmissionFaults.h>
 #include <hgl/vk/VKTexture.h>
 #include <hgl/vk/VKTextureCreateInfo.h>
 #include <hgl/vk/VKTextureReadback.h>
-#include <hgl/vk/buffer/DeviceBuffer.h>
+#include <hgl/vk/buffer/Buffer.h>
 
 #include "TestVKValidationCount.h"
 #include "TestThreadTeardown.h"

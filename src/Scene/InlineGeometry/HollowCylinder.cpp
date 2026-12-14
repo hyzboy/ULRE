@@ -3,7 +3,7 @@
 
 #include<hgl/scene/geo/InlineGeometry.h>
 #include<hgl/vk/VertexAttribDataAccess.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/geo/GeometryBuilder.h>
 #include <algorithm>

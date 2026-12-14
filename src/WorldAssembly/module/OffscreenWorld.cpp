@@ -4,7 +4,7 @@
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/asset/TextureURI.h>
 #include<hgl/ecs/core/Context.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/log/Log.h>

@@ -14,7 +14,7 @@
 #include<hgl/scene/ubo/GlobalAddresses.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VKBindlessTextureManager.h>
-#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/VKShaderProgram.h>

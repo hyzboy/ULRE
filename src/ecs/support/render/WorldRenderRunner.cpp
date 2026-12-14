@@ -21,8 +21,8 @@
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKRenderTargetSwapchain.h>
-#include <hgl/vk/VKCommandBuffer.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/CommandBuffer.h>
+#include <hgl/vk/Device.h>
 #include <hgl/vk/DeviceQueueCompletionOracle.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/DebugCaptureQueue.h>

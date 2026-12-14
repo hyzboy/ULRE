@@ -5,7 +5,7 @@
 #include<hgl/type/RectScope.h>
 #include<hgl/type/String.h>
 #include<hgl/log/Log.h>
-#include<hgl/vk/VKFormat.h>
+#include<hgl/vk/Format.h>
 #include<hgl/math/geometry/AABB.h>
 #include<cstring>
 #include<hgl/vk/VkContractAliases.h>

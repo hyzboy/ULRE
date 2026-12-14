@@ -1,6 +1,6 @@
-﻿#include<hgl/vk/VKInstance.h>
+﻿#include<hgl/vk/Instance.h>
 #include<hgl/vk/VKSurfaceExtensionName.h>
-#include<hgl/vk/VKPhysicalDevice.h>
+#include<hgl/vk/PhysicalDevice.h>
 #include<hgl/vk/VKDebugOut.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VkContractAliases.h>

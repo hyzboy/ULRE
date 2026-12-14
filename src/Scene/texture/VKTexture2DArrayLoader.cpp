@@ -2,7 +2,7 @@
 #include<hgl/io/FileInputStream.h>
 #include<hgl/io/MemoryInputStream.h>
 #include<hgl/vk/VKTexture.h>
-#include<hgl/vk/VKFormat.h>
+#include<hgl/vk/Format.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/texture/TextureMemoryLoader.h>
 #include<hgl/log/Log.h>

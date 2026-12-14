@@ -3,9 +3,9 @@
 // ============================================================================
 
 #include<hgl/vk/VKQueryProfiler.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VKPhysicalDevice.h>
-#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/PhysicalDevice.h>
+#include<hgl/vk/Queue.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VkContractAliases.h>
 

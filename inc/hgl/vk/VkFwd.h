@@ -239,29 +239,11 @@ namespace hgl::vk
     struct ColorSpace;
     struct DeviceAttribute;
     class DeviceAttributeAccess;
-    class Device;
     class DeviceCreator;
     struct Format;
     struct HardwareRequirement;
     class Instance;
     class PhysicalDevice;
     class Surface;
-
-    // Phase R1 legacy-name aliases: keep existing call sites compiling while
-    // consumers migrate to the canonical names above.
-    using VulkanInstance            = Instance;
-    using VulkanDevice              = Device;
-    using VulkanPhyDevice           = PhysicalDevice;
-    using VulkanSurface             = Surface;
-    using VulkanDeviceCreater       = DeviceCreator;
-    using VulkanHardwareRequirement = HardwareRequirement;
-    using VulkanDevAttr             = DeviceAttribute;
-    using VulkanDevAttrAccess       = DeviceAttributeAccess;
-    using VulkanFormat              = Format;
-    using VulkanColorSpace          = ColorSpace;
-    using VulkanCmdBuffer           = CommandBuffer;
-    using DeviceQueue               = Queue;
-    using IGPUBuffer                = GPUBuffer;
-    using DeviceBuffer              = Buffer;
 }
 

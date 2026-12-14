@@ -2,7 +2,7 @@
 #include<hgl/scene/geo/detail/GeometryDataLifecycleAccess.h>
 #include <hgl/scene/geo/GeometryFactory.h>
 #include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/scene/geo/VKGeometry.h>

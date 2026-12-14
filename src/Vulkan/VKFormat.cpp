@@ -1,4 +1,4 @@
-﻿#include<hgl/vk/VKFormat.h>
+﻿#include<hgl/vk/Format.h>
 #include<hgl/type/StrChar.h>
 #include<hgl/vk/VkContractAliases.h>
 

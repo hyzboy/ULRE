@@ -21,8 +21,8 @@
 #include<hgl/vk/VKOffscreenRenderTarget.h>
 #include<hgl/vk/VKRenderbufferInfo.h>
 #include<hgl/vk/VKTexture.h>
-#include<hgl/vk/VKCommandBuffer.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/CommandBuffer.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/type/UnorderedMap.h>

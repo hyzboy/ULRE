@@ -2,10 +2,10 @@
 #include<hgl/vk/DebugSnapshotQueue.h>
 #include<hgl/vk/VKTextureReadback.h>
 #include<hgl/vk/VKBufferReadback.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VKPhysicalDevice.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/PhysicalDevice.h>
 #include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKFormat.h>
+#include<hgl/vk/Format.h>
 #include<hgl/graph/graph::CameraInfo.h>
 #include<hgl/mtl/DebugViewMode.h>
 #include<hgl/filesystem/FileSystem.h>

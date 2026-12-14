@@ -7,7 +7,7 @@
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/String.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Device.h>
 #include <hgl/vk/buffer/ActiveRowPool.h>
 #include <hgl/vk/buffer/ActiveRowView.h>
 #include <cstdint>

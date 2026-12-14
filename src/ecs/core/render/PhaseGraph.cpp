@@ -5,7 +5,7 @@
 #include<hgl/ecs/systems/render/frame/RenderSystemCore.h>
 #include<hgl/ecs/support/storage/FrameProfiler.h>
 #include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/log/Log.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/type/StringList.h>

@@ -1,9 +1,9 @@
-#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/Queue.h>
 #include<hgl/vk/VKSemaphore.h>
 #include<hgl/vk/VKSubmissionFaults.h>
-#include<hgl/vk/VKCommandBuffer.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VKDeviceAttribute.h>
+#include<hgl/vk/CommandBuffer.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/DeviceAttribute.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/VKSyncTrace.h>
 #endif

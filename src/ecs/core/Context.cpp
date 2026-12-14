@@ -1,5 +1,5 @@
 #include<hgl/ecs/core/Context.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/ecs/support/debug/DebugViewController.h>
 
 #include<utility>
@@ -25,7 +25,7 @@
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include<hgl/scene/ubo/WorldAddresses.h>
 #include<hgl/vk/buffer/StructView.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/buffer/Buffer.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/ecs/systems/render/frame/RenderSystemCore.h>
 #include<hgl/ecs/systems/render/frame/RenderTargetSystem.h>
@@ -36,14 +36,14 @@
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/GraphModuleManager.h>
 #include<hgl/scene/module/SwapchainModule.h>
 #include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/ecs/systems/render/buffer/RenderBufferUploadSystem.h>
-#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/CommandBuffer.h>
 #include<hgl/log/Log.h>
 #include<hgl/time/Time.h>
 #include<algorithm>

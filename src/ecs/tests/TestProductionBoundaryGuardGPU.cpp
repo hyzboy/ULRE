@@ -15,9 +15,9 @@
  *   PG-4 上下文关闭必须达终态（边界拒绝不得把合法路径堵死）。
  */
 
-#include <hgl/vk/VKInstance.h>
-#include <hgl/vk/VKDeviceCreater.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Instance.h>
+#include <hgl/vk/DeviceCreator.h>
+#include <hgl/vk/Device.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/core/ResourceHolderRights.h>

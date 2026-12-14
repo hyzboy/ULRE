@@ -23,7 +23,7 @@
 #include<hgl/gui/ThemeEngine.h>
 #include<hgl/gui/ThemeForm.h>
 #include<hgl/vk/VKRenderTarget.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 
 
 

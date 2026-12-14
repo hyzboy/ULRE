@@ -15,7 +15,7 @@
 
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/log/Log.h>
-#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/ResourceIdentity.h>
 
 namespace hgl::ecs::detail

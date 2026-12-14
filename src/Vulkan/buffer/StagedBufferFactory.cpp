@@ -1,7 +1,7 @@
-﻿#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/buffer/BufferMemory.h>
+﻿#include<hgl/vk/Device.h>
+#include<hgl/vk/buffer/DeviceMemory.h>
 #include<hgl/vk/buffer/StagedBuffer.h>
-#include<hgl/vk/VKPhysicalDevice.h>
+#include<hgl/vk/PhysicalDevice.h>
 #include<cassert>
 #include<hgl/vk/VkContractAliases.h>
 

@@ -48,10 +48,10 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/support/render/WorldRenderEnvironment.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Device.h>
 #include <hgl/vk/VKDeviceClose.h>
-#include <hgl/vk/VKQueue.h>
-#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/Queue.h>
+#include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/VKObjectNameBuilder.h>
 #include <hgl/platform/Window.h>
 #include <hgl/type/String.h>

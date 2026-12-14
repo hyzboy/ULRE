@@ -33,14 +33,14 @@
 //
 // 运行：`TestShadowUsesGPU`，退出码 0 = 全部通过；无设备/无窗口环境自行跳过并返回 0。
 
-#include <hgl/vk/VKInstance.h>
-#include <hgl/vk/VKDeviceCreater.h>
-#include <hgl/vk/VKDevice.h>
-#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/Instance.h>
+#include <hgl/vk/DeviceCreator.h>
+#include <hgl/vk/Device.h>
+#include <hgl/vk/Queue.h>
 #include <hgl/vk/VKSubmitResult.h>
 #include <hgl/vk/VKSubmissionFaults.h>
 #include <hgl/vk/VKSubmissionTracker.h>
-#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/VKResourceUseSet.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKTexture.h>

@@ -5,8 +5,8 @@
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/scene/module/BufferManager.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/Device.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>

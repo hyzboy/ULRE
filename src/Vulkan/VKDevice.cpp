@@ -1,17 +1,17 @@
-﻿#include<hgl/vk/VKDevice.h>
+﻿#include<hgl/vk/Device.h>
 #include<hgl/vk/VKSemaphore.h>
 #include<hgl/vk/VKFence.h>
-#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/Queue.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKSubmissionFaults.h>
 #include<hgl/vk/VKRenderTargetData.h>
 #include<hgl/vk/VKResourceUseSet.h>
-#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/CommandBuffer.h>
 #include "ReadbackRetirement.h"
 #include<hgl/vk/pipeline/VKComputePipeline.h>
 #include<hgl/vk/pipeline/VKPipelineResolver.h>
 #include<hgl/vk/VKObjectName.h>
-#include<hgl/vk/buffer/IGPUBuffer.h>
+#include<hgl/vk/buffer/GPUBuffer.h>
 #if ULRE_ENABLE_PROFILING
 #include<hgl/vk/VKQueryProfiler.h>
 #endif

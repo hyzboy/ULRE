@@ -22,7 +22,7 @@
 #include <hgl/scene/asset/GeometryAssetRegistry.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/world/assembly/OffscreenWorld.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Device.h>
 #include <hgl/vk/VKDeviceClose.h>
 #include <hgl/vk/VKSubmissionFaults.h>
 #include <hgl/platform/Window.h>

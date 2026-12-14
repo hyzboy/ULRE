@@ -1,7 +1,7 @@
 ﻿#include<hgl/ecs/core/render/MaterialBatch.h>
 #include<hgl/ecs/core/render/RenderItem.h>
 #include<hgl/vk/VKShaderProgram.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/buffer/IndirectCommandBuffer.h>
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>

@@ -1,5 +1,5 @@
 #include<hgl/vk/VkContractAliases.h>
-#include<hgl/vk/VKSurface.h>
+#include<hgl/vk/Surface.h>
 
 namespace hgl::vk{
 using VkQueueFamilyPropertiesList=ValueArray<VkQueueFamilyProperties>;

@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include<hgl/vk/VKPhysicalDevice.h>
+#include<hgl/vk/PhysicalDevice.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/vk/VkContractAliases.h>
 

@@ -12,9 +12,9 @@
 #include <hgl/Macro.h>
 #include <hgl/type/MemoryAlloc.h>
 #include <hgl/type/Smart.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/VKSubmissionTracker.h>   // R3-D: RunRawQueueOp（未追踪队列操作统一入口）
-#include <hgl/vk/VKFormat.h>
+#include <hgl/vk/Format.h>
 #include <hgl/vk/VKFramebuffer.h>
 #include <hgl/vk/VKImageView.h>
 #include <hgl/vk/VKRenderbufferInfo.h>

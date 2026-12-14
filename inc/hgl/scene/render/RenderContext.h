@@ -4,7 +4,7 @@
 
 #include<hgl/mtl/MtlIncludes.h>
 
-#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include <hgl/scene/core/GraphicsContext.h>
 

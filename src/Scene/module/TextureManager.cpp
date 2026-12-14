@@ -1,11 +1,11 @@
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/core/ResourceDomain.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VKQueue.h>
-#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/Queue.h>
+#include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/VKImageCreateInfo.h>
 #include<hgl/vk/VKImageView.h>
-#include<hgl/vk/VKPhysicalDevice.h>
+#include<hgl/vk/PhysicalDevice.h>
 #include<hgl/vk/VKBindlessTextureManager.h>
 #include<hgl/scene/module/RenderPassManager.h>
 #include<hgl/scene/module/RenderTargetManager.h>

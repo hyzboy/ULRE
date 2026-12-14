@@ -1,5 +1,5 @@
 ﻿#include<hgl/vk/buffer/ReBarBuffer.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/VkContractAliases.h>
 
 // ReBarBuffer is a header-only-style class; most methods are defined in buffer/ReBarBuffer.h.

@@ -6,8 +6,8 @@
 #include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/scene/mesh/GeometryDataBuffer.h>
 #include <hgl/scene/mesh/GeometryDrawRange.h>
-#include <hgl/vk/VKDevice.h>
-#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/Device.h>
+#include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/ResourceIdentity.h>
 #include <hgl/log/Log.h>
 #include <hgl/debug/DebugChannel.h>

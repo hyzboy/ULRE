@@ -4153,7 +4153,7 @@ namespace
     {
         AnsiString attr_hdr, cmd_src, bm_src;
 
-        if (!ReadSource(OS_TEXT("inc/hgl/vk/VKDeviceAttribute.h"), attr_hdr) ||
+        if (!ReadSource(OS_TEXT("inc/hgl/vk/DeviceAttribute.h"), attr_hdr) ||
             !ReadSource(OS_TEXT("src/Vulkan/VKCommandBuffer.cpp"), cmd_src) ||
             !ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         {

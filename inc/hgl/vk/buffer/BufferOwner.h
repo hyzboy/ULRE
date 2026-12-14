@@ -1,9 +1,9 @@
 #pragma once
 
-#include<hgl/vk/buffer/BufferMemory.h>
+#include<hgl/vk/buffer/DeviceMemory.h>
 #include<hgl/vk/buffer/BufferPolicy.h>
 #include<hgl/vk/buffer/BufferContentSource.h>
-#include<hgl/vk/buffer/IGPUBuffer.h>
+#include<hgl/vk/buffer/GPUBuffer.h>
 #include<hgl/vk/buffer/BufferObjectRegistry.h>
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKFrameSubmission.h>

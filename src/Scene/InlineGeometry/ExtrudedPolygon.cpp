@@ -2,7 +2,7 @@
 
 #include "InlineGeometryCommon.h"
 #include<hgl/scene/geo/Extruded.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include <vector>
 #include <algorithm>

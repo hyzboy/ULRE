@@ -16,12 +16,12 @@
 //
 // 运行：`TestHotUnloadStressGPU`，退出码 0 = 通过或跳过。
 
-#include<hgl/vk/VKInstance.h>
-#include<hgl/vk/VKDeviceCreater.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/Instance.h>
+#include<hgl/vk/DeviceCreator.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/Queue.h>
 #include<hgl/vk/VKSubmitResult.h>
-#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/ResourceRetirementRing.h>
 #include<hgl/vk/DeviceQueueCompletionOracle.h>
 #include<hgl/core/GenerationalSlotMap.h>

@@ -26,15 +26,15 @@
 //
 // 运行：`TestGeometryStagingUploadGPU`，退出码 0 = 全部通过；无设备环境时 SKIP(77)。
 
-#include <hgl/vk/VKInstance.h>
-#include <hgl/vk/VKDeviceCreater.h>
-#include <hgl/vk/VKDevice.h>
-#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/Instance.h>
+#include <hgl/vk/DeviceCreator.h>
+#include <hgl/vk/Device.h>
+#include <hgl/vk/Queue.h>
 #include <hgl/vk/VKSubmitResult.h>
 #include <hgl/vk/VKSubmissionFaults.h>
-#include <hgl/vk/VKCommandBuffer.h>
-#include <hgl/vk/buffer/DeviceBuffer.h>
-#include <hgl/vk/buffer/BufferMemory.h>
+#include <hgl/vk/CommandBuffer.h>
+#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/vk/buffer/DeviceMemory.h>
 #include <hgl/scene/module/GpuUploadQueue.h>
 #include <hgl/scene/module/GpuUploadTask.h>
 #include <hgl/scene/geo/LoadGeometry.h>

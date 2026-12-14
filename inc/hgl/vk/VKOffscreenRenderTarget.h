@@ -6,7 +6,7 @@
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugCaptureQueue.h>
 #endif
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{

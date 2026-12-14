@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/Queue.h>
 
 namespace hgl::ecs
 {

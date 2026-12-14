@@ -23,10 +23,10 @@
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/mtl/ScenePassProfileResolver.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Device.h>
 #include <hgl/vk/VKShaderProgram.h>
-#include <hgl/vk/buffer/DeviceBuffer.h>
-#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/mtl/ShaderBufferSources.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>

@@ -1,8 +1,8 @@
 ﻿#include<hgl/vk/VKSwapchain.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKFramebuffer.h>
-#include<hgl/vk/VKCommandBuffer.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/CommandBuffer.h>
+#include<hgl/vk/Device.h>
 #include<hgl/log/Log.h>
 #include<cstdint>
 #include<hgl/vk/VkContractAliases.h>

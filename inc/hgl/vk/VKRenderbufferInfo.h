@@ -1,6 +1,6 @@
 ﻿#pragma once
 #include<hgl/type/ValueArray.h>
-#include<hgl/vk/VKFormat.h>
+#include<hgl/vk/Format.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{

@@ -6,7 +6,7 @@
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/ecs/support/transform/TransformDataStorage.h>
-#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/CommandBuffer.h>
 #include <hgl/log/Log.h>
 #include <algorithm>
 #include <vector>

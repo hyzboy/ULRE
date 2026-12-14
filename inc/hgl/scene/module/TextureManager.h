@@ -17,7 +17,7 @@
 #include<hgl/scene/module/GpuUploadQueue.h>
 #include<hgl/vk/UploadLaneProvider.h>
 #include<hgl/vk/TextureRetireClock.h>
-#include<hgl/vk/VKDeviceAttribute.h>
+#include<hgl/vk/DeviceAttribute.h>
 #include<hgl/scene/module/TextureAssetTable.h>
 #include<hgl/type/ValueArray.h>
 #include <hgl/vk/VkFwd.h>

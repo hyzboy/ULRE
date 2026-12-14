@@ -8,8 +8,8 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/vk/VKTexture.h>
-#include <hgl/vk/buffer/DeviceBuffer.h>
-#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/vk/Queue.h>
 #include <hgl/vk/VKSemaphore.h>
 #include <hgl/vk/VKFence.h>
 #include<hgl/vk/VKFrameSubmission.h>

@@ -7,10 +7,10 @@
 #include<hgl/type/RectScope.h>
 #include<hgl/platform/Window.h>
 #include<hgl/vk/VK.h>
-#include<hgl/vk/buffer/BufferMemory.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/buffer/DeviceMemory.h>
+#include<hgl/vk/buffer/Buffer.h>
 #include<hgl/graph/contracts/ShaderBufferContract.h>   // ShaderBufferDesc：LogCreateBufferBegin 的参数类型
-#include<hgl/vk/VKDeviceAttribute.h>
+#include<hgl/vk/DeviceAttribute.h>
 #include<hgl/vk/VKDeviceClose.h>
 #include<hgl/sync/Atomic.h>
 #include<hgl/vk/VKSwapchain.h>

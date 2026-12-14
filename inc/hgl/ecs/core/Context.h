@@ -13,7 +13,7 @@
 #include<hgl/ecs/core/render/PhaseGraph.h>
 #include<hgl/ecs/core/render/RenderFrameCache.h>
 #include<hgl/ecs/core/render/TargetPassRequest.h>
-#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/Queue.h>
 #include<hgl/ecs/core/render/ScenePipelineMode.h>
 #include<hgl/ecs/support/storage/ComponentTypeTable.h>
 #include<hgl/ecs/support/storage/ComponentPool.h>

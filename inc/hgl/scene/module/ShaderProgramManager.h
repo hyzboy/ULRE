@@ -14,7 +14,7 @@
 #include<hgl/core/ResourceBorrow.h>
 #include<hgl/vk/ResourceRetirementRing.h>
 #include<hgl/vk/ResourceUseIndex.h>
-#include<hgl/vk/VKDeviceAttribute.h>
+#include<hgl/vk/DeviceAttribute.h>
 #include<hgl/type/UnorderedMap.h>
 #include <hgl/vk/VkFwd.h>
 

@@ -1,6 +1,6 @@
-﻿#include<hgl/vk/VKCommandBuffer.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VKDeviceAttribute.h>
+﻿#include<hgl/vk/CommandBuffer.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/DeviceAttribute.h>
 #include<hgl/vk/DeviceQueueCompletionOracle.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/VKSyncTrace.h>

@@ -2,14 +2,14 @@
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/DebugSnapshotQueue.h>
 #include<hgl/vk/DebugCaptureQueue.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VKCommandBuffer.h>
-#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/CommandBuffer.h>
+#include<hgl/vk/Queue.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKSubmissionToken.h>
 #include<hgl/vk/VKSyncTrace.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
-#include<hgl/vk/buffer/BufferMemory.h>
+#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/buffer/DeviceMemory.h>
 #include<hgl/type/Smart.h>
 #include<hgl/type/String.h>
 #include<hgl/type/UnorderedMap.h>

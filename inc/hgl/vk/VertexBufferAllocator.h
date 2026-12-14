@@ -2,7 +2,7 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
-#include<hgl/vk/buffer/BufferMemory.h>
+#include<hgl/vk/buffer/DeviceMemory.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/core/GenerationalSlotMap.h>
 #include<hgl/core/ResourceBorrow.h>

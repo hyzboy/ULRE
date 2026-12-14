@@ -4,7 +4,7 @@
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/VertexAttribDataAccess.h>
 #include<hgl/vk/buffer/BufferView.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 
 #include<type_traits>
 #include<hgl/vk/VkContractAliases.h>

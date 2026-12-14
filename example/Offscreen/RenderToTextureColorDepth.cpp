@@ -20,7 +20,7 @@
 #include<hgl/vk/DebugCaptureQueue.h>
 #endif
 #endif
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/type/Smart.h>
 #include<hgl/scene/asset/PrimitiveAsset.h>

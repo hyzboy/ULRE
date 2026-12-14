@@ -1,8 +1,8 @@
 #pragma once
 
 #include <hgl/platform/Window.h>
-#include <hgl/vk/VKInstance.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Instance.h>
+#include <hgl/vk/Device.h>
 #include <hgl/type/String.h>
 #include <hgl/math/Vector.h>
 #include <hgl/scene/module/SwapchainModule.h>

@@ -9,10 +9,10 @@
 #include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/vk/VertexBufferAllocator.h>
 #include<hgl/vk/ResourceRetirementRing.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/buffer/BufferOwner.h>
 #include<hgl/vk/buffer/BufferAccess.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/log/Log.h>

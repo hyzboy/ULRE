@@ -1,7 +1,7 @@
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKImageView.h>
-#include<hgl/vk/buffer/BufferMemory.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/buffer/DeviceMemory.h>
+#include<hgl/vk/Device.h>
 #include<hgl/log/Log.h>
 #include<cstdint>
 #include<hgl/vk/VkContractAliases.h>

@@ -1,6 +1,6 @@
 #include <hgl/ecs/support/render/WorldRenderEnvironment.h>
 #include <hgl/vk/VKRenderTarget.h>
-#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/Queue.h>
 #include <hgl/scene/render/RenderContext.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/RenderTargetManager.h>

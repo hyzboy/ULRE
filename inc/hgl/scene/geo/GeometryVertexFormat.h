@@ -4,7 +4,7 @@
 
 #include <hgl/graph/contracts/VertexAttribDef.h>
 #include <hgl/scene/geo/AttributeCompatibility.h>
-#include <hgl/vk/VKFormat.h>
+#include <hgl/vk/Format.h>
 #include <hgl/vk/VKVertexInputFormat.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <initializer_list>

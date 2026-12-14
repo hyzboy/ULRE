@@ -1,12 +1,12 @@
-﻿#include<hgl/vk/VKCommandBuffer.h>
+﻿#include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/VKRenderPass.h>
 #include<hgl/vk/VKFramebuffer.h>
-#include<hgl/vk/VKDeviceAttribute.h>
-#include<hgl/vk/VKPhysicalDevice.h>
+#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/PhysicalDevice.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
-#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/Queue.h>
 #if ULRE_ENABLE_PROFILING
 #include<hgl/vk/VKQueryProfiler.h>
 #endif

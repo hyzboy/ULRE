@@ -1,9 +1,9 @@
 #include<hgl/scene/geo/VertexDataManager.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/VertexBufferAllocator.h>
-#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/Queue.h>
 
 
 

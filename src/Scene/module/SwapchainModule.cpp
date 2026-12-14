@@ -4,20 +4,20 @@
 #include<hgl/scene/module/RenderPassManager.h>
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/RenderTargetManager.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/VKSubmissionTracker.h>   // R3-D: RunRawQueueOp（未追踪队列操作统一入口）
 #include<hgl/vk/VKSwapchain.h>
-#include<hgl/vk/VKDeviceAttribute.h>
-#include<hgl/vk/VKPhysicalDevice.h>
-#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/DeviceAttribute.h>
+#include<hgl/vk/PhysicalDevice.h>
+#include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/VKRenderbufferInfo.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKTextureCreateInfo.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 #include<hgl/vk/VKSemaphore.h>
-#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/Queue.h>
 #include<hgl/vk/VKFence.h>
-#include<hgl/vk/VKSurface.h>
+#include<hgl/vk/Surface.h>
 #include<hgl/Macro.h>
 #include<hgl/type/String.h>
 #include<hgl/debug/DebugChannel.h>

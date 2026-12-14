@@ -22,7 +22,7 @@
  * ```
  */
 
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Device.h>
 #include <hgl/scene/core/AssetAdmissionGate.h>
 #include <hgl/core/ResourceDependencyGraph.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>

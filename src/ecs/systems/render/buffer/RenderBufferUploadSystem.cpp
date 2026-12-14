@@ -1,9 +1,9 @@
 #include<hgl/ecs/systems/render/buffer/RenderBufferUploadSystem.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/vk/VK.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VKCommandBuffer.h>
-#include<hgl/vk/buffer/IGPUBuffer.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/CommandBuffer.h>
+#include<hgl/vk/buffer/GPUBuffer.h>
 #include<hgl/debug/DebugChannel.h>
 #include<cstdio>
 

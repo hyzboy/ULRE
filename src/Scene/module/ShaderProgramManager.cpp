@@ -1,6 +1,6 @@
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/module/ComputePipelineRetirementClose.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/VKObjectNameBuilder.h>
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/vk/VKShaderModule.h>

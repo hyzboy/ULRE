@@ -1,6 +1,6 @@
 ﻿#include<hgl/vk/pipeline/VKPipeline.h>
 #include<hgl/vk/pipeline/VKPipelineResolver.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<cstdint>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VkContractAliases.h>

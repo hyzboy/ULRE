@@ -1,11 +1,11 @@
 #include<hgl/scene/module/TextureManager.h>
 #include<hgl/vk/VKImageCreateInfo.h>
 #include<hgl/vk/Texture/GenMipmaps.h>
-#include<hgl/vk/VKCommandBuffer.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/CommandBuffer.h>
+#include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/VKTexture.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VKFormat.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/Format.h>
 #include<hgl/log/Log.h>
 #include"CopyBufferToImage.h"
 

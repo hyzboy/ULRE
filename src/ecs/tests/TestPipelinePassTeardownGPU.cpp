@@ -12,9 +12,9 @@
 //   · 无可用 Vulkan 设备/窗口时按既有 GPU 用例约定跳过（退出码 0 + 明确日志）；
 //   · 真实窗口仅 64×64，用于创建设备与交换链，不进入帧循环。
 
-#include <hgl/vk/VKInstance.h>
-#include <hgl/vk/VKDeviceCreater.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Instance.h>
+#include <hgl/vk/DeviceCreator.h>
+#include <hgl/vk/Device.h>
 #include <hgl/vk/VKRenderPass.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/RenderPassManager.h>

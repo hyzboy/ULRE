@@ -1,8 +1,8 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <stdlib.h>
 #include <hgl/core/ResourceTelemetryLedger.h>
-#include <hgl/vk/VKDevice.h>
-#include <hgl/vk/VKPhysicalDevice.h>
+#include <hgl/vk/Device.h>
+#include <hgl/vk/PhysicalDevice.h>
 #include <hgl/scene/module/GraphModuleManager.h>
 #include <hgl/scene/module/RenderPassManager.h>
 #include <hgl/scene/module/TextureManager.h>
@@ -19,7 +19,7 @@
 #include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <hgl/vk/VKBindlessTextureManager.h>
 #include <hgl/vk/DeviceQueueCompletionOracle.h>
-#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/CommandBuffer.h>
 #include <hgl/asset/LoadedFileManager.h>
 #include <hgl/asset/AssetCPUTaskPool.h>
 #include <hgl/thread/ShutdownMode.h>

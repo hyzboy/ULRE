@@ -24,7 +24,7 @@
 #include <hgl/ecs/core/Context.h>
 #include <hgl/scene/module/GeometryManager.h>
 #include <hgl/scene/geo/VertexDataManager.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Device.h>
 #include <hgl/vk/VKSubmissionFaults.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

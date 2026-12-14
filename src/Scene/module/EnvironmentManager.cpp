@@ -3,7 +3,7 @@
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/mtl/ShaderBufferSources.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/StructView.h>
 #include<hgl/log/Log.h>
 

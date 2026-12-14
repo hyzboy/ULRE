@@ -16,7 +16,7 @@
 #include<hgl/scene/module/GpuUploadQueue.h>
 #include<hgl/scene/geo/LoadGeometry.h>
 #include<hgl/scene/geo/VKGeometry.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/buffer/Buffer.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/ValueArray.h>

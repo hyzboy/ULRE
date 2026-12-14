@@ -1,7 +1,7 @@
 ﻿#include<hgl/scene/font/TileFont.h>
 #include<hgl/log/Log.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VKFormat.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/Format.h>
 
 
 

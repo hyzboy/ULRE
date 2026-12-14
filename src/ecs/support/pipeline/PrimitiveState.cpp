@@ -8,7 +8,7 @@
 #include<hgl/scene/ssbo/ModelTemplateRows.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/buffer/Buffer.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 

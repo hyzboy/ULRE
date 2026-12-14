@@ -1,7 +1,7 @@
 ﻿#pragma once
 
 #include<hgl/common/RenderOptions.h>
-#include<hgl/vk/VKInstance.h>
+#include<hgl/vk/Instance.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKDeviceClose.h>   // R2-B：CloseVkObjects() 用 DeviceCloseReport
 #include<hgl/vk/ResourceUseIndex.h>

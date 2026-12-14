@@ -24,13 +24,13 @@
 
 #include <hgl/sync/Mutex.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/Queue.h>
 #include <hgl/vk/VKSubmissionToken.h>
 #include <hgl/vk/VKSubmissionTracker.h>
-#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/ResourceIdentity.h>
 #include <hgl/vk/ResourceUseIndex.h>
-#include <hgl/vk/buffer/DeviceBuffer.h>
+#include <hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk

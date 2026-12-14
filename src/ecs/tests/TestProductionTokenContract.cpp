@@ -743,7 +743,7 @@ int main(int, char **)
 
     if (!ReadSource(OS_TEXT("src/Vulkan/VKResourceUseSet.cpp"), use_set_src)
         || !ReadSource(OS_TEXT("inc/hgl/vk/VKResourceUseSet.h"), use_set_hdr)
-        || !ReadSource(OS_TEXT("inc/hgl/vk/VKCommandBuffer.h"), cb_hdr)
+        || !ReadSource(OS_TEXT("inc/hgl/vk/CommandBuffer.h"), cb_hdr)
         || !ReadSource(OS_TEXT("src/Vulkan/VKQueue.cpp"), queue_src)
         || !ReadSource(OS_TEXT("inc/hgl/vk/ResourceRetirementRing.h"), ring_hdr)
         || !ReadSource(OS_TEXT("inc/hgl/vk/DeferredRetirementQueue.h"), deferred_hdr)

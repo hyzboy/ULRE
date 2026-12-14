@@ -1,6 +1,6 @@
 ﻿#include<hgl/scene/module/GraphModule.h>
 #include<hgl/scene/core/GraphicsContext.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 
 #include<hgl/mtl/MtlIncludes.h>
 

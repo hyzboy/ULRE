@@ -17,12 +17,12 @@
 #include<hgl/vk/DebugSnapshotGPU.h>
 #include<hgl/vk/DebugSnapshotQueue.h>
 #include<hgl/vk/DebugCaptureQueue.h>
-#include<hgl/vk/VKInstance.h>
-#include<hgl/vk/VKDeviceCreater.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/Instance.h>
+#include<hgl/vk/DeviceCreator.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/Queue.h>
 #include<hgl/vk/VKSubmissionTracker.h>   // R3-D: RunRawQueueOp（未追踪队列操作统一入口）
-#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/CommandBuffer.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/platform/Window.h>
 #include<hgl/filesystem/FileSystem.h>

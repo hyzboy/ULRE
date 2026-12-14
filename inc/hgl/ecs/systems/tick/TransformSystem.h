@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/ecs/core/system/System.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/support/transform/TransformID.h>

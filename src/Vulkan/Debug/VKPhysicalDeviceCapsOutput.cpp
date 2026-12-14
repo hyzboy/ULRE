@@ -1,6 +1,6 @@
 ﻿#include<hgl/vk/VK.h>
 #include<hgl/vk/VKUUID.h>
-#include<hgl/vk/VKPhysicalDevice.h>
+#include<hgl/vk/PhysicalDevice.h>
 
 #include<iostream>
 #include<iomanip>

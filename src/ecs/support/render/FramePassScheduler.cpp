@@ -1,7 +1,7 @@
 #include<hgl/ecs/support/render/FramePassScheduler.h>
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/ecs/core/render/FixedSyncEdgeLedger.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/buffer/Buffer.h>
 #include<hgl/log/Log.h>
 #include<hgl/debug/DebugChannel.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE

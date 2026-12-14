@@ -8,7 +8,7 @@
 #pragma once
 #include<hgl/vk/VK.h>
 #include<hgl/common/RenderOptions.h>   // §1b ULRE_MAX_VISIBLE_ENTITIES / 帧槽常量（单源）
-#include<hgl/vk/buffer/BufferMemory.h>
+#include<hgl/vk/buffer/DeviceMemory.h>
 #include<hgl/vk/buffer/RingLayout.h>
 #include<hgl/ecs/core/render/RenderItem.h>
 #include<hgl/ecs/support/transform/TransformDataStorage.h>

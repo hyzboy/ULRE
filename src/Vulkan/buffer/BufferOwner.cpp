@@ -2,7 +2,7 @@
 #include<hgl/vk/buffer/StagedBuffer.h>   // complete type for ~StagedBuffer via IGPUBuffer*
 #include<hgl/vk/buffer/ReBarBuffer.h>    // complete type for ~ReBarBuffer via IGPUBuffer*
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include<hgl/vk/VKDevice.h>              // Device::FromDevice / UntrackObject
+#include<hgl/vk/Device.h>              // Device::FromDevice / UntrackObject
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{

@@ -5,7 +5,7 @@
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/String.h>
 #include<hgl/graph/contracts/ShaderStageDef.h>
-#include<hgl/vk/VKFormat.h>
+#include<hgl/vk/Format.h>
 #include<hgl/graph/contracts/PrimitiveType.h>
 #include<hgl/vk/VKStruct.h>
 #include<hgl/vk/VKRenderbufferInfo.h>

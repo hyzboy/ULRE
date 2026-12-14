@@ -1,5 +1,5 @@
-﻿#include<hgl/vk/VKPhysicalDevice.h>
-#include<hgl/vk/VKInstance.h>
+﻿#include<hgl/vk/PhysicalDevice.h>
+#include<hgl/vk/Instance.h>
 #include<hgl/log/Log.h>
 #include<hgl/mtl/contract/ShaderGenPhysicalDeviceProfileAdapter.h>
 #include"DebugOutProperties.h"

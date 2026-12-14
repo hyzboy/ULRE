@@ -4,7 +4,7 @@
 
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
-#include<hgl/vk/buffer/BufferMemory.h>
+#include<hgl/vk/buffer/DeviceMemory.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/scene/geo/GeometryVertexFormat.h>
 #include <vector>

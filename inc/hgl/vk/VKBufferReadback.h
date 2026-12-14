@@ -1,7 +1,7 @@
 #pragma once
 
 #include<hgl/vk/VK.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/buffer/Buffer.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/vk/VkContractAliases.h>

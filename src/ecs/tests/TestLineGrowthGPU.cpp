@@ -28,7 +28,7 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/RenderTargetManager.h>
 #include <hgl/scene/render/RenderTargetDesc.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Device.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/type/String.h>

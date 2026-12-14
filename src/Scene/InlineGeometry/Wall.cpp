@@ -1,6 +1,6 @@
 ﻿#include<hgl/scene/geo/Wall.h>
 #include<hgl/scene/geo/InlineGeometry.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/math/geometry/GeometryUtils.h>
 #include<hgl/math/VectorOperations.h>

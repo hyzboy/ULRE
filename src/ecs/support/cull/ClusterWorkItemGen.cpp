@@ -10,12 +10,12 @@
 #include <hgl/mtl/ShaderLibrarySource.h>
 #include <hgl/sync/Atomic.h>
 #include <hgl/type/Smart.h>
-#include <hgl/vk/VKDevice.h>
-#include <hgl/vk/VKPhysicalDevice.h>
-#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/Device.h>
+#include <hgl/vk/PhysicalDevice.h>
+#include <hgl/vk/Queue.h>
 #include <hgl/vk/VKSubmissionFaults.h>
-#include <hgl/vk/buffer/DeviceBuffer.h>
-#include <hgl/vk/buffer/IGPUBuffer.h>
+#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/vk/buffer/GPUBuffer.h>
 #include <hgl/vk/pipeline/VKComputePipeline.h>
 
 #include <cstring>

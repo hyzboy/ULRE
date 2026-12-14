@@ -6,8 +6,8 @@
 #include <hgl/ecs/systems/render/collect/RenderCollectSystem.h>
 #include <hgl/scene/asset/MaterialDataBlockAsset.h>
 #include <hgl/scene/ssbo/MaterialSSBOLayout.h>
-#include <hgl/vk/buffer/DeviceBuffer.h>
-#include <hgl/vk/buffer/IGPUBuffer.h>
+#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/vk/buffer/GPUBuffer.h>
 #include <hgl/vk/buffer/IndirectCommandBuffer.h>
 #include <hgl/vk/VKBufferReadback.h>
 #include <hgl/log/Log.h>

@@ -4,14 +4,14 @@
 #include<hgl/vk/VKRenderPass.h>
 #include<hgl/vk/VKFramebuffer.h>
 #include<hgl/vk/VKSwapchain.h>
-#include<hgl/vk/VKQueue.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/Queue.h>
+#include<hgl/vk/buffer/Buffer.h>
 #include<hgl/graph/contracts/EnvironmentProfile.h>   // EnvProfileID：后端无关契约
 #include<hgl/graph/contracts/ViewportInfo.h>
 #include<hgl/color/Color4f.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/pipeline/VKPipeline.h>
-#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/VKSyncTrace.h>   // SyncSubmitStatus：R3 队列提交结果的结构化状态
 #include<hgl/vk/VKSubmitResult.h> // SubmitResult：R3-B 结构化提交结果（含 token/reason/identity）
 #include<hgl/vk/VKSubmissionToken.h> // C4-A：不可变 queue-submit 凭据

@@ -28,8 +28,8 @@
 #include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/scene/ssbo/MaterialDataRows.h>
 #include <hgl/scene/render/shadow/CascadedShadowController.h>
-#include <hgl/vk/buffer/DeviceBuffer.h>
-#include <hgl/vk/buffer/IGPUBuffer.h>
+#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/vk/buffer/GPUBuffer.h>
 #include <hgl/vk/buffer/IndirectCommandBuffer.h>
 #include <hgl/vk/VKBufferReadback.h>
 #include <hgl/vk/VKRenderTargetSwapchain.h>

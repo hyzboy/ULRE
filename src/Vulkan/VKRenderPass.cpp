@@ -2,7 +2,7 @@
 #include<hgl/core/ResourceDomain.h>
 #include<hgl/core/ResourceTelemetryLedger.h>
 #include<hgl/core/ResourceRegistryTransaction.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<cstdint>
 #include<hgl/vk/pipeline/VKPipelineResolver.h>
 #include<hgl/vk/VKShaderProgram.h>

@@ -1,6 +1,6 @@
 ﻿#include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2：HGL_VK_DESCRIPTOR_POOL_FALLBACK）
 #include <hgl/vk/VKBindlessTextureManager.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Device.h>
 #include <hgl/vk/VKTexture.h>
 #include <hgl/vk/VKSampler.h>
 #include <hgl/log/Log.h>

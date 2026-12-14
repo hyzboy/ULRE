@@ -14,8 +14,8 @@
 #include<hgl/math/geometry/BoundingVolumes.h>
 #include<hgl/scene/geo/VKGeometryData.h>
 #include<hgl/scene/geo/GeometryCreater.h>
-#include<hgl/vk/VKDevice.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/buffer/Buffer.h>
 #include<hgl/io/MiniPack.h>
 #include<hgl/io/MemoryInputStream.h>
 #include<hgl/scene/module/GpuUploadQueue.h>

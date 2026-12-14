@@ -18,7 +18,7 @@
 #include <hgl/scene/font/FontSource.h>
 #include <hgl/scene/font/TextCharSSBO.h>
 #include <hgl/color/Color4ub.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Device.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/type/String.h>

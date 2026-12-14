@@ -25,9 +25,9 @@
  * 逐持有者接入归 `c20-staging-io` / `c33-render-target`。
  */
 
-#include <hgl/vk/VKInstance.h>
-#include <hgl/vk/VKDeviceCreater.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/Instance.h>
+#include <hgl/vk/DeviceCreator.h>
+#include <hgl/vk/Device.h>
 #include <hgl/vk/VKFence.h>
 #include <hgl/vk/VKSemaphore.h>
 #include <hgl/vk/SyncObjectLedger.h>

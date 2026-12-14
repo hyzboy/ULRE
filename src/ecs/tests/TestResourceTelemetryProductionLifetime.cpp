@@ -82,9 +82,9 @@
 #include <hgl/type/ObjectUtil.h>
 #include <hgl/type/Smart.h>
 #include <hgl/type/String.h>
-#include <hgl/vk/VKDevice.h>
-#include <hgl/vk/VKDeviceCreater.h>
-#include <hgl/vk/VKInstance.h>
+#include <hgl/vk/Device.h>
+#include <hgl/vk/DeviceCreator.h>
+#include <hgl/vk/Instance.h>
 #include <hgl/vk/VKSubmissionFaults.h>
 
 #include "TestVKValidationCount.h"

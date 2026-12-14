@@ -12,7 +12,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/utf.h>
 #include<hgl/vk/DeferredRetirementQueue.h>
-#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/Queue.h>
 
 
 

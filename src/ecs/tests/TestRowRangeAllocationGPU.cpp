@@ -20,10 +20,10 @@
 //
 // 运行：`TestRowRangeAllocationGPU`，退出码 0 = 全部通过；非零 = 首个失败阶段。
 
-#include <hgl/vk/VKInstance.h>
-#include <hgl/vk/VKDeviceCreater.h>
-#include <hgl/vk/VKDevice.h>
-#include <hgl/vk/VKPhysicalDevice.h>
+#include <hgl/vk/Instance.h>
+#include <hgl/vk/DeviceCreator.h>
+#include <hgl/vk/Device.h>
+#include <hgl/vk/PhysicalDevice.h>
 #include <hgl/vk/buffer/ActiveRowPool.h>
 #include <hgl/platform/Window.h>
 #include <hgl/utf.h>

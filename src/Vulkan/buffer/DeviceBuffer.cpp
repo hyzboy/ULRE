@@ -1,4 +1,4 @@
-﻿#include<hgl/vk/buffer/DeviceBuffer.h>
+﻿#include<hgl/vk/buffer/Buffer.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugCaptureQueue.h>
 #include<hgl/vk/VkContractAliases.h>

@@ -27,8 +27,8 @@
 #include <hgl/scene/module/ShaderProgramManager.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/core/GraphicsContext.h>
-#include <hgl/vk/VKCommandBuffer.h>
-#include <hgl/vk/VKDevice.h>
+#include <hgl/vk/CommandBuffer.h>
+#include <hgl/vk/Device.h>
 #include <hgl/vk/buffer/BufferPolicy.h>
 #include <hgl/vk/VKBufferReadback.h>
 #include <hgl/vk/VKBindlessTextureManager.h>

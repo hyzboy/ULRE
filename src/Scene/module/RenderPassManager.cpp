@@ -1,8 +1,8 @@
 ﻿#include<hgl/scene/module/RenderPassManager.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VKRenderPass.h>
-#include<hgl/vk/VKPhysicalDevice.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/PhysicalDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/vk/VKRenderbufferInfo.h>
 #include<hgl/vk/VKObjectNameBuilder.h>
 #include<cstdint>

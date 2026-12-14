@@ -19,22 +19,22 @@
 //
 // 运行：`TestBufferRetireGPU`（仓库根），退出码 0 = 全部通过；无设备环境时自行跳过。
 
-#include <hgl/vk/VKInstance.h>
+#include <hgl/vk/Instance.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include <hgl/vk/VKDeviceCreater.h>
-#include <hgl/vk/VKDevice.h>
-#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/DeviceCreator.h>
+#include <hgl/vk/Device.h>
+#include <hgl/vk/Queue.h>
 #include <hgl/vk/VKSubmitResult.h>
 #include <hgl/vk/VKSubmissionFaults.h>
 #include <hgl/vk/VKSubmissionTracker.h>
-#include <hgl/vk/VKCommandBuffer.h>
+#include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/VertexBufferAllocator.h>
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/vk/DeferredRetirementQueue.h>
 #include <hgl/vk/DeviceQueueCompletionOracle.h>
 #include <hgl/vk/buffer/IndexBuffer.h>
-#include <hgl/vk/buffer/DeviceBuffer.h>
-#include <hgl/vk/buffer/BufferMemory.h>
+#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/vk/buffer/DeviceMemory.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/scene/module/GpuUploadQueue.h>

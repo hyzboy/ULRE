@@ -1,5 +1,5 @@
 ﻿#include<hgl/vk/VKFramebuffer.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 #include<cstdint>
 #include<hgl/vk/VKImageView.h>
 #include<hgl/vk/VKRenderPass.h>

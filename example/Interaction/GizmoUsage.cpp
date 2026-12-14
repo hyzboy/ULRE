@@ -32,8 +32,8 @@
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/scene/ssbo/MaterialSSBOLayout.h>
-#include<hgl/vk/buffer/DeviceBuffer.h>
-#include<hgl/vk/buffer/IGPUBuffer.h>
+#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/buffer/GPUBuffer.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 #include<hgl/vk/VKTextureReadback.h>
 #include<hgl/log/Log.h>

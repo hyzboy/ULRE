@@ -1,6 +1,6 @@
 ﻿#include<hgl/vk/pipeline/VKPipelineResolver.h>
-#include<hgl/vk/VKPhysicalDevice.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/PhysicalDevice.h>
+#include<hgl/vk/Device.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/util/hash/FNV1a.h>
 #include<hgl/debug/DebugChannel.h>

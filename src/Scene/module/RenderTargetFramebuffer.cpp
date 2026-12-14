@@ -2,7 +2,7 @@
 #include<hgl/vk/VKRenderPass.h>
 #include<hgl/vk/VKImageView.h>
 #include<hgl/vk/VKFramebuffer.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 
 
 

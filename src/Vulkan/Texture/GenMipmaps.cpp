@@ -1,4 +1,4 @@
-﻿#include<hgl/vk/VKCommandBuffer.h>
+﻿#include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/Texture/GenMipmaps.h>
 
 namespace hgl::vk{

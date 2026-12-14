@@ -16,7 +16,7 @@
 #include <hgl/scene/module/EnvironmentManager.h>
 #include <hgl/scene/ubo/ShadowInfo.h>
 #include <hgl/vk/VKTextureReadback.h>
-#include <hgl/vk/VKFormat.h>
+#include <hgl/vk/Format.h>
 #include <hgl/scene/geo/InlineGeometry.h>
 #include <hgl/scene/geo/GeometryCreater.h>
 #include <hgl/scene/core/GraphicsContext.h>

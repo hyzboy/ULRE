@@ -2,7 +2,7 @@
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
-#include <hgl/vk/buffer/DeviceBuffer.h>
+#include <hgl/vk/buffer/Buffer.h>
 #include <hgl/log/Log.h>
 #include <hgl/type/Smart.h>
 

@@ -1,6 +1,6 @@
 ﻿#include<hgl/scene/module/TextureManager.h>
 #include<hgl/vk/VKImageCreateInfo.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/Device.h>
 
 
 

@@ -2,7 +2,7 @@
 
 #include<hgl/type/ValueArray.h>
 #include<hgl/type/UnorderedMap.h>
-#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/CommandBuffer.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/SyncPlan.h>

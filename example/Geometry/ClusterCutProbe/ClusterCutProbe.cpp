@@ -32,9 +32,9 @@
 #include <hgl/type/StdString.h>
 #include <hgl/type/String.h>
 #include <hgl/type/Smart.h>
-#include <hgl/vk/VKDevice.h>
-#include <hgl/vk/VKCommandBuffer.h>
-#include <hgl/vk/VKQueue.h>
+#include <hgl/vk/Device.h>
+#include <hgl/vk/CommandBuffer.h>
+#include <hgl/vk/Queue.h>
 #include <hgl/vk/VKSemaphore.h>
 
 #include "../../Shared/ExampleAppBase.h"

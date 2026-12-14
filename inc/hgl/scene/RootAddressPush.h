@@ -26,9 +26,9 @@
 
 #include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/log/Log.h>
-#include<hgl/vk/VKCommandBuffer.h>
-#include<hgl/vk/buffer/IGPUBuffer.h>
-#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/CommandBuffer.h>
+#include<hgl/vk/buffer/GPUBuffer.h>
+#include<hgl/vk/Device.h>
 #include<hgl/shader/contract/GpuCullContract.h>
 
 #include<hgl/vk/VkFwd.h>

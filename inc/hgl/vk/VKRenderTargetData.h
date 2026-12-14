@@ -2,7 +2,7 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKSemaphore.h>
-#include<hgl/vk/VKQueue.h>
+#include<hgl/vk/Queue.h>
 #include<hgl/vk/VKFrameSubmission.h>
 #include<hgl/vk/VKSubmitResult.h>
 #include<hgl/common/RenderOptions.h>
