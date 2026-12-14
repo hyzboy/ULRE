@@ -200,6 +200,10 @@
 #ifndef MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING
 #define MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING 1u
 #endif
+// Frame-private compact Cluster ID list instead of the leaf prefix
+#ifndef MESHLET_FLAG_CLUSTER_SELECTION
+#define MESHLET_FLAG_CLUSTER_SELECTION 2u
+#endif
 
 // ── GPU 侧句柄哨兵（CPU 的同名常量 = UINT32_MAX） ──
 // 真源：hgl::shader::contract::GpuHandleSentinel

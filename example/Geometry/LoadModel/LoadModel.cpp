@@ -37,6 +37,8 @@
 //   LS_SYNC=1        走同步装载通路（默认异步流送）
 //   LS_TRACE=1       每 20 帧打印场景句柄的装配计数（确认流送收敛，不卡在 Assembling）
 //   LS_MESHLET_TRACE=1  输出已注册 Meshlet 全局池行，供转换链路核验
+//   LS_LOD_TRACE=1  Synchronize sampled frames and report production Cluster selection.
+//   LS_LOD_PARITY=1 Compare production selected IDs with the independent CPU camera cut.
 
 // ECS headers
 #include<hgl/ecs/core/Context.h>
@@ -721,6 +723,44 @@ public:
 
     void OnTick(double delta_time) override
     {
+        if ((getenv("LS_LOD_TRACE") || getenv("LS_LOD_PARITY")) && GetCurrentFrame() >= 20
+            && (GetCurrentFrame() % 20) == 0)
+        {
+            auto cull = ecs_context->GetSystem<GPUCullSystem>();
+            if (!cull || !cull->SyncForParityReadback())
+            {
+                GLogError(u8"[LSLOD] Production selection diagnostics unavailable");
+                RequestExit(1);
+                return;
+            }
+            const uint32_t phase_count = cull->GetHZBMode() == HZBMode::TwoPhase ? 2u : 1u;
+            for (uint32_t phase = 0; phase < phase_count; ++phase)
+            {
+                const bool late = phase != 0;
+                ClusterLodStats stats;
+                if (!cull->ReadClusterLodStats(
+                        ecs_context->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL, late, stats))
+                {
+                    GLogError(u8"[LSLOD] Production selection diagnostics unavailable: phase=%u", phase);
+                    RequestExit(1);
+                    return;
+                }
+                GLogInfo(u8"[LSLOD] frame=%u phase=%u candidates=%u clusters=%u/%u triangles=%u/%u words=%u overflow=%u invalid=%u capacity=%u/%u",
+                    GetCurrentFrame(), phase, stats.dispatch_x, stats.selected_clusters, stats.leaf_clusters,
+                    stats.selected_triangles, stats.leaf_triangles, stats.allocated_words,
+                    stats.overflow, stats.invalid, stats.item_capacity, stats.data_capacity);
+                uint32_t checked = 0;
+                if (stats.overflow || stats.invalid
+                    || (getenv("LS_LOD_PARITY") && !cull->ValidateClusterLodSelection(late, checked)))
+                {
+                    GLogError(u8"[LSLOD] Production selection parity failed: phase=%u", phase);
+                    RequestExit(1);
+                    return;
+                }
+                if (getenv("LS_LOD_PARITY"))
+                    GLogInfo(u8"[LSLOD] CPU parity PASS phase=%u items=%u", phase, checked);
+            }
+        }
         if (async_mode_ && !meshlet_trace_done_ && getenv("LS_MESHLET_TRACE")
             && (GetCurrentFrame() % 20) == 0)
         {

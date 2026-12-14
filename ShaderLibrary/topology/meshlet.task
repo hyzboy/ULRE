@@ -13,6 +13,7 @@
 #include "module/descriptor/ssbo/meshlet_bounds_row.glsl"
 #include "module/descriptor/ssbo/cluster_geometry_base_row.glsl"
 #include "module/descriptor/ssbo/meshlet_work_item.glsl"
+#include "module/cluster/cluster_lod_selection.glsl"
 #include "module/meshlet/meshlet_task_payload.glsl"
 #include "module/cull/hzb_cull.glsl"
 #include "module/cull/cull_diagnostic_record.glsl"
@@ -38,6 +39,7 @@ void main()
     uint64_t work_item_count_address = 0ul;
     uint64_t model_expansion_address = 0ul;
     uint64_t camera_info_address = 0ul;
+    uint64_t selection_address = 0ul;
     uint late_instance_sector_offset = 0u;
     const bool late_stream =
         (pc_root.draw_pass_flags & DRAW_PASS_FLAG_LATE_STREAM) != 0u;
@@ -57,6 +59,11 @@ void main()
         work_item_address = arena.late_meshlet_work_items_addr;
         work_item_count_address = arena.late_meshlet_work_item_count_addr;
         late_instance_sector_offset = arena.late_instance_sector_offset;
+    }
+    if (model_expansion_address != 0ul)
+    {
+        const ModelExpansionArenaData arena = ModelExpansionArenaRef(model_expansion_address).arena;
+        selection_address = late_stream ? arena.cluster_lod_late_addr : arena.cluster_lod_early_addr;
     }
 
     MeshletWorkItemData item =
@@ -90,7 +97,13 @@ void main()
         HZBSphereTestDetails(0u, uvec4(0u), 1.0, 0.0, 0u);
     if (visible)
     {
-        const uint descriptor_row = item.meshlet_first + meshlet_local;
+        uint cluster_id = meshlet_local;
+        if ((item.meshlet_flags & MESHLET_FLAG_CLUSTER_SELECTION) != 0u)
+        {
+            ClusterLodScratch selection = ClusterLodScratch(selection_address);
+            cluster_id = selection.words[ClusterLodSelectedBase(selection, work_item_row) + meshlet_local];
+        }
+        const uint descriptor_row = item.meshlet_first + cluster_id;
         const ClusterGeometryBaseData geometry_base =
             ClusterGeometryBaseBufferRef(global_addresses.addr_cluster_geometry_base_pool).rows[item.geometry_id];
         MeshletDescriptorBufferRef descriptors =

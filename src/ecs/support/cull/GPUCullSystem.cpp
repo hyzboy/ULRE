@@ -20,6 +20,7 @@
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include <hgl/scene/ubo/ModelExpansionArena.h>
 #include <hgl/scene/ssbo/MeshletWorkItem.h>
+#include <hgl/scene/geo/ClusterReferenceCut.h>
 #include <hgl/type/MemoryUtil.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/mtl/MeshShaderLimits.h>
@@ -285,6 +286,8 @@ namespace hgl::ecs
         hzb_initialized_ = false;
         if (!part_history_buffer_.Shutdown())
             buffers_retired = false;
+        if (!cluster_lod_.Shutdown())
+            buffers_retired = false;
         history_visibility_buffer_.Invalidate();
         custom_data_out_addr_ = 0;
         custom_data_out_seeded_ = false;
@@ -401,6 +404,13 @@ namespace hgl::ecs
         if (!CreateOutputBuffers())
         {
             GLogError(u8"[GPUCullSystem] Failed to create output buffers");
+            cleanup_failed_initialization();
+            return false;
+        }
+
+        if (!cluster_lod_.Init(context_->Environment().GetGraphicsContext()))
+        {
+            GLogError(u8"[GPUCullSystem] Cluster LOD initialization failed");
             cleanup_failed_initialization();
             return false;
         }
@@ -1158,7 +1168,8 @@ namespace hgl::ecs
                 return false;
         }
 
-        return true;
+        return cluster_lod_.Declare(scheduler, batch_slot,
+                                    output_stream == CullOutputStream::MainLate);
     }
 
     bool GPUCullSystem::SetupScheduledHZBReduction(FramePassScheduler &scheduler,
@@ -2244,6 +2255,8 @@ namespace hgl::ecs
         arena.late_l2w_base_row = late_l2w_base;
         arena.shadow_l2w_base_row = shadow_l2w_base;
         arena.late_instance_sector_offset = kLateInstanceSectorOffset;
+        arena.cluster_lod_early_addr = cluster_lod_.Address(slot, false);
+        arena.cluster_lod_late_addr = cluster_lod_.Address(slot, true);
         if(late_meshlet_work_item_addr_)
         {
             arena.late_meshlet_work_items_addr =
@@ -2472,6 +2485,150 @@ namespace hgl::ecs
         // 契约（§9 M6）：记下"本帧已同步"，供 `MapCurrentBatchCounters` 校验
         // （台架的 Sync → Map 在同一采样帧内成套执行；跨帧复用即残影）。
         counters_sync_frame_ = context_ ? context_->Runner().GetFrameIndex() : 0u;
+        return true;
+    }
+
+    bool GPUCullSystem::ValidateClusterLodSelection(const bool late, uint32_t &checked)
+    {
+        checked = 0;
+        if (!context_ || !SyncForParityReadback())
+            return false;
+        const uint32_t slot = context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
+        ValueArray<uint32_t> selection;
+        ClusterLodStats header;
+        auto *graphics = context_->Environment().GetGraphicsContext();
+        auto *registry = graphics ? graphics->GetGlobalSSBOBufferRegistry() : nullptr;
+        auto *target = context_->Environment().GetRenderTarget();
+        auto *cameras = context_->RenderData().CameraRows();
+        const auto *camera = cameras
+            ? cameras->GetCameraRow(context_->GetActiveCameraRow() / HGL_FRAME_SLOT_TOTAL, slot)
+            : nullptr;
+        if (!registry || !target || !camera
+            || !cluster_lod_.ReadStats(slot, late, header) || header.overflow || header.invalid
+            || !cluster_lod_.ReadSelection(slot, late, selection))
+        {
+            GLogError(u8"[ClusterLOD] Parity snapshot unavailable or rejected");
+            return false;
+        }
+        vk::Buffer *items = late ? late_meshlet_work_item_buffer_ : meshlet_work_item_buffer_;
+        const VkDeviceSize item_base = VkDeviceSize(slot)
+            * (late ? kLateMeshletWorkItemCapacity : kMeshletWorkItemCapacity)
+            * sizeof(scene::ssbo::MeshletWorkItem);
+        const uint32_t item_capacity = header.item_capacity;
+        if (header.dispatch_x > item_capacity || item_capacity != ClusterLodSelection::kItemCapacity)
+            return false;
+        uint32_t total_selected = 0, total_triangles = 0;
+        for (uint32_t i = 0; i < header.dispatch_x; ++i)
+        {
+            const uint32_t row = selection[ClusterLodSelection::kHeaderWords + i];
+            scene::ssbo::MeshletWorkItem item;
+            if (row >= item_capacity
+                || !vk::ReadbackBuffer(items, item_base + VkDeviceSize(row) * sizeof(item),
+                                       sizeof(item), &item))
+                return false;
+            scene::ssbo::ClusterGeometryBaseRow geometry;
+            const auto *base = &geometry;
+            if (!vk::ReadbackBuffer(registry->GetBuffer(scene::GlobalSSBOType::ClusterGeometryBasePool),
+                    VkDeviceSize(item.geometry_id) * sizeof(geometry), sizeof(geometry), &geometry)
+                || item.meshlet_first != base->descriptor_first)
+            {
+                GLogError(u8"[ClusterLOD] Geometry mapping unavailable: row=%u geometry=%u", row, item.geometry_id);
+                return false;
+            }
+            uint32_t transform_row = 0;
+            math::Matrix4f transform;
+            if (!vk::ReadbackBuffer(l2w_out_buffer_, VkDeviceSize(item.instance_row) * sizeof(uint32_t),
+                                     sizeof(transform_row), &transform_row)
+                || !vk::ReadbackBuffer(l2w_data_buffer_, VkDeviceSize(transform_row) * sizeof(transform),
+                                        sizeof(transform), &transform))
+                return false;
+            scene::ClusterGeometryData clusters;
+            if (!clusters.metas.Resize(static_cast<int>(base->cluster_count))
+                || !clusters.descriptors.Resize(static_cast<int>(base->cluster_count))
+                || !clusters.groups.Resize(static_cast<int>(base->group_count)))
+                return false;
+            if (!vk::ReadbackBuffer(registry->GetBuffer(scene::GlobalSSBOType::ClusterMetaPool),
+                    VkDeviceSize(base->cluster_first) * sizeof(scene::ssbo::ClusterMetaRow),
+                    VkDeviceSize(base->cluster_count) * sizeof(scene::ssbo::ClusterMetaRow), clusters.metas.GetData())
+                || !vk::ReadbackBuffer(registry->GetBuffer(scene::GlobalSSBOType::ClusterDescriptorPool),
+                    VkDeviceSize(base->descriptor_first) * sizeof(scene::ssbo::MeshletDescriptorRow),
+                    VkDeviceSize(base->cluster_count) * sizeof(scene::ssbo::MeshletDescriptorRow),
+                    clusters.descriptors.GetData())
+                || !vk::ReadbackBuffer(registry->GetBuffer(scene::GlobalSSBOType::ClusterGroupPool),
+                    VkDeviceSize(base->group_first) * sizeof(scene::ssbo::ClusterGroupRow),
+                    VkDeviceSize(base->group_count) * sizeof(scene::ssbo::ClusterGroupRow), clusters.groups.GetData()))
+            {
+                GLogError(u8"[ClusterLOD] Geometry DAG snapshot failed: geometry=%u", item.geometry_id);
+                return false;
+            }
+            double matrix[16];
+            for (uint32_t col = 0; col < 4; ++col)
+                for (uint32_t component = 0; component < 4; ++component)
+                    matrix[col * 4 + component] = transform[col][component];
+            scene::ClusterCameraParams params;
+            for (uint32_t component = 0; component < 3; ++component)
+            {
+                params.eye[component] = camera->pos[component];
+                params.forward[component] = camera->view_line[component];
+            }
+            params.proj11 = camera->projection[1][1];
+            params.viewport_height = target->GetViewportInfo()->viewport_resolution.y;
+            params.near_plane = camera->znear;
+            params.ortho = camera->projection[3][3] != 0.0f;
+            params.pixel_threshold = cluster_lod_.PixelThreshold();
+            params.l2w = matrix;
+            scene::ssbo::ClusterWorkItem work;
+            work.instance_row = item.instance_row;
+            work.part_row = item.part_row;
+            work.cluster_count = base->cluster_count;
+            work.descriptor_first = base->descriptor_first;
+            ValueArray<scene::ssbo::ClusterSelectedRow> expected;
+            ValueArray<uint8_t> seen;
+            if (!expected.Resize(static_cast<int>(base->cluster_count))
+                || !seen.Resize(static_cast<int>(base->cluster_count)))
+                return false;
+            mem_fill(seen.GetData(), uint8_t(0), static_cast<size_t>(seen.GetCount()));
+            scene::ClusterCutStats stats;
+            const auto result = scene::BuildClusterCameraCut(clusters, params, work, base->cluster_count,
+                                                              expected.GetData(), stats);
+            if (!result.ok || !stats.valid || stats.selected_clusters != item.meshlet_count)
+            {
+                GLogError(u8"[ClusterLOD] CPU cut mismatch: row=%u cpu=%u gpu=%u error=%s",
+                          row, stats.selected_clusters, item.meshlet_count, result.error);
+                return false;
+            }
+            const uint32_t selected_base =
+                selection[ClusterLodSelection::kHeaderWords + item_capacity + row];
+            const uint32_t selection_words = static_cast<uint32_t>(selection.GetCount());
+            if (selected_base >= selection_words || item.meshlet_count > selection_words - selected_base)
+                return false;
+            for (uint32_t c = 0; c < item.meshlet_count; ++c)
+            {
+                const uint32_t id = selection[selected_base + c];
+                if (id >= base->cluster_count || seen[id])
+                {
+                    GLogError(u8"[ClusterLOD] Invalid or duplicate selected ID: row=%u cluster=%u", row, id);
+                    return false;
+                }
+                seen[id] = 1u;
+            }
+            for (uint32_t c = 0; c < stats.selected_clusters; ++c)
+                if (!seen[expected[c].cluster_index])
+                {
+                    GLogError(u8"[ClusterLOD] Selected ID mismatch: row=%u cluster=%u",
+                              row, expected[c].cluster_index);
+                    return false;
+                }
+            total_selected += stats.selected_clusters;
+            total_triangles += stats.selected_triangles;
+            ++checked;
+        }
+        if (total_selected != header.selected_clusters || total_triangles != header.selected_triangles)
+        {
+            GLogError(u8"[ClusterLOD] Selection statistics mismatch: clusters=%u/%u triangles=%u/%u",
+                      total_selected, header.selected_clusters, total_triangles, header.selected_triangles);
+            return false;
+        }
         return true;
     }
 
@@ -2787,6 +2944,10 @@ namespace hgl::ecs
             }
         }
 
+        const bool late_lod = output_stream == CullOutputStream::MainLate;
+        if (!cluster_lod_.Prepare(cmd, batch_slot, late_lod))
+            return false;
+
         // C03：登记管线本体 Read 用途，失败即放弃本次派发。
         if (!detail::RecordPipelineReadUse(cmd, compute_pipeline_handle_, "main-cull"))
             return false;
@@ -2798,6 +2959,26 @@ namespace hgl::ecs
             (entity_count + kWorkGroupSize - 1) / kWorkGroupSize;
         RecordCullDispatchUses(cmd);
         cmd->Dispatch(group_count, 1, 1);
+        ClusterLodPush lod{};
+        lod.world = world_addr;
+        lod.global = global_addr;
+        lod.scratch = cluster_lod_.Address(batch_slot, late_lod);
+        lod.work_items = late_lod
+            ? late_meshlet_work_item_addr_ + VkDeviceSize(batch_slot)
+                * kLateMeshletWorkItemCapacity * sizeof(scene::ssbo::MeshletWorkItem)
+            : meshlet_work_item_addr_ + VkDeviceSize(batch_slot)
+                * kMeshletWorkItemCapacity * sizeof(scene::ssbo::MeshletWorkItem);
+        lod.draw_commands = cmds_out_addr_;
+        lod.indirect = indirect_commands_addr_;
+        lod.batch_info = pc.batch_info_addr;
+        lod.l2w_indices = l2w_out_addr_;
+        lod.camera_row = pc.camera_row;
+        lod.batch_count = pc.batch_count;
+        lod.command_base = static_cast<uint32_t>(output_stream) * kBatchBlockStride;
+        lod.instance_offset = late_lod ? kLateInstanceSectorOffset : 0u;
+        lod.pixel_threshold = cluster_lod_.PixelThreshold();
+        if (!cluster_lod_.Record(cmd, lod))
+            return false;
         cmd->MemoryBarrier2(
             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
             VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,

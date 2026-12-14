@@ -15,12 +15,18 @@
 // 宏写死 pc_root.addr_l2w，而探针的 push block 叫 pc.addr_l2w（同一 ABI、不同地址来源）。
 #include "module/descriptor/l2w_ssbo.glsl"
 
+#ifndef HGL_CLUSTER_CAMERA_ONLY
 layout(push_constant) uniform ClusterCutPush
 {
     uint64_t addr_params;
 } pc_root;
 
 #define pc ClusterCutParamsBufferRef(pc_root.addr_params).rows[0]
+#endif
+
+#ifndef CLUSTER_DIAG_ADDRESS
+#define CLUSTER_DIAG_ADDRESS pc.addr_diag
+#endif
 
 // NF 表与诊断表都是裸 uint32 数组（不是 BufferGen 行类型，故不进 §4.2a 的冻结 ABI）
 layout(buffer_reference, scalar, buffer_reference_align=4) buffer ClusterNfRef
@@ -44,6 +50,7 @@ const uint kClusterPushModeL2W      = 1u << 1;       // mode_flags.bit1：W5 逐
 const float kViewErrorScaleDivisor  = 65536.0;       // 16.16 定点分母（2 的幂 ⇒ 除法逐位精确）
 
 // 本 work item 的 NF 段基址（NF 表按 work item 分行；两个核的 dispatch 轴不同，故显式传行号）
+#ifndef HGL_CLUSTER_CAMERA_ONLY
 uint ClusterNfBase(const uint wi_index)
 {
     return wi_index * pc.nf_stride;
@@ -75,6 +82,7 @@ bool ClusterWorkItemLive(const uint wi_index)
         return true;
     return wi_index < ClusterWiCountRef(pc.addr_wi_count).values[0];
 }
+#endif
 
 bool ClusterIsFinite(const vec3 v)
 {
@@ -112,7 +120,7 @@ bool ClusterNeedsFinerFromBall(const vec3 center_w, const float r_w, const float
         || isnan(nearest_depth) || isinf(nearest_depth) || isnan(near_limit) || isinf(near_limit)
         || !(abs(direction_length_sq - 1.0) <= 1e-4))
     {
-        atomicAdd(ClusterDiagRef(pc.addr_diag).values[2], 1u);
+        atomicAdd(ClusterDiagRef(CLUSTER_DIAG_ADDRESS).values[2], 1u);
         return true;
     }
 
@@ -122,7 +130,7 @@ bool ClusterNeedsFinerFromBall(const vec3 center_w, const float r_w, const float
     const float pixel = ortho ? e_w * px : e_w * px / nearest_depth;
     if (isnan(pixel) || isinf(pixel))
     {
-        atomicAdd(ClusterDiagRef(pc.addr_diag).values[2], 1u);
+        atomicAdd(ClusterDiagRef(CLUSTER_DIAG_ADDRESS).values[2], 1u);
         return true;
     }
 
@@ -139,7 +147,7 @@ bool ClusterGroupNeedsFiner(const ClusterGroupData group, const vec3 eye, const 
 
     if (!ClusterGroupBallValid(group))
     {
-        atomicAdd(ClusterDiagRef(pc.addr_diag).values[1], 1u);
+        atomicAdd(ClusterDiagRef(CLUSTER_DIAG_ADDRESS).values[1], 1u);
         return true;
     }
 
@@ -158,7 +166,7 @@ bool ClusterGroupNeedsFinerL2W(const ClusterGroupData group, const mat4 M, const
         || !ClusterIsFinite(M[2].xyz) || !ClusterIsFinite(M[3].xyz)
         || M[0].w != 0.0 || M[1].w != 0.0 || M[2].w != 0.0 || M[3].w != 1.0)
     {
-        atomicAdd(ClusterDiagRef(pc.addr_diag).values[2], 1u);
+        atomicAdd(ClusterDiagRef(CLUSTER_DIAG_ADDRESS).values[2], 1u);
         return true;
     }
 
@@ -167,7 +175,7 @@ bool ClusterGroupNeedsFinerL2W(const ClusterGroupData group, const mat4 M, const
     const float largest = max(max(largest_per_axis.x, largest_per_axis.y), largest_per_axis.z);
     if (!(largest > 0.0))
     {
-        atomicAdd(ClusterDiagRef(pc.addr_diag).values[2], 1u);
+        atomicAdd(ClusterDiagRef(CLUSTER_DIAG_ADDRESS).values[2], 1u);
         return true;
     }
     const mat3 N = mat3(A[0] / largest, A[1] / largest, A[2] / largest);
@@ -175,7 +183,7 @@ bool ClusterGroupNeedsFinerL2W(const ClusterGroupData group, const mat4 M, const
                   * 1.00000095367431640625;
     if (!(abs(determinant(N)) > 1e-7) || !(s > 0.0) || isnan(s) || isinf(s))
     {
-        atomicAdd(ClusterDiagRef(pc.addr_diag).values[2], 1u);
+        atomicAdd(ClusterDiagRef(CLUSTER_DIAG_ADDRESS).values[2], 1u);
         return true;
     }
 
@@ -184,7 +192,7 @@ bool ClusterGroupNeedsFinerL2W(const ClusterGroupData group, const mat4 M, const
 
     if (!ClusterGroupBallValid(group))
     {
-        atomicAdd(ClusterDiagRef(pc.addr_diag).values[1], 1u);
+        atomicAdd(ClusterDiagRef(CLUSTER_DIAG_ADDRESS).values[1], 1u);
         return true;
     }
 

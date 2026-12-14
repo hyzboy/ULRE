@@ -148,13 +148,15 @@ int main()
             && offsetof(RootAddresses,camera_row)==80u
             && offsetof(RootAddresses,draw_pass_flags)==84u,
                "RootAddresses must preserve its 88-byte push-constant layout")
-     || !Check(sizeof(ModelExpansionArena)==96u
+     || !Check(sizeof(ModelExpansionArena)==112u
             && alignof(ModelExpansionArena)==16u
-            && kModelExpansionHeaderBytes==96u
+            && kModelExpansionHeaderBytes==112u
             && offsetof(ModelExpansionArena,part_history_read_addr)==48u
             && offsetof(ModelExpansionArena,late_l2w_base_row)==80u
             && offsetof(ModelExpansionArena,late_instance_sector_offset)==88u
-            && offsetof(ModelExpansionArena,shadow_l2w_base_row)==92u,
+            && offsetof(ModelExpansionArena,shadow_l2w_base_row)==92u
+            && offsetof(ModelExpansionArena,cluster_lod_early_addr)==96u
+            && offsetof(ModelExpansionArena,cluster_lod_late_addr)==104u,
                "ModelExpansionArena extended fields must fit the aligned frame-slot header"))
         return 1;
 

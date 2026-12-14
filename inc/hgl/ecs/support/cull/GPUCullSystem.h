@@ -18,6 +18,7 @@
 #include <hgl/ecs/support/cull/CullDiagnosticContract.h>
 #include <hgl/ecs/support/cull/HistoryVisibilityBuffer.h>
 #include <hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h>
+#include <hgl/ecs/support/cull/ClusterLodSelection.h>
 #include <hgl/scene/ubo/ModelExpansionArena.h>
 #include <hgl/mtl/DebugViewMode.h>
 #include <hgl/type/ValueArray.h>
@@ -109,6 +110,12 @@ namespace hgl::ecs
 
         /// Record one main-view cull phase into the scheduler's active graphics command buffer.
         bool RecordInlineMainCull(vk::RenderCmdBuffer *cmd, CullPhaseMode phase_mode);
+        /// Diagnostic caller must first synchronize the submitted graphics frame.
+        bool ReadClusterLodStats(uint32_t frame_slot, bool late, ClusterLodStats &stats) const
+        {
+            return cluster_lod_.ReadStats(frame_slot, late, stats);
+        }
+        bool ValidateClusterLodSelection(bool late, uint32_t &checked_items);
         /// S3：注册一个 cull compute pass（带声明）。setup 只喂影子规划器，不改变实际 barrier。
         bool AddScheduledCull(FramePassScheduler &scheduler,
                               const char *pass_name,
@@ -653,6 +660,7 @@ namespace hgl::ecs
         HZBDiagnosticHistoryGate hzb_history_gate_;
         HistoryVisibilityBuffer history_visibility_buffer_;
         PartHistoryVisibilityBuffer part_history_buffer_;
+        ClusterLodSelection cluster_lod_;
         /// 逐实例自定义色输出的**一次性白充填**闩。缓冲建出来是零（Vulkan 保证），
         /// 而零 = 「加色乘子 0」= 纯黑。着色器侧 `ResolveInstanceCustomColor()`
         /// 的语义默认是 `vec4(1.0)`（无逐实例色 = 不做调制），但那只覆盖

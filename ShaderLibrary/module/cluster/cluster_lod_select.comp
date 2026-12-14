@@ -1,0 +1,165 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_buffer_reference : enable
+#extension GL_EXT_scalar_block_layout : enable
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+layout(local_size_x=64) in;
+
+#include "module/cluster/cluster_lod_push.glsl"
+#include "module/descriptor/ssbo/cluster_meta_row.glsl"
+#include "module/descriptor/ssbo/meshlet_descriptor_row.glsl"
+#define HGL_CLUSTER_CAMERA_ONLY
+#define CLUSTER_DIAG_ADDRESS (lod_pc.scratch + 12ul)
+#include "module/cluster/cluster_cut_common.glsl"
+
+shared uint nf_base;
+shared uint selected_base;
+shared uint selected_count;
+shared uint selected_triangles;
+shared uint leaf_triangles;
+shared uint changed;
+shared uint invalid_item;
+
+layout(buffer_reference, scalar, buffer_reference_align=4) readonly buffer ClusterLodL2WIndices
+{
+    uint rows[];
+};
+
+void main()
+{
+    ClusterLodScratch scratch = ClusterLodScratch(lod_pc.scratch);
+    const uint lane = gl_LocalInvocationIndex;
+    const uint work_row = ClusterLodListRow(scratch, gl_WorkGroupID.x);
+    MeshletWorkItemBufferRef items = MeshletWorkItemBufferRef(lod_pc.work_items);
+    const MeshletWorkItemData item = items.rows[work_row];
+    WorldAddressesRef world = WorldAddressesRef(lod_pc.world);
+    GlobalAddressesRef global = GlobalAddressesRef(lod_pc.global);
+    const ClusterGeometryBaseData geometry =
+        ClusterGeometryBaseBufferRef(global.addr_cluster_geometry_base_pool).rows[item.geometry_id];
+    const CameraInfoData cam =
+        CameraInfoBufferRef(world.addr_camera_info).cameras[lod_pc.camera_row];
+    const float px = abs(cam.projection[1][1])
+        * float(ViewportInfoRef(global.addr_viewport).viewport_resolution.y) * 0.5;
+    const bool ortho = cam.projection[3][3] != 0.0;
+    const uint transform_row =
+        ClusterLodL2WIndices(lod_pc.l2w_indices).rows[item.instance_row];
+    const mat4 transform = LocalToWorldDataRef(world.addr_l2w).mats[transform_row];
+    ClusterMetaBufferRef metas = ClusterMetaBufferRef(global.addr_cluster_meta_pool);
+    ClusterGroupBufferRef groups = ClusterGroupBufferRef(global.addr_cluster_group_pool);
+    MeshletDescriptorBufferRef descriptors =
+        MeshletDescriptorBufferRef(global.addr_cluster_descriptor_pool);
+
+    if (lane == 0u)
+    {
+        selected_count = 0u;
+        selected_triangles = 0u;
+        leaf_triangles = 0u;
+        invalid_item = 0u;
+        const uint needed = geometry.group_count + geometry.cluster_count;
+        const uint offset = atomicAdd(scratch.words[3], needed);
+        if (needed < geometry.group_count || offset > scratch.words[12]
+            || needed > scratch.words[12] - offset)
+        {
+            atomicAdd(scratch.words[4], 1u);
+            invalid_item = 1u;
+        }
+        nf_base = CLUSTER_LOD_HEADER_WORDS + 2u * scratch.words[11] + offset;
+        selected_base = nf_base + geometry.group_count;
+        scratch.words[CLUSTER_LOD_HEADER_WORDS + scratch.words[11] + work_row] = selected_base;
+        if (!(px > 0.0) || isnan(px) || isinf(px)
+            || !(cam.znear > 0.0) || geometry.group_count == 0u)
+        {
+            atomicAdd(scratch.words[5], 1u);
+            invalid_item = 1u;
+        }
+    }
+    barrier();
+    if (invalid_item != 0u)
+    {
+        if (lane == 0u)
+            items.rows[work_row].meshlet_count = 0u;
+        return;
+    }
+
+    for (uint group = lane; group < geometry.group_count; group += 64u)
+    {
+        const bool finer = ClusterGroupNeedsFinerL2W(
+            groups.rows[geometry.group_first + group], transform,
+            cam.pos, cam.view_line, px, cam.znear, lod_pc.pixel_threshold, ortho);
+        scratch.words[nf_base + group] = finer ? 1u : 0u;
+    }
+    memoryBarrierBuffer();
+    barrier();
+
+    // Same least fixed point as the reference closure, parallel within one instance.
+    for (uint pass = 0u; pass < geometry.group_count; ++pass)
+    {
+        if (lane == 0u)
+            changed = 0u;
+        barrier();
+        for (uint cluster = lane; cluster < geometry.cluster_count; cluster += 64u)
+        {
+            const ClusterMetaData meta = metas.rows[geometry.cluster_first + cluster];
+            if (meta.owner_group >= geometry.group_count
+                || (meta.refined_group != kClusterGroupNone
+                    && meta.refined_group >= geometry.group_count))
+            {
+                atomicAdd(scratch.words[5], 1u);
+                atomicOr(invalid_item, 1u);
+                continue;
+            }
+            if (meta.refined_group != kClusterGroupNone
+                && atomicAdd(scratch.words[nf_base + meta.refined_group], 0u) != 0u
+                && atomicOr(scratch.words[nf_base + meta.owner_group], 1u) == 0u)
+            {
+                atomicOr(changed, 1u);
+                atomicAdd(scratch.words[6], 1u);
+            }
+        }
+        memoryBarrierBuffer();
+        barrier();
+        if (changed == 0u)
+            break;
+        if (pass + 1u == geometry.group_count && lane == 0u)
+        {
+            atomicAdd(scratch.words[5], 1u);
+            invalid_item = 1u;
+        }
+        barrier();
+    }
+
+    uint lane_selected_triangles = 0u;
+    uint lane_leaf_triangles = 0u;
+    for (uint cluster = lane; cluster < geometry.cluster_count; cluster += 64u)
+    {
+        if (invalid_item != 0u)
+            break;
+        const ClusterMetaData meta = metas.rows[geometry.cluster_first + cluster];
+        const uint triangle_count =
+            (descriptors.rows[geometry.descriptor_first + cluster].packed_counts >> 8u) & 255u;
+        if (cluster < geometry.leaf_count)
+            lane_leaf_triangles += triangle_count;
+        const bool owner_finer = scratch.words[nf_base + meta.owner_group] != 0u;
+        const bool refined_finer = meta.refined_group != kClusterGroupNone
+            && scratch.words[nf_base + meta.refined_group] != 0u;
+        if (owner_finer && !refined_finer)
+        {
+            const uint slot = atomicAdd(selected_count, 1u);
+            scratch.words[selected_base + slot] = cluster;
+            lane_selected_triangles += triangle_count;
+        }
+    }
+    atomicAdd(selected_triangles, lane_selected_triangles);
+    atomicAdd(leaf_triangles, lane_leaf_triangles);
+    memoryBarrierBuffer();
+    barrier();
+    if (lane == 0u)
+    {
+        items.rows[work_row].meshlet_count = invalid_item == 0u ? selected_count : 0u;
+        atomicAdd(scratch.words[7], selected_count);
+        atomicAdd(scratch.words[9], geometry.leaf_count);
+        atomicAdd(scratch.words[8], selected_triangles);
+        atomicAdd(scratch.words[10], leaf_triangles);
+    }
+}

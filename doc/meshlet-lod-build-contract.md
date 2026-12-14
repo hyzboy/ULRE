@@ -529,7 +529,11 @@ WorkItem 一律由 `BuildClusterWorkItem` 依 `Geometry::GetCluster*Offset()`（
 | `MeshletGeometryData::clusters`（`ClusterGeometryData`） | 完整 DAG（`metas`、`descriptors`、`bounds`、`groups`、`members`、合成的 `leaf_ids[k].cluster_index=k`、`max_depth`）；`UploadClusterTables` 直接整段上传 |
 
 * `ModelPartRow.meshlet_count` / `Geometry::GetMeshletCount()` 仍是叶 cluster 数；`GetMeshletOffset()` 已指 `ClusterDescriptorPool` 偏移（叶恒从 0 开始）。
-* **当前主渲染尚未动态选级**：`ModelTemplateBuilder` 将上述叶范围写入部件，`entity_gpu_cull.glsl` 原样发射连续 Meshlet 工作项，`meshlet.task` / `meshlet_64.mesh` 按该范围寻址。现有 `ClusterWorkItemGen` 与 NF → closure → cut 核的探针对拍不等于生产绘制已接入；生产路径未消费 `ClusterSelectedRow`，所以相机拉远仍绘制叶层。后续须同时接通选级派发、同步/容量管理和选中行的绘制消费，不能只调误差阈值或把叶数量改成全部 cluster 数。
+* **主渲染动态选级**：`entity_gpu_cull.glsl` 按实际 `instance_row` 发射稀疏 Meshlet 工作项，并仅将具有粗层的实例追加到紧密候选表。`ClusterLodSelection` 在同一个 graphics command buffer 中接续 NF → 单调闭包 → 稳定 Cluster ID 压紧，再更新每桶的 Task X 组数；Y 实例数、桶归属与实例行基址保持不变。生产路径不调用自提交/等待的探针，也不将所有 LOD 层直接叠画。
+* `MeshletWorkItem.meshlet_first` 始终为该几何的 descriptor 基址；`meshlet_flags.ClusterSelection` 置位时，`meshlet_count` 是选中数，Task/Mesh 将 ordinal 经实例的紧密 ID 表映射到 `descriptor_first + cluster_id`。payload 仍传 ordinal；bounds、descriptor、meta 和 DGF 块仍按稳定 Cluster ID 对齐。
+* 像素误差预算为 1，复用 `cluster_cut_common.glsl::ClusterGroupNeedsFinerL2W` 的仿射变换、近裁剪守卫和闭包判据。每世界的 Early/Late scratch 各按 8 帧槽隔离；每相位每槽 40,960 个候选、1,048,576 个数据 word，合计约 69 MiB scratch。只清 64B header，不逐帧清空整个数据竞技场。候选表不得用稀疏工作项的 count 当作线性行上限。
+* 容量溢出、非法数据或闭包未收敛时，该相位全部 Meshlet 桶的 X 组数清零，不绘制半份 cut；64B 统计异步复制到 host-visible 帧槽，在该槽完成后复用前显式报错。生产录制不提交独立队列、不增加 CPU fence 等待。阴影、无粗层几何、CullIdentity 与剔除诊断记录保持原来的叶路径。
+* `LoadModel` 的 `LS_LOD_TRACE=1` 显式同步采样帧并输出生产统计；`LS_LOD_PARITY=1` 同时启用统计，额外读取实际 GPU 候选、L2W 与几何池，使用独立 CPU `BuildClusterCameraCut` 审计覆盖和逐 ID 集合相等。TwoPhase 模式分别采样 Early/Late；候选数为零的相位不算非空选级验收。两者均非生产热路径；仅退出码正常或场景 Ready 不算选级验收。
 * `VKGeometry` 上传 7 段后回收 `vertices`/`triangles` 与旧独立数组 CPU 副本，`clusters` 元数据仍可供 CPU 参考路径读取。
 * 加载器只接受当前 Geometry v5（Standard / DGF）；旧版本文件拒绝并需用新版 GLTFConvert 重新转换。
 * 同步与异步路径共享同一快速安全门；全量对拍/排序只作为显式诊断或离线门禁。

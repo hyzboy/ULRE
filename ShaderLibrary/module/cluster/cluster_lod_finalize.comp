@@ -1,0 +1,42 @@
+#version 460
+#extension GL_GOOGLE_include_directive : enable
+#extension GL_EXT_buffer_reference : enable
+#extension GL_EXT_scalar_block_layout : enable
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+layout(local_size_x=64) in;
+#include "contract/engine_constants.glsl"
+#include "module/cluster/cluster_lod_push.glsl"
+
+layout(buffer_reference, scalar, buffer_reference_align=4) buffer ClusterLodCommands
+{
+    uint words[];
+};
+layout(buffer_reference, scalar, buffer_reference_align=4) readonly buffer ClusterLodDraws
+{
+    uvec2 rows[];
+};
+
+void main()
+{
+    const uint bucket = gl_GlobalInvocationID.x;
+    if (bucket >= lod_pc.batch_count)
+        return;
+    // BatchLayoutStaging::Row is six u32 words; dispatch_mode is word four.
+    if (ClusterLodCommands(lod_pc.batch_info).words[bucket * 6u + 4u] != BATCH_DISPATCH_MESHLET)
+        return;
+    ClusterLodCommands commands = ClusterLodCommands(lod_pc.indirect);
+    const uint command = lod_pc.command_base + bucket;
+    const uint instances = commands.words[command * 3u + 1u];
+    const uvec2 draw = ClusterLodDraws(lod_pc.draw_commands).rows[command];
+    MeshletWorkItemBufferRef items = MeshletWorkItemBufferRef(lod_pc.work_items);
+    uint max_count = 0u;
+    for (uint i = 0u; i < instances; ++i)
+    {
+        const uint row = draw.y + i - lod_pc.instance_offset;
+        max_count = max(max_count, items.rows[row].meshlet_count);
+    }
+    commands.words[command * 3u] =
+        ClusterLodFailed(ClusterLodScratch(lod_pc.scratch))
+            ? 0u : (max_count + MESHLET_TASK_MAX_SURVIVORS - 1u) / MESHLET_TASK_MAX_SURVIVORS;
+}

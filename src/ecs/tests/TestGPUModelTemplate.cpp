@@ -299,8 +299,8 @@ namespace
         ok = ok && (part.shading_group == 0u);
         ok = ok && (part.meshlet_offset == 0u && part.meshlet_count == 0u);
 
-        // 展开竞技场：96 B 头部已满足 16B 对齐，后续表体从该偏移开始。
-        ok = ok && (sizeof(ModelExpansionArena) == 96);
+        // Frame-private Early/Late Cluster selection addresses extend the aligned header.
+        ok = ok && (sizeof(ModelExpansionArena) == 112);
         ok = ok && (alignof(ModelExpansionArena) == 16);
         ok = ok && (kModelExpansionHeaderBytes >= sizeof(ModelExpansionArena));
         ok = ok && ((kModelExpansionHeaderBytes % 16u) == 0u);
@@ -740,8 +740,8 @@ namespace
               "ModelTemplateRowData 镜像字段总宽必须 == 128B 且含 template_generation（rh5-cull-history R1）" },
             { &part_src,  "ModelPartRowData",        uint32_t(sizeof(ssbo::ModelPartRow)),    16u, 11u,
               "ModelPartRowData 镜像字段总宽必须 == 128B 且 meshlet_offset/count 取代尾部填充" },
-            { &arena_src, "ModelExpansionArenaData", uint32_t(sizeof(ModelExpansionArena)),   16u, 16u,
-              "ModelExpansionArenaData 镜像字段总宽必须 == 96B 且包含 Shadow 矩阵基址" },
+            { &arena_src, "ModelExpansionArenaData", uint32_t(sizeof(ModelExpansionArena)),   16u, 18u,
+              "ModelExpansionArenaData must be 112B with independent Early/Late LOD addresses" },
             { &meshlet_desc_src, "MeshletDescriptorData", uint32_t(sizeof(ssbo::MeshletDescriptorRow)), 16u, 4u,
               "MeshletDescriptorData 镜像必须与 16B C++ 行匹配" },
             { &meshlet_bounds_src, "MeshletBoundsData", uint32_t(sizeof(ssbo::MeshletBoundsRow)), 16u, 3u,

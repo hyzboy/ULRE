@@ -71,9 +71,13 @@ namespace hgl::scene
         uint32_t history_flags = 0;             ///< 历史表有效性与布局标志。
         uint32_t late_instance_sector_offset = 0; ///< MainLate 相对 Early/Shadow 实例行区的起点。
         uint32_t shadow_l2w_base_row = 0;       ///< Shadow 独立展开矩阵段起点。
+        uint64_t cluster_lod_early_addr = 0;   ///< Compact Cluster IDs, main early frame slot.
+        uint64_t cluster_lod_late_addr = 0;    ///< Independent main late selection.
     };
 
-    static_assert(sizeof(ModelExpansionArena) == 96, "ModelExpansionArena 必须恰为 96 字节");
+    static_assert(sizeof(ModelExpansionArena) == 112, "ModelExpansionArena must be 112 bytes");
+    static_assert(offsetof(ModelExpansionArena, cluster_lod_early_addr) == 96);
+    static_assert(offsetof(ModelExpansionArena, cluster_lod_late_addr) == 104);
     static_assert(offsetof(ModelExpansionArena, part_history_read_addr) == 48);
     static_assert(offsetof(ModelExpansionArena, part_history_write_addr) == 56);
     static_assert(offsetof(ModelExpansionArena, late_meshlet_work_items_addr) == 64);

@@ -265,6 +265,8 @@ table ModelExpansionArena
   history_flags: uint;
   late_instance_sector_offset: uint;
   shadow_l2w_base_row: uint;
+  cluster_lod_early_addr: ulong;
+  cluster_lod_late_addr: ulong;
 }
 
 // inc/hgl/scene/ssbo/InstanceCustomData.h → InstanceCustomData

@@ -850,6 +850,14 @@ namespace hgl::scene::generated
         {
             if (!detail::AsUnsigned(*v, out.shadow_l2w_base_row)) return false;
         }
+        if (const toml::value *v = detail::Find(table, "cluster_lod_early_addr"))
+        {
+            if (!detail::AsUnsigned(*v, out.cluster_lod_early_addr)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "cluster_lod_late_addr"))
+        {
+            if (!detail::AsUnsigned(*v, out.cluster_lod_late_addr)) return false;
+        }
         return true;
     }
 
@@ -1551,6 +1559,8 @@ namespace hgl::scene::generated
         t["history_flags"] = detail::FromInteger(in.history_flags);
         t["late_instance_sector_offset"] = detail::FromInteger(in.late_instance_sector_offset);
         t["shadow_l2w_base_row"] = detail::FromInteger(in.shadow_l2w_base_row);
+        t["cluster_lod_early_addr"] = detail::FromInteger(in.cluster_lod_early_addr);
+        t["cluster_lod_late_addr"] = detail::FromInteger(in.cluster_lod_late_addr);
         return toml::value(std::move(t));
     }
 

@@ -23,6 +23,7 @@ layout(triangles, max_vertices = 64, max_primitives = 124) out;
 #include "module/descriptor/ssbo/meshlet_triangle_row.glsl"
 #include "module/descriptor/ssbo/dgf_block_row.glsl"
 #include "module/descriptor/ssbo/meshlet_work_item.glsl"
+#include "module/cluster/cluster_lod_selection.glsl"
 #include "module/meshlet/meshlet_task_payload.glsl"
 #include "module/meshlet/decode_meshlet_standard.glsl"
 #include "module/meshlet/decode_meshlet_dgf.glsl"
@@ -41,6 +42,7 @@ void main()
 
     WorldAddressesRef world = WorldAddressesRef(pc_root.addr_world_addresses);
     uint64_t work_item_address = world.addr_meshlet_work_items;
+    uint64_t selection_address = 0ul;
     uint late_instance_sector_offset = 0u;
     const bool late_stream =
         (pc_root.draw_pass_flags & DRAW_PASS_FLAG_LATE_STREAM) != 0u;
@@ -50,6 +52,11 @@ void main()
             ModelExpansionArenaRef(world.addr_model_expansion).arena;
         work_item_address = arena.late_meshlet_work_items_addr;
         late_instance_sector_offset = arena.late_instance_sector_offset;
+    }
+    if (world.addr_model_expansion != 0ul)
+    {
+        const ModelExpansionArenaData arena = ModelExpansionArenaRef(world.addr_model_expansion).arena;
+        selection_address = late_stream ? arena.cluster_lod_late_addr : arena.cluster_lod_early_addr;
     }
 
     const uint work_item_row =
@@ -74,9 +81,13 @@ void main()
         valid = false;
     }
 
-    const uint descriptor_row = valid
-        ? item.meshlet_first + payload.survivor_meshlet_indices[survivor_index]
-        : 0u;
+    uint cluster_id = valid ? payload.survivor_meshlet_indices[survivor_index] : 0u;
+    if (valid && (item.meshlet_flags & MESHLET_FLAG_CLUSTER_SELECTION) != 0u)
+    {
+        ClusterLodScratch selection = ClusterLodScratch(selection_address);
+        cluster_id = selection.words[ClusterLodSelectedBase(selection, work_item_row) + cluster_id];
+    }
+    const uint descriptor_row = valid ? item.meshlet_first + cluster_id : 0u;
     MeshletDescriptorBufferRef descriptor_pool =
         MeshletDescriptorBufferRef(global_addresses.addr_cluster_descriptor_pool);
     MeshletDecodeResult meshlet;

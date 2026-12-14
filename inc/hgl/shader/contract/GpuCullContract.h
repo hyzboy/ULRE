@@ -141,6 +141,7 @@ namespace hgl::shader::contract
     enum class HGL_SHADER_ENUM MeshletWorkItemFlag : uint32_t
     {
         AllowBackfaceConeCulling = 1u,
+        ClusterSelection = 2u,
     };
 
     /// GPU 侧句柄哨兵（GLSL 宏 `INVALID_HANDLE`）。

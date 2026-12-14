@@ -39,6 +39,8 @@
 #include "module/descriptor/ubo/scene_ubo.glsl"
 #include "module/descriptor/ecs/entity_gpu.glsl"
 #include "module/descriptor/ssbo/meshlet_work_item.glsl"
+#include "module/descriptor/ssbo/cluster_geometry_base_row.glsl"
+#include "module/cluster/cluster_lod_selection.glsl"
 #include "module/cull/hzb_cull.glsl"
 
 // Push constants（per-dispatch，由引擎设置）
@@ -644,6 +646,36 @@ uint emit_bucket_instance(const uint blk,
                     binfo.dispatch_flags & MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING;
                 work_items.rows[work_item_row].entity_index = entity_index;
                 atomicAdd(work_item_counts.values[0],1u);
+                const ModelExpansionArenaData lod_arena = model_expansion_arena;
+                const uint64_t selection_address = output_stream == CULL_OUTPUT_STREAM_MAIN_LATE
+                    ? lod_arena.cluster_lod_late_addr : lod_arena.cluster_lod_early_addr;
+                const ClusterGeometryBaseData geometry =
+                    ClusterGeometryBaseBufferRef(global_addresses.addr_cluster_geometry_base_pool)
+                        .rows[geometry_id];
+                if (selection_address != 0ul && geometry.cluster_count > geometry.leaf_count
+                    && (lod_arena.flags & (MODEL_EXPANSION_FLAG_CULL_BYPASS
+                        | MODEL_EXPANSION_FLAG_DIAGNOSTIC_RECORDS)) == 0u)
+                {
+                    ClusterLodScratch selection = ClusterLodScratch(selection_address);
+                    if (work_item_row >= selection.words[11])
+                    {
+                        atomicAdd(selection.words[4], 1u);
+                    }
+                    else
+                    {
+                        const uint candidate = atomicAdd(selection.words[0], 1u);
+                        if (candidate >= selection.words[11])
+                        {
+                            atomicMin(selection.words[0], selection.words[11]);
+                            atomicAdd(selection.words[4], 1u);
+                        }
+                        else
+                        {
+                            selection.words[CLUSTER_LOD_HEADER_WORDS + candidate] = work_item_row;
+                            work_items.rows[work_item_row].meshlet_flags |= MESHLET_FLAG_CLUSTER_SELECTION;
+                        }
+                    }
+                }
             }
         }
     }
