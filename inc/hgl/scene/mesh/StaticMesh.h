@@ -6,6 +6,7 @@
 #include <hgl/type/OrderedSet.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/scene/mesh/Primitive.h>
+#include <hgl/scene/mesh/StaticMeshModelMeta.h>
 #include <string>
 #include <vector>
 #include <cstdint>
@@ -67,6 +68,8 @@ class StaticMesh
     std::vector<StaticMeshNode> nodes_;
     std::vector<int32_t>        rootNodes_;                                                                       ///< nodes_ 中根节点的下标
 
+    ModelMeta                   model_meta_;                                                                   ///< `.model` 描述合集（空接口默认空）
+
 public:
 
     StaticMesh();
@@ -111,6 +114,10 @@ public: // 场景树
     bool                                    HasSceneTree    ()const{ return !nodes_.empty(); }
     const std::vector<StaticMeshNode> &     GetNodes        ()const{ return nodes_; }
     const std::vector<int32_t> &            GetRootNodes    ()const{ return rootNodes_; }
+
+public: // 描述合集（只读空接口；未装载/不支持时返回空）
+
+    const ModelMeta &                       GetModelMeta    ()const{ return model_meta_; }
 
 };//class StaticMesh
 }//namespace hgl::scene

@@ -42,6 +42,7 @@
 #include <hgl/CoreType.h>
 #include <hgl/scene/asset/ModelLoadPlan.h>
 #include <hgl/scene/mesh/LoadStaticMesh.h>
+#include <hgl/scene/mesh/StaticMeshModelMeta.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/core/GenerationalSlotMap.h>
@@ -85,6 +86,7 @@ namespace hgl::scene
         std::vector<PrimitiveAsset> assets;
         std::vector<StaticMeshNode> nodes;
         std::vector<int32>          root_nodes;
+        ModelMeta                   meta;               ///< `.model` 描述合集（未导出/不支持项为空）
 
         bool IsEmpty()const { return assets.empty(); }
 
@@ -93,11 +95,13 @@ namespace hgl::scene
             assets.clear();
             nodes.clear();
             root_nodes.clear();
+            meta.Clear();
         }
 
         int GetAssetCount()const { return static_cast<int>(assets.size()); }
         int GetNodeCount ()const { return static_cast<int>(nodes.size()); }
         int GetRootCount ()const { return static_cast<int>(root_nodes.size()); }
+        const ModelMeta &GetModelMeta()const { return meta; }
     };
 
     /**
@@ -207,6 +211,9 @@ namespace hgl::scene
         const ModelAssetContent &GetContent()const { return content; }
 
         ModelAssetContent &GetMutableContent() { return content; }
+
+        /// `.model` 描述合集只读视图（未导出/不支持项为空）
+        const ModelMeta &GetModelMeta()const { return content.GetModelMeta(); }
 
         uint64 GetAsyncRequestID()const { return async_request_id; }
         int    GetAsyncAttempt  ()const { return async_attempt; }

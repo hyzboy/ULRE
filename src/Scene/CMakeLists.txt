@@ -227,6 +227,8 @@ set(SG_MESH_FILES   ${SG_INCLUDE_PATH}/mesh/GeometryDataBuffer.h
                     ${SG_INCLUDE_PATH}/mesh/NTB.h
                     ${SG_INCLUDE_PATH}/mesh/Primitive.h
                     ${SG_INCLUDE_PATH}/mesh/StaticMesh.h
+                    ${SG_INCLUDE_PATH}/mesh/StaticMeshModelMeta.h
+                    ${SG_INCLUDE_PATH}/mesh/ModelPackFormat.h
                     ${SG_INCLUDE_PATH}/mesh/LoadStaticMesh.h
                     ${SG_INCLUDE_PATH}/mesh/ModelStreaming.h
                     mesh/Primitive.cpp
