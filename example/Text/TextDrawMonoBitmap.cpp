@@ -8,6 +8,7 @@
 #include<hgl/app/WorkManager.h>
 #include<hgl/type/Smart.h>
 #include "../Shared/ExampleBoundedRun.h"
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;

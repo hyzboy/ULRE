@@ -21,7 +21,7 @@
 #include <cstring>
 #include <cstdlib>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::ecs
 {

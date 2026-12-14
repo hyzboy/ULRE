@@ -7,7 +7,7 @@
 #include <hgl/time/Time.h>
 #include <hgl/utf.h>
 #include <cstring>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {

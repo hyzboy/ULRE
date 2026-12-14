@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 /**
  * RenderTargetDesc —— 渲染目标的声明式描述

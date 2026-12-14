@@ -21,7 +21,7 @@ namespace hgl
             struct
             {
                 Material *material;
-                Pipeline *pieline;
+                vk::Pipeline *pieline;
             }panel;
 
         public:
@@ -32,11 +32,11 @@ namespace hgl
             bool Init() override;
             void Clear() override;
 
-            ThemeForm *CreateForm(Form *,RenderTarget *,RenderCmdBuffer *) override;
+            ThemeForm *CreateForm(Form *,vk::RenderTarget *,vk::RenderCmdBuffer *) override;
 
         public:
 
-            void DrawPanel(RenderCmdBuffer *,const RectScope2f &);
+            void DrawPanel(vk::RenderCmdBuffer *,const RectScope2f &);
         };//class DefaultThemeEngine:public ThemeEngine
     }//namespace gui
 }//namespace hgl

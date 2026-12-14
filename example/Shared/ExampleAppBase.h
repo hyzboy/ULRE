@@ -6,6 +6,7 @@
 #include "FrameDigest.h"
 #include <cstdlib>
 #include <cstring>
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;
@@ -40,7 +41,7 @@ namespace ulre_example
      * 2. 帧计数（frame_seen）、定帧退出与性能耗时统计；
      * 3. 自动安装 SelfCheck 摘要比对钩子与 Raw RT Dump 落盘钩子。
      */
-    class ExampleAppBase : public hgl::WorkObject
+    class ExampleAppBase : public hgl::app::WorkObject
     {
     protected:
         ExampleConfig   example_config;

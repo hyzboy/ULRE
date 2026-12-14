@@ -7,7 +7,7 @@
 #include<hgl/vk/VKPhysicalDevice.h>
 #include<hgl/vk/VKQueue.h>
 #include<hgl/vk/VKSubmissionTracker.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {

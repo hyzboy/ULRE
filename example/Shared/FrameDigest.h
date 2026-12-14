@@ -35,6 +35,7 @@
 #include<cstdio>
 #include<cstdlib>
 #include<cstdint>
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;
@@ -210,7 +211,7 @@ namespace ulre_example
             if (!ComputeFrameDigest(rt, actual))
             {
                 printf("[%s] readback failed\n", tag);
-                hgl::RequestAppExit(2);
+                hgl::app::RequestAppExit(2);
                 return;
             }
 
@@ -248,7 +249,7 @@ namespace ulre_example
                     printf("[%s] PERFRAME %s：%u 帧，与首帧不同的帧数=%u（首帧 distinct=%u）\n",
                            tag, ok ? "PASS" : "FAIL", s_pf_frame, s_pf_diff, s_pf_first_distinct);
                     fflush(stdout);
-                    hgl::RequestAppExit(ok ? 0 : 1);
+                    hgl::app::RequestAppExit(ok ? 0 : 1);
                     return;
                 }
 
@@ -284,7 +285,7 @@ namespace ulre_example
                        tag, static_cast<unsigned long long>(actual.fnv1a64));
 
             fflush(stdout);
-            hgl::RequestAppExit(ok ? 0 : 1);
+            hgl::app::RequestAppExit(ok ? 0 : 1);
         });
     }
 
@@ -296,7 +297,7 @@ namespace ulre_example
         if (!rt)
         {
             GLogError(u8"[%sDUMP] no render target", prefix ? prefix : "");
-            hgl::RequestAppExit(2);
+            hgl::app::RequestAppExit(2);
             return;
         }
 
@@ -304,7 +305,7 @@ namespace ulre_example
         if (!srt)
         {
             GLogError(u8"[%sDUMP] not a swapchain RT", prefix ? prefix : "");
-            hgl::RequestAppExit(2);
+            hgl::app::RequestAppExit(2);
             return;
         }
 
@@ -318,7 +319,7 @@ namespace ulre_example
             if (!hgl::vk::ReadbackColorTarget(srt, pixels, 0, &info) || pixels.empty())
             {
                 GLogError(u8"[%sDUMP] readback failed", safe_prefix.c_str());
-                hgl::RequestAppExit(2);
+                hgl::app::RequestAppExit(2);
                 return;
             }
 
@@ -329,12 +330,12 @@ namespace ulre_example
             if (hgl::filesystem::SaveMemoryToFile(hgl::ToOSString(filename), pixels.GetData(), pixels.size()) != static_cast<hgl::int64>(pixels.size()))
             {
                 GLogError(u8"[%sDUMP] open %s failed", safe_prefix.c_str(), filename.c_str());
-                hgl::RequestAppExit(2);
+                hgl::app::RequestAppExit(2);
                 return;
             }
 
             GLogInfo(u8"[%sDUMP] wrote %s (%llu bytes)", safe_prefix.c_str(), filename.c_str(), static_cast<unsigned long long>(pixels.size()));
-            hgl::RequestAppExit(0);
+            hgl::app::RequestAppExit(0);
         });
     }
 
@@ -391,7 +392,7 @@ namespace ulre_example
             if (!srt)
             {
                 GLogError(u8"[%s] no swapchain RT", tag ? tag : "SELF");
-                hgl::RequestAppExit(2);
+                hgl::app::RequestAppExit(2);
                 return true;
             }
             InstallFrameDigestHook(srt, expected, tag);
@@ -412,7 +413,7 @@ namespace ulre_example
             if (!srt)
             {
                 GLogError(u8"[%s] no swapchain RT", tag ? tag : "SELF");
-                hgl::RequestAppExit(2);
+                hgl::app::RequestAppExit(2);
                 return true;
             }
             InstallFrameDigestHook(srt, expected, tag);

@@ -1,8 +1,8 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/scene/asset/MaterialDataReferenceSet.h>
 #include <hgl/type/ValueArray.h>

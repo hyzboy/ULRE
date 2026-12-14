@@ -5,7 +5,7 @@
 #include<hgl/vk/buffer/BufferMemory.h>
 #include<hgl/vk/buffer/IGPUBuffer.h>
 #include<vector>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 

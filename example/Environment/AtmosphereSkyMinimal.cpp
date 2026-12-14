@@ -15,6 +15,7 @@
 #include<hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 #include "../Shared/ExampleAppBase.h"
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;

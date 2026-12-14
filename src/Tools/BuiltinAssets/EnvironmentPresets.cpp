@@ -10,9 +10,9 @@ namespace hgl::scene::builtin
         constexpr const os_char *kEnvironmentSubDir = OS_TEXT("environment");
         constexpr const os_char *kEnvironmentExt = OS_TEXT(".env");
 
-        bool SaveEnvironment(PresetWriter &writer, const EnvironmentSpec &spec, const os_char *stem)
+        bool SaveEnvironment(PresetWriter &writer, const scene::EnvironmentSpec &spec, const os_char *stem)
         {
-            EnvironmentAsset asset(spec);
+            scene::EnvironmentAsset asset(spec);
             return writer.Save(asset, kEnvironmentSubDir, stem, kEnvironmentExt);
         }
 
@@ -45,17 +45,17 @@ namespace hgl::scene::builtin
         //    资产托管太阳的作者场景请自己补 `[sun]` 段（装载链路会自动同步主光源
         //    行 0，见 `EnvironmentSystem::SyncSunToMainLight`）。
         {
-            EnvironmentSpec spec;
+            scene::EnvironmentSpec spec;
             spec.schema = 2;
             spec.name = "Sky34";
             spec.description = "统一天空资产 sky_34：大气/立方体/八面体/Lambert 穹顶/SH9 五档技术并列，画质档在资产外选型";
 
             /* ── [ambient]：`SkyTechnique::Default` 时的档位（高配基准 = Cube IBL）── */
-            spec.ambient.mode = SkyMode::CubeMapIBL;
+            spec.ambient.mode = scene::SkyMode::CubeMapIBL;
 
             /* ── [base]：各技术共用的视觉身份 ──────────────────────────────── */
             {
-                EnvironmentBaseSpec b;
+                scene::EnvironmentBaseSpec b;
                 b.scale = 1.0f;
                 b.track_camera = true;
                 spec.base = b;
@@ -63,11 +63,11 @@ namespace hgl::scene::builtin
 
             /* ── [cubemap]：高配立方体贴图 IBL（HDR/LDR 由 ldr_mode=auto 判定）── */
             {
-                EnvironmentTechniqueSpec t;
+                scene::EnvironmentTechniqueSpec t;
                 t.recipe = "IBLEnvironment.Sky";
                 t.irradiance = OSString(kSky34CubeDir) + OS_TEXT("_irradiance");
                 t.prefilter = OSString(kSky34CubeDir) + OS_TEXT("_prefilter");
-                t.ldr_mode = SkyAmbientLDR::On;
+                t.ldr_mode = scene::SkyAmbientLDR::On;
                 t.ldr_exposure_base = 2.5f;
                 t.ldr_sun_scale = 1.0f;
                 t.ldr_min_ambient = 0.05f;
@@ -76,11 +76,11 @@ namespace hgl::scene::builtin
 
             /* ── [octahedral]：同一批数据换八面体打包（省六面接缝）─────────── */
             {
-                EnvironmentTechniqueSpec t;
+                scene::EnvironmentTechniqueSpec t;
                 t.recipe = "IBLEnvironmentSkyOct.Sky";
                 t.irradiance = OSString(kSky34OctDir) + OS_TEXT("_irradiance");
                 t.prefilter = OSString(kSky34OctDir) + OS_TEXT("_prefilter");
-                t.ldr_mode = SkyAmbientLDR::On;
+                t.ldr_mode = scene::SkyAmbientLDR::On;
                 t.ldr_exposure_base = 2.5f;
                 t.ldr_sun_scale = 1.0f;
                 t.ldr_min_ambient = 0.05f;
@@ -89,12 +89,12 @@ namespace hgl::scene::builtin
 
             /* ── [lambert_dome]：穹顶视觉 + 同批 Cube IBL 天光 ─────────────── */
             {
-                EnvironmentTechniqueSpec t;
+                scene::EnvironmentTechniqueSpec t;
                 t.recipe = "SkyLambertDome.Unlit";
                 t.scale = 100.0f;   // 穹顶半径（覆盖 [base] 的 1.0）
                 t.irradiance = OSString(kSky34CubeDir) + OS_TEXT("_irradiance");
                 t.prefilter = OSString(kSky34CubeDir) + OS_TEXT("_prefilter");
-                t.ldr_mode = SkyAmbientLDR::On;
+                t.ldr_mode = scene::SkyAmbientLDR::On;
                 t.ldr_exposure_base = 2.5f;
                 t.ldr_sun_scale = 1.0f;
                 t.ldr_min_ambient = 0.05f;
@@ -103,7 +103,7 @@ namespace hgl::scene::builtin
 
             /* ── [atmosphere]：解析大气（天空 + 天光同源，无烘焙图）────────── */
             {
-                EnvironmentTechniqueSpec t;
+                scene::EnvironmentTechniqueSpec t;
                 t.recipe = "AtmosphereSkyAmbient.Sky";
                 spec.atmosphere = t;
             }

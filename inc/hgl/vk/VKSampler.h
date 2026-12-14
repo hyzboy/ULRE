@@ -2,7 +2,7 @@
 #define HGL_GRAPH_VULKAN_SAMPLER_INCLUDE
 
 #include<hgl/vk/VK.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 namespace hgl::vk{
 class Device;
 

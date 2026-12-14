@@ -29,7 +29,7 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/log/Log.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 
 
@@ -42,12 +42,12 @@ namespace hgl::ecs
 
         struct WorldState
         {
-            RenderTargetManager *manager=nullptr;
+            scene::RenderTargetManager *manager=nullptr;
             vk::OffscreenRenderTarget *target=nullptr;
             uint64_t target_id=0;
             uint64_t recorded_frame=0;
             vk::IRenderTarget *recorded_main=nullptr;
-            DebugViewMode recorded_mode=DebugViewMode::Off;
+            mtl::DebugViewMode recorded_mode=mtl::DebugViewMode::Off;
             uint32_t recorded_batches=0;
             uint32_t recorded_entities=0;
             VkFormat color_format=VK_FORMAT_UNDEFINED;
@@ -65,12 +65,12 @@ namespace hgl::ecs
             return worlds;
         }
 
-        void SetStatus(ECSContext *world,DebugViewMode mode,uint64_t target_id,
+        void SetStatus(ECSContext *world,mtl::DebugViewMode mode,uint64_t target_id,
                        uint32_t batches,const char *error,uint32_t entities=0)
         {
-            if(mode==DebugViewMode::Off && error
-               && vk::DebugViewState::GetRequestedMode()==DebugViewMode::CullIdentity)
-                vk::DebugViewState::RequestMode(DebugViewMode::Off);
+            if(mode==mtl::DebugViewMode::Off && error
+               && vk::DebugViewState::GetRequestedMode()==mtl::DebugViewMode::CullIdentity)
+                vk::DebugViewState::RequestMode(mtl::DebugViewMode::Off);
             vk::DebugViewState::SetStatus(world,mode,target_id,batches,error,entities);
         }
 
@@ -98,31 +98,31 @@ namespace hgl::ecs
             vk::DebugViewState::ClearStatus(world,shutdown && Worlds().IsEmpty());
         }
 
-        bool CreateTarget(ECSContext *world,vk::IRenderTarget *main,DebugViewMode mode,
+        bool CreateTarget(ECSContext *world,vk::IRenderTarget *main,mtl::DebugViewMode mode,
                           WorldState &state,const char *&error)
         {
-            GraphicsContext *graphics=world->Environment().GetGraphicsContext();
-            RenderTargetManager *manager=graphics?graphics->GetRenderTargetManager():nullptr;
+            scene::GraphicsContext *graphics=world->Environment().GetGraphicsContext();
+            scene::RenderTargetManager *manager=graphics?graphics->GetRenderTargetManager():nullptr;
             if(!manager || !main->GetDepthTexture())
             {
                 error="target_creation_failed";
                 return false;
             }
 
-            const VkFormat color_format=mode==DebugViewMode::WorldPosition
+            const VkFormat color_format=mode==mtl::DebugViewMode::WorldPosition
                 ?VK_FORMAT_R32G32B32A32_SFLOAT
-                :mode==DebugViewMode::CullIdentity
+                :mode==mtl::DebugViewMode::CullIdentity
                     ?VK_FORMAT_R32G32B32A32_UINT
                     :VK_FORMAT_R8G8B8A8_UNORM;
-            if(mode==DebugViewMode::WorldPosition
-               || mode==DebugViewMode::CullIdentity)
+            if(mode==mtl::DebugViewMode::WorldPosition
+               || mode==mtl::DebugViewMode::CullIdentity)
             {
                 const vk::VulkanPhyDevice *physical=graphics->GetPhyDevice();
                 const VkFormatFeatureFlags required=VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT
                                                      |VK_FORMAT_FEATURE_TRANSFER_SRC_BIT;
                 if(!physical || !physical->OptimalSupport(color_format,required))
                 {
-                    error=mode==DebugViewMode::WorldPosition
+                    error=mode==mtl::DebugViewMode::WorldPosition
                         ?"position_format_unavailable":"identity_format_unavailable";
                     return false;
                 }
@@ -131,9 +131,9 @@ namespace hgl::ecs
             if(!info.AddColor(color_format)
                || !info.SetDepth(main->GetDepthTexture()->GetFormat()))
             {
-                error=mode==DebugViewMode::WorldPosition
+                error=mode==mtl::DebugViewMode::WorldPosition
                     ?"position_format_unavailable"
-                    :mode==DebugViewMode::CullIdentity
+                    :mode==mtl::DebugViewMode::CullIdentity
                         ?"identity_target_creation_failed":"target_creation_failed";
                 return false;
             }
@@ -144,9 +144,9 @@ namespace hgl::ecs
             vk::OffscreenRenderTarget *target=manager->CreateOffscreenRT(world,name,&info,1,false);
             if(!target)
             {
-                error=mode==DebugViewMode::WorldPosition
+                error=mode==mtl::DebugViewMode::WorldPosition
                     ?"position_target_creation_failed"
-                    :mode==DebugViewMode::CullIdentity
+                    :mode==mtl::DebugViewMode::CullIdentity
                         ?"identity_target_creation_failed":"target_creation_failed";
                 return false;
             }
@@ -186,7 +186,7 @@ namespace hgl::ecs
             PipelineHandle pipeline_handle;
         };
 
-        bool SameVertexFormat(const GeometryVertexFormat &a,const GeometryVertexFormat &b)
+        bool SameVertexFormat(const scene::GeometryVertexFormat &a,const scene::GeometryVertexFormat &b)
         {
             if(a.GetCount()!=b.GetCount()) return false;
             for(uint32_t i=0;i<a.GetCount();++i)
@@ -202,24 +202,24 @@ namespace hgl::ecs
 
         // 返回 nullptr=可绘制；否则为**具体**拒绝原因（D1/U11：把真实错误传到 Bridge，
         // 不再把所有失败压成一个 unsupported_scene_batch）。
-        const char *PrepareBatch(ECSContext *world,GraphicsContext *graphics,vk::RenderPass *pass,
-                          MaterialBatch *batch,DebugViewMode mode,PreparedBatch &prepared)
+        const char *PrepareBatch(ECSContext *world,scene::GraphicsContext *graphics,vk::RenderPass *pass,
+                          MaterialBatch *batch,mtl::DebugViewMode mode,PreparedBatch &prepared)
         {
             if(!batch->gpu_driven_override || !batch->icb_mesh_tasks || !batch->renderer
                || batch->pipeline_config.alpha_blend || batch->pipeline_config.overlay
                || !batch->pipeline_config.depth_test || !batch->pipeline_config.depth_write)
                 return "batch_not_gpu_driven_or_pipeline";
-            const MaterialRecipe *base=nullptr;
-            const GeometryVertexFormat *format=nullptr;
-            PrimitiveType primitive_type=PrimitiveType::Triangles;
-            ResolvedMaterialRenderState base_state{};
+            const mtl::MaterialRecipe *base=nullptr;
+            const scene::GeometryVertexFormat *format=nullptr;
+            graph::PrimitiveType primitive_type=graph::PrimitiveType::Triangles;
+            mtl::ResolvedMaterialRenderState base_state{};
             for(RenderItem *item:batch->items)
             {
                 const auto *primitive=dynamic_cast<const PrimitiveRenderItem *>(item);
                 const MaterialRuntimeRow *row=primitive?primitive->GetMaterialRuntimeRow():nullptr;
-                const GeometryVertexFormat *item_format=nullptr;
-                const VAB *color_vab=nullptr;
-                PrimitiveType item_type=PrimitiveType::Triangles;
+                const scene::GeometryVertexFormat *item_format=nullptr;
+                const vk::VAB *color_vab=nullptr;
+                graph::PrimitiveType item_type=graph::PrimitiveType::Triangles;
                 bool item_type_valid=false;
                 const auto *template_item=dynamic_cast<const ModelTemplateRenderItem *>(item);
                 // ModelTemplateRenderItem 派生自 PrimitiveRenderItem：GPU 驱动批的
@@ -230,7 +230,7 @@ namespace hgl::ecs
                 // asset_geometry 指向 Geometry 子对象，寿命沿用几何域延迟回收契约（与改造前一致）。
                 const auto asset_view=geometry?geometry->BorrowPrimitiveAsset()
                                               :GeometryData::PrimitiveAssetView{};
-                const PrimitiveAsset *asset=asset_view.Get();
+                const scene::PrimitiveAsset *asset=asset_view.Get();
                 const auto *asset_geometry=asset?asset->GetGeometry():nullptr;
                 if(template_item)
                 {
@@ -250,29 +250,29 @@ namespace hgl::ecs
                     // 载体组未登记顶点格式时（meshlet 实例化路径）回退实体几何资产。
                     if(!item_format) item_format=&asset_geometry->GetGeometryVertexFormat();
                     if(!item_type_valid) item_type=asset->GetPrimitiveType();
-                    color_vab=asset_geometry->GetVAB(VertexSemantic::Color);
+                    color_vab=asset_geometry->GetVAB(graph::VertexSemantic::Color);
                 }
                 if(!row) return "item_missing_material_runtime_row";
                 if(!item_format) return "item_missing_geometry_format";
-                const MaterialRecipe &recipe=row->cached_normalized_recipe;
-                if(recipe.domain!=MaterialDomain::StandardOpaque) return "domain_not_standard_opaque";
+                const mtl::MaterialRecipe &recipe=row->cached_normalized_recipe;
+                if(recipe.domain!=mtl::MaterialDomain::StandardOpaque) return "domain_not_standard_opaque";
                 const auto &binding=row->cached_effective_recipe.material_ssbo_binding;
                 if(!binding.IsValid() || binding.ssbo_type!=::hgl::scene::GlobalSSBOType::PBRSurface)
                     return "material_rows_not_pbr_surface";
-                ResolvedMaterial definition{};
-                if(!ResolveMaterialFromRecipe(recipe,definition)) return "material_resolve_failed";
-                const ResolvedMaterialRenderState state=ResolveMaterialRenderState(definition,recipe);
+                mtl::ResolvedMaterial definition{};
+                if(!mtl::ResolveMaterialFromRecipe(recipe,definition)) return "material_resolve_failed";
+                const mtl::ResolvedMaterialRenderState state=mtl::ResolveMaterialRenderState(definition,recipe);
                 if(state.dither || !(state.pipeline_config==batch->pipeline_config))
                     return "render_state_mismatch";
-                if(mode==DebugViewMode::CullIdentity && state.alpha_test)
+                if(mode==mtl::DebugViewMode::CullIdentity && state.alpha_test)
                     return "identity_rejects_alpha_test";
                 if(!recipe.surface_module_name.empty()
                    || (recipe.has_compile_defines && !recipe.compile_defines.empty())
-                   || recipe.has_sampler_names || !IsDefault3DNodeConfig(recipe.vertex_node_config))
+                   || recipe.has_sampler_names || !mtl::IsDefault3DNodeConfig(recipe.vertex_node_config))
                     return "recipe_not_plain_surface";
-                if(!item_format->Find(VertexSemantic::Normal)
-                   || !item_format->Find(VertexSemantic::TexCoord)) return "vertex_format_missing_normal_uv";
-                const auto *color=item_format->Find(VertexSemantic::Color);
+                if(!item_format->Find(graph::VertexSemantic::Normal)
+                   || !item_format->Find(graph::VertexSemantic::TexCoord)) return "vertex_format_missing_normal_uv";
+                const auto *color=item_format->Find(graph::VertexSemantic::Color);
                 if(color)
                 {
                     if(color->format!=VF_V4F || color->vec_size!=4 || color->stride!=16
@@ -281,7 +281,7 @@ namespace hgl::ecs
                            || color_vab->GetStride()!=16)))
                         return "vertex_color_format_mismatch";
                 }
-                if(item_type!=PrimitiveType::Triangles)
+                if(item_type!=graph::PrimitiveType::Triangles)
                     return "non_triangle_primitive";
                 if(base && (primitive_type!=item_type || !SameVertexFormat(*format,*item_format)
                             || state.alpha_test!=base_state.alpha_test
@@ -297,9 +297,9 @@ namespace hgl::ecs
                 }
             }
             if(!base) return "batch_has_no_items";
-            MaterialRecipe debug_recipe;
-            if(!BuildDebugViewRecipe(mode,base,debug_recipe)) return "debug_recipe_build_failed";
-            MaterialBuildRequest request{};
+            mtl::MaterialRecipe debug_recipe;
+            if(!mtl::BuildDebugViewRecipe(mode,base,debug_recipe)) return "debug_recipe_build_failed";
+            mtl::MaterialBuildRequest request{};
             request.recipe=debug_recipe;
             request.primitive_type=primitive_type;
             request.geometry_vertex_format=format;
@@ -312,11 +312,11 @@ namespace hgl::ecs
                 for(const auto &stage:batch->key.shader_program->GetStageList())
                     if(stage.stage==VK_SHADER_STAGE_TASK_BIT_EXT) has_task_stage=true;
             request.use_meshlet_task_pipeline=has_task_stage;
-            ResolvedMaterial definition{};
-            if(!ResolveMaterialFromRecipe(debug_recipe,definition)
-               || !SelectCurrentScenePassProfileRequest(definition,request,request.render_template_request))
+            mtl::ResolvedMaterial definition{};
+            if(!mtl::ResolveMaterialFromRecipe(debug_recipe,definition)
+               || !scene::SelectCurrentScenePassProfileRequest(definition,request,request.render_template_request))
                 return "debug_pass_profile_request_failed";
-            ShaderProgramManager *manager=graphics->GetMaterialManager();
+            scene::ShaderProgramManager *manager=graphics->GetMaterialManager();
             vk::ShaderProgram *program=manager?manager->AcquireShaderProgram(request):nullptr;
             vk::Pipeline *pipeline=program?pass->CreatePipeline(program,batch->pipeline_config):nullptr;
             if(!pipeline) return "pipeline_creation_failed";
@@ -341,14 +341,14 @@ namespace hgl::ecs
             {
                 const auto *primitive=dynamic_cast<const PrimitiveRenderItem *>(item);
                 const MaterialRuntimeRow *row=primitive?primitive->GetMaterialRuntimeRow():nullptr;
-                if(!row || row->cached_normalized_recipe.domain!=MaterialDomain::Sky)
+                if(!row || row->cached_normalized_recipe.domain!=mtl::MaterialDomain::Sky)
                     return false;
             }
 
             return true;
         }
 
-        bool BlitToSwapchain(RenderCmdBuffer *cmd,vk::Texture2D *src_tex,vk::SwapchainRenderTarget *swapchain)
+        bool BlitToSwapchain(vk::RenderCmdBuffer *cmd,vk::Texture2D *src_tex,vk::SwapchainRenderTarget *swapchain)
         {
             if(!cmd || !src_tex || !swapchain) return false;
             vk::Texture2D *dst_tex=swapchain->GetColorTexture(0);
@@ -435,17 +435,17 @@ namespace hgl::ecs
         }
     }
 
-    bool DebugViewPass::RequestMode(DebugViewMode mode)
+    bool DebugViewPass::RequestMode(mtl::DebugViewMode mode)
     {
         return vk::DebugViewState::RequestMode(mode);
     }
 
-    DebugViewMode DebugViewPass::GetRequestedMode()
+    mtl::DebugViewMode DebugViewPass::GetRequestedMode()
     {
         return vk::DebugViewState::GetRequestedMode();
     }
 
-    DebugViewMode DebugViewPass::GetAppliedMode()
+    mtl::DebugViewMode DebugViewPass::GetAppliedMode()
     {
         return vk::DebugViewState::GetAppliedMode();
     }
@@ -465,14 +465,14 @@ namespace hgl::ecs
         return vk::DebugViewState::GetStatusJSON();
     }
 
-    void DebugViewPass::Record(ECSContext *world,RenderCmdBuffer *cmd,vk::IRenderTarget *main)
+    void DebugViewPass::Record(ECSContext *world,vk::RenderCmdBuffer *cmd,vk::IRenderTarget *main)
     {
         if(!world || !cmd || !main || !main->IsSwapchain()) return;
         auto *swapchain=dynamic_cast<vk::SwapchainRenderTarget *>(main);
         if(!swapchain) return;
         hgl::MutexLock world_lock(&WorldLock());
-        const DebugViewMode mode=vk::DebugViewState::GetRequestedMode();
-        if(mode==DebugViewMode::Off)
+        const mtl::DebugViewMode mode=vk::DebugViewState::GetRequestedMode();
+        if(mode==mtl::DebugViewMode::Off)
         {
             if(!DropWorld(world))
             {
@@ -480,7 +480,7 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
                 vk::DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
 #endif
-                SetStatus(world,DebugViewMode::Off,state->target_id,0,"target_destroy_failed");
+                SetStatus(world,mtl::DebugViewMode::Off,state->target_id,0,"target_destroy_failed");
                 return;
             }
             ClearStatus(world,false);
@@ -491,9 +491,9 @@ namespace hgl::ecs
         const bool capture_requested=(frame && capture_target_id);
 
         WorldState *state=Worlds().GetValuePointer(world);
-        const VkFormat requested_format=mode==DebugViewMode::WorldPosition
+        const VkFormat requested_format=mode==mtl::DebugViewMode::WorldPosition
             ?VK_FORMAT_R32G32B32A32_SFLOAT
-            :mode==DebugViewMode::CullIdentity
+            :mode==mtl::DebugViewMode::CullIdentity
                 ?VK_FORMAT_R32G32B32A32_UINT
                 :VK_FORMAT_R8G8B8A8_UNORM;
         if(state && (state->color_format!=requested_format
@@ -506,7 +506,7 @@ namespace hgl::ecs
                 if(capture_requested)
                     vk::DebugCaptureQueue::FailQueued(state->target_id,"target_destroy_failed");
 #endif
-                SetStatus(world,DebugViewMode::Off,state->target_id,0,"target_destroy_failed");
+                SetStatus(world,mtl::DebugViewMode::Off,state->target_id,0,"target_destroy_failed");
                 return;
             }
             state=nullptr;
@@ -517,7 +517,7 @@ namespace hgl::ecs
             const char *target_error=nullptr;
             if(!CreateTarget(world,main,mode,fresh,target_error))
             {
-                SetStatus(world,DebugViewMode::Off,0,0,target_error?target_error:"target_creation_failed");
+                SetStatus(world,mtl::DebugViewMode::Off,0,0,target_error?target_error:"target_creation_failed");
                 return;
             }
             Worlds().Add(world,fresh);
@@ -525,12 +525,12 @@ namespace hgl::ecs
         }
         state->recorded_frame=0;
         state->recorded_main=nullptr;
-        GraphicsContext *graphics=world->Environment().GetGraphicsContext();
+        scene::GraphicsContext *graphics=world->Environment().GetGraphicsContext();
         vk::RenderPass *pass=state->target->GetRenderPass();
         ValueArray<PreparedBatch> prepared;
         const char *error=nullptr;
         if(!graphics || !pass) error="render_context_unavailable";
-        const CameraInfo *camera=world->Runner().FrameCache().cameraInfo;
+        const graph::CameraInfo *camera=world->Runner().FrameCache().cameraInfo;
         if(!error && (!camera || camera->use_reversed_z>1
                       || camera!=world->GetActiveCameraInfo()))
             error="unsupported_camera";
@@ -539,7 +539,7 @@ namespace hgl::ecs
             {
                 MaterialBatch *batch=pair.second.get();
                 if(!batch || batch->items.empty()
-                   || batch->pipeline_config.render_layer!=RenderLayer::Scene) continue;
+                   || batch->pipeline_config.render_layer!=mtl::RenderLayer::Scene) continue;
                 if(IsSkyBatch(world,batch)) continue;
                 PreparedBatch entry;
                 if(const char *reason=PrepareBatch(world,graphics,pass,batch,mode,entry))
@@ -562,7 +562,7 @@ namespace hgl::ecs
             if(capture_requested)
                 vk::DebugCaptureQueue::FailQueued(state->target_id,error);
 #endif
-            SetStatus(world,DebugViewMode::Off,state->target_id,0,error);
+            SetStatus(world,mtl::DebugViewMode::Off,state->target_id,0,error);
             return;
         }
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -572,13 +572,13 @@ namespace hgl::ecs
             if(!vk::DebugCaptureQueue::CopyCamera(capture_target_id,state->target_id,frame))
             {
                 vk::DebugCaptureQueue::FailQueued(state->target_id,"camera_snapshot_unavailable");
-                SetStatus(world,DebugViewMode::Off,state->target_id,0,"camera_snapshot_unavailable");
+                SetStatus(world,mtl::DebugViewMode::Off,state->target_id,0,"camera_snapshot_unavailable");
                 return;
             }
         }
 #endif
         cmd->SetClearColor(0,state->target->GetClearColor());
-        if(mode==DebugViewMode::CullIdentity)
+        if(mode==mtl::DebugViewMode::CullIdentity)
             cmd->SetClearColorUint(0,UINT32_MAX,UINT32_MAX,UINT32_MAX,UINT32_MAX);
         vk::RenderPassOptions render_options;
         render_options.clear_depth_value=camera->use_reversed_z?0.0f:1.0f;
@@ -588,7 +588,7 @@ namespace hgl::ecs
             if(capture_requested)
                 vk::DebugCaptureQueue::FailQueued(state->target_id,"begin_render_failed");
 #endif
-            SetStatus(world,DebugViewMode::Off,state->target_id,0,"begin_render_failed");
+            SetStatus(world,mtl::DebugViewMode::Off,state->target_id,0,"begin_render_failed");
             return;
         }
         for(const PreparedBatch &entry:prepared)
@@ -600,7 +600,7 @@ namespace hgl::ecs
         }
         cmd->EndRenderingPresent(state->target);
 
-        if(mode!=DebugViewMode::CullIdentity)
+        if(mode!=mtl::DebugViewMode::CullIdentity)
             BlitToSwapchain(cmd,state->target->GetColorTexture(0),swapchain);
 
         uint32_t total_entities=0;
@@ -651,7 +651,7 @@ namespace hgl::ecs
 #if ULRE_ENABLE_DEBUG_BRIDGE
             vk::DebugCaptureQueue::FailQueued(state.target_id,"submission_failed");
 #endif
-            SetStatus(world,DebugViewMode::Off,state.target_id,0,"submission_failed");
+            SetStatus(world,mtl::DebugViewMode::Off,state.target_id,0,"submission_failed");
         }
     }
 

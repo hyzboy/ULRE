@@ -2,45 +2,45 @@
 
 namespace hgl::ecs
 {
-    const char *GetSkyModeName(SkyMode mode) noexcept
+    const char *GetSkyModeName(scene::SkyMode mode) noexcept
     {
         switch (mode)
         {
-            case SkyMode::Atmosphere:      return "Atmosphere";
-            case SkyMode::CubeMapIBL:      return "CubeMapIBL";
-            case SkyMode::OctahedralIBL:   return "OctahedralIBL";
-            case SkyMode::LambertDome:     return "LambertDome";
-            case SkyMode::SHLightOnly:     return "SHLightOnly";
-            case SkyMode::None:            return "None";
+            case scene::SkyMode::Atmosphere:      return "Atmosphere";
+            case scene::SkyMode::CubeMapIBL:      return "CubeMapIBL";
+            case scene::SkyMode::OctahedralIBL:   return "OctahedralIBL";
+            case scene::SkyMode::LambertDome:     return "LambertDome";
+            case scene::SkyMode::SHLightOnly:     return "SHLightOnly";
+            case scene::SkyMode::None:            return "None";
         }
 
         return "Unknown";
     }
 
-    const char *GetSkyModeGeometryURI(SkyMode mode) noexcept
+    const char *GetSkyModeGeometryURI(scene::SkyMode mode) noexcept
     {
         switch (mode)
         {
             // 全天球（只喂 POSITION，UV 由方向在几何/着色器侧推导）
-            case SkyMode::Atmosphere:
-            case SkyMode::CubeMapIBL:
-            case SkyMode::OctahedralIBL:   return "geo:builtin:hex_sphere_sky";
+            case scene::SkyMode::Atmosphere:
+            case scene::SkyMode::CubeMapIBL:
+            case scene::SkyMode::OctahedralIBL:   return "geo:builtin:hex_sphere_sky";
 
             // 半球穹顶（顶点自带方位投影 UV，材质侧就是普通 2D 采样）
-            case SkyMode::LambertDome:     return "geo:builtin:dome_64";
+            case scene::SkyMode::LambertDome:     return "geo:builtin:dome_64";
 
-            case SkyMode::SHLightOnly:     return nullptr;
-            case SkyMode::None:            return nullptr;
+            case scene::SkyMode::SHLightOnly:     return nullptr;
+            case scene::SkyMode::None:            return nullptr;
         }
 
         return nullptr;
     }
 
-    bool SkyModeGeometryHasUV(SkyMode mode) noexcept
+    bool SkyModeGeometryHasUV(scene::SkyMode mode) noexcept
     {
         // 只有半球穹顶的 UV 是**几何事实**（按 Lambert Azimuthal 投影烘进顶点）；
         // 全天球三兄弟靠方向采样，声明 UV 反而要求几何提供它没有的流。
-        return mode == SkyMode::LambertDome;
+        return mode == scene::SkyMode::LambertDome;
     }
 
     const char *GetSkyTechniqueName(SkyTechnique technique) noexcept
@@ -58,15 +58,15 @@ namespace hgl::ecs
         return "Unknown";
     }
 
-    SkyMode SkyTechniqueToSkyMode(SkyTechnique technique, SkyMode fallback) noexcept
+    scene::SkyMode SkyTechniqueToSkyMode(SkyTechnique technique, scene::SkyMode fallback) noexcept
     {
         switch (technique)
         {
-            case SkyTechnique::CubeMap:      return SkyMode::CubeMapIBL;
-            case SkyTechnique::Octahedral:   return SkyMode::OctahedralIBL;
-            case SkyTechnique::LambertDome:  return SkyMode::LambertDome;
-            case SkyTechnique::Atmosphere:   return SkyMode::Atmosphere;
-            case SkyTechnique::SH9:          return SkyMode::SHLightOnly;
+            case SkyTechnique::CubeMap:      return scene::SkyMode::CubeMapIBL;
+            case SkyTechnique::Octahedral:   return scene::SkyMode::OctahedralIBL;
+            case SkyTechnique::LambertDome:  return scene::SkyMode::LambertDome;
+            case SkyTechnique::Atmosphere:   return scene::SkyMode::Atmosphere;
+            case SkyTechnique::SH9:          return scene::SkyMode::SHLightOnly;
             case SkyTechnique::Default:      break;
         }
 
@@ -180,7 +180,7 @@ namespace hgl::ecs
         if (technique == SkyTechnique::Default)
             return;
 
-        const SkyMode target_mode = SkyTechniqueToSkyMode(technique, cfg.mode);
+        const scene::SkyMode target_mode = SkyTechniqueToSkyMode(technique, cfg.mode);
 
         // 换形态不留残留：技术相关字段先回到引擎缺省，再按资产写法逐项覆盖。
         cfg.mode              = target_mode;
@@ -191,7 +191,7 @@ namespace hgl::ecs
         cfg.irradiance_texture = OSString();
         cfg.prefilter_texture  = OSString();
         cfg.brdf_lut_texture   = OSString();
-        cfg.ldr               = SkyAmbientLDR::Auto;
+        cfg.ldr               = scene::SkyAmbientLDR::Auto;
         cfg.ldr_exposure_base = 2.5f;
         cfg.ldr_sun_scale     = 1.0f;
         cfg.ldr_min_ambient   = 0.05f;

@@ -7,7 +7,7 @@
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/log/Log.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 
 

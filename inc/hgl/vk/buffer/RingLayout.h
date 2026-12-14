@@ -2,7 +2,7 @@
 
 #include<hgl/common/RenderOptions.h>
 #include<cstdint>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {
@@ -61,4 +61,4 @@ namespace hgl::vk
     };
 }
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

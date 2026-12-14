@@ -36,9 +36,9 @@ namespace hgl
             ThemeEngine *default_theme_engine=nullptr;
         }//namespace
 
-        ThemeEngine *CreateDefaultThemeEngine(VulkanDevice *dev);
+        ThemeEngine *CreateDefaultThemeEngine(vk::VulkanDevice *dev);
 
-        ThemeEngine *GetDefaultThemeEngine(VulkanDevice *dev)
+        ThemeEngine *GetDefaultThemeEngine(vk::VulkanDevice *dev)
         {
             if(!default_theme_engine)
                 default_theme_engine=CreateDefaultThemeEngine(dev);
@@ -46,17 +46,17 @@ namespace hgl
             return default_theme_engine;
         }
 
-        ThemeEngine *CreateThemeEngine(VulkanDevice *dev)
+        ThemeEngine *CreateThemeEngine(vk::VulkanDevice *dev)
         {
             return GetDefaultThemeEngine();
         }
 
-        RenderTarget *ThemeEngine::CreateRT(const uint32_t w,const uint32_t h,const VkFormat format)
+        vk::RenderTarget *ThemeEngine::CreateRT(const uint32_t w,const uint32_t h,const VkFormat format)
         {
             const uint width=power_to_2(w);
             const uint height=power_to_2(h);
 
-            FramebufferInfo fbi(format,w,h);
+            vk::FramebufferInfo fbi(format,w,h);
 
             return device->CreateRT(&fbi);
         }
@@ -70,7 +70,7 @@ namespace hgl
 
             Vector2f size=f->GetSize();
 
-            RenderTarget *rt=CreateRT(size.x,size.y,format);
+            vk::RenderTarget *rt=CreateRT(size.x,size.y,format);
 
             if(!rt)return(false);
 
@@ -108,7 +108,7 @@ namespace hgl
                 return(true);
             }
 
-            RenderTarget *old_rt=tf->GetRenderTarget();
+            vk::RenderTarget *old_rt=tf->GetRenderTarget();
 
             if(old_rt)      // 原为 if(!old_rt)，条件写反会导致空指针解引用
             {

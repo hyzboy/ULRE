@@ -17,7 +17,7 @@ int os_main(int argc,os_char **argv)
         return 0;
     }
 
-    os_out<<OS_TEXT("file: "<<argv[1]<<std::endl;
+    os_out<<scene::OS_TEXT("file: "<<argv[1]<<std::endl;
 
     AssimpLoader al;
 

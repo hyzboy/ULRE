@@ -40,7 +40,7 @@ namespace hgl::ecs
 
         /// RenderDrawSubmit phase: record GPU draw commands for all batches
         /// @param cmd: render command buffer (inside open render pass)
-        virtual void Render(RenderCmdBuffer* cmd) = 0;
+        virtual void Render(vk::RenderCmdBuffer* cmd) = 0;
 
         /// Shutdown and cleanup thread-local resources
         virtual void Shutdown() {}

@@ -32,7 +32,7 @@ namespace hgl::ecs
         void SetSubmitWaits(const vk::SemaphoreSubmit *waits, uint32_t count);
 
         /// 登记一条本帧已提交的离屏 RT 车道（lane 为空或 value==0 时忽略）
-        void AddFrameLaneWait(Semaphore *lane, uint64_t value);
+        void AddFrameLaneWait(vk::Semaphore *lane, uint64_t value);
 
         /// 把帧车道累积提升为下一次提交的额外等待
         void SetSubmitWaitsFromFrameLanes();

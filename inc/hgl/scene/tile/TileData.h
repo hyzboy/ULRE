@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 #include<hgl/type/ActiveDataManager.h>
 #include<hgl/scene/data/BitmapData.h>

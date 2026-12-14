@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 #include <hgl/type/ManagedArray.h>
 #include <hgl/type/OrderedSet.h>

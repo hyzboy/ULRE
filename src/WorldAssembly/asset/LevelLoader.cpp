@@ -22,7 +22,7 @@
 
 #include <cstring>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 DEFINE_LOGGER_MODULE(LevelLoader)
 USE_MODULE_LOGGER(LevelLoader)

@@ -1,7 +1,7 @@
 ﻿#include<hgl/vk/VK.h>
 #include<hgl/vk/VKInstance.h>
 #include"DebugOutProperties.h"
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 

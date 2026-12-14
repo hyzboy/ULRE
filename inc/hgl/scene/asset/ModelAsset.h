@@ -37,7 +37,7 @@
 
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 #include <hgl/CoreType.h>
 #include <hgl/scene/asset/ModelLoadPlan.h>

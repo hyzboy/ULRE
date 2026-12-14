@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include<hgl/object/TickObject.h>
 #include<hgl/ecs/core/Context.h>
@@ -10,7 +10,7 @@
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/type/String.h>
 #include <memory>
-#include<hgl/app/AppCompat.h>
+#include<hgl/app/AppIncludes.h>
 
 namespace hgl::scene
 {
@@ -31,15 +31,11 @@ namespace hgl::mtl
 namespace hgl::graph
 {
 struct ViewportInfo;
+struct CameraInfo;
 }
 
-namespace hgl
+namespace hgl::app
 {
-    namespace graph
-    {
-        struct CameraInfo;
-    }
-
     /**
     * 工作对象</p>
     *

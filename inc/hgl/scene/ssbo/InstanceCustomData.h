@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 // InstanceCustomData.h —— 「逐实例个性化数据」的 ABI 定义（落地计划 T4.4，空壳）
 //
 // ## 为什么单独一张表而不是塞进 EntityGPU 行

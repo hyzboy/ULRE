@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include"GizmoInternal.h"
 #include <hgl/vk/VkFwd.h>

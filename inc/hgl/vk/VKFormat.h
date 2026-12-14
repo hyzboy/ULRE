@@ -2,7 +2,7 @@
 
 #include<vulkan/vulkan.h>
 #include<hgl/graph/contracts/VertexAttribDef.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 
@@ -644,4 +644,4 @@ const VulkanColorSpace *GetVulkanColorSpace(const VkColorSpaceKHR &cs);
 
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

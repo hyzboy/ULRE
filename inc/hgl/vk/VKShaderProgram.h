@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include<hgl/vk/VK.h>
 #include<hgl/type/String.h>
@@ -9,7 +9,7 @@
 #include <hgl/mtl/ShaderProgramKey.h>
 #include<hgl/log/Log.h>
 #include<unordered_set>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::mtl
 {
@@ -93,4 +93,4 @@ public:
 using MaterialSet=std::unordered_set<ShaderProgram *>;
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

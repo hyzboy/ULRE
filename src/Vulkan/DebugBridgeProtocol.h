@@ -6,7 +6,7 @@
 
 #include<hgl/type/String.h>
 #include<hgl/util/json/JsonTool.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk::debug_bridge
 {

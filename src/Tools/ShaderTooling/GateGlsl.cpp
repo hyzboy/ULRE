@@ -1,7 +1,7 @@
 // 阶段 5 拆分自 ShaderResourceSchemaRegressionGate.cpp：组 descriptor,glsl,module_invariants,reflection 的 case 实现。
 #include "GateTestSupport.h"
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 namespace gate
 {
@@ -12,12 +12,12 @@ namespace gate
 
         // 领域身份必须由契约给出：UnlitSolid 的 id 就是领域名，不再是手写的
         // `builtin/pure_color`（那个字符串随 definition 文件一起消失）。
-        if (std::strcmp(GetMaterialDomainName(MaterialDomain::UnlitSolid),
+        if (std::strcmp(mtl::GetMaterialDomainName(mtl::MaterialDomain::UnlitSolid),
                         "UnlitSolid") != 0)
             result.diagnostics.emplace_back("canonical UnlitSolid domain name changed unexpectedly");
 
-        ResolvedMaterial pure_color{};
-        if (!BuildResolvedMaterialForDomain(MaterialDomain::UnlitSolid, pure_color))
+        mtl::ResolvedMaterial pure_color{};
+        if (!BuildResolvedMaterialForDomain(mtl::MaterialDomain::UnlitSolid, pure_color))
         {
             result.diagnostics.emplace_back("canonical UnlitSolid definition missing during contract phase");
         }
@@ -37,7 +37,7 @@ namespace gate
         GateResult result;
         result.name = "Y1a.material-ssbo-binding-key";
 
-        MaterialRecipe recipe{};
+        mtl::MaterialRecipe recipe{};
         recipe.material_ssbo_binding = {
             ::hgl::scene::GlobalSSBOType::EmissiveSurface,
             11,
@@ -58,7 +58,7 @@ namespace gate
                 "material SSBO binding replacement is invalid");
         }
 
-        MaterialRecipe missing_row_id_recipe{};
+        mtl::MaterialRecipe missing_row_id_recipe{};
         missing_row_id_recipe.material_ssbo_binding = {
             ::hgl::scene::GlobalSSBOType::EmissiveSurface,
             55,
@@ -87,16 +87,16 @@ namespace gate
                 "material SSBO binding type did not remain explicit");
         }
 
-        MaterialRecipe no_binding_recipe{};
-        if (ResolveRecipeSSBOType(
+        mtl::MaterialRecipe no_binding_recipe{};
+        if (mtl::ResolveRecipeSSBOType(
                 recipe,
                 ::hgl::scene::GlobalSSBOType::PBRSurface)
                 != ::hgl::scene::GlobalSSBOType::EmissiveSurface
-         || ResolveRecipeSSBOType(
+         || mtl::ResolveRecipeSSBOType(
                 no_binding_recipe,
                 ::hgl::scene::GlobalSSBOType::PBRSurface)
                 != ::hgl::scene::GlobalSSBOType::PBRSurface
-         || ResolveRecipeSSBOType(
+         || mtl::ResolveRecipeSSBOType(
                 recipe,
                 ::hgl::scene::GlobalSSBOType::EmissiveSurface)
                 != ::hgl::scene::GlobalSSBOType::EmissiveSurface)
@@ -120,12 +120,12 @@ namespace gate
         GateResult result;
         result.name = "H1.provider-resource-manifest";
 
-        GlslModuleRegistry registry;
+        mtl::GlslModuleRegistry registry;
 
         int file_count = 0;
         int error_count = 0;
         if (!registry.LoadDirectory(
-                hgl::ToOSString(GetShaderLibraryPath()), &file_count, &error_count))
+                hgl::ToOSString(mtl::GetShaderLibraryPath()), &file_count, &error_count))
         {
             result.diagnostics.emplace_back("provider registry directory scan failed");
         }
@@ -145,7 +145,7 @@ namespace gate
         else
         {
             const auto has_texture_reference =
-                [](const ShaderCodeResourceManifest &manifest,
+                [](const mtl::ShaderCodeResourceManifest &manifest,
                    const char *name)
                 {
                     for (uint32_t i = 0;
@@ -159,11 +159,11 @@ namespace gate
                     }
                     return false;
                 };
-            ResolvedMaterial lit_definition{};
-            ResolvedMaterial unlit_definition{};
-            if (!BuildResolvedMaterialForDomain(MaterialDomain::StandardOpaque, lit_definition)
+            mtl::ResolvedMaterial lit_definition{};
+            mtl::ResolvedMaterial unlit_definition{};
+            if (!BuildResolvedMaterialForDomain(mtl::MaterialDomain::StandardOpaque, lit_definition)
              || !BuildResolvedMaterialForDomain(
-                    MaterialDomain::UnlitTexture,
+                    mtl::MaterialDomain::UnlitTexture,
                     unlit_definition))
             {
                 result.diagnostics.emplace_back(
@@ -171,13 +171,13 @@ namespace gate
             }
 
             const char *roots_2d[] = {pbr_2d->name, ntb_2d->name};
-            ShaderCodeResourceManifest manifest_2d{};
-            if (!BuildShaderCodeResourceManifest(
+            mtl::ShaderCodeResourceManifest manifest_2d{};
+            if (!mtl::BuildShaderCodeResourceManifest(
                     roots_2d, uint32_t(std::size(roots_2d)), manifest_2d, &registry))
             {
                 result.diagnostics.emplace_back(
                     std::string("Texture2D provider manifest failed: ")
-                    + GetShaderCodeResourceManifestErrorName(manifest_2d.error));
+                    + mtl::GetShaderCodeResourceManifestErrorName(manifest_2d.error));
             }
             else
             {
@@ -190,7 +190,7 @@ namespace gate
                  || !has_texture_reference(manifest_2d, "normal")
                  || !has_texture_reference(manifest_2d, "emissive")
                  || !has_texture_reference(manifest_2d, "orm")
-                 || !ValidateShaderCodeResourceManifestTextureReferences(
+                 || !mtl::ValidateShaderCodeResourceManifestTextureReferences(
                         manifest_2d,
                         lit_definition))
                     result.diagnostics.emplace_back(
@@ -198,8 +198,8 @@ namespace gate
             }
 
             const char *ntb_root = ntb_2d->name;
-            ShaderCodeResourceManifest ntb_manifest{};
-            if (!BuildShaderCodeResourceManifest(
+            mtl::ShaderCodeResourceManifest ntb_manifest{};
+            if (!mtl::BuildShaderCodeResourceManifest(
                     &ntb_root, 1, ntb_manifest, &registry)
              || ntb_manifest.texture_reference_count != 1
              || !has_texture_reference(ntb_manifest, "normal"))
@@ -207,15 +207,15 @@ namespace gate
                    "Normal-map provider must declare its named texture reference");
 
             const char *unlit_root = unlit->name;
-            ShaderCodeResourceManifest unlit_manifest{};
-            if (!BuildShaderCodeResourceManifest(
+            mtl::ShaderCodeResourceManifest unlit_manifest{};
+            if (!mtl::BuildShaderCodeResourceManifest(
                     &unlit_root,
                     1,
                     unlit_manifest,
                     &registry)
              || unlit_manifest.texture_reference_count != 1
              || !has_texture_reference(unlit_manifest, "base_color")
-             || !ValidateShaderCodeResourceManifestTextureReferences(
+             || !mtl::ValidateShaderCodeResourceManifestTextureReferences(
                     unlit_manifest,
                     unlit_definition))
             {
@@ -223,7 +223,7 @@ namespace gate
                     "generic texture material must use one TOML texture reference");
             }
 
-            ShaderCodeResourceManifest invalid_reference_manifest{};
+            mtl::ShaderCodeResourceManifest invalid_reference_manifest{};
             if (invalid_reference_manifest.texture_references.Add(
                     {"missing_texture",
                      uint32_t(hgl::graph::ShaderStage::Fragment),
@@ -236,7 +236,7 @@ namespace gate
             else
                 invalid_reference_manifest.texture_reference_count = 1;
             const char *invalid_texture_name = nullptr;
-            if (ValidateShaderCodeResourceManifestTextureReferences(
+            if (mtl::ValidateShaderCodeResourceManifestTextureReferences(
                     invalid_reference_manifest,
                     unlit_definition,
                     &invalid_texture_name)
@@ -258,17 +258,17 @@ namespace gate
         result.name = "I.glsl-code-module-file-parse";
 
         auto expect_parse = [&result](const char *content,
-                                      const GlslModuleParseResult expected,
+                                      const mtl::GlslModuleParseResult expected,
                                       const char *label)
         {
-            GlslModuleFileData data;
-            const GlslModuleParseResult actual =
-                ParseGlslModuleFile(content, int(std::strlen(content)), data);
+            mtl::GlslModuleFileData data;
+            const mtl::GlslModuleParseResult actual =
+                mtl::ParseGlslModuleFile(content, int(std::strlen(content)), data);
             if (actual != expected)
             {
                 result.diagnostics.emplace_back(std::string(label) + ": got "
-                    + GetGlslModuleParseResultName(actual)
-                    + " expected " + GetGlslModuleParseResultName(expected));
+                    + mtl::GetGlslModuleParseResultName(actual)
+                    + " expected " + mtl::GetGlslModuleParseResultName(expected));
                 return false;
             }
             return true;
@@ -288,16 +288,16 @@ namespace gate
             "// @ulre uses position_lift_xy0\n"
             "// @ulre end\n";
         {
-            GlslModuleFileData data;
-            const GlslModuleParseResult parse =
-                ParseGlslModuleFile(full_meta, int(std::strlen(full_meta)), data);
-            if (parse != GlslModuleParseResult::OK)
+            mtl::GlslModuleFileData data;
+            const mtl::GlslModuleParseResult parse =
+                mtl::ParseGlslModuleFile(full_meta, int(std::strlen(full_meta)), data);
+            if (parse != mtl::GlslModuleParseResult::OK)
                 result.diagnostics.emplace_back("full-metadata parse failed");
             else
             {
                 if (std::strcmp(data.name.c_str(), "sample_ntb") != 0)
                     result.diagnostics.emplace_back("full-metadata name mismatch");
-                if (data.kind != GlslModuleKind::Utility)
+                if (data.kind != mtl::GlslModuleKind::Utility)
                     result.diagnostics.emplace_back("full-metadata kind mismatch");
                 if (data.priority != 10)
                     result.diagnostics.emplace_back("full-metadata priority mismatch");
@@ -306,24 +306,24 @@ namespace gate
                 else
                 {
                     const auto &normal_req = data.semantic_requirements[0];
-                    if (normal_req.source != GlslModuleCapabilitySource::GeometryAttribute
-                     || normal_req.semantic != GlslModuleSemantic::Normal
-                     || normal_req.numeric_class_mask != uint32_t(GlslModuleNumericClass::Float)
+                    if (normal_req.source != mtl::GlslModuleCapabilitySource::GeometryAttribute
+                     || normal_req.semantic != mtl::GlslModuleSemantic::Normal
+                     || normal_req.numeric_class_mask != uint32_t(mtl::GlslModuleNumericClass::Float)
                      || normal_req.min_component_count != 3
                      || normal_req.max_component_count != 3)
                         result.diagnostics.emplace_back("full-metadata require[0] mismatch");
 
                     const auto &tangent_req = data.semantic_requirements[1];
-                    if (tangent_req.source != GlslModuleCapabilitySource::GeometryAttribute
-                     || tangent_req.semantic != GlslModuleSemantic::Tangent
-                     || tangent_req.numeric_class_mask != uint32_t(GlslModuleNumericClass::Any)
+                    if (tangent_req.source != mtl::GlslModuleCapabilitySource::GeometryAttribute
+                     || tangent_req.semantic != mtl::GlslModuleSemantic::Tangent
+                     || tangent_req.numeric_class_mask != uint32_t(mtl::GlslModuleNumericClass::Any)
                      || tangent_req.min_component_count != 0
                      || tangent_req.max_component_count != 0)
                         result.diagnostics.emplace_back("full-metadata require[1] mismatch");
                 }
                 if (data.semantic_provides.GetCount() != 2
-                 || data.semantic_provides[0] != GlslModuleSemantic::Normal
-                 || data.semantic_provides[1] != GlslModuleSemantic::Tangent)
+                 || data.semantic_provides[0] != mtl::GlslModuleSemantic::Normal
+                 || data.semantic_provides[1] != mtl::GlslModuleSemantic::Tangent)
                     result.diagnostics.emplace_back("full-metadata provide mismatch");
                 if (data.texture_reference_requirements.GetCount() != 1
                  || !data.texture_reference_requirements[0].texture_name
@@ -344,28 +344,28 @@ namespace gate
             }
         }
 
-        expect_parse("// @ulre begin\n// @ulre end\n", GlslModuleParseResult::OK, "minimal");
-        expect_parse("void main() {}\n", GlslModuleParseResult::Skipped, "no-metadata");
-        expect_parse("// @ulre name x\n// @ulre begin\n// @ulre end\n", GlslModuleParseResult::MissingBegin, "missing-begin");
-        expect_parse("// @ulre begin\n// @ulre begin\n// @ulre end\n", GlslModuleParseResult::DuplicateBegin, "duplicate-begin");
-        expect_parse("// @ulre begin\n// @ulre name x\n", GlslModuleParseResult::MissingEnd, "missing-end");
-        expect_parse("// @ulre begin\n// @ulre nope 1\n// @ulre end\n", GlslModuleParseResult::UnknownDirective, "unknown-directive");
-        expect_parse("// @ulre begin\n// @ulre name a\n// @ulre name b\n// @ulre end\n", GlslModuleParseResult::DuplicateDirective, "duplicate-directive");
-        expect_parse("// @ulre begin\n// @ulre kind\n// @ulre end\n", GlslModuleParseResult::MissingDirectiveArgument, "missing-argument");
-        expect_parse("// @ulre begin\n// @ulre kind NoSuchKind\n// @ulre end\n", GlslModuleParseResult::InvalidKind, "invalid-kind");
-        expect_parse("// @ulre begin\n// @ulre provide NoSuchSemantic\n// @ulre end\n", GlslModuleParseResult::InvalidSemantic, "invalid-semantic");
-        expect_parse("// @ulre begin\n// @ulre require BadSource Normal\n// @ulre end\n", GlslModuleParseResult::InvalidSource, "invalid-source");
-        expect_parse("// @ulre begin\n// @ulre require GeometryAttribute Normal NotAClass\n// @ulre end\n", GlslModuleParseResult::InvalidNumericClass, "invalid-numclass");
-        expect_parse("// @ulre begin\n// @ulre priority notanumber\n// @ulre end\n", GlslModuleParseResult::InvalidNumber, "invalid-number");
-        expect_parse("// @ulre begin\n// @ulre texture_reference invalid-name Fragment\n// @ulre end\n", GlslModuleParseResult::InvalidResource, "invalid-texture-reference");
-        expect_parse("// @ulre begin\n// @ulre conflicts\n// @ulre end\n", GlslModuleParseResult::UnknownDirective, "conflicts-directive-removed");
+        expect_parse("// @ulre begin\n// @ulre end\n", mtl::GlslModuleParseResult::OK, "minimal");
+        expect_parse("void main() {}\n", mtl::GlslModuleParseResult::Skipped, "no-metadata");
+        expect_parse("// @ulre name x\n// @ulre begin\n// @ulre end\n", mtl::GlslModuleParseResult::MissingBegin, "missing-begin");
+        expect_parse("// @ulre begin\n// @ulre begin\n// @ulre end\n", mtl::GlslModuleParseResult::DuplicateBegin, "duplicate-begin");
+        expect_parse("// @ulre begin\n// @ulre name x\n", mtl::GlslModuleParseResult::MissingEnd, "missing-end");
+        expect_parse("// @ulre begin\n// @ulre nope 1\n// @ulre end\n", mtl::GlslModuleParseResult::UnknownDirective, "unknown-directive");
+        expect_parse("// @ulre begin\n// @ulre name a\n// @ulre name b\n// @ulre end\n", mtl::GlslModuleParseResult::DuplicateDirective, "duplicate-directive");
+        expect_parse("// @ulre begin\n// @ulre kind\n// @ulre end\n", mtl::GlslModuleParseResult::MissingDirectiveArgument, "missing-argument");
+        expect_parse("// @ulre begin\n// @ulre kind NoSuchKind\n// @ulre end\n", mtl::GlslModuleParseResult::InvalidKind, "invalid-kind");
+        expect_parse("// @ulre begin\n// @ulre provide NoSuchSemantic\n// @ulre end\n", mtl::GlslModuleParseResult::InvalidSemantic, "invalid-semantic");
+        expect_parse("// @ulre begin\n// @ulre require BadSource Normal\n// @ulre end\n", mtl::GlslModuleParseResult::InvalidSource, "invalid-source");
+        expect_parse("// @ulre begin\n// @ulre require GeometryAttribute Normal NotAClass\n// @ulre end\n", mtl::GlslModuleParseResult::InvalidNumericClass, "invalid-numclass");
+        expect_parse("// @ulre begin\n// @ulre priority notanumber\n// @ulre end\n", mtl::GlslModuleParseResult::InvalidNumber, "invalid-number");
+        expect_parse("// @ulre begin\n// @ulre texture_reference invalid-name Fragment\n// @ulre end\n", mtl::GlslModuleParseResult::InvalidResource, "invalid-texture-reference");
+        expect_parse("// @ulre begin\n// @ulre conflicts\n// @ulre end\n", mtl::GlslModuleParseResult::UnknownDirective, "conflicts-directive-removed");
 
         // Registry scan of the real ShaderLibrary directory.
-        GlslModuleRegistry registry;
+        mtl::GlslModuleRegistry registry;
 
         int file_count = 0;
         int error_count = 0;
-        if (!registry.LoadDirectory(hgl::ToOSString(GetShaderLibraryPath()), &file_count, &error_count))
+        if (!registry.LoadDirectory(hgl::ToOSString(mtl::GetShaderLibraryPath()), &file_count, &error_count))
             result.diagnostics.emplace_back("LoadDirectory failed to scan directory");
         else
         {
@@ -401,14 +401,14 @@ namespace gate
                 result.diagnostics.emplace_back("registry count after LoadDirectory mismatch: got "
                     + std::to_string(registry.GetCount()));
 
-            GlslModuleMetadataValidationDiagnostic metadata_diagnostic{};
-            if (!ValidateGlslModuleRegistryMetadata(
+            mtl::GlslModuleMetadataValidationDiagnostic metadata_diagnostic{};
+            if (!mtl::ValidateGlslModuleRegistryMetadata(
                     registry, metadata_diagnostic))
             {
                 result.diagnostics.emplace_back(
                     "formal metadata validation failed: error="
                     + std::string(
-                        GetGlslModuleMetadataValidationErrorName(
+                        mtl::GetGlslModuleMetadataValidationErrorName(
                             metadata_diagnostic.error))
                     + " module="
                     + std::string(metadata_diagnostic.module_name.c_str())
@@ -421,9 +421,9 @@ namespace gate
         const auto *lift = registry.FindByName("position_lift_xy0");
         if (!lift)
             result.diagnostics.emplace_back("s2_lift_xy0 not found by name");
-        else if (lift->kind != GlslModuleKind::Position
+        else if (lift->kind != mtl::GlslModuleKind::Position
               || lift->semantic_requirement_count != 1
-              || lift->semantic_requirements[0].semantic != GlslModuleSemantic::Position
+              || lift->semantic_requirements[0].semantic != mtl::GlslModuleSemantic::Position
               || lift->semantic_requirements[0].min_component_count != 2
               || lift->semantic_requirements[0].max_component_count != 2)
             result.diagnostics.emplace_back("s2_lift_xy0 capability metadata mismatch");
@@ -431,22 +431,22 @@ namespace gate
         const auto *surface_interface = registry.FindByName("surface_interface");
         if (!surface_interface)
             result.diagnostics.emplace_back("surface_interface not found by name");
-        else if (surface_interface->kind != GlslModuleKind::Shared)
+        else if (surface_interface->kind != mtl::GlslModuleKind::Shared)
             result.diagnostics.emplace_back("surface_interface kind mismatch");
 
         // 单趟发射改造（2026-09）：compositor 骨架降级为发射器常量，
         // skeleton key 为 "forward_surface" / "depth_only" / "forward_sky"。
 
         const auto *forward_input = registry.FindByName("output_policy_forward");
-        if (!forward_input || forward_input->kind != GlslModuleKind::Utility)
+        if (!forward_input || forward_input->kind != mtl::GlslModuleKind::Utility)
             result.diagnostics.emplace_back("forward_lighting input assembly module is missing or has wrong kind");
 
         const auto *forward_algorithm = registry.FindByName("lighting_model_pbr");
-        if (!forward_algorithm || forward_algorithm->kind != GlslModuleKind::Utility)
+        if (!forward_algorithm || forward_algorithm->kind != mtl::GlslModuleKind::Utility)
             result.diagnostics.emplace_back("forward_pbr lighting algorithm module is missing or has wrong kind");
 
         const auto *alternate_algorithm = registry.FindByName("lighting_model_flat");
-        if (!alternate_algorithm || alternate_algorithm->kind != GlslModuleKind::Utility)
+        if (!alternate_algorithm || alternate_algorithm->kind != mtl::GlslModuleKind::Utility)
             result.diagnostics.emplace_back("forward_flat alternate lighting algorithm is missing or has wrong kind");
 
         // 超薄架构阶段一：直接光拆成两条正交轴，每条轴都必须有“真实实现 + 空对象”。
@@ -461,10 +461,10 @@ namespace gate
                     std::string(name) + " slot module is missing");
                 return;
             }
-            if (module->kind != GlslModuleKind::Utility)
+            if (module->kind != mtl::GlslModuleKind::Utility)
                 result.diagnostics.emplace_back(
                     std::string(name) + " kind mismatch (expected Utility)");
-            if (std::strcmp(GetShaderModuleSlotRoleName(module->slot_role),
+            if (std::strcmp(mtl::GetShaderModuleSlotRoleName(module->slot_role),
                             slot_name) != 0)
                 result.diagnostics.emplace_back(
                     std::string(name) + " declares wrong slot (expected "
@@ -504,30 +504,30 @@ namespace gate
         result.name = "I1.glsl-code-module-metadata-validation";
 
         const auto make_definition = [](
-            const char *name) -> GlslModuleDefinition
+            const char *name) -> mtl::GlslModuleDefinition
         {
-            GlslModuleDefinition definition{};
+            mtl::GlslModuleDefinition definition{};
             definition.name = name;
             definition.glsl_code = "// metadata validation";
-            definition.kind = GlslModuleKind::Utility;
+            definition.kind = mtl::GlslModuleKind::Utility;
             return definition;
         };
 
         {
-            const GlslModuleSemantic duplicate_provides[] =
+            const mtl::GlslModuleSemantic duplicate_provides[] =
             {
-                GlslModuleSemantic::Position,
-                GlslModuleSemantic::Position
+                mtl::GlslModuleSemantic::Position,
+                mtl::GlslModuleSemantic::Position
             };
-            GlslModuleDefinition definition =
+            mtl::GlslModuleDefinition definition =
                 make_definition("duplicate_provide");
             definition.semantic_provides = duplicate_provides;
             definition.semantic_provide_count = 2;
 
-            GlslModuleMetadataValidationDiagnostic diagnostic{};
-            if (ValidateGlslModuleMetadata(definition, diagnostic)
+            mtl::GlslModuleMetadataValidationDiagnostic diagnostic{};
+            if (mtl::ValidateGlslModuleMetadata(definition, diagnostic)
              || diagnostic.error
-                    != GlslModuleMetadataValidationError::DuplicateProvide)
+                    != mtl::GlslModuleMetadataValidationError::DuplicateProvide)
             {
                 result.diagnostics.emplace_back(
                     "duplicate provide metadata must be rejected");
@@ -537,15 +537,15 @@ namespace gate
         {
             // 依赖环的权威判据是装配期 DFS（`BuildShaderCodeResourceManifest`），
             // 不是元数据静态校验 —— 元数据层不再重复检测。
-            GlslModuleDefinition first =
+            mtl::GlslModuleDefinition first =
                 make_definition("cycle_first");
-            GlslModuleDefinition second =
+            mtl::GlslModuleDefinition second =
                 make_definition("cycle_second");
-            const GlslModuleDependency first_dependencies[] =
+            const mtl::GlslModuleDependency first_dependencies[] =
             {
                 {second.name}
             };
-            const GlslModuleDependency second_dependencies[] =
+            const mtl::GlslModuleDependency second_dependencies[] =
             {
                 {first.name}
             };
@@ -554,36 +554,36 @@ namespace gate
             second.dependencies = second_dependencies;
             second.dependency_count = 1;
 
-            GlslModuleRegistry registry;
-            ShaderCodeResourceManifest manifest{};
+            mtl::GlslModuleRegistry registry;
+            mtl::ShaderCodeResourceManifest manifest{};
             const char *roots[] = {first.name};
             if (!registry.Register(first)
              || !registry.Register(second)
-             || BuildShaderCodeResourceManifest(roots, 1, manifest, &registry)
+             || mtl::BuildShaderCodeResourceManifest(roots, 1, manifest, &registry)
              || manifest.error
-                    != ShaderCodeResourceManifestError::CodeModuleCycle)
+                    != mtl::ShaderCodeResourceManifestError::CodeModuleCycle)
             {
                 result.diagnostics.emplace_back(
                     "explicit dependency cycle must be rejected by the assembly DFS");
             }
 
             const char *missing_roots[] = {"cycle_first_missing_probe"};
-            GlslModuleDefinition orphan =
+            mtl::GlslModuleDefinition orphan =
                 make_definition(missing_roots[0]);
-            const GlslModuleDependency orphan_dependencies[] =
+            const mtl::GlslModuleDependency orphan_dependencies[] =
             {
                 {"no_such_module"}
             };
             orphan.dependencies = orphan_dependencies;
             orphan.dependency_count = 1;
 
-            GlslModuleRegistry orphan_registry;
-            ShaderCodeResourceManifest orphan_manifest{};
+            mtl::GlslModuleRegistry orphan_registry;
+            mtl::ShaderCodeResourceManifest orphan_manifest{};
             if (!orphan_registry.Register(orphan)
-             || BuildShaderCodeResourceManifest(
+             || mtl::BuildShaderCodeResourceManifest(
                     missing_roots, 1, orphan_manifest, &orphan_registry)
              || orphan_manifest.error
-                    != ShaderCodeResourceManifestError::UnknownCodeModule)
+                    != mtl::ShaderCodeResourceManifestError::UnknownCodeModule)
             {
                 result.diagnostics.emplace_back(
                     "missing dependency must be rejected by the assembly DFS");
@@ -591,26 +591,26 @@ namespace gate
         }
 
         {
-            const GlslModuleSemantic position[] =
+            const mtl::GlslModuleSemantic position[] =
             {
-                GlslModuleSemantic::Position
+                mtl::GlslModuleSemantic::Position
             };
-            GlslModuleDefinition first =
+            mtl::GlslModuleDefinition first =
                 make_definition("ambiguous_first");
-            GlslModuleDefinition second =
+            mtl::GlslModuleDefinition second =
                 make_definition("ambiguous_second");
             first.semantic_provides = position;
             first.semantic_provide_count = 1;
             second.semantic_provides = position;
             second.semantic_provide_count = 1;
 
-            GlslModuleRegistry registry;
-            GlslModuleMetadataValidationDiagnostic diagnostic{};
+            mtl::GlslModuleRegistry registry;
+            mtl::GlslModuleMetadataValidationDiagnostic diagnostic{};
             if (!registry.Register(first)
              || !registry.Register(second)
-             || ValidateGlslModuleRegistryMetadata(registry, diagnostic)
+             || mtl::ValidateGlslModuleRegistryMetadata(registry, diagnostic)
              || diagnostic.error
-                    != GlslModuleMetadataValidationError::
+                    != mtl::GlslModuleMetadataValidationError::
                         AmbiguousProviderPriority)
             {
                 result.diagnostics.emplace_back(
@@ -619,12 +619,12 @@ namespace gate
         }
 
         {
-            GlslModuleDefinition base =
+            mtl::GlslModuleDefinition base =
                 make_definition("metadata_hash");
-            GlslModuleDefinition changed = base;
+            mtl::GlslModuleDefinition changed = base;
             changed.priority = 10;
-            if (GetGlslModuleDefinitionHash(base)
-                == GetGlslModuleDefinitionHash(changed))
+            if (mtl::GetGlslModuleDefinitionHash(base)
+                == mtl::GetGlslModuleDefinitionHash(changed))
             {
                 result.diagnostics.emplace_back(
                     "module metadata changes must affect definition hash");
@@ -746,7 +746,7 @@ void main()
 }
 )GLSL";
 
-        SPVData *spv = CompileShader(
+        graph::SPVData *spv = graph::CompileShader(
             static_cast<uint32_t>(VK_SHADER_STAGE_VERTEX_BIT), shader_source);
         if (!spv)
         {
@@ -756,13 +756,13 @@ void main()
 
         hgl::ValueArray<uint8_t> flat_storage;
         ShaderFlatView view{};
-        const bool reflected = ReflectSPVData(
+        const bool reflected = graph::ReflectSPVData(
             spv,
             static_cast<uint32_t>(VK_SHADER_STAGE_VERTEX_BIT),
             "main",
             flat_storage,
             view);
-        FreeSPVData(spv);
+        graph::FreeSPVData(spv);
 
         if (!reflected)
         {
@@ -844,7 +844,7 @@ void main()
 }
 )GLSL";
 
-        SPVData *spv = CompileShader(
+        graph::SPVData *spv = graph::CompileShader(
             static_cast<uint32_t>(VK_SHADER_STAGE_VERTEX_BIT), shader_source);
         if (!spv)
         {
@@ -855,13 +855,13 @@ void main()
 
         hgl::ValueArray<uint8_t> flat_storage;
         ShaderFlatView view{};
-        const bool reflected = ReflectSPVData(
+        const bool reflected = graph::ReflectSPVData(
             spv,
             static_cast<uint32_t>(VK_SHADER_STAGE_VERTEX_BIT),
             "main",
             flat_storage,
             view);
-        FreeSPVData(spv);
+        graph::FreeSPVData(spv);
         if (!reflected)
         {
             result.diagnostics.emplace_back(
@@ -904,11 +904,11 @@ void main()
         result.name = "MI.module-invariants";
 
         // 1. Real ShaderLibrary scan: names unique, stable IDs unique.
-        GlslModuleRegistry registry;
+        mtl::GlslModuleRegistry registry;
         int file_count = 0;
         int error_count = 0;
         if (!registry.LoadDirectory(
-                hgl::ToOSString(GetShaderLibraryPath()),
+                hgl::ToOSString(mtl::GetShaderLibraryPath()),
                 &file_count, &error_count))
         {
             result.diagnostics.emplace_back(
@@ -967,11 +967,11 @@ void main()
         GateResult result;
         result.name = "MI.sampler-reference-contract";
 
-        GlslModuleRegistry registry;
+        mtl::GlslModuleRegistry registry;
         int file_count = 0;
         int error_count = 0;
         if (!registry.LoadDirectory(
-                hgl::ToOSString(GetShaderLibraryPath()),
+                hgl::ToOSString(mtl::GetShaderLibraryPath()),
                 &file_count, &error_count))
         {
             result.diagnostics.emplace_back(
@@ -986,16 +986,16 @@ void main()
                 + std::to_string(error_count) + " errors");
         }
 
-        auto &lib = SamplerPresetLibrary::Instance();
+        auto &lib = mtl::SamplerPresetLibrary::Instance();
         if (lib.GetCount() == 0
-         && !lib.Load(hgl::ToOSString(GetShaderLibraryPath() + "/contract/sampler.toml")))
+         && !lib.Load(hgl::ToOSString(mtl::GetShaderLibraryPath() + "/contract/sampler.toml")))
         {
             result.diagnostics.emplace_back("contract/sampler.toml load failed");
             result.passed = false;
             return result;
         }
 
-        const auto declares = [](const GlslModuleDefinition &definition,
+        const auto declares = [](const mtl::GlslModuleDefinition &definition,
                                  const char *preset)
         {
             for (uint32_t i = 0;
@@ -1097,8 +1097,8 @@ void main()
 
         // 3. 声明→材质校验器：required 缺失必须失败并报出名字，optional 放行。
         {
-            ShaderCodeResourceManifest manifest;
-            GlslModuleSamplerReferenceRequirement required_sampler;
+            mtl::ShaderCodeResourceManifest manifest;
+            mtl::GlslModuleSamplerReferenceRequirement required_sampler;
             required_sampler.sampler_name = "Trilinear";
             required_sampler.required = true;
             if (manifest.sampler_references.Add(required_sampler) < 0)
@@ -1107,9 +1107,9 @@ void main()
             manifest.sampler_reference_count =
                 static_cast<uint32_t>(manifest.sampler_references.GetCount());
 
-            ResolvedMaterial material;
+            mtl::ResolvedMaterial material;
             const char *missing = nullptr;
-            if (ValidateShaderCodeResourceManifestSamplerReferences(
+            if (mtl::ValidateShaderCodeResourceManifestSamplerReferences(
                     manifest, material, &missing))
             {
                 result.diagnostics.emplace_back(
@@ -1122,7 +1122,7 @@ void main()
             }
 
             material.sampler_names.push_back("Trilinear");
-            if (!ValidateShaderCodeResourceManifestSamplerReferences(
+            if (!mtl::ValidateShaderCodeResourceManifestSamplerReferences(
                     manifest, material))
             {
                 result.diagnostics.emplace_back(
@@ -1130,8 +1130,8 @@ void main()
             }
 
             manifest.sampler_references[0].required = false;
-            ResolvedMaterial empty_material;
-            if (!ValidateShaderCodeResourceManifestSamplerReferences(
+            mtl::ResolvedMaterial empty_material;
+            if (!mtl::ValidateShaderCodeResourceManifestSamplerReferences(
                     manifest, empty_material))
             {
                 result.diagnostics.emplace_back(
@@ -1173,7 +1173,7 @@ void main()
                 "float x; // #include \"common/trailing.glsl\"\n";
 
             hgl::AnsiStringList paths;
-            const int collected = CollectGlslModuleIncludePaths(
+            const int collected = mtl::CollectGlslModuleIncludePaths(
                 kProbe, static_cast<int>(sizeof(kProbe) - 1), paths);
 
             if (collected != 2 || paths.GetCount() != 2)
@@ -1186,11 +1186,11 @@ void main()
                     "include scanner collected unexpected paths");
         }
 
-        GlslModuleRegistry registry;
+        mtl::GlslModuleRegistry registry;
         int file_count = 0;
         int error_count = 0;
         if (!registry.LoadDirectory(
-                hgl::ToOSString(GetShaderLibraryPath()),
+                hgl::ToOSString(mtl::GetShaderLibraryPath()),
                 &file_count, &error_count))
         {
             result.diagnostics.emplace_back(
@@ -1275,13 +1275,13 @@ void main()
         //    被 include 编进去、却在图里完全不可见的模块）。
         {
             const char *roots[] = { "surface_sky_minimal" };
-            ShaderCodeResourceManifest manifest{};
-            if (!BuildShaderCodeResourceManifest(
+            mtl::ShaderCodeResourceManifest manifest{};
+            if (!mtl::BuildShaderCodeResourceManifest(
                     roots, 1, manifest, &registry))
             {
                 result.diagnostics.emplace_back(
                     std::string("sky_minimal_surface manifest failed: ")
-                    + GetShaderCodeResourceManifestErrorName(manifest.error));
+                    + mtl::GetShaderCodeResourceManifestErrorName(manifest.error));
             }
             else
             {
@@ -1384,7 +1384,7 @@ void main()
             FixedFragmentSource fixed_source;
             hgl::AnsiString mesh_options_text;
             hgl::AnsiString common_options_text;
-            std::unique_ptr<ShaderBuildContext> ctx =
+            std::unique_ptr<mtl::ShaderBuildContext> ctx =
                 BuildReflectionCoverageVariant(
                     variant, build_diagnostic, &fixed_source,
                     &mesh_options_text, &common_options_text);
@@ -1442,7 +1442,7 @@ void main()
                 // 编译由本门自己做（而不是让 BuildReflectionCoverageVariant 顺手 finalize），
                 // 这样「哪个 stage 的哪一步失败」能落到诊断里：
                 // `FinalizeShaderBuildContext` 对空源码是静默 false，看不出根因。
-                ShaderCreateInfo *si = ctx->GetStageShader(stage_enums[i]);
+                mtl::ShaderCreateInfo *si = ctx->GetStageShader(stage_enums[i]);
                 if (!si)
                 {
                     result.diagnostics.emplace_back(
@@ -1504,7 +1504,7 @@ void main()
 
                 hgl::ValueArray<uint8_t> flat_storage;
                 ShaderFlatView view{};
-                if (!ReflectSPVData(
+                if (!graph::ReflectSPVData(
                         si->GetSPVData(), si->GetSPVSize(), stage_bits[i],
                         "main", flat_storage, view)
                  || !reflection[i].Extract(view))
@@ -1585,7 +1585,7 @@ void main()
 
             // ③ 输出附件：前向着色写颜色，纯深度/阴影一个都不写
             const bool expects_color =
-                variant.purpose == ShaderProgramPurpose::ForwardColor;
+                variant.purpose == mtl::ShaderProgramPurpose::ForwardColor;
             const int color_outputs = reflection[1].stage_outputs.GetCount();
 
             if (expects_color && color_outputs <= 0)

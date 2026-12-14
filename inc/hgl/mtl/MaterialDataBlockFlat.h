@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 /**
  * 材质数据块的 **FlatBuffers 形态**（工具侧）。

@@ -2,7 +2,7 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/type/String.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 
@@ -53,4 +53,4 @@ public:
 
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

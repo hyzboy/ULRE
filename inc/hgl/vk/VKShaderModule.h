@@ -2,7 +2,7 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKVertexInputFormat.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 
@@ -46,4 +46,4 @@ public:
 };//class ShaderModule
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

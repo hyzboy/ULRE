@@ -10,7 +10,7 @@
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/sync/Atomic.h>
 #include<hgl/type/Smart.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl{
 /**
@@ -425,4 +425,4 @@ public:
 
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

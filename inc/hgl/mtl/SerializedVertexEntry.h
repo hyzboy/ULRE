@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 // SerializedVertexEntry —— 仅 ShaderGen 生成侧使用的顶点条目中间表示。
 // 顶点数据统一走 Vertex 集 SSBO；使用方仅剩 ShaderGen 编译链与回归门工具。

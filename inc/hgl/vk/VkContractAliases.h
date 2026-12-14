@@ -1,12 +1,12 @@
 #pragma once
 
-// TEMPORARY A-phase namespace bridge (Phase A only, removed in Phase B).
+#include<hgl/vk/VkFwd.h>
+
+// Vulkan backend contract aliases (explicit single-symbol re-exports).
 //
-// 仍留在 hgl::graph 的「后端无关契约类型」在 Vulkan 后端以非限定名使用。
 // 注意：不要在这里引入 SceneGraph 的实体/资源类型（GeometryData、TextureManager 等）——
 // 那会与 hgl::ecs / hgl::graph 中的同名类型在使用 using-directive 时产生二义性。
 
-#include<hgl/vk/VkFwd.h>
 #include<hgl/graph/contracts/DescriptorSetTypeDef.h>
 #include<hgl/graph/contracts/PrimitiveType.h>
 #include<hgl/common/RenderTargetOutputConfig.h>
@@ -40,4 +40,3 @@ namespace hgl::vk
     using hgl::graph::ViewportInfo;
 }
 
-#include<hgl/vk/VkCompat.h>

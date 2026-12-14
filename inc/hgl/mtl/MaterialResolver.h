@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 // MaterialResolver.h —— 材质**数据面**入口（配方 → ResolvedMaterial / 构建请求）。
 //

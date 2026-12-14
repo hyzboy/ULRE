@@ -36,7 +36,7 @@ private:
     UTF8StringList tex_list;
 
     int material_count;
-    MaterialData *material_list;
+    ecs::MaterialData *material_list;
 
 private:
 

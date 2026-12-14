@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/vk/VK.h>
 #include <hgl/util/hash/FNV1a.h>

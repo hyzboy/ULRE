@@ -69,7 +69,7 @@
 #include <windows.h>
 #include <commdlg.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 
 #endif
@@ -99,11 +99,11 @@ namespace
     int         g_argc = 0;
     os_char   **g_argv = nullptr;
 
-    GeometryVertexFormat CreateVertexLuminance3DGeometryVertexFormat()
+    scene::GeometryVertexFormat CreateVertexLuminance3DGeometryVertexFormat()
     {
-        GeometryVertexFormat gvf{
-            {VertexSemantic::Position,  VF_V3F},
-            {VertexSemantic::Luminance, VF_V1UN8},
+        scene::GeometryVertexFormat gvf{
+            {graph::VertexSemantic::Position,  VF_V3F},
+            {graph::VertexSemantic::Luminance, VF_V1UN8},
         };
         return gvf;
     }
@@ -129,35 +129,35 @@ namespace
     }
 
     /// SkyMode（资产 `[ambient].mode` 的视觉模式）→ 预览档位
-    inline bool SkyModeToTechnique(SkyMode mode, SkyTechnique &out)
+    inline bool SkyModeToTechnique(scene::SkyMode mode, ecs::SkyTechnique &out)
     {
         switch (mode)
         {
-        case SkyMode::Atmosphere:    out = SkyTechnique::Atmosphere;   return true;
-        case SkyMode::CubeMapIBL:    out = SkyTechnique::CubeMap;      return true;
-        case SkyMode::OctahedralIBL: out = SkyTechnique::Octahedral;   return true;
-        case SkyMode::LambertDome:   out = SkyTechnique::LambertDome;  return true;
-        case SkyMode::SHLightOnly:   out = SkyTechnique::SH9;          return true;
+        case scene::SkyMode::Atmosphere:    out = ecs::SkyTechnique::Atmosphere;   return true;
+        case scene::SkyMode::CubeMapIBL:    out = ecs::SkyTechnique::CubeMap;      return true;
+        case scene::SkyMode::OctahedralIBL: out = ecs::SkyTechnique::Octahedral;   return true;
+        case scene::SkyMode::LambertDome:   out = ecs::SkyTechnique::LambertDome;  return true;
+        case scene::SkyMode::SHLightOnly:   out = ecs::SkyTechnique::SH9;          return true;
         default:                     return false;   // None / 未写 ⇒ 由调用方兜底
         }
     }
 }//namespace
 
-class EnvSunPickerApp : public WorkObject
+class EnvSunPickerApp : public app::WorkObject
 {
 private:
 
-    ECSContext *ecs_context   = nullptr;
-    Entity *    camera_entity = nullptr;
-    CameraComponent *camera   = nullptr;
-    std::shared_ptr<EnvironmentSystem> environment_system;
-    std::shared_ptr<LightSystem>       light_system;
+    ecs::ECSContext *ecs_context   = nullptr;
+    ecs::Entity *    camera_entity = nullptr;
+    ecs::CameraComponent *camera   = nullptr;
+    std::shared_ptr<ecs::EnvironmentSystem> environment_system;
+    std::shared_ptr<ecs::LightSystem>       light_system;
 
     // ── 资产与档位 ──
     OSString           asset_path;              ///< 打开的文件路径（保存回同路径的双格式）
-    EnvironmentAsset * asset    = nullptr;      ///< 注册表持有，这里只观察
+    scene::EnvironmentAsset * asset    = nullptr;      ///< 注册表持有，这里只观察
     OSString           env_uri;                 ///< "env:file:<path>"
-    SkyTechnique       techniques[5]{};         ///< 资产里实际存在的技术档位（数字键顺序）
+    ecs::SkyTechnique       techniques[5]{};         ///< 资产里实际存在的技术档位（数字键顺序）
     int                technique_count = 0;
     int                technique_index = 0;
 
@@ -167,11 +167,11 @@ private:
     bool           dirty = false;
 
     // ── 线段渲染资源（RayPicking 同款通路）──
-    Geometry *          geom_line = nullptr;
-    VAB *               line_vab  = nullptr;
-    PrimitiveAsset      line_asset{};
+    scene::Geometry *          geom_line = nullptr;
+    vk::VAB *               line_vab  = nullptr;
+    scene::PrimitiveAsset      line_asset{};
     ::hgl::mtl::MaterialRecipe line_recipe{};
-    GlobalSSBOBinding   line_material_data_accessor{};
+    scene::GlobalSSBOBinding   line_material_data_accessor{};
 
     // ── 输入边沿检测 ──
     // 键盘槽位：0=Esc 1=S 2..6=_1.._5 7=Ctrl（左/右任一）
@@ -220,7 +220,7 @@ private:
 
         asset_path = path;
 
-        EnvironmentAssetRegistry &registry = environment_system->GetEnvironmentRegistry();
+        scene::EnvironmentAssetRegistry &registry = environment_system->GetEnvironmentRegistry();
         asset = registry.LoadFile(asset_path);
         if (!asset)
         {
@@ -233,19 +233,19 @@ private:
         env_uri = OS_TEXT("env:file:") + asset_path;
 
         // ── 收集资产里实际存在的技术档位（数字键 1..N 的顺序）──
-        const EnvironmentSpec &spec = asset->GetSpec();
+        const scene::EnvironmentSpec &spec = asset->GetSpec();
         technique_count = 0;
-        auto push = [&](SkyTechnique t)
+        auto push = [&](ecs::SkyTechnique t)
         {
             if (technique_count < 5)
                 techniques[technique_count++] = t;
         };
-        if (spec.cubemap.present)       push(SkyTechnique::CubeMap);
-        if (spec.octahedral.present)    push(SkyTechnique::Octahedral);
-        if (spec.lambert_dome.present)  push(SkyTechnique::LambertDome);
-        if (spec.atmosphere.present)    push(SkyTechnique::Atmosphere);
+        if (spec.cubemap.present)       push(ecs::SkyTechnique::CubeMap);
+        if (spec.octahedral.present)    push(ecs::SkyTechnique::Octahedral);
+        if (spec.lambert_dome.present)  push(ecs::SkyTechnique::LambertDome);
+        if (spec.atmosphere.present)    push(ecs::SkyTechnique::Atmosphere);
         if (spec.sh9.auto_generate.present || spec.sh9.bands.present)
-            push(SkyTechnique::SH9);
+            push(ecs::SkyTechnique::SH9);
 
         if (technique_count == 0)
         {
@@ -257,7 +257,7 @@ private:
         technique_index = 0;
         if (spec.ambient.mode.present)
         {
-            SkyTechnique mode_tech;
+            ecs::SkyTechnique mode_tech;
             if (SkyModeToTechnique(spec.ambient.mode.value, mode_tech))
             {
                 for (int i = 0; i < technique_count; ++i)
@@ -284,11 +284,11 @@ private:
         if (!environment_system || !asset)
             return false;
 
-        const SkyTechnique tech = techniques[technique_index];
+        const ecs::SkyTechnique tech = techniques[technique_index];
 
         if (!environment_system->SetupSkyEnvironment(env_uri, tech))
         {
-            GLogError(u8"[EnvSunPicker] 装配档位失败：%s", GetSkyTechniqueName(tech));
+            GLogError(u8"[EnvSunPicker] 装配档位失败：%s", ecs::GetSkyTechniqueName(tech));
             return false;
         }
 
@@ -298,7 +298,7 @@ private:
             light_system->SetMainLightDirection(sun_direction);
 
         GLogInfo(u8"[EnvSunPicker] 档位=%s（%d/%d），太阳=(%.3f, %.3f, %.3f)%s",
-                 GetSkyTechniqueName(tech), technique_index + 1, technique_count,
+                 ecs::GetSkyTechniqueName(tech), technique_index + 1, technique_count,
                  sun_direction.x, sun_direction.y, sun_direction.z,
                  sun_written_in_asset ? "" : " [资产未写[sun]，点击将写入]");
         return true;
@@ -342,15 +342,15 @@ private:
     bool CreateSunLine()
     {
         auto *device = GetDevice();
-        auto *buffer_manager = GetManager<BufferManager>();
+        auto *buffer_manager = GetManager<scene::BufferManager>();
         auto *geometry_registry = GetGeometryAssetRegistry();
         if (!device || !buffer_manager || !geometry_registry)
             return false;
 
-        GeometryCreater gc(device, CreateVertexLuminance3DGeometryVertexFormat(), buffer_manager);
+        scene::GeometryCreater gc(device, CreateVertexLuminance3DGeometryVertexFormat(), buffer_manager);
         gc.Init("EnvSunPicker.SunRay", 6);
-        if (!gc.WriteVAB(VAN::Position, VF_V3F, g_line_positions) ||
-            !gc.WriteVAB(VAN::Luminance, VF_V1UN8, g_line_luminance))
+        if (!gc.WriteVAB(graph::VAN::Position, VF_V3F, g_line_positions) ||
+            !gc.WriteVAB(graph::VAN::Luminance, VF_V1UN8, g_line_luminance))
             return false;
 
         geom_line = gc.Create();
@@ -360,13 +360,13 @@ private:
         if (!geom_line)
             return false;
 
-        line_asset = PrimitiveAsset(geom_line, &line_recipe, PrimitiveType::Lines);
+        line_asset = scene::PrimitiveAsset(geom_line, &line_recipe, graph::PrimitiveType::Lines);
 
-        auto *line_entity = ecs_context->CreateEntity<Entity>("SunRay");
-        line_vab = geom_line->GetVAB(VAN::Position);
+        auto *line_entity = ecs_context->CreateEntity<ecs::Entity>("SunRay");
+        line_vab = geom_line->GetVAB(graph::VAN::Position);
 
         auto transform = ecs_context->Spatial().GetTransform(
-            ecs_context->Spatial().CreateTransform(line_entity->GetEntityID(), Mobility::Static));
+            ecs_context->Spatial().CreateTransform(line_entity->GetEntityID(), ecs::Mobility::Static));
         transform.SetLocalPosition(glm::vec3(0.0f, 0.0f, 0.0f));
         transform.SetLocalRotation(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
         transform.SetLocalScale(glm::vec3(1.0f, 1.0f, 1.0f));
@@ -375,7 +375,7 @@ private:
         auto *material_data_comp = line_entity->GetContextAs<hgl::ecs::ECSContext>()->RenderData().GetOrCreateMaterialData(line_entity);
         primitive_comp->GetOwner()->GetContextAs<hgl::ecs::ECSContext>()
             ->GetOrCreateGeometryData(primitive_comp->GetOwnerID())->SetPrimitiveAsset(&line_asset);
-        MaterialData::MaterialDataAuthoringResource line_struct{};
+        ecs::MaterialData::MaterialDataAuthoringResource line_struct{};
         line_struct = line_material_data_accessor;
         material_data_comp->SetDataResource(line_struct);
 
@@ -409,11 +409,11 @@ private:
         if (!ecs_context || !ecs_context->EnsureCameraSystem())
             return false;
 
-        camera_entity = ecs_context->CreateEntity<Entity>("MainCamera");
+        camera_entity = ecs_context->CreateEntity<ecs::Entity>("MainCamera");
         // 相机 = 世界级资源：经世界访问器创建（实体只是宿主）
         camera = ecs_context->GetOrCreateCamera(camera_entity);
 
-        camera->control_mode = CameraControlMode::FirstPerson;
+        camera->control_mode = ecs::CameraControlMode::FirstPerson;
         camera->position = math::Vector3f(0.0f, 0.0f, 0.0f);
         camera->world_up = math::Vector3f(0.0f, 0.0f, 1.0f);   // 世界 Z-up
         camera->yaw = 0.0f;
@@ -434,8 +434,8 @@ private:
 
     void PickSunAtMouse()
     {
-        const CameraInfo *ci = ecs_context ? ecs_context->ResolveActiveCameraInfo() : nullptr;
-        const ViewportInfo *vi = GetViewportInfo();
+        const graph::CameraInfo *ci = ecs_context ? ecs_context->ResolveActiveCameraInfo() : nullptr;
+        const graph::ViewportInfo *vi = GetViewportInfo();
         const math::Vector2i *mouse = GetMouseCoord();
         if (!ci || !vi || !mouse || !asset)
             return;
@@ -454,7 +454,7 @@ private:
         sun_written_in_asset = true;
 
         // 写回资产内存态：[sun].direction（Presence 双标志都要置）
-        EnvironmentSpec &spec = asset->GetSpec();
+        scene::EnvironmentSpec &spec = asset->GetSpec();
         spec.sun.present = true;
         spec.sun.value.direction.present = true;
         spec.sun.value.direction.value = dir;
@@ -531,7 +531,7 @@ private:
     //  输入处理（边沿检测）
     // ════════════════════════════════════════════════════════════
 
-    void HandleInput(InputSystem *input)
+    void HandleInput(ecs::InputSystem *input)
     {
         bool keys[kKeySlotCount];
         keys[0] = input->IsKeyDown(io::KeyboardButton::Esc);
@@ -638,15 +638,15 @@ public:
         if (!ecs_context)
             return false;
 
-        environment_system = ecs_context->GetSystem<EnvironmentSystem>();
+        environment_system = ecs_context->GetSystem<ecs::EnvironmentSystem>();
         if (!environment_system)
-            environment_system = ecs_context->RegisterSystem<EnvironmentSystem>();
+            environment_system = ecs_context->RegisterSystem<ecs::EnvironmentSystem>();
         if (!environment_system)
             return false;
 
-        light_system = ecs_context->GetSystem<LightSystem>();
+        light_system = ecs_context->GetSystem<ecs::LightSystem>();
         if (!light_system)
-            light_system = ecs_context->RegisterSystem<LightSystem>();
+            light_system = ecs_context->RegisterSystem<ecs::LightSystem>();
         if (!light_system)
             return false;
 
@@ -664,7 +664,7 @@ public:
 
             // 退出必须走宿主仲裁：这里只写退出意图与返回码，RunFramework 在安全帧边界
             // 执行 PrepareClose → 析构 WorkObject → Close；绝不在此终结进程。
-            if (!hgl::RequestAppExit(pass ? 0 : 1))
+            if (!hgl::app::RequestAppExit(pass ? 0 : 1))
                 GLogError(u8"[EnvSunPicker] 自检退出请求没有宿主目标（未绑定 WorkObject）");
             return false;
         }
@@ -693,7 +693,7 @@ public:
 
     void Tick(double delta_time) override
     {
-        WorkObject::Tick(delta_time);
+        app::WorkObject::Tick(delta_time);
 
         // 眼睛钉死在世界原点（FirstPerson 的 WASD 若挪了位置也复位）
         if (camera &&
@@ -703,9 +703,9 @@ public:
             camera->matrix_dirty = true;
         }
 
-        auto input = ecs_context->GetSystem<InputSystem>();
+        auto input = ecs_context->GetSystem<ecs::InputSystem>();
         if (!input)
-            input = ecs_context->RegisterSystem<InputSystem>();
+            input = ecs_context->RegisterSystem<ecs::InputSystem>();
         if (!input)
             return;
 
@@ -779,7 +779,7 @@ void EnvSunPickerApp::RequestQuit()
         return;
     }
     // 兜底：拿不到句柄（不该发生）。仍走宿主退出仲裁，绝不终结进程。
-    if (!hgl::RequestAppExit(dirty ? 1 : 0))
+    if (!hgl::app::RequestAppExit(dirty ? 1 : 0))
         GLogError(u8"[EnvSunPicker] 退出请求没有宿主目标（未绑定 WorkObject）");
 }
 
@@ -798,7 +798,7 @@ void EnvSunPickerApp::UpdateWindowTitle()
 
 void EnvSunPickerApp::RequestQuit()
 {
-    if (!hgl::RequestAppExit(0))
+    if (!hgl::app::RequestAppExit(0))
         GLogError(u8"[EnvSunPicker] 退出请求没有宿主目标（未绑定 WorkObject）");
 }
 
@@ -810,9 +810,9 @@ void EnvSunPickerApp::RequestQuit()
 
 bool EnvSunPickerApp::RunSelfCheck(const OSString &src_path)
 {
-    EnvironmentAssetRegistry &registry = environment_system->GetEnvironmentRegistry();
+    scene::EnvironmentAssetRegistry &registry = environment_system->GetEnvironmentRegistry();
 
-    EnvironmentAsset *a = registry.LoadFile(src_path);
+    scene::EnvironmentAsset *a = registry.LoadFile(src_path);
     if (!a)
     {
         GLogError(u8"[EnvSunPicker][selfcheck] 加载失败：%ls（%s）",
@@ -821,7 +821,7 @@ bool EnvSunPickerApp::RunSelfCheck(const OSString &src_path)
     }
 
     const math::Vector3f probe(0.1234f, 0.5678f, 0.8147f);   // 任意非退化方向（自检专用）
-    EnvironmentSpec &spec = a->GetSpec();
+    scene::EnvironmentSpec &spec = a->GetSpec();
     spec.sun.present = true;
     spec.sun.value.direction.present = true;
     spec.sun.value.direction.value = probe;
@@ -854,14 +854,14 @@ bool EnvSunPickerApp::RunSelfCheck(const OSString &src_path)
     for (int fmt = 0; fmt < 2; ++fmt)
     {
         const OSString p = (fmt == 0) ? (stem + OS_TEXT(".env.toml")) : (stem + OS_TEXT(".env"));
-        EnvironmentAsset *b = registry.LoadFile(p);
+        scene::EnvironmentAsset *b = registry.LoadFile(p);
         if (!b)
         {
             GLogError(u8"[EnvSunPicker][selfcheck] 重载失败：%ls（%s）",
                       p.c_str(), registry.GetLastError().c_str());
             return false;
         }
-        const EnvironmentSpec &rs = b->GetSpec();
+        const scene::EnvironmentSpec &rs = b->GetSpec();
         if (!rs.sun.present || !rs.sun.value.direction.present)
         {
             GLogError(u8"[EnvSunPicker][selfcheck] 重载后 [sun].direction 丢失：%ls", p.c_str());
@@ -884,5 +884,5 @@ int os_main(int argc, os_char **argv)
 {
     g_argc = argc;
     g_argv = argv;
-    return RunFramework<EnvSunPickerApp>(kWindowTitle, argc, argv, 1280, 720);
+    return app::RunFramework<EnvSunPickerApp>(kWindowTitle, argc, argv, 1280, 720);
 }

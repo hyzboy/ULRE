@@ -11,6 +11,7 @@
 #include <hgl/vk/buffer/IndirectCommandBuffer.h>
 #include <hgl/vk/VKBufferReadback.h>
 #include <hgl/log/Log.h>
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;

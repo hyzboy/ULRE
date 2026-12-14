@@ -78,7 +78,7 @@ namespace hgl::ecs
         /// Returns false and preserves failed buffer identities so teardown can be retried.
         bool Shutdown();
 
-        bool RecordClearWriteBuffer(RenderCmdBuffer *cmd);
+        bool RecordClearWriteBuffer(vk::RenderCmdBuffer *cmd);
         bool MarkWriteContentsProduced();
         bool CommitFrame(bool submission_succeeded);
         void Invalidate();

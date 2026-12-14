@@ -26,4 +26,4 @@ namespace hgl::vk
                          const uint32_t layer_count);
 }
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

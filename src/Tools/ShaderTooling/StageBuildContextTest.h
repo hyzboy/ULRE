@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 // StageBuildContextTest.h — 回归门专用的 stage key/接口一致性测试辅助。
 // 原生产头 ShaderStageBuildContext.h（2026-09 清扫迁出）：生产路径构建
@@ -24,7 +24,7 @@ namespace hgl::mtl
     struct ShaderStageInterfaceVariable
     {
         uint64 symbol_id = 0;
-        ShaderStageValueType value_type = ShaderStageValueType::Unknown;
+        mtl::ShaderStageValueType value_type = mtl::ShaderStageValueType::Unknown;
         uint32 location = 0;
         uint32 flags = 0;
 
@@ -50,7 +50,7 @@ namespace hgl::mtl
 
     struct ShaderStageBuildContext
     {
-        ShaderStage stage = ShaderStage::Mesh;
+        graph::ShaderStage stage = graph::ShaderStage::Mesh;
         uint64 definition_hash = 0;
         uint64 compile_inputs_hash = 0;
         uint64 compiler_hash = 0;
@@ -68,9 +68,9 @@ namespace hgl::mtl
             return h;
         }
 
-        ShaderStageKey BuildKey() const noexcept
+        mtl::ShaderStageKey BuildKey() const noexcept
         {
-            ShaderStageKey key;
+            mtl::ShaderStageKey key;
             key.stage = stage;
             key.definition_hash = definition_hash;
             key.compile_inputs_hash = compile_inputs_hash;

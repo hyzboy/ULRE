@@ -3,7 +3,7 @@
 #include<hgl/mtl/ShaderCompilerSPVData.h>
 #include<cstring>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 namespace hgl{namespace mtl{
 ShaderCreateInfo::SPVReleaser ShaderCreateInfo::spv_releaser=nullptr;
 

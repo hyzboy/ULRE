@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 #define NTB_BIT_NORMAL                  (1<<0)
 #define NTB_BIT_TANGENT                 (1<<1)
 #define NTB_BIT_BINORMAL                (1<<2)

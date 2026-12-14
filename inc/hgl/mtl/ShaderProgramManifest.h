@@ -16,7 +16,7 @@
  */
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/CoreType.h>
 #include <hgl/asset/AssetAnnotation.h>

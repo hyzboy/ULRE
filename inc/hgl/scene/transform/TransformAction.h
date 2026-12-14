@@ -6,7 +6,7 @@
 
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 #include<hgl/type/TypeInfo.h>
 #include<hgl/math/VectorOperations.h>
 #include<hgl/math/VectorTypes.h>

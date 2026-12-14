@@ -3,7 +3,7 @@
 #include<hgl/vk/buffer/StagedBuffer.h>
 #include<hgl/vk/VKPhysicalDevice.h>
 #include<cassert>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 

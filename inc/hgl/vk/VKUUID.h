@@ -1,6 +1,6 @@
 ﻿#pragma once
 #include<hgl/type/String.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 template<typename T>
@@ -18,4 +18,4 @@ inline hgl::String<T> VkUUID2String(const hgl::uint8 *pipelineCacheUUID)
 }
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

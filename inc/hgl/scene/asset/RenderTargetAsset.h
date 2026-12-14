@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 /**
  * RenderTargetAsset —— 可命名的离屏渲染目标规约

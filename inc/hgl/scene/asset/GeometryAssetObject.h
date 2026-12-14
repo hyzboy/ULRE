@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 /**
  * 几何资产的 `AssetObject` 外壳与工厂加载器。

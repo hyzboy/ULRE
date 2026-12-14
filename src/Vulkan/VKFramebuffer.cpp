@@ -5,7 +5,7 @@
 #include<hgl/vk/VKRenderPass.h>
 #include<hgl/vk/VKTexture.h>
 #include<hgl/type/Smart.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 

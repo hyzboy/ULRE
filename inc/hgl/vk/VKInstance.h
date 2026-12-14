@@ -6,7 +6,7 @@
 #include<hgl/platform/Window.h>
 #include<hgl/vk/VKPhysicalDevice.h>
 #include<hgl/vk/VKDebugOut.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
     #define VK_BOOL1BIT(name)   bool name:1;

@@ -1,8 +1,8 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 /**
  * 材质子系统的异步解析落地层（三级流水线的 Tier 2 → Tier 3 桥）。

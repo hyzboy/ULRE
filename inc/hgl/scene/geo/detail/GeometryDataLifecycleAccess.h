@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 /**
  * GeometryDataLifecycleAccess —— 几何数据销毁入口的**引擎内部**适配层。

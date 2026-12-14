@@ -1,7 +1,6 @@
 #pragma once
 
-// 材质域对下层契约/场景/后端的依赖入口。
-// 仅负责引入契约头与单符号兼容别名；不做 namespace using-directive 注入。
+// 材质域依赖聚合头（引入图形契约头与必要单符号别名；不向其它域注入命名空间）。
 // hgl::mtl 代码一律显式限定 scene:: / graph:: / vk::。
 
 #include<hgl/graph/contracts/DescriptorSetTypeDef.h>

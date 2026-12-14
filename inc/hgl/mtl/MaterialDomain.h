@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/graph/contracts/TextureSamplerTypeDef.h>
 #include <hgl/graph/contracts/VertexAttribDef.h>

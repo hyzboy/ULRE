@@ -42,7 +42,7 @@ namespace hgl::ecs
      * 技术档位 → 视觉模式。`Default` 返回 `fallback`（一般是资产 `[ambient].mode`
      * 或调用方现配的 `cfg.mode`）。
      */
-    SkyMode SkyTechniqueToSkyMode(SkyTechnique technique, SkyMode fallback) noexcept;
+    scene::SkyMode SkyTechniqueToSkyMode(SkyTechnique technique, scene::SkyMode fallback) noexcept;
 
     // ═══════════════════════════════════════════════════════════════════════════
     // 统一天空 + 天光管理的**输入契约**
@@ -67,14 +67,14 @@ namespace hgl::ecs
     // `hgl/scene/asset/EnvironmentAssetSpec.h`，本头把它们转出到 `hgl::ecs`。
 
     /// 模式名（诊断 / 日志用）。
-    const char *GetSkyModeName(SkyMode mode) noexcept;
+    const char *GetSkyModeName(scene::SkyMode mode) noexcept;
 
     /// 该模式的默认几何体 URI；`SHLightOnly` 没有默认几何体 ⇒ 返回 nullptr。
-    const char *GetSkyModeGeometryURI(SkyMode mode) noexcept;
+    const char *GetSkyModeGeometryURI(scene::SkyMode mode) noexcept;
 
     /// 该模式的天空几何体是否自带 UV（半球穹顶 = 是，全天球 = 否）。
     /// 顶点流按此选择：带 UV 的几何体声明 `Position|TexCoord`，否则只声明 `Position`。
-    bool SkyModeGeometryHasUV(SkyMode mode) noexcept;
+    bool SkyModeGeometryHasUV(scene::SkyMode mode) noexcept;
 
     /**
      * 天空 + 天光的完整配置。
@@ -86,7 +86,7 @@ namespace hgl::ecs
     {
     public:
 
-        SkyMode mode = SkyMode::SHLightOnly;
+        scene::SkyMode mode = scene::SkyMode::SHLightOnly;
 
         /**
          * 视觉天空的材质配方名（`GetRecipe()` 的名字，如 `IBLEnvironment.Sky`）。
@@ -139,7 +139,7 @@ namespace hgl::ecs
         /// 太阳辐照度标定：`sun_irradiance = 主光强度 × 本值`；0 = 天光不含太阳项。
         float sh_sun_irradiance_scale = 0.35f;
 
-        SkyAmbientLDR ldr = SkyAmbientLDR::Auto;
+        scene::SkyAmbientLDR ldr = scene::SkyAmbientLDR::Auto;
         float ldr_exposure_base   = 2.5f;   ///< 基准曝光倍率
         float ldr_sun_scale       = 1.0f;   ///< 太阳高度角/光强调制权重
         float ldr_min_ambient     = 0.05f;  ///< 夜间保底环境光比例

@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 /**
  * RenderCollectInternal.h —— 收集系统**跨实现单元**的内部辅助。

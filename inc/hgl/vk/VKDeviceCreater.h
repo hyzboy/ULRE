@@ -3,7 +3,7 @@
 #include<hgl/common/RenderOptions.h>   // 编译期开关台帐（§2：HGL_VK_DESCRIPTOR_POOL_FALLBACK）
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 class VulkanSurface;
@@ -355,4 +355,4 @@ inline VulkanDevice *CreateRenderDeviceHDR(VulkanInstance *vi,
 }
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

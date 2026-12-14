@@ -11,16 +11,16 @@ namespace gate
         GateResult result;
         result.name = "D1.materialization-shared-instance-separation";
 
-        MaterialRecipe recipe;
+        mtl::MaterialRecipe recipe;
         recipe.recipe_name = "shared-instance-regression";
 
-        RecipeTextureBinding texture{};
+        mtl::RecipeTextureBinding texture{};
         texture.texture_name = "base_color";
         texture.resource_id = "asset/base-color";
         texture.required = true;
         recipe.textures.emplace_back(texture);
 
-        GlobalSSBOBinding asset{
+        scene::GlobalSSBOBinding asset{
             ::hgl::scene::GlobalSSBOType::PBRSurface,
             41,
             3};
@@ -55,15 +55,15 @@ namespace gate
         }
 
         recipe.material_ssbo_binding.data_index = 3;
-        const uint64_t first_recipe_hash = HashMaterialRecipe(recipe);
+        const uint64_t first_recipe_hash = mtl::HashMaterialRecipe(recipe);
         recipe.material_ssbo_binding.data_index = 9;
-        const uint64_t second_recipe_hash = HashMaterialRecipe(recipe);
+        const uint64_t second_recipe_hash = mtl::HashMaterialRecipe(recipe);
         if (first_recipe_hash != second_recipe_hash)
             result.diagnostics.emplace_back(
             "instance data_index must not change shared recipe identity");
 
         recipe.material_ssbo_binding.ssbo_id = 42;
-        const uint64_t changed_buffer_hash = HashMaterialRecipe(recipe);
+        const uint64_t changed_buffer_hash = mtl::HashMaterialRecipe(recipe);
         if (second_recipe_hash == changed_buffer_hash)
             result.diagnostics.emplace_back(
             "SSBO buffer identity must change shared recipe identity");
@@ -81,12 +81,12 @@ namespace gate
         GateResult result;
         result.name = "E.material-domain-coverage";
 
-        for (uint32_t index = 1; index < MaterialDomainContractCount; ++index)
+        for (uint32_t index = 1; index < mtl::MaterialDomainContractCount; ++index)
         {
-            const MaterialDomain domain = static_cast<MaterialDomain>(index);
-            const char *domain_name = GetMaterialDomainName(domain);
+            const mtl::MaterialDomain domain = static_cast<mtl::MaterialDomain>(index);
+            const char *domain_name = mtl::GetMaterialDomainName(domain);
 
-            ResolvedMaterial definition{};
+            mtl::ResolvedMaterial definition{};
             if (!BuildResolvedMaterialForDomain(domain, definition))
             {
                 result.diagnostics.emplace_back(
@@ -121,11 +121,11 @@ namespace gate
         result.name = "S.material-fallback-definitions-exist";
 
         const auto check_definition = [&result](const char *label,
-                                                const MaterialDomain domain)
+                                                const mtl::MaterialDomain domain)
         {
-            const char *domain_name = GetMaterialDomainName(domain);
+            const char *domain_name = mtl::GetMaterialDomainName(domain);
 
-            ResolvedMaterial definition{};
+            mtl::ResolvedMaterial definition{};
             if (!BuildResolvedMaterialForDomain(domain, definition))
             {
                 result.diagnostics.emplace_back(std::string("fallback domain for ") + label
@@ -133,28 +133,28 @@ namespace gate
                 return;
             }
 
-            if (definition.vertex_provider_policy != MaterialVertexProviderPolicy::GeometryOnly)
+            if (definition.vertex_provider_policy != mtl::MaterialVertexProviderPolicy::GeometryOnly)
                 result.diagnostics.emplace_back(std::string("fallback domain for ") + label
                     + " must use GeometryOnly provider policy: " + domain_name);
 
             for (uint32_t i = 0; i < definition.vertex_semantic_requirements.GetCount(); ++i)
             {
-                const GlslModuleSemanticRequirement &requirement =
+                const mtl::GlslModuleSemanticRequirement &requirement =
                     definition.vertex_semantic_requirements[i];
 
                 // 只看**几何输入**（GeometryAttribute）：ProducedSemantic 是着色器内部
                 // 产出（例如 WorldPosition），不依赖顶点数据，任何几何都满足。
-                if (requirement.source == GlslModuleCapabilitySource::GeometryAttribute
-                 && requirement.semantic != GlslModuleSemantic::Position)
+                if (requirement.source == mtl::GlslModuleCapabilitySource::GeometryAttribute
+                 && requirement.semantic != mtl::GlslModuleSemantic::Position)
                     result.diagnostics.emplace_back(std::string("fallback domain for ") + label
                         + " must not require vertex attributes beyond Position: " + domain_name);
             }
         };
 
-        for (uint32_t index = 0; index < MATERIAL_ERROR_KIND_COUNT; ++index)
+        for (uint32_t index = 0; index < mtl::MATERIAL_ERROR_KIND_COUNT; ++index)
         {
-            const MaterialErrorKind kind = static_cast<MaterialErrorKind>(index);
-            const FallbackMaterialRule &rule = GetFallbackMaterialRule(kind);
+            const mtl::MaterialErrorKind kind = static_cast<mtl::MaterialErrorKind>(index);
+            const mtl::FallbackMaterialRule &rule = mtl::GetFallbackMaterialRule(kind);
 
             check_definition((std::string("kind '") + rule.marker_name + "'").c_str(),
                              rule.domain);
@@ -162,7 +162,7 @@ namespace gate
 
         // 标记行不可得时的降级领域：与规则表同样的约束（它是最后一道兜底）。
         check_definition("markerless degrade",
-                         kMarkerlessFallbackMaterialDomain);
+                         mtl::kMarkerlessFallbackMaterialDomain);
 
         result.passed = result.diagnostics.empty();
         return result;
@@ -182,16 +182,16 @@ namespace gate
         GateResult result;
         result.name = "R1.material-definition-identity";
 
-        const auto check_identity = [&result](const MaterialDomain domain)
+        const auto check_identity = [&result](const mtl::MaterialDomain domain)
         {
-            const char *domain_name = GetMaterialDomainName(domain);
+            const char *domain_name = mtl::GetMaterialDomainName(domain);
 
-            MaterialRecipe recipe{};
+            mtl::MaterialRecipe recipe{};
             recipe.recipe_name = "user_supplied_name";
             recipe.domain = domain;
 
-            ResolvedMaterial definition{};
-            if (!ResolveMaterialFromRecipe(recipe, definition))
+            mtl::ResolvedMaterial definition{};
+            if (!mtl::ResolveMaterialFromRecipe(recipe, definition))
             {
                 result.diagnostics.emplace_back(
                     std::string("domain definition is missing: ") + domain_name);
@@ -214,9 +214,9 @@ namespace gate
             }
         };
 
-        check_identity(MaterialDomain::UnlitSolid);
-        check_identity(MaterialDomain::Text2D);
-        check_identity(MaterialDomain::StandardOpaque);
+        check_identity(mtl::MaterialDomain::UnlitSolid);
+        check_identity(mtl::MaterialDomain::Text2D);
+        check_identity(mtl::MaterialDomain::StandardOpaque);
 
         // 历史定义 ID：`builtin/pure_color`、`lit` 之类曾经是合法主键，现在必须
         // 被领域解析器拒绝 —— 它们只可能来自遗留的 definition 引用。
@@ -230,8 +230,8 @@ namespace gate
         };
         for (const char *retired : retired_domain_names)
         {
-            MaterialDomain parsed = MaterialDomain::Custom;
-            if (ParseMaterialDomain(retired, parsed))
+            mtl::MaterialDomain parsed = mtl::MaterialDomain::Custom;
+            if (mtl::ParseMaterialDomain(retired, parsed))
                 result.diagnostics.emplace_back(
                     std::string("retired definition id still parses as a domain: ")
                     + retired);
@@ -246,35 +246,35 @@ namespace gate
         GateResult result;
         result.name = "W.transform-graph-model";
 
-        const VertexShaderNodeConfig flat = VertexNodeConfigResolver::FlatXY();
-        const VertexShaderNodeConfig wall = VertexNodeConfigResolver::WallXY();
-        const VertexShaderNodeConfig world = VertexNodeConfigResolver::World3D();
-        VertexShaderNodeConfig world_vec2 = world;
-        world_vec2.input = VertexInputMode::Vec2Position;
-        world_vec2.position_mapping = PositionMappingMode::LiftXY_XY0;
+        const mtl::VertexShaderNodeConfig flat = mtl::VertexNodeConfigResolver::FlatXY();
+        const mtl::VertexShaderNodeConfig wall = mtl::VertexNodeConfigResolver::WallXY();
+        const mtl::VertexShaderNodeConfig world = mtl::VertexNodeConfigResolver::World3D();
+        mtl::VertexShaderNodeConfig world_vec2 = world;
+        world_vec2.input = mtl::VertexInputMode::Vec2Position;
+        world_vec2.position_mapping = mtl::PositionMappingMode::LiftXY_XY0;
 
-        if (VertexNodeConfigResolver::GetHash(flat) == VertexNodeConfigResolver::GetHash(wall)
-         || VertexNodeConfigResolver::GetHash(flat) == VertexNodeConfigResolver::GetHash(world))
+        if (mtl::VertexNodeConfigResolver::GetHash(flat) == mtl::VertexNodeConfigResolver::GetHash(wall)
+         || mtl::VertexNodeConfigResolver::GetHash(flat) == mtl::VertexNodeConfigResolver::GetHash(world))
             result.diagnostics.emplace_back(
                 "transform graph variants must have distinct structural identity");
 
-        if (!VertexNodeConfigResolver::IsScreenLike(flat)
-         || !VertexNodeConfigResolver::IsScreenLike(wall)
-         || VertexNodeConfigResolver::IsScreenLike(world)
-         || VertexNodeConfigResolver::IsScreenLike(world_vec2))
+        if (!mtl::VertexNodeConfigResolver::IsScreenLike(flat)
+         || !mtl::VertexNodeConfigResolver::IsScreenLike(wall)
+         || mtl::VertexNodeConfigResolver::IsScreenLike(world)
+         || mtl::VertexNodeConfigResolver::IsScreenLike(world_vec2))
             result.diagnostics.emplace_back(
                 "screen-space classification must include projection, not only Vec2 input");
 
-        if (flat.input != VertexInputMode::Vec2Position
-         || flat.position_mapping != PositionMappingMode::NDCLift
-         || flat.projection != ProjectionMode::LocalToWorldOnly)
+        if (flat.input != mtl::VertexInputMode::Vec2Position
+         || flat.position_mapping != mtl::PositionMappingMode::NDCLift
+         || flat.projection != mtl::ProjectionMode::LocalToWorldOnly)
             result.diagnostics.emplace_back("FlatXY graph conversion mismatch");
 
-        if (wall.position_mapping != PositionMappingMode::LiftXY_X0Y)
+        if (wall.position_mapping != mtl::PositionMappingMode::LiftXY_X0Y)
             result.diagnostics.emplace_back("WallXY graph conversion mismatch");
 
         // Round-trip is identity now that VertexNodeConfigResolver is a static utility
-        if (VertexNodeConfigResolver::GetHash(world) != VertexNodeConfigResolver::GetHash(world))
+        if (mtl::VertexNodeConfigResolver::GetHash(world) != mtl::VertexNodeConfigResolver::GetHash(world))
             result.diagnostics.emplace_back("transform graph hash self-consistency failure");
 
         result.passed = result.diagnostics.empty();
@@ -306,54 +306,54 @@ namespace gate
                     std::string(context) + ": 模块文件不存在 " + module);
         };
 
-        for (uint32_t i = uint32_t(PositionMappingMode::BEGIN_RANGE);
-             i <= uint32_t(PositionMappingMode::END_RANGE); ++i)
+        for (uint32_t i = uint32_t(mtl::PositionMappingMode::BEGIN_RANGE);
+             i <= uint32_t(mtl::PositionMappingMode::END_RANGE); ++i)
         {
-            const auto mapping = PositionMappingMode(i);
-            VertexShaderNodeConfig cfg = MakeDefault3DNodeConfig();
+            const auto mapping = mtl::PositionMappingMode(i);
+            mtl::VertexShaderNodeConfig cfg = mtl::MakeDefault3DNodeConfig();
             cfg.position_mapping = mapping;
             require_module(
-                VertexNodeConfigResolver::GetMappingModulePath(cfg),
+                mtl::VertexNodeConfigResolver::GetMappingModulePath(cfg),
                 hgl::serialize::EnumNameOf(mapping));
-            if (GetPositionMappingComponentCount(mapping) == 0)
+            if (mtl::GetPositionMappingComponentCount(mapping) == 0)
                 result.diagnostics.emplace_back(
                     std::string(hgl::serialize::EnumNameOf(mapping))
                     + ": 位置分量数不能为 0");
         }
 
-        for (uint32_t i = uint32_t(ProjectionMode::BEGIN_RANGE);
-             i <= uint32_t(ProjectionMode::END_RANGE); ++i)
+        for (uint32_t i = uint32_t(mtl::ProjectionMode::BEGIN_RANGE);
+             i <= uint32_t(mtl::ProjectionMode::END_RANGE); ++i)
         {
-            const auto projection = ProjectionMode(i);
-            VertexShaderNodeConfig cfg = MakeDefault3DNodeConfig();
+            const auto projection = mtl::ProjectionMode(i);
+            mtl::VertexShaderNodeConfig cfg = mtl::MakeDefault3DNodeConfig();
             cfg.projection = projection;
             require_module(
-                VertexNodeConfigResolver::GetStage3ModulePath(cfg),
+                mtl::VertexNodeConfigResolver::GetStage3ModulePath(cfg),
                 hgl::serialize::EnumNameOf(projection));
         }
 
         // 相机朝向是 Stage3 的另一条分叉（不看 projection），必须单独覆盖。
         {
-            VertexShaderNodeConfig facing = MakeDefault3DNodeConfig();
-            facing.orientation = OrientationMode::CameraFacingAxisY;
-            facing.scale = ScaleMode::World;
+            mtl::VertexShaderNodeConfig facing = mtl::MakeDefault3DNodeConfig();
+            facing.orientation = mtl::OrientationMode::CameraFacingAxisY;
+            facing.scale = mtl::ScaleMode::World;
             require_module(
-                VertexNodeConfigResolver::GetStage3ModulePath(facing),
+                mtl::VertexNodeConfigResolver::GetStage3ModulePath(facing),
                 "CameraFacingAxisY/World");
-            facing.scale = ScaleMode::FixedPixelSize;
+            facing.scale = mtl::ScaleMode::FixedPixelSize;
             require_module(
-                VertexNodeConfigResolver::GetStage3ModulePath(facing),
+                mtl::VertexNodeConfigResolver::GetStage3ModulePath(facing),
                 "CameraFacingAxisY/FixedPixelSize");
         }
 
         // 图不同 ⇒ 选中的模块必须不同（否则「图」就是个摆设）。
         {
-            const std::string flat_module = VertexNodeConfigResolver::GetMappingModulePath(
-                VertexNodeConfigResolver::FlatXY());
-            const std::string wall_module = VertexNodeConfigResolver::GetMappingModulePath(
-                VertexNodeConfigResolver::WallXY());
-            const std::string world_module = VertexNodeConfigResolver::GetMappingModulePath(
-                VertexNodeConfigResolver::World3D());
+            const std::string flat_module = mtl::VertexNodeConfigResolver::GetMappingModulePath(
+                mtl::VertexNodeConfigResolver::FlatXY());
+            const std::string wall_module = mtl::VertexNodeConfigResolver::GetMappingModulePath(
+                mtl::VertexNodeConfigResolver::WallXY());
+            const std::string world_module = mtl::VertexNodeConfigResolver::GetMappingModulePath(
+                mtl::VertexNodeConfigResolver::World3D());
             if (flat_module == wall_module || flat_module == world_module
              || wall_module == world_module)
                 result.diagnostics.emplace_back(
@@ -361,16 +361,16 @@ namespace gate
         }
 
         ShaderStageBuildContext flat_stage{};
-        flat_stage.stage = ShaderStage::Mesh;
+        flat_stage.stage = graph::ShaderStage::Mesh;
         flat_stage.compile_inputs_hash =
-            VertexNodeConfigResolver::GetHash(VertexNodeConfigResolver::FlatXY());
-        const ShaderStageKey flat_key = flat_stage.BuildKey();
+            mtl::VertexNodeConfigResolver::GetHash(mtl::VertexNodeConfigResolver::FlatXY());
+        const mtl::ShaderStageKey flat_key = flat_stage.BuildKey();
 
         ShaderStageBuildContext wall_stage{};
-        wall_stage.stage = ShaderStage::Mesh;
+        wall_stage.stage = graph::ShaderStage::Mesh;
         wall_stage.compile_inputs_hash =
-            VertexNodeConfigResolver::GetHash(VertexNodeConfigResolver::WallXY());
-        const ShaderStageKey wall_key = wall_stage.BuildKey();
+            mtl::VertexNodeConfigResolver::GetHash(mtl::VertexNodeConfigResolver::WallXY());
+        const mtl::ShaderStageKey wall_key = wall_stage.BuildKey();
         if (flat_key == wall_key)
             result.diagnostics.emplace_back(
                 "transform graph variants must produce distinct stage identity");
@@ -384,17 +384,17 @@ namespace gate
         GateResult result;
         result.name = "Y1.resolved-material-render-state";
 
-        ResolvedMaterial definition{};
+        mtl::ResolvedMaterial definition{};
         definition.default_render_state.alpha_test = true;
         definition.default_render_state.alpha_cutoff = 0.35f;
         definition.default_render_state.pipeline_config =
-            MakeSolid3DConfig();
+            mtl::MakeSolid3DConfig();
         definition.default_render_state.pipeline_config.depth_write = false;
         definition.default_render_state.pipeline_config.cull_mode = VK_CULL_MODE_NONE;
 
-        MaterialRecipe defaults{};
-        const ResolvedMaterialRenderState default_state =
-            ResolveMaterialRenderState(definition, defaults);
+        mtl::MaterialRecipe defaults{};
+        const mtl::ResolvedMaterialRenderState default_state =
+            mtl::ResolveMaterialRenderState(definition, defaults);
         if (default_state.pipeline_config.cull_mode != VK_CULL_MODE_NONE
          || !default_state.alpha_test
          || default_state.alpha_cutoff != 0.35f
@@ -404,7 +404,7 @@ namespace gate
                 "definition render defaults were not preserved by resolution");
         }
 
-        MaterialRecipe overrides{};
+        mtl::MaterialRecipe overrides{};
         overrides.render_state_overrides.has_alpha_test = true;
         overrides.render_state_overrides.alpha_test = false;
         overrides.render_state_overrides.has_alpha_cutoff = true;
@@ -413,10 +413,10 @@ namespace gate
         overrides.render_state_overrides.dither = true;
         overrides.render_state_overrides.has_pipeline_config = true;
         overrides.render_state_overrides.pipeline_config =
-            MakeAlpha3DConfig();
+            mtl::MakeAlpha3DConfig();
         overrides.render_state_overrides.pipeline_config.cull_mode = VK_CULL_MODE_BACK_BIT;
-        const ResolvedMaterialRenderState resolved =
-            ResolveMaterialRenderState(definition, overrides);
+        const mtl::ResolvedMaterialRenderState resolved =
+            mtl::ResolveMaterialRenderState(definition, overrides);
         if (resolved.pipeline_config.cull_mode != VK_CULL_MODE_BACK_BIT
          || resolved.alpha_test
          || resolved.alpha_cutoff != 0.8f
@@ -427,8 +427,8 @@ namespace gate
                 "recipe render-state overrides were not applied atomically");
         }
 
-        if (HashResolvedMaterialRenderState(default_state)
-            == HashResolvedMaterialRenderState(resolved))
+        if (mtl::HashResolvedMaterialRenderState(default_state)
+            == mtl::HashResolvedMaterialRenderState(resolved))
         {
             result.diagnostics.emplace_back(
                 "resolved render-state differences must affect pipeline identity");
@@ -436,39 +436,39 @@ namespace gate
 
         // S4b/D4：归一化取用口只剩 TryGet… —— 未归一化 recipe 必须被**拒绝**
         // （旧口会静默拷结构体默认值 ⇒ 错值），归一化后与 ResolveMaterialRenderState(definition, recipe) 等价。
-        MaterialRecipe unnormalized{};
-        ResolvedMaterialRenderState from_recipe{};
-        if (TryGetNormalizedRecipeRenderState(unnormalized, from_recipe))
+        mtl::MaterialRecipe unnormalized{};
+        mtl::ResolvedMaterialRenderState from_recipe{};
+        if (mtl::TryGetNormalizedRecipeRenderState(unnormalized, from_recipe))
         {
             result.diagnostics.emplace_back(
                 "un-normalized recipe must be rejected by TryGetNormalizedRecipeRenderState");
         }
 
-        MaterialRecipe normalized_recipe{};
-        normalized_recipe.domain = MaterialDomain::UnlitSolid;
-        NormalizeRecipe(normalized_recipe);
-        if (!TryGetNormalizedRecipeRenderState(normalized_recipe, from_recipe))
+        mtl::MaterialRecipe normalized_recipe{};
+        normalized_recipe.domain = mtl::MaterialDomain::UnlitSolid;
+        mtl::NormalizeRecipe(normalized_recipe);
+        if (!mtl::TryGetNormalizedRecipeRenderState(normalized_recipe, from_recipe))
         {
             result.diagnostics.emplace_back(
                 "normalized recipe must be readable by TryGetNormalizedRecipeRenderState");
         }
         else
         {
-            ResolvedMaterial pure_color{};
-            if (!BuildResolvedMaterialForDomain(MaterialDomain::UnlitSolid, pure_color))
+            mtl::ResolvedMaterial pure_color{};
+            if (!BuildResolvedMaterialForDomain(mtl::MaterialDomain::UnlitSolid, pure_color))
             {
                 result.diagnostics.emplace_back(
                     "UnlitSolid domain definition is missing");
             }
             else
             {
-                const ResolvedMaterialRenderState expected =
-                    ResolveMaterialRenderState(pure_color, normalized_recipe);
+                const mtl::ResolvedMaterialRenderState expected =
+                    mtl::ResolveMaterialRenderState(pure_color, normalized_recipe);
                 if (from_recipe.alpha_test != expected.alpha_test
                  || from_recipe.alpha_cutoff != expected.alpha_cutoff
                  || from_recipe.dither != expected.dither
-                 || HashResolvedMaterialRenderState(from_recipe)
-                        != HashResolvedMaterialRenderState(expected))
+                 || mtl::HashResolvedMaterialRenderState(from_recipe)
+                        != mtl::HashResolvedMaterialRenderState(expected))
                 {
                     result.diagnostics.emplace_back(
                         "normalized-recipe accessor must equal ResolveMaterialRenderState(definition, recipe)");
@@ -485,7 +485,7 @@ namespace gate
         GateResult result;
         result.name = "M.material-library-contract";
 
-        const std::string root = GetShaderLibraryPath("ShaderLibrary");
+        const std::string root = mtl::GetShaderLibraryPath("ShaderLibrary");
         const std::filesystem::path material_dir =
             std::filesystem::path(root) / "asset" / "recipe";
 
@@ -545,7 +545,7 @@ namespace gate
             std::string   path;
             std::string   name;
             std::string   parent;
-            MaterialDomain domain = MaterialDomain::Custom;
+            mtl::MaterialDomain domain = mtl::MaterialDomain::Custom;
         };
         std::vector<ScannedRecipe> scanned;
         std::map<std::string, size_t> by_name;
@@ -583,20 +583,20 @@ namespace gate
             //   * 只要有人改写引号风格或换行，`schema = 1` 的字面匹配立刻误报（假阳性）；
             //   * 领域是否存在、是否已实现主着色器、表面模块是否可用，这些判断
             //     只有解析器 + 领域表知道，在门禁里再抄一份必然漂移。
-            MaterialRecipeFileData recipe_data{};
-            MaterialRecipeSpec spec{};
-            const MaterialRecipeFileParseResult parse_result =
-                ParseMaterialRecipeFile(text.c_str(),
+            mtl::MaterialRecipeFileData recipe_data{};
+            mtl::MaterialRecipeSpec spec{};
+            const mtl::MaterialRecipeFileParseResult parse_result =
+                mtl::ParseMaterialRecipeFile(text.c_str(),
                                         static_cast<int>(text.size()),
                                         recipe_data,
                                         &spec);
-            if (parse_result != MaterialRecipeFileParseResult::OK)
+            if (parse_result != mtl::MaterialRecipeFileParseResult::OK)
             {
                 // schema 必须为 1、领域必须显式声明且非 Custom、不得有未知键、
                 // 表面模块必须属于该领域的固定形态 —— 全部由解析器一次判掉。
                 result.diagnostics.emplace_back(
                     "material recipe rejected by parser ["
-                    + std::string(GetMaterialRecipeFileParseResultName(parse_result))
+                    + std::string(mtl::GetMaterialRecipeFileParseResultName(parse_result))
                     + "] line=" + std::to_string(recipe_data.parse_error.line)
                     + " table=" + std::string(recipe_data.parse_error.table.c_str())
                     + " key=" + std::string(recipe_data.parse_error.key.c_str())
@@ -648,9 +648,9 @@ namespace gate
 
         for (const ScannedRecipe &entry : scanned)
         {
-            MaterialDomain domain = entry.domain;
+            mtl::MaterialDomain domain = entry.domain;
 
-            if (domain == MaterialDomain::Custom)
+            if (domain == mtl::MaterialDomain::Custom)
             {
                 const ScannedRecipe *cur = &entry;
                 std::set<std::string> visited;
@@ -658,8 +658,8 @@ namespace gate
                 bool resolved = false;
                 while (!resolved)
                 {
-                    MaterialRecipeParentRef ref;
-                    if (!ParseMaterialRecipeParentRef(cur->parent.c_str(), ref))
+                    mtl::MaterialRecipeParentRef ref;
+                    if (!mtl::ParseMaterialRecipeParentRef(cur->parent.c_str(), ref))
                     {
                         result.diagnostics.emplace_back(
                             "material recipe has an illegal parent reference: " + cur->path);
@@ -673,14 +673,14 @@ namespace gate
                     }
 
                     std::string key;
-                    if (ref.kind == MaterialRecipeParentRefKind::ByName)
+                    if (ref.kind == mtl::MaterialRecipeParentRefKind::ByName)
                         key = ref.name.c_str() ? ref.name.c_str() : "";
                     else
                         for (const auto *p = ref.path.c_str(); p && *p; ++p)
                             key += static_cast<char>(*p);
 
                     const std::map<std::string, size_t> &index =
-                        ref.kind == MaterialRecipeParentRefKind::ByName ? by_name : by_path;
+                        ref.kind == mtl::MaterialRecipeParentRefKind::ByName ? by_name : by_path;
                     const auto it = index.find(key);
                     if (it == index.end())
                     {
@@ -697,7 +697,7 @@ namespace gate
                             "material recipe parent chain cycles: " + entry.path);
                         break;
                     }
-                    if (parent.domain != MaterialDomain::Custom)
+                    if (parent.domain != mtl::MaterialDomain::Custom)
                     {
                         domain = parent.domain;
                         resolved = true;
@@ -714,11 +714,11 @@ namespace gate
                     continue;
             }
 
-            if (!HasMaterialDomainEntrySource(domain))
+            if (!mtl::HasMaterialDomainEntrySource(domain))
             {
                 result.diagnostics.emplace_back(
                     "material recipe domain has no fixed master shader entry: "
-                    + entry.path + " domain=" + GetMaterialDomainName(domain));
+                    + entry.path + " domain=" + mtl::GetMaterialDomainName(domain));
             }
         }
 
@@ -781,8 +781,8 @@ namespace gate
         GateResult result;
         result.name = "K.material-vertex-abi-resolution";
 
-        ResolvedMaterial definition{};
-        if (!BuildResolvedMaterialForDomain(MaterialDomain::StandardOpaque, definition))
+        mtl::ResolvedMaterial definition{};
+        if (!BuildResolvedMaterialForDomain(mtl::MaterialDomain::StandardOpaque, definition))
         {
             result.diagnostics.emplace_back(
                 "StandardOpaque domain definition is unavailable");
@@ -792,17 +792,17 @@ namespace gate
 
         // 契约给的是 3 分量直通位置：三维几何必须选到 vec3 模块。
         definition.vertex_node_config.position_mapping =
-            PositionMappingMode::Passthrough3D;
+            mtl::PositionMappingMode::Passthrough3D;
 
-        const GeometryVertexFormat allow_derived_geometry{
-            {VertexSemantic::Position, VF_V3F},
-            {VertexSemantic::TexCoord, VF_V2F},
-            {VertexSemantic::Normal, VF_V3F}
+        const scene::GeometryVertexFormat allow_derived_geometry{
+            {graph::VertexSemantic::Position, VF_V3F},
+            {graph::VertexSemantic::TexCoord, VF_V2F},
+            {graph::VertexSemantic::Normal, VF_V3F}
         };
-        MaterialBuildRequest allow_derived_request{};
+        mtl::MaterialBuildRequest allow_derived_request{};
         allow_derived_request.geometry_vertex_format = &allow_derived_geometry;
-        MaterialResolvedVertexABI allow_derived_abi{};
-        if (!BuildResolvedMaterialVertexABI(
+        mtl::MaterialResolvedVertexABI allow_derived_abi{};
+        if (!mtl::BuildResolvedMaterialVertexABI(
                 definition, allow_derived_request, allow_derived_abi)
          || allow_derived_abi.vertex_input_glsl.IsEmpty()
          || allow_derived_abi.position_format != VK_FORMAT_R32G32B32_SFLOAT)
@@ -814,19 +814,19 @@ namespace gate
         // 打包 int16x2 位置（4B/顶点）必须映射到 vec2i 模块——这是三对闭环格式之一。
         // 该格式产出 `vec2 Position`，因此只能配 2D 映射的材质；`LitFile` 是
         // Passthrough3D（要 3 分量），直接配它会被生成期硬门拦下。
-        ResolvedMaterial packed_position_definition = definition;
+        mtl::ResolvedMaterial packed_position_definition = definition;
         packed_position_definition.vertex_node_config.position_mapping =
-            PositionMappingMode::PixelToLocal;
+            mtl::PositionMappingMode::PixelToLocal;
 
-        const GeometryVertexFormat packed_position_geometry{
-            {VertexSemantic::Position, VF_V2I16},
-            {VertexSemantic::TexCoord, VF_V2F},
-            {VertexSemantic::Normal, VF_V3F}
+        const scene::GeometryVertexFormat packed_position_geometry{
+            {graph::VertexSemantic::Position, VF_V2I16},
+            {graph::VertexSemantic::TexCoord, VF_V2F},
+            {graph::VertexSemantic::Normal, VF_V3F}
         };
-        MaterialBuildRequest packed_position_request{};
+        mtl::MaterialBuildRequest packed_position_request{};
         packed_position_request.geometry_vertex_format = &packed_position_geometry;
-        MaterialResolvedVertexABI packed_position_abi{};
-        if (!BuildResolvedMaterialVertexABI(
+        mtl::MaterialResolvedVertexABI packed_position_abi{};
+        if (!mtl::BuildResolvedMaterialVertexABI(
                 packed_position_definition, packed_position_request, packed_position_abi)
          || packed_position_abi.position_format != VK_FORMAT_R16G16_SINT
          || !std::strstr(packed_position_abi.vertex_input_glsl.c_str(),
@@ -838,10 +838,10 @@ namespace gate
 
         // 反向：分量数不匹配时必须硬失败（历史上这种组合会静默产出一份编不过的 GLSL，
         // glslang 再把错误指向 s2 模块，定位成本极高）。
-        MaterialResolvedVertexABI mismatch_abi{};
-        MaterialBuildRequest mismatch_request{};
+        mtl::MaterialResolvedVertexABI mismatch_abi{};
+        mtl::MaterialBuildRequest mismatch_request{};
         mismatch_request.geometry_vertex_format = &packed_position_geometry;
-        if (BuildResolvedMaterialVertexABI(
+        if (mtl::BuildResolvedMaterialVertexABI(
                 definition, mismatch_request, mismatch_abi))
         {
             result.diagnostics.emplace_back(
@@ -856,15 +856,15 @@ namespace gate
         };
         for (const VkFormat unsupported_format : unsupported_position_formats)
         {
-            const GeometryVertexFormat unsupported_geometry{
-                {VertexSemantic::Position, unsupported_format},
-                {VertexSemantic::TexCoord, VF_V2F},
-                {VertexSemantic::Normal, VF_V3F}
+            const scene::GeometryVertexFormat unsupported_geometry{
+                {graph::VertexSemantic::Position, unsupported_format},
+                {graph::VertexSemantic::TexCoord, VF_V2F},
+                {graph::VertexSemantic::Normal, VF_V3F}
             };
-            MaterialBuildRequest unsupported_request{};
+            mtl::MaterialBuildRequest unsupported_request{};
             unsupported_request.geometry_vertex_format = &unsupported_geometry;
-            MaterialResolvedVertexABI unsupported_abi{};
-            if (BuildResolvedMaterialVertexABI(definition, unsupported_request, unsupported_abi))
+            mtl::MaterialResolvedVertexABI unsupported_abi{};
+            if (mtl::BuildResolvedMaterialVertexABI(definition, unsupported_request, unsupported_abi))
             {
                 result.diagnostics.emplace_back(
                     std::string("unsupported vertex position format must be rejected: VkFormat=")
@@ -892,10 +892,10 @@ namespace gate
             "schema = 1\n"
             "name = \"ParseDetailBadDomain\"\n"
             "domain = \"StandradOpaque\"\n";
-        MaterialRecipeFileData bad_domain_data;
-        if (ParseMaterialRecipeFile(
+        mtl::MaterialRecipeFileData bad_domain_data;
+        if (mtl::ParseMaterialRecipeFile(
                 bad_domain_file, static_cast<int>(std::strlen(bad_domain_file)),
-                bad_domain_data) != MaterialRecipeFileParseResult::InvalidValue)
+                bad_domain_data) != mtl::MaterialRecipeFileParseResult::InvalidValue)
         {
             result.diagnostics.emplace_back(
                 "bogus domain name must fail the material recipe parse");
@@ -915,10 +915,10 @@ namespace gate
             "name = \"ParseDetailUnknownKey\"\n"
             "domain = \"UnlitSolid\"\n"
             "bogus_root_key = 1\n";
-        MaterialRecipeFileData unknown_key_data;
-        if (ParseMaterialRecipeFile(
+        mtl::MaterialRecipeFileData unknown_key_data;
+        if (mtl::ParseMaterialRecipeFile(
                 unknown_key_file, static_cast<int>(std::strlen(unknown_key_file)),
-                unknown_key_data) != MaterialRecipeFileParseResult::UnknownKey)
+                unknown_key_data) != mtl::MaterialRecipeFileParseResult::UnknownKey)
         {
             result.diagnostics.emplace_back("unknown root key must be rejected as UnknownKey");
         }
@@ -935,10 +935,10 @@ namespace gate
             "domain = \"UnlitSolid\"\n"
             "[transform]\n"
             "mapping = \"Passthrough9D\"\n";
-        MaterialRecipeFileData bad_transform_data;
-        if (ParseMaterialRecipeFile(
+        mtl::MaterialRecipeFileData bad_transform_data;
+        if (mtl::ParseMaterialRecipeFile(
                 bad_transform_file, static_cast<int>(std::strlen(bad_transform_file)),
-                bad_transform_data) != MaterialRecipeFileParseResult::InvalidValue)
+                bad_transform_data) != mtl::MaterialRecipeFileParseResult::InvalidValue)
         {
             result.diagnostics.emplace_back(
                 "bogus transform mapping must fail the material recipe parse");
@@ -955,10 +955,10 @@ namespace gate
 
         // ④ TOML 语法错误：必须报出行号（作者最常见的失效模式之一）
         const char syntax_error_file[] = "schema = 1\nname = \"Unterminated\n";
-        MaterialRecipeFileData syntax_error_data;
-        if (ParseMaterialRecipeFile(
+        mtl::MaterialRecipeFileData syntax_error_data;
+        if (mtl::ParseMaterialRecipeFile(
                 syntax_error_file, static_cast<int>(std::strlen(syntax_error_file)),
-                syntax_error_data) != MaterialRecipeFileParseResult::InvalidValue)
+                syntax_error_data) != mtl::MaterialRecipeFileParseResult::InvalidValue)
         {
             result.diagnostics.emplace_back("broken TOML must fail the parse");
         }
@@ -983,11 +983,11 @@ namespace gate
         GateResult result;
         result.name = "D.material-domain-contract";
 
-        if (MakeSkyConfig().cull_mode != VK_CULL_MODE_NONE)
+        if (mtl::MakeSkyConfig().cull_mode != VK_CULL_MODE_NONE)
             result.diagnostics.emplace_back(
                 "Sky spheres are viewed from inside and must not cull either face");
 
-        if (MakeSkyCubeSphereConfig().cull_mode != VK_CULL_MODE_FRONT_BIT)
+        if (mtl::MakeSkyCubeSphereConfig().cull_mode != VK_CULL_MODE_FRONT_BIT)
             result.diagnostics.emplace_back(
                 "SkyCubeSphere must use its explicit front-face culling config");
 
@@ -1113,8 +1113,8 @@ namespace gate
                 + std::to_string(audited_fragments)
                 + " master(s); the domain library is expected to be far larger");
 
-        const InterStageSemanticInfo *normal_info =
-            GetInterStageSemanticInfo(InterStageSemantic::WorldNormal);
+        const mtl::InterStageSemanticInfo *normal_info =
+            mtl::GetInterStageSemanticInfo(mtl::InterStageSemantic::WorldNormal);
         if (normal_info == nullptr || normal_info->shader_symbol == nullptr)
         {
             result.diagnostics.emplace_back(
@@ -1150,10 +1150,10 @@ namespace gate
             }
         }
 
-        DomainEntrySource sky_minimal_template;
-        if (!ResolveDomainEntrySource(
-                MaterialDomain::Sky,
-                ShaderProgramPurpose::ForwardColor,
+        mtl::DomainEntrySource sky_minimal_template;
+        if (!mtl::ResolveDomainEntrySource(
+                mtl::MaterialDomain::Sky,
+                mtl::ShaderProgramPurpose::ForwardColor,
                 false,
                 sky_minimal_template)
          || std::strcmp(
@@ -1162,10 +1162,10 @@ namespace gate
             result.diagnostics.emplace_back(
                 "SkyMinimal must resolve the fixed fragment that includes its no-texture surface");
 
-        DomainEntrySource sky_cube_template;
-        if (!ResolveDomainEntrySource(
-                MaterialDomain::Sky,
-                ShaderProgramPurpose::ForwardColor,
+        mtl::DomainEntrySource sky_cube_template;
+        if (!mtl::ResolveDomainEntrySource(
+                mtl::MaterialDomain::Sky,
+                mtl::ShaderProgramPurpose::ForwardColor,
                 false,
                 sky_cube_template,
                 "surface_sky_cube")
@@ -1175,10 +1175,10 @@ namespace gate
             result.diagnostics.emplace_back(
                 "SkyCube must retain its cubemap fixed fragment");
 
-        DomainEntrySource unsupported_sky_template;
-        if (ResolveDomainEntrySource(
-                MaterialDomain::Sky,
-                ShaderProgramPurpose::ForwardColor,
+        mtl::DomainEntrySource unsupported_sky_template;
+        if (mtl::ResolveDomainEntrySource(
+                mtl::MaterialDomain::Sky,
+                mtl::ShaderProgramPurpose::ForwardColor,
                 false,
                 unsupported_sky_template,
                 "unknown_sky_surface"))
@@ -1186,11 +1186,11 @@ namespace gate
                 "Sky must reject a surface provider without a fixed fragment master");
 
         // ── ① 契约表自检 + 引用模块存在性 ────────────────────────────────────
-        GlslModuleRegistry registry;
+        mtl::GlslModuleRegistry registry;
         int module_file_count = 0;
         int module_error_count = 0;
         const bool registry_ok = registry.LoadDirectory(
-            hgl::ToOSString(GetShaderLibraryPath()),
+            hgl::ToOSString(mtl::GetShaderLibraryPath()),
             &module_file_count, &module_error_count);
         if (!registry_ok)
             result.diagnostics.emplace_back("domain contract: module registry scan failed");
@@ -1198,9 +1198,9 @@ namespace gate
             result.diagnostics.emplace_back(
                 "domain contract: module registry scan reported parse errors");
 
-        for (int i = 0; i < MaterialDomainContractCount; ++i)
+        for (int i = 0; i < mtl::MaterialDomainContractCount; ++i)
         {
-            const MaterialDomainContract *contract = GetMaterialDomainContractAt(i);
+            const mtl::MaterialDomainContract *contract = mtl::GetMaterialDomainContractAt(i);
             if (!contract)
             {
                 result.diagnostics.emplace_back(
@@ -1218,9 +1218,9 @@ namespace gate
 
             // 名字必须能被 ParseMaterialDomain 反解回同一个枚举值，
             // 否则 TOML 写什么名字都对不上。
-            MaterialDomain roundtrip = MaterialDomain::Custom;
+            mtl::MaterialDomain roundtrip = mtl::MaterialDomain::Custom;
             if (contract->name
-                && (!ParseMaterialDomain(contract->name, roundtrip)
+                && (!mtl::ParseMaterialDomain(contract->name, roundtrip)
                     || roundtrip != contract->domain))
             {
                 result.diagnostics.emplace_back(
@@ -1254,7 +1254,7 @@ namespace gate
 
             for (int s = 0; s < contract->texture_slot_count; ++s)
             {
-                const MaterialDomainTextureSlot &slot = contract->texture_slots[s];
+                const mtl::MaterialDomainTextureSlot &slot = contract->texture_slots[s];
                 if (!slot.name || !*slot.name)
                 {
                     result.diagnostics.emplace_back(
@@ -1264,7 +1264,7 @@ namespace gate
                 }
                 for (int t = s + 1; t < contract->texture_slot_count; ++t)
                 {
-                    const MaterialDomainTextureSlot &other = contract->texture_slots[t];
+                    const mtl::MaterialDomainTextureSlot &other = contract->texture_slots[t];
                     if (other.name && std::strcmp(slot.name, other.name) == 0)
                         result.diagnostics.emplace_back(
                             tag + " declares duplicate texture slot '" + slot.name + "'");
@@ -1301,16 +1301,16 @@ namespace gate
         GateResult result;
         result.name = "F.fallback-dimension-neutral";
 
-        GeometryVertexFormat gvf_2d{};
-        gvf_2d.Add(VertexSemantic::Position, VK_FORMAT_R32G32_SFLOAT, 2, sizeof(float) * 2);
+        scene::GeometryVertexFormat gvf_2d{};
+        gvf_2d.Add(graph::VertexSemantic::Position, VK_FORMAT_R32G32_SFLOAT, 2, sizeof(float) * 2);
 
-        GeometryVertexFormat gvf_3d{};
-        gvf_3d.Add(VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3, sizeof(float) * 3);
+        scene::GeometryVertexFormat gvf_3d{};
+        gvf_3d.Add(graph::VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3, sizeof(float) * 3);
 
         if (gvf_2d.GetVertexInputHash() == gvf_3d.GetVertexInputHash())
             result.diagnostics.emplace_back(
                 "Geometry formats with different dimensions must remain distinct");
-        if (kMarkerlessFallbackMaterialDomain != MaterialDomain::Checker3D)
+        if (mtl::kMarkerlessFallbackMaterialDomain != mtl::MaterialDomain::Checker3D)
             result.diagnostics.emplace_back("all Geometry dimensions must use unified Checker3D fallback");
 
         result.passed = result.diagnostics.empty();
@@ -1322,10 +1322,10 @@ namespace gate
         GateResult result;
         result.name = "AC.sampler-preset-library";
 
-        auto &lib = SamplerPresetLibrary::Instance();
+        auto &lib = mtl::SamplerPresetLibrary::Instance();
 
         // 1. 加载 contract/sampler.toml（统一注册机制唯一数据源）。
-        const std::string root = GetShaderLibraryPath();
+        const std::string root = mtl::GetShaderLibraryPath();
         const hgl::filesystem::Path sampler_toml(
             hgl::ToOSString(root + "/contract/sampler.toml"));
         if (!lib.Load(sampler_toml.ToOSString()))
@@ -1425,7 +1425,7 @@ namespace gate
         // 6. sampler 宏注入（name→idx 与运行时 binding=1 数组下标一致）。
         const std::vector<std::string> names =
             { "Trilinear", "Linear", "Terrain" };
-        const std::string macros = BuildSamplerMacros(names);
+        const std::string macros = mtl::BuildSamplerMacros(names);
         const std::string expected_macros =
             "#define TrilinearSampler 2u\n"
             "#define LinearSampler 1u\n"
@@ -1438,11 +1438,11 @@ namespace gate
 
         // 7. 未知名 → 不生成宏（shader 编译显式失败暴露，不再静默保底 0）；
         //    空列表、空名跳过。
-        if (!BuildSamplerMacros({ "UnknownSampler" }).empty())
+        if (!mtl::BuildSamplerMacros({ "UnknownSampler" }).empty())
             result.diagnostics.emplace_back("unknown sampler must produce no macro");
-        if (!BuildSamplerMacros({}).empty())
+        if (!mtl::BuildSamplerMacros({}).empty())
             result.diagnostics.emplace_back("empty sampler list must produce no macros");
-        if (!BuildSamplerMacros({ "" }).empty())
+        if (!mtl::BuildSamplerMacros({ "" }).empty())
             result.diagnostics.emplace_back("empty sampler name must be skipped");
 
         result.passed = result.diagnostics.empty();

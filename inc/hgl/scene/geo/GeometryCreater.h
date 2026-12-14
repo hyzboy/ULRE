@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 // VKBufferMap.h is transitively included via VKVertexAttribBuffer.h below.
 // Direct include removed — new code should use VKTypedArrayView.h directly.

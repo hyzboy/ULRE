@@ -10,7 +10,7 @@
 #include<hgl/vk/VKStruct.h>
 #include<hgl/vk/VKRenderbufferInfo.h>
 #include<cstring>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 inline bool operator==(const VkAttachmentReference& lhs, const VkAttachmentReference& rhs)
 {
@@ -247,7 +247,7 @@ struct VertexInputFormat;
 using VIF=VertexInputFormat;
 
 
-using VDM=VertexDataManager;
+using VDM=scene::VertexDataManager;
 
 class IndirectDrawBuffer;
 class IndirectDispatchBuffer;
@@ -313,4 +313,4 @@ inline void copy(VkExtent3D &e3d,const VkExtent2D &e2d,const uint32 depth=1)
 
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

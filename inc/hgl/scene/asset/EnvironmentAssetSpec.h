@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 /**
  * 环境资产规约（`*.env` 二进制 / `*.env.toml` 文本的字段契约真源）。

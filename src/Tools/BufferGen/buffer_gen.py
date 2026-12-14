@@ -160,12 +160,12 @@ class StructInfo:
 
     @property
     def ns(self) -> str:
-        """所属命名空间。缺省按独占目录推导（ubo/ → hgl::graph，ssbo/ → hgl::graph::ssbo）。"""
+        """所属命名空间。缺省按独占目录推导（ubo/ → hgl::scene，ssbo/ → hgl::scene::ssbo）。"""
         if "ns" in self.cfg:
             return self.cfg["ns"]
         if "/ssbo/" in self.header:
-            return "hgl::graph::ssbo"
-        return "hgl::graph"
+            return "hgl::scene::ssbo"
+        return "hgl::scene"
 
     @property
     def fq(self) -> str:
@@ -173,7 +173,7 @@ class StructInfo:
 
 
 # 名字 → 完全限定名。字段引用嵌套结构时按它生成（生成器输出在
-# hgl::graph::generated，未加限定会找不到 ssbo 命名空间里的结构）。
+# hgl::scene::generated，未加限定会找不到 ssbo 命名空间里的结构）。
 FQ: dict[str, str] = {}
 
 
@@ -810,7 +810,7 @@ def render_toml_header(structs: list[StructInfo]) -> str:
     )
     for inc in includes:
         out.append(f"#include <{inc}>\n")
-    out.append("\nnamespace hgl::graph::generated\n{\n")
+    out.append("\nnamespace hgl::scene::generated\n{\n")
     out.append(TOML_HELPERS)
     out.append("\n")
 
@@ -838,7 +838,7 @@ def render_toml_header(structs: list[StructInfo]) -> str:
                 out.append(line + "\n")
         out.append("        return toml::value(std::move(t));\n    }\n\n")
 
-    out.append("} // namespace hgl::graph::generated\n")
+    out.append("} // namespace hgl::scene::generated\n")
     return "".join(out)
 
 

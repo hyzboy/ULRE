@@ -45,7 +45,7 @@
 #include <string>
 #include <vector>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::graph;
 
 using namespace hgl;
@@ -253,35 +253,35 @@ namespace
     /// 与烘焙侧（回归门 RunProgramManifestLookupCase）逐字段相同的请求构造。
     /// 两侧一旦漂移，键对不上就会在这里炸出来 —— 这正是本探针要守的东西。
     bool BuildProbeRequest(
-        const MaterialRecipe &recipe,
-        const ResolvedMaterial &definition,
-        MaterialBuildRequest &request,
+        const mtl::MaterialRecipe &recipe,
+        const mtl::ResolvedMaterial &definition,
+        mtl::MaterialBuildRequest &request,
         std::string &error)
     {
-        static const GeometryVertexFormat geometry{
-            {VertexSemantic::Position, VF_V3F},
-            {VertexSemantic::TexCoord, VF_V2F},
-            {VertexSemantic::Normal,   VF_V3F}
+        static const scene::GeometryVertexFormat geometry{
+            {graph::VertexSemantic::Position, VF_V3F},
+            {graph::VertexSemantic::TexCoord, VF_V2F},
+            {graph::VertexSemantic::Normal,   VF_V3F}
         };
 
-        request = MaterialBuildRequest{};
+        request = mtl::MaterialBuildRequest{};
         request.recipe = recipe;
         request.geometry_vertex_format = &geometry;
         request.defer_finalize = true;
-        request.shader_program_purpose = ShaderProgramPurpose::ForwardColor;
+        request.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
 
-        PassProfileValidationDiagnostic template_diagnostic{};
-        if (!ResolveScenePassProfileRequest(
-                PassProfileID::ForwardLitShadowedAO,
+        mtl::PassProfileValidationDiagnostic template_diagnostic{};
+        if (!mtl::ResolveScenePassProfileRequest(
+                mtl::PassProfileID::ForwardLitShadowedAO,
                 hgl::graph::ShaderStage::Fragment,
-                MakeIdentityForwardLitProfile(),
+                mtl::MakeIdentityForwardLitProfile(),
                 request.render_template_request, template_diagnostic))
         {
             error = "render template resolution failed (runtime-only API)";
             return false;
         }
 
-        if (!AppendMaterialPassProfileRoots(
+        if (!mtl::AppendMaterialPassProfileRoots(
                 definition, request.render_template_request))
         {
             error = "material render template roots could not be appended";
@@ -294,11 +294,11 @@ namespace
     int Run(const std::filesystem::path &cache_root)
     {
         // 发行形态真实缓存模式：只读，命中即用，未命中硬失败，绝不回写。
-        ShaderArtifactStore store(
+        mtl::ShaderArtifactStore store(
             hgl::OSString(cache_root.wstring().c_str()),
-            ShaderCacheMode::ReadOnly);
+            mtl::ShaderCacheMode::ReadOnly);
 
-        if (store.GetCacheMode() != ShaderCacheMode::ReadOnly)
+        if (store.GetCacheMode() != mtl::ShaderCacheMode::ReadOnly)
         {
             std::fprintf(stderr, "[FAIL] artifact store was not opened read-only\n");
             return 1;
@@ -307,7 +307,7 @@ namespace
         // 清单与 expectation.txt 都放在 `<root>/shader-cache/` 下 —— 路径由
         // MakeShaderProgramManifestPath 唯一决定，探针不自己拼目录布局。
         const std::filesystem::path manifest_path(
-            MakeShaderProgramManifestPath(store.GetRootPath()).c_str());
+            mtl::MakeShaderProgramManifestPath(store.GetRootPath()).c_str());
 
         Expectation expected{};
         if (!LoadExpectation(manifest_path.parent_path() / "expectation.txt", expected))
@@ -320,8 +320,8 @@ namespace
             return 1;
         }
 
-        MaterialDomain domain = MaterialDomain::Custom;
-        if (!ParseMaterialDomain(expected.domain.c_str(), domain))
+        mtl::MaterialDomain domain = mtl::MaterialDomain::Custom;
+        if (!mtl::ParseMaterialDomain(expected.domain.c_str(), domain))
         {
             std::fprintf(stderr,
                          "[FAIL] expectation domain is not a known material domain: %s\n",
@@ -329,12 +329,12 @@ namespace
             return 1;
         }
 
-        MaterialRecipe recipe{};
+        mtl::MaterialRecipe recipe{};
         recipe.domain = domain;
-        NormalizeRecipe(recipe);
+        mtl::NormalizeRecipe(recipe);
 
-        ResolvedMaterial definition{};
-        if (!ResolveMaterialFromRecipe(recipe, definition))
+        mtl::ResolvedMaterial definition{};
+        if (!mtl::ResolveMaterialFromRecipe(recipe, definition))
         {
             std::fprintf(stderr,
                          "[FAIL] material definition could not be synthesized: %s\n",
@@ -342,7 +342,7 @@ namespace
             return 1;
         }
 
-        MaterialBuildRequest request{};
+        mtl::MaterialBuildRequest request{};
         std::string build_error;
         if (!BuildProbeRequest(recipe, definition, request, build_error))
         {
@@ -357,12 +357,12 @@ namespace
 
         Probe probe;
 
-        probe.Check(EnsureShaderProgramManifestBackend(&store),
+        probe.Check(mtl::EnsureShaderProgramManifestBackend(&store),
                     "release form: manifest backend could not be installed");
-        probe.Check(GetShaderProgramManifestEntryCount() == 1,
+        probe.Check(mtl::GetShaderProgramManifestEntryCount() == 1,
                     "release form: manifest did not load exactly one entry");
 
-        ShaderProgramBuildBackend *backend = GetShaderProgramBuildBackend();
+        mtl::ShaderProgramBuildBackend *backend = mtl::GetShaderProgramBuildBackend();
         probe.Check(backend != nullptr,
                     "release form: no program build backend is installed");
         if (!backend)
@@ -370,11 +370,11 @@ namespace
 
         // 运行时自算的语义键必须与烘焙侧一致 —— 这是「跨进程跨形态查表能对上」
         // 的唯一保证；不一致意味着键函数依赖了只有生成器才有的输入。
-        probe.Check(ComputeMaterialProgramManifestKey(definition, request, nullptr)
+        probe.Check(mtl::ComputeMaterialProgramManifestKey(definition, request, nullptr)
                         == expected.lookup_key,
                     "release form: runtime semantic key differs from the baked lookup key");
 
-        std::unique_ptr<ShaderBuildContext> context(
+        std::unique_ptr<mtl::ShaderBuildContext> context(
             backend->CreateBuildContext(nullptr, definition, request));
         probe.Check(context != nullptr,
                     "release form: manifest backend failed to assemble a build context");
@@ -402,10 +402,10 @@ namespace
             probe.Check(backend->FinalizeBuildContext(context.get()),
                         "release form: finalize rejected the manifest-assembled context");
 
-            const ShaderCreateInfo *mesh =
-                context->GetStageShader(ShaderStage::Mesh);
-            const ShaderCreateInfo *fragment =
-                context->GetStageShader(ShaderStage::Fragment);
+            const mtl::ShaderCreateInfo *mesh =
+                context->GetStageShader(graph::ShaderStage::Mesh);
+            const mtl::ShaderCreateInfo *fragment =
+                context->GetStageShader(graph::ShaderStage::Fragment);
 
             probe.Check(mesh && mesh->GetSPVSize() == expected.mesh_spv_bytes,
                         "release form: mesh stage SPV size mismatch");
@@ -425,29 +425,29 @@ namespace
 
         // 未命中的 ambient provider：发行形态必须硬失败，不能悄悄回落任何东西。
         {
-            MaterialBuildRequest miss = request;
+            mtl::MaterialBuildRequest miss = request;
             miss.ambient_module_name = "AmbientVertexGlobalColor";
 
-            std::unique_ptr<ShaderBuildContext> miss_context(
+            std::unique_ptr<mtl::ShaderBuildContext> miss_context(
                 backend->CreateBuildContext(nullptr, definition, miss));
             probe.Check(!miss_context,
                         "release form: unknown ambient provider must hard-fail");
 
-            probe.Check(ComputeMaterialProgramManifestKey(definition, miss, nullptr)
+            probe.Check(mtl::ComputeMaterialProgramManifestKey(definition, miss, nullptr)
                             != expected.lookup_key,
                         "release form: unknown ambient provider must not alias a baked key");
         }
 
         // ReadOnly 下不回写：清单字节与时间戳都必须原样。
         {
-            ShaderProgramManifestEntry entry{};
+            mtl::ShaderProgramManifestEntry entry{};
             entry.lookup_key = expected.lookup_key;
             entry.requires_recipe_runtime_rows =
                 expected.requires_recipe_runtime_rows;
             entry.requires_recipe_payload_row =
                 expected.requires_recipe_payload_row;
 
-            probe.Check(!RecordShaderProgramManifestEntry(&store, nullptr, entry),
+            probe.Check(!mtl::RecordShaderProgramManifestEntry(&store, nullptr, entry),
                         "release form: read-only store must refuse manifest writes");
             probe.Check(std::filesystem::file_size(manifest_path)
                             == manifest_size_before,
@@ -464,7 +464,7 @@ namespace
         {
             ComputeExpectation compute{};
             const std::filesystem::path compute_manifest_path(
-                MakeShaderComputeProgramManifestPath(store.GetRootPath()).c_str());
+                mtl::MakeShaderComputeProgramManifestPath(store.GetRootPath()).c_str());
 
             if (!LoadComputeExpectation(
                     compute_manifest_path.parent_path() / "compute_expectation.txt",
@@ -485,7 +485,7 @@ namespace
 
             ValueArray<uint8> spv;
             uint32 push_constant_size = 0;
-            probe.Check(LoadShaderComputeProgramArtifact(
+            probe.Check(mtl::LoadShaderComputeProgramArtifact(
                             store, compute.program_name.c_str(), spv,
                             &push_constant_size),
                         "release form: compute program not found in compute manifest");
@@ -508,7 +508,7 @@ namespace
             // 未命中的程序名：发行形态没有编译器可回落，必须硬失败。
             {
                 ValueArray<uint8> miss_spv;
-                probe.Check(!LoadShaderComputeProgramArtifact(
+                probe.Check(!mtl::LoadShaderComputeProgramArtifact(
                                 store, "Probe.Missing.ComputeProgram", miss_spv,
                                 nullptr),
                             "release form: unknown compute program must hard-fail");
@@ -518,7 +518,7 @@ namespace
 
             // ReadOnly 下不回写：清单字节与时间戳都必须原样。
             {
-                probe.Check(!RecordShaderComputeProgramArtifact(
+                probe.Check(!mtl::RecordShaderComputeProgramArtifact(
                                 store, compute.program_name.c_str(),
                                 spv.GetData(), static_cast<uint64>(spv.GetCount()),
                                 compute.push_constant_size),
@@ -532,7 +532,7 @@ namespace
             }
         }
 
-        UninstallShaderProgramManifestBackend();
+        mtl::UninstallShaderProgramManifestBackend();
 
         if (!probe.Passed())
         {

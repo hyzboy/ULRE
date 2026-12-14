@@ -7,7 +7,7 @@
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/utf.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::mtl
 {

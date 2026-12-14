@@ -2,7 +2,7 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/buffer/StagedBuffer.h>
 #include<hgl/vk/buffer/ReBarBuffer.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 

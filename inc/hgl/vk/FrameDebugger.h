@@ -3,7 +3,7 @@
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/vk/VK.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl
 {
@@ -275,7 +275,7 @@ public:
     /// The returned pointer is invalidated by subsequent collection.
     static const CaptureResult *GetResult(uint32_t index);
     static AnsiString GetLatestResultJSON();
-    static void SetCameraSnapshot(const CameraInfo *camera);
+    static void SetCameraSnapshot(const graph::CameraInfo *camera);
     static CameraSnapshot GetCameraSnapshot();
     static AnsiString GetCameraSnapshotJSON();
     static void SetCpuProfile(const CpuProfileSnapshot &profile);
@@ -297,4 +297,4 @@ public:
 };
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

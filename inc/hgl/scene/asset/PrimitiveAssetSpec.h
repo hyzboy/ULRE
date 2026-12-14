@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 #include <hgl/graph/contracts/PrimitiveType.h>
 #include <hgl/asset/AssetAnnotation.h>

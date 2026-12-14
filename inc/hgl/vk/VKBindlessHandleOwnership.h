@@ -2,7 +2,7 @@
 
 #include<hgl/type/ValueArray.h>
 #include<cstdint>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {
@@ -82,4 +82,4 @@ namespace hgl::vk
 
 }//hgl::graph
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

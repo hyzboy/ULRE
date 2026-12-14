@@ -1,7 +1,7 @@
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKSubmissionFaults.h>
 #include<hgl/vk/VKFence.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 

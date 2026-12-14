@@ -3,7 +3,7 @@
 #include<hgl/vk/VKBufferReadback.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
-#include<hgl/graph/CameraInfo.h>
+#include<hgl/graph/graph::CameraInfo.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/io/FileOutputStream.h>
 #include<hgl/sync/Mutex.h>
@@ -12,7 +12,7 @@
 #include "DebugBridgeJson.h"
 #include<cstring>
 #include<cstdio>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {
@@ -330,7 +330,7 @@ AnsiString FrameDebugger::GetLatestResultJSON()
     return debug_bridge::DebugJsonToText(json);
 }
 
-void FrameDebugger::SetCameraSnapshot(const CameraInfo *camera)
+void FrameDebugger::SetCameraSnapshot(const graph::CameraInfo *camera)
 {
     hgl::MutexLock lock(&CameraSnapshotMutex());
     CameraSnapshot &snapshot=CameraSnapshotState();

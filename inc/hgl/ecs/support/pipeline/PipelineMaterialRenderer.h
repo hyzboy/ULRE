@@ -11,7 +11,7 @@
 
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/ecs/support/pipeline/RenderPassSlot.h>
 
@@ -78,7 +78,7 @@ namespace hgl::ecs
         PipelineHandle pipeline_handle;
 
         // === 渲染状态缓存 ===
-        RenderCmdBuffer* cmd_buf;                    ///<当前渲染命令缓冲
+        vk::RenderCmdBuffer* cmd_buf;                    ///<当前渲染命令缓冲
 
         bool material_is_mesh = false;                      ///<材质是否含 mesh stage（间接 flush 分派）
         const MaterialBatch *cur_owner_batch = nullptr;     ///<当前材质批（间接 flush 取 icb_mesh_tasks）
@@ -106,7 +106,7 @@ namespace hgl::ecs
          */
         /// T4c4-3：CPU 绘制批（`DrawBatch`）已删 ⇒ 不再有 `batches`/`batch_count` 入参；
         /// 批的绘制一律走 GPU 剔除输出的切片（接管批），无 CPU 兜底。
-        void Render(RenderCmdBuffer* rcb,
+        void Render(vk::RenderCmdBuffer* rcb,
                     TransformAssignmentBuffer* transform_buffer,
                     const MaterialBatch *owner_batch,
                     scene::RenderContext *render_context,

@@ -4,7 +4,7 @@
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/type/ValueArray.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 /**
  * 纹理/渲染目标读回（GPU → CPU）。
@@ -128,4 +128,4 @@ namespace hgl::vk
     uint32_t GetPendingReadbackRetirementCount(VulkanDevice *device);
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

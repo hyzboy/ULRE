@@ -8,7 +8,7 @@
 #include<hgl/log/Log.h>
 #include "ReadbackRetirement.h"
 #include<string.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {

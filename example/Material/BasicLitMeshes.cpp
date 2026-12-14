@@ -9,6 +9,7 @@
 #include <hgl/type/Smart.h>
 #include <hgl/scene/geo/VertexDataManager.h>
 #include <hgl/ecs/core/Context.h>
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;

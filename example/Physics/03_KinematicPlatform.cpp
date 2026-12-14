@@ -13,6 +13,7 @@
 #include "../../src/ecs/tests/PhysicsScenarios.h"
 
 #include <hgl/app/WorkManager.h>
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;

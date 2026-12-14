@@ -5,7 +5,7 @@
 #include <hgl/vk/VKSampler.h>
 #include <hgl/log/Log.h>
 #include <cstring>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {

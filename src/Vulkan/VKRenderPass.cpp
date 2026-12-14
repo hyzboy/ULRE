@@ -9,9 +9,9 @@
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 namespace hgl::vk{
 RenderPass::RenderPass(VulkanDevice *dev,const AnsiString &n,VkRenderPass rp,const VkFormatList &cf,VkFormat df)
     : pipeline_retire_ring_(pipeline_slots, pipeline_retirement_, false)

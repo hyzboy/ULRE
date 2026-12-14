@@ -21,8 +21,6 @@ namespace hgl::scene
     class VertexDataManager;
 }
 
-// TEMPORARY A-phase namespace bridge (Phase A only).
-
 namespace hgl::graph
 {
     struct CameraInfo;
@@ -31,11 +29,6 @@ namespace hgl::graph
 namespace hgl::vk
 {
     struct VulkanDeviceTestAccess;   // 测试侧友元（只在测试 TU 定义）
-    using ::hgl::graph::CameraInfo;
-    using ::hgl::scene::CopyBufferToImageInfo;
-    using ::hgl::scene::GeometryVertexFormat;
-    using ::hgl::scene::TextureManager;
-    using ::hgl::scene::VertexDataManager;
 
     template<typename T> class StructView;
     template<typename T> class ArrayView;
@@ -255,25 +248,3 @@ namespace hgl::vk
     class VulkanSurface;
 }
 
-#include<hgl/vk/VkCompat.h>
-
-
-namespace hgl::ecs
-{
-    using ::hgl::scene::GeometryVertexFormat;
-    using ::hgl::scene::TextureManager;
-    using ::hgl::scene::VertexDataManager;
-    using namespace ::hgl::vk;
-}
-
-
-
-
-
-namespace hgl::gui
-{
-    using ::hgl::scene::GeometryVertexFormat;
-    using ::hgl::scene::TextureManager;
-    using ::hgl::scene::VertexDataManager;
-    using namespace ::hgl::vk;
-}

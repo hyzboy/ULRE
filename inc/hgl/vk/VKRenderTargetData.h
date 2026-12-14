@@ -8,7 +8,7 @@
 #include<hgl/common/RenderOptions.h>
 #include<hgl/sync/Atomic.h>
 #include<hgl/log/Log.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 
@@ -199,4 +199,4 @@ protected: // R3-C 事务推进（只在 BeginRender/EndRender/Submit*/Clear 内
 
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

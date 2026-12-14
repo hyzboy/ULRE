@@ -5,7 +5,7 @@
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/log/Log.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 using namespace hgl::asset;
 using namespace hgl::scene::modelpack;

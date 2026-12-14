@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 #include<hgl/asset/LoadedFile.h>
 #include<hgl/scene/module/TextureManager.h>

@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/ecs/support/pipeline/RenderPipelineSystem.h>
 #include <hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>

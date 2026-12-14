@@ -6,7 +6,7 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/type/String.h>
 #include<hgl/log/Log.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 
@@ -537,4 +537,4 @@ uint64_t TxAuditNextOwnerId();
 
 };//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

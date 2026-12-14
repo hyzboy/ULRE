@@ -2,9 +2,9 @@
 
 #include <hgl/mtl/contract/ShaderGenProfileTargetVersion.h>
 #include <hgl/vk/VKPhysicalDevice.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::mtl::contract
 {

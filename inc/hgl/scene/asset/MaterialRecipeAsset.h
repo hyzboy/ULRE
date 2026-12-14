@@ -1,8 +1,8 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 /**
  * 材质配方**资产句柄**（`hgl::asset::AssetObject` 派生）。

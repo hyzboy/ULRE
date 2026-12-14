@@ -4,7 +4,7 @@
 #include<hgl/log/Log.h>
 #include<cstdint>
 #include<cassert>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 namespace hgl::vk{
 
 const VkDeviceSize VulkanDevice::GetUBOAlign   (){return attr->physical_device->GetUBOAlign();}

@@ -10,7 +10,7 @@
 
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/mtl/MaterialDomain.h>
 #include <hgl/mtl/MaterialResolver.h>

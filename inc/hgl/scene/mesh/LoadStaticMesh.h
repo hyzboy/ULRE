@@ -1,8 +1,8 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 #include <hgl/type/String.h>
 #include <hgl/scene/asset/PrimitiveAsset.h>
 #include <hgl/scene/mesh/StaticMesh.h>

@@ -21,7 +21,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 
 
@@ -49,10 +49,10 @@ namespace
     void CheckText(
         const char *name,
         const char *expected,
-        const DomainOptionsInput &input)
+        const mtl::DomainOptionsInput &input)
     {
         AnsiString text;
-        if (!EmitDomainOptions(input, text))
+        if (!mtl::EmitDomainOptions(input, text))
         {
             g_fail++;
             GLogError(u8"[FAIL] %s (EmitDomainOptions returned false)", name);
@@ -149,46 +149,46 @@ namespace
 
     void RunProfileRouting()
     {
-        Check(ResolveDomainOptionsProfile(true, "material_source_pbr_surface",
+        Check(mtl::ResolveDomainOptionsProfile(true, "material_source_pbr_surface",
                                           "ntb_tangent_vbo_normalmap")
-                  == DomainOptionsProfile::ShadowCaster,
+                  == mtl::DomainOptionsProfile::ShadowCaster,
               "route: depth pass wins over everything else");
-        Check(ResolveDomainOptionsProfile(false, "material_source_pbr_surface",
+        Check(mtl::ResolveDomainOptionsProfile(false, "material_source_pbr_surface",
                                           "ntb_tangent_vbo_normalmap")
-                  == DomainOptionsProfile::ForwardLit,
+                  == mtl::DomainOptionsProfile::ForwardLit,
               "route: NTB provider present -> ForwardLit");
-        Check(ResolveDomainOptionsProfile(false, "material_source_unlit", nullptr)
-                  == DomainOptionsProfile::ForwardUnlit,
+        Check(mtl::ResolveDomainOptionsProfile(false, "material_source_unlit", nullptr)
+                  == mtl::DomainOptionsProfile::ForwardUnlit,
               "route: material source without NTB -> ForwardUnlit");
-        Check(ResolveDomainOptionsProfile(false, nullptr, nullptr)
-                  == DomainOptionsProfile::None,
+        Check(mtl::ResolveDomainOptionsProfile(false, nullptr, nullptr)
+                  == mtl::DomainOptionsProfile::None,
               "route: neither -> None (Sky)");
-        Check(ResolveDomainOptionsProfile(false, "", "")
-                  == DomainOptionsProfile::None,
+        Check(mtl::ResolveDomainOptionsProfile(false, "", "")
+                  == mtl::DomainOptionsProfile::None,
               "route: empty names behave like nullptr");
-        Check(ResolveDomainOptionsProfile(true, nullptr, nullptr)
-                  == DomainOptionsProfile::ShadowCaster,
+        Check(mtl::ResolveDomainOptionsProfile(true, nullptr, nullptr)
+                  == mtl::DomainOptionsProfile::ShadowCaster,
               "route: depth pass with no modules is still ShadowCaster");
     }
 
     void RunRenderStateMapping()
     {
-        ResolvedMaterialRenderState state;
+        mtl::ResolvedMaterialRenderState state;
         state.alpha_test = true;
         state.alpha_cutoff = 0.25f;
         state.dither = true;
         state.pipeline_config.alpha_blend = true;
 
-        DomainOptionsInput input;
-        ApplyRenderStateToDomainOptions(input, state);
+        mtl::DomainOptionsInput input;
+        mtl::ApplyRenderStateToDomainOptions(input, state);
 
         Check(input.alpha_test && input.alpha_dither && input.alpha_output,
               "state: alpha_test / dither / alpha_blend all mapped");
         Check(input.alpha_cutoff == 0.25f, "state: alpha_cutoff mapped");
 
-        ResolvedMaterialRenderState opaque;
-        DomainOptionsInput opaque_input;
-        ApplyRenderStateToDomainOptions(opaque_input, opaque);
+        mtl::ResolvedMaterialRenderState opaque;
+        mtl::DomainOptionsInput opaque_input;
+        mtl::ApplyRenderStateToDomainOptions(opaque_input, opaque);
         Check(!opaque_input.alpha_test && !opaque_input.alpha_dither
                   && !opaque_input.alpha_output,
               "state: default state maps to all-false (opaque)");
@@ -196,7 +196,7 @@ namespace
 
     void RunStandardOpaqueForward()
     {
-        MaterialTextureDeclaration declarations[3];
+        mtl::MaterialTextureDeclaration declarations[3];
         declarations[0].name = "normal";
         declarations[0].channels = 2;
         declarations[1].name = "base_color";
@@ -204,8 +204,8 @@ namespace
         declarations[2].name = "opacity_mask";
         declarations[2].channels = 1;
 
-        DomainOptionsInput input;
-        input.profile = DomainOptionsProfile::ForwardLit;
+        mtl::DomainOptionsInput input;
+        input.profile = mtl::DomainOptionsProfile::ForwardLit;
         input.ambient_include_path = "module/provider/ambient_light/ambient_light_sky.glsl";
         input.emit_shadow_pcf = true;
         input.shadow_pcf_poisson_taps = 16;
@@ -221,7 +221,7 @@ namespace
                   "#include \"module/provider/ambient_light/ambient_light_sky.glsl\"\n",
                   input);
 
-        DomainOptionsInput masked = input;
+        mtl::DomainOptionsInput masked = input;
         masked.alpha_test = true;
         masked.alpha_cutoff = 0.5f;
         masked.alpha_dither = true;
@@ -240,7 +240,7 @@ namespace
                   "#include \"module/provider/ambient_light/ambient_light_sky.glsl\"\n",
                   masked);
 
-        DomainOptionsInput fallback = input;
+        mtl::DomainOptionsInput fallback = input;
         fallback.emit_shadow_pcf = false;
         fallback.face_normal_fallback = true;
         fallback.texture_declarations = nullptr;
@@ -252,7 +252,7 @@ namespace
                   fallback);
 
         // 换 ambient provider（环境层选择）⇒ 只有 include 行变化
-        DomainOptionsInput ibl = fallback;
+        mtl::DomainOptionsInput ibl = fallback;
         ibl.ambient_include_path = "module/provider/ambient_light/ambient_light_ibl.glsl";
         CheckText("forward: ambient provider swap only changes include line",
                   "#define HGL_MATERIAL_FACE_NORMAL_FALLBACK 1\n"
@@ -260,28 +260,28 @@ namespace
                   ibl);
 
         // ForwardLit 缺 ambient 路径 ⇒ 必须拒绝（否则编译期才炸）
-        DomainOptionsInput missing_ambient = input;
+        mtl::DomainOptionsInput missing_ambient = input;
         missing_ambient.ambient_include_path = nullptr;
         AnsiString rejected;
-        Check(!EmitDomainOptions(missing_ambient, rejected)
+        Check(!mtl::EmitDomainOptions(missing_ambient, rejected)
                   && rejected.IsEmpty(),
               "forward: missing ambient path is rejected, output untouched");
 
-        DomainOptionsInput empty_ambient = input;
+        mtl::DomainOptionsInput empty_ambient = input;
         empty_ambient.ambient_include_path = "";
         AnsiString rejected_empty;
-        Check(!EmitDomainOptions(empty_ambient, rejected_empty),
+        Check(!mtl::EmitDomainOptions(empty_ambient, rejected_empty),
               "forward: empty ambient path is rejected");
     }
 
     void RunStandardOpaqueShadow()
     {
-        MaterialTextureDeclaration declarations[1];
+        mtl::MaterialTextureDeclaration declarations[1];
         declarations[0].name = "normal";
         declarations[0].channels = 2;
 
-        DomainOptionsInput opaque;
-        opaque.profile = DomainOptionsProfile::ShadowCaster;
+        mtl::DomainOptionsInput opaque;
+        opaque.profile = mtl::DomainOptionsProfile::ShadowCaster;
         // 通道声明存在也必须被忽略：深度 pass 的 NTB 槽恒为 ntb_none
         opaque.texture_declarations = declarations;
         opaque.texture_declaration_count = 1;
@@ -291,7 +291,7 @@ namespace
                   "#define HGL_COVERAGE_ONLY 1\n",
                   opaque);
 
-        DomainOptionsInput masked = opaque;
+        mtl::DomainOptionsInput masked = opaque;
         masked.alpha_test = true;
         masked.alpha_cutoff = 0.5f;
 
@@ -301,7 +301,7 @@ namespace
                   "#define HGL_ALPHA_CUTOFF 0.500000\n",
                   masked);
 
-        DomainOptionsInput dither = opaque;
+        mtl::DomainOptionsInput dither = opaque;
         dither.alpha_dither = true;
         CheckText("shadow: dither caster emits only HGL_ALPHA_DITHER",
                   "#define HGL_COVERAGE_ONLY 1\n"
@@ -311,8 +311,8 @@ namespace
 
     void RunSky()
     {
-        DomainOptionsInput sky;
-        sky.profile = DomainOptionsProfile::None;
+        mtl::DomainOptionsInput sky;
+        sky.profile = mtl::DomainOptionsProfile::None;
         // 即使是 None，也要容忍调用方塞进来的无意义字段
         sky.ambient_include_path = "module/provider/ambient_light/ambient_light_ibl.glsl";
         sky.emit_shadow_pcf = true;
@@ -324,30 +324,30 @@ namespace
         // （`SampleMaterialProjected` / `SampleMaterialProjectedDirection`），
         // 所以 options 这里的形态必须与 `RunForwardUnlit` 完全一致 —— None 档
         // 没有 #define 块，include 就是整份 options 的全部内容。
-        DomainOptionsInput sky_cube = sky;
-        sky_cube.material_source_projection = MaterialTextureProjection::CubeMap;
+        mtl::DomainOptionsInput sky_cube = sky;
+        sky_cube.material_source_projection = mtl::MaterialTextureProjection::CubeMap;
 
         CheckText("sky: cubemap projection is the whole options text",
                   "#include \"module/provider/material_source/texture_projection/texture_projection_cube.glsl\"\n",
                   sky_cube);
 
-        DomainOptionsInput sky_oct = sky;
-        sky_oct.material_source_projection = MaterialTextureProjection::Octahedral;
+        mtl::DomainOptionsInput sky_oct = sky;
+        sky_oct.material_source_projection = mtl::MaterialTextureProjection::Octahedral;
 
         CheckText("sky: octahedral projection is the whole options text",
                   "#include \"module/provider/material_source/texture_projection/texture_projection_octahedral.glsl\"\n",
                   sky_oct);
 
-        DomainOptionsInput sky_2d = sky;
-        sky_2d.material_source_projection = MaterialTextureProjection::Texture2D;
+        mtl::DomainOptionsInput sky_2d = sky;
+        sky_2d.material_source_projection = mtl::MaterialTextureProjection::Texture2D;
 
         CheckText("sky: 2D projection emits no include", "", sky_2d);
     }
 
     void RunForwardUnlit()
     {
-        DomainOptionsInput unlit;
-        unlit.profile = DomainOptionsProfile::ForwardUnlit;
+        mtl::DomainOptionsInput unlit;
+        unlit.profile = mtl::DomainOptionsProfile::ForwardUnlit;
         unlit.alpha_test = true;
         unlit.alpha_cutoff = 0.5f;
 
@@ -359,8 +359,8 @@ namespace
         // 材质源贴图的投影表示：2D 走 material_source_texture 自带的默认 include，
         // 所以 options 里**一行都不发**（保持纯 2D 材质的历史字节）；cubemap 与
         // 八面体展开图各发一行 include，位置在所有 #define 之后。
-        DomainOptionsInput cube = unlit;
-        cube.material_source_projection = MaterialTextureProjection::CubeMap;
+        mtl::DomainOptionsInput cube = unlit;
+        cube.material_source_projection = mtl::MaterialTextureProjection::CubeMap;
 
         CheckText("unlit: cubemap projection appends one include",
                   "#define HGL_ALPHA_TEST 1\n"
@@ -368,8 +368,8 @@ namespace
                   "#include \"module/provider/material_source/texture_projection/texture_projection_cube.glsl\"\n",
                   cube);
 
-        DomainOptionsInput oct = unlit;
-        oct.material_source_projection = MaterialTextureProjection::Octahedral;
+        mtl::DomainOptionsInput oct = unlit;
+        oct.material_source_projection = mtl::MaterialTextureProjection::Octahedral;
 
         CheckText("unlit: octahedral projection appends one include",
                   "#define HGL_ALPHA_TEST 1\n"
@@ -377,8 +377,8 @@ namespace
                   "#include \"module/provider/material_source/texture_projection/texture_projection_octahedral.glsl\"\n",
                   oct);
 
-        DomainOptionsInput flat = unlit;
-        flat.material_source_projection = MaterialTextureProjection::Texture2D;
+        mtl::DomainOptionsInput flat = unlit;
+        flat.material_source_projection = mtl::MaterialTextureProjection::Texture2D;
 
         CheckText("unlit: 2D projection emits no include (default lives in the module)",
                   "#define HGL_ALPHA_TEST 1\n"
@@ -388,38 +388,38 @@ namespace
 
     void RunRejections()
     {
-        MaterialTextureDeclaration bad[1];
+        mtl::MaterialTextureDeclaration bad[1];
         bad[0].name = "bad-name";     // 连字符进不了宏名
         bad[0].channels = 2;
 
-        DomainOptionsInput input;
-        input.profile = DomainOptionsProfile::ForwardUnlit;
+        mtl::DomainOptionsInput input;
+        input.profile = mtl::DomainOptionsProfile::ForwardUnlit;
         input.texture_declarations = bad;
         input.texture_declaration_count = 1;
 
         AnsiString text;
-        Check(!EmitDomainOptions(input, text),
+        Check(!mtl::EmitDomainOptions(input, text),
               "reject: illegal texture slot name");
 
-        MaterialTextureDeclaration empty_name[1];
+        mtl::MaterialTextureDeclaration empty_name[1];
         empty_name[0].channels = 2;
-        DomainOptionsInput empty_input = input;
+        mtl::DomainOptionsInput empty_input = input;
         empty_input.texture_declarations = empty_name;
         AnsiString empty_text;
-        Check(!EmitDomainOptions(empty_input, empty_text),
+        Check(!mtl::EmitDomainOptions(empty_input, empty_text),
               "reject: empty texture slot name");
     }
 
     void RunPurityAndDeterminism()
     {
-        MaterialTextureDeclaration declarations[2];
+        mtl::MaterialTextureDeclaration declarations[2];
         declarations[0].name = "normal";
         declarations[0].channels = 2;
         declarations[1].name = "base_color";
         declarations[1].channels = 0;
 
-        DomainOptionsInput input;
-        input.profile = DomainOptionsProfile::ForwardLit;
+        mtl::DomainOptionsInput input;
+        input.profile = mtl::DomainOptionsProfile::ForwardLit;
         input.ambient_include_path = "module/provider/ambient_light/ambient_light_sky.glsl";
         input.emit_shadow_pcf = true;
         input.alpha_test = true;
@@ -431,7 +431,7 @@ namespace
 
         AnsiString first;
         AnsiString second;
-        Check(EmitDomainOptions(input, first) && EmitDomainOptions(input, second)
+        Check(mtl::EmitDomainOptions(input, first) && mtl::EmitDomainOptions(input, second)
                   && first == second,
               "purity: emission is deterministic");
 
@@ -471,10 +471,10 @@ namespace
     void CheckMeshText(
         const char *name,
         const AnsiString &expected,
-        const MeshOptionsInput &input)
+        const mtl::MeshOptionsInput &input)
     {
         AnsiString text;
-        if (!EmitMeshOptions(input, text))
+        if (!mtl::EmitMeshOptions(input, text))
         {
             g_fail++;
             GLogError(u8"[FAIL] %s (EmitMeshOptions returned false)", name);
@@ -495,10 +495,10 @@ namespace
     }
 
     // 负例还要断言"拒绝时不留半截文本"：out 必须与调用前逐字节一致。
-    void CheckMeshRejected(const char *name, const MeshOptionsInput &input)
+    void CheckMeshRejected(const char *name, const mtl::MeshOptionsInput &input)
     {
         AnsiString text("SENTINEL");
-        if (EmitMeshOptions(input, text))
+        if (mtl::EmitMeshOptions(input, text))
         {
             g_fail++;
             GLogError(u8"[FAIL] %s (expected rejection, got: %s)", name, text.c_str());
@@ -520,7 +520,7 @@ namespace
     {
         // ── 正例：三种位置形态 × 典型属性组合 ────────────────────────────────
         {
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes =
                 "#include \"module/vertex/stream_color.glsl\"\n"
                 "#include \"module/vertex/stream_position_vec3.glsl\"\n";
@@ -536,7 +536,7 @@ namespace
         }
 
         {
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes =
                 "#include \"module/vertex/stream_color.glsl\"\n"
                 "#include \"module/vertex/stream_position_vec2.glsl\"\n";
@@ -553,7 +553,7 @@ namespace
 
         {
             // DrawTriangle：int16 打包顶点 + 像素坐标 → 局部坐标 → 正交视口
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes =
                 "#include \"module/vertex/stream_color.glsl\"\n"
                 "#include \"module/vertex/stream_position_vec2i.glsl\"\n";
@@ -570,7 +570,7 @@ namespace
 
         {
             // SimpleSphere：RG16F UV + RG8 八面体法线 —— 六边形过滤器
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes =
                 "#include \"module/vertex/stream_uv_rg16f.glsl\"\n"
                 "#include \"module/vertex/stream_ntb_rg8.glsl\"\n"
@@ -589,7 +589,7 @@ namespace
 
         {
             // VertexPalette：调色板索引 + 骨骼变换索引 + 逐实例尺寸
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes =
                 "#include \"module/vertex/stream_palette_index.glsl\"\n"
                 "#include \"module/vertex/stream_transform_id.glsl\"\n"
@@ -609,7 +609,7 @@ namespace
         }
 
         {
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes =
                 "#include \"module/vertex/stream_luminance.glsl\"\n"
                 "#include \"module/vertex/stream_position_vec3.glsl\"\n";
@@ -627,7 +627,7 @@ namespace
         {
             // Text2D CharQuad：stream_text_char_quad.glsl 自带整条 SSBO/变换链路，
             // 所以 s2/s3 皆空是唯一合法的"无成对"形态。
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes =
                 "#include \"module/vertex/stream_text_char_quad.glsl\"\n";
 
@@ -638,7 +638,7 @@ namespace
 
         {
             // 上游解码块不以 '\n' 收尾时，必须补一个——否则两行 include 粘成一行。
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes = "#include \"module/vertex/stream_color.glsl\"";
             input.position_mapping_module = "module/vertex/position_ndc_lift.glsl";
             input.stage3_module = "module/vertex/transform_l2w_only.glsl";
@@ -652,7 +652,7 @@ namespace
 
         // ── 纯度与确定性 ─────────────────────────────────────────────────────
         {
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes =
                 "#include \"module/vertex/stream_uv.glsl\"\n"
                 "#include \"module/vertex/stream_ntb.glsl\"\n"
@@ -662,14 +662,14 @@ namespace
 
             AnsiString first;
             AnsiString second;
-            Check(EmitMeshOptions(input, first) && EmitMeshOptions(input, second)
+            Check(mtl::EmitMeshOptions(input, first) && mtl::EmitMeshOptions(input, second)
                       && first == second,
                   "meshopts: emission is deterministic");
             Check(IsPureMeshOptionsText(first),
                   "meshopts: only #include lines, no blank lines, LF endings");
         }
         {
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes =
                 "#include \"module/vertex/stream_ntb.glsl\"\n"
                 "#include \"module/vertex/stream_uv.glsl\"\n"
@@ -692,44 +692,44 @@ namespace
 
         // ── 负例 ─────────────────────────────────────────────────────────────
         {
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             CheckMeshRejected("meshopts: reject all-empty input", input);
         }
         {
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes = "#include \"module/vertex/stream_color.glsl\"\n";
             input.position_mapping_module = "module/vertex/position_ndc_lift.glsl";
             CheckMeshRejected("meshopts: reject s2 without s3", input);
         }
         {
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes = "#include \"module/vertex/stream_color.glsl\"\n";
             input.stage3_module = "module/vertex/transform_l2w_only.glsl";
             CheckMeshRejected("meshopts: reject s3 without s2", input);
         }
         {
             // s2/s3 存在但解码块缺失：GetLocalPos() 拿不到 Position。
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.position_mapping_module = "module/vertex/position_passthrough3d.glsl";
             input.stage3_module = "module/vertex/transform_world_camera_vp.glsl";
             CheckMeshRejected("meshopts: reject no stage-1 decode block", input);
         }
         {
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes = "#include \"module/vertex/stream_color.glsl\"\n";
             input.position_mapping_module = "module/vertex/position_ndc_lift.glsl";
             input.stage3_module = "vertex/s3_l2w_only";
             CheckMeshRejected("meshopts: reject module path without .glsl", input);
         }
         {
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes = "#include \"module/vertex/stream_color.glsl\"\n";
             input.position_mapping_module = "module/vertex/position_ndc_lift.glsl";
             input.stage3_module = "vertex/../s3_l2w_only.glsl";
             CheckMeshRejected("meshopts: reject parent-directory escape", input);
         }
         {
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes = "#include \"module/vertex/stream_color.glsl\"\n";
             input.position_mapping_module = "module/vertex/position_ndc_lift.glsl";
             input.stage3_module = "/abs/s3_l2w_only.glsl";
@@ -737,21 +737,21 @@ namespace
         }
         {
             // 引号会把 options 文本撕成两份 ⇒ 发射期拒绝。
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes = "#include \"module/vertex/stream_color.glsl\"\n";
             input.position_mapping_module = "module/vertex/position_ndc_lift.glsl";
             input.stage3_module = "vertex/s3\"_l2w_only.glsl";
             CheckMeshRejected("meshopts: reject quote in module path", input);
         }
         {
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes = "module/vertex/stream_color.glsl\n";
             input.position_mapping_module = "module/vertex/position_ndc_lift.glsl";
             input.stage3_module = "module/vertex/transform_l2w_only.glsl";
             CheckMeshRejected("meshopts: reject non-#include line in decode block", input);
         }
         {
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes =
                 "#include \"module/vertex/stream_color.glsl\"\n"
                 "\n"
@@ -762,7 +762,7 @@ namespace
         }
         {
             // CR 会随文本进入 program 身份 ⇒ 与片段侧同一套口径，一律拒绝。
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes =
                 "#include \"module/vertex/stream_color.glsl\"\r\n";
             input.position_mapping_module = "module/vertex/position_ndc_lift.glsl";
@@ -770,7 +770,7 @@ namespace
             CheckMeshRejected("meshopts: reject CR in decode block", input);
         }
         {
-            MeshOptionsInput input;
+            mtl::MeshOptionsInput input;
             input.vertex_decode_includes = "#include \"module/vertex/stream_color.glsl\"\n";
             const char *mesh_defines[] = {"HGL_DEBUG-VIEW-MESHLET"};
             input.mesh_compile_defines = mesh_defines;
@@ -786,7 +786,7 @@ namespace
     struct OptionsVariant
     {
         const char *dir_name;
-        DomainOptionsProfile profile;
+        mtl::DomainOptionsProfile profile;
         bool alpha_test;
     };
 
@@ -807,14 +807,14 @@ namespace
     int WriteOptionsVariants(const char *root_dir)
     {
         static const OptionsVariant Variants[] = {
-            {"fwd",           DomainOptionsProfile::ForwardLit,   false},
-            {"fwd-alpha",     DomainOptionsProfile::ForwardLit,   true },
-            {"shadow",        DomainOptionsProfile::ShadowCaster, false},
-            {"shadow-masked", DomainOptionsProfile::ShadowCaster, true },
-            {"sky",           DomainOptionsProfile::None,         false},
+            {"fwd",           mtl::DomainOptionsProfile::ForwardLit,   false},
+            {"fwd-alpha",     mtl::DomainOptionsProfile::ForwardLit,   true },
+            {"shadow",        mtl::DomainOptionsProfile::ShadowCaster, false},
+            {"shadow-masked", mtl::DomainOptionsProfile::ShadowCaster, true },
+            {"sky",           mtl::DomainOptionsProfile::None,         false},
         };
 
-        MaterialTextureDeclaration normal_map;
+        mtl::MaterialTextureDeclaration normal_map;
         normal_map.name = "normal";
         normal_map.channels = 2;
 
@@ -823,10 +823,10 @@ namespace
 
         for (const OptionsVariant &variant : Variants)
         {
-            DomainOptionsInput input;
+            mtl::DomainOptionsInput input;
             input.profile = variant.profile;
 
-            if (variant.profile == DomainOptionsProfile::ForwardLit)
+            if (variant.profile == mtl::DomainOptionsProfile::ForwardLit)
             {
                 input.ambient_include_path = "module/provider/ambient_light/ambient_light_sky.glsl";
                 input.texture_declarations = &normal_map;
@@ -836,7 +836,7 @@ namespace
             input.alpha_test = variant.alpha_test;
 
             AnsiString text;
-            if (!EmitDomainOptions(input, text))
+            if (!mtl::EmitDomainOptions(input, text))
             {
                 GLogError(u8"[FAIL] --write-options: %s 发射失败", variant.dir_name);
                 ++failures;

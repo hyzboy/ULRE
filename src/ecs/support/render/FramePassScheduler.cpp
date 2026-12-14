@@ -441,7 +441,7 @@ namespace hgl::ecs
                                                vk::ResourceIdentity &out_identity,
                                                bool &is_write) const
     {
-        out_identity = ResourceIdentity();
+        out_identity = vk::ResourceIdentity();
         is_write     = false;
 
         if(use_index>=(uint32_t)uses.GetCount())

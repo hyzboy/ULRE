@@ -44,7 +44,7 @@ namespace hgl::ecs
     {
     public:
         using RenderSystemOverrideFn =
-            void (*)(System *,RenderCmdBuffer *,float,void *);
+            void (*)(System *,vk::RenderCmdBuffer *,float,void *);
 
     private:
         ECSContext *context = nullptr;
@@ -55,7 +55,7 @@ namespace hgl::ecs
         FrameLaneWaitSet lane_waits;
         uint64_t render_diagnostic_world_id = 0;
         uint64_t render_submission_serial = 0;
-        RenderCmdBuffer *current_render_cmd = nullptr;
+        vk::RenderCmdBuffer *current_render_cmd = nullptr;
         FramePassScheduler frame_pass_scheduler;
         vk::RenderPassOptions frame_render_options;
 
@@ -112,7 +112,7 @@ namespace hgl::ecs
 
         void SetSubmitWaits(const vk::SemaphoreSubmit *waits, uint32_t count)
         { lane_waits.SetSubmitWaits(waits, count); }
-        void AddFrameLaneWait(Semaphore *lane, uint64_t value)
+        void AddFrameLaneWait(vk::Semaphore *lane, uint64_t value)
         { lane_waits.AddFrameLaneWait(lane, value); }
         void SetSubmitWaitsFromFrameLanes() { lane_waits.SetSubmitWaitsFromFrameLanes(); }
         const vk::SemaphoreSubmit *TakeSubmitWaits(uint32_t &count, bool is_main_frame)
@@ -124,8 +124,8 @@ namespace hgl::ecs
         /// 禁止用于行退休/回收基准——用 WorldRenderEnvironment/WorldRenderData::
         /// GetGraphicsSubmitSerial()（成功提交数口径，R3-G）。
 
-        RenderCmdBuffer *GetCurrentRenderCmd() const { return current_render_cmd; }
-        void SetCurrentRenderCmd(RenderCmdBuffer *cmd) { current_render_cmd = cmd; }
+        vk::RenderCmdBuffer *GetCurrentRenderCmd() const { return current_render_cmd; }
+        void SetCurrentRenderCmd(vk::RenderCmdBuffer *cmd) { current_render_cmd = cmd; }
 
         RenderPassScopeState &PassScope() { return pass_scope; }
         const RenderPassScopeState &PassScope() const { return pass_scope; }
@@ -190,7 +190,7 @@ namespace hgl::ecs
         void MergeSchedulerAdvisoryLeases();
 
         void RecordPreparedRenderPhaseRange(ExecutionPhase minPhase, ExecutionPhase maxPhase, float deltaTime, bool submit_transforms = true, const char *log_prefix = nullptr);
-        void RenderDrawOnly(RenderCmdBuffer *cmd, float deltaTime);
+        void RenderDrawOnly(vk::RenderCmdBuffer *cmd, float deltaTime);
         bool ExecuteScheduledGraphicsPass(const char *name,
                                           FramePassScheduler::GraphicsRecordFn record,
                                           void *user_data);

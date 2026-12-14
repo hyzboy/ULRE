@@ -1,4 +1,4 @@
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 #include<hgl/vk/VKDevice.h>
 
 namespace hgl::vk{

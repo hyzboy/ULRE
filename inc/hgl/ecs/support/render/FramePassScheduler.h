@@ -35,8 +35,8 @@ namespace hgl::ecs
     {
     public:
         using PassSetupFn = bool (*)(FramePassScheduler &, void *);
-        using ComputeRecordFn = bool (*)(RenderCmdBuffer *, void *);
-        using GraphicsRecordFn = bool (*)(RenderCmdBuffer *, void *);
+        using ComputeRecordFn = bool (*)(vk::RenderCmdBuffer *, void *);
+        using GraphicsRecordFn = bool (*)(vk::RenderCmdBuffer *, void *);
 
     public:
         /**
@@ -249,7 +249,7 @@ namespace hgl::ecs
         bool BuildShadowPlan();
         bool BuildAutomaticPlan();
         /// 取某 pass 在 auto 计划里的 image/buffer barrier 并提交；返回 false 表示失败。
-        bool ApplyAutomaticBarriers(RenderCmdBuffer *cmd, uint32_t pass_index);
+        bool ApplyAutomaticBarriers(vk::RenderCmdBuffer *cmd, uint32_t pass_index);
         bool IsAutoAttachment(uint32_t texture_index) const;
 
         // S4：附件跨帧收尾布局。automatic 模式的显式初态来源，**不**读 legacy 覆盖态。
@@ -292,16 +292,16 @@ namespace hgl::ecs
         void BindSyncIdentityDomainOnce();
 
         bool BufferUseIdentity(const ValueArray<BufferUse> &uses, uint32_t use_index,
-                               ResourceIdentity &out_identity, bool &is_write) const;
+                               vk::ResourceIdentity &out_identity, bool &is_write) const;
 
         /// S3：登记/复用图片身份；失败返回无效 handle。
         vk::SyncResourceHandle EnsureTextureHandle(uint32_t texture_index);
         bool AddPass(ScheduledPass &pass);
-        bool ExecutePass(RenderCmdBuffer *cmd,
+        bool ExecutePass(vk::RenderCmdBuffer *cmd,
                          const ScheduledPass &pass,
                          uint32_t pass_index,
                          bool finalize_target);
-        bool ApplyPassResources(RenderCmdBuffer *cmd,
+        bool ApplyPassResources(vk::RenderCmdBuffer *cmd,
                                 const ScheduledPass &pass,
                                 uint32_t pass_index);
 
@@ -342,7 +342,7 @@ namespace hgl::ecs
          * 没有新证据时不会把已知身份降级。
          */
         vk::SyncResourceHandle EnsureBufferHandle(VkBuffer buffer, uint64_t byte_size,
-                                                     const ResourceIdentity &authority_identity = ResourceIdentity());
+                                                     const vk::ResourceIdentity &authority_identity = vk::ResourceIdentity());
 
         void ResetFrame();
         void ClearTrackedResources();
@@ -391,12 +391,12 @@ namespace hgl::ecs
         /// 「同一输入序列 → 同一身份序列」的可复现性；这类 buffer 依旧照常产 barrier，
         /// 只是无法用稳定键归并。`is_write` 由访问意图推出（读写按写计，保守）。
         uint32_t GetBufferUseCount() const { return (uint32_t)buffer_uses.GetCount(); }
-        bool GetBufferUseIdentity(uint32_t use_index, ResourceIdentity &out_identity,
+        bool GetBufferUseIdentity(uint32_t use_index, vk::ResourceIdentity &out_identity,
                                   bool &is_write) const
         {
             return BufferUseIdentity(buffer_uses, use_index, out_identity, is_write);
         }
-        bool GetShadowBufferUseIdentity(uint32_t use_index, ResourceIdentity &out_identity,
+        bool GetShadowBufferUseIdentity(uint32_t use_index, vk::ResourceIdentity &out_identity,
                                         bool &is_write) const
         {
             return BufferUseIdentity(shadow_buffer_uses, use_index, out_identity, is_write);
@@ -551,7 +551,7 @@ namespace hgl::ecs
                              GraphicsRecordFn record,
                              void *user_data = nullptr);
 
-        bool Execute(RenderCmdBuffer *cmd);
+        bool Execute(vk::RenderCmdBuffer *cmd);
 
         static bool BuildTextureBarrier(VkImage image,
                                         const FramePassResourceState &before,

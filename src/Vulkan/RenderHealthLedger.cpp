@@ -2,7 +2,7 @@
 #include "DebugBridgeJson.h"
 #include<cstring>
 #include<cstdio>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {

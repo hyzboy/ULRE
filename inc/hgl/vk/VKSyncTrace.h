@@ -18,7 +18,7 @@
 #include<hgl/type/String.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/sync/Atomic.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {
@@ -382,4 +382,4 @@ namespace hgl::vk
     };
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

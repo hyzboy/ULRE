@@ -4,7 +4,7 @@
 #include<hgl/mtl/ShaderCreateInfo.h>
 #include<hgl/ShaderCompilerAPI.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 namespace hgl{namespace mtl{
 
 namespace

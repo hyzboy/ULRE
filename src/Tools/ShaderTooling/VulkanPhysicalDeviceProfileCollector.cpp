@@ -8,6 +8,7 @@
 #include <streambuf>
 #include <string>
 
+using namespace hgl;
 using namespace hgl::scene;
 using namespace hgl::vk;
 
@@ -76,7 +77,7 @@ namespace
         }
     }
 
-    static const char *CapabilityTier(const VulkanPhyDevice &pd)
+    static const char *CapabilityTier(const vk::VulkanPhyDevice &pd)
     {
         const auto &limits = pd.GetLimits();
 
@@ -99,7 +100,7 @@ namespace
         return "low";
     }
 
-    static void WriteQueueFamilies(std::ostream &out, const VulkanPhyDevice &pd)
+    static void WriteQueueFamilies(std::ostream &out, const vk::VulkanPhyDevice &pd)
     {
         const auto &families = pd.GetQueueFamilyProperties();
 
@@ -125,14 +126,14 @@ int main(int argc, char **argv)
     (void)argc;
     (void)argv;
 
-    VulkanInstance *instance = nullptr;
+    vk::VulkanInstance *instance = nullptr;
     {
         StdoutSilencer silencer;
 
-        InitVulkanInstanceProperties();
+        vk::InitVulkanInstanceProperties();
 
         const hgl::U8String app_name((const hgl::u8char*)u8"ULRE.VulkanPhysicalDeviceProfileCollector");
-        instance = CreateInstance(app_name, nullptr, nullptr);
+        instance = vk::CreateInstance(app_name, nullptr, nullptr);
     }
 
     if (!instance)
@@ -158,7 +159,7 @@ int main(int argc, char **argv)
 
     for (int i = 0; i < device_count; ++i)
     {
-        const VulkanPhyDevice *pd = devices[i];
+        const vk::VulkanPhyDevice *pd = devices[i];
         if (!pd)
             continue;
 

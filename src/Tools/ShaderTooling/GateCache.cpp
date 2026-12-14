@@ -1,7 +1,7 @@
 // 阶段 5 拆分自 ShaderResourceSchemaRegressionGate.cpp：组 cache 的 case 实现。
 #include "GateTestSupport.h"
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 
 
@@ -37,54 +37,54 @@ namespace gate
                 "void main(){ EmitMeshTasksEXT(0,1,1); }\n// ")
             + hgl::AnsiString::numberOf(hgl::GetTimeUs());
         const hgl::AnsiString changed_task = task_source + hgl::AnsiString(" changed");
-        ShaderLinkSpec link{};
-        link.mesh_stage.stage = ShaderStage::Mesh;
-        link.fragment_stage.stage = ShaderStage::Fragment;
-        link.task_stage.stage = ShaderStage::Task;
+        mtl::ShaderLinkSpec link{};
+        link.mesh_stage.stage = graph::ShaderStage::Mesh;
+        link.fragment_stage.stage = graph::ShaderStage::Fragment;
+        link.task_stage.stage = graph::ShaderStage::Task;
         link.mesh_stage.compile_inputs_hash = 0x7461736b1001ull;
         link.fragment_stage.compile_inputs_hash = 0x7461736b1002ull;
         link.task_stage.compile_inputs_hash = 0x7461736b1003ull;
         link.mesh_stage.compiler_hash = contract::GetShaderCompilerProfileHash(nullptr);
         link.task_stage.compiler_hash = link.mesh_stage.compiler_hash;
         link.has_task_stage = true;
-        ShaderArtifactStore store(RepoRootOSPath("build"), ShaderCacheMode::BuildIfMissing);
-        ShaderArtifactStore read_only(RepoRootOSPath("build"), ShaderCacheMode::ReadOnly);
+        mtl::ShaderArtifactStore store(RepoRootOSPath("build"), mtl::ShaderCacheMode::BuildIfMissing);
+        mtl::ShaderArtifactStore read_only(RepoRootOSPath("build"), mtl::ShaderCacheMode::ReadOnly);
 
-        const auto prepare = [&](ShaderBuildContext &ctx, ShaderArtifactStore &target,
+        const auto prepare = [&](mtl::ShaderBuildContext &ctx, mtl::ShaderArtifactStore &target,
                                  const char *task) {
             ctx.SetProgramLink(link);
             ctx.SetArtifactStore(&target);
-            ctx.GetStageShader(ShaderStage::Mesh)->SetFinalGLSL(mesh_source);
-            ctx.GetStageShader(ShaderStage::Fragment)->SetFinalGLSL(fragment_source);
-            ctx.GetStageShader(ShaderStage::Task)->SetFinalGLSL(task);
-            ShaderProgramArtifactMetadata metadata{};
-            if (!BuildShaderProgramArtifactMetadata(nullptr, ctx, metadata))
+            ctx.GetStageShader(graph::ShaderStage::Mesh)->SetFinalGLSL(mesh_source);
+            ctx.GetStageShader(graph::ShaderStage::Fragment)->SetFinalGLSL(fragment_source);
+            ctx.GetStageShader(graph::ShaderStage::Task)->SetFinalGLSL(task);
+            mtl::ShaderProgramArtifactMetadata metadata{};
+            if (!mtl::BuildShaderProgramArtifactMetadata(nullptr, ctx, metadata))
                 return false;
             ctx.SetProgramArtifactMetadata(metadata);
             return true;
         };
         const hgl::uint32 stage_bits =
-            hgl::uint32(ShaderStage::MeshFragment) | hgl::uint32(ShaderStage::Task);
-        ShaderBuildContext cold(PrimitiveType::Triangles, stage_bits);
-        ShaderBuildContext warm(PrimitiveType::Triangles, stage_bits);
-        ShaderBuildContext stale(PrimitiveType::Triangles, stage_bits);
-        ShaderBuildContext rebuilt(PrimitiveType::Triangles, stage_bits);
+            hgl::uint32(graph::ShaderStage::MeshFragment) | hgl::uint32(graph::ShaderStage::Task);
+        mtl::ShaderBuildContext cold(graph::PrimitiveType::Triangles, stage_bits);
+        mtl::ShaderBuildContext warm(graph::PrimitiveType::Triangles, stage_bits);
+        mtl::ShaderBuildContext stale(graph::PrimitiveType::Triangles, stage_bits);
+        mtl::ShaderBuildContext rebuilt(graph::PrimitiveType::Triangles, stage_bits);
         if (!prepare(cold, store, task_source.c_str())
-         || !FinalizeShaderBuildContext(&cold)
+         || !mtl::FinalizeShaderBuildContext(&cold)
          || cold.UsedCachedTaskStage()
-         || !cold.GetStageShader(ShaderStage::Task)->HasSPVData())
+         || !cold.GetStageShader(graph::ShaderStage::Task)->HasSPVData())
             result.diagnostics.emplace_back("fresh Task shader compilation failed");
         else if (!prepare(warm, read_only, task_source.c_str())
-              || !FinalizeShaderBuildContext(&warm)
+              || !mtl::FinalizeShaderBuildContext(&warm)
               || !warm.UsedCachedTaskStage())
             result.diagnostics.emplace_back("read-only Task shader cache hit failed");
         else if (!prepare(stale, read_only, changed_task.c_str())
-              || FinalizeShaderBuildContext(&stale)
+              || mtl::FinalizeShaderBuildContext(&stale)
               || stale.GetProgramArtifactMetadata().generated_source_digest
                  == warm.GetProgramArtifactMetadata().generated_source_digest)
             result.diagnostics.emplace_back("changed Task source must invalidate cached source");
         else if (!prepare(rebuilt, store, changed_task.c_str())
-              || !FinalizeShaderBuildContext(&rebuilt)
+              || !mtl::FinalizeShaderBuildContext(&rebuilt)
               || rebuilt.UsedCachedTaskStage()
               || !rebuilt.UsedCachedMeshStage()
               || !rebuilt.UsedCachedFragmentStage())
@@ -101,9 +101,9 @@ namespace gate
              || task_spv.IsEmpty())
                 result.diagnostics.emplace_back("Task program artifact load must return every stage");
 
-            ShaderLinkSpec missing_link = link;
+            mtl::ShaderLinkSpec missing_link = link;
             missing_link.task_stage.compile_inputs_hash = 0x7461736b1004ull;
-            ShaderProgramArtifactMetadata missing_metadata = rebuilt.GetProgramArtifactMetadata();
+            mtl::ShaderProgramArtifactMetadata missing_metadata = rebuilt.GetProgramArtifactMetadata();
             missing_metadata.program_key_digest = missing_link.BuildKey().GetDigest();
             if (!store.SaveProgramMetadata(missing_link, missing_metadata)
              || store.LoadProgramArtifacts(missing_link, missing_metadata,
@@ -122,17 +122,17 @@ namespace gate
         result.name = "P.composed-stage-interface";
 
         ShaderStageBuildContext vertex{};
-        vertex.stage = ShaderStage::Mesh;
-        vertex.outputs.Add({0, ShaderStageValueType::Vec3, 0, 0});
-        vertex.outputs.Add({0, ShaderStageValueType::Vec2, 1, 0});
+        vertex.stage = graph::ShaderStage::Mesh;
+        vertex.outputs.Add({0, mtl::ShaderStageValueType::Vec3, 0, 0});
+        vertex.outputs.Add({0, mtl::ShaderStageValueType::Vec2, 1, 0});
         ShaderStageBuildContext fragment{};
-        fragment.stage = ShaderStage::Fragment;
-        fragment.inputs.Add({0, ShaderStageValueType::Vec3, 0, 0});
-        fragment.inputs.Add({0, ShaderStageValueType::Vec2, 1, 0});
+        fragment.stage = graph::ShaderStage::Fragment;
+        fragment.inputs.Add({0, mtl::ShaderStageValueType::Vec3, 0, 0});
+        fragment.inputs.Add({0, mtl::ShaderStageValueType::Vec2, 1, 0});
         if (!HasCompatibleStageInterface(vertex, fragment))
             result.diagnostics.emplace_back("matching composed stage interfaces rejected");
 
-        fragment.inputs[1].value_type = ShaderStageValueType::Vec4;
+        fragment.inputs[1].value_type = mtl::ShaderStageValueType::Vec4;
         if (HasCompatibleStageInterface(vertex, fragment))
             result.diagnostics.emplace_back("incompatible composed stage interfaces accepted");
 
@@ -145,39 +145,39 @@ namespace gate
         GateResult result;
         result.name = "Q.resolved-stage-cache-identity";
 
-        const GeometryVertexFormat rg16_geometry{{
-            VertexSemantic::Position, VF_V2HF
+        const scene::GeometryVertexFormat rg16_geometry{{
+            graph::VertexSemantic::Position, VF_V2HF
         }};
-        const GeometryVertexFormat rg32_geometry{{
-            VertexSemantic::Position, VF_V2F
+        const scene::GeometryVertexFormat rg32_geometry{{
+            graph::VertexSemantic::Position, VF_V2F
         }};
 
         ShaderStageBuildContext stage{};
-        stage.stage = ShaderStage::Mesh;
+        stage.stage = graph::ShaderStage::Mesh;
         stage.compile_inputs_hash = 0x13579bdf2468ace0ull;
-        const ShaderStageKey stage_key = stage.BuildKey();
-        const ShaderStageKey equivalent_stage_key = stage.BuildKey();
+        const mtl::ShaderStageKey stage_key = stage.BuildKey();
+        const mtl::ShaderStageKey equivalent_stage_key = stage.BuildKey();
         if (!(stage_key == equivalent_stage_key))
             result.diagnostics.emplace_back("equivalent provider stages must share cache identity");
 
         if (rg16_geometry.GetVertexInputHash() == rg32_geometry.GetVertexInputHash())
             result.diagnostics.emplace_back("raw Geometry formats must remain distinct");
 
-        ShaderLinkSpec rg16_link{};
+        mtl::ShaderLinkSpec rg16_link{};
         rg16_link.mesh_stage = stage_key;
-        rg16_link.fragment_stage.stage = ShaderStage::Fragment;
+        rg16_link.fragment_stage.stage = graph::ShaderStage::Fragment;
         // 顶点输入格式差异只能通过 mesh stage 的 interface_hash 进键（VS 已废弃，
         // link 层不再单独存一份 vertex_input_hash）。
         rg16_link.mesh_stage.interface_hash ^=
             rg16_geometry.GetVertexInputHash();
-        ShaderLinkSpec rg32_link = rg16_link;
+        mtl::ShaderLinkSpec rg32_link = rg16_link;
         rg32_link.mesh_stage.interface_hash ^=
             rg32_geometry.GetVertexInputHash();
         if (rg16_link.BuildKey() == rg32_link.BuildKey())
             result.diagnostics.emplace_back(
                 "equivalent shader stages must retain distinct program input identity");
 
-        ShaderArtifactStore store(RepoRootOSPath("build"), ShaderCacheMode::BuildIfMissing);
+        mtl::ShaderArtifactStore store(RepoRootOSPath("build"), mtl::ShaderCacheMode::BuildIfMissing);
         const uint32_t payload[] = {0x07230203u, 1u, 2u, 3u};
         constexpr hgl::uint64 stage_source_digest = 0x534F55524345ull;
         if (!store.SaveStageSPV(
@@ -199,14 +199,14 @@ namespace gate
                     "stage SPV/source digest cache round-trip failed");
             }
 
-            ShaderStageKey wrong_key = stage_key;
+            mtl::ShaderStageKey wrong_key = stage_key;
             wrong_key.compile_inputs_hash ^= 1ull;
             if (store.LoadStageSPV(wrong_key, loaded))
                 result.diagnostics.emplace_back("cache must reject a different stage key");
         }
 
-        ShaderArtifactStore read_only_store(
-            RepoRootOSPath("build"), ShaderCacheMode::ReadOnly);
+        mtl::ShaderArtifactStore read_only_store(
+            RepoRootOSPath("build"), mtl::ShaderCacheMode::ReadOnly);
         if (read_only_store.SaveStageSPV(stage_key, payload, sizeof(payload)))
             result.diagnostics.emplace_back("read-only cache must reject writes");
         const uint32_t invalid_spv[] = {0u, 1u, 2u, 3u};
@@ -215,9 +215,9 @@ namespace gate
             result.diagnostics.emplace_back(
                 "invalid SPV payload must be rejected");
 
-        ShaderLinkSpec program_link{};
+        mtl::ShaderLinkSpec program_link{};
         program_link.mesh_stage = stage_key;
-        program_link.fragment_stage.stage = ShaderStage::Fragment;
+        program_link.fragment_stage.stage = graph::ShaderStage::Fragment;
         program_link.fragment_stage.definition_hash = 0x2201u;
         program_link.fragment_stage.compile_inputs_hash = 0x2202u;
         program_link.fragment_stage.interface_hash = 0x2203u;
@@ -228,7 +228,7 @@ namespace gate
             program_link.fragment_stage.compiler_hash;
         program_link.link_contract_hash = 0x2303u;
 
-        ShaderProgramArtifactMetadata metadata{};
+        mtl::ShaderProgramArtifactMetadata metadata{};
         metadata.program_key_digest =
             program_link.BuildKey().GetDigest();
         metadata.generated_source_digest = 0x2406u;
@@ -276,7 +276,7 @@ namespace gate
             }
 
             // 命中判定的唯一维度是 program 键摘要：把它改掉必须拒。
-            ShaderProgramArtifactMetadata changed_metadata = metadata;
+            mtl::ShaderProgramArtifactMetadata changed_metadata = metadata;
             changed_metadata.program_key_digest ^= 1u;
             if (store.LoadProgramArtifacts(
                     program_link,
@@ -292,7 +292,7 @@ namespace gate
             // 不参与命中判定——否则命中之前就必须先跑完 GLSL 生成，正是
             // 解耦要消除的耦合。它单独变化仍应命中，由命中后校验
             // （VerifyGeneratedSourceDigest）负责发现"声明键欠近似"。
-            ShaderProgramArtifactMetadata text_only_changed = metadata;
+            mtl::ShaderProgramArtifactMetadata text_only_changed = metadata;
             text_only_changed.generated_source_digest ^= 1u;
             if (!store.LoadProgramArtifacts(
                     program_link,
@@ -311,16 +311,16 @@ namespace gate
                 const char fragment_glsl[] = "void main(){}";
                 const size_t mesh_len = sizeof(mesh_glsl) - 1;
                 const size_t fragment_len = sizeof(fragment_glsl) - 1;
-                const hgl::uint64 digest = ComputeGeneratedSourceDigest(
+                const hgl::uint64 digest = mtl::ComputeGeneratedSourceDigest(
                     mesh_glsl, mesh_len, fragment_glsl, fragment_len);
 
                 if (digest == 0
-                 || !MatchesGeneratedSourceDigest(
+                 || !mtl::MatchesGeneratedSourceDigest(
                         mesh_glsl, mesh_len, fragment_glsl, fragment_len, digest)
-                 || MatchesGeneratedSourceDigest(
+                 || mtl::MatchesGeneratedSourceDigest(
                         mesh_glsl, mesh_len, fragment_glsl, fragment_len,
                         digest ^ 1u)
-                 || MatchesGeneratedSourceDigest(
+                 || mtl::MatchesGeneratedSourceDigest(
                         mesh_glsl, mesh_len, fragment_glsl, fragment_len, 0))
                 {
                     result.diagnostics.emplace_back(
@@ -375,7 +375,7 @@ namespace gate
                 }
                 delete[] metadata_bytes;
 
-                ShaderProgramArtifactMetadata corrupted{};
+                mtl::ShaderProgramArtifactMetadata corrupted{};
                 if (store.LoadProgramMetadata(
                         program_link, corrupted))
                 {
@@ -391,16 +391,16 @@ namespace gate
             }
         }
 
-        ShaderProgramArtifactMetadata invalid_metadata = metadata;
+        mtl::ShaderProgramArtifactMetadata invalid_metadata = metadata;
         invalid_metadata.program_key_digest = 0;
         if (store.SaveProgramMetadata(
                 program_link, invalid_metadata))
             result.diagnostics.emplace_back(
                 "invalid program metadata must reject writes");
 
-        ShaderLinkSpec stage_only_link = program_link;
+        mtl::ShaderLinkSpec stage_only_link = program_link;
         stage_only_link.link_contract_hash ^= 0x1000u;
-        ShaderProgramArtifactMetadata stage_only_metadata = metadata;
+        mtl::ShaderProgramArtifactMetadata stage_only_metadata = metadata;
         stage_only_metadata.program_key_digest =
             stage_only_link.BuildKey().GetDigest();
         hgl::ValueArray<hgl::uint8> stage_only_vertex;
@@ -415,9 +415,9 @@ namespace gate
                 "stage-only artifacts must not count as a program hit");
         }
 
-        ShaderLinkSpec metadata_only_link = program_link;
+        mtl::ShaderLinkSpec metadata_only_link = program_link;
         metadata_only_link.fragment_stage.definition_hash ^= 0x2000u;
-        ShaderProgramArtifactMetadata metadata_only = metadata;
+        mtl::ShaderProgramArtifactMetadata metadata_only = metadata;
         metadata_only.program_key_digest =
             metadata_only_link.BuildKey().GetDigest();
         if (!store.SaveProgramMetadata(
@@ -436,9 +436,9 @@ namespace gate
                 "metadata without all stages must not count as a program hit");
         }
 
-        ShaderArtifactStore shadow_store(
+        mtl::ShaderArtifactStore shadow_store(
             RepoRootOSPath("build/cache-isolation"),
-            ShaderCacheMode::BuildIfMissing);
+            mtl::ShaderCacheMode::BuildIfMissing);
         const uint32_t shadow_payload[] =
             {0x07230203u, 4u, 5u, 6u};
         const uint32_t shadow_fragment_payload[] =
@@ -497,9 +497,9 @@ namespace gate
                     "program artifacts must remain root-isolated");
             }
 
-            ShaderArtifactStore contract_store(
+            mtl::ShaderArtifactStore contract_store(
                 RepoRootOSPath("build/cache-miss"),
-                ShaderCacheMode::ReadOnly);
+                mtl::ShaderCacheMode::ReadOnly);
             if (contract_store.LoadProgramArtifacts(
                     program_link,
                     metadata,
@@ -520,10 +520,10 @@ namespace gate
         GateResult result;
         result.name = "Q0.authoritative-material-cache-identity";
 
-        ResolvedMaterial lit{};
-        ResolvedMaterial vertex_color{};
-        if (!BuildResolvedMaterialForDomain(MaterialDomain::StandardOpaque, lit)
-         || !BuildResolvedMaterialForDomain(MaterialDomain::VertexColor, vertex_color))
+        mtl::ResolvedMaterial lit{};
+        mtl::ResolvedMaterial vertex_color{};
+        if (!BuildResolvedMaterialForDomain(mtl::MaterialDomain::StandardOpaque, lit)
+         || !BuildResolvedMaterialForDomain(mtl::MaterialDomain::VertexColor, vertex_color))
         {
             result.diagnostics.emplace_back(
                 "cache identity material definitions unavailable");
@@ -531,9 +531,9 @@ namespace gate
             return result;
         }
 
-        const GeometryVertexFormat &lit_geometry_a = kCacheIdentityLitGeometryA;
-        const GeometryVertexFormat &lit_geometry_b = kCacheIdentityLitGeometryB;
-        const GeometryVertexFormat &color_geometry = kCacheIdentityColorGeometry;
+        const scene::GeometryVertexFormat &lit_geometry_a = kCacheIdentityLitGeometryA;
+        const scene::GeometryVertexFormat &lit_geometry_b = kCacheIdentityLitGeometryB;
+        const scene::GeometryVertexFormat &color_geometry = kCacheIdentityColorGeometry;
 
         // 失败原因必须逐次记录：`GetLastMaterialProgramAssemblyError()` 只反映
         // **最后一次**构建，后面的构建一旦成功就会把它清空，而空串的 `c_str()`
@@ -541,26 +541,26 @@ namespace gate
         std::string build_error;
         const auto build = [&build_error](
             const contract::PhysicalDeviceProfileLite *profile,
-            const ResolvedMaterial &definition,
-            const GeometryVertexFormat &geometry,
-            const PassProfileID profile_id,
-            const ScenePassProfile &scene_profile,
+            const mtl::ResolvedMaterial &definition,
+            const scene::GeometryVertexFormat &geometry,
+            const mtl::PassProfileID profile_id,
+            const mtl::ScenePassProfile &scene_profile,
             const char *task_source = nullptr)
         {
-            MaterialBuildRequest request{};
+            mtl::MaterialBuildRequest request{};
             request.recipe.domain = definition.domain;
             request.geometry_vertex_format = &geometry;
             request.defer_finalize = true;
-            PassProfileValidationDiagnostic template_diagnostic{};
-            if (!ResolveScenePassProfileRequest(
+            mtl::PassProfileValidationDiagnostic template_diagnostic{};
+            if (!mtl::ResolveScenePassProfileRequest(
                     profile_id, hgl::graph::ShaderStage::Fragment,
                     scene_profile, request.render_template_request,
                     template_diagnostic)
-             || !AppendMaterialPassProfileRoots(
+             || !mtl::AppendMaterialPassProfileRoots(
                     definition, request.render_template_request))
             {
                 build_error = "render template request resolution failed";
-                return std::unique_ptr<ShaderBuildContext>();
+                return std::unique_ptr<mtl::ShaderBuildContext>();
             }
             // 片段源走领域固定源：本用例算的是缓存身份（链接规格 + 各种摘要），
             // 与片段怎么写无关。
@@ -568,14 +568,14 @@ namespace gate
             if (!ResolveFixedFragmentSource(definition, request, fixed))
             {
                 build_error = "fixed fragment source resolution failed";
-                return std::unique_ptr<ShaderBuildContext>();
+                return std::unique_ptr<mtl::ShaderBuildContext>();
             }
             FixedStageInputs fixed_stage;
             fixed_stage.fragment_source = fixed.source.c_str();
             fixed_stage.fragment_interface_hash = fixed.interface_hash;
             fixed_stage.fragment_options_digest = fixed.options_digest;
             fixed_stage.task_source = task_source;
-            std::unique_ptr<ShaderBuildContext> context(
+            std::unique_ptr<mtl::ShaderBuildContext> context(
                 AssembleMaterialProgram(
                     profile, request, definition, nullptr, fixed_stage));
             if (!context || !context->HasProgramLink())
@@ -588,32 +588,32 @@ namespace gate
         };
         const auto lit_a = build(
             nullptr, lit, lit_geometry_a,
-            PassProfileID::ForwardLitShadowedAO,
-            MakeIdentityForwardLitProfile());
+            mtl::PassProfileID::ForwardLitShadowedAO,
+            mtl::MakeIdentityForwardLitProfile());
         const auto lit_task = build(
             nullptr, lit, lit_geometry_a,
-            PassProfileID::ForwardLitShadowedAO,
-            MakeIdentityForwardLitProfile(), "task source A");
+            mtl::PassProfileID::ForwardLitShadowedAO,
+            mtl::MakeIdentityForwardLitProfile(), "task source A");
         const auto lit_task_changed = build(
             nullptr, lit, lit_geometry_a,
-            PassProfileID::ForwardLitShadowedAO,
-            MakeIdentityForwardLitProfile(), "task source B");
+            mtl::PassProfileID::ForwardLitShadowedAO,
+            mtl::MakeIdentityForwardLitProfile(), "task source B");
         const auto lit_b = build(
             nullptr, lit, lit_geometry_b,
-            PassProfileID::ForwardLitShadowedAO,
-            MakeIdentityForwardLitProfile());
+            mtl::PassProfileID::ForwardLitShadowedAO,
+            mtl::MakeIdentityForwardLitProfile());
         const auto color = build(
             nullptr, vertex_color, color_geometry,
-            PassProfileID::ForwardUnlit,
-            MakeForwardUnlitProfile());
+            mtl::PassProfileID::ForwardUnlit,
+            mtl::MakeForwardUnlitProfile());
         contract::PhysicalDeviceProfileLite profile{};
         profile.api_version = contract::MakeVkVersion(1, 4);
         profile.limits.max_uniform_buffer_range = 65536;
         profile.limits.max_storage_buffer_range = 1ull << 30;
         const auto lit_targeted = build(
             &profile, lit, lit_geometry_a,
-            PassProfileID::ForwardLitShadowedAO,
-            MakeIdentityForwardLitProfile());
+            mtl::PassProfileID::ForwardLitShadowedAO,
+            mtl::MakeIdentityForwardLitProfile());
 
         if (!lit_a || !lit_task || !lit_task_changed || !lit_b || !color || !lit_targeted
          || !lit_a->HasProgramLink()
@@ -632,10 +632,10 @@ namespace gate
         }
         else
         {
-            const ShaderLinkSpec &a = lit_a->GetProgramLink();
-            const ShaderLinkSpec &b = lit_b->GetProgramLink();
-            const ShaderLinkSpec &c = color->GetProgramLink();
-            const ShaderLinkSpec &targeted =
+            const mtl::ShaderLinkSpec &a = lit_a->GetProgramLink();
+            const mtl::ShaderLinkSpec &b = lit_b->GetProgramLink();
+            const mtl::ShaderLinkSpec &c = color->GetProgramLink();
+            const mtl::ShaderLinkSpec &targeted =
                 lit_targeted->GetProgramLink();
             if (!lit_task->has_task()
              || !lit_task->GetProgramLink().has_task_stage
@@ -653,29 +653,29 @@ namespace gate
                     "BuildContext program metadata does not match ProgramLink");
             }
 
-            ShaderArtifactStore hot_store(
+            mtl::ShaderArtifactStore hot_store(
                 RepoRootOSPath("build/cache-hot"),
-                ShaderCacheMode::BuildIfMissing);
+                mtl::ShaderCacheMode::BuildIfMissing);
             const uint32_t cached_vertex_spv[] =
-                {ShaderArtifactSPVMagic, 0x3101u, 0x3102u, 0x3103u};
+                {mtl::ShaderArtifactSPVMagic, 0x3101u, 0x3102u, 0x3103u};
             const uint32_t cached_fragment_spv[] =
-                {ShaderArtifactSPVMagic, 0x3201u, 0x3202u, 0x3203u};
-            const ShaderCreateInfo *lit_mesh =
-                lit_a->GetStageShader(ShaderStage::Mesh);
-            const ShaderCreateInfo *lit_fragment =
-                lit_a->GetStageShader(ShaderStage::Fragment);
+                {mtl::ShaderArtifactSPVMagic, 0x3201u, 0x3202u, 0x3203u};
+            const mtl::ShaderCreateInfo *lit_mesh =
+                lit_a->GetStageShader(graph::ShaderStage::Mesh);
+            const mtl::ShaderCreateInfo *lit_fragment =
+                lit_a->GetStageShader(graph::ShaderStage::Fragment);
             if (!hot_store.SaveStageSPV(
                     a.mesh_stage,
                     cached_vertex_spv,
                     sizeof(cached_vertex_spv),
-                    ComputeGeneratedStageSourceDigest(
+                    mtl::ComputeGeneratedStageSourceDigest(
                         lit_mesh->GetFinalGLSL().data(),
                         lit_mesh->GetFinalGLSL().size()))
              || !hot_store.SaveStageSPV(
                     a.fragment_stage,
                     cached_fragment_spv,
                     sizeof(cached_fragment_spv),
-                    ComputeGeneratedStageSourceDigest(
+                    mtl::ComputeGeneratedStageSourceDigest(
                         lit_fragment->GetFinalGLSL().data(),
                         lit_fragment->GetFinalGLSL().size()))
              || !hot_store.SaveProgramMetadata(
@@ -688,25 +688,25 @@ namespace gate
             else
             {
                 lit_a->SetArtifactStore(&hot_store);
-                if (!FinalizeShaderBuildContext(lit_a.get())
+                if (!mtl::FinalizeShaderBuildContext(lit_a.get())
                  || !lit_a->UsedCachedMeshStage()
                  || !lit_a->UsedCachedFragmentStage()
-                 || !lit_a->GetStageShader(ShaderStage::Mesh)
-                 || !lit_a->GetStageShader(ShaderStage::Fragment)
+                 || !lit_a->GetStageShader(graph::ShaderStage::Mesh)
+                 || !lit_a->GetStageShader(graph::ShaderStage::Fragment)
                  || lit_a->GetStageShader(
-                        ShaderStage::Mesh)->GetSPVSize()
+                        graph::ShaderStage::Mesh)->GetSPVSize()
                         != sizeof(cached_vertex_spv)
                  || lit_a->GetStageShader(
-                        ShaderStage::Fragment)->GetSPVSize()
+                        graph::ShaderStage::Fragment)->GetSPVSize()
                         != sizeof(cached_fragment_spv)
                  || std::memcmp(
                         lit_a->GetStageShader(
-                            ShaderStage::Mesh)->GetSPVData(),
+                            graph::ShaderStage::Mesh)->GetSPVData(),
                         cached_vertex_spv,
                         sizeof(cached_vertex_spv)) != 0
                  || std::memcmp(
                         lit_a->GetStageShader(
-                            ShaderStage::Fragment)->GetSPVData(),
+                            graph::ShaderStage::Fragment)->GetSPVData(),
                         cached_fragment_spv,
                         sizeof(cached_fragment_spv)) != 0)
                 {
@@ -715,21 +715,21 @@ namespace gate
                 }
             }
 
-            ShaderArtifactStore read_only_miss_store(
+            mtl::ShaderArtifactStore read_only_miss_store(
                 RepoRootOSPath("build/cache-read-only-miss"),
-                ShaderCacheMode::ReadOnly);
+                mtl::ShaderCacheMode::ReadOnly);
             lit_b->SetArtifactStore(&read_only_miss_store);
             // read-only miss：任一 stage artifact 缺失都应失败、
             // 不应产生 SPV 数据（stage 对象存在但 SPV 为空）
             if (read_only_miss_store.HasProgramMetadata(
                     lit_b->GetProgramLink())
-             || FinalizeShaderBuildContext(lit_b.get())
-             || (lit_b->GetStageShader(ShaderStage::Mesh)
+             || mtl::FinalizeShaderBuildContext(lit_b.get())
+             || (lit_b->GetStageShader(graph::ShaderStage::Mesh)
                  && lit_b->GetStageShader(
-                        ShaderStage::Mesh)->GetSPVSize() != 0)
-             || (lit_b->GetStageShader(ShaderStage::Fragment)
+                        graph::ShaderStage::Mesh)->GetSPVSize() != 0)
+             || (lit_b->GetStageShader(graph::ShaderStage::Fragment)
                  && lit_b->GetStageShader(
-                        ShaderStage::Fragment)->GetSPVSize() != 0))
+                        graph::ShaderStage::Fragment)->GetSPVSize() != 0))
             {
                 result.diagnostics.emplace_back(
                     "read-only program miss must not compile or write");
@@ -791,17 +791,17 @@ namespace gate
                 "StoneDefinition",
                 "MetalDefinition"
             };
-            std::vector<std::unique_ptr<ShaderBuildContext>>
+            std::vector<std::unique_ptr<mtl::ShaderBuildContext>>
                 shared_builds;
             for (int i = 0; i < 4; ++i)
             {
-                ResolvedMaterial definition = lit;
+                mtl::ResolvedMaterial definition = lit;
                 definition.domain_name = shared_domain_names[i];
                 shared_builds.push_back(
                     build(
                         nullptr, definition, lit_geometry_a,
-                        PassProfileID::ForwardLitShadowedAO,
-                        MakeIdentityForwardLitProfile()));
+                        mtl::PassProfileID::ForwardLitShadowedAO,
+                        mtl::MakeIdentityForwardLitProfile()));
             }
 
             if (shared_builds.size() != 4
@@ -815,7 +815,7 @@ namespace gate
             }
             else
             {
-                const ShaderProgramKey shared_key =
+                const mtl::ShaderProgramKey shared_key =
                     shared_builds[0]->GetProgramLink().BuildKey();
                 for (int i = 1; i < 4; ++i)
                 {
@@ -830,26 +830,26 @@ namespace gate
             }
 
             const uint64_t context_a =
-                HashMaterialProgramBuildContext(
-                    PrimitiveType::Triangles,
+                mtl::HashMaterialProgramBuildContext(
+                    graph::PrimitiveType::Triangles,
                     &lit_geometry_a,
                     nullptr);
             const uint64_t context_b =
-                HashMaterialProgramBuildContext(
-                    PrimitiveType::Triangles,
+                mtl::HashMaterialProgramBuildContext(
+                    graph::PrimitiveType::Triangles,
                     &lit_geometry_b,
                     nullptr);
             const uint64_t context_targeted =
-                HashMaterialProgramBuildContext(
-                    PrimitiveType::Triangles,
+                mtl::HashMaterialProgramBuildContext(
+                    graph::PrimitiveType::Triangles,
                     &lit_geometry_a,
                     &profile);
             const uint64_t context_meshlet_task =
-                HashMaterialProgramBuildContext(
-                    PrimitiveType::Triangles,
+                mtl::HashMaterialProgramBuildContext(
+                    graph::PrimitiveType::Triangles,
                     &lit_geometry_a,
                     nullptr,
-                    ShaderProgramPurpose::ForwardColor,
+                    mtl::ShaderProgramPurpose::ForwardColor,
                     nullptr,
                     true);
             if (context_a == 0
@@ -864,32 +864,32 @@ namespace gate
             // ambient provider 是**前向着色**的 program 身份维度（环境层选模块，
             // 不同模块 ⇒ 不同 fragment 源码）；depth/shadow 不消费该槽，必须不受影响。
             const uint64_t context_ambient =
-                HashMaterialProgramBuildContext(
-                    PrimitiveType::Triangles,
+                mtl::HashMaterialProgramBuildContext(
+                    graph::PrimitiveType::Triangles,
                     &lit_geometry_a,
                     nullptr,
-                    ShaderProgramPurpose::ForwardColor,
+                    mtl::ShaderProgramPurpose::ForwardColor,
                     "ambient_light_ibl");
             const uint64_t context_ambient_empty =
-                HashMaterialProgramBuildContext(
-                    PrimitiveType::Triangles,
+                mtl::HashMaterialProgramBuildContext(
+                    graph::PrimitiveType::Triangles,
                     &lit_geometry_a,
                     nullptr,
-                    ShaderProgramPurpose::ForwardColor,
+                    mtl::ShaderProgramPurpose::ForwardColor,
                     "");
             const uint64_t context_ambient_depth =
-                HashMaterialProgramBuildContext(
-                    PrimitiveType::Triangles,
+                mtl::HashMaterialProgramBuildContext(
+                    graph::PrimitiveType::Triangles,
                     &lit_geometry_a,
                     nullptr,
-                    ShaderProgramPurpose::DepthOnly,
+                    mtl::ShaderProgramPurpose::DepthOnly,
                     "ambient_light_ibl");
             const uint64_t context_depth =
-                HashMaterialProgramBuildContext(
-                    PrimitiveType::Triangles,
+                mtl::HashMaterialProgramBuildContext(
+                    graph::PrimitiveType::Triangles,
                     &lit_geometry_a,
                     nullptr,
-                    ShaderProgramPurpose::DepthOnly,
+                    mtl::ShaderProgramPurpose::DepthOnly,
                     nullptr);
             if (context_ambient == context_a
              || context_ambient_empty != context_a
@@ -912,12 +912,12 @@ namespace gate
         // Q1 只保留 OutputContract 序列化恒等/校验段——ShaderInterfaceContract
         // 体系（interface 序列化恒等/location 冲突段）已随生产删除一并移除。
 
-        OutputContract output_a{};
-        output_a.purpose = ShaderProgramPurpose::ForwardColor;
+        mtl::OutputContract output_a{};
+        output_a.purpose = mtl::ShaderProgramPurpose::ForwardColor;
         output_a.attachments.Add(
             {
                 StableID("output.color"),
-                ShaderStageValueType::Vec4,
+                mtl::ShaderStageValueType::Vec4,
                 0,
                 1,
                 0
@@ -925,34 +925,34 @@ namespace gate
         output_a.attachments.Add(
             {
                 StableID("output.material_id"),
-                ShaderStageValueType::UInt,
+                mtl::ShaderStageValueType::UInt,
                 1,
                 1,
                 0
             });
-        OutputContract output_b = output_a;
+        mtl::OutputContract output_b = output_a;
         output_b.attachments.Clear();
         output_b.attachments.Add(output_a.attachments[1]);
         output_b.attachments.Add(output_a.attachments[0]);
-        if (GetOutputContractHash(output_a) == 0
-         || GetOutputContractHash(output_a)
-                != GetOutputContractHash(output_b))
+        if (mtl::GetOutputContractHash(output_a) == 0
+         || mtl::GetOutputContractHash(output_a)
+                != mtl::GetOutputContractHash(output_b))
         {
             result.diagnostics.emplace_back(
                 "output serialization must ignore attachment order");
         }
 
-        OutputContract depth_output{};
-        depth_output.purpose = ShaderProgramPurpose::DepthOnly;
+        mtl::OutputContract depth_output{};
+        depth_output.purpose = mtl::ShaderProgramPurpose::DepthOnly;
         depth_output.depth_only = true;
-        if (!ValidateOutputContract(depth_output))
+        if (!mtl::ValidateOutputContract(depth_output))
             result.diagnostics.emplace_back(
                 "depth-only output contract must allow no attachments");
 
-        OutputContract unsupported_output = depth_output;
+        mtl::OutputContract unsupported_output = depth_output;
         unsupported_output.purpose =
-            static_cast<ShaderProgramPurpose>(3);
-        if (ValidateOutputContract(unsupported_output))
+            static_cast<mtl::ShaderProgramPurpose>(3);
+        if (mtl::ValidateOutputContract(unsupported_output))
             result.diagnostics.emplace_back(
                 "purpose validation must accept exactly three values");
 
@@ -974,20 +974,20 @@ namespace gate
         result.name = "PM.program-manifest-roundtrip";
 
         // ── 1. 磁盘往返 ──
-        ShaderProgramManifest source;
+        mtl::ShaderProgramManifest source;
         constexpr hgl::uint64 kProfileHash = 0x1234'5678'9ABC'DEF0ull;
         source.SetStamps(kProfileHash, contract::MATERIAL_CODEGEN_GENERATION);
 
         for (hgl::uint32 i = 1; i <= 4; ++i)
         {
-            ShaderProgramManifestEntry entry{};
+            mtl::ShaderProgramManifestEntry entry{};
             entry.lookup_key = 0x1000'0000ull + i;
-            entry.program_link.mesh_stage.stage = ShaderStage::Mesh;
+            entry.program_link.mesh_stage.stage = graph::ShaderStage::Mesh;
             entry.program_link.mesh_stage.definition_hash = 0x11ull * i;
             entry.program_link.mesh_stage.compile_inputs_hash = 0x22ull * i;
             entry.program_link.mesh_stage.interface_hash = 0x33ull * i;
             entry.program_link.mesh_stage.compiler_hash = 0x55ull * i;
-            entry.program_link.fragment_stage.stage = ShaderStage::Fragment;
+            entry.program_link.fragment_stage.stage = graph::ShaderStage::Fragment;
             entry.program_link.fragment_stage.definition_hash = 0x66ull * i;
             entry.program_link.fragment_stage.compile_inputs_hash = 0x77ull * i;
             entry.program_link.fragment_stage.interface_hash = 0x88ull * i;
@@ -996,7 +996,7 @@ namespace gate
             if (i == 4)
             {
                 entry.program_link.has_task_stage = true;
-                entry.program_link.task_stage.stage = ShaderStage::Task;
+                entry.program_link.task_stage.stage = graph::ShaderStage::Task;
                 entry.program_link.task_stage.definition_hash = 0x101ull;
                 entry.program_link.task_stage.compile_inputs_hash = 0x102ull;
                 entry.program_link.task_stage.interface_hash = 0x103ull;
@@ -1039,13 +1039,13 @@ namespace gate
         // 变成「程序读 payload，运行期从不物化行」——运行期读到越界/陈旧 SSBO，
         // 而不是一条明确失败。三个合法组合已在上面往返过，这里守非法的那一个。
         {
-            ShaderProgramManifestEntry illegal{};
+            mtl::ShaderProgramManifestEntry illegal{};
             illegal.lookup_key = 0x2000'0000ull;
-            illegal.program_link.mesh_stage.stage = ShaderStage::Mesh;
+            illegal.program_link.mesh_stage.stage = graph::ShaderStage::Mesh;
             illegal.program_link.mesh_stage.compile_inputs_hash = 0x11ull;
             illegal.program_link.mesh_stage.interface_hash = 0x22ull;
             illegal.program_link.mesh_stage.compiler_hash = 0x44ull;
-            illegal.program_link.fragment_stage.stage = ShaderStage::Fragment;
+            illegal.program_link.fragment_stage.stage = graph::ShaderStage::Fragment;
             illegal.program_link.fragment_stage.compile_inputs_hash = 0x55ull;
             illegal.program_link.fragment_stage.interface_hash = 0x66ull;
             illegal.program_link.fragment_stage.compiler_hash = 0x88ull;
@@ -1058,7 +1058,7 @@ namespace gate
                     "manifest entry invariant: payload row without runtime rows "
                     "must be reported inconsistent");
 
-            ShaderProgramManifest reject_source;
+            mtl::ShaderProgramManifest reject_source;
             reject_source.SetStamps(kProfileHash,
                                     contract::MATERIAL_CODEGEN_GENERATION);
             if (reject_source.Upsert(illegal))
@@ -1072,7 +1072,7 @@ namespace gate
         std::filesystem::remove_all(temp_root, ec);
 
         const hgl::OSString manifest_path =
-            MakeShaderProgramManifestPath(hgl::OSString(temp_root.wstring().c_str()));
+            mtl::MakeShaderProgramManifestPath(hgl::OSString(temp_root.wstring().c_str()));
 
         if (!source.Save(manifest_path))
         {
@@ -1081,7 +1081,7 @@ namespace gate
             return result;
         }
 
-        ShaderProgramManifest loaded;
+        mtl::ShaderProgramManifest loaded;
         if (!loaded.Load(manifest_path))
         {
             result.diagnostics.emplace_back("manifest Load failed on freshly saved file");
@@ -1101,8 +1101,8 @@ namespace gate
             const hgl::int64 raw_size = hgl::filesystem::LoadFileToMemory(
                 manifest_path, reinterpret_cast<void **>(&raw));
 
-            ShaderArtifactFileHeader header{};
-            ShaderProgramManifestPayload payload_struct;
+            mtl::ShaderArtifactFileHeader header{};
+            mtl::ShaderProgramManifestPayload payload_struct;
             bool fixture_ok = false;
 
             if (raw && static_cast<hgl::uint64>(raw_size) >= sizeof(header))
@@ -1131,7 +1131,7 @@ namespace gate
             }
             else
             {
-                ShaderProgramManifestEntry *first = payload_struct.entries.GetData();
+                mtl::ShaderProgramManifestEntry *first = payload_struct.entries.GetData();
                 first->requires_recipe_runtime_rows = false;
                 first->requires_recipe_payload_row = true;
 
@@ -1164,7 +1164,7 @@ namespace gate
                             "failed to write tampered manifest fixture");
                     else
                     {
-                        ShaderProgramManifest tampered;
+                        mtl::ShaderProgramManifest tampered;
                         if (tampered.Load(manifest_path))
                             result.diagnostics.emplace_back(
                                 "Load accepted a manifest carrying "
@@ -1181,9 +1181,9 @@ namespace gate
 
         for (hgl::uint32 i = 1; i <= 4; ++i)
         {
-            const ShaderProgramManifestEntry *original =
+            const mtl::ShaderProgramManifestEntry *original =
                 source.Find(0x1000'0000ull + i);
-            const ShaderProgramManifestEntry *restored =
+            const mtl::ShaderProgramManifestEntry *restored =
                 loaded.Find(0x1000'0000ull + i);
 
             if (!original || !restored)
@@ -1203,63 +1203,63 @@ namespace gate
         // 每个维度都必须独立地把键推开；反之（两个不同变体算出同一个键）就会让
         // 发行形态取到不匹配的 SPV —— 这种错误在运行时完全不报错。
         {
-            ResolvedMaterial definition{};
-            if (!BuildResolvedMaterialForDomain(MaterialDomain::StandardOpaque, definition))
+            mtl::ResolvedMaterial definition{};
+            if (!BuildResolvedMaterialForDomain(mtl::MaterialDomain::StandardOpaque, definition))
                 result.diagnostics.emplace_back(
                     "domain definition unavailable: StandardOpaque");
             else
             {
-                const GeometryVertexFormat geometry{
-                    {VertexSemantic::Position, VF_V3F},
-                    {VertexSemantic::TexCoord, VF_V2F},
-                    {VertexSemantic::Normal,   VF_V3F}
+                const scene::GeometryVertexFormat geometry{
+                    {graph::VertexSemantic::Position, VF_V3F},
+                    {graph::VertexSemantic::TexCoord, VF_V2F},
+                    {graph::VertexSemantic::Normal,   VF_V3F}
                 };
-                const GeometryVertexFormat other_geometry{
-                    {VertexSemantic::Position, VF_V3F},
-                    {VertexSemantic::TexCoord, VF_V2F}
+                const scene::GeometryVertexFormat other_geometry{
+                    {graph::VertexSemantic::Position, VF_V3F},
+                    {graph::VertexSemantic::TexCoord, VF_V2F}
                 };
 
-                MaterialBuildRequest base{};
+                mtl::MaterialBuildRequest base{};
                 base.recipe.domain = definition.domain;
-                NormalizeRecipe(base.recipe);
+                mtl::NormalizeRecipe(base.recipe);
                 base.geometry_vertex_format = &geometry;
                 base.defer_finalize = true;
-                base.shader_program_purpose = ShaderProgramPurpose::ForwardColor;
+                base.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
 
                 const hgl::uint64 base_key =
-                    ComputeMaterialProgramManifestKey(definition, base, nullptr);
+                    mtl::ComputeMaterialProgramManifestKey(definition, base, nullptr);
 
                 if (base_key == 0)
                     result.diagnostics.emplace_back(
                         "manifest key is zero for a valid request");
 
-                if (ComputeMaterialProgramManifestKey(definition, base, nullptr)
+                if (mtl::ComputeMaterialProgramManifestKey(definition, base, nullptr)
                     != base_key)
                     result.diagnostics.emplace_back(
                         "manifest key is not deterministic across calls");
 
-                MaterialBuildRequest purpose = base;
-                purpose.shader_program_purpose = ShaderProgramPurpose::DepthOnly;
-                if (ComputeMaterialProgramManifestKey(definition, purpose, nullptr)
+                mtl::MaterialBuildRequest purpose = base;
+                purpose.shader_program_purpose = mtl::ShaderProgramPurpose::DepthOnly;
+                if (mtl::ComputeMaterialProgramManifestKey(definition, purpose, nullptr)
                     == base_key)
                     result.diagnostics.emplace_back(
                         "manifest key ignores shader_program_purpose");
 
-                MaterialBuildRequest ambient = base;
+                mtl::MaterialBuildRequest ambient = base;
                 ambient.ambient_module_name = "AmbientVertexGlobalColor";
-                if (ComputeMaterialProgramManifestKey(definition, ambient, nullptr)
+                if (mtl::ComputeMaterialProgramManifestKey(definition, ambient, nullptr)
                     == base_key)
                     result.diagnostics.emplace_back(
                         "manifest key ignores ambient_module_name");
 
-                MaterialBuildRequest vertex_format = base;
+                mtl::MaterialBuildRequest vertex_format = base;
                 vertex_format.geometry_vertex_format = &other_geometry;
-                if (ComputeMaterialProgramManifestKey(definition, vertex_format, nullptr)
+                if (mtl::ComputeMaterialProgramManifestKey(definition, vertex_format, nullptr)
                     == base_key)
                     result.diagnostics.emplace_back(
                         "manifest key ignores geometry_vertex_format");
 
-                MaterialBuildRequest recipe = base;
+                mtl::MaterialBuildRequest recipe = base;
                 recipe.recipe.recipe_name = "gate-variant";
 
                 // ── 变体维度：必须把键推开 ──
@@ -1272,43 +1272,43 @@ namespace gate
                 // 发射 GLSL，键却变了 ⇒ 烘焙期只填一条、发行期查另一条即 miss。
                 // 现在拆成下面两组正/负断言。
                 {
-                    MaterialBuildRequest alpha_test = base;
+                    mtl::MaterialBuildRequest alpha_test = base;
                     alpha_test.recipe.render_state_overrides.has_alpha_test = true;
                     alpha_test.recipe.render_state_overrides.alpha_test = true;
-                    if (ComputeMaterialProgramManifestKey(definition, alpha_test, nullptr)
+                    if (mtl::ComputeMaterialProgramManifestKey(definition, alpha_test, nullptr)
                         == base_key)
                         result.diagnostics.emplace_back(
                             "manifest key ignores alpha_test coverage");
 
-                    MaterialBuildRequest dither = base;
+                    mtl::MaterialBuildRequest dither = base;
                     dither.recipe.render_state_overrides.has_dither = true;
                     dither.recipe.render_state_overrides.dither = true;
-                    if (ComputeMaterialProgramManifestKey(definition, dither, nullptr)
+                    if (mtl::ComputeMaterialProgramManifestKey(definition, dither, nullptr)
                         == base_key)
                         result.diagnostics.emplace_back(
                             "manifest key ignores dither coverage");
 
-                    MaterialBuildRequest alpha_cutoff = base;
+                    mtl::MaterialBuildRequest alpha_cutoff = base;
                     alpha_cutoff.recipe.render_state_overrides.has_alpha_cutoff = true;
                     alpha_cutoff.recipe.render_state_overrides.alpha_cutoff =
                         base.recipe.render_state_overrides.alpha_cutoff + 0.125f;
-                    if (ComputeMaterialProgramManifestKey(
+                    if (mtl::ComputeMaterialProgramManifestKey(
                             definition, alpha_cutoff, nullptr) == base_key)
                         result.diagnostics.emplace_back(
                             "manifest key ignores alpha_cutoff (baked as a GLSL literal)");
 
-                    MaterialBuildRequest alpha_blend = base;
+                    mtl::MaterialBuildRequest alpha_blend = base;
                     alpha_blend.recipe.render_state_overrides.has_pipeline_config = true;
                     alpha_blend.recipe.render_state_overrides.pipeline_config.alpha_blend = true;
-                    if (ComputeMaterialProgramManifestKey(
+                    if (mtl::ComputeMaterialProgramManifestKey(
                             definition, alpha_blend, nullptr) == base_key)
                         result.diagnostics.emplace_back(
                             "manifest key ignores alpha_blend (changes fragment output)");
 
-                    MaterialBuildRequest vertex_nodes = base;
+                    mtl::MaterialBuildRequest vertex_nodes = base;
                     vertex_nodes.recipe.vertex_node_config =
-                        Make2DNodeConfigNDC(true);
-                    if (ComputeMaterialProgramManifestKey(
+                        mtl::Make2DNodeConfigNDC(true);
+                    if (mtl::ComputeMaterialProgramManifestKey(
                             definition, vertex_nodes, nullptr) == base_key)
                         result.diagnostics.emplace_back(
                             "manifest key ignores vertex_node_config");
@@ -1321,52 +1321,52 @@ namespace gate
                 // lookup_key，烘焙期触碰到哪条由遍历顺序决定 ⇒ 发行期查另一条
                 // 必然 miss（缺陷 #1/#3 的根因）。
                 {
-                    if (ComputeMaterialProgramManifestKey(definition, recipe, nullptr)
+                    if (mtl::ComputeMaterialProgramManifestKey(definition, recipe, nullptr)
                         != base_key)
                         result.diagnostics.emplace_back(
                             "manifest key must not depend on recipe_name (instance identity)");
 
-                    MaterialBuildRequest texture = base;
-                    UpsertRecipeTextureBinding(
+                    mtl::MaterialBuildRequest texture = base;
+                    mtl::UpsertRecipeTextureBinding(
                         texture.recipe, "base_color", "gate/texture-a", true);
-                    if (ComputeMaterialProgramManifestKey(definition, texture, nullptr)
+                    if (mtl::ComputeMaterialProgramManifestKey(definition, texture, nullptr)
                         != base_key)
                         result.diagnostics.emplace_back(
                             "manifest key must not depend on texture bindings (instance identity)");
 
-                    MaterialBuildRequest ssbo = base;
+                    mtl::MaterialBuildRequest ssbo = base;
                     ssbo.recipe.material_ssbo_binding.ssbo_type = ::hgl::scene::GlobalSSBOType::PBRSurface;
                     ssbo.recipe.material_ssbo_binding.ssbo_id = 7;
                     ssbo.recipe.material_ssbo_binding.data_index = 3;
-                    if (ComputeMaterialProgramManifestKey(definition, ssbo, nullptr)
+                    if (mtl::ComputeMaterialProgramManifestKey(definition, ssbo, nullptr)
                         != base_key)
                         result.diagnostics.emplace_back(
                             "manifest key must not depend on material_ssbo_binding (instance identity)");
 
-                    MaterialBuildRequest cull = base;
+                    mtl::MaterialBuildRequest cull = base;
                     cull.recipe.render_state_overrides.has_pipeline_config = true;
                     cull.recipe.render_state_overrides.pipeline_config.cull_mode =
                         VK_CULL_MODE_NONE;
-                    if (ComputeMaterialProgramManifestKey(definition, cull, nullptr)
+                    if (mtl::ComputeMaterialProgramManifestKey(definition, cull, nullptr)
                         != base_key)
                         result.diagnostics.emplace_back(
                             "manifest key must not depend on pipeline-only state (cull_mode)");
 
-                    MaterialBuildRequest fallback_color = base;
+                    mtl::MaterialBuildRequest fallback_color = base;
                     fallback_color.recipe.fallback_marker_color[0] = 0.25f;
-                    if (ComputeMaterialProgramManifestKey(
+                    if (mtl::ComputeMaterialProgramManifestKey(
                             definition, fallback_color, nullptr) != base_key)
                         result.diagnostics.emplace_back(
                             "manifest key must not depend on fallback_marker_color "
                             "(delivered through the material data row)");
                 }
 
-                MaterialBuildRequest primitive = base;
+                mtl::MaterialBuildRequest primitive = base;
                 primitive.primitive_type =
-                    primitive.primitive_type == PrimitiveType::Triangles
-                        ? PrimitiveType::Lines
-                        : PrimitiveType::Triangles;
-                if (ComputeMaterialProgramManifestKey(definition, primitive, nullptr)
+                    primitive.primitive_type == graph::PrimitiveType::Triangles
+                        ? graph::PrimitiveType::Lines
+                        : graph::PrimitiveType::Triangles;
+                if (mtl::ComputeMaterialProgramManifestKey(definition, primitive, nullptr)
                     == base_key)
                     result.diagnostics.emplace_back(
                         "manifest key ignores primitive_type");
@@ -1390,7 +1390,7 @@ namespace gate
                 const std::wstring corrupt_root =
                     (temp_root / "corrupt").wstring();
                 const hgl::OSString corrupt_path =
-                    MakeShaderProgramManifestPath(
+                    mtl::MakeShaderProgramManifestPath(
                         hgl::OSString(corrupt_root.c_str()));
 
                 if (!WriteTextFile(
@@ -1399,7 +1399,7 @@ namespace gate
                         "cannot write corrupted manifest");
                 else
                 {
-                    ShaderProgramManifest corrupt;
+                    mtl::ShaderProgramManifest corrupt;
                     if (corrupt.Load(corrupt_path) || !corrupt.IsEmpty())
                         result.diagnostics.emplace_back(
                             "corrupted manifest was accepted");
@@ -1426,8 +1426,8 @@ namespace gate
             ? "PM.emit-release-cache"
             : "PM.release-manifest-lookup";
 
-        ResolvedMaterial definition{};
-        if (!BuildResolvedMaterialForDomain(MaterialDomain::StandardOpaque, definition))
+        mtl::ResolvedMaterial definition{};
+        if (!BuildResolvedMaterialForDomain(mtl::MaterialDomain::StandardOpaque, definition))
         {
             result.diagnostics.emplace_back(
                 "domain definition unavailable: StandardOpaque");
@@ -1435,25 +1435,25 @@ namespace gate
             return result;
         }
 
-        const GeometryVertexFormat geometry{
-            {VertexSemantic::Position, VF_V3F},
-            {VertexSemantic::TexCoord, VF_V2F},
-            {VertexSemantic::Normal,   VF_V3F}
+        const scene::GeometryVertexFormat geometry{
+            {graph::VertexSemantic::Position, VF_V3F},
+            {graph::VertexSemantic::TexCoord, VF_V2F},
+            {graph::VertexSemantic::Normal,   VF_V3F}
         };
 
-        MaterialBuildRequest request{};
+        mtl::MaterialBuildRequest request{};
         request.recipe.domain = definition.domain;
-        NormalizeRecipe(request.recipe);
+        mtl::NormalizeRecipe(request.recipe);
         request.geometry_vertex_format = &geometry;
         request.defer_finalize = true;
-        request.shader_program_purpose = ShaderProgramPurpose::ForwardColor;
-        PassProfileValidationDiagnostic template_diagnostic{};
-        if (!ResolveScenePassProfileRequest(
-                PassProfileID::ForwardLitShadowedAO,
+        request.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
+        mtl::PassProfileValidationDiagnostic template_diagnostic{};
+        if (!mtl::ResolveScenePassProfileRequest(
+                mtl::PassProfileID::ForwardLitShadowedAO,
                 hgl::graph::ShaderStage::Fragment,
-                MakeIdentityForwardLitProfile(),
+                mtl::MakeIdentityForwardLitProfile(),
                 request.render_template_request, template_diagnostic)
-         || !AppendMaterialPassProfileRoots(
+         || !mtl::AppendMaterialPassProfileRoots(
                 definition, request.render_template_request))
         {
             result.diagnostics.emplace_back(
@@ -1462,7 +1462,7 @@ namespace gate
             return result;
         }
 
-        std::unique_ptr<ShaderBuildContext> baked;
+        std::unique_ptr<mtl::ShaderBuildContext> baked;
         {
             // 片段源走领域固定源：本用例算的是清单/缓存身份，与片段怎么写无关。
             FixedFragmentSource fixed;
@@ -1493,18 +1493,18 @@ namespace gate
         if (!keep_artifacts)
             std::filesystem::remove_all(store_root, ec);
 
-        ShaderArtifactStore store(
+        mtl::ShaderArtifactStore store(
             hgl::OSString(store_root.wstring().c_str()),
-            ShaderCacheMode::BuildIfMissing);
+            mtl::ShaderCacheMode::BuildIfMissing);
 
         // 参数化成对的假 SPIR-V：只要魔数正确、长度 4 字节对齐，装载侧就应当收下。
         const uint32_t fake_mesh_spv[] =
-            {ShaderArtifactSPVMagic, 0x4101u, 0x4102u, 0x4103u};
+            {mtl::ShaderArtifactSPVMagic, 0x4101u, 0x4102u, 0x4103u};
         const uint32_t fake_fragment_spv[] =
-            {ShaderArtifactSPVMagic, 0x4201u, 0x4202u, 0x4203u};
+            {mtl::ShaderArtifactSPVMagic, 0x4201u, 0x4202u, 0x4203u};
 
-        const ShaderLinkSpec &link = baked->GetProgramLink();
-        const ShaderProgramArtifactMetadata metadata =
+        const mtl::ShaderLinkSpec &link = baked->GetProgramLink();
+        const mtl::ShaderProgramArtifactMetadata metadata =
             baked->GetProgramArtifactMetadata();
 
         if (!store.SaveStageSPV(
@@ -1520,22 +1520,22 @@ namespace gate
             return result;
         }
 
-        ShaderProgramManifestEntry entry{};
+        mtl::ShaderProgramManifestEntry entry{};
         entry.lookup_key =
-            ComputeMaterialProgramManifestKey(definition, request, nullptr);
+            mtl::ComputeMaterialProgramManifestKey(definition, request, nullptr);
         entry.program_link = link;
         entry.requires_recipe_runtime_rows = baked->RequiresRecipeRuntimeRows();
 
-        ShaderProgramBuildBackend *previous_backend =
-            GetShaderProgramBuildBackend();
-        SetShaderProgramBuildBackend(nullptr);
+        mtl::ShaderProgramBuildBackend *previous_backend =
+            mtl::GetShaderProgramBuildBackend();
+        mtl::SetShaderProgramBuildBackend(nullptr);
 
-        if (!EnsureShaderProgramManifestBackend(&store))
+        if (!mtl::EnsureShaderProgramManifestBackend(&store))
         {
             result.diagnostics.emplace_back(
                 "manifest backend installation failed");
         }
-        else if (!RecordShaderProgramManifestEntry(&store, nullptr, entry))
+        else if (!mtl::RecordShaderProgramManifestEntry(&store, nullptr, entry))
         {
             result.diagnostics.emplace_back(
                 "manifest entry recording failed");
@@ -1544,23 +1544,23 @@ namespace gate
         {
             // 关键：把内存态丢掉，逼后端从磁盘重新装载，证明查表不依赖任何
             // 同进程残留状态（发行形态开机就是这样冷的）。
-            UninstallShaderProgramManifestBackend();
-            if (!EnsureShaderProgramManifestBackend(&store))
+            mtl::UninstallShaderProgramManifestBackend();
+            if (!mtl::EnsureShaderProgramManifestBackend(&store))
             {
                 result.diagnostics.emplace_back(
                     "manifest backend reinstallation failed");
             }
-            else if (GetShaderProgramManifestEntryCount() != 1)
+            else if (mtl::GetShaderProgramManifestEntryCount() != 1)
             {
                 result.diagnostics.emplace_back(
                     "manifest reloaded from disk with unexpected entry count");
             }
             else
             {
-                ShaderProgramBuildBackend *backend =
-                    GetShaderProgramBuildBackend();
+                mtl::ShaderProgramBuildBackend *backend =
+                    mtl::GetShaderProgramBuildBackend();
 
-                std::unique_ptr<ShaderBuildContext> loaded(
+                std::unique_ptr<mtl::ShaderBuildContext> loaded(
                     backend->CreateBuildContext(nullptr, definition, request));
                 if (!loaded)
                 {
@@ -1581,10 +1581,10 @@ namespace gate
                 }
                 else
                 {
-                    const ShaderCreateInfo *mesh =
-                        loaded->GetStageShader(ShaderStage::Mesh);
-                    const ShaderCreateInfo *fragment =
-                        loaded->GetStageShader(ShaderStage::Fragment);
+                    const mtl::ShaderCreateInfo *mesh =
+                        loaded->GetStageShader(graph::ShaderStage::Mesh);
+                    const mtl::ShaderCreateInfo *fragment =
+                        loaded->GetStageShader(graph::ShaderStage::Fragment);
                     if (!mesh || !fragment
                      || mesh->GetSPVSize() != sizeof(fake_mesh_spv)
                      || fragment->GetSPVSize() != sizeof(fake_fragment_spv)
@@ -1601,9 +1601,9 @@ namespace gate
                 }
 
                 // 查不到必须硬失败：发行形态没有编译器可回落。
-                MaterialBuildRequest ambient_miss = request;
+                mtl::MaterialBuildRequest ambient_miss = request;
                 ambient_miss.ambient_module_name = "AmbientVertexGlobalColor";
-                std::unique_ptr<ShaderBuildContext> miss(
+                std::unique_ptr<mtl::ShaderBuildContext> miss(
                     backend->CreateBuildContext(nullptr, definition, ambient_miss));
                 if (miss)
                     result.diagnostics.emplace_back(
@@ -1615,9 +1615,9 @@ namespace gate
                 // SSBO 行）。它们发射出的 GLSL 逐字节相同 ⇒ 同一条 program link。
                 // 若清单键折进实例维度，烘焙期只填了第一个实例的那条键，发行期
                 // 用第二个实例查表就必然 miss —— 现象是「换张贴图材质就没了」。
-                MaterialBuildRequest second_instance = request;
+                mtl::MaterialBuildRequest second_instance = request;
                 second_instance.recipe.recipe_name = "gate-secondary-instance";
-                UpsertRecipeTextureBinding(
+                mtl::UpsertRecipeTextureBinding(
                     second_instance.recipe, "base_color",
                     "gate/secondary-texture", true);
                 second_instance.recipe.material_ssbo_binding.ssbo_type =
@@ -1625,13 +1625,13 @@ namespace gate
                 second_instance.recipe.material_ssbo_binding.ssbo_id = 11;
                 second_instance.recipe.material_ssbo_binding.data_index = 5;
 
-                if (ComputeMaterialProgramManifestKey(
+                if (mtl::ComputeMaterialProgramManifestKey(
                         definition, second_instance, nullptr)
                     != entry.lookup_key)
                     result.diagnostics.emplace_back(
                         "manifest key splits on instance-only recipe data");
 
-                std::unique_ptr<ShaderBuildContext> second_instance_ctx(
+                std::unique_ptr<mtl::ShaderBuildContext> second_instance_ctx(
                     backend->CreateBuildContext(
                         nullptr, definition, second_instance));
                 if (!second_instance_ctx
@@ -1645,27 +1645,27 @@ namespace gate
 
         if (!keep_artifacts && result.diagnostics.empty())
         {
-            ShaderProgramManifestEntry task_entry = entry;
+            mtl::ShaderProgramManifestEntry task_entry = entry;
             task_entry.program_link.has_task_stage = true;
             task_entry.program_link.task_stage = link.mesh_stage;
-            task_entry.program_link.task_stage.stage = ShaderStage::Task;
-            ShaderProgramArtifactMetadata task_metadata = metadata;
+            task_entry.program_link.task_stage.stage = graph::ShaderStage::Task;
+            mtl::ShaderProgramArtifactMetadata task_metadata = metadata;
             task_metadata.program_key_digest = task_entry.program_link.BuildKey().GetDigest();
             const uint32_t fake_task_spv[] =
-                {ShaderArtifactSPVMagic, 0x4301u, 0x4302u, 0x4303u};
+                {mtl::ShaderArtifactSPVMagic, 0x4301u, 0x4302u, 0x4303u};
 
             if (!store.SaveProgramMetadata(task_entry.program_link, task_metadata)
-             || !RecordShaderProgramManifestEntry(&store, nullptr, task_entry))
+             || !mtl::RecordShaderProgramManifestEntry(&store, nullptr, task_entry))
                 result.diagnostics.emplace_back("failed to record Task manifest entry");
             else
             {
-                UninstallShaderProgramManifestBackend();
-                if (!EnsureShaderProgramManifestBackend(&store))
+                mtl::UninstallShaderProgramManifestBackend();
+                if (!mtl::EnsureShaderProgramManifestBackend(&store))
                     result.diagnostics.emplace_back("failed to reload Task manifest");
                 else
                 {
-                    ShaderProgramBuildBackend *backend = GetShaderProgramBuildBackend();
-                    hgl::AutoDelete<ShaderBuildContext> missing(
+                    mtl::ShaderProgramBuildBackend *backend = mtl::GetShaderProgramBuildBackend();
+                    hgl::AutoDelete<mtl::ShaderBuildContext> missing(
                         backend->CreateBuildContext(nullptr, definition, request));
                     if (missing)
                         result.diagnostics.emplace_back("missing Task SPV must be rejected");
@@ -1675,10 +1675,10 @@ namespace gate
                         result.diagnostics.emplace_back("failed to save Task SPV");
                     else
                     {
-                        hgl::AutoDelete<ShaderBuildContext> loaded(
+                        hgl::AutoDelete<mtl::ShaderBuildContext> loaded(
                             backend->CreateBuildContext(nullptr, definition, request));
-                        const ShaderCreateInfo *task = loaded
-                            ? loaded->GetStageShader(ShaderStage::Task) : nullptr;
+                        const mtl::ShaderCreateInfo *task = loaded
+                            ? loaded->GetStageShader(graph::ShaderStage::Task) : nullptr;
                         if (!loaded || !loaded->UsedCachedTaskStage()
                          || !backend->FinalizeBuildContext(loaded)
                          || !task || task->GetSPVSize() != sizeof(fake_task_spv)
@@ -1690,8 +1690,8 @@ namespace gate
         }
 
         // 无论成败都要把后端槽位还原，避免污染同进程里的其它门。
-        UninstallShaderProgramManifestBackend();
-        SetShaderProgramBuildBackend(previous_backend);
+        mtl::UninstallShaderProgramManifestBackend();
+        mtl::SetShaderProgramBuildBackend(previous_backend);
 
         result.passed = result.diagnostics.empty();
 
@@ -1739,7 +1739,7 @@ namespace gate
 
         std::string glsl_source;
         const std::filesystem::path glsl_path =
-            std::filesystem::path(GetShaderLibraryPath().c_str())
+            std::filesystem::path(mtl::GetShaderLibraryPath().c_str())
             / "module" / "descriptor" / "ecs" / "entity_gpu_cull.glsl";
         if (!ReadGoldenFile(glsl_path.string(), glsl_source)
          || glsl_source.empty())
@@ -1750,7 +1750,7 @@ namespace gate
             return result;
         }
 
-        ShaderCreateInfo sci(ShaderStage::Compute);
+        mtl::ShaderCreateInfo sci(graph::ShaderStage::Compute);
         sci.SetFinalGLSL(glsl_source.c_str());
         if (!sci.CompileFinalGLSLToSPV()
          || !sci.HasSPVData() || sci.GetSPVSize() == 0)
@@ -1763,7 +1763,7 @@ namespace gate
 
         const uint64_t spv_size = static_cast<uint64_t>(sci.GetSPVSize());
         uint32_t reflected_push_constant_size = 0;
-        if (!GetSPVPushConstantEnd(
+        if (!graph::GetSPVPushConstantEnd(
                 sci.GetSPVData(),
                 sci.GetSPVSize(),
                 VK_SHADER_STAGE_COMPUTE_BIT,
@@ -1788,14 +1788,14 @@ namespace gate
         if (!keep_artifacts)
             std::filesystem::remove_all(store_root, ec);
 
-        ShaderArtifactStore store(
+        mtl::ShaderArtifactStore store(
             hgl::OSString(store_root.wstring().c_str()),
-            ShaderCacheMode::BuildIfMissing);
+            mtl::ShaderCacheMode::BuildIfMissing);
 
         const hgl::OSString manifest_path =
-            MakeShaderComputeProgramManifestPath(store.GetRootPath());
+            mtl::MakeShaderComputeProgramManifestPath(store.GetRootPath());
 
-        if (!RecordShaderComputeProgramArtifact(
+        if (!mtl::RecordShaderComputeProgramArtifact(
                 store, kProgramName, sci.GetSPVData(), spv_size,
                 reflected_push_constant_size))
         {
@@ -1806,7 +1806,7 @@ namespace gate
         }
 
         // 重复烘焙同一份产物必须幂等：清单不该长出第二条，文件也不该被改坏。
-        if (!RecordShaderComputeProgramArtifact(
+        if (!mtl::RecordShaderComputeProgramArtifact(
                 store, kProgramName, sci.GetSPVData(), spv_size,
                 reflected_push_constant_size))
         {
@@ -1815,7 +1815,7 @@ namespace gate
         }
 
         {
-            ShaderComputeProgramManifest manifest;
+            mtl::ShaderComputeProgramManifest manifest;
             if (!manifest.Load(manifest_path))
                 result.diagnostics.emplace_back(
                     "compute manifest unreadable after baking");
@@ -1829,16 +1829,16 @@ namespace gate
         }
 
         // 关键：换一个**只读** store 冷装，证明查表不依赖烘焙时留在内存里的任何东西。
-        ShaderArtifactStore readonly_store(
+        mtl::ShaderArtifactStore readonly_store(
             hgl::OSString(store_root.wstring().c_str()),
-            ShaderCacheMode::ReadOnly);
+            mtl::ShaderCacheMode::ReadOnly);
 
-        if (readonly_store.GetCacheMode() != ShaderCacheMode::ReadOnly)
+        if (readonly_store.GetCacheMode() != mtl::ShaderCacheMode::ReadOnly)
             result.diagnostics.emplace_back(
                 "read-only store did not honour its cache mode");
 
         // 只读 store 绝不能回写：哪怕烘焙入口被误调，也必须被拒。
-        if (RecordShaderComputeProgramArtifact(
+        if (mtl::RecordShaderComputeProgramArtifact(
                 readonly_store, kProgramName, sci.GetSPVData(),
                 spv_size, reflected_push_constant_size))
             result.diagnostics.emplace_back(
@@ -1846,7 +1846,7 @@ namespace gate
 
         hgl::ValueArray<uint8_t> loaded_spv{};
         uint32_t loaded_push_constant_size = 0;
-        if (!LoadShaderComputeProgramArtifact(
+        if (!mtl::LoadShaderComputeProgramArtifact(
                 readonly_store, kProgramName, loaded_spv,
                 &loaded_push_constant_size))
         {
@@ -1871,7 +1871,7 @@ namespace gate
         // 查不到必须硬失败：发行形态没有编译器可回落。
         {
             hgl::ValueArray<uint8_t> missing{};
-            if (LoadShaderComputeProgramArtifact(
+            if (mtl::LoadShaderComputeProgramArtifact(
                     readonly_store, "NoSuch.Compute.Program", missing))
                 result.diagnostics.emplace_back(
                     "unknown compute program must not resolve from the cache");
@@ -1895,7 +1895,7 @@ namespace gate
                     std::filesystem::path(store_root) / "compute-corrupt";
 
                 const hgl::OSString corrupt_path =
-                    MakeShaderComputeProgramManifestPath(
+                    mtl::MakeShaderComputeProgramManifestPath(
                         hgl::OSString(corrupt_root.wstring().c_str()));
 
                 if (!WriteTextFile(
@@ -1905,7 +1905,7 @@ namespace gate
                         "cannot write the corrupted compute manifest");
                 else
                 {
-                    ShaderComputeProgramManifest corrupt;
+                    mtl::ShaderComputeProgramManifest corrupt;
                     if (corrupt.Load(corrupt_path) || !corrupt.IsEmpty())
                         result.diagnostics.emplace_back(
                             "corrupted compute manifest was accepted");

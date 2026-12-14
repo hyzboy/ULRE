@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/world/WorldCompat.h>
+#include<hgl/world/WorldIncludes.h>
 
 /**
  * OffscreenWorld —— 离屏世界（子世界）的标准设施

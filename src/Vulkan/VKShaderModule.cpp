@@ -2,7 +2,7 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/util/hash/FNV1a.h>
 #include<cstdint>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 struct ShaderModuleCreateInfo:public vkstruct_flag<VkShaderModuleCreateInfo,VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO>

@@ -28,7 +28,7 @@
  */
 
 #include<hgl/core/ResourceHandle.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {
@@ -59,4 +59,4 @@ namespace hgl::vk
     uint32 GetBufferObjectIdentityLiveCount();
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

@@ -8,7 +8,7 @@
 #include <hgl/scene/module/SwapchainModule.h>
 #include <memory>
 #include <hgl/vk/VkFwd.h>
-#include<hgl/app/AppCompat.h>
+#include<hgl/app/AppIncludes.h>
 
 namespace hgl::scene
 {
@@ -17,13 +17,13 @@ namespace hgl::scene
     class RenderContext;
 }
 
-namespace hgl
+namespace hgl::ecs
 {
+    class ECSContext;
+}
 
-    namespace ecs
-    {
-        class ECSContext;
-    }
+namespace hgl::app
+{
 
     /**
      * AppFramework - Application lifecycle management

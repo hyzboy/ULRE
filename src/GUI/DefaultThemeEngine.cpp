@@ -5,7 +5,7 @@ namespace hgl
 {
     namespace gui
     {
-        ThemeEngine *CreateDefaultThemeEngine(VulkanDevice *dev)
+        ThemeEngine *CreateDefaultThemeEngine(vk::VulkanDevice *dev)
         {
             return(new DefaultThemeEngine(dev));
         }
@@ -31,12 +31,12 @@ namespace hgl
             form_list.Clear();
         }
 
-        ThemeForm *DefaultThemeEngine::CreateForm(Form *f,RenderTarget *rt,RenderCmdBuffer *rc)
+        ThemeForm *DefaultThemeEngine::CreateForm(Form *f,vk::RenderTarget *rt,vk::RenderCmdBuffer *rc)
         {
             return(new DefaultThemeForm(f,rt,rc));
         }
 
-        void DefaultThemeEngine::DrawPanel(RenderCmdBuffer *rc,const RectScope2f &rs)
+        void DefaultThemeEngine::DrawPanel(vk::RenderCmdBuffer *rc,const RectScope2f &rs)
         {
             if(!rc)return;
 

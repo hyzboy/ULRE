@@ -154,7 +154,7 @@ void OutMaterialTexture(const MaterialTextureData &mt,io::DataOutputStream *dos)
     GLogInfo(OS_TEXT("\twrap_mode: ")+OSString(mt.wrap_mode[0])+OS_TEXT(",")+OSString(mt.wrap_mode[1]));
 }
 
-void OutMaterial(const MaterialData *ms,const OSString &filename)
+void OutMaterial(const ecs::MaterialData *ms,const OSString &filename)
 {
     io::FileOutputStream fos;
     io::LEDataOutputStream dos(&fos);
@@ -265,7 +265,7 @@ void AssimpLoader::LoadMaterial()
 
     material_count=scene->mNumMaterials;
 
-    material_list=new MaterialData[material_count];
+    material_list=new ecs::MaterialData[material_count];
 
     for(unsigned int m=0;m<scene->mNumMaterials;m++)
     {
@@ -282,7 +282,7 @@ void AssimpLoader::LoadMaterial()
             tex_count+=mtl->GetTextureCount((aiTextureType)tt);
         }
 
-        MaterialData *ms=&(material_list[m]);
+        ecs::MaterialData *ms=&(material_list[m]);
 
         ms->Init(tex_count);
 
@@ -294,7 +294,7 @@ void AssimpLoader::LoadMaterial()
             {
                 mtl->GetTexture((aiTextureType)tt,t,&filename,&tm,&uvindex,&blend,&op,wrap_mode);
 
-                ms->tex_list[tex_index].type=(TextureType)tt;
+                ms->tex_list[tex_index].type=(graph::TextureType)tt;
 
                 ms->uv_use.Add(uvindex);
 
@@ -528,7 +528,7 @@ void AssimpLoader::LoadMesh()
         if(pn!=3)
             continue;
 
-        MaterialData *mtl=&(material_list[mesh->mMaterialIndex]);
+        ecs::MaterialData *mtl=&(material_list[mesh->mMaterialIndex]);
 
         const uint uv_channels=mtl->uv_use.GetCount();
 

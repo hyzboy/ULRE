@@ -95,6 +95,7 @@
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
 #include<cstdlib>     // getenv / atoi
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;
@@ -472,7 +473,7 @@ public:
         if (++frame_seen >= exit_frames)
         {
             GLogInfo(u8"[MaterialErrorFallback] 已跑满 %u 帧，退出", frame_seen);
-            hgl::RequestAppExit(0);
+            hgl::app::RequestAppExit(0);
         }
     }
 };//class MaterialErrorFallbackApp

@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include<hgl/vk/VK.h>
 #include<hgl/vk/pipeline/VKPipeline.h>
@@ -17,7 +17,7 @@
 #include<hgl/vk/VKResourceUseSet.h>
 #include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/vk/VKDeviceAttribute.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 namespace hgl::vk{
 class IRenderTarget;
 
@@ -543,4 +543,4 @@ public:
 };//class TextureCmdBuffer:public VulkanCmdBuffer
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

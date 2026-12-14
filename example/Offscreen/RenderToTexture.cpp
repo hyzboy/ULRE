@@ -54,6 +54,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <numbers>
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;
@@ -591,14 +592,14 @@ public:
                     if (ofnv != kOffFNV)
                     {
                         printf("[RTTORT] FAIL（期望 fnv=0x%016llX）\n", (unsigned long long)kOffFNV);
-                        hgl::RequestAppExit(1);
+                        hgl::app::RequestAppExit(1);
                         return;
                     }
                 }
                 else
                 {
                     printf("[RTTORT] offscreen readback failed\n");
-                    hgl::RequestAppExit(2);
+                    hgl::app::RequestAppExit(2);
                     return;
                 }
             }

@@ -8,9 +8,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
-
 #include <toml.hpp>
+#include <hgl/graph/contracts/ViewportInfo.h>
 #include <hgl/scene/ssbo/ClusterCutParams.h>
 #include <hgl/scene/ssbo/ClusterRows.h>
 #include <hgl/scene/ssbo/ClusterSelectionRows.h>
@@ -27,7 +26,6 @@
 #include <hgl/scene/ubo/ModelExpansionArena.h>
 #include <hgl/scene/ubo/ShadowInfo.h>
 #include <hgl/scene/ubo/WorldAddresses.h>
-#include <hgl/graph/contracts/ViewportInfo.h>
 
 namespace hgl::scene::generated
 {
@@ -183,7 +181,7 @@ namespace hgl::scene::generated
     } // namespace detail
 
     inline bool ReadAmbientEnvInfo(const toml::value &table, hgl::scene::AmbientEnvInfo &out);
-    inline bool ReadViewportInfo(const toml::value &table, hgl::graph::ViewportInfo &out);
+    inline bool ReadViewportInfo(const toml::value &table, hgl::scene::ViewportInfo &out);
     inline bool ReadColorPalette(const toml::value &table, hgl::scene::ColorPalette &out);
     inline bool ReadShadowInfo(const toml::value &table, hgl::scene::ShadowInfo &out);
     inline bool ReadShadowCascadeInfo(const toml::value &table, hgl::scene::ShadowCascadeInfo &out);
@@ -213,7 +211,7 @@ namespace hgl::scene::generated
     inline bool ReadClusterSelectionHeader(const toml::value &table, hgl::scene::ssbo::ClusterSelectionHeader &out);
     inline bool ReadClusterGeometryBaseRow(const toml::value &table, hgl::scene::ssbo::ClusterGeometryBaseRow &out);
     inline toml::value WriteAmbientEnvInfo(const hgl::scene::AmbientEnvInfo &in);
-    inline toml::value WriteViewportInfo(const hgl::graph::ViewportInfo &in);
+    inline toml::value WriteViewportInfo(const hgl::scene::ViewportInfo &in);
     inline toml::value WriteColorPalette(const hgl::scene::ColorPalette &in);
     inline toml::value WriteShadowInfo(const hgl::scene::ShadowInfo &in);
     inline toml::value WriteShadowCascadeInfo(const hgl::scene::ShadowCascadeInfo &in);
@@ -262,7 +260,7 @@ namespace hgl::scene::generated
         return true;
     }
 
-    inline bool ReadViewportInfo(const toml::value &table, hgl::graph::ViewportInfo &out)
+    inline bool ReadViewportInfo(const toml::value &table, hgl::scene::ViewportInfo &out)
     {
         if (!table.is_table())
             return false;
@@ -1330,7 +1328,7 @@ namespace hgl::scene::generated
         return toml::value(std::move(t));
     }
 
-    inline toml::value WriteViewportInfo(const hgl::graph::ViewportInfo &in)
+    inline toml::value WriteViewportInfo(const hgl::scene::ViewportInfo &in)
     {
         toml::table t;
         t["ortho_matrix"] = detail::FromFloatArray(&in.ortho_matrix[0][0], 16);

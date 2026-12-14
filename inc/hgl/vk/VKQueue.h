@@ -7,7 +7,7 @@
 #include<hgl/vk/VKFence.h>
 #include<hgl/time/TimeConst.h>
 #include<hgl/log/Log.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 struct VulkanDevAttr;
@@ -242,4 +242,4 @@ public:
 };//class DeviceQueue
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

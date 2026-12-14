@@ -15,7 +15,7 @@
 #include<hgl/vk/VKSyncTrace.h>   // SyncSubmitStatus：R3 队列提交结果的结构化状态
 #include<hgl/vk/VKSubmitResult.h> // SubmitResult：R3-B 结构化提交结果（含 token/reason/identity）
 #include<hgl/vk/VKSubmissionToken.h> // C4-A：不可变 queue-submit 凭据
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 //#include<iostream>
 
 namespace hgl::vk{
@@ -296,4 +296,4 @@ public: // 附件访问窗口（新虚函数一律追加在末尾，避免平移
 
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

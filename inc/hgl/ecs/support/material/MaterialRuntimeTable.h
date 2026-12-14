@@ -51,7 +51,7 @@
  */
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include<hgl/ecs/support/material/MaterialVariantTable.h>
 #include<hgl/ecs/core/entity/EntityHandle.h>

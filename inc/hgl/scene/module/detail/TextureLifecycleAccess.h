@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 /**
  * TextureLifecycleAccess —— 纹理物理销毁入口的**引擎内部**适配层。

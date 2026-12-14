@@ -2,7 +2,7 @@
 #define HGL_GRAPH_VULKAN_FRAMEBUFFER_INCLUDE
 
 #include<hgl/vk/VKRenderPass.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 namespace hgl::vk{
 class Framebuffer
 {

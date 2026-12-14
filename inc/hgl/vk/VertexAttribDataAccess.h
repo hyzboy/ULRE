@@ -8,7 +8,7 @@
 #include<hgl/vk/VKFormat.h>
 #include<hgl/math/geometry/AABB.h>
 #include<cstring>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {
@@ -1328,4 +1328,4 @@ namespace hgl::vk
     typedef VertexAttribDataAccess4<half_float,PF_RGBA16F >  VB4hf;             //half float
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

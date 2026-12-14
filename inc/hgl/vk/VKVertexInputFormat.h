@@ -2,7 +2,7 @@
 
 #include<vulkan/vulkan.h>
 #include<hgl/graph/contracts/VertexAttribDef.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {
@@ -20,4 +20,4 @@ namespace hgl::vk
     using VIF=VertexInputFormat;
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

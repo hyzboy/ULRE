@@ -16,16 +16,16 @@ namespace hgl
 
             Form *form;
 
-            RenderTarget *render_target;
-            RenderCmdBuffer *cmd_buf;
+            vk::RenderTarget *render_target;
+            vk::RenderCmdBuffer *cmd_buf;
 
         public:
 
-            ThemeForm(Form *,RenderTarget *,RenderCmdBuffer *);
+            ThemeForm(Form *,vk::RenderTarget *,vk::RenderCmdBuffer *);
             virtual ~ThemeForm();
 
-                    RenderTarget *  GetRenderTarget(){return render_target;}
-                    bool            SetRenderTarget(RenderTarget *);
+                    vk::RenderTarget *  GetRenderTarget(){return render_target;}
+                    bool            SetRenderTarget(vk::RenderTarget *);
 
                     void            Resize(uint w,uint h);
 

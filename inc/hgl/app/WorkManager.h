@@ -7,9 +7,9 @@
 #include<hgl/time/Time.h>
 #include<hgl/type/Smart.h>
 #include<stdlib.h>
-#include<hgl/app/AppCompat.h>
+#include<hgl/app/AppIncludes.h>
 
-namespace hgl
+namespace hgl::app
 {
     /**
     * 工作管理器，驱动单个 WorkObject 的帧循环。<br>

@@ -47,6 +47,7 @@
 #include <cmath>
 
 #include "../Shared/FrameDigest.h"   // 帧摘要自检（A6-d 判据重建共用件）
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;
@@ -702,7 +703,7 @@ public:
                 if (!rt)
                 {
                     printf("[ATSSELF] no swapchain RT\n");
-                    hgl::RequestAppExit(2);
+                    hgl::app::RequestAppExit(2);
                     return;
                 }
 
@@ -866,7 +867,7 @@ public:
                     const bool ok = clean && contract_done && contract_ok;
                     GLogInfo(u8"[D3-CONTRACT] selfcheck: %s (control, exit %d)",
                              ok ? "PASS" : "FAIL", ok ? 0 : 1);
-                    hgl::RequestAppExit(ok ? 0 : 1);
+                    hgl::app::RequestAppExit(ok ? 0 : 1);
                     return;
                 }
 
@@ -910,7 +911,7 @@ public:
                              && d4_commit_ok;
                 GLogInfo(u8"[D3-CONTRACT] selfcheck: %s (exit %d)",
                          ok ? "PASS" : "FAIL", ok ? 0 : 1);
-                hgl::RequestAppExit(ok ? 0 : 1);
+                hgl::app::RequestAppExit(ok ? 0 : 1);
                 return;
             }
         }

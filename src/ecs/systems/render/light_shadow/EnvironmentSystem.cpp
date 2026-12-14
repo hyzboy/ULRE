@@ -19,7 +19,7 @@
 #include<hgl/utf.h>
 #include<hgl/log/Log.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::ecs
 {
@@ -480,7 +480,7 @@ namespace hgl::ecs
         // 已经把数据轴（`env_tex` / `ldr_param` / `sh`）清零，这里只需要把算法轴
         // 钉到空对象 provider。前向材质仍然编译出 `ambient_light_provider` 槽，
         // `EvalIndirectLighting()` 恒返回 0 —— "没有天光"是一条数据，不是一条分支。
-        if (sky_config.mode == SkyMode::None)
+        if (sky_config.mode == scene::SkyMode::None)
         {
             if (sky_config.HasSkyVisual() || sky_config.HasIBLData())
                 GLogWarning(u8"[EnvironmentSystem] mode=None 忽略 sky_recipe/IBL 贴图：该模式只声明无天光");
@@ -640,9 +640,9 @@ namespace hgl::ecs
                                               sky_prefilter_binding.mips);
 
         // ── 3. LDR / HDR：只有 "丢了高光动态范围" 的数据才提亮 ──
-        bool ldr_enable = (sky_config.ldr == SkyAmbientLDR::On);
+        bool ldr_enable = (sky_config.ldr == scene::SkyAmbientLDR::On);
 
-        if (sky_config.ldr == SkyAmbientLDR::Auto)
+        if (sky_config.ldr == scene::SkyAmbientLDR::Auto)
         {
             // 判据落在**装载出来的格式**上：浮点烘焙图是物理正确的亮度，提亮反而错；
             // unorm 量化图少了高光，不提亮就会明显偏黑。没有 IBL 数据（纯 SH）不提亮。
@@ -681,7 +681,7 @@ namespace hgl::ecs
             sky_sh_written = true;
         }
         else if (!sky_irradiance_binding.IsBound() && !sky_prefilter_binding.IsBound()
-                 && sky_config.mode != SkyMode::Atmosphere)
+                 && sky_config.mode != scene::SkyMode::Atmosphere)
         {
             SetDefaultSkyGradientSH();      // 既无 IBL 也无显式系数 ⇒ 兜底成解析天空梯度，避免黑球
         }
@@ -701,7 +701,7 @@ namespace hgl::ecs
                     ? AnsiString("ambient_light_ibl_oct")
                     : AnsiString("ambient_light_ibl");
             }
-            else if (sky_config.mode == SkyMode::Atmosphere)
+            else if (sky_config.mode == scene::SkyMode::Atmosphere)
             {
                 // 解析大气天空的低画质间接光：以世界法线方向采样天空色，无需任何探针。
                 provider = AnsiString("ambient_light_sky");

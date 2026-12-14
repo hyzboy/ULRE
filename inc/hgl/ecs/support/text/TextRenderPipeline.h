@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
 #include<hgl/type/UnorderedMap.h>
@@ -192,11 +192,11 @@ namespace hgl
             void RunCollect()   override;
             void RunBuild()     override;
             void RunSync()      override;
-            void Render(RenderCmdBuffer* cmd) override;
+            void Render(vk::RenderCmdBuffer* cmd) override;
 
             /// 只提交指定渲染分段的文本（UI2D → TextRenderSystem，
             /// Overlay → TextOverlayRenderSystem）。虚拟 Render 默认提交 UI2D。
-            void RenderLayer(RenderCmdBuffer* cmd, ::hgl::mtl::RenderLayer layer);
+            void RenderLayer(vk::RenderCmdBuffer* cmd, ::hgl::mtl::RenderLayer layer);
 
             /// L3-4c：字体层资源 teardown。只有设备静默已证明或已丢失才真正销毁
             /// GPU 缓冲/材质引用；否则整体保留并记录（leak-and-report，可重试）。

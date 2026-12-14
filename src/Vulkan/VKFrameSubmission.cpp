@@ -1,6 +1,6 @@
 #include<hgl/vk/VKFrameSubmission.h>
 #include<hgl/sync/Atomic.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 

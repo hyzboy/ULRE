@@ -1,7 +1,7 @@
 #pragma once
 
 #include<cstdint>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 /**
  * @brief 纹理 / bindless 槽位的退休时钟（rh7-texture-bindless-clock-migration，R3-G）。
@@ -74,4 +74,4 @@ namespace hgl::vk
     }
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

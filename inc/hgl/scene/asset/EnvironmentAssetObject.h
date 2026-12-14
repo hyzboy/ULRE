@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 /**
  * 环境资产的 `AssetObject` 外壳与工厂加载器（`AssetType::Environment`）。

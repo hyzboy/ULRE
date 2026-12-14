@@ -87,7 +87,7 @@ namespace hgl::ecs
         bool BindSubmission(const vk::GpuSubmissionToken &token, AnsiString &error);
 
         /// 只有原 token 被证明完成才允许退役；Invalid 批次退役后仍保持 Invalid。
-        bool TryRetire(DeviceQueue &queue, AnsiString &error);
+        bool TryRetire(vk::DeviceQueue &queue, AnsiString &error);
 
         /// 取消未提交批次（Prepared/Recording/Recorded → Idle）。
         bool Cancel(AnsiString &error);

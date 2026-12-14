@@ -4,7 +4,7 @@
 Design (temporary, removed in Phase B):
   * Vulkan headers/sources declare `hgl::vk` instead of `hgl::graph`.
   * `inc/hgl/vk/VkFwd.h` holds forward declarations of all Vulkan types.
-  * `inc/hgl/vk/VkCompat.h` (included at the end of every Vulkan public header)
+  * `inc/hgl/vk/VkFwd.h` (included at the end of every Vulkan public header)
     re-exposes `hgl::vk` names inside `hgl::graph` / `hgl::ecs` / ... so the
     existing unqualified references keep compiling, and pulls the still
     upper-layer types (ShaderStage, AssetAdmissionGate, ...) into `hgl::vk`.
@@ -28,7 +28,7 @@ when re-running on a clean tree:
      forward declarations (CameraInfo, managers, Geometry*, TextureManager,
      VertexDataManager, ...) plus the matching `using` lines in `hgl::vk`.
   6. Hand-written files: `inc/hgl/vk/Texture/GenMipmaps.h`,
-     `VkCompat.h`, `VkCompatGraphTypes.h` (do not add SceneGraph entity types
+     `VkFwd.h`, `VkContractAliases.h` (do not add SceneGraph entity types
      there — they collide with `hgl::ecs` under a using-directive).
   7. Keep `GetShaderStageName` / `GenerateMipmaps` declarations aligned with
      wherever their definitions ended up (see plan.md §3).
@@ -313,7 +313,7 @@ SCENE_COMPAT = """#pragma once
 //
 // 只做单向注入：不允许任何 namespace 反向 using hgl::scene。
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 #include<hgl/graph/contracts/ViewportInfo.h>
 
 namespace hgl::graph {}   // 契约层（common GPU 类型 + CameraInfo）已存在时为空操作
@@ -348,11 +348,11 @@ def phase_b2(apply: bool) -> int:
     print(f"[b2] rewritten files: {changed}{'' if apply else '  [DRY RUN]'}")
 
     if apply:
-        write(os.path.join(ROOT, "inc/hgl/scene/SceneCompat.h"), SCENE_COMPAT)
-        inc = "#include<hgl/scene/SceneCompat.h>"
+        write(os.path.join(ROOT, "inc/hgl/scene/SceneIncludes.h"), SCENE_COMPAT)
+        inc = "#include<hgl/scene/SceneIncludes.h>"
         n = 0
         for path in all_files("inc/hgl/scene"):
-            if path.endswith("SceneCompat.h"):
+            if path.endswith("SceneIncludes.h"):
                 continue
             p = os.path.join(ROOT, path)
             t = read(p)
@@ -363,7 +363,7 @@ def phase_b2(apply: bool) -> int:
                 continue
             write(p, t[: m.end()] + "\n" + inc + "\n" + t[m.end():])
             n += 1
-        print(f"[b2] SceneCompat.h injected into {n} headers")
+        print(f"[b2] SceneIncludes.h injected into {n} headers")
     return 0
 
 
@@ -440,13 +440,13 @@ def main() -> int:
             # Graph-owned names referenced from the Vulkan tree.
             for name in sorted(GRAPH_OWNED, key=len, reverse=True):
                 new = re.sub(rf"(?<!::)\bhgl::graph::{name}\b", f"::hgl::graph::{name}", new)
-            if new != old and "#include<hgl/vk/VkCompatGraphTypes.h>" not in old:
+            if new != old and "#include<hgl/vk/VkContractAliases.h>" not in old:
                 lines = new.splitlines(keepends=True)
                 last = max((i for i, l in enumerate(lines) if l.lstrip().startswith("#include")), default=-1)
                 if last >= 0:
-                    lines.insert(last + 1, "#include<hgl/vk/VkCompatGraphTypes.h>\n")
+                    lines.insert(last + 1, "#include<hgl/vk/VkContractAliases.h>\n")
                 else:
-                    lines.insert(0, "#include<hgl/vk/VkCompatGraphTypes.h>\n")
+                    lines.insert(0, "#include<hgl/vk/VkContractAliases.h>\n")
                 new = "".join(lines)
         else:
             new = re.sub(
@@ -490,7 +490,7 @@ def main() -> int:
     print(f"forward-declaration cleanups: {fwd_changed} file(s)")
 
     if apply:
-        # VkCompatGraphTypes.h -- included at the top of Vulkan headers.
+        # VkContractAliases.h -- included at the top of Vulkan headers.
         graph_types = [
             "#pragma once",
             "",
@@ -551,7 +551,7 @@ def main() -> int:
             "}",
             "",
         ]
-        write(os.path.join(ROOT, "inc/hgl/vk/VkCompatGraphTypes.h"), "\n".join(graph_types))
+        write(os.path.join(ROOT, "inc/hgl/vk/VkContractAliases.h"), "\n".join(graph_types))
 
         # VkFwd.h
         lines = ["#pragma once", "", f"{MARK} (Phase A only).", ""]
@@ -585,7 +585,7 @@ def main() -> int:
             lines += [f"namespace {ns}", "{", "    using namespace ::hgl::vk;", "}", ""]
         write(os.path.join(ROOT, "inc/hgl/vk/VkFwd.h"), "\n".join(lines))
 
-        # VkCompat.h
+        # VkFwd.h
         compat = [
             "#pragma once",
             "",
@@ -597,13 +597,13 @@ def main() -> int:
         for ns in ("hgl::graph", "hgl::graph::mtl", "hgl::ecs", "hgl::app", "hgl::world", "hgl::gui"):
             compat += [f"namespace {ns}", "{", "    using namespace ::hgl::vk;", "}"]
         compat.append("")
-        write(os.path.join(ROOT, "inc/hgl/vk/VkCompat.h"), "\n".join(compat))
+        write(os.path.join(ROOT, "inc/hgl/vk/VkFwd.h"), "\n".join(compat))
 
         # Append the compat include at the end of every Vulkan public header.
         for path in git_files("inc/hgl/vk"):
             p = os.path.join(ROOT, path)
             text = read(p)
-            inc = "#include<hgl/vk/VkCompat.h>"
+            inc = "#include<hgl/vk/VkFwd.h>"
             if inc in text:
                 continue
             write(p, text.rstrip() + "\n\n" + inc + "\n")

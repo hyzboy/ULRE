@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 /**
  * 兼容入口：ViewportInfo 是 GPU ABI 契约（视口/正交投影参数块），

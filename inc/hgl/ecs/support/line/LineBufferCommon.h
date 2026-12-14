@@ -188,7 +188,7 @@ namespace hgl::ecs::detail
                                 uint64_t proven_completed,
                                 bool proof_all);
 
-    bool RecordGeometryReadUses(RenderCmdBuffer *cmd, const scene::Geometry *geometry);
+    bool RecordGeometryReadUses(vk::RenderCmdBuffer *cmd, const scene::Geometry *geometry);
 
     /**
      * @brief 在发绘制命令前登记一个自有 vk::DeviceBuffer 的 Read 用途。
@@ -200,7 +200,7 @@ namespace hgl::ecs::detail
      * @param what     诊断标签（`"Line:mesh_draw_params"` 等）
      * @return false 表示身份不可用或登记被拒 —— 调用方必须放弃本次绘制。
      */
-    bool RecordBufferReadUse(RenderCmdBuffer *cmd,
-                             const ResourceIdentity &identity,
+    bool RecordBufferReadUse(vk::RenderCmdBuffer *cmd,
+                             const vk::ResourceIdentity &identity,
                              const char *what);
 }//namespace hgl::ecs::detail

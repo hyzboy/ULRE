@@ -5,7 +5,7 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/log/Log.h>
 #include<cstdint>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 SwapchainImage::~SwapchainImage()

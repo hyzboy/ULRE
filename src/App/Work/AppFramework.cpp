@@ -27,31 +27,31 @@
 #include <hgl/vk/DebugBridgeServer.h>
 #include <hgl/vk/DebugCaptureQueue.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 
 #endif
 
-namespace hgl
-{
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
-    namespace graph
-    {
-        bool InitShaderCompiler();
-        void CloseShaderCompiler();
-    }//namespace graph
+namespace hgl::graph
+{
+    bool InitShaderCompiler();
+    void CloseShaderCompiler();
+}//namespace hgl::graph
 
-    // 领域构建后端的显式接线（定义在 ULRE.ShaderProgramBuild，随本文件的
-    // 引用被常规静态链接拉入 —— 不再有静态注册对象，也就没有整库链接）。
-    // 只在 AppFramework 被链接进最终可执行文件时才生效：
-    // 发行形态走 EnsureShaderProgramManifestBackend()，与此无关。
-    namespace mtl
-    {
-        void InstallDomainShaderBuildBackend();
-        void UninstallDomainShaderBuildBackend();
-    }//namespace mtl
+// 领域构建后端的显式接线（定义在 ULRE.ShaderProgramBuild，随本文件的
+// 引用被常规静态链接拉入 —— 不再有静态注册对象，也就没有整库链接）。
+// 只在 AppFramework 被链接进最终可执行文件时才生效：
+// 发行形态走 EnsureShaderProgramManifestBackend()，与此无关。
+namespace hgl::mtl
+{
+    void InstallDomainShaderBuildBackend();
+    void UninstallDomainShaderBuildBackend();
+}//namespace hgl::mtl
 #endif
 
+namespace hgl::app
+{
     namespace
     {
         static int APP_FRAMEWORK_COUNT = 0;

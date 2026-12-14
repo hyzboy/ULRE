@@ -252,7 +252,7 @@ namespace hgl::ecs
     private:
         struct PendingDispatch
         {
-            DeviceQueue *queue = nullptr;
+            vk::DeviceQueue *queue = nullptr;
             vk::DeviceBuffer *work_item = nullptr;
             vk::DeviceBuffer *meta = nullptr;
             vk::DeviceBuffer *group = nullptr;

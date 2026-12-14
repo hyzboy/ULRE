@@ -101,7 +101,7 @@ namespace hgl::ecs
      * 不做什么：不 `WaitIdle`、不销毁命令缓冲、不代替调用方决定是否重录该槽位。
      */
     vk::FrameDiag SettleComputeSubmission(vk::VulkanCmdBuffer *cmd,
-                                             DeviceQueue *queue,
+                                             vk::DeviceQueue *queue,
                                              vk::GpuSubmissionToken &token,
                                              bool wait_for_completion);
 }//namespace hgl::ecs

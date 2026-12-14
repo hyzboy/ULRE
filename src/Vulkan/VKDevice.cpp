@@ -30,7 +30,7 @@
 #include <cstdint>
 #include <unordered_map>
 #include <string>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 namespace

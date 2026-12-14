@@ -7,7 +7,7 @@
 #include<hgl/type/ValueArray.h>
 #include<hgl/time/TimeConst.h>
 #include<hgl/log/Log.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 
@@ -651,4 +651,4 @@ inline VkResult RunRawQueueOp(SubmissionTracker *tracker,const VkQueue queue,Op 
 
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

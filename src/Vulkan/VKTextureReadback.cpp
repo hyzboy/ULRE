@@ -10,7 +10,7 @@
 #include<hgl/type/String.h>
 #include<hgl/sync/Mutex.h>
 #include "ReadbackRetirement.h"
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {

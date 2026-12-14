@@ -1,7 +1,7 @@
 #include<hgl/ecs/support/debug/DebugViewController.h>
 #include<hgl/ecs/support/debug/DebugViewPass.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::ecs
 {

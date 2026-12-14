@@ -6,6 +6,7 @@
 #include<hgl/scene/font/TextCharSSBO.h>
 #include<hgl/color/Color4ub.h>
 #include<hgl/app/WorkManager.h>
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;

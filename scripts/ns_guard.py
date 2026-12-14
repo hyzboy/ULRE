@@ -86,8 +86,8 @@ OWN_NAMESPACES = {
 }
 
 BRIDGE_FILES = {
-    "MtlCompat.h", "SceneCompat.h", "VkCompat.h", "VkFwd.h",
-    "VkCompatGraphTypes.h", "WorldCompat.h", "AppCompat.h",
+    "MtlIncludes.h", "SceneIncludes.h", "VkFwd.h", "VkFwd.h",
+    "VkContractAliases.h", "WorldIncludes.h", "AppIncludes.h",
 }
 
 MACRO_ANNOTATIONS = {

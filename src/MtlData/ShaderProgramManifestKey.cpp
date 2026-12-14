@@ -4,7 +4,7 @@
 #include <hgl/mtl/MaterialTextureProjection.h>
 #include <hgl/util/hash/FNV1a.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::mtl
 {

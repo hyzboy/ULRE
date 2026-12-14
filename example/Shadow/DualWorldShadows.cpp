@@ -62,6 +62,7 @@
 #include<cmath>
 #include<cstdio>
 #include<cstdlib>
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;
@@ -536,7 +537,7 @@ public:
         if (!rt)
         {
             std::printf("[DWS] no swapchain RT\n");
-            hgl::RequestAppExit(2);
+            hgl::app::RequestAppExit(2);
             return;
         }
 
@@ -557,14 +558,14 @@ public:
             if (!ulre_example::ComputeFrameDigest(rt, da))
             {
                 std::printf("[DWS] swapchain readback failed\n");
-                hgl::RequestAppExit(2);
+                hgl::app::RequestAppExit(2);
                 return;
             }
 
             if (!child || !ulre_example::ComputeFrameDigest(child->GetRenderTarget(), db))
             {
                 std::printf("[DWS] child RT readback failed\n");
-                hgl::RequestAppExit(2);
+                hgl::app::RequestAppExit(2);
                 return;
             }
 
@@ -581,7 +582,7 @@ public:
             {
                 std::printf("[DWS] FAIL: 摘要不空转守卫未过（A distinct=%u / B distinct=%u）\n",
                             da.distinct_byte_values, db.distinct_byte_values);
-                hgl::RequestAppExit(1);
+                hgl::app::RequestAppExit(1);
                 return;
             }
 
@@ -593,7 +594,7 @@ public:
                 if (!ConfigureWorldLight(child_world, kMainLightDirB2, 1.6f))
                 {
                     std::printf("[DWS] flip child light failed\n");
-                    hgl::RequestAppExit(2);
+                    hgl::app::RequestAppExit(2);
                     return;
                 }
                 std::printf("[DWS] --- 已翻转【离屏世界】主光（S0 -> S1）\n");
@@ -623,7 +624,7 @@ public:
                 if (!ConfigureWorldLight(ecs_context, kMainLightDirA2, 1.5f))
                 {
                     std::printf("[DWS] flip main light failed\n");
-                    hgl::RequestAppExit(2);
+                    hgl::app::RequestAppExit(2);
                     return;
                 }
                 std::printf("[DWS] --- 已翻转【主世界】主光（S1 -> S2）\n");
@@ -662,7 +663,7 @@ public:
                             static_cast<unsigned long long>(s2.b));
                 std::printf("[DWS] %s\n", fail ? "FAIL" : "PASS");
                 std::fflush(stdout);
-                hgl::RequestAppExit(fail ? 1 : 0);
+                hgl::app::RequestAppExit(fail ? 1 : 0);
                 return;
             }
 

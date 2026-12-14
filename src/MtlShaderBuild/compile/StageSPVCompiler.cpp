@@ -33,7 +33,7 @@
 #include <string>
 #include <vector>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::mtl {
 // 发射层（文件末尾）里的判定函数，供本文件较早的调用点前向可见。

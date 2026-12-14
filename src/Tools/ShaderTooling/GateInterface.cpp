@@ -1,7 +1,7 @@
 // 阶段 5 拆分自 ShaderResourceSchemaRegressionGate.cpp：组 interface 的 case 实现。
 #include "GateTestSupport.h"
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 namespace gate
 {
@@ -11,13 +11,13 @@ namespace gate
         result.name = "K.material-vertex-abi-characterization";
 
         const auto check_entries = [&](const char *name,
-                                       const GeometryVertexFormat &geometry,
+                                       const scene::GeometryVertexFormat &geometry,
                                        const vertex_builder_common::VertexSemanticDecl *decls,
                                        const uint32_t decl_count,
-                                       const std::vector<SerializedVertexEntry> &expected)
+                                       const std::vector<mtl::SerializedVertexEntry> &expected)
         {
             const vertex_builder_common::VertexBuildInput input{
-                PrimitiveType::Triangles, &geometry, decls, decl_count
+                graph::PrimitiveType::Triangles, &geometry, decls, decl_count
             };
             const auto actual = vertex_builder_common::BuildVertexEntries(input);
             std::string diagnostic;
@@ -27,130 +27,130 @@ namespace gate
 
         // Position-only geometry is the baseline for both 2D and 3D paths.
         {
-            const GeometryVertexFormat geometry{{VertexSemantic::Position, VF_V3F}};
+            const scene::GeometryVertexFormat geometry{{graph::VertexSemantic::Position, VF_V3F}};
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {VertexSemantic::Position, VF_V3F}
+                {graph::VertexSemantic::Position, VF_V3F}
             };
             check_entries("position-only", geometry, decls, 1,
-                {{VF_V3F, VertexSemantic::Position}});
+                {{VF_V3F, graph::VertexSemantic::Position}});
         }
 
         // UV and color are independently resolved from Geometry, not by location.
         {
-            const GeometryVertexFormat geometry{
-                {VertexSemantic::Position, VF_V3F},
-                {VertexSemantic::TexCoord, VF_V2HF},
-                {VertexSemantic::Color, VF_V4UN8}
+            const scene::GeometryVertexFormat geometry{
+                {graph::VertexSemantic::Position, VF_V3F},
+                {graph::VertexSemantic::TexCoord, VF_V2HF},
+                {graph::VertexSemantic::Color, VF_V4UN8}
             };
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {VertexSemantic::Position, VF_V3F},
-                {VertexSemantic::TexCoord, VF_V2F},
-                {VertexSemantic::Color, VF_V4F}
+                {graph::VertexSemantic::Position, VF_V3F},
+                {graph::VertexSemantic::TexCoord, VF_V2F},
+                {graph::VertexSemantic::Color, VF_V4F}
             };
             check_entries("uv-and-color", geometry, decls, 3,
-                {{VF_V3F, VertexSemantic::Position},
-                 {VF_V2HF, VertexSemantic::TexCoord},
-                 {VF_V4UN8, VertexSemantic::Color}});
+                {{VF_V3F, graph::VertexSemantic::Position},
+                 {VF_V2HF, graph::VertexSemantic::TexCoord},
+                 {VF_V4UN8, graph::VertexSemantic::Color}});
         }
 
         // Normal providers may expose only Normal, Normal+Tangent, or full NTB.
         {
-            const GeometryVertexFormat geometry{
-                {VertexSemantic::Position, VF_V3F},
-                {VertexSemantic::Normal, VF_V3F}
+            const scene::GeometryVertexFormat geometry{
+                {graph::VertexSemantic::Position, VF_V3F},
+                {graph::VertexSemantic::Normal, VF_V3F}
             };
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {VertexSemantic::Position, VF_V3F},
-                {VertexSemantic::Normal, VF_V3F}
+                {graph::VertexSemantic::Position, VF_V3F},
+                {graph::VertexSemantic::Normal, VF_V3F}
             };
             check_entries("normal-only", geometry, decls, 2,
-                {{VF_V3F, VertexSemantic::Position},
-                 {VF_V3F, VertexSemantic::Normal}});
+                {{VF_V3F, graph::VertexSemantic::Position},
+                 {VF_V3F, graph::VertexSemantic::Normal}});
         }
         {
-            const GeometryVertexFormat geometry{
-                {VertexSemantic::Position, VF_V3F},
-                {VertexSemantic::Normal, VF_V3F},
-                {VertexSemantic::Tangent, VF_V3HF}
+            const scene::GeometryVertexFormat geometry{
+                {graph::VertexSemantic::Position, VF_V3F},
+                {graph::VertexSemantic::Normal, VF_V3F},
+                {graph::VertexSemantic::Tangent, VF_V3HF}
             };
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {VertexSemantic::Position, VF_V3F},
-                {VertexSemantic::Normal, VF_V3F},
-                {VertexSemantic::Tangent, VF_V3F}
+                {graph::VertexSemantic::Position, VF_V3F},
+                {graph::VertexSemantic::Normal, VF_V3F},
+                {graph::VertexSemantic::Tangent, VF_V3F}
             };
             check_entries("normal-and-tangent", geometry, decls, 3,
-                {{VF_V3F, VertexSemantic::Position},
-                 {VF_V3F, VertexSemantic::Normal},
-                 {VF_V3HF, VertexSemantic::Tangent}});
+                {{VF_V3F, graph::VertexSemantic::Position},
+                 {VF_V3F, graph::VertexSemantic::Normal},
+                 {VF_V3HF, graph::VertexSemantic::Tangent}});
         }
         {
-            const GeometryVertexFormat geometry{
-                {VertexSemantic::Position, VF_V3F},
-                {VertexSemantic::Normal, VF_V3F},
-                {VertexSemantic::Tangent, VF_V3F},
-                {VertexSemantic::Bitangent, VF_V3F}
+            const scene::GeometryVertexFormat geometry{
+                {graph::VertexSemantic::Position, VF_V3F},
+                {graph::VertexSemantic::Normal, VF_V3F},
+                {graph::VertexSemantic::Tangent, VF_V3F},
+                {graph::VertexSemantic::Bitangent, VF_V3F}
             };
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {VertexSemantic::Position, VF_V3F},
-                {VertexSemantic::Normal, VF_V3F},
-                {VertexSemantic::Tangent, VF_V3F},
-                {VertexSemantic::Bitangent, VF_V3F}
+                {graph::VertexSemantic::Position, VF_V3F},
+                {graph::VertexSemantic::Normal, VF_V3F},
+                {graph::VertexSemantic::Tangent, VF_V3F},
+                {graph::VertexSemantic::Bitangent, VF_V3F}
             };
             check_entries("full-ntb", geometry, decls, 4,
-                {{VF_V3F, VertexSemantic::Position},
-                 {VF_V3F, VertexSemantic::Normal},
-                 {VF_V3F, VertexSemantic::Tangent},
-                 {VF_V3F, VertexSemantic::Bitangent}});
+                {{VF_V3F, graph::VertexSemantic::Position},
+                 {VF_V3F, graph::VertexSemantic::Normal},
+                 {VF_V3F, graph::VertexSemantic::Tangent},
+                 {VF_V3F, graph::VertexSemantic::Bitangent}});
         }
 
         // Packed normal formats remain a Geometry-owned format and preserve
         // their ABI identity for the legacy path.
         {
-            const GeometryVertexFormat geometry{
-                {VertexSemantic::Position, VF_V3F},
-                {VertexSemantic::Normal, PF_A2BGR10UN, 4}
+            const scene::GeometryVertexFormat geometry{
+                {graph::VertexSemantic::Position, VF_V3F},
+                {graph::VertexSemantic::Normal, PF_A2BGR10UN, 4}
             };
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {VertexSemantic::Position, VF_V3F},
-                {VertexSemantic::Normal, VF_V3F}
+                {graph::VertexSemantic::Position, VF_V3F},
+                {graph::VertexSemantic::Normal, VF_V3F}
             };
             check_entries("packed-normal", geometry, decls, 2,
-                {{VF_V3F, VertexSemantic::Position},
-                 {PF_A2BGR10UN, VertexSemantic::Normal}});
+                {{VF_V3F, graph::VertexSemantic::Position},
+                 {PF_A2BGR10UN, graph::VertexSemantic::Normal}});
         }
 
         // Multiple color-related attributes must remain independently
         // addressable until the provider graph replaces this legacy ABI.
         {
-            const GeometryVertexFormat geometry{
-                {VertexSemantic::Position, VF_V3F},
-                {VertexSemantic::Color, VF_V4UN8},
-                {VertexSemantic::Luminance, VF_V1UN8}
+            const scene::GeometryVertexFormat geometry{
+                {graph::VertexSemantic::Position, VF_V3F},
+                {graph::VertexSemantic::Color, VF_V4UN8},
+                {graph::VertexSemantic::Luminance, VF_V1UN8}
             };
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {VertexSemantic::Position, VF_V3F},
-                {VertexSemantic::Color, VF_V4F},
-                {VertexSemantic::Luminance, VF_V1F}
+                {graph::VertexSemantic::Position, VF_V3F},
+                {graph::VertexSemantic::Color, VF_V4F},
+                {graph::VertexSemantic::Luminance, VF_V1F}
             };
             check_entries("multi-color-attributes", geometry, decls, 3,
-                {{VF_V3F, VertexSemantic::Position},
-                 {VF_V4UN8, VertexSemantic::Color},
-                 {VF_V1UN8, VertexSemantic::Luminance}});
+                {{VF_V3F, graph::VertexSemantic::Position},
+                 {VF_V4UN8, graph::VertexSemantic::Color},
+                 {VF_V1UN8, graph::VertexSemantic::Luminance}});
         }
 
         // Equivalent floating-point formats resolve to their own Geometry
         // formats while keeping the same semantic declaration shape.
         {
-            const GeometryVertexFormat rg16_geometry{{VertexSemantic::Position, VF_V2HF}};
-            const GeometryVertexFormat rg32_geometry{{VertexSemantic::Position, VF_V2F}};
+            const scene::GeometryVertexFormat rg16_geometry{{graph::VertexSemantic::Position, VF_V2HF}};
+            const scene::GeometryVertexFormat rg32_geometry{{graph::VertexSemantic::Position, VF_V2F}};
             const vertex_builder_common::VertexSemanticDecl decls[] = {
-                {VertexSemantic::Position, VF_V3F}
+                {graph::VertexSemantic::Position, VF_V3F}
             };
             const vertex_builder_common::VertexBuildInput rg16_input{
-                PrimitiveType::Triangles, &rg16_geometry, decls, 1
+                graph::PrimitiveType::Triangles, &rg16_geometry, decls, 1
             };
             const vertex_builder_common::VertexBuildInput rg32_input{
-                PrimitiveType::Triangles, &rg32_geometry, decls, 1
+                graph::PrimitiveType::Triangles, &rg32_geometry, decls, 1
             };
             const auto rg16_entries = vertex_builder_common::BuildVertexEntries(rg16_input);
             const auto rg32_entries = vertex_builder_common::BuildVertexEntries(rg32_input);
@@ -166,17 +166,17 @@ namespace gate
 
         // Every special-purpose domain must expose the legacy
         // position-first contract while Phase 4 is introduced incrementally.
-        static const MaterialDomain special_domains[] = {
-            MaterialDomain::UnlitSolid,
-            MaterialDomain::Checker2D,
-            MaterialDomain::Checker3D,
-            MaterialDomain::ErrorChecker3D,
-            MaterialDomain::Text2D
+        static const mtl::MaterialDomain special_domains[] = {
+            mtl::MaterialDomain::UnlitSolid,
+            mtl::MaterialDomain::Checker2D,
+            mtl::MaterialDomain::Checker3D,
+            mtl::MaterialDomain::ErrorChecker3D,
+            mtl::MaterialDomain::Text2D
         };
-        for (const MaterialDomain domain : special_domains)
+        for (const mtl::MaterialDomain domain : special_domains)
         {
-            const char * domain_name = GetMaterialDomainName(domain);
-            ResolvedMaterial definition{};
+            const char * domain_name = mtl::GetMaterialDomainName(domain);
+            mtl::ResolvedMaterial definition{};
             if (!BuildResolvedMaterialForDomain(domain, definition))
             {
                 result.diagnostics.emplace_back(
@@ -199,18 +199,18 @@ namespace gate
         GateResult result;
         result.name = "L.material-semantic-abi-parity";
 
-        static const MaterialDomain abi_domains[] = {
-            MaterialDomain::UnlitSolid,
-            MaterialDomain::Text2D,
-            MaterialDomain::Checker2D,
-            MaterialDomain::Checker3D,
-            MaterialDomain::ErrorChecker3D
+        static const mtl::MaterialDomain abi_domains[] = {
+            mtl::MaterialDomain::UnlitSolid,
+            mtl::MaterialDomain::Text2D,
+            mtl::MaterialDomain::Checker2D,
+            mtl::MaterialDomain::Checker3D,
+            mtl::MaterialDomain::ErrorChecker3D
         };
 
-        for (const MaterialDomain domain : abi_domains)
+        for (const mtl::MaterialDomain domain : abi_domains)
         {
-            const char * domain_name = GetMaterialDomainName(domain);
-            ResolvedMaterial definition{};
+            const char * domain_name = mtl::GetMaterialDomainName(domain);
+            mtl::ResolvedMaterial definition{};
             if (!BuildResolvedMaterialForDomain(domain, definition))
             {
                 result.diagnostics.emplace_back(
@@ -218,7 +218,7 @@ namespace gate
                 continue;
             }
 
-            if (definition.vertex_provider_policy != MaterialVertexProviderPolicy::GeometryOnly)
+            if (definition.vertex_provider_policy != mtl::MaterialVertexProviderPolicy::GeometryOnly)
             {
                 result.diagnostics.emplace_back(
                     std::string("unexpected provider policy: ") + domain_name);
@@ -248,18 +248,18 @@ namespace gate
         // ── ① 定义表对语义枚举的覆盖（新增语义未登记 = 正反两向同时漏）──
         // WorldTangent / WorldBinormal 是材质表面内部量，不存在跨阶段字段。
         for (hgl::uint32 value = 1;
-             value < static_cast<hgl::uint32>(InterStageSemantic::RANGE_SIZE);
+             value < static_cast<hgl::uint32>(mtl::InterStageSemantic::RANGE_SIZE);
              ++value)
         {
-            const InterStageSemantic semantic =
-                static_cast<InterStageSemantic>(value);
-            if (semantic == InterStageSemantic::WorldTangent
-             || semantic == InterStageSemantic::WorldBinormal)
+            const mtl::InterStageSemantic semantic =
+                static_cast<mtl::InterStageSemantic>(value);
+            if (semantic == mtl::InterStageSemantic::WorldTangent
+             || semantic == mtl::InterStageSemantic::WorldBinormal)
                 continue;
 
             bool covered = false;
-            for (const MaterialVaryingSemanticBinding &binding :
-                    kMaterialVaryingSemanticBindings)
+            for (const mtl::MaterialVaryingSemanticBinding &binding :
+                    mtl::kMaterialVaryingSemanticBindings)
             {
                 if (binding.semantic == semantic)
                 {
@@ -274,7 +274,7 @@ namespace gate
         }
 
         // ── ② 声明 → 掩码（正向）：两条入口必须同源 ──
-        MaterialVertexVaryingConfig declared{};
+        mtl::MaterialVertexVaryingConfig declared{};
         declared.emit_data_index_id = true;
         declared.emit_world_pos = true;
         declared.emit_world_normal = true;
@@ -286,39 +286,39 @@ namespace gate
         declared.emit_style_id = true;
         declared.use_transform_id_attr = true;
 
-        const InterStageSemanticMask declared_mask =
-            GetInterStageSemanticMask(InterStageSemantic::DataIndexID)
-          | GetInterStageSemanticMask(InterStageSemantic::WorldPosition)
-          | GetInterStageSemanticMask(InterStageSemantic::WorldNormal)
-          | GetInterStageSemanticMask(InterStageSemantic::UV0)
-          | GetInterStageSemanticMask(InterStageSemantic::Color)
-          | GetInterStageSemanticMask(InterStageSemantic::FragDirection)
-          | GetInterStageSemanticMask(InterStageSemantic::Luminance)
-          | GetInterStageSemanticMask(InterStageSemantic::StyleID);
-        if (BuildMaterialInterStageSemanticMaskFromVarying(declared)
+        const mtl::InterStageSemanticMask declared_mask =
+            mtl::GetInterStageSemanticMask(mtl::InterStageSemantic::DataIndexID)
+          | mtl::GetInterStageSemanticMask(mtl::InterStageSemantic::WorldPosition)
+          | mtl::GetInterStageSemanticMask(mtl::InterStageSemantic::WorldNormal)
+          | mtl::GetInterStageSemanticMask(mtl::InterStageSemantic::UV0)
+          | mtl::GetInterStageSemanticMask(mtl::InterStageSemantic::Color)
+          | mtl::GetInterStageSemanticMask(mtl::InterStageSemantic::FragDirection)
+          | mtl::GetInterStageSemanticMask(mtl::InterStageSemantic::Luminance)
+          | mtl::GetInterStageSemanticMask(mtl::InterStageSemantic::StyleID);
+        if (mtl::BuildMaterialInterStageSemanticMaskFromVarying(declared)
                 != declared_mask
-         || GetMaterialInterStageSemanticMask(declared) != declared_mask)
+         || mtl::GetMaterialInterStageSemanticMask(declared) != declared_mask)
         {
             result.diagnostics.emplace_back(
                 "varying → 掩码 与登记表不一致（正反两向不同源）");
         }
 
-        ResolvedMaterial definition{};
+        mtl::ResolvedMaterial definition{};
         definition.vertex_varying = declared;
 
         // ── ③ 掩码裁剪：要什么留什么，多字段语义由定义自己挑字段 ──
-        MaterialCoverageContract masked_coverage{};
-        masked_coverage.mode = MaterialCoverageMode::AlphaTest;
+        mtl::MaterialCoverageContract masked_coverage{};
+        masked_coverage.mode = mtl::MaterialCoverageMode::AlphaTest;
         masked_coverage.requires_alpha_evaluation = true;
         masked_coverage.required_semantics =
-            GetInterStageSemanticMask(InterStageSemantic::WorldNormal)
-          | GetInterStageSemanticMask(InterStageSemantic::StyleID)
-          | GetInterStageSemanticMask(InterStageSemantic::DataIndexID)
-          | GetInterStageSemanticMask(InterStageSemantic::Color);
+            mtl::GetInterStageSemanticMask(mtl::InterStageSemantic::WorldNormal)
+          | mtl::GetInterStageSemanticMask(mtl::InterStageSemantic::StyleID)
+          | mtl::GetInterStageSemanticMask(mtl::InterStageSemantic::DataIndexID)
+          | mtl::GetInterStageSemanticMask(mtl::InterStageSemantic::Color);
 
-        const MaterialVertexVaryingConfig shadow =
-            ResolveMaterialVertexVaryingConfig(
-                definition, ShaderProgramPurpose::ShadowDepth,
+        const mtl::MaterialVertexVaryingConfig shadow =
+            mtl::ResolveMaterialVertexVaryingConfig(
+                definition, mtl::ShaderProgramPurpose::ShadowDepth,
                 masked_coverage);
         if (!shadow.emit_world_normal)
             result.diagnostics.emplace_back(
@@ -340,7 +340,7 @@ namespace gate
         if (!shadow.use_transform_id_attr)
             result.diagnostics.emplace_back(
                 "顶点属性选择 use_transform_id_attr 被跨阶段裁剪误伤");
-        if (BuildMaterialInterStageSemanticMaskFromVarying(shadow)
+        if (mtl::BuildMaterialInterStageSemanticMaskFromVarying(shadow)
                 != masked_coverage.required_semantics)
         {
             result.diagnostics.emplace_back(
@@ -348,12 +348,12 @@ namespace gate
         }
 
         // ── ④ 不评估 alpha ⇒ 一条跨阶段语义都不留（顶点属性选择仍保留）──
-        MaterialCoverageContract opaque_coverage{};
-        const MaterialVertexVaryingConfig depth_only =
-            ResolveMaterialVertexVaryingConfig(
-                definition, ShaderProgramPurpose::DepthOnly,
+        mtl::MaterialCoverageContract opaque_coverage{};
+        const mtl::MaterialVertexVaryingConfig depth_only =
+            mtl::ResolveMaterialVertexVaryingConfig(
+                definition, mtl::ShaderProgramPurpose::DepthOnly,
                 opaque_coverage);
-        if (BuildMaterialInterStageSemanticMaskFromVarying(depth_only) != 0)
+        if (mtl::BuildMaterialInterStageSemanticMaskFromVarying(depth_only) != 0)
             result.diagnostics.emplace_back(
                 "不评估 alpha 的 depth program 仍带着跨阶段语义");
         if (!depth_only.use_transform_id_attr)
@@ -361,11 +361,11 @@ namespace gate
                 "不评估 alpha 的 depth program 丢了顶点属性选择");
 
         // ── ⑤ 前向 purpose 不受裁剪影响（原样带出定义声明）──
-        const MaterialVertexVaryingConfig forward =
-            ResolveMaterialVertexVaryingConfig(
-                definition, ShaderProgramPurpose::ForwardColor,
+        const mtl::MaterialVertexVaryingConfig forward =
+            mtl::ResolveMaterialVertexVaryingConfig(
+                definition, mtl::ShaderProgramPurpose::ForwardColor,
                 opaque_coverage);
-        if (BuildMaterialInterStageSemanticMaskFromVarying(forward)
+        if (mtl::BuildMaterialInterStageSemanticMaskFromVarying(forward)
                 != declared_mask)
         {
             result.diagnostics.emplace_back(
@@ -387,11 +387,11 @@ namespace gate
         GateResult result;
         result.name = "L0.charquad-workgroup-contract";
 
-        MaterialRecipe recipe{};
-        recipe.domain = MaterialDomain::Text2D;
+        mtl::MaterialRecipe recipe{};
+        recipe.domain = mtl::MaterialDomain::Text2D;
 
-        ResolvedMaterial definition{};
-        if (!ResolveMaterialFromRecipe(recipe, definition))
+        mtl::ResolvedMaterial definition{};
+        if (!mtl::ResolveMaterialFromRecipe(recipe, definition))
         {
             result.diagnostics.emplace_back("missing domain definition: Text2D");
             result.passed = false;
@@ -399,31 +399,31 @@ namespace gate
         }
 
         const auto build = [&recipe](const contract::PhysicalDeviceProfileLite *profile,
-                              const ResolvedMaterial &def,
+                              const mtl::ResolvedMaterial &def,
                               const char *mesh_source_override,
                               FixedFragmentSource *out_fixed = nullptr,
                               MaterialProgramBuildCapture *out_capture = nullptr)
-            -> std::unique_ptr<ShaderBuildContext>
+            -> std::unique_ptr<mtl::ShaderBuildContext>
         {
-            MaterialBuildRequest request{};
+            mtl::MaterialBuildRequest request{};
             request.recipe = recipe;
-            request.shader_program_purpose = ShaderProgramPurpose::ForwardColor;
+            request.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
             // 只到 GLSL 文本为止：本用例断言的是发射文本里的 local_size_x，
             // 不需要（也不该依赖）SPV 编译。
             request.defer_finalize = true;
 
-            PassProfileValidationDiagnostic template_diagnostic{};
-            const ScenePassProfile scene_profile =
-                MakeForwardUnlitProfile();
-            if (!ResolveScenePassProfileRequest(
-                    PassProfileID::ForwardUnlit,
+            mtl::PassProfileValidationDiagnostic template_diagnostic{};
+            const mtl::ScenePassProfile scene_profile =
+                mtl::MakeForwardUnlitProfile();
+            if (!mtl::ResolveScenePassProfileRequest(
+                    mtl::PassProfileID::ForwardUnlit,
                     hgl::graph::ShaderStage::Fragment,
                     scene_profile, request.render_template_request,
                     template_diagnostic)
-             || !AppendMaterialPassProfileRoots(
+             || !mtl::AppendMaterialPassProfileRoots(
                     def, request.render_template_request))
             {
-                return std::unique_ptr<ShaderBuildContext>();
+                return std::unique_ptr<mtl::ShaderBuildContext>();
             }
 
             // 本用例断言的是**网格阶段**发射文本里的 local_size_x 与设备上限
@@ -432,7 +432,7 @@ namespace gate
             FixedFragmentSource fixed;
             if (!ResolveFixedFragmentSource(def, request, fixed))
             {
-                return std::unique_ptr<ShaderBuildContext>();
+                return std::unique_ptr<mtl::ShaderBuildContext>();
             }
 
             // 非空即绕过固定源目录，直接把给定文本当网格阶段源——⑤⑥⑦ 用它注入
@@ -447,7 +447,7 @@ namespace gate
                 *out_fixed = fixed;
 
             // 不编译 SPV：本用例只读网格阶段 GLSL 文本。
-            return std::unique_ptr<ShaderBuildContext>(
+            return std::unique_ptr<mtl::ShaderBuildContext>(
                 AssembleMaterialProgram(profile, request, def, out_capture,
                                         fixed_stage));
         };
@@ -461,8 +461,8 @@ namespace gate
         }
         else
         {
-            const ShaderCreateInfo *mesh =
-                plain->GetStageShader(ShaderStage::Mesh);
+            const mtl::ShaderCreateInfo *mesh =
+                plain->GetStageShader(graph::ShaderStage::Mesh);
             if (!mesh)
             {
                 result.diagnostics.emplace_back(
@@ -481,7 +481,7 @@ namespace gate
                         "local_size_x = "
                         + std::to_string(
                             static_cast<unsigned>(
-                                TEXT_CHARQUAD_MAX_INVOCATIONS))
+                                mtl::TEXT_CHARQUAD_MAX_INVOCATIONS))
                         + ")") == std::string::npos)
                 {
                     result.diagnostics.emplace_back(
@@ -492,9 +492,9 @@ namespace gate
         }
 
         // ── ② 材质声明更小的线程数 ⇒ 必须构建失败，不得静默钳制 ──
-        ResolvedMaterial lowered = definition;
+        mtl::ResolvedMaterial lowered = definition;
         lowered.mesh_shader_max_invocations =
-            TEXT_CHARQUAD_MAX_INVOCATIONS / 2u;
+            mtl::TEXT_CHARQUAD_MAX_INVOCATIONS / 2u;
         if (build(nullptr, lowered, nullptr))
         {
             result.diagnostics.emplace_back(
@@ -506,7 +506,7 @@ namespace gate
         contract::PhysicalDeviceProfileLite narrow{};
         narrow.api_version = contract::MakeVkVersion(1, 4);
         narrow.limits.max_mesh_work_group_size_x =
-            TEXT_CHARQUAD_MAX_INVOCATIONS / 2u;
+            mtl::TEXT_CHARQUAD_MAX_INVOCATIONS / 2u;
         if (build(&narrow, definition, nullptr))
         {
             result.diagnostics.emplace_back(
@@ -518,7 +518,7 @@ namespace gate
         contract::PhysicalDeviceProfileLite wide{};
         wide.api_version = contract::MakeVkVersion(1, 4);
         wide.limits.max_mesh_work_group_size_x =
-            TEXT_CHARQUAD_MAX_INVOCATIONS * 2u;
+            mtl::TEXT_CHARQUAD_MAX_INVOCATIONS * 2u;
         wide.limits.max_mesh_output_vertices = 1024u;
         wide.limits.max_mesh_output_primitives = 512u;
         const auto wide_ctx = build(&wide, definition, nullptr);
@@ -529,13 +529,13 @@ namespace gate
         }
         else
         {
-            const ShaderCreateInfo *mesh =
-                wide_ctx->GetStageShader(ShaderStage::Mesh);
+            const mtl::ShaderCreateInfo *mesh =
+                wide_ctx->GetStageShader(graph::ShaderStage::Mesh);
             if (!mesh
              || mesh->GetFinalGLSL().find(
                     "local_size_x = "
                     + std::to_string(static_cast<unsigned>(
-                        TEXT_CHARQUAD_MAX_INVOCATIONS))
+                        mtl::TEXT_CHARQUAD_MAX_INVOCATIONS))
                     + ")") == std::string::npos)
             {
                 result.diagnostics.emplace_back(
@@ -549,10 +549,10 @@ namespace gate
         // 不哈希这三行，所以手改文件里的数字不会让键失配——文件照样被找到、照样编译。
         // 以下三条把「数据被改动」变成硬失败；否则缺陷会以「每组处理不足 / 输出容量
         // 不够」的形式静默漏画，正是本用例登记的那类历史问题，只是从代码搬到了数据。
-        const ShaderCreateInfo *plain_mesh =
-            plain ? plain->GetStageShader(ShaderStage::Mesh) : nullptr;
-        const MeshModeCapacity charquad_capacity = ResolveMeshModeTopology(
-            MeshShaderMode::CharQuad, TEXT_CHARQUAD_MAX_INVOCATIONS);
+        const mtl::ShaderCreateInfo *plain_mesh =
+            plain ? plain->GetStageShader(graph::ShaderStage::Mesh) : nullptr;
+        const mtl::MeshModeCapacity charquad_capacity = mtl::ResolveMeshModeTopology(
+            mtl::MeshShaderMode::CharQuad, mtl::TEXT_CHARQUAD_MAX_INVOCATIONS);
 
         if (!plain_mesh)
         {
@@ -575,9 +575,9 @@ namespace gate
                 {
                     "local_size_x",
                     "local_size_x = "
-                        + std::to_string(TEXT_CHARQUAD_MAX_INVOCATIONS),
+                        + std::to_string(mtl::TEXT_CHARQUAD_MAX_INVOCATIONS),
                     "local_size_x = "
-                        + std::to_string(TEXT_CHARQUAD_MAX_INVOCATIONS / 2u)
+                        + std::to_string(mtl::TEXT_CHARQUAD_MAX_INVOCATIONS / 2u)
                 },
                 {
                     "max_vertices",
@@ -633,7 +633,7 @@ namespace gate
             // 生成文件；必须先把 options 补进片段的 options 根，再走生产的双根编译。
             FixedFragmentSource toggle_fixed;
             MaterialProgramBuildCapture toggle_capture{};
-            std::unique_ptr<ShaderBuildContext> toggle_ctx =
+            std::unique_ptr<mtl::ShaderBuildContext> toggle_ctx =
                 build(nullptr, definition, nullptr, &toggle_fixed, &toggle_capture);
 
             hgl::AnsiString compile_log;
@@ -657,8 +657,8 @@ namespace gate
             }
             else
             {
-                const ShaderCreateInfo *compiled =
-                    toggle_ctx->GetStageShader(ShaderStage::Mesh);
+                const mtl::ShaderCreateInfo *compiled =
+                    toggle_ctx->GetStageShader(graph::ShaderStage::Mesh);
                 if (compiled && compiled->HasSPVData())
                 {
                     spv_words = compiled->GetSPVData();
@@ -676,7 +676,7 @@ namespace gate
             {
                 hgl::ValueArray<uint8_t> storage;
                 ShaderFlatView view{};
-                if (!ReflectSPVData(
+                if (!graph::ReflectSPVData(
                         spv_words, spv_size,
                         static_cast<uint32_t>(VK_SHADER_STAGE_MESH_BIT_EXT),
                         "main", storage, view))
@@ -697,7 +697,7 @@ namespace gate
                     // 才会漏过本门。
                     const ReflectedMode modes[3] =
                     {
-                        { "LocalSize", TEXT_CHARQUAD_MAX_INVOCATIONS },
+                        { "LocalSize", mtl::TEXT_CHARQUAD_MAX_INVOCATIONS },
                         { "OutputVertices", charquad_capacity.max_vertices },
                         { "OutputPrimitivesEXT", charquad_capacity.max_primitives },
                     };
@@ -755,11 +755,11 @@ namespace gate
         GateResult result;
         result.name = "L0.draw-triangle-vertex-color-2d";
 
-        MaterialRecipe recipe{};
-        recipe.domain = MaterialDomain::VertexColor;
+        mtl::MaterialRecipe recipe{};
+        recipe.domain = mtl::MaterialDomain::VertexColor;
 
-        ResolvedMaterial definition{};
-        if (!ResolveMaterialFromRecipe(recipe, definition))
+        mtl::ResolvedMaterial definition{};
+        if (!mtl::ResolveMaterialFromRecipe(recipe, definition))
         {
             result.diagnostics.emplace_back("missing definition: VertexColor");
             result.passed = false;
@@ -767,9 +767,9 @@ namespace gate
         }
 
         // DrawTriangle 的几何：像素坐标是 int16x2（`VF_V2I16`），不是 float。
-        GeometryVertexFormat geometry;
-        if (!geometry.Add(VertexSemantic::Position, VF_V2I16, 0, 0)
-         || !geometry.Add(VertexSemantic::Color, VF_V4F, 0, 0))
+        scene::GeometryVertexFormat geometry;
+        if (!geometry.Add(graph::VertexSemantic::Position, VF_V2I16, 0, 0)
+         || !geometry.Add(graph::VertexSemantic::Color, VF_V4F, 0, 0))
         {
             result.diagnostics.emplace_back("cannot build DrawTriangle geometry");
             result.passed = false;
@@ -782,50 +782,50 @@ namespace gate
         hgl::AnsiString mesh_options_text;
 
         const auto build = [&geometry, &mesh_options_text, &recipe](
-                               const ResolvedMaterial &def,
-                               const VertexShaderNodeConfig &node_cfg,
-                               const GeometryVertexFormat *gvf)
-            -> std::unique_ptr<ShaderBuildContext>
+                               const mtl::ResolvedMaterial &def,
+                               const mtl::VertexShaderNodeConfig &node_cfg,
+                               const scene::GeometryVertexFormat *gvf)
+            -> std::unique_ptr<mtl::ShaderBuildContext>
         {
             mesh_options_text.Clear();
 
-            MaterialBuildRequest request{};
+            mtl::MaterialBuildRequest request{};
             request.recipe = recipe;
             request.recipe.vertex_node_config = node_cfg;
             request.recipe.render_state_overrides.has_alpha_test = false;
-            request.shader_program_purpose = ShaderProgramPurpose::ForwardColor;
+            request.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
             request.geometry_vertex_format = gvf;
             // 只到 GLSL 文本为止：本用例断言的是发射文本，不需要 SPV。
             request.defer_finalize = true;
 
-            PassProfileValidationDiagnostic template_diagnostic{};
-            const ScenePassProfile scene_profile =
-                MakeForwardUnlitProfile();
-            if (!ResolveScenePassProfileRequest(
-                    PassProfileID::ForwardUnlit,
+            mtl::PassProfileValidationDiagnostic template_diagnostic{};
+            const mtl::ScenePassProfile scene_profile =
+                mtl::MakeForwardUnlitProfile();
+            if (!mtl::ResolveScenePassProfileRequest(
+                    mtl::PassProfileID::ForwardUnlit,
                     hgl::graph::ShaderStage::Fragment,
                     scene_profile, request.render_template_request,
                     template_diagnostic)
-             || !AppendMaterialPassProfileRoots(
+             || !mtl::AppendMaterialPassProfileRoots(
                     def, request.render_template_request))
-                return std::unique_ptr<ShaderBuildContext>();
+                return std::unique_ptr<mtl::ShaderBuildContext>();
 
             FixedFragmentSource fixed;
             if (!ResolveFixedFragmentSource(def, request, fixed))
-                return std::unique_ptr<ShaderBuildContext>();
+                return std::unique_ptr<mtl::ShaderBuildContext>();
             FixedStageInputs fixed_stage;
             fixed_stage.fragment_source = fixed.source.c_str();
             fixed_stage.fragment_interface_hash = fixed.interface_hash;
             fixed_stage.fragment_options_digest = fixed.options_digest;
 
             MaterialProgramBuildCapture capture{};
-            std::unique_ptr<ShaderBuildContext> ctx(
+            std::unique_ptr<mtl::ShaderBuildContext> ctx(
                 AssembleMaterialProgram(nullptr, request, def, &capture, fixed_stage));
             mesh_options_text = capture.mesh_options;
             return ctx;
         };
 
-        const VertexShaderNodeConfig node_2d = Make2DNodeConfigOrtho(false);
+        const mtl::VertexShaderNodeConfig node_2d = mtl::Make2DNodeConfigOrtho(false);
 
         // ── ① recipe 的 2D 节点配置 + 2 分量位置 ⇒ 必须构建成功 ──
         // 回写若失效，ABI 会读 definition 的 Passthrough3D（3 分量）与 s1 的
@@ -838,7 +838,7 @@ namespace gate
         }
         else
         {
-            const ShaderCreateInfo *mesh = ctx->GetStageShader(ShaderStage::Mesh);
+            const mtl::ShaderCreateInfo *mesh = ctx->GetStageShader(graph::ShaderStage::Mesh);
             if (!mesh)
             {
                 result.diagnostics.emplace_back(
@@ -935,15 +935,15 @@ namespace gate
         }
 
         // ── ⑤ AutoInstance 形状：VF_V2F + Make2DNodeConfigNDC(true) ──
-        GeometryVertexFormat autoinstance_geometry;
-        if (!autoinstance_geometry.Add(VertexSemantic::Position, VF_V2F, 0, 0)
-         || !autoinstance_geometry.Add(VertexSemantic::Color, VF_V4F, 0, 0))
+        scene::GeometryVertexFormat autoinstance_geometry;
+        if (!autoinstance_geometry.Add(graph::VertexSemantic::Position, VF_V2F, 0, 0)
+         || !autoinstance_geometry.Add(graph::VertexSemantic::Color, VF_V4F, 0, 0))
         {
             result.diagnostics.emplace_back("cannot build AutoInstance geometry");
         }
         else
         {
-            const VertexShaderNodeConfig autoinstance_node = Make2DNodeConfigNDC(true);
+            const mtl::VertexShaderNodeConfig autoinstance_node = mtl::Make2DNodeConfigNDC(true);
             const auto autoinstance_ctx = build(definition, autoinstance_node, &autoinstance_geometry);
             if (!autoinstance_ctx)
             {
@@ -951,7 +951,7 @@ namespace gate
             }
             else
             {
-                const ShaderCreateInfo *mesh = autoinstance_ctx->GetStageShader(ShaderStage::Mesh);
+                const mtl::ShaderCreateInfo *mesh = autoinstance_ctx->GetStageShader(graph::ShaderStage::Mesh);
                 if (!mesh)
                     result.diagnostics.emplace_back("AutoInstance 没有网格阶段");
                 else
@@ -980,9 +980,9 @@ namespace gate
 
         // ── ⑦ 3 分量几何 + 2D 节点配置 ⇒ 同样必须失败 ──
         // 反方向：证明对账不是「只认 recipe」的单向放行。
-        GeometryVertexFormat geometry_3d;
-        if (!geometry_3d.Add(VertexSemantic::Position, VF_V3F, 0, 0)
-         || !geometry_3d.Add(VertexSemantic::Color, VF_V4F, 0, 0))
+        scene::GeometryVertexFormat geometry_3d;
+        if (!geometry_3d.Add(graph::VertexSemantic::Position, VF_V3F, 0, 0)
+         || !geometry_3d.Add(graph::VertexSemantic::Color, VF_V4F, 0, 0))
         {
             result.diagnostics.emplace_back("cannot build 3D control geometry");
         }
@@ -1002,8 +1002,8 @@ namespace gate
         result.name = "L0.shader-semantic-registry";
 
 
-        ShaderSemanticRegistryValidationResult validation{};
-        if (!ValidateInterStageSemanticRegistry(validation))
+        mtl::ShaderSemanticRegistryValidationResult validation{};
+        if (!mtl::ValidateInterStageSemanticRegistry(validation))
         {
             result.diagnostics.emplace_back(
                 "semantic registry validation failed: error="
@@ -1012,19 +1012,19 @@ namespace gate
                 + " second=" + std::to_string(validation.second_index));
         }
 
-        if (GetInterStageSemanticInfoCount()
-                != static_cast<hgl::uint32>(InterStageSemantic::RANGE_SIZE))
+        if (mtl::GetInterStageSemanticInfoCount()
+                != static_cast<hgl::uint32>(mtl::InterStageSemantic::RANGE_SIZE))
         {
             result.diagnostics.emplace_back("semantic registry coverage mismatch");
         }
 
-        const InterStageSemanticInfo *data_index =
-            GetInterStageSemanticInfo(InterStageSemantic::DataIndexID);
-        const InterStageSemanticInfo *color =
-            GetInterStageSemanticInfo(InterStageSemantic::Color);
+        const mtl::InterStageSemanticInfo *data_index =
+            mtl::GetInterStageSemanticInfo(mtl::InterStageSemantic::DataIndexID);
+        const mtl::InterStageSemanticInfo *color =
+            mtl::GetInterStageSemanticInfo(mtl::InterStageSemantic::Color);
         if (!data_index
          || data_index->stable_location != 0
-         || data_index->interpolation != InterStageInterpolation::Flat
+         || data_index->interpolation != mtl::InterStageInterpolation::Flat
          || !color
          || color->stable_location != 5)
         {

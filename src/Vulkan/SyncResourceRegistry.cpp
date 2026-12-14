@@ -1,5 +1,5 @@
 #include<hgl/vk/SyncResourceRegistry.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {

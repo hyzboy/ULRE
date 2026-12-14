@@ -1,4 +1,4 @@
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 #include <hgl/mtl/MaterialStageInterface.h>
 
 namespace hgl::mtl

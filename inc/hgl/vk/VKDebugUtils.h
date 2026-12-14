@@ -4,7 +4,7 @@
 #include<hgl/vk/VK.h>
 #include<hgl/color/Color4f.h>
 #include<hgl/vk/VKTexture.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 struct DebugUtilsFunction

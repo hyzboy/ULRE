@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include<hgl/ecs/core/system/System.h>
 #include<hgl/scene/asset/PrimitiveAsset.h>

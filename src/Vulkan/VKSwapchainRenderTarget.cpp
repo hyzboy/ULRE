@@ -17,7 +17,7 @@
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/Macro.h>
 #include<hgl/log/Log.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 
@@ -1046,7 +1046,7 @@ bool SwapchainRenderTarget::NextFrame()
     return true;
 }
 
-void SwapchainRenderTarget::RecordCaptureCamera(const CameraInfo *camera)
+void SwapchainRenderTarget::RecordCaptureCamera(const graph::CameraInfo *camera)
 {
 #if ULRE_ENABLE_DEBUG_BRIDGE
     if(debug_capture_target && acquire_window_open)

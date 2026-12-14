@@ -3,7 +3,7 @@
 #include<hgl/vk/VKDevice.h>
 #include<cstdint>
 #include<hgl/log/Log.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 Pipeline::~Pipeline()

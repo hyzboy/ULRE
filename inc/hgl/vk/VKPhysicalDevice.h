@@ -1,12 +1,12 @@
 ﻿#pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include<hgl/vk/VK.h>
 #include<hgl/type/String.h>
 #include<hgl/mtl/contract/ShaderGenContract.h>
 #include<cstring>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 // Comparison operators for Vulkan structures used in ValueArray
 inline bool operator==(const VkExtensionProperties& lhs, const VkExtensionProperties& rhs) {
@@ -269,4 +269,4 @@ public: // Vulkan API
 };//class VulkanPhyDevice
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

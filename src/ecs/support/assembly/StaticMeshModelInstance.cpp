@@ -17,7 +17,7 @@
 #include <hgl/mtl/ScenePassProfileResolver.h>
 #include <glm/gtc/quaternion.hpp>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 DEFINE_LOGGER_MODULE(StaticMeshModel)
 USE_MODULE_LOGGER(StaticMeshModel)

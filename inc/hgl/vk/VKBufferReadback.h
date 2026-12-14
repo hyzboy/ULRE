@@ -4,7 +4,7 @@
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {
@@ -29,4 +29,4 @@ namespace hgl::vk
     bool ReadbackBuffer(DeviceBuffer *buffer, void *out_data);
 }
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

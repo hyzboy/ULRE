@@ -1,7 +1,7 @@
 // 阶段 5 拆分自 ShaderResourceSchemaRegressionGate.cpp：组 pipeline 的 case 实现。
 #include "GateTestSupport.h"
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 namespace gate
 {
@@ -10,8 +10,8 @@ namespace gate
         GateResult result;
         result.name = "T.unified-material-baseline";
 
-        ResolvedMaterial pure_color{};
-        if (!BuildResolvedMaterialForDomain(MaterialDomain::UnlitSolid, pure_color))
+        mtl::ResolvedMaterial pure_color{};
+        if (!BuildResolvedMaterialForDomain(mtl::MaterialDomain::UnlitSolid, pure_color))
         {
             result.diagnostics.emplace_back("canonical UnlitSolid must exist");
         }
@@ -28,27 +28,27 @@ namespace gate
         GateResult result;
         result.name = "V1.material-output-contract";
 
-        ResolvedMaterial lit{};
-        if (!BuildResolvedMaterialForDomain(MaterialDomain::StandardOpaque, lit))
+        mtl::ResolvedMaterial lit{};
+        if (!BuildResolvedMaterialForDomain(mtl::MaterialDomain::StandardOpaque, lit))
             {
                 result.diagnostics.emplace_back(
                     "domain definition unavailable for output contract");
             }
             else
             {
-                const GeometryVertexFormat geometry{
-                    {VertexSemantic::Position, VF_V3F},
-                    {VertexSemantic::TexCoord, VF_V2F},
-                    {VertexSemantic::Normal, VF_V3F}
+                const scene::GeometryVertexFormat geometry{
+                    {graph::VertexSemantic::Position, VF_V3F},
+                    {graph::VertexSemantic::TexCoord, VF_V2F},
+                    {graph::VertexSemantic::Normal, VF_V3F}
                 };
                 const auto build = [&](
-                    const ShaderProgramPurpose purpose,
+                    const mtl::ShaderProgramPurpose purpose,
                     const bool alpha_test,
                     const bool dither,
                     std::string *out_options = nullptr)
                 {
-                    ResolvedMaterial selected = lit;
-                    MaterialBuildRequest request{};
+                    mtl::ResolvedMaterial selected = lit;
+                    mtl::MaterialBuildRequest request{};
                     request.recipe.domain = selected.domain;
                     request.recipe.render_state_overrides.has_alpha_test = true;
                     request.recipe.render_state_overrides.alpha_test = alpha_test;
@@ -59,31 +59,31 @@ namespace gate
                     request.defer_finalize = true;
                     request.shader_program_purpose = purpose;
                     const bool depth_purpose =
-                        purpose == ShaderProgramPurpose::DepthOnly
-                     || purpose == ShaderProgramPurpose::ShadowDepth;
+                        purpose == mtl::ShaderProgramPurpose::DepthOnly
+                     || purpose == mtl::ShaderProgramPurpose::ShadowDepth;
                     const bool masked =
                         alpha_test || dither;
-                    const PassProfileID profile_id = depth_purpose
-                        ? (masked ? PassProfileID::ShadowCasterMasked
-                                  : PassProfileID::ShadowCasterOpaque)
-                        : PassProfileID::ForwardLitShadowedAO;
-                    const ScenePassProfile profile = depth_purpose
-                        ? MakeShadowCasterProfile()
-                        : MakeIdentityForwardLitProfile();
-                    PassProfileValidationDiagnostic template_diagnostic{};
-                    if (!ResolveScenePassProfileRequest(
+                    const mtl::PassProfileID profile_id = depth_purpose
+                        ? (masked ? mtl::PassProfileID::ShadowCasterMasked
+                                  : mtl::PassProfileID::ShadowCasterOpaque)
+                        : mtl::PassProfileID::ForwardLitShadowedAO;
+                    const mtl::ScenePassProfile profile = depth_purpose
+                        ? mtl::MakeShadowCasterProfile()
+                        : mtl::MakeIdentityForwardLitProfile();
+                    mtl::PassProfileValidationDiagnostic template_diagnostic{};
+                    if (!mtl::ResolveScenePassProfileRequest(
                             profile_id, hgl::graph::ShaderStage::Fragment,
                             profile, request.render_template_request,
                             template_diagnostic))
                     {
-                        result.diagnostics.emplace_back(std::string("ResolveScenePassProfileRequest failed for ") + GetPassProfileName(profile_id) + " err=" + std::to_string(int(template_diagnostic.error)));
-                        return std::unique_ptr<ShaderBuildContext>();
+                        result.diagnostics.emplace_back(std::string("ResolveScenePassProfileRequest failed for ") + mtl::GetPassProfileName(profile_id) + " err=" + std::to_string(int(template_diagnostic.error)));
+                        return std::unique_ptr<mtl::ShaderBuildContext>();
                     }
-                    if (!AppendMaterialPassProfileRoots(
+                    if (!mtl::AppendMaterialPassProfileRoots(
                             selected, request.render_template_request))
                     {
                         result.diagnostics.emplace_back("AppendMaterialPassProfileRoots failed");
-                        return std::unique_ptr<ShaderBuildContext>();
+                        return std::unique_ptr<mtl::ShaderBuildContext>();
                     }
                     // 本用例断言的是输出契约 / program link 形状，片段文本不参与。
                     // 片段源照样按领域固定源填进请求——不填会被
@@ -93,8 +93,8 @@ namespace gate
                     {
                         result.diagnostics.emplace_back(
                             std::string("ResolveFixedFragmentSource failed for ")
-                            + GetPassProfileName(profile_id));
-                        return std::unique_ptr<ShaderBuildContext>();
+                            + mtl::GetPassProfileName(profile_id));
+                        return std::unique_ptr<mtl::ShaderBuildContext>();
                     }
                     FixedStageInputs fixed_stage;
                     fixed_stage.fragment_source = fixed.source.c_str();
@@ -113,7 +113,7 @@ namespace gate
                         {
                             result.diagnostics.emplace_back(
                                 std::string("options emission failed for ")
-                                + GetPassProfileName(profile_id));
+                                + mtl::GetPassProfileName(profile_id));
                         }
                         else if (options_text.Length() > 0)
                         {
@@ -122,7 +122,7 @@ namespace gate
                                 static_cast<size_t>(options_text.Length()));
                         }
                     }
-                    auto ctx = std::unique_ptr<ShaderBuildContext>(
+                    auto ctx = std::unique_ptr<mtl::ShaderBuildContext>(
                         AssembleMaterialProgram(
                             nullptr, request, selected, nullptr, fixed_stage));
                     if (!ctx)
@@ -132,7 +132,7 @@ namespace gate
                     }
                     else if (!ctx->HasProgramLink())
                     {
-                        result.diagnostics.emplace_back(std::string("HasProgramLink false for ") + GetPassProfileName(profile_id));
+                        result.diagnostics.emplace_back(std::string("HasProgramLink false for ") + mtl::GetPassProfileName(profile_id));
                     }
                     return ctx;
                 };
@@ -140,28 +140,28 @@ namespace gate
                 std::string masked_depth_options;
                 std::string dither_shadow_options;
                 const auto opaque = build(
-                    ShaderProgramPurpose::ForwardColor,
+                    mtl::ShaderProgramPurpose::ForwardColor,
                     false,
                     false);
                 const auto transparent = build(
-                    ShaderProgramPurpose::ForwardColor,
+                    mtl::ShaderProgramPurpose::ForwardColor,
                     false,
                     false);
                 const auto depth = build(
-                    ShaderProgramPurpose::DepthOnly,
+                    mtl::ShaderProgramPurpose::DepthOnly,
                     false,
                     false);
                 const auto shadow = build(
-                    ShaderProgramPurpose::ShadowDepth,
+                    mtl::ShaderProgramPurpose::ShadowDepth,
                     false,
                     false);
                 const auto masked_depth = build(
-                    ShaderProgramPurpose::DepthOnly,
+                    mtl::ShaderProgramPurpose::DepthOnly,
                     true,
                     false,
                     &masked_depth_options);
                 const auto dither_shadow = build(
-                    ShaderProgramPurpose::ShadowDepth,
+                    mtl::ShaderProgramPurpose::ShadowDepth,
                     false,
                     true,
                     &dither_shadow_options);
@@ -190,18 +190,18 @@ namespace gate
                     // 安全取 stage GLSL：depth/shadow 变体本无 Fragment stage，
                     // GetStageShader 可能返回悬挂指针——先 has_fragment() 守卫 + 空指针检查，
                     // 并用值拷贝避免悬挂引用。
-                    const auto safe_fs = [](const ShaderBuildContext *ctx) -> std::string
+                    const auto safe_fs = [](const mtl::ShaderBuildContext *ctx) -> std::string
                     {
                         if (!ctx || !ctx->has_fragment())
                             return {};
-                        const auto *stage = ctx->GetStageShader(ShaderStage::Fragment);
+                        const auto *stage = ctx->GetStageShader(graph::ShaderStage::Fragment);
                         return stage ? stage->GetFinalGLSL() : std::string{};
                     };
-                    const auto safe_ms = [](const ShaderBuildContext *ctx) -> std::string
+                    const auto safe_ms = [](const mtl::ShaderBuildContext *ctx) -> std::string
                     {
                         if (!ctx || !ctx->has_mesh())
                             return {};
-                        const auto *stage = ctx->GetStageShader(ShaderStage::Mesh);
+                        const auto *stage = ctx->GetStageShader(graph::ShaderStage::Mesh);
                         return stage ? stage->GetFinalGLSL() : std::string{};
                     };
 
@@ -214,7 +214,7 @@ namespace gate
                     // 结构化断言：opaque 必有 Fragment（强检查）；
                     // depth/masked/dither 变体仅当 has_fragment() 时检查内容，
                     // 否则跳过对应子项（避免解引用悬挂指针 + 假阳性）。
-                    const auto has = [](const ShaderBuildContext *ctx, ShaderStage s)
+                    const auto has = [](const mtl::ShaderBuildContext *ctx, graph::ShaderStage s)
                     { return ctx && (ctx->GetShaderStage() & uint32_t(s)); };
                     const auto lacks = [](std::string_view src, const char *needle)
                     { return src.find(needle) == std::string::npos; };
@@ -228,7 +228,7 @@ namespace gate
                      || contains(opaque_fs, "ULRE_OUTPUT_CONTRACT"))
                         mismatch = true;
                     // depth：DepthOnly，期望无 Fragment 输出相关符号（若有 Fragment 才查）
-                    if (has(depth.get(), ShaderStage::Fragment))
+                    if (has(depth.get(), graph::ShaderStage::Fragment))
                     {
                         if (contains(depth_fs, "outColor")
                          || contains(depth_fs, "WriteMaterialOutput(")
@@ -237,12 +237,12 @@ namespace gate
                             mismatch = true;
                     }
                     // depth：DepthOnly 的 mesh 源不应含 fragDataIndexID（depth 无需 data index）
-                    if (has(depth.get(), ShaderStage::Mesh)
+                    if (has(depth.get(), graph::ShaderStage::Mesh)
                      && contains(depth_ms, "fragDataIndexID"))
                         mismatch = true;
                     // masked_depth：alpha test，固定主着色器必须真的走覆盖判定
                     // 通路（EvalAlpha + HGLApplyAlpha），且不得引入光照合成。
-                    if (has(masked_depth.get(), ShaderStage::Fragment)
+                    if (has(masked_depth.get(), graph::ShaderStage::Fragment)
                      && (lacks(masked_depth_fs, "EvalAlpha(")
                       || lacks(masked_depth_fs, "HGLApplyAlpha(")
                       || contains(masked_depth_fs, "EvalLighting(")))
@@ -256,12 +256,12 @@ namespace gate
                             == std::string::npos)
                         mismatch = true;
                     // masked_depth：mesh 源不应含 fragWorldPos（depth 无需世界坐标输出）
-                    if (has(masked_depth.get(), ShaderStage::Mesh)
+                    if (has(masked_depth.get(), graph::ShaderStage::Mesh)
                      && contains(masked_depth_ms, "fragWorldPos"))
                         mismatch = true;
                     // dither_shadow：dither 与 alpha test 共用同一份 masked 主着色器，
                     // 区别只在 options —— 必须是 HGL_ALPHA_DITHER（而非 ALPHA_TEST）。
-                    if (has(dither_shadow.get(), ShaderStage::Fragment)
+                    if (has(dither_shadow.get(), graph::ShaderStage::Fragment)
                      && (lacks(dither_shadow_fs, "HGLApplyAlpha(")
                       || contains(dither_shadow_fs, "EvalLighting(")))
                         mismatch = true;
@@ -278,7 +278,7 @@ namespace gate
                     }
 
                     const auto has_material_resource =
-                        [](const ShaderBuildContext &spec)
+                        [](const mtl::ShaderBuildContext &spec)
                     {
                         // 运行时数据行需求由编译期直判信号承载（2026-10-11 S1）。
                         return spec.RequiresRecipeRuntimeRows();
@@ -316,52 +316,52 @@ namespace gate
         GateResult result;
         result.name = "V2.primitive-variant-purpose";
 
-        MaterialRecipe surface_recipe{};
+        mtl::MaterialRecipe surface_recipe{};
         surface_recipe.recipe_name = "Surface";
-        MaterialRecipe depth_recipe{};
+        mtl::MaterialRecipe depth_recipe{};
         depth_recipe.recipe_name = "Depth";
-        MaterialRecipe shadow_recipe{};
+        mtl::MaterialRecipe shadow_recipe{};
         shadow_recipe.recipe_name = "Shadow";
         // `PrimitiveVariant` 在 `material_recipe` 之后插入了代际身份 `recipe_handle`；
         // 这里用空初始化（句柄无效）表示配方是调用方自持的内联对象，与裸指针契约一致。
-        const PrimitiveVariant variants[] =
+        const scene::PrimitiveVariant variants[] =
         {
             {
                 &surface_recipe,
                 {},
-                PrimitiveVariantPurpose::Surface,
+                scene::PrimitiveVariantPurpose::Surface,
                 0
             },
             {
                 &depth_recipe,
                 {},
-                PrimitiveVariantPurpose::DepthOnly,
+                scene::PrimitiveVariantPurpose::DepthOnly,
                 0
             },
             {
                 &shadow_recipe,
                 {},
-                PrimitiveVariantPurpose::ShadowCaster,
+                scene::PrimitiveVariantPurpose::ShadowCaster,
                 0
             }
         };
-        const PrimitiveAsset asset(
+        const scene::PrimitiveAsset asset(
             nullptr,
             variants,
             static_cast<uint32_t>(std::size(variants)));
 
-        const PrimitiveVariant *surface =
+        const scene::PrimitiveVariant *surface =
             asset.FindVariantByPurpose(
-                PrimitiveVariantPurpose::Surface, 2);
-        const PrimitiveVariant *depth =
+                scene::PrimitiveVariantPurpose::Surface, 2);
+        const scene::PrimitiveVariant *depth =
             asset.FindVariantByPurpose(
-                PrimitiveVariantPurpose::DepthOnly, 0);
-        const PrimitiveVariant *shadow =
+                scene::PrimitiveVariantPurpose::DepthOnly, 0);
+        const scene::PrimitiveVariant *shadow =
             asset.FindVariantByPurpose(
-                PrimitiveVariantPurpose::ShadowCaster, 0);
-        const PrimitiveVariant *fallback =
+                scene::PrimitiveVariantPurpose::ShadowCaster, 0);
+        const scene::PrimitiveVariant *fallback =
             asset.FindVariantByPurpose(
-                PrimitiveVariantPurpose::Picking, 2);
+                scene::PrimitiveVariantPurpose::Picking, 2);
         if (!surface
          || surface->material_recipe != &surface_recipe
          || !depth
@@ -386,25 +386,25 @@ namespace gate
 
         struct ExpectedSource
         {
-            MaterialDomain domain;
+            mtl::MaterialDomain domain;
             const char *source_module;
         };
         static const ExpectedSource expected_sources[] =
         {
-            {MaterialDomain::VertexPalette, "material_source_vertex_color"},
-            {MaterialDomain::VertexColor, "material_source_vertex_color"},
-            {MaterialDomain::VertexLuminance, "material_source_luminance"},
-            {MaterialDomain::UnlitTexture, "material_source_texture"},
-            {MaterialDomain::DebugNormal, "material_source_debug_normal"},
-            {MaterialDomain::StandardOpaque, "material_source_pbr_surface"},
-            {MaterialDomain::StandardAdvanced, "material_source_pbr_advanced"},
-            {MaterialDomain::UnlitSolid, "material_source_unlit"},
-            {MaterialDomain::Text2D, "material_source_text_gpu"}
+            {mtl::MaterialDomain::VertexPalette, "material_source_vertex_color"},
+            {mtl::MaterialDomain::VertexColor, "material_source_vertex_color"},
+            {mtl::MaterialDomain::VertexLuminance, "material_source_luminance"},
+            {mtl::MaterialDomain::UnlitTexture, "material_source_texture"},
+            {mtl::MaterialDomain::DebugNormal, "material_source_debug_normal"},
+            {mtl::MaterialDomain::StandardOpaque, "material_source_pbr_surface"},
+            {mtl::MaterialDomain::StandardAdvanced, "material_source_pbr_advanced"},
+            {mtl::MaterialDomain::UnlitSolid, "material_source_unlit"},
+            {mtl::MaterialDomain::Text2D, "material_source_text_gpu"}
         };
 
         for (const ExpectedSource &expected : expected_sources)
         {
-            ResolvedMaterial definition{};
+            mtl::ResolvedMaterial definition{};
             if (!BuildResolvedMaterialForDomain(expected.domain, definition)
              || !definition.material_source_module_name
              || std::strcmp(
@@ -413,67 +413,67 @@ namespace gate
             {
                 result.diagnostics.emplace_back(
                     std::string("domain did not use unified skeleton: ")
-                    + GetMaterialDomainName(expected.domain));
+                    + mtl::GetMaterialDomainName(expected.domain));
             }
         }
 
-        ResolvedMaterial lit{};
-        ResolvedMaterial unlit{};
-        if (!BuildResolvedMaterialForDomain(MaterialDomain::StandardOpaque, lit)
-         || !BuildResolvedMaterialForDomain(MaterialDomain::UnlitTexture, unlit))
+        mtl::ResolvedMaterial lit{};
+        mtl::ResolvedMaterial unlit{};
+        if (!BuildResolvedMaterialForDomain(mtl::MaterialDomain::StandardOpaque, lit)
+         || !BuildResolvedMaterialForDomain(mtl::MaterialDomain::UnlitTexture, unlit))
         {
             result.diagnostics.emplace_back(
                 "unified skeleton build definitions unavailable");
         }
         else
         {
-            const GeometryVertexFormat lit_geometry{
-                {VertexSemantic::Position, VF_V3F},
-                {VertexSemantic::TexCoord, VF_V2F},
-                {VertexSemantic::Normal, VF_V3F}
+            const scene::GeometryVertexFormat lit_geometry{
+                {graph::VertexSemantic::Position, VF_V3F},
+                {graph::VertexSemantic::TexCoord, VF_V2F},
+                {graph::VertexSemantic::Normal, VF_V3F}
             };
-            const GeometryVertexFormat unlit_geometry{
-                {VertexSemantic::Position, VF_V2F},
-                {VertexSemantic::TexCoord, VF_V2F}
+            const scene::GeometryVertexFormat unlit_geometry{
+                {graph::VertexSemantic::Position, VF_V2F},
+                {graph::VertexSemantic::TexCoord, VF_V2F}
             };
             const auto build = [](
-                const ResolvedMaterial &definition,
-                const GeometryVertexFormat &geometry,
-                const PassProfileID profile_id,
-                const ScenePassProfile &scene_profile)
+                const mtl::ResolvedMaterial &definition,
+                const scene::GeometryVertexFormat &geometry,
+                const mtl::PassProfileID profile_id,
+                const mtl::ScenePassProfile &scene_profile)
             {
-                MaterialBuildRequest request{};
+                mtl::MaterialBuildRequest request{};
                 request.recipe.domain = definition.domain;
                 request.geometry_vertex_format = &geometry;
                 request.defer_finalize = true;
-                PassProfileValidationDiagnostic template_diagnostic{};
-                if (!ResolveScenePassProfileRequest(
+                mtl::PassProfileValidationDiagnostic template_diagnostic{};
+                if (!mtl::ResolveScenePassProfileRequest(
                         profile_id, hgl::graph::ShaderStage::Fragment,
                         scene_profile, request.render_template_request,
                         template_diagnostic)
-                 || !AppendMaterialPassProfileRoots(
+                 || !mtl::AppendMaterialPassProfileRoots(
                         definition, request.render_template_request))
-                    return std::unique_ptr<ShaderBuildContext>();
+                    return std::unique_ptr<mtl::ShaderBuildContext>();
                 // 本用例断言的是统一骨架的 program link 形状，片段文本不参与。
                 // 片段源照样按领域固定源填进请求——不填会被
                 // MaterialProgramAssembler 直接拒收（片段拼装链已删除）。
                 FixedFragmentSource fixed;
                 if (!ResolveFixedFragmentSource(definition, request, fixed))
-                    return std::unique_ptr<ShaderBuildContext>();
+                    return std::unique_ptr<mtl::ShaderBuildContext>();
                 FixedStageInputs fixed_stage;
                 fixed_stage.fragment_source = fixed.source.c_str();
                 fixed_stage.fragment_interface_hash = fixed.interface_hash;
                 fixed_stage.fragment_options_digest = fixed.options_digest;
-                return std::unique_ptr<ShaderBuildContext>(
+                return std::unique_ptr<mtl::ShaderBuildContext>(
                     AssembleMaterialProgram(
                         nullptr, request, definition, nullptr, fixed_stage));
             };
             const auto lit_build = build(
-                lit, lit_geometry, PassProfileID::ForwardLitShadowedAO,
-                MakeIdentityForwardLitProfile());
+                lit, lit_geometry, mtl::PassProfileID::ForwardLitShadowedAO,
+                mtl::MakeIdentityForwardLitProfile());
             const auto unlit_build = build(
-                unlit, unlit_geometry, PassProfileID::ForwardUnlit,
-                MakeForwardUnlitProfile());
+                unlit, unlit_geometry, mtl::PassProfileID::ForwardUnlit,
+                mtl::MakeForwardUnlitProfile());
             if (!lit_build || !unlit_build)
             {
                 result.diagnostics.emplace_back(
@@ -483,10 +483,10 @@ namespace gate
             {
                 const std::string &lit_fs =
                     lit_build->GetStageShader(
-                        ShaderStage::Fragment)->GetFinalGLSL();
+                        graph::ShaderStage::Fragment)->GetFinalGLSL();
                 const std::string &unlit_fs =
                     unlit_build->GetStageShader(
-                        ShaderStage::Fragment)->GetFinalGLSL();
+                        graph::ShaderStage::Fragment)->GetFinalGLSL();
                 if (lit_fs.find(
                         "#include \"module/provider/lighting_model/lighting_model_pbr.glsl\"")
                         == std::string::npos
@@ -565,8 +565,8 @@ namespace gate
         GateResult result;
         result.name = "V.unified-purecolor-fragment";
 
-        ResolvedMaterial pure_color{};
-        if (!BuildResolvedMaterialForDomain(MaterialDomain::UnlitSolid, pure_color))
+        mtl::ResolvedMaterial pure_color{};
+        if (!BuildResolvedMaterialForDomain(mtl::MaterialDomain::UnlitSolid, pure_color))
         {
             result.diagnostics.emplace_back("unified UnlitSolid definition is unavailable");
             result.passed = false;
@@ -610,9 +610,9 @@ namespace gate
     {
         GateResult result;
         result.name = "Z.material-bda-fixed-bindings";
-        const StageSPVCompilerInput compiler_input{
+        const mtl::StageSPVCompilerInput compiler_input{
             "MaterialPrivateDataMaterial",
-            PrimitiveType::Triangles
+            graph::PrimitiveType::Triangles
         };
 
         const std::string root_bindings =
@@ -639,7 +639,7 @@ namespace gate
         const std::string emissive_frag_source =
             root_bindings + "\n" + emissive_bindings_expanded;
 
-        StageSPVCompileConfig config{};
+        mtl::StageSPVCompileConfig config{};
         config.material_private_data = ::hgl::scene::GlobalSSBOType::EmissiveSurface;
         config.defer_finalize = true;
         config.fixed_mesh_source = "#version 460\nvoid main(){}\n";
@@ -647,7 +647,7 @@ namespace gate
         // mesh 化后顶点路径统一走 Mesh stage（VS 已彻底废弃）
         config.shader_stage_flag_bits = uint32_t(hgl::mtl::ShaderStage::MeshFragment);
 
-        ShaderBuildContext *build_spec = CompileMaterialStages(
+        mtl::ShaderBuildContext *build_spec = mtl::CompileMaterialStages(
             nullptr,
             compiler_input,
             config);
@@ -658,8 +658,8 @@ namespace gate
             return result;
         }
 
-        const ShaderCreateInfo *fragment =
-            build_spec->GetStageShader(ShaderStage::Fragment);
+        const mtl::ShaderCreateInfo *fragment =
+            build_spec->GetStageShader(graph::ShaderStage::Fragment);
         if (!fragment)
         {
             result.diagnostics.emplace_back("material compiler did not produce a fragment stage");
@@ -763,12 +763,12 @@ namespace gate
         // 说明：这里的片元源是**合成**的（真实库里 `standard_opaque_bindings.glsl`
         // 同时声明 MTL_ROW/MTL_TEX，无法用来证明「只有贴图行时不会多发 payload 行」）。
         // 本段要证明的是编译器的**判定语义**，不是库文件内容，故刻意自建最小源。
-        ResolvedMaterial texture_definition{};
+        mtl::ResolvedMaterial texture_definition{};
         texture_definition.domain_name = "MaterialTextureReferenceOnly";
         texture_definition.texture_declarations.push_back(
-            {"base_color", SamplerType::Sampler2D, true});
+            {"base_color", graph::SamplerType::Sampler2D, true});
         texture_definition.texture_declarations.push_back(
-            {"normal", SamplerType::Sampler2DArray, false});
+            {"normal", graph::SamplerType::Sampler2DArray, false});
         texture_definition.vertex_varying.emit_data_index_id = false;
 
         const std::string texture_frag_source =
@@ -777,10 +777,10 @@ namespace gate
             "layout(buffer_reference, scalar, buffer_reference_align=16) buffer MaterialTextureReferencesRef { uvec2 tex_base_color; uvec2 tex_normal; };\n"
             "#define MTL_TEX(i) MaterialTextureReferencesRef(pc_root.addr_texture_references + uint64_t(MaterialInstanceAddressesRef(pc_root.addr_mtl_data_addrs).values[(i)].texture_reference_index) * uint64_t(16))\n";
 
-        StageSPVCompilerInput texture_compiler_input{
+        mtl::StageSPVCompilerInput texture_compiler_input{
             "MaterialTextureReferenceOnly",
-            PrimitiveType::Triangles};
-        StageSPVCompileConfig texture_config{};
+            graph::PrimitiveType::Triangles};
+        mtl::StageSPVCompileConfig texture_config{};
         texture_config.material_private_data = ::hgl::scene::GlobalSSBOType::PBRSurface;
         texture_config.material_definition = &texture_definition;
         texture_config.defer_finalize = true;
@@ -789,7 +789,7 @@ namespace gate
         texture_config.shader_stage_flag_bits =
             uint32_t(hgl::mtl::ShaderStage::MeshFragment);
 
-        ShaderBuildContext *texture_build_spec = CompileMaterialStages(
+        mtl::ShaderBuildContext *texture_build_spec = mtl::CompileMaterialStages(
             nullptr,
             texture_compiler_input,
             texture_config);
@@ -814,8 +814,8 @@ namespace gate
                     "pure texture material reported a payload row requirement");
             }
 
-            const ShaderCreateInfo *texture_fragment =
-                texture_build_spec->GetStageShader(ShaderStage::Fragment);
+            const mtl::ShaderCreateInfo *texture_fragment =
+                texture_build_spec->GetStageShader(graph::ShaderStage::Fragment);
             if (!texture_fragment)
             {
                 result.diagnostics.emplace_back(
@@ -853,15 +853,15 @@ namespace gate
         // 判据是材质提供的 GLSL 模块有没有 `require Resource MaterialData`。
         // 这类材质既不读 MTL_ROW 也不该向 recipe 索要 material_ssbo_binding，
         // 按「有没有纹理声明」反推会把它们全部误杀。
-        ResolvedMaterial vertex_color_definition{};
+        mtl::ResolvedMaterial vertex_color_definition{};
         vertex_color_definition.domain_name = "MaterialPayloadFreeVertexColor";
         vertex_color_definition.material_source_module_name = "material_source_vertex_color";
         vertex_color_definition.vertex_varying.emit_data_index_id = false;
 
-        StageSPVCompilerInput vertex_color_compiler_input{
+        mtl::StageSPVCompilerInput vertex_color_compiler_input{
             "MaterialPayloadFreeVertexColor",
-            PrimitiveType::Triangles};
-        StageSPVCompileConfig vertex_color_config{};
+            graph::PrimitiveType::Triangles};
+        mtl::StageSPVCompileConfig vertex_color_config{};
         vertex_color_config.material_private_data = ::hgl::scene::GlobalSSBOType::PBRSurface;
         vertex_color_config.material_definition = &vertex_color_definition;
         vertex_color_config.defer_finalize = true;
@@ -870,7 +870,7 @@ namespace gate
         vertex_color_config.shader_stage_flag_bits =
             uint32_t(hgl::mtl::ShaderStage::MeshFragment);
 
-        ShaderBuildContext *vertex_color_build_spec = CompileMaterialStages(
+        mtl::ShaderBuildContext *vertex_color_build_spec = mtl::CompileMaterialStages(
             nullptr,
             vertex_color_compiler_input,
             vertex_color_config);
@@ -885,8 +885,8 @@ namespace gate
                 result.diagnostics.emplace_back(
                     "no-texture vertex-color material reported a payload row requirement");
 
-            const ShaderCreateInfo *vertex_color_fragment =
-                vertex_color_build_spec->GetStageShader(ShaderStage::Fragment);
+            const mtl::ShaderCreateInfo *vertex_color_fragment =
+                vertex_color_build_spec->GetStageShader(graph::ShaderStage::Fragment);
             if (!vertex_color_fragment)
             {
                 result.diagnostics.emplace_back(
@@ -913,15 +913,15 @@ namespace gate
 
         // 反向守卫：同样没有纹理声明，但材质源显式声明了 MaterialData
         // （material_source_pbr_surface）⇒ payload 行需求必须为真，别把判据放宽成恒假。
-        ResolvedMaterial pbr_definition{};
+        mtl::ResolvedMaterial pbr_definition{};
         pbr_definition.domain_name = "MaterialPayloadDeclaredNoTexture";
         pbr_definition.material_source_module_name = "material_source_pbr_surface";
         pbr_definition.vertex_varying.emit_data_index_id = true;
 
-        StageSPVCompilerInput pbr_compiler_input{
+        mtl::StageSPVCompilerInput pbr_compiler_input{
             "MaterialPayloadDeclaredNoTexture",
-            PrimitiveType::Triangles};
-        StageSPVCompileConfig pbr_config{};
+            graph::PrimitiveType::Triangles};
+        mtl::StageSPVCompileConfig pbr_config{};
         pbr_config.material_private_data = ::hgl::scene::GlobalSSBOType::PBRSurface;
         pbr_config.material_definition = &pbr_definition;
         pbr_config.defer_finalize = true;
@@ -930,7 +930,7 @@ namespace gate
         pbr_config.shader_stage_flag_bits =
             uint32_t(hgl::mtl::ShaderStage::MeshFragment);
 
-        ShaderBuildContext *pbr_build_spec = CompileMaterialStages(
+        mtl::ShaderBuildContext *pbr_build_spec = mtl::CompileMaterialStages(
             nullptr,
             pbr_compiler_input,
             pbr_config);
@@ -1021,18 +1021,18 @@ namespace gate
                     "standard opaque MTL_TEX stride disagrees with its struct layout");
             }
 
-            ResolvedMaterial standard_definition{};
+            mtl::ResolvedMaterial standard_definition{};
             standard_definition.domain_name = "StandardOpaqueGate";
             for (const char *slot : {"base_color", "roughness", "metallic",
                                      "occlusion", "opacity_mask", "normal",
                                      "emissive", "orm"})
             {
-                MaterialTextureDeclaration decl{};
+                mtl::MaterialTextureDeclaration decl{};
                 decl.name = slot;
                 standard_definition.texture_declarations.push_back(decl);
             }
-            MaterialTextureReferenceLayout layout{};
-            if (!BuildMaterialTextureReferenceLayout(standard_definition, layout))
+            mtl::MaterialTextureReferenceLayout layout{};
+            if (!mtl::BuildMaterialTextureReferenceLayout(standard_definition, layout))
             {
                 result.diagnostics.emplace_back(
                     "canonical 8-slot texture layout failed to build");
@@ -1047,33 +1047,33 @@ namespace gate
 
         // 验证各领域契约中的纹理槽与生成物的一致性
         {
-            const MaterialDomain domains_with_slots[] = {
-                MaterialDomain::StandardOpaque,
-                MaterialDomain::StandardAdvanced,
-                MaterialDomain::Foliage,
-                MaterialDomain::Terrain,
-                MaterialDomain::UI2D,
-                MaterialDomain::HumanSkin,
-                MaterialDomain::UnlitTexture,
-                MaterialDomain::UnlitTexture3D,
-                MaterialDomain::Text2D,
-                MaterialDomain::Sky,
+            const mtl::MaterialDomain domains_with_slots[] = {
+                mtl::MaterialDomain::StandardOpaque,
+                mtl::MaterialDomain::StandardAdvanced,
+                mtl::MaterialDomain::Foliage,
+                mtl::MaterialDomain::Terrain,
+                mtl::MaterialDomain::UI2D,
+                mtl::MaterialDomain::HumanSkin,
+                mtl::MaterialDomain::UnlitTexture,
+                mtl::MaterialDomain::UnlitTexture3D,
+                mtl::MaterialDomain::Text2D,
+                mtl::MaterialDomain::Sky,
             };
 
-            for (const MaterialDomain d : domains_with_slots)
+            for (const mtl::MaterialDomain d : domains_with_slots)
             {
-                const MaterialDomainContract *c = GetMaterialDomainContract(d);
+                const mtl::MaterialDomainContract *c = mtl::GetMaterialDomainContract(d);
                 if (!c)
                 {
                     result.diagnostics.emplace_back(
-                        std::string("domain contract not found for ") + GetMaterialDomainName(d));
+                        std::string("domain contract not found for ") + mtl::GetMaterialDomainName(d));
                     continue;
                 }
 
                 if (c->texture_slot_count <= 0)
                 {
                     result.diagnostics.emplace_back(
-                        std::string("expected texture slots for domain ") + GetMaterialDomainName(d));
+                        std::string("expected texture slots for domain ") + mtl::GetMaterialDomainName(d));
                     continue;
                 }
 
@@ -1083,7 +1083,7 @@ namespace gate
                     if (!c->texture_slots[i].name || !c->texture_slots[i].name[0])
                     {
                         result.diagnostics.emplace_back(
-                            std::string("empty texture slot name in domain ") + GetMaterialDomainName(d));
+                            std::string("empty texture slot name in domain ") + mtl::GetMaterialDomainName(d));
                     }
                 }
             }
@@ -1102,9 +1102,9 @@ namespace gate
         // 编译器不得再注入 #define（原 kBindingDefineTable 注入路径已删除，Phase 3）。
         // 输入 GLSL 特意 include 并使用宏（与真实模板一致）——旧注入路径会因此向
         // mesh 阶段注入 L2W_SET/L2W_BINDING（该注入路径已删除，本用例钉住不许复活）。
-        const StageSPVCompilerInput compiler_input{
+        const mtl::StageSPVCompilerInput compiler_input{
             "BindingMacroSingleSourceMaterial",
-            PrimitiveType::Triangles
+            graph::PrimitiveType::Triangles
         };
 
         static const char kMeshSource[] =
@@ -1117,13 +1117,13 @@ namespace gate
             "layout(location=0) out vec4 outColor;\n"
             "void main(){outColor=vec4(1.0);}\n";
 
-        StageSPVCompileConfig config{};
+        mtl::StageSPVCompileConfig config{};
         config.defer_finalize = true;
         config.fixed_mesh_source = kMeshSource;
         config.fixed_fragment_source = kFragSource;
         config.shader_stage_flag_bits = uint32_t(hgl::mtl::ShaderStage::MeshFragment);
 
-        ShaderBuildContext *build_spec = CompileMaterialStages(
+        mtl::ShaderBuildContext *build_spec = mtl::CompileMaterialStages(
             nullptr,
             compiler_input,
             config);
@@ -1145,7 +1145,7 @@ namespace gate
             "#define COLOR_PALETTE_SET",
         };
 
-        const ShaderCreateInfo *mesh = build_spec->GetStageShader(ShaderStage::Mesh);
+        const mtl::ShaderCreateInfo *mesh = build_spec->GetStageShader(graph::ShaderStage::Mesh);
         if (!mesh)
         {
             result.diagnostics.emplace_back("did not produce a mesh stage");
@@ -1174,32 +1174,32 @@ namespace gate
         result.name = "AB.shader-library-path";
 
         // Baseline: default resolution must find the repository ShaderLibrary.
-        const std::string root = GetShaderLibraryPath("ShaderLibrary");
+        const std::string root = mtl::GetShaderLibraryPath("ShaderLibrary");
         const hgl::filesystem::Path root_path(hgl::ToOSString(root));
-        if (!IsShaderLibraryRoot(root_path))
+        if (!mtl::IsShaderLibraryRoot(root_path))
         {
             result.diagnostics.emplace_back(
                 "ShaderLibrary path resolver did not find a valid material root");
         }
 
-        const hgl::OSString env_name(kShaderLibraryPathEnvironmentVariable);
+        const hgl::OSString env_name(mtl::kShaderLibraryPathEnvironmentVariable);
         const hgl::OSString env_root_os =
             hgl::ToOSString(RepoRootPath("ShaderLibrary"));
 
         // Capture the inherited value BEFORE any in-process mutation, so the
         // final restore puts the environment back exactly as the gate found it.
         const wchar_t *saved_env =
-            _wgetenv(kShaderLibraryPathEnvironmentVariable);
+            _wgetenv(mtl::kShaderLibraryPathEnvironmentVariable);
         const hgl::OSString saved_env_os =
             saved_env && saved_env[0] ? hgl::OSString(saved_env) : hgl::OSString();
 
         // 1. Env-var override wins over an explicit (invalid) request.
         _wputenv((env_name + OS_TEXT("=") + env_root_os).c_str());
         const std::string env_override =
-            GetShaderLibraryPath("C:/definitely/not/a/library");
+            mtl::GetShaderLibraryPath("C:/definitely/not/a/library");
         const hgl::filesystem::Path env_override_path(
             hgl::ToOSString(env_override));
-        if (!IsShaderLibraryRoot(env_override_path))
+        if (!mtl::IsShaderLibraryRoot(env_override_path))
         {
             result.diagnostics.emplace_back(
                 "ULRE_SHADERLIBRARY_PATH override must beat the requested path");
@@ -1207,7 +1207,7 @@ namespace gate
 
         // 2. Invalid env-var value must be ignored, not fatal.
         _wputenv((env_name + OS_TEXT("=C:/definitely/not/a/library")).c_str());
-        const std::string invalid_env = GetShaderLibraryPath("ShaderLibrary");
+        const std::string invalid_env = mtl::GetShaderLibraryPath("ShaderLibrary");
         if (invalid_env.empty())
         {
             result.diagnostics.emplace_back(
@@ -1220,7 +1220,7 @@ namespace gate
             _wputenv((env_name + OS_TEXT("=") + saved_env_os).c_str());
         else
             _wputenv(env_name.c_str());
-        const std::string cleared = GetShaderLibraryPath("ShaderLibrary");
+        const std::string cleared = mtl::GetShaderLibraryPath("ShaderLibrary");
         if (cleared.empty())
         {
             result.diagnostics.emplace_back(
@@ -1247,17 +1247,17 @@ namespace gate
         for (const DomainBackendEquivShape &shape : kDomainBackendEquivShapes)
         {
             const std::string label = std::string(shape.label)
-                                    + " (" + GetMaterialDomainName(shape.domain) + ")";
+                                    + " (" + mtl::GetMaterialDomainName(shape.domain) + ")";
 
-            ResolvedMaterial definition{};
+            mtl::ResolvedMaterial definition{};
             if (!BuildResolvedMaterialForDomain(shape.domain, definition))
             {
                 result.diagnostics.emplace_back(label + ": domain definition unavailable");
                 continue;
             }
 
-            GeometryVertexFormat geometry;
-            MaterialBuildRequest request{};
+            scene::GeometryVertexFormat geometry;
+            mtl::MaterialBuildRequest request{};
             std::string build_diagnostic;
             if (!BuildDomainEquivRequest(
                     shape, definition, geometry, request, build_diagnostic))
@@ -1269,7 +1269,7 @@ namespace gate
             // ── ① 领域后端路径（临时接管槽位，跑完交还）────────────────────
             request.defer_finalize = false;
             std::string build_error;
-            std::unique_ptr<ShaderBuildContext> domain_built =
+            std::unique_ptr<mtl::ShaderBuildContext> domain_built =
                 BuildViaDomainBackend(definition, request, build_error);
             if (!domain_built)
             {
@@ -1279,8 +1279,8 @@ namespace gate
             }
 
             // ── ② 片段阶段必须有 SPV，且必须真的吃 generated/frag_options.glsl ──
-            const ShaderCreateInfo *dom_fs = domain_built->has_fragment()
-                ? domain_built->GetStageShader(ShaderStage::Fragment) : nullptr;
+            const mtl::ShaderCreateInfo *dom_fs = domain_built->has_fragment()
+                ? domain_built->GetStageShader(graph::ShaderStage::Fragment) : nullptr;
             if (!dom_fs)
             {
                 result.diagnostics.emplace_back(label + ": fragment stage missing");
@@ -1303,9 +1303,9 @@ namespace gate
 
             hgl::ValueArray<uint8_t> dom_storage;
             ShaderFlatView dom_view{};
-            if (!ReflectSPVData(
+            if (!graph::ReflectSPVData(
                     dom_fs->GetSPVData(), dom_fs->GetSPVSize(),
-                    uint32_t(ShaderStage::Fragment), "main", dom_storage, dom_view))
+                    uint32_t(graph::ShaderStage::Fragment), "main", dom_storage, dom_view))
             {
                 result.diagnostics.emplace_back(label + ": domain reflection failed");
                 continue;
@@ -1336,7 +1336,7 @@ namespace gate
                 std::snprintf(header, sizeof(header),
                               "# DH.domain-backend-equivalence shape=%s"
                               " domain=%s purpose=%d alpha_test=%d\n",
-                              shape.label, GetMaterialDomainName(shape.domain),
+                              shape.label, mtl::GetMaterialDomainName(shape.domain),
                               int(shape.purpose), shape.alpha_test ? 1 : 0);
                 char size_line[64];
                 std::snprintf(size_line, sizeof(size_line),
@@ -1432,17 +1432,17 @@ namespace gate
         for (const DomainBackendEquivShape *shape : shapes)
         {
             const std::string label = std::string(shape->label)
-                                    + " (" + GetMaterialDomainName(shape->domain) + ")";
+                                    + " (" + mtl::GetMaterialDomainName(shape->domain) + ")";
 
-            ResolvedMaterial definition{};
+            mtl::ResolvedMaterial definition{};
             if (!BuildResolvedMaterialForDomain(shape->domain, definition))
             {
                 result.diagnostics.emplace_back(label + ": domain definition unavailable");
                 continue;
             }
 
-            GeometryVertexFormat geometry;
-            MaterialBuildRequest request{};
+            scene::GeometryVertexFormat geometry;
+            mtl::MaterialBuildRequest request{};
             std::string build_diagnostic;
             if (!BuildDomainEquivRequest(
                     *shape, definition, geometry, request, build_diagnostic))
@@ -1466,13 +1466,13 @@ namespace gate
             request.defer_finalize = true;
 
             // ── ① 冷构建 ─────────────────────────────────────────────────
-            std::unique_ptr<ShaderBuildContext> cold_ctx;
+            std::unique_ptr<mtl::ShaderBuildContext> cold_ctx;
             {
-                ShaderArtifactStore store(cache_root_os, ShaderCacheMode::BuildIfMissing);
+                mtl::ShaderArtifactStore store(cache_root_os, mtl::ShaderCacheMode::BuildIfMissing);
                 request.shader_artifact_store = &store;
 
                 InstallDomainShaderBuildBackend();
-                ShaderProgramBuildBackend *backend = GetShaderProgramBuildBackend();
+                mtl::ShaderProgramBuildBackend *backend = mtl::GetShaderProgramBuildBackend();
                 if (!backend)
                 {
                     InstallDomainShaderBuildBackend();
@@ -1499,20 +1499,20 @@ namespace gate
                                   " mesh_spv=%d frag_spv=%d)",
                                   cold_ctx->HasProgramLink() ? 1 : 0,
                                   cold_ctx->HasProgramArtifactMetadata() ? 1 : 0,
-                                  cold_ctx->GetStageShader(ShaderStage::Mesh)
-                                      && cold_ctx->GetStageShader(ShaderStage::Mesh)->HasSPVData() ? 1 : 0,
-                                  cold_ctx->GetStageShader(ShaderStage::Fragment)
-                                      && cold_ctx->GetStageShader(ShaderStage::Fragment)->HasSPVData() ? 1 : 0);
+                                  cold_ctx->GetStageShader(graph::ShaderStage::Mesh)
+                                      && cold_ctx->GetStageShader(graph::ShaderStage::Mesh)->HasSPVData() ? 1 : 0,
+                                  cold_ctx->GetStageShader(graph::ShaderStage::Fragment)
+                                      && cold_ctx->GetStageShader(graph::ShaderStage::Fragment)->HasSPVData() ? 1 : 0);
                     result.diagnostics.emplace_back(label + detail);
                     continue;
                 }
                 InstallDomainShaderBuildBackend();
             }
 
-            const ShaderCreateInfo *cold_fs =
-                cold_ctx->GetStageShader(ShaderStage::Fragment);
-            const ShaderCreateInfo *cold_ms =
-                cold_ctx->GetStageShader(ShaderStage::Mesh);
+            const mtl::ShaderCreateInfo *cold_fs =
+                cold_ctx->GetStageShader(graph::ShaderStage::Fragment);
+            const mtl::ShaderCreateInfo *cold_ms =
+                cold_ctx->GetStageShader(graph::ShaderStage::Mesh);
             if (!cold_fs || !cold_fs->HasSPVData() || !cold_ms || !cold_ms->HasSPVData())
             {
                 result.diagnostics.emplace_back(label + ": cold build produced no SPIR-V");
@@ -1530,16 +1530,16 @@ namespace gate
             const std::string cold_frag_glsl = cold_fs->GetFinalGLSL();
             const std::string cold_mesh_glsl = cold_ms->GetFinalGLSL();
             const hgl::uint64 cold_frag_digest =
-                ComputeGeneratedStageSourceDigest(cold_frag_glsl.data(), cold_frag_glsl.size());
+                mtl::ComputeGeneratedStageSourceDigest(cold_frag_glsl.data(), cold_frag_glsl.size());
 
             // ── ② 重开 store，同目录 ⇒ 必须命中且 SPV 一致 ────────────────
-            std::unique_ptr<ShaderBuildContext> warm_ctx;
+            std::unique_ptr<mtl::ShaderBuildContext> warm_ctx;
             {
-                ShaderArtifactStore store(cache_root_os, ShaderCacheMode::BuildIfMissing);
+                mtl::ShaderArtifactStore store(cache_root_os, mtl::ShaderCacheMode::BuildIfMissing);
                 request.shader_artifact_store = &store;
 
                 InstallDomainShaderBuildBackend();
-                ShaderProgramBuildBackend *backend = GetShaderProgramBuildBackend();
+                mtl::ShaderProgramBuildBackend *backend = mtl::GetShaderProgramBuildBackend();
                 if (!backend)
                 {
                     InstallDomainShaderBuildBackend();
@@ -1566,10 +1566,10 @@ namespace gate
                 InstallDomainShaderBuildBackend();
             }
 
-            const ShaderCreateInfo *warm_fs =
-                warm_ctx->GetStageShader(ShaderStage::Fragment);
-            const ShaderCreateInfo *warm_ms =
-                warm_ctx->GetStageShader(ShaderStage::Mesh);
+            const mtl::ShaderCreateInfo *warm_fs =
+                warm_ctx->GetStageShader(graph::ShaderStage::Fragment);
+            const mtl::ShaderCreateInfo *warm_ms =
+                warm_ctx->GetStageShader(graph::ShaderStage::Mesh);
             if (!warm_fs || !warm_fs->HasSPVData() || !warm_ms || !warm_ms->HasSPVData())
             {
                 result.diagnostics.emplace_back(label + ": warm build produced no SPIR-V");
@@ -1601,7 +1601,7 @@ namespace gate
 
             // ── ③ 磁盘上的 stage digest / 元数据摘要必须自洽 ──────────────
             {
-                ShaderArtifactStore verify_store(cache_root_os, ShaderCacheMode::ReadOnly);
+                mtl::ShaderArtifactStore verify_store(cache_root_os, mtl::ShaderCacheMode::ReadOnly);
 
                 hgl::ValueArray<uint8_t> stored_spv;
                 hgl::uint64 stored_digest = 0;
@@ -1621,7 +1621,7 @@ namespace gate
                     continue;
                 }
 
-                ShaderProgramArtifactMetadata metadata{};
+                mtl::ShaderProgramArtifactMetadata metadata{};
                 if (!verify_store.LoadProgramMetadata(
                         cold_ctx->GetProgramLink(), metadata))
                 {
@@ -1631,7 +1631,7 @@ namespace gate
                 }
 
                 // 换源后不重算元数据 ⇒ 这里比的就是生成器那份没参与编译的文本。
-                const hgl::uint64 expected_source_digest = ComputeGeneratedSourceDigest(
+                const hgl::uint64 expected_source_digest = mtl::ComputeGeneratedSourceDigest(
                     cold_mesh_glsl.data(), cold_mesh_glsl.size(),
                     cold_frag_glsl.data(), cold_frag_glsl.size());
                 if (metadata.generated_source_digest != expected_source_digest)
@@ -1656,15 +1656,15 @@ namespace gate
                 bool has_options_include = false;
                 {
                     std::filesystem::path stage_dir(cache_root);
-                    stage_dir /= ShaderArtifactCacheDirectory;
-                    stage_dir /= ShaderArtifactStageDirectory;
+                    stage_dir /= mtl::ShaderArtifactCacheDirectory;
+                    stage_dir /= mtl::ShaderArtifactStageDirectory;
 
                     std::error_code iter_ec;
                     for (std::filesystem::directory_iterator it(stage_dir, iter_ec), end;
                          !iter_ec && it != end; it.increment(iter_ec))
                     {
                         if (it->path().extension()
-                            != GetShaderArtifactStageSourceExtension(ShaderStage::Fragment))
+                            != mtl::GetShaderArtifactStageSourceExtension(graph::ShaderStage::Fragment))
                             continue;
 
                         found_frag_source = true;
@@ -1771,7 +1771,7 @@ namespace gate
         for (const ReflectionCoverageVariant &variant : kReflectionCoverageVariants)
         {
             std::string build_diagnostic;
-            std::unique_ptr<ShaderBuildContext> ctx =
+            std::unique_ptr<mtl::ShaderBuildContext> ctx =
                 BuildReflectionCoverageVariant(
                     variant, build_diagnostic, nullptr, nullptr);
             if (!ctx)
@@ -1794,7 +1794,7 @@ namespace gate
         // 「按请求生成网格阶段」，片段侧产出什么无关紧要。
         for (const DomainBackendEquivShape &shape : kDomainBackendEquivShapes)
         {
-            ResolvedMaterial definition{};
+            mtl::ResolvedMaterial definition{};
             if (!BuildResolvedMaterialForDomain(shape.domain, definition))
             {
                 std::fprintf(stdout, "[emit-fixed-mesh] %s: domain definition unavailable\n",
@@ -1803,8 +1803,8 @@ namespace gate
                 continue;
             }
 
-            GeometryVertexFormat geometry;
-            MaterialBuildRequest request{};
+            scene::GeometryVertexFormat geometry;
+            mtl::MaterialBuildRequest request{};
             std::string build_diagnostic;
             if (!BuildDomainEquivRequest(
                     shape, definition, geometry, request, build_diagnostic))
@@ -1836,7 +1836,7 @@ namespace gate
             fixed_stage.fragment_options_digest = fixed.options_digest;
 
             MaterialProgramBuildCapture capture{};
-            std::unique_ptr<ShaderBuildContext> ctx(
+            std::unique_ptr<mtl::ShaderBuildContext> ctx(
                 AssembleMaterialProgram(nullptr, request, definition, &capture, fixed_stage));
             if (!ctx)
             {
@@ -1861,7 +1861,7 @@ namespace gate
         // 那条用例手选的模板 ID；几何则**必须**复用同一批常量。
         for (const CacheIdentityEmitShape &shape : kCacheIdentityEmitShapes)
         {
-            ResolvedMaterial definition{};
+            mtl::ResolvedMaterial definition{};
             if (!BuildResolvedMaterialForDomain(shape.domain, definition))
             {
                 std::fprintf(stdout, "[emit-fixed-mesh] %s: domain definition unavailable\n",
@@ -1870,17 +1870,17 @@ namespace gate
                 continue;
             }
 
-            MaterialBuildRequest request{};
+            mtl::MaterialBuildRequest request{};
             request.recipe.domain = definition.domain;
             request.geometry_vertex_format = shape.geometry;
             request.primitive_type = shape.primitive_type;
-            request.shader_program_purpose = ShaderProgramPurpose::ForwardColor;
+            request.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
             request.defer_finalize = true;
 
-            if (!SelectScenePassProfileRequest(
-                    definition, ShaderProgramPurpose::ForwardColor, request.recipe,
+            if (!mtl::SelectScenePassProfileRequest(
+                    definition, mtl::ShaderProgramPurpose::ForwardColor, request.recipe,
                     request.render_template_request, nullptr)
-             || !AppendMaterialPassProfileRoots(
+             || !mtl::AppendMaterialPassProfileRoots(
                     definition, request.render_template_request))
             {
                 std::fprintf(stdout, "[emit-fixed-mesh] %s: template request failed\n",
@@ -1903,7 +1903,7 @@ namespace gate
             fixed_stage.fragment_options_digest = fixed.options_digest;
 
             MaterialProgramBuildCapture capture{};
-            std::unique_ptr<ShaderBuildContext> ctx(
+            std::unique_ptr<mtl::ShaderBuildContext> ctx(
                 AssembleMaterialProgram(nullptr, request, definition, &capture, fixed_stage));
             if (!ctx)
             {

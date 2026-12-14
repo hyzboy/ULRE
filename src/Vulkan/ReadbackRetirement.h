@@ -31,7 +31,7 @@
 #include <hgl/vk/ResourceIdentity.h>
 #include <hgl/vk/ResourceUseIndex.h>
 #include <hgl/vk/buffer/DeviceBuffer.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {

@@ -41,7 +41,7 @@ static_assert(hgl::scene::kMainLightRowIndex == 0, "主方向光恒为 0 号行�
 #include <utility>
 #include <vector>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::graph;
 using namespace hgl::vk;
 

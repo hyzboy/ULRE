@@ -53,6 +53,7 @@
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 
 #include "../Shared/FrameDigest.h"   // 帧摘要（自检判据共用件）
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;
@@ -450,7 +451,7 @@ private:
         if (!rt)
         {
             GLogError(u8"[SKYSHOW] 没有 swapchain 渲染靶");
-            hgl::RequestAppExit(2);
+            hgl::app::RequestAppExit(2);
             return;
         }
 
@@ -462,7 +463,7 @@ private:
             if (!ulre_example::ComputeFrameDigest(rt, digest))
             {
                 GLogError(u8"[SKYSHOW] %s 帧摘要读回失败", kPresets[slot].label);
-                hgl::RequestAppExit(2);
+                hgl::app::RequestAppExit(2);
                 return;
             }
 
@@ -502,7 +503,7 @@ private:
             GLogInfo(u8"[SKYSHOW] CYCLE %s：%d 档全链热切完成",
                      ok ? "PASS" : "FAIL", kModeCount);
 
-            hgl::RequestAppExit(ok ? 0 : 1);
+            hgl::app::RequestAppExit(ok ? 0 : 1);
         });
     }
 

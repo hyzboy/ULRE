@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/ecs/systems/render/RenderSystem.h>
 #include <hgl/mtl/DebugViewMode.h>

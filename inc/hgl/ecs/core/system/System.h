@@ -88,7 +88,7 @@ namespace hgl
             virtual void Update(float deltaTime) {}
 
             /// Render hook (optional). Default no-op.
-            virtual void Render(RenderCmdBuffer *, float /*deltaTime*/ ) {}
+            virtual void Render(vk::RenderCmdBuffer *, float /*deltaTime*/ ) {}
 
             void SetEnabled(bool value) { enabled = value; }
             bool IsEnabled() const { return enabled; }

@@ -37,6 +37,7 @@
 #include <hgl/util/hash/FNV1a.h>
 #include "../Shared/ExampleAppBase.h"
 #include <cstdlib>
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;
@@ -128,7 +129,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
     void Fail(const char *reason)
     {
         GLogError(u8"[GMM] FAIL phase=%u frame=%u: %s", phase, frame, reason);
-        hgl::RequestAppExit(1);
+        hgl::app::RequestAppExit(1);
     }
 
     MaterialRuntimeRowID SeedRow(uint32_t index) const
@@ -409,7 +410,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
             Fail("world shutdown leaked owned GPU templates or parts");
         finished = true;
         GLogInfo(u8"[GMM] PASS stages, pending publication, routes, cache replay and GPU retirement");
-        hgl::RequestAppExit(0);
+        hgl::app::RequestAppExit(0);
     }
 
     int ReadColor(const ValueArray<uint8_t> &pixels, const TextureReadbackInfo &info,
@@ -1049,7 +1050,7 @@ class GPUModelMultiMaterialApp final : public ulre_example::ExampleAppBase
         if (frame >= frame_limit)
         {
             if (selfcheck && !finished) Fail("frame budget exhausted before acceptance completed");
-            hgl::RequestAppExit(0);
+            hgl::app::RequestAppExit(0);
         }
     }
 

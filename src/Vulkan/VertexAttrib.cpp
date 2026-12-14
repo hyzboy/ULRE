@@ -1,6 +1,6 @@
 #include<hgl/graph/contracts/VertexAttribDef.h>
 #include<hgl/vk/VKFormat.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl
 {

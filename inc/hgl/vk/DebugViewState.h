@@ -1,10 +1,10 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include<hgl/type/String.h>
 #include<hgl/mtl/DebugViewMode.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {
@@ -27,4 +27,4 @@ namespace hgl::vk
     };
 }
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

@@ -18,7 +18,7 @@
 #include<hgl/scene/asset/PrimitiveAsset.h>
 #include"GizmoResource.h"
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 
 

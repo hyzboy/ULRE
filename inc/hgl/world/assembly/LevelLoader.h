@@ -1,8 +1,8 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
-#include<hgl/world/WorldCompat.h>
+#include<hgl/world/WorldIncludes.h>
 
 #include <hgl/ecs/core/entity/EntityHandle.h>
 #include <hgl/vk/VkFwd.h>

@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/ecs/support/pipeline/RenderPipelineBase.h>
 #include <hgl/ecs/support/line/LineBufferCommon.h>
@@ -102,8 +102,8 @@ namespace hgl::ecs
             vk::ShaderProgram* material  = nullptr;   ///<SSBO 绑定用材质（LineRenderPipeline 设置）
             vk::DeviceBuffer* mesh_draw_params = nullptr;  ///<mesh per-draw 参数表（row 0——单 draw 非实例化）
 
-            TypedArrayView3f  va_pos;       ///< maps to vk::StagedBuffer for positions
-            TypedArrayView1u8 va_color;     ///< maps to vk::StagedBuffer for color indices
+            vk::TypedArrayView3f  va_pos;       ///< maps to vk::StagedBuffer for positions
+            vk::TypedArrayView1u8 va_color;     ///< maps to vk::StagedBuffer for color indices
             TransformIDAccessor      va_transform; ///< per-vertex TransformID stream
             SizeAccessor             va_width;     ///< per-vertex width stream（Size 语义 R32_FLOAT）
 
@@ -129,7 +129,7 @@ namespace hgl::ecs
                             float                       width,
                             float                       min_width,
                             uint32_t                    transform_index);
-            void Draw(RenderCmdBuffer* cmd);
+            void Draw(vk::RenderCmdBuffer* cmd);
         };
 
         // A slot may be reused only after its render target has waited for its previous submission.

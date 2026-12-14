@@ -3,7 +3,7 @@
 
 #include<hgl/vk/VK.h>
 #include<hgl/object/Object.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 

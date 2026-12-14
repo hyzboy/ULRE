@@ -51,6 +51,7 @@
 
 #include<cstring>
 #include<cstdlib>
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;
@@ -154,7 +155,7 @@ private:
             {
                 GLogError(u8"[RBB] FAIL: bounding-box program topology=%s, expected lines",
                           program ? GetPrimitiveTypeName(program->GetPrimitiveType()) : "missing");
-                hgl::RequestAppExit(1);
+                hgl::app::RequestAppExit(1);
                 return;
             }
         }
@@ -162,7 +163,7 @@ private:
         if (bounding_boxes.empty() || !ReadbackColorTarget(target, pixels) || pixels.IsEmpty())
         {
             GLogError(u8"[RBB] FAIL: wireframe frame readback unavailable");
-            hgl::RequestAppExit(1);
+            hgl::app::RequestAppExit(1);
             return;
         }
         hash::FNV1aHasher64 digest;
@@ -172,7 +173,7 @@ private:
         if (++selfcheck_samples == 3u)
         {
             GLogInfo(u8"[RBB] PASS: bounding-box programs use lines across three rendered frames");
-            hgl::RequestAppExit(0);
+            hgl::app::RequestAppExit(0);
         }
     }
 
@@ -547,7 +548,7 @@ public:
             return;        if (++selfcheck_frame >= 60u)
         {
             GLogError(u8"[RBB] FAIL: wireframe self-check frame budget exhausted");
-                hgl::RequestAppExit(1);
+                hgl::app::RequestAppExit(1);
                 return;
         }
         if (selfcheck_frame >= 8u)
@@ -556,7 +557,7 @@ public:
             if (!target)
             {
                 GLogError(u8"[RBB] FAIL: wireframe self-check requires a swapchain");
-                    hgl::RequestAppExit(1);
+                    hgl::app::RequestAppExit(1);
                     return;
             }
             target->SetInFrameReadbackHook([this]() { CheckWireframe(); });

@@ -44,6 +44,7 @@
 #include <cstring>
 #include <cmath>
 #include <cfloat>
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;
@@ -2639,7 +2640,7 @@ protected:
             printf("[CUTPROBE] FAIL 探针未在定帧前完成（frames=%u pool_ready=%d retry=%d）\n",
                    GetCurrentFrame(), pool_ready_ ? 1 : 0, pool_retry_);
             fflush(stdout);
-            hgl::RequestAppExit(1);
+            hgl::app::RequestAppExit(1);
             return;
         }
 
@@ -2655,7 +2656,7 @@ protected:
                     g_probe_exit = 1;
                     printf("[CUTPROBE] FAIL 共享池准备失败（重试 %d 帧）\n", pool_retry_);
                     fflush(stdout);
-                    hgl::RequestAppExit(1);
+                    hgl::app::RequestAppExit(1);
                     return;
                 }
                 return;
@@ -2675,7 +2676,7 @@ protected:
 
         // 判定失败时以非 0 返回码请求退出；PASS 路径由定帧退出，保留 done 行。
         if (probe_failed_)
-            hgl::RequestAppExit(1);
+            hgl::app::RequestAppExit(1);
     }
 };
 

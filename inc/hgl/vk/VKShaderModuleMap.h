@@ -2,7 +2,7 @@
 
 #include<hgl/vk/VKShaderModule.h>
 #include<hgl/type/UnorderedMap.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 
@@ -17,4 +17,4 @@ public:
 };//class ShaderModuleMap:public Map<VkShaderStageFlagBits,const ShaderModule *>
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

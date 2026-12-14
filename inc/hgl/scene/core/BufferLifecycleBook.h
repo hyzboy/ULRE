@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 /**
  * BufferLifecycleBook —— Buffer 托管生命周期的**退休意图权威**（薄外观）。

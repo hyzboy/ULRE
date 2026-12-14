@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 /**
  * FontSourceRegistry —— 字体**聚合体**（`scene::FontSource`）的引擎级所有者。

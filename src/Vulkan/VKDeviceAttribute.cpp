@@ -10,7 +10,7 @@
 #include<hgl/sync/Atomic.h>
 #include<hgl/time/Time.h>
 #include<iostream>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 namespace

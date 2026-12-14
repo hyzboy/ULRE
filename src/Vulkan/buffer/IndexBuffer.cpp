@@ -6,7 +6,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
 #include"BufferPolicyResolve.h"
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 

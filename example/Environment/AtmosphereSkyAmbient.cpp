@@ -38,6 +38,7 @@
 
 #include<memory>
 #include<vector>
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 #include<hgl/math/Vector.h>
 #include<hgl/color/Color4f.h>

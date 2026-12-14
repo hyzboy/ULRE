@@ -15,10 +15,10 @@
 #include<hgl/utf.h>
 #include<hgl/log/Log.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 //#include<iostream>
 
-namespace hgl
+namespace hgl::app
 {
     WorkObject::~WorkObject()
     {

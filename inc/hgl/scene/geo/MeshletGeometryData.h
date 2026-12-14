@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 #include <hgl/scene/ssbo/ClusterRows.h>
 #include <hgl/scene/ssbo/MeshletRows.h>

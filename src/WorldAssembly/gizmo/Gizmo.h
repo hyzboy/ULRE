@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/world/WorldCompat.h>
+#include<hgl/world/WorldIncludes.h>
 
 #include<hgl/world/assembly/gizmo/GizmoTypes.h>
 #include <hgl/vk/VkFwd.h>

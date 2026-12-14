@@ -1,6 +1,6 @@
 ﻿#pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 #include <hgl/graph/contracts/VertexAttribDef.h>
 #include <hgl/scene/geo/AttributeCompatibility.h>

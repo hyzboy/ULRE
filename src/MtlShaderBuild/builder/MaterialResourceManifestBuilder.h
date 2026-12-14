@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 /// MaterialResourceManifestBuilder.h — 材质 code-module 资源清单构建（单一职责）
 ///

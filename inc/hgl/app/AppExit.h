@@ -12,7 +12,7 @@
  * `PrepareClose → 析构 WorkObject → Close` 的完整关闭仲裁。
  */
 
-namespace hgl
+namespace hgl::app
 {
     class WorkObject;
 

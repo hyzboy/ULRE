@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/scene/asset/MaterialRecipeSpec.h>
 #include <hgl/mtl/MaterialRecipe.h>

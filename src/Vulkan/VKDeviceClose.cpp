@@ -1,7 +1,7 @@
 #include<hgl/vk/VKDeviceClose.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 

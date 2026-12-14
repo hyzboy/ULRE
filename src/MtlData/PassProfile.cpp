@@ -1,6 +1,6 @@
 #include <hgl/mtl/PassProfile.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 // 渲染模板的「数据面」：静态模板表、名字表、请求容器、以及不依赖模块清单的
 // 结构校验。发行形态（ULRE_ENABLE_SHADER_PROGRAM_BUILD=0）同样需要这些能力——选模板、

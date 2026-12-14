@@ -11,7 +11,7 @@
 #include<hgl/vk/DebugSnapshotGPU.h>
 #endif
 #include<hgl/log/Log.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 

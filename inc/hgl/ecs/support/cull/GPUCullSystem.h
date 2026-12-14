@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/ecs/support/pipeline/RenderPassSlot.h>   // 跨模块单源：pass 槽位/遍数（T4c3a）
 #include <hgl/ecs/core/system/System.h>
@@ -108,7 +108,7 @@ namespace hgl::ecs
         void Update(float delta_time) override;
 
         /// Record one main-view cull phase into the scheduler's active graphics command buffer.
-        bool RecordInlineMainCull(RenderCmdBuffer *cmd, CullPhaseMode phase_mode);
+        bool RecordInlineMainCull(vk::RenderCmdBuffer *cmd, CullPhaseMode phase_mode);
         /// S3：注册一个 cull compute pass（带声明）。setup 只喂影子规划器，不改变实际 barrier。
         bool AddScheduledCull(FramePassScheduler &scheduler,
                               const char *pass_name,
@@ -117,7 +117,7 @@ namespace hgl::ecs
                                       vk::Texture2D *depth_tex,
                                       const char *pass_name,
                                       HZBReductionPass pass);
-        bool RecordReduceToCmd(RenderCmdBuffer *cmd,
+        bool RecordReduceToCmd(vk::RenderCmdBuffer *cmd,
                                vk::Texture2D *depth_tex);
 
         // 初始化：创建 compute pipeline 和输出 buffer
@@ -507,14 +507,14 @@ namespace hgl::ecs
         bool ReleaseHZBDepthBuffer();
 
         /// 将上一帧主深度压缩为 HZB Mip 链（本帧设备地址写入 WorldAddresses）。
-        bool DispatchHZB(ComputeCmdBuffer *cmd, uint32_t frame_slot);
+        bool DispatchHZB(vk::ComputeCmdBuffer *cmd, uint32_t frame_slot);
         static bool SetupScheduledHZBReduction(FramePassScheduler &scheduler,
                                                 void *user_data);
-        static bool RecordScheduledHZBReduction(RenderCmdBuffer *cmd,
+        static bool RecordScheduledHZBReduction(vk::RenderCmdBuffer *cmd,
                                                 void *user_data);
         static bool SetupScheduledCull(FramePassScheduler &scheduler,
                                        void *user_data);
-        static bool RecordScheduledCull(RenderCmdBuffer *cmd,
+        static bool RecordScheduledCull(vk::RenderCmdBuffer *cmd,
                                         void *user_data);
 
         // S3：清理区间的唯一计算来源。录制与声明共用，避免两处公式漂移。
@@ -665,10 +665,10 @@ namespace hgl::ecs
         // ── 派发资源（T3g：生命周期一次化，修每帧 new 队列/命令缓冲的泄漏）──
         // 队列一份：fence 环深度 = 帧槽数（DeviceQueue::Submit 自动轮转 fence）；
         // 与绘制共用 attr->graphics_queue；共享输出的重用和消费还必须通过 GPU 内存屏障排序。
-        DeviceQueue *cull_queue_ = nullptr;
+        vk::DeviceQueue *cull_queue_ = nullptr;
         // 命令缓冲环：槽号 = frame_index % HGL_FRAME_SLOT_TOTAL。重录前等待该 cmd
         // 上次提交对应的 fence 槽；帧槽与 fence 槽独立记账，避免跳过派发时错配。
-        ComputeCmdBuffer *cull_cmds_[HGL_FRAME_SLOT_TOTAL] = {};
+        vk::ComputeCmdBuffer *cull_cmds_[HGL_FRAME_SLOT_TOTAL] = {};
         uint32_t cull_cmd_fence_slots_[HGL_FRAME_SLOT_TOTAL] = {};
         bool cull_cmd_submitted_[HGL_FRAME_SLOT_TOTAL] = {};
         /// rh6-compute：本槽上次提交的凭据，槽位复用/关闭时据此向 use set 回报完成。

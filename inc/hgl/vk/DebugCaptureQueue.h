@@ -2,7 +2,7 @@
 
 #include<hgl/type/String.h>
 #include<hgl/vk/VK.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {
@@ -256,7 +256,7 @@ namespace hgl::vk
         // 设置当前渲染帧的真实身份（world_id + 全局 frame_serial），供附件捕获盖章。
         static void SetFrameSource(uint64_t world_id,uint64_t frame_serial);
         static void RecordDepthClear(uint64_t target_id,bool full_clear,float value);
-        static void RecordCamera(uint64_t target_id,const CameraInfo *camera);
+        static void RecordCamera(uint64_t target_id,const graph::CameraInfo *camera);
         static bool CopyCamera(uint64_t from_target,uint64_t to_target,uint64_t frame_id);
         static void Process(IRenderTarget *target,uint64_t target_id,uint64_t frame_id);
         static void FailQueued(uint64_t target_id,const char *error);
@@ -264,4 +264,4 @@ namespace hgl::vk
     };
 }
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

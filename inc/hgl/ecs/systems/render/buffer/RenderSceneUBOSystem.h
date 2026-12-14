@@ -59,7 +59,7 @@ namespace hgl::ecs
         void CommitViewportUBO();
 
         void Update(float deltaTime) override;
-        void Render(RenderCmdBuffer *cmd, float deltaTime) override;
+        void Render(vk::RenderCmdBuffer *cmd, float deltaTime) override;
 
         /**
          * 便利版本：向 vk::BindlessTextureManager 注册纹理并预注册 pool 映射。

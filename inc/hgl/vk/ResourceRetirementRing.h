@@ -28,7 +28,7 @@
 #include <hgl/core/ManagedResource.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/vk/DeferredRetirementQueue.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {
@@ -748,4 +748,4 @@ namespace hgl::vk
     };
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

@@ -1,7 +1,7 @@
 ﻿#include<hgl/vk/pipeline/VKComputePipeline.h>
 #include<hgl/vk/VKDevice.h>
 #include<cstdint>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 

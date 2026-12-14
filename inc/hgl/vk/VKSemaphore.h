@@ -2,7 +2,7 @@
 #define HGL_GRAPH_VULKAN_SEMAPHORE_INCLUDE
 
 #include<hgl/vk/VK.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 namespace hgl::vk{
 
 /// 信号量类型。二进制信号量（WSI 的 acquire/present）value 恒 0；

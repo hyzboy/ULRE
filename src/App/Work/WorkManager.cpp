@@ -3,7 +3,7 @@
 #include<hgl/log/Log.h>
 #include<hgl/time/Time.h>
 
-namespace hgl
+namespace hgl::app
 {
     namespace
     {

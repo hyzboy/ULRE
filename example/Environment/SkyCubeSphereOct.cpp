@@ -13,6 +13,7 @@
 
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;

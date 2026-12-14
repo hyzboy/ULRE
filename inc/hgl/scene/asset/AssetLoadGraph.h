@@ -24,7 +24,7 @@
 
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 #include <hgl/asset/AssetURI.h>
 #include <hgl/type/String.h>

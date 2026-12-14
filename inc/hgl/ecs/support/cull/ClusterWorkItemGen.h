@@ -181,7 +181,7 @@ namespace hgl::ecs
         /// Submitted 才推进到 Submitted 态；Failed/Unknown（可能已下发）冻结槽（Submitted
         /// 态但 token 无效，Cancel/Prepare/Retire 全拒），绝不按未提交回滚；NotSubmitted
         /// 保持 Recording 供调用方安全 Cancel。
-        vk::SubmitResult StreamSubmit(uint32_t slot, DeviceQueue &queue,
+        vk::SubmitResult StreamSubmit(uint32_t slot, vk::DeviceQueue &queue,
                                          vk::VulkanCmdBuffer *cmd,
                                          const vk::SemaphoreSubmit *waits, uint32_t wait_count,
                                          const vk::SemaphoreSubmit *signals, uint32_t signal_count);
@@ -190,7 +190,7 @@ namespace hgl::ecs
         bool StreamCancel(uint32_t slot);
 
         /// Retire a submitted slot only with the original live queue and its completed fence.
-        bool StreamTryRetire(uint32_t slot, DeviceQueue &queue);
+        bool StreamTryRetire(uint32_t slot, vk::DeviceQueue &queue);
 
         /// Recover a queue retained by StreamRun after a failed fence wait; timeout must be finite.
         bool StreamWaitOwned(uint32_t slot, uint64_t timeout_ns);
@@ -228,7 +228,7 @@ namespace hgl::ecs
     private:
         struct PendingRun
         {
-            DeviceQueue *queue = nullptr;
+            vk::DeviceQueue *queue = nullptr;
             vk::DeviceBuffer *candidate = nullptr;
             vk::DeviceBuffer *emitted = nullptr;
             vk::DeviceBuffer *count = nullptr;
@@ -265,7 +265,7 @@ namespace hgl::ecs
             vk::VulkanCmdBuffer *owned_cmd = nullptr;
             /// C4-A：提交瞬间生成的不可变凭据；退役只认它，不再重新采样队列状态。
             vk::GpuSubmissionToken token;
-            DeviceQueue *owned_queue = nullptr;
+            vk::DeviceQueue *owned_queue = nullptr;
         };
 
         bool PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInput &in, bool prefill_sentinel);

@@ -1,6 +1,6 @@
 ﻿#include<hgl/vk/buffer/ReBarBuffer.h>
 #include<hgl/vk/VKDevice.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 // ReBarBuffer is a header-only-style class; most methods are defined in buffer/ReBarBuffer.h.
 // This translation unit exists so the vtable and type_info are emitted in a single .obj,

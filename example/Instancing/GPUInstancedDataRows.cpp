@@ -30,6 +30,7 @@
 #include <cstdlib>
 
 #include <glm/glm.hpp>
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;
@@ -269,7 +270,7 @@ public:
         if (gpu_check && example_frame_seen >= example_perf_frames && !gpu_check_completed)
         {
             GLogError(u8"[GID] GPU check did not complete before frame limit");
-            hgl::RequestAppExit(1);
+            hgl::app::RequestAppExit(1);
             return;
         }
         if (!gpu_check || gpu_check_scheduled || example_frame_seen < 12u)
@@ -279,7 +280,7 @@ public:
         if (!target)
         {
             GLogError(u8"[GID] GPU check requires a swapchain");
-            hgl::RequestAppExit(1);
+            hgl::app::RequestAppExit(1);
             return;
         }
         gpu_check_scheduled = true;
@@ -294,7 +295,7 @@ public:
 
             if (!data_block || !ulre_example::CheckInstancingRows(world, data_block, grouping, "GID"))
             {
-                hgl::RequestAppExit(1);
+                hgl::app::RequestAppExit(1);
                 return;
             }
             gpu_check_completed = true;

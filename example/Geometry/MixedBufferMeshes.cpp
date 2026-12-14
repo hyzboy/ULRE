@@ -37,6 +37,7 @@
 #include<memory>
 #include<cstring>
 #include<string>
+using namespace hgl::app;
 using namespace hgl::graph;
 using namespace hgl::vk;
 using namespace hgl::mtl;

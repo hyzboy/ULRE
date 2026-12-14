@@ -1,7 +1,7 @@
 ﻿#include<vulkan/vulkan.h>
 #include<hgl/type/MemoryUtil.h>
 #include<hgl/math/FloatPrecision.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk
 {

@@ -1,4 +1,4 @@
-﻿// LoadedFileManager 单元测试
+// LoadedFileManager 单元测试
 //
 // 覆盖两段式异步文件加载的完整语义：
 //   ① 读取成功 → Pump 回调 OnFileLoaded，字节/META 正确；

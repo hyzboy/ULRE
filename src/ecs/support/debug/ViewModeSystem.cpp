@@ -5,7 +5,7 @@
 #include <hgl/io/event/KeyboardEvent.h>
 #include <hgl/log/Log.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::ecs
 {
@@ -16,7 +16,7 @@ namespace hgl::ecs
         struct AltDigitBinding
         {
             uint32 digit;                 // 键盘上显示的数字
-            DebugViewMode mode;
+            mtl::DebugViewMode mode;
             io::KeyboardButton main_row;  // 主键盘数字键
             io::KeyboardButton numpad;    // 小键盘数字键（与主键盘等价）
         };
@@ -31,22 +31,22 @@ namespace hgl::ecs
         // `Emissive` 有意不占槽位（理由见 ViewModeSystem.h::kUnboundModeMask）。
         constexpr AltDigitBinding kAltBindings[] =
         {
-            { 1, DebugViewMode::Off,           io::KeyboardButton::_1, io::KeyboardButton::Num1 },
-            { 2, DebugViewMode::GeometryID,    io::KeyboardButton::_2, io::KeyboardButton::Num2 },
-            { 3, DebugViewMode::MeshletID,     io::KeyboardButton::_3, io::KeyboardButton::Num3 },
-            { 4, DebugViewMode::WorldNormal,   io::KeyboardButton::_4, io::KeyboardButton::Num4 },
-            { 5, DebugViewMode::ShadingNormal, io::KeyboardButton::_5, io::KeyboardButton::Num5 },
-            { 6, DebugViewMode::BaseColor,     io::KeyboardButton::_6, io::KeyboardButton::Num6 },
-            { 7, DebugViewMode::Surface,       io::KeyboardButton::_7, io::KeyboardButton::Num7 },
-            { 8, DebugViewMode::UV0,           io::KeyboardButton::_8, io::KeyboardButton::Num8 },
-            { 9, DebugViewMode::WorldPosition, io::KeyboardButton::_9, io::KeyboardButton::Num9 },
-            { 0, DebugViewMode::CullIdentity,  io::KeyboardButton::_0, io::KeyboardButton::Num0 },
+            { 1, mtl::DebugViewMode::Off,           io::KeyboardButton::_1, io::KeyboardButton::Num1 },
+            { 2, mtl::DebugViewMode::GeometryID,    io::KeyboardButton::_2, io::KeyboardButton::Num2 },
+            { 3, mtl::DebugViewMode::MeshletID,     io::KeyboardButton::_3, io::KeyboardButton::Num3 },
+            { 4, mtl::DebugViewMode::WorldNormal,   io::KeyboardButton::_4, io::KeyboardButton::Num4 },
+            { 5, mtl::DebugViewMode::ShadingNormal, io::KeyboardButton::_5, io::KeyboardButton::Num5 },
+            { 6, mtl::DebugViewMode::BaseColor,     io::KeyboardButton::_6, io::KeyboardButton::Num6 },
+            { 7, mtl::DebugViewMode::Surface,       io::KeyboardButton::_7, io::KeyboardButton::Num7 },
+            { 8, mtl::DebugViewMode::UV0,           io::KeyboardButton::_8, io::KeyboardButton::Num8 },
+            { 9, mtl::DebugViewMode::WorldPosition, io::KeyboardButton::_9, io::KeyboardButton::Num9 },
+            { 0, mtl::DebugViewMode::CullIdentity,  io::KeyboardButton::_0, io::KeyboardButton::Num0 },
         };
 
         constexpr uint32 kAltBindingCount =
             static_cast<uint32>(sizeof(kAltBindings) / sizeof(kAltBindings[0]));
 
-        constexpr uint32 ModeBit(const DebugViewMode mode)
+        constexpr uint32 ModeBit(const mtl::DebugViewMode mode)
         {
             return 1u << static_cast<uint32>(mode);
         }

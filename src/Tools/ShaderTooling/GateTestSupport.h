@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/mtl/MaterialDomain.h>
@@ -95,14 +95,14 @@ namespace gate
     ///
     /// 失败时 `error` 取领域后端/网格构建的报错；两者都没有时给一句兜底，
     /// 免得诊断变成空行（GLogError 不进 stdout，门禁里看不见）。
-    static std::unique_ptr<ShaderBuildContext> BuildViaDomainBackend(
-        const ResolvedMaterial &definition,
-        const MaterialBuildRequest &request,
+    static std::unique_ptr<mtl::ShaderBuildContext> BuildViaDomainBackend(
+        const mtl::ResolvedMaterial &definition,
+        const mtl::MaterialBuildRequest &request,
         std::string &error)
     {
         InstallDomainShaderBuildBackend();
-        std::unique_ptr<ShaderBuildContext> ctx;
-        ShaderProgramBuildBackend *backend = GetShaderProgramBuildBackend();
+        std::unique_ptr<mtl::ShaderBuildContext> ctx;
+        mtl::ShaderProgramBuildBackend *backend = mtl::GetShaderProgramBuildBackend();
         if (!backend)
             error = "domain backend slot empty";
         else
@@ -529,17 +529,17 @@ namespace gate
         uint32_t wired = 0;
         for (uint32_t index = 1; index < 32; ++index)
         {
-            const InterStageSemantic semantic =
-                static_cast<InterStageSemantic>(index);
-            const InterStageSemanticInfo *info =
-                GetInterStageSemanticInfo(semantic);
+            const mtl::InterStageSemantic semantic =
+                static_cast<mtl::InterStageSemantic>(index);
+            const mtl::InterStageSemanticInfo *info =
+                mtl::GetInterStageSemanticInfo(semantic);
             if (!info || !info->shader_symbol || !info->location_macro)
                 continue;
 
             // 「已接线」的判据是发射器本身：只有这一条语义也发得出来，才算接通。
             hgl::AnsiString emitted;
-            if (!EmitInterStageVaryingOptions(
-                    GetInterStageSemanticMask(semantic), emitted))
+            if (!mtl::EmitInterStageVaryingOptions(
+                    mtl::GetInterStageSemanticMask(semantic), emitted))
                 continue;
             ++wired;
 
@@ -580,7 +580,7 @@ namespace gate
                 continue;
             }
 
-            const char *expected_type = GetGLSLTypeName(
+            const char *expected_type = mtl::GetGLSLTypeName(
                 info->value_shape.scalar_type,
                 info->value_shape.component_count);
             if (!expected_type)
@@ -592,7 +592,7 @@ namespace gate
             }
 
             const bool flat =
-                info->interpolation == InterStageInterpolation::Flat;
+                info->interpolation == mtl::InterStageInterpolation::Flat;
 
             // ── 网格段：`out` 数组，维数取自调度宏 ──
             //
@@ -667,9 +667,9 @@ namespace gate
             bool emittable = false;
             for (uint32_t index = 1; index < 32 && !emittable; ++index)
             {
-                const InterStageSemanticInfo *info =
-                    GetInterStageSemanticInfo(
-                        static_cast<InterStageSemantic>(index));
+                const mtl::InterStageSemanticInfo *info =
+                    mtl::GetInterStageSemanticInfo(
+                        static_cast<mtl::InterStageSemantic>(index));
                 if (!info || !info->location_macro)
                     continue;
                 static const char *const kLocationPrefix = "HGL_LOCATION_";
@@ -679,9 +679,9 @@ namespace gate
                     continue;
 
                 hgl::AnsiString probe;
-                emittable = EmitInterStageVaryingOptions(
-                    GetInterStageSemanticMask(
-                        static_cast<InterStageSemantic>(index)),
+                emittable = mtl::EmitInterStageVaryingOptions(
+                    mtl::GetInterStageSemanticMask(
+                        static_cast<mtl::InterStageSemantic>(index)),
                     probe);
             }
 
@@ -947,8 +947,8 @@ namespace gate
                 "fixed mesh master corpus lost its CharQuad master");
     }
 
-    static bool CheckVertexEntries(const std::vector<SerializedVertexEntry> &actual,
-                                   const std::vector<SerializedVertexEntry> &expected,
+    static bool CheckVertexEntries(const std::vector<mtl::SerializedVertexEntry> &actual,
+                                   const std::vector<mtl::SerializedVertexEntry> &expected,
                                    std::string &diagnostic)
     {
         if (actual.size() != expected.size())
@@ -975,12 +975,12 @@ namespace gate
     ///
     /// definition 中间层（`.definition.toml`）移除后，「按 ID 取定义」一律换成
     /// 「按领域合成定义」：契约来自 `MaterialDomainContract`，配方只负责覆盖。
-    static bool BuildResolvedMaterialForDomain(const MaterialDomain domain,
-                                           ResolvedMaterial &out_definition)
+    static bool BuildResolvedMaterialForDomain(const mtl::MaterialDomain domain,
+                                           mtl::ResolvedMaterial &out_definition)
     {
-        MaterialRecipe recipe{};
+        mtl::MaterialRecipe recipe{};
         recipe.domain = domain;
-        return ResolveMaterialFromRecipe(recipe, out_definition);
+        return mtl::ResolveMaterialFromRecipe(recipe, out_definition);
     }
 
 
@@ -1113,10 +1113,10 @@ namespace gate
     // 形状键只吃（顶点节点配置、varying、位置格式、mesh 模式、invocation 上限），
     // 与模板/profile 无关，所以捕获侧可以用路由器选模板而不必复现这条用例
     // 手选的模板 ID；但**几何不能抄两份**——抄歪了只会静默少覆盖一个形状。
-    static const GeometryVertexFormat kCacheIdentityLitGeometryA{
-        {VertexSemantic::Position, VF_V3F},
-        {VertexSemantic::TexCoord, VF_V2F},
-        {VertexSemantic::Normal,   VF_V3F}
+    static const scene::GeometryVertexFormat kCacheIdentityLitGeometryA{
+        {graph::VertexSemantic::Position, VF_V3F},
+        {graph::VertexSemantic::TexCoord, VF_V2F},
+        {graph::VertexSemantic::Normal,   VF_V3F}
     };
     // 「同语义、不同 ABI」的对照几何：TexCoord 从 VF_V2F（8B）换成 VF_V2HF（RG16F，4B），
     // s1_uv 模块随之从 s1_uv 变成 s1_uv_rg16f —— 顶点输入文本与流哈希必须不同。
@@ -1124,28 +1124,28 @@ namespace gate
     // 这里刻意不再用 VF_V2I16 制造对照：2 分量位置只能配 2D 映射的材质，而 `lit`
     // 是 Passthrough3D，那份 GLSL 的 `vec4(vec3, 1.0)`/`vec4(vec2, 1.0)` 根本编不过。
     // 生成期已把「位置分量数 ↔ 映射分量数」做成硬门，ABI 对照只能换非位置语义。
-    static const GeometryVertexFormat kCacheIdentityLitGeometryB{
-        {VertexSemantic::Position, VF_V3F},
-        {VertexSemantic::TexCoord, VF_V2HF},
-        {VertexSemantic::Normal,   VF_V3F}
+    static const scene::GeometryVertexFormat kCacheIdentityLitGeometryB{
+        {graph::VertexSemantic::Position, VF_V3F},
+        {graph::VertexSemantic::TexCoord, VF_V2HF},
+        {graph::VertexSemantic::Normal,   VF_V3F}
     };
     // 引擎标准紧凑几何（SimpleSphere / BasicLitMeshes / LoadGeometry / LoadModel 等示例）：
     // TexCoord 为 VF_V2HF（RG16F），Normal 为 VF_V2UN8（RG8 octahedral）。
-    static const GeometryVertexFormat kCacheIdentityLitGeometryStandard{
-        {VertexSemantic::Position, VF_V3F},
-        {VertexSemantic::TexCoord, VF_V2HF},
-        {VertexSemantic::Normal,   VF_V2UN8}
+    static const scene::GeometryVertexFormat kCacheIdentityLitGeometryStandard{
+        {graph::VertexSemantic::Position, VF_V3F},
+        {graph::VertexSemantic::TexCoord, VF_V2HF},
+        {graph::VertexSemantic::Normal,   VF_V2UN8}
     };
-    static const GeometryVertexFormat kCacheIdentityColorGeometry{
-        {VertexSemantic::Position, VF_V3F},
-        {VertexSemantic::Color,    VF_V4UN8}
+    static const scene::GeometryVertexFormat kCacheIdentityColorGeometry{
+        {graph::VertexSemantic::Position, VF_V3F},
+        {graph::VertexSemantic::Color,    VF_V4UN8}
     };
-    static const GeometryVertexFormat kCacheIdentityPureColorGeometry{
-        {VertexSemantic::Position, VF_V3F}
+    static const scene::GeometryVertexFormat kCacheIdentityPureColorGeometry{
+        {graph::VertexSemantic::Position, VF_V3F}
     };
-    static const GeometryVertexFormat kCacheIdentityLuminanceGeometry{
-        {VertexSemantic::Position,  VF_V3F},
-        {VertexSemantic::Luminance, VF_V1UN8}
+    static const scene::GeometryVertexFormat kCacheIdentityLuminanceGeometry{
+        {graph::VertexSemantic::Position,  VF_V3F},
+        {graph::VertexSemantic::Luminance, VF_V1UN8}
     };
 
 
@@ -1713,12 +1713,12 @@ namespace gate
     /// 放在清单同目录下，探针只认「含 program_manifest.pmf 的那个目录」这一个路径。
     /// 字段名与 RuntimeFormProbe.cpp 的 LoadExpectation() 严格对应，改一处必须同步另一处。
     static bool WriteManifestExpectation(
-        const ShaderArtifactStore &store,
-        const ResolvedMaterial &definition,
-        const ShaderProgramManifestEntry &entry)
+        const mtl::ShaderArtifactStore &store,
+        const mtl::ResolvedMaterial &definition,
+        const mtl::ShaderProgramManifestEntry &entry)
     {
         const hgl::OSString manifest_os =
-            MakeShaderProgramManifestPath(store.GetRootPath());
+            mtl::MakeShaderProgramManifestPath(store.GetRootPath());
         const std::filesystem::path manifest_path(manifest_os.c_str());
 
         std::ofstream out(
@@ -1726,8 +1726,8 @@ namespace gate
         if (!out)
             return false;
 
-        const ShaderProgramKey program_key = entry.program_link.BuildKey();
-        out << "domain=" << GetMaterialDomainName(definition.domain) << "\n"
+        const mtl::ShaderProgramKey program_key = entry.program_link.BuildKey();
+        out << "domain=" << mtl::GetMaterialDomainName(definition.domain) << "\n"
             << "program_digest=" << program_key.GetDigest() << "\n"
             << "lookup_key=" << entry.lookup_key << "\n"
             << "mesh_stage_digest=" << program_key.mesh_stage_digest << "\n"
@@ -1771,22 +1771,22 @@ namespace gate
     ///
     /// 刻意给全 6 个语义：领域契约会按自己的 mask 取子集，多余的不会被用到；
     /// 给全才能让「同一张表覆盖所有领域」成立。
-    static const GeometryVertexFormat kReflectionCoverageGeometry{
-        {VertexSemantic::Position, VF_V3F},
-        {VertexSemantic::TexCoord, VF_V2F},
-        {VertexSemantic::Normal, VF_V3F},
-        {VertexSemantic::Color, VF_V4F},
-        {VertexSemantic::TransformID, VK_FORMAT_R32_UINT},
-        {VertexSemantic::Size, VF_V2F}
+    static const scene::GeometryVertexFormat kReflectionCoverageGeometry{
+        {graph::VertexSemantic::Position, VF_V3F},
+        {graph::VertexSemantic::TexCoord, VF_V2F},
+        {graph::VertexSemantic::Normal, VF_V3F},
+        {graph::VertexSemantic::Color, VF_V4F},
+        {graph::VertexSemantic::TransformID, VK_FORMAT_R32_UINT},
+        {graph::VertexSemantic::Size, VF_V2F}
     };
 
-    static const GeometryVertexFormat kReflectionCoveragePaletteGeometry{
-        {VertexSemantic::Position, VF_V3F},
-        {VertexSemantic::TexCoord, VF_V2F},
-        {VertexSemantic::Normal, VF_V3F},
-        {VertexSemantic::Color, VK_FORMAT_R8_UINT},
-        {VertexSemantic::TransformID, VK_FORMAT_R32_UINT},
-        {VertexSemantic::Size, VF_V2F}
+    static const scene::GeometryVertexFormat kReflectionCoveragePaletteGeometry{
+        {graph::VertexSemantic::Position, VF_V3F},
+        {graph::VertexSemantic::TexCoord, VF_V2F},
+        {graph::VertexSemantic::Normal, VF_V3F},
+        {graph::VertexSemantic::Color, VK_FORMAT_R8_UINT},
+        {graph::VertexSemantic::TransformID, VK_FORMAT_R32_UINT},
+        {graph::VertexSemantic::Size, VF_V2F}
     };
 
     /// 2D 位置几何：`Position` 用 `VF_V2F`。
@@ -1794,22 +1794,22 @@ namespace gate
     /// `LineQuad` 的端点读取按 `position_format` 分叉：`R32G32_SFLOAT` 要把
     /// `vec2` 补成 `vec3(..., 0.0)`，其余直读 `vec3`。两条分支的 GLSL 不同，
     /// 只有几何位置格式能选中它们——共享表恒为 `VF_V3F`，vec2 那条永远走不到。
-    static const GeometryVertexFormat kReflectionCoverageGeometry2D{
-        {VertexSemantic::Position, VF_V2F},
-        {VertexSemantic::TexCoord, VF_V2F},
-        {VertexSemantic::Normal, VF_V3F},
-        {VertexSemantic::Color, VF_V4F},
-        {VertexSemantic::TransformID, VK_FORMAT_R32_UINT},
-        {VertexSemantic::Size, VF_V2F}
+    static const scene::GeometryVertexFormat kReflectionCoverageGeometry2D{
+        {graph::VertexSemantic::Position, VF_V2F},
+        {graph::VertexSemantic::TexCoord, VF_V2F},
+        {graph::VertexSemantic::Normal, VF_V3F},
+        {graph::VertexSemantic::Color, VF_V4F},
+        {graph::VertexSemantic::TransformID, VK_FORMAT_R32_UINT},
+        {graph::VertexSemantic::Size, VF_V2F}
     };
 
     struct ReflectionCoverageVariant
     {
         /// 身份只由领域决定：矩阵按领域取定义，配方/资产不再携带定义 ID。
-        MaterialDomain domain;
+        mtl::MaterialDomain domain;
         const char *variant_slug;
-        ShaderProgramPurpose purpose;
-        PassProfileID profile_id;
+        mtl::ShaderProgramPurpose purpose;
+        mtl::PassProfileID profile_id;
         bool has_geometry;   // CharQuad 文本材质无需几何顶点格式（mesh 自声明 SSBO）
         /// 强制 alpha_test（覆盖材质定义里的渲染状态）。
         ///
@@ -1823,7 +1823,7 @@ namespace gate
         /// `definition.mesh_shader_mode` > `primitive_type` 推断：
         /// `CharQuad` 靠材质定义显式指定，`LineQuad` 则只能由 `Lines` 推出来。
         /// 默认 `Triangles` = 前 14 个变体全部走 `VertexPassthrough`。
-        PrimitiveType primitive_type = PrimitiveType::Triangles;
+        graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
         /// 位置属性用 `VF_V2F`（见 `kReflectionCoverageGeometry2D`）。
         ///
         /// 只对 `position_mapping` 需要 vec2 Position 的材质成立
@@ -1853,95 +1853,95 @@ namespace gate
     /// 两张快照（结构、发射顺序）共用此表——矩阵只有一份，新增材质不会漏测其中一张。
     static const ReflectionCoverageVariant kReflectionCoverageVariants[] =
     {
-        { MaterialDomain::StandardOpaque, "lit-forward-opaque",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::ForwardLitShadowedAO, true, false },
-        { MaterialDomain::StandardOpaque, "lit-depth-only",
-          ShaderProgramPurpose::DepthOnly,
-          PassProfileID::ShadowCasterOpaque, true, false },
-        { MaterialDomain::StandardOpaque, "lit-shadow-depth",
-          ShaderProgramPurpose::ShadowDepth,
-          PassProfileID::ShadowCasterOpaque, true, false },
-        { MaterialDomain::StandardOpaque, "lit-depth-masked",
-          ShaderProgramPurpose::DepthOnly,
-          PassProfileID::ShadowCasterMasked, true, true },
-        { MaterialDomain::StandardOpaque, "lit-shadow-masked",
-          ShaderProgramPurpose::ShadowDepth,
-          PassProfileID::ShadowCasterMasked, true, true },
+        { mtl::MaterialDomain::StandardOpaque, "lit-forward-opaque",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::ForwardLitShadowedAO, true, false },
+        { mtl::MaterialDomain::StandardOpaque, "lit-depth-only",
+          mtl::ShaderProgramPurpose::DepthOnly,
+          mtl::PassProfileID::ShadowCasterOpaque, true, false },
+        { mtl::MaterialDomain::StandardOpaque, "lit-shadow-depth",
+          mtl::ShaderProgramPurpose::ShadowDepth,
+          mtl::PassProfileID::ShadowCasterOpaque, true, false },
+        { mtl::MaterialDomain::StandardOpaque, "lit-depth-masked",
+          mtl::ShaderProgramPurpose::DepthOnly,
+          mtl::PassProfileID::ShadowCasterMasked, true, true },
+        { mtl::MaterialDomain::StandardOpaque, "lit-shadow-masked",
+          mtl::ShaderProgramPurpose::ShadowDepth,
+          mtl::PassProfileID::ShadowCasterMasked, true, true },
         // Filament 高级 PBR 域：64B payload 行 + filament 高级槽实现。
         // 前向与蒙版阴影各一条，覆盖 material_source_pbr_advanced 的两条求值路径。
-        { MaterialDomain::StandardAdvanced, "adv-lit-forward",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::ForwardLitShadowedAO, true, false },
-        { MaterialDomain::StandardAdvanced, "adv-lit-shadow-masked",
-          ShaderProgramPurpose::ShadowDepth,
-          PassProfileID::ShadowCasterMasked, true, true },
-        { MaterialDomain::VertexPalette, "vertex-palette-color-forward",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::ForwardUnlit, true, false },
-        { MaterialDomain::VertexColor, "vertex-color-forward",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::ForwardUnlit, true, false },
-        { MaterialDomain::VertexLuminance, "vertex-luminance-forward",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::ForwardUnlit, true, false },
-        { MaterialDomain::UnlitTexture, "unlit-texture-forward",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::ForwardUnlit, true, false,
-          PrimitiveType::Triangles, true },
-        { MaterialDomain::DebugNormal, "debug-normal-forward",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::ForwardUnlit, true, false },
-        { MaterialDomain::Sky, "sky-cube-forward",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::Sky, true, false,
-          PrimitiveType::Triangles, false, "surface_sky_cube" },
-        { MaterialDomain::Sky, "sky-minimal-forward",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::Sky, true, false },
-        { MaterialDomain::Checker2D, "checkerboard-2d-forward",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::ForwardUnlit, true, false,
-          PrimitiveType::Triangles, true },
-        { MaterialDomain::Text2D, "text-gpu-charquad",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::ForwardUnlit, false, false },
+        { mtl::MaterialDomain::StandardAdvanced, "adv-lit-forward",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::ForwardLitShadowedAO, true, false },
+        { mtl::MaterialDomain::StandardAdvanced, "adv-lit-shadow-masked",
+          mtl::ShaderProgramPurpose::ShadowDepth,
+          mtl::PassProfileID::ShadowCasterMasked, true, true },
+        { mtl::MaterialDomain::VertexPalette, "vertex-palette-color-forward",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::ForwardUnlit, true, false },
+        { mtl::MaterialDomain::VertexColor, "vertex-color-forward",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::ForwardUnlit, true, false },
+        { mtl::MaterialDomain::VertexLuminance, "vertex-luminance-forward",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::ForwardUnlit, true, false },
+        { mtl::MaterialDomain::UnlitTexture, "unlit-texture-forward",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::ForwardUnlit, true, false,
+          graph::PrimitiveType::Triangles, true },
+        { mtl::MaterialDomain::DebugNormal, "debug-normal-forward",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::ForwardUnlit, true, false },
+        { mtl::MaterialDomain::Sky, "sky-cube-forward",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::Sky, true, false,
+          graph::PrimitiveType::Triangles, false, "surface_sky_cube" },
+        { mtl::MaterialDomain::Sky, "sky-minimal-forward",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::Sky, true, false },
+        { mtl::MaterialDomain::Checker2D, "checkerboard-2d-forward",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::ForwardUnlit, true, false,
+          graph::PrimitiveType::Triangles, true },
+        { mtl::MaterialDomain::Text2D, "text-gpu-charquad",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::ForwardUnlit, false, false },
         // LineQuad 是第三种 mesh 发射模式，只能由 `primitive_type = Lines` 推出来
         // （材质定义里没有对应字段）。这些用例覆盖 LineQuad 固定拓扑 master 与
         // `module/stage/line_quad_body.glsl` 的端点读取路径，避免该独立几何路径退化后漏报。
-        { MaterialDomain::VertexColor, "vertex-color-lines-quad",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::ForwardUnlit, true, false,
-          PrimitiveType::Lines, false },
+        { mtl::MaterialDomain::VertexColor, "vertex-color-lines-quad",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::ForwardUnlit, true, false,
+          graph::PrimitiveType::Lines, false },
         // 2D 位置需要与顶点格式匹配的 2D 映射模块。用 checkerboard_2d
         // （NDCLift）覆盖 VF_V2F 夹具，避免把 Passthrough3D 的 vec3 ABI 错配进来。
-        { MaterialDomain::Checker2D, "checkerboard-2d-lines-quad-2d",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::ForwardUnlit, true, false,
-          PrimitiveType::Lines, true },
+        { mtl::MaterialDomain::Checker2D, "checkerboard-2d-lines-quad-2d",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::ForwardUnlit, true, false,
+          graph::PrimitiveType::Lines, true },
         // LineList 是第四种发射模式（原生 1px 线图元），与 CharQuad 一样由
         // `definition.mesh_shader_mode` 显式指定（VertexPaletteLines 领域契约携带），
         // 不依赖 primitive_type 推断。覆盖 linelist_128.mesh 与 line_list_body.glsl。
-        { MaterialDomain::VertexPaletteLines, "vertex-palette-lines-list",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::ForwardUnlit, true, false,
-          PrimitiveType::Lines, false },
-        { MaterialDomain::DebugAttribute, "debug-cull-identity",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::ForwardUnlit, true, false,
-          PrimitiveType::Triangles, false, nullptr, true },
+        { mtl::MaterialDomain::VertexPaletteLines, "vertex-palette-lines-list",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::ForwardUnlit, true, false,
+          graph::PrimitiveType::Lines, false },
+        { mtl::MaterialDomain::DebugAttribute, "debug-cull-identity",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::ForwardUnlit, true, false,
+          graph::PrimitiveType::Triangles, false, nullptr, true },
         // DebugView 的调色板身份通道：与上一条同形状（直发 `tri_192.mesh`），
         // 只把宏换掉，专门锁住「非 Meshlet 几何 × 调试宏」这条生产可达但从前
         // 从未编译过的组合。MeshletID 与 GeometryID 在 mesh 侧走不同的 `#if`
         // 分支，因此两条都要单独过编译。
-        { MaterialDomain::DebugAttribute, "debug-meshlet-id-direct",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::ForwardUnlit, true, false,
-          PrimitiveType::Triangles, false, nullptr, false, "HGL_DEBUG_VIEW_MESHLET" },
-        { MaterialDomain::DebugAttribute, "debug-geometry-id-direct",
-          ShaderProgramPurpose::ForwardColor,
-          PassProfileID::ForwardUnlit, true, false,
-          PrimitiveType::Triangles, false, nullptr, false, "HGL_DEBUG_VIEW_GEOMETRY_ID" },
+        { mtl::MaterialDomain::DebugAttribute, "debug-meshlet-id-direct",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::ForwardUnlit, true, false,
+          graph::PrimitiveType::Triangles, false, nullptr, false, "HGL_DEBUG_VIEW_MESHLET" },
+        { mtl::MaterialDomain::DebugAttribute, "debug-geometry-id-direct",
+          mtl::ShaderProgramPurpose::ForwardColor,
+          mtl::PassProfileID::ForwardUnlit, true, false,
+          graph::PrimitiveType::Triangles, false, nullptr, false, "HGL_DEBUG_VIEW_GEOMETRY_ID" },
     };
 
     /// 采样器预设表是进程级单例，`BuildSamplerMacros` 靠它把 `Trilinear`
@@ -1952,11 +1952,11 @@ namespace gate
     /// 随「跑哪个组」而变。快照门必须自带前置条件，否则 golden 自身不可信。
     static bool EnsureSamplerPresetsLoaded(std::string &diagnostic)
     {
-        auto &lib = SamplerPresetLibrary::Instance();
+        auto &lib = mtl::SamplerPresetLibrary::Instance();
         if (lib.GetCount() != 0)
             return true;
 
-        const std::string path = GetShaderLibraryPath() + "/contract/sampler.toml";
+        const std::string path = mtl::GetShaderLibraryPath() + "/contract/sampler.toml";
         const hgl::filesystem::Path sampler_toml(hgl::ToOSString(path));
         if (lib.Load(sampler_toml.ToOSString()))
             return true;
@@ -1965,35 +1965,35 @@ namespace gate
         return false;
     }
 
-    static ScenePassProfile MakeReflectionCoverageProfile(
-        const PassProfileID profile_id)
+    static mtl::ScenePassProfile MakeReflectionCoverageProfile(
+        const mtl::PassProfileID profile_id)
     {
         switch (profile_id)
         {
-            case PassProfileID::ForwardLitShadowedAO:
-            case PassProfileID::ForwardLitShadowedIdentityAO:
-                return MakeIdentityForwardLitProfile();
-            case PassProfileID::ForwardUnlit:
-                return MakeForwardUnlitProfile();
-            case PassProfileID::Sky:
-                return MakeSkyProfile();
+            case mtl::PassProfileID::ForwardLitShadowedAO:
+            case mtl::PassProfileID::ForwardLitShadowedIdentityAO:
+                return mtl::MakeIdentityForwardLitProfile();
+            case mtl::PassProfileID::ForwardUnlit:
+                return mtl::MakeForwardUnlitProfile();
+            case mtl::PassProfileID::Sky:
+                return mtl::MakeSkyProfile();
             default:
-                return MakeShadowCasterProfile();
+                return mtl::MakeShadowCasterProfile();
         }
     }
 
     /// 按快照矩阵构建一个材质实例。失败时把原因写进 `diagnostic` 并返回 nullptr。
-    static std::unique_ptr<ShaderBuildContext> BuildReflectionCoverageVariant(
+    static std::unique_ptr<mtl::ShaderBuildContext> BuildReflectionCoverageVariant(
         const ReflectionCoverageVariant &variant, std::string &diagnostic,
         FixedFragmentSource *out_fixed = nullptr,
         hgl::AnsiString *out_mesh_options = nullptr,
         hgl::AnsiString *out_common_options = nullptr)
     {
-        ResolvedMaterial definition{};
+        mtl::ResolvedMaterial definition{};
         if (!BuildResolvedMaterialForDomain(variant.domain, definition))
         {
             diagnostic = std::string("domain definition unavailable: ")
-                + GetMaterialDomainName(variant.domain);
+                + mtl::GetMaterialDomainName(variant.domain);
             return nullptr;
         }
         if (variant.cull_identity)
@@ -2012,7 +2012,7 @@ namespace gate
         if (variant.surface_module_name)
             definition.surface_module_name = variant.surface_module_name;
 
-        MaterialBuildRequest request{};
+        mtl::MaterialBuildRequest request{};
         request.recipe.domain = definition.domain;
         if (variant.cull_identity)
         {
@@ -2037,12 +2037,12 @@ namespace gate
         request.defer_finalize = true;
         request.shader_program_purpose = variant.purpose;
 
-        PassProfileValidationDiagnostic template_diagnostic{};
-        if (!ResolveScenePassProfileRequest(
+        mtl::PassProfileValidationDiagnostic template_diagnostic{};
+        if (!mtl::ResolveScenePassProfileRequest(
                 variant.profile_id, hgl::graph::ShaderStage::Fragment,
                 MakeReflectionCoverageProfile(variant.profile_id),
                 request.render_template_request, template_diagnostic)
-         || !AppendMaterialPassProfileRoots(
+         || !mtl::AppendMaterialPassProfileRoots(
                 definition, request.render_template_request))
         {
             diagnostic = std::string("template request resolve failed: ")
@@ -2067,7 +2067,7 @@ namespace gate
 
         // 网格 options：生产侧由后端落盘并挑成对目录；本门手写编译，自己收下文本。
         MaterialProgramBuildCapture capture{};
-        std::unique_ptr<ShaderBuildContext> ctx(
+        std::unique_ptr<mtl::ShaderBuildContext> ctx(
             AssembleMaterialProgram(nullptr, request, definition, &capture, fixed_stage));
         if (!ctx)
         {
@@ -2216,8 +2216,8 @@ namespace gate
     struct DomainBackendEquivShape
     {
         const char *label;
-        MaterialDomain domain;
-        ShaderProgramPurpose purpose;
+        mtl::MaterialDomain domain;
+        mtl::ShaderProgramPurpose purpose;
         bool alpha_test;
         // 领域内可选的表面模块形态（配方唯一能自选的模块槽）：Sky 的
         // sky_minimal / sky_cube 差别只在这里，golden 的反射形状随之不同。
@@ -2229,29 +2229,29 @@ namespace gate
     /// 新增条目一律追加到末尾。
     static const DomainBackendEquivShape kDomainBackendEquivShapes[] =
     {
-        { "fwd",          MaterialDomain::StandardOpaque, ShaderProgramPurpose::ForwardColor, false },
-        { "fwd-alpha",    MaterialDomain::StandardOpaque, ShaderProgramPurpose::ForwardColor, true  },
-        { "shadow",       MaterialDomain::StandardOpaque, ShaderProgramPurpose::ShadowDepth,  false },
-        { "shadow-alpha", MaterialDomain::StandardOpaque, ShaderProgramPurpose::ShadowDepth,  true  },
-        { "sky",          MaterialDomain::Sky,            ShaderProgramPurpose::ForwardColor, false,
+        { "fwd",          mtl::MaterialDomain::StandardOpaque, mtl::ShaderProgramPurpose::ForwardColor, false },
+        { "fwd-alpha",    mtl::MaterialDomain::StandardOpaque, mtl::ShaderProgramPurpose::ForwardColor, true  },
+        { "shadow",       mtl::MaterialDomain::StandardOpaque, mtl::ShaderProgramPurpose::ShadowDepth,  false },
+        { "shadow-alpha", mtl::MaterialDomain::StandardOpaque, mtl::ShaderProgramPurpose::ShadowDepth,  true  },
+        { "sky",          mtl::MaterialDomain::Sky,            mtl::ShaderProgramPurpose::ForwardColor, false,
           "surface_sky_cube" },
-        { "unlit-tex",    MaterialDomain::UnlitTexture,   ShaderProgramPurpose::ForwardColor, false },
-        { "vert-color",   MaterialDomain::VertexColor,    ShaderProgramPurpose::ForwardColor, false },
-        { "vert-lum",     MaterialDomain::VertexLuminance, ShaderProgramPurpose::ForwardColor, false },
-        { "vert-pal",     MaterialDomain::VertexPalette,  ShaderProgramPurpose::ForwardColor, false },
-        { "unlit-solid",  MaterialDomain::UnlitSolid,     ShaderProgramPurpose::ForwardColor, false },
-        { "checker-2d",   MaterialDomain::Checker2D,      ShaderProgramPurpose::ForwardColor, false },
-        { "checker-3d",   MaterialDomain::Checker3D,      ShaderProgramPurpose::ForwardColor, false },
-        { "err-check-3d", MaterialDomain::ErrorChecker3D, ShaderProgramPurpose::ForwardColor, false },
-        { "text-gpu",     MaterialDomain::Text2D,         ShaderProgramPurpose::ForwardColor, false },
-        { "debug-normal", MaterialDomain::DebugNormal,    ShaderProgramPurpose::ForwardColor, false },
+        { "unlit-tex",    mtl::MaterialDomain::UnlitTexture,   mtl::ShaderProgramPurpose::ForwardColor, false },
+        { "vert-color",   mtl::MaterialDomain::VertexColor,    mtl::ShaderProgramPurpose::ForwardColor, false },
+        { "vert-lum",     mtl::MaterialDomain::VertexLuminance, mtl::ShaderProgramPurpose::ForwardColor, false },
+        { "vert-pal",     mtl::MaterialDomain::VertexPalette,  mtl::ShaderProgramPurpose::ForwardColor, false },
+        { "unlit-solid",  mtl::MaterialDomain::UnlitSolid,     mtl::ShaderProgramPurpose::ForwardColor, false },
+        { "checker-2d",   mtl::MaterialDomain::Checker2D,      mtl::ShaderProgramPurpose::ForwardColor, false },
+        { "checker-3d",   mtl::MaterialDomain::Checker3D,      mtl::ShaderProgramPurpose::ForwardColor, false },
+        { "err-check-3d", mtl::MaterialDomain::ErrorChecker3D, mtl::ShaderProgramPurpose::ForwardColor, false },
+        { "text-gpu",     mtl::MaterialDomain::Text2D,         mtl::ShaderProgramPurpose::ForwardColor, false },
+        { "debug-normal", mtl::MaterialDomain::DebugNormal,    mtl::ShaderProgramPurpose::ForwardColor, false },
         // 尾部追加（顺序被 DH.domain-backend-cache 按下标引用）：原生线图元领域。
-        { "vert-pal-lines", MaterialDomain::VertexPaletteLines, ShaderProgramPurpose::ForwardColor, false },
+        { "vert-pal-lines", mtl::MaterialDomain::VertexPaletteLines, mtl::ShaderProgramPurpose::ForwardColor, false },
         // 尾部追加：Filament 高级 PBR 域（64B 行 + filament 高级槽实现）。
-        { "adv-fwd", MaterialDomain::StandardAdvanced, ShaderProgramPurpose::ForwardColor, false },
-        { "adv-shadow-alpha", MaterialDomain::StandardAdvanced, ShaderProgramPurpose::ShadowDepth, true },
+        { "adv-fwd", mtl::MaterialDomain::StandardAdvanced, mtl::ShaderProgramPurpose::ForwardColor, false },
+        { "adv-shadow-alpha", mtl::MaterialDomain::StandardAdvanced, mtl::ShaderProgramPurpose::ShadowDepth, true },
         // 尾部追加：引擎内嵌调试属性域（世界法线 / 基础色 / 表面参数）。
-        { "debug-attribute", MaterialDomain::DebugAttribute, ShaderProgramPurpose::ForwardColor, false },
+        { "debug-attribute", mtl::MaterialDomain::DebugAttribute, mtl::ShaderProgramPurpose::ForwardColor, false },
     };
 
     /// reflection 的稳定文本形式。只取跨编译器稳定的字段，不含任何指令偏移。
@@ -2320,9 +2320,9 @@ namespace gate
     /// 两条路径共用的构建请求。几何格式由调用方持有（request 只存指针）。
     static bool BuildDomainEquivRequest(
         const DomainBackendEquivShape &shape,
-        ResolvedMaterial &definition,
-        GeometryVertexFormat &geometry,
-        MaterialBuildRequest &request,
+        mtl::ResolvedMaterial &definition,
+        scene::GeometryVertexFormat &geometry,
+        mtl::MaterialBuildRequest &request,
         std::string &diagnostic)
     {
         // 位置格式由领域的**规范顶点节点配置**决定，不是常量 VF_V3F：
@@ -2330,13 +2330,13 @@ namespace gate
         // 位置流，给 VF_V3F 会让 `ResolveVertexABI` 直接失败。
         VkFormat position_format = VF_V3F;
         {
-            VertexShaderNodeConfig canonical;
-            if (GetMaterialDomainCanonicalVertexNodeConfig(
+            mtl::VertexShaderNodeConfig canonical;
+            if (mtl::GetMaterialDomainCanonicalVertexNodeConfig(
                     definition.domain, canonical)
-             && canonical.input == VertexInputMode::Vec2Position)
+             && canonical.input == mtl::VertexInputMode::Vec2Position)
                 position_format = VF_V2F;
         }
-        if (!geometry.Add(VertexSemantic::Position, position_format, 0, 0))
+        if (!geometry.Add(graph::VertexSemantic::Position, position_format, 0, 0))
         {
             diagnostic = "geometry.Add(Position) failed";
             return false;
@@ -2347,8 +2347,8 @@ namespace gate
         // 手抄一遍只会给「抄漏」留机会：漏了 UV0，`ResolveVertexABI` 直接失败
         // （实测 UnlitTexture 就是这么挂的），而不是给出清晰的诊断。
         {
-            hgl::ValueArray<GlslModuleSemanticRequirement> requirements;
-            if (!GetMaterialDomainVertexSemanticRequirements(
+            hgl::ValueArray<mtl::GlslModuleSemanticRequirement> requirements;
+            if (!mtl::GetMaterialDomainVertexSemanticRequirements(
                     definition.domain, requirements))
             {
                 diagnostic = "GetMaterialDomainVertexSemanticRequirements failed";
@@ -2357,26 +2357,26 @@ namespace gate
 
             struct SemanticFormat
             {
-                VertexSemantic semantic;
+                graph::VertexSemantic semantic;
                 VkFormat format;
             };
             static const SemanticFormat kExtraSemantics[] =
             {
-                { VertexSemantic::TexCoord,    VF_V2F },
-                { VertexSemantic::Normal,      VF_V3F },
-                { VertexSemantic::Tangent,     VF_V3F },
-                { VertexSemantic::Bitangent,   VF_V3F },
-                { VertexSemantic::Color,       VF_V4F },
-                { VertexSemantic::TransformID, VF_V1U },
-                { VertexSemantic::Size,        VF_V1F },
-                { VertexSemantic::Luminance,   VF_V1F },
+                { graph::VertexSemantic::TexCoord,    VF_V2F },
+                { graph::VertexSemantic::Normal,      VF_V3F },
+                { graph::VertexSemantic::Tangent,     VF_V3F },
+                { graph::VertexSemantic::Bitangent,   VF_V3F },
+                { graph::VertexSemantic::Color,       VF_V4F },
+                { graph::VertexSemantic::TransformID, VF_V1U },
+                { graph::VertexSemantic::Size,        VF_V1F },
+                { graph::VertexSemantic::Luminance,   VF_V1F },
             };
 
             for (const SemanticFormat &entry : kExtraSemantics)
             {
-                const GlslModuleSemantic wanted =
-                    GetGlslModuleSemanticFromVertexSemantic(entry.semantic);
-                if (wanted == GlslModuleSemantic::Unknown)
+                const mtl::GlslModuleSemantic wanted =
+                    mtl::GetGlslModuleSemanticFromVertexSemantic(entry.semantic);
+                if (wanted == mtl::GlslModuleSemantic::Unknown)
                     continue;
 
                 bool required = false;
@@ -2393,7 +2393,7 @@ namespace gate
                 // 不是 RGBA 颜色。判据取自合成后的 varyings（契约驱动），不按领域名，
                 // 否则新增同类领域时这里会静默沿用 RGBA 格式。
                 const VkFormat format =
-                    entry.semantic == VertexSemantic::Color
+                    entry.semantic == graph::VertexSemantic::Color
                      && definition.vertex_varying.emit_vertex_color_from_palette
                         ? VK_FORMAT_R8_UINT
                         : entry.format;
@@ -2420,7 +2420,7 @@ namespace gate
         // 之后才写进 `request.recipe` 的，定义必须随之刷新。（历史上这里还有第二个
         // 理由——`definition.surface_module_name` 借用配方指针、悬空——那个已经
         // 修掉了：定义自持字符串，生命周期不再耦合配方。）
-        if (!ResolveMaterialFromRecipe(request.recipe, definition))
+        if (!mtl::ResolveMaterialFromRecipe(request.recipe, definition))
         {
             diagnostic = "ResolveMaterialFromRecipe(request.recipe) failed";
             return false;
@@ -2430,7 +2430,7 @@ namespace gate
         // 选模板与 profile，并顺带挂上材质模块根。早期这里手写过一份等价
         // 分支，Sky 立刻炸了（SkyCube 没有 NTB provider，路由到 ForwardUnlit
         // 而不是 ForwardLitShadowedAO）——不要再复制这些规则。
-        if (!SelectScenePassProfileRequest(
+        if (!mtl::SelectScenePassProfileRequest(
                 definition, shape.purpose, request.recipe,
                 request.render_template_request, nullptr))
         {
@@ -2441,7 +2441,7 @@ namespace gate
         // 路由器只负责「选哪个模板 + 哪个 profile」；材质自身的能力
         // （surface / ntb / shadow … 槽）要靠这一步搬进请求，否则
         // `ValidatePassProfileRequest` 会以「槽缺失」拒绝构建。
-        if (!AppendMaterialPassProfileRoots(
+        if (!mtl::AppendMaterialPassProfileRoots(
                 definition, request.render_template_request))
         {
             diagnostic = "AppendMaterialPassProfileRoots failed";
@@ -2456,21 +2456,21 @@ namespace gate
     struct CacheIdentityEmitShape
     {
         const char *label;
-        MaterialDomain domain;
-        const GeometryVertexFormat *geometry;
-        PrimitiveType primitive_type = PrimitiveType::Triangles;
+        mtl::MaterialDomain domain;
+        const scene::GeometryVertexFormat *geometry;
+        graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
     };
 
     static const CacheIdentityEmitShape kCacheIdentityEmitShapes[] =
     {
-        { "cache-lit-abi-a",   MaterialDomain::StandardOpaque, &kCacheIdentityLitGeometryA },
-        { "cache-lit-abi-b",   MaterialDomain::StandardOpaque, &kCacheIdentityLitGeometryB },
-        { "cache-lit-abi-std", MaterialDomain::StandardOpaque, &kCacheIdentityLitGeometryStandard },
-        { "cache-color",       MaterialDomain::VertexColor,    &kCacheIdentityColorGeometry },
-        { "load-geometry-wire", MaterialDomain::UnlitSolid,
-          &kCacheIdentityPureColorGeometry, PrimitiveType::Lines },
-        { "plane-grid-luminance-wire", MaterialDomain::VertexLuminance,
-          &kCacheIdentityLuminanceGeometry, PrimitiveType::Lines },
+        { "cache-lit-abi-a",   mtl::MaterialDomain::StandardOpaque, &kCacheIdentityLitGeometryA },
+        { "cache-lit-abi-b",   mtl::MaterialDomain::StandardOpaque, &kCacheIdentityLitGeometryB },
+        { "cache-lit-abi-std", mtl::MaterialDomain::StandardOpaque, &kCacheIdentityLitGeometryStandard },
+        { "cache-color",       mtl::MaterialDomain::VertexColor,    &kCacheIdentityColorGeometry },
+        { "load-geometry-wire", mtl::MaterialDomain::UnlitSolid,
+          &kCacheIdentityPureColorGeometry, graph::PrimitiveType::Lines },
+        { "plane-grid-luminance-wire", mtl::MaterialDomain::VertexLuminance,
+          &kCacheIdentityLuminanceGeometry, graph::PrimitiveType::Lines },
     };
 
     /// 网格主着色器文本必须是「纯 GLSL」。
@@ -2507,12 +2507,12 @@ namespace gate
 
     static bool CheckOneFixedMeshSource(
         const char *label,
-        const ShaderBuildContext &ctx,
+        const mtl::ShaderBuildContext &ctx,
         const std::vector<std::string> &catalog,
         int &covered,
         int &missing)
     {
-        const ShaderCreateInfo *mesh = ctx.GetStageShader(ShaderStage::Mesh);
+        const mtl::ShaderCreateInfo *mesh = ctx.GetStageShader(graph::ShaderStage::Mesh);
         if (!mesh)
         {
             std::fprintf(stdout, "[emit-fixed-mesh] %s: no mesh stage\n", label);

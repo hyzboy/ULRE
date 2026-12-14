@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 // MaterialAuthoringSideTable.h — 材质授权记录 `MaterialData` 本体 + 世界级存储（2026-11 定稿）
 //

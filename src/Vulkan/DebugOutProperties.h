@@ -1,7 +1,7 @@
 ﻿#include<hgl/type/ValueArray.h>
 #include<vulkan/vulkan.h>
 #include<iostream>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 

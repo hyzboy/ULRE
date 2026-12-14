@@ -1,6 +1,6 @@
 ﻿#pragma once
 #include <vulkan/vulkan.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 template<typename T,VkStructureType ST> struct vkstruct:public T
@@ -264,4 +264,4 @@ public:
 };
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

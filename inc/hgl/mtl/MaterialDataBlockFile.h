@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 /**
  * 材质数据块的文件层：TOML 授权 → 运行期 payload，以及 `MDB1` 二进制直通形态。

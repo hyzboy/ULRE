@@ -3,7 +3,7 @@
 #include<hgl/vk/buffer/BufferOwner.h>
 #include<hgl/vk/buffer/BufferAccess.h>
 #include<hgl/core/ResourceBorrow.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 
@@ -385,4 +385,4 @@ protected:
 
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

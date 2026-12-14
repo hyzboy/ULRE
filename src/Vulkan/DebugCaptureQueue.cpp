@@ -6,7 +6,7 @@
 #include<hgl/vk/VKPhysicalDevice.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKFormat.h>
-#include<hgl/graph/CameraInfo.h>
+#include<hgl/graph/graph::CameraInfo.h>
 #include<hgl/mtl/DebugViewMode.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/io/FileOutputStream.h>
@@ -17,9 +17,9 @@
 #include<hgl/log/Log.h>
 #include<cstdio>
 #include<cstring>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::vk
 {
@@ -1002,7 +1002,7 @@ namespace hgl::vk
             }
     }
 
-    void DebugCaptureQueue::RecordCamera(uint64_t target_id,const CameraInfo *camera)
+    void DebugCaptureQueue::RecordCamera(uint64_t target_id,const graph::CameraInfo *camera)
     {
         if(!camera || !target_id) return;
         CameraSnapshot snapshot;

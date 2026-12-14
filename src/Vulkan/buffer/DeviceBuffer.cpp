@@ -1,7 +1,7 @@
 ﻿#include<hgl/vk/buffer/DeviceBuffer.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugCaptureQueue.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 #endif
 
 namespace hgl::vk{

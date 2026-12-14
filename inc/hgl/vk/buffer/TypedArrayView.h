@@ -7,7 +7,7 @@
 #include<hgl/vk/VKDevice.h>
 
 #include<type_traits>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 
@@ -465,4 +465,4 @@ using RawAccessorFloat = TypedArrayView<RawDataAccess<float>>;
 
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

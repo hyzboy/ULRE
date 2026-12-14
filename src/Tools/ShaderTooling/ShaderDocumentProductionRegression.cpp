@@ -30,7 +30,7 @@
 #include <cstring>
 #include <vector>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 using namespace hgl::graph;
 
 using namespace hgl;
@@ -41,19 +41,19 @@ namespace
 {
     bool VerifyPayloadModuleIdentity()
     {
-        auto &registry = GetGlslModuleRegistry();
+        auto &registry = mtl::GetGlslModuleRegistry();
         const char *source_names[] = { "material_source_texture", "material_source_pbr_surface" };
-        const MaterialDomain material_domains[] = {
-            MaterialDomain::UnlitTexture, MaterialDomain::StandardOpaque };
+        const mtl::MaterialDomain material_domains[] = {
+            mtl::MaterialDomain::UnlitTexture, mtl::MaterialDomain::StandardOpaque };
         for (int i = 0; i < 2; ++i)
         {
-            ResolvedMaterial definition;
-            MaterialRecipe recipe{};
+            mtl::ResolvedMaterial definition;
+            mtl::MaterialRecipe recipe{};
             recipe.domain = material_domains[i];
             const auto *source = registry.FindByName(source_names[i]);
-            if (!source || !ResolveMaterialFromRecipe(recipe, definition))
+            if (!source || !mtl::ResolveMaterialFromRecipe(recipe, definition))
                 return false;
-            GlslModuleDefinition named = *source;
+            mtl::GlslModuleDefinition named = *source;
             named.name = "payload_test_identity_not_a_filename";
             if (!registry.Register(named))
                 return false;
@@ -63,7 +63,7 @@ namespace
             // payload 行需求必须由模块注解（`require Resource MaterialData`）决定，
             // 而不是由名字子串反推。
             bool has_payload = false;
-            const bool queried = ResolvedMaterialRequiresPayloadRow(
+            const bool queried = mtl::ResolvedMaterialRequiresPayloadRow(
                 definition.material_private_data, &definition, has_payload);
             registry.RemoveByName(named.name);
             if (!queried || has_payload != (i == 1))
@@ -73,7 +73,7 @@ namespace
             }
 
             definition.material_source_module_name = "missing_payload_provider";
-            if (ResolvedMaterialRequiresPayloadRow(
+            if (mtl::ResolvedMaterialRequiresPayloadRow(
                     definition.material_private_data, &definition, has_payload))
             {
                 GLogError(u8"Unknown payload provider must fail with a diagnostic");
@@ -86,8 +86,8 @@ namespace
     struct Fixture
     {
         const char *name;
-        MaterialDomain domain;
-        ShaderProgramPurpose purpose;
+        mtl::MaterialDomain domain;
+        mtl::ShaderProgramPurpose purpose;
         bool requires_geometry;
         bool vec2_position;
         bool include_normal;
@@ -118,18 +118,18 @@ namespace
     };
 
     bool ResolveFixtureTemplateRequest(
-        const ResolvedMaterial &definition,
-        const ShaderProgramPurpose purpose,
-        const MaterialRecipe *recipe,
-        PassProfileRequest &out_request,
+        const mtl::ResolvedMaterial &definition,
+        const mtl::ShaderProgramPurpose purpose,
+        const mtl::MaterialRecipe *recipe,
+        mtl::PassProfileRequest &out_request,
         const char *ambient_module_name)
     {
-        const MaterialRecipe effective_recipe =
-            recipe ? *recipe : MaterialRecipe{};
-        return SelectScenePassProfileRequest(
+        const mtl::MaterialRecipe effective_recipe =
+            recipe ? *recipe : mtl::MaterialRecipe{};
+        return mtl::SelectScenePassProfileRequest(
                    definition, purpose, effective_recipe, out_request,
                    ambient_module_name)
-            && AppendMaterialPassProfileRoots(definition, out_request);
+            && mtl::AppendMaterialPassProfileRoots(definition, out_request);
     }
 
     int CountText(const AnsiString &text, const char *needle)
@@ -152,8 +152,8 @@ namespace
     /// 与编译侧 `config.fixed_fragment_source` 是同一份字节）。
     bool VerifyFixedFragmentStage(
         const char *fixture,
-        const ShaderCreateInfo *actual_stage,
-        const ShaderStageKey &stage_key)
+        const mtl::ShaderCreateInfo *actual_stage,
+        const mtl::ShaderStageKey &stage_key)
     {
         if (!actual_stage)
         {
@@ -165,7 +165,7 @@ namespace
         }
 
         const auto &actual = actual_stage->GetFinalGLSL();
-        const uint64 actual_hash = HashFinalShaderSource(
+        const uint64 actual_hash = mtl::HashFinalShaderSource(
             actual.data(), actual.size());
         const int version_count = CountText(
             AnsiString(actual.c_str(), int64(actual.size())), "#version");
@@ -200,8 +200,8 @@ namespace
 
     bool VerifyFixedMeshStage(
         const char *fixture,
-        const ShaderCreateInfo *actual_stage,
-        const ShaderStageKey &stage_key)
+        const mtl::ShaderCreateInfo *actual_stage,
+        const mtl::ShaderStageKey &stage_key)
     {
         if (!actual_stage)
         {
@@ -213,7 +213,7 @@ namespace
         }
 
         const auto &actual = actual_stage->GetFinalGLSL();
-        const uint64 actual_hash = HashFinalShaderSource(
+        const uint64 actual_hash = mtl::HashFinalShaderSource(
             actual.data(), actual.size());
         if (actual_hash == 0
          || stage_key.definition_hash != actual_hash)
@@ -248,14 +248,14 @@ namespace
     bool FixtureNeedsMissingDomainMaster(
         const Fixture &fixture, AnsiString *out_reason)
     {
-        ResolvedMaterial definition{};
-        MaterialRecipe recipe{};
+        mtl::ResolvedMaterial definition{};
+        mtl::MaterialRecipe recipe{};
         recipe.domain = fixture.domain;
-        if (!ResolveMaterialFromRecipe(recipe, definition))
+        if (!mtl::ResolveMaterialFromRecipe(recipe, definition))
             return false;
 
-        DomainEntrySource probe;
-        if (ResolveDomainEntrySource(
+        mtl::DomainEntrySource probe;
+        if (mtl::ResolveDomainEntrySource(
                 definition.domain, fixture.purpose, fixture.alpha_test, probe,
                 definition.surface_module_name.c_str()))
             return false;
@@ -264,38 +264,38 @@ namespace
         {
             *out_reason =
                 AnsiString("no fixed domain master for domain=")
-                + GetMaterialDomainName(definition.domain)
+                + mtl::GetMaterialDomainName(definition.domain)
                 + " purpose=" + AnsiString::numberOf(
                       static_cast<int>(fixture.purpose));
         }
         return true;
     }
 
-    ShaderBuildContext *BuildFixtureContext(
+    mtl::ShaderBuildContext *BuildFixtureContext(
         const Fixture &fixture,
         MaterialProgramBuildCapture *capture,
-        ResolvedMaterial *out_definition = nullptr,
-        PassProfileID *out_profile_id = nullptr,
-        void (*definition_mutation)(ResolvedMaterial &) = nullptr,
+        mtl::ResolvedMaterial *out_definition = nullptr,
+        mtl::PassProfileID *out_profile_id = nullptr,
+        void (*definition_mutation)(mtl::ResolvedMaterial &) = nullptr,
         AnsiString *out_options_text = nullptr,
         AnsiString *out_skip_reason = nullptr,
         const char *fixed_mesh_source = nullptr)
     {
-        ResolvedMaterial definition{};
-        MaterialRecipe recipe{};
+        mtl::ResolvedMaterial definition{};
+        mtl::MaterialRecipe recipe{};
         recipe.domain = fixture.domain;
-        if (!ResolveMaterialFromRecipe(recipe, definition))
+        if (!mtl::ResolveMaterialFromRecipe(recipe, definition))
         {
             GLogError(
                 "[ShaderDocumentProductionRegression] fixture=%s cannot resolve domain=%s",
-                fixture.name, GetMaterialDomainName(fixture.domain));
+                fixture.name, mtl::GetMaterialDomainName(fixture.domain));
             return nullptr;
         }
 
         if (definition_mutation)
             definition_mutation(definition);
 
-        GeometryVertexFormat geometry;
+        scene::GeometryVertexFormat geometry;
         if (fixture.requires_geometry)
         {
             const VkFormat position_format =
@@ -303,26 +303,26 @@ namespace
                     ? fixture.position_format_override
                     : (fixture.vec2_position ? VF_V2F : VF_V3F);
             if (!geometry.Add(
-                    VertexSemantic::Position,
+                    graph::VertexSemantic::Position,
                     position_format,
                     0, 0))
                 return nullptr;
             const bool requires_ntb =
                 definition.ntb_module_name && definition.ntb_module_name[0];
             if (requires_ntb
-             && (!geometry.Add(VertexSemantic::TexCoord, VF_V2F, 0, 0)
-              || !geometry.Add(VertexSemantic::Normal, VF_V3F, 0, 0)))
+             && (!geometry.Add(graph::VertexSemantic::TexCoord, VF_V2F, 0, 0)
+              || !geometry.Add(graph::VertexSemantic::Normal, VF_V3F, 0, 0)))
                 return nullptr;
             if (fixture.include_normal
              && !requires_ntb
-             && !geometry.Add(VertexSemantic::Normal, VF_V3F, 0, 0))
+             && !geometry.Add(graph::VertexSemantic::Normal, VF_V3F, 0, 0))
                 return nullptr;
         }
 
-        MaterialBuildRequest request{};
+        mtl::MaterialBuildRequest request{};
         request.recipe.domain = definition.domain;
         if (fixture.recipe_2d_node_config)
-            request.recipe.vertex_node_config = Make2DNodeConfigOrtho(false);
+            request.recipe.vertex_node_config = mtl::Make2DNodeConfigOrtho(false);
         request.recipe.render_state_overrides.has_alpha_test = fixture.alpha_test;
         request.recipe.render_state_overrides.alpha_test = fixture.alpha_test;
         request.recipe.render_state_overrides.has_alpha_cutoff = fixture.alpha_test;
@@ -395,7 +395,7 @@ namespace
 
     bool VerifyFixedMeshSourcePassThrough(const Fixture &fixture)
     {
-        AutoDelete<ShaderBuildContext> generated(
+        AutoDelete<mtl::ShaderBuildContext> generated(
             BuildFixtureContext(fixture, nullptr));
         if (!generated || !generated->HasProgramLink())
         {
@@ -406,8 +406,8 @@ namespace
             return false;
         }
 
-        const ShaderCreateInfo *generated_mesh =
-            generated->GetStageShader(ShaderStage::Mesh);
+        const mtl::ShaderCreateInfo *generated_mesh =
+            generated->GetStageShader(graph::ShaderStage::Mesh);
         if (!generated_mesh || generated_mesh->GetFinalGLSL().empty())
         {
             GLogError(
@@ -417,7 +417,7 @@ namespace
             return false;
         }
 
-        AutoDelete<ShaderBuildContext> fixed(
+        AutoDelete<mtl::ShaderBuildContext> fixed(
             BuildFixtureContext(
                 fixture, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
                 generated_mesh->GetFinalGLSL().c_str()));
@@ -430,8 +430,8 @@ namespace
             return false;
         }
 
-        const ShaderCreateInfo *fixed_mesh =
-            fixed->GetStageShader(ShaderStage::Mesh);
+        const mtl::ShaderCreateInfo *fixed_mesh =
+            fixed->GetStageShader(graph::ShaderStage::Mesh);
         if (!fixed_mesh)
         {
             GLogError(
@@ -445,7 +445,7 @@ namespace
             std::strcmp(
                 generated_mesh->GetFinalGLSL().c_str(),
                 fixed_mesh->GetFinalGLSL().c_str()) == 0;
-        const uint64 fixed_source_hash = HashFinalShaderSource(
+        const uint64 fixed_source_hash = mtl::HashFinalShaderSource(
             fixed_mesh->GetFinalGLSL().data(),
             fixed_mesh->GetFinalGLSL().size());
         const bool key_matches_final_source =
@@ -522,11 +522,11 @@ namespace
     bool RunFixture(const Fixture &fixture)
     {
         MaterialProgramBuildCapture capture{};
-        ResolvedMaterial definition{};
-        PassProfileID profile_id = PassProfileID::Unknown;
+        mtl::ResolvedMaterial definition{};
+        mtl::PassProfileID profile_id = mtl::PassProfileID::Unknown;
         AnsiString options_text;
         AnsiString skip_reason;
-        AutoDelete<ShaderBuildContext> context(
+        AutoDelete<mtl::ShaderBuildContext> context(
             BuildFixtureContext(
                 fixture, &capture, &definition, &profile_id, nullptr,
                 &options_text, &skip_reason));
@@ -549,7 +549,7 @@ namespace
             return false;
         }
 
-        const ShaderLinkSpec &link = context->GetProgramLink();
+        const mtl::ShaderLinkSpec &link = context->GetProgramLink();
         // Sky 的 surface 选择已经从「文档里合成」变成「主着色器里写死」：domain
         // master 自带 `#include "module/provider/surface/surface_sky_cube.glsl"`，不再由定义挑。
         // 因此这里不再有「文档是否 include 了所选 surface」这回事 —— 该不变量由
@@ -559,7 +559,7 @@ namespace
         if (fixture.ambient_module_name && fixture.ambient_module_name[0])
         {
             const char *name = fixture.ambient_module_name;
-            const auto *source = GetGlslModuleRegistry().FindFileByName(name);
+            const auto *source = mtl::GetGlslModuleRegistry().FindFileByName(name);
             if (!source
              || CountText(options_text,
                     (AnsiString("#include \"") + source->include_path + "\"")
@@ -575,17 +575,17 @@ namespace
         // 固定源的不变量与键单源校验。
         bool valid = VerifyFixedMeshStage(
             fixture.name,
-            context->GetStageShader(ShaderStage::Mesh),
+            context->GetStageShader(graph::ShaderStage::Mesh),
             link.mesh_stage);
         valid = VerifyFixedFragmentStage(
             fixture.name,
-            context->GetStageShader(ShaderStage::Fragment),
+            context->GetStageShader(graph::ShaderStage::Fragment),
             link.fragment_stage) && valid;
 
-        const ShaderProgramArtifactMetadata &metadata =
+        const mtl::ShaderProgramArtifactMetadata &metadata =
             context->GetProgramArtifactMetadata();
-        const auto *mesh = context->GetStageShader(ShaderStage::Mesh);
-        const auto *fragment = context->GetStageShader(ShaderStage::Fragment);
+        const auto *mesh = context->GetStageShader(graph::ShaderStage::Mesh);
+        const auto *fragment = context->GetStageShader(graph::ShaderStage::Fragment);
         GLogInfo(
             "[ShaderDocumentProductionRegression] fixture=%s mesh_shape=%s source=fixed",
             fixture.name,
@@ -593,7 +593,7 @@ namespace
         if (g_dump_source_dir)
         {
             const auto dump_stage =
-                [&fixture](const ShaderCreateInfo &stage, const char *extension)
+                [&fixture](const mtl::ShaderCreateInfo &stage, const char *extension)
             {
                 return WriteDumpSourceFile(
                     fixture.name, extension,
@@ -610,9 +610,9 @@ namespace
                 valid = false;
         }
         hgl::hash::FNV1aHasher64 source_hasher;
-        source_hasher << HashFinalShaderSource(
+        source_hasher << mtl::HashFinalShaderSource(
             mesh->GetFinalGLSL().data(), mesh->GetFinalGLSL().size())
-                      << HashFinalShaderSource(
+                      << mtl::HashFinalShaderSource(
             fragment->GetFinalGLSL().data(), fragment->GetFinalGLSL().size());
         if (metadata.program_key_digest != link.BuildKey().GetDigest()
          || metadata.generated_source_digest != uint64(source_hasher))
@@ -641,10 +641,10 @@ namespace
     ///   3) 篡改 Mesh 源摘要：Mesh miss 并重新编译，Fragment 仍命中
     bool VerifyCacheHitPostCheck()
     {
-        ResolvedMaterial definition{};
-        MaterialRecipe recipe{};
-        recipe.domain = MaterialDomain::UnlitSolid;
-        if (!ResolveMaterialFromRecipe(recipe, definition))
+        mtl::ResolvedMaterial definition{};
+        mtl::MaterialRecipe recipe{};
+        recipe.domain = mtl::MaterialDomain::UnlitSolid;
+        if (!mtl::ResolveMaterialFromRecipe(recipe, definition))
         {
             GLogError(
                 "[ShaderDocumentProductionRegression] cache-hit probe cannot "
@@ -652,8 +652,8 @@ namespace
             return false;
         }
 
-        GeometryVertexFormat geometry;
-        if (!geometry.Add(VertexSemantic::Position, VF_V3F, 0, 0))
+        scene::GeometryVertexFormat geometry;
+        if (!geometry.Add(graph::VertexSemantic::Position, VF_V3F, 0, 0))
             return false;
 
         const hgl::filesystem::Path cache_root =
@@ -663,16 +663,16 @@ namespace
         // 探针不要求空缓存：上一轮留下的产物只会让首个构建直接命中，
         // 而后续独立命中断言在冷/热缓存下语义一致。
         // 在冷/热缓存下语义一致，因此可重复运行。
-        ShaderArtifactStore store(
-            cache_root.ToOSString(), ShaderCacheMode::BuildIfMissing);
+        mtl::ShaderArtifactStore store(
+            cache_root.ToOSString(), mtl::ShaderCacheMode::BuildIfMissing);
 
-        auto build_once = [&](ShaderProgramArtifactMetadata &out_metadata)
-            -> ShaderBuildContext *
+        auto build_once = [&](mtl::ShaderProgramArtifactMetadata &out_metadata)
+            -> mtl::ShaderBuildContext *
         {
-            MaterialBuildRequest request{};
+            mtl::MaterialBuildRequest request{};
             request.recipe.domain = definition.domain;
             request.geometry_vertex_format = &geometry;
-            request.shader_program_purpose = ShaderProgramPurpose::ForwardColor;
+            request.shader_program_purpose = mtl::ShaderProgramPurpose::ForwardColor;
             request.shader_artifact_store = &store;
             if (!ResolveFixtureTemplateRequest(
                     definition, request.shader_program_purpose,
@@ -684,10 +684,10 @@ namespace
             // 个 include 根，而那是插件里的进程级配置，只有后端在编译那一刻设得对。
             // 这里手写一份根管理等于把后端逻辑抄到工具里，迟早漂移。
             InstallDomainShaderBuildBackend();
-            ShaderProgramBuildBackend *backend = GetShaderProgramBuildBackend();
+            mtl::ShaderProgramBuildBackend *backend = mtl::GetShaderProgramBuildBackend();
             if (!backend)
                 return nullptr;
-            ShaderBuildContext *context =
+            mtl::ShaderBuildContext *context =
                 backend->CreateBuildContext(nullptr, definition, request);
             if (!context)
                 return nullptr;
@@ -701,8 +701,8 @@ namespace
             return context;
         };
 
-        ShaderProgramArtifactMetadata first_metadata{};
-        AutoDelete<ShaderBuildContext> first(build_once(first_metadata));
+        mtl::ShaderProgramArtifactMetadata first_metadata{};
+        AutoDelete<mtl::ShaderBuildContext> first(build_once(first_metadata));
         if (!first)
         {
             GLogError(
@@ -711,8 +711,8 @@ namespace
             return false;
         }
 
-        ShaderProgramArtifactMetadata second_metadata{};
-        AutoDelete<ShaderBuildContext> second(build_once(second_metadata));
+        mtl::ShaderProgramArtifactMetadata second_metadata{};
+        AutoDelete<mtl::ShaderBuildContext> second(build_once(second_metadata));
         if (!second)
         {
             GLogError(
@@ -729,9 +729,9 @@ namespace
             return false;
         }
 
-        const ShaderCreateInfo *mesh =
-            second->GetStageShader(ShaderStage::Mesh);
-        const uint64 mesh_source_digest = ComputeGeneratedStageSourceDigest(
+        const mtl::ShaderCreateInfo *mesh =
+            second->GetStageShader(graph::ShaderStage::Mesh);
+        const uint64 mesh_source_digest = mtl::ComputeGeneratedStageSourceDigest(
             mesh->GetFinalGLSL().data(), mesh->GetFinalGLSL().size());
         if (!store.SaveStageSPV(
                 second->GetProgramLink().mesh_stage,
@@ -745,8 +745,8 @@ namespace
             return false;
         }
 
-        ShaderProgramArtifactMetadata third_metadata{};
-        AutoDelete<ShaderBuildContext> third(build_once(third_metadata));
+        mtl::ShaderProgramArtifactMetadata third_metadata{};
+        AutoDelete<mtl::ShaderBuildContext> third(build_once(third_metadata));
         if (!third)
         {
             GLogError(
@@ -788,10 +788,10 @@ namespace
             ++built;
 
             MaterialProgramBuildCapture capture_a{};
-            AutoDelete<ShaderBuildContext> a(
+            AutoDelete<mtl::ShaderBuildContext> a(
                 BuildFixtureContext(fixture, &capture_a));
             MaterialProgramBuildCapture capture_b{};
-            AutoDelete<ShaderBuildContext> b(
+            AutoDelete<mtl::ShaderBuildContext> b(
                 BuildFixtureContext(fixture, &capture_b));
             if (!a || !a->HasProgramLink() || !b || !b->HasProgramLink())
             {
@@ -802,8 +802,8 @@ namespace
                 return false;
             }
 
-            const ShaderLinkSpec &link_a = a->GetProgramLink();
-            const ShaderLinkSpec &link_b = b->GetProgramLink();
+            const mtl::ShaderLinkSpec &link_a = a->GetProgramLink();
+            const mtl::ShaderLinkSpec &link_b = b->GetProgramLink();
             if (!(link_a.mesh_stage == link_b.mesh_stage)
              || !(link_a.fragment_stage == link_b.fragment_stage)
              || !(link_a.BuildKey() == link_b.BuildKey()))
@@ -837,16 +837,16 @@ namespace
     /// 字节，padding 里有什么就吃什么。
     bool VerifyContractEntryPaddingIndependence()
     {
-        InterStageSemanticContractEntry clean{};
-        clean.semantic = InterStageSemantic::WorldNormal;
-        clean.scalar_type = ShaderSemanticScalarType::Float;
-        clean.interpolation = InterStageInterpolation::Smooth;
+        mtl::InterStageSemanticContractEntry clean{};
+        clean.semantic = mtl::InterStageSemantic::WorldNormal;
+        clean.scalar_type = mtl::ShaderSemanticScalarType::Float;
+        clean.interpolation = mtl::InterStageInterpolation::Smooth;
         clean.component_count = 3;
         clean.location_width = 1;
         clean.location = 7;
 
         // 先把整块填 0xFF，再逐字段赋值：剩下的字节就是 padding。
-        InterStageSemanticContractEntry dirty;
+        mtl::InterStageSemanticContractEntry dirty;
         std::memset(&dirty, 0xFF, sizeof(dirty));
         dirty.semantic = clean.semantic;
         dirty.scalar_type = clean.scalar_type;
@@ -892,7 +892,7 @@ namespace
         const char *name;
         bool affects_fragment;
         bool affects_mesh;
-        void (*mutate)(ResolvedMaterial &);
+        void (*mutate)(mtl::ResolvedMaterial &);
     };
 
     // ResolvedMaterial 里由 emitter 直接写进 GLSL 的注入项。
@@ -901,12 +901,12 @@ namespace
     {
         // compile_defines → `#define <name> 1`，逐条写进 Define 块。
         { "compile_defines", true, true,
-          [](ResolvedMaterial &d)
+          [](mtl::ResolvedMaterial &d)
           { d.compile_defines.push_back("HGL_PROBE_SENSITIVITY"); } },
         // sampler_names → `#define <name>Sampler <idx>u`，idx 来自 contract/sampler.toml
         // 的预设顺序，本身不在任何声明源文本里。
         { "sampler_names", true, true,
-          [](ResolvedMaterial &d)
+          [](mtl::ResolvedMaterial &d)
           { d.sampler_names.push_back("Linear"); } },
     };
 
@@ -922,7 +922,7 @@ namespace
         }
 
         MaterialProgramBuildCapture baseline_capture{};
-        AutoDelete<ShaderBuildContext> baseline(
+        AutoDelete<mtl::ShaderBuildContext> baseline(
             BuildFixtureContext(fixture, &baseline_capture));
         if (!baseline || !baseline->HasProgramLink())
         {
@@ -932,7 +932,7 @@ namespace
                 fixture.name);
             return false;
         }
-        const ShaderLinkSpec &baseline_link = baseline->GetProgramLink();
+        const mtl::ShaderLinkSpec &baseline_link = baseline->GetProgramLink();
 
         const int case_count =
             static_cast<int>(sizeof(definition_sensitivity_cases)
@@ -943,7 +943,7 @@ namespace
                 definition_sensitivity_cases[i];
 
             MaterialProgramBuildCapture capture{};
-            AutoDelete<ShaderBuildContext> mutated(BuildFixtureContext(
+            AutoDelete<mtl::ShaderBuildContext> mutated(BuildFixtureContext(
                 fixture, &capture, nullptr, nullptr, item.mutate));
             if (!mutated || !mutated->HasProgramLink())
             {
@@ -954,7 +954,7 @@ namespace
                 return false;
             }
 
-            const ShaderLinkSpec &link = mutated->GetProgramLink();
+            const mtl::ShaderLinkSpec &link = mutated->GetProgramLink();
             const bool fragment_changed =
                 !(link.fragment_stage == baseline_link.fragment_stage);
             const bool mesh_changed =
@@ -989,7 +989,7 @@ namespace
             && VerifyDefinitionSensitivity(fixture);
     }
 
-    AnsiString FormatStageKey(const ShaderStageKey &key)
+    AnsiString FormatStageKey(const mtl::ShaderStageKey &key)
     {
         return AnsiString("stage=")
              + AnsiString::numberOf(static_cast<uint32>(key.stage))
@@ -1019,7 +1019,7 @@ namespace
                 continue;
 
             MaterialProgramBuildCapture capture{};
-            AutoDelete<ShaderBuildContext> context(
+            AutoDelete<mtl::ShaderBuildContext> context(
                 BuildFixtureContext(fixtures[i], &capture));
             if (!context || !context->HasProgramLink())
             {
@@ -1030,7 +1030,7 @@ namespace
                 return false;
             }
 
-            const ShaderLinkSpec &link = context->GetProgramLink();
+            const mtl::ShaderLinkSpec &link = context->GetProgramLink();
             text += fixtures[i].name;
             text += " mesh[";
             text += FormatStageKey(link.mesh_stage);
@@ -1123,9 +1123,9 @@ int main(const int argc, char **argv)
     g_dump_source_dir = options.dump_source_dir;
 
     const hgl::filesystem::Path sampler_toml =
-        hgl::filesystem::Path(ToOSString(GetShaderLibraryPath()))
+        hgl::filesystem::Path(ToOSString(mtl::GetShaderLibraryPath()))
         / OSString(OS_TEXT("contract/sampler.toml"));
-    if (!SamplerPresetLibrary::Instance().Load(sampler_toml.ToOSString()))
+    if (!mtl::SamplerPresetLibrary::Instance().Load(sampler_toml.ToOSString()))
     {
         GLogError(
             "[ShaderDocumentProductionRegression] cannot load sampler presets from %s",
@@ -1141,7 +1141,7 @@ int main(const int argc, char **argv)
     // dump-keys 只取 stage 键（不编译 SPV），跳过探针以保持与编译器版本无关。
     if (!options.dump_keys_path)
     {
-        if (!InitShaderCompiler())
+        if (!graph::InitShaderCompiler())
         {
             GLogError(
                 "[ShaderDocumentProductionRegression] failed to initialize GLSL "
@@ -1154,93 +1154,93 @@ int main(const int argc, char **argv)
 
     static const Fixture smoke_fixtures[] =
     {
-        { "pure-color-forward", MaterialDomain::UnlitSolid,
-          ShaderProgramPurpose::ForwardColor, true, false, false, false },
-        { "checkerboard-2d-forward", MaterialDomain::Checker2D,
-          ShaderProgramPurpose::ForwardColor, true, true, false, false },
-        { "checkerboard-2d-alpha", MaterialDomain::Checker2D,
-          ShaderProgramPurpose::ForwardColor, true, true, false, true },
-        { "checkerboard-3d-face-forward", MaterialDomain::Checker3D,
-          ShaderProgramPurpose::ForwardColor, true, false, false, false },
-        { "checkerboard-3d-normal-forward", MaterialDomain::Checker3D,
-          ShaderProgramPurpose::ForwardColor, true, false, true, false },
-        { "checkerboard-3d-normal-depth", MaterialDomain::Checker3D,
-          ShaderProgramPurpose::DepthOnly, true, false, true, false },
+        { "pure-color-forward", mtl::MaterialDomain::UnlitSolid,
+          mtl::ShaderProgramPurpose::ForwardColor, true, false, false, false },
+        { "checkerboard-2d-forward", mtl::MaterialDomain::Checker2D,
+          mtl::ShaderProgramPurpose::ForwardColor, true, true, false, false },
+        { "checkerboard-2d-alpha", mtl::MaterialDomain::Checker2D,
+          mtl::ShaderProgramPurpose::ForwardColor, true, true, false, true },
+        { "checkerboard-3d-face-forward", mtl::MaterialDomain::Checker3D,
+          mtl::ShaderProgramPurpose::ForwardColor, true, false, false, false },
+        { "checkerboard-3d-normal-forward", mtl::MaterialDomain::Checker3D,
+          mtl::ShaderProgramPurpose::ForwardColor, true, false, true, false },
+        { "checkerboard-3d-normal-depth", mtl::MaterialDomain::Checker3D,
+          mtl::ShaderProgramPurpose::DepthOnly, true, false, true, false },
         // 错误棋盘格（读标记色行）：验证带 `require Resource MaterialData` 的
         // 回退材质能正常出 SPV（它是所有材质错误的兜底渲染路径）。
-        { "error-checkerboard-3d-forward", MaterialDomain::ErrorChecker3D,
-          ShaderProgramPurpose::ForwardColor, true, false, false, false },
-        { "sky-cube", MaterialDomain::Sky, ShaderProgramPurpose::ForwardColor,
+        { "error-checkerboard-3d-forward", mtl::MaterialDomain::ErrorChecker3D,
+          mtl::ShaderProgramPurpose::ForwardColor, true, false, false, false },
+        { "sky-cube", mtl::MaterialDomain::Sky, mtl::ShaderProgramPurpose::ForwardColor,
           true, false, false, false },
-        { "sky-minimal", MaterialDomain::Sky, ShaderProgramPurpose::ForwardColor,
+        { "sky-minimal", mtl::MaterialDomain::Sky, mtl::ShaderProgramPurpose::ForwardColor,
           true, false, false, false },
         // IBL 环境光照：ambient provider 由**环境层**选（不是材质），
         // 验证它在 smoke 路径(ctest)下确实替换掉默认 indirect_sky_ambient。
-        { "lit-ibl", MaterialDomain::StandardOpaque, ShaderProgramPurpose::ForwardColor,
+        { "lit-ibl", mtl::MaterialDomain::StandardOpaque, mtl::ShaderProgramPurpose::ForwardColor,
           true, false, false, false, "ambient_light_ibl" }
     };
     static const Fixture full_fixtures[] =
     {
-        { "pure-color-forward", MaterialDomain::UnlitSolid,
-          ShaderProgramPurpose::ForwardColor, true, false, false, false },
-        { "pure-color-depth", MaterialDomain::UnlitSolid,
-          ShaderProgramPurpose::DepthOnly, true, false, false, false },
-        { "pure-color-shadow", MaterialDomain::UnlitSolid,
-          ShaderProgramPurpose::ShadowDepth, true, false, false, false },
-        { "checkerboard-2d-forward", MaterialDomain::Checker2D,
-          ShaderProgramPurpose::ForwardColor, true, true, false, false },
-        { "checkerboard-2d-depth", MaterialDomain::Checker2D,
-          ShaderProgramPurpose::DepthOnly, true, true, false, false },
-        { "checkerboard-2d-alpha", MaterialDomain::Checker2D,
-          ShaderProgramPurpose::ForwardColor, true, true, false, true },
+        { "pure-color-forward", mtl::MaterialDomain::UnlitSolid,
+          mtl::ShaderProgramPurpose::ForwardColor, true, false, false, false },
+        { "pure-color-depth", mtl::MaterialDomain::UnlitSolid,
+          mtl::ShaderProgramPurpose::DepthOnly, true, false, false, false },
+        { "pure-color-shadow", mtl::MaterialDomain::UnlitSolid,
+          mtl::ShaderProgramPurpose::ShadowDepth, true, false, false, false },
+        { "checkerboard-2d-forward", mtl::MaterialDomain::Checker2D,
+          mtl::ShaderProgramPurpose::ForwardColor, true, true, false, false },
+        { "checkerboard-2d-depth", mtl::MaterialDomain::Checker2D,
+          mtl::ShaderProgramPurpose::DepthOnly, true, true, false, false },
+        { "checkerboard-2d-alpha", mtl::MaterialDomain::Checker2D,
+          mtl::ShaderProgramPurpose::ForwardColor, true, true, false, true },
         // 蒙版阴影/depth：HGL_COVERAGE_ONLY + HGL_ALPHA_* 同时成立——FS 只求
         // EvalAlpha 并 discard，不发 EvalSurface。此前 fixture 表只有非 alpha 的
         // depth/shadow 用例，这条路径（ShadowCasterMasked）在端到端回归里完全没有
         // 覆盖，ShadowCaster 模板一旦写错不会被任何用例发现。
-        { "checkerboard-2d-alpha-depth", MaterialDomain::Checker2D,
-          ShaderProgramPurpose::DepthOnly, true, true, false, true },
-        { "checkerboard-3d-face-forward", MaterialDomain::Checker3D,
-          ShaderProgramPurpose::ForwardColor, true, false, false, false },
-        { "checkerboard-3d-face-depth", MaterialDomain::Checker3D,
-          ShaderProgramPurpose::DepthOnly, true, false, false, false },
-        { "checkerboard-3d-face-shadow", MaterialDomain::Checker3D,
-          ShaderProgramPurpose::ShadowDepth, true, false, false, false },
-        { "checkerboard-3d-face-alpha", MaterialDomain::Checker3D,
-          ShaderProgramPurpose::ForwardColor, true, false, false, true },
-        { "checkerboard-3d-normal-forward", MaterialDomain::Checker3D,
-          ShaderProgramPurpose::ForwardColor, true, false, true, false },
-        { "checkerboard-3d-normal-depth", MaterialDomain::Checker3D,
-          ShaderProgramPurpose::DepthOnly, true, false, true, false },
-        { "checkerboard-3d-normal-shadow", MaterialDomain::Checker3D,
-          ShaderProgramPurpose::ShadowDepth, true, false, true, false },
-        { "checkerboard-3d-normal-alpha-shadow", MaterialDomain::Checker3D,
-          ShaderProgramPurpose::ShadowDepth, true, false, true, true },
-        { "checkerboard-3d-normal-alpha", MaterialDomain::Checker3D,
-          ShaderProgramPurpose::ForwardColor, true, false, true, true },
-        { "lit-forward", MaterialDomain::StandardOpaque, ShaderProgramPurpose::ForwardColor,
+        { "checkerboard-2d-alpha-depth", mtl::MaterialDomain::Checker2D,
+          mtl::ShaderProgramPurpose::DepthOnly, true, true, false, true },
+        { "checkerboard-3d-face-forward", mtl::MaterialDomain::Checker3D,
+          mtl::ShaderProgramPurpose::ForwardColor, true, false, false, false },
+        { "checkerboard-3d-face-depth", mtl::MaterialDomain::Checker3D,
+          mtl::ShaderProgramPurpose::DepthOnly, true, false, false, false },
+        { "checkerboard-3d-face-shadow", mtl::MaterialDomain::Checker3D,
+          mtl::ShaderProgramPurpose::ShadowDepth, true, false, false, false },
+        { "checkerboard-3d-face-alpha", mtl::MaterialDomain::Checker3D,
+          mtl::ShaderProgramPurpose::ForwardColor, true, false, false, true },
+        { "checkerboard-3d-normal-forward", mtl::MaterialDomain::Checker3D,
+          mtl::ShaderProgramPurpose::ForwardColor, true, false, true, false },
+        { "checkerboard-3d-normal-depth", mtl::MaterialDomain::Checker3D,
+          mtl::ShaderProgramPurpose::DepthOnly, true, false, true, false },
+        { "checkerboard-3d-normal-shadow", mtl::MaterialDomain::Checker3D,
+          mtl::ShaderProgramPurpose::ShadowDepth, true, false, true, false },
+        { "checkerboard-3d-normal-alpha-shadow", mtl::MaterialDomain::Checker3D,
+          mtl::ShaderProgramPurpose::ShadowDepth, true, false, true, true },
+        { "checkerboard-3d-normal-alpha", mtl::MaterialDomain::Checker3D,
+          mtl::ShaderProgramPurpose::ForwardColor, true, false, true, true },
+        { "lit-forward", mtl::MaterialDomain::StandardOpaque, mtl::ShaderProgramPurpose::ForwardColor,
           true, false, false, false },
         // PBR 域的 alpha 前向 + 蒙版阴影。这两条此前只有 Checker2D/Checker3D
         // 覆盖，而 PBR 走的是不同的材质源（material_source_pbr_surface）+ NTB 组合。
         // 删除 ShaderGen 后 domain/standard_opaque/*.frag 需要它们作为等价基线。
-        { "lit-forward-alpha", MaterialDomain::StandardOpaque, ShaderProgramPurpose::ForwardColor,
+        { "lit-forward-alpha", mtl::MaterialDomain::StandardOpaque, mtl::ShaderProgramPurpose::ForwardColor,
           true, false, false, true },
-        { "lit-shadow-alpha", MaterialDomain::StandardOpaque, ShaderProgramPurpose::ShadowDepth,
+        { "lit-shadow-alpha", mtl::MaterialDomain::StandardOpaque, mtl::ShaderProgramPurpose::ShadowDepth,
           true, false, false, true },
-        { "lit-shadow", MaterialDomain::StandardOpaque, ShaderProgramPurpose::ShadowDepth,
+        { "lit-shadow", mtl::MaterialDomain::StandardOpaque, mtl::ShaderProgramPurpose::ShadowDepth,
           true, false, false, false },
         // Filament 高级 PBR 域端到端：与 lit-* 同形的两条（前向 + 蒙版阴影），
         // 验证 standard_advanced/*.frag 固定模板能走通完整生产管线。
-        { "adv-forward", MaterialDomain::StandardAdvanced, ShaderProgramPurpose::ForwardColor,
+        { "adv-forward", mtl::MaterialDomain::StandardAdvanced, mtl::ShaderProgramPurpose::ForwardColor,
           true, false, false, false },
-        { "adv-shadow-alpha", MaterialDomain::StandardAdvanced, ShaderProgramPurpose::ShadowDepth,
+        { "adv-shadow-alpha", mtl::MaterialDomain::StandardAdvanced, mtl::ShaderProgramPurpose::ShadowDepth,
           true, false, false, true },
-        { "text-gpu-charquad", MaterialDomain::Text2D,
-          ShaderProgramPurpose::ForwardColor, false, false, false, false },
-        { "sky-minimal", MaterialDomain::Sky, ShaderProgramPurpose::ForwardColor,
+        { "text-gpu-charquad", mtl::MaterialDomain::Text2D,
+          mtl::ShaderProgramPurpose::ForwardColor, false, false, false, false },
+        { "sky-minimal", mtl::MaterialDomain::Sky, mtl::ShaderProgramPurpose::ForwardColor,
           true, false, false, false },
-        { "sky-cube", MaterialDomain::Sky, ShaderProgramPurpose::ForwardColor,
+        { "sky-cube", mtl::MaterialDomain::Sky, mtl::ShaderProgramPurpose::ForwardColor,
           true, false, false, false },
-        { "lit-ibl", MaterialDomain::StandardOpaque, ShaderProgramPurpose::ForwardColor,
+        { "lit-ibl", mtl::MaterialDomain::StandardOpaque, mtl::ShaderProgramPurpose::ForwardColor,
           true, false, false, false, "ambient_light_ibl" },
         // DrawTriangle 的真实形状：`VertexColor` 域 + `VF_V2I16` 像素坐标
         // + recipe 层 2D 节点配置（`Make2DNodeConfigOrtho`）。
@@ -1253,8 +1253,8 @@ int main(const int argc, char **argv)
         //      （3 分量）与 s1 的 2 分量冲突，构建直接失败；
         //   ③ 该形状必须在固定 mesh 源目录里有一份 `.mesh`，否则
         //      ShaderGen 删除后这个域没有 mesh 阶段。
-        { "vert-color-2d-int16", MaterialDomain::VertexColor,
-          ShaderProgramPurpose::ForwardColor, true, false, false, false,
+        { "vert-color-2d-int16", mtl::MaterialDomain::VertexColor,
+          mtl::ShaderProgramPurpose::ForwardColor, true, false, false, false,
           nullptr, VF_V2I16, true }
     };
 

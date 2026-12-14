@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 #include<hgl/type/String.h>
 #include<hgl/mtl/DebugViewMode.h>
@@ -19,7 +19,7 @@ namespace hgl::ecs
         static uint64_t GetTargetID();
         static uint32_t GetTrackedCount();
         static AnsiString GetStatusJSON();
-        static void Record(ECSContext *,RenderCmdBuffer *,vk::IRenderTarget *);
+        static void Record(ECSContext *,vk::RenderCmdBuffer *,vk::IRenderTarget *);
         static void ProcessSubmitted(vk::IRenderTarget *,uint64_t frame_id);
         static void SubmissionFailed(vk::IRenderTarget *,uint64_t frame_id);
         static void Reset(ECSContext *);

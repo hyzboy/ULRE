@@ -1,6 +1,6 @@
 ﻿#include<hgl/vk/VKShaderModuleMap.h>
 #include<hgl/vk/VKShaderModule.h>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 bool ShaderModuleMap::Add(const ShaderModule *sm)

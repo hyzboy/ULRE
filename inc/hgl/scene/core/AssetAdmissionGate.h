@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/scene/SceneCompat.h>
+#include<hgl/scene/SceneIncludes.h>
 
 /**
  * AssetAdmissionGate - 资源树的「准入 / GPU 退休」闸门（方案 A §4.4 / §4.6，批次 R2-C）

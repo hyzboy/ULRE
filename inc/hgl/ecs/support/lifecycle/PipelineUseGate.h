@@ -38,7 +38,7 @@ namespace hgl::ecs::detail
             return false;
         }
 
-        const ResourceIdentity identity = vk::MakeResourceIdentity(handle);
+        const vk::ResourceIdentity identity = vk::MakeResourceIdentity(handle);
 
         if (!vk::IsUsableResourceIdentity(identity))
         {

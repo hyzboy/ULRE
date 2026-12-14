@@ -38,7 +38,7 @@
 #include <hgl/common/RenderOptions.h>
 #include <glm/glm.hpp>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 
 

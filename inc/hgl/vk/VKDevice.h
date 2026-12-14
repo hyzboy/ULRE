@@ -27,7 +27,7 @@
 #include<ostream>
 #include<string>
 #include<vector>
-#include<hgl/vk/VkCompatGraphTypes.h>
+#include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{
 class IndirectDispatchBuffer;
@@ -702,4 +702,4 @@ public: // Compute Pipeline相关
 };//class VulkanDevice
 }//namespace hgl::vk
 
-#include<hgl/vk/VkCompat.h>
+#include<hgl/vk/VkFwd.h>

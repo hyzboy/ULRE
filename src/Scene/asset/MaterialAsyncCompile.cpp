@@ -9,7 +9,7 @@
 #include <climits>
 #include <utility>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 namespace hgl::mtl
 {

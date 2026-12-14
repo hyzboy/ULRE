@@ -11,7 +11,7 @@
 #ifdef _DEBUG
 #include<hgl/vk/VKDeviceAttribute.h>
 
-#include<hgl/mtl/MtlCompat.h>
+#include<hgl/mtl/MtlIncludes.h>
 
 
 #endif//_DEBUG
