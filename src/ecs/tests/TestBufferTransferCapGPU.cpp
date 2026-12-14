@@ -190,11 +190,11 @@ namespace
         Check(ibo->GetCount() == kIndexCount, "IBO 索引数必须与请求一致");
         Check(ibo->GetStride() == sizeof(uint32_t), "U32 索引步长必须是 4");
 
-        const VkBufferUsageFlags usage = ibo->GetUsage();
-        Check((usage & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0, "实际 usage 必须含 TRANSFER_SRC");
-        Check((usage & VK_BUFFER_USAGE_TRANSFER_DST_BIT) != 0, "实际 usage 必须含 TRANSFER_DST");
-        Check((usage & VK_BUFFER_USAGE_INDEX_BUFFER_BIT) != 0, "实际 usage 必须含 INDEX");
-        Check((usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0, "实际 usage 必须含 BDA");
+        const BufferUsageFlags usage = ibo->GetUsage();
+        Check(usage.Has(BufferUsageFlagBits::eTransferSrc), "实际 usage 必须含 TRANSFER_SRC");
+        Check(usage.Has(BufferUsageFlagBits::eTransferDst), "实际 usage 必须含 TRANSFER_DST");
+        Check(usage.Has(BufferUsageFlagBits::eIndexBuffer), "实际 usage 必须含 INDEX");
+        Check(usage.Has(BufferUsageFlagBits::eShaderDeviceAddress), "实际 usage 必须含 BDA");
         Check(usage == IndexBufferUsage(), "实际 usage 必须与统一掩码逐位一致");
 
         // GPUDeviceLocal 没有 staged_source（纯设备内存，Map/Write 禁用），
@@ -204,7 +204,7 @@ namespace
 
         // 读回目标：host-visible，只作 copy 目标。
         Buffer *dst = f.device->CreateBuffer(ObjectNameBuilder("TransferCapDst"),
-                                                   VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                                   BufferUsageFlagBits::eTransferDst,
                                                    kBytes, kBytes, nullptr,
                                                    BufferAllocPolicy::Readback);
         if (!Check(dst != nullptr, "读回目标缓冲必须创建成功"))
@@ -218,7 +218,7 @@ namespace
         if (policy == BufferAllocPolicy::GPUDeviceLocal)
         {
             src = f.device->CreateBuffer(ObjectNameBuilder("TransferCapSrc"),
-                                         VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                         BufferUsageFlagBits::eTransferSrc,
                                          kBytes, kBytes, pattern,
                                          BufferAllocPolicy::CPUVisible);
             if (!Check(src != nullptr, "DMA 源缓冲必须创建成功"))

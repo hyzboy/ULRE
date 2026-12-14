@@ -397,8 +397,8 @@ bool ClusterCutProbe::Dispatch(const ClusterCutProbeItem *items,
             return fail("派发网格超出设备 maxComputeWorkGroupCount");
     }
 
-    constexpr VkBufferUsageFlags kUsage =
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    constexpr vk::BufferUsageFlags kUsage =
+        vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
 
     vk::Buffer *buf_work_item = nullptr;
     vk::Buffer *buf_meta = nullptr;

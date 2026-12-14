@@ -99,7 +99,7 @@ public:
         {
             if(tex_manager->CheckFormatSupport(tex_format,VK_FORMAT_FEATURE_BLIT_DST_BIT))
             {
-                tci->usage|=VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+                tci->usage |= vk::ImageUsageFlagBits::eTransferSrc;
                 tci->SetAutoMipmaps();
             }
         }

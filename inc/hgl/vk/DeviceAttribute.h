@@ -267,7 +267,7 @@ public:
 
                 bool                IsVkClosed          ()const {return vk_closed;}
 
-    int GetMemoryType(uint32_t typeBits,VkMemoryPropertyFlags properties) const;
+    int GetMemoryType(uint32_t typeBits,MemoryPropertyFlags properties) const;
 
 public:
 

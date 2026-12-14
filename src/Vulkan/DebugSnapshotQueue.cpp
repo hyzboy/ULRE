@@ -245,7 +245,7 @@ namespace hgl::vk
             json+=",\"resource_id\":";           AppendU64(json,id.resource_id);
             json+=",\"resource_generation\":";   AppendU64(json,id.resource_generation);
             json+=",\"resource_size\":";         AppendU64(json,id.resource_size);
-            json+=",\"resource_usage\":";        AppendU64(json,id.resource_usage);
+            json+=",\"resource_usage\":";        AppendU64(json,id.resource_usage.ToMask());
             json+=",\"offset\":";                AppendU64(json,id.offset);
             json+=",\"size\":";                  AppendU64(json,id.size);
             json+=",\"chunk_index\":";           AppendU32(json,id.chunk_index);
@@ -287,7 +287,7 @@ namespace hgl::vk
                 json+=",\"resource_generation\":"; AppendU64(json,sel.generation);
                 json+=",\"resource_name\":";     AppendJSONString(json,info.name.c_str());
                 json+=",\"resource_size\":";     AppendU64(json,info.size);
-                json+=",\"resource_usage\":";    AppendU64(json,info.usage);
+                json+=",\"resource_usage\":";    AppendU64(json,info.usage.ToMask());
                 json+=",\"offset\":";            AppendU64(json,sel.offset);
                 json+=",\"size\":";              AppendU64(json,sel.size);
                 json+=",\"chunk_count\":";       AppendU32(json,req.chunk_counts[i]);

@@ -10,24 +10,24 @@ namespace hgl::vk{
 DeviceMemory *Device::CreateMemory(const VkMemoryRequirements &req, MemoryUsage usage, const ObjectNameBuilder &name, const std::source_location &loc, const VkMemoryAllocateFlags alloc_flags)
 {
     assert(name.base_name[0] != '\0' && "ERROR: CreateMemory(MemoryUsage) called with empty name! Check the call stack to find where.");
-    uint32_t properties = 0;
+    MemoryPropertyFlags properties;
 
     switch(usage)
     {
     case MemoryUsage::CPUOnly:
-        properties = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        properties = MemoryPropertyFlagBits::eHostVisible | MemoryPropertyFlagBits::eHostCoherent;
         break;
 
     case MemoryUsage::GPUOnly:
-        properties = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        properties = MemoryPropertyFlagBits::eDeviceLocal;
         break;
 
     case MemoryUsage::CPUToGPU:
     {
         // Try HOST_VISIBLE + DEVICE_LOCAL first (ideal for integrated GPU)
-        properties = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
-                   | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-                   | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        properties = MemoryPropertyFlagBits::eHostVisible
+                   | MemoryPropertyFlagBits::eHostCoherent
+                   | MemoryPropertyFlagBits::eDeviceLocal;
 
         // Try to find memory type with all flags
         int index = attr->physical_device->GetMemoryType(req.memoryTypeBits, properties);
@@ -38,20 +38,20 @@ DeviceMemory *Device::CreateMemory(const VkMemoryRequirements &req, MemoryUsage 
         }
 
         // Fallback to just HOST_VISIBLE + HOST_COHERENT for discrete GPU
-        properties = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        properties = MemoryPropertyFlagBits::eHostVisible | MemoryPropertyFlagBits::eHostCoherent;
         break;
     }
 
     case MemoryUsage::GPUToCPU:
-        properties = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        properties = MemoryPropertyFlagBits::eHostVisible | MemoryPropertyFlagBits::eHostCached;
         break;
 
     case MemoryUsage::ReBAR:
         // Resizable BAR: HOST_VISIBLE + HOST_COHERENT + DEVICE_LOCAL
         // This provides optimal performance when ReBAR is available
-        properties = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT
-                   | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
-                   | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        properties = MemoryPropertyFlagBits::eHostVisible
+                   | MemoryPropertyFlagBits::eHostCoherent
+                   | MemoryPropertyFlagBits::eDeviceLocal;
 
         // Try to find memory type with all flags
         {
@@ -65,18 +65,18 @@ DeviceMemory *Device::CreateMemory(const VkMemoryRequirements &req, MemoryUsage 
 
         // ReBAR not available, fallback to staging pattern (CPUToGPU)
         // This ensures the code still works on systems without ReBAR
-        properties = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        properties = MemoryPropertyFlagBits::eHostVisible | MemoryPropertyFlagBits::eHostCoherent;
         break;
 
     default:
-        properties = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        properties = MemoryPropertyFlagBits::eHostVisible | MemoryPropertyFlagBits::eHostCoherent;
         break;
     }
 
     return CreateMemory(req, properties, alloc_flags, name, loc);
 }
 
-StagedBuffer *Device::CreateStagedBuffer(const ObjectNameBuilder &name, VkBufferUsageFlags usage, VkDeviceSize size, const void *data, SharingMode sharing_mode, const std::source_location &loc)
+StagedBuffer *Device::CreateStagedBuffer(const ObjectNameBuilder &name, BufferUsageFlags usage, VkDeviceSize size, const void *data, SharingMode sharing_mode, const std::source_location &loc)
 {
     if (size <= 0)
         return nullptr;
@@ -122,7 +122,7 @@ StagedBuffer *Device::CreateStagedBuffer(const ObjectNameBuilder &name, VkBuffer
 
     // Create device buffer (GPU optimal)
     BufferCreateInfo device_info;
-    device_info.usage = usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT; // Add transfer dst bit
+    device_info.usage = (usage | BufferUsageFlagBits::eTransferDst).ToMask(); // Add transfer dst bit
     device_info.size = size;
     device_info.queueFamilyIndexCount = 0;
     device_info.pQueueFamilyIndices = nullptr;
@@ -142,7 +142,7 @@ StagedBuffer *Device::CreateStagedBuffer(const ObjectNameBuilder &name, VkBuffer
     ObjectNameBuilder device_memory_name = make_child_name(name, "DeviceMemory");
     // BDA usage 的设备侧内存必须带 DEVICE_ADDRESS 分配 flag（vkGetBufferDeviceAddress 前置条件）
     const VkMemoryAllocateFlags device_alloc_flags =
-        (usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT)
+        usage.Has(BufferUsageFlagBits::eShaderDeviceAddress)
             ? VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT : 0;
     DeviceMemory *device_memory = CreateMemory(device_mem_reqs, MemoryUsage::GPUOnly, device_memory_name, loc, device_alloc_flags);
     if (!device_memory || !device_memory->BindBuffer(device_buffer))
@@ -188,7 +188,7 @@ StagedBuffer *Device::CreateStagedBuffer(const ObjectNameBuilder &name, VkBuffer
     return staged_buffer;
 }
 
-StagedBuffer *Device::CreateStagedBuffer(VkBufferUsageFlags usage, VkDeviceSize size, const void *data, SharingMode sharing_mode, const std::source_location &loc)
+StagedBuffer *Device::CreateStagedBuffer(BufferUsageFlags usage, VkDeviceSize size, const void *data, SharingMode sharing_mode, const std::source_location &loc)
 {
     return CreateStagedBuffer(ObjectNameBuilder("StagedBuffer"), usage, size, data, sharing_mode, loc);
 }

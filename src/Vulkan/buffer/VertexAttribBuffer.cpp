@@ -55,7 +55,7 @@ VAB *Device::CreateVAB(VkFormat format,uint32_t count,const void *data,BufferAll
         buf.info.range=size;
         // usage 必须与其它分支同口径：staged 分支手拼 DeviceBufferData，漏写会让
         // 同一块 VAB 的 usage 变成 0（下游按 usage 判能力位时就地失去 BDA/存储语义）。
-        buf.usage=VertexAttribBufferUsage()|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        buf.usage=VertexAttribBufferUsage()|BufferUsageFlagBits::eTransferDst;
         buf.size=size;
 
         VertexAttribBuffer *vab = new VertexAttribBuffer(attr->device,buf,format,stride,count);
@@ -136,7 +136,7 @@ VAB *Device::CreateVAB(const ObjectNameBuilder &name,
         buf.info.offset=0;
         buf.info.range=size;
         // 与无名重载同口径：手拼 DeviceBufferData 时必须显式补 usage。
-        buf.usage=VertexAttribBufferUsage()|VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        buf.usage=VertexAttribBufferUsage()|BufferUsageFlagBits::eTransferDst;
         buf.size=size;
 
         VertexAttribBuffer *vab = new VertexAttribBuffer(attr->device,buf,format,stride,count);

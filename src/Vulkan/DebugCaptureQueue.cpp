@@ -46,7 +46,7 @@ namespace hgl::vk
             IRenderTarget *bound_target=nullptr;
             Buffer *buffer=nullptr;
             uint64_t buffer_size=0;
-            VkBufferUsageFlags buffer_usage=0;
+            BufferUsageFlags buffer_usage=BufferUsageFlags{};
             uint32_t buffer_width=0;
             uint32_t buffer_height=0;
             uint32_t buffer_mip_count=0;
@@ -319,7 +319,7 @@ namespace hgl::vk
                 json+=",\"byte_count\":";
                 json+=AnsiString::numberOf(result.byte_count);
                 json+=",\"buffer_usage\":";
-                json+=AnsiString::numberOf(result.buffer_usage);
+                json+=AnsiString::numberOf(result.buffer_usage.ToMask());
                 json+=",\"byte_order\":\"opaque\",\"data_file\":";
                 AppendJSONString(json,base?base+1:filename);
                 json+="}";
@@ -1117,7 +1117,7 @@ namespace hgl::vk
         return 0;
     }
 
-    uint64_t DebugCaptureQueue::RegisterBufferMeta(const char *name,uint64_t size,VkBufferUsageFlags usage,
+    uint64_t DebugCaptureQueue::RegisterBufferMeta(const char *name,uint64_t size,BufferUsageFlags usage,
                                                    uint64_t owner_world,const char *unavailable_reason)
     {
         if(!ULRE_DEBUG_ON(DebugBridge))
@@ -1147,7 +1147,7 @@ namespace hgl::vk
         return 0;
     }
 
-    bool DebugCaptureQueue::UpdateBufferMeta(uint64_t resource_id,uint64_t size,VkBufferUsageFlags usage,
+    bool DebugCaptureQueue::UpdateBufferMeta(uint64_t resource_id,uint64_t size,BufferUsageFlags usage,
                                              uint64_t owner_world,const char *unavailable_reason)
     {
         QueueState &queue=Queue();
@@ -1197,7 +1197,7 @@ namespace hgl::vk
         info.generation=target->buffer_generation;
         info.size=target->buffer_size;
         info.usage=target->buffer_usage;
-        info.transfer_src=(target->buffer_usage&VK_BUFFER_USAGE_TRANSFER_SRC_BIT)!=0;
+        info.transfer_src=target->buffer_usage.Has(BufferUsageFlagBits::eTransferSrc);
         info.unavailable_reason=target->buffer_unavailable_reason;
         info.name=target->name;
         return true;
@@ -1212,7 +1212,7 @@ namespace hgl::vk
             return nullptr;
         if(target->buffer_generation!=generation || !target->buffer)
             return nullptr;
-        if(!(target->buffer_usage&VK_BUFFER_USAGE_TRANSFER_SRC_BIT) || target->buffer_unavailable_reason)
+        if(!target->buffer_usage.Has(BufferUsageFlagBits::eTransferSrc) || target->buffer_unavailable_reason)
             return nullptr;
         return target->buffer;
     }
@@ -1237,10 +1237,10 @@ namespace hgl::vk
                 json+=",\"resource_generation\":";
                 json+=AnsiString::numberOf(target.buffer_generation);
                 json+=",\"usage\":";
-                json+=AnsiString::numberOf(target.buffer_usage);
+                json+=AnsiString::numberOf(target.buffer_usage.ToMask());
                 json+=",\"owner_world\":";
                 json+=AnsiString::numberOf(target.buffer_owner_world);
-                const bool transfer_src=(target.buffer_usage&VK_BUFFER_USAGE_TRANSFER_SRC_BIT)!=0;
+                const bool transfer_src=target.buffer_usage.Has(BufferUsageFlagBits::eTransferSrc);
                 json+=",\"transfer_src\":";
                 json+=transfer_src?"true":"false";
                 // 能力表明确不可用原因：显式原因优先；否则缺少 TRANSFER_SRC 的已注册
@@ -1272,8 +1272,9 @@ namespace hgl::vk
                     json+=target.buffer_reversed_z?"true":"false";
                 }
                 json+=",\"available\":";
-                const VkBufferUsageFlags required=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
-                json+=(target.buffer_size && (target.buffer_usage&required)==required)?"true}":"false}";
+                const BufferUsageFlags required =
+                    BufferUsageFlagBits::eStorageBuffer | BufferUsageFlagBits::eTransferSrc;
+                json+=(target.buffer_size && target.buffer_usage.Has(required))?"true}":"false}";
             }
         json+="],\"max_capture_bytes\":";
         json+=AnsiString::numberOf(kMaxBufferCaptureBytes);
@@ -1289,11 +1290,12 @@ namespace hgl::vk
         Expire(queue);
         if(error) *error=nullptr;
         const Target *target=FindTarget(queue,resource_id);
-        const VkBufferUsageFlags required=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+        const BufferUsageFlags required =
+            BufferUsageFlagBits::eStorageBuffer | BufferUsageFlagBits::eTransferSrc;
         const char *failure=nullptr;
         if(!timeout_ms || timeout_ms>kMaxQueueTimeoutMs) failure="invalid_timeout";
         else if(!target || target->source!=Source::Buffer) failure="unknown_resource";
-        else if(!target->buffer_size || (target->buffer_usage&required)!=required) failure="buffer_unavailable";
+        else if(!target->buffer_size || !target->buffer_usage.Has(required)) failure="buffer_unavailable";
         else if(!size || size>kMaxBufferCaptureBytes || (offset&3) || (size&3)
                 || offset>target->buffer_size || size>target->buffer_size-offset) failure="invalid_range";
         else if(!queue.next_request) failure="request_id_exhausted";
@@ -2367,14 +2369,15 @@ namespace hgl::vk
                 if(entry.id==resource_id && resource_id && entry.source==Source::Buffer)
                     target=&entry;
             if(!target) return;
-            const VkBufferUsageFlags required=VK_BUFFER_USAGE_STORAGE_BUFFER_BIT|VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+            const BufferUsageFlags required =
+                BufferUsageFlagBits::eStorageBuffer | BufferUsageFlagBits::eTransferSrc;
             if(!submission_succeeded) failure="submission_failed";
             else if(!buffer || target->buffer!=buffer) failure="resource_mismatch";
             else if(!device || submitted_queue!=device->GetGraphicsQueue()) failure="queue_unavailable";
             else if(!frame_id || frame_id<=target->frame_id) failure="frame_unavailable";
             else if(!buffer->GetBuffer() || buffer->GetBufferSize()!=target->buffer_size
                     || buffer->GetUsage()!=target->buffer_usage
-                    || (target->buffer_usage&required)!=required) failure="buffer_unavailable";
+                    || !target->buffer_usage.Has(required)) failure="buffer_unavailable";
             if(failure)
             {
                 for(Result &result:queue.requests)

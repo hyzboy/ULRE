@@ -16,7 +16,7 @@ bool Device::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint32_t cm
     return CreateBuffer(buf,VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,size,size,nullptr,sharing_mode,name);
 }
 
-bool Device::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint32_t cmd_count,const uint32_t cmd_size,BufferAllocPolicy policy,GPUBuffer **staged_out,const ObjectNameBuilder &name,VkBufferUsageFlags extra_usage,SharingMode sharing_mode)
+bool Device::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint32_t cmd_count,const uint32_t cmd_size,BufferAllocPolicy policy,GPUBuffer **staged_out,const ObjectNameBuilder &name,BufferUsageFlags extra_usage,SharingMode sharing_mode)
 {
 
     if(staged_out)
@@ -25,7 +25,7 @@ bool Device::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint32_t cm
     const uint32_t size=cmd_count*cmd_size;
     if(size<=0)return(false);
 
-    const VkBufferUsageFlags usage = VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | extra_usage;
+    const BufferUsageFlags usage = BufferUsageFlagBits::eIndirectBuffer | extra_usage;
 
     if(policy==BufferAllocPolicy::Auto)
     {
@@ -74,10 +74,10 @@ bool Device::CreateIndirectCommandBuffer(DeviceBufferData *buf,const uint32_t cm
 
 IndirectMeshTaskBuffer *Device::CreateIndirectMeshTaskBuffer(const uint32_t cmd_count,const ObjectNameBuilder &name,SharingMode sm)
 {
-    return CreateIndirectMeshTaskBuffer(cmd_count,BufferAllocPolicy::Auto,name,0,sm);
+    return CreateIndirectMeshTaskBuffer(cmd_count,BufferAllocPolicy::Auto,name,BufferUsageFlags{},sm);
 }
 
-IndirectMeshTaskBuffer *Device::CreateIndirectMeshTaskBuffer(const uint32_t cmd_count,BufferAllocPolicy policy,const ObjectNameBuilder &name,VkBufferUsageFlags extra_usage,SharingMode sm)
+IndirectMeshTaskBuffer *Device::CreateIndirectMeshTaskBuffer(const uint32_t cmd_count,BufferAllocPolicy policy,const ObjectNameBuilder &name,BufferUsageFlags extra_usage,SharingMode sm)
 {
     DeviceBufferData buf;
     GPUBuffer *staged=nullptr;
@@ -105,7 +105,7 @@ IndirectDispatchBuffer *Device::CreateIndirectDispatchBuffer(const uint32_t cmd_
     DeviceBufferData buf;
     GPUBuffer *staged=nullptr;
 
-    if(!CreateIndirectCommandBuffer(&buf,cmd_count,sizeof(VkDispatchIndirectCommand),policy,&staged,name,0,sm))
+    if(!CreateIndirectCommandBuffer(&buf,cmd_count,sizeof(VkDispatchIndirectCommand),policy,&staged,name,BufferUsageFlags{},sm))
         return(nullptr);
 
     if(staged)

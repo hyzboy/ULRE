@@ -242,8 +242,8 @@ bool ClusterWorkItemGen::Run(const ClusterWorkItemGenInput &in, ClusterWorkItemG
     if (!CheckDispatchBound(device, (in.candidate_count + kGenLocalSize - 1) / kGenLocalSize, why))
         return reject(why);
 
-    constexpr VkBufferUsageFlags kUsage =
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    constexpr vk::BufferUsageFlags kUsage =
+        vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
 
     // 计数初值 [0, 0, capacity, 0]：count/overflow/rejected 靠 atomicAdd 累加，初值必须为 0
     uint32_t count_init[kGenCountWords] = { 0u, 0u, in.capacity, 0u };
@@ -593,8 +593,8 @@ bool ClusterWorkItemGen::PrepareSlot(StreamSlot &s, const ClusterWorkItemGenInpu
     if (!device)
         return false;
 
-    constexpr VkBufferUsageFlags kUsage =
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    constexpr vk::BufferUsageFlags kUsage =
+        vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
     const uint32_t row_bytes = uint32_t(sizeof(scene::ssbo::ClusterWorkItem));
 
     // ── 候选表：分配只增不减，本批只上传 candidate_count 行 ──

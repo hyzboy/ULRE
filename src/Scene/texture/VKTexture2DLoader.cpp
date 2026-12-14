@@ -149,7 +149,7 @@ uint64 CreateTexture2DFromStagingAsync(TextureManager *tm,
     {
         if(tm->CheckFormatSupport(format,VK_FORMAT_FEATURE_BLIT_DST_BIT))
         {
-            tci->usage|=VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+            tci->usage |= vk::ImageUsageFlagBits::eTransferSrc;
             tci->SetAutoMipmaps();
         }
     }

@@ -57,7 +57,7 @@ vk::TextureCube *TextureManager::CreateTextureCube(vk::TextureCreateInfo *tci)
             return(nullptr);
         }
 
-        tci->memory=GetDevice()->CreateMemory(tci->image, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, vk::ObjectNameBuilder(tci->name.IsEmpty() ? "TextureCubeMemory" : (const char*)tci->name.c_str()));
+        tci->memory=GetDevice()->CreateMemory(tci->image, vk::MemoryPropertyFlagBits::eDeviceLocal, vk::ObjectNameBuilder(tci->name.IsEmpty() ? "TextureCubeMemory" : (const char*)tci->name.c_str()));
     }
 
     if(!tci->image_view)

@@ -598,6 +598,9 @@ add_ulre_unit_test(TestResourceDomainResolve tests/TestResourceDomainResolve.cpp
 # 槽位耗尽与扩容稳定（R1-4）：耗尽必须显式拒绝，扩容不得让句柄失效。
 add_ulre_unit_test(TestSlotMapCapacity tests/TestSlotMapCapacity.cpp)
 
+# 强类型位掩码模板（Phase F）：Flags<BitType> 位运算与 Vulkan 核心掩码注册。
+add_ulre_unit_test(TestFlags tests/TestFlags.cpp)
+
 # 句柄文本编码（R1-5）：32 位小写 hex，长度/字符/类型全部严格。
 add_ulre_unit_test(TestResourceHandleCodec tests/TestResourceHandleCodec.cpp)
 add_ulre_unit_test(TestResourceLifecycle tests/TestResourceLifecycle.cpp)
@@ -2294,6 +2297,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSlotMapCapacity
         PROPERTIES LABELS "ecs;resource_handle;domain" TIMEOUT 120)
+
+    # 强类型位掩码模板（Phase F）
+    add_test(
+        NAME TestFlags
+        COMMAND TestFlags)
+    set_tests_properties(
+        TestFlags
+        PROPERTIES LABELS "ecs;flags" TIMEOUT 120)
 
     # 句柄文本编码（R1-5）
     add_test(

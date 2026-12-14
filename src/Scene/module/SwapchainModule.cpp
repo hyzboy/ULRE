@@ -138,9 +138,11 @@ bool SwapchainModule::CreateSwapchainFBO(vk::Swapchain *swapchain)
     AnsiString num_string;
     vk::Device *device=GetDevice();
     auto *dev_attr=GetDevAttr();
-    const VkImageUsageFlags color_usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
-        |(dev_attr->surface->GetCapabilities().supportedUsageFlags
-          &(VK_IMAGE_USAGE_TRANSFER_SRC_BIT|VK_IMAGE_USAGE_TRANSFER_DST_BIT));
+    const vk::ImageUsageFlags supported_transfer_usage =
+        vk::ImageUsageFlags(dev_attr->surface->GetCapabilities().supportedUsageFlags)
+        & (vk::ImageUsageFlagBits::eTransferSrc | vk::ImageUsageFlagBits::eTransferDst);
+    const vk::ImageUsageFlags color_usage =
+        vk::ImageUsageFlagBits::eColorAttachment | supported_transfer_usage;
     VkFormatProperties depth_properties{};
     vkGetPhysicalDeviceFormatProperties(dev_attr->physical_device->GetVulkanDevice(),
                                         swapchain->depth_format,&depth_properties);

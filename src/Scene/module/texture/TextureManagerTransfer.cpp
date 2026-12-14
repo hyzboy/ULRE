@@ -15,7 +15,7 @@ vk::Buffer *TextureManager::CreateTransferSourceBuffer(const VkDeviceSize size,c
 
     // loc 必须一路透传到跟踪表：staging 泄漏报告要能指回真正的调用点，
     // 否则只能看到通用的 `TransferSrcBuffer` 名字，无法判断谁漏了释放。
-    return GetDevice()->CreateBuffer(VK_BUFFER_USAGE_TRANSFER_SRC_BIT,size,data,vk::SharingMode::Exclusive,loc);
+    return GetDevice()->CreateBuffer(vk::BufferUsageFlagBits::eTransferSrc,size,data,vk::SharingMode::Exclusive,loc);
 }
 
 bool TextureManager::CheckFormatSupport(const VkFormat format,const uint32_t bits,vk::ImageTiling tiling) const

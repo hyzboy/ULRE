@@ -95,7 +95,7 @@ public:
 
     const uint32_t          GetVulkanVersion()const{return properties.apiVersion;}
 
-    const int               GetMemoryType(uint32_t,VkMemoryPropertyFlags)const;
+    const int               GetMemoryType(uint32_t,MemoryPropertyFlags)const;
 
     VkPhysicalDeviceType    GetDeviceType()const{return properties.deviceType;}
     const char *            GetDeviceName()const{return properties.deviceName;}

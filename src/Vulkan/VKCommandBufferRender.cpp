@@ -516,12 +516,12 @@ void RenderCmdBuffer::ApplyPipelineState(const ::hgl::mtl::MaterialPipelineConfi
         // pass 级显式声明（如 shadow map 渲染背面）优先于材质配置；材质显式声明
         // 双面（cull NONE——MaterialPipelineConfig 默认 Back；Lines 图元在管线创建时
         // 被合并为 NONE）时保持双面，语义不被 pass 覆盖改写
-        VkCullModeFlags cull_mode_value = config.cull_mode;
+        CullModeFlags cull_mode_value = config.cull_mode;
 
-        if(cull_mode >= 0 && cull_mode_value != VK_CULL_MODE_NONE)
-            cull_mode_value = static_cast<VkCullModeFlags>(cull_mode);
+        if(cull_mode >= 0 && cull_mode_value != CullModeFlagBits::eNone)
+            cull_mode_value = CullModeFlags(static_cast<uint32_t>(cull_mode));
 
-        dev_attr->cmd_set_cull_mode(cmd_buf, cull_mode_value);
+        dev_attr->cmd_set_cull_mode(cmd_buf, cull_mode_value.ToMask());
     }
 
     if(dev_attr->cmd_set_depth_test_enable)
@@ -552,10 +552,11 @@ void RenderCmdBuffer::ApplyPipelineState(const ::hgl::mtl::MaterialPipelineConfi
 
     if(active_color_attachment_count_ > 0 && dev_attr->cmd_set_color_write_mask)
     {
-        const VkColorComponentFlags write_mask =
-            VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT
-            | VK_COLOR_COMPONENT_B_BIT | VK_COLOR_COMPONENT_A_BIT;
-        dev_attr->cmd_set_color_write_mask(cmd_buf, 0u, 1u, &write_mask);
+        const ColorComponentFlags write_mask =
+            ColorComponentFlagBits::eR | ColorComponentFlagBits::eG
+            | ColorComponentFlagBits::eB | ColorComponentFlagBits::eA;
+        const VkColorComponentFlags write_mask_raw = write_mask.ToMask();
+        dev_attr->cmd_set_color_write_mask(cmd_buf, 0u, 1u, &write_mask_raw);
     }
 
     const float blend_constants[4] = {0.0f, 0.0f, 0.0f, 0.0f};

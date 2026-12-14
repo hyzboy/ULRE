@@ -1521,9 +1521,10 @@ namespace hgl::ecs
         const VkDeviceSize mtl_bytes  = VkDeviceSize(kCullOutputRows) * 16;   // MaterialInstanceAddresses
         const VkDeviceSize custom_data_bytes = VkDeviceSize(kCullOutputRows) * 16; // InstanceCustomData (16 B)
 
-        const VkBufferUsageFlags gather_usage =
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
-            | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0);
+        vk::BufferUsageFlags gather_usage =
+            vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+        if (ULRE_DEBUG_ON(DebugBridge))
+            gather_usage |= vk::BufferUsageFlagBits::eTransferSrc;
 
         l2w_out_buffer_ = device_->CreateBuffer(
             "GPUCullSystem.L2WOut", gather_usage, l2w_bytes, l2w_bytes, nullptr,
@@ -1719,9 +1720,10 @@ namespace hgl::ecs
             VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
         const VkDeviceSize batch_slots        = VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
 
-        const VkBufferUsageFlags batch_usage =
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
-                | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0);
+        vk::BufferUsageFlags batch_usage =
+            vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+        if (ULRE_DEBUG_ON(DebugBridge))
+            batch_usage |= vk::BufferUsageFlagBits::eTransferSrc;
 
         // ── T4c-ini：三个按帧槽分份的缓冲**建缓冲即填初值** ──────────────────────
         // 每个帧槽的布局只在"轮到它的那一帧"才被写；未写过的槽（头几帧 / 离屏 RT 的槽 4/5）

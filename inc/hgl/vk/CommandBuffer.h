@@ -451,22 +451,35 @@ public:
     }
 
     void PushConstants(VkPipelineLayout layout,
-                       VkShaderStageFlags stage_flags,
+                       ShaderStageFlags stage_flags,
                        uint32_t offset,
                        uint32_t size,
                        const void *pValues)
     {
-        vkCmdPushConstants(cmd_buf,layout,stage_flags,offset,size,pValues);
+        vkCmdPushConstants(cmd_buf,layout,stage_flags.ToMask(),offset,size,pValues);
     }
 
     // 显式 layout 版（pipeline_layout 成员可能未设置——owner_batch 单集绑定分支）
     void PushConstants(VkPipelineLayout layout,const void *data,const uint32_t size)
     {
-        vkCmdPushConstants(cmd_buf,layout,(VkShaderStageFlags)(hgl::graph::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),0,size,data);
+        constexpr ShaderStageFlags default_stages =
+            ShaderStageFlags(hgl::graph::kTaskMeshFragment) | ShaderStageFlagBits::eCompute;
+        vkCmdPushConstants(cmd_buf,layout,default_stages.ToMask(),0,size,data);
     }
 
-    void PushConstants(const void *data,const uint32_t size)                        {vkCmdPushConstants(cmd_buf,pipeline_layout,(VkShaderStageFlags)(hgl::graph::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),0,       size,data);}
-    void PushConstants(const void *data,const uint32_t offset,const uint32_t size)  {vkCmdPushConstants(cmd_buf,pipeline_layout,(VkShaderStageFlags)(hgl::graph::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),offset,  size,data);}
+    void PushConstants(const void *data,const uint32_t size)
+    {
+        constexpr ShaderStageFlags default_stages =
+            ShaderStageFlags(hgl::graph::kTaskMeshFragment) | ShaderStageFlagBits::eCompute;
+        vkCmdPushConstants(cmd_buf,pipeline_layout,default_stages.ToMask(),0,size,data);
+    }
+
+    void PushConstants(const void *data,const uint32_t offset,const uint32_t size)
+    {
+        constexpr ShaderStageFlags default_stages =
+            ShaderStageFlags(hgl::graph::kTaskMeshFragment) | ShaderStageFlagBits::eCompute;
+        vkCmdPushConstants(cmd_buf,pipeline_layout,default_stages.ToMask(),offset,size,data);
+    }
 
     void SetViewport        (uint32_t first,uint32_t count,const VkViewport *vp)    {vkCmdSetViewport(cmd_buf,first,count,vp);}
     void SetScissor         (uint32_t first,uint32_t count,const VkRect2D *sci)     {vkCmdSetScissor(cmd_buf,first,count,sci);}

@@ -127,7 +127,7 @@ namespace hgl::vk
             uint64_t resource_id=0;
             uint64_t resource_generation=0;
             uint64_t resource_size=0;
-            VkBufferUsageFlags resource_usage=0;
+            BufferUsageFlags resource_usage=BufferUsageFlags{};
             uint64_t offset=0;
             uint64_t size=0;
             uint32_t chunk_index=0;

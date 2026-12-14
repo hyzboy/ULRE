@@ -28,7 +28,7 @@ class StagedBuffer : public GPUBuffer
     DeviceMemory *      device_memory;
 
     VkDeviceSize        buffer_size;
-    VkBufferUsageFlags  usage;
+    BufferUsageFlags    usage;
 
     // Tracks the last Map() range so Unmap() can dirty only what was actually mapped
     VkDeviceSize        mapped_offset = 0;
@@ -39,7 +39,7 @@ private:
     friend class Device;
 
     StagedBuffer(const std::string &name, VkDevice dev, VkBuffer staging_buf, DeviceMemory *staging_mem,
-                 VkBuffer device_buf, DeviceMemory *device_mem, VkDeviceSize size, VkBufferUsageFlags usage_flags);
+                 VkBuffer device_buf, DeviceMemory *device_mem, VkDeviceSize size, BufferUsageFlags usage_flags);
 
 protected:
 

@@ -619,21 +619,21 @@ namespace
     }
 
     // 编译期就钉住：掩码是常量表达式，且双向 transfer 齐全。
-    static_assert((IndexBufferUsage() & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0,
+    static_assert(IndexBufferUsage().Has(BufferUsageFlagBits::eTransferSrc),
                   "IBO 必须能作 copy 源");
-    static_assert((IndexBufferUsage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT) != 0,
+    static_assert(IndexBufferUsage().Has(BufferUsageFlagBits::eTransferDst),
                   "IBO 必须能作 copy 目标");
 
     void TestTransferCapabilityContract()
     {
-        constexpr VkBufferUsageFlags u = IndexBufferUsage();
+        constexpr BufferUsageFlags u = IndexBufferUsage();
 
-        Check((u & VK_BUFFER_USAGE_INDEX_BUFFER_BIT) != 0, "BO-11 索引绘制能力位不得丢");
-        Check((u & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0, "BO-11 SSBO 查表能力位不得丢");
-        Check((u & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0, "BO-11 BDA 能力位不得丢");
-        Check((u & VK_BUFFER_USAGE_TRANSFER_DST_BIT) != 0, "BO-11 必须可被 DMA 写入");
-        Check((u & VK_BUFFER_USAGE_TRANSFER_SRC_BIT) != 0, "BO-11 必须可作真实 copy 命令的源");
-        Check((u & (VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT)) == 0,
+        Check(u.Has(BufferUsageFlagBits::eIndexBuffer), "BO-11 索引绘制能力位不得丢");
+        Check(u.Has(BufferUsageFlagBits::eStorageBuffer), "BO-11 SSBO 查表能力位不得丢");
+        Check(u.Has(BufferUsageFlagBits::eShaderDeviceAddress), "BO-11 BDA 能力位不得丢");
+        Check(u.Has(BufferUsageFlagBits::eTransferDst), "BO-11 必须可被 DMA 写入");
+        Check(u.Has(BufferUsageFlagBits::eTransferSrc), "BO-11 必须可作真实 copy 命令的源");
+        Check(!u.HasAny(BufferUsageFlagBits::eVertexBuffer | BufferUsageFlagBits::eUniformBuffer),
               "BO-11 范围仅 IBO：不得顺手带上 VAB/UBO 能力位");
 
         AnsiString ibo_src, ibo_hdr, staged_src;
@@ -665,9 +665,9 @@ namespace
                               "buf.usage=IndexBufferUsage();"),
               "BO-11 手工组装的 DeviceBufferData 必须填准 usage，否则 GetUsage() 报 0");
 
-        Check(strstr(staged_src.c_str(), "usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT") != nullptr,
+        Check(strstr(staged_src.c_str(), "usage | BufferUsageFlagBits::eTransferDst") != nullptr,
               "BO-11 CreateStagedBuffer 仍会或上 TRANSFER_DST（与统一掩码幂等）");
-        Check(strstr(ibo_hdr.c_str(), "VkBufferUsageFlags  GetUsage") != nullptr,
+        Check(strstr(ibo_hdr.c_str(), "BufferUsageFlags  GetUsage") != nullptr,
               "BO-11 IndexBuffer 必须暴露实际 usage 供核对");
     }
 
@@ -1190,13 +1190,13 @@ namespace
     }
 
     // 编译期钉住：VAB 掩码必须带 BDA，且 device-local 变体才带 TRANSFER_DST。
-    static_assert((VertexAttribBufferUsage() & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0,
+    static_assert(VertexAttribBufferUsage().Has(BufferUsageFlagBits::eStorageBuffer),
                   "VAB 必须能作 SSBO 查表");
-    static_assert((VertexAttribBufferUsage() & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) != 0,
+    static_assert(VertexAttribBufferUsage().Has(BufferUsageFlagBits::eShaderDeviceAddress),
                   "VAB 必须能取设备地址");
-    static_assert((VertexAttribBufferUsage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT) == 0,
+    static_assert(!VertexAttribBufferUsage().Has(BufferUsageFlagBits::eTransferDst),
                   "基础掩码不该带 TRANSFER_DST（只有 device-local 需要）");
-    static_assert((VertexAttribBufferDeviceLocalUsage() & VK_BUFFER_USAGE_TRANSFER_DST_BIT) != 0,
+    static_assert(VertexAttribBufferDeviceLocalUsage().Has(BufferUsageFlagBits::eTransferDst),
                   "device-local VAB 必须可被 DMA 写入");
 
     // ── 15. 工厂纯化：usage 单一真源 + 不重复追踪 + 不取指针当名字 ─────────

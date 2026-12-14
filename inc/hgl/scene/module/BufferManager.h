@@ -544,20 +544,20 @@ public: // Buffer 通用句柄工厂（任意 usage，供 cull/streaming 等外�
      * 所有权归 buffer_slots；销毁走 ReleaseDeviceBuffer / RetireDeviceBuffer。
      */
     BufferHandle CreateDeviceBuffer(const vk::ObjectNameBuilder &name,
-                                    VkBufferUsageFlags usage,
+                                    vk::BufferUsageFlags usage,
                                     VkDeviceSize size,
                                     const void *data,
                                     vk::BufferAllocPolicy policy,
                                     vk::SharingMode sm = vk::SharingMode::Exclusive);
 
-    BufferHandle CreateDeviceBuffer(VkBufferUsageFlags usage,
+    BufferHandle CreateDeviceBuffer(vk::BufferUsageFlags usage,
                                     VkDeviceSize size,
                                     const void *data,
                                     vk::BufferAllocPolicy policy,
                                     vk::SharingMode sm = vk::SharingMode::Exclusive)
     { return CreateDeviceBuffer(vk::ObjectNameBuilder("Buffer"), usage, size, data, policy, sm); }
 
-    BufferHandle CreateDeviceBuffer(VkBufferUsageFlags usage,
+    BufferHandle CreateDeviceBuffer(vk::BufferUsageFlags usage,
                                     VkDeviceSize size,
                                     vk::BufferAllocPolicy policy,
                                     vk::SharingMode sm = vk::SharingMode::Exclusive)

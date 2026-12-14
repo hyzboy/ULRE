@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include <vulkan/vulkan.h>
+#include<hgl/vk/Flags.h>
 #include<hgl/vk/VkContractAliases.h>
 
 namespace hgl::vk{

@@ -55,7 +55,7 @@ vk::Texture2DArray *TextureManager::CreateTexture2DArray(vk::TextureCreateInfo *
         tci->target_mipmaps=(tci->origin_mipmaps>1?tci->origin_mipmaps:1);
 
     if(tci->target_mipmaps>1)           //多级数组：非压缩格式的逐级 blit 生成需要 TRANSFER_SRC
-        tci->usage|=VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        tci->usage |= vk::ImageUsageFlagBits::eTransferSrc;
 
     if(!tci->image)
     {
@@ -68,7 +68,7 @@ vk::Texture2DArray *TextureManager::CreateTexture2DArray(vk::TextureCreateInfo *
             return(nullptr);
         }
 
-        tci->memory=GetDevice()->CreateMemory(tci->image, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, vk::ObjectNameBuilder(tci->name.IsEmpty() ? "Texture2DArrayMemory" : (const char*)tci->name.c_str()));
+        tci->memory=GetDevice()->CreateMemory(tci->image, vk::MemoryPropertyFlagBits::eDeviceLocal, vk::ObjectNameBuilder(tci->name.IsEmpty() ? "Texture2DArrayMemory" : (const char*)tci->name.c_str()));
     }
 
     if(!tci->image_view)

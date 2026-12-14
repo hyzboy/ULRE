@@ -19,13 +19,13 @@ namespace hgl::vk{
  * 之所以收敛成一个函数而不是各处手写掩码：漂移的代价是「某条 policy 少一个能力位」，
  * 而它只在真机 copy 时才暴露。CreateStagedBuffer 会再或一次 TRANSFER_DST，与本掩码幂等。
  */
-inline constexpr VkBufferUsageFlags IndexBufferUsage()
+inline constexpr BufferUsageFlags IndexBufferUsage()
 {
-    return VK_BUFFER_USAGE_INDEX_BUFFER_BIT
-         | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
-         | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
-         | VK_BUFFER_USAGE_TRANSFER_SRC_BIT
-         | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    return BufferUsageFlagBits::eIndexBuffer
+         | BufferUsageFlagBits::eStorageBuffer
+         | BufferUsageFlagBits::eShaderDeviceAddress
+         | BufferUsageFlagBits::eTransferSrc
+         | BufferUsageFlagBits::eTransferDst;
 }
 
 class IndexBuffer:public BufferOwner
@@ -103,7 +103,7 @@ public:
     }
 
     /// 实际建缓冲时用的 usage。三条创建路径都必须填准，否则能力位无法被核对。
-    VkBufferUsageFlags  GetUsage    ()const{return buf.usage;}
+    BufferUsageFlags  GetUsage    ()const{return buf.usage;}
 
 public:
 

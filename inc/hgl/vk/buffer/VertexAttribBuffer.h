@@ -15,16 +15,16 @@ namespace hgl::vk{
  * 收敛成函数而不是各处手写掩码，是因为漂移的代价只在真机上才暴露：staged 分支曾手拼
  * DeviceBufferData 而漏写 `buf.usage`，导致同一块 VAB 的 usage 随 policy 变成 0。
  */
-inline constexpr VkBufferUsageFlags VertexAttribBufferUsage()
+inline constexpr BufferUsageFlags VertexAttribBufferUsage()
 {
-    return VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
-         | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    return BufferUsageFlagBits::eStorageBuffer
+         | BufferUsageFlagBits::eShaderDeviceAddress;
 }
 
 /// GPUDeviceLocal（无 host 影子）需要的额外能力位：只作为 DMA 上传的目标。
-inline constexpr VkBufferUsageFlags VertexAttribBufferDeviceLocalUsage()
+inline constexpr BufferUsageFlags VertexAttribBufferDeviceLocalUsage()
 {
-    return VertexAttribBufferUsage() | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    return VertexAttribBufferUsage() | BufferUsageFlagBits::eTransferDst;
 }
 
 class VertexAttribBuffer:public BufferOwner

@@ -198,7 +198,7 @@ namespace hgl::vk
             GLogWarning(u8"[TextureReadback] retirement queue is full");
             return false;
         }
-        if (!(tex->GetUsage() & VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
+        if (!tex->GetUsage().Has(ImageUsageFlagBits::eTransferSrc))
         {
             GLogError(u8"[Readback] Image does not support transfer-source usage");
             return false;
@@ -238,7 +238,7 @@ namespace hgl::vk
 
         Buffer *staging = device->CreateBuffer(
             ObjectNameBuilder(AnsiString("TextureReadback:Staging")),
-            VK_BUFFER_USAGE_TRANSFER_DST_BIT, bytes, bytes, nullptr,
+            BufferUsageFlagBits::eTransferDst, bytes, bytes, nullptr,
             BufferAllocPolicy::Readback, SharingMode::Exclusive);
         if (!staging)
             return false;
@@ -449,7 +449,7 @@ namespace hgl::vk
                 return reject("attachment_unavailable");
             if(!IsUsableResourceIdentity(MakeResourceIdentity(tex->GetHandle())))
                 return reject("source_identity_unavailable");
-            if(!(tex->GetUsage()&VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
+            if(!tex->GetUsage().Has(ImageUsageFlagBits::eTransferSrc))
                 return reject("transfer_src_unavailable");
             if(!DescribeReadback(tex,items[i].info,aspects[i],copy_aspects[i]))
                 return reject("readback_unsupported");
@@ -466,7 +466,7 @@ namespace hgl::vk
 
         Buffer *staging=device->CreateBuffer(
             ObjectNameBuilder(AnsiString("TextureReadback:BatchStaging")),
-            VK_BUFFER_USAGE_TRANSFER_DST_BIT,VkDeviceSize(total),VkDeviceSize(total),nullptr,
+            BufferUsageFlagBits::eTransferDst,VkDeviceSize(total),VkDeviceSize(total),nullptr,
             BufferAllocPolicy::Readback,SharingMode::Exclusive);
         if(!staging) return reject("staging_alloc_failed");
 

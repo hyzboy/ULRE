@@ -243,10 +243,11 @@ PhysicalDevice::PhysicalDevice(VkInstance inst,VkPhysicalDevice pd)
     for (uint32_t i = 0; i < memory_properties.memoryTypeCount; i++)
     {
         const VkMemoryType& type = memory_properties.memoryTypes[i];
-        const VkMemoryPropertyFlags required_flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
-                                                      VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+        const MemoryPropertyFlags required_flags =
+            MemoryPropertyFlagBits::eHostVisible |
+            MemoryPropertyFlagBits::eDeviceLocal;
 
-        if ((type.propertyFlags & required_flags) == required_flags)
+        if ((type.propertyFlags & required_flags.ToMask()) == required_flags.ToMask())
         {
             // Found a memory type with both HOST_VISIBLE and DEVICE_LOCAL
             // Check if the heap size is large enough (ReBAR typically exposes full VRAM)
@@ -329,13 +330,15 @@ const bool PhysicalDevice::CheckExtensionSupport(const AnsiString &name)const
     return(false);
 }
 
-const int PhysicalDevice::GetMemoryType(uint32_t typeBits,VkMemoryPropertyFlags properties)const
+const int PhysicalDevice::GetMemoryType(uint32_t typeBits,MemoryPropertyFlags properties)const
 {
+    const VkMemoryPropertyFlags required = properties.ToMask();
+
     // Search memtypes to find first index with those properties
     for(uint32_t i=0; i<memory_properties.memoryTypeCount; i++)
     {
         if(typeBits&1)  // Type is available, does it match user properties?
-            if((memory_properties.memoryTypes[i].propertyFlags&properties)==properties)
+            if((memory_properties.memoryTypes[i].propertyFlags & required) == required)
                 return i;
 
         typeBits>>=1;

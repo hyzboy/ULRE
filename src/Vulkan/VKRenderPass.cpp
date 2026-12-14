@@ -389,7 +389,7 @@ Pipeline *RenderPass::CreatePipeline(ShaderProgram *mtl,const ::hgl::mtl::Materi
     // Lines 图元（LineQuad mesh shader 输出 quad 三角形）：绕序不定——强制双面绘制
     //（cull off）
     if (mtl->GetPrimitiveType() == PrimitiveType::Lines)
-        render_state.pipeline_config.cull_mode = VK_CULL_MODE_NONE;
+        render_state.pipeline_config.cull_mode = CullModeFlagBits::eNone;
 
     // 剔面语义的唯一表达 = MaterialPipelineConfig::cull_mode（上面 Lines 图元那条是
     // **按图元类型**的独立规则，与材质语义无关）。

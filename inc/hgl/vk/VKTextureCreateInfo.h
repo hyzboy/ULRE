@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VkContractAliases.h>
@@ -10,7 +10,7 @@ struct TextureCreateInfo
     VkExtent3D          extent;         // For arrays, depth is treated as layers
 
     VkFormat            format;
-    uint32_t            usage;
+    ImageUsageFlags     usage;
     uint32_t            mipmap_zero_total_bytes;
     uint32_t            origin_mipmaps; // Original mipmap count (0/1)
     uint32_t            target_mipmaps; // Target mipmap count; if not equal to origin_mipmaps, ensures no auto-generation of mipmaps
@@ -41,7 +41,7 @@ public:
         type                    = VkImageViewType(0);
         extent                  = VkExtent3D{0,0,0};
         format                  = VK_FORMAT_UNDEFINED;
-        usage                   = 0;
+        usage                   = ImageUsageFlags{};
         mipmap_zero_total_bytes = 0;
         origin_mipmaps          = 0;
         target_mipmaps          = 0;
@@ -72,7 +72,7 @@ public:
         name=n;
     }
 
-    TextureCreateInfo(const uint32_t aspect_bit,const uint32_t u,const ImageTiling it,const VkImageLayout il,const U8String &n=U8String((const u8char*)u8"Texture")):TextureCreateInfo()
+    TextureCreateInfo(const uint32_t aspect_bit,ImageUsageFlags u,const ImageTiling it,const VkImageLayout il,const U8String &n=U8String((const u8char*)u8"Texture")):TextureCreateInfo()
     {
         aspect=aspect_bit;
 
@@ -82,7 +82,7 @@ public:
         name=n;
     }
 
-    TextureCreateInfo(const uint32_t aspect_bit,const VkFormat &fmt,const uint32_t u,const ImageTiling it,const VkImageLayout il):TextureCreateInfo()
+    TextureCreateInfo(const uint32_t aspect_bit,const VkFormat &fmt,ImageUsageFlags u,const ImageTiling it,const VkImageLayout il):TextureCreateInfo()
     {
         aspect=aspect_bit;
 
@@ -92,13 +92,13 @@ public:
         image_layout=il;
     }
 
-    TextureCreateInfo(const uint32_t aspect_bit,const uint32_t u,const ImageTiling it)
+    TextureCreateInfo(const uint32_t aspect_bit,ImageUsageFlags u,const ImageTiling it)
         :TextureCreateInfo(aspect_bit,u,it,
             (tiling==ImageTiling::Optimal?
                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
                 VK_IMAGE_LAYOUT_GENERAL)){}
 
-    TextureCreateInfo(const uint32_t aspect_bit,const VkExtent2D &ext,const uint32_t u,const ImageTiling it)
+    TextureCreateInfo(const uint32_t aspect_bit,const VkExtent2D &ext,ImageUsageFlags u,const ImageTiling it)
         :TextureCreateInfo(aspect_bit,u,it)
     {
         extent.width=ext.width;
@@ -106,7 +106,7 @@ public:
         extent.depth=1;
     }
 
-    TextureCreateInfo(const uint32_t aspect_bit,const VkFormat &fmt,const VkExtent2D &ext,const uint32_t u,const ImageTiling it,const VkImageLayout il,const U8String &n=U8String((const u8char*)u8"Texture"))
+    TextureCreateInfo(const uint32_t aspect_bit,const VkFormat &fmt,const VkExtent2D &ext,ImageUsageFlags u,const ImageTiling it,const VkImageLayout il,const U8String &n=U8String((const u8char*)u8"Texture"))
         :TextureCreateInfo(aspect_bit,u,it,il,n)
     {
         format=fmt;
@@ -115,12 +115,12 @@ public:
         extent.depth=1;
     }
 
-    TextureCreateInfo(const uint32_t aspect_bit,const uint32_t u)
+    TextureCreateInfo(const uint32_t aspect_bit,ImageUsageFlags u)
         :TextureCreateInfo(aspect_bit,u,ImageTiling::Optimal,VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL){}
 
     TextureCreateInfo(const uint32_t aspect_bit)
         :TextureCreateInfo( aspect_bit,
-                            VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,
+                            ImageUsageFlagBits::eTransferDst | ImageUsageFlagBits::eSampled,
                             ImageTiling::Optimal,
                             VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL){}
 
@@ -142,7 +142,7 @@ public:
         }
 
         format=fmt;
-        usage=VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT;
+        usage = ImageUsageFlagBits::eTransferDst | ImageUsageFlagBits::eSampled;
         name=n;
     }
 
@@ -201,7 +201,7 @@ struct ColorTextureCreateInfo:public TextureCreateInfo
 {
     ColorTextureCreateInfo(const U8String &n)
         :TextureCreateInfo(   VK_IMAGE_ASPECT_COLOR_BIT,
-                              VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,
+                              ImageUsageFlagBits::eTransferDst | ImageUsageFlagBits::eSampled,
                               ImageTiling::Optimal,
                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                               n){}
@@ -210,7 +210,7 @@ struct ColorTextureCreateInfo:public TextureCreateInfo
         :TextureCreateInfo(   VK_IMAGE_ASPECT_COLOR_BIT,
                               format,
                               ext,
-                              VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,
+                              ImageUsageFlagBits::eTransferDst | ImageUsageFlagBits::eSampled,
                               ImageTiling::Optimal,
                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                               n){}
@@ -221,7 +221,7 @@ struct DepthTextureCreateInfo:public TextureCreateInfo
 {
     DepthTextureCreateInfo(const U8String &n)
         :TextureCreateInfo(   VK_IMAGE_ASPECT_DEPTH_BIT,
-                              VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,
+                              ImageUsageFlagBits::eTransferDst | ImageUsageFlagBits::eSampled,
                               ImageTiling::Optimal,
                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                               n){}
@@ -230,7 +230,7 @@ struct DepthTextureCreateInfo:public TextureCreateInfo
         :TextureCreateInfo(   VK_IMAGE_ASPECT_DEPTH_BIT,
                               format,
                               ext,
-                              VK_IMAGE_USAGE_TRANSFER_DST_BIT|VK_IMAGE_USAGE_SAMPLED_BIT,
+                              ImageUsageFlagBits::eTransferDst | ImageUsageFlagBits::eSampled,
                               ImageTiling::Optimal,
                               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
                               n){}
@@ -244,7 +244,7 @@ struct DepthStencilTextureCreateInfo:public TextureCreateInfo
 
 struct AttachmentTextureCreateInfo:public TextureCreateInfo
 {
-    AttachmentTextureCreateInfo(const uint32_t aspect_bit,const uint32_t u,const VkImageLayout il,const U8String &n)
+    AttachmentTextureCreateInfo(const uint32_t aspect_bit,ImageUsageFlags u,const VkImageLayout il,const U8String &n)
         :TextureCreateInfo(aspect_bit,u,ImageTiling::Optimal,il,n){}
 };//struct AttachmentTextureCreateInfo:public TextureCreateInfo
 
@@ -253,10 +253,10 @@ struct ColorAttachmentTextureCreateInfo:public AttachmentTextureCreateInfo
     ColorAttachmentTextureCreateInfo()
         :AttachmentTextureCreateInfo(   VK_IMAGE_ASPECT_COLOR_BIT,
 
-                                        VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
-                                        |VK_IMAGE_USAGE_TRANSFER_SRC_BIT
-                                        |VK_IMAGE_USAGE_TRANSFER_DST_BIT
-                                        |VK_IMAGE_USAGE_SAMPLED_BIT,
+                                        ImageUsageFlagBits::eColorAttachment
+                                        |ImageUsageFlagBits::eTransferSrc
+                                        |ImageUsageFlagBits::eTransferDst
+                                        |ImageUsageFlagBits::eSampled,
 
                                         VK_IMAGE_LAYOUT_UNDEFINED,
                                         U8String((const u8char*)u8"ColorAttachment")){}
@@ -283,10 +283,10 @@ struct DepthAttachmentTextureCreateInfo:public AttachmentTextureCreateInfo
     DepthAttachmentTextureCreateInfo()
         :AttachmentTextureCreateInfo(   VK_IMAGE_ASPECT_DEPTH_BIT,
 
-                                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
-                                        |VK_IMAGE_USAGE_TRANSFER_SRC_BIT
-                                        |VK_IMAGE_USAGE_TRANSFER_DST_BIT
-                                        |VK_IMAGE_USAGE_SAMPLED_BIT,
+                                        ImageUsageFlagBits::eDepthStencilAttachment
+                                        |ImageUsageFlagBits::eTransferSrc
+                                        |ImageUsageFlagBits::eTransferDst
+                                        |ImageUsageFlagBits::eSampled,
 
                                         VK_IMAGE_LAYOUT_UNDEFINED,
                                         U8String((const u8char*)u8"DepthAttachment")){}
@@ -313,10 +313,10 @@ struct DepthStencilAttachmentTextureCreateInfo:public AttachmentTextureCreateInf
     DepthStencilAttachmentTextureCreateInfo(const U8String &n)
         :AttachmentTextureCreateInfo(   VK_IMAGE_ASPECT_DEPTH_BIT|VK_IMAGE_ASPECT_STENCIL_BIT,
 
-                                        VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
-                                        |VK_IMAGE_USAGE_TRANSFER_SRC_BIT
-                                        |VK_IMAGE_USAGE_TRANSFER_DST_BIT
-                                        |VK_IMAGE_USAGE_SAMPLED_BIT,
+                                        ImageUsageFlagBits::eDepthStencilAttachment
+                                        |ImageUsageFlagBits::eTransferSrc
+                                        |ImageUsageFlagBits::eTransferDst
+                                        |ImageUsageFlagBits::eSampled,
 
                                         VK_IMAGE_LAYOUT_UNDEFINED,
                                         n){}
@@ -340,7 +340,7 @@ struct DepthStencilAttachmentTextureCreateInfo:public AttachmentTextureCreateInf
 
 struct SwapchainColorTextureCreateInfo:public TextureCreateInfo
 {
-    SwapchainColorTextureCreateInfo(const VkFormat fmt,const VkExtent2D &ext,VkImage img,const U8String &n=U8String((const u8char*)u8"SwapchainColor"),const uint32_t image_usage=0)
+    SwapchainColorTextureCreateInfo(const VkFormat fmt,const VkExtent2D &ext,VkImage img,const U8String &n=U8String((const u8char*)u8"SwapchainColor"),ImageUsageFlags image_usage=ImageUsageFlags{})
         :TextureCreateInfo(VK_IMAGE_ASPECT_COLOR_BIT,ext,fmt,img,n){usage=image_usage;owns_image=false;}
 };//struct SwapchainColorTextureCreateInfo:public TextureCreateInfo
 
@@ -350,9 +350,9 @@ struct SwapchainDepthTextureCreateInfo:public TextureCreateInfo
         :TextureCreateInfo( VK_IMAGE_ASPECT_DEPTH_BIT,
                             fmt,
                             ext,
-                            VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT
-                                |VK_IMAGE_USAGE_SAMPLED_BIT
-                                |(transfer_src?VK_IMAGE_USAGE_TRANSFER_SRC_BIT:0),
+                            ImageUsageFlagBits::eDepthStencilAttachment
+                                |ImageUsageFlagBits::eSampled
+                                |(transfer_src?ImageUsageFlags(ImageUsageFlagBits::eTransferSrc):ImageUsageFlags{}),
                             ImageTiling::Optimal,
                             VK_IMAGE_LAYOUT_UNDEFINED,
                             n){}
@@ -367,7 +367,7 @@ struct TextureData
     ImageView *         array_view;     // bindless companion view（惰性创建）：2D=单层2D_ARRAY，Cube=6层CUBE_ARRAY
     uint32              miplevel;
     VkImageTiling       tiling;
-    VkImageUsageFlags   usage;
+    ImageUsageFlags     usage;
     bool                owns_image;
 
     /**

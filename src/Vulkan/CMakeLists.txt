@@ -6,6 +6,7 @@ set(COMMON_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/graph/contracts)
 
 # --- 0. Core ---
 SET(VK_CORE_FILES               ${VK_INCLUDE_PATH}/VK.h
+                                ${VK_INCLUDE_PATH}/Flags.h
                                 ${VK_INCLUDE_PATH}/Format.h
                                 ${VK_INCLUDE_PATH}/VKStruct.h
                                 ${VK_INCLUDE_PATH}/VKObjectName.h

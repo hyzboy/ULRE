@@ -409,7 +409,7 @@ bool DeviceAttribute::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
     return true;
 }
 
-int DeviceAttribute::GetMemoryType(uint32_t typeBits,VkMemoryPropertyFlags properties) const
+int DeviceAttribute::GetMemoryType(uint32_t typeBits,MemoryPropertyFlags properties) const
 {
     return physical_device->GetMemoryType(typeBits,properties);
 }

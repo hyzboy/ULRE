@@ -1032,7 +1032,7 @@ uint64_t TextureManager::CreateTexture2DAsync(vk::TextureCreateInfo *tci,
             return 0;
         }
 
-        tci->memory = GetDevice()->CreateMemory(tci->image, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+        tci->memory = GetDevice()->CreateMemory(tci->image, vk::MemoryPropertyFlagBits::eDeviceLocal,
             vk::ObjectNameBuilder(tci->name.IsEmpty() ? "AsyncTexture2DMemory" : (const char *)tci->name.c_str()));
     }
 

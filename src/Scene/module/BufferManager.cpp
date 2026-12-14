@@ -1103,7 +1103,7 @@ vk::BufferAddress BufferManager::GetIndirectBufferAddressAligned16(BufferHandle 
 // ── Buffer 通用句柄工厂 ─────────────────────────────────────────────────
 
 BufferHandle BufferManager::CreateDeviceBuffer(const vk::ObjectNameBuilder &name,
-                                               VkBufferUsageFlags usage,
+                                               vk::BufferUsageFlags usage,
                                                VkDeviceSize size,
                                                const void *data,
                                                vk::BufferAllocPolicy policy,

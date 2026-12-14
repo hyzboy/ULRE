@@ -124,7 +124,7 @@ public:
             return;
         }
 
-        info.transfer_src=(texture->GetUsage()&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)!=0;
+        info.transfer_src=texture->GetUsage().Has(ImageUsageFlagBits::eTransferSrc);
         info.format_supported=DebugCaptureQueue::SupportsFormat(
             info.format,color?DebugCaptureQueue::Attachment::Color:DebugCaptureQueue::Attachment::Depth);
         info.registered=info.transfer_src && info.format_supported && info.width && info.height;

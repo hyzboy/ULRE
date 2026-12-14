@@ -11,12 +11,12 @@ const VkDeviceSize Device::GetUBOAlign   (){return attr->physical_device->GetUBO
 const VkDeviceSize Device::GetSSBOAlign  (){return attr->physical_device->GetSSBOAlign();}
 const VkDeviceSize Device::GetUBORange   (){return attr->physical_device->GetUBORange();}
 const VkDeviceSize Device::GetSSBORange  (){return attr->physical_device->GetSSBORange();}
-DeviceMemory *Device::CreateMemory(const VkMemoryRequirements &req,uint32_t properties, const ObjectNameBuilder &name, const std::source_location &loc)
+DeviceMemory *Device::CreateMemory(const VkMemoryRequirements &req,MemoryPropertyFlags properties, const ObjectNameBuilder &name, const std::source_location &loc)
 {
     return CreateMemory(req,properties,0,name,loc);
 }
 
-DeviceMemory *Device::CreateMemory(const VkMemoryRequirements &req,uint32_t properties,VkMemoryAllocateFlags alloc_flags, const ObjectNameBuilder &name, const std::source_location &loc)
+DeviceMemory *Device::CreateMemory(const VkMemoryRequirements &req,MemoryPropertyFlags properties,VkMemoryAllocateFlags alloc_flags, const ObjectNameBuilder &name, const std::source_location &loc)
 {
     assert(name.base_name[0] != '\0' && "ERROR: CreateMemory called with empty name! Check the call stack to find where.");
     const int index=attr->physical_device->GetMemoryType(req.memoryTypeBits,properties);
@@ -39,7 +39,7 @@ DeviceMemory *Device::CreateMemory(const VkMemoryRequirements &req,uint32_t prop
     if(vkAllocateMemory(attr->device,&alloc_info,nullptr,&memory)!=VK_SUCCESS)
         return(nullptr);
 
-    DeviceMemory *result = new DeviceMemory(attr->device,memory,req,index,properties,attr->physical_device->GetLimits().nonCoherentAtomSize);
+    DeviceMemory *result = new DeviceMemory(attr->device,memory,req,index,properties.ToMask(),attr->physical_device->GetLimits().nonCoherentAtomSize);
     TrackObject(VK_OBJECT_TYPE_DEVICE_MEMORY, (uint64_t)(uintptr_t)memory, name, loc);
     return result;
 }

@@ -40,7 +40,7 @@ protected:
 
 public:
     VkDeviceSize GetBufferSize() const { return buf.size; }
-    VkBufferUsageFlags GetUsage() const { return buf.usage; }
+    BufferUsageFlags GetUsage() const { return buf.usage; }
 
     /**
      * 内容范围证明：整条独占分配（逻辑范围 = 分配范围、偏移 0）才允许捕获内容。
@@ -68,7 +68,7 @@ public:
      */
     BufferContentWriteAuthority GetContentWriteAuthority() const noexcept override
     {
-        return (buf.usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0
+        return buf.usage.Has(BufferUsageFlagBits::eStorageBuffer)
                    ? BufferContentWriteAuthority::ShaderWritable
                    : BufferContentWriteAuthority::CpuManaged;
     }

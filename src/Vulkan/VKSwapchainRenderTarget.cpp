@@ -39,8 +39,8 @@ SwapchainRenderTarget::SwapchainRenderTarget(
         Texture2D *color=swapchain->sc_image[0].color;
         Texture2D *depth=swapchain->sc_image[0].depth;
         debug_capture_target=DebugCaptureQueue::RegisterTarget(
-            color && (color->GetUsage()&VK_IMAGE_USAGE_TRANSFER_SRC_BIT),
-            depth && (depth->GetUsage()&VK_IMAGE_USAGE_TRANSFER_SRC_BIT));
+            color && color->GetUsage().Has(ImageUsageFlagBits::eTransferSrc),
+            depth && depth->GetUsage().Has(ImageUsageFlagBits::eTransferSrc));
     }
 #endif
     present_info.waitSemaphoreCount = 0;

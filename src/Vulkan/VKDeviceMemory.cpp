@@ -2,7 +2,7 @@
 #include<hgl/vk/Device.h>
 
 namespace hgl::vk{
-DeviceMemory *Device::CreateMemory(VkImage image,const uint32_t flag, const ObjectNameBuilder &name, const std::source_location &loc)
+DeviceMemory *Device::CreateMemory(VkImage image,const MemoryPropertyFlags flag, const ObjectNameBuilder &name, const std::source_location &loc)
 {
     VkMemoryRequirements memReqs;
 

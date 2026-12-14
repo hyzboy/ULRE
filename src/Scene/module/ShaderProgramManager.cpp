@@ -1295,9 +1295,11 @@ VkPipelineLayout ShaderProgramManager::GetOrCreateGlobalPipelineLayout()
     // 布局由本层声明并传入：Vulkan 只按给定范围创建 layout，不反向包含上层布局头。
     // stage=Task|Mesh|Fragment|Compute——mesh/task 读工作项与地址表，
     // FS 读 mtl_data_addrs，compute 管线复用同一全局 layout 时按需读全局表地址。
+    constexpr vk::ShaderStageFlags root_stages =
+        vk::ShaderStageFlags(hgl::graph::kTaskMeshFragment) | vk::ShaderStageFlagBits::eCompute;
     const VkPushConstantRange root_address_range =
     {
-        VkShaderStageFlags(hgl::graph::kTaskMeshFragment | VK_SHADER_STAGE_COMPUTE_BIT),
+        root_stages.ToMask(),
         0,
         uint32_t(sizeof(hgl::mtl::RootAddresses))
     };

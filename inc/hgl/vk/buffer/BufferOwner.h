@@ -77,7 +77,7 @@ struct DeviceBufferData
     VkBuffer                buffer  = nullptr;
     DeviceMemory           *memory  = nullptr;
     VkDescriptorBufferInfo  info;
-    VkBufferUsageFlags      usage   = 0;
+    BufferUsageFlags        usage   = BufferUsageFlags{};
     VkDeviceSize            size    = 0;
 };//struct DeviceBufferData
 

@@ -19,7 +19,7 @@ namespace hgl::vk
         uint64_t owner_world=0;
         uint64_t generation=0;
         uint64_t size=0;
-        VkBufferUsageFlags usage=0;
+        BufferUsageFlags usage=BufferUsageFlags{};
         bool transfer_src=false;
         const char *unavailable_reason=nullptr;
         AnsiString name;
@@ -128,7 +128,7 @@ namespace hgl::vk
             VkFormat format=VK_FORMAT_UNDEFINED;
             uint64_t byte_count=0;
             uint64_t buffer_offset=0;
-            VkBufferUsageFlags buffer_usage=0;
+            BufferUsageFlags buffer_usage=BufferUsageFlags{};
             uint32_t buffer_width=0;
             uint32_t buffer_height=0;
             uint32_t buffer_mip_count=0;
@@ -182,10 +182,10 @@ namespace hgl::vk
                                        uint64_t owner_world=0);
         /// 仅登记元数据（无 Buffer）：供非 Buffer 包装的所有者与 CPU 协议
         /// 测试使用。旧 ProcessBuffer 回读路径要求真实缓冲，不受此入口影响。
-        static uint64_t RegisterBufferMeta(const char *name,uint64_t size,VkBufferUsageFlags usage,
+        static uint64_t RegisterBufferMeta(const char *name,uint64_t size,BufferUsageFlags usage,
                                            uint64_t owner_world=0,const char *unavailable_reason=nullptr);
         /// 所有者更新大小/usage/归属/不可用原因（重建但保留注册时使用）。
-        static bool UpdateBufferMeta(uint64_t resource_id,uint64_t size,VkBufferUsageFlags usage,
+        static bool UpdateBufferMeta(uint64_t resource_id,uint64_t size,BufferUsageFlags usage,
                                      uint64_t owner_world,const char *unavailable_reason);
         /// 原地重建：代次自增，冻结旧代次的快照请求按 resource_generation_changed 失败。
         static void BumpBufferGeneration(uint64_t resource_id);

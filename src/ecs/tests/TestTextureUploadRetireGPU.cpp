@@ -128,7 +128,7 @@ namespace
         tci->total_bytes    = VkDeviceSize(w) * h * 4;
         tci->origin_mipmaps = 1;
         tci->target_mipmaps = 1;
-        tci->usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        tci->usage |= ImageUsageFlagBits::eTransferSrc;
 
         return tci;
     }

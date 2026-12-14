@@ -17,7 +17,7 @@ namespace hgl::mtl
      */
     struct MaterialPipelineConfig
     {
-        VkCullModeFlags cull_mode = VK_CULL_MODE_BACK_BIT;              // 剔除模式
+        hgl::vk::CullModeFlags cull_mode = hgl::vk::CullModeFlagBits::eBack;  // 剔除模式
         bool depth_test = true;                                     // 深度测试
         bool depth_write = true;                                    // 深度写入
         VkCompareOp depth_compare_op = VK_COMPARE_OP_GREATER_OR_EQUAL;  // 深度比较（引擎 Vulkan RH_ZO 默认）
@@ -180,7 +180,7 @@ namespace hgl::mtl
         // Line mesh shader（P2：line-to-quad）——quad 三角形绕序不定（clip 空间偏移可能翻转），
         // 必须双面绘制（cull off）；深度行为与 Solid3D 一致（test+write）。
         MaterialPipelineConfig config;
-        config.cull_mode = VK_CULL_MODE_NONE;
+        config.cull_mode = hgl::vk::CullModeFlagBits::eNone;
         return config;
     }
 
@@ -194,7 +194,7 @@ namespace hgl::mtl
     inline MaterialPipelineConfig MakeGizmoOverlayConfig()
     {
         MaterialPipelineConfig config;
-        config.cull_mode = VK_CULL_MODE_NONE;
+        config.cull_mode = hgl::vk::CullModeFlagBits::eNone;
         config.depth_write = false;
         config.depth_compare_op = VK_COMPARE_OP_ALWAYS;
         config.overlay = true;
@@ -205,7 +205,7 @@ namespace hgl::mtl
     inline MaterialPipelineConfig MakeSolid2DConfig()
     {
         MaterialPipelineConfig config;
-        config.cull_mode = VK_CULL_MODE_NONE;
+        config.cull_mode = hgl::vk::CullModeFlagBits::eNone;
         config.depth_test = false;
         config.depth_write = false;
         config.depth_compare_op = VK_COMPARE_OP_ALWAYS;
@@ -225,7 +225,7 @@ namespace hgl::mtl
     {
         MaterialPipelineConfig config;
         // Sky geometry is viewed from inside; winding is not a visibility filter.
-        config.cull_mode = VK_CULL_MODE_NONE;
+        config.cull_mode = hgl::vk::CullModeFlagBits::eNone;
         config.depth_write = false;
         return config;
     }
@@ -234,7 +234,7 @@ namespace hgl::mtl
     {
         MaterialPipelineConfig config = MakeSkyConfig();
         // This sample uses a dedicated face-culling mode instead of the inside-view sky default.
-        config.cull_mode = VK_CULL_MODE_FRONT_BIT;
+        config.cull_mode = hgl::vk::CullModeFlagBits::eFront;
         return config;
     }
 
