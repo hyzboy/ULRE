@@ -14,6 +14,7 @@
 #include <hgl/math/geometry/BoundingVolumes.h>
 #include <hgl/log/Log.h>
 #include <hgl/type/PtrArray.h>
+#include <hgl/type/UnorderedMap.h>
 
 namespace hgl::ecs
 {
@@ -412,10 +413,33 @@ namespace hgl::ecs
         // 只有 Rejected 是错误（图已绑、模板句柄有效却登记失败）：整体回滚，
         // 回滚经 InvalidateModelTemplateIdentity 自动摘掉此前已登记成功的边，对称干净。
         // Unavailable / NoIdentity 静默放过（未接图或测试环境，与既有裸指针路径同源）。
+        hgl::UnorderedMap<hgl::GeometryHandle, uint8, hgl::ResourceHandleHasher> bound_geometries;
+        try
+        {
+            if (part_count > 1u)
+                bound_geometries.Reserve(part_count);
+        }
+        catch (...)
+        {
+        }
+
         for (uint32_t p = 0u; p < part_count; ++p)
         {
             if (!parts[p].geometry_handle.IsValid())
                 continue;
+
+            // 同一几何被多个部件引用时，依赖边 (template, geometry, reason) 相同；
+            // 按句柄先去重，避免重复走 域/权威/幂等查找。
+            if (bound_geometries.ContainsKey(parts[p].geometry_handle))
+                continue;
+
+            try
+            {
+                bound_geometries.Add(parts[p].geometry_handle, 1u);
+            }
+            catch (...)
+            {
+            }
 
             switch (registry->BindModelTemplateGeometry(template_id, parts[p].geometry_handle))
             {

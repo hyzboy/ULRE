@@ -3,9 +3,9 @@
 #include <hgl/CoreType.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
-#include <hgl/type/ActiveIDManager.h>
 #include <hgl/scene/core/AssetAdmissionGate.h>
 
+#include <climits>
 #include <cstdint>
 #include<hgl/vk/VkContractAliases.h>
 
@@ -15,6 +15,310 @@ namespace hgl::vk
 class Buffer;
 class GPUBuffer;
 class Device;
+
+/**
+ * 行池专用的行号空间。
+ *
+ * 语义与 ActiveIDManager 的 active/idle 集合一致（新号从水位连续发放、空闲复用 FIFO），
+ * 但用位图 + 顺序空闲队列代替逐行 btree_set 插入/删除：Meshlet 明细池一次申请/归还
+ * 数十万到百万行时，逐行树操作会把加载与关闭拖到秒级。
+ */
+class ActiveRowIdSpace
+{
+    ValueArray<uint64_t> active_bits;
+    ValueArray<int>      idle_ids;
+    int idle_head    = 0;
+    int id_count     = 0;
+    int active_count = 0;
+
+    void EnsureBits(const int count)
+    {
+        if (count <= 0)
+            return;
+
+        const int words = (count + 63) >> 6;
+        const int old_words = active_bits.GetCount();
+
+        if (words <= old_words)
+            return;
+
+        active_bits.Resize(words);
+        uint64_t *bits = active_bits.GetData();
+        if (!bits)
+            return;
+
+        for (int i = old_words; i < words; ++i)
+            bits[i] = 0;
+    }
+
+    void SetActiveRange(const int start, const int end)
+    {
+        if (start >= end)
+            return;
+
+        EnsureBits(end);
+
+        uint64_t *bits = active_bits.GetData();
+        if (!bits)
+            return;
+
+        const int first_word = start >> 6;
+        const int last_word  = (end - 1) >> 6;
+        const int start_bit  = start & 63;
+        const int end_bit    = end & 63;
+
+        if (first_word == last_word)
+        {
+            const int n = end - start;
+            const uint64_t mask = (n == 64 ? ~0ull : ((1ull << n) - 1ull)) << start_bit;
+            bits[first_word] |= mask;
+            return;
+        }
+
+        bits[first_word] |= (~0ull << start_bit);
+        for (int w = first_word + 1; w < last_word; ++w)
+            bits[w] = ~0ull;
+
+        const uint64_t tail_mask = (end_bit == 0) ? ~0ull : ((1ull << end_bit) - 1ull);
+        bits[last_word] |= tail_mask;
+    }
+
+    void CompactIdle()
+    {
+        if (idle_head >= idle_ids.GetCount())
+        {
+            idle_ids.Clear();
+            idle_head = 0;
+            return;
+        }
+
+        if (idle_head <= 1024 || idle_head * 2 < idle_ids.GetCount())
+            return;
+
+        const int remaining = idle_ids.GetCount() - idle_head;
+        int *data = idle_ids.GetData();
+        if (data)
+        {
+            for (int i = 0; i < remaining; ++i)
+                data[i] = data[idle_head + i];
+        }
+        idle_ids.Resize(remaining);
+        idle_head = 0;
+    }
+
+    bool TestActiveBit(const int id) const
+    {
+        if (id < 0 || id >= id_count)
+            return false;
+
+        const int word = id >> 6;
+        if (word >= active_bits.GetCount())
+            return false;
+
+        return ((active_bits[word] >> (id & 63)) & 1ull) != 0;
+    }
+
+    void SetActiveBit(const int id)
+    {
+        EnsureBits(id + 1);
+        uint64_t *bits = active_bits.GetData();
+        if (bits)
+            bits[id >> 6] |= (1ull << (id & 63));
+    }
+
+    void ClearActiveBit(const int id)
+    {
+        const int word = id >> 6;
+        if (word >= active_bits.GetCount())
+            return;
+
+        uint64_t *bits = active_bits.GetData();
+        if (bits)
+            bits[word] &= ~(1ull << (id & 63));
+    }
+
+public:
+    ActiveRowIdSpace() = default;
+    ~ActiveRowIdSpace() = default;
+
+    ActiveRowIdSpace(const ActiveRowIdSpace &) = delete;
+    ActiveRowIdSpace &operator=(const ActiveRowIdSpace &) = delete;
+
+    int GetActiveCount() const { return active_count; }
+    int GetIdleCount() const
+    {
+        const int count = idle_ids.GetCount() - idle_head;
+        return count > 0 ? count : 0;
+    }
+    int GetTotalCount() const { return active_count + GetIdleCount(); }
+    int GetHistoryMaxId() const { return id_count; }
+
+    int GetRemainingCapacity() const
+    {
+        if (id_count >= INT_MAX)
+            return 0;
+        return INT_MAX - id_count;
+    }
+
+    bool HasIdleID() const { return idle_head < idle_ids.GetCount(); }
+    bool IsActive(const int id) const { return TestActiveBit(id); }
+    bool IsValid(const int id) const { return id >= 0 && id < id_count; }
+
+    bool IsRangeActive(const int first, const int count) const
+    {
+        if (first < 0 || count <= 0)
+            return false;
+
+        const int64_t end = static_cast<int64_t>(first) + static_cast<int64_t>(count);
+        if (end > static_cast<int64_t>(id_count))
+            return false;
+
+        const int words = (static_cast<int>(end) + 63) >> 6;
+        if (words > active_bits.GetCount())
+            return false;
+
+        int v = first;
+        int remaining = count;
+        while (remaining > 0)
+        {
+            const int word_index = v >> 6;
+            const int bit = v & 63;
+            int take = 64 - bit;
+            if (take > remaining)
+                take = remaining;
+
+            const uint64_t mask = (take == 64 ? ~0ull : ((1ull << take) - 1ull)) << bit;
+            if ((active_bits[word_index] & mask) != mask)
+                return false;
+
+            v += take;
+            remaining -= take;
+        }
+
+        return true;
+    }
+
+    void Clear(const bool reset_counter = false)
+    {
+        active_bits.Clear();
+        idle_ids.Clear();
+        idle_head = 0;
+        active_count = 0;
+        if (reset_counter)
+            id_count = 0;
+    }
+
+    int CreateActive(int *id, const int count = 1)
+    {
+        if (!id || count <= 0 || count > GetRemainingCapacity())
+            return 0;
+
+        const int start = id_count;
+        SetActiveRange(start, start + count);
+        id_count = start + count;
+        active_count += count;
+
+        for (int i = 0; i < count; ++i)
+            id[i] = start + i;
+
+        return count;
+    }
+
+    int CreateActive(const int count = 1)
+    {
+        if (count <= 0 || count > GetRemainingCapacity())
+            return 0;
+
+        const int start = id_count;
+        SetActiveRange(start, start + count);
+        id_count = start + count;
+        active_count += count;
+        return count;
+    }
+
+    bool Get(int *id, const int count = 1)
+    {
+        if (!id || count <= 0 || GetIdleCount() < count)
+            return false;
+
+        EnsureBits(id_count);
+
+        for (int i = 0; i < count; ++i)
+        {
+            const int v = idle_ids[idle_head++];
+            SetActiveBit(v);
+            ++active_count;
+            id[i] = v;
+        }
+
+        CompactIdle();
+        return true;
+    }
+
+    int GetIdle()
+    {
+        int id = -1;
+        return Get(&id, 1) ? id : -1;
+    }
+
+    int Release(const int *id, const int count = 1)
+    {
+        if (!id || count <= 0)
+            return 0;
+
+        int result = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            const int v = id[i];
+            if (!TestActiveBit(v))
+                continue;
+
+            ClearActiveBit(v);
+            if (active_count > 0)
+                --active_count;
+            idle_ids.Add(v);
+            ++result;
+        }
+
+        return result;
+    }
+
+    int ReleaseRange(const int first, const int count)
+    {
+        if (first < 0 || count <= 0 || first >= id_count)
+            return 0;
+
+        int64_t end = static_cast<int64_t>(first) + static_cast<int64_t>(count);
+        if (end > static_cast<int64_t>(id_count))
+            end = static_cast<int64_t>(id_count);
+
+        idle_ids.Reserve(GetIdleCount() + static_cast<int>(end - first));
+
+        uint64_t *bits = active_bits.GetData();
+        if (!bits)
+            return 0;
+
+        int result = 0;
+        for (int v = first; v < static_cast<int>(end); ++v)
+        {
+            const int word = v >> 6;
+            if (word >= active_bits.GetCount())
+                break;
+
+            const uint64_t mask = 1ull << (v & 63);
+            if ((bits[word] & mask) == 0)
+                continue;
+
+            bits[word] &= ~mask;
+            if (active_count > 0)
+                --active_count;
+            idle_ids.Add(v);
+            ++result;
+        }
+
+        return result;
+    }
+};
 
 /**
  * ActiveRowPool —— 「一种数据类型的行池」通用件（类型擦除）。
@@ -51,7 +355,7 @@ protected:
     uint32_t      row_bytes    = 0;
     uint32_t      row_capacity = 0;
     uint32_t      reserved_rows = 0;        ///< 创建期预留行数（如 行0=零行），不参与分配
-    ActiveIDManager ids;                    ///< 行号空间（FIFO 复用；上限 = row_capacity）
+    ActiveRowIdSpace ids;                   ///< 行号空间（位图 + FIFO 复用；上限 = row_capacity）
 
     /**
      * @brief 退休闸门（非拥有，可选）。R4-pre-b。
@@ -129,6 +433,19 @@ protected:
     };
 
     ValueArray<PendingRelease> pending_releases;    ///< 延迟回收队列（retire 语义，保序）
+    ValueArray<uint8_t> pending_release_flags;      ///< 待回收入队标记（O(1) 去重/幂等判定）
+
+    void MarkPendingRelease(const RowID id)
+    {
+        if (static_cast<int>(id) < pending_release_flags.GetCount())
+            pending_release_flags[static_cast<int>(id)] = 1;
+    }
+
+    void ClearPendingReleaseFlag(const RowID id)
+    {
+        if (static_cast<int>(id) < pending_release_flags.GetCount())
+            pending_release_flags[static_cast<int>(id)] = 0;
+    }
 
     /// 抹掉一行的触碰记账（行归属变更 / 回收生效时）。只在行号合法且数组已建立时生效。
     void ClearRowTouch(RowID id);
@@ -305,12 +622,10 @@ public:
     /** 该行是否已在延迟回收队列中（仍占用，但即将失效）。 */
     bool IsPendingRelease(RowID id) const
     {
-        for (const auto &pending : pending_releases)
-        {
-            if (pending.row_id == id)
-                return true;
-        }
-        return false;
+        if (static_cast<int>(id) >= pending_release_flags.GetCount())
+            return false;
+
+        return pending_release_flags[static_cast<int>(id)] != 0;
     }
 
     uint32_t GetPendingReleaseCount() const

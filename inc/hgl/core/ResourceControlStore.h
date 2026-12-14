@@ -42,6 +42,7 @@
 #include <hgl/sync/Atomic.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/ManagedArray.h>
+#include <hgl/type/UnorderedMap.h>
 
 namespace hgl
 {
@@ -176,6 +177,41 @@ namespace hgl
         ValueArray<Slot *> slot_index;
         ValueArray<uint32> free_indices;
         ValueArray<PendingRelease> pending_released;
+        UnorderedMap<const void *, uint32> payload_index;   ///< 存活载荷 → 槽位下标（FindHandle O(1) 快路径）
+
+        mutable bool   derived_stats_dirty  = true;
+        mutable uint32 derived_free_count   = 0;
+        mutable uint32 derived_sealed_count = 0;
+
+        void MarkStatsDirty() const noexcept { derived_stats_dirty = true; }
+
+        void IndexPayload(const Payload *payload, const uint32 index) noexcept
+        {
+            if (!payload)
+                return;
+
+            try
+            {
+                payload_index.Add(static_cast<const void *>(payload), index);
+            }
+            catch (...)
+            {
+            }
+        }
+
+        void UnindexPayload(const Payload *payload) noexcept
+        {
+            if (!payload)
+                return;
+
+            try
+            {
+                payload_index.DeleteByKey(static_cast<const void *>(payload));
+            }
+            catch (...)
+            {
+            }
+        }
 
         uint64 domain = 0;
         ResourceDomainRegistry *domain_authority = &GetResourceDomainRegistry();
@@ -390,14 +426,9 @@ namespace hgl
                 return Handle();
             }
 
-            if (domain_authority && !domain_authority->IsAlive(domain))
-            {
-                ++stats.reject_count;
-                return Handle();
-            }
-
-            // 设备代际：域记录与期望值不一致（设备重建/跨设备误用）一律拒绝。
-            if (!DeviceGenerationMatches())
+            // 一次域查找同时校验 Alive 与完整设备代际（原实现分两次线性扫描）。
+            if (!domain_authority
+                || !domain_authority->IsAliveWithDeviceGeneration(domain, expected_device_generation))
             {
                 ++stats.reject_count;
                 return Handle();
@@ -486,6 +517,8 @@ namespace hgl
                 const uint32 next = slot.generation + 1u;
                 if (next == 0u)
                 {
+                    if (slot.payload)
+                        UnindexPayload(slot.payload);
                     slot.sealed          = true;
                     slot.alive           = false;
                     slot.payload         = nullptr;
@@ -493,6 +526,7 @@ namespace hgl
                     slot.release_pending = false;
 
                     ++stats.generation_wrap_count;
+                    MarkStatsDirty();
                     continue;
                 }
 
@@ -504,6 +538,8 @@ namespace hgl
 
                 ++stats.live_count;
                 ++stats.total_acquired;
+                IndexPayload(payload, index);
+                MarkStatsDirty();
 
                 return Handle::Make(domain, typename Handle::SlotRef{index, slot.generation});
             }
@@ -557,17 +593,24 @@ namespace hgl
                 return BorrowStatus::StaleIdentity;
             }
 
-            // 关闭中的域禁止新借用：已有借用可继续读、可归还，但不能新增。
-            if (domain_authority && !domain_authority->IsAlive(domain))
+            // 关闭中的域禁止新借用；一次域查找同时校验 Alive 与完整设备代际。
+            if (!domain_authority)
             {
                 ++stats.borrow_rejected;
-                ++stats.borrow_rejected_closing;
-                return BorrowStatus::Closing;
+                ++stats.borrow_rejected_stale;
+                return BorrowStatus::StaleIdentity;
             }
 
-            if (!DeviceGenerationMatches())
+            if (!domain_authority->IsAliveWithDeviceGeneration(domain, expected_device_generation))
             {
                 ++stats.borrow_rejected;
+
+                if (!domain_authority->IsAlive(domain))
+                {
+                    ++stats.borrow_rejected_closing;
+                    return BorrowStatus::Closing;
+                }
+
                 ++stats.borrow_rejected_stale;
                 return BorrowStatus::StaleIdentity;
             }
@@ -640,14 +683,8 @@ namespace hgl
             }
 
             // 拥有授权与设备代际在**准备**阶段裁决：提交阶段不得再做准入判断。
-            if (domain_authority && !domain_authority->IsAlive(domain))
-            {
-                ++stats.registration_rejected;
-                reservation.admission_failed = true;
-                return reservation;
-            }
-
-            if (!DeviceGenerationMatches())
+            if (!domain_authority
+                || !domain_authority->IsAliveWithDeviceGeneration(domain, expected_device_generation))
             {
                 ++stats.registration_rejected;
                 reservation.admission_failed = true;
@@ -740,6 +777,8 @@ namespace hgl
                 const uint32 next = slot.generation + 1u;
                 if (next == 0u)
                 {
+                    if (slot.payload)
+                        UnindexPayload(slot.payload);
                     slot.sealed          = true;
                     slot.alive           = false;
                     slot.reserved        = false;
@@ -748,6 +787,7 @@ namespace hgl
                     slot.release_pending = false;
 
                     ++stats.generation_wrap_count;
+                    MarkStatsDirty();
                     continue;
                 }
 
@@ -760,6 +800,7 @@ namespace hgl
 
                 ++stats.reserved_count;
                 ++stats.registration_prepared;
+                MarkStatsDirty();
 
                 reservation.index      = index;
                 reservation.generation = slot.generation;
@@ -784,8 +825,8 @@ namespace hgl
                 return Handle();
             }
 
-            if ((domain_authority && !domain_authority->IsAlive(domain))
-                || !DeviceGenerationMatches())
+            if (!domain_authority
+                || !domain_authority->IsAliveWithDeviceGeneration(domain, expected_device_generation))
             {
                 CancelReservedSlot(*slot, reservation.index);
                 ++stats.registration_rejected;
@@ -801,6 +842,8 @@ namespace hgl
             ++stats.live_count;
             ++stats.total_acquired;
             ++stats.registration_committed;
+            IndexPayload(slot->payload, reservation.index);
+            MarkStatsDirty();
 
             return Handle::Make(domain,
                 typename Handle::SlotRef{reservation.index, slot->generation});
@@ -1154,10 +1197,13 @@ namespace hgl
             if (!ReserveOneFreeSlot())
                 return SlotReleaseResult::Failed;
 
+            const Payload *released_payload = slot->payload;
+            UnindexPayload(released_payload);
             slot->alive = false;
             if (stats.live_count > 0)
                 --stats.live_count;
             ++stats.total_released;
+            MarkStatsDirty();
 
             if (slot->borrow_count != 0)
             {
@@ -1165,8 +1211,10 @@ namespace hgl
                 {
                     // 借用存在但推迟表预留失败：把身份恢复成 Alive，保持所有权不变。
                     slot->alive = true;
+                    IndexPayload(released_payload, handle.Index());
                     ++stats.live_count;
                     --stats.total_released;
+                    MarkStatsDirty();
                     return SlotReleaseResult::Failed;
                 }
 
@@ -1217,10 +1265,12 @@ namespace hgl
                 return SlotReleaseResult::DeferredUses;
             }
 
+            UnindexPayload(slot->payload);
             slot->alive = false;
             if (stats.live_count > 0)
                 --stats.live_count;
             ++stats.total_released;
+            MarkStatsDirty();
 
             out_payload   = slot->payload;
             slot->payload = nullptr;
@@ -1232,6 +1282,7 @@ namespace hgl
                     // 不分配任何替代结构：封存槽位（容量代价）而不是留下悬空身份。
                     slot->sealed = true;
                     ++stats.reject_count;
+                    MarkStatsDirty();
                 }
                 else
                     PushFreeSlot(handle.Index());
@@ -1252,22 +1303,27 @@ namespace hgl
 
         Stats GetStats() const noexcept
         {
-            Stats snapshot = stats;
-            snapshot.slot_count = static_cast<uint32>(slot_index.GetCount());
-            snapshot.free_count = 0;
-
-            for (int i = 0; i < SlotCount(); ++i)
+            if (derived_stats_dirty)
             {
-                const Slot &slot = At(i);
-                if (!slot.alive && !slot.sealed && !slot.release_pending && !slot.reserved)
-                    ++snapshot.free_count;
+                uint32 free_count = 0;
+                uint32 sealed_count = 0;
+                for (int i = 0; i < SlotCount(); ++i)
+                {
+                    const Slot &slot = At(i);
+                    if (!slot.alive && !slot.sealed && !slot.release_pending && !slot.reserved)
+                        ++free_count;
+                    if (slot.sealed)
+                        ++sealed_count;
+                }
+                derived_free_count   = free_count;
+                derived_sealed_count = sealed_count;
+                derived_stats_dirty  = false;
             }
 
-            snapshot.sealed_count = 0;
-            for (int i = 0; i < SlotCount(); ++i)
-                if (At(i).sealed)
-                    ++snapshot.sealed_count;
-
+            Stats snapshot = stats;
+            snapshot.slot_count   = static_cast<uint32>(slot_index.GetCount());
+            snapshot.free_count   = derived_free_count;
+            snapshot.sealed_count = derived_sealed_count;
             return snapshot;
         }
 
@@ -1275,6 +1331,16 @@ namespace hgl
         {
             if (!payload || domain == 0)
                 return Handle();
+
+            uint32 indexed = 0;
+            if (payload_index.Get(static_cast<const void *>(payload), indexed)
+                && static_cast<int>(indexed) < SlotCount())
+            {
+                const Slot &slot = At(static_cast<int>(indexed));
+                if (slot.alive && slot.payload == payload)
+                    return Handle::Make(domain,
+                        typename Handle::SlotRef{indexed, slot.generation});
+            }
 
             for (int i = 0; i < SlotCount(); ++i)
             {
@@ -1335,7 +1401,9 @@ namespace hgl
                 if (!slot.alive)
                     continue;
 
+                UnindexPayload(slot.payload);
                 slot.alive = false;
+                MarkStatsDirty();
 
                 if (stats.live_count > 0)
                     --stats.live_count;
@@ -1401,7 +1469,9 @@ namespace hgl
                 if (!slot.alive)
                     continue;
 
+                UnindexPayload(slot.payload);
                 slot.alive = false;
+                MarkStatsDirty();
 
                 if (stats.live_count > 0)
                     --stats.live_count;
@@ -1527,12 +1597,9 @@ namespace hgl
             if (domain == 0 || handle.Domain() != domain)
                 return nullptr;
 
-            // 域权威：注册域关闭/设备重建后，本表即便还活着也不得再解析旧身份。
-            if (domain_authority && !domain_authority->IsAlive(domain))
-                return nullptr;
-
-            // 完整设备代际必须与域记录一致；不一致 = 旧设备/跨设备句柄。
-            if (!DeviceGenerationMatches())
+            // 一次域查找同时校验域 Alive 与完整设备代际（原实现分两次线性扫描）。
+            if (!domain_authority
+                || !domain_authority->IsAliveWithDeviceGeneration(domain, expected_device_generation))
                 return nullptr;
 
             const uint32 index = handle.Index();
@@ -1632,6 +1699,7 @@ namespace hgl
                 --stats.reserved_count;
 
             ++stats.registration_cancelled;
+            MarkStatsDirty();
 
             if (!slot.sealed)
                 PushFreeSlot(index);
@@ -1669,6 +1737,7 @@ namespace hgl
                 PushFreeSlot(index);
 
             ++stats.deferred_released;
+            MarkStatsDirty();
             return true;
         }
     };

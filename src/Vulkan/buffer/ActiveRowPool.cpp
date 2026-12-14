@@ -81,6 +81,10 @@ bool ActiveRowPool::Create(Device *device,
 
     ids.Clear(true);
     pending_releases.Clear();
+    pending_release_flags.Clear();
+    pending_release_flags.Resize(static_cast<int>(in_capacity));
+    if (void *flag_base = pending_release_flags.GetData())
+        memset(flag_base, 0, static_cast<size_t>(in_capacity));
 
     // 触碰记账随行号空间一起建立，初值恒为「未知」。
     last_touch_serials.Clear();
@@ -149,6 +153,10 @@ bool ActiveRowPool::CreateHostBacked(const AnsiString &name,
 
     ids.Clear(true);
     pending_releases.Clear();
+    pending_release_flags.Clear();
+    pending_release_flags.Resize(static_cast<int>(in_capacity));
+    if (void *flag_base = pending_release_flags.GetData())
+        memset(flag_base, 0, static_cast<size_t>(in_capacity));
 
     last_touch_serials.Clear();
     last_touch_serials.Resize(static_cast<int>(in_capacity));
@@ -175,6 +183,7 @@ void ActiveRowPool::Reset()
 {
     ids.Clear(true);
     pending_releases.Clear();
+    pending_release_flags.Clear();
     reserved_rows = 0;
 
     // 行号空间被抹掉 ⇒ 记账一并作废（新池的行号可能重合，但归属是全新的）。
@@ -529,23 +538,37 @@ bool ActiveRowPool::ReleaseRun(const RowID first, const uint32_t count, const ui
         return pinned == count;
     }
 
+    if (first > static_cast<RowID>(INT_MAX)
+     || count > static_cast<uint32_t>(INT_MAX))
+        return false;
+
+    if (ids.IsRangeActive(static_cast<int>(first), static_cast<int>(count)))
+    {
+        const int released = ids.ReleaseRange(static_cast<int>(first), static_cast<int>(count));
+        if (released == static_cast<int>(count))
+        {
+            for (uint32_t i = 0; i < count; ++i)
+            {
+                const RowID id = first + i;
+                ClearRowTouch(id);   // 与 Release 单行路径同规格
+            }
+
+            ++layout_version;   // 只有整段归还成功才算布图变更
+            return true;
+        }
+    }
+
+    // 混合有效性区间：只有原本 Active 的行被归还，只为它们清记账；保持旧路径的部分归还语义。
     uint32_t released = 0;
     for (uint32_t i = 0; i < count; ++i)
     {
         const RowID id = first + i;
-        if (id > static_cast<RowID>(INT_MAX))
-            break;
-
-        const int raw_id = static_cast<int>(id);
-        if (ids.Release(&raw_id) == 1)
+        if (ids.ReleaseRange(static_cast<int>(id), 1) == 1)
         {
             ++released;
-            ClearRowTouch(id);   // 与 Release 单行路径同规格
+            ClearRowTouch(id);
         }
     }
-
-    if (released == count)
-        ++layout_version;   // 只有整段归还成功才算布图变更
 
     return released == count;
 }
@@ -606,26 +629,14 @@ bool ActiveRowPool::CommitRun(const RowID first, const uint32_t count)
     {
         all_active = (static_cast<int64_t>(first) + count <= static_cast<int64_t>(ids.GetHistoryMaxId()));
     }
+    else if (first > static_cast<RowID>(INT_MAX)
+          || count > static_cast<uint32_t>(INT_MAX))
+    {
+        all_active = false;
+    }
     else
     {
-        const auto &active_set = ids.GetActiveSet();
-        auto it = active_set.find(static_cast<int>(first));
-        if (it == active_set.end())
-        {
-            all_active = false;
-        }
-        else
-        {
-            int expected = static_cast<int>(first);
-            for (uint32_t i = 0; i < count; ++i, ++it, ++expected)
-            {
-                if (it == active_set.end() || *it != expected)
-                {
-                    all_active = false;
-                    break;
-                }
-            }
-        }
+        all_active = ids.IsRangeActive(static_cast<int>(first), static_cast<int>(count));
     }
 
     if (!all_active)
@@ -785,16 +796,14 @@ bool ActiveRowPool::ReleaseDeferred(const RowID id, const uint64_t ready_epoch, 
         return false;
     }
 
-    for (const auto &pending : pending_releases)
+    if (IsPendingRelease(id))
     {
-        if (pending.row_id == id)
-        {
-            GLogError("[ActiveRowPool] ReleaseDeferred rejected duplicated ID: ssbo_id=%u id=%u",
-                      ssbo_id, id);
-            return false;
-        }
+        GLogError("[ActiveRowPool] ReleaseDeferred rejected duplicated ID: ssbo_id=%u id=%u",
+                  ssbo_id, id);
+        return false;
     }
 
+    MarkPendingRelease(id);
     pending_releases.Add(PendingRelease{id, ready_epoch, owner});
     return true;
 }
@@ -841,6 +850,8 @@ uint32_t ActiveRowPool::CollectRecyclable(const uint64_t completed_epoch,
             GLogError("[ActiveRowPool] CollectRecyclable failed to release: ssbo_id=%u id=%u",
                       ssbo_id, pending.row_id);
         }
+
+        ClearPendingReleaseFlag(pending.row_id);
 
         // 保序删除：队列顺序即登记顺序，DeleteSwap 会打乱 epoch 语义与段序契约。
         pending_releases.Delete(i);

@@ -207,6 +207,86 @@ namespace hgl
         Entry         entries[kMaxDomains];
         atom_uint32   capacity        {kMaxDomains};
 
+        /// 低 32 位序数 → 条目下标 的无锁开放寻址表（空=0，墓碑=1，有效=(ordinal<<32)|(index+1)）。
+        static constexpr uint32 kLookupBuckets = 16384;
+        static constexpr uint32 kLookupMask    = kLookupBuckets - 1;
+        static constexpr uint64 kLookupEmpty   = 0ull;
+        static constexpr uint64 kLookupTomb    = 1ull;
+        static constexpr uint32 kLookupRebuildThreshold = kMaxDomains;
+        atom_uint64            lookup[kLookupBuckets] {};
+        atom_uint32            lookup_seq {0};        ///< 奇数 = 重建中；读者据此重试，避免看到半张表
+        uint32                 lookup_tombstones = 0; ///< 仅在持有 alloc_lock 时读写
+
+        static uint32 BucketOf(const uint32 ord) noexcept
+        {
+            const uint64 hash = hgl::hash::FNV1aAppend(
+                hgl::hash::FNV1aInit<uint64>(), ord);
+            return static_cast<uint32>(hash) & kLookupMask;
+        }
+
+        void RebuildLookupLocked() noexcept
+        {
+            const uint32 seq = lookup_seq.load(std::memory_order_relaxed);
+            lookup_seq.store(seq | 1u, std::memory_order_release);
+
+            for (uint32 i = 0; i < kLookupBuckets; ++i)
+                lookup[i].store(kLookupEmpty, std::memory_order_relaxed);
+            lookup_tombstones = 0;
+
+            const uint32 cap = capacity.load();
+            for (uint32 i = 0; i < cap; ++i)
+            {
+                if (static_cast<ResourceDomainState>(entries[i].state.load(std::memory_order_relaxed))
+                        == ResourceDomainState::Invalid)
+                    continue;
+
+                const ResourceDomainId id = entries[i].id.load(std::memory_order_relaxed);
+                if (id != kInvalidResourceDomain)
+                    InsertLookup(id, i);
+            }
+
+            lookup_seq.store((seq & ~1u) + 2u, std::memory_order_release);
+        }
+
+        void InsertLookup(const ResourceDomainId id, const uint32 entry_index) noexcept
+        {
+            const uint32 ord = static_cast<uint32>(id);
+            const uint64 packed = (static_cast<uint64>(ord) << 32)
+                                | static_cast<uint64>(entry_index + 1u);
+            uint32 bucket = BucketOf(ord);
+
+            for (uint32 probe = 0; probe < kLookupBuckets; ++probe)
+            {
+                const uint64 cur = lookup[bucket].load(std::memory_order_relaxed);
+                if (cur == kLookupEmpty || cur == kLookupTomb)
+                {
+                    lookup[bucket].store(packed, std::memory_order_release);
+                    return;
+                }
+                bucket = (bucket + 1u) & kLookupMask;
+            }
+        }
+
+        void RemoveLookup(const ResourceDomainId id) noexcept
+        {
+            const uint32 ord = static_cast<uint32>(id);
+            uint32 bucket = BucketOf(ord);
+
+            for (uint32 probe = 0; probe < kLookupBuckets; ++probe)
+            {
+                const uint64 cur = lookup[bucket].load(std::memory_order_relaxed);
+                if (cur == kLookupEmpty)
+                    return;
+                if (cur != kLookupTomb && (cur >> 32) == ord)
+                {
+                    lookup[bucket].store(kLookupTomb, std::memory_order_release);
+                    ++lookup_tombstones;
+                    return;
+                }
+                bucket = (bucket + 1u) & kLookupMask;
+            }
+        }
+
         /**
          * 元数据分配锁（阻塞互斥）。
          *
@@ -249,6 +329,7 @@ namespace hgl
                 if (static_cast<ResourceDomainState>(entries[i].state.load())
                         == ResourceDomainState::Closed)
                 {
+                    RemoveLookup(entries[i].id.load(std::memory_order_acquire));
                     entries[i].id.store(kInvalidResourceDomain);
                     entries[i].state.store(static_cast<uint32>(ResourceDomainState::Invalid),
                                            std::memory_order_release);
@@ -346,6 +427,9 @@ namespace hgl
             entry->device_generation.store(desc.device_generation);
             entry->state.store(static_cast<uint32>(ResourceDomainState::Alive),
                                std::memory_order_release);
+            InsertLookup(id, static_cast<uint32>(entry - entries));
+            if (lookup_tombstones >= kLookupRebuildThreshold)
+                RebuildLookupLocked();
 
             return id;
         }
@@ -387,6 +471,17 @@ namespace hgl
         bool IsAlive(const ResourceDomainId id) const noexcept
         {
             return FindAlive(id) != nullptr;
+        }
+
+        /// 一次查找同时完成「域 Alive」与「完整设备代际一致」两项校验（解析热路径用）。
+        bool IsAliveWithDeviceGeneration(const ResourceDomainId id,
+                                         const uint64 expected_generation) const noexcept
+        {
+            const Entry *entry = FindAlive(id);
+            if (!entry)
+                return false;
+
+            return entry->device_generation.load() == expected_generation;
         }
 
         /// 取只读快照。域从未分配（或已被回收）返回 false。
@@ -460,11 +555,15 @@ namespace hgl
                         != ResourceDomainState::Closed)
                     continue;
 
+                RemoveLookup(entries[i].id.load(std::memory_order_acquire));
                 entries[i].id.store(kInvalidResourceDomain);
                 entries[i].state.store(static_cast<uint32>(ResourceDomainState::Invalid),
                                        std::memory_order_release);
                 ++reclaimed;
             }
+
+            if (lookup_tombstones >= kLookupRebuildThreshold)
+                RebuildLookupLocked();
 
             if (reclaimed > 0)
                 reclaimed_count.fetch_add(reclaimed);
@@ -506,20 +605,44 @@ namespace hgl
             if ((id >> 32) != instance_serial)
                 return nullptr;
 
-            const uint32 cap = capacity.load();
-            for (uint32 i = 0; i < cap; ++i)
+            const uint32 ord = static_cast<uint32>(id);
+            if (ord == 0)
+                return nullptr;
+
+            for (;;)
             {
-                if (entries[i].id.load() != id)
+                const uint32 seq = lookup_seq.load(std::memory_order_acquire);
+                if ((seq & 1u) != 0)
                     continue;
 
-                // 回收竞态：id 匹配后可能刚被清空，再确认一次。
-                if (entries[i].id.load() != id)
-                    return nullptr;
+                uint32 bucket = BucketOf(ord);
+                Entry *found = nullptr;
 
-                return &entries[i];
+                for (uint32 probe = 0; probe < kLookupBuckets; ++probe)
+                {
+                    const uint64 cur = lookup[bucket].load(std::memory_order_acquire);
+                    if (cur == kLookupEmpty)
+                        break;
+
+                    if (cur != kLookupTomb && (cur >> 32) == ord)
+                    {
+                        const uint32 index = static_cast<uint32>(cur) - 1u;
+                        if (index < kMaxDomains)
+                        {
+                            Entry *entry = &entries[index];
+                            // 回收竞态：id 匹配后可能刚被清空，再确认一次。
+                            if (entry->id.load(std::memory_order_acquire) == id)
+                                found = entry;
+                        }
+                        break;
+                    }
+
+                    bucket = (bucket + 1u) & kLookupMask;
+                }
+
+                if (lookup_seq.load(std::memory_order_acquire) == seq)
+                    return found;
             }
-
-            return nullptr;
         }
 
         const Entry *Find(const ResourceDomainId id) const noexcept

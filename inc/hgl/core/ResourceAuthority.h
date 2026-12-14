@@ -74,6 +74,14 @@ namespace hgl
 
         Entry        entries[kMaxEntries];
 
+        /// 域身份 → 条目下标 的开放寻址索引（0=空，0xFFFFFFFF=墓碑，其它=index+1）。
+        static constexpr uint32 kLookupBuckets = 16384;
+        static constexpr uint32 kLookupMask    = kLookupBuckets - 1;
+        static constexpr uint32 kLookupEmpty   = 0u;
+        static constexpr uint32 kLookupTomb    = 0xFFFFFFFFu;
+        uint32       lookup[kLookupBuckets] {};
+        uint32       lookup_tombstones = 0;
+
         /**
          * 元数据互斥。用阻塞互斥而不是有界自旋：目录操作的失败只应来自真实
          * 条件（重复登记 / 目录满 / 查无此项），不得把「这次没抢到锁」压平成
@@ -83,6 +91,86 @@ namespace hgl
         mutable hgl::Mutex lock;
         atom_uint32  registered_count {0};
         atom_uint64  reject_count {0};
+
+        static uint32 BucketOf(const uint64 domain) noexcept
+        {
+            const uint64 hash = hgl::hash::FNV1aAppend(
+                hgl::hash::FNV1aInit<uint64>(), domain);
+            return static_cast<uint32>(hash) & kLookupMask;
+        }
+
+        int FindEntryIndexLocked(const uint64 domain) const noexcept
+        {
+            uint32 bucket = BucketOf(domain);
+            for (uint32 probe = 0; probe < kLookupBuckets; ++probe)
+            {
+                const uint32 cur = lookup[bucket];
+                if (cur == kLookupEmpty)
+                    return -1;
+                if (cur != kLookupTomb)
+                {
+                    const uint32 index = cur - 1u;
+                    if (index < kMaxEntries
+                        && entries[index].authority.valid()
+                        && entries[index].authority->Domain() == domain)
+                        return static_cast<int>(index);
+                }
+                bucket = (bucket + 1u) & kLookupMask;
+            }
+            return -1;
+        }
+
+        void InsertLookupLocked(const uint64 domain, const uint32 index) noexcept
+        {
+            uint32 bucket = BucketOf(domain);
+            for (uint32 probe = 0; probe < kLookupBuckets; ++probe)
+            {
+                const uint32 cur = lookup[bucket];
+                if (cur == kLookupEmpty || cur == kLookupTomb)
+                {
+                    lookup[bucket] = index + 1u;
+                    return;
+                }
+                bucket = (bucket + 1u) & kLookupMask;
+            }
+        }
+
+        void RemoveLookupLocked(const uint64 domain) noexcept
+        {
+            uint32 bucket = BucketOf(domain);
+            for (uint32 probe = 0; probe < kLookupBuckets; ++probe)
+            {
+                const uint32 cur = lookup[bucket];
+                if (cur == kLookupEmpty)
+                    return;
+                if (cur != kLookupTomb)
+                {
+                    const uint32 index = cur - 1u;
+                    if (index < kMaxEntries
+                        && entries[index].authority.valid()
+                        && entries[index].authority->Domain() == domain)
+                    {
+                        lookup[bucket] = kLookupTomb;
+                        ++lookup_tombstones;
+                        return;
+                    }
+                }
+                bucket = (bucket + 1u) & kLookupMask;
+            }
+        }
+
+        void RebuildLookupLocked() noexcept
+        {
+            for (uint32 i = 0; i < kLookupBuckets; ++i)
+                lookup[i] = kLookupEmpty;
+            lookup_tombstones = 0;
+
+            for (uint32 i = 0; i < kMaxEntries; ++i)
+            {
+                if (entries[i].authority.valid())
+                    InsertLookupLocked(entries[i].authority->Domain(), i);
+            }
+        }
 
     public:
 
@@ -102,17 +190,13 @@ namespace hgl
 
             hgl::MutexLock guard(&lock);
 
-            // 已在表中：拒绝重复登记。
-            for (uint32 i = 0; i < kMaxEntries; ++i)
-            {
-                if (!entries[i].authority.valid())
-                    continue;
+            const uint64 domain = authority->Domain();
 
-                if (entries[i].authority->Domain() == authority->Domain())
-                {
-                    reject_count.fetch_add(1);
-                    return false;
-                }
+            // 已在表中：拒绝重复登记。
+            if (FindEntryIndexLocked(domain) >= 0)
+            {
+                reject_count.fetch_add(1);
+                return false;
             }
 
             for (uint32 i = 0; i < kMaxEntries; ++i)
@@ -121,6 +205,10 @@ namespace hgl
                     continue;
 
                 entries[i].authority = authority;
+                if (lookup_tombstones >= kMaxEntries)
+                    RebuildLookupLocked();
+                else
+                    InsertLookupLocked(domain, i);
                 registered_count.fetch_add(1);
                 return true;
             }
@@ -144,20 +232,16 @@ namespace hgl
 
             hgl::MutexLock guard(&lock);
 
-            for (uint32 i = 0; i < kMaxEntries; ++i)
-            {
-                if (!entries[i].authority.valid())
-                    continue;
+            const int index = FindEntryIndexLocked(domain);
+            if (index < 0)
+                return false;
 
-                if (entries[i].authority->Domain() != domain)
-                    continue;
-
-                entries[i].authority = SharedPtr<ResourceAuthority>();
-                registered_count.fetch_sub(1);
-                return true;
-            }
-
-            return false;
+            RemoveLookupLocked(domain);
+            entries[index].authority = SharedPtr<ResourceAuthority>();
+            if (lookup_tombstones >= kMaxEntries)
+                RebuildLookupLocked();
+            registered_count.fetch_sub(1);
+            return true;
         }
 
         /// 查找域的解析后端。返回强引用拷贝；未登记返回空。
@@ -171,17 +255,9 @@ namespace hgl
 
             hgl::MutexLock guard(&lock);
 
-            for (uint32 i = 0; i < kMaxEntries; ++i)
-            {
-                if (!entries[i].authority.valid())
-                    continue;
-
-                if (entries[i].authority->Domain() == domain)
-                {
-                    found = entries[i].authority;
-                    break;
-                }
-            }
+            const int index = FindEntryIndexLocked(domain);
+            if (index >= 0)
+                found = entries[index].authority;
 
             return found;
         }
