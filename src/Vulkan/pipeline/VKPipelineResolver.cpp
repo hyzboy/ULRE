@@ -3,6 +3,7 @@
 #include<hgl/vk/Device.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/util/hash/FNV1a.h>
+#include<hgl/type/UnorderedMap.h>
 #include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
 #include<cstring>
@@ -63,6 +64,9 @@ namespace hgl::vk
             FinalPipelineKey key{};
             VkPipeline pipeline = VK_NULL_HANDLE;
             uint32_t references = 0;
+            int next_in_lookup_bucket = -1;
+            int next_in_pipeline_bucket = -1;
+            bool active = false;
 
             bool operator == (const FinalPipelineCacheEntry &rhs) const
             {
@@ -75,6 +79,31 @@ namespace hgl::vk
         };
 
         ValueArray<FinalPipelineCacheEntry> g_pipeline_cache;
+        ValueArray<int> g_pipeline_cache_free_indices;
+        UnorderedMap<uint64_t, int> g_pipeline_cache_lookup_buckets;
+        UnorderedMap<uint64_t, int> g_pipeline_cache_pipeline_buckets;
+
+        uint64_t HashFinalPipelineCacheLookup(Device *device,
+                                              VkPipelineLayout pipeline_layout,
+                                              const FinalPipelineKey &key)
+        {
+            hgl::hash::FNV1aHasher64 h;
+            h << (uintptr_t)device
+              << (uintptr_t)pipeline_layout
+              << key.shader_stages_hash
+              << key.color_formats_hash
+              << key.depth_stencil_format
+              << key.color_attachment_count;
+            return h;
+        }
+
+        uint64_t HashFinalPipelineInstanceLookup(Device *device, VkPipeline pipeline)
+        {
+            hgl::hash::FNV1aHasher64 h;
+            h << (uintptr_t)device
+              << (uintptr_t)pipeline;
+            return h;
+        }
 
         struct PipelineResolveStats
         {
@@ -159,6 +188,70 @@ namespace hgl::vk
             return g_pipeline_cache;
         }
 
+        void UnlinkLookupBucket(const uint64_t lookup_hash, const int slot)
+        {
+            int head = -1;
+            if(!g_pipeline_cache_lookup_buckets.Get(lookup_hash, head))
+                return;
+
+            int prev = -1;
+            int current = head;
+            while(current >= 0 && current < g_pipeline_cache.GetCount())
+            {
+                if(current == slot)
+                {
+                    const int next = g_pipeline_cache[current].next_in_lookup_bucket;
+                    if(prev < 0)
+                    {
+                        if(next < 0)
+                            g_pipeline_cache_lookup_buckets.DeleteByKey(lookup_hash);
+                        else
+                            g_pipeline_cache_lookup_buckets.Update(lookup_hash, next);
+                    }
+                    else
+                        g_pipeline_cache[prev].next_in_lookup_bucket = next;
+
+                    g_pipeline_cache[slot].next_in_lookup_bucket = -1;
+                    return;
+                }
+
+                prev = current;
+                current = g_pipeline_cache[current].next_in_lookup_bucket;
+            }
+        }
+
+        void UnlinkPipelineBucket(const uint64_t pipeline_hash, const int slot)
+        {
+            int head = -1;
+            if(!g_pipeline_cache_pipeline_buckets.Get(pipeline_hash, head))
+                return;
+
+            int prev = -1;
+            int current = head;
+            while(current >= 0 && current < g_pipeline_cache.GetCount())
+            {
+                if(current == slot)
+                {
+                    const int next = g_pipeline_cache[current].next_in_pipeline_bucket;
+                    if(prev < 0)
+                    {
+                        if(next < 0)
+                            g_pipeline_cache_pipeline_buckets.DeleteByKey(pipeline_hash);
+                        else
+                            g_pipeline_cache_pipeline_buckets.Update(pipeline_hash, next);
+                    }
+                    else
+                        g_pipeline_cache[prev].next_in_pipeline_bucket = next;
+
+                    g_pipeline_cache[slot].next_in_pipeline_bucket = -1;
+                    return;
+                }
+
+                prev = current;
+                current = g_pipeline_cache[current].next_in_pipeline_bucket;
+            }
+        }
+
         bool TryGetCachedFinalPipeline(
                                       const FinalPipelineResolveRequest &request,
                                       const FinalPipelineKey &key,
@@ -167,24 +260,28 @@ namespace hgl::vk
             if(!request.device || request.pipeline_layout == VK_NULL_HANDLE)
                 return false;
 
-            ValueArray<FinalPipelineCacheEntry> &cache = GetFinalPipelineCache();
+            const uint64_t lookup_hash = HashFinalPipelineCacheLookup(
+                request.device, request.pipeline_layout, key);
 
-            const int count = cache.GetCount();
-            for(int i = 0; i < count; ++i)
+            int current = -1;
+            if(!g_pipeline_cache_lookup_buckets.Get(lookup_hash, current))
+                return false;
+
+            while(current >= 0 && current < g_pipeline_cache.GetCount())
             {
-                FinalPipelineCacheEntry &entry = cache[i];
-                if(entry.device != request.device)
-                    continue;
-                if(entry.pipeline_layout != request.pipeline_layout)
-                    continue;
-                if(!(entry.key == key))
-                    continue;
-                if(entry.pipeline == VK_NULL_HANDLE)
-                    continue;
+                FinalPipelineCacheEntry &entry = g_pipeline_cache[current];
+                if(entry.active
+                   && entry.device == request.device
+                   && entry.pipeline_layout == request.pipeline_layout
+                   && entry.key == key
+                   && entry.pipeline != VK_NULL_HANDLE)
+                {
+                    out_pipeline = entry.pipeline;
+                    ++entry.references;
+                    return true;
+                }
 
-                out_pipeline = entry.pipeline;
-                ++entry.references;
-                return true;
+                current = entry.next_in_lookup_bucket;
             }
 
             return false;
@@ -198,13 +295,56 @@ namespace hgl::vk
             if(!request.device || request.pipeline_layout == VK_NULL_HANDLE || pipeline == VK_NULL_HANDLE)
                 return;
 
-            FinalPipelineCacheEntry entry{};
+            int slot = -1;
+            if(!g_pipeline_cache_free_indices.IsEmpty())
+            {
+                const int free_count = g_pipeline_cache_free_indices.GetCount();
+                slot = g_pipeline_cache_free_indices[free_count - 1];
+                g_pipeline_cache_free_indices.Delete(free_count - 1);
+            }
+            else
+            {
+                slot = g_pipeline_cache.Add(FinalPipelineCacheEntry{});
+            }
+
+            FinalPipelineCacheEntry &entry = g_pipeline_cache[slot];
+            entry = FinalPipelineCacheEntry{};
             entry.device = request.device;
             entry.pipeline_layout = request.pipeline_layout;
             entry.key = key;
             entry.pipeline = pipeline;
             entry.references = 1;
-            GetFinalPipelineCache().Add(entry);
+            entry.active = true;
+
+            const uint64_t lookup_hash = HashFinalPipelineCacheLookup(
+                request.device, request.pipeline_layout, key);
+
+            int lookup_head = -1;
+            if(g_pipeline_cache_lookup_buckets.Get(lookup_hash, lookup_head))
+            {
+                entry.next_in_lookup_bucket = lookup_head;
+                g_pipeline_cache_lookup_buckets.Update(lookup_hash, slot);
+            }
+            else
+            {
+                entry.next_in_lookup_bucket = -1;
+                g_pipeline_cache_lookup_buckets.Add(lookup_hash, slot);
+            }
+
+            const uint64_t pipeline_hash = HashFinalPipelineInstanceLookup(
+                request.device, pipeline);
+
+            int pipeline_head = -1;
+            if(g_pipeline_cache_pipeline_buckets.Get(pipeline_hash, pipeline_head))
+            {
+                entry.next_in_pipeline_bucket = pipeline_head;
+                g_pipeline_cache_pipeline_buckets.Update(pipeline_hash, slot);
+            }
+            else
+            {
+                entry.next_in_pipeline_bucket = -1;
+                g_pipeline_cache_pipeline_buckets.Add(pipeline_hash, slot);
+            }
         }
 
     }
@@ -431,21 +571,37 @@ namespace hgl::vk
 
         ValueArray<FinalPipelineCacheEntry> &cache = GetFinalPipelineCache();
 
-        for(int i = cache.GetCount() - 1; i >= 0; --i)
+        const uint64_t pipeline_hash = HashFinalPipelineInstanceLookup(device, pipeline);
+        int current = -1;
+        if(!g_pipeline_cache_pipeline_buckets.Get(pipeline_hash, current))
+            return PipelineReleaseResult::NotFound;
+
+        while(current >= 0 && current < cache.GetCount())
         {
-            if(cache[i].device == device && cache[i].pipeline == pipeline)
+            FinalPipelineCacheEntry &entry = cache[current];
+            if(entry.active && entry.device == device && entry.pipeline == pipeline)
             {
-                if(cache[i].references > 1)
+                if(entry.references > 1)
                 {
-                    --cache[i].references;
+                    --entry.references;
                     return PipelineReleaseResult::StillReferenced;
                 }
 
+                const uint64_t lookup_hash = HashFinalPipelineCacheLookup(
+                    device, entry.pipeline_layout, entry.key);
+
                 device->UntrackObject(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)pipeline);
                 vkDestroyPipeline(*device, pipeline, nullptr);
-                cache.Delete(i);
+
+                UnlinkLookupBucket(lookup_hash, current);
+                UnlinkPipelineBucket(pipeline_hash, current);
+
+                entry = FinalPipelineCacheEntry{};
+                g_pipeline_cache_free_indices.Add(current);
                 return PipelineReleaseResult::Destroyed;
             }
+
+            current = entry.next_in_pipeline_bucket;
         }
 
         return PipelineReleaseResult::NotFound;
@@ -460,35 +616,45 @@ namespace hgl::vk
 
         ValueArray<FinalPipelineCacheEntry> &cache = GetFinalPipelineCache();
 
-        int write = 0;
+        int remaining = 0;
         const int count = cache.GetCount();
         for(int i = 0; i < count; ++i)
         {
-            if(cache[i].device == device)
+            FinalPipelineCacheEntry &entry = cache[i];
+            if(!entry.active)
+                continue;
+
+            if(entry.device != device)
             {
-                if(cache[i].pipeline != VK_NULL_HANDLE)
-                {
-                    GLogWarning("[PipelineResolver] Leaked VkPipeline 0x%llx (references=%u) on device %p being destroyed in ClearCacheForDevice",
-                                (unsigned long long)(uintptr_t)cache[i].pipeline,
-                                cache[i].references,
-                                (void *)device);
-                    device->UntrackObject(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)cache[i].pipeline);
-                    vkDestroyPipeline(*device, cache[i].pipeline, nullptr);
-                }
+                ++remaining;
+                continue;
             }
-            else
+
+            const uint64_t lookup_hash = HashFinalPipelineCacheLookup(
+                device, entry.pipeline_layout, entry.key);
+            const uint64_t pipeline_hash = HashFinalPipelineInstanceLookup(
+                device, entry.pipeline);
+
+            if(entry.pipeline != VK_NULL_HANDLE)
             {
-                if(write != i)
-                    cache[write] = cache[i];
-                ++write;
+                GLogWarning("[PipelineResolver] Leaked VkPipeline 0x%llx (references=%u) on device %p being destroyed in ClearCacheForDevice",
+                            (unsigned long long)(uintptr_t)entry.pipeline,
+                            entry.references,
+                            (void *)device);
+                device->UntrackObject(VK_OBJECT_TYPE_PIPELINE, (uint64_t)(uintptr_t)entry.pipeline);
+                vkDestroyPipeline(*device, entry.pipeline, nullptr);
             }
+
+            UnlinkLookupBucket(lookup_hash, i);
+            UnlinkPipelineBucket(pipeline_hash, i);
+
+            entry = FinalPipelineCacheEntry{};
+            g_pipeline_cache_free_indices.Add(i);
         }
-        while(cache.GetCount() > write)
-            cache.Delete(cache.GetCount() - 1);
 
         GLogInfo("[PipelineResolver] Cleared caches for device %p. Remaining: %d",
                  (void *)device,
-                 cache.GetCount());
+                 remaining);
     }
 
 
