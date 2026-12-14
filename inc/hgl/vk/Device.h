@@ -42,6 +42,7 @@ class Fence;
 class Queue;
 class ReadbackRetirementBook;
 class Semaphore;
+class DeviceMemoryPool;
 
 
 class Device
@@ -49,6 +50,7 @@ class Device
     OBJECT_LOGGER
 
     DeviceAttribute *attr;
+    DeviceMemoryPool *memory_pool = nullptr;
     bool draw_phase_active = false;
 
     /* ── R2-B：设备关闭仲裁状态 ──────────────────────────────────────────
@@ -373,7 +375,12 @@ public:
                     return Resize(extent);
                 }
 
+private:
+    DeviceMemory *  CreateMemoryInternal(const VkMemoryRequirements &,const MemoryPropertyFlags properties,VkMemoryAllocateFlags alloc_flags, const ObjectNameBuilder &name, const std::source_location &loc, bool is_image);
+
 public: //内存相关
+
+    DeviceMemoryPool * GetMemoryPool() const { return memory_pool; }
 
     DeviceMemory *  CreateMemory(const VkMemoryRequirements &,const MemoryPropertyFlags properties, const ObjectNameBuilder &name, const std::source_location &loc = std::source_location::current());
     DeviceMemory *  CreateMemory(const VkMemoryRequirements &,const MemoryPropertyFlags properties,VkMemoryAllocateFlags alloc_flags, const ObjectNameBuilder &name, const std::source_location &loc = std::source_location::current());

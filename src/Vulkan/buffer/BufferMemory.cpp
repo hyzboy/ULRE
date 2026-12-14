@@ -19,11 +19,21 @@ DeviceMemory *Device::CreateMemory(const VkMemoryRequirements &req,MemoryPropert
 
 DeviceMemory *Device::CreateMemory(const VkMemoryRequirements &req,MemoryPropertyFlags properties,VkMemoryAllocateFlags alloc_flags, const ObjectNameBuilder &name, const std::source_location &loc)
 {
+    return CreateMemoryInternal(req,properties,alloc_flags,name,loc,false);
+}
+
+DeviceMemory *Device::CreateMemoryInternal(const VkMemoryRequirements &req,MemoryPropertyFlags properties,VkMemoryAllocateFlags alloc_flags, const ObjectNameBuilder &name, const std::source_location &loc, bool is_image)
+{
     assert(name.base_name[0] != '\0' && "ERROR: CreateMemory called with empty name! Check the call stack to find where.");
     const int index=attr->physical_device->GetMemoryType(req.memoryTypeBits,properties);
 
     if(index<0)
         return(nullptr);
+
+    if(memory_pool)
+        return memory_pool->Allocate(req,(uint32_t)index,properties,alloc_flags,
+                                     is_image?DeviceMemoryPool::Kind::Image:DeviceMemoryPool::Kind::Buffer,
+                                     name,loc);
 
     MemoryAllocateInfo alloc_info(index,req.size);
 

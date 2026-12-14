@@ -77,6 +77,9 @@ namespace
                 const DeviceCloseReport report = device->Close(DeviceClosePolicy::Default());
                 if (!report.IsTerminalSuccess())
                     GLogError(u8"[CLOSE] 设备关闭未终态成功：%s", report.ToString().c_str());
+                Check(report.IsTerminalSuccess(), "设备关闭必须终态成功");
+                Check(device->GetTrackedObjectCount() == 0,
+                      "设备关闭后显存池 Chunk 台账必须随设备归零");
                 delete device;
                 device = nullptr;
             }
@@ -399,6 +402,61 @@ namespace
         Check(device->GetTrackedObjectCount() == tracked_baseline,
               "分桶/直通测试后跟踪对象数必须回到基线");
     }
+    void TestDeviceCreateMemoryRouting(Fixture &f)
+    {
+        Device *device = f.device;
+        DeviceAttribute *attr = device->GetDevAttr();
+        DeviceMemoryPool *pool = device->GetMemoryPool();
+
+        if (!Check(pool != nullptr, "Device 必须持有设备级 DeviceMemoryPool"))
+            return;
+
+        const DeviceMemoryPoolStats base = pool->GetStats();
+
+        VkMemoryRequirements req1{}, req2{}, req_image{};
+        VkBuffer buf1 = CreateTestBuffer(device, 1024, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, req1);
+        VkBuffer buf2 = CreateTestBuffer(device, 1024, VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, req2);
+        VkImage  image = CreateTestImage(device, req_image);
+
+        if (!Check(buf1 != VK_NULL_HANDLE && buf2 != VK_NULL_HANDLE && image != VK_NULL_HANDLE,
+                   "路由测试资源必须创建成功"))
+            return;
+
+        DeviceMemory *m1 = device->CreateMemory(req1, MemoryPropertyFlagBits::eDeviceLocal, 0u,
+                                                ObjectNameBuilder("PoolTest.DeviceRoute.Buf1"));
+        DeviceMemory *m2 = device->CreateMemory(req2, MemoryPropertyFlagBits::eDeviceLocal, 0u,
+                                                ObjectNameBuilder("PoolTest.DeviceRoute.Buf2"));
+
+        if (Check(m1 != nullptr && m2 != nullptr, "Device::CreateMemory Buffer 路径必须成功"))
+        {
+            Check(!m1->OwnsMemory() && !m2->OwnsMemory(), "小 Buffer 经 Device 创建必须走池化子分配");
+            Check(static_cast<VkDeviceMemory>(*m1) == static_cast<VkDeviceMemory>(*m2),
+                  "Device::CreateMemory Buffer 路径必须共享同一物理 Chunk");
+            Check(m1->BindBuffer(buf1) && m2->BindBuffer(buf2), "池化 Buffer 内存必须可绑定");
+        }
+
+        DeviceMemory *mimg = device->CreateMemory(image, MemoryPropertyFlagBits::eDeviceLocal,
+                                                  ObjectNameBuilder("PoolTest.DeviceRoute.Image"));
+        if (Check(mimg != nullptr, "Device::CreateMemory(VkImage) 路径必须成功"))
+        {
+            const DeviceMemoryPoolStats after_image = pool->GetStats();
+            const bool routed_to_pool =
+                (mimg->OwnsMemory()
+                     ? after_image.dedicated_alloc_count > base.dedicated_alloc_count
+                     : after_image.live_sub_allocations >= base.live_sub_allocations + 3);
+            Check(routed_to_pool, "Device::CreateMemory(VkImage) 必须路由到 DeviceMemoryPool（池化或直通独占）");
+            delete mimg;
+        }
+
+        delete m1;
+        delete m2;
+        vkDestroyBuffer(attr->device, buf1, nullptr);
+        vkDestroyBuffer(attr->device, buf2, nullptr);
+        vkDestroyImage(attr->device, image, nullptr);
+
+        Check(pool->GetStats().live_sub_allocations == base.live_sub_allocations,
+              "Device 路由释放后存活子分配必须回到基线");
+    }
 }//namespace
 
 int main()
@@ -416,6 +474,7 @@ int main()
     TestChunkSharingAndRecycle(f);
     TestHostVisiblePersistentMapping(f);
     TestDedicatedAndAlignment(f);
+    TestDeviceCreateMemoryRouting(f);
 
     f.Teardown();
 

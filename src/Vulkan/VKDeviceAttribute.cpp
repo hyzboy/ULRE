@@ -5,6 +5,7 @@
 #include<hgl/vk/VKTexture.h>
 #include<hgl/vk/Surface.h>
 #include<hgl/vk/Device.h>
+#include<hgl/vk/buffer/DeviceMemoryPool.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/ResourceUseIndex.h>
 #include<hgl/sync/Atomic.h>
@@ -341,6 +342,11 @@ bool DeviceAttribute::CloseVkObjects(DeviceCloseReport &io,bool force_tracker,
             submission_tracker=nullptr;
         }
     }
+
+    // 所有资源域已退休、tracker 闸门已通过：在销毁 VkDevice 之前回收显存池 Chunk。
+    if(Device *owner=Device::FromDevice(device))
+        if(DeviceMemoryPool *pool=owner->GetMemoryPool())
+            pool->Shutdown();
 
     // 控制块的所有者引用**不在这里**归还：只有属性对象析构时才归还。原因是
     // 调用方先读 `use_index_control` 指针、之后才进入控制块的门；若这里把指针

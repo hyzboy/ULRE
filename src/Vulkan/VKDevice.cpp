@@ -12,6 +12,7 @@
 #include<hgl/vk/pipeline/VKPipelineResolver.h>
 #include<hgl/vk/VKObjectName.h>
 #include<hgl/vk/buffer/GPUBuffer.h>
+#include<hgl/vk/buffer/DeviceMemoryPool.h>
 #if ULRE_ENABLE_PROFILING
 #include<hgl/vk/VKQueryProfiler.h>
 #endif
@@ -95,7 +96,10 @@ Device::Device(DeviceAttribute *da)
         attr->MarkHeapOwned();
 
     if(attr && attr->device)
+    {
         g_device_map[attr->device] = this;
+        memory_pool = new DeviceMemoryPool(this);
+    }
 }
 
 Device::~Device()
@@ -149,6 +153,14 @@ Device::~Device()
 
         DeviceCloseReport dep;
         CloseDestroyDependents(dep);
+    }
+
+    // 兜底路径下 FromDevice 在摘表后无法再定位 owner，因此必须在摘表前回收显存池。
+    if(memory_pool)
+    {
+        memory_pool->Shutdown();
+        delete memory_pool;
+        memory_pool=nullptr;
     }
 
     // 兜底路径（从未 Close() 就析构）在此摘表；已 Close 成功的设备早在 DestroyDevice
@@ -917,6 +929,12 @@ bool Device::CloseDestroyDevice(DeviceCloseReport &io)
     if(!attr->CloseVkObjects(io,false,0.0))
         return false;
 
+    if(memory_pool)
+    {
+        delete memory_pool;
+        memory_pool=nullptr;
+    }
+
     // VkDevice 已不存在：摘表必须在这里发生，否则句柄键在 attr->device 清空后无法再定位。
     EraseDeviceMapEntry(this);
     return true;
@@ -936,6 +954,12 @@ bool Device::CloseDestroyDeviceOnLost(DeviceCloseReport &io)
     // 绝不部分拆除。
     if(!attr->CloseVkObjects(io,true,0.0))
         return false;
+
+    if(memory_pool)
+    {
+        delete memory_pool;
+        memory_pool=nullptr;
+    }
 
     EraseDeviceMapEntry(this);
     return true;

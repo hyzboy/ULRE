@@ -67,6 +67,7 @@
 #include <hgl/vk/VKTextureCreateInfo.h>
 #include <hgl/vk/buffer/GPUBuffer.h>
 #include <hgl/vk/buffer/Buffer.h>
+#include <hgl/vk/buffer/DeviceMemoryPool.h>
 
 #include "TestVKValidationCount.h"
 
@@ -448,6 +449,7 @@ namespace
         // ── R1 fail-closed 负例 + 在飞受理 + 管理器级证明后归还 ─────────────────
         {
             const size_t tracked_r1 = device->GetTrackedObjectCount();
+            const uint32_t pool_chunks_r1 = device->GetMemoryPool() ? device->GetMemoryPool()->GetStats().live_chunks : 0;
             const int    assets_r1  = tm->GetTextureAssetCount();
             const auto   stats_r1   = tm->GetTextureRetirementStats();
 
@@ -615,8 +617,12 @@ namespace
             // 物理链：本体卸载 + 退休时钟水位到达后才真删。
             TextureManagerTestAccess::Destroy(*tm, tex1);
             pump_retire(2);
-            Check(device->GetTrackedObjectCount() == tracked_r1,
-                  "本体卸载并推进水位后，轮次追踪数必须回到基线");
+            {
+                const uint32_t pool_chunks_now = device->GetMemoryPool() ? device->GetMemoryPool()->GetStats().live_chunks : 0;
+                const size_t allowed = tracked_r1 + (pool_chunks_now > pool_chunks_r1 ? pool_chunks_now - pool_chunks_r1 : 0);
+                Check(device->GetTrackedObjectCount() <= allowed,
+                      "本体卸载并推进水位后，轮次追踪数必须回到基线（允许显存池新增的空闲缓存 Chunk）");
+            }
         }
 
         // ── R2 生产接线：Destory 泊入请求簿 → 派发受理 → 帧级泵归还 ─────────────

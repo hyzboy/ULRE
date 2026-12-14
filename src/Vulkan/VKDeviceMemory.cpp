@@ -8,7 +8,7 @@ DeviceMemory *Device::CreateMemory(VkImage image,const MemoryPropertyFlags flag,
 
     vkGetImageMemoryRequirements(attr->device,image,&memReqs);
 
-    DeviceMemory *mem=CreateMemory(memReqs,flag,name,loc);
+    DeviceMemory *mem=CreateMemoryInternal(memReqs,flag,0,name,loc,true);
 
     if(!mem)return(nullptr);
 
