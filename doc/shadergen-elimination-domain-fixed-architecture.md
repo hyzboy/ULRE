@@ -94,7 +94,7 @@ ShaderLibrary/domain/sky/sky.frag                             ForwardColor（天
 #include "generated/frag_options.glsl"
 ```
 
-发射器只有一处：`hgl::graph::mtl::EmitDomainOptions(const DomainOptionsInput &, AnsiString &)`
+发射器只有一处：`hgl::mtl::EmitDomainOptions(const DomainOptionsInput &, AnsiString &)`
 （`inc/hgl/mtl/DomainOptions.h` + `src/MtlData/DomainOptionsEmitter.cpp`）。
 它**不接收** `MaterialDomain` / `MaterialRecipe`：recipe 只是在 BDA 行里描述实例，
 反查 recipe 会让这一层重新长出领域知识。调用侧先用

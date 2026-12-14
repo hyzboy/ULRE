@@ -87,7 +87,7 @@
 
 ### D6 —— `ShaderModule`（SPIR-V）与 `ShaderCodeModule`（GLSL 源码）难以区分
 - `hgl::graph::vk::ShaderModule`：Vulkan SPIR-V 模块，`inc/hgl/vk/VKShaderModule.h:12`
-- `hgl::graph::mtl::ShaderCodeModule*`（`Kind`/`Semantic`/`CapabilitySource`/`Dependency`/`SemanticRequirement`/`TextureReferenceRequirement`）：GLSL 源码模块，`inc/hgl/mtl/ShaderCodeModule.h`
+- `hgl::mtl::ShaderCodeModule*`（`Kind`/`Semantic`/`CapabilitySource`/`Dependency`/`SemanticRequirement`/`TextureReferenceRequirement`）：GLSL 源码模块，`inc/hgl/mtl/ShaderCodeModule.h`
 - `Code` 这个限定词不传达「GLSL」。32 个文件使用 `ShaderCodeModule*`。
 
 ### D7 —— `ShaderGen` 这个名字与现存代码不符

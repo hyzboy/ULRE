@@ -1,7 +1,7 @@
 # CMAssetsManage 与异步加载体系：结构性扫描总结
 
 > 扫描基线：分支 `feature/asset-memory-index`（外层 `e8d9b6a63` / 子模块 `8f39bba`），2026-11-07。
-> 范围：`CMAssetsManage/`（资产管理子模块）+ 外层引擎 `src/Scene`、`src/ecs`、`inc/hgl/graph` 的异步加载体系。
+> 范围：`CMAssetsManage/`（资产管理子模块）+ 外层引擎 `src/Scene`、`src/ecs`、`inc/hgl/scene` 的异步加载体系。
 > 证据均为"路径:行号"格式，路径相对 `E:\ULRE`。
 
 ---
