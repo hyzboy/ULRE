@@ -1387,13 +1387,16 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
             return;
         }
 
-        // 解析失败/需要格式转换/无队列/含 Meshlet 或 Cluster DAG 段 ⇒ 同步回退（经典路径，含转换逻辑），随后释放 staging
+        // 解析失败/需要格式转换/无队列 ⇒ 同步回退（经典路径，含转换逻辑），随后释放 staging。
+        // v4 Cluster DAG 不再触发回退：准备阶段按同一常驻安全门读取 7 段直达 CPU 行镜像，
+        // VAB/IBO 走 Staging DMA；最终发布仍由拥有者线程的 RegisterMeshDrawParams 事务式完成。
         bool classic_fallback = true;
 
         MiniPackMemory *mpm = nullptr;
         GeometryHeader header{};
         math::BoundingVolumes bounding_volumes;
         ValueArray<FileAttribute> file_attributes;
+        MeshletGeometryData staged_meshlet;
 
         if (queue)
         {
@@ -1403,10 +1406,6 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
             MiniPackReader *mpr = mpm ? &reader : nullptr;
 
             if (mpm
-             && !(mpm->FindFile(AnsiStringView("meshlets")) >= 0
-               || mpm->FindFile(AnsiStringView("meshlet_vertices")) >= 0
-               || mpm->FindFile(AnsiStringView("meshlet_triangles")) >= 0
-               || mpm->FindFile(AnsiStringView("cluster_header")) >= 0)
              && ReadGeometryHeader(mpr, header, debug_name)
              && ReadBoundingVolumes(mpr, bounding_volumes, debug_name)
              && ParseAttributeMeta(mpr, header, debug_name, file_attributes)
@@ -1433,6 +1432,20 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
             return;
         }
 
+        // 与经典路径共用同一 v4 快速安全门：读入 7 段直达行数组，不做转换/重排。
+        {
+            MemoryAsReader reader(mpm);
+            MiniPackReader *mpr = &reader;
+            if (header.primitiveType == static_cast<uint8_t>(graph::PrimitiveType::Triangles)
+                && !ReadMeshletData(mpr, debug_name, header.flags, header.vertexCount,
+                                    header.indexCount / 3u, staged_meshlet))
+            {
+                delete mpm;
+                fail_sync(true);
+                return;
+            }
+        }
+
         // ── DMA 路径：纯 device-local 几何 + 每 VAB/IBO 一个 BufferToBuffer 任务 ──
         GeometryData *geo_data = CreateGeometryData(device, geometry_vertex_format, header.vertexCount,
                                                     vk::BufferAllocPolicy::GPUDeviceLocal);
@@ -1456,6 +1469,15 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
         const U8String geo_name = ToU8String(debug_name);
         Geometry *geometry = GeometryFactory::Create((char *)geo_name.c_str(), geo_data);
         geometry->SetBoundingVolumes(bounding_volumes);
+
+        if (staged_meshlet.IsValid() && !geometry->SetMeshletData(staged_meshlet))
+        {
+            MLogError(LoadGeometry, OS_TEXT("Cannot attach Cluster DAG to async geometry: ") + debug_name);
+            GeometryFactoryInternal::Destroy(geometry);
+            delete mpm;
+            fail_sync(true);
+            return;
+        }
 
         StagedGeometryJob *job = new StagedGeometryJob;
         job->geometry    = geometry;

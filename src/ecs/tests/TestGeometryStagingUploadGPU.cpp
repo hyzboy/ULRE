@@ -49,6 +49,7 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
+#include <cfloat>
 #include "TestVKValidationCount.h"
 using namespace hgl::graph;
 using namespace hgl::vk;
@@ -167,7 +168,7 @@ namespace
         return static_cast<uint32>(out.GetCount()) == 8u + 4u + info_size + data_bytes;
     }
 
-    // 与 GeometryLoader.cpp 中的私有 GeometryHeader 同构（packed，版本 3）。
+    // 与 GeometryLoader.cpp 中的私有 GeometryHeader 同构（packed，版本 4）。
 #pragma pack(push,1)
     struct TestGeometryHeader
     {
@@ -180,6 +181,46 @@ namespace
         uint8_t  texCoordCount;
         uint8_t  flags;
     };
+
+    struct TestClusterHeader
+    {
+        uint32_t magic;
+        uint16_t format_version;
+        uint16_t flags;
+        uint32_t cluster_count;
+        uint32_t group_count;
+        uint32_t member_total;
+        uint32_t leaf_count;
+        uint32_t cluster_vertex_total;
+        uint32_t cluster_triangle_total;
+        uint32_t bvh_node_count;
+        uint32_t bvh_root_count;
+        uint16_t max_depth;
+        uint16_t cluster_record_size;
+        uint16_t group_record_size;
+        uint16_t bounds_record_size;
+        uint16_t max_cluster_vertices;
+        uint16_t max_cluster_triangles;
+        uint32_t reserved0[3];
+    };
+    static_assert(sizeof(TestClusterHeader) == 64, "v4 ClusterHeader must be 64 bytes");
+
+    struct TestClusterMeta { uint32_t owner_group, refined_group, depth_flags, reserved; };
+    struct TestClusterDescriptor { uint32_t vertex_offset, triangle_offset, bounds_index, packed_counts; };
+    struct TestClusterBounds { float center_radius[4]; float cone_apex[3]; uint32_t cone_packed; };
+    struct TestClusterGroup
+    {
+        float center_radius[4];
+        float error_ext[4];
+        int32_t depth;
+        uint32_t member_first;
+        uint32_t member_count;
+        uint32_t flags;
+    };
+    static_assert(sizeof(TestClusterMeta) == 16, "v4 ClusterMetaRow must be 16 bytes");
+    static_assert(sizeof(TestClusterDescriptor) == 16, "v4 MeshletDescriptorRow must be 16 bytes");
+    static_assert(sizeof(TestClusterBounds) == 32, "v4 MeshletBoundsRow must be 32 bytes");
+    static_assert(sizeof(TestClusterGroup) == 48, "v4 ClusterGroupRow must be 48 bytes");
 #pragma pack(pop)
 
     /**
@@ -228,14 +269,59 @@ namespace
             Fill();
 
             TestGeometryHeader header{};
-            header.version        = 3;
+            header.version        = 4;
             header.primitiveType  = uint8(PrimitiveType::Triangles);
             header.vertexCount    = kVertexCount;
             header.indexStride    = 4;
             header.indexCount     = kIndexCount;
             header.attributeCount = 2;
             header.texCoordCount  = 0;
-            header.flags          = 0;
+            header.flags          = 1;   // has cluster DAG
+
+            // 单个叶 cluster 的合法 v4 GPU-Native 数据：验证异步 DMA 路径同样承载 Cluster DAG。
+            TestClusterHeader cluster_header{};
+            cluster_header.magic                  = 0x444F4C43u;
+            cluster_header.format_version         = 2u;
+            cluster_header.cluster_count          = 1u;
+            cluster_header.group_count            = 1u;
+            cluster_header.member_total           = 1u;
+            cluster_header.leaf_count             = 1u;
+            cluster_header.cluster_vertex_total   = 4u;
+            cluster_header.cluster_triangle_total = 2u;
+            cluster_header.max_depth              = 0u;
+            cluster_header.cluster_record_size    = 16u;
+            cluster_header.group_record_size      = 48u;
+            cluster_header.bounds_record_size     = 32u;
+            cluster_header.max_cluster_vertices   = 64u;
+            cluster_header.max_cluster_triangles  = 124u;
+
+            TestClusterMeta cluster_meta{};
+            cluster_meta.owner_group   = 0u;
+            cluster_meta.refined_group = 0xFFFFFFFFu;
+            cluster_meta.depth_flags   = (1u << 8u);   // depth=0, leaf flag
+
+            TestClusterDescriptor cluster_descriptor{};
+            cluster_descriptor.vertex_offset   = 0u;
+            cluster_descriptor.triangle_offset = 0u;
+            cluster_descriptor.bounds_index    = 0u;
+            cluster_descriptor.packed_counts   = 4u | (2u << 8u);
+
+            TestClusterBounds cluster_bounds{};
+            cluster_bounds.center_radius[3] = 1.0f;
+
+            TestClusterGroup cluster_group{};
+            cluster_group.center_radius[3] = 1.0f;
+            cluster_group.error_ext[0]     = FLT_MAX;
+            cluster_group.depth            = 0;
+            cluster_group.member_first     = 0u;
+            cluster_group.member_count     = 1u;
+            cluster_group.flags            = 1u;      // terminal
+            const uint32_t cluster_members[1]  = { 0u };
+            const uint32_t cluster_vertices[4] = { 0u, 1u, 2u, 3u };
+            const uint32_t cluster_triangles[2] = {
+                0u | (1u << 8u) | (2u << 16u),
+                1u | (2u << 8u) | (3u << 16u)
+            };
 
             math::BoundingVolumesData bounds{};
             bounds.aabbMin[0] = -1.0f; bounds.aabbMin[1] = -1.0f; bounds.aabbMin[2] = -4.0f;
@@ -248,16 +334,24 @@ namespace
             bounds.sphereCenter[0] = 1.5f; bounds.sphereCenter[1] = 3.5f; bounds.sphereCenter[2] = -1.5f;
             bounds.sphereRadius    = 6.0f;
 
-            PackEntry entries[6] = {
+            PackEntry entries[14] = {
                 { AnsiString("GeometryHeader"), &header,         uint32(sizeof(header)) },
                 { AnsiString("BoundingVolumes"), &bounds,        uint32(sizeof(bounds)) },
                 { AnsiString("AttributeMeta"),   attribute_meta, uint32(sizeof(attribute_meta)) },
                 { AnsiString("POSITION"),        positions,      uint32(sizeof(positions)) },
                 { AnsiString("NORMAL"),          normals,        uint32(sizeof(normals)) },
                 { AnsiString("indices"),         indices,        uint32(sizeof(indices)) },
+                { AnsiString("cluster_header"), &cluster_header, uint32(sizeof(cluster_header)) },
+                { AnsiString("cluster_metas"), &cluster_meta, uint32(sizeof(cluster_meta)) },
+                { AnsiString("cluster_descriptors"), &cluster_descriptor, uint32(sizeof(cluster_descriptor)) },
+                { AnsiString("cluster_bounds"), &cluster_bounds, uint32(sizeof(cluster_bounds)) },
+                { AnsiString("cluster_groups"), &cluster_group, uint32(sizeof(cluster_group)) },
+                { AnsiString("cluster_members"), cluster_members, uint32(sizeof(cluster_members)) },
+                { AnsiString("cluster_vertices"), cluster_vertices, uint32(sizeof(cluster_vertices)) },
+                { AnsiString("cluster_triangles"), cluster_triangles, uint32(sizeof(cluster_triangles)) },
             };
 
-            return BuildMinipack(bytes, entries, 6);
+            return BuildMinipack(bytes, entries, 14);
         }
     };
 
@@ -520,6 +614,10 @@ namespace
                   "必须建出 POSITION 顶点缓冲");
             Check(geometry->GetVAB(VertexSemantic::Normal) != nullptr,
                   "必须建出 NORMAL 顶点缓冲");
+            Check(geometry->GetClusterData().IsValid()
+                  && geometry->GetClusterData().metas.GetCount() == 1
+                  && geometry->GetClusterData().leaf_ids.GetCount() == 1,
+                  "v4 Cluster DAG 必须在 DMA 路径中完整挂接到几何");
 
             contents_ok = VerifyDeviceBuffer(f, geometry->GetIBO(), src.indices, kIndexBytes,
                                              "indices 必须被生产上传真的写入设备侧");

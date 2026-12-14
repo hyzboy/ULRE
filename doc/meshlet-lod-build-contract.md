@@ -176,6 +176,7 @@ cluster_triangles   # uint32[cluster_triangle_total]         4B（MeshletTriangl
 - **常驻快速安全门（同步/异步共用，O(1)+O(C)）**：版本/头字段/行宽、段精确字节数、meta/descriptor/group/member/vertex/triangle 全部下标与范围边界、有限值、flags/reserved 约束。
 - **离线门禁**：`GLTFConvert` 写出前完整执行 `ValidateClusterDag`（结构与源几何一致性）。
 - **显式诊断（默认关闭）**：`VerifyLeafContent` 全量三角形对拍仅在 `ULRE_ENABLE_GEOMETRY_DIAGNOSTIC_VERIFY` 构建下启用；`UploadClusterTables` 回读 `memcmp` 仅在环境变量 `ULRE_GEOMETRY_DIAGNOSTIC` 设置时启用。
+- **异步装载**：`LoadGeometryFromStagingAsync` 不再因 `cluster_header` 回退同步；VAB/IBO 走 `GpuUploadQueue` Direct-to-Staging DMA，v4 Cluster 段在同一准备阶段经上述快速安全门直达 CPU 行镜像并挂到 `Geometry`，由拥有者线程的 `RegisterMeshDrawParams` 事务式分配/写入 7 个 `ArenaRangePool` 区间并发布基址行与 `Active`。格式不一致或解析/校验失败仍回退/失败关闭。
 
 ---
 
