@@ -17,9 +17,8 @@ namespace hgl::ecs
     /**
      * 世界矩阵中的最大轴向缩放（三轴列向量长度取最大者）——**公式的唯一定义点**。
      *
-     * **不做退化保护**：退化（scale == 0）时返回 0.0。这是与 GPU 剔除逐字同式的形态，
-     * GLSL 镜像在 `ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl`（`float scale = max(length(...), ...)`），
-     * 改这里必须同步改那里（两边都不带保护时才能互为参考对拍）。
+     * **不做退化保护**：退化（scale == 0）时返回 0.0。
+     * 此值用于球半径，不能代替旋转后 AABB 的逐轴尺寸变换。
      */
     inline float GetMaxWorldScaleRaw(const glm::mat4 &world_matrix)
     {
@@ -49,5 +48,14 @@ namespace hgl::ecs
     inline float ToWorldBoundingRadius(float local_radius, const glm::mat4 &world_matrix)
     {
         return local_radius * GetMaxWorldScale(world_matrix);
+    }
+
+    /** World AABB half-extents = abs(linear local-to-world) * local half-extents. */
+    inline glm::vec3 ToWorldAABBExtents(const glm::vec3 &local_extents,
+                                       const glm::mat4 &world_matrix)
+    {
+        return glm::abs(glm::vec3(world_matrix[0])) * local_extents.x
+             + glm::abs(glm::vec3(world_matrix[1])) * local_extents.y
+             + glm::abs(glm::vec3(world_matrix[2])) * local_extents.z;
     }
 }//namespace hgl::ecs

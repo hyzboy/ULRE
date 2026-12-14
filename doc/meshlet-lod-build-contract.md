@@ -529,6 +529,7 @@ WorkItem 一律由 `BuildClusterWorkItem` 依 `Geometry::GetCluster*Offset()`（
 | `MeshletGeometryData::clusters`（`ClusterGeometryData`） | 完整 DAG（`metas`、`descriptors`、`bounds`、`groups`、`members`、合成的 `leaf_ids[k].cluster_index=k`、`max_depth`）；`UploadClusterTables` 直接整段上传 |
 
 * `ModelPartRow.meshlet_count` / `Geometry::GetMeshletCount()` 仍是叶 cluster 数；`GetMeshletOffset()` 已指 `ClusterDescriptorPool` 偏移（叶恒从 0 开始）。
+* **当前主渲染尚未动态选级**：`ModelTemplateBuilder` 将上述叶范围写入部件，`entity_gpu_cull.glsl` 原样发射连续 Meshlet 工作项，`meshlet.task` / `meshlet_64.mesh` 按该范围寻址。现有 `ClusterWorkItemGen` 与 NF → closure → cut 核的探针对拍不等于生产绘制已接入；生产路径未消费 `ClusterSelectedRow`，所以相机拉远仍绘制叶层。后续须同时接通选级派发、同步/容量管理和选中行的绘制消费，不能只调误差阈值或把叶数量改成全部 cluster 数。
 * `VKGeometry` 上传 7 段后回收 `vertices`/`triangles` 与旧独立数组 CPU 副本，`clusters` 元数据仍可供 CPU 参考路径读取。
 * 加载器只接受当前 Geometry v5（Standard / DGF）；旧版本文件拒绝并需用新版 GLTFConvert 重新转换。
 * 同步与异步路径共享同一快速安全门；全量对拍/排序只作为显式诊断或离线门禁。

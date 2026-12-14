@@ -483,6 +483,14 @@ layout(local_size_x = 64) in;
 
 // ── 球 vs 视锥（6 平面，保守不放大）────────────────────────────────────────
 // 部件级细剔除与模板合并包围体粗剔除共用；平面口径与 main 里的 AABB 剔除同源。
+// Mirrors ToWorldAABBExtents in BoundingVolumeCull.h.
+vec3 world_aabb_extents(const mat4 local_to_world, const vec3 local_extents)
+{
+    return abs(local_to_world[0].xyz) * local_extents.x
+         + abs(local_to_world[1].xyz) * local_extents.y
+         + abs(local_to_world[2].xyz) * local_extents.z;
+}
+
 bool sphere_visible(const vec3 center, const float radius,
                     const uint arena_flags, const uint diagnostic_stage)
 {
@@ -1174,11 +1182,6 @@ void main()
     //
     // `w < 0` 仍是「始终可见」哨兵（缺包围体 ⇒ 不得静默剔空物体）。
 
-    // 计算变换后的 extents（简化：取最大缩放）
-    // 本式是 C++ 侧 `hgl::ecs::GetMaxWorldScaleRaw`（BoundingVolumeCull.h）的**镜像**：
-    // 两边都不带退化保护（scale==0 就返回 0）—— 那正是 CPU 剔除参考能逐字对拍的前提。
-    const float scale = max(length(l2w_matrix[0].xyz), max(length(l2w_matrix[1].xyz), length(l2w_matrix[2].xyz)));
-
     vec3 world_center  = vec3(0.0);
     vec3 world_extents = vec3(0.0);
     bool bound_test    = false;   // 是否有可用的包围体（false = 始终可见）
@@ -1193,7 +1196,7 @@ void main()
         if (base_tpl.local_bound_center_radius.w >= 0.0)
         {
             world_center  = (l2w_matrix * vec4(base_tpl.local_bound_center_radius.xyz, 1.0)).xyz;
-            world_extents = base_tpl.local_bound_extents.xyz * scale;
+            world_extents = world_aabb_extents(l2w_matrix, base_tpl.local_bound_extents.xyz);
             bound_test    = true;
         }
     }
@@ -1208,7 +1211,7 @@ void main()
 
         // 变换 AABB 中心到世界空间
         world_center  = (l2w_matrix * vec4(aabb_center.xyz, 1.0)).xyz;
-        world_extents = aabb_extents.xyz * scale;
+        world_extents = world_aabb_extents(l2w_matrix, aabb_extents.xyz);
         bound_test    = (aabb_center.w >= 0.0);
     }
 

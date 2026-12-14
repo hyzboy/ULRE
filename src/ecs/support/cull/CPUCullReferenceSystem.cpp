@@ -405,10 +405,8 @@ namespace hgl::ecs
 
                 world_center = glm::vec3(world_matrix * local_center);
 
-                const float max_scale = GetMaxWorldScaleRaw(world_matrix);
-                world_extents = glm::vec3(tpl->local_bound_extents.x * max_scale,
-                                          tpl->local_bound_extents.y * max_scale,
-                                          tpl->local_bound_extents.z * max_scale);
+                world_extents = ToWorldAABBExtents(
+                    glm::vec3(tpl->local_bound_extents), world_matrix);
             }
             else
             {
@@ -428,13 +426,9 @@ namespace hgl::ecs
                 const glm::vec4 local_center(aabb->center[0], aabb->center[1], aabb->center[2], 1.0f);
                 world_center = glm::vec3(world_matrix * local_center);
 
-                // 计算变换后的 extents（简化：取最大缩放）
-                // 公式单一来源 = `GetMaxWorldScaleRaw`（**用 Raw 不用带退化保护的 GetMaxWorldScale**：
-                // 后者在 scale==0 时给 1.0，会与 GPU 判出不同可见性 ⇒ 假对拍差异）
-                const float max_scale = GetMaxWorldScaleRaw(world_matrix);
-                world_extents = glm::vec3(aabb->extents[0] * max_scale,
-                                          aabb->extents[1] * max_scale,
-                                          aabb->extents[2] * max_scale);
+                world_extents = ToWorldAABBExtents(
+                    glm::vec3(aabb->extents[0], aabb->extents[1], aabb->extents[2]),
+                    world_matrix);
 
                 bound_radius_w = aabb->center[3];
             }

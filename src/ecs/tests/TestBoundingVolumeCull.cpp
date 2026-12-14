@@ -160,6 +160,100 @@ int main(int argc, char **argv)
               u8"修复后（世界半径）地面全部保留，无一次被剔除");
     }
 
+    {
+        GLogInfo(u8"Test 4: transformed AABB encloses all eight corners");
+
+        glm::mat4 shear(1.0f);
+        shear[1][0] = 1.5f;
+        shear[2][1] = -0.75f;
+        const glm::mat4 transforms[] =
+        {
+            glm::mat4(1.0f),
+            glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0, 0, 1)),
+            glm::rotate(glm::mat4(1.0f), glm::radians(37.0f),
+                        glm::normalize(glm::vec3(1, 2, 3)))
+                * glm::scale(glm::mat4(1.0f), glm::vec3(-2, 0.5f, 3)),
+            shear,
+            glm::scale(glm::mat4(1.0f), glm::vec3(0.0f)),
+        };
+        const glm::vec3 local_center(2, -3, 1);
+        const glm::vec3 local_extents(4, 0.1f, 0.25f);
+        bool encloses_corners = true;
+        bool tight_extents = true;
+        for (const glm::mat4 &linear : transforms)
+        {
+            const glm::mat4 world = glm::translate(glm::mat4(1.0f), glm::vec3(10, -5, 7))
+                                  * linear;
+            const glm::vec3 center(world * glm::vec4(local_center, 1));
+            const glm::vec3 extents = ToWorldAABBExtents(local_extents, world);
+            glm::vec3 corner_extents(0);
+            for (int corner = 0; corner < 8; ++corner)
+            {
+                const glm::vec3 signs((corner & 1) ? 1.0f : -1.0f,
+                                      (corner & 2) ? 1.0f : -1.0f,
+                                      (corner & 4) ? 1.0f : -1.0f);
+                const glm::vec3 point(world * glm::vec4(local_center + signs * local_extents, 1));
+                const glm::vec3 delta = glm::abs(point - center);
+                corner_extents = glm::max(corner_extents, delta);
+                encloses_corners = encloses_corners
+                    && glm::all(glm::lessThanEqual(delta, extents + glm::vec3(1e-4f)));
+            }
+            tight_extents = tight_extents
+                && glm::all(glm::lessThanEqual(glm::abs(extents - corner_extents), glm::vec3(1e-4f)));
+        }
+        Check(encloses_corners && tight_extents,
+              u8"World AABB matches transformed corners, including reflection, shear and zero scale");
+    }
+
+    {
+        GLogInfo(u8"Test 5: rotated flat bounds intersect both vertical frustum edges");
+
+        const glm::mat4 rotation = glm::rotate(glm::mat4(1.0f), glm::radians(90.0f),
+                                               glm::vec3(0, 0, 1));
+        const glm::vec3 local_extents(4, 0.1f, 0.1f);
+        const glm::vec3 extents = ToWorldAABBExtents(local_extents, rotation);
+        const glm::vec3 old_extents = local_extents * GetMaxWorldScaleRaw(rotation);
+        bool retained_edges = true;
+        bool rejected_outside = true;
+        bool reproduced_old_rejection = true;
+
+        for (int reversed = 0; reversed < 2; ++reversed)
+        {
+            const Matrix4f projection = reversed
+                ? PerspectiveMatrixReversedZ(90, 1, 0.1f, 100)
+                : PerspectiveMatrix(90, 1, 0.1f, 100);
+            Frustum frustum(projection);
+            FrustumPlanes planes;
+            GetFrustumPlanes(planes, projection);
+            for (int sign = -1; sign <= 1; sign += 2)
+            {
+                const glm::vec3 center(0, float(sign) * 11, -10);
+                bool visible = true;
+                bool old_visible = true;
+                bool outside_visible = true;
+                const glm::vec3 outside_center(0, float(sign) * 16, -10);
+                for (const glm::vec4 &plane : planes)
+                {
+                    const glm::vec3 normal(plane);
+                    visible = visible && glm::dot(normal, center) + plane.w
+                                         >= -glm::dot(glm::abs(normal), extents);
+                    old_visible = old_visible && glm::dot(normal, center) + plane.w
+                                                  >= -glm::dot(glm::abs(normal), old_extents);
+                    outside_visible = outside_visible && glm::dot(normal, outside_center) + plane.w
+                                                          >= -glm::dot(glm::abs(normal), extents);
+                }
+                const glm::vec3 visible_corner(0, float(sign) * 7, -10);
+                retained_edges = retained_edges && visible
+                    && frustum.PointIn(visible_corner) != Frustum::Scope::OUTSIDE;
+                reproduced_old_rejection = reproduced_old_rejection && !old_visible;
+                rejected_outside = rejected_outside && !outside_visible;
+            }
+        }
+        Check(reproduced_old_rejection, u8"Old bounds reject geometry still inside the upper/lower edges");
+        Check(retained_edges, u8"Rotated bounds retain both edges with standard and reversed Z");
+        Check(rejected_outside, u8"Fully outside rotated bounds are still culled");
+    }
+
     if (fail_count > 0)
     {
         GLogError(u8"=== FAILED: %d check(s) ===", fail_count);
