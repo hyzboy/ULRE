@@ -3,15 +3,15 @@
 #include <hgl/ecs/support/pipeline/RenderResource.h>
 #include <hgl/ecs/support/material/MaterialVariantTable.h>
 #include <hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/module/ShaderProgramManager.h>
-#include <hgl/graph/module/SSBOBufferRegistry.h>
-#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/graph/module/TextureManager.h>
-#include <hgl/graph/ssbo/MaterialSSBOLayout.h>
-#include <hgl/graph/render/RenderContext.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/ShaderProgramManager.h>
+#include <hgl/scene/module/SSBOBufferRegistry.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/module/TextureManager.h>
+#include <hgl/scene/ssbo/MaterialSSBOLayout.h>
+#include <hgl/scene/render/RenderContext.h>
 #include <hgl/mtl/MaterialResolver.h>
-#include <hgl/common/DebugChannel.h>
+#include <hgl/debug/DebugChannel.h>
 #include <hgl/log/Log.h>
 
 #include<hgl/mtl/MtlCompat.h>

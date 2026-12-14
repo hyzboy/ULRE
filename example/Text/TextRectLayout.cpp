@@ -1,10 +1,10 @@
 #include<hgl/io/LoadString.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/components/TextComponent.h>
-#include<hgl/graph/font/FontSource.h>
-#include<hgl/graph/font/TextLayout.h>
-#include<hgl/graph/font/TextCharSSBO.h>
-#include<hgl/framework/WorkManager.h>
+#include<hgl/scene/font/FontSource.h>
+#include<hgl/scene/font/TextLayout.h>
+#include<hgl/scene/font/TextCharSSBO.h>
+#include<hgl/app/WorkManager.h>
 #include<hgl/color/Color.h>
 #include<hgl/color/Color4ub.h>
 #include<hgl/math/Vector.h>

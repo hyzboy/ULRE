@@ -23,7 +23,7 @@
  */
 
 #include <hgl/mtl/MaterialRecipeRegistry.h>
-#include <hgl/graph/module/TextureManager.h>
+#include <hgl/scene/module/TextureManager.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
@@ -349,7 +349,7 @@ namespace
         AnsiString hdr, cpp;
 
         if (!Check(ReadSource(OS_TEXT("inc/hgl/mtl/MaterialRecipeRegistry.h"), hdr)
-                && ReadSource(OS_TEXT("src/SceneGraph/asset/MaterialRecipeRegistry.cpp"), cpp),
+                && ReadSource(OS_TEXT("src/Scene/asset/MaterialRecipeRegistry.cpp"), cpp),
                    "MR-C0 必须能读到配方注册表源码（cwd = 仓库根）"))
             return;
 

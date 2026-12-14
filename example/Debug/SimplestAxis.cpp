@@ -1,13 +1,13 @@
 // SimplestAxis
 // 直接从0,0,0向三个方向画一条直线，用于确认坐标轴方向
 
-#include<hgl/framework/WorkManager.h>
+#include<hgl/app/WorkManager.h>
 #include<hgl/filesystem/FileSystem.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/asset/GeometryPreset.h>
-#include<hgl/graph/geo/InlineGeometry.h>
-#include<hgl/graph/geo/GeometryCreater.h>
-#include<hgl/graph/module/GeometryManager.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/asset/GeometryPreset.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/module/GeometryManager.h>
 #include<hgl/mtl/MaterialResolver.h>
 
 #include<hgl/color/Color.h>

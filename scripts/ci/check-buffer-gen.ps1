@@ -3,12 +3,12 @@
     BufferGen 一致性校验：仓库里的 UBO/SSBO 派生产物是否与当前 C++ 结构一致。
 
 .DESCRIPTION
-    结构（`inc/hgl/graph/ubo/*.h`、`inc/hgl/graph/ssbo/*.h`）是唯一真源。派生产物——
+    结构（`inc/hgl/scene/ubo/*.h`、`inc/hgl/scene/ssbo/*.h`）是唯一真源。派生产物——
 
         ShaderLibrary/module/descriptor/ubo/*.glsl
         ShaderLibrary/module/descriptor/ssbo/*.glsl
-        inc/hgl/graph/generated/BufferToml.gen.h
-        inc/hgl/graph/generated/buffer_schema.fbs
+        inc/hgl/scene/generated/BufferToml.gen.h
+        inc/hgl/scene/generated/buffer_schema.fbs
 
     一律由 `src/Tools/BufferGen/buffer_gen.py` 生成。本脚本用 `--check` 只比对不落盘：
     任何一侧手改、或改了 C++ 结构却忘了重新生成，都会在这里失败。

@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/graph/ubo/LightRow.h>
+#include<hgl/scene/ubo/LightRow.h>
 #include<hgl/ecs/support/storage/DirtyRowSet.h>
 #include<hgl/log/Log.h>
 #include<algorithm>

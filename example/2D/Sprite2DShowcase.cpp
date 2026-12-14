@@ -11,8 +11,8 @@
 #include<hgl/ecs/components/Sprite2DComponent.h>
 #include<hgl/ecs/components/TextComponent.h>
 #include<hgl/ecs/components/Layer2DComponent.h>
-#include<hgl/graph/font/FontSource.h>
-#include<hgl/framework/WorkManager.h>
+#include<hgl/scene/font/FontSource.h>
+#include<hgl/app/WorkManager.h>
 #include<cmath>
 
 using namespace hgl;

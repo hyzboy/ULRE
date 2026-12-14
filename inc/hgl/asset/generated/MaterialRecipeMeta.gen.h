@@ -7,12 +7,10 @@
 // ─────────────────────────────────────────────────────────────────────────────
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
-
 #include <cstddef>
 
 #include <hgl/asset/AssetObject.h>
-#include <hgl/graph/asset/MaterialRecipeSpec.h>
+#include <hgl/scene/asset/MaterialRecipeSpec.h>
 #include <hgl/mtl/MaterialDomain.h>
 #include <hgl/mtl/VertexShaderNodeConfig.h>
 #include <hgl/mtl/VkEnumText.h>

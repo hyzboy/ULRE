@@ -7,10 +7,10 @@
 #include<hgl/ecs/support/storage/ComponentTypeTable.h>
 #include<hgl/ecs/support/storage/FrameProfiler.h>
 #include<hgl/ecs/systems/tick/InputSystem.h>
-#include<hgl/graph/font/FontSource.h>
-#include<hgl/graph/font/MonoBitmapFontSource.h>
-#include<hgl/graph/font/FontSourceRegistry.h>
-#include<hgl/graph/font/TextCharSSBO.h>
+#include<hgl/scene/font/FontSource.h>
+#include<hgl/scene/font/MonoBitmapFontSource.h>
+#include<hgl/scene/font/FontSourceRegistry.h>
+#include<hgl/scene/font/TextCharSSBO.h>
 #include<hgl/time/Time.h>
 
 #include<cstdio>

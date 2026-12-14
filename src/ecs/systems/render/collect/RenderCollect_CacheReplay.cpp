@@ -10,8 +10,8 @@
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include <hgl/ecs/support/material/MaterialVariantTable.h>
 #include <hgl/ecs/support/pipeline/RenderStrategyParity.h>
-#include <hgl/graph/ssbo/ModelTemplateRows.h>
-#include <hgl/graph/render/RenderContext.h>
+#include <hgl/scene/ssbo/ModelTemplateRows.h>
+#include <hgl/scene/render/RenderContext.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <hgl/log/Log.h>

@@ -68,9 +68,9 @@ sky 仍是单份，不在本次范围。Camera UBO 同样是单份；`RenderTo` 
 
 | 文件 | 角色 |
 |------|------|
-| ~~`inc/hgl/graph/module/EnvironmentManager.h`~~ | ~~`kShadowUboRing`、`GetShadowUBO(id, frame_index)`、`CommitMaterialized(frame, commit_shadow)`~~ **均已删除（T6b/P4）**；现见 `inc/hgl/ecs/core/Context.h`（`shadow_info` / `InitializeShadowInfoTable` / `CommitShadowInfo`） |
-| `src/SceneGraph/module/EnvironmentManager.cpp` | 分槽物化；`MarkDirty` 只写 sky |
+| ~~`inc/hgl/scene/module/EnvironmentManager.h`~~ | ~~`kShadowUboRing`、`GetShadowUBO(id, frame_index)`、`CommitMaterialized(frame, commit_shadow)`~~ **均已删除（T6b/P4）**；现见 `inc/hgl/ecs/core/Context.h`（`shadow_info` / `InitializeShadowInfoTable` / `CommitShadowInfo`） |
+| `src/Scene/module/EnvironmentManager.cpp` | 分槽物化；`MarkDirty` 只写 sky |
 | `src/ecs/systems/render/ViewUBOCommitSystem.cpp` | 非中间 pass（`!IsCurrentPassShadow()`）时写**本世界帧 RT** 的当前槽（T6b/P4 起不再仅交换链） |
 | `src/ecs/systems/render/RenderSceneUBOSystem.cpp` | 按同一 image index 绑定 binding 5（订正（2026-09-28）：现为把该槽地址写进世界表 `addr_shadow`，无 binding） |
 | `src/Vulkan/VKSwapchainRenderTarget.cpp` | 只等当前槽；`GetCurrentFrameIndex()` = `acquired_image` |
-| `src/SceneGraph/module/SwapchainModule.cpp` | `image_count` 至少 3，`slot_count == image_count` |
+| `src/Scene/module/SwapchainModule.cpp` | `image_count` 至少 3，`slot_count == image_count` |

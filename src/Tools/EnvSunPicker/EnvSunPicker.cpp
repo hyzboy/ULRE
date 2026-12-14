@@ -24,20 +24,20 @@
  * 双格式落盘（临时目录）→ 重载比对，GLog 打 PASS/FAIL，退出码 0/1。
  */
 
-#include <hgl/framework/WorkManager.h>
-#include <hgl/framework/AppExit.h>
+#include <hgl/app/WorkManager.h>
+#include <hgl/app/AppExit.h>
 
-#include <hgl/graph/asset/PrimitiveAsset.h>
-#include <hgl/graph/asset/GeometryAssetRegistry.h>
-#include <hgl/graph/geo/GeometryCreater.h>
-#include <hgl/graph/geo/InlineGeometry.h>
-#include <hgl/graph/module/GeometryManager.h>
-#include <hgl/graph/module/BufferManager.h>
-#include <hgl/graph/camera/Camera.h>
-#include <hgl/graph/ssbo/GlobalSSBOTypes.h>
-#include <hgl/graph/ssbo/MaterialDataRows.h>
-#include <hgl/graph/asset/EnvironmentAsset.h>
-#include <hgl/graph/asset/EnvironmentAssetRegistry.h>
+#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/asset/GeometryAssetRegistry.h>
+#include <hgl/scene/geo/GeometryCreater.h>
+#include <hgl/scene/geo/InlineGeometry.h>
+#include <hgl/scene/module/GeometryManager.h>
+#include <hgl/scene/module/BufferManager.h>
+#include <hgl/scene/camera/Camera.h>
+#include <hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include <hgl/scene/ssbo/MaterialDataRows.h>
+#include <hgl/scene/asset/EnvironmentAsset.h>
+#include <hgl/scene/asset/EnvironmentAssetRegistry.h>
 #include <hgl/math/geometry/Ray.h>
 #include <hgl/vk/buffer/VertexAttribBuffer.h>
 #include <hgl/mtl/MaterialRecipe.h>

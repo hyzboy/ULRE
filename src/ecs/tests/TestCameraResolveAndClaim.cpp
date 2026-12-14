@@ -11,7 +11,7 @@
 #include <hgl/ecs/components/CameraComponent.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/systems/tick/CameraSystem.h>
-#include <hgl/graph/ubo/ViewportInfo.h>
+#include <hgl/scene/ubo/ViewportInfo.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 

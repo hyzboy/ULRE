@@ -195,7 +195,7 @@ cluster_leaf_ids    # uint32[leaf_count]                  原始表面叶 cluste
 > `cluster_first/cluster_limit` 仅是写出顺序的提示（真正成员关系以 `cluster_members` 为准），读取侧只校验范围合法，不作为依据。
 >
 > **center/radius/error 三者是一体的**：它们都来自 `clodGroup::simplified`，描述「本组 → 更粗替代」这一步的偏差区域与幅度。
-> cluster 自身误差取 `error(groups[refined_group])`（叶取 0），GPU 侧选择规则见 §2 与 `inc/hgl/graph/ssbo/ClusterRows.h` 头注释。
+> cluster 自身误差取 `error(groups[refined_group])`（叶取 0），GPU 侧选择规则见 §2 与 `inc/hgl/scene/ssbo/ClusterRows.h` 头注释。
 
 ### 3.5 `ClusterBounds`（48 字节，`cluster_bounds`）
 
@@ -208,7 +208,7 @@ cluster_leaf_ids    # uint32[leaf_count]                  原始表面叶 cluste
 
 **文件 ABI ≠ GPU ABI**，转换在加载器内一次性完成（§7.1）；文件里的 `i32 -1` 哨兵转成 GPU 的 `0xFFFFFFFF`。
 
-`inc/hgl/graph/ssbo/ClusterRows.h`：
+`inc/hgl/scene/ssbo/ClusterRows.h`：
 
 ```cpp
 struct ClusterMetaRow   // 16 字节，与 MeshletDescriptorRow 平行索引
@@ -230,7 +230,7 @@ struct ClusterGroupRow  // 48 字节
 };
 ```
 
-`inc/hgl/graph/ssbo/ClusterWorkItem.h`：阶段 D 的“单 cluster”工作项，与既有 32 字节
+`inc/hgl/scene/ssbo/ClusterWorkItem.h`：阶段 D 的“单 cluster”工作项，与既有 32 字节
 `MeshletWorkItem`（`{instance_row, part_row, geometry_id, meshlet_first, meshlet_count, material_variant, meshlet_flags, entity_index}`）
 分离定义，阶段 D 才替换使用；阶段 B 不改变任何现有上传/绘制路径。
 
@@ -245,7 +245,7 @@ ClusterWorkItem（实例 × part，指向本 part 的 cluster 段）
       → header.stage = Ready 才可提交
 ```
 
-| 行（`inc/hgl/graph/ssbo/`） | 宽度 | 字段 |
+| 行（`inc/hgl/scene/ssbo/`） | 宽度 | 字段 |
 |---|---|---|
 | `ClusterWorkItem` | 48B | `instance_row` / `part_row` / `geometry_id` / `cluster_first` / `cluster_count` / `material_variant` / `flags` / `entity_index` / `group_first` / `group_count` / `view_error_scale` / **`descriptor_first`** |
 | `ClusterSelectedRow` | 16B | `instance_row` / `part_row` / `cluster_index`（稳定 cluster ID） / `descriptor_row`（**绝对** ClusterDescriptorPool 行） |
@@ -258,7 +258,7 @@ ClusterWorkItem（实例 × part，指向本 part 的 cluster 段）
   `CheckClusterItemMapping` 断言（C3 参考 cut 也会用它）。
 * `flags` 当前只定义 `kClusterWorkItemFlagHasLod`（bit0；0 = 叶发布路径，等价旧 `MeshletWorkItem`），
   出现未知位即拒绝（`BuildClusterWorkItem`）。
-* 构造与校验：`inc/hgl/graph/geo/ClusterSelectionBuilder.h`
+* 构造与校验：`inc/hgl/scene/geo/ClusterSelectionBuilder.h`
   （`BuildClusterWorkItem` / `CheckClusterItemMapping` / `AppendClusterSelected` /
   `AppendClusterVisible` / `FinalizeClusterSelectionHeader`），全为纯 CPU、无设备依赖。
   三条硬拒：无 DAG、未知 flags 位、cluster/group 区间越出池容量。
@@ -271,7 +271,7 @@ ClusterWorkItem（实例 × part，指向本 part 的 cluster 段）
 
 ### 4.2b C3a：参考 cut（CPU）已完成（2026-12-02）
 
-`inc/hgl/graph/geo/ClusterReferenceCut.h` 实现 contract §4 的**唯一选择规则**，作为 GPU compute cut
+`inc/hgl/scene/geo/ClusterReferenceCut.h` 实现 contract §4 的**唯一选择规则**，作为 GPU compute cut
 （C3b）的对拍基线：
 
 ```
@@ -339,7 +339,7 @@ selected(x) ⇔ groups[owner_group(x)].error > T ∧ (refined_group(x) == none �
 
 ### 4.2e C3-1：运行时相机 cut 契约（2026-12-03，本节是 W2/W3 的判据真源）
 
-运行时（CPU 参考实现 `inc/hgl/graph/geo/ClusterReferenceCut.h` + GPU kernel）**必须独立实现**，
+运行时（CPU 参考实现 `inc/hgl/scene/geo/ClusterReferenceCut.h` + GPU kernel）**必须独立实现**，
 **禁止**引用 `src/Tools/GLTFConvert/lod/ClusterLodOracle.*`（工具链真相源，仅用于对拍口径的镜像）。
 两侧与离线 oracle 的一致性是**跨实现**验证，任一侧抄另一侧即失去意义。
 
@@ -535,7 +535,7 @@ WorkItem 一律由 `BuildClusterWorkItem` 依 `Geometry::GetCluster*Offset()`（
 
 ### 4.1 阶段 B 的运行时发布策略（B6 决定）
 
-`src/SceneGraph/geo/GeometryLoader.cpp::ReadClusterData` 读取当前 v3 Geometry 的 cluster 段，
+`src/Scene/geo/GeometryLoader.cpp::ReadClusterData` 读取当前 v3 Geometry 的 cluster 段，
 按下述方式向已有绘制通道发布叶集合；全量 GPU 表另见 §4.2。
 
 | 目标 | 内容 |
@@ -657,7 +657,7 @@ view_scale_bits, l2w_base_row, l2w_capacity`。
 **当前参数与发布边界**
 
 `ClusterCutParams` 保存三核所需的十个地址、原有标量以及相机前向（`forward_x/y/z_bits`）；
-完整布局与字段偏移以 `inc/hgl/graph/ssbo/ClusterCutParams.h` 为唯一真源
+完整布局与字段偏移以 `inc/hgl/scene/ssbo/ClusterCutParams.h` 为唯一真源
 （当前 144B、`alignas(16)`，由 BufferGen 生成 `ClusterCutParamsBufferRef`）。宿主按提交绑定
 16B 对齐地址；探针的缓冲在 fence 完成后才释放；生产世界/视图/帧槽所有权、资源代际和
 GPU finalize 尚未接入。
@@ -895,7 +895,7 @@ cluster 25161 / group 748 / 叶 10950 / 深度 12，`CUTPROBE_FRAMES=40`）**
 * **不产生第二份几何池**：`ClusterDescriptorPool` 行里的 `vertex_offset` / `triangle_offset`
   指向本次申请的同一段 `MeshletVertexPool` / `MeshletTrianglePool` 数据，只是基址不同；
   `bounds_index` 换成 `ClusterBoundsPool` 行号（加载期 `bounds_index == cluster ID`，有自证）。
-* 纯变换与两条硬拒在 `inc/hgl/graph/geo/ClusterUploadRows.h::BuildClusterUploadDescriptors`
+* 纯变换与两条硬拒在 `inc/hgl/scene/geo/ClusterUploadRows.h::BuildClusterUploadDescriptors`
   （`bounds_index != 行号` ⇒ 拒；顶点/三角形区间越出本次申请的池区间 ⇒ 拒），
   由 `TestClusterUploadRows` 钉住正例 + 三个反例 + 空表。
 * 上传后立刻**回读逐字段对拍**（`memcmp` 六张表 + 叶下标升序且 `< cluster 数`），
@@ -1194,17 +1194,17 @@ DamagedHelmet 实测（`ext=3.667`、15452 三角形、`attr=2/2 comp=4`、`--lo
 
 | 位置 | 隐含假设 | 判定 | 阶段 C/D 最小改动 |
 |---|---|---|---|
-| `src/SceneGraph/geo/GeometryLoader.cpp:944-956` | 读入全部 DAG cluster 到 CPU，但只把叶 cluster 发布为现有 meshlet descriptor/bounds（发布策略见 §4.1） | `OK-for-v1-leaf-only` | 渲染分层 DAG 时改为发布「选定 cut」的 descriptor/work item |
-| `src/SceneGraph/geo/VKGeometry.cpp:30-40,348-351` | meshlet descriptor 与 bounds 是等长连续行，count = 已发布 descriptor 数 | `NEEDS-PHASE-C/D` | 增加 cluster 感知的池/区间，区分「cut 选中数 / DAG 总数 / 叶数」 |
-| `src/SceneGraph/asset/ModelTemplateManager.cpp:133-134` | 以 `GetMeshletOffset/Count()` 作为每个 part 的可绘制 meshlet 区间 | `NEEDS-PHASE-C/D` | 改携带 cluster 区间与 cut 选择状态 |
+| `src/Scene/geo/GeometryLoader.cpp:944-956` | 读入全部 DAG cluster 到 CPU，但只把叶 cluster 发布为现有 meshlet descriptor/bounds（发布策略见 §4.1） | `OK-for-v1-leaf-only` | 渲染分层 DAG 时改为发布「选定 cut」的 descriptor/work item |
+| `src/Scene/geo/VKGeometry.cpp:30-40,348-351` | meshlet descriptor 与 bounds 是等长连续行，count = 已发布 descriptor 数 | `NEEDS-PHASE-C/D` | 增加 cluster 感知的池/区间，区分「cut 选中数 / DAG 总数 / 叶数」 |
+| `src/Scene/asset/ModelTemplateManager.cpp:133-134` | 以 `GetMeshletOffset/Count()` 作为每个 part 的可绘制 meshlet 区间 | `NEEDS-PHASE-C/D` | 改携带 cluster 区间与 cut 选择状态 |
 | `src/ecs/support/material/ModelTemplateBuilder.cpp:256,263-265,314-315` | 模板行与每槽位计数把 meshlet 区间当作完整工作区间 | `NEEDS-PHASE-C/D` | 填充 cluster work 元数据与选定 cut 的 work 数 |
 | `ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl:525-526,569,585-616` | 间接 mesh-task dispatch 数由 `meshlet_count` 推出，每 part 发射一个连续 `{meshlet_first, meshlet_count}` work item | `NEEDS-PHASE-C/D` | 选定 cut 后发射 cluster work item，dispatch 数由选中 cluster 数导出 |
 | `ShaderLibrary/topology/meshlet.task:85-97` | 遍历 work item 连续区间内每个 meshlet 并逐个剔除 | `NEEDS-PHASE-C/D` | 消费 cluster work item，不得按整个 DAG 区间派发 |
 | `ShaderLibrary/topology/meshlet_64.mesh:67-86,119` | 以 `meshlet_first + local_index` 解析 descriptor 行，调试色也按该行取值 | `NEEDS-PHASE-C/D` | 用选定 cluster ID → descriptor 行映射；诊断改用稳定 cluster 身份 |
-| `inc/hgl/graph/ssbo/ModelTemplateRows.h:157-189`、`inc/hgl/graph/ssbo/MeshletWorkItem.h:12-28` | part/work item 的 ABI 就是「一段连续 meshlet 区间 + 单一 count」 | `NEEDS-PHASE-C/D` | 活跃渲染切换到 `inc/hgl/graph/ssbo/ClusterWorkItem.h` |
-| `inc/hgl/graph/ssbo/ClusterRows.h:24-37,60-61` | 无单层假设：已定义 owner/refined group、叶标志与 cut 选择规则 | `OK-for-v1-leaf-only` | 阶段 C/D 的选择与绘制路径直接使用 |
-| `src/SceneGraph/geo/GeometryLoader.cpp:98-101,1021-1035` | 接受 Geometry v2 并路由到 `ReadClusterData`；legacy 段只在 v1 生效 | `OK-for-v1-leaf-only` | 无「版本必须为 1」的拒绝逻辑，保持 v2 路由 |
-| `src/SceneGraph/geo/GeometryLoader.cpp:1393-1400` | direct-DMA 快速路径的排除条件只针对 legacy meshlet 段，v2 cluster 段走常规路径 | `OK-for-v1-leaf-only` | 若要给 v2 加 direct-DMA，需确认上传/发布的是正确的行 |
+| `inc/hgl/scene/ssbo/ModelTemplateRows.h:157-189`、`inc/hgl/scene/ssbo/MeshletWorkItem.h:12-28` | part/work item 的 ABI 就是「一段连续 meshlet 区间 + 单一 count」 | `NEEDS-PHASE-C/D` | 活跃渲染切换到 `inc/hgl/scene/ssbo/ClusterWorkItem.h` |
+| `inc/hgl/scene/ssbo/ClusterRows.h:24-37,60-61` | 无单层假设：已定义 owner/refined group、叶标志与 cut 选择规则 | `OK-for-v1-leaf-only` | 阶段 C/D 的选择与绘制路径直接使用 |
+| `src/Scene/geo/GeometryLoader.cpp:98-101,1021-1035` | 接受 Geometry v2 并路由到 `ReadClusterData`；legacy 段只在 v1 生效 | `OK-for-v1-leaf-only` | 无「版本必须为 1」的拒绝逻辑，保持 v2 路由 |
+| `src/Scene/geo/GeometryLoader.cpp:1393-1400` | direct-DMA 快速路径的排除条件只针对 legacy meshlet 段，v2 cluster 段走常规路径 | `OK-for-v1-leaf-only` | 若要给 v2 加 direct-DMA，需确认上传/发布的是正确的行 |
 
 **v1 边界**：legacy meshlet 数据是单一扁平集合，无 meshlet 资产走直接绘制路径；阶段 B 的 loader
 只为 `cluster_leaf_ids` 发布 descriptor/bounds（完整 DAG 保留在 CPU），因此当前渲染器等价于「叶层」，

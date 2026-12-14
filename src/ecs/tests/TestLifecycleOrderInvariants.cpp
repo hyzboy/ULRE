@@ -116,7 +116,7 @@ namespace
     void TestTextureClockUnboundBeforeQueueClear()
     {
         AnsiString src;
-        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/TextureManager.cpp"), src), "读取 TextureManager.cpp"))
+        if (!Check(ReadSource(OS_TEXT("src/Scene/module/TextureManager.cpp"), src), "读取 TextureManager.cpp"))
             return;
 
         CheckOrderInSlice(src,
@@ -139,7 +139,7 @@ namespace
     void TestGeometryRegistryOwnershipContract()
     {
         AnsiString src;
-        if (!Check(ReadSource(OS_TEXT("inc/hgl/graph/asset/GeometryAssetRegistry.h"), src),
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryAssetRegistry.h"), src),
                    "读取 GeometryAssetRegistry.h"))
             return;
 
@@ -183,7 +183,7 @@ namespace
     void TestGeometryPoolsReleasedBeforeBufferConvergence()
     {
         AnsiString src;
-        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), src),
+        if (!Check(ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), src),
                    "读取 GraphicsContext.cpp"))
             return;
 
@@ -246,7 +246,7 @@ namespace
     void TestWorkObjectManagerSurfaceIsQueryOnly()
     {
         AnsiString src;
-        if (!Check(ReadSource(OS_TEXT("inc/hgl/framework/WorkObject.h"), src),
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/app/WorkObject.h"), src),
                    "读取 WorkObject.h"))
             return;
 

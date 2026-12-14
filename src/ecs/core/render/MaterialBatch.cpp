@@ -3,7 +3,7 @@
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/buffer/IndirectCommandBuffer.h>
-#include<hgl/graph/module/BufferManager.h>
+#include<hgl/scene/module/BufferManager.h>
 #include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 

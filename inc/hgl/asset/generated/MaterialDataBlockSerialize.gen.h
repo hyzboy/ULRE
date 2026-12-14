@@ -8,7 +8,7 @@
 #pragma once
 
 #include <hgl/serialize/Archive.h>
-#include <hgl/graph/asset/MaterialDataBlockSpec.h>
+#include <hgl/scene/asset/MaterialDataBlockSpec.h>
 #include <hgl/asset/generated/MaterialDataBlockMeta.gen.h>
 
 namespace hgl::serialize

@@ -2,9 +2,9 @@
 
 #include<hgl/mtl/MtlCompat.h>
 
-#include <hgl/common/TextureSamplerTypeDef.h>
-#include <hgl/common/VertexAttribDef.h>
-#include <hgl/graph/ssbo/SSBOTypes.h>
+#include <hgl/graph/contracts/TextureSamplerTypeDef.h>
+#include <hgl/graph/contracts/VertexAttribDef.h>
+#include <hgl/scene/ssbo/SSBOTypes.h>
 #include <hgl/mtl/GlslModule.h>
 #include <hgl/mtl/MeshShaderMode.h>
 #include <hgl/mtl/PipelineConfig.h>

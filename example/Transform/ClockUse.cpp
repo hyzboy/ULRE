@@ -9,16 +9,16 @@
 // 4. TransformSystem自动管理Static和Movable transform的更新
 // 5. ECS中static/movable数据完全分离，提高缓存效率
 
-#include<hgl/framework/WorkManager.h>
+#include<hgl/app/WorkManager.h>
 #include<hgl/filesystem/FileSystem.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/color/Color.h>
 #include<hgl/time/Time.h>
-#include<hgl/graph/geo/GeometryCreater.h>
-#include<hgl/graph/module/GeometryManager.h>
-#include<hgl/graph/module/BufferManager.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
-#include<hgl/graph/ssbo/MaterialDataRows.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/log/Log.h>
 #include<ctime>

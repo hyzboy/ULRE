@@ -35,7 +35,7 @@
  */
 
 #include <hgl/ecs/support/line/LineBufferCommon.h>
-#include <hgl/graph/core/CredentialRetireBook.h>
+#include <hgl/scene/core/CredentialRetireBook.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -566,15 +566,15 @@ int main(int, char **)
     AnsiString ctx_src, ctx_hdr, runner_src, material_src, row_table_hdr;
     AnsiString line_common_src, line_src, simple_line_src;
 
-    if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), buffer_src)
-        || !ReadSource(OS_TEXT("src/SceneGraph/module/ShaderProgramManager.cpp"), program_src)
-        || !ReadSource(OS_TEXT("src/SceneGraph/module/TextureManager.cpp"), texture_src)
-        || !ReadSource(OS_TEXT("inc/hgl/graph/module/TextureAssetTable.h"), table_hdr)
-        || !ReadSource(OS_TEXT("inc/hgl/graph/core/CredentialRetireBook.h"), book_hdr)
-        || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx_src)
-        || !ReadSource(OS_TEXT("inc/hgl/graph/core/GraphicsContext.h"), ctx_hdr)
+    if (!ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), buffer_src)
+        || !ReadSource(OS_TEXT("src/Scene/module/ShaderProgramManager.cpp"), program_src)
+        || !ReadSource(OS_TEXT("src/Scene/module/TextureManager.cpp"), texture_src)
+        || !ReadSource(OS_TEXT("inc/hgl/scene/module/TextureAssetTable.h"), table_hdr)
+        || !ReadSource(OS_TEXT("inc/hgl/scene/core/CredentialRetireBook.h"), book_hdr)
+        || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src)
+        || !ReadSource(OS_TEXT("inc/hgl/scene/core/GraphicsContext.h"), ctx_hdr)
         || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderRunner.cpp"), runner_src)
-        || !ReadSource(OS_TEXT("src/SceneGraph/asset/MaterialDataBlockAsset.cpp"), material_src)
+        || !ReadSource(OS_TEXT("src/Scene/asset/MaterialDataBlockAsset.cpp"), material_src)
         || !ReadSource(OS_TEXT("inc/hgl/ecs/support/storage/InstanceCustomDataRowTable.h"), row_table_hdr)
         || !ReadSource(OS_TEXT("src/ecs/support/line/LineBufferCommon.cpp"), line_common_src)
         || !ReadSource(OS_TEXT("src/ecs/support/line/LineRenderPipeline.cpp"), line_src)

@@ -99,7 +99,7 @@ const uint data_id = gl_InstanceIndex;
 ```
 
 - `draw_params` = 每条命令的 8B 参数行：`struct MeshDrawCommand { uint geometry_id; uint first_instance; }`
-  （`inc/hgl/graph/ShaderBufferSources.h`；GLSL 镜像 `BatchCmdRow`，消费点 `cmds[gl_DrawID]`
+  （`inc/hgl/mtl/ShaderBufferSources.h`；GLSL 镜像 `BatchCmdRow`，消费点 `cmds[gl_DrawID]`
   —— `entity_gpu_cull.glsl` 的注释原文："消费点 `cmds[gl_DrawID]`，`first_instance` 进 `gl_InstanceIndex` 链"）。
 - `data_id` 直接作为**行号**去查 l2w / 材质 / 4-ID 行（`ShaderLibrary/common/RenderItemResolve.glsl` 的正通模式）。
 - ⇒ **一条 Y=N 的命令，它的 N 个实例行号必须恰好连续**：`first_instance + 0 … first_instance + N−1`。
@@ -378,7 +378,7 @@ uint entity_index = gl_GlobalInvocationID.x;  // 实体表轴的一维网格
 | 命令写法 / 期望容量 / 可见表 | `ShaderLibrary/ecs/entity_gpu_cull.glsl`（gather 尾部；`DrawMeshTasksIndirectCommand`；`BatchInfoRow`/`BatchCmdRow`/`MeshDrawParamsHeadData`） |
 | 引擎命令约定（`Y=实例数`） | `ShaderLibrary/ecs/entity_gpu_cull.glsl:133`、`inc/hgl/vk/buffer/IndirectCommandBuffer.h:56` |
 | 实例号 = 行号 | `src/ShaderGen/meshgen/MeshShaderHeaderGen.h:123`、`MeshShaderVaryingGen.h:115/:148`、`ShaderLibrary/common/RenderItemResolve.glsl` |
-| 命令参数行（8B） | `inc/hgl/graph/ShaderBufferSources.h`（`MeshDrawCommand{geometry_id, first_instance}` + 偏移断言） |
+| 命令参数行（8B） | `inc/hgl/mtl/ShaderBufferSources.h`（`MeshDrawCommand{geometry_id, first_instance}` + 偏移断言） |
 | 批装配 / 批键 / 容量 | `src/ecs/support/PrimitiveBatchPipeline.cpp`（`SetBatchLayout` 调用点、`MeshDispatchGroupSize` 单源） |
 | 批标签 / 分区 / 计数 / 溢出 / 回读 | `inc/hgl/ecs/support/GPUCullSystem.h`（`BeginBatchTagWrite`/`SetBatchLayout`/`GetBatchLayout`/`MapCurrentBatchCounters`/`SyncForParityReadback`/`kMaxBatches`/`kArenaRows`） |
 | 绘制消费（`IndirectCount`） | `src/ecs/support/PipelineMaterialRenderer.cpp`（`ProcIndirectRender`） |

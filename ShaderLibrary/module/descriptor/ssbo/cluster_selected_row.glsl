@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // @ulre-codegen begin
 //   由 src/Tools/BufferGen/buffer_gen.py 生成，请勿手工修改。
-//   源：inc/hgl/graph/ssbo/ClusterSelectionRows.h → ClusterSelectedRow
+//   源：inc/hgl/scene/ssbo/ClusterSelectionRows.h → ClusterSelectedRow
 //   布局：kind=ssbo bda=1 access=readwrite size=16 align=16 ref_align=16
 //   说明：cut 选中的 cluster（16B）：instance_row/part_row 为来源，cluster_index 是稳定 cluster ID，descriptor_row = descriptor_first + cluster_index。
 // @ulre-codegen end

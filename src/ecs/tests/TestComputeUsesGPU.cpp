@@ -41,7 +41,7 @@
 #include <hgl/vk/buffer/BufferOwner.h>
 #include <hgl/vk/buffer/DeviceBuffer.h>
 #include <hgl/vk/buffer/BufferMemory.h>
-#include <hgl/graph/module/BufferManager.h>
+#include <hgl/scene/module/BufferManager.h>
 #include <hgl/ecs/support/cull/CullComputeUse.h>
 #include <hgl/platform/Window.h>
 #include <hgl/time/Time.h>

@@ -6,7 +6,7 @@
 //   3. Selected/Visible 行的唯一合法映射 descriptor_row == descriptor_first + cluster_index；
 //   4. 追加/溢出/收敛语义（满即置 overflow 且不部分写；溢出批次不得进 Ready）。
 
-#include <hgl/graph/geo/ClusterSelectionBuilder.h>
+#include <hgl/scene/geo/ClusterSelectionBuilder.h>
 #include <hgl/ecs/support/cull/ClusterWorkItemGen.h>
 #include <hgl/ecs/support/cull/ClusterSelectionSlot.h>
 

@@ -28,7 +28,7 @@
  *          更贴切的取值本是已构造好的 `::hgl::mtl::ShaderProgramKey` 摘要（fragment stage
  *          digest 才是 program 真身份），但它只能在 `AcquireShaderProgram` 成功
  *          之后经 `ShaderProgram::GetProgramKey()` 拿到（键在
- *          `src/SceneGraph/module/ShaderProgramManager.cpp` 内部构造，acquire 前
+ *          `src/Scene/module/ShaderProgramManager.cpp` 内部构造，acquire 前
  *          不暴露）；而阴影侧登记变体**必须早于 acquire**（失败也要有可记账的归属：
  *          D9 的重试/降频计数 A4 起在每实例 slot 上，但"该记到哪条变体键"要在
  *          acquire 之前定下来，见下"阴影侧时序"），故本步取 recipe 哈希。

@@ -2,7 +2,7 @@
 
 #include<cstddef>
 #include<cstdint>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
 #include<hgl/time/Time.h>
 
@@ -11,7 +11,7 @@ namespace hgl::ecs
     /**
      * perf 通道计时代（原 `PBR_PERF=1` 临时插桩）：每 240 帧打印一次均值（稳态口径，启动杂项不进窗口）。
      * 开关统一走仓库根 `ULRE_DEBUG.toml` 的 `channels.perf = true`
-     * （唯一读取点 `src/Debug/DebugChannel.cpp`，接口在 `hgl/common/DebugChannel.h`）。
+     * （唯一读取点 `src/Debug/DebugChannel.cpp`，接口在 `hgl/debug/DebugChannel.h`）。
      *
      * `CullPerfTimer`（`GPUCullSystem.cpp`）与 `PerfTimer`（`RenderBatchPipeline.cpp`）此前是
      * **两份逐字同构**的实现（各自现读环境变量探测开关 + `total_us` / `frames` +

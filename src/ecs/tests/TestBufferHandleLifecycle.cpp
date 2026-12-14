@@ -25,9 +25,9 @@
 #include <hgl/vk/buffer/BufferView.h>
 #include <hgl/vk/buffer/TypedArrayView.h>
 #include <hgl/vk/buffer/IndexBuffer.h>
-#include <hgl/graph/module/BufferManager.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/geo/VertexDataManager.h>
+#include <hgl/scene/module/BufferManager.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/geo/VertexDataManager.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/thread/Thread.h>
@@ -682,9 +682,9 @@ namespace
         AnsiString owner_hdr, upload_src, upload_hdr, task_hdr, owner_src;
 
         if (!ReadSource(OS_TEXT("inc/hgl/vk/buffer/BufferOwner.h"), owner_hdr)
-            || !ReadSource(OS_TEXT("src/SceneGraph/module/GpuUploadQueue.cpp"), upload_src)
-            || !ReadSource(OS_TEXT("inc/hgl/graph/module/GpuUploadQueue.h"), upload_hdr)
-            || !ReadSource(OS_TEXT("inc/hgl/graph/module/GpuUploadTask.h"), task_hdr)
+            || !ReadSource(OS_TEXT("src/Scene/module/GpuUploadQueue.cpp"), upload_src)
+            || !ReadSource(OS_TEXT("inc/hgl/scene/module/GpuUploadQueue.h"), upload_hdr)
+            || !ReadSource(OS_TEXT("inc/hgl/scene/module/GpuUploadTask.h"), task_hdr)
             || !ReadSource(OS_TEXT("src/Vulkan/buffer/BufferOwner.cpp"), owner_src))
         {
             Check(false, "BO-12 五个源文件必须可读（从仓库根运行本测试）");
@@ -1038,12 +1038,12 @@ namespace
         // ── 13f. 源码契约：生产路径不得再有就地销毁 / 双排水口 ──
         AnsiString bm_src, bm_hdr, ring_hdr, ctx_src, ctx_hdr, data_src;
 
-        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src)
-            || !ReadSource(OS_TEXT("inc/hgl/graph/module/BufferManager.h"), bm_hdr)
+        if (!ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src)
+            || !ReadSource(OS_TEXT("inc/hgl/scene/module/BufferManager.h"), bm_hdr)
             || !ReadSource(OS_TEXT("inc/hgl/vk/ResourceRetirementRing.h"), ring_hdr)
-            || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx_src)
-            || !ReadSource(OS_TEXT("inc/hgl/graph/core/GraphicsContext.h"), ctx_hdr)
-            || !ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometryData.cpp"), data_src))
+            || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src)
+            || !ReadSource(OS_TEXT("inc/hgl/scene/core/GraphicsContext.h"), ctx_hdr)
+            || !ReadSource(OS_TEXT("src/Scene/geo/VKGeometryData.cpp"), data_src))
         {
             Check(false, "BO-13 必须能读到退休路径源码（请从仓库根运行）");
             return;
@@ -1204,7 +1204,7 @@ namespace
 
         if (!ReadSource(OS_TEXT("inc/hgl/vk/buffer/VertexAttribBuffer.h"), vab_hdr)
             || !ReadSource(OS_TEXT("src/Vulkan/buffer/VertexAttribBuffer.cpp"), vab_src)
-            || !ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+            || !ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         {
             Check(false, "BO-15 三个源文件必须可读（从仓库根运行本测试）");
             return;
@@ -1407,7 +1407,7 @@ namespace
 
         // 17f. 源码契约：生产工厂必须复用同一份登记事务，不得再自带一份提交副本。
         AnsiString bm_src;
-        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        if (!ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         {
             Check(false, "BO-17 BufferManager.cpp 必须可读（从仓库根运行本测试）");
             return;
@@ -2019,7 +2019,7 @@ namespace
 
         // ── 源码契约：CreateVAB 必须走 CommitBufferRegistration，不得 rm_buffers.Add ──
         AnsiString bm_src;
-        if (ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        if (ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         {
             Check(SegmentContains(bm_src, "VAB *BufferManager::CreateVAB(VkFormat",
                                   "VAB *BufferManager::CreateVAB(const ObjectNameBuilder",
@@ -2102,7 +2102,7 @@ namespace
 
         // ── 源码契约：宏必须走 CommitBufferRegistration，不得 rm_buffers.Add ──
         AnsiString bm_src;
-        if (ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        if (ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         {
             Check(SegmentContains(bm_src, "#define BUFFER_MANAGER_CREATE_BUFFER(name)",
                                   "BUFFER_MANAGER_CREATE_BUFFER(UBO)",
@@ -2202,7 +2202,7 @@ namespace
 
         // 源码契约：四个门控访问入口必须存在且经 BorrowDeviceBuffer。
         AnsiString bm_src;
-        if (ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        if (ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         {
             Check(SegmentContains(bm_src, "BufferAddress BufferManager::GetDeviceBufferAddress(",
                                   "MappedWindow BufferManager::MapDeviceBuffer(",
@@ -2237,7 +2237,7 @@ namespace
     {
         // 22a. 源码契约：通用工厂必须经共享登记事务，失败就地销毁。
         AnsiString bm_src;
-        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        if (!ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         {
             Check(false, "BO-22 BufferManager.cpp 必须可读");
             return;
@@ -2318,7 +2318,7 @@ namespace
     {
         // 23a. 源码契约：外部登记必须经容量预留 + 共享事务，失败不销毁载荷。
         AnsiString bm_src;
-        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        if (!ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         {
             Check(false, "BO-23 BufferManager.cpp 必须可读");
             return;
@@ -2366,7 +2366,7 @@ namespace
     {
         // 24a. 源码契约：Indirect 门控三件套必须存在且类型守卫正确。
         AnsiString bm_src;
-        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        if (!ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         {
             Check(false, "BO-24 BufferManager.cpp 必须可读");
             return;
@@ -2649,7 +2649,7 @@ namespace
     {
         // 26a：GeometryDataPrivateBuffer 自持自毁（destructor delete vab + DestroyIBO）
         AnsiString gd_src;
-        if (!ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometryData.cpp"), gd_src))
+        if (!ReadSource(OS_TEXT("src/Scene/geo/VKGeometryData.cpp"), gd_src))
         {
             Check(false, "BO-26 VKGeometryData.cpp 必须可读");
             return;
@@ -2674,7 +2674,7 @@ namespace
 
         // 26c：VertexDataManager 双路径析构（allocator 归还 / device SAFE_CLEAR）
         AnsiString vdm_src;
-        if (!ReadSource(OS_TEXT("src/SceneGraph/geo/VertexDataManager.cpp"), vdm_src))
+        if (!ReadSource(OS_TEXT("src/Scene/geo/VertexDataManager.cpp"), vdm_src))
         {
             Check(false, "BO-26 VertexDataManager.cpp 必须可读");
             return;
@@ -2692,7 +2692,7 @@ namespace
 
         // 26d：GeometryLoader staging 任务级瞬态（finalize 时 delete）
         AnsiString gl_src;
-        if (!ReadSource(OS_TEXT("src/SceneGraph/geo/GeometryLoader.cpp"), gl_src))
+        if (!ReadSource(OS_TEXT("src/Scene/geo/GeometryLoader.cpp"), gl_src))
         {
             Check(false, "BO-26 GeometryLoader.cpp 必须可读");
             return;
@@ -2769,7 +2769,7 @@ namespace
     void TestDecoupleRetirementContract()
     {
         AnsiString bm_src;
-        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        if (!ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         {
             Check(false, "BO-28 BufferManager.cpp 必须可读");
             return;
@@ -2808,9 +2808,9 @@ namespace
     void TestDecoupleFactoriesContract()
     {
         AnsiString bm_h, bm_src;
-        if (!ReadSource(OS_TEXT("inc/hgl/graph/module/BufferManager.h"), bm_h))
+        if (!ReadSource(OS_TEXT("inc/hgl/scene/module/BufferManager.h"), bm_h))
         { Check(false, "BO-29 BufferManager.h 必须可读"); return; }
-        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        if (!ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         { Check(false, "BO-29 BufferManager.cpp 必须可读"); return; }
 
         // 29a：rm_buffers 彻底移除
@@ -2885,7 +2885,7 @@ namespace
 
         // 30e：生产地址工厂必须经借用路径（不得裸 peek）
         AnsiString bm_src;
-        if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        if (!ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         {
             Check(false, "BO-30 BufferManager.cpp 必须可读");
             return;
@@ -2932,8 +2932,8 @@ namespace
         // 31c：buffer 路径上唯一的无租约生产入口必须已被删除（结构性归零，
         //      而不是「碰巧没人调用」）。取 IBO 只剩带租约的 BorrowIBO。
         AnsiString bmh, bm_src;
-        if (!ReadSource(OS_TEXT("inc/hgl/graph/module/BufferManager.h"), bmh) ||
-            !ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+        if (!ReadSource(OS_TEXT("inc/hgl/scene/module/BufferManager.h"), bmh) ||
+            !ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         {
             Check(false, "BO-31 BufferManager 头/源必须可读");
             return;
@@ -2976,7 +2976,7 @@ namespace
         // 31e：长生命周期 BDA 缓存只能取自**自己持有**的缓冲（注册期缓存等价契约）。
         AnsiString arp, sbr, btm;
         if (!ReadSource(OS_TEXT("src/Vulkan/buffer/ActiveRowPool.cpp"), arp) ||
-            !ReadSource(OS_TEXT("src/SceneGraph/module/SSBOBufferRegistry.cpp"), sbr) ||
+            !ReadSource(OS_TEXT("src/Scene/module/SSBOBufferRegistry.cpp"), sbr) ||
             !ReadSource(OS_TEXT("src/Vulkan/VKBindlessTextureManager.cpp"), btm))
         {
             Check(false, "BO-31 自持 BDA 家族源码必须可读");
@@ -3540,7 +3540,7 @@ namespace
             !ReadSource(OS_TEXT("src/ecs/support/render/ShadowPassUse.cpp"), shadow) ||
             !ReadSource(OS_TEXT("src/ecs/support/cull/CullComputeUse.cpp"), cull_use) ||
             !ReadSource(OS_TEXT("src/ecs/support/cull/GPUCullSystem.cpp"), cull_sys) ||
-            !ReadSource(OS_TEXT("src/SceneGraph/module/GpuUploadQueue.cpp"), upload) ||
+            !ReadSource(OS_TEXT("src/Scene/module/GpuUploadQueue.cpp"), upload) ||
             !ReadSource(OS_TEXT("src/Vulkan/VKRenderTargetData.cpp"), rtd) ||
             !ReadSource(OS_TEXT("src/Vulkan/VKSwapchainRenderTarget.cpp"), sc) ||
             !ReadSource(OS_TEXT("src/ecs/support/render/FramePassScheduler.cpp"), fps) ||
@@ -3954,7 +3954,7 @@ namespace
     void TestStagedGeometryJobConvergenceContract()
     {
         AnsiString gl_src;
-        if (!ReadSource(OS_TEXT("src/SceneGraph/geo/GeometryLoader.cpp"), gl_src))
+        if (!ReadSource(OS_TEXT("src/Scene/geo/GeometryLoader.cpp"), gl_src))
         {
             Check(false, "BO-37 GeometryLoader.cpp 必须可读");
             return;
@@ -4040,13 +4040,13 @@ namespace
         Check(holders.Count(BufferHandle()) == 0u, "BO-38 无效句柄不得有份额");
 
         AnsiString bm_hdr, bm_src, ctx_hdr, ctx_src, geo_src, gdb_hdr, prim_src;
-        if (!ReadSource(OS_TEXT("inc/hgl/graph/module/BufferManager.h"), bm_hdr) ||
-            !ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src) ||
-            !ReadSource(OS_TEXT("inc/hgl/graph/core/GraphicsContext.h"), ctx_hdr) ||
-            !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx_src) ||
-            !ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometryData.cpp"), geo_src) ||
-            !ReadSource(OS_TEXT("inc/hgl/graph/mesh/GeometryDataBuffer.h"), gdb_hdr) ||
-            !ReadSource(OS_TEXT("src/SceneGraph/mesh/Primitive.cpp"), prim_src))
+        if (!ReadSource(OS_TEXT("inc/hgl/scene/module/BufferManager.h"), bm_hdr) ||
+            !ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src) ||
+            !ReadSource(OS_TEXT("inc/hgl/scene/core/GraphicsContext.h"), ctx_hdr) ||
+            !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src) ||
+            !ReadSource(OS_TEXT("src/Scene/geo/VKGeometryData.cpp"), geo_src) ||
+            !ReadSource(OS_TEXT("inc/hgl/scene/mesh/GeometryDataBuffer.h"), gdb_hdr) ||
+            !ReadSource(OS_TEXT("src/Scene/mesh/Primitive.cpp"), prim_src))
         {
             Check(false, "BO-38 必须能读到 Buffer 份额接线源码（请从仓库根运行）");
             return;
@@ -4153,7 +4153,7 @@ namespace
 
         if (!ReadSource(OS_TEXT("inc/hgl/vk/VKDeviceAttribute.h"), attr_hdr) ||
             !ReadSource(OS_TEXT("src/Vulkan/VKCommandBuffer.cpp"), cmd_src) ||
-            !ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), bm_src))
+            !ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         {
             Check(false, "BO-40 索引相关源/头必须可读（请从仓库根运行）");
             return;
@@ -4258,8 +4258,8 @@ void TestVDMSuballocationAccountingContract()
 {
     AnsiString vdm_cpp, geo_data_cpp;
 
-    if (!ReadSource(OS_TEXT("src/SceneGraph/geo/VertexDataManager.cpp"), vdm_cpp)
-     || !ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometryData.cpp"), geo_data_cpp))
+    if (!ReadSource(OS_TEXT("src/Scene/geo/VertexDataManager.cpp"), vdm_cpp)
+     || !ReadSource(OS_TEXT("src/Scene/geo/VKGeometryData.cpp"), geo_data_cpp))
     {
         Check(false, "L3-3a VDM 源文件必须可读（从仓库根运行本测试）");
         return;
@@ -4310,8 +4310,8 @@ void TestVDMPoolShutdownOrderContract()
 {
     AnsiString geo_mgr_cpp, geo_mgr_hdr;
 
-    if (!ReadSource(OS_TEXT("src/SceneGraph/module/GeometryManager.cpp"), geo_mgr_cpp)
-     || !ReadSource(OS_TEXT("inc/hgl/graph/module/GeometryManager.h"), geo_mgr_hdr))
+    if (!ReadSource(OS_TEXT("src/Scene/module/GeometryManager.cpp"), geo_mgr_cpp)
+     || !ReadSource(OS_TEXT("inc/hgl/scene/module/GeometryManager.h"), geo_mgr_hdr))
     {
         Check(false, "L3-3c GeometryManager 源文件必须可读（从仓库根运行本测试）");
         return;
@@ -4350,10 +4350,10 @@ void TestVDMDeferredRetirementContract()
 {
     AnsiString vdm_hdr, vdm_cpp, geo_data_cpp, geo_mgr_cpp;
 
-    if (!ReadSource(OS_TEXT("inc/hgl/graph/geo/VertexDataManager.h"), vdm_hdr)
-     || !ReadSource(OS_TEXT("src/SceneGraph/geo/VertexDataManager.cpp"), vdm_cpp)
-     || !ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometryData.cpp"), geo_data_cpp)
-     || !ReadSource(OS_TEXT("src/SceneGraph/module/GeometryManager.cpp"), geo_mgr_cpp))
+    if (!ReadSource(OS_TEXT("inc/hgl/scene/geo/VertexDataManager.h"), vdm_hdr)
+     || !ReadSource(OS_TEXT("src/Scene/geo/VertexDataManager.cpp"), vdm_cpp)
+     || !ReadSource(OS_TEXT("src/Scene/geo/VKGeometryData.cpp"), geo_data_cpp)
+     || !ReadSource(OS_TEXT("src/Scene/module/GeometryManager.cpp"), geo_mgr_cpp))
     {
         Check(false, "L3-3b VDM 源文件必须可读（从仓库根运行本测试）");
         return;

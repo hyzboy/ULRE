@@ -19,7 +19,7 @@
 #include <hgl/core/ManagedResource.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
-#include <hgl/graph/module/ComputePipelineRetirementClose.h>
+#include <hgl/scene/module/ComputePipelineRetirementClose.h>
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
@@ -420,9 +420,9 @@ int main(int, char **)
     AnsiString probe_cpp;
     AnsiString gen_cpp;
 
-    if (!ReadSource(OS_TEXT("inc/hgl/graph/module/ShaderProgramManager.h"), hdr)
-        || !ReadSource(OS_TEXT("src/SceneGraph/module/ShaderProgramManager.cpp"), cpp)
-        || !ReadSource(OS_TEXT("inc/hgl/graph/module/ComputePipelineRetirementClose.h"), drain_helper)
+    if (!ReadSource(OS_TEXT("inc/hgl/scene/module/ShaderProgramManager.h"), hdr)
+        || !ReadSource(OS_TEXT("src/Scene/module/ShaderProgramManager.cpp"), cpp)
+        || !ReadSource(OS_TEXT("inc/hgl/scene/module/ComputePipelineRetirementClose.h"), drain_helper)
         || !ReadSource(OS_TEXT("src/ecs/support/cull/GPUCullSystem.cpp"), cull_cpp)
         || !ReadSource(OS_TEXT("src/ecs/support/cull/ClusterCutProbe.cpp"), probe_cpp)
         || !ReadSource(OS_TEXT("src/ecs/support/cull/ClusterWorkItemGen.cpp"), gen_cpp))

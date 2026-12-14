@@ -20,8 +20,8 @@
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
-#include <hgl/graph/GraphTypes.h>
-#include <hgl/graph/geo/GeometryVertexFormat.h>
+#include <hgl/scene/GraphTypes.h>
+#include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <cstdint>
 #include <hgl/vk/VkFwd.h>

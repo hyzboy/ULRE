@@ -27,10 +27,10 @@
 
 | # | 不变量 | 出处 | 对本计划的约束 |
 |---|---|---|---|
-| E-1 | 纹理 GPU 侧身份 = **bindless handle**（1-based，0 = 无效/无阴影哨兵）；描述符机制已整体退役，无第二通道 | `VKBindlessTextureManager.h:RegisterTexture/AllocateHandle`；`inc/hgl/graph/ubo/ShadowInfo.h`（`shadow_tex` 语义） | ID 体系必须收敛到 handle（P-1） |
+| E-1 | 纹理 GPU 侧身份 = **bindless handle**（1-based，0 = 无效/无阴影哨兵）；描述符机制已整体退役，无第二通道 | `VKBindlessTextureManager.h:RegisterTexture/AllocateHandle`；`inc/hgl/scene/ubo/ShadowInfo.h`（`shadow_tex` 语义） | ID 体系必须收敛到 handle（P-1） |
 | E-2 | `AllocateHandle` = `next_handle_++` **单调不复用**且**无 `kMax=8192` 上限守卫**（溢出 = 描述符缓冲越界写，静默 VU）；`RegisterTexture` 按 `Texture*` 键去重（`tex_cache_`），`AllocateHandle` 无去重；`UpdateTextureHandle` 的守卫是新鲜度（`>= next_handle_`）不是容量 | `src/Vulkan/VKBindlessTextureManager.cpp:AllocateHandle/RegisterTexture/UpdateTextureHandle`；`inc/hgl/vk/VKBindlessTextureManager.h:kMax` | handle 天然可做"永不重排的持久引用"；T1 必须补容量 fail-fast（R-7）；驱逐/复用若引入必须先加 slot+世代（P-6） |
-| E-3 | 帧入口自动泵上传队列：`BeginManagedRenderFrame` 内 `tm->UpdateUploadQueue(bindless_mgr)`，**任务完成后即 delete** | `src/ecs/core/Context.cpp:BeginManagedRenderFrame`；`src/SceneGraph/module/TextureManager.cpp:UpdateUploadQueue` | 状态必须住**常驻记录**，不能住一次性 task（§2.2） |
-| E-4 | 跨队列同步 = 单条 **upload lane**（timeline），主帧提交前 wait 最新值；不得回退逐任务信号量 | `inc/hgl/graph/module/TextureUploadQueue.h:upload_lane_`（注释含两处历史事故） | worker 只产像素（CPU 块或 staging ring **映射块**——取段是纯 CPU 记账，无 Vulkan 对象创建）；VkImage/tci/派发留在主线程泵（T4、§3.4） |
+| E-3 | 帧入口自动泵上传队列：`BeginManagedRenderFrame` 内 `tm->UpdateUploadQueue(bindless_mgr)`，**任务完成后即 delete** | `src/ecs/core/Context.cpp:BeginManagedRenderFrame`；`src/Scene/module/TextureManager.cpp:UpdateUploadQueue` | 状态必须住**常驻记录**，不能住一次性 task（§2.2） |
+| E-4 | 跨队列同步 = 单条 **upload lane**（timeline），主帧提交前 wait 最新值；不得回退逐任务信号量 | `inc/hgl/scene/module/TextureUploadQueue.h:upload_lane_`（注释含两处历史事故） | worker 只产像素（CPU 块或 staging ring **映射块**——取段是纯 CPU 记账，无 Vulkan 对象创建）；VkImage/tci/派发留在主线程泵（T4、§3.4） |
 | E-5 | 材质数据行归**设备级**行号（B4 拍板"路 B"）；重类型落**世界级旁表**，行内只 POD | `inc/hgl/ecs/components/MaterialData.h`（B4-iii 注）；`inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h:MaterialTextureAuthoringResource` | 旁表条目换成 `uint32_t` 记录 ID 后即满足"行/条目全 POD"（T2） |
 | E-6 | 收集链纹理获取现按 `resource_id` 字符串匹配，缺失即 `GLogError + return false`（每帧每实体重复报错） | `src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp:AcquireDeferredResources`（"DeferredResource" 分支） | Loading≠错误：需状态化静默 + 就绪重试通道（T3） |
 | E-7 | 材质解析跳过靠每实例 `tracked_material_data_generation` 比对 | `inc/hgl/ecs/support/material/MaterialRuntimeTable.h:MaterialRuntimeSlot` | 纹理就绪是**第二个 generation 源**（§3.3） |
@@ -73,7 +73,7 @@
 ### 2.1 记录与 ID
 
 ```cpp
-// inc/hgl/graph/module/TextureAssetManager.h（新增）
+// inc/hgl/scene/module/TextureAssetManager.h（新增）
 namespace hgl::graph {
 
     // 不透明强类型：当前值域 = bindless handle（P-1b）；0 = 无效。
@@ -245,16 +245,16 @@ E-3 既有泵    BeginManagedRenderFrame → UpdateUploadQueue → Completed →
 
 | 文件 | 内容 | 引入阶段 |
 |---|---|---|
-| `inc/hgl/graph/module/TextureAssetManager.h` | §2 全部类型 + API | T1 |
-| `src/SceneGraph/module/TextureAssetManager.cpp` | 记录表、Request、泵后扫描、就绪批 | T1 |
+| `inc/hgl/scene/module/TextureAssetManager.h` | §2 全部类型 + API | T1 |
+| `src/Scene/module/TextureAssetManager.cpp` | 记录表、Request、泵后扫描、就绪批 | T1 |
 | `src/ecs/tests/TestTextureAsset.cpp` | 契约台架（宏开关 + 注册） | T1，逐阶段追加用例 |
 
 ### 5.2 改动触点（缺一不可）
 
 | 文件:符号 | 改动 | 阶段 | 为什么缺一不可 |
 |---|---|---|---|
-| `GraphicsContext`（`inc/hgl/graph/core/GraphicsContext.h`） | 持有 TextureAssetManager + 访问器 | T1 | 记录表设备级归属点（P-2） |
-| `TextureManager::CreateTexture2DFromFileAsync`（`src/SceneGraph/texture/VKTexture2DLoader.cpp`） | 被 manager 复用为同步建 tci 通道；T4 拆 CPU/GPU 半 | T1/T4 | 解码唯一现场；不拆则"异步"仍是假的 |
+| `GraphicsContext`（`inc/hgl/scene/core/GraphicsContext.h`） | 持有 TextureAssetManager + 访问器 | T1 | 记录表设备级归属点（P-2） |
+| `TextureManager::CreateTexture2DFromFileAsync`（`src/Scene/texture/VKTexture2DLoader.cpp`） | 被 manager 复用为同步建 tci 通道；T4 拆 CPU/GPU 半 | T1/T4 | 解码唯一现场；不拆则"异步"仍是假的 |
 | `ECSContext::BeginManagedRenderFrame`（`src/ecs/core/Context.cpp`） | 泵后接"就绪批消费" | T3 | E-3 泵所在=唯一合法驱动点 |
 | `MaterialAuthoringSideTable.h:MaterialTextureAuthoringResource` | 指针/字符串 → id | T2（sampler T5） | 数据化本体 |
 | `MaterialData.{h,cpp}:SetTextureResource/GetTextureResource` | id 重载替代指针重载 | T2 | API 与调用点同批（切分铁律） |
@@ -318,9 +318,9 @@ E-3 既有泵    BeginManagedRenderFrame → UpdateUploadQueue → Completed →
 
 ## 附录 A：关键文件索引
 
-- 队列机制真源：`doc/archive/async-texture-upload-and-bindless.md`；`inc/hgl/graph/module/TextureUploadQueue.h`、`TextureUploadTask.h`
+- 队列机制真源：`doc/archive/async-texture-upload-and-bindless.md`；`inc/hgl/scene/module/TextureUploadQueue.h`、`TextureUploadTask.h`
 - bindless：`inc/hgl/vk/VKBindlessTextureManager.h`（AllocateHandle/UpdateTextureHandle）
-- 解码现场：`src/SceneGraph/texture/VKTextureLoader.h`、`VKTexture2DLoader.cpp`、`VKTexture2DArrayLoader.cpp`
+- 解码现场：`src/Scene/texture/VKTextureLoader.h`、`VKTexture2DLoader.cpp`、`VKTexture2DArrayLoader.cpp`
 - 材质侧：`inc/hgl/ecs/components/MaterialData.h`、`inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h`、`MaterialRuntimeTable.h`
 - 收集链：`src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp`、`src/ecs/support/pipeline/RenderResource.cpp`
 - 帧入口：`src/ecs/core/Context.cpp:BeginManagedRenderFrame`

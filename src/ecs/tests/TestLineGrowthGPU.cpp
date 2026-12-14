@@ -21,13 +21,13 @@
  * 为什么容量要看**所有**帧槽的最大值：渲染色按帧轮换槽位，每个槽各自扩容。
  */
 
-#include <hgl/framework/AppFramework.h>
+#include <hgl/app/AppFramework.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/components/LinesComponent.h>
 #include <hgl/ecs/support/line/LineRenderPipeline.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/module/RenderTargetManager.h>
-#include <hgl/graph/render/RenderTargetDesc.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/RenderTargetManager.h>
+#include <hgl/scene/render/RenderTargetDesc.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

@@ -211,12 +211,12 @@ namespace
     {
         AnsiString table_cpp, table_hdr, manager_cpp, manager_hdr, ctx_cpp, ctx_hdr;
 
-        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/TextureAssetTable.cpp"), table_cpp)
-                && ReadSource(OS_TEXT("inc/hgl/graph/module/TextureAssetTable.h"), table_hdr)
-                && ReadSource(OS_TEXT("src/SceneGraph/module/TextureManager.cpp"), manager_cpp)
-                && ReadSource(OS_TEXT("inc/hgl/graph/module/TextureManager.h"), manager_hdr)
-                && ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx_cpp)
-                && ReadSource(OS_TEXT("inc/hgl/graph/core/GraphicsContext.h"), ctx_hdr),
+        if (!Check(ReadSource(OS_TEXT("src/Scene/module/TextureAssetTable.cpp"), table_cpp)
+                && ReadSource(OS_TEXT("inc/hgl/scene/module/TextureAssetTable.h"), table_hdr)
+                && ReadSource(OS_TEXT("src/Scene/module/TextureManager.cpp"), manager_cpp)
+                && ReadSource(OS_TEXT("inc/hgl/scene/module/TextureManager.h"), manager_hdr)
+                && ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_cpp)
+                && ReadSource(OS_TEXT("inc/hgl/scene/core/GraphicsContext.h"), ctx_hdr),
                    "TAS-C0 必须能读到纹理管理侧与上下文源码（cwd = 仓库根）"))
             return;
 

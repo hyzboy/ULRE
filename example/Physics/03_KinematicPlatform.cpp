@@ -12,7 +12,7 @@
 #include "../Shared/ExampleBoundedRun.h"
 #include "../../src/ecs/tests/PhysicsScenarios.h"
 
-#include <hgl/framework/WorkManager.h>
+#include <hgl/app/WorkManager.h>
 
 using namespace hgl;
 

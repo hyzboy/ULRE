@@ -6,7 +6,7 @@
 #include<hgl/ecs/support/material/MaterialVariantTable.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
-#include<hgl/graph/core/GraphicsContext.h>
+#include<hgl/scene/core/GraphicsContext.h>
 
 #include<hgl/mtl/MtlCompat.h>
 

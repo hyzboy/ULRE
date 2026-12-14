@@ -33,7 +33,7 @@ struct ViewportInfo;
 #include<hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h>
 #include<hgl/log/Log.h>
 #include<hgl/math/geometry/Ray.h>
-#include<hgl/graph/render/RenderContext.h>
+#include<hgl/scene/render/RenderContext.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/io/event/KeyboardEvent.h>
 #include<glm/gtc/quaternion.hpp>

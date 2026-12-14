@@ -352,7 +352,7 @@ layout(buffer_reference, scalar, buffer_reference_align=4) readonly buffer Model
     uvec4 values[]; // bucket base, effective material ID, effective texture ID, has material
 };
 
-// ── 模板行常量镜像（真源 = inc/hgl/graph/ssbo/ModelTemplateRows.h，改那边必须同步这里）──
+// ── 模板行常量镜像（真源 = inc/hgl/scene/ssbo/ModelTemplateRows.h，改那边必须同步这里）──
 #define MODEL_LOD_PROXY_COUNT              3u
 #define MODEL_TEMPLATE_FLAG_LOD_ENABLED    0x1u   // kModelTemplateFlagLodEnabled
 #define MODEL_TEMPLATE_FLAG_SHADOW_PROXY   0x2u   // kModelTemplateFlagShadowProxy

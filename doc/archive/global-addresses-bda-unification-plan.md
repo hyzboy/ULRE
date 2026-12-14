@@ -41,7 +41,7 @@
 
 全部是**全局 / 长期有效**：三个材质私有池、render_items、draw_item_ids、camera_info、
 mesh_draw_params（与 pc_root **重复**）、color_palette（本会话已 BDA 化）。
-出处：`inc/hgl/graph/ssbo/SSBOTypes.h:12`、`inc/hgl/graph/ubo/GlobalAddresses.h:17-29`。
+出处：`inc/hgl/scene/ssbo/SSBOTypes.h:12`、`inc/hgl/scene/ubo/GlobalAddresses.h:17-29`。
 
 ### 结论（对"全放一张表"的一个修正）
 
@@ -77,7 +77,7 @@ mesh_draw_params（与 pc_root **重复**）、color_palette（本会话已 BDA 
 ## 2.1 S1 期间的坑（已归档到技能 `ulre-ssbo-vertex-input/references/descriptor-binding-retirement.md`）
 
 - `DescriptorMacroGen --emit` **输出到 stdout**：`--emit > 产物路径` 才是重新生成；`--verify` **必须带路径参数**。
-- 生成器 TU 在 `src/Tools/`：改 `inc/hgl/common/DescriptorSetTypeDef.h` 后 purge 的 src 列表必须含
+- 生成器 TU 在 `src/Tools/`：改 `inc/hgl/graph/contracts/DescriptorSetTypeDef.h` 后 purge 的 src 列表必须含
   `src/Tools`，否则生成器用旧头 emit 出旧宏表，而构建/verify 全绿（产物与真源分叉）。
 - `RootAddresses` 的布局断言已改成**按 X 列表自动推导**（字段 offset == 前面字段大小之和、
   总大小 == 各字段之和）——手列下标会在加字段时静默过期。

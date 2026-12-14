@@ -9,25 +9,25 @@
 // 4. 动态更新顶点数据以显示实时射线
 // 5. 使用新的 ECS Camera 系统替代旧的 CameraControl
 
-#include<hgl/framework/WorkManager.h>
+#include<hgl/app/WorkManager.h>
 #include "../Shared/ExampleBoundedRun.h"
 #include<hgl/filesystem/FileSystem.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/asset/GeometryPreset.h>
-#include<hgl/graph/asset/GeometryAssetRegistry.h>
-#include<hgl/graph/geo/InlineGeometry.h>
-#include<hgl/graph/geo/GeometryCreater.h>
-#include<hgl/graph/camera/Camera.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/asset/GeometryPreset.h>
+#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/camera/Camera.h>
 #include<hgl/math/geometry/Ray.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>
-#include<hgl/graph/geo/VertexDataManager.h>
+#include<hgl/scene/geo/VertexDataManager.h>
 
-#include<hgl/graph/module/GeometryManager.h>
-#include<hgl/graph/module/BufferManager.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
-#include<hgl/graph/ssbo/MaterialDataRows.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/log/Log.h>
 #include<memory>
 #include<cstring>

@@ -114,7 +114,7 @@ FileLoadId SubmitDirect(const OSString &filename,
 
 ## 5. L2：通用 GPU 上传队列（引擎核心，载荷无关）
 
-文件：`inc/hgl/graph/module/GpuUploadTask.h`、`GpuUploadQueue.h`；泵驱动在 `TextureManager::UpdateUploadQueue()`（每帧）。
+文件：`inc/hgl/scene/module/GpuUploadTask.h`、`GpuUploadQueue.h`；泵驱动在 `TextureManager::UpdateUploadQueue()`（每帧）。
 
 ### 5.1 `GpuUploadTask`（任务描述符）
 
@@ -174,10 +174,10 @@ void     ExtractCompletedTasks(ValueArray<GpuUploadTask*>&); // Bindless 更新�
 
 | 组件 | 文件 | 职责 |
 |------|------|------|
-| `TextureAsset` | `inc/hgl/graph/asset/TextureAsset.h` | 句柄状态机：`MetaOnly / Loading / Resident / LoadFailed`；`MarkAsyncRequested / ClearAsyncRequest / CommitAsyncTexture / MarkLoadFailed` |
+| `TextureAsset` | `inc/hgl/scene/asset/TextureAsset.h` | 句柄状态机：`MetaOnly / Loading / Resident / LoadFailed`；`MarkAsyncRequested / ClearAsyncRequest / CommitAsyncTexture / MarkLoadFailed` |
 | `TextureStreamingSystem` | `src/ecs/systems/render/streaming/TextureStreamingSystem.cpp` | 唯一引擎侧驱动者：每帧 `Pump()` 派发回调 → `AcquireOneFrame()` 扫描句柄表提交读取 → `Collect()` 回收引用 |
-| `TextureLoadCommitter` | `inc/hgl/graph/module/TextureLoadCommitter.h` | 两段式"第二段"：在 Pump 回调线程把 `LoadedFile` 字节解析成 `TextureCreateInfo` 并提交上传队列 |
-| `TextureManager` | `inc/hgl/graph/module/TextureManager.h` | 句柄表宿主；`LoadTexture2DAsync / CreateTexture2DAsync` 入口；每帧 `UpdateUploadQueue()` 泵 `GpuUploadQueue` 并做 Bindless 更新 |
+| `TextureLoadCommitter` | `inc/hgl/scene/module/TextureLoadCommitter.h` | 两段式"第二段"：在 Pump 回调线程把 `LoadedFile` 字节解析成 `TextureCreateInfo` 并提交上传队列 |
+| `TextureManager` | `inc/hgl/scene/module/TextureManager.h` | 句柄表宿主；`LoadTexture2DAsync / CreateTexture2DAsync` 入口；每帧 `UpdateUploadQueue()` 泵 `GpuUploadQueue` 并做 Bindless 更新 |
 
 关键时序性质：
 
@@ -193,9 +193,9 @@ void     ExtractCompletedTasks(ValueArray<GpuUploadTask*>&); // Bindless 更新�
 
 | 组件 | 文件 | 职责 |
 |------|------|------|
-| `GeometryAsset` / `GeometryAssetRegistry` | `inc/hgl/graph/asset/...` | 几何句柄状态机与句柄表（工作集=注册表；内置几何 `SetupFromSpec` 创建即 `Resident`，不经流送） |
+| `GeometryAsset` / `GeometryAssetRegistry` | `inc/hgl/scene/asset/...` | 几何句柄状态机与句柄表（工作集=注册表；内置几何 `SetupFromSpec` 创建即 `Resident`，不经流送） |
 | `GeometryStreamingSystem` | `inc/hgl/ecs/systems/render/streaming/GeometryStreamingSystem.h` + `src/ecs/systems/render/streaming/GeometryStreamingSystem.cpp` | 每帧 `Pump -> AcquireOneFrame -> Collect`；持有直写登记（`direct_buffers / direct_all / direct_bytes / upload_jobs`） |
-| `LoadGeometryFromStagingAsync` | `inc/hgl/graph/geo/LoadGeometry.h` | staging 内 minipack -> Geometry：判定 DMA 直通或同步回退 |
+| `LoadGeometryFromStagingAsync` | `inc/hgl/scene/geo/LoadGeometry.h` | staging 内 minipack -> Geometry：判定 DMA 直通或同步回退 |
 
 `AcquireOneFrame` 的资格判定 + Direct-to-Staging 发起：
 
@@ -237,11 +237,11 @@ Pump 回调分支（`OnFileLoaded`）：
 
 | 组件 | 文件 | 职责 |
 |------|------|------|
-| `ModelAsset` / `ModelAssetRegistry` | `inc/hgl/graph/asset/ModelAsset.h` | 模型句柄状态机与句柄表；`RequestModelAsset(uri)` 投递即入表，registry 不自动重试 |
+| `ModelAsset` / `ModelAssetRegistry` | `inc/hgl/scene/asset/ModelAsset.h` | 模型句柄状态机与句柄表；`RequestModelAsset(uri)` 投递即入表，registry 不自动重试 |
 | `ModelStreamingSystem` | `inc/hgl/ecs/systems/render/streaming/ModelStreamingSystem.h` + `src/ecs/systems/render/streaming/ModelStreamingSystem.cpp` | 每帧七段：`Pump → PruneStreams → PumpMaterialLane → AcquireOneFrame → Advance → Collect → InstantiateModelRefs`。⑦ 装配段**不依赖** IO 管理器，headless 进程里状态机与守卫照常推进 |
 | `ModelRefComponent` | `inc/hgl/ecs/components/ModelRefComponent.h` | 实体侧请求与实例化载体：`uri`（请求原文）、`asset`（观察指针，不拥有）、`instance`（自持三段产物）、`options/skeleton_options`（顶点格式、材质行、mobility 快照）、三段/上报标志、`policy`（可空，不拥有） |
 | `ModelLoadPolicy` | `inc/hgl/ecs/systems/render/streaming/ModelLoadPolicy.h` | 拦截点：`OnBeforeRequest`（返回负值可压下请求，宿主自控节奏）、`OnSkeletonReady / OnGeometryAttached / OnMaterialAttached / OnModelReady / OnModelFailed`；默认全部 no-op |
-| `MaterialAsyncLoadLane` | `inc/hgl/graph/asset/MaterialAsyncLoadLane.h` | 材质装载车道：`AssetCPUTaskPool + MaterialAsyncCompiler + 泵送节奏` 三件套收成对象，`GraphicsContext` 持有并暴露 `GetMaterialAsyncLoadLane()` |
+| `MaterialAsyncLoadLane` | `inc/hgl/scene/asset/MaterialAsyncLoadLane.h` | 材质装载车道：`AssetCPUTaskPool + MaterialAsyncCompiler + 泵送节奏` 三件套收成对象，`GraphicsContext` 持有并暴露 `GetMaterialAsyncLoadLane()` |
 
 `InstantiateModelRefs` 的三段推进（每帧至多一段，与旧示例手动轮询行为一致）：
 
@@ -328,10 +328,10 @@ sequenceDiagram
 |----|------|
 | L0 | `CMCore/inc/hgl/io/AsyncFileLoader.h` |
 | L1 | `CMAssetsManage/inc/hgl/asset/LoadedFileManager.h`、`CMAssetsManage/src/LoadedFileManager.cpp` |
-| L2 | `inc/hgl/graph/module/GpuUploadTask.h`、`inc/hgl/graph/module/GpuUploadQueue.h` |
-| 纹理 | `inc/hgl/graph/module/TextureManager.h`、`TextureLoadCommitter.h`、`inc/hgl/graph/asset/TextureAsset.h`、`inc/hgl/graph/texture/TextureMemoryLoader.h`、`src/SceneGraph/texture/VKTexture2DLoader.cpp`、`src/ecs/systems/render/streaming/TextureStreamingSystem.cpp` |
-| 几何 | `inc/hgl/ecs/systems/render/streaming/GeometryStreamingSystem.h`、`src/ecs/systems/render/streaming/GeometryStreamingSystem.cpp`、`inc/hgl/graph/geo/LoadGeometry.h`、`src/SceneGraph/geo/GeometryLoader.cpp` |
-| 模型/材质 | `inc/hgl/graph/asset/ModelAsset.h`、`inc/hgl/ecs/systems/render/streaming/ModelStreamingSystem.h`、`src/ecs/systems/render/streaming/ModelStreamingSystem.cpp`、`inc/hgl/ecs/components/ModelRefComponent.h`、`inc/hgl/ecs/systems/render/streaming/ModelLoadPolicy.h`、`inc/hgl/graph/asset/MaterialAsyncLoadLane.h`、`inc/hgl/graph/mesh/LoadStaticMesh.h`、`src/SceneGraph/mesh/LoadStaticMesh.cpp`（门面 + `BuildSelfContainedModelMaterials` + 包裹寻址）、`CMAssetsManage/inc/hgl/asset/AssetURI.h`、`inc/hgl/graph/asset/AssetSourceMount.h`（`ResolveAssetPhysicalPath`） |
+| L2 | `inc/hgl/scene/module/GpuUploadTask.h`、`inc/hgl/scene/module/GpuUploadQueue.h` |
+| 纹理 | `inc/hgl/scene/module/TextureManager.h`、`TextureLoadCommitter.h`、`inc/hgl/scene/asset/TextureAsset.h`、`inc/hgl/scene/texture/TextureMemoryLoader.h`、`src/Scene/texture/VKTexture2DLoader.cpp`、`src/ecs/systems/render/streaming/TextureStreamingSystem.cpp` |
+| 几何 | `inc/hgl/ecs/systems/render/streaming/GeometryStreamingSystem.h`、`src/ecs/systems/render/streaming/GeometryStreamingSystem.cpp`、`inc/hgl/scene/geo/LoadGeometry.h`、`src/Scene/geo/GeometryLoader.cpp` |
+| 模型/材质 | `inc/hgl/scene/asset/ModelAsset.h`、`inc/hgl/ecs/systems/render/streaming/ModelStreamingSystem.h`、`src/ecs/systems/render/streaming/ModelStreamingSystem.cpp`、`inc/hgl/ecs/components/ModelRefComponent.h`、`inc/hgl/ecs/systems/render/streaming/ModelLoadPolicy.h`、`inc/hgl/scene/asset/MaterialAsyncLoadLane.h`、`inc/hgl/scene/mesh/LoadStaticMesh.h`、`src/Scene/mesh/LoadStaticMesh.cpp`（门面 + `BuildSelfContainedModelMaterials` + 包裹寻址）、`CMAssetsManage/inc/hgl/asset/AssetURI.h`、`inc/hgl/scene/asset/AssetSourceMount.h`（`ResolveAssetPhysicalPath`） |
 | 示例/测试 | `example/Texture/AsyncTextureUpload.cpp`、`example/Loader/LoadedFileManagerTest.cpp`、`TestModelStreamingSystem`、`TestModelAutoInstantiate`、`TestMaterialAsyncLoadLane`、`async_load_test`、`example/Geometry/LoadModel`（`LS_SELFCHECK` 定帧自检） |
 
 ## 11. 维护须知（Do & Don't）

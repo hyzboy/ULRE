@@ -1,4 +1,4 @@
-#include<hgl/framework/WorkManager.h>
+#include<hgl/app/WorkManager.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/components/CameraControlMode.h>

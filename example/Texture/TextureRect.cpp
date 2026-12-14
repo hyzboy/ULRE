@@ -1,10 +1,10 @@
 // 画一个带纹理的矩形，2D模式专用 (ECS)
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/geo/GeometryCreater.h>
-#include<hgl/graph/module/GeometryManager.h>
-#include<hgl/graph/module/ShaderProgramManager.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/mtl/MaterialResolver.h>
 
 // ECS headers

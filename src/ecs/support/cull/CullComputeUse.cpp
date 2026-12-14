@@ -1,6 +1,6 @@
 #include <hgl/ecs/support/cull/CullComputeUse.h>
 
-#include <hgl/graph/module/BufferManager.h>
+#include <hgl/scene/module/BufferManager.h>
 #include <hgl/log/Log.h>
 #include <hgl/vk/DeviceQueueCompletionOracle.h>
 #include <hgl/vk/VKQueue.h>

@@ -44,11 +44,11 @@
 #include <hgl/vk/buffer/DeviceBuffer.h>
 #include <hgl/vk/buffer/IGPUBuffer.h>
 #include <hgl/vk/buffer/BufferMemory.h>
-#include <hgl/graph/module/BufferManager.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/module/SwapchainModule.h>
-#include <hgl/graph/module/RenderTargetManager.h>
-#include <hgl/graph/render/RenderTargetObserver.h>
+#include <hgl/scene/module/BufferManager.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/SwapchainModule.h>
+#include <hgl/scene/module/RenderTargetManager.h>
+#include <hgl/scene/render/RenderTargetObserver.h>
 #include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
 #include <hgl/platform/Window.h>

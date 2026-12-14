@@ -7,19 +7,19 @@
 // `EnvironmentSystem::SetupSkyEnvironment(OS_TEXT("env:@Sky34"), SkyTechnique::Atmosphere)`
 // 就够了 —— 配方、几何体、顶点流、实体、provider 槽、SH9 兜底全由环境系统按
 // 统一天空资产的 `[atmosphere]` 段决定。本示例因此只保留"要哪个档位 / 放哪些物体"这一层。
-#include<hgl/framework/WorkManager.h>
+#include<hgl/app/WorkManager.h>
 #include "../Shared/ExampleBoundedRun.h"
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/asset/GeometryPreset.h>
-#include<hgl/graph/asset/GeometryAssetRegistry.h>
-#include<hgl/graph/geo/InlineGeometry.h>
-#include<hgl/graph/geo/GeometryCreater.h>
-#include<hgl/graph/ssbo/LitMaterialData.h>
-#include<hgl/graph/module/GeometryManager.h>
-#include<hgl/graph/asset/TextureAsset.h>
-#include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
-#include<hgl/graph/ssbo/MaterialDataRows.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/asset/GeometryPreset.h>
+#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/ssbo/LitMaterialData.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/asset/TextureAsset.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>
 

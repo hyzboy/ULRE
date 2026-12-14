@@ -32,7 +32,7 @@
 （337968861）；MaterialSSBO → GlobalSSBO 改名（e9f5ec8bd）。
 
 离屏/子世界的现行形态：引擎内 `graph::OffscreenWorld`
-（`inc/hgl/graph/module/OffscreenWorld.h`）——RT + ECSContext + 系统一行
+（`inc/hgl/scene/module/OffscreenWorld.h`）——RT + ECSContext + 系统一行
 创建，`Render()`/`Resize()` 驱动；原 `doc/ecs/ecs_sub_world.md` 所述的
 ContextRole 门控从未启用、已随 ECS 清理删除。
 
@@ -42,7 +42,7 @@ ContextRole 门控从未启用、已随 ECS 清理删除。
 
 ### 1.1 应用层 WorkObject
 
-`RunFramework<WO>()`（`inc/hgl/framework/WorkManager.h:77`）是唯一入口，做四件事：
+`RunFramework<WO>()`（`inc/hgl/app/WorkManager.h:77`）是唯一入口，做四件事：
 
 1. `AppFramework app(title)` → `app.Init(w,h,argc,argv)`
    内部建 `GraphicsContext`、`SwapchainModule`、`SwapchainRenderTarget`。
@@ -50,7 +50,7 @@ ContextRole 门控从未启用、已随 ECS 清理删除。
 3. `new WO()` → `wo->_InitializeWithECSContext_INTERNAL_DO_NOT_CALL(world)` → `wo->Init()`。
 4. `wm.Run(wo)` 进入主循环。
 
-`WorkManager::Run`（`src/Work/WorkManager.cpp:86`）：`app.Tick()` → `Tick(wo)` → `Render(wo)` → `win->Update()`。
+`WorkManager::Run`（`src/App/Work/WorkManager.cpp:86`）：`app.Tick()` → `Tick(wo)` → `Render(wo)` → `win->Update()`。
 
 `WorkManager::Render`（`WorkManager.cpp:34`）的关键一行：
 
@@ -305,8 +305,8 @@ use_scissor / scissor / clear_scissor_depth / mobility_filter / cull_mode`；`Re
 把 `example/common/OffscreenWorldRuntime.h` 从示例目录提升进引擎：
 
 ```
-inc/hgl/graph/module/OffscreenWorld.h
-src/SceneGraph/module/OffscreenWorld.cpp
+inc/hgl/scene/module/OffscreenWorld.h
+src/Scene/module/OffscreenWorld.cpp
 ```
 
 对外只需三行：
@@ -372,7 +372,7 @@ offscreen->Resize(1024, 1024);                  // 阶段 D 后可用
 
 阶段 B 落地明细：
 
-- 新增 `inc/hgl/graph/render/RenderTargetDesc.h`：声明式描述子，含
+- 新增 `inc/hgl/scene/render/RenderTargetDesc.h`：声明式描述子，含
   `kind / name / width / height / color_formats / depth_format / has_depth / samples /
   resizable / fence_count / clear_color / env_profile`，并提供
   `OffscreenColorDepth()` / `OffscreenColorOnly()` 两个工厂预设与 `IsValid()`。
@@ -412,8 +412,8 @@ offscreen->Resize(1024, 1024);                  // 阶段 D 后可用
   为支持离屏，`BeginManagedRenderFrame` 增加 `need_swapchain_acquire` 参数
   （离屏 RT 无 swapchain 图像，跳过 `AcquireSwapchainImage`）。
   调用期间临时切换 `render_target` / `clear_color`，结束后恢复。
-- 新增引擎内 `OffscreenWorld`（`inc/hgl/graph/module/OffscreenWorld.h`
-  + `src/SceneGraph/module/OffscreenWorld.cpp`，已加入 CMake）。
+- 新增引擎内 `OffscreenWorld`（`inc/hgl/scene/module/OffscreenWorld.h`
+  + `src/Scene/module/OffscreenWorld.cpp`，已加入 CMake）。
   一行 desc + 一次 `Create()` 即可获得 RT + ECSContext + 渲染系统；
   `Render()` 内部走 `RenderTo()`，不再手写十步。
 - 顺带修掉一个隐患：子世界的 `RenderTargetSystem` 会把共享 `RenderContext` 的

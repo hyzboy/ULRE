@@ -11,9 +11,9 @@
 偏移」，渲染进各自的级联 RT（`kMaxShadowCascades = 4`），最后把每级联的 `ShadowCascadeInfo`
 写进 `ShadowInfo` UBO，主帧着色器用 `shadow_pcf.glsl` 采样。
 
-- 控制器：`inc/hgl/graph/render/lighting/CascadedShadowController.h`
+- 控制器：`inc/hgl/scene/render/lighting/CascadedShadowController.h`
 - ECS 门面：`inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h`（实现 `.cpp` 同目录）
-- 数据契约：`inc/hgl/graph/ubo/ShadowInfo.h`（`kMaxShadowCascades = 4`）
+- 数据契约：`inc/hgl/scene/ubo/ShadowInfo.h`（`kMaxShadowCascades = 4`）
 - GLSL：`ShaderLibrary/module/provider/shadow/shadow_pcf.glsl`（选级 `EvalCascadeChain`）、`ShaderLibrary/module/descriptor/ubo/scene_ubo.glsl`（`ShadowInfo`）
 - 示例：`example/Shadow/CascadeShadowMap.cpp`（诊断/契约最全）、`example/Shadow/AlphaTestShadow.cpp`（D1/D3/D4 契约）
 - 测试：`TestCSMIncrementalPass`（`TestRenderItemDataStorage` 已于 2026-10-14 随 4-ID 池表整族删除）
@@ -166,7 +166,7 @@
    ⇒ 退出期报告没机会打印。需先加帧上限开关，再用引擎已有的按类型汇总（`src/Vulkan/VKDevice.cpp:205-227`）分类。
 3. **ViewportInfo 每帧多份化**未做（与 BDA 化任务有耦合）。
 4. ~~Scene 集剩余 5 个 UBO 待彻底 BDA 化~~ —— **✅ 已闭合（2026-10-07 复核）**：描述符机制**整体退役**（终态 = 唯一集 `pc_root` + `Bindless=0`），
-   `inc/hgl/common/DescriptorSetTypeDef.h` 的注已明写「Set 0（Scene 集）与其绑定枚举**已整体退场**」⇒ 不再有待迁出的 UBO。
+   `inc/hgl/graph/contracts/DescriptorSetTypeDef.h` 的注已明写「Set 0（Scene 集）与其绑定枚举**已整体退场**」⇒ 不再有待迁出的 UBO。
 
 5. **prepass 性能账目（D7 的 T8）✅ 已量测（`f8760056b`，2026-10-07）** —— 探针 `[perf] prepass_interval = N`（见 §6）。
    实测床 = `CascadeShadowMap` 1600×900、稳态 60fps（帧 16.67ms）、50 个窗口 = 1500 帧：

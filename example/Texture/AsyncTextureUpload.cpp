@@ -15,16 +15,16 @@
 // 画面：一个全屏四边形，占位纹理先顶上；High 优先级的 lena.Tex2D 就绪后动态替换材质纹理，
 //       用于直观验证"异步加载完成 → 显存就绪 → 材质切换"这条链路。
 
-#include <hgl/framework/WorkManager.h>
+#include <hgl/app/WorkManager.h>
 #include <hgl/asset/LoadedFileManager.h>
-#include <hgl/graph/asset/PrimitiveAsset.h>
-#include <hgl/graph/geo/GeometryCreater.h>
-#include <hgl/graph/module/TextureManager.h>
-#include <hgl/graph/module/GpuUploadQueue.h>
-#include <hgl/graph/module/TextureLoadCommitter.h>
-#include <hgl/graph/module/GeometryManager.h>
-#include <hgl/graph/module/ShaderProgramManager.h>
-#include <hgl/graph/asset/TextureAsset.h>
+#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/geo/GeometryCreater.h>
+#include <hgl/scene/module/TextureManager.h>
+#include <hgl/scene/module/GpuUploadQueue.h>
+#include <hgl/scene/module/TextureLoadCommitter.h>
+#include <hgl/scene/module/GeometryManager.h>
+#include <hgl/scene/module/ShaderProgramManager.h>
+#include <hgl/scene/asset/TextureAsset.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/vk/VKBindlessTextureManager.h>
 #include <hgl/log/Log.h>

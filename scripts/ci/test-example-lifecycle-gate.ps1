@@ -51,7 +51,7 @@ CreateProject(BadApp Bad.cpp)
 
     Set-Content -LiteralPath (Join-Path $exampleDir "Bad.cpp") -Encoding ASCII -Value @'
 #include <hgl/framework/WorkManager.h>
-#include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
+#include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 
 struct Geometry;
@@ -79,8 +79,8 @@ class BadApp : public hgl::WorkObject
         BufferAutoDelete<DeviceBuffer> internal_buffer;
         graph::TileFont *bad_tile_font = new graph::TileFont(nullptr, nullptr);
         FontSourceLease bad_lease(new graph::FontSource(0));
-#include <hgl/graph/geo/detail/GeometryDataLifecycleAccess.h>
-#include <hgl/graph/module/detail/TextureLifecycleAccess.h>
+#include <hgl/scene/geo/detail/GeometryDataLifecycleAccess.h>
+#include <hgl/scene/module/detail/TextureLifecycleAccess.h>
         std::exit(3);
     }
 };

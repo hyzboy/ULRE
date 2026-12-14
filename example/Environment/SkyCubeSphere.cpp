@@ -1,7 +1,7 @@
-#include<hgl/framework/WorkManager.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/geo/InlineGeometry.h>
-#include<hgl/graph/geo/GeometryVertexFormat.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/mtl/MaterialRecipe.h>
 
 #include<hgl/ecs/core/Context.h>

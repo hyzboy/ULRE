@@ -4,7 +4,7 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/buffer/IGPUBuffer.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<cstdio>
 
 

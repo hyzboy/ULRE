@@ -1,14 +1,14 @@
 #include<hgl/ecs/systems/render/light_shadow/ColorPaletteSystem.h>
 #include<hgl/color/Color.h>
 #include<hgl/ecs/core/Context.h>
-#include<hgl/graph/render/RenderContext.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/ShaderBufferSources.h>
-#include<hgl/graph/module/BufferManager.h>
+#include<hgl/scene/render/RenderContext.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/mtl/ShaderBufferSources.h>
+#include<hgl/scene/module/BufferManager.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/vk/VKDevice.h>
-#include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
 
 

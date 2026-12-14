@@ -334,7 +334,7 @@ bool ok = level && LevelLoader::Instantiate(*level, world, creater, instance);
 TOML 是通用键值。二者之间必须有一张显式表，否则只能存原始字节（不可读、跨版本即碎）。
 
 ```cpp
-// inc/hgl/graph/asset/LevelMaterialRowCodec.h
+// inc/hgl/scene/asset/LevelMaterialRowCodec.h
 struct LevelMaterialRowCodec
 {
     const char *type_name;                                  // = GetGlobalSSBOTypeName(...)
@@ -365,7 +365,7 @@ struct LevelMaterialRowCodec
 | 装载 | `ModelAsset` + `ModelStreamingSystem`（异步流送） | `LevelAssetRegistry`（同步解析规格） |
 
 （命名沿革：`.model` 包原名 `.scene`/SCN2，与关卡语义冲突，阶段一已整体正名为
-`.model` / MDL2，见 `inc/hgl/graph/mesh/ModelPackFormat.h`。）
+`.model` / MDL2，见 `inc/hgl/scene/mesh/ModelPackFormat.h`。）
 
 已落地：`[[nodes]]` 里的 `model` 字段把一个二进制模型包作为子树挂进关卡：
 
@@ -427,4 +427,4 @@ bool Init() override
    也就失去 §5.1 的“先预取再实例化”两段式。
 9. **Scene 与 Level 一个词不能两头用**：3D 世界的关卡编排叫 Level；glTF/模型包内部
    的 scene 语义在导出正名后统一落为 `.model` 包（`nodes[].model`）。“SceneGraph”
-   仅保留为引擎子系统名（`src/SceneGraph/`），不指任何资产格式。
+   仅保留为引擎子系统名（`src/Scene/`），不指任何资产格式。

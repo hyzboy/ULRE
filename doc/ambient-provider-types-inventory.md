@@ -6,13 +6,13 @@
 > 前置背景：Ambient 的**算法选择权已从材质上移到引擎/环境层**
 > （`3569db6a3`、`e406b003b`、`f76abee7f`、`c5c5291a0`），材质 TOML 写
 > `ambient_module_name` 会被显式拒绝并引导改用 `EnvironmentSystem::SetAmbientProvider()`
-> （`src/ShaderMaterialData/ResolvedMaterialFile.cpp:837-840`）。
+> （`src/MtlData/ResolvedMaterialFile.cpp:837-840`）。
 
 ---
 
 ## 一、先厘清：Ambient 在模板里是 4 条独立槽，不是 1 条
 
-`ForwardLitSlots[]`（`src/ShaderMaterialData/PassProfile.cpp:16-32`）中与环境光相关的槽位：
+`ForwardLitSlots[]`（`src/MtlData/PassProfile.cpp:16-32`）中与环境光相关的槽位：
 
 | 槽位（`ShaderModuleSlotRole`） | 角色名（`GetShaderModuleSlotRoleName`） | 现役模块 | 种类数 |
 |---|---|---|---|
@@ -49,9 +49,9 @@ ShaderLibrary/module/provider/ambient_light/ambient_light_sky.glsl
 | **include 闭包** | `lighting_interface`、`scene_ubo`、`sky_atmosphere`（整份大气模型） | `lighting_interface`、`scene_ubo`、`bindless_textures` |
 | **sampler 依赖** | 无 | `Trilinear`（两个 cube）+ `Linear`（BRDF LUT） |
 | **未就绪行为** | 总有颜色（天空是程序化的） | `env_tex.x==0 && env_tex.y==0` → **返回 `vec3(0)`** |
-| **是否模板默认** | ✅ 是（`src/ShaderMaterialData/ScenePassProfileResolver.cpp:21-24`） | ❌ 需显式设置 |
+| **是否模板默认** | ✅ 是（`src/MtlData/ScenePassProfileResolver.cpp:21-24`） | ❌ 需显式设置 |
 | **示例** | `example/Environment/AtmosphereSkyAmbient.cpp`（不调 API，走默认） | `example/Environment/IBLEnvironment.cpp:296`（`SetAmbientProvider("ambient_light_ibl")`） |
-| **GPU 参数块** | 无专属块，复用 `scene_ubo` | 专属块 `AmbientEnvInfo`（`inc/hgl/graph/ubo/AmbientEnvInfo.h`，176 字节、单份 buffer、`WorldAddresses::addr_ambient_env`） |
+| **GPU 参数块** | 无专属块，复用 `scene_ubo` | 专属块 `AmbientEnvInfo`（`inc/hgl/scene/ubo/AmbientEnvInfo.h`，176 字节、单份 buffer、`WorldAddresses::addr_ambient_env`） |
 
 ### `ambient_light_ibl_oct`：同一套 IBL 的八面体寻址变体
 
@@ -134,7 +134,7 @@ requires ...|direct_light|ambient_diffuse   ← lighting_model_pbr（全库唯�
 `sky_atmosphere` 占的是 `sky_provider` 槽，却声明了 `ambient_diffuse`。
 若能力闭合只判「谁提供了该能力」而不区分槽位，理论上会让缺 ambient provider
 的模板误判为已满足。**此点尚未验证**，需对照
-`ValidatePassProfileRequest`（`src/ShaderMaterialData/PassProfile.cpp:363-420`）
+`ValidatePassProfileRequest`（`src/MtlData/PassProfile.cpp:363-420`）
 的实际闭合口径确认。
 
 ---
@@ -218,7 +218,7 @@ PassProfile 的 AmbientLightProvider 槽 → 变体键 / program 身份
 ## 八、缺口清单
 
 1. **`SetAmbientProvider()` 不校验模块名** ——
-   `src/SceneGraph/module/EnvironmentManager.cpp:219-237` 只做 profile 句柄检查与
+   `src/Scene/module/EnvironmentManager.cpp:219-237` 只做 profile 句柄检查与
    等值短路，然后把字符串存进 `p->ambient_module_name`。非法模块名要拖到模板解析
    （`ValidatePassProfileRequest`）才报错，错误发现点偏远。
 2. **AO 只有 `ambient_occlusion_identity`**，无任何真实 AO 算法，槽位是契约占位。

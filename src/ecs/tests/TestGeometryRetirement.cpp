@@ -37,15 +37,15 @@
  * 池指针为空时同样不产生任何池调用（第 9 条）。因此本测试可在无图形设备的
  * `src/ecs/tests` 环境直接跑；需要注册表在场的规则由源码契约钉住。
  */
-#include <hgl/graph/geo/GeometryFactory.h>
-#include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
+#include <hgl/scene/geo/GeometryFactory.h>
+#include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
 
-#include <hgl/graph/asset/GeometryAsset.h>
-#include <hgl/graph/asset/GeometryAssetRegistry.h>
-#include <hgl/graph/asset/GeometryRetirement.h>
-#include <hgl/graph/asset/PrimitiveAssetRegistry.h>
+#include <hgl/scene/asset/GeometryAsset.h>
+#include <hgl/scene/asset/GeometryAssetRegistry.h>
+#include <hgl/scene/asset/GeometryRetirement.h>
+#include <hgl/scene/asset/PrimitiveAssetRegistry.h>
 #include "LifecycleTestAccess.h"
-#include <hgl/graph/geo/VKGeometry.h>
+#include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -900,9 +900,9 @@ namespace
 
         AnsiString asset_src, registry_src, ctx_src;
 
-        if(!ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAsset.cpp"),asset_src)
-           || !ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAssetRegistry.cpp"),registry_src)
-           || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"),ctx_src))
+        if(!ReadSource(OS_TEXT("src/Scene/asset/GeometryAsset.cpp"),asset_src)
+           || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"),registry_src)
+           || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"),ctx_src))
         {
             Check(false,"三个源文件必须可读（从仓库根运行本测试）");
             return;
@@ -1082,8 +1082,8 @@ namespace
         AnsiString registry_src;
         AnsiString retirement_hdr_src;
 
-        if(!ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAssetRegistry.cpp"), registry_src)
-           || !ReadSource(OS_TEXT("inc/hgl/graph/asset/GeometryRetirement.h"), retirement_hdr_src))
+        if(!ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"), registry_src)
+           || !ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryRetirement.h"), retirement_hdr_src))
         {
             Check(false, "注册器/退休头文件必须可读（从仓库根运行本测试）");
             return;
@@ -1128,11 +1128,11 @@ namespace
 
         if(!ReadSource(OS_TEXT("src/ecs/support/assembly/StaticMeshModelInstance.cpp"),instance_src)
            || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateBuilder.cpp"),builder_src)
-           || !ReadSource(OS_TEXT("src/SceneGraph/asset/ModelTemplateManager.cpp"),manager_src)
+           || !ReadSource(OS_TEXT("src/Scene/asset/ModelTemplateManager.cpp"),manager_src)
            || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateMaterialTable.cpp"),material_src)
-           || !ReadSource(OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"),reg_hdr)
-           || !ReadSource(OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),reg_src)
-           || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"),ctx_src))
+           || !ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"),reg_hdr)
+           || !ReadSource(OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"),reg_src)
+           || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"),ctx_src))
         {
             Check(false,"R5-c3 相关源文件必须可读（从仓库根运行本测试）");
             return;
@@ -1216,9 +1216,9 @@ namespace
     {
         AnsiString retire_src, registry_src, ctx_src;
 
-        if(!ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryRetirement.cpp"),retire_src)
-           || !ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAssetRegistry.cpp"),registry_src)
-           || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"),ctx_src))
+        if(!ReadSource(OS_TEXT("src/Scene/asset/GeometryRetirement.cpp"),retire_src)
+           || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"),registry_src)
+           || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"),ctx_src))
         {
             Check(false,"三个源文件必须可读（从仓库根运行本测试）");
             return;
@@ -1472,13 +1472,13 @@ namespace
         AnsiString geo_src, geo_hdr, tpl_mgr, tpl_builder, line_src, sline_src,
                    prim_src, geom_data_src, geom_data_hdr, collect_internal;
 
-        if(!ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometry.cpp"),geo_src)
-           || !ReadSource(OS_TEXT("inc/hgl/graph/geo/VKGeometry.h"),geo_hdr)
-           || !ReadSource(OS_TEXT("src/SceneGraph/asset/ModelTemplateManager.cpp"),tpl_mgr)
+        if(!ReadSource(OS_TEXT("src/Scene/geo/VKGeometry.cpp"),geo_src)
+           || !ReadSource(OS_TEXT("inc/hgl/scene/geo/VKGeometry.h"),geo_hdr)
+           || !ReadSource(OS_TEXT("src/Scene/asset/ModelTemplateManager.cpp"),tpl_mgr)
            || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateBuilder.cpp"),tpl_builder)
            || !ReadSource(OS_TEXT("src/ecs/support/line/LineRenderPipeline.cpp"),line_src)
            || !ReadSource(OS_TEXT("src/ecs/support/line/SimpleLineRenderPipeline.cpp"),sline_src)
-           || !ReadSource(OS_TEXT("src/SceneGraph/mesh/Primitive.cpp"),prim_src)
+           || !ReadSource(OS_TEXT("src/Scene/mesh/Primitive.cpp"),prim_src)
            || !ReadSource(OS_TEXT("src/ecs/components/GeometryData.cpp"),geom_data_src)
            || !ReadSource(OS_TEXT("inc/hgl/ecs/components/GeometryData.h"),geom_data_hdr)
            || !ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollectInternal.cpp"),collect_internal))
@@ -1599,9 +1599,9 @@ namespace
         // ── 源码侧：关闭顺序 = Primitive 绑定表先于几何注册表 ──
         AnsiString ctx_src, prim_src, geo_reg_src;
 
-        if(!ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"),ctx_src)
-           || !ReadSource(OS_TEXT("src/SceneGraph/asset/PrimitiveAssetRegistry.cpp"),prim_src)
-           || !ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAssetRegistry.cpp"),geo_reg_src))
+        if(!ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"),ctx_src)
+           || !ReadSource(OS_TEXT("src/Scene/asset/PrimitiveAssetRegistry.cpp"),prim_src)
+           || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"),geo_reg_src))
         {
             Check(false,"关闭顺序相关源文件必须可读（从仓库根运行本测试）");
             return;
@@ -1639,11 +1639,11 @@ namespace
     {
         AnsiString geo_src, geo_hdr, reg_hdr, data_src, ctx_src;
 
-        if(!ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometry.cpp"),geo_src)
-           || !ReadSource(OS_TEXT("inc/hgl/graph/geo/VKGeometry.h"),geo_hdr)
-           || !ReadSource(OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"),reg_hdr)
-           || !ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometryData.cpp"),data_src)
-           || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"),ctx_src))
+        if(!ReadSource(OS_TEXT("src/Scene/geo/VKGeometry.cpp"),geo_src)
+           || !ReadSource(OS_TEXT("inc/hgl/scene/geo/VKGeometry.h"),geo_hdr)
+           || !ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"),reg_hdr)
+           || !ReadSource(OS_TEXT("src/Scene/geo/VKGeometryData.cpp"),data_src)
+           || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"),ctx_src))
         {
             Check(false,"五个源文件必须可读（从仓库根运行本测试）");
             return;
@@ -1743,9 +1743,9 @@ namespace
     {
         AnsiString gate_hdr, reg_hdr, registry_src;
 
-        if(!ReadSource(OS_TEXT("inc/hgl/graph/core/AssetAdmissionGate.h"),gate_hdr)
-           || !ReadSource(OS_TEXT("inc/hgl/graph/asset/GeometryAssetRegistry.h"),reg_hdr)
-           || !ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAssetRegistry.cpp"),registry_src))
+        if(!ReadSource(OS_TEXT("inc/hgl/scene/core/AssetAdmissionGate.h"),gate_hdr)
+           || !ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryAssetRegistry.h"),reg_hdr)
+           || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"),registry_src))
         {
             Check(false,"闸门头文件/注册表头文件/注册表实现必须可读（从仓库根运行本测试）");
             return;
@@ -1832,8 +1832,8 @@ namespace
     {
         AnsiString gc_src, gc_hdr, ecs_src, ecs_hdr;
 
-        if(!ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"),gc_src)
-           || !ReadSource(OS_TEXT("inc/hgl/graph/core/GraphicsContext.h"),gc_hdr)
+        if(!ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"),gc_src)
+           || !ReadSource(OS_TEXT("inc/hgl/scene/core/GraphicsContext.h"),gc_hdr)
            || !ReadSource(OS_TEXT("src/ecs/core/Context.cpp"),ecs_src)
            || !ReadSource(OS_TEXT("inc/hgl/ecs/core/Context.h"),ecs_hdr))
         {

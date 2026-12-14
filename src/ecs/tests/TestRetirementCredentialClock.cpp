@@ -498,8 +498,8 @@ namespace
     bool TestTextureRetireClock()
     {
         LoadedSource clock{ "inc/hgl/vk/TextureRetireClock.h" };
-        LoadedSource tm{ "src/SceneGraph/module/TextureManager.cpp" };
-        LoadedSource tmh{ "inc/hgl/graph/module/TextureManager.h" };
+        LoadedSource tm{ "src/Scene/module/TextureManager.cpp" };
+        LoadedSource tmh{ "inc/hgl/scene/module/TextureManager.h" };
         LoadedSource btm{ "src/Vulkan/VKBindlessTextureManager.cpp" };
         LoadedSource alloc{ "inc/hgl/vk/VKBindlessSlotAllocator.h" };
         LoadedSource runner{ "src/ecs/support/render/WorldRenderRunner.cpp" };

@@ -6,21 +6,21 @@
 // Uses baseColor + normal textures (Albedo+Normal only)
 // Metallic/roughness gradients control material properties.
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/graph/geo/VertexDataManager.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/asset/GeometryPreset.h>
-#include<hgl/graph/geo/InlineGeometry.h>
-#include<hgl/graph/geo/GeometryCreater.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/asset/GeometryPreset.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/graph/asset/MaterialDataBlockAsset.h>
+#include<hgl/scene/asset/MaterialDataBlockAsset.h>
 
 #include<hgl/filesystem/Filename.h>
 #include<hgl/filesystem/FileSystem.h>
-#include<hgl/graph/module/GeometryManager.h>
-#include<hgl/graph/module/BufferManager.h>
-#include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/color/ColorPacking.h>
 
 #include<hgl/ecs/core/Context.h>

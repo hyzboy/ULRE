@@ -36,7 +36,7 @@
 | 同址重建（ABA）被判失效 | 不成立 | 同上，判定未使用 `bound_version`；`src/Vulkan/buffer/BufferView.cpp:26` 把 `bound_owner_id` 取为 `GetUniqueID()`，活载荷下恒非零 |
 | 未登记数据源没有可依赖的版本身份 | 不成立 | 未走登记路径时 `bound_version` 保持 0，无任何一致性检查 |
 | 视图交出指针前复核存活 | 不成立 | `BufferView.h:141-147` 仍返回裸指针，无存活断言 |
-| 句柄绑定已打通生产路径 | 不成立 | `BindHandle`（定义在 `BufferOwner.h:142`）全仓唯一调用点是 `src/ecs/tests/TestBufferHandleLifecycle.cpp:133`；`src/SceneGraph/module/BufferManager.cpp:72-113` 的注册事务（`ReserveSlotCapacityForRegistration` / `ReserveRegistration` / `CommitRegistration`）从不回填句柄 |
+| 句柄绑定已打通生产路径 | 不成立 | `BindHandle`（定义在 `BufferOwner.h:142`）全仓唯一调用点是 `src/ecs/tests/TestBufferHandleLifecycle.cpp:133`；`src/Scene/module/BufferManager.cpp:72-113` 的注册事务（`ReserveSlotCapacityForRegistration` / `ReserveRegistration` / `CommitRegistration`）从不回填句柄 |
 | `BufferLiveness` 提供生命周期租约 | 不成立 | `BufferOwner.h:22-24` 是空标记结构，`:112` 直接 `new`，`src/Vulkan/buffer/BufferOwner.cpp` 在析构函数体内 `delete`；它只是弱引用的目标，不是租约，也无法阻止释放 |
 | 令牌铸造覆盖全部构造路径 | 部分成立 | 头文件内构造路径已收口，但因生产侧不绑定，铸造出的句柄没有被任何消费者持有 |
 
@@ -197,7 +197,7 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
 `TextureStreamingSystem.cpp` 与 `GeometryStreamingSystem.cpp` 各 13 处。
 现按三条独立提交拆开：
 
-1. `rh4-buffer-family-device`：`BUFFER_MANAGER_CREATE_FUNC` 宏（`inc/hgl/graph/module/BufferManager.h:155-156`）
+1. `rh4-buffer-family-device`：`BUFFER_MANAGER_CREATE_FUNC` 宏（`inc/hgl/scene/module/BufferManager.h:155-156`）
    与 `src/Vulkan/buffer/DeviceBufferFactory.cpp` 的工厂返回 `BufferHandle`，含注册与失败回滚；
 2. `rh4-buffer-family-device-access`：设备层访问面（`VKDevice` 的 `GetDeviceBuffer` 族、
    `IGPUBuffer*` / 裸地址出口按 §2.3 的判据收敛）；
@@ -239,7 +239,7 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
 与缓冲表无关，不得借用为缓冲身份判据。
 
 **STL 约束**：这些缓冲头文件现存 `std::source_location` 默认参数（13 个文件：
-`inc/hgl/graph/module/BufferManager.h` 15 处、`inc/hgl/vk/VKDevice.h` 71 处、
+`inc/hgl/scene/module/BufferManager.h` 15 处、`inc/hgl/vk/VKDevice.h` 71 处、
 `inc/hgl/vk/VertexBufferAllocator.h` 5 处等），属既有事实，不在 R4 范围内整改；
 但按项目规范（除 `src/Tools/TexConv` 外禁用 STL），**R4 新增或改写的代码不得再引入
 `std::source_location` 或任何 STL 类型 / 头文件**。若要把调用点改为引擎自有的调用位置类型，
@@ -446,7 +446,7 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
 
 真实断裂只有一处：用户提交 `c81025a71`「P2-4：材质配方引用句柄化」在 `PrimitiveVariant`
 第 2 位插入 `hgl::MaterialRecipeHandle recipe_handle`
-（`inc/hgl/graph/asset/PrimitiveAsset.h:22-49`），而
+（`inc/hgl/scene/asset/PrimitiveAsset.h:22-49`），而
 `src/Tools/ShaderTooling/GatePipeline.cpp:323-340` 的三处聚合初始化没有跟进，导致参数计数不匹配。
 它潜伏至今只因该工具从未因头文件变化被重编。修法取语义正确的一侧：新增字段填 `{}`，
 即无效句柄表示内联/调用方自备配方（该字段自身的注释约定）。
@@ -492,7 +492,7 @@ rh4-correct-baseline（本文 + 任务图 + 门禁）
 1. **登记事务收敛**：新增 `inc/hgl/vk/VertexBufferAllocator.h:49`
    的 `CommitBufferRegistration(BufferSlotMap&, BufferOwner*)`，把
    「容量预留 → `ReserveRegistration` → `CommitRegistration`（失败即 `CancelRegistration`）
-   → `BindHandle`」收成一个函数。`src/SceneGraph/module/BufferManager.cpp:95` 的
+   → `BindHandle`」收成一个函数。`src/Scene/module/BufferManager.cpp:95` 的
    `CreateIBO` 改为调用它，`src/ecs/tests/TestBufferHandleLifecycle.cpp:125` 的
    测试登记助手 `Register()` 改成薄封装同一函数。这是「与生产同源」得以成立的前提：
    工厂与测试不可能再各写一份、各自脱节。
@@ -883,8 +883,8 @@ VAB = `VertexAttribBuffer`（`inc/hgl/vk/buffer/VertexAttribBuffer.h:75`），
 
 | 文件 | 变更 |
 |------|------|
-| inc/hgl/graph/module/BufferManager.h | +#include BufferAccess.h；+4 个门控访问声明 |
-| src/SceneGraph/module/BufferManager.cpp | +4 个门控访问实现（均经 BorrowDeviceBuffer） |
+| inc/hgl/scene/module/BufferManager.h | +#include BufferAccess.h；+4 个门控访问声明 |
+| src/Scene/module/BufferManager.cpp | +4 个门控访问实现（均经 BorrowDeviceBuffer） |
 | src/ecs/tests/TestBufferHandleLifecycle.cpp | +BO-21 TestDeviceAccessContract（24 断言） |
 
 ### 安全性论证
@@ -1040,7 +1040,7 @@ BO-25 `TestConsumerMigrationContract`：9 断言（源码扫描），总计 520 
 | VertexDataManager (allocator) | ibo_handle + ibo_borrow | 析构 Reset borrow → ReleaseAllocatorIBO | allocator 生命周期 |
 | VertexDataManager (device) | 自持 VAB[] + IBO* | 析构 SAFE_CLEAR | Geometry 生命周期绑定 |
 | GeometryLoader staging | DeviceBuffer* 任务级 | FinalizeStagedGeometryJob Unmap+delete | fence 同步后 finalize |
-| src/SceneGraph/asset/ | 零 DeviceBuffer* | 无裸指针持有 | N/A |
+| src/Scene/asset/ | 零 DeviceBuffer* | 无裸指针持有 | N/A |
 
 ### 16.2 残留 TODO 归属
 
@@ -1277,7 +1277,7 @@ ResourceRetirementRing、VKRenderPass、TextureAssetTable、GlobalSSBOBufferRegi
 ### 22.1 范围界定：两条所有权线，只动一条
 
 `GeometryAssetRegistry`（`assets` + `retiring`）是 R4 的资产所有权线，本次为它补上
-代际身份表。`GeometryManager`（`inc/hgl/graph/module/GeometryManager.h`）是**另一条
+代际身份表。`GeometryManager`（`inc/hgl/scene/module/GeometryManager.h`）是**另一条
 遗留线**：`AutoIdObjectManager<GeometryID,Geometry>`，仍挂在 `GraphicsContext`、
 `ModelAsset`、`LoadStaticMesh` 上，文档明确禁止与 `GeometryAsset` 混用。
 它归 `rh4-model-owner` 与退休节点处置，**本节点不动**——否则会把「补身份」变成
@@ -1593,14 +1593,14 @@ migration-plan 原要求「内联工厂显式声明为注册的工厂」。**本
 
 关机时纹理壳体被销毁在在途回调之前，回调落在已释放内存上：
 
-1. `src/SceneGraph/module/TextureManager.cpp` `Release()` 原次序：
+1. `src/Scene/module/TextureManager.cpp` `Release()` 原次序：
    `AdmissionsAllowed`/`RetireAllowed` 门禁 → delete `pending_texture_deletes_` →
    `texture_asset_table.ReleaseAll()` → `SAFE_CLEAR(upload_queue)`。
    即**壳体先没了，上传队列后清**。
-2. `src/SceneGraph/module/GpuUploadQueue.cpp:238` 析构函数在销毁前给在途任务补发完成回调，
+2. `src/Scene/module/GpuUploadQueue.cpp:238` 析构函数在销毁前给在途任务补发完成回调，
    `:258-259` 与 `:271-272` 两处派发点执行 `task->on_complete(task, task->user_data)`。
 3. `user_data` 是裸 `TextureAsset*`：`TextureManager::CreateTexture2DAsync()`
-   （`src/SceneGraph/module/TextureManager.cpp:467-544`）登记任务时直接塞壳体指针，
+   （`src/Scene/module/TextureManager.cpp:467-544`）登记任务时直接塞壳体指针，
    **没有携带句柄**。
 4. 回调 `TextureStreamingSystem::OnTextureUploadFinished()`
    （`src/ecs/systems/render/streaming/TextureStreamingSystem.cpp:43-45`）把它
@@ -1622,7 +1622,7 @@ migration-plan 原要求「内联工厂显式声明为注册的工厂」。**本
   其余照常回收；用 `assets` 就地稳定压缩 + `assets.Delete(kept, count-kept)` 裁尾（保序，
   `ValueArray` 无 `PopBack`）。有保留时 `GLogWarning` 计数并按 `RegisterAsset`（:95）同款写法
   `GetResourceTelemetryLedger().Publish(slot_map, sizeof(TextureAsset))` 记账。
-- **契约注释**（`inc/hgl/graph/module/TextureAssetTable.h:29-39`、`inc/hgl/graph/asset/TextureAsset.h`
+- **契约注释**（`inc/hgl/scene/module/TextureAssetTable.h:29-39`、`inc/hgl/scene/asset/TextureAsset.h`
   生命周期段）：表**独占**销毁路径；消费方四条禁令（不得跨 `ReleaseAll()` 持裸指针、
   不得自行 `delete` 壳体、不得绕过 `IsAsyncRequested()` 判在途、不得在 `ReleaseAll()` 之后再解析旧句柄）；
   并说明「在途壳体跳过 `Release()`」的理由——`Release()` 会抹掉 `async_requested`，让回调误判已就绪。
@@ -1751,7 +1751,7 @@ T1 的取证教训（§24.4）是「先提交测试、再改生产」才能得�
 | bridge 配置 | `build-bridge`（`ULRE_ENABLE_DEBUG_BRIDGE=ON`）构建 `ULRE.SceneGraph` `TestTextureHandleLifecycle` `ULRE.ECS.Core` `ULRE.ECS.Render` | 构建 EXIT=0；ctest EXIT=0，2/2 |
 | 全量 Debug 构建 | `cmake --build build --config Debug`（全部 1042 个 vcxproj） | 仅剩既有环境阻塞两项：`WasmCScriptHost_codegen` MSB8066、`src-evaluate` 缺 `sndfile.lib`（同 §5 表），引擎与示例侧 0 error |
 | 全量 Debug ctest | `ctest -C Debug --timeout 180 -j 4`（321 项） | `98% tests passed, 7 tests failed`，7 项全部与 T2 无关（见下） |
-| 策略守卫 | `ulre-policy-guard` 对 6 个改动文件做 std::string / cstring 检查 + `git diff -U0` 新增 407 行扫描 | 0 命中（新增行里唯二的 `#include` 命中是合法的 `<hgl/graph/module/TextureManager.h>` 与 `<hgl/type/ValueArray.h>`） |
+| 策略守卫 | `ulre-policy-guard` 对 6 个改动文件做 std::string / cstring 检查 + `git diff -U0` 新增 407 行扫描 | 0 命中（新增行里唯二的 `#include` 命中是合法的 `<hgl/scene/module/TextureManager.h>` 与 `<hgl/type/ValueArray.h>`） |
 
 全量 321 项的 7 项失败逐条归因，均非本项引入：
 
@@ -2131,7 +2131,7 @@ inventory 记载的「以裸地址作缓存键（同址重建误命中）」在�
 
 ### 32.2 改动（单点，语义收敛）
 
-`inc/hgl/graph/module/ShaderProgramManager.h`：
+`inc/hgl/scene/module/ShaderProgramManager.h`：
 
 - `Release(ShaderProgram*)` 改为：`if(!mtl) return;` → `shader_program_cache.Remove(mtl->GetProgramKey())`
   → `rm_material.Release(mtl, true)`。**先摘缓存后释放**，且引用计数归零即销毁并注销。
@@ -2206,7 +2206,7 @@ rh7-pass-retire）。
 
 ### 33.2 改动（准入三段式）
 
-`src/SceneGraph/module/RenderPassManager.cpp`：
+`src/Scene/module/RenderPassManager.cpp`：
 
 - 创建失败：**不入缓存**，`GLogError` 说明是创建失败，`return nullptr`（可原地重试）。
 - 登记冲突：重新读取既有实例 → `delete rp`（释放本次新建，含其 `VkRenderPass`）→
@@ -2250,7 +2250,7 @@ rh7-pass-retire）。
 
 ### 34.1 缺陷：归还只减计数不删除，已交还的采样器被复活
 
-`SamplerManager`（`inc/hgl/graph/module/SamplerManager.h`）以
+`SamplerManager`（`inc/hgl/scene/module/SamplerManager.h`）以
 `AutoIdObjectManager<SamplerID,Sampler>` 持有采样器，ID 单调不复用。原实现：
 
 ```
@@ -2398,7 +2398,7 @@ HGL 规约：仅用 `AnsiString` / `UnorderedMap` / `ValueArray` / `hgl::strcpy`
 
 ### 36.1 现状结论：行池与租约已正确，缺口是真实设备证据
 
-源码复核（`src/Vulkan/buffer/ActiveRowPool.cpp`、`inc/hgl/graph/module/GlobalSSBOBufferRegistry.h`）：
+源码复核（`src/Vulkan/buffer/ActiveRowPool.cpp`、`inc/hgl/scene/module/GlobalSSBOBufferRegistry.h`）：
 
 - `AcquireRun(count)` 保证返回区间 `[first, first+count)` **连续**；优先复用已回收的
   连续 Idle 段，否则推进水位；**全有或全无**（容量不足或编号偏移整段回滚）。
@@ -2467,7 +2467,7 @@ HGL 规约：仅用 `AnsiString` / `UnorderedMap` / `ValueArray` / `hgl::strcpy`
 
 ### 37.2 改动
 
-`inc/hgl/graph/module/ShaderProgramManager.h`：
+`inc/hgl/scene/module/ShaderProgramManager.h`：
 
 - 新增 `AcquireCachedShaderProgram(key)`：命中时经
   `rm_material.GetKeyByValue(program, nullptr, nullptr, true)` 取一次引用；
@@ -2477,7 +2477,7 @@ HGL 规约：仅用 `AnsiString` / `UnorderedMap` / `ValueArray` / `hgl::strcpy`
   → `rm_material.Release(id, true)` → 仅当返回 0 才 `shader_program_cache.Remove(key)`。
 - `Destroy` 继续委托 `Release`；删除已无调用者的 `TryGetCachedShaderProgram`。
 
-`src/SceneGraph/module/ShaderProgramManager.cpp`：
+`src/Scene/module/ShaderProgramManager.cpp`：
 
 - 三处查表（program 键、变体键解析、变体回填）统一改走
   `AcquireCachedShaderProgram`；`TryGetCachedByVariantKey` 由 `const` 改为非 const。
@@ -2643,7 +2643,7 @@ HGL 规约：仅用 `AnsiString` / `UnorderedMap` / `ValueArray` / `hgl::strcpy`
 
 ### 40.2 改动
 
-`inc/hgl/graph/module/RenderPassManager.h`：
+`inc/hgl/scene/module/RenderPassManager.h`：
 
 - 名称索引改为 `UnorderedMap<AnsiString,RenderPassHandle>`（存身份，不存指针）；
   新增 `RenderPassSlotMap render_pass_slots`（`GenerationalSlotMap<RenderPassTag,RenderPass>`）
@@ -2654,7 +2654,7 @@ HGL 规约：仅用 `AnsiString` / `UnorderedMap` / `ValueArray` / `hgl::strcpy`
   `PeekCloseBlockers` / `GetLiveCount` / `GetBorrowedCount`。
 - `RenderPassBorrow` 用 `ResourceBorrow<RenderPassTag,RenderPass>`。
 
-`src/SceneGraph/module/RenderPassManager.cpp`：
+`src/Scene/module/RenderPassManager.cpp`：
 
 - 构造时 `render_pass_slots.BindDomain(CpuOnly(RenderPass))` —— 每个管理器一张
   独立注册域，设备/上下文重建后旧句柄必然失效。
@@ -2718,7 +2718,7 @@ HGL 规约：仅用 `AnsiString` / `UnorderedMap` / `ValueArray` / `hgl::strcpy`
   旧句柄；置 `samplers_owned_ = true`。
 - `Destroy()` 只在拥有时销毁句柄；新增 `OwnsSamplers()` 查询。
 
-`src/SceneGraph/render/GraphicsContext.cpp`：
+`src/Scene/render/GraphicsContext.cpp`：
 
 - 预设采样器改为经 `sampler_manager->CreateSampler(&sci)` 逐个创建（`VkSamplerCreateInfo`
   仍原样来自 `contract/sampler.toml`，不注入默认值），再把 `VkSampler` 句柄交给
@@ -2802,7 +2802,7 @@ bindless 重注册只换描述符内容，不再销毁在飞句柄。
 
 ### 43.1 缺陷
 
-`src/SceneGraph/font/FontDataSourceManage.cpp` 的进程级缓存是
+`src/Scene/font/FontDataSourceManage.cpp` 的进程级缓存是
 `UnorderedMap<Font,FontDataSource*>`：
 
 - 缓存值是裸指针，数据源被替换/重建后旧持有者无法自证有效，也无法区分
@@ -2815,7 +2815,7 @@ bindless 重注册只换描述符内容，不再销毁在飞句柄。
 
 ### 43.2 改动
 
-`inc/hgl/graph/font/FontSource.h`：
+`inc/hgl/scene/font/FontSource.h`：
 
 - 新增 `FontSourceSlotMap = GenerationalSlotMap<FontSourceTag,FontDataSource>`
   与 `FontSourceBorrow = ResourceBorrow<FontSourceTag,FontDataSource>`；
@@ -2824,7 +2824,7 @@ bindless 重注册只换描述符内容，不再销毁在飞句柄。
   `BorrowFontSource` / `ReleaseFontSource` / `DrainFontSourceDestroy` /
   `CloseFontSourceCache` / `GetFontSourceCount`。
 
-`src/SceneGraph/font/FontDataSourceManage.cpp`：
+`src/Scene/font/FontDataSourceManage.cpp`：
 
 - 缓存改为「`Font` → `FontHandle` 索引 + 代际身份表 + 独立 `CpuOnly(Font)` 注册域」。
 - 新建失败**不入缓存**并记诊断；身份分配失败 `delete` 回滚；登记冲突交回槽位并
@@ -2934,7 +2934,7 @@ DebugView / Line / SimpleLine / Text / RenderCollect / Depth 全部经
 
 ### 45.2 改动
 
-`inc/hgl/graph/module/GlobalSSBOBufferRegistry.h`：
+`inc/hgl/scene/module/GlobalSSBOBufferRegistry.h`：
 
 - `AcquireCustomDataRow()`：以 `AcquireRowRangeLease(InstanceCustomDataPool, 1)` 发放
   一行，返回 RAII `GlobalSSBORowRangeLease`（构造即占用、析构整段归还、失败为空租约）。
@@ -3008,7 +3008,7 @@ DebugView / Line / SimpleLine / Text / RenderCollect / Depth 全部经
 
 ### 47.1 缺陷：同名两种语义
 
-`inc/hgl/graph/module/RenderTargetManager.h` 里
+`inc/hgl/scene/module/RenderTargetManager.h` 里
 
 ```
 using RenderTargetHandle = std::unique_ptr<IRenderTarget, RenderTargetDeleter>;
@@ -3683,7 +3683,7 @@ inventory 同时记了 `MaterialBatchPlanCache::Slot::render_pass` 是 `const vo
 
 ### 60.2 改动
 
-`inc/hgl/graph/asset/ModelAsset.h` + `src/SceneGraph/asset/ModelAsset.cpp`：
+`inc/hgl/scene/asset/ModelAsset.h` + `src/Scene/asset/ModelAsset.cpp`：
 
 - 新增 `RequestModelAssetHandle(uri)`：请求后**当场折成身份**再返回，不给调用方
   存裸指针的机会；默认表未登记 / URI 为空 ⇒ 无效句柄（不伪造身份）。
@@ -3769,7 +3769,7 @@ inventory 同时记了 `MaterialBatchPlanCache::Slot::render_pass` 是 `const vo
 - 新增诊断计数 `GetRefreshAllCount()` / `GetRefreshablePublisherCount()`；
 - `Unpublish` 一并清掉重读凭据（注销后不得被"复活"）。
 
-`src/SceneGraph/render/GraphicsContext.cpp`：
+`src/Scene/render/GraphicsContext.cpp`：
 
 - `DrainDeferredResources()` 在所有推迟收割之后调用 `RefreshAll()`。这是帧边界唯一
   收口点（主帧在 `WorldRenderRunner::FinishManagedFrame`，关闭前在 `Shutdown`），
@@ -4144,7 +4144,7 @@ bindless 槽 S，真实纹理 T 经上传完成回调 `UpdateTextureHandle(S, T)
 | `NotifyTextureDestroyed` | 仅当 `IsOwner(handle, texture)` 才允许退休该槽（`:510-511`）——主缺陷封堵点 |
 | `UnregisterTexture` | `IsOwner` 守卫（`:527`）+ 清主（`:530`）；`Destroy` 时整表 `Clear`（`:382`） |
 
-`src/SceneGraph/module/TextureManager.cpp`：上传完成回调里 `UpdateTextureHandle`
+`src/Scene/module/TextureManager.cpp`：上传完成回调里 `UpdateTextureHandle`
 返回值不再忽略——失败时 `GLogWarning` + `Destory(task->target_texture)` 并置空，
 与 Discarded 宽限路径对齐，句柄失效时目标纹理不静默常驻。
 
@@ -4285,8 +4285,8 @@ compute 管线归 `ShaderProgramManager`（**不是** `ComputePass`）。`rh4-co
 
 ### 69.2 改动
 
-`inc/hgl/graph/module/ShaderProgramManager.h` /
-`src/SceneGraph/module/ShaderProgramManager.cpp`（additive，不改既有签名/行为）：
+`inc/hgl/scene/module/ShaderProgramManager.h` /
+`src/Scene/module/ShaderProgramManager.cpp`（additive，不改既有签名/行为）：
 
 - 新增 `#include<hgl/vk/ResourceRetirementRing.h>`（链式带入
   `DeferredRetirementQueue` / `GpuSubmissionToken` / `SubmissionCompletionOracle`）。
@@ -4421,7 +4421,7 @@ N」折算成 `ready_epoch`。于是纯 buffer 行区间（`GlobalSSBORowRangeLe
   否则扫全区间的触碰序号取**最大值**作阈值，任一行 `UnknownTouchSerial` ⇒ 整段
   退回 `UINT64_MAX`。校验与原子性完全复用 `ReleaseRun`，不重写可用性检查。
 
-`inc/hgl/graph/module/GlobalSSBOBufferRegistry.h`（全 inline，cpp 无需改）：
+`inc/hgl/scene/module/GlobalSSBOBufferRegistry.h`（全 inline，cpp 无需改）：
 
 - `StampRowRangeTouch(type, first, count, serial)` → `pool->StampRangeTouch`，无池返 `0u`。
 - `RetireRowRangeByEvidence(type, first, count)` → `pool->ReleaseRunByEvidence`，无池返 `false`。
@@ -4508,10 +4508,10 @@ N」折算成 `ready_epoch`。于是纯 buffer 行区间（`GlobalSSBORowRangeLe
 
 | 文件 | 改动 |
 |---|---|
-| `inc/hgl/graph/module/TextureAssetTable.h` | 追加 `#include<hgl/vk/ResourceRetirementRing.h>`；ctor 初始化列表追加 `texture_retire_ring_(slot_map, texture_retirement_, false)`；public 追加 `RetireTextureAsset` / `PumpTextureRetirement` / `PendingTextureRetirementCount` / `GetTextureRetirementStats`；private 尾部追加队列与环两个成员 |
-| `src/SceneGraph/module/TextureAssetTable.cpp` | 新增 `RetireTextureAsset` 与 `PumpTextureRetirement` 两个方法 |
-| `inc/hgl/graph/module/TextureManager.h` | 追加四个转发方法声明 |
-| `src/SceneGraph/module/TextureManager.cpp` | 追加四个一行薄转发 |
+| `inc/hgl/scene/module/TextureAssetTable.h` | 追加 `#include<hgl/vk/ResourceRetirementRing.h>`；ctor 初始化列表追加 `texture_retire_ring_(slot_map, texture_retirement_, false)`；public 追加 `RetireTextureAsset` / `PumpTextureRetirement` / `PendingTextureRetirementCount` / `GetTextureRetirementStats`；private 尾部追加队列与环两个成员 |
+| `src/Scene/module/TextureAssetTable.cpp` | 新增 `RetireTextureAsset` 与 `PumpTextureRetirement` 两个方法 |
+| `inc/hgl/scene/module/TextureManager.h` | 追加四个转发方法声明 |
+| `src/Scene/module/TextureManager.cpp` | 追加四个一行薄转发 |
 | `src/ecs/tests/TestTextureHandleLifecycle.cpp` | 追加 T5 源码契约钉（11 条）与 T5 行为钉（6 段）；补 `#include <hgl/vk/DeferredRetirementQueue.h>` 使台架不依赖传递包含 |
 
 三个必须说明的实现决定：
@@ -4606,10 +4606,10 @@ N」折算成 `ready_epoch`。于是纯 buffer 行区间（`GlobalSSBORowRangeLe
 
 | 文件 | 新增 |
 |---|---|
-| `inc/hgl/graph/module/MaterialTextureReferencePool.h` | `NoteRowReferenced` / `GetRowTouchSerial` / `RetireByEvidence` 三个声明与中文契约注释（+25） |
-| `src/SceneGraph/module/MaterialTextureReferencePool.cpp` | 三个方法体（+38） |
-| `inc/hgl/graph/module/SSBOBufferRegistry.h` | `NoteMaterialTextureConfigurationReferenced` / `GetMaterialTextureConfigurationTouchSerial` / `RetireMaterialTextureConfigurationByEvidence` 转发声明（+18） |
-| `src/SceneGraph/module/SSBOBufferRegistry.cpp` | 三个转发实现，池不存在时 `GLogError` + false（+39） |
+| `inc/hgl/scene/module/MaterialTextureReferencePool.h` | `NoteRowReferenced` / `GetRowTouchSerial` / `RetireByEvidence` 三个声明与中文契约注释（+25） |
+| `src/Scene/module/MaterialTextureReferencePool.cpp` | 三个方法体（+38） |
+| `inc/hgl/scene/module/SSBOBufferRegistry.h` | `NoteMaterialTextureConfigurationReferenced` / `GetMaterialTextureConfigurationTouchSerial` / `RetireMaterialTextureConfigurationByEvidence` 转发声明（+18） |
+| `src/Scene/module/SSBOBufferRegistry.cpp` | 三个转发实现，池不存在时 `GLogError` + false（+39） |
 
 语义要点：
 
@@ -6463,10 +6463,10 @@ PT-6 的关键判定：
 
 | 位置 | 改动 |
 | --- | --- |
-| `src/SceneGraph/module/TextureManager.cpp:230` | `Destory` 只算**一次** `ready_epoch`，`:235` 交给 bindless、`:240` 写入待删记录 —— 同一所有权切片共用同一凭据 |
-| `src/SceneGraph/module/TextureManager.cpp:574` / `:579` | `GetRetireSubmitSerial` / `GetProvenCompletedEpoch` 分别走 `GetSubmitCount` / `GetProvenCompletedSerial`，未绑定队列返回 `0ull` |
-| `src/SceneGraph/module/TextureManager.cpp:588-597` | `UpdateUploadQueue` 顶部取一次 `proven_epoch`，`:591` 回收槽位、`:597` 判纹理本体到期，两边同一个水位 |
-| `inc/hgl/graph/module/TextureManager.h:56` / `:62` / `:227` | `PendingTextureDelete.ready_epoch` 默认 `UINT64_MAX`；`retire_clock_queue` 成员；`SetRetireClockQueue` / `GetRetireClockQueue` 与 `GeometryAssetRegistry` 同一约定 |
+| `src/Scene/module/TextureManager.cpp:230` | `Destory` 只算**一次** `ready_epoch`，`:235` 交给 bindless、`:240` 写入待删记录 —— 同一所有权切片共用同一凭据 |
+| `src/Scene/module/TextureManager.cpp:574` / `:579` | `GetRetireSubmitSerial` / `GetProvenCompletedEpoch` 分别走 `GetSubmitCount` / `GetProvenCompletedSerial`，未绑定队列返回 `0ull` |
+| `src/Scene/module/TextureManager.cpp:588-597` | `UpdateUploadQueue` 顶部取一次 `proven_epoch`，`:591` 回收槽位、`:597` 判纹理本体到期，两边同一个水位 |
+| `inc/hgl/scene/module/TextureManager.h:56` / `:62` / `:227` | `PendingTextureDelete.ready_epoch` 默认 `UINT64_MAX`；`retire_clock_queue` 成员；`SetRetireClockQueue` / `GetRetireClockQueue` 与 `GeometryAssetRegistry` 同一约定 |
 | `inc/hgl/vk/VKBindlessSlotAllocator.h:105` / `:118` / `:136` / `:145` | `Retire(handle, ready_epoch=UINT64_MAX)` **原样记录**调用方凭据、不再自加宽限；`Reclaim(proven_completed_epoch)` 两遍扫描都只认 `TextureRetireEpochProven` |
 | `src/Vulkan/VKBindlessTextureManager.cpp:515` / `:531` / `:534` | 两函数改收凭据并透传；`IsOwner` 主人校验保留（非主人只摘映射，不退休槽位） |
 | `src/ecs/support/render/WorldRenderRunner.cpp:2150` | `PumpRetirementAfterSubmit` 追加纹理时钟绑定，与 `:2155` 的 geometry 取**同一个** `DeviceQueue`；target/queue 取值上移到注册表早退之前 —— 纹理回收不依赖 geometry / row 注册表是否存在 |
@@ -6551,7 +6551,7 @@ PT-6 的关键判定：
 **语义边界必须写死**：上一帧的 token 覆盖不了「本帧已录制、尚未提交」的命令。
 因此凭据派发**只能发生在提交完成之后的帧边界**，不能放在录制期或提交前。
 
-### 95.3 A：`CredentialRetireBook`（`inc/hgl/graph/core/CredentialRetireBook.h`，新建）
+### 95.3 A：`CredentialRetireBook`（`inc/hgl/scene/core/CredentialRetireBook.h`，新建）
 
 五列 typed `ValueArray`（IBO / VAB / DeviceBuffer / ComputePipeline / TextureAsset），
 **只存句柄、不存 token**。理由：park 发生在「还没有凭据」的时刻，此时写下的任何 token
@@ -6715,12 +6715,12 @@ legacy 水位通道天然死掉，S1 的三条负向源码钉原样保绿。
 
 | 文件 | 改动 |
 |---|---|
-| `inc/hgl/graph/asset/GeometryRetirement.h` | `:5` include token；record `:208 credential` / `:217 credential_proven`；`:293-298` 纯函数 `GeometryRetireCredentialGate` |
-| `src/SceneGraph/asset/GeometryRetirement.cpp` | `:73-74` ProbeGate 凭据分支 |
-| `inc/hgl/graph/core/CredentialRetireBook.h` | 第 6 列 `geometry_requests` + Park/访问器/保序摘除，仍不出现 `GpuSubmissionToken` |
-| `inc/hgl/graph/asset/GeometryAssetRegistry.h` | `:85` 簿指针、`:94` pending 凭据、`:236/:237` setter/getter、`:454-456` 凭据入口、`:479` 2 参泵 |
-| `src/SceneGraph/asset/GeometryAssetRegistry.cpp` | park 分支、⑩ 凭据阈值、2 参泵真身、1 参薄转发、凭据入口、scoped 准入 |
-| `src/SceneGraph/render/GraphicsContext.cpp` | `:459` 挂簿第 4 行、`:262-280` 几何派发列 |
+| `inc/hgl/scene/asset/GeometryRetirement.h` | `:5` include token；record `:208 credential` / `:217 credential_proven`；`:293-298` 纯函数 `GeometryRetireCredentialGate` |
+| `src/Scene/asset/GeometryRetirement.cpp` | `:73-74` ProbeGate 凭据分支 |
+| `inc/hgl/scene/core/CredentialRetireBook.h` | 第 6 列 `geometry_requests` + Park/访问器/保序摘除，仍不出现 `GpuSubmissionToken` |
+| `inc/hgl/scene/asset/GeometryAssetRegistry.h` | `:85` 簿指针、`:94` pending 凭据、`:236/:237` setter/getter、`:454-456` 凭据入口、`:479` 2 参泵 |
+| `src/Scene/asset/GeometryAssetRegistry.cpp` | park 分支、⑩ 凭据阈值、2 参泵真身、1 参薄转发、凭据入口、scoped 准入 |
+| `src/Scene/render/GraphicsContext.cpp` | `:459` 挂簿第 4 行、`:262-280` 几何派发列 |
 | `src/ecs/support/render/WorldRenderRunner.cpp` | 帧边界栈上 oracle + 2 参泵调用 |
 
 **泵的定义顺序必须是「2 参真身在前、1 参薄转发在后」**：
@@ -6930,7 +6930,7 @@ inline uint64_t MaterialTextureConfigurationRetireEpoch(const uint64_t submit_se
 - `MaterialDataBlockRegistry.h:46` 新增 `uint64_t retire_submit_serial = 0;`；
   `:184` `NoteSubmitSerial()` **只接受前进的值**（0 与回退值都忽略，不得抹掉已有凭据），
   `:190` 提供只读 getter。
-- `src/SceneGraph/render/GraphicsContext.cpp:154` 在 `DispatchCredentialRetires`
+- `src/Scene/render/GraphicsContext.cpp:154` 在 `DispatchCredentialRetires`
   的 `token.IsValid()` 守卫之后注入 `token.submit_serial`。帧边界是唯一生产派发点
   （§95.5），因此基准与几何/纹理侧同源。
 - `Clear()`（`:150`）改为倒序逐块退休：`:164` `for(int i = blocks.GetCount() - 1; i >= 0; --i)`，
@@ -6975,7 +6975,7 @@ bool RetireRowRangeBounded(GlobalSSBOType type, uint32_t first, uint32_t count, 
 
 | 入口 | 裁定 | 理由 |
 |---|---|---|
-| `StampRowRangeTouch`（`GlobalSSBOBufferRegistry.h:611`） | 不接线，并加负向安全钉 | 唯一可能的生产者是 `GetRowBinding`，而它只在**加载期**被调用（`src/SceneGraph/mesh/LoadStaticMesh.cpp:1131`、`WorkObject.cpp:94`）。用加载期时刻当「最后一次使用」会**低估** ready_epoch，到期先于 GPU 真实放手 ⇒ UAF。正确做法需要「每帧行使用集」，属独立渲染特性，不是本节点的收口范围 |
+| `StampRowRangeTouch`（`GlobalSSBOBufferRegistry.h:611`） | 不接线，并加负向安全钉 | 唯一可能的生产者是 `GetRowBinding`，而它只在**加载期**被调用（`src/Scene/mesh/LoadStaticMesh.cpp:1131`、`WorkObject.cpp:94`）。用加载期时刻当「最后一次使用」会**低估** ready_epoch，到期先于 GPU 真实放手 ⇒ UAF。正确做法需要「每帧行使用集」，属独立渲染特性，不是本节点的收口范围 |
 | `NoteMaterialTextureConfigurationReferenced`（`SSBOBufferRegistry.h:112`/`.cpp:251`） | 不接线 | 同上：没有每帧引用集就半接，等于把 fail-closed 改成 fail-open。既有负向钉已禁止半接，本节点再加三处 |
 | `RetireCustomDataRow`（`.h:682`） | 判为冗余入口 | 表路径 `InstanceCustomDataRowTable` 已替代它，零调用者是设计结果而非缺口 |
 | 六处 `MarkFailed(reason)` 改 2 参 | 不做 | `MaterialDataBlockRegistry.cpp:147/:176/:220/:239/:271/:287` 全是**解析期**失败，此时 `row_lease` 尚未建立，2 参版走的分支与 1 参版完全相同，改动纯装饰性 |
@@ -7589,7 +7589,7 @@ snapshot 为顶层清单异或行清单乘 `0x9E3779B97F4A7C15ull`；sources 再
 因此本节点的范围由**已交付事实的缺口**反推确定，而不是由某条 deferral 指定。缺口是实证出来的：
 `ResourceCloseBlockage::recording_units` 自 `rh3-close-protocol` 起就存在，但**从来没有生产侧写入者**——
 唯一真实贡献者 `GraphicsContext::ContributorSampleResources`
-（`src/SceneGraph/render/GraphicsContext.cpp:722`）只填 `borrow_slots` / `pending_release_tasks` /
+（`src/Scene/render/GraphicsContext.cpp:722`）只填 `borrow_slots` / `pending_release_tasks` /
 `dependency_leases` 与域计数，从不写 `recording_units`；而「已录制未提交」这一派发窗状态
 连字段都没有。本节点补的就是这两件事：**让派发窗在生产侧可数，让残余在静默点之前如实阻塞**。
 
@@ -7606,8 +7606,8 @@ snapshot 为顶层清单异或行清单乘 `0x9E3779B97F4A7C15ull`；sources 再
 |---|---|---|
 | `VKRenderPass::pipeline_slots` | `src/Vulkan/VKRenderPass.cpp:61` | 已迁移：`TryCloseAndTakeAlive(alive, nullptr, &close_blockers)` |
 | `MaterialRecipeRegistry` | `inc/hgl/mtl/MaterialRecipeRegistry.h:258` | 已迁移：`CloseAll()` 走 `slot_map.TryCloseAndTakeAlive(handed, nullptr, out_blockers)` |
-| `TextureAssetTable` | `inc/hgl/graph/module/TextureAssetTable.h:89` | **仍未迁移**：析构只调 `slot_map.CloseDomain()` |
-| `GlobalSSBOBufferRegistry::model_template_slots` | `src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp:118` | **仍未迁移**：析构只调 `model_template_slots.CloseDomain()` |
+| `TextureAssetTable` | `inc/hgl/scene/module/TextureAssetTable.h:89` | **仍未迁移**：析构只调 `slot_map.CloseDomain()` |
+| `GlobalSSBOBufferRegistry::model_template_slots` | `src/Scene/module/GlobalSSBOBufferRegistry.cpp:118` | **仍未迁移**：析构只调 `model_template_slots.CloseDomain()` |
 
 `MaterialRecipeRegistry` 的析构（`:89-99`）先 `CloseAll()` 再 `files.Clear()` 再 `slot_map.CloseDomain()`，
 末尾那次 `CloseDomain` 只是收尾标记，不是准入关闭的替代；`:283-284` 另有注释说明
@@ -8700,7 +8700,7 @@ TransferSrcBuffer、8 个 Sampler、3 个 CmdBuf），随后逐条销毁。
 
 本节点改了 `inc/hgl/vk/DeviceQueueCompletionOracle.h`，命中门禁的公共头双配置正则，
 故证据必须含 `build-bridge` 配置的测试命令，实测 10 条。
-`inc/hgl/graph/...` 不在该正则内，但同样在两个配置下验证过。
+`inc/hgl/scene/...` 不在该正则内，但同样在两个配置下验证过。
 
 两个构建目录的 ctest 编号不同（`TestGeometryRetireGPU` 在 `build` 是 234、
 在 `build-bridge` 是 243），门禁按名字校验而非编号。
@@ -8869,9 +8869,9 @@ fixture 关闭崩溃（归 `rh11-multiworld-close`）。
 `total_enqueued` / `total_released` / `released_last_pump` / `pending_count`。
 
 生产暴露链只有队列那一套：`TextureManager::GetTextureRetirementStats()`
-（`src/SceneGraph/module/TextureManager.cpp:764-766`）→
+（`src/Scene/module/TextureManager.cpp:764-766`）→
 `TextureAssetTable::GetTextureRetirementStats()`
-（`inc/hgl/graph/module/TextureAssetTable.h:183` 内联 `return texture_retirement_.GetStats();`）。
+（`inc/hgl/scene/module/TextureAssetTable.h:183` 内联 `return texture_retirement_.GetStats();`）。
 **环 Stats 没有任何公共出口**。
 
 `RetireTextureAsset` 的三类拒绝（无效句柄 / 无凭据 / 在途异步请求）都发生在环的
@@ -8954,7 +8954,7 @@ HGL 管理器普遍是 `Release()` 加析构两段式，判断泄漏必须同时
 
 | 文件 | 改动 |
 | --- | --- |
-| `src/Work/AppFramework.cpp` | `DestroyDependents` 阶段销毁次序改为「先世界、再 RenderContext、最后 GC」 |
+| `src/App/Work/AppFramework.cpp` | `DestroyDependents` 阶段销毁次序改为「先世界、再 RenderContext、最后 GC」 |
 | `src/ecs/core/Context.cpp` | `ECSContext::Close` 终态出口解除对宿主对象的四个借用指针 |
 | `src/Vulkan/VKTexture.cpp` | `Texture::~Texture` 的 VkImage 注销与 `TrackTexture` 对称（不再限定 `owns_image`） |
 | `src/ecs/tests/TestMultiWorldCloseGPU.cpp` | 新增真机用例（55 项断言，MW-1..MW-5） |

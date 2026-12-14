@@ -8,7 +8,7 @@
 #pragma once
 
 #include <hgl/serialize/Archive.h>
-#include <hgl/graph/asset/MaterialDataReferenceSet.h>
+#include <hgl/scene/asset/MaterialDataReferenceSet.h>
 #include <hgl/asset/generated/MaterialDataReferenceSetMeta.gen.h>
 
 namespace hgl::serialize

@@ -1,6 +1,6 @@
 ﻿#include<hgl/ecs/support/assembly/StaticMeshModelInstance.h>
 #include<hgl/ecs/components/ModelRefComponent.h>
-#include<hgl/graph/mesh/StaticMesh.h>
+#include<hgl/scene/mesh/StaticMesh.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>

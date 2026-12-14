@@ -2,9 +2,9 @@
 //
 // 全部用内存里现搓的 MDL2 包与配方文本，不读盘、不建设备。
 
-#include <hgl/graph/asset/AssetLoadGraph.h>
-#include <hgl/graph/asset/ModelDependencyExtractor.h>
-#include <hgl/graph/mesh/ModelPackFormat.h>
+#include <hgl/scene/asset/AssetLoadGraph.h>
+#include <hgl/scene/asset/ModelDependencyExtractor.h>
+#include <hgl/scene/mesh/ModelPackFormat.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 

@@ -14,16 +14,16 @@
 //   HDH_FRAMES=N     定帧退出（性能/冒烟）；
 //   HDH_DIST / HDH_YAW / HDH_PITCH  相机覆盖（敏感性对照）。
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/graph/geo/VertexDataManager.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/geo/VertexDataManager.h>
 #include<hgl/mtl/MaterialResolver.h>
-#include<hgl/graph/module/GeometryManager.h>
-#include<hgl/graph/module/BufferManager.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
-#include<hgl/graph/ssbo/MaterialDataRows.h>
-#include<hgl/graph/mesh/StaticMesh.h>
-#include<hgl/graph/mesh/LoadStaticMesh.h>
-#include<hgl/graph/asset/AssetSourceMount.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
+#include<hgl/scene/mesh/StaticMesh.h>
+#include<hgl/scene/mesh/LoadStaticMesh.h>
+#include<hgl/scene/asset/AssetSourceMount.h>
 #include<hgl/ecs/support/assembly/StaticMeshModelInstance.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/color/Color.h>

@@ -15,7 +15,7 @@
 
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>
-#include <hgl/graph/module/TextureManager.h>
+#include <hgl/scene/module/TextureManager.h>
 #include <hgl/type/String.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/io/FileOutputStream.h>

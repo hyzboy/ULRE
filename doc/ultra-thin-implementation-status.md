@@ -148,8 +148,8 @@ C++ 端只做三件事：**资产是否匹配 Domain 的校验**、**生成一�
 |---|---|
 | `inc/hgl/mtl/MaterialDomain.h` | `MaterialDomainContract` 加第 10 字段 `canonical_vertex_node_config`；`MaterialDomainValidationResult` 加 `TransformMismatch`；新增 `GetMaterialDomainCanonicalVertexNodeConfig()` |
 | `inc/hgl/mtl/VertexShaderNodeConfig.h` | 新增 `IsSameVertexNodeConfig(a, b)` |
-| `src/ShaderMaterialData/MaterialDomain.cpp` | 3 个非 3D 领域填规范值；校验器新增「3c. 顶点变换」段（详细报文，提示删除 `[transform]` 表） |
-| `src/ShaderMaterialData/ResolvedMaterialFile.cpp` | `[transform]` 缺省时从契约兜底；Custom 保留结构体默认 |
+| `src/MtlData/MaterialDomain.cpp` | 3 个非 3D 领域填规范值；校验器新增「3c. 顶点变换」段（详细报文，提示删除 `[transform]` 表） |
+| `src/MtlData/ResolvedMaterialFile.cpp` | `[transform]` 缺省时从契约兜底；Custom 保留结构体默认 |
 | 14 个 `ShaderLibrary/material/*.material.toml` | **整块删除 `[transform]`**（98 行） |
 | `src/Tools/ShaderGen/ShaderResourceSchemaRegressionGate.cpp` | 加 1 条负向探针（3D 领域自选 2D 变换必须被拒）+ 2 处正向断言 + ③b 段 Text2D 兜底断言 |
 
@@ -163,8 +163,8 @@ C++ 端只做三件事：**资产是否匹配 Domain 的校验**、**生成一�
 | 文件 | 改动 |
 |---|---|
 | `inc/hgl/mtl/MaterialDomain.h` | `MaterialDomainTextureSlot` 3 → 6 字段（`sampler` / `binding_required` / `channels`）；`MaterialDomainContract` 加第 11 字段 `material_data_type`；`MaterialDomainValidationResult` 加 `TextureSlotMismatch` / `MaterialDataTypeMismatch`；新增 `FindMaterialDomainTextureSlot()` / `GetMaterialDomainCanonicalMaterialDataType()` |
-| `src/ShaderMaterialData/MaterialDomain.cpp` | 6 张槽表按新形态重写（`normal` 固定 `channels = 2`；`Sky.sky_cube` 是唯一的 `SamplerCube` 且 `must_declare = false` + `binding_required = true`）；16 个契约逐条填 `material_data_type`；校验器第 4 段重写为「白名单 + 形态」单遍扫描，新增第 5 段「材质数据类型」；加编译期 `static_assert` 守卫 surface 族 |
-| `src/ShaderMaterialData/ResolvedMaterialFile.cpp` | `sampler` / `required` / `channels` 缺省时从契约兜底，槽名不在任何契约内则显式报错；新增 `declares_material_data` 标记，`[resources].material_data` 整块缺失时从契约兜底（显式非规范值保留给校验器报错）；`sampler` / `channels` 的类型错误现在也落键级诊断 |
+| `src/MtlData/MaterialDomain.cpp` | 6 张槽表按新形态重写（`normal` 固定 `channels = 2`；`Sky.sky_cube` 是唯一的 `SamplerCube` 且 `must_declare = false` + `binding_required = true`）；16 个契约逐条填 `material_data_type`；校验器第 4 段重写为「白名单 + 形态」单遍扫描，新增第 5 段「材质数据类型」；加编译期 `static_assert` 守卫 surface 族 |
+| `src/MtlData/ResolvedMaterialFile.cpp` | `sampler` / `required` / `channels` 缺省时从契约兜底，槽名不在任何契约内则显式报错；新增 `declares_material_data` 标记，`[resources].material_data` 整块缺失时从契约兜底（显式非规范值保留给校验器报错）；`sampler` / `channels` 的类型错误现在也落键级诊断 |
 | 9 个 `ShaderLibrary/material/*.material.toml` | 删除可上移字段：`lit` 的 6 个槽收成 `{ name = "..." }`；4 个无光材质删除 `material_data = { type = "EmissiveSurface" }`；`[resources].samplers` 全部保留 |
 | `src/Tools/ShaderGen/ShaderResourceSchemaRegressionGate.cpp` | 加 4 条负向探针（自选采样器种类 / 自选绑定必要性 / 自选通道数 / 自选 `material_data` 类型）；③b 的 Text2D 探针从「无 `[transform]`」升级为「纹理只写 `name`」，同时断言变换、槽形态、数据类型三者都由契约兜底 |
 
@@ -182,11 +182,11 @@ C++ 端只做三件事：**资产是否匹配 Domain 的校验**、**生成一�
 | 文件 | 改动 |
 |---|---|
 | `inc/hgl/mtl/BuiltinResolvedMaterials.h` | **新增**。`BuiltinResolvedMaterialSource { source_label / definition_id / schema4_source }` + `GetBuiltinResolvedMaterialCount()` / `GetBuiltinResolvedMaterialSource(int)` / `FindBuiltinResolvedMaterialSource(const char*)` |
-| `src/ShaderMaterialData/BuiltinResolvedMaterials.cpp` | **新增**。5 份 `constexpr const char[]` schema-4 源码 + `kBuiltinSources[]` 表（顺序即加载顺序） |
+| `src/MtlData/BuiltinResolvedMaterials.cpp` | **新增**。5 份 `constexpr const char[]` schema-4 源码 + `kBuiltinSources[]` 表（顺序即加载顺序） |
 | `inc/hgl/mtl/ResolvedMaterialFile.h` | `ResolvedMaterialFileRegistry` 新增 `RegisterDefinitionSource(label, content, content_size)` |
-| `src/ShaderMaterialData/ResolvedMaterialFile.cpp` | `LoadFile` 改为「读文件 → 委托 `RegisterDefinitionSource`」；解析 / 领域校验 / 重复 ID 检测只保留一份。日志键 `path`→`label`、`file=`→`source=` |
-| `src/ShaderMaterialData/MaterialResolver.cpp` | `GetResolvedMaterialFileRegistry()` 改为两段式：先注册 5 个内嵌（失败即 `GLogFatal` + `abort`，属引擎内部错误，不可降级），再扫资产目录（单文件解析失败仍 `GLogError` + 跳过）。空库判据从 `file_count == 0 \|\| registry.GetCount() == 0` 收窄为只看 `file_count`（内嵌保证 `GetCount() != 0`）。日志变为 `Loaded 9 material TOML definitions (0 errors) + 5 builtin definitions` |
-| `src/ShaderMaterialData/CMakeLists.txt` | 加入两个新文件 |
+| `src/MtlData/ResolvedMaterialFile.cpp` | `LoadFile` 改为「读文件 → 委托 `RegisterDefinitionSource`」；解析 / 领域校验 / 重复 ID 检测只保留一份。日志键 `path`→`label`、`file=`→`source=` |
+| `src/MtlData/MaterialResolver.cpp` | `GetResolvedMaterialFileRegistry()` 改为两段式：先注册 5 个内嵌（失败即 `GLogFatal` + `abort`，属引擎内部错误，不可降级），再扫资产目录（单文件解析失败仍 `GLogError` + 跳过）。空库判据从 `file_count == 0 \|\| registry.GetCount() == 0` 收窄为只看 `file_count`（内嵌保证 `GetCount() != 0`）。日志变为 `Loaded 9 material TOML definitions (0 errors) + 5 builtin definitions` |
+| `src/MtlData/CMakeLists.txt` | 加入两个新文件 |
 | `src/Tools/ShaderGen/ShaderResourceSchemaRegressionGate.cpp` | `S.material-definition-file-schema` 改为复刻运行时两段式注册：断言内嵌数 == 5、**只喂内嵌源码的独立 registry 必须能解析全部 5 个保底 ID**、资产目录 `file_count == 9`、合并后 14 个 ID 全部可解析 |
 | 5 个 `ShaderLibrary/material/*.material.toml` | **删除**（目录内剩 9 份资产定义 + 9 个 GLSL） |
 | `doc/GUI_Text_Render_Pipeline.md` / `doc/simple-sphere-material-shadergen-overview.md` / `doc/terrain-rendering-implementation-plan.md` | 修正指向已删除文件的过期引用 |
@@ -222,11 +222,11 @@ samplers = ["Trilinear", "Linear", "ShadowPCF"]
 **实现**：
 | 文件 | 改动 |
 |---|---|
-| `inc/hgl/mtl/MaterialDomain.h` / `src/ShaderMaterialData/MaterialDomain.cpp` | 新增 `GetMaterialDomainVertexSemanticRequirements()`：把契约的 `required_vertex_semantic_mask` 翻译成 `ShaderCodeModuleSemanticRequirement` 数组（`AO` / `Rotation` 无正向映射，跳过） |
+| `inc/hgl/mtl/MaterialDomain.h` / `src/MtlData/MaterialDomain.cpp` | 新增 `GetMaterialDomainVertexSemanticRequirements()`：把契约的 `required_vertex_semantic_mask` 翻译成 `ShaderCodeModuleSemanticRequirement` 数组（`AO` / `Rotation` 无正向映射，跳过） |
 | `inc/hgl/mtl/MaterialRecipe.h` | `GetShaderCodeModuleSemanticFromVertexSemantic()` 补上漏掉的 `VertexSemantic::Size` → `ShaderCodeModuleSemantic::Size`；`IsMaterialVertexSemanticRequiredForVarying()` 从 `.cpp` 的匿名命名空间提升为**公开 inline**，成为「语义 ↔ varying」的唯一真源 |
 | `src/ShaderGen/builder/GenericMaterialBuilder.cpp` | 删除本地那份 `IsVertexSemanticRequiredForVarying()`，改调 `MaterialRecipe.h` 的公开版本（深度 pass 重过滤行为不变） |
-| `src/ShaderMaterialData/ResolvedMaterialFile.cpp` | `name` / `provider_policy` / `[fragment]` / `[vertex] requirements` 四项改为**领域材质可缺省**；缺省走契约兜底，非领域材质（Custom）缺任何一项都带**键级诊断**报错。`LoadDirectory()` 的扩展名过滤 `.material.toml` → `.mi.toml` |
-| `src/ShaderMaterialData/BuiltinResolvedMaterials.cpp` | 5 份内嵌源码同步降维（去掉 `provider_policy` / `[fragment]` / `requirements`；`name` 仅在确实不同于 `id` 时保留） |
+| `src/MtlData/ResolvedMaterialFile.cpp` | `name` / `provider_policy` / `[fragment]` / `[vertex] requirements` 四项改为**领域材质可缺省**；缺省走契约兜底，非领域材质（Custom）缺任何一项都带**键级诊断**报错。`LoadDirectory()` 的扩展名过滤 `.material.toml` → `.mi.toml` |
+| `src/MtlData/BuiltinResolvedMaterials.cpp` | 5 份内嵌源码同步降维（去掉 `provider_policy` / `[fragment]` / `requirements`；`name` 仅在确实不同于 `id` 时保留） |
 | 9 个 `ShaderLibrary/material/*.mi.toml` | `git mv` 改名 + 全部重写为降维形态；`sky_cube` 保留 `[fragment] surface_module_name`（legacy 但仍在用） |
 | `src/Tools/ShaderGen/ShaderResourceSchemaRegressionGate.cpp` | ① 库契约 case 的扩展名检查从「静默 `continue`」改为**正向断言**（任何非 `.mi.toml` 文件立刻红）；② 新增**正向推导探针** `DerivedVertexColor`（不写 name / provider_policy / fragment / requirements，断言四项全部由契约填对）；③ 新增**反向探针** `CustomNoPolicy`（Custom 缺 `provider_policy` 必须报 `key == "provider_policy"`）、`CustomNoRequirements`（缺 `requirements` 必须报 `key == "requirements"`）；④ 新增 **ABI 不变式探针** `DerivedKeepAbi` |
 | `example/Environment/SkyCubeSphere.cpp` + 约 45 处文档引用 | `.material.toml` → `.mi.toml` |
@@ -277,7 +277,7 @@ varying-trimmed material parse failed: InvalidValue key="domain" value="DebugNor
 
 | 项 | 处理 |
 |---|---|
-| `ShaderModuleSlotRole::DirectLightProvider`（阶段一已被 `DiffuseLightProvider` + `SpecularLightProvider` 取代） | 从 `inc/hgl/mtl/RenderTemplate.h` 枚举与 `src/ShaderMaterialData/RenderTemplate.cpp` 名称映射 switch 中删除。安全性已确认：`ShaderCodeModuleFile.cpp` 按 `Unknown+1 .. SlotRoleCount` 遍历，删值不影响枚举边界 |
+| `ShaderModuleSlotRole::DirectLightProvider`（阶段一已被 `DiffuseLightProvider` + `SpecularLightProvider` 取代） | 从 `inc/hgl/mtl/RenderTemplate.h` 枚举与 `src/MtlData/RenderTemplate.cpp` 名称映射 switch 中删除。安全性已确认：`ShaderCodeModuleFile.cpp` 按 `Unknown+1 .. SlotRoleCount` 遍历，删值不影响枚举边界 |
 | 模块总数 `82` 硬编码两处 | 收敛为 `constexpr int kShaderCodeModuleCount = 82;`（放在 `struct GateResult` 之后）。**刻意不从实现侧推导** —— 门禁要断言一个独立持有的期望值，用被测实现算出来的期望值等于没断言 |
 
 ---
@@ -314,7 +314,7 @@ varying-trimmed material parse failed: InvalidValue key="domain" value="DebugNor
 |---|---|
 | `inc/hgl/mtl/ShaderConfig.h` | `ShaderConfigProfile` 新增 `ShadowCaster`（现 4 值：`None` / `ForwardLit` / `ForwardUnlit` / `ShadowCaster`）。头注释明确：**四个 profile 互斥**，宏集合只由模板族决定 |
 | `src/ShaderGen/contract/ShaderConfig.cpp` | `EmitShaderConfigDefines` 成为 `#define HGL_COVERAGE_ONLY 1` 的**单一真源**（此前是 `ComposeShadow` 手写）；`ShadowCaster` 分支提前返回，跳过 provider 旗标 / 纹理通道 / PCF 宏；纹理通道循环与 PCF 块加 `profile != ShadowCaster` 守卫 |
-| `src/ShaderMaterialData/RenderTemplate.cpp` | `GetRenderTemplateFragmentSourceFile()` 补 `ShadowCasterOpaque` / `ShadowCasterMasked` → `"shadow_caster.glsl.tmpl"`，四族齐了；`nullptr` 语义收窄为「未注册」 |
+| `src/MtlData/RenderTemplate.cpp` | `GetRenderTemplateFragmentSourceFile()` 补 `ShadowCasterOpaque` / `ShadowCasterMasked` → `"shadow_caster.glsl.tmpl"`，四族齐了；`nullptr` 语义收窄为「未注册」 |
 | `src/ShaderGen/template/FragmentTemplateComposer.cpp` | 删除 `ComposeShadow` 与 4 个随之失效的 helper（`AddTemplateBlock` / `AppendDocumentBlocks` / `AppendFragmentInputDeclarations` / `AppendOutputDeclarations`），852 → 646 行；新增 `IsShadowCasterTemplate` / `RequiresAlphaEvaluation` / `BuildShadowAlphaIncludeText` / `BuildShadowMainBodyText`；`ComposeFromFragmentTemplate` 增 `is_shadow` 分支（输出附件允许整型、alpha 资源/`#include`/`main` 体三槽） |
 | `inc/hgl/mtl/contract/ShaderGenProfileTargetVersion.h` | `SHADERGEN_CODEGEN_GENERATION` 13 → **14**（见下方「唯一的行为变化」） |
 | `src/Tools/ShaderGen/ShaderResourceSchemaRegressionGate.cpp` | `D2.shader-config-emit` 增子用例 ⑥，钉死 ShadowCaster 的规范宏文本（首跑就抓到纹理通道与 PCF 宏泄漏） |
@@ -432,8 +432,8 @@ masked `ShadowCaster` 是同一类漏，属于「改坏了也没人会报」。
 ### 6.3 实现方案（照抄 `TransformMismatch` 模式）
 
 1. `MaterialDomainTextureSlot`（`inc/hgl/mtl/MaterialDomain.h`）扩字段：`sampler` / `required` / `channels`；`MaterialDomainContract` 加 `material_data_type`。
-2. `src/ShaderMaterialData/MaterialDomain.cpp` 的 `DomainContracts[]` 逐条填值（16 个领域）。
-3. `src/ShaderMaterialData/ResolvedMaterialFile.cpp`：解析 `[resources].textures` 时，资产只写 `name` 即可，其余从契约兜底；若资产显式写了不一致的值 → 校验失败。
+2. `src/MtlData/MaterialDomain.cpp` 的 `DomainContracts[]` 逐条填值（16 个领域）。
+3. `src/MtlData/ResolvedMaterialFile.cpp`：解析 `[resources].textures` 时，资产只写 `name` 即可，其余从契约兜底；若资产显式写了不一致的值 → 校验失败。
 4. `MaterialDomainValidationResult` 新增枚举（如 `TextureSlotMismatch` / `MaterialDataTypeMismatch`）+ `GetMaterialDomainValidationResultName()` 加 case。
 5. **注意**：校验失败必须把 `parse_error.key` 记成 `"domain"`，否则门禁报 "must be reported on key 'domain'"。
 6. 14 个 TOML 删掉可上移的字段；**保留 `[resources].samplers`**。
@@ -461,14 +461,14 @@ masked `ShadowCaster` 是同一类漏，属于「改坏了也没人会报」。
 
 | 关注点 | 文件 |
 |---|---|
-| 领域契约（16 个）唯一真源 | `inc/hgl/mtl/MaterialDomain.h` / `src/ShaderMaterialData/MaterialDomain.cpp` |
+| 领域契约（16 个）唯一真源 | `inc/hgl/mtl/MaterialDomain.h` / `src/MtlData/MaterialDomain.cpp` |
 | 顶点变换枚举与比较 | `inc/hgl/mtl/VertexShaderNodeConfig.h` |
-| 资产 TOML 解析与兜底 | `src/ShaderMaterialData/ResolvedMaterialFile.cpp` |
-| 保底链内嵌定义（5 个 builtin，不依赖磁盘） | `inc/hgl/mtl/BuiltinResolvedMaterials.h` / `src/ShaderMaterialData/BuiltinResolvedMaterials.cpp` |
+| 资产 TOML 解析与兜底 | `src/MtlData/ResolvedMaterialFile.cpp` |
+| 保底链内嵌定义（5 个 builtin，不依赖磁盘） | `inc/hgl/mtl/BuiltinResolvedMaterials.h` / `src/MtlData/BuiltinResolvedMaterials.cpp` |
 | 保底链规则表（ID 硬编码处） | `inc/hgl/mtl/MaterialRecipe.h` 的 `kFallbackMaterialRules` / `GetFallbackResolvedMaterialID()` |
-| 槽表（12 role） | `src/ShaderMaterialData/RenderTemplate.cpp` |
-| 模板 profile | `src/ShaderMaterialData/SceneRenderTemplateResolver.cpp` |
-| 模板选路（depth / lit / unlit / sky） | `src/ShaderMaterialData/MaterialResolver.cpp:128-138` |
+| 槽表（12 role） | `src/MtlData/RenderTemplate.cpp` |
+| 模板 profile | `src/MtlData/SceneRenderTemplateResolver.cpp` |
+| 模板选路（depth / lit / unlit / sky） | `src/MtlData/MaterialResolver.cpp:128-138` |
 | 固定片元主着色器 | `ShaderLibrary/domain/<domain>/*.frag`，由 `ResolveDomainShaderTemplate()` 按领域 / pass 选择；Sky 与 ShadowCaster 有显式变体 |
 | 管线配置头（`#include` 一半） | `inc/hgl/mtl/PipelineConfigEmitter.h` / `src/ShaderGen/template/PipelineConfigEmitter.cpp` |
 | 能力名解析静态表 | `src/ShaderGen/glsl_module/ShaderCodeModuleFile.cpp:152`（`ParseCapabilityMask()`，**新增能力名必须同时加行**） |
@@ -572,9 +572,9 @@ Case 名与职责：
   `MeshTemplateEmitter` 的多段拼接已收敛为「按模式选表 + 拼接」，其残余分支（`mode == VertexPassthrough || mode == LineQuad`，E2）属模式语义而非字符串拼接。
   结论：**mesh 侧字符串拼接债已清空**；`FragmentTemplateComposer`（角色化 `ResolvedInclude`）与 `GenericMaterialBuilder` 的多段 `+=` 合并成单次 emit 仍是可选优化（纯风格，低价值），留作独立提交。
 - **STL 残留**：`FragmentTemplateComposer.cpp` 与 `MeshShaderTemplate.cpp` / `MeshTemplateEmitter.h` 仍 `#include <fstream>` / `<map>` / `<string>` 并用 `std::string` / `std::vector`，违反本仓「禁用 STL」规范。
-  **2026-10-25 复测口径**（`src/ShaderGen` + `src/ShaderMaterialData` + `inc/hgl/mtl`，共 116 个 `.cpp`/`.h`）：
+  **2026-10-25 复测口径**（`src/ShaderGen` + `src/MtlData` + `inc/hgl/mtl`，共 116 个 `.cpp`/`.h`）：
   **35 个文件仍 include 禁列头，`std::` 出现 436 次**。分目录：`src/ShaderGen` 29 文件 / 283 处、
-  `src/ShaderMaterialData` 7 文件 / 62 处、`inc/hgl/mtl` 19 文件 / 91 处。热点 Top6：
+  `src/MtlData` 7 文件 / 62 处、`inc/hgl/mtl` 19 文件 / 91 处。热点 Top6：
   `ShaderCodeModuleFile.cpp` 50、`FragmentTemplateComposer.cpp` 39、`MaterialShaderEmitter.cpp` 38、
   `ShaderStructureDump.cpp` 25、`MeshShaderTemplate.cpp` 24、`ResolvedMaterialFile.cpp` 31（`ShaderMaterialData` 侧）；
   公共头侧 `ShaderGenPhysicalDeviceProfileJson.h` 23、`MaterialRecipe.h` 20、`ShaderLibraryPath.h` 11。
@@ -672,10 +672,10 @@ Top5：`GenericMaterialBuilder.cpp` 929、`MaterialShaderEmitter.cpp` 675、`Sha
 | P2 | **C 层：`ShaderDocument` 的自述校验** | `Serialize` 4 条诊断（Version 首块 / 单一 MainBody / 拒空块 / 块序单调） | 见下方 B 表判定：**保留校验，不删** | — | — |
 | P3 | **A 层外置**：把仍在 C++ 里的静态 GLSL 文本沉进 `.tmpl` | 实测后**大幅缩水**，见下方 §10.5 | 静态骨架（mesh 3 个 + fragment 4 个 `.tmpl`）**已经外置完毕**；剩下的 `GenericMaterialBuilder.cpp` 929 代码行里只有 **3** 条 `+= "` 语句 | emission golden 16 变体 + `SPV.generated-interface` | 低（但收益也低） |
 | P4 | **用 glslang `#include` 取代依赖预解析** | ✅ 已完成立项评估，见 **§10.6**：只剩 ~45 行（`CollectShaderCodeModuleIncludePaths`），且从中剥离出 `uses` 改推边（~56 代码行）+ 删 `conflicts` 全链（**已落地 −155 代码行**）两项 | 评估已证明「整张注记表换成 include 树」可行但**不划算**（1650 行重写换 ~56 行），因此降级为两项精确删除而非重写 | `uses` 推边前先修那 2 个无 `#include` 的 `surface_interface` 反例 | 低 |
-| P5 | **STL 整体迁移** | 3 目录 116 文件；35 文件仍 include 禁列头；`std::` 436 处（`src/ShaderGen` 29/283、`src/ShaderMaterialData` 7/62、`inc/hgl/mtl` 19/91）。**唯一能局部替换的点已落地（2026-11）：`ShaderCodeModuleRegistry` 的 `std::vector` → `hgl::ValueArray`**。⚠️ 2026-12 复核：`inc/hgl/mtl` 公共头**又出现了** `#include <vector>`（`MaterialRecipe.h`、`ShaderLibraryPath.h`、`SamplerPreset.h`、`StageSPVCompiler.h`），故"公共头不再有 `<vector>`"已不成立 | 局部替换会造出「一半 HGL 一半 STL」，边界反复转换更糟 | ① HGL 侧补 `ValueArray` 迭代能力与 `hgl::sort`（**2026-11 复核：上文「`ValueArray` 无 `begin/end`/`operator[]`」不成立**，`CMCore/inc/hgl/type/ValueArray.h` 三者都有，还带 `Add`/`Delete`/`Insert`/`GetCount`；真正的缺口只剩一个 HGL `sort` —— 该头内部自己调 `std::sort`）② `GetShaderLibraryPath()` 返回 `std::string`，改签名要动 **11 文件 / 26 调用点** ③ `MaterialRecipe.h` 的 `std::string` 与 TOML 解析侧 `std::string` 同构，单侧改会新增一层转换 | **高**：跨 CMCore 公共库 + 公共头 |
+| P5 | **STL 整体迁移** | 3 目录 116 文件；35 文件仍 include 禁列头；`std::` 436 处（`src/ShaderGen` 29/283、`src/MtlData` 7/62、`inc/hgl/mtl` 19/91）。**唯一能局部替换的点已落地（2026-11）：`ShaderCodeModuleRegistry` 的 `std::vector` → `hgl::ValueArray`**。⚠️ 2026-12 复核：`inc/hgl/mtl` 公共头**又出现了** `#include <vector>`（`MaterialRecipe.h`、`ShaderLibraryPath.h`、`SamplerPreset.h`、`StageSPVCompiler.h`），故"公共头不再有 `<vector>`"已不成立 | 局部替换会造出「一半 HGL 一半 STL」，边界反复转换更糟 | ① HGL 侧补 `ValueArray` 迭代能力与 `hgl::sort`（**2026-11 复核：上文「`ValueArray` 无 `begin/end`/`operator[]`」不成立**，`CMCore/inc/hgl/type/ValueArray.h` 三者都有，还带 `Add`/`Delete`/`Insert`/`GetCount`；真正的缺口只剩一个 HGL `sort` —— 该头内部自己调 `std::sort`）② `GetShaderLibraryPath()` 返回 `std::string`，改签名要动 **11 文件 / 26 调用点** ③ `MaterialRecipe.h` 的 `std::string` 与 TOML 解析侧 `std::string` 同构，单侧改会新增一层转换 | **高**：跨 CMCore 公共库 + 公共头 |
 | P6 | **manifest 运行时消费者审计**（反射方向收尾） | `ShaderProgramManifest` / `ShaderCodeResourceManifest` 的全部运行时读取点 | 唯一没逐行取证的候选：是否还有「编译后事实可被反射替代」的派生值 | 无 | **低**：纯只读审计，产出「结项」证据 |
 | P7 | **拼接收敛为单次 emit**（可选、纯风格） | `FragmentTemplateComposer` / `GenericMaterialBuilder` 的多段 `+=` | 无外部行为差异，低价值 | emission golden 16 变体已在网（做则**必须零位移**） | 低 |
-| P8 | **整体删除 `ShaderCodeModule*` 模块系统**（改造计划阶段 5 剩余；2026-11 在 `refactor/material-shader-thinning` 分支实测） | 10 文件 / 2476 行（`inc/hgl/mtl/ShaderCodeModule*` + `ShaderCodeResourceManifest*`，实现位于 `src/ShaderMaterialData`） | `@ulre` 元数据解析承担 **6 类活职责**：`depends_on` 闭包、`provides/requires_capability`（`RenderTemplateResolve.cpp:119-135` 硬校验 `required ⊆ provided`）、`texture_reference`（含 `MTL_TEX()` 引用校验）、`sampler_reference`、slot role、semantic provider/requirement，外加 undeclared-include 检查。**另更正**：`ShaderCodeResourceManifest::code_module_names` 不是死数据（`RenderTemplateResolve.cpp:125`、gate:8654 在读） | ① 先定 6 类职责的落点（迁到 include 树？还是外置成校验工具？）② 需接受 ~1800 行改写 | **高**：等价于 §10.6 已否的「换 include 树」重写，属重写而非薄削 |
+| P8 | **整体删除 `ShaderCodeModule*` 模块系统**（改造计划阶段 5 剩余；2026-11 在 `refactor/material-shader-thinning` 分支实测） | 10 文件 / 2476 行（`inc/hgl/mtl/ShaderCodeModule*` + `ShaderCodeResourceManifest*`，实现位于 `src/MtlData`） | `@ulre` 元数据解析承担 **6 类活职责**：`depends_on` 闭包、`provides/requires_capability`（`RenderTemplateResolve.cpp:119-135` 硬校验 `required ⊆ provided`）、`texture_reference`（含 `MTL_TEX()` 引用校验）、`sampler_reference`、slot role、semantic provider/requirement，外加 undeclared-include 检查。**另更正**：`ShaderCodeResourceManifest::code_module_names` 不是死数据（`RenderTemplateResolve.cpp:125`、gate:8654 在读） | ① 先定 6 类职责的落点（迁到 include 树？还是外置成校验工具？）② 需接受 ~1800 行改写 | **高**：等价于 §10.6 已否的「换 include 树」重写，属重写而非薄削 |
 | P9 | **合并 manifest 后端与构建后端**（改造计划阶段 6） | `ShaderProgramManifestBackend.cpp`、`ShaderBuildBackendLifecycle.cpp`、根 `CMakeLists.txt:113` 的 `$<LINK_LIBRARY:WHOLE_ARCHIVE,…>` | **「去静态注册 + 去 WHOLE_ARCHIVE」卡在调用点位置**（2026-11 逐层查证）：① 留在 `ULRE.ShaderProgramBuild` 内部 → 全库无人引用该 TU，静态库照旧丢弃它，只能继续整库链接；② 放进 `ShaderMaterialData` → 那里会形成 `ShaderMaterialData ⇄ ShaderProgramBuild` 循环；③ 放进 `SceneGraph` → **依赖无环、可行**（`ShaderProgramBuild` 不依赖 `SceneGraph`），但要在 `#ifdef ULRE_ENABLE_SHADERGEN` 下调用，且须先证明「迟装钩子」不破坏编译器的 activate/deactivate 配对（gate:9390-9504 与 `RuntimeFormProbe` 守着这两条形态）。另：合并后的单一后端必须同时具备查表与构建，而构建能力只在开发形态存在——「Find miss + SHADERGEN 构建回写」这一行为**已经存在**（`ShaderProgramManager.cpp:706-740` 已调 `RecordShaderProgramManifestEntry`），所以合并的净收益只剩「一个虚接口 + 一个槽位」 | 需先定发行形态是否接受携带 ShaderGen 代码；动后端必须重跑 `verify-release-form.ps1`（§10.4 C 已列）—— **注意本 checkout 没有 `build\out\Windows_64_Release`**，该脚本前置是整棵 Release 树（`TexConv` 那条 `LNK1104 TexImage.lib` 就是它缺席的表现） | **高**：触及 manifest 后端与发行形态契约 |
 
 #### B. 判定不做（设计决策，附依据）
@@ -867,7 +867,7 @@ Top5：`GenericMaterialBuilder.cpp` 929、`MaterialShaderEmitter.cpp` 675、`Sha
 
 ### Layer 3：压平 `VertexABIBuilder` 的选择逻辑（分支 `feature/mesh-layer3-flatten-vertex-abi-builder`）
 
-`src/ShaderProgramBuild/builder/VertexABIBuilder.cpp` 原先把「选了哪个 s1 解码模块」这一个
+`src/MtlShaderBuild/builder/VertexABIBuilder.cpp` 原先把「选了哪个 s1 解码模块」这一个
 事实，用若干段平行 `if-else` / `switch` 分别翻译成不同产物。平行分支的 case 集合必须靠人
 手工保持一致，一旦漏改一处，产出的就是「能编译、能跑、但语义错」的组合。
 

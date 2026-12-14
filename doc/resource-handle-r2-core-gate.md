@@ -61,7 +61,7 @@
 | 2 | 归还后结论必须是 Released，不得继续报告 Ok（审计缺陷 1） | met | `src/ecs/tests/TestResourceBorrow.cpp:531；inc/hgl/core/ResourceBorrow.h:186；TestResourceBorrow` |
 | 3 | 移动语义不得让被移走对象冒充有效租约，也不得丢失新对象的结论 | met | `src/ecs/tests/TestResourceBorrow.cpp:545；TestResourceBorrow` |
 | 4 | 无租约裸指针入口收敛为唯一且逐次留痕（审计缺陷 2） | met | `inc/hgl/core/ResourceControlStore.h:737；inc/hgl/core/ResourceControlStore.h:391；TestResourceBorrow` |
-| 5 | 生产 registry 的裸指针逃逸必须可归因（审计缺陷 3） | met | `inc/hgl/graph/asset/PrimitiveAssetRegistry.h:127；inc/hgl/mtl/MaterialRecipeRegistry.h:175` |
+| 5 | 生产 registry 的裸指针逃逸必须可归因（审计缺陷 3） | met | `inc/hgl/scene/asset/PrimitiveAssetRegistry.h:127；inc/hgl/mtl/MaterialRecipeRegistry.h:175` |
 | 6 | 借用/归还路径不新增分配，且其他消费者不因入口收敛而回归 | met | `inc/hgl/core/ResourceBorrow.h:181；TestSlotMapCapacity；TestResourceDomainResolve；TestResourceDomain` |
 
 ### 4.2 `rh2-single-owner`
@@ -74,7 +74,7 @@
 | 1 | 拥有容器 / 槽表 / 退休记录的每一处物理释放都收敛到唯一授权点，引擎侧不再出现裸 new/delete/malloc/free | met | `inc/hgl/core/ManagedResource.h:72；inc/hgl/core/ManagedResource.h:440；TestManagedResource；TestRetirementTransaction` |
 | 2 | 创建失败回滚、登记、替换、Clear/ReleaseAll、析构、预留取消六条路径均验证「持有关系不丢失、不会重复销毁」 | met | `src/ecs/tests/TestManagedResource.cpp；TestManagedResource` |
 | 3 | 一个载荷只能有一个所有者；票据失效不得误伤同址新载荷（ABA 防线） | met | `inc/hgl/core/ManagedResource.h:440；src/ecs/tests/TestManagedResource.cpp:555；TestManagedResource` |
-| 4 | 真实已接入的拥有容器改用 HGL 托管容器，不使用孤立模拟 | met | `inc/hgl/graph/module/GlobalSSBOBufferRegistry.h:176；inc/hgl/core/ResourceRegistryTransaction.h:62；TestGlobalSSBORowRange；TestRegistryCommit；TestModelTemplateHandleLifecycle` |
+| 4 | 真实已接入的拥有容器改用 HGL 托管容器，不使用孤立模拟 | met | `inc/hgl/scene/module/GlobalSSBOBufferRegistry.h:176；inc/hgl/core/ResourceRegistryTransaction.h:62；TestGlobalSSBORowRange；TestRegistryCommit；TestModelTemplateHandleLifecycle` |
 | 5 | 退役与热卸载既有契约不回归（地址中毒、泵动恰好一次、可重试性） | met | `src/ecs/tests/TestRetirementTransaction.cpp:147；src/ecs/tests/TestManagedResource.cpp:852；TestRetirementTransaction；TestManagedResource；TestDeferredRetirementQueue` |
 
 ### 4.3 `rh2-dependencies`
@@ -120,7 +120,7 @@
 | 5 | 逐个实际分配点注入失败，名字/对象/边/所有权均无残留或丢失 | met | `inc/hgl/core/ResourceRegistryTransaction.h:371；inc/hgl/core/ResourceRegistryTransaction.h:342；TestRegistryCommit；TestEdgeFailureRollsBackEverything` |
 | 6 | Commit 不分配、不普通失败 | met | `inc/hgl/core/ResourceControlStore.h:675；inc/hgl/core/ResourceRegistryTransaction.h:298；TestRegistryCommit` |
 | 7 | 重复请求不会产生多个拥有者 | met | `inc/hgl/core/ResourceRegistryTransaction.h:298；inc/hgl/core/ResourceRegistryTransaction.h:130；TestRegistryCommit；TestDuplicateCommitRejected` |
-| 8 | 已接入注册表及直接调用者必须迁移，剩余类型按 R4 处理 | met | `src/SceneGraph/module/TextureAssetTable.cpp:58；src/Vulkan/VKRenderPass.cpp:207；TestRegistryCommit` |
+| 8 | 已接入注册表及直接调用者必须迁移，剩余类型按 R4 处理 | met | `src/Scene/module/TextureAssetTable.cpp:58；src/Vulkan/VKRenderPass.cpp:207；TestRegistryCommit` |
 
 ### 4.6 `rh2-dependency-admission`
 

@@ -1,8 +1,8 @@
 #pragma once
 
 #include <hgl/ecs/core/entity/EntityHandle.h>
-#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/graph/ssbo/InstanceCustomData.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/ssbo/InstanceCustomData.h>
 #include <hgl/log/Log.h>
 #include <hgl/type/UnorderedMap.h>
 #include <utility>

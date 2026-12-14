@@ -60,7 +60,7 @@ Vulkan 层
 - 表大小按需增长（容量不足才重建），新表映射区先清零。
 - 地址经 `pc_root`（BDA）传入 mesh shader，不做 descriptor 绑定。
 
-TextRenderPipeline 为三层 SSBO 各维护一对（buffer + 视图），三张表的地址在 draw 前随 `pc_root`（`RootAddresses` push constant）一次下发（`graph::PushRootAddresses`，`inc/hgl/graph/RootAddressPush.h`）：
+TextRenderPipeline 为三层 SSBO 各维护一对（buffer + 视图），三张表的地址在 draw 前随 `pc_root`（`RootAddresses` push constant）一次下发（`graph::PushRootAddresses`，`inc/hgl/scene/RootAddressPush.h`）：
 - `TextCharInfo` → `pc_root.addr_text_char_info`
 - `CharStyle` → `pc_root.addr_text_char_style`
 - `CharInstance` → `pc_root.addr_text_char_instance`
@@ -69,7 +69,7 @@ TextRenderPipeline 为三层 SSBO 各维护一对（buffer + 视图），三张�
 
 ## 一、程序启动与初始化
 
-入口在 `example/Text/TextDraw.cpp` 的 `os_main()`，通过 `RunFramework<TestApp>()` 模板函数启动。`AppFramework`（`inc/hgl/framework/AppFramework.h`）负责创建窗口、Vulkan 实例/设备、GraphicsContext 和 ECSContext（含系统注册）。
+入口在 `example/Text/TextDraw.cpp` 的 `os_main()`，通过 `RunFramework<TestApp>()` 模板函数启动。`AppFramework`（`inc/hgl/app/AppFramework.h`）负责创建窗口、Vulkan 实例/设备、GraphicsContext 和 ECSContext（含系统注册）。
 
 `TestApp::InitTextRenderable()` 创建 ECS 实体并添加 `TextComponent`：
 - 从文件加载文本（如 `res/text/道德经.txt`）
@@ -77,7 +77,7 @@ TextRenderPipeline 为三层 SSBO 各维护一对（buffer + 视图），三张�
 - 若需 SDF 特效，调用 `fs->SetSDFEnabled(true)` 启用距离场
 - 设置文本、字体、起始位置、字符样式（`CharStyle`，定义在 `TextCharSSBO.h`）
 
-随后 `WorkManager::Run()`（`src/Work/WorkManager.cpp`）进入主循环，每帧调用 `ECSContext::Render()`。
+随后 `WorkManager::Run()`（`src/App/Work/WorkManager.cpp`）进入主循环，每帧调用 `ECSContext::Render()`。
 
 ---
 
@@ -111,9 +111,9 @@ TextRenderPipeline 为三层 SSBO 各维护一对（buffer + 视图），三张�
 
 ### 4.1 字形注册与图集管理（含 SDF 距离场生成）
 
-`TextLayout::StatChars()`（`src/SceneGraph/font/TextLayout.cpp`）遍历所有字符，通过 `FontSource`（`inc/hgl/graph/font/FontSource.h`）获取字符排版属性，然后由 `TileFont::Registry()`（`src/SceneGraph/font/TileFont.cpp`）将新字符的位图写入 `TileData`（`src/SceneGraph/tile/TileData.cpp`）的 2D 纹理图集（R8 单通道格式），并记录每个字符的 UV 坐标。
+`TextLayout::StatChars()`（`src/Scene/font/TextLayout.cpp`）遍历所有字符，通过 `FontSource`（`inc/hgl/scene/font/FontSource.h`）获取字符排版属性，然后由 `TileFont::Registry()`（`src/Scene/font/TileFont.cpp`）将新字符的位图写入 `TileData`（`src/Scene/tile/TileData.cpp`）的 2D 纹理图集（R8 单通道格式），并记录每个字符的 UV 坐标。
 
-**SDF 距离场生成**（`src/SceneGraph/font/FontBitmapDataSource.cpp`）：
+**SDF 距离场生成**（`src/Scene/font/FontBitmapDataSource.cpp`）：
 
 当 `FontSource::SetSDFEnabled(true)` 时，`GetCharBitmap()` 在获取灰度位图后执行 SDF 转换：
 
@@ -126,7 +126,7 @@ SDF 编码约定：内部 = 高值（255），外部 = 低值（0）。Shader �
 
 ### 4.2 排版（CharQuad Mesh Shader 模式）
 
-`TextLayout::End()`（`src/SceneGraph/font/TextLayout.cpp`）调用 `sl_l2r()` 进行左到右排版。排版结果写入 `CharInstance` 数组（每字符 8B：pen_x/y, char_id, style_id）。
+`TextLayout::End()`（`src/Scene/font/TextLayout.cpp`）调用 `sl_l2r()` 进行左到右排版。排版结果写入 `CharInstance` 数组（每字符 8B：pen_x/y, char_id, style_id）。
 
 实际的网格生成由 `MeshTemplateEmitter`（`src/ShaderGen/meshgen/MeshTemplateEmitter.h`，统一调度入口，CharQuad 主体在子模块 `MeshShaderModeCharQuad.h`）的 **CharQuad 模式**在 GPU 端完成：
 - 每个 threadgroup 42 个线程（`max_invocations = 42`）
@@ -138,7 +138,7 @@ SDF 编码约定：内部 = 高值（255），外部 = 低值（0）。Shader �
 
 **extra_advance 机制**：
 
-当 `CharStyle` 的 `bold_px` 或 `outline_px` > 0 时，字形视觉尺寸扩展，需要增加字符间距避免重叠。`layout::BuildDrawStyle()`（`src/SceneGraph/font/TextLayout.cpp`，管线与 GUI 层共用）自动计算：
+当 `CharStyle` 的 `bold_px` 或 `outline_px` > 0 时，字形视觉尺寸扩展，需要增加字符间距避免重叠。`layout::BuildDrawStyle()`（`src/Scene/font/TextLayout.cpp`，管线与 GUI 层共用）自动计算：
 
 ```cpp
 const float extra = 2.0f * (char_style->bold_px + char_style->outline_px);
@@ -224,7 +224,7 @@ struct CharStyle {
 };  // 40 bytes
 ```
 
-CharStyle 定义在 `inc/hgl/graph/font/TextCharSSBO.h`，**CPU/GPU 共用同一布局**。CPU 侧通过 `TextRenderPipeline` 做 `Color4ub → packed uint32` 转换后直接写入。
+CharStyle 定义在 `inc/hgl/scene/font/TextCharSSBO.h`，**CPU/GPU 共用同一布局**。CPU 侧通过 `TextRenderPipeline` 做 `Color4ub → packed uint32` 转换后直接写入。
 
 **CharInstance（`pc_root.addr_text_char_instance`，8B/实例，std430）**：
 
@@ -257,7 +257,7 @@ struct CharInstance {
 
 | 载体 | 内容 | 绑定时机 |
 |------|------|----------|
-| Set 0 `Bindless` | 全局纹理数组（`Texture2DArray` + `Sampler` + `TextureCubeArray`）——**唯一集合**；原 Set 0 `Scene`（Camera/Sky/Viewport/ColorPalette/GlobalAddresses/Shadow 六个 UBO）与 `SceneBinding` 已随 S3 整体退场（`inc/hgl/common/DescriptorSetTypeDef.h:9-23`） | 每 cmd 首绑一次（`GraphicsContext::BindGlobalDescriptorSets` 守卫去重） |
+| Set 0 `Bindless` | 全局纹理数组（`Texture2DArray` + `Sampler` + `TextureCubeArray`）——**唯一集合**；原 Set 0 `Scene`（Camera/Sky/Viewport/ColorPalette/GlobalAddresses/Shadow 六个 UBO）与 `SceneBinding` 已随 S3 整体退场（`inc/hgl/graph/contracts/DescriptorSetTypeDef.h:9-23`） | 每 cmd 首绑一次（`GraphicsContext::BindGlobalDescriptorSets` 守卫去重） |
 | push constant `RootAddresses`（**80B**） | `global_addresses` 表基址（首字段 `addr_global_addresses`）+ 文本三表 / 本批 mesh_draw_params / L2W / L2WIndex / mtl_data_addrs / texture_references 的设备地址 + `camera_row`（相机行号；旧文写的 `camera_id` 是过期字段名） | 每字体一次，draw 前（`graph::PushRootAddresses`） |
 
 - 唯一集合（Bindless）用 `VK_DESCRIPTOR_SET_LAYOUT_CREATE_DESCRIPTOR_BUFFER_BIT_EXT` 布局，经 `vkCmdBindDescriptorBuffersEXT` + `vkCmdSetDescriptorBufferOffsetsEXT` 绑定——**没有 `vkCmdBindDescriptorSets`、没有 per-material 集、也没有 Scene 集**（原“Scene 集另带 push descriptor 位”的限定随该集退场一并作废）。
@@ -395,7 +395,7 @@ out_alpha = textColor.a * (top_a + shadow_a * (1 - top_a))
 |------|---------|
 | 示例入口 | `example/Text/TextDraw.cpp` |
 | SDF 特效演示范例 | `example/Text/SDFTextEffects.cpp` |
-| 框架主循环 | `src/Work/WorkManager.cpp` |
+| 框架主循环 | `src/App/Work/WorkManager.cpp` |
 | ECS 渲染调度 | `src/ecs/core/Context.cpp` |
 | PhaseGraph | `src/ecs/core/render/PhaseGraph.cpp` |
 | 默认系统注册 | `src/ecs/core/DefaultSystems.cpp` |
@@ -403,15 +403,15 @@ out_alpha = textColor.a * (top_a + shadow_a * (1 - top_a))
 | TextRenderPipeline（头） | `inc/hgl/ecs/support/text/TextRenderPipeline.h` |
 | TextRenderPipeline（实现） | `src/ecs/support/text/TextRenderPipeline.cpp` |
 | Text ECS 系统 | `src/ecs/support/text/Text{Collect,Build,Sync,Render}System.cpp` |
-| TextLayout（排版） | `src/SceneGraph/font/TextLayout.cpp` |
-| TextLayout（头，TextDrawStyle/矩形约束/度量） | `inc/hgl/graph/font/TextLayout.h` |
+| TextLayout（排版） | `src/Scene/font/TextLayout.cpp` |
+| TextLayout（头，TextDrawStyle/矩形约束/度量） | `inc/hgl/scene/font/TextLayout.h` |
 | TextComponent（ECS 侧 RECT 接口） | `inc/hgl/ecs/components/TextComponent.h` |
 | RECT 排版示例 | `example/Text/TextRectLayout.cpp` |
 | RECT 排版回归测试 | `src/ecs/tests/TestTextRectLayout.cpp` |
-| CharStyle/TextCharInfo/CharInstance SSBO 定义 | `inc/hgl/graph/font/TextCharSSBO.h` |
-| TileFont（字形图集） | `src/SceneGraph/font/TileFont.cpp` |
-| FontSource（字体源） | `inc/hgl/graph/font/FontSource.h` |
-| FontBitmapDataSource（SDF 距离场生成） | `src/SceneGraph/font/FontBitmapDataSource.cpp` |
+| CharStyle/TextCharInfo/CharInstance SSBO 定义 | `inc/hgl/scene/font/TextCharSSBO.h` |
+| TileFont（字形图集） | `src/Scene/font/TileFont.cpp` |
+| FontSource（字体源） | `inc/hgl/scene/font/FontSource.h` |
+| FontBitmapDataSource（SDF 距离场生成） | `src/Scene/font/FontBitmapDataSource.cpp` |
 | SDF 距离场算法（CMUtil） | `CMUtil/src/sdf.c` |
 | ArrayView（L3 数组视图） | `inc/hgl/vk/buffer/ArrayView.h` |
 | DeviceBuffer / IGPUBuffer（L1/L2） | `inc/hgl/vk/buffer/DeviceBuffer.h`、`inc/hgl/vk/buffer/IGPUBuffer.h` |

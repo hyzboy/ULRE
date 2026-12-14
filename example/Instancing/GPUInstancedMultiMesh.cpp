@@ -3,15 +3,15 @@
 // material recipe, and per-entity PBRSurface data rows.
 // GIMM_GPU_CHECK=1 with GIMM_FRAMES>=14 validates the ten GPU mesh buckets.
 
-#include <hgl/framework/WorkManager.h>
-#include <hgl/framework/AppExit.h>
-#include <hgl/graph/geo/VertexDataManager.h>
-#include <hgl/graph/geo/GeometryCreater.h>
-#include <hgl/graph/asset/PrimitiveAsset.h>
-#include <hgl/graph/asset/MaterialDataBlockAsset.h>
-#include <hgl/graph/module/GeometryManager.h>
-#include <hgl/graph/module/BufferManager.h>
-#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/app/WorkManager.h>
+#include <hgl/app/AppExit.h>
+#include <hgl/scene/geo/VertexDataManager.h>
+#include <hgl/scene/geo/GeometryCreater.h>
+#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/asset/MaterialDataBlockAsset.h>
+#include <hgl/scene/module/GeometryManager.h>
+#include <hgl/scene/module/BufferManager.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/color/Color.h>

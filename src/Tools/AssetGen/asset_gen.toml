@@ -102,51 +102,51 @@ name           = "PrimitiveType"
 fq             = "hgl::graph::PrimitiveType"
 extern_from    = "hgl::graph::ParsePrimitiveTypeName"
 extern_to      = "hgl::graph::GetPrimitiveTypeName"
-extern_include = "hgl/common/PrimitiveType.h"
+extern_include = "hgl/graph/contracts/PrimitiveType.h"
 
 # `PrimitiveVariantPurpose` 的 TOML 拼写是蛇形（`depth_only` / `shadow_caster`），
 # 名字↔值真源在 `PrimitiveAssetSpec.h` 末尾的 `HGL_ENUM_BEGIN` 登记块。
 [[enum]]
 name           = "PrimitiveVariantPurpose"
-fq             = "hgl::graph::PrimitiveVariantPurpose"
+fq             = "hgl::scene::PrimitiveVariantPurpose"
 enum_meta      = true
-extern_include = "hgl/graph/asset/PrimitiveAssetSpec.h"
+extern_include = "hgl/scene/asset/PrimitiveAssetSpec.h"
 
 # `GeometryAssetSpec` 的三个枚举拼写同样不是 C++ 枚举名（`builtin` / `plane_grid`
 # / `v2un8`），法线格式还要兼容历史的 `VF_` 宏名与 Vulkan 原名 —— 全部写在
 # `GeometryAssetSpec.h` 末尾的 `HGL_ENUM_BEGIN` 登记块（`ITEM_NAME` / `ITEM_ALIAS`）里。
 [[enum]]
 name           = "GeometryAssetKind"
-fq             = "hgl::graph::GeometryAssetKind"
+fq             = "hgl::scene::GeometryAssetKind"
 enum_meta      = true
-extern_include = "hgl/graph/asset/GeometryAssetSpec.h"
+extern_include = "hgl/scene/asset/GeometryAssetSpec.h"
 
 [[enum]]
 name           = "BuiltinShapeKind"
-fq             = "hgl::graph::BuiltinShapeKind"
+fq             = "hgl::scene::BuiltinShapeKind"
 enum_meta      = true
-extern_include = "hgl/graph/asset/GeometryAssetSpec.h"
+extern_include = "hgl/scene/asset/GeometryAssetSpec.h"
 
 [[enum]]
 name           = "VertexNormalFormat"
-fq             = "hgl::graph::VertexNormalFormat"
+fq             = "hgl::scene::VertexNormalFormat"
 enum_meta      = true
-extern_include = "hgl/graph/asset/GeometryAssetSpec.h"
+extern_include = "hgl/scene/asset/GeometryAssetSpec.h"
 
 # `NTBType` 的登记块在 `InlineGeometry.h`（`GeometryAssetSpec.h` 已传递包含）。
 [[enum]]
 name           = "NTBType"
-fq             = "hgl::graph::NTBType"
+fq             = "hgl::scene::NTBType"
 enum_meta      = true
-extern_include = "hgl/graph/geo/InlineGeometry.h"
+extern_include = "hgl/scene/geo/InlineGeometry.h"
 
 # 全局 SSBO 池类型：名字表在 `GlobalSSBOTypes.h` 末尾的登记块，
 # 与末尾的项数 `static_assert` 共用同一份真源。
 [[enum]]
 name           = "GlobalSSBOType"
-fq             = "hgl::graph::GlobalSSBOType"
+fq             = "hgl::scene::GlobalSSBOType"
 enum_meta      = true
-extern_include = "hgl/graph/ssbo/GlobalSSBOTypes.h"
+extern_include = "hgl/scene/ssbo/GlobalSSBOTypes.h"
 
 # 天空模式与 LDR 策略：定义在 `EnvironmentAssetSpec.h`（环境资产规约的真源），
 # 拼写表由生成器按别名表构造 —— 这两个枚举同时被 `SkyEnvironmentConfig.h` 转出到
@@ -161,22 +161,22 @@ aliases = ["auto", "off", "on"]
 
 # ── 几何资产：内置几何体参数 ────────────────────────────────────────────────
 [group.Geometry]
-namespace     = "hgl::graph"
-scan          = ["inc/hgl/graph/asset/GeometryAssetSpec.h"]
+namespace     = "hgl::scene"
+scan          = ["inc/hgl/scene/asset/GeometryAssetSpec.h"]
 serialize     = "inc/hgl/asset/generated/GeometrySerialize.gen.h"
 meta          = "inc/hgl/asset/generated/GeometryMeta.gen.h"
 
 # ── 图元资产：几何 + 材质配方的绑定层 ──────────────────────────────────────
 [group.Primitive]
-namespace     = "hgl::graph"
-scan          = ["inc/hgl/graph/asset/PrimitiveAssetSpec.h"]
+namespace     = "hgl::scene"
+scan          = ["inc/hgl/scene/asset/PrimitiveAssetSpec.h"]
 serialize     = "inc/hgl/asset/generated/PrimitiveSerialize.gen.h"
 meta          = "inc/hgl/asset/generated/PrimitiveMeta.gen.h"
 
 # ── 场景编排规约 ────────────────────────────────────────────────────────────
 [group.Level]
-namespace     = "hgl::graph"
-scan          = ["inc/hgl/graph/asset/LevelSpec.h"]
+namespace     = "hgl::scene"
+scan          = ["inc/hgl/scene/asset/LevelSpec.h"]
 serialize     = "inc/hgl/asset/generated/LevelSerialize.gen.h"
 meta          = "inc/hgl/asset/generated/LevelMeta.gen.h"
 
@@ -185,8 +185,8 @@ meta          = "inc/hgl/asset/generated/LevelMeta.gen.h"
 # （schema 版本、领域是否已实现、surface_module_name 的适用范围、纹理名合法性）
 # 不属于「字段规约」，仍由 MaterialRecipeFile.cpp 承担。
 [group.MaterialRecipe]
-namespace     = "hgl::graph::mtl"
-scan          = ["inc/hgl/graph/asset/MaterialRecipeSpec.h"]
+namespace     = "hgl::mtl"
+scan          = ["inc/hgl/scene/asset/MaterialRecipeSpec.h"]
 serialize     = "inc/hgl/asset/generated/MaterialRecipeSerialize.gen.h"
 meta          = "inc/hgl/asset/generated/MaterialRecipeMeta.gen.h"
 
@@ -194,22 +194,22 @@ meta          = "inc/hgl/asset/generated/MaterialRecipeMeta.gen.h"
 # `*.material_data.toml` 的字段契约真源：批量 SSBO 材质行（PBR 网格、自发光一组
 # 等）从「示例里的双重循环」搬进可授权文件。跨字段业务校验（schema 版本、target
 # 必须是内容行类型、本 target 用不到的键必须报错、行数上限）仍由
-# `src/ShaderMaterialData/MaterialDataBlockFile.cpp` 承担。
+# `src/MtlData/MaterialDataBlockFile.cpp` 承担。
 [group.MaterialDataBlock]
-namespace     = "hgl::graph"
-scan          = ["inc/hgl/graph/asset/MaterialDataBlockSpec.h"]
+namespace     = "hgl::scene"
+scan          = ["inc/hgl/scene/asset/MaterialDataBlockSpec.h"]
 serialize     = "inc/hgl/asset/generated/MaterialDataBlockSerialize.gen.h"
 meta          = "inc/hgl/asset/generated/MaterialDataBlockMeta.gen.h"
 
 [group.MaterialDataReferenceSet]
-namespace     = "hgl::graph"
-scan          = ["inc/hgl/graph/asset/MaterialDataReferenceSet.h"]
+namespace     = "hgl::scene"
+scan          = ["inc/hgl/scene/asset/MaterialDataReferenceSet.h"]
 serialize     = "inc/hgl/asset/generated/MaterialDataReferenceSetSerialize.gen.h"
 meta          = "inc/hgl/asset/generated/MaterialDataReferenceSetMeta.gen.h"
 
 [group.MaterialTextureConfiguration]
-namespace     = "hgl::graph"
-scan          = ["inc/hgl/graph/asset/MaterialTextureConfiguration.h"]
+namespace     = "hgl::scene"
+scan          = ["inc/hgl/scene/asset/MaterialTextureConfiguration.h"]
 serialize     = "inc/hgl/asset/generated/MaterialTextureConfigurationSerialize.gen.h"
 meta          = "inc/hgl/asset/generated/MaterialTextureConfigurationMeta.gen.h"
 
@@ -218,8 +218,8 @@ meta          = "inc/hgl/asset/generated/MaterialTextureConfigurationMeta.gen.h"
 # 可授权文件。跨字段业务规则（schema 版本、`sh9.bands` 必须正好 9 条、只在
 # `auto_generate == false` 时有意义、贴图后缀与 mode 的匹配）仍由解析层承担。
 [group.Environment]
-namespace     = "hgl::graph"
-scan          = ["inc/hgl/graph/asset/EnvironmentAssetSpec.h"]
+namespace     = "hgl::scene"
+scan          = ["inc/hgl/scene/asset/EnvironmentAssetSpec.h"]
 serialize     = "inc/hgl/asset/generated/EnvironmentSerialize.gen.h"
 meta          = "inc/hgl/asset/generated/EnvironmentMeta.gen.h"
 
@@ -230,7 +230,7 @@ meta          = "inc/hgl/asset/generated/EnvironmentMeta.gen.h"
 # 类本身（私有成员 + 派生校验 IsValid/IsConsistent/Upsert 不变量）不注解，
 # 注解的只有载荷结构与条目结构。
 [group.ShaderCache]
-namespace     = "hgl::graph::mtl"
+namespace     = "hgl::mtl"
 scan          = [ "inc/hgl/mtl/ShaderStageKey.h",
                   "inc/hgl/mtl/ShaderLinkSpec.h",
                   "inc/hgl/mtl/ShaderArtifactContract.h",
@@ -245,7 +245,7 @@ meta          = "inc/hgl/asset/generated/ShaderCacheMeta.gen.h"
 # 被扫描头，独立成组可把 Vulkan 依赖限制在 SamplerPreset.cpp 的编译链里。
 # 跨字段业务校验（schema 版本、name 非空且唯一、枚举拼写合法性）仍由解析层承担。
 [group.SamplerPreset]
-namespace     = "hgl::graph::mtl"
+namespace     = "hgl::mtl"
 scan          = ["inc/hgl/mtl/SamplerPreset.h"]
 serialize     = "inc/hgl/asset/generated/SamplerPresetSerialize.gen.h"
 meta          = "inc/hgl/asset/generated/SamplerPresetMeta.gen.h"

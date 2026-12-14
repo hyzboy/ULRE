@@ -108,7 +108,7 @@
 
 | 结构 | 大小 | 位置 | 用途 |
 |---|---|---|---|
-| `MeshDrawParams` | **112B**（6×4B 头 + 11×uint64 地址尾） | `inc/hgl/graph/ShaderBufferSources.h:16-33`，断言 `:85-88` | 每 draw 的几何/地址行 |
+| `MeshDrawParams` | **112B**（6×4B 头 + 11×uint64 地址尾） | `inc/hgl/mtl/ShaderBufferSources.h:16-33`，断言 `:85-88` | 每 draw 的几何/地址行 |
 | `MeshDrawCommand` | 8B（`geometry_id` + `first_instance`） | `:93-127` | 间接命令面 |
 | `DrawItem4ID` | 16B（transform/geometry/material/texture） | `:148-186` | 4-ID 渲染项 |
 | `GeometryAABB` | 32B（center.xyz+r / extents.xyz） | `:188-198` | 计算着色器视锥剔除用 |
@@ -165,7 +165,7 @@ layout(buffer_reference, scalar, buffer_reference_align=16) buffer TextCharInfoR
 ### 2.8 限制二：camera-relative 尚未启用
 
 - `CameraInfoData` 已有 `pos`（视口相对）与 `camera_world_pos`（绝对世界，低精度）
-  （`ShaderLibrary/ubo/scene_ubo.glsl`；CPU 侧 `src/SceneGraph/camera/Camera.cpp:56-62`，
+  （`ShaderLibrary/ubo/scene_ubo.glsl`；CPU 侧 `src/Scene/camera/Camera.cpp:56-62`，
   注释明写"供 fog/terrain 等 shader 使用"）。
 - **但**`Camera.cpp:64-65` 明确：视图矩阵平移归零与 `pos=0` **暂不启用**，
   需等 `TransformAssignmentBuffer::SetCameraOffset` 完整接入。
@@ -192,9 +192,9 @@ per-frame 多份化未做。→ 地形的"compute 写 tile 表 / 间接命令"�
 - `CreateSSBO(...)` → `STORAGE | SHADER_DEVICE_ADDRESS`（`inc/hgl/vk/VKDevice.h:315`，
   `CREATE_BUFFER_OBJECT` 宏展开），BDA 地址取用 `GetBufferDeviceAddressAligned16`（`:365`）。
 - 全局池：`GlobalSSBOBufferRegistry::GetAccessor<T>()` / `Acquire(GlobalSSBOType)`
-  （`inc/hgl/graph/module/GlobalSSBOBufferRegistry.h:135-205`），
-  类型枚举在 `inc/hgl/graph/ssbo/SSBOTypes.h:14-23`，行类型 traits 在
-  `inc/hgl/graph/ssbo/MaterialSSBOLayout.h:36-50`。
+  （`inc/hgl/scene/module/GlobalSSBOBufferRegistry.h:135-205`），
+  类型枚举在 `inc/hgl/scene/ssbo/SSBOTypes.h:14-23`，行类型 traits 在
+  `inc/hgl/scene/ssbo/MaterialSSBOLayout.h:36-50`。
 
 ---
 
@@ -228,7 +228,7 @@ MeshShader「TerrainGrid」模式：1 线程 = 1 格 = 4 顶点 + 2 图元
 ### 3.2 结构定义（唯一真源，C++ 侧）
 
 ```cpp
-// inc/hgl/graph/ssbo/TerrainRows.h（新增）
+// inc/hgl/scene/ssbo/TerrainRows.h（新增）
 namespace hgl::graph::ssbo
 {
     // 页：流式单位。页尺寸固定（如 256×256 texel），texel 存储在其缓冲段内。
@@ -355,9 +355,9 @@ world_xy  = float(texel) * terrain_texel_size                          // 最后
 | 3 | 同上 `:39-50` | `GetMeshModeVerticesPerInvocation`=4 / `PrimitivesPerInvocation`=2 |
 | 4 | `src/ShaderGen/meshgen/MeshModeDescriptor.h` | 新增 `ResolveTerrainGridTopology`（与 CharQuad 同算式，**独立命名**以便将来单线程 2 格等变体）+ 注册表第 4 项（defines 用 `EmitStandardMeshDefines`；`ubos` = ViewportInfo + CameraInfo，**不含 l2w**；custom resources = 地形 SSBO 声明；stage1/2/3 = `nullptr`） |
 | 5 | `src/ShaderGen/builder/GenericMaterialBuilder.cpp:429-456` | 模式决策链加 `TerrainGrid` 分支（含 `max_invocations` 与容量钳制，见下） |
-| 6 | `src/ShaderMaterialData/ResolvedMaterialFile.cpp:1080-1091`、`:1189-1191` | `[mesh_shader] mode` 已知键校验允许 `TerrainGrid` |
+| 6 | `src/MtlData/ResolvedMaterialFile.cpp:1080-1091`、`:1189-1191` | `[mesh_shader] mode` 已知键校验允许 `TerrainGrid` |
 | 7 | `src/ShaderGen/builder/VertexABIBuilder.cpp:266` 附近 | 与 CharQuad 同类的"无外部顶点输入"分支 |
-| 8 | `inc/hgl/graph/ShaderBufferSources.h:206-216`、`:245-264` | `RootAddresses` 加 `addr_terrain_pages` / `addr_terrain_tiles` + 断言更新；`inc/hgl/graph/RootAddressPush.h:28-39` 加参（**先做 §6 风险 R1 的结构体化**） |
+| 8 | `inc/hgl/mtl/ShaderBufferSources.h:206-216`、`:245-264` | `RootAddresses` 加 `addr_terrain_pages` / `addr_terrain_tiles` + 断言更新；`inc/hgl/scene/RootAddressPush.h:28-39` 加参（**先做 §6 风险 R1 的结构体化**） |
 
 **容量与分组（Mesh 输出限制）**
 
@@ -505,7 +505,7 @@ CPU 侧自检：相邻 tile 共享边上的 texel 原点差 == 期望值。
 
 | # | 风险 / 问题 | 默认选择 |
 |---|---|---|
-| **R1** | `PushRootAddresses`（`inc/hgl/graph/RootAddressPush.h:28-39`）是 **11 个位置参数**的裸签名，加参数漏改某个调用点会**静默错位**（引擎已踩过同类坑：`ShaderResourceSchemaRegressionGate` 的参数错位） | **先结构体化再扩字段**：`struct RootAddressSet{VkBuffer/uint64 ...;}` + 单参重载，三个调用点迁移完再 T1。若不愿，至少加一个 `static_assert`/编译期校验并逐点核对 |
+| **R1** | `PushRootAddresses`（`inc/hgl/scene/RootAddressPush.h:28-39`）是 **11 个位置参数**的裸签名，加参数漏改某个调用点会**静默错位**（引擎已踩过同类坑：`ShaderResourceSchemaRegressionGate` 的参数错位） | **先结构体化再扩字段**：`struct RootAddressSet{VkBuffer/uint64 ...;}` + 单参重载，三个调用点迁移完再 T1。若不愿，至少加一个 `static_assert`/编译期校验并逐点核对 |
 | R2 | `max_invocations` / 容量在不同设备上下限不同 | 复用现有设备钳制路径（`MeshShaderLimits.h` / `GenericMaterialBuilder` 的 CharQuad 分支模式），T1 就做 |
 | R3 | LOD 级差超过 1 时（跳级）边界仍无缝吗 | §3.3 的条件对任意 2 的幂级差成立（子集性质），但**先按相邻级 ±1 实现并在 T3 自检里覆盖跳级用例** |
 | R4 | `uint16` 高度的世界单位换算精度 | 保留"整数高度 + 单一 `height_scale`"（源工程语义），`height_scale` 为 float、在最后一步相乘 |
@@ -534,9 +534,9 @@ CPU 侧自检：相邻 tile 共享边上的 texel 原点差 == 期望值。
 | Mesh 模式枚举 / 解析 / 容量 | `inc/hgl/mtl/MeshShaderMode.h` |
 | 模式描述符注册表 | `src/ShaderGen/meshgen/MeshModeDescriptor.h` |
 | CharQuad（地形模式的骨架参照） | `src/ShaderGen/meshgen/MeshShaderModeCharQuad.h`、`ShaderLibrary/mesh/char_quad.glsl.tmpl` |
-| BDA 契约（单一真源） | `inc/hgl/graph/ShaderBufferSources.h` |
-| 根地址 push | `inc/hgl/graph/RootAddressPush.h` |
-| 全局 SSBO 池 | `inc/hgl/graph/module/GlobalSSBOBufferRegistry.h`、`inc/hgl/graph/ssbo/SSBOTypes.h` |
+| BDA 契约（单一真源） | `inc/hgl/mtl/ShaderBufferSources.h` |
+| 根地址 push | `inc/hgl/scene/RootAddressPush.h` |
+| 全局 SSBO 池 | `inc/hgl/scene/module/GlobalSSBOBufferRegistry.h`、`inc/hgl/scene/ssbo/SSBOTypes.h` |
 | 专用管线参照 | `inc/hgl/ecs/support/line/*.h`、`src/ecs/support/line/*.cpp`、`src/ecs/core/DefaultSystems.cpp:136` |
 | 间接绘制 / GPU count 参照 | `example/ApiValidation/ComputeIndirectCount.cpp`、`src/ecs/support/pipeline/PipelineMaterialRenderer.cpp:52-65` |
 | 导数法线 NTB 模块 | `ShaderLibrary/ntb/ntb_derivative_normalmap.glsl` |

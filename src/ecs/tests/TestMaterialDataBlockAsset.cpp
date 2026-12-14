@@ -14,8 +14,8 @@
 #include <hgl/asset/AssetURI.h>
 #include <hgl/asset/generated/MaterialDataBlockMeta.gen.h>
 #include <hgl/filesystem/FileSystem.h>
-#include <hgl/graph/asset/MaterialDataBlockObject.h>
-#include <hgl/graph/asset/MaterialDataBlockRegistry.h>
+#include <hgl/scene/asset/MaterialDataBlockObject.h>
+#include <hgl/scene/asset/MaterialDataBlockRegistry.h>
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

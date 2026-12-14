@@ -1,6 +1,6 @@
 #include "EnvironmentPresets.h"
 
-#include <hgl/graph/asset/EnvironmentAsset.h>
+#include <hgl/scene/asset/EnvironmentAsset.h>
 
 namespace hgl::scene::builtin
 {

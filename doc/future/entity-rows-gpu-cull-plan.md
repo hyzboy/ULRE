@@ -104,7 +104,7 @@ grep -rn 'EntityGPU' inc/ src/ example/ ShaderLibrary/ src/Tools/
 
 - 落位：**`WorldAddresses` 加一字段 `addr_entity_gpu`**（随 `pc_root.addr_world_addresses` 下发）。
 - 连带面**五处**（改地址表的固定动作，漏一处就红，见技能 `ulre-ecs-layer`）：
-  ① `inc/hgl/graph/ubo/WorldAddresses.h`（C++ 真源 struct）
+  ① `inc/hgl/scene/ubo/WorldAddresses.h`（C++ 真源 struct）
   ② `ShaderLibrary/ubo/scene_ubo.glsl`（`buffer WorldAddressesRef` 镜像）
   ③ 门的两条 parity 用例（`W.world-addresses-struct-parity` / `W.world-addresses-field-ownership`）
   ④ `src/ecs/tests/TestRenderItemDataStorage.cpp` 的**三份内嵌 GLSL 夹具** + 逐字段 `static_assert`
@@ -212,7 +212,7 @@ layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer Worl
 #define world_addresses WorldAddressesRef(pc_root.addr_world_addresses)
 ```
 - ⇒ 着色器直接 `world_addresses.addr_entity_gpu` 即得**本帧那一槽**的实体表地址（`pc_root` 本就指向本帧槽）；
-- C++ 端同序同型：`inc/hgl/graph/ubo/WorldAddresses.h`（`addr_entity_gpu` 偏移 40）；槽常量
+- C++ 端同序同型：`inc/hgl/scene/ubo/WorldAddresses.h`（`addr_entity_gpu` 偏移 40）；槽常量
   `kWorldAddressesSlotCount = HGL_FRAME_SLOT_TOTAL`、`kWorldAddressesSlotStride = 128`（两份 `static_assert` 兜底）。
 
 ### 7.3 门的约束（写新结构前必读）
@@ -786,7 +786,7 @@ cull 派发（RenderFrameSync，本帧）
 | `src/ecs/support/pipeline/PrimitiveBatchPipeline.cpp` | guard 重写：**逐批**评估 + 批号分配 + 标签直写 + 切片装配（起点 4 行对齐）；`row_cursor` 容量前置检查；全量/部分接管分别记账；`RunCulling` 仅在**全量**接管时跳过 CPU 剔除 |
 | `inc/hgl/ecs/support/pipeline/PrimitiveBatchPipeline.h` | `IsGPUCullFullTakeoverActive()` + `gpu_cull_full_frame_`（按批粒度接管下，部分接管时 CPU-driven 批仍需 CPU 剔除，否则退化成"全项提交"） |
 | `inc/hgl/ecs/core/render/MaterialBatch.h(.cpp)` | `gpu_row_base / gpu_capacity`（切片；`Clear()` 复位） |
-| `inc/hgl/graph/RootAddressPush.h` | push 末尾追加三个字节偏移（追加式 ⇒ 既有位置调用不受影响） |
+| `inc/hgl/scene/RootAddressPush.h` | push 末尾追加三个字节偏移（追加式 ⇒ 既有位置调用不受影响） |
 | `src/ecs/support/pipeline/PipelineMaterialRenderer.cpp` | 绘制段偏移/段长 = 切片（`first = row_base`、`maxCount = capacity`）；push 三表地址加 `row_base × 行字节` |
 | `src/ecs/support/cull/CPUCullReferenceSystem.cpp` | 相位随 cull 迁 `RenderFrameSync` + `AddDependency<GPUCullSystem>()`；`CheckShadowFacts` 改**逐批切片走查**（行→实体走 l2w 行号反查，多批交错下保序表作废）+ 两本账交叉核对 + overflow 硬判据 |
 | `example/Material/PBRSpheres.cpp` | `PBR_MULTIBATCH=1`：网格后半走第二套配方（同 def / cull off）⇒ 期望 2 个批 |
@@ -883,12 +883,12 @@ cull 派发（RenderFrameSync，本帧）
 
 | # | 事实 | 落点 |
 |---|---|---|
-| 1 | 池行是**单源表**：CPU struct / GLSL 字段名 / 字段类型 / 偏移断言全部由一张 X 列表生成 | `inc/hgl/graph/ShaderBufferSources.h`（`HGL_MESH_DRAW_PARAMS_FIELD_LIST`） |
+| 1 | 池行是**单源表**：CPU struct / GLSL 字段名 / 字段类型 / 偏移断言全部由一张 X 列表生成 | `inc/hgl/mtl/ShaderBufferSources.h`（`HGL_MESH_DRAW_PARAMS_FIELD_LIST`） |
 | 2 | 行布局 = 头 9×4B + **4B 对齐填充** + 11×uint64 = **128B**；`static_assert(MeshDrawParamsLayoutValid())` 抓漂移 | 同上（`MeshDrawParamsLayoutValid` / `static_assert`） |
 | 3 | ⇒ 新增一个 `uint` 头字段**正好吃掉那 4B 填充**：总长仍 128B、uint64 尾偏移不动 | —— |
 | 4 | GLSL 侧镜像 `MeshDrawParamsHeadData`：9 字段 + `uint8_t _pad[92]` ⇒ 加字段须同步改 `_pad[92] → _pad[88]` | `ShaderLibrary/ecs/entity_gpu_cull.glsl` |
 | 5 | **门有对表用例**：`E.mesh-draw-params-head-parity` 解析 X 列表**头字段**并与镜像逐字段比 + 断言步长 128 | `src/Tools/ShaderGen/ShaderResourceSchemaRegressionGate.cpp`（`RunMeshDrawParamsHeadParityCase`） |
-| 6 | 池行作者（唯一写 `addr_meshlets` 的地方）就在 meshlet 分支里，`meshlet_count` 成员近在咫尺 | `src/SceneGraph/VKGeometry.cpp`（`if (HasMeshlets())`）+ `inc/hgl/graph/geo/VKGeometry.h`（`meshlet_count` / `SetMeshlets`） |
+| 6 | 池行作者（唯一写 `addr_meshlets` 的地方）就在 meshlet 分支里，`meshlet_count` 成员近在咫尺 | `src/Scene/VKGeometry.cpp`（`if (HasMeshlets())`）+ `inc/hgl/scene/geo/VKGeometry.h`（`meshlet_count` / `SetMeshlets`） |
 | 7 | CPU 账的 X 口径：`mesh_cmd->groupCountX = db.geometry->GetMeshletCount()` | `src/ecs/support/pipeline/PrimitiveBatchPipeline.cpp`（`WriteMeshDrawCommands`） |
 | 8 | GPU gather 侧**已能读池行**（`#define mesh_draw_params_pool …rows`）⇒ 加字段后可直接算 X | `ShaderLibrary/ecs/entity_gpu_cull.glsl` |
 | 9 | 网格着色器侧无需新变体：镜像声明**无条件**发射 `#define sbo_meshlets MeshletDescriptorRef(draw_params.addr_meshlets)`；meshlet 与经典路径由 `draw_params` 决定 | `src/ShaderGen/meshgen/MeshShaderVertexAdapter.h` |
@@ -1898,7 +1898,7 @@ M9 钉 guard 入口 `EnsureInitialized` + 禁 `gpu_cull->IsDispatchSettled()`/`I
 OffscreenWorld+CSM 同应用 = 第 5 个离屏 RT 必 fail-fast（合理组合，非极端场景）。
 `Resize` 不泄漏（`RebuildOffscreenRT` 复用同一 rtd 只重建纹理/FBO）。
 **已修（2026-10-07，走 A，`d9b2c6886`）**：新增 `OffscreenSlotBands`（占用位图 first-fit
-+ 显式归还，纯算术可单测，`inc/hgl/graph/module/OffscreenSlotBands.h`）；RTM 游标删除、
++ 显式归还，纯算术可单测，`inc/hgl/scene/module/OffscreenSlotBands.h`）；RTM 游标删除、
 registry 登记 slot_base/slot_count、`Destroy` 归还（创建失败路径 BandGuard 收口）、`Release`
 后 Reset。EnvironmentSystem 零改动（handle reset ⇒ Deleter ⇒ Destroy ⇒ 归还天然接通）。
 判据：Test 43（生命周期账 a-f 含 C3① 场景重放 + §9 M10 接线契约/游标禁复活）；端到端探针

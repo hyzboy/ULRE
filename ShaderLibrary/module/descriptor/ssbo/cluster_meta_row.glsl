@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // @ulre-codegen begin
 //   由 src/Tools/BufferGen/buffer_gen.py 生成，请勿手工修改。
-//   源：inc/hgl/graph/ssbo/ClusterRows.h → ClusterMetaRow
+//   源：inc/hgl/scene/ssbo/ClusterRows.h → ClusterMetaRow
 //   布局：kind=ssbo bda=1 access=readwrite size=16 align=16 ref_align=16
 //   说明：DAG 链接信息（16B）：owner_group、refined_group（0xFFFFFFFF = 叶），depth_flags 低 8 位深度、次 8 位 flags。
 // @ulre-codegen end

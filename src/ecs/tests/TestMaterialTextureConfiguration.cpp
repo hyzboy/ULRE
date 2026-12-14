@@ -1,5 +1,5 @@
-#include <hgl/graph/asset/MaterialTextureConfigurationFile.h>
-#include <hgl/graph/module/TextureManager.h>
+#include <hgl/scene/asset/MaterialTextureConfigurationFile.h>
+#include <hgl/scene/module/TextureManager.h>
 #include <hgl/asset/AssetID.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/log/Log.h>

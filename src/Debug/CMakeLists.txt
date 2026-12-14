@@ -1,4 +1,4 @@
-﻿# ============================================================================
+# ============================================================================
 # ULRE.Debug —— DEBUG 通道开关的唯一定义目标（ULRE_DEBUG.toml 的加载与解析）
 #
 # 为什么单独成库：它只依赖 CMCore，却被 Vulkan / SceneGraph / ECS / Work 各层共用，
@@ -18,7 +18,7 @@
 SET(DEBUG_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/common)
 
 SET(DEBUG_FILES ${DEBUG_INCLUDE_PATH}/BuildFeatures.h
-                ${DEBUG_INCLUDE_PATH}/DebugChannel.h
+                ${ROOT_INCLUDE_PATH}/hgl/debug/DebugChannel.h
                 DebugChannel.cpp)
 
 SOURCE_GROUP("Debug" FILES ${DEBUG_FILES})

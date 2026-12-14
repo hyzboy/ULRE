@@ -18,15 +18,15 @@
 #include <hgl/ecs/support/storage/EntityGPUTable.h>
 #include <hgl/ecs/systems/tick/TransformSystem.h>
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
-#include <hgl/graph/ubo/ModelExpansionArena.h>
-#include <hgl/graph/ssbo/MeshletWorkItem.h>
+#include <hgl/scene/ubo/ModelExpansionArena.h>
+#include <hgl/scene/ssbo/MeshletWorkItem.h>
 #include <hgl/type/MemoryUtil.h>
-#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/mtl/MeshShaderLimits.h>
 #include <hgl/mtl/ShaderLibraryPack.h>
-#include <hgl/graph/module/ShaderProgramManager.h>
-#include <hgl/graph/module/BufferManager.h>
-#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/scene/module/ShaderProgramManager.h>
+#include <hgl/scene/module/BufferManager.h>
+#include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/buffer/BufferPolicy.h>
@@ -49,7 +49,7 @@
 #include <hgl/mtl/DebugViewMode.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/type/Smart.h>
-#include <hgl/common/DebugChannel.h>
+#include <hgl/debug/DebugChannel.h>
 #include <hgl/log/Log.h>
 // 生成器开关（`#if ULRE_ENABLE_SHADER_PROGRAM_BUILD`）的唯一定义处：ON 时头内默认 1，
 // OFF 时 CMake 全局下发 0。必须显式包含，不能靠间接包含。

@@ -1,5 +1,5 @@
 // 资源遥测生产注销点逐项验收（交接评审④）：PL1–PL7 纯 CPU，PL8 需真实设备
-#include <hgl/graph/geo/GeometryFactory.h>
+#include <hgl/scene/geo/GeometryFactory.h>
 //（缺设备自行 [SKIP]，不折算成通过）
 //
 // 评审④指出：行为测试只覆盖了 ModelAssetRegistry，其余新增注销点的真实销毁、
@@ -51,20 +51,20 @@
 // PL7 读生产源码），ctest 注册已提供 WORKING_DIRECTORY。PL8 需要可用的
 // Vulkan 设备与窗口系统；缺任一环自行跳过，与其余 GPU 测试同口径。
 
-#include <hgl/graph/module/TextureAssetTable.h>
-#include <hgl/graph/module/TextureManager.h>
-#include <hgl/graph/asset/GeometryAsset.h>
-#include <hgl/graph/asset/GeometryAssetRegistry.h>
-#include <hgl/graph/asset/PrimitiveAssetRegistry.h>
+#include <hgl/scene/module/TextureAssetTable.h>
+#include <hgl/scene/module/TextureManager.h>
+#include <hgl/scene/asset/GeometryAsset.h>
+#include <hgl/scene/asset/GeometryAssetRegistry.h>
+#include <hgl/scene/asset/PrimitiveAssetRegistry.h>
 #include "LifecycleTestAccess.h"
-#include <hgl/graph/asset/PrimitiveAssetSpec.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/geo/VKGeometry.h>
-#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/graph/module/RenderPassManager.h>
-#include <hgl/graph/module/ShaderProgramManager.h>
-#include <hgl/graph/geo/GeometryVertexFormat.h>
-#include <hgl/graph/ssbo/SSBOTypes.h>
+#include <hgl/scene/asset/PrimitiveAssetSpec.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/geo/VKGeometry.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/module/RenderPassManager.h>
+#include <hgl/scene/module/ShaderProgramManager.h>
+#include <hgl/scene/geo/GeometryVertexFormat.h>
+#include <hgl/scene/ssbo/SSBOTypes.h>
 #include <hgl/common/RenderOptions.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/mtl/PipelineConfig.h>
@@ -434,7 +434,7 @@ namespace
 
         AnsiString prim_cpp;
 
-        if (!ReadSource(OS_TEXT("src/SceneGraph/asset/PrimitiveAssetRegistry.cpp"), prim_cpp))
+        if (!ReadSource(OS_TEXT("src/Scene/asset/PrimitiveAssetRegistry.cpp"), prim_cpp))
         {
             Check(false, "PL4 源码契约：必须能读到 PrimitiveAssetRegistry.cpp");
             return;
@@ -569,8 +569,8 @@ namespace
     {
         AnsiString ssbo_cpp, ssbo_hdr, rp_cpp;
 
-        if (!ReadSource(OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"), ssbo_cpp)
-            || !ReadSource(OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"), ssbo_hdr)
+        if (!ReadSource(OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"), ssbo_cpp)
+            || !ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"), ssbo_hdr)
             || !ReadSource(OS_TEXT("src/Vulkan/VKRenderPass.cpp"), rp_cpp))
         {
             Check(false, "PL7 源码契约：必须能读到两个设备绑定发布者的源码");

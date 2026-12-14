@@ -42,12 +42,12 @@
 //   AM_DUMP=<tag> 帧 8 帧内回读落原始字节后退出（像素判据）
 //   AM_YAW/AM_PITCH/AM_DIST/AM_TX/AM_TY/AM_TZ  相机覆盖
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/geo/InlineGeometry.h>
-#include<hgl/graph/geo/GeometryVertexFormat.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
-#include<hgl/graph/ssbo/MaterialDataRows.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/geo/GeometryVertexFormat.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/color/Color.h>

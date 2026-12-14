@@ -26,10 +26,10 @@
 以下 include 仍在 `src/Vulkan` / `inc/hgl/vk` 内出现，但**都不是上层管理器依赖**，
 而是共享**数据/契约类型**：
 
-- `hgl/graph/data/BitmapData.h`、`ImageRegion.h`、`hgl/graph/ubo/ViewportInfo.h`、
-  `hgl/graph/ubo/EnvironmentInfo.h`、`hgl/graph/CameraInfo.h`、`hgl/graph/mesh/Primitive.h`、
-  `hgl/graph/font/Font.h`、`hgl/graph/geo/GeometryVertexFormat.h`、
-  `hgl/graph/ShaderBufferSource(s).h`、`hgl/graph/texture/TextureLoader.h`
+- `hgl/scene/data/BitmapData.h`、`ImageRegion.h`、`hgl/scene/ubo/ViewportInfo.h`、
+  `hgl/scene/ubo/EnvironmentInfo.h`、`hgl/graph/CameraInfo.h`、`hgl/scene/mesh/Primitive.h`、
+  `hgl/scene/font/Font.h`、`hgl/scene/geo/GeometryVertexFormat.h`、
+  `hgl/scene/ShaderBufferSource(s).h`、`hgl/scene/texture/TextureLoader.h`
 
 判定依据：这些头里没有管理器类、没有生命周期协调逻辑，只有 POD/值结构与纯函数声明
 （`DebugCaptureQueue` 与 `FrameDebugger` 仅读 `CameraInfo` 的字段做诊断）。

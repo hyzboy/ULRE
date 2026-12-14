@@ -9,7 +9,7 @@
 #include <hgl/ecs/systems/tick/CameraSystem.h>
 #include <hgl/ecs/systems/tick/TransformSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
-#include <hgl/graph/ubo/LightRow.h>   // T6b：光源行（世界私有 addr_lights）的结构契约
+#include <hgl/scene/ubo/LightRow.h>   // T6b：光源行（世界私有 addr_lights）的结构契约
 #include <hgl/ecs/support/storage/LightRowTable.h>   // T6b：光源行表（世界私有行表的 CPU 权威）
 
 // T6b 光源行结构契约（编译期）：布局/对齐/容量/枚举覆盖性 —— 任一漂移当场失败。
@@ -20,8 +20,8 @@ static_assert(hgl::scene::kLightRowCapacity == 16, "光源行容量冻结为 16�
 static_assert(hgl::scene::kMainLightRowIndex == 0, "主方向光恒为 0 号行（阴影域与 shader 均按此假设）");
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/support/storage/CameraSlotGuard.h>
-#include <hgl/graph/render/shadow/CascadedShadowController.h>
-#include <hgl/graph/module/OffscreenSlotBands.h>
+#include <hgl/scene/render/shadow/CascadedShadowController.h>
+#include <hgl/scene/module/OffscreenSlotBands.h>
 #include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/filesystem/FileSystem.h>
@@ -239,7 +239,7 @@ static bool ParseGlslStructFields(const std::string &glsl, const char *struct_na
 
 static int CheckMaterialInstanceAddressesRowMirror()
 {
-    const std::string header = ReadRepoTextFile("inc/hgl/graph/ShaderBufferSources.h");
+    const std::string header = ReadRepoTextFile("inc/hgl/mtl/ShaderBufferSources.h");
     const std::string glsl   = ReadRepoTextFile("ShaderLibrary/domain/root_bindings.glsl");
 
     if (header.empty() || glsl.empty())
@@ -2090,7 +2090,7 @@ int main(int argc, char** argv)
               "阴影 pass 不再判定 masked caster 的行需求——行未就绪时仍采深度会写出实心影子" },
             // ── 禁复活（S1 收敛，2026-10-11：描述符契约层 + 三处恒空消费者）──
             { "MaterialProgramAssembler.cpp",
-              OS_TEXT("src/ShaderProgramBuild/builder/MaterialProgramAssembler.cpp"),
+              OS_TEXT("src/MtlShaderBuild/builder/MaterialProgramAssembler.cpp"),
               "SerializedDescriptorEntry",
               "描述符条目载体已按 S1 整体删除（生产点为 0、消费者或空转或自比）：要恢复"
               "「按 definition 声明描述符」必须先重做载体与其真源，勿在生成器里补半套",
@@ -2137,7 +2137,7 @@ int main(int argc, char** argv)
               true },
             { "MaterialRecipe.h", OS_TEXT("inc/hgl/mtl/MaterialRecipe.h"),
               "ToGLSLSamplerTypeName",
-              "ToGLSLSamplerTypeName 已于 2026-10-11 F-2 删除（0 调用）：GLSL 采样器类型名走 inc/hgl/common/TextureSamplerTypeDef.h 的 GetSamplerTypeName",
+              "ToGLSLSamplerTypeName 已于 2026-10-11 F-2 删除（0 调用）：GLSL 采样器类型名走 inc/hgl/graph/contracts/TextureSamplerTypeDef.h 的 GetSamplerTypeName",
               true },
             { "GlslModuleMetadata.h", OS_TEXT("inc/hgl/mtl/GlslModuleMetadata.h"),
               "GetNormalizedGlslModuleDependency",
@@ -2147,11 +2147,11 @@ int main(int argc, char** argv)
               "GetMaterialRowID",
               "MaterialData::GetMaterialRowID 已删除，授权记录不再持有组件行号",
               true },
-            { "ShaderArtifactStore.cpp", OS_TEXT("src/ShaderMaterialData/ShaderArtifactStore.cpp"),
+            { "ShaderArtifactStore.cpp", OS_TEXT("src/MtlData/ShaderArtifactStore.cpp"),
               "ToOSString(ShaderArtifactSPVExtension)",
               "artifact 扩展名单一真源 = inc/hgl/mtl/ShaderArtifactContract.h：SPV 文件名必须由常量拼出，不得再硬编码字面量（2026-10-11 F-3 修正）",
               false },
-            { "ShaderProgramBuild/CMakeLists.txt", OS_TEXT("src/ShaderProgramBuild/CMakeLists.txt"),
+            { "ShaderProgramBuild/CMakeLists.txt", OS_TEXT("src/MtlShaderBuild/CMakeLists.txt"),
               "BlendMode.h",
               "BlendMode 枚举已于 2026-10-11 F-3 删除（全仓 0 使用）；混合状态由运行时管线状态管，不建材质侧类型",
               true },
@@ -2172,16 +2172,16 @@ int main(int argc, char** argv)
             { "MaterialRecipe.h", OS_TEXT("inc/hgl/mtl/MaterialRecipe.h"),
               "GLSLSamplerType",
               "材质侧的 6 项采样器类型枚举已于 2026-10-11 S3b 收敛掉：类型与名字表唯一真源 = "
-              "inc/hgl/common/TextureSamplerTypeDef.h 的 SamplerType（两套枚举数值不同，会让哈希与名字映射各说一套）",
+              "inc/hgl/graph/contracts/TextureSamplerTypeDef.h 的 SamplerType（两套枚举数值不同，会让哈希与名字映射各说一套）",
               true },
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "static_cast<GLSLSamplerType>",
               "按索引序把名字映射成枚举值的解析器已删（枚举一改即静默错位）：改走 ParseSamplerType（大小写不敏感、未知名 ⇒ Error）",
               true },
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "ParsePolicy(", "MaterialVertexProviderPolicy 的名字表已归位到枚举定义处（MaterialRecipe.h，2026-10-11 S3b-2）："
               "解析文件里不得再有本地单向解析器", true },
-            { "GlslModuleFile.cpp", OS_TEXT("src/ShaderMaterialData/GlslModuleFile.cpp"),
+            { "GlslModuleFile.cpp", OS_TEXT("src/MtlData/GlslModuleFile.cpp"),
               "ParseKind(", "GlslModuleKind 的名字表已归位到枚举定义处（GlslModule.h，2026-10-11 S3b-2）", true },
             { "MaterialRecipe.h", OS_TEXT("inc/hgl/mtl/MaterialRecipe.h"),
               "ResolvedMaterialRenderState GetNormalizedRecipeRenderState(", "归一化取用口已收敛为 TryGetNormalizedRecipeRenderState(recipe, out_state)（S4b/D4，2026-10-12）："
@@ -2191,7 +2191,7 @@ int main(int argc, char** argv)
               "double_sided 全链已删，不得复活", true },
             { "MaterialRecipe.h", OS_TEXT("inc/hgl/mtl/MaterialRecipe.h"),
               "double_sided", "同上（S4b/D2）：overrides / 取用口 / 哈希输入里都不得再有它", true },
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "double_sided", "同上（S4b/D2）：render_state 段不再解析该键（写入 ⇒ 未知键报错）", true },
             { "VKRenderPass.cpp", OS_TEXT("src/Vulkan/VKRenderPass.cpp"),
               "double_sided", "同上（S4b/D2）：管线创建侧不再有该值的 cull NONE 覆盖分支", true },
@@ -2200,17 +2200,17 @@ int main(int argc, char** argv)
               "src/Vulkan/VKString.{h,cpp}（Vk<->文本注册表，9 个枚举 + DynamicState 大表）已于 2026-10-11 整删"
               "（全仓 0 消费者）：Vk 枚举文本名的唯一真源 = inc/hgl/mtl/VkEnumText.h，不得再引入第二套注册表",
               true },
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "LessOrEqual",
               "Vk 枚举文本名单一真源 = inc/hgl/mtl/VkEnumText.h（S3a 收敛，2026-10-11）："
               "解析文件里不得再出现枚举名字面量，也不得再手写 name<->value 表",
               true },
-            { "SamplerPreset.cpp", OS_TEXT("src/ShaderMaterialData/SamplerPreset.cpp"),
+            { "SamplerPreset.cpp", OS_TEXT("src/MtlData/SamplerPreset.cpp"),
               "ClampToEdge",
               "同上：contract/sampler.toml 的 filter/mipmap_mode/address_mode/compare_op 一律走 VkEnumText.h",
               true },
             { "MaterialRecipeFile.cpp",
-              OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+              OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "key != \"swizzle\"",
               "材质侧纹理采样选项（filter/wrap/swizzle/anisotropy/lod/compare_op）已于 2026-10-11 S2 整删："
               "双端空转（0 材质授权 + 0 消费者），运行期采样器真源 = ShaderLibrary/contract/sampler.toml 预设表；"
@@ -2229,7 +2229,7 @@ int main(int argc, char** argv)
               "该材质因此长期编不过）；世界 shadow 行的别名宏必须带前缀（现为 shadow_info）",
               true },
             // ── 禁复活（D8 收敛，2026-09-26 实测证据见 doc/backlog.md D8）──
-            { "ShaderProgramManager.cpp", OS_TEXT("src/SceneGraph/module/ShaderProgramManager.cpp"),
+            { "ShaderProgramManager.cpp", OS_TEXT("src/Scene/module/ShaderProgramManager.cpp"),
               "ScanSPVHasDiscard",
               "程序级 SPIRV 扫描已按 D8 删除（常量写错从未命中 + 唯一调用点在 stage 缓存"
               "命中分支 + 结果被文本扫描硬赋值覆盖，实测三层恒 0）；确需程序级判据请重做",
@@ -2375,22 +2375,22 @@ int main(int argc, char** argv)
         const SourceContract kShadowKnobContracts[] =
         {
             // ① 行结构单一真源 + 自动 scale 的布局断言
-            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/graph/ShaderBufferSources.h"),
+            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/mtl/ShaderBufferSources.h"),
               "HGL_MATERIAL_INSTANCE_ADDRESSES_FIELD_LIST",
               "per-draw 行结构不再是 X 列表单源——CPU/GLSL 两侧从此各自漂移" },
-            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/graph/ShaderBufferSources.h"),
+            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/mtl/ShaderBufferSources.h"),
               "shadow_bias_multiplier",
               "行结构里没有局部偏差倍率字段（bias_multiplier 旋钮无载体）" },
-            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/graph/ShaderBufferSources.h"),
+            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/mtl/ShaderBufferSources.h"),
               "shadow_flags",
               "行结构里没有接收标志位（receive_shadow 旋钮无载体）" },
-            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/graph/ShaderBufferSources.h"),
+            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/mtl/ShaderBufferSources.h"),
               "kMaterialShadowFlagNoReceive",
               "接收标志位的位定义缺失（GLSL 侧将只能硬编码数值）" },
-            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/graph/ShaderBufferSources.h"),
+            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/mtl/ShaderBufferSources.h"),
               "MaterialInstanceAddressesLayoutValid",
               "布局断言退回手列写法——加字段就得再补一条断言，早晚漏" },
-            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/graph/ShaderBufferSources.h"),
+            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/mtl/ShaderBufferSources.h"),
               "sizeof(MaterialInstanceAddresses) == 8",
               "行结构退回了 8B（D3 之前的形态）——接收侧旋钮又没地方放", true },
 
@@ -2677,23 +2677,23 @@ int main(int argc, char** argv)
         static const SourceContract kBandContracts[] =
         {
             { "CascadedShadowController.h",
-              OS_TEXT("inc/hgl/graph/render/shadow/CascadedShadowController.h"),
+              OS_TEXT("inc/hgl/scene/render/shadow/CascadedShadowController.h"),
               "uint32_t cache_scroll_band_texels[kMaxShadowCascades] = { 0, 16, 16, 32 }",
               "texel 口径主参数被删/改默认档——横向锚定步长退回世界米口径（失去跨分辨率可比的量子语义）" },
             { "CascadedShadowController.cpp",
-              OS_TEXT("src/SceneGraph/render/shadow/CascadedShadowController.cpp"),
+              OS_TEXT("src/Scene/render/shadow/CascadedShadowController.cpp"),
               "lateral_anchor = (2.0f * band * radius) / denom;",
               "L=2B·r0/(M−1.416B) 闭式被改——锚定格不再是该级 texel 的整数倍（环形偏移会引入亚 texel 抖动）" },
             { "CascadedShadowController.cpp",
-              OS_TEXT("src/SceneGraph/render/shadow/CascadedShadowController.cpp"),
+              OS_TEXT("src/Scene/render/shadow/CascadedShadowController.cpp"),
               "const float denom = map_size - 1.416f * band;",
               "退化保护被删——B ≥ M/1.416 时除零/负半径（NaN 半径会让整级联消失）" },
             { "CascadedShadowController.cpp",
-              OS_TEXT("src/SceneGraph/render/shadow/CascadedShadowController.cpp"),
+              OS_TEXT("src/Scene/render/shadow/CascadedShadowController.cpp"),
               "config_.cache_scroll_band_texels[c]",
               "调用点未逐级传 B——退化成所有级联共用一个步长（远景级联条带退化）" },
             { "CascadedShadowController.h",
-              OS_TEXT("inc/hgl/graph/render/shadow/CascadedShadowController.h"),
+              OS_TEXT("inc/hgl/scene/render/shadow/CascadedShadowController.h"),
               "cache_lateral_anchor_step",
               "世界米口径的横向锚定字段复活——与 texel 口径主参数并存会造成两套步长语义",
               true },
@@ -3946,7 +3946,7 @@ int main(int argc, char** argv)
               "world_owner",
               "pass 相机不再校验\"属本世界\"（跨世界相机会污染对方世界的相机行）" },
             // ④ 世界表里必须有这三个世界私有地址（漏了 = 着色器解引用错地址）
-            { "WorldAddresses.h", OS_TEXT("inc/hgl/graph/ubo/WorldAddresses.h"),
+            { "WorldAddresses.h", OS_TEXT("inc/hgl/scene/ubo/WorldAddresses.h"),
               "addr_camera_info",
               "世界表丢了相机行地址" },
             // ── 禁复活 ──
@@ -3958,7 +3958,7 @@ int main(int argc, char** argv)
               "::hgl::scene::GlobalSSBOType::CameraInfo",
               "设备级 CameraInfo 行池已按 C1-3 整删（复活 = 多世界共用一份相机行）",
               true },
-            { "GlobalAddresses.h", OS_TEXT("inc/hgl/graph/ubo/GlobalAddresses.h"),
+            { "GlobalAddresses.h", OS_TEXT("inc/hgl/scene/ubo/GlobalAddresses.h"),
               "addr_camera_info",
               "世界私有相机行地址出现在设备级全局表（多世界共用一份 ⇒ 同帧互相覆写）",
               true },
@@ -3971,11 +3971,11 @@ int main(int argc, char** argv)
               "DrawItemIDStorage",
               "二级绘制索引表已整族删除（同上）",
               true },
-            { "WorldAddresses.h", OS_TEXT("inc/hgl/graph/ubo/WorldAddresses.h"),
+            { "WorldAddresses.h", OS_TEXT("inc/hgl/scene/ubo/WorldAddresses.h"),
               "addr_global_render_items",
               "世界表不许再挂 4-ID 池表地址（该表已删）",
               true },
-            { "WorldAddresses.h", OS_TEXT("inc/hgl/graph/ubo/WorldAddresses.h"),
+            { "WorldAddresses.h", OS_TEXT("inc/hgl/scene/ubo/WorldAddresses.h"),
               "addr_draw_item_ids",
               "世界表不许再挂二级索引表地址（该表已删）",
               true },
@@ -4018,11 +4018,11 @@ int main(int argc, char** argv)
             { "WorldGPUResources.cpp", OS_TEXT("src/ecs/support/render/WorldGPUResources.cpp"),
               "want.addr_lights = pick(",
               "光源行地址不取本世界表（2026-10-07 起同走 0 地址统一口径）" },
-            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
+            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/scene/ubo/EnvironmentInfo.h"),
               "ShadowInfo  shadow;",
               "T6b/P4 禁复活：影子数据回到 env profile（profile 可被多世界共享 ⇒ 互踩）",
               true },
-            { "EnvironmentManager.h", OS_TEXT("inc/hgl/graph/module/EnvironmentManager.h"),
+            { "EnvironmentManager.h", OS_TEXT("inc/hgl/scene/module/EnvironmentManager.h"),
               "GetShadowAddress",
               "T6b/P4 禁复活：影子地址重新经 env profile 取（旧形态）",
               true },
@@ -4836,22 +4836,22 @@ int main(int argc, char** argv)
               "inline const char *GetMaterialVertexNormalModeName(",
               "顶点法线模式的名字表未归位（S3b-3 与 S3b-2 同址口径；阶段二/三随领域枚举归位）" },
             // 禁复活：名字↔值不得再出现第二处（本地单向解析器）
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "ParseVertexInput(", "本地单向顶点输入解析器复活（名字表已归位到 VertexShaderNodeConfig.h）", true },
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "ParseMapping(", "本地单向位置映射解析器复活（应走 hgl::serialize::EnumParse）", true },
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "ParseOrientation(", "本地单向朝向解析器复活（应走 hgl::serialize::EnumParse）", true },
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "ParseScale(", "本地单向缩放解析器复活（应走 hgl::serialize::EnumParse）", true },
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "ParseProjection(", "本地单向投影解析器复活（应走 hgl::serialize::EnumParse）", true },
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "ParseVertexNormalMode(", "本地单向法线模式解析器复活（应走 ParseMaterialVertexNormalMode）", true },
             // ⑪ 材质错误口径（2026-10-14 用户）：材质未知/写错 ⇒ **直接报错**，运行时走错误材质 = 棋盘格。
             //    加载期（单份配方写错）与运行期（配方声明的领域不可解析）两条路径都要出声；
             //    后者曾长期静默（mtl 侧换成保底材质 + ECS 侧当"构建成功"）。
-            { "MaterialResolver.cpp", OS_TEXT("src/ShaderMaterialData/MaterialResolver.cpp"),
+            { "MaterialResolver.cpp", OS_TEXT("src/MtlData/MaterialResolver.cpp"),
               "u8\"[MaterialFallback] %s: \\\"%s\\\" => 回退错误材质 %s\"",
               "未知材质定义 ID 的唯一报错点丢失（该路径曾静默：mtl 侧替换 + ECS 侧当成功）" },
             { "RenderCollectSystem.cpp", OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"),
@@ -4864,43 +4864,43 @@ int main(int argc, char** argv)
             //    依赖调用顺序的粘性状态 —— 这是更强的机制（不可能出现「忘了压栈」）。
             //    运行期断言见 TestMaterialRecipeFile 的 CheckNestedPipelineDiagnostic
             //    （嵌套表内枚举解析失败 ⇒ table=render_state.pipeline / key=cull_mode）。
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "SplitTablePath(AnsiString(archive.FailedPath()), table, key);",
               "失败路径不再被切成「表 + 键」（诊断会退化成整条路径或空表名）" },
             // 2026-11 起配方解析彻底脱离 toml11 结构层：文本只由
             // `hgl::serialize::FromTomlText` 转成自有 `Value` 树，原始写法从树上回填。
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "const hgl::serialize::Value *node = root.FindByPath(archive.FailedPath());",
               "失败键的原始字符串回填丢失（诊断里的 value 列会变空）" },
             // 禁复活：格式绑定结构解析。结构信息只允许来自生成的 `StructSerializer<T>`。
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "toml::value", "toml11 结构层复活（结构解析必须只走生成的 StructSerializer<T>）", true },
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "toml::parse_str", "直接调用 toml11 解析器复活（文本入口只能走 FromTomlText）", true },
             // 禁复活：几何资产的 toml11 结构层与手工表遍历已全部收归生成的
             // `StructSerializer<GeometryAssetSpec>`（`[builtin.<shape>]` 展开成 14 个固定键）。
-            { "GeometryAssetFile.cpp", OS_TEXT("src/SceneGraph/asset/GeometryAssetFile.cpp"),
+            { "GeometryAssetFile.cpp", OS_TEXT("src/Scene/asset/GeometryAssetFile.cpp"),
               "toml::value", "几何资产 toml11 结构层复活（结构解析必须只走生成的 StructSerializer<T>）", true },
-            { "GeometryAssetFile.cpp", OS_TEXT("src/SceneGraph/asset/GeometryAssetFile.cpp"),
+            { "GeometryAssetFile.cpp", OS_TEXT("src/Scene/asset/GeometryAssetFile.cpp"),
               "toml::parse_str", "直接调用 toml11 解析器复活（文本入口只能走 FromTomlText）", true },
             // 禁复活：场景资产的 toml11 结构层与 6 张手写键名白名单表已全部收归生成的
             // `ClassMetaInfo`（`ValidateKeysByMeta` 递归下钻），语义校验只吃 `LevelSpec`。
-            { "LevelAssetFile.cpp", OS_TEXT("src/SceneGraph/asset/LevelAssetFile.cpp"),
+            { "LevelAssetFile.cpp", OS_TEXT("src/Scene/asset/LevelAssetFile.cpp"),
               "toml::value", "场景资产 toml11 结构层复活（结构解析必须只走生成的 StructSerializer<T>）", true },
-            { "LevelAssetFile.cpp", OS_TEXT("src/SceneGraph/asset/LevelAssetFile.cpp"),
+            { "LevelAssetFile.cpp", OS_TEXT("src/Scene/asset/LevelAssetFile.cpp"),
               "toml::parse_str", "直接调用 toml11 解析器复活（文本入口只能走 FromTomlText）", true },
             // 正例：键校验必须走生成的 `Class_LevelSpec`，语义校验必须只吃 `LevelSpec`
             // （带 `toml::value &root` 参数的老签名一旦复活，两条路径又会各写一份规则）。
-            { "LevelAssetFile.cpp", OS_TEXT("src/SceneGraph/asset/LevelAssetFile.cpp"),
+            { "LevelAssetFile.cpp", OS_TEXT("src/Scene/asset/LevelAssetFile.cpp"),
               "root, hgl::asset::generated::Class_LevelSpec,",
               "场景键校验未走生成元数据（手写键名白名单会重新长出来）" },
-            { "LevelAssetFile.cpp", OS_TEXT("src/SceneGraph/asset/LevelAssetFile.cpp"),
+            { "LevelAssetFile.cpp", OS_TEXT("src/Scene/asset/LevelAssetFile.cpp"),
               "bool ValidateRelationships(const LevelSpec &spec)",
               "场景语义校验重新耦合后端类型（TOML 与 FlatBuffers 两条路径会各写一份规则）" },
             // 禁复活：调用侧粘性路径栈。这类机制在「值解析失败」时路径为空或继承陈旧表名。
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "ParseTableScope", "调用侧粘性表路径栈复活（值解析失败时会指错表）", true },
-            { "MaterialRecipeFile.cpp", OS_TEXT("src/ShaderMaterialData/MaterialRecipeFile.cpp"),
+            { "MaterialRecipeFile.cpp", OS_TEXT("src/MtlData/MaterialRecipeFile.cpp"),
               "SetParseTable(", "粘性单值表名 setter 复活（路径会变成陈旧值/空 ⇒ 指错位置）", true },
         };
 
@@ -5010,7 +5010,7 @@ int main(int argc, char** argv)
             { "MaterialResolver.h", OS_TEXT("inc/hgl/mtl/MaterialResolver.h"),
               "BuildFallbackMaterialRecipe(MaterialRecipe &out_recipe",
               "回退配方合成 API 缺失（回退材质无权威出处）" },
-            { "MaterialResolver.cpp", OS_TEXT("src/ShaderMaterialData/MaterialResolver.cpp"),
+            { "MaterialResolver.cpp", OS_TEXT("src/MtlData/MaterialResolver.cpp"),
               "MaterialErrorKind::UnknownMaterialDomain",
               "领域不可解析不再被分类（该类错误丢失种类与颜色）" },
 
@@ -5391,24 +5391,24 @@ int main(int argc, char** argv)
         const SourceContract kB3Contracts[] =
         {
             // ① 类型与池
-            { "SSBOTypes.h", OS_TEXT("inc/hgl/graph/ssbo/SSBOTypes.h"),
+            { "SSBOTypes.h", OS_TEXT("inc/hgl/scene/ssbo/SSBOTypes.h"),
               "GeometryAABB,           // 几何本地 AABB（32 B），与 MeshDrawParams 同 ID 索引的平行表",
               "GeometryAABB 不在 ::hgl::scene::GlobalSSBOType 里（AABB 无处成表，只能塞回 MeshDrawParams 行）" },
-            { "GlobalSSBOTypes.h", OS_TEXT("inc/hgl/graph/ssbo/GlobalSSBOTypes.h"),
+            { "GlobalSSBOTypes.h", OS_TEXT("inc/hgl/scene/ssbo/GlobalSSBOTypes.h"),
               "HGL_ENUM_BEGIN(hgl::scene::GlobalSSBOType)",
               "类型名拼写登记块丢失（覆盖性断言与诊断日志失去判据）" },
-            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),
+            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"),
               "sizeof(::hgl::mtl::GeometryAABB)",
               "AABB 池配置缺失（32 B/行、与主表同容量）" },
-            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),
+            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"),
               "aabb_pool->ActivateAllRows()",
               "AABB 池不再走「静态行空间」路径（行号脱离 MeshDrawParams 池 ⇒ 一号双表失效）" },
-            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),
+            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"),
               "一号双表不变量失败",
               "容量/行空间一致性不变量缺失（同号取到别人家 AABB 会静默错剔除）" },
 
             // ② 地址：只多一个 BDA（C++ 与 GLSL 两端同字段）
-            { "GlobalAddresses.h", OS_TEXT("inc/hgl/graph/ubo/GlobalAddresses.h"),
+            { "GlobalAddresses.h", OS_TEXT("inc/hgl/scene/ubo/GlobalAddresses.h"),
               "addr_geometry_aabb",
               "全局地址表没有 AABB 池基址（shader 无法寻址 AABB 表）" },
             { "global_addresses.glsl", OS_TEXT("ShaderLibrary/module/descriptor/ssbo/global_addresses.glsl"),
@@ -5416,30 +5416,30 @@ int main(int argc, char** argv)
               "GLSL 侧 GlobalAddressesRef 缺字段（C++ 加了 GLSL 漏加 ⇒ 解引用错地址）" },
 
             // ③ 成对写入 + 哨兵
-            { "VKGeometry.cpp", OS_TEXT("src/SceneGraph/geo/VKGeometry.cpp"),
+            { "VKGeometry.cpp", OS_TEXT("src/Scene/geo/VKGeometry.cpp"),
               "mesh_draw_params_pool->WriteGeometryAABB(geometry_id,aabb)",
               "AABB 行的唯一写入口被绕过（写入点散落 ⇒ 短路路径/来源变化会漏写）" },
-            { "VKGeometry.h", OS_TEXT("inc/hgl/graph/geo/VKGeometry.h"),
+            { "VKGeometry.h", OS_TEXT("inc/hgl/scene/geo/VKGeometry.h"),
               "RefreshGeometryAABBRow();",
               "SetBoundingVolumes 不再刷新 AABB 行（Create() 先于 SetBoundingVolumes ⇒ 行停在哨兵）" },
-            { "GlobalSSBOBufferRegistry.h", OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"),
+            { "GlobalSSBOBufferRegistry.h", OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"),
               "kAlwaysVisibleRadius = -1.0f",
               "「始终可见」哨兵不是负半径（radius=0 会被判不相交 ⇒ 缺数据导致物体静默消失）" },
-            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),
+            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"),
               "sentinel.center[3] = kAlwaysVisibleRadius",
               "行 0 哨兵未写入（缺 AABB 的图元可能被割掉）" },
-            { "VKGeometry.cpp", OS_TEXT("src/SceneGraph/geo/VKGeometry.cpp"),
+            { "VKGeometry.cpp", OS_TEXT("src/Scene/geo/VKGeometry.cpp"),
               "写 GeometryAABB 行失败",
               "AABB 写入失败不再留痕（半写的一号双表会静默）" },
 
             // ④ 行拆分：index_count / vertex_count + data_* 上 GPU
-            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/graph/ShaderBufferSources.h"),
+            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/mtl/ShaderBufferSources.h"),
               "M(index_count,            \"uint\",     uint32_t)",
               "MeshDrawParams 行没有独立的 index_count（绘制元素数仍与 vertex_count 混装）" },
-            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/graph/ShaderBufferSources.h"),
+            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/mtl/ShaderBufferSources.h"),
               "M(data_vertex_count,      \"uint\",     uint32_t)",
               "data_vertex_count 未上 GPU（容量信息缺失，CPU 组 ICB 那套数据不完整）" },
-            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/graph/ShaderBufferSources.h"),
+            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/mtl/ShaderBufferSources.h"),
               "sizeof(MeshDrawParams) == 104",
               "行宽断言不是 104 B（9×4B 头 + 4B 填充 + 8×uint64）" },
             { "stage_body.glsl", OS_TEXT("ShaderLibrary/module/stage/stage_body.glsl"),
@@ -5447,16 +5447,16 @@ int main(int argc, char** argv)
               "非索引/索引路径不再按 is_indexed 择一取元素数（读数退化）" },
             // 注：text/line 的「元素数口径」已整体移交 Test 34（含禁复活）——本用例只管行宽/data_* 面。
 
-            { "VKGeometry.cpp", OS_TEXT("src/SceneGraph/geo/VKGeometry.cpp"),
+            { "VKGeometry.cpp", OS_TEXT("src/Scene/geo/VKGeometry.cpp"),
               "params.data_index_count",
               "几何侧未填 data_*（容量字段恒 0 ⇒ 下游拿不到缓冲区容量）" },
 
             // ⑤ 禁复活
-            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/graph/ShaderBufferSources.h"),
+            { "ShaderBufferSources.h", OS_TEXT("inc/hgl/mtl/ShaderBufferSources.h"),
               "M(total_vertices,", "total_vertices 复活（绘制元素数又混装成一个字段）", true },
             { "stage_body.glsl", OS_TEXT("ShaderLibrary/module/stage/stage_body.glsl"),
               "draw_params.total_vertices", "网格阶段主体又读混装字段", true },
-            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),
+            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"),
               "sizeof(::hgl::mtl::GeometryAABB),  16384u, 1u",
               "AABB 池又预留行（ActivateAllRows 前提被破坏 ⇒ 实测只激活 513 行）", true },
             { "GeometryData.h", OS_TEXT("inc/hgl/ecs/components/GeometryData.h"),
@@ -5537,7 +5537,7 @@ int main(int argc, char** argv)
             { "RenderCollectSystem.cpp", OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"),
               "geometry_comp->GetGeometryID()",
               "4ID 的 geometry_id 不再直读几何行号（回到镜像字段 + 三级回退）" },
-            { "GlobalSSBOBufferRegistry.h", OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"),
+            { "GlobalSSBOBufferRegistry.h", OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"),
               "GetMeshDrawParamsRow",
               "registry 缺行读取口（CPU 侧组 ICB / 聚簇键无处读行）" },
 
@@ -5627,7 +5627,7 @@ int main(int argc, char** argv)
               "bool authored = false;", "材质数据行资源又挂回 `authored` 死字段（零读写 ⇒ 按 B4-i 零残留判）", true },
             // 2026-11：设备级组件行退役 ⇒ 行结构本身进「禁复活」列；
             // 清空路径的复位语义搬到「旁表条目 has_data_resource 置假」。
-            { "MaterialDataRows.h", OS_TEXT("inc/hgl/graph/ssbo/MaterialDataRows.h"),
+            { "MaterialDataRows.h", OS_TEXT("inc/hgl/scene/ssbo/MaterialDataRows.h"),
               "struct HGL_SSBO_ROW MaterialDataRow",
               "设备级材质组件行结构复活（该池 GPU 从未消费，已退役）", true },
             { "MaterialData.cpp", OS_TEXT("src/ecs/components/MaterialData.cpp"),
@@ -5671,16 +5671,16 @@ int main(int argc, char** argv)
         const SourceContract kB4iiiContracts[] =
         {
             // ① 枚举、池、行结构零残留（禁复活）
-            { "SSBOTypes.h", OS_TEXT("inc/hgl/graph/ssbo/SSBOTypes.h"),
+            { "SSBOTypes.h", OS_TEXT("inc/hgl/scene/ssbo/SSBOTypes.h"),
               "        MaterialData,",
               "::hgl::scene::GlobalSSBOType 又登记了 MaterialData 组件行类型（退役被回退）", true },
-            { "GlobalSSBOTypes.h", OS_TEXT("inc/hgl/graph/ssbo/GlobalSSBOTypes.h"),
+            { "GlobalSSBOTypes.h", OS_TEXT("inc/hgl/scene/ssbo/GlobalSSBOTypes.h"),
               "HGL_ENUM_ITEM(MaterialData",
               "::hgl::scene::GlobalSSBOType 名字表又登记 MaterialData（退役被回退）", true },
-            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),
+            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"),
               "GetMaterialDataRow",
               "registry 又出现组件行专用读口（退役被回退）", true },
-            { "MaterialDataRows.h", OS_TEXT("inc/hgl/graph/ssbo/MaterialDataRows.h"),
+            { "MaterialDataRows.h", OS_TEXT("inc/hgl/scene/ssbo/MaterialDataRows.h"),
               "kMaterialDataFlagAuthoredDataResource",
               "组件行授权位复活（内容行绑定真源应只在旁表条目）", true },
 
@@ -5832,24 +5832,24 @@ int main(int argc, char** argv)
         const SourceContract kB4iiContracts[] =
         {
             // ① 行内 revision 位段零残留（禁复活）
-            { "MaterialDataRows.h", OS_TEXT("inc/hgl/graph/ssbo/MaterialDataRows.h"),
+            { "MaterialDataRows.h", OS_TEXT("inc/hgl/scene/ssbo/MaterialDataRows.h"),
               "kMaterialDataRevisionShift",
               "组件行 revision 位段复活（代数真源应只在旁表条目）", true },
-            { "MaterialDataRows.h", OS_TEXT("inc/hgl/graph/ssbo/MaterialDataRows.h"),
+            { "MaterialDataRows.h", OS_TEXT("inc/hgl/scene/ssbo/MaterialDataRows.h"),
               "PackMaterialDataAuthoredFlags",
               "「授权位 + revision」打包口复活", true },
-            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),
+            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"),
               "GetTypedRow<ssbo::MaterialDataRow>",
               "材质组件行读口复活（该行结构已退役）", true },
 
             // ② 泛型类型化读口在位 + 内容行读口全委托（防「只改一个」的半改状态）
-            { "GlobalSSBOBufferRegistry.h", OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"),
+            { "GlobalSSBOBufferRegistry.h", OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"),
               "const T *GetTypedRow(::hgl::scene::GlobalSSBOType type, uint32_t row_id) const",
               "缺泛型类型化行读口（读行又得裸 RowCPU + 强转）" },
-            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),
+            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"),
               "GetTypedRow<::hgl::mtl::MeshDrawParams>(::hgl::scene::GlobalSSBOType::MeshDrawParams, geometry_id)",
               "MeshDrawParams 读口未走泛型口（半改状态）" },
-            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"),
+            { "GlobalSSBOBufferRegistry.cpp", OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"),
               "GetTypedRow<::hgl::mtl::GeometryAABB>(::hgl::scene::GlobalSSBOType::GeometryAABB, id)",
               "GeometryAABB 读口未走泛型口（半改状态）" },
 
@@ -5947,11 +5947,11 @@ int main(int argc, char** argv)
         const OSString retired_headers[] =
         {
             OS_TEXT("inc/hgl/ecs/components/MaterialData.h"),
-            OS_TEXT("inc/hgl/graph/asset/LevelLoader.h"),
-            OS_TEXT("inc/hgl/graph/gizmo/GizmoTypes.h"),
-            OS_TEXT("inc/hgl/graph/gizmo/SunDirectionControlSystem.h"),
-            OS_TEXT("inc/hgl/graph/gizmo/TransformGizmoSystem.h"),
-            OS_TEXT("inc/hgl/graph/module/OffscreenWorld.h"),
+            OS_TEXT("inc/hgl/scene/asset/LevelLoader.h"),
+            OS_TEXT("inc/hgl/scene/gizmo/GizmoTypes.h"),
+            OS_TEXT("inc/hgl/scene/gizmo/SunDirectionControlSystem.h"),
+            OS_TEXT("inc/hgl/scene/gizmo/TransformGizmoSystem.h"),
+            OS_TEXT("inc/hgl/scene/module/OffscreenWorld.h"),
             OS_TEXT("inc/hgl/vk/VKRenderTargetSingle.h"),
             OS_TEXT("inc/hgl/vk/VertexAttrib.h")
         };
@@ -6508,11 +6508,11 @@ int main(int argc, char** argv)
         // (g) 源码契约：RTM 的分配/归还接线在位 + 只增游标禁复活
         static const SourceContract kBandContracts[] =
         {
-            { "RenderTargetManager.cpp", OS_TEXT("src/SceneGraph/module/RenderTargetManager.cpp"),
+            { "RenderTargetManager.cpp", OS_TEXT("src/Scene/module/RenderTargetManager.cpp"),
               "slot_bands.AcquireBand(slots)",
               "§9 M10：离屏带必须经 OffscreenSlotBands first-fit 分配（勿复活只增游标）" },
 
-            { "RenderTargetManager.cpp", OS_TEXT("src/SceneGraph/module/RenderTargetManager.cpp"),
+            { "RenderTargetManager.cpp", OS_TEXT("src/Scene/module/RenderTargetManager.cpp"),
               "slot_bands.ReleaseBand(it->slot_base, it->slot_count);",
               "§9 M10：统一回收必须归还带（C3①「二次 Enable 越界」的根治点；删这条 = 带泄漏复发）" },
 
@@ -6531,7 +6531,7 @@ int main(int argc, char** argv)
               "TxRetireAll(\"device-idle\");",
               "§9 M11：静默之后必须做事务收敛（TxRetireAll(\"device-idle\")），否则在飞事务的完成证据缺失" },
 
-            { "RenderTargetManager.cpp", OS_TEXT("src/SceneGraph/module/RenderTargetManager.cpp"),
+            { "RenderTargetManager.cpp", OS_TEXT("src/Scene/module/RenderTargetManager.cpp"),
               "next_offscreen_slot_base",
               "§9 M10 禁复活：只增不还的槽带游标（历史 C3① 根因；归还语义已由 slot_bands 接管）",
               true },
@@ -6652,7 +6652,7 @@ int main(int argc, char** argv)
         // (e) 源码契约：地址表两端 + 三处接线 + CMake 注册 + 门用例（含注册行）
         static const SourceContract kLightRowContracts[] =
         {
-            { "WorldAddresses.h", OS_TEXT("inc/hgl/graph/ubo/WorldAddresses.h"),
+            { "WorldAddresses.h", OS_TEXT("inc/hgl/scene/ubo/WorldAddresses.h"),
               "uint64_t addr_lights = 0;",
               "T6b：光源行表的地址字段（世界私有；行 0 = 主方向光）" },
 
@@ -6729,42 +6729,42 @@ int main(int argc, char** argv)
             // `sky_atmosphere.glsl` 内常量后外观逐位不变；空结构 + 从没被写过的地址没有保留价值。
             // 于是"光源/时刻数据不得住参数块"改为钉在**唯一剩下的参数块载体** `EnvironmentInfo.h` 上
             // （模型不变：光源与时刻只在光源域）。
-            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
+            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/scene/ubo/EnvironmentInfo.h"),
               "halo_color",
               "T6b 禁复活：光晕色曾是主光色的同步副本（双源）—— 颜色直接读光源行，不许回字段",
               true },
 
-            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
+            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/scene/ubo/EnvironmentInfo.h"),
               "sun_direction",
               "T6b 禁复活：光源方向不得再住参数块（真源 = 光源行 0）",
               true },
 
-            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
+            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/scene/ubo/EnvironmentInfo.h"),
               "sun_color",
               "T6b 禁复活：光源颜色不得再住参数块",
               true },
 
-            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
+            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/scene/ubo/EnvironmentInfo.h"),
               "sun_intensity",
               "T6b 禁复活：光源强度不得再住参数块（shader 读 main_light.direction_intensity.w）",
               true },
 
-            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
+            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/scene/ubo/EnvironmentInfo.h"),
               "sun_ang_deg",
               "T6b 禁复活：太阳角径不得再住参数块（真源 = 光行 color_angle.a）",
               true },
 
-            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
+            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/scene/ubo/EnvironmentInfo.h"),
               "moon_color",
               "T6b/D3 禁复活：第二光源的月亮色字段（真要第二光源时加一行，不复活字段）",
               true },
 
-            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
+            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/scene/ubo/EnvironmentInfo.h"),
               "SetTime",
               "T6b 禁复活：时刻模型只住 scene::EvaluateSunLight（光源域）",
               true },
 
-            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
+            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/scene/ubo/EnvironmentInfo.h"),
               "SkyInfo         sky;",
               "2026-10-07 禁复活：天空参数块不得作为 profile 载体字段复活",
               true },
@@ -6816,7 +6816,7 @@ int main(int argc, char** argv)
               "T6b 禁复活：日盘颜色取自光行（天空不再持有颜色）",
               true },
 
-            { "LightRow.h", OS_TEXT("inc/hgl/graph/ubo/LightRow.h"),
+            { "LightRow.h", OS_TEXT("inc/hgl/scene/ubo/LightRow.h"),
               "inline SunLightSample EvaluateSunLight(float hour, float minute, float second)",
               "T6b：太阳时刻模型收在光源域（默认主光与默认光晕同源，避免双份模型）" },
 
@@ -6837,16 +6837,16 @@ int main(int argc, char** argv)
               "context->RenderData().Lights().SetRow(scene::kMainLightRowIndex, row);",
               "T6b：光源域的唯一写入口（值变才标脏由行表判定）" },
 
-            { "CMakeLists.txt", OS_TEXT("src/SceneGraph/CMakeLists.txt"),
+            { "CMakeLists.txt", OS_TEXT("src/Scene/CMakeLists.txt"),
               "render/shadow/CascadedShadowController.h",
               "T6b/P3：控制器归位 render/shadow/（目录名与内容一致）" },
 
-            { "CMakeLists.txt", OS_TEXT("src/SceneGraph/CMakeLists.txt"),
+            { "CMakeLists.txt", OS_TEXT("src/Scene/CMakeLists.txt"),
               "render/lighting/Light.h",
               "T6b/D3 禁复活：旧 OO 灯模型头（零 include 死代码）不得回构建",
               true },
 
-            { "CMakeLists.txt", OS_TEXT("src/SceneGraph/CMakeLists.txt"),
+            { "CMakeLists.txt", OS_TEXT("src/Scene/CMakeLists.txt"),
               "env/SkyInfo.cpp",
               "T6b 禁复活：被 SetTime 掏空的 SkyInfo.cpp 不得回构建（时刻模型在 LightRow.h）",
               true },
@@ -6919,17 +6919,17 @@ int main(int argc, char** argv)
               "T6b/P4：影子数据写入口签名丢失（旧 immediate 参数属 profile 脏标记时代）" },
 
             // ③ 旧形态禁复活
-            { "EnvironmentManager.h", OS_TEXT("inc/hgl/graph/module/EnvironmentManager.h"),
+            { "EnvironmentManager.h", OS_TEXT("inc/hgl/scene/module/EnvironmentManager.h"),
               "kShadowUboRing",
               "T6b/P4 禁复活：profile 侧 shadow ring（profile 可被多世界共享 ⇒ 影子数据互踩）",
               true },
 
-            { "EnvironmentManager.h", OS_TEXT("inc/hgl/graph/module/EnvironmentManager.h"),
+            { "EnvironmentManager.h", OS_TEXT("inc/hgl/scene/module/EnvironmentManager.h"),
               "MaterializeShadowUBO",
               "T6b/P4 禁复活：profile 侧物化影子 UBO",
               true },
 
-            { "EnvironmentManager.h", OS_TEXT("inc/hgl/graph/module/EnvironmentManager.h"),
+            { "EnvironmentManager.h", OS_TEXT("inc/hgl/scene/module/EnvironmentManager.h"),
               "CommitMaterialized",
               "T6b/P4 禁复活：旧提交口（sky+shadow 同提交 ⇒ 影子数据又挂 profile）",
               true },
@@ -6949,7 +6949,7 @@ int main(int argc, char** argv)
               "T6b/P4 禁复活：阴影域重新 include 环境域（影子数据必须留在世界）",
               true },
 
-            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
+            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/scene/ubo/EnvironmentInfo.h"),
               "ShadowInfo  shadow;",
               "T6b/P4 禁复活：环境综合信息里出现影子数据字段（profile 载体 = 多世界互踩）",
               true },
@@ -6980,11 +6980,11 @@ int main(int argc, char** argv)
         static const SourceContract kProviderBlockRelocationContracts[] =
         {
             // ① 新块就位
-            { "AmbientEnvInfo.h", OS_TEXT("inc/hgl/graph/ubo/AmbientEnvInfo.h"),
+            { "AmbientEnvInfo.h", OS_TEXT("inc/hgl/scene/ubo/AmbientEnvInfo.h"),
               "Vector4u    env_tex = Vector4u(0);",
               "T1：环境光 provider 参数块缺句柄字段（IBL 三句柄的唯一住处）" },
 
-            { "AmbientEnvInfo.h", OS_TEXT("inc/hgl/graph/ubo/AmbientEnvInfo.h"),
+            { "AmbientEnvInfo.h", OS_TEXT("inc/hgl/scene/ubo/AmbientEnvInfo.h"),
               "static_assert(sizeof(AmbientEnvInfo) == 176,",
               "T1：新块尺寸契约丢失（块内 uvec4 env_tex + vec4 ldr_param + vec4 sh[9] ⇒ 176 B）" },
 
@@ -6997,7 +6997,7 @@ int main(int argc, char** argv)
               "T1：ambient_env 宏丢失（块 = 结构 + 镜像 + 宏三件套，缺一消费者就拿不到）" },
 
             // ② 地址接线五处
-            { "WorldAddresses.h", OS_TEXT("inc/hgl/graph/ubo/WorldAddresses.h"),
+            { "WorldAddresses.h", OS_TEXT("inc/hgl/scene/ubo/WorldAddresses.h"),
               "        uint64_t addr_ambient_env = 0;",
               "T1：世界表缺 addr_ambient_env 字段（块无地址 ⇒ 消费者拿不到）" },
 
@@ -7015,23 +7015,23 @@ int main(int argc, char** argv)
               "T1：地址只有字段没发布（I4 的历史坑：表里恒 0 ⇒ 静默失效）；2026-10-07 起走统一口径（0 ⇒ 沿用本槽旧值）" },
 
             // ③ 写者入口 + profile 侧物化/取址/脏标记
-            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
+            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/scene/ubo/EnvironmentInfo.h"),
               "AmbientEnvInfo  ambient_env;",
               "T1：profile 载体缺新段（CPU 权威无处安放）" },
 
-            { "EnvironmentManager.h", OS_TEXT("inc/hgl/graph/module/EnvironmentManager.h"),
+            { "EnvironmentManager.h", OS_TEXT("inc/hgl/scene/module/EnvironmentManager.h"),
               "StructView<AmbientEnvInfo> *ambient_env_ubo = nullptr;",
               "T1：profile 侧缺 ambient_env 段物化槽" },
 
-            { "EnvironmentManager.h", OS_TEXT("inc/hgl/graph/module/EnvironmentManager.h"),
+            { "EnvironmentManager.h", OS_TEXT("inc/hgl/scene/module/EnvironmentManager.h"),
               "uint64_t GetAmbientEnvAddress(EnvProfileID id);",
               "T1：profile 侧缺取址 API（世界表的地址来源）" },
 
-            { "EnvironmentManager.cpp", OS_TEXT("src/SceneGraph/module/EnvironmentManager.cpp"),
+            { "EnvironmentManager.cpp", OS_TEXT("src/Scene/module/EnvironmentManager.cpp"),
               "EnvironmentManager::GetAmbientEnvAddress(EnvProfileID id)",
               "T1：取址实现丢失（懒物化 + 取址 fail-fast）" },
 
-            { "EnvironmentManager.cpp", OS_TEXT("src/SceneGraph/module/EnvironmentManager.cpp"),
+            { "EnvironmentManager.cpp", OS_TEXT("src/Scene/module/EnvironmentManager.cpp"),
               "p->ambient_env_ubo->Update(p->cpu.ambient_env);",
               "T1：脏标记未覆盖新段（改数据不落 GPU ⇒ shader 读旧句柄）" },
 
@@ -7077,12 +7077,12 @@ int main(int argc, char** argv)
               "prefilter 多级烘焙：env_tex.w 必须下发 prefilter 的 mip 级数（缺 w ⇒ shader 恒取 LOD 0）" },
 
             // ⑤ 旧形态禁复活
-            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
+            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/scene/ubo/EnvironmentInfo.h"),
               "env_tex",
               "T1 禁复活：句柄不得再寄住参数块载体（偏移错位事故的病灶；句柄只住它自己的消费者块）",
               true },
 
-            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
+            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/scene/ubo/EnvironmentInfo.h"),
               "_pad",
               "T1 禁复活：同族字段块不需要显式填充（填充只是兜底，不是解法）",
               true },
@@ -7104,12 +7104,12 @@ int main(int argc, char** argv)
 
             // ⑥ 2026-10-07：**sky 段整删**（`SkyInfo` / `addr_sky` / GLSL 镜像与宏 / 编辑入口 / 发布侧）
             //    两个外观字段取值搬成 `module/provider/sky/sky_atmosphere.glsl` 内常量 ⇒ 全仓外观逐位不变。
-            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/graph/ubo/EnvironmentInfo.h"),
-              "#include<hgl/graph/ubo/SkyInfo.h>",
+            { "EnvironmentInfo.h", OS_TEXT("inc/hgl/scene/ubo/EnvironmentInfo.h"),
+              "#include<hgl/scene/ubo/SkyInfo.h>",
               "2026-10-07 禁复活：SkyInfo.h 已删除，参数块载体不得再包含它",
               true },
 
-            { "WorldAddresses.h", OS_TEXT("inc/hgl/graph/ubo/WorldAddresses.h"),
+            { "WorldAddresses.h", OS_TEXT("inc/hgl/scene/ubo/WorldAddresses.h"),
               "uint64_t addr_sky",
               "2026-10-07 禁复活：世界表不得再有 sky 地址字段（表 = 9×uint64 = 72 B）",
               true },
@@ -7124,12 +7124,12 @@ int main(int argc, char** argv)
               "2026-10-07 禁复活：天空块消费者宏不得复活",
               true },
 
-            { "EnvironmentManager.h", OS_TEXT("inc/hgl/graph/module/EnvironmentManager.h"),
+            { "EnvironmentManager.h", OS_TEXT("inc/hgl/scene/module/EnvironmentManager.h"),
               "GetSkyAddress",
               "2026-10-07 禁复活：profile 侧天空取址 API 不得复活",
               true },
 
-            { "EnvironmentManager.h", OS_TEXT("inc/hgl/graph/module/EnvironmentManager.h"),
+            { "EnvironmentManager.h", OS_TEXT("inc/hgl/scene/module/EnvironmentManager.h"),
               "sky_ubo",
               "2026-10-07 禁复活：profile 侧天空段物化槽不得复活",
               true },

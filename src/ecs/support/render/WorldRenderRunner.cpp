@@ -18,7 +18,7 @@
 #include <hgl/ecs/support/pipeline/PrimitiveState.h>
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
-#include <hgl/graph/ssbo/ModelTemplateRows.h>
+#include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <hgl/vk/VKCommandBuffer.h>
@@ -29,12 +29,12 @@
 #include <hgl/vk/DebugSnapshotGPU.h>
 #include <hgl/vk/VKSyncTrace.h>
 #endif
-#include <hgl/graph/render/RenderContext.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/module/GraphModuleManager.h>
-#include <hgl/graph/module/TextureManager.h>
-#include <hgl/graph/module/GeometryManager.h>
-#include <hgl/graph/module/SwapchainModule.h>
+#include <hgl/scene/render/RenderContext.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/GraphModuleManager.h>
+#include <hgl/scene/module/TextureManager.h>
+#include <hgl/scene/module/GeometryManager.h>
+#include <hgl/scene/module/SwapchainModule.h>
 #include <hgl/graph/CameraInfo.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/FrameDebugger.h>
@@ -44,7 +44,7 @@
 #endif
 #include <hgl/vk/VKBufferReadback.h>
 #include <hgl/time/Time.h>
-#include <hgl/common/DebugChannel.h>
+#include <hgl/debug/DebugChannel.h>
 #include <hgl/log/Log.h>
 #include <hgl/sync/Mutex.h>
 

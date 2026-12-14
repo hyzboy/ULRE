@@ -27,7 +27,7 @@
 #include<hgl/vk/VKFormat.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 #include<hgl/util/hash/FNV1a.h>
-#include<hgl/framework/AppExit.h>
+#include<hgl/app/AppExit.h>
 #include<hgl/type/String.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/log/Log.h>

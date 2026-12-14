@@ -31,7 +31,7 @@
 
 | # | 不变量 | 出处 |
 |---|---|---|
-| I1 | 地址三档：`GlobalAddresses`（跨世界池）/ `WorldAddresses`（世界私有）/ `pc_root`（每批）；shader 经 BDA 取数，**描述符集只剩 `pc_root` + Bindless=0** | `inc/hgl/graph/ubo/WorldAddresses.h`、`inc/hgl/common/DescriptorSetTypeDef.h` |
+| I1 | 地址三档：`GlobalAddresses`（跨世界池）/ `WorldAddresses`（世界私有）/ `pc_root`（每批）；shader 经 BDA 取数，**描述符集只剩 `pc_root` + Bindless=0** | `inc/hgl/scene/ubo/WorldAddresses.h`、`inc/hgl/graph/contracts/DescriptorSetTypeDef.h` |
 | I2 | 世界私有表当前有：camera_info / global_render_items / draw_item_ids / **sky** / **shadow** / entity_gpu / l2w / entity_render_ids … | 同上 |
 | I3 | **容量冻结 + 超限 fail-fast**（不扩容、不静默截断）；新增枚举必须 **constexpr 全表覆盖**判定（禁止逐项手写断言） | 用户既定纪律 |
 | I4 | 新地址字段**必须接写者**（`addr_l2w` 曾只有字段没写者 ⇒ 静默剔空） | `ulre-entity-gpu-cull` 约定 10 |
@@ -43,9 +43,9 @@
 ### 0.3 现状诊断（本稿的事实依据）
 
 - **主方向光的参数寄居"天空"**：`SkyInfo{ base_sky_color, sun_direction, sun_color, halo_color, moon_color, sun_ang_deg, sun_intensity, moon_intensity, halo_intensity, env_tex }`
-  —— 太阳的方向/颜色/强度/角径与天空外观、IBL 句柄混在同一结构（`inc/hgl/graph/ubo/SkyInfo.h`）。
+  —— 太阳的方向/颜色/强度/角径与天空外观、IBL 句柄混在同一结构（`inc/hgl/scene/ubo/SkyInfo.h`）。
 - **它的阴影住在另一个结构、另一个域**：`EnvironmentInfo{ SkyInfo sky; ShadowInfo shadow; }`
-  （`inc/hgl/graph/ubo/EnvironmentInfo.h`），`ShadowInfo` = `cascades[4]`（`ShadowCascadeInfo` 176B，静态断言）+ 全局 shadow_params。
+  （`inc/hgl/scene/ubo/EnvironmentInfo.h`），`ShadowInfo` = `cascades[4]`（`ShadowCascadeInfo` 176B，静态断言）+ 全局 shadow_params。
 - **宿主是一个"环境"系统**：`EnvironmentSystem` 里同时堆着 CSM 控制器 / 4 张级联 RT / 光相机 /
   相机槽 RAII / `cascade_mask` / 静态缓存失效钩子（`inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h:42-55`）。
 - **光的定义漏进材质与阴影模块**：`ShaderLibrary/shadow/pcf_shadow.glsl` 注释自陈"光方向取 `sky.sun_direction`…
@@ -55,7 +55,7 @@
 - **归属错位（本稿新增发现）**：影子数据挂在 **profile**（`EnvironmentInfo.shadow`，`addr_shadow` 指向"本世界 profile"），
   而 CSM 的 RT/控制器挂在 **世界**（`EnvironmentSystem` 实例成员）⇒ **两个世界共享 `kEnvProfileDefault` 时会互相覆写
   影子数据**（今天没爆是因为离屏世界不开 CSM）。光源/阴影数据应当**世界私有**。
-- **死代码（同目录）**：`inc/hgl/graph/render/lighting/{Light.h, LightCullMode.h, ShadowPolicy.h}` 是旧时代 OO 继承式
+- **死代码（同目录）**：`inc/hgl/scene/render/lighting/{Light.h, LightCullMode.h, ShadowPolicy.h}` 是旧时代 OO 继承式
   灯模型与策略枚举，**全仓零 include**（`Light.h` 的形状与今天的 POD 行 + GLSL 镜像架构相反）。仅
   `CascadedShadowController.h` 是活的（被 `EnvironmentSystem`、两个阴影示例、`TestCSMIncrementalPass` include）。
 - **shader 侧已经是模块化光照栈**（不需要"新建光照系统"这种大词）：
@@ -122,7 +122,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `inc/hgl/graph/ubo/LightRow.h` | `LightRow` POD + `static_assert(sizeof == 64)` + 类型常量表 |
+| `inc/hgl/scene/ubo/LightRow.h` | `LightRow` POD + `static_assert(sizeof == 64)` + 类型常量表 |
 | `ShaderLibrary/ubo/light_row.glsl`（或并入现有 ubo 模块） | GLSL 镜像（逐字段同序同型）+ `#define LIGHT_ROW_*` |
 | `inc/hgl/ecs/systems/render/light_shadow/LightSystem.h` + `src/.../LightSystem.cpp` | 行表所有权/发布/编辑 API |
 | `inc/hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h` + `src/.../MainLightShadowSystem.cpp` | 影子域（从 `EnvironmentSystem` 搬出） |
@@ -131,16 +131,16 @@
 
 | 文件 | 改动 | 为什么缺一不可 |
 |---|---|---|
-| `inc/hgl/graph/ubo/SkyInfo.h` | 删 `sun_direction/sun_color/sun_intensity/sun_ang_deg/moon_color/moon_intensity`（D3/D1） | 光源参数的唯一权威迁到光行；不删则双源 |
-| `inc/hgl/graph/ubo/EnvironmentInfo.h` | 移出 `ShadowInfo shadow`（→ 影子域/世界私有） | 修 §0.3 归属错位 |
-| `inc/hgl/graph/ubo/WorldAddresses.h` | 新增 `addr_lights`；`addr_shadow` 口径改世界私有 | I2/I4 |
+| `inc/hgl/scene/ubo/SkyInfo.h` | 删 `sun_direction/sun_color/sun_intensity/sun_ang_deg/moon_color/moon_intensity`（D3/D1） | 光源参数的唯一权威迁到光行；不删则双源 |
+| `inc/hgl/scene/ubo/EnvironmentInfo.h` | 移出 `ShadowInfo shadow`（→ 影子域/世界私有） | 修 §0.3 归属错位 |
+| `inc/hgl/scene/ubo/WorldAddresses.h` | 新增 `addr_lights`；`addr_shadow` 口径改世界私有 | I2/I4 |
 | `inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h/.cpp` | 影子职责整体迁出；只留天空/IBL | §3 |
 | `src/ecs/core/Context.cpp` | ① 地址发布补 `addr_lights`；② `ExecuteScenePrePassWorkflow` 改调新系统 | I4 + D6 的帧入口路径 |
 | `ShaderLibrary/ubo/scene_ubo.glsl` | `SkyInfo` 段删 sun/moon 字段；新增光行引用 | C++↔GLSL 表漂移 = 静默回退默认材质 |
 | `ShaderLibrary/shadow/pcf_shadow.glsl`、`material/shadow_receiver_source.glsl`〔2026-10-11 已随 ShadowMap 示例删除〕、`compositor/forward_lighting.glsl`、`sky/sky_atmosphere.glsl` | 光源方向改从**光行**取（`sky.sun_direction` 作废） | 光的定义散在四处，漏一处 = 双源 |
 | `example/Shadow/{ShadowMap, CascadeShadowMap, AlphaTestShadow}.cpp` | 写 `sky_info->sun_direction` → 改写光行 | 示例是真实消费者 |
 | 门/契约 | 若新增 GLSL 模块 ⇒ 门"模块总数"三处同步 +1；新增两条契约（光行结构对拍 / 主光行号恒 0）+ **禁复活** `sky.sun_direction` | 见 `ulre-entity-gpu-cull` 约定 2 |
-| `inc/hgl/graph/render/lighting/{Light.h, LightCullMode.h, ShadowPolicy.h}` + `src/SceneGraph/CMakeLists.txt` 条目 | **删除**（零 include 死头） | D3 同源的零兼容清理 |
+| `inc/hgl/scene/render/lighting/{Light.h, LightCullMode.h, ShadowPolicy.h}` + `src/Scene/CMakeLists.txt` 条目 | **删除**（零 include 死头） | D3 同源的零兼容清理 |
 
 ---
 
@@ -302,10 +302,10 @@
 
 ## 附录：关键文件索引
 
-- 光源/环境数据：`inc/hgl/graph/ubo/{SkyInfo.h, ShadowInfo.h, EnvironmentInfo.h, WorldAddresses.h}`
+- 光源/环境数据：`inc/hgl/scene/ubo/{SkyInfo.h, ShadowInfo.h, EnvironmentInfo.h, WorldAddresses.h}`
 - 宿主系统：`inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h` + `src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp`
 - 帧入口与地址发布：`src/ecs/core/Context.cpp`（`ExecuteScenePrePassWorkflow` / `SyncWorldAddresses` / `RenderTo`）
-- CSM 机制与控制器：`doc/csm-mechanism.md`、`inc/hgl/graph/render/lighting/CascadedShadowController.h` + `src/SceneGraph/render/lighting/CascadedShadowController.cpp`
+- CSM 机制与控制器：`doc/csm-mechanism.md`、`inc/hgl/scene/render/lighting/CascadedShadowController.h` + `src/Scene/render/lighting/CascadedShadowController.cpp`
 - shader 侧：`ShaderLibrary/{ubo/scene_ubo.glsl, shadow/pcf_shadow.glsl, material/shadow_receiver_source.glsl, compositor/forward_lighting.glsl, sky/sky_atmosphere.glsl}`
-- 死代码（待删）：`inc/hgl/graph/render/lighting/{Light.h, LightCullMode.h, ShadowPolicy.h}`
+- 死代码（待删）：`inc/hgl/scene/render/lighting/{Light.h, LightCullMode.h, ShadowPolicy.h}`
 - 判据载体：`src/ecs/tests/TestCSMIncrementalPass.cpp`（Test 42/43 契约）、`ShaderResourceSchemaRegressionGate`、`example/Shared/FrameDigest.h`

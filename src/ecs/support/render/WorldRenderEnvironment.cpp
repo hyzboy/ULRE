@@ -1,10 +1,10 @@
 #include <hgl/ecs/support/render/WorldRenderEnvironment.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKQueue.h>
-#include <hgl/graph/render/RenderContext.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/module/RenderTargetManager.h>
-#include <hgl/graph/module/EnvironmentManager.h>
+#include <hgl/scene/render/RenderContext.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/RenderTargetManager.h>
+#include <hgl/scene/module/EnvironmentManager.h>
 
 namespace hgl::ecs
 {

@@ -10,11 +10,11 @@
  * 4. 读回结果验证（256 个 float 求平方）
  */
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/module/ShaderProgramManager.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/mtl/ShaderLibrarySource.h>
-#include<hgl/graph/module/BufferManager.h>
+#include<hgl/scene/module/BufferManager.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>

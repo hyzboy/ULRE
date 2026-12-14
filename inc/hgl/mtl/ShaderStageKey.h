@@ -6,7 +6,7 @@ namespace hgl::mtl {}
 
 #include <hgl/CoreType.h>
 #include <hgl/asset/AssetAnnotation.h>
-#include <hgl/common/ShaderStageDef.h>
+#include <hgl/graph/contracts/ShaderStageDef.h>
 #include <hgl/type/String.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <cstdint>

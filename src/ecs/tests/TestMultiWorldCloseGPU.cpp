@@ -44,8 +44,8 @@
 //
 // 运行：`TestMultiWorldCloseGPU`，退出码 0 = 全部通过；无窗口/无设备环境自行跳过并返回 0。
 
-#include <hgl/framework/AppFramework.h>
-#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/app/AppFramework.h>
+#include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/support/render/WorldRenderEnvironment.h>
 #include <hgl/vk/VKDevice.h>

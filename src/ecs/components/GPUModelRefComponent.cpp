@@ -1,9 +1,9 @@
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/graph/ssbo/ModelTemplateRows.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/log/Log.h>
 
 namespace hgl::ecs

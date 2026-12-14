@@ -11,7 +11,7 @@
 //                       （`rttcddump_<tag>_WxH_fmt.raw`）
 //   RTTCD_CAPTURE_ON_REQUEST=1  抓取请求时提交离屏帧，供集成测试
 
-#include<hgl/framework/WorkManager.h>
+#include<hgl/app/WorkManager.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKOffscreenRenderTarget.h>
 #include<hgl/vk/VKOffscreenRenderTarget.h>
@@ -23,22 +23,22 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/type/Smart.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
-#include<hgl/graph/module/GeometryManager.h>
-#include<hgl/graph/module/BufferManager.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
-#include<hgl/graph/ssbo/MaterialDataRows.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
 
-#include<hgl/graph/module/EnvironmentManager.h>
-#include<hgl/graph/geo/InlineGeometry.h>
-#include<hgl/graph/geo/GeometryVertexFormat.h>
-#include<hgl/graph/core/GraphicsContext.h>
+#include<hgl/scene/module/EnvironmentManager.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/geo/GeometryVertexFormat.h>
+#include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/color/Color.h>
 #include<hgl/log/Log.h>
 #include<hgl/mtl/MaterialRecipe.h>
 
-#include<hgl/graph/ssbo/LitMaterialData.h>
+#include<hgl/scene/ssbo/LitMaterialData.h>
 
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
@@ -641,7 +641,7 @@ private:
 
         // 所有权已在 GeometryAssetRegistry：**不得**再交给其它容器托管或自行销毁。
         // 旧代码在这里 Add 一次，导致注册表 Clear 与管理器 Clear 各删一次（实测 AV）。
-        // 参考 inc/hgl/graph/asset/GeometryAssetRegistry.h 的所有权契约。
+        // 参考 inc/hgl/scene/asset/GeometryAssetRegistry.h 的所有权契约。
 
         const ::hgl::mtl::MaterialRecipe *loaded_recipe = GetRecipe(cube.recipe_name);
         if (!loaded_recipe)

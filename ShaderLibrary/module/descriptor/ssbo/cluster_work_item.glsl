@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // @ulre-codegen begin
 //   由 src/Tools/BufferGen/buffer_gen.py 生成，请勿手工修改。
-//   源：inc/hgl/graph/ssbo/ClusterWorkItem.h → ClusterWorkItem
+//   源：inc/hgl/scene/ssbo/ClusterWorkItem.h → ClusterWorkItem
 //   布局：kind=ssbo bda=1 access=readwrite size=48 align=16 ref_align=16
 //   说明：每个「实例 × part」一行的 cut 工作项（48B）：cluster_first/cluster_count 指向 ClusterMetaPool 连续段，descriptor_first 指向 ClusterDescriptorPool 同位段（Selected 行 = descriptor_first + cluster_index），group_first/count 指向 ClusterGroupPool，view_error_scale 为定点误差预算。
 // @ulre-codegen end

@@ -16,13 +16,13 @@
 #include <hgl/ecs/components/ShadowProxy.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/graph/CameraInfo.h>
-#include <hgl/graph/asset/PrimitiveAsset.h>
-#include <hgl/graph/geo/VKGeometry.h>
-#include <hgl/graph/mesh/GeometryDataBuffer.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/graph/ssbo/ModelTemplateRows.h>
-#include <hgl/graph/render/RenderContext.h>
+#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/geo/VKGeometry.h>
+#include <hgl/scene/mesh/GeometryDataBuffer.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/ssbo/ModelTemplateRows.h>
+#include <hgl/scene/render/RenderContext.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/RenderHealthLedger.h>
 #endif

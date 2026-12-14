@@ -5,9 +5,9 @@
 #include<hgl/world/assembly/gizmo/GizmoTypes.h>
 #include <hgl/vk/VkFwd.h>
 #include<hgl/vk/VK.h>
-#include<hgl/graph/core/GraphicsContext.h>
+#include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/graph/CameraInfo.h>
-#include<hgl/graph/ubo/ViewportInfo.h>
+#include<hgl/scene/ubo/ViewportInfo.h>
 #include<hgl/ecs/core/system/System.h>
 #include<memory>
 

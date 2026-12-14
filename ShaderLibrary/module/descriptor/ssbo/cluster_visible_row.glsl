@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // @ulre-codegen begin
 //   由 src/Tools/BufferGen/buffer_gen.py 生成，请勿手工修改。
-//   源：inc/hgl/graph/ssbo/ClusterSelectionRows.h → ClusterVisibleRow
+//   源：inc/hgl/scene/ssbo/ClusterSelectionRows.h → ClusterVisibleRow
 //   布局：kind=ssbo bda=1 access=readwrite size=16 align=16 ref_align=16
 //   说明：pass 可见性测试后的压紧输出（16B）：与 Selected 前四字段同构，独立命名以便阶段 D 追加 pass 列。
 // @ulre-codegen end

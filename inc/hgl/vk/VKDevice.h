@@ -9,13 +9,13 @@
 #include<hgl/vk/VK.h>
 #include<hgl/vk/buffer/BufferMemory.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
-#include<hgl/graphics/contracts/ShaderBufferContract.h>   // ShaderBufferDesc：LogCreateBufferBegin 的参数类型
+#include<hgl/graph/contracts/ShaderBufferContract.h>   // ShaderBufferDesc：LogCreateBufferBegin 的参数类型
 #include<hgl/vk/VKDeviceAttribute.h>
 #include<hgl/vk/VKDeviceClose.h>
 #include<hgl/sync/Atomic.h>
 #include<hgl/vk/VKSwapchain.h>
 #include<hgl/vk/VKShaderModuleMap.h>
-#include<hgl/common/DescriptorSetTypeDef.h>
+#include<hgl/graph/contracts/DescriptorSetTypeDef.h>
 #include<hgl/vk/VKObjectNameBuilder.h>
 #include<hgl/log/Log.h>
 #include<hgl/sync/Mutex.h>

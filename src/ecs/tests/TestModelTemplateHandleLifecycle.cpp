@@ -14,10 +14,10 @@
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceDomain.h>
-#include <hgl/graph/ssbo/ModelTemplateRows.h>
-#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/graph/module/GraphModuleManager.h>
-#include <hgl/graph/asset/ModelTemplateManager.h>
+#include <hgl/scene/ssbo/ModelTemplateRows.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/module/GraphModuleManager.h>
+#include <hgl/scene/asset/ModelTemplateManager.h>
 #include <hgl/vk/buffer/ActiveRowPool.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

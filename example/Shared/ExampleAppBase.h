@@ -1,6 +1,6 @@
 #pragma once
 
-#include <hgl/framework/WorkObject.h>
+#include <hgl/app/WorkObject.h>
 #include <hgl/type/String.h>
 #include <hgl/log/Log.h>
 #include "FrameDigest.h"

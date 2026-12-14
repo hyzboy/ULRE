@@ -163,7 +163,7 @@ def scan_decls() -> Decls:
 # ---------------------------------------------------------------------------
 
 # Trees whose own `mtl::` references stay unqualified after the B1 rename.
-B_MTL_TREES = ("inc/hgl/mtl/", "src/ShaderMaterialData/", "src/ShaderProgramBuild/")
+B_MTL_TREES = ("inc/hgl/mtl/", "src/MtlData/", "src/MtlShaderBuild/")
 
 # Forward-declaration-only `namespace mtl` blocks nested inside another namespace.
 FWD_MTL = re.compile(
@@ -250,8 +250,8 @@ def b1_text(text: str) -> str:
     return text
 
 
-SCENE_TREES = ("inc/hgl/graph/", "src/SceneGraph/", "src/InlineGeometry/")
-CONTRACT_TREES = ("inc/hgl/common/", "inc/hgl/graphics/")
+SCENE_TREES = ("inc/hgl/scene/", "src/Scene/", "src/Scene/InlineGeometry/")
+CONTRACT_TREES = ("inc/hgl/common/", "inc/hgl/graph/")
 
 SCENE_SUBNAMESPACES = (
     "asset", "camera", "core", "data", "detail", "font", "generated", "geo",
@@ -314,7 +314,7 @@ SCENE_COMPAT = """#pragma once
 // 只做单向注入：不允许任何 namespace 反向 using hgl::scene。
 
 #include<hgl/mtl/MtlCompat.h>
-#include<hgl/graphics/contracts/ViewportInfo.h>
+#include<hgl/graph/contracts/ViewportInfo.h>
 
 namespace hgl::graph {}   // 契约层（common GPU 类型 + CameraInfo）已存在时为空操作
 
@@ -348,10 +348,10 @@ def phase_b2(apply: bool) -> int:
     print(f"[b2] rewritten files: {changed}{'' if apply else '  [DRY RUN]'}")
 
     if apply:
-        write(os.path.join(ROOT, "inc/hgl/graph/SceneCompat.h"), SCENE_COMPAT)
-        inc = "#include<hgl/graph/SceneCompat.h>"
+        write(os.path.join(ROOT, "inc/hgl/scene/SceneCompat.h"), SCENE_COMPAT)
+        inc = "#include<hgl/scene/SceneCompat.h>"
         n = 0
-        for path in all_files("inc/hgl/graph"):
+        for path in all_files("inc/hgl/scene"):
             if path.endswith("SceneCompat.h"):
                 continue
             p = os.path.join(ROOT, path)
@@ -497,16 +497,16 @@ def main() -> int:
             f"{MARK} (Phase A only, removed in Phase B).",
             "// 仍留在 hgl::graph 的上层类型在 Vulkan 后端以非限定名使用。",
             "",
-            "#include<hgl/common/DescriptorSetTypeDef.h>",
-            "#include<hgl/common/PrimitiveType.h>",
+            "#include<hgl/graph/contracts/DescriptorSetTypeDef.h>",
+            "#include<hgl/graph/contracts/PrimitiveType.h>",
             "#include<hgl/common/RenderTargetOutputConfig.h>",
-            "#include<hgl/common/ShaderStageDef.h>",
-            "#include<hgl/common/TextureSamplerTypeDef.h>",
-            "#include<hgl/common/VertexAttribDef.h>",
-            "#include<hgl/graphics/contracts/EnvironmentProfile.h>",
-            "#include<hgl/graphics/contracts/ShaderBufferContract.h>",
-            "#include<hgl/graphics/contracts/ViewportInfo.h>",
-            "#include<hgl/graph/core/AssetAdmissionGate.h>",
+            "#include<hgl/graph/contracts/ShaderStageDef.h>",
+            "#include<hgl/graph/contracts/TextureSamplerTypeDef.h>",
+            "#include<hgl/graph/contracts/VertexAttribDef.h>",
+            "#include<hgl/graph/contracts/EnvironmentProfile.h>",
+            "#include<hgl/graph/contracts/ShaderBufferContract.h>",
+            "#include<hgl/graph/contracts/ViewportInfo.h>",
+            "#include<hgl/scene/core/AssetAdmissionGate.h>",
             "",
             "namespace hgl::graph",
             "{",

@@ -35,10 +35,10 @@
  * 拿它当 needle 会随编码环境漂移。
  */
 
-#include <hgl/graph/asset/MaterialDataBlockRegistry.h>
+#include <hgl/scene/asset/MaterialDataBlockRegistry.h>
 #include "LifecycleTestAccess.h"
-#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/graph/module/MaterialTextureReferencePool.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/module/MaterialTextureReferencePool.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -341,11 +341,11 @@ int main()
         || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateMaterialTable.cpp"), table_src)
         || !ReadSource(OS_TEXT("src/ecs/support/text/TextRenderPipeline.cpp"), text_src)
         || !ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollect_Materialize.cpp"), collect_src)
-        || !ReadSource(OS_TEXT("inc/hgl/graph/asset/MaterialDataBlockRegistry.h"), registry_hdr)
-        || !ReadSource(OS_TEXT("src/SceneGraph/asset/MaterialDataBlockAsset.cpp"), asset_src)
-        || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx_src)
-        || !ReadSource(OS_TEXT("src/SceneGraph/mesh/LoadStaticMesh.cpp"), load_mesh_src)
-        || !ReadSource(OS_TEXT("src/SceneGraph/asset/MaterialDataBlockRegistry.cpp"), block_registry_src))
+        || !ReadSource(OS_TEXT("inc/hgl/scene/asset/MaterialDataBlockRegistry.h"), registry_hdr)
+        || !ReadSource(OS_TEXT("src/Scene/asset/MaterialDataBlockAsset.cpp"), asset_src)
+        || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src)
+        || !ReadSource(OS_TEXT("src/Scene/mesh/LoadStaticMesh.cpp"), load_mesh_src)
+        || !ReadSource(OS_TEXT("src/Scene/asset/MaterialDataBlockRegistry.cpp"), block_registry_src))
     {
         GLogError(u8"TestUnpinGateContract: 源文件必须可读（从仓库根运行本测试）");
         return 1;

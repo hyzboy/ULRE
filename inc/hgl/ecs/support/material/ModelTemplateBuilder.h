@@ -3,7 +3,7 @@
 #include <hgl/CoreType.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/type/ValueArray.h>
-#include <hgl/graph/asset/ModelAsset.h>
+#include <hgl/scene/asset/ModelAsset.h>
 #include <hgl/ecs/support/material/ModelTemplateMaterialTable.h>
 #include <hgl/math/geometry/AABB.h>
 

@@ -17,7 +17,7 @@
 > **事实订正（2026-10-11 交叉评审后）**：本档历史原貌保留（处置记录不改写），只加两条事实订正：
 > · chunk 4 处置表内「非 const 版 `GetAllEntityPointers`（**const 版才是活的**：`Context::GetAllEntities` 在用）」**已被后续改动反转** —— `Context::GetAllEntities` 自己现零调用者 ⇒ const 版与其调用者都成了死接口（全仓 5 命中，全在自身声明/定义处）。
 > · §5 表「`SyncRenderTargetViewport()`」的行号已随文件搬迁失效（现 `src/ecs/core/ContextRender.cpp`，`Context.cpp` 侧不存在）。
-> · **同类判错（§4.2 硬编码约定行）**：「`RenderItemHandle 0` 作空句柄」**错** —— 0 是首个合法句柄，无效值是 `UINT32_MAX`（`inc/hgl/graph/render/RenderItemDescriptor.h:44`）。
+> · **同类判错（§4.2 硬编码约定行）**：「`RenderItemHandle 0` 作空句柄」**错** —— 0 是首个合法句柄，无效值是 `UINT32_MAX`（`inc/hgl/scene/render/RenderItemDescriptor.h:44`）。
 ---
 
 ## 0. 两个真正的缺陷（优先级高于一切"代码质量"项）
@@ -213,7 +213,7 @@
 >
 > **本批两处踩坑（都已修）**
 >
-> 1. **grep 范围漏洞**：复核零调用者时我只扫了 `inc/hgl/ecs` + `src/ecs` + `example/`，**漏了 `src/SceneGraph/`** ⇒ `SetResourceNamePrefix` 被误删、`ULRE.SceneGraph` 编译报 `C2039`。教训："全仓零调用者"的 grep 必须覆盖 `inc/`、`src/`、`example/` 的全部子目录（本仓 ECS 之外还有 SceneGraph 等模块在调 ECS API）。
+> 1. **grep 范围漏洞**：复核零调用者时我只扫了 `inc/hgl/ecs` + `src/ecs` + `example/`，**漏了 `src/Scene/`** ⇒ `SetResourceNamePrefix` 被误删、`ULRE.SceneGraph` 编译报 `C2039`。教训："全仓零调用者"的 grep 必须覆盖 `inc/`、`src/`、`example/` 的全部子目录（本仓 ECS 之外还有 SceneGraph 等模块在调 ECS API）。
 > 2. **隐式实例化的载体**：删掉 `Context.cpp` 的四个 `GetShadowProxy` 包装后，`TestTransformFlatStorage` 报 `LNK2019: unresolved external symbol Entity::GetComponent<ShadowProxy>()` —— 该模板**只声明在 `Entity.h`、定义在 `Context.h` 尾部**，而 `ShadowProxy.cpp` 此前并不 include `Context.h`：是那四个被删函数经组件模板**顺带实例化**出了这个符号。修法：按同目录 `GeometryData.cpp` / `MaterialData.cpp` 的既有规矩，`ShadowProxy.cpp` 补 `#include<hgl/ecs/core/entity/Entity.h>` + `<hgl/ecs/core/Context.h>`（自己看得见定义）。**教训**：删"零调用"的包装函数前，先查它是否顺带提供了某个只在别处声明的模板实例。
 >
 > **测试改钉（Test 28，A7c-2 双句柄契约）**：`ECSContext::GetShadowProxy` 的"指针版直通核心"计数针失去载体 ⇒ ① 原行改钉**禁复活**（`GetShadowProxy` 在 `Context.cpp` 中出现 0 次）；② 同一"计数式"精度迁到存活唯一路径 `src/ecs/components/ShadowProxy.cpp`（`return owner->GetComponent<ShadowProxy>();` 必须恰好 2 条：const / 非 const）+ 该文件不得出现 `GetEntity(owner)`；③ `GetEntity(owner)` 期望数 11 → **9**（删掉的 2 个 EntityID 重载各解析一次）。
@@ -435,7 +435,7 @@ render_pipelines                     unordered_map<string, unique_ptr<...>>    :
 `kMainLightRowIndex`（光源行 0 恒为主光；`Context.cpp:2043` + `LightSystem.cpp:21,29,37` + `MainLightShadowSystem.cpp:135,143,173,181,222`，**8 处**，且有测试 `static_assert == 0` 钉死）；0 号相机槽恒为默认相机；`kIdentityL2WSlot=0` / `kFirstObjectL2WSlot=1`（`TransformAssignmentBuffer.cpp:22-23`）；材质行 0 作"无材质"哨兵（`MaterialAuthoringSideTable.h:91-95`）；`RenderItemHandle 0` 作空句柄（`ComponentPool.h:141,188`）。`S2/S3`
 
 **处置（2026-10-14，P2）**：逐条核现状 ⇒ **3 条原已具名收敛、2 条本批具名、1 条随类型删除自然消解**：
-- 光源行 0 ⇒ `graph::kMainLightRowIndex`（`inc/hgl/graph/ubo/LightRow.h:49` **单一定义**）＋ 全站 8 处引用
+- 光源行 0 ⇒ `graph::kMainLightRowIndex`（`inc/hgl/scene/ubo/LightRow.h:49` **单一定义**）＋ 全站 8 处引用
   ＋ 测试 `static_assert == 0` ⇒ **已收敛**（原记「8 处硬编码」实为 8 处**读到具名常量**）。
 - 0 号相机槽 ⇒ `CameraInfoStorage::kDefaultCameraSlot`（= `CameraComponent::kDefaultSlot`，6 档引用）
   ＋ `static_assert(kDefaultCameraSlot == 0u)` ⇒ **已收敛**。

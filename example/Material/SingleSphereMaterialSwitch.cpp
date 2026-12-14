@@ -7,24 +7,24 @@
 // 2) Runtime selection/switching is performed automatically by ECS and/or GPUSCENE.
 // 3) Application/demo code should not manually own final material LOD decision logic.
 
-#include<hgl/framework/WorkManager.h>
+#include<hgl/app/WorkManager.h>
 #include "../Shared/ExampleBoundedRun.h"
-#include<hgl/graph/geo/VertexDataManager.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/asset/GeometryPreset.h>
-#include<hgl/graph/asset/GeometryAssetRegistry.h>
-#include<hgl/graph/geo/InlineGeometry.h>
-#include<hgl/graph/geo/GeometryCreater.h>
+#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/asset/GeometryPreset.h>
+#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/graph/ssbo/LitMaterialData.h>
+#include<hgl/scene/ssbo/LitMaterialData.h>
 #include<hgl/filesystem/Filename.h>
 #include<hgl/filesystem/FileSystem.h>
-#include<hgl/graph/module/ShaderProgramManager.h>
-#include <hgl/graph/module/GeometryManager.h>
-#include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
-#include<hgl/graph/ssbo/MaterialDataRows.h>
+#include<hgl/scene/module/ShaderProgramManager.h>
+#include <hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/color/ColorPacking.h>
 #include<hgl/log/Log.h>
 

@@ -199,7 +199,7 @@ int main()
               "handle_ownership_.Clear();",
               "Destroy 必须清空归属表，禁止跨设备生命周期残留" },
 
-            { "TextureManager.cpp", "src/SceneGraph/module/TextureManager.cpp",
+            { "TextureManager.cpp", "src/Scene/module/TextureManager.cpp",
               "if (!bindless_mgr->UpdateTextureHandle(task->bindless_handle, task->target_texture))",
               "上传完成路径必须处理回写失败（句柄已失效 ⇒ 目标纹理走销毁宽限）" },
         };

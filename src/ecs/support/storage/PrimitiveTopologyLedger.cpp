@@ -1,7 +1,7 @@
 #include<hgl/ecs/support/storage/PrimitiveTopologyLedger.h>
 
-#include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include<hgl/log/Log.h>
 
 namespace hgl::ecs

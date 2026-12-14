@@ -5,7 +5,7 @@
 #if ULRE_ENABLE_DEBUG_VIEW
 #include<hgl/ecs/support/debug/DebugViewController.h>
 #endif
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>

@@ -2,10 +2,10 @@
 
 #include <cstdint>
 #include <hgl/type/String.h>
-#include <hgl/graph/ubo/WorldAddresses.h>
-#include <hgl/graph/ubo/ShadowInfo.h>
-#include <hgl/graph/ubo/LightRow.h>
-#include <hgl/graph/render/RenderItemDescriptor.h>
+#include <hgl/scene/ubo/WorldAddresses.h>
+#include <hgl/scene/ubo/ShadowInfo.h>
+#include <hgl/scene/ubo/LightRow.h>
+#include <hgl/scene/render/RenderItemDescriptor.h>
 #include <hgl/ecs/core/entity/EntityGPU.h>
 #include <hgl/vk/buffer/StructView.h>
 #include <vulkan/vulkan.h>

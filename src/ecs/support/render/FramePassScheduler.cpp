@@ -3,7 +3,7 @@
 #include<hgl/ecs/core/render/FixedSyncEdgeLedger.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/log/Log.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugSnapshotQueue.h>
 #include<hgl/vk/DebugSnapshotGPU.h>

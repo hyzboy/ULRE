@@ -9,7 +9,7 @@
 #include<hgl/vk/VKSubmissionTracker.h>
 #include<hgl/vk/VKSubmissionFaults.h>
 #include<hgl/vk/VKDeviceClose.h>
-#include<hgl/graph/core/AssetAdmissionGate.h>
+#include<hgl/scene/core/AssetAdmissionGate.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/type/String.h>

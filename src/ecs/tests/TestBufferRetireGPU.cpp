@@ -36,9 +36,9 @@
 #include <hgl/vk/buffer/DeviceBuffer.h>
 #include <hgl/vk/buffer/BufferMemory.h>
 #include <hgl/core/ResourceDomain.h>
-#include <hgl/graph/module/BufferManager.h>
-#include <hgl/graph/module/GpuUploadQueue.h>
-#include <hgl/graph/module/GpuUploadTask.h>
+#include <hgl/scene/module/BufferManager.h>
+#include <hgl/scene/module/GpuUploadQueue.h>
+#include <hgl/scene/module/GpuUploadTask.h>
 #include <hgl/platform/Window.h>
 #include <hgl/time/Time.h>
 #include <hgl/utf.h>

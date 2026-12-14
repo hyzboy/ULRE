@@ -11,7 +11,7 @@
 // ShaderStageResourceRequirement（零使用）。
 
 #include <hgl/CoreType.h>
-#include <hgl/common/ShaderStageDef.h>
+#include <hgl/graph/contracts/ShaderStageDef.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <hgl/mtl/ShaderStageKey.h>

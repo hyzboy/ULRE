@@ -21,11 +21,11 @@
 #include<hgl/log/Log.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/core/ResourceHandle.h>
-#include<hgl/graph/asset/TextureAsset.h>
-#include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>       // hgl::scene::GlobalSSBOBinding（内容行三元组）
-#include<hgl/graph/ssbo/MaterialSSBOLayout.h>    // SetMaterialDataRow 的行类型特征/版本
-#include<hgl/graph/module/GlobalSSBOBufferRegistry.h> // hgl::scene::GlobalSSBODataAccessor
+#include<hgl/scene/asset/TextureAsset.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>       // hgl::scene::GlobalSSBOBinding（内容行三元组）
+#include<hgl/scene/ssbo/MaterialSSBOLayout.h>    // SetMaterialDataRow 的行类型特征/版本
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h> // hgl::scene::GlobalSSBODataAccessor
 #include<hgl/ecs/core/entity/EntityHandle.h>     // hgl::ecs::EntityID（键类型）
 #include<hgl/type/String.h>
 #include<hgl/type/UnorderedMap.h>

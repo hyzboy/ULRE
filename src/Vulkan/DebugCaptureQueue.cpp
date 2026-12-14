@@ -13,7 +13,7 @@
 #include<hgl/sync/Mutex.h>
 #include<hgl/time/Time.h>
 #include<hgl/type/ValueArray.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
 #include<cstdio>
 #include<cstring>

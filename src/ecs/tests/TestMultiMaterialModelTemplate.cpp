@@ -14,7 +14,7 @@
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
-#include <hgl/graph/ssbo/ModelTemplateRows.h>
+#include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

@@ -1,8 +1,8 @@
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include <hgl/vk/VkFwd.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/asset/TextureURI.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/asset/TextureURI.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKRenderTarget.h>

@@ -1,12 +1,12 @@
 #include<hgl/ecs/systems/render/streaming/ModelStreamingSystem.h>
-#include <hgl/graph/geo/GeometryFactory.h>
+#include <hgl/scene/geo/GeometryFactory.h>
 #include<hgl/ecs/core/system/System.h>
-#include<hgl/graph/asset/ModelAsset.h>
-#include<hgl/graph/asset/GeometryAsset.h>
-#include<hgl/graph/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/asset/ModelAsset.h>
+#include<hgl/scene/asset/GeometryAsset.h>
+#include<hgl/scene/asset/GeometryAssetRegistry.h>
 #include "LifecycleTestAccess.h"
-#include<hgl/graph/geo/VKGeometry.h>
-#include<hgl/graph/geo/GeometryVertexFormat.h>
+#include<hgl/scene/geo/VKGeometry.h>
+#include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>

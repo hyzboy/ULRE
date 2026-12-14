@@ -224,8 +224,8 @@ int main(int, char **)
         !ReadSource(OS_TEXT("inc/hgl/vk/VKTexture.h"), tex_hdr) ||
         !ReadSource(OS_TEXT("src/Vulkan/VKTexture.cpp"), tex_cpp) ||
         !ReadSource(OS_TEXT("inc/hgl/vk/VKTextureCreateInfo.h"), data_hdr) ||
-        !ReadSource(OS_TEXT("inc/hgl/graph/module/TextureManager.h"), manager_hdr) ||
-        !ReadSource(OS_TEXT("src/SceneGraph/module/TextureManager.cpp"), manager_cpp))
+        !ReadSource(OS_TEXT("inc/hgl/scene/module/TextureManager.h"), manager_hdr) ||
+        !ReadSource(OS_TEXT("src/Scene/module/TextureManager.cpp"), manager_cpp))
     {
         GLogError(u8"TestImageViewLifecycle: 读取相关源文件失败");
         return 9;

@@ -2,7 +2,7 @@
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/vk/buffer/StructView.h>
-#include<hgl/graph/ubo/ColorPalette.h>
+#include<hgl/scene/ubo/ColorPalette.h>
 #include<hgl/color/Color4f.h>
 
 #include<hgl/vk/VkFwd.h>

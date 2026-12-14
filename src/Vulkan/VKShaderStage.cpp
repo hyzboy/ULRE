@@ -1,4 +1,4 @@
-﻿#include<hgl/common/ShaderStageDef.h>
+﻿#include<hgl/graph/contracts/ShaderStageDef.h>
 #include<hgl/CoreType.h>
 #include<hgl/type/Str.Comp.h>
 

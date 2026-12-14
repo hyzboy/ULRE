@@ -32,7 +32,7 @@ LOD 抬高。实测：256px 宽 x 123px 高的矩形（另一个方向压成 2.0
 画出级别号点阵，右半是 1 像素棋盘（最细的高频内容：贴图被正确降采样时它会变成灰，若 mip 链
 断了远端会出现摩尔纹）；4 = 四象限、2 = 四点、1 = 单色。
 
-### 2.1 `.Tex2D` 布局（`inc/hgl/graph/texture/TextureLoader.h` 的 `pragma pack(1)` 头，32 字节）
+### 2.1 `.Tex2D` 布局（`inc/hgl/scene/texture/TextureLoader.h` 的 `pragma pack(1)` 头，32 字节）
 
 | offset | 字段 | 本资产取值 |
 |---|---|---|
@@ -201,6 +201,6 @@ grep 'MipTest' <运行日志>
 ## 8. 相关
 
 - 数组纹理 mip 链的实现与修复：`doc/texture2darray-unified-texture-binding.md` §6.1
-- 资产格式与装载：`inc/hgl/graph/texture/TextureLoader.h`、`src/SceneGraph/texture/TextureLoader.cpp`、
-  `src/SceneGraph/texture/VKTexture2DArrayLoader.cpp`
+- 资产格式与装载：`inc/hgl/scene/texture/TextureLoader.h`、`src/Scene/texture/TextureLoader.cpp`、
+  `src/Scene/texture/VKTexture2DArrayLoader.cpp`
 - 级数落库：`inc/hgl/vk/VKTextureCreateInfo.h`（`origin_mipmaps`/`target_mipmaps`）

@@ -331,7 +331,7 @@ varyings = ["emit_data_index_id"]
    字形路径，由 `TextRenderPipeline` 按字体数据源二选一。
 
 > 现状（阶段三之三 + 阶段四）：上述 5 份定义已**全部代码化**，内嵌在
-> `src/ShaderMaterialData/BuiltinResolvedMaterials.cpp`，不再有对应的
+> `src/MtlData/BuiltinResolvedMaterials.cpp`，不再有对应的
 > `.mi.toml`，也不再依赖磁盘。内嵌的仍是**完整 schema-4 源码文本**，走与资产
 > **完全同一条**解析 + 领域校验管线——代码化消灭的是「对磁盘文件的依赖」，不是
 > 「对校验管线的依赖」。
@@ -559,7 +559,7 @@ varyings = ["emit_data_index_id"]
    `builtin/error_checkerboard_3d`、`builtin/text_gpu`、`builtin/text_gpu_bitmap`
    五份定义从 `ShaderLibrary/material/*.mi.toml` 移入 C++：
    新增 `inc/hgl/mtl/BuiltinResolvedMaterials.h` +
-   `src/ShaderMaterialData/BuiltinResolvedMaterials.cpp`（内嵌 schema-4 源码表），
+   `src/MtlData/BuiltinResolvedMaterials.cpp`（内嵌 schema-4 源码表），
    `ResolvedMaterialFileRegistry` 新增 `RegisterDefinitionSource()`
    （与 `LoadFile` 共用解析 + 领域校验 + 重复 ID 检测，`LoadFile` 改为委托它），
    `GetResolvedMaterialFileRegistry()` 改为**先注册内嵌、再扫资产目录**，

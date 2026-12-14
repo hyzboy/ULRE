@@ -44,7 +44,7 @@
 
 | # | 不变量 | 出处 |
 |---|---|---|
-| I1 | 地址三档：`GlobalAddresses`（跨世界池）/ `WorldAddresses`（世界私有）/ `pc_root`（每批）；shader 经 BDA 取数，**描述符集只剩 `pc_root` + Bindless=0** | `inc/hgl/graph/ubo/WorldAddresses.h`、`inc/hgl/common/DescriptorSetTypeDef.h` |
+| I1 | 地址三档：`GlobalAddresses`（跨世界池）/ `WorldAddresses`（世界私有）/ `pc_root`（每批）；shader 经 BDA 取数，**描述符集只剩 `pc_root` + Bindless=0** | `inc/hgl/scene/ubo/WorldAddresses.h`、`inc/hgl/graph/contracts/DescriptorSetTypeDef.h` |
 | I2 | 世界表当前 **9 字段 × 8 B = 72 B**（`static_assert(sizeof(WorldAddresses) == 72)` 在 `src/ecs/tests/TestRenderItemDataStorage.cpp`），槽步长 `kWorldAddressesSlotStride = 128`、槽数 `kWorldAddressesSlotCount = HGL_FRAME_SLOT_TOTAL = 8`。**加一格字段 ⇒ 80 B，必须同批更新 sizeof 断言 + 逐字段 offsetof + 所有内嵌夹具** | 同上 |
 | I3 | 容量冻结 + 超限 fail-fast（不扩容、不静默截断）；新增枚举必须 constexpr 全表覆盖判定 | 用户既定纪律 |
 | I4 | 新地址字段**必须接写者**（`addr_l2w` 曾只有字段没写者 ⇒ 静默剔空），且发布口径与 `addr_lights` 同形 | `ulre-entity-gpu-cull` 约定 10 |
@@ -55,7 +55,7 @@
 
 ### 0.3 现状诊断（事实依据，逐条给 path:symbol）
 
-- **（当时现状；该结构 2026-10-07 整删）`SkyInfo` 当时只有 4 个字段、48 B**（`inc/hgl/graph/ubo/SkyInfo.h`）：
+- **（当时现状；该结构 2026-10-07 整删）`SkyInfo` 当时只有 4 个字段、48 B**（`inc/hgl/scene/ubo/SkyInfo.h`）：
   `Color4f base_sky_color`(0) + `float halo_intensity`(16) + `uint32_t _pad[3]`(20..32，**为对齐而存在的填充**) + `Vector4u env_tex`(32)；
   三条 GPU ABI 断言：`sizeof == 48` / `halo_intensity@16` / `env_tex@32`。
 
@@ -83,7 +83,7 @@
   对照：光源行**按帧槽切份**（正是因为它每帧被改），影子数据也按帧槽一份。
 
 - **判据覆盖面（重要，别误判）**：`base_sky_color` / `halo_intensity` **已被八台架摘要覆盖** —— 默认材质模板给
-  片元着色器挂了 `sky_provider` = `sky_atmosphere`（注册于 `src/ShaderMaterialData/SceneRenderTemplateResolver.cpp`），
+  片元着色器挂了 `sky_provider` = `sky_atmosphere`（注册于 `src/MtlData/SceneRenderTemplateResolver.cpp`），
   它提供的 `ambient_diffuse` 参与环境光，摘要因此对这两个字段敏感（实测证据：T6b 减法里删掉 `halo_color` 时
   **4 个台架摘要当场变化**）。
   **真正的盲区是 `env_tex`（IBL 句柄）**：它只被 `ShaderLibrary/lighting/indirect_ibl.glsl` 读，而 `indirect_ibl`
@@ -172,7 +172,7 @@
 
 | 文件 | 内容 |
 |---|---|
-| `inc/hgl/graph/ubo/AmbientEnvInfo.h` | `AmbientEnvInfo` POD（`Vector4u env_tex` + 预留）+ `static_assert(sizeof == 16)` + `offsetof(env_tex) == 0` |
+| `inc/hgl/scene/ubo/AmbientEnvInfo.h` | `AmbientEnvInfo` POD（`Vector4u env_tex` + 预留）+ `static_assert(sizeof == 16)` + `offsetof(env_tex) == 0` |
 | `ShaderLibrary/ubo/sky_provider_params.glsl`（或并入 `scene_ubo.glsl`，见下） | GLSL 镜像（`struct AmbientEnvInfoRef` + `#define ambient_env AmbientEnvInfoRef(world_addresses.addr_ambient_env)`） |
 | `src/ecs/tests/TestCSMIncrementalPass.cpp` 内新增 **Test 47** | 契约（见 §5） |
 
@@ -184,15 +184,15 @@
 
 | 文件 | 改动 | 为什么缺一不可 |
 |---|---|---|
-| `inc/hgl/graph/ubo/AmbientEnvInfo.h` | 新建块 | —— |
-| `inc/hgl/graph/ubo/SkyInfo.h` | 删 `env_tex`、删 `_pad[3]`、删 `env_tex@32` 与 `sizeof==48` 两条断言（改 `sizeof==20`） | 不删 = 双真源（I5 的病灶） |
-| `inc/hgl/graph/ubo/WorldAddresses.h` | 加 `uint64_t addr_ambient_env`（第 10 字段，72 → 80 B，仍在 128 B 槽步长内） | I2/I4 |
+| `inc/hgl/scene/ubo/AmbientEnvInfo.h` | 新建块 | —— |
+| `inc/hgl/scene/ubo/SkyInfo.h` | 删 `env_tex`、删 `_pad[3]`、删 `env_tex@32` 与 `sizeof==48` 两条断言（改 `sizeof==20`） | 不删 = 双真源（I5 的病灶） |
+| `inc/hgl/scene/ubo/WorldAddresses.h` | 加 `uint64_t addr_ambient_env`（第 10 字段，72 → 80 B，仍在 128 B 槽步长内） | I2/I4 |
 | `src/ecs/tests/TestRenderItemDataStorage.cpp` | `sizeof(WorldAddresses)` 断言 72 → **80** + 新增 `offsetof(addr_ambient_env) == 72` + 零值初始化检查加一项（另有内嵌夹具，`grep -n "sizeof(graph::WorldAddresses)" src/` 全部同步） | 夹具不同步 = 契约测试红 |
 | `ShaderLibrary/ubo/scene_ubo.glsl` | `WorldAddresses` 镜像块加 `uint64_t addr_ambient_env;` + `AmbientEnvInfoRef` + `#define ambient_env ...`；`SkyInfoRef` 删 `uvec4 env_tex` | 两端镜像不同步 = 静默读垃圾（I5） |
 | `ShaderLibrary/lighting/indirect_ibl.glsl` | 3 处 `sky.env_tex` → `ambient_env.env_tex` | 唯一读者 |
 | `inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h/.cpp` | 加 `EditAmbientEnvInfo()/GetAmbientEnvInfo()/SetAmbientEnvInfo()` + `MarkAmbientEnvDirty()`（与 sky 三件套同形） | 写者入口 |
-| `inc/hgl/graph/ubo/EnvironmentInfo.h` | `EnvironmentInfo` 加 `AmbientEnvInfo ambient_env;` | profile 承载（与 `sky` 同级） |
-| `inc/hgl/graph/module/EnvironmentManager.h/.cpp` | `Profile` 加 `ambient_env_ubo` + `MaterializeAmbientEnvUBO` + `GetAmbientEnvAddress` + `MarkDirty` 覆盖 + `EnsureDefault` 立即物化 | profile 侧物化与取址（照 `sky_ubo` 三件套） |
+| `inc/hgl/scene/ubo/EnvironmentInfo.h` | `EnvironmentInfo` 加 `AmbientEnvInfo ambient_env;` | profile 承载（与 `sky` 同级） |
+| `inc/hgl/scene/module/EnvironmentManager.h/.cpp` | `Profile` 加 `ambient_env_ubo` + `MaterializeAmbientEnvUBO` + `GetAmbientEnvAddress` + `MarkDirty` 覆盖 + `EnsureDefault` 立即物化 | profile 侧物化与取址（照 `sky_ubo` 三件套） |
 | `src/ecs/core/Context.cpp` | `SyncWorldAddresses` 发布 `want.addr_ambient_env` | I4：地址必须接发布 |
 | `src/Tools/ShaderGen/ShaderResourceSchemaRegressionGate.cpp` | `kAddressOwnershipTable` 加 `{ "addr_ambient_env", true }`（世界私有） | 归属门 |
 | `example/Environment/IBLEnvironment.cpp` | `EditSkyInfo()` → `EditAmbientEnvInfo()` 写三句柄 | 真实消费者 |
@@ -228,7 +228,7 @@
   3. `TestCSMIncrementalPass` rc=0（Test 47 Passed）；`TestRenderItemDataStorage` rc=0（80 B 夹具过）；
   4. 八台架 + RTT/RTTCD 摘要**逐位不变**（它们不消费 sky/IBL ⇒ 期望"零变化"，正好用来证明"没误伤"）；
   5. **T0 的两条自检 rc=0**（这才是真正的目标判据：外观逐位不变 + 无 VUID/ERROR）；
-  6. `grep -rn "sky\.env_tex\|_pad\[3\]" ShaderLibrary/ inc/hgl/graph/ubo/SkyInfo.h` 零命中。
+  6. `grep -rn "sky\.env_tex\|_pad\[3\]" ShaderLibrary/ inc/hgl/scene/ubo/SkyInfo.h` 零命中。
 - **回滚点**：tag `pre-sky-t1`（动全局结构 ⇒ 本阶段起是**不可逆点的开始**；按 P1 单批则整批 revert）。
 
 ### T2（触发）—— 帧槽分份（R3）
@@ -303,7 +303,7 @@
 | **T0 两条自检（真正的目标判据）** | 逐位不变：IBLEnvironment `0x2D28D72AEA4FC87D` / AtmosphereSkyMinimal `0xC914C338EFC7790E`，`D=0` |
 | 环境示例族 5 例 | 0 VUID / 0 `[ERROR]` / 0 shader 编译失败 |
 | V8 目视（IBLEnvironment） | 球/环/方**受光 + 显示环境反射**（非「纯黑 + 单个高光点」= I5 症状） |
-| 判据 6 零残留 | `grep -rn "sky\.env_tex\|_pad\[3\]" ShaderLibrary/ inc/hgl/graph/ubo/SkyInfo.h` 零命中 |
+| 判据 6 零残留 | `grep -rn "sky\.env_tex\|_pad\[3\]" ShaderLibrary/ inc/hgl/scene/ubo/SkyInfo.h` 零命中 |
 | 全仓 `env_tex` 残留 | 只剩新块 / 新镜像 / 唯一消费者 / 示例 / Test 47 针（无历史形态） |
 
 > ⚠ 与 §2.2／§3.2 的一处口径订正：`SkyInfo` 实际 `sizeof` = **32**（20 B 有效数据 + 12 B 尾部对齐填充）
@@ -391,9 +391,9 @@ slot 偏移），**全表九列**统一走它们；注释与实现同批改正�
 
 ### 8.1 关键文件索引
 
-- 天空/环境数据：`inc/hgl/graph/ubo/{AmbientEnvInfo.h, EnvironmentInfo.h, WorldAddresses.h}`
+- 天空/环境数据：`inc/hgl/scene/ubo/{AmbientEnvInfo.h, EnvironmentInfo.h, WorldAddresses.h}`
   （`SkyInfo.h` 已于 2026-10-07 整删；天空外观常量在 `ShaderLibrary/sky/sky_atmosphere.glsl`）
-- profile 管理：`inc/hgl/graph/module/EnvironmentManager.h` + `src/SceneGraph/module/EnvironmentManager.cpp`
+- profile 管理：`inc/hgl/scene/module/EnvironmentManager.h` + `src/Scene/module/EnvironmentManager.cpp`
 - 系统与帧入口：`inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h/.cpp`、
   `src/ecs/core/Context.cpp`（`SyncWorldAddresses` / `Initialize*Table` / `CommitShadowInfo`）
 - shader：`ShaderLibrary/ubo/scene_ubo.glsl`（`WorldAddresses` 镜像 / `AmbientEnvInfoRef` / `#define ambient_env`；

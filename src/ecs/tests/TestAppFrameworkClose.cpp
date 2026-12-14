@@ -14,12 +14,12 @@
 // 管设备状态机与闸门纯函数；本台架**用真实窗口 + 真实 VkDevice**，因为 R2-E 改的
 // 正是宿主如何驱动这条链。无 Vulkan/窗口环境时记日志跳过并返回 0
 // （与 `TestBufferSnapshotGPU` 同口径）。
-#include <hgl/framework/AppFramework.h>
-#include <hgl/framework/WorkManager.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/module/GeometryManager.h>
-#include <hgl/graph/geo/GeometryCreater.h>
-#include <hgl/graph/asset/GeometryAssetRegistry.h>
+#include <hgl/app/AppFramework.h>
+#include <hgl/app/WorkManager.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/GeometryManager.h>
+#include <hgl/scene/geo/GeometryCreater.h>
+#include <hgl/scene/asset/GeometryAssetRegistry.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/world/assembly/OffscreenWorld.h>
 #include <hgl/vk/VKDevice.h>

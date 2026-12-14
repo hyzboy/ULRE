@@ -24,9 +24,9 @@
  * 运行：`TestEnvironmentLifecycle`（仓库根），退出码 0 = 全部通过。
  */
 
-#include <hgl/graph/asset/EnvironmentAssetRegistry.h>
+#include <hgl/scene/asset/EnvironmentAssetRegistry.h>
 #include "LifecycleTestAccess.h"
-#include <hgl/graph/asset/EnvironmentAssetObject.h>
+#include <hgl/scene/asset/EnvironmentAssetObject.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/io/FileInputStream.h>
@@ -514,8 +514,8 @@ namespace
     {
         AnsiString hdr, cpp, system_hdr, system_cpp;
 
-        if (!Check(ReadSource(OS_TEXT("inc/hgl/graph/asset/EnvironmentAssetRegistry.h"), hdr)
-                && ReadSource(OS_TEXT("src/SceneGraph/asset/EnvironmentAssetRegistry.cpp"), cpp)
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/asset/EnvironmentAssetRegistry.h"), hdr)
+                && ReadSource(OS_TEXT("src/Scene/asset/EnvironmentAssetRegistry.cpp"), cpp)
                 && ReadSource(OS_TEXT("inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h"),
                               system_hdr)
                 && ReadSource(OS_TEXT("src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp"),

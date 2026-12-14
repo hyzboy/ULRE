@@ -15,8 +15,8 @@
  */
 
 #include <hgl/ecs/support/pipeline/RenderableBuilder.h>
-#include <hgl/graph/asset/MaterialDataBlockRegistry.h>
-#include <hgl/graph/ssbo/GlobalSSBOTypes.h>
+#include <hgl/scene/asset/MaterialDataBlockRegistry.h>
+#include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/vk/buffer/ActiveRowPool.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Logger.h>

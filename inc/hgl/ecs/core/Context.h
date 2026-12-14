@@ -22,7 +22,7 @@
 #include<hgl/ecs/support/storage/PrimitiveTopologyLedger.h>
 #include<hgl/ecs/support/storage/MainFrameTopologySnapshot.h>
 #include<hgl/ecs/support/storage/LightRowTable.h>
-#include<hgl/graph/ubo/ShadowInfo.h>
+#include<hgl/scene/ubo/ShadowInfo.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/ecs/support/transform/TransformID.h>
 #include<hgl/ecs/support/transform/TransformSlotTable.h>
@@ -41,8 +41,8 @@
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/ecs/core/entity/EntityManager.h>
-#include<hgl/graph/ubo/EnvironmentInfo.h>
-#include<hgl/graph/render/RenderTargetObserver.h>
+#include<hgl/scene/ubo/EnvironmentInfo.h>
+#include<hgl/scene/render/RenderTargetObserver.h>
 #include<hgl/log/Log.h>
 #include<functional>
 #include <hgl/type/UnorderedMap.h>

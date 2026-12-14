@@ -110,11 +110,11 @@ int main(int, char **)
 
     AnsiString buffer_mgr, texture_table, texture_mgr, render_pass_cpp, spm_cpp, gate;
 
-    if (!ReadSource(OS_TEXT("src/SceneGraph/module/BufferManager.cpp"), buffer_mgr)
-        || !ReadSource(OS_TEXT("src/SceneGraph/module/TextureAssetTable.cpp"), texture_table)
-        || !ReadSource(OS_TEXT("src/SceneGraph/module/TextureManager.cpp"), texture_mgr)
+    if (!ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), buffer_mgr)
+        || !ReadSource(OS_TEXT("src/Scene/module/TextureAssetTable.cpp"), texture_table)
+        || !ReadSource(OS_TEXT("src/Scene/module/TextureManager.cpp"), texture_mgr)
         || !ReadSource(OS_TEXT("src/Vulkan/VKRenderPass.cpp"), render_pass_cpp)
-        || !ReadSource(OS_TEXT("src/SceneGraph/module/ShaderProgramManager.cpp"), spm_cpp)
+        || !ReadSource(OS_TEXT("src/Scene/module/ShaderProgramManager.cpp"), spm_cpp)
         || !ReadSource(OS_TEXT("inc/hgl/ecs/support/lifecycle/PipelineUseGate.h"), gate))
     {
         GLogError(u8"TestC03CrossCategoryIdentityContract: 读取源文件失败");

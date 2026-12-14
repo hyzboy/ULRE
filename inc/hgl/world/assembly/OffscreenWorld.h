@@ -23,10 +23,10 @@
  * @endcode
  */
 
-#include<hgl/graph/render/RenderTargetDesc.h>
+#include<hgl/scene/render/RenderTargetDesc.h>
 #include <hgl/vk/VkFwd.h>
-#include<hgl/graph/module/RenderTargetManager.h>
-#include<hgl/graph/render/RenderContext.h>
+#include<hgl/scene/module/RenderTargetManager.h>
+#include<hgl/scene/render/RenderContext.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/systems/render/frame/RenderTargetSystem.h>
 #include<hgl/ecs/systems/render/collect/RenderCollectSystem.h>

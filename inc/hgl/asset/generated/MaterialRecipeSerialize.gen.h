@@ -7,10 +7,8 @@
 // ─────────────────────────────────────────────────────────────────────────────
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
-
 #include <hgl/serialize/Archive.h>
-#include <hgl/graph/asset/MaterialRecipeSpec.h>
+#include <hgl/scene/asset/MaterialRecipeSpec.h>
 #include <hgl/asset/generated/MaterialRecipeMeta.gen.h>
 
 namespace hgl::serialize

@@ -22,17 +22,17 @@
 // 取一次帧摘要；五份摘要必须**两两不同**（抓"切换悄悄失败、画面还停在上一个模式"）
 // 且各自 `distinct >= 256`（抓"整帧只剩清屏色"）。任一不满足退出 1。
 // `SKYSHOW_MODE=<0..4>` 可指定起始模式（交互用），与自检互斥。
-#include<hgl/framework/WorkManager.h>
-#include<hgl/framework/AppExit.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/app/AppExit.h>
 #include "../Shared/ExampleBoundedRun.h"
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/asset/GeometryPreset.h>
-#include<hgl/graph/asset/GeometryAssetRegistry.h>
-#include<hgl/graph/geo/InlineGeometry.h>
-#include<hgl/graph/geo/GeometryCreater.h>
-#include<hgl/graph/module/GeometryManager.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
-#include<hgl/graph/ssbo/MaterialDataRows.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/asset/GeometryPreset.h>
+#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/world/assembly/gizmo/SunDirectionControlSystem.h>
 #include<hgl/mtl/MaterialRecipe.h>
 

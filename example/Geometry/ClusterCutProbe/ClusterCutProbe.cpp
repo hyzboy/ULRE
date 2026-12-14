@@ -13,17 +13,17 @@
 //   * 阈值升高时绘制三角形数单调不增（far.tri <= near.tri 的静态等价形式）；
 //   * 任一不满足 ⇒ 打印 [CUTPROBE] ... FAIL。
 
-#include <hgl/framework/AppFramework.h>
-#include <hgl/framework/WorkManager.h>
-#include <hgl/framework/AppExit.h>
-#include <hgl/graph/geo/GeometryVertexFormat.h>
-#include <hgl/graph/geo/LoadGeometry.h>
-#include <hgl/graph/geo/VKGeometry.h>
-#include <hgl/graph/geo/ClusterSelectionBuilder.h>
-#include <hgl/graph/geo/ClusterReferenceCut.h>
-#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/graph/ssbo/ClusterWorkItem.h>
-#include <hgl/graph/ssbo/ClusterRows.h>
+#include <hgl/app/AppFramework.h>
+#include <hgl/app/WorkManager.h>
+#include <hgl/app/AppExit.h>
+#include <hgl/scene/geo/GeometryVertexFormat.h>
+#include <hgl/scene/geo/LoadGeometry.h>
+#include <hgl/scene/geo/VKGeometry.h>
+#include <hgl/scene/geo/ClusterSelectionBuilder.h>
+#include <hgl/scene/geo/ClusterReferenceCut.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/ssbo/ClusterWorkItem.h>
+#include <hgl/scene/ssbo/ClusterRows.h>
 #include <hgl/ecs/support/cull/ClusterCutProbe.h>
 #include <hgl/ecs/support/cull/ClusterSelectionSlot.h>
 #include <hgl/ecs/support/cull/ClusterWorkItemGen.h>

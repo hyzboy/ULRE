@@ -1,5 +1,5 @@
 #include<hgl/vk/VKSyncTrace.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
 
 #include<cstring>

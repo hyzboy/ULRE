@@ -1,12 +1,12 @@
-﻿#pragma once
+#pragma once
 
 #include<hgl/common/RenderOptions.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/String.h>
-#include<hgl/common/ShaderStageDef.h>
+#include<hgl/graph/contracts/ShaderStageDef.h>
 #include<hgl/vk/VKFormat.h>
-#include<hgl/common/PrimitiveType.h>
+#include<hgl/graph/contracts/PrimitiveType.h>
 #include<hgl/vk/VKStruct.h>
 #include<hgl/vk/VKRenderbufferInfo.h>
 #include<cstring>
@@ -144,8 +144,6 @@ class DeviceRenderPassManage;
 
 class Fence;
 class Semaphore;
-
-enum class DescriptorSetType;
 
 enum class DescriptorType:uint32
 {

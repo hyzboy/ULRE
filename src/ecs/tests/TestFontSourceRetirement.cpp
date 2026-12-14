@@ -10,7 +10,7 @@
 //
 // 字体在本机不可用时明确跳过（退出码 77），不伪装通过。
 
-#include <hgl/graph/font/FontSource.h>
+#include <hgl/scene/font/FontSource.h>
 #include <hgl/core/ResourceLifecycleSnapshot.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

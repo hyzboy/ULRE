@@ -1,5 +1,5 @@
 ﻿#include<hgl/ecs/support/material/MaterialVariantTable.h>
-#include<hgl/graph/module/ShaderProgramManager.h>
+#include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/log/Log.h>
 
 namespace hgl::ecs

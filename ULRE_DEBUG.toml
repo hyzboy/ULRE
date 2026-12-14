@@ -2,7 +2,7 @@
 # ULRE 诊断日志开关
 #
 # 这个文件是全工程唯一的 DEBUG 日志门控输入
-# （接口 inc/hgl/common/DebugChannel.h，实现在 src/Debug/DebugChannel.cpp）。
+# （接口 inc/hgl/debug/DebugChannel.h，实现在 src/Debug/DebugChannel.cpp）。
 # 查找顺序：当前工作目录 → 可执行程序目录 → 由这两处逐级向上（最多 64 级）
 #           ⇒ 从 build/out/Windows_64_Debug 里直接跑 exe 也能找到本文件。
 # 找不到本文件 / 写错语法 ⇒ 全部通道关闭（等于"没开任何诊断"），不影响正常渲染。

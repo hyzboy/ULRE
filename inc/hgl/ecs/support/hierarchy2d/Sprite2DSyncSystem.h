@@ -3,7 +3,7 @@
 #include<hgl/mtl/MtlCompat.h>
 
 #include<hgl/ecs/core/system/System.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/mtl/MaterialRecipe.h>
 
 namespace hgl::ecs

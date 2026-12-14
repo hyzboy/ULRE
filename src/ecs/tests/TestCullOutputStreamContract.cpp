@@ -3,8 +3,8 @@
 #include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include<hgl/ecs/core/render/ShaderProgramPipelineKey.h>
-#include<hgl/graph/ShaderBufferSources.h>
-#include<hgl/graph/ubo/ModelExpansionArena.h>
+#include<hgl/mtl/ShaderBufferSources.h>
+#include<hgl/scene/ubo/ModelExpansionArena.h>
 #include<hgl/shader/contract/GpuCullContract.h>
 #include<hgl/log/Log.h>
 

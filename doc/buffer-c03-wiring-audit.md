@@ -14,7 +14,7 @@
    即可取得本体身份。
 2. **真正的缺口是「绘制时看不见几何」。** 绘制只带 `RenderItem::draw_key.
    geometry_id`（`inc/hgl/ecs/core/render/RenderItem.h:74`）与
-   `MeshDrawParams` 行里的设备地址（`src/SceneGraph/geo/VKGeometry.cpp:903-929`）；
+   `MeshDrawParams` 行里的设备地址（`src/Scene/geo/VKGeometry.cpp:903-929`）；
    本体身份要经 `geometry_id → Geometry → GetVAB()/GetIBOHandle()` 才能取到。
 3. **GPU 驱动的间接绘制在 CPU 侧无法枚举实际访问。** 接管后命令与实例由 GPU
    剔除输出生成，CPU 不知道这一帧读了哪些几何 ⇒ 逐命令登记**原理上不可行**。
@@ -53,7 +53,7 @@
 
 - 写入点：`VKGeometry.cpp:903-929` 把 `GetVkBuffer(attr->semantic)` 与
   `GetIBO()->GetVkBuffer()` 的 BDA 写进 `MeshDrawParams`。
-- 身份可得：`Geometry::GetVAB(semantic)`（`inc/hgl/graph/geo/VKGeometry.h:216`）
+- 身份可得：`Geometry::GetVAB(semantic)`（`inc/hgl/scene/geo/VKGeometry.h:216`）
   返回的 `VAB*` 自带 `GetHandle()`/`GetObjectHandle()`；`Geometry::GetIBOHandle()`
   （`VKGeometry.cpp:773`）直接给托管句柄。
 - 不可得的环节：绘制侧只有 `geometry_id`。`MaterialBatch::items` 保留
@@ -113,7 +113,7 @@
 ## 覆盖声明的判定
 
 `BufferManager::DeclareFullUseCoverage` 当前**没有任何生产调用**
-（`src/SceneGraph/module/BufferManager.cpp:300`，全仓仅定义处命中）。因此：
+（`src/Scene/module/BufferManager.cpp:300`，全仓仅定义处命中）。因此：
 
 - 不得对任何 Buffer 声明覆盖完整；
 - 因此 `Empty` 在生产上不可达，免静默退休不可达——这是功能未完成，不是安全

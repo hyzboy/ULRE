@@ -264,8 +264,8 @@ int main(int, char **)
     AnsiString render_pass_cpp, spm_cpp, spm_hdr;
 
     if (!ReadSource(OS_TEXT("src/Vulkan/VKRenderPass.cpp"), render_pass_cpp)
-        || !ReadSource(OS_TEXT("src/SceneGraph/module/ShaderProgramManager.cpp"), spm_cpp)
-        || !ReadSource(OS_TEXT("inc/hgl/graph/module/ShaderProgramManager.h"), spm_hdr))
+        || !ReadSource(OS_TEXT("src/Scene/module/ShaderProgramManager.cpp"), spm_cpp)
+        || !ReadSource(OS_TEXT("inc/hgl/scene/module/ShaderProgramManager.h"), spm_hdr))
     {
         GLogError(u8"TestPipelineUseRegistrationContract: 读取退休侧源文件失败");
         return 9;

@@ -4,7 +4,7 @@
 #include<vector>
 
 #include<hgl/common/BuildFeatures.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/time/Time.h>
 #include<hgl/type/String.h>
 #include<hgl/type/UnorderedMap.h>

@@ -4,7 +4,7 @@
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/ecs/systems/tick/CameraInputMapping.h>
 #include<hgl/math/Vector.h>
-#include<hgl/graph/camera/Camera.h>
+#include<hgl/scene/camera/Camera.h>
 #include<vector>
 #include<memory>
 

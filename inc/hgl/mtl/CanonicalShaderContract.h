@@ -5,7 +5,7 @@
 namespace hgl::mtl {}
 
 #include <hgl/CoreType.h>
-#include <hgl/common/VertexAttribDef.h>
+#include <hgl/graph/contracts/VertexAttribDef.h>
 #include <hgl/mtl/ShaderSemanticRegistry.h>
 #include <hgl/mtl/ShaderStageValueType.h>
 #include <hgl/type/ValueArray.h>

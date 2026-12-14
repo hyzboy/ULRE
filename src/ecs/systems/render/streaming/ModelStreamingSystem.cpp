@@ -1,15 +1,15 @@
 #include<hgl/ecs/systems/render/streaming/ModelStreamingSystem.h>
 
 #include<hgl/ecs/core/Context.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/asset/AssetSourceMount.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/asset/AssetSourceMount.h>
 #include<hgl/asset/AssetByteSource.h>
 #include<hgl/asset/AssetURI.h>
-#include<hgl/graph/asset/MaterialAsyncLoadLane.h>
-#include<hgl/graph/asset/ModelLoadPlan.h>
+#include<hgl/scene/asset/MaterialAsyncLoadLane.h>
+#include<hgl/scene/asset/ModelLoadPlan.h>
 #include<hgl/ecs/components/ModelRefComponent.h>   // A.1：定义先行接线在 A.2 消费
 #include<hgl/ecs/support/assembly/ModelAssemblyStage.h>
-#include<hgl/graph/mesh/ModelStreaming.h>
+#include<hgl/scene/mesh/ModelStreaming.h>
 #include<hgl/filesystem/Path.h>
 #include<hgl/asset/LoadedFileManager.h>
 #include<hgl/asset/LoadedFileHandler.h>

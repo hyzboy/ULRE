@@ -1,47 +1,47 @@
 #include<hgl/ecs/support/text/TextRenderPipeline.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include<hgl/common/DescriptorSetTypeDef.h>
+#include<hgl/graph/contracts/DescriptorSetTypeDef.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/components/TextComponent.h>
 #include<hgl/ecs/components/Transform2DComponent.h>
 #include<cmath>
 #include<hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
-#include<hgl/graph/render/RenderContext.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/ubo/GlobalAddresses.h>
-#include<hgl/graph/font/TileFont.h>
-#include<hgl/graph/font/FontSource.h>
-#include<hgl/graph/font/TextLayoutEngine.h>
-#include<hgl/graph/font/TextCharSSBO.h>
-#include<hgl/graph/font/CharQuadConfig.h>
+#include<hgl/scene/render/RenderContext.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/ubo/GlobalAddresses.h>
+#include<hgl/scene/font/TileFont.h>
+#include<hgl/scene/font/FontSource.h>
+#include<hgl/scene/font/TextLayoutEngine.h>
+#include<hgl/scene/font/TextCharSSBO.h>
+#include<hgl/scene/font/CharQuadConfig.h>
 #include<hgl/color/Color4ub.h>
-#include<hgl/graph/geo/GeometryCreater.h>   // FloatToHalf
-#include<hgl/graph/module/TextureManager.h>
+#include<hgl/scene/geo/GeometryCreater.h>   // FloatToHalf
+#include<hgl/scene/module/TextureManager.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/ScenePassProfileResolver.h>
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/vk/pipeline/VKPipeline.h>
-#include<hgl/graph/module/ShaderProgramManager.h>
-#include<hgl/graph/module/BufferManager.h>
-#include<hgl/graph/module/SSBOBufferRegistry.h>
+#include<hgl/scene/module/ShaderProgramManager.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
-#include<hgl/graph/RootAddressPush.h>
+#include<hgl/scene/RootAddressPush.h>
 #include<hgl/vk/VKRenderPass.h>
-#include<hgl/graph/tile/TileData.h>
+#include<hgl/scene/tile/TileData.h>
 #include<hgl/vk/VKFormat.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/VKBindlessTextureManager.h>
 #include<hgl/vk/VKRenderTarget.h>   // MakeAttachmentResourceIdentity：纹理用途登记与附件同一身份规则
 
-#include<hgl/graph/ShaderBufferSources.h>
+#include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/common/RenderOptions.h>
 #include<hgl/type/String.h>
 #include<hgl/type/MemoryUtil.h>
 #include<hgl/type/AlignUtil.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<cmath>
 #include<algorithm>
 

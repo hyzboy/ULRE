@@ -19,9 +19,9 @@
 > 领域契约与 Recipe 合成构建期材质输入；持久化 Definition 资产层已经删除。
 >
 > **订正（2026-09-28）**：本文若干事实已过期，按权威口径 `doc/world-addresses-and-camera-model-plan.md` §7 就地订正（本文件内已修订处）：
-> ① 描述符集只剩 **1 个 Bindless(0)**——Scene(0) 集（6 个 UBO）与其布局器 `VKGlobalSceneUBOSet` **已整体退场**（S3），`inc/hgl/common/DescriptorSetTypeDef.h` 现只有 `DescriptorSetType::Bindless=0`。
+> ① 描述符集只剩 **1 个 Bindless(0)**——Scene(0) 集（6 个 UBO）与其布局器 `VKGlobalSceneUBOSet` **已整体退场**（S3），`inc/hgl/graph/contracts/DescriptorSetTypeDef.h` 现只有 `DescriptorSetType::Bindless=0`。
 > ② `GlobalAddresses` 是 **SSBO 表**（`HGL_FRAME_SLOT_TOTAL` 帧槽 × 128B 步长、**无绑定无集**、基址经 `pc_root.addr_global_addresses`），首字段 `addr_mesh_draw_params_pool`；sky / viewport / shadow / color_palette 亦走该表（`ShaderLibrary/module/descriptor/ubo/scene_ubo.glsl:74/86/97/147`）。
-> ③ `RootAddresses` push constant 为 **80B**：首字段 `addr_global_addresses`、第二位 `addr_batch_mesh_draw_params`、末位 `camera_row` + `_pad_camera`（`inc/hgl/graph/ShaderBufferSources.h:267-278`）。
+> ③ `RootAddresses` push constant 为 **80B**：首字段 `addr_global_addresses`、第二位 `addr_batch_mesh_draw_params`、末位 `camera_row` + `_pad_camera`（`inc/hgl/mtl/ShaderBufferSources.h:267-278`）。
 > ④ `MaterialInstanceAddresses` 为 **16B 四字段** `{payload_index, texture_reference_index, shadow_bias_multiplier, shadow_flags}`（`ShaderBufferSources.h:142-198`）。
 > ⑤ `scene_ubo.glsl` 的 `camera` 宏已漂到 **`:149`**、字段名 **`camera_row`**（原 `:123` / `camera_id`）。
 > ⑥ 相机行池本轮定稿改为**世界私有 16 槽 × 8 帧槽**（0 号槽恒为世界默认相机），不再是全局 64 行池（plan §2 / §5 C1）。
@@ -49,7 +49,7 @@
 关键事实（终态，可复核）：
 
 - **没有任何 per-draw / per-object / per-material 描述符集**，没有 `vkCmdBindVertexBuffers` / `vkCmdBindIndexBuffer`，也没有 vertex input state。
-- 描述符集只剩 **1 个** **Bindless(0)**（全局纹理数组，`ShaderLibrary/module/descriptor/bindless_textures.glsl:34-38`；`inc/hgl/common/DescriptorSetTypeDef.h:14-24`）——**Scene(0) 集（6 个 UBO：Camera / Sky / Viewport / ColorPalette / GlobalAddresses / Shadow）已整体退场**（S3）：相机 / 调色板 / 全局地址表 / sky / viewport / shadow 全部改走 BDA。由 `GraphicsContext::BindGlobalDescriptorSets` 做设备级绑定（`inc/hgl/graph/core/GraphicsContext.h:142`），每 cmd 首绑一次全局复用。
+- 描述符集只剩 **1 个** **Bindless(0)**（全局纹理数组，`ShaderLibrary/module/descriptor/bindless_textures.glsl:34-38`；`inc/hgl/graph/contracts/DescriptorSetTypeDef.h:14-24`）——**Scene(0) 集（6 个 UBO：Camera / Sky / Viewport / ColorPalette / GlobalAddresses / Shadow）已整体退场**（S3）：相机 / 调色板 / 全局地址表 / sky / viewport / shadow 全部改走 BDA。由 `GraphicsContext::BindGlobalDescriptorSets` 做设备级绑定（`inc/hgl/scene/core/GraphicsContext.h:142`），每 cmd 首绑一次全局复用。
 - 行表、顶点流、材质行全部 `buffer_reference`（BDA）解引用；地址只有两个载体（见 §6）。
 
 ---
@@ -58,19 +58,19 @@
 
 ```
 os_main                                         example/GettingStarted/SimpleSphere.cpp:261
-└ RunFramework<SimpleSphereApp>(...)             inc/hgl/framework/WorkManager.h:66
-  └ AppFramework::Init → RegisterDefaultEcsSystems   src/Work/AppFramework.cpp:251
-  └ WorkManager::Run 帧循环                       src/Work/WorkManager.cpp:74
-    ├ RunFrame → Tick(wo)                        src/Work/WorkManager.cpp:66 / :14
+└ RunFramework<SimpleSphereApp>(...)             inc/hgl/app/WorkManager.h:66
+  └ AppFramework::Init → RegisterDefaultEcsSystems   src/App/Work/AppFramework.cpp:251
+  └ WorkManager::Run 帧循环                       src/App/Work/WorkManager.cpp:74
+    ├ RunFrame → Tick(wo)                        src/App/Work/WorkManager.cpp:66 / :14
     │   └ WorkObject::Tick（球体自转）             example/GettingStarted/SimpleSphere.cpp:248-258
-    └ Render(wo)                                 src/Work/WorkManager.cpp:34
+    └ Render(wo)                                 src/App/Work/WorkManager.cpp:34
       └ ECSContext::Render(dt, pre_render)       src/ecs/core/Context.cpp:598
         ├ 只在 scene_structure_dirty 时 GatherSceneStats（结构稳定则零开销）
         │   命中 hash 变化才重建图                 src/ecs/core/Context.cpp:602-615
         └ ECSContext::Render(dt, graph, pre_render)   src/ecs/core/render/PhaseGraph.cpp:162
           ├ BeginManagedRenderFrame(dt)              src/ecs/core/Context.cpp:331
           ├ ExecutePhaseGraph(graph, dt, pre_render)   src/ecs/core/render/PhaseGraph.cpp:91
-          │   └ pre_render(dt) → WorkObject::OnRenderPass    inc/hgl/framework/WorkObject.h:118
+          │   └ pre_render(dt) → WorkObject::OnRenderPass    inc/hgl/app/WorkObject.h:118
           └ EndManagedRenderFrame(dt)                src/ecs/core/Context.cpp:383
 ```
 
@@ -126,15 +126,15 @@ RenderSubmit             SwapchainSubmitSystem
 
 ### 3.1 材质参数行 → 全局行池租约（行号就是身份）
 
-- 申请：`GetManager<GlobalSSBOBufferRegistry>()->GetAccessor<graph::ssbo::PBRSurfaceRow>()`（`example/GettingStarted/SimpleSphere.cpp:90-96`，`GetAccessor` 模板见 `inc/hgl/graph/module/GlobalSSBOBufferRegistry.h:202-208`）
-- 行结构真源：`graph::ssbo::PBRSurfaceRow` = `Color4f base_color + metallic/roughness/normal_scale/fresnel`，**32B**（`inc/hgl/graph/ssbo/MaterialDataRows.h:20-27`，`static_assert(sizeof(PBRSurfaceRow)==32)` 见 :43）
-- 池在创建期按 `GlobalSSBOType` 枚举遍历建好：`ActiveRowPool pools[GlobalSSBOTypeCount]`（`GlobalSSBOBufferRegistry.h:88`），容量来自表驱动配置 `kGlobalSSBOConfigs`（`src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp:13-20`）：
+- 申请：`GetManager<GlobalSSBOBufferRegistry>()->GetAccessor<graph::ssbo::PBRSurfaceRow>()`（`example/GettingStarted/SimpleSphere.cpp:90-96`，`GetAccessor` 模板见 `inc/hgl/scene/module/GlobalSSBOBufferRegistry.h:202-208`）
+- 行结构真源：`graph::ssbo::PBRSurfaceRow` = `Color4f base_color + metallic/roughness/normal_scale/fresnel`，**32B**（`inc/hgl/scene/ssbo/MaterialDataRows.h:20-27`，`static_assert(sizeof(PBRSurfaceRow)==32)` 见 :43）
+- 池在创建期按 `GlobalSSBOType` 枚举遍历建好：`ActiveRowPool pools[GlobalSSBOTypeCount]`（`GlobalSSBOBufferRegistry.h:88`），容量来自表驱动配置 `kGlobalSSBOConfigs`（`src/Scene/module/GlobalSSBOBufferRegistry.cpp:13-20`）：
   - `MeshDrawParams` 16384 行 × 112B、`PBRSurface` **1024 行 × 32B**、`EmissiveSurface` 1024 × 16B、`TransmissionSurface` 1024 × 16B、`CameraInfo` 64 行（**订正：相机行池本轮定稿下沉世界私有（16 槽 × 8 帧槽，0 号槽 = 世界默认相机），见 plan §2 / §5 C1**）；**每种池都 `reserve_rows = 1`（行 0 预留零行，不参与分配）**
   - 池一旦建好容量固定、超限 fail-fast（`src/Vulkan/buffer/ActiveRowPool.cpp:120` `Acquire`）
 - 池本体 = `ActiveRowPool::Create`（`src/Vulkan/buffer/ActiveRowPool.cpp:13`）：`CreateArenaBuffer`（HOST_VISIBLE 整块持久映射 + `DEVICE_ADDRESS`）→ `GetBufferDeviceAddressAligned16`（纹理引出行要求 16B 对齐）→ 整块 `memset 0` + `MarkDirty`
 - 写入：`acc.Write(row)`（`inc/hgl/vk/buffer/ActiveRowLease.h:157-166`）→ `ActiveRowView::WriteAs`（`inc/hgl/vk/buffer/ActiveRowView.h:174-188`）→ `WriteAt(0,…)` + `CommitByID`（:82）→ `ActiveRowPool::CommitRow`（`src/Vulkan/buffer/ActiveRowPool.cpp:191-203`）= 按行 `MarkDirty(id*row_bytes, row_bytes)`
 - 返回 `GetGlobalSSBOBinding() = {ssbo_type, ssbo_id, data_index}`（`GlobalSSBOBufferRegistry.h:57-60`），喂两处：recipe 的 `material_ssbo_binding`（`SimpleSphere.cpp:118`）与组件的 authoring 资源（`SimpleSphere.cpp:189-191`）。**`data_index` 即池内行号 = shader 侧 `material_id`**。
-- 池自身闭环管理 `GlobalAddresses` **SSBO 表**（无绑定无集，基址经 `pc_root.addr_global_addresses` 下发）：`GlobalSSBOBufferRegistry::InitializeGlobalAddressesUBO`（`src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp:85`，由 `InitializePools` :159 调用）。
+- 池自身闭环管理 `GlobalAddresses` **SSBO 表**（无绑定无集，基址经 `pc_root.addr_global_addresses` 下发）：`GlobalSSBOBufferRegistry::InitializeGlobalAddressesUBO`（`src/Scene/module/GlobalSSBOBufferRegistry.cpp:85`，由 `InitializePools` :159 调用）。
 
 ### 3.2 recipe 与资产
 
@@ -143,14 +143,14 @@ RenderSubmit             SwapchainSubmitSystem
 
 ### 3.3 几何 → 全局 `MeshDrawParams` 行（`geometry_id` 就是行号）
 
-- `GeometryCreater geometry_creater(device, CreateStandardGeometryVertexFormat())`（3 流：Position `VF_V3F` / TexCoord `VF_V2HF` / Normal `VF_V2UN8`，`SimpleSphere.cpp:46-54`、:153-155）→ `CreateSphere(pc, 64)`（:157）→ `GeometryCreater::Create()`（`src/SceneGraph/geo/GeometryCreater.cpp:194`）内建 VAB（带 `SHADER_DEVICE_ADDRESS` usage）+ IBO；`geometry_manager->Add(...)`（`SimpleSphere.cpp:161`）
-- **创建期即注册**：`GeometryCreater::Create()` 内直接调 `geometry->RegisterMeshDrawParams(pool, dev)`（`src/SceneGraph/geo/GeometryCreater.cpp:213-214`）；自由函数 `CreateGeometry(...)` 同样在末尾注册（:288-296）。索引类型被强制 U32（:240-243，因为 mesh 侧按 `uint[]` 读索引表）。私有 `new Geometry(...)` 路径需自行 `EnsureMeshDrawParams`。
-- `Geometry::RegisterMeshDrawParams`（`src/SceneGraph/VKGeometry.cpp:112-176`）向全局 `MeshDrawParams` 池取一行并写入 **112B** 行（`inc/hgl/graph/ShaderBufferSources.h:16-41` 是字段唯一真源）：
+- `GeometryCreater geometry_creater(device, CreateStandardGeometryVertexFormat())`（3 流：Position `VF_V3F` / TexCoord `VF_V2HF` / Normal `VF_V2UN8`，`SimpleSphere.cpp:46-54`、:153-155）→ `CreateSphere(pc, 64)`（:157）→ `GeometryCreater::Create()`（`src/Scene/geo/GeometryCreater.cpp:194`）内建 VAB（带 `SHADER_DEVICE_ADDRESS` usage）+ IBO；`geometry_manager->Add(...)`（`SimpleSphere.cpp:161`）
+- **创建期即注册**：`GeometryCreater::Create()` 内直接调 `geometry->RegisterMeshDrawParams(pool, dev)`（`src/Scene/geo/GeometryCreater.cpp:213-214`）；自由函数 `CreateGeometry(...)` 同样在末尾注册（:288-296）。索引类型被强制 U32（:240-243，因为 mesh 侧按 `uint[]` 读索引表）。私有 `new Geometry(...)` 路径需自行 `EnsureMeshDrawParams`。
+- `Geometry::RegisterMeshDrawParams`（`src/Scene/VKGeometry.cpp:112-176`）向全局 `MeshDrawParams` 池取一行并写入 **112B** 行（`inc/hgl/mtl/ShaderBufferSources.h:16-41` 是字段唯一真源）：
   - 头部 6×4B：`index_base / vertex_base / is_indexed / total_vertices / char_height / first_instance`（`first_instance` 此处恒写 0，:125）
   - 尾部 **11×uint64** BDA 地址：`addr_position / addr_uv / addr_ntb / addr_color / addr_luminance / addr_transform_id / addr_size / addr_index`（IBO）+ meshlet 三表（:138-165），布局断言 `sizeof == 112` 见 `ShaderBufferSources.h:85-88`
   - `geometry_id == 0` 时 `Acquire`（:167-171），否则 `Write(geometry_id, params)` 原地更新（:174）——**`geometry_id` 就是该几何的参数行行号**，0 视为「未注册」
-- 运行时包装（每几何一份 CPU 侧视图）在首次解析时生成：`runtime_data_buffer = new GeometryDataBuffer(gvf.GetCount(), geometry->GetIBO(), geometry->GetVDM())` 后 `Update(geometry)` 按语义把每个 VAB 的 `VkBuffer` 填进 `vab_list/vab_semantic`（`src/ecs/components/PrimitiveComponent.cpp:103-179`、`src/SceneGraph/mesh/Primitive.cpp:115-155`）；`GeometryDataBuffer.geometry_id` 在 `Update` 里同步（`src/SceneGraph/mesh/Primitive.cpp:120`）
-- 私有路径与 VDM 路径的差别只在 `geometry->GetVDM()!=nullptr`（共享池段 vs 每几何独立缓冲；`Geometry::GetVDM()` `inc/hgl/graph/geo/VKGeometry.h:91`）。`GeometryDrawRange` 的 `vertex_offset/first_index` 恒 0（私有）或段偏移（VDM），且这两个值在几何注册期已被烘进行的 `index_base/vertex_base`。
+- 运行时包装（每几何一份 CPU 侧视图）在首次解析时生成：`runtime_data_buffer = new GeometryDataBuffer(gvf.GetCount(), geometry->GetIBO(), geometry->GetVDM())` 后 `Update(geometry)` 按语义把每个 VAB 的 `VkBuffer` 填进 `vab_list/vab_semantic`（`src/ecs/components/PrimitiveComponent.cpp:103-179`、`src/Scene/mesh/Primitive.cpp:115-155`）；`GeometryDataBuffer.geometry_id` 在 `Update` 里同步（`src/Scene/mesh/Primitive.cpp:120`）
+- 私有路径与 VDM 路径的差别只在 `geometry->GetVDM()!=nullptr`（共享池段 vs 每几何独立缓冲；`Geometry::GetVDM()` `inc/hgl/scene/geo/VKGeometry.h:91`）。`GeometryDrawRange` 的 `vertex_offset/first_index` 恒 0（私有）或段偏移（VDM），且这两个值在几何注册期已被烘进行的 `index_base/vertex_base`。
 - **per-draw 的 `first_instance` 不由几何行携带**：几何行写的恒为 0，每帧由 `MeshDrawCommand` 行覆写（§4、§6）。
 
 ### 3.4 材质定义 → program → pipeline
@@ -161,15 +161,15 @@ RenderSubmit             SwapchainSubmitSystem
 ### 3.5 纹理 → bindless 句柄 + 引用池
 
 - `LoadTexture2D` 得到 `Texture2D*`（`SimpleSphere.cpp:121-131`）；`RenderSceneUBOSystem::RegisterTextureResource` 把资源登记进 `BindlessTextureManager` 并缓存 `resource_id → handle`（`src/ecs/systems/render/buffer/RenderSceneUBOSystem.cpp:250-270`），返回 **1-based 句柄**（0 = 无效）；材质化期通过 `RenderSceneUBOSystem::GetBindlessHandle`（:271-278）取回
-- 按 (definition, layout) 建引用池：`MaterialTextureReferencePool::MakePoolKey`（`inc/hgl/graph/module/MaterialTextureReferencePool.h:75-91`）→ `Initialize`（:96）
+- 按 (definition, layout) 建引用池：`MaterialTextureReferencePool::MakePoolKey`（`inc/hgl/scene/module/MaterialTextureReferencePool.h:75-91`）→ `Initialize`（:96）
   - 行宽 = `reference_count × sizeof(uvec2)`（`Lit` = 6×8 = **48B**）；**行 0 恒为零行**（`ActiveRowPool` 的 `reserve_rows=1`，`MaterialTextureReferencePool.h:59` 注释明示）；`GetZeroRowAddress()`（:127）即 `material_texture_zero_row_gpu` 的来源
-  - 创建日志：`[MaterialTextureReferencePool] created definition=%s references=%u row_stride=%u capacity=%u bytes=%llu`（`src/SceneGraph/module/MaterialTextureReferencePool.cpp:82-89`），`bytes = row_stride × 物理行数`
+  - 创建日志：`[MaterialTextureReferencePool] created definition=%s references=%u row_stride=%u capacity=%u bytes=%llu`（`src/Scene/module/MaterialTextureReferencePool.cpp:82-89`），`bytes = row_stride × 物理行数`
 - 材质化期：`AcquireMaterialTextureConfiguration`（`MaterialTextureReferencePool.cpp:126`）+ `WriteMaterialTextureConfiguration` 写引用行，行内容 = 每个纹理声明一个 `(handle, array_layer)`；复用条件 = 同 pool_key + 同 reference_count/row_stride + 内容 hash 相同
 - 退役语义：`Retire`（:201）+ 常量 `MaterialTextureConfigurationRetireEpochDelay = 3u`（`MaterialTextureReferencePool.h:15`）+ `CollectRetired`（:213）
 
 ### 3.6 4-ID 描述符槽位（一级表）
 
-- **16B `RenderItemDescriptor` = `{transform_id, geometry_id, material_id, texture_id}`**（`inc/hgl/graph/render/RenderItemDescriptor.h`，`static_assert(sizeof==16)`）**由每帧 collect 现算**（`RenderPrimitiveCollectSystem`：`transform.GetID()` / 几何行号 / `data_index_row` / 纹理引用行）——**无作者侧槽位、无句柄分配**
+- **16B `RenderItemDescriptor` = `{transform_id, geometry_id, material_id, texture_id}`**（`inc/hgl/scene/render/RenderItemDescriptor.h`，`static_assert(sizeof==16)`）**由每帧 collect 现算**（`RenderPrimitiveCollectSystem`：`transform.GetID()` / 几何行号 / `data_index_row` / 纹理引用行）——**无作者侧槽位、无句柄分配**
 - 唯一发布点 = **实体 4-ID 表**（`EntityRenderIDTable`，世界私有、按 `EntityID.index` 直索引、**按 pass 分半**；地址 `WorldAddresses::addr_entity_render_ids`），写在 collect 的「几何行成立 ⇒ 本项进批」判据块内 ⇒ 表内只留"真会画"的实体
 - 消费者：**GPU 剔除**（`ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl` 按 index 读 geometry / material / texture）与 **CPU 批行写入**（`WriteBatchIndexRows` 读本 pass 那一半）；~~旧的两条通道（世界 4-ID 池表 + DrawItemID 二级索引表）及其地址/解析 GLSL 已于 2026-10-14 整族删除~~
 
@@ -245,8 +245,8 @@ src/Vulkan/VKCommandBufferRender.cpp:416-424
 
 | 载体 | 内容 | 谁写 | 真源 |
 |---|---|---|---|
-| `GlobalAddresses`（**SSBO 表，无绑定无集**） | `HGL_FRAME_SLOT_TOTAL` 帧槽 × 128B 步长：`addr_mesh_draw_params_pool`（**全局几何参数池**，112B 行，按 `geometry_id` 索引）、`addr_pbr_surface`、`addr_emissive_surface`、`addr_transmission_surface`、`addr_color_palette`、`addr_viewport`（**C2 后只剩 6 字段 / 48B**：原 `addr_sky` / `addr_shadow` 已随 C2 迁入**世界表** `WorldAddresses`；`addr_camera_info` 亦在该表（其另两个世界私有地址已随 2026-10-14 两表整删退出，见文首 banner））。全局字段启动写一次；viewport 按帧槽刷 | `GlobalSSBOBufferRegistry::InitializePools`（`src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp`；~~`SetSkyAddress`/`SetShadowAddress`~~ 已随 C2 删除） | `inc/hgl/graph/ubo/GlobalAddresses.h`；GLSL `ShaderLibrary/module/descriptor/ubo/scene_ubo.glsl` |
-| `RootAddresses` push constant（`pc_root`） | 9×uint64 + 2×uint32 = **80B**：`addr_global_addresses`（**GlobalAddresses SSBO 表基址**）、`addr_batch_mesh_draw_params`（**本批 `MeshDrawCommand` 表**，8B 行，按 `gl_DrawID` 索引）、`addr_l2w`、`addr_l2w_index`、`addr_mtl_data_addrs`、`addr_texture_references`、`addr_text_char_info/style/instance`、`camera_row` + `_pad_camera` | 每 MaterialBatch 渲染前一次 `graph::PushRootAddresses` | `inc/hgl/graph/ShaderBufferSources.h:267-278`（布局断言 :311-337）；`inc/hgl/graph/RootAddressPush.h`；调用点 `src/ecs/support/pipeline/PipelineMaterialRenderer.cpp` |
+| `GlobalAddresses`（**SSBO 表，无绑定无集**） | `HGL_FRAME_SLOT_TOTAL` 帧槽 × 128B 步长：`addr_mesh_draw_params_pool`（**全局几何参数池**，112B 行，按 `geometry_id` 索引）、`addr_pbr_surface`、`addr_emissive_surface`、`addr_transmission_surface`、`addr_color_palette`、`addr_viewport`（**C2 后只剩 6 字段 / 48B**：原 `addr_sky` / `addr_shadow` 已随 C2 迁入**世界表** `WorldAddresses`；`addr_camera_info` 亦在该表（其另两个世界私有地址已随 2026-10-14 两表整删退出，见文首 banner））。全局字段启动写一次；viewport 按帧槽刷 | `GlobalSSBOBufferRegistry::InitializePools`（`src/Scene/module/GlobalSSBOBufferRegistry.cpp`；~~`SetSkyAddress`/`SetShadowAddress`~~ 已随 C2 删除） | `inc/hgl/scene/ubo/GlobalAddresses.h`；GLSL `ShaderLibrary/module/descriptor/ubo/scene_ubo.glsl` |
+| `RootAddresses` push constant（`pc_root`） | 9×uint64 + 2×uint32 = **80B**：`addr_global_addresses`（**GlobalAddresses SSBO 表基址**）、`addr_batch_mesh_draw_params`（**本批 `MeshDrawCommand` 表**，8B 行，按 `gl_DrawID` 索引）、`addr_l2w`、`addr_l2w_index`、`addr_mtl_data_addrs`、`addr_texture_references`、`addr_text_char_info/style/instance`、`camera_row` + `_pad_camera` | 每 MaterialBatch 渲染前一次 `graph::PushRootAddresses` | `inc/hgl/mtl/ShaderBufferSources.h:267-278`（布局断言 :311-337）；`inc/hgl/scene/RootAddressPush.h`；调用点 `src/ecs/support/pipeline/PipelineMaterialRenderer.cpp` |
 
 取数表（左列 = 需要什么，右列 = 生成文本 / 源文件）：
 
@@ -265,7 +265,7 @@ src/Vulkan/VKCommandBufferRender.cpp:416-424
 | 相机 / 天空 / 视口 / 阴影 | **全走 BDA**（Scene 集已退场）：`sky = SkyInfoRef(world_addresses.addr_sky)`（C2 起读**世界表**；`scene_ubo.glsl`）、`ambient_env = AmbientEnvInfoRef(world_addresses.addr_ambient_env)`（T1）、`viewport = ViewportInfoRef(global_addresses.addr_viewport)`、`shadow = ShadowInfoRef(world_addresses.addr_shadow)`（C2；T6b/P4 起**世界私有**数据）。**相机已 SSBO 化**：`camera` 宏 = `CameraInfoBufferRef(global_addresses.addr_camera_info).cameras[pc_root.camera_row]`（`scene_ubo.glsl:149`） |
 | 4-ID 运行时解析（GPU-Driven 路径） | `ResolveRenderItemDirect(instance_index)` / `ResolveRenderItemIndexed(draw_id)`（`ShaderLibrary/module/utility/render_item_resolve.glsl:73-83`）；`RENDER_ITEM_INDEXED_FLAG = 0x80000000u` 由 `ResolveRenderItemAuto` 自动分流（:99-125）。`MaterialBatch::uses_render_item_resolve` 决定是否启用该路径（`inc/hgl/ecs/core/render/MaterialBatch.h:71`）——**订正（2026-09-28）：该开关全仓无处置 true，4-ID GPU 运行时解析当前未启用** |
 
-约定（`inc/hgl/graph/ShaderBufferSources.h`）：`MeshDrawParams` 头部 6×4B 连续 + 11×8B 连续 = **112B**（断言 :62-88）；`MeshDrawCommand` = 2×uint32 = **8B**（断言 :121-127）；`MaterialInstanceAddresses` = 4×4B = **16B**（`{payload_index, texture_reference_index, shadow_bias_multiplier, shadow_flags}`，断言 :181-198）；`DrawItem4ID` = 4×uint32 = **16B**（断言 :236-244）；`RootAddresses` = 9×uint64 + 2×uint32 = **80B**（断言 :311-337）。所有 buffer 以 `SHADER_DEVICE_ADDRESS` usage 创建，地址取 `VulkanDevice::GetBufferDeviceAddressAligned16`（非 16B 对齐基址 fail-fast）。
+约定（`inc/hgl/mtl/ShaderBufferSources.h`）：`MeshDrawParams` 头部 6×4B 连续 + 11×8B 连续 = **112B**（断言 :62-88）；`MeshDrawCommand` = 2×uint32 = **8B**（断言 :121-127）；`MaterialInstanceAddresses` = 4×4B = **16B**（`{payload_index, texture_reference_index, shadow_bias_multiplier, shadow_flags}`，断言 :181-198）；`DrawItem4ID` = 4×uint32 = **16B**（断言 :236-244）；`RootAddresses` = 9×uint64 + 2×uint32 = **80B**（断言 :311-337）。所有 buffer 以 `SHADER_DEVICE_ADDRESS` usage 创建，地址取 `VulkanDevice::GetBufferDeviceAddressAligned16`（非 16B 对齐基址 fail-fast）。
 
 ---
 
@@ -275,7 +275,7 @@ src/Vulkan/VKCommandBufferRender.cpp:416-424
 
 ```
 [MaterialTextureReferencePool] created definition=%s references=%u row_stride=%u capacity=%u bytes=%llu
-                                              src/SceneGraph/module/MaterialTextureReferencePool.cpp:82-89
+                                              src/Scene/module/MaterialTextureReferencePool.cpp:82-89
 [DeferredResource] owner=%s program=%s planned_texture=%u planned_data=%u recipe_texture=%zu recipe_data=%zu
                                               src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp:581-588
 [ArenaTrace] materialize entry / ssbo_id=… data_index=… / translated: gpu=…
@@ -303,14 +303,14 @@ src/Vulkan/VKCommandBufferRender.cpp:416-424
 
 ## 8. 改动这套链时的雷区（现状约束）
 
-1. **身份 = 物理行号**：`data_index` / `geometry_id` / `texture_reference_index` 全是池内行号，不是「块内偏移」。全局池容量固定（`kGlobalSSBOConfigs`，`src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp:13-20`），不扩容，超限 fail-fast（`ActiveRowPool::Acquire`，`src/Vulkan/buffer/ActiveRowPool.cpp:120-168`）。
+1. **身份 = 物理行号**：`data_index` / `geometry_id` / `texture_reference_index` 全是池内行号，不是「块内偏移」。全局池容量固定（`kGlobalSSBOConfigs`，`src/Scene/module/GlobalSSBOBufferRegistry.cpp:13-20`），不扩容，超限 fail-fast（`ActiveRowPool::Acquire`，`src/Vulkan/buffer/ActiveRowPool.cpp:120-168`）。
 2. **寻址只靠两个内建索引**：per-draw 用 `gl_DrawID`（`MeshDrawCommand` 表），per-instance 用 `gl_InstanceIndex`（`l2w_index` 行表 / `MaterialInstanceAddresses` 行表）。因此「命令序 = DrawBatch 序 = 行序」是硬约束，任何新增/合并 DrawBatch 的改动都要同步维护这三处行序。
 3. **80B `pc_root` 每批 push 一次**，push 的是**表地址**而非 per-draw 数据——一次 multi-draw 内 N 条命令共享一份，不违反合批。任一渲染路径漏 push → shader 解引用 0 → 静默黑屏（无 VUID、无 GPU fault）。同理 `GlobalAddresses` 表内的池基址必须全非 0。
-4. **纹理引用池 retire 延迟** `MaterialTextureConfigurationRetireEpochDelay = 3u`（`inc/hgl/graph/module/MaterialTextureReferencePool.h:15`）：改帧在飞数或加深提交管线必须同步加大该延迟，否则回收清零会落在仍被 GPU 读的行上（症状：静默丢纹理）。
+4. **纹理引用池 retire 延迟** `MaterialTextureConfigurationRetireEpochDelay = 3u`（`inc/hgl/scene/module/MaterialTextureReferencePool.h:15`）：改帧在飞数或加深提交管线必须同步加大该延迟，否则回收清零会落在仍被 GPU 读的行上（症状：静默丢纹理）。
 5. **三个渲染路径（Primitive / Line / Text）都必须 `BindPipeline` 后紧跟 `ApplyPipelineState`**，且各自 push 自己消费的表（Text 走 `addr_text_char_*` 三表，不消费 l2w/材质行）。
 6. **几何参数行必须在使用前注册**：`geometry_id == 0` 表示未注册，而 `MeshShaderVertexAdapter` 生成的 shader 会用 `rows[geometry_id]` 直接解引用——行 0 是预留零行（全 0 地址），不会崩但什么都不画。`GeometryCreater::Create()` 已自动注册；私有 `new Geometry(...)` 路径需自行 `EnsureMeshDrawParams`。
 7. **4-ID 没有句柄/槽位**（2026-10-14 起）：实体 4-ID 表按 `EntityID.index` 直索引（`EntityRenderIDTable`），由 collect 每帧现算并发布 —— 旧的一级表 + 句柄槽位已整族删除，任何"跨帧缓存槽位句柄"的写法都已不存在。
-8. **`first_instance` 有两个来源，不要混**：几何参数行里的 `first_instance` 恒 0（`src/SceneGraph/VKGeometry.cpp:125`），真正的 per-draw 值在 `MeshDrawCommand` 行里（`PrimitiveBatchPipeline.cpp:682`），shader 侧显式覆写（`MeshTemplateEmitter.h:271`）。
+8. **`first_instance` 有两个来源，不要混**：几何参数行里的 `first_instance` 恒 0（`src/Scene/VKGeometry.cpp:125`），真正的 per-draw 值在 `MeshDrawCommand` 行里（`PrimitiveBatchPipeline.cpp:682`），shader 侧显式覆写（`MeshTemplateEmitter.h:271`）。
 
 ---
 
@@ -320,23 +320,23 @@ src/Vulkan/VKCommandBufferRender.cpp:416-424
 
 | 旧说法 | 现状 | 依据 |
 |---|---|---|
-| `MaterialSSBOBufferRegistry` / `MaterialSSBODataAccessor` / `GetMaterialDataAccessor` / `GetMaterialSSBOBinding` / `IsMaterialDataIDActive` / `material_row_pools` / `DefaultMaterialDataElementCapacity` | 统一为 `GlobalSSBOBufferRegistry` + `GlobalSSBODataAccessor` + `ActiveRowPool pools[GlobalSSBOTypeCount]`；容量来自 `kGlobalSSBOConfigs` 表（PBRSurface 1024×32B / MeshDrawParams 16384×112B / CameraInfo 64；**订正：相机行池本轮定稿下沉世界私有（16 槽 × 8 帧槽），见 plan §2**）；行号活跃判定是 `IsActive(ssbo_type, id)`，绑定是 `GetGlobalSSBOBinding()`。旧名全仓 0 命中 | `inc/hgl/graph/module/GlobalSSBOBufferRegistry.h:31-61,88,147-168,220`；`src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp:13-20,169`；`example/GettingStarted/SimpleSphere.cpp:90-96,118,190` |
-| 材质 SSBO 类型枚举 `MaterialSSBOType` | 并入 `graph::GlobalSSBOType`（MeshDrawParams / PBRSurface / EmissiveSurface / TransmissionSurface / CameraInfo） | `inc/hgl/graph/ssbo/SSBOTypes.h:14-25`（注释明写“原 mtl::MaterialSSBOType 已并入本枚举”） |
+| `MaterialSSBOBufferRegistry` / `MaterialSSBODataAccessor` / `GetMaterialDataAccessor` / `GetMaterialSSBOBinding` / `IsMaterialDataIDActive` / `material_row_pools` / `DefaultMaterialDataElementCapacity` | 统一为 `GlobalSSBOBufferRegistry` + `GlobalSSBODataAccessor` + `ActiveRowPool pools[GlobalSSBOTypeCount]`；容量来自 `kGlobalSSBOConfigs` 表（PBRSurface 1024×32B / MeshDrawParams 16384×112B / CameraInfo 64；**订正：相机行池本轮定稿下沉世界私有（16 槽 × 8 帧槽），见 plan §2**）；行号活跃判定是 `IsActive(ssbo_type, id)`，绑定是 `GetGlobalSSBOBinding()`。旧名全仓 0 命中 | `inc/hgl/scene/module/GlobalSSBOBufferRegistry.h:31-61,88,147-168,220`；`src/Scene/module/GlobalSSBOBufferRegistry.cpp:13-20,169`；`example/GettingStarted/SimpleSphere.cpp:90-96,118,190` |
+| 材质 SSBO 类型枚举 `MaterialSSBOType` | 并入 `graph::GlobalSSBOType`（MeshDrawParams / PBRSurface / EmissiveSurface / TransmissionSurface / CameraInfo） | `inc/hgl/scene/ssbo/SSBOTypes.h:14-25`（注释明写“原 mtl::MaterialSSBOType 已并入本枚举”） |
 | 材质行 `data_index` 兼作地址 | `data_index` 是**行号**（`material_id`）；地址由 `material_row_gpu = gpu_base + data_index*row_bytes` 现场算出。返回结构体字段名从 `row_id` 变为 `data_index` | `GlobalSSBOBufferRegistry.h:57-60`；`RenderPrimitiveCollectSystem.cpp:801,815` |
-| `MaterialInstanceAddresses{payload_address, texture_reference_address}` | 字段改名 `{payload_index, texture_reference_index}`（**本轮再订正为 16B 四字段**：追加 `shadow_bias_multiplier` / `shadow_flags`），语义为「指向全局池/纹理引用池的行号」而非地址 | `inc/hgl/graph/ShaderBufferSources.h:142-198`（**16B**，断言 :181-198）；写者 `src/ecs/support/pipeline/PrimitiveBatchPipeline.cpp`；读者 `src/ShaderGen/compile/MaterialShaderEmitter.cpp:291-297,322-325` |
-| `MeshDrawParams` 88B（24B 头 + 8×uint64），按 DrawBatch 写行 | 拆成两级：**几何参数行 `MeshDrawParams` 112B**（24B 头 + **11×uint64**，进全局池按 `geometry_id` 索引，几何创建期写一次）+ **命令参数行 `MeshDrawCommand` 8B**（`geometry_id` + `first_instance`，每批 per-DrawBatch 写，按 `gl_DrawID` 索引） | `inc/hgl/graph/ShaderBufferSources.h:16-88`（MDP 断言 112）/:93-127（MDC 断言 8）；`src/SceneGraph/VKGeometry.cpp:112-176`；`src/ecs/support/pipeline/PrimitiveBatchPipeline.cpp:591-730` |
+| `MaterialInstanceAddresses{payload_address, texture_reference_address}` | 字段改名 `{payload_index, texture_reference_index}`（**本轮再订正为 16B 四字段**：追加 `shadow_bias_multiplier` / `shadow_flags`），语义为「指向全局池/纹理引用池的行号」而非地址 | `inc/hgl/mtl/ShaderBufferSources.h:142-198`（**16B**，断言 :181-198）；写者 `src/ecs/support/pipeline/PrimitiveBatchPipeline.cpp`；读者 `src/ShaderGen/compile/MaterialShaderEmitter.cpp:291-297,322-325` |
+| `MeshDrawParams` 88B（24B 头 + 8×uint64），按 DrawBatch 写行 | 拆成两级：**几何参数行 `MeshDrawParams` 112B**（24B 头 + **11×uint64**，进全局池按 `geometry_id` 索引，几何创建期写一次）+ **命令参数行 `MeshDrawCommand` 8B**（`geometry_id` + `first_instance`，每批 per-DrawBatch 写，按 `gl_DrawID` 索引） | `inc/hgl/mtl/ShaderBufferSources.h:16-88`（MDP 断言 112）/:93-127（MDC 断言 8）；`src/Scene/VKGeometry.cpp:112-176`；`src/ecs/support/pipeline/PrimitiveBatchPipeline.cpp:591-730` |
 | `MaterialBatch::mesh_draw_params_buffer` 是 88B 参数表 | 该成员现在装的是 **`MeshDrawCommand` 表**（容量以「行数」计，`mesh_draw_params_capacity`），表名 `ECS:Batch:MeshDrawCommands` | `inc/hgl/ecs/core/render/MaterialBatch.h:55-56`；`src/ecs/support/pipeline/PrimitiveBatchPipeline.cpp:624-640` |
-| `RootAddresses` 56B / 7 张表 | **80B**（9×uint64 + `camera_row` + `_pad_camera`）：首字段 `addr_global_addresses`、第二位 `addr_batch_mesh_draw_params`；`addr_mesh_draw_params` 已一拆为二、名字不再相同，文本从 2 表扩到 3 表 | `inc/hgl/graph/ShaderBufferSources.h:267-278`（断言 :311-337）；`inc/hgl/graph/RootAddressPush.h` |
-| 相机/天空走 UBO（`camera` UBO 直读） | 相机改为 **SSBO 行池**（`GlobalSSBOType::CameraInfo`）+ `pc_root.camera_row` 索引（**订正：行池本轮定稿下沉世界私有（16 槽 × 8 帧槽），非全局 64 行**）；**天空 / 阴影走世界表 `world_addresses.addr_sky` / `addr_shadow`（C2；阴影数据 T6b/P4 起世界私有）、IBL 句柄走 `addr_ambient_env`（T1）、视口走 `global_addresses.addr_viewport`**；**Scene 集（含 Set0/binding0/1）已整体退场，无描述符可挂**（`ApplyResourceLayoutBindings` 现只调 `SyncGlobalAddressesTable`） | `ShaderLibrary/module/descriptor/ubo/scene_ubo.glsl:149`；`inc/hgl/graph/ssbo/SSBOTypes.h:20`；`src/ecs/systems/render/buffer/RenderSceneUBOSystem.cpp:401` |
+| `RootAddresses` 56B / 7 张表 | **80B**（9×uint64 + `camera_row` + `_pad_camera`）：首字段 `addr_global_addresses`、第二位 `addr_batch_mesh_draw_params`；`addr_mesh_draw_params` 已一拆为二、名字不再相同，文本从 2 表扩到 3 表 | `inc/hgl/mtl/ShaderBufferSources.h:267-278`（断言 :311-337）；`inc/hgl/scene/RootAddressPush.h` |
+| 相机/天空走 UBO（`camera` UBO 直读） | 相机改为 **SSBO 行池**（`GlobalSSBOType::CameraInfo`）+ `pc_root.camera_row` 索引（**订正：行池本轮定稿下沉世界私有（16 槽 × 8 帧槽），非全局 64 行**）；**天空 / 阴影走世界表 `world_addresses.addr_sky` / `addr_shadow`（C2；阴影数据 T6b/P4 起世界私有）、IBL 句柄走 `addr_ambient_env`（T1）、视口走 `global_addresses.addr_viewport`**；**Scene 集（含 Set0/binding0/1）已整体退场，无描述符可挂**（`ApplyResourceLayoutBindings` 现只调 `SyncGlobalAddressesTable`） | `ShaderLibrary/module/descriptor/ubo/scene_ubo.glsl:149`；`inc/hgl/scene/ssbo/SSBOTypes.h:20`；`src/ecs/systems/render/buffer/RenderSceneUBOSystem.cpp:401` |
 | 阶段名 `RenderResourceSetup` / `RenderMaterialBind` / `RenderBeginFrame` / `RenderPostProcess` | **枚举中不存在**（4 名全仓 0 命中）。真实相位共 15 项，渲染段为 `RenderSwapchainNextImage → RenderPreBeginFrame → RenderCollect → RenderBatch → RenderBufferCommit → RenderBufferUpload → RenderFrameSync → RenderDrawSubmit → RenderDebug → RenderStat → RenderSubmit` | `inc/hgl/ecs/core/System.h:22-48` |
 | 相位用数字（9/10/11/12/13/14/16）指代 | 数字标签已废弃，一律用 `ExecutionPhase` 枚举名。0-based 序：0 TickInput,1 TickTransform,2 TickCamera,3 TickPostCamera,4 RenderSwapchainNextImage,5 RenderPreBeginFrame,6 RenderCollect,7 RenderBatch,8 RenderBufferCommit,9 RenderBufferUpload,10 RenderFrameSync,11 RenderDrawSubmit,12 RenderDebug,13 RenderStat,14 RenderSubmit | `inc/hgl/ecs/core/System.h:24-48` |
 | `RenderFrameUBOSyncSystem`（`RenderFrameSync` 相位上） | 该类型 0 命中。`RenderFrameSync` 相位上只有 `RenderSceneUBOSystem`（原 `RenderDescriptorBindingSystem`，2026-09-08 改名） | `src/ecs/systems/render/buffer/RenderSceneUBOSystem.cpp:99`；`inc/hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h:35-43` |
 | `CreateDefaultLinearGraph`（`use_adaptive_phase_graph==false` 的线性图） | 已删除，建图只有 `CreateAdaptivePhaseGraph`；`use_adaptive_phase_graph` / `SetAdaptivePhaseGraphEnabled` / `CreateDefaultLinearGraph` 全仓 0 命中。图缓存键是 `SceneStats::GetHash()`，只在 `scene_structure_dirty` 时重算 | `inc/hgl/ecs/core/render/PhaseGraph.h:100-145`；`src/ecs/core/render/PhaseGraph.cpp:217-262`；`src/ecs/core/Context.cpp:598-618` |
-| `RenderTo` 尚未成文/离屏 pass 靠 `RenderContext` 副本 | `RenderTo(const TargetPassRequest&)`（`inc/hgl/ecs/core/render/TargetPassRequest.h`）是离屏/子 pass 一等入口：内部复用 `BeginManagedRenderFrame(…, need_swapchain_acquire=false, &RenderPassOptions)` + `RenderDrawOnly` + `EndManagedRenderFrame`；支持 `camera`（pass 级相机覆盖）、`clear/use_target_clear`、`load_depth`、`use_scissor/scissor`、`clear_scissor_depth`、`mobility_filter`，并同步 `RenderTargetSystem` 的 RT、两侧 `WaitFence` 保护共享 Camera UBO/L2W ring。实际使用者：`example/Shadow/ShadowMap.cpp:1097`、`example/Shadow/CascadeShadowMap.cpp:683,704`（均为 `RenderTo(const TargetPassRequest&)`）；另外 `src/SceneGraph/module/OffscreenWorld.cpp:149` 用的是旧的三参重载 `RenderTo(graph::IRenderTarget*, Color4f, float)`（`src/ecs/core/Context.cpp:549`），不经 `TargetPassRequest` | `src/ecs/core/Context.cpp:445-557`；`inc/hgl/ecs/core/Context.h:236-249` |
+| `RenderTo` 尚未成文/离屏 pass 靠 `RenderContext` 副本 | `RenderTo(const TargetPassRequest&)`（`inc/hgl/ecs/core/render/TargetPassRequest.h`）是离屏/子 pass 一等入口：内部复用 `BeginManagedRenderFrame(…, need_swapchain_acquire=false, &RenderPassOptions)` + `RenderDrawOnly` + `EndManagedRenderFrame`；支持 `camera`（pass 级相机覆盖）、`clear/use_target_clear`、`load_depth`、`use_scissor/scissor`、`clear_scissor_depth`、`mobility_filter`，并同步 `RenderTargetSystem` 的 RT、两侧 `WaitFence` 保护共享 Camera UBO/L2W ring。实际使用者：`example/Shadow/ShadowMap.cpp:1097`、`example/Shadow/CascadeShadowMap.cpp:683,704`（均为 `RenderTo(const TargetPassRequest&)`）；另外 `src/Scene/module/OffscreenWorld.cpp:149` 用的是旧的三参重载 `RenderTo(graph::IRenderTarget*, Color4f, float)`（`src/ecs/core/Context.cpp:549`），不经 `TargetPassRequest` | `src/ecs/core/Context.cpp:445-557`；`inc/hgl/ecs/core/Context.h:236-249` |
 | pass 内 `renderTarget` 字段可切 RT | `PhaseSlice::renderTarget` **尚未生效**：`ExecutePhaseGraph` 不读它，非当前 RT 只打警告，因为 cmd buffer 由帧初始 RT 持有、跨 RT 切换同步未实现 | `inc/hgl/ecs/core/render/PhaseGraph.h:38-48`；`src/ecs/core/render/PhaseGraph.cpp:110-118` |
-| `MAX_FRAMES_IN_FLIGHT`(3) 与 retire 延迟「恰好相等、零余量」 | 渲染层已无该常量（全仓 0 命中）。帧同步槽位归 RT 自持，retire 延迟为 `MaterialTextureConfigurationRetireEpochDelay = 3u` | `inc/hgl/graph/module/MaterialTextureReferencePool.h:15` |
-| Plan 里未出现的新机制：4-ID 一级表 + 二级索引 + 连号折叠 / IndirectMeshDraw 命令表 / GPU-Driven 覆盖 | 已落地（**2026-10-14 订正**：一级表 + 二级索引 + 连号折叠**已整族删除**，4-ID 现由**实体 4-ID 表**承载）：`RenderItemDescriptor`(16B)；`MaterialBatch::gpu_driven_override` / `uses_render_item_resolve` / `icb_count_buffer` 支持 100% GPU-Driven 批次（跳过 CPU 侧 ICB 与行表生成）；**订正（2026-09-28）：`uses_render_item_resolve` 全仓无处置 true ⇒ 4-ID GPU 运行时解析当前未启用** | `inc/hgl/graph/render/RenderItemDescriptor.h:19-44`；`inc/hgl/ecs/support/DrawItemCompaction.h:15-70`；`inc/hgl/ecs/core/render/MaterialBatch.h:53,69-76`；`src/ecs/support/pipeline/PrimitiveBatchPipeline.cpp:920,646,1010` |
-| 名「恒零行 / 零行占位」 | 现名 **预留行**（`ActiveRowPool::reserve_rows`），池级概念，行 0 不参与分配；纹理引用池与所有全局池一律 `reserve_rows=1` | `inc/hgl/vk/buffer/ActiveRowPool.h:44,96`；`src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp:13-20` |
+| `MAX_FRAMES_IN_FLIGHT`(3) 与 retire 延迟「恰好相等、零余量」 | 渲染层已无该常量（全仓 0 命中）。帧同步槽位归 RT 自持，retire 延迟为 `MaterialTextureConfigurationRetireEpochDelay = 3u` | `inc/hgl/scene/module/MaterialTextureReferencePool.h:15` |
+| Plan 里未出现的新机制：4-ID 一级表 + 二级索引 + 连号折叠 / IndirectMeshDraw 命令表 / GPU-Driven 覆盖 | 已落地（**2026-10-14 订正**：一级表 + 二级索引 + 连号折叠**已整族删除**，4-ID 现由**实体 4-ID 表**承载）：`RenderItemDescriptor`(16B)；`MaterialBatch::gpu_driven_override` / `uses_render_item_resolve` / `icb_count_buffer` 支持 100% GPU-Driven 批次（跳过 CPU 侧 ICB 与行表生成）；**订正（2026-09-28）：`uses_render_item_resolve` 全仓无处置 true ⇒ 4-ID GPU 运行时解析当前未启用** | `inc/hgl/scene/render/RenderItemDescriptor.h:19-44`；`inc/hgl/ecs/support/DrawItemCompaction.h:15-70`；`inc/hgl/ecs/core/render/MaterialBatch.h:53,69-76`；`src/ecs/support/pipeline/PrimitiveBatchPipeline.cpp:920,646,1010` |
+| 名「恒零行 / 零行占位」 | 现名 **预留行**（`ActiveRowPool::reserve_rows`），池级概念，行 0 不参与分配；纹理引用池与所有全局池一律 `reserve_rows=1` | `inc/hgl/vk/buffer/ActiveRowPool.h:44,96`；`src/Scene/module/GlobalSSBOBufferRegistry.cpp:13-20` |
 
 **未能核实（本文未改动、未确认，勿引用本文作为其结论）**：
 

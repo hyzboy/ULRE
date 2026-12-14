@@ -1,7 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
-#include<hgl/graph/module/TextureLoadCommitter.h>
+#include<hgl/scene/module/TextureLoadCommitter.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
 

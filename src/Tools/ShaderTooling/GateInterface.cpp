@@ -1050,7 +1050,7 @@ namespace gate
         result.name = "S.global-addresses-struct-parity";
 
         const std::string cpp_text =
-            ReadFileText(RepoRootPath("inc/hgl/graph/ubo/GlobalAddresses.h"));
+            ReadFileText(RepoRootPath("inc/hgl/scene/ubo/GlobalAddresses.h"));
         const std::string glsl_text =
             ReadFileText(RepoRootPath("ShaderLibrary/module/descriptor/ssbo/global_addresses.glsl"));
 
@@ -1113,7 +1113,7 @@ namespace gate
         result.name = "W.world-addresses-struct-parity";
 
         const std::string cpp_text =
-            ReadFileText(RepoRootPath("inc/hgl/graph/ubo/WorldAddresses.h"));
+            ReadFileText(RepoRootPath("inc/hgl/scene/ubo/WorldAddresses.h"));
         const std::string glsl_text =
             ReadFileText(RepoRootPath("ShaderLibrary/module/descriptor/ssbo/world_addresses.glsl"));
 
@@ -1424,7 +1424,7 @@ namespace gate
         return result;
     }
 
-    /// C++ `LightRow`（inc/hgl/graph/ubo/LightRow.h）与 GLSL 侧 `LightRowData`
+    /// C++ `LightRow`（inc/hgl/scene/ubo/LightRow.h）与 GLSL 侧 `LightRowData`
     /// （ShaderLibrary/module/descriptor/ubo/scene_ubo.glsl）必须逐字段同序同型同长度（T6b）。
     /// 为什么必须门禁：这是光源的 64 B GPU 行 —— 漂移 = 光照按错偏移取值（方向/颜色/强度
     /// 静默变垃圾，画面偏暗或光从侧面来，而没有任何报错）。
@@ -1437,7 +1437,7 @@ namespace gate
         result.name = "W.light-row-struct-parity";
 
         const std::string cpp_text =
-            ReadFileText(RepoRootPath("inc/hgl/graph/ubo/LightRow.h"));
+            ReadFileText(RepoRootPath("inc/hgl/scene/ubo/LightRow.h"));
         const std::string glsl_text =
             ReadFileText(RepoRootPath("ShaderLibrary/module/descriptor/ssbo/light_row.glsl"));
 
@@ -1547,7 +1547,7 @@ namespace gate
         result.name = "E.mesh-draw-params-head-parity";
 
         const std::string cpu_text =
-            ReadFileText(RepoRootPath("inc/hgl/graph/ShaderBufferSources.h"));
+            ReadFileText(RepoRootPath("inc/hgl/mtl/ShaderBufferSources.h"));
         const std::string glsl_text =
             ReadFileText(RepoRootPath("ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl"));
 
@@ -1714,9 +1714,9 @@ namespace gate
                                  : "S.global-addresses-field-ownership";
 
         const std::string world_cpp =
-            ReadFileText(RepoRootPath("inc/hgl/graph/ubo/WorldAddresses.h"));
+            ReadFileText(RepoRootPath("inc/hgl/scene/ubo/WorldAddresses.h"));
         const std::string global_cpp =
-            ReadFileText(RepoRootPath("inc/hgl/graph/ubo/GlobalAddresses.h"));
+            ReadFileText(RepoRootPath("inc/hgl/scene/ubo/GlobalAddresses.h"));
         const std::string world_glsl =
             ReadFileText(RepoRootPath("ShaderLibrary/module/descriptor/ssbo/world_addresses.glsl"));
         const std::string global_glsl =

@@ -6,7 +6,7 @@
 // 顶点数据统一走 Vertex 集 SSBO；使用方仅剩 ShaderGen 编译链与回归门工具。
 
 #include<vulkan/vulkan.h>
-#include<hgl/common/VertexAttribDef.h>
+#include<hgl/graph/contracts/VertexAttribDef.h>
 
 namespace hgl::mtl{
 

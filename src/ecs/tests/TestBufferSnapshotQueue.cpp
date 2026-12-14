@@ -5,7 +5,7 @@
 // GPU 拷贝/围栏退休路径需要真实设备，由 P2 的 GPU 测试覆盖，本测试刻意不触碰。
 #include<hgl/vk/DebugSnapshotQueue.h>
 #include<hgl/vk/DebugCaptureQueue.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/io/FileInputStream.h>
 #include<hgl/time/Time.h>

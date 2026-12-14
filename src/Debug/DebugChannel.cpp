@@ -1,4 +1,4 @@
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 
 #include<string>
 

@@ -15,7 +15,7 @@
 #include<hgl/ecs/support/cull/CullDiagnosticController.h>
 #include<hgl/ecs/support/cull/CullDiagnosticComparator.h>
 #include<hgl/ecs/support/cull/CullAcceptanceRunner.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/core/ResourceTelemetryLedger.h>
 #include<hgl/time/Time.h>
 #include<hgl/log/Log.h>

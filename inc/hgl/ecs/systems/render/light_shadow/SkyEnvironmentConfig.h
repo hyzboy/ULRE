@@ -2,8 +2,8 @@
 
 #include<hgl/type/String.h>
 #include<hgl/math/Vector.h>
-#include<hgl/graph/sky/SkySH9.h>
-#include<hgl/graph/asset/EnvironmentAssetSpec.h>
+#include<hgl/scene/sky/SkySH9.h>
+#include<hgl/scene/asset/EnvironmentAssetSpec.h>
 
 namespace hgl::ecs
 {
@@ -64,7 +64,7 @@ namespace hgl::ecs
     //   选择（`.TexCube` / `.TexOct` / 其余 2D），主着色器与表面模块没有任何分支。
     //
     // 枚举 `SkyMode` / `SkyAmbientLDR` 的定义已随环境资产规约迁到
-    // `hgl/graph/asset/EnvironmentAssetSpec.h`，本头把它们转出到 `hgl::ecs`。
+    // `hgl/scene/asset/EnvironmentAssetSpec.h`，本头把它们转出到 `hgl::ecs`。
 
     /// 模式名（诊断 / 日志用）。
     const char *GetSkyModeName(SkyMode mode) noexcept;

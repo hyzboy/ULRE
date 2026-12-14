@@ -3,7 +3,7 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/sync/Mutex.h>
 #include<hgl/util/hash/FNV1a.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
 #include<cstring>
 #include<hgl/vk/VkCompatGraphTypes.h>

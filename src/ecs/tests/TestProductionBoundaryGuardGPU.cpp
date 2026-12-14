@@ -18,8 +18,8 @@
 #include <hgl/vk/VKInstance.h>
 #include <hgl/vk/VKDeviceCreater.h>
 #include <hgl/vk/VKDevice.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/module/BufferManager.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/BufferManager.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/platform/Window.h>
 #include <hgl/thread/Thread.h>

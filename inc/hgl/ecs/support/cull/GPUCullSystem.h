@@ -18,7 +18,7 @@
 #include <hgl/ecs/support/cull/CullDiagnosticContract.h>
 #include <hgl/ecs/support/cull/HistoryVisibilityBuffer.h>
 #include <hgl/ecs/support/cull/PartHistoryVisibilityBuffer.h>
-#include <hgl/graph/ubo/ModelExpansionArena.h>
+#include <hgl/scene/ubo/ModelExpansionArena.h>
 #include <hgl/mtl/DebugViewMode.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/ecs/support/cull/HZBDiagnosticHistoryGate.h>

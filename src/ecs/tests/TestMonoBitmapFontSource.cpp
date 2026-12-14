@@ -1,6 +1,6 @@
-#include <hgl/graph/font/MonoBitmapFontSource.h>
-#include <hgl/graph/font/FontSource.h>
-#include <hgl/graph/font/FontSourceRegistry.h>
+#include <hgl/scene/font/MonoBitmapFontSource.h>
+#include <hgl/scene/font/FontSource.h>
+#include <hgl/scene/font/FontSourceRegistry.h>
 #include <hgl/log/Log.h>
 
 using namespace hgl;

@@ -10,18 +10,18 @@
 
 > 本文分析 ULRE 引擎的材质 GLSL 生成器（`src/ShaderGen` 为主），从示例程序
 > `example/Material/PBRSpheres.cpp` 入口出发，沿调用链覆盖
-> `inc/hgl/mtl`、`inc/hgl/graph/ssbo`、`src/ShaderGen`、`ShaderLibrary` 四个目录，
+> `inc/hgl/mtl`、`inc/hgl/scene/ssbo`、`src/ShaderGen`、`ShaderLibrary` 四个目录，
 > 说明其分层架构、完整工作链与核心设计原理。
 >
 > 状态：**当前实现说明**（描述符退役后的 BDA 终态）
 > 更新：2026-09-12；2026-09-24 按当前代码校正符号与 `path:line`
 >
 > 材质数据已收敛为 `GlobalSSBOBinding` + `GlobalSSBOBufferRegistry` 的
-> 共享行与 BDA 地址表（`inc/hgl/graph/ssbo/GlobalSSBOTypes.h:64`、
-> `inc/hgl/graph/module/GlobalSSBOBufferRegistry.h`）；旧的 Materialization、
+> 共享行与 BDA 地址表（`inc/hgl/scene/ssbo/GlobalSSBOTypes.h:64`、
+> `inc/hgl/scene/module/GlobalSSBOBufferRegistry.h`）；旧的 Materialization、
 > recipe 多 slot、provider `@ulre ssbo`、材质 set 2 与 per-material 描述符集
 > 路径不再属于当前架构——描述符集只剩 Scene(0)/Bindless(1)
-> （`inc/hgl/common/DescriptorSetTypeDef.h:42-50`）。
+> （`inc/hgl/graph/contracts/DescriptorSetTypeDef.h:42-50`）。
 
 ---
 
@@ -52,9 +52,9 @@
 关键设计点：**L1 不含任何 Vulkan 句柄**（`MaterialRecipe.h` 注释明确
 "纯声明式材质输入"）。L5 由收集系统直接校验 effective recipe：材质数据通过
 `GlobalSSBOBinding`（`GlobalSSBOType`、共享 `ssbo_id`、实例 `data_index`，
-`inc/hgl/graph/ssbo/GlobalSSBOTypes.h:64`）映射到 `GlobalSSBOBufferRegistry`
+`inc/hgl/scene/ssbo/GlobalSSBOTypes.h:64`）映射到 `GlobalSSBOBufferRegistry`
 的共享行，并按 draw item 写入 `MaterialInstanceAddresses` 行
-（`payload_index` / `texture_reference_index`，`inc/hgl/graph/ShaderBufferSources.h`）；
+（`payload_index` / `texture_reference_index`，`inc/hgl/mtl/ShaderBufferSources.h`）；
 纹理则继续通过 bindless 注册。运行时不再存在材质 binding table 中间层，
 也没有 per-material 描述符集。
 
@@ -70,7 +70,7 @@
 `example/Material/PBRSpheres.cpp:277`/`:286`），
 写入材质字段并取得 `GlobalSSBOBinding{ssbo_type, ssbo_id, data_index}`
 （`GlobalSSBODataAccessor::GetGlobalSSBOBinding()`，
-`inc/hgl/graph/module/GlobalSSBOBufferRegistry.h:67`）。
+`inc/hgl/scene/module/GlobalSSBOBufferRegistry.h:67`）。
 创建实体时，示例把该 binding 写入 `MaterialDataAuthoringResource`，再通过
 名称化的 `SetMaterialTextureResource()` 绑定 `base_color` 和 `normal`，
 最后交给 `PrimitiveComponent` 的 recipe 合并与运行时收集流程。
@@ -81,12 +81,12 @@
 
 - `recipe_hash`（recipe 内容 FNV）与 `build_context_hash`
   （`HashMaterialProgramBuildContext` = primitive_type + 几何格式 + 设备 profile，
-  `src/ShaderMaterialData/MaterialResolver.cpp:113`）→ 任一变化即 `program_dirty`；
+  `src/MtlData/MaterialResolver.cpp:113`）→ 任一变化即 `program_dirty`；
 - 构造 `MaterialBuildRequest`（把 `PrimitiveVariantPurpose` 转成
   `ShaderProgramPurpose`：DepthOnly/ShadowCaster 覆盖默认 ForwardColor）；
 - 调 `ShaderProgramManager::AcquireShaderProgram(request)`。
 
-### 第 3 步：程序缓存查询（src/SceneGraph/module/ShaderProgramManager.cpp:689）
+### 第 3 步：程序缓存查询（src/Scene/module/ShaderProgramManager.cpp:689）
 
 `NormalizeRecipe`（幂等）把 recipe 规范化（解析 mtl_def_id → 文件注册表 →
 回写 definition 的默认渲染状态），随后按 `ShaderProgramKey` 查
@@ -97,11 +97,11 @@
 这是整条链的枢纽，按序执行：
 
 1. **解析 definition**：`mtl_def_id="Lit"` → `ShaderLibrary/material/lit.mi.toml`
-   （文件注册表懒加载整目录，`src/ShaderMaterialData/MaterialResolver.cpp:184`）→ 得到
+   （文件注册表懒加载整目录，`src/MtlData/MaterialResolver.cpp:184`）→ 得到
    `ResolvedMaterial`：`[transform]` 五元组（source/mapping/orientation/scale/projection）、
    `[fragment]` provider 模块路径、`[pipeline]` family/profile 与可选 `[render_state]`、
    `[vertex]` 语义需求 + varyings、`[resources]` UBO/采样器声明
-   （`src/ShaderMaterialData/ResolvedMaterialFile.cpp:343-1030` 逐字段解析）。
+   （`src/MtlData/ResolvedMaterialFile.cpp:343-1030` 逐字段解析）。
 2. **目的派发**：`pass → ShaderProgramPurpose`；DepthOnly 会**裁剪**——把 fragment
    语义需求缩到 `IsVertexSemanticRequiredForVarying` 允许集、清掉 provider 根、
    剔除不需要的描述符（Phase 1 `ResolvePurposeAndCoverage`，src/ShaderGen/builder/GenericMaterialBuilder.cpp:117-238），
@@ -144,7 +144,7 @@
 
 ### 第 5 步：运行时落地
 
-- `ExecuteRuntimeMaterialBuildPipeline`（src/SceneGraph/module/ShaderProgramManager.cpp:526）：
+- `ExecuteRuntimeMaterialBuildPipeline`（src/Scene/module/ShaderProgramManager.cpp:526）：
   `ShaderCreateInfoMap` → 各 stage SPV → `ShaderProgram`；
   `ShaderResourceSchema` 继续描述全局 Scene/Bindless 资源；材质 payload 不进入
   per-material descriptor set；
@@ -157,7 +157,7 @@
   `MaterialTextureReferencePool` 为每个 material definition 保存
   `uvec2(descriptor_index, array_layer)` 引用行，`MTL_TEX(i)` 通过
   `MaterialInstanceAddresses.texture_reference_index` 取得该行
-  （`inc/hgl/graph/ShaderBufferSources.h`；旧字段名 `texture_reference_address`）。
+  （`inc/hgl/mtl/ShaderBufferSources.h`；旧字段名 `texture_reference_address`）。
 
 ---
 
@@ -172,7 +172,7 @@
 - `MaterialBuildRequest` = **构建期上下文**（几何格式/设备/purpose，
   inc/hgl/mtl/MaterialResolver.h:41-56）。
 
-`NormalizeRecipe`（src/ShaderMaterialData/MaterialResolver.cpp:244）是三层间的合流点：
+`NormalizeRecipe`（src/MtlData/MaterialResolver.cpp:244）是三层间的合流点：
 把 definition 的默认状态解析进 recipe，且**解析结果写回 `render_state_overrides`
 成为权威值**——之后所有下游（哈希、管线状态）只读 recipe，不再回看 definition。
 
@@ -309,7 +309,7 @@ FNV 哈希**。这带来两个关键收益：
 
 - 纹理走 `set=1（BINDLESS_SET）binding=0 texture2DArray bindless_tex[]`
   （**2D/2DArray 统一为数组**；`set=3` 为旧集号，Bindless 2→1 已收敛——真源
-  inc/hgl/common/DescriptorSetTypeDef.h:42-50，GLSL 声明见
+  inc/hgl/graph/contracts/DescriptorSetTypeDef.h:42-50，GLSL 声明见
   ShaderLibrary/common/bindless_textures.glsl:36-38），sampler 独立池 `binding=1`，
   另有 `binding=2 textureCubeArray bindless_cube_array[]`；
   `Sample2DArray(handle, idx, uv, layer)` 用 `nonuniformEXT` 索引，
@@ -375,8 +375,8 @@ Text、Sky、billboard**——差异只在五元组与模块路径。
 | 层 | 文件 | 职责 |
 |---|---|---|
 | L1 | `inc/hgl/mtl/MaterialRecipe.h` | Definition/Recipe 数据结构、渲染状态解析 |
-| L1 | `inc/hgl/mtl/ResolvedMaterialFile.h` + `src/ShaderMaterialData/ResolvedMaterialFile.cpp` | .mi.toml 解析 |
-| L1 | `inc/hgl/mtl/MaterialResolver.h` + `src/ShaderMaterialData/MaterialResolver.cpp` | 材质定义文件注册表 + NormalizeRecipe / 构建上下文哈希 |
+| L1 | `inc/hgl/mtl/ResolvedMaterialFile.h` + `src/MtlData/ResolvedMaterialFile.cpp` | .mi.toml 解析 |
+| L1 | `inc/hgl/mtl/MaterialResolver.h` + `src/MtlData/MaterialResolver.cpp` | 材质定义文件注册表 + NormalizeRecipe / 构建上下文哈希 |
 | L1 | `src/ShaderGen/builder/GenericMaterialBuilder.cpp` | BuildGenericMaterial 五阶段主流程（702-806） |
 | L2 | `inc/hgl/mtl/ShaderBuildContext.h` | 编译产物容器（全局资源契约/Stage Map/链接规格） |
 | L3 | `src/ShaderGen/glsl_module/ShaderCodeModuleFile.cpp` | @ulre 元数据解析 |
@@ -387,12 +387,12 @@ Text、Sky、billboard**——差异只在五元组与模块路径。
 | L3 | `src/ShaderGen/meshgen/MeshTemplateEmitter.h` | Mesh shader 三段式组装 |
 | L3 | `src/ShaderGen/compile/MaterialShaderCompiler.cpp` | 最终编译流水线（CompileMaterial）+ 全局资源契约装配 |
 | L3 | `src/ShaderGen/compile/MaterialShaderEmitter.cpp` | GLSL 发射（MTL_ROW / MTL_TEX / BDA 行声明） |
-| L3 | `inc/hgl/graph/module/MaterialTextureReferencePool.h` + `src/SceneGraph/module/MaterialTextureReferencePool.cpp` | 按 material definition 管理纹理引用行 |
+| L3 | `inc/hgl/scene/module/MaterialTextureReferencePool.h` + `src/Scene/module/MaterialTextureReferencePool.cpp` | 按 material definition 管理纹理引用行 |
 | L3 | `src/ShaderGen/compile/GLSLCompiler.cpp` | GLSLCompiler 插件加载与 SPV 编译 |
 | L4 | `src/ShaderGen/compile/ShaderArtifactStore.cpp` | SPV 磁盘缓存（stage/program 两级） |
 | L4 | `inc/hgl/mtl/ShaderProgramKey.h` | 程序级缓存 key（六维哈希） |
 | L5 | `src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp` | 收集/脏检查/触发编译；recipe 校验、共享材质行物化与 MaterialInstanceAddresses 行写入 |
-| L5 | `src/SceneGraph/module/ShaderProgramManager.cpp` | 程序缓存 + 运行时落地 |
+| L5 | `src/Scene/module/ShaderProgramManager.cpp` | 程序缓存 + 运行时落地 |
 | 库 | `ShaderLibrary/`（common/compositor/fragment/lighting/material/mesh/ntb/sky/surface/ubo/vertex，另有 ao/shadow） | GLSL 代码模块库 |
 | 库 | `ShaderLibrary/sampler.toml` | Sampler 预设注册表（单一数据源） |
 

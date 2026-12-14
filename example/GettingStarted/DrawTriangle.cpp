@@ -7,10 +7,10 @@
 // 3. 使用 GeometryData 管理渲染图元
 // 4. ECS与传统渲染系统的集成
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/geo/GeometryCreater.h>
-#include<hgl/graph/module/GeometryManager.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/module/GeometryManager.h>
 #include<hgl/mtl/MaterialResolver.h>
 
 #include "../Shared/ExampleBoundedRun.h"

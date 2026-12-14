@@ -1,6 +1,6 @@
 # BufferGen —— UBO/SSBO 派生代码生成
 
-把 `inc/hgl/graph/ubo/*.h` 与 `inc/hgl/graph/ssbo/*.h` 里的**整结构注解**转成
+把 `inc/hgl/scene/ubo/*.h` 与 `inc/hgl/scene/ssbo/*.h` 里的**整结构注解**转成
 GLSL、TOML 读写与 FlatBuffers schema。本工具**不**参与编译产物，只在需要时手动
 （或 CI 里）运行。
 
@@ -11,7 +11,7 @@ GLSL、TOML 读写与 FlatBuffers schema。本工具**不**参与编译产物，
 结构体上打一个整结构注解即可，**不需要逐字段标注**：
 
 ```cpp
-#include <hgl/graph/BufferAnnotation.h>
+#include <hgl/graph/contracts/BufferAnnotation.h>
 
 struct alignas(64) HGL_SSBO_BDA LightRow
 {
@@ -40,8 +40,8 @@ struct alignas(64) HGL_SSBO_BDA LightRow
 | 产物 | 位置 | 说明 |
 |---|---|---|
 | GLSL 结构本体 | `ShaderLibrary/module/descriptor/ubo/*.glsl`、`ShaderLibrary/module/descriptor/ssbo/*.glsl` | 每个结构（或一组相关结构）一个文件，带 include guard |
-| TOML 读写 | `inc/hgl/graph/generated/BufferToml.gen.h` | `Read<Struct>(toml::value, T&)` / `Write<Struct>(const T&)` |
-| FlatBuffers schema | `inc/hgl/graph/generated/buffer_schema.fbs` | `table`（块/行）/ `struct`（嵌套定长） |
+| TOML 读写 | `inc/hgl/scene/generated/BufferToml.gen.h` | `Read<Struct>(toml::value, T&)` / `Write<Struct>(const T&)` |
+| FlatBuffers schema | `inc/hgl/scene/generated/buffer_schema.fbs` | `table`（块/行）/ `struct`（嵌套定长） |
 
 **不生成**「地址从哪来」：`#define shadow_info ShadowInfoRef(world_addresses.addr_shadow)`
 这类寻址胶水是设计决策，写在 `ShaderLibrary/module/descriptor/ubo/scene_ubo_bindings.glsl` 里手工维护。

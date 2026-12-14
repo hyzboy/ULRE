@@ -14,7 +14,7 @@
 #include<hgl/vk/DebugCaptureQueue.h>
 #include<hgl/vk/DebugSnapshotGPU.h>
 #endif
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/Macro.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VkCompatGraphTypes.h>

@@ -3,7 +3,7 @@
 #include<hgl/ecs/support/debug/DebugViewController.h>
 
 #include<utility>
-#include<hgl/graph/render/RenderContext.h>
+#include<hgl/scene/render/RenderContext.h>
 #include<hgl/ecs/core/entity/EntityManager.h>
 #include<hgl/ecs/core/DefaultSystems.h>
 #include<hgl/ecs/systems/tick/TransformSystem.h>
@@ -11,7 +11,7 @@
 #include<hgl/ecs/systems/tick/CameraSystem.h>
 #include<hgl/ecs/systems/tick/JoltPhysicsSystem.h>
 #include<hgl/ecs/systems/render/RenderSystem.h>
-#include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/ecs/components/ShadowProxy.h>
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/support/pipeline/PrimitiveState.h>
@@ -23,10 +23,10 @@
 #include<hgl/ecs/support/storage/CameraInfoStorage.h>
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
-#include<hgl/graph/ubo/WorldAddresses.h>
+#include<hgl/scene/ubo/WorldAddresses.h>
 #include<hgl/vk/buffer/StructView.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
-#include<hgl/graph/module/BufferManager.h>
+#include<hgl/scene/module/BufferManager.h>
 #include<hgl/ecs/systems/render/frame/RenderSystemCore.h>
 #include<hgl/ecs/systems/render/frame/RenderTargetSystem.h>
 #include<hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
@@ -37,11 +37,11 @@
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 #include<hgl/vk/VKDevice.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/module/GraphModuleManager.h>
-#include<hgl/graph/module/SwapchainModule.h>
-#include<hgl/graph/module/EnvironmentManager.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/module/GraphModuleManager.h>
+#include<hgl/scene/module/SwapchainModule.h>
+#include<hgl/scene/module/EnvironmentManager.h>
 #include<hgl/ecs/systems/render/buffer/RenderBufferUploadSystem.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/log/Log.h>

@@ -78,8 +78,8 @@ UAF。因此句柄化是**放开热卸载的必要前置**，不是可选的整�
 | 位置 | 字段 | 现类型 | 所有者 | 风险 |
 | :--- | :--- | :--- | :--- | :--- |
 | `inc/hgl/ecs/components/GeometryData.h` | `primitiveAsset` | `const PrimitiveAsset*` | `PrimitiveAssetRegistry` | 资产销毁后仍被每帧收集读取 |
-| `inc/hgl/graph/asset/PrimitiveAsset.h` | `geometry_` | `Geometry*` | `GeometryAsset` / `GeometryManager` | 双重入口，无代际 |
-| `inc/hgl/graph/asset/PrimitiveAsset.h` | `geometry_asset_` | `const GeometryAsset*` | `GeometryAssetRegistry` | 句柄销毁后仍被判就绪 |
+| `inc/hgl/scene/asset/PrimitiveAsset.h` | `geometry_` | `Geometry*` | `GeometryAsset` / `GeometryManager` | 双重入口，无代际 |
+| `inc/hgl/scene/asset/PrimitiveAsset.h` | `geometry_asset_` | `const GeometryAsset*` | `GeometryAssetRegistry` | 句柄销毁后仍被判就绪 |
 | `inc/hgl/ecs/components/Sprite2DComponent.h` | `texture` | `graph::Texture*` | `TextureManager` | 热替换/异步读盘竞态 |
 | `inc/hgl/ecs/components/Sprite2DComponent.h` | `texture_asset` | `TextureAsset*` | `TextureAssetTable` | 句柄表清空后悬空 |
 | `inc/hgl/ecs/components/ModelRefComponent.h` | `asset` | `graph::ModelAsset*` | `ModelAssetRegistry` | 异步装配跨帧持有 |
@@ -95,8 +95,8 @@ UAF。因此句柄化是**放开热卸载的必要前置**，不是可选的整�
 | `inc/hgl/ecs/components/GPUModelRefComponent.h` | `template_id` | `uint32_t` | `ModelTemplatePool` | 旧实体画到新模板（错模型） |
 | `inc/hgl/ecs/components/GPUModelRefComponent.h` | `custom_data_index` | `uint32_t` | `InstanceCustomData` 池 | 颜色/材质微调错位 |
 | `inc/hgl/ecs/core/render/RenderItem.h` | `draw_key.geometry_id` | `uint32_t` | `MeshDrawParams` | 绘制参数错位 |
-| `inc/hgl/graph/ssbo/ModelPartRow.h` | `geometry_id` | `uint32_t` | `MeshDrawParams` | 部件指向旧几何 |
-| `inc/hgl/graph/ssbo/ClusterWorkItem.h` | `geometry_id` / `cluster_first` | `uint32_t` | 多池 | LOD cut 索引错位 |
+| `inc/hgl/scene/ssbo/ModelPartRow.h` | `geometry_id` | `uint32_t` | `MeshDrawParams` | 部件指向旧几何 |
+| `inc/hgl/scene/ssbo/ClusterWorkItem.h` | `geometry_id` / `cluster_first` | `uint32_t` | 多池 | LOD cut 索引错位 |
 
 > 说明：本清单是 P0 的**审计结果**，不是 P2 的完成定义。P2 每一步只替换其中
 > **一个资源类型**（见 §4），并在该步内把该类型的全部持有点改完。

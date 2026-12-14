@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // @ulre-codegen begin
 //   由 src/Tools/BufferGen/buffer_gen.py 生成，请勿手工修改。
-//   源：inc/hgl/graph/ssbo/MeshletRows.h → MeshletDescriptorRow
+//   源：inc/hgl/scene/ssbo/MeshletRows.h → MeshletDescriptorRow
 //   布局：kind=ssbo bda=1 access=readonly size=16 align=16 ref_align=16
 //   说明：Meshlet 描述符：偏移均为对应全局池的行号；packed_counts 低 8 位为顶点数、次 8 位为三角形数、bits 16..23 为几何编码格式。
 // @ulre-codegen end

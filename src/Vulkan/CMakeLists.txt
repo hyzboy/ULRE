@@ -1,5 +1,5 @@
 set(VK_INCLUDE_PATH     ${ROOT_INCLUDE_PATH}/hgl/vk)
-set(COMMON_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/common)
+set(COMMON_INCLUDE_PATH ${ROOT_INCLUDE_PATH}/hgl/graph/contracts)
 # ============================================================================
 # Vulkan Backend - 纯 Vulkan API 层实现
 # ============================================================================

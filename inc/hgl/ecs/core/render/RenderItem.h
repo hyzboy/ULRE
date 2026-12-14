@@ -4,7 +4,7 @@
 
 #include<hgl/ecs/core/entity/EntityHandle.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
-#include<hgl/graph/render/RenderItemDescriptor.h>
+#include<hgl/scene/render/RenderItemDescriptor.h>
 #include<hgl/mtl/PipelineConfig.h>
 #include<memory>
 #include <hgl/vk/VkFwd.h>

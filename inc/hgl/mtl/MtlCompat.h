@@ -9,15 +9,15 @@
 //
 // 只做单向注入：不允许任何 namespace 反向 using hgl::mtl。
 
-#include<hgl/common/DescriptorSetTypeDef.h>
-#include<hgl/common/PrimitiveType.h>
+#include<hgl/graph/contracts/DescriptorSetTypeDef.h>
+#include<hgl/graph/contracts/PrimitiveType.h>
 #include<hgl/common/RenderTargetOutputConfig.h>
-#include<hgl/common/ShaderStageDef.h>
-#include<hgl/common/TextureSamplerTypeDef.h>
-#include<hgl/common/VertexAttribDef.h>
-#include<hgl/graphics/contracts/EnvironmentProfile.h>
-#include<hgl/graphics/contracts/ShaderBufferContract.h>
-#include<hgl/graphics/contracts/ViewportInfo.h>
+#include<hgl/graph/contracts/ShaderStageDef.h>
+#include<hgl/graph/contracts/TextureSamplerTypeDef.h>
+#include<hgl/graph/contracts/VertexAttribDef.h>
+#include<hgl/graph/contracts/EnvironmentProfile.h>
+#include<hgl/graph/contracts/ShaderBufferContract.h>
+#include<hgl/graph/contracts/ViewportInfo.h>
 
 namespace hgl::scene {}   // 前向声明：允许下面的 using-directive
 namespace hgl::vk {}      // 前向声明：同上

@@ -10,17 +10,17 @@
 #include <cstddef>
 
 #include <hgl/asset/AssetObject.h>
-#include <hgl/graph/asset/PrimitiveAssetSpec.h>
-#include <hgl/common/PrimitiveType.h>
-#include <hgl/graph/asset/PrimitiveAssetSpec.h>
+#include <hgl/scene/asset/PrimitiveAssetSpec.h>
+#include <hgl/graph/contracts/PrimitiveType.h>
+#include <hgl/scene/asset/PrimitiveAssetSpec.h>
 
 namespace hgl::asset::generated
 {
     inline const char *AssetEnumName_PrimitiveType(const hgl::graph::PrimitiveType v)
-    { return hgl::scene::GetPrimitiveTypeName(v); }
+    { return hgl::graph::GetPrimitiveTypeName(v); }
 
     inline bool AssetEnumParse_PrimitiveType(const char *s, hgl::graph::PrimitiveType &out)
-    { return hgl::scene::ParsePrimitiveTypeName(s, out); }
+    { return hgl::graph::ParsePrimitiveTypeName(s, out); }
 
     inline const char *AssetEnumName64_PrimitiveVariantPurpose(const int64_t v)
     { return hgl::serialize::EnumNameOf(static_cast<hgl::scene::PrimitiveVariantPurpose>(v)); }

@@ -10,7 +10,7 @@
 #include <cstddef>
 
 #include <hgl/asset/AssetObject.h>
-#include <hgl/graph/asset/EnvironmentAssetSpec.h>
+#include <hgl/scene/asset/EnvironmentAssetSpec.h>
 
 namespace hgl::asset::generated
 {

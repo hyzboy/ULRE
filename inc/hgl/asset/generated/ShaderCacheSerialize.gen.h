@@ -7,8 +7,6 @@
 // ─────────────────────────────────────────────────────────────────────────────
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
-
 #include <hgl/serialize/Archive.h>
 #include <hgl/mtl/ShaderArtifactContract.h>
 #include <hgl/mtl/ShaderComputeProgramManifest.h>

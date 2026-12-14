@@ -1,6 +1,6 @@
 # 日志分类与 DEBUG 通道开关
 
-本文是 `inc/hgl/common/DebugChannel.h` 的配套说明，也是**全工程 DEBUG 门开关的唯一口径**。
+本文是 `inc/hgl/debug/DebugChannel.h` 的配套说明，也是**全工程 DEBUG 门开关的唯一口径**。
 
 ## 1. 为什么要有它
 
@@ -18,7 +18,7 @@
 ## 2. 用法
 
 ```cpp
-#include <hgl/common/DebugChannel.h>
+#include <hgl/debug/DebugChannel.h>
 
 if (ULRE_DEBUG_ON(Batch))
     GLogInfo("[T3i][TRACE] ...");
@@ -65,7 +65,7 @@ cmake -S . -B build-release `
 `inc/hgl/vk/VKQueryProfiler.h` / `src/Vulkan/VKQueryProfiler.cpp` 及 Vulkan Pass/提交钩子。
 这些文件按构建选项从目标中剔除，相关调用点由同一宏包围；关闭 profiler 时 CPU span API 是内联空操作。
 Debug View 源文件由 `src/ecs/CMakeLists.txt`、`src/Vulkan/CMakeLists.txt` 与
-`src/ShaderMaterialData/CMakeLists.txt` 按 `ULRE_ENABLE_DEBUG_VIEW` 剔除；
+`src/MtlData/CMakeLists.txt` 按 `ULRE_ENABLE_DEBUG_VIEW` 剔除；
 `DebugViewPass` 内部的捕获排队调用另由 `ULRE_ENABLE_DEBUG_BRIDGE` 包围。
 独立诊断示例 `example/Debug/RenderDiagnosticsFixture` 与 `example/Cull/CullAcceptanceFixture`
 需要 DebugBridge 与 Debug View **同时开启**才加入；普通示例中的
@@ -217,7 +217,7 @@ channels = "none"                # 全关（等价于不写）
 
 ## 10. 相关文件
 
-- `inc/hgl/common/DebugChannel.h` —— **只有类型与声明**（`Channel` 枚举、`ChannelInfo`、函数原型、`ULRE_DEBUG_ON` 宏）。
+- `inc/hgl/debug/DebugChannel.h` —— **只有类型与声明**（`Channel` 枚举、`ChannelInfo`、函数原型、`ULRE_DEBUG_ON` 宏）。
   使用者不需要吃 toml11 / 文件 IO / 日志头。
 - `src/Debug/DebugChannel.cpp` —— 通道表与**全工程唯一的 `ULRE_DEBUG.toml` 读取点**的实体（唯一携带 toml11 的 TU）。
 - `src/Debug/CMakeLists.txt` —— 独立的 `ULRE.Debug` 静态库目标。单独成库的原因见文件头注释：

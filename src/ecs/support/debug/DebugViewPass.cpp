@@ -6,12 +6,12 @@
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/support/material/ModelTemplateMaterialTable.h>
 #include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/geo/VKGeometry.h>
-#include<hgl/graph/core/GraphicsContext.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/geo/VKGeometry.h>
+#include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/graph/CameraInfo.h>
-#include<hgl/graph/module/RenderTargetManager.h>
-#include<hgl/graph/module/ShaderProgramManager.h>
+#include<hgl/scene/module/RenderTargetManager.h>
+#include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/mtl/MaterialResolver.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/DebugCaptureQueue.h>

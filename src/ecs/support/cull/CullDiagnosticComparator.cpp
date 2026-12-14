@@ -1,5 +1,5 @@
 #include <hgl/ecs/support/cull/CullDiagnosticComparator.h>
-#include <hgl/graph/ubo/ModelExpansionArena.h>
+#include <hgl/scene/ubo/ModelExpansionArena.h>
 
 namespace hgl::ecs
 {

@@ -6,11 +6,11 @@
 #include <hgl/ecs/support/storage/EntityRenderIDTable.h>
 #include <hgl/ecs/support/storage/LightRowTable.h>
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
-#include <hgl/graph/render/RenderContext.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/module/BufferManager.h>
-#include <hgl/graph/module/EnvironmentManager.h>
-#include <hgl/graph/ubo/WorldAddresses.h>
+#include <hgl/scene/render/RenderContext.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/BufferManager.h>
+#include <hgl/scene/module/EnvironmentManager.h>
+#include <hgl/scene/ubo/WorldAddresses.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/buffer/StructView.h>

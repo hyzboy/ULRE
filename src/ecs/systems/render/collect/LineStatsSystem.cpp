@@ -3,7 +3,7 @@
 #include<hgl/ecs/support/line/LineCollectSystem.h>
 #include<hgl/ecs/support/line/LineRenderSystem.h>
 #include<hgl/ecs/support/line/LineRenderPipeline.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 
 namespace hgl::ecs
 {

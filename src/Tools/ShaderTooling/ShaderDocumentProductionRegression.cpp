@@ -2,13 +2,13 @@
 #include <hgl/log/Logger.h>
 #include <hgl/type/Smart.h>
 
-#include <hgl/graph/geo/GeometryVertexFormat.h>
+#include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/mtl/CanonicalShaderContract.h>
 #include <hgl/mtl/DomainEntrySource.h>
 #include <hgl/mtl/MaterialCoverageContract.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/mtl/StageSPVCompiler.h>
-#include <hgl/graph/ssbo/MaterialSSBOLayout.h>
+#include <hgl/scene/ssbo/MaterialSSBOLayout.h>
 #include <hgl/mtl/ResolvedPassProfile.h>
 #include <hgl/mtl/SamplerPreset.h>
 #include <hgl/mtl/ScenePassProfileResolver.h>
@@ -16,8 +16,8 @@
 #include <hgl/mtl/ShaderCreateInfo.h>
 #include <hgl/mtl/ShaderProgramArtifactBuilder.h>
 #include <hgl/mtl/ShaderProgramBuildBackend.h>
-#include "ShaderProgramBuild/builder/MaterialProgramAssembler.h"
-#include "ShaderProgramBuild/compile/ShaderProgramBuildBackendInstall.h"
+#include "MtlShaderBuild/builder/MaterialProgramAssembler.h"
+#include "MtlShaderBuild/compile/ShaderProgramBuildBackendInstall.h"
 #include <hgl/mtl/ShaderKeyUtility.h>
 #include <hgl/mtl/ShaderArtifactStore.h>
 #include <hgl/ShaderCompilerAPI.h>

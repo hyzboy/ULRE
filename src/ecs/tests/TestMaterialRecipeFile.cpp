@@ -1,8 +1,8 @@
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>
-#include <hgl/graph/module/TextureManager.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/asset/AssetSourceMount.h>
+#include <hgl/scene/module/TextureManager.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/asset/AssetSourceMount.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

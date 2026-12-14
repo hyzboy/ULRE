@@ -9,8 +9,8 @@
 // 纯 CPU：使用生产 ResourceUseSet / ResourceUseIndex / BufferManager / 退休环，
 // 不创建 GPU 设备；载荷为替身，只置 buffer_kind。
 
-#include <hgl/graph/mesh/Primitive.h>
-#include <hgl/graph/mesh/GeometryDataBuffer.h>
+#include <hgl/scene/mesh/Primitive.h>
+#include <hgl/scene/mesh/GeometryDataBuffer.h>
 #include <hgl/vk/buffer/IndexBuffer.h>
 #include <hgl/vk/buffer/BufferOwner.h>
 #include <hgl/vk/VertexBufferAllocator.h>
@@ -22,8 +22,8 @@
 #include <hgl/vk/VKSubmissionTracker.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/time/Time.h>
-#include <hgl/graph/core/BufferLifecycleBook.h>
-#include <hgl/graph/module/BufferManager.h>
+#include <hgl/scene/core/BufferLifecycleBook.h>
+#include <hgl/scene/module/BufferManager.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/core/ResourceDomain.h>

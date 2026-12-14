@@ -7,10 +7,10 @@
 #include<hgl/mtl/ShaderLinkSpec.h>
 #include<hgl/mtl/ShaderArtifactContract.h>
 #include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/common/PrimitiveType.h>
-#include<hgl/common/ShaderStageDef.h>
-#include <hgl/common/TextureSamplerTypeDef.h>
-#include <hgl/graph/ssbo/SSBOTypes.h>
+#include<hgl/graph/contracts/PrimitiveType.h>
+#include<hgl/graph/contracts/ShaderStageDef.h>
+#include <hgl/graph/contracts/TextureSamplerTypeDef.h>
+#include <hgl/scene/ssbo/SSBOTypes.h>
 
 namespace hgl::mtl
 {

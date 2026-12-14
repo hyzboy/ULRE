@@ -23,7 +23,7 @@
  */
 
 #include <hgl/ecs/components/ModelRefComponent.h>
-#include <hgl/graph/ssbo/GlobalSSBOTypes.h>
+#include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <cstdint>
 
 namespace hgl::scene

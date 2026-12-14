@@ -24,7 +24,7 @@
 //
 // 运行：`TestTextureRowEvidenceRetire`（仓库根），退出码 0 = 全部通过。
 
-#include <hgl/graph/module/MaterialTextureReferencePool.h>
+#include <hgl/scene/module/MaterialTextureReferencePool.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/vk/VKInstance.h>
 #include <hgl/vk/VKDeviceCreater.h>
@@ -331,10 +331,10 @@ namespace
     void RunContract()
     {
         AnsiString pool_h, pool_cpp, reg_h, reg_cpp;
-        if (!Check(ReadSource(OS_TEXT("inc/hgl/graph/module/MaterialTextureReferencePool.h"), pool_h)
-                && ReadSource(OS_TEXT("src/SceneGraph/module/MaterialTextureReferencePool.cpp"), pool_cpp)
-                && ReadSource(OS_TEXT("inc/hgl/graph/module/SSBOBufferRegistry.h"), reg_h)
-                && ReadSource(OS_TEXT("src/SceneGraph/module/SSBOBufferRegistry.cpp"), reg_cpp),
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/module/MaterialTextureReferencePool.h"), pool_h)
+                && ReadSource(OS_TEXT("src/Scene/module/MaterialTextureReferencePool.cpp"), pool_cpp)
+                && ReadSource(OS_TEXT("inc/hgl/scene/module/SSBOBufferRegistry.h"), reg_h)
+                && ReadSource(OS_TEXT("src/Scene/module/SSBOBufferRegistry.cpp"), reg_cpp),
                    "TR-C0 必须能读到池与注册表源码（cwd = 仓库根）"))
             return;
 
@@ -387,8 +387,8 @@ namespace
 
         AnsiString bindless_h, texmgr_cpp, texasset_cpp;
         if (!Check(ReadSource(OS_TEXT("inc/hgl/vk/VKBindlessTextureManager.h"), bindless_h)
-                && ReadSource(OS_TEXT("src/SceneGraph/module/TextureManager.cpp"), texmgr_cpp)
-                && ReadSource(OS_TEXT("src/SceneGraph/module/TextureAssetTable.cpp"), texasset_cpp),
+                && ReadSource(OS_TEXT("src/Scene/module/TextureManager.cpp"), texmgr_cpp)
+                && ReadSource(OS_TEXT("src/Scene/module/TextureAssetTable.cpp"), texasset_cpp),
                    "TR-C8 必须能读到绑定式纹理管理器与纹理管理侧源码"))
             return;
 

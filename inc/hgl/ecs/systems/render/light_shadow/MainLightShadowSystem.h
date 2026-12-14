@@ -2,9 +2,9 @@
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/ecs/support/storage/CameraSlotGuard.h>
-#include<hgl/graph/ubo/ShadowInfo.h>
-#include<hgl/graph/render/RenderTargetDesc.h>
-#include<hgl/graph/module/RenderTargetManager.h>
+#include<hgl/scene/ubo/ShadowInfo.h>
+#include<hgl/scene/render/RenderTargetDesc.h>
+#include<hgl/scene/module/RenderTargetManager.h>
 #include<memory>
 
 namespace hgl::scene

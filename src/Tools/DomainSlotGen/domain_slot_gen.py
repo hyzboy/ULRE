@@ -143,9 +143,9 @@ def generate_cpp_header(domains: list[DomainSlotsDef]) -> str:
         "#pragma once",
         "",
         "#include <hgl/mtl/MaterialDomain.h>",
-        "#include <hgl/common/TextureSamplerTypeDef.h>",
+        "#include <hgl/graph/contracts/TextureSamplerTypeDef.h>",
         "",
-        "namespace hgl::graph::mtl",
+        "namespace hgl::mtl",
         "{",
         "    namespace generated",
         "    {",
@@ -204,7 +204,7 @@ def generate_cpp_header(domains: list[DomainSlotsDef]) -> str:
     lines.append("        }")
     lines.append("")
     lines.append("    } // namespace generated")
-    lines.append("} // namespace hgl::graph::mtl")
+    lines.append("} // namespace hgl::mtl")
     lines.append("")
 
     return "\n".join(lines)

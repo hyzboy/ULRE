@@ -2,7 +2,7 @@
 
 #include<hgl/mtl/MtlCompat.h>
 
-#include <hgl/graph/asset/MaterialRecipeSpec.h>
+#include <hgl/scene/asset/MaterialRecipeSpec.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/type/String.h>
 

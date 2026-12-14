@@ -19,7 +19,7 @@
 #include <hgl/ecs/core/render/RenderItem.h>
 #include<hgl/mtl/MeshShaderLimits.h>
 #include <hgl/mtl/PipelineConfig.h>
-#include<hgl/graph/geo/VKGeometry.h>
+#include<hgl/scene/geo/VKGeometry.h>
 #include <hgl/core/ResourceHandle.h>
 #include<hgl/vk/VKFrameSubmission.h>
 #include <hgl/shader/contract/GpuCullContract.h>

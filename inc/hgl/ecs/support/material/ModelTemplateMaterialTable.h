@@ -7,7 +7,7 @@
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
-#include <hgl/common/PrimitiveType.h>
+#include <hgl/graph/contracts/PrimitiveType.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <cstdint>
 

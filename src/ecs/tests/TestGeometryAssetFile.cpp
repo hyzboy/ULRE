@@ -1,5 +1,5 @@
-#include <hgl/graph/asset/GeometryAssetFile.h>
-#include <hgl/graph/asset/GeometryAssetSpec.h>
+#include <hgl/scene/asset/GeometryAssetFile.h>
+#include <hgl/scene/asset/GeometryAssetSpec.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <cstring>

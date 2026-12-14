@@ -19,7 +19,7 @@
 
 #include <hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>   // MeshDispatchGroupSize（组大小单一真源）
 #include <hgl/ecs/support/cull/BatchLayoutStaging.h>
-#include <hgl/graph/ssbo/ModelTemplateRows.h>
+#include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

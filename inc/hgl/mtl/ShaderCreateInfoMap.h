@@ -5,7 +5,7 @@
 namespace hgl::mtl {}
 
 #include<cstdint>
-#include <hgl/common/ShaderStageDef.h>
+#include <hgl/graph/contracts/ShaderStageDef.h>
 #include <hgl/mtl/ShaderCreateInfo.h>
 #include <hgl/type/ManagedArray.h>
 

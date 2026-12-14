@@ -13,11 +13,11 @@
  * 7. 在每帧 Tick 中动态旋转根节点，验证动态更新下的 GPU-CPU 严格一致性
  */
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/module/ShaderProgramManager.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/mtl/ShaderLibrarySource.h>
-#include<hgl/graph/module/BufferManager.h>
+#include<hgl/scene/module/BufferManager.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKCommandBuffer.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>

@@ -1,6 +1,6 @@
 ﻿#include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/support/render/WorldRenderRunner.h>
-#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/components/GeometryData.h>
 #include <hgl/ecs/components/ModelRefComponent.h>

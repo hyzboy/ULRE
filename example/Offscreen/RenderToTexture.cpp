@@ -10,28 +10,28 @@
 //   RTT_DUMP=<tag>      就绪后第 8 帧帧内回读主场景颜色靶落原始字节后退出
 //                       （`rttdump_<tag>_WxH_fmt.raw`）
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/framework/AppExit.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/app/AppExit.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKOffscreenRenderTarget.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
-#include<hgl/graph/module/GeometryManager.h>
-#include<hgl/graph/asset/TextureAsset.h>
-#include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/module/BufferManager.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
-#include<hgl/graph/ssbo/MaterialDataRows.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/asset/TextureAsset.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
 
-#include<hgl/graph/module/EnvironmentManager.h>
-#include<hgl/graph/geo/InlineGeometry.h>
-#include<hgl/graph/geo/GeometryVertexFormat.h>
-#include<hgl/graph/core/GraphicsContext.h>
+#include<hgl/scene/module/EnvironmentManager.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/geo/GeometryVertexFormat.h>
+#include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/color/Color.h>
 #include<hgl/log/Log.h>
 #include<hgl/mtl/MaterialRecipe.h>
 
-#include<hgl/graph/ssbo/LitMaterialData.h>
+#include<hgl/scene/ssbo/LitMaterialData.h>
 
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>

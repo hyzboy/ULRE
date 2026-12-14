@@ -1,6 +1,6 @@
 #pragma once
 
-#include <hgl/graph/ubo/EnvironmentInfo.h>
+#include <hgl/scene/ubo/EnvironmentInfo.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/type/String.h>
 #include <hgl/vk/VkFwd.h>

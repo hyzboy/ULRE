@@ -30,7 +30,7 @@
  * 运行：`TestGeometryIBOWindow`（仓库根），退出码 0 = 全部通过。
  */
 
-#include <hgl/graph/mesh/GeometryDataBuffer.h>
+#include <hgl/scene/mesh/GeometryDataBuffer.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/filesystem/Path.h>
@@ -125,41 +125,41 @@ namespace
 
     const IboSite kIboSites[] =
     {
-        { "inc/hgl/graph/mesh/GeometryDataBuffer.h", "IndexBuffer *       ibo;",
+        { "inc/hgl/scene/mesh/GeometryDataBuffer.h", "IndexBuffer *       ibo;",
           "字段声明：只在构造/刷新时写入，读写规则由 WindowPointer 与 CompareIBO 收口" },
-        { "inc/hgl/graph/mesh/GeometryDataBuffer.h", "return CompareIBO(ibo_handle, ibo,",
+        { "inc/hgl/scene/mesh/GeometryDataBuffer.h", "return CompareIBO(ibo_handle, ibo,",
           "身份比较：句柄优先，仅在句柄无效时按地址比较（非托管路径）" },
-        { "inc/hgl/graph/mesh/GeometryDataBuffer.h",
+        { "inc/hgl/scene/mesh/GeometryDataBuffer.h",
           "return CompareIBO(ibo_handle, ibo, other.ibo_handle, other.ibo) == 0;",
           "同上（判等版本）" },
-        { "inc/hgl/graph/mesh/GeometryDataBuffer.h",
+        { "inc/hgl/scene/mesh/GeometryDataBuffer.h",
           "static IndexBuffer *WindowPointer(IndexBuffer *ib, const BufferHandle &handle)",
           "借用窗口收口：有托管句柄就不存裸指针" },
-        { "src/SceneGraph/mesh/Primitive.cpp", "ibo=WindowPointer(ib,_ibo_handle);",
+        { "src/Scene/mesh/Primitive.cpp", "ibo=WindowPointer(ib,_ibo_handle);",
           "构造：窗口内取值，窗口外不留" },
-        { "src/SceneGraph/mesh/Primitive.cpp", "ibo=WindowPointer(geom->GetIBO(),ibo_handle);",
+        { "src/Scene/mesh/Primitive.cpp", "ibo=WindowPointer(geom->GetIBO(),ibo_handle);",
           "刷新：窗口内取值，窗口外不留" },
-        { "src/SceneGraph/geo/VKGeometryData.cpp", "ibo=nullptr;",
+        { "src/Scene/geo/VKGeometryData.cpp", "ibo=nullptr;",
           "销毁：与句柄成对清空" },
-        { "inc/hgl/graph/geo/VKGeometryData.h", "IndexBuffer *   ibo;",
+        { "inc/hgl/scene/geo/VKGeometryData.h", "IndexBuffer *   ibo;",
           "基类观察指针：托管路径由 ibo_borrow 保活，销毁时与句柄成对清空" },
-        { "inc/hgl/graph/geo/VKGeometryData.h", "IndexBuffer *   GetIBO          (){return ibo;}",
+        { "inc/hgl/scene/geo/VKGeometryData.h", "IndexBuffer *   GetIBO          (){return ibo;}",
           "窗口内取值入口（调用方必须已持有 GeometryData 的借用/所有权）" },
-        { "inc/hgl/graph/geo/VertexDataManager.h", "IndexBuffer *   ibo;",
+        { "inc/hgl/scene/geo/VertexDataManager.h", "IndexBuffer *   ibo;",
           "VDM 路径：无托管句柄，指针就是唯一身份" },
-        { "inc/hgl/graph/geo/VertexDataManager.h", "IndexBuffer *GetIBO(){return ibo;}",
+        { "inc/hgl/scene/geo/VertexDataManager.h", "IndexBuffer *GetIBO(){return ibo;}",
           "VDM 路径取值入口" },
-        { "inc/hgl/graph/geo/GeometryCreater.h", "IndexBuffer *   ibo;",
+        { "inc/hgl/scene/geo/GeometryCreater.h", "IndexBuffer *   ibo;",
           "创建期暂存：只在创建流程内使用，出表后交给 GeometryData" },
-        { "inc/hgl/graph/geo/GeometryCreater.h", "IndexBuffer * GetIBO();",
+        { "inc/hgl/scene/geo/GeometryCreater.h", "IndexBuffer * GetIBO();",
           "创建期取值入口" },
-        { "inc/hgl/graph/geo/GeometryCreater.h", "IndexBuffer *ibo = GetIBO();",
+        { "inc/hgl/scene/geo/GeometryCreater.h", "IndexBuffer *ibo = GetIBO();",
           "创建期窗口内取值" },
-        { "src/SceneGraph/geo/GeometryCreater.cpp", "IndexBuffer *ibo = geometry_data->GetIBO();",
+        { "src/Scene/geo/GeometryCreater.cpp", "IndexBuffer *ibo = geometry_data->GetIBO();",
           "创建期窗口内取值（几何刚建好，借用仍持有）" },
-        { "src/SceneGraph/geo/GeometryCreater.cpp", "IndexBuffer *GeometryCreater::GetIBO()",
+        { "src/Scene/geo/GeometryCreater.cpp", "IndexBuffer *GeometryCreater::GetIBO()",
           "创建期取值入口实现" },
-        { "src/SceneGraph/geo/VertexDataManager.cpp",
+        { "src/Scene/geo/VertexDataManager.cpp",
           "ibo=static_cast<IndexBuffer *>(ibo_borrow.Get());",
           "分配器路径：借用有效期内取值" },
     };
@@ -268,9 +268,9 @@ namespace
     {
         AnsiString geo_cpp, prim_cpp, hdr;
 
-        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometryData.cpp"), geo_cpp)
-                && ReadSource(OS_TEXT("src/SceneGraph/mesh/Primitive.cpp"), prim_cpp)
-                && ReadSource(OS_TEXT("inc/hgl/graph/mesh/GeometryDataBuffer.h"), hdr),
+        if (!Check(ReadSource(OS_TEXT("src/Scene/geo/VKGeometryData.cpp"), geo_cpp)
+                && ReadSource(OS_TEXT("src/Scene/mesh/Primitive.cpp"), prim_cpp)
+                && ReadSource(OS_TEXT("inc/hgl/scene/mesh/GeometryDataBuffer.h"), hdr),
                    "GIW-3 必须能读到几何/图元/缓冲头源码（cwd = 仓库根）"))
             return;
 
@@ -391,9 +391,9 @@ namespace
     {
         AnsiString hdr, prim_cpp, geo_cpp;
 
-        if (!Check(ReadSource(OS_TEXT("inc/hgl/graph/mesh/GeometryDataBuffer.h"), hdr)
-                && ReadSource(OS_TEXT("src/SceneGraph/mesh/Primitive.cpp"), prim_cpp)
-                && ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometryData.cpp"), geo_cpp),
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/mesh/GeometryDataBuffer.h"), hdr)
+                && ReadSource(OS_TEXT("src/Scene/mesh/Primitive.cpp"), prim_cpp)
+                && ReadSource(OS_TEXT("src/Scene/geo/VKGeometryData.cpp"), geo_cpp),
                    "GIW-5 必须能读到源文件（cwd = 仓库根）"))
             return;
 

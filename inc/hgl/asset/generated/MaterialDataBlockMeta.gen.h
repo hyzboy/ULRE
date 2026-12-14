@@ -10,8 +10,8 @@
 #include <cstddef>
 
 #include <hgl/asset/AssetObject.h>
-#include <hgl/graph/asset/MaterialDataBlockSpec.h>
-#include <hgl/graph/ssbo/GlobalSSBOTypes.h>
+#include <hgl/scene/asset/MaterialDataBlockSpec.h>
+#include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 
 namespace hgl::asset::generated
 {

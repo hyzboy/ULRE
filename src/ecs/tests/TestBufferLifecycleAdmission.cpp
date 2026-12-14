@@ -9,7 +9,7 @@
 //
 // 纯 CPU：不创建 GPU 设备。
 
-#include <hgl/graph/mesh/Primitive.h>
+#include <hgl/scene/mesh/Primitive.h>
 #include <hgl/vk/buffer/IndexBuffer.h>
 #include <hgl/vk/buffer/BufferOwner.h>
 #include <hgl/vk/VertexBufferAllocator.h>
@@ -17,9 +17,9 @@
 #include <hgl/vk/ResourceRetirementRing.h>
 #include <hgl/vk/ResourceUseIndex.h>
 #include <hgl/vk/VKResourceUseSet.h>
-#include <hgl/graph/core/BufferLifecycleBook.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/module/BufferManager.h>
+#include <hgl/scene/core/BufferLifecycleBook.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/BufferManager.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/core/ResourceDomain.h>

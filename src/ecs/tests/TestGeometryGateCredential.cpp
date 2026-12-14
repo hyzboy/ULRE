@@ -21,12 +21,12 @@
 // 所有源码匹配串一律纯 ASCII：中文注释会随 MSVC 代码页漂移。
 // 必须从仓库根运行（ctest 已设 WORKING_DIRECTORY）。
 
-#include <hgl/graph/asset/GeometryAsset.h>
+#include <hgl/scene/asset/GeometryAsset.h>
 #include "LifecycleTestAccess.h"
-#include <hgl/graph/asset/GeometryAssetRegistry.h>
-#include <hgl/graph/asset/GeometryRetirement.h>
-#include <hgl/graph/core/CredentialRetireBook.h>
-#include <hgl/graph/geo/VKGeometry.h>
+#include <hgl/scene/asset/GeometryAssetRegistry.h>
+#include <hgl/scene/asset/GeometryRetirement.h>
+#include <hgl/scene/core/CredentialRetireBook.h>
+#include <hgl/scene/geo/VKGeometry.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -629,12 +629,12 @@ int main(int, char **)
 
     AnsiString retire_hdr, retire_src, reg_hdr, reg_src, book_hdr, ctx_src, runner_src;
 
-    if (!ReadSource(OS_TEXT("inc/hgl/graph/asset/GeometryRetirement.h"), retire_hdr)
-        || !ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryRetirement.cpp"), retire_src)
-        || !ReadSource(OS_TEXT("inc/hgl/graph/asset/GeometryAssetRegistry.h"), reg_hdr)
-        || !ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryAssetRegistry.cpp"), reg_src)
-        || !ReadSource(OS_TEXT("inc/hgl/graph/core/CredentialRetireBook.h"), book_hdr)
-        || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx_src)
+    if (!ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryRetirement.h"), retire_hdr)
+        || !ReadSource(OS_TEXT("src/Scene/asset/GeometryRetirement.cpp"), retire_src)
+        || !ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryAssetRegistry.h"), reg_hdr)
+        || !ReadSource(OS_TEXT("src/Scene/asset/GeometryAssetRegistry.cpp"), reg_src)
+        || !ReadSource(OS_TEXT("inc/hgl/scene/core/CredentialRetireBook.h"), book_hdr)
+        || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src)
         || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderRunner.cpp"), runner_src))
     {
         GLogError(u8"TestGeometryGateCredential: 源文件必须可读（从仓库根运行本测试）");

@@ -9,7 +9,7 @@
 #endif
 #include<hgl/type/Smart.h>
 #include<hgl/sync/Atomic.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
 #include<cstdint>
 #include<cstdlib>

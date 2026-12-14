@@ -2,11 +2,11 @@
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/core/Context.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/asset/PrimitiveAssetRegistry.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/asset/PrimitiveAssetRegistry.h>
 #include<vector>
 #include<memory>
-#include<hgl/graph/asset/PrimitiveAsset.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/math/geometry/BoundingVolumes.h>
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/Macro.h>

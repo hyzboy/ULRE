@@ -5,7 +5,7 @@
 #include<hgl/type/StringList.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/log/Logger.h>
-#include<hgl/common/DescriptorSetTypeDef.h>
+#include<hgl/graph/contracts/DescriptorSetTypeDef.h>
 #include<hgl/mtl/contract/ShaderGenProfileTargetVersion.h>
 #include<hgl/mtl/contract/ShaderGenPhysicalDeviceProfileJson.h>
 #include<hgl/mtl/ShaderLibraryPath.h>
@@ -308,7 +308,7 @@ namespace hgl
                         // 插件就绪。运行时构建后端由消费方显式安装
                         // （AppFramework / 门禁 / 工具各自调用
                         //  ::hgl::mtl::InstallDomainShaderBuildBackend()，
-                        //  见 src/ShaderProgramBuild/compile/ShaderProgramBuildBackendInstall.h）。
+                        //  见 src/MtlShaderBuild/compile/ShaderProgramBuildBackendInstall.h）。
                         return(true);
                     }
 

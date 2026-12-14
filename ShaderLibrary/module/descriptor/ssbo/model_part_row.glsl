@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // @ulre-codegen begin
 //   由 src/Tools/BufferGen/buffer_gen.py 生成，请勿手工修改。
-//   源：inc/hgl/graph/ssbo/ModelTemplateRows.h → ModelPartRow
+//   源：inc/hgl/scene/ssbo/ModelTemplateRows.h → ModelPartRow
 //   布局：kind=ssbo bda=1 access=readonly size=128 align=16 ref_align=16
 //   说明：模型部件池行（GlobalSSBOType::ModelPartPool）：一步长 128B；geometry_id @96，meshlet_offset/count @120/@124。着色器经 GlobalAddresses.addr_model_part_pool 以 BDA 读取 ⇒ 本 Ref 块仅作 struct 镜像来源。
 // @ulre-codegen end

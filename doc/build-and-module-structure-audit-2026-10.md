@@ -83,7 +83,7 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/inc)
 
 **证据 C —— 跨模块变量泄漏**
 
-`src/Vulkan/CMakeLists.txt:245` 定义了 `GEOMETRY_VERTEX_DATA_FILES`，而 `src/SceneGraph/CMakeLists.txt` 的 `add_cm_library` 里引用了它。因为 `src/CMakeLists.txt` 的 `add_subdirectory` 顺序是 Vulkan → ShaderGen → SceneGraph，父作用域变量确实泄漏过去，导致 SceneGraph 的源文件列表里混进了 Vulkan 的 `VertexAttrib.cpp` / `VertexDataManager.cpp`。
+`src/Vulkan/CMakeLists.txt:245` 定义了 `GEOMETRY_VERTEX_DATA_FILES`，而 `src/Scene/CMakeLists.txt` 的 `add_cm_library` 里引用了它。因为 `src/CMakeLists.txt` 的 `add_subdirectory` 顺序是 Vulkan → ShaderGen → SceneGraph，父作用域变量确实泄漏过去，导致 SceneGraph 的源文件列表里混进了 Vulkan 的 `VertexAttrib.cpp` / `VertexDataManager.cpp`。
 
 （本轮已删除该引用。）
 
@@ -167,7 +167,7 @@ target_link_libraries(ULRE.SceneGraph PUBLIC ULRE.Vulkan ULRE.ShaderGen CMMath C
 
 按 include 实测六个 ULRE 自有模块的相互引用（统计 `#include <hgl/xxx/...>` 的出现次数）：
 
-| 模块 | 扫描文件数 | →`hgl/vk/` | →`hgl/mtl/` | →`hgl/graph/` | →`hgl/ecs/` | →`hgl/framework/` |
+| 模块 | 扫描文件数 | →`hgl/vk/` | →`hgl/mtl/` | →`hgl/scene/` | →`hgl/ecs/` | →`hgl/framework/` |
 |---|---|---|---|---|---|---|
 | `ULRE.Vulkan` | 137 | – | 10 | 26 | 3 | 0 |
 | `ULRE.ShaderGen` | 92 | 4 | – | 17 | 0 | 0 |
@@ -176,16 +176,16 @@ target_link_libraries(ULRE.SceneGraph PUBLIC ULRE.Vulkan ULRE.ShaderGen CMMath C
 | `ULRE.InlineGeometry` | 47 | 7 | 0 | 22 | 0 | 0 |
 | `ULRE.Work` | 6 | 8 | 0 | 11 | 12 | – |
 
-（`hgl/graph/` 同时包含 `ULRE.SceneGraph` 的头和 `ULRE.InlineGeometry` 的 `hgl/graph/geo/`。）
+（`hgl/scene/` 同时包含 `ULRE.SceneGraph` 的头和 `ULRE.InlineGeometry` 的 `hgl/scene/geo/`。）
 
 结论：`{ULRE.Vulkan, ULRE.ShaderGen, ULRE.SceneGraph, ULRE.ECS}` 四者**两两互相引用**，构成一个强连通分量，不存在可声明的有向依赖图：
 
-- `ULRE.Vulkan → ULRE.SceneGraph`：`src/Vulkan/VKSwapchainRenderTarget.cpp:7` 的 `#include<hgl/graph/core/GraphicsContext.h>`
+- `ULRE.Vulkan → ULRE.SceneGraph`：`src/Vulkan/VKSwapchainRenderTarget.cpp:7` 的 `#include<hgl/scene/core/GraphicsContext.h>`
 - `ULRE.Vulkan → ULRE.ECS`：`src/Vulkan/VKRenderTarget.cpp:3` 的 `#include<hgl/ecs/core/Context.h>`
 - `ULRE.SceneGraph → ULRE.Vulkan`：154 处
 - `ULRE.ECS → ULRE.Vulkan`：107 处
 
-所以 §2 的「方案 A/B：给每个模块显式声明依赖」**在当前架构下无法落地**——同时写 `target_link_libraries(ULRE.Vulkan PUBLIC ULRE.SceneGraph)` 和反向那条会直接构成循环。这不是构建系统能修的问题，必须先做架构级解环（把 `hgl/graph/` 里 Vulkan 需要的类型下沉，或把 Vulkan 中引用 ECS/graph 的那几个文件上移）。
+所以 §2 的「方案 A/B：给每个模块显式声明依赖」**在当前架构下无法落地**——同时写 `target_link_libraries(ULRE.Vulkan PUBLIC ULRE.SceneGraph)` 和反向那条会直接构成循环。这不是构建系统能修的问题，必须先做架构级解环（把 `hgl/scene/` 里 Vulkan 需要的类型下沉，或把 Vulkan 中引用 ECS/graph 的那几个文件上移）。
 
 **`${ULRE}` 平铺列表因此不是「懒」，而是循环模块图的正确表达。** 本轮范围内只做等价收敛：
 
@@ -193,7 +193,7 @@ target_link_libraries(ULRE.SceneGraph PUBLIC ULRE.Vulkan ULRE.ShaderGen CMMath C
 >
 > 本轮按 include 逐文件复测并解环，结果见文末《2026-11 模块分层复核》。核心变化：
 >
-> - `ULRE.Vulkan` 不再 include `hgl/graph/`、`hgl/ecs/`（`VKSwapchainRenderTarget.cpp` 的
+> - `ULRE.Vulkan` 不再 include `hgl/scene/`、`hgl/ecs/`（`VKSwapchainRenderTarget.cpp` 的
 >   `GraphicsContext.h` 与 `VKRenderTarget.cpp` 的 `Context.h` 两处已在更早的分支改造中移除；
 >   本轮又清掉了 `VK.h`/`VKDevice.h`/`VKCommandBuffer.h`/`VKRenderTarget.h` 上残留的
 >   `ViewportInfo`(已下沉契约层)、`BitmapData`/`Font`/`Primitive`/`ShaderBufferSources` 依赖）。
@@ -522,7 +522,7 @@ add_subdirectory(Tools)
 |---|---|
 | `src/ShaderGen/document/DocumentFragmentBuilder.h` 从未登记 | 本轮已补 |
 | `src/GUI` 登记了已不存在的 `Layout.h` | 本轮已删 |
-| `src/SceneGraph` 的 `VK_GEOMETRY_FILES` 与 `GEOMETRY_CORE_FILES` 内容完全重复 | 本轮已删 |
+| `src/Scene` 的 `VK_GEOMETRY_FILES` 与 `GEOMETRY_CORE_FILES` 内容完全重复 | 本轮已删 |
 
 建议加配置期校验（列出的文件必须存在），比 `file(GLOB ... CONFIGURE_DEPENDS)` 更可控：
 
@@ -654,7 +654,7 @@ node 也在跑同一批工程。⇒ 全部是**并发假象**，不是上游缺�
 - SceneGraph：删重复的 `VK_GEOMETRY_FILES`、清 8 个空/泄漏变量
 - ShaderGen：补登记 `DocumentFragmentBuilder.h`
 - `src/Tools/ShaderGen` 三处 `../../ShaderGen/...` 改为 `ShaderGen/...`
-- 删空目录 `src/SceneGraph/env`、`ShaderLibrary/mtl`、`ShaderLibrary/2d`
+- 删空目录 `src/Scene/env`、`ShaderLibrary/mtl`、`ShaderLibrary/2d`
 
 提交 `e6cda6a25`（修正）：恢复 `${HGL_MATH_LIB}` / `${RENDER_LIBRARY}` 并注明其为隐式传递依赖（见第 2 条的误删记录）。
 
@@ -671,7 +671,7 @@ node 也在跑同一批工程。⇒ 全部是**并发假象**，不是上游缺�
 |---|---|---|---|
 | `src/ecs` | 472 | ✅ 改为 `GLOB_RECURSE` + `source_group(TREE)`，249 行〔2026-11-02 再改为 `ECS_GROUP_DIRS` 显式登记 + 非递归 glob，见文末补记〕 | 22 份清单基本是 2 文件级的桩，分组名里的执行阶段序号另有唯一台帐 `.ai/skills/SKILL_EXECUTION_PHASE_ORDERING.md` |
 | `src/Vulkan` | 311 | ❌ 不改 | 清单按 Vulkan 对象域分组（`Core`/`Device\Instance`/`Device\PhysicalDevice`/`Buffer`/`Pipeline`/…），是架构地图而非目录镜像；且 `VK_DEVICE_PLATFORM_FILES` 是 Win32/Android/iOS/Mac/Wayland/XCB **六选一**的互斥源，裸扫描会把六份平台后端全捞进来 |
-| `src/SceneGraph` | 280 | ❌ 不改 | 分组名带数字分层前缀（`1.Core`/`4.Rendering`/`8.Font`/`9.Vulkan`），编码了架构层次；`FONT_PLATFORM_FILES` 同样是 Win32/FreeType 互斥 |
+| `src/Scene` | 280 | ❌ 不改 | 分组名带数字分层前缀（`1.Core`/`4.Rendering`/`8.Font`/`9.Vulkan`），编码了架构层次；`FONT_PLATFORM_FILES` 同样是 Win32/FreeType 互斥 |
 | `src/ShaderGen` | 174 | ❌ 不改 | 分组是逻辑域（`Document`/`Template`/`Compile`/`GLSL Module`/`Contract`/`MeshGen`/`Builder`），与磁盘目录并非一一对应 |
 | `src/Tools/ShaderGen` | 201 | ❌ 不改 | 除库本身外还有 `descriptor_macros_verify` 自定义目标与 5 个 regression 测试 target，扫描容易把 tests 捞进库 |
 
@@ -766,7 +766,7 @@ ULRE::Engine / ULRE::Runtime (INTERFACE 聚合，保持对外名字不变)
   （`EnvProfileID`、`ShaderBufferDesc`、`ViewportInfo`、GPU 缓冲注解宏）。
   UBO/SSBO 结构仍以 C++ 定义为唯一真源，`buffer_gen.py` 的扫描目录已同步，
   `check-buffer-gen.ps1` 通过。
-- **Core**：文件的 include 闭包内不出现 `hgl/graph/`、`hgl/vk/`、`vulkan/`
+- **Core**：文件的 include 闭包内不出现 `hgl/scene/`、`hgl/vk/`、`vulkan/`
   （`hgl/graph/CameraInfo.h` 属 CMMath，例外）。清单显式写在 `src/ecs/CMakeLists.txt`，
   未登记者 configure 直接失败。
 - **边界闸门**：`TestECSCoreBoundary` 只链接 `ULRE.ECS.Core`，是「Core 无图形依赖」

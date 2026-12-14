@@ -10,7 +10,7 @@
 // C3-1（contract §4.2e）另钉：相机逐组 NF（透视/正交/近裁剪守卫）、非法误差球硬报错、
 //   单调闭包（含幂等）、合法替代审计（含断链反例）、view_error_scale 16.16 定点、§6.23 阈值阶梯。
 
-#include <hgl/graph/geo/ClusterReferenceCut.h>
+#include <hgl/scene/geo/ClusterReferenceCut.h>
 
 #include <hgl/log/Log.h>
 

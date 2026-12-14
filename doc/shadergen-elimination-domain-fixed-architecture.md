@@ -95,7 +95,7 @@ ShaderLibrary/domain/sky/sky.frag                             ForwardColor（天
 ```
 
 发射器只有一处：`hgl::graph::mtl::EmitDomainOptions(const DomainOptionsInput &, AnsiString &)`
-（`inc/hgl/mtl/DomainOptions.h` + `src/ShaderMaterialData/DomainOptionsEmitter.cpp`）。
+（`inc/hgl/mtl/DomainOptions.h` + `src/MtlData/DomainOptionsEmitter.cpp`）。
 它**不接收** `MaterialDomain` / `MaterialRecipe`：recipe 只是在 BDA 行里描述实例，
 反查 recipe 会让这一层重新长出领域知识。调用侧先用
 `ApplyRenderStateToDomainOptions()` 把 `ResolvedMaterialRenderState` 压平进输入，
@@ -1786,7 +1786,7 @@ vec2 GetLineSize() { return vec2(1.0, 1.0); }
 
 | 侧 | 抽取方式 |
 | --- | --- |
-| C++ | 解析 `inc/hgl/graph/ShaderBufferSources.h` 的 `HGL_MATERIAL_INSTANCE_ADDRESSES_FIELD_LIST(M)` 宏体（按行尾 `\` 续行），每行取 `M(name, "glsl_type", cpu_type)` 的前两段 |
+| C++ | 解析 `inc/hgl/mtl/ShaderBufferSources.h` 的 `HGL_MATERIAL_INSTANCE_ADDRESSES_FIELD_LIST(M)` 宏体（按行尾 `\` 续行），每行取 `M(name, "glsl_type", cpu_type)` 的前两段 |
 | GLSL | 解析 `ShaderLibrary/domain/root_bindings.glsl` 的 `struct MaterialInstanceAddresses { … }` 体，取每条 `type name;` |
 
 比对**字段数与每一项的 (名字, GLSL 类型)**，顺序不同即失败——顺序决定行内偏移，错位与缺字段等价。
@@ -1882,7 +1882,7 @@ Test 29（22 条契约）与 Test 34（5 条契约）第一次真正执行而不
 
 ### 1. 构建模块重命名
 
-`src/ShaderGen` 与 `ULRE.ShaderGen` 分别改为 `src/ShaderProgramBuild` 与 `ULRE.ShaderProgramBuild`。根聚合目标通过 `ULRE_PROGRAM_BUILD` 链接新 target，回归工具、发行形态检查脚本及运行时注释同步使用新名称。
+`src/ShaderGen` 与 `ULRE.ShaderGen` 分别改为 `src/MtlShaderBuild` 与 `ULRE.ShaderProgramBuild`。根聚合目标通过 `ULRE_PROGRAM_BUILD` 链接新 target，回归工具、发行形态检查脚本及运行时注释同步使用新名称。
 
 `ULRE_ENABLE_SHADERGEN` / `ULRE_ENABLE_SHADERGEN=0` 保留为既有配置接口，避免仅重命名内部模块时改变开发/发行构建行为；它现在控制 `ULRE.ShaderProgramBuild` 是否构建。
 
@@ -1903,7 +1903,7 @@ Test 29（22 条契约）与 Test 34（5 条契约）第一次真正执行而不
 
 ### 3. GLSL 模块元数据归属下沉
 
-`ShaderCodeModule`、文件元数据解析、模块注册表与 `ShaderCodeResourceManifest` 的实现从程序构建 target 移入 `src/ShaderMaterialData`，对应公共头由数据层 target 统一登记。`MaterialRecipe` / `RenderTemplate` 使用这些描述符时不再跨层引用程序构建私有源。
+`ShaderCodeModule`、文件元数据解析、模块注册表与 `ShaderCodeResourceManifest` 的实现从程序构建 target 移入 `src/MtlData`，对应公共头由数据层 target 统一登记。`MaterialRecipe` / `RenderTemplate` 使用这些描述符时不再跨层引用程序构建私有源。
 
 资源清单实现此前通过 `builder/MaterialResourceManifestBuilder.h` 间接取得字符串比较函数；下沉后改为本文件已有的 `std::strcmp`，完整的「材质定义 → code-module 资源清单」辅助入口仍留在组装模块。两层依赖方向保持为 `ShaderProgramBuild → ShaderMaterialData`。
 
@@ -2218,7 +2218,7 @@ Layer 1-4 都在"发射侧"（模块全集、loader 宏、ABI 选择表、option
 `Interaction/RayPicking`、`Material/AlphaModes`、`Material/CoverageVariants`、
 `Material/MaterialErrorFallback`、`Material/MaterialRecipeEntry`、`Transform/RecursiveCube`。
 
-引擎侧（1 个）：`src/SceneGraph/module/OffscreenWorld.cpp`。
+引擎侧（1 个）：`src/Scene/module/OffscreenWorld.cpp`。
 
 `Texture` / `Sampler` 双重释放（1 个）：`Texture/TextureMipLevels`
 （三张 mip 纹理 + `sampler` + `ecs_world` 全改 null 化；另 `bc7_probe` 改为 `Release`）。

@@ -6,10 +6,8 @@
 // ============================================================================
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
-
 #include <hgl/mtl/MaterialDomain.h>
-#include <hgl/common/TextureSamplerTypeDef.h>
+#include <hgl/graph/contracts/TextureSamplerTypeDef.h>
 
 namespace hgl::mtl
 {

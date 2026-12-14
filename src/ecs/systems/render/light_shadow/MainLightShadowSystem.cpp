@@ -4,14 +4,14 @@
 #include<hgl/ecs/support/storage/CameraInfoStorage.h>
 #include<hgl/ecs/support/storage/CameraSlotGuard.h>
 #include<hgl/ecs/core/render/TargetPassRequest.h>
-#include<hgl/graph/render/RenderContext.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/module/RenderTargetManager.h>
-#include<hgl/graph/render/shadow/CascadedShadowController.h>
+#include<hgl/scene/render/RenderContext.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/RenderTargetManager.h>
+#include<hgl/scene/render/shadow/CascadedShadowController.h>
 #include<hgl/vk/VKBindlessTextureManager.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include <cstdlib>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
 
 namespace hgl::ecs

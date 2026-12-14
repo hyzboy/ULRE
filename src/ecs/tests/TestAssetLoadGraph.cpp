@@ -2,7 +2,7 @@
 //
 // 只测纯逻辑（无设备 / 无文件 IO），因此无显卡机器与 CI 也能跑。
 
-#include <hgl/graph/asset/AssetLoadGraph.h>
+#include <hgl/scene/asset/AssetLoadGraph.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 

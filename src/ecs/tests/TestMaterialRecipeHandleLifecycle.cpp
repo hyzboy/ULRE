@@ -23,9 +23,9 @@
 //
 // 运行：`TestMaterialRecipeHandleLifecycle`，退出码 0 = 全部通过。
 
-#include <hgl/graph/asset/PrimitiveAsset.h>
-#include <hgl/graph/asset/MaterialAsyncCompile.h>
-#include <hgl/graph/module/TextureManager.h>
+#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/asset/MaterialAsyncCompile.h>
+#include <hgl/scene/module/TextureManager.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

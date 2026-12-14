@@ -1,7 +1,7 @@
 # 固定代码着色器架构与表面领域契约
 
 > 状态：阶段一（表面领域契约层）已落地
-> 相关代码：`inc/hgl/mtl/MaterialDomain.h`、`src/ShaderMaterialData/MaterialDomain.cpp`、
+> 相关代码：`inc/hgl/mtl/MaterialDomain.h`、`src/MtlData/MaterialDomain.cpp`、
 > `ShaderLibrary/module/interface/pass_environment_interface.glsl`
 >
 > **当前架构更新（2026-10）**：材质文件解析与三层数据流章节记录的是 Definition
@@ -82,7 +82,7 @@ return EvalPassEnvironment(PassEnvironmentInput(input, surf, materialDataIndex))
 
 ## 3. 领域契约表（实现状态）
 
-契约的单一真源是 `src/ShaderMaterialData/MaterialDomain.cpp` 里的 `DomainContracts[]`。
+契约的单一真源是 `src/MtlData/MaterialDomain.cpp` 里的 `DomainContracts[]`。
 下表与代码保持同步，**代码是权威，本表是导读**。
 
 | 领域 | 顶点语义契约 | 纹理槽 | 参考模块 | 状态 |

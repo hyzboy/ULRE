@@ -20,11 +20,11 @@
 
 | 能力 | 位置 | 说明 |
 | :--- | :--- | :--- |
-| 代际身份表 | `inc/hgl/graph/module/TextureAssetTable.h` 的 `GenerationalSlotMap<TextureAssetTag,TextureAsset>` | 表销毁即 `CloseDomain()`，旧句柄确定性解析失败 |
-| 唯一入表点 | `src/SceneGraph/module/TextureAssetTable.cpp` 的 `RegisterAsset` | 两阶段登记：容量预留 → 身份预留 → 提交；失败即不入表，所有权退回调用方 |
+| 代际身份表 | `inc/hgl/scene/module/TextureAssetTable.h` 的 `GenerationalSlotMap<TextureAssetTag,TextureAsset>` | 表销毁即 `CloseDomain()`，旧句柄确定性解析失败 |
+| 唯一入表点 | `src/Scene/module/TextureAssetTable.cpp` 的 `RegisterAsset` | 两阶段登记：容量预留 → 身份预留 → 提交；失败即不入表，所有权退回调用方 |
 | 释放顺序 | 同文件 `ReleaseAll` | 先逐个 `Release()` 再统一 `delete`，保证 `OnUnloadPayload` 在纹理仍有效时运行 |
 | 句柄解析与反查 | `ResolveAsset` / `HandleOf` / `GetHandleStats` | 失效、跨表、设备换代一律 `nullptr` |
-| 准入与退休闸门 | `src/SceneGraph/module/TextureManager.cpp` 的 `AdmissionsAllowed` / `RetireAllowed` | 委托 `GraphicsContext`；未放行时 `Release()` 整体保留并计入残留（O1） |
+| 准入与退休闸门 | `src/Scene/module/TextureManager.cpp` 的 `AdmissionsAllowed` / `RetireAllowed` | 委托 `GraphicsContext`；未放行时 `Release()` 整体保留并计入残留（O1） |
 | 已有的句柄化消费样例 | `inc/hgl/ecs/components/Sprite2DComponent.h` | 组件只存 `TextureHandle`，不存裸指针 |
 | 已有验收样例 | `src/ecs/tests/TestTextureHandleLifecycle.cpp` | 24 处句柄用例（设置/清空/URI 互斥/失效解析） |
 
@@ -57,7 +57,7 @@
 | :--- | :--- |
 | `inc/hgl/mtl/MaterialRecipe.h` | 3 处 `TextureAsset *asset` 字段/参数 |
 | `inc/hgl/ecs/support/material/MaterialAuthoringSideTable.h` | 2 处 `asset` 字段与入口 |
-| `src/SceneGraph/asset/MaterialRecipeRegistry.cpp` | 1 处取用后长期保存 |
+| `src/Scene/asset/MaterialRecipeRegistry.cpp` | 1 处取用后长期保存 |
 | `src/ecs/components/MaterialData.cpp` | 2 处包装/回填 |
 | `src/ecs/systems/render/collect/RenderCollect_Materialize.cpp` | 1 处装配期绑定 |
 | `src/ecs/support/hierarchy2d/Sprite2DSyncSystem.cpp` | 2 处创建/解析 |

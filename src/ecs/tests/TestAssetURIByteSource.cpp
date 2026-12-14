@@ -11,7 +11,7 @@
  *   4. 失败路径不静默：取不到的 URI 必须回调 OnFileFailed；同一 URI 的
  *      重复提交合并成一次读盘，两个请求都拿到回调。
  */
-#include <hgl/graph/asset/AssetSourceMount.h>
+#include <hgl/scene/asset/AssetSourceMount.h>
 
 #include <hgl/asset/AssetByteSource.h>
 #include <hgl/asset/AssetIndex.h>

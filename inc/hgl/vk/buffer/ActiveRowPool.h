@@ -4,7 +4,7 @@
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/ActiveIDManager.h>
-#include <hgl/graph/core/AssetAdmissionGate.h>
+#include <hgl/scene/core/AssetAdmissionGate.h>
 
 #include <cstdint>
 #include<hgl/vk/VkCompatGraphTypes.h>

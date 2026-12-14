@@ -21,14 +21,14 @@
 //   CV_DUMP=<tag> 帧 8 帧内回读落原始字节后退出（像素判据）
 //   CV_YAW/CV_PITCH/CV_DIST/CV_TX/CV_TY/CV_TZ  相机覆盖
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/geo/InlineGeometry.h>
-#include<hgl/graph/geo/GeometryVertexFormat.h>
-#include<hgl/graph/asset/TextureAsset.h>
-#include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include<hgl/graph/ssbo/MaterialDataRows.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/geo/GeometryVertexFormat.h>
+#include<hgl/scene/asset/TextureAsset.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/color/Color.h>

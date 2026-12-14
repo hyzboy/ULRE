@@ -78,7 +78,7 @@ VUID / [ERROR] = 0（本机未启用 VK_LAYER_KHRONOS_validation）
 | purpose 唯一来源 | `inc/hgl/ecs/components/PrimitiveComponent.h:107-108`、`:166-177` | 默认 `PrimitiveVariantPurpose::Surface`；`SetPrimitiveVariantPurpose()` **全仓零调用者**（仅定义处与 ShaderGen 回归测试出现） |
 | purpose → 程序 purpose | `src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp:445-456` | `Surface → ShaderProgramPurpose::ForwardColor` |
 | 请求构造 | 同上 `:499` | `mtl_request.shader_program_purpose = effective_purpose`（全仓唯一构造点，**不看 RT 是否 depth-only**） |
-| 模板分派 | `src/SceneGraph/module/ShaderProgramManager.cpp:217-230`、`src/ShaderGen/contract/MaterialOutputContract.cpp:36-46` | 只有 `DepthOnly`/`ShadowDepth` 才走 `ShadowCasterOpaque` / `ShadowCasterMasked` |
+| 模板分派 | `src/Scene/module/ShaderProgramManager.cpp:217-230`、`src/ShaderGen/contract/MaterialOutputContract.cpp:36-46` | 只有 `DepthOnly`/`ShadowDepth` 才走 `ShadowCasterOpaque` / `ShadowCasterMasked` |
 | 专用实现已就绪 | `src/ShaderGen/template/FragmentTemplateComposer.cpp`（超薄阶段六后为 `ShaderLibrary/fragment/shadow_caster.glsl.tmpl`） | ShadowCaster 骨架：空 fragment main、无 material/sky descriptors、裁掉无关 varying |
 | 实测 | §0.3 | 101/101 `depth=0`，`forward_lit_shadowed_ao` |
 
@@ -103,7 +103,7 @@ if (world && world->IsCurrentPassShadow())
 - `src/ecs/systems/tick/CameraSystem.cpp:689`：非主相机 `camera->camera_id = registry->AcquireCamera();`
 - `src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp:214`：每次 Enable 都 `make_shared<CameraComponent>("AutoCSMLightCamera")`
 - `EnvironmentSystem.cpp:237`：Disable 只 `light_camera.reset()`，不归还行
-- `ReleaseCamera` 存在（`inc/hgl/graph/module/GlobalSSBOBufferRegistry.h:278`）但**全仓零调用者**（订正（2026-09-28）：相机行池“设备级全局”的归属已定稿为**世界私有**——相机存储下沉世界级（世界私有 SSBO，16 槽 × 8 帧槽 = 128 行），0 号槽恒为本世界默认相机，槽的申请/归还由世界内分配器管；设备级全局相机号位图 / 全局 8 相机上限随之删除。见 doc/world-addresses-and-camera-model-plan.md §2；`ReleaseCamera` 接入归还链的状态见本文 §4.5。）
+- `ReleaseCamera` 存在（`inc/hgl/scene/module/GlobalSSBOBufferRegistry.h:278`）但**全仓零调用者**（订正（2026-09-28）：相机行池“设备级全局”的归属已定稿为**世界私有**——相机存储下沉世界级（世界私有 SSBO，16 槽 × 8 帧槽 = 128 行），0 号槽恒为本世界默认相机，槽的申请/归还由世界内分配器管；设备级全局相机号位图 / 全局 8 相机上限随之删除。见 doc/world-addresses-and-camera-model-plan.md §2；`ReleaseCamera` 接入归还链的状态见本文 §4.5。）
 
 与"容量不预留、超限 fail-fast"的既有约定冲突。修：记住 `light_camera->camera_id` 并在 Disable 时归还；顺带把 `CascadedShadowController` 的裸 `new`/`delete`（`EnvironmentSystem.cpp:184`/`:233`）换成 `unique_ptr`。
 

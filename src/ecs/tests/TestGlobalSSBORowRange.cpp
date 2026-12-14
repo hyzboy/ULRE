@@ -18,11 +18,11 @@
  *   ReleaseRun/回收）与「只前进不回退、pin 路径保留记账、记账不动代数」同样走契约。
  */
 
-#include <hgl/graph/core/AssetAdmissionGate.h>
-#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/graph/module/GraphModuleManager.h>
+#include <hgl/scene/core/AssetAdmissionGate.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/module/GraphModuleManager.h>
 #include <hgl/ecs/support/storage/InstanceCustomDataRowTable.h>
-#include <hgl/graph/ssbo/MaterialDataRows.h>
+#include <hgl/scene/ssbo/MaterialDataRows.h>
 #include <hgl/mtl/MaterialDataBlock.h>
 #include <hgl/mtl/MaterialDataBlockFile.h>
 #include <hgl/io/FileInputStream.h>
@@ -505,7 +505,7 @@ namespace
         AnsiString hdr;
         AnsiString publish;
 
-        if (!ReadSource(OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"), hdr)
+        if (!ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"), hdr)
             || !ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollect_FactPublish.cpp"), publish))
             return false;
 
@@ -685,7 +685,7 @@ namespace
         if (!ReadSource(OS_TEXT("inc/hgl/ecs/support/storage/InstanceCustomDataRowTable.h"), table_src)
             || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderData.cpp"), world_src)
             || !ReadSource(OS_TEXT("inc/hgl/ecs/support/render/WorldRenderData.h"), world_hdr)
-            || !ReadSource(OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"), reg_hdr))
+            || !ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"), reg_hdr))
         {
             Check(false, "自定义行退休契约源码可读");
             return false;
@@ -759,8 +759,8 @@ namespace
         AnsiString ctx_src;
 
         if (!ReadSource(OS_TEXT("src/Vulkan/buffer/ActiveRowPool.cpp"), pool_src)
-            || !ReadSource(OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"), registry_src)
-            || !ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx_src))
+            || !ReadSource(OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"), registry_src)
+            || !ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx_src))
         {
             GLogError(u8"TestGlobalSSBORowRange: 无法读取源文件（需在仓库根目录运行）");
             return false;
@@ -869,9 +869,9 @@ namespace
         AnsiString retirement_src;
         AnsiString retirement_hdr;
 
-        if (!ReadSource(OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"), registry_hdr)
-            || !ReadSource(OS_TEXT("src/SceneGraph/asset/GeometryRetirement.cpp"), retirement_src)
-            || !ReadSource(OS_TEXT("inc/hgl/graph/asset/GeometryRetirement.h"), retirement_hdr))
+        if (!ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"), registry_hdr)
+            || !ReadSource(OS_TEXT("src/Scene/asset/GeometryRetirement.cpp"), retirement_src)
+            || !ReadSource(OS_TEXT("inc/hgl/scene/asset/GeometryRetirement.h"), retirement_hdr))
         {
             GLogError(u8"TestGlobalSSBORowRange: 无法读取 R5-c 相关源文件（需在仓库根目录运行）");
             return false;
@@ -991,7 +991,7 @@ namespace
         AnsiString wrd_src;
         AnsiString collect_src;
 
-        if (!ReadSource(OS_TEXT("src/SceneGraph/asset/MaterialDataBlockAsset.cpp"), mdb_src)
+        if (!ReadSource(OS_TEXT("src/Scene/asset/MaterialDataBlockAsset.cpp"), mdb_src)
             || !ReadSource(OS_TEXT("src/ecs/support/render/WorldRenderData.cpp"), wrd_src)
             || !ReadSource(OS_TEXT("src/ecs/systems/render/collect/RenderCollectSystem.cpp"), collect_src))
         {

@@ -4,9 +4,9 @@
 
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
 #include<hgl/type/UnorderedMap.h>
-#include<hgl/graph/font/TextLayout.h>
-#include<hgl/graph/font/FontSourceRegistry.h>
-#include<hgl/graph/module/SSBOBufferRegistry.h>
+#include<hgl/scene/font/TextLayout.h>
+#include<hgl/scene/font/FontSourceRegistry.h>
+#include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/mtl/RenderLayer.h>
 #include<hgl/mtl/PipelineConfig.h>
 #include<hgl/vk/buffer/ArrayView.h>

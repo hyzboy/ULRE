@@ -39,10 +39,10 @@
 #include <hgl/vk/buffer/DeviceBuffer.h>
 #include <hgl/vk/buffer/BufferMemory.h>
 
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/core/AssetAdmissionGate.h>
-#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/graph/ssbo/SSBOTypes.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/core/AssetAdmissionGate.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/ssbo/SSBOTypes.h>
 
 #include <hgl/ecs/support/storage/PrimitiveTopologyLedger.h>
 #include <hgl/ecs/core/render/MaterialBatch.h>

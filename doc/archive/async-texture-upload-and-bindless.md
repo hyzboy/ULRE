@@ -65,7 +65,7 @@ graph TD
 ## 3. 核心接口与数据结构
 
 ### 3.1 任务描述符：`TextureUploadTask`
-位于 `inc/hgl/graph/module/TextureUploadTask.h`：
+位于 `inc/hgl/scene/module/TextureUploadTask.h`：
 
 ```cpp
 enum class UploadPriority : uint8_t
@@ -119,7 +119,7 @@ struct TextureUploadTask
 ```
 
 ### 3.2 调度管理器：`TextureUploadQueue`
-位于 `inc/hgl/graph/module/TextureUploadQueue.h`：
+位于 `inc/hgl/scene/module/TextureUploadQueue.h`：
 
 - **显存配额管理**：`max_staging_bytes_` 控制并发的 Staging Buffer 占用上限（默认 128MB）。
 - **任务分级与轮询**：每帧调用 `Update()` 时，优先耗尽 `High` 队列配额，再依次调度 `Normal` 与 `Low`。
@@ -167,7 +167,7 @@ struct TextureUploadTask
 在应用层或 ECS 组件中，使用 `TextureManager` 的异步接口加载纹理：
 
 ```cpp
-#include <hgl/graph/module/TextureManager.h>
+#include <hgl/scene/module/TextureManager.h>
 #include <hgl/vk/VKBindlessTextureManager.h>
 #include <hgl/log/Log.h>
 

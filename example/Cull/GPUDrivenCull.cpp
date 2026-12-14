@@ -27,13 +27,13 @@
 //   GC_ORBIT_SPEED=<deg/s>  轨道转速（默认 18）
 //   GC_YAW/GC_PITCH/GC_DIST/GC_TX/GC_TY/GC_TZ  相机覆盖（取景迭代，无需重编）
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/geo/InlineGeometry.h>
-#include<hgl/graph/geo/GeometryVertexFormat.h>
-#include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
-#include<hgl/graph/ssbo/MaterialDataRows.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/geo/GeometryVertexFormat.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/color/Color.h>

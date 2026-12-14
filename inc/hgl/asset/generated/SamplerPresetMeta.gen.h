@@ -7,8 +7,6 @@
 // ─────────────────────────────────────────────────────────────────────────────
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
-
 #include <cstddef>
 
 #include <hgl/asset/AssetObject.h>

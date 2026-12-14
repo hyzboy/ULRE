@@ -13,18 +13,18 @@
 // 屏幕空间由 Make2DNodeConfigZeroToOne 提供（0..1 铺满视口，位置映射 ZeroOneToNDC），
 // 所以每格只需在实体变换里缩放/平移到格位，不需要相机。
 
-#include<hgl/framework/WorkManager.h>
+#include<hgl/app/WorkManager.h>
 #include<hgl/asset/LoadedFileManager.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/geo/GeometryCreater.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/filesystem/Filename.h>
-#include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/module/TextureLoadCommitter.h>
-#include<hgl/graph/module/GeometryManager.h>
-#include<hgl/graph/module/BufferManager.h>
-#include<hgl/graph/asset/TextureAsset.h>
-#include<hgl/graph/asset/AssetSourceMount.h>
-#include<hgl/graph/asset/TextureURI.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/module/TextureLoadCommitter.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/asset/TextureAsset.h>
+#include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/asset/TextureURI.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/io/LoadStringList.h>
 #include<hgl/utf.h>

@@ -2,7 +2,7 @@
 
 #include<hgl/mtl/MtlCompat.h>
 
-#include <hgl/common/ShaderStageDef.h>
+#include <hgl/graph/contracts/ShaderStageDef.h>
 #include <hgl/type/String.h>
 #include <hgl/util/hash/FNV1a.h>
 

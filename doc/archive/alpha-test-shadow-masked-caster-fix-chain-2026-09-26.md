@@ -60,14 +60,14 @@ collect（每 pass，含 4 次 shadow RenderTo + 1 次主帧）
 batch（每 pass 重建）
   ├─ MaterialBatch 合批键 = shader + pipeline（同键合批为一条
   │    vkCmdDrawMeshTasksIndirectEXT multi-draw，gl_InstanceIndex = 行表行号）
-  ├─ WriteBatchIndexRows：行表 SSBO 每行 {payload_index, texture_reference_index}（订正（2026-09-28）：行结构已扩为 **16B 四字段** {payload_index, texture_reference_index, shadow_bias_multiplier, shadow_flags}，D3 落地后接收侧阴影旋钮即携带在此行；见 inc/hgl/graph/ShaderBufferSources.h:142-152）
+  ├─ WriteBatchIndexRows：行表 SSBO 每行 {payload_index, texture_reference_index}（订正（2026-09-28）：行结构已扩为 **16B 四字段** {payload_index, texture_reference_index, shadow_bias_multiplier, shadow_flags}，D3 落地后接收侧阴影旋钮即携带在此行；见 inc/hgl/mtl/ShaderBufferSources.h:142-152）
   │    （4-ID desc 优先，MaterialComponent 回退）
   │    └─ batch.texture_reference_base_addr = 纹理配置池基址（每帧从 comp 幂等设置）
   └─ PipelineMaterialRenderer::Render：PushRootAddresses 每 batch 一次
        （pc_root（80B）：addr_global_addresses / addr_batch_mesh_draw_params / addr_l2w
          / addr_l2w_index / addr_mtl_data_addrs / addr_texture_references
          / addr_text_char_info/style/instance / camera_row + _pad_camera）
-         【订正（2026-09-28）：旧写法首位 addr_mesh_draw_params 已过期——首位现为 addr_global_addresses、第二位 addr_batch_mesh_draw_params、末位 camera_row + _pad_camera，共 9×uint64 + 2×uint32 = 80B；见 inc/hgl/graph/ShaderBufferSources.h:266-276】
+         【订正（2026-09-28）：旧写法首位 addr_mesh_draw_params 已过期——首位现为 addr_global_addresses、第二位 addr_batch_mesh_draw_params、末位 camera_row + _pad_camera，共 9×uint64 + 2×uint32 = 80B；见 inc/hgl/mtl/ShaderBufferSources.h:266-276】
 
 GPU 侧寻址（两级）
   MTL_ROW(i) = global_addresses.addr_pbr_surface

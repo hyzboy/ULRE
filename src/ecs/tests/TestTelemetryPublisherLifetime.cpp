@@ -16,7 +16,7 @@
 // 运行：`TestTelemetryPublisherLifetime`，退出码 0 = 全部通过。
 
 #include <hgl/core/ResourceTelemetryLedger.h>
-#include <hgl/graph/module/TextureAssetTable.h>
+#include <hgl/scene/module/TextureAssetTable.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 

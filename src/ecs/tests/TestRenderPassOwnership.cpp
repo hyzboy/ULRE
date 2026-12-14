@@ -20,7 +20,7 @@
 // 运行：`TestRenderPassOwnership`，退出码 0 = 全部通过；非零 = 失败阶段号。
 
 #include <hgl/core/GenerationalSlotMap.h>
-#include <hgl/graph/module/RenderTargetManager.h>
+#include <hgl/scene/module/RenderTargetManager.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/vk/ResourceRetirementRing.h>
@@ -771,8 +771,8 @@ int main(int, char **)
     AnsiString cpp;
     AnsiString hdr;
 
-    if (!ReadSource(OS_TEXT("src/SceneGraph/module/RenderPassManager.cpp"), cpp)
-        || !ReadSource(OS_TEXT("inc/hgl/graph/module/RenderPassManager.h"), hdr))
+    if (!ReadSource(OS_TEXT("src/Scene/module/RenderPassManager.cpp"), cpp)
+        || !ReadSource(OS_TEXT("inc/hgl/scene/module/RenderPassManager.h"), hdr))
     {
         GLogError(u8"TestRenderPassOwnership: 读取 RenderPassManager 源文件失败");
         return 9;
@@ -806,8 +806,8 @@ int main(int, char **)
     AnsiString rt_hdr;
     AnsiString rt_cpp;
 
-    if (!ReadSource(OS_TEXT("inc/hgl/graph/module/RenderTargetManager.h"), rt_hdr)
-        || !ReadSource(OS_TEXT("src/SceneGraph/module/RenderTargetManager.cpp"), rt_cpp))
+    if (!ReadSource(OS_TEXT("inc/hgl/scene/module/RenderTargetManager.h"), rt_hdr)
+        || !ReadSource(OS_TEXT("src/Scene/module/RenderTargetManager.cpp"), rt_cpp))
     {
         GLogError(u8"TestRenderPassOwnership: 读取 RenderTargetManager 源文件失败");
         return 9;

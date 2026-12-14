@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """BufferGen —— UBO / SSBO 派生代码生成器
 
-唯一真源：`inc/hgl/graph/ubo/*.h` 与 `inc/hgl/graph/ssbo/*.h` 里带
+唯一真源：`inc/hgl/scene/ubo/*.h` 与 `inc/hgl/scene/ssbo/*.h` 里带
 `HGL_UBO* / HGL_SSBO*` 整结构注解的 C++ 结构。
 
 本工具读取 **Clang AST**（字段名/类型/顺序）与 **记录布局**
@@ -10,8 +10,8 @@
 
     ShaderLibrary/module/descriptor/ubo/*.glsl       结构本体（struct + buffer_reference 块）
     ShaderLibrary/module/descriptor/ssbo/*.glsl      同上
-    inc/hgl/graph/generated/BufferToml.gen.h    toml11 读写
-    inc/hgl/graph/generated/buffer_schema.fbs   FlatBuffers schema
+    inc/hgl/scene/generated/BufferToml.gen.h    toml11 读写
+    inc/hgl/scene/generated/buffer_schema.fbs   FlatBuffers schema
 
 C++ 结构上的注解只表达「它是什么」（整结构级），字段信息全部由 AST 推导，
 因此**不需要逐字段标注**。
@@ -40,7 +40,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - py<3.11
     import tomli as tomllib  # type: ignore
 
-SCAN_DIRS = ("inc/hgl/graph/ubo", "inc/hgl/graph/ssbo", "inc/hgl/graphics/contracts")
+SCAN_DIRS = ("inc/hgl/scene/ubo", "inc/hgl/scene/ssbo", "inc/hgl/graph/contracts")
 DEFAULT_INCLUDE_DIRS = ("inc", "CMCoreType/inc", "CMMath/inc")
 
 ANNOT_RE = re.compile(
@@ -800,7 +800,7 @@ def render_toml_header(structs: list[StructInfo]) -> str:
         "// ─────────────────────────────────────────────────────────────────────────────\n"
         "// @ulre-codegen begin\n"
         "//   由 src/Tools/BufferGen/buffer_gen.py 生成，请勿手工修改。\n"
-        "//   源：inc/hgl/graph/ubo/*.h、inc/hgl/graph/ssbo/*.h 的 HGL_UBO* / HGL_SSBO* 结构\n"
+        "//   源：inc/hgl/scene/ubo/*.h、inc/hgl/scene/ssbo/*.h 的 HGL_UBO* / HGL_SSBO* 结构\n"
         "//   说明：读写语义 = 键缺失保留 C++ 类内初始值；键存在但类型/长度不符即失败。\n"
         "//         命名以 `_pad` / `reserved` 开头的字段是对齐填充，不进 TOML。\n"
         "// @ulre-codegen end\n"
@@ -925,7 +925,7 @@ def render_fbs(structs: list[StructInfo]) -> str:
         "// ─────────────────────────────────────────────────────────────────────────────\n"
         "// @ulre-codegen begin\n"
         "//   由 src/Tools/BufferGen/buffer_gen.py 生成，请勿手工修改。\n"
-        "//   源：inc/hgl/graph/ubo/*.h、inc/hgl/graph/ssbo/*.h 的 HGL_UBO* / HGL_SSBO* 结构\n"
+        "//   源：inc/hgl/scene/ubo/*.h、inc/hgl/scene/ssbo/*.h 的 HGL_UBO* / HGL_SSBO* 结构\n"
         "//   说明：嵌套 GPU 结构（HGL_GPU_STRUCT）→ FlatBuffers `struct`（定长、可内联）；\n"
         "//         块 / 行结构 → `table`。字段名与 C++ 逐字同名（便于双向对照）。\n"
         "//         `_pad*` / `reserved*` 是对齐填充，不进 schema（序列化不需要它）。\n"
@@ -1068,13 +1068,13 @@ def main(argv: list[str]) -> int:
 
     gpu_structs = [s for s in structs if s.kind != "cpu_only"]
     write_or_check(
-        repo_root / "inc/hgl/graph/generated/BufferToml.gen.h",
+        repo_root / "inc/hgl/scene/generated/BufferToml.gen.h",
         render_toml_header(gpu_structs),
         check_only,
         report,
     )
     write_or_check(
-        repo_root / "inc/hgl/graph/generated/buffer_schema.fbs",
+        repo_root / "inc/hgl/scene/generated/buffer_schema.fbs",
         render_fbs(gpu_structs),
         check_only,
         report,

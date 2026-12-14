@@ -110,7 +110,7 @@ RenderableBuilder(world, "GoldSphere")
 几何各建一套 VDM。这类场合用预设库，只把「形状参数」外置：
 
 ```cpp
-#include <hgl/graph/asset/GeometryPreset.h>
+#include <hgl/scene/asset/GeometryPreset.h>
 
 auto pc = std::make_unique<GeometryCreater>(mesh_vdm);   // VDM 仍由调用方持有
 

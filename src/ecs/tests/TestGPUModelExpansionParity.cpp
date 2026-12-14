@@ -19,8 +19,8 @@
  * "镜像 + 手算表 + 源码契约"三层，而不是真机对拍。
  */
 
-#include <hgl/graph/ssbo/ModelTemplateRows.h>
-#include <hgl/graph/ubo/ModelExpansionArena.h>
+#include <hgl/scene/ssbo/ModelTemplateRows.h>
+#include <hgl/scene/ubo/ModelExpansionArena.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

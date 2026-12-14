@@ -2,7 +2,7 @@
 //
 // 分工（2026-10-29 定稿）：
 //   · `ShaderLibrary/module/descriptor/ubo/<name>.glsl`  = **结构本体**，由 C++ 结构 + 注解自动生成
-//    （含 struct / buffer_reference 块），唯一真源是 `inc/hgl/graph/ubo/*.h`；
+//    （含 struct / buffer_reference 块），唯一真源是 `inc/hgl/scene/ubo/*.h`；
 //   · **本文件** = **地址从哪来**：把结构体跟 `pc_root` / `global_addresses` /
 //     `world_addresses` 里的具体字段绑成宏。
 //

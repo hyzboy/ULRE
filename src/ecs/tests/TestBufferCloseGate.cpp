@@ -9,8 +9,8 @@
 //
 // 纯 CPU：使用空上下文（无 GPU 设备）与生产 ResourceUseSet，不创建 Vulkan 设备。
 
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/core/CredentialRetireBook.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/core/CredentialRetireBook.h>
 #include <hgl/vk/VKResourceUseSet.h>
 #include <hgl/vk/VKDeviceClose.h>
 #include <hgl/vk/buffer/BufferOwner.h>

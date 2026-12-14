@@ -13,16 +13,16 @@
 //   PBRADV_FRAMES=N     定帧退出（性能/冒烟）；
 //   PBRADV_PITCH / PBRADV_YAW / PBRADV_DIST / PBRADV_TX / PBRADV_TZ  相机覆盖（敏感性对照）。
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/graph/geo/VertexDataManager.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/geo/GeometryCreater.h>
-#include<hgl/graph/module/GeometryManager.h>
-#include<hgl/graph/module/BufferManager.h>
-#include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/geo/VertexDataManager.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/graph/asset/MaterialDataBlockAsset.h>
+#include<hgl/scene/asset/MaterialDataBlockAsset.h>
 
 #include<hgl/filesystem/Filename.h>
 #include<hgl/type/String.h>

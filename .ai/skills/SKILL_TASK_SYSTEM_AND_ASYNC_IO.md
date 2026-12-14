@@ -193,11 +193,11 @@ Submit(path, handler) ─▶ 读整文件进 LoadedFile ─▶ SwapMailbox ─�
 | `LoadedFile` | `CMAssetsManage/inc/hgl/asset/LoadedFile.h` | 文件字节 + META + 引用计数；字节直接读进内部 `AsyncFileLoadRequest`，零额外拷贝 |
 | `LoadedFileHandler` | `CMAssetsManage/inc/hgl/asset/LoadedFileHandler.h` | 业务回调接口；业务上下文放子类成员 |
 | `LoadedFileManager` | `CMAssetsManage/inc/hgl/asset/LoadedFileManager.h` | 读盘调度、弱表缓存、待释放队列、统计 |
-| `TextureLoadCommitter` | `inc/hgl/graph/module/TextureLoadCommitter.h` | 把 `LoadedFile` 解析成 `TextureCreateInfo` 并提交 GPU 上传队列 |
+| `TextureLoadCommitter` | `inc/hgl/scene/module/TextureLoadCommitter.h` | 把 `LoadedFile` 解析成 `TextureCreateInfo` 并提交 GPU 上传队列 |
 
 > 三个 `LoadedFile*` 已下沉到公共库 **CMAssetsManage**（`inc/hgl/asset/`），include 写作
-> `#include<hgl/asset/LoadedFile.h>`；原 `inc/hgl/framework/LoadedFile*.h` 与
-> `src/Work/LoadedFile*.cpp` 已移出（`src/Work/` 本身仍在，`WorkManager` / `AppFramework`
+> `#include<hgl/asset/LoadedFile.h>`；原 `inc/hgl/app/LoadedFile*.h` 与
+> `src/App/Work/LoadedFile*.cpp` 已移出（`src/App/Work/` 本身仍在，`WorkManager` / `AppFramework`
 > 等主循环代码不受影响）。
 
 ### 8.2 弱表缓存与复活
@@ -292,8 +292,8 @@ ctest --test-dir build -C Debug -R "^LoadedFileManagerTest$" --output-on-failure
 
 | 组件 | 位置 | 职责 |
 |---|---|---|
-| `TextureAsset` | `inc/hgl/graph/asset/TextureAsset.h` | 纹理**句柄**：只带文件名的 `MetaOnly` → `Loading` → `Resident` |
-| `TextureManager` | `inc/hgl/graph/module/TextureManager.h` | 句柄表所有者：`CreateTextureAsset` / `WrapTextureAsset` / `RegisterTextureFilename` |
+| `TextureAsset` | `inc/hgl/scene/asset/TextureAsset.h` | 纹理**句柄**：只带文件名的 `MetaOnly` → `Loading` → `Resident` |
+| `TextureManager` | `inc/hgl/scene/module/TextureManager.h` | 句柄表所有者：`CreateTextureAsset` / `WrapTextureAsset` / `RegisterTextureFilename` |
 | `TextureStreamingSystem` | `inc/hgl/ecs/systems/render/streaming/TextureStreamingSystem.h` | ECS 系统：扫句柄表 → 提读盘请求 → 提交 GPU 上传 → 回填句柄 |
 
 ### 9.0 几何侧同构管线（2026-10-29 补）
@@ -303,16 +303,16 @@ ctest --test-dir build -C Debug -R "^LoadedFileManagerTest$" --output-on-failure
 
 | 组件 | 位置 | 职责 |
 |---|---|---|
-| `GeometryAsset` | `inc/hgl/graph/asset/GeometryAsset.h` | 几何句柄：内置参数化创建即 `Resident`，文件来源 `MetaOnly` → `Loading` → `Resident` |
-| `GeometryAssetRegistry` | `inc/hgl/graph/asset/GeometryAssetRegistry.h` | 句柄表所有者（挂 `GraphicsContext`，拥有句柄及其 `Geometry*`） |
+| `GeometryAsset` | `inc/hgl/scene/asset/GeometryAsset.h` | 几何句柄：内置参数化创建即 `Resident`，文件来源 `MetaOnly` → `Loading` → `Resident` |
+| `GeometryAssetRegistry` | `inc/hgl/scene/asset/GeometryAssetRegistry.h` | 句柄表所有者（挂 `GraphicsContext`，拥有句柄及其 `Geometry*`） |
 | `GeometryStreamingSystem` | `inc/hgl/ecs/systems/render/streaming/GeometryStreamingSystem.h` | ECS 系统：扫句柄表 → 提读盘请求 → 主线程解析建 buffer → 回填句柄 |
-| `PrimitiveAssetRegistry` | `inc/hgl/graph/asset/PrimitiveAssetRegistry.h` | 把「几何 + 配方」装配成 `PrimitiveAsset`（`*.primitive.toml`） |
+| `PrimitiveAssetRegistry` | `inc/hgl/scene/asset/PrimitiveAssetRegistry.h` | 把「几何 + 配方」装配成 `PrimitiveAsset`（`*.primitive.toml`） |
 
 `PrimitiveState::CanRender` 因此是**双重门禁**：几何 `IsGeometryReady()` **且** 材质必需
 贴图 `IsReady()`。配置规范与用法见
 [SKILL_GEOMETRY_ASSET_TOML.md](SKILL_GEOMETRY_ASSET_TOML.md)。
 
-模型包（`.scene`）的读盘也可异步：`SceneStreamingRequest`（`inc/hgl/graph/mesh/SceneStreaming.h`）
+模型包（`.scene`）的读盘也可异步：`SceneStreamingRequest`（`inc/hgl/scene/mesh/SceneStreaming.h`）
 分「后台读盘 → 主线程 `Build()` 解析」两段，`Pump()` 由上面两个流送系统顺带驱动。
 
 ### 9.1 唯一接口：材质只收句柄
@@ -468,7 +468,7 @@ rt:A:shadow     ⇒ target="A:shadow" attachment="color0"（"shadow" 不是附�
 
 ### 10.3 RT 资产规约与 TOML
 
-`RenderTargetAssetSpec`（`inc/hgl/graph/asset/RenderTargetAsset.h`）只描述「RT 长什么样」，
+`RenderTargetAssetSpec`（`inc/hgl/scene/asset/RenderTargetAsset.h`）只描述「RT 长什么样」，
 不持有任何 GPU 对象：
 
 | 字段 | 说明 |

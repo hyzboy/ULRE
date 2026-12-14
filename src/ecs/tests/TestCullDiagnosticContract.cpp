@@ -1,5 +1,5 @@
 #include <hgl/ecs/support/cull/CullDiagnosticContract.h>
-#include <hgl/graph/ubo/ModelExpansionArena.h>
+#include <hgl/scene/ubo/ModelExpansionArena.h>
 #include <hgl/shader/contract/GpuCullContract.h>
 #include <hgl/log/Log.h>
 

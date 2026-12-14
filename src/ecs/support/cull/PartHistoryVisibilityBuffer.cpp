@@ -7,7 +7,7 @@
 #include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/buffer/DeviceBuffer.h>
-#include <hgl/graph/module/BufferManager.h>
+#include <hgl/scene/module/BufferManager.h>
 
 
 

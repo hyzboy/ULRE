@@ -10,14 +10,14 @@
 
 | 事实 | 依据 |
 |---|---|
-| IBO/VAB/DeviceBuffer 共用同一张 `BufferSlotMap` 与同一个 `BufferRetireRing`，释放与带凭据退休都走句柄 | `inc/hgl/graph/module/BufferManager.h`（`ReleaseIBO/RetireIBO/PumpIBORetirement` 等） |
+| IBO/VAB/DeviceBuffer 共用同一张 `BufferSlotMap` 与同一个 `BufferRetireRing`，释放与带凭据退休都走句柄 | `inc/hgl/scene/module/BufferManager.h`（`ReleaseIBO/RetireIBO/PumpIBORetirement` 等） |
 | `IndexBuffer` 只保留 `index_type/stride/count`，**不保留 CPU 索引内容** | `inc/hgl/vk/buffer/IndexBuffer.h` |
 | IBO 的 usage 已含 `TRANSFER_SRC`，具备可交接的 copy 源能力 | `IndexBufferUsage()` 同上 |
 | `CreateIBO(..., const void *data, ...)` 只表达“上传这份数据”，不证明 CPU 侧持久保存 | `BufferManager.h` 注释 + 上面两条 |
 | 登记失败会回滚 GPU 缓冲，不留半登记（身份与计数不变） | `BufferManager.h` 的 `CreateIBO` 契约 |
 | GlobalSSBO 行池按 **(行距 × 容量) 创建一个** `CreateArenaBuffer`，行是池内偏移，经 `ActiveIDManager` 发号 | `src/Vulkan/buffer/ActiveRowPool.cpp` 的 `ActiveRowPool::Create`；`RowCPU/RowGPU` 只是基址加偏移 |
 | 行池的内容序号是**池级**单调计数；`CommitRow/CommitRun` 各自 `++content_version`，没有逐行版本 | `inc/hgl/vk/buffer/ActiveRowPool.h` 的 `content_version` 与 `src/Vulkan/buffer/ActiveRowPool.cpp` |
-| 模板行写入走 `WriteRowRange`/`Write` → `RowCPU` + `CommitRow`，内容来自 CPU 侧规格 | `src/SceneGraph/asset/ModelTemplateManager.cpp`、`inc/hgl/graph/module/GlobalSSBOBufferRegistry.h` |
+| 模板行写入走 `WriteRowRange`/`Write` → `RowCPU` + `CommitRow`，内容来自 CPU 侧规格 | `src/Scene/asset/ModelTemplateManager.cpp`、`inc/hgl/scene/module/GlobalSSBOBufferRegistry.h` |
 
 由第 2、4 条可得：**任何以 IBO/VAB/DeviceBuffer 载荷自身为“可重建来源”的设计都是错的**。无损卸载必须由外部持有最新字节（CPU 镜像或可验证的重建输入），这与 `ResourceResidency` 的 `has_source/source_version/mirror_valid` 判定一致。
 
@@ -82,10 +82,10 @@
 
 | 路径 | 创建入口（生产） | 创建时内容 | 后续写入者 | 所有权 |
 |---|---|---|---|---|
-| 几何 IBO（BufferManager 变体） | `GeometryDataPrivateBufferBM::CreateIBO`（`src/SceneGraph/geo/VKGeometryData.cpp:281`）→ `BufferManager::CreateIBO(..., nullptr, ...)` | **无**（传 `nullptr`） | `GeometryLoader::ReadIndicesData` 的 `ibo->Write(...)`（`src/SceneGraph/geo/GeometryLoader.cpp:455`），写入成功后按 `NextVersion()` 捕获镜像；`GeometryCreater::WriteIBO` 仅在「整条缓冲一次写完」时捕获 | 句柄表（`ibo_handle`）+ 观察借用 |
+| 几何 IBO（BufferManager 变体） | `GeometryDataPrivateBufferBM::CreateIBO`（`src/Scene/geo/VKGeometryData.cpp:281`）→ `BufferManager::CreateIBO(..., nullptr, ...)` | **无**（传 `nullptr`） | `GeometryLoader::ReadIndicesData` 的 `ibo->Write(...)`（`src/Scene/geo/GeometryLoader.cpp:455`），写入成功后按 `NextVersion()` 捕获镜像；`GeometryCreater::WriteIBO` 仅在「整条缓冲一次写完」时捕获 | 句柄表（`ibo_handle`）+ 观察借用 |
 | 几何 IBO（device 直连变体） | `GeometryDataPrivateBuffer::CreateIBO`（`VKGeometryData.cpp:216`）→ `device->CreateIBO(..., nullptr, ...)` | **无** | 同上 | 原始指针，`DestroyIBO` 自行销毁 |
 | 顶点管理器 IBO | `VertexDataManager.cpp:159` → `device->CreateIBO(index_type, ibo_size)`（allocator 变体走 `CreateAllocatorIBO`） | **无** | 由使用方的写入路径决定 | 分配器句柄或原始指针 |
-| DeviceBuffer（句柄登记） | `BufferManager::RegisterDeviceBuffer`（`src/SceneGraph/module/BufferManager.cpp:486`） | 由调用方创建时决定 | 调用方写入（多为 GPU 计算写入） | 调用方持有 `DeviceBuffer*` + 句柄 |
+| DeviceBuffer（句柄登记） | `BufferManager::RegisterDeviceBuffer`（`src/Scene/module/BufferManager.cpp:486`） | 由调用方创建时决定 | 调用方写入（多为 GPU 计算写入） | 调用方持有 `DeviceBuffer*` + 句柄 |
 | 字体数据源 | `AcquireFontSourceHandle` → `FontSourceCache` | 字体对象 | 数据源自身 | 缓存长期保留身份；`FontSource` 聚合体借用，可多方共享 |
 
 ### 7.2 被撤回的结论

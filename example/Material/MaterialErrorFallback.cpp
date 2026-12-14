@@ -65,21 +65,21 @@
 // 注意：必须从仓库根目录启动（否则 ShaderLibrary 定位失败，材质库为空 ⇒ 所有材质
 // 都落到 UnknownMaterialDomain，连对照实体也会变橙）。
 
-#include<hgl/framework/WorkManager.h>
-#include <hgl/framework/AppExit.h>
+#include<hgl/app/WorkManager.h>
+#include <hgl/app/AppExit.h>
 #include "../Shared/ExampleBoundedRun.h"
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/asset/GeometryPreset.h>
-#include<hgl/graph/asset/GeometryAssetRegistry.h>
-#include<hgl/graph/geo/InlineGeometry.h>
-#include<hgl/graph/geo/GeometryCreater.h>
-#include<hgl/graph/module/GeometryManager.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/asset/GeometryPreset.h>
+#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/module/GeometryManager.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialDomain.h>
 #include<hgl/mtl/PipelineConfig.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
-#include<hgl/graph/ssbo/MaterialDataRows.h>
-#include<hgl/graph/ssbo/LitMaterialData.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
+#include<hgl/scene/ssbo/LitMaterialData.h>
 #include<hgl/color/Color.h>
 #include<hgl/log/Log.h>
 #include<hgl/time/Time.h>

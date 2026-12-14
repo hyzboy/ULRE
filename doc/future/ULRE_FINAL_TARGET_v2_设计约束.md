@@ -24,7 +24,7 @@
 
 **✅ 与现有机制对齐**
 - 预算制 + 不扩容 + 超限报错**已有先例**：`inc/hgl/ecs/support/storage/CameraInfoStorage.h:27`（容量 16 槽 × 帧槽 = 128 行，超限返回 `INVALID_SLOT`，**不扩容**）、`:44` 还带 `static_assert(kSlotCapacity == 16u, ...)`。
-- "大 SSBO 数据队列"已有雏形：`inc/hgl/graph/module/GlobalSSBOBufferRegistry.h`（`GlobalSSBODataAccessor : ActiveRowLease`，per-type SSBO + `ActiveRowPool` 行池）。
+- "大 SSBO 数据队列"已有雏形：`inc/hgl/scene/module/GlobalSSBOBufferRegistry.h`（`GlobalSSBODataAccessor : ActiveRowLease`，per-type SSBO + `ActiveRowPool` 行池）。
 - "C++ 结构 ↔ GLSL 结构对应"已有**校验门**：`S.global-addresses-struct-parity`（C++↔GLSL 结构漂移会静默回退默认材质 ⇒ 已被门拦住）。
 
 **🆕 收紧后的定调**

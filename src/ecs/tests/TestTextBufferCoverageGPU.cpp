@@ -12,11 +12,11 @@
  *        全部释放，达终态成功。
  */
 
-#include <hgl/framework/AppFramework.h>
+#include <hgl/app/AppFramework.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/components/TextComponent.h>
-#include <hgl/graph/font/FontSource.h>
-#include <hgl/graph/font/TextCharSSBO.h>
+#include <hgl/scene/font/FontSource.h>
+#include <hgl/scene/font/TextCharSSBO.h>
 #include <hgl/color/Color4ub.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/log/Log.h>

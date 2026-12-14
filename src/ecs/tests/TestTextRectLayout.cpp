@@ -3,8 +3,8 @@
 // 只走 CPU 路径（MeasureTextLayout + 组件 setter），不建 Vulkan 设备、不碰字形图集，
 // 因此可在 CI 或本地控制台直接跑：退出码 0 表示全部通过。
 
-#include <hgl/graph/font/FontSource.h>
-#include <hgl/graph/font/TextLayout.h>
+#include <hgl/scene/font/FontSource.h>
+#include <hgl/scene/font/TextLayout.h>
 #include <hgl/ecs/components/TextComponent.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

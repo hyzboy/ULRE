@@ -10,9 +10,9 @@
 #include <cstddef>
 
 #include <hgl/asset/AssetObject.h>
-#include <hgl/graph/asset/GeometryAssetSpec.h>
-#include <hgl/graph/asset/GeometryAssetSpec.h>
-#include <hgl/graph/geo/InlineGeometry.h>
+#include <hgl/scene/asset/GeometryAssetSpec.h>
+#include <hgl/scene/asset/GeometryAssetSpec.h>
+#include <hgl/scene/geo/InlineGeometry.h>
 
 namespace hgl::asset::generated
 {

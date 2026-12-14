@@ -13,8 +13,8 @@
 // 只出现在 `TextureManager::BuildTextureArray` 里。
 
 #include <hgl/filesystem/FileSystem.h>
-#include <hgl/graph/asset/TextureArraySpec.h>
-#include <hgl/graph/asset/TextureURI.h>
+#include <hgl/scene/asset/TextureArraySpec.h>
+#include <hgl/scene/asset/TextureURI.h>
 #include <hgl/mtl/MaterialTextureProjection.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>

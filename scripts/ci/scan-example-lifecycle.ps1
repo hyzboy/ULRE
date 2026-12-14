@@ -182,7 +182,7 @@ $script:Categories = @(
     }
     [pscustomobject]@{
         Id      = 'internal_header_include'
-        Pattern = '#\s*include\s*[<"]hgl/graph/geo/detail/GeometryFactoryInternal\.h'
+        Pattern = '#\s*include\s*[<"]hgl/scene/geo/detail/GeometryFactoryInternal\.h'
         Note    = '业务层包含引擎内部头（GeometryFactoryInternal）；仅引擎内部模块可包含'
     }
     [pscustomobject]@{
@@ -197,17 +197,17 @@ $script:Categories = @(
     }
     [pscustomobject]@{
         Id      = 'geometry_data_internal_header_include'
-        Pattern = '#\s*include\s*[<"]hgl/graph/geo/detail/GeometryDataLifecycleAccess\.h'
+        Pattern = '#\s*include\s*[<"]hgl/scene/geo/detail/GeometryDataLifecycleAccess\.h'
         Note    = '业务层包含引擎内部头（GeometryDataLifecycleAccess）；几何数据只能由 Geometry/工厂释放'
     }
     [pscustomobject]@{
         Id      = 'texture_internal_header_include'
-        Pattern = '#\s*include\s*[<"]hgl/graph/module/detail/TextureLifecycleAccess\.h'
+        Pattern = '#\s*include\s*[<"]hgl/scene/module/detail/TextureLifecycleAccess\.h'
         Note    = '业务层包含引擎内部头（TextureLifecycleAccess）；纹理只能走句柄退休/份额归还/关闭仲裁'
     }
     [pscustomobject]@{
         Id      = 'font_owned_lifecycle'
-        Pattern = '\bnew\s+(?:hgl\s*::\s*)?(?:graph\s*::\s*)?(?:FontSource|TileFont|MonoBitmapFontSource)\b|#\s*include\s*[<"]hgl/graph/font/(?:MonoBitmapFontSource|TileFont)\.h'
+        Pattern = '\bnew\s+(?:hgl\s*::\s*)?(?:graph\s*::\s*)?(?:FontSource|TileFont|MonoBitmapFontSource)\b|#\s*include\s*[<"]hgl/scene/font/(?:MonoBitmapFontSource|TileFont)\.h'
         Note    = '业务层自建字体聚合体/图集壳体/点阵数据源；统一走 FontSourceRegistry（RequestFontSource / AdoptMonoBitmapFont）'
     }
     [pscustomobject]@{

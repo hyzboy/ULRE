@@ -3,10 +3,10 @@
 #include<hgl/mtl/MtlCompat.h>
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
-#include<hgl/graph/asset/ModelAsset.h>
-#include<hgl/graph/mesh/ModelStreaming.h>
-#include<hgl/graph/mesh/LoadStaticMesh.h>
-#include<hgl/graph/geo/GeometryVertexFormat.h>
+#include<hgl/scene/asset/ModelAsset.h>
+#include<hgl/scene/mesh/ModelStreaming.h>
+#include<hgl/scene/mesh/LoadStaticMesh.h>
+#include<hgl/scene/geo/GeometryVertexFormat.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>

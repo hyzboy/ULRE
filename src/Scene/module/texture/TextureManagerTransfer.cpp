@@ -1,0 +1,133 @@
+﻿#include<hgl/vk/VKDevice.h>
+#include<hgl/vk/VKQueue.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/vk/VKCommandBuffer.h>
+#include<hgl/vk/buffer/DeviceBuffer.h>
+#include"CopyBufferToImage.h"
+
+
+
+namespace hgl::scene{
+DeviceBuffer *TextureManager::CreateTransferSourceBuffer(const VkDeviceSize size,const void *data,const std::source_location &loc)
+{
+    if(size<=0||!GetDevice())
+        return(nullptr);
+
+    // loc 必须一路透传到跟踪表：staging 泄漏报告要能指回真正的调用点，
+    // 否则只能看到通用的 `TransferSrcBuffer` 名字，无法判断谁漏了释放。
+    return GetDevice()->CreateBuffer(VK_BUFFER_USAGE_TRANSFER_SRC_BIT,size,data,SharingMode::Exclusive,loc);
+}
+
+bool TextureManager::CheckFormatSupport(const VkFormat format,const uint32_t bits,ImageTiling tiling) const
+{
+    const VkFormatProperties fp=GetFormatProperties(format);
+
+    if(tiling==ImageTiling::Optimal)
+        return(fp.optimalTilingFeatures&bits);
+    else
+        return(fp.linearTilingFeatures&bits);
+}
+
+bool TextureManager::CopyBufferToImage(const CopyBufferToImageInfo *info,VkPipelineStageFlags2 destinationStage)
+{
+    if(!info)
+        return(false);
+
+    if(info->bic_count==0)
+        return(false);
+
+    texture_cmd_buf->ImageMemoryBarrier2(info->image,
+        VK_PIPELINE_STAGE_2_NONE,
+        VK_PIPELINE_STAGE_2_COPY_BIT,
+        VK_ACCESS_2_NONE,
+        VK_ACCESS_2_TRANSFER_WRITE_BIT,
+        VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        info->isr);
+
+    texture_cmd_buf->CopyBufferToImage(
+        info->buffer,
+        info->image,
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+        info->bic_count,
+        info->bic_list);
+
+    if(destinationStage==VK_PIPELINE_STAGE_2_COPY_BIT || destinationStage==VK_PIPELINE_STAGE_2_BLIT_BIT)
+    {
+        // 接下来有后续 Blit/Mipmap 处理，由调用者或后续步骤负责转换
+    }
+    else
+    {
+        texture_cmd_buf->ImageMemoryBarrier2(info->image,
+            VK_PIPELINE_STAGE_2_COPY_BIT,
+            destinationStage,
+            VK_ACCESS_2_TRANSFER_WRITE_BIT,
+            VK_ACCESS_2_SHADER_READ_BIT,
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+            info->isr);
+    }
+
+    return(true);
+}
+
+bool TextureManager::CopyBufferToImage(Texture *tex,VkBuffer buf,const VkBufferImageCopy *buffer_image_copy,const int count,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2 destinationStage)
+{
+    if(!tex||buf==VK_NULL_HANDLE)
+        return(false);
+
+    CopyBufferToImageInfo info;
+
+    info.image      =tex->GetImage();
+    info.buffer     =buf;
+
+    info.isr.aspectMask     =tex->GetAspect();
+    info.isr.baseMipLevel   =0;
+    info.isr.levelCount     =tex->GetMipLevel();
+    info.isr.baseArrayLayer =base_layer;
+    info.isr.layerCount     =layer_count;
+
+    info.bic_list           =buffer_image_copy;
+    info.bic_count          =count;
+
+    return CopyBufferToImage(&info,destinationStage);
+}
+
+bool TextureManager::SubmitTexture(TextureCmdBuffer *cmd_buf)
+{
+    if(!cmd_buf||!texture_queue)
+        return(false);
+
+    const SubmitResult submit_result=texture_queue->SubmitDetailed(cmd_buf,nullptr,0,nullptr,0);
+
+    if(!submit_result.IsSubmitted())
+    {
+        GLogError("[TextureManager] command buffer submission failed reason=%s cmd=%p",
+                  submit_result.reason,(void*)(VkCommandBuffer)*cmd_buf);
+
+        if(submit_result.IsDeterministicNotSubmitted())
+        {
+            const FrameDiag discard_request=cmd_buf->RequestUseDiscard(submit_result.reason);
+            const FrameDiag discard_result=discard_request.Ok()
+                ?cmd_buf->ConfirmUseDiscard(submit_result.reason)
+                :discard_request;
+
+            if(!discard_result.Ok())
+                GLogError("[TextureManager] failed to discard unsubmitted command buffer cmd=%p reason=%s",
+                          (void*)(VkCommandBuffer)*cmd_buf,discard_result.reason);
+        }
+
+        return false;
+    }
+//    texture_queue->WaitQueue();
+    if(!texture_queue->WaitLastSubmitFence(true,UINT64_MAX)
+       &&!texture_queue->WaitQueue())
+    {
+        GLogError("[TextureManager] command buffer completion wait failed cmd=%p",
+                  (void*)(VkCommandBuffer)*cmd_buf);
+        return false;
+    }
+
+    return(true);
+}
+}//namespace hgl::scene

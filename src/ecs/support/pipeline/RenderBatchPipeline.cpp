@@ -14,7 +14,7 @@
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/components/ShadowProxy.h>
 #include<hgl/ecs/components/GPUModelRefComponent.h>
-#include<hgl/graph/ssbo/ModelTemplateRows.h>
+#include<hgl/scene/ssbo/ModelTemplateRows.h>
 #include<hgl/ecs/support/pipeline/PrimitiveState.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/core/render/PrimitiveRenderItem.h>
@@ -23,14 +23,14 @@
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/ecs/systems/tick/TransformSystem.h>
-#include<hgl/graph/module/SSBOBufferRegistry.h>
+#include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/graph/CameraInfo.h>
-#include<hgl/graph/geo/VertexDataManager.h>
+#include<hgl/scene/geo/VertexDataManager.h>
 
-#include<hgl/graph/render/RenderContext.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/module/BufferManager.h>
-#include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/scene/render/RenderContext.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/util/hash/FNV1a.h>
 #include<hgl/vk/VKDevice.h>
@@ -40,7 +40,7 @@
 #include<hgl/vk/FrameDebugger.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKRenderPass.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
 #include<hgl/time/Time.h>
 #include<algorithm>

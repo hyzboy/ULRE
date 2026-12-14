@@ -8,7 +8,7 @@
 #pragma once
 
 #include <hgl/serialize/Archive.h>
-#include <hgl/graph/asset/MaterialTextureConfiguration.h>
+#include <hgl/scene/asset/MaterialTextureConfiguration.h>
 #include <hgl/asset/generated/MaterialTextureConfigurationMeta.gen.h>
 
 namespace hgl::serialize

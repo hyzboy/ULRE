@@ -2,8 +2,8 @@
 
 #include <hgl/common/RenderOptions.h>      // HGL_FRAME_SLOT_TOTAL
 #include <hgl/core/ResourceHandle.h>
-#include <hgl/graph/ssbo/ClusterRows.h>
-#include <hgl/graph/ssbo/ClusterWorkItem.h>
+#include <hgl/scene/ssbo/ClusterRows.h>
+#include <hgl/scene/ssbo/ClusterWorkItem.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/vk/VKSubmissionToken.h>

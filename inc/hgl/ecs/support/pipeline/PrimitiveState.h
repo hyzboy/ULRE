@@ -1,7 +1,7 @@
 ﻿#pragma once
 
 #include<hgl/ecs/core/entity/EntityHandle.h>
-#include<hgl/graph/render/RenderItemDescriptor.h>
+#include<hgl/scene/render/RenderItemDescriptor.h>
 #include<cstdint>
 #include <hgl/vk/VkFwd.h>
 

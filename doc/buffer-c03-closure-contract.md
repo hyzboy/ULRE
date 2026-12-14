@@ -307,7 +307,7 @@
 - 同一函数只依据 `closing` 推导，`BeginClosing()` 之后、所有者尚未
   `ConfirmReset/ConfirmDiscard` 时集合已可被索引与退休侧判为 `Complete`
   （`src/Vulkan/ResourceUseIndex.cpp` 汇合逻辑），违反 §4「确认没收后才恢复」。
-- `src/SceneGraph/module/BufferManager.cpp:263` 静默分支以
+- `src/Scene/module/BufferManager.cpp:263` 静默分支以
   「仅剩可重提交能力」为由继续退休，只排除 `live_submits/recording/unproven`，
   绕开 §5 第 4 条。
 - 现行 `src/ecs/tests/TestBufferC03Evidence.cpp` C3 断言
@@ -321,7 +321,7 @@
 仍未覆盖：设备阶段失败的注入用例（无设备环境无法构造），由
 `TestMultiWorldCloseGPU` 间接覆盖。
 
-`src/SceneGraph/render/GraphicsContext.cpp:1021-1037` 对
+`src/Scene/render/GraphicsContext.cpp:1021-1037` 对
 `CloseResolveRecorded` / `CloseDrainSubmitted` / `CloseQuiesce` 的失败只输出日志，
 随后无条件重新 `SampleRetireVerdict()` 并可能置 `retire_open`。阶段失败没有被
 传播为终止条件，因此不能声称「失败即 Blocked」。
@@ -339,7 +339,7 @@
 - `GraphicsContext.cpp:1253-1254` 之后还有一处**无条件**
   `geometry_manager->Release()`（`1268-1269`），不受保留项约束。
 - `GeometryAssetRegistry::Clear()` 明确可能把仍被借用的载荷转入
-  `RetainDeferredAsset` 保留（`src/SceneGraph/asset/GeometryAssetRegistry.cpp:714`），
+  `RetainDeferredAsset` 保留（`src/Scene/asset/GeometryAssetRegistry.cpp:714`），
   因此上述释放存在裸池指针悬垂风险。
 
 ### 8.4 凭据簿交接（目标见 §6 第 4 条）
@@ -403,7 +403,7 @@
 「生产份额发行来自任意线程」的证据。生产调用面见 §7，当前证据是主线程。
 教训：只修「探针不读 entries」不等于「entries 的访问已经安全」。
 
-`BufferLifecycleBook::ProbeClosing()`（`inc/hgl/graph/core/BufferLifecycleBook.h`）
+`BufferLifecycleBook::ProbeClosing()`（`inc/hgl/scene/core/BufferLifecycleBook.h`）
 读取 `entries` 时不做同步，依赖「由拥有者线程写」的未验证前提；而
 `ResourceDependencyGraph` 的串行锁在图的边界内。必须核实全部
 `RequestRetirement` / `BeginClose` 调用方是否都在同一线程，否则受理与探针
@@ -442,13 +442,13 @@
 
 | 入口 | 位置 | 准入/证据 |
 |---|---|---|
-| `CreateVAB` / `CreateIBO` / `CreateDeviceBuffer` / `RegisterDeviceBuffer` | `src/SceneGraph/module/BufferManager.cpp` | 发布前 `buffer_lifecycle->Reserve/Register`；失败不交付句柄 |
+| `CreateVAB` / `CreateIBO` / `CreateDeviceBuffer` / `RegisterDeviceBuffer` | `src/Scene/module/BufferManager.cpp` | 发布前 `buffer_lifecycle->Reserve/Register`；失败不交付句柄 |
 | `AcquireBufferShare` | 同上 | `CanAcquireShare` + 撤销无请求的 pending return |
 | `ReleaseIBO/VAB/DeviceBuffer` | 同上 | 域校验 → 载荷类型 → 统一 `RequestBufferRetirement` |
 | `RetireIBO/VAB/DeviceBuffer`（带凭据） | 同上 | 受理 → 执行器按 §5 判据 |
 | `LegacyRelease` | 同上 | 要求静默 + 生命周期已绑定 + 无依赖 + 索引非 `Unknown` |
 | `PumpBufferRetirement` | 同上 | 生命周期簿 → 退休环 |
-| `DispatchCredentialRetires` | `src/SceneGraph/render/GraphicsContext.cpp` | 真实 token；`RetirementAccepted` 视为已接管并摘簿 |
+| `DispatchCredentialRetires` | `src/Scene/render/GraphicsContext.cpp` | 真实 token；`RetirementAccepted` 视为已接管并摘簿 |
 | 关闭期凭据簿兑现 | 同上 | 统一 `ReleaseXXX`，非直连退休环 |
 | 用途登记 | `ResourceUseSet::AddUse/AddUseWithDeps` | 录制前登记；失败不落部分状态 |
 | 提交绑定 | `DeviceQueue::SubmitDetailed` → `UseSetSubmitGroup` | 驱动后按真实三态 Commit/Cancel/Unknown |

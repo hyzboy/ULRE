@@ -183,7 +183,7 @@ aliases = ["none", "normal", "normal_tangent", "normal_tangent_bitangent"]
 
 [group.Geometry]
 namespace     = "hgl::graph"                            # 结构所在命名空间
-scan          = ["inc/hgl/graph/asset/GeometryAssetSpec.h"]  # 目录或单个头文件
+scan          = ["inc/hgl/scene/asset/GeometryAssetSpec.h"]  # 目录或单个头文件
 serialize     = "inc/hgl/asset/generated/GeometrySerialize.gen.h"  # 唯一一份字段遍历
 meta          = "inc/hgl/asset/generated/GeometryMeta.gen.h"       # 属性元数据
 
@@ -244,7 +244,7 @@ name           = "PrimitiveType"
 fq             = "hgl::graph::PrimitiveType"
 extern_from    = "hgl::graph::ParsePrimitiveTypeName"
 extern_to      = "hgl::graph::GetPrimitiveTypeName"
-extern_include = "hgl/common/PrimitiveType.h"
+extern_include = "hgl/graph/contracts/PrimitiveType.h"
 
 # ④' 类型名与枚举真名不一致时（typedef 到整数的 Flags 类）用中介类型
 [[enum]]
@@ -283,7 +283,7 @@ extern_include  = "hgl/mtl/VkEnumText.h"
 
 ## 9. 在引擎里使用生成产物
 
-`MaterialRecipeSpec`（`inc/hgl/graph/asset/MaterialRecipeSpec.h`）是当前最完整的
+`MaterialRecipeSpec`（`inc/hgl/scene/asset/MaterialRecipeSpec.h`）是当前最完整的
 范例：7 个字段、含嵌套子表、`ManagedArray` 表数组和 `Presence<T>` 三态覆盖。
 
 解析侧不再手写字段抽取：
@@ -300,7 +300,7 @@ if (!data_archive.Ok())
 上的粘性状态 —— 「值解析失败时报错指错表」这类 bug 因此在结构上不可能出现。
 
 **对象侧**则由 `hgl::asset::AssetObject` 承担统一身份：`MaterialRecipeAsset`
-（`inc/hgl/graph/asset/MaterialRecipeAsset.h`）是它的首个派生类，一个对象同时给出
+（`inc/hgl/scene/asset/MaterialRecipeAsset.h`）是它的首个派生类，一个对象同时给出
 规约（`GetSpec()`）、运行时结果（`GetRecipe()`）与身份/来源
 （`GetAssetName()` / `GetResourceId()` / `GetSourcePath()`），并把
 `GetClassMetaInfo()` 指向生成的 `Class_MaterialRecipeSpec`，于是检查器、文档导出和

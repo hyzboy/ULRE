@@ -2,7 +2,7 @@
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
 #include<hgl/type/String.h>
-#include<hgl/graph/font/FontSource.h>
+#include<hgl/scene/font/FontSource.h>
 
 #include<vector>
 

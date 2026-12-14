@@ -2,25 +2,25 @@
 
 > **⚠ 2026-10-14 文卫生订正（B3）**：`PrimitiveComponent`（含 `inc/hgl/ecs/components/PrimitiveComponent.h`）已随去组件化删除 —— 现行面 = `GeometryData` + `PrimitiveState` 自由函数（`inc/hgl/ecs/support/PrimitiveState.h`）+ 行表族。
 > 本文凡出现 `PrimitiveComponent` / `SetMaterialTextureResource` 一类调用，按**历史口径**读（该类与该方法全仓 0 命中）。
-> `EnsureMeshDrawParams` 有两侧：**几何侧**（`inc/hgl/graph/geo/VKGeometry.h`、`GlobalSSBOBufferRegistry.h`，**仍在**）与**批处理侧**（批 D 已删）—— 读到时按上下文区分。
+> `EnsureMeshDrawParams` 有两侧：**几何侧**（`inc/hgl/scene/geo/VKGeometry.h`、`GlobalSSBOBufferRegistry.h`，**仍在**）与**批处理侧**（批 D 已删）—— 读到时按上下文区分。
 > 现行权威：`doc/ecs-layer-architecture-and-frame-flow.md`（ECS 层主档；§2.1 对象模型 / §5 组件面）＋ `doc/visibility-authority-chain.md`（可见性）＋ `doc/backlog.md` §2（逐条落地记录）。
 
 > 涉及文件：
-> - `inc/hgl/graph/mesh/Primitive.h`
-> - `inc/hgl/graph/mesh/GeometryDrawRange.h`
-> - `inc/hgl/graph/mesh/GeometryDataBuffer.h`
-> - `inc/hgl/graph/mesh/StaticMesh.h`
-> - `inc/hgl/graph/geo/VKGeometryData.h`
-> - `inc/hgl/graph/geo/VKGeometry.h`
-> - `inc/hgl/graph/geo/GeometryCreater.h`
+> - `inc/hgl/scene/mesh/Primitive.h`
+> - `inc/hgl/scene/mesh/GeometryDrawRange.h`
+> - `inc/hgl/scene/mesh/GeometryDataBuffer.h`
+> - `inc/hgl/scene/mesh/StaticMesh.h`
+> - `inc/hgl/scene/geo/VKGeometryData.h`
+> - `inc/hgl/scene/geo/VKGeometry.h`
+> - `inc/hgl/scene/geo/GeometryCreater.h`
 > - `inc/hgl/vk/VertexDataManager.h`
 > - `inc/hgl/vk/pipeline/VKPipeline.h`
-> - `inc/hgl/graph/module/GeometryManager.h`
-> - `inc/hgl/graph/asset/PrimitiveAsset.h`
+> - `inc/hgl/scene/module/GeometryManager.h`
+> - `inc/hgl/scene/asset/PrimitiveAsset.h`
 > - `inc/hgl/ecs/components/PrimitiveComponent.h`
-> - `src/SceneGraph/mesh/Primitive.cpp`
-> - `src/SceneGraph/VKGeometryData.cpp`
-> - `src/SceneGraph/VKGeometry.cpp`
+> - `src/Scene/mesh/Primitive.cpp`
+> - `src/Scene/VKGeometryData.cpp`
+> - `src/Scene/VKGeometry.cpp`
 > - `src/Vulkan/VertexDataManager.cpp`
 > - `src/ecs/support/PrimitiveBatchPipeline.cpp`（批内 draw 提交）
 >
@@ -61,20 +61,20 @@ class Primitive
     GeometryDrawRange   draw_range;        // 绘制参数（offset/count）
 };
 ```
-（真源 `inc/hgl/graph/mesh/Primitive.h:17-35`，成员顺序即上表）
+（真源 `inc/hgl/scene/mesh/Primitive.h:17-35`，成员顺序即上表）
 
 ### 2.1 `Pipeline`
 
 `VkPipeline` 的 C++ 包装（`inc/hgl/vk/pipeline/VKPipeline.h`），携带创建时的 `mtl::MaterialPipelineConfig config`（着色器阶段、顶点输入语义、光栅化/深度等**静态**状态）与 overlay。
 
-- 创建与生命周期：`RenderPass::CreatePipeline()`（`src/Vulkan/VKRenderPass.cpp:50`，`ShaderProgram*` 重载在 `:121`、`MaterialRecipe` 重载在 `:137`）创建，并在同一 RenderPass 内按 `VkPipeline` 去重复用（`:101`）；`StaticMesh` 只持引用（`PipelinePtrSet = OrderedSet<Pipeline *>`，`inc/hgl/graph/mesh/StaticMesh.h:34`）。
+- 创建与生命周期：`RenderPass::CreatePipeline()`（`src/Vulkan/VKRenderPass.cpp:50`，`ShaderProgram*` 重载在 `:121`、`MaterialRecipe` 重载在 `:137`）创建，并在同一 RenderPass 内按 `VkPipeline` 去重复用（`:101`）；`StaticMesh` 只持引用（`PipelinePtrSet = OrderedSet<Pipeline *>`，`inc/hgl/scene/mesh/StaticMesh.h:34`）。
 - **没有 `PipelineManager`，也没有独立的 `RasterState` 对象**：静态光栅状态在 `MaterialPipelineConfig`，动态状态由 EDS 下发（渲染侧 `ApplyPipelineState` 走 `vkCmdSet*`）。
 
 **约束**：`DirectCreatePrimitive()` 不再做 VIL 一致性校验——`VIL`/`GetVIL()`/`VertexInputGroup` 已随经典 attribute 管线退役（全树 0 命中）；顶点输入语义由几何自身的 `GeometryVertexFormat` 决定。
 
 ### 2.2 `ShaderProgram`（原 `MaterialInstance` 位）
 
-`Primitive::material_program` 由 `ShaderProgramManager` 按「材质定义 + recipe」编译并缓存（`AutoIdObjectManager<ShaderProgramID, ShaderProgram>`，`inc/hgl/graph/module/ShaderProgramManager.h:46`），对外提供 `GetPipelineLayout()`。
+`Primitive::material_program` 由 `ShaderProgramManager` 按「材质定义 + recipe」编译并缓存（`AutoIdObjectManager<ShaderProgramID, ShaderProgram>`，`inc/hgl/scene/module/ShaderProgramManager.h:46`），对外提供 `GetPipelineLayout()`。
 
 - 材质参数值不再放在描述符集里：改为 `GlobalSSBOBufferRegistry` 的材质数据行（`PBRSurfaceRow` 等）+ 纹理引用行，经 `GlobalSSBOBinding{ssbo_type, ssbo_id, data_index}` 定位。
 - 换材质不再有 `ChangeMaterialInstance()`（0 命中）：ECS 侧经 `PrimitiveComponent::SetPrimitiveAsset()`（几何 + recipe 配对）与 `MaterialRecipe` 驱动。
@@ -95,9 +95,9 @@ struct GeometryDataBuffer
 };
 ```
 
-`GeometryDataBuffer` 是 `DirectCreatePrimitive()` 在创建 Primitive 时构建的 **顶点语义 → VkBuffer 对照表**。顶点输入已统一为 SSBO（mesh shader 路径按语义取 BDA，见 §9），因此这张表的作用是**运行时对照与刷新**：`Update(const Geometry *)` 在几何顶点数据变化时重填（`src/SceneGraph/mesh/Primitive.cpp`，ECS 侧由 `PrimitiveComponent::EnsureRuntimeGeometryBinding()` 调用）。
+`GeometryDataBuffer` 是 `DirectCreatePrimitive()` 在创建 Primitive 时构建的 **顶点语义 → VkBuffer 对照表**。顶点输入已统一为 SSBO（mesh shader 路径按语义取 BDA，见 §9），因此这张表的作用是**运行时对照与刷新**：`Update(const Geometry *)` 在几何顶点数据变化时重填（`src/Scene/mesh/Primitive.cpp`，ECS 侧由 `PrimitiveComponent::EnsureRuntimeGeometryBinding()` 调用）。
 
-`operator<=>` 使它可用于 `DrawBatch` 排序，比较序为 `geometry_id → vdm → vab_count → vab_list → vab_offset → ibo`（`inc/hgl/graph/mesh/GeometryDataBuffer.h`）：相同 `geometry_id`/VDM 的批＝同一 `MeshDrawParams` 行、同一批大缓冲区，可合并提交。
+`operator<=>` 使它可用于 `DrawBatch` 排序，比较序为 `geometry_id → vdm → vab_count → vab_list → vab_offset → ibo`（`inc/hgl/scene/mesh/GeometryDataBuffer.h`）：相同 `geometry_id`/VDM 的批＝同一 `MeshDrawParams` 行、同一批大缓冲区，可合并提交。
 
 ### 2.4 `GeometryDrawRange`（绘制范围）
 
@@ -117,7 +117,7 @@ struct GeometryDrawRange
 
 - `vertex_offset` / `first_index` 在使用 **VDM 共享大缓冲区** 时非零，代表该几何体在大 VkBuffer 中的起始槽位。
 - `vertex_count` / `index_count` 可通过 `SetDrawCounts()` 或 `SetDrawRange()` 缩减，但不能超过 `data_*_count`。
-- `Set(const Geometry *)` 在 Primitive 构造时填初值；`operator<=>` 按同名字段序参与批次排序（`inc/hgl/graph/mesh/GeometryDrawRange.h:31`）。
+- `Set(const Geometry *)` 在 Primitive 构造时填初值；`operator<=>` 按同名字段序参与批次排序（`inc/hgl/scene/mesh/GeometryDrawRange.h:31`）。
 
 ---
 
@@ -168,9 +168,9 @@ public:
 };
 ```
 
-（真源 `inc/hgl/graph/geo/VKGeometry.h:44-137`）VAB 查询只支持**索引**与 **`VertexSemantic`** 两种——按名字（`AnsiString`）查 VAB 的重载已退役。
+（真源 `inc/hgl/scene/geo/VKGeometry.h:44-137`）VAB 查询只支持**索引**与 **`VertexSemantic`** 两种——按名字（`AnsiString`）查 VAB 的重载已退役。
 
-`Geometry` 对象由 `GeometryManager` 以 `AutoIdObjectManager<GeometryID, Geometry>` 管理生命周期（`inc/hgl/graph/module/GeometryManager.h:17`），可按 ID 检索。
+`Geometry` 对象由 `GeometryManager` 以 `AutoIdObjectManager<GeometryID, Geometry>` 管理生命周期（`inc/hgl/scene/module/GeometryManager.h:17`），可按 ID 检索。
 
 ---
 
@@ -210,7 +210,7 @@ public:
 };
 ```
 
-（真源 `inc/hgl/graph/geo/VKGeometryData.h:26-77`；`VIL` 参数已由 `GeometryVertexFormat` 取代）
+（真源 `inc/hgl/scene/geo/VKGeometryData.h:26-77`；`VIL` 参数已由 `GeometryVertexFormat` 取代）
 
 ### 4.2 三种具体实现（均为匿名命名空间内部类）
 
@@ -220,7 +220,7 @@ public:
 | `GeometryDataPrivateBufferBM` | `CreateGeometryData(BufferManager*, gvf, vc[, BufferAllocPolicy])` | `BufferManager::CreateVAB/CreateIBO` | 0 | `nullptr` |
 | `GeometryDataVDM` | `CreateGeometryData(VertexDataManager*, gvf, vc)` | VDM 池子分配（`AcquireVAB/AcquireIB`） | `vab_node->GetStart()` | `vdm` |
 
-（三者均为 `src/SceneGraph/VKGeometryData.cpp` 匿名命名空间内部类，只经工厂函数暴露，构造参数是 `GeometryVertexFormat`；仅 `GeometryDataVDM` 额外吃 `BufferAllocPolicy` 以外的东西——私有两条路径可选 `BufferAllocPolicy`。）
+（三者均为 `src/Scene/VKGeometryData.cpp` 匿名命名空间内部类，只经工厂函数暴露，构造参数是 `GeometryVertexFormat`；仅 `GeometryDataVDM` 额外吃 `BufferAllocPolicy` 以外的东西——私有两条路径可选 `BufferAllocPolicy`。）
 
 #### `GeometryDataPrivateBuffer` / `GeometryDataPrivateBufferBM`
 
@@ -317,7 +317,7 @@ bool ReleaseIB (BlockAllocator::UserNode *);
 | `GeometryCreater(VulkanDevice*, const GeometryVertexFormat &, BufferManager *)` | `GeometryDataPrivateBufferBM` | BufferManager 统一管理 |
 | `GeometryCreater(VertexDataManager *)` | `GeometryDataVDM` | 批量渲染共享缓冲区 |
 
-选择逻辑在 `Init()` 里（`src/SceneGraph/geo/GeometryCreater.cpp:86-98`）：`vdm` 优先 → 否则 `buffer_manager` → 否则 `device`；VDM 路径下索引类型继承自 VDM（`Init` 的 `it` 参数失效）。
+选择逻辑在 `Init()` 里（`src/Scene/geo/GeometryCreater.cpp:86-98`）：`vdm` 优先 → 否则 `buffer_manager` → 否则 `device`；VDM 路径下索引类型继承自 VDM（`Init` 的 `it` 参数失效）。
 
 核心方法（**全部按 `VertexSemantic` 寻址，按名字的 VAB 接口已退役**）：
 
@@ -335,7 +335,7 @@ VertexAttribBuffer *GetVAB(const VertexSemantic semantic, const VkFormat format 
 template<typename TypedArrayViewType> GetTypedArrayView(const VertexSemantic semantic);
 ```
 
-（真源 `inc/hgl/graph/geo/GeometryCreater.h:174-220`）
+（真源 `inc/hgl/scene/geo/GeometryCreater.h:174-220`）
 
 ---
 
@@ -373,7 +373,7 @@ Primitive *DirectCreatePrimitive(Geometry *geom, ShaderProgram *material, Pipeli
 }
 ```
 
-（真源 `src/SceneGraph/mesh/Primitive.cpp:77-108`）
+（真源 `src/Scene/mesh/Primitive.cpp:77-108`）
 
 **关键点**：
 
@@ -409,7 +409,7 @@ PrimitiveComponent
       └── owns GeometryDataBuffer *       ← runtime_data_buffer（SAFE_CLEAR 释放）
 ```
 
-**没有 `PrimitiveManager`**：`Primitive` 的持有者是 `StaticMesh`（`CreatePrimitive()` / `AddPrimitive()` 接管生命周期，`inc/hgl/graph/mesh/StaticMesh.h:65-80`）；ECS 侧由 `PrimitiveComponent` 自行维护运行时绑定缓存。
+**没有 `PrimitiveManager`**：`Primitive` 的持有者是 `StaticMesh`（`CreatePrimitive()` / `AddPrimitive()` 接管生命周期，`inc/hgl/scene/mesh/StaticMesh.h:65-80`）；ECS 侧由 `PrimitiveComponent` 自行维护运行时绑定缓存。
 
 ---
 
@@ -421,7 +421,7 @@ PrimitiveComponent
 
 ```
 Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *, VulkanDevice *)
-                                            src/SceneGraph/VKGeometry.cpp:112-175
+                                            src/Scene/VKGeometry.cpp:112-175
   ├── 逐语义取 BDA：addr_position / addr_uv / addr_ntb / addr_color /
   │                 addr_luminance / addr_transform_id / addr_size
   ├── 索引：addr_index = ibo->GetVkBuffer() 的 BDA
@@ -466,14 +466,14 @@ PrimitiveBatchPipeline::WriteMeshDrawCommands()
 
 | 旧说法 | 现状 | 依据 |
 |---|---|---|
-| `MaterialInstance *mat_inst` | `ShaderProgram *material_program`（材质参数值改走材质数据行 + `GlobalSSBOBinding`） | `inc/hgl/graph/mesh/Primitive.h:19-33` |
+| `MaterialInstance *mat_inst` | `ShaderProgram *material_program`（材质参数值改走材质数据行 + `GlobalSSBOBinding`） | `inc/hgl/scene/mesh/Primitive.h:19-33` |
 | `PipelineManager` 管理 Pipeline 生命周期 / 独立 `RasterState` | 无 `PipelineManager`、无 `RasterState`：`RenderPass::CreatePipeline()` 创建并在 pass 内去重；静态状态在 `MaterialPipelineConfig`，动态状态走 EDS | `src/Vulkan/VKRenderPass.cpp:50/101/121`、`inc/hgl/vk/pipeline/VKPipeline.h` |
-| `VIL` / `GetVIL()` / `VertexInputGroup` / `vif.name` 查 VAB | 已退役（全树 0 命中）；改成 `GeometryVertexFormat` 按 `VertexSemantic` 寻址 | `inc/hgl/graph/geo/VKGeometryData.h:26-77`、`src/SceneGraph/mesh/Primitive.cpp:77-108` |
-| `vkCmdBindVertexBuffers` / `vkCmdBindIndexBuffer` + `vkCmdDrawIndexed` | 顶点输入统一为 SSBO：`Geometry::RegisterMeshDrawParams()` 注册 `MeshDrawParams` 行（BDA）→ 批内 `vkCmdDrawMeshTasksIndirectEXT` multi-draw | `src/SceneGraph/VKGeometry.cpp:112-175`、`src/ecs/support/PrimitiveBatchPipeline.cpp` |
-| `GeometryDataBuffer` 只有 `vab_count/vab_list/vab_offset/ibo/vdm` | 新增 `geometry_id`（MeshDrawParams 行号）与 `vab_semantic`（按语义填槽）；排序序以 `geometry_id` 打头 | `inc/hgl/graph/mesh/GeometryDataBuffer.h` |
-| `GeometryCreater(…, VIL*, …)` / `WriteVAB(const AnsiString &name, …)` | 构造参数是 `GeometryVertexFormat`；`WriteVAB`/`GetVAB`/`GetTypedArrayView` 全部按 `VertexSemantic` | `inc/hgl/graph/geo/GeometryCreater.h:174-220` |
+| `VIL` / `GetVIL()` / `VertexInputGroup` / `vif.name` 查 VAB | 已退役（全树 0 命中）；改成 `GeometryVertexFormat` 按 `VertexSemantic` 寻址 | `inc/hgl/scene/geo/VKGeometryData.h:26-77`、`src/Scene/mesh/Primitive.cpp:77-108` |
+| `vkCmdBindVertexBuffers` / `vkCmdBindIndexBuffer` + `vkCmdDrawIndexed` | 顶点输入统一为 SSBO：`Geometry::RegisterMeshDrawParams()` 注册 `MeshDrawParams` 行（BDA）→ 批内 `vkCmdDrawMeshTasksIndirectEXT` multi-draw | `src/Scene/VKGeometry.cpp:112-175`、`src/ecs/support/PrimitiveBatchPipeline.cpp` |
+| `GeometryDataBuffer` 只有 `vab_count/vab_list/vab_offset/ibo/vdm` | 新增 `geometry_id`（MeshDrawParams 行号）与 `vab_semantic`（按语义填槽）；排序序以 `geometry_id` 打头 | `inc/hgl/scene/mesh/GeometryDataBuffer.h` |
+| `GeometryCreater(…, VIL*, …)` / `WriteVAB(const AnsiString &name, …)` | 构造参数是 `GeometryVertexFormat`；`WriteVAB`/`GetVAB`/`GetTypedArrayView` 全部按 `VertexSemantic` | `inc/hgl/scene/geo/GeometryCreater.h:174-220` |
 | `VertexDataManager(…, VIL*)` + `const VIL *vil; const VIF *vif_list;` | `VertexDataManager(…, const GeometryVertexFormat &)` + `GeometryVertexFormat geometry_vertex_format; uint vi_count;` | `inc/hgl/vk/VertexDataManager.h` |
-| `PrimitiveManager` owns `Primitive *` | 无该管理器：`StaticMesh` 持 `PrimitiveList`（owns）与 `PipelinePtrSet`（引用）；ECS 侧 `PrimitiveComponent` 持 `runtime_data_buffer`/`runtime_geometry` | `inc/hgl/graph/mesh/StaticMesh.h:34-80`、`src/ecs/components/PrimitiveComponent.cpp:152-190` |
+| `PrimitiveManager` owns `Primitive *` | 无该管理器：`StaticMesh` 持 `PrimitiveList`（owns）与 `PipelinePtrSet`（引用）；ECS 侧 `PrimitiveComponent` 持 `runtime_data_buffer`/`runtime_geometry` | `inc/hgl/scene/mesh/StaticMesh.h:34-80`、`src/ecs/components/PrimitiveComponent.cpp:152-190` |
 | `ChangeMaterialInstance()` | 已退役（0 命中），换材质走 `PrimitiveComponent::SetPrimitiveAsset()` + recipe | `inc/hgl/ecs/components/PrimitiveComponent.h:161-166` |
 
 ### 未能核实 / 不再适用

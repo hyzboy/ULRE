@@ -11,12 +11,12 @@
 // 4. 使用 GeometryData 管理渲染图元
 // 5. CameraSystem配置为ViewModel控制模式
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/geo/GeometryVertexFormat.h>
-#include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/asset/TextureAsset.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/geo/GeometryVertexFormat.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/asset/TextureAsset.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>
 

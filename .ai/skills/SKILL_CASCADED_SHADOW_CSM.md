@@ -13,9 +13,9 @@
 
 | 文件 | 职责 |
 |------|------|
-| `inc/hgl/graph/render/lighting/CascadedShadowController.h` | `CascadedShadowConfig`（配置）、`CascadeUpdateResult`（逐帧更新决策输出）、`ShadowDirtyRect`、控制器声明 |
-| `src/SceneGraph/render/lighting/CascadedShadowController.cpp` | `CalculateSplitDistances`、`CalculateCascadeBounds`（拟合+锚定，**核心**）、`Update`（失效判定树+UBO 回写） |
-| `inc/hgl/graph/ubo/ShadowInfo.h` | `kMaxShadowCascades=4`、`ShadowCascadeInfo`（176B）、`ShadowInfo`（832B）、`ShadowCascadeCacheState`（CPU 侧，不上传） |
+| `inc/hgl/scene/render/lighting/CascadedShadowController.h` | `CascadedShadowConfig`（配置）、`CascadeUpdateResult`（逐帧更新决策输出）、`ShadowDirtyRect`、控制器声明 |
+| `src/Scene/render/lighting/CascadedShadowController.cpp` | `CalculateSplitDistances`、`CalculateCascadeBounds`（拟合+锚定，**核心**）、`Update`（失效判定树+UBO 回写） |
+| `inc/hgl/scene/ubo/ShadowInfo.h` | `kMaxShadowCascades=4`、`ShadowCascadeInfo`（176B）、`ShadowInfo`（832B）、`ShadowCascadeCacheState`（CPU 侧，不上传） |
 | `ShaderLibrary/module/provider/shadow/shadow_pcf.glsl` | `EvalCascadePCF`、`EvalCascadeShadowAt`、`EvalCascadeChain`、`EvalPCFShadow`（选级 + 动静合并） |
 | `src/ShaderGen/template/FragmentTemplateComposer.cpp` | 发射 `HGL_SHADOW_PCF_POISSON_TAPS` 宏（仅当模板含 ShadowProvider 槽） |
 | `example/Shadow/CascadeShadowMap.cpp` | 参考用法：4 张 D32F 离屏 RT、`light_camera` 覆写矩阵、F1 之外只有 `[`/`]` 调 bias |
@@ -716,7 +716,7 @@ acne，再把 `|bias_world|` 往回收（bias 越大越漏光、越小越贴合�
 
 | 项 | 值 / 位置 |
 |----|-----------|
-| 载体 | `MaterialInstanceAddresses`（per-draw 行，`inc/hgl/graph/ShaderBufferSources.h`）：**8B → 16B**，新增 `shadow_flags`（bit0 = 不接收）与 `shadow_bias_multiplier` |
+| 载体 | `MaterialInstanceAddresses`（per-draw 行，`inc/hgl/mtl/ShaderBufferSources.h`）：**8B → 16B**，新增 `shadow_flags`（bit0 = 不接收）与 `shadow_bias_multiplier` |
 | 唯一真源 | `HGL_MATERIAL_INSTANCE_ADDRESSES_FIELD_LIST`（X 列表）：CPU struct 与 GLSL struct 发射**同源遍历**，新增/改名/调序字段只改一处，没有手写漂移面 |
 | 写入端 | `RenderBatchPipeline` 逐图元读 `CanReceiveShadow()` / `GetBiasMultiplier()` 写行 |
 | 读取端 | `pcf_shadow.glsl` 的 `GetShadowReceiveParams(data_index)` → `GetShadowFactor(surface, data_index)` |

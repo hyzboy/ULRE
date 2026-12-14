@@ -55,7 +55,7 @@ vec4 SampleOptional(uvec2 tex_ref, uint samp_idx, vec2 uv, vec4 fallback)    // 
 }
 ```
 
-`Sample2DArray`（`:48-55`）最终展开为 `texture(sampler2DArray(bindless_tex[nonuniformEXT(h-1u)], bindless_samp[nonuniformEXT(s)]), vec3(uv, layer))`。**没有任何按纹理类型分叉的代码。** 集合号 `BINDLESS_SET = 1`（`ShaderLibrary/contract/descriptor_macros.glsl:47-49`，数值真源 `inc/hgl/common/DescriptorSetTypeDef.h:34-45`）。
+`Sample2DArray`（`:48-55`）最终展开为 `texture(sampler2DArray(bindless_tex[nonuniformEXT(h-1u)], bindless_samp[nonuniformEXT(s)]), vec3(uv, layer))`。**没有任何按纹理类型分叉的代码。** 集合号 `BINDLESS_SET = 1`（`ShaderLibrary/contract/descriptor_macros.glsl:47-49`，数值真源 `inc/hgl/graph/contracts/DescriptorSetTypeDef.h:34-45`）。
 
 ### ④ 程序口：程序 key 里没有纹理身份/种类
 
@@ -72,11 +72,11 @@ struct ShaderProgramKey { mesh_stage_digest; fragment_stage_digest; resource_lay
 
 | 阶段 | 做什么 | 关键位置 |
 |---|---|---|
-| 作者侧 | `CreateTexture2DArray(name,w,h,layer,fmt,mips)` 建空 array，`LoadTexture2DArray(arr, layer, file)` 逐层从**单张 2D 文件**拷入 | `inc/hgl/graph/module/TextureManager.h:130-132`、`src/SceneGraph/texture/VKTexture2DArrayLoader.cpp:19-42` |
+| 作者侧 | `CreateTexture2DArray(name,w,h,layer,fmt,mips)` 建空 array，`LoadTexture2DArray(arr, layer, file)` 逐层从**单张 2D 文件**拷入 | `inc/hgl/scene/module/TextureManager.h:130-132`、`src/Scene/texture/VKTexture2DArrayLoader.cpp:19-42` |
 | 作者侧 | `SetMaterialTextureResource(name, tex, sampler, kind, resource_id, array_layer)`（层号落脚点） | `src/ecs/components/PrimitiveComponent.cpp:368-446` |
 | 每帧 collect | 注册纹理句柄 → 组 `references[]` → 取行池行 → 写 `uvec2` 行 | `src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp:860-1089` |
 | 每帧 batch | 写每实例地址表 `MaterialInstanceAddresses{payload_address, texture_reference_address}` | `src/ecs/support/pipeline/PrimitiveBatchPipeline.cpp:828-861` |
-| 描述符集 | 一帧绑一次 Scene(0)/Bindless(1) 两集，per-material 绑定零残留 | `inc/hgl/common/DescriptorSetTypeDef.h:34-45` |
+| 描述符集 | 一帧绑一次 Scene(0)/Bindless(1) 两集，per-material 绑定零残留 | `inc/hgl/graph/contracts/DescriptorSetTypeDef.h:34-45` |
 | GLSL | `MTL_TEX(i)` → `MaterialTextureReferencesRef(MaterialInstanceAddressesRef(pc_root.addr_mtl_data_addrs).values[i].texture_reference_address)` | 发射点 `src/ShaderGen/compile/MaterialShaderEmitter.cpp:205-219` |
 | GPU | `Sample2DArray(handle, sampler, uv, layer)`，`nonuniformEXT` 索引 | `ShaderLibrary/module/descriptor/bindless_textures.glsl:46-66` |
 
@@ -151,7 +151,7 @@ struct ShaderProgramKey { mesh_stage_digest; fragment_stage_digest; resource_lay
 | 创建时 `target_mipmaps = (origin_mipmaps > 1 ? origin_mipmaps : 1) = 1` | `VKDeviceTexture2DArray.cpp:40-41` |
 | `TextureData::miplevel = tci->target_mipmaps` → `GetMipLevel() == 1` | `inc/hgl/vk/VKTextureCreateInfo.h:359` |
 | `GenerateTexture2DArrayMipmaps` 首行 `GetMipLevel() <= 1 → return true`（恒早退） | `VKDeviceTexture2DArray.cpp:261-264` |
-| `LoadTexture2DArray` 内部把 `auto_mipmaps` 硬编码为 `false` | `src/SceneGraph/module/TextureManager.cpp:195` |
+| `LoadTexture2DArray` 内部把 `auto_mipmaps` 硬编码为 `false` | `src/Scene/module/TextureManager.cpp:195` |
 
 上表为**修前**状态（存档用）。成因不止"形参没接线"：源资产的 mip 链本来就在文件里（实测
 `res/image/pbr/*/baseColor.Tex2D` = BC7/1024²/**9 级**、`res/image/icon/freepik/*.Tex2D` = BC7/512²/**8 级**），
@@ -162,12 +162,12 @@ struct ShaderProgramKey { mesh_stage_digest; fragment_stage_digest; resource_lay
 | 改动 | 位置 | 要点 |
 |---|---|---|
 | 共享块压缩 helper | `inc/hgl/vk/VKFormat.h`（`IsBlockCompressedFormat` / `GetBlockCompressedLevelBytes`） | 原实现是 `VKDeviceTexture2D.cpp` 里的匿名 namespace 副本，现上收为唯一真源 |
-| API 语义修正 | `inc/hgl/graph/module/TextureManager.h:97,132` | `bool auto_mipmaps` → **`uint32 mip_levels = 1`**（零兼容：不保留无效 bool 形参）；级数真源 = 源资产（示例用探针的 `GetMipLevel()`） |
-| 级数真正落进 tci + 多级图像可 blit | `src/SceneGraph/module/texture/TextureManager2DArray.cpp` | `origin_mipmaps = target_mipmaps = mipi_levels`；`mips > 1` 时补 `VK_IMAGE_USAGE_TRANSFER_SRC_BIT` |
+| API 语义修正 | `inc/hgl/scene/module/TextureManager.h:97,132` | `bool auto_mipmaps` → **`uint32 mip_levels = 1`**（零兼容：不保留无效 bool 形参）；级数真源 = 源资产（示例用探针的 `GetMipLevel()`） |
+| 级数真正落进 tci + 多级图像可 blit | `src/Scene/module/texture/TextureManager2DArray.cpp` | `origin_mipmaps = target_mipmaps = mipi_levels`；`mips > 1` 时补 `VK_IMAGE_USAGE_TRANSFER_SRC_BIT` |
 | **整链逐层拷入**（新函数） | `TextureManager::ChangeTexture2DArrayMipmaps` 同上文件 | 按级构建 `VkBufferImageCopy`：`mipLevel=i`、`baseArrayLayer=layer`、`layerCount=1`、偏移按 BC 级别字节/非 BC `rolling_level_bytes` 推进 —— 与 2D 路径 `CommitTexture2DMipmaps` 同构 |
-| 逐层装载分派 + 校验 | `src/SceneGraph/texture/VKTexture2DArrayLoader.cpp` | 尺寸/格式必须与数组一致（否则**静默错位**）→ fail-fast；级数策略见下 |
+| 逐层装载分派 + 校验 | `src/Scene/texture/VKTexture2DArrayLoader.cpp` | 尺寸/格式必须与数组一致（否则**静默错位**）→ fail-fast；级数策略见下 |
 | 压缩格式拒绝生成 | 同上 + `GenerateTexture2DArrayMipmaps` | 块压缩格式无链 → **显式报错**，不静默降级；顺带修掉该函数入口屏障的 `oldLayout`（原写 `SHADER_READ_ONLY`，与本路径实际的 `TRANSFER_DST` 不符） |
-| 删无效形参链 | `src/SceneGraph/module/TextureManager.cpp:196-202` | `LoadTexture2DLayerFromFile(..., false)` 的硬编码 `false` 一并删除 |
+| 删无效形参链 | `src/Scene/module/TextureManager.cpp:196-202` | `LoadTexture2DLayerFromFile(..., false)` 的硬编码 `false` 一并删除 |
 
 级数策略（数组创建时给定，逐层装载时校验）：
 
@@ -205,7 +205,7 @@ struct ShaderProgramKey { mesh_stage_digest; fragment_stage_digest; resource_lay
 
 | 项 | 位置 | 判据 |
 |---|---|---|
-| `Texture2DArrayLoader` / `Texture1DArrayLoader` / `TextureCubeArrayLoader` | `inc/hgl/graph/texture/TextureLoader.h:220-291` | 全仓零实例化，唯一"使用"在注释里（`src/SceneGraph/texture/VKTexture2DArrayLoader.cpp:7,14`） |
+| `Texture2DArrayLoader` / `Texture1DArrayLoader` / `TextureCubeArrayLoader` | `inc/hgl/scene/texture/TextureLoader.h:220-291` | 全仓零实例化，唯一"使用"在注释里（`src/Scene/texture/VKTexture2DArrayLoader.cpp:7,14`） |
 | `Sample2D()` | `ShaderLibrary/module/descriptor/bindless_textures.glsl:39-46` | 全 ShaderLibrary 零调用（11 处采样全走 `Sample2DArray`/`SampleOptional`） |
 | `SetMaterialTextureArrayLayer()` | `inc/hgl/ecs/components/PrimitiveComponent.h:197` | 零调用点（声明 + 实现各一处） |
 | `VKSamplerType.h` / `VKTextureType.h` | `inc/hgl/vk/` | 零消费者，且 `SamplerImageViewType[]` 15 项对 19 个枚举项本身错位 |
@@ -216,7 +216,7 @@ struct ShaderProgramKey { mesh_stage_digest; fragment_stage_digest; resource_lay
 ### 6.4 可选增强（不属于本次决策）
 
 - `Texture2DCollection`（N 张同规格纹理但不希望占层号的场景；同时是"每张纹理独立 `TextureID` + 名字、RenderDoc 直读"的路径）；
-- per-declaration sampler 预设（`material.toml` 的 `[resources].textures` 已解析 `filter/wrap/swizzle/anisotropy/...`，见 `src/ShaderMaterialData/ResolvedMaterialFile.cpp:911-917`，但尚未接线到运行期）。〔2026-10-11（S2）：该组 authoring 键**整删**——双端空转（0 材质授权 + 0 消费者），运行期采样器真源在 `ShaderLibrary/contract/sampler.toml`；材质侧再写这些键会被键校验拒绝〕
+- per-declaration sampler 预设（`material.toml` 的 `[resources].textures` 已解析 `filter/wrap/swizzle/anisotropy/...`，见 `src/MtlData/ResolvedMaterialFile.cpp:911-917`，但尚未接线到运行期）。〔2026-10-11（S2）：该组 authoring 键**整删**——双端空转（0 材质授权 + 0 消费者），运行期采样器真源在 `ShaderLibrary/contract/sampler.toml`；材质侧再写这些键会被键校验拒绝〕
 
 ---
 

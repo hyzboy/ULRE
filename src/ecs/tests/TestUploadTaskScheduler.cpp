@@ -1,4 +1,4 @@
-#include <hgl/graph/module/UploadTaskScheduler.h>
+#include <hgl/scene/module/UploadTaskScheduler.h>
 #include <hgl/log/Log.h>
 
 using namespace hgl;

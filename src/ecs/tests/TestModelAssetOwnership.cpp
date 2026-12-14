@@ -25,7 +25,7 @@
  * 共同保证，并以 MO-3 源码契约钉死单 delete 结构。
  */
 
-#include <hgl/graph/asset/ModelAsset.h>
+#include <hgl/scene/asset/ModelAsset.h>
 #include "LifecycleTestAccess.h"
 #include <hgl/core/ResourceRegistryTransaction.h>
 #include <hgl/core/ResourceBorrow.h>
@@ -362,8 +362,8 @@ namespace
     {
         AnsiString hdr, cpp;
 
-        if (!ReadSource(OS_TEXT("inc/hgl/graph/asset/ModelAsset.h"), hdr)
-            || !ReadSource(OS_TEXT("src/SceneGraph/asset/ModelAsset.cpp"), cpp))
+        if (!ReadSource(OS_TEXT("inc/hgl/scene/asset/ModelAsset.h"), hdr)
+            || !ReadSource(OS_TEXT("src/Scene/asset/ModelAsset.cpp"), cpp))
         {
             Check(false, "MO-3 源码契约：必须能读到注册器头文件与实现");
             return;

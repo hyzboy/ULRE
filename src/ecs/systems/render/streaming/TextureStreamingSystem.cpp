@@ -1,17 +1,17 @@
 #include<hgl/ecs/systems/render/streaming/TextureStreamingSystem.h>
-#include <hgl/graph/module/detail/TextureLifecycleAccess.h>
+#include <hgl/scene/module/detail/TextureLifecycleAccess.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/asset/LoadedFileManager.h>
 #include<hgl/asset/LoadedFileHandler.h>
 #include<hgl/asset/AssetByteSource.h>
 #include<hgl/asset/AssetURI.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/asset/TextureAsset.h>
-#include<hgl/graph/asset/AssetSourceMount.h>
-#include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/module/GpuUploadTask.h>
-#include<hgl/graph/texture/TextureLoader.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/asset/TextureAsset.h>
+#include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/module/GpuUploadTask.h>
+#include<hgl/scene/texture/TextureLoader.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/ValueArray.h>

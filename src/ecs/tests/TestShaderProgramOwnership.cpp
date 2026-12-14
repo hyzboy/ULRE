@@ -20,7 +20,7 @@
 //
 // 运行：`TestShaderProgramOwnership`，退出码 0 = 全部通过。
 
-#include <hgl/graph/module/ShaderProgramLinkCache.h>
+#include <hgl/scene/module/ShaderProgramLinkCache.h>
 #include <hgl/mtl/ShaderProgramKey.h>
 #include <hgl/type/ObjectManager.h>
 #include <hgl/type/String.h>
@@ -270,8 +270,8 @@ namespace
         AnsiString hdr;
         AnsiString cpp;
 
-        if (!ReadSource(OS_TEXT("inc/hgl/graph/module/ShaderProgramManager.h"), hdr)
-            || !ReadSource(OS_TEXT("src/SceneGraph/module/ShaderProgramManager.cpp"), cpp))
+        if (!ReadSource(OS_TEXT("inc/hgl/scene/module/ShaderProgramManager.h"), hdr)
+            || !ReadSource(OS_TEXT("src/Scene/module/ShaderProgramManager.cpp"), cpp))
         {
             Check(false, "SP-6 读取 ShaderProgramManager 源文件");
             return;
@@ -542,7 +542,7 @@ namespace
     {
         AnsiString cpp;
 
-        if (!ReadSource(OS_TEXT("src/SceneGraph/module/ShaderProgramManager.cpp"), cpp))
+        if (!ReadSource(OS_TEXT("src/Scene/module/ShaderProgramManager.cpp"), cpp))
         {
             Check(false, "SP-9 ShaderProgramManager.cpp 必须可读");
             return;

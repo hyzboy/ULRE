@@ -15,7 +15,7 @@ namespace hgl::mtl {}
 ///   2. 使用 SetFinalGLSL + CreateShaderDirect 直接编译
 ///   3. 填充并返回 ShaderBuildContext*
 
-#include<hgl/common/ShaderStageDef.h>
+#include<hgl/graph/contracts/ShaderStageDef.h>
 #include<hgl/mtl/contract/ShaderGenContract.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>

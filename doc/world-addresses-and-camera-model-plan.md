@@ -144,9 +144,9 @@ C1 与 C4 可合并为一批（都是相机存储重构），代价是回归面�
 
 | 过期写法 | 实际（含出处） |
 |---|---|
-| `RootAddresses` 72B / 56B；首字段 `addr_mesh_draw_params` | **80B**；首字段 `addr_global_addresses`，第二位 `addr_batch_mesh_draw_params`，末位 `camera_row` + `_pad_camera`（`inc/hgl/graph/ShaderBufferSources.h:266-276`） |
-| `GlobalAddresses` 是 Set 0 / binding 4 的 56B（或 64B）**UBO** | **SSBO + `HGL_FRAME_SLOT_TOTAL` 帧槽 × 128B 步长、无绑定无集**（`inc/hgl/graph/ubo/GlobalAddresses.h:14-57`） |
-| Scene 集（`SCENE_SET`）与 `VKGlobalSceneUBOSet` 仍在 | **已整体退场**；描述符集收敛为唯一 Bindless(0)（S3；`inc/hgl/common/DescriptorSetTypeDef.h:9-13`） |
+| `RootAddresses` 72B / 56B；首字段 `addr_mesh_draw_params` | **80B**；首字段 `addr_global_addresses`，第二位 `addr_batch_mesh_draw_params`，末位 `camera_row` + `_pad_camera`（`inc/hgl/mtl/ShaderBufferSources.h:266-276`） |
+| `GlobalAddresses` 是 Set 0 / binding 4 的 56B（或 64B）**UBO** | **SSBO + `HGL_FRAME_SLOT_TOTAL` 帧槽 × 128B 步长、无绑定无集**（`inc/hgl/scene/ubo/GlobalAddresses.h:14-57`） |
+| Scene 集（`SCENE_SET`）与 `VKGlobalSceneUBOSet` 仍在 | **已整体退场**；描述符集收敛为唯一 Bindless(0)（S3；`inc/hgl/graph/contracts/DescriptorSetTypeDef.h:9-13`） |
 | `scene_ubo.glsl` 的 `camera` 宏在 `:123`、字段名 `camera_id` | 行号已漂到 `:149`，字段已改名 **`camera_row`** |
 | 相机行"按组件发布"因为"光源相机属另一个世界" | **错误归因**：光相机是 `EnvironmentSystem` 用 `make_shared` 创建、**不经 Entity/AddComponent 注册**，`CollectCameras()` 看不到它；CSM 始终是**一个世界 + 多个渲染过滤程**（`EnvironmentSystem.cpp:216/389/421`）。正确表述见 §3/§4 与 `CameraSystem.h` 注释。 |
 | `MaterialInstanceAddresses` 8B 双 index | **16B 四字段** `{payload_index, texture_reference_index, shadow_bias_multiplier, shadow_flags}`（`ShaderBufferSources.h:142-152`） |

@@ -1,6 +1,6 @@
 #include <hgl/ecs/support/pipeline/TemplateFactCache.h>
-#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/graph/ssbo/ModelTemplateRows.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/ssbo/ModelTemplateRows.h>
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include <hgl/vk/RenderHealthLedger.h>
 #endif

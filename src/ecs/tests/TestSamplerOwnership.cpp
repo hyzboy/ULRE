@@ -326,8 +326,8 @@ int main(int, char **)
     AnsiString hdr;
     AnsiString cpp;
 
-    if (!ReadSource(OS_TEXT("inc/hgl/graph/module/SamplerManager.h"), hdr)
-        || !ReadSource(OS_TEXT("src/SceneGraph/module/SamplerManager.cpp"), cpp))
+    if (!ReadSource(OS_TEXT("inc/hgl/scene/module/SamplerManager.h"), hdr)
+        || !ReadSource(OS_TEXT("src/Scene/module/SamplerManager.cpp"), cpp))
     {
         GLogError(u8"TestSamplerOwnership: 读取 SamplerManager 源文件失败");
         return 9;
@@ -343,7 +343,7 @@ int main(int, char **)
     AnsiString bindless_hdr;
     AnsiString bindless_cpp;
 
-    if (!ReadSource(OS_TEXT("src/SceneGraph/render/GraphicsContext.cpp"), ctx))
+    if (!ReadSource(OS_TEXT("src/Scene/render/GraphicsContext.cpp"), ctx))
         GLogError(u8"TestSamplerOwnership: 读取 GraphicsContext.cpp 失败");
     if (!ReadSource(OS_TEXT("inc/hgl/vk/VKBindlessTextureManager.h"), bindless_hdr))
         GLogError(u8"TestSamplerOwnership: 读取 VKBindlessTextureManager.h 失败");

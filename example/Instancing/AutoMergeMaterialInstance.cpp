@@ -9,19 +9,19 @@
 // 4. RenderCollector自动合并相同Material的不同结构体行进行批量渲染
 // 5. 示例通过多个材质数据访问器保留不同的 EmissiveSurface 行
 
-#include<hgl/framework/WorkManager.h>
+#include<hgl/app/WorkManager.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/color/Color.h>
 #include<hgl/mtl/MaterialResolver.h>
-#include<hgl/graph/module/GeometryManager.h>
-#include<hgl/graph/module/BufferManager.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
 
-#include<hgl/graph/ssbo/MaterialDataRows.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
 
 // 引入几何创建器
-#include<hgl/graph/geo/GeometryCreater.h>
+#include<hgl/scene/geo/GeometryCreater.h>
 
 // 引入ECS相关头文件
 #include<hgl/ecs/core/Context.h>

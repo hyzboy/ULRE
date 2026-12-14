@@ -3,8 +3,8 @@
 #include<hgl/mtl/MtlCompat.h>
 
 #include<hgl/ecs/core/entity/ComponentRow.h>
-#include<hgl/graph/font/TextLayout.h>
-#include<hgl/graph/font/FontSourceRegistry.h>
+#include<hgl/scene/font/TextLayout.h>
+#include<hgl/scene/font/FontSourceRegistry.h>
 #include<hgl/mtl/RenderLayer.h>
 #include<hgl/type/RectScope.h>
 #include<hgl/type/String.h>

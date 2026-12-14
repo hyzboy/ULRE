@@ -2,7 +2,7 @@
 
 > 基于 CMake 工程与以下目录的代码走读生成（2026-11）：
 > `ShaderLibrary/`、`inc/hgl/mtl/`、`inc/hgl/shader/`、`src/ShaderCompiler/`、
-> `src/ShaderMaterialData/`、`src/ShaderProgramBuild/`、`src/ShaderRuntimeContract/`。
+> `src/MtlData/`、`src/MtlShaderBuild/`、`src/ShaderRuntimeContract/`。
 > 相关既有文档：`material-domain-contract-architecture.md`、
 > `shadergen-elimination-domain-fixed-architecture.md`、`build-and-module-structure-audit-2026-10.md`。
 
@@ -14,9 +14,9 @@
 | 模块 | 位置 | 职责 | 发行形态(OFF)仍构建 |
 |---|---|---|---|
 | **ULRE.ShaderRuntimeContract** | `src/ShaderRuntimeContract` | 纯数据契约：`ShaderProgramKey/StageKey`、`ShaderLinkSpec`、`ShaderArtifactContract`、设备 profile、SPVData。硬约束：零 GLSL 处理、零 IO、零编译器符号（`ShaderRuntimeContract.cpp` 是编译期哨兵） | ✅ |
-| **ULRE.ShaderMaterialData** | `src/ShaderMaterialData` + `inc/hgl/mtl` | 数据面：TOML 配方解析/继承、领域契约校验、Resolver、GlslModule 注册表、PassProfile、`frag_options.glsl` 发射、SPV 产物库、manifest 后端、MaterialDataBlock | ✅ |
+| **ULRE.ShaderMaterialData** | `src/MtlData` + `inc/hgl/mtl` | 数据面：TOML 配方解析/继承、领域契约校验、Resolver、GlslModule 注册表、PassProfile、`frag_options.glsl` 发射、SPV 产物库、manifest 后端、MaterialDataBlock | ✅ |
 | **ULRE.ShaderCompiler** | `src/ShaderCompiler` | glslang 插件桥：GLSL→SPIR-V 编译 + 反射（`GetSPVPushConstantEnd`），运行时（SceneGraph）也要用，加载 `GLSLCompiler.dll`（插件源码在 `src/Tools/GLSLCompiler`） | ✅ |
-| **ULRE.ShaderProgramBuild** | `src/ShaderProgramBuild`（builder/compile/contract/template） | 生成面：材质→程序构建计划、GLSL 拼装、阶段编译编排、契约校验、Domain 后端 | ❌ 仅 ON |
+| **ULRE.ShaderProgramBuild** | `src/MtlShaderBuild`（builder/compile/contract/template） | 生成面：材质→程序构建计划、GLSL 拼装、阶段编译编排、契约校验、Domain 后端 | ❌ 仅 ON |
 
 关键机制：
 
@@ -52,7 +52,7 @@ graph TD
 
 ### 2.1 文件层与继承
 
-- `MaterialRecipeSpec`（`inc/hgl/graph/asset/MaterialRecipeSpec.h:44-255`）是 TOML 的纯数据映射：
+- `MaterialRecipeSpec`（`inc/hgl/scene/asset/MaterialRecipeSpec.h:44-255`）是 TOML 的纯数据映射：
   `schema/name/parent/domain`、`[fragment]`（surface_module_name、samplers、defines）、
   `[transform]`（source/mapping/orientation/scale/projection）、`[render_state]`
   （alpha_test/cutoff/dither + `[render_state.pipeline]` 11 个逐字段覆盖）、
@@ -215,7 +215,7 @@ flat 文件格式单一真源在插件侧；v3 将 set/binding/array_size 扩为
 ## 五、运行时消费（SceneGraph / Vulkan / Work）
 
 入口 `ShaderProgramManager::AcquireShaderProgram(const mtl::MaterialBuildRequest&)`
-（`src/SceneGraph/module/ShaderProgramManager.cpp:694-850`）：
+（`src/Scene/module/ShaderProgramManager.cpp:694-850`）：
 
 1. `NormalizeRecipe` → `ResolveBuildRequest`（MaterialResolver）→ 计算 variant manifest key；
 2. 查内存 variant cache；miss 则取 `ShaderProgramBuildBackend`（必要时装 manifest 后端）→

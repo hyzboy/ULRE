@@ -17,7 +17,7 @@
 #include <hgl/core/GenerationalSlotMap.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceDomain.h>
-#include <hgl/graph/font/FontSource.h>
+#include <hgl/scene/font/FontSource.h>
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/io/FileInputStream.h>
@@ -697,8 +697,8 @@ int main(int, char **)
     AnsiString cpp;
     AnsiString hdr;
 
-    if (!ReadSource(OS_TEXT("src/SceneGraph/font/FontDataSourceManage.cpp"), cpp)
-        || !ReadSource(OS_TEXT("inc/hgl/graph/font/FontSource.h"), hdr))
+    if (!ReadSource(OS_TEXT("src/Scene/font/FontDataSourceManage.cpp"), cpp)
+        || !ReadSource(OS_TEXT("inc/hgl/scene/font/FontSource.h"), hdr))
     {
         GLogError(u8"TestFontSourceOwnership: 读取字体缓存源文件失败");
         return 9;

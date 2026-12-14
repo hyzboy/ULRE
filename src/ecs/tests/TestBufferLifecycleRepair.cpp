@@ -7,15 +7,15 @@
 //
 // 纯 CPU：不创建 GPU 设备。载荷用替身，只置 `buffer_kind`，不触碰 Vulkan API。
 
-#include <hgl/graph/mesh/Primitive.h>
-#include <hgl/graph/mesh/GeometryDataBuffer.h>
+#include <hgl/scene/mesh/Primitive.h>
+#include <hgl/scene/mesh/GeometryDataBuffer.h>
 #include <hgl/vk/buffer/IndexBuffer.h>
 #include <hgl/vk/buffer/BufferOwner.h>
 #include <hgl/vk/VertexBufferAllocator.h>
 #include <hgl/vk/DeferredRetirementQueue.h>
 #include <hgl/vk/ResourceRetirementRing.h>
-#include <hgl/graph/core/BufferLifecycleBook.h>
-#include <hgl/graph/module/BufferManager.h>
+#include <hgl/scene/core/BufferLifecycleBook.h>
+#include <hgl/scene/module/BufferManager.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/core/ResourceDomain.h>

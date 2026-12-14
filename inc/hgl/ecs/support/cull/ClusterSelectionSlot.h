@@ -1,7 +1,7 @@
 #pragma once
 
-#include <hgl/graph/ssbo/ClusterCutParams.h>
-#include <hgl/graph/ssbo/ClusterSelectionRows.h>
+#include <hgl/scene/ssbo/ClusterCutParams.h>
+#include <hgl/scene/ssbo/ClusterSelectionRows.h>
 #include <hgl/vk/VK.h>
 #include <hgl/vk/VKSubmissionToken.h>
 #include <hgl/type/String.h>

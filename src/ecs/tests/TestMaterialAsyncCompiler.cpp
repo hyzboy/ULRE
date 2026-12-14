@@ -13,9 +13,9 @@
  *
  * 测试**不**验证性能，只验证「搬上工作线程后语义没变」——性能归 `-L perf`。
  */
-#include <hgl/graph/asset/MaterialAsyncCompile.h>
-#include <hgl/graph/asset/MaterialDataBlockRegistry.h>
-#include <hgl/graph/module/TextureManager.h>
+#include <hgl/scene/asset/MaterialAsyncCompile.h>
+#include <hgl/scene/asset/MaterialDataBlockRegistry.h>
+#include <hgl/scene/module/TextureManager.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>
 
 #include <hgl/asset/LoadedFileManager.h>

@@ -1,16 +1,16 @@
 #include <hgl/ecs/support/line/LineBufferCommon.h>
-#include <hgl/graph/geo/GeometryFactory.h>
-#include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
-#include <hgl/graph/geo/VKGeometry.h>
-#include <hgl/graph/geo/GeometryCreater.h>
-#include <hgl/graph/geo/GeometryVertexFormat.h>
-#include <hgl/graph/mesh/GeometryDataBuffer.h>
-#include <hgl/graph/mesh/GeometryDrawRange.h>
+#include <hgl/scene/geo/GeometryFactory.h>
+#include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
+#include <hgl/scene/geo/VKGeometry.h>
+#include <hgl/scene/geo/GeometryCreater.h>
+#include <hgl/scene/geo/GeometryVertexFormat.h>
+#include <hgl/scene/mesh/GeometryDataBuffer.h>
+#include <hgl/scene/mesh/GeometryDrawRange.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/vk/ResourceIdentity.h>
 #include <hgl/log/Log.h>
-#include <hgl/common/DebugChannel.h>
+#include <hgl/debug/DebugChannel.h>
 
 
 

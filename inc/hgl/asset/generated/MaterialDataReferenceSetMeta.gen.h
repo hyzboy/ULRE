@@ -10,7 +10,7 @@
 #include <cstddef>
 
 #include <hgl/asset/AssetObject.h>
-#include <hgl/graph/asset/MaterialDataReferenceSet.h>
+#include <hgl/scene/asset/MaterialDataReferenceSet.h>
 
 namespace hgl::asset::generated
 {

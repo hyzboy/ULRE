@@ -55,7 +55,7 @@
 #include <hgl/ecs/systems/render/frame/SwapchainSubmitSystem.h>
 #include <hgl/ecs/systems/render/buffer/ViewUBOCommitSystem.h>
 #include <hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h>
-#include <hgl/graph/render/RenderContext.h>
+#include <hgl/scene/render/RenderContext.h>
 #include <hgl/vk/VKRenderTarget.h>
 
 namespace

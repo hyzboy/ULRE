@@ -20,9 +20,9 @@
  * live / rec / resub / acc / frozen / unproven），据此定位持有者，不在关闭门口猜。
  */
 
-#include <hgl/framework/AppFramework.h>
+#include <hgl/app/AppFramework.h>
 #include <hgl/ecs/core/Context.h>
-#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

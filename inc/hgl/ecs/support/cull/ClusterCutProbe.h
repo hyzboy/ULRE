@@ -1,10 +1,10 @@
 #pragma once
 
-#include <hgl/graph/geo/ClusterReferenceCut.h>
-#include <hgl/graph/geo/MeshletGeometryData.h>
-#include <hgl/graph/ssbo/ClusterRows.h>
-#include <hgl/graph/ssbo/ClusterSelectionRows.h>
-#include <hgl/graph/ssbo/ClusterWorkItem.h>
+#include <hgl/scene/geo/ClusterReferenceCut.h>
+#include <hgl/scene/geo/MeshletGeometryData.h>
+#include <hgl/scene/ssbo/ClusterRows.h>
+#include <hgl/scene/ssbo/ClusterSelectionRows.h>
+#include <hgl/scene/ssbo/ClusterWorkItem.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/vk/VK.h>
 #include <hgl/vk/VKSubmissionToken.h>

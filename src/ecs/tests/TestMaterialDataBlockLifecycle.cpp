@@ -22,9 +22,9 @@
  * 运行：`TestMaterialDataBlockLifecycle`（仓库根），退出码 0 = 全部通过。
  */
 
-#include <hgl/graph/asset/MaterialDataBlockRegistry.h>
+#include <hgl/scene/asset/MaterialDataBlockRegistry.h>
 #include "LifecycleTestAccess.h"
-#include <hgl/graph/asset/MaterialDataBlockObject.h>
+#include <hgl/scene/asset/MaterialDataBlockObject.h>
 #include <hgl/core/ResourceBorrow.h>
 #include <hgl/core/ResourceHolderRights.h>
 #include <hgl/io/FileInputStream.h>
@@ -506,8 +506,8 @@ namespace
     {
         AnsiString hdr, cpp;
 
-        if (!Check(ReadSource(OS_TEXT("inc/hgl/graph/asset/MaterialDataBlockRegistry.h"), hdr)
-                && ReadSource(OS_TEXT("src/SceneGraph/asset/MaterialDataBlockRegistry.cpp"), cpp),
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/asset/MaterialDataBlockRegistry.h"), hdr)
+                && ReadSource(OS_TEXT("src/Scene/asset/MaterialDataBlockRegistry.cpp"), cpp),
                    "MDL-C0 必须能读到数据块注册表源码（cwd = 仓库根）"))
             return;
 

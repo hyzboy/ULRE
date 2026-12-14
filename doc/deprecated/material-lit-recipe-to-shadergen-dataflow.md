@@ -36,14 +36,14 @@
 `example/GettingStarted/SimpleSphere.cpp` 的 `InitMaterial()`（第 107 行）只做了三件事：
 
 1. `sphere_recipe.mtl_def_id = "Lit"`（第 116 行）——声明"我要 Lit 光照"；
-2. `material_ssbo_binding = accessor.GetGlobalSSBOBinding()`——全局 SSBO Arena 里一行 `PBRSurfaceRow`（base_color/metallic/roughness/normal_scale/fresnel，32B，定义在 `inc/hgl/graph/ssbo/MaterialDataRows.h:20`）的句柄，类型为 `GlobalSSBOBinding{ssbo_type, ssbo_id, data_index}`（`inc/hgl/graph/ssbo/GlobalSSBOTypes.h:64`；取法 `inc/hgl/graph/module/GlobalSSBOBufferRegistry.h:67`）；
+2. `material_ssbo_binding = accessor.GetGlobalSSBOBinding()`——全局 SSBO Arena 里一行 `PBRSurfaceRow`（base_color/metallic/roughness/normal_scale/fresnel，32B，定义在 `inc/hgl/scene/ssbo/MaterialDataRows.h:20`）的句柄，类型为 `GlobalSSBOBinding{ssbo_type, ssbo_id, data_index}`（`inc/hgl/scene/ssbo/GlobalSSBOTypes.h:64`；取法 `inc/hgl/scene/module/GlobalSSBOBufferRegistry.h:67`）；
 3. 通过 `PrimitiveComponent::SetMaterialTextureResource("base_color"/"normal"/"roughness", tex, sampler)` 挂纹理。
 
 `MaterialRecipe` 结构本身（`inc/hgl/mtl/MaterialRecipe.h:499`）不含任何 GLSL 或 Vulkan 对象——它纯粹是声明式输入。
 
 ## 二、反向：lit.mi.toml → ResolvedMaterial
 
-进程内第一次有代码碰材质注册表时（`ShaderProgramManager` 构造函数和 `GetResolvedMaterialFileRegistry()`，`src/ShaderMaterialData/MaterialResolver.cpp:184`），会惰性扫描 `ShaderLibrary/material/` 下所有 `*.mi.toml`，每个文件经 `ParseResolvedMaterialFile`（`src/ShaderMaterialData/ResolvedMaterialFile.cpp:1211`，用 tomlpp 解析）变成一个 `ResolvedMaterial`。
+进程内第一次有代码碰材质注册表时（`ShaderProgramManager` 构造函数和 `GetResolvedMaterialFileRegistry()`，`src/MtlData/MaterialResolver.cpp:184`），会惰性扫描 `ShaderLibrary/material/` 下所有 `*.mi.toml`，每个文件经 `ParseResolvedMaterialFile`（`src/MtlData/ResolvedMaterialFile.cpp:1211`，用 tomlpp 解析）变成一个 `ResolvedMaterial`。
 
 `lit.mi.toml` 的每个字段去向：
 
@@ -67,7 +67,7 @@
 
 1. `BuildResolvedRecipe` 从 PrimitiveComponent 收集有效 recipe；
 2. `TryGetResolvedMaterialByID("Lit")` 拿到定义；
-3. `SelectCurrentSceneRenderTemplateRequest`（`src/SceneGraph/module/ShaderProgramManager.cpp`）做**路由决策**——判定只有一份实现：`mtl::SelectSceneRenderTemplateRequest`（`src/ShaderMaterialData/MaterialResolver.cpp`，运行时与文档生产回归工具共用），SceneGraph 侧仅转发。Lit 有 `ntb_module_name` → 选 `ForwardLitShadowedAO` 模板，并填 `MakeIdentityForwardLitProfile()` 的场景槽位（`src/ShaderMaterialData/SceneRenderTemplateResolver.cpp`）：
+3. `SelectCurrentSceneRenderTemplateRequest`（`src/Scene/module/ShaderProgramManager.cpp`）做**路由决策**——判定只有一份实现：`mtl::SelectSceneRenderTemplateRequest`（`src/MtlData/MaterialResolver.cpp`，运行时与文档生产回归工具共用），SceneGraph 侧仅转发。Lit 有 `ntb_module_name` → 选 `ForwardLitShadowedAO` 模板，并填 `MakeIdentityForwardLitProfile()` 的场景槽位（`src/MtlData/SceneRenderTemplateResolver.cpp`）：
    - Surface → `surface/material_surface.glsl`
    - 直接光 · 漫反射 → `lighting/diffuse_lambert.glsl`（`diffuse_light_provider` 槽）
    - 直接光 · 高光 → `lighting/specular_cook_torrance.glsl`（`specular_light_provider` 槽）
@@ -111,7 +111,7 @@ ShaderLibrary 根目录。所有 include 都写库根相对路径（如 `common/
 
 `src/ShaderGen/compile/MaterialShaderEmitter.cpp:197`（`BuildMaterialSSBODeclarations`）在编译期生成两段 GLSL 注入文档：
 
-- `struct PBRSurfaceData {...}` + `layout(buffer_reference, scalar, buffer_reference_align=16) buffer PBRSurfaceRow {...}`（成员表来自 C++ 侧 `ssbo::GetGlobalSSBOStructGLSL(GlobalSSBOType::PBRSurface)`、行名来自 `ssbo::GetGlobalSSBORowName()`，与 `MaterialDataRows.h` 的 32B 布局一一对应；`inc/hgl/graph/ssbo/MaterialSSBOLayout.h:65`/`:41`），以及 `#define MTL_ROW(i) PBRSurfaceRow(global_addresses.addr_pbr_surface + uint64_t(MaterialInstanceAddressesRef(pc_root.addr_mtl_data_addrs).values[(i)].payload_index) * uint64_t(32))`——旧式 `...values[(i)].payload_address` 写法已退役，行号字段现为 `payload_index`，基址来自 **`GlobalAddresses` SSBO（无绑定无集）** 的 `addr_pbr_surface`（`inc/hgl/graph/ubo/GlobalAddresses.h:31`）——该表基址经 `pc_root.addr_global_addresses`（`RootAddresses` 首字段，push constant 共 **80B**）下发，行号经 `pc_root.addr_mtl_data_addrs` 的 **BDA 地址**解引用；
+- `struct PBRSurfaceData {...}` + `layout(buffer_reference, scalar, buffer_reference_align=16) buffer PBRSurfaceRow {...}`（成员表来自 C++ 侧 `ssbo::GetGlobalSSBOStructGLSL(GlobalSSBOType::PBRSurface)`、行名来自 `ssbo::GetGlobalSSBORowName()`，与 `MaterialDataRows.h` 的 32B 布局一一对应；`inc/hgl/scene/ssbo/MaterialSSBOLayout.h:65`/`:41`），以及 `#define MTL_ROW(i) PBRSurfaceRow(global_addresses.addr_pbr_surface + uint64_t(MaterialInstanceAddressesRef(pc_root.addr_mtl_data_addrs).values[(i)].payload_index) * uint64_t(32))`——旧式 `...values[(i)].payload_address` 写法已退役，行号字段现为 `payload_index`，基址来自 **`GlobalAddresses` SSBO（无绑定无集）** 的 `addr_pbr_surface`（`inc/hgl/scene/ubo/GlobalAddresses.h:31`）——该表基址经 `pc_root.addr_global_addresses`（`RootAddresses` 首字段，push constant 共 **80B**）下发，行号经 `pc_root.addr_mtl_data_addrs` 的 **BDA 地址**解引用；
 - `buffer MaterialTextureReferencesRef { uvec2 tex_base_color; uvec2 tex_roughness; uvec2 tex_metallic; uvec2 tex_occlusion; uvec2 tex_opacity_mask; uvec2 tex_normal; }` + `#define MTL_TEX(i)`——**这个结构体的字段是逐名照抄 toml `[resources].textures` 的**。
 
 于是运行时：

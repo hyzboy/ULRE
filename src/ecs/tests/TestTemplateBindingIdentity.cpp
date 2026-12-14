@@ -31,11 +31,11 @@
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/core/ResourceUnloadAdmission.h>
 #include <hgl/core/ResourceDomain.h>
-#include <hgl/graph/ssbo/ModelTemplateRows.h>
-#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include <hgl/graph/module/GraphModuleManager.h>
-#include <hgl/graph/asset/ModelTemplateManager.h>
-#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/scene/ssbo/ModelTemplateRows.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/module/GraphModuleManager.h>
+#include <hgl/scene/asset/ModelTemplateManager.h>
+#include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/type/String.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/io/FileOutputStream.h>

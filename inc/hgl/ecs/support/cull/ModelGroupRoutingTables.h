@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/graph/ubo/ModelExpansionArena.h>
+#include<hgl/scene/ubo/ModelExpansionArena.h>
 #include<hgl/math/VectorTypes.h>      // math::Vector4u（= glm::uvec4，与 GLSL uvec4 同型）
 #include<hgl/type/ValueArray.h>
 

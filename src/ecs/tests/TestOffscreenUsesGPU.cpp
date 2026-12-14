@@ -43,12 +43,12 @@
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKRenderTargetData.h>
 #include <hgl/vk/VKTexture.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/module/GraphModuleManager.h>
-#include <hgl/graph/module/RenderTargetManager.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/GraphModuleManager.h>
+#include <hgl/scene/module/RenderTargetManager.h>
 #include <hgl/vk/DeviceQueueCompletionOracle.h>
-#include <hgl/graph/render/RenderTargetDesc.h>
-#include <hgl/graph/render/RenderTargetObserver.h>
+#include <hgl/scene/render/RenderTargetDesc.h>
+#include <hgl/scene/render/RenderTargetObserver.h>
 #include <hgl/ecs/support/render/ShadowPassUse.h>
 #include <hgl/platform/Window.h>
 #include <hgl/time/Time.h>

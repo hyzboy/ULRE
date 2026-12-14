@@ -1,4 +1,4 @@
-﻿// GPUModelChessboard —— 「GPU 常驻模型模板」的正式示例（ECS Model Template 全链路首秀）
+// GPUModelChessboard —— 「GPU 常驻模型模板」的正式示例（ECS Model Template 全链路首秀）
 //
 // 演示内容（对应落地计划 T1~T8 的运行期形态）：
 //   · 10×10 = 100 个**棋盘模型**实例摆成大方阵，远看即一张巨型棋盘格
@@ -31,16 +31,16 @@
 //                            meshlet/geometry_id/cull_identity/off）；非法值直接报错退出
 //   CB_YAW/CB_PITCH/CB_DIST/CB_TX/CB_TY/CB_TZ  相机覆盖（取景迭代，无需重编）
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/graph/asset/ModelTemplateManager.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/geo/InlineGeometry.h>
-#include<hgl/graph/geo/GeometryVertexFormat.h>
-#include<hgl/graph/mesh/StaticMesh.h>
-#include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
-#include<hgl/graph/ssbo/InstanceCustomData.h>
-#include<hgl/graph/ssbo/MaterialDataRows.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/asset/ModelTemplateManager.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/geo/GeometryVertexFormat.h>
+#include<hgl/scene/mesh/StaticMesh.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/ssbo/InstanceCustomData.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>
 

@@ -30,7 +30,7 @@
 #include <hgl/mtl/ShaderProgramManifest.h>
 #include <hgl/mtl/ShaderProgramManifestBackend.h>
 #include <hgl/mtl/ShaderProgramManifestKey.h>
-#include <hgl/graph/geo/GeometryVertexFormat.h>
+#include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/log/Log.h>
 #include <hgl/utf.h>
 #include <hgl/util/hash/FNV1a.h>

@@ -3,7 +3,7 @@
 #if ULRE_ENABLE_DEBUG_VIEW
 #include <hgl/ecs/support/debug/DebugViewPass.h>
 #endif
-#include <hgl/graph/render/RenderContext.h>
+#include <hgl/scene/render/RenderContext.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKCommandBuffer.h>
 #include <hgl/vk/VKSubmissionTracker.h>

@@ -15,9 +15,9 @@
 //   ---- data block ----
 //   [bytes] 各条目数据
 
-#include <hgl/graph/asset/AssetLoadGraph.h>
-#include <hgl/graph/asset/ModelLoadPlan.h>
-#include <hgl/graph/mesh/ModelPackFormat.h>
+#include <hgl/scene/asset/AssetLoadGraph.h>
+#include <hgl/scene/asset/ModelLoadPlan.h>
+#include <hgl/scene/mesh/ModelPackFormat.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/utf.h>

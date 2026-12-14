@@ -26,7 +26,7 @@ BC7 资产由本脚本逐级调用工程内构建的 TexConv 生成（每级单�
 `CMP_ProcessTexture` 返回值未检查造成的垃圾资产）。
 
 
-资产格式（inc/hgl/graph/texture/TextureLoader.h 的 pragma pack(1) 头 + 逐级载荷）：
+资产格式（inc/hgl/scene/texture/TextureLoader.h 的 pragma pack(1) 头 + 逐级载荷）：
   offset 0..6   "Texture"          7 字节 id
   offset 7      version = 0
   offset 8      type = 1 (2D)

@@ -7,9 +7,9 @@
 #include<hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKShaderProgram.h>
-#include<hgl/graph/ShaderBufferSources.h>
+#include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/graph/module/BufferManager.h>
+#include<hgl/scene/module/BufferManager.h>
 #include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/math/Matrix.h>
 #include<hgl/log/Log.h>

@@ -7,11 +7,11 @@
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include <hgl/ecs/support/material/MaterialVariantTable.h>
 #include <hgl/ecs/support/material/ModelTemplateBuilder.h>
-#include <hgl/graph/asset/ModelTemplateManager.h>
+#include <hgl/scene/asset/ModelTemplateManager.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/geo/VKGeometry.h>
-#include <hgl/graph/ssbo/ModelTemplateRows.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/geo/VKGeometry.h>
+#include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/log/Log.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/mtl/ScenePassProfileResolver.h>

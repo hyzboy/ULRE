@@ -4,7 +4,7 @@
 
 namespace hgl::mtl {}
 
-#include <hgl/common/ShaderStageDef.h>
+#include <hgl/graph/contracts/ShaderStageDef.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/String.h>
 #include<hgl/log/Log.h>

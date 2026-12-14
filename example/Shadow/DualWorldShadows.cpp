@@ -26,22 +26,22 @@
  * 不跑自检时：两个世界的主光各自缓慢旋转（相位不同）⇒ 肉眼可同时看到两套独立阴影。
  */
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/framework/AppExit.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/app/AppExit.h>
 #include "../Shared/ExampleBoundedRun.h"
-#include<hgl/graph/asset/GeometryPreset.h>      // WorkObject / RunFramework
+#include<hgl/scene/asset/GeometryPreset.h>      // WorkObject / RunFramework
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
-#include<hgl/graph/module/GeometryManager.h>
-#include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/asset/TextureAsset.h>
-#include<hgl/graph/ssbo/GlobalSSBOTypes.h>
-#include<hgl/graph/geo/GeometryCreater.h>
-#include<hgl/graph/geo/InlineGeometry.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/ssbo/MaterialDataRows.h>
-#include<hgl/graph/render/shadow/CascadedShadowController.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/asset/TextureAsset.h>
+#include<hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/geo/InlineGeometry.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/ssbo/MaterialDataRows.h>
+#include<hgl/scene/render/shadow/CascadedShadowController.h>
 #include<hgl/color/Color.h>
 #include<hgl/log/Log.h>
 #include<hgl/mtl/MaterialRecipe.h>

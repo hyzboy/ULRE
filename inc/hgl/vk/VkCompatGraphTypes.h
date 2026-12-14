@@ -7,16 +7,16 @@
 // 那会与 hgl::ecs / hgl::graph 中的同名类型在使用 using-directive 时产生二义性。
 
 #include<hgl/vk/VkFwd.h>
-#include<hgl/common/DescriptorSetTypeDef.h>
-#include<hgl/common/PrimitiveType.h>
+#include<hgl/graph/contracts/DescriptorSetTypeDef.h>
+#include<hgl/graph/contracts/PrimitiveType.h>
 #include<hgl/common/RenderTargetOutputConfig.h>
-#include<hgl/common/ShaderStageDef.h>
-#include<hgl/common/TextureSamplerTypeDef.h>
-#include<hgl/common/VertexAttribDef.h>
-#include<hgl/graphics/contracts/EnvironmentProfile.h>
-#include<hgl/graphics/contracts/ShaderBufferContract.h>
-#include<hgl/graphics/contracts/ViewportInfo.h>
-#include<hgl/graph/core/AssetAdmissionGate.h>
+#include<hgl/graph/contracts/ShaderStageDef.h>
+#include<hgl/graph/contracts/TextureSamplerTypeDef.h>
+#include<hgl/graph/contracts/VertexAttribDef.h>
+#include<hgl/graph/contracts/EnvironmentProfile.h>
+#include<hgl/graph/contracts/ShaderBufferContract.h>
+#include<hgl/graph/contracts/ViewportInfo.h>
+#include<hgl/scene/core/AssetAdmissionGate.h>
 
 namespace hgl::vk
 {

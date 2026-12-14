@@ -8,7 +8,7 @@
 #pragma once
 
 #include <hgl/serialize/Archive.h>
-#include <hgl/graph/asset/EnvironmentAssetSpec.h>
+#include <hgl/scene/asset/EnvironmentAssetSpec.h>
 #include <hgl/asset/generated/EnvironmentMeta.gen.h>
 
 namespace hgl::serialize

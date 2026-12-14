@@ -1,8 +1,8 @@
-#include <hgl/graph/asset/MaterialDataReferenceSetFile.h>
-#include <hgl/graph/asset/MaterialDataReferenceSetResolve.h>
-#include <hgl/graph/asset/MaterialTextureConfigurationFile.h>
-#include <hgl/graph/asset/MaterialDataBlockRegistry.h>
-#include <hgl/graph/asset/AssetSourceMount.h>
+#include <hgl/scene/asset/MaterialDataReferenceSetFile.h>
+#include <hgl/scene/asset/MaterialDataReferenceSetResolve.h>
+#include <hgl/scene/asset/MaterialTextureConfigurationFile.h>
+#include <hgl/scene/asset/MaterialDataBlockRegistry.h>
+#include <hgl/scene/asset/AssetSourceMount.h>
 #include <hgl/asset/AssetID.h>
 #include <hgl/asset/AssetSource.h>
 #include <hgl/filesystem/FileSystem.h>

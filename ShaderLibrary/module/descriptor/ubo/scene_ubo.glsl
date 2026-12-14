@@ -11,7 +11,7 @@
 //
 // 本文件是**聚合入口**：每个结构一个独立文件，便于单独重新生成。
 //
-//   结构本体（生成物，唯一真源 = inc/hgl/graph/ubo/*.h）
+//   结构本体（生成物，唯一真源 = inc/hgl/scene/ubo/*.h）
 //     module/descriptor/ubo/camera_info.glsl        graph::CameraInfo        （手工维护，源在 CMMath）
 //     module/descriptor/ubo/ambient_env_info.glsl   AmbientEnvInfo
 //     module/descriptor/ubo/viewport_info.glsl      ViewportInfo

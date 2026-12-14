@@ -19,15 +19,15 @@
 //
 // 资产与生成脚本：res/image/mipmaps/ + scripts/gen_mipmap_level_assets.py
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/geo/GeometryCreater.h>
-#include<hgl/graph/module/GeometryManager.h>
-#include<hgl/graph/module/BufferManager.h>
-#include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/asset/TextureAsset.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/module/BufferManager.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/asset/TextureAsset.h>
 #include<hgl/mtl/MaterialResolver.h>
-#include<hgl/graph/ubo/ViewportInfo.h>
+#include<hgl/scene/ubo/ViewportInfo.h>
 #include<hgl/math/Vector.h>
 #include<hgl/log/Log.h>
 

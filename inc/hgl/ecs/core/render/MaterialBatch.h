@@ -6,8 +6,8 @@
 
 #include<hgl/ecs/core/render/ShaderProgramPipelineKey.h>
 #include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
-#include<hgl/common/DescriptorSetTypeDef.h>
-#include<hgl/graph/ShaderBufferSources.h>
+#include<hgl/graph/contracts/DescriptorSetTypeDef.h>
+#include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/vk/VK.h>
 #include<hgl/type/ValueArray.h>

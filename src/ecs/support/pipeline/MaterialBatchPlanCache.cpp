@@ -4,7 +4,7 @@
 #include <hgl/ecs/core/render/RenderItem.h>
 #include <hgl/ecs/core/render/PrimitiveRenderItem.h>
 #include <hgl/ecs/support/transform/TransformAssignmentBuffer.h>
-#include <hgl/graph/module/BufferManager.h>
+#include <hgl/scene/module/BufferManager.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <hgl/ecs/support/storage/FrameProfiler.h>
 

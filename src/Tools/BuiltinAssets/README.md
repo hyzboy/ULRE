@@ -14,7 +14,7 @@ ShaderLibrary/asset/environment/sky_34.env.toml   ← TOML（作者侧可 diff /
 - 这些预设是**作者侧产物**：引擎只读，从不现场生成。
 - 产物甚至可能不进编辑器安装包（取决于发行策略）；生成器代码进运行时库，等于让
   发行产物背着一份永远不会执行的代码。
-- 之前它挂在 `hgl::graph::ExportDefaultEnvironmentPresets()`（`src/SceneGraph`）里，
+- 之前它挂在 `hgl::graph::ExportDefaultEnvironmentPresets()`（`src/Scene`）里，
   属于「运行时库反向依赖离线数据」。现在收敛到本工程，未来**所有**内置元素都往这里加。
 
 ## 序列化红线

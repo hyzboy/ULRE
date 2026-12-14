@@ -8,8 +8,8 @@
 
 | 层 | 类型 | 位置 | 职责 |
 |---|---|---|---|
-| 规约（作者格式） | `MaterialRecipeSpec` | `inc/hgl/graph/asset/MaterialRecipeSpec.h` | `HGL_ASSET_STRUCT` 注解结构，字段清单由 Clang AST 提取；TOML/FBS/Meta 三套派生物**全部由 AssetGen 生成** |
-| 句柄（身份） | `MaterialRecipeAsset` | `inc/hgl/graph/asset/MaterialRecipeAsset.h` | 继承 `hgl::asset::AssetObject`；同时给出规约、运行时结果、来源与状态 |
+| 规约（作者格式） | `MaterialRecipeSpec` | `inc/hgl/scene/asset/MaterialRecipeSpec.h` | `HGL_ASSET_STRUCT` 注解结构，字段清单由 Clang AST 提取；TOML/FBS/Meta 三套派生物**全部由 AssetGen 生成** |
+| 句柄（身份） | `MaterialRecipeAsset` | `inc/hgl/scene/asset/MaterialRecipeAsset.h` | 继承 `hgl::asset::AssetObject`；同时给出规约、运行时结果、来源与状态 |
 | 运行时（可渲染） | `MaterialRecipe` | `inc/hgl/mtl/MaterialRecipe.h` | 领域契约校验 + `NormalizeRecipe` 后的结果，带 TextureAsset 句柄 |
 
 **改字段只改 `MaterialRecipeSpec.h` + 跑生成器**。不要手写 TOML 字段抽取，也不要手改

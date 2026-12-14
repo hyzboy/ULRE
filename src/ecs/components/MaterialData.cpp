@@ -1,9 +1,9 @@
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/ecs/support/pipeline/RenderResource.h>
 #include<hgl/ecs/support/render/WorldRenderData.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include<hgl/log/Log.h>
 

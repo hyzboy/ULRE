@@ -23,11 +23,11 @@
 #include <hgl/vk/VKSubmissionToken.h>
 #include <hgl/vk/VKSubmissionTracker.h>
 #include <hgl/vk/VKCommandBuffer.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/module/GeometryManager.h>
-#include <hgl/graph/geo/VertexDataManager.h>
-#include <hgl/graph/geo/VKGeometryData.h>
-#include <hgl/graph/geo/detail/GeometryDataLifecycleAccess.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/GeometryManager.h>
+#include <hgl/scene/geo/VertexDataManager.h>
+#include <hgl/scene/geo/VKGeometryData.h>
+#include <hgl/scene/geo/detail/GeometryDataLifecycleAccess.h>
 #include <hgl/platform/Window.h>
 #include <hgl/type/Smart.h>
 #include <hgl/time/Time.h>

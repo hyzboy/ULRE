@@ -1,21 +1,21 @@
 #include<hgl/ecs/systems/render/streaming/GeometryStreamingSystem.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include <hgl/graph/geo/GeometryFactory.h>
-#include <hgl/graph/geo/detail/GeometryFactoryInternal.h>
+#include <hgl/scene/geo/GeometryFactory.h>
+#include <hgl/scene/geo/detail/GeometryFactoryInternal.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/asset/LoadedFileManager.h>
 #include<hgl/asset/LoadedFileHandler.h>
 #include<hgl/asset/AssetByteSource.h>
 #include<hgl/asset/AssetURI.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/asset/GeometryAsset.h>
-#include<hgl/graph/asset/GeometryAssetRegistry.h>
-#include<hgl/graph/asset/GeometryAssetFile.h>
-#include<hgl/graph/asset/AssetSourceMount.h>
-#include<hgl/graph/module/TextureManager.h>
-#include<hgl/graph/module/GpuUploadQueue.h>
-#include<hgl/graph/geo/LoadGeometry.h>
-#include<hgl/graph/geo/VKGeometry.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/asset/GeometryAsset.h>
+#include<hgl/scene/asset/GeometryAssetRegistry.h>
+#include<hgl/scene/asset/GeometryAssetFile.h>
+#include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/module/GpuUploadQueue.h>
+#include<hgl/scene/geo/LoadGeometry.h>
+#include<hgl/scene/geo/VKGeometry.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/type/UnorderedMap.h>

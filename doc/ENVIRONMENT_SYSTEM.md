@@ -18,7 +18,7 @@
 > ③ 光源参数已从 `SkyInfo` 迁到**世界私有光源行**（`addr_lights`,与 `addr_entity_gpu` 同级）。
 > **下文凡提到「shadow UBO / shadow ring / 两段 / `GetShadowUBO` / `CommitMaterialized` / `MaterializeShadowUBO`」的段落,
 > 一律读作历史口径。** 见 `doc/future/lighting-shadow-domain-split-plan.md` §3/§5。
-> 相关文件:`inc/hgl/graph/ubo/EnvironmentInfo.h`、`inc/hgl/graph/ubo/SkyInfo.h`、`inc/hgl/graph/ubo/ShadowInfo.h`、`inc/hgl/graph/ubo/UBOShaderSources.h`、`inc/hgl/graph/module/EnvironmentManager.h`、`src/SceneGraph/module/EnvironmentManager.cpp`、`inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h/.cpp`、`inc/hgl/ecs/systems/render/buffer/ViewUBOCommitSystem.h/.cpp`、`inc/hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h/.cpp`(原 RenderDescriptorBindingSystem)、`inc/hgl/vk/VKRenderTarget.h`、`inc/hgl/graph/ubo/GlobalAddresses.h`、`inc/hgl/common/DescriptorSetTypeDef.h`(`inc/hgl/vk/VKGlobalSceneUBOSet.h` 已随 Scene 集退场删除)、`src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp`
+> 相关文件:`inc/hgl/scene/ubo/EnvironmentInfo.h`、`inc/hgl/scene/ubo/SkyInfo.h`、`inc/hgl/scene/ubo/ShadowInfo.h`、`inc/hgl/scene/ubo/UBOShaderSources.h`、`inc/hgl/scene/module/EnvironmentManager.h`、`src/Scene/module/EnvironmentManager.cpp`、`inc/hgl/ecs/systems/render/light_shadow/EnvironmentSystem.h/.cpp`、`inc/hgl/ecs/systems/render/buffer/ViewUBOCommitSystem.h/.cpp`、`inc/hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h/.cpp`(原 RenderDescriptorBindingSystem)、`inc/hgl/vk/VKRenderTarget.h`、`inc/hgl/scene/ubo/GlobalAddresses.h`、`inc/hgl/graph/contracts/DescriptorSetTypeDef.h`(`inc/hgl/vk/VKGlobalSceneUBOSet.h` 已随 Scene 集退场删除)、`src/Scene/module/GlobalSSBOBufferRegistry.cpp`
 
 > **订正(2026-10-07,T1 **已落地**)**:环境域从「只有 `sky` 一段」变为**两个 provider 槽各占一段** ——
 > ① `SkyInfo` = `sky_provider` 槽参数块，**只剩外观标量**（`Color4f base_sky_color` + `float halo_intensity`；
@@ -41,7 +41,7 @@
 
 ## 1. 这套东西解决什么问题
 
-统一管理"世界级环境信息"(**现在有 `sky` 与 `ambient_env` 两段** —— 分别是 `sky_provider` / `ambient_light_provider` 两个 provider 槽的参数块;阴影 `ShadowInfo` 已按 T6b/P4 移出并世界私有化,见 `inc/hgl/graph/ubo/EnvironmentInfo.h`;雾仍是预留),并回答三个问题:
+统一管理"世界级环境信息"(**现在有 `sky` 与 `ambient_env` 两段** —— 分别是 `sky_provider` / `ambient_light_provider` 两个 provider 槽的参数块;阴影 `ShadowInfo` 已按 T6b/P4 移出并世界私有化,见 `inc/hgl/scene/ubo/EnvironmentInfo.h`;雾仍是预留),并回答三个问题:
 
 1. **数据放哪**——集中在一个管理器(`EnvironmentManager`,设备级容器;profile 生命周期随世界,见下 2),而不是每个 ECS world 各自建 UBO。旧 EnvironmentSystem 模式当年的症状是"多 RT 争抢共享描述符集的 sky binding",但**Scene 集已整体退场**,该形态不复存在;现在要防的是 sky / shadow / env 的**地址写全局字段** ⇒ 多世界同帧只有最后解析的那个 profile 生效(权威文档 §4);
 2. **谁用哪份**——RT/WORLD 只持有一个 `EnvProfileID` 引用,不复制数据;未设置即用内置 default(订正 2026-09-28:profile 的所有权与生命周期**随世界**——世界创建时选/建自己的 profile、销毁时归还,内置 default 可共享;C2);
@@ -65,7 +65,7 @@
 
 ## 2. 数据层:`EnvironmentInfo` 与 `EnvProfileID`
 
-`inc/hgl/graph/ubo/EnvironmentInfo.h`(`EnvProfileID` 见 :10-13,`EnvironmentInfo` 见 :20-26):
+`inc/hgl/scene/ubo/EnvironmentInfo.h`(`EnvProfileID` 见 :10-13,`EnvironmentInfo` 见 :20-26):
 
 ```cpp
 using EnvProfileID = uint32_t;
@@ -87,7 +87,7 @@ struct EnvironmentInfo
 
 ## 3. 管理层:`EnvironmentManager`
 
-`GraphModule` 体系(`GraphicsContext::GetManager<EnvironmentManager>()` / `GetEnvironmentManager()`),在 `GraphicsContext::Initialize` 中注册(`src/SceneGraph/render/GraphicsContext.cpp:84`),**必须在 BufferManager 之后**(default profile 物化需要它)。
+`GraphModule` 体系(`GraphicsContext::GetManager<EnvironmentManager>()` / `GetEnvironmentManager()`),在 `GraphicsContext::Initialize` 中注册(`src/Scene/render/GraphicsContext.cpp:84`),**必须在 BufferManager 之后**(default profile 物化需要它)。
 
 ### Profile 结构与 GPU 物化
 
@@ -106,7 +106,7 @@ struct Profile
 
 - ⚠ **历史口径(T6b/P4)**:~~shadow 每个 profile 物化 `kShadowUboRing`(8) 份,按下标 = 交换链 `acquired_image`~~ —— 影子数据已世界私有(按帧槽各一份,地址 = 基址 + 帧槽 × `sizeof(ShadowInfo)`);下述是成文时的形态。
 - sky 每个 profile 物化**一份** UBO;多个 RT 选同一 profile 时共享这一块。
-- UBO 命名 `"SkyUBO:<profile名>"` / `"ShadowUBO:<profile名>:<slot>"`,走 `BufferManager::CreateUBO` + `StructView`,并设 `SetUpdateClass(BufferUpdateClass::Deferred)`。`Deferred` 的「延迟到下一帧」语义**没有实现**,不能靠它避免跨帧覆写。shader source 分别是 `mtl::SBS_SkyInfo` / `mtl::SBS_ShadowInfo`;**Scene 集已整体退场 ⇒ 两段都没有 binding**,现经 `global_addresses.addr_sky` / `addr_shadow` 解引用(`src/SceneGraph/module/EnvironmentManager.cpp:47`、`:155`),本轮改为经**世界表** `world.addr_sky` / `world.addr_shadow`(见 §11.3)。
+- UBO 命名 `"SkyUBO:<profile名>"` / `"ShadowUBO:<profile名>:<slot>"`,走 `BufferManager::CreateUBO` + `StructView`,并设 `SetUpdateClass(BufferUpdateClass::Deferred)`。`Deferred` 的「延迟到下一帧」语义**没有实现**,不能靠它避免跨帧覆写。shader source 分别是 `mtl::SBS_SkyInfo` / `mtl::SBS_ShadowInfo`;**Scene 集已整体退场 ⇒ 两段都没有 binding**,现经 `global_addresses.addr_sky` / `addr_shadow` 解引用(`src/Scene/module/EnvironmentManager.cpp:47`、`:155`),本轮改为经**世界表** `world.addr_sky` / `world.addr_shadow`(见 §11.3)。
 
 ### 关键 API
 
@@ -228,7 +228,7 @@ RenderPreBeginFrame → RenderCollect → RenderBatch → [RenderBufferCommit �
 
 ## 7. Shader 侧消费
 
-**Scene 集(描述符集 0)已整体退场**(订正 2026-09-28):`enum class SceneBinding`、`kSceneBinding*` 常量、`VKGlobalSceneUBOSet` 全部不存在(`inc/hgl/vk/VKGlobalSceneUBOSet.h` 源文件已删),描述符集只剩 **Bindless(0)**(`inc/hgl/common/DescriptorSetTypeDef.h:9-23`)。相机 / sky / shadow / viewport 改由 **BDA 地址**消费,没有绑定号可枚举:
+**Scene 集(描述符集 0)已整体退场**(订正 2026-09-28):`enum class SceneBinding`、`kSceneBinding*` 常量、`VKGlobalSceneUBOSet` 全部不存在(`inc/hgl/vk/VKGlobalSceneUBOSet.h` 源文件已删),描述符集只剩 **Bindless(0)**(`inc/hgl/graph/contracts/DescriptorSetTypeDef.h:9-23`)。相机 / sky / shadow / viewport 改由 **BDA 地址**消费,没有绑定号可枚举:
 
 | 数据 | GLSL 读点 | 地址来源 |
 |---|---|---|
@@ -256,9 +256,9 @@ RenderPreBeginFrame → RenderCollect → RenderBatch → [RenderBufferCommit �
 
 以加 **Fog(雾)** 为例,完整步骤:
 
-> 前提说明(校对注):Fog 目前**完全未实现**——`inc/hgl/graph/ubo/FogInfo.h`、`SBS_FogInfo`、`kSceneBindingFog`、`EditFogInfo`、`MaterializeFogUBO` 在代码树里都是 0 命中。本节是假想流程,下面每一步的引用都已校正到**当前真实符号**,并指出已落地的等价参照(第二个环境段落 `ShadowInfo` 已按本流程走完一遍)。
+> 前提说明(校对注):Fog 目前**完全未实现**——`inc/hgl/scene/ubo/FogInfo.h`、`SBS_FogInfo`、`kSceneBindingFog`、`EditFogInfo`、`MaterializeFogUBO` 在代码树里都是 0 命中。本节是假想流程,下面每一步的引用都已校正到**当前真实符号**,并指出已落地的等价参照(第二个环境段落 `ShadowInfo` 已按本流程走完一遍)。
 
-1. **定义数据**:`inc/hgl/graph/ubo/FogInfo.h` 写 `struct FogInfo {...};`,挂到 `EnvironmentInfo`:
+1. **定义数据**:`inc/hgl/scene/ubo/FogInfo.h` 写 `struct FogInfo {...};`,挂到 `EnvironmentInfo`:
    ```cpp
    struct EnvironmentInfo {
        SkyInfo  sky;
@@ -266,7 +266,7 @@ RenderPreBeginFrame → RenderCollect → RenderBatch → [RenderBufferCommit �
    };
    ```
 
-2. **定义 shader 源**:`inc/hgl/graph/ubo/UBOShaderSources.h` 加 `SBS_FogInfo`(现存量参照 `SBS_ShadowInfo`,`UBOShaderSources.h:44-48`);GLSL 块声明并入 `ShaderLibrary/module/descriptor/ubo/scene_ubo.glsl`——**当前整个 `ShaderLibrary/ubo/` 只有这一个文件**,`fog_info.glsl` 不存在。注意布局:vec3/vec2 对齐、需要紧密排布时用 `layout(scalar)`,并用 `static_assert(sizeof(...)==N)` 锁死 CPU 镜像大小(参照 `inc/hgl/graph/ubo/GlobalAddresses.h:27`)。
+2. **定义 shader 源**:`inc/hgl/scene/ubo/UBOShaderSources.h` 加 `SBS_FogInfo`(现存量参照 `SBS_ShadowInfo`,`UBOShaderSources.h:44-48`);GLSL 块声明并入 `ShaderLibrary/module/descriptor/ubo/scene_ubo.glsl`——**当前整个 `ShaderLibrary/ubo/` 只有这一个文件**,`fog_info.glsl` 不存在。注意布局:vec3/vec2 对齐、需要紧密排布时用 `layout(scalar)`,并用 `static_assert(sizeof(...)==N)` 锁死 CPU 镜像大小(参照 `inc/hgl/scene/ubo/GlobalAddresses.h:27`)。
 
 3. **地址进表**(如果它是"每视图"信息):**不要再想 Scene 集槽位——Scene 集已整体退场**(`kSceneBindingFog` / `GlobalSceneUBOSet` / `SceneBinding` 全部不存在)。世界私有的观察者 / 状态(sky / shadow / env 这类)进**世界地址表 `WorldAddresses`**(与全局表同形:8 槽 × 128B;地址经 `pc_root.addr_world_addresses` 解引用,见权威文档 §1 / §4);GLSL 侧照 `sky` 宏写法加 `#define fog FogInfoRef(world.addr_fog)`,并同步「表归属」契约——世界私有地址**不得**再出现在全局表 `GlobalAddresses` 里;
    - 若更适合做材质级数据(每材质不同),则不走世界表,改走材质 SSBO/纹理槽(`TextureSlot`/`SSBOType`)路线,不经过本管理器。
@@ -303,13 +303,13 @@ RenderPreBeginFrame → RenderCollect → RenderBatch → [RenderBufferCommit �
 | `RenderDescriptorBindingSystem`(RDBS) | 已改名 `RenderSceneUBOSystem`(2026-09-08),职责收敛为场景 UBO 数据流 + 材质化注册 | `inc/hgl/ecs/systems/render/buffer/RenderSceneUBOSystem.h:35-47` |
 | `IsSemanticResolvable` 的 SkyInfo 分支 | 符号不存在;职责由 `ResolveSkyUBO` / `ResolveShadowUBO` 与 `SyncGlobalAddressesTable`(原 `ResolveGlobalAddressesUBO`,Scene 集退场后不再是 UBO 解析)承担 | `src/ecs/systems/render/buffer/RenderSceneUBOSystem.cpp:169-194`、`:340-400` |
 | `bound_buffers_[4]` 硬编码 4 槽 | (2026-09-28 复核:`VKGlobalSceneUBOSet` 与 `SceneBinding` 已随 Scene 集整体退场,本行及其依据文件均已不存在) | 源文件已删除 |
-| Scene 集只有 camera/sky/viewport/palette | (2026-09-28 复核:Scene 集已整体退场 ⇒ **0 个绑定**;数据改走 BDA 表地址,见 §7) | `inc/hgl/common/DescriptorSetTypeDef.h:9-23` |
-| `MarkDirty` 只打标记不写数据 | `MarkDirty` = `Update(cpu) + Commit()`,是完整写入 | `src/SceneGraph/module/EnvironmentManager.cpp:217-234` |
+| Scene 集只有 camera/sky/viewport/palette | (2026-09-28 复核:Scene 集已整体退场 ⇒ **0 个绑定**;数据改走 BDA 表地址,见 §7) | `inc/hgl/graph/contracts/DescriptorSetTypeDef.h:9-23` |
+| `MarkDirty` 只打标记不写数据 | `MarkDirty` = `Update(cpu) + Commit()`,是完整写入 | `src/Scene/module/EnvironmentManager.cpp:217-234` |
 | 正确写法 `Update(data)` + `Update()`(无参) | 正确写法 `Update(data)` + `Commit()` | `inc/hgl/vk/buffer/StructView.h:200`、`:215` |
 | `enable_scene_lighting` | `HGL_USE_SCENE_LIGHTING` | `src/ShaderGen/template/FragmentTemplateComposer.cpp:376/388` |
 | `ubo/sky_info.glsl` 读 `sky.*` | 该文件不存在;`sky` 块声明在 `ubo/scene_ubo.glsl:61-70` | 全树 grep 0 命中 |
 | 帧序列 `RenderBeginFrame → Collect → … → FrameSync` | `RenderPreBeginFrame → RenderCollect → RenderBatch → RenderBufferCommit → RenderBufferUpload → RenderFrameSync` | `inc/hgl/ecs/core/System.h:22-49` |
-| 环境信息只有 `SkyInfo` | `EnvironmentInfo{ sky, shadow }` | `inc/hgl/graph/ubo/EnvironmentInfo.h:20-26` |
+| 环境信息只有 `SkyInfo` | `EnvironmentInfo{ sky, shadow }` | `inc/hgl/scene/ubo/EnvironmentInfo.h:20-26` |
 
 ### 11.2 未能核实 / 属设计态(未修改,或仅加标注)
 
@@ -327,7 +327,7 @@ RenderPreBeginFrame → RenderCollect → RenderBatch → [RenderBufferCommit �
 | 旧断言 | 现状 / 定稿 |
 |---|---|
 | sky / shadow 经 Scene Set binding 1 / binding 5 绑定 | **Scene 集整体退场**;sky / shadow 现经 `global_addresses.addr_sky` / `addr_shadow` 解引用,批次 **C2** 之后进**世界表** `WorldAddresses`(shadow 每槽一份 ring) |
-| `GlobalAddressesInfo` 是 7×uint64 的 UBO(Set0/binding4) | `GlobalAddresses` 是 **SSBO**、**无绑定无集**、`HGL_FRAME_SLOT_TOTAL` 帧槽 × 128B 步长(`inc/hgl/graph/ubo/GlobalAddresses.h:11-57`) |
+| `GlobalAddressesInfo` 是 7×uint64 的 UBO(Set0/binding4) | `GlobalAddresses` 是 **SSBO**、**无绑定无集**、`HGL_FRAME_SLOT_TOTAL` 帧槽 × 128B 步长(`inc/hgl/scene/ubo/GlobalAddresses.h:11-57`) |
 | camera 是"场景 UBO 绑定"/ UBO 池 | camera 是**相机行**;相机属**世界级数据**(世界私有 16 槽 × 8 帧槽,0 号槽恒为本世界默认相机),shader 经 `pc_root.camera_row` 读(`ShaderLibrary/module/descriptor/ubo/scene_ubo.glsl:149`) |
 | 环境数据"设备级单份"、RT 只持句柄即无争抢 | 数据仍集中管理,但 **profile 的生命周期随世界**(C2),sky / shadow / env **地址发布按世界**;**viewport 保持全局** |
 | `VKGlobalSceneUBOSet` / `kSceneBinding*` / `SceneBinding` | 全部不存在(源文件已删),描述符集只剩 Bindless(0) |

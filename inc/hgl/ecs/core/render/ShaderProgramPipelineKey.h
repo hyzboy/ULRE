@@ -6,7 +6,7 @@
 #include <hgl/shader/contract/GpuCullContract.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/vk/VKRenderPass.h>
-#include <hgl/graph/module/RenderPassManager.h>
+#include <hgl/scene/module/RenderPassManager.h>
 #include <hgl/util/hash/FNV1a.h>
 #include <cstdint>
 #include <hgl/vk/VkFwd.h>

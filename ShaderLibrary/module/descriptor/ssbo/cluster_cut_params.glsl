@@ -1,7 +1,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // @ulre-codegen begin
 //   由 src/Tools/BufferGen/buffer_gen.py 生成，请勿手工修改。
-//   源：inc/hgl/graph/ssbo/ClusterCutParams.h → ClusterCutParams
+//   源：inc/hgl/scene/ssbo/ClusterCutParams.h → ClusterCutParams
 //   布局：kind=ssbo bda=1 access=readonly size=144 align=16 ref_align=16
 //   说明：逐批次只读选择参数；必须在使用它的 GPU 提交完成前保持存活且不可修改。
 // @ulre-codegen end

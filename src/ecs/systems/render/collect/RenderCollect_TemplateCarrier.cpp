@@ -1,13 +1,13 @@
 #include <hgl/ecs/systems/render/collect/RenderCollectSystem.h>
 #include "RenderCollectInternal.h"
-#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
 #include <hgl/ecs/core/render/ModelTemplateRenderItem.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include <hgl/ecs/support/material/MaterialVariantTable.h>
 #include <hgl/ecs/support/material/ModelTemplateMaterialTable.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
-#include <hgl/graph/ssbo/ModelTemplateRows.h>
+#include <hgl/scene/ssbo/ModelTemplateRows.h>
 #include <hgl/vk/VKRenderPass.h>
 #include <hgl/vk/VKRenderTargetSwapchain.h>
 #include <cstring>

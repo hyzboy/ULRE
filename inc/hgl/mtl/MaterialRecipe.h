@@ -6,10 +6,10 @@
 #include <hgl/mtl/MaterialDomain.h>
 #include <hgl/mtl/PipelineConfig.h>
 #include <hgl/mtl/MeshShaderMode.h>
-#include <hgl/graph/ssbo/SSBOTypes.h>
-#include <hgl/graph/ssbo/GlobalSSBOTypes.h>
-#include <hgl/common/VertexAttribDef.h>
-#include <hgl/common/TextureSamplerTypeDef.h>
+#include <hgl/scene/ssbo/SSBOTypes.h>
+#include <hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include <hgl/graph/contracts/VertexAttribDef.h>
+#include <hgl/graph/contracts/TextureSamplerTypeDef.h>
 #include <hgl/vk/VK.h>
 #include <hgl/mtl/GlslModule.h>
 #include <hgl/mtl/VertexNodeConfigResolver.h>
@@ -28,7 +28,7 @@
 // 资源身份，故必须完整类型（借用不进字段，见该函数的参数说明）。
 // `TextureAsset.h` 的依赖链止于 `MetaObject` / `String` / `TextureURI`，不反向包含 mtl，无环。
 #include <hgl/core/ResourceHandle.h>
-#include <hgl/graph/asset/TextureAsset.h>
+#include <hgl/scene/asset/TextureAsset.h>
 
 namespace hgl::mtl
 {
@@ -68,7 +68,7 @@ namespace hgl::mtl
     // 无纹理材质此列表为空。
 
     // 采样器类型直接复用 hgl::graph::SamplerType —— 唯一真源与名字表在
-    // inc/hgl/common/TextureSamplerTypeDef.h（GetSamplerTypeName / ParseSamplerType，
+    // inc/hgl/graph/contracts/TextureSamplerTypeDef.h（GetSamplerTypeName / ParseSamplerType，
     // 匹配大小写不敏感 ⇒ 材质 TOML 可继续写 "Sampler2DArray" 这种作者写法）。
     // 不要再在材质侧另建一份采样器类型枚举：两份枚举的数值不同，会让 layout 哈希与
     // 名字↔值映射各说一套（2026-10-11 S3b 收敛）。
@@ -1061,7 +1061,7 @@ namespace hgl::mtl
      *                                    GLSL 字节的字段）。换张贴图 / 只改剔除模式
      *                                    **不得**换变体。
      *
-     * 判据只有一条：该字段是否改变 GLSL 文本或 stage 接口。`src/ShaderProgramBuild` 里真正
+     * 判据只有一条：该字段是否改变 GLSL 文本或 stage 接口。`src/MtlShaderBuild` 里真正
      * 被消费的配方字段只有（见 MaterialProgramAssembler::ResolvePurposeAndCoverage、
      * BuildMaterialCoverageContract、ResolveMaterialVertexNodeConfig）：
      *   · coverage：alpha_test / alpha_cutoff / dither（宏 + varying 需求 + 模板路由）

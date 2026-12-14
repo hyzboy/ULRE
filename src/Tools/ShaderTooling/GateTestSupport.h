@@ -34,9 +34,9 @@
 #include <hgl/mtl/ScenePassProfileResolver.h>
 #include <hgl/ShaderCompilerAPI.h>
 #include <hgl/common/RenderOptions.h>
-#include <hgl/graph/geo/GeometryVertexFormat.h>
-#include <hgl/graph/asset/PrimitiveAsset.h>
-#include <hgl/graph/module/SSBOBufferRegistry.h>
+#include <hgl/scene/geo/GeometryVertexFormat.h>
+#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/module/SSBOBufferRegistry.h>
 #include <hgl/log/Log.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/filesystem/Path.h>
@@ -46,9 +46,9 @@
 #include "SPVParseFlat.h"
 #include <fstream>
 #include <filesystem>
-#include "ShaderProgramBuild/builder/MaterialProgramAssembler.h"
+#include "MtlShaderBuild/builder/MaterialProgramAssembler.h"
 #include <hgl/mtl/MeshShaderLimits.h>
-#include <hgl/graph/font/CharQuadConfig.h>
+#include <hgl/scene/font/CharQuadConfig.h>
 
 // 契约枚举 ↔ 遗留 C++ 常量的编译期对拍（由 ShaderConstGen 生成）。
 // 放在门禁 TU 里：这些 static_assert 需要 GPUCullSystem / EntityGPU / LightRow 等
@@ -59,7 +59,7 @@
 #include <hgl/mtl/MaterialVertexVaryingConfig.h>
 #include <hgl/mtl/MeshShaderMode.h>
 #include <hgl/mtl/ShaderProgramBuildBackend.h>
-#include "ShaderProgramBuild/compile/ShaderProgramBuildBackendInstall.h"
+#include "MtlShaderBuild/compile/ShaderProgramBuildBackendInstall.h"
 #include <hgl/mtl/MaterialRecipeFile.h>
 
 #include <algorithm>
@@ -702,7 +702,7 @@ namespace gate
         // 第一个的 SPV，管线接口对不上。
         const std::string assembler = ReadFileText(
             RepoRootPath(
-                "src/ShaderProgramBuild/builder/MaterialProgramAssembler.cpp"));
+                "src/MtlShaderBuild/builder/MaterialProgramAssembler.cpp"));
         if (assembler.empty())
         {
             result.diagnostics.emplace_back(

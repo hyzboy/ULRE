@@ -3,9 +3,9 @@
 
 #include <hgl/ecs/support/cull/CullComputeUse.h>
 #include <hgl/ecs/support/lifecycle/PipelineUseGate.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/module/BufferManager.h>
-#include <hgl/graph/module/ShaderProgramManager.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/BufferManager.h>
+#include <hgl/scene/module/ShaderProgramManager.h>
 #include <hgl/log/Log.h>
 #include <hgl/mtl/ShaderLibrarySource.h>
 #include <hgl/sync/Atomic.h>

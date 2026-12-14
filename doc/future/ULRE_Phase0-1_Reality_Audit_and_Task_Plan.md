@@ -161,7 +161,7 @@ se.transform->SetLocalScale(glm::vec3(glm::length(worldMatrix[0]), ...));
 
 ### 1.6 Task 1.1「废弃 `ActiveRowLease`」→ **方向错（路径搞错了）**
 
-- `ActiveRowLease` 在 `inc/hgl/vk/buffer/ActiveRowLease.h`，是**通用行租约**；唯一派生使用者是 `GlobalSSBODataAccessor`（`inc/hgl/graph/module/GlobalSSBOBufferRegistry.h:32-41`）= **材质行访问**。
+- `ActiveRowLease` 在 `inc/hgl/vk/buffer/ActiveRowLease.h`，是**通用行租约**；唯一派生使用者是 `GlobalSSBODataAccessor`（`inc/hgl/scene/module/GlobalSSBOBufferRegistry.h:32-41`）= **材质行访问**。
 - transform 路径完全不经过它：`inc/hgl/ecs/support/transform/TransformDataStorage.h` 里没有任何租约对象，行号由 `TransformSystem::RefreshHandleOrder`（`src/ecs/systems/tick/TransformSystem.cpp:438-479`）+ `TransformAssignmentBuffer` 管。
 
 **结论**：删它等于砍掉材质行访问，与本文档目标无关。**禁止列入本阶段**。
@@ -195,7 +195,7 @@ se.transform->SetLocalScale(glm::vec3(glm::length(worldMatrix[0]), ...));
 
 | 项 | 实测 |
 |---|---|
-| 4-ID 描述符 | **已存在**：`inc/hgl/graph/render/RenderItemDescriptor.h:19-31`（`transform_id/geometry_id/material_id/texture_id`，16B + `static_assert`）⇒ GPU 侧 ID 闭环已成立（原文档说的 `PipelineID` 实际是 `texture_id`） |
+| 4-ID 描述符 | **已存在**：`inc/hgl/scene/render/RenderItemDescriptor.h:19-31`（`transform_id/geometry_id/material_id/texture_id`，16B + `static_assert`）⇒ GPU 侧 ID 闭环已成立（原文档说的 `PipelineID` 实际是 `texture_id`） |
 | `Entity` | **OOP**：`inc/hgl/ecs/core/entity/Entity.h:21-33` `class Entity : public Object` + `UnorderedMap<std::size_t, std::shared_ptr<Component>>` ⇒ 每实体一次堆分配 + 每组件一次堆分配 + vptr |
 | `EntityID` 代数 | **已成立**：`inc/hgl/ecs/core/entity/EntityHandle.h:11-19` 已含 `index` + `generation`，"防僵尸句柄"这一半已有基础 |
 | `.ulrescene` / `SceneHeader` / `LoadSceneBlit` | **0 命中**（唯一 `SceneHeader` 命中是 GLTFConvert 的 MiniPack 条目名，`export/SceneExportPack.cpp:435`） |
@@ -239,7 +239,7 @@ se.transform->SetLocalScale(glm::vec3(glm::length(worldMatrix[0]), ...));
 | `TransformComponent` 引用面 | **75 文件 / 347 处**；`AddComponent<...TransformComponent>` **74 处**；`GetComponent<...TransformComponent>` **24 处** | 全仓 grep（排除 doc/） |
 | 受影响的示例 | 30+ 文件（`example/Basic` 22、`example/Environment` 6、`example/Geometry` 3、`example/Gizmo` 4、`example/Texture` 5…） | 同上 |
 | GLTFConvert | **独立 submodule 仓库**（`.gitmodules` → `git.hyzgame.com/GLTFConvert`），改动必须在子仓单独提交 | `.gitmodules` |
-| L2W 格式 | `mat4[64B]` 数组 + `uint32` 行表，经 `pc_root` 下发（BufferDeviceAddress，无描述符） | `ShaderLibrary/common/l2w_ssbo.glsl`、`inc/hgl/graph/RootAddressPush.h` |
+| L2W 格式 | `mat4[64B]` 数组 + `uint32` 行表，经 `pc_root` 下发（BufferDeviceAddress，无描述符） | `ShaderLibrary/common/l2w_ssbo.glsl`、`inc/hgl/scene/RootAddressPush.h` |
 | 单 transform 对象内存 | **实测 935.3 B / 9.000 次分配**（边际 939.9 B，见 §2.1） | T0 探针实测 |
 
 ---
@@ -753,7 +753,7 @@ model:CarConcept          节点=101 无变换=17 AABB=79  max[A]=2.38e-07
 ### T5 `matrixTable` 退役（TRS-only 导出）——依赖 T2 + T4
 
 - **目标**：导出侧每节点只留 TRS（identity 用 `trsIndex < 0` 表达），删 `matrixTable` 里的 local/world 双份。
-- **文件**：`src/Tools/GLTFConvert/export/SceneExportNodes.cpp:27-33`、`export/SceneExportData.h:20-22, 53-54`、`export/SceneExportPack.cpp:189-191, 350-352, 457-459, 478-484`、`export/SceneExportJson.cpp:76-78`；主仓 `example/Geometry/Shared/LoadStaticMesh.cpp`（`PackedNode`/`NodeList` 解析、`StaticMeshNode::{localMatrix,worldMatrix}`）、`inc/hgl/graph/mesh/StaticMesh.h:22-23`。
+- **文件**：`src/Tools/GLTFConvert/export/SceneExportNodes.cpp:27-33`、`export/SceneExportData.h:20-22, 53-54`、`export/SceneExportPack.cpp:189-191, 350-352, 457-459, 478-484`、`export/SceneExportJson.cpp:76-78`；主仓 `example/Geometry/Shared/LoadStaticMesh.cpp`（`PackedNode`/`NodeList` 解析、`StaticMeshNode::{localMatrix,worldMatrix}`）、`inc/hgl/scene/mesh/StaticMesh.h:22-23`。
 - **注意**：世界变换有真实消费者（`LoadScene.cpp` 的扁平化烘焙）⇒ TRS-only 后世界变换要在加载期自行连乘得到（一次，不逐帧）。
 - **验收**：3 个模型转换+加载正常；pack 体积下降（记录改前后数字）；门 42 PASS / CSM 契约不变。
 
@@ -839,7 +839,7 @@ model:CarConcept          节点=101 无变换=17 AABB=79  max[A]=2.38e-07
   - 组开关：**有变换出现即自动装 `TransformSystem`**（`Context::RegisterTransform`），不再依赖"组件计数"；
   - **搬迁中发现并修掉一个真 bug**：访问器 setter 原先只写存储、不累积 `change_masks`，而 `TransformSystem::ShouldUpdateTransform` 以掩码为硬判据 ⇒ 只经访问器写入的行（连同子孙）**永不上传 GPU**；现由 `TransformAccessor::MarkLocalChanged` 统一记账（版本 +1、掩码累积、逐行 bump 子孙 WorldMatrix）；
   - 验证：全仓 Debug 构建 **0 真错误**（唯一错误是 `doc/backlog.md:109` 已登记的 TexConvCore 存量 LNK1104）；`TestTransformFlatStorage` / `TestRenderItemDataStorage` / `TestCSMIncrementalPass` **rc=0**；门 **42 PASS / 0 FAIL**；Test 15 = **13 源码契约 + 6 行为检查**（新增"经访问器写入必累积变更掩码"的契约与行为检查，专门防上面那个 bug 复活）；示例 ClockUse / RecursiveCube / ComputeTransformHierarchy / GizmoUsage / BasicLitSunDirection / IBLEnvironment / LoadScene / RayPicking 等 **0 error 行**；
-  - **未验证项（诚实标注）**：**动效的视觉确认未完成**——引擎在窗口隐藏/最小化时整帧跳过（`src/Work/WorkManager.cpp:93` `if(!has_window || win->IsVisible())`），把窗口前置需要用户同意（本次已超时未获同意）；而截图工具能截隐藏窗口 ⇒ 曾把"隐藏窗口的静止帧"误判成"画面冻结"。需要一次前台可见的 `RecursiveCube`/`ClockUse` 目视确认（掩码修复的直接观感是"物体真的会动"）。
+  - **未验证项（诚实标注）**：**动效的视觉确认未完成**——引擎在窗口隐藏/最小化时整帧跳过（`src/App/Work/WorkManager.cpp:93` `if(!has_window || win->IsVisible())`），把窗口前置需要用户同意（本次已超时未获同意）；而截图工具能截隐藏窗口 ⇒ 曾把"隐藏窗口的静止帧"误判成"画面冻结"。需要一次前台可见的 `RecursiveCube`/`ClockUse` 目视确认（掩码修复的直接观感是"物体真的会动"）。
   - **用户实测发现的真回归（已修）**：`RecursiveCube` 里 92 个实例全画在原点且不动。根因是组件退役时**丢了三条"对世界的副作用"**：
     ① `SetMobility` 不再通知世界把该行在静态/可动列表之间换边（`Context::MigrateTransform`）⇒ 该类行停在旧通道，渲染侧的实例→行索引映射取不到它 ⇒ 取默认行（单位矩阵）⇒ 全在原点且永不更新；
     ② `SetParent` 不再维护存储**子表**（HEAD 的组件在 `SetParent` 里做 `AddChild/RemoveChild`）⇒ 子孙标脏/版本 bump 的遍历失效；
@@ -1046,7 +1046,7 @@ build/out/Windows_64_Debug/TestCSMIncrementalPass.exe                # 期望全
      - **删组件**：`BoundingBoxComponent.{h,cpp}` 已 `git rm`（含它的**全局静态共享存储** `sharedStorage` —— 违反 v2 §1 世界私有/单一真源）；`GetSerializationType()`（零调用者）与 `IsDirty/ClearDirty/dirtyFlags`（零消费者）一并删除。全仓 `grep BoundingBoxComponent inc src example` = **0**。
      - **调用点**：`PrimitiveBatchPipeline` 两个函数签名改为传数据（`const math::AABB&` / `const glm::vec3& ×2`），`LineRenderPipeline`、`LineBoundsUpdateSystem` 改 accessor；无兼容层。
      - **⚠ 行布局硬教训**：行内**不得**存 `math::AABB` —— 本仓全局 `GLM_FORCE_DEFAULT_ALIGNED_GENTYPES` 下 `sizeof(glm::vec3)=16` 且 AABB 自带 352 B 派生缓存（6 face center + 6 plane）⇒ 实测每行 **717 B**（比旧实现大 10 倍）；改存 min/max 后 **77 B（≈9.3× 缩减）**。另：不要为"让 `ValueArray<重型类型>` 能实例化"而给第三方类型打全局 `operator==` 补丁（ODR 风险）——改行布局即可消除该需求。
-     - **验证**：清除整棵 obj 树重编；build 0 error（仅 4 条既有 `src/InlineGeometry` C4715）；`TestBoundingBoxStorage`/`TestTransformFlatStorage`/`TestRenderItemDataStorage`/`TestCSMIncrementalPass` 全 rc=0；门 rc=0；Test 4 实测每行 77 B / 7 条平行数组。
+     - **验证**：清除整棵 obj 树重编；build 0 error（仅 4 条既有 `src/Scene/InlineGeometry` C4715）；`TestBoundingBoxStorage`/`TestTransformFlatStorage`/`TestRenderItemDataStorage`/`TestCSMIncrementalPass` 全 rc=0；门 rc=0；Test 4 实测每行 77 B / 7 条平行数组。
      - **反证（含防假绿）**：抽掉 `Deallocate` 的 `generations[id] = 0;` ⇒ 清该目标 `.dir` 重编（obj mtime 00:18:57 晚于头 00:18:34）⇒ `rc=1`、文案"释放后世代未归 0（行未失效）"；恢复后重编全绿。**第一次反证曾是假绿**（MSBuild 未重编该 TU，跑的旧二进制全 Passed）——本仓头文件依赖跟踪不可靠，见 §9 教训。
 2. `VisibilityComponent`（最接近纯数据）。
    - **状态：✅ 已完成（2026-10-01）**
@@ -1121,9 +1121,9 @@ build/out/Windows_64_Debug/TestCSMIncrementalPass.exe                # 期望全
     原口径（保留备查）：`Geometry`（引用资源行 + draw range + 变体索引）/ `MaterialBinding`（→Data/Variant/Runtime）/ `ShadowProxy`（现 `ShadowComponent` 正名）/ LOD 钩子；同时删两处 OOP 缓存（`cached_shadow_component`、`PrimitiveComponent.cpp:643` 的 `bound_render_item_storage`）⇒ **删 `PrimitiveComponent`/`RenderableComponent`/`InstancedPrimitiveComponent`**。
    - **★ 追加靶子（2026-10-01 侦察发现）**：现在"可见性"语义有**三份真值** —— ① 实体级 `VisibilityDataStorage`（读侧 `RenderPrimitiveCollectSystem.cpp:1348/:1458`、`LineRenderPipeline.cpp:441`）；② `RenderableComponent::visible`（`PrimitiveComponent` 继承；读侧同文件 `:1344/:1446/:1448`、`PrimitiveComponent.cpp`、`GizmoUnified.AssetVisual.inl`、示例）；③ `LinesComponent::visible`（读侧 `LineRenderPipeline.cpp:431`）。渲染剔除实际是 **① OR ②** / **③ OR ①**。本项要**收敛成一份真值**：实体级 `visible` 作为唯一可见性真值，组件侧只保留"能力/可渲染性"语义（如 `CanRender()`、几何有效性），同义字段删除或改名，不留双写。另需确认**阴影收集链**是否也应查可见性（当前未见）。
   A6 **`CameraComponent`**（独立；注意深层虚继承）— ✅ **代码已落地并通过我方独立复核（2026-10-01）**：
-    - **真实改动**（`git status` 地面真值）：**16 文件 / +832 −477** —— `inc/hgl/ecs/components/CameraComponent.h`、`src/ecs/components/CameraComponent.cpp`、`inc/hgl/ecs/core/Context.h`+`.cpp`、`inc/hgl/ecs/support/storage/CameraInfoStorage.h`+`.cpp`、`inc/hgl/ecs/support/storage/CameraSlotGuard.h`+`.cpp`、`inc/hgl/ecs/systems/tick/CameraSystem.h`+`.cpp`、`inc/hgl/graph/ubo/GlobalAddresses.h`、`src/ecs/support/{PipelineMaterialRenderer,line/LineRenderPipeline,text/TextRenderPipeline}.cpp`、`src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp`、`src/ecs/tests/TestCSMIncrementalPass.cpp`。
+    - **真实改动**（`git status` 地面真值）：**16 文件 / +832 −477** —— `inc/hgl/ecs/components/CameraComponent.h`、`src/ecs/components/CameraComponent.cpp`、`inc/hgl/ecs/core/Context.h`+`.cpp`、`inc/hgl/ecs/support/storage/CameraInfoStorage.h`+`.cpp`、`inc/hgl/ecs/support/storage/CameraSlotGuard.h`+`.cpp`、`inc/hgl/ecs/systems/tick/CameraSystem.h`+`.cpp`、`inc/hgl/scene/ubo/GlobalAddresses.h`、`src/ecs/support/{PipelineMaterialRenderer,line/LineRenderPipeline,text/TextRenderPipeline}.cpp`、`src/ecs/systems/render/light_shadow/EnvironmentSystem.cpp`、`src/ecs/tests/TestCSMIncrementalPass.cpp`。
     - **新 API（世界级、终态形状）**：`ECSContext::GetCamera(slot)` / `GetDefaultCamera()` / `GetCameraSlot(camera)`（`Context.h:445` 等），契约测试落在 **`TestCSMIncrementalPass.cpp:1232/:1259/:3472/:3705-3770`**（断言消息即"世界级访问器必须与三级解析同一落点"）。
-    - **地址档口径**：`GlobalAddresses.h:18` 注明"地址归口口径（三档，定稿见 `doc/world-addresses-and-camera-model-plan.md`）"，`:55-59` 给出 **相机行号 ↔ 帧槽**映射（`camera_row = 槽号*槽总数 + 帧槽`；`GlobalAddressesSlotFromCameraRow(row) = row % kGlobalAddressesSlotCount`）；`CameraSlotGuard.h` 是"**系统内建相机**的槽宿主（RAII 持有）"⇒ 与"0 号槽恒为默认相机 + 系统提供默认相机"的定稿模型一致。`WorldAddresses.h` 位于 `inc/hgl/graph/ubo/`。
+    - **地址档口径**：`GlobalAddresses.h:18` 注明"地址归口口径（三档，定稿见 `doc/world-addresses-and-camera-model-plan.md`）"，`:55-59` 给出 **相机行号 ↔ 帧槽**映射（`camera_row = 槽号*槽总数 + 帧槽`；`GlobalAddressesSlotFromCameraRow(row) = row % kGlobalAddressesSlotCount`）；`CameraSlotGuard.h` 是"**系统内建相机**的槽宿主（RAII 持有）"⇒ 与"0 号槽恒为默认相机 + 系统提供默认相机"的定稿模型一致。`WorldAddresses.h` 位于 `inc/hgl/scene/ubo/`。
     - **实测证据（我方清 obj 重编，13 目标）**：build **rc=0 / 0 error / 4 条既有 C4715**；**10 个测试 rc=0**（含 A6 新增的相机契约）+ 门 **rc=0**；`PBRSpheres`/`CascadeShadowMap`/`GizmoUsage`/`LineRender`/`RayPicking` 各 8 秒 **0 真 error + 对拍不一致行 0**；`CSM_PASS_LOG=1` 探针唯一值组与 A5b 基线**逐字一致**（`rows=19/60/61 shared=同值 owned=0 slots=20/104/105`）。
     - **⚠ 子代理报告不可信（记账 + 教训）**：该子代理的汇报里**组件路径写成 `ecs/component/`（单数，不存在）**、**测试名写成一整套仓库里不存在的 `test_camera_resolve`/`test_world_addresses` 等**（真实测试是 `TestCSMIncrementalPass` 等）、`CameraComponent` 引用数报 27（实测 **287 处/48 文件**）、`files_changed` 只报 5 个（实测 16），且**从未读自己那条批量构建结果**。⇒ **教训：子代理汇报里的文件清单、测试名、计数一律不可信，必须用 `git status --porcelain` / `git diff --shortstat` / `ls src/ecs/support/*Test*.cpp` / 真跑 exe 核对地面真值**（本次 A6 的验收完全建立在我方证据上）。
     - **开放项（记入 A7 收口）**：① A6 **未改 `example/`**（子代理声称"示例侧 6 处"为假）⇒ 287 处 `CameraComponent` 引用仍含示例，A7 需定：作者侧是否迁到世界级访问器；② 确认 A6 未留下**第二套相机读取路径**（组件级旧读法 vs 世界级访问器是否成了双真值）；③ `positionSourceSpec`/`transformPolicySpec`/`overridePipeline` 在 A5b 删除后的连带影响，A7 一并复核。
@@ -1136,7 +1136,7 @@ build/out/Windows_64_Debug/TestCSMIncrementalPass.exe                # 期望全
       - **注意（我核 grep 的口径）**：`grep -rEn '(VisibilitySystem|BoundingBoxComponent|VisibilityComponent)'` 仍会命中 `TestCSMIncrementalPass.cpp:4100-4109` 的 **4 处禁复活契约针**，`grep legacy` 会命中 `legacy_collect`（`RenderPrimitiveCollectSystem.cpp:1756/1766/1866/1876` + 契约 `:4043`）——**这些是刻意保留的针/参考实现名，不是残留**。
       - **⚠ 待用户拍板（A7a 唯一不等价改写）** → ✅ **已拍板（2026-10-01，用户）**：**"有几何但无材质来源"在终态不存在** —— 它不是剔除条件，而是**材质错误**：必须走**已有的保底棋盘格材质渲染出来**，并**按颜色标注错误种类**（"我们前面有做一个保底的棋盘格材质，根据颜色来标注是何等错误"）。机制真名：`graph::mtl::GetFallbackResolvedMaterialID()`（`inc/hgl/mtl/MaterialResolver.h:122`，已用于 `RenderPrimitiveCollectSystem.cpp:345/821/996/1399`、`ShaderProgramManager.cpp:43/46`）+ `builtin/checkerboard_2d`/`builtin/checkerboard_3d` 系列（含 forward/depth/alpha/shadow 变体）。⇒ **A7b 按此实现**（不再剔除/不再只打告警；表驱动、无特例 if）。
     - **A7b（进行中，已派）** → ✅ **已完成并通过我方独立复核（2026-10-01）**：
-      - **⚠ 最重要的订正：用户记忆中的"保底棋盘格材质 + 按颜色标错误种类"在仓里不存在**。实测：`graph::mtl::GetFallbackResolvedMaterialID()`（`inc/hgl/mtl/MaterialResolver.h:122`）返回的是**字面量 `builtin/pure_color`**（纯色 unlit + **材质数据行**颜色：`unlit_source.glsl:17-23` 读 `MTL_ROW(sourceInput.dataIndex)` 的 `EmissiveSurfaceRow.color`，行结构 `inc/hgl/graph/ssbo/MaterialDataRows.h:29-32`）；`builtin/checkerboard_2d|3d` 是**普通文件材质**、棋盘格颜色**写死灰度**（`checkerboard_3d_source.glsl:53-56`、`checkerboard_2d_source.glsl:18-21`）、**不在回退链上**（只在 ShaderGen 文档回归与门里被引用）；且门把"回退 ID == `builtin/pure_color`"（SchemaGate:3534）与"material TOML 文件数 == 14"〔2026-10-11：原 15，ShadowMap 示例退场删掉 1 个材质档〕（SchemaGate:3360-3367）双双钉死 ⇒ **换成棋盘格外观需要单独一轮**〔**2026-10-14 订正（B4）**：该结论**已过期** —— 两套 checkerboard 已于 **2026-10-12** 接进回退链（`inc/hgl/mtl/MaterialRecipe.h:466,472` 的 `builtin/checkerboard_3d` 规则 + `MaterialResolver.h:126` 的"错误种类 ⇒ 棋盘格"注释）⇒ **不再是"需单独一轮"**；仍待做的是**标记色上色 + 2D/3D 分派**（账本 §1 功能项）。文中 `SchemaGate:3534` / `:3360-3367` 是**行号引用**，会随门源码漂移 —— 现行口径按**门 case 名**（如 `S.material-fallback-definitions-exist`）引用。〕（改 `checkerboard_*_source.glsl` 读 EmissiveSurface 标记色 + 同步两个 ShaderGen 门）。
+      - **⚠ 最重要的订正：用户记忆中的"保底棋盘格材质 + 按颜色标错误种类"在仓里不存在**。实测：`graph::mtl::GetFallbackResolvedMaterialID()`（`inc/hgl/mtl/MaterialResolver.h:122`）返回的是**字面量 `builtin/pure_color`**（纯色 unlit + **材质数据行**颜色：`unlit_source.glsl:17-23` 读 `MTL_ROW(sourceInput.dataIndex)` 的 `EmissiveSurfaceRow.color`，行结构 `inc/hgl/scene/ssbo/MaterialDataRows.h:29-32`）；`builtin/checkerboard_2d|3d` 是**普通文件材质**、棋盘格颜色**写死灰度**（`checkerboard_3d_source.glsl:53-56`、`checkerboard_2d_source.glsl:18-21`）、**不在回退链上**（只在 ShaderGen 文档回归与门里被引用）；且门把"回退 ID == `builtin/pure_color`"（SchemaGate:3534）与"material TOML 文件数 == 14"〔2026-10-11：原 15，ShadowMap 示例退场删掉 1 个材质档〕（SchemaGate:3360-3367）双双钉死 ⇒ **换成棋盘格外观需要单独一轮**〔**2026-10-14 订正（B4）**：该结论**已过期** —— 两套 checkerboard 已于 **2026-10-12** 接进回退链（`inc/hgl/mtl/MaterialRecipe.h:466,472` 的 `builtin/checkerboard_3d` 规则 + `MaterialResolver.h:126` 的"错误种类 ⇒ 棋盘格"注释）⇒ **不再是"需单独一轮"**；仍待做的是**标记色上色 + 2D/3D 分派**（账本 §1 功能项）。文中 `SchemaGate:3534` / `:3360-3367` 是**行号引用**，会随门源码漂移 —— 现行口径按**门 case 名**（如 `S.material-fallback-definitions-exist`）引用。〕（改 `checkerboard_*_source.glsl` 读 EmissiveSurface 标记色 + 同步两个 ShaderGen 门）。
       - **实际做的（就地扩既有回退机制，数据驱动有界，不新造并行机制）**：`MaterialRecipe.h` 新增 `MaterialErrorKind{None,MissingMaterialSource,UnknownResolvedMaterial,Count}` + 有界规则表 `kFallbackMaterialRules`（kind → {definition_id, marker_color[4], marker_name}，static_assert 同序/非空/颜色∈[0,1]）+ `GetFallbackMaterialRule`/`ClassifyMaterialErrorKind`；`MaterialRecipe` 增 `fallback_error_kind`/`fallback_marker_color[4]` **并纳入 `HashMaterialRecipe`**（否则同保底定义的不同错误种类会共用运行时行、颜色串味）；`GetFallbackResolvedMaterialID(MaterialErrorKind)` 重载（**无参重载 = None ⇒ 仍返回 `builtin/pure_color`，门 F 不破**）+ 新入口 `BuildFallbackMaterialRecipe`；`NormalizeRecipe` 就地扩为"空 ID ⇒ MissingMaterialSource / 未知 ID ⇒ UnknownResolvedMaterial"并记种类+颜色；策略表新增需求位 **`RenderNeed::FallbackMaterial = 1u<<5`**（`RENDER_NEED_COUNT` 5→6）且 **`CollectForCurrentPass` 去掉 `HasMaterialSource` 硬要求**，新增规则 `{Geometry 槽, forbidden_facts=HasMaterialSource}`；收集链新增 `ResolveFallbackMaterialErrorKind`/`AcquireFallbackMarkerRow`（按 (注册表,种类) 缓存根颜色行，有界）/`AttachFallbackMarkerColor`（经既有 EmissiveSurface 材质数据行下发）；`PrimitiveBatchPipeline.cpp` 删除"以 `HasAnyMaterialSource` 静默失败告警"的写法（新语义下无材质也会进批次，失败必须留痕）。颜色取值：MissingMaterialSource = **洋红 (1,0,1,1)**、UnknownResolvedMaterial = **橙 (1,0.5,0,1)**。
       - **对拍口径变化（未静默放水）**：旧参考实现里那条 `&& HasAnyMaterialSource(...)` 比较**删除**（保留会让守卫对每个无材质实体报假警报），但**同时新增独立守卫 `ParityCheckFallbackMaterial`**（表侧 = `RenderNeed::FallbackMaterial`，参考侧 = `!HasAnyMaterialSource(owner)` 事实求反，两个收集循环各一次）+ 汇总行增加 `fallback=/不一致=` 字段 + 破坏验证证明有牙（Test 5 自检 + 两处调用全拿掉 ⇒ Test 26 rc=26）。
       - **实测证据（我方清 obj 重编 23 目标）**：build **rc=0 / 0 error / 4 条既有 C4715**；**10 个测试 rc=0** + 门 **rc=0**；`PBRSpheres`/`CascadeShadowMap`/`GizmoUsage`/`ShadowMap` 各 8 秒 **0 真 error + 对拍不一致行 0**，且新增字段实测非空有牙：`fallback=88499/不一致=0`、`176399/0`、`23099/0`、`25199/0`；探针逐字与基线一致；`HasAnyMaterialSource` 作判据 **0 处**（改前 3）；旧告警串只剩测试里的禁复活 needle；新机制符号在位（`MaterialErrorKind` 6 文件、`BuildFallbackMaterialRecipe` 6 处、`RenderNeed::FallbackMaterial` 12 处）。
@@ -1279,7 +1279,7 @@ build **0 error** → 门 **42 PASS / 0 FAIL** → 三测试 **rc=0** → 示例
 **33** 个文件，如 `example/Shadow/CascadeShadowMap.cpp:1264-1272`）。
 
 **验证（清 obj 后一次性全量重编 63 目标 = 10 测试 + 门 + 49 示例；rc/数字均实测）**
-- build rc=0、error=**0**、warning 仅 **4** 条既有 `C4715`（`src/InlineGeometry/{Arch,HollowGear,SolidGear,Teardrop}.cpp`）
+- build rc=0、error=**0**、warning 仅 **4** 条既有 `C4715`（`src/Scene/InlineGeometry/{Arch,HollowGear,SolidGear,Teardrop}.cpp`）
 - 10 测试全 rc=0 + 门 rc=0（**42 PASS / 0 FAIL**）；`TestCSMIncrementalPass` 新增 **Test 28**：
   行为（两种句柄同落点 / `GetOrCreate*` 幂等 / 无效句柄 nullptr）+ 4 条存在性契约 +
   **8 条计数式直通契约**（指针版直通各 2/2/2/2 与 1/1/1/1；「`GetEntity(owner)` 出现 11 次」）

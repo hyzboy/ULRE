@@ -2,7 +2,7 @@
 
 > 面向两类读者：想在示例/引擎里「用 URI 拿资产」的调用方，以及想「新增一种资产类型」的实现者。
 > 相关代码：`inc/hgl/asset/AssetURI.h`、`inc/hgl/asset/AssetFactory.h`、
-> `inc/hgl/graph/asset/GeometryAssetObject.h`、`inc/hgl/graph/asset/GeometryAssetRegistry.h`。
+> `inc/hgl/scene/asset/GeometryAssetObject.h`、`inc/hgl/scene/asset/GeometryAssetRegistry.h`。
 
 ---
 
@@ -357,7 +357,7 @@ Geometry *CreateGeometryFromSpec(GeometryCreater*, const GeometryAssetSpec&);
    ```
    `RANGE_SIZE` 会自动跟着 `ENUM_CLASS_RANGE` 上界变，`AssetFactory::loaders[]` 无需手改。
 
-2. **资产对象外壳**（新建文件，如 `inc/hgl/graph/asset/` 下放一个 `SkeletonAssetObject.h`）
+2. **资产对象外壳**（新建文件，如 `inc/hgl/scene/asset/` 下放一个 `SkeletonAssetObject.h`）
    继承 `asset::AssetObject`，`GetClassMetaInfo()` 返回生成物里的 `Class_SkeletonSpec`
    （由 `HGL_ASSET_STRUCT` 自动生成，见 `doc/assetgen-rebuild-guide.md`）。
 

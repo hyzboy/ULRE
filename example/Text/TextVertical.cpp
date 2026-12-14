@@ -1,11 +1,11 @@
 #include<hgl/io/LoadString.h>
-#include<hgl/graph/asset/AssetSourceMount.h>
+#include<hgl/scene/asset/AssetSourceMount.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/components/TextComponent.h>
-#include<hgl/graph/font/FontSource.h>
-#include<hgl/graph/font/TextCharSSBO.h>
+#include<hgl/scene/font/FontSource.h>
+#include<hgl/scene/font/TextCharSSBO.h>
 #include<hgl/color/Color4ub.h>
-#include<hgl/framework/WorkManager.h>
+#include<hgl/app/WorkManager.h>
 
 using namespace hgl;
 using namespace hgl::ecs;

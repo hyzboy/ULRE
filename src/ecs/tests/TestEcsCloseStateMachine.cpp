@@ -20,7 +20,7 @@
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/core/system/System.h>
-#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/vk/VKDeviceClose.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

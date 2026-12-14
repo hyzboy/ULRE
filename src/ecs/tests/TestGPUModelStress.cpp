@@ -15,9 +15,9 @@
  */
 
 #include <hgl/CoreType.h>
-#include <hgl/graph/ssbo/InstanceCustomData.h>
-#include <hgl/graph/ssbo/ModelTemplateRows.h>
-#include <hgl/graph/ubo/ModelExpansionArena.h>
+#include <hgl/scene/ssbo/InstanceCustomData.h>
+#include <hgl/scene/ssbo/ModelTemplateRows.h>
+#include <hgl/scene/ubo/ModelExpansionArena.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/math/Matrix.h>

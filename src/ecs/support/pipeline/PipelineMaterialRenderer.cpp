@@ -8,10 +8,10 @@
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/transform/TransformAssignmentBuffer.h>
 #include<hgl/ecs/core/render/MaterialBatch.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/ShaderBufferSources.h>
-#include<hgl/graph/render/RenderContext.h>
-#include<hgl/graph/ubo/GlobalAddresses.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/mtl/ShaderBufferSources.h>
+#include<hgl/scene/render/RenderContext.h>
+#include<hgl/scene/ubo/GlobalAddresses.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VKBindlessTextureManager.h>
 #include<hgl/vk/VKCommandBuffer.h>
@@ -21,13 +21,13 @@
 #include<hgl/vk/buffer/IndirectCommandBuffer.h>
 #include<hgl/vk/buffer/BufferOwner.h>
 #include<hgl/vk/VKBindlessTextureManager.h>
-#include<hgl/graph/RootAddressPush.h>
-#include<hgl/graph/ShaderBufferSources.h>
+#include<hgl/scene/RootAddressPush.h>
+#include<hgl/mtl/ShaderBufferSources.h>
 #include<hgl/vk/VKBufferReadback.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/time/Time.h>
 #include<hgl/vk/FrameDebugger.h>
-#include<hgl/graph/module/BufferManager.h>
+#include<hgl/scene/module/BufferManager.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
 
 #include<hgl/mtl/MtlCompat.h>

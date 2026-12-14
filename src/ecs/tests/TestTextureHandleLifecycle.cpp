@@ -21,9 +21,9 @@
 // 运行：`TestTextureHandleLifecycle`，退出码 0 = 全部通过。
 
 #include <hgl/ecs/components/Sprite2DComponent.h>
-#include <hgl/graph/module/TextureAssetTable.h>
-#include <hgl/graph/module/TextureManager.h>
-#include <hgl/graph/module/GpuUploadQueue.h>
+#include <hgl/scene/module/TextureAssetTable.h>
+#include <hgl/scene/module/TextureManager.h>
+#include <hgl/scene/module/GpuUploadQueue.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
@@ -338,7 +338,7 @@ namespace
     {
         AnsiString src;
 
-        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/TextureManager.cpp"), src),
+        if (!Check(ReadSource(OS_TEXT("src/Scene/module/TextureManager.cpp"), src),
                    "T1 源码契约：必须能读到 TextureManager 实现"))
             return;
 
@@ -368,7 +368,7 @@ namespace
     {
         AnsiString src;
 
-        if (!Check(ReadSource(OS_TEXT("inc/hgl/graph/module/TextureManager.h"), src),
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/module/TextureManager.h"), src),
                    "T2 源码契约：必须能读到 TextureManager 头文件"))
             return;
 
@@ -409,7 +409,7 @@ namespace
     {
         AnsiString src;
 
-        if (!Check(ReadSource(OS_TEXT("inc/hgl/graph/module/TextureAssetTable.h"), src),
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/module/TextureAssetTable.h"), src),
                    "T2 源码契约：必须能读到 TextureAssetTable 头文件"))
             return;
 
@@ -686,7 +686,7 @@ namespace
         // 源码契约保留为顺序护栏：回调必须早于 PushCompleted。
         AnsiString src;
 
-        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/GpuUploadQueue.cpp"), src),
+        if (!Check(ReadSource(OS_TEXT("src/Scene/module/GpuUploadQueue.cpp"), src),
                    "T4 源码契约：必须能读到 GpuUploadQueue 实现"))
             return;
 
@@ -762,7 +762,7 @@ namespace
               "C01 状态契约：终态回调执行期间任务不得仍作为就绪任务留在队列中");
 
         AnsiString src;
-        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/GpuUploadQueue.cpp"), src),
+        if (!Check(ReadSource(OS_TEXT("src/Scene/module/GpuUploadQueue.cpp"), src),
                    "C01 源码契约：必须能读到 GpuUploadQueue 实现"))
             return;
 
@@ -863,7 +863,7 @@ namespace
     {
         // 1. 源码契约：Quiesce 结算在飞任务必须将其移出在飞队列并压入完成表
         AnsiString queue_cpp;
-        if (Check(ReadSource(OS_TEXT("src/SceneGraph/module/GpuUploadQueue.cpp"), queue_cpp),
+        if (Check(ReadSource(OS_TEXT("src/Scene/module/GpuUploadQueue.cpp"), queue_cpp),
                   "C01 Quiesce 源码契约：必须能读到 GpuUploadQueue.cpp"))
         {
             const int quiesce_pos = queue_cpp.FindString(AnsiString("GpuUploadQueue::QuiesceOwner"));
@@ -954,7 +954,7 @@ namespace
     void TestWaitTaskLockBoundaryContract()
     {
         AnsiString queue_cpp;
-        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/GpuUploadQueue.cpp"), queue_cpp),
+        if (!Check(ReadSource(OS_TEXT("src/Scene/module/GpuUploadQueue.cpp"), queue_cpp),
                    "C01 WaitTask 源码契约：必须能读到 GpuUploadQueue.cpp"))
             return;
 
@@ -1069,7 +1069,7 @@ namespace
         // 资产永久停在 Loading。
         AnsiString src;
 
-        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/TextureAssetTable.cpp"), src),
+        if (!Check(ReadSource(OS_TEXT("src/Scene/module/TextureAssetTable.cpp"), src),
                    "T4 源码契约：必须能读到 TextureAssetTable 实现"))
             return;
 
@@ -1139,15 +1139,15 @@ namespace
     {
         AnsiString table_h, table_cpp, manager_h;
 
-        if (!Check(ReadSource(OS_TEXT("inc/hgl/graph/module/TextureAssetTable.h"), table_h),
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/module/TextureAssetTable.h"), table_h),
                    "T5 源码契约：必须能读到 TextureAssetTable 头文件"))
             return;
 
-        if (!Check(ReadSource(OS_TEXT("src/SceneGraph/module/TextureAssetTable.cpp"), table_cpp),
+        if (!Check(ReadSource(OS_TEXT("src/Scene/module/TextureAssetTable.cpp"), table_cpp),
                    "T5 源码契约：必须能读到 TextureAssetTable 实现"))
             return;
 
-        if (!Check(ReadSource(OS_TEXT("inc/hgl/graph/module/TextureManager.h"), manager_h),
+        if (!Check(ReadSource(OS_TEXT("inc/hgl/scene/module/TextureManager.h"), manager_h),
                    "T5 源码契约：必须能读到 TextureManager 头文件"))
             return;
 

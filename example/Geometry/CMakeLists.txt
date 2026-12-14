@@ -1,4 +1,4 @@
-include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../src/SceneGraph/Vulkan)        # For GeometryTest
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../src/Scene/Vulkan)        # For GeometryTest
 
 # 2026-12-09：_Obsolete/ 已正式弃用并从仓库删除
 #   ExtrudedPolygonTest  —— 旧版手动销毁路径退役，未保留替代实现

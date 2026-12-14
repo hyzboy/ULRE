@@ -170,9 +170,9 @@ mtldata:@pbr_10x10_grid
 
 | 组件 | 位置 | 职责 |
 |---|---|---|
-| `MaterialDataBlockAsset` | `inc/hgl/graph/asset/MaterialDataBlockAsset.h` | 一份块的句柄 + 状态机 |
-| `MaterialDataBlockRegistry` | `inc/hgl/graph/asset/MaterialDataBlockRegistry.h` | 加载 / 按名字或路径查 / 整块上传 |
-| `MaterialDataBlockObject` | `inc/hgl/graph/asset/MaterialDataBlockObject.h` | `AssetObject` 外壳 + `AssetFactory` 加载器 |
+| `MaterialDataBlockAsset` | `inc/hgl/scene/asset/MaterialDataBlockAsset.h` | 一份块的句柄 + 状态机 |
+| `MaterialDataBlockRegistry` | `inc/hgl/scene/asset/MaterialDataBlockRegistry.h` | 加载 / 按名字或路径查 / 整块上传 |
+| `MaterialDataBlockObject` | `inc/hgl/scene/asset/MaterialDataBlockObject.h` | `AssetObject` 外壳 + `AssetFactory` 加载器 |
 
 ### 4.1 状态机
 
@@ -264,9 +264,9 @@ builder->WithMaterialDataRow(ToOSString(PBR_GRID_DATA_PATH), row * GRID_SIZE + c
 
 | 入口 | 位置 | 管什么 |
 |---|---|---|
-| `GlobalSSBORowRangeLease::GetGlobalSSBOBindingAt(i)` | `inc/hgl/graph/module/GlobalSSBOBufferRegistry.h` | 池层：把「池内偏移」换成 `GlobalSSBOBinding` |
-| `GlobalSSBOBinding::RowOffset(delta)` | `inc/hgl/graph/ssbo/GlobalSSBOTypes.h` | 值层：同块相邻行（纯算术，无副作用） |
-| `WorkObject::GetMaterialDataBinding(uri, row, out)` | `inc/hgl/framework/WorkObject.h` | 门面层：URI → 块 → 上传 → 行绑定 |
+| `GlobalSSBORowRangeLease::GetGlobalSSBOBindingAt(i)` | `inc/hgl/scene/module/GlobalSSBOBufferRegistry.h` | 池层：把「池内偏移」换成 `GlobalSSBOBinding` |
+| `GlobalSSBOBinding::RowOffset(delta)` | `inc/hgl/scene/ssbo/GlobalSSBOTypes.h` | 值层：同块相邻行（纯算术，无副作用） |
+| `WorkObject::GetMaterialDataBinding(uri, row, out)` | `inc/hgl/app/WorkObject.h` | 门面层：URI → 块 → 上传 → 行绑定 |
 
 ```cpp
 namespace

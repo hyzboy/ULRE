@@ -7,8 +7,8 @@
 //
 // 这三条把「示例不得自建/拆除顶点池」从词法扫描提升为编译期约束。
 
-#include <hgl/graph/geo/VertexDataManager.h>
-#include <hgl/graph/module/GeometryManager.h>
+#include <hgl/scene/geo/VertexDataManager.h>
+#include <hgl/scene/module/GeometryManager.h>
 #include <hgl/vk/buffer/BufferOwner.h>
 #include <hgl/vk/buffer/DeviceBuffer.h>
 #include <hgl/vk/buffer/IndexBuffer.h>
@@ -20,9 +20,9 @@
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/vk/VKOffscreenRenderTarget.h>
 #include <hgl/vk/VKRenderTargetSwapchain.h>
-#include <hgl/graph/font/FontSource.h>
-#include <hgl/graph/font/TileFont.h>
-#include <hgl/graph/font/MonoBitmapFontSource.h>
+#include <hgl/scene/font/FontSource.h>
+#include <hgl/scene/font/TileFont.h>
+#include <hgl/scene/font/MonoBitmapFontSource.h>
 #include <hgl/type/Smart.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

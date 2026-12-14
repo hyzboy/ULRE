@@ -3,7 +3,7 @@
 #include <hgl/type/Smart.h>
 #include <hgl/type/String.h>
 #include <hgl/ecs/support/storage/LightRowTable.h>
-#include <hgl/graph/ubo/ShadowInfo.h>
+#include <hgl/scene/ubo/ShadowInfo.h>
 #include <hgl/ecs/support/material/MaterialVariantTable.h>
 #include <hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include <hgl/ecs/support/material/MaterialAuthoringSideTable.h>

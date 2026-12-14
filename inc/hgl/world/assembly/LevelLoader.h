@@ -7,11 +7,11 @@
 #include <hgl/ecs/core/entity/EntityHandle.h>
 #include <hgl/vk/VkFwd.h>
 #include <hgl/core/ResourceHandle.h>
-#include <hgl/graph/asset/PrimitiveAsset.h>
-#include <hgl/graph/asset/GeometryAsset.h>
-#include <hgl/graph/asset/LevelSpec.h>
+#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/asset/GeometryAsset.h>
+#include <hgl/scene/asset/LevelSpec.h>
 #include <hgl/ecs/support/assembly/StaticMeshModelInstance.h>
-#include <hgl/graph/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/type/ManagedArray.h>
 
 namespace hgl::scene

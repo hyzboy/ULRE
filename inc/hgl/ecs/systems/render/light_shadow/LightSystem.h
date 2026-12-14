@@ -1,7 +1,7 @@
 #pragma once
 
 #include<hgl/ecs/systems/render/RenderSystem.h>
-#include<hgl/graph/ubo/LightRow.h>
+#include<hgl/scene/ubo/LightRow.h>
 #include<hgl/math/Vector.h>
 #include<hgl/color/Color4f.h>
 

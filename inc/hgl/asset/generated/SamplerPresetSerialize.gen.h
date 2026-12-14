@@ -7,8 +7,6 @@
 // ─────────────────────────────────────────────────────────────────────────────
 #pragma once
 
-#include<hgl/mtl/MtlCompat.h>
-
 #include <hgl/serialize/Archive.h>
 #include <hgl/mtl/SamplerPreset.h>
 #include <hgl/asset/generated/SamplerPresetMeta.gen.h>

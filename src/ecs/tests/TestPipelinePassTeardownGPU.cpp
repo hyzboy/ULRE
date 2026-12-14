@@ -16,8 +16,8 @@
 #include <hgl/vk/VKDeviceCreater.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKRenderPass.h>
-#include <hgl/graph/core/GraphicsContext.h>
-#include <hgl/graph/module/RenderPassManager.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/RenderPassManager.h>
 #include <hgl/platform/Window.h>
 #include <hgl/type/Smart.h>
 #include <hgl/log/Log.h>

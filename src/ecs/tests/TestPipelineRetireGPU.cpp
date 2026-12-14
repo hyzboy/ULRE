@@ -34,17 +34,17 @@
  * 其后任何失败一律判红，不再折算成跳过。
  */
 
-#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
-#include <hgl/graph/module/RenderPassManager.h>
-#include <hgl/graph/module/ShaderProgramManager.h>
+#include <hgl/scene/module/RenderPassManager.h>
+#include <hgl/scene/module/ShaderProgramManager.h>
 #include <hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include <hgl/ecs/core/render/ShaderProgramPipelineKey.h>
 #include <hgl/ecs/core/render/PrimitiveRenderItem.h>
 #include <hgl/ecs/core/render/RenderFrameCache.h>
 #include <hgl/ecs/core/render/MaterialBatch.h>
 #include <hgl/ecs/support/pipeline/MaterialBatchPlanCache.h>
-#include <hgl/graph/geo/GeometryVertexFormat.h>
+#include <hgl/scene/geo/GeometryVertexFormat.h>
 #include <hgl/common/RenderOptions.h>
 #include <hgl/mtl/MaterialResolver.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>

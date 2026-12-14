@@ -10,7 +10,7 @@
 // 第 3 条是重点：数据是脚本从原示例公式生成的，一旦有人手改数字，这里立刻红。
 
 #include <hgl/filesystem/FileSystem.h>
-#include <hgl/graph/asset/MaterialDataBlockSpec.h>
+#include <hgl/scene/asset/MaterialDataBlockSpec.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>

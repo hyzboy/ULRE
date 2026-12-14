@@ -7,7 +7,7 @@
 #include<hgl/vk/pipeline/VKPipelineResolver.h>
 #include<hgl/vk/VKShaderProgram.h>
 #include<hgl/mtl/MaterialRecipe.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/log/Log.h>
 #include<hgl/vk/VkCompatGraphTypes.h>
 

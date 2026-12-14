@@ -56,7 +56,7 @@
 | # | 位置 | 事实 | 判据 |
 |---|---|---|---|
 | B1 | `inc/hgl/mtl/MaterialRecipe.h:107-180` | 结构（17 字段：filter×3 / wrap×3 / swizzle×4 / compare / lod×3 / anisotropy / 2×has_*）+ `operator==` + `HashMaterialTextureSamplingOptions` ≈ **75 行** | 定义处 |
-| B2 | `src/ShaderMaterialData/ResolvedMaterialFile.cpp:493-710` | TOML 解析（`mag_filter`/`min_filter`/`mipmap_mode`/`u`/`v`/`w`/`r`/`g`/`b`/`a`/`compare_op`/`mip_lod_bias`/`min_lod`/`max_lod`/`max_anisotropy`/`anisotropy`/`swizzle` 等逐键 if-else）≈ **220 行** | 解析处 |
+| B2 | `src/MtlData/ResolvedMaterialFile.cpp:493-710` | TOML 解析（`mag_filter`/`min_filter`/`mipmap_mode`/`u`/`v`/`w`/`r`/`g`/`b`/`a`/`compare_op`/`mip_lod_bias`/`min_lod`/`max_lod`/`max_anisotropy`/`anisotropy`/`swizzle` 等逐键 if-else）≈ **220 行** | 解析处 |
 | B3 | **消费者 = 0** | `git grep -nw sampling -- src inc example ShaderLibrary` = 30 处 → 门 23 + 解析 3 + 声明 1 + GLSL/文本里无关词的注释 3 | 运行时绑定链（`RenderPrimitiveCollectSystem`、`MaterialData`）、GLSL 发射（`MaterialShaderEmitter` 的纹理通道宏只读 `channels`）、`VkSampler` 创建（`SamplerPresetLibrary` 读**另一个文件** `ShaderLibrary/sampler.toml`）都不读它 |
 | B4 | **授权面 = 0** | 15 份材质 TOML 中 `sampling` / `anisotropy` / `swizzle` / `compare_op` 各 **0 个文件**（只有 `channels` 3 个文件在用，且那是另一条通路） | 逐键 `grep -l <key> ShaderLibrary/material/*.toml \| wc -l` = 0 |
 
@@ -69,15 +69,15 @@
 
 | 枚举 | 实现 A | 实现 B（同语义第二份） | 备注 |
 |---|---|---|---|
-| `VkCompareOp` | `src/ShaderMaterialData/ResolvedMaterialFile.cpp:112-133`（`ParseCompareOp`，8 项） | `src/ShaderMaterialData/SamplerPreset.cpp:34-45`（`ParseCompareOp`，8 项） | **同名同语义两份实现** |
+| `VkCompareOp` | `src/MtlData/ResolvedMaterialFile.cpp:112-133`（`ParseCompareOp`，8 项） | `src/MtlData/SamplerPreset.cpp:34-45`（`ParseCompareOp`，8 项） | **同名同语义两份实现** |
 | 纹理 filter | `ResolvedMaterialFile.cpp:394-409`（`ParseTextureFilterMode` → `MaterialTextureFilterMode`，2 项） | `SamplerPreset.cpp:14-17`（`ParseFilter` → `VkFilter`，1 分支+默认） | 取值空间重叠、真源分离 |
 | 纹理 wrap | `ResolvedMaterialFile.cpp:411-435`（`ParseTextureWrapMode`，5 项） | `SamplerPreset.cpp:25-32`（`ParseAddressMode`，4 显式 + default） | 同上 |
-| 采样器类型名 | `ResolvedMaterialFile.cpp:377-392`（`ParseSampler`，6 项索引序） | `inc/hgl/mtl/MaterialRecipe.h:54-66`（`ToGLSLSamplerTypeName`，**零调用**）；另与 `inc/hgl/common/TextureSamplerTypeDef.h:105-152`（`SamplerTypeName` 数组 + `ParseSamplerType`）重叠 | **同一枚举反/正/第三方三张表** |
+| 采样器类型名 | `ResolvedMaterialFile.cpp:377-392`（`ParseSampler`，6 项索引序） | `inc/hgl/mtl/MaterialRecipe.h:54-66`（`ToGLSLSamplerTypeName`，**零调用**）；另与 `inc/hgl/graph/contracts/TextureSamplerTypeDef.h:105-152`（`SamplerTypeName` 数组 + `ParseSamplerType`）重叠 | **同一枚举反/正/第三方三张表** |
 | 纹理 compare | `ResolvedMaterialFile.cpp:464-491`（`ParseTextureCompareOp` → `MaterialTextureCompareOp`，8 项） | 上面两处 `VkCompareOp` 解析（第三份） | 三个平行实现 |
 
 **T1 单一真源注册表的覆盖盲区**（`枚举定义处` 提供 `Get*Name`/`Parse*` 的模式已用于
 `ShaderCodeModuleSemantic`、`GlobalSSBOType`、`ShaderModuleSlotRole`、`DescriptorSemantic`）：
-**未纳入** `GLSLSamplerType`〔S3b 待办：与 `inc/hgl/common/TextureSamplerTypeDef.h` 的 `SamplerType` 收敛〕、~~`MaterialTextureFilterMode`~~、~~`MaterialTextureWrapMode`~~、~~`MaterialTextureCompareOp`~~〔三者已随 S2 整删，2026-10-11〕、
+**未纳入** `GLSLSamplerType`〔S3b 待办：与 `inc/hgl/graph/contracts/TextureSamplerTypeDef.h` 的 `SamplerType` 收敛〕、~~`MaterialTextureFilterMode`~~、~~`MaterialTextureWrapMode`~~、~~`MaterialTextureCompareOp`~~〔三者已随 S2 整删，2026-10-11〕、
 `MaterialVertexProviderPolicy`（`ResolvedMaterialFile.cpp:58-74` 只有单向解析）、`ShaderCodeModuleKind`（`ShaderCodeModuleFile.cpp:153-163` 单向）、
 `MeshShaderMode`（`inc/hgl/mtl/MeshShaderMode.h:18-29` 单向）⇒ 与既定口径（T1/T2 之后"名字表收敛到枚举定义处"）不一致。
 
@@ -101,7 +101,7 @@
 | E3 | `MaterialShaderEmitter.cpp:388` 生产字面量 `"MaterialMeshIndexTables"`；`:609`/`:776`/`:788` 三处 `std::strcmp(..., "MaterialMeshIndexTables")` | 内部块名用字符串比较，无共享常量 | 1 生产 + 3 消费、字面量重复 4 次 |
 | E4 | ~~`FragmentTemplateComposer.cpp:536-694` `ComposeShadow`（整段 shadow GLSL 在 C++ 内逐块拼写）被 `:695` 唯一调用~~ | ~~唯一**不走 `.tmpl`** 的模板族~~ | ✅ **已修（超薄阶段六）**：`ComposeShadow` 整段删除，改由 `ShaderLibrary/fragment/shadow_caster.glsl.tmpl` 承载；四条 emission 通路全部走 `.tmpl` |
 | E5 | `SceneGraph/module/ShaderProgramManager.cpp:228-235` 模板路由嵌套三元（含"无 source 且无 ntb ⇒ Sky"隐含策略）；`:242`/`:263` 为 SkyCube / IBL 开的 surface/ambient 覆盖口 | 能力→模板的映射未表化 | 覆盖口的字段是通用的，但当前各只有 1 个声明者（`sky_cube.material.toml:14-15`、`lit_ibl.material.toml:17-18`） |
-| E6 | `src/ShaderMaterialData/SceneRenderTemplateResolver.cpp:5-60` | ForwardLit / Sky profile 逐行 `AddModule(role, name, path)` 硬编码（8 个槽） | 字面量各对应唯一模块文件；表化后即可消 |
+| E6 | `src/MtlData/SceneRenderTemplateResolver.cpp:5-60` | ForwardLit / Sky profile 逐行 `AddModule(role, name, path)` 硬编码（8 个槽） | 字面量各对应唯一模块文件；表化后即可消 |
 | E7 | `src/ShaderGen/contract/MaterialOutputContract.cpp:37-60 / 61-…` | `switch (pass)`→purpose、`switch (purpose)`→附件 | 领域固有（pass↔purpose），但形式是 switch 而非表 |
 | E8 | `DescriptorContract.cpp:77-83` | 为**恰好一个**语义（`LocalToWorldIndex`）硬写 `ssbo_type` 推导，紧邻又为 `MaterialPrivateData` 单列校验 | 属 A 层空转机制的一部分（随 A 一并处置） |
 
@@ -149,7 +149,7 @@
 
 | # | 协议 | 位置 | 现有守卫 |
 |---|---|---|---|
-| G1 | `sampler.toml` 的 `[[samplers]]` **出现顺序 = sampler 索引**（宏 `#define <name>Sampler <idx>u` 与运行时 `vkCreateSampler` 同源） | 生产/消费 `src/ShaderMaterialData/SamplerPreset.cpp:131-214`、`MaterialShaderEmitter.cpp:112-136`；表 `ShaderLibrary/sampler.toml` | **仅注释警告**（"插在中间会让所有已编译 shader 里的宏错位"），无任何校验 |
+| G1 | `sampler.toml` 的 `[[samplers]]` **出现顺序 = sampler 索引**（宏 `#define <name>Sampler <idx>u` 与运行时 `vkCreateSampler` 同源） | 生产/消费 `src/MtlData/SamplerPreset.cpp:131-214`、`MaterialShaderEmitter.cpp:112-136`；表 `ShaderLibrary/sampler.toml` | **仅注释警告**（"插在中间会让所有已编译 shader 里的宏错位"），无任何校验 |
 | G2 | fragment 模板的 **slot 数组顺序 = `#include` 发射顺序**，并隐含"SurfaceProvider 必须在 MaterialSourceProvider/NTBProvider 之后"（否则 GLSL 调用未声明函数） | 约定 `inc/hgl/mtl/RenderTemplate.h:92-104`（逐字写明"硬约束"）；消费 `FragmentTemplateComposer.cpp:340-364` | **仅注释 + 数组书写顺序**；无断言（重排会改生成文本 ⇒ program hash 变，但不会报错） |
 | G3 | 模板 **define 必须早于 module_includes**（`#ifndef` 取值依赖顺序） | `FragmentTemplateComposer.cpp:399-417`（`{{defines}}` 块位置）、`:508-516`（占位符回填） | **仅注释**；正确性靠 `.tmpl` 内占位符书写位置 |
 | G4 | `GenericMaterialBuilder.cpp` 的**语句顺序 = stage key / resource contract 的哈希输入序**（文件头自述"Do not reorder statements here"） | `src/ShaderGen/builder/GenericMaterialBuilder.cpp:1-8`（5 相位、Phase 3 注释同） | **仅注释**（`src/Vulkan/VKRenderPass.cpp:149-154` 的 recipe 归一化哨兵是同类做法的正例：那里是 fail-fast） |
@@ -398,7 +398,7 @@ buffer_reference 表达式。`material/shadow_receiver_source.glsl:233` 的 `con
 | 档 | 净删 | 内容 |
 |---|---|---|
 | `inc/hgl/mtl/MaterialRecipe.h` | −112 | `MaterialTextureFilterMode/WrapMode/Swizzle/CompareOp` 4 枚举 + `MaterialTextureSamplingOptions` + `operator==` + `HashMaterialTextureSamplingOptions` + `MaterialTextureDeclaration::sampling` 字段 |
-| `src/ShaderMaterialData/ResolvedMaterialFile.cpp` | −334 | `ParseTextureFilterMode/WrapMode/CompareOp/Swizzle/SwizzleOptions/TextureSamplingOptions` 6 个函数 + 调用点 + `ValidateTextureDeclarationKeys` 里 9 个 authoring 键 |
+| `src/MtlData/ResolvedMaterialFile.cpp` | −334 | `ParseTextureFilterMode/WrapMode/CompareOp/Swizzle/SwizzleOptions/TextureSamplingOptions` 6 个函数 + 调用点 + `ValidateTextureDeclarationKeys` 里 9 个 authoring 键 |
 | 门 `ShaderResourceSchemaRegressionGate.cpp` | −96/+新 1 用例 | 采样 TOML 输入、`S.material-definition-file-schema` 的采样断言、`changed_sampling` ABI 用例；2 处聚合初始化改 3 元 |
 | `doc/texture2darray-unified-texture-binding.md:216` | 标注 | dated 订正：该组 authoring 键整删，材质侧再写会被键校验拒绝 |
 
@@ -465,7 +465,7 @@ cook `38/0`；`PBRSpheres` 15s 0 错误；`CascadeShadowMap` 12s 0 错误。
 ### 10.5 新发现（未擅自处理）
 
 - **`src/Vulkan/VKString.{h,cpp}` 整套 Vk↔文本注册表 0 消费者**：`VkEnum2String`/`String2VkEnum`/`VkCullMode2String` 全仓无调用点，`IVulkanEnumStringList`/`VkGetEnumStringList` 仅出现在自身文件内。⇒ 真死代码（覆盖 compare/blend/cull，正是 S3a 收敛掉的那几份）。处置：删除（含其公共头）或日后并入公共头复用 —— **待拍板**。
-- **S3b 待办**：`GLSLSamplerType`（6 项，`ParseSampler` 按**索引序**映射名字 ⇒ 枚举顺序一改即静默错位）与 `inc/hgl/common/TextureSamplerTypeDef.h` 的 `SamplerType`（18 项，已带 `GetSamplerTypeName`/`ParseSamplerType`）是同一概念的两套；`ToGLSLSamplerTypeName` 0 调用。另有 3 个注册表盲区：`MaterialVertexProviderPolicy`、`ShaderCodeModuleKind`、`MeshShaderMode`（均只有单向解析）。
+- **S3b 待办**：`GLSLSamplerType`（6 项，`ParseSampler` 按**索引序**映射名字 ⇒ 枚举顺序一改即静默错位）与 `inc/hgl/graph/contracts/TextureSamplerTypeDef.h` 的 `SamplerType`（18 项，已带 `GetSamplerTypeName`/`ParseSamplerType`）是同一概念的两套；`ToGLSLSamplerTypeName` 0 调用。另有 3 个注册表盲区：`MaterialVertexProviderPolicy`、`ShaderCodeModuleKind`、`MeshShaderMode`（均只有单向解析）。
 
 ---
 
@@ -680,7 +680,7 @@ if (recipe.mtl_def_id.empty())
 | 位置 | 改动 |
 |---|---|
 | `inc/hgl/mtl/MaterialRecipe.h` | 删函数本体（8 行，含 `overwrite_existing` 形参） |
-| `src/ShaderMaterialData/MaterialResolver.cpp` | 删调用行（保留其上一行的直接赋值——那才是真正的来源） |
+| `src/MtlData/MaterialResolver.cpp` | 删调用行（保留其上一行的直接赋值——那才是真正的来源） |
 | `TestCSMIncrementalPass.cpp` | 新增 1 条禁复活针（文案写明"先证恒 no-op 再删，不是删参数了事"） |
 
 ### 15.2 验收（实测）
@@ -718,7 +718,7 @@ if (recipe.mtl_def_id.empty())
 
 ### 17.1 实测到的真实现状（与口径相反）
 
-任何一份材质 TOML 配置写错，整个进程**立即中止**：`src/ShaderMaterialData/MaterialResolver.cpp:213`
+任何一份材质 TOML 配置写错，整个进程**立即中止**：`src/MtlData/MaterialResolver.cpp:213`
 把 `error_count > 0` 也当成致命条件，命中即 `GLogFatal(...) + std::abort()`。
 指纹：cdb 抓到 `code c0000409 / Subcode 0x7 FAST_FAIL_FATAL_APP_EXIT`；因为 stdout 还压在缓冲里，
 **门与 cooker 表现为"零输出 + 非零 rc"的静默早退**（此前 §14 反证时踩到过这个现象，当时误以为是工具偶发）。
@@ -897,7 +897,7 @@ if (recipe.mtl_def_id.empty())
 ```
 [#10][ResolvedMaterialFile.cpp:1084] [ResolvedMaterialFileRegistry] 材质定义解析失败:
   E:\ULRE\ShaderLibrary\material\lit.material.toml (InvalidValue) resources.textures.sampler = "SamplerBogus"
-  (未知采样器类型名（见 inc/hgl/common/TextureSamplerTypeDef.h）)
+  (未知采样器类型名（见 inc/hgl/graph/contracts/TextureSamplerTypeDef.h）)
 ```
 
 新增门 case **`S.material-definition-parse-detail`**（自造 TOML，3 个子项）：
@@ -973,7 +973,7 @@ if (recipe.mtl_def_id.empty())
 | `cull_mode`（管线键，粒度更细） | `inc/hgl/mtl/PipelineConfig.h:17`（`MaterialPipelineConfig`，默认 `VK_CULL_MODE_BACK_BIT`） |
 | `double_sided`（覆盖键） | `PipelineConfig.h:68-69`（overrides 的 `has_double_sided` / 值）、`:59`（`ResolvedMaterialRenderState.double_sided`） |
 | 覆盖点（两者汇合处） | `src/Vulkan/VKRenderPass.cpp:170-172`：`if (render_state.double_sided) render_state.pipeline_config.cull_mode = VK_CULL_MODE_NONE;` |
-| 解析/键 | `src/ShaderMaterialData/ResolvedMaterialFile.cpp`（render_state 段含 `double_sided`；pipeline 段含 `cull_mode`） |
+| 解析/键 | `src/MtlData/ResolvedMaterialFile.cpp`（render_state 段含 `double_sided`；pipeline 段含 `cull_mode`） |
 | 哈希输入 | `inc/hgl/mtl/MaterialRecipe.h:669-671`：`h << overrides.has_double_sided << overrides.double_sided` |
 | 门用例 | `src/Tools/ShaderGen/ShaderResourceSchemaRegressionGate.cpp:2451-2484`（5 处） |
 | 影响面 | `double_sided` 共 **8 档**：`MaterialRecipe.h`(6) / `PipelineConfig.h`(4) / `ResolvedMaterialFile.cpp`(4) / `MaterialResolver.cpp`(2) / 门(5) / `VKRenderPass.cpp`(2) / `RenderPrimitiveCollectSystem.cpp`(1) |
@@ -1151,7 +1151,7 @@ double_sided 全链已删，不得复活 -- 'double_sided' 重新出现在 Pipel
 
 - 评审（§1–§4）为只读静态取证（grep / 行号 / 结构）；**§6 是其后 S1 批的落地记录**（该批改了引擎代码，验收数字见 §6.2）。
 - 视觉验证：S1 只做删除，未逐像素目视；运行时证据为帧数与错误计数（§6.2）。
-- 未覆盖：`inc/hgl/graph/**` 的材质表头与 `src/Vulkan` 的 sampler/pipeline 创建细节（仅按调用面引用）、`doc/` 文档与代码的一致性（另属 `repo-docs-sync` 范畴）。
+- 未覆盖：`inc/hgl/scene/**` 的材质表头与 `src/Vulkan` 的 sampler/pipeline 创建细节（仅按调用面引用）、`doc/` 文档与代码的一致性（另属 `repo-docs-sync` 范畴）。
 - 数字均为本机 `HEAD=73fa8ddae` 实测；行号会随重构漂移，**符号名是稳定锚点**。
 - 子代理的枚举结论已逐条复核：其中 2 处计数与 1 处定性被本档修正（`sampling` 命中 30 而非"仅定义+解析"；`MaterialMeshIndexTables` 消费点 3 处而非 2；`RenderTemplateSlot.required` **是活的**、硬编码必需槽属**重复表达**而非"表未使用"）。
 
@@ -1165,7 +1165,7 @@ double_sided 全链已删，不得复活 -- 'double_sided' 重新出现在 Pipel
 
 ### 20.2 设计：一个 header-only 的通道掩码
 
-`inc/hgl/common/DebugChannel.h`（新增，约 360 行，无对应 .cpp —— **此形态已被 §20.10 取代**：实现移到 `src/Debug/DebugChannel.cpp`，符号由独立的 `ULRE.Debug` 承载）：
+`inc/hgl/debug/DebugChannel.h`（新增，约 360 行，无对应 .cpp —— **此形态已被 §20.10 取代**：实现移到 `src/Debug/DebugChannel.cpp`，符号由独立的 `ULRE.Debug` 承载）：
 
 | 决策 | 理由 |
 |---|---|
@@ -1187,9 +1187,9 @@ double_sided 全链已删，不得复活 -- 'double_sided' 重新出现在 Pipel
 
 | 类别 | 文件 |
 |---|---|
-| 新增 | `inc/hgl/common/DebugChannel.h`、`doc/debug-log-channels.md` |
+| 新增 | `inc/hgl/debug/DebugChannel.h`、`doc/debug-log-channels.md` |
 | 门统一（旧环境变量门 → 通道） | `inc/hgl/ecs/support/storage/PerfTimer.h`、`src/ecs/support/cull/CPUCullReferenceSystem.cpp`、`src/ecs/support/cull/GPUCullSystem.cpp`、`src/ecs/support/pipeline/PrimitiveBatchPipeline.cpp`、`src/ecs/support/pipeline/PipelineMaterialRenderer.cpp`、`src/ecs/support/text/TextRenderPipeline.cpp`、`src/ecs/systems/render/light_shadow/MainLightShadowSystem.cpp`、`src/ecs/core/ContextRender.cpp`、`src/Vulkan/VKQueue.cpp`、`src/ShaderGen/compile/MaterialShaderEmitter.cpp`（`.h` 同步注释）、`src/ShaderGen/compile/MaterialShaderCompiler.cpp` |
-| 高频无门日志补门 | `src/ShaderMaterialData/MaterialResolver.cpp`（`[SkyRoute]`→`route`）、`src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp`（`[ArenaTrace]`/`[MaterialTextureReferences]`→`binding`）、`src/ecs/systems/render/collect/LineStatsSystem.cpp`（`line`）、`src/ecs/systems/render/light_shadow/ColorPaletteSystem.cpp` + `src/ecs/systems/render/buffer/RenderBufferUploadSystem.cpp` + `src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp`（`upload`）、`src/Vulkan/VKRenderPass.cpp` + `src/Vulkan/pipeline/VKPipelineResolver.cpp`（`pipeline`） |
+| 高频无门日志补门 | `src/MtlData/MaterialResolver.cpp`（`[SkyRoute]`→`route`）、`src/ecs/systems/render/collect/RenderPrimitiveCollectSystem.cpp`（`[ArenaTrace]`/`[MaterialTextureReferences]`→`binding`）、`src/ecs/systems/render/collect/LineStatsSystem.cpp`（`line`）、`src/ecs/systems/render/light_shadow/ColorPaletteSystem.cpp` + `src/ecs/systems/render/buffer/RenderBufferUploadSystem.cpp` + `src/Scene/module/GlobalSSBOBufferRegistry.cpp`（`upload`）、`src/Vulkan/VKRenderPass.cpp` + `src/Vulkan/pipeline/VKPipelineResolver.cpp`（`pipeline`） |
 | 顺带修规范违规 | `src/ecs/systems/tick/TransformSystem.cpp`：两处 `std::cout`（析构期）改为 `ULRE_DEBUG_ON(transform)` + `GLogInfo`；两处 `#if HGL_TRANSFORM_DEBUG_LOGGING` 改运行时判定 |
 
 `TransformSystem` 那个宏值得一提：`HGL_TRANSFORM_DEBUG_LOGGING` 在全仓**从未定义**，`#if` 恒假 ⇒ 那两段日志实际上**从未输出过**；改成运行时门之后是本批**首次变为可用**。
@@ -1223,7 +1223,7 @@ double_sided 全链已删，不得复活 -- 'double_sided' 重新出现在 Pipel
 
 ① 令牌拼错（当时的 `ULRE_DEBUG="bogus"` 形态）：
 ```
-[#79] [ULRE_DEBUG] 未知通道 'bogus'，已忽略（可用令牌见 hgl/common/DebugChannel.h）
+[#79] [ULRE_DEBUG] 未知通道 'bogus'，已忽略（可用令牌见 hgl/debug/DebugChannel.h）
 ```
 ② 当时旧变量可单独使用（上表 `CSM_PASS_LOG=1` 一行即反证）；**§20.9 后此条作废**。
 ③ 减法：`all,-vksync` 相对 `all` 少 1100 行（`[QUEUE][SYNC]` 归零）。
@@ -1297,7 +1297,7 @@ double_sided 全链已删，不得复活 -- 'double_sided' 重新出现在 Pipel
 
 | 项 | 拆分前 | 拆分后 |
 |---|---|---|
-| `inc/hgl/common/DebugChannel.h` | 583 行，含 toml11 / 日志 / IO / 文件系统头 + 全部 `inline` 实现 + `namespace detail` | 约 130 行，**只有** `Channel` 枚举、`kChannelCount`、`Bit()`、`kDebugConfigFilename`、`ChannelInfo`、8 个函数**声明**、`ULRE_DEBUG_ON` 宏；只 include `<cstdint>` + `<hgl/type/String.h>` |
+| `inc/hgl/debug/DebugChannel.h` | 583 行，含 toml11 / 日志 / IO / 文件系统头 + 全部 `inline` 实现 + `namespace detail` | 约 130 行，**只有** `Channel` 枚举、`kChannelCount`、`Bit()`、`kDebugConfigFilename`、`ChannelInfo`、8 个函数**声明**、`ULRE_DEBUG_ON` 宏；只 include `<cstdint>` + `<hgl/type/String.h>` |
 | 实现位置 | 头内 `inline` | `src/Debug/DebugChannel.cpp`（**唯一**携带 toml11 的 TU，此前全仓只有 `ResolvedMaterialFile.cpp`、`SamplerPreset.cpp` 用它） |
 | 承载符号的构建目标 | 无（header-only） | 新增 `ULRE.Debug`（`src/Debug/CMakeLists.txt`，STATIC，只 PUBLIC 链 `CMCore`） |
 | 消费方 Payload | 全部 TU 吃 toml11 | 只有 `ULRE.Debug` 一个 TU 吃 |

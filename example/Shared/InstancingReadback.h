@@ -4,8 +4,8 @@
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
 #include <hgl/ecs/systems/render/collect/RenderCollectSystem.h>
-#include <hgl/graph/asset/MaterialDataBlockAsset.h>
-#include <hgl/graph/ssbo/MaterialSSBOLayout.h>
+#include <hgl/scene/asset/MaterialDataBlockAsset.h>
+#include <hgl/scene/ssbo/MaterialSSBOLayout.h>
 #include <hgl/vk/buffer/DeviceBuffer.h>
 #include <hgl/vk/buffer/IGPUBuffer.h>
 #include <hgl/vk/buffer/IndirectCommandBuffer.h>

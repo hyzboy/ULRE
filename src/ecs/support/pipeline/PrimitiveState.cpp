@@ -5,9 +5,9 @@
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/ecs/components/GPUModelRefComponent.h>
 #include<hgl/ecs/support/material/MaterialRuntimeTable.h>
-#include<hgl/graph/ssbo/ModelTemplateRows.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/module/TextureManager.h>
+#include<hgl/scene/ssbo/ModelTemplateRows.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/TextureManager.h>
 #include<hgl/vk/buffer/DeviceBuffer.h>
 
 #include<hgl/mtl/MtlCompat.h>

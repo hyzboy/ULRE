@@ -486,7 +486,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 |---|---|
 | 三张冻结表 | `ClusterSelectedRow` / `ClusterVisibleRow`（16B，四字段同构）+ `ClusterSelectionHeader`（32B：counts/overflow/stage）；`ClusterWorkItem` 48B 保持不变，把 `reserved` 换成 `descriptor_first`（Selected 行唯一合法映射 `descriptor_row = descriptor_first + cluster_index`） |
 | 语义冻结 | 每行带实例引用（`instance_row`/`part_row`）+ **两个显式 ID**（`cluster_index` 稳定 ID、`descriptor_row` 绝对池行）；`flags` 只认 `HasLod`，未知位拒绝；追加满即置 `kClusterOverflow*` 且不部分写；`visible_count > selected_count` 亦视为写坏；`stage` 单调 Idle→CutDone→VisibleDone→Ready，溢出批次停在 `VisibleDone`、不得提交 |
-| 纯函数与单测 | `inc/hgl/graph/geo/ClusterSelectionBuilder.h`（`BuildClusterWorkItem` / `CheckClusterItemMapping` / `AppendClusterSelected` / `AppendClusterVisible` / `FinalizeClusterSelectionHeader`）；`TestClusterSelectionAbi` 33 断言（布局 6 + WorkItem 六拒 + 映射三反例 + 追加/溢出/收敛） |
+| 纯函数与单测 | `inc/hgl/scene/geo/ClusterSelectionBuilder.h`（`BuildClusterWorkItem` / `CheckClusterItemMapping` / `AppendClusterSelected` / `AppendClusterVisible` / `FinalizeClusterSelectionHeader`）；`TestClusterSelectionAbi` 33 断言（布局 6 + WorkItem 六拒 + 映射三反例 + 追加/溢出/收敛） |
 | 无回归 | 只新增类型与纯函数，未接入任何上传/绘制路径 ⇒ 三例 GUI 自检仍为 `0x93FE048E22AEAFB8` / `0x64581532AE1A0E6B` / `0x0C85065FA52E007D` |
 | 代码生成 | `ClusterSelectedRow` / `ClusterVisibleRow` / `ClusterSelectionHeader` 登记进 `buffer_gen.toml`，生成三个 GLSL 镜像（C3 的 compute 直接用） |
 
@@ -801,12 +801,12 @@ group 748 / 叶 10950 / 深度 12，`CUTPROBE_FRAMES=40`；逐档原始行见契
 | `src/Tools/GLTFConvert/gltf/convert/CreateGeometry.cpp`、`lod/` | 已实现离线构建、R1 裁剪/oracle、R2 边界锁/对拍和 R5 绕序；更广泛真实混合 LOD 接缝验证待 D/F。 |
 | `src/Tools/GLTFConvert/lod/clusterlod.h` | **已 vendor 接入离线工具**；来源/API/许可已核对。空间 BVH 尚未接入当前资产与渲染器。 |
 | `src/Tools/GLTFConvert/pure/ClusterLod.h`、`pure/Meshlet.h`、`export/ExportGeometry.cpp` | 已实现 cluster schema/八段及 R7 当前 v3 格式统一。 |
-| `src/SceneGraph/geo/GeometryLoader.cpp`、`VKGeometry.cpp` | 已实现 DAG CPU 加载、严格校验、叶发布和 C1 全量 GPU 共享表上传；实际选择和绘制尚未消费全量表。 |
+| `src/Scene/geo/GeometryLoader.cpp`、`VKGeometry.cpp` | 已实现 DAG CPU 加载、严格校验、叶发布和 C1 全量 GPU 共享表上传；实际选择和绘制尚未消费全量表。 |
 | `ShaderLibrary/module/cluster/cluster_cut.comp`、`example/Geometry/ClusterCutProbe` | 已实现私有缓冲统一阈值 GPU 探针；相机选择、全局表偏移和 ECS 接入待 C。 |
-| `inc/hgl/graph/ssbo/ModelTemplateRows.h` | Part 引用 Geometry；原单范围字段不再能表达自适应选择，应更新消费契约。 |
+| `inc/hgl/scene/ssbo/ModelTemplateRows.h` | Part 引用 Geometry；原单范围字段不再能表达自适应选择，应更新消费契约。 |
 | `ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl` | 目前生成 Part 实例范围和按桶间接命令；改为生成候选实例、局部选择及压紧结果。 |
 | `ShaderLibrary/topology/meshlet.task`、`meshlet_64.mesh` | 当前工作项描述连续范围；改为消费压紧的“实例+单个 Meshlet”列表。 |
-| `src/SceneGraph/geo/GeometryCreater.cpp` | 存在运行时 Meshlet 构建入口；必须迁移，生产运行时不再依赖构建器。 |
+| `src/Scene/geo/GeometryCreater.cpp` | 存在运行时 Meshlet 构建入口；必须迁移，生产运行时不再依赖构建器。 |
 
 Niagara 的整网格 LOD 可以参考误差投影、Meshlet 解码和剔除方式，但不能满足局部混合精度。`clusterlod.h` 更接近此需求：它使用 group 的简化误差判断替代关系，不是对每个 Meshlet 独立挑一个版本。
 

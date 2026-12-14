@@ -5,7 +5,7 @@
 #include<hgl/ecs/components/CameraControlMode.h>
 #include<hgl/math/Vector.h>
 #include<hgl/type/String.h>
-#include<hgl/graph/camera/Camera.h>
+#include<hgl/scene/camera/Camera.h>
 
 namespace hgl::graph
 {

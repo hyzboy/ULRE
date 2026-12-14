@@ -2,8 +2,8 @@
 #include<hgl/ecs/support/material/MaterialRuntimeTable.h>
 #include<hgl/ecs/support/material/MaterialRuntimePipelineTable.h>
 #include<hgl/ecs/support/render/WorldRenderData.h>
-#include<hgl/graph/core/GraphicsContext.h>
-#include<hgl/graph/module/SSBOBufferRegistry.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/log/Log.h>
 
 namespace hgl::ecs

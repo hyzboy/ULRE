@@ -292,7 +292,7 @@ GLSL `GeometryAABB/GeometryAABBsRef` + 候选用**变体下标** `geom_id` 索�
 
 ### 2.8 先存在的红：ATS `D3 receive_shadow` 契约的"变红"方向恒为 0 px（2026-10-02 记录）
 **✅ 已闭合（A3，2026-10-02）—— 障碍实测排除，示例已改读引擎池**：
-- **不会退化**：`Geometry::RefreshGeometryAABBRow()`（`src/SceneGraph/VKGeometry.cpp:112-142`）对本地 AABB
+- **不会退化**：`Geometry::RefreshGeometryAABBRow()`（`src/Scene/VKGeometry.cpp:112-142`）对本地 AABB
   无效的几何写的是**「始终可见」哨兵**（`kAlwaysVisibleRadius`，原文「缺数据不得导致被剔除」）⇒
   模型加载来的几何要么有真值、要么保守可见，改读引擎池**没有退化剔除风险**。
 - **改法**：`SimulationAddressTable` 尾部加 `uint32_t geometry_ids[GEOMETRY_VARIANT_COUNT]`（尺寸断言 40→80），
@@ -349,7 +349,7 @@ MaterialRuntime 88 B 都是编译期冻结的），但**纹理引用每个材质
 
 **实测（本条不是推测，仓库里已经有这一类）**：
 
-- `inc/hgl/graph/module/MaterialTextureReferencePool.h` 的文件头自述就写着：
+- `inc/hgl/scene/module/MaterialTextureReferencePool.h` 的文件头自述就写着：
   「`MaterialTextureReferencePool` —— **每个 `(definition, layout)` 一份的字节行池**。行 = 「该材质的纹理引用列表」
   （`uvec2[reference_count]`，**元数随材质变化、行距运行时才知道**）——**没有 C++ 结构体**，故内部换装通用件：
   `ActiveRowPool`（Buffer + 行号空间，物理行 = max+1，**行 0 预留为零行**）+ `ActiveRowView`（按字节访问）

@@ -8,10 +8,10 @@
 // 4. RenderCollector自动合并相同材质和管线的对象进行Instance渲染
 // 5. ECS与渲染系统的集成
 
-#include<hgl/framework/WorkManager.h>
-#include<hgl/graph/asset/PrimitiveAsset.h>
-#include<hgl/graph/geo/GeometryCreater.h>
-#include<hgl/graph/module/GeometryManager.h>
+#include<hgl/app/WorkManager.h>
+#include<hgl/scene/asset/PrimitiveAsset.h>
+#include<hgl/scene/geo/GeometryCreater.h>
+#include<hgl/scene/module/GeometryManager.h>
 #include<hgl/mtl/MaterialResolver.h>
 
 // 引入ECS相关头文件

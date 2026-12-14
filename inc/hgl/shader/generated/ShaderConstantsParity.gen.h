@@ -9,10 +9,10 @@
 #include <hgl/shader/contract/PipelineContract.h>
 #include <hgl/shader/contract/GpuCullContract.h>
 #include <hgl/shader/contract/LightingContract.h>
-#include <hgl/common/DescriptorSetTypeDef.h>
-#include <hgl/graph/ubo/LightRow.h>
-#include <hgl/graph/font/FontSource.h>
-#include <hgl/graph/ShaderBufferSources.h>
+#include <hgl/graph/contracts/DescriptorSetTypeDef.h>
+#include <hgl/scene/ubo/LightRow.h>
+#include <hgl/scene/font/FontSource.h>
+#include <hgl/mtl/ShaderBufferSources.h>
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
 #include <hgl/ecs/core/entity/EntityGPU.h>
 #include <hgl/ecs/support/transform/TransformDataStorage.h>

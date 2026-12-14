@@ -19,11 +19,11 @@
  * 的复现；未启用 ASan 时真实的悬垂访问不保证崩溃。
  */
 
-#include <hgl/framework/AppFramework.h>
-#include <hgl/graph/core/GraphicsContext.h>
+#include <hgl/app/AppFramework.h>
+#include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/ecs/core/Context.h>
-#include <hgl/graph/module/GeometryManager.h>
-#include <hgl/graph/geo/VertexDataManager.h>
+#include <hgl/scene/module/GeometryManager.h>
+#include <hgl/scene/geo/VertexDataManager.h>
 #include <hgl/vk/VKDevice.h>
 #include <hgl/vk/VKSubmissionFaults.h>
 #include <hgl/log/Log.h>

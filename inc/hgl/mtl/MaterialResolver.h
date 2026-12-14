@@ -18,7 +18,7 @@
 #include <hgl/mtl/PassProfile.h>
 #include<hgl/mtl/ShaderProgramKey.h>
 #include<hgl/type/String.h>
-#include<hgl/common/VertexAttribDef.h>
+#include<hgl/graph/contracts/VertexAttribDef.h>
 #include<hgl/common/RenderTargetOutputConfig.h>
 
 namespace hgl::scene

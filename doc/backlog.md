@@ -134,7 +134,7 @@ B 线 7 项小项 · A6 只剩 cubemap 六面 · E1/E2 未来项（用户留置�
 |---|---|---|
 | **阶段 1** | **✅ 2026-10-18 完成** | C++ 模块扫描关闭 · `CreateProject` 宏去重（example ×14 + ShaderGen 改名 `SetupToolTarget`）· 删空壳 `ShaderCompiler` · 删 JoltPhysics 死引用 · `ModelConvert` 注释停用 · **新增 `scripts/ci/build-baseline.ps1`** |
 | **A 层基线** | **✅ 2026-10-18 PASS** | `pwsh scripts/ci/build-baseline.ps1` → 738 工程 Debug 全量构建**零错误** + `ctest -L "ecs|csm|shadergen"` **25/25**；退出码 0 |
-| **阶段 2** 源文件清单 GLOB 化 | **✅ 2026-10-18 完成（限 `src/ecs`）** | `src/ecs` 472 → 249 行；67 个 `.cpp` 集合与旧清单**完全一致**，`.h` 由 80 增至 90（补进 10 个被 include 却从未注册的头）。**`src/Vulkan`/`src/SceneGraph`/`src/ShaderGen`/`src/Tools/ShaderGen` 经核查不宜改**：清单承担架构分层语义 + 平台互斥源（六选一/二选一），裸扫描会捞进别平台后端。理由与等价性验证模板见主档「阶段 2 实施记录」 |
+| **阶段 2** 源文件清单 GLOB 化 | **✅ 2026-10-18 完成（限 `src/ecs`）** | `src/ecs` 472 → 249 行；67 个 `.cpp` 集合与旧清单**完全一致**，`.h` 由 80 增至 90（补进 10 个被 include 却从未注册的头）。**`src/Vulkan`/`src/Scene`/`src/ShaderGen`/`src/Tools/ShaderGen` 经核查不宜改**：清单承担架构分层语义 + 平台互斥源（六选一/二选一），裸扫描会捞进别平台后端。理由与等价性验证模板见主档「阶段 2 实施记录」 |
 | **阶段 2b** ECS 目录与 IDE 分组重组 | **✅ 2026-11-02 完成** | `inc/hgl/ecs` 与 `src/ecs` 完全镜像：`support/` 根清空按职能拆 `cull`/`transform`/`storage`/`material`/`pipeline`；`core/` 拆 `entity/` + `render/`；`systems/render/` 按 `ExecutionPhase` 拆 `frame`/`collect`/`buffer`/`light_shadow`/`streaming`。CMake 分组改由 `ECS_GROUP_DIRS` 逐目录登记（非递归 glob），未登记文件落 `ECS\Ungrouped` 并配置期告警；新增 `add_ecs_test()` 收口 35 个测试目标（`FOLDER "ULRE/Tests/ECS"`）。判据：全量 Debug 构建 0 error、`ctest -L ecs` 19/19、`ctest -L csm` 1/1。详见主档文末补记 |
 | **阶段 3** 拆解 ULRE 依赖图 | **⚠️ 2026-10-18 部分完成：只做了等价聚合，「逐模块收紧」被证伪** | 已建 `ULRE_Engine` INTERFACE + `ULRE::Engine` 别名，16 处消费点（example `CreateProject` 宏 + `src/ecs` 14 个 test/probe）改用该名字，基线 PASS。**收紧不可能**：`{ULRE.Vulkan, ULRE.ShaderGen, ULRE.SceneGraph, ULRE.ECS}` 两两互相 `#include` 对方头文件，是强连通分量 ⇒ `${ULRE}` 平铺列表是循环模块图的正确表达，不是懒。要收紧须先做架构级解环（见主档 §2 更正） |
 | **阶段 4** 输出目录分层 | 未开工（**收益已下降**） | 只把 `.lib`/`.exp` 移到 `lib/`、`.dll` 与 exe 同留 `bin/`（Windows 下 DLL 走 `RUNTIME`，不能分层）；配方 = 根级 `set()` 覆盖 `output_path.cmake`（经 `use_cm_module.cmake:4` 生效），**不必改 `CMCMakeModule`**；需同步 2 处硬编码：`src/Tools/TexConv/CMakeLists.txt:183-184`、`CMAudio/AudioBankTool/CMakeLists.txt:23`。**原判据「/m 并行构建通过」已失效**：`/m:8` 已于 2026-10-18 跑通（354 exe 全重链 rc=0），性能理由消失，仅剩 bin/lib 组织性改善 |
@@ -248,7 +248,7 @@ B 线 7 项小项 · A6 只剩 cubemap 六面 · E1/E2 未来项（用户留置�
 
 > **原始口径（同日复核）**：`RenderTargetData` 已有完整 in-flight 槽机制（`slot_count`/`slot_index` + 每槽一份
 > `{cmd_buf, queue(1 fence)}`，`BeginRender()` 复用槽前 `queue->WaitLastSubmitFence()`）；但
-> `RenderTargetDesc::slot_count` 默认 1（`inc/hgl/graph/render/RenderTargetDesc.h:78`）且**全仓无人传 >1** ⇒
+> `RenderTargetDesc::slot_count` 默认 1（`inc/hgl/scene/render/RenderTargetDesc.h:78`）且**全仓无人传 >1** ⇒
 > 行为 = 「每帧一次 CPU 等待」。当时结论是「触发条件已满足 ⇒ 只需调用方按需启用」。
 
 **判据来源**：探针 `PREPASS_TIMING` 的**正式基线已在 T8（`f8760056b`）**量过（`CascadeShadowMap` 1600×900、
@@ -266,7 +266,7 @@ submit 0.047 / 上沿 0.83（突发最大 4.39）/ **下沿 0.23**；预热窗�
 
 1. **收益上限 = 实测「下沿等自身」≈ 0.19 ms/pass**，且只在「同一帧对同一 RT 提交多次」时兑现（`slot_count≥2`
    ⇒ 第 2 次提交不必等第 1 次完成）。单 pass/帧的 RT（CSM 增量恒 **1.00 次/帧**）收益 **≈ 0**；DWS 两 pass 也
-   只有 ~0.2 ms/帧 ≈ 主帧 1.2%。何况呈现模式**硬编码 FIFO**（`src/SceneGraph/module/SwapchainModule.cpp:75`）⇒
+   只有 ~0.2 ms/帧 ≈ 主帧 1.2%。何况呈现模式**硬编码 FIFO**（`src/Scene/module/SwapchainModule.cpp:75`）⇒
    主帧均值恒 = 16.6 ms = vsync，探针那 19 ms 的「上沿」主要是在**等 vsync**，不是真实争用 ⇒ 时间类判据在当前
    呈现模式下不可比。
 2. **上沿全槽排空已经把重叠吃掉了**：每次离屏 pass 前 `RenderTo` 会 `saved_target->WaitFence()` **排空主帧在途 GPU**
@@ -275,7 +275,7 @@ submit 0.047 / 上沿 0.83（突发最大 4.39）/ **下沿 0.23**；预热窗�
    `slot_count` **无关**。
 3. **代价与收益差两个量级**：`slot_count` 同时决定该 RT 的 **per-frame 数据槽带宽度**，而离屏带空间总共只有
    `HGL_FRAME_SLOT_TOTAL - HGL_FRAME_SLOT_MAIN = 4` 条，**CSM 一条级联占一带 ⇒ 4 条级联即占满**
-   （`inc/hgl/graph/module/OffscreenSlotBands.h` 原话）。给级联 RT 拿 `slot_count=2` ⇒ `HGL_FRAME_SLOT_TOTAL`
+   （`inc/hgl/scene/module/OffscreenSlotBands.h` 原话）。给级联 RT 拿 `slot_count=2` ⇒ `HGL_FRAME_SLOT_TOTAL`
    8→≥12 ⇒ 所有 per-frame-slot 数据 ×1.5（L2W ring 深度 = TOTAL）+ 清树全量重编 + 全部基线重录，
    **换 ≤1% 帧时间**。
 
@@ -332,7 +332,7 @@ submit 0.047 / 上沿 0.83（突发最大 4.39）/ **下沿 0.23**；预热窗�
      零错误 + `ctest -L "ecs|csm|shadergen"` 25/25）。
    - **✅ 阶段 2（2026-10，限 `src/ecs`）**：`src/ecs` 472 → 249 行，改
      `file(GLOB_RECURSE ... CONFIGURE_DEPENDS)`；67 个 `.cpp` 与旧清单完全一致。
-     `src/Vulkan`/`src/SceneGraph`/`src/ShaderGen`/`src/Tools/ShaderGen` **经核查不宜改**
+     `src/Vulkan`/`src/Scene`/`src/ShaderGen`/`src/Tools/ShaderGen` **经核查不宜改**
      （清单承担架构分层语义 + 平台互斥源，裸扫描会捞进别平台后端）。
    - **⚠️ 阶段 3（2026-10，只做等价聚合）**：已建 `ULRE_Engine` INTERFACE + `ULRE::Engine`
      别名，16 处消费点切换，基线 PASS。**「逐模块收紧」被证伪**：
@@ -489,7 +489,7 @@ submit 0.047 / 上沿 0.83（突发最大 4.39）/ **下沿 0.23**；预热窗�
   1. **载体**：per-draw 行 `MaterialInstanceAddresses` **8B → 16B**，新增
      `shadow_flags`（bit0 = 不接收）与 `shadow_bias_multiplier`（局部偏差倍率）；
      行结构改为**唯一真源 X 列表** `HGL_MATERIAL_INSTANCE_ADDRESSES_FIELD_LIST`
-     （`inc/hgl/graph/ShaderBufferSources.h`），CPU struct 与 GLSL struct 发射
+     （`inc/hgl/mtl/ShaderBufferSources.h`），CPU struct 与 GLSL struct 发射
      同源遍历——新增/改名/调序字段只改一处，没有手写漂移面。
   2. **写入端**：`PrimitiveBatchPipeline` 逐图元从 `ShadowComponent` 取
      `CanReceiveShadow()` / `GetBiasMultiplier()` 写行；未挂载组件时行保持
@@ -1048,7 +1048,7 @@ A5(比较采样) ◄──同做───────────┘            
 **保留**（形似候选但**不动**，理由 = 仍被现行代码/权威档引用）：
 
 - `future/lighting-shadow-domain-split-plan.md` — 虽 T6a/T6b 均已落地结案，但仍是**现行光源/影子域的设计依据**，被 `inc/hgl/ecs/support/storage/LightRowTable.h`、`inc/hgl/ecs/systems/render/{EnvironmentSystem,LightSystem,MainLightShadowSystem}.h` 等 6 处代码注释直接引用。
-- `future/sky-domain-and-provider-params-plan.md` — sky 段已整删，但 §2 的 provider 参数块规则（R1 一槽一块一地址 / R2 同族字段）仍是 `inc/hgl/graph/ubo/AmbientEnvInfo.h` 的规则出处。
+- `future/sky-domain-and-provider-params-plan.md` — sky 段已整删，但 §2 的 provider 参数块规则（R1 一槽一块一地址 / R2 同族字段）仍是 `inc/hgl/scene/ubo/AmbientEnvInfo.h` 的规则出处。
 - `future/ULRE_Transform_System_Completion_Design_and_Plan.md`（2026-10-28 已封存至 `doc/archive/`）— 无内部完成度标记，无法判定是否已被 A5/T2-c 全量覆盖。
 - `build-and-module-structure-audit-2026-10.md`、`object-hierarchy-and-logger-design.md`、`instance-batching-and-static-bake-design.md`（2026-10-28 已封存至 `doc/archive/`）、`gpu-cull-multipass-design-and-shadow-hang-analysis.md`（手工移入 `doc/deprecated/`）— 均为**提案/底稿/记录**，描述对象仍在位且无失效证据。
 

@@ -20,14 +20,14 @@
  *   展开侧的 `组基址 + part.bucket_slot` 与"代理球更小不得误剔除"）用源码契约钉住。
  */
 
-#include <hgl/graph/ssbo/InstanceCustomData.h>
-#include <hgl/graph/ssbo/MeshletRows.h>
-#include <hgl/graph/ssbo/MeshletWorkItem.h>
-#include <hgl/graph/ssbo/ModelTemplateRows.h>
-#include <hgl/graph/geo/MeshletGeometryData.h>
-#include <hgl/graph/ssbo/SSBOTypes.h>
-#include <hgl/graph/ubo/GlobalAddresses.h>
-#include <hgl/graph/ubo/ModelExpansionArena.h>
+#include <hgl/scene/ssbo/InstanceCustomData.h>
+#include <hgl/scene/ssbo/MeshletRows.h>
+#include <hgl/scene/ssbo/MeshletWorkItem.h>
+#include <hgl/scene/ssbo/ModelTemplateRows.h>
+#include <hgl/scene/geo/MeshletGeometryData.h>
+#include <hgl/scene/ssbo/SSBOTypes.h>
+#include <hgl/scene/ubo/GlobalAddresses.h>
+#include <hgl/scene/ubo/ModelExpansionArena.h>
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
 #include <hgl/mtl/ShaderBuildContext.h>
 #include <hgl/mtl/ShaderArtifactContract.h>
@@ -554,7 +554,7 @@ namespace
     bool TestMeshletCaptureOffsets()
     {
         AnsiString source;
-        if (!ReadSource(OS_TEXT("src/SceneGraph/geo/GeometryCreater.cpp"), source))
+        if (!ReadSource(OS_TEXT("src/Scene/geo/GeometryCreater.cpp"), source))
             return false;
 
         // Device-free contract: source capture must use the same suballocation as the accessors.
@@ -790,12 +790,12 @@ namespace
         AnsiString registry_src, geometry_src, loader_src, cull_src, mgr_src, builder_src;
         AnsiString stage_head_src, interstage_writer_src, surface_src, orient_src;
 
-        if (!ReadSource(OS_TEXT("src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp"), registry_src)
-            || !ReadSource(OS_TEXT("src/SceneGraph/geo/VKGeometry.cpp"), geometry_src)
-            || !ReadSource(OS_TEXT("src/SceneGraph/geo/GeometryLoader.cpp"), loader_src)
+        if (!ReadSource(OS_TEXT("src/Scene/module/GlobalSSBOBufferRegistry.cpp"), registry_src)
+            || !ReadSource(OS_TEXT("src/Scene/geo/VKGeometry.cpp"), geometry_src)
+            || !ReadSource(OS_TEXT("src/Scene/geo/GeometryLoader.cpp"), loader_src)
             || !ReadSource(OS_TEXT("src/ecs/support/material/ModelTemplateBuilder.cpp"), builder_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/module/descriptor/ecs/entity_gpu_cull.glsl"), cull_src)
-            || !ReadSource(OS_TEXT("src/SceneGraph/asset/ModelTemplateManager.cpp"), mgr_src)
+            || !ReadSource(OS_TEXT("src/Scene/asset/ModelTemplateManager.cpp"), mgr_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/module/stage/stage_common_head.glsl"), stage_head_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/module/stage/interstage_varying_writer.glsl"), interstage_writer_src)
             || !ReadSource(OS_TEXT("ShaderLibrary/module/provider/surface/surface_material.glsl"), surface_src)

@@ -15,8 +15,8 @@
  * | C 契约 | 三层各自必须出现的顺序（先判池、再判失败态、先上传、再判越界） | 顺序做错在源码里看不出来，只能钉死 |
  */
 
-#include <hgl/graph/asset/MaterialDataBlockRegistry.h>
-#include <hgl/graph/ssbo/GlobalSSBOTypes.h>
+#include <hgl/scene/asset/MaterialDataBlockRegistry.h>
+#include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/vk/buffer/ActiveRowPool.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
@@ -192,7 +192,7 @@ roughness = 0.20
     bool TestLeaseGetterContract()
     {
         AnsiString src;
-        if (!ReadSource(OS_TEXT("inc/hgl/graph/module/GlobalSSBOBufferRegistry.h"), src))
+        if (!ReadSource(OS_TEXT("inc/hgl/scene/module/GlobalSSBOBufferRegistry.h"), src))
         {
             GLogError(u8"TestMaterialDataRowBinding: 读不到 GlobalSSBOBufferRegistry.h（需在仓库根目录运行）");
             return false;
@@ -216,7 +216,7 @@ roughness = 0.20
     bool TestRegistryFacadeContract()
     {
         AnsiString src;
-        if (!ReadSource(OS_TEXT("src/SceneGraph/asset/MaterialDataBlockRegistry.cpp"), src))
+        if (!ReadSource(OS_TEXT("src/Scene/asset/MaterialDataBlockRegistry.cpp"), src))
         {
             GLogError(u8"TestMaterialDataRowBinding: 读不到 MaterialDataBlockRegistry.cpp（需在仓库根目录运行）");
             return false;
@@ -251,7 +251,7 @@ roughness = 0.20
     bool TestWorkObjectHelperContract()
     {
         AnsiString src;
-        if (!ReadSource(OS_TEXT("src/Work/WorkObject.cpp"), src))
+        if (!ReadSource(OS_TEXT("src/App/Work/WorkObject.cpp"), src))
         {
             GLogError(u8"TestMaterialDataRowBinding: 读不到 WorkObject.cpp（需在仓库根目录运行）");
             return false;

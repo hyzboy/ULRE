@@ -55,8 +55,8 @@
 
 #include<hgl/ecs/support/material/MaterialVariantTable.h>
 #include<hgl/ecs/core/entity/EntityHandle.h>
-#include<hgl/graph/module/MaterialTextureReferencePool.h>
-#include<hgl/graph/render/RenderItemDescriptor.h>
+#include<hgl/scene/module/MaterialTextureReferencePool.h>
+#include<hgl/scene/render/RenderItemDescriptor.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/type/UnorderedMap.h>
 #include<cstdint>

@@ -14,14 +14,14 @@
 // 注意：内建 cube/plane/bounding_box 预设的实际尺寸都是 ±0.5（单位盒），
 // 任何「按物理半长摆放」的视觉都必须 scale = 2 * half。
 
-#include <hgl/framework/WorkObject.h>
-#include <hgl/graph/geo/VertexDataManager.h>
-#include <hgl/graph/asset/PrimitiveAsset.h>
-#include <hgl/graph/asset/GeometryAssetRegistry.h>
-#include <hgl/graph/geo/GeometryCreater.h>
-#include <hgl/graph/module/BufferManager.h>
-#include <hgl/graph/module/GeometryManager.h>
-#include <hgl/graph/ssbo/GlobalSSBOTypes.h>
+#include <hgl/app/WorkObject.h>
+#include <hgl/scene/geo/VertexDataManager.h>
+#include <hgl/scene/asset/PrimitiveAsset.h>
+#include <hgl/scene/asset/GeometryAssetRegistry.h>
+#include <hgl/scene/geo/GeometryCreater.h>
+#include <hgl/scene/module/BufferManager.h>
+#include <hgl/scene/module/GeometryManager.h>
+#include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/math/geometry/Ray.h>
 #include <hgl/log/Log.h>

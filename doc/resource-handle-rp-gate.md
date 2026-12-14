@@ -70,13 +70,13 @@ R3 试点四步（`rhp-buffer-owner`、`rhp-buffer-transfer-cap`、`rhp-buffer-u
 
 | # | 原始条件 | 判定 | 锚点 |
 | --- | --- | --- | --- |
-| 1 | 唯一所有权：IBO 只由 BufferManager 经槽表登记与释放 | met | `inc/hgl/graph/module/BufferManager.h；src/SceneGraph/module/BufferManager.cpp；inc/hgl/graph/geo/VKGeometryData.h；BufferManager::CreateIBO；GeometryData::InitIBO` |
-| 2 | 失败不留半登记：任一可失败步骤回滚后计数与身份不变 | met | `inc/hgl/type/ObjectManager.h:356；src/SceneGraph/module/BufferManager.cpp；AutoIdObjectManager::Add；CreateIBO；ObjectManager` |
-| 3 | 借用可用：ResourceBorrow 拿到带租约载荷，归还前不销毁 | met | `inc/hgl/vk/VertexBufferAllocator.h；inc/hgl/graph/geo/VertexDataManager.h；BufferManager::BorrowIBO；BufferKind::Index；VertexBufferAllocator` |
-| 4 | 独立目录可用：Buffer 域独立于 Primitive 域，ResourceDomainRegistry 可查 | met | `src/SceneGraph/render/GraphicsContext.cpp；inc/hgl/graph/core/GraphicsContext.h；ResourceDomainDesc::Device；ResourceKind::Buffer；AutoIdObjectManager` |
-| 5 | 旧接口同提交删除：裸指针 CreateIBO 家族与 CreateAllocatorNamedIBO 不复存在 | met | `inc/hgl/graph/module/BufferManager.h；inc/hgl/vk/VertexBufferAllocator.h；inc/hgl/vk/VKDevice.h:347；IndexType::U8；VulkanDevice::IsSupport` |
+| 1 | 唯一所有权：IBO 只由 BufferManager 经槽表登记与释放 | met | `inc/hgl/scene/module/BufferManager.h；src/Scene/module/BufferManager.cpp；inc/hgl/scene/geo/VKGeometryData.h；BufferManager::CreateIBO；GeometryData::InitIBO` |
+| 2 | 失败不留半登记：任一可失败步骤回滚后计数与身份不变 | met | `inc/hgl/type/ObjectManager.h:356；src/Scene/module/BufferManager.cpp；AutoIdObjectManager::Add；CreateIBO；ObjectManager` |
+| 3 | 借用可用：ResourceBorrow 拿到带租约载荷，归还前不销毁 | met | `inc/hgl/vk/VertexBufferAllocator.h；inc/hgl/scene/geo/VertexDataManager.h；BufferManager::BorrowIBO；BufferKind::Index；VertexBufferAllocator` |
+| 4 | 独立目录可用：Buffer 域独立于 Primitive 域，ResourceDomainRegistry 可查 | met | `src/Scene/render/GraphicsContext.cpp；inc/hgl/scene/core/GraphicsContext.h；ResourceDomainDesc::Device；ResourceKind::Buffer；AutoIdObjectManager` |
+| 5 | 旧接口同提交删除：裸指针 CreateIBO 家族与 CreateAllocatorNamedIBO 不复存在 | met | `inc/hgl/scene/module/BufferManager.h；inc/hgl/vk/VertexBufferAllocator.h；inc/hgl/vk/VKDevice.h:347；IndexType::U8；VulkanDevice::IsSupport` |
 | 6 | 范围声明：仅 IndexBuffer；其余 Buffer/BDA 仍由 R4 迁移 | met | `VulkanDevice::CreateIBO；IndexBuffer；CreateUBO；TestGlobalSSBORowRange；TestClusterSelectionAbi` |
-| 7 | 准入关闭接入：ContributorCloseDomains 覆盖 Buffer 域，breach 兜底不再触及 IBO | met | `inc/hgl/graph/module/BufferManager.h；src/SceneGraph/render/GraphicsContext.cpp；BufferManager::Release；BufferManager；Release` |
+| 7 | 准入关闭接入：ContributorCloseDomains 覆盖 Buffer 域，breach 兜底不再触及 IBO | met | `inc/hgl/scene/module/BufferManager.h；src/Scene/render/GraphicsContext.cpp；BufferManager::Release；BufferManager；Release` |
 
 ### 4.2 `rhp-buffer-transfer-cap`
 
@@ -87,7 +87,7 @@ R3 试点四步（`rhp-buffer-owner`、`rhp-buffer-transfer-cap`、`rhp-buffer-u
 | 1 | 能力位补齐：四条 policy 下 IBO 的 usage 同时含 TRANSFER_SRC 与 TRANSFER_DST | met | `inc/hgl/vk/buffer/IndexBuffer.h；src/Vulkan/buffer/IndexBuffer.cpp；VulkanDevice::CreateIBO；VulkanDevice；CreateIBO` |
 | 2 | 口径唯一且记录准确：三条分支共用同一掩码，staged 分支的 buf.usage 不再为 0 | met | `src/Vulkan/buffer/DeviceBufferFactory.cpp:75；src/Vulkan/buffer/IndexBuffer.cpp；inc/hgl/vk/buffer/IndexBuffer.h；VulkanDevice::CreateBuffer；StagedUpload` |
 | 3 | 真实 copy 可用：以 IBO 为源的 vkCmdCopyBuffer 经生产提交、证明完成、内容读回正确 | met | `src/ecs/tests/TestBufferTransferCapGPU.cpp；DeviceQueue::SubmitDetailed；SubmitResult::IsSubmitted；TestBufferTransferCapGPU；StagedUpload` |
-| 4 | 不使用旁路：读回不经 VKBufferReadback 的自持 fence 与 vkQueueWaitIdle | met | `src/Vulkan/buffer/VKBufferReadback.cpp；src/ecs/tests/TestBufferTransferCapGPU.cpp；src/SceneGraph/loader/GeometryLoader.cpp:1742；DeviceQueue::IsSubmissionComplete；GpuUploadKind::BufferToBuffer` |
+| 4 | 不使用旁路：读回不经 VKBufferReadback 的自持 fence 与 vkQueueWaitIdle | met | `src/Vulkan/buffer/VKBufferReadback.cpp；src/ecs/tests/TestBufferTransferCapGPU.cpp；src/Scene/loader/GeometryLoader.cpp:1742；DeviceQueue::IsSubmissionComplete；GpuUploadKind::BufferToBuffer` |
 | 5 | 范围声明：仅 IndexBuffer 的 usage 组装，其余 Buffer 子类与 BDA 迁移仍由 R4 完成 | met | `inc/hgl/vk/buffer/IndexBuffer.h；src/Vulkan/buffer/IndexBuffer.cpp；src/ecs/tests/TestBufferHandleLifecycle.cpp；IndexBuffer；TestBufferHandleLifecycle` |
 | 6 | 同提交编译全部受影响消费者，代码与证据独立提交 | met | `inc/hgl/vk/buffer/IndexBuffer.h；IndexBuffer；WorldAssembly；TestGeometryRetirement；TestBufferHandleLifecycle` |
 
@@ -103,7 +103,7 @@ R3 试点四步（`rhp-buffer-owner`、`rhp-buffer-transfer-cap`、`rhp-buffer-u
 | 4 | 重用命令缓冲前确认完成或 reset | met | `GpuUploadQueue::ReportBufferTaskCompletion；DependencyCompletion::Complete；GpuUploadQueue；ReportBufferTaskCompletion` |
 | 5 | 无试点专用假 token | met | `SubmitResult::token；DeviceQueue::IsSubmissionComplete；SubmitResult；DispatchBufferToBuffer` |
 | 6 | 断言增量与既有基线逐字对账 | met | `TestBufferHandleLifecycle；TestGeometryRetirement` |
-| 7 | 同提交编译全部受影响消费者，代码与证据独立提交 | met | `inc/hgl/vk/buffer/BufferOwner.h；inc/hgl/graph/module/GpuUploadTask.h；inc/hgl/graph/module/GpuUploadQueue.h；BufferOwner；GpuUploadTask` |
+| 7 | 同提交编译全部受影响消费者，代码与证据独立提交 | met | `inc/hgl/vk/buffer/BufferOwner.h；inc/hgl/scene/module/GpuUploadTask.h；inc/hgl/scene/module/GpuUploadQueue.h；BufferOwner；GpuUploadTask` |
 
 ### 4.4 `rhp-buffer-retire`
 
@@ -118,7 +118,7 @@ R3 试点四步（`rhp-buffer-owner`、`rhp-buffer-transfer-cap`、`rhp-buffer-u
 | 5 | 关闭Blocked后收敛 | met | `GraphicsContext::Close；RetiredPendingUses；TryClose；TestGeometryRetirement` |
 | 6 | 此类Buffer生产退休路径接通且不留旧接口 | met | `BufferManager；SetBufferRetireRing` |
 | 7 | 断言增量与既有基线逐字对账 | met | `TestBufferHandleLifecycle；TestGeometryRetirement` |
-| 8 | 同提交编译全部受影响消费者，代码与证据独立提交 | met | `inc/hgl/vk/ResourceRetirementRing.h；inc/hgl/graph/module/GpuUploadQueue.h；inc/hgl/graph/module/BufferManager.h；ResourceRetirementRing；GpuUploadQueue` |
+| 8 | 同提交编译全部受影响消费者，代码与证据独立提交 | met | `inc/hgl/vk/ResourceRetirementRing.h；inc/hgl/scene/module/GpuUploadQueue.h；inc/hgl/scene/module/BufferManager.h；ResourceRetirementRing；GpuUploadQueue` |
 
 ### 4.5 `rh3-recording-uses`
 
@@ -142,7 +142,7 @@ R3 试点四步（`rhp-buffer-owner`、`rhp-buffer-transfer-cap`、`rhp-buffer-u
 | 2 | 成功提交后零分配、无失败窗口 | met | `inc/hgl/vk/VKResourceUseSet.h；src/Vulkan/VKResourceUseSet.cpp；UseSetSubmitGroup::Commit；UseSetSubmitGroup；ResourceUseSet` |
 | 3 | 一个提交共享证据 | met | `src/Vulkan/VKResourceUseSet.cpp；src/Vulkan/VKFrameSubmission.cpp；UseSetSubmitGroup::Prepare；FrameSubmission::PrepareSubmit；PrepareSubmitShared` |
 | 4 | Reserved/Submitted/Abandoned 都正确释放或保留 | met | `src/Vulkan/VKResourceUseSet.cpp；src/Vulkan/VKQueue.cpp；UseSetSubmitGroup::RollbackLocked；UseSetSubmitGroup；RollbackLocked` |
-| 5 | 多命令单元提交不再绕过使用集合门禁 | met | `src/SceneGraph/module/texture/TextureManagerTransfer.cpp:97；inc/hgl/vk/VKQueue.h；src/Vulkan/VKQueue.cpp；SubmitDetailed；VulkanCmdBuffer` |
+| 5 | 多命令单元提交不再绕过使用集合门禁 | met | `src/Scene/module/texture/TextureManagerTransfer.cpp:97；inc/hgl/vk/VKQueue.h；src/Vulkan/VKQueue.cpp；SubmitDetailed；VulkanCmdBuffer` |
 
 ### 4.7 `rh3-completion-query`
 
@@ -182,7 +182,7 @@ R3 试点四步（`rhp-buffer-owner`、`rhp-buffer-transfer-cap`、`rhp-buffer-u
 | 2 | 阶段序包含清域，且清域严格晚于回收、早于设备关闭 | met | `inc/hgl/vk/VKDeviceClose.h；src/Vulkan/VKDeviceClose.cpp；src/Vulkan/VKDevice.cpp；DeviceCloseStage；TryClose` |
 | 3 | 在途释放任务不构成静默点前的租约循环 | met | `BlocksBeforeQuiesce；BlocksClose；TestSubmissionTracker` |
 | 4 | device lost 走终态、不清域、不伪造完成 | met | `src/Vulkan/VKDeviceClose.cpp；EvaluateDomainClose；DeviceLostFinalized；TestSubmissionTracker` |
-| 5 | 生产侧至少一个资源域由 TryClose 准入关闭，ClosedViaAdmission 为真 | met | `inc/hgl/graph/asset/PrimitiveAssetRegistry.h；inc/hgl/graph/core/GraphicsContext.h；src/SceneGraph/render/GraphicsContext.cpp；GraphicsContext::Close；TryClose` |
+| 5 | 生产侧至少一个资源域由 TryClose 准入关闭，ClosedViaAdmission 为真 | met | `inc/hgl/scene/asset/PrimitiveAssetRegistry.h；inc/hgl/scene/core/GraphicsContext.h；src/Scene/render/GraphicsContext.cpp；GraphicsContext::Close；TryClose` |
 | 6 | 共享事务下非首录制者无 reset/discard 授权 | met | `src/Vulkan/VKFrameSubmission.cpp；FrameSubmission::MarkRecorded；ResourceUseSet::BeginRecording；FrameSubmission；MarkRecorded` |
 | 7 | 多队列 oracle 可被贡献者一次性清空来源，清空后一律 Unknown | met | `inc/hgl/vk/DeviceQueueCompletionOracle.h；MultiQueueCompletionOracle；DeviceQueueCompletionOracle；TestDeferredRetirementQueue；TestMultiQueueClearDropsAllSources` |
 
@@ -193,29 +193,29 @@ R3 试点四步（`rhp-buffer-owner`、`rhp-buffer-transfer-cap`、`rhp-buffer-u
 
 | # | 被审路径 | 位置 | 结论 |
 | --- | --- | --- | --- |
-| 1 | `BufferManager::ReleaseIBO` | `src/SceneGraph/module/BufferManager.cpp:156-181` | 无槽位或无环即返回 `Failed`；`quiesce_proven = device && device->IsQuiesceProven()`，未证明时打印 `refused: device quiesce not proven; handle kept for retry`（`:168`）并原样返回 `Failed`；证明后才转 `RetireQuiesced(..., "ibo-quiesced-release")`。函数体内没有任何 `delete` |
-| 2 | `BufferManager::CreateIBO` | `src/SceneGraph/module/BufferManager.cpp:71-110` 与 ANSI 名重载 `:112` | 在分配 GPU 资源之前先 `ReserveSlotCapacityForRegistration()`；`CommitRegistration` 失败时 `CancelRegistration()` + `delete buf`，不留半登记条目 |
-| 3 | `BufferManager::BorrowIBO` / `ResolveIBO` | `src/SceneGraph/module/BufferManager.cpp:117` / `:135` | 两者都校验 `BufferKind::Index`，kind 不符即拒绝，杜绝把顶点缓冲载荷 `static_cast` 成索引缓冲的旁路；`HandleOfIBO` 在 `:148` |
-| 4 | `BufferManager::Release` | `inc/hgl/graph/module/BufferManager.h:98-147` | 先 `PumpIBORetirement(nullptr)`，随后只上报 `ibo_alive` / `pending` / `waiting_borrow` 计数，不清空 IBO 槽位表，因此关闭不能吞掉未完成的退休 |
-| 5 | `BufferManager::ClearAllBuffers` | `inc/hgl/graph/module/BufferManager.h:93` | 仅 `rm_buffers.Clear()`（顶点/统一/存储缓冲的遗留聚合），不触及 IBO 槽位与退休环 |
-| 6 | `ReleaseAllocatedBuffer(BufferOwner*)` | `inc/hgl/graph/module/BufferManager.h:86` | 转 `rm_buffers.Release(buf,true)`；调用方仅 `src/SceneGraph/module/VertexDataManager.cpp:55/134/172`，只涉及顶点缓冲聚合，与索引缓冲生命周期无关 |
-| 7 | `~BufferManager` | `inc/hgl/graph/module/BufferManager.h`（`= default`、私有、`friend class GraphModuleManager`） | 槽位表与退休环是指向 `GraphicsContext` 值成员的非拥有指针，析构函数不释放任何载荷 |
-| 8 | `GraphicsContext` 成员顺序 | `inc/hgl/graph/core/GraphicsContext.h:160-171`，构造 `:49` | 声明序 `buffer_slots_` → `buffer_retirement_` → `buffer_retire_ring_`，构造时把前两者交给环；销毁序为环先于槽位表，不存在「槽位先没了、环还在」的旁路 |
+| 1 | `BufferManager::ReleaseIBO` | `src/Scene/module/BufferManager.cpp:156-181` | 无槽位或无环即返回 `Failed`；`quiesce_proven = device && device->IsQuiesceProven()`，未证明时打印 `refused: device quiesce not proven; handle kept for retry`（`:168`）并原样返回 `Failed`；证明后才转 `RetireQuiesced(..., "ibo-quiesced-release")`。函数体内没有任何 `delete` |
+| 2 | `BufferManager::CreateIBO` | `src/Scene/module/BufferManager.cpp:71-110` 与 ANSI 名重载 `:112` | 在分配 GPU 资源之前先 `ReserveSlotCapacityForRegistration()`；`CommitRegistration` 失败时 `CancelRegistration()` + `delete buf`，不留半登记条目 |
+| 3 | `BufferManager::BorrowIBO` / `ResolveIBO` | `src/Scene/module/BufferManager.cpp:117` / `:135` | 两者都校验 `BufferKind::Index`，kind 不符即拒绝，杜绝把顶点缓冲载荷 `static_cast` 成索引缓冲的旁路；`HandleOfIBO` 在 `:148` |
+| 4 | `BufferManager::Release` | `inc/hgl/scene/module/BufferManager.h:98-147` | 先 `PumpIBORetirement(nullptr)`，随后只上报 `ibo_alive` / `pending` / `waiting_borrow` 计数，不清空 IBO 槽位表，因此关闭不能吞掉未完成的退休 |
+| 5 | `BufferManager::ClearAllBuffers` | `inc/hgl/scene/module/BufferManager.h:93` | 仅 `rm_buffers.Clear()`（顶点/统一/存储缓冲的遗留聚合），不触及 IBO 槽位与退休环 |
+| 6 | `ReleaseAllocatedBuffer(BufferOwner*)` | `inc/hgl/scene/module/BufferManager.h:86` | 转 `rm_buffers.Release(buf,true)`；调用方仅 `src/Scene/module/VertexDataManager.cpp:55/134/172`，只涉及顶点缓冲聚合，与索引缓冲生命周期无关 |
+| 7 | `~BufferManager` | `inc/hgl/scene/module/BufferManager.h`（`= default`、私有、`friend class GraphModuleManager`） | 槽位表与退休环是指向 `GraphicsContext` 值成员的非拥有指针，析构函数不释放任何载荷 |
+| 8 | `GraphicsContext` 成员顺序 | `inc/hgl/scene/core/GraphicsContext.h:160-171`，构造 `:49` | 声明序 `buffer_slots_` → `buffer_retirement_` → `buffer_retire_ring_`，构造时把前两者交给环；销毁序为环先于槽位表，不存在「槽位先没了、环还在」的旁路 |
 | 9 | `~GenerationalSlotMap` | `inc/hgl/core/GenerationalSlotMap.h:207-222` | 只做泄漏计数、`UnregisterAuthority()`、`CloseDomain()`，从不 `delete` 载荷 |
 | 10 | `~ResourceRetirementRing` | `inc/hgl/vk/ResourceRetirementRing.h:178-184` | 仅 `AbandonByOwner(source_identity, true)`：注销登记，不销毁 |
 | 11 | `ResourceRetirementRing::DiscardAll` | `inc/hgl/vk/ResourceRetirementRing.h:574-586` | **生产零调用**；仅 `src/ecs/tests/TestRetirementTransaction.cpp:152/206/279` 与 `src/ecs/tests/TestManagedResource.cpp:819/901/958/997/1015` 用于测试自身收尾 |
-| 12 | `GraphicsContext::PumpBufferRetirement` | `src/SceneGraph/render/GraphicsContext.cpp:78-96` | 栈上 `MultiQueueCompletionOracle` 绑定上传转移队列与图形队列后 `buffer_retire_ring_.Pump(&oracle)`，判定完全走真实完成预言机 |
-| 13 | `GraphicsContext::Close` 的退休收口 | `src/SceneGraph/render/GraphicsContext.cpp:836-858` | `constexpr int kBufferRetireClosePumpLimit = 1024;` 有界循环；不收敛则 `GLogError` 输出 「GraphicsContext::Close：IBO 退休未收敛（待完成 %u，待借用 %u）」；位置在注册表清理之后、`DestroyDependents` 与 `SAFE_CLEAR(module_manager)`（`:865`）之前，保证上传队列此刻仍存活 |
-| 14 | `~GeometryData` | `src/SceneGraph/render/VKGeometryData.cpp:22-25`（空体） | 基类头文件明令禁止 `delete ibo` |
-| 15 | `GeometryData::InitIBO` | `src/SceneGraph/render/VKGeometryData.cpp:149-168` | 先 `DestroyIBO()`，若指针仍在则 `return nullptr`，失败即关闭，不留可误用的旧指针 |
-| 16 | `BufferManager::DestroyIBO` | `src/SceneGraph/module/BufferManager.cpp:296-308` | `ibo_borrow.Reset()` 后 `ReleaseIBO(...) != Released` 即 `return`（`:303`），句柄与观察者一律保留（fail-closed） |
-| 17 | `~VertexDataManager` | `src/SceneGraph/module/VertexDataManager.cpp:46-78` | 有分配器分支：顶点缓冲走 `ReleaseAllocatedBuffer`，`ibo_borrow.Reset()`（`:57`）先于 `ReleaseAllocatorIBO(ibo_handle)`（`:62`）；无分配器分支（`:75`）`SAFE_CLEAR(ibo)` 属设备直建路径 |
-| 18 | 设备直建路径的 `delete ibo` | `src/SceneGraph/render/VKGeometryData.cpp:220-226`（`delete` 在 `:223`）、`src/SceneGraph/module/VertexDataManager.cpp:75` | 生产环境仅剩这两处，且都在「设备直接创建、未登记进 BufferManager」的自有裸指针模型内，属 R4 迁移范围，不构成对试点退休链的旁路 |
+| 12 | `GraphicsContext::PumpBufferRetirement` | `src/Scene/render/GraphicsContext.cpp:78-96` | 栈上 `MultiQueueCompletionOracle` 绑定上传转移队列与图形队列后 `buffer_retire_ring_.Pump(&oracle)`，判定完全走真实完成预言机 |
+| 13 | `GraphicsContext::Close` 的退休收口 | `src/Scene/render/GraphicsContext.cpp:836-858` | `constexpr int kBufferRetireClosePumpLimit = 1024;` 有界循环；不收敛则 `GLogError` 输出 「GraphicsContext::Close：IBO 退休未收敛（待完成 %u，待借用 %u）」；位置在注册表清理之后、`DestroyDependents` 与 `SAFE_CLEAR(module_manager)`（`:865`）之前，保证上传队列此刻仍存活 |
+| 14 | `~GeometryData` | `src/Scene/render/VKGeometryData.cpp:22-25`（空体） | 基类头文件明令禁止 `delete ibo` |
+| 15 | `GeometryData::InitIBO` | `src/Scene/render/VKGeometryData.cpp:149-168` | 先 `DestroyIBO()`，若指针仍在则 `return nullptr`，失败即关闭，不留可误用的旧指针 |
+| 16 | `BufferManager::DestroyIBO` | `src/Scene/module/BufferManager.cpp:296-308` | `ibo_borrow.Reset()` 后 `ReleaseIBO(...) != Released` 即 `return`（`:303`），句柄与观察者一律保留（fail-closed） |
+| 17 | `~VertexDataManager` | `src/Scene/module/VertexDataManager.cpp:46-78` | 有分配器分支：顶点缓冲走 `ReleaseAllocatedBuffer`，`ibo_borrow.Reset()`（`:57`）先于 `ReleaseAllocatorIBO(ibo_handle)`（`:62`）；无分配器分支（`:75`）`SAFE_CLEAR(ibo)` 属设备直建路径 |
+| 18 | 设备直建路径的 `delete ibo` | `src/Scene/render/VKGeometryData.cpp:220-226`（`delete` 在 `:223`）、`src/Scene/module/VertexDataManager.cpp:75` | 生产环境仅剩这两处，且都在「设备直接创建、未登记进 BufferManager」的自有裸指针模型内，属 R4 迁移范围，不构成对试点退休链的旁路 |
 | 19 | 测试与探针中的 `delete ibo` | `src/ecs/tests/TestBufferUploadUsesGPU.cpp:401/422/448`、`src/ecs/tests/TestBufferTransferCapGPU.cpp:207/222/286`、`src/ecs/tests/TestBufferRetireGPU.cpp:402/454/464/479`、`src/ecs/tests/TestGeometryRetirement.cpp:1676` | 分别是 GPU 测试自身的暂存缓冲与源码契约断言的字面量探针，不在生产路径 |
-| 20 | `GeometryAssetRegistry::SingleAssetUnloadAllowed` | `src/SceneGraph/asset/GeometryAssetRegistry.cpp:404-421` | 仅当 `geometry_unload_gate_open` 为真才放行；否则 `++refuse_single_unload` 并一次性告警「S1 起本门禁没有任何自动解除路径（绑定队列 ≠ GPU 静默证明），只有 owner 在凭据（S3）落地后显式调用 `OpenGeometryUnloadGate` 才会放行」；`OpenGeometryUnloadGate` 在 `423-436`，`Clear()` 自 `438` 起在 `RetireAllowed(...)` 不通过时提前返回（O1 泄漏并上报） |
+| 20 | `GeometryAssetRegistry::SingleAssetUnloadAllowed` | `src/Scene/asset/GeometryAssetRegistry.cpp:404-421` | 仅当 `geometry_unload_gate_open` 为真才放行；否则 `++refuse_single_unload` 并一次性告警「S1 起本门禁没有任何自动解除路径（绑定队列 ≠ GPU 静默证明），只有 owner 在凭据（S3）落地后显式调用 `OpenGeometryUnloadGate` 才会放行」；`OpenGeometryUnloadGate` 在 `423-436`，`Clear()` 自 `438` 起在 `RetireAllowed(...)` 不通过时提前返回（O1 泄漏并上报） |
 
 另有两处 `TODO: Route VAB/IBO creation through BufferManager` 声明在
-`src/SceneGraph/render/VKGeometryData.cpp:397` 与 `:407`，是显式的**范围边界声明**：
+`src/Scene/render/VKGeometryData.cpp:397` 与 `:407`，是显式的**范围边界声明**：
 非 Buffer 类型与几何装配路径仍走遗留创建，属 R4 迁移对象，不是本试点的旁路。
 
 结论：**未发现任何生产旁路**。两处已声明的设计内残留（不属于旁路，记入 §8）：设备关机时仍存活的
@@ -327,15 +327,15 @@ GPU 日志字节数在两轮间可能相差若干字节（日志内时间戳文�
 
 | 环节 | 生产实现锚点 | 本轮实测证据 |
 | --- | --- | --- |
-| 创建 | `BufferManager::CreateIBO`，`src/SceneGraph/module/BufferManager.cpp:71-110`；`BufferSlotMap::ReserveSlotCapacityForRegistration`，`inc/hgl/core/GenerationalSlotMap.h:875` | `TestBufferHandleLifecycle` BO-1~BO-9 与 `TestBufferRetireGPU` 第 1-3 轮真机创建后读回一致 |
-| 依赖 / 借用 | `GraphicsContext::OpenBufferDomain` 与 `BufferRetirement::OpenDomain`，`src/SceneGraph/render/GraphicsContext.cpp:248-265`、`inc/hgl/core/ResourceDependencyGraph.h:400`、`inc/hgl/vk/DeferredRetirementQueue.h:282`；`BufferManager::BorrowIBO`（`:117`） | `TestBufferHandleLifecycle` BO-9 与 BO-12 借用/依赖计数；`TestBufferRetireGPU` 第 1 轮借用期禁止销毁 |
+| 创建 | `BufferManager::CreateIBO`，`src/Scene/module/BufferManager.cpp:71-110`；`BufferSlotMap::ReserveSlotCapacityForRegistration`，`inc/hgl/core/GenerationalSlotMap.h:875` | `TestBufferHandleLifecycle` BO-1~BO-9 与 `TestBufferRetireGPU` 第 1-3 轮真机创建后读回一致 |
+| 依赖 / 借用 | `GraphicsContext::OpenBufferDomain` 与 `BufferRetirement::OpenDomain`，`src/Scene/render/GraphicsContext.cpp:248-265`、`inc/hgl/core/ResourceDependencyGraph.h:400`、`inc/hgl/vk/DeferredRetirementQueue.h:282`；`BufferManager::BorrowIBO`（`:117`） | `TestBufferHandleLifecycle` BO-9 与 BO-12 借用/依赖计数；`TestBufferRetireGPU` 第 1 轮借用期禁止销毁 |
 | 录制 | `inc/hgl/vk/VKSubmissionToken.h:154-157`（`queue_seq`/`served_seq`/`admitted_seq` 三序列） | `TestBufferRetireGPU` 第 1-5 轮录制期不销毁载荷；`TestSubmissionEvidenceGPU` 41 项断言全绿 |
 | 提交 | `BufferRetireRing::RetireDetailed`，`inc/hgl/vk/ResourceRetirementRing.h:273-395`（`TicketForQueue` 在 `:294`）；`GpuUploadQueue::EnqueueBufferCopy`，`inc/hgl/vk/GpuUploadQueue.h:243`；`RecordedSubmissionRegistry::SubmitDetailed`，`inc/hgl/vk/RecordedSubmissionRegistry.h:607` | 第 3 轮 `Round 3 RetiredPendingUses=%d` 行，真机提交后载荷暂存等待队列 |
 | 退休 | `BufferRetireRing::RetireQuiesced`（`:447-495`）与 `BufferManager::RetireIBO`（`:187-222`）；`PayloadLedger::Destroy`（`inc/hgl/core/ManagedResource.h:633`）是唯一真实释放点 | 第 4 轮 `Round 4 pending_kept=%d waiting=%d` 与第 1 轮 `Round 1 complete-destroyed=%d` |
 | 读回 | `VKBufferReadback` 与 `TestBufferRetireGPU.cpp` 的 `ReadbackSmall`（`:274`）、`ReadbackBigSample`（`:316`） | 第 4 轮 `Round 4 big-words=%d sampled-mismatch=%d`、第 5 轮 `Round 5 small-after-close=%d`，全部为真机读回比对 |
 | 回收 | `BufferRetireRing::Pump` 经 `MultiQueueCompletionOracle` 判定真实完成，`GraphicsContext.cpp:78-96`；`DeferredRetirementQueue::Pump`，`inc/hgl/vk/DeferredRetirementQueue.h:437-489`（仅 `Complete` 可释放） | `TestBufferRetireGPU` 第 1 轮完成即销毁；`TestDeferredRetirementGPU` 128 项多帧 fence 环复用全绿 |
-| 关闭 | `BufferRetireRing::TryClose`，`inc/hgl/vk/ResourceRetirementRing.h:361-406`；`BufferManager::Release`（`inc/hgl/graph/module/BufferManager.h:98-147`）；`GraphicsContext::Close` 收口 `src/SceneGraph/render/GraphicsContext.cpp:836-858` | 第 5 轮 `Round 5 first-close=%d live_after_blocked=%d second-close=%d`；逐设备 `[CLOSE] status=Closed stage=DestroyDevice` 行（§6.7） |
-| 生产接线 | `BufferManager::ReleaseIBO` 的 quiesce 门 `src/SceneGraph/module/BufferManager.cpp:156-181`；`GeometryData::DestroyIBO` 转接 `src/SceneGraph/render/VKGeometryData.cpp:227-295` | `TestBufferHandleLifecycle` BO-13（`:808-966`）：`src/inc` 段内唯一命中 `delete ibo` 的函数是未迁移的 `CreateIBO(BufferOwner*)` 族（`:361-434`），`ReleaseIBO` 段内只有 `RetireIBO` 调用 |
+| 关闭 | `BufferRetireRing::TryClose`，`inc/hgl/vk/ResourceRetirementRing.h:361-406`；`BufferManager::Release`（`inc/hgl/scene/module/BufferManager.h:98-147`）；`GraphicsContext::Close` 收口 `src/Scene/render/GraphicsContext.cpp:836-858` | 第 5 轮 `Round 5 first-close=%d live_after_blocked=%d second-close=%d`；逐设备 `[CLOSE] status=Closed stage=DestroyDevice` 行（§6.7） |
+| 生产接线 | `BufferManager::ReleaseIBO` 的 quiesce 门 `src/Scene/module/BufferManager.cpp:156-181`；`GeometryData::DestroyIBO` 转接 `src/Scene/render/VKGeometryData.cpp:227-295` | `TestBufferHandleLifecycle` BO-13（`:808-966`）：`src/inc` 段内唯一命中 `delete ibo` 的函数是未迁移的 `CreateIBO(BufferOwner*)` 族（`:361-434`），`ReleaseIBO` 段内只有 `RetireIBO` 调用 |
 
 BO-13 用 `SegmentContains` 在函数体内**搜索**字面量 `delete ibo`（`TestBufferHandleLifecycle.cpp:568/583`），故第 808 行「生产此前在 `BufferManager::ReleaseIBO` 里就地 delete，等于…」这句说明位于 `HandleOfIBO` 段内，不会污染搜索结果。
 
@@ -400,7 +400,7 @@ BO-13 用 `SegmentContains` 在函数体内**搜索**字面量 `delete ibo`（`T
 
 ### 7.4 其他资源类型热卸载仍禁用
 
-`src/SceneGraph/asset/GeometryAssetRegistry.cpp:404-421`：`SingleAssetUnloadAllowed` 仅在
+`src/Scene/asset/GeometryAssetRegistry.cpp:404-421`：`SingleAssetUnloadAllowed` 仅在
 `geometry_unload_gate_open` 为真时放行，否则计入 `refuse_single_unload` 并告警；注释明确
 「S1 起本门禁没有任何自动解除路径（绑定队列 ≠ GPU 静默证明）」。本步未打开该门：
 打开函数 `OpenGeometryUnloadGate`（`:423-436`）在生产代码中无调用点，热卸载对 Geometry 及
@@ -412,7 +412,7 @@ BO-13 用 `SegmentContains` 在函数体内**搜索**字面量 `delete ibo`（`T
 - **未证明**其他资源类型（Texture / Material / Model / Pipeline）已接入真实闭环：R3 试点只覆盖 Buffer，
   R4 的 24 个节点才做全类型迁移，且必须复用同一实现而非新建第二套注册表/提交器。
 - **未实现**「设备关机时仍存活的索引缓冲载荷」的真实销毁：`~VertexDataManager` 无分配器分支
-  （`src/SceneGraph/module/VertexDataManager.cpp:75` 的 `SAFE_CLEAR(ibo)`）与设备直建路径
+  （`src/Scene/module/VertexDataManager.cpp:75` 的 `SAFE_CLEAR(ibo)`）与设备直建路径
   （`VKGeometryData.cpp:223` 的 `delete ibo`）仍在，属已声明的范围边界，R4 由真实 token 取代。
 - **未证明** `BufferManager::DestroyIBO` 在 `DeferredUses` 分支后的可重试性：该分支留下失效句柄，
   重试得 `RejectedStale`（载荷仍由退休环销毁，不泄漏），R4 需一并处理。

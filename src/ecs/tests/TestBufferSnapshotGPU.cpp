@@ -23,7 +23,7 @@
 #include<hgl/vk/VKQueue.h>
 #include<hgl/vk/VKSubmissionTracker.h>   // R3-D: RunRawQueueOp（未追踪队列操作统一入口）
 #include<hgl/vk/VKCommandBuffer.h>
-#include<hgl/common/DebugChannel.h>
+#include<hgl/debug/DebugChannel.h>
 #include<hgl/platform/Window.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/io/FileInputStream.h>

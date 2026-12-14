@@ -5,7 +5,7 @@
 //   2. bounds_index != 行号 → 拒绝（行号 = 稳定 cluster ID 的唯一真源，静默错位会让 C2/C3 读错行）；
 //   3. 顶点/三角形区间越界 → 拒绝（加载期 totals 与描述符表不一致时不得上传）。
 
-#include <hgl/graph/geo/ClusterUploadRows.h>
+#include <hgl/scene/geo/ClusterUploadRows.h>
 
 #include <hgl/log/Log.h>
 

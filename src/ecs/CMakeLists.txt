@@ -102,7 +102,7 @@ source_group("ECS\\Tests" FILES ${ECS_TEST_FILES})
 # ============================================================================
 # ── 分层：ULRE.ECS.Core / ULRE.ECS.Render / ULRE.ECS（umbrella）───────────────
 #
-# 判定口径（可机械复核）：**文件的 include 闭包内是否出现 hgl/graph/、hgl/vk/
+# 判定口径（可机械复核）：**文件的 include 闭包内是否出现 hgl/scene/、hgl/vk/
 # 或 vulkan/ 头**（hgl/graph/CameraInfo.h 除外——它由 CMMath 提供，是基础库类型）。
 #   · 闭包干净 ⇒ Core：ECS 内核（实体/组件池/系统调度/存储/基础 tick），
 #     不允许任何图形后端或场景图语义渗入。

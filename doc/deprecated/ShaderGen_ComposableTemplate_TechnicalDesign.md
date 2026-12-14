@@ -16,7 +16,7 @@
 | 本文设计名 | 代码现状 | 依据 |
 |---|---|---|
 | `ShaderDocument`(块 / 顺序 / hash) | **已落地**,同名 | `inc/hgl/mtl/ShaderDocument.h:9-19`(块种类)、`:90`(块序)、`:101-109`(序列化与 hash);块序实现 `src/ShaderGen/document/ShaderDocument.cpp:42-57` |
-| `StageTemplate` / `StageTemplateResolver` | 落地为**两件东西**:`RenderTemplate`(模板定义 + slot 表)与 `SceneRenderTemplateResolver`(从显式选定的身份构造请求) | `inc/hgl/mtl/RenderTemplate.h:14-120`、`inc/hgl/mtl/SceneRenderTemplateResolver.h:9-37`、`src/ShaderMaterialData/SceneRenderTemplateResolver.cpp` |
+| `StageTemplate` / `StageTemplateResolver` | 落地为**两件东西**:`RenderTemplate`(模板定义 + slot 表)与 `SceneRenderTemplateResolver`(从显式选定的身份构造请求) | `inc/hgl/mtl/RenderTemplate.h:14-120`、`inc/hgl/mtl/SceneRenderTemplateResolver.h:9-37`、`src/MtlData/SceneRenderTemplateResolver.cpp` |
 | "已批准组合表" / `FixedPipelineVariantTable` | 落地形态是 **`RenderTemplateID` + `RenderTemplateDefinition Templates[]` 静态表**(7 个模板:`forward_lit_shadowed_ao` / `forward_lit_shadowed_identity_ao` / `forward_lit_unshadowed_ao` / `forward_unlit` / `shadow_caster_opaque` / `shadow_caster_masked` / `sky`) | `src/ShaderGen/template/RenderTemplate.cpp:74-96` |
 | "resolver 对未登记组合返回明确诊断" | **已落地**:`RenderTemplateValidationError`(含 `UnknownTemplate`/`StageMismatch`/`VersionMismatch`/`EmptyModuleRoot`/`UnknownSlotRole`/`UnexpectedSlotRole`/`DuplicateSlotRole`/`MissingRequiredSlot`/`ModuleNotFound`) | `inc/hgl/mtl/RenderTemplate.h:109-121` |
 | slot 契约(`surface_provider`、`lighting_model`、`output_policy`…) | **已落地**为 `enum class ShaderModuleSlotRole`:`SurfaceProvider`、`DiffuseLightProvider`、`SpecularLightProvider`、`ShadowProvider`、`AmbientLightProvider`、`AmbientOcclusionProvider`、`LightingModel`、`OutputPolicy`、`MaterialSourceProvider`、`NTBProvider`、`SkyProvider`(`DirectLightProvider` 已拆分,仅为历史 fixture 保留) | `inc/hgl/mtl/RenderTemplate.h:26-47` |
@@ -298,7 +298,7 @@ RG8/RGBA16F x2 NTB 的差异不应改变 `LightingModel`。它们是不同的
 
 ### 4.3 最小直射光模块：`direct/sun.glsl`
 
-**就地校正(2026-09)**:`layout(set = 0, binding = 0) uniform SunLight` 不存在。Scene 集 binding 0 是 **camera**(`kSceneBindingCamera`,`inc/hgl/common/DescriptorSetTypeDef.h:15`),而且**没有任何 per-object / 每光源 UBO**——太阳方向与颜色来自环境 profile 的 sky 段(Scene binding 1),由 `sky/sky_atmosphere.glsl` 暴露为两个函数。当前真实写法:
+**就地校正(2026-09)**:`layout(set = 0, binding = 0) uniform SunLight` 不存在。Scene 集 binding 0 是 **camera**(`kSceneBindingCamera`,`inc/hgl/graph/contracts/DescriptorSetTypeDef.h:15`),而且**没有任何 per-object / 每光源 UBO**——太阳方向与颜色来自环境 profile 的 sky 段(Scene binding 1),由 `sky/sky_atmosphere.glsl` 暴露为两个函数。当前真实写法:
 
 ```glsl
 // 数据源:Scene 集 binding 1 的 SkyInfo sky(块声明 ShaderLibrary/ubo/scene_ubo.glsl:61-70)

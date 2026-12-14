@@ -102,7 +102,7 @@ normal_scale = 0.35
 `PBRSurfaceRow` 位于：
 
 ```text
-inc/hgl/graph/ssbo/MaterialDataRows.h
+inc/hgl/scene/ssbo/MaterialDataRows.h
 ```
 
 它是 CPU 侧材质数据和 GLSL 侧材质读取逻辑之间的 ABI。生成的 Shader 会通过 `MTL_ROW(...)` 一类访问宏读取对应的数据行。
@@ -335,7 +335,7 @@ ShaderKeyUtility.h
 目录：
 
 ```text
-src/ShaderMaterialData/
+src/MtlData/
 ```
 
 主要文件：
@@ -514,7 +514,7 @@ debug_normal_color.mi.toml
 
 保底链上的五个 builtin 定义（`builtin/pure_color`、`builtin/checkerboard_3d`、
 `builtin/error_checkerboard_3d`、`builtin/text_gpu`、`builtin/text_gpu_bitmap`）已代码化，
-内嵌在 `src/ShaderMaterialData/BuiltinResolvedMaterials.cpp`，不再有对应的 `.mi.toml`。
+内嵌在 `src/MtlData/BuiltinResolvedMaterials.cpp`，不再有对应的 `.mi.toml`。
 
 它们使用相同的 ShaderGen 框架，但提供不同的材质 source、顶点需求、输出策略或模板能力。
 

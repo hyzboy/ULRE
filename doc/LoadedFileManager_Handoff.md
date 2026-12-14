@@ -55,11 +55,11 @@ Submit(path,handler) ─▶ 读盘到 LoadedFile 内部的 request ─▶ SwapMa
 
 | 文件 | 内容 |
 |---|---|
-| `CMAssetsManage/inc/hgl/asset/LoadedFile.h`（原 `inc/hgl/framework/`）| `LoadedFile : MetaObject`、`LoadedFilePtr = RefPtr<LoadedFile>`;覆盖 `OnLoadPayload / OnUnloadPayload / OnRefZero` |
-| `CMAssetsManage/inc/hgl/asset/LoadedFileHandler.h`（原 `inc/hgl/framework/`）| `FileLoadId`、`FileLoadTicket`、`LoadedFileHandler`(`OnFileLoaded` 纯虚;`OnFileFailed/OnFileCancelled` 默认空) |
-| `CMAssetsManage/inc/hgl/asset/LoadedFileManager.h`（原 `inc/hgl/framework/`）| `LoadedFileManager : io::AsyncFileLoadHandler`、`LoadedFileManagerStatistics` |
-| `CMAssetsManage/src/LoadedFile.cpp`（原 `src/Work/`）| `LoadedFile` 实现 |
-| `CMAssetsManage/src/LoadedFileManager.cpp`（原 `src/Work/`）| 管理器实现 |
+| `CMAssetsManage/inc/hgl/asset/LoadedFile.h`（原 `inc/hgl/app/`）| `LoadedFile : MetaObject`、`LoadedFilePtr = RefPtr<LoadedFile>`;覆盖 `OnLoadPayload / OnUnloadPayload / OnRefZero` |
+| `CMAssetsManage/inc/hgl/asset/LoadedFileHandler.h`（原 `inc/hgl/app/`）| `FileLoadId`、`FileLoadTicket`、`LoadedFileHandler`(`OnFileLoaded` 纯虚;`OnFileFailed/OnFileCancelled` 默认空) |
+| `CMAssetsManage/inc/hgl/asset/LoadedFileManager.h`（原 `inc/hgl/app/`）| `LoadedFileManager : io::AsyncFileLoadHandler`、`LoadedFileManagerStatistics` |
+| `CMAssetsManage/src/LoadedFile.cpp`（原 `src/App/Work/`）| `LoadedFile` 实现 |
+| `CMAssetsManage/src/LoadedFileManager.cpp`（原 `src/App/Work/`）| 管理器实现 |
 
 管理器公共 API:`Start(io_workers)`、`Stop(ShutdownMode)`、`Submit(filename, handler) → FileLoadId`、`Cancel(id)`、`Pump(max_dispatch)`、`Collect()`、`Find(filename) → LoadedFilePtr`、`GetStatistics()`、`GetPendingJobCount()`。
 
@@ -68,12 +68,12 @@ Submit(path,handler) ─▶ 读盘到 LoadedFile 内部的 request ─▶ SwapMa
 ## 4. 尚未完成的事项(按顺序)
 
 > **状态更新**：§4.1 已完成（`LoadedFile.cpp` / `LoadedFileManager.cpp` 曾登记进
-> `src/Work/CMakeLists.txt`，后随下沉一并移出），下方的文件清单是迁移前的历史快照。
-> 现行 `src/Work/CMakeLists.txt` 只剩 `WorkObject` / `WorkManager` / `AppFramework`。
+> `src/App/Work/CMakeLists.txt`，后随下沉一并移出），下方的文件清单是迁移前的历史快照。
+> 现行 `src/App/Work/CMakeLists.txt` 只剩 `WorkObject` / `WorkManager` / `AppFramework`。
 > `LoadedFile*` 的构建登记已转到 `CMAssetsManage/src/CMakeLists.txt`。
 
 ### 4.1 注册到 CMake(**必须先做,否则不会被编译**)
-`src/Work/CMakeLists.txt` 当前只有:
+`src/App/Work/CMakeLists.txt` 当前只有:
 ```cmake
 SET(WORK_SOURCE ${WORK_INCLUDE_PATH}/WorkObject.h
                 ${WORK_INCLUDE_PATH}/WorkManager.h
@@ -105,11 +105,11 @@ add_cm_library(ULRE.Work "ULRE" ${WORK_SOURCE})
 9. `Pump(max_dispatch)` 限量。
 
 ### 4.4 `TextureLoadCommitter`(纹理提交模块,主线程)
-- 位置:`inc/hgl/graph/module/TextureLoadCommitter.h` + `src/SceneGraph/module/TextureLoadCommitter.cpp`,并在 `src/SceneGraph/CMakeLists.txt` 的 `GRAPH_MODULE_FILES` 里登记。
+- 位置:`inc/hgl/scene/module/TextureLoadCommitter.h` + `src/Scene/module/TextureLoadCommitter.cpp`,并在 `src/Scene/CMakeLists.txt` 的 `GRAPH_MODULE_FILES` 里登记。
 - **重要发现(推翻了此前"要改 `GpuUploadTask`(原名 TextureUploadTask,已泛化更名)持有 `LoadedFilePtr`"的假设)**:`TextureLoader::Load(io::InputStream*)` 已存在,`io::MemoryInputStream` 也存在;而 `VkTextureLoader` 在 `Load` 内部是**同步把字节拷进映射好的 staging `DeviceBuffer`**(`OnBegin` 创建并 `Map`)。所以只要 `Load` 返回,`LoadedFile` 的字节就不再被需要,**调用方可立即释放引用,`GpuUploadTask` 不需要改**。
 - 做法:
-  - 在 `src/SceneGraph/texture/VKTexture2DLoader.cpp` 新增"从内存创建异步上传"函数:`MemoryInputStream` → `loader.Load(&stream)` → `CreateTextureCreateInfo` → `tm->CreateTexture2DAsync(...)`(逻辑与现有 `CreateTexture2DFromFileAsync` 相同,只是输入源不同)。
-  - 在 `src/SceneGraph/texture/VKTexture2DArrayLoader.cpp` 把 `LoadTexture2DLayerFromFile` 的函数体拆成"`Load` + 公共的层提交逻辑",再加内存版本(同样用 `MemoryInputStream`)。注意这两个文件已经依赖 `VkTextureLoader<Texture2D,Texture2DLoader>::OnExtent` 的显式特化,新代码须放在同样的 TU 里。
+  - 在 `src/Scene/texture/VKTexture2DLoader.cpp` 新增"从内存创建异步上传"函数:`MemoryInputStream` → `loader.Load(&stream)` → `CreateTextureCreateInfo` → `tm->CreateTexture2DAsync(...)`(逻辑与现有 `CreateTexture2DFromFileAsync` 相同,只是输入源不同)。
+  - 在 `src/Scene/texture/VKTexture2DArrayLoader.cpp` 把 `LoadTexture2DLayerFromFile` 的函数体拆成"`Load` + 公共的层提交逻辑",再加内存版本(同样用 `MemoryInputStream`)。注意这两个文件已经依赖 `VkTextureLoader<Texture2D,Texture2DLoader>::OnExtent` 的显式特化,新代码须放在同样的 TU 里。
   - `TextureLoadCommitter` 持有 `TextureManager*`,提供 `CommitTexture2D(const LoadedFile*, auto_mipmaps, UploadPriority, bindless_handle, callback, user_data) → task_id` 与 `CommitTexture2DArrayLayer(const LoadedFile*, Texture2DArray*, layer) → bool`。
   - `MemoryInputStream` 构造需要非 const `void*`,用 `const_cast`。
 - 线程契约写进头文件注释:**当前只能在主线程调用**;`GpuUploadTask`/多 transfer queue family 多线程化留给未来。
@@ -153,6 +153,6 @@ add_cm_library(ULRE.Work "ULRE" ${WORK_SOURCE})
 | 优先级队列 | `CMCore/inc/hgl/concurrency/PriorityTaskQueue.h` |
 | 邮箱 | `CMCore/inc/hgl/concurrency/SwapMailbox.h` |
 | 引用计数/元信息 | `CMCore/inc/hgl/object/RefObject.h`;`MetaObject.h` 已移至 `CMAssetsManage/inc/hgl/object/`（实现 `CMAssetsManage/src/MetaObject.cpp`） |
-| 纹理异步上传 | `inc/hgl/graph/module/GpuUploadQueue.h`、`GpuUploadTask.h`(原 `TextureUploadQueue.h`/`TextureUploadTask.h` 已删除并入通用队列)、`TextureManager.h`;`src/SceneGraph/module/` |
-| 纹理文件加载 | `src/SceneGraph/texture/VKTextureLoader.h`、`VKTexture2DLoader.cpp`、`VKTexture2DArrayLoader.cpp`;`inc/hgl/graph/texture/TextureLoader.h` |
+| 纹理异步上传 | `inc/hgl/scene/module/GpuUploadQueue.h`、`GpuUploadTask.h`(原 `TextureUploadQueue.h`/`TextureUploadTask.h` 已删除并入通用队列)、`TextureManager.h`;`src/Scene/module/` |
+| 纹理文件加载 | `src/Scene/texture/VKTextureLoader.h`、`VKTexture2DLoader.cpp`、`VKTexture2DArrayLoader.cpp`;`inc/hgl/scene/texture/TextureLoader.h` |
 | 两个目标示例 | `example/Texture/AsyncTextureUpload.cpp`、`TextureArrayStreaming.cpp` |

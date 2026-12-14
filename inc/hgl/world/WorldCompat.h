@@ -11,7 +11,7 @@
 // 会与其它 using-directive 形成环，MSVC 下会让 world 内的非限定查找失效。
 
 #include<hgl/vk/VkFwd.h>
-#include<hgl/graphics/contracts/ViewportInfo.h>
+#include<hgl/graph/contracts/ViewportInfo.h>
 
 namespace hgl::mtl {}
 namespace hgl::scene { namespace ssbo {} }

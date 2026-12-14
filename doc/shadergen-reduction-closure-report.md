@@ -6,7 +6,7 @@
 > **`doc/shadergen-elimination-domain-fixed-architecture.md`**。
 
 > 状态：**结项（目标未达成，结论已定）**
-> 范围：`src/ShaderGen` / `src/ShaderMaterialData` / `inc/hgl/mtl` / `src/Tools/ShaderGen`
+> 范围：`src/ShaderGen` / `src/MtlData` / `inc/hgl/mtl` / `src/Tools/ShaderGen`
 > 依据文档：`doc/ultra-thin-implementation-status.md`（过程台账）、`doc/deprecated/annotation-vs-include-tree-assessment.md`（注记表改写立项评估）
 > 计口径：**代码行 = 总行 − 空行 − 整行注释**，文件集用 `git ls-tree -r --name-only <ref> src/ShaderGen`（`*.cpp` / `*.h`）
 

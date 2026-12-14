@@ -9,7 +9,7 @@
 #if ULRE_ENABLE_DEBUG_BRIDGE
 #include<hgl/vk/VKSyncTrace.h>
 #endif
-#include<hgl/common/ShaderStageDef.h>   // kMeshFragment：push constant 的 stage 位
+#include<hgl/graph/contracts/ShaderStageDef.h>   // kMeshFragment：push constant 的 stage 位
 #include<hgl/color/Color4f.h>
 #include<hgl/type/MemoryUtil.h>
 #include<hgl/mtl/PipelineConfig.h>

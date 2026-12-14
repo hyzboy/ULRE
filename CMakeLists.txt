@@ -80,7 +80,7 @@ if(ULRE_ENABLE_QT)
 endif()
 
 # ── 发行形态：是否把材质程序构建与阶段编译接入开发引擎 ─────────────────────────────
-# ULRE_ENABLE_SHADER_PROGRAM_BUILD 保留为既有配置名。ON（默认）构建 src/ShaderProgramBuild、
+# ULRE_ENABLE_SHADER_PROGRAM_BUILD 保留为既有配置名。ON（默认）构建 src/MtlShaderBuild、
 # 回归工具和示例；OFF 则只保留读取预烘焙 SPV 的运行时。
 # C++ 侧同名宏登记在 inc/hgl/common/RenderOptions.h §2b，值域只有 0/1，判断写 `#if`。
 option(ULRE_ENABLE_SHADER_PROGRAM_BUILD "Build and link material program compilation support" ON)
@@ -160,7 +160,7 @@ SET(ULRE_RUNTIME
 # ULRE_PROGRAM_BUILD：材质程序组装/阶段编译侧，只在 ULRE_ENABLE_SHADER_PROGRAM_BUILD=ON 时存在。
 #
 # 普通静态链接即可：开发形态的构建后端接线由 AppFramework 显式调用
-# graph::mtl::Install/UninstallDomainShaderBuildBackend()（src/Work/AppFramework.cpp），
+# graph::mtl::Install/UninstallDomainShaderBuildBackend()（src/App/Work/AppFramework.cpp），
 # 链接器凭这条引用自然拉入 DomainShaderBuildBackend 等 TU。
 # 历史上这里用 WHOLE_ARCHIVE 整库链接，是为了保住一个无对外符号的静态注册对象 TU
 # （compile/ShaderBuildBackendLifecycle.cpp，经编译器生命周期钩子回调装后端）——
@@ -235,7 +235,7 @@ add_subdirectory(src)
 #   · ULRE.Debug             ULRE_DEBUG.toml 的加载与解析（DebugChannel.cpp）
 #   · ULRE.ShaderMaterialData 采样器预设（SamplerPreset.cpp）
 #   · ULRE.SceneGraph        渲染目标资产（RenderTargetAsset.cpp）与
-#                            inc/hgl/graph/generated/BufferToml.gen.h
+#                            inc/hgl/scene/generated/BufferToml.gen.h
 # 这三个目标都无条件构建，因此统一在 add_subdirectory(src) 之后集中声明。
 find_package(toml11 CONFIG REQUIRED)
 

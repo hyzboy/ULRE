@@ -3,7 +3,7 @@
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
-#include <hgl/graph/asset/ModelAsset.h>
+#include <hgl/scene/asset/ModelAsset.h>
 #include <hgl/log/Log.h>
 
 namespace hgl::ecs::assembly

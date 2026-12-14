@@ -121,7 +121,7 @@ T10 原表述是"`Allocate()` 动态扩容 ⇒ 行号漂移"，实测真因更�
 - 契约：`TestTransformFlatStorage` 新增 **Test 11**（行为：默认预算 4096+4096 / 预算内为追加序 / 超限拒绝 + 不扩容 + 告警闩 / 二次超限只增计数）与 **Test 12**（14 条禁复活源码契约：L2W 扩容重建路径 0 残留、预算期一次性分配在位、两个每帧入口均走 `EnsureBudget`）。
 
 **实测证据**（rc 与数字均为真跑）：
-- 全量构建 **rc=0 / 0 error**（清整棵 Debug obj 树后一次全量 + 一次降并发收口；既有 4 条 `C4715` 仍在 `src/InlineGeometry/*`）。
+- 全量构建 **rc=0 / 0 error**（清整棵 Debug obj 树后一次全量 + 一次降并发收口；既有 4 条 `C4715` 仍在 `src/Scene/InlineGeometry/*`）。
 - **10 测试全 rc=0**；`TestCSMIncrementalPass` **28 Passed**；门 **42 PASS / 0 FAIL**；Test 11 / Test 12 均 Passed。
 - 示例 `PBRSpheres` / `CascadeShadowMap` / `GizmoUsage` 各 8 秒：**`L2W recreated` = 0 次**（重建路径已消灭）；预算期一次性分配实测 **`L2W rows=36865（static=4096 + dynamic=4096）bytes=2359360`、`index rows=8193`**（36865 = 1 + 4096 + 8×4096，ring = 渲染目标帧数 8）；`budget_overflow_warn=0`（真实场景未触顶）；`策略判定对拍` **不一致 0**（collect 85200 / 167400 / 22500）。
 - `sizeof(TransformDataStorage)`：**872 → 888 B**（+3 个 `uint32_t` + 1 个 `bool`，含填充）；每行字节仍 279 B（未动行布局）。
@@ -164,7 +164,7 @@ T10 原表述是"`Allocate()` 动态扩容 ⇒ 行号漂移"，实测真因更�
 **取证（删之前）**：`ECS:LocalToWorldIndex` 这个 SSBO 全仓**没有任何消费者** ——
 唯一引用是它自己的 getter `GetTransformIndexRowsBuffer()`；shader 侧 `l2w_index` 的地址 `pc_root.addr_l2w_index`
 只由 **per-batch** `l2w_index_buffer` 经 `RootAddressPush::fill` 供给（`fill` 在 `nullptr` 时保持 0，
-`inc/hgl/graph/RootAddressPush.h:64-74`）；按名 `grep LocalToWorldIndex` 的其余命中全是描述符时代的**类型枚举**（`SSBOTypes.h` /
+`inc/hgl/scene/RootAddressPush.h:64-74`）；按名 `grep LocalToWorldIndex` 的其余命中全是描述符时代的**类型枚举**（`SSBOTypes.h` /
 `DescriptorSemantic.h` / `ShaderResourceSchema.h` / `DescriptorContract.cpp`）或 ShaderGen 的**类型名**，与这块 buffer 无关。
 
 **删除面**：`TransformAssignmentBuffer.h/.cpp` 里的 `transform_index_rows_buffer` / `transform_index_rows_max_count` /
@@ -277,11 +277,11 @@ GlobalSSBOType : + GeometryAABB（stride 32 B / cap 16384 / reserve 1）
 
 | 文件 | 改动 |
 |---|---|
-| `inc/hgl/graph/ssbo/SSBOTypes.h` | 枚举加 `GeometryAABB`（`ENUM_CLASS_RANGE` 尾项随之改）+ 类型注释写明"唯一不自发行号的类型" |
-| `inc/hgl/graph/ssbo/GlobalSSBOTypes.h` | name 表补 case；`GetGlobalSSBOTypeName`/`StructVersion`/`StructStride` 三个表函数改 **`constexpr`**（否则覆盖性断言无法在编译期求值）；新增哨兵 `kUnknownGlobalSSBOTypeName` + **两条自动扩展断言**：名字表覆盖全枚举、`version != 0 ⇒ stride != 0` |
-| `inc/hgl/graph/ubo/GlobalAddresses.h` | 加 `addr_geometry_aabb`（6 字段 48 B → 7 字段 **56 B**，槽步长 128 B 不变） |
+| `inc/hgl/scene/ssbo/SSBOTypes.h` | 枚举加 `GeometryAABB`（`ENUM_CLASS_RANGE` 尾项随之改）+ 类型注释写明"唯一不自发行号的类型" |
+| `inc/hgl/scene/ssbo/GlobalSSBOTypes.h` | name 表补 case；`GetGlobalSSBOTypeName`/`StructVersion`/`StructStride` 三个表函数改 **`constexpr`**（否则覆盖性断言无法在编译期求值）；新增哨兵 `kUnknownGlobalSSBOTypeName` + **两条自动扩展断言**：名字表覆盖全枚举、`version != 0 ⇒ stride != 0` |
+| `inc/hgl/scene/ubo/GlobalAddresses.h` | 加 `addr_geometry_aabb`（6 字段 48 B → 7 字段 **56 B**，槽步长 128 B 不变） |
 | `ShaderLibrary/ubo/scene_ubo.glsl` | `GlobalAddressesRef` 同位置同字段（两门两端对表） |
-| `src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp` | 配置表加 `GeometryAABB`（32 B / 16384 / **reserve 0**）+ 配置表覆盖性 `static_assert`（表序=枚举序、row_bytes/capacity 非零）；`InitializePools` 里 `ActivateAllRows()` 静态行空间 + **一号双表不变量 fail-fast**（两池容量一致、AABB 全行 Active）+ 探针日志；地址表写入 AABB 基址 |
+| `src/Scene/module/GlobalSSBOBufferRegistry.cpp` | 配置表加 `GeometryAABB`（32 B / 16384 / **reserve 0**）+ 配置表覆盖性 `static_assert`（表序=枚举序、row_bytes/capacity 非零）；`InitializePools` 里 `ActivateAllRows()` 静态行空间 + **一号双表不变量 fail-fast**（两池容量一致、AABB 全行 Active）+ 探针日志；地址表写入 AABB 基址 |
 
 **机制发现（实测，已修）**：`ActiveRowPool::ActivateAllRows()` 的前提是**行号空间为空**（其源码注释与行号连续断言都写明），
 而 `reserve_rows = 1` 会让池先占 1 行 ⇒ 首批 512 号相对 `start` 整体偏移 ⇒ 只激活 **513** 行就 fail。
@@ -502,7 +502,7 @@ GlobalSSBOType : + GeometryAABB（stride 32 B / cap 16384 / reserve 1）
 |---|---|---|
 | 组件 | `inc/hgl/ecs/components/MaterialData.h`（161 行）：`has_recipe_override` + `recipe_override`（重类型）、`named_texture_resources`（`UnorderedMap<AnsiString,…>` 重类型 + `Texture*`/`Sampler*`）、`data_resource`、`authored_generation`（单调计数器） | GPU 面仍挂**每实体指针 + 派生数** |
 | GPU 面 | `data_resource` 的基类 `GlobalSSBOBinding{ssbo_type, ssbo_id, data_index}`（`GlobalSSBOTypes.h:101-113`）**已经是「类型 + 行号」** ✓ | 派生类又加了 `DeviceBuffer *buffer` / `element_capacity` / `byte_stride`（`MaterialData.h:60-63`） |
-| **死字段取证** | `buffer` / `element_capacity` / `byte_stride`：**外部读者 0**（唯一出现是 `MaterialData.cpp:34-36` 清零；`SetDataResource` 只整体赋值、不读它们；`GetDataResource` 外部消费者 **0 处**）；**示例侧赋值 0 处**（全部写法是 `named_struct = accessor.GetGlobalSSBOBinding(); SetDataResource(named_struct);`） | 容量/步长的权威真源另有其人：`SSBOBufferRegistry::RegisterBuffer(…, element_capacity)` 用「字节数 ÷ 容量」反算 stride（`src/SceneGraph/module/SSBOBufferRegistry.cpp:280-299`） |
+| **死字段取证** | `buffer` / `element_capacity` / `byte_stride`：**外部读者 0**（唯一出现是 `MaterialData.cpp:34-36` 清零；`SetDataResource` 只整体赋值、不读它们；`GetDataResource` 外部消费者 **0 处**）；**示例侧赋值 0 处**（全部写法是 `named_struct = accessor.GetGlobalSSBOBinding(); SetDataResource(named_struct);`） | 容量/步长的权威真源另有其人：`SSBOBufferRegistry::RegisterBuffer(…, element_capacity)` 用「字节数 ÷ 容量」反算 stride（`src/Scene/module/SSBOBufferRegistry.cpp:280-299`） |
 | 材质行池 | **已存在且设备级**（`GlobalSSBOBufferRegistry` 配置表）：`PBRSurface` 32 B/行、`EmissiveSurface` 16 B/行、`TransmissionSurface` 16 B/行，各 **1024 行**、`reserve_rows = 1`（首个 `Acquire` = 1，行 0 = 哨兵） | registry 只有 GPU 行池，**没有 CPU 侧读口**（B3 已给 MeshDrawParams / GeometryAABB 补过，材质侧还没有） |
 | 访问器 | `ECSContext::GetMaterialData` / `GetOrCreateMaterialData` **4 个重载返回裸指针**（`Context.h:461-472`、`:553-583`）；`Context.h` 注释已写明「stage B 会换成值类型句柄（与 TransformAccessor / BoundingBoxAccessor 同构）」 | 24 B 值句柄先例已在：`BoundingBoxAccessor`（`{row, generation}` + `IsValid()`，`inc/hgl/ecs/support/cull/BoundingBoxAccessor.h:23-30`） |
 | API 消费者规模 | `SetTextureResource` **72**、`SetDataResource` **47**、`SetRecipe` 3、`HasRecipeOverride` 3、`BuildResolvedRecipe` 1、`GetAuthoredGeneration` 1、`BumpAuthoredGeneration` 1、`GetTextureResource` 2；`GetDataResource` / `ClearAuthoredResources` / `GetRecipeOverride` **0** | 句柄化会触及全部 `GetMaterialData*` 调用点 |
@@ -538,7 +538,7 @@ GlobalSSBOType : + GeometryAABB（stride 32 B / cap 16384 / reserve 1）
 `SetDataResource` 只整体赋值、不读它们；`GetDataResource` 外部消费者 0 处）；
 ② 示例侧赋值 **0 处**（全部写法 = `named_struct = accessor.GetGlobalSSBOBinding(); SetDataResource(named_struct);`）；
 ③ 容量/步长的权威真源另有其人：`SSBOBufferRegistry::RegisterBuffer(…, element_capacity)` 用
-「字节数 ÷ 容量」反算 stride（`src/SceneGraph/module/SSBOBufferRegistry.cpp:280-299`）。
+「字节数 ÷ 容量」反算 stride（`src/Scene/module/SSBOBufferRegistry.cpp:280-299`）。
 ⇒ 与 B3-iii「删几何三指针」同构：GPU 只按 **ID** 寻址，容量/步长由池配置反查。
 
 二、验证（清 obj 全量重编）
@@ -649,7 +649,7 @@ CSM=531、ComputeFrustumCull、AutoMerge、PlaneGrid3D、IBLEnvironment 全部�
 
 欠账原文的顾虑：「`planet_geometry` 来自**模型加载**，引擎池里这一行是否有真值未验证；若加载路径不设
 `SetBoundingVolumes`，剔除会按退化 AABB 走」。**实测结论：不会退化** ——
-`Geometry::RefreshGeometryAABBRow()`（`src/SceneGraph/VKGeometry.cpp:112-142`）在本地 AABB 无效时写的是
+`Geometry::RefreshGeometryAABBRow()`（`src/Scene/VKGeometry.cpp:112-142`）在本地 AABB 无效时写的是
 **「始终可见」哨兵**（`aabb.center[3] = kAlwaysVisibleRadius`，注释原话「缺数据不得导致被剔除」），
 而唯一写入者是 `WriteGeometryAABB`（`VKGeometry.cpp:139`，每个几何建行时写一次）。
 ⇒ 引擎池对内置几何与加载模型**都安全**（真值或缺数据 ⇒ 保守可见），可以放心改。
@@ -947,13 +947,13 @@ CSM=531、ComputeFrustumCull、AutoMerge、PlaneGrid3D、IBLEnvironment 全部�
 
 一、改动（7 文件）
 
-- `inc/hgl/graph/ssbo/MaterialDataRows.h`：`authored_flags` 拆位段——**低 8 位 = 授权位**（新增
+- `inc/hgl/scene/ssbo/MaterialDataRows.h`：`authored_flags` 拆位段——**低 8 位 = 授权位**（新增
   `kMaterialDataFlagAuthoredRecipe` / `kMaterialDataFlagAuthoredTexture`），**高 24 位 = 行内 revision**；
   新增 `PackMaterialDataAuthoredFlags` / `GetMaterialDataRowRevision` / `GetMaterialDataRowFlags`
   与「位段不得重叠」的编译期断言。**行宽仍 16 B（不扩行、不动 ABI）**。同处钉死「材质行号」口径：
   组件行 = `GetMaterialRowID()`（池 `GlobalSSBOType::MaterialData`，行 0 哨兵）；内容行 = 组件行三元组
   `{surface_type, surface_ssbo_id, surface_data_index}`（`data_index == uint32(-1)` = 无内容）。
-- `inc/hgl/graph/module/GlobalSSBOBufferRegistry.h` + `src/SceneGraph/module/GlobalSSBOBufferRegistry.cpp`：
+- `inc/hgl/scene/module/GlobalSSBOBufferRegistry.h` + `src/Scene/module/GlobalSSBOBufferRegistry.cpp`：
   新增泛型类型化读口 `GetTypedRow<T>(GlobalSSBOType, uint32_t row_id)`（越界 / 池未建 / **行宽与 T 不符**
   ⇒ nullptr）；三个专用读口（`GetMaterialDataRow` / `GetMeshDrawParamsRow` / `GetGeometryAABB`）
   改为它的薄包装，各自保留「行 0 哨兵」语义。
@@ -1029,7 +1029,7 @@ CSM=531、ComputeFrustumCull、AutoMerge、PlaneGrid3D、IBLEnvironment 全部�
 
 | 项 | 判据 |
 |---|---|
-| 构建 | 清 obj 全量重编；`error C…` / `error LNK…` / `error MSB…` 计数 = 0；仅允许 4 条既有 `C4715`（`src/InlineGeometry/{Arch,HollowGear,SolidGear,Teardrop}.cpp`） |
+| 构建 | 清 obj 全量重编；`error C…` / `error LNK…` / `error MSB…` 计数 = 0；仅允许 4 条既有 `C4715`（`src/Scene/InlineGeometry/{Arch,HollowGear,SolidGear,Teardrop}.cpp`） |
 | 单元测试 | 10 个测试 rc=0（`TestCSMIncrementalPass` / `TestRenderStrategyTable` / `TestVisibilityStorage` / `TestComponentMask` / `TestMaterialRuntimeTable` / `TestMaterialVariantTable` / `TestBoundingBoxStorage` / `TestTransformFlatStorage` / `TestRenderItemDataStorage` / `TestBoundingVolumeCull`） |
 | 门 | `ShaderResourceSchemaRegressionGate` rc=0（42 PASS / 0 FAIL） |
 | 示例 | 抽跑（`PBRSpheres` / `CascadeShadowMap` / `GizmoUsage` + 本批相关者）8 秒：真 error 行 0、`策略判定对拍` 不一致 0 |

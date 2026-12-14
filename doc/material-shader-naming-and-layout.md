@@ -7,7 +7,7 @@
 > `ResolvedMaterial` 是由契约和配方合成的临时产物，不对应文件、注册表或持久化层。
 
 - 审查基线：分支 `feature/gpu-driven-instanced-rendering`，HEAD `dbe7d10a2`
-- 审查范围：`ShaderLibrary/**`（git 跟踪 204 个文件）+ `inc/hgl/mtl/**` + `src/ShaderMaterialData/**` + `src/SceneGraph/**` 相关符号 + 全工程引用面
+- 审查范围：`ShaderLibrary/**`（git 跟踪 204 个文件）+ `inc/hgl/mtl/**` + `src/MtlData/**` + `src/Scene/**` 相关符号 + 全工程引用面
 - 本轮不改行为：仍保持 **Domain（引擎） → ResolvedMaterial（`.mi.toml`） → Recipe（用户配方）** 三层，只改名字与位置
 
 ---
@@ -18,12 +18,12 @@
 |---|---|
 | 文件清单 | `git ls-files ShaderLibrary` = 204 |
 | 模块身份 | 逐个读取文件头 `// @ulre name/kind/slot/provides_capability` |
-| 域契约 | `src/ShaderMaterialData/MaterialDomain.cpp` `DomainContracts[]` |
-| 域固定源 | `src/ShaderMaterialData/DomainShaderTemplate.cpp` `kDomainDirs[]` + `ResolveDomainShaderTemplate()` |
+| 域契约 | `src/MtlData/MaterialDomain.cpp` `DomainContracts[]` |
+| 域固定源 | `src/MtlData/DomainShaderTemplate.cpp` `kDomainDirs[]` + `ResolveDomainShaderTemplate()` |
 | 资产 ID | 10 个 `*.mi.toml` 的 `id`/`domain` 字段 + 5 个 `BuiltinResolvedMaterials.cpp` 内嵌定义 |
 | 配方 | 62 个 `*.recipe.toml` 的 `schema`/`name`/`material_definition` |
 | 槽位 | `inc/hgl/mtl/RenderTemplate.h` `ShaderModuleSlotRole`（12 个有效 role） |
-| 槽位装配 | `src/ShaderMaterialData/SceneRenderTemplateResolver.cpp` 四个 `Make*Profile()` |
+| 槽位装配 | `src/MtlData/SceneRenderTemplateResolver.cpp` 四个 `Make*Profile()` |
 | 派生物真源 | `src/Tools/BufferGen/buffer_gen.toml` |
 | 引用面 | `git grep` 全工程（`src`/`inc`/`example`/`doc`/`.ai`/`scripts`） |
 
@@ -37,7 +37,7 @@
 - `ShaderLibrary/material/*.mi.toml` 的 10 个文件，`id` 是 `Lit`、`UnlitTexture`…，`domain` 是 `StandardOpaque`…，内容是 **能力声明 + 默认渲染状态 + 纹理槽表**，即「材质定义」。
 - 真正承载「某个具体材质实例」的是 `.recipe.toml`。
 - `mi` 极易被读成 Material Instance，正好反过来。用户提出「`mi.toml` 像是多了一层」的直觉即来自这里。
-- 证据：`src/ShaderMaterialData/ResolvedMaterialFile.cpp:1374-1376` 才把它叫 `.mi.toml`；`MaterialResolver.cpp:332` 注释写「资产目录（用户/项目可写的 .mi.toml）」——同一层被两种称呼。
+- 证据：`src/MtlData/ResolvedMaterialFile.cpp:1374-1376` 才把它叫 `.mi.toml`；`MaterialResolver.cpp:332` 注释写「资产目录（用户/项目可写的 .mi.toml）」——同一层被两种称呼。
 - **改**：`.mi.toml` → `.definition.toml`；`ShaderLibrary/material/` 拆开（见 D2）。
 
 ### D2 —— `ShaderLibrary/material/` 混装三种完全不同的东西
@@ -79,8 +79,8 @@
 | 符号 | 实际含义 | 位置 |
 |---|---|---|
 | `RenderTemplateID` / `RenderTemplateDefinition` / `RenderTemplateSlot` | forward/depth **pass 的槽位组合契约**（`ForwardLitShadowedAO`、`ShadowCasterOpaque`、`Sky`…） | `inc/hgl/mtl/RenderTemplate.h:14` |
-| `SceneRenderTemplateProfile` / `MakeIdentityForwardLitProfile()` | 场景层给某 pass 选的模块组合 | `src/ShaderMaterialData/SceneRenderTemplateResolver.cpp:5` |
-| `DomainShaderTemplate` / `ResolveDomainShaderTemplate()` / `kDomainDirs[]` | **域固定源文件路径解析器**（拼 `domain/<dir>/<stage>.frag`） | `src/ShaderMaterialData/DomainShaderTemplate.cpp:29` |
+| `SceneRenderTemplateProfile` / `MakeIdentityForwardLitProfile()` | 场景层给某 pass 选的模块组合 | `src/MtlData/SceneRenderTemplateResolver.cpp:5` |
+| `DomainShaderTemplate` / `ResolveDomainShaderTemplate()` / `kDomainDirs[]` | **域固定源文件路径解析器**（拼 `domain/<dir>/<stage>.frag`） | `src/MtlData/DomainShaderTemplate.cpp:29` |
 | `EmitMeshTemplateDocument()` | mesh shader GLSL 文档发射器 | 1 处 |
 
 四者毫无共性，却共用 `Template`。
@@ -135,7 +135,7 @@
 | 概念 | 历史用词 | 当前定名 | 定义 | 当前载体 |
 |---|---|---|---|---|
 | 表面领域 | `MaterialDomain` | **Domain** | 引擎固定的一套「表面能做什么 + 必填语义 + 纹理槽」契约，用户不能新增 | `inc/hgl/mtl/MaterialDomain.h` |
-| 领域契约 | `MaterialDomainContract` / `DomainContracts[]` | **DomainContract** | Domain 的数据化描述 | `src/ShaderMaterialData/MaterialDomain.cpp` |
+| 领域契约 | `MaterialDomainContract` / `DomainContracts[]` | **DomainContract** | Domain 的数据化描述 | `src/MtlData/MaterialDomain.cpp` |
 | 领域入口着色器 | `kDomainDirs` / `.frag` | **DomainEntry** | 每 Domain 的固定 `.frag`/深度 `.frag` | `ShaderLibrary/domain/**` |
 | 构建期合成数据 | `ResolvedMaterial` | **ResolvedMaterial**（仅内部临时结构） | 由 DomainContract + Recipe 合成的构建输入，不是资产层或注册层 | 内存 |
 | 用户配方 | `MaterialRecipe` / `.recipe.toml` | **Recipe** | 直接选一个 Domain + 绑资源 + 覆盖配方参数 | `asset/recipe/**` |
@@ -144,7 +144,7 @@
 | 槽位 | `ShaderModuleSlotRole` | **Slot** | pass 内一个可替换的算法/数据接入点（11 个有效 role） | `RenderTemplate.h:26` |
 | 槽位实现 | 无专名 | **Provider** | 某个 Slot 的一个 `@ulre` 实现 | `module/provider/<slot>/` |
 | pass 组合契约 | `RenderTemplateID` / `SceneRenderTemplateProfile` | **PassProfile** | 「这个 pass 由哪些 Slot 组成」 | `RenderTemplate.h` / `SceneRenderTemplateResolver.cpp` |
-| 着色器程序 | `ShaderProgram` / `ShaderProgramManifest` | **ShaderProgram** | 一次编译产物（Stage 集合 + 变体键） | `src/ShaderProgramBuild` |
+| 着色器程序 | `ShaderProgram` / `ShaderProgramManifest` | **ShaderProgram** | 一次编译产物（Stage 集合 + 变体键） | `src/MtlShaderBuild` |
 | 阶段 | `ShaderStage` | **Stage** | `Vertex/Mesh/Fragment` | — |
 | 内置 / 兜底 | `builtin` / `fallback` / `kFallbackMaterialRules` | **Builtin** / **Fallback** | Builtin = 引擎内建实现；Fallback = 报错材质 | `MaterialRecipe.h` |
 
@@ -249,7 +249,7 @@
 | `material/sky_minimal.mi.toml` | `SkyMinimal` | Sky | `asset/definition/sky_minimal.definition.toml` | `sky_minimal` |
 | `material/checkerboard_2d.mi.toml` | `builtin/checkerboard_2d` | Checker2D | `asset/definition/checkerboard_2d.definition.toml` | `checkerboard_2d`（去 `builtin/`） |
 
-代码内嵌（`src/ShaderMaterialData/BuiltinResolvedMaterials.cpp`，5 个）—— **保留 `builtin/` 前缀**，因为它们不是文件资产：
+代码内嵌（`src/MtlData/BuiltinResolvedMaterials.cpp`，5 个）—— **保留 `builtin/` 前缀**，因为它们不是文件资产：
 
 | 现 `id` | 新 `id` | Domain | 备注 |
 |---|---|---|---|
@@ -611,22 +611,22 @@ include 路径是 **ShaderLibrary 根相对**，不是文件相对。所有 `#in
 涉及文件：14 个 `domain/**/*.frag`、36 个 provider 模块、`module/stage/*`、`module/descriptor/*`、`module/vertex/*`、`module/interface/*`。粗略 150+ 处。
 
 ### 9.2 `@ulre uses` 声明与 `#include` 必须同步
-`src/ShaderMaterialData/ShaderCodeModuleRegistry.cpp`（约 220–315 行）校验两者一致：`@ulre uses <name>` 必须与被 include 的模块 `@ulre name` 对应。改名必须两侧同时改，否则注册即失败。
+`src/MtlData/ShaderCodeModuleRegistry.cpp`（约 220–315 行）校验两者一致：`@ulre uses <name>` 必须与被 include 的模块 `@ulre name` 对应。改名必须两侧同时改，否则注册即失败。
 
 ### 9.3 硬编码路径 / 名字的代码点
 
 | 位置 | 内容 | 改动 |
 |---|---|---|
 | `inc/hgl/mtl/ShaderLibraryPath.h:49` | `(path / "material").IsDirectory()` 判库根 | → 探测 `module` |
-| `src/ShaderMaterialData/DomainShaderTemplate.cpp:29-47` | `kDomainDirs[]` 的 `dir_name` + `frag_name` + `shadow_caster*` | Sky 特例改为表项；`VertexPalette`/`UnlitTexture3D` 复用关系保留 |
+| `src/MtlData/DomainShaderTemplate.cpp:29-47` | `kDomainDirs[]` 的 `dir_name` + `frag_name` + `shadow_caster*` | Sky 特例改为表项；`VertexPalette`/`UnlitTexture3D` 复用关系保留 |
 | `inc/hgl/mtl/VertexNodeConfigResolver.h` | 硬编码 `vertex/s2_*`(7)、`vertex/s3_*`(6) | → `module/vertex/position_*`、`transform_*` |
 | `src/Tools/BufferGen/buffer_gen.toml` | `ubo/*`、`ssbo/*` 派生物路径真源（含 3 个 `kind=ssbo` 的 ubo 条目） | → 新 `module/descriptor/**` |
 | `src/Tools/ShaderGen/CMakeLists.txt` | `descriptor_macros.glsl`、`interstage_locations.glsl`、`vertex/` 目录 | → `contract/`、`module/vertex/` |
 | `src/Tools/ShaderGen/ShaderResourceSchemaRegressionGate.cpp:4182,4200-4209` | 断言 `ShaderLibrary/material` 目录存在、后缀必须是 `.mi.toml` | → `ShaderLibrary/asset/definition` + `.definition.toml` |
 | `src/ecs/tests/TestMaterialRecipeFile.cpp:263,272,283` | `ShaderLibrary/material/recipes/...` 绝对相对路径 | → `asset/recipe/...` |
-| `src/SceneGraph/module/SceneRenderTemplateResolver.cpp:5-79` | 4 个 profile 里模块名 + include 路径字符串 | 按 §7.1 全改 |
-| `src/SceneGraph/module/EnvironmentManager.cpp:242` | 默认 ambient provider 名 `indirect_sky_ambient` | → `ambient_light_sky` |
-| `src/SceneGraph/module/ShaderProgramManager.cpp:227-230` | ambient provider 传递 | 仅注释 |
+| `src/Scene/module/SceneRenderTemplateResolver.cpp:5-79` | 4 个 profile 里模块名 + include 路径字符串 | 按 §7.1 全改 |
+| `src/Scene/module/EnvironmentManager.cpp:242` | 默认 ambient provider 名 `indirect_sky_ambient` | → `ambient_light_sky` |
+| `src/Scene/module/ShaderProgramManager.cpp:227-230` | ambient provider 传递 | 仅注释 |
 | `src/Tools/RuntimeFormProbe/RuntimeFormProbe.cpp:413` | `miss.ambient_module_name = "AmbientVertexGlobalColor"` | 该名字**不是**注册模块名（全库无 `@ulre name AmbientVertexGlobalColor`），已失效；改为 `ambient_light_*` 家族里的一个真实名或置空 |
 | `src/Tools/ShaderGen/SceneRenderTemplateResolverRegression.cpp:364-365` | 负向用例：`surface_module_include`/`ambient_module_name` 属已废弃键，测的是报错；但同串里的 `sky_cube_surface`/`indirect_ibl` 值名需与 §7.1 一致 | 只改值名 |
 | `src/Tools/ShaderGen/SceneRenderTemplateResolverRegression.cpp:411` | 正向数组 `{ "sky_cube_surface", "sky_minimal_surface" }` | → `surface_sky_cube`/`surface_sky_minimal` |
@@ -713,13 +713,13 @@ BufferGen 调用：`python src\Tools\BufferGen\buffer_gen.py --repo-root . --cla
 **P5 期间发现并修掉的 3 个发行形态问题**（均属 P1e/P2/P3 遗留，非新增缺陷）：
 1. `verify-release-form.ps1` 原来「缓存存在就跳过 configure」，旧缓存里的 `ULRE_ENABLE_SHADERGEN=OFF` 在选项改名后不生效，新选项回落默认 ON → 发行树静默带上生成器产物。改为**按缓存里的实际取值判定**（`Test-CacheFlag`），不符即重新 configure。
 2. `RuntimeFormProbe` 的库根探测仍写死 `ShaderLibrary/material`（只改了报错文案），导致发行形态运行期 EXIT=2 → 改为 `ShaderLibrary/asset/definition`。
-3. `build_probe_nosg/src/ShaderProgramBuild/*.vcxproj` 是上面第 1 条造成的陈旧残留，CMake 不会自动清理，需手工删除后重新验证。
+3. `build_probe_nosg/src/MtlShaderBuild/*.vcxproj` 是上面第 1 条造成的陈旧残留，CMake 不会自动清理，需手工删除后重新验证。
 
 ### 9.7.3 本轮明确**未处理**的残留（已知、非本轮引入）
 
 | 残留 | 位置 | 为什么留 |
 |---|---|---|
-| `src/ShaderGen/**` 路径（该目录已随更早的生成器瘦身整体消失，实现现落在 `src/ShaderProgramBuild/**`） | `doc/ENVIRONMENT_SYSTEM.md`、`doc/GUI_Text_Render_Pipeline.md`、`doc/deprecated/**`、`doc/future/**`、`doc/backlog.md`、`.ai/skills/SKILL_CASCADED_SHADOW_CSM.md` | **专属文档准确性任务**：`EmitShaderConfigDefines`、`MeshTemplateEmitter`、`FragmentTemplateComposer` 等符号在代码里已 0 命中，改名救不了，需按现行 `src/ShaderProgramBuild` / `DomainOptions` 重新表述。本轮只做改名与迁移 |
+| `src/ShaderGen/**` 路径（该目录已随更早的生成器瘦身整体消失，实现现落在 `src/MtlShaderBuild/**`） | `doc/ENVIRONMENT_SYSTEM.md`、`doc/GUI_Text_Render_Pipeline.md`、`doc/deprecated/**`、`doc/future/**`、`doc/backlog.md`、`.ai/skills/SKILL_CASCADED_SHADOW_CSM.md` | **专属文档准确性任务**：`EmitShaderConfigDefines`、`MeshTemplateEmitter`、`FragmentTemplateComposer` 等符号在代码里已 0 命中，改名救不了，需按现行 `src/MtlShaderBuild` / `DomainOptions` 重新表述。本轮只做改名与迁移 |
 | `src/Tools/ShaderGen/**` 路径 | `doc/backlog.md:137,334`、`doc/build-and-module-structure-audit-2026-10.md`、`doc/deprecated/**`、`doc/future/**` | 均是**历史记录/审计快照**，按 §9.6 不加改写 |
 | 5 个 `ShaderGen*` 契约头/实现文件名 | 见 §4.4 | 语义属「物理设备/契约」，不在本轮命名轴 |
 | 配方文件名里的旧定义名后缀（约 40 个） | `ShaderLibrary/asset/recipe/Examples/**` | Q1=B：会破坏 `example/**/*.level.toml` 与用户 `res/**` 的场景引用 |
