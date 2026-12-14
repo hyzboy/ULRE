@@ -205,6 +205,7 @@ private:
             case ::hgl::scene::GlobalSSBOType::ClusterBoundsPool:
             case ::hgl::scene::GlobalSSBOType::ClusterGroupPool:
             case ::hgl::scene::GlobalSSBOType::ClusterMemberPool:
+            case ::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool:
                 return true;
             default:
                 return false;

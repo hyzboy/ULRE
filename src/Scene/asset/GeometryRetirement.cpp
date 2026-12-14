@@ -192,6 +192,9 @@ bool GeometryRetireReleaseRanges(GeometryRetireRecord &record)
     ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::ClusterMemberPool,
                          p.cluster_member_offset, p.cluster_member_count,
                          RB_CLUSTER_MEMBER, "cluster_member") && ok;
+    ok = ReleaseOneRange(record, ::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool,
+                         p.cluster_dgf_offset, p.cluster_dgf_count,
+                         RB_CLUSTER_DGF, "cluster_dgf") && ok;
 
     // 叶集与叶子描述符/包围体已合并到 ClusterDescriptorPool / ClusterBoundsPool 的前 leaf_count 行，
     // 不再存在独立池区间；对应进度位视为自动完成。

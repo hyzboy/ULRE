@@ -14,6 +14,7 @@
 #include <hgl/scene/ssbo/ClusterRows.h>
 #include <hgl/scene/ssbo/ClusterSelectionRows.h>
 #include <hgl/scene/ssbo/ClusterWorkItem.h>
+#include <hgl/scene/ssbo/DgfBlockRow.h>
 #include <hgl/scene/ssbo/InstanceCustomData.h>
 #include <hgl/scene/ssbo/MaterialDataRows.h>
 #include <hgl/scene/ssbo/MeshletRows.h>
@@ -200,6 +201,7 @@ namespace hgl::scene::generated
     inline bool ReadMeshletBoundsRow(const toml::value &table, hgl::scene::ssbo::MeshletBoundsRow &out);
     inline bool ReadMeshletVertexRow(const toml::value &table, hgl::scene::ssbo::MeshletVertexRow &out);
     inline bool ReadMeshletTriangleRow(const toml::value &table, hgl::scene::ssbo::MeshletTriangleRow &out);
+    inline bool ReadDgfBlockRow(const toml::value &table, hgl::scene::ssbo::DgfBlockRow &out);
     inline bool ReadMeshletWorkItem(const toml::value &table, hgl::scene::ssbo::MeshletWorkItem &out);
     inline bool ReadClusterMetaRow(const toml::value &table, hgl::scene::ssbo::ClusterMetaRow &out);
     inline bool ReadClusterGroupRow(const toml::value &table, hgl::scene::ssbo::ClusterGroupRow &out);
@@ -230,6 +232,7 @@ namespace hgl::scene::generated
     inline toml::value WriteMeshletBoundsRow(const hgl::scene::ssbo::MeshletBoundsRow &in);
     inline toml::value WriteMeshletVertexRow(const hgl::scene::ssbo::MeshletVertexRow &in);
     inline toml::value WriteMeshletTriangleRow(const hgl::scene::ssbo::MeshletTriangleRow &in);
+    inline toml::value WriteDgfBlockRow(const hgl::scene::ssbo::DgfBlockRow &in);
     inline toml::value WriteMeshletWorkItem(const hgl::scene::ssbo::MeshletWorkItem &in);
     inline toml::value WriteClusterMetaRow(const hgl::scene::ssbo::ClusterMetaRow &in);
     inline toml::value WriteClusterGroupRow(const hgl::scene::ssbo::ClusterGroupRow &in);
@@ -447,6 +450,10 @@ namespace hgl::scene::generated
         if (const toml::value *v = detail::Find(table, "addr_cluster_member_pool"))
         {
             if (!detail::AsUnsigned(*v, out.addr_cluster_member_pool)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "addr_cluster_dgf_block_pool"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_cluster_dgf_block_pool)) return false;
         }
         if (const toml::value *v = detail::Find(table, "addr_cluster_geometry_base_pool"))
         {
@@ -921,6 +928,17 @@ namespace hgl::scene::generated
         return true;
     }
 
+    inline bool ReadDgfBlockRow(const toml::value &table, hgl::scene::ssbo::DgfBlockRow &out)
+    {
+        if (!table.is_table())
+            return false;
+        if (const toml::value *v = detail::Find(table, "words"))
+        {
+            if (!detail::AsUnsignedArray(*v, out.words, 32)) return false;
+        }
+        return true;
+    }
+
     inline bool ReadMeshletWorkItem(const toml::value &table, hgl::scene::ssbo::MeshletWorkItem &out)
     {
         if (!table.is_table())
@@ -1308,6 +1326,10 @@ namespace hgl::scene::generated
         {
             if (!detail::AsUnsigned(*v, out.triangle_first)) return false;
         }
+        if (const toml::value *v = detail::Find(table, "dgf_first"))
+        {
+            if (!detail::AsUnsigned(*v, out.dgf_first)) return false;
+        }
         return true;
     }
 
@@ -1391,6 +1413,7 @@ namespace hgl::scene::generated
         t["addr_cluster_bounds_pool"] = detail::FromInteger(in.addr_cluster_bounds_pool);
         t["addr_cluster_group_pool"] = detail::FromInteger(in.addr_cluster_group_pool);
         t["addr_cluster_member_pool"] = detail::FromInteger(in.addr_cluster_member_pool);
+        t["addr_cluster_dgf_block_pool"] = detail::FromInteger(in.addr_cluster_dgf_block_pool);
         t["addr_cluster_geometry_base_pool"] = detail::FromInteger(in.addr_cluster_geometry_base_pool);
         t["addr_viewport"] = detail::FromInteger(in.addr_viewport);
         return toml::value(std::move(t));
@@ -1571,6 +1594,13 @@ namespace hgl::scene::generated
         return toml::value(std::move(t));
     }
 
+    inline toml::value WriteDgfBlockRow(const hgl::scene::ssbo::DgfBlockRow &in)
+    {
+        toml::table t;
+        t["words"] = detail::FromIntegerArray(in.words, 32);
+        return toml::value(std::move(t));
+    }
+
     inline toml::value WriteMeshletWorkItem(const hgl::scene::ssbo::MeshletWorkItem &in)
     {
         toml::table t;
@@ -1708,6 +1738,7 @@ namespace hgl::scene::generated
         t["leaf_count"] = detail::FromInteger(in.leaf_count);
         t["flags"] = detail::FromInteger(in.flags);
         t["triangle_first"] = detail::FromInteger(in.triangle_first);
+        t["dgf_first"] = detail::FromInteger(in.dgf_first);
         return toml::value(std::move(t));
     }
 

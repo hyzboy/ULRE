@@ -60,6 +60,8 @@ namespace
         { ::hgl::scene::GlobalSSBOType::ClusterBoundsPool,     "ClusterBoundsPool",     sizeof(ssbo::MeshletBoundsRow),     262144u, 0u },
         { ::hgl::scene::GlobalSSBOType::ClusterGroupPool,      "ClusterGroupPool",      sizeof(ssbo::ClusterGroupRow),       65536u, 0u },
         { ::hgl::scene::GlobalSSBOType::ClusterMemberPool,     "ClusterMemberPool",     sizeof(ssbo::ClusterMemberRow),    1048576u, 0u },
+        // AMD DGF：1 Cluster = 1 个 128B 块（DGF 模式几何明细，ArenaRangePool 连续区间）。
+        { ::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool,   "ClusterDgfBlockPool",   sizeof(ssbo::DgfBlockRow),         262144u, 0u },
         // C3-W5：第二个**一号双表**（与 MeshDrawParams 同 ID 索引，行号 = geometry_id）。
         // 与 GeometryAABB 同款：reserve_rows = 0（ActivateAllRows 要求行号空间为空），本池从不 Acquire。
         // 容量必须与 MeshDrawParams 主表一致（InitializePools 有不变量断言）。
@@ -455,6 +457,7 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
     global_addresses_global.addr_cluster_bounds_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterBoundsPool);
     global_addresses_global.addr_cluster_group_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterGroupPool);
     global_addresses_global.addr_cluster_member_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterMemberPool);
+    global_addresses_global.addr_cluster_dgf_block_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool);
     global_addresses_global.addr_cluster_geometry_base_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool);
 
     // 每帧槽字段（sky / viewport / shadow）在各自 buffer 就绪后由 Set*Address 填；先整表清 0。

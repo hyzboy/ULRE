@@ -201,6 +201,16 @@ ref_array = 1
 note = "每行打包一个三角形，低 24 位依次保存三个 8-bit Meshlet 局部顶点索引。"
 
 [[struct]]
+name = "DgfBlockRow"
+kind = "ssbo"
+file = "module/descriptor/ssbo/dgf_block_row.glsl"
+glsl_struct = "DgfBlockData"
+glsl_ref = "ClusterDgfBlockBufferRef"
+ref_member = "rows"
+ref_array = 1
+note = "AMD DGF 128B 固定块行（words[32]）；DGF 模式 1 Cluster = 1 块，块内前 20B 为 DGF 头，余下为顶点/拓扑位流。"
+
+[[struct]]
 name = "MeshletWorkItem"
 kind = "ssbo"
 file = "module/descriptor/ssbo/meshlet_work_item.glsl"

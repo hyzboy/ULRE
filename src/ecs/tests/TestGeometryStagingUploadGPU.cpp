@@ -168,7 +168,7 @@ namespace
         return static_cast<uint32>(out.GetCount()) == 8u + 4u + info_size + data_bytes;
     }
 
-    // 与 GeometryLoader.cpp 中的私有 GeometryHeader 同构（packed，版本 4）。
+    // 与 GeometryLoader.cpp 中的私有 GeometryHeader 同构（packed，版本 5）。
 #pragma pack(push,1)
     struct TestGeometryHeader
     {
@@ -203,7 +203,7 @@ namespace
         uint16_t max_cluster_triangles;
         uint32_t reserved0[3];
     };
-    static_assert(sizeof(TestClusterHeader) == 64, "v4 ClusterHeader must be 64 bytes");
+    static_assert(sizeof(TestClusterHeader) == 64, "v5 ClusterHeader must be 64 bytes");
 
     struct TestClusterMeta { uint32_t owner_group, refined_group, depth_flags, reserved; };
     struct TestClusterDescriptor { uint32_t vertex_offset, triangle_offset, bounds_index, packed_counts; };
@@ -269,7 +269,7 @@ namespace
             Fill();
 
             TestGeometryHeader header{};
-            header.version        = 4;
+            header.version        = 5;
             header.primitiveType  = uint8(PrimitiveType::Triangles);
             header.vertexCount    = kVertexCount;
             header.indexStride    = 4;
@@ -278,10 +278,11 @@ namespace
             header.texCoordCount  = 0;
             header.flags          = 1;   // has cluster DAG
 
-            // 单个叶 cluster 的合法 v4 GPU-Native 数据：验证异步 DMA 路径同样承载 Cluster DAG。
+            // 单个叶 cluster 的合法 v5 Standard GPU-Native 数据：验证异步 DMA 路径同样承载 Cluster DAG。
             TestClusterHeader cluster_header{};
             cluster_header.magic                  = 0x444F4C43u;
-            cluster_header.format_version         = 2u;
+            cluster_header.format_version         = 3u;
+            cluster_header.flags                  = 0u;
             cluster_header.cluster_count          = 1u;
             cluster_header.group_count            = 1u;
             cluster_header.member_total           = 1u;
@@ -617,7 +618,7 @@ namespace
             Check(geometry->GetClusterData().IsValid()
                   && geometry->GetClusterData().metas.GetCount() == 1
                   && geometry->GetClusterData().leaf_ids.GetCount() == 1,
-                  "v4 Cluster DAG 必须在 DMA 路径中完整挂接到几何");
+                  "v5 Cluster DAG 必须在 DMA 路径中完整挂接到几何");
 
             contents_ok = VerifyDeviceBuffer(f, geometry->GetIBO(), src.indices, kIndexBytes,
                                              "indices 必须被生产上传真的写入设备侧");

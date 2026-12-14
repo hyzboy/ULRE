@@ -47,6 +47,7 @@ uint64_t addr_cluster_descriptor_pool = 0;    // C1：全量 cluster 描述符�
 uint64_t addr_cluster_bounds_pool = 0;        // C1：全量 cluster 包围体池基址（行号 = 稳定 cluster ID）
 uint64_t addr_cluster_group_pool = 0;         // C1：group 池基址（行号 = group ID）
 uint64_t addr_cluster_member_pool = 0;        // C1：group 成员池基址
+uint64_t addr_cluster_dgf_block_pool = 0;     // DGF：128B DGF 块池基址（行号 = 几何内局部 cluster 下标）
 uint64_t addr_cluster_geometry_base_pool = 0;  // C3-W5：**一号双表**（与 MeshDrawParams 同 ID 索引）
         //   行号 = geometry_id，一行汇总该几何 Cluster DAG 六张池表的基址偏移与计数，
         //   供「工作项生成内核」按 geometry_id 查表填 ClusterWorkItem 的绝对基址段。

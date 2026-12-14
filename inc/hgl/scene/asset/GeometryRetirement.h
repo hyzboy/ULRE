@@ -59,8 +59,10 @@ enum GeometryRetireBit : uint32_t
     RB_CLUSTER_GROUP          = 1u << 4,
     RB_CLUSTER_MEMBER         = 1u << 5,
     RB_CLUSTER_LEAF           = 1u << 6,
+    RB_CLUSTER_DGF            = 1u << 14,
     RB_CLUSTER_ALL            = RB_CLUSTER_META | RB_CLUSTER_DESCRIPTOR | RB_CLUSTER_BOUNDS |
-                                RB_CLUSTER_GROUP | RB_CLUSTER_MEMBER | RB_CLUSTER_LEAF,
+                                RB_CLUSTER_GROUP | RB_CLUSTER_MEMBER | RB_CLUSTER_LEAF |
+                                RB_CLUSTER_DGF,
 
     /// ③ Meshlet 四段（descriptor / bounds / vertex / triangle）
     RB_MESHLET_DESCRIPTOR     = 1u << 7,

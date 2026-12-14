@@ -1558,6 +1558,8 @@ namespace gate
         { "addr_cluster_bounds_pool",     false },
         { "addr_cluster_group_pool",      false },
         { "addr_cluster_member_pool",     false },
+        // DGF：128B DGF 块池（资产级几何明细，跨世界共享 ⇒ 设备级全局）。
+        { "addr_cluster_dgf_block_pool",  false },
         // W5：Cluster 几何基址表（一号双表，行号 = geometry_id）—— 只读资产侧、跨世界共享 ⇒ 设备级全局。
         { "addr_cluster_geometry_base_pool", false },
         { "addr_pbr_surface",           false },

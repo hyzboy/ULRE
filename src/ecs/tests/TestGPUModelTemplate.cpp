@@ -148,8 +148,8 @@ namespace
             || hgl::ecs::GPUCullSystem::kMeshletWorkItemCountSlotBytes != 16u
             || hgl::ecs::GPUCullSystem::kMeshletWorkItemCapacity
                 != hgl::ecs::GPUCullSystem::kArenaRows
-            || sizeof(GlobalAddresses) != 152
-            // 精简掉 Meshlet 描述符/包围体与叶 ID 三个冗余池地址后为 152B。
+            || sizeof(GlobalAddresses) != 160
+            // 新增 DGF 块池地址后为 160B。
             // 运行期口径与 GlobalAddresses.h 的字段顺序一致：任何人插字段都要在这里同步。
             || offsetof(GlobalAddresses, addr_meshlet_vertex_pool) != 80
             || offsetof(GlobalAddresses, addr_meshlet_triangle_pool) != 88
@@ -158,8 +158,9 @@ namespace
             || offsetof(GlobalAddresses, addr_cluster_bounds_pool) != 112
             || offsetof(GlobalAddresses, addr_cluster_group_pool) != 120
             || offsetof(GlobalAddresses, addr_cluster_member_pool) != 128
-            || offsetof(GlobalAddresses, addr_cluster_geometry_base_pool) != 136
-            || offsetof(GlobalAddresses, addr_viewport) != 144
+            || offsetof(GlobalAddresses, addr_cluster_dgf_block_pool) != 136
+            || offsetof(GlobalAddresses, addr_cluster_geometry_base_pool) != 144
+            || offsetof(GlobalAddresses, addr_viewport) != 152
             || sizeof(GlobalAddresses) > kGlobalAddressesSlotStride)
             return false;
 

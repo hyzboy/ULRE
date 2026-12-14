@@ -147,6 +147,8 @@ bool Geometry::DetachRetirePayload(GeometryRetirePayload &out)
     out.cluster_member_count      = cluster_member_count;
     out.cluster_leaf_id_offset    = cluster_leaf_id_offset;
     out.cluster_leaf_count        = cluster_leaf_count;
+    out.cluster_dgf_offset        = cluster_dgf_block_offset;
+    out.cluster_dgf_count         = cluster_dgf_block_count;
     out.cluster_count             = cluster_count;
 
     // 载荷里把「没有这一段」统一成 InvalidRowID，退休记录的守卫就与 ~Geometry() 同形；
@@ -167,6 +169,7 @@ bool Geometry::DetachRetirePayload(GeometryRetirePayload &out)
     if (0 == out.cluster_group_count)  out.cluster_group_offset   = kGeometryRetireInvalidRow;
     if (0 == out.cluster_member_count) out.cluster_member_offset  = kGeometryRetireInvalidRow;
     if (0 == out.cluster_leaf_count)   out.cluster_leaf_id_offset = kGeometryRetireInvalidRow;
+    if (0 == out.cluster_dgf_count)    out.cluster_dgf_offset     = kGeometryRetireInvalidRow;
 
     /* 交空本对象。offset 写 0（不是 InvalidRowID）与 ReleaseClusterTables() 的既有清空口径
      * 一致：0 是行池哨兵行，任何按行号寻址的读口都读不到有效数据；而 count 全部归零后，
@@ -189,6 +192,8 @@ bool Geometry::DetachRetirePayload(GeometryRetirePayload &out)
     cluster_group_offset      = 0;
     cluster_member_offset     = 0;
     cluster_leaf_id_offset    = 0;
+    cluster_dgf_block_offset  = 0;
+    cluster_dgf_block_count   = 0;
     cluster_count             = 0;
     cluster_group_count       = 0;
     cluster_member_count      = 0;
@@ -367,6 +372,11 @@ void Geometry::ReleasePoolRowsNow()
             ::hgl::scene::GlobalSSBOType::MeshletTrianglePool,
             meshlet_triangle_offset,
             meshlet_triangle_count);
+    if (cluster_dgf_block_count != 0)
+        mesh_draw_params_pool->ReleaseRowRange(
+            ::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool,
+            cluster_dgf_block_offset,
+            cluster_dgf_block_count);
 
     if (geometry_id != 0
      && mesh_draw_params_pool->IsActive(::hgl::scene::GlobalSSBOType::MeshDrawParams, geometry_id))
@@ -380,6 +390,8 @@ void Geometry::ReleasePoolRowsNow()
     meshlet_bounds_offset = 0;
     meshlet_vertex_offset = 0;
     meshlet_triangle_offset = 0;
+    cluster_dgf_block_offset = 0;
+    cluster_dgf_block_count = 0;
 }
 
 bool Geometry::PinPoolRowsUntilProven(const char *reason)
@@ -448,6 +460,8 @@ bool Geometry::PinPoolRowsUntilProven(const char *reason)
         if (cluster_member_offset != vk::ActiveRowPool::InvalidRowID && cluster_member_count != 0)
             pin_range(::hgl::scene::GlobalSSBOType::ClusterMemberPool, cluster_member_offset, cluster_member_count);
     }
+    if (cluster_dgf_block_offset != vk::ActiveRowPool::InvalidRowID && cluster_dgf_block_count != 0)
+        pin_range(::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool, cluster_dgf_block_offset, cluster_dgf_block_count);
 
     if (meshlet_vertex_count != 0)
         pin_range(::hgl::scene::GlobalSSBOType::MeshletVertexPool, meshlet_vertex_offset, meshlet_vertex_count);
@@ -464,6 +478,8 @@ bool Geometry::PinPoolRowsUntilProven(const char *reason)
     cluster_group_offset = 0;
     cluster_member_offset = 0;
     cluster_leaf_id_offset = 0;
+    cluster_dgf_block_offset = 0;
+    cluster_dgf_block_count = 0;
     cluster_count = 0;
     cluster_group_count = 0;
     cluster_member_count = 0;
@@ -508,6 +524,8 @@ void Geometry::ReleaseClusterTables(GlobalSSBOBufferRegistry *pool)
         pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterGroupPool, cluster_group_offset, cluster_group_count);
     if (cluster_member_offset != vk::ActiveRowPool::InvalidRowID && cluster_member_count != 0)
         pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterMemberPool, cluster_member_offset, cluster_member_count);
+    if (cluster_dgf_block_offset != vk::ActiveRowPool::InvalidRowID && cluster_dgf_block_count != 0)
+        pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool, cluster_dgf_block_offset, cluster_dgf_block_count);
 
     cluster_meta_offset = 0;
     cluster_descriptor_offset = 0;
@@ -515,6 +533,8 @@ void Geometry::ReleaseClusterTables(GlobalSSBOBufferRegistry *pool)
     cluster_group_offset = 0;
     cluster_member_offset = 0;
     cluster_leaf_id_offset = 0;
+    cluster_dgf_block_offset = 0;
+    cluster_dgf_block_count = 0;
     cluster_count = 0;
     cluster_group_count = 0;
     cluster_member_count = 0;
@@ -544,8 +564,10 @@ bool Geometry::RefreshClusterGeometryBaseRow()
     row.member_count    = cluster_member_count;
     row.vertex_first    = meshlet_vertex_offset;
     row.leaf_count      = cluster_leaf_count;
-    row.flags           = cluster_count != 0 ? ssbo::kClusterGeometryBaseFlagHasDag : 0u;
+    row.flags           = (cluster_count != 0 ? ssbo::kClusterGeometryBaseFlagHasDag : 0u)
+                        | (cluster_dgf_block_count != 0 ? ssbo::kClusterGeometryBaseFlagDgf : 0u);
     row.triangle_first  = meshlet_triangle_offset;
+    row.dgf_first       = cluster_dgf_block_offset;
 
     if (!mesh_draw_params_pool->Write(::hgl::scene::GlobalSSBOType::ClusterGeometryBasePool, geometry_id, row))
     {
@@ -579,6 +601,7 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
     const uint32_t group_count = static_cast<uint32_t>(src.groups.GetCount());
     const uint32_t member_count = static_cast<uint32_t>(src.members.GetCount());
     const uint32_t leaf_count = static_cast<uint32_t>(src.leaf_ids.GetCount());
+    const uint32_t dgf_count = static_cast<uint32_t>(meshlet_data.dgf_blocks.GetCount());
 
     // 失败回滚必须按**本次已申请到**的区间释放：cluster_count 等成员只在成功后赋值，
     // 用它们判断会漏掉「申请到一半、后面失败」的情况（池行泄漏 ⇒ 下次重试容量不足）。
@@ -594,6 +617,8 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterGroupPool, cluster_group_offset, group_count);
         if (cluster_member_offset != vk::ActiveRowPool::InvalidRowID)
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterMemberPool, cluster_member_offset, member_count);
+        if (cluster_dgf_block_offset != vk::ActiveRowPool::InvalidRowID && dgf_count != 0)
+            pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool, cluster_dgf_block_offset, dgf_count);
 
         cluster_meta_offset = 0;
         cluster_descriptor_offset = 0;
@@ -601,6 +626,8 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
         cluster_group_offset = 0;
         cluster_member_offset = 0;
         cluster_leaf_id_offset = 0;
+        cluster_dgf_block_offset = 0;
+        cluster_dgf_block_count = 0;
     };
 
     cluster_meta_offset = pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::ClusterMetaPool, count);
@@ -616,16 +643,20 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
     cluster_member_offset =
         cluster_group_offset == vk::ActiveRowPool::InvalidRowID ? vk::ActiveRowPool::InvalidRowID
         : pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::ClusterMemberPool, member_count);
+    cluster_dgf_block_offset =
+        cluster_member_offset == vk::ActiveRowPool::InvalidRowID ? vk::ActiveRowPool::InvalidRowID
+        : (dgf_count == 0 ? 0u : pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool, dgf_count));
 
     if (cluster_meta_offset == vk::ActiveRowPool::InvalidRowID
         || cluster_descriptor_offset == vk::ActiveRowPool::InvalidRowID
         || cluster_bounds_offset == vk::ActiveRowPool::InvalidRowID
         || cluster_group_offset == vk::ActiveRowPool::InvalidRowID
-        || cluster_member_offset == vk::ActiveRowPool::InvalidRowID)
+        || cluster_member_offset == vk::ActiveRowPool::InvalidRowID
+        || (dgf_count != 0 && cluster_dgf_block_offset == vk::ActiveRowPool::InvalidRowID))
     {
         rollback();
-        GLogError("[Geometry] Cluster 池容量不足（cluster=%u group=%u member=%u leaf=%u）：%s",
-                  count, group_count, member_count, leaf_count, geometry_name.c_str());
+        GLogError("[Geometry] Cluster 池容量不足（cluster=%u group=%u member=%u leaf=%u dgf=%u）：%s",
+                  count, group_count, member_count, leaf_count, dgf_count, geometry_name.c_str());
         return false;
     }
 
@@ -644,7 +675,10 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
         && pool->WriteRowRange(::hgl::scene::GlobalSSBOType::ClusterGroupPool, cluster_group_offset,
                                src.groups.GetData(), group_count)
         && pool->WriteRowRange(::hgl::scene::GlobalSSBOType::ClusterMemberPool, cluster_member_offset,
-                               src.members.GetData(), member_count);
+                               src.members.GetData(), member_count)
+        && (dgf_count == 0
+            || pool->WriteRowRange(::hgl::scene::GlobalSSBOType::ClusterDgfBlockPool, cluster_dgf_block_offset,
+                                   meshlet_data.dgf_blocks.GetData(), dgf_count));
 
     if (!written)
     {
@@ -697,9 +731,10 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
     cluster_group_count = group_count;
     cluster_member_count = member_count;
     cluster_leaf_count = leaf_count;
+    cluster_dgf_block_count = dgf_count;
 
-    GLogInfo("[Geometry] Cluster 全量表已上传：%s（cluster=%u group=%u member=%u leaf=%u，行号=稳定 cluster ID）",
-             geometry_name.c_str(), count, group_count, member_count, leaf_count);
+    GLogInfo("[Geometry] Cluster 全量表已上传：%s（cluster=%u group=%u member=%u leaf=%u dgf=%u，行号=稳定 cluster ID）",
+             geometry_name.c_str(), count, group_count, member_count, leaf_count, dgf_count);
     return true;
 }
 
@@ -833,6 +868,8 @@ void Geometry::RollbackMeshDrawParamsRegistration(GlobalSSBOBufferRegistry *pool
     meshlet_count = 0;
     meshlet_vertex_count = 0;
     meshlet_triangle_count = 0;
+    cluster_dgf_block_offset = 0;
+    cluster_dgf_block_count = 0;
 
     if (id_to_release != 0 && pool->IsActive(::hgl::scene::GlobalSSBOType::MeshDrawParams, id_to_release))
         pool->ReleaseID(::hgl::scene::GlobalSSBOType::MeshDrawParams, id_to_release);
@@ -954,15 +991,16 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device
         const uint32_t vertex_offset =
             pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::MeshletVertexPool, vertex_count);
         const uint32_t triangle_offset =
-            vertex_offset == uint32_t(-1) ? uint32_t(-1)
-            : pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::MeshletTrianglePool, triangle_count);
+            (triangle_count == 0u) ? 0u
+            : (vertex_offset == uint32_t(-1) ? uint32_t(-1)
+               : pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::MeshletTrianglePool, triangle_count));
 
         if (vertex_offset == uint32_t(-1)
-            || triangle_offset == uint32_t(-1))
+            || (triangle_count != 0u && triangle_offset == uint32_t(-1)))
         {
             if (vertex_offset != uint32_t(-1))
                 pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::MeshletVertexPool, vertex_offset, vertex_count);
-            if (triangle_offset != uint32_t(-1))
+            if (triangle_count != 0u && triangle_offset != uint32_t(-1))
                 pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::MeshletTrianglePool, triangle_offset, triangle_count);
             if (acquired_geometry_id)
             {
@@ -979,13 +1017,15 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device
         const bool uploaded =
             pool->WriteRowRange(::hgl::scene::GlobalSSBOType::MeshletVertexPool,
                                 vertex_offset, meshlet_data.vertices.GetData(), vertex_count)
-            && pool->WriteRowRange(::hgl::scene::GlobalSSBOType::MeshletTrianglePool,
-                                   triangle_offset, meshlet_data.triangles.GetData(), triangle_count);
+            && (triangle_count == 0u
+                || pool->WriteRowRange(::hgl::scene::GlobalSSBOType::MeshletTrianglePool,
+                                       triangle_offset, meshlet_data.triangles.GetData(), triangle_count));
 
         if (!uploaded)
         {
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::MeshletVertexPool, vertex_offset, vertex_count);
-            pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::MeshletTrianglePool, triangle_offset, triangle_count);
+            if (triangle_count != 0u)
+                pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::MeshletTrianglePool, triangle_offset, triangle_count);
             if (acquired_geometry_id)
             {
                 pool->ReleaseID(::hgl::scene::GlobalSSBOType::MeshDrawParams, geometry_id);
@@ -1002,7 +1042,8 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device
         if (!UploadClusterTables(pool, vertex_offset, vertex_count, triangle_offset, triangle_count))
         {
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::MeshletVertexPool, vertex_offset, vertex_count);
-            pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::MeshletTrianglePool, triangle_offset, triangle_count);
+            if (triangle_count != 0u)
+                pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::MeshletTrianglePool, triangle_offset, triangle_count);
             if (acquired_geometry_id)
             {
                 pool->ReleaseID(::hgl::scene::GlobalSSBOType::MeshDrawParams, geometry_id);
@@ -1026,6 +1067,7 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device
         meshlet_data.bounds.ClearAndDeallocate();
         meshlet_data.vertices.ClearAndDeallocate();
         meshlet_data.triangles.ClearAndDeallocate();
+        meshlet_data.dgf_blocks.ClearAndDeallocate();
     }
 
     // ── 一号双表：AABB 行与 MeshDrawParams 行同 ID 索引，经唯一写入口刷新 ──

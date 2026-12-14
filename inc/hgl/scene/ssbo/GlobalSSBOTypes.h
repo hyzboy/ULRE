@@ -139,6 +139,7 @@ HGL_ENUM_BEGIN(hgl::scene::GlobalSSBOType)
     HGL_ENUM_ITEM(ClusterBoundsPool,     "Cluster DAG 全量包围体行")
     HGL_ENUM_ITEM(ClusterGroupPool,      "Cluster DAG 分组行（误差球 + 成员段）")
     HGL_ENUM_ITEM(ClusterMemberPool,     "Cluster DAG 组成员下标行")
+    HGL_ENUM_ITEM(ClusterDgfBlockPool,   "AMD DGF 128B 几何块行")
     HGL_ENUM_ITEM(ClusterGeometryBasePool,"Cluster DAG geometry 基址行（一号双表，行号 = geometry_id）")
 HGL_ENUM_END(hgl::scene::GlobalSSBOType)
 

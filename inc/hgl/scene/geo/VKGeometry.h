@@ -107,6 +107,8 @@ struct GeometryRetirePayload
     uint32_t cluster_member_count     = 0;
     uint32_t cluster_leaf_id_offset   = kGeometryRetireInvalidRow;    ///<Cluster 叶 ID 段首行
     uint32_t cluster_leaf_count       = 0;
+    uint32_t cluster_dgf_offset       = kGeometryRetireInvalidRow;    ///<DGF 128B 块段首行
+    uint32_t cluster_dgf_count        = 0;
     uint32_t cluster_count            = 0;                            ///<Cluster 总数(0 = 无 cluster 段)
 
     /// 是否还持有任何全局池资源（基行/ID/range）。返回 false ⇒ 退休记录只剩「销毁对象」一步。
@@ -132,7 +134,8 @@ struct GeometryRetirePayload
                cluster_bounds_count != 0 ||
                cluster_group_count != 0 ||
                cluster_member_count != 0 ||
-               cluster_leaf_count != 0;
+               cluster_leaf_count != 0 ||
+               cluster_dgf_count != 0;
     }
 };//GeometryRetirePayload
 
@@ -276,6 +279,8 @@ protected:
     uint32_t cluster_group_count = 0;
     uint32_t cluster_member_count = 0;
     uint32_t cluster_leaf_count = 0;
+    uint32_t cluster_dgf_block_offset = 0;
+    uint32_t cluster_dgf_block_count = 0;
 
     /// C1 上传：把 clusters 的六张全量表写进池并自证（失败自动回滚，可重试）。
     /// mesh_vertex_base / mesh_triangle_base = 本次已申请的 Meshlet 顶点/三角形池基址。
@@ -368,6 +373,8 @@ public:
     uint32_t            GetClusterCount() const { return cluster_count; }
     uint32_t            GetClusterGroupCount() const { return cluster_group_count; }
     uint32_t            GetClusterLeafCount() const { return cluster_leaf_count; }
+    uint32_t            GetClusterDgfBlockOffset() const { return cluster_dgf_block_offset; }
+    uint32_t            GetClusterDgfBlockCount() const { return cluster_dgf_block_count; }
     const GlobalSSBOBufferRegistry *GetMeshDrawParamsRegistry() const { return mesh_draw_params_pool; }
 
     /// 非 const 版：退休路径要真的调用归还接口（`ReleaseRowRange` / `Write` 都不是 const）。

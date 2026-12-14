@@ -76,6 +76,11 @@ struct Float3
   v: [float:3];
 }
 
+struct UInt32
+{
+  v: [uint:32];
+}
+
 // inc/hgl/scene/ubo/AmbientEnvInfo.h → AmbientEnvInfo
 table AmbientEnvInfo
 {
@@ -131,6 +136,7 @@ table GlobalAddresses
   addr_cluster_bounds_pool: ulong;
   addr_cluster_group_pool: ulong;
   addr_cluster_member_pool: ulong;
+  addr_cluster_dgf_block_pool: ulong;
   addr_cluster_geometry_base_pool: ulong;
   addr_viewport: ulong;
 }
@@ -296,6 +302,12 @@ table MeshletTriangleRow
   packed_indices: uint;
 }
 
+// inc/hgl/scene/ssbo/DgfBlockRow.h → DgfBlockRow
+table DgfBlockRow
+{
+  words: UInt32;
+}
+
 // inc/hgl/scene/ssbo/MeshletWorkItem.h → MeshletWorkItem
 table MeshletWorkItem
 {
@@ -424,5 +436,6 @@ table ClusterGeometryBaseRow
   leaf_count: uint;
   flags: uint;
   triangle_first: uint;
+  dgf_first: uint;
 }
 

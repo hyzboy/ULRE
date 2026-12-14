@@ -43,6 +43,7 @@ namespace hgl::scene
         ClusterBoundsPool,      // MeshletBoundsRow（32 B）：全部 cluster 的可见性 bounds
         ClusterGroupPool,       // ClusterGroupRow（48 B）：误差球 + 成员段
         ClusterMemberPool,      // ClusterMemberRow（4 B）：group 成员 cluster 下标
+        ClusterDgfBlockPool,    // DgfBlockRow（128 B）：DGF 模式 1 Cluster = 1 块
         // **一号双表**（与 MeshDrawParams 同 ID 索引）：汇总一个几何的 7 表基址与计数。
         ClusterGeometryBasePool,
 
