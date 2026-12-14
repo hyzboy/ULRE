@@ -25,6 +25,7 @@
 #include <vector>
 #include <string>
 #include <cstring>
+#include <cmath>
 
 #include<hgl/mtl/MtlIncludes.h>
 
@@ -59,10 +60,11 @@ static bool TryLoadModel(
     const GeometryVertexFormat &geometry_vertex_format,
     const OSString           &pack_path,
     const OSString           &base_dir,
-    std::vector<Geometry *>  &geometry_list,
+    std::vector<GeometryAsset *> &geometry_asset_list,
     std::vector<int32_t>     &material_indices,
     std::vector<StaticMeshNode> &scene_nodes,
-    std::vector<int32_t> &root_nodes)
+    std::vector<int32_t> &root_nodes,
+    ModelMeta                *out_meta)
 {
     const int32 header_idx = mpm->FindFile(AnsiStringView("ModelPackHeader"));
     const int32 payload_idx = mpm->FindFile(AnsiStringView("ModelPayload"));
@@ -106,6 +108,113 @@ static bool TryLoadModel(
 
     if (!node_td || !primitive_td || !string_pool_td)
         return false;
+
+    // MDL2 迁移收口：内嵌 GeometryBlob/GeometryViewTable 为旧格式，不再读取。
+    if (geo_view_td || geo_blob_td)
+    {
+        MLogError(LoadStaticMesh, OS_TEXT("LoadModel: legacy embedded GeometryBlob is no longer supported; re-export .model with current GLTFConvert: ") + pack_path);
+        return false;
+    }
+
+    if (out_meta)
+        out_meta->Clear();
+
+    // 可选整模型汇总包围体（表 20）。
+    if (out_meta)
+    {
+        const ModelTableDesc *summary_td = FindTableDesc(dir, h.dir_count, ModelTableType::ModelBoundsSummary);
+        const uint8_t *ptr = nullptr;
+        uint32_t size = 0;
+        if (TryGetTableRange(payload, h.payload_size, summary_td, ptr, size))
+        {
+            if (size != sizeof(PackedModelBoundsSummary))
+            {
+                MLogError(LoadStaticMesh, OS_TEXT("LoadModel: invalid ModelBoundsSummary size in ") + pack_path);
+                return false;
+            }
+            PackedModelBoundsSummary src{};
+            std::memcpy(&src, ptr, sizeof(src));
+            const bool finite =
+                std::isfinite(src.aabb_min[0]) && std::isfinite(src.aabb_min[1]) && std::isfinite(src.aabb_min[2])
+                && std::isfinite(src.aabb_max[0]) && std::isfinite(src.aabb_max[1]) && std::isfinite(src.aabb_max[2])
+                && std::isfinite(src.sphere_center[0]) && std::isfinite(src.sphere_center[1]) && std::isfinite(src.sphere_center[2])
+                && std::isfinite(src.sphere_radius);
+            const bool ordered =
+                src.aabb_min[0] <= src.aabb_max[0]
+                && src.aabb_min[1] <= src.aabb_max[1]
+                && src.aabb_min[2] <= src.aabb_max[2]
+                && src.sphere_radius >= 0.0f;
+            if (!finite || !ordered)
+            {
+                MLogError(LoadStaticMesh, OS_TEXT("LoadModel: invalid ModelBoundsSummary values in ") + pack_path);
+                return false;
+            }
+            out_meta->bounds.valid = true;
+            out_meta->bounds.aabb.SetMinMax(
+                Vector3f(src.aabb_min[0], src.aabb_min[1], src.aabb_min[2]),
+                Vector3f(src.aabb_max[0], src.aabb_max[1], src.aabb_max[2]));
+            out_meta->bounds.sphere.center = Vector3f(src.sphere_center[0], src.sphere_center[1], src.sphere_center[2]);
+            out_meta->bounds.sphere.radius = src.sphere_radius;
+        }
+    }
+
+    // 已定义但当前未消费的扩展表：只在结构尺寸上做安全校验；未知类型跳过。
+    {
+        auto check_rows = [&](ModelTableType type, size_t row_bytes, bool single_row) -> bool
+        {
+            const ModelTableDesc *td = FindTableDesc(dir, h.dir_count, type);
+            if (!td)
+                return true;
+            const uint8_t *ptr = nullptr;
+            uint32_t size = 0;
+            if (!TryGetTableRange(payload, h.payload_size, td, ptr, size))
+            {
+                MLogError(LoadStaticMesh, OS_TEXT("LoadModel: extension table out of payload range in ") + pack_path);
+                return false;
+            }
+            if ((td->stride != 0 && td->stride != row_bytes)
+                || size % row_bytes != 0
+                || (single_row && size != row_bytes))
+            {
+                MLogError(LoadStaticMesh, OS_TEXT("LoadModel: invalid extension table size/stride in ") + pack_path);
+                return false;
+            }
+            return true;
+        };
+        auto check_blob = [&](ModelTableType type, size_t elem_bytes) -> bool
+        {
+            const ModelTableDesc *td = FindTableDesc(dir, h.dir_count, type);
+            if (!td)
+                return true;
+            const uint8_t *ptr = nullptr;
+            uint32_t size = 0;
+            if (!TryGetTableRange(payload, h.payload_size, td, ptr, size))
+            {
+                MLogError(LoadStaticMesh, OS_TEXT("LoadModel: extension blob out of payload range in ") + pack_path);
+                return false;
+            }
+            if (size % elem_bytes != 0)
+            {
+                MLogError(LoadStaticMesh, OS_TEXT("LoadModel: invalid extension blob size in ") + pack_path);
+                return false;
+            }
+            return true;
+        };
+        if (!check_rows(ModelTableType::ShadowProxyDesc, sizeof(PackedShadowProxyDesc), false)
+            || !check_rows(ModelTableType::SimpleColliderTable, sizeof(PackedSimpleCollider), false)
+            || !check_rows(ModelTableType::ConvexHullLodTable, sizeof(PackedConvexHullLod), false)
+            || !check_rows(ModelTableType::ConvexHullTable, sizeof(PackedConvexHull), false)
+            || !check_blob(ModelTableType::ConvexHullVertexBlob, sizeof(float) * 3)
+            || !check_blob(ModelTableType::ConvexHullIndexBlob, sizeof(uint32_t))
+            || !check_rows(ModelTableType::LightTable, sizeof(PackedModelLight), false)
+            || !check_rows(ModelTableType::SocketTable, sizeof(PackedModelSocket), false)
+            || !check_rows(ModelTableType::SkeletonTable, sizeof(PackedSkeleton), false)
+            || !check_rows(ModelTableType::JointTable, sizeof(PackedJoint), false)
+            || !check_rows(ModelTableType::AnimationClipTable, sizeof(PackedAnimClip), false)
+            || !check_rows(ModelTableType::AnimChannelTable, sizeof(PackedAnimChannel), false)
+            || !check_blob(ModelTableType::AnimKeyframeBlob, sizeof(float)))
+            return false;
+    }
 
     MLogInfo(LoadStaticMesh, OS_TEXT("[V2] ") + pack_path
         + OS_TEXT(" v") + OSString::numberOf(h.version_major)
@@ -183,61 +292,7 @@ static bool TryLoadModel(
         return true;
     };
 
-    std::vector<Geometry *> geometry_by_index;
-    if (geo_view_td && geo_blob_td)
-    {
-        const uint8_t *gv_ptr = nullptr;
-        uint32_t gv_size = 0;
-        const uint8_t *gb_ptr = nullptr;
-        uint32_t gb_size = 0;
-
-        if (!TryGetTableRange(payload, h.payload_size, geo_view_td, gv_ptr, gv_size))
-            return false;
-        if (!TryGetTableRange(payload, h.payload_size, geo_blob_td, gb_ptr, gb_size))
-            return false;
-        if (gv_size % sizeof(PackedGeometryView) != 0)
-            return false;
-
-        const auto *gv = reinterpret_cast<const PackedGeometryView *>(gv_ptr);
-        const uint32_t gv_count = gv_size / static_cast<uint32_t>(sizeof(PackedGeometryView));
-
-        geometry_by_index.resize(gv_count, nullptr);
-        MLogInfo(LoadStaticMesh, OS_TEXT("[V2] GeometryViewTable: gv_count=") + OSString::numberOf(gv_count)
-            + OS_TEXT(" blob_size=") + OSString::numberOf(gb_size));
-
-        // Batch path: payload read is once, then each geometry is sliced from the same memory block.
-        for (uint32_t i = 0; i < gv_count; ++i)
-        {
-            if (gv[i].blob_offset > gb_size || gv[i].blob_size > gb_size || gv[i].blob_offset + gv[i].blob_size > gb_size)
-            {
-                MLogError(LoadStaticMesh, OS_TEXT("LoadModel: invalid GeometryBlob range in ") + pack_path);
-                continue;
-            }
-
-            const void *geo_blob = gb_ptr + gv[i].blob_offset;
-
-            const OSString geo_debug_name =
-                pack_path + OS_TEXT("#GeometryBlob[") + OSString::numberOf(i) + OS_TEXT("]");
-
-            Geometry *geo = LoadGeometryFromMiniPackBytes(device, geometry_vertex_format, geo_blob, gv[i].blob_size, geo_debug_name);
-            if (!geo)
-            {
-                MLogError(LoadStaticMesh, OS_TEXT("LoadModel: failed to load inlined geometry #") + OSString::numberOf(i) + OS_TEXT(" from ") + pack_path);
-                continue;
-            }
-
-            geo_registry->AdoptUniqueRuntimeGeometry(geo,"LoadStaticMesh");
-            geometry_by_index[i] = geo;
-        }
-        {
-            uint32_t _geo_ok = 0;
-            for (Geometry *_g : geometry_by_index) if (_g) ++_geo_ok;
-            MLogInfo(LoadStaticMesh, OS_TEXT("[V2] Geometries loaded from blob: ")
-                + OSString::numberOf(_geo_ok) + OS_TEXT("/") + OSString::numberOf((uint32_t)geometry_by_index.size()));
-        }
-    }
-
-    geometry_list.clear();
+    geometry_asset_list.clear();
     material_indices.clear();
     {
         const uint8_t *ptr = nullptr;
@@ -249,7 +304,7 @@ static bool TryLoadModel(
 
         const auto *pp = reinterpret_cast<const PackedPrimitive *>(ptr);
         const uint32_t pcount = size / static_cast<uint32_t>(sizeof(PackedPrimitive));
-        geometry_list.reserve(pcount);
+        geometry_asset_list.reserve(pcount);
         MLogInfo(LoadStaticMesh, OS_TEXT("[V2] PrimitiveTable: count=") + OSString::numberOf(pcount)
             + OS_TEXT(" raw_size=") + OSString::numberOf(size)
             + OS_TEXT(" entry_size=") + OSString::numberOf((uint32_t)sizeof(PackedPrimitive)));
@@ -262,63 +317,80 @@ static bool TryLoadModel(
                 + OS_TEXT(" foff=") + OSString::numberOf(pp[_pi].geometry_file_offset)
                 + OS_TEXT(" flen=") + OSString::numberOf(pp[_pi].geometry_file_length));
 
-        std::vector<Geometry *> fallback_geometry_cache;
+        std::vector<GeometryAsset *> geometry_asset_cache;
 
         for (uint32_t i = 0; i < pcount; ++i)
         {
-            Geometry *geo = nullptr;
+            GeometryAsset *asset = nullptr;
             material_indices.push_back(pp[i].material_index);
 
-            if (!geometry_by_index.empty()
-             && pp[i].geometry_index >= 0
-             && static_cast<uint32_t>(pp[i].geometry_index) < geometry_by_index.size())
+            if (pp[i].geometry_index >= 0)
             {
-                geo = geometry_by_index[pp[i].geometry_index];
-            }
-            else
-            {
-                // Fallback for early V2 packs without GeometryBlob/GeometryView.
-                if (pp[i].geometry_index >= 0)
+                const uint32_t gi = static_cast<uint32_t>(pp[i].geometry_index);
+                if (geometry_asset_cache.size() <= gi)
+                    geometry_asset_cache.resize(gi + 1, nullptr);
+
+                asset = geometry_asset_cache[gi];
+                if (!asset)
                 {
-                    const uint32_t gi = static_cast<uint32_t>(pp[i].geometry_index);
-                    if (fallback_geometry_cache.size() <= gi)
-                        fallback_geometry_cache.resize(gi + 1, nullptr);
-
-                    geo = fallback_geometry_cache[gi];
-                    if (!geo)
+                    std::string geo_file;
+                    if (!read_pool_string(pp[i].geometry_file_offset, pp[i].geometry_file_length, geo_file))
                     {
-                        std::string geo_file;
-                        if (!read_pool_string(pp[i].geometry_file_offset, pp[i].geometry_file_length, geo_file))
-                        {
-                            MLogError(LoadStaticMesh, OS_TEXT("LoadModel: invalid V2 geometry filename range in ") + pack_path);
-                            geometry_list.push_back(nullptr);
-                            continue;
-                        }
+                        MLogError(LoadStaticMesh, OS_TEXT("LoadModel: invalid V2 geometry filename range in ") + pack_path);
+                        geometry_asset_list.push_back(nullptr);
+                        continue;
+                    }
 
-                        const OSString geo_path = base_dir + OS_TEXT("/") + hgl::ToOSString(geo_file);
+                    const OSString geo_path = base_dir.IsEmpty()
+                        ? hgl::ToOSString(geo_file)
+                        : (base_dir + OS_TEXT("/") + hgl::ToOSString(geo_file));
 
-                        geo = LoadGeometry(device, geometry_vertex_format, geo_path);
+                    if (!geo_registry)
+                    {
+                        MLogError(LoadStaticMesh, OS_TEXT("LoadModel: missing geometry registry for external geometry: ") + geo_path);
+                        geometry_asset_list.push_back(nullptr);
+                        continue;
+                    }
+
+                    asset = geo_registry->GetOrLoad(geo_path, &geometry_vertex_format);
+                    if (!asset)
+                    {
+                        MLogError(LoadStaticMesh, OS_TEXT("LoadModel: failed to create geometry asset: ") + geo_path);
+                        geometry_asset_list.push_back(nullptr);
+                        continue;
+                    }
+
+                    // 模型装配需要已就绪的几何句柄；几何数据从外部 .geometry 载入并纳入注册表。
+                    if (!asset->IsReady())
+                    {
+                        Geometry *geo = LoadGeometry(device, geometry_vertex_format, geo_path);
                         if (!geo)
                         {
                             MLogError(LoadStaticMesh, OS_TEXT("LoadModel: failed to load geometry: ") + geo_path);
-                            geometry_list.push_back(nullptr);
+                            asset->FailAsyncLoad("LoadModel synchronous geometry load failed");
+                            geometry_asset_list.push_back(nullptr);
                             continue;
                         }
-
-                        geo_registry->AdoptUniqueRuntimeGeometry(geo,"LoadStaticMesh");
-                        fallback_geometry_cache[gi] = geo;
+                        if (!asset->CommitGeometry(geo))
+                        {
+                            MLogError(LoadStaticMesh, OS_TEXT("LoadModel: failed to commit geometry asset: ") + geo_path);
+                            geometry_asset_list.push_back(nullptr);
+                            continue;
+                        }
                     }
+
+                    geometry_asset_cache[gi] = asset;
                 }
             }
 
-            if (!geo)
+            if (!asset)
             {
                 MLogError(LoadStaticMesh, OS_TEXT("LoadModel: missing geometry for primitive #") + OSString::numberOf(i) + OS_TEXT(" in ") + pack_path);
-                geometry_list.push_back(nullptr);
+                geometry_asset_list.push_back(nullptr);
                 continue;
             }
 
-            geometry_list.push_back(geo);
+            geometry_asset_list.push_back(asset);
         }
     }
 
@@ -512,13 +584,16 @@ static bool BuildModelFromMiniPack(
     std::vector<StaticMeshNode>      &out_nodes,
     std::vector<int32_t>             &out_root_nodes,
     const ::hgl::mtl::MaterialRecipe *const *material_recipes,
-    const uint32_t                    material_recipe_count)
+    const uint32_t                    material_recipe_count,
+    ModelMeta                       *out_meta)
 {
     using namespace hgl::math;
 
     out_assets.clear();
     out_nodes.clear();
     out_root_nodes.clear();
+    if (out_meta)
+        out_meta->Clear();
 
     if (!device || !geo_registry || geometry_vertex_format.GetCount() == 0 || !recipe || !mpm)
     {
@@ -537,7 +612,7 @@ static bool BuildModelFromMiniPack(
         return recipe;
     };
 
-    std::vector<Geometry *> geometry_list;
+    std::vector<GeometryAsset *> geometry_assets;
     std::vector<int32_t> material_indices;
     std::vector<StaticMeshNode> scene_nodes;
     std::vector<int32_t> root_nodes;
@@ -549,10 +624,11 @@ static bool BuildModelFromMiniPack(
             geometry_vertex_format,
             pack_path,
             base_dir,
-            geometry_list,
+            geometry_assets,
             material_indices,
             scene_nodes,
-            root_nodes))
+            root_nodes,
+            out_meta))
     {
         MLogError(LoadStaticMesh,
             OS_TEXT("LoadModelAsPrimitiveAssets: MDL2 parse failed: ") + pack_path);
@@ -562,21 +638,27 @@ static bool BuildModelFromMiniPack(
 
     delete mpm;
 
-    out_assets.reserve(geometry_list.size());
+    out_assets.reserve(geometry_assets.size());
 
-    for (size_t i = 0; i < geometry_list.size(); ++i)
+    for (size_t i = 0; i < geometry_assets.size(); ++i)
     {
-        Geometry *geo = geometry_list[i];
+        GeometryAsset *asset = geometry_assets[i];
+        Geometry *geo = asset ? asset->GetGeometry() : nullptr;
         const int32_t mat_index = (i < material_indices.size()) ? material_indices[i] : -1;
         const ::hgl::mtl::MaterialRecipe *prim_recipe = pick_recipe(mat_index);
 
-        if (!geo)
+        if (!asset)
         {
             out_assets.emplace_back();
             continue;
         }
 
-        out_assets.emplace_back(geo, prim_recipe, graph::PrimitiveType::Triangles, mat_index);
+        PrimitiveVariant variant{};
+        variant.material_recipe = prim_recipe;
+        PrimitiveAsset pa(geo, asset, prim_recipe ? &variant : nullptr,
+                          prim_recipe ? 1u : 0u, graph::PrimitiveType::Triangles);
+        pa.SetMaterialIndex(mat_index);
+        out_assets.push_back(std::move(pa));
     }
 
     out_nodes = std::move(scene_nodes);
@@ -596,7 +678,8 @@ bool LoadModelAsPrimitiveAssets(
     std::vector<StaticMeshNode>      &out_nodes,
     std::vector<int32_t>             &out_root_nodes,
     const ::hgl::mtl::MaterialRecipe *const *material_recipes,
-    const uint32_t                    material_recipe_count)
+    const uint32_t                    material_recipe_count,
+    ModelMeta                       *out_meta)
 {
     using namespace hgl::io::minipack;
 
@@ -616,7 +699,7 @@ bool LoadModelAsPrimitiveAssets(
     const bool result=LoadModelFromStream(device,geo_registry,geometry_vertex_format,recipe,
                                                    stream,pack_path,base_dir,
                                                    out_assets,out_nodes,out_root_nodes,
-                                                   material_recipes,material_recipe_count);
+                                                   material_recipes,material_recipe_count,out_meta);
 
     delete stream;
     return result;
@@ -635,7 +718,8 @@ bool LoadModelFromMemory(
     std::vector<StaticMeshNode>      &out_nodes,
     std::vector<int32_t>             &out_root_nodes,
     const ::hgl::mtl::MaterialRecipe *const *material_recipes,
-    const uint32_t                    material_recipe_count)
+    const uint32_t                    material_recipe_count,
+    ModelMeta                       *out_meta)
 {
     using namespace hgl::io::minipack;
 
@@ -649,7 +733,8 @@ bool LoadModelFromMemory(
     return BuildModelFromMiniPack(device,geo_registry,geometry_vertex_format,recipe,
                                   mpm,pack_name,base_dir,
                                   out_assets,out_nodes,out_root_nodes,
-                                  material_recipes,material_recipe_count);
+                                  material_recipes,material_recipe_count,
+                                  out_meta);
 }
 
 bool LoadModelFromStream(
@@ -664,7 +749,8 @@ bool LoadModelFromStream(
     std::vector<StaticMeshNode>      &out_nodes,
     std::vector<int32_t>             &out_root_nodes,
     const ::hgl::mtl::MaterialRecipe *const *material_recipes,
-    const uint32_t                    material_recipe_count)
+    const uint32_t                    material_recipe_count,
+    ModelMeta                       *out_meta)
 {
     if (!stream)
     {
@@ -690,7 +776,7 @@ bool LoadModelFromStream(
         pack_bytes, static_cast<uint32>(pack_size),
         pack_name, base_dir,
         out_assets, out_nodes, out_root_nodes,
-        material_recipes, material_recipe_count);
+        material_recipes, material_recipe_count, out_meta);
 
     delete[] static_cast<char *>(pack_bytes);
     return result;

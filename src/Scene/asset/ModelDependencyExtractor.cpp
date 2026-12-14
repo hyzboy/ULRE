@@ -124,17 +124,13 @@ namespace hgl::scene
                                   const AnsiString &scene_ref,
                                   AssetLoadGraph &graph,
                                   int *out_edge_count,
-                                  ManagedArray<ModelMaterialEntry> *out_materials,
-                                  int *out_embedded_geometry)
+                                  ManagedArray<ModelMaterialEntry> *out_materials)
     {
         if(out_edge_count)
             *out_edge_count = 0;
 
         if(out_materials)
             out_materials->Clear();
-
-        if(out_embedded_geometry)
-            *out_embedded_geometry = 0;
 
         ModelPackHeader h{};
         const ModelTableDesc *dir = nullptr;
@@ -212,7 +208,7 @@ namespace hgl::scene
             }
         }
 
-        // ── 2. 几何：只有**没有** GeometryBlob/GeometryView 的早期 V2 包才引用外部文件
+        // ── 2. 几何：MDL2 只保存外部 `.geometry` 引用；旧内嵌格式拒绝 ──
         {
             const uint8_t *prim = nullptr;     uint32_t prim_size = 0;
             const uint8_t *geo_view = nullptr; uint32_t geo_view_size = 0;
@@ -222,18 +218,19 @@ namespace hgl::scene
             const bool has_geo_view = table(ModelTableType::GeometryViewTable, geo_view, geo_view_size);
             const bool has_geo_blob = table(ModelTableType::GeometryBlob, geo_blob, geo_blob_size);
 
-            // 与 LoadStaticMesh 的判据保持一致：视图表与 blob 都在，几何就是内嵌的
-            const bool geometry_embedded = has_geo_view && has_geo_blob
-                                        && geo_view_size >= sizeof(PackedGeometryView)
-                                        && geo_blob_size > 0;
+            if(has_geo_view || has_geo_blob)
+            {
+                FLogError(u8"提取场景依赖失败：旧版内嵌 GeometryBlob 格式不再支持，请用当前 GLTFConvert 重导 .model");
+                return false;
+            }
 
-            if(has_prim && !geometry_embedded)
+            if(has_prim)
             {
                 const uint8_t *pool = nullptr; uint32_t pool_size = 0;
 
                 if(!table(ModelTableType::StringPool, pool, pool_size))
                 {
-                    FLogError(u8"提取场景依赖失败：外部几何回退路径缺少 StringPool");
+                    FLogError(u8"提取场景依赖失败：外部几何路径缺少 StringPool");
                     return false;
                 }
 
@@ -265,12 +262,6 @@ namespace hgl::scene
 
                     PushEdge(edges, base_dir, file, AssetType::Geometry, AssetDepKind::Geometry);
                 }
-            }
-            else if(geometry_embedded && out_embedded_geometry)
-            {
-                // 内嵌几何不出边，但要报份数：上层据此知道「几何=0」不是「没几何」
-                *out_embedded_geometry =
-                    static_cast<int>(geo_view_size / static_cast<uint32_t>(sizeof(PackedGeometryView)));
             }
         }
 

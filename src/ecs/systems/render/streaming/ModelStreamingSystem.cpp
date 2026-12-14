@@ -681,7 +681,8 @@ namespace hgl::ecs
                                        content.nodes,
                                        content.root_nodes,
                                        table_eff,
-                                       table_count_eff))
+                                       table_count_eff,
+                                       &content.meta))
             {
                 content.Clear();
                 asset->Fail("模型包解析失败");

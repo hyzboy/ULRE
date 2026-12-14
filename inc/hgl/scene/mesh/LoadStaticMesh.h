@@ -52,7 +52,8 @@ namespace hgl::scene
         std::vector<StaticMeshNode>      &out_nodes,
         std::vector<int32_t>             &out_root_nodes,
         const ::hgl::mtl::MaterialRecipe *const *material_recipes = nullptr,
-        const uint32_t                    material_recipe_count = 0);
+        const uint32_t                    material_recipe_count = 0,
+        ModelMeta                        *out_meta = nullptr);
 
     /**
      * @brief 从**已读入内存**的 `.model` 字节构造场景（异步加载路径）。
@@ -80,7 +81,8 @@ namespace hgl::scene
         std::vector<StaticMeshNode>      &out_nodes,
         std::vector<int32_t>             &out_root_nodes,
         const ::hgl::mtl::MaterialRecipe *const *material_recipes = nullptr,
-        const uint32_t                    material_recipe_count = 0);
+        const uint32_t                    material_recipe_count = 0,
+        ModelMeta                        *out_meta = nullptr);
 
     /**
      * @brief 从**已打开的输入流**装载 `.model`（包裹化 / 流化路径的统一入口）。
@@ -92,8 +94,8 @@ namespace hgl::scene
      *
      * @param stream    已定位到模型包首字节的输入流（**所有权留在调用方**，本函数不关闭）
      * @param pack_name 仅用于日志/诊断的资产名（可以是逻辑路径）
-     * @param base_dir  解析几何文件名外置（无 GeometryBlob）时使用的基础目录；
-     *                  模型包内嵌 GeometryBlob 时不使用
+     * @param base_dir  解析外部 `.geometry` 文件名时使用的基础目录
+     * @param out_meta  可选；接收 `ModelBoundsSummary` 与扩展描述占位
      *
      * @note 流的读取位置会被推进到结尾；失败不影响流的可用性。
      */
@@ -109,7 +111,8 @@ namespace hgl::scene
         std::vector<StaticMeshNode>      &out_nodes,
         std::vector<int32_t>             &out_root_nodes,
         const ::hgl::mtl::MaterialRecipe *const *material_recipes = nullptr,
-        const uint32_t                    material_recipe_count = 0);
+        const uint32_t                    material_recipe_count = 0,
+        ModelMeta                        *out_meta = nullptr);
 
     /**
      * @brief 自包含模型目录装配出的材质集（下标 = pack 材质表行号 = material_index）。

@@ -359,13 +359,6 @@ namespace
         if(!HasNoDuplicateTask(plan))
             return false;
 
-        // 合成包没有 GeometryView/GeometryBlob，几何走的是外部文件回退路径
-        if(plan.embedded_geometry_count != 0)
-        {
-            GLogError(u8"外部几何包不应报告内嵌几何：%d", plan.embedded_geometry_count);
-            return false;
-        }
-
         int tex_index = 0;
         int rcp_index = 0;
 

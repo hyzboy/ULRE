@@ -152,7 +152,8 @@ namespace hgl::scene
                    std::vector<StaticMeshNode> &out_nodes,
                    std::vector<int32_t>        &out_root_nodes,
                    const ::hgl::mtl::MaterialRecipe *const *material_recipes = nullptr,
-                   const uint32_t material_recipe_count = 0);
+                   const uint32_t material_recipe_count = 0,
+                   ModelMeta *out_meta = nullptr);
 
     public:     // LoadedFileHandler
 

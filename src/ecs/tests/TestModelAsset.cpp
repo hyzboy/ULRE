@@ -47,7 +47,7 @@ namespace
         return task;
     }
 
-    /// 3 个子项（2 几何 + 1 纹理）+ 2 份内嵌几何
+    /// 3 个子项（2 外部几何 + 1 纹理）
     ModelLoadPlan MakePlan(int task_count = 3)
     {
         ModelLoadPlan plan;
@@ -62,7 +62,6 @@ namespace
             plan.tasks.Add(MakeTask(asset::AssetType::Texture, "chess/board.ktx2",
                                     AssetDepKind::Texture));
 
-        plan.embedded_geometry_count = 2;
         return plan;
     }
 
@@ -163,7 +162,6 @@ namespace
         EXPECT(stats.texture == 1);
         EXPECT(stats.material == 0);
         EXPECT(stats.other == 0);
-        EXPECT(stats.embedded_geometry == 2);
 
         EXPECT(registry.GetChildTaskCount() == 3);
 
@@ -211,15 +209,13 @@ namespace
         EXPECT(asset->BeginStreaming());
 
         ModelLoadPlan empty;
-        empty.embedded_geometry_count = 5;
 
-        // 只有内嵌几何的场景不产生外部依赖：不应自锁在 Assembling 等一个永不来的子项。
+        // 空依赖闭包不应自锁在 Assembling 等一个永不来的子项。
         //
         // R5-b：`SetPlan` 不再自行提交 —— 此刻解析产物还没写入 `content`。
         // 计划落定后仍是 `Assembling`，Ready 必须由"内容构建完成"的一方提交。
         EXPECT(!asset->SetPlan(empty));
         EXPECT(asset->GetState() == ModelAssetState::Assembling);
-        EXPECT(asset->GetStats().embedded_geometry == 5);
         EXPECT(asset->GetChildCount() == 0);
         EXPECT(probe.ready_count == 0);
 

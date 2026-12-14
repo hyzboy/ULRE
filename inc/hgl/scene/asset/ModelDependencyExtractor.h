@@ -4,10 +4,9 @@
 // 因此这里的两个函数都只读原始字节 —— 不碰 `GraphicsContext`、不建 GPU 资源、
 // 不解析几何顶点，只把「引用」翻成规范化身份后写进图里。
 //
-// 依赖来源只有两处（MDL2 把几何顶点内嵌在 GeometryBlob 里，所以几何通常不是
-// 外部依赖；只有早期 V2 包会回退到外部 `.geometry` 文件）：
+// 依赖来源只有两处（MDL2 的几何唯一数据源是外部 `.geometry`）：
 //   1. `MaterialTable` 每行的 StringPool 串（形如 `<Scene>.<idx>.<Name>.material`）
-//   2. `PrimitiveTable` 在**没有** GeometryBlob/GeometryView 时的几何文件名
+//   2. `PrimitiveTable` 引用的外部 `.geometry` 文件名
 // 纹理依赖不在模型包里，而在各 `*.recipe.toml` 的 `[[textures]] resource_id`，
 // 由 `ExtractRecipeDependencies` 处理。
 
@@ -53,11 +52,9 @@ namespace hgl::scene
      * @param out_edge_count  可为 nullptr；返回实际写入的边数
      * @param out_materials   可为 nullptr；非空时写入包内材质表（名字 + 身份），
      *                        供上层按名字匹配同目录的 `*.recipe.toml`
-     * @param out_embedded_geometry 可为 nullptr；非空时返回**内嵌**在包里的几何
-     *                        份数。自足包不产生外部几何依赖，因此「几何=0」只是
-     *                        「不需要为几何做外部 IO」，并不等于场景里没有几何。
      *
-     * @return false = 包结构不合法。此时**不要**把「零依赖」当成结论。
+     * @return false = 包结构不合法（含已废弃的内嵌 GeometryBlob 旧格式）。
+     *                 此时**不要**把「零依赖」当成结论。
      */
     bool ExtractModelDependencies(const void *pack_header_raw, uint32_t header_len,
                                   const void *payload_raw,    uint32_t payload_len,
@@ -65,8 +62,7 @@ namespace hgl::scene
                                   const AnsiString &scene_ref,
                                   AssetLoadGraph &graph,
                                   int *out_edge_count = nullptr,
-                                  ManagedArray<ModelMaterialEntry> *out_materials = nullptr,
-                                  int *out_embedded_geometry = nullptr);
+                                  ManagedArray<ModelMaterialEntry> *out_materials = nullptr);
 
     /**
      * 从配方文本中抽出纹理依赖（`[[textures]]` 的 `resource_id`）。

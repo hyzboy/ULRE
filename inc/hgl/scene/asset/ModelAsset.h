@@ -121,13 +121,12 @@ namespace hgl::scene
         struct Stats
         {
             int total = 0;              ///<任务总数
-            int geometry = 0;           ///<外部几何（不含内嵌）
+            int geometry = 0;           ///<外部几何
             int material = 0;           ///<材质容器
             int material_recipe = 0;    ///<配方
             int texture = 0;            ///<纹理
             int material_data = 0;      ///<材质数据块
             int other = 0;              ///<其余种类（场景/图元/环境）
-            int embedded_geometry = 0;  ///<包内嵌几何份数（不产生 IO）
         };
 
         /// 就绪通知：在 `CommitModel()` 成功的同一调用内触发（可为空）

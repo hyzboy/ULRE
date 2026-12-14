@@ -59,7 +59,6 @@ namespace hgl::scene
         stats.material_recipe = plan.CountOf(AssetDepKind::MaterialRecipe);
         stats.texture         = plan.CountOf(AssetDepKind::Texture);
         stats.material_data   = plan.CountOf(AssetDepKind::MaterialData);
-        stats.embedded_geometry = plan.embedded_geometry_count;
 
         stats.other = stats.total - stats.geometry - stats.material - stats.material_recipe
                     - stats.texture - stats.material_data;
@@ -115,7 +114,7 @@ namespace hgl::scene
 
         // R5-b：这里**不再**提交。
         //
-        // 旧实现会在空计划（空场景 / 全内嵌几何）时同步调用 `CommitModel()` 并触发
+        // 旧实现会在空计划（空场景 / 无外部子项）时同步调用 `CommitModel()` 并触发
         // `on_ready`，但那一刻解析产物还没写进 `content`。回调若 `RequestClose()`
         // 或销毁流送系统，调用栈返回后仍会继续构建、写已关闭对象、甚至访问已释放的
         // 流。Ready 只能由"内容已构建完成"的一方显式提交

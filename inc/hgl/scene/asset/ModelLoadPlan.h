@@ -49,10 +49,6 @@ namespace hgl::scene
         /// 但顺序不再是严格拓扑序 —— 调用方应当告警而不是静默继续。
         bool acyclic = true;
 
-        /// 内嵌在模型包里的几何份数。自足包不产生外部几何依赖（`CountOf(
-        /// Geometry)==0`），派发时无需为几何做 IO，但这不等于场景里没有几何。
-        int embedded_geometry_count = 0;
-
         int TotalCount() const { return tasks.GetCount(); }
 
         /// 统计某一类任务的数量。

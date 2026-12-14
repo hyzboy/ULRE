@@ -183,7 +183,8 @@ namespace hgl::scene
                                       std::vector<StaticMeshNode> &out_nodes,
                                       std::vector<int32_t>        &out_root_nodes,
                                       const ::hgl::mtl::MaterialRecipe *const *material_recipes,
-                                      const uint32_t material_recipe_count)
+                                      const uint32_t material_recipe_count,
+                                      ModelMeta *out_meta)
     {
         if(state!=ModelStreamingState::Ready||!pack_bytes||pack_size==0)
         {
@@ -204,7 +205,8 @@ namespace hgl::scene
                                                     out_nodes,
                                                     out_root_nodes,
                                                     material_recipes,
-                                                    material_recipe_count);
+                                                    material_recipe_count,
+                                                    out_meta);
 
         ReleaseBytes();
 

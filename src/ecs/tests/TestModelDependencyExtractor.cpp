@@ -188,7 +188,7 @@ namespace
         return true;
     }
 
-    bool TestEmbeddedGeometryIsNotADependency()
+    bool TestEmbeddedGeometryRejected()
     {
         ValueArray<char> pool;
 
@@ -229,14 +229,11 @@ namespace
         AssetLoadGraph graph;
         int edges = -1;
 
-        if(!ExtractModelDependencies(&header, sizeof(header), builder.Data(), builder.Size(),
-                                     AnsiString("m/"), AnsiString("m/s.model"), graph, &edges))
-            return false;
-
-        // 几何内嵌在包里 → 只剩材质这一条外部依赖
-        if(edges != 1)
+        // 旧版内嵌 GeometryBlob/GeometryView 的模型包必须明确拒绝，不能静默当成外部几何。
+        if(ExtractModelDependencies(&header, sizeof(header), builder.Data(), builder.Size(),
+                                    AnsiString("m/"), AnsiString("m/s.model"), graph, &edges))
         {
-            GLogError(u8"内嵌几何被误判成外部依赖，边数 %d", edges);
+            GLogError(u8"旧版内嵌 GeometryBlob 模型包应被拒绝");
             return false;
         }
 
@@ -391,7 +388,7 @@ int main()
     hgl::logger::InitLogger(OS_TEXT("TestModelDependencyExtractor"));
 
     if(!TestLegacyModelDependencies()
-       || !TestEmbeddedGeometryIsNotADependency()
+       || !TestEmbeddedGeometryRejected()
        || !TestBrokenPackRejected()
        || !TestRecipeDependencies())
     {

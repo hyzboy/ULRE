@@ -327,8 +327,7 @@ namespace hgl::scene
                 ok = ExtractModelDependencies(header_raw, header_len,
                                               payload_raw, payload_len,
                                               base_dir, scene_ref,
-                                              graph, &edge_count, &materials,
-                                              &out.embedded_geometry_count);
+                                              graph, &edge_count, &materials);
 
                 if(ok)
                 {
@@ -494,7 +493,6 @@ namespace hgl::scene
         {
             out.tasks.Clear();
             out.acyclic = true;
-            out.embedded_geometry_count = 0;
 
             if(out_error)
                 out_error->Clear();
@@ -563,11 +561,10 @@ namespace hgl::scene
 
     void DumpModelLoadPlan(const AnsiString &scene_ref, const ModelLoadPlan &plan)
     {
-        FLogInfo(u8"装载计划：%s 任务=%d 几何=%d 内嵌几何=%d 材质=%d 配方=%d 纹理=%d 无环=%d",
+        FLogInfo(u8"装载计划：%s 任务=%d 几何=%d 材质=%d 配方=%d 纹理=%d 无环=%d",
                  scene_ref.c_str(),
                  plan.TotalCount(),
                  plan.CountOf(AssetDepKind::Geometry),
-                 plan.embedded_geometry_count,
                  plan.CountOf(AssetDepKind::Material),
                  plan.CountOf(AssetDepKind::MaterialRecipe),
                  plan.CountOf(AssetDepKind::Texture),
