@@ -99,7 +99,7 @@
 
 ---
 
-## 3. 文件 ABI（Geometry v4：GPU-Native 七段）
+## 3. 文件 ABI（Geometry v5：GPU-Native Standard / AMD DGF 双模式）
 
 ### 3.1 通则
 
@@ -108,20 +108,24 @@
 3. 段名（ASCII，与 `GeometryHeader`/`AttributeMeta`/`BoundingVolumes`/`indices` 并列）：
 
 ```text
-cluster_header      # 64B 计数/宽度/深度；format_version=2
+cluster_header      # 64B 计数/宽度/深度；format_version=3
 cluster_metas       # ClusterMetaRow[cluster_count]          16B
 cluster_descriptors # MeshletDescriptorRow[cluster_count]    16B
 cluster_bounds      # MeshletBoundsRow[cluster_count]        32B
 cluster_groups      # ClusterGroupRow[group_count]           48B
 cluster_members     # uint32[member_total]                   4B（ClusterMemberRow）
 cluster_vertices    # uint32[cluster_vertex_total]           4B（MeshletVertexRow）
-cluster_triangles   # uint32[cluster_triangle_total]         4B（MeshletTriangleRow，打包 a|(b<<8)|(c<<16)）
+cluster_triangles   # Standard 专用：u32[cluster_triangle_total]，打包 a|(b<<8)|(c<<16)
+cluster_dgf_blocks  # DGF 专用：DgfBlockRow[cluster_count]，固定 128B/块
 ```
 
 4. **旧段废止**：`cluster_meshlets`、`cluster_leaf_ids` 及旧 `meshlets`/`meshlet_*` 不再写出也不再读取；叶 cluster 恒位于所有 cluster 表的 `[0, leaf_count)` 前缀。
-5. `GeometryHeader`：`version` 恒为 **4**，`flags` bit0 = 带 `cluster_*` 段。读取端只接受 `version == 4`：
-   - `flags bit0 == 1` → 8 段（header + 7 个数据段）必须齐全且字节数精确等于 `count * sizeof(Row)`；
-   - `flags bit0 == 0` 不允许出现 `cluster_header`。
+   Standard 写 `cluster_triangles`、禁止 `cluster_dgf_blocks`；DGF 写 `cluster_dgf_blocks`、禁止 `cluster_triangles`。
+5. `GeometryHeader`：`version` 恒为 **5**，`flags` bit0 = 带 `cluster_*` 段。读取端只接受 `version == 5`：
+   - `flags bit0 == 1` → 必须存在 `cluster_header`，其 `flags bit0` 声明 DGF 模式；
+   - Standard：header + 7 个数据段齐全，字节数精确等于 `count * sizeof(Row)`；
+   - DGF：`cluster_dgf_blocks` 必须恰好为 `cluster_count * 128B`，且不允许出现 `cluster_triangles`；
+   - `flags bit0 == 0` 不允许出现任何 `cluster_*` 段。
    - 离线导出先运行完整 `lod::ValidateClusterDag`，再做叶子前置稳定重排（同步重映射 `lod_members` 与 `bounds_index`）。
 
 ### 3.2 `cluster_header`（64 字节）
@@ -129,29 +133,29 @@ cluster_triangles   # uint32[cluster_triangle_total]         4B（MeshletTriangl
 | 偏移 | 字段 | 类型 | 含义 |
 |---|---|---|---|
 | 0 | `magic` | u32 | `0x444F4C43` |
-| 4 | `format_version` | u16 | 固定 2 |
-| 6 | `flags` | u16 | bit0=有 BVH 段；其余保留必须为 0 |
+| 4 | `format_version` | u16 | 固定 3 |
+| 6 | `flags` | u16 | bit0=DGF 模式；其余保留必须为 0 |
 | 8 | `cluster_count` | u32 | |
 | 12 | `group_count` | u32 | |
 | 16 | `member_total` | u32 | 必须等于 `cluster_count` |
 | 20 | `leaf_count` | u32 | 叶前缀长度，`0 < leaf_count <= cluster_count` |
 | 24 | `cluster_vertex_total` | u32 | `cluster_vertices` 元素数 |
-| 28 | `cluster_triangle_total` | u32 | `cluster_triangles` 元素数 |
+| 28 | `cluster_triangle_total` | u32 | Standard：`cluster_triangles` 元素数；DGF：全部 DGF 块三角形数之和 |
 | 32 | `bvh_node_count` | u32 | v4 暂不支持 BVH，必须为 0 |
 | 36 | `bvh_root_count` | u32 | 必须为 0 |
 | 40 | `max_depth` | u16 | `max(group.depth)` |
 | 42 | `cluster_record_size` | u16 | 必须为 16（descriptor 行宽） |
 | 44 | `group_record_size` | u16 | 必须为 48 |
 | 46 | `bounds_record_size` | u16 | 必须为 32 |
-| 48 | `max_cluster_vertices` | u16 | 必须为 64 |
-| 50 | `max_cluster_triangles` | u16 | 必须为 124 |
+| 48 | `max_cluster_vertices` | u16 | Standard 64；DGF 模式离线聚簇上限 16（1:1 块约束） |
+| 50 | `max_cluster_triangles` | u16 | Standard 124；DGF 读取端允许 ≤64（块头硬上限） |
 | 52 | `reserved0` | u32 ×3 | 必须为 0 |
 
 ### 3.3 `cluster_metas` / `cluster_descriptors` / `cluster_bounds`
 
 与 GPU 行结构逐字节同布局，见 `inc/hgl/scene/ssbo/ClusterRows.h` 与 `MeshletRows.h`：
 - `ClusterMetaRow`：`owner_group`、`refined_group`（叶=`0xFFFFFFFF`）、`depth_flags`（bits0..7 depth、8..15 flags、16..31 保留=0）、`reserved=0`；叶必须严格在 `[0, leaf_count)` 且 `refined_group==0xFFFFFFFF`、leaf flag 一致。
-- `MeshletDescriptorRow`：`vertex_offset`/`triangle_offset` 为几何内 0 基局部偏移，`bounds_index == cluster 下标 i`；`packed_counts` 低 8 位顶点数（1..64）、次 8 位三角形数（1..124）、bits16..23 格式=0（STANDARD）、bits24..31 标志=0。
+- `MeshletDescriptorRow`：`vertex_offset`/`triangle_offset` 为几何内 0 基局部偏移，`bounds_index == cluster 下标 i`；`packed_counts` 低 8 位顶点数、次 8 位三角形数、bits16..23 格式（0=STANDARD，1=DGF）、bits24..31 标志=0。Standard：1..64 顶点 / 1..124 三角形，`geometry_format=0`；DGF：1..64 顶点 / 1..64 三角形，`geometry_format=1`，`vertex_offset` 指向 `cluster_vertices` 映射表段，`triangle_offset` 恒 0。
 - `MeshletBoundsRow`：`center_radius`（半径非负、有限）+ `cone_apex[3]` + `cone_axis_cutoff_packed`（32B）。
 
 ### 3.4 `cluster_groups`（48 字节，`ClusterGroupRow`）
@@ -168,15 +172,17 @@ cluster_triangles   # uint32[cluster_triangle_total]         4B（MeshletTriangl
 ### 3.5 `cluster_members` / `cluster_vertices` / `cluster_triangles`
 
 - `cluster_members`：u32 cluster 下标（离线已重映射到叶子前置后的新 ID），每个必须 `< cluster_count`。
-- `cluster_vertices`：u32 几何局部顶点下标，必须 `< GeometryHeader.vertexCount`。
-- `cluster_triangles`：4B packed `a | (b<<8) | (c<<16)`；读取端校验每个局部索引 `< 该 cluster descriptor.vertex_count`，叶集三角形总数必须等于 `GeometryHeader.indexCount / 3`。
+- `cluster_vertices`：u32 几何局部顶点下标，必须 `< GeometryHeader.vertexCount`。Standard 为逐 cluster 局部顶点映射；DGF 为全部 DGF 块解码顶点的全局属性映射表（`vertex_offset` 为块内起点）。
+- `cluster_triangles`：4B packed `a | (b<<8) | (c<<16)`；仅 Standard 模式存在；读取端校验每个局部索引 `< 该 cluster descriptor.vertex_count`，叶集三角形总数必须等于 `GeometryHeader.indexCount / 3`。
+- `cluster_dgf_blocks`：仅 DGF 模式存在；`DgfBlockRow[cluster_count]`，每行固定 32×u32=128B；行号 = 几何内局部 cluster 下标（`geometry_base.dgf_first + local_cluster`），与 `cluster_descriptors` 一一对应。
 
 ### 3.6 校验分层
 
-- **常驻快速安全门（同步/异步共用，O(1)+O(C)）**：版本/头字段/行宽、段精确字节数、meta/descriptor/group/member/vertex/triangle 全部下标与范围边界、有限值、flags/reserved 约束。
-- **离线门禁**：`GLTFConvert` 写出前完整执行 `ValidateClusterDag`（结构与源几何一致性）。
+- **常驻快速安全门（同步/异步共用，O(1)+O(C)）**：版本/头字段/行宽、段精确字节数、meta/descriptor/group/member/vertex/triangle 全部下标与范围边界、有限值、flags/reserved 约束；DGF 模式额外校验：互斥段禁止、descriptor `geometry_format=1` 且 `triangle_offset=0`、每块 `ParseDgfBlockHeader` 头解析合法、块头 `numVerts/numTris` 与 descriptor 一致、全部 DGF 块三角形总数等于 `cluster_triangle_total`。
+- **离线门禁**：`GLTFConvert` 写出前完整执行 `ValidateClusterDag`（结构与源几何一致性）；DGF 烘焙强制 1 Cluster = 1 个 128B 块（块头 `MAX_TRIS=64/MAX_VERTS=64`，前向位预算 768bit；离线 DGF 聚簇上限收紧为 16V/16T 以保证不会被 DGFBaker 拆成多块），任何拆多块/退化三角形计数变化/顶点表非法均硬失败。
 - **显式诊断（默认关闭）**：`VerifyLeafContent` 全量三角形对拍仅在 `ULRE_ENABLE_GEOMETRY_DIAGNOSTIC_VERIFY` 构建下启用；`UploadClusterTables` 回读 `memcmp` 仅在环境变量 `ULRE_GEOMETRY_DIAGNOSTIC` 设置时启用。
-- **异步装载**：`LoadGeometryFromStagingAsync` 不再因 `cluster_header` 回退同步；VAB/IBO 走 `GpuUploadQueue` Direct-to-Staging DMA，v4 Cluster 段在同一准备阶段经上述快速安全门直达 CPU 行镜像并挂到 `Geometry`，由拥有者线程的 `RegisterMeshDrawParams` 事务式分配/写入 7 个 `ArenaRangePool` 区间并发布基址行与 `Active`。格式不一致或解析/校验失败仍回退/失败关闭。
+- **异步装载**：`LoadGeometryFromStagingAsync` 不再因 `cluster_header` 回退同步；VAB/IBO 走 `GpuUploadQueue` Direct-to-Staging DMA，v5 Cluster 段（含 DGF 128B 块段）在同一准备阶段经上述快速安全门直达 CPU 行镜像并挂到 `Geometry`，由拥有者线程的 `RegisterMeshDrawParams` 事务式分配/写入 `ArenaRangePool` 区间并发布基址行与 `Active`。格式不一致或解析/校验失败仍回退/失败关闭。
+- **DGF GPU 侧软解**：`ShaderLibrary/module/meshlet/decode_meshlet_dgf.glsl` 为 `DGFDecompression.hlsl` 的全平台 GLSL 460 软解移植；`meshlet_64.mesh` 按 descriptor `geometry_format` 分派 Standard/DGF。DGF 顶点位置由块内解码得到，属性由 `cluster_vertices` 指向 `MeshletVertexPool` 的 `LoadVertexData()` 读取，拓扑由 `DgfGetTriangle_BitScan_Lane` 解码。硬件 `VK_AMDX_dense_geometry_format` 仅作能力探测/前瞻（`[DGF] extension= feature= usable=`），缺失时不影响任何渲染。
 
 ---
 
@@ -511,7 +517,7 @@ WorkItem 一律由 `BuildClusterWorkItem` 依 `Geometry::GetCluster*Offset()`（
 
 ### 4.1 阶段 B 的运行时发布策略（B6 决定）
 
-`src/Scene/geo/GeometryLoader.cpp::ReadClusterData` 读取 Geometry v4 的 7 个 GPU-Native 数据段并整段直达行数组，
+`src/Scene/geo/GeometryLoader.cpp::ReadClusterData` 读取 Geometry v5 的 GPU-Native Standard / DGF 数据段并整段直达行数组，
 不做逐字段转换、偏移重定位或三角形排序；快速安全门见 §3.6，离线全量校验由 GLTFConvert 承担。
 
 | 目标 | 内容 |
@@ -522,9 +528,9 @@ WorkItem 一律由 `BuildClusterWorkItem` 依 `Geometry::GetCluster*Offset()`（
 
 * `ModelPartRow.meshlet_count` / `Geometry::GetMeshletCount()` 仍是叶 cluster 数；`GetMeshletOffset()` 已指 `ClusterDescriptorPool` 偏移（叶恒从 0 开始）。
 * `VKGeometry` 上传 7 段后回收 `vertices`/`triangles` 与旧独立数组 CPU 副本，`clusters` 元数据仍可供 CPU 参考路径读取。
-* 加载器只接受当前 Geometry v4；旧 v1/v2/v3 文件拒绝并需用新版 GLTFConvert 重新转换。
+* 加载器只接受当前 Geometry v5（Standard / DGF）；旧版本文件拒绝并需用新版 GLTFConvert 重新转换。
 * 同步与异步路径共享同一快速安全门；全量对拍/排序只作为显式诊断或离线门禁。
-* **内置/程序化几何**：`GeometryCreater` 调用 `BuildMeshletGeometryData` 时不再写旧独立 `descriptors/bounds`，而是产出同一 v4 行布局的叶 DAG（`cluster_count = group_count = member_total = leaf_count = meshlet 数`，每个 meshlet 一个 depth=0 的 terminal group，`refined_group = kClusterGroupNone`，`vertex/triangle/bounds` 均为几何内 0 基局部偏移），经同一 `SetMeshletData` → `RegisterMeshDrawParams` 7 池上传与相对寻址绘制。
+* **内置/程序化几何**：`GeometryCreater` 调用 `BuildMeshletGeometryData` 时不再写旧独立 `descriptors/bounds`，而是产出同一 v5 行布局的叶 DAG（Standard 模式）（`cluster_count = group_count = member_total = leaf_count = meshlet 数`，每个 meshlet 一个 depth=0 的 terminal group，`refined_group = kClusterGroupNone`，`vertex/triangle/bounds` 均为几何内 0 基局部偏移），经同一 `SetMeshletData` → `RegisterMeshDrawParams` 7 池上传与相对寻址绘制。
 
 ### 4.2g C3-4：工作项生成核与逐实例 LocalToWorld（2026-12-03，W5 判据真源）
 
@@ -536,13 +542,13 @@ WorkItem 一律由 `BuildClusterWorkItem` 依 `Geometry::GetCluster*Offset()`（
 
 | 项 | 口径 |
 |---|---|
-| 行类型 | `ClusterGeometryBaseRow`（`ClusterRows.h`，48B = 12×u32，`alignas(16)`，逐字段 `static_assert` 钉偏移） |
+| 行类型 | `ClusterGeometryBaseRow`（`ClusterRows.h`，64B = 16×u32，`alignas(16)`，逐字段 `static_assert` 钉偏移） |
 | 索引 | **行号 = `geometry_id`**，与 `MeshDrawParams` 同 ID 空间；本池**从不 `Acquire`**，只由 `Geometry::RegisterMeshDrawParams` 成对静态写入（`VKGeometry::RefreshClusterGeometryBaseRow`） |
-| 内容 | 该几何 7 张几何明细池的 `cluster_first/count`、`group_first/count`、`descriptor_first`、`bounds_first`、`member_first/count`、`vertex_first`、`leaf_count`、`flags`、`triangle_first`（48B 布局不变） |
-| 存在理由 | 7 张池表各自独立分配，一个几何拿到 7 个互不相干的基址；GPU 侧只有 `geometry_id`，必须一次查全。叶 cluster 固定位于 `ClusterDescriptorPool` / `ClusterBoundsPool` 的 `[0, leaf_count)`，已取消独立的 `MeshletDescriptorPool` / `MeshletBoundsPool` / `ClusterLeafIdPool` |
-| 哨兵 | 行 0 恒为「无 DAG」；`kClusterGeometryBaseFlagHasDag = bit0`（= `cluster_count != 0`） |
+| 内容 | 该几何几何明细池的 `cluster_first/count`、`group_first/count`、`descriptor_first`、`bounds_first`、`member_first/count`、`vertex_first`、`leaf_count`、`flags`、`triangle_first`、`dgf_first`（DGF 块池起始行，Standard 为 0）；`flags bit1 = DGF 几何` |
+| 存在理由 | 各池表独立分配，一个几何拿到互不相干的基址；GPU 侧只有 `geometry_id`，必须一次查全。叶 cluster 固定位于 `ClusterDescriptorPool` / `ClusterBoundsPool` 的 `[0, leaf_count)`，已取消独立的 `MeshletDescriptorPool` / `MeshletBoundsPool` / `ClusterLeafIdPool` |
+| 哨兵 | 行 0 恒为「无 DAG」；`kClusterGeometryBaseFlagHasDag = bit0`（= `cluster_count != 0`）；`kClusterGeometryBaseFlagDgf = bit1`（= `dgf_count != 0`） |
 | 边界 | 只放**几何级只读资产数据**。`selected` / `header` / `nf` 等可写状态属世界/视图/帧槽，**禁止**进本表 |
-| 地址 | `GlobalAddresses::addr_cluster_geometry_base_pool`（精简后表 152B / `kGlobalAddressesSlotStride = 192`）；BufferGen 登记 `ClusterGeometryBaseRow → ClusterGeometryBaseData / ClusterGeometryBaseBufferRef` |
+| 地址 | `GlobalAddresses::addr_cluster_geometry_base_pool`（含 DGF 地址共 160B / `kGlobalAddressesSlotStride = 192`）；BufferGen 登记 `ClusterGeometryBaseRow → ClusterGeometryBaseData / ClusterGeometryBaseBufferRef`、`DgfBlockRow → DgfBlockData / DgfBlockBufferRef` |
 
 **生成核 `cluster_work_item_gen.comp`（候选压实）**
 
@@ -867,6 +873,7 @@ cluster 25161 / group 748 / 叶 10950 / 深度 12，`CUTPROBE_FRAMES=40`）**
 | `ClusterBoundsPool` | `MeshletBoundsRow` / 32B | cluster 数 | 262144 | **全部** cluster 的可见性 bounds（含累计误差） |
 | `ClusterGroupPool` | `ClusterGroupRow` / 48B | group 数 | 65536 | 误差球 + 成员段（cut 判定真源） |
 | `ClusterMemberPool` | `ClusterMemberRow` / 4B | member 总数 | 1048576 | group 成员 cluster 下标 |
+| `ClusterDgfBlockPool` | `DgfBlockRow` / 128B | DGF cluster 数 | 262144 | DGF 专用：1 Cluster = 1 个 128B 块（Standard 不分配） |
 
 > 从 0 到 1 精简（2026-12）：叶 cluster 固定排在 `ClusterDescriptorPool` / `ClusterBoundsPool`
 > 的本几何区间 `[0, leaf_count)`，取消 `MeshletDescriptorPool`、`MeshletBoundsPool`、`ClusterLeafIdPool`
@@ -880,7 +887,7 @@ cluster 25161 / group 748 / 叶 10950 / 深度 12，`CUTPROBE_FRAMES=40`）**
 * **零 CPU 重定位**：`UploadClusterTables` 直接把 `src.metas/descriptors/bounds/groups/members` 整段写入 7 个 `ArenaRangePool`；
   `BuildClusterUploadDescriptors` 不再参与生产路径。
 * **默认不回读**：逐字段 `memcmp` 对拍仅在 `ULRE_GEOMETRY_DIAGNOSTIC` 环境变量设置时执行；失败路径整体回滚区间并保留 CPU 数组可重试。
-* 地址进 `GlobalAddresses::addr_cluster_*`（6 个 Cluster 地址；结构 152B，单槽步长保持 192B）。
+* 地址进 `GlobalAddresses::addr_cluster_*`（7 个 Cluster 地址，含 `addr_cluster_dgf_block_pool`；结构 160B，单槽步长保持 192B）。
 * 叶前置约定：`[0, leaf_count)` 为叶 cluster，GPU 绘制/剔除只需 `ClusterMetaRow + MeshletDescriptorRow + MeshletBoundsRow` 的 0 基相对寻址。
 
 ---

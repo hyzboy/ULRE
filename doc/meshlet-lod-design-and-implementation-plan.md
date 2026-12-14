@@ -1212,3 +1212,14 @@ GPU 图像验收至少保存近/中/远局部、接缝放大图、depth 可视�
 6. **compute+mesh 改造真实管线**：要迁移 Task 的剔除与诊断、材质/实例寻址和同步，不是只加一个 LOD shader。
 7. **统一新格式和重转换**：不保留旧资产读取和旧单范围兼容字段；版本只用于验证当前 schema。
 8. **Release 构建的图像基线只能钉尺寸/格式/distinct**：像素级 FNV 锚定值只在 Debug 成立（`[XXXSELF]` 的口径说明如此，实测 Release 摘要与 Debug 锚定值不同）。无回归判定以 `[XXXSELF] PASS` 为准并记录实测 `fnv1a64` 供后续 A/B，不得把 Release 的摘要漂移当作回归，也不得用 Debug 常量放行 Release。
+
+## 15. AMD DGF（Dense Geometry Format）实施记录（2026-12-15）
+
+- **定位**：DGF 作为 Standard Meshlet 之外的第二几何编码（`MESHLET_FORMAT_DGF=1`），全平台光栅主路径由 GLSL 460 软解 `decode_meshlet_dgf.glsl` 完成；`VK_AMDX_dense_geometry_format` 仅用于设备能力探测与未来 RT BLAS 加速钩子，不改变光栅路径，当前 RX 6700 XT（无扩展）正常运行。
+- **SDK 迁移**：DGF-SDK v1.2.0（`d97e464`）迁至根仓库 `3rdpty/DGF-SDK` 子模块；GLTFConvert 直接编译 `DGFLib`/`DGFBaker` 静态库，避免其 external meshoptimizer target 重名。
+- **离线烘焙**：`dgf/DgfClusterCodec` 强制 **1 Cluster = 1 个 128B DGF 块**；块硬上限 64V/64T，但前向缓冲位预算 768bit，离线 DGF 聚簇上限收紧为 **16V/16T** 防止 DGFBaker 按 SAH 拆多块。Geometry v5 + `cluster_header.format_version=3` + `flags bit0=DGF`；DGF 只写 `cluster_dgf_blocks`（禁止 `cluster_triangles`），`cluster_vertices` 改为全块解码顶点的几何属性映射表。
+- **运行时数据面**：`DgfBlockRow`（128B）→ `GlobalSSBOType::ClusterDgfBlockPool`（ArenaRangePool 连续区间）；`ClusterGeometryBaseRow` 扩为 64B（`dgf_first` + `reserved[3]`，`flags bit1=DGF`）；`GlobalAddresses` 增 `addr_cluster_dgf_block_pool`（160B ≤ 单槽步长 192B）。
+- **加载与上传**：`GeometryLoader` 升至 v5，读取 DGF 段并在常驻快速安全门校验互斥段、descriptor format/flag、块头计数一致、块头合法性与总三角形数；`VKGeometry` 全链路接入 DGF 池的申请/写入/回滚/Pin/退休释放。
+- **GPU 软解**：`decode_meshlet_dgf.glsl` 移植 HLSL `DGFDecompression.hlsl`（头解析、`DgfControlScan`、`DgfExtractBits`、`DgfDemuxIndices`、`DgfGetVertex`）；`meshlet_64.mesh` 按 descriptor `geometry_format` 分派，DGF 顶点位置由块内解码覆盖、属性由 `cluster_vertices` 映射读取、拓扑由 `DgfGetTriangle_BitScan_Lane` 解码。注意 AMD 驱动对大型内联向量扫描代码敏感，`DgfScanIsFirstLane` 使用标量循环以降低寄存器/代码体积，已实测通过。
+- **验证结论（本机 Release）**：`verify_meshlets.py` 含 DGF 用例通过；`LoadModel` 异步加载 DGF `ABeautifulGame` 进入 scene ready 并渲染；与 Standard 同帧对比，模型区域 94,795 像素中 80,711 像素有量化差异、82.6% 模型像素差异 ≤ 32/255（整帧最大 RGB 差 0.872，平均 0.0043），棋盘格/棋子拓扑与轮廓一致；同步/异步加载均无报错/设备丢失。核心单测 `TestGeometryRetirement`、`TestClusterSelectionAbi`、`TestClusterUploadRows`、`TestWireContractGPU`、`TestGPUModelTemplate`、`TestGeometryStagingUploadGPU`、`TestGlobalSSBORowRange`、`TestDgfCapability`、`ShaderResourceSchemaRegressionGate` 全部通过。
+- **硬件能力日志**：`[DGF] extension=0 feature=0 usable=0 device=AMD Radeon RX 6700 XT`。未来 RT BLAS 接入点：扩展与 `denseGeometryFormat` 同时为真时，可用 `VK_BUFFER_USAGE_2_COMPRESSED_DATA_DGF1_BIT_AMDX` 创建 DGF 块缓冲，并构造 `VkAccelerationStructureDenseGeometryFormatTrianglesDataAMDX` 直接引用同一 128B 块区间；缺失时继续使用现有顶点/索引/软解路径，不阻塞光栅化。
