@@ -23,6 +23,7 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/ManagedArray.h>
 #include <hgl/vk/buffer/ActiveRowPool.h>
+#include <hgl/vk/buffer/ArenaRangePool.h>
 #include <hgl/vk/buffer/ActiveRowLease.h>
 #include <hgl/vk/buffer/StructView.h>
 
@@ -193,7 +194,28 @@ private:
     /// 退休闸门（必须先于 pools 声明：池持有它的裸指针）。见类注释「退休闸门」。
     AssetAdmissionGate retire_gate;
 
+    static bool IsArenaRangePoolType(const ::hgl::scene::GlobalSSBOType type)
+    {
+        switch (type)
+        {
+            case ::hgl::scene::GlobalSSBOType::MeshletDescriptorPool:
+            case ::hgl::scene::GlobalSSBOType::MeshletBoundsPool:
+            case ::hgl::scene::GlobalSSBOType::MeshletVertexPool:
+            case ::hgl::scene::GlobalSSBOType::MeshletTrianglePool:
+            case ::hgl::scene::GlobalSSBOType::ClusterMetaPool:
+            case ::hgl::scene::GlobalSSBOType::ClusterDescriptorPool:
+            case ::hgl::scene::GlobalSSBOType::ClusterBoundsPool:
+            case ::hgl::scene::GlobalSSBOType::ClusterGroupPool:
+            case ::hgl::scene::GlobalSSBOType::ClusterMemberPool:
+            case ::hgl::scene::GlobalSSBOType::ClusterLeafIdPool:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     vk::ActiveRowPool pools[::hgl::scene::GlobalSSBOTypeCount];
+    vk::ArenaRangePool range_pools[::hgl::scene::GlobalSSBOTypeCount];
     vk::Buffer *global_addresses_table_buffer = nullptr;
     vk::StructView<GlobalAddresses> *global_addresses_table = nullptr;
     uint64_t      global_addresses_addr = 0;      ///< 表**第 0 槽**基址；第 n 槽 = 基址 + n*槽步长
@@ -402,22 +424,54 @@ public:
 
     vk::ActiveRowPool *GetPool(::hgl::scene::GlobalSSBOType type)
     {
-        if (!IsGlobalSSBOType(type))
+        if (!IsGlobalSSBOType(type) || IsArenaRangePoolType(type))
             return nullptr;
         return &pools[static_cast<uint32_t>(type)];
     }
 
     const vk::ActiveRowPool *GetPool(::hgl::scene::GlobalSSBOType type) const
     {
-        if (!IsGlobalSSBOType(type))
+        if (!IsGlobalSSBOType(type) || IsArenaRangePoolType(type))
             return nullptr;
         return &pools[static_cast<uint32_t>(type)];
     }
 
+    vk::ArenaRangePool *GetRangePool(::hgl::scene::GlobalSSBOType type)
+    {
+        if (!IsGlobalSSBOType(type) || !IsArenaRangePoolType(type))
+            return nullptr;
+        return &range_pools[static_cast<uint32_t>(type)];
+    }
+
+    const vk::ArenaRangePool *GetRangePool(::hgl::scene::GlobalSSBOType type) const
+    {
+        if (!IsGlobalSSBOType(type) || !IsArenaRangePoolType(type))
+            return nullptr;
+        return &range_pools[static_cast<uint32_t>(type)];
+    }
+
     uint64_t GetGPUBase(::hgl::scene::GlobalSSBOType type) const
     {
+        if (const auto *range_pool = GetRangePool(type))
+            return range_pool->GetGPUBase();
         const auto *pool = GetPool(type);
         return pool ? pool->GetGPUBase() : 0;
+    }
+
+    uint32_t GetSSBOId(::hgl::scene::GlobalSSBOType type) const
+    {
+        if (const auto *range_pool = GetRangePool(type))
+            return range_pool->GetSSBOId();
+        const auto *pool = GetPool(type);
+        return pool ? pool->GetSSBOId() : 0;
+    }
+
+    uint32_t GetRowBytes(::hgl::scene::GlobalSSBOType type) const
+    {
+        if (const auto *range_pool = GetRangePool(type))
+            return range_pool->GetRowBytes();
+        const auto *pool = GetPool(type);
+        return pool ? pool->GetRowBytes() : 0;
     }
 
     /// 本帧槽的表地址（pc_root.addr_global_addresses 的取址来源；未初始化时为 0）。
@@ -917,6 +971,8 @@ public:
     /// 申请 count 行连续区间，返回首行号；失败返回 InvalidRowID（全有或全无）。
     uint32_t AcquireRowRange(::hgl::scene::GlobalSSBOType type, uint32_t count)
     {
+        if (auto *range_pool = GetRangePool(type))
+            return range_pool->AcquireRange(count);
         auto *pool = GetPool(type);
         return pool ? pool->AcquireRun(count) : vk::ActiveRowPool::InvalidRowID;
     }
@@ -926,6 +982,8 @@ public:
     bool ReleaseRowRange(::hgl::scene::GlobalSSBOType type, uint32_t first, uint32_t count,
                          uint64_t ready_epoch = UINT64_MAX)
     {
+        if (auto *range_pool = GetRangePool(type))
+            return range_pool->ReleaseRange(first, count, ready_epoch);
         auto *pool = GetPool(type);
         return pool ? pool->ReleaseRun(first, count, ready_epoch) : false;
     }
@@ -962,6 +1020,8 @@ public:
      */
     uint32_t StampRowRangeTouch(::hgl::scene::GlobalSSBOType type, uint32_t first, uint32_t count, uint64_t serial)
     {
+        if (auto *range_pool = GetRangePool(type))
+            return range_pool->StampRangeTouch(first, count, serial);
         auto *pool = GetPool(type);
         return pool ? pool->StampRangeTouch(first, count, serial) : 0u;
     }
@@ -975,6 +1035,8 @@ public:
      */
     bool RetireRowRangeByEvidence(::hgl::scene::GlobalSSBOType type, uint32_t first, uint32_t count)
     {
+        if (auto *range_pool = GetRangePool(type))
+            return range_pool->ReleaseRangeByEvidence(first, count);
         auto *pool = GetPool(type);
         return pool ? pool->ReleaseRunByEvidence(first, count) : false;
     }
@@ -1059,6 +1121,13 @@ public:
         if (row == vk::ActiveRowPool::InvalidRowID)
             return false;
 
+        if (const auto *range_pool = GetRangePool(type))
+        {
+            if (!range_pool->IsReady() || row >= range_pool->GetRowCapacity())
+                return false;
+            return range_pool->IsActive(row);
+        }
+
         const vk::ActiveRowPool *pool = GetPool(type);
 
         if (!pool || !pool->IsReady())
@@ -1073,6 +1142,22 @@ public:
     /// 把 count 行原始字节写入区间起点，并整段标脏（一次 MarkDirty，不是 count 次）。
     bool WriteRowRange(::hgl::scene::GlobalSSBOType type, uint32_t first, const void *data, uint32_t count)
     {
+        if (auto *range_pool = GetRangePool(type))
+        {
+            if (!data || count == 0)
+                return false;
+
+            if (static_cast<uint64_t>(first) + count > range_pool->GetRowCapacity())
+                return false;
+
+            void *dst = range_pool->RowCPU(first);
+            if (!dst)
+                return false;
+
+            memcpy(dst, data, static_cast<size_t>(range_pool->GetRowBytes()) * count);
+            return range_pool->CommitRange(first, count);
+        }
+
         auto *pool = GetPool(type);
         if (!pool || !data || count == 0)
             return false;
@@ -1098,14 +1183,14 @@ public:
         static_assert(sizeof(T) > 1,
                       "按行批量写不支持 1 字节行宽；整块字节写请显式转成 const void *");
 
-        const auto *pool = GetPool(type);
-        if (!pool || !rows || count == 0)
+        const uint32_t row_bytes = GetRowBytes(type);
+        if (row_bytes == 0 || !rows || count == 0)
             return false;
 
-        if (pool->GetRowBytes() != sizeof(T))
+        if (row_bytes != sizeof(T))
         {
             GLogError("[GlobalSSBOBufferRegistry] WriteRowRange row-size mismatch: type=%s expected=%zu actual=%u",
-                      hgl::serialize::EnumNameOf(type), sizeof(T), pool->GetRowBytes());
+                      hgl::serialize::EnumNameOf(type), sizeof(T), row_bytes);
             return false;
         }
 
@@ -1126,18 +1211,24 @@ public:
 
     vk::Buffer *GetBuffer(::hgl::scene::GlobalSSBOType type) const
     {
+        if (const auto *range_pool = GetRangePool(type))
+            return range_pool->GetBuffer();
         const auto *pool = GetPool(type);
         return pool ? pool->GetBuffer() : nullptr;
     }
 
     uint32_t GetCapacity(::hgl::scene::GlobalSSBOType type) const
     {
+        if (const auto *range_pool = GetRangePool(type))
+            return range_pool->GetRowCapacity();
         const auto *pool = GetPool(type);
         return pool ? pool->GetRowCapacity() : 0;
     }
 
     uint32_t GetActiveCount(::hgl::scene::GlobalSSBOType type) const
     {
+        if (const auto *range_pool = GetRangePool(type))
+            return range_pool->GetActiveCount();
         const auto *pool = GetPool(type);
         return pool ? pool->GetActiveCount() : 0;
     }
@@ -1262,7 +1353,15 @@ public:
 
         for (uint32_t i = 0; i < ::hgl::scene::GlobalSSBOTypeCount; ++i)
         {
-            const auto *pool = GetPool(static_cast<::hgl::scene::GlobalSSBOType>(i));
+            const auto type = static_cast<::hgl::scene::GlobalSSBOType>(i);
+
+            if (const auto *range_pool = GetRangePool(type))
+            {
+                total += range_pool->GetCommitRejectCount();
+                continue;
+            }
+
+            const auto *pool = GetPool(type);
 
             if (pool)
                 total += pool->GetCommitRejectCount();
@@ -1348,8 +1447,7 @@ public:
 
     uint32_t GetSSBOId() const
     {
-        const auto *pool = registry ? registry->GetPool(type) : nullptr;
-        return pool ? pool->GetSSBOId() : 0;
+        return registry ? registry->GetSSBOId(type) : 0;
     }
 
     /// 块内第 index 行的池行号（越界返回 InvalidRowID）。

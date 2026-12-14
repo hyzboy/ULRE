@@ -179,11 +179,17 @@ void GlobalSSBOBufferRegistry::Release()
     {
         // 模块销毁前把还挂在 pin 队列里的行报出来：这些行号随池 Reset 一起消失，
         // 若此处非 0，说明关闭流程没有走到「证明静默后回收」那一步（退休被拒绝）。
-        const uint32_t pending = pools[index].GetPendingReleaseCount();
+        const auto type = static_cast<::hgl::scene::GlobalSSBOType>(index);
+        const uint32_t pending = IsArenaRangePoolType(type)
+            ? range_pools[index].GetPendingReleaseCount()
+            : pools[index].GetPendingReleaseCount();
         if (pending)
         {
+            const uint32_t ssbo = IsArenaRangePoolType(type)
+                ? range_pools[index].GetSSBOId()
+                : pools[index].GetSSBOId();
             GLogWarning("[GlobalSSBOBufferRegistry] 销毁时仍有 %u 行处于 pin 状态未回收（ssbo_id=%u）",
-                        pending, pools[index].GetSSBOId());
+                        pending, ssbo);
         }
 
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -193,7 +199,10 @@ void GlobalSSBOBufferRegistry::Release()
             pool_capture_ids[index] = 0;
         }
 #endif
-        pools[index].Reset();
+        if (IsArenaRangePoolType(type))
+            range_pools[index].Reset();
+        else
+            pools[index].Reset();
     }
 
     initialized = false;
@@ -316,40 +325,73 @@ bool GlobalSSBOBufferRegistry::InitializeHostBackedForTest(uint32_t part_reserve
 
 bool GlobalSSBOBufferRegistry::CreatePool(const GlobalSSBOConfig &config)
 {
-    auto *pool = GetPool(config.type);
-    if (!pool || pool->GetBuffer())
-        return false;
-
     const uint32_t ssbo_id = ::hgl::mtl::MakeRecipeSSBOId(static_cast<uint32_t>(config.type) + 1u);
     const AnsiString pool_name = AnsiString("Global:") + config.name;
+    vk::Buffer *created_buffer = nullptr;
 
-    // 先挂闸门再建池：Create 之后的任何归还点（含失败回滚）都受退休 pin 保护。
-    pool->SetRetireGate(&retire_gate);
-
-    if (!pool->Create(GetDevice(),
-                      pool_name,
-                      config.row_bytes,
-                      config.default_capacity,
-                      ssbo_id,
-                      config.reserve_rows))
+    if (IsArenaRangePoolType(config.type))
     {
-        GLogError("[GlobalSSBOBufferRegistry] Pool creation failed: %s", config.name);
-        return false;
+        auto *pool = GetRangePool(config.type);
+        if (!pool || pool->GetBuffer())
+            return false;
+
+        pool->SetRetireGate(&retire_gate);
+
+        if (!pool->Create(GetDevice(),
+                          pool_name,
+                          config.row_bytes,
+                          config.default_capacity,
+                          ssbo_id,
+                          config.reserve_rows))
+        {
+            GLogError("[GlobalSSBOBufferRegistry] Arena pool creation failed: %s", config.name);
+            return false;
+        }
+
+        if (!pool->IsReady())
+        {
+            GLogError("[GlobalSSBOBufferRegistry] Arena pool not ready after create: %s", config.name);
+            return false;
+        }
+
+        created_buffer = pool->GetBuffer();
     }
-
-    // 基行可见性断言（见类注释「可见性证明链」）：cpu_base / gpu_base 都成立才允许对外发号，
-    // 否则后续 RowCPU 写行会静默落到空指针，行复用也就无从证明可见。
-    if (!pool->IsReady())
+    else
     {
-        GLogError("[GlobalSSBOBufferRegistry] Pool not ready after create (no mapped base row): %s", config.name);
-        return false;
+        auto *pool = GetPool(config.type);
+        if (!pool || pool->GetBuffer())
+            return false;
+
+        // 先挂闸门再建池：Create 之后的任何归还点（含失败回滚）都受退休 pin 保护。
+        pool->SetRetireGate(&retire_gate);
+
+        if (!pool->Create(GetDevice(),
+                          pool_name,
+                          config.row_bytes,
+                          config.default_capacity,
+                          ssbo_id,
+                          config.reserve_rows))
+        {
+            GLogError("[GlobalSSBOBufferRegistry] Pool creation failed: %s", config.name);
+            return false;
+        }
+
+        // 基行可见性断言（见类注释「可见性证明链」）：cpu_base / gpu_base 都成立才允许对外发号，
+        // 否则后续 RowCPU 写行会静默落到空指针，行复用也就无从证明可见。
+        if (!pool->IsReady())
+        {
+            GLogError("[GlobalSSBOBufferRegistry] Pool not ready after create (no mapped base row): %s", config.name);
+            return false;
+        }
+
+        created_buffer = pool->GetBuffer();
     }
 
     // P4：行池缓冲（CreateArenaBuffer，含 TRANSFER_SRC）接入诊断快照能力表。
     // 设备级全局资源 ⇒ owner_world=0；DebugBridge 关闭时 RegisterBuffer 内部直接返回 0。
 #if ULRE_ENABLE_DEBUG_BRIDGE
     pool_capture_ids[static_cast<uint32_t>(config.type)] =
-        vk::DebugCaptureQueue::RegisterBuffer(pool->GetBuffer(), pool_name.c_str());
+        vk::DebugCaptureQueue::RegisterBuffer(created_buffer, pool_name.c_str());
 #endif
 
     return true;
@@ -610,11 +652,27 @@ bool GlobalSSBOBufferRegistry::TryGetRowBuffer(
 
     for (uint32_t index = 0; index < ::hgl::scene::GlobalSSBOTypeCount; ++index)
     {
+        const auto gtype = static_cast<::hgl::scene::GlobalSSBOType>(index);
+
+        if (IsArenaRangePoolType(gtype))
+        {
+            const auto &pool = range_pools[index];
+            if (pool.GetSSBOId() != ssbo_id || !pool.GetBuffer())
+                continue;
+
+            out_info.global_ssbo_type = gtype;
+            out_info.cpu_base = pool.GetCPUBase();
+            out_info.gpu_base = pool.GetGPUBase();
+            out_info.row_bytes = pool.GetRowBytes();
+            out_info.row_capacity = pool.GetRowCapacity();
+            out_info.buffer = pool.GetBuffer();
+            return true;
+        }
+
         const auto &pool = pools[index];
         if (pool.GetSSBOId() != ssbo_id || !pool.GetBuffer())
             continue;
 
-        const auto gtype = static_cast<::hgl::scene::GlobalSSBOType>(index);
         out_info.global_ssbo_type = gtype;
         out_info.cpu_base = pool.GetCPUBase();
         out_info.gpu_base = pool.GetGPUBase();
@@ -728,7 +786,12 @@ uint32_t GlobalSSBOBufferRegistry::GetPinnedRowCount() const
 {
     uint32_t total = 0;
     for (uint32_t index = 0; index < ::hgl::scene::GlobalSSBOTypeCount; ++index)
-        total += pools[index].GetPendingReleaseCount();
+    {
+        const auto type = static_cast<::hgl::scene::GlobalSSBOType>(index);
+        total += IsArenaRangePoolType(type)
+            ? range_pools[index].GetPendingReleaseCount()
+            : pools[index].GetPendingReleaseCount();
+    }
     return total;
 }
 
@@ -751,7 +814,10 @@ uint32_t GlobalSSBOBufferRegistry::CollectRetiredRowPools(const uint64_t complet
         if (budget == 0u)
             break;                      //成本护栏：剩下的池留到下一帧
 
-        const uint32_t got = pools[index].CollectRecyclable(completed_epoch, nullptr, &retire_gate, budget);
+        const auto type = static_cast<::hgl::scene::GlobalSSBOType>(index);
+        const uint32_t got = IsArenaRangePoolType(type)
+            ? range_pools[index].CollectRecyclable(completed_epoch, &retire_gate, budget)
+            : pools[index].CollectRecyclable(completed_epoch, nullptr, &retire_gate, budget);
 
         total  += got;
         budget -= (got < budget) ? got : budget;

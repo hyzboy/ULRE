@@ -597,6 +597,7 @@ add_ulre_unit_test(TestResourceDomainResolve tests/TestResourceDomainResolve.cpp
 
 # 槽位耗尽与扩容稳定（R1-4）：耗尽必须显式拒绝，扩容不得让句柄失效。
 add_ulre_unit_test(TestSlotMapCapacity tests/TestSlotMapCapacity.cpp)
+add_ulre_unit_test(TestArenaRangePool tests/TestArenaRangePool.cpp LIBS ULRE.Vulkan)
 
 # 强类型位掩码模板（Phase F）：Flags<BitType> 位运算与 Vulkan 核心掩码注册。
 add_ulre_unit_test(TestFlags tests/TestFlags.cpp)
@@ -2308,6 +2309,13 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestSlotMapCapacity
         PROPERTIES LABELS "ecs;resource_handle;domain" TIMEOUT 120)
+
+    add_test(
+        NAME TestArenaRangePool
+        COMMAND TestArenaRangePool)
+    set_tests_properties(
+        TestArenaRangePool
+        PROPERTIES LABELS "ecs;resource_handle;buffer" TIMEOUT 120)
 
     # 强类型位掩码模板（Phase F）
     add_test(

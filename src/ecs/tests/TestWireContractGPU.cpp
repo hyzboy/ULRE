@@ -859,11 +859,11 @@ namespace
            426, "WC-A2 CommitRow 必须折算成 MaterialContent 事实修订");
 
         // 4. 未归类类型：Poll 不受影响（MapPoolType==false 路径）
-        ActiveRowPool *meshlet_pool = registry->GetPool(::hgl::scene::GlobalSSBOType::MeshletDescriptorPool);
+        ArenaRangePool *meshlet_pool = registry->GetRangePool(::hgl::scene::GlobalSSBOType::MeshletDescriptorPool);
         WC(meshlet_pool != nullptr && meshlet_pool->IsReady(),
            427, "WC-A2 Meshlet 描述符池必须已建（用于未归类路径）");
-        const ActiveRowPool::RowID meshlet_row = meshlet_pool->Acquire();
-        WC(meshlet_row != ActiveRowPool::InvalidRowID, 428, "WC-A2 未归类池必须能申请行");
+        const ArenaRangePool::RowID meshlet_row = meshlet_pool->AcquireRange(1);
+        WC(meshlet_row != ArenaRangePool::InvalidRowID, 428, "WC-A2 未归类池必须能申请行");
         WC(meshlet_pool->GetLayoutVersion() > 0, 429, "WC-A2 未归类池的代数确实前进了（才构得出反证）");
         WC(!ledger.PollDeviceRowPools(registry),
            430, "WC-A2 只有未归类池变化时 Poll 必须返回 false（MapPoolType 跳过）");
@@ -902,7 +902,7 @@ namespace
 
         // 6. Reset 之后必须重新建基线（否则首帧永远判红）
         mesh_pool->Release(mesh_row);
-        meshlet_pool->Release(meshlet_row);
+        meshlet_pool->ReleaseRange(meshlet_row, 1);
         pbr_pool->Release(pbr_row);
         tmpl_pool->Release(tmpl_row);
         custom_pool->Release(custom_row);

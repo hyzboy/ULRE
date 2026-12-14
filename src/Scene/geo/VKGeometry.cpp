@@ -670,17 +670,17 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
     // 顺带把叶下标表钉住「升序 + 全部 < cluster_count」，C2/C3 依赖这个顺序做发布。
     bool verified = true;
     const auto *back_meta =
-        static_cast<const ssbo::ClusterMetaRow *>(pool->GetPool(::hgl::scene::GlobalSSBOType::ClusterMetaPool)->RowCPU(cluster_meta_offset));
+        static_cast<const ssbo::ClusterMetaRow *>(pool->GetRangePool(::hgl::scene::GlobalSSBOType::ClusterMetaPool)->RowCPU(cluster_meta_offset));
     const auto *back_desc =
-        static_cast<const ssbo::MeshletDescriptorRow *>(pool->GetPool(::hgl::scene::GlobalSSBOType::ClusterDescriptorPool)->RowCPU(cluster_descriptor_offset));
+        static_cast<const ssbo::MeshletDescriptorRow *>(pool->GetRangePool(::hgl::scene::GlobalSSBOType::ClusterDescriptorPool)->RowCPU(cluster_descriptor_offset));
     const auto *back_bounds =
-        static_cast<const ssbo::MeshletBoundsRow *>(pool->GetPool(::hgl::scene::GlobalSSBOType::ClusterBoundsPool)->RowCPU(cluster_bounds_offset));
+        static_cast<const ssbo::MeshletBoundsRow *>(pool->GetRangePool(::hgl::scene::GlobalSSBOType::ClusterBoundsPool)->RowCPU(cluster_bounds_offset));
     const auto *back_groups =
-        static_cast<const ssbo::ClusterGroupRow *>(pool->GetPool(::hgl::scene::GlobalSSBOType::ClusterGroupPool)->RowCPU(cluster_group_offset));
+        static_cast<const ssbo::ClusterGroupRow *>(pool->GetRangePool(::hgl::scene::GlobalSSBOType::ClusterGroupPool)->RowCPU(cluster_group_offset));
     const auto *back_members =
-        static_cast<const ssbo::ClusterMemberRow *>(pool->GetPool(::hgl::scene::GlobalSSBOType::ClusterMemberPool)->RowCPU(cluster_member_offset));
+        static_cast<const ssbo::ClusterMemberRow *>(pool->GetRangePool(::hgl::scene::GlobalSSBOType::ClusterMemberPool)->RowCPU(cluster_member_offset));
     const auto *back_leaf =
-        static_cast<const ssbo::ClusterMemberRow *>(pool->GetPool(::hgl::scene::GlobalSSBOType::ClusterLeafIdPool)->RowCPU(cluster_leaf_id_offset));
+        static_cast<const ssbo::ClusterMemberRow *>(pool->GetRangePool(::hgl::scene::GlobalSSBOType::ClusterLeafIdPool)->RowCPU(cluster_leaf_id_offset));
 
     if (!back_meta || !back_desc || !back_bounds || !back_groups || !back_members || !back_leaf)
         verified = false;
