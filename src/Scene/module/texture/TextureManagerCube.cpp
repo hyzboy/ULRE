@@ -1,4 +1,4 @@
-﻿#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/module/TextureManager.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/Texture/GenMipmaps.h>
 #include<hgl/vk/VKImageCreateInfo.h>
@@ -10,7 +10,7 @@
 
 namespace hgl::scene{
 
-TextureCube *TextureManager::CreateTextureCube(TextureData *tex_data)
+vk::TextureCube *TextureManager::CreateTextureCube(vk::TextureData *tex_data)
 {
     if(!tex_data)
         return(nullptr);
@@ -19,7 +19,7 @@ TextureCube *TextureManager::CreateTextureCube(TextureData *tex_data)
     if(!AdmissionsAllowed("TextureManager::CreateTextureCube(TextureData*)"))
         return(nullptr);
 
-    TextureCube *tex=new TextureCube(this,AcquireID(),tex_data);
+    vk::TextureCube *tex=new vk::TextureCube(this,AcquireID(),tex_data);
 
     if(Add(tex)<0)
     {
@@ -32,7 +32,7 @@ TextureCube *TextureManager::CreateTextureCube(TextureData *tex_data)
     return tex;
 }
 
-TextureCube *TextureManager::CreateTextureCube(TextureCreateInfo *tci)
+vk::TextureCube *TextureManager::CreateTextureCube(vk::TextureCreateInfo *tci)
 {
     if(!tci)return(nullptr);
 
@@ -48,7 +48,7 @@ TextureCube *TextureManager::CreateTextureCube(TextureCreateInfo *tci)
 
     if(!tci->image)
     {
-        ImageCubeCreateInfo ici(tci->usage,tci->tiling,tci->format,tci->extent,tci->target_mipmaps);
+        vk::ImageCubeCreateInfo ici(tci->usage,tci->tiling,tci->format,tci->extent,tci->target_mipmaps);
         tci->image=CreateImage(&ici);
 
         if(!tci->image)
@@ -57,15 +57,15 @@ TextureCube *TextureManager::CreateTextureCube(TextureCreateInfo *tci)
             return(nullptr);
         }
 
-        tci->memory=GetDevice()->CreateMemory(tci->image, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, ObjectNameBuilder(tci->name.IsEmpty() ? "TextureCubeMemory" : (const char*)tci->name.c_str()));
+        tci->memory=GetDevice()->CreateMemory(tci->image, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, vk::ObjectNameBuilder(tci->name.IsEmpty() ? "TextureCubeMemory" : (const char*)tci->name.c_str()));
     }
 
     if(!tci->image_view)
-        tci->image_view=CreateImageViewCube(GetVkDevice(),tci->format,tci->extent,tci->target_mipmaps,tci->aspect,tci->image);
+        tci->image_view=vk::CreateImageViewCube(GetVkDevice(),tci->format,tci->extent,tci->target_mipmaps,tci->aspect,tci->image);
 
-    TextureData *tex_data=new TextureData(tci);
+    vk::TextureData *tex_data=new vk::TextureData(tci);
 
-    TextureCube *tex=CreateTextureCube(tex_data);
+    vk::TextureCube *tex=CreateTextureCube(tex_data);
 
     if(!tex)
     {
@@ -95,20 +95,20 @@ TextureCube *TextureManager::CreateTextureCube(TextureCreateInfo *tci)
             if(tci->origin_mipmaps<=1)          //本身不含mipmaps数据,又想要mipmaps
             {
                 CommitTextureCube(tex,tci->buffer->GetBuffer(),tci->mipmap_zero_total_bytes,VK_PIPELINE_STAGE_2_BLIT_BIT);
-                GenerateMipmaps(texture_cmd_buf,tex->GetImage(),tex->GetAspect(),tci->extent,tex_data->miplevel,6);
+                vk::GenerateMipmaps(texture_cmd_buf,tex->GetImage(),tex->GetAspect(),tci->extent,tex_data->miplevel,6);
             }
         texture_cmd_buf->End();
 
         SubmitTexture(texture_cmd_buf);
 
-        BufferLifecycleAccess::Destroy(tci->buffer);
+        vk::BufferLifecycleAccess::Destroy(tci->buffer);
     }
 
     delete tci;     //"delete tci" is correct,please don't use "Clear(tci)"
     return tex;
 }
 
-bool TextureManager::CommitTextureCube(TextureCube *tex,VkBuffer buf,const uint32_t mipmaps_zero_bytes,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::CommitTextureCube(vk::TextureCube *tex,VkBuffer buf,const uint32_t mipmaps_zero_bytes,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||buf==VK_NULL_HANDLE||!mipmaps_zero_bytes)return(false);
 
@@ -117,7 +117,7 @@ bool TextureManager::CommitTextureCube(TextureCube *tex,VkBuffer buf,const uint3
     return CopyBufferToImageCube(tex,buf,&buffer_image_copy,destinationStage);
 }
 
-bool TextureManager::CommitTextureCubeMipmaps(TextureCube *tex,VkBuffer buf,const VkExtent3D &extent,uint32_t total_bytes)
+bool TextureManager::CommitTextureCubeMipmaps(vk::TextureCube *tex,VkBuffer buf,const VkExtent3D &extent,uint32_t total_bytes)
 {
     if(!tex||!buf
       ||extent.width*extent.height<=0)

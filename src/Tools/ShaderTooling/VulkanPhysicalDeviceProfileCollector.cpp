@@ -1,4 +1,4 @@
-﻿#include <hgl/vk/VKInstance.h>
+#include <hgl/vk/VKInstance.h>
 #include <hgl/vk/VKPhysicalDevice.h>
 
 #include <cstdio>
@@ -9,6 +9,7 @@
 #include <string>
 
 using namespace hgl::scene;
+using namespace hgl::vk;
 
 namespace
 {

@@ -152,7 +152,7 @@ class GeometryCreater
 {
 protected:
 
-    VulkanDevice *      device;
+    vk::VulkanDevice *      device;
     BufferManager *     buffer_manager;
     VertexDataManager * vdm;
 
@@ -167,24 +167,24 @@ protected:
 
     bool            has_index;        ///<是否有索引
     uint32_t        index_number;     ///<索引数量
-    IndexType       index_type;       ///<索引类型
-    IndexBuffer *   ibo;              ///<索引缓冲区
+    vk::IndexType       index_type;       ///<索引类型
+    vk::IndexBuffer *   ibo;              ///<索引缓冲区
     hgl::ValueArray<float> meshlet_positions;
     hgl::ValueArray<uint32_t> meshlet_indices;
     bool meshlet_build_enabled = true;
 
-    BufferAllocPolicy buffer_policy=BufferAllocPolicy::GPUOnly;
+    vk::BufferAllocPolicy buffer_policy=vk::BufferAllocPolicy::GPUOnly;
 
 protected:
 
-    const int InitVAB(const VertexSemantic semantic,const VkFormat format,const void *data);                                  ///<取得顶点属性索引
+    const int InitVAB(const graph::VertexSemantic semantic,const VkFormat format,const void *data);                                  ///<取得顶点属性索引
 
-    IndexBuffer * GetIBO();                                                                                                 ///<取得索引缓冲区
+    vk::IndexBuffer * GetIBO();                                                                                                 ///<取得索引缓冲区
     int32_t GetFirstIndex()const;                                                                                           ///<取得第一个索引
 
 public:
 
-    GeometryCreater(VulkanDevice *,const GeometryVertexFormat &,BufferManager *bm=nullptr);
+    GeometryCreater(vk::VulkanDevice *,const GeometryVertexFormat &,BufferManager *bm=nullptr);
     /// 共享 VDM 的创建器。顶点数据池只持有 `VertexBufferAllocator` 契约，不再回吐
     /// `BufferManager`；本层把它转回具体类型（VDM 由 BufferManager 构造时必然成功），
     /// 以便沿用既有的「有 GraphicsContext 就登记全局 SSBO」行为。
@@ -200,10 +200,10 @@ public:
             */
             bool            Init(const AnsiString &name,
                                  const uint32_t vertices_count,
-                                 const uint32_t index_count=0,IndexType it=IndexType::AUTO);
+                                 const uint32_t index_count=0,vk::IndexType it=vk::IndexType::AUTO);
 
-            void            SetBufferPolicy(const BufferAllocPolicy policy){buffer_policy=policy;}
-            const BufferAllocPolicy GetBufferPolicy()const{return buffer_policy;}
+            void            SetBufferPolicy(const vk::BufferAllocPolicy policy){buffer_policy=policy;}
+            const vk::BufferAllocPolicy GetBufferPolicy()const{return buffer_policy;}
 
             /// 创建期确定的顶点布局（共享 VDM 时也有效）
             const GeometryVertexFormat & GetVertexFormat()const{return geometry_vertex_format;}
@@ -218,9 +218,9 @@ public: //顶点缓冲区
     const   uint32_t        GetVertexCount()const{ return vertices_number; }                                                ///<取得顶点数量
         int32_t         GetVertexOffset()const;                                                                         ///<取得顶点偏移(单位:元素)
 
-        VertexAttribBuffer * GetVAB (const VertexSemantic semantic,const VkFormat format=VK_FORMAT_UNDEFINED);       ///<获取VAB用于TypedArrayView
+        vk::VertexAttribBuffer * GetVAB (const graph::VertexSemantic semantic,const VkFormat format=VK_FORMAT_UNDEFINED);       ///<获取VAB用于TypedArrayView
 
-        bool            WriteVAB    (const VertexSemantic semantic,const VkFormat format,const void *data);           ///<直接写入顶点属性数据
+        bool            WriteVAB    (const graph::VertexSemantic semantic,const VkFormat format,const void *data);           ///<直接写入顶点属性数据
         void            RecordMeshletPosition(float x, float y, float z);
         void            SetMeshletBuildEnabled(bool enabled) { meshlet_build_enabled = enabled; }
 
@@ -231,16 +231,16 @@ public: //顶点缓冲区
              * @return 已绑定到正确偏移/数量的 TypedArrayView
              */
             template<typename TypedArrayViewType>
-            TypedArrayViewType GetTypedArrayView(const VertexSemantic semantic)
+            TypedArrayViewType GetTypedArrayView(const graph::VertexSemantic semantic)
             {
-                VAB *vab = GetVAB(semantic);
+                vk::VAB *vab = GetVAB(semantic);
                 return TypedArrayViewType(vab, GetVertexOffset(), GetVertexCount());
             }
 
 public: //索引缓冲区
 
     const   bool            hasIndex()const{return vdm?has_index:index_number>0;}
-    const   IndexType       GetIndexType()const{return index_type;}
+    const   vk::IndexType       GetIndexType()const{return index_type;}
     const   uint32_t        GetIndexCount()const{return index_number;}
 
             /**
@@ -249,13 +249,13 @@ public: //索引缓冲区
              * @return 已绑定的 TypedArrayView
              */
             template<typename T>
-            TypedArrayView<RawDataAccess<T>> GetIndexAccessor()
+            vk::TypedArrayView<vk::RawDataAccess<T>> GetIndexAccessor()
             {
-                IndexBuffer *ibo = GetIBO();
+                vk::IndexBuffer *ibo = GetIBO();
                 if(!ibo)
-                    return TypedArrayView<RawDataAccess<T>>();
+                    return vk::TypedArrayView<vk::RawDataAccess<T>>();
 
-                return TypedArrayView<RawDataAccess<T>>(ibo, GetFirstIndex(), index_number);
+                return vk::TypedArrayView<vk::RawDataAccess<T>>(ibo, GetFirstIndex(), index_number);
             }
 
             bool            WriteIBO(const void *data,const uint32_t count);
@@ -297,12 +297,12 @@ public: //创建可渲染对象
             Geometry *     CreateWithAABB(const math::Vector3f& min_bounds, const math::Vector3f& max_bounds);
 };//class GeometryCreater
 
-Geometry *CreateGeometry(         VulkanDevice *  device,
+Geometry *CreateGeometry(         vk::VulkanDevice *  device,
                             const   GeometryVertexFormat &geometry_vertex_format,
                             const   AnsiString &    name,
                             const   uint32_t        vertex_count,
                             const   uint32_t        index_count = 0,
-                                    IndexType       it          = IndexType::AUTO,
+                                    vk::IndexType       it          = vk::IndexType::AUTO,
                                     BufferManager * bm          = nullptr,
-                                    BufferAllocPolicy policy    = BufferAllocPolicy::GPUOnly);
+                                    vk::BufferAllocPolicy policy    = vk::BufferAllocPolicy::GPUOnly);
 }//namespace hgl::scene

@@ -20,6 +20,8 @@
 #include<hgl/log/Logger.h>
 
 #include<hgl/type/String.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 using namespace hgl;
 using namespace hgl::asset;

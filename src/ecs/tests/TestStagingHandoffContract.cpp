@@ -25,6 +25,8 @@
 #include <hgl/sync/Atomic.h>
 #include <hgl/time/Time.h>
 #include <hgl/type/ManagedArray.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 

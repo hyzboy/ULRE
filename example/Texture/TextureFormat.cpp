@@ -4,6 +4,9 @@
 #include<hgl/vk/VKDevice.h>
 #include<hgl/vk/VKInstance.h>
 #include<hgl/type/Smart.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::mtl;
 
 
 

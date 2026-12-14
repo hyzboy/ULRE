@@ -1,6 +1,8 @@
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 /**
  * 判据：**必需纹理**的就绪结论（`EvaluateRequiredTextureReadiness`）。

@@ -29,6 +29,8 @@
 #include <hgl/type/String.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 
@@ -319,7 +321,7 @@ namespace
 
         vk::DeviceClosePolicy policy;
         policy.use_index_timeout_ns = 10000000ull;
-        vk::SubmissionFaults::Arm(scene::kSubmissionFaultQuiesceDeviceLost, 1u);
+        vk::SubmissionFaults::Arm(vk::kSubmissionFaultQuiesceDeviceLost, 1u);
         const vk::DeviceCloseReport prepared = app.PrepareClose(policy);
         vk::SubmissionFaults::Clear();
         if (!Check(prepared.status == vk::DeviceCloseStatus::DeviceLostLeaked
@@ -330,7 +332,7 @@ namespace
                    "device loss during preparation reports failure without retiring host resources"))
             return 6;
 
-        vk::SubmissionFaults::Arm(scene::kSubmissionFaultQuiesceDeviceLost, 1u);
+        vk::SubmissionFaults::Arm(vk::kSubmissionFaultQuiesceDeviceLost, 1u);
         const vk::DeviceCloseReport report = app.Close(policy);
         vk::SubmissionFaults::Clear();
 

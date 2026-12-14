@@ -140,7 +140,7 @@ namespace hgl::mtl
 
         hgl::ValueArray<uint8>    memory;   ///< 待解析的字节（构造时拷贝）
         MaterialDataBlockFileData data;
-        MaterialDataBlockSpec     spec;     ///< 解析失败时为空
+        scene::MaterialDataBlockSpec     spec;     ///< 解析失败时为空
         AnsiString                failure_reason;
 
         bool ExecuteBytes(const uint8 *bytes, uint64 size);
@@ -162,7 +162,7 @@ namespace hgl::mtl
         }
 
         MaterialDataBlockFileData &GetData() { return data; }
-        MaterialDataBlockSpec     &GetSpec() { return spec; }
+        scene::MaterialDataBlockSpec     &GetSpec() { return spec; }
     };//class MaterialDataBlockParseTask
 
     /**

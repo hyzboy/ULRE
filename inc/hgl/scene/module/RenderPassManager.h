@@ -14,10 +14,10 @@ namespace hgl::scene{
 
 /// 提交完成预言机（GPU 在飞退役的证明来源）。
 
-using RenderPassSlotMap = GenerationalSlotMap<RenderPassTag,RenderPass>;
+using RenderPassSlotMap = GenerationalSlotMap<RenderPassTag,vk::RenderPass>;
 
 /// 通道借用：借用期间通道身份失效也不会物理销毁，载荷在最后一次归还时交出。
-using RenderPassBorrow = ResourceBorrow<RenderPassTag,RenderPass>;
+using RenderPassBorrow = ResourceBorrow<RenderPassTag,vk::RenderPass>;
 
 GRAPH_MODULE_CLASS(RenderPassManager)
 {
@@ -39,29 +39,29 @@ private:
 
 private:
 
-    RenderPass *    CreateRenderPass(   const AnsiString &name,
+    vk::RenderPass *    CreateRenderPass(   const AnsiString &name,
                                         const ValueArray<VkAttachmentDescription> &desc_list,
                                         const ValueArray<VkSubpassDescription> &subpass,
                                         const ValueArray<VkSubpassDependency> &dependency,
-                                        const RenderbufferInfo *);
+                                        const vk::RenderbufferInfo *);
 
     /// 从索引里摘掉指向该通道的条目（只摘名字，不碰槽位）。
-    void EraseIndexByPayload(const RenderPass *);
+    void EraseIndexByPayload(const vk::RenderPass *);
 
 public:
 
-    RenderPass *    AcquireRenderPass(   const RenderbufferInfo *,const uint subpass_count=2);
-    RenderPass *    AcquireDepthOnlyRenderPass(VkFormat depth_format);
+    vk::RenderPass *    AcquireRenderPass(   const vk::RenderbufferInfo *,const uint subpass_count=2);
+    vk::RenderPass *    AcquireDepthOnlyRenderPass(VkFormat depth_format);
 
 public: // 身份与借用
 
     /// 通道 → 身份；不在本管理器内返回无效句柄。
-    RenderPassHandle HandleOf(const RenderPass *rp) const { return render_pass_slots.FindHandle(rp); }
+    RenderPassHandle HandleOf(const vk::RenderPass *rp) const { return render_pass_slots.FindHandle(rp); }
 
     bool IsHandleAlive(const RenderPassHandle handle) const { return render_pass_slots.IsAlive(handle); }
 
     /// 诊断用无租约解析（计入 unleased_peek 统计）：不得跨帧持有返回值。
-    RenderPass *ResolveForDiagnostics(const RenderPassHandle handle)
+    vk::RenderPass *ResolveForDiagnostics(const RenderPassHandle handle)
     {
         return handle.IsValid() ? render_pass_slots.PeekForDiagnostics(handle) : nullptr;
     }
@@ -89,7 +89,7 @@ public: // 身份与借用
 
     /// 逐通道泵一次 GPU 在飞管线退役（只销毁被 `oracle` 证明完成的记录）。
     /// 返回本次释放条数。无 oracle / Pending / Unknown 一律保留。
-    int PumpPipelineRetirements(const SubmissionCompletionOracle *oracle);
+    int PumpPipelineRetirements(const vk::SubmissionCompletionOracle *oracle);
 
     /// 全部通道的待证明退役记录总数（通道销毁前应泵至 0，否则 fail-closed 泄漏）。
     uint32 PendingPipelineRetirementCount();

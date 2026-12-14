@@ -76,6 +76,7 @@
 
 using namespace hgl;
 using namespace hgl::scene;
+using namespace hgl::graph;
 using namespace hgl::ecs;
 
 namespace

@@ -73,7 +73,7 @@ namespace hgl::world
             ecs::Mobility mobility = ecs::Mobility::Static;
         };
 
-        NodeTRS MakeNodeTRS(const LevelNodeSpec &node_spec)
+        NodeTRS MakeNodeTRS(const scene::LevelNodeSpec &node_spec)
         {
             NodeTRS trs;
             trs.mobility = hgl::stricmp(node_spec.mobility.c_str(), "static") == 0
@@ -95,8 +95,8 @@ namespace hgl::world
             return trs;
         }
 
-        bool CreateMaterial(const LevelMaterialSpec &spec,
-                            GlobalSSBOBufferRegistry *registry,
+        bool CreateMaterial(const scene::LevelMaterialSpec &spec,
+                            scene::GlobalSSBOBufferRegistry *registry,
                             LevelInstance::RuntimeMaterial *runtime)
         {
             if (!registry || !runtime)
@@ -105,7 +105,7 @@ namespace hgl::world
             runtime->name = spec.name;
             switch (spec.type)
             {
-            case LevelMaterialType::PBRSurface:
+            case scene::LevelMaterialType::PBRSurface:
             {
                 runtime->accessor = registry->GetAccessor<ssbo::PBRSurfaceRow>();
                 ssbo::PBRSurfaceRow row{};
@@ -118,7 +118,7 @@ namespace hgl::world
                     return false;
                 break;
             }
-            case LevelMaterialType::EmissiveSurface:
+            case scene::LevelMaterialType::EmissiveSurface:
             {
                 runtime->accessor = registry->GetAccessor<ssbo::EmissiveSurfaceRow>();
                 ssbo::EmissiveSurfaceRow row{};
@@ -127,7 +127,7 @@ namespace hgl::world
                     return false;
                 break;
             }
-            case LevelMaterialType::TransmissionSurface:
+            case scene::LevelMaterialType::TransmissionSurface:
             {
                 runtime->accessor = registry->GetAccessor<ssbo::TransmissionSurfaceRow>();
                 ssbo::TransmissionSurfaceRow row{};
@@ -136,7 +136,7 @@ namespace hgl::world
                     return false;
                 break;
             }
-            case LevelMaterialType::PBRAdvancedSurface:
+            case scene::LevelMaterialType::PBRAdvancedSurface:
             {
                 runtime->accessor = registry->GetAccessor<ssbo::PBRAdvancedSurfaceRow>();
                 ssbo::PBRAdvancedSurfaceRow row{};
@@ -162,7 +162,7 @@ namespace hgl::world
 
             for (int i = 0; i < spec.textures.GetCount(); ++i)
             {
-                LevelTextureSpec *texture = runtime->textures.Create();
+                scene::LevelTextureSpec *texture = runtime->textures.Create();
                 if (!texture)
                     return false;
                 texture->name = spec.textures[i]->name;
@@ -260,9 +260,9 @@ namespace hgl::world
         return true;
     }
 
-    bool LevelLoader::Instantiate(const LevelSpec &spec,
+    bool LevelLoader::Instantiate(const scene::LevelSpec &spec,
                                   ecs::ECSContext *world,
-                                  GeometryCreater *creater,
+                                  scene::GeometryCreater *creater,
                                   LevelInstance &out_instance,
                                   const OSString &level_filename)
     {
@@ -273,15 +273,15 @@ namespace hgl::world
             return false;
         }
 
-        GraphicsContext *gc = world->Environment().GetGraphicsContext();
+        scene::GraphicsContext *gc = world->Environment().GetGraphicsContext();
         if (!gc)
         {
             MLogError(LevelLoader, "Instantiate: ECS world has no GraphicsContext");
             return false;
         }
 
-        GeometryAssetRegistry *geometry_registry = gc->GetGeometryAssetRegistry();
-        GlobalSSBOBufferRegistry *ssbo_registry = gc->GetGlobalSSBOBufferRegistry();
+        scene::GeometryAssetRegistry *geometry_registry = gc->GetGeometryAssetRegistry();
+        scene::GlobalSSBOBufferRegistry *ssbo_registry = gc->GetGlobalSSBOBufferRegistry();
         if (!geometry_registry || !ssbo_registry)
         {
             MLogError(LevelLoader, "Instantiate: geometry or SSBO registry is unavailable");
@@ -293,7 +293,7 @@ namespace hgl::world
 
         // geometry / model 节点共用的材质绑定：把 [materials] 的 SSBO 行与纹理写进
         // runtime->recipe。node.material 为空时直接成功并保持 out_bound=false。
-        auto bind_material = [&](const LevelNodeSpec &node_spec,
+        auto bind_material = [&](const scene::LevelNodeSpec &node_spec,
                                  LevelInstance::RuntimeNode *runtime,
                                  bool &out_bound) -> bool
         {
@@ -318,12 +318,12 @@ namespace hgl::world
             runtime->recipe.material_ssbo_binding =
                 material->accessor.GetGlobalSSBOBinding();
 
-            TextureManager *texture_manager = gc->GetTextureManager();
+            scene::TextureManager *texture_manager = gc->GetTextureManager();
             for (int texture_index = 0;
                  texture_index < material->textures.GetCount();
                  ++texture_index)
             {
-                const LevelTextureSpec &texture = *material->textures[texture_index];
+                const scene::LevelTextureSpec &texture = *material->textures[texture_index];
                 OSString texture_uri = texture.uri;
                 if (texture_uri.StartsWithIgnoreCase(OS_TEXT("tex:")))
                     texture_uri = OSString(texture_uri.c_str() + 4);
@@ -333,7 +333,7 @@ namespace hgl::world
                         ? texture_manager->CreateTextureAsset(texture_uri, true)
                         : TextureHandle();
                 // T3a：落库的是句柄；资产只是装配期临时借用（推导资源身份用）。
-                const TextureAsset *asset =
+                const scene::TextureAsset *asset =
                     (texture_manager && handle.IsValid())
                         ? texture_manager->ResolveTextureAsset(handle)
                         : nullptr;
@@ -363,7 +363,7 @@ namespace hgl::world
 
         for (int i = 0; i < spec.nodes.GetCount(); ++i)
         {
-            const LevelNodeSpec &node_spec = *spec.nodes[i];
+            const scene::LevelNodeSpec &node_spec = *spec.nodes[i];
             const bool uses_preset = HasPrefix(node_spec.geometry, "presets:");
             const bool uses_geometry_asset = HasPrefix(node_spec.geometry, "geo:");
             const bool uses_primitive_asset = HasPrefix(node_spec.geometry, "primitive:");
@@ -372,7 +372,7 @@ namespace hgl::world
             /// `geo:` 节点解析出的几何资产：**只在本次装配内借用**。
             /// 跨帧只记身份（`RuntimeNode::geometry_handle`），不记这个指针 ——
             /// 资产表清表/重建后裸指针既不能自证有效也无从核对（rh4-level-refs）。
-            GeometryAsset *node_geometry_asset = nullptr;
+            scene::GeometryAsset *node_geometry_asset = nullptr;
 
             const ::hgl::mtl::MaterialRecipe *recipe = nullptr;
             if (!uses_primitive_asset)
@@ -411,12 +411,12 @@ namespace hgl::world
                 const OSString base_dir =
                     hgl::filesystem::Path(pack_path).GetParent().ToOSString();
 
-                std::vector<PrimitiveAsset> model_assets;
-                std::vector<StaticMeshNode> model_nodes;
+                std::vector<scene::PrimitiveAsset> model_assets;
+                std::vector<scene::StaticMeshNode> model_nodes;
                 std::vector<int32_t>        model_roots;
-                if (!LoadModelAsPrimitiveAssets(
+                if (!scene::LoadModelAsPrimitiveAssets(
                         gc->GetDevice(), geometry_registry,
-                        GetStandardGeometryVertexFormat(), &runtime->recipe,
+                        scene::GetStandardGeometryVertexFormat(), &runtime->recipe,
                         pack_path, base_dir, model_assets, model_nodes, model_roots))
                 {
                     MLogError(LevelLoader, "Instantiate: .model pack could not be loaded");
@@ -457,7 +457,7 @@ namespace hgl::world
             if (uses_preset)
             {
                 runtime->geometry =
-                    CreateGeometryPreset(creater, node_spec.geometry.c_str() + 8);
+                    scene::CreateGeometryPreset(creater, node_spec.geometry.c_str() + 8);
                 if (!runtime->geometry)
                 {
                     MLogError(LevelLoader, "Instantiate: geometry preset could not be created");
@@ -476,7 +476,7 @@ namespace hgl::world
             }
             else if (uses_geometry_asset)
             {
-                GeometryAssetRegistry *registry = gc->GetGeometryAssetRegistry();
+                scene::GeometryAssetRegistry *registry = gc->GetGeometryAssetRegistry();
                 const OSString asset_path = ResolveLevelPath(
                     level_filename,
                     ToOSString(AnsiString(node_spec.geometry.c_str() + 4)));
@@ -515,11 +515,11 @@ namespace hgl::world
 
             if (uses_primitive_asset)
             {
-                PrimitiveAssetRegistry *registry = gc->GetPrimitiveAssetRegistry();
+                scene::PrimitiveAssetRegistry *registry = gc->GetPrimitiveAssetRegistry();
                 const OSString asset_path = ResolveLevelPath(
                     level_filename,
                     ToOSString(AnsiString(node_spec.geometry.c_str() + 10)));
-                const PrimitiveAsset *primitive =
+                const scene::PrimitiveAsset *primitive =
                     registry ? registry->GetOrLoad(asset_path) : nullptr;
                 if (!primitive)
                 {
@@ -544,13 +544,13 @@ namespace hgl::world
             {
                 runtime->variant.material_recipe = &runtime->recipe;
                 if (node_geometry_asset)
-                    runtime->primitive = PrimitiveAsset(
+                    runtime->primitive = scene::PrimitiveAsset(
                         node_geometry_asset->GetGeometry(),
                         node_geometry_asset,
                         &runtime->variant,
                         1);
                 else
-                    runtime->primitive = PrimitiveAsset(
+                    runtime->primitive = scene::PrimitiveAsset(
                         runtime->geometry, &runtime->recipe);
                 builder.WithPrimitiveAsset(&runtime->primitive);
 
@@ -570,7 +570,7 @@ namespace hgl::world
 
         for (int i = 0; i < spec.nodes.GetCount(); ++i)
         {
-            const LevelNodeSpec &node_spec = *spec.nodes[i];
+            const scene::LevelNodeSpec &node_spec = *spec.nodes[i];
             if (node_spec.parent.IsEmpty())
                 continue;
 
@@ -626,16 +626,16 @@ namespace hgl::world
 
             switch (spec.camera.mode)
             {
-            case LevelCameraMode::ViewModel:
+            case scene::LevelCameraMode::ViewModel:
                 camera->control_mode = ecs::CameraControlMode::ViewModel;
                 break;
-            case LevelCameraMode::Free:
+            case scene::LevelCameraMode::Free:
                 camera->control_mode = ecs::CameraControlMode::Free;
                 break;
-            case LevelCameraMode::LookAt:
+            case scene::LevelCameraMode::LookAt:
                 camera->control_mode = ecs::CameraControlMode::LookAt;
                 break;
-            case LevelCameraMode::FirstPerson:
+            case scene::LevelCameraMode::FirstPerson:
                 camera->control_mode = ecs::CameraControlMode::FirstPerson;
                 break;
             default:
@@ -673,18 +673,18 @@ namespace hgl::world
         return true;
     }
 
-    bool LevelLoader::Instantiate(const LevelAsset &asset,
+    bool LevelLoader::Instantiate(const scene::LevelAsset &asset,
                                   ecs::ECSContext *world,
-                                  GeometryCreater *creater,
+                                  scene::GeometryCreater *creater,
                                   LevelInstance &out_instance)
     {
         return Instantiate(asset.GetSpec(), world, creater, out_instance, asset.GetFilename());
     }
 
     bool LevelLoader::Instantiate(const LevelHandle handle,
-                                  LevelAssetRegistry *registry,
+                                  scene::LevelAssetRegistry *registry,
                                   ecs::ECSContext *world,
-                                  GeometryCreater *creater,
+                                  scene::GeometryCreater *creater,
                                   LevelInstance &out_instance)
     {
         if (!registry || !handle.IsValid())

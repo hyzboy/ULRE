@@ -38,6 +38,8 @@
 #include <hgl/sync/Atomic.h>
 #include <hgl/thread/Thread.h>
 #include <hgl/time/Time.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 using namespace hgl;
 using namespace hgl::scene;

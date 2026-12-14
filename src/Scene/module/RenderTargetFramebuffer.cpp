@@ -1,4 +1,4 @@
-﻿#include<hgl/scene/module/RenderTargetManager.h>
+#include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/vk/VKRenderPass.h>
 #include<hgl/vk/VKImageView.h>
 #include<hgl/vk/VKFramebuffer.h>
@@ -7,9 +7,9 @@
 
 
 namespace hgl::scene{
-VkFramebuffer CreateVulkanFramebuffer(VkDevice device,RenderPass *rp,const VkExtent2D &extent,VkImageView *attachments,const uint attachmentCount)
+VkFramebuffer CreateVulkanFramebuffer(VkDevice device,vk::RenderPass *rp,const VkExtent2D &extent,VkImageView *attachments,const uint attachmentCount)
 {
-    FramebufferCreateInfo fb_info;
+    vk::FramebufferCreateInfo fb_info;
 
     fb_info.renderPass      = rp->GetVkRenderPass();
     fb_info.attachmentCount = attachmentCount;
@@ -26,7 +26,7 @@ VkFramebuffer CreateVulkanFramebuffer(VkDevice device,RenderPass *rp,const VkExt
     return fb;
 }
 
-Framebuffer *RenderTargetManager::CreateFBO(RenderPass *rp,ImageView **color_list,const uint color_count,ImageView *depth)
+vk::Framebuffer *RenderTargetManager::CreateFBO(vk::RenderPass *rp,vk::ImageView **color_list,const uint color_count,vk::ImageView *depth)
 {
     uint att_count=color_count;
 
@@ -40,7 +40,7 @@ Framebuffer *RenderTargetManager::CreateFBO(RenderPass *rp,ImageView **color_lis
         const ValueArray<VkFormat> &cf_list=rp->GetColorFormat();
 
         const VkFormat *cf=cf_list.GetData();
-        ImageView **iv=color_list;
+        vk::ImageView **iv=color_list;
 
         for(uint i=0;i<color_count;i++)
         {
@@ -81,14 +81,14 @@ Framebuffer *RenderTargetManager::CreateFBO(RenderPass *rp,ImageView **color_lis
     if(!fbo)
         return(nullptr);
 
-    VulkanDevice *dev = GetDevice();
+    vk::VulkanDevice *dev = GetDevice();
     if (dev)
     {
         AnsiString name = "Framebuffer_" + AnsiString::numberOf((uint64_t)(uintptr_t)fbo);
-        dev->TrackObject(VK_OBJECT_TYPE_FRAMEBUFFER, (uint64_t)(uintptr_t)fbo, ObjectNameBuilder(name).Append(ObjectTypeTag::VKFramebuffer));
+        dev->TrackObject(VK_OBJECT_TYPE_FRAMEBUFFER, (uint64_t)(uintptr_t)fbo, vk::ObjectNameBuilder(name).Append(vk::ObjectTypeTag::VKFramebuffer));
     }
 
-    return(new Framebuffer(GetVkDevice(),fbo,extent,rp,color_count,depth));
+    return(new vk::Framebuffer(GetVkDevice(),fbo,extent,rp,color_count,depth));
 }
 //
 //Framebuffer *RenderTargetManager::CreateFBO(RenderPass *rp,ValueArray<ImageView *> &color,ImageView *depth)
@@ -102,7 +102,7 @@ Framebuffer *RenderTargetManager::CreateFBO(RenderPass *rp,ImageView **color_lis
 //    return CreateFBO(rp,color.GetData(),color.GetCount(),depth);
 //}
 
-Framebuffer *RenderTargetManager::CreateFBO(RenderPass *rp,ImageView *color,ImageView *depth)
+vk::Framebuffer *RenderTargetManager::CreateFBO(vk::RenderPass *rp,vk::ImageView *color,vk::ImageView *depth)
 {
     if(!rp)return(nullptr);
     if(!color&&!depth)return(nullptr);
@@ -110,7 +110,7 @@ Framebuffer *RenderTargetManager::CreateFBO(RenderPass *rp,ImageView *color,Imag
     return CreateFBO(rp,&color,1,depth);
 }
 
-Framebuffer *RenderTargetManager::CreateFBO(RenderPass *rp,ImageView *iv)
+vk::Framebuffer *RenderTargetManager::CreateFBO(vk::RenderPass *rp,vk::ImageView *iv)
 {
     if(!rp)return(nullptr);
     if(!iv)return(nullptr);

@@ -132,7 +132,7 @@ namespace hgl
         bool LoadRecipeFile(const OSString &path);
         bool LoadRecipeDirectory(const OSString &path);
 
-        VulkanDevice *       GetDevice           ()const
+        vk::VulkanDevice *       GetDevice           ()const
         {
             auto *gc = GetGraphicsContext();
             return gc ? gc->GetDevice() : nullptr;

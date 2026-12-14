@@ -28,7 +28,7 @@ namespace hgl::scene{
 
 namespace
 {
-    VkSwapchainKHR CreateVulkanSwapChain(const VulkanDevAttr *dev_attr, const VkExtent2D &extent, VkSwapchainKHR old_swapchain = VK_NULL_HANDLE)
+    VkSwapchainKHR CreateVulkanSwapChain(const vk::VulkanDevAttr *dev_attr, const VkExtent2D &extent, VkSwapchainKHR old_swapchain = VK_NULL_HANDLE)
     {
         uint32_t image_count;
 
@@ -87,7 +87,7 @@ namespace
         if(surface_caps.supportedUsageFlags&VK_IMAGE_USAGE_TRANSFER_DST_BIT)
             swapchain_ci.imageUsage|=VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
-        swapchain_ci.imageSharingMode=VkSharingMode(SharingMode::Exclusive);
+        swapchain_ci.imageSharingMode=VkSharingMode(vk::SharingMode::Exclusive);
 
         VkSwapchainKHR swap_chain;
         VkResult result=vkCreateSwapchainKHR(dev_attr->device,&swapchain_ci,nullptr,&swap_chain);
@@ -114,7 +114,7 @@ namespace
     }
 }//namespace
 
-bool SwapchainModule::CreateSwapchainFBO(Swapchain *swapchain)
+bool SwapchainModule::CreateSwapchainFBO(vk::Swapchain *swapchain)
 {
 
     VkResult sc_result=vkGetSwapchainImagesKHR(swapchain->device,swapchain->swap_chain,&(swapchain->image_count),nullptr);
@@ -133,10 +133,10 @@ bool SwapchainModule::CreateSwapchainFBO(Swapchain *swapchain)
         return(false);
     }
 
-    swapchain->sc_image=new SwapchainImage[swapchain->image_count]();
+    swapchain->sc_image=new vk::SwapchainImage[swapchain->image_count]();
 
     AnsiString num_string;
-    VulkanDevice *device=GetDevice();
+    vk::VulkanDevice *device=GetDevice();
     auto *dev_attr=GetDevAttr();
     const VkImageUsageFlags color_usage=VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT
         |(dev_attr->surface->GetCapabilities().supportedUsageFlags
@@ -151,14 +151,14 @@ bool SwapchainModule::CreateSwapchainFBO(Swapchain *swapchain)
     {
         num_string=AnsiString("SwapchainColor[")+AnsiString::numberOf(i)+"]";
         U8String color_name=ToU8String(num_string);
-        swapchain->sc_image[i].color=tex_manager->CreateTexture2D(new SwapchainColorTextureCreateInfo(swapchain->surface_format.format,swapchain->extent,sc_images[i],color_name,color_usage));
+        swapchain->sc_image[i].color=tex_manager->CreateTexture2D(new vk::SwapchainColorTextureCreateInfo(swapchain->surface_format.format,swapchain->extent,sc_images[i],color_name,color_usage));
 
         if(!swapchain->sc_image[i].color)
             return(false);
 
         num_string=AnsiString("SwapchainDepth[")+AnsiString::numberOf(i)+"]";
         U8String depth_name=ToU8String(num_string);
-        swapchain->sc_image[i].depth=tex_manager->CreateTexture2D(new SwapchainDepthTextureCreateInfo(swapchain->depth_format,swapchain->extent,depth_name,depth_readback));
+        swapchain->sc_image[i].depth=tex_manager->CreateTexture2D(new vk::SwapchainDepthTextureCreateInfo(swapchain->depth_format,swapchain->extent,depth_name,depth_readback));
 
         if(!swapchain->sc_image[i].depth)
             return(false);
@@ -183,7 +183,7 @@ bool SwapchainModule::CreateSwapchainFBO(Swapchain *swapchain)
     return(true);
 }
 
-Swapchain *SwapchainModule::CreateSwapchain(const VkExtent2D &extent, VkSwapchainKHR old_swapchain)
+vk::Swapchain *SwapchainModule::CreateSwapchain(const VkExtent2D &extent, VkSwapchainKHR old_swapchain)
 {
     auto *dev_attr=GetDevAttr();
 
@@ -193,7 +193,7 @@ Swapchain *SwapchainModule::CreateSwapchain(const VkExtent2D &extent, VkSwapchai
         return(nullptr);
     }
 
-    Swapchain *swapchain=new Swapchain;
+    vk::Swapchain *swapchain=new vk::Swapchain;
 
     // color/depth 包装纹理由本模块经 `tex_manager` 创建，销毁也必须回到它。
     swapchain->texture_owner=tex_manager;
@@ -244,18 +244,18 @@ Swapchain *SwapchainModule::CreateSwapchain(const VkExtent2D &extent, VkSwapchai
     return(nullptr);
 }
 
-bool SwapchainModule::CreateSwapchainRenderTarget(const VkExtent2D &extent, SwapchainRenderTarget *inherit_from)
+bool SwapchainModule::CreateSwapchainRenderTarget(const VkExtent2D &extent, vk::SwapchainRenderTarget *inherit_from)
 {
     if(!target_observer)
         return(false);
 
     VkSwapchainKHR old_sc = (inherit_from && inherit_from->GetSwapchain()) ? inherit_from->GetSwapchain()->swap_chain : VK_NULL_HANDLE;
 
-    Swapchain *swapchain=CreateSwapchain(extent, old_sc);
+    vk::Swapchain *swapchain=CreateSwapchain(extent, old_sc);
     if(!swapchain)
         return(false);
 
-    VulkanDevice *device=GetDevice();
+    vk::VulkanDevice *device=GetDevice();
     const uint32_t count=swapchain->image_count;   // slot_count == image_count
 
     // 主帧的 per-frame 数据槽固定为 [0, HGL_FRAME_SLOT_MAIN)，离屏 RT 的槽带接在其上
@@ -269,7 +269,7 @@ bool SwapchainModule::CreateSwapchainRenderTarget(const VkExtent2D &extent, Swap
         return(false);
     }
 
-    SwapchainFrameSync *sync_slots=new SwapchainFrameSync[count];
+    vk::SwapchainFrameSync *sync_slots=new vk::SwapchainFrameSync[count];
 
     for(uint32_t i=0;i<count;i++)
     {
@@ -281,7 +281,7 @@ bool SwapchainModule::CreateSwapchainRenderTarget(const VkExtent2D &extent, Swap
                                                 false);
     }
 
-    sc_render_target=new SwapchainRenderTarget(device,swapchain,sync_slots,count);
+    sc_render_target=new vk::SwapchainRenderTarget(device,swapchain,sync_slots,count);
     if(sc_render_target)
         sc_render_target->SetUploadLaneProvider(tex_manager);
 
@@ -309,7 +309,7 @@ SwapchainModule::SwapchainModule(GraphicsContext *gc,RenderTargetObserver *obser
 
     auto *dev_attr=GetDevAttr();
 
-    SwapchainRenderbufferInfo rbi(dev_attr->surface_format.format,dev_attr->physical_device->GetDepthFormat());
+    vk::SwapchainRenderbufferInfo rbi(dev_attr->surface_format.format,dev_attr->physical_device->GetDepthFormat());
     sc_render_pass=rp_manager->AcquireRenderPass(&rbi);
 
 #ifdef _DEBUG
@@ -350,7 +350,7 @@ void SwapchainModule::DestroySwapchainTextures()
     if(!sc_render_target||!tex_manager)
         return;
 
-    Swapchain *swapchain=sc_render_target->GetSwapchain();
+    vk::Swapchain *swapchain=sc_render_target->GetSwapchain();
 
     if(!swapchain||!swapchain->sc_image)
         return;
@@ -364,7 +364,7 @@ void SwapchainModule::DestroySwapchainTextures()
      * `DestroyOwnedTextureOnShutdown`。运行期的换链重创走 `~Swapchain` 的正常路径。 */
     for(uint32_t i=0;i<swapchain->image_count;++i)
     {
-        SwapchainImage &img=swapchain->sc_image[i];
+        vk::SwapchainImage &img=swapchain->sc_image[i];
 
         if(img.color&&tex_manager->DestroyOwnedTextureOnShutdown(img.color))
             img.color=nullptr;
@@ -394,7 +394,7 @@ void SwapchainModule::OnResize(const VkExtent2D &extent)
      * 而命令可能仍在多个队列上在飞。 */
     if(auto *device=GetDevice())
     {
-        const VkResult idle = RunRawQueueOp(device->GetSubmissionTracker(),
+        const VkResult idle = vk::RunRawQueueOp(device->GetSubmissionTracker(),
                                            device->GetGraphicsQueue(),
                                            [device](){ return device->WaitIdleResult(); });
         if(idle!=VK_SUCCESS && idle!=VK_ERROR_DEVICE_LOST)
@@ -403,10 +403,10 @@ void SwapchainModule::OnResize(const VkExtent2D &extent)
     }
 
     // 暂存旧 RT 供新 RT 继承声明值，新 RT 接好后再销毁
-    SwapchainRenderTarget *old_rt=sc_render_target;
+    vk::SwapchainRenderTarget *old_rt=sc_render_target;
     sc_render_target=nullptr;
 
-    VulkanSurface *surface=GetSurface();
+    vk::VulkanSurface *surface=GetSurface();
     if(!surface)
     {
         sc_render_target=old_rt;

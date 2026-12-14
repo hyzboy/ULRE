@@ -1351,7 +1351,7 @@ void main()
         // 没有它，编译器一旦退回「静默 false」，本门就只会输出「没编过」。
         {
             hgl::AnsiString broken_log;
-            if (hgl::scene::CompileShader(
+            if (hgl::graph::CompileShader(
                     uint32_t(VK_SHADER_STAGE_FRAGMENT_BIT),
                     "layout(location=0) out vec4 c;\nvoid main() { c = not_declared; }\n",
                     &broken_log) != nullptr)

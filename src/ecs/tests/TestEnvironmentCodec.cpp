@@ -23,6 +23,8 @@
 #include <hgl/log/Logger.h>
 #include <hgl/serialize/ArchiveFile.h>
 #include <hgl/serialize/TomlCodec.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 using namespace hgl;
 using namespace hgl::asset;

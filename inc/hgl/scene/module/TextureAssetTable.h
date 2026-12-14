@@ -128,7 +128,7 @@ namespace hgl::scene
          * 的是本体而不是句柄。没有这个反查，壳体表就只能靠 `ReleaseAll()` 整体关闭，
          * 运行期「只增不减」。反查只读，不改任何状态。
          */
-        TextureHandle FindHandleByTexture(const Texture *tex) const
+        TextureHandle FindHandleByTexture(const vk::Texture *tex) const
         {
             if (!tex)
                 return TextureHandle();
@@ -171,7 +171,7 @@ namespace hgl::scene
         //   - 无有效 GPU 提交凭据（`RejectedNoToken`，fail-closed）；
         //   - 资产仍在途（`IsAsyncRequested()`）—— 上传回调还会按 request_id 回表；
         //   - 仍有借用未归还（`BorrowCountOf > 0`）—— 调用方归还后重试。
-        bool RetireTextureAsset(TextureHandle handle, const GpuSubmissionToken &token,
+        bool RetireTextureAsset(TextureHandle handle, const vk::GpuSubmissionToken &token,
                                 const char *reason = nullptr);
         bool RetireTextureAssetOnQuiesce(TextureHandle handle, bool quiesce_proven,
                                          const char *reason = nullptr);
@@ -183,11 +183,11 @@ namespace hgl::scene
          * （`ReleaseAll()`），`Pump` 会经 `AssociateDeferredReleases` 吞下整个
          * `pending_released`，无匹配 waiting 者只记 `orphan_kept` ⇒ 永久泄漏。
          */
-        int PumpTextureRetirement(const SubmissionCompletionOracle *oracle);
+        int PumpTextureRetirement(const vk::SubmissionCompletionOracle *oracle);
 
         uint32 PendingTextureRetirementCount() const { return texture_retire_ring_.PendingRetirementCount(); }
 
-        DeferredRetirementQueue::Stats GetTextureRetirementStats() const { return texture_retirement_.GetStats(); }
+        vk::DeferredRetirementQueue::Stats GetTextureRetirementStats() const { return texture_retirement_.GetStats(); }
 
         // ── 文件句柄（按文件去重；`rt:` / 数组 URI 会转到对应分支） ──
         //
@@ -207,12 +207,12 @@ namespace hgl::scene
          * 把一张已就绪的纹理包装成句柄（**不入文件名去重表**：按一次性句柄处理）。
          * 仍归本表所有。
          */
-        TextureHandle WrapTexture(Texture *texture);
+        TextureHandle WrapTexture(vk::Texture *texture);
 
         // ── RenderTarget 生命周期通知（写者 = RenderTargetManager） ──
 
         /// 附件纹理已创建/重建：绑定到所有相关句柄。返回绑定的句柄数。
-        int BindRenderTarget(const OSString &target, Texture *texture, const OSString &attachment);
+        int BindRenderTarget(const OSString &target, vk::Texture *texture, const OSString &attachment);
 
         /// 附件纹理即将销毁：把所有相关句柄退回 `MetaOnly`
         void UnbindRenderTarget(const OSString &target);
@@ -304,7 +304,7 @@ namespace hgl::scene
         // 用途集合，今天只有**所有权寿命**兜底。完整清单与门禁见
         // `TestTextureUseCoverageAudit` 与 `doc/production-evidence-gate-verification.md` §8；
         // 等 `c24c-texture-shares` 给它们装上份额之后才允许收紧。
-        using UseIndexProvider = ResourceUseIndexAccess (*)(void *user);
+        using UseIndexProvider = vk::ResourceUseIndexAccess (*)(void *user);
 
         /// 注入用途索引来源（非拥有）。provider 为空 ⇒ 关闭本门（接线前行为）。
         ///
@@ -405,8 +405,8 @@ namespace hgl::scene
 
         // rh7-texture-retire：声明序即析构序 —— 环必须先于槽表销毁
         // （环析构只摘登记不销毁载荷，槽表随后才关域）。
-        DeferredRetirementQueue texture_retirement_;
-        ResourceRetirementRing<TextureAssetTag, TextureAsset> texture_retire_ring_;
+        vk::DeferredRetirementQueue texture_retirement_;
+        vk::ResourceRetirementRing<TextureAssetTag, TextureAsset> texture_retire_ring_;
 
         /// C03 用途证据门来源（非拥有；为空 ⇒ 门未接线，保持接线前行为）。
         void             *use_index_user     = nullptr;

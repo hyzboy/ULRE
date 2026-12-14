@@ -155,11 +155,11 @@ class SwapchainRenderTarget : public IRenderTarget
     /// 上传车道来源（由 `SwapchainModule` 注入）：本 RT 不再持有 ECS 世界句柄，
     /// 提交期需要等待的「纹理上传车道」经**下层契约**取一个纯值（无则跳过等待）。
     /// 注入方是纹理管理器（它实现该契约）⇒ 本层不认识任何上层具体类型。
-    scene::UploadLaneProvider *upload_lane_provider = nullptr;
+    vk::UploadLaneProvider *upload_lane_provider = nullptr;
 
 public:
 
-    void SetUploadLaneProvider(scene::UploadLaneProvider *provider) { upload_lane_provider = provider; }
+    void SetUploadLaneProvider(vk::UploadLaneProvider *provider) { upload_lane_provider = provider; }
 
     /**
      * 关闭期由**所有者**收敛全部槽与全部 image 命令单元（c06-bare-render-path）。

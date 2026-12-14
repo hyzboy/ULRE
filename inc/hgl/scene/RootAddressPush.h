@@ -35,19 +35,19 @@
 
 namespace hgl::scene
 {
-    inline void PushRootAddresses(RenderCmdBuffer *cmd,
-                                  VulkanDevice *dev,
+    inline void PushRootAddresses(vk::RenderCmdBuffer *cmd,
+                                  vk::VulkanDevice *dev,
                                   const VkPipelineLayout layout,
                                   const uint64_t addr_global_addresses,
                                   const uint64_t addr_world_addresses,
-                                  IGPUBuffer *mesh_draw_params,
-                                  IGPUBuffer *l2w                     = nullptr,
-                                  IGPUBuffer *l2w_index               = nullptr,
-                                  IGPUBuffer *mtl_data_addrs          = nullptr,
+                                  vk::IGPUBuffer *mesh_draw_params,
+                                  vk::IGPUBuffer *l2w                     = nullptr,
+                                  vk::IGPUBuffer *l2w_index               = nullptr,
+                                  vk::IGPUBuffer *mtl_data_addrs          = nullptr,
                                   uint64_t    addr_texture_references = 0,
-                                  IGPUBuffer *text_char_info          = nullptr,
-                                  IGPUBuffer *text_char_style         = nullptr,
-                                  IGPUBuffer *text_char_inst          = nullptr,
+                                  vk::IGPUBuffer *text_char_info          = nullptr,
+                                  vk::IGPUBuffer *text_char_style         = nullptr,
+                                  vk::IGPUBuffer *text_char_inst          = nullptr,
                                   uint32_t    camera_row              = 0,
                                   // T3i（③ 多批）：共享竞技场切片偏移（字节）。追加在末尾
                                   // ⇒ 既有位置参数调用不受影响。调用方负责保证偏移后
@@ -76,7 +76,7 @@ namespace hgl::scene
 
         ::hgl::mtl::RootAddresses ra{};
 
-        const auto fill = [&](uint64_t &slot, IGPUBuffer *gpu, VkDeviceSize offset = 0)
+        const auto fill = [&](uint64_t &slot, vk::IGPUBuffer *gpu, VkDeviceSize offset = 0)
         {
             if (gpu)
                 slot = dev->GetBufferDeviceAddressAligned16(gpu->GetVkDeviceBuffer()) + offset;

@@ -23,8 +23,8 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("Circle",vertex_count,0))   // 非索引几何：无 IBO（gl_VertexIndex 直通）
             return(nullptr);
 
-        auto vertex = pc->GetTypedArrayView<TypedArrayView2f>(VAN::Position);
-        auto color  = pc->GetTypedArrayView<TypedArrayView4f>(VAN::Color);
+        auto vertex = pc->GetTypedArrayView<vk::TypedArrayView2f>(graph::VAN::Position);
+        auto color  = pc->GetTypedArrayView<vk::TypedArrayView4f>(graph::VAN::Color);
 
         if(!vertex.IsValid())
             return(nullptr);
@@ -78,16 +78,16 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("Circle",vertex_count,has_index ? vertex_count : 0))return(nullptr);
         pc->SetMeshletBuildEnabled(false);
 
-        auto vertex = pc->GetTypedArrayView<TypedArrayView3f>(VAN::Position);
-        auto color  = pc->GetTypedArrayView<TypedArrayView4f>(VAN::Color);
-        auto normal = pc->GetTypedArrayView<TypedArrayView3f>(VAN::Normal);
+        auto vertex = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Position);
+        auto color  = pc->GetTypedArrayView<vk::TypedArrayView4f>(graph::VAN::Color);
+        auto normal = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Normal);
 
         // RG16F/RG8 压缩法线（octahedral）
-        VAB *nrm_vab = pc->GetVAB(VAN::Normal);
+        vk::VAB *nrm_vab = pc->GetVAB(graph::VAN::Normal);
         const bool nrm_rg8   = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM);
         const bool nrm_rg16f = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
-        TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<TypedArrayView2u8>(VAN::Normal) : TypedArrayView2u8();
-        TypedArrayView2hf normal2   = nrm_rg16f ? pc->GetTypedArrayView<TypedArrayView2hf>(VAN::Normal) : TypedArrayView2hf();
+        vk::TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<vk::TypedArrayView2u8>(graph::VAN::Normal) : vk::TypedArrayView2u8();
+        vk::TypedArrayView2hf normal2   = nrm_rg16f ? pc->GetTypedArrayView<vk::TypedArrayView2hf>(graph::VAN::Normal) : vk::TypedArrayView2hf();
 
         if(!vertex.IsValid())
             return(nullptr);
@@ -131,7 +131,7 @@ namespace hgl::scene::inline_geometry
 
         if(has_index)
         {
-            if (pc->GetIndexType() == IndexType::U32) {
+            if (pc->GetIndexType() == vk::IndexType::U32) {
                 auto ib_accessor = pc->GetIndexAccessor<uint32>();
                 IndexGenerator::WriteSequentialIndices<uint32>((uint32*)ib_accessor,0,vertex_count);
             }}
@@ -164,16 +164,16 @@ namespace hgl::scene::inline_geometry
 
         if(!pc->Init("Circle",vertex_count,index_count))return(nullptr);
 
-        auto vertex = pc->GetTypedArrayView<TypedArrayView3f>(VAN::Position);
-        auto color  = pc->GetTypedArrayView<TypedArrayView4f>(VAN::Color);
-        auto normal = pc->GetTypedArrayView<TypedArrayView3f>(VAN::Normal);
+        auto vertex = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Position);
+        auto color  = pc->GetTypedArrayView<vk::TypedArrayView4f>(graph::VAN::Color);
+        auto normal = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Normal);
 
         // RG16F/RG8 压缩法线（octahedral）
-        VAB *nrm_vab = pc->GetVAB(VAN::Normal);
+        vk::VAB *nrm_vab = pc->GetVAB(graph::VAN::Normal);
         const bool nrm_rg8   = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM);
         const bool nrm_rg16f = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
-        TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<TypedArrayView2u8>(VAN::Normal) : TypedArrayView2u8();
-        TypedArrayView2hf normal2   = nrm_rg16f ? pc->GetTypedArrayView<TypedArrayView2hf>(VAN::Normal) : TypedArrayView2hf();
+        vk::TypedArrayView2u8 normal2u8 = nrm_rg8   ? pc->GetTypedArrayView<vk::TypedArrayView2u8>(graph::VAN::Normal) : vk::TypedArrayView2u8();
+        vk::TypedArrayView2hf normal2   = nrm_rg16f ? pc->GetTypedArrayView<vk::TypedArrayView2hf>(graph::VAN::Normal) : vk::TypedArrayView2hf();
 
         if(!vertex.IsValid())
             return(nullptr);
@@ -201,7 +201,7 @@ namespace hgl::scene::inline_geometry
         }
 
         {
-            if (pc->GetIndexType() == IndexType::U32) {
+            if (pc->GetIndexType() == vk::IndexType::U32) {
                 auto ib = pc->GetIndexAccessor<uint32>();
                 IndexGenerator::WriteCircleIndices<uint32>(ib, cci->field_count);
             }}

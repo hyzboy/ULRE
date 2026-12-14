@@ -106,16 +106,16 @@ enum class ModelTemplateGeometryBind : uint8_t
  * 既支持材质字段（PBRSurface / EmissiveSurface / TransmissionSurface），
  * 也支持几何绘制参数（MeshDrawParams）。
  */
-class GlobalSSBODataAccessor : public ActiveRowLease
+class GlobalSSBODataAccessor : public vk::ActiveRowLease
 {
     ::hgl::scene::GlobalSSBOType global_ssbo_type = ::hgl::scene::GlobalSSBOType::MeshDrawParams;
     uint32_t ssbo_id = 0;
 
     GlobalSSBODataAccessor(
-        ActiveRowPool *pool,
+        vk::ActiveRowPool *pool,
         const ::hgl::scene::GlobalSSBOType in_type,
         const uint32_t in_ssbo_id)
-        : ActiveRowLease(pool)
+        : vk::ActiveRowLease(pool)
         , global_ssbo_type(in_type)
         , ssbo_id(in_ssbo_id)
     {
@@ -145,7 +145,7 @@ struct GlobalRowBufferInfo
     uint64_t gpu_base = 0;
     uint32_t row_bytes = 0;
     uint32_t row_capacity = 0;
-    DeviceBuffer *buffer = nullptr;
+    vk::DeviceBuffer *buffer = nullptr;
 };
 
 /**
@@ -193,9 +193,9 @@ private:
     /// 退休闸门（必须先于 pools 声明：池持有它的裸指针）。见类注释「退休闸门」。
     AssetAdmissionGate retire_gate;
 
-    ActiveRowPool pools[::hgl::scene::GlobalSSBOTypeCount];
-    DeviceBuffer *global_addresses_table_buffer = nullptr;
-    StructView<GlobalAddresses> *global_addresses_table = nullptr;
+    vk::ActiveRowPool pools[::hgl::scene::GlobalSSBOTypeCount];
+    vk::DeviceBuffer *global_addresses_table_buffer = nullptr;
+    vk::StructView<GlobalAddresses> *global_addresses_table = nullptr;
     uint64_t      global_addresses_addr = 0;      ///< 表**第 0 槽**基址；第 n 槽 = 基址 + n*槽步长
     bool initialized = false;
 
@@ -400,14 +400,14 @@ public:
      */
     uint32_t CollectRetiredRowPools(uint64_t completed_epoch, uint32_t max_rows = UINT32_MAX);
 
-    ActiveRowPool *GetPool(::hgl::scene::GlobalSSBOType type)
+    vk::ActiveRowPool *GetPool(::hgl::scene::GlobalSSBOType type)
     {
         if (!IsGlobalSSBOType(type))
             return nullptr;
         return &pools[static_cast<uint32_t>(type)];
     }
 
-    const ActiveRowPool *GetPool(::hgl::scene::GlobalSSBOType type) const
+    const vk::ActiveRowPool *GetPool(::hgl::scene::GlobalSSBOType type) const
     {
         if (!IsGlobalSSBOType(type))
             return nullptr;
@@ -439,10 +439,10 @@ public:
     {
         auto *pool = GetPool(type);
         if (!pool)
-            return ActiveRowPool::InvalidRowID;
+            return vk::ActiveRowPool::InvalidRowID;
 
         const uint32_t id = pool->Acquire();
-        if (id == ActiveRowPool::InvalidRowID)
+        if (id == vk::ActiveRowPool::InvalidRowID)
             return id;
 
         // 模板行：登记代际身份（P2-3）。同一行号被复用时旧句柄必然失效。
@@ -452,7 +452,7 @@ public:
             if (!slot)
             {
                 pool->Release(id);   // 绝不发出无人认领的行号
-                return ActiveRowPool::InvalidRowID;
+                return vk::ActiveRowPool::InvalidRowID;
             }
             slot->template_id = id;
 
@@ -466,7 +466,7 @@ public:
                 GLogError(u8"[GlobalSSBOBufferRegistry] 模板行身份登记失败，行号已退回");
                 model_template_slot_store.Remove(slot);
                 pool->Release(id);
-                return ActiveRowPool::InvalidRowID;
+                return vk::ActiveRowPool::InvalidRowID;
             }
 
             // 遥测（P4-4）：把模板行的健康度推给全局账本。
@@ -884,7 +884,7 @@ public:
     /// 行号 → 句柄；不是当前存活模板行（含 0 / 已归还）返回无效句柄。
     ModelTemplateHandle GetModelTemplateHandle(const uint32_t template_id) const
     {
-        if (template_id == 0 || template_id == ActiveRowPool::InvalidRowID)
+        if (template_id == 0 || template_id == vk::ActiveRowPool::InvalidRowID)
             return ModelTemplateHandle();
 
         return model_template_slots.FindIf(
@@ -918,7 +918,7 @@ public:
     uint32_t AcquireRowRange(::hgl::scene::GlobalSSBOType type, uint32_t count)
     {
         auto *pool = GetPool(type);
-        return pool ? pool->AcquireRun(count) : ActiveRowPool::InvalidRowID;
+        return pool ? pool->AcquireRun(count) : vk::ActiveRowPool::InvalidRowID;
     }
 
     /// 归还连续区间。退休未开闸时逐行转为 pin（见 ActiveRowPool::ReleaseRun）。
@@ -1002,7 +1002,7 @@ public:
         if (row == ssbo::kInstanceCustomDataNone)
             return false;
 
-        const ActiveRowPool *pool = GetPool(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
+        const vk::ActiveRowPool *pool = GetPool(::hgl::scene::GlobalSSBOType::InstanceCustomDataPool);
 
         if (!pool || !pool->IsReady())
             return false;
@@ -1056,10 +1056,10 @@ public:
      */
     bool IsRowLive(::hgl::scene::GlobalSSBOType type, uint32_t row) const
     {
-        if (row == ActiveRowPool::InvalidRowID)
+        if (row == vk::ActiveRowPool::InvalidRowID)
             return false;
 
-        const ActiveRowPool *pool = GetPool(type);
+        const vk::ActiveRowPool *pool = GetPool(type);
 
         if (!pool || !pool->IsReady())
             return false;
@@ -1124,7 +1124,7 @@ public:
     bool UploadMaterialDataBlock(const ::hgl::mtl::MaterialDataBlockView &view,
                                  GlobalSSBORowRangeLease &out_lease);
 
-    DeviceBuffer *GetBuffer(::hgl::scene::GlobalSSBOType type) const
+    vk::DeviceBuffer *GetBuffer(::hgl::scene::GlobalSSBOType type) const
     {
         const auto *pool = GetPool(type);
         return pool ? pool->GetBuffer() : nullptr;
@@ -1198,7 +1198,7 @@ public:
     template<typename T>
     const T *GetTypedRow(::hgl::scene::GlobalSSBOType type, uint32_t row_id) const
     {
-        const ActiveRowPool *pool = GetPool(type);
+        const vk::ActiveRowPool *pool = GetPool(type);
 
         if (!pool || row_id >= pool->GetRowCapacity() || pool->GetRowBytes() != sizeof(T))
             return nullptr;
@@ -1218,7 +1218,7 @@ public:
     uint32_t Acquire(const ::hgl::mtl::MeshDrawParams &params)
     {
         uint32_t id = Acquire(::hgl::scene::GlobalSSBOType::MeshDrawParams);
-        if (id != ActiveRowPool::InvalidRowID)
+        if (id != vk::ActiveRowPool::InvalidRowID)
             Write(::hgl::scene::GlobalSSBOType::MeshDrawParams, id, params);
         return id;
     }
@@ -1244,7 +1244,7 @@ public:
         return pool ? pool->RowGPU(id) : 0;
     }
 
-    DeviceBuffer *GetMeshDrawParamsBuffer() const
+    vk::DeviceBuffer *GetMeshDrawParamsBuffer() const
     {
         return GetBuffer(::hgl::scene::GlobalSSBOType::MeshDrawParams);
     }
@@ -1287,7 +1287,7 @@ class GlobalSSBORowRangeLease
 {
     GlobalSSBOBufferRegistry *registry = nullptr;
     ::hgl::scene::GlobalSSBOType type = ::hgl::scene::GlobalSSBOType::PBRSurface;
-    uint32_t first = ActiveRowPool::InvalidRowID;
+    uint32_t first = vk::ActiveRowPool::InvalidRowID;
     uint32_t count = 0;
 
     GlobalSSBORowRangeLease(GlobalSSBOBufferRegistry *in_registry,
@@ -1309,7 +1309,7 @@ class GlobalSSBORowRangeLease
         count = other.count;
 
         other.registry = nullptr;
-        other.first = ActiveRowPool::InvalidRowID;
+        other.first = vk::ActiveRowPool::InvalidRowID;
         other.count = 0;
     }
 
@@ -1335,14 +1335,14 @@ public:
 
     bool IsValid() const
     {
-        return registry && first != ActiveRowPool::InvalidRowID && count != 0;
+        return registry && first != vk::ActiveRowPool::InvalidRowID && count != 0;
     }
 
     explicit operator bool() const { return IsValid(); }
 
     uint32_t GetFirstRow() const { return first; }
     uint32_t GetRowCount() const { return count; }
-    uint32_t GetLastRow() const { return IsValid() ? first + count - 1 : ActiveRowPool::InvalidRowID; }
+    uint32_t GetLastRow() const { return IsValid() ? first + count - 1 : vk::ActiveRowPool::InvalidRowID; }
 
     ::hgl::scene::GlobalSSBOType GetGlobalSSBOType() const { return type; }
 
@@ -1355,7 +1355,7 @@ public:
     /// 块内第 index 行的池行号（越界返回 InvalidRowID）。
     uint32_t RowIDAt(const uint32_t index) const
     {
-        return (IsValid() && index < count) ? first + index : ActiveRowPool::InvalidRowID;
+        return (IsValid() && index < count) ? first + index : vk::ActiveRowPool::InvalidRowID;
     }
 
     /// 块内第 index 行的全局绑定（供手工建实体路径直接赋给 MaterialRecipe）。
@@ -1364,7 +1364,7 @@ public:
     {
         const uint32_t row = RowIDAt(index);
 
-        if (row == ActiveRowPool::InvalidRowID)
+        if (row == vk::ActiveRowPool::InvalidRowID)
             return {};
 
         return {type, GetSSBOId(), row};
@@ -1372,11 +1372,11 @@ public:
 
     void Release()
     {
-        if (registry && first != ActiveRowPool::InvalidRowID && count != 0)
+        if (registry && first != vk::ActiveRowPool::InvalidRowID && count != 0)
             registry->ReleaseRowRange(type, first, count);
 
         registry = nullptr;
-        first = ActiveRowPool::InvalidRowID;
+        first = vk::ActiveRowPool::InvalidRowID;
         count = 0;
     }
 
@@ -1398,14 +1398,14 @@ public:
      */
     bool RetireBounded(const uint64_t ready_epoch)
     {
-        if (!registry || first == ActiveRowPool::InvalidRowID || count == 0)
+        if (!registry || first == vk::ActiveRowPool::InvalidRowID || count == 0)
             return false;
 
         if (!registry->RetireRowRangeBounded(type, first, count, ready_epoch))
             return false;
 
         registry = nullptr;
-        first = ActiveRowPool::InvalidRowID;
+        first = vk::ActiveRowPool::InvalidRowID;
         count = 0;
         return true;
     }
@@ -1421,11 +1421,11 @@ public:
     {
         bool accepted = false;
 
-        if (registry && first != ActiveRowPool::InvalidRowID && count != 0)
+        if (registry && first != vk::ActiveRowPool::InvalidRowID && count != 0)
             accepted = registry->RetireRowRangeByEvidence(type, first, count);
 
         registry = nullptr;
-        first = ActiveRowPool::InvalidRowID;
+        first = vk::ActiveRowPool::InvalidRowID;
         count = 0;
         return accepted;
     }
@@ -1436,7 +1436,7 @@ inline GlobalSSBORowRangeLease GlobalSSBOBufferRegistry::AcquireRowRangeLease(co
 {
     const uint32_t first = AcquireRowRange(type, count);
 
-    if (first == ActiveRowPool::InvalidRowID)
+    if (first == vk::ActiveRowPool::InvalidRowID)
     {
         GLogError("[GlobalSSBOBufferRegistry] AcquireRowRangeLease failed: type=%s count=%u capacity=%u",
                   hgl::serialize::EnumNameOf(type), count, GetCapacity(type));

@@ -87,9 +87,9 @@ namespace
         return false;
     }
 
-    void CreateShaderStageList(ValueArray<VkPipelineShaderStageCreateInfo> &shader_stage_list,ShaderModuleMap *shader_maps)
+    void CreateShaderStageList(ValueArray<VkPipelineShaderStageCreateInfo> &shader_stage_list,vk::ShaderModuleMap *shader_maps)
     {
-        const ShaderModule *sm;
+        const vk::ShaderModule *sm;
 
         const int shader_count=shader_maps->GetCount();
         shader_stage_list.Resize(shader_count);
@@ -109,8 +109,8 @@ namespace
                                              const AnsiString &mtl_name,
                                              const ::hgl::mtl::ShaderCreateInfoMap &sci_map,
                                              const ::hgl::mtl::ShaderBuildContext *build_spec,
-                                             ShaderModuleMap *shader_maps,
-                                             ShaderProgram *mtl)
+                                             vk::ShaderModuleMap *shader_maps,
+                                             vk::ShaderProgram *mtl)
     {
         if (!manager || !shader_maps)
             return false;
@@ -125,8 +125,8 @@ namespace
             if (!sci_ptr)
                 return false;
 
-            const ShaderStage stage = sci_ptr->GetShaderStage();
-            const ShaderModule *module = nullptr;
+            const graph::ShaderStage stage = sci_ptr->GetShaderStage();
+            const vk::ShaderModule *module = nullptr;
             ::hgl::mtl::ShaderArtifactStore *artifact_store =
                 build_spec ? build_spec->GetArtifactStore() : nullptr;
             const ::hgl::mtl::ShaderStageKey *cache_key = nullptr;
@@ -134,9 +134,9 @@ namespace
             if (build_spec && build_spec->HasProgramLink())
             {
                 const auto &link = build_spec->GetProgramLink();
-                cache_key = stage == ShaderStage::Mesh
-                    ? &link.mesh_stage : stage == ShaderStage::Fragment
-                        ? &link.fragment_stage : stage == ShaderStage::Task
+                cache_key = stage == graph::ShaderStage::Mesh
+                    ? &link.mesh_stage : stage == graph::ShaderStage::Fragment
+                        ? &link.fragment_stage : stage == graph::ShaderStage::Task
                             ? &link.task_stage : nullptr;
             }
 
@@ -260,7 +260,7 @@ GRAPH_MODULE_CONSTRUCT(ShaderProgramManager)
 
 void ShaderProgramManager::TraceProgramEvent(const char *stage,
                                               const ShaderProgramHandle handle,
-                                              const ShaderProgram *mtl,
+                                              const vk::ShaderProgram *mtl,
                                               const char *detail) const
 {
     const uint32 borrows = handle.IsValid() ? shader_program_slots.BorrowCountOf(handle) : 0u;
@@ -279,9 +279,9 @@ void ShaderProgramManager::TraceProgramEvent(const char *stage,
                 detail ? detail : "");
 }
 
-ShaderProgram *ShaderProgramManager::TraceProgramDelete(const char *stage,
+vk::ShaderProgram *ShaderProgramManager::TraceProgramDelete(const char *stage,
                                                         const ShaderProgramHandle handle,
-                                                        ShaderProgram *mtl) const
+                                                        vk::ShaderProgram *mtl) const
 {
     TraceProgramEvent(stage, handle, mtl);
     return mtl;
@@ -310,7 +310,7 @@ void ShaderProgramManager::Release()
         }
 
         ShaderProgramSlotMap::CloseBlockers blockers;
-        ValueArray<ShaderProgram *> alive;
+        ValueArray<vk::ShaderProgram *> alive;
 
         const ShaderProgramSlotMap::CloseResult result =
             shader_program_slots.TryCloseAndTakeAlive(alive, nullptr, &blockers);
@@ -332,7 +332,7 @@ void ShaderProgramManager::Release()
         {
             shader_program_slots.VisitBorrowedSlots(
                 [](const ShaderProgramHandle h,
-                   const ShaderProgram *payload,
+                   const vk::ShaderProgram *payload,
                    const uint32 borrow_count,
                    const bool slot_alive,
                    const bool release_pending)
@@ -394,9 +394,9 @@ void ShaderProgramManager::Release()
         if (compute_pipeline_retirement_.PendingCount()!=0
             || compute_pipeline_retire_ring_.WaitingBorrowCount()!=0)
         {
-            VulkanDevice *device=GetDevice();
-            const VulkanDevAttr *attr=device?device->GetDevAttr():nullptr;
-            ValueArray<DeferredRetirementQueue::Record> pending;
+            vk::VulkanDevice *device=GetDevice();
+            const vk::VulkanDevAttr *attr=device?device->GetDevAttr():nullptr;
+            ValueArray<vk::DeferredRetirementQueue::Record> pending;
 
             const detail::ComputeRetirementCloseDrainResult drain_result =
                 detail::DrainComputeRetirementQueueAtClose(
@@ -432,7 +432,7 @@ void ShaderProgramManager::Release()
         }
 
         ComputePipelineSlotMap::CloseBlockers blockers;
-        ValueArray<ComputePipeline *> alive;
+        ValueArray<vk::ComputePipeline *> alive;
 
         /* 身份必须在槽表关闭**之前**收集：关闭后 `FindHandle` 不再返回旧句柄，
          * 之后的 `ForgetComputePipelineUses` 会静默失效，索引里留下永远不会被
@@ -490,7 +490,7 @@ void ShaderProgramManager::Release()
         }
     }
 
-    ValueArray<ShaderModule *> shader_modules;
+    ValueArray<vk::ShaderModule *> shader_modules;
     shader_module_cache.GetValues(shader_modules);
     for (int i = 0; i < shader_modules.GetCount(); ++i)
     {
@@ -503,7 +503,7 @@ void ShaderProgramManager::Release()
     // VkPipelineLayout 与 VkPipeline 同为 VkDevice 的 child，先于管线销毁合法。
     if (shared_pipeline_layout_ != VK_NULL_HANDLE)
     {
-        if (VulkanDevice *device = GetDevice())
+        if (vk::VulkanDevice *device = GetDevice())
         {
             vkDestroyPipelineLayout(device->GetDevice(), shared_pipeline_layout_, nullptr);
             // 布局在 _DEBUG 经 DebugUtils::SetPipelineLayout 登记追踪；裸销毁必须
@@ -516,13 +516,13 @@ void ShaderProgramManager::Release()
     }
 }
 
-const ShaderModule *ShaderProgramManager::CreateShaderModule(const AnsiString &sm_name,const ::hgl::mtl::ShaderCreateInfo *sci)
+const vk::ShaderModule *ShaderProgramManager::CreateShaderModule(const AnsiString &sm_name,const ::hgl::mtl::ShaderCreateInfo *sci)
 {
-    VulkanDevice *device = GetDevice();
+    vk::VulkanDevice *device = GetDevice();
     if(!device)return(nullptr);
     if(sm_name.IsEmpty())return(nullptr);
 
-    ShaderModule *sm = shader_module_cache.FindName(sci->GetShaderStage(), sm_name);
+    vk::ShaderModule *sm = shader_module_cache.FindName(sci->GetShaderStage(), sm_name);
     if(sm)
         return sm;
 
@@ -535,11 +535,11 @@ const ShaderModule *ShaderProgramManager::CreateShaderModule(const AnsiString &s
 
     #ifdef _DEBUG
         {
-            DebugUtils *du=device->GetDebugUtils();
+            vk::DebugUtils *du=device->GetDebugUtils();
 
             if(du)
             {
-                AnsiString shader_name = "Shader:" + sm_name + AnsiString(":") + GetShaderStageName((VkShaderStageFlagBits)sci->GetShaderStage());
+                AnsiString shader_name = "Shader:" + sm_name + AnsiString(":") + graph::GetShaderStageName((VkShaderStageFlagBits)sci->GetShaderStage());
                 du->SetShaderModule(*sm, shader_name);
             }
         }
@@ -548,7 +548,7 @@ const ShaderModule *ShaderProgramManager::CreateShaderModule(const AnsiString &s
     return sm;
 }
 
-const ShaderModule *ShaderProgramManager::CreateShaderModule(const ::hgl::mtl::ShaderStageKey &key,
+const vk::ShaderModule *ShaderProgramManager::CreateShaderModule(const ::hgl::mtl::ShaderStageKey &key,
                                                              const ::hgl::mtl::ShaderCreateInfo *sci)
 {
     if (!sci || key.stage != sci->GetShaderStage())
@@ -557,17 +557,17 @@ const ShaderModule *ShaderProgramManager::CreateShaderModule(const ::hgl::mtl::S
     return CreateShaderModule(key.ToString(), sci);
 }
 
-const ShaderModule *ShaderProgramManager::CreateShaderModuleFromSPV(const AnsiString &sm_name,
+const vk::ShaderModule *ShaderProgramManager::CreateShaderModuleFromSPV(const AnsiString &sm_name,
                                                                 const VkShaderStageFlagBits stage,
                                                                 const uint32_t *spv_data,
                                                                 const size_t spv_size)
 {
-    VulkanDevice *device = GetDevice();
+    vk::VulkanDevice *device = GetDevice();
     if(!device)return(nullptr);
     if(sm_name.IsEmpty())return(nullptr);
     if(!spv_data||spv_size==0)return(nullptr);
 
-    ShaderModule *sm = shader_module_cache.FindName(static_cast<ShaderStage>(stage), sm_name);
+    vk::ShaderModule *sm = shader_module_cache.FindName(static_cast<graph::ShaderStage>(stage), sm_name);
     if(sm)
         return sm;
 
@@ -576,15 +576,15 @@ const ShaderModule *ShaderProgramManager::CreateShaderModuleFromSPV(const AnsiSt
     if(!sm)
         return(nullptr);
 
-    shader_module_cache.AddName(static_cast<ShaderStage>(stage), sm_name, sm);
+    shader_module_cache.AddName(static_cast<graph::ShaderStage>(stage), sm_name, sm);
 
     #ifdef _DEBUG
         {
-            DebugUtils *du=device->GetDebugUtils();
+            vk::DebugUtils *du=device->GetDebugUtils();
 
             if(du)
             {
-                AnsiString shader_name = "Shader:" + sm_name + AnsiString(":") + GetShaderStageName(stage);
+                AnsiString shader_name = "Shader:" + sm_name + AnsiString(":") + graph::GetShaderStageName(stage);
                 du->SetShaderModule(*sm, shader_name);
             }
         }
@@ -593,7 +593,7 @@ const ShaderModule *ShaderProgramManager::CreateShaderModuleFromSPV(const AnsiSt
     return sm;
 }
 
-const ShaderModule *ShaderProgramManager::CreateShaderModuleFromSPV(const ::hgl::mtl::ShaderStageKey &key,
+const vk::ShaderModule *ShaderProgramManager::CreateShaderModuleFromSPV(const ::hgl::mtl::ShaderStageKey &key,
                                                                      const uint32_t *spv_data,
                                                                      const size_t spv_size)
 {
@@ -605,18 +605,18 @@ const ShaderModule *ShaderProgramManager::CreateShaderModuleFromSPV(const ::hgl:
 
 // ── compute：两条来源（现编 GLSL / 查表预烘焙 SPV）共用一个管线尾段 ─────────────
 
-const ShaderModule *ShaderProgramManager::CreateComputeShaderModule(const AnsiString &shader_module_name,
+const vk::ShaderModule *ShaderProgramManager::CreateComputeShaderModule(const AnsiString &shader_module_name,
                                                                     const AnsiString &glsl_source,
                                                                     const uint32_t push_constant_size)
 {
     if(shader_module_name.IsEmpty()||glsl_source.IsEmpty())
         return(nullptr);
 
-    if(ShaderModule *cached=shader_module_cache.FindName(ShaderStage::Compute,shader_module_name))
+    if(vk::ShaderModule *cached=shader_module_cache.FindName(graph::ShaderStage::Compute,shader_module_name))
         return(cached);
 
 #if ULRE_ENABLE_SHADER_PROGRAM_BUILD
-    ::hgl::mtl::ShaderCreateInfo sci(ShaderStage::Compute);
+    ::hgl::mtl::ShaderCreateInfo sci(graph::ShaderStage::Compute);
 
     sci.SetFinalGLSL(glsl_source.c_str());
 
@@ -624,7 +624,7 @@ const ShaderModule *ShaderProgramManager::CreateComputeShaderModule(const AnsiSt
         return(nullptr);
 
     uint32_t reflected_push_constant_size = 0;
-    if(!GetSPVPushConstantEnd(
+    if(!graph::GetSPVPushConstantEnd(
             sci.GetSPVData(),
             sci.GetSPVSize(),
             VK_SHADER_STAGE_COMPUTE_BIT,
@@ -661,11 +661,11 @@ const ShaderModule *ShaderProgramManager::CreateComputeShaderModule(const AnsiSt
 #endif
 }
 
-ComputePipeline *ShaderProgramManager::BuildComputePipeline(const AnsiString &name,
-                                                            const ShaderModule *sm,
+vk::ComputePipeline *ShaderProgramManager::BuildComputePipeline(const AnsiString &name,
+                                                            const vk::ShaderModule *sm,
                                                             const uint32_t push_constant_size)
 {
-    VulkanDevice *device=GetDevice();
+    vk::VulkanDevice *device=GetDevice();
     if(!device||!sm)return(nullptr);
 
     // 全局 Bindless 集必须已由 GraphicsContext::Init 就绪（Scene 集已退场）
@@ -687,11 +687,11 @@ ComputePipeline *ShaderProgramManager::BuildComputePipeline(const AnsiString &na
     // 且带 DESCRIPTOR_BUFFER 位（spec 要求同一 pipeline layout 内的 set layout「全带或全不带」，
     // VUID-VkPipelineLayoutCreateInfo-pSetLayouts-08008）。用户数据一律走 BDA
     //（push constant 下发设备地址 + buffer_reference），无 set 无 binding。
-    VkDescriptorSetLayout dsl[DESCRIPTOR_SET_TYPE_COUNT]={bindless_layout_};
+    VkDescriptorSetLayout dsl[graph::DESCRIPTOR_SET_TYPE_COUNT]={bindless_layout_};
 
     VkPipelineLayoutCreateInfo layout_ci{};
     layout_ci.sType        =VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    layout_ci.setLayoutCount=DESCRIPTOR_SET_TYPE_COUNT;
+    layout_ci.setLayoutCount=graph::DESCRIPTOR_SET_TYPE_COUNT;
     layout_ci.pSetLayouts  =dsl;
 
     VkPushConstantRange pc_range{};
@@ -715,12 +715,12 @@ ComputePipeline *ShaderProgramManager::BuildComputePipeline(const AnsiString &na
     }
 
     #ifdef _DEBUG
-        if(DebugUtils *du=device->GetDebugUtils())
+        if(vk::DebugUtils *du=device->GetDebugUtils())
             du->SetPipelineLayout(layout,AnsiString("PipelineLayout:Compute:")+name);
     #endif//_DEBUG
 
     // owns_pipeline_layout=true：专用 layout 随 ComputePipeline 析构销毁
-    ComputePipeline *cp=device->CreateComputePipeline(name,*sm,layout,true);
+    vk::ComputePipeline *cp=device->CreateComputePipeline(name,*sm,layout,true);
 
     if(!cp)
     {
@@ -753,14 +753,14 @@ void ShaderProgramManager::OnGraphicsContextChanged(GraphicsContext *gc)
         return;
 
     // 模块由 GetOrCreate 以 nullptr 上下文构造，设备要到这一刻才就绪。
-    if (VulkanDevice *const dev = GetDevice())
-        dev_attr_lifetime = VulkanDevAttrAccess(dev->GetDevAttr());
+    if (vk::VulkanDevice *const dev = GetDevice())
+        dev_attr_lifetime = vk::VulkanDevAttrAccess(dev->GetDevAttr());
 }
 
-ResourceUseIndexAccess ShaderProgramManager::AcquireUseIndexForRetirement() const
+vk::ResourceUseIndexAccess ShaderProgramManager::AcquireUseIndexForRetirement() const
 {
     if (!dev_attr_lifetime)
-        return ResourceUseIndexAccess();
+        return vk::ResourceUseIndexAccess();
 
     return dev_attr_lifetime->AcquireUseIndexForRetirement();
 }
@@ -770,23 +770,23 @@ bool ShaderProgramManager::HasUnprovenComputePipelineUses(const ComputePipelineH
     if (!handle.IsValid())
         return false;
 
-    ResourceUseIndexAccess index_access = AcquireUseIndexForRetirement();
-    ResourceUseIndex *const index = index_access.Get();
+    vk::ResourceUseIndexAccess index_access = AcquireUseIndexForRetirement();
+    vk::ResourceUseIndex *const index = index_access.Get();
 
     if (!index)
         return false;   // 门未接线 ⇒ 保持接线前行为
 
-    const ResourceIdentity identity = MakeResourceIdentity(handle);
+    const vk::ResourceIdentity identity = vk::MakeResourceIdentity(handle);
 
-    if (!IsUsableResourceIdentity(identity))
+    if (!vk::IsUsableResourceIdentity(identity))
         return false;
 
-    UseIndexReport report;
+    vk::UseIndexReport report;
 
     switch (index->Query(identity, report))
     {
-        case UseIndexVerdict::Pending:
-        case UseIndexVerdict::Unknown:
+        case vk::UseIndexVerdict::Pending:
+        case vk::UseIndexVerdict::Unknown:
             return true;
 
         default:
@@ -800,15 +800,15 @@ bool ShaderProgramManager::DeclareComputePipelineFullUseCoverage(const ComputePi
     if (!handle.IsValid())
         return false;
 
-    ResourceUseIndexAccess index_access = AcquireUseIndexForRetirement();
-    ResourceUseIndex *const index = index_access.Get();
+    vk::ResourceUseIndexAccess index_access = AcquireUseIndexForRetirement();
+    vk::ResourceUseIndex *const index = index_access.Get();
 
     if (!index)
         return false;
 
-    const ResourceIdentity identity = MakeResourceIdentity(handle);
+    const vk::ResourceIdentity identity = vk::MakeResourceIdentity(handle);
 
-    if (!IsUsableResourceIdentity(identity))
+    if (!vk::IsUsableResourceIdentity(identity))
         return false;
 
     const bool declared = index->DeclareFullCoverage(identity);
@@ -825,15 +825,15 @@ void ShaderProgramManager::ForgetComputePipelineUses(const ComputePipelineHandle
     if (!handle.IsValid())
         return;
 
-    ResourceUseIndexAccess index_access = AcquireUseIndexForRetirement();
-    ResourceUseIndex *const index = index_access.Get();
+    vk::ResourceUseIndexAccess index_access = AcquireUseIndexForRetirement();
+    vk::ResourceUseIndex *const index = index_access.Get();
 
     if (!index)
         return;
 
-    const ResourceIdentity identity = MakeResourceIdentity(handle);
+    const vk::ResourceIdentity identity = vk::MakeResourceIdentity(handle);
 
-    if (IsUsableResourceIdentity(identity))
+    if (vk::IsUsableResourceIdentity(identity))
         index->Forget(identity);
 }
 
@@ -850,7 +850,7 @@ bool ShaderProgramManager::ReleaseComputePipeline(const ComputePipelineHandle ha
         return false;
     }
 
-    ComputePipeline *payload = nullptr;
+    vk::ComputePipeline *payload = nullptr;
 
     switch (compute_pipeline_slots.ReleaseSlot(handle, payload))
     {
@@ -869,7 +869,7 @@ bool ShaderProgramManager::ReleaseComputePipeline(const ComputePipelineHandle ha
     }
 }
 
-bool ShaderProgramManager::DestroyComputePipeline(ComputePipeline *cp)
+bool ShaderProgramManager::DestroyComputePipeline(vk::ComputePipeline *cp)
 {
     if (!cp)
         return false;
@@ -909,21 +909,21 @@ bool ShaderProgramManager::DestroyComputePipeline(ComputePipeline *cp)
     return ReleaseComputePipeline(handle);
 }
 
-bool ShaderProgramManager::ReleaseComputePipeline(ComputePipeline *cp)
+bool ShaderProgramManager::ReleaseComputePipeline(vk::ComputePipeline *cp)
 {
     return DestroyComputePipeline(cp);
 }
 
 void ShaderProgramManager::DrainDeferredComputePipelines()
 {
-    ValueArray<ComputePipeline *> pending;
+    ValueArray<vk::ComputePipeline *> pending;
     compute_pipeline_slots.TakePendingReleased(pending);
     for (int i = 0; i < pending.GetCount(); ++i)
         delete pending[i];
 }
 
 bool ShaderProgramManager::RetireComputePipeline(const ComputePipelineHandle handle,
-                                                 const GpuSubmissionToken &token,
+                                                 const vk::GpuSubmissionToken &token,
                                                  const char *reason)
 {
     // fail-closed：无身份或有活动 CPU 借用一律拒绝。CPU 借用的延迟收割归
@@ -932,7 +932,7 @@ bool ShaderProgramManager::RetireComputePipeline(const ComputePipelineHandle han
     if (!handle.IsValid() || compute_pipeline_slots.BorrowCountOf(handle) > 0)
         return false;
 
-    using ComputeRing = ResourceRetirementRing<PipelineTag, ComputePipeline>;
+    using ComputeRing = vk::ResourceRetirementRing<PipelineTag, vk::ComputePipeline>;
     const ComputeRing::RetireResult result =
         compute_pipeline_retire_ring_.RetireDetailed(handle, token, reason);
 
@@ -950,12 +950,12 @@ bool ShaderProgramManager::RetireComputePipeline(const ComputePipelineHandle han
     return true;
 }
 
-int ShaderProgramManager::PumpComputePipelineRetirement(const SubmissionCompletionOracle *oracle)
+int ShaderProgramManager::PumpComputePipelineRetirement(const vk::SubmissionCompletionOracle *oracle)
 {
     return compute_pipeline_retire_ring_.PumpEnqueued(oracle);
 }
 
-ShaderProgramHandle ShaderProgramManager::RegisterShaderProgram(ShaderProgram *mtl)
+ShaderProgramHandle ShaderProgramManager::RegisterShaderProgram(vk::ShaderProgram *mtl)
 {
     if (!mtl)
         return ShaderProgramHandle();
@@ -967,11 +967,11 @@ ShaderProgramHandle ShaderProgramManager::RegisterShaderProgram(ShaderProgram *m
 
     // 首次引用与一次 Release/Destroy 成对。借用不成立（域已进入关闭等）就退回身份，
     // 保持「无效句柄 ⇒ 表内什么都没留下」的契约。
-    ShaderProgram *borrowed = nullptr;
+    vk::ShaderProgram *borrowed = nullptr;
 
     if (shader_program_slots.TryBorrow(handle, borrowed) != BorrowStatus::Ok)
     {
-        ShaderProgram *ignored = nullptr;
+        vk::ShaderProgram *ignored = nullptr;
         shader_program_slots.ReleaseSlot(handle, ignored);
         return ShaderProgramHandle();
     }
@@ -980,8 +980,8 @@ ShaderProgramHandle ShaderProgramManager::RegisterShaderProgram(ShaderProgram *m
     return handle;
 }
 
-bool ShaderProgramManager::RetireShaderProgram(ShaderProgram *mtl,
-                                               const GpuSubmissionToken &token,
+bool ShaderProgramManager::RetireShaderProgram(vk::ShaderProgram *mtl,
+                                               const vk::GpuSubmissionToken &token,
                                                const char *reason)
 {
     if (!mtl)
@@ -1013,7 +1013,7 @@ bool ShaderProgramManager::RetireShaderProgram(ShaderProgram *mtl,
 
     shader_program_cache.Remove(program_key);
 
-    using ProgramRing = ResourceRetirementRing<ShaderProgramTag, ShaderProgram>;
+    using ProgramRing = vk::ResourceRetirementRing<ShaderProgramTag, vk::ShaderProgram>;
     const ProgramRing::RetireResult result =
         shader_program_retire_ring_.RetireDetailed(handle, token, reason);
 
@@ -1030,7 +1030,7 @@ bool ShaderProgramManager::RetireShaderProgram(ShaderProgram *mtl,
     GLogWarning(u8"[ShaderProgramManager] 材质程序退役被拒（reason=%s），回退为立即释放",
                 reason ? reason : "null");
 
-    ShaderProgram *payload = nullptr;
+    vk::ShaderProgram *payload = nullptr;
 
     if (ShaderProgramSlotMap::ReleaseResult::Released ==
         shader_program_slots.ReleaseSlot(handle, payload))
@@ -1064,10 +1064,10 @@ bool ShaderProgramManager::TryParkReleasedProgram(const ShaderProgramHandle hand
 }
 
 bool ShaderProgramManager::RetireShaderProgramByHandle(const ShaderProgramHandle handle,
-                                                       const GpuSubmissionToken &token,
+                                                       const vk::GpuSubmissionToken &token,
                                                        const char *reason)
 {
-    using ProgramRing = ResourceRetirementRing<ShaderProgramTag, ShaderProgram>;
+    using ProgramRing = vk::ResourceRetirementRing<ShaderProgramTag, vk::ShaderProgram>;
 
     if (!handle.IsValid() || !token.IsValid())
         return false;
@@ -1093,7 +1093,7 @@ bool ShaderProgramManager::RetireShaderProgramByHandle(const ShaderProgramHandle
 
 int ShaderProgramManager::SettleParkedShaderProgramsOnClose(const bool quiesce_proven)
 {
-    using ProgramRing = ResourceRetirementRing<ShaderProgramTag, ShaderProgram>;
+    using ProgramRing = vk::ResourceRetirementRing<ShaderProgramTag, vk::ShaderProgram>;
 
     if (!credential_retire_book || !quiesce_proven)
         return 0;
@@ -1126,7 +1126,7 @@ int ShaderProgramManager::SettleParkedShaderProgramsOnClose(const bool quiesce_p
     return settled;
 }
 
-int ShaderProgramManager::PumpShaderProgramRetirement(const SubmissionCompletionOracle *oracle)
+int ShaderProgramManager::PumpShaderProgramRetirement(const vk::SubmissionCompletionOracle *oracle)
 {
     const int released = shader_program_retire_ring_.PumpEnqueued(oracle);
     if (released > 0)
@@ -1142,7 +1142,7 @@ int ShaderProgramManager::PendingShaderProgramRetirementCount() const
 
 void ShaderProgramManager::DrainDeferredShaderPrograms()
 {
-    ValueArray<ShaderProgram *> pending;
+    ValueArray<vk::ShaderProgram *> pending;
     shader_program_slots.TakePendingReleased(pending);
 
     for (int i = 0; i < pending.GetCount(); ++i)
@@ -1154,7 +1154,7 @@ void ShaderProgramManager::DrainDeferredShaderPrograms()
     }
 }
 
-ComputePipeline *ShaderProgramManager::CreateComputePipeline(const AnsiString &name,
+vk::ComputePipeline *ShaderProgramManager::CreateComputePipeline(const AnsiString &name,
                                                              const AnsiString &glsl_source,
                                                              const uint32_t push_constant_size)
 {
@@ -1163,16 +1163,16 @@ ComputePipeline *ShaderProgramManager::CreateComputePipeline(const AnsiString &n
                                 push_constant_size);
 }
 
-ComputePipeline *ShaderProgramManager::CreateComputePipelineFromCache(const AnsiString &name,
+vk::ComputePipeline *ShaderProgramManager::CreateComputePipelineFromCache(const AnsiString &name,
                                                                       const uint32_t push_constant_size)
 {
-    VulkanDevice *device=GetDevice();
+    vk::VulkanDevice *device=GetDevice();
     if(!device)return(nullptr);
 
     if(name.IsEmpty())
         return(nullptr);
 
-    if(ShaderModule *cached=shader_module_cache.FindName(ShaderStage::Compute,name))
+    if(vk::ShaderModule *cached=shader_module_cache.FindName(graph::ShaderStage::Compute,name))
         return BuildComputePipeline(name,cached,push_constant_size);
 
     ::hgl::mtl::ShaderArtifactStore *store=GetRuntimeShaderArtifactStore();
@@ -1198,7 +1198,7 @@ ComputePipeline *ShaderProgramManager::CreateComputePipelineFromCache(const Ansi
         return(nullptr);
     }
 
-    const ShaderModule *sm=CreateShaderModuleFromSPV(name,
+    const vk::ShaderModule *sm=CreateShaderModuleFromSPV(name,
                                                     VK_SHADER_STAGE_COMPUTE_BIT,
                                                     reinterpret_cast<const uint32_t *>(spv.GetData()),
                                                     static_cast<size_t>(spv.GetCount()));
@@ -1208,7 +1208,7 @@ ComputePipeline *ShaderProgramManager::CreateComputePipelineFromCache(const Ansi
     return BuildComputePipeline(name,sm,push_constant_size);
 }
 
-ShaderProgram *ShaderProgramManager::TryGetCachedByVariantKey(
+vk::ShaderProgram *ShaderProgramManager::TryGetCachedByVariantKey(
     const uint64 variant_key)
 {
     ::hgl::mtl::ShaderProgramKey program_key{};
@@ -1244,7 +1244,7 @@ void ShaderProgramManager::RecordVariantProgramKey(
 // 按 pass 创建（RenderPass::CreatePipeline(ShaderProgram*, const MaterialRecipe&)，
 // 见 RenderCollectSystem 的取用点）。这里只做：ShaderModule 装配 → stage 列表
 // → 全材质共享 pipeline layout。
-bool ShaderProgramManager::BuildRuntimeShaderProgram(ShaderProgram *mtl,
+bool ShaderProgramManager::BuildRuntimeShaderProgram(vk::ShaderProgram *mtl,
                                                      const AnsiString &mtl_name,
                                                      const ::hgl::mtl::ShaderBuildContext *ctx,
                                                      const ::hgl::mtl::ShaderCreateInfoMap &sci_map)
@@ -1287,7 +1287,7 @@ VkPipelineLayout ShaderProgramManager::GetOrCreateGlobalPipelineLayout()
     if(shared_pipeline_layout_ != VK_NULL_HANDLE)
         return shared_pipeline_layout_;
 
-    VulkanDevice *device = GetDevice();
+    vk::VulkanDevice *device = GetDevice();
     if(!device)
         return VK_NULL_HANDLE;
 
@@ -1307,7 +1307,7 @@ VkPipelineLayout ShaderProgramManager::GetOrCreateGlobalPipelineLayout()
     #ifdef _DEBUG
         if(shared_pipeline_layout_)
         {
-            DebugUtils *du = device->GetDebugUtils();
+            vk::DebugUtils *du = device->GetDebugUtils();
             if(du)
                 du->SetPipelineLayout(shared_pipeline_layout_, "PipelineLayout:Global");
         }
@@ -1316,7 +1316,7 @@ VkPipelineLayout ShaderProgramManager::GetOrCreateGlobalPipelineLayout()
     return shared_pipeline_layout_;
 }
 
-ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
+vk::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
     const ::hgl::mtl::ShaderProgramKey &program_key,
     const ::hgl::mtl::ShaderBuildContext *ctx)
 {
@@ -1328,8 +1328,8 @@ ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
 
     if (ctx->has_task())
     {
-        VulkanDevice *device = GetDevice();
-        const VulkanPhyDevice *physical_device =
+        vk::VulkanDevice *device = GetDevice();
+        const vk::VulkanPhyDevice *physical_device =
             device ? device->GetPhyDevice() : nullptr;
         if (!physical_device)
         {
@@ -1373,7 +1373,7 @@ ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
 
     const ::hgl::mtl::ShaderCreateInfoMap &sci_map = *precheck_result.shader_map;
 
-    AutoDelete<ShaderProgram> mtl=new ShaderProgram(mtl_name,ctx);
+    AutoDelete<vk::ShaderProgram> mtl=new vk::ShaderProgram(mtl_name,ctx);
     if(!BuildRuntimeShaderProgram(mtl,
                                   mtl_name,
                                   ctx,
@@ -1453,7 +1453,7 @@ namespace
     }
 }//namespace
 
-ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
+vk::ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
     const ::hgl::mtl::MaterialBuildRequest &request)
 {
     // Ensure recipe defaults are filled in before lookup, in case the caller skipped normalization.
@@ -1491,7 +1491,7 @@ ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
     const uint64 variant_key = ::hgl::mtl::ComputeMaterialProgramManifestKey(
         definition, resolved_request, profile);
 
-    if (ShaderProgram *cached = TryGetCachedByVariantKey(variant_key))
+    if (vk::ShaderProgram *cached = TryGetCachedByVariantKey(variant_key))
     {
         GLogVerbose(u8"[ShaderProgramLifecycle] AcquireRequest.L1Hit ptr=0x%llx recipe=%s domain=%s purpose=%u variant=0x%llx",
                     static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(cached)),
@@ -1539,7 +1539,7 @@ ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
     }
     const ::hgl::mtl::ShaderProgramKey program_key =
         ctx->GetProgramLink().BuildKey();
-    if (ShaderProgram *cached = AcquireCachedShaderProgram(program_key))
+    if (vk::ShaderProgram *cached = AcquireCachedShaderProgram(program_key))
     {
         // 内容键（program link）命中时也必须回填清单：清单键是**变体**键，与
         // 内容键不是一一对应 —— 两个变体只要发射出的 GLSL 相同就共用一条
@@ -1578,7 +1578,7 @@ ShaderProgram *ShaderProgramManager::AcquireShaderProgram(
         normalized_request.shader_artifact_store, profile,
         definition, resolved_request, ctx);
 
-    ShaderProgram *program = this->AcquireShaderProgram(program_key, ctx);
+    vk::ShaderProgram *program = this->AcquireShaderProgram(program_key, ctx);
     if (program)
     {
         RecordVariantProgramKey(variant_key, program_key);

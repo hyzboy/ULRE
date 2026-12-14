@@ -14,7 +14,7 @@ template<typename T,typename TL> class VkTextureLoader:public TL
 protected:
 
     TextureManager *tex_manager;
-    DeviceBuffer *buf;
+    vk::DeviceBuffer *buf;
     T *tex;
 
     bool auto_mipmaps;
@@ -35,7 +35,7 @@ public:
     {
         // 未发布回滚：这张纹理由 `tex_manager` 创建并已在册，只能交回它销毁。
         ReleasePendingTexture();
-        BufferLifecycleAccess::Destroy(buf);
+        vk::BufferLifecycleAccess::Destroy(buf);
         buf = nullptr;
     }
 
@@ -45,7 +45,7 @@ public:
         if(!tex)
             return;
 
-        if(tex_manager&&!TextureLifecycleAccess::DiscardUnpublished(*tex_manager, static_cast<Texture *>(tex)))
+        if(tex_manager&&!TextureLifecycleAccess::DiscardUnpublished(*tex_manager, static_cast<vk::Texture *>(tex)))
             GLogError(u8"[TextureLoader] 未发布纹理回滚被拒绝（可能已发布，必须走句柄退休）");
 
         tex=nullptr;
@@ -53,10 +53,10 @@ public:
 
     void *OnBegin(uint32 total_bytes,const VkFormat &tex_format) override
     {
-        BufferLifecycleAccess::Destroy(buf);
+        vk::BufferLifecycleAccess::Destroy(buf);
         buf = nullptr;
 
-        if(!CheckVulkanFormat(tex_format))
+        if(!vk::CheckVulkanFormat(tex_format))
             return(nullptr);
 
         buf=tex_manager->CreateTransferSourceBuffer(total_bytes);
@@ -69,7 +69,7 @@ public:
 
     void OnExtent(VkExtent3D &extent);
 
-    T *OnCreateTexture(TextureCreateInfo *);
+    T *OnCreateTexture(vk::TextureCreateInfo *);
 
     bool OnEnd() override
     {
@@ -79,12 +79,12 @@ public:
         return(true);
     }
 
-    DeviceBuffer *GetBuffer(){return buf;}
+    vk::DeviceBuffer *GetBuffer(){return buf;}
 
-    TextureCreateInfo *CreateTextureCreateInfo(const TextureFileHeader &tex_file_header,const VkFormat &tex_format,const uint32 top_mipmap_bytes)
+    vk::TextureCreateInfo *CreateTextureCreateInfo(const TextureFileHeader &tex_file_header,const VkFormat &tex_format,const uint32 top_mipmap_bytes)
     {
         U8String texture_name = filename.IsEmpty() ? U8String((const u8char*)u8"Texture") : to_u8(filename.c_str(), filename.Length());
-        TextureCreateInfo *tci=new TextureCreateInfo(tex_format, texture_name);
+        vk::TextureCreateInfo *tci=new vk::TextureCreateInfo(tex_format, texture_name);
 
         VkExtent3D extent;
 
@@ -116,7 +116,7 @@ public:
 
     T *CreateTexture(const TextureFileHeader &tex_file_header,const VkFormat &tex_format,const uint32 top_mipmap_bytes)
     {
-        TextureCreateInfo *tci = CreateTextureCreateInfo(tex_file_header, tex_format, top_mipmap_bytes);
+        vk::TextureCreateInfo *tci = CreateTextureCreateInfo(tex_file_header, tex_format, top_mipmap_bytes);
         if(!tci)
             return nullptr;
 

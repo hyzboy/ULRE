@@ -25,6 +25,8 @@
 #include <hgl/time/Time.h>
 #include <hgl/type/FixedValuePool.h>
 #include <hgl/type/ObjectUtil.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 

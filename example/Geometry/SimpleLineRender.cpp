@@ -11,6 +11,9 @@
 #include<hgl/math/Random.h>
 #include<hgl/type/ValueArray.h>
 #include<cmath>
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::mtl;
 
 using namespace hgl;
 using namespace hgl::scene;

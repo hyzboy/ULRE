@@ -3,6 +3,8 @@
 #include <hgl/asset/AssetID.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/log/Log.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 using namespace hgl;
 using namespace hgl::scene;

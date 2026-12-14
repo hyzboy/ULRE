@@ -6,24 +6,24 @@
 
 
 namespace hgl::scene{
-template<> void VkTextureLoader<Texture2D,Texture2DLoader>::OnExtent(VkExtent3D &extent)
+template<> void VkTextureLoader<vk::Texture2D,Texture2DLoader>::OnExtent(VkExtent3D &extent)
 {
     extent.width    =file_header.width;
     extent.height   =file_header.height;
     extent.depth    =1;
 }
 
-template<> Texture2D *VkTextureLoader<Texture2D,Texture2DLoader>::OnCreateTexture(TextureCreateInfo *tci)
+template<> vk::Texture2D *VkTextureLoader<vk::Texture2D,Texture2DLoader>::OnCreateTexture(vk::TextureCreateInfo *tci)
 {
     return tex_manager->CreateTexture2D(tci);
 }
 
-Texture2D *CreateTexture2DFromFile(TextureManager *tm,const OSString &filename,bool auto_mipmaps)
+vk::Texture2D *CreateTexture2DFromFile(TextureManager *tm,const OSString &filename,bool auto_mipmaps)
 {
     if(!tm||!tm->GetDevice()||filename.IsEmpty())
         return(nullptr);
 
-    VkTextureLoader<Texture2D,Texture2DLoader> loader(tm,auto_mipmaps,filename);
+    VkTextureLoader<vk::Texture2D,Texture2DLoader> loader(tm,auto_mipmaps,filename);
 
     if(!loader.Load(filename))
         return(nullptr);
@@ -42,24 +42,24 @@ uint64 CreateTexture2DFromFileAsync(TextureManager *tm,
     if (!tm || filename.IsEmpty())
         return 0;
 
-    VkTextureLoader<Texture2D, Texture2DLoader> loader(tm, auto_mipmaps, filename);
+    VkTextureLoader<vk::Texture2D, Texture2DLoader> loader(tm, auto_mipmaps, filename);
 
     if (!loader.Load(filename))
         return 0;
 
-    TextureCreateInfo *tci = loader.CreateTextureCreateInfo(loader.GetFileHeader(), loader.GetTextureFormat(), loader.GetZeroMipmapBytes());
+    vk::TextureCreateInfo *tci = loader.CreateTextureCreateInfo(loader.GetFileHeader(), loader.GetTextureFormat(), loader.GetZeroMipmapBytes());
     if (!tci)
         return 0;
 
     return tm->CreateTexture2DAsync(tci, priority, bindless_handle, callback, user_data);
 }
 
-Texture2D *CreateTexture2DFromMemory(TextureManager *tm,const void *data,int64 size,bool auto_mipmaps,const OSString &source_name)
+vk::Texture2D *CreateTexture2DFromMemory(TextureManager *tm,const void *data,int64 size,bool auto_mipmaps,const OSString &source_name)
 {
     if(!tm||!data||size<=0)
         return(nullptr);
 
-    VkTextureLoader<Texture2D,Texture2DLoader> loader(tm,auto_mipmaps,source_name);
+    VkTextureLoader<vk::Texture2D,Texture2DLoader> loader(tm,auto_mipmaps,source_name);
 
     io::MemoryInputStream stream(const_cast<void *>(data),(int64)size);
 
@@ -82,14 +82,14 @@ uint64 CreateTexture2DFromMemoryAsync(TextureManager *tm,
     if(!tm||!data||size<=0)
         return(0);
 
-    VkTextureLoader<Texture2D,Texture2DLoader> loader(tm,auto_mipmaps,source_name);
+    VkTextureLoader<vk::Texture2D,Texture2DLoader> loader(tm,auto_mipmaps,source_name);
 
     io::MemoryInputStream stream(const_cast<void *>(data),(int64)size);
 
     if(!loader.Load(&stream))
         return(0);
 
-    TextureCreateInfo *tci=loader.CreateTextureCreateInfo(loader.GetFileHeader(),loader.GetTextureFormat(),loader.GetZeroMipmapBytes());
+    vk::TextureCreateInfo *tci=loader.CreateTextureCreateInfo(loader.GetFileHeader(),loader.GetTextureFormat(),loader.GetZeroMipmapBytes());
 
     if(!tci)
         return(0);
@@ -100,7 +100,7 @@ uint64 CreateTexture2DFromMemoryAsync(TextureManager *tm,
 uint64 CreateTexture2DFromStagingAsync(TextureManager *tm,
                                        const void *bytes,
                                        int64 size,
-                                       DeviceBuffer *staging,
+                                       vk::DeviceBuffer *staging,
                                        bool auto_mipmaps,
                                        UploadPriority priority,
                                        uint32 bindless_handle,
@@ -133,7 +133,7 @@ uint64 CreateTexture2DFromStagingAsync(TextureManager *tm,
     U8String texture_name = source_name.IsEmpty() ? U8String((const u8char*)u8"Texture")
                                                    : to_u8(source_name.c_str(), source_name.Length());
 
-    TextureCreateInfo *tci=new TextureCreateInfo(format,texture_name);
+    vk::TextureCreateInfo *tci=new vk::TextureCreateInfo(format,texture_name);
 
     VkExtent3D extent;
     extent.width =header.width;

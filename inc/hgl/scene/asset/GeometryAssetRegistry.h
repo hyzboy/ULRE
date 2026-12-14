@@ -54,7 +54,7 @@ namespace hgl::scene
     {
     private:
 
-        VulkanDevice *  device          = nullptr;      ///<不拥有
+        vk::VulkanDevice *  device          = nullptr;      ///<不拥有
         BufferManager * buffer_manager  = nullptr;      ///<不拥有，可为空
 
         GeometryCreater *shared_creater = nullptr;      ///<不拥有，可为空（共享顶点池）
@@ -76,7 +76,7 @@ namespace hgl::scene
          * 线程约定：由渲染层在主线程装配期设置一次（提前于任何退休）；设置后只读。
          * 绑定的是一个**非拥有**指针，目标可能随 RT 重建先于本注册表失效 ⇒ 未开闸时不得解引用。
          */
-        DeviceQueue *   retire_clock_queue = nullptr;
+        vk::DeviceQueue *   retire_clock_queue = nullptr;
 
         /**
          * @brief 凭据退休簿（S3）。非拥有，可为空。
@@ -94,7 +94,7 @@ namespace hgl::scene
          * 不是可长期持有的状态：它让**这一次**受理越过单资产门禁，并把 token 派生的有限
          * `ready_epoch` 与凭据一并写进退休记录。全局门禁标志不受它影响。
          */
-        GpuSubmissionToken pending_retire_credential;
+        vk::GpuSubmissionToken pending_retire_credential;
 
         ValueArray<GeometryAsset *> assets;             ///<句柄表(拥有)
 
@@ -210,7 +210,7 @@ namespace hgl::scene
     public:
 
         GeometryAssetRegistry(){InitHandleDomain();}
-        explicit GeometryAssetRegistry(VulkanDevice *dev,BufferManager *bm=nullptr);
+        explicit GeometryAssetRegistry(vk::VulkanDevice *dev,BufferManager *bm=nullptr);
         ~GeometryAssetRegistry();
 
         GeometryAssetRegistry(const GeometryAssetRegistry &)=delete;
@@ -219,8 +219,8 @@ namespace hgl::scene
     public:
 
         /// 绑定目标设备/缓冲管理器（`GraphicsContext::Initialize` 之后才拿得到）
-        void SetTargets(VulkanDevice *dev,BufferManager *bm){device=dev;buffer_manager=bm;}
-        VulkanDevice *  GetDevice       ()const{return device;}
+        void SetTargets(vk::VulkanDevice *dev,BufferManager *bm){device=dev;buffer_manager=bm;}
+        vk::VulkanDevice *  GetDevice       ()const{return device;}
         BufferManager * GetBufferManager()const{return buffer_manager;}
 
         /**
@@ -263,8 +263,8 @@ namespace hgl::scene
          * 任何渲染上下文之外，那里拿不到提交序号。把时钟挂在设备级注册表上，让归零点
          * 只需读一次计数器就能把「最早可回收」绑定到 GPU 时间轴上。
          */
-        void SetRetireClockQueue(DeviceQueue *queue){retire_clock_queue=queue;}
-        DeviceQueue *GetRetireClockQueue()const{return retire_clock_queue;}
+        void SetRetireClockQueue(vk::DeviceQueue *queue){retire_clock_queue=queue;}
+        vk::DeviceQueue *GetRetireClockQueue()const{return retire_clock_queue;}
 
         /// 当前「已证明完成」水位线；未绑定时返回 0（= 没有运行期凭据）。
         uint64_t GetProvenCompletedEpoch()const;
@@ -513,7 +513,7 @@ namespace hgl::scene
          *
          * @return 成功的观察指针；失败返回 nullptr。
          */
-        Geometry * AdoptLoadedGeometry(VulkanDevice *dev,BufferManager *bm,
+        Geometry * AdoptLoadedGeometry(vk::VulkanDevice *dev,BufferManager *bm,
                                        Geometry *geometry,
                                        const OSString &filename,
                                        const GeometryVertexFormat &format,
@@ -605,7 +605,7 @@ namespace hgl::scene
          * @return 是否受理成功（幂等：已在退休流程中返回 true）
          */
         bool RetireGeometryAssetByCredential(const GeometryHandle handle,
-                                             const GpuSubmissionToken &credential,
+                                             const vk::GpuSubmissionToken &credential,
                                              const char *reason);
 
         /**
@@ -629,7 +629,7 @@ namespace hgl::scene
          *
          * @param oracle 完成证明源，非拥有；调用期间必须有效（渲染层用栈上短生命周期对象）
          */
-        int PumpGeometryRetirement(int max_records, const SubmissionCompletionOracle *oracle);
+        int PumpGeometryRetirement(int max_records, const vk::SubmissionCompletionOracle *oracle);
 
         /// 退休记录数（诊断/关闭报告用；非 0 表示还有池资源没还完）
         int GetRetiringCount()const{return retiring.GetCount();}

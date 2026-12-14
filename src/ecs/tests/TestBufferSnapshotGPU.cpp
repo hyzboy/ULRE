@@ -34,6 +34,8 @@
 #include<cstring>
 #include<cstdint>
 #include<cstdio>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 

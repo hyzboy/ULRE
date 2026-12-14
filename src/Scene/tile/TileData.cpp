@@ -8,7 +8,7 @@
 
 namespace hgl::scene
 {
-    TileData::TileData(TextureManager *tm,Texture2D *tt,const uint tw,const uint th)
+    TileData::TileData(TextureManager *tm,vk::Texture2D *tt,const uint tw,const uint th)
     {
         tex_manager=tm;
 
@@ -53,7 +53,7 @@ namespace hgl::scene
             }
         }
 
-        tile_bytes=GetImageBytes(tile_texture->GetFormat(),tile_width*tile_height);
+        tile_bytes=vk::GetImageBytes(tile_texture->GetFormat(),tile_width*tile_height);
 
         tile_buffer=tex_manager->CreateTransferSourceBuffer(tile_bytes*tile_max_count);
 
@@ -62,7 +62,7 @@ namespace hgl::scene
 
     TileData::~TileData()
     {
-        BufferLifecycleAccess::Destroy(tile_buffer);
+        vk::BufferLifecycleAccess::Destroy(tile_buffer);
         tile_buffer = nullptr;
         //SAFE_CLEAR(tile_texture);     //TextureManager会自动管理Texture对象的生命周期，所以不需要在这里删除
     }

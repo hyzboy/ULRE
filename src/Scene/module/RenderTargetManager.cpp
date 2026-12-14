@@ -56,7 +56,7 @@ RenderTargetManager::~RenderTargetManager()
     Release();
 }
 
-bool RenderTargetManager::ResolveFramebufferInfo(const RenderTargetDesc &desc,FramebufferInfo &fbi)
+bool RenderTargetManager::ResolveFramebufferInfo(const RenderTargetDesc &desc,vk::FramebufferInfo &fbi)
 {
     auto *dev_attr = GetDevAttr();
     if(!dev_attr || !dev_attr->physical_device)
@@ -107,7 +107,7 @@ RenderTargetOwnership RenderTargetManager::Create(const RenderTargetDesc &desc)
     if(!target_observer)
         return(empty_handle);
 
-    FramebufferInfo fbi;
+    vk::FramebufferInfo fbi;
 
     if(!ResolveFramebufferInfo(desc, fbi))
         return(empty_handle);
@@ -117,7 +117,7 @@ RenderTargetOwnership RenderTargetManager::Create(const RenderTargetDesc &desc)
     if(name.IsEmpty())
         name = "RT_" + AnsiString::numberOf(desc.width) + "x" + AnsiString::numberOf(desc.height);
 
-    OffscreenRenderTarget *rt = CreateOffscreenRT(target_observer, name, &fbi, desc.slot_count);
+    vk::OffscreenRenderTarget *rt = CreateOffscreenRT(target_observer, name, &fbi, desc.slot_count);
 
     if(!rt)
         return(empty_handle);
@@ -182,7 +182,7 @@ void RenderTargetOwnership::reset()
     }
 
     RenderTargetManager *m=manager;
-    IRenderTarget *const rt=target;
+    vk::IRenderTarget *const rt=target;
 
     manager=nullptr;
     target =nullptr;
@@ -212,16 +212,16 @@ void RenderTargetOwnership::reset()
               u8"没有任何一侧持有其销毁责任",(void *)rt);
 }
 
-OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetObserver *observer,
+vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetObserver *observer,
                                                               const AnsiString &name,
-                                                              const FramebufferInfo *fbi,
+                                                              const vk::FramebufferInfo *fbi,
                                                               const uint32_t slot_count,
                                                               const bool register_debug_capture)
 {
     if(!fbi || !observer)
         return(nullptr);
 
-    VulkanDevice *device = GetDevice();
+    vk::VulkanDevice *device = GetDevice();
     if(!device)
         return(nullptr);
 
@@ -234,7 +234,7 @@ OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetObserv
     if(!tex_manager || !rp_manager)
         return(nullptr);
 
-    RenderTargetData *rtd = new RenderTargetData{};
+    vk::RenderTargetData *rtd = new vk::RenderTargetData{};
     rtd->device = device;       // Clear() 需在销毁同步对象前 WaitIdle
 
     // ---- in-flight 槽（A7）----
@@ -273,8 +273,8 @@ OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetObserv
         void Dismiss(){ armed = false; }
     } band_guard{ &slot_bands, band_base, slots };
 
-    rtd->cmd_bufs                   = new RenderCmdBuffer *[slots]();
-    rtd->queues                     = new DeviceQueue *[slots]();
+    rtd->cmd_bufs                   = new vk::RenderCmdBuffer *[slots]();
+    rtd->queues                     = new vk::DeviceQueue *[slots]();
 
     if(!rtd->cmd_bufs || !rtd->queues)
     {
@@ -322,7 +322,7 @@ OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetObserv
     {
         const AnsiString rt_name = name + ":RT";
 
-        OffscreenRenderTarget *rt = new OffscreenRenderTarget(rtd);
+        vk::OffscreenRenderTarget *rt = new vk::OffscreenRenderTarget(rtd);
         if(register_debug_capture && ULRE_DEBUG_ON(DebugBridge))
             rt->RegisterDebugCapture(name.c_str());
 
@@ -353,7 +353,7 @@ OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetObserv
     }
 }
 
-bool RenderTargetManager::CreateAttachments(RenderTargetData *data,const AnsiString &name,const FramebufferInfo *fbi)
+bool RenderTargetManager::CreateAttachments(vk::RenderTargetData *data,const AnsiString &name,const vk::FramebufferInfo *fbi)
 {
     if(!data || !fbi)
         return(false);
@@ -371,7 +371,7 @@ bool RenderTargetManager::CreateAttachments(RenderTargetData *data,const AnsiStr
     if(color_count == 0 && depth_format == PF_UNDEFINED)
         return(false);
 
-    RenderPass *rp = rp_manager->AcquireRenderPass(fbi);
+    vk::RenderPass *rp = rp_manager->AcquireRenderPass(fbi);
     if(!rp)
         return(false);
 
@@ -381,18 +381,18 @@ bool RenderTargetManager::CreateAttachments(RenderTargetData *data,const AnsiStr
     // 的附件数组参数不是空指针。
     const uint32_t slot_count = (color_count > 0) ? color_count : 1;
 
-    AutoDeleteArray<Texture2D *> color_texture_list(slot_count);
-    AutoDeleteArray<ImageView *> color_iv_list(slot_count);
+    AutoDeleteArray<vk::Texture2D *> color_texture_list(slot_count);
+    AutoDeleteArray<vk::ImageView *> color_iv_list(slot_count);
 
-    Texture2D **tp = color_texture_list;
-    ImageView **iv = color_iv_list;
+    vk::Texture2D **tp = color_texture_list;
+    vk::ImageView **iv = color_iv_list;
 
     uint32_t created_color_count = 0;
 
     for(const VkFormat &fmt : fbi->GetColorFormatList())
     {
         U8String tex_name = ToU8String(name + ":Color[" + AnsiString::numberOf(created_color_count) + "]");
-        Texture2D *color_texture = tex_manager->CreateTexture2D(new ColorAttachmentTextureCreateInfo(fmt, extent, tex_name));
+        vk::Texture2D *color_texture = tex_manager->CreateTexture2D(new vk::ColorAttachmentTextureCreateInfo(fmt, extent, tex_name));
 
         if(!color_texture)
         {
@@ -407,12 +407,12 @@ bool RenderTargetManager::CreateAttachments(RenderTargetData *data,const AnsiStr
         created_color_count++;
     }
 
-    Texture2D *depth_texture = nullptr;
+    vk::Texture2D *depth_texture = nullptr;
 
     if(depth_format != PF_UNDEFINED)
     {
         U8String depth_name = ToU8String(name + ":Depth");
-        depth_texture = tex_manager->CreateTexture2D(new DepthAttachmentTextureCreateInfo(depth_format, extent, depth_name));
+        depth_texture = tex_manager->CreateTexture2D(new vk::DepthAttachmentTextureCreateInfo(depth_format, extent, depth_name));
 
         if(!depth_texture)
         {
@@ -424,7 +424,7 @@ bool RenderTargetManager::CreateAttachments(RenderTargetData *data,const AnsiStr
     }
 
     // 复用成员 CreateFBO（原先此处内联了一份逐行重复的 lambda 实现）
-    Framebuffer *fb = CreateFBO(rp, color_iv_list, color_count, depth_texture ? depth_texture->GetImageView() : nullptr);
+    vk::Framebuffer *fb = CreateFBO(rp, color_iv_list, color_count, depth_texture ? depth_texture->GetImageView() : nullptr);
 
     if(!fb)
     {
@@ -439,7 +439,7 @@ bool RenderTargetManager::CreateAttachments(RenderTargetData *data,const AnsiStr
 
     data->fbo            = fb;
     data->color_count    = color_count;
-    data->color_textures = new_copy<Texture2D *>(color_texture_list.data(), color_count);
+    data->color_textures = new_copy<vk::Texture2D *>(color_texture_list.data(), color_count);
     data->depth_texture  = depth_texture;
 
     // 附件已就绪 ⇒ 把 (RT名, 附件名) 对应的纹理句柄推进 Resident。
@@ -456,19 +456,19 @@ bool RenderTargetManager::CreateAttachments(RenderTargetData *data,const AnsiStr
     return(true);
 }
 
-bool RenderTargetManager::RebuildOffscreenRT(OffscreenRenderTarget *rt,const RenderTargetDesc &desc)
+bool RenderTargetManager::RebuildOffscreenRT(vk::OffscreenRenderTarget *rt,const RenderTargetDesc &desc)
 {
     if(!rt)
         return(false);
 
-    RenderTargetData *data = rt->data;      // friend class RenderTargetManager
+    vk::RenderTargetData *data = rt->data;      // friend class RenderTargetManager
     if(!data)
         return(false);
 
     // ---- 1. 先解析出新配置 ----
     // 必须在释放旧资源之前完成：解析失败（如设备不可用）时旧纹理与 FBO 保持完好，
     // 否则 RT 会停在"资源已释放但没重建"的残废状态。
-    FramebufferInfo fbi;
+    vk::FramebufferInfo fbi;
 
     if(!ResolveFramebufferInfo(desc, fbi))
         return(false);
@@ -529,7 +529,7 @@ bool RenderTargetManager::RebuildOffscreenRT(OffscreenRenderTarget *rt,const Ren
     return created;
 }
 
-bool RenderTargetManager::Resize(IRenderTarget *rt,const uint32_t width,const uint32_t height)
+bool RenderTargetManager::Resize(vk::IRenderTarget *rt,const uint32_t width,const uint32_t height)
 {
     if(!rt || width == 0 || height == 0)
         return(false);
@@ -556,7 +556,7 @@ bool RenderTargetManager::Resize(IRenderTarget *rt,const uint32_t width,const ui
         desc.width  = width;
         desc.height = height;
 
-        if(!RebuildOffscreenRT(static_cast<OffscreenRenderTarget *>(rt), desc))
+        if(!RebuildOffscreenRT(static_cast<vk::OffscreenRenderTarget *>(rt), desc))
             return(false);
 
         entry.desc = desc;
@@ -575,7 +575,7 @@ bool RenderTargetManager::Resize(IRenderTarget *rt,const uint32_t width,const ui
     return(false);
 }
 
-bool RenderTargetManager::ReleaseTargetEntry(IRenderTarget *rt)
+bool RenderTargetManager::ReleaseTargetEntry(vk::IRenderTarget *rt)
 {
     if (!rt)
         return false;
@@ -604,20 +604,20 @@ bool RenderTargetManager::ReleaseTargetEntry(IRenderTarget *rt)
             tex_manager->UnbindRenderTargetTextures(FromRenderTargetName(it->name));
         }
 
-        ValueArray<Texture2D *> attachments;
+        ValueArray<vk::Texture2D *> attachments;
 
         for (uint32_t i = 0; i < rt->GetColorCount(); ++i)
-            if (Texture2D *texture = rt->GetColorTexture(i))
+            if (vk::Texture2D *texture = rt->GetColorTexture(i))
                 attachments.Add(texture);
 
-        if (Texture2D *texture = rt->GetDepthTexture())
+        if (vk::Texture2D *texture = rt->GetDepthTexture())
             attachments.Add(texture);
 
         registry.DeleteAt(it_index);
         delete rt;
 
         if (tex_manager)
-            for (Texture2D *texture : attachments)
+            for (vk::Texture2D *texture : attachments)
                 tex_manager->Destory(texture);
 
         return true;
@@ -632,10 +632,10 @@ void RenderTargetManager::ReleaseTargetNow(void *owner, void *payload)
         return;
 
     static_cast<RenderTargetManager *>(owner)->ReleaseTargetEntry(
-        static_cast<IRenderTarget *>(payload));
+        static_cast<vk::IRenderTarget *>(payload));
 }
 
-bool RenderTargetManager::Destroy(IRenderTarget *rt)
+bool RenderTargetManager::Destroy(vk::IRenderTarget *rt)
 {
     if(!rt)
         return(false);
@@ -675,14 +675,14 @@ bool RenderTargetManager::Destroy(IRenderTarget *rt)
             return false;
         }
 
-        VulkanDevice *device = rt->GetDevice();
+        vk::VulkanDevice *device = rt->GetDevice();
 
         // RT-2：设备已证明静默 ⇒ 立即回收。这是唯一的免凭据销毁依据。
         if(!device || device->IsQuiesceProven())
         {
             if(it->handle.IsValid())
             {
-                IRenderTarget *released = nullptr;
+                vk::IRenderTarget *released = nullptr;
                 target_slots.ReleaseSlot(it->handle, released);
                 it->handle = RenderTargetHandle();
             }
@@ -692,7 +692,7 @@ bool RenderTargetManager::Destroy(IRenderTarget *rt)
 
         // RT-2：设备未静默。用目标自己最近一次成功提交的凭据推迟回收，绝不在这里
         // 同步 WaitIdle —— 那会让一次目标销毁停顿整个设备（所有队列）。
-        const GpuSubmissionToken &token = rt->GetLastQueueSubmission();
+        const vk::GpuSubmissionToken &token = rt->GetLastQueueSubmission();
 
         if(token.IsValid() &&
            retired_targets_.Enqueue(rt, this, ReleaseTargetNow, token, "render-target"))
@@ -700,7 +700,7 @@ bool RenderTargetManager::Destroy(IRenderTarget *rt)
             // 身份当场失效（此后任何句柄解析失败），载荷与登记保留到完成证明到位。
             if(it->handle.IsValid())
             {
-                IRenderTarget *released = nullptr;
+                vk::IRenderTarget *released = nullptr;
                 const RenderTargetSlotMap::ReleaseResult release_result =
                     target_slots.ReleaseSlot(it->handle, released);
 
@@ -733,11 +733,11 @@ bool RenderTargetManager::Destroy(IRenderTarget *rt)
     return(false);
 }
 
-int RenderTargetManager::PumpRenderTargetRetirement(const SubmissionCompletionOracle *oracle)
+int RenderTargetManager::PumpRenderTargetRetirement(const vk::SubmissionCompletionOracle *oracle)
 {
     int released = retired_targets_.Pump(oracle, this);
 
-    VulkanDevice *device = GetDevice();
+    vk::VulkanDevice *device = GetDevice();
     const bool quiesced = device && device->IsQuiesceProven();
 
     // 倒序：ReleaseTargetEntry 会摘除登记。
@@ -752,7 +752,7 @@ int RenderTargetManager::PumpRenderTargetRetirement(const SubmissionCompletionOr
         if (it->handle.IsValid() && target_slots.BorrowCountOf(it->handle) != 0)
             continue;
 
-        IRenderTarget *const rt = it->rt;
+        vk::IRenderTarget *const rt = it->rt;
 
         if (!rt)
             continue;
@@ -762,7 +762,7 @@ int RenderTargetManager::PumpRenderTargetRetirement(const SubmissionCompletionOr
         {
             if (it->handle.IsValid())
             {
-                IRenderTarget *handed = nullptr;
+                vk::IRenderTarget *handed = nullptr;
                 target_slots.ReleaseSlot(it->handle, handed);
                 it->handle = RenderTargetHandle();
             }
@@ -776,7 +776,7 @@ int RenderTargetManager::PumpRenderTargetRetirement(const SubmissionCompletionOr
         if (!it->handle.IsValid())
             continue;   // 已入队等完成证明，或已失效待静默点
 
-        const GpuSubmissionToken &token = rt->GetLastQueueSubmission();
+        const vk::GpuSubmissionToken &token = rt->GetLastQueueSubmission();
 
         if (!token.IsValid())
             continue;   // 仍然没有凭据：保持受理状态，下一帧再试
@@ -784,7 +784,7 @@ int RenderTargetManager::PumpRenderTargetRetirement(const SubmissionCompletionOr
         if (!retired_targets_.Enqueue(rt, this, ReleaseTargetNow, token, "render-target-pump"))
             continue;
 
-        IRenderTarget *handed = nullptr;
+        vk::IRenderTarget *handed = nullptr;
         target_slots.ReleaseSlot(it->handle, handed);
         it->handle = RenderTargetHandle();
     }
@@ -792,7 +792,7 @@ int RenderTargetManager::PumpRenderTargetRetirement(const SubmissionCompletionOr
     return released;
 }
 
-IRenderTarget *RenderTargetManager::Find(const AnsiString &name)const
+vk::IRenderTarget *RenderTargetManager::Find(const AnsiString &name)const
 {
     for(const RenderTargetEntry &entry : Entries())
     {
@@ -817,7 +817,7 @@ void RenderTargetManager::Release()
     {
         // RT-2：关闭路径上「未来提交」不会再来，已入队记录只能靠设备静默兑现。
         // 静默已证明 ⇒ 兑现全部在册记录；未证明 ⇒ 保留并计入下方残留告警。
-        VulkanDevice *device = GetDevice();
+        vk::VulkanDevice *device = GetDevice();
 
         if (device && device->IsQuiesceProven())
         {
@@ -825,7 +825,7 @@ void RenderTargetManager::Release()
 
             while (retired_targets_.PendingCount() > 0)
             {
-                ValueArray<DeferredRetirementQueue::Record> pending;
+                ValueArray<vk::DeferredRetirementQueue::Record> pending;
                 retired_targets_.Drain(pending);
 
                 if (pending.GetCount() == 0)
@@ -845,7 +845,7 @@ void RenderTargetManager::Release()
                 GLogNotice("[RenderTargetManager] 关闭期按设备静默兑现 %d 个在飞退休目标", settled);
         }
 
-        ValueArray<IRenderTarget *> snapshot;
+        ValueArray<vk::IRenderTarget *> snapshot;
 
         for (const RenderTargetEntry &entry : Entries())
             if (entry.rt)
@@ -861,7 +861,7 @@ void RenderTargetManager::Release()
     {
         RenderTargetSlotMap::CloseBlockers blockers;
 
-        ValueArray<IRenderTarget *> leftover;
+        ValueArray<vk::IRenderTarget *> leftover;
         const RenderTargetSlotMap::CloseResult result =
             target_slots.TryCloseAndTakeAlive(leftover, nullptr, &blockers);
 
@@ -905,12 +905,12 @@ void RenderTargetManager::Release()
 
 void RenderTargetManager::DrainDeferredTargets()
 {
-    ValueArray<IRenderTarget *> pending;
+    ValueArray<vk::IRenderTarget *> pending;
     target_slots.TakePendingReleased(pending);
 
     for (int i = 0; i < pending.GetCount(); ++i)
     {
-        IRenderTarget *rt = pending[i];
+        vk::IRenderTarget *rt = pending[i];
 
         // 统一回收顺序只在一处：槽带 → 解绑 → 附件 → 摘登记 → 销毁目标。
         const bool found = ReleaseTargetEntry(rt);
@@ -955,7 +955,7 @@ void RenderTargetManager::OnResize(const VkExtent2D &extent)
         desc.width  = extent.width;
         desc.height = extent.height;
 
-        if(!RebuildOffscreenRT(static_cast<OffscreenRenderTarget *>(entry.rt), desc))
+        if(!RebuildOffscreenRT(static_cast<vk::OffscreenRenderTarget *>(entry.rt), desc))
         {
             GLogError("[RenderTargetManager] follow-window RT resize to %ux%u failed",
                       extent.width, extent.height);

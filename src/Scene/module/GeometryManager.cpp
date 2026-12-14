@@ -64,7 +64,7 @@ VertexDataManager *GeometryManager::CreateVertexDataManager(const GeometryVertex
     return vdm;
 }
 
-void GeometryManager::SetRetireClockQueue(DeviceQueue *queue)
+void GeometryManager::SetRetireClockQueue(vk::DeviceQueue *queue)
 {
     retire_clock_queue_=queue;
 
@@ -81,7 +81,7 @@ void GeometryManager::Release()
 {
     if(!vertex_data_managers.IsEmpty())
     {
-        VulkanDevice *device=GetDevice();
+        vk::VulkanDevice *device=GetDevice();
 
         // 可证明设备已不再访问这些子范围：正常关闭在设备静默点调用。
         // 设备丢失路径不依赖本分支 —— 实测该路径下池已在关闭流程内被销毁，

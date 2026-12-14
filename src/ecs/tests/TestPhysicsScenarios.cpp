@@ -12,6 +12,8 @@
 #include <hgl/log/Logger.h>
 
 #include <cmath>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 static int g_fail = 0;
 

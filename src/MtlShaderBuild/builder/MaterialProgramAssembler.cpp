@@ -98,7 +98,7 @@ namespace hgl::mtl
         /// 去掉某条顶点语义需求（面法线降级用）。
         bool RemoveVertexSemanticRequirement(
             ResolvedMaterial &definition,
-            const VertexSemantic semantic) noexcept
+            const graph::VertexSemantic semantic) noexcept
         {
             for (int i = definition.vertex_semantic_requirements.GetCount() - 1;
                  i >= 0;
@@ -119,7 +119,7 @@ namespace hgl::mtl
         /// 同一个判据还被 ECS 渲染层（几何错配判定）与契约测试使用，不能各写一份。
         bool HasVertexSemanticRequirement(
             const ResolvedMaterial &definition,
-            const VertexSemantic semantic) noexcept
+            const graph::VertexSemantic semantic) noexcept
         {
             return HasMaterialVertexSemanticRequirement(definition, semantic);
         }
@@ -212,7 +212,7 @@ namespace hgl::mtl
                 {
                     const auto &requirement =
                         definition.vertex_semantic_requirements[i];
-                    const VertexSemantic semantic =
+                    const graph::VertexSemantic semantic =
                         GetVertexSemanticFromGlslModuleSemantic(
                             requirement.semantic);
                     if (IsMaterialVertexSemanticRequiredForVarying(
@@ -1056,15 +1056,15 @@ namespace hgl::mtl
              || !MaterialWantsNormalLighting(definition))
                 return !out_resolved_definition.vertex_semantic_requirements.IsEmpty();
 
-            if (request.geometry_vertex_format->Find(VertexSemantic::Normal))
+            if (request.geometry_vertex_format->Find(graph::VertexSemantic::Normal))
             {
                 out_resolved_definition.vertex_varying.emit_world_normal = true;
                 if (!HasVertexSemanticRequirement(
-                        out_resolved_definition, VertexSemantic::Normal))
+                        out_resolved_definition, graph::VertexSemantic::Normal))
                 {
                     out_resolved_definition.vertex_semantic_requirements.Add(
                         MakeMaterialVertexSemanticRequirement(
-                            VertexSemantic::Normal));
+                            graph::VertexSemantic::Normal));
                 }
                 out_resolved_definition.compile_defines.push_back(
                     "HGL_MATERIAL_HAS_VERTEX_NORMAL");
@@ -1090,11 +1090,11 @@ namespace hgl::mtl
             //          面法线就是它声明的行为，静默降级；
             //       ② ECS 层没拿到几何顶点格式（如离线/测试路径）—— 兜底，不剔除图元。
             RemoveVertexSemanticRequirement(
-                out_resolved_definition, VertexSemantic::Normal);
+                out_resolved_definition, graph::VertexSemantic::Normal);
             RemoveVertexSemanticRequirement(
-                out_resolved_definition, VertexSemantic::Tangent);
+                out_resolved_definition, graph::VertexSemantic::Tangent);
             RemoveVertexSemanticRequirement(
-                out_resolved_definition, VertexSemantic::Bitangent);
+                out_resolved_definition, graph::VertexSemantic::Bitangent);
 
             // 面法线要用世界位置对屏幕导数求叉积 ⇒ 必须输出世界位置。
             out_resolved_definition.vertex_varying.emit_world_pos = true;
@@ -1224,7 +1224,7 @@ namespace hgl::mtl
                     << plan.interstage_varying_options_digest
                     << resource_contract_hash;
                 plan.program_link.task_stage = BuildShaderStageKey(
-                    ShaderStage::Task, task_definition_hash, task_inputs_hasher,
+                    graph::ShaderStage::Task, task_definition_hash, task_inputs_hasher,
                     task_definition_hash, compiler_hash);
                 plan.program_link.has_task_stage = true;
             }
@@ -1253,7 +1253,7 @@ namespace hgl::mtl
             const uint64 mesh_interface_hash = mesh_interface_hasher;
 
             plan.program_link.mesh_stage = BuildShaderStageKey(
-                ShaderStage::Mesh,
+                graph::ShaderStage::Mesh,
                 mesh_definition_hash,
                 mesh_compile_inputs_hash,
                 mesh_interface_hash,
@@ -1306,7 +1306,7 @@ namespace hgl::mtl
                 fixed.fragment_interface_hash;
 
             plan.program_link.fragment_stage = BuildShaderStageKey(
-                ShaderStage::Fragment,
+                graph::ShaderStage::Fragment,
                 fragment_definition_hash,
                 fragment_compile_inputs_hash,
                 fragment_interface_hash,
@@ -1344,9 +1344,9 @@ namespace hgl::mtl
             StageSPVCompileConfig &config = out_config;
             config.primitive_type = request.primitive_type;
             config.shader_stage_flag_bits =
-                uint32(ShaderStage::MeshFragment);
+                uint32(graph::ShaderStage::MeshFragment);
             if (fixed.task_source && fixed.task_source[0])
-                config.shader_stage_flag_bits |= uint32(ShaderStage::Task);
+                config.shader_stage_flag_bits |= uint32(graph::ShaderStage::Task);
             plan.contract_definition = definition;
             plan.contract_definition.vertex_varying =
                 plan.effective_vertex_varying;

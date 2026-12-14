@@ -35,13 +35,13 @@ namespace hgl::scene
         OBJECT_LOGGER
 
     private:
-        VulkanDevice *      device_              = nullptr;
+        vk::VulkanDevice *      device_              = nullptr;
 
-        DeviceQueue *       transfer_queue_      = nullptr;
-        TextureCmdBuffer *  transfer_cmd_buf_    = nullptr;
+        vk::DeviceQueue *       transfer_queue_      = nullptr;
+        vk::TextureCmdBuffer *  transfer_cmd_buf_    = nullptr;
 
-        DeviceQueue *       graphics_queue_      = nullptr;
-        TextureCmdBuffer *  graphics_cmd_buf_    = nullptr;
+        vk::DeviceQueue *       graphics_queue_      = nullptr;
+        vk::TextureCmdBuffer *  graphics_cmd_buf_    = nullptr;
 
         StagingRingBuffer * transfer_ring_       = nullptr;
         StagingRingBuffer * graphics_ring_       = nullptr;
@@ -56,7 +56,7 @@ namespace hgl::scene
         // 旧方案（逐任务二进制信号量收集）有两处坏：① 批量完成任务的 sem 在批次执行完毕前仍
         //   “in use”，任务析构 delete → vkDestroySemaphore 踩 VUID-vkDestroySemaphore-semaphore-05149；
         // ② 收集数量可超主帧 waits[MAX_WAITS]，溢出丢弃 = 无等待裸用刚拷贝的纹理。
-        Semaphore * upload_lane_       = nullptr;
+        vk::Semaphore * upload_lane_       = nullptr;
         uint64_t    upload_lane_value_ = 0;      ///< 已提交的最新信号值（0 = 从未派发）
 
         /**
@@ -67,8 +67,8 @@ namespace hgl::scene
          * 等待失败而没有真正静默，那时删掉仍在被 DMA 引用的 timeline 信号量就是 UAF。
          * 现在把这句话变成可执行的检查 —— 只有证明「已无批次引用」才删，否则保留并如实上报。
          */
-        SyncObjectLedger sync_ledger_;
-        SyncSemaphoreHandle     upload_lane_handle_;
+        vk::SyncObjectLedger sync_ledger_;
+        vk::SyncSemaphoreHandle     upload_lane_handle_;
 
         Mutex         mutex_;
         bool          test_device_idle_  = false;
@@ -154,7 +154,7 @@ namespace hgl::scene
             BlockedNotProven    ///< 静默未证明：**保留**全部资源，可重试
         };
 
-        GpuUploadQueue(VulkanDevice *device);
+        GpuUploadQueue(vk::VulkanDevice *device);
         ~GpuUploadQueue();
 
         /**
@@ -189,8 +189,8 @@ namespace hgl::scene
          * `owner_tag` 标记这条上传归哪个流送系统所有，使单个 owner 关闭时只结算
          * 自己的任务（见 `QuiesceOwner`）。0 = 未标注。
          */
-        uint64_t EnqueueBufferCopy(DeviceBuffer *staging, VkDeviceSize src_offset,
-                                   BufferOwner *target, VkDeviceSize dst_offset, VkDeviceSize size,
+        uint64_t EnqueueBufferCopy(vk::DeviceBuffer *staging, VkDeviceSize src_offset,
+                                   vk::BufferOwner *target, VkDeviceSize dst_offset, VkDeviceSize size,
                                    UploadPriority priority = UploadPriority::Normal,
                                    void (*on_complete)(GpuUploadTask *, void *) = nullptr,
                                    void *user_data = nullptr,
@@ -198,7 +198,7 @@ namespace hgl::scene
                                    uint32_t owner_tag = 0);
 
         /** 便捷入口：Staging -> Device-Local 缓冲（BufferOwner）多段区域拷贝（一次提交、一次完成回调） */
-        uint64_t EnqueueBufferCopyRegions(DeviceBuffer *staging, BufferOwner *target,
+        uint64_t EnqueueBufferCopyRegions(vk::DeviceBuffer *staging, vk::BufferOwner *target,
                                    const ValueArray<BufferCopyRegion> &regions,
                                    UploadPriority priority = UploadPriority::Normal,
                                    void (*on_complete)(GpuUploadTask *, void *) = nullptr,
@@ -266,7 +266,7 @@ namespace hgl::scene
         QuiesceOutcome QuiesceOwner(uint32_t owner_tag);
 
         /** 上传车道（nullptr = 未初始化）；主帧渲染提交前对 GetUploadLaneValue() 发起等待 */
-        Semaphore *GetUploadLane() const { return upload_lane_; }
+        vk::Semaphore *GetUploadLane() const { return upload_lane_; }
 
         /** 已提交的最新信号值（0 = 从未派发 ⇒ 无需等待） */
         uint64_t GetUploadLaneValue() const { return upload_lane_value_; }
@@ -286,7 +286,7 @@ namespace hgl::scene
          * 不再登记这里的包装器：派发端受理任意队列的凭据，只登记上传队列会让
          * 渲染目标队列的记录永远 Unknown。
          */
-        DeviceQueue *GetTransferQueue() const { return transfer_queue_; }
-        DeviceQueue *GetGraphicsQueue() const { return graphics_queue_; }
+        vk::DeviceQueue *GetTransferQueue() const { return transfer_queue_; }
+        vk::DeviceQueue *GetGraphicsQueue() const { return graphics_queue_; }
     };
 }

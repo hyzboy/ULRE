@@ -89,7 +89,7 @@ namespace hgl::mtl
      * @note 车道自建的任务池线程数默认为 2：配方 / 数据块都是小文件，
      *       线程多了只是在磁盘队列上互相打转。
      */
-    class MaterialAsyncLoadLane : public AssetAdmissionGate
+    class MaterialAsyncLoadLane : public scene::AssetAdmissionGate
     {
         NO_COPY_NO_MOVE(MaterialAsyncLoadLane)
 

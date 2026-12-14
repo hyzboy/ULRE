@@ -45,53 +45,53 @@ namespace
 
     namespace
     {
-        GeometryVertexFormat CreateGizmoGeometryVertexFormat()
+        scene::GeometryVertexFormat CreateGizmoGeometryVertexFormat()
         {
-            GeometryVertexFormat gvf;
-            gvf.Add(VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3, sizeof(float) * 3);
+            scene::GeometryVertexFormat gvf;
+            gvf.Add(graph::VertexSemantic::Position, VK_FORMAT_R32G32B32_SFLOAT, 3, sizeof(float) * 3);
             return gvf;
         }
 
-        static GraphicsContext *graphics_context=nullptr;
+        static scene::GraphicsContext *graphics_context=nullptr;
 
         struct GizmoResource
         {
             using ColorDataAccessor =
-                GlobalSSBODataAccessor;
+                scene::GlobalSSBODataAccessor;
 
             ColorDataAccessor color_row_accessors[size_t(GizmoColor::RANGE_SIZE)]{};
-            GlobalSSBOBinding color_bindings[size_t(GizmoColor::RANGE_SIZE)]{};
-            VertexDataManager * vdm = nullptr;
+            scene::GlobalSSBOBinding color_bindings[size_t(GizmoColor::RANGE_SIZE)]{};
+            scene::VertexDataManager * vdm = nullptr;
             ::hgl::mtl::MaterialRecipe base_recipe{};
 
-            GeometryCreater *  prim_creater = nullptr;
+            scene::GeometryCreater *  prim_creater = nullptr;
         };
 
         static GizmoResource    gizmo_triangle{};
 
         struct GizmoMesh
         {
-            Geometry *geometry;
-            PrimitiveAsset asset;
+            scene::Geometry *geometry;
+            scene::PrimitiveAsset asset;
 
         public:
 
-            void Create(Geometry *p)
+            void Create(scene::Geometry *p)
             {
                 geometry=p;
-                asset = PrimitiveAsset(geometry, &gizmo_triangle.base_recipe, PrimitiveType::Triangles);
+                asset = scene::PrimitiveAsset(geometry, &gizmo_triangle.base_recipe, graph::PrimitiveType::Triangles);
             }
 
             void Clear()
             {
-                asset = PrimitiveAsset();
+                asset = scene::PrimitiveAsset();
                 geometry=nullptr;
             }
         };//class GizmoMesh
 
         GizmoMesh         gizmo_mesh[size_t(GizmoShape::RANGE_SIZE)]{};
 
-        void InitGizmoMesh(const GizmoShape &gs,Geometry *geometry)
+        void InitGizmoMesh(const GizmoShape &gs,scene::Geometry *geometry)
         {
             if(!geometry)
                 return;
@@ -155,7 +155,7 @@ namespace
             if(!graphics_context)
                 return(false);
 
-            VulkanDevice *device=graphics_context->GetDevice();
+            vk::VulkanDevice *device=graphics_context->GetDevice();
 
             if(!device)
                 return(false);
@@ -164,7 +164,7 @@ namespace
             if(!gizmo_mtl_manager)
                 return(false);
 
-            const GeometryVertexFormat gizmo_gvf = CreateGizmoGeometryVertexFormat();
+            const scene::GeometryVertexFormat gizmo_gvf = CreateGizmoGeometryVertexFormat();
 
             {
                 if(!InitColorSSBO(&gizmo_triangle))
@@ -182,78 +182,78 @@ namespace
 
                 if(!gizmo_triangle.vdm->Init(   HGL_SIZE_1MB,       //最大顶点数量
                                                 HGL_SIZE_1MB,       //最大索引数量
-                                                IndexType::U32))    //索引类型
+                                                vk::IndexType::U32))    //索引类型
                     return(false);
             }
 
             {
-                gizmo_triangle.prim_creater=new GeometryCreater(gizmo_triangle.vdm);
+                gizmo_triangle.prim_creater=new scene::GeometryCreater(gizmo_triangle.vdm);
 
                 if(!gizmo_triangle.prim_creater)
                     return(false);
             }
 
             {
-                using namespace inline_geometry;
+                using namespace scene::inline_geometry;
 
                 {
-                    InitGizmoMesh(GizmoShape::Square,CreatePlaneSqaure(gizmo_triangle.prim_creater));
+                    InitGizmoMesh(GizmoShape::Square,scene::inline_geometry::CreatePlaneSqaure(gizmo_triangle.prim_creater));
                 }
 
                 {
-                    CircleCreateInfo cci;
+                    scene::inline_geometry::CircleCreateInfo cci;
 
                     cci.center=math::Vector2f(0,0);
                     cci.radius=math::Vector2f(0.5,0.5);
                     cci.field_count=16;
                     cci.has_center=false;
 
-                    InitGizmoMesh(GizmoShape::Circle,CreateCircle3DByIndexTriangles(gizmo_triangle.prim_creater,&cci));
+                    InitGizmoMesh(GizmoShape::Circle,scene::inline_geometry::CreateCircle3DByIndexTriangles(gizmo_triangle.prim_creater,&cci));
                 }
 
                 {
-                    CubeCreateInfo cci;
+                    scene::inline_geometry::CubeCreateInfo cci;
 
-                    cci.ntb = NTBType::Normal;
+                    cci.ntb = scene::NTBType::Normal;
                     cci.tex_coord=false;
 
-                    InitGizmoMesh(GizmoShape::Cube,CreateCube(gizmo_triangle.prim_creater,&cci));
+                    InitGizmoMesh(GizmoShape::Cube,scene::inline_geometry::CreateCube(gizmo_triangle.prim_creater,&cci));
                 }
 
                 {
-                    InitGizmoMesh(GizmoShape::Sphere,CreateSphere(gizmo_triangle.prim_creater,16));
+                    InitGizmoMesh(GizmoShape::Sphere,scene::inline_geometry::CreateSphere(gizmo_triangle.prim_creater,16));
                 }
 
                 {
-                    ConeCreateInfo cci;
+                    scene::inline_geometry::ConeCreateInfo cci;
 
                     cci.radius      =GIZMO_CONE_RADIUS;         //圆锥半径
                     cci.halfExtend  =1;                 //圆锤一半高度
                     cci.numberSlices=16;        //圆锥底部分割数
                     cci.numberStacks=3;         //圆锥高度分割数
 
-                    InitGizmoMesh(GizmoShape::Cone,CreateCone(gizmo_triangle.prim_creater,&cci));
+                    InitGizmoMesh(GizmoShape::Cone,scene::inline_geometry::CreateCone(gizmo_triangle.prim_creater,&cci));
                 }
 
                 {
-                    struct CylinderCreateInfo cci;
+                    struct scene::inline_geometry::CylinderCreateInfo cci;
 
                     cci.halfExtend  =1;         //圆柱一半高度
                     cci.numberSlices=16;        //圆柱底部分割数
                     cci.radius      =1;         //圆柱半径
 
-                    InitGizmoMesh(GizmoShape::Cylinder,CreateCylinder(gizmo_triangle.prim_creater,&cci));
+                    InitGizmoMesh(GizmoShape::Cylinder,scene::inline_geometry::CreateCylinder(gizmo_triangle.prim_creater,&cci));
                 }
 
                 {
-                    struct TorusCreateInfo tci;
+                    struct scene::inline_geometry::TorusCreateInfo tci;
 
                     tci.innerRadius=0.975;
                     tci.outerRadius=1.0;
                     tci.numberSlices=64;
                     tci.numberStacks=8;
 
-                    InitGizmoMesh(GizmoShape::Torus,CreateTorus(gizmo_triangle.prim_creater,&tci));
+                    InitGizmoMesh(GizmoShape::Torus,scene::inline_geometry::CreateTorus(gizmo_triangle.prim_creater,&tci));
                 }
 
                 ENUM_CLASS_FOR(GizmoShape,int,i)
@@ -267,14 +267,14 @@ namespace
         }
     }//namespace
 
-    bool InitGizmoResource(GraphicsContext *gc)
+    bool InitGizmoResource(scene::GraphicsContext *gc)
     {
         if(!gc)
             return(false);
 
         graphics_context=gc;
 
-        VulkanDevice *device=graphics_context->GetDevice();
+        vk::VulkanDevice *device=graphics_context->GetDevice();
         if(!device)
             return(false);
 
@@ -313,13 +313,13 @@ namespace
         return &gizmo_triangle.base_recipe;
     }
 
-    const GlobalSSBOBinding *GetGizmoColorBinding(const GizmoColor &color)
+    const scene::GlobalSSBOBinding *GetGizmoColorBinding(const GizmoColor &color)
     {
         RANGE_CHECK_RETURN_NULLPTR(color)
         return gizmo_triangle.color_bindings + size_t(color);
     }
 
-    const PrimitiveAsset *GetGizmoMeshAsset(const GizmoShape &shape)
+    const scene::PrimitiveAsset *GetGizmoMeshAsset(const GizmoShape &shape)
     {
         if(!graphics_context)
             return nullptr;

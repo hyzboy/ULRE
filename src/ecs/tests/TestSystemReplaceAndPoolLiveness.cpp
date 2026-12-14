@@ -21,6 +21,8 @@
 #include <iterator>
 #include <string>
 #include <vector>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 using namespace hgl;
 using namespace hgl::ecs;

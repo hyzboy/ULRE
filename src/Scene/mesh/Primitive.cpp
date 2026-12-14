@@ -8,14 +8,14 @@
 
 
 namespace hgl::scene{
-GeometryDataBuffer::GeometryDataBuffer(const uint32_t c,IndexBuffer *ib,VertexDataManager *_vdm,
+GeometryDataBuffer::GeometryDataBuffer(const uint32_t c,vk::IndexBuffer *ib,VertexDataManager *_vdm,
                                        BufferHandle _ibo_handle)
 {
     vab_count=c;
 
     vab_list=zero_new<VkBuffer>(vab_count);
     vab_offset=zero_new<VkDeviceSize>(vab_count);
-    vab_semantic=zero_new<VertexSemantic>(vab_count);
+    vab_semantic=zero_new<graph::VertexSemantic>(vab_count);
 
     ibo=WindowPointer(ib,_ibo_handle);          // 有托管句柄 ⇒ 不存裸指针（见头文件的借用窗口说明）
     ibo_handle=_ibo_handle;
@@ -54,7 +54,7 @@ void GeometryDrawRange::Set(const Geometry *geometry)
     first_index     = geometry->GetFirstIndex();
 }
 
-Primitive::Primitive(Geometry *r,ShaderProgram *material,Pipeline *p,GeometryDataBuffer *gdb)
+Primitive::Primitive(Geometry *r,vk::ShaderProgram *material,vk::Pipeline *p,GeometryDataBuffer *gdb)
 {
     geometry=r;
     pipeline=p;
@@ -78,7 +78,7 @@ bool Primitive::UpdateGeometry()
     return data_buffer->Update(geometry);
 }
 
-Primitive *DirectCreatePrimitive(Geometry *geom,ShaderProgram *material,Pipeline *p)
+Primitive *DirectCreatePrimitive(Geometry *geom,vk::ShaderProgram *material,vk::Pipeline *p)
 {
     if(!geom||!material)
         return(nullptr);
@@ -95,7 +95,7 @@ Primitive *DirectCreatePrimitive(Geometry *geom,ShaderProgram *material,Pipeline
     for(uint32_t i=0;i<attr_count;i++)
     {
         const GeometryVertexAttributeFormat *attr=gvf.Get(i);
-        if(!attr||attr->semantic==VertexSemantic::Unknown)
+        if(!attr||attr->semantic==graph::VertexSemantic::Unknown)
             continue;
 
         const VkBuffer buf=geom->GetVkBuffer(attr->semantic);
@@ -113,7 +113,7 @@ Primitive *DirectCreatePrimitive(Geometry *geom,ShaderProgram *material,Pipeline
     return(new Primitive(geom,material,p,geom_data_buffer));
 }
 
-Primitive *CreatePrimitiveRuntime(Geometry *geom, ShaderProgram *material, Pipeline *p)
+Primitive *CreatePrimitiveRuntime(Geometry *geom, vk::ShaderProgram *material, vk::Pipeline *p)
 {
     return DirectCreatePrimitive(geom, material, p);
 }
@@ -134,7 +134,7 @@ bool GeometryDataBuffer::Update(const Geometry *geom)
     {
         vab_list[i]=VK_NULL_HANDLE;
         vab_offset[i]=0;
-        vab_semantic[i]=VertexSemantic::Unknown;
+        vab_semantic[i]=graph::VertexSemantic::Unknown;
     }
 
     // 按 Geometry 自带的语义格式列表填充——每个语义一个 SSBO 槽位
@@ -145,7 +145,7 @@ bool GeometryDataBuffer::Update(const Geometry *geom)
     for(uint32_t i=0;i<attr_count;i++)
     {
         const GeometryVertexAttributeFormat *attr=gvf.Get(i);
-        if(!attr||attr->semantic==VertexSemantic::Unknown)
+        if(!attr||attr->semantic==graph::VertexSemantic::Unknown)
             continue;
 
         const VkBuffer buf=geom->GetVkBuffer(attr->semantic);

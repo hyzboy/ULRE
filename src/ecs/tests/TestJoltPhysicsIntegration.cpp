@@ -9,6 +9,8 @@
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/PhysicsSystem.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 static int g_fail = 0;
 

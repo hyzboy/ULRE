@@ -2,24 +2,24 @@
 #include<hgl/io/FileInputStream.h>
 
 namespace hgl::scene{
-template<> void VkTextureLoader<TextureCube,TextureCubeLoader>::OnExtent(VkExtent3D &extent)
+template<> void VkTextureLoader<vk::TextureCube,TextureCubeLoader>::OnExtent(VkExtent3D &extent)
 {
     extent.width    =file_header.width;
     extent.height   =file_header.height;
     extent.depth    =1;
 }
 
-template<> TextureCube *VkTextureLoader<TextureCube,TextureCubeLoader>::OnCreateTexture(TextureCreateInfo *tci)
+template<> vk::TextureCube *VkTextureLoader<vk::TextureCube,TextureCubeLoader>::OnCreateTexture(vk::TextureCreateInfo *tci)
 {
     return tex_manager->CreateTextureCube(tci);
 }
 
-TextureCube *CreateTextureCubeFromFile(TextureManager *tm,const OSString &filename,bool auto_mipmaps)
+vk::TextureCube *CreateTextureCubeFromFile(TextureManager *tm,const OSString &filename,bool auto_mipmaps)
 {
     if(!tm||!tm->GetDevice()||filename.IsEmpty())
         return(nullptr);
 
-    VkTextureLoader<TextureCube,TextureCubeLoader> loader(tm,auto_mipmaps,filename);
+    VkTextureLoader<vk::TextureCube,TextureCubeLoader> loader(tm,auto_mipmaps,filename);
 
     if(!loader.Load(filename))
         return(nullptr);

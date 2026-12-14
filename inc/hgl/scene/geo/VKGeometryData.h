@@ -37,17 +37,17 @@ protected:
     uint32_t        vertex_count;
     uint32_t        index_count;
 
-    std::vector<VAB *> vab_list;
+    std::vector<vk::VAB *> vab_list;
 
-    virtual VAB * CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name)=0;
+    virtual vk::VAB * CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name)=0;
 
 protected:
 
     /// IBO 的**非拥有观察指针**：真正的所有权由派生类按创建路径持有
     /// （device 直连自持裸指针 / BufferManager 句柄表 / VDM 共享块）。
-    IndexBuffer *   ibo;
+    vk::IndexBuffer *   ibo;
 
-    virtual IndexBuffer *CreateIBO(const uint32_t ic,const IndexType &it,const AnsiString &name)=0;
+    virtual vk::IndexBuffer *CreateIBO(const uint32_t ic,const vk::IndexType &it,const AnsiString &name)=0;
 
     /**
      * 交回上一次 `CreateIBO` 得到的 IBO，并把 `ibo` 置空。
@@ -82,20 +82,20 @@ public:
 
     const   uint32_t        GetVertexCount  ()const{return vertex_count;}
     const   uint32_t        GetVABCount     ()const;
-    const   int             GetVABIndex     (const VertexSemantic semantic)const;
+    const   int             GetVABIndex     (const graph::VertexSemantic semantic)const;
     const   GeometryVertexFormat &GetGeometryVertexFormat()const{return geometry_vertex_format;}
-            int             DeclareVertexAttribute(const VertexSemantic semantic,const VkFormat format,const uint8_t vec_size=0,const uint32_t stride=0);
-            int             DeclareVertexAttribute(const VertexInputFormat *vif);
+            int             DeclareVertexAttribute(const graph::VertexSemantic semantic,const VkFormat format,const uint8_t vec_size=0,const uint32_t stride=0);
+            int             DeclareVertexAttribute(const vk::VertexInputFormat *vif);
 
             bool            CreateAllVAB(const AnsiString &geometry_name="Geometry");     //根据 GeometryVertexFormat 创建所有 VAB
 
-            VAB *           GetVAB          (const int index)const;
-            VAB *           GetVAB          (const VertexSemantic semantic)const;
+            vk::VAB *           GetVAB          (const int index)const;
+            vk::VAB *           GetVAB          (const graph::VertexSemantic semantic)const;
 
-            VAB *           InitVAB         (const int vab_index,const void *data,const AnsiString &name="VAB");
+            vk::VAB *           InitVAB         (const int vab_index,const void *data,const AnsiString &name="VAB");
 
-            IndexBuffer *   InitIBO         (const int index_count,IndexType it,const AnsiString &name="IBO");
-            IndexBuffer *   GetIBO          (){return ibo;}
+            vk::IndexBuffer *   InitIBO         (const int index_count,vk::IndexType it,const AnsiString &name="IBO");
+            vk::IndexBuffer *   GetIBO          (){return ibo;}
             uint32_t        GetIndexCount   ()const{return index_count;}
 
             /**
@@ -117,10 +117,10 @@ public:
 
 };//class GeometryData
 
-GeometryData *CreateGeometryData(VulkanDevice *dev,const GeometryVertexFormat &gvf,const uint32_t vc);
-GeometryData *CreateGeometryData(VulkanDevice *dev,const GeometryVertexFormat &gvf,const uint32_t vc,BufferAllocPolicy policy);
+GeometryData *CreateGeometryData(vk::VulkanDevice *dev,const GeometryVertexFormat &gvf,const uint32_t vc);
+GeometryData *CreateGeometryData(vk::VulkanDevice *dev,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy policy);
 GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc);
-GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc,BufferAllocPolicy policy);
+GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy policy);
 GeometryData *CreateGeometryData(VertexDataManager *vdm,const GeometryVertexFormat &gvf,const uint32_t vc);
 /// L3-3b：带完成证据阈值的 VDM 几何数据。`retire_epoch` 是覆盖本几何子范围的
 /// 最后一条用途的提交序号；销毁时按该阈值推迟归还（见 `VertexDataManager::Retire*`）。

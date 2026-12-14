@@ -556,28 +556,28 @@ namespace
                      "0ull"),
                    "GetProvenCompletedEpoch 必须走 GetProvenCompletedSerial，未绑定返回 0"))
             ok = false;
-        if (!Check(ContainsToken(tmh.text, "void SetRetireClockQueue(DeviceQueue *queue)")
+        if (!Check(ContainsToken(tmh.text, "void SetRetireClockQueue(vk::DeviceQueue *queue)")
                 && ContainsToken(tmh.text, "uint64_t ready_epoch=UINT64_MAX;"),
                    "TextureManager 必须公开时钟绑定口，待删记录默认永久 pin"))
             ok = false;
 
         // 4) 同一所有权切片共用同一个凭据：Destory 只算一次阈值，两边都拿它。
         if (!Check(SegmentContains(tm.text,
-                     "void TextureManager::Destory(Texture *tex)",
+                     "void TextureManager::Destory(vk::Texture *tex)",
                      "PendingTextureDelete pending;",
                      "TextureRetireEpochFromSubmit(GetRetireSubmitSerial())")
                 && SegmentContains(tm.text,
-                     "void TextureManager::Destory(Texture *tex)",
+                     "void TextureManager::Destory(vk::Texture *tex)",
                      "PendingTextureDelete pending;",
                      "bindless->UnregisterTexture(tex->GetUniqueID(),ready_epoch)"),
                    "Destory 必须只算一次阈值，并把它同时交给 bindless 与待删表"))
             ok = false;
         if (!Check(SegmentContains(tm.text,
-                     "void TextureManager::UpdateUploadQueue(BindlessTextureManager *bindless_mgr)",
+                     "void TextureManager::UpdateUploadQueue(vk::BindlessTextureManager *bindless_mgr)",
                      "if (!upload_queue)",
                      "ReclaimRetiredSlots(proven_epoch)")
                 && SegmentContains(tm.text,
-                     "void TextureManager::UpdateUploadQueue(BindlessTextureManager *bindless_mgr)",
+                     "void TextureManager::UpdateUploadQueue(vk::BindlessTextureManager *bindless_mgr)",
                      "if (!upload_queue)",
                      "TextureRetireEpochProven(pending.ready_epoch,proven_epoch)"),
                    "退休泵必须用同一个已证明完成水位回收槽位与纹理本体"))

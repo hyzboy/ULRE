@@ -100,8 +100,8 @@ void UpdateTransformGizmo(GizmoECS *gizmo, const GizmoFrameInput &input);
 
 static void SyncAssetSubGizmoLocalTransforms(GizmoECS *gizmo);
 static void SyncAssetFixedPixelSizingContext(GizmoECS *gizmo,
-                                             const CameraInfo *camera_info,
-                                             const ViewportInfo *viewport_info);
+                                             const graph::CameraInfo *camera_info,
+                                             const graph::ViewportInfo *viewport_info);
 static void NormalizeScaleByPolicy(glm::vec3 &scale, bool allow_negative_scale);
 
 static bool IsAnyModeDragging(const GizmoECS *gizmo)

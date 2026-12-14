@@ -29,6 +29,8 @@
 #include <hgl/io/FileInputStream.h>
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/log/Log.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 
@@ -497,9 +499,9 @@ namespace
     // ── RP-9 目标身份与借用契约（rh4-target-owner） ─────────────────────
     void TestRenderTargetIdentityContract(const AnsiString &rt_hdr, const AnsiString &rt_cpp)
     {
-        Check(strstr(rt_hdr.c_str(), "using RenderTargetSlotMap = GenerationalSlotMap<RenderTargetTag,IRenderTarget>") != nullptr,
+        Check(strstr(rt_hdr.c_str(), "using RenderTargetSlotMap = GenerationalSlotMap<RenderTargetTag,vk::IRenderTarget>") != nullptr,
               "RP-9 目标管理持有代际身份表（载荷即目标对象）");
-        Check(strstr(rt_hdr.c_str(), "using RenderTargetBorrow = ResourceBorrow<RenderTargetTag,IRenderTarget>") != nullptr,
+        Check(strstr(rt_hdr.c_str(), "using RenderTargetBorrow = ResourceBorrow<RenderTargetTag,vk::IRenderTarget>") != nullptr,
               "RP-9 暴露目标借用类型");
         Check(strstr(rt_hdr.c_str(), "RenderTargetHandle handle;") != nullptr,
               "RP-9 登记条目携带身份");
@@ -733,7 +735,7 @@ void TestManagerPipelineDrainContract(const AnsiString &hdr, const AnsiString &c
 {
     Check(strstr(hdr.c_str(), "void DrainDeferredPipelines();") != nullptr,
           "RP-11 管理器暴露通道级管线收割入口");
-    Check(strstr(hdr.c_str(), "int PumpPipelineRetirements(const SubmissionCompletionOracle *oracle);") != nullptr,
+    Check(strstr(hdr.c_str(), "int PumpPipelineRetirements(const vk::SubmissionCompletionOracle *oracle);") != nullptr,
           "RP-11 管理器暴露逐通道 GPU 退役泵");
     Check(strstr(hdr.c_str(), "uint32 PendingPipelineRetirementCount();") != nullptr,
           "RP-11 管理器暴露待证明退役计数");

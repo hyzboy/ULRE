@@ -193,8 +193,8 @@ static int PickBestAssetVisualIndex(const std::vector<GizmoVisualPrimitive> &ite
                                     const GizmoFrameInput &input)
 {
     const math::Vector2i &mouse_coord   = input.mouse_coord;
-    const CameraInfo    *camera_info   = input.camera_info;
-    const ViewportInfo  *viewport_info = input.viewport_info;
+    const graph::CameraInfo    *camera_info   = input.camera_info;
+    const graph::ViewportInfo  *viewport_info = input.viewport_info;
     if (!root_transform.IsValid() || items.empty() || !camera_info || !viewport_info)
         return -1;
 

@@ -87,7 +87,7 @@ namespace hgl::scene
          * 本字段只携带身份，**不改变**任何既有门禁行为（就绪判定在 4c 迁到消费边界）。
          */
         hgl::GeometryHandle geometry_handle_;
-        PrimitiveType primitive_type_ = PrimitiveType::Triangles;
+        graph::PrimitiveType primitive_type_ = graph::PrimitiveType::Triangles;
         /// 变体**自持存储**（rh4-pc-4f）：构造时从入参数组复制，拷贝/移动按值传递。
         /// 不再裸借外部数组（`Entry::variants` / `sky_variant` 等），消除「外部存储
         /// 先于资产销毁 ⇒ 变体悬垂」的寿命依赖；装配与装载器副本（`owned_assets`）随之安全。
@@ -110,7 +110,7 @@ namespace hgl::scene
 
             src.geometry_ = nullptr;
             src.geometry_handle_ = {};
-            src.primitive_type_ = PrimitiveType::Triangles;
+            src.primitive_type_ = graph::PrimitiveType::Triangles;
             src.material_index_ = -1;
             src.variants_.ClearAndDeallocate();
         }
@@ -124,7 +124,7 @@ namespace hgl::scene
         PrimitiveAsset(Geometry *geo,
                        const PrimitiveVariant *variants,
                        const uint32_t variant_count,
-                       const PrimitiveType primitive_type = PrimitiveType::Triangles)
+                       const graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles)
             : geometry_(geo), primitive_type_(primitive_type)
         {
             if (variants && variant_count > 0)
@@ -133,7 +133,7 @@ namespace hgl::scene
 
         PrimitiveAsset(Geometry *geo,
                        const ::hgl::mtl::MaterialRecipe *recipe,
-                       const PrimitiveType primitive_type = PrimitiveType::Triangles,
+                       const graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles,
                        const int32_t material_index = -1)
             : geometry_(geo), primitive_type_(primitive_type), material_index_(material_index)
         {
@@ -152,7 +152,7 @@ namespace hgl::scene
                        const GeometryAsset *geometry_asset,
                        const PrimitiveVariant *variants,
                        const uint32_t variant_count,
-                       const PrimitiveType primitive_type = PrimitiveType::Triangles)
+                       const graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles)
             : geometry_(geo), primitive_type_(primitive_type)
         {
             if (variants && variant_count > 0)
@@ -206,7 +206,7 @@ namespace hgl::scene
         /// 权威装配定格用（`PrimitiveAssetRegistry` 装配段）；消费端不得改写。
         void SetGeometryHandle(const hgl::GeometryHandle handle) { geometry_handle_ = handle; }
 
-        PrimitiveType GetPrimitiveType() const { return primitive_type_; }
+        graph::PrimitiveType GetPrimitiveType() const { return primitive_type_; }
         uint32_t GetVariantCount() const { return static_cast<uint32_t>(variants_.GetCount()); }
 
         /// 源场景（glTF/`.scene`）材质表下标；-1 = 未提供（单材质场景等既有情形）。

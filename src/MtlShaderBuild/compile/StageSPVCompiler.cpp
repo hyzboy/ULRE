@@ -81,7 +81,7 @@ bool ValidateInterStageInterfaceReflection(
 
     hgl::ValueArray<uint8> mesh_flat_storage;
     ::ShaderFlatView mesh_view{};
-    if (!ReflectSPVData(mesh_spv, mesh_spv_size,
+    if (!graph::ReflectSPVData(mesh_spv, mesh_spv_size,
                         static_cast<uint32>(VK_SHADER_STAGE_MESH_BIT_EXT),
                         "main", mesh_flat_storage, mesh_view))
     {
@@ -97,7 +97,7 @@ bool ValidateInterStageInterfaceReflection(
 
     hgl::ValueArray<uint8> frag_flat_storage;
     ::ShaderFlatView frag_view{};
-    if (!ReflectSPVData(frag_spv, frag_spv_size,
+    if (!graph::ReflectSPVData(frag_spv, frag_spv_size,
                         static_cast<uint32>(VK_SHADER_STAGE_FRAGMENT_BIT),
                         "main", frag_flat_storage, frag_view))
     {
@@ -164,11 +164,11 @@ bool FinalizeShaderBuildContext(
     bool mesh_cache_hit = false;
     bool fragment_cache_hit = false;
     bool task_cache_hit = false;
-    ShaderCreateInfo *task = build_spec->GetStageShader(ShaderStage::Task);
+    ShaderCreateInfo *task = build_spec->GetStageShader(graph::ShaderStage::Task);
     ShaderCreateInfo *mesh =
-        build_spec->GetStageShader(ShaderStage::Mesh);
+        build_spec->GetStageShader(graph::ShaderStage::Mesh);
     ShaderCreateInfo *fragment =
-        build_spec->GetStageShader(ShaderStage::Fragment);
+        build_spec->GetStageShader(graph::ShaderStage::Fragment);
     if (!mesh || !fragment)
         return false;
     if (build_spec->HasProgramLink()
@@ -200,11 +200,11 @@ bool FinalizeShaderBuildContext(
     // 输出目录由 DumpStageGLSL 解析（<ShaderCacheRoot>/glsldump，不绑定机器路径）。
     // 运行时可开关，Release 同样有效 —— 这里的调用本身不判断，判断在 DumpStageGLSL 内部。
     if (const ShaderCreateInfo *mesh_si =
-            build_spec->GetStageShader(ShaderStage::Mesh))
+            build_spec->GetStageShader(graph::ShaderStage::Mesh))
         DumpStageGLSL("mesh", mesh_si->GetFinalGLSL());
 
     if (const ShaderCreateInfo *frag_si =
-            build_spec->GetStageShader(ShaderStage::Fragment))
+            build_spec->GetStageShader(graph::ShaderStage::Fragment))
         DumpStageGLSL("fs", frag_si->GetFinalGLSL());
     if (task)
         DumpStageGLSL("task", task->GetFinalGLSL());
@@ -365,7 +365,7 @@ static bool ResolveEffectiveMaterialPrivateData(
 
     // Material payloads are tracked by the material-specific enum; the generic
     // SSBOType namespace is reserved for non-material resources only.
-    return IsGlobalSSBOType(out_material_private_data);
+    return scene::IsGlobalSSBOType(out_material_private_data);
 }
 
 
@@ -422,7 +422,7 @@ ShaderBuildContext *CompileMaterialStages(
     }
 
     // ── Step 1: Config ────────────────────────────────────────────
-    const PrimitiveType primitive_type = config.primitive_type;
+    const graph::PrimitiveType primitive_type = config.primitive_type;
     if (input.primitive_type != primitive_type)
     {
         c.Fail("primitive_type mismatch (input="
@@ -461,8 +461,8 @@ ShaderBuildContext *CompileMaterialStages(
 
     const uint32_t shader_stage_bits = config.shader_stage_flag_bits != 0
         ? config.shader_stage_flag_bits
-        : uint32_t(ShaderStage::MeshFragment);
-    const bool has_task = (shader_stage_bits & uint32_t(ShaderStage::Task)) != 0;
+        : uint32_t(graph::ShaderStage::MeshFragment);
+    const bool has_task = (shader_stage_bits & uint32_t(graph::ShaderStage::Task)) != 0;
     const bool has_task_source = config.fixed_task_source && config.fixed_task_source[0];
     if (has_task != has_task_source
      || (config.program_link
@@ -487,9 +487,9 @@ ShaderBuildContext *CompileMaterialStages(
     // ── Step 5: 两份固定源直接成为最终阶段文本 ───────────────────
     // 没有文档合并/序列化：文本本身即完整编译单元，再套一层 version/define
     // 前缀会写出重复指令。
-    ShaderCreateInfo *mesh = ctx->GetStageShader(ShaderStage::Mesh);
-    ShaderCreateInfo *frag = ctx->GetStageShader(ShaderStage::Fragment);
-    ShaderCreateInfo *task = ctx->GetStageShader(ShaderStage::Task);
+    ShaderCreateInfo *mesh = ctx->GetStageShader(graph::ShaderStage::Mesh);
+    ShaderCreateInfo *frag = ctx->GetStageShader(graph::ShaderStage::Fragment);
+    ShaderCreateInfo *task = ctx->GetStageShader(graph::ShaderStage::Task);
     if (task)
     {
         if (!config.fixed_task_source || !config.fixed_task_source[0])
@@ -517,7 +517,7 @@ ShaderBuildContext *CompileMaterialStages(
         && (!config.resource_manifest
          || config.resource_manifest->texture_reference_count != 0);
     const bool has_material_ssbo_payload =
-        IsGlobalSSBOType(effective_material_private_data)
+        scene::IsGlobalSSBOType(effective_material_private_data)
         && (!config.material_definition
          || config.material_definition->vertex_varying.emit_data_index_id);
     const bool requires_recipe_runtime_rows =
@@ -703,7 +703,7 @@ bool ResolvedMaterialRequiresPayloadRow(
     bool &out_required) noexcept
 {
     out_required = false;
-    if (!IsGlobalSSBOType(material_private_data))
+    if (!scene::IsGlobalSSBOType(material_private_data))
         return true;
 
     if (!material_definition)

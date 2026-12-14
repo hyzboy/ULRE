@@ -194,7 +194,7 @@ bool SelectScenePassProfileRequest(
     PassProfileValidationDiagnostic diagnostic{};
     if (scene_profile.module_count > 0
      && ResolveScenePassProfileRequest(
-            profile_id, ShaderStage::Fragment, scene_profile,
+            profile_id, graph::ShaderStage::Fragment, scene_profile,
             out_request, diagnostic))
         return true;
 
@@ -226,8 +226,8 @@ VertexShaderNodeConfig ResolveMaterialVertexNodeConfig(
 }
 
 uint64 HashMaterialProgramBuildContext(
-    const PrimitiveType primitive_type,
-    const GeometryVertexFormat *geometry_vertex_format,
+    const graph::PrimitiveType primitive_type,
+    const scene::GeometryVertexFormat *geometry_vertex_format,
     const contract::PhysicalDeviceProfileLite *profile,
     const mtl::ShaderProgramPurpose purpose,
     const char *ambient_module_name,

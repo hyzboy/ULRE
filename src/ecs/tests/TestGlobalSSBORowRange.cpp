@@ -32,6 +32,8 @@
 #include <cstring>
 
 #include<hgl/mtl/MtlCompat.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 namespace
 {
@@ -1038,7 +1040,7 @@ namespace
         const bool failed_with_credential_retires_bounded = SegmentContains(mdb_src,
             "void MaterialDataBlockAsset::MarkFailed(const char *reason, uint64_t submit_serial)",
             "\n    }",
-            "row_lease.RetireBounded(MaterialDataRowRetireEpoch(submit_serial))")
+            "row_lease.RetireBounded(scene::MaterialDataRowRetireEpoch(submit_serial))")
             && SegmentContains(mdb_src,
             "void MaterialDataBlockAsset::MarkFailed(const char *reason, uint64_t submit_serial)",
             "\n    }",

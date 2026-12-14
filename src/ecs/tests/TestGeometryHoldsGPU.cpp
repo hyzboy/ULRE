@@ -35,6 +35,8 @@
 #include "TestVKValidationCount.h"
 
 #include <cstdint>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 

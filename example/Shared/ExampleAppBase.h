@@ -6,6 +6,9 @@
 #include "FrameDigest.h"
 #include <cstdlib>
 #include <cstring>
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::mtl;
 
 namespace ulre_example
 {
@@ -126,7 +129,7 @@ namespace ulre_example
         }
 
         /// 派生类可重载以提供自定义渲染目标（默认从 ECSContext 取）
-        virtual hgl::scene::IRenderTarget * GetActiveRenderTarget()
+        virtual hgl::vk::IRenderTarget * GetActiveRenderTarget()
         {
             auto * ctx = GetECSContext();
             return ctx ? ctx->Environment().GetRenderTarget() : nullptr;

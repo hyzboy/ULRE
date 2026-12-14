@@ -447,7 +447,7 @@ bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
     // R3-E 注入点④：重置失败 ⇒ 已录制未提交的缓冲不得释放/不得退回可用态。
     // 注入时跳过真实 vkResetCommandBuffer（避免把缓冲置于不确定状态），
     // 直接报告失败并保持 pending_run_ 原样 —— 保守即正确。
-    if (vk::SubmissionFaults::Consume(scene::kSubmissionFaultResetFail))
+    if (vk::SubmissionFaults::Consume(vk::kSubmissionFaultResetFail))
     {
         GLogError(u8"[ClusterWorkItemGen] 自有提交完成后命令缓冲重置失败（injected-reset-fail）");
         return false;
@@ -827,7 +827,7 @@ bool ClusterWorkItemGen::StreamCancel(uint32_t slot)
     StreamSlot &s = streams_[slot];
     // R3-E 注入点④：Recording（已录制未提交）状态下重置失败 ⇒ 必须留在 Recording，
     // 不得清空 recorded_cmd、不得退回 Prepared（A4/A5）。
-    if (vk::SubmissionFaults::Consume(scene::kSubmissionFaultResetFail))
+    if (vk::SubmissionFaults::Consume(vk::kSubmissionFaultResetFail))
     {
         GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 命令缓冲重置失败（injected-reset-fail）", slot);
         return false;
@@ -857,7 +857,7 @@ bool ClusterWorkItemGen::StreamTryRetire(uint32_t slot, vk::DeviceQueue &queue)
     if (!queue.IsSubmissionComplete(s.token))
         return false;
     // R3-E 注入点④：完成后重置失败 ⇒ token 不得清空、状态不得进入 Complete。
-    if (vk::SubmissionFaults::Consume(scene::kSubmissionFaultResetFail))
+    if (vk::SubmissionFaults::Consume(vk::kSubmissionFaultResetFail))
     {
         GLogError(u8"[ClusterWorkItemGen] 帧槽 %u 完成后命令缓冲重置失败（injected-reset-fail）", slot);
         return false;

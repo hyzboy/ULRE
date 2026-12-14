@@ -20,7 +20,7 @@ struct GeometryDataBuffer
     uint32_t            geometry_id = 0;
     uint32_t            vab_count;
     VkBuffer *          vab_list;
-    VertexSemantic *    vab_semantic;       //每个 binding 的顶点语义（Update 按 VIF 填充——SSBO 顶点绑定用）
+    graph::VertexSemantic *    vab_semantic;       //每个 binding 的顶点语义（Update 按 VIF 填充——SSBO 顶点绑定用）
 
     // 理论上讲，每个VAB绑定时都是可以指定byte offsets的。但是随后Draw时，又可以指定vertexOffset。
     // 在我们支持的两种draw模式中，一种是每个模型一批VAB，所有VAB的offset都是0。
@@ -38,7 +38,7 @@ private:
      * （同一翻译单元内，且都必须走 `WindowPointer`），读取只经
      * `GetUnmanagedIBO()`：托管路径（`ibo_handle` 有效）恒返回 `nullptr`。
      */
-    IndexBuffer *       ibo;
+    vk::IndexBuffer *       ibo;
 
 public:
     /**
@@ -66,7 +66,7 @@ public:
      *
      * 非托管路径（`ibo_handle` 无效）原样保留裸指针：那里没有别的身份可用。
      */
-    static IndexBuffer *WindowPointer(IndexBuffer *ib, const BufferHandle &handle)
+    static vk::IndexBuffer *WindowPointer(vk::IndexBuffer *ib, const BufferHandle &handle)
     {
         return handle.IsValid() ? nullptr : ib;
     }
@@ -80,13 +80,13 @@ public:
      * 托管路径恒为 `nullptr`（地址不允许在借用窗口之外存在）；需要 IBO 的代码
      * 必须走 `Geometry::GetIBO()` 重新借用，或按 `ibo_handle` 重解析。
      */
-    IndexBuffer *GetUnmanagedIBO() const { return ibo; }
+    vk::IndexBuffer *GetUnmanagedIBO() const { return ibo; }
 
     VertexDataManager * vdm;             //只是用来区分和比较的，不实际使用
 
 public:
 
-    GeometryDataBuffer(const uint32_t,IndexBuffer *,VertexDataManager *_v=nullptr,
+    GeometryDataBuffer(const uint32_t,vk::IndexBuffer *,VertexDataManager *_v=nullptr,
                        BufferHandle _ibo_handle=BufferHandle());
     ~GeometryDataBuffer();
 
@@ -101,9 +101,9 @@ public:
      * 偏序，不能作为容器排序的严格全序依据。
      */
     static std::strong_ordering CompareIBO(const BufferHandle &left_handle,
-                                           const IndexBuffer *left_pointer,
+                                           const vk::IndexBuffer *left_pointer,
                                            const BufferHandle &right_handle,
-                                           const IndexBuffer *right_pointer)
+                                           const vk::IndexBuffer *right_pointer)
     {
         const bool left_managed  = left_handle.IsValid();
         const bool right_managed = right_handle.IsValid();

@@ -44,6 +44,8 @@
 
 #ifdef _MSC_VER
 #include<crtdbg.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 #endif
 
 using namespace hgl;

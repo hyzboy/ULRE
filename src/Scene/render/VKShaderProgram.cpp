@@ -11,7 +11,7 @@
 
 namespace hgl::vk{
 
-ShaderProgram::ShaderProgram(const AnsiString &n,const hgl::mtl::ShaderBuildContext *ctx)
+vk::ShaderProgram::ShaderProgram(const AnsiString &n,const hgl::mtl::ShaderBuildContext *ctx)
 {
     name=n;
     geometry=ctx->GetPrimitiveType();
@@ -20,14 +20,14 @@ ShaderProgram::ShaderProgram(const AnsiString &n,const hgl::mtl::ShaderBuildCont
     program_key=ctx->GetProgramLink().BuildKey();
 
     // mesh 化后无 VBO 顶点输入布局（VS 遗留 vertex_input 已删）
-    shader_maps=new ShaderModuleMap;
+    shader_maps=new vk::ShaderModuleMap;
 
     GLogVerbose(u8"[ShaderProgramLifecycle] ctor ptr=0x%llx name=%s",
                 static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(this)),
                 name.c_str());
 }
 
-ShaderProgram::~ShaderProgram()
+vk::ShaderProgram::~ShaderProgram()
 {
     GLogVerbose(u8"[ShaderProgramLifecycle] dtor ptr=0x%llx name=%s",
                 static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(this)),
@@ -35,7 +35,7 @@ ShaderProgram::~ShaderProgram()
     delete shader_maps;             //不用SAFE_CLEAR是因为这个一定会有
 }
 
-const VkPipelineLayout ShaderProgram::GetPipelineLayout()const
+const VkPipelineLayout vk::ShaderProgram::GetPipelineLayout()const
 {
     return pipeline_layout;
 }

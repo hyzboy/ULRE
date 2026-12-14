@@ -31,7 +31,7 @@ SamplerManager::~SamplerManager()
     }
 }
 
-Sampler *SamplerManager::CreateSampler(VkSamplerCreateInfo *sci)
+vk::Sampler *SamplerManager::CreateSampler(VkSamplerCreateInfo *sci)
 {
     auto dev = GetDevice();
 
@@ -41,7 +41,7 @@ Sampler *SamplerManager::CreateSampler(VkSamplerCreateInfo *sci)
     // sci 为 nullptr 时由设备侧使用其默认预设：本层不注入任何默认值，
     // 保证「预设行为不变」（调用方给什么就用什么）。
     // TrackObject 已在设备侧单点完成（c22-sampler），此处不再补登。
-    Sampler *sampler = dev->CreateSampler(sci);
+    vk::Sampler *sampler = dev->CreateSampler(sci);
 
     if (!sampler)
         return nullptr;
@@ -58,7 +58,7 @@ Sampler *SamplerManager::CreateSampler(VkSamplerCreateInfo *sci)
     return sampler;
 }
 
-bool SamplerManager::Release(Sampler *s)
+bool SamplerManager::Release(vk::Sampler *s)
 {
     if (!s)
         return false;
@@ -69,7 +69,7 @@ bool SamplerManager::Release(Sampler *s)
     if (!handle.IsValid())
         return false;
 
-    Sampler *payload = nullptr;
+    vk::Sampler *payload = nullptr;
 
     switch (sampler_slots.ReleaseSlot(handle, payload))
     {
@@ -89,7 +89,7 @@ bool SamplerManager::Release(Sampler *s)
 
 void SamplerManager::DrainDeferredDestroy()
 {
-    ValueArray<Sampler *> pending;
+    ValueArray<vk::Sampler *> pending;
 
     sampler_slots.TakePendingReleased(pending);
 
@@ -99,7 +99,7 @@ void SamplerManager::DrainDeferredDestroy()
 
 SamplerSlotMap::CloseResult SamplerManager::CloseAll(SamplerSlotMap::CloseBlockers *out_blockers)
 {
-    ValueArray<Sampler *> alive;
+    ValueArray<vk::Sampler *> alive;
 
     const SamplerSlotMap::CloseResult result =
         sampler_slots.TryCloseAndTakeAlive(alive, nullptr, out_blockers);

@@ -17,27 +17,27 @@ public:
         imageSubresource.aspectMask=aspect_mask;
     }
 
-    BufferImageCopy(const Texture2D *tex):BufferImageCopy()
+    BufferImageCopy(const vk::Texture2D *tex):BufferImageCopy()
     {
         imageSubresource.aspectMask=tex->GetAspect();
         SetRectScope(tex->GetWidth(),tex->GetHeight());
     }
 
     template<typename T>
-    BufferImageCopy(const Texture2D *tex,const RectScope2<T> &rs):BufferImageCopy()
+    BufferImageCopy(const vk::Texture2D *tex,const RectScope2<T> &rs):BufferImageCopy()
     {
         imageSubresource.aspectMask=tex->GetAspect();
         SetRectScope(rs);
     }
 
-    BufferImageCopy(const Texture2DArray *tex):BufferImageCopy()
+    BufferImageCopy(const vk::Texture2DArray *tex):BufferImageCopy()
     {
         imageSubresource.aspectMask=tex->GetAspect();
         SetRectScope(tex->GetWidth(),tex->GetHeight());
     }
 
     template<typename T>
-    BufferImageCopy(const Texture2DArray *tex,const RectScope2<T> &rs,const uint32_t bl,const uint32_t lc):BufferImageCopy()
+    BufferImageCopy(const vk::Texture2DArray *tex,const RectScope2<T> &rs,const uint32_t bl,const uint32_t lc):BufferImageCopy()
     {
         imageSubresource.aspectMask     =tex->GetAspect();
         imageSubresource.baseArrayLayer =bl;
@@ -45,7 +45,7 @@ public:
         SetRectScope(rs);
     }
 
-    BufferImageCopy(const TextureCube *tex):BufferImageCopy()
+    BufferImageCopy(const vk::TextureCube *tex):BufferImageCopy()
     {
         imageSubresource.aspectMask=tex->GetAspect();
         imageSubresource.layerCount=6;

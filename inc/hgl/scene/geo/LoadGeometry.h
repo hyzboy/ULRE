@@ -22,7 +22,7 @@ namespace hgl::scene
 
     class GpuUploadQueue;
 
-    Geometry *LoadGeometry(VulkanDevice *device,
+    Geometry *LoadGeometry(vk::VulkanDevice *device,
                            const GeometryVertexFormat &geometry_vertex_format,
                            const OSString &filename);
 
@@ -40,12 +40,12 @@ namespace hgl::scene
      * @note 调用即移交流的**所有权**（成功由 minipack 读取器释放，失败就地释放），
      *       调用方在返回后无论成败都不得再 delete、读取或复用该流。
      */
-    Geometry *LoadGeometryFromStream(VulkanDevice *device,
+    Geometry *LoadGeometryFromStream(vk::VulkanDevice *device,
                                      const GeometryVertexFormat &geometry_vertex_format,
                                      io::InputStream *stream,
                                      const OSString &debug_name);
 
-    Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,
+    Geometry *LoadGeometryFromMiniPackBytes(vk::VulkanDevice *device,
                                             const GeometryVertexFormat &geometry_vertex_format,
                                             const void *bytes,
                                             uint32 size,
@@ -75,10 +75,10 @@ namespace hgl::scene
      * @param staging     已 Map 的 TRANSFER_SRC staging 缓冲（host 可见），bytes 指向其映射内存
      * @param bytes,size  staging 内的 minipack 字节（调用方从 Map 得到）
      */
-    void LoadGeometryFromStagingAsync(VulkanDevice *device,
+    void LoadGeometryFromStagingAsync(vk::VulkanDevice *device,
                                       const GeometryVertexFormat &geometry_vertex_format,
                                       GpuUploadQueue *queue,
-                                      DeviceBuffer *staging,
+                                      vk::DeviceBuffer *staging,
                                       const void *bytes,
                                       uint32 size,
                                       const OSString &debug_name,

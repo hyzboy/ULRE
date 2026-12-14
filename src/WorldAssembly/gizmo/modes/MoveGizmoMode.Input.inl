@@ -106,8 +106,8 @@ void MoveGizmoMode::ApplyDrag(const GizmoFrameInput &input,
                                const hgl::ecs::TransformAccessor &root_transform)
 {
     const math::Vector2i &mouse = input.mouse_coord;
-    const CameraInfo    *cam   = input.camera_info;
-    const ViewportInfo  *vp    = input.viewport_info;
+    const graph::CameraInfo    *cam   = input.camera_info;
+    const graph::ViewportInfo  *vp    = input.viewport_info;
     if (!root_transform.IsValid() || !drag.active)
         return;
 

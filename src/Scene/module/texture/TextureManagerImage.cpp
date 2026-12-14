@@ -8,7 +8,7 @@ namespace hgl::scene{
 VkImage TextureManager::CreateImage(VkImageCreateInfo *ici)
 {
     if(!ici)return(VK_NULL_HANDLE);
-    if(!CheckVulkanFormat(ici->format))return(VK_NULL_HANDLE);
+    if(!vk::CheckVulkanFormat(ici->format))return(VK_NULL_HANDLE);
     if(ici->extent.width*ici->extent.height*ici->extent.depth*ici->arrayLayers<=0)return(VK_NULL_HANDLE);
 
     VkImage image;
@@ -16,7 +16,7 @@ VkImage TextureManager::CreateImage(VkImageCreateInfo *ici)
     if(vkCreateImage(GetVkDevice(),ici, nullptr, &image)!=VK_SUCCESS)
         return(nullptr);
 
-    VulkanDevice *owner = VulkanDevice::FromDevice(GetVkDevice());
+    vk::VulkanDevice *owner = vk::VulkanDevice::FromDevice(GetVkDevice());
     if (owner)
         owner->TrackObject(VK_OBJECT_TYPE_IMAGE, (uint64_t)(uintptr_t)image, "Image");
     return image;

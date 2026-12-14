@@ -35,7 +35,7 @@ namespace hgl::mtl
     /// 组合值没有逐值拼写表可言）。
     struct HGL_ASSET_STRUCT ShaderStageKey
     {
-        ShaderStage stage = ShaderStage::Mesh;
+        graph::ShaderStage stage = graph::ShaderStage::Mesh;
         uint64 definition_hash = 0;
         uint64 compile_inputs_hash = 0;
         uint64 interface_hash = 0;

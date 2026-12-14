@@ -28,7 +28,7 @@ bool MaterialTextureReferencePool::Matches(
 }
 
 bool MaterialTextureReferencePool::Initialize(
-    VulkanDevice *device,
+    vk::VulkanDevice *device,
     const ::hgl::mtl::ResolvedMaterial &definition,
     const ::hgl::mtl::MaterialTextureReferenceLayout &layout)
 {
@@ -138,8 +138,8 @@ bool MaterialTextureReferencePool::Acquire(
         return false;
     }
 
-    const ActiveRowPool::RowID row_index = row_pool.Acquire();
-    if (row_index == ActiveRowPool::InvalidRowID)
+    const vk::ActiveRowPool::RowID row_index = row_pool.Acquire();
+    if (row_index == vk::ActiveRowPool::InvalidRowID)
     {
         GLogError(
             "[MaterialTextureReferencePool] exhausted definition=%s live=%u capacity=%u",
@@ -228,7 +228,7 @@ uint64_t MaterialTextureReferencePool::GetRowTouchSerial(
     const noexcept
 {
     if (!IsOwnedAllocation(allocation))
-        return ActiveRowPool::UnknownTouchSerial;
+        return vk::ActiveRowPool::UnknownTouchSerial;
 
     return row_pool.GetRowTouchSerial(allocation.row_index);
 }
@@ -244,7 +244,7 @@ bool MaterialTextureReferencePool::RetireByEvidence(
     // ActiveRowPool::Release 当成立即归还，故绝不能走 ReleaseByEvidence 的退化分支。
     const uint64_t touch_serial =
         row_pool.GetRowTouchSerial(allocation.row_index);
-    if (touch_serial == ActiveRowPool::UnknownTouchSerial)
+    if (touch_serial == vk::ActiveRowPool::UnknownTouchSerial)
         return false;
 
     // 与 Retire 同一回收域（owner = nullptr），由 CollectRetired 在证明完成后收割。
@@ -287,7 +287,7 @@ bool MaterialTextureReferencePool::ReferencesTextureHandle(
 
 void MaterialTextureReferencePool::CollectRetired(
     const uint64_t completed_epoch){
-    ValueArray<ActiveRowPool::RowID> recycled;
+    ValueArray<vk::ActiveRowPool::RowID> recycled;
     const uint32_t collected =
         row_pool.CollectRecyclable(completed_epoch, &recycled);
 

@@ -84,29 +84,29 @@ namespace hgl::scene::inline_geometry
         if(!pc->Init("HexSphere", vertex_count, index_count))
             return nullptr;
 
-        auto pos = pc->GetTypedArrayView<TypedArrayView3f>(VAN::Position);
-        auto nrm = pc->GetTypedArrayView<TypedArrayView3f>(VAN::Normal);
-        auto tan = pc->GetTypedArrayView<TypedArrayView3f>(VAN::Tangent);
+        auto pos = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Position);
+        auto nrm = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Normal);
+        auto tan = pc->GetTypedArrayView<vk::TypedArrayView3f>(graph::VAN::Tangent);
 
         if(!pos.IsValid())
             return nullptr;
 
         // RG16F/RG8 压缩法线（octahedral）：Normal VAB 为压缩格式时用 2 分量编码
-        VAB *nrm_vab = pc->GetVAB(VAN::Normal);
+        vk::VAB *nrm_vab = pc->GetVAB(graph::VAN::Normal);
         const bool nrm_rg8  = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R8G8_UNORM);
         const bool nrm_rg16f = (nrm_vab && nrm_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
-        TypedArrayView2u8 nrm2u8 = nrm_rg8  ? pc->GetTypedArrayView<TypedArrayView2u8>(VAN::Normal) : TypedArrayView2u8();
-        TypedArrayView2hf nrm2   = nrm_rg16f ? pc->GetTypedArrayView<TypedArrayView2hf>(VAN::Normal) : TypedArrayView2hf();
+        vk::TypedArrayView2u8 nrm2u8 = nrm_rg8  ? pc->GetTypedArrayView<vk::TypedArrayView2u8>(graph::VAN::Normal) : vk::TypedArrayView2u8();
+        vk::TypedArrayView2hf nrm2   = nrm_rg16f ? pc->GetTypedArrayView<vk::TypedArrayView2hf>(graph::VAN::Normal) : vk::TypedArrayView2hf();
 
         // UV 压缩格式分派（与 GeometryBuilder 的写法一致）：
         // TexCoord 槽位的实际格式由外部传入的 GeometryVertexFormat 决定，可能是
         // RG16F(VF_V2HF) 也可能是 RG32F(VF_V2F)。GetTypedArrayView **不做格式校验**，
         // 用 TypedArrayView2f 往 RG16F 槽位写 float2 会按 4B/顶点的 stride 写入
         // 8B/顶点 —— 既越界覆盖后续属性，又把 half 数据按 float 解释，uv 全成乱值。
-        VAB *uv_vab = pc->GetVAB(VAN::TexCoord);
+        vk::VAB *uv_vab = pc->GetVAB(graph::VAN::TexCoord);
         const bool uv_rg16f = (uv_vab && uv_vab->GetFormat() == VK_FORMAT_R16G16_SFLOAT);
-        TypedArrayView2hf uv2 = uv_rg16f      ? pc->GetTypedArrayView<TypedArrayView2hf>(VAN::TexCoord) : TypedArrayView2hf();
-        TypedArrayView2f  uv1 = (uv_vab && !uv_rg16f) ? pc->GetTypedArrayView<TypedArrayView2f>(VAN::TexCoord) : TypedArrayView2f();
+        vk::TypedArrayView2hf uv2 = uv_rg16f      ? pc->GetTypedArrayView<vk::TypedArrayView2hf>(graph::VAN::TexCoord) : vk::TypedArrayView2hf();
+        vk::TypedArrayView2f  uv1 = (uv_vab && !uv_rg16f) ? pc->GetTypedArrayView<vk::TypedArrayView2f>(graph::VAN::TexCoord) : vk::TypedArrayView2f();
 
         // 写顶点属性：法线=单位方向，切线取经向方向（在极点退化时给固定值）
         for(const auto &v:verts)
@@ -163,8 +163,8 @@ namespace hgl::scene::inline_geometry
 
         // ç´¢å¼ï¼é¡ºæ¶éä¸ºæ­£é¢ï¼ç´æ¥æ?tris ä¸­ç (a,b,c) é¡ºåºå?
         {
-            const IndexType it = pc->GetIndexType();
-            if (pc->GetIndexType() == IndexType::U32) {
+            const vk::IndexType it = pc->GetIndexType();
+            if (pc->GetIndexType() == vk::IndexType::U32) {
                 auto im = pc->GetIndexAccessor<uint32>();
                 uint32 *ip = im;
                 for(const auto &t : tris){ *ip++=t.a; *ip++=t.b; *ip++=t.c; }

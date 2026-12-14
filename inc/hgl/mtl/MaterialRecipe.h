@@ -95,7 +95,7 @@ namespace hgl::mtl
     struct MaterialTextureDeclaration
     {
         std::string      name;                                        // TOML/GLSL texture key, such as "base_color".
-        SamplerType      sampler_type = SamplerType::Sampler2D;       // GLSL sampler kind（真源见 TextureSamplerTypeDef.h）。
+        graph::SamplerType      sampler_type = graph::SamplerType::Sampler2D;       // GLSL sampler kind（真源见 TextureSamplerTypeDef.h）。
         bool             required     = false;                         // Missing binding is an explicit error.
         uint32_t         channels     = 0;                             // 0 = 由纹素格式决定；2 = 双通道法线(XY)，Z 由 shader 还原
     };
@@ -128,25 +128,25 @@ namespace hgl::mtl
     // （definition 中间层移除后，它是「领域是否容忍缺顶点法线」的性质）。
 
     inline GlslModuleSemantic GetGlslModuleSemanticFromVertexSemantic(
-        const VertexSemantic semantic) noexcept
+        const graph::VertexSemantic semantic) noexcept
     {
         switch (semantic)
         {
-        case VertexSemantic::Position:  return GlslModuleSemantic::Position;
-        case VertexSemantic::Normal:    return GlslModuleSemantic::Normal;
-        case VertexSemantic::Tangent:   return GlslModuleSemantic::Tangent;
-        case VertexSemantic::Bitangent: return GlslModuleSemantic::Binormal;
-        case VertexSemantic::Color:     return GlslModuleSemantic::Color;
-        case VertexSemantic::Luminance: return GlslModuleSemantic::Luminance;
-        case VertexSemantic::TexCoord:  return GlslModuleSemantic::UV0;
-        case VertexSemantic::Size:      return GlslModuleSemantic::Size;
-        case VertexSemantic::TransformID: return GlslModuleSemantic::TransformID;
+        case graph::VertexSemantic::Position:  return GlslModuleSemantic::Position;
+        case graph::VertexSemantic::Normal:    return GlslModuleSemantic::Normal;
+        case graph::VertexSemantic::Tangent:   return GlslModuleSemantic::Tangent;
+        case graph::VertexSemantic::Bitangent: return GlslModuleSemantic::Binormal;
+        case graph::VertexSemantic::Color:     return GlslModuleSemantic::Color;
+        case graph::VertexSemantic::Luminance: return GlslModuleSemantic::Luminance;
+        case graph::VertexSemantic::TexCoord:  return GlslModuleSemantic::UV0;
+        case graph::VertexSemantic::Size:      return GlslModuleSemantic::Size;
+        case graph::VertexSemantic::TransformID: return GlslModuleSemantic::TransformID;
         default:                        return GlslModuleSemantic::Unknown;
         }
     }
 
     inline GlslModuleSemanticRequirement MakeMaterialVertexSemanticRequirement(
-        const VertexSemantic semantic) noexcept
+        const graph::VertexSemantic semantic) noexcept
     {
         GlslModuleSemanticRequirement requirement;
         requirement.source = GlslModuleCapabilitySource::ProducedSemantic;
@@ -154,21 +154,21 @@ namespace hgl::mtl
         return requirement;
     }
 
-    inline VertexSemantic GetVertexSemanticFromGlslModuleSemantic(
+    inline graph::VertexSemantic GetVertexSemanticFromGlslModuleSemantic(
         const GlslModuleSemantic semantic) noexcept
     {
         switch (semantic)
         {
-        case GlslModuleSemantic::Position:  return VertexSemantic::Position;
-        case GlslModuleSemantic::Normal:    return VertexSemantic::Normal;
-        case GlslModuleSemantic::Tangent:   return VertexSemantic::Tangent;
-        case GlslModuleSemantic::Binormal:  return VertexSemantic::Bitangent;
-        case GlslModuleSemantic::Color:     return VertexSemantic::Color;
-        case GlslModuleSemantic::Luminance: return VertexSemantic::Luminance;
-        case GlslModuleSemantic::UV0:       return VertexSemantic::TexCoord;
-        case GlslModuleSemantic::TransformID: return VertexSemantic::TransformID;
-        case GlslModuleSemantic::Size:        return VertexSemantic::Size;
-        default:                                return VertexSemantic::Unknown;
+        case GlslModuleSemantic::Position:  return graph::VertexSemantic::Position;
+        case GlslModuleSemantic::Normal:    return graph::VertexSemantic::Normal;
+        case GlslModuleSemantic::Tangent:   return graph::VertexSemantic::Tangent;
+        case GlslModuleSemantic::Binormal:  return graph::VertexSemantic::Bitangent;
+        case GlslModuleSemantic::Color:     return graph::VertexSemantic::Color;
+        case GlslModuleSemantic::Luminance: return graph::VertexSemantic::Luminance;
+        case GlslModuleSemantic::UV0:       return graph::VertexSemantic::TexCoord;
+        case GlslModuleSemantic::TransformID: return graph::VertexSemantic::TransformID;
+        case GlslModuleSemantic::Size:        return graph::VertexSemantic::Size;
+        default:                                return graph::VertexSemantic::Unknown;
         }
     }
 
@@ -256,17 +256,17 @@ namespace hgl::mtl
     // 数组型采样器（声明需 array_layer / 走 texture2DArray 一族）。收敛到 SamplerType
     // 的 18 项域后，所有 array 形式一并覆盖（含 shadow / MS 数组变体）。
     inline bool IsMaterialTextureArraySampler(
-        const SamplerType sampler_type) noexcept
+        const graph::SamplerType sampler_type) noexcept
     {
         switch (sampler_type)
         {
-        case SamplerType::Sampler1DArray:
-        case SamplerType::Sampler2DArray:
-        case SamplerType::SamplerCubeArray:
-        case SamplerType::Sampler1DArrayShadow:
-        case SamplerType::Sampler2DArrayShadow:
-        case SamplerType::SamplerCubeArrayShadow:
-        case SamplerType::Sampler2DMSArray:
+        case graph::SamplerType::Sampler1DArray:
+        case graph::SamplerType::Sampler2DArray:
+        case graph::SamplerType::SamplerCubeArray:
+        case graph::SamplerType::Sampler1DArrayShadow:
+        case graph::SamplerType::Sampler2DArrayShadow:
+        case graph::SamplerType::SamplerCubeArrayShadow:
+        case graph::SamplerType::Sampler2DMSArray:
             return true;
 
         default:
@@ -862,7 +862,7 @@ namespace hgl::mtl
     /// 定义是否声明了某条顶点语义需求（`requirements = [...]` 里的项）。
     inline bool HasMaterialVertexSemanticRequirement(
         const ResolvedMaterial &definition,
-        const VertexSemantic semantic) noexcept
+        const graph::VertexSemantic semantic) noexcept
     {
         for (int i = 0; i < definition.vertex_semantic_requirements.GetCount(); ++i)
         {
@@ -887,20 +887,20 @@ namespace hgl::mtl
      * `Rotation`）既然被领域契约要求了，就不该被静默丢掉。
      */
     inline bool IsMaterialVertexSemanticRequiredForVarying(
-        const VertexSemantic semantic,
+        const graph::VertexSemantic semantic,
         const MaterialVertexVaryingConfig &varying) noexcept
     {
         switch (semantic)
         {
-        case VertexSemantic::Position:   return true;
-        case VertexSemantic::Normal:     return varying.emit_world_normal;
-        case VertexSemantic::Tangent:
-        case VertexSemantic::Bitangent:  return false;
-        case VertexSemantic::TexCoord:   return varying.emit_uv0;
-        case VertexSemantic::Color:      return varying.emit_vertex_color
+        case graph::VertexSemantic::Position:   return true;
+        case graph::VertexSemantic::Normal:     return varying.emit_world_normal;
+        case graph::VertexSemantic::Tangent:
+        case graph::VertexSemantic::Bitangent:  return false;
+        case graph::VertexSemantic::TexCoord:   return varying.emit_uv0;
+        case graph::VertexSemantic::Color:      return varying.emit_vertex_color
                                              || varying.emit_vertex_color_from_palette;
-        case VertexSemantic::Luminance:  return varying.emit_luminance;
-        case VertexSemantic::TransformID:return varying.use_transform_id_attr;
+        case graph::VertexSemantic::Luminance:  return varying.emit_luminance;
+        case graph::VertexSemantic::TransformID:return varying.use_transform_id_attr;
         default:                         return true;
         }
     }
@@ -937,9 +937,9 @@ namespace hgl::mtl
         if (definition.ntb_module_name && *definition.ntb_module_name)
             return true;
 
-        return HasMaterialVertexSemanticRequirement(definition, VertexSemantic::Normal)
-            || HasMaterialVertexSemanticRequirement(definition, VertexSemantic::Tangent)
-            || HasMaterialVertexSemanticRequirement(definition, VertexSemantic::Bitangent);
+        return HasMaterialVertexSemanticRequirement(definition, graph::VertexSemantic::Normal)
+            || HasMaterialVertexSemanticRequirement(definition, graph::VertexSemantic::Tangent)
+            || HasMaterialVertexSemanticRequirement(definition, graph::VertexSemantic::Bitangent);
     }
 
     /// 定义是否**要法线光照**（含容忍面法线兜底者）：决定要不要输出世界法线 varying。
@@ -955,7 +955,7 @@ namespace hgl::mtl
     inline bool MaterialRequiresTextureCoordinate(
         const ResolvedMaterial &definition) noexcept
     {
-        return HasMaterialVertexSemanticRequirement(definition, VertexSemantic::TexCoord);
+        return HasMaterialVertexSemanticRequirement(definition, graph::VertexSemantic::TexCoord);
     }
 
     // ─────────────────────────────────────────────────────────────

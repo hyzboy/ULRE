@@ -6,6 +6,8 @@
 #include<hgl/log/Log.h>
 #include<hgl/time/Time.h>
 #include<cstring>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 

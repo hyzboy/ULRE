@@ -54,8 +54,8 @@ namespace hgl
 
         Window *win = nullptr;
         bool owns_window = true;        ///< 窗口是否由 AppFramework 创建并拥有（外部注入时为 false）
-        VulkanInstance *inst = nullptr;
-        VulkanDevice *device = nullptr;
+        vk::VulkanInstance *inst = nullptr;
+        vk::VulkanDevice *device = nullptr;
 
         scene::GraphicsContext *graphics_context = nullptr;
         scene::SwapchainModule *sc_module = nullptr;
@@ -66,12 +66,12 @@ namespace hgl
         // ── 方案 A / R2-E：显式关闭仲裁状态 ──────────────────────────────
         // 宿主是仲裁者而不是设备贡献者：Close() 自顶向下驱动
         // ECS → GraphicsContext → device，任何一步非终态即 leak_and_report(O1)。
-        DeviceCloseReport close_report_;
+        vk::DeviceCloseReport close_report_;
         bool in_close_ = false;             ///< 重入保护（ECS/GC 关闭期可能回调宿主）
         bool close_attempted_ = false;      ///< 宿主是否已显式尝试过关闭（析构据此区分漏调用）
         bool host_trees_destroyed_ = false; ///< 宿主拥有的依赖树是否已真正拆除
 
-        DeviceCloseReport CloseImpl(const DeviceClosePolicy &policy, bool prepare_only);
+        vk::DeviceCloseReport CloseImpl(const vk::DeviceClosePolicy &policy, bool prepare_only);
 
     protected:
 
@@ -79,11 +79,11 @@ namespace hgl
 
         /// [框架内部接线] 仅供 AppFramework 初始化/resize 时使用。
         /// 应用代码要取"当前渲染目标"，请统一用 ecs::ECSContext::Environment().GetRenderTarget()（唯一权威入口）。
-        SwapchainRenderTarget *GetSwapchainRenderTarget()
+        vk::SwapchainRenderTarget *GetSwapchainRenderTarget()
         {
             return sc_module ? sc_module->GetRenderTarget() : nullptr;
         }
-        const SwapchainRenderTarget *GetSwapchainRenderTarget() const
+        const vk::SwapchainRenderTarget *GetSwapchainRenderTarget() const
         {
             return sc_module ? sc_module->GetRenderTarget() : nullptr;
         }
@@ -119,7 +119,7 @@ namespace hgl
          * GatePrepared permits destruction of work-object dependents while their host stays alive.
          * On failure retain those dependents; after releasing them, call Close() to finish shutdown.
          */
-        DeviceCloseReport PrepareClose(const DeviceClosePolicy &policy = DeviceClosePolicy::Default());
+        vk::DeviceCloseReport PrepareClose(const vk::DeviceClosePolicy &policy = vk::DeviceClosePolicy::Default());
 
         /**
          * 显式关闭整条依赖树（方案 A / R2-E）。返回终态或阻塞态报告，永不抛异常。
@@ -133,9 +133,9 @@ namespace hgl
          *   只记审计日志并正常返回；证据被消除后可再次调用重试。
          * - 析构兜底仍走同一仲裁；若未达终态则报告并终止进程，避免成员析构破坏依赖树。
          */
-        DeviceCloseReport Close(const DeviceClosePolicy &policy = DeviceClosePolicy::Default());
+        vk::DeviceCloseReport Close(const vk::DeviceClosePolicy &policy = vk::DeviceClosePolicy::Default());
 
-        const DeviceCloseReport &GetCloseReport() const { return close_report_; }
+        const vk::DeviceCloseReport &GetCloseReport() const { return close_report_; }
 
         /// 只有到达 Closed / DeviceLostFinalized 才算关闭完成。
         bool IsClosed() const { return close_report_.IsTerminalSuccess(); }
@@ -147,7 +147,7 @@ namespace hgl
     public:
         // Application state access
         Window *GetWindow() const { return win; }
-        VulkanDevice *GetDevice() const { return device; }
+        vk::VulkanDevice *GetDevice() const { return device; }
 
         // ECS access
         ecs::ECSContext *GetECSContext() { return default_ecs_context; }

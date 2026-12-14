@@ -180,7 +180,7 @@ namespace hgl::mtl
              || !MaterialWantsNormalLighting(definition))
                 return false;
 
-            return request.geometry_vertex_format->Find(VertexSemantic::Normal)
+            return request.geometry_vertex_format->Find(graph::VertexSemantic::Normal)
                 == nullptr;
         }
 
@@ -195,7 +195,7 @@ namespace hgl::mtl
              || !MaterialWantsNormalLighting(definition))
                 return false;
 
-            return request.geometry_vertex_format->Find(VertexSemantic::Normal)
+            return request.geometry_vertex_format->Find(graph::VertexSemantic::Normal)
                 != nullptr;
         }
 
@@ -514,7 +514,7 @@ namespace hgl::mtl
         ///
         /// 编好之后 `CreateShaderDirect()` 会因为该阶段已有 SPV 而跳过它。
         bool CompileFixedStage(
-            const ShaderStage stage,
+            const graph::ShaderStage stage,
             const OSString &options_root,
             const MaterialDomain domain,
             const ShaderProgramPurpose purpose,
@@ -541,9 +541,9 @@ namespace hgl::mtl
                 {
                     const ShaderLinkSpec &link = ctx.GetProgramLink();
                     const ShaderStageKey &stage_key =
-                        stage == ShaderStage::Task
+                        stage == graph::ShaderStage::Task
                             ? link.task_stage
-                            : stage == ShaderStage::Mesh
+                            : stage == graph::ShaderStage::Mesh
                                 ? link.mesh_stage
                                 : link.fragment_stage;
 
@@ -819,7 +819,7 @@ namespace hgl::mtl
                     return nullptr;
                 }
 
-                if (!CompileFixedStage(ShaderStage::Mesh,
+                if (!CompileFixedStage(graph::ShaderStage::Mesh,
                         options_root, fixed.domain, fixed.purpose, *ctx))
                 {
                     delete ctx;
@@ -827,14 +827,14 @@ namespace hgl::mtl
                 }
                 if (fixed_stage.task_source)
                 {
-                    if (!CompileFixedStage(ShaderStage::Task,
+                    if (!CompileFixedStage(graph::ShaderStage::Task,
                             options_root, fixed.domain, fixed.purpose, *ctx))
                     {
                         delete ctx;
                         return nullptr;
                     }
                 }
-                if (!CompileFixedStage(ShaderStage::Fragment,
+                if (!CompileFixedStage(graph::ShaderStage::Fragment,
                         options_root, fixed.domain, fixed.purpose, *ctx))
                 {
                     delete ctx;
@@ -909,7 +909,7 @@ namespace hgl::mtl
             return false;
         }
 
-        if (!CompileFixedStage(ShaderStage::Fragment, fixed.options_root,
+        if (!CompileFixedStage(graph::ShaderStage::Fragment, fixed.options_root,
                                fixed.domain, fixed.purpose, ctx))
         {
             out_diagnostic = GetLastDomainShaderBuildBackendError();
@@ -930,7 +930,7 @@ namespace hgl::mtl
             return false;
         }
 
-        if (!CompileFixedStage(ShaderStage::Mesh, fixed.options_root,
+        if (!CompileFixedStage(graph::ShaderStage::Mesh, fixed.options_root,
                                fixed.domain, fixed.purpose, ctx))
         {
             out_diagnostic = GetLastDomainShaderBuildBackendError();

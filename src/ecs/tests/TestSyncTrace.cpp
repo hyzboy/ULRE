@@ -7,6 +7,8 @@
 #include<hgl/thread/Thread.h>
 
 #include<cstring>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 

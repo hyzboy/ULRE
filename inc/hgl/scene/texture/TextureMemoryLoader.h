@@ -23,7 +23,7 @@ namespace hgl::scene
      *       EN: Pixel bytes are copied into a staging buffer during Load, so the caller may free
      *           data as soon as this returns.
      */
-    Texture2D *CreateTexture2DFromMemory(TextureManager *tm,
+    vk::Texture2D *CreateTexture2DFromMemory(TextureManager *tm,
                                          const void *data,
                                          int64 size,
                                          bool auto_mipmaps,
@@ -97,7 +97,7 @@ namespace hgl::scene
     uint64 CreateTexture2DFromStagingAsync(TextureManager *tm,
                                            const void *bytes,
                                            int64 size,
-                                           DeviceBuffer *staging,
+                                           vk::DeviceBuffer *staging,
                                            bool auto_mipmaps,
                                            UploadPriority priority,
                                            uint32 bindless_handle,
@@ -121,7 +121,7 @@ namespace hgl::scene
      *           mip-chain policy is documented on that function.
      */
     bool LoadTexture2DLayerFromMemory(TextureManager *tm,
-                                      Texture2DArray *ta,
+                                      vk::Texture2DArray *ta,
                                       const uint32 layer,
                                       const void *data,
                                       int64 size,

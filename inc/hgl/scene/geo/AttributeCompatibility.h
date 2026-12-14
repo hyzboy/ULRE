@@ -47,7 +47,7 @@ namespace hgl::scene
 
     struct AttributeCompatibilityRule
     {
-        VertexSemantic semantic = VertexSemantic::Unknown;
+        graph::VertexSemantic semantic = graph::VertexSemantic::Unknown;
         VkFormat source_format = VK_FORMAT_UNDEFINED;
         uint8 source_vec_size = 0;
         // 0 means "don't care": the rule matches any source stride as long as the semantic/format/vector width matches.
@@ -68,7 +68,7 @@ namespace hgl::scene
 
     inline bool MatchAttributeCompatibilityRule(
         const AttributeCompatibilityRule &rule,
-        const VertexSemantic semantic,
+        const graph::VertexSemantic semantic,
         const VkFormat source_format,
         const uint8 source_vec_size,
         const uint32 source_stride,
@@ -102,7 +102,7 @@ namespace hgl::scene
     // Look up the first registered rule that matches the given source->target pair.
     // Returns nullptr when no rule covers this combination (i.e., the mismatch is hard).
     const AttributeCompatibilityRule *FindAttributeCompatibilityRule(
-        const VertexSemantic semantic,
+        const graph::VertexSemantic semantic,
         const VkFormat source_format,
         const uint8 source_vec_size,
         const uint32 source_stride,

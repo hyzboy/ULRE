@@ -25,8 +25,8 @@ void BufferManager::AcquireDeviceAttrLifetime()
     if (dev_attr_lifetime)
         return;
 
-    if (VulkanDevice *dev = GetDevice())
-        dev_attr_lifetime = VulkanDevAttrAccess(dev->GetDevAttr());
+    if (vk::VulkanDevice *dev = GetDevice())
+        dev_attr_lifetime = vk::VulkanDevAttrAccess(dev->GetDevAttr());
 }
 
 void BufferManager::OnGraphicsContextChanged(GraphicsContext *)
@@ -34,16 +34,16 @@ void BufferManager::OnGraphicsContextChanged(GraphicsContext *)
     AcquireDeviceAttrLifetime();
 }
 
-VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *data, BufferAllocPolicy policy, SharingMode sharing_mode, const std::source_location &loc)
+vk::VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sharing_mode, const std::source_location &loc)
 {
-    VulkanDevice *device = GetDevice();
+    vk::VulkanDevice *device = GetDevice();
     if (!device || !buffer_slots)
         return nullptr;
 
     if (!buffer_slots->ReserveSlotCapacityForRegistration())
         return nullptr;
 
-    VAB *vb = device->CreateVAB(format, count, data, policy, sharing_mode, BufferUpdateClass::Default, loc);
+    vk::VAB *vb = device->CreateVAB(format, count, data, policy, sharing_mode, vk::BufferUpdateClass::Default, loc);
 
     if (!vb)
         return nullptr;
@@ -52,23 +52,23 @@ VAB *BufferManager::CreateVAB(VkFormat format, uint32_t count, const void *data,
 
     if (!handle.IsValid())
     {
-        BufferLifecycleAccess::Destroy(vb);
+        vk::BufferLifecycleAccess::Destroy(vb);
         return nullptr;
     }
 
     return vb;
 }
 
-VAB *BufferManager::CreateVAB(const ObjectNameBuilder &name, VkFormat format, uint32_t count, const void *data, BufferAllocPolicy policy, SharingMode sharing_mode, const std::source_location &loc)
+vk::VAB *BufferManager::CreateVAB(const vk::ObjectNameBuilder &name, VkFormat format, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sharing_mode, const std::source_location &loc)
 {
-    VulkanDevice *device = GetDevice();
+    vk::VulkanDevice *device = GetDevice();
     if (!device || !buffer_slots)
         return nullptr;
 
     if (!buffer_slots->ReserveSlotCapacityForRegistration())
         return nullptr;
 
-    VAB *vb = device->CreateVAB(name, format, count, data, policy, sharing_mode, BufferUpdateClass::Default, loc);
+    vk::VAB *vb = device->CreateVAB(name, format, count, data, policy, sharing_mode, vk::BufferUpdateClass::Default, loc);
 
     if (!vb)
         return nullptr;
@@ -77,22 +77,22 @@ VAB *BufferManager::CreateVAB(const ObjectNameBuilder &name, VkFormat format, ui
 
     if (!handle.IsValid())
     {
-        BufferLifecycleAccess::Destroy(vb);
+        vk::BufferLifecycleAccess::Destroy(vb);
         return nullptr;
     }
 
     return vb;
 }
 
-#define BUFFER_MANAGER_CREATE_BUFFER(name)    DeviceBuffer *BufferManager::Create##name(const AnsiString &buf_name, VkDeviceSize size, void *data, SharingMode sharing_mode, const std::source_location &loc) \
+#define BUFFER_MANAGER_CREATE_BUFFER(name)    vk::DeviceBuffer *BufferManager::Create##name(const AnsiString &buf_name, VkDeviceSize size, void *data, vk::SharingMode sharing_mode, const std::source_location &loc) \
                                               {   \
-                                                  VulkanDevice *device = GetDevice(); \
+                                                  vk::VulkanDevice *device = GetDevice(); \
                                                   if (!device || !buffer_slots) return(nullptr);    \
                                                   if (!buffer_slots->ReserveSlotCapacityForRegistration()) return(nullptr);    \
-                                                  DeviceBuffer *buf = device->Create##name(buf_name, size, data, BufferAllocPolicy::Auto, sharing_mode, BufferUpdateClass::Default, loc);   \
+                                                  vk::DeviceBuffer *buf = device->Create##name(buf_name, size, data, vk::BufferAllocPolicy::Auto, sharing_mode, vk::BufferUpdateClass::Default, loc);   \
                                                   if (!buf) return(nullptr);    \
-                                                  const BufferHandle handle = CommitManagedRegistration(buf);    \
-                                                  if (!handle.IsValid()) { BufferLifecycleAccess::Destroy(buf); return(nullptr); }    \
+                                                  const ::hgl::BufferHandle handle = CommitManagedRegistration(buf);    \
+                                                  if (!handle.IsValid()) { vk::BufferLifecycleAccess::Destroy(buf); return(nullptr); }    \
                                                   device->TrackBuffer(buf, #name ":" + buf_name, loc);    \
                                                   return(buf);    \
                                               }
@@ -103,9 +103,9 @@ BUFFER_MANAGER_CREATE_BUFFER(INBO)
 
 #undef BUFFER_MANAGER_CREATE_BUFFER
 
-BufferHandle BufferManager::CreateIBO(const ObjectNameBuilder &name, IndexType index_type, uint32_t count, const void *data, BufferAllocPolicy policy, SharingMode sharing_mode, const std::source_location &loc)
+BufferHandle BufferManager::CreateIBO(const vk::ObjectNameBuilder &name, vk::IndexType index_type, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sharing_mode, const std::source_location &loc)
 {
-    VulkanDevice *device = GetDevice();
+    vk::VulkanDevice *device = GetDevice();
 
     if (!device || !buffer_slots)
         return BufferHandle();
@@ -119,19 +119,19 @@ BufferHandle BufferManager::CreateIBO(const ObjectNameBuilder &name, IndexType i
     if (!buffer_slots->ReserveSlotCapacityForRegistration())
         return BufferHandle();
 
-    IndexBuffer *buf = device->CreateIBO(name, index_type, count, data, policy, sharing_mode, BufferUpdateClass::Default, loc);
+    vk::IndexBuffer *buf = device->CreateIBO(name, index_type, count, data, policy, sharing_mode, vk::BufferUpdateClass::Default, loc);
 
     if (!buf)
         return BufferHandle();
 
     // 登记事务（含把提交成功的句柄回填给载荷）统一走 CommitBufferRegistration ——
     // 工厂与测试用的是同一份代码，句柄身份与载荷身份不会各说各话。
-    const BufferHandle handle = CommitManagedRegistration(buf);
+    const ::hgl::BufferHandle handle = CommitManagedRegistration(buf);
 
     if (!handle.IsValid())
     {
         // 登记失败 ⇒ 就地销毁刚建的 GPU 缓冲，绝不留下「已创建但未登记」的半登记。
-        BufferLifecycleAccess::Destroy(buf);
+        vk::BufferLifecycleAccess::Destroy(buf);
         return BufferHandle();
     }
 
@@ -151,30 +151,30 @@ BufferHandle BufferManager::CreateIBO(const ObjectNameBuilder &name, IndexType i
     return handle;
 }
 
-BufferHandle BufferManager::CreateIBO(IndexType index_type, uint32_t count, const void *data, BufferAllocPolicy policy, SharingMode sharing_mode, const std::source_location &loc)
+BufferHandle BufferManager::CreateIBO(vk::IndexType index_type, uint32_t count, const void *data, vk::BufferAllocPolicy policy, vk::SharingMode sharing_mode, const std::source_location &loc)
 {
-    return CreateIBO(ObjectNameBuilder("IBO"), index_type, count, data, policy, sharing_mode, loc);
+    return CreateIBO(vk::ObjectNameBuilder("IBO"), index_type, count, data, policy, sharing_mode, loc);
 }
 
-BufferBorrow BufferManager::BorrowIBO(BufferHandle handle)
+vk::BufferBorrow BufferManager::BorrowIBO(BufferHandle handle)
 {
     if (!buffer_slots || !handle.IsValid())
-        return BufferBorrow();
+        return vk::BufferBorrow();
 
-    BufferBorrow borrow = BufferBorrow::Borrow(*buffer_slots, handle);
+    vk::BufferBorrow borrow = vk::BufferBorrow::Borrow(*buffer_slots, handle);
 
     if (!borrow.IsValid())
-        return BufferBorrow();
+        return vk::BufferBorrow();
 
     // 载荷取基类，句柄里没有子类字段：错类型必须在这里拒绝，否则下游的
     // static_cast<IndexBuffer *> 就是把 VAB/DeviceBuffer 当 IBO 用的类型混淆。
-    if (borrow->GetBufferKind() != BufferKind::Index)
-        return BufferBorrow();   // 析构自动归还租约
+    if (borrow->GetBufferKind() != vk::BufferKind::Index)
+        return vk::BufferBorrow();   // 析构自动归还租约
 
     return borrow;
 }
 
-BufferHandle BufferManager::HandleOfIBO(const IndexBuffer *buf) const
+BufferHandle BufferManager::HandleOfIBO(const vk::IndexBuffer *buf) const
 {
     if (!buffer_slots || !buf)
         return BufferHandle();
@@ -193,7 +193,7 @@ bool BufferManager::IsQuiesceProven()
     if (quiesce_override_active)
         return quiesce_proven_for_testing;
 
-    VulkanDevice *device = GetDevice();
+    vk::VulkanDevice *device = GetDevice();
     return device && device->IsQuiesceProven();
 }
 
@@ -239,33 +239,33 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
     //   2) 免静默只接受 Complete/Empty + 覆盖完整 + 当帧真实提交；
     //   3) 静默已证明时也不得覆盖 Pending/Unknown：设备空闲只说明「此刻没有 GPU
     //      工作」，不能说明某个已录制单元以后不会再提交。
-    BufferOwner *payload = nullptr;
+    vk::BufferOwner *payload = nullptr;
 
-    if (self->InspectPayload(handle, BufferKind::Unknown, &payload) != PayloadCheck::Ok)
+    if (self->InspectPayload(handle, vk::BufferKind::Unknown, &payload) != PayloadCheck::Ok)
         payload = nullptr;
 
     // 退休侧必须使用**管理侧证据访问**：外部准入关闭后仍需能闭入/查询/遗忘，
     // 否则「关掉了门」会被误读成「没有用途证据」。
-    ResourceUseIndexAccess index_access = self->AcquireBufferUseIndexForRetirement();
-    ResourceUseIndex *const index = index_access.Get();
-    const ResourceIdentity identity = payload ? payload->GetResourceIdentity() : ResourceIdentity();
+    vk::ResourceUseIndexAccess index_access = self->AcquireBufferUseIndexForRetirement();
+    vk::ResourceUseIndex *const index = index_access.Get();
+    const vk::ResourceIdentity identity = payload ? payload->GetResourceIdentity() : vk::ResourceIdentity();
 
     // 闭入必须已被记录。关闭因容量不足被拒时，该身份仍可能接受新用途，因此
     // 任何「已收敛」的结论都不能作为销毁依据：保持 Waiting，等别的身份退休
     // 触发 Forget 释放槽位后由泵动重试关闭。这里不降级成静默放行。
-    if (index && IsUsableResourceIdentity(identity) && !index->IsIdentityClosed(identity))
+    if (index && vk::IsUsableResourceIdentity(identity) && !index->IsIdentityClosed(identity))
         return BufferLifecycleExecute::Waiting;
 
-    UseIndexReport evidence;
+    vk::UseIndexReport evidence;
 
     // `Unindexed` 只表示「从未接线」（无设备且无注入索引）。设备/管理入口存在
     // 但取不到索引 ⇒ 证据不可判定，必须 `Unknown`，静默路径不得据此放行。
-    UseIndexVerdict verdict = self->HasUseIndexWiring() ? UseIndexVerdict::Unknown
-                                                       : UseIndexVerdict::Unindexed;
+    vk::UseIndexVerdict verdict = self->HasUseIndexWiring() ? vk::UseIndexVerdict::Unknown
+                                                       : vk::UseIndexVerdict::Unindexed;
 
     if (index)
-        verdict = IsUsableResourceIdentity(identity) ? index->Query(identity, evidence)
-                                                     : UseIndexVerdict::Unknown;
+        verdict = vk::IsUsableResourceIdentity(identity) ? index->Query(identity, evidence)
+                                                     : vk::UseIndexVerdict::Unknown;
 
     // 身份已不在表中（无载荷/错代）：不需要用途推理，交给环按 stale 处理。
     if (!payload)
@@ -287,7 +287,7 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
 
     if (!quiesce_proven)
     {
-        if (verdict != UseIndexVerdict::Complete && verdict != UseIndexVerdict::Empty)
+        if (verdict != vk::UseIndexVerdict::Complete && verdict != vk::UseIndexVerdict::Empty)
             return BufferLifecycleExecute::Waiting;
 
         if (!evidence.fully_covered)
@@ -303,7 +303,7 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
         {
             case BufferRetireRing::RetireResult::Retired:
             case BufferRetireRing::RetireResult::RetiredPendingUses:
-                if (index && IsUsableResourceIdentity(identity))
+                if (index && vk::IsUsableResourceIdentity(identity))
                     index->Forget(identity);
                 return BufferLifecycleExecute::Retired;
 
@@ -323,14 +323,14 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
     // `Unindexed` 不再放行：`CommitManagedRegistration` 已为每个托管缓冲声明全量
     // 覆盖，正常路径在用途完成后裁决落回 `Empty`。仍然 `Unindexed` 说明这条身份
     // 没有可判定的覆盖证据（外域、未声明或索引缺失），静默不能替它作证。
-    if (verdict != UseIndexVerdict::Complete && verdict != UseIndexVerdict::Empty)
+    if (verdict != vk::UseIndexVerdict::Complete && verdict != vk::UseIndexVerdict::Empty)
         return BufferLifecycleExecute::Waiting;
 
     switch (self->buffer_retire_ring->RetireQuiesced(handle, true, "buffer-lifecycle-quiesced"))
     {
         case BufferRetireRing::RetireResult::Retired:
         case BufferRetireRing::RetireResult::RetiredPendingUses:
-            if (index && IsUsableResourceIdentity(identity))
+            if (index && vk::IsUsableResourceIdentity(identity))
                 index->Forget(identity);
             return BufferLifecycleExecute::Retired;
 
@@ -342,10 +342,10 @@ BufferLifecycleExecute BufferManager::ExecuteRetireThunk(void *owner, BufferHand
     }
 }
 
-ResourceUseIndexAccess BufferManager::AcquireBufferUseIndex() const
+vk::ResourceUseIndexAccess BufferManager::AcquireBufferUseIndex() const
 {
     if (buffer_use_index)
-        return ResourceUseIndexAccess(buffer_use_index);
+        return vk::ResourceUseIndexAccess(buffer_use_index);
 
     // 生产：索引随设备实例，命令单元 Begin 时绑定同一个指针。调用方持有租约
     // 期间索引所有者不得析构；租约为空表示设备关闭或不可用。
@@ -353,19 +353,19 @@ ResourceUseIndexAccess BufferManager::AcquireBufferUseIndex() const
     // 走构造时取得的寿命令牌，而不是现取 `GetDevAttr()` 裸指针：后者在「读到
     // 指针」与「加寿命引用」之间存在设备关闭的窗口，令牌把那一段窗口一并覆盖。
     return dev_attr_lifetime ? dev_attr_lifetime->AcquireUseIndex()
-                             : ResourceUseIndexAccess();
+                             : vk::ResourceUseIndexAccess();
 }
 
-ResourceUseIndexAccess BufferManager::AcquireBufferUseIndexForRetirement() const
+vk::ResourceUseIndexAccess BufferManager::AcquireBufferUseIndexForRetirement() const
 {
     if (buffer_use_index)
-        return ResourceUseIndexAccess(buffer_use_index);
+        return vk::ResourceUseIndexAccess(buffer_use_index);
 
     // 管理侧证据访问：不受外部准入 `closing` 限制。退休必须能在关门之后
     // 继续闭入/查询/遗忘，否则「关掉了门」会被误读成「没有在飞用途」。
     // 它仍计入索引的在飞访问，最终销毁控制块前必须全部归还。
     return dev_attr_lifetime ? dev_attr_lifetime->AcquireUseIndexForRetirement()
-                             : ResourceUseIndexAccess();
+                             : vk::ResourceUseIndexAccess();
 }
 
 bool BufferManager::HasUseIndexWiring() const
@@ -378,13 +378,13 @@ bool BufferManager::DeclareFullUseCoverage(BufferHandle handle, const char *reas
     if (!buffer_slots || !handle.IsValid())
         return false;
 
-    BufferOwner *const payload = buffer_slots->PeekForDiagnostics(handle);
+    vk::BufferOwner *const payload = buffer_slots->PeekForDiagnostics(handle);
 
     if (!payload || !payload->HasObjectIdentity())
         return false;
 
-    ResourceUseIndexAccess index_access = AcquireBufferUseIndex();
-    ResourceUseIndex *index = index_access.Get();
+    vk::ResourceUseIndexAccess index_access = AcquireBufferUseIndex();
+    vk::ResourceUseIndex *index = index_access.Get();
 
     if (!index)
         return false;
@@ -404,8 +404,8 @@ bool BufferManager::CloseUseAdmission(BufferHandle handle)
         return true;
 
     // 闭入是退休流程的一部分：外部准入关闭后仍必须能用管理侧证据访问完成。
-    ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
-    ResourceUseIndex *const index = index_access.Get();
+    vk::ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
+    vk::ResourceUseIndex *const index = index_access.Get();
 
     // 有接线却取不到索引 ⇒ 闭入没有发生，不能报告「已关闭」：该身份仍可能
     // 接受新用途，退休必须保持等待（fail-closed）。只有真正从未接线的路径
@@ -413,9 +413,9 @@ bool BufferManager::CloseUseAdmission(BufferHandle handle)
     if (!index)
         return !HasUseIndexWiring();
 
-    BufferOwner *payload = nullptr;
+    vk::BufferOwner *payload = nullptr;
 
-    if (InspectPayload(handle, BufferKind::Unknown, &payload) != PayloadCheck::Ok || !payload)
+    if (InspectPayload(handle, vk::BufferKind::Unknown, &payload) != PayloadCheck::Ok || !payload)
         return true;
 
     if (!payload->HasObjectIdentity())
@@ -431,28 +431,28 @@ bool BufferManager::CloseUseAdmission(BufferHandle handle)
     return false;
 }
 
-UseIndexVerdict BufferManager::QueryBufferUseEvidence(BufferHandle handle, UseIndexReport &out) const
+vk::UseIndexVerdict BufferManager::QueryBufferUseEvidence(BufferHandle handle, vk::UseIndexReport &out) const
 {
-    out = UseIndexReport();
+    out = vk::UseIndexReport();
 
-    BufferOwner *payload = nullptr;
+    vk::BufferOwner *payload = nullptr;
 
-    if (InspectPayload(handle, BufferKind::Unknown, &payload) != PayloadCheck::Ok || !payload)
-        return UseIndexVerdict::Unknown;
+    if (InspectPayload(handle, vk::BufferKind::Unknown, &payload) != PayloadCheck::Ok || !payload)
+        return vk::UseIndexVerdict::Unknown;
 
     if (!payload->HasObjectIdentity())
-        return UseIndexVerdict::Unknown;
+        return vk::UseIndexVerdict::Unknown;
 
-    ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
-    ResourceUseIndex *index = index_access.Get();
+    vk::ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
+    vk::ResourceUseIndex *index = index_access.Get();
 
     if (!index)
-        return HasUseIndexWiring() ? UseIndexVerdict::Unknown : UseIndexVerdict::Unindexed;
+        return HasUseIndexWiring() ? vk::UseIndexVerdict::Unknown : vk::UseIndexVerdict::Unindexed;
 
     return index->Query(payload->GetResourceIdentity(), out);
 }
 
-BufferHandle BufferManager::CommitManagedRegistration(BufferOwner *payload)
+BufferHandle BufferManager::CommitManagedRegistration(vk::BufferOwner *payload)
 {
     if (!buffer_slots || !buffer_lifecycle)
         return BufferHandle();
@@ -461,7 +461,7 @@ BufferHandle BufferManager::CommitManagedRegistration(BufferOwner *payload)
     if (!buffer_lifecycle->Reserve())
         return BufferHandle();
 
-    const BufferHandle handle = CommitBufferRegistration(*buffer_slots, payload);
+    const BufferHandle handle = vk::CommitBufferRegistration(*buffer_slots, payload);
 
     if (!handle.IsValid())
         return handle;
@@ -470,7 +470,7 @@ BufferHandle BufferManager::CommitManagedRegistration(BufferOwner *payload)
     {
         // 记录未能建立 ⇒ 撤销刚提交的登记。句柄尚未交付给任何调用方，不存在
         // 外部持有者；调用方仍持有载荷并负责销毁。
-        BufferOwner *handed = nullptr;
+        vk::BufferOwner *handed = nullptr;
         buffer_slots->ReleaseSlotGuaranteed(handle, handed);
         return BufferHandle();
     }
@@ -485,8 +485,8 @@ BufferHandle BufferManager::CommitManagedRegistration(BufferOwner *payload)
 }
 
 BufferManager::PayloadCheck BufferManager::InspectPayload(BufferHandle handle,
-                                                          BufferKind expected_kind,
-                                                          BufferOwner **out_payload) const
+                                                          vk::BufferKind expected_kind,
+                                                          vk::BufferOwner **out_payload) const
 {
     if (out_payload)
         *out_payload = nullptr;
@@ -497,12 +497,12 @@ BufferManager::PayloadCheck BufferManager::InspectPayload(BufferHandle handle,
     if (!buffer_slots->IsAlive(handle))
         return PayloadCheck::NotAlive;
 
-    BufferOwner *const payload = buffer_slots->PeekForDiagnostics(handle);
+    vk::BufferOwner *const payload = buffer_slots->PeekForDiagnostics(handle);
 
     if (!payload)
         return PayloadCheck::NoPayload;
 
-    if (expected_kind != BufferKind::Unknown && payload->GetBufferKind() != expected_kind)
+    if (expected_kind != vk::BufferKind::Unknown && payload->GetBufferKind() != expected_kind)
         return PayloadCheck::WrongKind;
 
     if (out_payload)
@@ -528,28 +528,28 @@ BufferReleaseStatus BufferManager::LegacyRelease(BufferHandle handle, const char
     // 未接线的兼容路径同样不能用「设备空闲」覆盖已登记的用途证据。
     // 没有用途索引就等于没有权威：不能把「查不到」当成「没有用途」。
     // 这是退休取证，必须使用管理侧访问：外部准入在预检门后已关闭。
-    ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
-    ResourceUseIndex *const index = index_access.Get();
+    vk::ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
+    vk::ResourceUseIndex *const index = index_access.Get();
 
     if (!index)
         return BufferReleaseStatus::Failed;
 
-    BufferOwner *payload = nullptr;
+    vk::BufferOwner *payload = nullptr;
 
-    if (InspectPayload(handle, BufferKind::Unknown, &payload) != PayloadCheck::Ok || !payload)
+    if (InspectPayload(handle, vk::BufferKind::Unknown, &payload) != PayloadCheck::Ok || !payload)
         return BufferReleaseStatus::Failed;
 
-    const ResourceIdentity identity = payload->GetResourceIdentity();
+    const vk::ResourceIdentity identity = payload->GetResourceIdentity();
 
-    if (!IsUsableResourceIdentity(identity))
+    if (!vk::IsUsableResourceIdentity(identity))
         return BufferReleaseStatus::Failed;
 
-    UseIndexReport evidence;
-    const UseIndexVerdict verdict = index->Query(identity, evidence);
+    vk::UseIndexReport evidence;
+    const vk::UseIndexVerdict verdict = index->Query(identity, evidence);
 
     // `Pending`（仍有录制/在飞/仍可重提交/未由所有者没收的用途）、`Unknown`
     // （不可判定）与 `Unindexed`（没有可判定的覆盖证据）都不得由静默放行。
-    if (verdict != UseIndexVerdict::Complete && verdict != UseIndexVerdict::Empty)
+    if (verdict != vk::UseIndexVerdict::Complete && verdict != vk::UseIndexVerdict::Empty)
         return BufferReleaseStatus::Failed;
 
     switch (buffer_retire_ring->RetireQuiesced(handle, true, reason))
@@ -565,7 +565,7 @@ BufferReleaseStatus BufferManager::LegacyRelease(BufferHandle handle, const char
 }
 
 BufferReleaseStatus BufferManager::RequestBufferRetirement(BufferHandle handle,
-                                                          BufferKind expected_kind,
+                                                          vk::BufferKind expected_kind,
                                                           const char *reason)
 {
     if (!buffer_slots || !buffer_retire_ring || !handle.IsValid())
@@ -580,7 +580,7 @@ BufferReleaseStatus BufferManager::RequestBufferRetirement(BufferHandle handle,
         return BufferReleaseStatus::Released;   // 幂等：本域身份已失效，责任已结束
 
     // 错类型不得按别的家族退休（否则下游 static_cast 是类型混淆）。
-    BufferOwner *payload = nullptr;
+    vk::BufferOwner *payload = nullptr;
 
     switch (InspectPayload(handle, expected_kind, &payload))
     {
@@ -619,18 +619,18 @@ BufferReleaseStatus BufferManager::RequestBufferRetirement(BufferHandle handle,
 
 BufferReleaseStatus BufferManager::ReleaseIBO(BufferHandle handle)
 {
-    return RequestBufferRetirement(handle, BufferKind::Index, "ibo-release");
+    return RequestBufferRetirement(handle, vk::BufferKind::Index, "ibo-release");
 }
 
 BufferRetireRing::RetireResult BufferManager::RetireIBO(BufferHandle handle,
-                                                        const GpuSubmissionToken &token,
+                                                        const vk::GpuSubmissionToken &token,
                                                         const char *reason)
 {
-    return RetireWithCredential(handle, BufferKind::Index, token, reason);
+    return RetireWithCredential(handle, vk::BufferKind::Index, token, reason);
 }
 
-uint32 BufferManager::PumpBufferRetirement(const GpuSubmissionToken *token,
-                                           const SubmissionCompletionOracle *oracle)
+uint32 BufferManager::PumpBufferRetirement(const vk::GpuSubmissionToken *token,
+                                           const vk::SubmissionCompletionOracle *oracle)
 {
     if (!buffer_retire_ring)
         return 0;
@@ -651,10 +651,10 @@ uint32 BufferManager::PumpBufferRetirement(const GpuSubmissionToken *token,
                 CloseUseAdmission(handle);
         });
 
-        const GpuSubmissionToken saved_token = pump_token;
+        const vk::GpuSubmissionToken saved_token = pump_token;
         const bool saved_has_token = has_pump_token;
 
-        pump_token     = token ? *token : GpuSubmissionToken();
+        pump_token     = token ? *token : vk::GpuSubmissionToken();
         has_pump_token = token && token->IsValid();
 
         BufferLifecycleDriver driver;
@@ -685,8 +685,8 @@ uint32 BufferManager::PumpBufferRetirement(const GpuSubmissionToken *token,
 }
 
 BufferRetireRing::RetireResult BufferManager::RetireWithCredential(BufferHandle handle,
-                                                                   BufferKind expected_kind,
-                                                                   const GpuSubmissionToken &token,
+                                                                   vk::BufferKind expected_kind,
+                                                                   const vk::GpuSubmissionToken &token,
                                                                    const char *reason)
 {
     if (!buffer_retire_ring)
@@ -714,27 +714,27 @@ BufferRetireRing::RetireResult BufferManager::RetireWithCredential(BufferHandle 
         // 没有索引 / 身份不可解析 / 覆盖未完整 一律视为证据不足（fail-closed），
         // 不能把「查不到」当成「没有用途」。
         // 兼容路径同样是退休取证：预检门关闭外部准入后只有管理侧访问可用。
-        ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
-        ResourceUseIndex *const index = index_access.Get();
+        vk::ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
+        vk::ResourceUseIndex *const index = index_access.Get();
 
         if (!index)
             return BufferRetireRing::RetireResult::RejectedEvidence;
 
-        BufferOwner *payload = nullptr;
+        vk::BufferOwner *payload = nullptr;
 
         if (InspectPayload(handle, expected_kind, &payload) != PayloadCheck::Ok || !payload)
             return BufferRetireRing::RetireResult::RejectedEvidence;
 
-        const ResourceIdentity identity = payload->GetResourceIdentity();
+        const vk::ResourceIdentity identity = payload->GetResourceIdentity();
 
-        if (!IsUsableResourceIdentity(identity))
+        if (!vk::IsUsableResourceIdentity(identity))
             return BufferRetireRing::RetireResult::RejectedEvidence;
 
-        UseIndexReport evidence;
-        const UseIndexVerdict verdict = index->Query(identity, evidence);
+        vk::UseIndexReport evidence;
+        const vk::UseIndexVerdict verdict = index->Query(identity, evidence);
 
-        if ((verdict != UseIndexVerdict::Complete &&
-             verdict != UseIndexVerdict::Empty) ||
+        if ((verdict != vk::UseIndexVerdict::Complete &&
+             verdict != vk::UseIndexVerdict::Empty) ||
             !evidence.fully_covered)
             return BufferRetireRing::RetireResult::RejectedEvidence;
 
@@ -743,7 +743,7 @@ BufferRetireRing::RetireResult BufferManager::RetireWithCredential(BufferHandle 
 
     if (buffer_slots)
     {
-        BufferOwner *payload = nullptr;
+        vk::BufferOwner *payload = nullptr;
         const PayloadCheck check = InspectPayload(handle, expected_kind, &payload);
 
         // 槽位已无载荷 ⇒ 身份确实已死（幂等）。错类型不是：载荷还活着，
@@ -765,7 +765,7 @@ BufferRetireRing::RetireResult BufferManager::RetireWithCredential(BufferHandle 
     // 与 Release 路径同一条边界：受理之后先关闭新用途准入，再取证据。
     CloseUseAdmission(handle);
 
-    const GpuSubmissionToken saved_token = pump_token;
+    const vk::GpuSubmissionToken saved_token = pump_token;
     const bool saved_has_token = has_pump_token;
 
     pump_token     = token;
@@ -812,8 +812,8 @@ void BufferManager::DescribePendingLifecycleBlockers(AnsiString &out) const
         return;
     }
 
-    ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
-    ResourceUseIndex *const index = index_access.Get();
+    vk::ResourceUseIndexAccess index_access = AcquireBufferUseIndexForRetirement();
+    vk::ResourceUseIndex *const index = index_access.Get();
 
     buffer_lifecycle->Visit(
         [this, index, &out](BufferHandle handle, bool closing)
@@ -830,37 +830,37 @@ void BufferManager::DescribePendingLifecycleBlockers(AnsiString &out) const
                 out += AnsiString::numberOf(buffer_holders->Count(handle));
             }
 
-            BufferOwner *payload = nullptr;
+            vk::BufferOwner *payload = nullptr;
 
-            if (buffer_slots && InspectPayload(handle, BufferKind::Unknown, &payload) == PayloadCheck::Ok &&
+            if (buffer_slots && InspectPayload(handle, vk::BufferKind::Unknown, &payload) == PayloadCheck::Ok &&
                 payload)
             {
                 out += " kind=";
                 out += AnsiString::numberOf(static_cast<uint32>(payload->GetBufferKind()));
 
-                const ResourceIdentity identity = payload->GetResourceIdentity();
+                const vk::ResourceIdentity identity = payload->GetResourceIdentity();
 
                 if (!index)
                     out += " verdict=no-index";
-                else if (!IsUsableResourceIdentity(identity))
+                else if (!vk::IsUsableResourceIdentity(identity))
                 {
                     out += " verdict=bad-identity obj=";
                     out += payload->HasObjectIdentity() ? "1" : "0";
                 }
                 else
                 {
-                    UseIndexReport report;
-                    const UseIndexVerdict verdict = index->Query(identity, report);
+                    vk::UseIndexReport report;
+                    const vk::UseIndexVerdict verdict = index->Query(identity, report);
 
                     out += " verdict=";
-                    out += GetUseIndexVerdictName(verdict);
+                    out += vk::GetUseIndexVerdictName(verdict);
                     out += report.fully_covered ? " covered" : " uncovered";
                     out += " closed=";
                     out += index->IsIdentityClosed(identity) ? "1" : "0";
 
                     // 归因：把「谁还持有」一并打出。没有这一步，关闭报告只说
                     // 「Pending」，无法指出是该在哪个所有者的关闭路径收敛。
-                    if (verdict != UseIndexVerdict::Empty)
+                    if (verdict != vk::UseIndexVerdict::Empty)
                         index->DescribeHolders(identity, out);
                 }
             }
@@ -925,191 +925,191 @@ bool BufferManager::AcquireBufferShare(BufferHandle handle, ResourceHolderShare<
 
 bool BufferManager::HasLiveBufferShares(BufferHandle handle) const
 {
-    return BufferRetirementBlockedByShares(buffer_holders, handle);
+    return vk::BufferRetirementBlockedByShares(buffer_holders, handle);
 }
 
 // ── VAB 句柄入口（与 IBO 共用同一张表和同一个退休环）─────────────────────
 
-BufferBorrow BufferManager::BorrowVAB(BufferHandle handle)
+vk::BufferBorrow BufferManager::BorrowVAB(BufferHandle handle)
 {
     if (!buffer_slots || !handle.IsValid())
-        return BufferBorrow();
+        return vk::BufferBorrow();
 
-    BufferBorrow borrow = BufferBorrow::Borrow(*buffer_slots, handle);
+    vk::BufferBorrow borrow = vk::BufferBorrow::Borrow(*buffer_slots, handle);
 
     if (!borrow.IsValid())
-        return BufferBorrow();
+        return vk::BufferBorrow();
 
-    if (borrow->GetBufferKind() != BufferKind::VertexAttrib)
-        return BufferBorrow();
+    if (borrow->GetBufferKind() != vk::BufferKind::VertexAttrib)
+        return vk::BufferBorrow();
 
     return borrow;
 }
 
 BufferReleaseStatus BufferManager::ReleaseVAB(BufferHandle handle)
 {
-    return RequestBufferRetirement(handle, BufferKind::VertexAttrib, "vab-release");
+    return RequestBufferRetirement(handle, vk::BufferKind::VertexAttrib, "vab-release");
 }
 
 BufferRetireRing::RetireResult BufferManager::RetireVAB(BufferHandle handle,
-                                                        const GpuSubmissionToken &token,
+                                                        const vk::GpuSubmissionToken &token,
                                                         const char *reason)
 {
-    return RetireWithCredential(handle, BufferKind::VertexAttrib, token, reason);
+    return RetireWithCredential(handle, vk::BufferKind::VertexAttrib, token, reason);
 }
 
 // ── DeviceBuffer（UBO/SSBO/INBO）句柄入口（与 IBO/VAB 共用同一张表和同一个退休环）──
 
-BufferBorrow BufferManager::BorrowDeviceBuffer(BufferHandle handle)
+vk::BufferBorrow BufferManager::BorrowDeviceBuffer(BufferHandle handle)
 {
     if (!buffer_slots || !handle.IsValid())
-        return BufferBorrow();
+        return vk::BufferBorrow();
 
-    BufferBorrow borrow = BufferBorrow::Borrow(*buffer_slots, handle);
+    vk::BufferBorrow borrow = vk::BufferBorrow::Borrow(*buffer_slots, handle);
 
     if (!borrow.IsValid())
-        return BufferBorrow();
+        return vk::BufferBorrow();
 
-    if (borrow->GetBufferKind() != BufferKind::Device)
-        return BufferBorrow();
+    if (borrow->GetBufferKind() != vk::BufferKind::Device)
+        return vk::BufferBorrow();
 
     return borrow;
 }
 
 BufferReleaseStatus BufferManager::ReleaseDeviceBuffer(BufferHandle handle)
 {
-    return RequestBufferRetirement(handle, BufferKind::Device, "device-buffer-release");
+    return RequestBufferRetirement(handle, vk::BufferKind::Device, "device-buffer-release");
 }
 
 BufferRetireRing::RetireResult BufferManager::RetireDeviceBuffer(BufferHandle handle,
-                                                                 const GpuSubmissionToken &token,
+                                                                 const vk::GpuSubmissionToken &token,
                                                                  const char *reason)
 {
-    return RetireWithCredential(handle, BufferKind::Device, token, reason);
+    return RetireWithCredential(handle, vk::BufferKind::Device, token, reason);
 }
 
 // ── Device 家族门控访问面 ─────────────────────────────────────────────────────
 
-BufferAddress BufferManager::GetDeviceBufferAddress(BufferHandle handle)
+vk::BufferAddress BufferManager::GetDeviceBufferAddress(BufferHandle handle)
 {
-    BufferBorrow borrow = BorrowDeviceBuffer(handle);
+    vk::BufferBorrow borrow = BorrowDeviceBuffer(handle);
     if (!borrow)
-        return BufferAddress();
+        return vk::BufferAddress();
 
-    VulkanDevice *dev = GetDevice();
+    vk::VulkanDevice *dev = GetDevice();
     if (!dev)
-        return BufferAddress();
+        return vk::BufferAddress();
 
     const uint64_t addr = dev->GetBufferDeviceAddress(borrow->GetBuffer());
-    return BufferAddress(addr, borrow.Get());
+    return vk::BufferAddress(addr, borrow.Get());
 }
 
-MappedWindow BufferManager::MapDeviceBuffer(BufferHandle handle, VkDeviceSize start, VkDeviceSize size)
+vk::MappedWindow BufferManager::MapDeviceBuffer(BufferHandle handle, VkDeviceSize start, VkDeviceSize size)
 {
-    BufferBorrow borrow = BorrowDeviceBuffer(handle);
+    vk::BufferBorrow borrow = BorrowDeviceBuffer(handle);
     if (!borrow)
-        return MappedWindow();
+        return vk::MappedWindow();
 
-    DeviceBuffer *db = static_cast<DeviceBuffer *>(borrow.Get());
+    vk::DeviceBuffer *db = static_cast<vk::DeviceBuffer *>(borrow.Get());
     void *ptr = db->Map(start, size);
     if (!ptr)
-        return MappedWindow();
+        return vk::MappedWindow();
 
-    return MappedWindow(ptr, size, db);
+    return vk::MappedWindow(ptr, size, db);
 }
 
 void BufferManager::UnmapDeviceBuffer(BufferHandle handle)
 {
-    BufferBorrow borrow = BorrowDeviceBuffer(handle);
+    vk::BufferBorrow borrow = BorrowDeviceBuffer(handle);
     if (!borrow)
         return;
 
-    static_cast<DeviceBuffer *>(borrow.Get())->Unmap();
+    static_cast<vk::DeviceBuffer *>(borrow.Get())->Unmap();
 }
 
 bool BufferManager::WriteDeviceBuffer(BufferHandle handle, const void *ptr, uint32_t start, uint32_t size)
 {
-    BufferBorrow borrow = BorrowDeviceBuffer(handle);
+    vk::BufferBorrow borrow = BorrowDeviceBuffer(handle);
     if (!borrow)
         return false;
 
-    return static_cast<DeviceBuffer *>(borrow.Get())->Write(ptr, start, size);
+    return static_cast<vk::DeviceBuffer *>(borrow.Get())->Write(ptr, start, size);
 }
 
 VkBuffer BufferManager::GetDeviceVkBuffer(BufferHandle handle)
 {
-    BufferBorrow borrow = BorrowDeviceBuffer(handle);
+    vk::BufferBorrow borrow = BorrowDeviceBuffer(handle);
     if (!borrow)
         return VK_NULL_HANDLE;
 
     return borrow->GetBuffer();
 }
 
-BufferAddress BufferManager::GetDeviceBufferAddressAligned16(BufferHandle handle)
+vk::BufferAddress BufferManager::GetDeviceBufferAddressAligned16(BufferHandle handle)
 {
-    BufferBorrow borrow = BorrowDeviceBuffer(handle);
+    vk::BufferBorrow borrow = BorrowDeviceBuffer(handle);
     if (!borrow)
-        return BufferAddress();
+        return vk::BufferAddress();
 
-    VulkanDevice *dev = GetDevice();
+    vk::VulkanDevice *dev = GetDevice();
     if (!dev)
-        return BufferAddress();
+        return vk::BufferAddress();
 
     const uint64_t addr = dev->GetBufferDeviceAddressAligned16(borrow->GetBuffer());
-    return BufferAddress(addr, borrow.Get());
+    return vk::BufferAddress(addr, borrow.Get());
 }
 
 // ── Indirect 家族门控访问 ─────────────────────────────────────────────────────
 
-BufferBorrow BufferManager::BorrowIndirectBuffer(BufferHandle handle)
+vk::BufferBorrow BufferManager::BorrowIndirectBuffer(BufferHandle handle)
 {
     if (!buffer_slots || !handle.IsValid())
-        return BufferBorrow();
+        return vk::BufferBorrow();
 
-    BufferBorrow borrow = BufferBorrow::Borrow(*buffer_slots, handle);
+    vk::BufferBorrow borrow = vk::BufferBorrow::Borrow(*buffer_slots, handle);
 
     if (!borrow.IsValid())
-        return BufferBorrow();
+        return vk::BufferBorrow();
 
-    if (borrow->GetBufferKind() != BufferKind::Indirect)
-        return BufferBorrow();
+    if (borrow->GetBufferKind() != vk::BufferKind::Indirect)
+        return vk::BufferBorrow();
 
     return borrow;
 }
 
 VkBuffer BufferManager::GetIndirectVkBuffer(BufferHandle handle)
 {
-    BufferBorrow borrow = BorrowIndirectBuffer(handle);
+    vk::BufferBorrow borrow = BorrowIndirectBuffer(handle);
     if (!borrow)
         return VK_NULL_HANDLE;
 
     return borrow->GetBuffer();
 }
 
-BufferAddress BufferManager::GetIndirectBufferAddressAligned16(BufferHandle handle)
+vk::BufferAddress BufferManager::GetIndirectBufferAddressAligned16(BufferHandle handle)
 {
-    BufferBorrow borrow = BorrowIndirectBuffer(handle);
+    vk::BufferBorrow borrow = BorrowIndirectBuffer(handle);
     if (!borrow)
-        return BufferAddress();
+        return vk::BufferAddress();
 
-    VulkanDevice *dev = GetDevice();
+    vk::VulkanDevice *dev = GetDevice();
     if (!dev)
-        return BufferAddress();
+        return vk::BufferAddress();
 
     const uint64_t addr = dev->GetBufferDeviceAddressAligned16(borrow->GetBuffer());
-    return BufferAddress(addr, borrow.Get());
+    return vk::BufferAddress(addr, borrow.Get());
 }
 
 // ── DeviceBuffer 通用句柄工厂 ─────────────────────────────────────────────────
 
-BufferHandle BufferManager::CreateDeviceBuffer(const ObjectNameBuilder &name,
+BufferHandle BufferManager::CreateDeviceBuffer(const vk::ObjectNameBuilder &name,
                                                VkBufferUsageFlags usage,
                                                VkDeviceSize size,
                                                const void *data,
-                                               BufferAllocPolicy policy,
-                                               SharingMode sm)
+                                               vk::BufferAllocPolicy policy,
+                                               vk::SharingMode sm)
 {
-    VulkanDevice *device = GetDevice();
+    vk::VulkanDevice *device = GetDevice();
     if (!device || !buffer_slots)
         return BufferHandle();
 
@@ -1119,14 +1119,14 @@ BufferHandle BufferManager::CreateDeviceBuffer(const ObjectNameBuilder &name,
     if (!buffer_slots->ReserveSlotCapacityForRegistration())
         return BufferHandle();
 
-    DeviceBuffer *buf = device->CreateBuffer(name, usage, size, size, data, policy, sm);
+    vk::DeviceBuffer *buf = device->CreateBuffer(name, usage, size, size, data, policy, sm);
     if (!buf)
         return BufferHandle();
 
-    const BufferHandle handle = CommitManagedRegistration(buf);
+    const ::hgl::BufferHandle handle = CommitManagedRegistration(buf);
     if (!handle.IsValid())
     {
-        BufferLifecycleAccess::Destroy(buf);
+        vk::BufferLifecycleAccess::Destroy(buf);
         return BufferHandle();
     }
 
@@ -1134,7 +1134,7 @@ BufferHandle BufferManager::CreateDeviceBuffer(const ObjectNameBuilder &name,
     return handle;
 }
 
-BufferHandle BufferManager::RegisterDeviceBuffer(BufferOwner *buf)
+BufferHandle BufferManager::RegisterDeviceBuffer(vk::BufferOwner *buf)
 {
     if (!buf || !buffer_slots)
         return BufferHandle();
@@ -1150,14 +1150,14 @@ BufferHandle BufferManager::RegisterDeviceBuffer(BufferOwner *buf)
 // 旧实现静默时直接 RetireQuiesced、未静默时只 park 不判份额，于是通用入口能绕过
 // 份额门、并在 park 失败时丢掉唯一责任。现在所有入口只做「受理意图 + 统一泵动」。
 
-BufferReleaseStatus BufferManager::ReleaseByHandle(BufferHandle handle, BufferKind expected_kind,
+BufferReleaseStatus BufferManager::ReleaseByHandle(BufferHandle handle, vk::BufferKind expected_kind,
                                                   const char *reason)
 {
     return RequestBufferRetirement(handle, expected_kind,
                                    reason ? reason : "buffer-release-by-handle");
 }
 
-BufferReleaseStatus BufferManager::Release(BufferOwner *buf)
+BufferReleaseStatus BufferManager::Release(vk::BufferOwner *buf)
 {
     if (!buf)
         return BufferReleaseStatus::Failed;

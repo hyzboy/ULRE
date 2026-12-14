@@ -31,9 +31,9 @@ namespace hgl::mtl
 
         bool IsValid() const noexcept
         {
-            return mesh_stage.stage == ShaderStage::Mesh
-                && fragment_stage.stage == ShaderStage::Fragment
-                && (!has_task_stage || task_stage.stage == ShaderStage::Task);
+            return mesh_stage.stage == graph::ShaderStage::Mesh
+                && fragment_stage.stage == graph::ShaderStage::Fragment
+                && (!has_task_stage || task_stage.stage == graph::ShaderStage::Task);
         }
 
         ShaderProgramKey BuildKey() const noexcept

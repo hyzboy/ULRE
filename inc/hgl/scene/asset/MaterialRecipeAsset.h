@@ -169,9 +169,9 @@ namespace hgl::mtl
          * 无纹理的配方恒为 `true`。`textures` 为 `nullptr` 时所有句柄都无法解析，
          * 因此只有「无纹理 / 只有可选槽」的配方仍为 `true`。
          */
-        bool AreTexturesResident(const TextureManager *textures) const;
+        bool AreTexturesResident(const scene::TextureManager *textures) const;
 
         /// 尚未驻留的纹理槽数量（0 ⇒ `AreTexturesResident()` 为真）
-        int GetPendingTextureCount(const TextureManager *textures) const;
+        int GetPendingTextureCount(const scene::TextureManager *textures) const;
     };//class MaterialRecipeAsset
 }//namespace hgl::mtl

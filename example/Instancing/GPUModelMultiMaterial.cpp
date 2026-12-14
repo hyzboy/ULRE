@@ -37,6 +37,9 @@
 #include <hgl/util/hash/FNV1a.h>
 #include "../Shared/ExampleAppBase.h"
 #include <cstdlib>
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::mtl;
 
 
 

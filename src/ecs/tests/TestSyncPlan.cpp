@@ -1,9 +1,11 @@
 #include<hgl/vk/SyncPlan.h>
 #include<hgl/log/Log.h>
+using namespace hgl::graph;
 
 namespace
 {
     using namespace hgl::scene;
+using namespace hgl::vk;
 
     constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     constexpr VkPipelineStageFlags2 kFragment = VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT;
@@ -119,6 +121,7 @@ namespace
 int main()
 {
     using namespace hgl::scene;
+using namespace hgl::vk;
 
     // ── 1. RAW：已知写者 → 读者 ──────────────────────────────────────────
     {

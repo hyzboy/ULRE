@@ -57,7 +57,7 @@ namespace hgl::world
         Color4f clear_color{0,0,0,1};
 
         /// 环境 Profile：写入 RenderTargetDesc
-        EnvProfileID env_profile = kEnvProfileDefault;
+        graph::EnvProfileID env_profile = graph::kEnvProfileDefault;
 
         /// 仅深度附件（shadow map 等）：零颜色附件，深度渲染后处于可采样布局，
         /// 可直接 GetDepthTexture() 绑定采样
@@ -94,7 +94,7 @@ namespace hgl::world
         /// @param main_world 主世界，可选；提供时用于接线 RenderContext 并在渲染后恢复其 RT
         /// @param desc       描述
         /// @return 成功返回非空指针；失败返回 nullptr
-        static std::unique_ptr<OffscreenWorld> Create(GraphicsContext *gc,
+        static std::unique_ptr<OffscreenWorld> Create(scene::GraphicsContext *gc,
                                                       ecs::ECSContext *main_world,
                                                       const OffscreenWorldDesc &desc = {});
 
@@ -157,9 +157,9 @@ namespace hgl::world
 
     public: // 访问
 
-        IRenderTarget * GetRenderTarget ()const{return rt_.get();}
-        Texture2D *     GetColorTexture (const uint32_t index = 0)const;
-        Texture2D *     GetDepthTexture ()const;
+        vk::IRenderTarget * GetRenderTarget ()const{return rt_.get();}
+        vk::Texture2D *     GetColorTexture (const uint32_t index = 0)const;
+        vk::Texture2D *     GetDepthTexture ()const;
 
         ecs::ECSContext *                       GetWorld        ()const{return world_.get();}
         std::shared_ptr<ecs::CameraSystem>      GetCameraSystem ()const{return camera_system_;}
@@ -168,7 +168,7 @@ namespace hgl::world
 
         OffscreenWorld()=default;
 
-        bool Init(GraphicsContext *gc, ecs::ECSContext *main_world, const OffscreenWorldDesc &desc);
+        bool Init(scene::GraphicsContext *gc, ecs::ECSContext *main_world, const OffscreenWorldDesc &desc);
 
         /// 子世界的 RenderTargetSystem 会改写共享 RenderContext 的 current RT，
         /// 渲染结束后需恢复为主世界的 RT，避免主世界下一帧用到已销毁/错误的 RT
@@ -176,12 +176,12 @@ namespace hgl::world
 
     private:
 
-        GraphicsContext *   gc_              = nullptr;
+        scene::GraphicsContext *   gc_              = nullptr;
         ecs::ECSContext *   main_world_      = nullptr;
-        RenderContext *     render_context_  = nullptr;
+        scene::RenderContext *     render_context_  = nullptr;
 
         /// RT 的 RAII 句柄；声明在 world_ 之前，故析构时晚于 world_ 释放
-        RenderTargetOwnership  rt_;
+        scene::RenderTargetOwnership  rt_;
 
         /// 本世界 pass 的剔除模式（取自 desc，显式声明）
         ecs::CullMode       cull_mode_       = ecs::CullMode::Inherit;

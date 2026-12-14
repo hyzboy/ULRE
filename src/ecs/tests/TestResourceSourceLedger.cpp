@@ -21,6 +21,8 @@
 
 #include <hgl/core/ResourceSourceLedger.h>
 #include <hgl/log/Log.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 

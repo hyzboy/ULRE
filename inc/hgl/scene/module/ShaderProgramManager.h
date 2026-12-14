@@ -71,22 +71,22 @@ private:
     /// 载荷」的原语（清空表会无条件 delete 全部值），因此无法在其上叠加 GPU 在飞保活。
     /// 槽位表按 (index,generation) 发身份：`ReleaseSlot`/退役即让身份失效，
     /// 同址重建的新程序不会命中旧句柄。消费者引用 = 借用数。
-    using ShaderProgramSlotMap = GenerationalSlotMap<ShaderProgramTag, ShaderProgram>;
+    using ShaderProgramSlotMap = GenerationalSlotMap<ShaderProgramTag, vk::ShaderProgram>;
 
     ShaderProgramSlotMap shader_program_slots;
 
     /// GPU 在飞保活退役队列与环（rh7-program-retire）。环只泵自己入队的载荷
     /// （`PumpEnqueued` 隔离），借用推迟的载荷归 `DrainDeferredShaderPrograms`。
-    DeferredRetirementQueue shader_program_retirement_;
-    ResourceRetirementRing<ShaderProgramTag, ShaderProgram> shader_program_retire_ring_;
+    vk::DeferredRetirementQueue shader_program_retirement_;
+    vk::ResourceRetirementRing<ShaderProgramTag, vk::ShaderProgram> shader_program_retire_ring_;
 
     void TraceProgramEvent(const char *stage,
                            const ShaderProgramHandle handle,
-                           const ShaderProgram *mtl,
+                           const vk::ShaderProgram *mtl,
                            const char *detail = nullptr) const;
-    ShaderProgram *TraceProgramDelete(const char *stage,
+    vk::ShaderProgram *TraceProgramDelete(const char *stage,
                                       const ShaderProgramHandle handle,
-                                      ShaderProgram *mtl) const;
+                                      vk::ShaderProgram *mtl) const;
 
     /// SP-1：借用已归零、设备未证明静默时把程序身份 park 进凭据簿。
     /// @return true = 已接管（身份与载荷保留，等帧边界凭据派发）；false = 调用方按原路径销毁。
@@ -104,16 +104,16 @@ private:
 
 private: // Helper methods with integrated DebugUtils
 
-    ShaderProgram *AcquireShaderProgram(const ::hgl::mtl::ShaderProgramKey &, const ::hgl::mtl::ShaderBuildContext *);
+    vk::ShaderProgram *AcquireShaderProgram(const ::hgl::mtl::ShaderProgramKey &, const ::hgl::mtl::ShaderBuildContext *);
     /// 缓存命中并**取一次引用**（与 `Release` 成对）。
     ///
     /// 同一 program link 键可能有多个消费者：命中直接返回而不计数时，
     /// 任一消费者 `Destroy` 都会把仍被他人使用的实例删掉。因此命中路径必须
     /// 经注册表把引用加一，只有最后一个归还者才摘缓存并销毁。
     /// 缓存里有、注册表里没有属于脏条目：就地摘除后按 miss 处理。
-    ShaderProgram *AcquireCachedShaderProgram(const ::hgl::mtl::ShaderProgramKey &key)
+    vk::ShaderProgram *AcquireCachedShaderProgram(const ::hgl::mtl::ShaderProgramKey &key)
     {
-        ShaderProgram *program = shader_program_cache.Find(key);
+        vk::ShaderProgram *program = shader_program_cache.Find(key);
 
         if (!program)
             return nullptr;
@@ -121,7 +121,7 @@ private: // Helper methods with integrated DebugUtils
         // 命中必须真的取到一次借用才算数：借用失败说明身份已失效或表里根本没有它，
         // 属脏条目，就地摘除后按 miss 处理（不得把失效身份交给调用方）。
         const ShaderProgramHandle handle = shader_program_slots.FindHandle(program);
-        ShaderProgram *borrowed = nullptr;
+        vk::ShaderProgram *borrowed = nullptr;
 
         if (!handle.IsValid() ||
             shader_program_slots.TryBorrow(handle, borrowed) != BorrowStatus::Ok ||
@@ -135,14 +135,14 @@ private: // Helper methods with integrated DebugUtils
         return borrowed;
     }
     /// L1 变体键命中：变体键 → program link 键 → 内存缓存里的 ShaderProgram。
-    ShaderProgram *TryGetCachedByVariantKey(const uint64 variant_key);
+    vk::ShaderProgram *TryGetCachedByVariantKey(const uint64 variant_key);
     /// 登记变体键 → program link 键（幂等；同键重复登记直接覆盖）。
     void RecordVariantProgramKey(const uint64 variant_key,
                                  const ::hgl::mtl::ShaderProgramKey &program_key);
     VkPipelineLayout GetOrCreateGlobalPipelineLayout();
     /// 装配 ShaderProgram：ShaderModule + stage 列表 + 共享 pipeline layout。
     /// **不创建 VkPipeline**（那是渲染侧 RenderPass::CreatePipeline 的职责）。
-    bool BuildRuntimeShaderProgram(ShaderProgram *mtl,
+    bool BuildRuntimeShaderProgram(vk::ShaderProgram *mtl,
                                    const AnsiString &mtl_name,
                                    const ::hgl::mtl::ShaderBuildContext *ctx,
                                    const ::hgl::mtl::ShaderCreateInfoMap &sci_map);
@@ -155,7 +155,7 @@ public: //Add
      * 身份发放是创建的一部分：返回无效句柄时表内不留半登记、也不销毁载荷，
      * 所有权仍在调用方（由调用方的 `AutoDelete` 回收）。
      */
-    ShaderProgramHandle RegisterShaderProgram(ShaderProgram *mtl);
+    ShaderProgramHandle RegisterShaderProgram(vk::ShaderProgram *mtl);
 
     /** 设置全局 Bindless Texture Set 布局（必须在创建任何材质前调用）*/
     void SetBindlessLayout(VkDescriptorSetLayout layout) { bindless_layout_ = layout; }
@@ -165,7 +165,7 @@ public: //Add
 public: //Get
 
     /// 程序 → 身份；不在本管理器内返回无效句柄。
-    ShaderProgramHandle HandleOfShaderProgram(const ShaderProgram *mtl) const
+    ShaderProgramHandle HandleOfShaderProgram(const vk::ShaderProgram *mtl) const
     {
         return shader_program_slots.FindHandle(mtl);
     }
@@ -182,12 +182,12 @@ public: //Get
      * 与旧 `GetShaderProgram(ShaderProgramID)` 的关键区别：旧接口对已归零的条目
      * 照样加计数（复活已释放对象）；这里身份一旦失效就恒返回 nullptr。
      */
-    ShaderProgram *GetShaderProgram(const ShaderProgramHandle handle)
+    vk::ShaderProgram *GetShaderProgram(const ShaderProgramHandle handle)
     {
         if (!handle.IsValid())
             return nullptr;
 
-        ShaderProgram *payload = nullptr;
+        vk::ShaderProgram *payload = nullptr;
 
         if (shader_program_slots.TryBorrow(handle, payload) != BorrowStatus::Ok)
             return nullptr;
@@ -207,7 +207,7 @@ public: //Release
     /// - 只在借用归零时才 `ReleaseSlot`，身份一旦关闭就不可能再被 `Get` 复活；
     /// - `ReleaseSlot` 因残余借用推迟时（并发归还的兜底），载荷交给
     ///   `DrainDeferredShaderPrograms` 收割，本函数绝不留下无人负责的实例。
-    void Release(ShaderProgram *mtl)
+    void Release(vk::ShaderProgram *mtl)
     {
         if (!mtl)
             return;
@@ -225,7 +225,7 @@ public: //Release
 
         shader_program_cache.Remove(program_key);
 
-        ShaderProgram *payload = nullptr;
+        vk::ShaderProgram *payload = nullptr;
 
         // SP-1：设备未证明静默 ⇒ 身份与载荷都保留，把句柄 park 进凭据簿，
         // 由帧边界（真实提交之后）的派发走退役环；此处绝不 delete。
@@ -246,17 +246,17 @@ public: //Release
      * 「没有证明」不等于「没有使用」。仍有其他消费者时只归还引用、返回 true，
      * 退役责任交给最后一次调用。
      */
-    bool RetireShaderProgram(ShaderProgram *mtl,
-                             const GpuSubmissionToken &token,
+    bool RetireShaderProgram(vk::ShaderProgram *mtl,
+                             const vk::GpuSubmissionToken &token,
                              const char *reason = nullptr);
 
     /// 泵本环入队的退役（只碰自己登记的载荷，不吞借用推迟的实例）。@return 本次销毁数。
-    int PumpShaderProgramRetirement(const SubmissionCompletionOracle *oracle);
+    int PumpShaderProgramRetirement(const vk::SubmissionCompletionOracle *oracle);
 
     /// 按身份退役（凭据派发端用，SP-1）。身份在受理时立即失效，载荷由环按完成证明
     /// 恰好销毁一次；句柄无效或仍有借用 ⇒ 拒绝（不改任何状态）。
     bool RetireShaderProgramByHandle(const ShaderProgramHandle handle,
-                                     const GpuSubmissionToken &token,
+                                     const vk::GpuSubmissionToken &token,
                                      const char *reason = nullptr);
 
     /**
@@ -282,13 +282,13 @@ public: // Override Release from GraphModule - cleanup all resources
 
 public: //Shader
 
-    const ShaderModule *CreateShaderModule(const AnsiString &shader_module_name, const ::hgl::mtl::ShaderCreateInfo *);
-    const ShaderModule *CreateShaderModule(const ::hgl::mtl::ShaderStageKey &, const ::hgl::mtl::ShaderCreateInfo *);
-    const ShaderModule *CreateShaderModuleFromSPV(const AnsiString &shader_module_name,
+    const vk::ShaderModule *CreateShaderModule(const AnsiString &shader_module_name, const ::hgl::mtl::ShaderCreateInfo *);
+    const vk::ShaderModule *CreateShaderModule(const ::hgl::mtl::ShaderStageKey &, const ::hgl::mtl::ShaderCreateInfo *);
+    const vk::ShaderModule *CreateShaderModuleFromSPV(const AnsiString &shader_module_name,
                                                   const VkShaderStageFlagBits stage,
                                                   const uint32_t *spv_data,
                                                   const size_t spv_size);
-    const ShaderModule *CreateShaderModuleFromSPV(const ::hgl::mtl::ShaderStageKey &,
+    const vk::ShaderModule *CreateShaderModuleFromSPV(const ::hgl::mtl::ShaderStageKey &,
                                                   const uint32_t *spv_data,
                                                   const size_t spv_size);
 
@@ -298,7 +298,7 @@ public: //Compute
      *  push_constant_size 是 CPU 侧预期布局大小；开发形态从 SPV 反射实际范围并要求二者一致，
      *  再把反射值登记进缓存清单。它不参与 ShaderModule 创建。生成器不在编译
      *  （ULRE_ENABLE_SHADER_PROGRAM_BUILD=0）时硬失败。 */
-    const ShaderModule *CreateComputeShaderModule(const AnsiString &shader_module_name,
+    const vk::ShaderModule *CreateComputeShaderModule(const AnsiString &shader_module_name,
                                                   const AnsiString &glsl_source,
                                                   const uint32_t push_constant_size = 0);
 
@@ -315,7 +315,7 @@ public: //Compute
      * 而 ClusterCutProbe / ClusterWorkItemGen 已按「归管理器所有」只断引用，
      * 两种约定并存 ⇒ 一边泄漏、一边潜在 double free。
      */
-    ComputePipeline *CreateComputePipeline(const AnsiString &name,
+    vk::ComputePipeline *CreateComputePipeline(const AnsiString &name,
                                            const AnsiString &glsl_source,
                                            const uint32_t push_constant_size = 0);
 
@@ -328,18 +328,18 @@ public: //Compute
      * 清单记录的 push_constant_size 与本参数不一致时同样拒绝 —— 那代表 layout 与
      * 烘焙侧约定脱节，继续建管线只会得到运行期越界访问。
      */
-    ComputePipeline *CreateComputePipelineFromCache(const AnsiString &name,
+    vk::ComputePipeline *CreateComputePipelineFromCache(const AnsiString &name,
                                                     const uint32_t push_constant_size = 0);
 
 public: //Compute 身份与借用（rh4-compute-pipeline）
 
     /// compute 管线身份表：与图形管线共用 `PipelineTag`（同一资源大类），
     /// 但域独立 —— 图形管线身份在各自的 `RenderPass` 里，compute 管线归本管理器。
-    using ComputePipelineSlotMap = GenerationalSlotMap<PipelineTag,ComputePipeline>;
-    using ComputePipelineBorrow  = ResourceBorrow<PipelineTag,ComputePipeline>;
+    using ComputePipelineSlotMap = GenerationalSlotMap<PipelineTag,vk::ComputePipeline>;
+    using ComputePipelineBorrow  = ResourceBorrow<PipelineTag,vk::ComputePipeline>;
 
     /// 管线 → 身份；不在本管理器内返回无效句柄。
-    ComputePipelineHandle HandleOfComputePipeline(const ComputePipeline *cp) const
+    ComputePipelineHandle HandleOfComputePipeline(const vk::ComputePipeline *cp) const
     {
         return compute_pipeline_slots.FindHandle(cp);
     }
@@ -349,7 +349,7 @@ public: //Compute 身份与借用（rh4-compute-pipeline）
     }
 
     /// 诊断用无租约解析（计入 unleased_peek）：不得跨帧持有返回值。
-    ComputePipeline *ResolveComputePipelineForDiagnostics(const ComputePipelineHandle handle)
+    vk::ComputePipeline *ResolveComputePipelineForDiagnostics(const ComputePipelineHandle handle)
     {
         return handle.IsValid() ? compute_pipeline_slots.PeekForDiagnostics(handle) : nullptr;
     }
@@ -372,7 +372,7 @@ public: //Compute 身份与借用（rh4-compute-pipeline）
      * @return true = 已受理；false = 不属于本管理器、或仍有借用未归还（此时**不改任何状态**，
      *         调用方应在借用退出后重试，或在模块 `Release()` 时统一回收）
      */
-    bool ReleaseComputePipeline(ComputePipeline *cp);
+    bool ReleaseComputePipeline(vk::ComputePipeline *cp);
 
     /// 取走借用已归还的推迟载荷并销毁（帧边界调用）。
     void DrainDeferredComputePipelines();
@@ -385,12 +385,12 @@ public: //Compute 身份与借用（rh4-compute-pipeline）
     /// GPU 在飞保活退役（rh7-compute-retire）：身份立即失效，载荷凭提交完成证明回收。
     /// 借用中整体拒绝（与 DestroyComputePipeline 同口径）；无有效票据拒绝。
     /// CPU 借用的延迟收割仍归 ReleaseComputePipeline/DrainDeferredComputePipelines 独占。
-    bool RetireComputePipeline(const ComputePipelineHandle handle, const GpuSubmissionToken &token,
+    bool RetireComputePipeline(const ComputePipelineHandle handle, const vk::GpuSubmissionToken &token,
                                const char *reason = nullptr);
     /// 帧边界泵：仅释放本环入队且 oracle 判 Complete 的载荷（PumpEnqueued 隔离，不吞借用推迟载荷）。
-    int PumpComputePipelineRetirement(const SubmissionCompletionOracle *oracle);
+    int PumpComputePipelineRetirement(const vk::SubmissionCompletionOracle *oracle);
     uint32 PendingComputePipelineRetirementCount() const { return compute_pipeline_retire_ring_.PendingRetirementCount(); }
-    DeferredRetirementQueue::Stats GetComputePipelineRetirementStats() const { return compute_pipeline_retirement_.GetStats(); }
+    vk::DeferredRetirementQueue::Stats GetComputePipelineRetirementStats() const { return compute_pipeline_retirement_.GetStats(); }
 
     /// 由 `GraphicsContext` 挂接凭据退休请求簿（非拥有，簿归上下文所有）。
     /// 挂上之后 `DestroyComputePipeline` 在「设备未证明静默」时改走 park + 帧边界凭据退休，
@@ -410,7 +410,7 @@ private:
      * 两个入口：消费者不再有「裸指针直接删」的面，park / 借用推迟 / 身份失效的
      * 顺序只在本函数一处维护。
      */
-    bool DestroyComputePipeline(ComputePipeline *cp);
+    bool DestroyComputePipeline(vk::ComputePipeline *cp);
 
     /**
      * 设备属性寿命令牌（C03 compute 管线证据门）。
@@ -419,12 +419,12 @@ private:
      * 注意：本模块由 `GraphModuleManager::GetOrCreate` 以**空上下文**构造，之后才
      * `SetGraphicsContext`，所以只能在 `OnGraphicsContextChanged` 里取。
      */
-    VulkanDevAttrAccess dev_attr_lifetime;
+    vk::VulkanDevAttrAccess dev_attr_lifetime;
 
 public:
 
     /// 退休期用途证据访问；未接线（无设备/无索引）⇒ 空租约。
-    ResourceUseIndexAccess AcquireUseIndexForRetirement() const;
+    vk::ResourceUseIndexAccess AcquireUseIndexForRetirement() const;
 
     /// 该 compute 管线是否仍有**已证实的**在飞用途（`Pending`/`Unknown`）。
     bool HasUnprovenComputePipelineUses(const ComputePipelineHandle handle) const;
@@ -446,20 +446,20 @@ private:
 
     /// GPU 在飞保活退役队列与环（rh7-compute-retire）。环只泵自己入队的载荷，
     /// 不触碰 ReleaseComputePipeline 的借用推迟载荷（PumpEnqueued 隔离）。
-    DeferredRetirementQueue compute_pipeline_retirement_;
-    ResourceRetirementRing<PipelineTag, ComputePipeline> compute_pipeline_retire_ring_;
+    vk::DeferredRetirementQueue compute_pipeline_retirement_;
+    vk::ResourceRetirementRing<PipelineTag, vk::ComputePipeline> compute_pipeline_retire_ring_;
 
 private:
     /** 拿 ShaderModule 之后的公共尾段：layout → VkPipeline。两条 compute 路径（现编/查表）
      *  只在「怎么拿到 ShaderModule」上不同，其余必须完全一致 —— 否则两条路建出来的
      *  管线布局会分叉。 */
-    ComputePipeline *BuildComputePipeline(const AnsiString &name,
-                                          const ShaderModule *sm,
+    vk::ComputePipeline *BuildComputePipeline(const AnsiString &name,
+                                          const vk::ShaderModule *sm,
                                           const uint32_t push_constant_size);
 
 public: //ShaderProgram
 
-    ShaderProgram *AcquireShaderProgram(
+    vk::ShaderProgram *AcquireShaderProgram(
         const ::hgl::mtl::MaterialBuildRequest &request);
 
 };//class ShaderProgramManager

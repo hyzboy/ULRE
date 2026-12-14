@@ -36,6 +36,8 @@
 #include <hgl/vk/VKSubmissionTracker.h>
 
 #include <cstring>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 
@@ -538,7 +540,7 @@ namespace
         Check(ContainsToken(reg_hdr, "bool RetireGeometryAssetByCredential("),
               "GG-6c1 注册表提供凭据 scoped 退休入口");
         Check(ContainsToken(reg_hdr,
-                            "int PumpGeometryRetirement(int max_records, const SubmissionCompletionOracle *oracle);"),
+                            "int PumpGeometryRetirement(int max_records, const vk::SubmissionCompletionOracle *oracle);"),
               "GG-6c2 泵提供带 oracle 的重载（基类指针，与既有六个生产泵对齐）");
         Check(ContainsToken(reg_hdr, "int PumpGeometryRetirement(int max_records = INT_MAX);"),
               "GG-6c3 旧入口签名保持不变（关闭序列仍可用）");
@@ -547,7 +549,7 @@ namespace
         Check(ContainsToken(reg_hdr, "hgl::atom_bool   geometry_unload_gate_open {false};"),
               "GG-6c5 全局卸载门禁仍默认关：凭据不得升级成全局开闸");
 
-        Check(OrderedBefore(reg_src, "const SubmissionCompletionOracle *oracle)",
+        Check(OrderedBefore(reg_src, "const vk::SubmissionCompletionOracle *oracle)",
                             "return PumpGeometryRetirement(max_records,nullptr);"),
               "GG-6d1 两参真身在薄转发之前（既有源码钉按首个匹配定位泵体）");
         Check(SegmentContains(reg_src,

@@ -104,12 +104,12 @@ namespace hgl::scene
      * - 顺序契约：上下文必须先于设备消亡（`Close()` 内注销贡献者）。若在贡献者
      *   仍注册时析构设备，设备析构审计会记 Error（见 `~VulkanDevice`）。
      */
-    class GraphicsContext : public AssetAdmissionGate, public IDeviceCloseContributor
+    class GraphicsContext : public AssetAdmissionGate, public vk::IDeviceCloseContributor
     {
     private:
-        VulkanDevice *device = nullptr;
+        vk::VulkanDevice *device = nullptr;
         ValueArray<void (*)()> shutdown_callbacks_;
-        ValueArray<IDeviceCloseContributor *> close_dependents_;
+        ValueArray<vk::IDeviceCloseContributor *> close_dependents_;
 
         GraphModuleManager *module_manager = nullptr;
 
@@ -124,7 +124,7 @@ namespace hgl::scene
         SSBOBufferRegistry *resource_domain_manager = nullptr;
         GlobalSSBOBufferRegistry *global_ssbo_registry = nullptr;
         EnvironmentManager *env_manager = nullptr;
-        BindlessTextureManager *bindless_texture_manager_ = nullptr;
+        vk::BindlessTextureManager *bindless_texture_manager_ = nullptr;
 
         /// 全局异步文件加载底座（后台单 IO 线程串行读盘 + 主线程 Pump 提交）。
         /// 归属 GraphicsContext：所有资源级异步加载（纹理流式加载等）共用一个队列，
@@ -183,7 +183,7 @@ namespace hgl::scene
          *
          * 载荷取基类 `BufferOwner`，VAB / DeviceBuffer / 间接缓冲后续接入同一张表、同一个域。
          */
-        BufferSlotMap buffer_slots_;
+        vk::BufferSlotMap buffer_slots_;
         bool buffer_slots_ready_ = false;
 
         /**
@@ -255,8 +255,8 @@ namespace hgl::scene
          * 队列是设备无关的纯 CPU 记录簿；环把「句柄失效」与「载荷销毁」分成两步，
          * 销毁只经 `PayloadLedger` 恰好一次。`BufferManager` 只拿非拥有指针。
          */
-        DeferredRetirementQueue buffer_retirement_;
-        ResourceRetirementRing<BufferTag, BufferOwner> buffer_retire_ring_;
+        vk::DeferredRetirementQueue buffer_retirement_;
+        vk::ResourceRetirementRing<BufferTag, vk::BufferOwner> buffer_retire_ring_;
 
         /// 凭据退休请求簿（rh7-production-retire-wiring）。只存句柄、不存 token，
         /// 也不持任何载荷指针 ⇒ 与模块寿命无关，但必须在 `Close()` 里对账清空，
@@ -283,7 +283,7 @@ namespace hgl::scene
         bool async_producers_stopped_ = false;
 
         /// R2-C：`Close()` 的结果缓存（`Blocked` 时调用方可读证据后重试）。
-        DeviceCloseReport close_report_;
+        vk::DeviceCloseReport close_report_;
         /// `Close()` 进行中标志：只用于挡住贡献者回调重入自身。
         bool in_close_ = false;
         /// 当前 `Close()` 是否由设备的 `ContributorRetireResources` 驱动：
@@ -296,20 +296,20 @@ namespace hgl::scene
         /// `device` 是**非拥有**裸指针（拥有者 `AppFramework` 保证先清本上下文再清设备）。
         bool close_contributor_registered_ = false;
 
-        DeviceCloseReport DestroyRetiredDependents(DeviceCloseReport report,bool device_driven);
+        vk::DeviceCloseReport DestroyRetiredDependents(vk::DeviceCloseReport report,bool device_driven);
 
     public:
         /// Non-owning registration; unregister only after the dependent closes successfully.
         /// Registration and closing must run on the device's closing thread.
-        bool RegisterCloseDependent(IDeviceCloseContributor *dependent);
-        void UnregisterCloseDependent(IDeviceCloseContributor *dependent);
+        bool RegisterCloseDependent(vk::IDeviceCloseContributor *dependent);
+        void UnregisterCloseDependent(vk::IDeviceCloseContributor *dependent);
 
         void AddShutdownCallback(void (*callback)())
         {
             if (callback && !shutdown_callbacks_.Contains(callback))
                 shutdown_callbacks_.Add(callback);
         }
-        explicit GraphicsContext(VulkanDevice *dev);
+        explicit GraphicsContext(vk::VulkanDevice *dev);
         ~GraphicsContext();
 
         // Disable copy
@@ -347,16 +347,16 @@ namespace hgl::scene
          * @note 不会启动设备级终态关闭（`TryBeginShutdown` / `device->Close()`）——
          *       那是宿主（R2-E）的职责，本类只保证自己不成为阻塞源。
          */
-        DeviceCloseReport Close(const DeviceClosePolicy &policy = DeviceClosePolicy::Default());
+        vk::DeviceCloseReport Close(const vk::DeviceClosePolicy &policy = vk::DeviceClosePolicy::Default());
 
         /// 最近一次 `Close()` 的报告（含 `Blocked` 的中间态）
-        const DeviceCloseReport &GetCloseReport() const { return close_report_; }
+        const vk::DeviceCloseReport &GetCloseReport() const { return close_report_; }
 
         /// 是否已达终态（`Closed` 或 `DeviceLostFinalized`）
         bool IsClosed() const
         {
-            return close_report_.status == DeviceCloseStatus::Closed
-                || close_report_.status == DeviceCloseStatus::DeviceLostFinalized;
+            return close_report_.status == vk::DeviceCloseStatus::Closed
+                || close_report_.status == vk::DeviceCloseStatus::DeviceLostFinalized;
         }
 
         /// 上下文持有的资源树数（供设备侧审计；本上下文恒为 1 个贡献者）
@@ -374,11 +374,11 @@ namespace hgl::scene
         virtual bool ContributorRetireResources(AnsiString &io_reason) override;
 
         /// 设备关闭闸门：只读普查本上下文资源句柄域的占用（R3-E）。
-        virtual void ContributorSampleResources(ResourceCloseBlockage &out) const override;
+        virtual void ContributorSampleResources(vk::ResourceCloseBlockage &out) const override;
 
         /// 设备清域阶段：对本上下文的资源句柄域走准入关闭（`TryClose`），
         /// 而不是留给析构里的违约兜底。占用未清 ⇒ 返回 false 并给出归因。
-        virtual bool ContributorCloseDomains(ResourceCloseBlockage &out,AnsiString &io_reason) override;
+        virtual bool ContributorCloseDomains(vk::ResourceCloseBlockage &out,AnsiString &io_reason) override;
         virtual bool RequiresPostSealDestruction() const override { return true; }
         virtual bool ContributorDestroyDependents(AnsiString &io_reason) override;
 
@@ -410,9 +410,9 @@ namespace hgl::scene
         template<typename T> T *Get() { return GetManager<T>(); }
 
         // Device访问
-        VulkanDevice *GetDevice() const { return device; }
-        VulkanDevAttr *GetDevAttr() const;
-        VulkanPhyDevice *GetPhyDevice() const;
+        vk::VulkanDevice *GetDevice() const { return device; }
+        vk::VulkanDevAttr *GetDevAttr() const;
+        vk::VulkanPhyDevice *GetPhyDevice() const;
         const ::hgl::mtl::contract::PhysicalDeviceProfileLite *GetPhysicalDeviceProfile() const;
         VkDevice GetVkDevice() const;
 
@@ -427,12 +427,12 @@ namespace hgl::scene
         GlobalSSBOBufferRegistry *GetGlobalSSBOBufferRegistry() { return global_ssbo_registry; }
 
         /// Buffer 句柄表（本上下文拥有；`Initialize()` 之后才绑定域）。
-        BufferSlotMap *GetBufferSlots() { return buffer_slots_ready_ ? &buffer_slots_ : nullptr; }
+        vk::BufferSlotMap *GetBufferSlots() { return buffer_slots_ready_ ? &buffer_slots_ : nullptr; }
         uint64 GetBufferHandleDomain() const { return buffer_slots_.GetDomain(); }
 
         /// IBO 退休环 / 记录簿（本上下文拥有，寿命短于句柄表）。
-        ResourceRetirementRing<BufferTag, BufferOwner> *GetBufferRetireRing() { return &buffer_retire_ring_; }
-        DeferredRetirementQueue *GetBufferRetirementQueue() { return &buffer_retirement_; }
+        vk::ResourceRetirementRing<BufferTag, vk::BufferOwner> *GetBufferRetireRing() { return &buffer_retire_ring_; }
+        vk::DeferredRetirementQueue *GetBufferRetirementQueue() { return &buffer_retirement_; }
 
         /**
          * 泵一次缓冲退休：完成预言机按**设备提交跟踪器**现场装配
@@ -450,7 +450,7 @@ namespace hgl::scene
         uint32 PumpBufferRetirement();
 
         /// 带本帧真实提交凭据泵动 Buffer 生命周期与退休环（帧边界调用）。
-        uint32 PumpBufferRetirement(const GpuSubmissionToken &token);
+        uint32 PumpBufferRetirement(const vk::GpuSubmissionToken &token);
 
         /// 凭据退休请求簿（本上下文拥有；各管理器只拿非拥有指针）。
         CredentialRetireBook *GetCredentialRetireBook() { return &credential_retire_book_; }
@@ -473,7 +473,7 @@ namespace hgl::scene
          *
          * @return 本次受理成功的条数
          */
-        uint32 DispatchCredentialRetires(const GpuSubmissionToken &token);
+        uint32 DispatchCredentialRetires(const vk::GpuSubmissionToken &token);
 
         /// 全局地址表基址（push constant 的根入口 addr_global_addresses 取址来源；未初始化 = 0）
         /// 定义在 .cpp（此处只有 GlobalSSBOBufferRegistry 前置声明，不能取成员）
@@ -481,8 +481,8 @@ namespace hgl::scene
         /// 表按 HGL_FRAME_SLOT_TOTAL 多份 ⇒ 必须给出帧槽号（Context::Runner().GetFrameIndex()）。
         uint64_t GetGlobalAddressesAddress(uint32_t frame_slot) const;
         EnvironmentManager *GetEnvironmentManager() { return env_manager; }
-        BindlessTextureManager *GetBindlessTextureManager() { return bindless_texture_manager_; }
-        const BindlessTextureManager *GetBindlessTextureManager() const { return bindless_texture_manager_; }
+        vk::BindlessTextureManager *GetBindlessTextureManager() { return bindless_texture_manager_; }
+        const vk::BindlessTextureManager *GetBindlessTextureManager() const { return bindless_texture_manager_; }
 
         bool LoadMaterialRecipeFile(const OSString &path);
         bool LoadMaterialRecipeDirectory(const OSString &path,
@@ -575,10 +575,10 @@ namespace hgl::scene
          * BDA 终态后全材质共享同一 pipeline layout——同 cmd 内各渲染路径/批次重复调用
          * 只首绑一次（cmd->global_sets_bound 守卫，VulkanCmdBuffer::Begin 复位）。
          */
-        void BindGlobalDescriptorSets(class RenderCmdBuffer *cmd, VkPipelineLayout layout);
+        void BindGlobalDescriptorSets(vk::RenderCmdBuffer *cmd, VkPipelineLayout layout);
 
         /** 同上，COMPUTE bind point（ComputeCmdBuffer 专用；compute 管线须复用共享 layout） */
-        void BindGlobalDescriptorSets(class ComputeCmdBuffer *cmd, VkPipelineLayout layout);
+        void BindGlobalDescriptorSets(vk::ComputeCmdBuffer *cmd, VkPipelineLayout layout);
 
         // 扩展访问（不常用）
         GraphModuleManager *GetModuleManager() { return module_manager; }
@@ -667,7 +667,7 @@ namespace hgl::scene
     }
 
     template<>
-    inline BindlessTextureManager *GraphicsContext::GetManager<BindlessTextureManager>()
+    inline vk::BindlessTextureManager *GraphicsContext::GetManager<vk::BindlessTextureManager>()
     {
         return GetBindlessTextureManager();
     }

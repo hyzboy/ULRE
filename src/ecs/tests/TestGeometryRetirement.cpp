@@ -49,6 +49,8 @@
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 
@@ -1860,13 +1862,13 @@ namespace
               "ECSContext 同样必须注册即置位，两个上下文口径一致");
 
         // ── 注销只发生在关闭终态出口，且按位判定后清位 ──
-        Check(SegmentContains(gc_src,"DeviceCloseReport GraphicsContext::Close(const DeviceClosePolicy &policy)",
+        Check(SegmentContains(gc_src,"vk::DeviceCloseReport GraphicsContext::Close(const vk::DeviceClosePolicy &policy)",
                               "void GraphicsContext::Shutdown()",
                               "if (close_contributor_registered_)")
-               && SegmentContains(gc_src,"DeviceCloseReport GraphicsContext::Close(const DeviceClosePolicy &policy)",
+               && SegmentContains(gc_src,"vk::DeviceCloseReport GraphicsContext::Close(const vk::DeviceClosePolicy &policy)",
                                   "void GraphicsContext::Shutdown()",
                                   "device->UnregisterCloseContributor(this);")
-               && SegmentContains(gc_src,"DeviceCloseReport GraphicsContext::Close(const DeviceClosePolicy &policy)",
+               && SegmentContains(gc_src,"vk::DeviceCloseReport GraphicsContext::Close(const vk::DeviceClosePolicy &policy)",
                                   "void GraphicsContext::Shutdown()",
                                   "close_contributor_registered_ = false;"),
               "GraphicsContext::Close 终态出口必须按位注销并清位（否则重复注销掩盖真实状态）");

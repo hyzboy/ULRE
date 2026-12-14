@@ -84,7 +84,7 @@ struct RenderTargetDesc
     // ---- 渲染参数（原散落在 WorkObject / ECSContext / RenderSystemCore 三处）----
 
     Color4f      clear_color{0,0,0,1};
-    EnvProfileID env_profile = kEnvProfileDefault;
+    graph::EnvProfileID env_profile = graph::kEnvProfileDefault;
 
 public:
 
@@ -149,7 +149,7 @@ public:
 
         for(const VkFormat fmt : color_formats)
         {
-            if(IsDepthFormat(fmt) || IsStencilFormat(fmt))
+            if(vk::IsDepthFormat(fmt) || vk::IsStencilFormat(fmt))
                 return(false);      // 深度/模板格式不能作为颜色附件
         }
 

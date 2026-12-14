@@ -53,6 +53,9 @@
 #include<hgl/vk/VKRenderTargetSwapchain.h>
 
 #include "../Shared/FrameDigest.h"   // 帧摘要（自检判据共用件）
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::mtl;
 
 
 using namespace hgl;

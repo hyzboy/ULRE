@@ -105,8 +105,8 @@ void ScaleGizmoMode::ApplyDrag(const GizmoFrameInput &input,
                                 math::Vector3f &cur_effective_scale)
 {
     const math::Vector2i &mouse = input.mouse_coord;
-    const CameraInfo    *cam   = input.camera_info;
-    const ViewportInfo  *vp    = input.viewport_info;
+    const graph::CameraInfo    *cam   = input.camera_info;
+    const graph::ViewportInfo  *vp    = input.viewport_info;
     const bool has_view_context = (cam && vp);
     if (!root_transform.IsValid() || !drag.active)
         return;

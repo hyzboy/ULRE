@@ -71,7 +71,7 @@ namespace hgl::scene
     private:
 
         TextureManager *    tex_manager     = nullptr;      ///<纹理管理器(不拥有)
-        Texture *           texture         = nullptr;      ///<Resident 状态下的实际纹理
+        vk::Texture *           texture         = nullptr;      ///<Resident 状态下的实际纹理
         bool                auto_mipmaps    = false;        ///<源无 mip 链时是否自动生成
         bool                async_requested = false;        ///<异步读取已提交(防重复提交)
         uint64              async_request_id= 0;            ///<异步读取请求号(诊断用)
@@ -100,7 +100,7 @@ namespace hgl::scene
         bool SetupFromFilename(const OSString &filename,bool auto_mipmaps=false);
 
         /** @brief 给一张已就绪的纹理：句柄直接进入 `Resident`（包装语义，不接管所有权）。 */
-        bool SetupFromTexture(Texture *tex);
+        bool SetupFromTexture(vk::Texture *tex);
 
         /**
          * @brief 绑定到某个 RenderTarget 的附件：句柄停在 `MetaOnly`，
@@ -124,7 +124,7 @@ namespace hgl::scene
 
         TextureManager * GetTextureManager()const{return tex_manager;}
         const OSString & GetFilename      ()const{return GetMeta().source_path;}
-        Texture *        GetTexture       ()const{return texture;}
+        vk::Texture *        GetTexture       ()const{return texture;}
         bool             IsReady          ()const{return texture!=nullptr && content_ready;}
         bool             IsContentReady   ()const{return content_ready;}
         bool             GetAutoMipmaps   ()const{return auto_mipmaps;}
@@ -161,7 +161,7 @@ namespace hgl::scene
         void ClearAsyncRequest();
 
         /// 上传完成：句柄转入 `Resident`
-        bool CommitAsyncTexture(Texture *tex);
+        bool CommitAsyncTexture(vk::Texture *tex);
 
         /// 读取/上传失败：句柄转入 `LoadFailed`
         void FailAsyncLoad(const char *reason);
@@ -169,7 +169,7 @@ namespace hgl::scene
     public:     // RenderTarget 绑定（只由 RenderTargetManager 写）
 
         /// 附件纹理已创建/重建：句柄转入 `Resident`
-        bool BindRenderTargetTexture(Texture *tex);
+        bool BindRenderTargetTexture(vk::Texture *tex);
 
         /// 附件纹理即将销毁：句柄退回 `MetaOnly`（保留句柄本身，等待重建）
         void UnbindRenderTargetTexture(const char *reason);

@@ -8,6 +8,8 @@
 namespace hgl::mtl::vertex_builder_common
 {
     using namespace hgl::mtl;
+    using namespace hgl::graph;
+    using namespace hgl::scene;
 
 struct VertexSemanticDecl
 {

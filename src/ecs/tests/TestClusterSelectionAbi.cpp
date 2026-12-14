@@ -16,6 +16,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 

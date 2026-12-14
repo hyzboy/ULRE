@@ -95,6 +95,9 @@
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
 #include<cstdlib>     // getenv / atoi
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::mtl;
 
 
 using namespace hgl;

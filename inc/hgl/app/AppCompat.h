@@ -1,16 +1,14 @@
 #pragma once
 
-// TEMPORARY A-phase bridge (removed in Phase B).
-// hgl::app 内的代码继续以非限定名使用 graph / vk / graphics 类型；
-// 同时把 hgl::app 暴露回 hgl，保住 hgl::AppFramework 等旧写法。
+// 应用框架域依赖入口。hgl::app 代码显式限定 scene:: / graph:: / vk::。
+// 仍保留 hgl -> app 的历史再导出，待外部调用点全部改为 app:: 后删除。
 
 #include<hgl/vk/VkFwd.h>
+#include<hgl/graph/contracts/ViewportInfo.h>
 
 namespace hgl::app
 {
-    using namespace ::hgl::scene;
-    using namespace ::hgl::graph;
-    using namespace ::hgl::vk;
+    using namespace ::hgl::math;
 }
 
 namespace hgl

@@ -29,6 +29,8 @@
 
 #include <type_traits>
 #include <utility>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 

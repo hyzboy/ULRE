@@ -50,7 +50,7 @@ namespace hgl::scene
         AssetDomainFacade::Get().Register(slot_map.GetDomain(), this);
     }
 
-    GeometryAssetRegistry::GeometryAssetRegistry(VulkanDevice *dev,BufferManager *bm)
+    GeometryAssetRegistry::GeometryAssetRegistry(vk::VulkanDevice *dev,BufferManager *bm)
         :device(dev),buffer_manager(bm)
     {
         InitHandleDomain();
@@ -120,7 +120,7 @@ namespace hgl::scene
         return(true);
     }
 
-    Geometry *GeometryAssetRegistry::AdoptLoadedGeometry(VulkanDevice *dev,BufferManager *bm,
+    Geometry *GeometryAssetRegistry::AdoptLoadedGeometry(vk::VulkanDevice *dev,BufferManager *bm,
                                                          Geometry *geometry,
                                                          const OSString &filename,
                                                          const GeometryVertexFormat &format,
@@ -759,7 +759,7 @@ namespace hgl::scene
     }
 
     int GeometryAssetRegistry::PumpGeometryRetirement(const int max_records,
-                                                      const SubmissionCompletionOracle *oracle)
+                                                      const vk::SubmissionCompletionOracle *oracle)
     {
         // 每轮第一步：闸门已开则销毁拒绝退休期间保活的几何；未开则原样保留。
         // 必须排在早退之前 —— 否则「只有保活项、没有退休记录」的那一轮永远不会冲刷。
@@ -814,7 +814,7 @@ namespace hgl::scene
             // oracle 为空 / token 无效 / 非 Complete ⇒ 保持 false，⓪ 继续拒绝（fail-closed）。
             // 只查尚未证明的记录：已证明的不必每帧再问一次 tracker。
             if(oracle && record.credential.IsValid() && !record.credential_proven)
-                record.credential_proven = (SubmissionCompletion::Complete == oracle->Query(record.credential));
+                record.credential_proven = (vk::SubmissionCompletion::Complete == oracle->Query(record.credential));
 
             const bool progressed = GeometryRetireAdvance(record,&gate,proven_completed_epoch);
 
@@ -848,7 +848,7 @@ namespace hgl::scene
     }
 
     bool GeometryAssetRegistry::RetireGeometryAssetByCredential(const GeometryHandle handle,
-                                                                const GpuSubmissionToken &credential,
+                                                                const vk::GpuSubmissionToken &credential,
                                                                 const char *reason)
     {
         if(!handle.IsValid() || !credential.IsValid())

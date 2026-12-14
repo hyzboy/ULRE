@@ -33,6 +33,8 @@
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <type_traits>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 namespace
 {
@@ -751,7 +753,7 @@ namespace
         Check(CountOccurrences(hdr,"GeometryAssetRegistry(){InitHandleDomain();}")==1,
               "GO-1 默认构造入口必须绑定注册域");
         Check(SegmentContains(cpp,"void GeometryAssetRegistry::InitHandleDomain()",
-                              "GeometryAssetRegistry::GeometryAssetRegistry(VulkanDevice",
+                              "GeometryAssetRegistry::GeometryAssetRegistry(vk::VulkanDevice",
                               "ResourceDomainDesc::CpuOnly(ResourceKind::Geometry)"),
               "GO-1 域绑定必须按 Geometry 类型分配独立域");
         Check(SegmentContains(cpp,"GeometryAssetRegistry::~GeometryAssetRegistry()",

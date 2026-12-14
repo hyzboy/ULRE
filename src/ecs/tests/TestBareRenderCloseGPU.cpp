@@ -29,6 +29,8 @@
 #include <hgl/type/String.h>
 
 #include <functional>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 

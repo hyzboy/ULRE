@@ -20,6 +20,8 @@
 #include <cmath>
 
 #include<hgl/mtl/MtlCompat.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 using namespace hgl;
 

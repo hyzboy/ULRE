@@ -8,21 +8,21 @@
 
 
 namespace hgl::scene{
-DeviceBuffer *TextureManager::CreateTransferSourceBuffer(const VkDeviceSize size,const void *data,const std::source_location &loc)
+vk::DeviceBuffer *TextureManager::CreateTransferSourceBuffer(const VkDeviceSize size,const void *data,const std::source_location &loc)
 {
     if(size<=0||!GetDevice())
         return(nullptr);
 
     // loc 必须一路透传到跟踪表：staging 泄漏报告要能指回真正的调用点，
     // 否则只能看到通用的 `TransferSrcBuffer` 名字，无法判断谁漏了释放。
-    return GetDevice()->CreateBuffer(VK_BUFFER_USAGE_TRANSFER_SRC_BIT,size,data,SharingMode::Exclusive,loc);
+    return GetDevice()->CreateBuffer(VK_BUFFER_USAGE_TRANSFER_SRC_BIT,size,data,vk::SharingMode::Exclusive,loc);
 }
 
-bool TextureManager::CheckFormatSupport(const VkFormat format,const uint32_t bits,ImageTiling tiling) const
+bool TextureManager::CheckFormatSupport(const VkFormat format,const uint32_t bits,vk::ImageTiling tiling) const
 {
     const VkFormatProperties fp=GetFormatProperties(format);
 
-    if(tiling==ImageTiling::Optimal)
+    if(tiling==vk::ImageTiling::Optimal)
         return(fp.optimalTilingFeatures&bits);
     else
         return(fp.linearTilingFeatures&bits);
@@ -71,7 +71,7 @@ bool TextureManager::CopyBufferToImage(const CopyBufferToImageInfo *info,VkPipel
     return(true);
 }
 
-bool TextureManager::CopyBufferToImage(Texture *tex,VkBuffer buf,const VkBufferImageCopy *buffer_image_copy,const int count,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::CopyBufferToImage(vk::Texture *tex,VkBuffer buf,const VkBufferImageCopy *buffer_image_copy,const int count,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||buf==VK_NULL_HANDLE)
         return(false);
@@ -93,12 +93,12 @@ bool TextureManager::CopyBufferToImage(Texture *tex,VkBuffer buf,const VkBufferI
     return CopyBufferToImage(&info,destinationStage);
 }
 
-bool TextureManager::SubmitTexture(TextureCmdBuffer *cmd_buf)
+bool TextureManager::SubmitTexture(vk::TextureCmdBuffer *cmd_buf)
 {
     if(!cmd_buf||!texture_queue)
         return(false);
 
-    const SubmitResult submit_result=texture_queue->SubmitDetailed(cmd_buf,nullptr,0,nullptr,0);
+    const vk::SubmitResult submit_result=texture_queue->SubmitDetailed(cmd_buf,nullptr,0,nullptr,0);
 
     if(!submit_result.IsSubmitted())
     {
@@ -107,8 +107,8 @@ bool TextureManager::SubmitTexture(TextureCmdBuffer *cmd_buf)
 
         if(submit_result.IsDeterministicNotSubmitted())
         {
-            const FrameDiag discard_request=cmd_buf->RequestUseDiscard(submit_result.reason);
-            const FrameDiag discard_result=discard_request.Ok()
+            const vk::FrameDiag discard_request=cmd_buf->RequestUseDiscard(submit_result.reason);
+            const vk::FrameDiag discard_result=discard_request.Ok()
                 ?cmd_buf->ConfirmUseDiscard(submit_result.reason)
                 :discard_request;
 

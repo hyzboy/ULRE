@@ -1,9 +1,11 @@
 #include<hgl/vk/SyncPlan.h>
 #include<hgl/log/Log.h>
+using namespace hgl::graph;
 
 namespace
 {
     using namespace hgl::scene;
+using namespace hgl::vk;
 
     constexpr VkPipelineStageFlags2 kCompute = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     constexpr VkAccessFlags2 kShaderWrite = VK_ACCESS_2_SHADER_WRITE_BIT;
@@ -57,6 +59,7 @@ namespace
 int main()
 {
     using namespace hgl::scene;
+using namespace hgl::vk;
 
     // ── 1. 首帧：整链重写，discard ⇒ 无历史前驱，不发屏障 ────────────────
     {

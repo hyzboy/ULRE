@@ -16,6 +16,8 @@
 #include<hgl/vk/VKSyncTrace.h>
 
 #include<hgl/mtl/MtlCompat.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 #ifdef _WIN32
 namespace
@@ -525,7 +527,8 @@ int main()
             return 69;
 
         SyncTrace::SetEnabled(false);
-    }        pipe=Connect(name);
+    }
+        pipe=Connect(name);
     if(pipe==INVALID_HANDLE_VALUE)
         return 12;
     const char deceptive[]="{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"unknown\","

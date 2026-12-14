@@ -11,7 +11,7 @@ DEFINE_LOGGER_MODULE(VertexDataManager)
 
 namespace hgl::scene
 {
-    VertexDataManager::VertexDataManager(VulkanDevice *dev,const GeometryVertexFormat &gvf)
+    VertexDataManager::VertexDataManager(vk::VulkanDevice *dev,const GeometryVertexFormat &gvf)
     {
         allocator=nullptr;
         device=dev;
@@ -21,7 +21,7 @@ namespace hgl::scene
 
         vab_max_size=0;
         vab_cur_size=0;
-        vab=zero_new<VAB *>(vi_count);
+        vab=zero_new<vk::VAB *>(vi_count);
 
         ibo_cur_size=0;
         ibo=nullptr;
@@ -29,7 +29,7 @@ namespace hgl::scene
         LogVerbose(OS_TEXT("VertexDataManager constructed: vi_count=") + OSString::numberOf(vi_count));
     }
 
-    VertexDataManager::VertexDataManager(VertexBufferAllocator *alloc,const GeometryVertexFormat &gvf)
+    VertexDataManager::VertexDataManager(vk::VertexBufferAllocator *alloc,const GeometryVertexFormat &gvf)
     {
         allocator=alloc;
         device=alloc?alloc->GetAllocatorDevice():nullptr;
@@ -39,7 +39,7 @@ namespace hgl::scene
 
         vab_max_size=0;
         vab_cur_size=0;
-        vab=zero_new<VAB *>(vi_count);
+        vab=zero_new<vk::VAB *>(vi_count);
 
         ibo_cur_size=0;
         ibo=nullptr;
@@ -90,12 +90,12 @@ namespace hgl::scene
         {
             for(uint j=0;j<vi_count;j++)
                 if(vab[j])
-                    BufferLifecycleAccess::Destroy(vab[j]);
+                    vk::BufferLifecycleAccess::Destroy(vab[j]);
 
             delete[] vab;
             vab = nullptr;
 
-            BufferLifecycleAccess::Destroy(ibo);
+            vk::BufferLifecycleAccess::Destroy(ibo);
             ibo = nullptr;
         }
 
@@ -108,7 +108,7 @@ namespace hgl::scene
     * @param ibo_size IBO大小
     * @param index_type 索引类型
     */
-    bool VertexDataManager::Init(const VkDeviceSize vbo_size,const VkDeviceSize ibo_size,const IndexType index_type)
+    bool VertexDataManager::Init(const VkDeviceSize vbo_size,const VkDeviceSize ibo_size,const vk::IndexType index_type)
     {
         MLogInfo(VertexDataManager, OS_TEXT("Init called: vbo_size=") + OSString::numberOf(vbo_size) + OS_TEXT(", ibo_size=") + OSString::numberOf(ibo_size) + OS_TEXT(", index_type=") + OSString::numberOf((int)index_type));
 
@@ -158,7 +158,7 @@ namespace hgl::scene
                             allocator->ReleaseAllocatedBuffer(vab[j]);
                         else
                         {
-                            BufferLifecycleAccess::Destroy(vab[j]);
+                            vk::BufferLifecycleAccess::Destroy(vab[j]);
                             vab[j] = nullptr;
                         }
                     }
@@ -179,7 +179,7 @@ namespace hgl::scene
             {
                 ibo_handle=allocator->CreateAllocatorIBO(index_type,ibo_size,nullptr);
                 ibo_borrow=allocator->BorrowAllocatorIBO(ibo_handle);
-                ibo=static_cast<IndexBuffer *>(ibo_borrow.Get());
+                ibo=static_cast<vk::IndexBuffer *>(ibo_borrow.Get());
             }
             else
             {
@@ -199,7 +199,7 @@ namespace hgl::scene
                         allocator->ReleaseAllocatedBuffer(vab[i]);
                     else
                     {
-                        BufferLifecycleAccess::Destroy(vab[i]);
+                        vk::BufferLifecycleAccess::Destroy(vab[i]);
                         vab[i] = nullptr;
                     }
                 }

@@ -200,7 +200,7 @@ namespace hgl
         {
         void SetShaderCompilerPhysicalDeviceProfile(const ::hgl::mtl::contract::PhysicalDeviceProfileLite &profile)
         {
-            ::hgl::scene::ApplyShaderCompilerPhysicalDeviceProfile(profile);
+            ::hgl::graph::ApplyShaderCompilerPhysicalDeviceProfile(profile);
         }
 
         bool SetShaderCompilerPhysicalDeviceProfileFromJson(const char *json_text)
@@ -394,15 +394,15 @@ namespace hgl
                 return false;
             }
 
-            if (count > MAX_INCLUDE_ROOTS)
+            if (count > graph::MAX_INCLUDE_ROOTS)
             {
                 GLogError(u8"[GLSLCompiler] Too many include roots: %u (max %u)",
-                          count, MAX_INCLUDE_ROOTS);
+                          count, graph::MAX_INCLUDE_ROOTS);
                 return false;
             }
 
             // 先整体校验再落地：任何一根失败都保持原状（多根是「全有或全无」的配置）。
-            OSString roots[MAX_INCLUDE_ROOTS];
+            OSString roots[graph::MAX_INCLUDE_ROOTS];
             for (uint32_t i = 0; i < count; ++i)
                 if (!ResolveIncludeRootPath(paths[i], roots[i]))
                     return false;
@@ -410,21 +410,21 @@ namespace hgl
             for (uint32_t i = 0; i < count; ++i)
             {
                 const U8String utf8 = ToU8String(roots[i]);
-                g_include_utf8[i] = AnsiString(
+                graph::g_include_utf8[i] = AnsiString(
                     reinterpret_cast<const char *>(utf8.c_str()), utf8.Length());
             }
 
             // 文本表填满后才固化指针视图：此后不再赋值，c_str() 指针保持有效。
             for (uint32_t i = 0; i < count; ++i)
-                g_include_ptrs[i] = g_include_utf8[i].c_str();
+                graph::g_include_ptrs[i] = graph::g_include_utf8[i].c_str();
 
-            for (uint32_t i = count; i < MAX_INCLUDE_ROOTS; ++i)
-                g_include_ptrs[i] = nullptr;
+            for (uint32_t i = count; i < graph::MAX_INCLUDE_ROOTS; ++i)
+                graph::g_include_ptrs[i] = nullptr;
 
-            g_include_root = roots[0];
-            g_include_root_count = count;
-            compile_info.includes = g_include_ptrs;
-            compile_info.includes_count = count;
+            graph::g_include_root = roots[0];
+            graph::g_include_root_count = count;
+            graph::compile_info.includes = graph::g_include_ptrs;
+            graph::compile_info.includes_count = count;
             return true;
         }
 
@@ -436,7 +436,7 @@ namespace hgl
 
         OSString GetShaderIncludeRoot()
         {
-            if (g_include_root.IsEmpty())
+            if (graph::g_include_root.IsEmpty())
             {
                 // 优先解析 ShaderLibrary 挂载根（发行/开发包统一），未挂载回退物理路径。
                 OSString root;
@@ -446,12 +446,12 @@ namespace hgl
                 if (!SetShaderIncludeRoot(reinterpret_cast<const char *>(root_utf8.c_str())))
                     return {};
             }
-            return g_include_root;
+            return graph::g_include_root;
         }
 
         uint32_t GetShaderIncludeRootCount()
         {
-            return g_include_root_count;
+            return graph::g_include_root_count;
         }
 
         // 编译上下文锁（见 ShaderCompilerProfileAPI.h 声明处的约定）：

@@ -10,6 +10,8 @@
 #include <hgl/log/Log.h>
 
 #include <cstring>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 namespace
 {

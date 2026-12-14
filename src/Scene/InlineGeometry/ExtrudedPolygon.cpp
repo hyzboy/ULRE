@@ -153,7 +153,7 @@ namespace hgl::scene::inline_geometry
             return nullptr;
 
         // 4. 初始化
-        if (!pc->Init("ExtrudedPolygon", totalVertices, totalIndices, IndexType::U32))
+        if (!pc->Init("ExtrudedPolygon", totalVertices, totalIndices, vk::IndexType::U32))
             return nullptr;
 
         // 5. 创建 GeometryBuilder
@@ -239,12 +239,12 @@ namespace hgl::scene::inline_geometry
         }
 
         // 11. 生成索引：根据 IndexType 选择对应大小的索引缓冲写入
-        const IndexType index_type = pc->GetIndexType();
+        const vk::IndexType index_type = pc->GetIndexType();
 
         // 使用辅助模板填充正确类型的索引
         switch (index_type)
         {
-            case IndexType::U32:
+            case vk::IndexType::U32:
             {
                 auto ib_map = pc->GetIndexAccessor<uint32>();
                 uint32 *ip = ib_map;

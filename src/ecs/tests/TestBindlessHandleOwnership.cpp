@@ -18,6 +18,8 @@
 #include<hgl/io/FileInputStream.h>
 #include<hgl/utf.h>
 #include<hgl/log/Log.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 using hgl::vk::BindlessHandleOwnership;
 

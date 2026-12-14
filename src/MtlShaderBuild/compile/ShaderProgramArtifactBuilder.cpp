@@ -70,11 +70,11 @@ namespace hgl::mtl
 
         // mesh shader 材质（VS 已彻底废弃）：顶点处理 stage 是 Mesh
         const ShaderCreateInfo *vertex =
-            build_spec.GetStageShader(ShaderStage::Mesh);
+            build_spec.GetStageShader(graph::ShaderStage::Mesh);
         const ShaderCreateInfo *fragment =
-            build_spec.GetStageShader(ShaderStage::Fragment);
+            build_spec.GetStageShader(graph::ShaderStage::Fragment);
         const ShaderCreateInfo *task =
-            build_spec.GetStageShader(ShaderStage::Task);
+            build_spec.GetStageShader(graph::ShaderStage::Task);
         if (!vertex || !fragment
          || vertex->GetFinalGLSL().empty()
          || fragment->GetFinalGLSL().empty())

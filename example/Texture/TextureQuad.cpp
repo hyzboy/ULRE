@@ -18,6 +18,9 @@
 #include<memory>
 
 #include "../Shared/ExampleBoundedRun.h"
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::mtl;
 
 
 using namespace hgl;

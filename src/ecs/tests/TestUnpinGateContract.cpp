@@ -47,6 +47,8 @@
 #include <cstring>
 
 #include<hgl/mtl/MtlCompat.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 namespace
 {
@@ -276,7 +278,7 @@ namespace
         // 被调用方语义不得被顺手改动：被拒时保留租约，不做证据回退（那会掩盖拒绝）。
         Check(SegmentContains(asset_src, "bool MaterialDataBlockAsset::RetireRows(",
                               "bool MaterialDataBlockAsset::Upload(",
-                              "row_lease.RetireBounded(MaterialDataRowRetireEpoch(submit_serial))"),
+                              "row_lease.RetireBounded(scene::MaterialDataRowRetireEpoch(submit_serial))"),
               "RetireRows 必须用材质数据行的统一换算");
         Check(SegmentLacks(asset_src, "bool MaterialDataBlockAsset::RetireRows(",
                            "bool MaterialDataBlockAsset::Upload(", "RetireByEvidence()"),

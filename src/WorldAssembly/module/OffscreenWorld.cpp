@@ -25,7 +25,7 @@ namespace hgl::world
         constexpr uint32_t kPendingWarnFrames = 120;
     }
 
-    std::unique_ptr<OffscreenWorld> OffscreenWorld::Create(GraphicsContext *gc,
+    std::unique_ptr<OffscreenWorld> OffscreenWorld::Create(scene::GraphicsContext *gc,
                                                            ecs::ECSContext *main_world,
                                                            const OffscreenWorldDesc &desc)
     {
@@ -71,11 +71,11 @@ namespace hgl::world
         //    未达终态就不释放 world_，让整棵依赖树保活并可重试。
         if(world_)
         {
-            const DeviceCloseReport report = world_->Close();
+            const vk::DeviceCloseReport report = world_->Close();
             if(!report.IsTerminalSuccess())
             {
                 io_reason = AnsiString("world close not terminal at stage ")
-                    + AnsiString(DeviceCloseStageName(report.stage))
+                    + AnsiString(vk::DeviceCloseStageName(report.stage))
                     + ": " + report.reason;
                 return false;
             }
@@ -91,7 +91,7 @@ namespace hgl::world
         return true;
     }
 
-    bool OffscreenWorld::Init(GraphicsContext *gc, ecs::ECSContext *main_world, const OffscreenWorldDesc &desc)
+    bool OffscreenWorld::Init(scene::GraphicsContext *gc, ecs::ECSContext *main_world, const OffscreenWorldDesc &desc)
     {
         if(!gc)
         {
@@ -106,8 +106,8 @@ namespace hgl::world
         if(main_world_)
             render_context_ = main_world_->Environment().GetRenderContext();
 
-        VulkanDevice *device = gc->GetDevice();
-        RenderTargetManager *rtm = gc->GetRenderTargetManager();
+        vk::VulkanDevice *device = gc->GetDevice();
+        scene::RenderTargetManager *rtm = gc->GetRenderTargetManager();
 
         if(!device || !rtm)
         {
@@ -116,12 +116,12 @@ namespace hgl::world
         }
 
         // 声明式创建离屏 RT：颜色/深度格式的默认值由 Create() 按设备解析
-        RenderTargetDesc rt_desc = desc.depth_only
-                                       ? RenderTargetDesc::OffscreenDepthOnly(desc.width,
+        scene::RenderTargetDesc rt_desc = desc.depth_only
+                                       ? scene::RenderTargetDesc::OffscreenDepthOnly(desc.width,
                                                                              desc.height,
                                                                              desc.resource_prefix.c_str(),
                                                                              desc.depth_format)
-                                       : RenderTargetDesc::OffscreenColorDepth(desc.width,
+                                       : scene::RenderTargetDesc::OffscreenColorDepth(desc.width,
                                                                               desc.height,
                                                                               desc.resource_prefix.c_str(),
                                                                               desc.depth_format);
@@ -130,7 +130,7 @@ namespace hgl::world
         rt_desc.env_profile = desc.env_profile;
 
         // RT 名 = rt: 寻址的键。必须在 Create 之前取，创建后 desc 不再被读。
-        rt_name_ = FromRenderTargetName(rt_desc.name);
+        rt_name_ = scene::FromRenderTargetName(rt_desc.name);
 
         rt_ = rtm->Create(rt_desc);
 
@@ -165,7 +165,7 @@ namespace hgl::world
         if(desc.register_camera_system)
             camera_system_ = world_->EnsureCameraSystem();
 
-        IRenderTarget *rt = rt_.get();
+        vk::IRenderTarget *rt = rt_.get();
 
         if(rt_system_)
         {
@@ -260,7 +260,7 @@ namespace hgl::world
         pending_frames_ = 0;
 
         // 把就绪位传播到 rt:<name>:<attachment> 句柄 —— 这是下游材质看到的唯一状态源。
-        if(TextureManager *tm = gc_ ? gc_->GetTextureManager() : nullptr)
+        if(scene::TextureManager *tm = gc_ ? gc_->GetTextureManager() : nullptr)
         {
             if(rt_name_.IsEmpty())
                 return;
@@ -291,7 +291,7 @@ namespace hgl::world
         pending_frames_ = 0;
 
         // RT 重建后视口信息随之变化，需重新接线相机与收集系统
-        IRenderTarget *rt = rt_.get();
+        vk::IRenderTarget *rt = rt_.get();
 
         if(rt_system_)
             rt_system_->SetRenderTarget(rt);
@@ -313,12 +313,12 @@ namespace hgl::world
         // 不会外泄到主世界。
     }
 
-    Texture2D *OffscreenWorld::GetColorTexture(const uint32_t index)const
+    vk::Texture2D *OffscreenWorld::GetColorTexture(const uint32_t index)const
     {
         return rt_ ? rt_->GetColorTexture(static_cast<int>(index)) : nullptr;
     }
 
-    Texture2D *OffscreenWorld::GetDepthTexture()const
+    vk::Texture2D *OffscreenWorld::GetDepthTexture()const
     {
         return rt_ ? rt_->GetDepthTexture() : nullptr;
     }

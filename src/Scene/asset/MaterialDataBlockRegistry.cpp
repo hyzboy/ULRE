@@ -107,7 +107,7 @@ namespace hgl::mtl
     }//namespace
 
     MaterialDataBlockAsset *MaterialDataBlockRegistry::Attach(MaterialDataBlockFileData &&data,
-                                                              MaterialDataBlockSpec      &&spec,
+                                                              scene::MaterialDataBlockSpec      &&spec,
                                                               const bool                   has_spec,
                                                               const os_char               *label)
     {
@@ -160,7 +160,7 @@ namespace hgl::mtl
 
     MaterialDataBlockAsset *MaterialDataBlockRegistry::CommitParsed(
         MaterialDataBlockFileData &&data,
-        MaterialDataBlockSpec      &&spec,
+        scene::MaterialDataBlockSpec      &&spec,
         const bool                   has_spec,
         const os_char               *label,
         const char                  *failure_reason)
@@ -182,7 +182,7 @@ namespace hgl::mtl
         const os_char *source_label = label ? label : OS_TEXT("<memory>");
 
         MaterialDataBlockFileData data;
-        MaterialDataBlockSpec spec;
+        scene::MaterialDataBlockSpec spec;
 
         const MaterialDataBlockParseResult result =
             ParseMaterialDataBlockFile(content, content_size, data, &spec);
@@ -236,7 +236,7 @@ namespace hgl::mtl
             // 连块都建不起来 ⇒ 仍给一个 `Failed` 句柄，工具能显示「这个文件坏了」
             MaterialDataBlockFileData failed_data;
             MaterialDataBlockAsset *asset =
-                Attach(std::move(failed_data), MaterialDataBlockSpec{}, false, source_label);
+                Attach(std::move(failed_data), scene::MaterialDataBlockSpec{}, false, source_label);
 
             if (asset)
             {
@@ -254,7 +254,7 @@ namespace hgl::mtl
         file_data.block = std::move(block);
 
         MaterialDataBlockAsset *asset =
-            Attach(std::move(file_data), MaterialDataBlockSpec{}, false, source_label);
+            Attach(std::move(file_data), scene::MaterialDataBlockSpec{}, false, source_label);
 
         if (!asset)
             return nullptr;
@@ -280,14 +280,14 @@ namespace hgl::mtl
     {
         const os_char *source_label = label ? label : OS_TEXT("<memory>");
 
-        MaterialDataBlockSpec spec;
+        scene::MaterialDataBlockSpec spec;
         AnsiString error;
 
         if (!DecodeMaterialDataBlockFlat(data, size, spec, &error))
         {
             MaterialDataBlockFileData failed_data;
             MaterialDataBlockAsset *asset =
-                Attach(std::move(failed_data), MaterialDataBlockSpec{}, false, source_label);
+                Attach(std::move(failed_data), scene::MaterialDataBlockSpec{}, false, source_label);
 
             if (asset)
             {
@@ -306,7 +306,7 @@ namespace hgl::mtl
         {
             MaterialDataBlockFileData failed_data;
             MaterialDataBlockAsset *asset =
-                Attach(std::move(failed_data), MaterialDataBlockSpec{}, true, source_label);
+                Attach(std::move(failed_data), scene::MaterialDataBlockSpec{}, true, source_label);
 
             if (asset)
                 asset->MarkFailed("material data block flatbuffers: flatten failed");
@@ -399,7 +399,7 @@ namespace hgl::mtl
         return true;
     }
 
-    int MaterialDataBlockRegistry::UploadAll(GlobalSSBOBufferRegistry *registry)
+    int MaterialDataBlockRegistry::UploadAll(scene::GlobalSSBOBufferRegistry *registry)
     {
         if (!registry)
         {
@@ -468,7 +468,7 @@ namespace hgl::mtl
 
         if (parsed.IsMounted())
         {
-            if (!ResolveAssetPhysicalPath(uri, hgl::asset::AssetType::MaterialData, load_path) ||
+            if (!scene::ResolveAssetPhysicalPath(uri, hgl::asset::AssetType::MaterialData, load_path) ||
                 load_path.IsEmpty())
             {
                 GLogError(u8"[MaterialDataBlockRegistry] 包裹路径解析失败: %s",
@@ -499,10 +499,10 @@ namespace hgl::mtl
         return result;
     }
 
-    bool MaterialDataBlockRegistry::GetRowBinding(GlobalSSBOBufferRegistry *pool,
+    bool MaterialDataBlockRegistry::GetRowBinding(scene::GlobalSSBOBufferRegistry *pool,
                                                   const OSString            &uri,
                                                   const uint32               row_index,
-                                                  GlobalSSBOBinding         &out)
+                                                  scene::GlobalSSBOBinding         &out)
     {
         if (!pool)
         {
@@ -529,7 +529,7 @@ namespace hgl::mtl
             return false;
         }
 
-        const GlobalSSBOBinding binding = asset->GetRowLease().GetGlobalSSBOBindingAt(row_index);
+        const scene::GlobalSSBOBinding binding = asset->GetRowLease().GetGlobalSSBOBindingAt(row_index);
 
         if (!binding.IsValid())
         {

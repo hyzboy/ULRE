@@ -7,6 +7,8 @@
 #include<hgl/log/Log.h>
 #include<cstring>
 #include<cstdint>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 namespace
 {

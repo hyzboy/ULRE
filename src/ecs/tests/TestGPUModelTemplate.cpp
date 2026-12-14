@@ -38,6 +38,8 @@
 #include "../systems/render/collect/RenderCollectInternal.h"
 
 #include<hgl/mtl/MtlCompat.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 namespace
 {

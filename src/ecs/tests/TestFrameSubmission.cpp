@@ -45,11 +45,13 @@
 #include<hgl/time/Time.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
+using namespace hgl::graph;
 
 
 
 using namespace hgl;
 using namespace hgl::scene;
+using namespace hgl::vk;
 using hgl::AnsiString;
 
 namespace{

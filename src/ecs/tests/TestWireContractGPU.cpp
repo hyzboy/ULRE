@@ -59,6 +59,8 @@
 
 #include <cstdint>
 #include <cstddef>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 

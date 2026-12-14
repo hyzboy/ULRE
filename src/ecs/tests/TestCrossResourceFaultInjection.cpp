@@ -24,11 +24,13 @@
 
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+using namespace hgl::graph;
 
 
 
 using namespace hgl;
 using namespace hgl::scene;
+using namespace hgl::vk;
 
 namespace
 {

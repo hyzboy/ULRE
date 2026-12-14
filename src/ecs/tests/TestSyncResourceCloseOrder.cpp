@@ -19,11 +19,13 @@
 #include <hgl/core/ResourceDomain.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+using namespace hgl::graph;
 
 namespace
 {
     using namespace hgl;
     using namespace hgl::scene;
+using namespace hgl::vk;
 
     int g_passed = 0;
     int g_failed = 0;

@@ -19,7 +19,7 @@
 namespace hgl::scene{
 
 // 头里的哨兵必须与行池的 InvalidRowID 同值，否则退休记录的守卫会与 ~Geometry() 错位。
-static_assert(kGeometryRetireInvalidRow == ActiveRowPool::InvalidRowID,
+static_assert(kGeometryRetireInvalidRow == vk::ActiveRowPool::InvalidRowID,
               "kGeometryRetireInvalidRow must match ActiveRowPool::InvalidRowID");
 
 Geometry::Geometry(const AnsiString &pn,GeometryData *pd)
@@ -405,7 +405,7 @@ bool Geometry::PinPoolRowsUntilProven(const char *reason)
         if (0 == count)
             return;
 
-        ActiveRowPool* rows = mesh_draw_params_pool->GetPool(type);
+        vk::ActiveRowPool* rows = mesh_draw_params_pool->GetPool(type);
         if (nullptr == rows || nullptr == rows->GetRetireGate())
         {
             all_pinned = false;
@@ -428,17 +428,17 @@ bool Geometry::PinPoolRowsUntilProven(const char *reason)
     if (cluster_count != 0 || cluster_group_count != 0
      || cluster_member_count != 0 || cluster_leaf_count != 0)
     {
-        if (cluster_meta_offset != ActiveRowPool::InvalidRowID && cluster_count != 0)
+        if (cluster_meta_offset != vk::ActiveRowPool::InvalidRowID && cluster_count != 0)
             pin_range(::hgl::scene::GlobalSSBOType::ClusterMetaPool, cluster_meta_offset, cluster_count);
-        if (cluster_descriptor_offset != ActiveRowPool::InvalidRowID && cluster_count != 0)
+        if (cluster_descriptor_offset != vk::ActiveRowPool::InvalidRowID && cluster_count != 0)
             pin_range(::hgl::scene::GlobalSSBOType::ClusterDescriptorPool, cluster_descriptor_offset, cluster_count);
-        if (cluster_bounds_offset != ActiveRowPool::InvalidRowID && cluster_count != 0)
+        if (cluster_bounds_offset != vk::ActiveRowPool::InvalidRowID && cluster_count != 0)
             pin_range(::hgl::scene::GlobalSSBOType::ClusterBoundsPool, cluster_bounds_offset, cluster_count);
-        if (cluster_group_offset != ActiveRowPool::InvalidRowID && cluster_group_count != 0)
+        if (cluster_group_offset != vk::ActiveRowPool::InvalidRowID && cluster_group_count != 0)
             pin_range(::hgl::scene::GlobalSSBOType::ClusterGroupPool, cluster_group_offset, cluster_group_count);
-        if (cluster_member_offset != ActiveRowPool::InvalidRowID && cluster_member_count != 0)
+        if (cluster_member_offset != vk::ActiveRowPool::InvalidRowID && cluster_member_count != 0)
             pin_range(::hgl::scene::GlobalSSBOType::ClusterMemberPool, cluster_member_offset, cluster_member_count);
-        if (cluster_leaf_id_offset != ActiveRowPool::InvalidRowID && cluster_leaf_count != 0)
+        if (cluster_leaf_id_offset != vk::ActiveRowPool::InvalidRowID && cluster_leaf_count != 0)
             pin_range(::hgl::scene::GlobalSSBOType::ClusterLeafIdPool, cluster_leaf_id_offset, cluster_leaf_count);
     }
 
@@ -494,17 +494,17 @@ void Geometry::ReleaseClusterTables(GlobalSSBOBufferRegistry *pool)
     if (!pool)
         return;
 
-    if (cluster_meta_offset != ActiveRowPool::InvalidRowID && cluster_count != 0)
+    if (cluster_meta_offset != vk::ActiveRowPool::InvalidRowID && cluster_count != 0)
         pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterMetaPool, cluster_meta_offset, cluster_count);
-    if (cluster_descriptor_offset != ActiveRowPool::InvalidRowID && cluster_count != 0)
+    if (cluster_descriptor_offset != vk::ActiveRowPool::InvalidRowID && cluster_count != 0)
         pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterDescriptorPool, cluster_descriptor_offset, cluster_count);
-    if (cluster_bounds_offset != ActiveRowPool::InvalidRowID && cluster_count != 0)
+    if (cluster_bounds_offset != vk::ActiveRowPool::InvalidRowID && cluster_count != 0)
         pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterBoundsPool, cluster_bounds_offset, cluster_count);
-    if (cluster_group_offset != ActiveRowPool::InvalidRowID && cluster_group_count != 0)
+    if (cluster_group_offset != vk::ActiveRowPool::InvalidRowID && cluster_group_count != 0)
         pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterGroupPool, cluster_group_offset, cluster_group_count);
-    if (cluster_member_offset != ActiveRowPool::InvalidRowID && cluster_member_count != 0)
+    if (cluster_member_offset != vk::ActiveRowPool::InvalidRowID && cluster_member_count != 0)
         pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterMemberPool, cluster_member_offset, cluster_member_count);
-    if (cluster_leaf_id_offset != ActiveRowPool::InvalidRowID && cluster_leaf_count != 0)
+    if (cluster_leaf_id_offset != vk::ActiveRowPool::InvalidRowID && cluster_leaf_count != 0)
         pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterLeafIdPool, cluster_leaf_id_offset, cluster_leaf_count);
 
     cluster_meta_offset = 0;
@@ -581,17 +581,17 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
     // 用它们判断会漏掉「申请到一半、后面失败」的情况（池行泄漏 ⇒ 下次重试容量不足）。
     const auto rollback = [&]()
     {
-        if (cluster_meta_offset != ActiveRowPool::InvalidRowID)
+        if (cluster_meta_offset != vk::ActiveRowPool::InvalidRowID)
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterMetaPool, cluster_meta_offset, count);
-        if (cluster_descriptor_offset != ActiveRowPool::InvalidRowID)
+        if (cluster_descriptor_offset != vk::ActiveRowPool::InvalidRowID)
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterDescriptorPool, cluster_descriptor_offset, count);
-        if (cluster_bounds_offset != ActiveRowPool::InvalidRowID)
+        if (cluster_bounds_offset != vk::ActiveRowPool::InvalidRowID)
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterBoundsPool, cluster_bounds_offset, count);
-        if (cluster_group_offset != ActiveRowPool::InvalidRowID)
+        if (cluster_group_offset != vk::ActiveRowPool::InvalidRowID)
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterGroupPool, cluster_group_offset, group_count);
-        if (cluster_member_offset != ActiveRowPool::InvalidRowID)
+        if (cluster_member_offset != vk::ActiveRowPool::InvalidRowID)
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterMemberPool, cluster_member_offset, member_count);
-        if (cluster_leaf_id_offset != ActiveRowPool::InvalidRowID)
+        if (cluster_leaf_id_offset != vk::ActiveRowPool::InvalidRowID)
             pool->ReleaseRowRange(::hgl::scene::GlobalSSBOType::ClusterLeafIdPool, cluster_leaf_id_offset, leaf_count);
 
         cluster_meta_offset = 0;
@@ -604,27 +604,27 @@ bool Geometry::UploadClusterTables(GlobalSSBOBufferRegistry *pool,
 
     cluster_meta_offset = pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::ClusterMetaPool, count);
     cluster_descriptor_offset =
-        cluster_meta_offset == ActiveRowPool::InvalidRowID ? ActiveRowPool::InvalidRowID
+        cluster_meta_offset == vk::ActiveRowPool::InvalidRowID ? vk::ActiveRowPool::InvalidRowID
         : pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::ClusterDescriptorPool, count);
     cluster_bounds_offset =
-        cluster_descriptor_offset == ActiveRowPool::InvalidRowID ? ActiveRowPool::InvalidRowID
+        cluster_descriptor_offset == vk::ActiveRowPool::InvalidRowID ? vk::ActiveRowPool::InvalidRowID
         : pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::ClusterBoundsPool, count);
     cluster_group_offset =
-        cluster_bounds_offset == ActiveRowPool::InvalidRowID ? ActiveRowPool::InvalidRowID
+        cluster_bounds_offset == vk::ActiveRowPool::InvalidRowID ? vk::ActiveRowPool::InvalidRowID
         : pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::ClusterGroupPool, group_count);
     cluster_member_offset =
-        cluster_group_offset == ActiveRowPool::InvalidRowID ? ActiveRowPool::InvalidRowID
+        cluster_group_offset == vk::ActiveRowPool::InvalidRowID ? vk::ActiveRowPool::InvalidRowID
         : pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::ClusterMemberPool, member_count);
     cluster_leaf_id_offset =
-        cluster_member_offset == ActiveRowPool::InvalidRowID ? ActiveRowPool::InvalidRowID
+        cluster_member_offset == vk::ActiveRowPool::InvalidRowID ? vk::ActiveRowPool::InvalidRowID
         : pool->AcquireRowRange(::hgl::scene::GlobalSSBOType::ClusterLeafIdPool, leaf_count);
 
-    if (cluster_meta_offset == ActiveRowPool::InvalidRowID
-        || cluster_descriptor_offset == ActiveRowPool::InvalidRowID
-        || cluster_bounds_offset == ActiveRowPool::InvalidRowID
-        || cluster_group_offset == ActiveRowPool::InvalidRowID
-        || cluster_member_offset == ActiveRowPool::InvalidRowID
-        || cluster_leaf_id_offset == ActiveRowPool::InvalidRowID)
+    if (cluster_meta_offset == vk::ActiveRowPool::InvalidRowID
+        || cluster_descriptor_offset == vk::ActiveRowPool::InvalidRowID
+        || cluster_bounds_offset == vk::ActiveRowPool::InvalidRowID
+        || cluster_group_offset == vk::ActiveRowPool::InvalidRowID
+        || cluster_member_offset == vk::ActiveRowPool::InvalidRowID
+        || cluster_leaf_id_offset == vk::ActiveRowPool::InvalidRowID)
     {
         rollback();
         GLogError("[Geometry] Cluster 池容量不足（cluster=%u group=%u member=%u leaf=%u）：%s",
@@ -725,31 +725,31 @@ const uint32_t Geometry::GetVABCount()const
     return geometry_data->GetVABCount();
 }
 
-const int Geometry::GetVABIndex(const VertexSemantic semantic)const
+const int Geometry::GetVABIndex(const graph::VertexSemantic semantic)const
 {
     return geometry_data->GetVABIndex(semantic);
 }
 
-VAB *Geometry::GetVAB(const int vab_index)const
+vk::VAB *Geometry::GetVAB(const int vab_index)const
 {
     return geometry_data->GetVAB(vab_index);
 }
 
-VAB *Geometry::GetVAB(const VertexSemantic semantic)const
+vk::VAB *Geometry::GetVAB(const graph::VertexSemantic semantic)const
 {
     return geometry_data->GetVAB(semantic);
 }
 
 VkBuffer Geometry::GetVkBuffer(const int index)const
 {
-    VAB *vab=GetVAB(index);
+    vk::VAB *vab=GetVAB(index);
     if(!vab)return(VK_NULL_HANDLE);
     return vab->GetVkBuffer();
 }
 
-VkBuffer Geometry::GetVkBuffer(const VertexSemantic semantic)const
+VkBuffer Geometry::GetVkBuffer(const graph::VertexSemantic semantic)const
 {
-    VAB *vab=GetVAB(semantic);
+    vk::VAB *vab=GetVAB(semantic);
     if(!vab)return(VK_NULL_HANDLE);
     return vab->GetVkBuffer();
 }
@@ -769,7 +769,7 @@ const GeometryVertexFormat &Geometry::GetGeometryVertexFormat()const
     return geometry_data->GetGeometryVertexFormat();
 }
 
-IndexBuffer *Geometry::GetIBO()const
+vk::IndexBuffer *Geometry::GetIBO()const
 {
     return geometry_data->GetIBO();
 }
@@ -860,7 +860,7 @@ void Geometry::RollbackMeshDrawParamsRegistration(GlobalSSBOBufferRegistry *pool
     // 状态保持 Unpublished：本次注册从未发布成功，不留「有行号但 GPU 读不到」的第三种情形。
 }
 
-bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevice *dev)
+bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::VulkanDevice *dev)
 {
     if (!pool || !dev || !geometry_data)
         return false;
@@ -907,7 +907,7 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevi
     for (uint32_t i = 0; i < gvf.GetCount(); ++i)
     {
         const auto *attr = gvf.Get(i);
-        if (!attr || attr->semantic == VertexSemantic::Unknown)
+        if (!attr || attr->semantic == graph::VertexSemantic::Unknown)
             continue;
 
         const VkBuffer buf = GetVkBuffer(attr->semantic);
@@ -917,13 +917,13 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevi
         const uint64_t addr = dev->GetBufferDeviceAddressAligned16(buf);
         switch (attr->semantic)
         {
-        case VertexSemantic::Position:    params.addr_position = addr; break;
-        case VertexSemantic::TexCoord:    params.addr_uv = addr; break;
-        case VertexSemantic::Normal:      params.addr_ntb = addr; break;
-        case VertexSemantic::Color:       params.addr_color = addr; break;
-        case VertexSemantic::Luminance:   params.addr_luminance = addr; break;
-        case VertexSemantic::TransformID: params.addr_transform_id = addr; break;
-        case VertexSemantic::Size:        params.addr_size = addr; break;
+        case graph::VertexSemantic::Position:    params.addr_position = addr; break;
+        case graph::VertexSemantic::TexCoord:    params.addr_uv = addr; break;
+        case graph::VertexSemantic::Normal:      params.addr_ntb = addr; break;
+        case graph::VertexSemantic::Color:       params.addr_color = addr; break;
+        case graph::VertexSemantic::Luminance:   params.addr_luminance = addr; break;
+        case graph::VertexSemantic::TransformID: params.addr_transform_id = addr; break;
+        case graph::VertexSemantic::Size:        params.addr_size = addr; break;
         default: break;
         }
     }

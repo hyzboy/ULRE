@@ -11,6 +11,9 @@
 #include <hgl/vk/buffer/IndirectCommandBuffer.h>
 #include <hgl/vk/VKBufferReadback.h>
 #include <hgl/log/Log.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::mtl;
 
 namespace ulre_example
 {
@@ -98,7 +101,7 @@ namespace ulre_example
         VkDrawMeshTasksIndirectCommandEXT commands[grid_size]{};
         auto *indirect = cull->GetIndirectCommandsBuffer();
         if (buckets != expected_buckets || !indirect
-         || !hgl::scene::ReadbackBuffer(world->Environment().GetGPUDevice(), indirect->GetVkBuffer(), 0,
+         || !hgl::vk::ReadbackBuffer(world->Environment().GetGPUDevice(), indirect->GetVkBuffer(), 0,
                                         sizeof(commands[0]) * expected_buckets, commands))
             ok = false;
         else

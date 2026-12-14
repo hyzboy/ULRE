@@ -38,6 +38,9 @@
 #include<memory>
 #include "../../Shared/ExampleAppBase.h"
 #include <hgl/scene/asset/GeometryAssetRegistry.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::mtl;
 
 
 using namespace hgl;

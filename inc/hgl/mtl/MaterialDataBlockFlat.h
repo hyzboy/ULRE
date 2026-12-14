@@ -51,7 +51,7 @@ namespace hgl::mtl
      * `target` 必须是内容行类型：一个装不进任何内容行的块，落盘只会把问题
      * 推到运行时，因此在写出口就拒绝。
      */
-    inline bool EncodeMaterialDataBlockFlat(const MaterialDataBlockSpec &spec,
+    inline bool EncodeMaterialDataBlockFlat(const scene::MaterialDataBlockSpec &spec,
                                            ValueArray<uint8> &out_bytes,
                                            AnsiString *out_error = nullptr)
     {
@@ -65,14 +65,14 @@ namespace hgl::mtl
             return false;
         }
 
-        if (GetGlobalSSBOTypeStructStride(spec.target) == 0)
+        if (scene::GetGlobalSSBOTypeStructStride(spec.target) == 0)
         {
             if (out_error)
                 *out_error = "target 不是内容行类型（无可摊平的行布局）";
             return false;
         }
 
-        return hgl::serialize::fb::EncodeToFlatBuffers<MaterialDataBlockSpec>(
+        return hgl::serialize::fb::EncodeToFlatBuffers<scene::MaterialDataBlockSpec>(
             out_bytes, spec, nullptr, out_error);
     }
 
@@ -83,10 +83,10 @@ namespace hgl::mtl
      */
     inline bool DecodeMaterialDataBlockFlat(const uint8 *data,
                                            uint64 size,
-                                           MaterialDataBlockSpec &out_spec,
+                                           scene::MaterialDataBlockSpec &out_spec,
                                            AnsiString *out_error = nullptr)
     {
-        out_spec = MaterialDataBlockSpec{};
+        out_spec = scene::MaterialDataBlockSpec{};
 
         if (!data || size < hgl::serialize::kFlatBufferMinSize)
         {
@@ -95,7 +95,7 @@ namespace hgl::mtl
             return false;
         }
 
-        if (!hgl::serialize::fb::VerifyAndDecodeFlatBuffers<MaterialDataBlockSpec>(
+        if (!hgl::serialize::fb::VerifyAndDecodeFlatBuffers<scene::MaterialDataBlockSpec>(
                 data, static_cast<size_t>(size), out_spec, nullptr, out_error))
             return false;
 
@@ -107,7 +107,7 @@ namespace hgl::mtl
             return false;
         }
 
-        if (GetGlobalSSBOTypeStructStride(out_spec.target) == 0)
+        if (scene::GetGlobalSSBOTypeStructStride(out_spec.target) == 0)
         {
             if (out_error)
                 *out_error = "target 不是内容行类型（无可摊平的行布局）";
@@ -125,7 +125,7 @@ namespace hgl::mtl
     {
         out_block = MaterialDataBlock{};
 
-        MaterialDataBlockSpec spec;
+        scene::MaterialDataBlockSpec spec;
         if (!DecodeMaterialDataBlockFlat(data, size, spec, out_error))
             return false;
 

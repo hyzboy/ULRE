@@ -128,7 +128,7 @@ namespace hgl::scene::inline_geometry
         }
 
         // Generate indices
-        const IndexType index_type = pc->GetIndexType();
+        const vk::IndexType index_type = pc->GetIndexType();
 
         auto generate_indices = [&](auto *ip) -> void
         {
@@ -152,7 +152,7 @@ namespace hgl::scene::inline_geometry
             }
         };
 
-        if (index_type == IndexType::U32) {
+        if (index_type == vk::IndexType::U32) {
             auto ib = pc->GetIndexAccessor<uint32>();
             uint32 *ip = ib;
             generate_indices(ip);

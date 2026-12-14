@@ -83,14 +83,14 @@ namespace hgl::mtl
             failure_reason.Clear();
     }
 
-    int MaterialRecipeAsset::GetPendingTextureCount(const TextureManager *textures) const
+    int MaterialRecipeAsset::GetPendingTextureCount(const scene::TextureManager *textures) const
     {
         int pending = 0;
 
         for (const RecipeTextureBinding &binding : recipe.textures)
         {
             // 跨帧只存句柄；就绪度必须现场解析成借用再判断（解析失败 = 表已释放/换代）。
-            const TextureAsset *asset =
+            const scene::TextureAsset *asset =
                 (textures && binding.texture.IsValid())
                 ? textures->ResolveTextureAsset(binding.texture)
                 : nullptr;
@@ -110,7 +110,7 @@ namespace hgl::mtl
         return pending;
     }
 
-    bool MaterialRecipeAsset::AreTexturesResident(const TextureManager *textures) const
+    bool MaterialRecipeAsset::AreTexturesResident(const scene::TextureManager *textures) const
     {
         return GetPendingTextureCount(textures) == 0;
     }

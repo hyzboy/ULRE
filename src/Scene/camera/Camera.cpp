@@ -1,4 +1,4 @@
-﻿#include<hgl/graph/CameraInfo.h>
+#include<hgl/graph/CameraInfo.h>
 #include<hgl/scene/camera/Camera.h>
 #include<hgl/scene/camera/ReversedZProj.h>
 #include<hgl/math/geometry/Frustum.h>
@@ -6,7 +6,7 @@
 
 namespace hgl::scene
 {
-    void RefreshCameraInfoDerived(CameraInfo *ci)
+    void RefreshCameraInfoDerived(graph::CameraInfo *ci)
     {
         if(!ci) return;
 
@@ -27,7 +27,7 @@ namespace hgl::scene
         }
     }
 
-    void RefreshCameraInfoCamera(CameraInfo *ci,const Camera *cam)
+    void RefreshCameraInfoCamera(graph::CameraInfo *ci,const Camera *cam)
     {
         if(!ci || !cam) return;
 
@@ -58,7 +58,7 @@ namespace hgl::scene
         // 需等 TransformAssignmentBuffer::SetCameraOffset 完整接入后再启用。
     }
 
-    void RefreshCameraInfo(CameraInfo *ci,const ViewportInfo *vi,const Camera *cam)
+    void RefreshCameraInfo(graph::CameraInfo *ci,const graph::ViewportInfo *vi,const Camera *cam)
     {
         if(!ci || !vi || !cam) return;
         if(cam->znear <= 0.0f) return;

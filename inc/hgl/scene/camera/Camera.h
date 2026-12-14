@@ -48,7 +48,7 @@ namespace hgl::scene
      * @note 不修改 view / projection 本身。自定义矩阵相机（如 CSM 光源相机）应先写入
      *       自己的 view / projection，再调用本函数，得到与主相机路径完全一致的派生量。
      */
-    void RefreshCameraInfoDerived(CameraInfo *);
+    void RefreshCameraInfoDerived(graph::CameraInfo *);
 
     /**
      * 由 Camera 源数据填充 CameraInfo 的非矩阵字段
@@ -60,7 +60,7 @@ namespace hgl::scene
      *       禁止各自复制一份实现——历史上两条路径漂移过，导致同一帧内不同消费者
      *       看到不一致的相机基准。
      */
-    void RefreshCameraInfoCamera(CameraInfo *,const Camera *);
+    void RefreshCameraInfoCamera(graph::CameraInfo *,const Camera *);
 
-    void RefreshCameraInfo(CameraInfo *,const ViewportInfo *,const Camera *);
+    void RefreshCameraInfo(graph::CameraInfo *,const graph::ViewportInfo *,const Camera *);
 }//namespace hgl::scene

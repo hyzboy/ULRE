@@ -8,15 +8,15 @@
 
 namespace hgl::scene{
 
-        VulkanDevice *      GraphModule::GetDevice          ()      {return graphics_context?graphics_context->GetDevice():nullptr;}
+        vk::VulkanDevice *      GraphModule::GetDevice          ()      {return graphics_context?graphics_context->GetDevice():nullptr;}
         VkDevice            GraphModule::GetVkDevice        ()const {return graphics_context?graphics_context->GetVkDevice():VK_NULL_HANDLE;}
-const   VulkanPhyDevice *   GraphModule::GetPhyDevice       ()const {return graphics_context?graphics_context->GetPhyDevice():nullptr;}
+const   vk::VulkanPhyDevice *   GraphModule::GetPhyDevice       ()const {return graphics_context?graphics_context->GetPhyDevice():nullptr;}
 const   ::hgl::mtl::contract::PhysicalDeviceProfileLite *GraphModule::GetPhysicalDeviceProfile()const
 {
         return graphics_context?graphics_context->GetPhysicalDeviceProfile():nullptr;
 }
-        VulkanDevAttr *     GraphModule::GetDevAttr         ()const {return graphics_context?graphics_context->GetDevAttr():nullptr;}
-        VulkanSurface *     GraphModule::GetSurface         ()const
+        vk::VulkanDevAttr *     GraphModule::GetDevAttr         ()const {return graphics_context?graphics_context->GetDevAttr():nullptr;}
+        vk::VulkanSurface *     GraphModule::GetSurface         ()const
         {
             auto *attr = graphics_context?graphics_context->GetDevAttr():nullptr;
             return attr?attr->surface:nullptr;

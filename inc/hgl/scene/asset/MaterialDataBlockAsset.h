@@ -70,7 +70,7 @@ namespace hgl::mtl
     {
     private:
 
-        MaterialDataBlockSpec       spec;                   ///<授权形态（`MDB1` 来源时为空且 `has_spec == false`）
+        scene::MaterialDataBlockSpec       spec;                   ///<授权形态（`MDB1` 来源时为空且 `has_spec == false`）
         bool                        has_spec = false;
         MaterialDataBlock           block;                  ///<物理行 payload（自有）
         MaterialDataBlockParseError parse_error;            ///<解析失败时的定位信息
@@ -82,7 +82,7 @@ namespace hgl::mtl
         AnsiString                  failure_reason;         ///<`Failed` 或上传失败的原因（诊断文案）
         MaterialDataBlockAssetState state = MaterialDataBlockAssetState::Parsed;
 
-        GlobalSSBORowRangeLease     row_lease;              ///<上传成功后持有的整段行租约
+        scene::GlobalSSBORowRangeLease     row_lease;              ///<上传成功后持有的整段行租约
 
     public:
 
@@ -92,7 +92,7 @@ namespace hgl::mtl
          * @param has_spec      是否存在授权形态（`MDB1` 来源为 false）
          */
         MaterialDataBlockAsset(MaterialDataBlockFileData &&in_data,
-                               MaterialDataBlockSpec      &&in_spec,
+                               scene::MaterialDataBlockSpec      &&in_spec,
                                const bool                   has_spec);
 
         ~MaterialDataBlockAsset() override = default;
@@ -110,7 +110,7 @@ namespace hgl::mtl
 
     public:     // 只读观察
 
-        const MaterialDataBlockSpec &GetSpec() const { return spec; }
+        const scene::MaterialDataBlockSpec &GetSpec() const { return spec; }
         const MaterialDataBlock &GetBlock() const { return block; }
 
         /// 是否带授权形态（TOML 来源为真，`MDB1` 来源为假）
@@ -155,7 +155,7 @@ namespace hgl::mtl
         /// 块内第 index 行对应的池行号（越界 / 未上传返回 `InvalidRowID`）
         uint32 RowIDAt(uint32 index) const { return row_lease.RowIDAt(index); }
 
-        const GlobalSSBORowRangeLease &GetRowLease() const { return row_lease; }
+        const scene::GlobalSSBORowRangeLease &GetRowLease() const { return row_lease; }
 
     public:     // 装配
 
@@ -181,7 +181,7 @@ namespace hgl::mtl
          *                 句柄停在 `Parsed`，不标 `Failed`
          * @return 已上传（含重复调用）为 `true`
          */
-        bool Upload(GlobalSSBOBufferRegistry *registry);
+        bool Upload(scene::GlobalSSBOBufferRegistry *registry);
 
         /**
          * 有界退休本块当前持有的行：交出 GPU 层，授权层与内容层不动（可再次 `Upload()`）。

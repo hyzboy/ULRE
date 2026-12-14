@@ -166,7 +166,7 @@ def generate_cpp_header(domains: list[DomainSlotsDef]) -> str:
             bind_req = "true" if s.binding_required else "false"
             lines.append(
                 f'            {{ "{s.name}", MaterialDomainTextureRole::{s.role}, {must_dec}, '
-                f"SamplerType::{s.sampler}, {bind_req}, {s.channels} }},"
+                f"::hgl::graph::SamplerType::{s.sampler}, {bind_req}, {s.channels} }},"
             )
         lines.append("        };")
         lines.append(f"        constexpr int {d.domain}SlotCount = static_cast<int>(sizeof({d.domain}Slots) / sizeof({d.domain}Slots[0]));")

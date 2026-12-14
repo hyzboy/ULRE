@@ -20,14 +20,14 @@ GRAPH_MODULE_CLASS(SwapchainModule)
     RenderPassManager *     rp_manager          =nullptr;
     RenderTargetObserver * target_observer      =nullptr;
 
-    RenderPass *            sc_render_pass      =nullptr;
-    SwapchainRenderTarget * sc_render_target    =nullptr;
+    vk::RenderPass *            sc_render_pass      =nullptr;
+    vk::SwapchainRenderTarget * sc_render_target    =nullptr;
 
 protected:
 
-    bool        CreateSwapchainFBO(Swapchain *);
-    Swapchain * CreateSwapchain(const VkExtent2D &extent, VkSwapchainKHR old_swapchain = VK_NULL_HANDLE);
-    bool        CreateSwapchainRenderTarget(const VkExtent2D &extent, SwapchainRenderTarget *inherit_from=nullptr);
+    bool        CreateSwapchainFBO(vk::Swapchain *);
+    vk::Swapchain * CreateSwapchain(const VkExtent2D &extent, VkSwapchainKHR old_swapchain = VK_NULL_HANDLE);
+    bool        CreateSwapchainRenderTarget(const VkExtent2D &extent, vk::SwapchainRenderTarget *inherit_from=nullptr);
 
     /// 关闭期把交换链的 color/depth 包装纹理交回 `TextureManager`（见实现处注释）。
     void        DestroySwapchainTextures();
@@ -45,11 +45,11 @@ public:
 
 public:
 
-    RenderPass *            GetRenderPass   ()const{return sc_render_pass;}
+    vk::RenderPass *            GetRenderPass   ()const{return sc_render_pass;}
 
     /// [框架内部接线] SwapchainModule 自有 RT。
     /// 应用代码请用 ecs::ECSContext::Environment().GetRenderTarget()（唯一权威入口）。
-    SwapchainRenderTarget * GetRenderTarget ()const{return sc_render_target;}
+    vk::SwapchainRenderTarget * GetRenderTarget ()const{return sc_render_target;}
     bool                    GetSwapchainSize(VkExtent2D *)const;
     bool                    AcquireNextImage()const;
 

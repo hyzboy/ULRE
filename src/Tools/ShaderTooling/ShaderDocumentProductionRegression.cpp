@@ -31,6 +31,7 @@
 #include <vector>
 
 #include<hgl/mtl/MtlCompat.h>
+using namespace hgl::graph;
 
 using namespace hgl;
 using namespace hgl::scene;

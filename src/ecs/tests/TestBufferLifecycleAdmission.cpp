@@ -29,6 +29,8 @@
 
 #include "TestThreadTeardown.h"
 #include <hgl/time/Time.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 

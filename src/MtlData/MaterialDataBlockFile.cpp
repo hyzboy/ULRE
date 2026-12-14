@@ -74,7 +74,7 @@ namespace hgl::mtl
 
         uint32 RowBytesFor(const ::hgl::scene::GlobalSSBOType type) noexcept
         {
-            return GetGlobalSSBOTypeStructStride(type);
+            return scene::GetGlobalSSBOTypeStructStride(type);
         }
 
         /// 该类型是不是「材质内容行」（四种表面数据行之一）。
@@ -129,7 +129,7 @@ namespace hgl::mtl
         }
 
         /// 授权行 → 物理行（逐字节等于 `MaterialDataRows.h` 的结构体）。
-        bool PackRow(const MaterialDataRowSpec &src,
+        bool PackRow(const scene::MaterialDataRowSpec &src,
                      const ::hgl::scene::GlobalSSBOType type,
                      uint8 *dst) noexcept
         {
@@ -232,11 +232,11 @@ namespace hgl::mtl
         }
 
         bool ReadSpec(const hgl::serialize::Value &root,
-                      MaterialDataBlockSpec &spec,
+                      scene::MaterialDataBlockSpec &spec,
                       ParseErrorContext &error)
         {
             hgl::serialize::Archive archive = hgl::serialize::Archive::ForRead(root);
-            hgl::serialize::StructSerializer<MaterialDataBlockSpec>::Do(archive, spec);
+            hgl::serialize::StructSerializer<scene::MaterialDataBlockSpec>::Do(archive, spec);
             if (archive.Ok())
                 return true;
 
@@ -288,7 +288,7 @@ namespace hgl::mtl
         return "Unknown";
     }
 
-    bool BuildMaterialDataBlock(const MaterialDataBlockSpec &spec,
+    bool BuildMaterialDataBlock(const scene::MaterialDataBlockSpec &spec,
                                 MaterialDataBlock &out_block) noexcept
     {
         out_block = MaterialDataBlock{};
@@ -308,7 +308,7 @@ namespace hgl::mtl
             return false;
 
         uint8 *dst = payload.GetData();
-        const MaterialDataRowSpec *src = spec.rows.GetData();
+        const scene::MaterialDataRowSpec *src = spec.rows.GetData();
 
         // 逐行摊平：每行写进 payload 的字节与 GPU 侧结构体逐字节相同，
         // 因此上传时不需要任何再次解释（`AcquireRowRange` + `memcpy` 即可）。
@@ -328,16 +328,16 @@ namespace hgl::mtl
         const char *content,
         const int content_size,
         MaterialDataBlockFileData &out_data,
-        MaterialDataBlockSpec *out_spec) noexcept
+        scene::MaterialDataBlockSpec *out_spec) noexcept
     {
         out_data = MaterialDataBlockFileData{};
         if (out_spec)
-            *out_spec = MaterialDataBlockSpec{};
+            *out_spec = scene::MaterialDataBlockSpec{};
         if (!content || content_size <= 0)
             return MaterialDataBlockParseResult::Skipped;
 
         ParseErrorContext error;
-        MaterialDataBlockSpec spec;
+        scene::MaterialDataBlockSpec spec;
         MaterialDataBlockParseResult result = MaterialDataBlockParseResult::OK;
 
         // 文本 → 值树只走 `hgl::serialize` 的 TOML 后端；结构解析全部由生成的
@@ -451,7 +451,7 @@ namespace hgl::mtl
         return result;
     }
 
-    bool WriteMaterialDataBlockToml(const MaterialDataBlockSpec &spec,
+    bool WriteMaterialDataBlockToml(const scene::MaterialDataBlockSpec &spec,
                                     AnsiString &out_text) noexcept
     {
         out_text.Clear();

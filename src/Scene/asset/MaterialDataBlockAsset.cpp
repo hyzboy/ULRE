@@ -13,9 +13,9 @@
 namespace hgl::mtl
 {
     MaterialDataBlockAsset::MaterialDataBlockAsset(MaterialDataBlockFileData &&in_data,
-                                                   MaterialDataBlockSpec      &&in_spec,
+                                                   scene::MaterialDataBlockSpec      &&in_spec,
                                                    const bool                   in_has_spec)
-        : spec(in_has_spec ? std::move(in_spec) : MaterialDataBlockSpec{}),
+        : spec(in_has_spec ? std::move(in_spec) : scene::MaterialDataBlockSpec{}),
           has_spec(in_has_spec),
           block(std::move(in_data.block)),
           parse_error(in_data.parse_error)
@@ -83,7 +83,7 @@ namespace hgl::mtl
         if (!row_lease.IsValid())
             return;
 
-        if (!row_lease.RetireBounded(MaterialDataRowRetireEpoch(submit_serial)))
+        if (!row_lease.RetireBounded(scene::MaterialDataRowRetireEpoch(submit_serial)))
         {
             // 有界退休被拒（无提交凭据 / 区间校验不过）⇒ 再按触碰记账试一次。
             // 两个入口都会清空租约，所以这里不损失任何归还能力；未记账时
@@ -100,7 +100,7 @@ namespace hgl::mtl
         if (!row_lease.IsValid())
             return true;
 
-        if (row_lease.RetireBounded(MaterialDataRowRetireEpoch(submit_serial)))
+        if (row_lease.RetireBounded(scene::MaterialDataRowRetireEpoch(submit_serial)))
             return true;
 
         // 区间校验不过（重复归还等）：保留租约，交回的只是「没排上」。
@@ -109,7 +109,7 @@ namespace hgl::mtl
         return false;
     }
 
-    bool MaterialDataBlockAsset::Upload(GlobalSSBOBufferRegistry *registry)
+    bool MaterialDataBlockAsset::Upload(scene::GlobalSSBOBufferRegistry *registry)
     {
         if (IsUploaded())
             return true;
@@ -130,7 +130,7 @@ namespace hgl::mtl
             return false;
         }
 
-        GlobalSSBORowRangeLease lease;
+        scene::GlobalSSBORowRangeLease lease;
         if (!registry->UploadMaterialDataBlock(MakeBlockView(block), lease))
         {
             failure_reason = "material data block: upload rejected (row_bytes mismatch or pool exhausted)";

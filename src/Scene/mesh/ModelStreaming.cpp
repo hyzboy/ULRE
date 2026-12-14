@@ -174,7 +174,7 @@ namespace hgl::scene
         state=ModelStreamingState::Idle;
     }
 
-    bool ModelStreamingRequest::Build(VulkanDevice *device,
+    bool ModelStreamingRequest::Build(vk::VulkanDevice *device,
                                       GeometryAssetRegistry *geo_registry,
                                       const GeometryVertexFormat &geometry_vertex_format,
                                       const ::hgl::mtl::MaterialRecipe *recipe,

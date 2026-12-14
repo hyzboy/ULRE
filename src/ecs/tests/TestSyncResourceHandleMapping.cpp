@@ -10,11 +10,13 @@
 
 #include<hgl/vk/SyncResourceHandleMapping.h>
 #include<hgl/log/Log.h>
+using namespace hgl::graph;
 
 namespace
 {
     using namespace hgl;
     using namespace hgl::scene;
+using namespace hgl::vk;
 
     bool Check(const bool condition,const char *message)
     {

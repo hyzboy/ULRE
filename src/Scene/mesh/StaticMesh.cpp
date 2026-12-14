@@ -12,7 +12,7 @@ StaticMesh::~StaticMesh()
 }
 
 // Primitive 管理
-Primitive *StaticMesh::CreatePrimitive(Geometry *geometry, ShaderProgram *material, Pipeline *p)
+Primitive *StaticMesh::CreatePrimitive(Geometry *geometry, vk::ShaderProgram *material, vk::Pipeline *p)
 {
     if(!geometry || !material)
         return nullptr;

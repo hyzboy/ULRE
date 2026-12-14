@@ -90,7 +90,7 @@ namespace hgl::scene
      *
      * 失败返回 nullptr，`error` 非空时写入原因（UTF-8，可直接用于 `%s`）。
      */
-    Texture2D *ResolveRenderTargetAttachment(IRenderTarget *rt,const OSString &attachment,const char **error=nullptr);
+    vk::Texture2D *ResolveRenderTargetAttachment(vk::IRenderTarget *rt,const OSString &attachment,const char **error=nullptr);
 
 // 格式名 ↔ VkFormat（TOML 友好）
 

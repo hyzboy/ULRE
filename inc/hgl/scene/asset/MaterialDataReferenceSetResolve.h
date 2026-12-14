@@ -20,7 +20,7 @@ namespace hgl::mtl
 
     // Pointers are borrowed from registry and valid only while its assets remain alive.
     // Failure leaves out unchanged. The registry may load assets while resolving.
-    bool ResolveMaterialDataReferenceSet(const MaterialDataReferenceSet &set,
+    bool ResolveMaterialDataReferenceSet(const scene::MaterialDataReferenceSet &set,
                                          MaterialDataBlockRegistry &registry,
                                          ValueArray<ResolvedMaterialDataReference> &out,
                                          AnsiString &error);

@@ -40,6 +40,8 @@
 #include <hgl/log/Logger.h>
 
 #include "TestVKValidationCount.h"
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 

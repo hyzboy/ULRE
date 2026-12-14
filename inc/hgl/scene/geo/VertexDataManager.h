@@ -46,11 +46,11 @@ class VertexDataManager
 {
     OBJECT_LOGGER
 
-    VulkanDevice *device;
+    vk::VulkanDevice *device;
 
     /// 顶点/索引缓冲的分配契约（可为空 ⇒ 退回直接向 device 申请）。
     /// 由 `BufferManager` 实现 ⇒ 本层不再认识任何上层模块类型。
-    VertexBufferAllocator *allocator;
+    vk::VertexBufferAllocator *allocator;
 
 protected:
 
@@ -59,16 +59,16 @@ protected:
 
     VkDeviceSize    vab_max_size;   ///<顶点缓冲区分配空间大小(顶点数)
     VkDeviceSize    vab_cur_size;   ///<顶点缓冲区当前使用大小
-    VAB **          vab;            ///<顶点缓冲区列表
+    vk::VAB **          vab;            ///<顶点缓冲区列表
 
     VkDeviceSize    ibo_cur_size;   ///<索引缓冲区当前使用大小
 
     /// IBO 的**非拥有观察指针**。所有权按路径分流：
     /// - allocator 路径：`ibo_handle` + `ibo_borrow`（所有权在分配器的句柄表里）；
     /// - device 直连路径：本对象自持裸指针（尚未迁入句柄表，由 R4 承接）。
-    IndexBuffer *   ibo;
+    vk::IndexBuffer *   ibo;
     BufferHandle    ibo_handle;     ///<allocator 路径的拥有句柄（device 路径为无效）
-    BufferBorrow    ibo_borrow;     ///<allocator 路径的带租约借用，保证观察指针不悬空
+    vk::BufferBorrow    ibo_borrow;     ///<allocator 路径的带租约借用，保证观察指针不悬空
 
     /// L3-3b：等完成证明才归还的子范围。
     struct PendingRange
@@ -78,13 +78,13 @@ protected:
         bool                      is_ibo= false;
         /// 该 `epoch` 取自哪个队列的提交序号。不同队列的序号不可比，
         /// 收集时必须校验身份，不能拿 B 队列的水位证明 A 队列的用途。
-        DeviceQueue              *queue = nullptr;
+        vk::DeviceQueue              *queue = nullptr;
     };
 
     ValueArray<PendingRange> pending_ranges;
 
     /// L3-3b：退休时钟（渲染目标队列，非拥有）。未绑定时子范围立刻归还。
-    DeviceQueue *retire_clock_queue = nullptr;
+    vk::DeviceQueue *retire_clock_queue = nullptr;
 
 protected:
 
@@ -95,8 +95,8 @@ private:
 
     /// 共享顶点池只能由 `GeometryManager` 创建与销毁（构造/析构均不对外）。
     /// 业务层通过 `GeometryManager::CreateVertexDataManager()` 取得借用指针。
-    VertexDataManager(VulkanDevice *dev,const GeometryVertexFormat &gvf);
-    VertexDataManager(VertexBufferAllocator *alloc,const GeometryVertexFormat &gvf);
+    VertexDataManager(vk::VulkanDevice *dev,const GeometryVertexFormat &gvf);
+    VertexDataManager(vk::VertexBufferAllocator *alloc,const GeometryVertexFormat &gvf);
     ~VertexDataManager();
 
     friend class GeometryManager;
@@ -104,22 +104,22 @@ private:
 
 public:
 
-          VulkanDevice *GetDevice       ()const{return device;}                                     ///<取得GPU设备
-    VertexBufferAllocator *GetAllocator()const{return allocator;}                                ///<取得缓冲分配器（可为空）
+          vk::VulkanDevice *GetDevice       ()const{return device;}                                     ///<取得GPU设备
+    vk::VertexBufferAllocator *GetAllocator()const{return allocator;}                                ///<取得缓冲分配器（可为空）
 
     const GeometryVertexFormat &GetGeometryVertexFormat()const{return geometry_vertex_format;}
 
     const VkDeviceSize  GetVABMaxCount  ()const{return vab_max_size;}                                ///<取得顶点属性缓冲区分配的空间最大数量
     const VkDeviceSize  GetVABCurCount  ()const{return vab_cur_size;}                                ///<取得顶点属性缓冲区当前数量
 
-    const IndexType     GetIndexType      ()const{return ibo?ibo->GetType():IndexType::ERR;}         ///<取得索引缓冲区类型
+    const vk::IndexType     GetIndexType      ()const{return ibo?ibo->GetType():vk::IndexType::ERR;}         ///<取得索引缓冲区类型
     const VkDeviceSize  GetIndexMaxCount  ()const{return ibo?ibo->GetCount():-1;}                    ///<取得索引缓冲区分配的空间最大数量
     const VkDeviceSize  GetIndexCurCount  ()const{return ibo?ibo_cur_size:-1;}                       ///<取得索引缓冲区当前数量
     const uint          GetVABStreamCount ()const{return vi_count;}
 
 public:
 
-    bool Init(const VkDeviceSize vbo_size,const VkDeviceSize ibo_size,const IndexType index_type);
+    bool Init(const VkDeviceSize vbo_size,const VkDeviceSize ibo_size,const vk::IndexType index_type);
 
     BlockAllocator::UserNode *AcquireIB(const VkDeviceSize count);
     BlockAllocator::UserNode *AcquireVAB(const VkDeviceSize count);
@@ -159,8 +159,8 @@ public:
      * 未绑定时退回立刻归还（无证据来源，不假装安全），并由关闭静默点统一清理。
      * 生产路径由 `GeometryManager::CreateVertexDataManager` 继承模块级时钟。
      */
-    void SetRetireClockQueue(DeviceQueue *queue){retire_clock_queue=queue;}
-    DeviceQueue *GetRetireClockQueue()const{return retire_clock_queue;}
+    void SetRetireClockQueue(vk::DeviceQueue *queue){retire_clock_queue=queue;}
+    vk::DeviceQueue *GetRetireClockQueue()const{return retire_clock_queue;}
 
     /// 当前提交序号（未绑定时钟 ⇒ `UINT64_MAX`，表示「没有可用阈值」）。
     uint64_t GetRetireEpoch()const;
@@ -171,8 +171,8 @@ public:
     /// 当前挂起、尚未归还的子范围数量（诊断/测试）。
     uint32_t PendingRangeCount() const;
 
-    IndexBuffer *GetIBO(){return ibo;}
-    VAB *GetVAB(const uint index){return vab[index];}
+    vk::IndexBuffer *GetIBO(){return ibo;}
+    vk::VAB *GetVAB(const uint index){return vab[index];}
 };//class VertexDataManager
 
 using VDM=VertexDataManager;

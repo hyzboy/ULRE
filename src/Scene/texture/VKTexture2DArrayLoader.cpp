@@ -29,12 +29,12 @@ namespace hgl::scene{
  * @param source_name CN: 仅用于日志的来源名(文件路径或空)。 EN: Source name used only in logs (path or empty).
  */
 static bool CommitTexture2DLayer(TextureManager *tm,
-                                 Texture2DArray *ta,
+                                 vk::Texture2DArray *ta,
                                  const uint32 layer,
-                                 VkTextureLoader<Texture2D,Texture2DLoader> &loader,
+                                 VkTextureLoader<vk::Texture2D,Texture2DLoader> &loader,
                                  const OSString &source_name)
 {
-    DeviceBuffer *buf=loader.GetBuffer();
+    vk::DeviceBuffer *buf=loader.GetBuffer();
 
     if(!buf)
         return(false);
@@ -42,7 +42,7 @@ static bool CommitTexture2DLayer(TextureManager *tm,
     const TextureFileHeader &file_header=loader.GetFileHeader();
     const VkFormat file_format=loader.GetTextureFormat();
 
-    const char *file_format_name=GetVulkanFormatName(file_format)?GetVulkanFormatName(file_format):"unknown";
+    const char *file_format_name=vk::GetVulkanFormatName(file_format)?vk::GetVulkanFormatName(file_format):"unknown";
     const U8String source_u8=source_name.IsEmpty()
                             ?U8String((const u8char *)u8"<memory>")
                             :to_u8(source_name.c_str(),source_name.Length());
@@ -55,7 +55,7 @@ static bool CommitTexture2DLayer(TextureManager *tm,
                   layer,
                   file_header.width,file_header.height,file_format_name,
                   ta->GetWidth(),ta->GetHeight(),
-                  GetVulkanFormatName(ta->GetFormat())?GetVulkanFormatName(ta->GetFormat()):"unknown",
+                  vk::GetVulkanFormatName(ta->GetFormat())?vk::GetVulkanFormatName(ta->GetFormat()):"unknown",
                   source_u8.c_str());
         return(false);
     }
@@ -80,7 +80,7 @@ static bool CommitTexture2DLayer(TextureManager *tm,
         return(false);
     }
 
-    if(IsBlockCompressedFormat(file_format))    //源无链 + 块压缩 = 不支持自动生成
+    if(vk::IsBlockCompressedFormat(file_format))    //源无链 + 块压缩 = 不支持自动生成
     {
         GLogError("[Texture2DArray] layer %u block-compressed %s has no mip chain in source; "
                   "auto-generation is not supported (provide an asset with a mip chain): %s",
@@ -94,13 +94,13 @@ static bool CommitTexture2DLayer(TextureManager *tm,
     return tm->GenerateTexture2DArrayMipmaps(ta,layer);
 }
 
-bool LoadTexture2DLayerFromFile(TextureManager *tm,Texture2DArray *ta,const uint32 layer,const OSString &filename)
+bool LoadTexture2DLayerFromFile(TextureManager *tm,vk::Texture2DArray *ta,const uint32 layer,const OSString &filename)
 {
     if(!tm||!ta||filename.IsEmpty())
         return(false);
 
     //注：依然是Texture2D，则非Texture2DArray。因为这里LOAD的是2D纹理，并不是2DArray纹理
-    VkTextureLoader<Texture2D,Texture2DLoader> loader(tm,false);
+    VkTextureLoader<vk::Texture2D,Texture2DLoader> loader(tm,false);
 
     if(!loader.Load(filename))
         return(false);
@@ -115,12 +115,12 @@ bool LoadTexture2DLayerFromFile(TextureManager *tm,Texture2DArray *ta,const uint
  *          EN: Shares extent/format validation and the mip policy with the file variant;
  *              only the data source differs (a memory stream).
  */
-bool LoadTexture2DLayerFromMemory(TextureManager *tm,Texture2DArray *ta,const uint32 layer,const void *data,int64 size,const OSString &source_name)
+bool LoadTexture2DLayerFromMemory(TextureManager *tm,vk::Texture2DArray *ta,const uint32 layer,const void *data,int64 size,const OSString &source_name)
 {
     if(!tm||!ta||!data||size<=0)
         return(false);
 
-    VkTextureLoader<Texture2D,Texture2DLoader> loader(tm,false);
+    VkTextureLoader<vk::Texture2D,Texture2DLoader> loader(tm,false);
 
     io::MemoryInputStream stream(const_cast<void *>(data),(int64)size);
 

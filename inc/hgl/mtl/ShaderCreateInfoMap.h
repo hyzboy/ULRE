@@ -22,12 +22,12 @@ public:
     ShaderCreateInfo *GetAt(const int index){return stages[index];}
     const ShaderCreateInfo *GetAt(const int index)const{return stages[index];}
 
-    bool ContainsKey(const ShaderStage flag)const
+    bool ContainsKey(const graph::ShaderStage flag)const
     {
         return (*this)[flag] != nullptr;
     }
 
-    bool Create(const ShaderStage flag)
+    bool Create(const graph::ShaderStage flag)
     {
         if(ContainsKey(flag))
             return false;
@@ -37,7 +37,7 @@ public:
     }
 
     // operator[] for accessing elements by key
-    ShaderCreateInfo* operator[](const ShaderStage& key)
+    ShaderCreateInfo* operator[](const graph::ShaderStage& key)
     {
         for(int i=0;i<stages.GetCount();++i)
             if(stages[i]->GetShaderStage()==key)
@@ -45,7 +45,7 @@ public:
         return nullptr;
     }
 
-    const ShaderCreateInfo* operator[](const ShaderStage& key) const
+    const ShaderCreateInfo* operator[](const graph::ShaderStage& key) const
     {
         for(int i=0;i<stages.GetCount();++i)
             if(stages[i]->GetShaderStage()==key)

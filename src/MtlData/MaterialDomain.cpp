@@ -91,7 +91,7 @@ namespace hgl::mtl
         // C++ 结构声明由 inc/hgl/mtl/generated/MaterialDomainSlots.gen.h 生成。
         using namespace hgl::mtl::generated;
 
-        constexpr uint32 Sem(VertexSemantic semantic) noexcept
+        constexpr uint32 Sem(graph::VertexSemantic semantic) noexcept
         {
             return MaterialDomainSemanticBit(semantic);
         }
@@ -134,8 +134,8 @@ namespace hgl::mtl
             {
                 MaterialDomain::StandardOpaque, "StandardOpaque",
                 "material_source_pbr_surface", "ntb_tangent_vbo_normalmap",
-                Sem(VertexSemantic::Position) | Sem(VertexSemantic::Normal)
-                    | Sem(VertexSemantic::TexCoord),
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::Normal)
+                    | Sem(graph::VertexSemantic::TexCoord),
                 StandardOpaqueSlots,
                 static_cast<int>(sizeof(StandardOpaqueSlots)
                                  / sizeof(StandardOpaqueSlots[0])),
@@ -157,8 +157,8 @@ namespace hgl::mtl
                 // 尚未实现：植被需要透射/双面法线/风力顶点位移，不能直接复用
                 // material_source_pbr_surface。Phase 3/4 落地 foliage_surface_source 时补齐。
                 nullptr, nullptr,
-                Sem(VertexSemantic::Position) | Sem(VertexSemantic::Normal)
-                    | Sem(VertexSemantic::TexCoord),
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::Normal)
+                    | Sem(graph::VertexSemantic::TexCoord),
                 FoliageSlots,
                 static_cast<int>(sizeof(FoliageSlots) / sizeof(FoliageSlots[0])),
                 false,
@@ -174,8 +174,8 @@ namespace hgl::mtl
                 MaterialDomain::Terrain, "Terrain",
                 // 尚未实现：地形需要 splat 混合 + 世界空间导数标架。
                 nullptr, nullptr,
-                Sem(VertexSemantic::Position) | Sem(VertexSemantic::Normal)
-                    | Sem(VertexSemantic::TexCoord),
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::Normal)
+                    | Sem(graph::VertexSemantic::TexCoord),
                 TerrainSlots,
                 static_cast<int>(sizeof(TerrainSlots) / sizeof(TerrainSlots[0])),
                 false,
@@ -190,7 +190,7 @@ namespace hgl::mtl
             {
                 MaterialDomain::UI2D, "UI2D",
                 "material_source_texture", "ntb_orthonormal",
-                Sem(VertexSemantic::Position) | Sem(VertexSemantic::TexCoord),
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::TexCoord),
                 UI2DSlots,
                 static_cast<int>(sizeof(UI2DSlots) / sizeof(UI2DSlots[0])),
                 false,
@@ -206,8 +206,8 @@ namespace hgl::mtl
                 // 尚未实现：皮肤需要 SSS/预积分曲率查表，不能直接复用
                 // material_source_pbr_surface。Phase 3/4 落地 skin_surface_source 时补齐。
                 nullptr, nullptr,
-                Sem(VertexSemantic::Position) | Sem(VertexSemantic::Normal)
-                    | Sem(VertexSemantic::TexCoord),
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::Normal)
+                    | Sem(graph::VertexSemantic::TexCoord),
                 HumanSkinSlots,
                 static_cast<int>(sizeof(HumanSkinSlots) / sizeof(HumanSkinSlots[0])),
                 false,
@@ -238,7 +238,7 @@ namespace hgl::mtl
                 // 纹理槽表为空 —— 本领域不接受任何纹理槽。
                 MaterialDomain::UnlitSolid, "UnlitSolid",
                 "material_source_unlit", nullptr,
-                Sem(VertexSemantic::Position),
+                Sem(graph::VertexSemantic::Position),
                 nullptr,
                 0,
                 false,
@@ -255,7 +255,7 @@ namespace hgl::mtl
                 // 领域的价值就在于这种「多一个语义就是另一个领域」的硬边界。
                 MaterialDomain::VertexColor, "VertexColor",
                 "material_source_vertex_color", nullptr,
-                Sem(VertexSemantic::Position) | Sem(VertexSemantic::Color),
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::Color),
                 nullptr,
                 0,
                 false,
@@ -273,8 +273,8 @@ namespace hgl::mtl
                 // emit_vertex_color_from_palette），领域只负责钉死前提条件。
                 MaterialDomain::VertexPalette, "VertexPalette",
                 "material_source_vertex_color", nullptr,
-                Sem(VertexSemantic::Position) | Sem(VertexSemantic::Color)
-                    | Sem(VertexSemantic::TransformID) | Sem(VertexSemantic::Size),
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::Color)
+                    | Sem(graph::VertexSemantic::TransformID) | Sem(graph::VertexSemantic::Size),
                 nullptr,
                 0,
                 false,
@@ -296,7 +296,7 @@ namespace hgl::mtl
                 // 顶点亮度：逐顶点亮度索引，片元侧查调色板。无颜色顶点流。
                 MaterialDomain::VertexLuminance, "VertexLuminance",
                 "material_source_luminance", nullptr,
-                Sem(VertexSemantic::Position) | Sem(VertexSemantic::Luminance),
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::Luminance),
                 nullptr,
                 0,
                 false,
@@ -312,7 +312,7 @@ namespace hgl::mtl
                 // Sprite 角色，语义是界面元素），这里是普通的贴面颜色。
                 MaterialDomain::UnlitTexture, "UnlitTexture",
                 "material_source_texture", nullptr,
-                Sem(VertexSemantic::Position) | Sem(VertexSemantic::TexCoord),
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::TexCoord),
                 UnlitTextureSlots,
                 static_cast<int>(sizeof(UnlitTextureSlots)
                                  / sizeof(UnlitTextureSlots[0])),
@@ -344,7 +344,7 @@ namespace hgl::mtl
                 // 中间缓冲显示）与以后的面片类需求都落在这个领域。
                 MaterialDomain::UnlitTexture3D, "UnlitTexture3D",
                 "material_source_texture", nullptr,
-                Sem(VertexSemantic::Position) | Sem(VertexSemantic::TexCoord),
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::TexCoord),
                 UnlitTextureSlots,
                 static_cast<int>(sizeof(UnlitTextureSlots)
                                  / sizeof(UnlitTextureSlots[0])),
@@ -365,7 +365,7 @@ namespace hgl::mtl
                 // 表面来源模块是同一个 material_source_text_gpu。
                 MaterialDomain::Text2D, "Text2D",
                 "material_source_text_gpu", nullptr,
-                Sem(VertexSemantic::Position) | Sem(VertexSemantic::TexCoord),
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::TexCoord),
                 Text2DSlots,
                 static_cast<int>(sizeof(Text2DSlots) / sizeof(Text2DSlots[0])),
                 false,
@@ -402,7 +402,7 @@ namespace hgl::mtl
                 // material_source_module_name 是正确写法，写了反而是错配。
                 MaterialDomain::Sky, "Sky",
                 nullptr, nullptr,
-                Sem(VertexSemantic::Position),
+                Sem(graph::VertexSemantic::Position),
                 SkySlots,
                 static_cast<int>(sizeof(SkySlots) / sizeof(SkySlots[0])),
                 false,
@@ -422,7 +422,7 @@ namespace hgl::mtl
                 // 无光领域。
                 MaterialDomain::DebugNormal, "DebugNormal",
                 "material_source_debug_normal", nullptr,
-                Sem(VertexSemantic::Position) | Sem(VertexSemantic::Normal),
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::Normal),
                 nullptr,
                 0,
                 false,
@@ -439,7 +439,7 @@ namespace hgl::mtl
                 // 现有材质用 Vec2 位置直接出格，多要一个语义就会误杀它。
                 MaterialDomain::Checker2D, "Checker2D",
                 "material_source_checkerboard_2d", nullptr,
-                Sem(VertexSemantic::Position),
+                Sem(graph::VertexSemantic::Position),
                 nullptr,
                 0,
                 false,
@@ -457,7 +457,7 @@ namespace hgl::mtl
                 // 3D 棋盘格：按世界位置出格，需要世界位置 varying 而非 UV。
                 MaterialDomain::Checker3D, "Checker3D",
                 "material_source_checkerboard_3d", nullptr,
-                Sem(VertexSemantic::Position),
+                Sem(graph::VertexSemantic::Position),
                 nullptr,
                 0,
                 false,
@@ -475,7 +475,7 @@ namespace hgl::mtl
                 // 因为它要额外携带 data_index_id 以便定位出错的材质行。
                 MaterialDomain::ErrorChecker3D, "ErrorChecker3D",
                 "material_source_error_checkerboard_3d", nullptr,
-                Sem(VertexSemantic::Position),
+                Sem(graph::VertexSemantic::Position),
                 nullptr,
                 0,
                 false,
@@ -499,8 +499,8 @@ namespace hgl::mtl
                 // 与「多一个语义」同样是硬边界（见头文件扩展方式说明）。
                 MaterialDomain::VertexPaletteLines, "VertexPaletteLines",
                 "material_source_vertex_color", nullptr,
-                Sem(VertexSemantic::Position) | Sem(VertexSemantic::Color)
-                    | Sem(VertexSemantic::TransformID),
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::Color)
+                    | Sem(graph::VertexSemantic::TransformID),
                 nullptr,
                 0,
                 false,
@@ -526,8 +526,8 @@ namespace hgl::mtl
                 // 贴图槽走 ref_slots 别名（StandardAdvancedSlots == StandardOpaqueSlots）。
                 MaterialDomain::StandardAdvanced, "StandardAdvanced",
                 "material_source_pbr_advanced", "ntb_tangent_vbo_normalmap",
-                Sem(VertexSemantic::Position) | Sem(VertexSemantic::Normal)
-                    | Sem(VertexSemantic::TexCoord),
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::Normal)
+                    | Sem(graph::VertexSemantic::TexCoord),
                 StandardAdvancedSlots,
                 StandardAdvancedSlotCount,
                 false,
@@ -556,8 +556,8 @@ namespace hgl::mtl
                 //   · ntb = nullptr：调试通道输出的是顶点侧世界法线，不做切线空间扰动。
                 MaterialDomain::DebugAttribute, "DebugAttribute",
                 "material_source_debug_attribute", nullptr,
-                Sem(VertexSemantic::Position) | Sem(VertexSemantic::Normal)
-                    | Sem(VertexSemantic::TexCoord),
+                Sem(graph::VertexSemantic::Position) | Sem(graph::VertexSemantic::Normal)
+                    | Sem(graph::VertexSemantic::TexCoord),
                 StandardOpaqueSlots,
                 StandardOpaqueSlotCount,
                 false,
@@ -665,9 +665,9 @@ namespace hgl::mtl
         if (!contract)
             return false;
 
-        for (uint32 i = 1; i <= static_cast<uint32>(VertexSemantic::TransformID); ++i)
+        for (uint32 i = 1; i <= static_cast<uint32>(graph::VertexSemantic::TransformID); ++i)
         {
-            const VertexSemantic semantic = static_cast<VertexSemantic>(i);
+            const graph::VertexSemantic semantic = static_cast<graph::VertexSemantic>(i);
             if ((contract->required_vertex_semantic_mask
                  & MaterialDomainSemanticBit(semantic)) == 0)
                 continue;

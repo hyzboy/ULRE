@@ -45,8 +45,8 @@ namespace hgl
             struct RuntimeMaterial
             {
                 AnsiString name;
-                GlobalSSBODataAccessor accessor;
-                ManagedArray<LevelTextureSpec> textures;
+                scene::GlobalSSBODataAccessor accessor;
+                ManagedArray<scene::LevelTextureSpec> textures;
             };
 
             struct RuntimeNode
@@ -56,7 +56,7 @@ namespace hgl
 
                 /// 本节点**自建**的几何（`presets:` 节点，由 `GeometryAssetRegistry` 托管）：
                 /// 归本实例所有，`Release()` 里逐条归还。
-                Geometry *geometry = nullptr;
+                scene::Geometry *geometry = nullptr;
 
                 /**
                  * `geo:` 节点引用的几何资产**身份**（rh4-level-refs）。
@@ -72,8 +72,8 @@ namespace hgl
                 hgl::GeometryHandle geometry_handle;
 
                 ::hgl::mtl::MaterialRecipe recipe;
-                PrimitiveVariant variant;
-                PrimitiveAsset primitive;
+                scene::PrimitiveVariant variant;
+                scene::PrimitiveAsset primitive;
                 /// `model = "xxx.model"` 节点：实例化后的模型句柄（自带资产副本）
                 ecs::StaticMeshModelInstance model_instance;
 
@@ -84,7 +84,7 @@ namespace hgl
 
         private:
             ecs::ECSContext *world = nullptr;
-            GeometryAssetRegistry *geometry_registry = nullptr;
+            scene::GeometryAssetRegistry *geometry_registry = nullptr;
             ecs::EntityID camera_entity_id = ecs::EntityID::Invalid();
             Color4f previous_clear_color{0.0f, 0.0f, 0.0f, 1.0f};
             bool clear_color_changed = false;
@@ -128,9 +128,9 @@ namespace hgl
         class LevelLoader
         {
         public:
-            static bool Instantiate(const LevelAsset &asset,
+            static bool Instantiate(const scene::LevelAsset &asset,
                                     ecs::ECSContext *world,
-                                    GeometryCreater *creater,
+                                    scene::GeometryCreater *creater,
                                     LevelInstance &out_instance);
 
             /**
@@ -138,14 +138,14 @@ namespace hgl
              * 定义表已清空/换代时旧句柄确定解析失败（fail-closed）。
              */
             static bool Instantiate(const LevelHandle handle,
-                                    LevelAssetRegistry *registry,
+                                    scene::LevelAssetRegistry *registry,
                                     ecs::ECSContext *world,
-                                    GeometryCreater *creater,
+                                    scene::GeometryCreater *creater,
                                     LevelInstance &out_instance);
 
-            static bool Instantiate(const LevelSpec &spec,
+            static bool Instantiate(const scene::LevelSpec &spec,
                                     ecs::ECSContext *world,
-                                    GeometryCreater *creater,
+                                    scene::GeometryCreater *creater,
                                     LevelInstance &out_instance,
                                     const OSString &level_filename = {});
         };

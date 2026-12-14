@@ -44,7 +44,7 @@ namespace hgl::scene
     }
 
     bool TextureLoadCommitter::CommitTexture2DArrayLayer(const LoadedFile *file,
-                                                         Texture2DArray *array,
+                                                         vk::Texture2DArray *array,
                                                          uint32 layer)
     {
         if(!tex_manager||!file||!array)
@@ -64,7 +64,7 @@ namespace hgl::scene
     }
 
     uint64 TextureLoadCommitter::CommitTexture2DDirect(const LoadedFile *file,
-                                                       DeviceBuffer *staging,
+                                                       vk::DeviceBuffer *staging,
                                                        bool auto_mipmaps,
                                                        UploadPriority priority,
                                                        uint32 bindless_handle,

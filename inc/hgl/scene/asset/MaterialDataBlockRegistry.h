@@ -50,7 +50,7 @@ namespace hgl::scene
 
 namespace hgl::mtl
 {
-    class MaterialDataBlockRegistry : public AssetAdmissionGate
+    class MaterialDataBlockRegistry : public scene::AssetAdmissionGate
     {
         ManagedArray<MaterialDataBlockAsset> blocks;
 
@@ -85,7 +85,7 @@ namespace hgl::mtl
 
         /// 把刚解析好的数据挂进表（唯一建句柄的地方，避免 `new` 散落各处）
         MaterialDataBlockAsset *Attach(MaterialDataBlockFileData &&data,
-                                       MaterialDataBlockSpec      &&spec,
+                                       scene::MaterialDataBlockSpec      &&spec,
                                        bool                         has_spec,
                                        const os_char               *label);
 
@@ -153,7 +153,7 @@ namespace hgl::mtl
          * 留在表里（诊断信息是工具要显示的内容），`data.parse_error` 里带上行号与键值。
          */
         MaterialDataBlockAsset *CommitParsed(MaterialDataBlockFileData &&data,
-                                             MaterialDataBlockSpec      &&spec,
+                                             scene::MaterialDataBlockSpec      &&spec,
                                              bool                         has_spec,
                                              const os_char               *label,
                                              const char                  *failure_reason = nullptr);
@@ -169,7 +169,7 @@ namespace hgl::mtl
          * @param registry 全局池；`nullptr` ⇒ 全部跳过并返回 0（不标 `Failed`）
          * @return 本次新上传成功的块数
          */
-        int UploadAll(GlobalSSBOBufferRegistry *registry);
+        int UploadAll(scene::GlobalSSBOBufferRegistry *registry);
 
         /**
          * URI 门面：`mtldata:@<name>` 查表，`mtldata:file:<path>` / 裸路径按需加载。
@@ -192,10 +192,10 @@ namespace hgl::mtl
          * @param out         成功时写入；**失败时保持不动**
          * @return 拿到有效绑定为 `true`
          */
-        bool GetRowBinding(GlobalSSBOBufferRegistry *pool,
+        bool GetRowBinding(scene::GlobalSSBOBufferRegistry *pool,
                            const OSString            &uri,
                            uint32                     row_index,
-                           GlobalSSBOBinding         &out);
+                           scene::GlobalSSBOBinding         &out);
 
         /// 按块名查（`spec.name`；无名块查不到）
         MaterialDataBlockAsset *FindByName(const char *name);

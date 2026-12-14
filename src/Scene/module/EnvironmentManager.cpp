@@ -11,7 +11,7 @@
 
 namespace hgl::scene
 {
-    EnvironmentManager::Profile *EnvironmentManager::FindProfile(EnvProfileID id) const
+    EnvironmentManager::Profile *EnvironmentManager::FindProfile(graph::EnvProfileID id) const
     {
         for (const auto &sp : profiles)
             if (sp.valid() && sp->id == id)
@@ -39,7 +39,7 @@ namespace hgl::scene
     template<typename T>
     static bool MaterializeProfileSegment(GraphicsContext *gc,
                                           EnvironmentManager::Profile *profile,
-                                          StructView<T> *&segment,
+                                          vk::StructView<T> *&segment,
                                           const T &init,
                                           const char *seg_name)
     {
@@ -62,15 +62,15 @@ namespace hgl::scene
         buf_name += ":";
         buf_name += profile->name;
 
-        auto *buf = buffer_manager->CreateSSBO(buf_name, StructView<T>::GetSize());
+        auto *buf = buffer_manager->CreateSSBO(buf_name, vk::StructView<T>::GetSize());
         if (!buf)
         {
             GLogError("[EnvironmentManager] create %s UBO failed: %s", seg_name, profile->name.c_str());
             return false;
         }
 
-        buf->SetUpdateClass(BufferUpdateClass::Deferred);
-        segment = StructView<T>::Create(buf, false);
+        buf->SetUpdateClass(vk::BufferUpdateClass::Deferred);
+        segment = vk::StructView<T>::Create(buf, false);
         if (!segment)
         {
             buffer_manager->ReleaseByHandle(buf->GetHandle(), buf->GetBufferKind(), "environment-buffer");
@@ -102,7 +102,7 @@ namespace hgl::scene
 
     /// 释放一个参数段（模块析构 / 归还 profile 共用；两个段同形）。
     template<typename T>
-    static void ReleaseProfileSegment(StructView<T> *&segment, BufferManager *buffer_manager)
+    static void ReleaseProfileSegment(vk::StructView<T> *&segment, BufferManager *buffer_manager)
     {
         if (!segment)
             return;
@@ -117,7 +117,7 @@ namespace hgl::scene
 
     void EnvironmentManager::EnsureDefault()
     {
-        if (FindProfile(kEnvProfileDefault))
+        if (FindProfile(graph::kEnvProfileDefault))
             return;
 
         auto *gc = GetGraphicsContext();
@@ -128,7 +128,7 @@ namespace hgl::scene
             return;    // BufferManager 未就绪，推迟到下次访问
 
         auto p = hgl::SharedPtr<Profile>(new Profile());
-        p->id = kEnvProfileDefault;
+        p->id = graph::kEnvProfileDefault;
         p->name = "default";
         // T6b：这里不再调 `sky.SetTime(10,0,0)` —— 天空已不含光源参数（光晕色也不再是字段，
         // shader 直接读主光色）；默认 profile 的天空数据（底色 / 光晕强度 / IBL 句柄）与旧值逐字段相同，
@@ -172,7 +172,7 @@ namespace hgl::scene
         }
     }
 
-    EnvProfileID EnvironmentManager::Create(const AnsiString &name, const EnvironmentInfo &init_info)
+    graph::EnvProfileID EnvironmentManager::Create(const AnsiString &name, const EnvironmentInfo &init_info)
     {
         if (auto *exist = FindProfile(name))
             return exist->id;
@@ -185,19 +185,19 @@ namespace hgl::scene
         return p->id;
     }
 
-    EnvProfileID EnvironmentManager::Find(const AnsiString &name) const
+    graph::EnvProfileID EnvironmentManager::Find(const AnsiString &name) const
     {
         auto *p = FindProfile(name);
-        return p ? p->id : kEnvProfileInvalid;
+        return p ? p->id : graph::kEnvProfileInvalid;
     }
 
-    EnvironmentInfo *EnvironmentManager::Edit(EnvProfileID id)
+    EnvironmentInfo *EnvironmentManager::Edit(graph::EnvProfileID id)
     {
         auto *p = FindProfile(id);
         return p ? &p->cpu : nullptr;
     }
 
-    void EnvironmentManager::MarkDirty(EnvProfileID id)
+    void EnvironmentManager::MarkDirty(graph::EnvProfileID id)
     {
         auto *p = FindProfile(id);
         if (!p)
@@ -211,7 +211,7 @@ namespace hgl::scene
         // 影子数据不在本模块（T6b/P4：随世界，见 ECSContext::CommitShadowInfo）。
     }
 
-    bool EnvironmentManager::SetAmbientProvider(EnvProfileID id, const AnsiString &module_name)
+    bool EnvironmentManager::SetAmbientProvider(graph::EnvProfileID id, const AnsiString &module_name)
     {
         auto *p = FindProfile(id);
         if (!p)
@@ -233,24 +233,24 @@ namespace hgl::scene
         return true;
     }
 
-    const AnsiString &EnvironmentManager::GetAmbientProvider(EnvProfileID id) const
+    const AnsiString &EnvironmentManager::GetAmbientProvider(graph::EnvProfileID id) const
     {
         static const AnsiString empty;
 
         auto *p = FindProfile(id);
         if (!p)
-            p = FindProfile(kEnvProfileDefault);      // 无效句柄回退 default（与 Edit 同语义）
+            p = FindProfile(graph::kEnvProfileDefault);      // 无效句柄回退 default（与 Edit 同语义）
 
         return p ? p->ambient_module_name : empty;
     }
 
-    uint64_t EnvironmentManager::GetAmbientEnvAddress(EnvProfileID id)
+    uint64_t EnvironmentManager::GetAmbientEnvAddress(graph::EnvProfileID id)
     {
         EnsureDefault();
 
         Profile *p = FindProfile(id);
         if (!p)
-            p = FindProfile(kEnvProfileDefault);      // 无效句柄回退 default（与 Edit 同语义）
+            p = FindProfile(graph::kEnvProfileDefault);      // 无效句柄回退 default（与 Edit 同语义）
         if (!p || !MaterializeAmbientEnvUBO(p))
             return 0;
 
@@ -268,10 +268,10 @@ namespace hgl::scene
         return addr;
     }
 
-    void EnvironmentManager::Release(EnvProfileID id)
+    void EnvironmentManager::Release(graph::EnvProfileID id)
     {
         // 内置 default 可共享（任何世界都能用它），**不随任何世界销毁**；无效句柄 no-op。
-        if (id == kEnvProfileInvalid || id == kEnvProfileDefault)
+        if (id == graph::kEnvProfileInvalid || id == graph::kEnvProfileDefault)
             return;
 
         for (int i = 0; i < profiles.GetCount(); ++i)

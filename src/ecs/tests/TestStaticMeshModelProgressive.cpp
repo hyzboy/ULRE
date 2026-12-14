@@ -5,6 +5,8 @@
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<glm/gtc/matrix_transform.hpp>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 /**
  * 判据：`StaticMeshModelInstance` 的三段渐进激活（根锚点 → GPU 模板 → 材质绑定）。

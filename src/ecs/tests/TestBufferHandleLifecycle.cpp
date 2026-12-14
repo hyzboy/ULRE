@@ -39,6 +39,8 @@
 
 #include <type_traits>
 #include <new>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 
@@ -722,15 +724,15 @@ namespace
                               "task->dst_key = task->target_buffer->GetResourceIdentity();"),
               "BO-12 目标身份必须取自真实目标缓冲");
         Check(SegmentContains(upload_src, dispatch_begin, dispatch_end,
-                              "RecordResourceUse(task->src_key, ResourceUsage::Read, task->src_lease)"),
+                              "RecordResourceUse(task->src_key, vk::ResourceUsage::Read, task->src_lease)"),
               "BO-12 源必须登记为 Read");
         Check(SegmentContains(upload_src, dispatch_begin, dispatch_end,
-                              "task->dst_key, ResourceUsage::Write, copy_deps, 1u, task->dst_lease"),
+                              "task->dst_key, vk::ResourceUsage::Write, copy_deps, 1u, task->dst_lease"),
               "BO-12 目标必须登记为 Write 且带上源依赖");
 
         // ── Begin 成功 ≠ 可登记：必须显式核对 Recording ──
         Check(SegmentContains(upload_src, dispatch_begin, dispatch_end,
-                              "GetState() != ResourceUseSetState::Recording"),
+                              "GetState() != vk::ResourceUseSetState::Recording"),
               "BO-12 必须显式核对用途集合处于 Recording");
         Check(SegmentContains(upload_src, dispatch_begin, dispatch_end, "IsFrozen()"),
               "BO-12 已隔离的命令单元必须终态失败，不得静默无限重试");
@@ -836,9 +838,9 @@ namespace
 
         // ── 终态回调必须真的落到任务上（否则成功证据永远交不出去）──
         const char *enqueue_regions_begin =
-            "GpuUploadQueue::EnqueueBufferCopyRegions(DeviceBuffer *staging, BufferOwner *target,";
+            "GpuUploadQueue::EnqueueBufferCopyRegions(vk::DeviceBuffer *staging, vk::BufferOwner *target,";
         const char *enqueue_copy_begin =
-            "uint64_t GpuUploadQueue::EnqueueBufferCopy(DeviceBuffer *staging, VkDeviceSize src_offset,";
+            "uint64_t GpuUploadQueue::EnqueueBufferCopy(vk::DeviceBuffer *staging, VkDeviceSize src_offset,";
         Check(SegmentContains(upload_src, enqueue_regions_begin, enqueue_copy_begin,
                               "task->on_complete"),
               "BO-12 缓冲入队必须把完成回调赋给任务");
@@ -1078,8 +1080,8 @@ namespace
         Check(OrderedBefore(ring_hdr, "if (entry.quiesced)", "if (cpu_only && DomainProvesNoGpuUses())"),
               "BO-13 静默分支必须在 CPU-only 分支之前（DeviceBound 表不得走错支路）");
 
-        Check(OrderedBefore(ctx_hdr, "BufferSlotMap buffer_slots_;",
-                            "ResourceRetirementRing<BufferTag, BufferOwner> buffer_retire_ring_;"),
+        Check(OrderedBefore(ctx_hdr, "vk::BufferSlotMap buffer_slots_;",
+                            "vk::ResourceRetirementRing<BufferTag, vk::BufferOwner> buffer_retire_ring_;"),
               "BO-13 环必须声明在槽表之后（析构先弃登记、后毁表）");
         Check(SegmentContains(ctx_src, "uint32 GraphicsContext::PumpBufferRetirement()",
                               "return released > 0 ? static_cast<uint32>(released) : 0;",
@@ -1223,8 +1225,8 @@ namespace
         Check(CountOccurrences(bm_src, "reinterpret_cast<uintptr_t>(vb)") == 0,
               "BO-15 调试名不得取载荷指针值（不可复现且不是身份）");
 
-        Check(!SegmentContains(bm_src, "VAB *BufferManager::CreateVAB(VkFormat",
-                               "VAB *BufferManager::CreateVAB(const ObjectNameBuilder",
+        Check(!SegmentContains(bm_src, "vk::VAB *BufferManager::CreateVAB(VkFormat",
+                               "vk::VAB *BufferManager::CreateVAB(const vk::ObjectNameBuilder",
                                "->TrackBuffer("),
               "BO-15 设备工厂已追踪过，BufferManager 不得重复 TrackBuffer");
 
@@ -2021,12 +2023,12 @@ namespace
         AnsiString bm_src;
         if (ReadSource(OS_TEXT("src/Scene/module/BufferManager.cpp"), bm_src))
         {
-            Check(SegmentContains(bm_src, "VAB *BufferManager::CreateVAB(VkFormat",
-                                  "VAB *BufferManager::CreateVAB(const ObjectNameBuilder",
+            Check(SegmentContains(bm_src, "vk::VAB *BufferManager::CreateVAB(VkFormat",
+                                  "vk::VAB *BufferManager::CreateVAB(const vk::ObjectNameBuilder",
                                   "CommitManagedRegistration("),
                   "BO-19 CreateVAB 必须经发布前登记（不得绕过生命周期权威）");
-            Check(!SegmentContains(bm_src, "VAB *BufferManager::CreateVAB(VkFormat",
-                                   "VAB *BufferManager::CreateVAB(const ObjectNameBuilder",
+            Check(!SegmentContains(bm_src, "vk::VAB *BufferManager::CreateVAB(VkFormat",
+                                   "vk::VAB *BufferManager::CreateVAB(const vk::ObjectNameBuilder",
                                    "rm_buffers.Add("),
                   "BO-19 CreateVAB 不得再走 rm_buffers（所有权已迁至句柄表）");
         }
@@ -2783,14 +2785,14 @@ namespace
 
         // 28b：Release(BufferOwner*) 有效句柄走统一受理（不再直达退休环）
         Check(SegmentContains(bm_src,
-                              "BufferReleaseStatus BufferManager::Release(BufferOwner *buf)",
+                              "BufferReleaseStatus BufferManager::Release(vk::BufferOwner *buf)",
                               "}//namespace",
                               "RequestBufferRetirement("),
               "BO-28 Release 必须经统一受理");
 
         // 28c：无句柄缓冲必须拒绝（rm_buffers 已移除）
         Check(SegmentContains(bm_src,
-                              "BufferReleaseStatus BufferManager::Release(BufferOwner *buf)",
+                              "BufferReleaseStatus BufferManager::Release(vk::BufferOwner *buf)",
                               "}//namespace",
                               "载荷没有托管句柄"),
               "BO-28 无句柄缓冲必须拒绝而非走旧路径");
@@ -2834,7 +2836,7 @@ namespace
               "BO-29 CreateVAB/CreateIBO 必须有容量预留");
 
         // 29e：Release 无句柄时拒绝（不走旧路径）
-        Check(SegmentContains(bm_src, "BufferReleaseStatus BufferManager::Release(BufferOwner *buf)",
+        Check(SegmentContains(bm_src, "BufferReleaseStatus BufferManager::Release(vk::BufferOwner *buf)",
                               "}//namespace", "载荷没有托管句柄"),
               "BO-29 Release 无句柄必须拒绝");
     }
@@ -3043,7 +3045,7 @@ namespace
               "BO-32 身份入口必须委托共用 Recording 状态门");
         Check(SegmentContains(src, "vk::FrameDiag RecordDrawReadUse(",
                               "PipelineMaterialRenderer::PipelineMaterialRenderer(",
-                              "scene::ResourceUseSetStateName(uses.GetState())"),
+                              "vk::ResourceUseSetStateName(uses.GetState())"),
               "BO-32 状态门拒绝的 reason 必须是当前状态名");
 
         // 两个身份入口共用同一读用途覆盖判定，不在批次/流路径各自申请用途。
@@ -3372,11 +3374,11 @@ namespace
               "BO-35 单附件入口必须先过 Recording 状态门");
         Check(SegmentContains(use_src, "vk::FrameDiag RecordShadowAttachmentUse(vk::RenderCmdBuffer *cmd,",
                               "vk::FrameDiag RecordShadowTargetUses(",
-                              "scene::ResourceUseSetStateName(use_set.GetState())"),
+                              "vk::ResourceUseSetStateName(use_set.GetState())"),
               "BO-35 状态门拒绝的 reason 必须是当前状态名");
 
         // 35e：身份→用途登记只有一处，且与事务侧同一身份实现。
-        Check(CountOccurrences(use_src, "cmd->RecordResourceUse(scene::MakeAttachmentResourceIdentity(attachment), usage, lease)") == 1,
+        Check(CountOccurrences(use_src, "cmd->RecordResourceUse(vk::MakeAttachmentResourceIdentity(attachment), usage, lease)") == 1,
               "BO-35 身份→用途登记必须只有一处，且用统一附件身份");
         Check(CountOccurrences(use_src, "RecordShadowAttachmentUse(cmd, color, vk::ResourceUsage::Write)") == 1,
               "BO-35 颜色附件必须逐槽委托单附件入口且口径为 Write");

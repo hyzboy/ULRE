@@ -61,6 +61,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <numbers>
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::mtl;
 
 
 

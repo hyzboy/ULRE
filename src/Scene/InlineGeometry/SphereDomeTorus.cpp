@@ -89,9 +89,9 @@ namespace hgl::scene::inline_geometry
 
         // Generate indices using new IndexGenerator
         {
-            const IndexType index_type=pc->GetIndexType();
+            const vk::IndexType index_type=pc->GetIndexType();
 
-            if (index_type == IndexType::U32) IndexGenerator::CreateSphereIndices<uint32>(pc,numberParallels,numberSlices);else
+            if (index_type == vk::IndexType::U32) IndexGenerator::CreateSphereIndices<uint32>(pc,numberParallels,numberSlices);else
                 return(nullptr);
         }
 
@@ -166,8 +166,8 @@ namespace hgl::scene::inline_geometry
         }
 
         // 8. 生成索引
-        const IndexType index_type = pc->GetIndexType();
-        if (index_type == IndexType::U32) IndexGenerator::CreateSphereIndices<uint32>(pc, numberParallels, numberSlices);else
+        const vk::IndexType index_type = pc->GetIndexType();
+        if (index_type == vk::IndexType::U32) IndexGenerator::CreateSphereIndices<uint32>(pc, numberParallels, numberSlices);else
             return nullptr;
 
         // 9. 创建几何体并设置包围体（半球）
@@ -256,8 +256,8 @@ namespace hgl::scene::inline_geometry
         }
 
         // 9. 生成索引
-        const IndexType index_type = pc->GetIndexType();
-        if (index_type == IndexType::U32) IndexGenerator::CreateTorusIndices<uint32>(pc, tci->numberSlices, tci->numberStacks);else
+        const vk::IndexType index_type = pc->GetIndexType();
+        if (index_type == vk::IndexType::U32) IndexGenerator::CreateTorusIndices<uint32>(pc, tci->numberSlices, tci->numberStacks);else
             return nullptr;
 
         // 10. 创建几何体并设置包围体

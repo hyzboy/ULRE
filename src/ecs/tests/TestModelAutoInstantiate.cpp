@@ -8,6 +8,8 @@
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<hgl/type/String.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 /**
  * 判据：`ModelRefComponent` 自动装配（InstantiateModelRefs，Update 阶段⑦）的

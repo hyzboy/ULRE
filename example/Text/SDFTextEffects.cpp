@@ -8,6 +8,9 @@
 #include<hgl/color/Color.h>
 #include<hgl/color/Color4ub.h>
 #include<hgl/math/Vector.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::mtl;
 
 using namespace hgl;
 using namespace hgl::ecs;

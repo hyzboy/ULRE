@@ -7,7 +7,7 @@
 namespace hgl{namespace mtl{
 ShaderCreateInfo::SPVReleaser ShaderCreateInfo::spv_releaser=nullptr;
 
-ShaderCreateInfo::ShaderCreateInfo(const ShaderStage stage)
+ShaderCreateInfo::ShaderCreateInfo(const graph::ShaderStage stage)
 {
     shader_stage=stage;
     spv_data=nullptr;

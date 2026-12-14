@@ -309,7 +309,7 @@ namespace hgl::scene
     /**
      * @brief 根据资产规约创建 Geometry 对象
      */
-    Geometry *CreateGeometryFromSpec(VulkanDevice *device,
+    Geometry *CreateGeometryFromSpec(vk::VulkanDevice *device,
                                     BufferManager *bm,
                                     const GeometryAssetSpec &spec,
                                     const GeometryVertexFormat *gvf_override = nullptr);

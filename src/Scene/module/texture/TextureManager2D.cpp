@@ -1,4 +1,4 @@
-﻿#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/module/TextureManager.h>
 #include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/Texture/GenMipmaps.h>
 #include<hgl/vk/VKImageCreateInfo.h>
@@ -11,7 +11,7 @@
 
 namespace hgl::scene{
 
-Texture2D *TextureManager::CreateTexture2D(TextureData *tex_data)
+vk::Texture2D *TextureManager::CreateTexture2D(vk::TextureData *tex_data)
 {
     if(!tex_data)
         return(nullptr);
@@ -20,7 +20,7 @@ Texture2D *TextureManager::CreateTexture2D(TextureData *tex_data)
     if(!AdmissionsAllowed("TextureManager::CreateTexture2D(TextureData*)"))
         return(nullptr);
 
-    Texture2D *tex=new Texture2D(this,AcquireID(),tex_data);
+    vk::Texture2D *tex=new vk::Texture2D(this,AcquireID(),tex_data);
 
     if(Add(tex)<0)
     {
@@ -33,7 +33,7 @@ Texture2D *TextureManager::CreateTexture2D(TextureData *tex_data)
     return tex;
 }
 
-void TextureManager::Clear(TextureCreateInfo *tci)
+void TextureManager::Clear(vk::TextureCreateInfo *tci)
 {
     if(!tci)return;
 
@@ -44,7 +44,7 @@ void TextureManager::Clear(TextureCreateInfo *tci)
     delete tci;
 }
 
-Texture2D *TextureManager::CreateTexture2D(TextureCreateInfo *tci)
+vk::Texture2D *TextureManager::CreateTexture2D(vk::TextureCreateInfo *tci)
 {
     if(!tci)return(nullptr);
 
@@ -66,7 +66,7 @@ Texture2D *TextureManager::CreateTexture2D(TextureCreateInfo *tci)
 
     if(!tci->image)
     {
-        Image2DCreateInfo ici(tci->usage,tci->tiling,tci->format,tci->extent,tci->target_mipmaps);
+        vk::Image2DCreateInfo ici(tci->usage,tci->tiling,tci->format,tci->extent,tci->target_mipmaps);
 
         uint32_t queue_families[2] = {
             GetDevice()->GetGraphicsFamilyIndex(),
@@ -87,14 +87,14 @@ Texture2D *TextureManager::CreateTexture2D(TextureCreateInfo *tci)
             return(nullptr);
         }
 
-        tci->memory=GetDevice()->CreateMemory(tci->image, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, ObjectNameBuilder(tci->name.IsEmpty() ? "Texture2DMemory" : (const char*)tci->name.c_str()));
+        tci->memory=GetDevice()->CreateMemory(tci->image, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, vk::ObjectNameBuilder(tci->name.IsEmpty() ? "Texture2DMemory" : (const char*)tci->name.c_str()));
     }
 
     if(!tci->image_view)
-        tci->image_view=CreateImageView2D(GetVkDevice(),tci->format,tci->extent,tci->target_mipmaps,tci->aspect,tci->image);
+        tci->image_view=vk::CreateImageView2D(GetVkDevice(),tci->format,tci->extent,tci->target_mipmaps,tci->aspect,tci->image);
 
-    TextureData *tex_data = new TextureData(tci);
-    Texture2D *tex=CreateTexture2D(tex_data);
+    vk::TextureData *tex_data = new vk::TextureData(tci);
+    vk::Texture2D *tex=CreateTexture2D(tex_data);
 
     if(!tex)
     {
@@ -125,21 +125,21 @@ Texture2D *TextureManager::CreateTexture2D(TextureCreateInfo *tci)
         if(tci->origin_mipmaps<=1)          //本身不含mipmaps数据,又想要mipmaps
         {
             CommitTexture2D(tex,tci->buffer->GetBuffer(),VK_PIPELINE_STAGE_2_BLIT_BIT);
-            GenerateMipmaps(texture_cmd_buf,tex->GetImage(),tex->GetAspect(),tci->extent,tci->target_mipmaps,1);
+            vk::GenerateMipmaps(texture_cmd_buf,tex->GetImage(),tex->GetAspect(),tci->extent,tci->target_mipmaps,1);
         }
 
         texture_cmd_buf->End();
 
         SubmitTexture(texture_cmd_buf);
 
-        BufferLifecycleAccess::Destroy(tci->buffer);
+        vk::BufferLifecycleAccess::Destroy(tci->buffer);
     }
 
     delete tci;     //"delete tci" is correct,please don't use "Clear(tci)"
     return tex;
 }
 
-bool TextureManager::CommitTexture2D(Texture2D *tex,VkBuffer buf,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::CommitTexture2D(vk::Texture2D *tex,VkBuffer buf,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||buf==VK_NULL_HANDLE)return(false);
 
@@ -148,7 +148,7 @@ bool TextureManager::CommitTexture2D(Texture2D *tex,VkBuffer buf,VkPipelineStage
     return CopyBufferToImage2D(tex,buf,&buffer_image_copy,destinationStage);
 }
 
-bool TextureManager::CommitTexture2DMipmaps(Texture2D *tex,VkBuffer buf,const VkExtent3D &extent,uint32_t total_bytes)
+bool TextureManager::CommitTexture2DMipmaps(vk::Texture2D *tex,VkBuffer buf,const VkExtent3D &extent,uint32_t total_bytes)
 {
     if(!tex||!buf
       ||extent.width*extent.height<=0)
@@ -187,9 +187,9 @@ bool TextureManager::CommitTexture2DMipmaps(Texture2D *tex,VkBuffer buf,const Vk
         const bool can_half_height = (height > 1);
 
         uint32_t level_bytes = 0;
-        if(IsBlockCompressedFormat(tex->GetFormat()))
+        if(vk::IsBlockCompressedFormat(tex->GetFormat()))
         {
-            if(!GetBlockCompressedLevelBytes(tex->GetFormat(), width, height, level_bytes))
+            if(!vk::GetBlockCompressedLevelBytes(tex->GetFormat(), width, height, level_bytes))
                 return(false);      // 块压缩但字节布局未支持：明确失败，勿按非压缩规则静默推进
 
             offset += level_bytes;
@@ -212,7 +212,7 @@ bool TextureManager::CommitTexture2DMipmaps(Texture2D *tex,VkBuffer buf,const Vk
     return CopyBufferToImage2D(tex,buf,buffer_image_copy,miplevel,VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT);
 }
 
-bool TextureManager::ChangeTexture2D(Texture2D *tex,DeviceBuffer *buf_dev,const ValueArray<Image2DRegion> &ir_list,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::ChangeTexture2D(vk::Texture2D *tex,vk::DeviceBuffer *buf_dev,const ValueArray<Image2DRegion> &ir_list,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||!buf_dev||ir_list.GetCount()<=0)
         return(false);
@@ -254,7 +254,7 @@ bool TextureManager::ChangeTexture2D(Texture2D *tex,DeviceBuffer *buf_dev,const 
     return result;
 }
 
-bool TextureManager::ChangeTexture2D(Texture2D *tex,DeviceBuffer *buf,const RectScope2ui &scope,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::ChangeTexture2D(vk::Texture2D *tex,vk::DeviceBuffer *buf,const RectScope2ui &scope,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||!buf
         ||scope.GetWidth()<=0
@@ -273,7 +273,7 @@ bool TextureManager::ChangeTexture2D(Texture2D *tex,DeviceBuffer *buf,const Rect
     return result;
 }
 
-bool TextureManager::ChangeTexture2D(Texture2D *tex,const void *data,const VkDeviceSize size,const RectScope2ui &scope,VkPipelineStageFlags2 destinationStage)
+bool TextureManager::ChangeTexture2D(vk::Texture2D *tex,const void *data,const VkDeviceSize size,const RectScope2ui &scope,VkPipelineStageFlags2 destinationStage)
 {
     if(!tex||!data
         ||size<=0
@@ -283,11 +283,11 @@ bool TextureManager::ChangeTexture2D(Texture2D *tex,const void *data,const VkDev
         ||scope.GetBottom()>tex->GetHeight())
         return(false);
 
-    DeviceBuffer *buf=CreateTransferSourceBuffer(size,data);
+    vk::DeviceBuffer *buf=CreateTransferSourceBuffer(size,data);
 
     bool result=ChangeTexture2D(tex,buf,scope,destinationStage);
 
-    BufferLifecycleAccess::Destroy(buf);
+    vk::BufferLifecycleAccess::Destroy(buf);
     return(result);
 }
 }//namespace hgl::scene

@@ -10,6 +10,8 @@
 #include <string>
 #include <cstring>
 #include <iterator>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 using namespace hgl;
 using namespace hgl::ecs;

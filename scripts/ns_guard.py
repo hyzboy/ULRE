@@ -270,7 +270,7 @@ def balanced_spans(code: str, trigger: re.Pattern, open_ch="(", close_ch=")"):
 ANNOTATION_TRIGGER = re.compile(r"\bHGL_PROPERTY\b")
 MACRO_CALL_TRIGGER = re.compile(r"\b[A-Z][A-Z0-9_]{2,}\b")
 ENUM_TRIGGER = re.compile(r"\benum\b\s*(?:class|struct)?\s*[A-Za-z_]\w*\s*(?::[^{;]+)?\{")
-NAMESPACE_TRIGGER = re.compile(r"\bnamespace\b\s*([A-Za-z_]\w*(?::::[A-Za-z_]\w*)*)\s*\{")
+NAMESPACE_TRIGGER = re.compile(r"\bnamespace\b\s*([A-Za-z_]\w*(?:::[A-Za-z_]\w*)*)\s*\{")
 
 
 def preprocessor_spans(code: str):
@@ -282,7 +282,7 @@ def preprocessor_spans(code: str):
         start = pos
         line = lines[i]
         pos += len(line)
-        if line.lstrip().startswith("#"):
+        if line.lstrip("\ufeff \t").startswith("#"):
             while line.rstrip("\r\n").endswith("\\") and i + 1 < len(lines):
                 i += 1
                 line = lines[i]
@@ -306,7 +306,7 @@ def enum_spans(code: str):
             elif code[i] == "}":
                 depth -= 1
                 if depth == 0:
-                    spans.append((m.start(), i + 1))
+                    spans.append((brace, i + 1))
                     break
             i += 1
     return spans
@@ -322,17 +322,10 @@ def classify_spans(text: str):
     ns = []
     for m in NAMESPACE_TRIGGER.finditer(code):
         brace = code.find("{", m.start(), m.end())
-        depth = 0
-        i = brace
-        while i < len(code):
-            if code[i] == "{":
-                depth += 1
-            elif code[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    ns.append((m.start(), i + 1))
-                    break
-            i += 1
+        if brace >= 0:
+            # Only the namespace declaration header (`namespace a::b {`) is
+            # non-code metadata; tokens inside the body remain ordinary C++.
+            ns.append((m.start(), brace + 1))
     return code, {
         "comment": [(a, b) for a, b, k in lex_spans if k == "comment"],
         "literal": [(a, b) for a, b, k in lex_spans if k == "literal"],
@@ -389,7 +382,7 @@ def skip_attributes(tokens, i):
                         break
                 i += 1
             continue
-        if t in MACRO_ANNOTATIONS:
+        if t in MACRO_ANNOTATIONS or re.match(r"^[A-Z][A-Z0-9_]{2,}$", t):
             i += 1
             # Optional macro call arguments: HGL_API(...)
             if i < len(tokens) and tokens[i][0] == "(":
@@ -439,8 +432,12 @@ def current_namespace(frames) -> str:
     return "::".join(parts)
 
 
-def collect_symbols_from_text(text: str):
-    """Return dict[namespace] -> set(names) declared in this translation unit."""
+def collect_symbols_from_text(text: str, include_imports: bool = True):
+    """Return dict[namespace] -> set(names) declared/imported in this TU.
+
+    include_imports=False excludes `using other::Name;` re-exports, keeping
+    only real declarations (classes, enums, aliases, functions, constants).
+    """
     code, spans = classify_spans(text)
     tokens = tokenize(code)
     decls = collections.defaultdict(set)
@@ -522,7 +519,8 @@ def collect_symbols_from_text(text: str):
                     add(ns, name)
                 elif k < n and tokens[k][0] == ";":
                     # using some::Type; imports Type into the current namespace.
-                    add(ns, name)
+                    if include_imports:
+                        add(ns, name)
                 else:
                     # using a::b::Type; -> imported name is the final identifier.
                     last_ident = None
@@ -531,7 +529,7 @@ def collect_symbols_from_text(text: str):
                         if re.match(r"^[A-Za-z_]\w*$", tokens[q][0]):
                             last_ident = tokens[q][0]
                         q += 1
-                    if last_ident:
+                    if last_ident and include_imports:
                         add(ns, last_ident)
             i += 1
             continue
@@ -549,6 +547,11 @@ def collect_symbols_from_text(text: str):
             continue
 
         if at_ns and re.match(r"^[A-Za-z_]\w*$", tok) and tok not in KEYWORDS:
+            # Qualified out-of-line definitions (Class::Method) are members, not
+            # namespace-scope symbols.
+            if i > 0 and tokens[i - 1][0] in ("::", ".", "->"):
+                i += 1
+                continue
             # free function: Name (
             if i + 1 < n and tokens[i + 1][0] == "(":
                 # Exclude macro call / control keyword in namespace scope.
@@ -559,13 +562,6 @@ def collect_symbols_from_text(text: str):
             if i + 1 < n and tokens[i + 1][0] in ("=", "["):
                 # Avoid function parameter-like tokens: at namespace scope this is declaration.
                 add(ns, tok)
-                i += 1
-                continue
-            # constexpr Type Name{...} / Type Name{...}
-            if i + 1 < n and tokens[i + 1][0] == "{" and tok not in KEYWORDS:
-                # Could be a namespace-scope variable with brace init.
-                if i > 0 and tokens[i - 1][0] not in (":", ".", "->"):
-                    add(ns, tok)
                 i += 1
                 continue
 
@@ -589,20 +585,20 @@ def collect_symbols_from_text(text: str):
     return decls
 
 
-def collect_symbols(source_dirs):
+def collect_symbols(source_dirs, include_imports: bool = True):
     table = collections.defaultdict(set)
     for rd in source_dirs:
         for path in iter_files(rd):
             # Generated headers are never edited, but their declarations are part
             # of the symbol ledger so hand-written references can be classified.
             text = open(path, encoding="utf-8", errors="ignore").read()
-            found = collect_symbols_from_text(text)
+            found = collect_symbols_from_text(text, include_imports)
             for ns, names in found.items():
                 table[ns].update(names)
     return table
 
 
-def collect_global_symbols():
+def collect_global_symbols(include_imports: bool = True):
     """Global engine symbol ledger, keyed by actual declared namespace.
 
     Several headers declare a type in another domain's namespace (e.g.
@@ -613,7 +609,7 @@ def collect_global_symbols():
     for rd in ("inc/hgl",):
         for path in iter_files(rd):
             text = open(path, encoding="utf-8", errors="ignore").read()
-            found = collect_symbols_from_text(text)
+            found = collect_symbols_from_text(text, include_imports)
             for ns, names in found.items():
                 table[ns].update(names)
     table["hgl::graph"].add("CameraInfo")  # CMMath submodule source of truth
@@ -714,7 +710,7 @@ def scan_domain(domain: str, symbol_table):
 
 def make_token_re(names):
     alt = "|".join(sorted((re.escape(n) for n in names), key=len, reverse=True))
-    return re.compile(r"(?<![\w:])(?<!\.)(?<!->)\b(" + alt + r")\b")
+    return re.compile(r"(?<![\w])(?<!::)(?<!\.)(?<!->)\b(" + alt + r")\b")
 
 
 def self_test():

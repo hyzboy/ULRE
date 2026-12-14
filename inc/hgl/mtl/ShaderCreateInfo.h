@@ -25,7 +25,7 @@ public:
     /** 释放 `SPVData` 的回调。SPV 内存归编译器插件所有，所以释放必须由生成器提供；
      *  发行形态（ULRE_ENABLE_SHADER_PROGRAM_BUILD=0）没有生成器 ⇒ 该指针为 null，
      *  此时 `spv_data` 恒为 null（只走 `cached_spv_data` 路径）。 */
-    using SPVReleaser = void (*)(SPVData *);
+    using SPVReleaser = void (*)(graph::SPVData *);
 
 private:
 
@@ -33,11 +33,11 @@ private:
 
 protected:
 
-    ShaderStage shader_stage;                      ///<着色器阶段
+    graph::ShaderStage shader_stage;                      ///<着色器阶段
 
     std::string final_shader;
 
-    SPVData *spv_data;
+    graph::SPVData *spv_data;
     ValueArray<uint32> cached_spv_data;
 
 protected:
@@ -47,11 +47,11 @@ protected:
 
 public:
 
-    const ShaderStage GetShaderStage()const{return shader_stage;}
+    const graph::ShaderStage GetShaderStage()const{return shader_stage;}
 
 public:
 
-    explicit ShaderCreateInfo(ShaderStage stage);
+    explicit ShaderCreateInfo(graph::ShaderStage stage);
     virtual ~ShaderCreateInfo();
 
     /** 由生成器在安装接缝时装上；传 nullptr 即卸载。 */

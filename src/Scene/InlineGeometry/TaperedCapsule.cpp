@@ -161,7 +161,7 @@ namespace hgl::scene::inline_geometry
         }
 
         // 10. 生成索引
-        const IndexType index_type = pc->GetIndexType();
+        const vk::IndexType index_type = pc->GetIndexType();
         const uint ringVertexCount = slices + 1;
 
         // 创建索引生成lambda（避免代码重复）
@@ -222,7 +222,7 @@ namespace hgl::scene::inline_geometry
             }
         };
 
-        if (index_type == IndexType::U32) {
+        if (index_type == vk::IndexType::U32) {
             auto ib = pc->GetIndexAccessor<uint32>();
             auto *ip = ib.Get() ? ib.Get()->Get() : nullptr;
             if(!ip)

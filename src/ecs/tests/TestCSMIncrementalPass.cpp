@@ -42,6 +42,8 @@ static_assert(hgl::scene::kMainLightRowIndex == 0, "主方向光恒为 0 号行�
 #include <vector>
 
 #include<hgl/mtl/MtlCompat.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 // 源码计数助手（Test 28）：verify_source_contracts 只能判「有没有」，判不了「有几条」——
 // 而「指针版是否又走了一次 GetEntity」这种不变量必须按**条数**钉（同一段直通体 const/非 const 各一条）。
@@ -3849,8 +3851,8 @@ int main(int argc, char** argv)
             return 21;
         }
 
-        if (!ats.Contains("scene::ReadbackDepthTarget(")
-         || !ats.Contains("scene::ReadbackColorTarget(")
+        if (!ats.Contains("vk::ReadbackDepthTarget(")
+         || !ats.Contains("vk::ReadbackColorTarget(")
          || !ats.Contains("bitmap::SaveBitmapToTGA(")
          || !ats.Contains("MakeDumpName(")
          || !ats.Contains("SaveRaw("))
@@ -3859,7 +3861,7 @@ int main(int argc, char** argv)
             return 21;
         }
 
-        if (!csm.Contains("scene::ReadbackDepthTarget(")
+        if (!csm.Contains("vk::ReadbackDepthTarget(")
          || !csm.Contains("bitmap::SaveBitmapToTGA(")
          || !csm.Contains("MakeDumpName(")
          || !csm.Contains("SaveRaw("))
@@ -7024,11 +7026,11 @@ int main(int argc, char** argv)
               "T1：profile 侧缺 ambient_env 段物化槽" },
 
             { "EnvironmentManager.h", OS_TEXT("inc/hgl/scene/module/EnvironmentManager.h"),
-              "uint64_t GetAmbientEnvAddress(EnvProfileID id);",
+              "uint64_t GetAmbientEnvAddress(graph::EnvProfileID id);",
               "T1：profile 侧缺取址 API（世界表的地址来源）" },
 
             { "EnvironmentManager.cpp", OS_TEXT("src/Scene/module/EnvironmentManager.cpp"),
-              "EnvironmentManager::GetAmbientEnvAddress(EnvProfileID id)",
+              "EnvironmentManager::GetAmbientEnvAddress(graph::EnvProfileID id)",
               "T1：取址实现丢失（懒物化 + 取址 fail-fast）" },
 
             { "EnvironmentManager.cpp", OS_TEXT("src/Scene/module/EnvironmentManager.cpp"),

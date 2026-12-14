@@ -8,19 +8,19 @@
 
 namespace hgl::mtl
 {
-    bool ResolveMaterialDataReferenceSet(const MaterialDataReferenceSet &set,
+    bool ResolveMaterialDataReferenceSet(const scene::MaterialDataReferenceSet &set,
                                          MaterialDataBlockRegistry &registry,
                                          ValueArray<ResolvedMaterialDataReference> &out,
                                          AnsiString &error)
     {
-        if (!ValidateMaterialDataReferenceSet(set, error))
+        if (!scene::ValidateMaterialDataReferenceSet(set, error))
             return false;
 
         ValueArray<ResolvedMaterialDataReference> resolved;
         resolved.Reserve(set.instances.GetCount());
         for (int i = 0; i < set.instances.GetCount(); ++i)
         {
-            const MaterialDataReference *ref = set.instances.At(i);
+            const scene::MaterialDataReference *ref = set.instances.At(i);
             if (!ref || ref->uri.IsEmpty())
             {
                 error = AnsiString("missing material data reference at instance ")

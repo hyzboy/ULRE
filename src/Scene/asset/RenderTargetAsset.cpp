@@ -138,7 +138,7 @@ namespace hgl::scene
         return(true);
     }
 
-    Texture2D *ResolveRenderTargetAttachment(IRenderTarget *rt,const OSString &attachment,const char **error)
+    vk::Texture2D *ResolveRenderTargetAttachment(vk::IRenderTarget *rt,const OSString &attachment,const char **error)
     {
         if(!rt)
         {

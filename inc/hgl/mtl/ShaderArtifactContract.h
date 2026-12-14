@@ -40,19 +40,19 @@ namespace hgl::mtl
     // 源文件与对应 stage SPV 缓存文件共用同一主文件名（同目录，仅扩展名不同）。
     struct ShaderArtifactStageSourceExtensionEntry
     {
-        ShaderStage stage;
+        graph::ShaderStage stage;
         const char *extension;
     };
 
     constexpr ShaderArtifactStageSourceExtensionEntry kShaderArtifactStageSourceExtensionTable[] =
     {
-        { ShaderStage::Task,     ".task" },
-        { ShaderStage::Mesh,     ".mesh" },
-        { ShaderStage::Fragment, ".frag" },
-        { ShaderStage::Compute,  ".comp" },    ///< compute 程序（GPU cull）走 compute_manifest 预烘焙 SPV，生成源暂不落盘；行先备好
+        { graph::ShaderStage::Task,     ".task" },
+        { graph::ShaderStage::Mesh,     ".mesh" },
+        { graph::ShaderStage::Fragment, ".frag" },
+        { graph::ShaderStage::Compute,  ".comp" },    ///< compute 程序（GPU cull）走 compute_manifest 预烘焙 SPV，生成源暂不落盘；行先备好
     };
 
-    inline const char *GetShaderArtifactStageSourceExtension(const ShaderStage stage) noexcept
+    inline const char *GetShaderArtifactStageSourceExtension(const graph::ShaderStage stage) noexcept
     {
         for (const auto &row : kShaderArtifactStageSourceExtensionTable)
             if (row.stage == stage)
@@ -107,7 +107,7 @@ namespace hgl::mtl
         uint8 reserved = 0;
         uint16 reserved_pad = 0;
         uint32 header_size = ShaderArtifactFileHeaderSize;
-        uint32 stage = static_cast<uint32>(ShaderStage::Mesh);
+        uint32 stage = static_cast<uint32>(graph::ShaderStage::Mesh);
         uint64 key_digest = 0;
         uint64 payload_size = 0;
         uint64 payload_hash = 0;

@@ -15,27 +15,27 @@ namespace hgl::scene
 
     class ShaderProgramLinkCache
     {
-        UnorderedMap<AnsiString, ShaderProgram *> programs;
+        UnorderedMap<AnsiString, vk::ShaderProgram *> programs;
 
     public:
-        ShaderProgram *Find(const ::hgl::mtl::ShaderProgramKey &key) const
+        vk::ShaderProgram *Find(const ::hgl::mtl::ShaderProgramKey &key) const
         {
             return FindName(key.ToString());
         }
 
-        ShaderProgram *FindName(const AnsiString &name) const
+        vk::ShaderProgram *FindName(const AnsiString &name) const
         {
-            ShaderProgram *program = nullptr;
+            vk::ShaderProgram *program = nullptr;
             programs.Get(name, program);
             return program;
         }
 
-        bool Add(const ::hgl::mtl::ShaderProgramKey &key, ShaderProgram *program)
+        bool Add(const ::hgl::mtl::ShaderProgramKey &key, vk::ShaderProgram *program)
         {
             return AddName(key.ToString(), program);
         }
 
-        bool AddName(const AnsiString &name, ShaderProgram *program)
+        bool AddName(const AnsiString &name, vk::ShaderProgram *program)
         {
             if (!program || name.IsEmpty())
                 return false;
@@ -53,7 +53,7 @@ namespace hgl::scene
             return RemoveName(key.ToString());
         }
 
-        void GetValues(ValueArray<ShaderProgram *> &out_values) const
+        void GetValues(ValueArray<vk::ShaderProgram *> &out_values) const
         {
             programs.GetValueArray(out_values);
         }

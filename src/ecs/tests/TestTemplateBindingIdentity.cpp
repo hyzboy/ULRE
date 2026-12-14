@@ -44,6 +44,8 @@
 #if defined(_WIN32)
 #include <windows.h>
 #include <stdlib.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 #endif
 
 namespace

@@ -49,8 +49,8 @@ namespace hgl::world
     struct GizmoFrameInput
     {
         math::Vector2i           mouse_coord;
-        const CameraInfo        *camera_info   = nullptr;
-        const ViewportInfo      *viewport_info = nullptr;
+        const graph::CameraInfo        *camera_info   = nullptr;
+        const graph::ViewportInfo      *viewport_info = nullptr;
         ::hgl::ecs::InputSystem *input_system  = nullptr;
         bool                     left_down     = false;
         bool                     left_pressed  = false;
@@ -86,7 +86,7 @@ namespace hgl::world
         ENUM_CLASS_RANGE(Square,Torus)
     };
 
-    bool InitGizmoResource(GraphicsContext *);
+    bool InitGizmoResource(scene::GraphicsContext *);
     void FreeGizmoResource();
     bool EnsureGizmoSystemResources(::hgl::ecs::ECSContext *world);
     void ForceReleaseGizmoSystemResources();
@@ -95,8 +95,8 @@ namespace hgl::world
 
     const ::hgl::mtl::MaterialRecipe *GetGizmoRecipe3D();
     const ::hgl::mtl::MaterialRecipe *GetGizmoRecipe3D(const GizmoColor &color);
-    const GlobalSSBOBinding *GetGizmoColorBinding(const GizmoColor &color);
-    const PrimitiveAsset *GetGizmoMeshAsset(const GizmoShape &shape);
+    const scene::GlobalSSBOBinding *GetGizmoColorBinding(const GizmoColor &color);
+    const scene::PrimitiveAsset *GetGizmoMeshAsset(const GizmoShape &shape);
 
     // 辅助函数
     hgl::ecs::Entity *GetGizmoRootEntity(const GizmoECS *gizmo);

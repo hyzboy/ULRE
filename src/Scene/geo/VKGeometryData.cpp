@@ -34,9 +34,9 @@ const uint32_t GeometryData::GetVABCount()const
     return geometry_vertex_format.GetCount();
 }
 
-const int GeometryData::GetVABIndex(const VertexSemantic semantic) const
+const int GeometryData::GetVABIndex(const graph::VertexSemantic semantic) const
 {
-    if(semantic==VertexSemantic::Unknown)
+    if(semantic==graph::VertexSemantic::Unknown)
         return -1;
 
     const uint32_t count=geometry_vertex_format.GetCount();
@@ -52,9 +52,9 @@ const int GeometryData::GetVABIndex(const VertexSemantic semantic) const
     return -1;
 }
 
-int GeometryData::DeclareVertexAttribute(const VertexSemantic semantic,const VkFormat format,const uint8_t vec_size,const uint32_t stride)
+int GeometryData::DeclareVertexAttribute(const graph::VertexSemantic semantic,const VkFormat format,const uint8_t vec_size,const uint32_t stride)
 {
-    if(semantic==VertexSemantic::Unknown||format==VK_FORMAT_UNDEFINED)
+    if(semantic==graph::VertexSemantic::Unknown||format==VK_FORMAT_UNDEFINED)
         return -1;
 
     const int exist_index=GetVABIndex(semantic);
@@ -78,7 +78,7 @@ int GeometryData::DeclareVertexAttribute(const VertexSemantic semantic,const VkF
     return int(vab_list.size()-1);
 }
 
-int GeometryData::DeclareVertexAttribute(const VertexInputFormat *vif)
+int GeometryData::DeclareVertexAttribute(const vk::VertexInputFormat *vif)
 {
     if(!vif)
         return -1;
@@ -98,7 +98,7 @@ bool GeometryData::CreateAllVAB(const AnsiString &geometry_name)
         if(!attribute)
             return false;
 
-        const char *semantic_name=GetVertexSemanticName(attribute->semantic);
+        const char *semantic_name=graph::GetVertexSemanticName(attribute->semantic);
         const AnsiString semantic_tag=semantic_name?semantic_name:"Unknown";
         AnsiString vab_name = geometry_name + ":" + semantic_tag;
         vab_list[i]=CreateVAB(i,attribute->format,nullptr,vab_name);
@@ -110,14 +110,14 @@ bool GeometryData::CreateAllVAB(const AnsiString &geometry_name)
     return(true);
 }
 
-VAB *GeometryData::GetVAB(const int index)const
+vk::VAB *GeometryData::GetVAB(const int index)const
 {
     if(index<0||index>=int(vab_list.size()))return(nullptr);
 
     return vab_list[index];
 }
 
-VAB *GeometryData::GetVAB(const VertexSemantic semantic)const
+vk::VAB *GeometryData::GetVAB(const graph::VertexSemantic semantic)const
 {
     const int index=GetVABIndex(semantic);
 
@@ -127,7 +127,7 @@ VAB *GeometryData::GetVAB(const VertexSemantic semantic)const
     return vab_list[index];
 }
 
-VAB *GeometryData::InitVAB(const int vab_index,const void *data,const AnsiString &name)
+vk::VAB *GeometryData::InitVAB(const int vab_index,const void *data,const AnsiString &name)
 {
     if(vab_index<0||vab_index>=int(vab_list.size()))
         return(nullptr);
@@ -151,7 +151,7 @@ VAB *GeometryData::InitVAB(const int vab_index,const void *data,const AnsiString
     return vab_list[vab_index];
 }
 
-IndexBuffer *GeometryData::InitIBO(const int ic,IndexType it,const AnsiString &name)
+vk::IndexBuffer *GeometryData::InitIBO(const int ic,vk::IndexType it,const AnsiString &name)
 {
     if(ibo)
     {
@@ -185,8 +185,8 @@ namespace
     */
     class GeometryDataPrivateBuffer:public GeometryData
     {
-        VulkanDevice *device;
-        BufferAllocPolicy policy;
+        vk::VulkanDevice *device;
+        vk::BufferAllocPolicy policy;
 
     public:
 
@@ -197,7 +197,7 @@ namespace
 
     public:
 
-        GeometryDataPrivateBuffer(VulkanDevice *dev,const GeometryVertexFormat &gvf,const uint32_t vc,BufferAllocPolicy p):GeometryData(gvf,vc)
+        GeometryDataPrivateBuffer(vk::VulkanDevice *dev,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy p):GeometryData(gvf,vc)
         {
             device=dev;
             policy=p;
@@ -205,35 +205,35 @@ namespace
 
         ~GeometryDataPrivateBuffer() override
         {
-            for(VAB *vab:vab_list)
+            for(vk::VAB *vab:vab_list)
             {
                 if(vab)
-                    BufferLifecycleAccess::Destroy(vab);
+                    vk::BufferLifecycleAccess::Destroy(vab);
             }
 
             DestroyIBO();
         }
 
-        IndexBuffer *CreateIBO(const uint32_t ic,const IndexType &it,const AnsiString &name) override
+        vk::IndexBuffer *CreateIBO(const uint32_t ic,const vk::IndexType &it,const AnsiString &name) override
         {
             if(!device)return(nullptr);
 
-            return device->CreateIBO(ObjectNameBuilder(name),it,ic,nullptr,policy);
+            return device->CreateIBO(vk::ObjectNameBuilder(name),it,ic,nullptr,policy);
         }
 
         /// device 直连路径：本对象自持所有权（尚未迁入句柄表，由 R4 承接）。
         void DestroyIBO() override
         {
             if(ibo)
-                BufferLifecycleAccess::Destroy(ibo);
+                vk::BufferLifecycleAccess::Destroy(ibo);
             ibo=nullptr;
         }
 
-        VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
+        vk::VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
         {
             if(!device)return(nullptr);
 
-            return device->CreateVAB(ObjectNameBuilder(name),format,vertex_count,data,policy);
+            return device->CreateVAB(vk::ObjectNameBuilder(name),format,vertex_count,data,policy);
         }
     };//class GeometryDataPrivateBuffer:public GeometryData
 
@@ -243,10 +243,10 @@ namespace
     class GeometryDataPrivateBufferBM:public GeometryData
     {
         BufferManager *buffer_manager;
-        BufferAllocPolicy policy;
+        vk::BufferAllocPolicy policy;
 
         BufferHandle ibo_handle;    ///<IBO 的拥有句柄（所有权在 BufferManager 的句柄表里）
-        BufferBorrow ibo_borrow;    ///<带租约借用，保证基类的观察指针不悬空
+        vk::BufferBorrow ibo_borrow;    ///<带租约借用，保证基类的观察指针不悬空
         ResourceHolderShare<BufferTag> ibo_share; ///<共享使用权益：仍在用 ⇒ 不得全局退休
 
         /**
@@ -272,7 +272,7 @@ namespace
 
     public:
 
-        GeometryDataPrivateBufferBM(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc,BufferAllocPolicy p):GeometryData(gvf,vc)
+        GeometryDataPrivateBufferBM(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy p):GeometryData(gvf,vc)
         {
             buffer_manager=bm;
             policy=p;
@@ -284,7 +284,7 @@ namespace
             // 行池闸门语义，安全性靠关闭顺序：GraphicsContext 在 RetireResources 段（设备级
             // 静默已证明）之后才 `geometry_asset_registry_.Clear()`，而 `BufferManager` 作为
             // module_manager 持有的模块活到更晚。这里只做置空 + 空判，避免半途失败二次 release。
-            for(VAB *&vab:vab_list)
+            for(vk::VAB *&vab:vab_list)
             {
                 if(vab && buffer_manager)
                 {
@@ -321,11 +321,11 @@ namespace
             DestroyIBO();
         }
 
-        IndexBuffer *CreateIBO(const uint32_t ic,const IndexType &it,const AnsiString &name) override
+        vk::IndexBuffer *CreateIBO(const uint32_t ic,const vk::IndexType &it,const AnsiString &name) override
         {
             if(!buffer_manager)return(nullptr);
 
-            ibo_handle=buffer_manager->CreateIBO(ObjectNameBuilder(name),it,ic,nullptr,policy);
+            ibo_handle=buffer_manager->CreateIBO(vk::ObjectNameBuilder(name),it,ic,nullptr,policy);
 
             if(!ibo_handle.IsValid())
                 return(nullptr);
@@ -368,7 +368,7 @@ namespace
                 return(nullptr);
             }
 
-            return static_cast<IndexBuffer *>(ibo_borrow.Get());
+            return static_cast<vk::IndexBuffer *>(ibo_borrow.Get());
         }
 
         BufferHandle GetIBOHandle()const override{return ibo_handle;}
@@ -417,7 +417,7 @@ namespace
             ibo=nullptr;
         }
 
-        VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
+        vk::VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
         {
             if(!buffer_manager)return(nullptr);
             if(vab_index<0||vab_index>=kMaxHeldVAB)
@@ -426,7 +426,7 @@ namespace
                 return(nullptr);
             }
 
-            VAB *vab=buffer_manager->CreateVAB(ObjectNameBuilder(name),format,vertex_count,data,policy);
+            vk::VAB *vab=buffer_manager->CreateVAB(vk::ObjectNameBuilder(name),format,vertex_count,data,policy);
 
             if(!vab)
                 return(nullptr);
@@ -534,7 +534,7 @@ namespace
             }
         }
 
-        IndexBuffer *CreateIBO(const uint32_t ic,const IndexType &it,const AnsiString &/*name*/) override
+        vk::IndexBuffer *CreateIBO(const uint32_t ic,const vk::IndexType &it,const AnsiString &/*name*/) override
         {
             if(!vdm)
                 return(nullptr);
@@ -557,12 +557,12 @@ namespace
             ibo=nullptr;
         }
 
-        VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
+        vk::VAB *CreateVAB(const int vab_index,const VkFormat format,const void *data,const AnsiString &name) override
         {
             if(!vdm || !vab_node)
                 return(nullptr);
 
-            VAB *vab=vdm->GetVAB(vab_index);
+            vk::VAB *vab=vdm->GetVAB(vab_index);
 
             if(!vab)return(nullptr);
 
@@ -574,17 +574,17 @@ namespace
     };//class GeometryDataVDM:public GeometryData
 }//namespace
 
-GeometryData *CreateGeometryData(VulkanDevice *dev,const GeometryVertexFormat &gvf,const uint32_t vc)
+GeometryData *CreateGeometryData(vk::VulkanDevice *dev,const GeometryVertexFormat &gvf,const uint32_t vc)
 {
     if(!dev)return(nullptr);
     if(vc<=0)return(nullptr);
     if(gvf.GetCount()==0)return(nullptr);
 
     // TODO: Route VAB/IBO creation through BufferManager while keeping GeometryData API stable.
-    return(new GeometryDataPrivateBuffer(dev,gvf,vc,BufferAllocPolicy::GPUOnly));
+    return(new GeometryDataPrivateBuffer(dev,gvf,vc,vk::BufferAllocPolicy::GPUOnly));
 }
 
-GeometryData *CreateGeometryData(VulkanDevice *dev,const GeometryVertexFormat &gvf,const uint32_t vc,BufferAllocPolicy policy)
+GeometryData *CreateGeometryData(vk::VulkanDevice *dev,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy policy)
 {
     if(!dev)return(nullptr);
     if(vc<=0)return(nullptr);
@@ -600,10 +600,10 @@ GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &g
     if(vc<=0)return(nullptr);
     if(gvf.GetCount()==0)return(nullptr);
 
-    return(new GeometryDataPrivateBufferBM(bm,gvf,vc,BufferAllocPolicy::GPUOnly));
+    return(new GeometryDataPrivateBufferBM(bm,gvf,vc,vk::BufferAllocPolicy::GPUOnly));
 }
 
-GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc,BufferAllocPolicy policy)
+GeometryData *CreateGeometryData(BufferManager *bm,const GeometryVertexFormat &gvf,const uint32_t vc,vk::BufferAllocPolicy policy)
 {
     if(!bm)return(nullptr);
     if(vc<=0)return(nullptr);

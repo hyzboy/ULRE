@@ -51,11 +51,11 @@ namespace
 
     struct FileAttribute
     {
-        char name[VERTEX_ATTRIB_NAME_MAX_LENGTH];
+        char name[graph::VERTEX_ATTRIB_NAME_MAX_LENGTH];
         VkFormat format;
         int32 entry_index;
         uint32 entry_size;
-        VertexSemantic semantic;
+        graph::VertexSemantic semantic;
 
         bool operator==(const FileAttribute &rhs) const
         {
@@ -63,25 +63,25 @@ namespace
         }
     };
 
-    static VertexSemantic ParseSemanticFromName(const char *name)
+    static graph::VertexSemantic ParseSemanticFromName(const char *name)
     {
         if(!name || !*name)
-            return VertexSemantic::Unknown;
+            return graph::VertexSemantic::Unknown;
 
         if(hgl::stricmp(name, "POSITION") == 0)
-            return VertexSemantic::Position;
+            return graph::VertexSemantic::Position;
         if(hgl::stricmp(name, "NORMAL") == 0)
-            return VertexSemantic::Normal;
+            return graph::VertexSemantic::Normal;
         if(hgl::stricmp(name, "TANGENT") == 0)
-            return VertexSemantic::Tangent;
+            return graph::VertexSemantic::Tangent;
         if(hgl::stricmp(name, "BITANGENT") == 0)
-            return VertexSemantic::Bitangent;
+            return graph::VertexSemantic::Bitangent;
         if(hgl::stricmp(name, "COLOR", 5) == 0)
-            return VertexSemantic::Color;
+            return graph::VertexSemantic::Color;
         if(hgl::stricmp(name, "TEXCOORD", 8) == 0)
-            return VertexSemantic::TexCoord;
+            return graph::VertexSemantic::TexCoord;
 
-        return VertexSemantic::Unknown;
+        return graph::VertexSemantic::Unknown;
     }
 
     // Read and validate GeometryHeader from MiniPack
@@ -120,7 +120,7 @@ namespace
             return false;
         }
 
-        if(header.primitiveType>static_cast<uint8_t>(PrimitiveType::Fan))
+        if(header.primitiveType>static_cast<uint8_t>(graph::PrimitiveType::Fan))
         {
             MLogError(LoadGeometry,OS_TEXT("Unsupported primitive type ")+OSString::numberOf(header.primitiveType)+OS_TEXT(" in file ") + filename);
             return false;
@@ -226,7 +226,7 @@ namespace
             attr.format = static_cast<VkFormat>(attribute_format[i]);
 
             const uint8_t name_len = attribute_name_length[i];
-            const uint8_t copy_len = name_len < (VERTEX_ATTRIB_NAME_MAX_LENGTH - 1) ? name_len : (VERTEX_ATTRIB_NAME_MAX_LENGTH - 1);
+            const uint8_t copy_len = name_len < (graph::VERTEX_ATTRIB_NAME_MAX_LENGTH - 1) ? name_len : (graph::VERTEX_ATTRIB_NAME_MAX_LENGTH - 1);
             memcpy(attr.name, name_ptr, copy_len);
             attr.name[copy_len] = '\0';
 
@@ -280,12 +280,12 @@ namespace
             if(!src_attr || src_attr->entry_index < 0)
             {
                 MLogError(LoadGeometry,OS_TEXT("Required vertex semantic ")
-                    + ToOSString(GetVertexSemanticName(geometry_attribute->semantic))
+                    + ToOSString(graph::GetVertexSemanticName(geometry_attribute->semantic))
                     + OS_TEXT(" not found in file ") + filename);
                 return false;
             }
 
-            VAB *vab = geo_data->GetVAB(vab_index);
+            vk::VAB *vab = geo_data->GetVAB(vab_index);
             if(!vab)
             {
                 MLogError(LoadGeometry,OS_TEXT("Cannot get VAB for attribute index ") + OSString::numberOf(vab_index) + OS_TEXT(" in file ") + filename);
@@ -299,7 +299,7 @@ namespace
                 return false;
             }
 
-            const size_t target_stride = GetStrideByFormat(geometry_attribute->format);
+            const size_t target_stride = vk::GetStrideByFormat(geometry_attribute->format);
             const size_t target_size = size_t(header.vertexCount) * target_stride;
 
             if(geometry_attribute->format == src_attr->format)
@@ -312,7 +312,7 @@ namespace
                     return false;
                 }
             }
-            else if(geometry_attribute->semantic == VertexSemantic::Normal)
+            else if(geometry_attribute->semantic == graph::VertexSemantic::Normal)
             {
                 // Normal conversion: float3 (VK_FORMAT_R32G32B32_SFLOAT) -> V2UN8 (VK_FORMAT_R8G8_UNORM) or V2HF (VK_FORMAT_R16G16_SFLOAT)
                 if(src_attr->format == VK_FORMAT_R32G32B32_SFLOAT)
@@ -358,7 +358,7 @@ namespace
                     return false;
                 }
             }
-            else if(geometry_attribute->semantic == VertexSemantic::TexCoord)
+            else if(geometry_attribute->semantic == graph::VertexSemantic::TexCoord)
             {
                 // UV conversion: float2 (VK_FORMAT_R32G32_SFLOAT) -> V2HF (VK_FORMAT_R16G16_SFLOAT)
                 if(src_attr->format == VK_FORMAT_R32G32_SFLOAT && geometry_attribute->format == VK_FORMAT_R16G16_SFLOAT)
@@ -411,7 +411,7 @@ namespace
             return false;
         }
 
-        IndexBuffer *ibo=geo_data->InitIBO(header.indexCount,IndexType::U32,"LoadGeometry:IBO");
+        vk::IndexBuffer *ibo=geo_data->InitIBO(header.indexCount,vk::IndexType::U32,"LoadGeometry:IBO");
         if(!ibo)
         {
             MLogError(LoadGeometry,OS_TEXT("Cannot create IBO for file ") + filename);
@@ -1407,7 +1407,7 @@ namespace
     }
 }
 
-static Geometry *LoadGeometryFromReader(VulkanDevice *device,const GeometryVertexFormat &geometry_vertex_format,hgl::io::minipack::MiniPackReader *mpr,const OSString &debug_name)
+static Geometry *LoadGeometryFromReader(vk::VulkanDevice *device,const GeometryVertexFormat &geometry_vertex_format,hgl::io::minipack::MiniPackReader *mpr,const OSString &debug_name)
 {
     // 1) Read GeometryHeader
     GeometryHeader header{};
@@ -1415,7 +1415,7 @@ static Geometry *LoadGeometryFromReader(VulkanDevice *device,const GeometryVerte
         return nullptr;
 
     MeshletGeometryData meshlet_data;
-    if (header.primitiveType == static_cast<uint8_t>(PrimitiveType::Triangles)
+    if (header.primitiveType == static_cast<uint8_t>(graph::PrimitiveType::Triangles)
         && !ReadMeshletData(mpr, debug_name, header.flags, header.vertexCount,
                             header.indexCount / 3u, meshlet_data))
         return nullptr;
@@ -1477,7 +1477,7 @@ static Geometry *LoadGeometryFromReader(VulkanDevice *device,const GeometryVerte
     return geometry;
 }
 
-Geometry *LoadGeometry(VulkanDevice *device,const GeometryVertexFormat &geometry_vertex_format,const OSString &filename)
+Geometry *LoadGeometry(vk::VulkanDevice *device,const GeometryVertexFormat &geometry_vertex_format,const OSString &filename)
 {
     // 统一取流：`filename` 既可以是历史裸路径，也可以是
     // `pack(res):geo/presets/torus`（无扩展名逻辑路径）或 `pack(res):id:<32 hex>`。
@@ -1496,7 +1496,7 @@ Geometry *LoadGeometry(VulkanDevice *device,const GeometryVertexFormat &geometry
     return LoadGeometryFromStream(device,geometry_vertex_format,stream,filename);
 }
 
-Geometry *LoadGeometryFromStream(VulkanDevice *device,const GeometryVertexFormat &geometry_vertex_format,hgl::io::InputStream *stream,const OSString &debug_name)
+Geometry *LoadGeometryFromStream(vk::VulkanDevice *device,const GeometryVertexFormat &geometry_vertex_format,hgl::io::InputStream *stream,const OSString &debug_name)
 {
     using namespace hgl::io::minipack;
 
@@ -1522,7 +1522,7 @@ Geometry *LoadGeometryFromStream(VulkanDevice *device,const GeometryVertexFormat
     return geometry;
 }
 
-Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVertexFormat &geometry_vertex_format,const void *bytes,const uint32 size,const OSString &debug_name)
+Geometry *LoadGeometryFromMiniPackBytes(vk::VulkanDevice *device,const GeometryVertexFormat &geometry_vertex_format,const void *bytes,const uint32 size,const OSString &debug_name)
 {
     using namespace hgl::io;
 
@@ -1602,7 +1602,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
         struct StagedGeometryJob
         {
             Geometry                         *geometry     = nullptr;   // DMA 目标几何（含 GPUDeviceLocal 缓冲）
-            DeviceBuffer                     *staging      = nullptr;   // 移交所有权；finalize 时 Unmap+delete
+            vk::DeviceBuffer                     *staging      = nullptr;   // 移交所有权；finalize 时 Unmap+delete
             ValueArray<StagedGeometrySubtask> subtasks;                 // 登记的子任务身份集合（禁止仅靠裸 pending）
             bool                              sealed       = false;     // 封口标志：所有子任务派发完毕后置 true
             bool                              failed       = false;
@@ -1618,7 +1618,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
             if (job->staging)
             {
                 job->staging->Unmap();
-                BufferLifecycleAccess::Destroy(job->staging);
+                vk::BufferLifecycleAccess::Destroy(job->staging);
             }
 
             if (!success && geometry)
@@ -1722,7 +1722,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
                 if (src_attr->format != geometry_attribute->format)
                     return false;
 
-                const size_t stride = GetStrideByFormat(geometry_attribute->format);
+                const size_t stride = vk::GetStrideByFormat(geometry_attribute->format);
                 if (stride == 0 || src_attr->entry_size != static_cast<uint32>(header.vertexCount * stride))
                     return false;
             }
@@ -1731,10 +1731,10 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
         }
     }//anonymous namespace
 
-    void LoadGeometryFromStagingAsync(VulkanDevice *device,
+    void LoadGeometryFromStagingAsync(vk::VulkanDevice *device,
                                       const GeometryVertexFormat &geometry_vertex_format,
                                       GpuUploadQueue *queue,
-                                      DeviceBuffer *staging,
+                                      vk::DeviceBuffer *staging,
                                       const void *bytes,
                                       uint32 size,
                                       const OSString &debug_name,
@@ -1749,7 +1749,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
             if (release_staging && staging)
             {
                 staging->Unmap();
-                BufferLifecycleAccess::Destroy(staging);
+                vk::BufferLifecycleAccess::Destroy(staging);
             }
             if (on_complete)
                 on_complete(nullptr, false, user_data);
@@ -1803,7 +1803,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
             if (staging)
             {
                 staging->Unmap();
-                BufferLifecycleAccess::Destroy(staging);
+                vk::BufferLifecycleAccess::Destroy(staging);
             }
 
             on_complete(geometry, geometry != nullptr, user_data);
@@ -1812,7 +1812,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
 
         // ── DMA 路径：纯 device-local 几何 + 每 VAB/IBO 一个 BufferToBuffer 任务 ──
         GeometryData *geo_data = CreateGeometryData(device, geometry_vertex_format, header.vertexCount,
-                                                    BufferAllocPolicy::GPUDeviceLocal);
+                                                    vk::BufferAllocPolicy::GPUDeviceLocal);
         if (!geo_data)
         {
             MLogError(LoadGeometry, OS_TEXT("Cannot create device-local GeometryData for ") + debug_name);
@@ -1858,7 +1858,7 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
                 }
             }
 
-            VAB *vab = geo_data->GetVAB((int)vab_index);
+            vk::VAB *vab = geo_data->GetVAB((int)vab_index);
             const void *src_ptr = src_attr ? mpm->Map(src_attr->entry_index) : nullptr;
 
             if (!vab || !src_ptr)
@@ -1885,8 +1885,8 @@ Geometry *LoadGeometryFromMiniPackBytes(VulkanDevice *device,const GeometryVerte
         if (!job->failed && header.indexCount > 0)
         {
             const int32 indices_index = mpm->FindFile(AnsiStringView("indices"));
-            IndexBuffer *ibo = (indices_index >= 0)
-                ? geo_data->InitIBO((int)header.indexCount, IndexType::U32, "GeometryAsync:IBO")
+            vk::IndexBuffer *ibo = (indices_index >= 0)
+                ? geo_data->InitIBO((int)header.indexCount, vk::IndexType::U32, "GeometryAsync:IBO")
                 : nullptr;
             const void *src_ptr = ibo ? mpm->Map(indices_index) : nullptr;
 

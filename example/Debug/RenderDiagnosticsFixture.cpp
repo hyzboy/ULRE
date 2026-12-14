@@ -26,6 +26,9 @@
 #include<hgl/log/Log.h>
 #include<hgl/type/Smart.h>
 #include<stdlib.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::mtl;
 
 
 using namespace hgl;

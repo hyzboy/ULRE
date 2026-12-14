@@ -43,6 +43,9 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::mtl;
 
 namespace hgl::example
 {

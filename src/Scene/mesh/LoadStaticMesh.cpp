@@ -54,7 +54,7 @@ std::vector<std::string> ParseNameTable(const void *raw, uint32_t bytes);
 
 static bool TryLoadModel(
     hgl::io::minipack::MiniPackMemory *mpm,
-    VulkanDevice             *device,
+    vk::VulkanDevice             *device,
     GeometryAssetRegistry    *geo_registry,
     const GeometryVertexFormat &geometry_vertex_format,
     const OSString           &pack_path,
@@ -501,7 +501,7 @@ void ComposeNodeMatrices(std::vector<StaticMeshNode> &nodes)
 /// 解析一个**已打开**的 minipack（内存映射或字节视图）。
 /// @note 本函数在返回前 `delete mpm`（接管所有权），调用方不得再使用该指针。
 static bool BuildModelFromMiniPack(
-    VulkanDevice                     *device,
+    vk::VulkanDevice                     *device,
     GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
     const ::hgl::mtl::MaterialRecipe        *recipe,
@@ -576,7 +576,7 @@ static bool BuildModelFromMiniPack(
             continue;
         }
 
-        out_assets.emplace_back(geo, prim_recipe, PrimitiveType::Triangles, mat_index);
+        out_assets.emplace_back(geo, prim_recipe, graph::PrimitiveType::Triangles, mat_index);
     }
 
     out_nodes = std::move(scene_nodes);
@@ -586,7 +586,7 @@ static bool BuildModelFromMiniPack(
 }
 
 bool LoadModelAsPrimitiveAssets(
-    VulkanDevice                     *device,
+    vk::VulkanDevice                     *device,
     GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
     const ::hgl::mtl::MaterialRecipe        *recipe,
@@ -623,7 +623,7 @@ bool LoadModelAsPrimitiveAssets(
 }
 
 bool LoadModelFromMemory(
-    VulkanDevice                     *device,
+    vk::VulkanDevice                     *device,
     GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
     const ::hgl::mtl::MaterialRecipe        *recipe,
@@ -653,7 +653,7 @@ bool LoadModelFromMemory(
 }
 
 bool LoadModelFromStream(
-    VulkanDevice                     *device,
+    vk::VulkanDevice                     *device,
     GeometryAssetRegistry            *geo_registry,
     const GeometryVertexFormat       &geometry_vertex_format,
     const ::hgl::mtl::MaterialRecipe        *recipe,

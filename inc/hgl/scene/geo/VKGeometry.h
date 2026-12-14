@@ -226,17 +226,17 @@ public:
             const   VkDeviceSize    GetVertexCount  ()const;
 
             const   uint32_t        GetVABCount     ()const;
-            const   int             GetVABIndex     (const VertexSemantic semantic)const;
+            const   int             GetVABIndex     (const graph::VertexSemantic semantic)const;
 
-            VAB *           GetVAB          (const int)const;
-            VAB *           GetVAB          (const VertexSemantic semantic)const;
+            vk::VAB *           GetVAB          (const int)const;
+            vk::VAB *           GetVAB          (const graph::VertexSemantic semantic)const;
             VkBuffer        GetVkBuffer     (const int index)const;
-            VkBuffer        GetVkBuffer     (const VertexSemantic semantic)const;
+            VkBuffer        GetVkBuffer     (const graph::VertexSemantic semantic)const;
 
     const   int32_t         GetVertexOffset ()const;                        ///<取得顶点偏移(注意是顶点不是字节)
 
     const uint32_t        GetIndexCount   ()const;
-            IndexBuffer *   GetIBO          ()const;
+            vk::IndexBuffer *   GetIBO          ()const;
             BufferHandle    GetIBOHandle    ()const;                          ///<托管句柄（无托管身份 ⇒ 无效）
     const   uint32_t        GetFirstIndex   ()const;                        ///<取得第一个索引
     const   GeometryVertexFormat &GetGeometryVertexFormat()const;
@@ -434,8 +434,8 @@ public:
 
     void                SetGeometryID(uint32_t id) { geometry_id = id; }
 
-    bool                RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevice *dev);
-    bool                EnsureMeshDrawParams(GlobalSSBOBufferRegistry *pool, VulkanDevice *dev)
+    bool                RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::VulkanDevice *dev);
+    bool                EnsureMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::VulkanDevice *dev)
     {
         if (geometry_id != 0)
             return true;

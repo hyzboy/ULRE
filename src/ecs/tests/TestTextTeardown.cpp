@@ -24,6 +24,8 @@
 #include <hgl/log/Logger.h>
 
 #include <cstring>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 using namespace hgl;
 

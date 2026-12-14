@@ -186,11 +186,11 @@ namespace hgl::mtl
 
                 ShaderBuildContext *ctx = new ShaderBuildContext(
                     request.primitive_type,
-                    static_cast<uint32_t>(ShaderStage::Mesh)
-                        | static_cast<uint32_t>(ShaderStage::Fragment)
-                        | (link.has_task_stage ? static_cast<uint32_t>(ShaderStage::Task) : 0u));
+                    static_cast<uint32_t>(graph::ShaderStage::Mesh)
+                        | static_cast<uint32_t>(graph::ShaderStage::Fragment)
+                        | (link.has_task_stage ? static_cast<uint32_t>(graph::ShaderStage::Task) : 0u));
 
-                const ShaderStage stages[] = { ShaderStage::Mesh, ShaderStage::Fragment, ShaderStage::Task };
+                const graph::ShaderStage stages[] = { graph::ShaderStage::Mesh, graph::ShaderStage::Fragment, graph::ShaderStage::Task };
                 const ShaderStageKey *stage_keys[] =
                 {
                     &link.mesh_stage,
@@ -240,7 +240,7 @@ namespace hgl::mtl
                 const bool has_task = ctx->GetProgramLink().has_task_stage;
                 if (ctx->has_task() != has_task)
                     return false;
-                const ShaderStage stages[] = { ShaderStage::Mesh, ShaderStage::Fragment, ShaderStage::Task };
+                const graph::ShaderStage stages[] = { graph::ShaderStage::Mesh, graph::ShaderStage::Fragment, graph::ShaderStage::Task };
                 const uint32 stage_count = has_task ? 3u : 2u;
                 for (uint32 i = 0; i < stage_count; ++i)
                 {

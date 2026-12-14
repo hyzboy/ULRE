@@ -137,9 +137,9 @@ namespace hgl::scene::inline_geometry
 
         // 生成索引 (使用Torus索引模式因为拓扑结构相同)
         {
-            const IndexType index_type = pc->GetIndexType();
+            const vk::IndexType index_type = pc->GetIndexType();
 
-            if (index_type == IndexType::U32) IndexGenerator::CreateTorusIndices<uint32>(pc, nU, nV);else
+            if (index_type == vk::IndexType::U32) IndexGenerator::CreateTorusIndices<uint32>(pc, nU, nV);else
                 return nullptr;
         }
 

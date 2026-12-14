@@ -43,7 +43,7 @@ namespace hgl::mtl
             if (raw.IsEmpty())
                 return raw;
 
-            const TextureURI uri = TextureURI::Parse(raw);
+            const scene::TextureURI uri = scene::TextureURI::Parse(raw);
             if (!uri.IsDiskFile() || uri.path.IsEmpty())
                 return raw;
             if (hgl::filesystem::FileExist(uri.path))
@@ -52,7 +52,7 @@ namespace hgl::mtl
             // 无扩展名写法：先按原文探测（pack 形态走挂载表索引，普通形态按 CWD 直查），
             // 命中即返回补全名 —— 优先级与上面「相对 CWD 命中就原样使用」一致。
             {
-                const OSString probed = ProbeTextureURI(raw);
+                const OSString probed = scene::ProbeTextureURI(raw);
                 if (probed != raw)
                     return probed;
             }
@@ -65,20 +65,20 @@ namespace hgl::mtl
             if (candidate == raw)
                 return raw;
 
-            TextureURIKind assume;
+            scene::TextureURIKind assume;
             if (uri.IsCubeFile())
-                assume = TextureURIKind::CubeFile;
+                assume = scene::TextureURIKind::CubeFile;
             else if (uri.IsOctaFile())
-                assume = TextureURIKind::OctaFile;
+                assume = scene::TextureURIKind::OctaFile;
             else
-                assume = TextureURIKind::File;
+                assume = scene::TextureURIKind::File;
 
             OSString resolved = candidate;
 
             if (!hgl::filesystem::FileExist(candidate))
             {
                 // 配方目录相对的无扩展名写法：candidate 已是相对 CWD 的完整路径，直接探测。
-                const OSString probed = ProbeTextureURI(candidate, assume);
+                const OSString probed = scene::ProbeTextureURI(candidate, assume);
                 if (probed == candidate)
                     return raw;
                 resolved = probed;
@@ -174,7 +174,7 @@ namespace hgl::mtl
             }
 
             domain_slot = *slot;
-            const SamplerType sampler_type = slot->sampler;
+            const graph::SamplerType sampler_type = slot->sampler;
 
             if (binding.array_layer != 0
              && !IsMaterialTextureArraySampler(sampler_type))

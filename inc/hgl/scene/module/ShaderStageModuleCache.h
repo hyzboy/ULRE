@@ -17,32 +17,32 @@ namespace hgl::scene
 {
     class ShaderStageModuleCache
     {
-        UnorderedMap<AnsiString, ShaderModule *> modules;
+        UnorderedMap<AnsiString, vk::ShaderModule *> modules;
 
-        static AnsiString MakeNameKey(const ShaderStage stage, const AnsiString &name)
+        static AnsiString MakeNameKey(const graph::ShaderStage stage, const AnsiString &name)
         {
             return AnsiString::numberOf(static_cast<uint32>(stage)) + AnsiString(":") + name;
         }
 
     public:
-        ShaderModule *Find(const ::hgl::mtl::ShaderStageKey &key) const
+        vk::ShaderModule *Find(const ::hgl::mtl::ShaderStageKey &key) const
         {
             return FindName(key.stage, key.ToString());
         }
 
-        ShaderModule *FindName(const ShaderStage stage, const AnsiString &name) const
+        vk::ShaderModule *FindName(const graph::ShaderStage stage, const AnsiString &name) const
         {
-            ShaderModule *module = nullptr;
+            vk::ShaderModule *module = nullptr;
             modules.Get(MakeNameKey(stage, name), module);
             return module;
         }
 
-        bool Add(const ::hgl::mtl::ShaderStageKey &key, ShaderModule *module)
+        bool Add(const ::hgl::mtl::ShaderStageKey &key, vk::ShaderModule *module)
         {
             return AddName(key.stage, key.ToString(), module);
         }
 
-        bool AddName(const ShaderStage stage, const AnsiString &name, ShaderModule *module)
+        bool AddName(const graph::ShaderStage stage, const AnsiString &name, vk::ShaderModule *module)
         {
             if (!module || name.IsEmpty())
                 return false;
@@ -50,12 +50,12 @@ namespace hgl::scene
             return modules.Add(MakeNameKey(stage, name), module);
         }
 
-        bool RemoveName(const ShaderStage stage, const AnsiString &name)
+        bool RemoveName(const graph::ShaderStage stage, const AnsiString &name)
         {
             return modules.DeleteByKey(MakeNameKey(stage, name));
         }
 
-        void GetValues(ValueArray<ShaderModule *> &out_values) const
+        void GetValues(ValueArray<vk::ShaderModule *> &out_values) const
         {
             modules.GetValueArray(out_values);
         }

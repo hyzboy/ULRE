@@ -515,22 +515,22 @@ namespace
         Check(ContainsToken(buffer_hdr, "BufferRetireRing::RetireResult RetireIBO(BufferHandle handle,"),
               "PT-6a1 RetireIBO 入口存在");
         Check(SegmentContains(buffer_hdr, "BufferRetireRing::RetireResult RetireIBO(BufferHandle handle,",
-                              "uint32 PumpIBORetirement(", "const GpuSubmissionToken &token,"),
+                              "uint32 PumpIBORetirement(", "const vk::GpuSubmissionToken &token,"),
               "PT-6a2 RetireIBO 要求凭据");
         Check(SegmentContains(buffer_hdr, "BufferRetireRing::RetireResult RetireVAB(BufferHandle handle,",
-                              "BufferRetireRing::RetireResult RetireDeviceBuffer(", "const GpuSubmissionToken &token,"),
+                              "BufferRetireRing::RetireResult RetireDeviceBuffer(", "const vk::GpuSubmissionToken &token,"),
               "PT-6a3 RetireVAB 要求凭据");
         Check(SegmentContains(buffer_hdr, "BufferRetireRing::RetireResult RetireDeviceBuffer(BufferHandle handle,",
-                              "BufferAddress::Resolve()", "const GpuSubmissionToken &token,"),
+                              "BufferAddress::Resolve()", "const vk::GpuSubmissionToken &token,"),
               "PT-6a4 RetireDeviceBuffer 要求凭据");
-        Check(ContainsToken(buffer_hdr, "uint32 PumpBufferRetirement(const GpuSubmissionToken *token,")
-                  && ContainsToken(buffer_hdr, "const SubmissionCompletionOracle *oracle);"),
+        Check(ContainsToken(buffer_hdr, "uint32 PumpBufferRetirement(const vk::GpuSubmissionToken *token,")
+                  && ContainsToken(buffer_hdr, "const vk::SubmissionCompletionOracle *oracle);"),
               "PT-6a5 Buffer 收割必须同时接受真实凭据与完成预言机");
 
-        Check(SegmentContains(program_hdr, "bool RetireShaderProgram(ShaderProgram *mtl,",
-                              "int PumpShaderProgramRetirement(", "const GpuSubmissionToken &token,"),
+        Check(SegmentContains(program_hdr, "bool RetireShaderProgram(vk::ShaderProgram *mtl,",
+                              "int PumpShaderProgramRetirement(", "const vk::GpuSubmissionToken &token,"),
               "PT-6a6 RetireShaderProgram 要求凭据");
-        Check(SegmentContains(program_hdr, "bool RetireComputePipeline(const ComputePipelineHandle handle, const GpuSubmissionToken &token,",
+        Check(SegmentContains(program_hdr, "bool RetireComputePipeline(const ComputePipelineHandle handle, const vk::GpuSubmissionToken &token,",
                               "int PumpComputePipelineRetirement(", "const char *reason = nullptr);"),
               "PT-6a7 RetireComputePipeline 要求凭据");
         Check(ContainsToken(program_hdr, "DeferredRetirementQueue::Stats GetComputePipelineRetirementStats() const"),
@@ -543,11 +543,11 @@ namespace
               "PT-6a10 管线收割只经完成预言机");
 
         Check(ContainsToken(texture_hdr,
-                            "bool RetireTextureAsset(TextureHandle handle, const GpuSubmissionToken &token, const char *reason = nullptr);"),
+                            "bool RetireTextureAsset(TextureHandle handle, const vk::GpuSubmissionToken &token, const char *reason = nullptr);"),
               "PT-6a11 TextureManager::RetireTextureAsset 要求凭据");
         Check(ContainsToken(texture_hdr, "DeferredRetirementQueue::Stats GetTextureRetirementStats() const;"),
               "PT-6a12 纹理退休统计可观测");
-        Check(SegmentContains(texture_table_hdr, "bool RetireTextureAsset(TextureHandle handle, const GpuSubmissionToken &token,",
+        Check(SegmentContains(texture_table_hdr, "bool RetireTextureAsset(TextureHandle handle, const vk::GpuSubmissionToken &token,",
                               "int PumpTextureRetirement(", "const char *reason = nullptr);"),
               "PT-6a13 TextureAssetTable::RetireTextureAsset 要求凭据");
         Check(ContainsToken(texture_table_hdr, "texture_retire_ring_.PendingRetirementCount()"),
@@ -624,10 +624,10 @@ namespace
               "PT-6c2 行触摸序号可查询");
         Check(SegmentContains(mtrp_src, B_MTRP, E_MTRP, "row_pool.IsPendingRelease(allocation.row_index)"),
               "PT-6c3 已在释放中的行拒绝重复退休");
-        Check(SegmentContains(mtrp_src, B_MTRP, E_MTRP, "if (touch_serial == ActiveRowPool::UnknownTouchSerial)"),
+        Check(SegmentContains(mtrp_src, B_MTRP, E_MTRP, "if (touch_serial == vk::ActiveRowPool::UnknownTouchSerial)"),
               "PT-6c4 无记账即拒绝受理");
         Check(OrderedAfter(mtrp_src, B_MTRP,
-                           "if (touch_serial == ActiveRowPool::UnknownTouchSerial)",
+                           "if (touch_serial == vk::ActiveRowPool::UnknownTouchSerial)",
                            "return row_pool.ReleaseDeferred(allocation.row_index, touch_serial);"),
               "PT-6c5 拒绝门先于任何释放调用");
         Check(SegmentContains(mtrp_src, B_MTRP, E_MTRP,

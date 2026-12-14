@@ -13,6 +13,8 @@
 #include<hgl/type/String.h>
 
 #include<hgl/mtl/MtlCompat.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 /**
  * 判据：`ModelStreamingSystem` 的守卫与外部设定。

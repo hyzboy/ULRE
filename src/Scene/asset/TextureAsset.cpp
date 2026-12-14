@@ -56,8 +56,8 @@ namespace hgl::scene
         }
 
         texture=(source_kind==TextureURIKind::CubeFile)
-              ? (Texture *)tex_manager->LoadTextureCube(meta.source_path,auto_mipmaps)
-              : (Texture *)tex_manager->LoadTexture2D(meta.source_path,auto_mipmaps);
+              ? (vk::Texture *)tex_manager->LoadTextureCube(meta.source_path,auto_mipmaps)
+              : (vk::Texture *)tex_manager->LoadTexture2D(meta.source_path,auto_mipmaps);
 
         if(!texture)
         {
@@ -170,7 +170,7 @@ namespace hgl::scene
         return(true);
     }
 
-    bool TextureAsset::SetupFromTexture(Texture *tex)
+    bool TextureAsset::SetupFromTexture(vk::Texture *tex)
     {
         if(!tex)
         {
@@ -220,7 +220,7 @@ namespace hgl::scene
         }
 
         // 数组层是一次性上传的：装配完就定死，没有「先给句柄、稍后填内容」的中间态。
-        Texture2DArray *array=tex_manager->BuildTextureArray(spec);
+        vk::Texture2DArray *array=tex_manager->BuildTextureArray(spec);
 
         if(!array)
         {
@@ -250,7 +250,7 @@ namespace hgl::scene
             payload_state=PayloadState::MetaOnly;
     }
 
-    bool TextureAsset::CommitAsyncTexture(Texture *tex)
+    bool TextureAsset::CommitAsyncTexture(vk::Texture *tex)
     {
         if(!tex)
         {
@@ -284,7 +284,7 @@ namespace hgl::scene
         payload_state   =PayloadState::LoadFailed;
     }
 
-    bool TextureAsset::BindRenderTargetTexture(Texture *tex)
+    bool TextureAsset::BindRenderTargetTexture(vk::Texture *tex)
     {
         if(source_kind!=TextureURIKind::RenderTarget)
         {

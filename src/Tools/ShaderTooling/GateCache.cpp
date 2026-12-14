@@ -12,11 +12,11 @@ namespace gate
     {
         GateResult result;
         result.name = "task-stage-compilation-cache";
-        if ((hgl::scene::kTaskMeshFragment
+        if ((hgl::graph::kTaskMeshFragment
              & static_cast<uint32_t>(VK_SHADER_STAGE_TASK_BIT_EXT)) == 0
-         || (hgl::scene::kTaskMeshFragment
+         || (hgl::graph::kTaskMeshFragment
              & static_cast<uint32_t>(VK_SHADER_STAGE_MESH_BIT_EXT)) == 0
-         || (hgl::scene::kTaskMeshFragment
+         || (hgl::graph::kTaskMeshFragment
              & static_cast<uint32_t>(VK_SHADER_STAGE_FRAGMENT_BIT)) == 0)
             result.diagnostics.emplace_back(
                 "Task/Mesh/Fragment push constant stage mask is incomplete");

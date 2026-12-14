@@ -155,15 +155,15 @@ namespace
             return false;
 
         // SSBO 顶点输入：顶点输入由下方 stream_* 模块选择完成，无 provider 图。
-        const GeometryVertexFormat &geometry = *request.geometry_vertex_format;
+        const scene::GeometryVertexFormat &geometry = *request.geometry_vertex_format;
         out_vertex_input_glsl.Clear();
         out_position_format = VK_FORMAT_UNDEFINED;
 
         // SSBO 顶点输入：C++ 只做"选择"——按需求语义选 stream_* 模块，
         // 读取代码在模块内（gl_VertexIndex），无 VBO attribute 布局。
         {
-            const GeometryVertexAttributeFormat *position_attribute =
-                geometry.Find(VertexSemantic::Position);
+            const scene::GeometryVertexAttributeFormat *position_attribute =
+                geometry.Find(graph::VertexSemantic::Position);
             if (!position_attribute)
                 return false;
             out_position_format = position_attribute->format;
@@ -172,28 +172,28 @@ namespace
             for (int i = 0; i < definition.vertex_semantic_requirements.GetCount(); ++i)
             {
                 const auto &requirement = definition.vertex_semantic_requirements[i];
-                const VertexSemantic semantic =
+                const graph::VertexSemantic semantic =
                     GetVertexSemanticFromGlslModuleSemantic(requirement.semantic);
                 switch (semantic)
                 {
-                case VertexSemantic::TexCoord: need_uv = true; break;
-                case VertexSemantic::Normal:
-                case VertexSemantic::Tangent:
-                case VertexSemantic::Bitangent: need_ntb = true; break;
-                case VertexSemantic::Luminance: need_luminance = true; break;
-                case VertexSemantic::TransformID: need_transform_id = true; break;
-                case VertexSemantic::Size: need_size = true; break;
+                case graph::VertexSemantic::TexCoord: need_uv = true; break;
+                case graph::VertexSemantic::Normal:
+                case graph::VertexSemantic::Tangent:
+                case graph::VertexSemantic::Bitangent: need_ntb = true; break;
+                case graph::VertexSemantic::Luminance: need_luminance = true; break;
+                case graph::VertexSemantic::TransformID: need_transform_id = true; break;
+                case graph::VertexSemantic::Size: need_size = true; break;
                 default: break;  // Position 由几何 Position 格式查表决定
                 }
             }
 
             // 顶点流装载模块按表选择（表顺序 = 发射顺序，数据流在前、位置模块在后）。
-            const GeometryVertexAttributeFormat *uv_attribute =
-                geometry.Find(VertexSemantic::TexCoord);
-            const GeometryVertexAttributeFormat *normal_attribute =
-                geometry.Find(VertexSemantic::Normal);
-            const GeometryVertexAttributeFormat *color_attribute =
-                geometry.Find(VertexSemantic::Color);
+            const scene::GeometryVertexAttributeFormat *uv_attribute =
+                geometry.Find(graph::VertexSemantic::TexCoord);
+            const scene::GeometryVertexAttributeFormat *normal_attribute =
+                geometry.Find(graph::VertexSemantic::Normal);
+            const scene::GeometryVertexAttributeFormat *color_attribute =
+                geometry.Find(graph::VertexSemantic::Color);
 
             const VkFormat uv_format     = uv_attribute     ? uv_attribute->format     : VK_FORMAT_UNDEFINED;
             const VkFormat normal_format = normal_attribute ? normal_attribute->format : VK_FORMAT_UNDEFINED;
@@ -274,12 +274,12 @@ namespace
     }
 }
 
-VkFormat ResolveMaterialVertexSemanticFormat(const GeometryVertexFormat *gvf, VertexSemantic semantic, VkFormat fallback_format)
+VkFormat ResolveMaterialVertexSemanticFormat(const scene::GeometryVertexFormat *gvf, graph::VertexSemantic semantic, VkFormat fallback_format)
 {
     if(!gvf)
         return fallback_format;
 
-    const GeometryVertexAttributeFormat *attribute=gvf->Find(semantic);
+    const scene::GeometryVertexAttributeFormat *attribute=gvf->Find(semantic);
     if(!attribute||attribute->format==VK_FORMAT_UNDEFINED)
         return fallback_format;
 

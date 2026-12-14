@@ -8,6 +8,8 @@
 #include <hgl/ecs/components/TextComponent.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 using namespace hgl;
 using namespace hgl::scene;

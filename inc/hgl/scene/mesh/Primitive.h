@@ -38,8 +38,8 @@ class PrimitiveAsset;
 */
 class Primitive
 {
-    Pipeline *          pipeline;
-    ShaderProgram *   material_program;
+    vk::Pipeline *          pipeline;
+    vk::ShaderProgram *   material_program;
     Geometry *          geometry;
 
     GeometryDataBuffer *data_buffer;
@@ -47,9 +47,9 @@ class Primitive
 
 private:
 
-    friend Primitive *DirectCreatePrimitive(Geometry *,ShaderProgram *,Pipeline *);
+    friend Primitive *DirectCreatePrimitive(Geometry *,vk::ShaderProgram *,vk::Pipeline *);
 
-    Primitive(Geometry *,ShaderProgram *,Pipeline *,GeometryDataBuffer *);
+    Primitive(Geometry *,vk::ShaderProgram *,vk::Pipeline *,GeometryDataBuffer *);
 
 public:
 
@@ -58,9 +58,9 @@ public:
         SAFE_CLEAR(data_buffer);
     }
 
-            Pipeline *          GetPipeline         (){return pipeline;}
+            vk::Pipeline *          GetPipeline         (){return pipeline;}
             VkPipelineLayout    GetPipelineLayout   (){return material_program ? material_program->GetPipelineLayout() : VK_NULL_HANDLE;}
-            ShaderProgram *   GetShaderProgram  (){return material_program;}
+            vk::ShaderProgram *   GetShaderProgram  (){return material_program;}
             Geometry *          GetGeometry         (){return geometry;}
             AnsiString          GetGeometryName     (){return geometry->GetName();}
     const   BoundingVolumes &   GetBoundingVolumes  ()const{return geometry->GetBoundingVolumes();}
@@ -68,9 +68,9 @@ public:
     const   GeometryDataBuffer *GetDataBuffer       ()const{return data_buffer;}
     const   GeometryDrawRange * GetRenderData       ()const{return &draw_range;}
 
-            VAB *               GetVAB              (const int index)const{return geometry->GetVAB(index);}
-            VAB *               GetVAB              (const VertexSemantic semantic)const{return geometry->GetVAB(semantic);}
-            IndexBuffer *       GetIBO              (){return geometry->GetIBO();}
+            vk::VAB *               GetVAB              (const int index)const{return geometry->GetVAB(index);}
+            vk::VAB *               GetVAB              (const graph::VertexSemantic semantic)const{return geometry->GetVAB(semantic);}
+            vk::IndexBuffer *       GetIBO              (){return geometry->GetIBO();}
             BufferHandle        GetIBOHandle        (){return geometry->GetIBOHandle();}
 
     virtual bool                UpdateGeometry      ();     ///<更新Geometry,一般用于Geometry改变数据后需要通知Mesh的情况
@@ -88,6 +88,6 @@ public:
             uint32_t            GetDataIndexCount()const{return draw_range.data_index_count;}
 };//class Primitive
 
-Primitive *DirectCreatePrimitive(Geometry *,ShaderProgram *,Pipeline * = nullptr);
-Primitive *CreatePrimitiveRuntime(Geometry *,ShaderProgram *,Pipeline * = nullptr);
+Primitive *DirectCreatePrimitive(Geometry *,vk::ShaderProgram *,vk::Pipeline * = nullptr);
+Primitive *CreatePrimitiveRuntime(Geometry *,vk::ShaderProgram *,vk::Pipeline * = nullptr);
 }//namespace hgl::scene

@@ -196,7 +196,7 @@ namespace
                               "remain.Add(pending);"),
               "IV-6 帧边界回收必须按视图借用延期图像本体");
         // 关闭期：借用未清 ⇒ 保留并上报，不得静默当作干净。
-        Check(SegmentContains(tex_cpp, "ValueArray<Texture *> view_blocked;", "pending_texture_deletes_.Clear();",
+        Check(SegmentContains(tex_cpp, "ValueArray<vk::Texture *> view_blocked;", "pending_texture_deletes_.Clear();",
                               "BorrowedViewCountOf(tex)"),
               "IV-6 关闭期必须按视图借用 fail-closed");
         Check(SegmentContains(tex_cpp, "if(!view_blocked.IsEmpty())", "DrainDeferredImageViews();",

@@ -75,7 +75,7 @@ namespace hgl::scene
         AnsiString  recipe_name;                                ///<主(Surface)变体配方名
 
         HGL_PROPERTY(EditAnywhere, Category = "Binding")
-        PrimitiveType primitive_type = PrimitiveType::Triangles;
+        graph::PrimitiveType primitive_type = graph::PrimitiveType::Triangles;
 
         /// TOML 里的键是 `[[variants]]`，字段名是 `extra_variants` —— 用 `Key`
         /// 覆盖键名，既保住「主变体不在这个数组里」的语义，也不改 TOML 契约。

@@ -80,13 +80,13 @@ namespace hgl::mtl
         const char *content,
         int content_size,
         MaterialDataBlockFileData &out_data,
-        MaterialDataBlockSpec *out_spec = nullptr) noexcept;
+        scene::MaterialDataBlockSpec *out_spec = nullptr) noexcept;
 
     /**
      * 授权形态 → 物理行。失败只有一个原因：`target` 不是已实现的内容行类型
      * （`GetGlobalSSBOTypeStructStride == 0`）。
      */
-    bool BuildMaterialDataBlock(const MaterialDataBlockSpec &spec,
+    bool BuildMaterialDataBlock(const scene::MaterialDataBlockSpec &spec,
                                 MaterialDataBlock &out_block) noexcept;
 
     /**
@@ -98,7 +98,7 @@ namespace hgl::mtl
      * 是「程序批量生成数据块并落盘」的唯一写出口 —— 与
      * `ParseMaterialDataBlockFile` 的读入口严格互逆。
      */
-    bool WriteMaterialDataBlockToml(const MaterialDataBlockSpec &spec,
+    bool WriteMaterialDataBlockToml(const scene::MaterialDataBlockSpec &spec,
                                     AnsiString &out_text) noexcept;
 
     /// 运行期块 → `MDB1` 字节流（含 16 字节头）。

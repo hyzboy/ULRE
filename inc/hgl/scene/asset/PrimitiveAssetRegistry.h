@@ -53,13 +53,13 @@ namespace hgl::scene
      *
      * 线程约定：只在主线程使用（首次装配可能触发几何创建）。
      */
-    class PrimitiveAssetRegistry : public AssetAdmissionGate
+    class PrimitiveAssetRegistry : public scene::AssetAdmissionGate
     {
     private:
         struct Entry
         {
-            PrimitiveAsset                  asset;      ///<对外可见的绑定
-            hgl::ValueArray<PrimitiveVariant> variants; ///<装配期变体来源；asset 构造时复制进自持存储(rh4-pc-4f)，不再裸借本数组
+            scene::PrimitiveAsset                  asset;      ///<对外可见的绑定
+            hgl::ValueArray<scene::PrimitiveVariant> variants; ///<装配期变体来源；asset 构造时复制进自持存储(rh4-pc-4f)，不再裸借本数组
             OSString                        source_path;///<来源 `.primitive.toml`(可为空)
             U8String                        resource_id;
 
@@ -70,7 +70,7 @@ namespace hgl::scene
             GeometryHandle                  geometry_handle;
         };
 
-        GeometryAssetRegistry *                 geometry_registry = nullptr;
+        scene::GeometryAssetRegistry *                 geometry_registry = nullptr;
         hgl::mtl::MaterialRecipeRegistry *recipe_registry = nullptr;
 
         /// 跨域依赖图（rh4-pc-3）。不拥有；nullptr = 不登记依赖边（接入前行为）。
@@ -85,7 +85,7 @@ namespace hgl::scene
         hgl::ValueArray<Entry *> entries;
 
         /// 代际句柄槽表（P2-2）：跨帧引用图元资产必须持句柄，不得持裸指针。
-        GenerationalSlotMap<PrimitiveAssetTag, PrimitiveAsset> slot_map;
+        GenerationalSlotMap<PrimitiveAssetTag, scene::PrimitiveAsset> slot_map;
 
         /// 消费者份额（c43b，非拥有）。为空 ⇒ 份额机制未接线，行为与接入前一致。
         ResourceHolderRegistry<PrimitiveAssetTag> *holders_ = nullptr;
@@ -176,11 +176,11 @@ namespace hgl::scene
         bool RegisterEntry(Entry *entry);
 
         /// 把规约装配成一条 Entry（几何 + 配方全部解析成功才算数）
-        Entry *BuildEntry(const PrimitiveAssetSpec &spec,const U8String &resource_id);
+        Entry *BuildEntry(const scene::PrimitiveAssetSpec &spec,const U8String &resource_id);
 
     public:
 
-        PrimitiveAssetRegistry()
+        scene::PrimitiveAssetRegistry()
         {
             // R1：本注册器是一个独立的注册域（跨表/重建后身份必须可区分）。
             slot_map.BindDomain(
@@ -188,12 +188,12 @@ namespace hgl::scene
         }
         ~PrimitiveAssetRegistry();
 
-        PrimitiveAssetRegistry(const PrimitiveAssetRegistry &)=delete;
-        PrimitiveAssetRegistry &operator=(const PrimitiveAssetRegistry &)=delete;
+        scene::PrimitiveAssetRegistry(const scene::PrimitiveAssetRegistry &)=delete;
+        scene::PrimitiveAssetRegistry &operator=(const scene::PrimitiveAssetRegistry &)=delete;
 
     public:
 
-        void SetSources(GeometryAssetRegistry *geo,
+        void SetSources(scene::GeometryAssetRegistry *geo,
                         hgl::mtl::MaterialRecipeRegistry *recipe)
         {
             geometry_registry=geo;
@@ -247,25 +247,25 @@ namespace hgl::scene
          * 规约里的 `geometry` 相对路径按**该 TOML 文件所在目录**解析 —— 与
          * `*.recipe.toml` 里纹理路径的约定一致：资产搬到别处不必改内容。
          */
-        PrimitiveAsset *GetOrLoad(const OSString &filename);
+        scene::PrimitiveAsset *GetOrLoad(const OSString &filename);
 
         /// 按内存规约建（同名去重）。
-        PrimitiveAsset *GetOrCreate(const PrimitiveAssetSpec &spec);
+        scene::PrimitiveAsset *GetOrCreate(const scene::PrimitiveAssetSpec &spec);
 
     public:     // 查询
 
         int GetCount()const{return entries.GetCount();}
 
         /// 按索引取绑定结果（越界返回 nullptr）
-        const PrimitiveAsset *GetAt(const int index)const;
+        const scene::PrimitiveAsset *GetAt(const int index)const;
 
         /// 按资源身份查（`prmfile:<path>` / `prm:@<name>`）
-        const PrimitiveAsset *FindByUri(const U8String &resource_id)const;
+        const scene::PrimitiveAsset *FindByUri(const U8String &resource_id)const;
 
     public:     // 代际句柄（P2-2）
 
-        using HandleSlotMap = GenerationalSlotMap<PrimitiveAssetTag, PrimitiveAsset>;
-        using PrimitiveBorrow = ResourceBorrow<PrimitiveAssetTag, PrimitiveAsset>;
+        using HandleSlotMap = GenerationalSlotMap<PrimitiveAssetTag, scene::PrimitiveAsset>;
+        using PrimitiveBorrow = ResourceBorrow<PrimitiveAssetTag, scene::PrimitiveAsset>;
 
         //
         // 跨帧持有 `const PrimitiveAsset*` 在本表 `Clear()` 后悬空。生产消费只经
@@ -310,23 +310,23 @@ namespace hgl::scene
         }
 
         /// 由句柄窥探资产（仅诊断/装配，不取租约）；失效（已 Clear / 设备换代 / 非本表）返回 nullptr。
-        PrimitiveAsset *Resolve(const PrimitiveHandle handle)
+        scene::PrimitiveAsset *Resolve(const PrimitiveHandle handle)
         {
             return slot_map.PeekForDiagnostics(handle);
         }
 
-        const PrimitiveAsset *Resolve(const PrimitiveHandle handle) const
+        const scene::PrimitiveAsset *Resolve(const PrimitiveHandle handle) const
         {
             return slot_map.PeekForDiagnostics(handle);
         }
 
         /// 由资产反查句柄；不在表中返回无效句柄。
-        PrimitiveHandle HandleOf(const PrimitiveAsset *asset) const
+        PrimitiveHandle HandleOf(const scene::PrimitiveAsset *asset) const
         {
             return slot_map.FindHandle(asset);
         }
 
-        GenerationalSlotMap<PrimitiveAssetTag, PrimitiveAsset>::Stats GetHandleStats() const
+        GenerationalSlotMap<PrimitiveAssetTag, scene::PrimitiveAsset>::Stats GetHandleStats() const
         {
             return slot_map.GetStats();
         }

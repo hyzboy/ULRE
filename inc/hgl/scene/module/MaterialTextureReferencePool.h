@@ -75,8 +75,8 @@ class MaterialTextureReferencePool
     uint32_t live_configuration_count = 0;
     uint64_t next_allocation_generation = 1;
 
-    ActiveRowPool row_pool;                 ///< 行池：Buffer + 行号空间；行 0 = 预留零行
-    ActiveRowView row_view;                 ///< 行池上的行视图（按字节访问）
+    vk::ActiveRowPool row_pool;                 ///< 行池：Buffer + 行号空间；行 0 = 预留零行
+    vk::ActiveRowView row_view;                 ///< 行池上的行视图（按字节访问）
     ValueArray<uint64_t> row_generations;   ///< 每行的分配代（0 = 无主）
 
     bool IsOwnedAllocation(
@@ -113,7 +113,7 @@ public:
         const ::hgl::mtl::ResolvedMaterial &definition,
         const ::hgl::mtl::MaterialTextureReferenceLayout &layout) const noexcept;
     bool Initialize(
-        VulkanDevice *device,
+        vk::VulkanDevice *device,
         const ::hgl::mtl::ResolvedMaterial &definition,
         const ::hgl::mtl::MaterialTextureReferenceLayout &layout);
     void Release();

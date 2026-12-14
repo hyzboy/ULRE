@@ -20,6 +20,8 @@
 #include <hgl/ecs/support/line/LineRenderPipeline.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 using namespace hgl;
 using namespace hgl::ecs;

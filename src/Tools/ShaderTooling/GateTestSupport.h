@@ -80,6 +80,7 @@
 
 using namespace hgl::scene;
 using namespace hgl::mtl;
+using namespace hgl::graph;
 
 // 门禁公共支持层（阶段 5 拆分）：原单文件门控的工具函数、夹具表与 case 声明。
 // case 实现按回归组分布在 GateInterface/GateMaterialization/GatePipeline/GateCache/GateGlsl.cpp；

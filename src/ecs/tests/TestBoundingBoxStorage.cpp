@@ -6,6 +6,8 @@
 #include <hgl/log/Logger.h>
 
 #include <glm/glm.hpp>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 using namespace hgl;
 using namespace hgl::ecs;

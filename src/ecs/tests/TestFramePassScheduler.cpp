@@ -1,6 +1,8 @@
 #include<hgl/ecs/support/render/FramePassScheduler.h>
 #include<hgl/vk/VKSyncTrace.h>
 #include<hgl/log/Log.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 namespace
 {

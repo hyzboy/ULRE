@@ -18,6 +18,9 @@
 #include <hgl/ecs/systems/tick/InputSystem.h>
 
 #include <algorithm>
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::mtl;
 
 using namespace hgl;
 

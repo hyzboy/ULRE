@@ -34,6 +34,8 @@
 #include <hgl/log/Log.h>
 
 #include<hgl/mtl/MtlCompat.h>
+using namespace hgl::graph;
+using namespace hgl::vk;
 
 
 
@@ -279,11 +281,11 @@ namespace
 
         // 归还路径：先减引用计数，归零后才摘缓存——顺序不能反，也不能先摘。
         const bool release_body_ok = SegmentContains(
-            hdr, "void Release(ShaderProgram *mtl)", "}", "shader_program_slots.ReturnBorrow(handle)");
+            hdr, "void Release(vk::ShaderProgram *mtl)", "}", "shader_program_slots.ReturnBorrow(handle)");
         Check(release_body_ok, "SP-6 Release 体内归还一次借用");
 
         const bool release_remove_ok = SegmentContains(
-            hdr, "void Release(ShaderProgram *mtl)", "}", "shader_program_cache.Remove(program_key)");
+            hdr, "void Release(vk::ShaderProgram *mtl)", "}", "shader_program_cache.Remove(program_key)");
         Check(release_remove_ok, "SP-6 Release 体内归零后摘除缓存条目");
 
         const char *release_at = strstr(hdr.c_str(), "shader_program_slots.ReturnBorrow(handle)");
@@ -291,12 +293,12 @@ namespace
         Check(release_at && remove_at && release_at < remove_at,
               "SP-6 先归还借用后摘缓存（顺序钉死）");
 
-        Check(SegmentContains(hdr, "void Release(ShaderProgram *mtl)", "}",
+        Check(SegmentContains(hdr, "void Release(vk::ShaderProgram *mtl)", "}",
                               "0 != shader_program_slots.BorrowCountOf(handle)"),
               "SP-6 仅当剩余借用为 0 才摘缓存");
 
         // 未登记指针直接返回，避免误删他人实例。
-        Check(SegmentContains(hdr, "void Release(ShaderProgram *mtl)", "}",
+        Check(SegmentContains(hdr, "void Release(vk::ShaderProgram *mtl)", "}",
                               "shader_program_slots.FindHandle(mtl)"),
               "SP-6 Release 按指针取身份（不在表内即返回）");
 
@@ -305,15 +307,15 @@ namespace
 
         // SP-1：裸指针销毁别名已删除 —— 指针入口只剩「归还一次引用」，销毁终态由
         // Release 单实现决定（park 或释放），消费者没有再绕开身份的第二条路。
-        Check(!SegmentContains(hdr, "void Destroy(ShaderProgram *mtl)", "}", "Release(mtl)"),
+        Check(!SegmentContains(hdr, "void Destroy(vk::ShaderProgram *mtl)", "}", "Release(mtl)"),
               "SP-6 裸指针 Destroy 别名已删除（销毁终态只有 Release 一处实现）");
 
-        Check(SegmentContains(hdr, "void Release(ShaderProgram *mtl)", "}",
+        Check(SegmentContains(hdr, "void Release(vk::ShaderProgram *mtl)", "}",
                               "TryParkReleasedProgram(handle)"),
               "SP-6 借用归零后先尝试 park（设备未证明静默时不当场 delete）");
 
         // 缓存命中必须取引用：两条查表路径都要经 AcquireCachedShaderProgram。
-        Check(SegmentContains(hdr, "ShaderProgram *AcquireCachedShaderProgram", "}",
+        Check(SegmentContains(hdr, "vk::ShaderProgram *AcquireCachedShaderProgram", "}",
                               "shader_program_slots.TryBorrow(handle, borrowed) != BorrowStatus::Ok"),
               "SP-6 命中时必须真正取到一次借用才算数");
         Check(CountOccurrences(cpp, "AcquireCachedShaderProgram(") == 3,
@@ -354,15 +356,15 @@ namespace
               "SP-6 模块释放收割借用推迟的载荷（不遗漏销毁）");
 
         // 身份表本体：所有权在管理器，身份带代际。
-        Check(strstr(hdr.c_str(), "using ShaderProgramSlotMap = GenerationalSlotMap<ShaderProgramTag, ShaderProgram>;") != nullptr,
+        Check(strstr(hdr.c_str(), "using ShaderProgramSlotMap = GenerationalSlotMap<ShaderProgramTag, vk::ShaderProgram>;") != nullptr,
               "SP-6 身份表用 GenerationalSlotMap");
-        Check(strstr(hdr.c_str(), "ResourceRetirementRing<ShaderProgramTag, ShaderProgram> shader_program_retire_ring_;") != nullptr,
+        Check(strstr(hdr.c_str(), "vk::ResourceRetirementRing<ShaderProgramTag, vk::ShaderProgram> shader_program_retire_ring_;") != nullptr,
               "SP-6 管理器持有 program 退役环");
 
         // 退役入口契约：身份 + GPU 提交凭据，泵只回收自己入队的载荷。
-        Check(strstr(hdr.c_str(), "bool RetireShaderProgram(ShaderProgram *mtl,") != nullptr,
+        Check(strstr(hdr.c_str(), "bool RetireShaderProgram(vk::ShaderProgram *mtl,") != nullptr,
               "SP-6 暴露带提交凭据的退役入口");
-        Check(strstr(hdr.c_str(), "int PumpShaderProgramRetirement(const SubmissionCompletionOracle *oracle);") != nullptr,
+        Check(strstr(hdr.c_str(), "int PumpShaderProgramRetirement(const vk::SubmissionCompletionOracle *oracle);") != nullptr,
               "SP-6 暴露退役泵入口");
         Check(strstr(hdr.c_str(), "void DrainDeferredShaderPrograms();") != nullptr,
               "SP-6 暴露借用推迟载荷的收割入口");
