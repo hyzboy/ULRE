@@ -48,4 +48,9 @@ void LoadTransformID() { }
 void LoadSize() { }
 #endif
 
+// 蒙皮（Phase 3：stream_skin 提供；未装载时为空操作）
+#ifndef S1_STREAM_SKIN
+void ApplySkinningRef(inout vec3 position, inout vec3 normal) { }
+#endif
+
 #endif // S1_STREAM_DEFAULTS_GLSL

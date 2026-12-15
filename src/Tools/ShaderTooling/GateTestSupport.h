@@ -210,7 +210,8 @@ namespace gate
     /// 与 `ambient_light_ibl` 同构、只换纹理寻址方式）。
     /// 90 = 89 + `ambient_light_sh`（SH9 球谐天光 provider，唯一不读贴图的间接光实现）。
     // 99 = 98 + DebugAttribute 调试属性通道。
-    constexpr int kGlslModuleCount = 99;
+    // 99 → 100：Phase 3 GPU 蒙皮新增 vertex/stream_skin.glsl（LBS 顶点流模块）。
+    constexpr int kGlslModuleCount = 100;
 
     // 仓库根路径（由 CMake 注入，避免硬编码盘符）
     static std::string RepoRootPath(const char *suffix)
@@ -1544,6 +1545,7 @@ namespace gate
         { "addr_meshlet_work_item_count", true },   // Meshlet WorkItem 计数槽（世界私有；按帧槽切份）
         { "addr_hzb_depth",             true  },   // HZB 保守深度缓冲（世界私有）
         { "addr_cull_diagnostic",       true  },   // P5：GPU 剔除诊断记录缓冲（世界私有；按帧槽切份）
+        { "addr_bone_offset_out",      true  },   // Phase 3：逐实例骨骼调色板偏移输出（世界私有）
         // ── 设备级全局（跨世界共享的资源池 + 每帧槽字段）──
         { "addr_mesh_draw_params_pool", false },
         { "addr_geometry_aabb",         false },   // B3-i：GeometryAABB 池（设备级全局；与 MeshDrawParams 同 ID 索引）
@@ -1568,6 +1570,7 @@ namespace gate
         { "addr_pbr_advanced_surface",  false },
         { "addr_color_palette",         false },
         { "addr_viewport",              false },
+        { "addr_bone_matrix_pool",      false },
     };
 
 

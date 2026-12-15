@@ -241,6 +241,11 @@ namespace
              && !AppendVertexStreamInclude(VertexStreamSlot::Size, VK_FORMAT_UNDEFINED, out_vertex_input_glsl))
                 return false;
 
+            // Phase 3：始终发射蒙皮模块（运行时按 MeshDrawParams 流地址判空；
+            // 非蒙皮几何 addr_skin_joints/weights == 0 ⇒ 空操作）。必须排在位置模块之前，
+            // 否则 stream_defaults 已展开空 stub。
+            AppendVertexModuleInclude("stream_skin", out_vertex_input_glsl);
+
             // 位置模块只由几何 Position 格式决定（geometry 说了算，recipe/TOML 的
             // vertex input 仅兜底），查 POSITION_MODULE_TABLE 一次拿齐
             // 「解码模块 + 分量数」，不再维护三份平行 switch。

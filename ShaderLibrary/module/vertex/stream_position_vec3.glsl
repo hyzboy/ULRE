@@ -35,6 +35,9 @@ void LoadVertexData()
     LoadLuminance();
     LoadTransformID();
     LoadSize();
+#ifdef S1_STREAM_NTB
+    ApplySkinningRef(Position, Normal);
+#endif
 }
 
 #endif // S1_POSITION_VEC3_GLSL
