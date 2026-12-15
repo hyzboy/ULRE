@@ -1,4 +1,5 @@
 #include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/type/String.h>
@@ -7,6 +8,7 @@
 
 int main(int argc, char **argv)
 {
+    hgl::logger::InitLogger(hgl::OSString(OS_TEXT("VerifyAssetPipeline")));
     if (argc < 2)
     {
         GLogError(u8"usage: VerifyAssetPipeline <file1> [file2 ...]");
@@ -23,13 +25,14 @@ int main(int argc, char **argv)
             continue;
         }
         hgl::io::OpenFileInputStream in(path);
-        if (!in || in->Tell() <= 0)
+        char probe = 0;
+        if (!in || in->Read(&probe, 1) != 1)
         {
             GLogError(u8"empty or unreadable: %s", argv[i]);
             ++failed;
             continue;
         }
-        GLogInfo(u8"ok: %s (bytes=%lld)", argv[i], static_cast<long long>(in->Tell()));
+        GLogInfo(u8"ok: %s", argv[i]);
     }
     return failed == 0 ? 0 : 1;
 }
