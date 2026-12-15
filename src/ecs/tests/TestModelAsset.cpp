@@ -268,7 +268,7 @@ namespace
         asset->SetNotifyCallback(OnReady, OnFailed, &probe);
 
         EXPECT(asset->BeginStreaming(3));
-        asset->Fail("bad MDL2 header");
+        asset->Fail("bad MDL3 header");
 
         EXPECT(asset->HasFailed());
         EXPECT(!asset->IsLoading());

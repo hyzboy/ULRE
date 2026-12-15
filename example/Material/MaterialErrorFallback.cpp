@@ -23,6 +23,8 @@
 //                                                    MissingVertexNormal      → 黄棋盘格
 //   #8 缺纹理UV     domain = "StandardOpaque"，几何顶点只有 Position+Normal（**没有 TexCoord**）
 //                                                    MissingTextureUV         → 蓝棋盘格
+//   #9 数据块缺失   material_data 文件缺失/解析失败   MissingMaterialData      → 红棋盘格
+//   #10 数据行坏    material_data 行号越界/绑定失败   InvalidMaterialDataRow   → 棕棋盘格
 //
 // #7/#8 的语义（用户 2026-10-24 两次拍板，后者覆盖前者）：
 //   初版口径是「材质要法线光照、顶点没 NTB ⇒ 三角形平面渲染，这是引擎支持的**正常光照

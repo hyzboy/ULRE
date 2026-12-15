@@ -182,13 +182,33 @@ namespace hgl::ecs
         if (!lane)
             return;             ///< 起不了线程 ⇒ 退回同步装载，行为与门禁之前一致
 
-        // 车道自带去重：表里已有的配方 / 数据块不会再解析一遍，所以调用方
-        // 「先同步装一遍配方」的老写法与这里的扇出可以共存。
-        const int recipes = lane->BeginRecipeDirectory(scene_dir);
+        // 只投递 MDL3 显式引用的 recipe / material_data，不再扫描整个模型目录。
+        std::vector<scene::ModelMaterialBindingSpec> specs;
+        if (!scene::ReadModelPackMaterialSpecsFromBytes(
+                stream->request.GetPackBytes(),
+                stream->request.GetPackSize(),
+                stream->request.GetPackPath(),
+                specs))
+        {
+            GLogError(u8"[ModelStreaming] 材质扇出：模型包材质绑定无效 path=%ls",
+                      stream->request.GetPackPath().c_str());
+            return;
+        }
 
-        lane->BeginDataBlockDirectory(scene_dir);
+        int recipes = 0;
+        for (const scene::ModelMaterialBindingSpec &spec : specs)
+        {
+            const OSString recipe_path = scene_dir + OS_TEXT("/") + hgl::ToOSString(spec.recipe_file.c_str());
+            if (lane->BeginRecipeFile(recipe_path))
+                ++recipes;
+            if (!spec.data_file.empty())
+            {
+                const OSString data_path = scene_dir + OS_TEXT("/") + hgl::ToOSString(spec.data_file.c_str());
+                lane->BeginDataBlockFile(data_path);
+            }
+        }
 
-        GLogDebug(u8"[ModelStreaming] 配方扇出：dir=%ls recipes=%d",
+        GLogDebug(u8"[ModelStreaming] 显式材质扇出：dir=%ls recipes=%d",
                   scene_dir.c_str(), recipes);
     }
 
@@ -624,36 +644,42 @@ namespace hgl::ecs
 
                 if (scene::GraphicsContext *gc = context->Environment().GetGraphicsContext())
                 {
-                    std::vector<std::string> names;
-                    if (scene::ReadModelPackMaterialNamesFromBytes(
+                    std::vector<scene::ModelMaterialBindingSpec> specs;
+                    if (scene::ReadModelPackMaterialSpecsFromBytes(
                             stream->request.GetPackBytes(),
                             stream->request.GetPackSize(),
                             stream->request.GetPackPath(),
-                            names))
+                            specs))
                     {
                         OSString dir = settings.base_dir;
-                        if (dir.IsEmpty())
-                            dir = hgl::filesystem::Path(stream->request.GetPackPath())
-                                      .GetParent().ToOSString();
-
-                        // 数据块命名约定 = 模型包主文件名（GLTFConvert 产出 `<pack>.material_data.toml`）
-                        const OSString hint =
-                            hgl::filesystem::Path(stream->request.GetPackPath()).GetStem();
+                        OSString located = stream->request.GetPackPath();
+                        if (asset::AssetURI::Parse(located).IsMounted())
+                        {
+                            OSString physical;
+                            if (scene::ResolveAssetPhysicalPath(located, physical))
+                                located = physical;
+                        }
+                        if (dir.IsEmpty() && !located.IsEmpty())
+                            dir = hgl::filesystem::Path(located).GetParent().ToOSString();
 
                         if (scene::ResolveSelfContainedModelMaterials(
-                                *gc, names, dir, hint, stream->mats) &&
+                                *gc, specs, dir, stream->mats) &&
                             !stream->mats.table.empty())
                         {
                             default_eff     = stream->mats.fallback;
                             table_eff       = stream->mats.table.data();
                             table_count_eff = static_cast<uint32_t>(stream->mats.table.size());
                         }
+                        else if (specs.empty())
+                        {
+                            // Material-less MDL3 models are valid: keep caller's default recipe.
+                        }
                     }
                 }
 
                 if (!table_eff && !default_eff)
                 {
-                    asset->Fail("材质装配失败：模型目录的配方或数据块尚未落地");
+                    asset->Fail("材质装配失败：模型包显式引用的配方或数据块不可用");
                     return true;
                 }
             }

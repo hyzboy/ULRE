@@ -13,7 +13,7 @@
 > 命名沿革：本档原为 `scene-toml-design`。引擎的 3D 世界里 “Scene” 一词与
 > glTF/`.model` 场景语义冲突，故规格化关卡统一正名为 **Level**（`LevelSpec` /
 > `LevelAsset` / `LevelAssetRegistry` / `LevelLoader`，扩展名 `.level.toml` /
-> `.level.fb`）；二进制模型包统一叫 **Model**（`.model` MDL2 MiniPack）。
+> `.level.fb`）；二进制模型包统一叫 **Model**（`.model` MDL3 MiniPack）。
 
 `LevelAssetRegistry` 只负责资产加载；ECS 实例化使用
 `<hgl/world/assembly/LevelLoader.h>` 和 `ULRE.WorldAssembly`。
@@ -232,7 +232,7 @@ primitive_dirs = ["res/primitive"]
 | `recipe:` | `recipe:06b.BasicLit.Lit` | `MaterialRecipeRegistry::FindOrLoad` | 也可直接写裸名字（向后友好） |
 | `tex:` | `tex:res/image/x.png` | `TextureManager::CreateTextureAsset` | 等价于现在的裸路径 |
 
-`nodes[].model` 不走前缀语法：直接写 `.model` 包路径（MDL2 MiniPack），由
+`nodes[].model` 不走前缀语法：直接写 `.model` 包路径（MDL3 MiniPack），由
 `ModelAsset`/`ModelStreamingSystem` 流送装载（见 §8）。
 
 设计取舍：**默认不加前缀的字符串按“配方名”解释**（`recipe` 字段最常见），其余字段必须带前缀。
@@ -353,7 +353,7 @@ struct LevelMaterialRowCodec
 
 ---
 
-## 8. 与 `.model`（MDL2 二进制模型包）的关系
+## 8. 与 `.model`（MDL3 二进制模型包）的关系
 
 两者不是竞争关系，而是**互相引用**：
 
@@ -365,7 +365,7 @@ struct LevelMaterialRowCodec
 | 装载 | `ModelAsset` + `ModelStreamingSystem`（异步流送） | `LevelAssetRegistry`（同步解析规格） |
 
 （命名沿革：`.model` 包原名 `.scene`/SCN2，与关卡语义冲突，阶段一已整体正名为
-`.model` / MDL2，见 `inc/hgl/scene/mesh/ModelPackFormat.h`。）
+`.model` / MDL3，见 `inc/hgl/scene/mesh/ModelPackFormat.h`。）
 
 已落地：`[[nodes]]` 里的 `model` 字段把一个二进制模型包作为子树挂进关卡：
 

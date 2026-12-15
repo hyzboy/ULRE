@@ -17,7 +17,7 @@
 
 namespace hgl::scene
 {
-    /// 整模型局部空间的汇总包围体（来自 MDL2 `ModelBoundsSummary(20)`）。
+    /// 整模型局部空间的汇总包围体（来自 MDL3 `ModelBoundsSummary(20)`）。
     struct ModelBoundsSummary
     {
         bool valid = false;

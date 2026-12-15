@@ -70,7 +70,7 @@ namespace hgl::scene
         AnsiString name;
         AnsiString parent;
         AnsiString geometry;
-        AnsiString model;   // 复合模型资产引用（`.model` MDL2 包）；与 geometry 二选一
+        AnsiString model;   // 复合模型资产引用（`.model` MDL3 包）；与 geometry 二选一
         AnsiString recipe;
         AnsiString material;
         AnsiString mobility = "movable";

@@ -1,6 +1,7 @@
 #include <hgl/scene/asset/ModelDependencyExtractor.h>
 
 #include <hgl/scene/mesh/ModelPackFormat.h>
+#include <hgl/scene/mesh/ModelPackView.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/log/Log.h>
@@ -34,29 +35,6 @@ namespace hgl::scene
 
     namespace
     {
-        /// `.material` 是 MDL2 的每材质二进制容器，语义上是「材质」而不是「配方」；
-        /// 身份层与 `.recipe.toml` 合并（见 AssetLoadGraph.cpp 的后缀表注释），
-        /// 但派发层要区分开 —— 一个交给材质装配，一个交给配方注册表。
-        inline AssetDepKind KindFromRef(const AnsiString &ref, AssetType type)
-        {
-            const int len = ref.Length();
-
-            if(len > 9 && ref[len - 9] == '.' && ref.SubString(len - 9, 9) == ".material")
-                return AssetDepKind::Material;
-
-            switch(type)
-            {
-                case AssetType::Geometry:        return AssetDepKind::Geometry;
-                case AssetType::Texture:         return AssetDepKind::Texture;
-                case AssetType::MaterialRecipe:  return AssetDepKind::MaterialRecipe;
-                case AssetType::MaterialData:    return AssetDepKind::MaterialData;
-                case AssetType::Model:           return AssetDepKind::Model;
-                case AssetType::Primitive:       return AssetDepKind::Primitive;
-                case AssetType::Environment:     return AssetDepKind::Environment;
-                default:                         return AssetDepKind::Material;
-            }
-        }
-
         /// 把一条引用加成 `edges` 的一条边。引用无法规范化（类型不明）时返回 false。
         bool PushEdge(ValueArray<AssetDepEdge> &edges,
                       const AnsiString &base_dir, const AnsiString &name,
@@ -83,39 +61,6 @@ namespace hgl::scene
             return true;
         }
 
-        /**
-         * `ABeautifulGame.0.Chessboard.material` → `Chessboard`
-         *
-         * 规则与 `LoadStaticMesh.cpp` 的 `MaterialNameFromPackFile` 完全一致：
-         * 去 `.material` 后缀；`<Scene>.<数字>.` 前缀剥掉。材质名本身可以含点，
-         * 所以不能简单取最后一段。
-         */
-        AnsiString MaterialNameFromPackFile(const AnsiString &file)
-        {
-            AnsiString s = file;
-
-            const int len = s.Length();
-
-            if(len > 9 && s[len - 9] == '.' && s.SubString(len - 9, 9) == ".material")
-                s = s.SubString(0, len - 9);
-
-            const int d1 = s.FindString(AnsiString("."), 0);
-
-            if(d1 < 0)
-                return s;
-
-            const int d2 = s.FindString(AnsiString("."), d1 + 1);
-
-            if(d2 < 0)
-                return s.SubString(d1 + 1);
-
-            bool numeric = d2 > d1 + 1;
-
-            for(int i = d1 + 1; i < d2 && numeric; i++)
-                numeric = (s[i] >= '0' && s[i] <= '9');
-
-            return numeric ? s.SubString(d2 + 1) : s;
-        }
     }//anonymous namespace
 
     bool ExtractModelDependencies(const void *pack_header_raw, uint32_t header_len,
@@ -132,135 +77,79 @@ namespace hgl::scene
         if(out_materials)
             out_materials->Clear();
 
-        ModelPackHeader h{};
-        const ModelTableDesc *dir = nullptr;
-
-        if(!ReadPayloadDirectory(pack_header_raw, header_len, payload_raw, payload_len, h, dir))
+        ModelPackView view;
+        ModelPackDiagnostic diag;
+        if(!ParseModelPack(pack_header_raw, header_len, payload_raw, payload_len, view, &diag))
         {
-            FLogError(u8"提取场景依赖失败：包头/表目录不合法");
+            FLogError(u8"提取模型包依赖失败：%s（table=%u row=%d）",
+                      GetModelPackErrorName(diag.code), diag.table_type,
+                      diag.row == 0xFFFFFFFFu ? -1 : static_cast<int>(diag.row));
             return false;
         }
 
-        const uint8_t *payload = reinterpret_cast<const uint8_t *>(payload_raw);
-
-        const auto table = [payload, &h, dir](ModelTableType type, const uint8_t *&ptr, uint32_t &size)
-        {
-            return TryGetTableRange(payload, h.payload_size, FindTableDesc(dir, h.dir_count, type), ptr, size);
-        };
-
         ValueArray<AssetDepEdge> edges;
+        ValueArray<uint8_t> geometry_referenced;
+        geometry_referenced.Resize(view.geometry_count);
+        for(uint32_t i = 0; i < view.geometry_count; ++i)
+            geometry_referenced[i] = 0;
 
-        // ── 1. 材质：MaterialTable 每行指向 StringPool 里的 `<Scene>.<idx>.<Name>.material`
+        // 1. Geometry: Primitive -> GeometryTable is the only reference chain.
+        for(uint32_t i = 0; i < view.primitive_count; ++i)
         {
-            const uint8_t *mat = nullptr;  uint32_t mat_size = 0;
-            const uint8_t *pool = nullptr; uint32_t pool_size = 0;
-
-            const bool has_mat  = table(ModelTableType::MaterialTable, mat, mat_size);
-            const bool has_pool = table(ModelTableType::StringPool, pool, pool_size);
-
-            if(has_mat != has_pool)
-            {
-                FLogError(u8"提取场景依赖失败：MaterialTable 与 StringPool 必须成对存在");
+            const int32_t gi = view.primitives[i].geometry_index;
+            if(gi < 0 || static_cast<uint32_t>(gi) >= view.geometry_count)
                 return false;
-            }
-
-            if(has_mat)
-            {
-                if(mat_size % sizeof(PackedMaterial) != 0)
-                {
-                    FLogError(u8"提取场景依赖失败：MaterialTable 字节数不是整行");
-                    return false;
-                }
-
-                const PackedMaterial *pm = reinterpret_cast<const PackedMaterial *>(mat);
-                const uint32_t count = mat_size / static_cast<uint32_t>(sizeof(PackedMaterial));
-
-                for(uint32_t i = 0; i < count; i++)
-                {
-                    if(pm[i].file_offset > pool_size
-                       || pm[i].file_length > pool_size
-                       || pm[i].file_offset + pm[i].file_length > pool_size)
-                    {
-                        FLogError(u8"提取场景依赖失败：材质文件名越出 StringPool");
-                        return false;
-                    }
-
-                    const AnsiString file(reinterpret_cast<const char *>(pool + pm[i].file_offset),
-                                          static_cast<int>(pm[i].file_length));
-
-                    const AssetDepKind kind = KindFromRef(file, AssetType::MaterialRecipe);
-
-                    if(PushEdge(edges, base_dir, file, AssetType::MaterialRecipe, kind)
-                       && out_materials)
-                    {
-                        // `ManagedArray` 持有并拥有 `T*`，因此必须走 `Create()` 而不是
-                        // 栈上构造 —— `Add` 只接受指针。
-                        ModelMaterialEntry *entry = out_materials->Create();
-
-                        entry->name = MaterialNameFromPackFile(file);
-
-                        // 与 PushEdge 走同一套规范化，保证写进 out_materials 的身份
-                        // 与边上的目标身份**逐字节一致**（否则配方边连不上材质节点）
-                        if(!NormalizeAssetRef(JoinAssetRef(base_dir, file), AssetType::MaterialRecipe, entry->key))
-                            out_materials->DeleteAt(out_materials->GetCount() - 1);
-                    }
-                }
-            }
+            geometry_referenced[gi] = 1;
+        }
+        for(uint32_t gi = 0; gi < view.geometry_count; ++gi)
+        {
+            if(!geometry_referenced[gi])
+                continue;
+            AnsiString file;
+            if(!GetModelPackString(view, view.geometries[gi].file_offset,
+                                   view.geometries[gi].file_length, file))
+                return false;
+            if(!PushEdge(edges, base_dir, file, AssetType::Geometry, AssetDepKind::Geometry))
+                return false;
         }
 
-        // ── 2. 几何：MDL2 只保存外部 `.geometry` 引用；旧内嵌格式拒绝 ──
+        // 2. Materials: explicit recipe + optional material_data binding.
+        for(uint32_t i = 0; i < view.material_count; ++i)
         {
-            const uint8_t *prim = nullptr;     uint32_t prim_size = 0;
-            const uint8_t *geo_view = nullptr; uint32_t geo_view_size = 0;
-            const uint8_t *geo_blob = nullptr; uint32_t geo_blob_size = 0;
-
-            const bool has_prim     = table(ModelTableType::PrimitiveTable, prim, prim_size);
-            const bool has_geo_view = table(ModelTableType::GeometryViewTable, geo_view, geo_view_size);
-            const bool has_geo_blob = table(ModelTableType::GeometryBlob, geo_blob, geo_blob_size);
-
-            if(has_geo_view || has_geo_blob)
-            {
-                FLogError(u8"提取场景依赖失败：旧版内嵌 GeometryBlob 格式不再支持，请用当前 GLTFConvert 重导 .model");
+            const PackedMaterial &pm = view.materials[i];
+            AnsiString recipe_ref;
+            if(!GetModelPackString(view, pm.recipe_offset, pm.recipe_length, recipe_ref))
                 return false;
+
+            if(!PushEdge(edges, base_dir, recipe_ref, AssetType::MaterialRecipe, AssetDepKind::MaterialRecipe))
+                return false;
+
+            AnsiString data_ref;
+            if(pm.data_length > 0)
+            {
+                if(!GetModelPackString(view, pm.data_offset, pm.data_length, data_ref))
+                    return false;
+                if(!PushEdge(edges, base_dir, data_ref, AssetType::MaterialData, AssetDepKind::MaterialData))
+                    return false;
             }
 
-            if(has_prim)
+            if(out_materials)
             {
-                const uint8_t *pool = nullptr; uint32_t pool_size = 0;
+                ModelMaterialEntry *entry = out_materials->Create();
+                entry->name.Clear();
+                if(pm.name_index >= 0)
+                    GetModelPackName(view, pm.name_index, entry->name);
+                entry->recipe_ref = recipe_ref;
+                entry->data_ref = data_ref;
+                entry->recipe_open_ref = JoinAssetRef(base_dir, recipe_ref);
+                entry->data_open_ref = data_ref.IsEmpty() ? AnsiString() : JoinAssetRef(base_dir, data_ref);
+                entry->data_row = pm.data_length > 0 ? pm.data_row : -1;
 
-                if(!table(ModelTableType::StringPool, pool, pool_size))
+                if(!NormalizeAssetRef(entry->recipe_open_ref, AssetType::MaterialRecipe, entry->key))
                 {
-                    FLogError(u8"提取场景依赖失败：外部几何路径缺少 StringPool");
+                    FLogError(u8"提取模型包依赖失败：配方引用无法规范化 %s", entry->recipe_open_ref.c_str());
+                    out_materials->DeleteAt(out_materials->GetCount() - 1);
                     return false;
-                }
-
-                if(prim_size % sizeof(PackedPrimitive) != 0)
-                {
-                    FLogError(u8"提取场景依赖失败：PrimitiveTable 字节数不是整行");
-                    return false;
-                }
-
-                const PackedPrimitive *pp = reinterpret_cast<const PackedPrimitive *>(prim);
-                const uint32_t count = prim_size / static_cast<uint32_t>(sizeof(PackedPrimitive));
-
-                for(uint32_t i = 0; i < count; i++)
-                {
-                    if(pp[i].geometry_index < 0)
-                        continue;
-
-                    if(pp[i].geometry_file_offset > pool_size
-                       || pp[i].geometry_file_length > pool_size
-                       || pp[i].geometry_file_offset + pp[i].geometry_file_length > pool_size)
-                    {
-                        FLogError(u8"提取场景依赖失败：几何文件名越出 StringPool");
-                        return false;
-                    }
-
-                    // 同一个几何被多个图元引用是常态，交给 SetDependencies 去重
-                    const AnsiString file(reinterpret_cast<const char *>(pool + pp[i].geometry_file_offset),
-                                          static_cast<int>(pp[i].geometry_file_length));
-
-                    PushEdge(edges, base_dir, file, AssetType::Geometry, AssetDepKind::Geometry);
                 }
             }
         }

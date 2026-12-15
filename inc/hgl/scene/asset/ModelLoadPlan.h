@@ -60,12 +60,12 @@ namespace hgl::scene
      *
      * 步骤：
      *   1. 经 `OpenAssetInputStream` 取模型包字节（不解析顶点、不建 GPU 资源）；
-     *   2. 解析 MDL2 包头与载荷目录，抽出材质 / 几何依赖；
-     *   3. 按材质名在场景目录里枚举 `*.recipe.toml`，解析出纹理依赖；
+     *   2. 校验 MDL3 包，按显式 GeometryTable / MaterialTable 引用抽出几何、配方与数据块依赖；
+     *   3. 读取这些确切 recipe 路径，解析出纹理依赖；
      *   4. 求解依赖闭包，按拓扑序落成任务单。
      *
      * 全程只读字节：不碰 `GraphicsContext`，不要求设备已创建。因此在设备初始化
-     * 之前就能知道「这个场景要占多少显存、要读多少文件」。
+     * 之前就能知道「这个场景要读哪些显式依赖」。
      *
      * @param scene_ref   场景引用（`pack(res):xxx/yyy.Scene` 或裸物理路径）
      * @param out         计划单（会先被清空）

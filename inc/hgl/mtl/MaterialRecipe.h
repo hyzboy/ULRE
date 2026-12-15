@@ -439,6 +439,8 @@ namespace hgl::mtl
         MissingTextureResource,     ///< 领域契约声明了 `required` 纹理，但配方里没有实际纹理资源
         MissingVertexNormal,        ///< 材质要顶点法线光照（顶点法线 / NTB 模块），但几何顶点格式没有 Normal
         MissingTextureUV,           ///< 材质要纹理坐标（UV0），但几何顶点格式没有 TexCoord
+        MissingMaterialData,        ///< 模型材质显式引用的 material_data 缺失或解析失败
+        InvalidMaterialDataRow,     ///< material_data 行号越界或行绑定失败
         Count,
     };
 
@@ -503,6 +505,18 @@ namespace hgl::mtl
           MaterialDomain::ErrorChecker3D,
           { 0.2f, 0.2f, 1.0f, 1.0f },
           "missing_texture_uv" },
+
+        // 模型材质数据块缺失/损坏：红色棋盘格。
+        { MaterialErrorKind::MissingMaterialData,
+          MaterialDomain::ErrorChecker3D,
+          { 1.0f, 0.25f, 0.25f, 1.0f },
+          "missing_material_data" },
+
+        // 数据块存在但行号无效/绑定失败：棕色棋盘格。
+        { MaterialErrorKind::InvalidMaterialDataRow,
+          MaterialDomain::ErrorChecker3D,
+          { 0.6f, 0.25f, 0.1f, 1.0f },
+          "invalid_material_data_row" },
     };
 
     /// 标记色行**不可得**时的降级保底领域：零资源依赖的灰度棋盘格。

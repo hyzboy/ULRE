@@ -41,14 +41,14 @@ namespace
     constexpr const char *kLitRecipe   = "ulre_loadplan_test_tmp/LoadModel.Chess.Lit.recipe.toml";
     constexpr const char *kGarbagePath = "ulre_loadplan_test_tmp/Garbage.model";
 
-    // ── 内存中的 MDL2 载荷构造（与 TestModelDependencyExtractor 同构） ──────
+    // ── 内存中的 MDL3 载荷构造（与 TestModelDependencyExtractor 同构） ──────
 
     struct PayloadBuilder
     {
         ValueArray<uint8_t>        bytes;
         ValueArray<ModelTableDesc> dir;
 
-        void AddTable(ModelTableType type, const void *data, uint32_t size)
+        void AddTable(ModelTableType type, const void *data, uint32_t size, uint32_t stride = 0)
         {
             while(bytes.GetCount() % 8)
                 bytes.Add(static_cast<uint8_t>(0));
@@ -57,14 +57,17 @@ namespace
             desc.type   = static_cast<uint32_t>(type);
             desc.offset = static_cast<uint32_t>(bytes.GetCount());
             desc.size   = size;
-            desc.stride = 0;
+            desc.stride = stride;
 
-            bytes.Add(reinterpret_cast<const uint8_t *>(data), static_cast<int>(size));
+            if (size > 0)
+                bytes.Add(reinterpret_cast<const uint8_t *>(data), static_cast<int>(size));
             dir.Add(desc);
         }
 
         void Finish(ModelPackHeader &header)
         {
+            while (bytes.GetCount() % 4)
+                bytes.Add(static_cast<uint8_t>(0));
             header.dir_offset = static_cast<uint32_t>(bytes.GetCount());
             header.dir_count  = static_cast<uint32_t>(dir.GetCount());
 
@@ -78,11 +81,11 @@ namespace
         uint32_t    Size() const { return static_cast<uint32_t>(bytes.GetCount()); }
     };
 
-    void AddPoolString(ValueArray<char> &pool, const char *text, uint32_t &offset, uint32_t &length)
+    void AddPoolString(ValueArray<uint8_t> &pool, const char *text, uint32_t &offset, uint32_t &length)
     {
         offset = static_cast<uint32_t>(pool.GetCount());
         length = static_cast<uint32_t>(std::strlen(text));
-        pool.Add(text, static_cast<int>(length));
+        pool.Add(reinterpret_cast<const uint8_t *>(text), static_cast<int>(length));
     }
 
     /**
@@ -98,47 +101,66 @@ namespace
                            const char *scene_name,
                            const char *material0, const char *material1)
     {
-        ValueArray<char> pool;
+        ValueArray<uint8_t> pool;
 
-        const AnsiString file0 = AnsiString(scene_name) + ".0." + material0 + ".material";
-        const AnsiString file1 = AnsiString(scene_name) + ".1." + material1 + ".material";
-        const AnsiString geof  = AnsiString(scene_name) + ".0.geometry";
+        const AnsiString recipe0 = AnsiString("LoadModel.Chess.") + material0 + ".recipe.toml";
+        const AnsiString recipe1 = AnsiString("LoadModel.Chess.") + material1 + ".recipe.toml";
+        const AnsiString dataBlock = AnsiString(scene_name) + ".material_data.toml";
+        const AnsiString geof = AnsiString(scene_name) + ".0.geometry";
 
-        uint32_t lit_off = 0, lit_len = 0, chess_off = 0, chess_len = 0;
-
-        AddPoolString(pool, file0.c_str(), lit_off, lit_len);
-        AddPoolString(pool, file1.c_str(), chess_off, chess_len);
+        uint32_t r0_off = 0, r0_len = 0, r1_off = 0, r1_len = 0, d_off = 0, d_len = 0, g_off = 0, g_len = 0;
+        AddPoolString(pool, recipe0.c_str(), r0_off, r0_len);
+        AddPoolString(pool, recipe1.c_str(), r1_off, r1_len);
+        AddPoolString(pool, dataBlock.c_str(), d_off, d_len);
+        AddPoolString(pool, geof.c_str(), g_off, g_len);
 
         PackedMaterial materials[2];
         std::memset(materials, 0, sizeof(materials));
-        materials[0].original_index = 0;
-        materials[0].file_offset = lit_off;    materials[0].file_length = lit_len;
-        materials[1].original_index = 1;
-        materials[1].file_offset = chess_off;  materials[1].file_length = chess_len;
-
-        uint32_t geo_off = 0, geo_len = 0;
-        AddPoolString(pool, geof.c_str(), geo_off, geo_len);
+        materials[0].original_index = 0; materials[0].name_index = -1;
+        materials[0].recipe_offset = r0_off; materials[0].recipe_length = r0_len;
+        materials[0].data_offset = d_off; materials[0].data_length = d_len; materials[0].data_row = 0;
+        materials[1].original_index = 1; materials[1].name_index = -1;
+        materials[1].recipe_offset = r1_off; materials[1].recipe_length = r1_len;
+        materials[1].data_offset = d_off; materials[1].data_length = d_len; materials[1].data_row = 1;
 
         PackedPrimitive primitives[2];
         std::memset(primitives, 0, sizeof(primitives));
-
         for(int i = 0; i < 2; i++)
         {
             primitives[i].geometry_index = 0;
-            primitives[i].material_index = static_cast<uint32_t>(i);
-            primitives[i].geometry_file_offset = geo_off;
-            primitives[i].geometry_file_length = geo_len;
+            primitives[i].material_index = i;
         }
 
+        PackedGeometry geo{};
+        geo.original_index = 0; geo.file_offset = g_off; geo.file_length = g_len;
+
+        uint8_t name_table[4] = {};
+        PackedNode node{};
+        node.name_index = -1; node.trs_index = -1; node.bounds_index = -1;
+        node.primitive_count = 2;
+        int32_t node_prim[2] = { 0, 1 };
+        int32_t root = 0;
+
         std::memset(&header, 0, sizeof(header));
-        header.magic           = kModelPackV2Magic;
-        header.version_major   = 2;
+        header.magic           = kModelPackV3Magic;
+        header.version_major   = kModelPackVersionMajor;
+        header.version_minor   = kModelPackVersionMinor;
+        header.flags           = kModelPackFlagLittleEndian;
+        header.model_name_index = -1;
+        header.node_count      = 1;
+        header.root_count      = 1;
         header.material_count  = 2;
         header.primitive_count = 2;
+        header.geometry_count  = 1;
 
-        builder.AddTable(ModelTableType::MaterialTable,  materials, sizeof(materials));
-        builder.AddTable(ModelTableType::PrimitiveTable, primitives, sizeof(primitives));
-        builder.AddTable(ModelTableType::StringPool,     pool.GetData(), pool.GetCount());
+        builder.AddTable(ModelTableType::NameTable, name_table, sizeof(name_table));
+        builder.AddTable(ModelTableType::NodeTable, &node, sizeof(node), sizeof(PackedNode));
+        builder.AddTable(ModelTableType::NodePrimIndex, node_prim, sizeof(node_prim), sizeof(int32_t));
+        builder.AddTable(ModelTableType::RootIndex, &root, sizeof(root), sizeof(int32_t));
+        builder.AddTable(ModelTableType::MaterialTable,  materials, sizeof(materials), sizeof(PackedMaterial));
+        builder.AddTable(ModelTableType::PrimitiveTable, primitives, sizeof(primitives), sizeof(PackedPrimitive));
+        builder.AddTable(ModelTableType::GeometryTable, &geo, sizeof(geo), sizeof(PackedGeometry));
+        builder.AddTable(ModelTableType::StringPool,     pool.GetData(), pool.GetCount(), 1);
         builder.Finish(header);
     }
 
@@ -343,15 +365,16 @@ namespace
             return false;
         }
 
-        if(plan.CountOf(AssetDepKind::Material)       != 2
+        if(plan.CountOf(AssetDepKind::Material)       != 0
            || plan.CountOf(AssetDepKind::Geometry)       != 1
            || plan.CountOf(AssetDepKind::MaterialRecipe) != 2
+           || plan.CountOf(AssetDepKind::MaterialData)   != 1
            || plan.CountOf(AssetDepKind::Texture)        != 3)
         {
-            GLogError(u8"任务构成不符：材质=%d 几何=%d 配方=%d 纹理=%d",
-                      plan.CountOf(AssetDepKind::Material),
+            GLogError(u8"任务构成不符：几何=%d 配方=%d 数据块=%d 纹理=%d",
                       plan.CountOf(AssetDepKind::Geometry),
                       plan.CountOf(AssetDepKind::MaterialRecipe),
+                      plan.CountOf(AssetDepKind::MaterialData),
                       plan.CountOf(AssetDepKind::Texture));
             return false;
         }
@@ -396,13 +419,16 @@ namespace
             return false;
         }
 
-        if(plan.CountOf(AssetDepKind::Material)          != 2
-           || plan.CountOf(AssetDepKind::MaterialRecipe) != 1
+        if(plan.CountOf(AssetDepKind::Material)          != 0
+           || plan.CountOf(AssetDepKind::Geometry)       != 1
+           || plan.CountOf(AssetDepKind::MaterialRecipe) != 2
+           || plan.CountOf(AssetDepKind::MaterialData)   != 1
            || plan.CountOf(AssetDepKind::Texture)        != 2)
         {
-            GLogError(u8"降级后的任务构成不符：材质=%d 配方=%d 纹理=%d",
-                      plan.CountOf(AssetDepKind::Material),
+            GLogError(u8"降级后的任务构成不符：几何=%d 配方=%d 数据块=%d 纹理=%d",
+                      plan.CountOf(AssetDepKind::Geometry),
                       plan.CountOf(AssetDepKind::MaterialRecipe),
+                      plan.CountOf(AssetDepKind::MaterialData),
                       plan.CountOf(AssetDepKind::Texture));
             return false;
         }

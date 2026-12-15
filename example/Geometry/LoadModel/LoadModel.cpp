@@ -248,7 +248,7 @@ private:
 
             if (!BuildSelfContainedModelMaterials(
                     *graphics, hgl::ToOSString(ModelPackPath()),
-                    "ABeautifulGame", chess_materials_))
+                    chess_materials_))
                 return false;
 
             out_default     = chess_materials_.fallback;

@@ -28,6 +28,8 @@
 #include<hgl/scene/geo/VKGeometry.h>
 #include<hgl/scene/mesh/GeometryDataBuffer.h>
 #include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/asset/TextureAsset.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
 #include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
@@ -451,6 +453,46 @@ namespace hgl::ecs
                                                    material_program,
                                                    geometry ? geometry->GetAssetMaterialRecipe() : nullptr))
             {
+                // 必需纹理的异步读盘/解码已进入终态失败：不能用 handle 0 静默伪装成功，
+                // 按统一错误规则降级为分类棋盘格。仍处于 MetaOnly/Loading 的纹理不在此判。
+                if (out_recipe.fallback_error_kind == ::hgl::mtl::MaterialErrorKind::None)
+                {
+                    ECSContext *ecs = primitive_comp->GetContextAs<hgl::ecs::ECSContext>();
+                    scene::GraphicsContext *graphics = ecs ? ecs->Environment().GetGraphicsContext() : nullptr;
+                    if (!graphics)
+                    {
+                        auto *render_context = ecs ? ecs->Environment().GetRenderContext() : nullptr;
+                        graphics = render_context ? render_context->GetGraphicsContext() : nullptr;
+                    }
+                    auto *texture_manager = graphics ? graphics->GetTextureManager() : nullptr;
+                    if (texture_manager)
+                    {
+                        for (const auto &binding : out_recipe.textures)
+                        {
+                            if (!binding.required || binding.resource_id.empty() || !binding.texture.IsValid())
+                                continue;
+                            if (material_data->GetTextureResource(binding.texture_name) != nullptr)
+                                continue;
+                            const scene::TextureAsset *texture_asset =
+                                const_cast<scene::TextureManager *>(texture_manager)->ResolveTextureAsset(binding.texture);
+                            if (!texture_asset
+                             || texture_asset->GetPayloadState() != hgl::PayloadState::LoadFailed)
+                                continue;
+
+                            const auto kind = ::hgl::mtl::MaterialErrorKind::MissingTextureResource;
+                            const auto &rule = ::hgl::mtl::GetFallbackMaterialRule(kind);
+                            GLogError(u8"[MaterialFallback] texture terminal failure recipe=\"%s\" slot=%s resource=%s => %s color=(%.2f,%.2f,%.2f,%.2f) owner=%s",
+                                      out_recipe.recipe_name.c_str(), binding.texture_name.c_str(),
+                                      binding.resource_id.c_str(), rule.marker_name,
+                                      rule.marker_color[0], rule.marker_color[1], rule.marker_color[2], rule.marker_color[3],
+                                      GetOwnerName(primitive_comp));
+                            if (!::hgl::mtl::BuildFallbackMaterialRecipe(out_recipe, kind))
+                                GLogError(u8"[MaterialFallback] failed to build fallback recipe owner=%s", GetOwnerName(primitive_comp));
+                            break;
+                        }
+                    }
+                }
+
                 // A7d：几何级材质错误 —— 定义与配方都合法，错在顶点格式对不上需求
                 //（缺 Normal / 缺 UV0）。必须在**成功路径**上也判：这正是「材质没写错、
                 // 网格做错了」的场景，数据层与 ShaderGen 都不会报。

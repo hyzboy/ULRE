@@ -4,9 +4,9 @@
 // 因此这里的两个函数都只读原始字节 —— 不碰 `GraphicsContext`、不建 GPU 资源、
 // 不解析几何顶点，只把「引用」翻成规范化身份后写进图里。
 //
-// 依赖来源只有两处（MDL2 的几何唯一数据源是外部 `.geometry`）：
-//   1. `MaterialTable` 每行的 StringPool 串（形如 `<Scene>.<idx>.<Name>.material`）
-//   2. `PrimitiveTable` 引用的外部 `.geometry` 文件名
+// 依赖来源全部来自 MDL3 的显式引用：
+//   1. `MaterialTable` 的 recipe 路径、可选 material_data 路径及行号
+//   2. `Primitive.geometry_index -> GeometryTable -> .geometry`
 // 纹理依赖不在模型包里，而在各 `*.recipe.toml` 的 `[[textures]] resource_id`，
 // 由 `ExtractRecipeDependencies` 处理。
 
@@ -35,12 +35,17 @@ namespace hgl::scene
      */
     struct ModelMaterialEntry
     {
-        AnsiString  name;       ///<已剥 `.material` 后缀与 `<Scene>.<idx>.` 前缀
-        AssetDepKey key;        ///<规范化后的材质节点身份
+        AnsiString  name;           ///< NameTable 中的展示名（可为空，不参与身份判定）
+        AnsiString  recipe_ref;     ///< MaterialTable 显式给出的 recipe 相对路径
+        AnsiString  data_ref;       ///< MaterialTable 显式给出的 material_data 相对路径；空 = 无
+        AnsiString  recipe_open_ref;///< 可直接用于 OpenAssetInputStream 的配方引用
+        AnsiString  data_open_ref;  ///< 可直接用于 OpenAssetInputStream 的数据块引用；空 = 无
+        int32_t     data_row = -1;  ///< 绑定行号；无数据块时为 -1
+        AssetDepKey key;            ///< 规范化后的配方资产身份
     };
 
     /**
-     * 从已取到的 MDL2 包头 + 载荷中抽出场景的外部依赖。
+     * 从已取到的 MDL3 包头 + 载荷中抽出场景的外部依赖。
      *
      * @param pack_header_raw `ModelPackHeader` 条目首地址
      * @param header_len      该条目字节数
@@ -53,7 +58,7 @@ namespace hgl::scene
      * @param out_materials   可为 nullptr；非空时写入包内材质表（名字 + 身份），
      *                        供上层按名字匹配同目录的 `*.recipe.toml`
      *
-     * @return false = 包结构不合法（含已废弃的内嵌 GeometryBlob 旧格式）。
+     * @return false = 包结构或跨表引用不合法。
      *                 此时**不要**把「零依赖」当成结论。
      */
     bool ExtractModelDependencies(const void *pack_header_raw, uint32_t header_len,

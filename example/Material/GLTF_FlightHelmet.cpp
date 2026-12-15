@@ -161,7 +161,7 @@ private:
 
         // 自装配：材质名来自 pack 的 MaterialTable，配方/数据块来自模型目录
         if (!BuildSelfContainedModelMaterials(
-                *graphics, hgl::ToOSString(ModelPackPath()), nullptr, scene_materials_))
+                *graphics, hgl::ToOSString(ModelPackPath()), scene_materials_))
         {
             GLogError(u8"GLTF_FlightHelmet: 自包含材质装配失败");
             return false;

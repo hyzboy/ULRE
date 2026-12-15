@@ -1,10 +1,11 @@
 // TestModelDependencyExtractor — 阶段三判据：不装载也能抽出模型/配方依赖
 //
-// 全部用内存里现搓的 MDL2 包与配方文本，不读盘、不建设备。
+// 全部用内存里现搓的 MDL3 包与配方文本，不读盘、不建设备。
 
 #include <hgl/scene/asset/AssetLoadGraph.h>
 #include <hgl/scene/asset/ModelDependencyExtractor.h>
 #include <hgl/scene/mesh/ModelPackFormat.h>
+#include <hgl/scene/mesh/ModelPackView.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -18,15 +19,14 @@ using namespace hgl::scene::modelpack;
 
 namespace
 {
-    /// 按 MDL2 布局把若干表串成 payload，并在末尾追加表目录
+    /// 按 MDL3 布局把若干表串成 payload，并在末尾追加表目录
     struct PayloadBuilder
     {
         ValueArray<uint8_t>        bytes;
         ValueArray<ModelTableDesc> dir;
 
-        void AddTable(ModelTableType type, const void *data, uint32_t size)
+        void AddTable(ModelTableType type, const void *data, uint32_t size, uint32_t stride = 0)
         {
-            // 表内是 POD 强转访问，入口先对齐到 8 字节
             while(bytes.GetCount() % 8)
                 bytes.Add(static_cast<uint8_t>(0));
 
@@ -34,15 +34,18 @@ namespace
             desc.type   = static_cast<uint32_t>(type);
             desc.offset = static_cast<uint32_t>(bytes.GetCount());
             desc.size   = size;
-            desc.stride = 0;
+            desc.stride = stride;
 
-            bytes.Add(reinterpret_cast<const uint8_t *>(data), static_cast<int>(size));
+            if (size > 0)
+                bytes.Add(reinterpret_cast<const uint8_t *>(data), static_cast<int>(size));
             dir.Add(desc);
         }
 
         /// 追加目录，填好包头里与目录相关的三个字段
         void Finish(ModelPackHeader &header)
         {
+            while (bytes.GetCount() % 4)
+                bytes.Add(static_cast<uint8_t>(0));
             header.dir_offset = static_cast<uint32_t>(bytes.GetCount());
             header.dir_count  = static_cast<uint32_t>(dir.GetCount());
 
@@ -59,19 +62,72 @@ namespace
     void InitHeader(ModelPackHeader &header, uint32_t materials, uint32_t primitives)
     {
         std::memset(&header, 0, sizeof(header));
-        header.magic          = kModelPackV2Magic;
-        header.version_major  = 2;
-        header.version_minor  = 0;
+        header.magic          = kModelPackV3Magic;
+        header.version_major  = kModelPackVersionMajor;
+        header.version_minor  = kModelPackVersionMinor;
+        header.flags          = kModelPackFlagLittleEndian;
+        header.model_name_index = -1;
         header.material_count = materials;
         header.primitive_count = primitives;
+        header.node_count = 1;
+        header.root_count = 1;
+        header.geometry_count = 1;
     }
 
-    /// StringPool 里一段字符串的登记，返回 PackedMaterial 需要的 offset/length
-    void AddPoolString(ValueArray<char> &pool, const char *text, uint32_t &offset, uint32_t &length)
+    void AddPoolString(ValueArray<uint8_t> &pool, const char *text, uint32_t &offset, uint32_t &length)
     {
         offset = static_cast<uint32_t>(pool.GetCount());
         length = static_cast<uint32_t>(std::strlen(text));
-        pool.Add(text, static_cast<int>(length));
+        pool.Add(reinterpret_cast<const uint8_t *>(text), static_cast<int>(length));
+    }
+
+    /// 完整合法的 MDL3 最小包：2 材质 + 2 图元共享 1 几何。
+    bool BuildLegacyModelPack(PayloadBuilder &builder, ModelPackHeader &header)
+    {
+        ValueArray<uint8_t> pool;
+
+        uint32_t r0_off = 0, r0_len = 0, r1_off = 0, r1_len = 0;
+        AddPoolString(pool, "Scene.Lit.recipe.toml", r0_off, r0_len);
+        AddPoolString(pool, "Scene.Chessboard.recipe.toml", r1_off, r1_len);
+        uint32_t d_off = 0, d_len = 0, g_off = 0, g_len = 0;
+        AddPoolString(pool, "Scene.material_data.toml", d_off, d_len);
+        AddPoolString(pool, "Scene.0.geometry", g_off, g_len);
+
+        PackedMaterial mats[2];
+        std::memset(mats, 0, sizeof(mats));
+        mats[0].original_index = 0; mats[0].name_index = -1;
+        mats[0].recipe_offset = r0_off; mats[0].recipe_length = r0_len;
+        mats[0].data_offset = d_off; mats[0].data_length = d_len; mats[0].data_row = 0;
+        mats[1].original_index = 1; mats[1].name_index = -1;
+        mats[1].recipe_offset = r1_off; mats[1].recipe_length = r1_len;
+        mats[1].data_offset = d_off; mats[1].data_length = d_len; mats[1].data_row = 1;
+
+        PackedPrimitive prims[2];
+        std::memset(prims, 0, sizeof(prims));
+        prims[0].geometry_index = 0; prims[0].material_index = 0;
+        prims[1].geometry_index = 0; prims[1].material_index = 1;
+
+        PackedGeometry geo{};
+        geo.original_index = 0; geo.file_offset = g_off; geo.file_length = g_len;
+
+        uint8_t name_table[4] = {};
+        PackedNode node{};
+        node.name_index = -1; node.trs_index = -1; node.bounds_index = -1;
+        node.primitive_count = 2;
+        int32_t node_prim[2] = { 0, 1 };
+        int32_t root = 0;
+
+        InitHeader(header, 2, 2);
+        builder.AddTable(ModelTableType::NameTable, name_table, sizeof(name_table));
+        builder.AddTable(ModelTableType::NodeTable, &node, sizeof(node), sizeof(PackedNode));
+        builder.AddTable(ModelTableType::NodePrimIndex, node_prim, sizeof(node_prim), sizeof(int32_t));
+        builder.AddTable(ModelTableType::RootIndex, &root, sizeof(root), sizeof(int32_t));
+        builder.AddTable(ModelTableType::MaterialTable, mats, sizeof(mats), sizeof(PackedMaterial));
+        builder.AddTable(ModelTableType::PrimitiveTable, prims, sizeof(prims), sizeof(PackedPrimitive));
+        builder.AddTable(ModelTableType::GeometryTable, &geo, sizeof(geo), sizeof(PackedGeometry));
+        builder.AddTable(ModelTableType::StringPool, pool.GetData(), static_cast<uint32_t>(pool.GetCount()), 1);
+        builder.Finish(header);
+        return true;
     }
 
     int CountKind(const AssetLoadGraph &graph, const AssetDepKey &root, AssetDepKind kind)
@@ -91,41 +147,6 @@ namespace
         return count;
     }
 
-    /// 模型包：2 个材质 + 1 个回退几何（没有 GeometryBlob/GeometryView）
-    bool BuildLegacyModelPack(PayloadBuilder &builder, ModelPackHeader &header)
-    {
-        ValueArray<char> pool;
-
-        uint32_t m0_off = 0, m0_len = 0, m1_off = 0, m1_len = 0;
-        AddPoolString(pool, "Scene.0.Lit.material", m0_off, m0_len);
-        AddPoolString(pool, "Scene.1.Chessboard.material", m1_off, m1_len);
-
-        PackedMaterial mats[2];
-        std::memset(mats, 0, sizeof(mats));
-        mats[0].original_index = 0; mats[0].file_offset = m0_off; mats[0].file_length = m0_len;
-        mats[1].original_index = 1; mats[1].file_offset = m1_off; mats[1].file_length = m1_len;
-
-        // 同一个几何被两个图元引用：依赖必须去重成 1 条边
-        uint32_t g_off = 0, g_len = 0;
-        AddPoolString(pool, "Scene.0.geometry", g_off, g_len);
-
-        PackedPrimitive prims[2];
-        std::memset(prims, 0, sizeof(prims));
-        prims[0].geometry_index = 0; prims[0].material_index = 0;
-        prims[0].geometry_file_offset = g_off; prims[0].geometry_file_length = g_len;
-        prims[1].geometry_index = 0; prims[1].material_index = 1;
-        prims[1].geometry_file_offset = g_off; prims[1].geometry_file_length = g_len;
-
-        InitHeader(header, 2, 2);
-
-        builder.AddTable(ModelTableType::MaterialTable, mats, sizeof(mats));
-        builder.AddTable(ModelTableType::PrimitiveTable, prims, sizeof(prims));
-        builder.AddTable(ModelTableType::StringPool, pool.GetData(), static_cast<uint32_t>(pool.GetCount()));
-        builder.Finish(header);
-
-        return true;
-    }
-
     bool TestLegacyModelDependencies()
     {
         PayloadBuilder  builder;
@@ -136,20 +157,21 @@ namespace
 
         AssetLoadGraph graph;
         int edges = -1;
+        ManagedArray<ModelMaterialEntry> materials;
 
         if(!ExtractModelDependencies(&header, sizeof(header), builder.Data(), builder.Size(),
                                      AnsiString("ABeautifulGame.StaticMesh/"),
                                      AnsiString("ABeautifulGame.StaticMesh/ABeautifulGame.model"),
-                                     graph, &edges))
+                                     graph, &edges, &materials))
         {
             GLogError(u8"提取依赖失败");
             return false;
         }
 
-        // 2 材质 + 1 几何（两个图元引用同一几何 → 去重）
-        if(edges != 3)
+        // 1 geometry + 2 recipe + 1 shared material_data block.
+        if(edges != 4 || materials.GetCount() != 2)
         {
-            GLogError(u8"边数不符，期望 3 实际 %d", edges);
+            GLogError(u8"边数/材质行数不符：edges=%d materials=%d", edges, materials.GetCount());
             return false;
         }
 
@@ -157,29 +179,41 @@ namespace
         NormalizeAssetRef(AnsiString("ABeautifulGame.StaticMesh/ABeautifulGame.model"),
                           asset::AssetType::Model, root);
 
-        if(CountKind(graph, root, AssetDepKind::Material) != 2
-           || CountKind(graph, root, AssetDepKind::Geometry) != 1)
+        if(CountKind(graph, root, AssetDepKind::MaterialRecipe) != 2
+           || CountKind(graph, root, AssetDepKind::Geometry) != 1
+           || CountKind(graph, root, AssetDepKind::MaterialData) != 1)
         {
             GLogError(u8"依赖种类分布不符");
             return false;
         }
 
-        // 基准目录参与了规范化：包内相对名必须带上前缀
         const AssetDepEdge *list = graph.GetDependencies(root);
-
-        if(!list || list[0].target.type != asset::AssetType::MaterialRecipe
-                 || std::strcmp(list[0].target.path, "abeautifulgame.staticmesh/scene.0.lit") != 0)
+        bool found_lit = false;
+        for(int i = 0; i < edges; ++i)
+            if(list[i].kind == AssetDepKind::MaterialRecipe
+             && std::strcmp(list[i].target.path, "abeautifulgame.staticmesh/scene.lit") == 0)
+                found_lit = true;
+        if(!found_lit)
         {
-            GLogError(u8"材质依赖身份不符");
+            GLogError(u8"显式 recipe 依赖身份不符");
             return false;
         }
 
-        // 整体替换语义：同一场景再抽一次，边数不能累加
+        const ModelMaterialEntry *m0 = materials[0];
+        const ModelMaterialEntry *m1 = materials[1];
+        if(!m0 || !m1 || m0->recipe_ref != "Scene.Lit.recipe.toml"
+         || m1->recipe_ref != "Scene.Chessboard.recipe.toml"
+         || m0->data_ref != "Scene.material_data.toml" || m0->data_row != 0 || m1->data_row != 1)
+        {
+            GLogError(u8"显式材质绑定信息不符");
+            return false;
+        }
+
         if(!ExtractModelDependencies(&header, sizeof(header), builder.Data(), builder.Size(),
                                      AnsiString("ABeautifulGame.StaticMesh/"),
                                      AnsiString("ABeautifulGame.StaticMesh/ABeautifulGame.model"),
                                      graph, &edges)
-           || edges != 3 || graph.GetDependencyCount(root) != 3)
+           || edges != 4 || graph.GetDependencyCount(root) != 4)
         {
             GLogError(u8"重复提取导致依赖累加");
             return false;
@@ -188,55 +222,148 @@ namespace
         return true;
     }
 
-    bool TestEmbeddedGeometryRejected()
+    bool TestLegacyAndEmbeddedRejected()
     {
-        ValueArray<char> pool;
+        PayloadBuilder builder;
+        ModelPackHeader header;
+        BuildLegacyModelPack(builder, header);
 
-        uint32_t m_off = 0, m_len = 0;
-        AddPoolString(pool, "Scene.0.Lit.material", m_off, m_len);
-        uint32_t g_off = 0, g_len = 0;
-        AddPoolString(pool, "Scene.0.geometry", g_off, g_len);
-
-        PackedMaterial mat;
-        std::memset(&mat, 0, sizeof(mat));
-        mat.file_offset = m_off;
-        mat.file_length = m_len;
-
-        PackedPrimitive prim;
-        std::memset(&prim, 0, sizeof(prim));
-        prim.geometry_index = 0;
-        prim.geometry_file_offset = g_off;
-        prim.geometry_file_length = g_len;
-
-        PackedGeometryView view;
-        std::memset(&view, 0, sizeof(view));
-        view.blob_offset = 0;
-        view.blob_size   = 64;
-
-        uint8_t blob[64] = {};
-
-        PayloadBuilder   builder;
-        ModelPackHeader  header;
-        InitHeader(header, 1, 1);
-
-        builder.AddTable(ModelTableType::MaterialTable, &mat, sizeof(mat));
-        builder.AddTable(ModelTableType::PrimitiveTable, &prim, sizeof(prim));
-        builder.AddTable(ModelTableType::GeometryViewTable, &view, sizeof(view));
-        builder.AddTable(ModelTableType::GeometryBlob, blob, sizeof(blob));
-        builder.AddTable(ModelTableType::StringPool, pool.GetData(), static_cast<uint32_t>(pool.GetCount()));
-        builder.Finish(header);
-
+        // Non-MDL3 packs are rejected without a compatibility reader.
+        ModelPackHeader old = header;
+        old.magic = 0x324C444Du;
         AssetLoadGraph graph;
-        int edges = -1;
-
-        // 旧版内嵌 GeometryBlob/GeometryView 的模型包必须明确拒绝，不能静默当成外部几何。
-        if(ExtractModelDependencies(&header, sizeof(header), builder.Data(), builder.Size(),
-                                    AnsiString("m/"), AnsiString("m/s.model"), graph, &edges))
+        ModelPackDiagnostic diag;
+        ModelPackView view;
+        if(ParseModelPack(&old, sizeof(old), builder.Data(), builder.Size(), view, &diag)
+         || diag.code != ModelPackError::BadMagic)
         {
-            GLogError(u8"旧版内嵌 GeometryBlob 模型包应被拒绝");
+            GLogError(u8"非 MDL3 包应返回 BadMagic");
             return false;
         }
+        if(ExtractModelDependencies(&old, sizeof(old), builder.Data(), builder.Size(),
+                                    AnsiString("m/"), AnsiString("m/s.model"), graph, nullptr))
+            return false;
 
+        // Reserved pre-extension table ids are invalid in MDL3.
+        ValueArray<uint8_t> dummy;
+        dummy.Add(static_cast<uint8_t>(0));
+        PayloadBuilder bad;
+        ModelPackHeader bad_header;
+        InitHeader(bad_header, 0, 0);
+        bad.AddTable(static_cast<ModelTableType>(12), dummy.GetData(), 1);
+        bad.Finish(bad_header);
+        if(ParseModelPack(&bad_header, sizeof(bad_header), bad.Data(), bad.Size(), view, &diag)
+         || diag.code != ModelPackError::BadExtension)
+        {
+            GLogError(u8"MDL3 保留表 ID 12 应被拒绝");
+            return false;
+        }
+        return true;
+    }
+
+    bool TestParserRejectsCorruption()
+    {
+        PayloadBuilder base;
+        ModelPackHeader header;
+        BuildLegacyModelPack(base, header);
+
+        ValueArray<uint8_t> payload;
+        payload.Add(reinterpret_cast<const uint8_t *>(base.Data()), static_cast<int>(base.Size()));
+        ModelPackView view;
+        ModelPackDiagnostic diag;
+
+        auto expect_fail = [&](ModelPackError expected) -> bool
+        {
+            if(ParseModelPack(&header, sizeof(header), payload.GetData(),
+                              static_cast<uint32_t>(payload.GetCount()), view, &diag))
+                return false;
+            return expected == ModelPackError::Ok || diag.code == expected;
+        };
+
+        // payload_size lie
+        ModelPackHeader lie = header;
+        lie.payload_size += 4;
+        if(ParseModelPack(&lie, sizeof(lie), payload.GetData(), static_cast<uint32_t>(payload.GetCount()), view, &diag))
+            return false;
+
+        // directory duplicate table
+        ModelTableDesc *dir = reinterpret_cast<ModelTableDesc *>(payload.GetData() + header.dir_offset);
+        dir[1].type = dir[0].type;
+        if(!expect_fail(ModelPackError::DuplicateTable))
+            return false;
+        dir[1].type = static_cast<uint32_t>(ModelTableType::NodeTable);
+
+        // table range overflow
+        const uint32_t saved_off = dir[1].offset;
+        dir[1].offset = 0xFFFFFFF0u;
+        if(!expect_fail(ModelPackError::BadTableRange))
+            return false;
+        dir[1].offset = saved_off;
+
+        // bad stride
+        const uint32_t saved_stride = dir[1].stride;
+        dir[1].stride += 4;
+        if(!expect_fail(ModelPackError::BadStride))
+            return false;
+        dir[1].stride = saved_stride;
+
+        // primitive geometry index out of range
+        const ModelTableDesc *prim_td = FindTableDesc(dir, header.dir_count, ModelTableType::PrimitiveTable);
+        ModelTableDesc *mut_dir = dir;
+        for(uint32_t i = 0; i < header.dir_count; ++i)
+            if(mut_dir[i].type == static_cast<uint32_t>(ModelTableType::PrimitiveTable))
+                prim_td = &mut_dir[i];
+        PackedPrimitive *prims = reinterpret_cast<PackedPrimitive *>(payload.GetData() + prim_td->offset);
+        const int32_t saved_geo = prims[0].geometry_index;
+        prims[0].geometry_index = 7;
+        if(!expect_fail(ModelPackError::BadIndex))
+            return false;
+        prims[0].geometry_index = saved_geo;
+
+        // material data row without data block
+        ModelTableDesc *mat_td = &mut_dir[0];
+        for(uint32_t i = 0; i < header.dir_count; ++i)
+            if(mut_dir[i].type == static_cast<uint32_t>(ModelTableType::MaterialTable))
+                mat_td = &mut_dir[i];
+        PackedMaterial *mats = reinterpret_cast<PackedMaterial *>(payload.GetData() + mat_td->offset);
+        const uint32_t saved_data_len = mats[0].data_length;
+        mats[0].data_length = 0;
+        if(!expect_fail(ModelPackError::BadMaterial))
+            return false;
+        mats[0].data_length = saved_data_len;
+
+        // unknown optional extension is accepted when its range is valid
+        ValueArray<ModelTableDesc> expanded;
+        expanded.Add(dir, static_cast<int>(header.dir_count));
+        ModelTableDesc unknown{};
+        unknown.type = 99;
+        unknown.offset = 0;
+        unknown.size = 1;
+        unknown.stride = 0;
+        expanded.Add(unknown);
+        ValueArray<uint8_t> with_dir = payload;
+        ModelPackHeader with_header = header;
+        const uint64_t old_dir_bytes = static_cast<uint64_t>(header.dir_count) * sizeof(ModelTableDesc);
+        const uint32_t new_dir_bytes = static_cast<uint32_t>((header.dir_count + 1) * sizeof(ModelTableDesc));
+        // Rebuild payload with an extended directory at dir_offset by shifting? Simpler append a new payload.
+        // Tables remain at their old offsets; place new directory after the old payload.
+        const uint32_t table_region_size = header.dir_offset;
+        ValueArray<uint8_t> rebuilt;
+        rebuilt.Add(payload.GetData(), static_cast<int>(table_region_size));
+        while(rebuilt.GetCount() % 4) rebuilt.Add(static_cast<uint8_t>(0));
+        const uint32_t new_dir_off = static_cast<uint32_t>(rebuilt.GetCount());
+        rebuilt.Add(reinterpret_cast<const uint8_t *>(expanded.GetData()),
+                    static_cast<int>(expanded.GetCount() * sizeof(ModelTableDesc)));
+        with_header.dir_offset = new_dir_off;
+        with_header.dir_count = static_cast<uint32_t>(expanded.GetCount());
+        with_header.payload_size = static_cast<uint32_t>(rebuilt.GetCount());
+        (void)old_dir_bytes; (void)new_dir_bytes; (void)with_dir;
+        if(!ParseModelPack(&with_header, sizeof(with_header), rebuilt.GetData(),
+                           static_cast<uint32_t>(rebuilt.GetCount()), view, &diag))
+        {
+            GLogError(u8"未知可选扩展不应被拒绝：%s", GetModelPackErrorName(diag.code));
+            return false;
+        }
         return true;
     }
 
@@ -388,7 +515,8 @@ int main()
     hgl::logger::InitLogger(OS_TEXT("TestModelDependencyExtractor"));
 
     if(!TestLegacyModelDependencies()
-       || !TestEmbeddedGeometryRejected()
+       || !TestLegacyAndEmbeddedRejected()
+       || !TestParserRejectsCorruption()
        || !TestBrokenPackRejected()
        || !TestRecipeDependencies())
     {

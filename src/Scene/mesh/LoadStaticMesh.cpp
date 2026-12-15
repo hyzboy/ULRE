@@ -1,8 +1,9 @@
-// LoadStaticMesh.cpp — 从 .model pack 加载场景树到 StaticMesh
+﻿// LoadStaticMesh.cpp — 从 .model pack 加载场景树到 StaticMesh
 // Core scene loader for StaticMesh asset packs.
 
 #include <hgl/scene/mesh/LoadStaticMesh.h>
 #include <hgl/scene/mesh/ModelPackFormat.h>
+#include <hgl/scene/mesh/ModelPackView.h>
 #include <hgl/scene/geo/LoadGeometry.h>
 #include <hgl/scene/mesh/StaticMesh.h>
 #include <hgl/math/Matrix.h>      // TranslateMatrix / ToMatrix / ScaleMatrix（TRS→矩阵组合）
@@ -15,6 +16,7 @@
 #include <hgl/asset/LoadedFileManager.h>
 #include <hgl/time/Time.h>
 #include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/mtl/MaterialResolver.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/filesystem/Path.h>
 #include <hgl/io/MiniPack.h>
@@ -46,7 +48,7 @@ namespace
 /// 从局部 TRS 沿层级组合出 local/world 矩阵（两份装载路径共用，定义见文件后半）
 void ComposeNodeMatrices(std::vector<StaticMeshNode> &nodes);
 
-// MDL2 表词汇表（ModelTableType / ModelPackHeader / PackedXXX / FindTableDesc /
+// MDL3 表词汇表（ModelTableType / ModelPackHeader / PackedXXX / FindTableDesc /
 // TryGetTableRange）统一来自 <hgl/scene/mesh/ModelPackFormat.h>，与依赖图提取、
 // 异步场景流送共用同一份声明，避免多处副本漂移。
 using namespace hgl::scene::modelpack;
@@ -77,358 +79,146 @@ static bool TryLoadModel(
     const uint8_t *payload = reinterpret_cast<const uint8_t *>(mpm->Map(payload_idx));
     const uint32 payload_len = mpm->GetFileLength(payload_idx);
 
-    if (!header_raw || header_len < sizeof(ModelPackHeader) || !payload)
-        return false;
-
-    ModelPackHeader h{};
-    std::memcpy(&h, header_raw, sizeof(ModelPackHeader));
-
-    if (h.magic != kModelPackV2Magic)
-        return false;
-    if (h.version_major != 2)
-        return false;
-    if (h.payload_size > payload_len)
-        return false;
-    if (h.dir_offset > h.payload_size || h.dir_count * sizeof(ModelTableDesc) > h.payload_size || h.dir_offset + h.dir_count * sizeof(ModelTableDesc) > h.payload_size)
-        return false;
-
-    const auto *dir = reinterpret_cast<const ModelTableDesc *>(payload + h.dir_offset);
-
-    const ModelTableDesc *name_td = FindTableDesc(dir, h.dir_count, ModelTableType::NameTable);
-    const ModelTableDesc *node_td = FindTableDesc(dir, h.dir_count, ModelTableType::NodeTable);
-    const ModelTableDesc *node_prim_td = FindTableDesc(dir, h.dir_count, ModelTableType::NodePrimIndex);
-    const ModelTableDesc *node_child_td = FindTableDesc(dir, h.dir_count, ModelTableType::NodeChildIndex);
-    const ModelTableDesc *root_td = FindTableDesc(dir, h.dir_count, ModelTableType::RootIndex);
-    const ModelTableDesc *trs_td = FindTableDesc(dir, h.dir_count, ModelTableType::TRSTable);
-    const ModelTableDesc *bounds_td = FindTableDesc(dir, h.dir_count, ModelTableType::BoundsTable);
-    const ModelTableDesc *primitive_td = FindTableDesc(dir, h.dir_count, ModelTableType::PrimitiveTable);
-    const ModelTableDesc *string_pool_td = FindTableDesc(dir, h.dir_count, ModelTableType::StringPool);
-    const ModelTableDesc *geo_view_td = FindTableDesc(dir, h.dir_count, ModelTableType::GeometryViewTable);
-    const ModelTableDesc *geo_blob_td = FindTableDesc(dir, h.dir_count, ModelTableType::GeometryBlob);
-
-    if (!node_td || !primitive_td || !string_pool_td)
-        return false;
-
-    // MDL2 迁移收口：内嵌 GeometryBlob/GeometryViewTable 为旧格式，不再读取。
-    if (geo_view_td || geo_blob_td)
+    ModelPackView view;
+    ModelPackDiagnostic diag;
+    if (!header_raw || !payload || !ParseModelPack(header_raw, header_len, payload, payload_len, view, &diag))
     {
-        MLogError(LoadStaticMesh, OS_TEXT("LoadModel: legacy embedded GeometryBlob is no longer supported; re-export .model with current GLTFConvert: ") + pack_path);
+        MLogError(LoadStaticMesh, OS_TEXT("LoadModel: model pack validation failed: ")
+                  + hgl::ToOSString(GetModelPackErrorName(diag.code))
+                  + OS_TEXT(" table=") + OSString::numberOf(diag.table_type)
+                  + OS_TEXT(" row=") + OSString::numberOf(diag.row == 0xFFFFFFFFu ? -1 : static_cast<int32_t>(diag.row))
+                  + OS_TEXT(" (MDL3 format required): ") + pack_path);
         return false;
     }
+
+    const ModelPackHeader &h = view.header;
+    (void)payload_len;
 
     if (out_meta)
         out_meta->Clear();
 
     // 可选整模型汇总包围体（表 20）。
-    if (out_meta)
+    if (out_meta && view.bounds_summary)
     {
-        const ModelTableDesc *summary_td = FindTableDesc(dir, h.dir_count, ModelTableType::ModelBoundsSummary);
-        const uint8_t *ptr = nullptr;
-        uint32_t size = 0;
-        if (TryGetTableRange(payload, h.payload_size, summary_td, ptr, size))
+        const PackedModelBoundsSummary &src = *view.bounds_summary;
+        const bool finite =
+            std::isfinite(src.aabb_min[0]) && std::isfinite(src.aabb_min[1]) && std::isfinite(src.aabb_min[2])
+            && std::isfinite(src.aabb_max[0]) && std::isfinite(src.aabb_max[1]) && std::isfinite(src.aabb_max[2])
+            && std::isfinite(src.sphere_center[0]) && std::isfinite(src.sphere_center[1]) && std::isfinite(src.sphere_center[2])
+            && std::isfinite(src.sphere_radius);
+        const bool ordered =
+            src.aabb_min[0] <= src.aabb_max[0]
+            && src.aabb_min[1] <= src.aabb_max[1]
+            && src.aabb_min[2] <= src.aabb_max[2]
+            && src.sphere_radius >= 0.0f;
+        if (!finite || !ordered)
         {
-            if (size != sizeof(PackedModelBoundsSummary))
-            {
-                MLogError(LoadStaticMesh, OS_TEXT("LoadModel: invalid ModelBoundsSummary size in ") + pack_path);
-                return false;
-            }
-            PackedModelBoundsSummary src{};
-            std::memcpy(&src, ptr, sizeof(src));
-            const bool finite =
-                std::isfinite(src.aabb_min[0]) && std::isfinite(src.aabb_min[1]) && std::isfinite(src.aabb_min[2])
-                && std::isfinite(src.aabb_max[0]) && std::isfinite(src.aabb_max[1]) && std::isfinite(src.aabb_max[2])
-                && std::isfinite(src.sphere_center[0]) && std::isfinite(src.sphere_center[1]) && std::isfinite(src.sphere_center[2])
-                && std::isfinite(src.sphere_radius);
-            const bool ordered =
-                src.aabb_min[0] <= src.aabb_max[0]
-                && src.aabb_min[1] <= src.aabb_max[1]
-                && src.aabb_min[2] <= src.aabb_max[2]
-                && src.sphere_radius >= 0.0f;
-            if (!finite || !ordered)
-            {
-                MLogError(LoadStaticMesh, OS_TEXT("LoadModel: invalid ModelBoundsSummary values in ") + pack_path);
-                return false;
-            }
-            out_meta->bounds.valid = true;
-            out_meta->bounds.aabb.SetMinMax(
-                Vector3f(src.aabb_min[0], src.aabb_min[1], src.aabb_min[2]),
-                Vector3f(src.aabb_max[0], src.aabb_max[1], src.aabb_max[2]));
-            out_meta->bounds.sphere.center = Vector3f(src.sphere_center[0], src.sphere_center[1], src.sphere_center[2]);
-            out_meta->bounds.sphere.radius = src.sphere_radius;
-        }
-    }
-
-    // 已定义但当前未消费的扩展表：只在结构尺寸上做安全校验；未知类型跳过。
-    {
-        auto check_rows = [&](ModelTableType type, size_t row_bytes, bool single_row) -> bool
-        {
-            const ModelTableDesc *td = FindTableDesc(dir, h.dir_count, type);
-            if (!td)
-                return true;
-            const uint8_t *ptr = nullptr;
-            uint32_t size = 0;
-            if (!TryGetTableRange(payload, h.payload_size, td, ptr, size))
-            {
-                MLogError(LoadStaticMesh, OS_TEXT("LoadModel: extension table out of payload range in ") + pack_path);
-                return false;
-            }
-            if ((td->stride != 0 && td->stride != row_bytes)
-                || size % row_bytes != 0
-                || (single_row && size != row_bytes))
-            {
-                MLogError(LoadStaticMesh, OS_TEXT("LoadModel: invalid extension table size/stride in ") + pack_path);
-                return false;
-            }
-            return true;
-        };
-        auto check_blob = [&](ModelTableType type, size_t elem_bytes) -> bool
-        {
-            const ModelTableDesc *td = FindTableDesc(dir, h.dir_count, type);
-            if (!td)
-                return true;
-            const uint8_t *ptr = nullptr;
-            uint32_t size = 0;
-            if (!TryGetTableRange(payload, h.payload_size, td, ptr, size))
-            {
-                MLogError(LoadStaticMesh, OS_TEXT("LoadModel: extension blob out of payload range in ") + pack_path);
-                return false;
-            }
-            if (size % elem_bytes != 0)
-            {
-                MLogError(LoadStaticMesh, OS_TEXT("LoadModel: invalid extension blob size in ") + pack_path);
-                return false;
-            }
-            return true;
-        };
-        if (!check_rows(ModelTableType::ShadowProxyDesc, sizeof(PackedShadowProxyDesc), false)
-            || !check_rows(ModelTableType::SimpleColliderTable, sizeof(PackedSimpleCollider), false)
-            || !check_rows(ModelTableType::ConvexHullLodTable, sizeof(PackedConvexHullLod), false)
-            || !check_rows(ModelTableType::ConvexHullTable, sizeof(PackedConvexHull), false)
-            || !check_blob(ModelTableType::ConvexHullVertexBlob, sizeof(float) * 3)
-            || !check_blob(ModelTableType::ConvexHullIndexBlob, sizeof(uint32_t))
-            || !check_rows(ModelTableType::LightTable, sizeof(PackedModelLight), false)
-            || !check_rows(ModelTableType::SocketTable, sizeof(PackedModelSocket), false)
-            || !check_rows(ModelTableType::SkeletonTable, sizeof(PackedSkeleton), false)
-            || !check_rows(ModelTableType::JointTable, sizeof(PackedJoint), false)
-            || !check_rows(ModelTableType::AnimationClipTable, sizeof(PackedAnimClip), false)
-            || !check_rows(ModelTableType::AnimChannelTable, sizeof(PackedAnimChannel), false)
-            || !check_blob(ModelTableType::AnimKeyframeBlob, sizeof(float)))
+            MLogError(LoadStaticMesh, OS_TEXT("LoadModel: invalid ModelBoundsSummary values in ") + pack_path);
             return false;
+        }
+        out_meta->bounds.valid = true;
+        out_meta->bounds.aabb.SetMinMax(
+            Vector3f(src.aabb_min[0], src.aabb_min[1], src.aabb_min[2]),
+            Vector3f(src.aabb_max[0], src.aabb_max[1], src.aabb_max[2]));
+        out_meta->bounds.sphere.center = Vector3f(src.sphere_center[0], src.sphere_center[1], src.sphere_center[2]);
+        out_meta->bounds.sphere.radius = src.sphere_radius;
     }
 
-    MLogInfo(LoadStaticMesh, OS_TEXT("[V2] ") + pack_path
+    MLogInfo(LoadStaticMesh, OS_TEXT("[MDL3] ") + pack_path
         + OS_TEXT(" v") + OSString::numberOf(h.version_major)
         + OS_TEXT(".") + OSString::numberOf(h.version_minor)
         + OS_TEXT(" nodes=") + OSString::numberOf(h.node_count)
         + OS_TEXT(" prims=") + OSString::numberOf(h.primitive_count)
+        + OS_TEXT(" mats=") + OSString::numberOf(h.material_count)
         + OS_TEXT(" geos=") + OSString::numberOf(h.geometry_count)
         + OS_TEXT(" dirs=") + OSString::numberOf(h.dir_count));
-    for (uint32_t _di = 0; _di < h.dir_count; ++_di)
-        MLogInfo(LoadStaticMesh,
-            OS_TEXT("[V2]  dir[") + OSString::numberOf(_di)
-            + OS_TEXT("] type=") + OSString::numberOf(dir[_di].type)
-            + OS_TEXT(" off=") + OSString::numberOf(dir[_di].offset)
-            + OS_TEXT(" sz=") + OSString::numberOf(dir[_di].size));
 
-    std::vector<std::string> names;
-    {
-        const uint8_t *ptr = nullptr;
-        uint32_t size = 0;
-        if (TryGetTableRange(payload, h.payload_size, name_td, ptr, size))
-            names = ParseNameTable(ptr, size);
-    }
-
-    const PackedTRS *trs_arr = nullptr;
-    uint32_t trs_count = 0;
-    {
-        const uint8_t *ptr = nullptr;
-        uint32_t size = 0;
-        if (TryGetTableRange(payload, h.payload_size, trs_td, ptr, size))
-        {
-            trs_arr = reinterpret_cast<const PackedTRS *>(ptr);
-            trs_count = size / static_cast<uint32_t>(sizeof(PackedTRS));
-        }
-    }
-
-    const math::BoundingVolumesData *bounds_arr = nullptr;
-    uint32_t bounds_count = 0;
-    {
-        const uint8_t *ptr = nullptr;
-        uint32_t size = 0;
-        if (TryGetTableRange(payload, h.payload_size, bounds_td, ptr, size))
-        {
-            bounds_arr = reinterpret_cast<const math::BoundingVolumesData *>(ptr);
-            bounds_count = size / static_cast<uint32_t>(sizeof(math::BoundingVolumesData));
-        }
-    }
+    std::vector<std::string> names = ParseNameTable(view.name_table, view.name_table_size);
+    const PackedTRS *trs_arr = view.trs;
+    const uint32_t trs_count = view.trs_count;
+    const math::BoundingVolumesData *bounds_arr = reinterpret_cast<const math::BoundingVolumesData *>(view.bounds);
+    const uint32_t bounds_count = view.bounds_count;
 
     root_nodes.clear();
-    {
-        const uint8_t *ptr = nullptr;
-        uint32_t size = 0;
-        if (TryGetTableRange(payload, h.payload_size, root_td, ptr, size))
-        {
-            const int32_t *ri = reinterpret_cast<const int32_t *>(ptr);
-            const uint32_t cnt = size / static_cast<uint32_t>(sizeof(int32_t));
-            root_nodes.assign(ri, ri + cnt);
-        }
-    }
-
-    const uint8_t *string_pool = nullptr;
-    uint32_t string_pool_size = 0;
-    if (string_pool_td)
-    {
-        if (!TryGetTableRange(payload, h.payload_size, string_pool_td, string_pool, string_pool_size))
-            return false;
-    }
-
-    auto read_pool_string = [&](uint32_t off, uint32_t len, std::string &out) -> bool
-    {
-        if (!string_pool)
-            return false;
-        if (off > string_pool_size || len > string_pool_size || off + len > string_pool_size)
-            return false;
-        out.assign(reinterpret_cast<const char *>(string_pool + off), len);
-        return true;
-    };
+    root_nodes.reserve(view.root_count);
+    for (uint32_t i = 0; i < view.root_count; ++i)
+        root_nodes.push_back(view.roots[i]);
 
     geometry_asset_list.clear();
     material_indices.clear();
+    geometry_asset_list.reserve(view.primitive_count);
+    material_indices.reserve(view.primitive_count);
+
     {
-        const uint8_t *ptr = nullptr;
-        uint32_t size = 0;
-        if (!TryGetTableRange(payload, h.payload_size, primitive_td, ptr, size))
-            return false;
-        if (size % sizeof(PackedPrimitive) != 0)
-            return false;
+        std::vector<GeometryAsset *> geometry_asset_cache(view.geometry_count, nullptr);
 
-        const auto *pp = reinterpret_cast<const PackedPrimitive *>(ptr);
-        const uint32_t pcount = size / static_cast<uint32_t>(sizeof(PackedPrimitive));
-        geometry_asset_list.reserve(pcount);
-        MLogInfo(LoadStaticMesh, OS_TEXT("[V2] PrimitiveTable: count=") + OSString::numberOf(pcount)
-            + OS_TEXT(" raw_size=") + OSString::numberOf(size)
-            + OS_TEXT(" entry_size=") + OSString::numberOf((uint32_t)sizeof(PackedPrimitive)));
-        for (uint32_t _pi = 0, _plim = pcount < 8u ? pcount : 8u; _pi < _plim; ++_pi)
-            MLogInfo(LoadStaticMesh,
-                OS_TEXT("[V2]  pp[") + OSString::numberOf(_pi)
-                + OS_TEXT("] orig=") + OSString::numberOf(pp[_pi].original_index)
-                + OS_TEXT(" geo=") + OSString::numberOf(pp[_pi].geometry_index)
-                + OS_TEXT(" mat=") + OSString::numberOf(pp[_pi].material_index)
-                + OS_TEXT(" foff=") + OSString::numberOf(pp[_pi].geometry_file_offset)
-                + OS_TEXT(" flen=") + OSString::numberOf(pp[_pi].geometry_file_length));
-
-        std::vector<GeometryAsset *> geometry_asset_cache;
-
-        for (uint32_t i = 0; i < pcount; ++i)
+        for (uint32_t i = 0; i < view.primitive_count; ++i)
         {
-            GeometryAsset *asset = nullptr;
-            material_indices.push_back(pp[i].material_index);
-
-            if (pp[i].geometry_index >= 0)
-            {
-                const uint32_t gi = static_cast<uint32_t>(pp[i].geometry_index);
-                if (geometry_asset_cache.size() <= gi)
-                    geometry_asset_cache.resize(gi + 1, nullptr);
-
-                asset = geometry_asset_cache[gi];
-                if (!asset)
-                {
-                    std::string geo_file;
-                    if (!read_pool_string(pp[i].geometry_file_offset, pp[i].geometry_file_length, geo_file))
-                    {
-                        MLogError(LoadStaticMesh, OS_TEXT("LoadModel: invalid V2 geometry filename range in ") + pack_path);
-                        geometry_asset_list.push_back(nullptr);
-                        continue;
-                    }
-
-                    const OSString geo_path = base_dir.IsEmpty()
-                        ? hgl::ToOSString(geo_file)
-                        : (base_dir + OS_TEXT("/") + hgl::ToOSString(geo_file));
-
-                    if (!geo_registry)
-                    {
-                        MLogError(LoadStaticMesh, OS_TEXT("LoadModel: missing geometry registry for external geometry: ") + geo_path);
-                        geometry_asset_list.push_back(nullptr);
-                        continue;
-                    }
-
-                    asset = geo_registry->GetOrLoad(geo_path, &geometry_vertex_format);
-                    if (!asset)
-                    {
-                        MLogError(LoadStaticMesh, OS_TEXT("LoadModel: failed to create geometry asset: ") + geo_path);
-                        geometry_asset_list.push_back(nullptr);
-                        continue;
-                    }
-
-                    // 模型装配需要已就绪的几何句柄；几何数据从外部 .geometry 载入并纳入注册表。
-                    if (!asset->IsReady())
-                    {
-                        Geometry *geo = LoadGeometry(device, geometry_vertex_format, geo_path);
-                        if (!geo)
-                        {
-                            MLogError(LoadStaticMesh, OS_TEXT("LoadModel: failed to load geometry: ") + geo_path);
-                            asset->FailAsyncLoad("LoadModel synchronous geometry load failed");
-                            geometry_asset_list.push_back(nullptr);
-                            continue;
-                        }
-                        if (!asset->CommitGeometry(geo))
-                        {
-                            MLogError(LoadStaticMesh, OS_TEXT("LoadModel: failed to commit geometry asset: ") + geo_path);
-                            geometry_asset_list.push_back(nullptr);
-                            continue;
-                        }
-                    }
-
-                    geometry_asset_cache[gi] = asset;
-                }
-            }
+            const PackedPrimitive &pp = view.primitives[i];
+            const uint32_t gi = static_cast<uint32_t>(pp.geometry_index);
+            GeometryAsset *asset = geometry_asset_cache[gi];
 
             if (!asset)
             {
-                MLogError(LoadStaticMesh, OS_TEXT("LoadModel: missing geometry for primitive #") + OSString::numberOf(i) + OS_TEXT(" in ") + pack_path);
-                geometry_asset_list.push_back(nullptr);
-                continue;
+                AnsiString geo_file_ansi;
+                if (!GetModelPackString(view, view.geometries[gi].file_offset,
+                                        view.geometries[gi].file_length, geo_file_ansi))
+                {
+                    MLogError(LoadStaticMesh, OS_TEXT("LoadModel: invalid geometry path in GeometryTable row ")
+                              + OSString::numberOf(static_cast<int>(gi)) + OS_TEXT(": ") + pack_path);
+                    return false;
+                }
+
+                const OSString geo_path = base_dir.IsEmpty()
+                    ? ToOSString(geo_file_ansi.c_str())
+                    : (base_dir + OS_TEXT("/") + ToOSString(geo_file_ansi.c_str()));
+
+                if (!geo_registry)
+                {
+                    MLogError(LoadStaticMesh, OS_TEXT("LoadModel: missing geometry registry for external geometry: ") + geo_path);
+                    return false;
+                }
+
+                asset = geo_registry->GetOrLoad(geo_path, &geometry_vertex_format);
+                if (!asset)
+                {
+                    MLogError(LoadStaticMesh, OS_TEXT("LoadModel: failed to create geometry asset: ") + geo_path);
+                    return false;
+                }
+
+                if (!asset->IsReady())
+                {
+                    Geometry *geo = LoadGeometry(device, geometry_vertex_format, geo_path);
+                    if (!geo)
+                    {
+                        MLogError(LoadStaticMesh, OS_TEXT("LoadModel: failed to load geometry: ") + geo_path);
+                        asset->FailAsyncLoad("LoadModel synchronous geometry load failed");
+                        return false;
+                    }
+                    if (!asset->CommitGeometry(geo))
+                    {
+                        MLogError(LoadStaticMesh, OS_TEXT("LoadModel: failed to commit geometry asset: ") + geo_path);
+                        return false;
+                    }
+                }
+
+                geometry_asset_cache[gi] = asset;
             }
 
             geometry_asset_list.push_back(asset);
+            material_indices.push_back(pp.material_index);
         }
     }
 
-    const int32_t *node_prim = nullptr;
-    uint32_t node_prim_count = 0;
-    {
-        const uint8_t *ptr = nullptr;
-        uint32_t size = 0;
-        if (TryGetTableRange(payload, h.payload_size, node_prim_td, ptr, size))
-        {
-            node_prim = reinterpret_cast<const int32_t *>(ptr);
-            node_prim_count = size / static_cast<uint32_t>(sizeof(int32_t));
-        }
-    }
-
-    const int32_t *node_child = nullptr;
-    uint32_t node_child_count = 0;
-    {
-        const uint8_t *ptr = nullptr;
-        uint32_t size = 0;
-        if (TryGetTableRange(payload, h.payload_size, node_child_td, ptr, size))
-        {
-            node_child = reinterpret_cast<const int32_t *>(ptr);
-            node_child_count = size / static_cast<uint32_t>(sizeof(int32_t));
-        }
-    }
+    const int32_t *node_prim = view.node_prim_index;
+    const uint32_t node_prim_count = view.node_prim_index_count;
+    const int32_t *node_child = view.node_child_index;
+    const uint32_t node_child_count = view.node_child_index_count;
 
     scene_nodes.clear();
     {
-        const uint8_t *ptr = nullptr;
-        uint32_t size = 0;
-        if (!TryGetTableRange(payload, h.payload_size, node_td, ptr, size))
-            return false;
-        if (size % sizeof(PackedNode) != 0)
-            return false;
-
-        const auto *pn = reinterpret_cast<const PackedNode *>(ptr);
-        const uint32_t ncount = size / static_cast<uint32_t>(sizeof(PackedNode));
+        const PackedNode *pn = view.nodes;
+        const uint32_t ncount = view.node_count;
         scene_nodes.reserve(ncount);
 
         for (uint32_t i = 0; i < ncount; ++i)
@@ -454,20 +244,18 @@ static bool TryLoadModel(
                 node.boundsValid = true;
             }
 
-            if (pn[i].first_primitive >= 0 && pn[i].primitive_count >= 0)
+            if (pn[i].primitive_count > 0)
             {
                 const uint32_t first = static_cast<uint32_t>(pn[i].first_primitive);
                 const uint32_t count = static_cast<uint32_t>(pn[i].primitive_count);
-                if (first <= node_prim_count && count <= node_prim_count - first)
-                    node.primitiveIndices.assign(node_prim + first, node_prim + first + count);
+                node.primitiveIndices.assign(node_prim + first, node_prim + first + count);
             }
 
-            if (pn[i].first_child >= 0 && pn[i].child_count >= 0)
+            if (pn[i].child_count > 0)
             {
                 const uint32_t first = static_cast<uint32_t>(pn[i].first_child);
                 const uint32_t count = static_cast<uint32_t>(pn[i].child_count);
-                if (first <= node_child_count && count <= node_child_count - first)
-                    node.children.assign(node_child + first, node_child + first + count);
+                node.children.assign(node_child + first, node_child + first + count);
             }
 
             scene_nodes.push_back(std::move(node));
@@ -631,7 +419,7 @@ static bool BuildModelFromMiniPack(
             out_meta))
     {
         MLogError(LoadStaticMesh,
-            OS_TEXT("LoadModelAsPrimitiveAssets: MDL2 parse failed: ") + pack_path);
+            OS_TEXT("LoadModelAsPrimitiveAssets: MDL3 parse failed: ") + pack_path);
         delete mpm;
         return false;
     }
@@ -781,235 +569,88 @@ bool LoadModelFromStream(
     delete[] static_cast<char *>(pack_bytes);
     return result;
 }
-
-// ---- 自包含模型目录装配（严禁跨目录查找） ------------------------------------
+// ---- MDL3 自包含材质装配（显式 recipe/data 身份，严禁猜名字） --------------------
 
 namespace
 {
-    std::string LowerAsciiString(const std::string &s)
+    OSString MakeModelAssetPath(const OSString &model_dir, const std::string &relative)
     {
-        std::string out = s;
-        for (char &c : out)
-            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + ('a' - 'A'));
-        return out;
+        const int len = model_dir.Length();
+        if (len > 0 && (model_dir[len - 1] == OS_TEXT('/') || model_dir[len - 1] == OS_TEXT('\\')))
+            return model_dir + hgl::ToOSString(relative.c_str());
+        return model_dir + OS_TEXT("/") + hgl::ToOSString(relative.c_str());
     }
 
-    bool HasOsCharPrefixI(const os_char *file, const os_char *dir)
+    bool ReadMaterialSpecsFromMiniPack(hgl::io::minipack::MiniPackMemory *mpm,
+                                       const OSString &pack_name,
+                                       std::vector<ModelMaterialBindingSpec> &out_specs)
     {
-        const os_char *f = file;
-        const os_char *d = dir;
-        for (; *d != 0; ++f, ++d)
-        {
-            const os_char a = (*f >= L'A' && *f <= L'Z') ? static_cast<os_char>(*f + 32) : *f;
-            const os_char b = (*d >= L'A' && *d <= L'Z') ? static_cast<os_char>(*d + 32) : *d;
-            if (a != b)
-                return false;
-        }
-        return *f == (os_char)'\\' || *f == (os_char)'/';
-    }
+        out_specs.clear();
+        if (!mpm)
+            return false;
 
-    // "DamagedHelmet.0.Material_MR.material" → "Material_MR"
-    // 规则：去 `.material` 后缀；`<Scene>.<数字>.` 前缀剥掉；两段形态取最后一段。
-    std::string MaterialNameFromPackFile(const std::string &file)
-    {
-        std::string s = file;
-        static const char kSuffix[] = ".material";
-        const size_t kSuffixLen = sizeof(kSuffix) - 1;
-        if (s.size() > kSuffixLen &&
-            s.compare(s.size() - kSuffixLen, kSuffixLen, kSuffix) == 0)
-            s.erase(s.size() - kSuffixLen);
-
-        const size_t d1 = s.find('.');
-        if (d1 == std::string::npos)
-            return s;
-        const size_t d2 = s.find('.', d1 + 1);
-        if (d2 == std::string::npos)
-            return s.substr(d1 + 1);
-
-        bool numeric = d2 > d1 + 1;
-        for (size_t i = d1 + 1; i < d2 && numeric; ++i)
-            numeric = (s[i] >= '0' && s[i] <= '9');
-        return numeric ? s.substr(d2 + 1) : s;
-    }
-
-    // 配方名最后一段 == 材质名（ASCII 大小写不敏感）
-    bool RecipeMatchesMaterialName(const ::hgl::mtl::MaterialRecipe &recipe, const std::string &material_name)
-    {
-        const std::string &full = recipe.recipe_name;
-        const size_t dot = full.find_last_of('.');
-        const std::string last = (dot == std::string::npos) ? full : full.substr(dot + 1);
-        return LowerAsciiString(last) == LowerAsciiString(material_name);
-    }
-
-    // 只读 V2 MaterialTable（tag 9）：行序 = 材质下标；非 V2/缺表 ⇒ 空。
-    std::vector<std::string> ReadModelPackMaterialNames(hgl::io::minipack::MiniPackMemory *mpm)
-    {
-        std::vector<std::string> names;
-
-        const int32 header_idx  = mpm->FindFile(AnsiStringView("ModelPackHeader"));
+        const int32 header_idx = mpm->FindFile(AnsiStringView("ModelPackHeader"));
         const int32 payload_idx = mpm->FindFile(AnsiStringView("ModelPayload"));
         if (header_idx < 0 || payload_idx < 0)
-            return names;
+        {
+            MLogError(LoadStaticMesh, OS_TEXT("ReadModelPackMaterialSpecs: missing ModelPackHeader/ModelPayload: ") + pack_name);
+            return false;
+        }
 
-        const void *header_raw  = mpm->Map(header_idx);
+        const void *header_raw = mpm->Map(header_idx);
         const uint32 header_len = mpm->GetFileLength(header_idx);
-        const uint8_t *payload  = reinterpret_cast<const uint8_t *>(mpm->Map(payload_idx));
+        const void *payload_raw = mpm->Map(payload_idx);
         const uint32 payload_len = mpm->GetFileLength(payload_idx);
-        if (!header_raw || header_len < sizeof(ModelPackHeader) || !payload)
-            return names;
 
-        ModelPackHeader h{};
-        std::memcpy(&h, header_raw, sizeof(ModelPackHeader));
-        if (h.magic != kModelPackV2Magic || h.version_major != 2)
-            return names;
-        if (h.payload_size > payload_len ||
-            h.dir_offset > h.payload_size ||
-            h.dir_count * sizeof(ModelTableDesc) > h.payload_size - h.dir_offset)
-            return names;
-        if (h.material_count == 0)
-            return names;
-
-        const auto *dir = reinterpret_cast<const ModelTableDesc *>(payload + h.dir_offset);
-        const ModelTableDesc *mat_td  = FindTableDesc(dir, h.dir_count, ModelTableType::MaterialTable);
-        const ModelTableDesc *pool_td = FindTableDesc(dir, h.dir_count, ModelTableType::StringPool);
-        if (!mat_td || !pool_td)
-            return names;
-
-        const uint8_t *mat_ptr = nullptr;  uint32_t mat_size = 0;
-        const uint8_t *pool_ptr = nullptr; uint32_t pool_size = 0;
-        if (!TryGetTableRange(payload, h.payload_size, mat_td, mat_ptr, mat_size))
-            return names;
-        if (!TryGetTableRange(payload, h.payload_size, pool_td, pool_ptr, pool_size))
-            return names;
-        if (mat_size % sizeof(PackedMaterial) != 0)
-            return names;
-
-        const auto *pm = reinterpret_cast<const PackedMaterial *>(mat_ptr);
-        const uint32_t count = mat_size / static_cast<uint32_t>(sizeof(PackedMaterial));
-        names.reserve(count);
-        for (uint32_t i = 0; i < count; ++i)
+        ModelPackView view;
+        ModelPackDiagnostic diag;
+        if (!ParseModelPack(header_raw, header_len, payload_raw, payload_len, view, &diag))
         {
-            if (pm[i].file_offset > pool_size ||
-                pm[i].file_length > pool_size ||
-                pm[i].file_offset + pm[i].file_length > pool_size)
+            MLogError(LoadStaticMesh, OS_TEXT("ReadModelPackMaterialSpecs: invalid MDL3 pack (")
+                      + hgl::ToOSString(GetModelPackErrorName(diag.code))
+                      + OS_TEXT(" table=") + OSString::numberOf(diag.table_type)
+                      + OS_TEXT(" row=") + OSString::numberOf(diag.row == 0xFFFFFFFFu ? -1 : static_cast<int32_t>(diag.row))
+                      + OS_TEXT("): ") + pack_name);
+            return false;
+        }
+
+        out_specs.reserve(view.material_count);
+        for (uint32_t i = 0; i < view.material_count; ++i)
+        {
+            const PackedMaterial &pm = view.materials[i];
+            ModelMaterialBindingSpec spec;
+            AnsiString recipe;
+            if (!GetModelPackString(view, pm.recipe_offset, pm.recipe_length, recipe))
+                return false;
+            spec.recipe_file.assign(recipe.c_str(), recipe.Length());
+
+            if (pm.data_length > 0)
             {
-                names.clear();
-                return names;
+                AnsiString data;
+                if (!GetModelPackString(view, pm.data_offset, pm.data_length, data))
+                    return false;
+                spec.data_file.assign(data.c_str(), data.Length());
+                spec.data_row = pm.data_row;
             }
-            const std::string file(reinterpret_cast<const char *>(pool_ptr + pm[i].file_offset),
-                                   pm[i].file_length);
-            names.push_back(MaterialNameFromPackFile(file));
+
+            if (pm.name_index >= 0)
+            {
+                AnsiString name;
+                if (GetModelPackName(view, pm.name_index, name))
+                    spec.name.assign(name.c_str(), name.Length());
+            }
+            out_specs.push_back(std::move(spec));
         }
-        return names;
-    }
-
-// ---- 内存索引探索辅助：命中走索引，未命中回退 OS 扫描（行为是超集） ----------
-
-    /// 折叠路径字符：'\\' 归 '/'、ASCII 大写归小写 —— 与索引键口径一致。
-    inline os_char FoldOsPathChar(os_char c)
-    {
-        if (c == OS_TEXT('\\')) return OS_TEXT('/');
-        if (c >= OS_TEXT('A') && c <= OS_TEXT('Z'))
-            return (os_char)(c + (OS_TEXT('a') - OS_TEXT('A')));
-        return c;
-    }
-
-    /// 绝对路径启发式（盘符 / 起始分隔符）。误判只会导致前缀比对失败 → 回退。
-    inline bool LooksAbsoluteOsPath(const OSString &p)
-    {
-        if (p.Length() >= 2 && p[1] == OS_TEXT(':')) return true;
-        if (p.Length() >= 1 && FoldOsPathChar(p[0]) == OS_TEXT('/')) return true;
-        return false;
-    }
-
-    /// `dir` 位于 `root` 之下时，截出 '/' 分隔的相对逻辑目录（保留原始大小写）。
-    static bool MakeLogicalDirUnderRoot(const OSString &root, const OSString &dir, U8String &out)
-    {
-        out.Clear();
-        const int n = root.Length();
-        const int m = dir.Length();
-        if (n <= 0 || m < n) return false;
-        for (int i = 0; i < n; ++i)
-            if (FoldOsPathChar(dir[i]) != FoldOsPathChar(root[i])) return false;
-        int skip = n;
-        if (m > n)
-        {
-            if (FoldOsPathChar(dir[n]) != OS_TEXT('/')) return false;  // 兄弟目录（res_xxx）
-            ++skip;
-        }
-        int end = m;
-        while (end > skip && FoldOsPathChar(dir[end - 1]) == OS_TEXT('/')) --end;
-        if (end <= skip) return false;                                 // 模型就在挂载根：无逻辑目录
-        out = hgl::ToU8String(dir.SubString(skip, end - skip));
-        for (int i = 0; i < out.Length(); ++i)
-            if (out[i] == u8char('\\')) out[i] = u8char('/');
-        return true;
-    }
-
-    /// ASCII 折叠相等（与索引键同口径），用于按名字比对逻辑路径。
-    static inline bool U8FoldedEqual(const U8String &a, const U8String &b)
-    {
-        if (a.Length() != b.Length()) return false;
-        for (int i = 0; i < a.Length(); ++i)
-        {
-            u8char x = a[i], y = b[i];
-            if (x >= (u8char)'A' && x <= (u8char)'Z') x += 32;
-            if (y >= (u8char)'A' && y <= (u8char)'Z') y += 32;
-            if (x != y) return false;
-        }
-        return true;
-    }
-
-    /// 内存索引探测结果：模型目录映射到挂载根下的逻辑目录。
-    struct IndexProbe
-    {
-        asset::AssetSource *src = nullptr;   ///<空 ⇒ 未挂载/无索引，走 OS 老路径
-        OSString            root;            ///<挂载根绝对路径
-        U8String            logical_dir;     ///<'/' 分隔、保留大小写的逻辑目录
-    };
-
-    /// 把 `model_dir` 映射到挂载根下的逻辑目录；映射不上 ⇒ `probe.src` 为空。
-    /// `pack_name` 非空 ⇒ 探测该具名挂载（包裹 URI 场景）；为空 ⇒ 默认 "res"。
-    static bool ProbeIndexedModelDir(const OSString &model_dir, IndexProbe &probe,
-                                     const char *pack_name = nullptr)
-    {
-        asset::AssetSource *s = GetMountedAssetSource(pack_name);
-        if (!s || !s->HasIndexTable())
-            return false;
-
-        OSString cur;
-        if (!hgl::filesystem::GetCurrentPath(cur))
-            return false;
-
-        OSString root;
-        if (pack_name && GetAssetMountRoot(AnsiString(pack_name), root))
-        {
-            if (!LooksAbsoluteOsPath(root))
-                root = hgl::filesystem::JoinPathWithFilename(cur, root);
-        }
-        else
-            root = hgl::filesystem::JoinPathWithFilename(cur,
-                                                         OSString(DEFAULT_ASSET_SOURCE_ROOT));
-        probe.root = root;
-        const OSString dir_abs = LooksAbsoluteOsPath(model_dir)
-            ? model_dir
-            : hgl::filesystem::JoinPathWithFilename(cur, model_dir);
-
-        if (!MakeLogicalDirUnderRoot(probe.root, dir_abs, probe.logical_dir))
-            return false;
-
-        probe.src = s;
         return true;
     }
 }
 
-bool ReadModelPackMaterialNamesFromBytes(const void               *pack_bytes,
-                                         const uint32              pack_size,
-                                         const OSString           &pack_name,
-                                         std::vector<std::string> &out_names)
+bool ReadModelPackMaterialSpecsFromBytes(const void             *pack_bytes,
+                                         const uint32            pack_size,
+                                         const OSString         &pack_name,
+                                         std::vector<ModelMaterialBindingSpec> &out_specs)
 {
-    out_names.clear();
-
+    out_specs.clear();
     if (!pack_bytes || pack_size == 0)
         return false;
 
@@ -1017,246 +658,200 @@ bool ReadModelPackMaterialNamesFromBytes(const void               *pack_bytes,
         hgl::io::minipack::GetMiniPackMemoryFromBytes(pack_name, pack_bytes, pack_size);
     if (!mpm)
     {
-        MLogError(LoadStaticMesh,
-            OS_TEXT("ReadModelPackMaterialNamesFromBytes: 无法打开模型包字节 ") + pack_name);
+        MLogError(LoadStaticMesh, OS_TEXT("ReadModelPackMaterialSpecs: cannot open pack bytes: ") + pack_name);
         return false;
     }
-
-    out_names = ReadModelPackMaterialNames(mpm);
+    const bool ok = ReadMaterialSpecsFromMiniPack(mpm, pack_name, out_specs);
     delete mpm;
-    return !out_names.empty();
+    return ok;
 }
 
 bool ResolveSelfContainedModelMaterials(
-    GraphicsContext                &ctx,
-    const std::vector<std::string> &material_names,
-    const OSString                 &model_dir,
-    const OSString                 &material_data_block_hint,
-    SelfContainedModelMaterials    &out)
+    GraphicsContext                             &ctx,
+    const std::vector<ModelMaterialBindingSpec> &specs,
+    const OSString                              &model_dir,
+    SelfContainedModelMaterials                 &out)
 {
     out = SelfContainedModelMaterials();
-
-    if (material_names.empty() || model_dir.IsEmpty())
+    if (model_dir.IsEmpty())
     {
-        MLogError(LoadStaticMesh,
-            OS_TEXT("ResolveSelfContainedModelMaterials: 材质名列表或模型目录为空"));
+        MLogError(LoadStaticMesh, OS_TEXT("ResolveSelfContainedModelMaterials: model directory is empty"));
         return false;
     }
 
-    // 内存索引探测：只用于圈定路径口径；装载与否由注册表说了算。
-    IndexProbe probe;
-    const bool indexed = ProbeIndexedModelDir(model_dir, probe);
+    const size_t count = specs.size();
+    out.recipes.resize(count);
+    out.bindings.resize(count);
+    out.table.assign(count, nullptr);
+    out.errors.assign(count, ::hgl::mtl::MaterialErrorKind::None);
+    if (count == 0)
+        return true;
 
-    asset::AssetSource  *idx_src     = indexed ? probe.src : nullptr;
-    const OSString       idx_root    = probe.root;
-    const U8String       logical_dir = probe.logical_dir;
-
-    // 3. 配方集合：只认注册表 —— 索引口径命中的路径先问表，空手回退
-    //    「注册表全量 + 目录前缀过滤」。本函数永不触发装载（碰盘由调用方负责）。
-    std::vector<const ::hgl::mtl::MaterialRecipe *> dir_recipes;
     const ::hgl::mtl::MaterialRecipeRegistry *registry = ctx.GetMaterialRecipeRegistry();
+    ::hgl::mtl::MaterialDataBlockRegistry *blocks = ctx.GetMaterialDataBlockRegistry();
+    GlobalSSBOBufferRegistry *pool = ctx.GetGlobalSSBOBufferRegistry();
     if (!registry)
     {
-        MLogError(LoadStaticMesh,
-            OS_TEXT("ResolveSelfContainedModelMaterials: GraphicsContext 注册表未就绪"));
+        MLogError(LoadStaticMesh, OS_TEXT("ResolveSelfContainedModelMaterials: recipe registry unavailable: ") + model_dir);
         return false;
     }
 
-    if (idx_src)
+    for (size_t i = 0; i < count; ++i)
     {
-        hgl::ManagedArray<hgl::asset::AssetIndexEntry> recipe_entries;
-        idx_src->FindInDirectory(logical_dir, hgl::asset::AssetType::MaterialRecipe, recipe_entries);
-        for (int i = 0; i < recipe_entries.GetCount(); ++i)
+        const ModelMaterialBindingSpec &spec = specs[i];
+        const OSString recipe_path = MakeModelAssetPath(model_dir, spec.recipe_file);
+        const OSString data_path = spec.data_file.empty()
+            ? OSString()
+            : MakeModelAssetPath(model_dir, spec.data_file);
+
+        ::hgl::mtl::MaterialErrorKind kind = ::hgl::mtl::MaterialErrorKind::None;
+        const ::hgl::mtl::MaterialRecipe *picked = nullptr;
+        GlobalSSBOBinding binding{};
+
+        const ::hgl::mtl::MaterialRecipeAsset *recipe_asset = registry->FindAssetByPath(recipe_path);
+        if (!recipe_asset || !recipe_asset->IsReady())
         {
-            const OSString path = idx_root + OS_TEXT("/") +
-                                  hgl::ToOSString(recipe_entries[i]->physical_path);
-            const ::hgl::mtl::MaterialRecipeAsset *asset = registry->FindAssetByPath(path);
-            if (asset) dir_recipes.push_back(&asset->GetRecipe());
+            // Missing file / parse failure / unresolved parent all leave no usable recipe.
+            // Domain-related errors are normalized by the recipe layer (orange) when present.
+            kind = ::hgl::mtl::MaterialErrorKind::MissingMaterialSource;
         }
-    }
-    if (dir_recipes.empty())
-    {
-        for (int i = 0; i < registry->GetCount(); ++i)
+        else
         {
-            const ::hgl::mtl::MaterialRecipeAsset *asset = registry->GetAssetAt(i);
-            if (asset && HasOsCharPrefixI(asset->GetSourcePath().c_str(), model_dir.c_str()))
-                dir_recipes.push_back(&asset->GetRecipe());
-        }
-    }
-    if (dir_recipes.empty())
-    {
-        MLogError(LoadStaticMesh,
-            OS_TEXT("ResolveSelfContainedModelMaterials: 模型目录的配方尚未装载 ") + model_dir);
-        return false;
-    }
+            picked = &recipe_asset->GetRecipe();
 
-    // 4. 材质数据块：同样只认注册表 —— 索引口径先问表；空手回退 hint 直查 /
-    //    「注册表全量 + 目录前缀 + 块扩展名」过滤。命中判据与车道落地键同源
-    //    （`FindAssetByPath` 折叠绝对路径/大小写/分隔符，口径拼写差异无害）。
-    ::hgl::mtl::MaterialDataBlockRegistry *blocks = ctx.GetMaterialDataBlockRegistry();
-    GlobalSSBOBufferRegistry       *pool   = ctx.GetGlobalSSBOBufferRegistry();
-    if (!blocks || !pool)
-    {
-        MLogError(LoadStaticMesh,
-            OS_TEXT("ResolveSelfContainedModelMaterials: GraphicsContext 注册表未就绪"));
-        return false;
-    }
-
-    OSString block_uri;
-    if (idx_src)
-    {
-        hgl::ManagedArray<hgl::asset::AssetIndexEntry> block_entries;
-        idx_src->FindInDirectory(logical_dir, hgl::asset::AssetType::MaterialData, block_entries);
-
-        OSString cand;
-        if (!material_data_block_hint.IsEmpty())
-        {
-            const U8String want = logical_dir + U8String(u8"/") +
-                                  hgl::ToU8String(material_data_block_hint);
-            for (int i = 0; i < block_entries.GetCount(); ++i)
+            ::hgl::mtl::ResolvedMaterial definition{};
+            if (::hgl::mtl::ResolveMaterialFromRecipe(*picked, definition))
             {
-                if (U8FoldedEqual(block_entries[i]->logical_path, want))
-                {
-                    cand = idx_root + OS_TEXT("/") +
-                           hgl::ToOSString(block_entries[i]->physical_path);
-                    break;
-                }
+                const ::hgl::mtl::MaterialErrorKind texture_error =
+                    ::hgl::mtl::ClassifyMaterialResourceError(definition, *picked);
+                if (texture_error != ::hgl::mtl::MaterialErrorKind::None)
+                    kind = texture_error;
             }
-        }
-        else if (block_entries.GetCount() == 1)
-        {
-            cand = idx_root + OS_TEXT("/") +
-                   hgl::ToOSString(block_entries[0]->physical_path);
-        }
-
-        if (!cand.IsEmpty() && blocks->FindAssetByPath(cand))
-            block_uri = OSString(OS_TEXT("mtldata:file:")) + cand;
-    }
-
-        if (block_uri.IsEmpty())
-        {
-            if (!material_data_block_hint.IsEmpty())
+            else
             {
-                // 旁挂块可能是源码形态（.toml）也可能是 BAKE 产物（.fb/.mdb），
-                // 逐个后缀探测，不能只认 .material_data.toml 一种拼法。
-                static const os_char *const kSuffixes[] = {
-                    OS_TEXT(".material_data.toml"),
-                    OS_TEXT(".material_data.fb"),
-                    OS_TEXT(".material_data.mdb"),
-                };
-                for (const os_char *suffix : kSuffixes)
+                kind = ::hgl::mtl::MaterialErrorKind::UnknownMaterialDomain;
+            }
+
+            // Required self-contained texture files are explicit content of the recipe.
+            // Detect missing files before rendering so they become classified fallback
+            // instead of silently degrading to handle 0. URI-scheme resources (rtex:,
+            // texfile:, pack(...) etc.) are validated by their own resolver later.
+            if (kind == ::hgl::mtl::MaterialErrorKind::None)
+            {
+                const auto &spec = recipe_asset->GetSpec();
+                for (int ti = 0; ti < spec.textures.GetCount(); ++ti)
                 {
-                    const OSString want = model_dir + OS_TEXT("\\") +
-                                          material_data_block_hint + suffix;
-                    if (blocks->FindAssetByPath(want))
+                    const ::hgl::mtl::RecipeTextureSpec *tex = spec.textures[ti];
+                    if (!tex || !tex->resource_id.present || tex->resource_id.value.IsEmpty())
+                        continue;
+                    const bool required = !tex->required.present || tex->required.value;
+                    if (!required)
+                        continue;
+                    const AnsiString &rid = tex->resource_id.value;
+                    bool plain_relative = true;
+                    for (int c = 0; c < rid.Length(); ++c)
                     {
-                        block_uri = OSString(OS_TEXT("mtldata:file:")) + want;
+                        if (rid[c] == ':' || rid[c] == '/' || rid[c] == '\\')
+                        {
+                            plain_relative = false;
+                            break;
+                        }
+                    }
+                    if (!plain_relative)
+                        continue;
+                    const std::string rel(reinterpret_cast<const char *>(rid.c_str()), rid.Length());
+                    if (!hgl::filesystem::FileExist(MakeModelAssetPath(model_dir, rel)))
+                    {
+                        kind = ::hgl::mtl::MaterialErrorKind::MissingTextureResource;
                         break;
                     }
                 }
             }
-        else
+        }
+
+        if (kind == ::hgl::mtl::MaterialErrorKind::None && !spec.data_file.empty())
         {
-            int found = 0;
-            for (int i = 0; i < blocks->GetCount(); ++i)
+            if (!blocks)
             {
-                ::hgl::mtl::MaterialDataBlockAsset *b = blocks->GetAssetAt(i);
-                if (!b || b->GetSourcePath().IsEmpty())
-                    continue;
-                if (!HasOsCharPrefixI(b->GetSourcePath().c_str(), model_dir.c_str()))
-                    continue;
-                const OSString &p = b->GetSourcePath();
-                if (!p.EndsWith(OS_TEXT(".material_data.toml"))
-                 && !p.EndsWith(OS_TEXT(".mdb"))
-                 && !p.EndsWith(OS_TEXT(".fb")))
-                    continue;
-                block_uri = OSString(OS_TEXT("mtldata:file:")) + p;
-                ++found;
-            }
-            if (found > 1)
-            {
-                MLogError(LoadStaticMesh,
-                    OS_TEXT("ResolveSelfContainedModelMaterials: 模型目录有多个 material_data 块，必须指定块名: ")
-                    + model_dir);
+                MLogError(LoadStaticMesh, OS_TEXT("ResolveSelfContainedModelMaterials: material data registry unavailable: ") + model_dir);
                 return false;
             }
+
+            const ::hgl::mtl::MaterialDataBlockAsset *block = blocks->FindAssetByPath(data_path);
+            if (!block || block->IsFailed())
+            {
+                kind = ::hgl::mtl::MaterialErrorKind::MissingMaterialData;
+            }
+            else if (spec.data_row < 0
+                  || static_cast<uint32_t>(spec.data_row) >= block->GetRowCount())
+            {
+                kind = ::hgl::mtl::MaterialErrorKind::InvalidMaterialDataRow;
+            }
+            else
+            {
+                if (!pool)
+                {
+                    MLogError(LoadStaticMesh, OS_TEXT("ResolveSelfContainedModelMaterials: SSBO pool unavailable: ") + model_dir);
+                    return false;
+                }
+                const OSString uri = OSString(OS_TEXT("mtldata:file:")) + data_path;
+                if (!blocks->GetRowBinding(pool, uri, static_cast<uint32_t>(spec.data_row), binding))
+                    kind = ::hgl::mtl::MaterialErrorKind::InvalidMaterialDataRow;
+            }
+        }
+
+        if (kind == ::hgl::mtl::MaterialErrorKind::None)
+        {
+            out.recipes[i] = *picked;
+            out.recipes[i].material_ssbo_binding = binding;
+            out.bindings[i] = binding;
+            out.table[i] = &out.recipes[i];
+            MLogInfo(LoadStaticMesh, OS_TEXT("ResolveSelfContainedModelMaterials: material[")
+                + OSString::numberOf(static_cast<int>(i)) + OS_TEXT("] recipe=") + recipe_path
+                + OS_TEXT(" data=") + (data_path.IsEmpty() ? OSString(OS_TEXT("<none>")) : data_path)
+                + OS_TEXT(" row=") + OSString::numberOf(static_cast<int>(spec.data_row)));
+        }
+        else
+        {
+            out.errors[i] = kind;
+            if (!::hgl::mtl::BuildFallbackMaterialRecipe(out.recipes[i], kind))
+            {
+                MLogError(LoadStaticMesh, OS_TEXT("ResolveSelfContainedModelMaterials: failed to build fallback recipe: ")
+                          + model_dir + OS_TEXT(" material=") + OSString::numberOf(static_cast<int>(i)));
+                return false;
+            }
+            out.bindings[i] = GlobalSSBOBinding{};
+            out.table[i] = &out.recipes[i];
+            const ::hgl::mtl::FallbackMaterialRule &rule = ::hgl::mtl::GetFallbackMaterialRule(kind);
+            MLogError(LoadStaticMesh, OS_TEXT("[MaterialFallback] model=") + model_dir
+                + OS_TEXT(" material_row=") + OSString::numberOf(static_cast<int>(i))
+                + OS_TEXT(" name=") + hgl::ToOSString(spec.name.c_str())
+                + OS_TEXT(" recipe=") + recipe_path
+                + OS_TEXT(" data=") + (data_path.IsEmpty() ? OSString(OS_TEXT("<none>")) : data_path)
+                + OS_TEXT(" row=") + OSString::numberOf(static_cast<int>(spec.data_row))
+                + OS_TEXT(" error=") + hgl::ToOSString(rule.marker_name)
+                + OS_TEXT(" fallback_domain=") + hgl::ToOSString(::hgl::mtl::GetMaterialDomainName(rule.domain)));
         }
     }
-
-    if (block_uri.IsEmpty())
-    {
-        MLogError(LoadStaticMesh,
-            OS_TEXT("ResolveSelfContainedModelMaterials: 模型目录的 material_data 块尚未装载 ") + model_dir);
-        return false;
-    }
-
-    // 5. 逐材质：名字匹配配方 + 行号 = 材质下标取绑定
-    const size_t count = material_names.size();
-    out.recipes.resize(count);
-    out.bindings.resize(count);
-    out.table.resize(count, nullptr);
 
     for (size_t i = 0; i < count; ++i)
     {
-        const ::hgl::mtl::MaterialRecipe *picked = nullptr;
-        for (const ::hgl::mtl::MaterialRecipe *r : dir_recipes)
+        if (out.errors[i] == ::hgl::mtl::MaterialErrorKind::None)
         {
-            if (RecipeMatchesMaterialName(*r, material_names[i]))
-            {
-                picked = r;
-                break;
-            }
+            out.fallback = &out.recipes[i];
+            break;
         }
-        if (!picked && dir_recipes.size() == 1)
-            picked = dir_recipes[0];   // 单配方目录（单材质模型的常见形态）
-        if (!picked)
-        {
-            MLogError(LoadStaticMesh,
-                OS_TEXT("ResolveSelfContainedModelMaterials: 目录内没有配方匹配材质 ")
-                + model_dir + OS_TEXT(" material=") + hgl::ToOSString(material_names[i].c_str()));
-            return false;
-        }
-
-        GlobalSSBOBinding binding{};
-        if (!blocks->GetRowBinding(pool, block_uri, static_cast<uint32_t>(i), binding))
-        {
-            MLogError(LoadStaticMesh,
-                OS_TEXT("ResolveSelfContainedModelMaterials: 材质数据行绑定失败 row=")
-                + OSString::numberOf(static_cast<int>(i)) + OS_TEXT(" block=") + block_uri);
-            return false;
-        }
-
-        out.recipes[i] = *picked;
-        out.recipes[i].material_ssbo_binding = binding;
-        out.bindings[i] = binding;
-        out.table[i] = &out.recipes[i];
-
-        MLogInfo(LoadStaticMesh,
-            OS_TEXT("ResolveSelfContainedModelMaterials: material[")
-            + OSString::numberOf(static_cast<int>(i)) + OS_TEXT("] ")
-            + hgl::ToOSString(material_names[i].c_str())
-            + OS_TEXT(" → ") + hgl::ToOSString(picked->recipe_name.c_str()));
     }
-
-    out.fallback = &out.recipes[0];
-    MLogInfo(LoadStaticMesh,
-        OS_TEXT("ResolveSelfContainedModelMaterials: ") + model_dir
-        + OS_TEXT(" materials=") + OSString::numberOf(static_cast<int>(count))
-        + OS_TEXT(" block=") + block_uri);
     return true;
 }
 
 bool BuildSelfContainedModelMaterials(
-    GraphicsContext             &ctx,
-    const OSString              &pack_path,
-    const char                  *material_data_block_hint,
-    SelfContainedModelMaterials &out)
+    GraphicsContext              &ctx,
+    const OSString               &pack_path,
+    SelfContainedModelMaterials  &out)
 {
     out = SelfContainedModelMaterials();
 
-    // 「扫模型目录找配方与数据块」需要磁盘目录概念：包裹 URI 先经挂载索引
-    // 反查转成物理路径（目录型包裹的包内路径就是真实文件树）；转译失败
-    // （归档型包裹 / 未挂载 / 身份缺失）明确报错，而不是留下误导性的「文件打不开」。
     const hgl::asset::AssetURI uri = hgl::asset::AssetURI::Parse(pack_path);
     OSString model_path = pack_path;
     if (uri.IsMounted())
@@ -1264,62 +859,88 @@ bool BuildSelfContainedModelMaterials(
         if (!ResolveAssetPhysicalPath(pack_path, model_path) || model_path.IsEmpty())
         {
             MLogError(LoadStaticMesh,
-                OS_TEXT("BuildSelfContainedModelMaterials: 包裹 URI 无法转译物理路径: ") + pack_path);
+                OS_TEXT("BuildSelfContainedModelMaterials: cannot resolve mounted pack path: ") + pack_path);
             return false;
         }
     }
 
-    // 模型目录 = pack 所在目录（唯一的资源来源目录）
     const OSString model_dir = hgl::filesystem::Path(model_path).GetParent().ToOSString();
     if (model_dir.IsEmpty())
     {
-        MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: 无法取得模型目录 ") + pack_path);
+        MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: cannot resolve model directory: ") + pack_path);
         return false;
     }
 
-    hgl::io::minipack::MiniPackMemory *mpm =
-        hgl::io::minipack::GetMiniPackMemory(model_path);
+    hgl::io::minipack::MiniPackMemory *mpm = hgl::io::minipack::GetMiniPackMemory(model_path);
     if (!mpm)
     {
-        MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: 无法打开模型包 ") + pack_path);
+        MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: cannot open model pack: ") + pack_path);
         return false;
     }
-    std::vector<std::string> material_names = ReadModelPackMaterialNames(mpm);
+    std::vector<ModelMaterialBindingSpec> specs;
+    const bool parsed = ReadMaterialSpecsFromMiniPack(mpm, pack_path, specs);
     delete mpm;
-    if (material_names.empty())
+    if (!parsed)
+        return false;
+    if (specs.empty())
+        return true;
+
+    ::hgl::mtl::MaterialRecipeRegistry *registry = ctx.GetMaterialRecipeRegistry();
+    ::hgl::mtl::MaterialDataBlockRegistry *blocks = ctx.GetMaterialDataBlockRegistry();
+    ::hgl::mtl::MaterialAsyncLoadLane *lane = ctx.GetMaterialAsyncLoadLane();
+    if (!registry || !blocks)
     {
-        MLogError(LoadStaticMesh,
-            OS_TEXT("BuildSelfContainedModelMaterials: MaterialTable 缺失或为空（非 MDL2 模型包）")
-            + pack_path);
+        MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: material registries unavailable: ") + pack_path);
         return false;
     }
+    const bool use_lane = lane && lane->EnsureStarted();
+    bool any_posted = false;
 
-    // 装载触发段：本节是全函数唯一碰盘的地方。索引在档的配方与数据块逐个补载；
-    // 无索引 / 索引空手 ⇒ 整目录装载（老行为）。数据块只建句柄不碰 GPU
-    // （上传仍由 `GetRowBinding` → `GetOrLoadURI` 惰性执行）。异步路径不走这里——
-    // 配方与数据块由材质车道扇出落地，门禁放行后直接调 `ResolveSelfContainedModelMaterials`。
-    //
-    // 补载优先走材质车道（读盘+解析在工作线程，本线程只泵提交）；车道起不来
-    // （无设备/工具进程）⇒ 退回主线程同步装载。本函数是阻塞式一次性调用，
-    // 投递后原地泵到在途清零再核验落地。
-    IndexProbe probe;
-    bool landed_from_index = false;
-    bool blocks_from_index = false;
-    ::hgl::mtl::MaterialRecipeRegistry    *registry = ctx.GetMaterialRecipeRegistry();
-    ::hgl::mtl::MaterialDataBlockRegistry *blocks   = ctx.GetMaterialDataBlockRegistry();
-    ::hgl::mtl::MaterialAsyncLoadLane     *lane     = ctx.GetMaterialAsyncLoadLane();
-    const bool use_lane = (registry || blocks) && lane && lane->EnsureStarted();
+    for (const ModelMaterialBindingSpec &spec : specs)
+    {
+        const OSString recipe_path = MakeModelAssetPath(model_dir, spec.recipe_file);
+        if (!registry->FindAssetByPath(recipe_path))
+        {
+            if (use_lane)
+            {
+                if (!lane->BeginRecipeFile(recipe_path))
+                    MLogWarning(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: recipe submit failed: ") + recipe_path);
+                any_posted = true;
+            }
+            else if (!ctx.LoadMaterialRecipeFile(recipe_path))
+            {
+                // Missing/malformed recipes are terminal material faults resolved below.
+                MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: recipe load failed: ") + recipe_path);
+            }
+        }
 
-    // 原地泵送：IO 完成回调 + 车道解析成品提交，直到在途清零（或预算耗尽）。
-    auto drain_lane = [&]()
+        if (!spec.data_file.empty())
+        {
+            const OSString data_path = MakeModelAssetPath(model_dir, spec.data_file);
+            if (!blocks->FindAssetByPath(data_path))
+            {
+                if (use_lane)
+                {
+                    if (!lane->BeginDataBlockFile(data_path))
+                        MLogWarning(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: data block submit failed: ") + data_path);
+                    any_posted = true;
+                }
+                else if (!blocks->LoadFile(data_path))
+                {
+                    MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: data block load failed: ") + data_path);
+                }
+            }
+        }
+    }
+
+    if (use_lane && any_posted)
     {
         hgl::LoadedFileManager *file_manager = ctx.GetLoadedFileManager();
         for (int spin = 0; ctx.IsMaterialAsyncLoadPending(); ++spin)
         {
-            if (spin >= 15000)   // ≈30s 预算：本地盘的配方批次应在秒级内落地
+            if (spin >= 15000)
             {
-                MLogWarning(LoadStaticMesh,
-                    OS_TEXT("BuildSelfContainedModelMaterials: 材质车道在途超时，按已落地内容继续"));
+                MLogWarning(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: material lane pending timeout"));
                 break;
             }
             if (file_manager)
@@ -1327,159 +948,15 @@ bool BuildSelfContainedModelMaterials(
             ctx.PumpMaterialAsyncLoadLane();
             hgl::SleepSecond(0.002);
         }
-        if (registry)
-            registry->FinalizePending();   // 批次边界收尾：子配方可能先于父配方落地
-    };
+    }
+    registry->FinalizePending();
 
-    hgl::ManagedArray<OSString> recipe_paths;
-    hgl::ManagedArray<OSString> block_paths;
-    if (ProbeIndexedModelDir(model_dir, probe,
-                             uri.IsMounted() ? uri.pack_name.c_str() : nullptr))
+    if (!ResolveSelfContainedModelMaterials(ctx, specs, model_dir, out))
     {
-        hgl::ManagedArray<hgl::asset::AssetIndexEntry> entries;
-        probe.src->FindInDirectory(probe.logical_dir,
-                                   hgl::asset::AssetType::MaterialRecipe, entries);
-        for (int i = 0; i < entries.GetCount(); ++i)
-            recipe_paths.Create(probe.root + OS_TEXT("/") +
-                                hgl::ToOSString(entries[i]->physical_path));
-
-        // 数据块：把本目录索引在档的块全部补载进注册表，选哪一块由
-        // `ResolveSelfContainedModelMaterials` 按 hint / 唯一性在注册表里定夺。
-        if (blocks)
-        {
-            entries.Clear();
-            probe.src->FindInDirectory(probe.logical_dir,
-                                       hgl::asset::AssetType::MaterialData, entries);
-            for (int i = 0; i < entries.GetCount(); ++i)
-                block_paths.Create(probe.root + OS_TEXT("/") +
-                                   hgl::ToOSString(entries[i]->physical_path));
-        }
-    }
-
-    bool any_posted = false;
-    if (registry)
-    {
-        for (int i = 0; i < recipe_paths.GetCount(); ++i)
-        {
-            const OSString &path = *recipe_paths[i];
-            if (registry->FindAssetByPath(path))
-            {
-                landed_from_index = true;
-                continue;
-            }
-            if (use_lane)
-            {
-                if (!lane->BeginRecipeFile(path))
-                    MLogWarning(LoadStaticMesh,
-                        OS_TEXT("BuildSelfContainedModelMaterials: 索引配方投递失败 ") + path);
-                any_posted = true;
-                continue;
-            }
-            if (!ctx.LoadMaterialRecipeFile(path))
-            {
-                MLogWarning(LoadStaticMesh,
-                    OS_TEXT("BuildSelfContainedModelMaterials: 索引配方加载失败 ") + path);
-                continue;
-            }
-            landed_from_index = true;
-        }
-        if (!use_lane && recipe_paths.GetCount() > 0)
-            registry->FinalizePending();   // 连续 LoadFile 的收尾：子配方可能先于父配方
-    }
-    if (blocks)
-    {
-        for (int i = 0; i < block_paths.GetCount(); ++i)
-        {
-            const OSString &path = *block_paths[i];
-            if (blocks->FindAssetByPath(path))
-            {
-                blocks_from_index = true;
-                continue;
-            }
-            if (use_lane)
-            {
-                if (!lane->BeginDataBlockFile(path))
-                    MLogWarning(LoadStaticMesh,
-                        OS_TEXT("BuildSelfContainedModelMaterials: 索引数据块投递失败 ") + path);
-                any_posted = true;
-                continue;
-            }
-            if (!blocks->LoadFile(path))
-            {
-                MLogWarning(LoadStaticMesh,
-                    OS_TEXT("BuildSelfContainedModelMaterials: 索引数据块加载失败 ") + path);
-                continue;
-            }
-            blocks_from_index = true;
-        }
-    }
-    MLogInfo(LoadStaticMesh,
-        OS_TEXT("BuildSelfContainedModelMaterials: lane=") + OSString::numberOf(use_lane ? 1 : 0)
-            + OS_TEXT(" idxRecipes=") + OSString::numberOf(recipe_paths.GetCount())
-            + OS_TEXT(" idxBlocks=") + OSString::numberOf(block_paths.GetCount())
-            + OS_TEXT(" posted=") + OSString::numberOf(any_posted ? 1 : 0));
-    if (use_lane && any_posted)
-    {
-        drain_lane();
-        for (int i = 0; i < recipe_paths.GetCount(); ++i)
-            if (registry && registry->FindAssetByPath(*recipe_paths[i]))
-                landed_from_index = true;
-        for (int i = 0; i < block_paths.GetCount(); ++i)
-            if (blocks && blocks->FindAssetByPath(*block_paths[i]))
-                blocks_from_index = true;
-    }
-    if (!landed_from_index)
-    {
-        if (use_lane)
-        {
-            if (lane->BeginRecipeDirectory(model_dir) < 0)
-            {
-                MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: 配方目录投递失败 ") + model_dir);
-                return false;
-            }
-            drain_lane();
-        }
-        else
-        {
-            int recipe_files = 0, recipe_errors = 0;
-            if (!ctx.LoadMaterialRecipeDirectory(model_dir, &recipe_files, &recipe_errors))
-            {
-                MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: 配方目录加载失败 ") + model_dir);
-                return false;
-            }
-        }
-    }
-    if (blocks && !blocks_from_index)
-    {
-        if (use_lane)
-        {
-            if (lane->BeginDataBlockDirectory(model_dir) < 0)
-            {
-                MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: 数据块目录投递失败 ") + model_dir);
-                return false;
-            }
-            drain_lane();
-        }
-        else
-        {
-            int block_files = 0, block_errors = 0;
-            if (!blocks->LoadDirectory(model_dir, &block_files, &block_errors))
-            {
-                MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: 数据块目录加载失败 ") + model_dir);
-                return false;
-            }
-        }
-    }
-
-    if (!ResolveSelfContainedModelMaterials(ctx, material_names, model_dir,
-                                            hgl::ToOSString(material_data_block_hint), out))
-    {
-        MLogError(LoadStaticMesh,
-            OS_TEXT("BuildSelfContainedModelMaterials: 材质装配失败 ") + pack_path);
+        MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: material assembly failed: ") + pack_path);
         out = SelfContainedModelMaterials();
         return false;
     }
-
     return true;
 }
 

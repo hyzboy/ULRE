@@ -22,16 +22,6 @@ namespace hgl::scene
 {
     namespace
     {
-        constexpr const char *kRecipeSuffix    = ".recipe.toml";
-        constexpr int         kRecipeSuffixLen = 12;
-
-        /// `u8char` 在开 `HGL_SUPPORT_CHAR8_T` 时是 `char8_t`，与 `char` 没有隐式
-        /// 转换；这里交换的本来就是同一段 UTF-8 字节。
-        inline U8String ToU8(const AnsiString &str)
-        {
-            return U8String(reinterpret_cast<const u8char *>(str.c_str()), str.Length());
-        }
-
         inline AnsiString ToAnsi(const U8String &str)
         {
             return AnsiString(reinterpret_cast<const char *>(str.c_str()), str.Length());
@@ -41,41 +31,7 @@ namespace hgl::scene
         {
             if(str == nullptr)
                 return AnsiString();
-
             return ToAnsi(ToU8String(OSString(str)));
-        }
-
-        inline char LowerAscii(char c)
-        {
-            return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c;
-        }
-
-        bool EndsWithNoCase(const AnsiString &str, const char *suffix, int suffix_len)
-        {
-            const int len = str.Length();
-
-            if(suffix_len <= 0 || len < suffix_len)
-                return false;
-
-            for(int i = 0; i < suffix_len; i++)
-                if(LowerAscii(str[len - suffix_len + i]) != LowerAscii(suffix[i]))
-                    return false;
-
-            return true;
-        }
-
-        bool EqualNoCase(const AnsiString &a, const AnsiString &b)
-        {
-            const int len = a.Length();
-
-            if(len != b.Length())
-                return false;
-
-            for(int i = 0; i < len; i++)
-                if(LowerAscii(a[i]) != LowerAscii(b[i]))
-                    return false;
-
-            return true;
         }
 
         int LastSeparator(const AnsiString &str)
@@ -99,117 +55,6 @@ namespace hgl::scene
                 return AnsiString();
 
             return path.SubString(0, sep);
-        }
-
-        AnsiString FileNameOf(const AnsiString &path)
-        {
-            const int sep = LastSeparator(path);
-
-            if(sep < 0)
-                return path;
-
-            return path.SubString(sep + 1, path.Length() - sep - 1);
-        }
-
-        /**
-         * `LoadModel.Chess.Chessboard.recipe.toml` → `Chessboard`
-         *
-         * 与 `LoadStaticMesh.cpp` 的 `RecipeMatchesMaterialName` 同口径：只看配方名
-         * 的最后一段。配方前缀（`LoadModel.Chess.`）是场景/分类标签，不参与匹配。
-         */
-        AnsiString RecipeLastName(const AnsiString &path)
-        {
-            AnsiString name = FileNameOf(path);
-
-            if(EndsWithNoCase(name, kRecipeSuffix, kRecipeSuffixLen))
-                name = name.SubString(0, name.Length() - kRecipeSuffixLen);
-
-            const int len = name.Length();
-            int       dot = -1;
-
-            for(int i = 0; i < len; i++)
-                if(name[i] == '.')
-                    dot = i;
-
-            return (dot < 0) ? name : name.SubString(dot + 1, len - dot - 1);
-        }
-
-        /// 一个候选配方文件：`path` 是包内相对路径（依赖身份用），`open_ref` 是取流地址。
-        struct RecipeFileRef
-        {
-            AnsiString path;
-            AnsiString open_ref;
-        };
-
-        /**
-         * 收集场景目录下的 `*.recipe.toml`。
-         *
-         * 为什么必须枚举而不是拼路径：模型包只给材质名（`Chessboard`），配方文件名
-         * 却是 `LoadModel.Chess.Chessboard.recipe.toml` —— 前缀来自导出器，猜不出来。
-         *
-         * @return 收集到的数量；枚举能力不可用返回 -1（调用方降级为警告）
-         */
-        int CollectRecipeFiles(const asset::AssetURI &scene_uri,
-                               const AnsiString &base_dir,
-                               ManagedArray<RecipeFileRef> &out)
-        {
-            int count = 0;
-
-            if(scene_uri.IsMounted())
-            {
-                ManagedArray<asset::SourceEntry> entries;
-
-                if(ListAssetDirectory(base_dir, entries, scene_uri.pack_name.c_str()) < 0)
-                    return -1;
-
-                for(int i = 0; i < entries.GetCount(); i++)
-                {
-                    const asset::SourceEntry *entry = entries[i];
-
-                    if(entry == nullptr || entry->is_directory)
-                        continue;
-
-                    const AnsiString path = ToAnsi(entry->path);
-
-                    if(!EndsWithNoCase(path, kRecipeSuffix, kRecipeSuffixLen))
-                        continue;
-
-                    RecipeFileRef *ref = out.Create();
-
-                    ref->path     = path;
-                    ref->open_ref = MakePackSegment(scene_uri.pack_name) + ':' + path;
-                    count++;
-                }
-
-                return count;
-            }
-
-            // 裸物理路径：老示例仍这样传，退回直接扫磁盘（不走包裹索引）。
-            ValueArray<filesystem::FileInfo> list;
-
-            if(filesystem::GetFileInfoList(list, ToOSString(base_dir.c_str()), false, true, false) < 0)
-                return -1;
-
-            for(int i = 0; i < list.GetCount(); i++)
-            {
-                const filesystem::FileInfo &file = list[i];
-
-                if(!file.is_file)
-                    continue;
-
-                const AnsiString name = AnsiFromOS(file.name);
-
-                if(!EndsWithNoCase(name, kRecipeSuffix, kRecipeSuffixLen))
-                    continue;
-
-                RecipeFileRef *ref = out.Create();
-
-                ref->path     = JoinAssetRef(base_dir, name);
-                ref->open_ref = ref->path;
-                count++;
-            }
-
-            return count;
         }
 
         AssetDepKind KindFromType(asset::AssetType type)
@@ -331,18 +176,8 @@ namespace hgl::scene
 
                 if(ok)
                 {
-                    // ── 材质 → 配方 → 纹理 ─────────────────────────────────────
-                    //
-                    // 模型包只连到材质节点，纹理挂在配方节点上。不补这一条边，
-                    // 纹理与配方就脱离根节点，闭包会漏掉它们 —— 而它们恰恰是最
-                    // 贵的两类装载。
-                    ManagedArray<RecipeFileRef> recipes;
-
-                    const int recipe_count = CollectRecipeFiles(uri, base_dir, recipes);
-
-                    if(recipe_count < 0)
-                        FLogWarning(u8"场景目录不可枚举，配方依赖将缺失：%s", base_dir.c_str());
-
+                    // 模型包已显式给出每行材质的 recipe/data 引用；此处只解析这些
+                    // 确切配方里的纹理引用，不再按目录或名称猜配方身份。
                     for(int i = 0; i < materials.GetCount(); i++)
                     {
                         const ModelMaterialEntry *mat = materials[i];
@@ -350,57 +185,31 @@ namespace hgl::scene
                         if(mat == nullptr)
                             continue;
 
-                        ValueArray<AssetDepEdge> mat_edges;
-                        int                      matched = 0;
+                        const AnsiString recipe_identity_ref = JoinAssetRef(base_dir, mat->recipe_ref);
+                        const AnsiString recipe_open_ref = uri.IsMounted()
+                            ? (MakePackSegment(uri.pack_name) + ':' + recipe_identity_ref)
+                            : mat->recipe_open_ref;
 
-                        for(int r = 0; r < recipes.GetCount(); r++)
+                        int       recipe_edges = 0;
+                        int64     content_size = 0;
+                        AnsiString recipe_error;
+                        void     *content = ReadAllBytes(recipe_open_ref, content_size, recipe_error);
+
+                        if(content)
                         {
-                            const RecipeFileRef *recipe = recipes[r];
-
-                            if(recipe == nullptr)
-                                continue;
-
-                            if(!EqualNoCase(RecipeLastName(recipe->path), mat->name))
-                                continue;
-
-                            AssetDepKey recipe_key;
-
-                            if(!NormalizeAssetRef(recipe->path, AssetType::MaterialRecipe, recipe_key))
-                                continue;
-
-                            AssetDepEdge edge;
-                            edge.target = recipe_key;
-                            edge.kind   = AssetDepKind::MaterialRecipe;
-
-                            mat_edges.Add(edge);
-                            matched++;
-
-                            // 配方只读一次：同目录里多个材质可能指向同一份配方
-                            int      recipe_edges = 0;
-                            int64    content_size = 0;
-                            AnsiString recipe_error;
-                            void    *content = ReadAllBytes(recipe->open_ref, content_size, recipe_error);
-
-                            if(content)
-                            {
-                                ExtractRecipeDependencies(static_cast<const char *>(content),
-                                                          (int)content_size,
-                                                          base_dir, recipe->path,
-                                                          graph, &recipe_edges);
-                                delete[] static_cast<char *>(content);
-                            }
-                            else
-                            {
-                                FLogWarning(u8"配方读取失败，纹理依赖缺失：%s (%s)",
-                                            recipe->open_ref.c_str(), recipe_error.c_str());
-                            }
+                            ExtractRecipeDependencies(static_cast<const char *>(content),
+                                                      (int)content_size,
+                                                      base_dir, recipe_identity_ref,
+                                                      graph, &recipe_edges);
+                            delete[] static_cast<char *>(content);
                         }
-
-                        if(matched == 0)
-                            FLogWarning(u8"材质缺少同名配方，纹理依赖缺失：%s",
-                                        mat->name.c_str());
-
-                        graph.SetDependencies(mat->key, mat_edges.GetData(), mat_edges.GetCount());
+                        else
+                        {
+                            // 配方缺失/解析失败属于材质资源故障：计划仍可装载几何、
+                            // 数据块和其他健康材质，由装配阶段报告分类回退。
+                            FLogWarning(u8"配方读取失败，纹理依赖缺失：%s (%s)",
+                                        recipe_open_ref.c_str(), recipe_error.c_str());
+                        }
                     }
                 }
             }
@@ -561,12 +370,12 @@ namespace hgl::scene
 
     void DumpModelLoadPlan(const AnsiString &scene_ref, const ModelLoadPlan &plan)
     {
-        FLogInfo(u8"装载计划：%s 任务=%d 几何=%d 材质=%d 配方=%d 纹理=%d 无环=%d",
+        FLogInfo(u8"装载计划：%s 任务=%d 几何=%d 配方=%d 数据块=%d 纹理=%d 无环=%d",
                  scene_ref.c_str(),
                  plan.TotalCount(),
                  plan.CountOf(AssetDepKind::Geometry),
-                 plan.CountOf(AssetDepKind::Material),
                  plan.CountOf(AssetDepKind::MaterialRecipe),
+                 plan.CountOf(AssetDepKind::MaterialData),
                  plan.CountOf(AssetDepKind::Texture),
                  plan.acyclic ? 1 : 0);
 

@@ -38,12 +38,10 @@
 namespace hgl::scene
 {
     /// 依赖边种类：决定「前置就绪」由哪条流水线负责。
-    /// 与 `asset::AssetType` 保持一一对应（另加 `Material` —— MDL2 每材质
-    /// 一份二进制，不对应任何 `AssetType`）。
     enum class AssetDepKind : uint8_t
     {
         Geometry = 0,       ///< `.geometry` / `.mesh` / `.geo.*` → GeometryStreamingSystem
-        Material,           ///< `.material` 容器（MDL2 每材质一份二进制）
+        Material,           ///< 通用材质节点（模型包使用显式 MaterialRecipe / MaterialData）
         MaterialRecipe,     ///< `.recipe.toml` 配方
         Texture,            ///< `.Tex2D` / `.TexCube` / `.TexOct` / `texarray:` → TextureStreamingSystem
         MaterialData,       ///< `.material_data.toml` 数据块

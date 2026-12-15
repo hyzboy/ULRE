@@ -122,24 +122,35 @@ namespace hgl::scene
      * `material_recipes`/`material_recipe_count`；`bindings` 可喂给
      * `StaticMeshModelInstance::Options::material_rows`。
      */
-    struct SelfContainedModelMaterials
+    struct ModelMaterialBindingSpec
     {
-        std::vector<::hgl::mtl::MaterialRecipe>        recipes;    ///< 每材质一份副本（含行绑定）
-        std::vector<GlobalSSBOBinding>          bindings;   ///< 与 `recipes` 平行
-        std::vector<const ::hgl::mtl::MaterialRecipe*> table;      ///< 指向 `recipes`
-        const ::hgl::mtl::MaterialRecipe              *fallback = nullptr; ///< = `recipes[0]`
+        std::string recipe_file;    ///< 包内相对 recipe 路径（权威身份）
+        std::string data_file;      ///< 包内相对 material_data 路径；空 = 未声明
+        int32_t     data_row = -1;  ///< 数据块行；未声明数据块时 -1
+        std::string name;           ///< 展示名（可为空，不参与查找）
     };
 
-    /**
-     * @brief 从**已在内存**的模型包字节读取 V2 MaterialTable 的材质名序列。
-     *
-     * 行序 = 材质下标 = `PrimitiveAsset::GetMaterialIndex()` 的口径。
-     * 非 MDL2 / 缺表 ⇒ 返回 false（`out_names` 清空）。
-     */
-    bool ReadModelPackMaterialNamesFromBytes(const void            *pack_bytes,
+    struct SelfContainedModelMaterials
+    {
+        std::vector<::hgl::mtl::MaterialRecipe>        recipes;    ///< 每材质一份副本（含行绑定或分类回退配方）
+        std::vector<GlobalSSBOBinding>          bindings;   ///< 与 `recipes` 平行
+        std::vector<const ::hgl::mtl::MaterialRecipe*> table;      ///< 指向 `recipes`
+        std::vector<::hgl::mtl::MaterialErrorKind>     errors;     ///< 与 `recipes` 平行；None = 健康
+        const ::hgl::mtl::MaterialRecipe              *fallback = nullptr; ///< 首个健康配方；全坏时为 nullptr
+        bool HasErrors() const
+        {
+            for (const auto kind : errors)
+                if (kind != ::hgl::mtl::MaterialErrorKind::None)
+                    return true;
+            return false;
+        }
+    };
+
+    /** 从已读入内存的 MDL3 包读取 MaterialTable 的显式绑定列表。 */
+    bool ReadModelPackMaterialSpecsFromBytes(const void            *pack_bytes,
                                              const uint32           pack_size,
                                              const OSString        &pack_name,
-                                             std::vector<std::string> &out_names);
+                                             std::vector<ModelMaterialBindingSpec> &out_specs);
 
     /**
      * @brief 纯绑定装配：零磁盘扫描、零装载触发，只消费**已在注册表里**的
@@ -150,41 +161,34 @@ namespace hgl::scene
      * 异步通路由 `ModelStreamingSystem` 在配方门禁放行后调用它，把车道落地的
      * 数据组装成喂给 `Build()` / `AttachMaterials()` 的配方表与行绑定。
      *
-     * @param material_names           `ReadModelPackMaterialNames*` 得到的材质名序列
-     * @param model_dir                来源目录（内存索引映射 / 注册表源路径前缀都按它圈定）
-     * @param material_data_block_hint 数据块文件名（不含扩展名）；空 ⇒ 目录内须唯一
+     * @param specs     `ReadModelPackMaterialSpecsFromBytes` 得到的显式绑定列表
+     * @param model_dir 模型目录（recipe/data 相对路径的基准）
+     * @note 资源级故障不返回 false，而是按种类写入 `errors` 与错误棋盘格配方并记录日志。
      */
     bool ResolveSelfContainedModelMaterials(
-        GraphicsContext                &ctx,
-        const std::vector<std::string> &material_names,
-        const OSString                 &model_dir,
-        const OSString                 &material_data_block_hint,
-        SelfContainedModelMaterials    &out);
+        GraphicsContext                          &ctx,
+        const std::vector<ModelMaterialBindingSpec> &specs,
+        const OSString                           &model_dir,
+        SelfContainedModelMaterials              &out);
 
     /**
      * @brief 从**自包含模型目录**装配材质：scene、geometry、recipe、tex2d、
      *        material_data 全部住在 pack 自己的目录里，**严禁跨目录查找**。
      *
      * 流程：
-     * 1. 解析 pack 的 V2 MaterialTable（tag 9），取每个材质下标的材质名
-     *    （`"<Model>.<idx>.<Name>.material"` → `"<Name>"`）；
-     * 2. 只扫 pack 所在目录的 `*.recipe.toml`（经 GraphicsContext 注册表）；
-     * 3. 匹配：配方名最后一段 == 材质名；目录里只有一个配方时通吃所有材质
-     *    （单材质模型即此形态）；
-     * 4. 数据块：目录里唯一一份 `*.material_data.toml`；多份时必须用
-     *    `material_data_block_hint` 按文件名（不含扩展名）指定；
-     * 5. 按行号 = 材质下标取 `GlobalSSBOBinding`，写进配方副本。
+     * 1. 经统一校验器解析 MDL3，读取 MaterialTable 显式 recipe 路径、可选 data 路径与行号；
+     * 2. 只按这些精确路径装载/绑定 recipe 与 material_data（不枚举目录、不按名称匹配）；
+     * 3. 逐材质生成配方副本与行绑定；资源故障以分类错误棋盘格回退并写入 `errors`。
      *
-     * @note 仅支持 MDL2 模型包（含 MaterialTable）；缺表的包返回 `false`。
+     * @note 仅支持 MDL3 模型包；结构与引用校验失败返回 `false`，材质资源故障以分类回退记录在 `errors`。
      * @note 成功后 `out` 即材质真源；装载 scene 时把 `out.table` 传入即可，
      *       `out` 需活到 `PrimitiveAsset` 使用完毕（同示例自持配方副本的惯例）。
-     * @note 本函数 = 「装载触发段（同步扫目录/索引加载，碰盘）」+ `ResolveSelfContainedModelMaterials`
-     *       （纯绑定）。异步路径不要用本函数，改用系统自装配（见 `ModelStreamingSystem`）。
+     * @note 本函数 = 「显式文件装载触发」+ `ResolveSelfContainedModelMaterials`（纯绑定）。
+     *       异步路径不要用本函数，改用系统自装配（见 `ModelStreamingSystem`）。
      */
     bool BuildSelfContainedModelMaterials(
         GraphicsContext             &ctx,
         const OSString              &pack_path,
-        const char                  *material_data_block_hint,
         SelfContainedModelMaterials &out);
 
 }//namespace hgl::scene

@@ -158,7 +158,7 @@ cluster_dgf_blocks  # DGF 专用：DgfBlockRow[cluster_count]，固定 128B/块
 - `MeshletDescriptorRow`：`vertex_offset`/`triangle_offset` 为几何内 0 基局部偏移，`bounds_index == cluster 下标 i`；`packed_counts` 低 8 位顶点数、次 8 位三角形数、bits16..23 格式（0=STANDARD，1=DGF）、bits24..31 标志=0。Standard：1..64 顶点 / 1..124 三角形，`geometry_format=0`；DGF：1..64 顶点 / 1..64 三角形，`geometry_format=1`，`vertex_offset` 指向 `cluster_vertices` 映射表段，`triangle_offset` 恒 0。
 - `MeshletBoundsRow`：`center_radius`（半径非负、有限）+ `cone_apex[3]` + `cone_axis_cutoff_packed`（32B）。
 
-LOD 聚簇、位置重映射、包围球和背面锥计算必须使用内存中 POSITION 的实际字节步长（`sizeof(glm::vec3)`），不能假定为磁盘上的 12 字节。旧步长生成的分层资产需重新导出 `.geometry` 和 `.model`；MDL2 不再内嵌几何数据，`.model` 只保存外部 `.geometry` 引用与描述元数据（见 §10）。
+LOD 聚簇、位置重映射、包围球和背面锥计算必须使用内存中 POSITION 的实际字节步长（`sizeof(glm::vec3)`），不能假定为磁盘上的 12 字节。旧步长生成的分层资产需重新导出 `.geometry` 和 `.model`；MDL3 不内嵌几何数据，`.model` 只保存外部 `.geometry`、recipe 与 material_data 的显式引用（见 §10）。
 
 ### 3.4 `cluster_groups`（48 字节，`ClusterGroupRow`）
 
@@ -1292,67 +1292,87 @@ GLTFConvert --meshlet --cluster-lod --lod-max-depth=0 --lod-error=auto --no-imag
 
 ---
 
-## 10. MDL2 模型描述合集契约（无内嵌几何 + 可选描述扩展表）
+
+## 10. MDL3 模型描述合集契约（显式引用、无旧格式兼容）
 
 ### 10.1 职责与单一数据源
 
-- **`.geometry`**：渲染几何唯一数据源（顶点/索引/包围体/Cluster DAG/DGF 块）；
-  由 `GeometryAssetRegistry` 按路径去重并拥有，`LoadModel` 通过外部 `.geometry` 文件名引用。
-- **`.model`（MDL2）**：模型描述合集（Prefab Descriptor），只保存：
-  - 场景装配核心表：`NameTable(1)`、`NodeTable(2)`、`NodePrimIndex(3)`、
-    `NodeChildIndex(4)`、`RootIndex(5)`、`TRSTable(6)`、`BoundsTable(7)`、
-    `PrimitiveTable(8)`、`MaterialTable(9)`、`GeometryTable(10)`、`StringPool(11)`；
-  - 可选描述扩展表（§10.2）。`GeometryViewTable(12)` 与 `GeometryBlob(13)` 已废弃：
-    GLTFConvert 不再写入，运行时 `LoadStaticMesh` 与 `ModelDependencyExtractor`
-    遇到旧表会报错并要求用当前工具重导，不再读取内嵌几何。
+- **`.geometry`**：渲染几何唯一数据源（顶点/索引/包围体/Cluster DAG/DGF 块）。本次不修改 `.geometry` ABI。
+- **`.model`（MDL3）**：只描述场景装配和资产身份，不内嵌渲染几何，不复制配方/纹理内容。
+  - 头：`magic='MDL3'`（`0x334C444D`）、`version_major=3`、`version_minor=0`、`flags=1`（little-endian）、`reserved=0`。
+    本项目从 0 到 1 使用 MDL3，不提供 MDL2 或内嵌几何旧格式的兼容读取路径。
+  - 核心表：`NameTable(1)`、`NodeTable(2)`、`NodePrimIndex(3)`、`NodeChildIndex(4)`、`RootIndex(5)`、
+    `TRSTable(6)`、`BoundsTable(7)`、`PrimitiveTable(8)`、`MaterialTable(9)`、`GeometryTable(10)`、`StringPool(11)`。
+  - `PackedPrimitive`（16B）：`original_index`、`geometry_index`、`material_index(-1=无材质)`、`reserved=0`。
+    几何身份只有一条链：`Primitive.geometry_index -> GeometryTable -> StringPool 相对路径`。
+  - `PackedGeometry`（16B）：`original_index`、`file_offset`、`file_length`、`reserved=0`。路径必须是以 `/`
+    分隔的包内相对 `.geometry` 路径（无 `.`/`..`、盘符、前导分隔符、反斜杠或 NUL）。
+  - `PackedMaterial`（32B）：`original_index`、`name_index(-1=无名)`、`recipe_offset/length`、
+    `data_offset/length`、`data_row`、`flags=0`。recipe 必须是包内相对 `*.recipe.toml` 路径；data 为空时
+    `data_row` 必须为 -1，非空时必须是 `*.material_data.toml/.mdb/.fb` 相对路径且 `data_row>=0`。
+    材质身份由 recipe 路径及可选 data 路径+行号确定，展示名不参与查找。
+  - 节点层级：子索引唯一父节点、无环、根索引合法；节点图元范围总和必须恰好覆盖 `NodePrimIndex` / `NodeChildIndex`。
+  - 三个核心计数表与 header 的 node/root/primitive/material/geometry 计数一致。核心表必须存在（允许 0 行），
+    StringPool 在存在任何引用时必须存在。各表 stride 必须与行宽一致，范围计算使用无溢出检查，目录不得与载荷表重叠。
+  - `TRSTable` 保存局部 TRS；`BoundsTable` 保存几何/节点局部包围体；`ModelBoundsSummary(20)` 为整模型局部汇总。
 
-### 10.2 扩展表（`ModelPackFormat.h` `ModelTableType`，全部可选）
+### 10.2 扩展表（全部可选，仅结构校验）
 
-| type | Packed 结构 / 字节数 | 语义 |
+| type | Packed 结构 / 字节数 | 状态 |
 |---|---|---|
-| 20 | `PackedModelBoundsSummary` / 40B | 整模型局部汇聚包围体：AABB min/max + BoundingSphere center/radius；当前已由 GLTFConvert 导出并由 `LoadStaticMesh` 解析到 `ModelMeta::bounds` |
-| 21 | `PackedShadowProxyDesc` / 20B | 阴影代理指定：目标节点/图元、`proxy_mode`（Self/SimpleCollider/ConvexHull/ExternalGeometry）、多级凸包等级、`cast_only`、引用索引或 StringPool 文件 |
-| 30 | `PackedSimpleCollider` / 64B | JoltPhysics 基础碰撞体：Sphere/Box/Capsule/Cylinder/TaperedCapsule，节点挂载、局部 TRS、材质标签与尺寸参数 |
-| 31 | `PackedConvexHullLod` / 20B | 多级凸包分级：`lod_level`（0 最精细，数值越大越粗）、`max_error`、凸包区间 |
-| 32 | `PackedConvexHull` / 40B | 单个凸包：顶点/索引区间与局部 AABB |
-| 33/34 | `ConvexHullVertexBlob` / `ConvexHullIndexBlob` | 凸包顶点 `float[3]` 与索引 `uint32` 紧凑流 |
-| 40 | `PackedModelLight` / 36B | glTF `KHR_lights_punctual` 灯光描述（类型、颜色、强度、范围、内外锥角） |
-| 41 | `PackedModelSocket` / 48B | 命名挂点（节点、NameTable 下标、局部 TRS） |
-| 50 | `PackedSkeleton` / 24B | 骨骼蒙皮骨架描述（节点/根关节/关节区间，预留） |
-| 51 | `PackedJoint` / 72B | 关节节点、父关节、列主序 4×4 逆绑定矩阵（预留） |
-| 52 | `PackedAnimClip` / 24B | 关键帧/帧动画片段（名称、时长、循环、通道区间，预留） |
-| 53 | `PackedAnimChannel` / 24B | 目标节点、Translation/Rotation/Scale/Weights 路径、Step/Linear/CubicSpline、时间/值区间（预留） |
-| 54 | `AnimKeyframeBlob` | `float[]` 时间与关键帧值数据块（预留） |
+| 20 | `PackedModelBoundsSummary` / 40B | 已导出/读取到 `ModelMeta::bounds` |
+| 21 | `PackedShadowProxyDesc` / 20B | 预留接口，仅校验结构 |
+| 30 | `PackedSimpleCollider` / 64B | 预留接口，仅校验结构 |
+| 31/32/33/34 | `PackedConvexHullLod` / `PackedConvexHull` / 顶点、索引 blob | 预留接口，仅校验结构 |
+| 40/41 | `PackedModelLight` / 36B，`PackedModelSocket` / 48B | 预留接口，仅校验结构 |
+| 50..54 | Skeleton/Joint/AnimationClip/AnimChannel/AnimFloatBlob | 预留接口，仅校验结构 |
 
-**未支持能力的边界**：当前仅表 20 完成装载；21..54 仅保留二进制结构、空解析占位与
-`StaticMesh::GetModelMeta()` / `ModelAsset::GetModelMeta()` 只读空接口（未导出即空集合）。
-不实现 JoltPhysics 世界、凸包分解算法、ShadowProxy 渲染切换、骨骼蒙皮或动画播放。
-安全校验规则：已知扩展表若存在，必须落在 payload 范围内且行宽/行数或 blob 元素对齐合法；
-未知 type 直接跳过；缺失表按空描述处理。
+保留值 12..19 为非核心/非扩展开区间：出现即判结构错误；已存在的已知扩展表必须范围合法、行宽与元素尺寸匹配；
+未知扩展 type（不落在保留区间）跳过。未知关键版本拒绝；不实现物理世界、凸包分解、阴影代理渲染、骨骼或动画播放。
 
-### 10.3 GLTFConvert 导出与资产重导
+### 10.3 单一校验入口与消费者
 
-- `ModelExportPack.cpp` 不再读取/内嵌 `.geometry`，仅把外部文件名写入
-  `GeometryTable`/`PrimitiveTable`/`StringPool`；通过 `WriteOptionalExtensionTables`
-  写入 `ModelBoundsSummary(20)`，其余扩展表保留空导出钩子。
-- 已使用 Release `GLTFConvert` 以统一命令重导 `res` 中三个代表资产族：
+- `inc/hgl/scene/mesh/ModelPackView.h` + `src/Scene/mesh/ModelPackView.cpp::ParseModelPack` 是唯一 MDL3 schema/索引校验入口。
+- `LoadStaticMesh.cpp`、`ModelDependencyExtractor.cpp`、`ModelLoadPlan.cpp` 和异步材质流送均消费该视图同一套表与路径规则；
+  依赖图只从 `MaterialTable` 的显式 recipe/data 和 `Primitive -> GeometryTable` 生成，不再枚举目录或按名称猜配方。
+- `LoadStaticMesh` 同一 GeometryTable 行只加载一次并复用 `GeometryAssetRegistry`；任一几何加载失败整包装配失败，不发布部分成功模型。
+- 调用方仍可通过显式 `recipe` / `recipe_table` 覆盖整场景默认材质；自动包内材质装配只由 `auto_scene_materials` 触发。
 
-```text
-GLTFConvert --meshlet --cluster-lod --lod-max-depth=auto --lod-error=auto \
-  --lod-reduction=0.5 --lod-boundary-lock=triangles --dgf --no-images <源> <staging>
-# ABeautifulGame: res/model/Chess/ABeautifulGame.glb -> 15 geometries + 1 model (11,023 B)
-# DamagedHelmet:  res/model/DamagedHelmet/glTF/DamagedHelmet.gltf -> 1 geometry + 1 model (831 B)
-# FlightHelmet:   res/model/FlightHelmet/glTF/FlightHelmet.gltf -> 6 geometries + 1 model (2,031 B)
-```
+### 10.4 GLTFConvert 导出与手工资产保护
 
-- 三个 `.model` 的目录均不含 type 12/13、含 type 20；仅复制 `.model` 与 `.geometry`，
-  保留原有 `.json`、配方（含 DamagedHelmet 手工 ORM）与贴图。资产文件被 res `.gitignore`
-  排除，其替换属于本地生成产物。
+- `ModelExportPack.cpp` 写入 MDL3：几何路径只在 `GeometryTable/StringPool` 出现一次，`PackedPrimitive` 不再带几何路径。
+  材质行由 `MakeNativeRecipeName`/`MakeNativeRecipeFileName` 统一生成确定性 recipe 身份（无名/重名按稳定下标消歧），
+  数据块行号 = 原 glTF 材质下标。
+- 导出器遇到已存在的 recipe/material_data 不覆盖，继续在包中显式引用原路径；贴图转换结果 `.Tex2D` 已存在时跳过覆盖，
+  以保护 DamagedHelmet 手工 ORM 等人工修改资产。未支持的非 PBR 材质仍写出显式预期 recipe 路径但不伪造文件，
+  运行期会报告可定位的材质回退。
+- 已用 Release GLTFConvert 在会话 staging 重导 `ABeautifulGame`、`DamagedHelmet`、`FlightHelmet`（`--cluster-lod --no-images`），
+  保留原有 `.geometry`（测试新描述符时回拷旧几何以隔离 ABI）、配方、数据块和贴图，校验哈希未变化。
+  本地 `res` 的旧 `.model` 未覆盖；由于不再兼容旧包，需按上述命令重新导出后才能运行新引擎。
 
-### 10.4 验证摘要
+### 10.5 材质错误分类与回退
 
-- `GLTFConvert` Release 构建通过；`check/verify_meshlets.py --exe build/out/Windows_64_Release/GLTFConvert.exe` 全套通过。
-- 引擎 Release：`ULRE.SceneGraph`、`LoadModel` 及 `TestModelAsset`、`TestModelDependencyExtractor`、
-  `TestModelLoadPlan`、`TestModelStreamingSystem`、`TestPrimitiveHandleLifecycle`、`TestPrimitiveAssetFile`
-  全部通过；`LoadModel` 以 `LS_SYNC=1` 与默认异步模式加载重导后的 ABeautifulGame 均成功，
-  日志显示从外部 `ABeautifulGame.0.geometry` … `.14.geometry` 载入，未再出现 `GeometryBlob`。
+- 结构错误（版本/目录/范围/stride/索引/路径/必需表缺失）拒绝整包并报告 `ModelPackView` 错误码、表号与行号；不可降级为材质错误。
+- 结构合法但材质资源不可用：按统一规则生成 `ErrorChecker3D` 棋盘格配方并记录失败种类，单个坏材质不影响其他材质与几何：
+  - recipe 缺失/无法加载/无可用来源 → `MissingMaterialSource`（洋红）
+  - 领域不可解析/错误 → `UnknownMaterialDomain`（橙）
+  - 必需纹理缺失（资源 ID 为空或包内必需 `.Tex2D` 文件不存在）→ `MissingTextureResource`（青）
+  - 必需 material_data 缺失或失败 → `MissingMaterialData`（红，新增）
+  - material_data 行号越界或绑定失败 → `InvalidMaterialDataRow`（棕，新增）
+- 已有几何级缺失法线/UV 规则仍为黄/蓝。`SelfContainedModelMaterials::errors` 与 `HasErrors()` 保留降级状态与日志，
+  不把资源失败伪装成成功；错误详情包含模型目录、材质行、展示名、recipe/data 路径与行号。
+- 运行时异步纹理进入 `LoadFailed` 后，渲染配方刷新路径可按 `MissingTextureResource` 替换为错误棋盘格；仍处于
+  `Loading/MetaOnly` 的正常在途不误报。
+
+### 10.6 验证摘要
+
+- Debug 构建通过：`ULRE.SceneGraph` / `GLTFConvert` 及相关示例、测试目标；Release `GLTFConvert` 构建通过。
+- 回归通过：`TestModelDependencyExtractor`（MDL3 显式依赖、共享去重、重复提取、旧魔数/保留表/重复表/范围/stride/坏索引/坏材质负例、未知可选扩展）、
+  `TestModelLoadPlan`（正则任务构成与拓扑序、缺失配方计划降级、坏输入拒绝）、`TestModelMaterialBinding`
+  （缺失 recipe/data/坏行/缺失纹理五类分类回退与健康材质保留）、`TestModelAsset`、`TestModelStreamingSystem`、
+  `TestRenderStrategyTable`、`TestMaterialTextureFallback`、`TestCSMIncrementalPass`。
+- 实跑（有限帧）：staged `ABeautifulGame` 在 `LoadModel` 默认异步与 `LS_SYNC=1` 同步模式下均以 15 几何/15 配方/15 数据行加载成功；
+  staged `DamagedHelmet`、`FlightHelmet` 示例加载成功；staged `FlightHelmet` 删除一个必需贴图时日志记录
+  `missing_texture_resource` 并继续以错误棋盘格运行；删除一个 recipe 时记录 `missing_material_source` 且其余材质健康。
+- 说明：staged `DamagedHelmet` 的第 40 帧自检摘要 `0x0F446619FD94D26B` 与历史固定基线 `0x93FE048E22AEAFB8` 不同
+  （两次运行结果一致），该基线差异未归因于本次模型包契约改动，需独立核查/重录。

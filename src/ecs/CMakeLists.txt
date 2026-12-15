@@ -1187,6 +1187,9 @@ add_ecs_test(TestModelDependencyExtractor tests/TestModelDependencyExtractor.cpp
 # 阶段三判据：模型包 + 配方 → 任务单（去重 / 拓扑序 / 配方缺失降级 / 坏包拒绝）
 add_ecs_test(TestModelLoadPlan tests/TestModelLoadPlan.cpp)
 
+# MDL3 显式材质绑定解析与分类错误回退（无需 GPU）
+add_ecs_test(TestModelMaterialBinding tests/TestModelMaterialBinding.cpp)
+
 # 阶段四判据：异步场景句柄的状态机与句柄表去重（不碰设备）
 add_ecs_test(TestModelAsset tests/TestModelAsset.cpp)
 
@@ -2892,6 +2895,13 @@ if(BUILD_TESTING)
         COMMAND TestModelLoadPlan)
     set_tests_properties(
         TestModelLoadPlan
+        PROPERTIES LABELS "ecs;asset" TIMEOUT 60)
+
+    add_test(
+        NAME TestModelMaterialBinding
+        COMMAND TestModelMaterialBinding)
+    set_tests_properties(
+        TestModelMaterialBinding
         PROPERTIES LABELS "ecs;asset" TIMEOUT 60)
 
     add_test(

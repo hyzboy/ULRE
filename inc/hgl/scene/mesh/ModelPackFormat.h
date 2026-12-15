@@ -1,13 +1,14 @@
-// ModelPackFormat.h — MDL2 模型包（`.model` minipack）二进制词汇表
+// ModelPackFormat.h — MDL3 模型包（`.model` minipack）二进制词汇表
 //
 // `.model` 是模型描述合集（Prefab Descriptor）：只保存场景节点树、材质/几何
 // 引用以及包围体、碰撞、阴影代理、灯光、挂点、骨骼与动画等描述元数据。
-// 渲染几何的唯一数据源是独立 `.geometry` 资产；不再把 GeometryBlob 内嵌进
-// `.model`。扩展表全部为可选，旧运行时遇未知 type 或非关键扩展缺失时按
-// 「没有该描述」处理，保持向后/向前兼容。
+// 渲染几何的唯一数据源是独立 `.geometry` 资产；MDL3 的 PrimitiveTable 只存
+// geometry_index，GeometryTable 是几何路径的唯一归属。MaterialTable 显式保存
+// recipe 资产路径、可选 material_data 资产路径和行号，禁止用文件名猜身份。
+// 本项目从 0 到 1 使用当前格式，不保留旧模型包格式或兼容读取路径。
+// 扩展表仍为可选，但已存在扩展表的布局必须合法。
 //
 // 这里的结构与 GLTFConvert 的 ModelExportPack 一一对应，任何一侧改动都必须同步。
-// 命名沿革：原为 SCN2 场景包（`ScenePackFormat.h` / `.scene`），后更名为 MDL2。
 
 #pragma once
 
@@ -18,7 +19,10 @@
 
 namespace hgl::scene::modelpack
 {
-    constexpr uint32_t kModelPackV2Magic = 0x324C444Du; // 'MDL2'
+    constexpr uint32_t kModelPackV3Magic = 0x334C444Du; // 'MDL3'
+    constexpr uint16_t kModelPackVersionMajor = 3;
+    constexpr uint16_t kModelPackVersionMinor = 0;
+    constexpr uint32_t kModelPackFlagLittleEndian = 1u;
 
     // MiniPack 条目名：头部与表载荷分开存储。
     constexpr const char *kModelPackHeaderEntry = "ModelPackHeader";
@@ -37,11 +41,6 @@ namespace hgl::scene::modelpack
         MaterialTable     = 9,
         GeometryTable     = 10,
         StringPool        = 11,
-        // 12/13 为旧版内嵌几何表。新导出器不再写入；迁移期保留枚举名供旧资产
-        // 报错诊断，运行时不再把 GeometryBlob 当作几何数据来源。
-        GeometryViewTable = 12, // deprecated
-        GeometryBlob      = 13, // deprecated
-
         // ── 描述扩展表（20..59）：全部可选；未知/缺失表按空描述处理 ──
         ModelBoundsSummary = 20, // PackedModelBoundsSummary：整模型局部 AABB + BoundingSphere
         ShadowProxyDesc    = 21, // PackedShadowProxyDesc：阴影代理指定
@@ -152,18 +151,36 @@ namespace hgl::scene::modelpack
     struct PackedPrimitive
     {
         int32_t  original_index;
+        // 唯一几何引用：PrimitiveTable -> GeometryTable[geometry_index]。
         int32_t  geometry_index;
+        // -1 = 图元无材质（合法默认材质）；否则 MaterialTable 行号。
         int32_t  material_index;
-        uint32_t geometry_file_offset;
-        uint32_t geometry_file_length;
+        uint32_t reserved;          // 必须为 0
     };
 
-    // 与 GLTFConvert ModelExportPack 的 MaterialTable 行布局一致（表行序 = 材质下标）。
+    // MaterialTable 行（行序 = material_index）。字符串均为 StringPool 内的
+    // 包内相对路径，规范形式为 '/' 分隔、不含 "."/".."/盘符/前导分隔符。
+    // recipe 必须指向 *.recipe.toml；data_length==0 时 data_row 必须 -1，
+    // 否则 data 指向 material_data 资产且 data_row>=0。
     struct PackedMaterial
     {
         int32_t  original_index;
-        uint32_t file_offset;   // 指向 StringPool 的 "<Model>.<idx>.<Name>.material"
+        int32_t  name_index;        // NameTable 行号；-1 = 无名
+        uint32_t recipe_offset;
+        uint32_t recipe_length;
+        uint32_t data_offset;
+        uint32_t data_length;
+        int32_t  data_row;
+        uint32_t flags;             // 必须为 0
+    };
+
+    // GeometryTable 行：file 指向 StringPool 中包内相对 .geometry 路径。
+    struct PackedGeometry
+    {
+        int32_t  original_index;
+        uint32_t file_offset;
         uint32_t file_length;
+        uint32_t reserved;          // 必须为 0
     };
 
     struct PackedGeometryView
@@ -309,6 +326,9 @@ namespace hgl::scene::modelpack
 #pragma pack(pop)
 
     static_assert(sizeof(PackedTRS) == 40, "PackedTRS size mismatch");
+    static_assert(sizeof(PackedPrimitive) == 16, "PackedPrimitive size mismatch");
+    static_assert(sizeof(PackedMaterial) == 32, "PackedMaterial size mismatch");
+    static_assert(sizeof(PackedGeometry) == 16, "PackedGeometry size mismatch");
     static_assert(sizeof(PackedModelBoundsSummary) == 40, "PackedModelBoundsSummary size mismatch");
     static_assert(sizeof(PackedShadowProxyDesc) == 20, "PackedShadowProxyDesc size mismatch");
     static_assert(sizeof(PackedSimpleCollider) == 64, "PackedSimpleCollider size mismatch");
@@ -336,44 +356,12 @@ namespace hgl::scene::modelpack
     {
         if (!td)
             return false;
-        if (td->offset > payload_size || td->size > payload_size || td->offset + td->size > payload_size)
+        if (!payload)
+            return false;
+        if (td->offset > payload_size || td->size > payload_size - td->offset)
             return false;
         ptr = payload + td->offset;
         size = td->size;
-        return true;
-    }
-
-    /// 校验 `ModelPackHeader` 条目与 `ModelPayload` 条目，并解出表目录。
-    /// 两个条目在 minipack 里是分开的：header 独立存储，payload 只含表数据。
-    /// 成功时 `out_dir` 指向 payload 内部，生命周期与 payload 相同。
-    inline bool ReadPayloadDirectory(const void *header_raw, uint32_t header_len,
-                                     const void *payload_raw, uint32_t payload_len,
-                                     ModelPackHeader &out_header, const ModelTableDesc *&out_dir)
-    {
-        out_dir = nullptr;
-
-        const uint8_t *payload = reinterpret_cast<const uint8_t *>(payload_raw);
-        if (!header_raw || !payload)
-            return false;
-        if (header_len < sizeof(ModelPackHeader))
-            return false;
-
-        std::memcpy(&out_header, header_raw, sizeof(ModelPackHeader));
-
-        if (out_header.magic != kModelPackV2Magic)
-            return false;
-        if (out_header.version_major != 2)
-            return false;
-        if (out_header.payload_size > payload_len)
-            return false;
-
-        const uint64_t dir_bytes = static_cast<uint64_t>(out_header.dir_count) * sizeof(ModelTableDesc);
-        if (out_header.dir_offset > out_header.payload_size
-            || dir_bytes > out_header.payload_size
-            || static_cast<uint64_t>(out_header.dir_offset) + dir_bytes > out_header.payload_size)
-            return false;
-
-        out_dir = reinterpret_cast<const ModelTableDesc *>(payload + out_header.dir_offset);
         return true;
     }
 }//namespace hgl::scene::modelpack

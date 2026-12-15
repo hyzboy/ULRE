@@ -279,7 +279,7 @@ private:
             return false;
 
         if (!scene::BuildSelfContainedModelMaterials(
-                *graphics, ModelPackPath(), "ABeautifulGame", pack_materials_))
+                *graphics, ModelPackPath(), pack_materials_))
             return false;
 
         const char *mat_env = getenv("LG_MAT");
