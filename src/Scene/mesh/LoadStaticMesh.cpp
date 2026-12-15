@@ -782,7 +782,27 @@ bool ResolveSelfContainedModelMaterials(
     out.table.assign(count, nullptr);
     out.errors.assign(count, ::hgl::mtl::MaterialErrorKind::None);
     if (count == 0)
+    {
+        // 有几何但模型没有任何材质来源：按引擎统一口径生成错误棋盘格回退配方，
+        // 让无材质模型（如 SimpleCollision / SimpleMorph）也能走正常渲染收集路径，
+        // 由 RenderCollect 自动挂接回退标记色行，而不是在装配阶段被拒绝。
+        out.recipes.resize(1);
+        if (!::hgl::mtl::BuildFallbackMaterialRecipe(
+                out.recipes[0], ::hgl::mtl::MaterialErrorKind::MissingMaterialSource))
+        {
+            MLogError(LoadStaticMesh, OS_TEXT("ResolveSelfContainedModelMaterials: failed to build no-material fallback: ")
+                      + model_dir);
+            out = SelfContainedModelMaterials();
+            return false;
+        }
+        out.bindings.resize(1);
+        out.table.assign(1, &out.recipes[0]);
+        out.errors.assign(1, ::hgl::mtl::MaterialErrorKind::MissingMaterialSource);
+        out.fallback = &out.recipes[0];
+        MLogWarning(LoadStaticMesh, OS_TEXT("ResolveSelfContainedModelMaterials: model has no materials, using fallback recipe: ")
+                    + model_dir);
         return true;
+    }
 
     const ::hgl::mtl::MaterialRecipeRegistry *registry = ctx.GetMaterialRecipeRegistry();
     ::hgl::mtl::MaterialDataBlockRegistry *blocks = ctx.GetMaterialDataBlockRegistry();
@@ -1000,7 +1020,7 @@ bool BuildSelfContainedModelMaterials(
     if (!parsed)
         return false;
     if (specs.empty())
-        return true;
+        return ResolveSelfContainedModelMaterials(ctx, specs, model_dir, out);
 
     ::hgl::mtl::MaterialRecipeRegistry *registry = ctx.GetMaterialRecipeRegistry();
     ::hgl::mtl::MaterialDataBlockRegistry *blocks = ctx.GetMaterialDataBlockRegistry();

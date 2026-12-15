@@ -279,19 +279,44 @@ namespace
                 }
             }
 
-            if(!src_attr || src_attr->entry_index < 0)
-            {
-                MLogError(LoadGeometry,OS_TEXT("Required vertex semantic ")
-                    + ToOSString(graph::GetVertexSemanticName(geometry_attribute->semantic))
-                    + OS_TEXT(" not found in file ") + filename);
-                return false;
-            }
-
             vk::VAB *vab = geo_data->GetVAB(vab_index);
             if(!vab)
             {
                 MLogError(LoadGeometry,OS_TEXT("Cannot get VAB for attribute index ") + OSString::numberOf(vab_index) + OS_TEXT(" in file ") + filename);
                 return false;
+            }
+
+            if(!src_attr || src_attr->entry_index < 0)
+            {
+                if(geometry_attribute->semantic == graph::VertexSemantic::Position)
+                {
+                    MLogError(LoadGeometry,OS_TEXT("Required vertex semantic ")
+                        + ToOSString(graph::GetVertexSemanticName(geometry_attribute->semantic))
+                        + OS_TEXT(" not found in file ") + filename);
+                    return false;
+                }
+
+                const size_t target_stride = vk::GetStrideByFormat(geometry_attribute->format);
+                const size_t target_size = size_t(header.vertexCount) * target_stride;
+
+                void *vab_ptr = vab->Map(0, header.vertexCount);
+                if(!vab_ptr)
+                {
+                    MLogError(LoadGeometry,OS_TEXT("Cannot map VAB for missing semantic ")
+                        + ToOSString(graph::GetVertexSemanticName(geometry_attribute->semantic))
+                        + OS_TEXT(" in file ") + filename);
+                    return false;
+                }
+
+                // 缺失的非位置语义使用安全零填充：保证 GPU 侧 BDA 地址非空，
+                // 且无贴图/无光照材质（如 RiggedFigure / SimpleMorph）可正常加载。
+                memset(vab_ptr, 0, target_size);
+                vab->Unmap();
+
+                MLogWarning(LoadGeometry,OS_TEXT("Optional vertex semantic ")
+                    + ToOSString(graph::GetVertexSemanticName(geometry_attribute->semantic))
+                    + OS_TEXT(" not found in file, using zero-filled placeholder: ") + filename);
+                continue;
             }
 
             void *vab_ptr = vab->Map(0, header.vertexCount);
