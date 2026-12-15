@@ -11,6 +11,8 @@
 #include<hgl/scene/geo/MeshletGeometryData.h>
 #include <hgl/vk/VkFwd.h>
 
+namespace hgl::vk { class Buffer; }
+
 namespace hgl::scene{
 
 // 本头直接使用 CMMath 的 BoundingVolumes / 矩阵类型；此前靠 ViewportInfo.h 的
@@ -190,6 +192,10 @@ protected:
 
     BoundingVolumes bounding_volumes;    ///<包围体
 
+    /// 可选 CPU 蒙皮输入流（.geometry 的 skin_joints / skin_weights），仅蒙皮几何持有。
+    vk::Buffer *skin_joints_buffer = nullptr;
+    vk::Buffer *skin_weights_buffer = nullptr;
+
 protected:
 
     /**
@@ -218,6 +224,15 @@ public:
           }
 
     const BoundingVolumes &GetBoundingVolumes()const{return bounding_volumes;}
+
+    void SetSkinBuffers(vk::Buffer *joints, vk::Buffer *weights)
+    {
+        skin_joints_buffer = joints;
+        skin_weights_buffer = weights;
+    }
+    vk::Buffer *GetSkinJointsBuffer() const { return skin_joints_buffer; }
+    vk::Buffer *GetSkinWeightsBuffer() const { return skin_weights_buffer; }
+    bool HasSkinBuffers() const { return skin_joints_buffer != nullptr && skin_weights_buffer != nullptr; }
 
 public:
 

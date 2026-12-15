@@ -3,6 +3,7 @@
 #include<cstdlib>
 #include<hgl/scene/geo/ClusterUploadRows.h>
 #include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/VKShaderModule.h>
 #include<hgl/vk/buffer/VertexAttribBuffer.h>
 #include<hgl/vk/buffer/IndexBuffer.h>
@@ -288,6 +289,17 @@ Geometry::~Geometry()
     mesh_draw_params_pool = nullptr;
 
     SAFE_CLEAR(geometry_data);
+
+    if (skin_joints_buffer)
+    {
+        vk::BufferLifecycleAccess::Destroy(skin_joints_buffer);
+        skin_joints_buffer = nullptr;
+    }
+    if (skin_weights_buffer)
+    {
+        vk::BufferLifecycleAccess::Destroy(skin_weights_buffer);
+        skin_weights_buffer = nullptr;
+    }
 }
 
 bool Geometry::HasPoolResourceResidue() const
@@ -950,6 +962,12 @@ bool Geometry::RegisterMeshDrawParams(GlobalSSBOBufferRegistry *pool, vk::Device
     if (auto *ibo = GetIBO())
     {
         params.addr_index = dev->GetBufferDeviceAddressAligned16(ibo->GetVkBuffer());
+    }
+
+    if (skin_joints_buffer && skin_weights_buffer)
+    {
+        params.addr_skin_joints = dev->GetBufferDeviceAddressAligned16(skin_joints_buffer->GetBuffer());
+        params.addr_skin_weights = dev->GetBufferDeviceAddressAligned16(skin_weights_buffer->GetBuffer());
     }
 
     if (geometry_id == 0)

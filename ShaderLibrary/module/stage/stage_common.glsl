@@ -39,6 +39,8 @@ struct MeshDrawParams
     uint64_t addr_transform_id;
     uint64_t addr_size;
     uint64_t addr_index;
+    uint64_t addr_skin_joints;
+    uint64_t addr_skin_weights;
 };
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer MeshDrawParamsRef { MeshDrawParams rows[]; };
 
@@ -64,5 +66,7 @@ layout(buffer_reference, scalar, buffer_reference_align=16) buffer VertexColorPa
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer VertexLuminanceRef   { uint data[]; };
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer VertexTransformIDRef { uint data[]; };
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer VertexSizeRef        { vec2 data[]; };
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer VertexSkinJointsRef  { uvec2 data[]; };
+layout(buffer_reference, scalar, buffer_reference_align=16) buffer VertexSkinWeightsRef { vec4 data[]; };
 
 #define sbo_vertex_index VertexIndexRef(draw_params.addr_index)

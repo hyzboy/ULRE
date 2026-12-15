@@ -20,6 +20,8 @@
 #include<hgl/io/MemoryInputStream.h>
 #include<hgl/scene/module/GpuUploadQueue.h>
 #include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<algorithm>
 #include<cfloat>
 #include<cmath>
@@ -241,6 +243,107 @@ namespace
             name_ptr += name_len + 1;
         }
 
+        return true;
+    }
+
+    bool AttachSkinBuffersReader(vk::Device *device,
+                                 hgl::io::minipack::MiniPackReader *mpr,
+                                 Geometry *geometry,
+                                 const uint32_t vertex_count,
+                                 const OSString &debug_name)
+    {
+        if (!device || !mpr || !geometry)
+            return true;
+
+        const int meta_idx = mpr->FindFile(AnsiStringView("skin_meta"));
+        const int joints_idx = mpr->FindFile(AnsiStringView("skin_joints"));
+        const int weights_idx = mpr->FindFile(AnsiStringView("skin_weights"));
+        if (joints_idx < 0 || weights_idx < 0)
+            return true;
+
+        const uint32 joints_len = mpr->GetFileLength(joints_idx);
+        const uint32 weights_len = mpr->GetFileLength(weights_idx);
+        if (meta_idx < 0 || joints_len != vertex_count * 4u * 2u || weights_len != vertex_count * 4u * 4u)
+        {
+            MLogError(LoadGeometry, OS_TEXT("Invalid skin buffers in file ") + debug_name);
+            return false;
+        }
+
+        AutoDeleteArray<uint8_t> joints_data(joints_len);
+        AutoDeleteArray<uint8_t> weights_data(weights_len);
+        if (mpr->ReadFile(joints_idx, joints_data.data(), 0, joints_len) != joints_len
+            || mpr->ReadFile(weights_idx, weights_data.data(), 0, weights_len) != weights_len)
+        {
+            MLogError(LoadGeometry, OS_TEXT("Cannot read skin buffers from file ") + debug_name);
+            return false;
+        }
+
+        vk::Buffer *joints_buffer = device->CreateSSBO(
+            AnsiString("Geometry:skin_joints"), static_cast<VkDeviceSize>(joints_len), joints_data.data());
+        vk::Buffer *weights_buffer = device->CreateSSBO(
+            AnsiString("Geometry:skin_weights"), static_cast<VkDeviceSize>(weights_len), weights_data.data());
+        if (!joints_buffer || !weights_buffer)
+        {
+            if (joints_buffer)
+                vk::BufferLifecycleAccess::Destroy(joints_buffer);
+            if (weights_buffer)
+                vk::BufferLifecycleAccess::Destroy(weights_buffer);
+            MLogError(LoadGeometry, OS_TEXT("Cannot create skin GPU buffers for ") + debug_name);
+            return false;
+        }
+        geometry->SetSkinBuffers(joints_buffer, weights_buffer);
+        MLogInfo(LoadGeometry, OS_TEXT("Attached skin buffers: vertices=") + OSString::numberOf(vertex_count)
+                 + OS_TEXT(" joints_bytes=") + OSString::numberOf(joints_len)
+                 + OS_TEXT(" weights_bytes=") + OSString::numberOf(weights_len)
+                 + OS_TEXT(" ") + debug_name);
+        return true;
+    }
+
+    bool AttachSkinBuffersMemory(vk::Device *device,
+                                 hgl::io::minipack::MiniPackMemory *mpm,
+                                 Geometry *geometry,
+                                 const uint32_t vertex_count,
+                                 const OSString &debug_name)
+    {
+        if (!device || !mpm || !geometry)
+            return true;
+
+        const int meta_idx = mpm->FindFile(AnsiStringView("skin_meta"));
+        const int joints_idx = mpm->FindFile(AnsiStringView("skin_joints"));
+        const int weights_idx = mpm->FindFile(AnsiStringView("skin_weights"));
+        if (joints_idx < 0 || weights_idx < 0)
+            return true;
+
+        const uint32 joints_len = mpm->GetFileLength(joints_idx);
+        const uint32 weights_len = mpm->GetFileLength(weights_idx);
+        if (meta_idx < 0 || joints_len != vertex_count * 4u * 2u || weights_len != vertex_count * 4u * 4u)
+        {
+            MLogError(LoadGeometry, OS_TEXT("Invalid skin buffers in file ") + debug_name);
+            return false;
+        }
+
+        void *joints_ptr = mpm->Map(joints_idx);
+        void *weights_ptr = mpm->Map(weights_idx);
+        if (!joints_ptr || !weights_ptr)
+        {
+            MLogError(LoadGeometry, OS_TEXT("Cannot map skin buffers from file ") + debug_name);
+            return false;
+        }
+
+        vk::Buffer *joints_buffer = device->CreateSSBO(
+            AnsiString("Geometry:skin_joints"), static_cast<VkDeviceSize>(joints_len), joints_ptr);
+        vk::Buffer *weights_buffer = device->CreateSSBO(
+            AnsiString("Geometry:skin_weights"), static_cast<VkDeviceSize>(weights_len), weights_ptr);
+        if (!joints_buffer || !weights_buffer)
+        {
+            if (joints_buffer)
+                vk::BufferLifecycleAccess::Destroy(joints_buffer);
+            if (weights_buffer)
+                vk::BufferLifecycleAccess::Destroy(weights_buffer);
+            MLogError(LoadGeometry, OS_TEXT("Cannot create skin GPU buffers for ") + debug_name);
+            return false;
+        }
+        geometry->SetSkinBuffers(joints_buffer, weights_buffer);
         return true;
     }
 
@@ -1228,6 +1331,11 @@ static Geometry *LoadGeometryFromReader(vk::Device *device,const GeometryVertexF
     }
 
     geometry->SetBoundingVolumes(bounding_volumes);
+    if (!AttachSkinBuffersReader(device, mpr, geometry, header.vertexCount, debug_name))
+    {
+        GeometryFactoryInternal::Destroy(geometry);
+        return nullptr;
+    }
     if (meshlet_data.IsValid() && !geometry->SetMeshletData(meshlet_data))
     {
         MLogError(LoadGeometry, OS_TEXT("无法绑定 Meshlet 数据到几何体：") + debug_name);
@@ -1607,6 +1715,14 @@ Geometry *LoadGeometryFromMiniPackBytes(vk::Device *device,const GeometryVertexF
         const U8String geo_name = ToU8String(debug_name);
         Geometry *geometry = GeometryFactory::Create((char *)geo_name.c_str(), geo_data);
         geometry->SetBoundingVolumes(bounding_volumes);
+
+        if (!AttachSkinBuffersMemory(device, mpm, geometry, header.vertexCount, debug_name))
+        {
+            GeometryFactoryInternal::Destroy(geometry);
+            delete mpm;
+            fail_sync(true);
+            return;
+        }
 
         if (staged_meshlet.IsValid() && !geometry->SetMeshletData(staged_meshlet))
         {
