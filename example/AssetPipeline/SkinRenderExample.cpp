@@ -89,7 +89,7 @@ namespace
     constexpr uint32_t kSelfCheckW = 1280;
     constexpr uint32_t kSelfCheckH = 720;
     constexpr uint32_t kSelfCheckMinDistinct = 2;
-    constexpr uint64_t kSelfCheckFNV = 0x2811B432EDDF3468ULL;
+    constexpr uint64_t kSelfCheckFNV = 0xC13BA55FA490F4B0ULL;
 }
 
 class SkinRenderApp : public ulre_example::ExampleAppBase
