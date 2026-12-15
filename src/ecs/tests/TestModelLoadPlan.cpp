@@ -17,6 +17,9 @@
 
 #include <hgl/scene/asset/AssetLoadGraph.h>
 #include <hgl/scene/asset/ModelLoadPlan.h>
+#include <hgl/scene/asset/AssetSourceMount.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/mesh/LoadStaticMesh.h>
 #include <hgl/scene/mesh/ModelPackFormat.h>
 #include <hgl/math/geometry/BoundingVolumes.h>
 #include <hgl/filesystem/FileSystem.h>
@@ -449,6 +452,55 @@ namespace
 
         return true;
     }
+
+    bool TestPhysicalModelMaterialIDs()
+    {
+        constexpr char manifest[] =
+            "manifest_version = 1\npack_name = \"model_test\"\n"
+            "[[assets]]\nid = \"11111111111171118000000000000001\"\n"
+            "type = \"rcp\"\npath = \"LoadModel.Chess.Lit\"\n"
+            "file = \"LoadModel.Chess.Lit.recipe.toml\"\n"
+            "[[assets]]\nid = \"33333333333373338000000000000003\"\n"
+            "type = \"rcp\"\npath = \"LoadModel.Chess.Chessboard\"\n"
+            "file = \"LoadModel.Chess.Chessboard.recipe.toml\"\n"
+            "[[assets]]\nid = \"22222222222272228000000000000002\"\n"
+            "type = \"mtldata\"\npath = \"Absent\"\n"
+            "file = \"Absent.material_data.toml\"\n";
+        constexpr char data[] = "schema = 1\nname = \"Absent\"\ntarget = \"PBRSurface\"\n";
+        if (!WriteFile("ulre_loadplan_test_tmp/.asset_manifest.toml",
+                       manifest, sizeof(manifest) - 1)
+            || !WriteFile("ulre_loadplan_test_tmp/Absent.material_data.toml",
+                          data, sizeof(data) - 1))
+            return false;
+
+        AssetSourceMountConfig config;
+        config.name = "model_test";
+        config.root = ToOSString(kTempDirPath);
+        if (!MountAssetSource(config))
+            return false;
+
+        bool ok;
+        {
+            GraphicsContext ctx(nullptr);
+            SelfContainedModelMaterials materials;
+            ok = BuildSelfContainedModelMaterials(ctx, ToOSString(kFullScenePath), materials)
+              && materials.table.size() == 2 && materials.HasErrors();
+        }
+        config.name = "model_duplicate";
+        if (ok && MountAssetSource(config))
+        {
+            GraphicsContext ctx(nullptr);
+            SelfContainedModelMaterials materials;
+            ok = !BuildSelfContainedModelMaterials(ctx, ToOSString(kFullScenePath), materials);
+            UnmountAssetSource(config.name);
+        }
+        else
+            ok = false;
+        UnmountAssetSource("model_test");
+        if (!ok)
+            GLogError(u8"physical model AssetID mount resolution regression");
+        return ok;
+    }
 }
 
 int main(int argc, char **argv)
@@ -475,7 +527,8 @@ int main(int argc, char **argv)
     const bool ok = PrepareSceneDirectory()
                  && TestFullPlan()
                  && TestMissingRecipeDegrades()
-                 && TestBrokenInputRejected();
+                 && TestBrokenInputRejected()
+                 && TestPhysicalModelMaterialIDs();
 
     if(!ok)
     {

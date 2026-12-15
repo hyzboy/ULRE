@@ -1295,6 +1295,48 @@ GLTFConvert --meshlet --cluster-lod --lod-max-depth=0 --lod-error=auto --no-imag
 
 ## 10. `.model.toml` 作者态与 GUID 二进制模型包
 
-GLTFConvert 输出作者态 `<name>.model.toml`，保留文本路径与 `[import]` 中原始 `.gltf`/`.glb` 路径、场景索引和导出参数，作为未来 Re-import 的依据。运行时 `.model` 由 `AssetBakeTool` 从 TOML bake 生成；二进制采用 MDL4，GeometryTable 与 MaterialTable 保存 128 位 `AssetID`，几何、配方、数据块和纹理依赖由 `.asset_manifest.toml` 索引解析。`.recipe.toml` 与 `.material_data.toml` 同样 bake 为 FlatBuffers 产物。
+### 10.1 两段式管线
 
-本项目从 0 到 1，不支持此前的 MDL3 路径二进制兼容。未实现的碰撞体、阴影代理、骨骼与动画能力仅保留契约占位，不参与当前导入、烘焙或运行时行为。
+1. **作者态（`GLTFConvert`）**：每个源模型输出 `<base>.model.toml`（多场景为 `<base>.sceneN.model.toml`），并继续输出独立 `.geometry`、`.recipe.toml`、`.material_data.toml` 与 `.Tex2D`。`.model.toml` 根键为 `schema = 1`、`kind = "model"`。
+   - `[import]`：`source` / `source_absolute` / `scene_index`，以及 `[import.options]`（`normal_format`、`cluster_lod`、`dgf_*` 等关键导出参数），用于未来 Re-import；烘焙时忽略此段。
+   - `[model]`：模型名、`bounds_index`、`roots`。
+   - `[[names]]` / `[[trs]]` / `[[bounds]]` / `[[nodes]]` / `[[geometries]]` / `[[materials]]` / `[[primitives]]`：文本路径引用，路径相对于 `.StaticMesh` 目录。
+   - `scripts\reimport_and_bake.ps1` 可对 `res/` 下所有 `.gltf` / `.glb` 重导后强制全量烘焙；`scripts\bake_assets.bat` 只执行增量烘焙。
+2. **烘焙态（`AssetBakeTool`）**：读取 `asset_mount.toml` 中启用 `build_index` 与 `load_manifest` 的挂载，先更新 `.asset_manifest.toml` 并复用/分配 `AssetID`，再按作者态文件烘焙：
+   - `.model.toml` → `.model`
+   - `.recipe.toml` → `.recipe.fb`：`[[textures]].asset` 与 `parent` 中的相对路径转为 `AssetID`（`pack(<mount>):id:<32hex>`，父配方保留 `rcp:` 前缀）
+   - `.material_data.toml` → `.material_data.fb`：以清单中的 `AssetID` 写入 `spec.id`
+   - 变更判断基于清单记录的作者源 `source_size` / `source_mtime` 与烘焙 `bake_time`；`--verify-hash` 额外使用清单哈希算法验证 `source_hash`；`--force` 强制重烘，`--dry-run` 只报告。
+
+### 10.2 MDL4 二进制模型契约
+
+`.model` 为 MiniPack 容器，条目 `ModelPackHeader` 与 `ModelPayload`；`ModelPackFormat.h` 定义 `magic = 'MDL4' (0x344C444D)`、`version_major = 4`、`version_minor = 0`、`flags = 1`（little-endian）。本项目从 0 到 1，不保留 MDL3 路径二进制兼容。
+
+- 核心表：`NameTable(1)`、`NodeTable(2)`、`NodePrimIndex(3)`、`NodeChildIndex(4)`、`RootIndex(5)`、`TRSTable(6)`、`BoundsTable(7)`、`PrimitiveTable(8)`、`MaterialTable(9)`、`GeometryTable(10)`、`StringPool(11)`。核心表必须存在（空表允许），`StringPool` 当前仅保留为调试/扩展字符串池。
+- `PackedPrimitive`（16B）：`original_index / geometry_index / material_index(-1=无材质) / reserved=0`。
+- `PackedGeometry`（20B）：`original_index / geometry_id[16]`，`geometry_id` 必须非零，是独立 `.geometry` 资产的 128 位 `AssetID`。
+- `PackedMaterial`（44B）：`original_index / name_index(-1=无名) / recipe_id[16] / data_id[16] / data_row`。`recipe_id` 必须非零；`data_id` 全零时 `data_row` 必须为 `-1`，否则 `data_row >= 0`。
+- 节点层级无环、单父、根索引合法；节点图元/子节点区间总和与索引表一致；目录不得与载荷重叠，所有范围/stride/表大小严格校验。
+- 可选描述扩展表（20..59）保持结构校验：`ModelBoundsSummary(20)` 由烘焙器从 `[model].bounds_index` 导出，其余碰撞/凸包/阴影代理/灯光/挂点/骨骼/动画表仍为预留结构，不实现物理或动画行为。
+- `ModelPackWriter` 是二进制写出器，`ModelPackView::ParseModelPack` 是唯一只读 schema 校验入口。
+
+### 10.3 运行时读取与回退
+
+- 引擎仍只读取 `.model`；`LoadStaticMesh`、`ModelDependencyExtractor`、`ModelLoadPlan` 通过 `pack(<mount>):id:<32hex>` 和 `AssetSource` 索引解析几何、配方、数据块，不再拼接模型目录字符串。
+- 旧调用方传入模型物理路径时，依赖 ID 必须在已挂载索引中唯一命中；多个挂载含同一 ID 时明确拒绝，调用方应保留原始 `pack(...)` URI 消除歧义。材质装配直接读取 AssetSource 流，不要求归档后端提供物理目录。
+- `MaterialRecipeRegistry::LoadFromStream` 按 FlatBuffers 验证 `MaterialRecipeSpec`，也兼容作者 TOML；配方 `parent` 支持 `rcp:pack(<mount>):id:<32hex>`；`MaterialDataBlockRegistry::GetOrLoadURI` 按 `AssetID` 解析 `.material_data.fb`，并校验数据块 `spec.id` 与请求 ID 一致。
+- `MaterialAsyncCompiler` 通过 AssetID URI 在 IO 线程取流，并根据内容识别 FlatBuffers 配方/数据块，不依赖物理后缀。
+- 资源缺失或损坏保留 `ErrorChecker3D` 分类回退：`MissingMaterialSource`（洋红）、`UnknownMaterialDomain`（橙）、`MissingTextureResource`（青）、`MissingMaterialData`（红）、`InvalidMaterialDataRow`（棕），几何缺失法线/UV 分别黄/蓝。
+
+### 10.4 仍不包含的能力
+
+编辑器内 Re-import UI/命令、`.geometry` 内嵌网格/Cluster/DGF 格式变更、复杂碰撞体与阴影代理运行时消费、骨骼动画与帧动画播放均不在本次范围；`.model.toml` 的预留段和二进制可选扩展表仅保留结构。
+
+### 10.5 本地迁移验收
+
+- `scripts\reimport_and_bake.ps1` 已实际跑通：14 个源文件中使用 11 个规范源，跳过 DamagedHelmet 的 3 个替代副本；生成 11 份 MDL4 模型，79 项作者资产全部烘焙成功；随后增量烘焙为 0 重烘、79 跳过。
+- 11 份模型的 123 个几何、56 个配方、56 个数据块 ID 均与清单匹配；烘焙配方中的 GUID 引用也全部可解析，作者文件保留可访问的原始导入路径。
+- ABeautifulGame 默认边锁定触发严格边界链校验；改用 `--lod-boundary-lock=triangles` 后严格校验通过，最终产物未使用 `--lod-boundary-check=warn`。
+- Debug 示例有限帧运行通过：LoadModel 同步 80 帧、异步 160 帧（第 5 帧 Ready），DamagedHelmet / FlightHelmet 各 80 帧。运行时读取 MDL4 与 GUID 材质；这些记录不替代人工图像质量验收。
+- 12 项资产/模型/材质定向回归通过；物理模型路径的 GUID 挂载解析与重复挂载拒绝有专门回归，缺配方/纹理/数据块与坏数据行仍由既有分类回退测试覆盖。
+- `res` 的导入和烘焙产物仅保留本地，不包含在代码提交与远端推送中。

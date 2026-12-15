@@ -10,9 +10,15 @@ scripts\bake_assets.bat --verify-hash
 scripts\reimport_and_bake.ps1
 ```
 
-`reimport_and_bake.ps1` re-runs the Release GLTFConvert over every `.gltf` and
-`.glb` under `res/`, then forces a complete bake. It refuses to bake if any
-source conversion fails.
+`reimport_and_bake.ps1` re-runs the Release GLTFConvert over the canonical
+`.gltf` and `.glb` sources under `res/`, then forces a complete bake. Alternate
+DamagedHelmet copies are skipped in favor of its `glTF` source. The three
+main example models keep their existing top-level `.StaticMesh` directories.
+Existing texture sets and the hand-authored DamagedHelmet ORM recipe are
+preserved. The main examples and Vulkan logo use LOD/DGF export with strict
+boundary checks; chess uses triangle boundary locking. Any conversion failure
+prevents the bake. GLTFConvert's output argument is a **parent directory**:
+it appends `<source-stem>.StaticMesh` itself.
 
 It updates each mounted pack's `.asset_manifest.toml` before baking, preserving
 existing `AssetID`s by logical asset identity. It then bakes:

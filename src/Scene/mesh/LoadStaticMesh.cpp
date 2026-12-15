@@ -66,10 +66,32 @@ static bool MakePackedAssetURI(const OSString &model_ref,
         return false;
     const hgl::asset::AssetURI model_uri =
         hgl::asset::AssetURI::Parse(model_ref, hgl::asset::AssetType::Model);
+    AnsiString pack_name = model_uri.pack_name;
     if (!model_uri.IsMounted())
-        return false;
+    {
+        hgl::ManagedArray<AnsiString> names;
+        hgl::asset::GetAssetsSourceNames(names);
+        for (int i = 0; i < names.GetCount(); ++i)
+        {
+            const AnsiString *name = names[i];
+            hgl::asset::AssetSource *source = name ? hgl::asset::GetSource(*name) : nullptr;
+            hgl::asset::AssetIndexEntry entry;
+            const hgl::asset::AssetIndexTable *index = source ? source->GetIndexTable() : nullptr;
+            if (!index || !index->FindByID(id, entry) || entry.type != type)
+                continue;
+            if (!pack_name.IsEmpty())
+            {
+                MLogError(LoadStaticMesh,
+                    OS_TEXT("LoadModel: ambiguous AssetID mount for physical model: ") + model_ref);
+                return false;
+            }
+            pack_name = *name;
+        }
+        if (pack_name.IsEmpty())
+            return false;
+    }
     const OSString asset_uri = hgl::asset::AssetURI::MakePackURI(
-        type, model_uri.pack_name,
+        type, pack_name,
         ToOSString(hgl::asset::MakeAssetIDTarget(id)));
     out = asset_uri;
     return true;
@@ -83,9 +105,9 @@ static bool MakePackedAssetReference(const OSString &model_ref,
     OSString asset_uri;
     if (!MakePackedAssetURI(model_ref, id, type, asset_uri))
         return false;
-    const hgl::asset::AssetURI model_uri =
-        hgl::asset::AssetURI::Parse(model_ref, hgl::asset::AssetType::Model);
-    hgl::asset::AssetSource *source = hgl::asset::GetSource(model_uri.pack_name);
+    const hgl::asset::AssetURI dependency_uri =
+        hgl::asset::AssetURI::Parse(asset_uri, type);
+    hgl::asset::AssetSource *source = hgl::asset::GetSource(dependency_uri.pack_name);
     if (!source || !source->Exists(id))
         return false;
     OSString physical;
@@ -926,16 +948,6 @@ bool BuildSelfContainedModelMaterials(
     const hgl::asset::AssetURI uri =
         hgl::asset::AssetURI::Parse(pack_path, hgl::asset::AssetType::Model);
     OSString model_path = pack_path;
-    if (uri.IsMounted())
-    {
-        if (!ResolveAssetPhysicalPath(pack_path, model_path) || model_path.IsEmpty())
-        {
-            MLogError(LoadStaticMesh,
-                OS_TEXT("BuildSelfContainedModelMaterials: cannot resolve mounted pack path: ") + pack_path);
-            return false;
-        }
-    }
-
     OSString model_dir;
     if (!uri.IsMounted() || ResolveAssetPhysicalPath(pack_path, model_path))
         model_dir = hgl::filesystem::Path(model_path).GetParent().ToOSString();

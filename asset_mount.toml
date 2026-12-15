@@ -16,6 +16,12 @@
 #   load_manifest 挂载前读 <root>/.asset_manifest.toml（可选，默认 true）
 #   save_manifest 对拍不一致时回写清单（可选，默认 false；只应离线做）
 #   only_read     只读挂载（可选，默认 true；当前仅作元信息，写入能力未开放）
+#
+# AssetBakeTool 只处理 build_index 与 load_manifest 均为 true 的挂载目录：
+#   · .model.toml         -> .model（MDL4，AssetID 引用）
+#   · .recipe.toml        -> .recipe.fb（纹理/父配方引用转 AssetID）
+#   · .material_data.toml -> .material_data.fb
+# ShaderLibrary 等 load_manifest=false 的原始文本库不会进入烘焙流程。
 
 [[mount]]
 name = "res"
