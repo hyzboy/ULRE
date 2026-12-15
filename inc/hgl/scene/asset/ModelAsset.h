@@ -13,7 +13,7 @@
 // ```
 // Request(uri)      主线程立刻返回 Unloaded 句柄（0 IO、0 显存）
 //    ↓  ModelStreamingSystem 每帧取 Unloaded 句柄派发
-// Loading           模型包字节读取 + MDL3 解析在途
+//    Loading           模型包字节读取 + MDL4 解析在途
 //    ↓  SetPlan()：拿到依赖计划单，子任务数确定
 // Assembling        子项（几何 / 纹理 / 材质）在各自流送系统里推进
 //    ↓  SettleChild() 逐项递减，全部落定 ⇒ CommitModel()
@@ -33,7 +33,7 @@
 // ── 与 `LevelAsset` 的区别 ────────────────────────────────────────────
 //
 // 见 `LevelAssetRegistry.h` 顶部对照表：那一种是手写规格书（TOML/FB），
-// 这一种是 MDL3 二进制模型包。
+// 这一种是 MDL4 GUID 二进制模型包。
 
 #pragma once
 
@@ -64,7 +64,7 @@ namespace hgl::scene
     enum class ModelAssetState : uint8
     {
         Unloaded = 0,   ///<只有 URI，尚未派发（流送系统每帧取它开工）
-        Loading,        ///<模型包字节读取 / MDL3 解析在途
+        Loading,        ///<模型包字节读取 / MDL4 解析在途
         Assembling,     ///<场景已解析，子项（几何/纹理/材质）在途
         Ready,          ///<全部就绪，可实例化进 ECS
         Failed,         ///<读取 / 解析 / 子项失败（不自动重试）

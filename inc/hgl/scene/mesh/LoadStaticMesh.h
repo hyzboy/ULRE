@@ -7,6 +7,7 @@
 #include <hgl/scene/asset/PrimitiveAsset.h>
 #include <hgl/scene/mesh/StaticMesh.h>
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
+#include <hgl/asset/AssetID.h>
 #include <vector>
 #include <hgl/vk/VkFwd.h>
 namespace hgl
@@ -128,6 +129,8 @@ namespace hgl::scene
         std::string data_file;      ///< 包内相对 material_data 路径；空 = 未声明
         int32_t     data_row = -1;  ///< 数据块行；未声明数据块时 -1
         std::string name;           ///< 展示名（可为空，不参与查找）
+        hgl::asset::AssetID recipe_id; ///<烘焙 recipe 身份
+        hgl::asset::AssetID data_id;   ///<可选 material_data 身份；zero = 未声明
     };
 
     struct SelfContainedModelMaterials
@@ -146,7 +149,7 @@ namespace hgl::scene
         }
     };
 
-    /** 从已读入内存的 MDL3 包读取 MaterialTable 的显式绑定列表。 */
+    /** 从已读入内存的 MDL4 包读取 MaterialTable 的 AssetID 绑定列表。 */
     bool ReadModelPackMaterialSpecsFromBytes(const void            *pack_bytes,
                                              const uint32           pack_size,
                                              const OSString        &pack_name,
@@ -176,11 +179,11 @@ namespace hgl::scene
      *        material_data 全部住在 pack 自己的目录里，**严禁跨目录查找**。
      *
      * 流程：
-     * 1. 经统一校验器解析 MDL3，读取 MaterialTable 显式 recipe 路径、可选 data 路径与行号；
+     * 1. 经统一校验器解析 MDL4，读取 MaterialTable 显式 recipe/data AssetID 与行号；
      * 2. 只按这些精确路径装载/绑定 recipe 与 material_data（不枚举目录、不按名称匹配）；
      * 3. 逐材质生成配方副本与行绑定；资源故障以分类错误棋盘格回退并写入 `errors`。
      *
-     * @note 仅支持 MDL3 模型包；结构与引用校验失败返回 `false`，材质资源故障以分类回退记录在 `errors`。
+     * @note 仅支持 MDL4 模型包；结构与引用校验失败返回 `false`，材质资源故障以分类回退记录在 `errors`。
      * @note 成功后 `out` 即材质真源；装载 scene 时把 `out.table` 传入即可，
      *       `out` 需活到 `PrimitiveAsset` 使用完毕（同示例自持配方副本的惯例）。
      * @note 本函数 = 「显式文件装载触发」+ `ResolveSelfContainedModelMaterials`（纯绑定）。

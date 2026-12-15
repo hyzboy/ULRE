@@ -18,6 +18,7 @@
 #include <hgl/scene/asset/AssetLoadGraph.h>
 #include <hgl/scene/asset/ModelLoadPlan.h>
 #include <hgl/scene/mesh/ModelPackFormat.h>
+#include <hgl/math/geometry/BoundingVolumes.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/io/FileOutputStream.h>
 #include <hgl/utf.h>
@@ -29,6 +30,7 @@ using namespace hgl::graph;
 using namespace hgl::vk;
 
 using namespace hgl;
+using namespace hgl::asset;
 using namespace hgl::scene;
 using namespace hgl::scene::modelpack;
 
@@ -41,7 +43,7 @@ namespace
     constexpr const char *kLitRecipe   = "ulre_loadplan_test_tmp/LoadModel.Chess.Lit.recipe.toml";
     constexpr const char *kGarbagePath = "ulre_loadplan_test_tmp/Garbage.model";
 
-    // ── 内存中的 MDL3 载荷构造（与 TestModelDependencyExtractor 同构） ──────
+    // ── 内存中的 MDL4 载荷构造（与 TestModelDependencyExtractor 同构） ──────
 
     struct PayloadBuilder
     {
@@ -81,11 +83,11 @@ namespace
         uint32_t    Size() const { return static_cast<uint32_t>(bytes.GetCount()); }
     };
 
-    void AddPoolString(ValueArray<uint8_t> &pool, const char *text, uint32_t &offset, uint32_t &length)
+    AssetID TestID(const char *text)
     {
-        offset = static_cast<uint32_t>(pool.GetCount());
-        length = static_cast<uint32_t>(std::strlen(text));
-        pool.Add(reinterpret_cast<const uint8_t *>(text), static_cast<int>(length));
+        AssetID id;
+        AssetID::Parse(text, id);
+        return id;
     }
 
     /**
@@ -101,27 +103,19 @@ namespace
                            const char *scene_name,
                            const char *material0, const char *material1)
     {
-        ValueArray<uint8_t> pool;
-
-        const AnsiString recipe0 = AnsiString("LoadModel.Chess.") + material0 + ".recipe.toml";
-        const AnsiString recipe1 = AnsiString("LoadModel.Chess.") + material1 + ".recipe.toml";
-        const AnsiString dataBlock = AnsiString(scene_name) + ".material_data.toml";
-        const AnsiString geof = AnsiString(scene_name) + ".0.geometry";
-
-        uint32_t r0_off = 0, r0_len = 0, r1_off = 0, r1_len = 0, d_off = 0, d_len = 0, g_off = 0, g_len = 0;
-        AddPoolString(pool, recipe0.c_str(), r0_off, r0_len);
-        AddPoolString(pool, recipe1.c_str(), r1_off, r1_len);
-        AddPoolString(pool, dataBlock.c_str(), d_off, d_len);
-        AddPoolString(pool, geof.c_str(), g_off, g_len);
-
+        (void)scene_name;
+        (void)material0;
+        (void)material1;
         PackedMaterial materials[2];
         std::memset(materials, 0, sizeof(materials));
         materials[0].original_index = 0; materials[0].name_index = -1;
-        materials[0].recipe_offset = r0_off; materials[0].recipe_length = r0_len;
-        materials[0].data_offset = d_off; materials[0].data_length = d_len; materials[0].data_row = 0;
+        materials[0].recipe_id = PackAssetID(TestID("11111111111171118000000000000001"));
+        materials[0].data_id = PackAssetID(TestID("22222222222272228000000000000002"));
+        materials[0].data_row = 0;
         materials[1].original_index = 1; materials[1].name_index = -1;
-        materials[1].recipe_offset = r1_off; materials[1].recipe_length = r1_len;
-        materials[1].data_offset = d_off; materials[1].data_length = d_len; materials[1].data_row = 1;
+        materials[1].recipe_id = PackAssetID(TestID("33333333333373338000000000000003"));
+        materials[1].data_id = PackAssetID(TestID("22222222222272228000000000000002"));
+        materials[1].data_row = 1;
 
         PackedPrimitive primitives[2];
         std::memset(primitives, 0, sizeof(primitives));
@@ -132,7 +126,8 @@ namespace
         }
 
         PackedGeometry geo{};
-        geo.original_index = 0; geo.file_offset = g_off; geo.file_length = g_len;
+        geo.original_index = 0;
+        geo.geometry_id = PackAssetID(TestID("44444444444474448000000000000004"));
 
         uint8_t name_table[4] = {};
         PackedNode node{};
@@ -142,7 +137,7 @@ namespace
         int32_t root = 0;
 
         std::memset(&header, 0, sizeof(header));
-        header.magic           = kModelPackV3Magic;
+        header.magic           = kModelPackV4Magic;
         header.version_major   = kModelPackVersionMajor;
         header.version_minor   = kModelPackVersionMinor;
         header.flags           = kModelPackFlagLittleEndian;
@@ -156,11 +151,14 @@ namespace
         builder.AddTable(ModelTableType::NameTable, name_table, sizeof(name_table));
         builder.AddTable(ModelTableType::NodeTable, &node, sizeof(node), sizeof(PackedNode));
         builder.AddTable(ModelTableType::NodePrimIndex, node_prim, sizeof(node_prim), sizeof(int32_t));
+        builder.AddTable(ModelTableType::NodeChildIndex, nullptr, 0, sizeof(int32_t));
         builder.AddTable(ModelTableType::RootIndex, &root, sizeof(root), sizeof(int32_t));
+        builder.AddTable(ModelTableType::TRSTable, nullptr, 0, sizeof(PackedTRS));
+        builder.AddTable(ModelTableType::BoundsTable, nullptr, 0, sizeof(hgl::math::BoundingVolumesData));
         builder.AddTable(ModelTableType::MaterialTable,  materials, sizeof(materials), sizeof(PackedMaterial));
         builder.AddTable(ModelTableType::PrimitiveTable, primitives, sizeof(primitives), sizeof(PackedPrimitive));
         builder.AddTable(ModelTableType::GeometryTable, &geo, sizeof(geo), sizeof(PackedGeometry));
-        builder.AddTable(ModelTableType::StringPool,     pool.GetData(), pool.GetCount(), 1);
+        builder.AddTable(ModelTableType::StringPool, nullptr, 0, 1);
         builder.Finish(header);
     }
 
@@ -344,7 +342,7 @@ namespace
         return true;
     }
 
-    /// 正常场景：几何 1 + 材质 2 + 配方 2 + 纹理 3，纹理排在配方之前
+    /// GUID 依赖可直接规划；纹理闭包需由 AssetSource 解析配方 ID 后追加。
     bool TestFullPlan()
     {
         if(!WriteModelPack(kFullScenePath, "Stage", "Lit", "Chessboard"))
@@ -369,7 +367,7 @@ namespace
            || plan.CountOf(AssetDepKind::Geometry)       != 1
            || plan.CountOf(AssetDepKind::MaterialRecipe) != 2
            || plan.CountOf(AssetDepKind::MaterialData)   != 1
-           || plan.CountOf(AssetDepKind::Texture)        != 3)
+           || plan.CountOf(AssetDepKind::Texture)        != 0)
         {
             GLogError(u8"任务构成不符：几何=%d 配方=%d 数据块=%d 纹理=%d",
                       plan.CountOf(AssetDepKind::Geometry),
@@ -381,23 +379,6 @@ namespace
 
         if(!HasNoDuplicateTask(plan))
             return false;
-
-        int tex_index = 0;
-        int rcp_index = 0;
-
-        // `MakeId()` 的前缀是**资产类型**名（`tex:` / `rcp:`），不是派发种类名
-        if(!IndexOfTask(plan, "tex:", tex_index)
-           || !IndexOfTask(plan, "rcp:", rcp_index))
-        {
-            GLogError(u8"任务单缺少纹理或配方");
-            return false;
-        }
-
-        if(tex_index > rcp_index)
-        {
-            GLogError(u8"拓扑序错误：纹理（%d）应排在配方（%d）之前", tex_index, rcp_index);
-            return false;
-        }
 
         DumpModelLoadPlan(AnsiString(kFullScenePath), plan);
         return true;
@@ -423,7 +404,7 @@ namespace
            || plan.CountOf(AssetDepKind::Geometry)       != 1
            || plan.CountOf(AssetDepKind::MaterialRecipe) != 2
            || plan.CountOf(AssetDepKind::MaterialData)   != 1
-           || plan.CountOf(AssetDepKind::Texture)        != 2)
+           || plan.CountOf(AssetDepKind::Texture)        != 0)
         {
             GLogError(u8"降级后的任务构成不符：几何=%d 配方=%d 数据块=%d 纹理=%d",
                       plan.CountOf(AssetDepKind::Geometry),

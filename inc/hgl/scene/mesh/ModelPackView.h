@@ -1,4 +1,4 @@
-// ModelPackView.h — validated, read-only view of an MDL3 model pack.
+// ModelPackView.h — validated, read-only view of an MDL4 model pack.
 //
 // This is the single schema validation entry point for model assembly,
 // dependency extraction, load planning and material binding. The view keeps

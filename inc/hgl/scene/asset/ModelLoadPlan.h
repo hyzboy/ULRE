@@ -60,8 +60,8 @@ namespace hgl::scene
      *
      * 步骤：
      *   1. 经 `OpenAssetInputStream` 取模型包字节（不解析顶点、不建 GPU 资源）；
-     *   2. 校验 MDL3 包，按显式 GeometryTable / MaterialTable 引用抽出几何、配方与数据块依赖；
-     *   3. 读取这些确切 recipe 路径，解析出纹理依赖；
+     *   2. 校验 MDL4 包，按 GeometryTable / MaterialTable 的 AssetID 引用抽出依赖；
+     *   3. 通过 AssetSource 读取配方，再解析其纹理依赖；
      *   4. 求解依赖闭包，按拓扑序落成任务单。
      *
      * 全程只读字节：不碰 `GraphicsContext`，不要求设备已创建。因此在设备初始化

@@ -182,7 +182,7 @@ namespace hgl::ecs
         if (!lane)
             return;             ///< 起不了线程 ⇒ 退回同步装载，行为与门禁之前一致
 
-        // 只投递 MDL3 显式引用的 recipe / material_data，不再扫描整个模型目录。
+        // 只投递 MDL4 显式引用的 recipe / material_data，不再扫描整个模型目录。
         std::vector<scene::ModelMaterialBindingSpec> specs;
         if (!scene::ReadModelPackMaterialSpecsFromBytes(
                 stream->request.GetPackBytes(),
@@ -672,7 +672,7 @@ namespace hgl::ecs
                         }
                         else if (specs.empty())
                         {
-                            // Material-less MDL3 models are valid: keep caller's default recipe.
+                            // Material-less MDL4 models are valid: keep caller's default recipe.
                         }
                     }
                 }

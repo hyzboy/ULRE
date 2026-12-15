@@ -61,6 +61,24 @@ namespace hgl::scene
             return true;
         }
 
+        bool PushIDEdge(ValueArray<AssetDepEdge> &edges,
+                        const AssetID &id, AssetType type, AssetDepKind kind)
+        {
+            if (id.IsZero())
+                return false;
+
+            AssetDepKey key;
+            key.type = type;
+            if (!key.SetPath(id.ToString()))
+                return false;
+
+            AssetDepEdge edge;
+            edge.target = key;
+            edge.kind = kind;
+            edges.Add(edge);
+            return true;
+        }
+
     }//anonymous namespace
 
     bool ExtractModelDependencies(const void *pack_header_raw, uint32_t header_len,
@@ -105,11 +123,8 @@ namespace hgl::scene
         {
             if(!geometry_referenced[gi])
                 continue;
-            AnsiString file;
-            if(!GetModelPackString(view, view.geometries[gi].file_offset,
-                                   view.geometries[gi].file_length, file))
-                return false;
-            if(!PushEdge(edges, base_dir, file, AssetType::Geometry, AssetDepKind::Geometry))
+            const AssetID geometry_id = UnpackAssetID(view.geometries[gi].geometry_id);
+            if(!PushIDEdge(edges, geometry_id, AssetType::Geometry, AssetDepKind::Geometry))
                 return false;
         }
 
@@ -117,19 +132,14 @@ namespace hgl::scene
         for(uint32_t i = 0; i < view.material_count; ++i)
         {
             const PackedMaterial &pm = view.materials[i];
-            AnsiString recipe_ref;
-            if(!GetModelPackString(view, pm.recipe_offset, pm.recipe_length, recipe_ref))
+            const AssetID recipe_id = UnpackAssetID(pm.recipe_id);
+            if(!PushIDEdge(edges, recipe_id, AssetType::MaterialRecipe, AssetDepKind::MaterialRecipe))
                 return false;
 
-            if(!PushEdge(edges, base_dir, recipe_ref, AssetType::MaterialRecipe, AssetDepKind::MaterialRecipe))
-                return false;
-
-            AnsiString data_ref;
-            if(pm.data_length > 0)
+            const AssetID data_id = UnpackAssetID(pm.data_id);
+            if(!data_id.IsZero())
             {
-                if(!GetModelPackString(view, pm.data_offset, pm.data_length, data_ref))
-                    return false;
-                if(!PushEdge(edges, base_dir, data_ref, AssetType::MaterialData, AssetDepKind::MaterialData))
+                if(!PushIDEdge(edges, data_id, AssetType::MaterialData, AssetDepKind::MaterialData))
                     return false;
             }
 
@@ -139,15 +149,18 @@ namespace hgl::scene
                 entry->name.Clear();
                 if(pm.name_index >= 0)
                     GetModelPackName(view, pm.name_index, entry->name);
-                entry->recipe_ref = recipe_ref;
-                entry->data_ref = data_ref;
-                entry->recipe_open_ref = JoinAssetRef(base_dir, recipe_ref);
-                entry->data_open_ref = data_ref.IsEmpty() ? AnsiString() : JoinAssetRef(base_dir, data_ref);
-                entry->data_row = pm.data_length > 0 ? pm.data_row : -1;
-
-                if(!NormalizeAssetRef(entry->recipe_open_ref, AssetType::MaterialRecipe, entry->key))
+                entry->recipe_id = recipe_id;
+                entry->data_id = data_id;
+                entry->recipe_ref = recipe_id.ToString();
+                entry->data_ref = data_id.IsZero() ? AnsiString() : data_id.ToString();
+                entry->recipe_open_ref = AnsiString("id:") + entry->recipe_ref;
+                entry->data_open_ref = data_id.IsZero()
+                    ? AnsiString()
+                    : AnsiString("id:") + entry->data_ref;
+                entry->data_row = data_id.IsZero() ? -1 : pm.data_row;
+                entry->key.type = AssetType::MaterialRecipe;
+                if (!entry->key.SetPath(entry->recipe_ref))
                 {
-                    FLogError(u8"提取模型包依赖失败：配方引用无法规范化 %s", entry->recipe_open_ref.c_str());
                     out_materials->DeleteAt(out_materials->GetCount() - 1);
                     return false;
                 }

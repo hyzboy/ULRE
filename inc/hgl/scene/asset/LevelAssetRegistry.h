@@ -6,8 +6,8 @@
 //
 // | | 本文件的 `LevelAsset` | `ModelAsset`（`ModelAsset.h`） |
 // |---|---|---|
-// | 数据来源 | 手写/生成的 `LevelSpec`（TOML 或 FlatBuffers） | MDL3 二进制模型包（`.model` MiniPack） |
-// | 内容 | 节点名 + 材质参数 + 按名字引用几何/配方 | 顶点/索引/TRS 全在包里，几何可内嵌 |
+// | 数据来源 | 手写/生成的 `LevelSpec`（TOML 或 FlatBuffers） | MDL4 GUID 二进制模型包（`.model` MiniPack） |
+// | 内容 | 节点名 + 材质参数 + 按名字引用几何/配方 | 节点/TRS/描述表与资产 GUID，几何独立存储 |
 // | 加载形态 | 同步解析（纯文本/小二进制） | 异步流送（读盘在后台，GPU 在主线程） |
 // | 实例化 | `LevelLoader::Instantiate` → `LevelInstance` | `StaticMeshModelInstance` → `PrimitiveAsset` |
 //

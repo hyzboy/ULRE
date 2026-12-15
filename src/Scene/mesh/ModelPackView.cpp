@@ -1,6 +1,7 @@
 #include <hgl/scene/mesh/ModelPackView.h>
 #include <hgl/math/geometry/BoundingVolumes.h>
 #include <hgl/type/ValueArray.h>
+#include <hgl/asset/AssetID.h>
 
 #include <cstring>
 #include <cstdlib>
@@ -175,7 +176,7 @@ namespace hgl::scene::modelpack
         ModelPackHeader h{};
         std::memcpy(&h, header_raw, sizeof(h));
 
-        if (h.magic != kModelPackV3Magic)
+        if (h.magic != kModelPackV4Magic)
             return FailDiag(diag, ModelPackError::BadMagic);
         if (h.version_major != kModelPackVersionMajor || h.version_minor != kModelPackVersionMinor)
             return FailDiag(diag, ModelPackError::UnsupportedVersion);
@@ -309,74 +310,60 @@ namespace hgl::scene::modelpack
             const uint8_t *p = nullptr;
             uint32_t sz = 0;
             const ModelTableDesc *td = get_table(ModelTableType::NodePrimIndex, p, sz);
-            if (td)
-            {
-                if (td->stride != sizeof(int32_t) || sz % sizeof(int32_t) != 0)
-                    return FailDiag(diag, ModelPackError::BadStride, td->type);
-                out.node_prim_index = reinterpret_cast<const int32_t *>(p);
-                out.node_prim_index_count = sz / sizeof(int32_t);
-            }
+            if (!td)
+                return FailDiag(diag, ModelPackError::MissingTable, static_cast<uint32_t>(ModelTableType::NodePrimIndex));
+            if (td->stride != sizeof(int32_t) || sz % sizeof(int32_t) != 0)
+                return FailDiag(diag, ModelPackError::BadStride, td->type);
+            out.node_prim_index = reinterpret_cast<const int32_t *>(p);
+            out.node_prim_index_count = sz / sizeof(int32_t);
             td = get_table(ModelTableType::NodeChildIndex, p, sz);
-            if (td)
-            {
-                if (td->stride != sizeof(int32_t) || sz % sizeof(int32_t) != 0)
-                    return FailDiag(diag, ModelPackError::BadStride, td->type);
-                out.node_child_index = reinterpret_cast<const int32_t *>(p);
-                out.node_child_index_count = sz / sizeof(int32_t);
-            }
+            if (!td)
+                return FailDiag(diag, ModelPackError::MissingTable, static_cast<uint32_t>(ModelTableType::NodeChildIndex));
+            if (td->stride != sizeof(int32_t) || sz % sizeof(int32_t) != 0)
+                return FailDiag(diag, ModelPackError::BadStride, td->type);
+            out.node_child_index = reinterpret_cast<const int32_t *>(p);
+            out.node_child_index_count = sz / sizeof(int32_t);
             td = get_table(ModelTableType::RootIndex, p, sz);
-            if (td)
-            {
-                if (td->stride != sizeof(int32_t) || sz % sizeof(int32_t) != 0)
-                    return FailDiag(diag, ModelPackError::BadStride, td->type);
-                out.roots = reinterpret_cast<const int32_t *>(p);
-                out.root_count = sz / sizeof(int32_t);
-            }
+            if (!td)
+                return FailDiag(diag, ModelPackError::MissingTable, static_cast<uint32_t>(ModelTableType::RootIndex));
+            if (td->stride != sizeof(int32_t) || sz % sizeof(int32_t) != 0)
+                return FailDiag(diag, ModelPackError::BadStride, td->type);
+            out.roots = reinterpret_cast<const int32_t *>(p);
+            out.root_count = sz / sizeof(int32_t);
             if (out.root_count != h.root_count)
                 return FailDiag(diag, ModelPackError::BadHeader, static_cast<uint32_t>(ModelTableType::RootIndex));
             if (out.root_count > 0 && !out.roots)
                 return FailDiag(diag, ModelPackError::MissingTable, static_cast<uint32_t>(ModelTableType::RootIndex));
 
             td = get_table(ModelTableType::TRSTable, p, sz);
-            if (td)
-            {
-                if (td->stride != sizeof(PackedTRS) || sz % sizeof(PackedTRS) != 0)
-                    return FailDiag(diag, ModelPackError::BadStride, td->type);
-                out.trs = reinterpret_cast<const PackedTRS *>(p);
-                out.trs_count = sz / sizeof(PackedTRS);
-            }
+            if (!td)
+                return FailDiag(diag, ModelPackError::MissingTable, static_cast<uint32_t>(ModelTableType::TRSTable));
+            if (td->stride != sizeof(PackedTRS) || sz % sizeof(PackedTRS) != 0)
+                return FailDiag(diag, ModelPackError::BadStride, td->type);
+            out.trs = reinterpret_cast<const PackedTRS *>(p);
+            out.trs_count = sz / sizeof(PackedTRS);
             td = get_table(ModelTableType::BoundsTable, p, sz);
-            if (td)
-            {
-                const uint32_t rb = static_cast<uint32_t>(sizeof(math::BoundingVolumesData));
-                if (td->stride != rb || sz % rb != 0)
-                    return FailDiag(diag, ModelPackError::BadStride, td->type);
-                out.bounds = p;
-                out.bounds_count = sz / rb;
-            }
+            if (!td)
+                return FailDiag(diag, ModelPackError::MissingTable, static_cast<uint32_t>(ModelTableType::BoundsTable));
+            const uint32_t rb = static_cast<uint32_t>(sizeof(math::BoundingVolumesData));
+            if (td->stride != rb || sz % rb != 0)
+                return FailDiag(diag, ModelPackError::BadStride, td->type);
+            out.bounds = p;
+            out.bounds_count = sz / rb;
             td = get_table(ModelTableType::StringPool, p, sz);
-            if (td)
-            {
-                if (td->stride != 1)
-                    return FailDiag(diag, ModelPackError::BadStride, td->type);
-                out.string_pool = p;
-                out.string_pool_size = sz;
-            }
+            if (!td)
+                return FailDiag(diag, ModelPackError::MissingTable, static_cast<uint32_t>(ModelTableType::StringPool));
+            if (td->stride != 1)
+                return FailDiag(diag, ModelPackError::BadStride, td->type);
+            out.string_pool = p;
+            out.string_pool_size = sz;
         }
-
-        auto string_ref_valid = [&](uint32_t off, uint32_t len, const char *suffix) -> bool
-        {
-            if (!out.string_pool || off > out.string_pool_size || len > out.string_pool_size - off)
-                return false;
-            return IsModelPackRelativePath(reinterpret_cast<const char *>(out.string_pool + off), len, suffix);
-        };
 
         // GeometryTable
         for (uint32_t i = 0; i < out.geometry_count; ++i)
         {
             const PackedGeometry &g = out.geometries[i];
-            if (g.reserved != 0 || g.original_index < 0
-             || !string_ref_valid(g.file_offset, g.file_length, ".geometry"))
+            if (g.original_index < 0 || hgl::asset::AssetID::FromBytes(g.geometry_id.bytes).IsZero())
                 return FailDiag(diag, ModelPackError::BadGeometry,
                                 static_cast<uint32_t>(ModelTableType::GeometryTable), i);
         }
@@ -385,16 +372,16 @@ namespace hgl::scene::modelpack
         for (uint32_t i = 0; i < out.material_count; ++i)
         {
             const PackedMaterial &m = out.materials[i];
-            if (m.original_index < 0 || m.flags != 0)
+            if (m.original_index < 0
+             || hgl::asset::AssetID::FromBytes(m.recipe_id.bytes).IsZero())
                 return FailDiag(diag, ModelPackError::BadMaterial,
                                 static_cast<uint32_t>(ModelTableType::MaterialTable), i);
             if (m.name_index < -1 || m.name_index >= static_cast<int32_t>(out.name_count))
                 return FailDiag(diag, ModelPackError::BadIndex,
                                 static_cast<uint32_t>(ModelTableType::MaterialTable), i);
-            if (!string_ref_valid(m.recipe_offset, m.recipe_length, ".recipe.toml"))
-                return FailDiag(diag, ModelPackError::BadMaterial,
-                                static_cast<uint32_t>(ModelTableType::MaterialTable), i);
-            if (m.data_length == 0)
+            const bool has_data_id =
+                !hgl::asset::AssetID::FromBytes(m.data_id.bytes).IsZero();
+            if (!has_data_id)
             {
                 if (m.data_row != -1)
                     return FailDiag(diag, ModelPackError::BadMaterial,
@@ -403,11 +390,6 @@ namespace hgl::scene::modelpack
             else
             {
                 if (m.data_row < 0)
-                    return FailDiag(diag, ModelPackError::BadMaterial,
-                                    static_cast<uint32_t>(ModelTableType::MaterialTable), i);
-                if (!string_ref_valid(m.data_offset, m.data_length, ".material_data.toml")
-                 && !string_ref_valid(m.data_offset, m.data_length, ".material_data.mdb")
-                 && !string_ref_valid(m.data_offset, m.data_length, ".material_data.fb"))
                     return FailDiag(diag, ModelPackError::BadMaterial,
                                     static_cast<uint32_t>(ModelTableType::MaterialTable), i);
             }

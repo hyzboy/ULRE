@@ -185,7 +185,12 @@ namespace hgl::scene
                         if(mat == nullptr)
                             continue;
 
-                        const AnsiString recipe_identity_ref = JoinAssetRef(base_dir, mat->recipe_ref);
+                        const bool recipe_uses_id =
+                            mat->recipe_open_ref.Length() > 3
+                            && std::memcmp(mat->recipe_open_ref.c_str(), "id:", 3) == 0;
+                        const AnsiString recipe_identity_ref = recipe_uses_id
+                            ? mat->recipe_open_ref
+                            : JoinAssetRef(base_dir, mat->recipe_ref);
                         const AnsiString recipe_open_ref = uri.IsMounted()
                             ? (MakePackSegment(uri.pack_name) + ':' + recipe_identity_ref)
                             : mat->recipe_open_ref;

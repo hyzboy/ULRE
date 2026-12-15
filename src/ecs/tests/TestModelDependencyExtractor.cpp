@@ -1,11 +1,13 @@
-// TestModelDependencyExtractor — 阶段三判据：不装载也能抽出模型/配方依赖
+// TestModelDependencyExtractor — MDL4 判据：从二进制模型包抽取 AssetID 依赖
 //
-// 全部用内存里现搓的 MDL3 包与配方文本，不读盘、不建设备。
+// 全部用内存里现搓的 MDL4 包与配方文本，不读盘、不建设备。
 
 #include <hgl/scene/asset/AssetLoadGraph.h>
 #include <hgl/scene/asset/ModelDependencyExtractor.h>
 #include <hgl/scene/mesh/ModelPackFormat.h>
 #include <hgl/scene/mesh/ModelPackView.h>
+#include <hgl/scene/mesh/ModelPackWriter.h>
+#include <hgl/math/geometry/BoundingVolumes.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -14,12 +16,13 @@ using namespace hgl::graph;
 using namespace hgl::vk;
 
 using namespace hgl;
+using namespace hgl::asset;
 using namespace hgl::scene;
 using namespace hgl::scene::modelpack;
 
 namespace
 {
-    /// 按 MDL3 布局把若干表串成 payload，并在末尾追加表目录
+    /// 按 MDL4 布局把若干表串成 payload，并在末尾追加表目录
     struct PayloadBuilder
     {
         ValueArray<uint8_t>        bytes;
@@ -62,7 +65,7 @@ namespace
     void InitHeader(ModelPackHeader &header, uint32_t materials, uint32_t primitives)
     {
         std::memset(&header, 0, sizeof(header));
-        header.magic          = kModelPackV3Magic;
+        header.magic          = kModelPackV4Magic;
         header.version_major  = kModelPackVersionMajor;
         header.version_minor  = kModelPackVersionMinor;
         header.flags          = kModelPackFlagLittleEndian;
@@ -74,33 +77,26 @@ namespace
         header.geometry_count = 1;
     }
 
-    void AddPoolString(ValueArray<uint8_t> &pool, const char *text, uint32_t &offset, uint32_t &length)
+    AssetID TestID(const char *text)
     {
-        offset = static_cast<uint32_t>(pool.GetCount());
-        length = static_cast<uint32_t>(std::strlen(text));
-        pool.Add(reinterpret_cast<const uint8_t *>(text), static_cast<int>(length));
+        AssetID id;
+        AssetID::Parse(text, id);
+        return id;
     }
 
-    /// 完整合法的 MDL3 最小包：2 材质 + 2 图元共享 1 几何。
-    bool BuildLegacyModelPack(PayloadBuilder &builder, ModelPackHeader &header)
+    /// 完整合法的 MDL4 最小包：2 材质 + 2 图元共享 1 几何。
+    bool BuildModelPack(PayloadBuilder &builder, ModelPackHeader &header)
     {
-        ValueArray<uint8_t> pool;
-
-        uint32_t r0_off = 0, r0_len = 0, r1_off = 0, r1_len = 0;
-        AddPoolString(pool, "Scene.Lit.recipe.toml", r0_off, r0_len);
-        AddPoolString(pool, "Scene.Chessboard.recipe.toml", r1_off, r1_len);
-        uint32_t d_off = 0, d_len = 0, g_off = 0, g_len = 0;
-        AddPoolString(pool, "Scene.material_data.toml", d_off, d_len);
-        AddPoolString(pool, "Scene.0.geometry", g_off, g_len);
-
         PackedMaterial mats[2];
         std::memset(mats, 0, sizeof(mats));
         mats[0].original_index = 0; mats[0].name_index = -1;
-        mats[0].recipe_offset = r0_off; mats[0].recipe_length = r0_len;
-        mats[0].data_offset = d_off; mats[0].data_length = d_len; mats[0].data_row = 0;
+        mats[0].recipe_id = PackAssetID(TestID("11111111111171118000000000000001"));
+        mats[0].data_id = PackAssetID(TestID("22222222222272228000000000000002"));
+        mats[0].data_row = 0;
         mats[1].original_index = 1; mats[1].name_index = -1;
-        mats[1].recipe_offset = r1_off; mats[1].recipe_length = r1_len;
-        mats[1].data_offset = d_off; mats[1].data_length = d_len; mats[1].data_row = 1;
+        mats[1].recipe_id = PackAssetID(TestID("33333333333373338000000000000003"));
+        mats[1].data_id = PackAssetID(TestID("22222222222272228000000000000002"));
+        mats[1].data_row = 1;
 
         PackedPrimitive prims[2];
         std::memset(prims, 0, sizeof(prims));
@@ -108,7 +104,8 @@ namespace
         prims[1].geometry_index = 0; prims[1].material_index = 1;
 
         PackedGeometry geo{};
-        geo.original_index = 0; geo.file_offset = g_off; geo.file_length = g_len;
+        geo.original_index = 0;
+        geo.geometry_id = PackAssetID(TestID("44444444444474448000000000000004"));
 
         uint8_t name_table[4] = {};
         PackedNode node{};
@@ -121,12 +118,66 @@ namespace
         builder.AddTable(ModelTableType::NameTable, name_table, sizeof(name_table));
         builder.AddTable(ModelTableType::NodeTable, &node, sizeof(node), sizeof(PackedNode));
         builder.AddTable(ModelTableType::NodePrimIndex, node_prim, sizeof(node_prim), sizeof(int32_t));
+        builder.AddTable(ModelTableType::NodeChildIndex, nullptr, 0, sizeof(int32_t));
         builder.AddTable(ModelTableType::RootIndex, &root, sizeof(root), sizeof(int32_t));
+        builder.AddTable(ModelTableType::TRSTable, nullptr, 0, sizeof(PackedTRS));
+        builder.AddTable(ModelTableType::BoundsTable, nullptr, 0, sizeof(hgl::math::BoundingVolumesData));
         builder.AddTable(ModelTableType::MaterialTable, mats, sizeof(mats), sizeof(PackedMaterial));
         builder.AddTable(ModelTableType::PrimitiveTable, prims, sizeof(prims), sizeof(PackedPrimitive));
         builder.AddTable(ModelTableType::GeometryTable, &geo, sizeof(geo), sizeof(PackedGeometry));
-        builder.AddTable(ModelTableType::StringPool, pool.GetData(), static_cast<uint32_t>(pool.GetCount()), 1);
+        builder.AddTable(ModelTableType::StringPool, nullptr, 0, 1);
         builder.Finish(header);
+        return true;
+    }
+
+    bool TestModelPackWriter()
+    {
+        ModelPackWriter writer;
+        const uint32_t empty_name_table = 0;
+        if (!writer.AddTable(ModelTableType::NameTable, &empty_name_table, sizeof(empty_name_table), 0)
+            || !writer.AddTable(ModelTableType::NodeTable, nullptr, 0, sizeof(PackedNode))
+            || !writer.AddTable(ModelTableType::NodePrimIndex, nullptr, 0, sizeof(int32_t))
+            || !writer.AddTable(ModelTableType::NodeChildIndex, nullptr, 0, sizeof(int32_t))
+            || !writer.AddTable(ModelTableType::RootIndex, nullptr, 0, sizeof(int32_t))
+            || !writer.AddTable(ModelTableType::TRSTable, nullptr, 0, sizeof(PackedTRS))
+            || !writer.AddTable(ModelTableType::BoundsTable, nullptr, 0, sizeof(hgl::math::BoundingVolumesData))
+            || !writer.AddTable(ModelTableType::PrimitiveTable, nullptr, 0, sizeof(PackedPrimitive))
+            || !writer.AddTable(ModelTableType::MaterialTable, nullptr, 0, sizeof(PackedMaterial))
+            || !writer.AddTable(ModelTableType::GeometryTable, nullptr, 0, sizeof(PackedGeometry))
+            || !writer.AddTable(ModelTableType::StringPool, nullptr, 0, 1))
+            return false;
+
+        ModelPackHeader header{};
+        ValueArray<uint8_t> payload;
+        AnsiString error;
+        if (!writer.Build(ModelPackWriteInfo{}, header, payload, &error))
+        {
+            GLogError(u8"ModelPackWriter 构建失败: %s", error.c_str());
+            return false;
+        }
+
+        ModelPackView view;
+        ModelPackDiagnostic diag;
+        if (!ParseModelPack(&header, sizeof(header), payload.GetData(),
+                            static_cast<uint32_t>(payload.GetCount()), view, &diag))
+        {
+            GLogError(u8"ModelPackWriter 产物解析失败: %s", GetModelPackErrorName(diag.code));
+            return false;
+        }
+        if (view.header.magic != kModelPackV4Magic
+            || sizeof(PackedGeometry) != 20
+            || sizeof(PackedMaterial) != 44)
+            return false;
+
+        ModelPackWriter incomplete;
+        if (incomplete.Build(ModelPackWriteInfo{}, header, payload, &error))
+            return false;
+        ModelPackWriter duplicate;
+        if (!duplicate.AddTable(ModelTableType::NameTable, &empty_name_table,
+                                sizeof(empty_name_table), 0)
+            || duplicate.AddTable(ModelTableType::NameTable, &empty_name_table,
+                                  sizeof(empty_name_table), 0))
+            return false;
         return true;
     }
 
@@ -147,12 +198,12 @@ namespace
         return count;
     }
 
-    bool TestLegacyModelDependencies()
+    bool TestModelIDDependencies()
     {
         PayloadBuilder  builder;
         ModelPackHeader header;
 
-        if(!BuildLegacyModelPack(builder, header))
+        if(!BuildModelPack(builder, header))
             return false;
 
         AssetLoadGraph graph;
@@ -191,7 +242,7 @@ namespace
         bool found_lit = false;
         for(int i = 0; i < edges; ++i)
             if(list[i].kind == AssetDepKind::MaterialRecipe
-             && std::strcmp(list[i].target.path, "abeautifulgame.staticmesh/scene.lit") == 0)
+             && std::strcmp(list[i].target.path, "11111111111171118000000000000001") == 0)
                 found_lit = true;
         if(!found_lit)
         {
@@ -201,9 +252,10 @@ namespace
 
         const ModelMaterialEntry *m0 = materials[0];
         const ModelMaterialEntry *m1 = materials[1];
-        if(!m0 || !m1 || m0->recipe_ref != "Scene.Lit.recipe.toml"
-         || m1->recipe_ref != "Scene.Chessboard.recipe.toml"
-         || m0->data_ref != "Scene.material_data.toml" || m0->data_row != 0 || m1->data_row != 1)
+        if(!m0 || !m1 || m0->recipe_id.ToString() != "11111111111171118000000000000001"
+         || m1->recipe_id.ToString() != "33333333333373338000000000000003"
+         || m0->data_id.ToString() != "22222222222272228000000000000002"
+         || m0->data_row != 0 || m1->data_row != 1)
         {
             GLogError(u8"显式材质绑定信息不符");
             return false;
@@ -222,29 +274,29 @@ namespace
         return true;
     }
 
-    bool TestLegacyAndEmbeddedRejected()
+    bool TestMDL3Rejected()
     {
         PayloadBuilder builder;
         ModelPackHeader header;
-        BuildLegacyModelPack(builder, header);
+        BuildModelPack(builder, header);
 
-        // Non-MDL3 packs are rejected without a compatibility reader.
+        // MDL3 packs are rejected without a compatibility reader.
         ModelPackHeader old = header;
-        old.magic = 0x324C444Du;
+        old.magic = 0x334C444Du;
         AssetLoadGraph graph;
         ModelPackDiagnostic diag;
         ModelPackView view;
         if(ParseModelPack(&old, sizeof(old), builder.Data(), builder.Size(), view, &diag)
          || diag.code != ModelPackError::BadMagic)
         {
-            GLogError(u8"非 MDL3 包应返回 BadMagic");
+            GLogError(u8"MDL3 包应返回 BadMagic");
             return false;
         }
         if(ExtractModelDependencies(&old, sizeof(old), builder.Data(), builder.Size(),
                                     AnsiString("m/"), AnsiString("m/s.model"), graph, nullptr))
             return false;
 
-        // Reserved pre-extension table ids are invalid in MDL3.
+        // Reserved pre-extension table ids are invalid in MDL4.
         ValueArray<uint8_t> dummy;
         dummy.Add(static_cast<uint8_t>(0));
         PayloadBuilder bad;
@@ -255,7 +307,7 @@ namespace
         if(ParseModelPack(&bad_header, sizeof(bad_header), bad.Data(), bad.Size(), view, &diag)
          || diag.code != ModelPackError::BadExtension)
         {
-            GLogError(u8"MDL3 保留表 ID 12 应被拒绝");
+            GLogError(u8"MDL4 保留表 ID 12 应被拒绝");
             return false;
         }
         return true;
@@ -265,7 +317,7 @@ namespace
     {
         PayloadBuilder base;
         ModelPackHeader header;
-        BuildLegacyModelPack(base, header);
+        BuildModelPack(base, header);
 
         ValueArray<uint8_t> payload;
         payload.Add(reinterpret_cast<const uint8_t *>(base.Data()), static_cast<int>(base.Size()));
@@ -320,17 +372,42 @@ namespace
             return false;
         prims[0].geometry_index = saved_geo;
 
-        // material data row without data block
+        // Geometry IDs are required and validated independently from primitive indices.
+        ModelTableDesc *geo_td = nullptr;
+        for(uint32_t i = 0; i < header.dir_count; ++i)
+            if(mut_dir[i].type == static_cast<uint32_t>(ModelTableType::GeometryTable))
+                geo_td = &mut_dir[i];
+        if(!geo_td)
+            return false;
+        PackedGeometry *geos = reinterpret_cast<PackedGeometry *>(payload.GetData() + geo_td->offset);
+        const PackedAssetID saved_geometry_id = geos[0].geometry_id;
+        geos[0].geometry_id = PackedAssetID{};
+        if(!expect_fail(ModelPackError::BadGeometry))
+            return false;
+        geos[0].geometry_id = saved_geometry_id;
+
+        // material data row without data ID
         ModelTableDesc *mat_td = &mut_dir[0];
         for(uint32_t i = 0; i < header.dir_count; ++i)
             if(mut_dir[i].type == static_cast<uint32_t>(ModelTableType::MaterialTable))
                 mat_td = &mut_dir[i];
         PackedMaterial *mats = reinterpret_cast<PackedMaterial *>(payload.GetData() + mat_td->offset);
-        const uint32_t saved_data_len = mats[0].data_length;
-        mats[0].data_length = 0;
+        const PackedAssetID saved_data_id = mats[0].data_id;
+        mats[0].data_id = PackedAssetID{};
         if(!expect_fail(ModelPackError::BadMaterial))
             return false;
-        mats[0].data_length = saved_data_len;
+        mats[0].data_id = saved_data_id;
+        const int32_t saved_data_row = mats[0].data_row;
+        mats[0].data_row = -1;
+        if(!expect_fail(ModelPackError::BadMaterial))
+            return false;
+        mats[0].data_row = saved_data_row;
+
+        const PackedAssetID saved_recipe_id = mats[0].recipe_id;
+        mats[0].recipe_id = PackedAssetID{};
+        if(!expect_fail(ModelPackError::BadMaterial))
+            return false;
+        mats[0].recipe_id = saved_recipe_id;
 
         // unknown optional extension is accepted when its range is valid
         ValueArray<ModelTableDesc> expanded;
@@ -514,16 +591,35 @@ int main()
 {
     hgl::logger::InitLogger(OS_TEXT("TestModelDependencyExtractor"));
 
-    if(!TestLegacyModelDependencies()
-       || !TestLegacyAndEmbeddedRejected()
-       || !TestParserRejectsCorruption()
-       || !TestBrokenPackRejected()
-       || !TestRecipeDependencies())
+    if(!TestModelIDDependencies())
     {
-        GLogError(u8"=== TestModelDependencyExtractor: 测试失败 ===");
-        return 1;
+        GLogError(u8"TestModelIDDependencies failed");
     }
-
-    GLogInfo(u8"=== TestModelDependencyExtractor: 全部测试通过 ===");
-    return 0;
+    else if(!TestMDL3Rejected())
+    {
+        GLogError(u8"TestMDL3Rejected failed");
+    }
+    else if(!TestParserRejectsCorruption())
+    {
+        GLogError(u8"TestParserRejectsCorruption failed");
+    }
+    else if(!TestBrokenPackRejected())
+    {
+        GLogError(u8"TestBrokenPackRejected failed");
+    }
+    else if(!TestModelPackWriter())
+    {
+        GLogError(u8"TestModelPackWriter failed");
+    }
+    else if(!TestRecipeDependencies())
+    {
+        GLogError(u8"TestRecipeDependencies failed");
+    }
+    else
+    {
+        GLogInfo(u8"=== TestModelDependencyExtractor: 全部测试通过 ===");
+        return 0;
+    }
+    GLogError(u8"=== TestModelDependencyExtractor: 测试失败 ===");
+    return 1;
 }

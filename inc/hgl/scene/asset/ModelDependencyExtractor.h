@@ -4,10 +4,10 @@
 // 因此这里的两个函数都只读原始字节 —— 不碰 `GraphicsContext`、不建 GPU 资源、
 // 不解析几何顶点，只把「引用」翻成规范化身份后写进图里。
 //
-// 依赖来源全部来自 MDL3 的显式引用：
-//   1. `MaterialTable` 的 recipe 路径、可选 material_data 路径及行号
-//   2. `Primitive.geometry_index -> GeometryTable -> .geometry`
-// 纹理依赖不在模型包里，而在各 `*.recipe.toml` 的 `[[textures]] resource_id`，
+// 依赖来源全部来自 MDL4 的显式 AssetID 引用：
+//   1. `MaterialTable` 的 recipe/data ID 与行号
+//   2. `Primitive.geometry_index -> GeometryTable -> geometry AssetID`
+// 纹理依赖不在模型包里，而在各配方的 `[[textures]] resource_id`，
 // 由 `ExtractRecipeDependencies` 处理。
 
 #pragma once
@@ -40,12 +40,14 @@ namespace hgl::scene
         AnsiString  data_ref;       ///< MaterialTable 显式给出的 material_data 相对路径；空 = 无
         AnsiString  recipe_open_ref;///< 可直接用于 OpenAssetInputStream 的配方引用
         AnsiString  data_open_ref;  ///< 可直接用于 OpenAssetInputStream 的数据块引用；空 = 无
+        hgl::asset::AssetID recipe_id;
+        hgl::asset::AssetID data_id;
         int32_t     data_row = -1;  ///< 绑定行号；无数据块时为 -1
         AssetDepKey key;            ///< 规范化后的配方资产身份
     };
 
     /**
-     * 从已取到的 MDL3 包头 + 载荷中抽出场景的外部依赖。
+     * 从已取到的 MDL4 包头 + 载荷中抽出场景的外部依赖。
      *
      * @param pack_header_raw `ModelPackHeader` 条目首地址
      * @param header_len      该条目字节数

@@ -1,4 +1,4 @@
-// MDL3 explicit material binding resolution + classified fallback (no GPU).
+// MDL4 AssetID material binding resolution + classified fallback (no GPU).
 #include <hgl/scene/mesh/LoadStaticMesh.h>
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/asset/MaterialDataBlockRegistry.h>

@@ -48,7 +48,7 @@ namespace
 /// 从局部 TRS 沿层级组合出 local/world 矩阵（两份装载路径共用，定义见文件后半）
 void ComposeNodeMatrices(std::vector<StaticMeshNode> &nodes);
 
-// MDL3 表词汇表（ModelTableType / ModelPackHeader / PackedXXX / FindTableDesc /
+// MDL4 表词汇表（ModelTableType / ModelPackHeader / PackedXXX / FindTableDesc /
 // TryGetTableRange）统一来自 <hgl/scene/mesh/ModelPackFormat.h>，与依赖图提取、
 // 异步场景流送共用同一份声明，避免多处副本漂移。
 using namespace hgl::scene::modelpack;
@@ -87,7 +87,7 @@ static bool TryLoadModel(
                   + hgl::ToOSString(GetModelPackErrorName(diag.code))
                   + OS_TEXT(" table=") + OSString::numberOf(diag.table_type)
                   + OS_TEXT(" row=") + OSString::numberOf(diag.row == 0xFFFFFFFFu ? -1 : static_cast<int32_t>(diag.row))
-                  + OS_TEXT(" (MDL3 format required): ") + pack_path);
+                  + OS_TEXT(" (MDL4 format required): ") + pack_path);
         return false;
     }
 
@@ -124,7 +124,7 @@ static bool TryLoadModel(
         out_meta->bounds.sphere.radius = src.sphere_radius;
     }
 
-    MLogInfo(LoadStaticMesh, OS_TEXT("[MDL3] ") + pack_path
+    MLogInfo(LoadStaticMesh, OS_TEXT("[MDL4] ") + pack_path
         + OS_TEXT(" v") + OSString::numberOf(h.version_major)
         + OS_TEXT(".") + OSString::numberOf(h.version_minor)
         + OS_TEXT(" nodes=") + OSString::numberOf(h.node_count)
@@ -160,18 +160,28 @@ static bool TryLoadModel(
 
             if (!asset)
             {
-                AnsiString geo_file_ansi;
-                if (!GetModelPackString(view, view.geometries[gi].file_offset,
-                                        view.geometries[gi].file_length, geo_file_ansi))
+                const hgl::asset::AssetID geometry_id =
+                    UnpackAssetID(view.geometries[gi].geometry_id);
+                const hgl::asset::AssetURI model_uri =
+                    hgl::asset::AssetURI::Parse(pack_path, hgl::asset::AssetType::Model);
+                if (!model_uri.IsMounted())
                 {
-                    MLogError(LoadStaticMesh, OS_TEXT("LoadModel: invalid geometry path in GeometryTable row ")
+                    MLogError(LoadStaticMesh, OS_TEXT("LoadModel: model pack has no mounted AssetSource for geometry ID ")
                               + OSString::numberOf(static_cast<int>(gi)) + OS_TEXT(": ") + pack_path);
                     return false;
                 }
-
-                const OSString geo_path = base_dir.IsEmpty()
-                    ? ToOSString(geo_file_ansi.c_str())
-                    : (base_dir + OS_TEXT("/") + ToOSString(geo_file_ansi.c_str()));
+                const OSString geometry_uri =
+                    OSString(OS_TEXT("pack(")) + ToOSString(model_uri.pack_name.c_str()) + OS_TEXT("):")
+                    + ToOSString(hgl::asset::MakeAssetIDTarget(geometry_id));
+                OSString geo_path;
+                if (geometry_id.IsZero()
+                    || !ResolveAssetPhysicalPath(geometry_uri, hgl::asset::AssetType::Geometry, geo_path)
+                    || geo_path.IsEmpty())
+                {
+                    MLogError(LoadStaticMesh, OS_TEXT("LoadModel: cannot resolve geometry AssetID ")
+                              + geometry_uri + OS_TEXT(" from ") + pack_path);
+                    return false;
+                }
 
                 if (!geo_registry)
                 {
@@ -419,7 +429,7 @@ static bool BuildModelFromMiniPack(
             out_meta))
     {
         MLogError(LoadStaticMesh,
-            OS_TEXT("LoadModelAsPrimitiveAssets: MDL3 parse failed: ") + pack_path);
+            OS_TEXT("LoadModelAsPrimitiveAssets: MDL4 parse failed: ") + pack_path);
         delete mpm;
         return false;
     }
@@ -569,7 +579,7 @@ bool LoadModelFromStream(
     delete[] static_cast<char *>(pack_bytes);
     return result;
 }
-// ---- MDL3 自包含材质装配（显式 recipe/data 身份，严禁猜名字） --------------------
+// ---- MDL4 自包含材质装配（显式 recipe/data AssetID，严禁猜名字） ----------------
 
 namespace
 {
@@ -606,7 +616,7 @@ namespace
         ModelPackDiagnostic diag;
         if (!ParseModelPack(header_raw, header_len, payload_raw, payload_len, view, &diag))
         {
-            MLogError(LoadStaticMesh, OS_TEXT("ReadModelPackMaterialSpecs: invalid MDL3 pack (")
+            MLogError(LoadStaticMesh, OS_TEXT("ReadModelPackMaterialSpecs: invalid MDL4 pack (")
                       + hgl::ToOSString(GetModelPackErrorName(diag.code))
                       + OS_TEXT(" table=") + OSString::numberOf(diag.table_type)
                       + OS_TEXT(" row=") + OSString::numberOf(diag.row == 0xFFFFFFFFu ? -1 : static_cast<int32_t>(diag.row))
@@ -619,17 +629,14 @@ namespace
         {
             const PackedMaterial &pm = view.materials[i];
             ModelMaterialBindingSpec spec;
-            AnsiString recipe;
-            if (!GetModelPackString(view, pm.recipe_offset, pm.recipe_length, recipe))
-                return false;
-            spec.recipe_file.assign(recipe.c_str(), recipe.Length());
-
-            if (pm.data_length > 0)
+            spec.recipe_id = UnpackAssetID(pm.recipe_id);
+            const AnsiString recipe_id_text = spec.recipe_id.ToString();
+            spec.recipe_file.assign(recipe_id_text.c_str(), recipe_id_text.Length());
+            spec.data_id = UnpackAssetID(pm.data_id);
+            if (!spec.data_id.IsZero())
             {
-                AnsiString data;
-                if (!GetModelPackString(view, pm.data_offset, pm.data_length, data))
-                    return false;
-                spec.data_file.assign(data.c_str(), data.Length());
+                const AnsiString data_id_text = spec.data_id.ToString();
+                spec.data_file.assign(data_id_text.c_str(), data_id_text.Length());
                 spec.data_row = pm.data_row;
             }
 

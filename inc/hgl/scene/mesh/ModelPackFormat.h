@@ -1,26 +1,24 @@
-// ModelPackFormat.h — MDL3 模型包（`.model` minipack）二进制词汇表
+// ModelPackFormat.h — MDL4 模型包（`.model` minipack）二进制词汇表
 //
 // `.model` 是模型描述合集（Prefab Descriptor）：只保存场景节点树、材质/几何
 // 引用以及包围体、碰撞、阴影代理、灯光、挂点、骨骼与动画等描述元数据。
-// 渲染几何的唯一数据源是独立 `.geometry` 资产；MDL3 的 PrimitiveTable 只存
-// geometry_index，GeometryTable 是几何路径的唯一归属。MaterialTable 显式保存
-// recipe 资产路径、可选 material_data 资产路径和行号，禁止用文件名猜身份。
+// 渲染几何的唯一数据源是独立 `.geometry` 资产；PrimitiveTable 只存 geometry_index，
+// GeometryTable 与 MaterialTable 通过 128 位 AssetID 引用资产，不存物理路径。
 // 本项目从 0 到 1 使用当前格式，不保留旧模型包格式或兼容读取路径。
 // 扩展表仍为可选，但已存在扩展表的布局必须合法。
 //
-// 这里的结构与 GLTFConvert 的 ModelExportPack 一一对应，任何一侧改动都必须同步。
+// 作者态路径由 GLTFConvert 输出到 .model.toml；本结构只描述 bake 后二进制。
 
 #pragma once
 
-#include<hgl/scene/SceneIncludes.h>
-
 #include <cstdint>
 #include <cstring>
+#include <hgl/asset/AssetID.h>
 
 namespace hgl::scene::modelpack
 {
-    constexpr uint32_t kModelPackV3Magic = 0x334C444Du; // 'MDL3'
-    constexpr uint16_t kModelPackVersionMajor = 3;
+    constexpr uint32_t kModelPackV4Magic = 0x344C444Du; // 'MDL4'
+    constexpr uint16_t kModelPackVersionMajor = 4;
     constexpr uint16_t kModelPackVersionMinor = 0;
     constexpr uint32_t kModelPackFlagLittleEndian = 1u;
 
@@ -158,29 +156,38 @@ namespace hgl::scene::modelpack
         uint32_t reserved;          // 必须为 0
     };
 
-    // MaterialTable 行（行序 = material_index）。字符串均为 StringPool 内的
-    // 包内相对路径，规范形式为 '/' 分隔、不含 "."/".."/盘符/前导分隔符。
-    // recipe 必须指向 *.recipe.toml；data_length==0 时 data_row 必须 -1，
-    // 否则 data 指向 material_data 资产且 data_row>=0。
+    struct PackedAssetID
+    {
+        uint8_t bytes[hgl::asset::AssetID::kByteCount];
+    };
+
+    inline PackedAssetID PackAssetID(const hgl::asset::AssetID &id)
+    {
+        PackedAssetID packed{};
+        id.ToBytes(packed.bytes);
+        return packed;
+    }
+
+    inline hgl::asset::AssetID UnpackAssetID(const PackedAssetID &packed)
+    {
+        return hgl::asset::AssetID::FromBytes(packed.bytes);
+    }
+
+    // MaterialTable 行（行序 = material_index）。零 data_id + data_row=-1 表示无数据块。
     struct PackedMaterial
     {
         int32_t  original_index;
         int32_t  name_index;        // NameTable 行号；-1 = 无名
-        uint32_t recipe_offset;
-        uint32_t recipe_length;
-        uint32_t data_offset;
-        uint32_t data_length;
+        PackedAssetID recipe_id;
+        PackedAssetID data_id;
         int32_t  data_row;
-        uint32_t flags;             // 必须为 0
     };
 
-    // GeometryTable 行：file 指向 StringPool 中包内相对 .geometry 路径。
+    // GeometryTable 行：geometry_id 指向独立 .geometry 资产。
     struct PackedGeometry
     {
         int32_t  original_index;
-        uint32_t file_offset;
-        uint32_t file_length;
-        uint32_t reserved;          // 必须为 0
+        PackedAssetID geometry_id;
     };
 
     struct PackedGeometryView
@@ -327,8 +334,9 @@ namespace hgl::scene::modelpack
 
     static_assert(sizeof(PackedTRS) == 40, "PackedTRS size mismatch");
     static_assert(sizeof(PackedPrimitive) == 16, "PackedPrimitive size mismatch");
-    static_assert(sizeof(PackedMaterial) == 32, "PackedMaterial size mismatch");
-    static_assert(sizeof(PackedGeometry) == 16, "PackedGeometry size mismatch");
+    static_assert(sizeof(PackedAssetID) == 16, "PackedAssetID size mismatch");
+    static_assert(sizeof(PackedMaterial) == 44, "PackedMaterial size mismatch");
+    static_assert(sizeof(PackedGeometry) == 20, "PackedGeometry size mismatch");
     static_assert(sizeof(PackedModelBoundsSummary) == 40, "PackedModelBoundsSummary size mismatch");
     static_assert(sizeof(PackedShadowProxyDesc) == 20, "PackedShadowProxyDesc size mismatch");
     static_assert(sizeof(PackedSimpleCollider) == 64, "PackedSimpleCollider size mismatch");
