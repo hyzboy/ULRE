@@ -1,5 +1,7 @@
 // PhysicsCollisionExample —— headless Jolt 碰撞验证示例（有限帧自动退出）
-// 用法: PhysicsCollisionExample <model.model> <model.collision>
+// 用法: PhysicsCollisionExample [model.model] [model.collision]
+//   无参默认: res/model/Duck.StaticMesh/Duck.model + Duck.collision
+//   仅传 model 时只验证简单碰撞表（如 res/model/SimpleCollision.StaticMesh/SimpleCollision.model）
 //   · 从 .model MiniPack 读取 SimpleColliderTable(30) 填充 ModelCollisionProxyComponent
 //   · 从独立 .collision 读取 CollisionHulls 多凸包填充 ModelCollisionProxyComponent
 //   · 创建动态刚体，步进有限帧验证受重力下落
@@ -23,6 +25,7 @@ using namespace hgl::ecs;
 using namespace hgl::scene;
 using namespace hgl::scene::collision;
 using namespace hgl::scene::modelpack;
+using namespace asset_example;
 
 namespace
 {
@@ -52,14 +55,19 @@ namespace
 int main(int argc, char **argv)
 {
     hgl::logger::InitLogger(OSString(OS_TEXT("PhysicsCollisionExample")));
-    if (argc < 3)
+    const char *modelDefault = "res/model/Duck.StaticMesh/Duck.model";
+    const char *collisionDefault = "res/model/Duck.StaticMesh/Duck.collision";
+    const char *modelArg = (argc >= 2) ? argv[1] : modelDefault;
+    const bool loadComplex = (argc == 1) || (argc >= 3);
+    const char *collisionArg = (argc >= 3) ? argv[2] : collisionDefault;
+
+    OSString modelPath;
+    if (!ResolveAssetPath(modelArg, modelPath) || !hgl::filesystem::FileExist(modelPath))
     {
-        GLogError(u8"usage: PhysicsCollisionExample <model.model> <model.collision>");
+        GLogError(u8"model pack not found: %ls", modelPath.c_str());
+        GLogError(u8"usage: PhysicsCollisionExample [model.model] [model.collision]");
         return 1;
     }
-    const AnsiString modelPathUtf8(argv[1]);
-    const OSString modelPath = ToOSString(modelPathUtf8.c_str());
-    const OSString collisionPath = ToOSString(argv[2]);
 
     ValueArray<PackedSimpleCollider> simple;
     AnsiString err;
@@ -75,10 +83,15 @@ int main(int argc, char **argv)
         return 1;
     }
     CollisionAsset asset;
-    if (!LoadCollisionAsset(collisionPath, asset, &err))
+    OSString collisionPath;
+    if (loadComplex)
     {
-        GLogError(u8"load collision asset failed: %s", err.c_str());
-        return 1;
+        ResolveAssetPath(collisionArg, collisionPath);
+        if (!LoadCollisionAsset(collisionPath, asset, &err))
+        {
+            GLogError(u8"load collision asset failed: %s", err.c_str());
+            return 1;
+        }
     }
     GLogInfo(u8"loaded simple colliders=%d refs=%d collision verts=%d tris=%d hulls=%d mode=%u",
              simple.GetCount(), refs.GetCount(),
@@ -169,3 +182,4 @@ int main(int argc, char **argv)
     }
     return 0;
 }
+

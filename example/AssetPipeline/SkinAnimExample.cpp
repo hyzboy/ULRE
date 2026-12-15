@@ -1,5 +1,5 @@
 // SkinAnimExample —— 骨骼蒙皮/动画运行时验证示例（headless，有限帧采样）
-// 用法: SkinAnimExample <geometry> <skeleton> <anim>
+// 用法: SkinAnimExample [geometry] [skeleton] [anim]（无参默认使用 res/model/CesiumMan.StaticMesh/）
 // 加载 .geometry(skin_* + POSITION)、.skeleton、.anim，采样两个时刻并做 CPU 蒙皮，
 // 验证骨骼动画确实驱动顶点位置变化。
 #include "AssetProbe.h"
@@ -10,18 +10,29 @@
 
 using namespace hgl;
 using namespace hgl::scene::skeletal;
+using namespace asset_example;
 
 int main(int argc, char **argv)
 {
     hgl::logger::InitLogger(OSString(OS_TEXT("SkinAnimExample")));
-    if (argc < 4)
+    const char *geometryArg = "res/model/CesiumMan.StaticMesh/CesiumMan.geometry";
+    const char *skeletonArg = "res/model/CesiumMan.StaticMesh/CesiumMan.Armature.skeleton";
+    const char *animArg = "res/model/CesiumMan.StaticMesh/CesiumMan.anim0.anim";
+    if (argc >= 4)
     {
-        GLogError(u8"usage: SkinAnimExample <geometry> <skeleton> <anim>");
+        geometryArg = argv[1];
+        skeletonArg = argv[2];
+        animArg = argv[3];
+    }
+    else if (argc != 1)
+    {
+        GLogError(u8"usage: SkinAnimExample [geometry skeleton anim]");
         return 1;
     }
-    const OSString geometryPath = ToOSString(argv[1]);
-    const OSString skeletonPath = ToOSString(argv[2]);
-    const OSString animPath = ToOSString(argv[3]);
+    OSString geometryPath, skeletonPath, animPath;
+    ResolveAssetPath(geometryArg, geometryPath);
+    ResolveAssetPath(skeletonArg, skeletonPath);
+    ResolveAssetPath(animArg, animPath);
 
     AnsiString err;
     SkeletonAsset skeleton;
@@ -79,4 +90,6 @@ int main(int argc, char **argv)
     }
     return 0;
 }
+
+
 

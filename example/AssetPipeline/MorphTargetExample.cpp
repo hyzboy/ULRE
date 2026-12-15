@@ -1,5 +1,7 @@
 // MorphTargetExample —— Morph Target 运行时验证示例（headless，有限帧采样）
-// 用法: MorphTargetExample <geometry> [anim]
+// 用法: MorphTargetExample [geometry] [anim]
+//   无参默认: res/model/AnimatedMorphCube.StaticMesh/{AnimatedMorphCube.geometry,AnimatedMorphCube.Square.anim}
+//   仅传 geometry 时使用默认权重，不驱动动画
 // 从 .geometry 读取 morph_meta/morph_target_*，从 .anim 采样 weights 轨道并混合增量，
 // 验证不同时刻形变结果不同。
 #include "AssetProbe.h"
@@ -10,16 +12,26 @@
 
 using namespace hgl;
 using namespace hgl::scene::skeletal;
+using namespace asset_example;
 
 int main(int argc, char **argv)
 {
     hgl::logger::InitLogger(OSString(OS_TEXT("MorphTargetExample")));
-    if (argc < 2)
+    const char *geometryArg = "res/model/AnimatedMorphCube.StaticMesh/AnimatedMorphCube.geometry";
+    const char *animArg = "res/model/AnimatedMorphCube.StaticMesh/AnimatedMorphCube.Square.anim";
+    bool useAnim = true;
+    if (argc == 2)
     {
-        GLogError(u8"usage: MorphTargetExample <geometry> [anim]");
-        return 1;
+        geometryArg = argv[1];
+        useAnim = false;
     }
-    const OSString geometryPath = ToOSString(argv[1]);
+    else if (argc >= 3)
+    {
+        geometryArg = argv[1];
+        animArg = argv[2];
+    }
+    OSString geometryPath;
+    ResolveAssetPath(geometryArg, geometryPath);
     AnsiString err;
     MorphAsset morph;
     if (!LoadMorphAsset(geometryPath, morph, &err))
@@ -33,10 +45,12 @@ int main(int argc, char **argv)
 
     ValueArray<float> weights;
     ValueArray<float> outA, outB;
-    if (argc >= 3)
+    if (useAnim)
     {
+        OSString animPath;
+        ResolveAssetPath(animArg, animPath);
         AnimClipAsset clip;
-        if (!LoadAnimClipAsset(ToOSString(argv[2]), clip, &err))
+        if (!LoadAnimClipAsset(animPath, clip, &err))
         {
             GLogError(u8"load morph anim failed: %s", err.c_str());
             return 1;
@@ -78,3 +92,4 @@ int main(int argc, char **argv)
              morph.metas.GetCount(), morph.vertex_count, maxAbs);
     return morph.metas.GetCount() > 0 ? 0 : 1;
 }
+
