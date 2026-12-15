@@ -75,6 +75,8 @@ namespace hgl::scene::modelpack
         uint32_t string_pool_size = 0;
 
         const PackedModelBoundsSummary *bounds_summary = nullptr;
+        const PackedSimpleCollider *simple_colliders = nullptr;
+        uint32_t simple_collider_count = 0;
         const PackedCollisionRef *collision_refs = nullptr;
         uint32_t collision_ref_count = 0;
     };

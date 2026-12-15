@@ -526,6 +526,7 @@ namespace hgl::scene::modelpack
                 return FailDiag(diag, ModelPackError::BadTableSize, td.type, i);
 
             if (td.type == static_cast<uint32_t>(ModelTableType::ModelBoundsSummary)
+                || td.type == static_cast<uint32_t>(ModelTableType::SimpleColliderTable)
                 || td.type == static_cast<uint32_t>(ModelTableType::CollisionRefTable))
             {
                 const uint8_t *p = nullptr;
@@ -534,6 +535,11 @@ namespace hgl::scene::modelpack
                     return FailDiag(diag, ModelPackError::BadTableRange, td.type, i);
                 if (td.type == static_cast<uint32_t>(ModelTableType::ModelBoundsSummary))
                     out.bounds_summary = reinterpret_cast<const PackedModelBoundsSummary *>(p);
+                else if (td.type == static_cast<uint32_t>(ModelTableType::SimpleColliderTable))
+                {
+                    out.simple_colliders = reinterpret_cast<const PackedSimpleCollider *>(p);
+                    out.simple_collider_count = sz / sizeof(PackedSimpleCollider);
+                }
                 else
                 {
                     out.collision_refs = reinterpret_cast<const PackedCollisionRef *>(p);

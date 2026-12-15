@@ -231,8 +231,10 @@ set(SG_MESH_FILES   ${SG_INCLUDE_PATH}/mesh/GeometryDataBuffer.h
                     ${SG_INCLUDE_PATH}/mesh/ModelPackFormat.h
                     ${SG_INCLUDE_PATH}/mesh/ModelPackView.h
                     ${SG_INCLUDE_PATH}/mesh/ModelPackWriter.h
+                    ${SG_INCLUDE_PATH}/mesh/CollisionAsset.h
                     mesh/ModelPackView.cpp
                     mesh/ModelPackWriter.cpp
+                    mesh/CollisionAsset.cpp
                     ${SG_INCLUDE_PATH}/mesh/LoadStaticMesh.h
                     ${SG_INCLUDE_PATH}/mesh/ModelStreaming.h
                     mesh/Primitive.cpp
