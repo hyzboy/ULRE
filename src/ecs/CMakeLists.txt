@@ -259,6 +259,7 @@ set(ECS_RENDER_SOURCES
     "components/ModelCollisionProxyComponent.cpp"
     "components/RigidBodyComponent.cpp"
     "components/ShadowProxy.cpp"
+    "components/SkeletonAnimationComponent.cpp"
     "core/Context.cpp"
     "core/ContextGPU.cpp"
     "core/ContextRender.cpp"
@@ -358,6 +359,7 @@ set(ECS_RENDER_SOURCES
     "systems/tick/JoltPhysicsSystem.cpp"
     "systems/tick/LineBoundsUpdateSystem.cpp"
     "systems/tick/SimpleLineBoundsUpdateSystem.cpp"
+    "systems/tick/SkeletalAnimationSystem.cpp"
     "systems/tick/Transform2DSystem.cpp"
     "systems/tick/TransformSystem.cpp"
 )
@@ -367,6 +369,7 @@ set(ECS_RENDER_HEADERS
     "components/GPUModelRefComponent.h"
     "components/GeometryData.h"
     "components/ModelRefComponent.h"
+    "components/SkeletonAnimationComponent.h"
     "components/TextComponent.h"
     "core/Context.h"
     "core/FrameLaneWaitSet.h"
@@ -433,6 +436,7 @@ set(ECS_RENDER_HEADERS
     "systems/render/streaming/ModelStreamingSystem.h"
     "systems/render/streaming/TextureStreamingSystem.h"
     "systems/tick/CameraSystem.h"
+    "systems/tick/SkeletalAnimationSystem.h"
     "systems/tick/TransformSystem.h"
 )
 

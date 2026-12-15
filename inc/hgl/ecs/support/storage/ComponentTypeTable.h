@@ -64,6 +64,8 @@ namespace hgl
             Sprite2D,             ///< 2D 精灵（CPU-only 类型号）——Transform2D 树的图片载体声明：
                                 ///<  Sprite2DSyncSystem（TickPostCamera）把它桥接为场景管线的
                                 ///<  UnlitTexture 单位矩形（像素→NDC TRS + 纹理覆盖，见 Sprite2DComponent.h）
+            SkeletonAnimation,  ///< 骨骼动画播放状态（CPU-only 类型号）——SkeletalAnimationSystem 推进/采样
+                                ///<  关节世界矩阵与蒙皮矩阵，见 SkeletonAnimationComponent.h
             End,
         };
 
@@ -141,6 +143,7 @@ namespace hgl
             { ComponentType::Transform2D,         ComponentScope::World, "ECS:Transform2D",         0, "Transform2DComponent",         SystemGroupID::Hierarchy2D }, ///< CPU-only：2D 层级树变换（父子指针 + 局部/世界 2D 仿射）；无 GPU 行
             { ComponentType::Layer2D,             ComponentScope::World, "ECS:Layer2D",             0, "Layer2DComponent",             SystemGroupID::Hierarchy2D }, ///< CPU-only：2D 排序层 + 子树裁切声明；无 GPU 行
             { ComponentType::Sprite2D,            ComponentScope::World,  "ECS:Sprite2D",            0, "Sprite2DComponent",            SystemGroupID::Hierarchy2D }, ///< CPU-only：2D 精灵（桥接 UnlitTexture 场景管线）；无 GPU 行
+            { ComponentType::SkeletonAnimation,   ComponentScope::World,  "ECS:SkeletonAnimation",   0, "SkeletonAnimationComponent",   SystemGroupID::None }, ///< CPU-only：骨骼动画播放态（关节矩阵）；无 GPU 行
         };
 
         namespace detail
