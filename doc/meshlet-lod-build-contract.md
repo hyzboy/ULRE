@@ -1316,6 +1316,7 @@ GLTFConvert --meshlet --cluster-lod --lod-max-depth=0 --lod-error=auto --no-imag
 - `PackedPrimitive`（16B）：`original_index / geometry_index / material_index(-1=无材质) / reserved=0`。
 - `PackedGeometry`（20B）：`original_index / geometry_id[16]`，`geometry_id` 必须非零，是独立 `.geometry` 资产的 128 位 `AssetID`。
 - `PackedMaterial`（44B）：`original_index / name_index(-1=无名) / recipe_id[16] / data_id[16] / data_row`。`recipe_id` 必须非零；`data_id` 全零时 `data_row` 必须为 `-1`，否则 `data_row >= 0`。
+- `PackedTRS`（40B）：`translation[3] / rotation[4] / scale[3]`，四元数严格按 `[w, x, y, z]` 孔序；作者 TOML、MDL4、运行时加载器必须共享该顺序，禁止重排成 `[x, y, z, w]`。
 - 节点层级无环、单父、根索引合法；节点图元/子节点区间总和与索引表一致；目录不得与载荷重叠，所有范围/stride/表大小严格校验。
 - 可选描述扩展表（20..59）保持结构校验：`ModelBoundsSummary(20)` 由烘焙器从 `[model].bounds_index` 导出，其余碰撞/凸包/阴影代理/灯光/挂点/骨骼/动画表仍为预留结构，不实现物理或动画行为。
 - `ModelPackWriter` 是二进制写出器，`ModelPackView::ParseModelPack` 是唯一只读 schema 校验入口。

@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstring>
 #include <hgl/asset/AssetID.h>
+#include <hgl/math/Quaternion.h>
 
 namespace hgl::scene::modelpack
 {
@@ -130,9 +131,18 @@ namespace hgl::scene::modelpack
     struct PackedTRS
     {
         float translation[3];   // 12
-        float rotation[4];      // 16
+        float rotation[4];      // 16: quaternion [w, x, y, z]
         float scale[3];         // 12
     };
+
+    inline hgl::math::Quatf PackedTRSToQuat(const PackedTRS &trs)
+    {
+        return hgl::math::Quatf(
+            trs.rotation[0],
+            trs.rotation[1],
+            trs.rotation[2],
+            trs.rotation[3]);
+    }
 
     struct PackedNode
     {

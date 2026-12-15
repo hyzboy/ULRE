@@ -453,6 +453,37 @@ namespace
         return true;
     }
 
+    bool TestPackedTRSQuaternionOrder()
+    {
+        modelpack::PackedTRS identity{};
+        identity.rotation[0] = 1.0f;
+        const hgl::math::Quatf identity_q =
+            modelpack::PackedTRSToQuat(identity);
+        if (identity_q.w != 1.0f
+            || identity_q.x != 0.0f
+            || identity_q.y != 0.0f
+            || identity_q.z != 0.0f)
+        {
+            GLogError(u8"PackedTRS identity quaternion must remain [w,x,y,z]");
+            return false;
+        }
+
+        modelpack::PackedTRS z180{};
+        z180.rotation[3] = 1.0f;
+        const hgl::math::Quatf z180_q =
+            modelpack::PackedTRSToQuat(z180);
+        if (z180_q.w != 0.0f
+            || z180_q.x != 0.0f
+            || z180_q.y != 0.0f
+            || z180_q.z != 1.0f)
+        {
+            GLogError(u8"PackedTRS 180-degree Z quaternion must remain [w,x,y,z]");
+            return false;
+        }
+
+        return true;
+    }
+
     bool TestPhysicalModelMaterialIDs()
     {
         constexpr char manifest[] =
@@ -528,6 +559,7 @@ int main(int argc, char **argv)
                  && TestFullPlan()
                  && TestMissingRecipeDegrades()
                  && TestBrokenInputRejected()
+                 && TestPackedTRSQuaternionOrder()
                  && TestPhysicalModelMaterialIDs();
 
     if(!ok)

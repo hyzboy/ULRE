@@ -293,7 +293,7 @@ static bool TryLoadModel(
                 const PackedTRS &t = trs_arr[pn[i].trs_index];
                 node.hasTRS = true;
                 node.translation = math::Vector3f(t.translation[0], t.translation[1], t.translation[2]);
-                node.rotation    = math::Quatf(t.rotation[3], t.rotation[0], t.rotation[1], t.rotation[2]);
+                node.rotation    = modelpack::PackedTRSToQuat(t);
                 node.scale       = math::Vector3f(t.scale[0], t.scale[1], t.scale[2]);
             }
 
