@@ -8,6 +8,8 @@
 #include <hgl/scene/mesh/ModelPackView.h>
 #include <hgl/scene/mesh/ModelPackWriter.h>
 #include <hgl/math/geometry/BoundingVolumes.h>
+#include <hgl/asset/generated/MaterialRecipeSerialize.gen.h>
+#include <hgl/serialize/FlatCodec.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 
@@ -17,6 +19,7 @@ using namespace hgl::vk;
 
 using namespace hgl;
 using namespace hgl::asset;
+using namespace hgl::mtl;
 using namespace hgl::scene;
 using namespace hgl::scene::modelpack;
 
@@ -585,6 +588,53 @@ namespace
 
         return true;
     }
+
+    bool TestFlatRecipeDependencies()
+    {
+        MaterialRecipeSpec spec;
+        spec.schema = 1;
+        spec.name = "Recipe.IDs";
+        spec.parent = "rcp:pack(res):id:55555555555575558000000000000005";
+        RecipeTextureSpec *texture = spec.textures.Create();
+        if (!texture)
+            return false;
+        texture->texture_name = "base_color";
+        texture->resource_id.present = true;
+        texture->resource_id.value = "pack(res):id:66666666666676668000000000000006";
+
+        ValueArray<uint8> encoded;
+        if (!serialize::fb::EncodeToFlatBuffers<MaterialRecipeSpec>(encoded, spec))
+            return false;
+
+        AssetLoadGraph graph;
+        int edge_count = 0;
+        if (!ExtractRecipeDependencies(
+                reinterpret_cast<const char *>(encoded.GetData()), encoded.GetCount(),
+                AnsiString(), AnsiString("rcp:pack(res):id:11111111111171118000000000000001"),
+                graph, &edge_count))
+            return false;
+
+        AssetDepKey root;
+        root.type = AssetType::MaterialRecipe;
+        if (!root.SetPath(AnsiString("11111111111171118000000000000001")))
+            return false;
+        if (edge_count != 2 || graph.GetDependencyCount(root) != 2)
+            return false;
+
+        bool found_texture = false;
+        bool found_parent = false;
+        const AssetDepEdge *edges = graph.GetDependencies(root);
+        for (int i = 0; i < edge_count; ++i)
+        {
+            if (edges[i].kind == AssetDepKind::Texture
+                && std::strcmp(edges[i].target.path, "66666666666676668000000000000006") == 0)
+                found_texture = true;
+            if (edges[i].kind == AssetDepKind::MaterialRecipe
+                && std::strcmp(edges[i].target.path, "55555555555575558000000000000005") == 0)
+                found_parent = true;
+        }
+        return found_texture && found_parent;
+    }
 }
 
 int main()
@@ -614,6 +664,10 @@ int main()
     else if(!TestRecipeDependencies())
     {
         GLogError(u8"TestRecipeDependencies failed");
+    }
+    else if(!TestFlatRecipeDependencies())
+    {
+        GLogError(u8"TestFlatRecipeDependencies failed");
     }
     else
     {

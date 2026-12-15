@@ -21,6 +21,7 @@
 #include <hgl/filesystem/Path.h>
 #include <hgl/io/MiniPack.h>
 #include <hgl/io/InputStream.h>
+#include <hgl/type/ValueArray.h>
 #include <hgl/type/StdString.h>
 #include <hgl/log/Log.h>
 
@@ -54,6 +55,44 @@ void ComposeNodeMatrices(std::vector<StaticMeshNode> &nodes);
 using namespace hgl::scene::modelpack;
 
 std::vector<std::string> ParseNameTable(const void *raw, uint32_t bytes);
+
+static bool MakePackedAssetURI(const OSString &model_ref,
+                               const hgl::asset::AssetID &id,
+                               const hgl::asset::AssetType type,
+                               OSString &out)
+{
+    out.Clear();
+    if (id.IsZero())
+        return false;
+    const hgl::asset::AssetURI model_uri =
+        hgl::asset::AssetURI::Parse(model_ref, hgl::asset::AssetType::Model);
+    if (!model_uri.IsMounted())
+        return false;
+    const OSString asset_uri = hgl::asset::AssetURI::MakePackURI(
+        type, model_uri.pack_name,
+        ToOSString(hgl::asset::MakeAssetIDTarget(id)));
+    out = asset_uri;
+    return true;
+}
+
+static bool MakePackedAssetReference(const OSString &model_ref,
+                                     const hgl::asset::AssetID &id,
+                                     const hgl::asset::AssetType type,
+                                     OSString &out)
+{
+    OSString asset_uri;
+    if (!MakePackedAssetURI(model_ref, id, type, asset_uri))
+        return false;
+    const hgl::asset::AssetURI model_uri =
+        hgl::asset::AssetURI::Parse(model_ref, hgl::asset::AssetType::Model);
+    hgl::asset::AssetSource *source = hgl::asset::GetSource(model_uri.pack_name);
+    if (!source || !source->Exists(id))
+        return false;
+    OSString physical;
+    out = ResolveAssetPhysicalPath(asset_uri, type, physical) && !physical.IsEmpty()
+        ? physical : asset_uri;
+    return true;
+}
 
 static bool TryLoadModel(
     hgl::io::minipack::MiniPackMemory *mpm,
@@ -162,24 +201,13 @@ static bool TryLoadModel(
             {
                 const hgl::asset::AssetID geometry_id =
                     UnpackAssetID(view.geometries[gi].geometry_id);
-                const hgl::asset::AssetURI model_uri =
-                    hgl::asset::AssetURI::Parse(pack_path, hgl::asset::AssetType::Model);
-                if (!model_uri.IsMounted())
-                {
-                    MLogError(LoadStaticMesh, OS_TEXT("LoadModel: model pack has no mounted AssetSource for geometry ID ")
-                              + OSString::numberOf(static_cast<int>(gi)) + OS_TEXT(": ") + pack_path);
-                    return false;
-                }
-                const OSString geometry_uri =
-                    OSString(OS_TEXT("pack(")) + ToOSString(model_uri.pack_name.c_str()) + OS_TEXT("):")
-                    + ToOSString(hgl::asset::MakeAssetIDTarget(geometry_id));
                 OSString geo_path;
-                if (geometry_id.IsZero()
-                    || !ResolveAssetPhysicalPath(geometry_uri, hgl::asset::AssetType::Geometry, geo_path)
-                    || geo_path.IsEmpty())
+                if (!MakePackedAssetReference(pack_path, geometry_id,
+                                              hgl::asset::AssetType::Geometry, geo_path))
                 {
                     MLogError(LoadStaticMesh, OS_TEXT("LoadModel: cannot resolve geometry AssetID ")
-                              + geometry_uri + OS_TEXT(" from ") + pack_path);
+                              + OSString::numberOf(static_cast<int>(gi))
+                              + OS_TEXT(" from ") + pack_path);
                     return false;
                 }
 
@@ -583,12 +611,29 @@ bool LoadModelFromStream(
 
 namespace
 {
+    bool IsAbsoluteAssetPath(const OSString &path)
+    {
+        const int length = path.Length();
+        return length > 0
+            && (path[0] == OS_TEXT('/')
+                || path[0] == OS_TEXT('\\')
+                || (length > 1 && path[1] == OS_TEXT(':')));
+    }
+
     OSString MakeModelAssetPath(const OSString &model_dir, const std::string &relative)
     {
+        const OSString ref = hgl::ToOSString(relative.c_str());
+        if (IsAbsoluteAssetPath(ref)
+            || (relative.size() >= 5 && relative.compare(0, 5, "pack(") == 0)
+            || (relative.size() >= 4 && relative.compare(0, 4, "rcp:") == 0)
+            || (relative.size() >= 7 && relative.compare(0, 7, "mtldata") == 0))
+            return ref;
+        if (model_dir.IsEmpty())
+            return ref;
         const int len = model_dir.Length();
         if (len > 0 && (model_dir[len - 1] == OS_TEXT('/') || model_dir[len - 1] == OS_TEXT('\\')))
-            return model_dir + hgl::ToOSString(relative.c_str());
-        return model_dir + OS_TEXT("/") + hgl::ToOSString(relative.c_str());
+            return model_dir + ref;
+        return model_dir + OS_TEXT("/") + ref;
     }
 
     bool ReadMaterialSpecsFromMiniPack(hgl::io::minipack::MiniPackMemory *mpm,
@@ -630,13 +675,33 @@ namespace
             const PackedMaterial &pm = view.materials[i];
             ModelMaterialBindingSpec spec;
             spec.recipe_id = UnpackAssetID(pm.recipe_id);
-            const AnsiString recipe_id_text = spec.recipe_id.ToString();
-            spec.recipe_file.assign(recipe_id_text.c_str(), recipe_id_text.Length());
+            OSString recipe_ref;
+            if (!MakePackedAssetURI(pack_name, spec.recipe_id,
+                                    hgl::asset::AssetType::MaterialRecipe,
+                                    recipe_ref))
+            {
+                MLogError(LoadStaticMesh, OS_TEXT("ReadModelPackMaterialSpecs: cannot resolve recipe AssetID in ")
+                          + pack_name);
+                return false;
+            }
+            const U8String recipe_u8 = ToU8String(recipe_ref);
+            spec.recipe_file.assign(reinterpret_cast<const char *>(recipe_u8.c_str()),
+                                    recipe_u8.Length());
             spec.data_id = UnpackAssetID(pm.data_id);
             if (!spec.data_id.IsZero())
             {
-                const AnsiString data_id_text = spec.data_id.ToString();
-                spec.data_file.assign(data_id_text.c_str(), data_id_text.Length());
+                OSString data_ref;
+                if (!MakePackedAssetURI(pack_name, spec.data_id,
+                                        hgl::asset::AssetType::MaterialData,
+                                        data_ref))
+                {
+                    MLogError(LoadStaticMesh, OS_TEXT("ReadModelPackMaterialSpecs: cannot resolve material-data AssetID in ")
+                              + pack_name);
+                    return false;
+                }
+                const U8String data_u8 = ToU8String(data_ref);
+                spec.data_file.assign(reinterpret_cast<const char *>(data_u8.c_str()),
+                                      data_u8.Length());
                 spec.data_row = pm.data_row;
             }
 
@@ -680,11 +745,6 @@ bool ResolveSelfContainedModelMaterials(
     SelfContainedModelMaterials                 &out)
 {
     out = SelfContainedModelMaterials();
-    if (model_dir.IsEmpty())
-    {
-        MLogError(LoadStaticMesh, OS_TEXT("ResolveSelfContainedModelMaterials: model directory is empty"));
-        return false;
-    }
 
     const size_t count = specs.size();
     out.recipes.resize(count);
@@ -784,7 +844,7 @@ bool ResolveSelfContainedModelMaterials(
                 return false;
             }
 
-            const ::hgl::mtl::MaterialDataBlockAsset *block = blocks->FindAssetByPath(data_path);
+            const ::hgl::mtl::MaterialDataBlockAsset *block = blocks->GetOrLoadURI(data_path);
             if (!block || block->IsFailed())
             {
                 kind = ::hgl::mtl::MaterialErrorKind::MissingMaterialData;
@@ -801,7 +861,11 @@ bool ResolveSelfContainedModelMaterials(
                     MLogError(LoadStaticMesh, OS_TEXT("ResolveSelfContainedModelMaterials: SSBO pool unavailable: ") + model_dir);
                     return false;
                 }
-                const OSString uri = OSString(OS_TEXT("mtldata:file:")) + data_path;
+                const hgl::asset::AssetURI parsed_data_uri =
+                    hgl::asset::AssetURI::Parse(data_path, hgl::asset::AssetType::MaterialData);
+                const OSString uri = parsed_data_uri.IsMounted()
+                    ? data_path
+                    : OSString(OS_TEXT("mtldata:file:")) + data_path;
                 if (!blocks->GetRowBinding(pool, uri, static_cast<uint32_t>(spec.data_row), binding))
                     kind = ::hgl::mtl::MaterialErrorKind::InvalidMaterialDataRow;
             }
@@ -859,7 +923,8 @@ bool BuildSelfContainedModelMaterials(
 {
     out = SelfContainedModelMaterials();
 
-    const hgl::asset::AssetURI uri = hgl::asset::AssetURI::Parse(pack_path);
+    const hgl::asset::AssetURI uri =
+        hgl::asset::AssetURI::Parse(pack_path, hgl::asset::AssetType::Model);
     OSString model_path = pack_path;
     if (uri.IsMounted())
     {
@@ -871,14 +936,39 @@ bool BuildSelfContainedModelMaterials(
         }
     }
 
-    const OSString model_dir = hgl::filesystem::Path(model_path).GetParent().ToOSString();
-    if (model_dir.IsEmpty())
+    OSString model_dir;
+    if (!uri.IsMounted() || ResolveAssetPhysicalPath(pack_path, model_path))
+        model_dir = hgl::filesystem::Path(model_path).GetParent().ToOSString();
+
+    AnsiString open_error;
+    hgl::io::InputStream *model_stream =
+        OpenAssetInputStream(pack_path, hgl::asset::AssetType::Model, &open_error);
+    if (!model_stream)
     {
-        MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: cannot resolve model directory: ") + pack_path);
+        MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: cannot open model pack: ")
+                  + pack_path + OS_TEXT(" (") + hgl::ToOSString(open_error.c_str()) + OS_TEXT(")"));
+        return false;
+    }
+    const int64 model_size = model_stream->CanSize() ? model_stream->GetSize() : -1;
+    if (model_size <= 0 || model_size > INT_MAX)
+    {
+        delete model_stream;
+        MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: model pack size invalid: ") + pack_path);
+        return false;
+    }
+    ValueArray<uint8> model_bytes;
+    model_bytes.Resize(static_cast<int>(model_size));
+    const bool model_read = model_stream->Read(model_bytes.GetData(), model_size) == model_size;
+    delete model_stream;
+    if (!model_read)
+    {
+        MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: model pack read failed: ") + pack_path);
         return false;
     }
 
-    hgl::io::minipack::MiniPackMemory *mpm = hgl::io::minipack::GetMiniPackMemory(model_path);
+    hgl::io::minipack::MiniPackMemory *mpm =
+        hgl::io::minipack::GetMiniPackMemoryFromBytes(pack_path, model_bytes.GetData(),
+                                                       static_cast<uint32>(model_size));
     if (!mpm)
     {
         MLogError(LoadStaticMesh, OS_TEXT("BuildSelfContainedModelMaterials: cannot open model pack: ") + pack_path);
@@ -924,7 +1014,7 @@ bool BuildSelfContainedModelMaterials(
         if (!spec.data_file.empty())
         {
             const OSString data_path = MakeModelAssetPath(model_dir, spec.data_file);
-            if (!blocks->FindAssetByPath(data_path))
+            if (!blocks->GetOrLoadURI(data_path))
             {
                 if (use_lane)
                 {

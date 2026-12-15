@@ -9,7 +9,11 @@
 #include <hgl/filesystem/Path.h>
 #include <hgl/scene/asset/TextureAsset.h>
 #include <hgl/asset/LoadedFile.h>
+#include <hgl/asset/AssetStream.h>
+#include <hgl/asset/generated/MaterialRecipeSerialize.gen.h>
+#include <hgl/serialize/FlatCodec.h>
 #include <hgl/scene/asset/TextureURI.h>
+#include <hgl/scene/asset/AssetSourceMount.h>
 #include <hgl/scene/module/TextureManager.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/log/Log.h>
@@ -277,6 +281,25 @@ namespace hgl::mtl
         const OSString &path,
         hgl::scene::TextureManager *texture_manager)
     {
+        const hgl::asset::AssetURI uri =
+            hgl::asset::AssetURI::Parse(path, hgl::asset::AssetType::MaterialRecipe);
+        if (uri.IsMounted())
+        {
+            AnsiString open_error;
+            hgl::io::InputStream *stream =
+                hgl::scene::OpenAssetInputStream(path, hgl::asset::AssetType::MaterialRecipe,
+                                                 &open_error);
+            if (!stream)
+            {
+                GLogError(u8"[MaterialRecipeRegistry] 配方 URI 取流失败: %ls (%s)",
+                          path.c_str(), open_error.c_str());
+                return false;
+            }
+            const bool result = LoadFromStream(stream, path.c_str(), texture_manager);
+            delete stream;
+            return result;
+        }
+
         hgl::io::OpenFileInputStream opener(path);
         if (!opener)
         {
@@ -317,6 +340,35 @@ namespace hgl::mtl
             return false;
         }
         buffer[static_cast<size_t>(size)] = '\0';
+
+        MaterialRecipeSpec flat_spec;
+        AnsiString flat_error;
+        if (hgl::serialize::fb::VerifyAndDecodeFlatBuffers<MaterialRecipeSpec>(
+                buffer.data(), static_cast<size_t>(size), flat_spec, nullptr, &flat_error))
+        {
+            if (flat_spec.schema != 1 || flat_spec.name.IsEmpty())
+            {
+                GLogError(u8"[MaterialRecipeRegistry] 配方 FlatBuffers 身份字段非法: %ls",
+                          label ? label : OS_TEXT("<memory>"));
+                return false;
+            }
+
+            MaterialRecipeFileData flat_data;
+            if (flat_spec.parent.IsEmpty())
+            {
+                if (!BuildMaterialRecipe(flat_spec, flat_data.recipe))
+                {
+                    GLogError(u8"[MaterialRecipeRegistry] 配方 FlatBuffers 无法构建运行时定义: %ls",
+                              label ? label : OS_TEXT("<memory>"));
+                    return false;
+                }
+            }
+            else
+                flat_data.recipe.recipe_name = flat_spec.name.c_str();
+
+            return RegisterParsedRecipe(label, flat_data, std::move(flat_spec),
+                                        texture_manager, out_recipe_name);
+        }
 
         return RegisterRecipeSource(label,
                                     buffer.data(),
@@ -673,16 +725,41 @@ namespace hgl::mtl
         if (path.IsEmpty())
             return nullptr;
 
-        // 相对 / 绝对、分隔符、大小写写法都可能不同：折成统一规范键再比
-        //（hgl::MakeLoadedFileAbsKey，与 CMAssetsManage 查表键同源）。
-        const OSString key = MakeLoadedFileAbsKey(path);
+        OSString key_path = path;
+        hgl::asset::AssetID requested_id;
+        const hgl::asset::AssetURI uri =
+            hgl::asset::AssetURI::Parse(path, hgl::asset::AssetType::MaterialRecipe);
+        const bool has_id = uri.IsMounted() && uri.GetIDTarget(requested_id);
+        if (has_id)
+        {
+            OSString physical_path;
+            if (hgl::scene::ResolveAssetPhysicalPath(
+                    path, hgl::asset::AssetType::MaterialRecipe, physical_path)
+                && !physical_path.IsEmpty())
+                key_path = physical_path;
+        }
+
+        // 相对 / 绝对、分隔符、大小写写法都可能不同：折成统一规范键再比。
+        const OSString key = MakeLoadedFileAbsKey(key_path);
 
         for (int i = 0; i < files.GetCount(); ++i)
         {
             const MaterialRecipeAsset *asset = files[i];
-            if (asset && !asset->GetSourcePath().IsEmpty()
-             && MakeLoadedFileAbsKey(asset->GetSourcePath()) == key)
+            if (!asset || asset->GetSourcePath().IsEmpty())
+                continue;
+            if (MakeLoadedFileAbsKey(asset->GetSourcePath()) == key)
                 return asset;
+            if (has_id)
+            {
+                const hgl::asset::AssetURI source_uri =
+                    hgl::asset::AssetURI::Parse(asset->GetSourcePath(),
+                                                hgl::asset::AssetType::MaterialRecipe);
+                hgl::asset::AssetID source_id;
+                if (source_uri.IsMounted() && source_uri.GetIDTarget(source_id)
+                    && source_id == requested_id
+                    && source_uri.pack_name == uri.pack_name)
+                    return asset;
+            }
         }
         return nullptr;
     }

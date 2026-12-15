@@ -207,6 +207,7 @@ namespace hgl::mtl
          * 支持的写法（都由 `hgl::asset::ParseAssetURI` 归一化）：
          * - `rcp:@Core.PBR.Lit`  —— 按配方名引用（最常用）
          * - `rcp:file:res/material/core_pbr.recipe.toml`
+         * - `rcp:pack(res):id:<32-hex>` —— 烘焙态父配方 AssetID
          * - `Core.PBR.Lit`       —— 省略类型/来源，按名解析
          *
          * 语义是 **UE Material Instance 式的差量继承**：本文件只写与父不同

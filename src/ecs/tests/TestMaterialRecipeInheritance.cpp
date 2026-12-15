@@ -452,6 +452,11 @@ namespace
               && ref.kind == MaterialRecipeParentRefKind::ByPath,
               "引用解析：带分隔符的裸路径");
 
+        Check(ParseMaterialRecipeParentRef("rcp:pack(res):id:0190f2c1000070008000000000000001", ref)
+              && ref.kind == MaterialRecipeParentRefKind::ByPath
+              && ref.path == OS_TEXT("pack(res):id:0190f2c1000070008000000000000001"),
+              "引用解析：烘焙 recipe AssetID");
+
         Check(ParseMaterialRecipeParentRef("", ref) && ref.kind == MaterialRecipeParentRefKind::None,
               "引用解析：空串等价于没有父配方");
     }

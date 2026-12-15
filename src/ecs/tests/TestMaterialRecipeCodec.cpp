@@ -14,6 +14,8 @@
 #include <hgl/asset/generated/MaterialRecipeSerialize.gen.h>
 #include <hgl/asset/generated/MaterialRecipeMeta.gen.h>
 #include <hgl/scene/asset/MaterialRecipeSpec.h>
+#include <hgl/mtl/MaterialRecipeRegistry.h>
+#include <hgl/io/MemoryInputStream.h>
 #include <hgl/log/Log.h>
 #include <hgl/log/Logger.h>
 #include <hgl/serialize/Archive.h>
@@ -614,6 +616,27 @@ namespace
             && !back.textures[1]->auto_mipmaps.present;
     }
 
+    bool TestFlatBuffersRegistryLoad()
+    {
+        MaterialRecipeSpec source;
+        source.schema = 1;
+        source.name = "RecipeCodec.FlatRegistry";
+        source.domain = MaterialDomain::UnlitSolid;
+
+        hgl::ValueArray<uint8> encoded;
+        if (!hgl::serialize::fb::EncodeToFlatBuffers<MaterialRecipeSpec>(encoded, source))
+            return false;
+
+        hgl::io::MemoryInputStream stream(encoded.GetData(), encoded.GetCount());
+        MaterialRecipeRegistry registry;
+        AnsiString registered_name;
+        if (!registry.LoadFromStream(&stream, OS_TEXT("RecipeCodec.FlatRegistry.recipe.fb"),
+                                     nullptr, &registered_name))
+            return false;
+        return registered_name == source.name
+            && registry.FindByName(source.name.c_str()) != nullptr;
+    }
+
     // ── 7. 元数据：struct_meta 递归接线 ────────────────────────────────────
     const PropertyMetaInfo *FindProperty(const ClassMetaInfo &meta, const char *name)
     {
@@ -683,6 +706,7 @@ int main()
     Check(TestEnumSpelling(), "枚举拼写");
     Check(TestTypeMismatchRejected(), "类型不符必须失败");
     Check(TestFlatBuffersRoundTrip(), "FlatBuffers 往返");
+    Check(TestFlatBuffersRegistryLoad(), "FlatBuffers 配方注册表加载");
     Check(TestMetaStructLinks(), "元数据 struct_meta 接线");
 
     if (g_failed > 0)

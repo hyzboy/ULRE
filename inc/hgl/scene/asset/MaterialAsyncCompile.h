@@ -9,7 +9,7 @@
  *
  * ── 为什么需要这一层 ─────────────────────────────────────────────────────
  *
- * 配方（`.recipe.toml`）与数据块（`.material_data.toml` / `.mdb` / `.fb`）的
+ * 配方（`.recipe.toml` / FlatBuffers）与数据块（`.material_data.toml` / `.mdb` / `.fb`）的
  * **解析是纯 CPU 的**：TOML 文本 → `MaterialRecipeFileData` / `MaterialDataBlockFileData`
  * 全程不碰 GPU。真正需要主线程的只有两件事：
  *
@@ -122,7 +122,7 @@ namespace hgl::mtl
     };//class MaterialRecipeParseTask
 
     /**
-     * 数据块异步解析任务：按扩展名分派 `.material_data.toml` / `.mdb` / `.fb`。
+     * 数据块异步解析任务：按扩展名或 AssetID URI 内容识别 TOML / MDB / FlatBuffers。
      *
      * 解析失败**不是**任务失败 —— `data.parse_error` 里有行号与键值，主线程要拿它
      * 建 `Failed` 句柄让工具能显示。只有「拿不到字节」才算失败，而字节由

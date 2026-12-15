@@ -29,15 +29,14 @@ namespace hgl::scene
     /**
      * 模型包里的一条材质引用。
      *
-     * `name` 是**给人看的材质名**（`Chessboard`），`key` 是**给图用的身份**
-     * （`material_recipe:abeautifulgame.staticmesh/abeautifulgame.0.chessboard`）。
-     * 两者都要：配方文件名按名字匹配，依赖边按身份连接。
+     * `name` 是给人看的材质名，`recipe_id` / `data_id` 是二进制契约里的资产身份；
+     * `recipe_open_ref` / `data_open_ref` 可直接交给 `OpenAssetInputStream`。
      */
     struct ModelMaterialEntry
     {
         AnsiString  name;           ///< NameTable 中的展示名（可为空，不参与身份判定）
-        AnsiString  recipe_ref;     ///< MaterialTable 显式给出的 recipe 相对路径
-        AnsiString  data_ref;       ///< MaterialTable 显式给出的 material_data 相对路径；空 = 无
+        AnsiString  recipe_ref;     ///< Recipe AssetID 文本（仅诊断/图身份）
+        AnsiString  data_ref;       ///< 可选 material_data AssetID 文本；空 = 无
         AnsiString  recipe_open_ref;///< 可直接用于 OpenAssetInputStream 的配方引用
         AnsiString  data_open_ref;  ///< 可直接用于 OpenAssetInputStream 的数据块引用；空 = 无
         hgl::asset::AssetID recipe_id;
@@ -57,8 +56,7 @@ namespace hgl::scene
      * @param scene_ref       场景自身的引用（用于规范化出根节点）
      * @param graph           依赖写进这张图（整体替换 `scene_ref` 的出边）
      * @param out_edge_count  可为 nullptr；返回实际写入的边数
-     * @param out_materials   可为 nullptr；非空时写入包内材质表（名字 + 身份），
-     *                        供上层按名字匹配同目录的 `*.recipe.toml`
+     * @param out_materials   可为 nullptr；非空时写入包内材质名、AssetID 与加载 URI
      *
      * @return false = 包结构或跨表引用不合法。
      *                 此时**不要**把「零依赖」当成结论。
@@ -72,7 +70,7 @@ namespace hgl::scene
                                   ManagedArray<ModelMaterialEntry> *out_materials = nullptr);
 
     /**
-     * 从配方文本中抽出纹理依赖（`[[textures]]` 的 `resource_id`）。
+     * 从作者 TOML 或烘焙 FlatBuffers 配方抽出纹理依赖。
      *
      * 只登记 `resource_id` 明确给出的项：配方级 `TextureAsset*` 句柄是运行期对象，
      * 不在文本里出现。纹理名（`texture_name`）是语义键而不是资源位置，不能当依赖。

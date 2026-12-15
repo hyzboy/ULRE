@@ -1,10 +1,15 @@
 #include <hgl/scene/asset/MaterialAsyncCompile.h>
 
 #include <hgl/asset/LoadedFileManager.h>
+#include <hgl/asset/AssetByteSource.h>
+#include <hgl/asset/AssetURI.h>
+#include <hgl/scene/asset/AssetSourceMount.h>
+#include <hgl/asset/generated/MaterialRecipeSerialize.gen.h>
 #include <hgl/filesystem/FileSystem.h>
 #include <hgl/filesystem/Path.h>
 #include <hgl/log/Log.h>
 #include <hgl/mtl/MaterialDataBlockFlat.h>
+#include <hgl/serialize/FlatCodec.h>
 
 #include <climits>
 #include <utility>
@@ -45,7 +50,7 @@ namespace hgl::mtl
         }
     }//namespace
 
-    // ── MaterialRecipeParseTask ──────────────────────────────────────────────
+    // ── MaterialRecipeParseTask（TOML 与 AssetID 定位的 FlatBuffers）────────
 
     MaterialRecipeParseTask::MaterialRecipeParseTask(const os_char *label_in,
                                                      const char *content,
@@ -59,6 +64,33 @@ namespace hgl::mtl
 
     bool MaterialRecipeParseTask::Execute()
     {
+        MaterialRecipeSpec flat_spec;
+        AnsiString flat_error;
+        if (hgl::serialize::fb::VerifyAndDecodeFlatBuffers<MaterialRecipeSpec>(
+                memory.GetData(), static_cast<size_t>(memory.GetCount()),
+                flat_spec, nullptr, &flat_error))
+        {
+            if (flat_spec.schema != 1 || flat_spec.name.IsEmpty())
+            {
+                parse_ok = false;
+                error = "material recipe FlatBuffers identity is invalid";
+                return true;
+            }
+            if (flat_spec.parent.IsEmpty())
+            {
+                parse_ok = BuildMaterialRecipe(flat_spec, data.recipe);
+                if (!parse_ok)
+                    error = "material recipe FlatBuffers could not build runtime recipe";
+            }
+            else
+            {
+                data.recipe.recipe_name = flat_spec.name.c_str();
+                parse_ok = true;
+            }
+            spec = std::move(flat_spec);
+            return true;
+        }
+
         const MaterialRecipeFileParseResult result =
             ParseMaterialRecipeFile(memory.GetData(), memory.GetCount(), data, &spec);
 
@@ -160,8 +192,41 @@ namespace hgl::mtl
             return true;
         }
 
-        error = "not a material data block file (.material_data.toml/.mdb/.fb)";
-        return false;
+        // AssetID URIs do not carry the selected physical file's suffix. Probe the
+        // baked FlatBuffers form first, then the source TOML form.
+        AnsiString flat_error;
+        scene::MaterialDataBlockSpec flat_spec;
+        if (DecodeMaterialDataBlockFlat(bytes, size, flat_spec, &flat_error))
+        {
+            if (!BuildMaterialDataBlock(flat_spec, data.block))
+            {
+                failure_reason = "material data block flatbuffers: flatten failed";
+                return true;
+            }
+            spec = std::move(flat_spec);
+            has_spec = true;
+            parse_ok = true;
+            return true;
+        }
+
+        if (size > 0 && size <= static_cast<uint64>(INT_MAX))
+        {
+            const MaterialDataBlockParseResult result =
+                ParseMaterialDataBlockFile(reinterpret_cast<const char *>(bytes),
+                                           static_cast<int>(size), data, &spec);
+            has_spec = true;
+            parse_ok = result == MaterialDataBlockParseResult::OK;
+            if (parse_ok)
+                return true;
+            failure_reason = "material data block source: ";
+            failure_reason += GetMaterialDataBlockParseResultName(result);
+            return true;
+        }
+
+        failure_reason = "unsupported material data block encoding";
+        if (!flat_error.IsEmpty())
+            failure_reason += AnsiString(" (") + flat_error + ")";
+        return true;
     }
 
     bool MaterialDataBlockParseTask::Execute()
@@ -272,11 +337,22 @@ namespace hgl::mtl
         ctx->path      = path;
         ctx->is_recipe = is_recipe;
 
+        hgl::io::AsyncFileByteSource *source = nullptr;
+        const hgl::asset::AssetURI uri = hgl::asset::AssetURI::Parse(
+            path, is_recipe ? hgl::asset::AssetType::MaterialRecipe
+                            : hgl::asset::AssetType::MaterialData);
+        if (uri.IsMounted())
+        {
+            OSString route;
+            hgl::scene::GetAssetMountRoot(uri.pack_name, route);
+            source = new hgl::asset::AssetURIByteSource(route, uri);
+        }
+
         const hgl::FileLoadId id = io_manager->Submit(path,
                                                       nullptr,
                                                       hgl::io::AsyncFilePriority::Normal,
                                                       &io_relay,
-                                                      nullptr,
+                                                      source,
                                                       ctx);
         if (id == 0)
         {

@@ -4,6 +4,8 @@
 #include <hgl/scene/mesh/ModelPackView.h>
 #include <hgl/mtl/MaterialRecipe.h>
 #include <hgl/mtl/MaterialRecipeFile.h>
+#include <hgl/asset/generated/MaterialRecipeSerialize.gen.h>
+#include <hgl/serialize/FlatCodec.h>
 #include <hgl/log/Log.h>
 
 #include<hgl/mtl/MtlIncludes.h>
@@ -35,6 +37,11 @@ namespace hgl::scene
 
     namespace
     {
+        AnsiString ToAnsi(const U8String &text)
+        {
+            return AnsiString(reinterpret_cast<const char *>(text.c_str()), text.Length());
+        }
+
         /// 把一条引用加成 `edges` 的一条边。引用无法规范化（类型不明）时返回 false。
         bool PushEdge(ValueArray<AssetDepEdge> &edges,
                       const AnsiString &base_dir, const AnsiString &name,
@@ -77,6 +84,18 @@ namespace hgl::scene
             edge.kind = kind;
             edges.Add(edge);
             return true;
+        }
+
+        OSString MakeAssetIDURI(const AnsiString &scene_ref, const AssetID &id,
+                                const AssetType type)
+        {
+            const asset::AssetURI model_uri =
+                asset::AssetURI::Parse(ToOSString(scene_ref.c_str()), AssetType::Model);
+            if (model_uri.IsMounted())
+                return asset::AssetURI::MakePackURI(
+                    type, model_uri.pack_name,
+                    ToOSString(asset::MakeAssetIDTarget(id)));
+            return ToOSString(asset::MakeAssetIDTarget(id));
         }
 
     }//anonymous namespace
@@ -153,10 +172,13 @@ namespace hgl::scene
                 entry->data_id = data_id;
                 entry->recipe_ref = recipe_id.ToString();
                 entry->data_ref = data_id.IsZero() ? AnsiString() : data_id.ToString();
-                entry->recipe_open_ref = AnsiString("id:") + entry->recipe_ref;
+                entry->recipe_open_ref =
+                    ToAnsi(ToU8String(MakeAssetIDURI(scene_ref, recipe_id,
+                                                     AssetType::MaterialRecipe)));
                 entry->data_open_ref = data_id.IsZero()
                     ? AnsiString()
-                    : AnsiString("id:") + entry->data_ref;
+                    : ToAnsi(ToU8String(MakeAssetIDURI(scene_ref, data_id,
+                                                       AssetType::MaterialData)));
                 entry->data_row = data_id.IsZero() ? -1 : pm.data_row;
                 entry->key.type = AssetType::MaterialRecipe;
                 if (!entry->key.SetPath(entry->recipe_ref))
@@ -201,12 +223,31 @@ namespace hgl::scene
         }
 
         ::hgl::mtl::MaterialRecipeFileData data;
-        ::hgl::mtl::MaterialRecipeSpec       spec;
+        ::hgl::mtl::MaterialRecipeSpec spec;
+        AnsiString parse_error;
+        bool parsed_flat = ::hgl::serialize::fb::VerifyAndDecodeFlatBuffers<
+            ::hgl::mtl::MaterialRecipeSpec>(
+                content, static_cast<size_t>(content_size), spec, nullptr, &parse_error);
 
-        const ::hgl::mtl::MaterialRecipeFileParseResult result =
-            ::hgl::mtl::ParseMaterialRecipeFile(content, content_size, data, &spec);
+        ::hgl::mtl::MaterialRecipeFileParseResult result =
+            ::hgl::mtl::MaterialRecipeFileParseResult::OK;
+        if (parsed_flat)
+        {
+            if (spec.schema != 1 || spec.name.IsEmpty())
+            {
+                FLogError(u8"提取配方依赖失败：FlatBuffers 配方身份字段非法 %s",
+                          recipe_ref.c_str());
+                return false;
+            }
+        }
+        else
+        {
+            result = ::hgl::mtl::ParseMaterialRecipeFile(
+                content, content_size, data, &spec);
+        }
 
-        if(result != ::hgl::mtl::MaterialRecipeFileParseResult::OK
+        if(!parsed_flat
+           && result != ::hgl::mtl::MaterialRecipeFileParseResult::OK
            && result != ::hgl::mtl::MaterialRecipeFileParseResult::Skipped)
         {
             const char *detail = data.parse_error.detail.IsEmpty()
@@ -235,6 +276,15 @@ namespace hgl::scene
                 continue;
 
             const AnsiString ref = tex.resource_id.value;
+            const AssetURI texture_uri =
+                AssetURI::Parse(ToOSString(ref.c_str()), AssetType::Texture);
+            AssetID texture_id;
+            if (texture_uri.IsMounted() && texture_uri.GetIDTarget(texture_id))
+            {
+                if (!PushIDEdge(edges, texture_id, AssetType::Texture, AssetDepKind::Texture))
+                    return false;
+                continue;
+            }
 
             // 形如 `texfile:` / `rtex:` / `texarray:` 的资源 ID 不是包内路径，不参与依赖图
             if(ref.Length() > 1 && ref[0] != '/' && ref[0] != '.')
@@ -255,9 +305,32 @@ namespace hgl::scene
             PushEdge(edges, base_dir, ref, AssetType::Texture, AssetDepKind::Texture);
         }
 
+        if (!spec.parent.IsEmpty())
+        {
+            const AssetURI parent_uri =
+                AssetURI::Parse(ToOSString(spec.parent.c_str()), AssetType::MaterialRecipe);
+            AssetID parent_id;
+            if (parent_uri.IsMounted() && parent_uri.GetIDTarget(parent_id)
+                && !PushIDEdge(edges, parent_id, AssetType::MaterialRecipe,
+                               AssetDepKind::MaterialRecipe))
+                return false;
+        }
+
         AssetDepKey root;
 
-        if(!NormalizeAssetRef(recipe_ref, AssetType::MaterialRecipe, root))
+        const AssetURI recipe_uri =
+            AssetURI::Parse(ToOSString(recipe_ref.c_str()), AssetType::MaterialRecipe);
+        AssetID recipe_id;
+        const bool has_id = (recipe_uri.IsMounted() && recipe_uri.GetIDTarget(recipe_id))
+                         || asset::ParseAssetIDTarget(ToU8String(AnsiString(recipe_ref.c_str())),
+                                                      recipe_id);
+        if (has_id)
+        {
+            root.type = AssetType::MaterialRecipe;
+            if (!root.SetPath(recipe_id.ToString()))
+                return false;
+        }
+        else if (!NormalizeAssetRef(recipe_ref, AssetType::MaterialRecipe, root))
         {
             FLogError(u8"提取配方依赖失败：配方引用无法规范化 %s", recipe_ref.c_str());
             return false;

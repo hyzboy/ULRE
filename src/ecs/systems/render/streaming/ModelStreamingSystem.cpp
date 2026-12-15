@@ -157,9 +157,8 @@ namespace hgl::ecs
         {
             const OSString &pack_path = stream->request.GetPackPath();
 
-            // 包裹 / 身份寻址下 `pack_path` 不是磁盘路径（甚至为空）：
-            // 目录型包裹先经挂载索引反查转物理路径再扇出；转译不到
-            // （归档型 / id 寻址 / 未挂载）没有「同目录」概念，仍由包裹索引负责。
+            // 目录型包裹优先转物理路径；归档型来源可能没有目录，此时 MDL4
+            // 的 AssetID URI 仍能直接交给材质流送入口。
             if (pack_path.IsEmpty())
                 return;
 
@@ -168,14 +167,11 @@ namespace hgl::ecs
             {
                 if (!scene::ResolveAssetPhysicalPath(pack_path, located)
                     || located.IsEmpty())
-                    return;
+                    located.Clear();
             }
-
-            scene_dir = filesystem::Path(located).GetParent().ToOSString();
+            if (!located.IsEmpty())
+                scene_dir = filesystem::Path(located).GetParent().ToOSString();
         }
-
-        if (scene_dir.IsEmpty())
-            return;
 
         ::hgl::mtl::MaterialAsyncLoadLane *lane = gc->GetMaterialAsyncLoadLane();
 
@@ -196,15 +192,40 @@ namespace hgl::ecs
         }
 
         int recipes = 0;
+        auto is_absolute = [](const OSString &path)
+        {
+            const int length = path.Length();
+            return length > 0
+                && (path[0] == OS_TEXT('/') || path[0] == OS_TEXT('\\')
+                    || (length > 1 && path[1] == OS_TEXT(':')));
+        };
+        auto make_material_ref = [&](const std::string &relative) -> OSString
+        {
+            const OSString ref = hgl::ToOSString(relative.c_str());
+            if (is_absolute(ref)
+                || (relative.size() >= 4 && relative.compare(0, 4, "rcp:") == 0)
+                || (relative.size() >= 7 && relative.compare(0, 7, "mtldata") == 0)
+                || (relative.size() >= 5 && relative.compare(0, 5, "pack(") == 0))
+                return ref;
+            if (scene_dir.IsEmpty())
+                return OSString();
+            return scene_dir + OS_TEXT("/") + ref;
+        };
         for (const scene::ModelMaterialBindingSpec &spec : specs)
         {
-            const OSString recipe_path = scene_dir + OS_TEXT("/") + hgl::ToOSString(spec.recipe_file.c_str());
-            if (lane->BeginRecipeFile(recipe_path))
+            const OSString recipe_path = make_material_ref(spec.recipe_file);
+            if (recipe_path.IsEmpty())
+            {
+                GLogError(u8"[ModelStreaming] 材质配方无法定位，且当前来源没有物理目录: %s",
+                          spec.recipe_file.c_str());
+            }
+            else if (lane->BeginRecipeFile(recipe_path))
                 ++recipes;
             if (!spec.data_file.empty())
             {
-                const OSString data_path = scene_dir + OS_TEXT("/") + hgl::ToOSString(spec.data_file.c_str());
-                lane->BeginDataBlockFile(data_path);
+                const OSString data_path = make_material_ref(spec.data_file);
+                if (!data_path.IsEmpty())
+                    lane->BeginDataBlockFile(data_path);
             }
         }
 

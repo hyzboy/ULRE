@@ -461,6 +461,14 @@ namespace hgl::mtl
             return nullptr;
         }
 
+        hgl::asset::AssetID requested_id;
+        const bool has_id = parsed.IsMounted() && parsed.GetIDTarget(requested_id);
+        if (has_id)
+        {
+            if (MaterialDataBlockAsset *existing = FindAssetByPath(uri))
+                return existing;
+        }
+
         // 挂载来源（pack / apk / ext / data）的路径段是「包内逻辑/相对路径」，
         // 本地磁盘上未必有同名文件：先经挂载索引反查出物理路径（顺带裁决
         // `.toml`/`.fb` 同名），file 来源原样直通。
@@ -471,9 +479,55 @@ namespace hgl::mtl
             if (!scene::ResolveAssetPhysicalPath(uri, hgl::asset::AssetType::MaterialData, load_path) ||
                 load_path.IsEmpty())
             {
-                GLogError(u8"[MaterialDataBlockRegistry] 包裹路径解析失败: %s",
-                          hgl::asset::AssetURISegmentToAnsi(uri).c_str());
-                return nullptr;
+                AnsiString open_error;
+                hgl::io::InputStream *stream =
+                    scene::OpenAssetInputStream(uri, hgl::asset::AssetType::MaterialData, &open_error);
+                if (!stream)
+                {
+                    GLogError(u8"[MaterialDataBlockRegistry] 包裹路径解析/取流失败: %s (%s)",
+                              hgl::asset::AssetURISegmentToAnsi(uri).c_str(),
+                              open_error.c_str());
+                    return nullptr;
+                }
+
+                const int64 size = stream->CanSize() ? stream->GetSize() : -1;
+                ValueArray<uint8> bytes;
+                if (size <= 0 || size > INT_MAX)
+                {
+                    delete stream;
+                    GLogError(u8"[MaterialDataBlockRegistry] 包裹数据块尺寸无效: %s",
+                              hgl::asset::AssetURISegmentToAnsi(uri).c_str());
+                    return nullptr;
+                }
+                bytes.Resize(static_cast<int>(size));
+                const bool read_ok = stream->Read(bytes.GetData(), size) == size;
+                delete stream;
+                if (!read_ok)
+                {
+                    GLogError(u8"[MaterialDataBlockRegistry] 包裹数据块读取失败: %s",
+                              hgl::asset::AssetURISegmentToAnsi(uri).c_str());
+                    return nullptr;
+                }
+
+                const bool is_mdb = size >= 4
+                    && bytes[0] == 'M' && bytes[1] == 'D'
+                    && bytes[2] == 'B' && bytes[3] == '1';
+                MaterialDataBlockAsset *loaded = is_mdb
+                    ? RegisterFromBinary(uri.c_str(), bytes.GetData(), static_cast<uint64>(size))
+                    : RegisterFromToml(uri.c_str(),
+                        reinterpret_cast<const char *>(bytes.GetData()), static_cast<int>(size));
+                if (loaded && !loaded->IsFailed() && has_id && loaded->HasSpec())
+                {
+                    hgl::asset::AssetID actual_id;
+                    if (!hgl::asset::AssetID::Parse(loaded->GetSpec().id, actual_id)
+                        || actual_id != requested_id)
+                    {
+                        GLogError(u8"[MaterialDataBlockRegistry] 包裹数据块 AssetID 不匹配: %s",
+                                  hgl::asset::AssetURISegmentToAnsi(uri).c_str());
+                        return nullptr;
+                    }
+                }
+                return loaded && !loaded->IsFailed() ? loaded : nullptr;
             }
         }
 
@@ -578,6 +632,10 @@ namespace hgl::mtl
     {
         if (path.IsEmpty())
             return nullptr;
+        const hgl::asset::AssetURI uri =
+            hgl::asset::AssetURI::Parse(path, hgl::asset::AssetType::MaterialData);
+        hgl::asset::AssetID requested_id;
+        const bool has_id = uri.IsMounted() && uri.GetIDTarget(requested_id);
 
         // 调用方给的写法与入库时记下的写法未必一致（相对 / 绝对、分隔符）：
         // 折成比较键再比，否则同一个文件会被当成两个。
@@ -586,9 +644,18 @@ namespace hgl::mtl
         for (int i = 0; i < blocks.GetCount(); ++i)
         {
             MaterialDataBlockAsset *asset = blocks.At(i);
-            if (asset && !asset->GetSourcePath().IsEmpty()
-             && MakeLoadedFileAbsKey(asset->GetSourcePath()) == key)
+            if (!asset)
+                continue;
+            if (!asset->GetSourcePath().IsEmpty()
+                && MakeLoadedFileAbsKey(asset->GetSourcePath()) == key)
                 return asset;
+            if (has_id && asset->HasSpec())
+            {
+                hgl::asset::AssetID actual_id;
+                if (hgl::asset::AssetID::Parse(asset->GetSpec().id, actual_id)
+                    && actual_id == requested_id)
+                    return asset;
+            }
         }
 
         return nullptr;

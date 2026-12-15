@@ -252,7 +252,7 @@ namespace hgl::mtl
         /// 按配方名取句柄（规约 / 身份 / 就绪度）
         const MaterialRecipeAsset *FindAssetByName(const char *recipe_name) const;
 
-        /// 按来源 `.recipe.toml` 路径取句柄（内存注册的配方没有路径，恒不命中）
+        /// 按来源路径或 `rcp:pack(...):id:...` 取句柄
         const MaterialRecipeAsset *FindAssetByPath(const OSString &path) const;
 
         /// 按下标取句柄（表遍历用，越界返回 nullptr）

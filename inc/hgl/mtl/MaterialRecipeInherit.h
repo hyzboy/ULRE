@@ -59,7 +59,7 @@ namespace hgl::mtl
     {
         None = 0,   ///<`parent` 为空 ⇒ 自足配方
         ByName,     ///<按配方名解析（`rcp:@Name` / `@Name` / `Name`）
-        ByPath,     ///<按来源文件解析（`rcp:file:<path>` / 带路径分隔符或 `.toml` 结尾的串）
+        ByPath,     ///<按来源/AssetID URI解析（`rcp:file:<path>`、`rcp:pack(...):id:...`）
 
         ENUM_CLASS_RANGE(None, ByPath)
     };

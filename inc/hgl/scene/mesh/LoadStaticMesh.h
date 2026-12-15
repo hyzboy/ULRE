@@ -125,8 +125,8 @@ namespace hgl::scene
      */
     struct ModelMaterialBindingSpec
     {
-        std::string recipe_file;    ///< 包内相对 recipe 路径（权威身份）
-        std::string data_file;      ///< 包内相对 material_data 路径；空 = 未声明
+        std::string recipe_file;    ///< AssetSource URI（通常为 rcp:pack(...):id:...）
+        std::string data_file;      ///< AssetSource URI；空 = 未声明
         int32_t     data_row = -1;  ///< 数据块行；未声明数据块时 -1
         std::string name;           ///< 展示名（可为空，不参与查找）
         hgl::asset::AssetID recipe_id; ///<烘焙 recipe 身份

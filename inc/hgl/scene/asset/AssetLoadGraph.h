@@ -7,16 +7,9 @@
 // 热更波及、安全删除、打包可达闭包。它的前提是**每个资产都先有合法身份**。
 //
 // 本文件解决的是另一个问题：**这一帧要装这个场景，先把谁准备好、交给哪条
-// 流水线**。它必须在「资产还没有身份」的情况下也能工作 —— `res` 里 230 个
-// `.Tex2D`、42 个 `.geometry`、46 个 `.material` 都是历史后缀，`DeriveLogical`
-// 不认识它们，因此它们不进包裹索引、没有 `AssetID`（`AssetID` 的文档明确
-// 规定它是身份而不是内容哈希，不能拿路径哈希去顶）。而它们恰恰是今天真正
-// 要装的东西。
-//
-// 所以这里的身份是「类型 + 去掉类型/编码后缀的包内逻辑路径」：
-// `.Tex2D` 与 `tex:` 落到同一个节点，与是否进索引无关。等历史后缀补进
-// `DeriveLogical` 之后，只需给 `AssetDepKey` 挂一个可选 `AssetID` 字段，
-// 本图即可与身份图对齐，节点结构与算法都不用动。
+// 流水线**。作者态路径引用规范化为「类型 + 去掉类型/编码后缀的包内逻辑路径」；
+// MDL4 烘焙引用则把 128 位 AssetID 的规范十六进制写入 key.path。两者都不使用
+// 路径哈希伪造身份；AssetID 仍由 AssetSource 索引映射到实际载体。
 //
 // 本类额外携带两样身份图里没有的东西：
 //   · `AssetDepKind` —— 决定派发给 Texture / Geometry / 材质哪条流式系统；
@@ -42,9 +35,9 @@ namespace hgl::scene
     {
         Geometry = 0,       ///< `.geometry` / `.mesh` / `.geo.*` → GeometryStreamingSystem
         Material,           ///< 通用材质节点（模型包使用显式 MaterialRecipe / MaterialData）
-        MaterialRecipe,     ///< `.recipe.toml` 配方
+        MaterialRecipe,     ///< `.recipe.toml` / `.recipe.fb` 配方
         Texture,            ///< `.Tex2D` / `.TexCube` / `.TexOct` / `texarray:` → TextureStreamingSystem
-        MaterialData,       ///< `.material_data.toml` 数据块
+        MaterialData,       ///< `.material_data.toml` / `.material_data.fb` 数据块
         Model,              ///< `.model` 模型包（嵌套模型时作为边出现）
         Primitive,          ///< `.prim` 图元
         Environment,        ///< `.env` 环境配置
@@ -58,7 +51,7 @@ namespace hgl::scene
     enum : int { AssetDepPathMax = 384 };
 
     /**
-     * 规范化的资产身份。
+     * 规范化的资产身份。路径资产存包内逻辑路径；烘焙引用存规范 AssetID 文本。
      *
      * 路径内联成定长字符数组而不是 `AnsiString`：`ValueArray` 只接受
      * trivially copyable 类型，而 `ManagedArray` 是「持有指针」的容器，

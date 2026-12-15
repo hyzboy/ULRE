@@ -185,15 +185,21 @@ namespace hgl::scene
                         if(mat == nullptr)
                             continue;
 
-                        const bool recipe_uses_id =
-                            mat->recipe_open_ref.Length() > 3
-                            && std::memcmp(mat->recipe_open_ref.c_str(), "id:", 3) == 0;
+                        const asset::AssetURI recipe_uri =
+                            asset::AssetURI::Parse(ToOSString(mat->recipe_open_ref.c_str()),
+                                                   AssetType::MaterialRecipe);
+                        AssetID recipe_id;
+                        const bool recipe_uses_id = recipe_uri.GetIDTarget(recipe_id)
+                            || asset::ParseAssetIDTarget(ToU8String(mat->recipe_open_ref),
+                                                         recipe_id);
                         const AnsiString recipe_identity_ref = recipe_uses_id
                             ? mat->recipe_open_ref
                             : JoinAssetRef(base_dir, mat->recipe_ref);
-                        const AnsiString recipe_open_ref = uri.IsMounted()
-                            ? (MakePackSegment(uri.pack_name) + ':' + recipe_identity_ref)
-                            : mat->recipe_open_ref;
+                        const AnsiString recipe_open_ref = recipe_uses_id
+                            ? mat->recipe_open_ref
+                            : (uri.IsMounted()
+                                ? (MakePackSegment(uri.pack_name) + ':' + recipe_identity_ref)
+                                : mat->recipe_open_ref);
 
                         int       recipe_edges = 0;
                         int64     content_size = 0;

@@ -36,6 +36,19 @@ namespace hgl::mtl
             return text;
         }
 
+        bool StartsWith(const char *text, const char *prefix)
+        {
+            if (!text || !prefix)
+                return false;
+            while (*prefix)
+            {
+                if (!*text || *text != *prefix)
+                    return false;
+                ++text;
+                ++prefix;
+            }
+            return true;
+        }
         template<typename T>
         void CopyPresence(Presence<T> &dst, const Presence<T> &src)
         {
@@ -291,6 +304,13 @@ namespace hgl::mtl
         {
             text += 4;
 
+            if (StartsWith(text, "pack("))
+            {
+                out.kind = MaterialRecipeParentRefKind::ByPath;
+                out.path = hgl::ToOSString(text);
+                return true;
+            }
+
             if (text[0] == 'f' && text[1] == 'i' && text[2] == 'l' && text[3] == 'e' && text[4] == ':')
             {
                 text += 5;
@@ -310,6 +330,13 @@ namespace hgl::mtl
 
                 out.kind = MaterialRecipeParentRefKind::ByName;
                 out.name = text;
+                return true;
+            }
+
+            if (StartsWith(text, "pack("))
+            {
+                out.kind = MaterialRecipeParentRefKind::ByPath;
+                out.path = hgl::ToOSString(text);
                 return true;
             }
 
