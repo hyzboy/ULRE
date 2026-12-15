@@ -158,7 +158,7 @@ cluster_dgf_blocks  # DGF 专用：DgfBlockRow[cluster_count]，固定 128B/块
 - `MeshletDescriptorRow`：`vertex_offset`/`triangle_offset` 为几何内 0 基局部偏移，`bounds_index == cluster 下标 i`；`packed_counts` 低 8 位顶点数、次 8 位三角形数、bits16..23 格式（0=STANDARD，1=DGF）、bits24..31 标志=0。Standard：1..64 顶点 / 1..124 三角形，`geometry_format=0`；DGF：1..64 顶点 / 1..64 三角形，`geometry_format=1`，`vertex_offset` 指向 `cluster_vertices` 映射表段，`triangle_offset` 恒 0。
 - `MeshletBoundsRow`：`center_radius`（半径非负、有限）+ `cone_apex[3]` + `cone_axis_cutoff_packed`（32B）。
 
-LOD 聚簇、位置重映射、包围球和背面锥计算必须使用内存中 POSITION 的实际字节步长（`sizeof(glm::vec3)`），不能假定为磁盘上的 12 字节。旧步长生成的分层资产需重新导出 `.geometry` 和 `.model`；MDL3 不内嵌几何数据，`.model` 只保存外部 `.geometry`、recipe 与 material_data 的显式引用（见 §10）。
+LOD 聚簇、位置重映射、包围球和背面锥计算必须使用内存中 POSITION 的实际字节步长（`sizeof(glm::vec3)`），不能假定为磁盘上的 12 字节。旧步长生成的分层资产需重新导出 `.geometry` 和 `.model`；模型包不内嵌几何数据：`.model.toml` 保存作者态路径引用，离线 bake 后的 `.model` 使用 AssetID 引用外部 `.geometry`、recipe 与 material_data（见 §10）。
 
 ### 3.4 `cluster_groups`（48 字节，`ClusterGroupRow`）
 
@@ -1293,86 +1293,8 @@ GLTFConvert --meshlet --cluster-lod --lod-max-depth=0 --lod-error=auto --no-imag
 ---
 
 
-## 10. MDL3 模型描述合集契约（显式引用、无旧格式兼容）
+## 10. `.model.toml` 作者态与 GUID 二进制模型包
 
-### 10.1 职责与单一数据源
+GLTFConvert 输出作者态 `<name>.model.toml`，保留文本路径与 `[import]` 中原始 `.gltf`/`.glb` 路径、场景索引和导出参数，作为未来 Re-import 的依据。运行时 `.model` 由 `AssetBakeTool` 从 TOML bake 生成；二进制采用 MDL4，GeometryTable 与 MaterialTable 保存 128 位 `AssetID`，几何、配方、数据块和纹理依赖由 `.asset_manifest.toml` 索引解析。`.recipe.toml` 与 `.material_data.toml` 同样 bake 为 FlatBuffers 产物。
 
-- **`.geometry`**：渲染几何唯一数据源（顶点/索引/包围体/Cluster DAG/DGF 块）。本次不修改 `.geometry` ABI。
-- **`.model`（MDL3）**：只描述场景装配和资产身份，不内嵌渲染几何，不复制配方/纹理内容。
-  - 头：`magic='MDL3'`（`0x334C444D`）、`version_major=3`、`version_minor=0`、`flags=1`（little-endian）、`reserved=0`。
-    本项目从 0 到 1 使用 MDL3，不提供 MDL2 或内嵌几何旧格式的兼容读取路径。
-  - 核心表：`NameTable(1)`、`NodeTable(2)`、`NodePrimIndex(3)`、`NodeChildIndex(4)`、`RootIndex(5)`、
-    `TRSTable(6)`、`BoundsTable(7)`、`PrimitiveTable(8)`、`MaterialTable(9)`、`GeometryTable(10)`、`StringPool(11)`。
-  - `PackedPrimitive`（16B）：`original_index`、`geometry_index`、`material_index(-1=无材质)`、`reserved=0`。
-    几何身份只有一条链：`Primitive.geometry_index -> GeometryTable -> StringPool 相对路径`。
-  - `PackedGeometry`（16B）：`original_index`、`file_offset`、`file_length`、`reserved=0`。路径必须是以 `/`
-    分隔的包内相对 `.geometry` 路径（无 `.`/`..`、盘符、前导分隔符、反斜杠或 NUL）。
-  - `PackedMaterial`（32B）：`original_index`、`name_index(-1=无名)`、`recipe_offset/length`、
-    `data_offset/length`、`data_row`、`flags=0`。recipe 必须是包内相对 `*.recipe.toml` 路径；data 为空时
-    `data_row` 必须为 -1，非空时必须是 `*.material_data.toml/.mdb/.fb` 相对路径且 `data_row>=0`。
-    材质身份由 recipe 路径及可选 data 路径+行号确定，展示名不参与查找。
-  - 节点层级：子索引唯一父节点、无环、根索引合法；节点图元范围总和必须恰好覆盖 `NodePrimIndex` / `NodeChildIndex`。
-  - 三个核心计数表与 header 的 node/root/primitive/material/geometry 计数一致。核心表必须存在（允许 0 行），
-    StringPool 在存在任何引用时必须存在。各表 stride 必须与行宽一致，范围计算使用无溢出检查，目录不得与载荷表重叠。
-  - `TRSTable` 保存局部 TRS；`BoundsTable` 保存几何/节点局部包围体；`ModelBoundsSummary(20)` 为整模型局部汇总。
-
-### 10.2 扩展表（全部可选，仅结构校验）
-
-| type | Packed 结构 / 字节数 | 状态 |
-|---|---|---|
-| 20 | `PackedModelBoundsSummary` / 40B | 已导出/读取到 `ModelMeta::bounds` |
-| 21 | `PackedShadowProxyDesc` / 20B | 预留接口，仅校验结构 |
-| 30 | `PackedSimpleCollider` / 64B | 预留接口，仅校验结构 |
-| 31/32/33/34 | `PackedConvexHullLod` / `PackedConvexHull` / 顶点、索引 blob | 预留接口，仅校验结构 |
-| 40/41 | `PackedModelLight` / 36B，`PackedModelSocket` / 48B | 预留接口，仅校验结构 |
-| 50..54 | Skeleton/Joint/AnimationClip/AnimChannel/AnimFloatBlob | 预留接口，仅校验结构 |
-
-保留值 12..19 为非核心/非扩展开区间：出现即判结构错误；已存在的已知扩展表必须范围合法、行宽与元素尺寸匹配；
-未知扩展 type（不落在保留区间）跳过。未知关键版本拒绝；不实现物理世界、凸包分解、阴影代理渲染、骨骼或动画播放。
-
-### 10.3 单一校验入口与消费者
-
-- `inc/hgl/scene/mesh/ModelPackView.h` + `src/Scene/mesh/ModelPackView.cpp::ParseModelPack` 是唯一 MDL3 schema/索引校验入口。
-- `LoadStaticMesh.cpp`、`ModelDependencyExtractor.cpp`、`ModelLoadPlan.cpp` 和异步材质流送均消费该视图同一套表与路径规则；
-  依赖图只从 `MaterialTable` 的显式 recipe/data 和 `Primitive -> GeometryTable` 生成，不再枚举目录或按名称猜配方。
-- `LoadStaticMesh` 同一 GeometryTable 行只加载一次并复用 `GeometryAssetRegistry`；任一几何加载失败整包装配失败，不发布部分成功模型。
-- 调用方仍可通过显式 `recipe` / `recipe_table` 覆盖整场景默认材质；自动包内材质装配只由 `auto_scene_materials` 触发。
-
-### 10.4 GLTFConvert 导出与手工资产保护
-
-- `ModelExportPack.cpp` 写入 MDL3：几何路径只在 `GeometryTable/StringPool` 出现一次，`PackedPrimitive` 不再带几何路径。
-  材质行由 `MakeNativeRecipeName`/`MakeNativeRecipeFileName` 统一生成确定性 recipe 身份（无名/重名按稳定下标消歧），
-  数据块行号 = 原 glTF 材质下标。
-- 导出器遇到已存在的 recipe/material_data 不覆盖，继续在包中显式引用原路径；贴图转换结果 `.Tex2D` 已存在时跳过覆盖，
-  以保护 DamagedHelmet 手工 ORM 等人工修改资产。未支持的非 PBR 材质仍写出显式预期 recipe 路径但不伪造文件，
-  运行期会报告可定位的材质回退。
-- 已用 Release GLTFConvert 在会话 staging 重导 `ABeautifulGame`、`DamagedHelmet`、`FlightHelmet`（`--cluster-lod --no-images`），
-  保留原有 `.geometry`（测试新描述符时回拷旧几何以隔离 ABI）、配方、数据块和贴图，校验哈希未变化。
-  本地 `res` 的旧 `.model` 未覆盖；由于不再兼容旧包，需按上述命令重新导出后才能运行新引擎。
-
-### 10.5 材质错误分类与回退
-
-- 结构错误（版本/目录/范围/stride/索引/路径/必需表缺失）拒绝整包并报告 `ModelPackView` 错误码、表号与行号；不可降级为材质错误。
-- 结构合法但材质资源不可用：按统一规则生成 `ErrorChecker3D` 棋盘格配方并记录失败种类，单个坏材质不影响其他材质与几何：
-  - recipe 缺失/无法加载/无可用来源 → `MissingMaterialSource`（洋红）
-  - 领域不可解析/错误 → `UnknownMaterialDomain`（橙）
-  - 必需纹理缺失（资源 ID 为空或包内必需 `.Tex2D` 文件不存在）→ `MissingTextureResource`（青）
-  - 必需 material_data 缺失或失败 → `MissingMaterialData`（红，新增）
-  - material_data 行号越界或绑定失败 → `InvalidMaterialDataRow`（棕，新增）
-- 已有几何级缺失法线/UV 规则仍为黄/蓝。`SelfContainedModelMaterials::errors` 与 `HasErrors()` 保留降级状态与日志，
-  不把资源失败伪装成成功；错误详情包含模型目录、材质行、展示名、recipe/data 路径与行号。
-- 运行时异步纹理进入 `LoadFailed` 后，渲染配方刷新路径可按 `MissingTextureResource` 替换为错误棋盘格；仍处于
-  `Loading/MetaOnly` 的正常在途不误报。
-
-### 10.6 验证摘要
-
-- Debug 构建通过：`ULRE.SceneGraph` / `GLTFConvert` 及相关示例、测试目标；Release `GLTFConvert` 构建通过。
-- 回归通过：`TestModelDependencyExtractor`（MDL3 显式依赖、共享去重、重复提取、旧魔数/保留表/重复表/范围/stride/坏索引/坏材质负例、未知可选扩展）、
-  `TestModelLoadPlan`（正则任务构成与拓扑序、缺失配方计划降级、坏输入拒绝）、`TestModelMaterialBinding`
-  （缺失 recipe/data/坏行/缺失纹理五类分类回退与健康材质保留）、`TestModelAsset`、`TestModelStreamingSystem`、
-  `TestRenderStrategyTable`、`TestMaterialTextureFallback`、`TestCSMIncrementalPass`。
-- 实跑（有限帧）：staged `ABeautifulGame` 在 `LoadModel` 默认异步与 `LS_SYNC=1` 同步模式下均以 15 几何/15 配方/15 数据行加载成功；
-  staged `DamagedHelmet`、`FlightHelmet` 示例加载成功；staged `FlightHelmet` 删除一个必需贴图时日志记录
-  `missing_texture_resource` 并继续以错误棋盘格运行；删除一个 recipe 时记录 `missing_material_source` 且其余材质健康。
-- 说明：staged `DamagedHelmet` 的第 40 帧自检摘要 `0x0F446619FD94D26B` 与历史固定基线 `0x93FE048E22AEAFB8` 不同
-  （两次运行结果一致），该基线差异未归因于本次模型包契约改动，需独立核查/重录。
+本项目从 0 到 1，不支持此前的 MDL3 路径二进制兼容。未实现的碰撞体、阴影代理、骨骼与动画能力仅保留契约占位，不参与当前导入、烘焙或运行时行为。
