@@ -376,7 +376,7 @@ set_target_properties(x PROPERTIES VS_DEBUGGER_ENVIRONMENT
 
 | submodule | 脏内容 |
 |---|---|
-| `res` | `ABeautifulGame.StaticMesh/`、`image/Environments/field.hdr`、`sky_34_2k.zip`、`sky_34_cubemap_2k.7z`、`image/gradient/`、`image/num/`、`image/pbr/` 下多个目录 |
+| `res` | `ABeautifulGame.ModelAsset/`、`image/Environments/field.hdr`、`sky_34_2k.zip`、`sky_34_cubemap_2k.7z`、`image/gradient/`、`image/num/`、`image/pbr/` 下多个目录 |
 | `CMScript` | `CMScript.sln`、`src/WasmVM/wasm-micro-runtime/` |
 | `src/Tools/GLTFConvert` | 嵌套 submodule `meshoptimizer` 未初始化 |
 

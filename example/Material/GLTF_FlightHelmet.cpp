@@ -1,6 +1,6 @@
 // GLTF_FlightHelmet —— khronos glTF-Sample-Models 的 FlightHelmet 多材质 PBR 演示。
 //
-// 资产管线：res/model/FlightHelmet/glTF → GLTFConvert --no-meshlet → res/FlightHelmet.StaticMesh。
+// 资产管线：res/model/FlightHelmet/glTF → GLTFConvert --no-meshlet → res/FlightHelmet.ModelAsset。
 // 自包含目录：scene / geometry / recipe / material_data / tex2d 全部住在模型目录内，
 // 严禁跨目录查找。6 个 glTF 材质全 OPAQUE，每材质一个配方（HoseMat 与 RubberWoodMat
 // 贴图/因子相同但配方独立，按 pack 材质名自匹配）。
@@ -69,7 +69,7 @@ namespace
         {
             const char *scene_env = getenv("FHF_SCENE");
             return std::string(scene_env ? scene_env
-                                         : "pack(res):FlightHelmet.StaticMesh/FlightHelmet.model");
+                                         : "pack(res):FlightHelmet.ModelAsset/FlightHelmet.model");
         }();
         return path;
     }

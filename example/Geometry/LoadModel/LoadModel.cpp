@@ -29,7 +29,7 @@
 #include<filesystem>
 
 // ── 台架门控（默认全关） ────────────────────────────────────────────
-//   LS_SCENE=<path>  覆盖 .model 资产路径（默认 res/ABeautifulGame.StaticMesh/…；
+//   LS_SCENE=<path>  覆盖 .model 资产路径（默认 res/ABeautifulGame.ModelAsset/…；
 //                    含 meshlets 表的资产已**不支持** ⇒ 加载即显式拒绝）
 //   LS_DIST/LS_YAW/LS_PITCH  相机覆盖
 //   LS_FRAMES=N      跑 N 帧退出
@@ -90,7 +90,7 @@ namespace
 {
     // 材质数据行的唯一来源：一个 URI + 行号，材质数值全部在块文件里
     constexpr char MATERIAL_DATA_URI[] =
-        "mtldata:pack(res):ABeautifulGame.StaticMesh/load_model";
+        "mtldata:pack(res):ABeautifulGame.ModelAsset/load_model";
     constexpr uint32_t MATERIAL_DATA_ROW = 0;
 
     // PBR 自装配：scene/recipe/material_data/tex2d 全部取自 pack 同目录；
@@ -101,7 +101,7 @@ namespace
         {
             const char *scene_env = getenv("LS_SCENE");
             return std::string(scene_env ? scene_env
-                                         : "pack(res):ABeautifulGame.StaticMesh/ABeautifulGame.model");
+                                         : "pack(res):ABeautifulGame.ModelAsset/ABeautifulGame.model");
         }();
         return path;
     }

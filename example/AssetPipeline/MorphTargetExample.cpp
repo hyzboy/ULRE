@@ -1,6 +1,6 @@
 // MorphTargetExample —— Morph Target 运行时验证示例（headless，有限帧采样）
 // 用法: MorphTargetExample [geometry] [anim]
-//   无参默认: res/model/AnimatedMorphCube.StaticMesh/{AnimatedMorphCube.geometry,AnimatedMorphCube.Square.anim}
+//   无参默认: res/model/AnimatedMorphCube.ModelAsset/{AnimatedMorphCube.geometry,AnimatedMorphCube.Square.anim}
 //   仅传 geometry 时使用默认权重，不驱动动画
 // 从 .geometry 读取 morph_meta/morph_target_*，从 .anim 采样 weights 轨道并混合增量，
 // 验证不同时刻形变结果不同。
@@ -17,8 +17,8 @@ using namespace asset_example;
 int main(int argc, char **argv)
 {
     hgl::logger::InitLogger(OSString(OS_TEXT("MorphTargetExample")));
-    const char *geometryArg = "res/model/AnimatedMorphCube.StaticMesh/AnimatedMorphCube.geometry";
-    const char *animArg = "res/model/AnimatedMorphCube.StaticMesh/AnimatedMorphCube.Square.anim";
+    const char *geometryArg = "res/model/AnimatedMorphCube.ModelAsset/AnimatedMorphCube.geometry";
+    const char *animArg = "res/model/AnimatedMorphCube.ModelAsset/AnimatedMorphCube.Square.anim";
     bool useAnim = true;
     if (argc == 2)
     {

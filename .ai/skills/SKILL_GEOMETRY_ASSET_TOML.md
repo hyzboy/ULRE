@@ -58,7 +58,7 @@ normal = "VF_V2UN8"        # v2un8 | v2hf | v3f | v3sn16（也接受 VF_ 宏名 
 schema = 1
 name = "vulkan_logo"
 type = "file"
-file = "model/vulkan_logo/scene.StaticMesh/scene.geometry"
+file = "model/vulkan_logo/scene.ModelAsset/scene.geometry"
 ```
 
 > `file` 相对**该 TOML 所在目录**以外的调用方工作目录解析（`GeometryAssetSpec.file_path`

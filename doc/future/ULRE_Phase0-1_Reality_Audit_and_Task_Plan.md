@@ -474,8 +474,8 @@ float 末位差 + OBB 轴的规范差 ⇒ 等价，而非零字节差。
   修后 `|q|=1.000000`/重建误差 **5.96046e-08**。
 - **回归**：门 42 PASS / 0 FAIL；`TestTransformFlatStorage`、`TestRenderItemDataStorage`、
   `TestCSMIncrementalPass` 三者 rc=0；`LoadScene`（含 LoadScene.cpp）编译链接通过。
-- **未完成（阻塞）**：**资产级视觉验证**——`res/ABeautifulGame.StaticMesh/` 在本检出为空，
-  示例加载路径 `res/ABeautifulGame.StaticMesh/ABeautifulGame.Scene.scene` 不存在
+- **未完成（阻塞）**：**资产级视觉验证**——`res/ABeautifulGame.ModelAsset/` 在本检出为空，
+  示例加载路径 `res/ABeautifulGame.ModelAsset/ABeautifulGame.Scene.scene` 不存在
   （探针的「资产备注」段会打印这一事实）。两条补法：① 用 GLTFConvert 由 `res/model/*.glb`
   生成该 `.scene`（会写入 `res` 子模块）；② 给 LoadScene 加命令行/环境变量指定场景路径。
 
@@ -778,7 +778,7 @@ model:CarConcept          节点=101 无变换=17 AABB=79  max[A]=2.38e-07
     全库 142 资产 **141 PASS / 1 SKIP / 0 FAIL**；
   - 引擎回归：门 42/0、四测试 rc=0；构建 0 error / 0 warning；改动文件 BOM+CRLF 合规。
 - **零兼容代价（已拍板接受）**：旧格式产物新装载器读不了 ⇒
-  `res/model/vulkan_logo/*`、`res/ABeautifulGame.StaticMesh/*` 已用新转换器重生成。
+  `res/model/vulkan_logo/*`、`res/ABeautifulGame.ModelAsset/*` 已用新转换器重生成。
 
 ### T6 局部真源唯一化（组件三份副本 → 一份）
 

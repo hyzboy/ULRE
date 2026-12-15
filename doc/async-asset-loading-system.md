@@ -264,7 +264,7 @@ Pump 回调分支（`OnFileLoaded`）：
 **包裹 URI 寻址**（材质装配支持 `pack(...)` 来源）：
 
 - 语义在门面入口统一解析：`AssetURI::Parse` 后 `uri.IsPack()` ⇒ `ResolveAssetPhysicalPath(pack_uri, out)` 拿到物理路径（经默认挂载/内存索引），再走目录扇出与探针；解析失败即报错返回，不再硬拒绝。
-- 语法顺序是**类型段在来源段之前**：`model:pack(res):ABeautifulGame.StaticMesh/ABeautifulGame`；无类型段时 `pack(res):` 只做物理拼接 + `FileExist`，需带完整扩展名。
+- 语法顺序是**类型段在来源段之前**：`model:pack(res):ABeautifulGame.ModelAsset/ABeautifulGame`；无类型段时 `pack(res):` 只做物理拼接 + `FileExist`，需带完整扩展名。
 - 示例层入口门禁同样先 `ResolveAssetPhysicalPath` 再 `std::filesystem::exists`（对裸路径直通），否则包裹 URI 字符串会被示例自己的存在性检查挡在引擎之前。
 
 ---

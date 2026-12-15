@@ -57,7 +57,7 @@ using namespace hgl::scene;
 namespace
 {
     constexpr const char *kDefaultGeometry =
-        "res/model/nordic_forest_rock_small_xjijbgx_raw.StaticMesh/"
+        "res/model/nordic_forest_rock_small_xjijbgx_raw.ModelAsset/"
         "nordic_forest_rock_small_xjijbgx_raw.geometry";
 
     /// 阈值梯度（世界单位误差）：覆盖「全叶 → 中间层 → 最粗层」三段

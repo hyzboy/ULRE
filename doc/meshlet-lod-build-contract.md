@@ -1216,10 +1216,10 @@ DamagedHelmet 实测（`ext=3.667`、15452 三角形、`attr=2/2 comp=4`、`--lo
 
 | 类别 | 资产 | 段特征 |
 |---|---|---|
-| v1 + legacy meshlet | `res/DamagedHelmet.StaticMesh/DamagedHelmet.geometry`、`res/FlightHelmet.StaticMesh/FlightHelmet.{0..5}.geometry` | `meshlets` / `meshlet_vertices` / `meshlet_triangles` / `meshlet_bounds` |
-| v1 无 meshlet | `res/ABeautifulGame.StaticMesh/ABeautifulGame.{0..14}.geometry`、`res/model/vulkan_logo/scene.StaticMesh/scene.geometry`、`res/model/MedievalVillage/*.geometry` | 仅属性 + `indices` + `BoundingVolumes` |
+| v1 + legacy meshlet | `res/DamagedHelmet.ModelAsset/DamagedHelmet.geometry`、`res/FlightHelmet.ModelAsset/FlightHelmet.{0..5}.geometry` | `meshlets` / `meshlet_vertices` / `meshlet_triangles` / `meshlet_bounds` |
+| v1 无 meshlet | `res/ABeautifulGame.ModelAsset/ABeautifulGame.{0..14}.geometry`、`res/model/vulkan_logo/scene.ModelAsset/scene.geometry`、`res/model/MedievalVillage/*.geometry` | 仅属性 + `indices` + `BoundingVolumes` |
 
-`res/model` 中可被 GLTFConvert 消费的源：`DamagedHelmet`、`FlightHelmet`、`Chess`（→ `ABeautifulGame.StaticMesh`）、
+`res/model` 中可被 GLTFConvert 消费的源：`DamagedHelmet`、`FlightHelmet`、`Chess`（→ `ABeautifulGame.ModelAsset`）、
 `vulkan_logo`。`AdobeMaximo` 只有 `.fbx`（转换器不支持），`MedievalVillage` 只有已转换的 `.geometry`（无源），
 两者本阶段无法重转换。
 
@@ -1300,7 +1300,7 @@ GLTFConvert --meshlet --cluster-lod --lod-max-depth=0 --lod-error=auto --no-imag
 1. **作者态（`GLTFConvert`）**：每个源模型输出 `<base>.model.toml`（多场景为 `<base>.sceneN.model.toml`），并继续输出独立 `.geometry`、`.recipe.toml`、`.material_data.toml` 与 `.Tex2D`。`.model.toml` 根键为 `schema = 1`、`kind = "model"`。
    - `[import]`：`source` / `source_absolute` / `scene_index`，以及 `[import.options]`（`normal_format`、`cluster_lod`、`dgf_*` 等关键导出参数），用于未来 Re-import；烘焙时忽略此段。
    - `[model]`：模型名、`bounds_index`、`roots`。
-   - `[[names]]` / `[[trs]]` / `[[bounds]]` / `[[nodes]]` / `[[geometries]]` / `[[materials]]` / `[[primitives]]`：文本路径引用，路径相对于 `.StaticMesh` 目录。
+   - `[[names]]` / `[[trs]]` / `[[bounds]]` / `[[nodes]]` / `[[geometries]]` / `[[materials]]` / `[[primitives]]`：文本路径引用，路径相对于 `.ModelAsset` 目录。
    - `scripts\reimport_and_bake.ps1` 可对 `res/` 下所有 `.gltf` / `.glb` 重导后强制全量烘焙；`scripts\bake_assets.bat` 只执行增量烘焙。
 2. **烘焙态（`AssetBakeTool`）**：读取 `asset_mount.toml` 中启用 `build_index` 与 `load_manifest` 的挂载，先更新 `.asset_manifest.toml` 并复用/分配 `AssetID`，再按作者态文件烘焙：
    - `.model.toml` → `.model`

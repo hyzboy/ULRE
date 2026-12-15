@@ -943,7 +943,7 @@ GLTFConvert.exe --no-images --no-meshlet <input.gltf> <out_dir>
 - **不要省 `--no-images`**：纹理导出（mipmap 生成）是分钟级；台架只需要几何；
 - 实测（Khronos `ABeautifulGame`）：8 个几何全部产出 meshlet（`meshlets` 条目 8704 B ÷ 16 = **544 集群**（40,480 tris）、
   `meshlet_triangles` = 40,480×3 B 全覆盖；索引被升成 U32 ⇒ 工具侧的 `indexType == U32` 前置不是障碍）；
-- 本机落位：meshlet 版 `res/model/ChessMeshlet/`、对照版 `res/model/ChessClassic/`（与既有 `res/ABeautifulGame.StaticMesh/`
+- 本机落位：meshlet 版 `res/model/ChessMeshlet/`、对照版 `res/model/ChessClassic/`（与既有 `res/ABeautifulGame.ModelAsset/`
   一样**不入库**，按上面两行命令可再生）；
 - 台架：`LoadScene` + `LS_SCENE=<.scene>` / `LS_DIST|LS_YAW|LS_PITCH` / `LS_FRAMES=N` / `LS_DUMP=<tag>`（像素回读）/
   `LS_CULL` / `LS_FORM_B`；loader 会打 `Loaded N meshlets for ...`（**注意**：该日志原缺 vararg ⇒ 打的是垃圾，

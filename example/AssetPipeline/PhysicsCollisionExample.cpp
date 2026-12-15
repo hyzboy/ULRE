@@ -1,7 +1,7 @@
 // PhysicsCollisionExample —— headless Jolt 碰撞验证示例（有限帧自动退出）
 // 用法: PhysicsCollisionExample [model.model] [model.collision]
-//   无参默认: res/model/Duck.StaticMesh/Duck.model + Duck.collision
-//   仅传 model 时只验证简单碰撞表（如 res/model/SimpleCollision.StaticMesh/SimpleCollision.model）
+//   无参默认: res/model/Duck.ModelAsset/Duck.model + Duck.collision
+//   仅传 model 时只验证简单碰撞表（如 res/model/SimpleCollision.ModelAsset/SimpleCollision.model）
 //   · 从 .model MiniPack 读取 SimpleColliderTable(30) 填充 ModelCollisionProxyComponent
 //   · 从独立 .collision 读取 CollisionHulls 多凸包填充 ModelCollisionProxyComponent
 //   · 创建动态刚体，步进有限帧验证受重力下落
@@ -55,8 +55,8 @@ namespace
 int main(int argc, char **argv)
 {
     hgl::logger::InitLogger(OSString(OS_TEXT("PhysicsCollisionExample")));
-    const char *modelDefault = "res/model/Duck.StaticMesh/Duck.model";
-    const char *collisionDefault = "res/model/Duck.StaticMesh/Duck.collision";
+    const char *modelDefault = "res/model/Duck.ModelAsset/Duck.model";
+    const char *collisionDefault = "res/model/Duck.ModelAsset/Duck.collision";
     const char *modelArg = (argc >= 2) ? argv[1] : modelDefault;
     const bool loadComplex = (argc == 1) || (argc >= 3);
     const char *collisionArg = (argc >= 3) ? argv[2] : collisionDefault;

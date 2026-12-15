@@ -214,8 +214,8 @@ namespace
         ManagedArray<ModelMaterialEntry> materials;
 
         if(!ExtractModelDependencies(&header, sizeof(header), builder.Data(), builder.Size(),
-                                     AnsiString("ABeautifulGame.StaticMesh/"),
-                                     AnsiString("ABeautifulGame.StaticMesh/ABeautifulGame.model"),
+                                     AnsiString("ABeautifulGame.ModelAsset/"),
+                                     AnsiString("ABeautifulGame.ModelAsset/ABeautifulGame.model"),
                                      graph, &edges, &materials))
         {
             GLogError(u8"提取依赖失败");
@@ -230,7 +230,7 @@ namespace
         }
 
         AssetDepKey root;
-        NormalizeAssetRef(AnsiString("ABeautifulGame.StaticMesh/ABeautifulGame.model"),
+        NormalizeAssetRef(AnsiString("ABeautifulGame.ModelAsset/ABeautifulGame.model"),
                           asset::AssetType::Model, root);
 
         if(CountKind(graph, root, AssetDepKind::MaterialRecipe) != 2
@@ -265,8 +265,8 @@ namespace
         }
 
         if(!ExtractModelDependencies(&header, sizeof(header), builder.Data(), builder.Size(),
-                                     AnsiString("ABeautifulGame.StaticMesh/"),
-                                     AnsiString("ABeautifulGame.StaticMesh/ABeautifulGame.model"),
+                                     AnsiString("ABeautifulGame.ModelAsset/"),
+                                     AnsiString("ABeautifulGame.ModelAsset/ABeautifulGame.model"),
                                      graph, &edges)
            || edges != 4 || graph.GetDependencyCount(root) != 4)
         {
@@ -529,8 +529,8 @@ namespace
         int edges = -1;
 
         if(!ExtractRecipeDependencies(kRecipeWithDeps, static_cast<int>(std::strlen(kRecipeWithDeps)),
-                                      AnsiString("ABeautifulGame.StaticMesh/"),
-                                      AnsiString("ABeautifulGame.StaticMesh/LoadModel.Chess.Chessboard.recipe.toml"),
+                                      AnsiString("ABeautifulGame.ModelAsset/"),
+                                      AnsiString("ABeautifulGame.ModelAsset/LoadModel.Chess.Chessboard.recipe.toml"),
                                       graph, &edges))
         {
             GLogError(u8"配方依赖提取失败");
@@ -545,13 +545,13 @@ namespace
         }
 
         AssetDepKey root;
-        NormalizeAssetRef(AnsiString("ABeautifulGame.StaticMesh/LoadModel.Chess.Chessboard.recipe.toml"),
+        NormalizeAssetRef(AnsiString("ABeautifulGame.ModelAsset/LoadModel.Chess.Chessboard.recipe.toml"),
                           asset::AssetType::MaterialRecipe, root);
 
         const AssetDepEdge *list = graph.GetDependencies(root);
 
         if(!list || std::strcmp(list[0].target.path,
-                                "abeautifulgame.staticmesh/abeautifulgame.chessboard_base") != 0
+                                "abeautifulgame.modelasset/abeautifulgame.chessboard_base") != 0
                  || list[0].kind != AssetDepKind::Texture)
         {
             GLogError(u8"配方纹理依赖身份不符");
@@ -560,7 +560,7 @@ namespace
 
         // 闭包：配方 → 2 张贴图，且贴图排在配方之前
         AssetDepKey scene_root;
-        NormalizeAssetRef(AnsiString("ABeautifulGame.StaticMesh/ABeautifulGame.model"),
+        NormalizeAssetRef(AnsiString("ABeautifulGame.ModelAsset/ABeautifulGame.model"),
                           asset::AssetType::Model, scene_root);
 
         AssetDepEdge scene_edge;

@@ -173,7 +173,7 @@ transform = { position = [6.5, 0.0, 0.0] }   # 只给需要的轴，其余取默
 
 [[nodes]]
 name     = "ABeautifulGame"             # 复合模型子树（与 geometry 互斥）
-model    = "res/ABeautifulGame.StaticMesh/ABeautifulGame.model"
+model    = "res/ABeautifulGame.ModelAsset/ABeautifulGame.model"
 recipe   = "06b.BasicLit.Lit"           # model 节点必填：包内图元的材质行绑定
 transform = { scale = [0.01, 0.01, 0.01] }
 ```
@@ -372,7 +372,7 @@ struct LevelMaterialRowCodec
 ```toml
 [[nodes]]
 name = "ABeautifulGame"
-model = "res/ABeautifulGame.StaticMesh/ABeautifulGame.model"
+model = "res/ABeautifulGame.ModelAsset/ABeautifulGame.model"
 recipe = "06b.BasicLit.Lit"
 transform = { position = [0.0, 0.0, 0.0], scale = [0.01, 0.01, 0.01] }
 ```

@@ -1,6 +1,6 @@
 // GLTF_DamagedHelmet —— khronos glTF-Sample-Models 的 DamagedHelmet 单材质 PBR 演示。
 //
-// 资产管线：res/model/DamagedHelmet/glTF → GLTFConvert → res/DamagedHelmet.StaticMesh。
+// 资产管线：res/model/DamagedHelmet/glTF → GLTFConvert → res/DamagedHelmet.ModelAsset。
 // glTF 的 SPLIT 贴图（metalRoughness: G=rough/B=metal + 独立 occlusion）已离线
 // 重打包为真 ORM（R=AO/G=rough/B=metal，见 DamagedHelmet.ORM.png → .Tex2D），
 // 与 StandardOpaque 的 orm 槽解包口径一致；emissive 纹理是唯一自发光来源
@@ -67,7 +67,7 @@ namespace
         {
             const char *scene_env = getenv("HDH_SCENE");
             return std::string(scene_env ? scene_env
-                                         : "pack(res):DamagedHelmet.StaticMesh/DamagedHelmet.model");
+                                         : "pack(res):DamagedHelmet.ModelAsset/DamagedHelmet.model");
         }();
         return path;
     }

@@ -37,7 +37,7 @@ namespace hgl::mtl
          *
          * 规则：`asset =` 相对 CWD 能命中时**原样使用**（存量配方零行为变化）；
          * 命中不了、且配方来自磁盘文件时，再按**配方文件所在目录**相对解析一次。
-         * 这样模型目录（`res/<Model>.StaticMesh/`）里的配方可以直接引用同级纹理，
+         * 这样模型目录（`res/<Model>.ModelAsset/`）里的配方可以直接引用同级纹理，
          * 资产与配方一起搬家，不需要任何安装前缀或 CWD 假设。
          * `rt:`/`texarray:` 等非文件 URI 原样交给 TextureManager 解释。
          */

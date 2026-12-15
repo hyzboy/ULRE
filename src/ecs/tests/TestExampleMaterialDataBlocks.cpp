@@ -47,9 +47,9 @@ namespace
     // DamagedHelmet / FlightHelmet / ABeautifulGame（转换器生成）+ load_model（调试手写块）。
     const char *kModelDataDirs[] =
     {
-        "res/DamagedHelmet.StaticMesh",
-        "res/FlightHelmet.StaticMesh",
-        "res/ABeautifulGame.StaticMesh",
+        "res/DamagedHelmet.ModelAsset",
+        "res/FlightHelmet.ModelAsset",
+        "res/ABeautifulGame.ModelAsset",
     };
 
     constexpr float kEpsilon = 1.0e-6f;

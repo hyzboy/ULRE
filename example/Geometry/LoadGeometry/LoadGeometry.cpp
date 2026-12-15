@@ -80,7 +80,7 @@ namespace
 
     // ── 台架门控（PBR 棋盘模式，默认开） ──────────────────────────────
     //   LG_LEGACY=1      回退到旧行为：加载 vulkan_logo 场景 + DebugNormalColor 配方
-    //   LG_SCENE=<path>  覆盖 pack .model 路径（默认 res/ABeautifulGame.StaticMesh/…）
+    //   LG_SCENE=<path>  覆盖 pack .model 路径（默认 res/ABeautifulGame.ModelAsset/…）
     //   LG_GEO=<path>    覆盖几何体路径（默认 ABeautifulGame.2.geometry，棋盘）
     //   LG_MAT=<name>    覆盖配方名匹配子串（默认 Chessboard）
     //   LG_DIST/LG_YAW/LG_PITCH  相机覆盖
@@ -93,7 +93,7 @@ namespace
             const char *env = getenv("LG_SCENE");
             if (env && env[0])
                 return hgl::ToOSString(env);
-            return OSString(OS_TEXT("pack(res):ABeautifulGame.StaticMesh/ABeautifulGame.model"));
+            return OSString(OS_TEXT("pack(res):ABeautifulGame.ModelAsset/ABeautifulGame.model"));
         }();
         return path;
     }
@@ -105,7 +105,7 @@ namespace
             const char *env = getenv("LG_GEO");
             if (env && env[0])
                 return hgl::ToOSString(env);
-            return OSString(OS_TEXT("pack(res):ABeautifulGame.StaticMesh/ABeautifulGame.2.geometry"));
+            return OSString(OS_TEXT("pack(res):ABeautifulGame.ModelAsset/ABeautifulGame.2.geometry"));
         }();
         return path;
     }
@@ -383,7 +383,7 @@ private:
         int count=0;
 //        for(int i=0;i< COLOR_COUNT;i++)
         {
-            OSString fn = OSString(OS_TEXT("pack(res):model/vulkan_logo/scene.StaticMesh/scene.geometry"));
+            OSString fn = OSString(OS_TEXT("pack(res):model/vulkan_logo/scene.ModelAsset/scene.geometry"));
 
             Geometry *geo = LoadGeometry(GetDevice(),geometry_vertex_format,fn);
 

@@ -52,7 +52,7 @@ namespace hgl::scene
      * @param header_len      该条目字节数
      * @param payload_raw     `ModelPayload` 条目首地址
      * @param payload_len     该条目字节数
-     * @param base_dir        包内相对目录（`res` 包裹里即 `ABeautifulGame.StaticMesh/`）
+     * @param base_dir        包内相对目录（`res` 包裹里即 `ABeautifulGame.ModelAsset/`）
      * @param scene_ref       场景自身的引用（用于规范化出根节点）
      * @param graph           依赖写进这张图（整体替换 `scene_ref` 的出边）
      * @param out_edge_count  可为 nullptr；返回实际写入的边数

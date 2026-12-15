@@ -46,7 +46,7 @@ namespace hgl::scene
     const char *GetAssetDepKindName(AssetDepKind kind);
 
     /// 包内逻辑路径上限。`res` 里最长的一条（
-    /// `ABeautifulGame.StaticMesh/ABeautifulGame.Chessboard_normal`）不到 64 字节，
+    /// `ABeautifulGame.ModelAsset/ABeautifulGame.Chessboard_normal`）不到 64 字节，
     /// 这里留足余量。
     enum : int { AssetDepPathMax = 384 };
 
@@ -79,12 +79,12 @@ namespace hgl::scene
 
     /// 把模型包/清单里的物理引用规范成资产身份。
     ///
-    /// 例：`ABeautifulGame.StaticMesh/ABeautifulGame.Chessboard_normal.Tex2D`
+    /// 例：`ABeautifulGame.ModelAsset/ABeautifulGame.Chessboard_normal.Tex2D`
     ///     → { Texture, "abeautifulgame.staticmesh/abeautifulgame.chessboard_normal" }
     ///
     /// `declared_type` 是调用方已知的类型（例如已经在 `tex:` 通道里），用来补上
     /// 后缀推导不出来的场合，并优先于后缀推断。后缀只从**文件名部分**剥，
-    /// 目录名里的点不动（`ABeautifulGame.StaticMesh/` 不会被误伤）。
+    /// 目录名里的点不动（`ABeautifulGame.ModelAsset/` 不会被误伤）。
     bool NormalizeAssetRef(const AnsiString &physical_ref,
                            asset::AssetType declared_type,
                            AssetDepKey &out_key);

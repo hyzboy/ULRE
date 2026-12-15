@@ -521,7 +521,7 @@ R4 后续加载侧叶内容对拍（`GeometryLoader.cpp::VerifyLeafContent`：�
 
 | 项 | 结果 |
 |---|---|
-| 载体 | 新建 `example/Geometry/ClusterCutProbe`（按用户指定），默认资产 = `res/model/nordic_forest_rock_small_xjijbgx_raw.StaticMesh`（25161 cluster / 748 group / 深度 12），`CUTPROBE_GEO` 可覆盖 |
+| 载体 | 新建 `example/Geometry/ClusterCutProbe`（按用户指定），默认资产 = `res/model/nordic_forest_rock_small_xjijbgx_raw.ModelAsset`（25161 cluster / 748 group / 深度 12），`CUTPROBE_GEO` 可覆盖 |
 | kernel | `ShaderLibrary/module/cluster/cluster_cut.comp`：`local_size_x=64`，push 56B（6×u64+2×u32），表布局全用 BufferGen 生成的 `*BufferRef` 镜像 |
 | 探针 | `ClusterCutProbe`：探针私有 `CPUVisible`+BDA 缓冲、一次提交 + fence 等待 + map 回读；不进 `WorldAddresses`（与绘制解耦） |
 | 实测 | 5 档阈值（0.5/2/8/32/128）全部 `equal=1`、`missing=extra=desc=0`；三角形数单调 999999 → 999999 → 944313 → 108647 → 54405；`[CUTPROBE] PASS` |

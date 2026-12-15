@@ -17,7 +17,7 @@ try {
         throw "AssetBakeTool Debug executable not found: $baker"
     }
 
-    # GLTFConvert takes the parent base directory and appends "<stem>.StaticMesh".
+    # GLTFConvert takes the parent base directory and appends "<stem>.ModelAsset".
     # These canonical sources write their output tree outside their source directory.
     $fixedOutputBases = @{
         'model\Chess\ABeautifulGame.glb'                    = 'res'
@@ -40,7 +40,7 @@ try {
     )
     # Hand-authored recipe that selects the offline-packed ORM texture.
     $preservedFiles = @(
-        'res\DamagedHelmet.StaticMesh\GLTF.DamagedHelmet.Material_MR.recipe.toml'
+        'res\DamagedHelmet.ModelAsset\GLTF.DamagedHelmet.Material_MR.recipe.toml'
     )
 
     $sources = Get-ChildItem -LiteralPath $resRoot -Recurse -File |
@@ -70,7 +70,7 @@ try {
             } else {
                 $relBase = Split-Path -Parent $relSource
             }
-            $targetDir = Join-Path (Join-Path $repoRoot $relBase) ($source.BaseName + '.StaticMesh')
+            $targetDir = Join-Path (Join-Path $repoRoot $relBase) ($source.BaseName + '.ModelAsset')
             if (!$outputKeys.Add($targetDir)) {
                 throw "Multiple glTF inputs target the same output directory: $targetDir"
             }

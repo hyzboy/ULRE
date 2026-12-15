@@ -38,14 +38,14 @@ namespace
     bool TestNormalize()
     {
         // 历史物理后缀 → 类型 + 剥掉后缀（路径折小写）
-        if(!CheckNormalize("ABeautifulGame.StaticMesh/ABeautifulGame.Chessboard_normal.Tex2D",
+        if(!CheckNormalize("ABeautifulGame.ModelAsset/ABeautifulGame.Chessboard_normal.Tex2D",
                            asset::AssetType::Texture,
-                           "abeautifulgame.staticmesh/abeautifulgame.chessboard_normal"))
+                           "abeautifulgame.modelasset/abeautifulgame.chessboard_normal"))
             return false;
 
-        if(!CheckNormalize("ABeautifulGame.StaticMesh/ABeautifulGame.0.geometry",
+        if(!CheckNormalize("ABeautifulGame.ModelAsset/ABeautifulGame.0.geometry",
                            asset::AssetType::Geometry,
-                           "abeautifulgame.staticmesh/abeautifulgame.0"))
+                           "abeautifulgame.modelasset/abeautifulgame.0"))
             return false;
 
         // `.recipe.toml` 要连剥两段
@@ -60,9 +60,9 @@ namespace
             return false;
 
         // 目录名里的点必须活着（只剥文件名部分的后缀）
-        if(!CheckNormalize("ABeautifulGame.StaticMesh/ABeautifulGame.model",
+        if(!CheckNormalize("ABeautifulGame.ModelAsset/ABeautifulGame.model",
                            asset::AssetType::Model,
-                           "abeautifulgame.staticmesh/abeautifulgame"))
+                           "abeautifulgame.modelasset/abeautifulgame"))
             return false;
 
         // 反斜杠 + 大写一起折

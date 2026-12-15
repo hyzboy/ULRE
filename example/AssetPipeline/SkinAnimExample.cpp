@@ -1,5 +1,5 @@
 // SkinAnimExample —— 骨骼蒙皮/动画运行时验证示例（headless，有限帧采样）
-// 用法: SkinAnimExample [geometry] [skeleton] [anim]（无参默认使用 res/model/CesiumMan.StaticMesh/）
+// 用法: SkinAnimExample [geometry] [skeleton] [anim]（无参默认使用 res/model/CesiumMan.ModelAsset/）
 // 加载 .geometry(skin_* + POSITION)、.skeleton、.anim，采样两个时刻并做 CPU 蒙皮，
 // 验证骨骼动画确实驱动顶点位置变化。
 #include "AssetProbe.h"
@@ -15,9 +15,9 @@ using namespace asset_example;
 int main(int argc, char **argv)
 {
     hgl::logger::InitLogger(OSString(OS_TEXT("SkinAnimExample")));
-    const char *geometryArg = "res/model/CesiumMan.StaticMesh/CesiumMan.geometry";
-    const char *skeletonArg = "res/model/CesiumMan.StaticMesh/CesiumMan.Armature.skeleton";
-    const char *animArg = "res/model/CesiumMan.StaticMesh/CesiumMan.anim0.anim";
+    const char *geometryArg = "res/model/CesiumMan.ModelAsset/CesiumMan.geometry";
+    const char *skeletonArg = "res/model/CesiumMan.ModelAsset/CesiumMan.Armature.skeleton";
+    const char *animArg = "res/model/CesiumMan.ModelAsset/CesiumMan.anim0.anim";
     if (argc >= 4)
     {
         geometryArg = argv[1];

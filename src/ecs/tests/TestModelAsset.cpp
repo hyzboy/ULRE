@@ -92,13 +92,13 @@ namespace
     {
         ModelAssetRegistry registry;
 
-        ModelAsset *a = registry.Request("pack(res):ABeautifulGame.StaticMesh/ABeautifulGame.model");
+        ModelAsset *a = registry.Request("pack(res):ABeautifulGame.ModelAsset/ABeautifulGame.model");
         EXPECT(a != nullptr);
         EXPECT(a->GetState() == ModelAssetState::Unloaded);
         EXPECT(a->NeedsPump());
 
         // 同一 URI 只应得到一个句柄 —— 这是「同一场景被多个世界请求只读一次盘」的前提。
-        ModelAsset *again = registry.Request("pack(res):ABeautifulGame.StaticMesh/ABeautifulGame.model");
+        ModelAsset *again = registry.Request("pack(res):ABeautifulGame.ModelAsset/ABeautifulGame.model");
         EXPECT(again == a);
         EXPECT(registry.GetCount() == 1);
 

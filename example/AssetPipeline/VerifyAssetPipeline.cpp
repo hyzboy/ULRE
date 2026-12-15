@@ -18,19 +18,19 @@ namespace
     const char *kMorphTokens[] = { "morph_meta" };
 
     const DefaultAssetCheck kDefaults[] = {
-        { "res/model/Duck.StaticMesh/Duck.model", kModelTokens, 2 },
-        { "res/model/Duck.StaticMesh/Duck.collision", kCollisionTokens, 4 },
-        { "res/model/SimpleCollision.StaticMesh/SimpleCollision.model", kModelTokens, 2 },
-        { "res/model/CesiumMan.StaticMesh/CesiumMan.geometry", kSkinTokens, 3 },
-        { "res/model/CesiumMan.StaticMesh/CesiumMan.Armature.skeleton", kSkeletonTokens, 3 },
-        { "res/model/CesiumMan.StaticMesh/CesiumMan.anim0.anim", kAnimTokens, 2 },
-        { "res/model/RiggedFigure.StaticMesh/RiggedFigure.geometry", kSkinTokens, 3 },
-        { "res/model/RiggedFigure.StaticMesh/RiggedFigure.Armature.skeleton", kSkeletonTokens, 3 },
-        { "res/model/RiggedFigure.StaticMesh/RiggedFigure.anim0.anim", kAnimTokens, 2 },
-        { "res/model/AnimatedMorphCube.StaticMesh/AnimatedMorphCube.geometry", kMorphTokens, 1 },
-        { "res/model/AnimatedMorphCube.StaticMesh/AnimatedMorphCube.Square.anim", kAnimTokens, 2 },
-        { "res/model/SimpleMorph.StaticMesh/SimpleMorph.geometry", kMorphTokens, 1 },
-        { "res/model/SimpleMorph.StaticMesh/SimpleMorph.anim0.anim", kAnimTokens, 2 },
+        { "res/model/Duck.ModelAsset/Duck.model", kModelTokens, 2 },
+        { "res/model/Duck.ModelAsset/Duck.collision", kCollisionTokens, 4 },
+        { "res/model/SimpleCollision.ModelAsset/SimpleCollision.model", kModelTokens, 2 },
+        { "res/model/CesiumMan.ModelAsset/CesiumMan.geometry", kSkinTokens, 3 },
+        { "res/model/CesiumMan.ModelAsset/CesiumMan.Armature.skeleton", kSkeletonTokens, 3 },
+        { "res/model/CesiumMan.ModelAsset/CesiumMan.anim0.anim", kAnimTokens, 2 },
+        { "res/model/RiggedFigure.ModelAsset/RiggedFigure.geometry", kSkinTokens, 3 },
+        { "res/model/RiggedFigure.ModelAsset/RiggedFigure.Armature.skeleton", kSkeletonTokens, 3 },
+        { "res/model/RiggedFigure.ModelAsset/RiggedFigure.anim0.anim", kAnimTokens, 2 },
+        { "res/model/AnimatedMorphCube.ModelAsset/AnimatedMorphCube.geometry", kMorphTokens, 1 },
+        { "res/model/AnimatedMorphCube.ModelAsset/AnimatedMorphCube.Square.anim", kAnimTokens, 2 },
+        { "res/model/SimpleMorph.ModelAsset/SimpleMorph.geometry", kMorphTokens, 1 },
+        { "res/model/SimpleMorph.ModelAsset/SimpleMorph.anim0.anim", kAnimTokens, 2 },
     };
 }
 

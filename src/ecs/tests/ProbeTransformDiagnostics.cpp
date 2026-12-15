@@ -498,7 +498,7 @@ static void SectionAssetNote()
 {
     PrintSeparator("资产备注");
 
-    const char *path="res/ABeautifulGame.StaticMesh/ABeautifulGame.model";
+    const char *path="res/ABeautifulGame.ModelAsset/ABeautifulGame.model";
     const bool  exists=std::filesystem::exists(path);
 
     printf("LoadModel 加载路径：%s -> %s\n",path,exists?"存在":"不存在");
