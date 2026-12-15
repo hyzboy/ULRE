@@ -454,9 +454,10 @@ namespace hgl::scene::skeletal
         }
     }
 
-    void SkeletalAnimator::BuildJointMatrices(ValueArray<float> &out_matrices) const
+    void SkeletalAnimator::BuildWorldMatrices(ValueArray<float> &out_world_matrices) const
     {
-        if (joint_count_ <= 0) { out_matrices.Clear(); return; }
+        out_world_matrices.Clear();
+        if (joint_count_ <= 0) return;
         ValueArray<glm::mat4> world;
         world.Resize(joint_count_);
         for (int j = 0; j < joint_count_; ++j)
@@ -465,16 +466,36 @@ namespace hgl::scene::skeletal
             const glm::vec3 t(trs[0], trs[1], trs[2]);
             const glm::quat r(trs[6], trs[3], trs[4], trs[5]); // w,x,y,z
             const glm::vec3 s(trs[7], trs[8], trs[9]);
-            glm::mat4 local = glm::translate(glm::mat4(1.0f), t) * glm::mat4_cast(r) * glm::scale(glm::mat4(1.0f), s);
+            const glm::mat4 local = glm::translate(glm::mat4(1.0f), t)
+                                  * glm::mat4_cast(r)
+                                  * glm::scale(glm::mat4(1.0f), s);
             const int parent = (j < joint_parents_.GetCount()) ? joint_parents_[j] : -1;
-            if (parent >= 0 && parent < j) world[j] = world[parent] * local;
-            else world[j] = local;
+            if (parent >= 0 && parent < j)
+                world[j] = world[parent] * local;
+            else
+                world[j] = local;
         }
+        out_world_matrices.Resize(joint_count_ * 16);
+        for (int j = 0; j < joint_count_; ++j)
+        {
+            const float *p = glm::value_ptr(world[j]);
+            for (int k = 0; k < 16; ++k)
+                out_world_matrices[j * 16 + k] = p[k];
+        }
+    }
+
+    void SkeletalAnimator::BuildJointMatrices(ValueArray<float> &out_matrices) const
+    {
+        out_matrices.Clear();
+        if (joint_count_ <= 0) return;
+        ValueArray<float> world_flat;
+        BuildWorldMatrices(world_flat);
         out_matrices.Resize(joint_count_ * 16);
         for (int j = 0; j < joint_count_; ++j)
         {
+            const glm::mat4 world = glm::make_mat4(world_flat.GetData() + j * 16);
             const glm::mat4 inv = glm::make_mat4(inverse_bind_.GetData() + j * 16);
-            const glm::mat4 skin = world[j] * inv;
+            const glm::mat4 skin = world * inv;
             const float *p = glm::value_ptr(skin);
             for (int k = 0; k < 16; ++k)
                 out_matrices[j * 16 + k] = p[k];

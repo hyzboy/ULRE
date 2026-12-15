@@ -123,10 +123,20 @@ namespace hgl::scene::skeletal
         void Initialize(const SkeletonAsset &skeleton);
         void BindClip(const AnimClipAsset *clip);
         void Sample(float timeSeconds);
+        // out_world_matrices: joint_count * 16 floats column-major model-space world matrices
+        void BuildWorldMatrices(ValueArray<float> &out_world_matrices) const;
         // out_matrices: joint_count * 16 floats column-major (world * inverse_bind)
         void BuildJointMatrices(ValueArray<float> &out_matrices) const;
         void SkinPositions(const SkinGeometry &geometry, ValueArray<float> &out_positions) const;
         int JointCount() const { return joint_count_; }
+        int GetJointParent(int index) const
+        {
+            return (index >= 0 && index < joint_parents_.GetCount()) ? joint_parents_[index] : -1;
+        }
+        int GetJointNode(int index) const
+        {
+            return (index >= 0 && index < joint_nodes_.GetCount()) ? joint_nodes_[index] : -1;
+        }
 
     private:
         int joint_count_ = 0;
