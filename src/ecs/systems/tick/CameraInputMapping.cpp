@@ -28,6 +28,8 @@ namespace hgl::ecs
         context.BindKey(kActionZoomOut, io::KeyboardButton::PageDown);
         context.BindKey(kActionZoomOut, io::KeyboardButton::Minus);
 
+        context.BindKey(kActionFocus, io::KeyboardButton::F);
+
         configured = true;
     }
 

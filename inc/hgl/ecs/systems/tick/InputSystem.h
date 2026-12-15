@@ -81,6 +81,9 @@ namespace hgl::ecs
         /// 查询动作是否处于激活状态 / Check if action is active
         bool IsActionActive(io::ActionID action) const;
 
+        /// 查询动作是否在本帧刚开始（边沿触发）
+        bool WasActionStarted(io::ActionID action) const;
+
         /// 获取1D模拟量动作值（按帧累计） / Get analog 1D action value (per-frame)
         float GetActionAnalog1D(io::ActionID action) const;
 

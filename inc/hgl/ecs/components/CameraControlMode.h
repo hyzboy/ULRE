@@ -12,7 +12,7 @@ namespace hgl::ecs
     enum class CameraControlMode
     {
         FirstPerson,    ///< 第一人称模式（WASD 移动 + 鼠标旋转）
-        ViewModel,      ///< 视图模型模式（左键旋转 + 滚轮缩放 + 右键平移）
+        ViewModel,      ///< 视图模型/轨道模式（左键旋转 + 右键按像素平移 + 滚轮/键盘缩放 + F 重新聚焦 focus_*）
         LookAt,         ///< 观察模式（中键平移 + 滚轮距离）
         Free            ///< 自由模式
     };

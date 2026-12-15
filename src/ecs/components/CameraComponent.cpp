@@ -27,6 +27,9 @@ namespace hgl::ecs
         , viewport_info(nullptr)
         , is_main_camera(false)
         , matrix_dirty(true)
+        , focus_center(0.0f, 0.0f, 0.0f)
+        , focus_radius(0.0f)
+        , user_controlled(false)
     {
     }
 }//namespace hgl::ecs

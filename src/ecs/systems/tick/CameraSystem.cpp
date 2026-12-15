@@ -4,6 +4,7 @@
 #include<hgl/ecs/systems/tick/InputSystem.h>
 #include<hgl/scene/render/RenderContext.h>
 #include<hgl/ecs/support/storage/CameraInfoStorage.h>
+#include<hgl/ecs/support/camera/CameraFraming.h>
 #include<hgl/scene/ubo/ViewportInfo.h>
 #include<glm/gtc/quaternion.hpp>
 #include<glm/gtx/quaternion.hpp>
@@ -15,6 +16,50 @@ namespace hgl::ecs
 {
     namespace
     {
+        /// 轨道相机共用：F 重新聚焦 + 滚轮比例缩放 + 键盘按时间连续缩放 + 统一距离钳制。
+        void ApplyOrbitZoomInput(CameraComponent *camera,
+                                 const CameraInputState &input_state,
+                                 const float deltaTime,
+                                 bool &input_changed)
+        {
+            if (!camera)
+                return;
+
+            if (input_state.focus_pressed && camera->focus_radius > 0.0f
+                && CameraFraming::FocusCameraOnSphere(camera, camera->focus_center, camera->focus_radius))
+                input_changed = true;
+
+            if (input_state.wheel_delta != 0.0f)
+            {
+                camera->distance *= std::pow(1.0f + camera->zoom_sensitivity, -input_state.wheel_delta);
+                input_changed = true;
+            }
+
+            const float key_dir = (input_state.zoom_in ? 1.0f : 0.0f)
+                                - (input_state.zoom_out ? 1.0f : 0.0f);
+            if (key_dir != 0.0f && deltaTime > 0.0f)
+            {
+                // 键盘缩放按时间指数变化：与帧率无关；速率沿用 zoom_sensitivity（默认 0.1 ⇒ 1.0/s）。
+                const float rate = camera->zoom_sensitivity * 10.0f;
+                camera->distance *= std::exp(-key_dir * rate * deltaTime);
+                input_changed = true;
+            }
+
+            if (input_changed)
+                camera->distance = CameraFraming::ClampDistance(*camera, camera->distance);
+        }
+
+        /// 屏幕像素平移：按当前距离/FOV/视口高度换算世界单位，使鼠标位移与画面位移一致。
+        math::Vector3f ComputePixelPanOffset(const CameraComponent *camera, const math::Vector2i &mouse_delta)
+        {
+            float world_per_pixel = CameraFraming::ComputeWorldUnitsPerPixel(*camera);
+            if (world_per_pixel <= 0.0f)
+                world_per_pixel = 0.01f * camera->distance;
+
+            return camera->right * (-float(mouse_delta.x) * world_per_pixel)
+                 + camera->up    * ( float(mouse_delta.y) * world_per_pixel);
+        }
+
         class FirstPersonCameraMode final : public CameraModeProcessor
         {
         public:
@@ -65,6 +110,7 @@ namespace hgl::ecs
 
                 if (input_changed)
                 {
+                    camera->user_controlled = true;
                     camera->matrix_dirty = true;
                 }
             }
@@ -85,7 +131,7 @@ namespace hgl::ecs
                 return CameraControlMode::ViewModel;
             }
 
-            void ProcessInput(CameraComponent* camera, const CameraInputState& input_state, float /*deltaTime*/) override
+            void ProcessInput(CameraComponent* camera, const CameraInputState& input_state, float deltaTime) override
             {
                 if (!camera)
                     return;
@@ -103,31 +149,17 @@ namespace hgl::ecs
                     input_changed = true;
                 }
 
-                if (input_state.wheel_delta != 0)
-                {
-                    camera->distance *= std::pow(1.0f + camera->zoom_sensitivity, -input_state.wheel_delta);
-
-                    if (camera->distance < camera->min_distance)
-                        camera->distance = camera->min_distance;
-                    if (camera->distance > camera->max_distance)
-                        camera->distance = camera->max_distance;
-
-                    input_changed = true;
-                }
+                ApplyOrbitZoomInput(camera, input_state, deltaTime, input_changed);
 
                 if (input_state.right_button && (input_state.mouse_delta.x != 0 || input_state.mouse_delta.y != 0))
                 {
-                    float pan_speed = 0.01f * camera->distance;
-                    math::Vector3f pan_offset =
-                        camera->right * (-input_state.mouse_delta.x * pan_speed) +
-                        camera->up * (input_state.mouse_delta.y * pan_speed);
-
-                    camera->target += pan_offset;
+                    camera->target += ComputePixelPanOffset(camera, input_state.mouse_delta);
                     input_changed = true;
                 }
 
                 if (input_changed)
                 {
+                    camera->user_controlled = true;
                     camera->matrix_dirty = true;
                 }
             }
@@ -148,7 +180,7 @@ namespace hgl::ecs
                 return CameraControlMode::LookAt;
             }
 
-            void ProcessInput(CameraComponent* camera, const CameraInputState& input_state, float /*deltaTime*/) override
+            void ProcessInput(CameraComponent* camera, const CameraInputState& input_state, float deltaTime) override
             {
                 if (!camera)
                     return;
@@ -157,29 +189,15 @@ namespace hgl::ecs
 
                 if (input_state.middle_button && (input_state.mouse_delta.x != 0 || input_state.mouse_delta.y != 0))
                 {
-                    float pan_speed = 0.01f * camera->distance;
-                    math::Vector3f pan_offset =
-                        camera->right * (-input_state.mouse_delta.x * pan_speed) +
-                        camera->up * (input_state.mouse_delta.y * pan_speed);
-
-                    camera->target += pan_offset;
+                    camera->target += ComputePixelPanOffset(camera, input_state.mouse_delta);
                     input_changed = true;
                 }
 
-                if (input_state.wheel_delta != 0)
-                {
-                    camera->distance *= std::pow(1.0f + camera->zoom_sensitivity, -input_state.wheel_delta);
-
-                    if (camera->distance < camera->min_distance)
-                        camera->distance = camera->min_distance;
-                    if (camera->distance > camera->max_distance)
-                        camera->distance = camera->max_distance;
-
-                    input_changed = true;
-                }
+                ApplyOrbitZoomInput(camera, input_state, deltaTime, input_changed);
 
                 if (input_changed)
                 {
+                    camera->user_controlled = true;
                     camera->matrix_dirty = true;
                 }
             }
@@ -244,6 +262,7 @@ namespace hgl::ecs
 
                 if (input_changed)
                 {
+                    camera->user_controlled = true;
                     camera->matrix_dirty = true;
                 }
             }
@@ -316,11 +335,17 @@ namespace hgl::ecs
     {
         uint new_w = vp ? vp->GetViewportWidth() : 0;
         uint new_h = vp ? vp->GetViewportHeight() : 0;
+        uint new_canvas_w = vp ? vp->canvas_resolution.x : 0;
+        uint new_canvas_h = vp ? vp->canvas_resolution.y : 0;
 
-        const bool viewport_changed = (viewport_info != vp) || (cached_viewport_width != new_w) || (cached_viewport_height != new_h);
+        const bool viewport_changed = (viewport_info != vp)
+            || (cached_viewport_width != new_w) || (cached_viewport_height != new_h)
+            || (cached_canvas_width != new_canvas_w) || (cached_canvas_height != new_canvas_h);
         viewport_info = vp;
         cached_viewport_width = new_w;
         cached_viewport_height = new_h;
+        cached_canvas_width = new_canvas_w;
+        cached_canvas_height = new_canvas_h;
 
         if (viewport_changed)
             MarkAllCameraMatricesDirty();
@@ -496,16 +521,16 @@ namespace hgl::ecs
         input_state.right_button = !mouse_blocked && input_system->IsActionActive(CameraInputMapping::kActionPanRight);
         input_state.middle_button = !mouse_blocked && input_system->IsActionActive(CameraInputMapping::kActionPanMiddle);
 
-        // 获取滚轮和按键缩放
+        // 滚轮与键盘缩放分开收集：滚轮按格比例缩放，键盘由 ProcessInput 按时间连续缩放
         float wheel_delta = input_system->GetActionAnalog1D(CameraInputMapping::kActionZoomWheel);
         const float raw_wheel_delta = static_cast<float>(input_system->GetWheelDelta());
         if (wheel_delta == 0.0f)
             wheel_delta = raw_wheel_delta;
-        if (input_system->IsActionActive(CameraInputMapping::kActionZoomIn))
-            wheel_delta += 1.0f;
-        if (input_system->IsActionActive(CameraInputMapping::kActionZoomOut))
-            wheel_delta -= 1.0f;
         input_state.wheel_delta = mouse_blocked ? 0.0f : wheel_delta;
+
+        input_state.zoom_in  = !mouse_blocked && input_system->IsActionActive(CameraInputMapping::kActionZoomIn);
+        input_state.zoom_out = !mouse_blocked && input_system->IsActionActive(CameraInputMapping::kActionZoomOut);
+        input_state.focus_pressed = !mouse_blocked && input_system->WasActionStarted(CameraInputMapping::kActionFocus);
 
         if (mouse_blocked)
             input_state.mouse_delta = math::Vector2i(0, 0);

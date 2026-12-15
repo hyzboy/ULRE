@@ -21,7 +21,8 @@ namespace hgl::ecs
     X(PanMiddle)              \
     X(ZoomWheel)              \
     X(ZoomIn)                 \
-    X(ZoomOut)
+    X(ZoomOut)                \
+    X(Focus)
 
 #define HGL_CAMERA_ACTION_ENUM(name) name,
     enum class Action : uint8

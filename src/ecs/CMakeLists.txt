@@ -47,6 +47,7 @@ set(ECS_GROUP_DIRS
     "support/spatial:Support\\Spatial"
     "support/transform:Support\\Transform"
     "support/assembly:Support\\Assembly"
+    "support/camera:Support\\Camera"
     "support/storage:Support\\Storage"
     "support/material:Support\\Material"
     "support/render:Support\\Render"
@@ -1177,6 +1178,9 @@ add_ecs_test(TestUploadTaskScheduler tests/TestUploadTaskScheduler.cpp)
 
 # §3-②/⑥ 判据：相机纯读（Resolve）与认领（Ensure）分离（+ 实体级相机模板编译期禁死）
 add_ecs_test(TestCameraResolveAndClaim tests/TestCameraResolveAndClaim.cpp)
+
+# 相机取景/交互换算：包围球取景距离、每像素世界尺寸、缩放范围与聚焦记录
+add_ecs_test(TestCameraFramingAndViewModel tests/TestCameraFramingAndViewModel.cpp)
 
 # 阶段三判据：资产装载顺序图（后缀规范化 / 引用计数 / 拓扑闭包 / 有环终止）
 add_ecs_test(TestAssetLoadGraph tests/TestAssetLoadGraph.cpp)
@@ -2874,6 +2878,13 @@ if(BUILD_TESTING)
         COMMAND TestCameraResolveAndClaim)
     set_tests_properties(
         TestCameraResolveAndClaim
+        PROPERTIES LABELS "ecs;camera" TIMEOUT 60)
+
+    add_test(
+        NAME TestCameraFramingAndViewModel
+        COMMAND TestCameraFramingAndViewModel)
+    set_tests_properties(
+        TestCameraFramingAndViewModel
         PROPERTIES LABELS "ecs;camera" TIMEOUT 60)
 
     add_test(

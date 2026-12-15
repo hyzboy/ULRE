@@ -21,6 +21,7 @@
 #include<hgl/vk/VKTextureReadback.h>
 #include "../../Shared/ExampleAppBase.h"
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
+#include<hgl/ecs/support/camera/CameraFraming.h>
 #include<cstring>
 #include<cstdlib>
 #include<cstdio>
@@ -148,7 +149,7 @@ public:
             "LSSELF",
             8,
             8,
-            { 1280, 720, 0, 2, 0x35F0E9FD935DA9ADull }
+            { 1280, 720, 0, 2, 0x6D32ECBD52909298ull }
         });
     }
 
@@ -193,7 +194,8 @@ private:
     std::vector<StaticMeshNode>    scene_nodes_;
     std::vector<int32_t>           scene_root_nodes_;
     // 场景世界空间包围球（节点 AABB 角点变换后的并集）：相机自动取景用，
-    // 距离 = 2×半径，目标 = 中心；半径 <0 表示未求得（回退旧默认值）。
+    // 距离由包围球半径与视口/FOV 推导（见 CameraFraming），目标 = 中心；
+    // 半径 <0 表示未求得（回退旧默认值）。
     math::Vector3f                 scene_bound_center_ { 0.0f, 0.0f, 0.0f };
     float                          scene_bound_radius_ = -1.0f;
     // 场景 → ECS 标准实例化器：逐节点局部 TRS + SetParent 还原层级，
@@ -480,6 +482,37 @@ private:
         scene_bound_radius_ = 0.5f * std::sqrt(dx*dx + dy*dy + dz*dz);
     }
 
+    void ApplyCameraEnvOverrides(hgl::ecs::CameraComponent *camera)
+    {
+        if (!camera)
+            return;
+
+        if (const char * v = getenv("LS_YAW"))   camera->yaw   = (float)atof(v);
+        if (const char * v = getenv("LS_PITCH")) camera->pitch = (float)atof(v);
+        if (const char * v = getenv("LS_DIST"))
+        {
+            const float d = (float)atof(v);
+            if (d > 0.0f)
+            {
+                camera->distance = d;
+                // 显式指定距离时同步撑开缩放范围，避免第一次滚轮就跳回边界
+                if (camera->distance < camera->min_distance)
+                    camera->min_distance = camera->distance;
+                if (camera->distance > camera->max_distance)
+                    camera->max_distance = camera->distance;
+            }
+        }
+    }
+
+    /// 按当前场景包围球取景；同时把中心/半径记进相机，F 键可随时重新聚焦
+    bool ApplyModelFraming(hgl::ecs::CameraComponent *camera)
+    {
+        if (!camera || scene_bound_radius_ <= 0.0f)
+            return false;
+
+        return hgl::ecs::CameraFraming::FocusCameraOnSphere(camera, scene_bound_center_, scene_bound_radius_);
+    }
+
     bool InitCamera()
     {
         if (!ecs_context || !ecs_context->EnsureCameraSystem())
@@ -488,28 +521,31 @@ private:
         camera_entity = ecs_context->CreateEntity<hgl::ecs::Entity>("MainCamera");
         // 相机 = **世界级资源**：经世界访问器创建/取回（实体只是宿主），不直取组件
         auto *camera = ecs_context->GetOrCreateCamera(camera_entity);
+        if (!camera)
+            return false;
 
         camera->control_mode = hgl::ecs::CameraControlMode::ViewModel;
-        // 自动取景：目标 = 模型包围球中心，距离 = 2×半径（求得时）；否则旧默认
-        camera->target = scene_bound_radius_ > 0.0f
-            ? scene_bound_center_ : math::Vector3f(0.0f, 0.0f, 0.0f);
-        camera->distance = scene_bound_radius_ > 0.0f
-            ? 2.0f * scene_bound_radius_ : 8.0f;
         camera->yaw = 45.0f;
         camera->pitch = -20.0f;
         camera->is_main_camera = true;
-        camera->matrix_dirty = true;
-
-        if (const char * v = getenv("LS_DIST"))  camera->distance = (float)atof(v);
-        if (const char * v = getenv("LS_YAW"))   camera->yaw      = (float)atof(v);
-        if (const char * v = getenv("LS_PITCH")) camera->pitch    = (float)atof(v);
-
+        // 先绑定视口，取景距离才能按实际投影宽高比计算
         camera->viewport_info = GetViewportInfo();
+
+        if (!ApplyModelFraming(camera))
+        {
+            // 异步加载尚未得到包围盒：先保持旧默认，骨架到位后再取景
+            camera->target   = math::Vector3f(0.0f, 0.0f, 0.0f);
+            camera->distance = 8.0f;
+        }
+
+        ApplyCameraEnvOverrides(camera);
+        camera->matrix_dirty = true;
 
         return true;
     }
 
-    /// 骨架到位后按包围盒重新取景（环境变量覆盖优先，与 InitCamera 一致）
+    /// 骨架到位后按包围盒重新取景：用户已经操作过相机则不抢控制权；
+    /// 聚焦目标仍记入相机，之后可按 F 重新聚焦。
     void FocusCameraOnSkeleton()
     {
         if (scene_bound_radius_ <= 0.0f || !camera_entity || !ecs_context)
@@ -520,13 +556,14 @@ private:
         if (!camera)
             return;
 
-        camera->target   = scene_bound_center_;
-        camera->distance = 2.0f * scene_bound_radius_;
+        camera->focus_center = scene_bound_center_;
+        camera->focus_radius = scene_bound_radius_;
 
-        if (const char * v = getenv("LS_DIST"))  camera->distance = (float)atof(v);
-        if (const char * v = getenv("LS_YAW"))   camera->yaw      = (float)atof(v);
-        if (const char * v = getenv("LS_PITCH")) camera->pitch    = (float)atof(v);
+        if (camera->user_controlled)
+            return;
 
+        ApplyModelFraming(camera);
+        ApplyCameraEnvOverrides(camera);
         camera->matrix_dirty = true;
     }
 
@@ -696,7 +733,7 @@ public:
         if (getenv("LS_SYNC") == nullptr)
             example_selfcheck_enabled = false;
 
-        example_config.expected_digest.fnv1a64 = pbr_mode_ ? 0x35F0E9FD935DA9ADull : 0xA99178FD2FA1B0C6ull;
+        example_config.expected_digest.fnv1a64 = pbr_mode_ ? 0x6D32ECBD52909298ull : 0xA99178FD2FA1B0C6ull;
 
         ecs_context = GetECSContext();
 

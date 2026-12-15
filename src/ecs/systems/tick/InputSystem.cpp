@@ -162,6 +162,12 @@ namespace hgl::ecs
         return false;
     }
 
+    bool InputSystem::WasActionStarted(io::ActionID action) const
+    {
+        auto value = action_started.GetValuePointer(action);
+        return value && *value;
+    }
+
     float InputSystem::GetActionAnalog1D(io::ActionID action) const
     {
         auto value = action_analog_1d.GetValuePointer(action);

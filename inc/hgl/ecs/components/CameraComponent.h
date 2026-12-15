@@ -111,6 +111,11 @@ namespace hgl::ecs
         bool is_main_camera;            ///< 是否为主摄像机 / Is main camera
         bool matrix_dirty;              ///< 矩阵脏标记 / Matrix dirty flag
 
+        // === 聚焦目标与交互状态 ===
+        math::Vector3f focus_center;    ///< 上次取景的包围球中心（F 键重新聚焦用）
+        float focus_radius;             ///< 上次取景的包围球半径（<=0 = 尚无聚焦目标）
+        bool user_controlled;           ///< 是否已被用户输入驱动（自动取景不得抢控制权）
+
         // === 自定义矩阵覆盖（如 CSM / 正交光源相机）===
         bool custom_matrices = false;
         math::Matrix4f custom_view{1.0f};

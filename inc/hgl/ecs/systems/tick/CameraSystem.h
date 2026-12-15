@@ -51,6 +51,10 @@ namespace hgl
             bool move_down;                    ///< 下移 / Move down
             bool move_up;                      ///< 上移 / Move up
 
+            bool zoom_in;                       ///< 键盘持续拉近 / Keyboard zoom in (time-based)
+            bool zoom_out;                      ///< 键盘持续拉远 / Keyboard zoom out (time-based)
+            bool focus_pressed;                 ///< 本帧按下聚焦键 / Focus pressed this frame
+
             CameraInputState()
                 : mouse_pos(0, 0)
                 , mouse_delta(0, 0)
@@ -65,6 +69,9 @@ namespace hgl
                 , move_right(false)
                 , move_down(false)
                 , move_up(false)
+                , zoom_in(false)
+                , zoom_out(false)
+                , focus_pressed(false)
             {
             }
         };
@@ -104,6 +111,8 @@ namespace hgl
             bool first_update_pending = true;
             uint cached_viewport_width = 0;
             uint cached_viewport_height = 0;
+            uint cached_canvas_width = 0;
+            uint cached_canvas_height = 0;
             CameraComponent *history_main_camera = nullptr;
             float history_main_camera_fov = 0.0f;
             bool history_camera_snapshot_valid = false;
