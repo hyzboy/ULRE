@@ -31,6 +31,7 @@ struct GlobalAddressesData
     uint64_t addr_cluster_dgf_block_pool;
     uint64_t addr_cluster_geometry_base_pool;
     uint64_t addr_viewport;
+    uint64_t addr_bone_matrix_pool;
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer GlobalAddressesRef
@@ -55,6 +56,7 @@ layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer Glob
     uint64_t addr_cluster_dgf_block_pool;
     uint64_t addr_cluster_geometry_base_pool;
     uint64_t addr_viewport;
+    uint64_t addr_bone_matrix_pool;
 };
 
 #endif // HGL_SHADERLIB_MODULE_DESCRIPTOR_SSBO_GLOBAL_ADDRESSES_GLSL

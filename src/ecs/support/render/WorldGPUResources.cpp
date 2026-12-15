@@ -515,7 +515,8 @@ namespace hgl::ecs
                                                const uint32_t hzb_height,
                                                const uint32_t hzb_mip_count,
                                                const uint64_t cull_diagnostic_address,
-                                               const uint32_t cull_diagnostic_capacity)
+                                               const uint32_t cull_diagnostic_capacity,
+                                               const uint64_t bone_offset_out_address)
     {
         if (!world_addresses_table || !environment || !entity_render_state || !render_data)
             return false;
@@ -586,6 +587,7 @@ namespace hgl::ecs
             want.addr_cull_diagnostic = cull_diagnostic_address;
             want.cull_diagnostic_capacity = cull_diagnostic_capacity;
             want.cull_diagnostic_reserved = 0u;
+            want.addr_bone_offset_out = bone_offset_out_address;
         }
 
         want.addr_shadow = pick(

@@ -382,6 +382,8 @@ namespace hgl::ecs
         /// T6.3：实例自定义数据输出缓冲及 GPU 基址（容量 = kCullOutputRows，16 B/行）
         vk::Buffer *GetCustomDataOutBuffer() const { return custom_data_out_buffer_; }
         uint64_t GetCustomDataOutAddress() const { return custom_data_out_addr_; }
+        vk::Buffer *GetBoneOffsetOutBuffer() const { return bone_offset_out_buffer_; }
+        uint64_t GetBoneOffsetOutAddress() const { return bone_offset_out_addr_; }
         vk::Buffer *GetMeshletWorkItemBuffer() const { return meshlet_work_item_buffer_; }
         uint64_t GetMeshletWorkItemAddress() const { return meshlet_work_item_addr_; }
         uint64_t GetMeshletWorkItemCountAddress() const { return meshlet_work_item_count_addr_; }
@@ -532,6 +534,7 @@ namespace hgl::ecs
         static VkDeviceSize CullCommandBytes();
         static VkDeviceSize CullWorkItemOffset(uint32_t batch_slot);
         static VkDeviceSize CullCustomRowsBytes();
+        static VkDeviceSize CullBoneOffsetRowsBytes();
         /// S3：把 cull 的每个 buffer 清理区间按与录制路径相同的公式声明到影子规划器。
         bool DeclareCullBufferRanges(FramePassScheduler &scheduler,
                                      CullPhaseMode phase_mode);
@@ -637,6 +640,7 @@ namespace hgl::ecs
         vk::Buffer *cmds_out_buffer_ = nullptr;
         vk::Buffer *mtl_out_buffer_ = nullptr;
         vk::Buffer *custom_data_out_buffer_ = nullptr;
+        vk::Buffer *bone_offset_out_buffer_ = nullptr;
         vk::Buffer *meshlet_work_item_buffer_ = nullptr;
         uint64_t meshlet_work_item_addr_ = 0;
         vk::Buffer *meshlet_work_item_count_buffer_ = nullptr;
@@ -669,6 +673,7 @@ namespace hgl::ecs
         /// 都是 `first_instance = 0`，`gl_InstanceIndex` 恒 0 ⇒ 一律读第 0 行。
         /// 所以首帧派发时把整表充填成 1.0，使「没写过」= 中性色而不是黑色。
         bool custom_data_out_seeded_ = false;
+        bool bone_offset_out_seeded_ = false;
 
         // ── 派发资源（T3g：生命周期一次化，修每帧 new 队列/命令缓冲的泄漏）──
         // 队列一份：fence 环深度 = 帧槽数（Queue::Submit 自动轮转 fence）；
@@ -788,6 +793,7 @@ namespace hgl::ecs
         BufferHandle cmds_out_handle_;
         BufferHandle mtl_out_handle_;
         BufferHandle custom_data_out_handle_;
+        BufferHandle bone_offset_out_handle_;
         BufferHandle meshlet_work_item_handle_;
         BufferHandle meshlet_work_item_count_handle_;
         BufferHandle late_meshlet_work_item_handle_;
@@ -803,6 +809,7 @@ namespace hgl::ecs
         uint64_t cmds_out_addr_ = 0;
         uint64_t mtl_out_addr_ = 0;
         uint64_t custom_data_out_addr_ = 0;
+        uint64_t bone_offset_out_addr_ = 0;
 
         static constexpr uint32_t kWorkGroupSize = 64;
     };

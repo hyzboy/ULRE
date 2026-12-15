@@ -109,6 +109,7 @@ namespace hgl::ecs
             uint64_t batch_tag_addr;      // T3i：批标签数组（当前帧槽；0xFFFFFFFF = 无批）
             uint64_t batch_info_addr;     // T3i：批分区表（{row_base, capacity} × batch_count）
             uint64_t batch_counter_addr;  // T3i：每批计数（末位 = overflow 计数）
+            uint64_t bone_offset_out_addr; // Phase 3：实例骨骼调色板偏移输出（u32×4B/行）
             uint32_t entity_count;
             uint32_t max_visible_count;
             uint32_t camera_row;          // ECSContext::GetActiveCameraRow()
@@ -119,14 +120,15 @@ namespace hgl::ecs
             uint32_t active_output_stream;
         };
 
-        // 11×u64(88) + 8×u32(32) = 120; leave room under Vulkan's 128-byte minimum.
+        // 12×u64(96) + 8×u32(32) = 128; exactly at Vulkan's guaranteed minimum.
         static_assert(sizeof(CullPushConstants) <= 128, "CullPushConstants exceeds Vulkan's minimum limit");
         static_assert(offsetof(CullPushConstants, batch_tag_addr) == 64, "T3i pc 段偏移");
-        static_assert(offsetof(CullPushConstants, batch_count) == 100, "T3i pc 段偏移");
-        static_assert(offsetof(CullPushConstants, batch_block_stride) == 104, "T4c2 pc 段偏移");
-        static_assert(offsetof(CullPushConstants, batch_count_shadow) == 108, "shadow batch count pc offset");
-        static_assert(offsetof(CullPushConstants, cull_phase_mode) == 112, "cull phase pc 段偏移");
-        static_assert(offsetof(CullPushConstants, active_output_stream) == 116, "output stream pc 段偏移");
+        static_assert(offsetof(CullPushConstants, bone_offset_out_addr) == 88, "Phase 3 pc 段偏移");
+        static_assert(offsetof(CullPushConstants, batch_count) == 108, "T3i pc 段偏移");
+        static_assert(offsetof(CullPushConstants, batch_block_stride) == 112, "T4c2 pc 段偏移");
+        static_assert(offsetof(CullPushConstants, batch_count_shadow) == 116, "shadow batch count pc offset");
+        static_assert(offsetof(CullPushConstants, cull_phase_mode) == 120, "cull phase pc 段偏移");
+        static_assert(offsetof(CullPushConstants, active_output_stream) == 124, "output stream pc 段偏移");
 
     }
 
@@ -266,6 +268,7 @@ namespace hgl::ecs
         retire_buffer(cmds_out_buffer_, cmds_out_handle_, "commands-output");
         retire_buffer(mtl_out_buffer_, mtl_out_handle_, "material-output");
         retire_buffer(custom_data_out_buffer_, custom_data_out_handle_, "custom-data-output");
+        retire_buffer(bone_offset_out_buffer_, bone_offset_out_handle_, "bone-offset-output");
         retire_buffer(meshlet_work_item_buffer_, meshlet_work_item_handle_, "meshlet-work-items");
         retire_buffer(meshlet_work_item_count_buffer_, meshlet_work_item_count_handle_, "meshlet-work-item-count");
         retire_buffer(late_meshlet_work_item_buffer_, late_meshlet_work_item_handle_, "late-meshlet-work-items");
@@ -291,6 +294,8 @@ namespace hgl::ecs
         history_visibility_buffer_.Invalidate();
         custom_data_out_addr_ = 0;
         custom_data_out_seeded_ = false;
+        bone_offset_out_addr_ = 0;
+        bone_offset_out_seeded_ = false;
         retire_buffer(batch_tag_buffer_, batch_tag_handle_, "batch-tags");
         retire_buffer(batch_info_buffer_, batch_info_handle_, "batch-info");
         retire_buffer(batch_counter_buffer_, batch_counter_handle_, "batch-counters");
@@ -970,6 +975,11 @@ namespace hgl::ecs
         return VkDeviceSize(kCullOutputRows) * 16;
     }
 
+    VkDeviceSize GPUCullSystem::CullBoneOffsetRowsBytes()
+    {
+        return VkDeviceSize(kCullOutputRows) * sizeof(uint32_t);
+    }
+
     bool GPUCullSystem::AddScheduledCull(FramePassScheduler &scheduler,
                                          const char *pass_name,
                                          const CullPhaseMode phase_mode)
@@ -1157,6 +1167,14 @@ namespace hgl::ecs
         {
             if(!scheduler.DeclareShadowBuffer(custom_data_out_buffer_,
                                               0,CullCustomRowsBytes(),
+                                              cull_stage,cull_access,true))
+                return false;
+        }
+
+        if(!bone_offset_out_seeded_ && bone_offset_out_buffer_)
+        {
+            if(!scheduler.DeclareShadowBuffer(bone_offset_out_buffer_,
+                                              0,CullBoneOffsetRowsBytes(),
                                               cull_stage,cull_access,true))
                 return false;
         }
@@ -1572,6 +1590,17 @@ namespace hgl::ecs
         custom_data_out_handle_ = buffer_manager_->RegisterDeviceBuffer(custom_data_out_buffer_);
         if (!custom_data_out_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(custom_data_out_buffer_); custom_data_out_buffer_=nullptr; return false; }
         custom_data_out_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(custom_data_out_handle_).Resolve();
+
+        const VkDeviceSize bone_offset_bytes = CullBoneOffsetRowsBytes();
+        bone_offset_out_buffer_ = device_->CreateBuffer(
+            "GPUCullSystem.BoneOffsetOut",
+            gather_usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+            bone_offset_bytes, bone_offset_bytes, nullptr,
+            vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+        if (!bone_offset_out_buffer_) return false;
+        bone_offset_out_handle_ = buffer_manager_->RegisterDeviceBuffer(bone_offset_out_buffer_);
+        if (!bone_offset_out_handle_.IsValid()) { hgl::vk::BufferLifecycleAccess::Destroy(bone_offset_out_buffer_); bone_offset_out_buffer_=nullptr; return false; }
+        bone_offset_out_addr_ = buffer_manager_->GetDeviceBufferAddressAligned16(bone_offset_out_handle_).Resolve();
 
         // Meshlet work-item pool（每帧槽一份，32 B/项，初值全零）。
         // Capacity is fixed by kMeshletWorkItemCapacity; overflow must be diagnosed and fail the batch,
@@ -2719,6 +2748,7 @@ namespace hgl::ecs
         RecordComputeUse(cmd,buffer_manager_,l2w_out_handle_,vk::ResourceUsage::Write);
         RecordComputeUse(cmd,buffer_manager_,cmds_out_handle_,vk::ResourceUsage::Write);
         RecordComputeUse(cmd,buffer_manager_,mtl_out_handle_,vk::ResourceUsage::Write);
+        RecordComputeUse(cmd,buffer_manager_,bone_offset_out_handle_,vk::ResourceUsage::Write);
         RecordComputeUse(cmd,buffer_manager_,batch_counter_handle_,vk::ResourceUsage::Write);
 
         // Cluster meshlet 展开的输出表（§83.2/§83.4）：工作项与计数由 meshlet 展开核写入。
@@ -2795,6 +2825,7 @@ namespace hgl::ecs
         pc.l2w_out_addr = l2w_out_addr_;
         pc.cmds_out_addr = cmds_out_addr_;
         pc.mtl_out_addr = mtl_out_addr_;
+        pc.bone_offset_out_addr = bone_offset_out_addr_;
         pc.draw_count_addr = draw_count_addr_
                            + static_cast<uint64_t>(output_stream) * sizeof(uint32_t);
         pc.batch_tag_addr = batch_tag_addr_
@@ -2899,6 +2930,20 @@ namespace hgl::ecs
                                       VK_ACCESS_2_SHADER_READ_BIT,
                                       0, custom_rows_bytes);
             custom_data_out_seeded_ = true;
+        }
+
+        if(!bone_offset_out_seeded_ && bone_offset_out_buffer_)
+        {
+            const VkDeviceSize bone_rows_bytes = CullBoneOffsetRowsBytes();
+            cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(bone_offset_out_handle_), 0, bone_rows_bytes, 0u);
+            cmd->BufferMemoryBarrier2(buffer_manager_->GetDeviceVkBuffer(bone_offset_out_handle_),
+                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                                          | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
+                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      VK_ACCESS_2_SHADER_READ_BIT,
+                                      0, bone_rows_bytes);
+            bone_offset_out_seeded_ = true;
         }
 
         const uint32_t diagnostic_capacity = GetCullDiagnosticRecordCapacity();
@@ -3123,6 +3168,7 @@ namespace hgl::ecs
         pc.l2w_out_addr = l2w_out_addr_;
         pc.cmds_out_addr = cmds_out_addr_;
         pc.mtl_out_addr = mtl_out_addr_;
+        pc.bone_offset_out_addr = bone_offset_out_addr_;
         pc.entity_count = entity_count;
         pc.max_visible_count = kMaxVisibleEntities;
         pc.camera_row = context_->GetActiveCameraRow();   // 与材质侧 pc_root.camera_row 同式
@@ -3399,6 +3445,19 @@ namespace hgl::ecs
                                       VK_ACCESS_2_TRANSFER_WRITE_BIT,
                                       VK_ACCESS_2_SHADER_READ_BIT);
             custom_data_out_seeded_ = true;
+        }
+
+        if (!bone_offset_out_seeded_ && bone_offset_out_buffer_)
+        {
+            const VkDeviceSize bone_rows_bytes = CullBoneOffsetRowsBytes();
+            cmd->FillBuffer(buffer_manager_->GetDeviceVkBuffer(bone_offset_out_handle_), 0, bone_rows_bytes, 0u);
+            cmd->BufferMemoryBarrier2(buffer_manager_->GetDeviceVkBuffer(bone_offset_out_handle_),
+                                      VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                      VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT
+                                          | VK_PIPELINE_STAGE_2_ALL_GRAPHICS_BIT,
+                                      VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                      VK_ACCESS_2_SHADER_READ_BIT);
+            bone_offset_out_seeded_ = true;
         }
 
 #if ULRE_ENABLE_DEBUG_BRIDGE

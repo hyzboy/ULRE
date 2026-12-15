@@ -46,8 +46,10 @@ namespace hgl::scene
         ClusterDgfBlockPool,    // DgfBlockRow（128 B）：DGF 模式 1 Cluster = 1 块
         // **一号双表**（与 MeshDrawParams 同 ID 索引）：汇总一个几何的 7 表基址与计数。
         ClusterGeometryBasePool,
+        // Phase 3：GPU 蒙皮矩阵池（64 B/行 = 单个列主序 mat4；连续行区间 = 一个实体的骨骼调色板）
+        BoneMatrixPool,
 
-        ENUM_CLASS_RANGE(MeshDrawParams, ClusterGeometryBasePool)
+        ENUM_CLASS_RANGE(MeshDrawParams, BoneMatrixPool)
     };
 
     constexpr uint32_t GlobalSSBOTypeCount = static_cast<uint32_t>(GlobalSSBOType::RANGE_SIZE);

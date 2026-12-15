@@ -141,6 +141,7 @@ HGL_ENUM_BEGIN(hgl::scene::GlobalSSBOType)
     HGL_ENUM_ITEM(ClusterMemberPool,     "Cluster DAG 组成员下标行")
     HGL_ENUM_ITEM(ClusterDgfBlockPool,   "AMD DGF 128B 几何块行")
     HGL_ENUM_ITEM(ClusterGeometryBasePool,"Cluster DAG geometry 基址行（一号双表，行号 = geometry_id）")
+    HGL_ENUM_ITEM(BoneMatrixPool,        "GPU 蒙皮矩阵池（64 B/行 = 列主序 mat4）")
 HGL_ENUM_END(hgl::scene::GlobalSSBOType)
 
 static_assert(::hgl::serialize::EnumMeta<::hgl::scene::GlobalSSBOType>::Count == ::hgl::scene::GlobalSSBOTypeCount,

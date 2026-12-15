@@ -58,6 +58,7 @@ uint64_t addr_cluster_geometry_base_pool = 0;  // C3-W5：**一号双表**（与
         // sky / shadow 已按 C2 迁出本表（随世界，进 WorldAddresses：每世界指向自己的 profile）
         // ⇒ **本表不得再出现世界私有地址**（归属契约门 S.global-addresses-field-ownership）。
         uint64_t addr_viewport = 0;
+        uint64_t addr_bone_matrix_pool = 0;       // Phase 3：GPU 蒙皮矩阵池基址（行 = bone_palette_offset + joint）
     };
 
     /// 表槽数 = per-frame 槽总数（每帧写自己那一槽，见文件头）。

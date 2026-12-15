@@ -139,6 +139,7 @@ table GlobalAddresses
   addr_cluster_dgf_block_pool: ulong;
   addr_cluster_geometry_base_pool: ulong;
   addr_viewport: ulong;
+  addr_bone_matrix_pool: ulong;
 }
 
 // inc/hgl/scene/ubo/WorldAddresses.h → WorldAddresses
@@ -162,6 +163,7 @@ table WorldAddresses
   addr_cull_diagnostic: ulong;
   cull_diagnostic_capacity: uint;
   cull_diagnostic_reserved: uint;
+  addr_bone_offset_out: ulong;
 }
 
 // inc/hgl/scene/ubo/LightRow.h → LightRow

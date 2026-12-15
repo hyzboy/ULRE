@@ -79,6 +79,7 @@ namespace hgl::ecs
             uint32_t hzb_mip_count = 0;
             uint64_t cull_diagnostic_address = 0;
             uint32_t cull_diagnostic_capacity = 0;
+            uint64_t bone_offset_out_address = 0;
             if (auto cull = GetSystem<GPUCullSystem>())
             {
                 hzb_depth_address = cull->GetHZBDepthAddress();
@@ -87,6 +88,7 @@ namespace hgl::ecs
                 hzb_mip_count = cull->GetHZBMipCount();
                 cull_diagnostic_address = cull->GetCullDiagnosticAddress();
                 cull_diagnostic_capacity = cull->GetCullDiagnosticRecordCapacity();
+                bone_offset_out_address = cull->GetBoneOffsetOutAddress();
             }
 
             return gpu_resources.SyncWorldAddresses(
@@ -94,7 +96,8 @@ namespace hgl::ecs
                 ResolveModelExpansionAddress(), ResolveMeshletWorkItemAddress(),
                 ResolveMeshletWorkItemCountAddress(),
                 hzb_depth_address, hzb_width, hzb_height, hzb_mip_count,
-                cull_diagnostic_address, cull_diagnostic_capacity);
+                cull_diagnostic_address, cull_diagnostic_capacity,
+                bone_offset_out_address);
         }
 
         void ECSContext::SetEnvProfileID(graph::EnvProfileID id, bool take_ownership)

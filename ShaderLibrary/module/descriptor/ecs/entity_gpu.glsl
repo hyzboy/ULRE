@@ -51,7 +51,7 @@ struct EntityGPUData
     uint custom_data_index;                  // T6.1 实例自定义数据行号（0 = 默认/无微调）
     uint prev_transform_id;                  // T6.1 上一帧世界变换行号（0 = 当帧兜底）
     uint entity_generation;                  // 稳定实体身份世代（0 = 未发布）
-    uint8_t _pad[4];                         // 显式填充：载荷 124 B ⇒ 128 B 步长（对齐契约）
+    uint bone_palette_offset;                // Phase 3：BoneMatrixPool 起始行号（0 = 无蒙皮）
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=64) readonly buffer EntityGPURef

@@ -463,6 +463,10 @@ namespace hgl::scene::generated
         {
             if (!detail::AsUnsigned(*v, out.addr_viewport)) return false;
         }
+        if (const toml::value *v = detail::Find(table, "addr_bone_matrix_pool"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_bone_matrix_pool)) return false;
+        }
         return true;
     }
 
@@ -537,6 +541,10 @@ namespace hgl::scene::generated
         if (const toml::value *v = detail::Find(table, "cull_diagnostic_capacity"))
         {
             if (!detail::AsUnsigned(*v, out.cull_diagnostic_capacity)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "addr_bone_offset_out"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_bone_offset_out)) return false;
         }
         if (const toml::value *v = detail::Find(table, "cull_diagnostic_reserved"))
         {
@@ -1424,6 +1432,7 @@ namespace hgl::scene::generated
         t["addr_cluster_dgf_block_pool"] = detail::FromInteger(in.addr_cluster_dgf_block_pool);
         t["addr_cluster_geometry_base_pool"] = detail::FromInteger(in.addr_cluster_geometry_base_pool);
         t["addr_viewport"] = detail::FromInteger(in.addr_viewport);
+        t["addr_bone_matrix_pool"] = detail::FromInteger(in.addr_bone_matrix_pool);
         return toml::value(std::move(t));
     }
 
@@ -1448,6 +1457,7 @@ namespace hgl::scene::generated
         t["addr_cull_diagnostic"] = detail::FromInteger(in.addr_cull_diagnostic);
         t["cull_diagnostic_capacity"] = detail::FromInteger(in.cull_diagnostic_capacity);
         t["cull_diagnostic_reserved"] = detail::FromInteger(in.cull_diagnostic_reserved);
+        t["addr_bone_offset_out"] = detail::FromInteger(in.addr_bone_offset_out);
         return toml::value(std::move(t));
     }
 

@@ -103,7 +103,8 @@ namespace hgl::ecs
                                 uint32_t hzb_height = 0,
                                 uint32_t hzb_mip_count = 0,
                                 uint64_t cull_diagnostic_address = 0,
-                                uint32_t cull_diagnostic_capacity = 0);
+                                uint32_t cull_diagnostic_capacity = 0,
+                                uint64_t bone_offset_out_address = 0);
 
         uint64_t GetWorldAddressesAddress(const uint32_t frame_slot) const;
 

@@ -59,6 +59,7 @@ namespace hgl::scene
         uint64_t addr_cull_diagnostic = 0;        // 当前帧槽的 GPU 剔除诊断记录缓冲。
         uint32_t cull_diagnostic_capacity = 0;    // 当前诊断请求允许写入的记录数；0 = 禁用记录。
         uint32_t cull_diagnostic_reserved = 0;
+        uint64_t addr_bone_offset_out = 0;        // 逐实例骨骼调色板偏移输出（world-private；u32/实例，按 inst_row 索引）
     };
 
     /// 表槽数 = per-frame 槽总数（每帧写自己那一槽）。

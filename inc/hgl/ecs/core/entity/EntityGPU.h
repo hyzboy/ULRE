@@ -111,6 +111,11 @@ namespace hgl
             // 实体槽位复用时由 EntityID.generation 区分新旧实体；使用尾部 4 B，
             // 留下 4 B 对齐填充，不改变 128 B 行步长。
             uint32_t entity_generation = 0;         ///< EntityID generation（0 = 未发布）
+
+            // ── Phase 3：GPU 蒙皮调色板偏移 ──────────────────────────────────
+            // 占用原尾部 4 B 对齐填充（offset 124），128 B 行步长不变。
+            // 值 = BoneMatrixPool 起始行号（0 = 无蒙皮）；由 collect 在进批判据点发布。
+            uint32_t bone_palette_offset = 0;       ///< 蒙皮矩阵行区间起点（0 = 无/未分配）
         };
 
         static_assert(sizeof(EntityGPU) == 128,
@@ -134,5 +139,7 @@ namespace hgl
                       "T6.1 上一帧变换索引偏移被改动");
         static_assert(offsetof(EntityGPU, entity_generation) == 120,
                       "诊断实体世代偏移被改动");
+        static_assert(offsetof(EntityGPU, bone_palette_offset) == 124,
+                      "Phase 3 蒙皮调色板偏移被改动");
     }//namespace ecs
 }//namespace hgl

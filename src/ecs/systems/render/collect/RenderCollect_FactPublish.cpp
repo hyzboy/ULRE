@@ -1,6 +1,7 @@
 #include <hgl/ecs/systems/render/collect/RenderCollectSystem.h>
 #include <hgl/ecs/core/Context.h>
 #include <hgl/ecs/components/GPUModelRefComponent.h>
+#include <hgl/ecs/components/SkeletonAnimationComponent.h>
 #include <hgl/ecs/components/ShadowProxy.h>
 #include <hgl/ecs/support/pipeline/RenderStrategyParity.h>
 #include <hgl/ecs/support/cull/VisibilityDataStorage.h>
@@ -172,12 +173,16 @@ namespace hgl::ecs
                         }
                     }
 
+                    const SkeletonAnimationComponent *skel =
+                        shadow_owner ? shadow_owner->GetComponent<SkeletonAnimationComponent>() : nullptr;
+
                     world->EntityRenderState().EntityGPU().SetModelFacts(
                         entity_id,
                         model_ref ? model_ref->GetTemplateID() : 0u,
                         model_ref ? model_ref->part_visibility_mask : 0ull,
                         custom_data_row,
-                        model_ref ? model_ref->prev_transform_id : 0u);
+                        model_ref ? model_ref->prev_transform_id : 0u,
+                        skel ? skel->bone_palette_offset : 0u);
                 }
 
 #if ULRE_ECS_DEBUG_API

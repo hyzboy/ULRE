@@ -59,6 +59,7 @@ layout(push_constant) uniform PushConstants
     uint64_t batch_tag_addr;         // T3i：批标签数组（当前帧槽；0xFFFFFFFF = 不属任何接管批）
     uint64_t batch_info_addr;        // T3i：批分区表（BatchInfoRow × batch_count）
     uint64_t batch_counter_addr;     // T3i：每批计数（[b] = 本批幸存数；[batch_count] = overflow）
+    uint64_t bone_offset_out_addr;   // Phase 3：逐实例骨骼调色板偏移输出（u32×4B/行）
     uint   entity_count;             // 实体总数
     uint   max_visible_count;        // 幸存表容量上限
     uint   camera_row;               // 本 pass 活跃相机行号（与 pc_root.camera_row 同式）
@@ -160,9 +161,9 @@ layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer Geom
 #define geometry_aabbs GeometryAABBDataRef(global_addresses.addr_geometry_aabb)
 
 // MeshDrawParams 池行镜像（T3f-2）：**只镜像头部前 9 字段**（X 列表 offset 0..32 连续，
-// 算组数只读 is_indexed/index_count/vertex_count）；尾部 11×uint64 地址不进镜像。
-// 步长必须 ==104（池行 sizeof 契约）⇒ scalar layout 下用显式 `_pad[68]` 填回
-//（entity_gpu 镜像同纪律：GLSL 不隐式补 alignas，§7.6；9×4=36 载荷 + 92 填充 = 128）。
+// 算组数只读 is_indexed/index_count/vertex_count）；尾部 10×uint64 地址不进镜像。
+// 步长必须 ==120（池行 sizeof 契约）⇒ scalar layout 下用显式 `_pad[84]` 填回
+//（entity_gpu 镜像同纪律：GLSL 不隐式补 alignas，§7.6；9×4=36 载荷 + 84 填充 = 120）。
 // ⚠ 与 X 列表 `HGL_MESH_DRAW_PARAMS_FIELD_LIST` 前 9 项逐字段同序同型，由门用例
 // `E.mesh-draw-params-head-parity` 对拍兜底 —— 改 X 列表必须同步本镜像。
 struct MeshDrawParamsHeadData
@@ -176,7 +177,7 @@ struct MeshDrawParamsHeadData
     uint data_vertex_count;
     float char_height;
     uint first_instance;
-    uint8_t _pad[68];
+    uint8_t _pad[84];
 };
 
 layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer MeshDrawParamsHeadRef
@@ -432,6 +433,11 @@ struct MtlRow
 layout(buffer_reference, scalar, buffer_reference_align=4) buffer MtlRowsOutRef
 {
     MtlRow values[];
+};
+
+layout(buffer_reference, scalar, buffer_reference_align=4) buffer BoneOffsetOutRef
+{
+    uint values[];
 };
 
 // ── T3i（③ 多批）输入：批标签 / 分区 / 每批计数 ─────────────────────────
@@ -708,6 +714,9 @@ uint emit_bucket_instance(const uint blk,
                entity.shadow_bias_multiplier,
                entity.shadow_receive == 0u ? 1u : 0u);
 
+    if (pc.bone_offset_out_addr != uint64_t(0))
+        BoneOffsetOutRef(pc.bone_offset_out_addr).values[inst_row] = entity.bone_palette_offset;
+
     // T6.3：逐实例自定义颜色落到本批实例行。
     // ⚠ `custom_data_addr` 必须由调用方在**判空后**解出并传入 —— 本处直接读
     //   `model_expansion_arena.custom_data_addr`（竞技场尚未发布时地址为 0）是 BDA 空指针解引用，
@@ -832,6 +841,8 @@ void expand_template_entity(const uint blk,
     // ── 粗包围球（世界空间）：LOD 选级 / 粗剔除共用 ──────────────────────
     // `local_bound_center_radius.w < 0` = 模板未填包围体 ⇒ 不做距离判断。
     const bool has_bound = tpl.local_bound_center_radius.w >= 0.0;
+    // 蒙皮实例：动画姿态可能超出静态 bind 包围体，剔除半径保守放大。
+    const float skin_bound_scale = (entity.bone_palette_offset != 0u) ? 2.0 : 1.0;
 
     vec3 bound_center = vec3(0.0);
     float bound_radius = 0.0;
@@ -843,7 +854,7 @@ void expand_template_entity(const uint blk,
         const float bound_scale = max(length(root_l2w[0].xyz),
                                       max(length(root_l2w[1].xyz), length(root_l2w[2].xyz)));
 
-        bound_radius = tpl.local_bound_center_radius.w * bound_scale;
+        bound_radius = tpl.local_bound_center_radius.w * bound_scale * skin_bound_scale;
     }
 
     // ── T4.1 空壳：LOD 代理 ────────────────────────────────────────────────
@@ -882,7 +893,7 @@ void expand_template_entity(const uint blk,
         if (tpl.local_bound_center_radius.w >= 0.0)
         {
             cull_center = (root_l2w * vec4(tpl.local_bound_center_radius.xyz, 1.0)).xyz;
-            cull_radius = tpl.local_bound_center_radius.w * cull_scale;
+            cull_radius = tpl.local_bound_center_radius.w * cull_scale * skin_bound_scale;
         }
 
         // 取两者较大者：代理包围体可能小于本体，粗剔除不能因此漏删/误删
@@ -977,7 +988,7 @@ void expand_template_entity(const uint blk,
         {
             vec3 part_center =
                 (part_l2w * vec4(part.aabb_center_radius.xyz, 1.0)).xyz;
-            const float part_radius = part.aabb_center_radius.w;
+            const float part_radius = part.aabb_center_radius.w * skin_bound_scale;
             const float part_scale = max(length(part_l2w[0].xyz),
                                          max(length(part_l2w[1].xyz), length(part_l2w[2].xyz)));
             if ((arena_flags & MODEL_EXPANSION_FLAG_FAULT_WRONG_WORLD_TRANSFORM) != 0u)
@@ -990,7 +1001,7 @@ void expand_template_entity(const uint blk,
             {
                 evaluated_stage_mask |= 1u << part_frustum_stage;
                 if (!sphere_visible(part_center,
-                                    part.aabb_center_radius.w * part_scale,
+                                    part_radius * part_scale,
                                     arena_flags,
                                     part_frustum_stage))
                 {
@@ -1035,8 +1046,8 @@ void expand_template_entity(const uint blk,
                     camera.vp,
                     part_center,
                     ((arena_flags & MODEL_EXPANSION_FLAG_FAULT_SHRINK_BOUNDS) != 0u)
-                        ? part.aabb_center_radius.w * part_scale * 0.5
-                        : part.aabb_center_radius.w * part_scale,
+                        ? part_radius * part_scale * 0.5
+                        : part_radius * part_scale,
                     vec2(world_addresses.hzb_width,
                          world_addresses.hzb_height),
                     camera.use_reversed_z != 0u,
@@ -1246,6 +1257,10 @@ void main()
         world_extents = world_aabb_extents(l2w_matrix, aabb_extents.xyz);
         bound_test    = (aabb_center.w >= 0.0);
     }
+
+    // 蒙皮实例：动画姿态可能超出静态 bind 包围体，剔除范围保守放大。
+    if (bound_test && entity.bone_palette_offset != 0u)
+        world_extents *= 2.0;
 
     // 视锥剔除（6 个平面）。
     // ⚠ center.w = 外接球半径；**< 0 ⇒ 「始终可见」哨兵**（写者：`Geometry::RefreshGeometryAABBRow`
