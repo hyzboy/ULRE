@@ -48,6 +48,7 @@ namespace hgl::scene::modelpack
         ConvexHullTable     = 32, // PackedConvexHull：单个凸包条目
         ConvexHullVertexBlob = 33, // float[3] 紧凑凸包顶点流
         ConvexHullIndexBlob  = 34, // uint32 凸包索引流（可选）
+        CollisionRefTable    = 35, // PackedCollisionRef：外部复杂 .collision 内容哈希引用
         LightTable         = 40, // PackedModelLight：glTF KHR_lights_punctual
         SocketTable        = 41, // PackedModelSocket：命名挂点
         SkeletonTable      = 50, // PackedSkeleton：骨骼蒙皮骨架描述（预留）
@@ -249,6 +250,15 @@ namespace hgl::scene::modelpack
         float     params[4];         // 尺寸参数
     };
 
+    // CollisionRefTable(35)：外部复杂碰撞文件的内容哈希引用。
+    // 同内容哈希的 .collision 可跨模型复用同一份物理资产/形状缓存。
+    struct PackedCollisionRef
+    {
+        uint64_t content_hash;       // FNV1a-64 of .collision file bytes
+        uint32_t flags;              // 预留
+        uint32_t reserved;           // 必须 0
+    };
+
     // ConvexHullLodTable(31)：多级凸包（Multi-Level Convex Hulls）分级描述。
     // 同一个 node 可有多行不同 lod_level；每行指向 ConvexHullTable 的 hull_count 个凸包。
     // lod_level=0 为最精细，数值越大越粗；max_error 为该级相对源网格的最大允许误差。
@@ -350,6 +360,7 @@ namespace hgl::scene::modelpack
     static_assert(sizeof(PackedModelBoundsSummary) == 40, "PackedModelBoundsSummary size mismatch");
     static_assert(sizeof(PackedShadowProxyDesc) == 20, "PackedShadowProxyDesc size mismatch");
     static_assert(sizeof(PackedSimpleCollider) == 64, "PackedSimpleCollider size mismatch");
+    static_assert(sizeof(PackedCollisionRef) == 16, "PackedCollisionRef size mismatch");
     static_assert(sizeof(PackedConvexHullLod) == 20, "PackedConvexHullLod size mismatch");
     static_assert(sizeof(PackedConvexHull) == 40, "PackedConvexHull size mismatch");
     static_assert(sizeof(PackedModelLight) == 36, "PackedModelLight size mismatch");

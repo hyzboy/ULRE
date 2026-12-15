@@ -54,6 +54,7 @@ namespace hgl::scene::modelpack
             { ModelTableType::ConvexHullTable, sizeof(PackedConvexHull), true, false },
             { ModelTableType::ConvexHullVertexBlob, static_cast<uint32_t>(sizeof(float) * 3), false, false },
             { ModelTableType::ConvexHullIndexBlob, static_cast<uint32_t>(sizeof(uint32_t)), false, false },
+            { ModelTableType::CollisionRefTable, sizeof(PackedCollisionRef), true, false },
             { ModelTableType::LightTable, sizeof(PackedModelLight), true, false },
             { ModelTableType::SocketTable, sizeof(PackedModelSocket), true, false },
             { ModelTableType::SkeletonTable, sizeof(PackedSkeleton), true, false },
@@ -524,13 +525,20 @@ namespace hgl::scene::modelpack
             if (spec->single_row && td.size != spec->row_bytes)
                 return FailDiag(diag, ModelPackError::BadTableSize, td.type, i);
 
-            if (td.type == static_cast<uint32_t>(ModelTableType::ModelBoundsSummary))
+            if (td.type == static_cast<uint32_t>(ModelTableType::ModelBoundsSummary)
+                || td.type == static_cast<uint32_t>(ModelTableType::CollisionRefTable))
             {
                 const uint8_t *p = nullptr;
                 uint32_t sz = 0;
                 if (!TryGetTableRange(payload, h.payload_size, &td, p, sz))
                     return FailDiag(diag, ModelPackError::BadTableRange, td.type, i);
-                out.bounds_summary = reinterpret_cast<const PackedModelBoundsSummary *>(p);
+                if (td.type == static_cast<uint32_t>(ModelTableType::ModelBoundsSummary))
+                    out.bounds_summary = reinterpret_cast<const PackedModelBoundsSummary *>(p);
+                else
+                {
+                    out.collision_refs = reinterpret_cast<const PackedCollisionRef *>(p);
+                    out.collision_ref_count = sz / sizeof(PackedCollisionRef);
+                }
             }
         }
 

@@ -25,7 +25,10 @@
 #include <hgl/type/ValueArray.h>
 #include <hgl/utf.h>
 
+#include <hgl/util/hash/FNV1a.h>
+
 #include <climits>
+#include <cmath>
 
 #include "ManifestOps.h"
 #include "MountTable.h"
@@ -196,6 +199,43 @@ namespace
             out.Add(static_cast<int32_t>(number));
         }
         return true;
+    }
+
+    // Jolt Quat::sEulerAngles rotates X then Y then Z (R = Rz * Ry * Rx).
+    // Output quaternion is [w, x, y, z] to match PackedTRS.rotation.
+    void EulerXYZToQuat(const float rx, const float ry, const float rz, float out[4])
+    {
+        const float hx = rx * 0.5f, hy = ry * 0.5f, hz = rz * 0.5f;
+        const float cx = std::cos(hx), sx = std::sin(hx);
+        const float cy = std::cos(hy), sy = std::sin(hy);
+        const float cz = std::cos(hz), sz = std::sin(hz);
+        // q = qz * qy * qx
+        const float w = cz * cy * cx + sz * sy * sx;
+        const float x = cz * cy * sx - sz * sy * cx;
+        const float y = cz * sy * cx + sz * cy * sx;
+        const float z = sz * cy * cx - cz * sy * sx;
+        out[0] = w; out[1] = x; out[2] = y; out[3] = z;
+    }
+
+    bool ReadWholeFile(const OSString &path, ValueArray<uint8_t> &out, AnsiString &error);
+
+    uint64 HashFileFNV1a(const OSString &path, bool &ok)
+    {
+        ValueArray<uint8_t> bytes;
+        AnsiString err;
+        ok = ReadWholeFile(path, bytes, err);
+        if (!ok)
+            return 0;
+        uint64 h = hgl::hash::FNV1aInit<uint64>();
+        if (bytes.GetCount() > 0)
+            h = hgl::hash::FNV1aAppendBytes(h, bytes.GetData(), static_cast<size_t>(bytes.GetCount()));
+        return h;
+    }
+
+    UnorderedMap<uint64, AnsiString> &CollisionHashOwners()
+    {
+        static UnorderedMap<uint64, AnsiString> owners;
+        return owners;
     }
 
     bool ReadWholeFile(const OSString &path, ValueArray<uint8_t> &out,
@@ -981,6 +1021,154 @@ namespace
             primitive_table.Add(row);
         }
 
+        // Simple colliders from [[collision_primitives]] -> SimpleColliderTable(30)
+        ValueArray<PackedSimpleCollider> simple_colliders;
+        const serialize::Value *collider_rows = root.FindFieldExact("collision_primitives");
+        const int collider_count = collider_rows && collider_rows->IsArray()
+            ? collider_rows->GetElementCount() : 0;
+        for (int i = 0; i < collider_count; ++i)
+        {
+            const serialize::Value *item = collider_rows->GetElement(i);
+            if (!item || !item->IsTable())
+            {
+                error = "invalid collision_primitives row";
+                return false;
+            }
+            const AnsiString shape = FieldString(item, "shape");
+            PackedSimpleCollider row{};
+            row.node_index = -1;
+            row.flags = 0;
+            row.material_tag = 0;
+            float center[3] = { 0, 0, 0 };
+            float rotation[3] = { 0, 0, 0 };
+            if (!ReadFloatArray(item, "center", center, 3))
+            {
+                error = "collision_primitives row requires center[3]";
+                return false;
+            }
+            if (item->FindFieldExact("rotation"))
+                if (!ReadFloatArray(item, "rotation", rotation, 3))
+                {
+                    error = "invalid collision_primitives rotation[3]";
+                    return false;
+                }
+            row.local_trs.translation[0] = center[0];
+            row.local_trs.translation[1] = center[1];
+            row.local_trs.translation[2] = center[2];
+            EulerXYZToQuat(rotation[0], rotation[1], rotation[2], row.local_trs.rotation);
+            row.local_trs.scale[0] = 1.0f;
+            row.local_trs.scale[1] = 1.0f;
+            row.local_trs.scale[2] = 1.0f;
+            for (int k = 0; k < 4; ++k) row.params[k] = 0.0f;
+
+            if (shape == "box")
+            {
+                float he[3] = { 0, 0, 0 };
+                if (!ReadFloatArray(item, "half_extents", he, 3))
+                {
+                    error = "box collider requires half_extents[3]";
+                    return false;
+                }
+                row.shape_type = static_cast<uint8_t>(ModelColliderShape::Box);
+                row.params[0] = he[0]; row.params[1] = he[1]; row.params[2] = he[2];
+            }
+            else if (shape == "sphere")
+            {
+                float radius = 0.0f;
+                if (!FieldFloat(item, "radius", radius) || radius <= 0.0f)
+                {
+                    error = "sphere collider requires positive radius";
+                    return false;
+                }
+                row.shape_type = static_cast<uint8_t>(ModelColliderShape::Sphere);
+                row.params[0] = radius;
+            }
+            else if (shape == "capsule")
+            {
+                float radius = 0.0f, half_height = 0.0f;
+                if (!FieldFloat(item, "radius", radius) || radius <= 0.0f
+                    || !FieldFloat(item, "half_height", half_height) || half_height < 0.0f)
+                {
+                    error = "capsule collider requires radius > 0 and half_height >= 0";
+                    return false;
+                }
+                row.shape_type = static_cast<uint8_t>(ModelColliderShape::Capsule);
+                row.params[0] = radius;
+                row.params[1] = half_height;
+            }
+            else
+            {
+                error = "unknown collision_primitives shape: " + shape;
+                return false;
+            }
+            simple_colliders.Add(row);
+        }
+
+        // External complex collision reference: [collision] file = "..." (or files = [...])
+        // -> CollisionRefTable(35), FNV1a-64 of the .collision file content for dedup.
+        ValueArray<PackedCollisionRef> collision_refs;
+        {
+            const serialize::Value *collision = root.FindFieldExact("collision");
+            ManagedArray<AnsiString> collision_files;
+            if (collision && collision->IsTable())
+            {
+                const AnsiString single = FieldString(collision, "file");
+                if (!single.IsEmpty())
+                    collision_files.Create(single);
+                const serialize::Value *files = collision->FindFieldExact("files");
+                if (files && files->IsArray())
+                {
+                    for (int i = 0; i < files->GetElementCount(); ++i)
+                    {
+                        const serialize::Value *v = files->GetElement(i);
+                        if (v && v->IsString())
+                            collision_files.Create(ToAnsi(v->GetString()));
+                    }
+                }
+            }
+            for (int i = 0; i < collision_files.GetCount(); ++i)
+            {
+                const AnsiString &file_name = *collision_files[i];
+                if (PathContainsParentTraversal(ToU8String(file_name)))
+                {
+                    error = "collision file path cannot traverse parent directories";
+                    return false;
+                }
+                U8String rel;
+                if (!JoinRelative(source_rel, ToU8String(file_name), rel))
+                {
+                    error = "invalid collision file reference";
+                    return false;
+                }
+                const OSString full = hgl::filesystem::JoinPathWithFilename(mount.root, ToOS(rel));
+                bool hash_ok = false;
+                const uint64 hash = HashFileFNV1a(full, hash_ok);
+                if (!hash_ok)
+                {
+                    error = AnsiString("collision file missing or unreadable: ") + file_name;
+                    return false;
+                }
+                PackedCollisionRef ref{};
+                ref.content_hash = hash;
+                ref.flags = 0;
+                ref.reserved = 0;
+                collision_refs.Add(ref);
+
+                UnorderedMap<uint64, AnsiString> &owners = CollisionHashOwners();
+                AnsiString *owner = owners.GetValuePointer(hash);
+                if (owner && *owner != file_name)
+                {
+                    GLogInfo(u8"碰撞哈希去重: %s 与 %s 共享哈希 %016llx",
+                             file_name.c_str(), owner->c_str(),
+                             static_cast<unsigned long long>(hash));
+                }
+                else if (!owner)
+                {
+                    owners.Add(hash, file_name);
+                }
+            }
+        }
+
         int32_t model_name_index = -1;
         int32_t model_bounds_index = -1;
         if (!FieldInt(model, "name_index", model_name_index)
@@ -1040,6 +1228,21 @@ namespace
             }
             summary.sphere_radius = source.sphereRadius;
             if (!writer.AddTable(ModelTableType::ModelBoundsSummary, &summary, sizeof(summary), 0, &error))
+                return false;
+        }
+
+        if (simple_colliders.GetCount() > 0)
+        {
+            if (!writer.AddTable(ModelTableType::SimpleColliderTable, simple_colliders.GetData(),
+                                 static_cast<uint32_t>(simple_colliders.GetCount() * sizeof(PackedSimpleCollider)),
+                                 sizeof(PackedSimpleCollider), &error))
+                return false;
+        }
+        if (collision_refs.GetCount() > 0)
+        {
+            if (!writer.AddTable(ModelTableType::CollisionRefTable, collision_refs.GetData(),
+                                 static_cast<uint32_t>(collision_refs.GetCount() * sizeof(PackedCollisionRef)),
+                                 sizeof(PackedCollisionRef), &error))
                 return false;
         }
 
