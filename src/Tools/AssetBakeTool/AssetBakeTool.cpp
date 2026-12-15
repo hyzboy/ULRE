@@ -1,0 +1,1360 @@
+#include <hgl/asset/AssetID.h>
+#include <hgl/asset/AssetIndex.h>
+#include <hgl/asset/AssetManifest.h>
+#include <hgl/asset/AssetURI.h>
+#include <hgl/asset/generated/MaterialDataBlockSerialize.gen.h>
+#include <hgl/asset/generated/MaterialRecipeSerialize.gen.h>
+#include <hgl/filesystem/FileSystem.h>
+#include <hgl/filesystem/Path.h>
+#include <hgl/io/FileInputStream.h>
+#include <hgl/io/FileOutputStream.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+#include <hgl/mtl/MaterialDataBlockFlat.h>
+#include <hgl/mtl/MaterialRecipeFile.h>
+#include <hgl/scene/asset/MaterialDataBlockSpec.h>
+#include <hgl/scene/mesh/ModelPackFormat.h>
+#include <hgl/scene/mesh/ModelPackView.h>
+#include <hgl/scene/mesh/ModelPackWriter.h>
+#include <hgl/math/geometry/BoundingVolumes.h>
+#include <hgl/serialize/FlatCodec.h>
+#include <hgl/serialize/TomlCodec.h>
+#include <hgl/serialize/Value.h>
+#include <hgl/type/ManagedArray.h>
+#include <hgl/type/UnorderedMap.h>
+#include <hgl/type/ValueArray.h>
+#include <hgl/utf.h>
+
+#include <climits>
+
+#include "ManifestOps.h"
+#include "MountTable.h"
+
+DEFINE_LOGGER_MODULE(AssetBake)
+USE_MODULE_LOGGER(AssetBake)
+
+namespace
+{
+    using namespace hgl;
+    using namespace hgl::asset;
+    using namespace hgl::asset::tools;
+    using namespace hgl::mtl;
+    using namespace hgl::scene;
+    using namespace hgl::scene::modelpack;
+
+    char LowerAscii(const char c)
+    {
+        return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+    }
+
+    bool EqualNoCase(const char *left, const char *right, const int length)
+    {
+        for (int i = 0; i < length; ++i)
+            if (LowerAscii(left[i]) != LowerAscii(right[i]))
+                return false;
+        return true;
+    }
+
+    struct Options
+    {
+        OSString mount_file = OS_TEXT("asset_mount.toml");
+        bool force = false;
+        bool verify_hash = false;
+        bool dry_run = false;
+    };
+
+    struct MountWork
+    {
+        AnsiString name;
+        OSString root;
+        AnsiString hash_algorithm;
+        AssetIndexTable index;
+    };
+
+    struct BakeSummary
+    {
+        int considered = 0;
+        int baked = 0;
+        int skipped = 0;
+        int failed = 0;
+    };
+
+    using MountWorkArray = ManagedArray<MountWork>;
+
+    bool StartsWithNoCase(const AnsiString &text, const char *prefix)
+    {
+        const int length = AnsiString(prefix).Length();
+        return text.Length() >= length && EqualNoCase(text.c_str(), prefix, length);
+    }
+
+    bool HasPathSeparator(const AnsiString &text)
+    {
+        for (int i = 0; i < text.Length(); ++i)
+            if (text[i] == '/' || text[i] == '\\')
+                return true;
+        return false;
+    }
+
+    bool ContainsNoCase(const AnsiString &text, const char *needle)
+    {
+        const int needle_length = AnsiString(needle).Length();
+        if (needle_length <= 0 || text.Length() < needle_length)
+            return false;
+        for (int i = 0; i <= text.Length() - needle_length; ++i)
+            if (EqualNoCase(text.c_str() + i, needle, needle_length))
+                return true;
+        return false;
+    }
+
+    AnsiString ToAnsi(const U8String &text)
+    {
+        return AnsiString(reinterpret_cast<const char *>(text.c_str()), text.Length());
+    }
+
+    AnsiString ToAnsi(const OSString &text)
+    {
+        return ToAnsi(ToU8String(text));
+    }
+
+    OSString ToOS(const U8String &text)
+    {
+        return ToOSString(ToAnsi(text).c_str());
+    }
+
+    AnsiString FieldString(const serialize::Value *table, const char *field)
+    {
+        if (!table)
+            return AnsiString();
+        const serialize::Value *value = table->FindFieldExact(field);
+        if (!value || !value->IsString())
+            return AnsiString();
+        return ToAnsi(value->GetString());
+    }
+
+    bool FieldInt(const serialize::Value *table, const char *field, int32_t &out)
+    {
+        if (!table)
+            return false;
+        const serialize::Value *value = table->FindFieldExact(field);
+        int64_t number = 0;
+        if (!value || !value->GetInt(number)
+            || number < INT32_MIN || number > INT32_MAX)
+            return false;
+        out = static_cast<int32_t>(number);
+        return true;
+    }
+
+    bool FieldFloat(const serialize::Value *table, const char *field, float &out)
+    {
+        if (!table)
+            return false;
+        const serialize::Value *value = table->FindFieldExact(field);
+        double number = 0;
+        if (!value || !value->GetDouble(number))
+            return false;
+        out = static_cast<float>(number);
+        return true;
+    }
+
+    bool FieldArray(const serialize::Value *table, const char *field,
+                    const serialize::Value *&out)
+    {
+        out = table ? table->FindFieldExact(field) : nullptr;
+        return out && out->IsArray();
+    }
+
+    bool ReadFloatArray(const serialize::Value *table, const char *field,
+                        float *out, const int expected_count)
+    {
+        const serialize::Value *array = nullptr;
+        if (!out || !FieldArray(table, field, array)
+            || array->GetElementCount() != expected_count)
+            return false;
+        for (int i = 0; i < expected_count; ++i)
+        {
+            double number = 0;
+            const serialize::Value *item = array->GetElement(i);
+            if (!item || !item->GetDouble(number))
+                return false;
+            out[i] = static_cast<float>(number);
+        }
+        return true;
+    }
+
+    bool ReadIntArray(const serialize::Value *array, ValueArray<int32_t> &out)
+    {
+        out.Clear();
+        if (!array || !array->IsArray())
+            return false;
+        for (int i = 0; i < array->GetElementCount(); ++i)
+        {
+            int64_t number = 0;
+            const serialize::Value *item = array->GetElement(i);
+            if (!item || !item->GetInt(number)
+                || number < INT32_MIN || number > INT32_MAX)
+                return false;
+            out.Add(static_cast<int32_t>(number));
+        }
+        return true;
+    }
+
+    bool ReadWholeFile(const OSString &path, ValueArray<uint8_t> &out,
+                       AnsiString &error)
+    {
+        out.Clear();
+        hgl::io::OpenFileInputStream input(path);
+        if (!input)
+        {
+            error = AnsiString("cannot open file: ") + ToAnsi(path);
+            return false;
+        }
+        const int64 size = input->GetSize();
+        if (size <= 0 || size > INT_MAX)
+        {
+            error = AnsiString("invalid file size: ") + ToAnsi(path);
+            return false;
+        }
+        out.Resize(static_cast<int>(size));
+        if (input->Read(out.GetData(), size) != size)
+        {
+            out.Clear();
+            error = AnsiString("failed to read file: ") + ToAnsi(path);
+            return false;
+        }
+        return true;
+    }
+
+    bool ResolveHashAlgorithm(const AnsiString &name, util::hash::Algorithm &out,
+                              AnsiString &error)
+    {
+        if (util::hash::TryParseAlgorithm(name.c_str(), out))
+            return true;
+        error = AnsiString("unsupported manifest hash algorithm: ") + name;
+        return false;
+    }
+
+    bool WriteWholeFile(const OSString &path, const void *data, const uint32_t size,
+                        AnsiString &error)
+    {
+        const OSString temp_path = path + OS_TEXT(".tmp");
+        hgl::io::OpenFileOutputStream output(temp_path, hgl::io::FileOpenMode::CreateTrunc);
+        if (!output)
+        {
+            error = AnsiString("cannot create file: ") + ToAnsi(temp_path);
+            return false;
+        }
+        if (output->Write(data, size) != size)
+        {
+            error = AnsiString("failed to write file: ") + ToAnsi(temp_path);
+            return false;
+        }
+        output->Close();
+        hgl::filesystem::FileDelete(path);
+        if (!hgl::filesystem::FileRename(path, temp_path))
+        {
+            hgl::filesystem::FileDelete(temp_path);
+            error = AnsiString("cannot replace file: ") + ToAnsi(path);
+            return false;
+        }
+        return true;
+    }
+
+    bool ParseOptions(const int argc, char **argv, Options &out)
+    {
+        for (int i = 1; i < argc; ++i)
+        {
+            const AnsiString arg(argv[i]);
+            if (arg == "--force")
+                out.force = true;
+            else if (arg == "--verify-hash")
+                out.verify_hash = true;
+            else if (arg == "--dry-run")
+                out.dry_run = true;
+            else if (arg == "--mount")
+            {
+                if (++i >= argc)
+                    return false;
+                out.mount_file = ToOSString(argv[i]);
+            }
+            else if (arg == "--help" || arg == "-h")
+                return false;
+            else
+            {
+                GLogError(u8"未知参数: %s", arg.c_str());
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void PrintUsage()
+    {
+        GLogInfo(u8"用法: AssetBakeTool [--mount asset_mount.toml] [--force] [--verify-hash] [--dry-run]");
+    }
+
+    MountWork *FindMount(MountWorkArray &mounts, const AnsiString &name)
+    {
+        for (int i = 0; i < mounts.GetCount(); ++i)
+        {
+            MountWork *mount = mounts[i];
+            if (mount && hgl::stricmp(mount->name.c_str(), name.c_str()) == 0)
+                return mount;
+        }
+        return nullptr;
+    }
+
+    bool LoadMountIndexes(const Options &options, MountWorkArray &mounts,
+                          AnsiString &error)
+    {
+        MountTable table;
+        if (!table.Load(options.mount_file, &error))
+            return false;
+
+        for (int i = 0; i < table.GetCount(); ++i)
+        {
+            const MountRecord *record = table.Get(i);
+            if (!record)
+                continue;
+            const MountEntry &entry = record->entry;
+            if (!entry.build_index)
+            {
+                GLogInfo(u8"跳过未启用索引的挂载: %s", entry.name.c_str());
+                continue;
+            }
+            if (!entry.load_manifest)
+            {
+                GLogInfo(u8"跳过无清单的纯文本挂载: %s", entry.name.c_str());
+                continue;
+            }
+
+            UpdatePackOptions update;
+            update.root = entry.root;
+            update.compute_hash = options.verify_hash;
+            update.write_id = false;
+            update.check_only = options.dry_run;
+
+            UpdatePackResult result;
+            AnsiString update_error;
+            if (!UpdatePack(update, result, nullptr, &update_error))
+            {
+                error = AnsiString("index update failed for mount ")
+                      + entry.name + ": " + update_error;
+                return false;
+            }
+
+            MountWork *work = mounts.Create();
+            if (!work)
+            {
+                error = "unable to allocate mount state";
+                return false;
+            }
+            work->name = entry.name;
+            work->root = entry.root;
+            work->hash_algorithm = result.canonical_algo;
+            if (!work->index.CopyFrom(result.new_table))
+            {
+                error = AnsiString("unable to retain asset index for mount ")
+                      + entry.name;
+                return false;
+            }
+
+            GLogInfo(u8"挂载索引就绪: %s assets=%d added=%d changed=%d",
+                     entry.name.c_str(), work->index.GetCount(),
+                     result.diff.added, result.diff.hash_changed + result.diff.meta_changed);
+        }
+        return true;
+    }
+
+    U8String DirectoryOf(const U8String &path)
+    {
+        const int sep = path.FindRightChar(u8char('/'));
+        if (sep < 0)
+            return U8String();
+        return path.SubString(0, sep);
+    }
+
+    bool PathContainsParentTraversal(const U8String &path)
+    {
+        int begin = 0;
+        for (int i = 0; i <= path.Length(); ++i)
+        {
+            const u8char c = i < path.Length() ? path[i] : u8char('/');
+            if (c == u8char('\\'))
+                return true;
+            if (c == u8char('/'))
+            {
+                const int length = i - begin;
+                if (length == 2 && path[begin] == u8char('.') && path[begin + 1] == u8char('.'))
+                    return true;
+                begin = i + 1;
+            }
+        }
+        return false;
+    }
+
+    bool JoinRelative(const U8String &owner_file, const U8String &reference,
+                      U8String &out)
+    {
+        if (reference.IsEmpty() || reference[0] == u8char('/')
+            || PathContainsParentTraversal(reference))
+            return false;
+        const U8String base = DirectoryOf(owner_file);
+        out = base.IsEmpty() ? reference : base + U8String(u8"/") + reference;
+        return true;
+    }
+
+    bool ResolveAssetID(const AnsiString &reference, const AssetType expected_type,
+                       const U8String &owner_file, MountWork &default_mount,
+                       MountWorkArray &mounts, AssetID &out_id, AnsiString &error)
+    {
+        out_id.Clear();
+        if (reference.IsEmpty())
+        {
+            error = "asset reference is empty";
+            return false;
+        }
+
+        OSString uri_text = ToOSString(reference.c_str());
+        AssetURI uri = AssetURI::Parse(uri_text, expected_type);
+        MountWork *target_mount = &default_mount;
+        U8String target;
+
+        if (uri.IsMounted())
+        {
+            target_mount = FindMount(mounts, uri.pack_name);
+            if (!target_mount)
+            {
+                error = AnsiString("referenced mount is not enabled: ") + uri.pack_name;
+                return false;
+            }
+            if (uri.GetIDTarget(out_id))
+            {
+                AssetIndexEntry indexed;
+                if (target_mount->index.FindByID(out_id, indexed)
+                    && indexed.type == expected_type)
+                    return true;
+                error = AnsiString("AssetID is not present in referenced mount: ") + reference;
+                return false;
+            }
+            target = ToU8String(uri.target);
+        }
+        else
+        {
+            if (uri.GetIDTarget(out_id))
+            {
+                AssetIndexEntry indexed;
+                if (default_mount.index.FindByID(out_id, indexed)
+                    && indexed.type == expected_type)
+                    return true;
+                error = AnsiString("AssetID is not present in mount: ") + reference;
+                return false;
+            }
+
+            if (uri.source != AssetSourceKind::Unknown
+                && uri.source != AssetSourceKind::File)
+            {
+                error = AnsiString("reference is not a disk asset: ") + reference;
+                return false;
+            }
+
+            target = ToU8String(uri.target);
+            if (target == ToU8String(uri.raw)
+                || uri.source == AssetSourceKind::File
+                || (uri.source == AssetSourceKind::Unknown
+                    && uri.type == expected_type))
+            {
+                if (!JoinRelative(owner_file, target, target))
+                {
+                    error = AnsiString("asset reference escapes its mount: ") + reference;
+                    return false;
+                }
+            }
+        }
+
+        AssetType actual_type = AssetType::Unknown;
+        U8String logical_path;
+        if (!DeriveLogical(target, expected_type, actual_type, logical_path)
+            || actual_type != expected_type)
+        {
+            error = AnsiString("cannot derive asset identity from reference: ") + reference;
+            return false;
+        }
+        AssetIndexEntry entry;
+        if (!target_mount->index.FindByPath(expected_type, logical_path, entry))
+        {
+            error = AnsiString("asset is missing from mount index: ") + reference;
+            return false;
+        }
+        out_id = entry.id;
+        return !out_id.IsZero();
+    }
+
+    AnsiString MakePackIDURI(const AnsiString &mount_name, const AssetID &id)
+    {
+        return AnsiString("pack(") + mount_name + "):id:" + id.ToString();
+    }
+
+    bool IsExternalTextureReference(const AnsiString &reference)
+    {
+        return StartsWithNoCase(reference, "rt:")
+            || StartsWithNoCase(reference, "texarray:")
+            || StartsWithNoCase(reference, "builtin:")
+            || StartsWithNoCase(reference, "rtex:");
+    }
+
+    bool ReadRecipeSpec(const OSString &path, MaterialRecipeSpec &spec,
+                        ValueArray<uint8_t> &file_bytes, AnsiString &error)
+    {
+        if (!ReadWholeFile(path, file_bytes, error))
+            return false;
+        MaterialRecipeFileData data;
+        const auto result = ParseMaterialRecipeFile(
+            reinterpret_cast<const char *>(file_bytes.GetData()),
+            file_bytes.GetCount(), data, &spec);
+        if (result != MaterialRecipeFileParseResult::OK)
+        {
+            error = AnsiString("recipe TOML parse failed: ")
+                  + GetMaterialRecipeFileParseResultName(result);
+            if (!data.parse_error.detail.IsEmpty())
+                error += AnsiString(" (") + data.parse_error.detail + ")";
+            return false;
+        }
+        return true;
+    }
+
+    bool BuildRecipeNameIndex(MountWorkArray &mounts,
+                              UnorderedMap<AnsiString, AnsiString> &names,
+                              AnsiString &error)
+    {
+        for (int mi = 0; mi < mounts.GetCount(); ++mi)
+        {
+            MountWork *mount = mounts[mi];
+            ManagedArray<AssetIndexEntry> entries;
+            mount->index.GetEntriesByType(AssetType::MaterialRecipe, entries);
+            for (int i = 0; i < entries.GetCount(); ++i)
+            {
+                const AssetIndexEntry &entry = *entries[i];
+                const U8String source_rel =
+                    entry.is_baked && entry.HasSourceFile()
+                        ? entry.source_file : entry.physical_path;
+                const OSString rel = ToOS(source_rel);
+                if (!rel.EndsWith(OS_TEXT(".recipe.toml")))
+                    continue;
+                ValueArray<uint8_t> bytes;
+                MaterialRecipeSpec spec;
+                AnsiString parse_error;
+                if (!ReadRecipeSpec(hgl::filesystem::JoinPathWithFilename(mount->root, rel),
+                                    spec, bytes, parse_error))
+                {
+                    GLogWarning(u8"跳过无法索引名称的配方: %ls (%s)", rel.c_str(), parse_error.c_str());
+                    continue;
+                }
+                if (spec.name.IsEmpty())
+                    continue;
+                const AnsiString uri = MakePackIDURI(mount->name, entry.id);
+                AnsiString *existing = names.GetValuePointer(spec.name);
+                if (existing && *existing != uri)
+                {
+                    error = AnsiString("duplicate recipe name is ambiguous: ") + spec.name;
+                    return false;
+                }
+                if (!existing && !names.Add(spec.name, uri))
+                {
+                    error = AnsiString("failed to index recipe name: ") + spec.name;
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    bool BakeRecipe(MountWork &mount, MountWorkArray &mounts,
+                    UnorderedMap<AnsiString, AnsiString> &recipe_names,
+                    const U8String &source_rel, const OSString &output_path,
+                    AnsiString &error)
+    {
+        MaterialRecipeSpec spec;
+        ValueArray<uint8_t> file_bytes;
+        const OSString source_path = hgl::filesystem::JoinPathWithFilename(mount.root, ToOS(source_rel));
+        if (!ReadRecipeSpec(source_path, spec, file_bytes, error))
+            return false;
+
+        if (!spec.parent.IsEmpty())
+        {
+            AnsiString parent = spec.parent;
+            if (StartsWithNoCase(parent, "rcp:pack("))
+            {
+                AssetURI parent_uri = AssetURI::Parse(ToOSString(parent.c_str()), AssetType::MaterialRecipe);
+                AssetID parent_id;
+                if (!parent_uri.IsMounted() || !parent_uri.GetIDTarget(parent_id)
+                    || !FindMount(mounts, parent_uri.pack_name))
+                {
+                    error = AnsiString("invalid baked parent recipe reference: ") + parent;
+                    return false;
+                }
+                spec.parent = AnsiString("rcp:") + parent;
+            }
+            else
+            {
+                AnsiString parent_name = parent;
+                bool path_ref = false;
+                if (StartsWithNoCase(parent_name, "rcp:file:"))
+                    parent_name = parent_name.SubString(9);
+                else if (StartsWithNoCase(parent_name, "rcp:@"))
+                    parent_name = parent_name.SubString(5);
+                else if (StartsWithNoCase(parent_name, "rcp:"))
+                    parent_name = parent_name.SubString(4);
+                else if (StartsWithNoCase(parent_name, "file:"))
+                    parent_name = parent_name.SubString(5);
+
+                path_ref = HasPathSeparator(parent_name)
+                        || parent_name.EndsWith(".toml");
+                AnsiString parent_uri;
+                if (path_ref)
+                {
+                    AssetID parent_id;
+                    if (!ResolveAssetID(parent_name, AssetType::MaterialRecipe,
+                                        source_rel, mount, mounts, parent_id, error))
+                        return false;
+                    parent_uri = MakePackIDURI(mount.name, parent_id);
+                }
+                else
+                {
+                    const AnsiString lookup_name =
+                        (!parent_name.IsEmpty() && parent_name[0] == '@')
+                            ? parent_name.SubString(1)
+                            : parent_name;
+                    AnsiString *found = recipe_names.GetValuePointer(lookup_name);
+                    if (!found)
+                    {
+                        error = AnsiString("parent recipe name is not indexed: ") + lookup_name;
+                        return false;
+                    }
+                    parent_uri = *found;
+                }
+                spec.parent = AnsiString("rcp:") + parent_uri;
+            }
+        }
+
+        for (int i = 0; i < spec.textures.GetCount(); ++i)
+        {
+            RecipeTextureSpec *texture = spec.textures[i];
+            if (!texture || !texture->resource_id.present
+                || texture->resource_id.value.IsEmpty()
+                || IsExternalTextureReference(texture->resource_id.value))
+                continue;
+
+            AnsiString raw_ref = texture->resource_id.value;
+            AnsiString texture_scheme;
+            const char *schemes[] = { "texcube:", "cubefile:", "texoct:", "tex2d:" };
+            for (const char *scheme : schemes)
+            {
+                if (StartsWithNoCase(raw_ref, scheme))
+                {
+                    texture_scheme = AnsiString(scheme);
+                    raw_ref = raw_ref.SubString(texture_scheme.Length());
+                    break;
+                }
+            }
+            if (StartsWithNoCase(raw_ref, "pack(")
+                && ContainsNoCase(raw_ref, "):id:"))
+                continue;
+
+            AssetID texture_id;
+            if (!ResolveAssetID(raw_ref, AssetType::Texture, source_rel,
+                                mount, mounts, texture_id, error))
+                return false;
+            texture->resource_id.value =
+                texture_scheme + MakePackIDURI(mount.name, texture_id);
+        }
+
+        ValueArray<uint8_t> encoded;
+        if (!serialize::fb::EncodeToFlatBuffers<MaterialRecipeSpec>(
+                encoded, spec, nullptr, &error))
+        {
+            if (error.IsEmpty())
+                error = "failed to encode MaterialRecipeSpec";
+            return false;
+        }
+        MaterialRecipeSpec verified;
+        if (!serialize::fb::VerifyAndDecodeFlatBuffers<MaterialRecipeSpec>(
+                encoded.GetData(), static_cast<size_t>(encoded.GetCount()),
+                verified, nullptr, &error))
+        {
+            if (error.IsEmpty())
+                error = "encoded MaterialRecipeSpec did not verify";
+            return false;
+        }
+        return WriteWholeFile(output_path, encoded.GetData(),
+                              static_cast<uint32_t>(encoded.GetCount()), error);
+    }
+
+    bool BakeMaterialData(MountWork &mount, const U8String &source_rel,
+                          const OSString &output_path, const AssetID &asset_id,
+                          AnsiString &error)
+    {
+        const OSString source_path = hgl::filesystem::JoinPathWithFilename(mount.root, ToOS(source_rel));
+        ValueArray<uint8_t> source_bytes;
+        if (!ReadWholeFile(source_path, source_bytes, error))
+            return false;
+
+        MaterialDataBlockFileData file_data;
+        MaterialDataBlockSpec spec;
+        const auto result = ParseMaterialDataBlockFile(
+            reinterpret_cast<const char *>(source_bytes.GetData()),
+            source_bytes.GetCount(), file_data, &spec);
+        if (result != MaterialDataBlockParseResult::OK)
+        {
+            error = AnsiString("material data TOML parse failed: ")
+                  + GetMaterialDataBlockParseResultName(result);
+            if (!file_data.parse_error.detail.IsEmpty())
+                error += AnsiString(" (") + file_data.parse_error.detail + ")";
+            return false;
+        }
+
+        spec.id = asset_id.ToString();
+        ValueArray<uint8_t> encoded;
+        if (!EncodeMaterialDataBlockFlat(spec, encoded, &error))
+        {
+            if (error.IsEmpty())
+                error = "failed to encode material data block";
+            return false;
+        }
+        return WriteWholeFile(output_path, encoded.GetData(),
+                              static_cast<uint32_t>(encoded.GetCount()), error);
+    }
+
+    bool ParseModelToml(const OSString &path, serialize::Value &root, ValueArray<uint8_t> &bytes,
+                        AnsiString &error)
+    {
+        if (!ReadWholeFile(path, bytes, error))
+            return false;
+        serialize::TomlParseError parse_error;
+        if (!serialize::FromTomlText(reinterpret_cast<const char *>(bytes.GetData()),
+                                     static_cast<size_t>(bytes.GetCount()), root,
+                                     &parse_error))
+        {
+            error = AnsiString("model TOML parse failed: ") + parse_error.Format();
+            return false;
+        }
+        if (!root.IsTable())
+        {
+            error = "model TOML root must be a table";
+            return false;
+        }
+        int32_t schema = 0;
+        if (!FieldInt(&root, "schema", schema) || schema != 1
+            || FieldString(&root, "kind") != "model")
+        {
+            error = "unsupported model TOML schema or kind";
+            return false;
+        }
+        return true;
+    }
+
+    bool BuildNameTable(const serialize::Value *array, ValueArray<uint8_t> &out,
+                        AnsiString &error)
+    {
+        ValueArray<uint8_t> lengths;
+        ValueArray<uint8_t> text;
+        const int count = array && array->IsArray() ? array->GetElementCount() : 0;
+        if (count < 0 || static_cast<uint64_t>(count) > UINT32_MAX)
+        {
+            error = "invalid model name count";
+            return false;
+        }
+        for (int i = 0; i < count; ++i)
+        {
+            const serialize::Value *item = array->GetElement(i);
+            const AnsiString name = FieldString(item, "name");
+            if (!item || !item->IsTable() || name.Length() > 255)
+            {
+                error = "invalid or overlong model name";
+                return false;
+            }
+            lengths.Add(static_cast<uint8_t>(name.Length()));
+            if (name.Length() > 0)
+                text.Add(reinterpret_cast<const uint8_t *>(name.c_str()), name.Length());
+            text.Add(uint8_t(0));
+        }
+        const uint32_t name_count = static_cast<uint32_t>(count);
+        out.Clear();
+        out.Add(reinterpret_cast<const uint8_t *>(&name_count), sizeof(name_count));
+        if (lengths.GetCount() > 0)
+            out.Add(lengths.GetData(), lengths.GetCount());
+        if (text.GetCount() > 0)
+            out.Add(text.GetData(), text.GetCount());
+        return true;
+    }
+
+    bool BuildModelPackPayload(const serialize::Value &root, const U8String &source_rel,
+                               MountWork &mount,
+                               MountWorkArray &mounts, ModelPackHeader &header,
+                               ValueArray<uint8_t> &payload, AnsiString &error)
+    {
+        const serialize::Value *model = root.FindFieldExact("model");
+        const serialize::Value *names = root.FindFieldExact("names");
+        const serialize::Value *trs = root.FindFieldExact("trs");
+        const serialize::Value *bounds = root.FindFieldExact("bounds");
+        const serialize::Value *nodes = root.FindFieldExact("nodes");
+        const serialize::Value *geometries = root.FindFieldExact("geometries");
+        const serialize::Value *materials = root.FindFieldExact("materials");
+        const serialize::Value *primitives = root.FindFieldExact("primitives");
+
+        if (!model || !model->IsTable())
+        {
+            error = "model TOML is missing [model]";
+            return false;
+        }
+
+        ValueArray<uint8_t> name_table;
+        ValueArray<PackedTRS> trs_table;
+        ValueArray<hgl::math::BoundingVolumesData> bounds_table;
+        ValueArray<PackedNode> node_table;
+        ValueArray<int32_t> node_primitive_indices;
+        ValueArray<int32_t> node_child_indices;
+        ValueArray<int32_t> root_indices;
+        ValueArray<PackedGeometry> geometry_table;
+        ValueArray<PackedMaterial> material_table;
+        ValueArray<PackedPrimitive> primitive_table;
+        ValueArray<uint8_t> string_pool;
+
+        if (!BuildNameTable(names, name_table, error))
+            return false;
+
+        const int trs_count = trs && trs->IsArray() ? trs->GetElementCount() : 0;
+        for (int i = 0; i < trs_count; ++i)
+        {
+            const serialize::Value *item = trs->GetElement(i);
+            PackedTRS row{};
+            if (!item || !ReadFloatArray(item, "translation", row.translation, 3)
+                || !ReadFloatArray(item, "rotation", row.rotation, 4)
+                || !ReadFloatArray(item, "scale", row.scale, 3))
+            {
+                error = "invalid TRS table row";
+                return false;
+            }
+            trs_table.Add(row);
+        }
+
+        const int bounds_count = bounds && bounds->IsArray() ? bounds->GetElementCount() : 0;
+        for (int i = 0; i < bounds_count; ++i)
+        {
+            const serialize::Value *item = bounds->GetElement(i);
+            hgl::math::BoundingVolumesData row{};
+            if (!item
+                || !ReadFloatArray(item, "aabb_min", row.aabbMin, 3)
+                || !ReadFloatArray(item, "aabb_max", row.aabbMax, 3)
+                || !ReadFloatArray(item, "obb_center", row.obbCenter, 3)
+                || !ReadFloatArray(item, "obb_axis_x", row.obbAxisX, 3)
+                || !ReadFloatArray(item, "obb_axis_y", row.obbAxisY, 3)
+                || !ReadFloatArray(item, "obb_axis_z", row.obbAxisZ, 3)
+                || !ReadFloatArray(item, "obb_half_size", row.obbHalfSize, 3)
+                || !ReadFloatArray(item, "sphere_center", row.sphereCenter, 3)
+                || !FieldFloat(item, "sphere_radius", row.sphereRadius))
+            {
+                error = "invalid bounds table row";
+                return false;
+            }
+            bounds_table.Add(row);
+        }
+
+        const int node_count = nodes && nodes->IsArray() ? nodes->GetElementCount() : 0;
+        for (int i = 0; i < node_count; ++i)
+        {
+            const serialize::Value *item = nodes->GetElement(i);
+            PackedNode row{};
+            if (!item
+                || !FieldInt(item, "original_index", row.original_index)
+                || !FieldInt(item, "name_index", row.name_index)
+                || !FieldInt(item, "trs_index", row.trs_index)
+                || !FieldInt(item, "bounds_index", row.bounds_index))
+            {
+                error = "invalid node table row";
+                return false;
+            }
+            row.first_primitive = node_primitive_indices.GetCount();
+            ValueArray<int32_t> row_primitives;
+            const serialize::Value *primitive_array = item->FindFieldExact("primitives");
+            if (primitive_array && !ReadIntArray(primitive_array, row_primitives))
+            {
+                error = "invalid node primitive index array";
+                return false;
+            }
+            row.primitive_count = row_primitives.GetCount();
+            if (row.primitive_count > 0)
+                node_primitive_indices.Add(row_primitives.GetData(), row.primitive_count);
+
+            row.first_child = node_child_indices.GetCount();
+            ValueArray<int32_t> row_children;
+            const serialize::Value *child_array = item->FindFieldExact("children");
+            if (child_array && !ReadIntArray(child_array, row_children))
+            {
+                error = "invalid node child index array";
+                return false;
+            }
+            row.child_count = row_children.GetCount();
+            if (row.child_count > 0)
+                node_child_indices.Add(row_children.GetData(), row.child_count);
+            node_table.Add(row);
+        }
+
+        const serialize::Value *model_roots = model->FindFieldExact("roots");
+        if (model_roots && !ReadIntArray(model_roots, root_indices))
+        {
+            error = "invalid root node index array";
+            return false;
+        }
+
+        const int geometry_count = geometries && geometries->IsArray()
+            ? geometries->GetElementCount() : 0;
+        for (int i = 0; i < geometry_count; ++i)
+        {
+            const serialize::Value *item = geometries->GetElement(i);
+            PackedGeometry row{};
+            AnsiString file = FieldString(item, "file");
+            if (!item || !FieldInt(item, "original_index", row.original_index)
+                || file.IsEmpty())
+            {
+                error = "invalid geometry table row";
+                return false;
+            }
+            AssetID id;
+            if (!ResolveAssetID(file, AssetType::Geometry, source_rel,
+                                mount, mounts, id, error))
+                return false;
+            row.geometry_id = PackAssetID(id);
+            geometry_table.Add(row);
+        }
+
+        const int material_count = materials && materials->IsArray()
+            ? materials->GetElementCount() : 0;
+        for (int i = 0; i < material_count; ++i)
+        {
+            const serialize::Value *item = materials->GetElement(i);
+            PackedMaterial row{};
+            const AnsiString recipe = FieldString(item, "recipe");
+            const AnsiString data = FieldString(item, "data");
+            if (!item
+                || !FieldInt(item, "original_index", row.original_index)
+                || !FieldInt(item, "name_index", row.name_index)
+                || !FieldInt(item, "data_row", row.data_row)
+                || recipe.IsEmpty())
+            {
+                error = "invalid material table row";
+                return false;
+            }
+            AssetID recipe_id;
+            if (!ResolveAssetID(recipe, AssetType::MaterialRecipe,
+                                source_rel, mount, mounts,
+                                recipe_id, error))
+                return false;
+            row.recipe_id = PackAssetID(recipe_id);
+            if (!data.IsEmpty())
+            {
+                AssetID data_id;
+                if (!ResolveAssetID(data, AssetType::MaterialData,
+                                    source_rel, mount, mounts,
+                                    data_id, error))
+                    return false;
+                row.data_id = PackAssetID(data_id);
+            }
+            else
+                row.data_row = -1;
+            material_table.Add(row);
+        }
+
+        const int primitive_count = primitives && primitives->IsArray()
+            ? primitives->GetElementCount() : 0;
+        for (int i = 0; i < primitive_count; ++i)
+        {
+            const serialize::Value *item = primitives->GetElement(i);
+            PackedPrimitive row{};
+            if (!item
+                || !FieldInt(item, "original_index", row.original_index)
+                || !FieldInt(item, "geometry_index", row.geometry_index)
+                || !FieldInt(item, "material_index", row.material_index))
+            {
+                error = "invalid primitive table row";
+                return false;
+            }
+            primitive_table.Add(row);
+        }
+
+        int32_t model_name_index = -1;
+        int32_t model_bounds_index = -1;
+        if (!FieldInt(model, "name_index", model_name_index)
+            || !FieldInt(model, "bounds_index", model_bounds_index))
+        {
+            error = "[model] requires name_index and bounds_index";
+            return false;
+        }
+
+        ModelPackWriter writer;
+        if (!writer.AddTable(ModelTableType::NameTable, name_table.GetData(),
+                             static_cast<uint32_t>(name_table.GetCount()), 0, &error)
+            || !writer.AddTable(ModelTableType::NodeTable, node_table.GetData(),
+                                static_cast<uint32_t>(node_table.GetCount() * sizeof(PackedNode)),
+                                sizeof(PackedNode), &error)
+            || !writer.AddTable(ModelTableType::NodePrimIndex, node_primitive_indices.GetData(),
+                                static_cast<uint32_t>(node_primitive_indices.GetCount() * sizeof(int32_t)),
+                                sizeof(int32_t), &error)
+            || !writer.AddTable(ModelTableType::NodeChildIndex, node_child_indices.GetData(),
+                                static_cast<uint32_t>(node_child_indices.GetCount() * sizeof(int32_t)),
+                                sizeof(int32_t), &error)
+            || !writer.AddTable(ModelTableType::RootIndex, root_indices.GetData(),
+                                static_cast<uint32_t>(root_indices.GetCount() * sizeof(int32_t)),
+                                sizeof(int32_t), &error)
+            || !writer.AddTable(ModelTableType::TRSTable, trs_table.GetData(),
+                                static_cast<uint32_t>(trs_table.GetCount() * sizeof(PackedTRS)),
+                                sizeof(PackedTRS), &error)
+            || !writer.AddTable(ModelTableType::BoundsTable, bounds_table.GetData(),
+                                static_cast<uint32_t>(bounds_table.GetCount() * sizeof(hgl::math::BoundingVolumesData)),
+                                sizeof(hgl::math::BoundingVolumesData), &error)
+            || !writer.AddTable(ModelTableType::PrimitiveTable, primitive_table.GetData(),
+                                static_cast<uint32_t>(primitive_table.GetCount() * sizeof(PackedPrimitive)),
+                                sizeof(PackedPrimitive), &error)
+            || !writer.AddTable(ModelTableType::MaterialTable, material_table.GetData(),
+                                static_cast<uint32_t>(material_table.GetCount() * sizeof(PackedMaterial)),
+                                sizeof(PackedMaterial), &error)
+            || !writer.AddTable(ModelTableType::GeometryTable, geometry_table.GetData(),
+                                static_cast<uint32_t>(geometry_table.GetCount() * sizeof(PackedGeometry)),
+                                sizeof(PackedGeometry), &error)
+            || !writer.AddTable(ModelTableType::StringPool, string_pool.GetData(), 0, 1, &error))
+            return false;
+
+        if (model_bounds_index >= 0)
+        {
+            if (static_cast<uint32_t>(model_bounds_index) >= static_cast<uint32_t>(bounds_table.GetCount()))
+            {
+                error = "model bounds index is out of range";
+                return false;
+            }
+            const hgl::math::BoundingVolumesData &source = bounds_table[model_bounds_index];
+            PackedModelBoundsSummary summary{};
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                summary.aabb_min[axis] = source.aabbMin[axis];
+                summary.aabb_max[axis] = source.aabbMax[axis];
+                summary.sphere_center[axis] = source.sphereCenter[axis];
+            }
+            summary.sphere_radius = source.sphereRadius;
+            if (!writer.AddTable(ModelTableType::ModelBoundsSummary, &summary, sizeof(summary), 0, &error))
+                return false;
+        }
+
+        ModelPackWriteInfo info;
+        info.model_name_index = model_name_index;
+        info.node_count = static_cast<uint32_t>(node_table.GetCount());
+        info.root_count = static_cast<uint32_t>(root_indices.GetCount());
+        info.primitive_count = static_cast<uint32_t>(primitive_table.GetCount());
+        info.material_count = static_cast<uint32_t>(material_table.GetCount());
+        info.geometry_count = static_cast<uint32_t>(geometry_table.GetCount());
+        if (!writer.Build(info, header, payload, &error))
+            return false;
+
+        ModelPackView view;
+        ModelPackDiagnostic diagnostic;
+        if (!ParseModelPack(&header, sizeof(header), payload.GetData(),
+                            static_cast<uint32_t>(payload.GetCount()), view, &diagnostic))
+        {
+            error = AnsiString("generated MDL4 failed validation: ")
+                  + GetModelPackErrorName(diagnostic.code)
+                  + " table=" + AnsiString::numberOf(diagnostic.table_type)
+                  + " row=" + AnsiString::numberOf(diagnostic.row);
+            return false;
+        }
+        return true;
+    }
+
+    bool WriteModelMiniPack(const OSString &path, const ModelPackHeader &header,
+                            const ValueArray<uint8_t> &payload, AnsiString &error)
+    {
+        constexpr char magic[] = "MiniPack";
+        constexpr char name_header[] = "ModelPackHeader";
+        constexpr char name_payload[] = "ModelPayload";
+        constexpr uint32_t version = 1;
+        constexpr uint32_t count = 2;
+        const uint32_t name_header_len = static_cast<uint32_t>(sizeof(name_header));
+        const uint32_t name_payload_len = static_cast<uint32_t>(sizeof(name_payload));
+        const uint32_t info_size = 8 + 1 + name_header_len + 1 + name_payload_len + 16;
+        const uint32_t header_bytes = sizeof(header);
+        const uint32_t payload_bytes = static_cast<uint32_t>(payload.GetCount());
+        ValueArray<uint8_t> out;
+        out.Add(reinterpret_cast<const uint8_t *>(magic), 8);
+        out.Add(reinterpret_cast<const uint8_t *>(&info_size), sizeof(info_size));
+        out.Add(reinterpret_cast<const uint8_t *>(&version), sizeof(version));
+        out.Add(reinterpret_cast<const uint8_t *>(&count), sizeof(count));
+        const uint8_t name_lengths[2] = {
+            static_cast<uint8_t>(name_header_len - 1),
+            static_cast<uint8_t>(name_payload_len - 1)
+        };
+        out.Add(name_lengths, 2);
+        out.Add(reinterpret_cast<const uint8_t *>(name_header), static_cast<int>(name_header_len));
+        out.Add(reinterpret_cast<const uint8_t *>(name_payload), static_cast<int>(name_payload_len));
+        uint32_t offsets[2] = { 0, header_bytes };
+        out.Add(reinterpret_cast<const uint8_t *>(offsets), sizeof(offsets));
+        uint32_t lengths[2] = { header_bytes, payload_bytes };
+        out.Add(reinterpret_cast<const uint8_t *>(lengths), sizeof(lengths));
+        out.Add(reinterpret_cast<const uint8_t *>(&header), sizeof(header));
+        if (payload_bytes > 0)
+            out.Add(payload.GetData(), static_cast<int>(payload_bytes));
+        if (out.GetCount() < 0 || out.GetCount() > INT_MAX)
+        {
+            error = "minipack exceeds supported size";
+            return false;
+        }
+        return WriteWholeFile(path, out.GetData(),
+                              static_cast<uint32_t>(out.GetCount()), error);
+    }
+
+    bool ReplaceSuffix(const U8String &source, const char *expected_suffix,
+                       const os_char *replacement, OSString &out)
+    {
+        const OSString path = ToOS(source);
+        const OSString suffix = ToOSString(expected_suffix);
+        if (!path.EndsWith(suffix))
+            return false;
+        out = path.SubString(0, path.Length() - suffix.Length()) + replacement;
+        return true;
+    }
+
+    bool GetBakePaths(const AssetIndexEntry &entry, OSString &source_rel,
+                      OSString &output_rel, AssetType &type)
+    {
+        source_rel = entry.is_baked && entry.HasSourceFile()
+            ? ToOS(entry.source_file)
+            : ToOS(entry.physical_path);
+        type = entry.type;
+        if (type == AssetType::Model)
+            return ReplaceSuffix(ToU8String(source_rel), ".model.toml", OS_TEXT(".model"), output_rel);
+        if (type == AssetType::MaterialRecipe)
+            return ReplaceSuffix(ToU8String(source_rel), ".recipe.toml", OS_TEXT(".recipe.fb"), output_rel);
+        if (type == AssetType::MaterialData)
+            return ReplaceSuffix(ToU8String(source_rel), ".material_data.toml",
+                                 OS_TEXT(".material_data.fb"), output_rel);
+        return false;
+    }
+
+    bool BakeOne(const Options &options, MountWork &mount, MountWorkArray &mounts,
+                 UnorderedMap<AnsiString, AnsiString> &recipe_names,
+                 const AssetIndexEntry &entry, BakeSummary &summary)
+    {
+        OSString source_rel;
+        OSString output_rel;
+        AssetType type = AssetType::Unknown;
+        if (!GetBakePaths(entry, source_rel, output_rel, type))
+            return true;
+
+        ++summary.considered;
+        const OSString source_path =
+            hgl::filesystem::JoinPathWithFilename(mount.root, source_rel);
+        const OSString output_path =
+            hgl::filesystem::JoinPathWithFilename(mount.root, output_rel);
+
+        if (!hgl::filesystem::FileCanRead(source_path))
+        {
+            GLogError(u8"源文件不存在: %ls", source_path.c_str());
+            ++summary.failed;
+            return false;
+        }
+        const uint64 source_size = entry.is_baked
+            ? entry.observed_source_size : entry.size;
+        const uint64 source_mtime = entry.is_baked
+            ? entry.observed_source_mtime : entry.mtime;
+
+        AnsiString error;
+        bool stale = options.force || !entry.is_baked || !entry.HasSourceFile()
+                  || !hgl::filesystem::FileExist(output_path)
+                  || entry.source_size != source_size
+                  || entry.source_mtime != source_mtime
+                  || entry.bake_time < source_mtime;
+
+        AnsiString source_hash;
+        if (options.verify_hash)
+        {
+            util::hash::Algorithm algorithm;
+            if (!ResolveHashAlgorithm(mount.hash_algorithm, algorithm, error)
+                || !ComputeFileContentHash(source_path, algorithm, source_hash, &error))
+            {
+                GLogError(u8"源文件哈希失败: %ls (%s)", source_path.c_str(), error.c_str());
+                ++summary.failed;
+                return false;
+            }
+            if (!entry.HasSourceHash() || entry.source_hash != source_hash)
+                stale = true;
+        }
+
+        if (!stale)
+        {
+            ++summary.skipped;
+            return true;
+        }
+
+        if (entry.is_baked && !options.force)
+            GLogInfo(u8"烘焙源已变化: %ls source_size=%llu/%llu source_mtime=%llu/%llu bake_time=%llu",
+                     source_rel.c_str(),
+                     static_cast<unsigned long long>(source_size),
+                     static_cast<unsigned long long>(entry.source_size),
+                     static_cast<unsigned long long>(source_mtime),
+                     static_cast<unsigned long long>(entry.source_mtime),
+                     static_cast<unsigned long long>(entry.bake_time));
+
+        if (options.dry_run)
+        {
+            GLogInfo(u8"[dry-run] 将烘焙 %ls -> %ls", source_path.c_str(), output_path.c_str());
+            ++summary.baked;
+            return true;
+        }
+
+        bool ok = false;
+        if (type == AssetType::Model)
+        {
+            serialize::Value root;
+            ValueArray<uint8_t> bytes;
+            ModelPackHeader header{};
+            ValueArray<uint8_t> payload;
+            if (ParseModelToml(source_path, root, bytes, error)
+                && BuildModelPackPayload(root, ToU8String(source_rel), mount,
+                                         mounts, header, payload, error))
+                ok = WriteModelMiniPack(output_path, header, payload, error);
+        }
+        else if (type == AssetType::MaterialRecipe)
+        {
+            ok = BakeRecipe(mount, mounts, recipe_names, ToU8String(source_rel),
+                            output_path, error);
+        }
+        else if (type == AssetType::MaterialData)
+        {
+            ok = BakeMaterialData(mount, ToU8String(source_rel), output_path,
+                                  entry.id, error);
+        }
+
+        if (!ok)
+        {
+            GLogError(u8"烘焙失败: %ls (%s)", source_path.c_str(), error.c_str());
+            ++summary.failed;
+            return false;
+        }
+
+        ++summary.baked;
+        GLogInfo(u8"已烘焙: %ls -> %ls", source_path.c_str(), output_path.c_str());
+        return true;
+    }
+
+    bool RefreshManifest(const Options &options, MountWork &mount, AnsiString &error)
+    {
+        UpdatePackOptions update;
+        update.root = mount.root;
+        update.compute_hash = options.verify_hash;
+        update.write_id = false;
+        update.check_only = false;
+        UpdatePackResult result;
+        if (!UpdatePack(update, result, nullptr, &error))
+            return false;
+
+        {
+            ManagedArray<AssetIndexEntry> entries;
+            result.new_table.GetAllEntries(entries);
+            for (int i = 0; i < entries.GetCount(); ++i)
+            {
+                AssetIndexEntry entry = *entries[i];
+                if (!entry.is_baked || !entry.HasSourceFile())
+                    continue;
+                const OSString source_path =
+                    hgl::filesystem::JoinPathWithFilename(mount.root, ToOS(entry.source_file));
+                if (!hgl::filesystem::FileCanRead(source_path))
+                {
+                    error = AnsiString("bake source disappeared: ") + ToAnsi(source_path);
+                    return false;
+                }
+                entry.source_size = entry.observed_source_size;
+                entry.source_mtime = entry.observed_source_mtime;
+                entry.bake_time = entry.mtime;
+                if (options.verify_hash)
+                {
+                    util::hash::Algorithm algorithm;
+                    if (!ResolveHashAlgorithm(result.canonical_algo, algorithm, error)
+                        || !ComputeFileContentHash(source_path, algorithm,
+                                                  entry.source_hash, &error))
+                        return false;
+                }
+                else
+                    entry.source_hash.Clear();
+                result.new_table.AddOrUpdate(entry);
+            }
+        }
+
+        AssetManifestInfo info = result.old_manifest;
+        return WritePackManifest(mount.root, result.new_table, info,
+                                 result.canonical_algo, &error);
+    }
+
+    bool BakeMount(const Options &options, MountWorkArray &mounts,
+                   MountWork &mount, BakeSummary &summary, AnsiString &error)
+    {
+        UnorderedMap<AnsiString, AnsiString> recipe_names;
+        if (!BuildRecipeNameIndex(mounts, recipe_names, error))
+            return false;
+
+        ManagedArray<AssetIndexEntry> entries;
+        mount.index.GetAllEntries(entries);
+        const int baked_before = summary.baked;
+        bool success = true;
+        for (int i = 0; i < entries.GetCount(); ++i)
+            if (!BakeOne(options, mount, mounts, recipe_names, *entries[i], summary))
+                success = false;
+
+        if (success && !options.dry_run && summary.baked > baked_before)
+        {
+            if (!RefreshManifest(options, mount, error))
+                return false;
+            AssetIndexTable refreshed;
+            AssetManifestInfo manifest;
+            bool found = false;
+            if (!LoadPackManifest(mount.root, refreshed, manifest, found, &error) || !found)
+                return false;
+            mount.index.CopyFrom(refreshed);
+        }
+        return success;
+    }
+}
+
+int main(int argc, char **argv)
+{
+    hgl::logger::InitLogger(OS_TEXT("AssetBakeTool"));
+    Options options;
+    if (!ParseOptions(argc, argv, options))
+    {
+        PrintUsage();
+        const AnsiString first_arg = argc > 1 ? AnsiString(argv[1]) : AnsiString();
+        return first_arg == "--help" || first_arg == "-h" ? 0 : 2;
+    }
+
+    MountWorkArray mounts;
+    AnsiString error;
+    if (!LoadMountIndexes(options, mounts, error))
+    {
+        GLogError(u8"资产挂载准备失败: %s", error.c_str());
+        return 1;
+    }
+
+    BakeSummary summary;
+    bool success = true;
+    for (int i = 0; i < mounts.GetCount(); ++i)
+    {
+        MountWork *mount = mounts[i];
+        if (!mount)
+            continue;
+        if (!BakeMount(options, mounts, *mount, summary, error))
+        {
+            GLogError(u8"挂载烘焙失败: %s (%s)", mount->name.c_str(), error.c_str());
+            success = false;
+        }
+    }
+
+    GLogInfo(u8"AssetBakeTool 完成: assets=%d baked=%d skipped=%d failed=%d dry_run=%d",
+             summary.considered, summary.baked, summary.skipped, summary.failed,
+             options.dry_run ? 1 : 0);
+    return success && summary.failed == 0 ? 0 : 1;
+}
