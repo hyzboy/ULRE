@@ -1,1 +1,4 @@
 CreateProject(VerifyAssetPipeline VerifyAssetPipeline.cpp)
+CreateProject(PhysicsCollisionExample PhysicsCollisionExample.cpp AssetProbe.h)
+CreateProject(SkinAnimExample SkinAnimExample.cpp AssetProbe.h)
+CreateProject(MorphTargetExample MorphTargetExample.cpp AssetProbe.h)
