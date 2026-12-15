@@ -1,0 +1,1 @@
+CreateProject(VerifyAssetPipeline VerifyAssetPipeline.cpp)
