@@ -246,6 +246,41 @@ namespace
         instance.Release();
     }
 
+    // ── 判据 3b：.model 包世界 AABB 反变换回节点局部空间 ──────────────────
+    // GLTFConvert 导出的 nodeBounds 是节点世界 AABB；运行时契约是节点局部空间。
+    // 若不归一化，子节点包围球会被再次乘 worldMatrix（二次平移）后在视锥边缘误剔。
+
+    void TestWorldBoundsNormalization()
+    {
+        StaticMeshNode node;
+        node.worldMatrix = glm::translate(Matrix4f(1.0f), Vector3f(2.0f, 0.0f, 0.0f));
+
+        AABB local_box;
+        local_box.SetMinMax(Vector3f(-1.0f, -1.0f, -1.0f), Vector3f(1.0f, 1.0f, 1.0f));
+
+        // 生产者口径：世界 AABB = local × worldMatrix（x ∈ [1,3]）
+        node.nodeBounds.SetFromAABB(local_box.Transformed(node.worldMatrix));
+        node.boundsValid = true;
+        EXPECT(NearlyEqual(node.nodeBounds.aabb.GetMin().x, 1.0f));
+        EXPECT(NearlyEqual(node.nodeBounds.aabb.GetMax().x, 3.0f));
+
+        NormalizeNodeBoundsToLocal(node);
+        EXPECT(NearlyEqual(node.nodeBounds.aabb.GetMin().x, -1.0f));
+        EXPECT(NearlyEqual(node.nodeBounds.aabb.GetMax().x, 1.0f));
+        EXPECT(NearlyEqual(node.nodeBounds.aabb.GetMin().y, -1.0f));
+        EXPECT(NearlyEqual(node.nodeBounds.aabb.GetMax().y, 1.0f));
+        EXPECT(NearlyEqual(node.nodeBounds.aabb.GetMin().z, -1.0f));
+        EXPECT(NearlyEqual(node.nodeBounds.aabb.GetMax().z, 1.0f));
+
+        // 奇异变换（零缩放）不可逆 ⇒ 清空包围盒（消费方按始终可见处理）
+        StaticMeshNode singular;
+        singular.worldMatrix = glm::scale(Matrix4f(1.0f), Vector3f(0.0f, 0.0f, 0.0f));
+        singular.nodeBounds.SetFromAABB(Vector3f(0.0f, 0.0f, 0.0f), Vector3f(1.0f, 1.0f, 1.0f));
+        singular.boundsValid = true;
+        NormalizeNodeBoundsToLocal(singular);
+        EXPECT(singular.nodeBounds.aabb.IsEmpty());
+    }
+
     // ── 判据 4：空节点集是合法输入 ───────────────────────────────────────
 
     void TestEmptyScene()
@@ -284,6 +319,7 @@ int main(int argc, char **argv)
     TestModelRefOwnerDetach();
     TestSkeletonWithoutBounds();
     TestAttachGuards();
+    TestWorldBoundsNormalization();
     TestEmptyScene();
 
     if (g_fail > 0)

@@ -34,10 +34,37 @@ struct StaticMeshNode
     Vector3f             translation     {};
     Quatf                rotation        { 1.0f, 0.0f, 0.0f, 0.0f };  ///< w,x,y,z
     Vector3f             scale           { 1.0f, 1.0f, 1.0f };
-    BoundingVolumes      nodeBounds;
+    BoundingVolumes      nodeBounds;                        ///< 节点**局部空间**包围体（.model 包内的世界 AABB 由装载器反变换回局部）
     bool                 boundsValid     = false;
     std::vector<int32_t> primitiveIndices;                  ///< 引用 StaticMesh::primitive_list 的下标
 };//struct StaticMeshNode
+
+/**
+ * 把节点的**模型根空间（世界）AABB**换算回节点局部空间。
+ *
+ * `.model` 包的节点包围盒是由顶点乘 worldMatrix 后取 min/max 得到的（GLTFConvert
+ * `ModelExportComputeBounds`），而运行时 `StaticMeshNode::nodeBounds` 的契约是节点局部空间
+ * （实例化/模板构建还会再乘 `worldMatrix`）。装载器在 ComposeNodeMatrices 之后调用本函数，
+ * 避免子模型包围体被二次变换后在视锥边缘提前剔除。
+ *
+ * 反变换后的 AABB 可能比原始局部 AABB 略宽松（保守，不会误剔）。奇异变换（行列式≈0）
+ * 无法求逆 ⇒ 清空包围盒，消费方按"无包围盒=始终可见"处理。
+ */
+inline void NormalizeNodeBoundsToLocal(StaticMeshNode &node)
+{
+    if (!node.boundsValid || node.nodeBounds.aabb.IsEmpty())
+        return;
+
+    if (glm::abs(glm::determinant(glm::mat3(node.worldMatrix))) <= 1e-12f)
+    {
+        node.nodeBounds.Clear();
+        return;
+    }
+
+    const math::Matrix4f inv_world = math::Inverse(node.worldMatrix);
+    const math::AABB local_box = node.nodeBounds.aabb.Transformed(inv_world);
+    node.nodeBounds.SetFromAABB(local_box);
+}
 
 using GeometryPtrSet        =OrderedSet<Geometry *>;
 using PipelinePtrSet        =OrderedSet<vk::Pipeline *>;

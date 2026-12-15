@@ -334,6 +334,14 @@ static bool TryLoadModel(
     // 产物只存局部 TRS（T5）⇒ local/world 矩阵由 ComposeNodeMatrices 组合得出
     ComposeNodeMatrices(scene_nodes);
 
+    // pack 中的节点包围盒是**节点世界（模型根空间）AABB**（GLTFConvert 先对顶点乘
+    // worldMatrix 再取 min/max，见 ModelExportComputeBounds / verify_transform_chain [C]）。
+    // 运行时 StaticMeshNode::nodeBounds 的契约是**节点局部空间**（实例化/模板构建会再乘
+    // node.worldMatrix 变换到模型根空间）。这里统一反变换回局部空间，避免子模型包围盒被
+    // 二次变换后在视锥边缘提前被剔除。
+    for (StaticMeshNode &node : scene_nodes)
+        NormalizeNodeBoundsToLocal(node);
+
     return true;
 }
 // ---- NameTable parser -------------------------------------------------------

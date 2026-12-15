@@ -149,7 +149,7 @@ public:
             "LSSELF",
             8,
             8,
-            { 1280, 720, 0, 2, 0x6D32ECBD52909298ull }
+            { 1280, 720, 0, 2, 0x7D5375082F6710ECull }
         });
     }
 
@@ -733,7 +733,7 @@ public:
         if (getenv("LS_SYNC") == nullptr)
             example_selfcheck_enabled = false;
 
-        example_config.expected_digest.fnv1a64 = pbr_mode_ ? 0x6D32ECBD52909298ull : 0xA99178FD2FA1B0C6ull;
+        example_config.expected_digest.fnv1a64 = pbr_mode_ ? 0x7D5375082F6710ECull : 0xA99178FD2FA1B0C6ull;
 
         ecs_context = GetECSContext();
 
