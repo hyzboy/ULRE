@@ -62,6 +62,10 @@ namespace hgl::ecs
         /// rh6-shadow：阴影附件用途登记被拒的 warn-once 闩（每进程一次，不阻断绘制）。
         bool shadow_use_refused_logged_ = false;
 
+        /// 单版本世界数据保护等待的累计观测（仅供基准/诊断，不参与决策）。
+        uint64_t prepare_wait_idle_calls_ = 0;
+        uint64_t prepare_wait_idle_ns_ = 0;
+
         MainFrameTopologyState main_frame_topology;
         RenderPassScopeState pass_scope;
         ScenePipelineMode scene_pipeline_mode = ScenePipelineMode::StandardLitCSM;
@@ -122,6 +126,10 @@ namespace hgl::ecs
 
         uint64_t GetRenderSubmissionSerial() const { return render_submission_serial; }
         void SetRenderSubmissionSerial(uint64_t s) { render_submission_serial = s; }
+
+        uint64_t GetPrepareWaitIdleCalls() const { return prepare_wait_idle_calls_; }
+        uint64_t GetPrepareWaitIdleNs() const { return prepare_wait_idle_ns_; }
+        void ResetPrepareWaitIdleStats() { prepare_wait_idle_calls_ = 0; prepare_wait_idle_ns_ = 0; }
         /// 帧计数（record 阶段推进，先于 RenderSubmit）：**非 GPU 完成凭据**。
         /// 禁止用于行退休/回收基准——用 WorldRenderEnvironment/WorldRenderData::
         /// GetGraphicsSubmitSerial()（成功提交数口径，R3-G）。

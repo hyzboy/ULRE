@@ -8,6 +8,7 @@
 #include<hgl/scene/module/RenderTargetManager.h>
 #include<hgl/scene/render/RenderTargetDesc.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
+#include<hgl/ecs/support/render/WorldRenderRunner.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
@@ -25,14 +26,19 @@ using namespace hgl::vk;
 static bool RunCase(GraphicsContext *graphics,OffscreenWorld *host,uint32_t count,uint32_t frames,bool per_frame)
 {
     auto *rtm=graphics->GetRenderTargetManager();
+    constexpr uint32_t kSlots=2;
     RenderTargetOwnership targets[8];
     for(uint32_t i=0;i<count;++i)
     {
         RenderTargetDesc d=RenderTargetDesc::OffscreenColorDepth(64,64,AnsiString("MultiframeBench.")+AnsiString::numberOf(i));
+        d.slot_count=kSlots;
         d.attachment_mode=per_frame?scene::RenderTargetAttachmentMode::PerFrame:scene::RenderTargetAttachmentMode::Shared;
         targets[i]=rtm->Create(d);
         if(!targets[i]) return false;
     }
+
+    WorldRenderRunner &runner=host->GetWorld()->Runner();
+    runner.ResetPrepareWaitIdleStats();
 
     double elapsed=0.0;
     for(uint32_t f=0;f<frames;++f)
@@ -48,8 +54,19 @@ static bool RunCase(GraphicsContext *graphics,OffscreenWorld *host,uint32_t coun
         }
         elapsed+=GetTimeSec()-t0;
     }
-    GLogInfo(u8"[MultiframeBench] rt=%u mode=%s frames=%u cpu_total_ms=%.3f cpu_avg_ms=%.3f",
-             count,per_frame?"PerFrame":"Shared",frames,elapsed*1000.0,elapsed*1000.0/frames);
+
+    const uint64_t wait_calls=runner.GetPrepareWaitIdleCalls();
+    const double wait_ms=double(runner.GetPrepareWaitIdleNs())/1000000.0;
+    const double post_wait_ms=elapsed*1000.0>wait_ms?elapsed*1000.0-wait_ms:0.0;
+    const size_t tracked_live=graphics->GetDevice() ? graphics->GetDevice()->GetTrackedObjectCount() : 0;
+    GLogInfo(u8"[MultiframeBench] rt=%u slots=%u mode=%s frames=%u inflight_max=1 "
+             "cpu_total_ms=%.3f cpu_avg_ms=%.3f wait_idle_calls=%llu wait_idle_total_ms=%.3f "
+             "wait_idle_avg_ms=%.3f post_wait_ms=%.3f tracked_objects_live=%llu",
+             count,kSlots,per_frame?"PerFrame":"Shared",frames,
+             elapsed*1000.0,elapsed*1000.0/double(frames),
+             static_cast<unsigned long long>(wait_calls),wait_ms,
+             wait_calls?wait_ms/double(wait_calls):0.0,post_wait_ms,
+             static_cast<unsigned long long>(tracked_live));
     for(uint32_t i=0;i<count;++i) targets[i].reset();
     return true;
 }
