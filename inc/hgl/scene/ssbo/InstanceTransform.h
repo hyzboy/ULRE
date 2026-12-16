@@ -62,8 +62,8 @@ namespace hgl::scene::ssbo
         InstanceSizeMode        size         = InstanceSizeMode::World;
 
         /// 几何局部参考半范围（X/Y，单位：几何本地单位）。
-        /// 仅 FixedPixelSize 有意义：本地盒 [-reference_extent, +reference_extent]
-        /// 对应当前实例 pixel_size 的屏幕像素宽高。2D 单位四边形取 (1,1)。
+        /// 仅 FixedPixelSize 有意义：本地 X 半宽与 Z 半高（+Y 为正面）
+        /// 对应当前实例 pixel_size 的屏幕像素宽高。XZ 平面单位四边形取 (1,1)。
         float reference_extent[2] = { 1.0f, 1.0f };
     };
 

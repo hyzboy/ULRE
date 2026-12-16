@@ -63,8 +63,10 @@ namespace hgl::mtl
         World = 0,              // 应用 LocalToWorld 矩阵（标准 3D / 2D L2W）
         CameraFacingFree,       // Billboard：朝向相机，无轴约束
         CameraFacingAxisY,      // Billboard：朝向相机，Y 轴固定
+        InstanceWorld,          // 批量实例：普通实例 TRS（位置/四元数/缩放），读实例记录
+        InstanceFaceCameraLocalY, // 批量实例：绕实例中心旋转，使本地 +Y 朝向相机，保持几何形状
 
-        ENUM_CLASS_RANGE(World, CameraFacingAxisY)
+        ENUM_CLASS_RANGE(World, InstanceFaceCameraLocalY)
     };
 
     // 名字↔值的唯一真源 = 本文件末尾的 `HGL_ENUM_BEGIN` 登记块（见 `EnumNameOf` / `EnumParse`）。
@@ -75,8 +77,9 @@ namespace hgl::mtl
     {
         World = 0,      // 世界空间缩放（普通 L2W 缩放）
         FixedPixelSize, // 固定像素大小（UI/HUD billboard）
+        InstanceFixedPixelSize, // 批量实例：每实例 vec2 像素宽高，独立于朝向策略
 
-        ENUM_CLASS_RANGE(World, FixedPixelSize)
+        ENUM_CLASS_RANGE(World, InstanceFixedPixelSize)
     };
 
     // 名字↔值的唯一真源 = 本文件末尾的 `HGL_ENUM_BEGIN` 登记块（见 `EnumNameOf` / `EnumParse`）。
@@ -198,11 +201,14 @@ HGL_ENUM_BEGIN(hgl::mtl::OrientationMode)
     HGL_ENUM_ITEM(World,              "应用 LocalToWorld 矩阵（标准 3D / 2D L2W）")
     HGL_ENUM_ITEM(CameraFacingFree,   "Billboard：朝向相机，无轴约束")
     HGL_ENUM_ITEM(CameraFacingAxisY,  "Billboard：朝向相机，Y 轴固定")
+        HGL_ENUM_ITEM(InstanceWorld, "批量实例：普通实例 TRS（读实例记录）")
+        HGL_ENUM_ITEM(InstanceFaceCameraLocalY, "批量实例：模型本地 +Y 朝向相机，保持几何形状")
 HGL_ENUM_END(hgl::mtl::OrientationMode)
 
 HGL_ENUM_BEGIN(hgl::mtl::ScaleMode)
     HGL_ENUM_ITEM(World,          "世界空间缩放（普通 L2W 缩放）")
     HGL_ENUM_ITEM(FixedPixelSize, "固定像素大小（UI/HUD billboard）")
+        HGL_ENUM_ITEM(InstanceFixedPixelSize, "批量实例：每实例 vec2 像素宽高（通用几何）")
 HGL_ENUM_END(hgl::mtl::ScaleMode)
 
 HGL_ENUM_BEGIN(hgl::mtl::ProjectionMode)

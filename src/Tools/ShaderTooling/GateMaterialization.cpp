@@ -344,6 +344,27 @@ namespace gate
             require_module(
                 mtl::VertexNodeConfigResolver::GetStage3ModulePath(facing),
                 "CameraFacingAxisY/FixedPixelSize");
+
+            // Instance transform strategies are independent and must select distinct modules.
+            mtl::VertexShaderNodeConfig inst_world = mtl::MakeDefault3DNodeConfig();
+            inst_world.orientation = mtl::OrientationMode::InstanceWorld;
+            require_module(
+                mtl::VertexNodeConfigResolver::GetStage3ModulePath(inst_world),
+                "InstanceWorld/World");
+
+            mtl::VertexShaderNodeConfig inst_facing = mtl::MakeDefault3DNodeConfig();
+            inst_facing.orientation = mtl::OrientationMode::InstanceFaceCameraLocalY;
+            inst_facing.scale = mtl::ScaleMode::World;
+            require_module(
+                mtl::VertexNodeConfigResolver::GetStage3ModulePath(inst_facing),
+                "InstanceFaceCameraLocalY/World");
+
+            mtl::VertexShaderNodeConfig inst_fixed = mtl::MakeDefault3DNodeConfig();
+            inst_fixed.orientation = mtl::OrientationMode::World;
+            inst_fixed.scale = mtl::ScaleMode::InstanceFixedPixelSize;
+            require_module(
+                mtl::VertexNodeConfigResolver::GetStage3ModulePath(inst_fixed),
+                "World/InstanceFixedPixelSize");
         }
 
         // 图不同 ⇒ 选中的模块必须不同（否则「图」就是个摆设）。

@@ -1,3 +1,8 @@
+// @ulre begin
+// @ulre name instance_transform_helpers
+// @ulre kind Utility
+// @ulre priority 0
+// @ulre end
 // Instance transform math shared by GPU-side batch material shaders.
 // Mirrors inc/hgl/scene/render/InstanceTransformMath.h.
 // Functions take explicit camera/geometry inputs so they work with both 2D and

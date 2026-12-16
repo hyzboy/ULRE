@@ -5442,7 +5442,7 @@ int main(int argc, char** argv)
               "M(data_vertex_count,      \"uint\",     uint32_t)",
               "data_vertex_count 未上 GPU（容量信息缺失，CPU 组 ICB 那套数据不完整）" },
             { "ShaderBufferSources.h", OS_TEXT("inc/hgl/mtl/ShaderBufferSources.h"),
-              "sizeof(MeshDrawParams) == 120",
+              "sizeof(MeshDrawParams) == 144",
               "行宽断言不是 120 B（9×4B 头 + 4B 填充 + 10×uint64）" },
             { "stage_body.glsl", OS_TEXT("ShaderLibrary/module/stage/stage_body.glsl"),
               "draw_params.is_indexed != 0u",

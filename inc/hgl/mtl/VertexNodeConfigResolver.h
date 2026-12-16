@@ -54,6 +54,26 @@ namespace hgl::mtl
 
         static const char *GetStage3ModulePath(const VertexShaderNodeConfig &cfg) noexcept
         {
+            // 批量实例变换：朝向策略与尺寸策略是独立选择，首期不组合。
+            if (cfg.orientation == OrientationMode::InstanceFaceCameraLocalY)
+            {
+                if (cfg.scale == ScaleMode::World)
+                    return "module/vertex/transform_instance_camera_facing.glsl";
+                return nullptr;
+            }
+
+            if (cfg.scale == ScaleMode::InstanceFixedPixelSize)
+            {
+                if (cfg.orientation == OrientationMode::World
+                 || cfg.orientation == OrientationMode::InstanceWorld)
+                    return "module/vertex/transform_instance_fixed_pixels.glsl";
+                return nullptr;
+            }
+
+            if (cfg.orientation == OrientationMode::InstanceWorld
+             && cfg.scale == ScaleMode::World)
+                return "module/vertex/transform_instance_world.glsl";
+
             if (cfg.orientation == OrientationMode::CameraFacingFree
              || cfg.orientation == OrientationMode::CameraFacingAxisY)
             {

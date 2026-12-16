@@ -18,6 +18,9 @@
 #include <hgl/ecs/support/line/SimpleLineCollectSystem.h>
 #include <hgl/ecs/support/line/SimpleLineBuildSystem.h>
 #include <hgl/ecs/support/line/SimpleLineRenderSystem.h>
+#include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include <hgl/ecs/support/instance/InstanceRenderSystem.h>
+#include <hgl/type/Smart.h>
 #include <hgl/ecs/systems/render/collect/SimpleLineStatsSystem.h>
 #include <hgl/ecs/support/text/TextRenderPipeline.h>
 #include <hgl/ecs/support/text/TextCollectSystem.h>
@@ -298,6 +301,15 @@ namespace hgl::ecs
             render_target_system->SetRenderContext(rc);
             render_target_system->SetRenderTarget(default_rt ? default_rt : ctx->Environment().GetRenderTarget());
         }
+
+        // 通用 GPU 批量实例管线：与内置渲染组共存；无批次时零开销。
+        if (!ctx->PipelineRegistry().Get(ecs::InstanceRenderPipeline::kName))
+        {
+            AutoDelete<ecs::InstanceRenderPipeline> pipeline(new ecs::InstanceRenderPipeline(ctx));
+            ctx->PipelineRegistry().Register(ecs::InstanceRenderPipeline::kName, pipeline.Finish());
+        }
+        EnsureSystem<ecs::InstanceBuildSystem>(ctx);
+        EnsureSystem<ecs::InstanceRenderSystem>(ctx);
     }
 
     bool EnsureSystemGroupSystems(ECSContext *ctx, SystemGroupID group, vk::IRenderTarget *default_rt)

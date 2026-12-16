@@ -36,7 +36,11 @@ namespace hgl::mtl
         M(addr_size,              "uint64_t", uint64_t) \
         M(addr_index,             "uint64_t", uint64_t) \
         M(addr_skin_joints,       "uint64_t", uint64_t) \
-        M(addr_skin_weights,      "uint64_t", uint64_t)
+        M(addr_skin_weights,      "uint64_t", uint64_t) \
+        M(addr_instance_transforms, "uint64_t", uint64_t) \
+        M(instance_transform_flags, "uint32_t", uint32_t) \
+        M(instance_reference_extent_x, "float", float) \
+        M(instance_reference_extent_y, "float", float)
 
     struct MeshDrawParams
     {
@@ -83,16 +87,19 @@ namespace hgl::mtl
             if (offsets[i] != i * 4u)
                 return false;
         }
-        // 全部基址字段必须 8B 连续（首字段需 8B 对齐 ⇒ 自 offset 40 起）
-        for (uint32 i = 9; i < kCount; ++i)
+        // 设备地址字段必须 8B 连续（首地址 offset 40，11 个 uint64 到 offset 127）
+        for (uint32 i = 9; i < 20; ++i)
         {
             if (offsets[i] != 40u + (i - 9u) * 8u)
                 return false;
         }
-        return sizeof(MeshDrawParams) == 120;
+        // 实例变换尾部标量字段从 offset 128 起逐字段 4B 连续
+        if (offsets[20] != 128u || offsets[21] != 132u || offsets[22] != 136u)
+            return false;
+        return sizeof(MeshDrawParams) == 144;
     }
     static_assert(MeshDrawParamsLayoutValid(),
-        "MeshDrawParams 布局必须与 GLSL std430 声明逐字段一致（36B 头部 + 4B 填充 + 10×uint64 基址 = 120B）");
+        "MeshDrawParams 布局必须与 GLSL std430 声明逐字段一致（36B 头部 + 4B 填充 + 11×uint64 地址 + 16B 实例参数 = 144B）");
 
     // mesh per-draw 命令参数行（IndirectMeshDraw）：
     // 几何体的 112B 顶点流参数与 BDA 已池化在全局 GlobalSSBOBufferRegistry 中，

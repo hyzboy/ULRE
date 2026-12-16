@@ -27,8 +27,8 @@
    - 朝向策略为覆盖式旋转：`rotation` 字段在 FaceCameraLocalY 下不参与。资产默认正面为本地 `+Y`。
    - 相机位置与实例中心重合时使用相机 view line 反向或单位朝向作为明确退化输出，不产生 NaN。
 3. `size = World`：`scale` 直接作用于几何本地坐标。
-4. `size = FixedPixelSize`：每实例 `pixel_size` 表示本地参考盒 `[-reference_extent, +reference_extent]`（X/Y）在屏幕上的目标像素宽高。
-   - `reference_extent` 是批次/几何元数据（单位四边形的本地范围通常为 `(1,1)`）；必须两轴为正。
+4. `size = FixedPixelSize`：每实例 `pixel_size` 表示模型本地参考范围在屏幕上的目标像素宽高：宽对应本地 `X`（`[-reference_extent.x, +reference_extent.x]`），高对应本地 `Z`（`[-reference_extent.y, +reference_extent.y]`）；本地 Y 作为正面深度轴不决定屏幕宽高。
+   - `reference_extent` 是批次/几何元数据（以本地 +Y 为正面、XZ 平面的单位四边形取 `(1,1)`）；必须两轴为正。
    - 在中心深度换算世界单位/像素；正交投影使用投影矩阵的线性尺度，透视投影考虑中心 `clip.w` 深度；结果保留深度 `clip.z/clip.w`。
    - `scale` 在 FixedPixelSize 下不作为屏幕尺寸来源（可用作几何自身形状参数由实现明确记录）。
    - 该项是通用实例能力，不限制于 2D 图元或粒子；任意 3D 几何只要给出其参考范围即可使用。

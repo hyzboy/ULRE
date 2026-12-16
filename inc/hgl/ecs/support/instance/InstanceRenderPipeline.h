@@ -1,0 +1,98 @@
+#pragma once
+
+#include<hgl/type/ManagedArray.h>
+#include<hgl/type/String.h>
+#include<hgl/type/ValueArray.h>
+#include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
+#include<hgl/scene/render/InstanceBatch.h>
+#include<hgl/mtl/PipelineConfig.h>
+#include<hgl/vk/VkContractAliases.h>
+#include<hgl/vk/VkFwd.h>
+#include<cstdint>
+
+namespace hgl::ecs
+{
+    class ECSContext;
+
+    /// Generic GPU instance render pipeline.
+    ///
+    /// Batches are explicit compact records (InstanceBatch); no per-instance ECS
+    /// entity/TransformAccessor is created. The three supported first-phase modes
+    /// are separate shader/pipeline variants:
+    ///   0. InstanceWorld            + World
+    ///   1. InstanceFaceCameraLocalY + World
+    ///   2. InstanceWorld            + InstanceFixedPixelSize
+    /// Facing + fixed-pixel is rejected; orientation and size are independent.
+    class InstanceRenderPipeline final : public RenderPipelineBase
+    {
+    public:
+
+        static const AnsiString kName;
+        static constexpr uint32_t kMaxInstanceBatches = 256u;
+
+        struct BatchRecord
+        {
+            scene::InstanceBatch batch;
+            AnsiString name;
+            uint32_t draw_param_row_id = 0u;
+            uint32_t shader_mode = 0u;
+            bool enabled = true;
+        };
+
+    private:
+
+        struct ModeResources
+        {
+            vk::ShaderProgram *program = nullptr;
+            vk::Pipeline *pipeline = nullptr;
+            vk::RenderPass *render_pass = nullptr;
+            PipelineHandle pipeline_handle{};
+        };
+
+        ECSContext *context_ = nullptr;
+        vk::Device *device_ = nullptr;
+        scene::BufferManager *buffer_manager_ = nullptr;
+        scene::Geometry *geometry_ = nullptr;
+        vk::Buffer *mesh_draw_commands_ = nullptr;
+        bool initialized_ = false;
+        bool shutdown_deferred_ = false;
+
+        ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
+        ModeResources modes_[3];
+        ManagedArray<BatchRecord> batches_;
+
+        bool Initialize();
+        ModeResources *GetModeResources(uint32_t mode);
+        void ReleaseModeResources();
+        static uint32_t ResolveShaderMode(const scene::ssbo::InstanceTransformBatchConfig &config);
+
+    public:
+
+        explicit InstanceRenderPipeline(ECSContext *context);
+        ~InstanceRenderPipeline() override;
+
+        const AnsiString &GetName() const override;
+        ECSContext *GetWorld() const override;
+
+        bool PrepareFrame() override;
+        void RunCollect() override {}
+        void RunCull() override {}
+        void RunSort() override {}
+        void RunBuild() override;
+        void RunSync() override {}
+        void Render(vk::RenderCmdBuffer *cmd) override;
+        void Shutdown() override;
+
+        /// Add a batch. Returns batch index in [0, kMaxInstanceBatches) or UINT32_MAX on failure.
+        uint32_t CreateBatch(const scene::ssbo::InstanceTransformBatchConfig &config,
+                             uint32_t capacity,
+                             const char *debug_name = nullptr,
+                             bool enabled = true);
+
+        scene::InstanceBatch *GetBatch(uint32_t index);
+        const scene::InstanceBatch *GetBatch(uint32_t index) const;
+        void SetBatchEnabled(uint32_t index, bool enabled);
+        uint32_t GetBatchCount() const { return static_cast<uint32_t>(batches_.GetCount()); }
+    };
+}//namespace hgl::ecs
+

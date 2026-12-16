@@ -1,0 +1,160 @@
+// GPUInstanceBatch —— 通用 GPU 批量实例变换演示（共享单位四边形）。
+//
+// 三种互相独立的批次模式：
+//   GIB_MODE=0 : InstanceWorld + World（普通实例 TRS）
+//   GIB_MODE=1 : InstanceFaceCameraLocalY + World（仅面向屏幕，保持世界尺寸）
+//   GIB_MODE=2 : InstanceWorld + InstanceFixedPixelSize（仅固定屏幕像素尺寸）
+//
+// 不创建逐实例 ECS Entity/TransformAccessor；CPU 只上传紧凑 InstanceTransformRow。
+// 使用 GIB_FRAMES=N 做有界运行。
+
+#include<hgl/app/WorkManager.h>
+#include<hgl/ecs/core/Context.h>
+#include<hgl/ecs/core/entity/Entity.h>
+#include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include<hgl/ecs/components/CameraControlMode.h>
+#include<hgl/ecs/systems/tick/CameraSystem.h>
+#include<hgl/scene/ssbo/InstanceTransform.h>
+#include<hgl/scene/render/InstanceBatch.h>
+#include<hgl/color/Color.h>
+#include<hgl/log/Log.h>
+#include "../Shared/ExampleAppBase.h"
+#include<glm/glm.hpp>
+#include<glm/gtc/quaternion.hpp>
+#include<cstdlib>
+#include<cstring>
+
+using namespace hgl;
+using namespace hgl::app;
+using namespace hgl::graph;
+using namespace hgl::vk;
+using namespace hgl::scene;
+using namespace hgl::ecs;
+
+namespace
+{
+    constexpr uint32_t kInstanceCount = 24u;
+}
+
+class GPUInstanceBatchApp final : public ulre_example::ExampleAppBase
+{
+    ECSContext *ecs_context = nullptr;
+    InstanceRenderPipeline *pipeline = nullptr;
+    uint32_t batch_index = UINT32_MAX;
+    uint32_t mode = 0u;
+
+    bool InitCamera()
+    {
+        if (!ecs_context || !ecs_context->EnsureCameraSystem())
+            return false;
+
+        Entity *camera_entity = ecs_context->CreateEntity<Entity>("MainCamera");
+        auto *camera = ecs_context->GetOrCreateCamera(camera_entity);
+        camera->control_mode = CameraControlMode::ViewModel;
+        camera->target = math::Vector3f(0.0f, 0.0f, 0.0f);
+        camera->distance = 8.0f;
+        camera->yaw = 25.0f;
+        camera->pitch = -20.0f;
+        camera->is_main_camera = true;
+        camera->matrix_dirty = true;
+        camera->viewport_info = GetViewportInfo();
+        return true;
+    }
+
+public:
+    GPUInstanceBatchApp()
+    {
+        ulre_example::ExampleConfig cfg;
+        cfg.env_prefix = "GIB";
+        cfg.selfcheck_frame = 3;
+        cfg.dump_frame = 3;
+        SetupExampleConfig(cfg);
+    }
+
+    bool OnInit() override
+    {
+        SetClearColor(Color4f(0.08f, 0.10f, 0.14f, 1.0f));
+
+        ecs_context = GetECSContext();
+        if (!ecs_context || !InitCamera())
+            return false;
+
+        pipeline = dynamic_cast<InstanceRenderPipeline *>(
+            ecs_context->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+        if (!pipeline)
+        {
+            GLogError(u8"[GPUInstanceBatch] InstanceRenderPipeline 未注册");
+            return false;
+        }
+
+        if (const char *mode_env = getenv("GIB_MODE"))
+            mode = static_cast<uint32_t>(atoi(mode_env));
+        if (mode > 2u)
+            mode = 0u;
+
+        ssbo::InstanceTransformBatchConfig config{};
+        if (mode == 1u)
+            config.orientation = ssbo::InstanceOrientationMode::FaceCameraLocalY;
+        else if (mode == 2u)
+            config.size = ssbo::InstanceSizeMode::FixedPixelSize;
+
+        batch_index = pipeline->CreateBatch(config, kInstanceCount, "GPUInstanceBatch.Demo");
+        if (batch_index == UINT32_MAX)
+            return false;
+
+        InstanceBatch *batch = pipeline->GetBatch(batch_index);
+        if (!batch)
+            return false;
+
+        for (uint32_t i = 0u; i < kInstanceCount; ++i)
+        {
+            const uint32_t col = i % 6u;
+            const uint32_t row = i / 6u;
+
+            ssbo::InstanceTransformRow instance{};
+            if (mode == 2u)
+            {
+                // Fixed-pixel mode: pixel_size controls final screen size; positions are world space.
+                instance.position[0] = (static_cast<float>(col) - 2.5f) * 1.8f;
+                instance.position[1] = 0.0f;
+                instance.position[2] = (1.5f - static_cast<float>(row)) * 1.8f;
+                instance.pixel_size[0] = 34.0f + static_cast<float>((col * 7u + row * 5u) % 5u) * 14.0f;
+                instance.pixel_size[1] = 24.0f + static_cast<float>((col * 3u + row * 9u) % 4u) * 12.0f;
+                instance.texture_layer = i;
+            }
+            else
+            {
+                instance.position[0] = (static_cast<float>(col) - 2.5f) * 1.8f;
+                instance.position[1] = 0.0f;
+                instance.position[2] = (1.5f - static_cast<float>(row)) * 1.8f;
+                instance.scale[0] = 0.45f;
+                instance.scale[1] = 0.45f;
+                instance.scale[2] = 0.45f;
+                instance.rotation[0] = 0.0f;
+                instance.rotation[1] = 0.0f;
+                instance.rotation[2] = 0.0f;
+                instance.rotation[3] = 1.0f;
+                instance.pixel_size[0] = 48.0f;
+                instance.pixel_size[1] = 32.0f;
+                instance.texture_layer = i;
+            }
+
+            if (batch->AddInstance(instance) == InstanceBatch::InvalidInstanceIndex)
+            {
+                GLogError(u8"[GPUInstanceBatch] AddInstance 失败 index=%u", i);
+                return false;
+            }
+        }
+
+        GLogInfo(u8"[GPUInstanceBatch] mode=%u batches=1 instances=%u", mode, kInstanceCount);
+        return true;
+    }
+
+};
+
+int os_main(int argc, os_char **argv)
+{
+    return RunFramework<GPUInstanceBatchApp>(
+        OS_TEXT("GPU Instance Batch (World / CameraFacing / FixedPixel)"),
+        argc, argv, 1280, 720);
+}

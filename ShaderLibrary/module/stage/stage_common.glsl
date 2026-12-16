@@ -41,6 +41,10 @@ struct MeshDrawParams
     uint64_t addr_index;
     uint64_t addr_skin_joints;
     uint64_t addr_skin_weights;
+    uint64_t addr_instance_transforms;
+    uint instance_transform_flags;
+    float instance_reference_extent_x;
+    float instance_reference_extent_y;
 };
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer MeshDrawParamsRef { MeshDrawParams rows[]; };
 
