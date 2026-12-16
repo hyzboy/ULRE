@@ -130,7 +130,8 @@ vk::Texture2D *TextureManager::CreateTexture2D(vk::TextureCreateInfo *tci)
 
         texture_cmd_buf->End();
 
-        SubmitTexture(texture_cmd_buf);
+        if(SubmitTexture(texture_cmd_buf))
+            tex->MarkContentChanged();
 
         vk::BufferLifecycleAccess::Destroy(tci->buffer);
     }
@@ -248,10 +249,12 @@ bool TextureManager::ChangeTexture2D(vk::Texture2D *tex,vk::Buffer *buf_dev,cons
     }
 
     texture_cmd_buf->Begin();
-    bool result=CopyBufferToImage2D(tex,buf,buffer_image_copy,ir_count,destinationStage);
+    const bool copied=CopyBufferToImage2D(tex,buf,buffer_image_copy,ir_count,destinationStage);
     texture_cmd_buf->End();
-    SubmitTexture(texture_cmd_buf);
-    return result;
+    const bool submitted=SubmitTexture(texture_cmd_buf);
+    if(copied&&submitted)
+        tex->MarkContentChanged();
+    return copied&&submitted;
 }
 
 bool TextureManager::ChangeTexture2D(vk::Texture2D *tex,vk::Buffer *buf,const RectScope2ui &scope,VkPipelineStageFlags2 destinationStage)
@@ -267,10 +270,12 @@ bool TextureManager::ChangeTexture2D(vk::Texture2D *tex,vk::Buffer *buf,const Re
     BufferImageCopy buffer_image_copy(tex,scope);
 
     texture_cmd_buf->Begin();
-    bool result=CopyBufferToImage2D(tex,vk_buf,&buffer_image_copy,1,destinationStage);
+    const bool copied=CopyBufferToImage2D(tex,vk_buf,&buffer_image_copy,1,destinationStage);
     texture_cmd_buf->End();
-    SubmitTexture(texture_cmd_buf);
-    return result;
+    const bool submitted=SubmitTexture(texture_cmd_buf);
+    if(copied&&submitted)
+        tex->MarkContentChanged();
+    return copied&&submitted;
 }
 
 bool TextureManager::ChangeTexture2D(vk::Texture2D *tex,const void *data,const VkDeviceSize size,const RectScope2ui &scope,VkPipelineStageFlags2 destinationStage)

@@ -20,6 +20,7 @@ protected:
     TextureOwner *owner;
     TextureID texture_id;
     uint64_t unique_id_=0;
+    uint64_t content_revision_=0;
 
     TextureData *data;
 
@@ -36,6 +37,7 @@ public:
     TextureOwner *              GetOwner            ()      {return owner;}
     const TextureID             GetID               ()const noexcept {return texture_id;}
     uint64_t                    GetUniqueID         ()const noexcept {return unique_id_;}
+    uint64_t                    GetContentRevision  ()const noexcept {return content_revision_;}
 
     /**
      * 绑定本纹理的图像分配句柄。**一次性**：同值重复调用幂等返回 true，
@@ -113,6 +115,15 @@ protected:
      * 在这里放开一句 `delete` 就等于把设备状态赌在析构顺序上。
      */
     friend class ::hgl::scene::TextureManager;
+
+    /// Marks a completed, synchronous content publication. Never advance this
+    /// when a copy was merely recorded or failed.
+    void MarkContentChanged() noexcept
+    {
+        ++content_revision_;
+        if(content_revision_==0)
+            ++content_revision_;
+    }
 
     Texture(TextureOwner *tm,const TextureID &id,TextureData *td)
     {

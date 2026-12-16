@@ -130,10 +130,12 @@ bool TextureManager::ChangeTexture2DArray(vk::Texture2DArray *tex,vk::Buffer *bu
     BufferImageCopy buffer_image_copy(tex,scope,base_layer,layer_count);
 
     texture_cmd_buf->Begin();
-    bool result=CopyBufferToImage(tex,buf,&buffer_image_copy,1,base_layer,layer_count,destinationStage);
+    const bool copied=CopyBufferToImage(tex,buf,&buffer_image_copy,1,base_layer,layer_count,destinationStage);
     texture_cmd_buf->End();
-    SubmitTexture(texture_cmd_buf);
-    return result;
+    const bool submitted=SubmitTexture(texture_cmd_buf);
+    if(copied&&submitted)
+        tex->MarkContentChanged();
+    return copied&&submitted;
 }
 
 bool TextureManager::ChangeTexture2DArrayMipmaps(vk::Texture2DArray *tex,vk::Buffer *buf_dev,const VkExtent3D &extent,const uint32_t top_mipmap_bytes,const uint32_t base_layer,const uint32_t layer_count,VkPipelineStageFlags2 destinationStage)
@@ -205,10 +207,12 @@ bool TextureManager::ChangeTexture2DArrayMipmaps(vk::Texture2DArray *tex,vk::Buf
     const VkBuffer buf=buf_dev->GetBuffer();
 
     texture_cmd_buf->Begin();
-    bool result=CopyBufferToImage(tex,buf,bic_list,mip_levels,base_layer,layer_count,destinationStage);
+    const bool copied=CopyBufferToImage(tex,buf,bic_list,mip_levels,base_layer,layer_count,destinationStage);
     texture_cmd_buf->End();
-    SubmitTexture(texture_cmd_buf);
-    return result;
+    const bool submitted=SubmitTexture(texture_cmd_buf);
+    if(copied&&submitted)
+        tex->MarkContentChanged();
+    return copied&&submitted;
 }
 
 bool TextureManager::GenerateTexture2DArrayMipmaps(vk::Texture2DArray *tex, const uint32_t layer)
@@ -252,6 +256,9 @@ bool TextureManager::GenerateTexture2DArrayMipmaps(vk::Texture2DArray *tex, cons
                     layer,
                     1);
     texture_cmd_buf->End();
-    return SubmitTexture(texture_cmd_buf);
+    const bool submitted=SubmitTexture(texture_cmd_buf);
+    if(submitted)
+        tex->MarkContentChanged();
+    return submitted;
 }
 }//namespace hgl::scene

@@ -727,21 +727,84 @@ namespace hgl::ecs
 
     uint64_t InstanceRenderPipeline::GetShadowCasterRevision()
     {
+        auto *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
+        scene::TextureManager *tex_mgr = gc ? gc->GetTextureManager() : nullptr;
+
+        auto same_snapshot = [](const ShadowCasterSnapshot &a, const ShadowCasterSnapshot &b) {
+            return a.relevant == b.relevant
+                && a.enabled == b.enabled
+                && a.data_revision == b.data_revision
+                && a.generation == b.generation
+                && a.coverage == b.coverage
+                && a.texture == b.texture
+                && a.texture_ready == b.texture_ready
+                && a.texture_unique_id == b.texture_unique_id
+                && a.texture_content_revision == b.texture_content_revision
+                && a.texture_layer_count == b.texture_layer_count
+                && a.shadow_culling_enabled == b.shadow_culling_enabled
+                && a.shadow_min_pixels == b.shadow_min_pixels;
+        };
+
         for (int i = 0; i < batches_.GetCount(); ++i)
         {
             BatchRecord *record = batches_[i];
             if (!record)
                 continue;
+
             const scene::InstanceBatch &batch = record->batch;
-            if (record->shadow_seen_revision != batch.GetDataRevision()
-             || record->shadow_seen_generation != batch.GetGeneration()
-             || record->shadow_seen_enabled != record->enabled)
+            ShadowCasterSnapshot current;
+            const auto &config = batch.GetConfig();
+            current.relevant = SupportsShadowCasting(config);
+
+            if (current.relevant)
             {
-                record->shadow_seen_revision = batch.GetDataRevision();
-                record->shadow_seen_generation = batch.GetGeneration();
-                record->shadow_seen_enabled = record->enabled;
-                ++shadow_caster_revision_;
+                current.enabled = record->enabled;
+                if (current.enabled)
+                {
+                    current.data_revision = batch.GetDataRevision();
+                    current.generation = batch.GetGeneration();
+                    current.coverage = record->coverage_mode;
+                    current.texture = record->texture_array;
+                    current.shadow_culling_enabled = small_object_culling_.shadow_enabled;
+                    current.shadow_min_pixels = current.shadow_culling_enabled
+                        ? small_object_culling_.shadow_min_shadow_pixels : 0.0f;
+
+                    if (current.texture.IsValid() && tex_mgr)
+                    {
+                        const scene::TextureAsset *asset = tex_mgr->ResolveTextureAsset(current.texture);
+                        auto *array_tex = (asset && asset->IsReady())
+                            ? dynamic_cast<vk::Texture2DArray *>(asset->GetTexture()) : nullptr;
+                        if (array_tex)
+                        {
+                            const uint32_t layers = array_tex->GetLayer();
+                            if (layers > 0u
+                             && batch.FindInvalidTextureLayer(layers) == scene::InstanceBatch::InvalidInstanceIndex)
+                            {
+                                current.texture_ready = true;
+                                current.texture_unique_id = array_tex->GetUniqueID();
+                                current.texture_layer_count = layers;
+                                current.texture_content_revision = current.coverage == InstanceCoverageMode::Opaque
+                                    ? 0u : array_tex->GetContentRevision();
+                            }
+                        }
+                    }
+                }
             }
+
+            ShadowCasterSnapshot &seen = record->shadow_snapshot;
+            if (!seen.initialized)
+            {
+                current.initialized = true;
+                seen = current;
+                if (current.relevant && current.enabled)
+                    ++shadow_caster_revision_;
+                continue;
+            }
+
+            current.initialized = true;
+            if ((seen.relevant || current.relevant) && !same_snapshot(seen, current))
+                ++shadow_caster_revision_;
+            seen = current;
         }
         return shadow_caster_revision_;
     }

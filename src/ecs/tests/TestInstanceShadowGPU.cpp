@@ -283,6 +283,142 @@ int main()
             ok = Check(opaque_pixels > 16u && dither_pixels < opaque_pixels,
                        "dither did not reduce transparent layer coverage") && ok;
         }
+
+        // Static cascade 1 resource-state and content-revision coverage.
+        auto upload_layer_alpha = [&](const uint32_t layer, const uint8_t alpha) -> bool {
+            if (!tex_mgr || !array)
+                return false;
+            ValueArray<uint8_t> texels;
+            for (uint32_t i = 0u; i < 4u * 4u; ++i)
+            {
+                const uint8_t pixel[4] = { 255u, 255u, 255u, alpha };
+                texels.Add(pixel, 4);
+            }
+            vk::Buffer *upload = app.GetDevice()->CreateSSBO(
+                AnsiString("InstanceStaticCascadeUpload"),
+                static_cast<VkDeviceSize>(texels.GetCount()),
+                texels.GetData(), vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive,
+                vk::BufferUpdateClass::Default);
+            RectScope2ui scope;
+            scope.Width = 4u;
+            scope.Height = 4u;
+            const bool changed = upload && tex_mgr->ChangeTexture2DArray(array, upload, scope, layer, 1u);
+            if (upload)
+                vk::BufferLifecycleAccess::Destroy(upload);
+            return changed;
+        };
+
+        IRenderTarget *cascade1 = shadow ? shadow->GetCascadeRenderTarget(1) : nullptr;
+        scene::CascadedShadowController *controller = shadow ? shadow->GetShadowController() : nullptr;
+        ok = Check(cascade1 && controller, "static cascade target/controller unavailable") && ok;
+
+        uint32_t c1_index = UINT32_MAX;
+        InstanceBatch *c1_batch = nullptr;
+        if (ok)
+        {
+            ssbo::InstanceTransformBatchConfig c1_cfg;
+            c1_cfg.orientation = ssbo::InstanceOrientationMode::World;
+            c1_cfg.size = ssbo::InstanceSizeMode::World;
+            c1_cfg.mobility = ssbo::InstanceBatchMobility::Static;
+            c1_index = pipeline->CreateBatch(c1_cfg, 1, "StaticCascadeOneProbe", true,
+                                             InstancePrimitiveType::Cube);
+            c1_batch = pipeline->GetBatch(c1_index);
+            ssbo::InstanceTransformRow row;
+            row.position[0] = 15.0f;
+            row.scale[0] = row.scale[1] = row.scale[2] = 1.5f;
+            row.texture_layer = 1u;
+            ok = Check(c1_batch && c1_batch->AddInstance(row) == 0u
+                    && pipeline->SetBatchTextureArray(c1_index, array_handle)
+                    && pipeline->SetBatchCoverage(c1_index,
+                           InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
+                       "cascade 1 static probe setup failed") && ok;
+        }
+
+        if (ok)
+        {
+            for (uint32_t i = 0; i < 4; ++i)
+                frame();
+            ok = Check(CountShadowDepth(cascade1, 256, 256, true),
+                       "static caster missing from cascade 1") && ok;
+
+            const uint32_t inv_stable = controller->GetInvalidateCallCount();
+            const uint32_t full_stable = controller->GetFullUpdateCallCount(1);
+            for (uint32_t i = 0; i < 3; ++i)
+                frame();
+            ok = Check(controller->GetInvalidateCallCount() == inv_stable
+                    && controller->GetFullUpdateCallCount(1) == full_stable,
+                       "stable static cascade kept invalidating") && ok;
+
+            TextureAsset *array_asset = tex_mgr ? tex_mgr->ResolveTextureAsset(array_handle) : nullptr;
+            ok = Check(array_asset != nullptr, "texture array asset unavailable") && ok;
+            if (array_asset)
+            {
+                array_asset->FailAsyncLoad("static cascade readiness probe");
+                for (uint32_t i = 0; i < 2; ++i)
+                    frame();
+                ok = Check(controller->GetInvalidateCallCount() == inv_stable + 1u,
+                           "unavailable texture did not invalidate static cascade once") && ok;
+                ok = Check(CountShadowDepth(cascade1, 256, 256, false),
+                           "stale shadow remained while texture unavailable") && ok;
+
+                ok = Check(array_asset->CommitAsyncTexture(array), "texture readiness restore failed") && ok;
+                for (uint32_t i = 0; i < 2; ++i)
+                    frame();
+                ok = Check(controller->GetInvalidateCallCount() == inv_stable + 2u,
+                           "texture readiness did not invalidate static cascade once") && ok;
+                ok = Check(CountShadowDepth(cascade1, 256, 256, true),
+                           "shadow did not return after texture became ready") && ok;
+
+                const uint32_t inv_ready = controller->GetInvalidateCallCount();
+                for (uint32_t i = 0; i < 2; ++i)
+                    frame();
+                ok = Check(controller->GetInvalidateCallCount() == inv_ready,
+                           "ready texture kept invalidating static cascade") && ok;
+
+                ssbo::InstanceTransformRow row = *c1_batch->GetInstance(0);
+                row.texture_layer = 0u;
+                ok = Check(c1_batch->SetInstance(0u, row), "static layer switch failed") && ok;
+                for (uint32_t i = 0; i < 2; ++i)
+                    frame();
+                ok = Check(controller->GetInvalidateCallCount() == inv_ready + 1u
+                        && CountShadowDepth(cascade1, 256, 256, false),
+                           "static layer switch did not clear cascade 1 depth") && ok;
+
+                const uint32_t inv_layer = controller->GetInvalidateCallCount();
+                ok = Check(upload_layer_alpha(0u, 255u), "opaque layer content upload failed") && ok;
+                for (uint32_t i = 0; i < 2; ++i)
+                    frame();
+                ok = Check(controller->GetInvalidateCallCount() == inv_layer + 1u,
+                           "alpha content rewrite did not invalidate static cascade") && ok;
+                ok = Check(CountShadowDepth(cascade1, 256, 256, true),
+                           "rewritten opaque layer did not restore cascade 1 depth") && ok;
+
+                const uint32_t inv_opaque = controller->GetInvalidateCallCount();
+                ok = Check(upload_layer_alpha(0u, 0u), "transparent layer content upload failed") && ok;
+                for (uint32_t i = 0; i < 2; ++i)
+                    frame();
+                ok = Check(controller->GetInvalidateCallCount() == inv_opaque + 1u
+                        && CountShadowDepth(cascade1, 256, 256, false),
+                           "rewritten transparent layer left stale cascade 1 depth") && ok;
+
+                ok = Check(pipeline->SetBatchCoverage(c1_index, InstanceRenderPipeline::InstanceCoverageMode::Opaque),
+                           "static coverage switch failed") && ok;
+                for (uint32_t i = 0; i < 2; ++i)
+                    frame();
+                ok = Check(controller->GetInvalidateCallCount() == inv_opaque + 2u
+                        && CountShadowDepth(cascade1, 256, 256, true),
+                           "coverage switch did not update static cascade") && ok;
+
+                row.texture_layer = 1u;
+                ok = Check(c1_batch->SetInstance(0u, row)
+                        && pipeline->SetBatchCoverage(c1_index, InstanceRenderPipeline::InstanceCoverageMode::AlphaTest),
+                           "static probe restore failed") && ok;
+                for (uint32_t i = 0; i < 2; ++i)
+                    frame();
+                ok = Check(CountShadowDepth(cascade1, 256, 256, true),
+                           "restored static cascade probe missing") && ok;
+            }
+        }
     }
 
     if (shadow)

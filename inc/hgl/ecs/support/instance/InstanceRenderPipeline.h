@@ -56,6 +56,23 @@ namespace hgl::ecs
             float shadow_min_shadow_pixels = 0.0f;
         };
 
+        struct ShadowCasterSnapshot
+        {
+            bool initialized = false;
+            bool relevant = false;
+            bool enabled = false;
+            uint64_t data_revision = 0u;
+            uint64_t generation = 0u;
+            InstanceCoverageMode coverage = InstanceCoverageMode::Opaque;
+            hgl::TextureHandle texture{};
+            bool texture_ready = false;
+            uint64_t texture_unique_id = 0u;
+            uint64_t texture_content_revision = 0u;
+            uint32_t texture_layer_count = 0u;
+            bool shadow_culling_enabled = false;
+            float shadow_min_pixels = 0.0f;
+        };
+
         struct BatchRecord
         {
             scene::InstanceBatch batch;
@@ -73,9 +90,7 @@ namespace hgl::ecs
             bool warned_shadow_unsupported = false;
             bool draw_ready = false;
             bool enabled = true;
-            uint64_t shadow_seen_revision = 0u;
-            uint64_t shadow_seen_generation = 0u;
-            bool shadow_seen_enabled = false;
+            ShadowCasterSnapshot shadow_snapshot{};
             BufferHandle compact_slots[scene::InstanceBatch::kGPURingSlotCount]{};
             BufferHandle draw_instance_handle{};
             uint64_t draw_instance_addr = 0u;
