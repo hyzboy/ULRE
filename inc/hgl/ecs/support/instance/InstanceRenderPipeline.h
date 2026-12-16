@@ -6,6 +6,7 @@
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
 #include<hgl/scene/render/InstanceBatch.h>
+#include<hgl/scene/render/InstanceStaticHierarchy.h>
 #include<hgl/mtl/PipelineConfig.h>
 #include<hgl/vk/VkContractAliases.h>
 #include<hgl/vk/VkFwd.h>
@@ -71,6 +72,11 @@ namespace hgl::ecs
             BufferHandle draw_instance_handle{};
             uint64_t draw_instance_addr = 0u;
             uint32_t draw_instance_count = 0u;
+            scene::render::InstanceStaticHierarchy hierarchy{};
+            uint64_t hierarchy_attempt_revision = 0u;
+            uint64_t hierarchy_attempt_generation = 0u;
+            uint32_t hierarchy_attempt_primitive = UINT32_MAX;
+            bool hierarchy_attempted = false;
         };
 
         struct CullingStats
@@ -82,6 +88,9 @@ namespace hgl::ecs
             uint64_t linear_instance_tests = 0u;
             uint64_t instances_submitted = 0u;
             uint64_t instances_culled = 0u;
+            uint64_t hierarchy_builds = 0u;
+            uint64_t hierarchy_rebuilds = 0u;
+            uint64_t hierarchy_fallbacks = 0u;
         };
 
     private:
@@ -109,8 +118,10 @@ namespace hgl::ecs
         ModeResources shadow_modes_[2]; // World + World only; [0=VertexColor, 1=Texture2DArray]
         ::hgl::mtl::MaterialPipelineConfig shadow_pipeline_config_{};
         SmallObjectCullingConfig small_object_culling_{};
+        bool hism_enabled_ = true;
         CullingStats culling_stats_{};
         ValueArray<scene::ssbo::InstanceTransformRow> compact_rows_;
+        ValueArray<uint32_t> node_stack_;
         uint64_t shadow_caster_revision_ = 1u;
         ManagedArray<BatchRecord> batches_;
 
@@ -171,6 +182,10 @@ namespace hgl::ecs
         bool SetSmallObjectCulling(const SmallObjectCullingConfig &config);
         const SmallObjectCullingConfig &GetSmallObjectCulling() const { return small_object_culling_; }
 
+        /// Static-batch acceleration toggle. Dynamic/stale/failed hierarchies
+        /// always fall back to the linear reference path.
+        void SetHISMEnabled(bool enabled) { hism_enabled_ = enabled; }
+        bool IsHISMEnabled() const { return hism_enabled_; }
         const CullingStats &GetCullingStats() const { return culling_stats_; }
         void ResetCullingStats() { culling_stats_ = CullingStats{}; }
     };

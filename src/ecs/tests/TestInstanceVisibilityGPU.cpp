@@ -163,13 +163,102 @@ int main()
             ok = Check(filtered.left == 0u && filtered.right > 32u,
                        "threshold did not remove only the non-contiguous tiny source instance") && ok;
 
+            pipeline->SetHISMEnabled(false);
             pipeline->ResetCullingStats();
             offscreen->Render(0.016f);
             const auto linear_stats = pipeline->GetCullingStats();
             ok = Check(linear_stats.linear_instance_tests == 2u
+                    && linear_stats.leaf_instance_tests == 0u
                     && linear_stats.instances_culled == 1u
                     && linear_stats.instances_submitted == 1u,
                        "linear reference statistics unexpected") && ok;
+            HalfCounts linear_pixels;
+            ok = Check(CountChangedHalves(offscreen->GetRenderTarget(), 128, 128, linear_pixels),
+                       "linear readback failed")
+              && Check(linear_pixels.left == filtered.left && linear_pixels.right == filtered.right,
+                       "linear output changed unexpectedly") && ok;
+
+            pipeline->SetHISMEnabled(true);
+            pipeline->ResetCullingStats();
+            offscreen->Render(0.016f);
+            const auto hism_stats = pipeline->GetCullingStats();
+            ok = Check(hism_stats.nodes_visited > 0u
+                    && hism_stats.leaf_instance_tests == 2u
+                    && hism_stats.linear_instance_tests == 0u
+                    && hism_stats.instances_culled == 1u
+                    && hism_stats.instances_submitted == 1u,
+                       "HISM statistics unexpected") && ok;
+            HalfCounts hism_pixels;
+            ok = Check(CountChangedHalves(offscreen->GetRenderTarget(), 128, 128, hism_pixels),
+                       "HISM readback failed")
+              && Check(hism_pixels.left == linear_pixels.left && hism_pixels.right == linear_pixels.right,
+                       "HISM output diverged from linear reference") && ok;
+
+            InstanceBatch *batch = pipeline->GetBatch(batch_index);
+            ssbo::InstanceTransformRow moved = *batch->GetInstance(1);
+            moved.position[0] = 2.5f;
+            ok = Check(batch && batch->SetInstance(1u, moved), "instance edit failed") && ok;
+            pipeline->ResetCullingStats();
+            offscreen->Render(0.016f);
+            ok = Check(pipeline->GetCullingStats().hierarchy_rebuilds >= 1u,
+                       "HISM did not rebuild after low-frequency instance edit") && ok;
+
+            pipeline->SetBatchEnabled(batch_index, false);
+            ssbo::InstanceTransformBatchConfig sparse_cfg;
+            sparse_cfg.mobility = ssbo::InstanceBatchMobility::Static;
+            const uint32_t sparse_index = pipeline->CreateBatch(sparse_cfg, 40, "VisibilitySparse");
+            InstanceBatch *sparse_batch = pipeline->GetBatch(sparse_index);
+            for (uint32_t i = 0u; i < 40u; ++i)
+            {
+                ssbo::InstanceTransformRow r;
+                r.position[0] = -4.0f + static_cast<float>(i) * 0.05f;
+                r.position[2] = static_cast<float>(i % 2u) * 0.05f;
+                r.scale[0] = r.scale[1] = r.scale[2] = 0.05f;
+                ok = Check(sparse_batch
+                        && sparse_batch->AddInstance(r) != InstanceBatch::InvalidInstanceIndex,
+                           "sparse instance add failed") && ok;
+            }
+            cull.color_min_projected_pixels = 40.0f;
+            ok = Check(pipeline->SetSmallObjectCulling(cull), "sparse cull config rejected") && ok;
+            pipeline->SetHISMEnabled(false);
+            pipeline->ResetCullingStats();
+            offscreen->Render(0.016f);
+            ok = Check(pipeline->GetCullingStats().linear_instance_tests == 40u
+                    && pipeline->GetCullingStats().instances_culled == 40u,
+                       "sparse linear work stats unexpected") && ok;
+            pipeline->SetHISMEnabled(true);
+            pipeline->ResetCullingStats();
+            offscreen->Render(0.016f);
+            const auto sparse_stats = pipeline->GetCullingStats();
+            ok = Check(sparse_stats.nodes_visited == 1u
+                    && sparse_stats.leaf_instance_tests == 0u
+                    && sparse_stats.linear_instance_tests == 0u
+                    && sparse_stats.instances_culled == 40u
+                    && sparse_stats.instances_submitted == 0u,
+                       "HISM node rejection did not reduce leaf work") && ok;
+            pipeline->SetBatchEnabled(sparse_index, false);
+            pipeline->SetBatchEnabled(batch_index, true);
+            cull.color_min_projected_pixels = 15.0f;
+            ok = Check(pipeline->SetSmallObjectCulling(cull), "restore cull config rejected") && ok;
+
+            pipeline->SetBatchEnabled(batch_index, false);
+            ssbo::InstanceTransformBatchConfig dynamic_cfg;
+            dynamic_cfg.mobility = ssbo::InstanceBatchMobility::Dynamic;
+            const uint32_t dynamic_index = pipeline->CreateBatch(dynamic_cfg, 1, "VisibilityDynamic");
+            InstanceBatch *dynamic_batch = pipeline->GetBatch(dynamic_index);
+            ssbo::InstanceTransformRow dynamic_row;
+            dynamic_row.position[0] = 0.0f;
+            dynamic_row.scale[0] = dynamic_row.scale[1] = dynamic_row.scale[2] = 0.3f;
+            ok = Check(dynamic_batch && dynamic_batch->AddInstance(dynamic_row) == 0u,
+                       "dynamic batch creation failed") && ok;
+            pipeline->ResetCullingStats();
+            offscreen->Render(0.016f);
+            const auto dynamic_stats = pipeline->GetCullingStats();
+            ok = Check(dynamic_stats.linear_instance_tests >= 1u
+                    && dynamic_stats.leaf_instance_tests == 0u,
+                       "dynamic batch did not use linear fallback") && ok;
+            pipeline->SetBatchEnabled(dynamic_index, false);
+            pipeline->SetBatchEnabled(batch_index, true);
 
             cull.color_enabled = false;
             cull.shadow_enabled = true;

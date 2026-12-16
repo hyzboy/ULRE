@@ -1,5 +1,6 @@
 #include<hgl/scene/render/InstanceBatch.h>
 #include<hgl/scene/render/InstanceVisibilityContract.h>
+#include<hgl/scene/render/InstanceStaticHierarchy.h>
 #include<hgl/scene/render/InstanceTransformMath.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
 #include<hgl/log/Log.h>
@@ -241,6 +242,46 @@ static void TestVisibilityContract()
     behind.max.y = -20.0f;
     CHECK(!ComputeConservativeProjectedPixelSize(behind, persp * view, persp, 100.0f, 100.0f, far_px));
     CHECK(!ComputeConservativeProjectedPixelSize(cube, ortho, ortho, 0.0f, 80.0f, ortho_px));
+
+    ValueArray<InstanceTransformRow> rows;
+    for (uint32_t i = 0u; i < 9u; ++i)
+    {
+        InstanceTransformRow r;
+        r.position[0] = static_cast<float>(i) * 10.0f;
+        r.position[1] = static_cast<float>(i % 3u) * 2.0f;
+        r.scale[0] = r.scale[1] = r.scale[2] = 1.0f;
+        rows.Add(r);
+    }
+    InstanceStaticHierarchy hierarchy;
+    CHECK(!hierarchy.Build(nullptr, 0u, glm::vec3(-1.0f), glm::vec3(1.0f)));
+    CHECK(hierarchy.Build(rows.GetData(), rows.GetCount(), glm::vec3(-1.0f), glm::vec3(1.0f)));
+    CHECK(hierarchy.IsBuilt() && hierarchy.GetItemCount() == 9u);
+    CHECK(hierarchy.GetIndices().GetCount() == 9);
+    bool seen[9] = {};
+    for (int i = 0; i < hierarchy.GetIndices().GetCount(); ++i)
+    {
+        const uint32_t id = hierarchy.GetIndices()[i];
+        CHECK(id < 9u && !seen[id]);
+        if (id < 9u)
+            seen[id] = true;
+    }
+    CHECK(hierarchy.GetNodes().GetCount() >= 3);
+    const auto &root = hierarchy.GetNodes()[0];
+    CHECK(!root.leaf && root.subtree_count == 9u);
+    for (int i = 0; i < hierarchy.GetNodes().GetCount(); ++i)
+    {
+        const auto &node = hierarchy.GetNodes()[i];
+        if (!node.leaf)
+        {
+            const auto &l = hierarchy.GetNodes()[node.left];
+            const auto &r = hierarchy.GetNodes()[node.right];
+            CHECK(l.bounds.min.x >= node.bounds.min.x && l.bounds.max.x <= node.bounds.max.x);
+            CHECK(r.bounds.min.x >= node.bounds.min.x && r.bounds.max.x <= node.bounds.max.x);
+            CHECK(l.subtree_count + r.subtree_count == node.subtree_count);
+        }
+    }
+    hierarchy.Clear();
+    CHECK(!hierarchy.IsBuilt() && hierarchy.GetNodes().GetCount() == 0);
 
     InstanceVisibilityKey color;
     color.kind = InstanceVisibilityKind::Color;

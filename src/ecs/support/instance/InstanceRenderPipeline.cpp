@@ -828,17 +828,92 @@ namespace hgl::ecs
                         && projected_px < min_pixels;
                 };
 
-                for (uint32_t src = 0u; src < source_count; ++src)
+                bool hierarchy_ready = false;
+                if (hism_enabled_ && cfg.mobility == scene::ssbo::InstanceBatchMobility::Static)
                 {
-                    const scene::render::InstanceWorldBounds bounds =
-                        scene::render::ComputeWorldBounds(local_min, local_max, rows[src]);
-                    ++culling_stats_.linear_instance_tests;
-                    if (below_threshold(bounds))
+                    const bool need_attempt = !record.hierarchy_attempted
+                        || record.hierarchy_attempt_revision != batch.GetDataRevision()
+                        || record.hierarchy_attempt_generation != batch.GetGeneration()
+                        || record.hierarchy_attempt_primitive != static_cast<uint32_t>(record.primitive);
+                    if (need_attempt)
                     {
-                        ++culling_stats_.instances_culled;
-                        continue;
+                        const bool had_hierarchy = record.hierarchy.IsBuilt();
+                        record.hierarchy_attempted = true;
+                        record.hierarchy_attempt_revision = batch.GetDataRevision();
+                        record.hierarchy_attempt_generation = batch.GetGeneration();
+                        record.hierarchy_attempt_primitive = static_cast<uint32_t>(record.primitive);
+                        if (record.hierarchy.Build(rows, source_count, local_min, local_max))
+                        {
+                            ++culling_stats_.hierarchy_builds;
+                            if (had_hierarchy)
+                                ++culling_stats_.hierarchy_rebuilds;
+                        }
+                        else
+                        {
+                            record.hierarchy.Clear();
+                        }
                     }
-                    compact_rows_.Add(rows[src]);
+                    hierarchy_ready = record.hierarchy.IsBuilt()
+                        && record.hierarchy.GetItemCount() == source_count;
+                    if (!hierarchy_ready)
+                        ++culling_stats_.hierarchy_fallbacks;
+                }
+
+                if (hierarchy_ready)
+                {
+                    const auto &nodes = record.hierarchy.GetNodes();
+                    const auto &indices = record.hierarchy.GetIndices();
+                    const auto &item_bounds = record.hierarchy.GetItemBounds();
+                    node_stack_.Clear();
+                    node_stack_.Add(0u);
+                    while (!node_stack_.IsEmpty())
+                    {
+                        const uint32_t node_index = node_stack_[node_stack_.GetCount() - 1];
+                        node_stack_.Delete(node_stack_.GetCount() - 1, 1);
+                        if (node_index >= static_cast<uint32_t>(nodes.GetCount()))
+                            continue;
+                        const auto &node = nodes[node_index];
+                        ++culling_stats_.nodes_visited;
+                        if (below_threshold(node.bounds))
+                        {
+                            culling_stats_.instances_culled += node.subtree_count;
+                            continue;
+                        }
+                        if (node.leaf)
+                        {
+                            for (uint32_t k = 0u; k < node.count; ++k)
+                            {
+                                const uint32_t src = indices[node.first + k];
+                                ++culling_stats_.leaf_instance_tests;
+                                if (below_threshold(item_bounds[src]))
+                                {
+                                    ++culling_stats_.instances_culled;
+                                    continue;
+                                }
+                                compact_rows_.Add(rows[src]);
+                            }
+                        }
+                        else
+                        {
+                            node_stack_.Add(node.left);
+                            node_stack_.Add(node.right);
+                        }
+                    }
+                }
+                else
+                {
+                    for (uint32_t src = 0u; src < source_count; ++src)
+                    {
+                        const scene::render::InstanceWorldBounds bounds =
+                            scene::render::ComputeWorldBounds(local_min, local_max, rows[src]);
+                        ++culling_stats_.linear_instance_tests;
+                        if (below_threshold(bounds))
+                        {
+                            ++culling_stats_.instances_culled;
+                            continue;
+                        }
+                        compact_rows_.Add(rows[src]);
+                    }
                 }
                 culling_stats_.instances_submitted += static_cast<uint64_t>(compact_rows_.GetCount());
                 if (compact_rows_.IsEmpty())
