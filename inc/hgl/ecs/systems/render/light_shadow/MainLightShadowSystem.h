@@ -59,6 +59,7 @@ namespace hgl
             // A3：上次消费的 static_scene_revision——与 context 当前值不等即
             // 静态级联失效重建一次，随后追平不再触发。
             uint64_t consumed_static_scene_revision = 0;
+            uint64_t consumed_instance_shadow_revision = 0;
 
             /// 主光被禁用（光行 flags 无 enabled）时的**一次性**告警闩：不刷屏、也不静默。
             bool disabled_light_reported = false;

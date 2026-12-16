@@ -1830,7 +1830,7 @@ namespace hgl::ecs
         const bool foreign_target =
             req.target && (req.target != saved_target);
 
-        pass_scope.BeginShadow(req.is_shadow_pass || foreign_target);
+        pass_scope.BeginShadow(req.is_shadow_pass || foreign_target, req.is_shadow_pass);
 
         if (req.is_shadow_pass)
         {

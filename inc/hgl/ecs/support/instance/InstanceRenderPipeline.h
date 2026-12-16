@@ -53,8 +53,12 @@ namespace hgl::ecs
             uint64_t texture_unique_id = 0u;
             bool warned_unavailable = false;
             bool warned_layer = false;
+            bool warned_shadow_unsupported = false;
             bool draw_ready = false;
             bool enabled = true;
+            uint64_t shadow_seen_revision = 0u;
+            uint64_t shadow_seen_generation = 0u;
+            bool shadow_seen_enabled = false;
         };
 
     private:
@@ -79,6 +83,9 @@ namespace hgl::ecs
         ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
         static constexpr uint32_t kTransformModeCount = 10u;
         ModeResources modes_[kTransformModeCount][2]; // [transform mode][0=VertexColor, 1=Texture2DArray]
+        ModeResources shadow_modes_[2]; // World + World only; [0=VertexColor, 1=Texture2DArray]
+        ::hgl::mtl::MaterialPipelineConfig shadow_pipeline_config_{};
+        uint64_t shadow_caster_revision_ = 1u;
         ManagedArray<BatchRecord> batches_;
 
         bool Initialize();
@@ -121,6 +128,17 @@ namespace hgl::ecs
 
         void SetBatchEnabled(uint32_t index, bool enabled);
         uint32_t GetBatchCount() const { return static_cast<uint32_t>(batches_.GetCount()); }
+
+        /// Supported shadow-caster subset for the current opaque World baseline.
+        static bool SupportsShadowCasting(const scene::ssbo::InstanceTransformBatchConfig &config) noexcept
+        {
+            return config.orientation == scene::ssbo::InstanceOrientationMode::World
+                && config.size == scene::ssbo::InstanceSizeMode::World;
+        }
+
+        /// Publishes a revision whenever any batch's shadow-relevant state changes.
+        /// Must be queried before CSM decides static cache reuse for the frame.
+        uint64_t GetShadowCasterRevision();
     };
 }//namespace hgl::ecs
 

@@ -37,6 +37,13 @@
 
 同一帧同槽多个视图/条带需要独立区域或有完成证据的复用；不得用 CPU 顺序或 `WaitIdle` 代替屏障、阶段与退休证据。
 
+## 阶段 B：基础 Opaque 阴影接线
+
+- `RenderPassScopeState::IsShadowMapPass()` 仅对应显式 `req.is_shadow_pass`；旧的 `IsShadowPass()` 为兼容继续覆盖外来目标。实例管线只在显式 shadow map 的 depth-only pass 绘制，普通 depth-only/颜色离屏 pass 保持跳过。
+- 实例管线建立 `ShadowDepth` + `ShadowCasterOpaque` 程序，使用光源相机的 VP 与 depth-only RenderPass；当前仅支持内置几何的 `World + World` Opaque 批次，其他变换模式在 shadow pass 记录一次不支持并跳过。
+- 阴影 pass 使用现有 `PassScope::mobility_filter`：静态批次作为静态 caster，动态批次按现有 CSM 过滤。`GetShadowCasterRevision()` 扫描批次数据版本/generation/启停及纹理绑定，`MainLightShadowSystem` 在控制更新前消费变化并使静态级联缓存失效。
+- `TestInstanceShadowGPU` 在真实 Vulkan 主窗口路径验证：静态 Cube 实例写入级联深度；禁用后旧深度清除；重新启用后深度恢复；同时运行 `TestOffscreenColorOnlyGPU` 验证纯颜色离屏实例回归。
+
 ## 当前范围与未完成项
 
 - 阶段 A 只落契约、版本化修改边界和测试；B 接入 Opaque World 实例阴影；C 落线性小物体剔除；D 落静态 HISM；E 待确认 Billboard/多视图阴影策略，且遮罩语义独立跟进。

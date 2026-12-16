@@ -119,6 +119,36 @@ namespace hgl::ecs
                 : ::hgl::mtl::ScaleMode::World;
             return cfg;
         }
+
+        ::hgl::mtl::MaterialRecipe MakeInstanceShadowRecipe()
+        {
+            // Opaque shadow currently has fixed depth shaders only in the
+            // StandardOpaque/StandardAdvanced domains. The empty opaque shadow
+            // fragment does not sample material data; the vertex node config and
+            // instance transform override supply the actual geometry.
+            ::hgl::mtl::MaterialRecipe recipe{};
+            recipe.domain = ::hgl::mtl::MaterialDomain::StandardOpaque;
+            recipe.recipe_name = "Instance.ShadowOpaque";
+            return recipe;
+        }
+
+        ::hgl::mtl::MaterialRecipe MakeInstanceMaterialRecipe(bool textured)
+        {
+            ::hgl::mtl::MaterialRecipe recipe{};
+            if (textured)
+            {
+                recipe.domain = ::hgl::mtl::MaterialDomain::UnlitTexture3D;
+                recipe.recipe_name = "Instance.Texture2DArray";
+                recipe.has_compile_defines = true;
+                recipe.compile_defines.push_back("HGL_INSTANCE_TEXTURE_ARRAY");
+            }
+            else
+            {
+                recipe.domain = ::hgl::mtl::MaterialDomain::VertexColor;
+                recipe.recipe_name = "Instance.VertexColor";
+            }
+            return recipe;
+        }
     }//namespace
 
     InstanceRenderPipeline::InstanceRenderPipeline(ECSContext *context)
@@ -187,19 +217,7 @@ namespace hgl::ecs
         {
             for (uint32_t textured = 0u; textured < 2u; ++textured)
             {
-                ::hgl::mtl::MaterialRecipe recipe{};
-                if (textured != 0u)
-                {
-                    recipe.domain = ::hgl::mtl::MaterialDomain::UnlitTexture3D;
-                    recipe.recipe_name = "Instance.Texture2DArray";
-                    recipe.has_compile_defines = true;
-                    recipe.compile_defines.push_back("HGL_INSTANCE_TEXTURE_ARRAY");
-                }
-                else
-                {
-                    recipe.domain = ::hgl::mtl::MaterialDomain::VertexColor;
-                    recipe.recipe_name = "Instance.VertexColor";
-                }
+                ::hgl::mtl::MaterialRecipe recipe = MakeInstanceMaterialRecipe(textured != 0u);
 
                 ::hgl::mtl::MaterialBuildRequest request{};
                 request.recipe = recipe;
@@ -224,6 +242,40 @@ namespace hgl::ecs
                     ReleaseModeResources();
                     return false;
                 }
+            }
+        }
+
+        // Depth-only shadow programs for the opaque World + World baseline.
+        // Other transform modes remain explicitly unsupported until their
+        // view-dependent shadow semantics are defined.
+        for (uint32_t textured = 0u; textured < 2u; ++textured)
+        {
+            ::hgl::mtl::MaterialBuildRequest request{};
+            request.recipe = MakeInstanceShadowRecipe();
+            request.primitive_type = graph::PrimitiveType::Triangles;
+            request.geometry_vertex_format = &gvf;
+            request.has_vertex_node_config_override = true;
+            request.vertex_node_config_override = MakeInstanceNodeConfig(0u);
+            request.shader_program_purpose = ::hgl::mtl::ShaderProgramPurpose::ShadowDepth;
+
+            ::hgl::mtl::PassProfileValidationDiagnostic diag{};
+            if (!::hgl::mtl::ResolveScenePassProfileRequest(
+                    ::hgl::mtl::PassProfileID::ShadowCasterOpaque,
+                    graph::ShaderStage::Fragment,
+                    ::hgl::mtl::MakeShadowCasterProfile(),
+                    request.render_template_request, diag))
+            {
+                GLogError(u8"[InstanceRenderPipeline] shadow pass profile resolve failed textured=%u", textured);
+                ReleaseModeResources();
+                return false;
+            }
+
+            shadow_modes_[textured].program = mat_mgr->AcquireShaderProgram(request);
+            if (!shadow_modes_[textured].program)
+            {
+                GLogError(u8"[InstanceRenderPipeline] shadow shader program build failed textured=%u", textured);
+                ReleaseModeResources();
+                return false;
             }
         }
 
@@ -406,6 +458,11 @@ namespace hgl::ecs
         }
 
         pipeline_config_ = ::hgl::mtl::MakeLineMeshConfig();
+        shadow_pipeline_config_ = ::hgl::mtl::MakeLineMeshConfig();
+        shadow_pipeline_config_.depth_test = true;
+        shadow_pipeline_config_.depth_write = true;
+        shadow_pipeline_config_.depth_compare_op = VK_COMPARE_OP_GREATER_OR_EQUAL;
+        shadow_pipeline_config_.alpha_blend = false;
         initialized_ = true;
         return true;
     }
@@ -426,6 +483,15 @@ namespace hgl::ecs
                 mode.render_pass = nullptr;
                 mode.pipeline_handle = PipelineHandle{};
             }
+        }
+        for (auto &mode : shadow_modes_)
+        {
+            if (mat_mgr && mode.program)
+                mat_mgr->Release(mode.program);
+            mode.program = nullptr;
+            mode.pipeline = nullptr;
+            mode.render_pass = nullptr;
+            mode.pipeline_handle = PipelineHandle{};
         }
     }
 
@@ -481,6 +547,7 @@ namespace hgl::ecs
         record->shader_mode = ResolveShaderMode(config);
         record->primitive = primitive;
         record->enabled = enabled;
+        ++shadow_caster_revision_;
         return static_cast<uint32_t>(batches_.GetCount() - 1);
     }
 
@@ -515,6 +582,7 @@ namespace hgl::ecs
         record.warned_unavailable = false;
         record.warned_layer = false;
         record.draw_ready = false;
+        ++shadow_caster_revision_;
         return true;
     }
 
@@ -526,7 +594,31 @@ namespace hgl::ecs
     void InstanceRenderPipeline::SetBatchEnabled(uint32_t index, bool enabled)
     {
         if (index < static_cast<uint32_t>(batches_.GetCount()))
+        {
             batches_[index]->enabled = enabled;
+            ++shadow_caster_revision_;
+        }
+    }
+
+    uint64_t InstanceRenderPipeline::GetShadowCasterRevision()
+    {
+        for (int i = 0; i < batches_.GetCount(); ++i)
+        {
+            BatchRecord *record = batches_[i];
+            if (!record)
+                continue;
+            const scene::InstanceBatch &batch = record->batch;
+            if (record->shadow_seen_revision != batch.GetDataRevision()
+             || record->shadow_seen_generation != batch.GetGeneration()
+             || record->shadow_seen_enabled != record->enabled)
+            {
+                record->shadow_seen_revision = batch.GetDataRevision();
+                record->shadow_seen_generation = batch.GetGeneration();
+                record->shadow_seen_enabled = record->enabled;
+                ++shadow_caster_revision_;
+            }
+        }
+        return shadow_caster_revision_;
     }
 
     void InstanceRenderPipeline::RunBuild()
@@ -723,7 +815,10 @@ namespace hgl::ecs
 
         auto *rt = context_ ? context_->Environment().GetRenderTarget() : nullptr;
         vk::RenderPass *active_pass = rt ? rt->GetRenderPass() : nullptr;
-        if (!active_pass || active_pass->GetColorCount() == 0)
+        if (!active_pass)
+            return;
+        const bool shadow_pass = active_pass->GetColorCount() == 0;
+        if (shadow_pass && !context_->Runner().PassScope().IsShadowMapPass())
             return;
 
         auto *gc = context_->Environment().GetGraphicsContext();
@@ -769,13 +864,33 @@ namespace hgl::ecs
                 continue;
 
             const bool textured = record.texture_array.IsValid();
-            ModeResources *mode = GetModeResources(record.shader_mode, textured);
+            const scene::ssbo::InstanceTransformBatchConfig &cfg = record.batch.GetConfig();
+            if (shadow_pass)
+            {
+                const int mobility_filter = context_->Runner().PassScope().GetMobilityFilter();
+                if (mobility_filter >= 0 && mobility_filter != static_cast<int>(cfg.mobility))
+                    continue;
+                if (!SupportsShadowCasting(cfg))
+                {
+                    if (!record.warned_shadow_unsupported)
+                    {
+                        record.warned_shadow_unsupported = true;
+                        GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 当前变换模式不支持阴影，已跳过 shadow pass", i);
+                    }
+                    continue;
+                }
+            }
+            ModeResources *mode = shadow_pass
+                ? &shadow_modes_[textured ? 1u : 0u]
+                : GetModeResources(record.shader_mode, textured);
             if (!mode || !mode->program)
                 continue;
+            const ::hgl::mtl::MaterialPipelineConfig &draw_config =
+                shadow_pass ? shadow_pipeline_config_ : pipeline_config_;
 
             if (mode->render_pass != active_pass)
             {
-                mode->pipeline = active_pass->CreatePipeline(mode->program, pipeline_config_);
+                mode->pipeline = active_pass->CreatePipeline(mode->program, draw_config);
                 mode->render_pass = mode->pipeline ? active_pass : nullptr;
                 mode->pipeline_handle = mode->pipeline
                     ? active_pass->HandleOfPipeline(mode->pipeline) : PipelineHandle{};
@@ -806,7 +921,7 @@ namespace hgl::ecs
                 continue;
 
             cmd->BindPipeline(mode->pipeline);
-            cmd->ApplyPipelineState(pipeline_config_);
+            cmd->ApplyPipelineState(draw_config);
             gc->BindGlobalDescriptorSets(cmd, mode->program->GetPipelineLayout());
 
             const uint64_t ring_row = static_cast<uint64_t>(frame_slot) * kMaxInstanceBatches + i;

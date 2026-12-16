@@ -21,6 +21,7 @@ namespace hgl::ecs
         int mobility_filter = -1;       ///< -1 = 全部，0 = 仅静态，1 = 仅动态
 
         bool is_shadow_pass = false;
+        bool is_shadow_map_pass = false;
         bool has_shadow_origin = false;
         glm::vec3 shadow_origin{0.0f};
 
@@ -32,9 +33,10 @@ namespace hgl::ecs
         int GetMobilityFilter() const { return mobility_filter; }
 
         /// 进入 pass：声明阴影身份并清掉可能的旧原点
-        void BeginShadow(bool shadow_pass)
+        void BeginShadow(bool shadow_pass, bool shadow_map_pass = false)
         {
             is_shadow_pass = shadow_pass;
+            is_shadow_map_pass = shadow_map_pass;
             has_shadow_origin = false;
         }
 
@@ -42,6 +44,7 @@ namespace hgl::ecs
         void ClearShadow()
         {
             is_shadow_pass = false;
+            is_shadow_map_pass = false;
             has_shadow_origin = false;
         }
 
@@ -52,6 +55,9 @@ namespace hgl::ecs
         }
 
         bool IsShadowPass() const { return is_shadow_pass; }
+        /// True only for an explicit shadow-map pass. IsShadowPass() also covers
+        /// foreign render targets for compatibility and cannot identify CSM alone.
+        bool IsShadowMapPass() const { return is_shadow_map_pass; }
         bool HasShadowOrigin() const { return has_shadow_origin; }
         const glm::vec3 &ShadowOrigin() const { return shadow_origin; }
     };

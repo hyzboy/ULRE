@@ -3,6 +3,7 @@
 #include<hgl/ecs/components/CameraComponent.h>
 #include<hgl/ecs/support/storage/CameraInfoStorage.h>
 #include<hgl/ecs/support/storage/CameraSlotGuard.h>
+#include<hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include<hgl/ecs/core/render/TargetPassRequest.h>
 #include<hgl/scene/render/RenderContext.h>
 #include<hgl/scene/core/GraphicsContext.h>
@@ -141,6 +142,7 @@ namespace hgl::ecs
         }
 
         disabled_light_reported = false;
+        consumed_instance_shadow_revision = 0;
 
         shadow_enabled = true;
         GLogInfo("[MainLightShadowSystem] Main light shadow enabled successfully (4 cascades, size=%u)", shadow_map_size);
@@ -264,6 +266,19 @@ namespace hgl::ecs
                 consumed_static_scene_revision = revision;
                 GLogInfo("[MainLightShadowSystem] static scene revision %llu -> invalidating static cascade cache",
                          static_cast<unsigned long long>(revision));
+            }
+        }
+
+        if (auto *pipeline = context->PipelineRegistry().Get(InstanceRenderPipeline::kName))
+        {
+            if (auto *instance = dynamic_cast<InstanceRenderPipeline *>(pipeline))
+            {
+                const uint64_t instance_revision = instance->GetShadowCasterRevision();
+                if (instance_revision != consumed_instance_shadow_revision)
+                {
+                    shadow_controller->InvalidateStaticCache();
+                    consumed_instance_shadow_revision = instance_revision;
+                }
             }
         }
 
