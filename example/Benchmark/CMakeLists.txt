@@ -7,6 +7,7 @@
 # ─────────────────────────────────────────────────────────────────────────────
 
 CreateProject(ChessboardStress 01_ChessboardStress.cpp)
+CreateProject(MultiframeSubmissionBench MultiframeSubmissionBench.cpp)
 
 # T8.3：把压测包成 CTest。默认关——它需要**真实 Vulkan 设备 + 能开窗口的会话**，
 # 无头 CI 上必然失败；按 example/Cull 的既有约定用选项隔离。
