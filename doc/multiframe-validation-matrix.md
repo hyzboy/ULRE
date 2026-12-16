@@ -24,4 +24,4 @@
 - CSM 四级阴影与额外多个离屏 RT 同时运行的压力回归。
 - 在途销毁、失败注入、交换链重建交错的专项 `TestMultiframeLifecycleGPU`。
 - 基准 `example/Benchmark/MultiframeSubmissionBench.cpp` 已提供 1/4/8 RT、Shared/PerFrame 的 CPU 提交耗时基线；在途数细分与持久化基线报告仍待补。
-- 同世界多视图交互示例（多帧目标示例 `example/Offscreen/MultiframeTargets.cpp` 已提供，支持 `MFT_FRAMES` 有限帧并做真实读回）。
+- 同世界多视图可运行示例 `example/Offscreen/MultiviewSharedWorld.cpp` 已提供（与 `TestMultiviewIsolationGPU` 同源，有限帧渲染并读回校验）；多帧目标示例 `example/Offscreen/MultiframeTargets.cpp` 支持 `MFT_FRAMES`。
