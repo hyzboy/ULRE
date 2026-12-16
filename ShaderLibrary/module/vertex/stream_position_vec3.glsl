@@ -26,7 +26,7 @@
 
 vec3 Position;
 
-void LoadVertexData()
+void ReadVertexAttributes()
 {
     Position = sbo_vertex_position.data[draw_params.vertex_base + VertexIndexID];
     LoadUV();
@@ -35,9 +35,21 @@ void LoadVertexData()
     LoadLuminance();
     LoadTransformID();
     LoadSize();
+}
+
+void ApplyVertexSkinning()
+{
 #ifdef S1_STREAM_NTB
     ApplySkinningRef(Position, Normal);
+#else
+    ApplySkinningPositionRef(Position);
 #endif
+}
+
+void LoadVertexData()
+{
+    ReadVertexAttributes();
+    ApplyVertexSkinning();
 }
 
 #endif // S1_POSITION_VEC3_GLSL

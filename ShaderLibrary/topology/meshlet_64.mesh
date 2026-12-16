@@ -162,9 +162,10 @@ void main()
             vertex_pool.rows[vertex_pool_base + meshlet.vertex_offset + lid];
         MeshVertexIndex = vertex.vertex_index;
 
-        LoadVertexData();
+        ReadVertexAttributes();
         if (use_dgf)
             Position = DgfGetVertex(dgf_buffer, dgf_info, lid);
+        ApplyVertexSkinning();
         WriteMeshVertexOutputs(lid);
         WriteMeshletDebugColor(lid, descriptor_row, item.geometry_id);
         gl_MeshVerticesEXT[lid].gl_Position =

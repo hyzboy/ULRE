@@ -27,25 +27,27 @@ layout(buffer_reference, scalar, buffer_reference_align=16) readonly buffer Bone
     mat4 mats[];
 };
 
-void ApplySkinningRef(inout vec3 position, inout vec3 normal)
+bool ResolveSkinPaletteOffset(out uint palette_offset)
 {
+    palette_offset = 0u;
     if (draw_params.addr_skin_joints == uint64_t(0)
         || draw_params.addr_skin_weights == uint64_t(0))
-        return;
+        return false;
 
     if (pc_root.addr_world_addresses == uint64_t(0)
         || global_addresses.addr_bone_matrix_pool == uint64_t(0))
-        return;
+        return false;
 
     const uint64_t bone_offsets_addr = world_addresses.addr_bone_offset_out;
     if (bone_offsets_addr == uint64_t(0))
-        return;
+        return false;
 
-    const uint palette_offset = BoneOffsetOutRef(bone_offsets_addr).values[gl_InstanceIndex];
-    if (palette_offset == 0u)
-        return;
+    palette_offset = BoneOffsetOutRef(bone_offsets_addr).values[gl_InstanceIndex];
+    return palette_offset != 0u;
+}
 
-    const uint vertex_index = draw_params.vertex_base + VertexIndexID;
+mat4 BuildSkinMatrix(const uint palette_offset, const uint vertex_index)
+{
     const uvec2 packed_joints = VertexSkinJointsRef(draw_params.addr_skin_joints).data[vertex_index];
     const vec4 weights = VertexSkinWeightsRef(draw_params.addr_skin_weights).data[vertex_index];
 
@@ -55,11 +57,32 @@ void ApplySkinningRef(inout vec3 position, inout vec3 normal)
     const uint j3 = packed_joints.y >> 16u;
 
     BoneMatrixRef palette = BoneMatrixRef(global_addresses.addr_bone_matrix_pool);
-    const mat4 skin =
-        palette.mats[palette_offset + j0] * weights.x
-      + palette.mats[palette_offset + j1] * weights.y
-      + palette.mats[palette_offset + j2] * weights.z
-      + palette.mats[palette_offset + j3] * weights.w;
+    return palette.mats[palette_offset + j0] * weights.x
+         + palette.mats[palette_offset + j1] * weights.y
+         + palette.mats[palette_offset + j2] * weights.z
+         + palette.mats[palette_offset + j3] * weights.w;
+}
+
+// 仅变换位置：不要求 Normal 流存在（供阴影/纯位置材质使用）。
+void ApplySkinningPositionRef(inout vec3 position)
+{
+    uint palette_offset = 0u;
+    if (!ResolveSkinPaletteOffset(palette_offset))
+        return;
+
+    const uint vertex_index = draw_params.vertex_base + VertexIndexID;
+    const mat4 skin = BuildSkinMatrix(palette_offset, vertex_index);
+    position = (skin * vec4(position, 1.0)).xyz;
+}
+
+void ApplySkinningRef(inout vec3 position, inout vec3 normal)
+{
+    uint palette_offset = 0u;
+    if (!ResolveSkinPaletteOffset(palette_offset))
+        return;
+
+    const uint vertex_index = draw_params.vertex_base + VertexIndexID;
+    const mat4 skin = BuildSkinMatrix(palette_offset, vertex_index);
 
     position = (skin * vec4(position, 1.0)).xyz;
     const vec3 skinned_normal = mat3(skin) * normal;
