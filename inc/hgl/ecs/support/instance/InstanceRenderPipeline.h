@@ -105,6 +105,9 @@ namespace hgl::ecs
             InstanceCoverageMode coverage_mode = InstanceCoverageMode::Opaque;
             scene::render::CardShadowProxyConfig card_shadow_proxy{};
             bool shadow_only = false; ///< Internal proxy draw: never enters color pass.
+            /// Source entity owner for entity-owned card proxy batches; invalid
+            /// means ordinary per-instance owner rows.
+            scene::render::ShadowOwnerId entity_card_owner = scene::render::kInvalidShadowOwnerId;
             BufferHandle card_shadow_slots[scene::InstanceBatch::kGPURingSlotCount]{};
             ValueArray<scene::ssbo::InstanceTransformRow> card_shadow_rows{};
             scene::render::InstanceStaticHierarchy hierarchy{};

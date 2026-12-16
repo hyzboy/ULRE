@@ -14,6 +14,7 @@
 #include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/module/BufferManager.h>
 #include <hgl/mtl/ShaderBufferSources.h>
+#include <hgl/scene/render/CardShadowProxyContract.h>
 #include <hgl/vk/VKRenderTarget.h>
 #include <hgl/debug/DebugChannel.h>
 #include <hgl/log/Log.h>
@@ -247,11 +248,18 @@ namespace hgl::ecs
                 }
 
                 // 段二（实体行）+ 段三（gather 行）：逐字节比
+                const uint64_t actual_owner =
+                    uint64_t(mtl_rows[r].shadow_owner_lo)
+                    | (uint64_t(mtl_rows[r].shadow_owner_hi) << 32u);
+                const uint64_t expected_owner = ::hgl::scene::render::MakeShadowOwnerIdFromEntity(
+                    EntityID(entity_index, row->entity_generation),
+                    context_->GetShadowOwnerWorldDomain());
                 if (row->shadow_bias_multiplier != bias_for_row
                  || (row->shadow_receive == 0u ? ::hgl::mtl::kMaterialShadowFlagNoReceive : 0u)
                  != flags_for_row
                  || mtl_rows[r].shadow_bias_multiplier != bias_for_row
-                 || mtl_rows[r].shadow_flags != flags_for_row)
+                 || mtl_rows[r].shadow_flags != flags_for_row
+                 || actual_owner != expected_owner)
                 {
                     if (bad < 5)
                         GLogWarning(u8"[CPUCullReferenceSystem] shadow facts chain broken:"
@@ -263,6 +271,11 @@ namespace hgl::ecs
                                     flags_for_row,
                                     row->shadow_receive == 0u ? 1u : 0u,
                                     mtl_rows[r].shadow_flags);
+                    if (actual_owner != expected_owner && bad < 5)
+                        GLogWarning(u8"[CPUCullReferenceSystem] shadow owner mismatch: batch=%u r=%u idx=%u expected=0x%llX actual=0x%llX",
+                                    b, r, entity_index,
+                                    static_cast<unsigned long long>(expected_owner),
+                                    static_cast<unsigned long long>(actual_owner));
                     ++bad;
                 }
 

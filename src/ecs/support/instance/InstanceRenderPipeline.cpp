@@ -916,6 +916,8 @@ namespace hgl::ecs
             BatchRecord &record = *batches_[binding.batch_index];
             binding.entity_id = entity_id;
             binding.active = true;
+            record.entity_card_owner = scene::render::MakeShadowOwnerIdFromEntity(
+                entity_id, context_->GetShadowOwnerWorldDomain());
 
             const bool config_changed = !same_config(binding.config, config);
             if (config_changed)
@@ -1518,11 +1520,15 @@ namespace hgl::ecs
                 {
                     material_rows_.Clear();
                     material_rows_.Reserve(static_cast<int>(owner_count));
+                    const bool entity_owned_card = record.shadow_only
+                        && record.entity_card_owner != scene::render::kInvalidShadowOwnerId;
                     for (uint32_t n = 0u; n < owner_count; ++n)
                     {
                         const scene::render::ShadowOwnerId owner = use_compact_owners
                             ? compact_owner_ids_[n]
-                            : batch.GetInstanceShadowOwner(n);
+                            : (entity_owned_card
+                                ? record.entity_card_owner
+                                : batch.GetInstanceShadowOwner(n));
                         ::hgl::mtl::MaterialInstanceAddresses row{};
                         row.shadow_bias_multiplier = 1.0f;
                         row.shadow_flags = 0u;
