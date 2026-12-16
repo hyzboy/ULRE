@@ -65,6 +65,15 @@
 - 前向遮罩程序按需构建；`TestInstanceVisibilityGPU` 验证透明层在颜色路径被丢弃、不透明层显示；`TestInstanceShadowGPU` 验证透明层 AlphaTest 不写深度、不透明层写深度、Dither 对透明层只留下少量阈值覆盖（非整块）且级联缓存随覆盖/层变化更新。
 - Billboard / FixedPixelSize 与多视图阴影策略仍未确认，未修改其参考相机或共享/独立阴影语义；AlphaBlend 仍不默认作为 Opaque 阴影投射体。
 
+## 阶段 F：最终回归记录
+
+- 构建配置：`cmake --build build --config Release --target TestInstanceTransformContract TestInstanceShadowGPU TestInstanceVisibilityGPU TestOffscreenColorOnlyGPU TestMultiWindowOffscreenGPU ShaderResourceSchemaRegressionGate -- /m:2`。
+- 实测退出码：上述 6 个目标均为 0（包括 `ShaderResourceSchemaRegressionGate` 全部门禁）。GPU 用例日志未见 `Validation Error` / `VUID-`。
+- `TestInstanceShadowGPU` 覆盖：Opaque World Cube 写级联深度、禁用清陈旧深度、启用恢复；shadow 小物体剔除；AlphaTest/Dither 逐实例纹理层遮罩深度及覆盖切换后的静态缓存更新。
+- `TestInstanceVisibilityGPU` 覆盖：颜色小物体非连续实例身份映射、颜色/阴影阈值独立、线性与 HISM 输出一致、层级实例编辑重建、动态批次线性回退、40 实例簇节点剪枝（叶测试 40→0）、前向 AlphaTest 纹理层透明/不透明。
+- `TestInstanceTransformContract` 覆盖 ABI、批次 generation/revision、世界保守 AABB、投影尺寸与不可证明投影保留、可见性 key 与 ID 映射。既有 `TestOffscreenColorOnlyGPU` 与 `TestMultiWindowOffscreenGPU` 通过。
+- 已知基线问题：单独运行 `TestCSMIncrementalPass` 在 Test 27 因 `example\Geometry\LoadModel\LoadModel.cpp` 的扫描断言失败（与本任务修改文件无关）；其余已执行的 CSM 相关检查未报告由本改动引入的差异。
+
 ## 当前范围与未完成项
 
 - 阶段 A 只落契约、版本化修改边界和测试；B 接入 Opaque World 实例阴影；C 落线性小物体剔除；D 落静态 HISM；E 待确认 Billboard/多视图阴影策略，且遮罩语义独立跟进。
