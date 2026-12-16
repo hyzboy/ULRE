@@ -3,7 +3,7 @@
 #include<hgl/vk/VKBufferReadback.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/buffer/Buffer.h>
-#include<hgl/graph/graph::CameraInfo.h>
+#include<hgl/graph/CameraInfo.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/io/FileOutputStream.h>
 #include<hgl/sync/Mutex.h>

@@ -45,3 +45,10 @@
 - `cmake --build build --config Debug --target TestFrameSubmission -- /m` 成功。
 - `build/out/Windows_64_Debug/TestFrameSubmission.exe` 退出码 0（既有状态机/审计用例通过）。
 - 后续每个包需保持 `TestSubmissionTracker`、`TestSubmissionEvidenceChain`、`TestMainDrawUsesGPU`、离屏 GPU 用例和 `TestCSMIncrementalPass` 的相关语义；旧槽带测试在 P5 按新契约替换。
+
+## 5. 2026-12-17 Review 补强
+
+- PerFrame 多槽验证必须显式配置 `slot_count >= 2`，并验证不等待前槽完成即录制/提交后一槽、逐槽等待真实 token 后读回对应 `GetFrameColorTexture(slot)` / `GetFrameDepthTexture(slot)`；默认 `slot_count=1` 不能代表多槽在途。
+- `TestMultiframeOffscreenGPU` 已覆盖 PerFrame 颜色+深度/纯颜色/纯深度及 Shared 多槽、槽复用与另一槽保留；`TestMultiviewIsolationGPU` 已覆盖反序视图、批次启停、相机矩阵更新/宿主重建、单视图 RT resize。
+- Debug Bridge 的 PerFrame 捕获在槽轮转时必须更新当前槽附件身份但不把槽切换误判为目标重建（`DebugCaptureQueue::UpdateFrameAttachments`）；`TestCaptureGroup` 覆盖该契约。
+- `WorldRenderRunner` 现在暴露 `PrepareRenderPassSetup` 的 WaitIdle 调用次数/耗时观测供基准使用；等待策略结论见 `doc/world-data-wait-optimization.md`，不改变当前默认路径。

@@ -95,6 +95,22 @@ public:
         DebugCaptureQueue::SetAttachments(target_id,colors,count,&depth);
     }
 
+    /// 多帧 PerFrame 槽轮转：刷新当前槽的附件身份但不把槽切换当成目标重建。
+    void UpdateDebugCaptureFrameAttachments()
+    {
+        if(!debug_capture_target || !data || !data->per_frame_attachments || data->attachment_frame_count<=1u)
+            return;
+
+        DebugCaptureQueue::AttachmentInfo colors[DebugCaptureQueue::kMaxColorAttachments]{};
+        const uint32_t count=GetColorCount()<DebugCaptureQueue::kMaxColorAttachments
+                            ?GetColorCount():DebugCaptureQueue::kMaxColorAttachments;
+        for(uint32_t i=0;i<count;++i)
+            FillDebugAttachment(colors[i],GetColorTexture(static_cast<int>(i)),true,debug_managed_opt_in);
+        DebugCaptureQueue::AttachmentInfo depth{};
+        FillDebugAttachment(depth,GetDepthTexture(),false,debug_managed_opt_in);
+        DebugCaptureQueue::UpdateFrameAttachments(debug_capture_target,colors,count,&depth);
+    }
+
     /// 把一个真实附件登记成捕获能力描述：事实（格式/尺寸/VkImage 身份）总是如实填写，
     /// 未托管 opt-in 时 registered=false，请求侧据此拒绝，理由留在 unavailable_reason。
     void FillDebugAttachment(DebugCaptureQueue::AttachmentInfo &info,Texture2D *texture,bool color,
@@ -304,6 +320,8 @@ public:
         debug_managed_pass=false;
         if(!cmd && debug_capture_target)
             DebugCaptureQueue::FailQueued(debug_capture_target,"recording_failed");
+        if(cmd)
+            UpdateDebugCaptureFrameAttachments();
 #else
         render_recording_valid=cmd!=nullptr;
 #endif

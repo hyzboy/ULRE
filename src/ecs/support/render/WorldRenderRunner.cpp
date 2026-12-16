@@ -2109,9 +2109,12 @@ namespace hgl::ecs
         // 不再读取这些 GPU 数据。设备静默经 tracker 记账（可审计），不使用全局帧槽。
         if (auto *device = context->Environment().GetGPUDevice())
         {
+            const uint64_t wait_begin = PrepassTimingNow();
             const VkResult idle = vk::RunRawQueueOp(
                 device->GetSubmissionTracker(), device->GetGraphicsQueue(),
                 [device]() { return device->WaitIdleResult(); });
+            prepare_wait_idle_calls_ += 1u;
+            prepare_wait_idle_ns_ += PrepassTimingNow() - wait_begin;
             if (idle != VK_SUCCESS)
             {
                 GLogError("[WorldRenderRunner] PrepareRenderPassSetup WaitIdle 失败 result=%d",

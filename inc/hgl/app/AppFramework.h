@@ -26,6 +26,17 @@ namespace hgl::app
 {
 
     /**
+     * Init() 失败分类：调用方测试仅可把明确的运行环境缺失记为跳过，
+     * 其它初始化失败（shader 编译器、GraphicsContext、ECSContext 等）必须按失败处理。
+     */
+    enum class AppInitFailure
+    {
+        None = 0,
+        EnvironmentUnavailable, ///< 无图形窗口会话、无 Vulkan 运行库或无兼容设备
+        InitializationFailed,   ///< 环境存在但初始化内部失败（不得当作跳过）
+    };
+
+    /**
      * AppFramework - Application lifecycle management
      *
      * Responsibilities:
@@ -54,6 +65,7 @@ namespace hgl::app
 
         Window *win = nullptr;
         bool owns_window = true;        ///< 窗口是否由 AppFramework 创建并拥有（外部注入时为 false）
+        AppInitFailure init_failure_ = AppInitFailure::None;
         vk::Instance *inst = nullptr;
         vk::Device *device = nullptr;
 
@@ -106,6 +118,10 @@ namespace hgl::app
          */
         virtual bool Init(uint w, uint h);
         virtual bool Init(uint w, uint h, int argc, os_char **argv);
+
+        /// 最近一次 Init 的失败分类；成功时为 None。
+        AppInitFailure GetInitFailure() const { return init_failure_; }
+        bool IsInitEnvironmentUnavailable() const { return init_failure_ == AppInitFailure::EnvironmentUnavailable; }
 
         /**
          * 注入外部已创建的窗口（Qt/GTK 等 GUI 后端）。

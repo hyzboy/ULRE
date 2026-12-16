@@ -9,6 +9,7 @@
 #include<hgl/scene/render/RenderTargetDesc.h>
 #include<hgl/world/assembly/OffscreenWorld.h>
 #include<hgl/vk/VKRenderTarget.h>
+#include<hgl/vk/VKOffscreenRenderTarget.h>
 #include<hgl/vk/VKTextureReadback.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
@@ -58,6 +59,7 @@ int main()
     for(uint32_t i=0;i<kTargetCount;++i)
     {
         RenderTargetDesc d=RenderTargetDesc::OffscreenColorDepth(48+i*8,48+i*4,AnsiString("MultiframeTargets.")+AnsiString::numberOf(i));
+        d.slot_count=2;
         d.attachment_mode=(i&1u)?scene::RenderTargetAttachmentMode::PerFrame:scene::RenderTargetAttachmentMode::Shared;
         targets[i]=rtm->Create(d);
         if(!targets[i])
@@ -65,6 +67,16 @@ int main()
             GLogError("[MultiframeTargets] create target %u failed",i);
             ok=false;
             break;
+        }
+        if(i&1u)
+        {
+            auto *off=dynamic_cast<vk::OffscreenRenderTarget *>(targets[i].get());
+            if(!off || off->GetAttachmentFrameCount()!=2u)
+            {
+                GLogError("[MultiframeTargets] PerFrame target %u did not allocate 2 attachment sets",i);
+                ok=false;
+                break;
+            }
         }
     }
 

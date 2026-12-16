@@ -6,7 +6,7 @@
 #include<hgl/vk/PhysicalDevice.h>
 #include<hgl/vk/VKRenderTarget.h>
 #include<hgl/vk/Format.h>
-#include<hgl/graph/graph::CameraInfo.h>
+#include<hgl/graph/CameraInfo.h>
 #include<hgl/mtl/DebugViewMode.h>
 #include<hgl/filesystem/FileSystem.h>
 #include<hgl/io/FileOutputStream.h>
@@ -92,7 +92,7 @@ namespace hgl::vk
             uint64_t next_buffer_generation=1;
         };
 
-        QueueState &Queue()
+        QueueState &CaptureQueueState()
         {
             static QueueState state;
             return state;
@@ -119,7 +119,7 @@ namespace hgl::vk
             if(flag) return;
             flag=true;
 
-            const QueueState &queue=Queue();
+            const QueueState &queue=CaptureQueueState();
             uint32_t used=0,buffer_slots=0,target_slots=0;
             for(const Target &target:queue.targets)
             {
@@ -961,7 +961,7 @@ namespace hgl::vk
 
     void DebugCaptureQueue::BeginFrame(uint64_t target_id,uint64_t frame_id,uint32_t debug_mode)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         for(Target &target:queue.targets)
             if(target.id==target_id && target_id)
@@ -982,7 +982,7 @@ namespace hgl::vk
 
     void DebugCaptureQueue::SetFrameSource(uint64_t world_id,uint64_t frame_serial)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         queue.frame_source_world=world_id;
         queue.frame_source_serial=frame_serial;
@@ -991,7 +991,7 @@ namespace hgl::vk
     void DebugCaptureQueue::RecordDepthClear(uint64_t target_id,bool full_clear,float value)
     {
         if(!target_id) return;
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         for(Target &target:queue.targets)
             if(target.id==target_id && target.frame_id)
@@ -1016,7 +1016,7 @@ namespace hgl::vk
         snapshot.zfar=camera->zfar;
         snapshot.reversed_z=camera->use_reversed_z;
 
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         for(Target &target:queue.targets)
             if(target.id==target_id && target.frame_id)
@@ -1040,7 +1040,7 @@ namespace hgl::vk
 
     bool DebugCaptureQueue::CopyCamera(uint64_t from_target,uint64_t to_target,uint64_t frame_id)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         const Target *source=FindTarget(queue,from_target);
         if(!source || source->frame_id!=frame_id || !source->camera.valid || source->camera.ambiguous)
@@ -1057,7 +1057,7 @@ namespace hgl::vk
     uint64_t DebugCaptureQueue::RegisterTarget(bool color,bool depth,Source source,IRenderTarget *bound_target,
                                                const char *name)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         for(Target &target:queue.targets)
             if(!target.id)
@@ -1087,7 +1087,7 @@ namespace hgl::vk
             GLogError(u8"[DebugCapture] Cannot register an invalid buffer");
             return 0;
         }
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         if(!queue.next_target || buffer->debug_capture_id)
         {
@@ -1122,7 +1122,7 @@ namespace hgl::vk
     {
         if(!ULRE_DEBUG_ON(DebugBridge))
             return 0;
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         if(!queue.next_target)
         {
@@ -1150,7 +1150,7 @@ namespace hgl::vk
     bool DebugCaptureQueue::UpdateBufferMeta(uint64_t resource_id,uint64_t size,BufferUsageFlags usage,
                                              uint64_t owner_world,const char *unavailable_reason)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         for(Target &target:queue.targets)
             if(target.id==resource_id && target.source==Source::Buffer)
@@ -1168,7 +1168,7 @@ namespace hgl::vk
     {
         bool changed=false;
         {
-            QueueState &queue=Queue();
+            QueueState &queue=CaptureQueueState();
             hgl::MutexLock lock(&queue.lock);
             for(Target &target:queue.targets)
                 if(target.id==resource_id && target.source==Source::Buffer)
@@ -1186,7 +1186,7 @@ namespace hgl::vk
     bool DebugCaptureQueue::GetBufferInfo(uint64_t resource_id,CaptureBufferInfo &info)
     {
         info=CaptureBufferInfo{};
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         const Target *target=FindTarget(queue,resource_id);
         if(!target || target->source!=Source::Buffer)
@@ -1205,7 +1205,7 @@ namespace hgl::vk
 
     Buffer *DebugCaptureQueue::AcquireSnapshotSource(uint64_t resource_id,uint64_t generation)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         const Target *target=FindTarget(queue,resource_id);
         if(!target || target->source!=Source::Buffer)
@@ -1219,7 +1219,7 @@ namespace hgl::vk
 
     AnsiString DebugCaptureQueue::GetBuffersJSON()
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         AnsiString json="{\"valid\":true,\"buffers\":[";
         bool first=true;
@@ -1285,7 +1285,7 @@ namespace hgl::vk
     uint64_t DebugCaptureQueue::RequestBuffer(uint64_t resource_id,uint64_t offset,uint64_t size,
                                               const char **error,uint32_t timeout_ms)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         Expire(queue);
         if(error) *error=nullptr;
@@ -1362,7 +1362,7 @@ namespace hgl::vk
     void DebugCaptureQueue::SetOffscreenDetails(uint64_t target_id,const VkFormat *colors,
                                                  uint32_t count,VkFormat depth,bool can_color,bool can_depth)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         for(Target &target:queue.targets)
             if(target.id==target_id && target_id && target.source==Source::Offscreen)
@@ -1417,7 +1417,7 @@ namespace hgl::vk
                                            const AttachmentInfo *depth)
     {
         if(!target_id || color_count>kMaxColorAttachments) return;
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         for(Target &target:queue.targets)
             if(target.id==target_id)
@@ -1486,9 +1486,52 @@ namespace hgl::vk
             }
     }
 
+    void DebugCaptureQueue::UpdateFrameAttachments(uint64_t target_id,const AttachmentInfo *colors,uint32_t color_count,
+                                                    const AttachmentInfo *depth)
+    {
+        if(!target_id || color_count>kMaxColorAttachments) return;
+        QueueState &queue=CaptureQueueState();
+        hgl::MutexLock lock(&queue.lock);
+        for(Target &target:queue.targets)
+            if(target.id==target_id)
+            {
+                for(uint32_t i=0;i<kMaxColorAttachments;++i)
+                {
+                    AttachmentInfo &slot=target.attachments[i];
+                    if(colors && i<color_count)
+                    {
+                        slot=colors[i];
+                        slot.declared=true;
+                    }
+                    else
+                        slot=AttachmentInfo{};
+                }
+                {
+                    AttachmentInfo &slot=target.attachments[kMaxColorAttachments];
+                    if(depth)
+                    {
+                        slot=*depth;
+                        slot.declared=true;
+                    }
+                    else
+                        slot=AttachmentInfo{};
+                }
+                target.color_count=color_count;
+                for(uint32_t i=0;i<kMaxColorAttachments;++i)
+                    target.color_formats[i]=target.attachments[i].registered?target.attachments[i].format
+                                                                            :VK_FORMAT_UNDEFINED;
+                target.depth_format=depth&&depth->registered?depth->format:VK_FORMAT_UNDEFINED;
+                target.color=target.attachments[0].registered && target.attachments[0].transfer_src;
+                target.depth=target.attachments[kMaxColorAttachments].registered
+                            && target.attachments[kMaxColorAttachments].transfer_src;
+                target.details_set=true;
+                return;
+            }
+    }
+
     uint64_t DebugCaptureQueue::GetTargetGeneration(uint64_t target_id)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         const Target *target=FindTarget(queue,target_id);
         return target?target->generation:0;
@@ -1497,7 +1540,7 @@ namespace hgl::vk
     bool DebugCaptureQueue::GetAttachmentInfo(uint64_t target_id,uint32_t slot,AttachmentInfo &out)
     {
         if(slot>kMaxColorAttachments) return false;
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         const Target *target=FindTarget(queue,target_id);
         if(!target) return false;
@@ -1531,7 +1574,7 @@ namespace hgl::vk
     {
         bool buffer_removed=false;
         {
-            QueueState &queue=Queue();
+            QueueState &queue=CaptureQueueState();
             hgl::MutexLock lock(&queue.lock);
             for(Target &target:queue.targets)
                 if(target.id==target_id && target_id)
@@ -1569,7 +1612,7 @@ namespace hgl::vk
 
     AnsiString DebugCaptureQueue::GetTargetsJSON()
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         AnsiString json="{\"valid\":true,\"targets\":[";
         bool first=true;
@@ -1677,7 +1720,7 @@ namespace hgl::vk
     uint64_t DebugCaptureQueue::Request(uint64_t target_id,Attachment attachment,const char **error,
                                         uint32_t timeout_ms)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         Expire(queue);
         if(error) *error=nullptr;
@@ -1749,7 +1792,7 @@ namespace hgl::vk
                                              uint32_t color_count,bool want_depth,const char **error,
                                              uint32_t timeout_ms)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         Expire(queue);
         if(error) *error=nullptr;
@@ -1903,7 +1946,7 @@ namespace hgl::vk
 
     bool DebugCaptureQueue::GetResult(uint64_t request_id,Result &out)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         Expire(queue);
         for(const Result &result:queue.requests)
@@ -1917,7 +1960,7 @@ namespace hgl::vk
 
     bool DebugCaptureQueue::GetGroupResult(uint64_t request_id,GroupResult &out)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         Expire(queue);
         for(uint32_t i=0;i<kMaxRequests;++i)
@@ -1933,7 +1976,7 @@ namespace hgl::vk
 
     bool DebugCaptureQueue::Cancel(uint64_t request_id)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         Expire(queue);
         for(uint32_t i=0;i<kMaxRequests;++i)
@@ -1954,7 +1997,7 @@ namespace hgl::vk
 
     bool DebugCaptureQueue::Release(uint64_t request_id)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         Expire(queue);
         for(uint32_t i=0;i<kMaxRequests;++i)
@@ -1972,7 +2015,7 @@ namespace hgl::vk
 
     bool DebugCaptureQueue::HasQueued(uint64_t target_id)
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         Expire(queue);
         for(const Result &result:queue.requests)
@@ -2103,7 +2146,7 @@ namespace hgl::vk
                     if(member.error)
                     {
                         json+=",\"error\":\"";
-                        json+=member.error;
+                        json+=member.error.c_str();
                         json+="\"";
                     }
                     json+="}";
@@ -2126,7 +2169,7 @@ namespace hgl::vk
         if(result.error)
         {
             json+=",\"error\":\"";
-            json+=result.error;
+            json+=result.error.c_str();
             json+="\"";
         }
         json+="}";
@@ -2182,7 +2225,7 @@ namespace hgl::vk
             if(member.error)
             {
                 json+=",\"error\":\"";
-                json+=member.error;
+                json+=member.error.c_str();
                 json+="\"";
             }
             json+="}";
@@ -2191,7 +2234,7 @@ namespace hgl::vk
         if(group.error)
         {
             json+=",\"error\":\"";
-            json+=group.error;
+            json+=group.error.c_str();
             json+="\"";
         }
         json+="}";
@@ -2210,7 +2253,7 @@ namespace hgl::vk
             GroupPlan plan;
             bool has_group=false;
             {
-                QueueState &queue=Queue();
+                QueueState &queue=CaptureQueueState();
                 hgl::MutexLock lock(&queue.lock);
                 Expire(queue);
                 const Target *registered=FindTarget(queue,target_id);
@@ -2338,7 +2381,7 @@ namespace hgl::vk
             if(result.error)
                 GLogError(u8"[DebugCapture] Request %llu failed: %s",
                           static_cast<unsigned long long>(result.request_id),result.error);
-            QueueState &queue=Queue();
+            QueueState &queue=CaptureQueueState();
             hgl::MutexLock lock(&queue.lock);
             for(uint32_t i=0;i<kMaxRequests;++i)
                 if(queue.requests[i].request_id==result.request_id
@@ -2361,7 +2404,7 @@ namespace hgl::vk
         Result pending[kMaxRequests];
         uint32_t pending_count=0;
         {
-            QueueState &queue=Queue();
+            QueueState &queue=CaptureQueueState();
             hgl::MutexLock lock(&queue.lock);
             Expire(queue);
             Target *target=nullptr;
@@ -2427,7 +2470,7 @@ namespace hgl::vk
             if(result.error)
                 GLogError(u8"[DebugCapture] Buffer request %llu failed: %s",
                           static_cast<unsigned long long>(result.request_id),result.error);
-            QueueState &queue=Queue();
+            QueueState &queue=CaptureQueueState();
             hgl::MutexLock lock(&queue.lock);
             for(Result &entry:queue.requests)
                 if(entry.request_id==result.request_id && entry.state==State::Capturing)
@@ -2450,7 +2493,7 @@ namespace hgl::vk
             message=formatted;
         }
 
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         for(uint32_t i=0;i<kMaxRequests;++i)
         {
@@ -2468,7 +2511,7 @@ namespace hgl::vk
 
     void DebugCaptureQueue::ResetAllTargets()
     {
-        QueueState &queue=Queue();
+        QueueState &queue=CaptureQueueState();
         hgl::MutexLock lock(&queue.lock);
         for(Target &target:queue.targets)
             target=Target{};
