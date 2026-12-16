@@ -476,6 +476,8 @@ namespace
               "WorkItem Meshlet 区间必须直接对应 geometry part 行" },
             { "binfo.dispatch_flags & MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING",
               "Task WorkItem 只能继承 cone-culling 位，不能泄漏 depth-role bits" },
+            { "work_items.rows[work_item_row].meshlet_flags &=",
+              "蒙皮实例必须清除 Task WorkItem 的背面锥剔除位" },
             { "batch_is_depth_prepass_eligible(part_dispatch_flags)",
               "模板部件的 Early/Late 历史门控必须读取该桶的 depth-prepass role" },
             { "if (slot >= binfo.capacity || (expansion && slot >= l2w_capacity))",
@@ -558,6 +560,8 @@ namespace
             "(transform_matrix * vec4(local_center, 1.0)).xyz",
             "MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING",
             "dot(view, cone_axis) >= cone_cutoff",
+            "entity_gpu_rows[item.entity_index].bone_palette_offset != 0u",
+            "!skinned_instance",
         };
         for (const char *token : kTaskChecks)
         {

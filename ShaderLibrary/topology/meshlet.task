@@ -97,6 +97,13 @@ void main()
         HZBSphereTestDetails(0u, uvec4(0u), 1.0, 0.0, 0u);
     if (visible)
     {
+        // 蒙皮实例的绑定姿态 cluster 包围体/法线锥不能代表动画后的姿态：
+        // 保守跳过 S6 frustum / S7 cone / S8 HZB 的 per-cluster 剔除。
+        bool skinned_instance = false;
+        if (world_addresses.addr_entity_gpu != 0ul)
+            skinned_instance =
+                entity_gpu_rows[item.entity_index].bone_palette_offset != 0u;
+
         uint cluster_id = meshlet_local;
         if ((item.meshlet_flags & MESHLET_FLAG_CLUSTER_SELECTION) != 0u)
         {
@@ -159,7 +166,8 @@ void main()
             hzb_world_radius *= 0.5;
 
         const uint frustum_stage = CULL_DIAGNOSTIC_STAGE_S6_MESHLET_FRUSTUM;
-        if (!cull_bypass &&
+        if (!skinned_instance &&
+            !cull_bypass &&
             cull_diagnostic_stage_active(arena_flags, frustum_stage) &&
             local_radius >= 0.0 &&
             camera_info_address != 0ul &&
@@ -181,6 +189,7 @@ void main()
 
         const uint cone_stage = CULL_DIAGNOSTIC_STAGE_S7_MESHLET_CONE;
         if (visible &&
+            !skinned_instance &&
             !cull_bypass &&
             cull_diagnostic_stage_active(arena_flags, cone_stage) &&
             transform_available &&
@@ -242,6 +251,7 @@ void main()
 
         const uint hiz_stage = CULL_DIAGNOSTIC_STAGE_S8_MESHLET_HIZ;
         if (visible
+            && !skinned_instance
             && !cull_bypass
             && (pc_root.draw_pass_flags & DRAW_PASS_FLAG_ENABLE_MESHLET_HIZ) != 0u
             && cull_diagnostic_stage_active(arena_flags, hiz_stage)

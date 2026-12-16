@@ -650,6 +650,9 @@ uint emit_bucket_instance(const uint blk,
                 work_items.rows[work_item_row].material_variant = 0u;
                 work_items.rows[work_item_row].meshlet_flags =
                     binfo.dispatch_flags & MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING;
+                if (entity.bone_palette_offset != 0u)
+                    work_items.rows[work_item_row].meshlet_flags &=
+                        ~MESHLET_FLAG_ALLOW_BACKFACE_CONE_CULLING;
                 work_items.rows[work_item_row].entity_index = entity_index;
                 atomicAdd(work_item_counts.values[0],1u);
                 const ModelExpansionArenaData lod_arena = model_expansion_arena;
