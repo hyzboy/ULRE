@@ -126,7 +126,8 @@ bool RenderSystemCore::BeginRenderPass(const hgl::vk::RenderPassOptions *options
     render_pass_begun = true;
     scheduled_pass_completed = false;
     capture_pass_safe = !options || (!options->load_color && !options->load_depth
-                                     && !options->use_scissor && !options->clear_scissor_depth);
+                                     && !options->use_scissor && !options->clear_scissor_depth
+                                     && !options->clear_scissor_color);
     capture_clear_depth = options ? options->clear_depth_value : 0.0f;
     return true;
 }
@@ -148,7 +149,8 @@ bool RenderSystemCore::CompleteScheduledRenderPass(const hgl::vk::RenderPassOpti
 
     scheduled_pass_completed = true;
     capture_pass_safe = !options || (!options->load_color && !options->load_depth
-                                     && !options->use_scissor && !options->clear_scissor_depth);
+                                     && !options->use_scissor && !options->clear_scissor_depth
+                                     && !options->clear_scissor_color);
     capture_clear_depth = options ? options->clear_depth_value : 0.0f;
     return true;
 }

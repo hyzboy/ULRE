@@ -678,6 +678,8 @@ int main()
             // Change caster owner to a different identity -> exclusion must not clear it.
             InstanceRenderPipelineTestAccess::SetBatchShadowOnlyEntityOwner(
                 pipeline, self_card_batch, 0x4000000000000099ull);
+            // Direct test-entry owner mutation bypasses entity identity revision.
+            shadow->InvalidateMainLightStaticShadowCache();
             for (uint32_t i = 0u; i < 4u; ++i) frame();
             ok = Check(sample(bill_other) && bill_other < bill_excluded * 0.95f,
                        "billboard other-owner card did not shadow excluded receiver") && ok;

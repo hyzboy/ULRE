@@ -327,23 +327,40 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
         vkCmdSetScissor(cmd_buf,0,1,&render_area);
     }
 
-    if (options && options->clear_scissor_depth && has_depth)
+    if (options && (options->clear_scissor_depth || options->clear_scissor_color))
     {
-        BeginRegion("depth clear",Color4f(0.90f,0.35f,0.35f,1.0f));
-
-        VkClearAttachment clear_att{};
-        clear_att.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-        clear_att.clearValue.depthStencil.depth = options->clear_depth_value;
-        clear_att.clearValue.depthStencil.stencil = 0;
-
         VkClearRect clear_rect{};
         clear_rect.rect = options->use_scissor ? options->scissor : render_area;
         clear_rect.baseArrayLayer = 0;
         clear_rect.layerCount = 1;
 
-        vkCmdClearAttachments(cmd_buf, 1, &clear_att, 1, &clear_rect);
+        if (options->clear_scissor_color && color_count > 0)
+        {
+            BeginRegion("color clear",Color4f(0.35f,0.65f,0.95f,1.0f));
+            for (uint32_t i = 0; i < color_count; ++i)
+            {
+                VkClearAttachment clear_att{};
+                clear_att.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                clear_att.colorAttachment = i;
+                clear_att.clearValue = (i < cv_count) ? clear_values[i] : VkClearValue{};
+                vkCmdClearAttachments(cmd_buf, 1, &clear_att, 1, &clear_rect);
+            }
+            EndRegion();    // color clear
+        }
 
-        EndRegion();    // depth clear
+        if (options->clear_scissor_depth && has_depth)
+        {
+            BeginRegion("depth clear",Color4f(0.90f,0.35f,0.35f,1.0f));
+
+            VkClearAttachment clear_att{};
+            clear_att.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+            clear_att.clearValue.depthStencil.depth = options->clear_depth_value;
+            clear_att.clearValue.depthStencil.stencil = 0;
+
+            vkCmdClearAttachments(cmd_buf, 1, &clear_att, 1, &clear_rect);
+
+            EndRegion();    // depth clear
+        }
     }
 
     pipeline_layout=VK_NULL_HANDLE;

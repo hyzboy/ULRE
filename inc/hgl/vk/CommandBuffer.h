@@ -297,6 +297,7 @@ struct RenderPassOptions
     bool use_scissor = false;
     VkRect2D scissor{};
     bool clear_scissor_depth = false;
+    bool clear_scissor_color = false;
     float clear_depth_value = 0.0f; // Reversed-Z 默认（0.0f = 远平面）
 
     /// 本 pass 的剔除模式（见 ecs::CullMode）：-1 = Inherit（沿用材质配置）；

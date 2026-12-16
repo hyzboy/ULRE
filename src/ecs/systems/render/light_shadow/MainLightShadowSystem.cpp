@@ -212,6 +212,8 @@ namespace hgl::ecs
         if (internal_card_shadow_partition_enabled == enabled)
             return;
         internal_card_shadow_partition_enabled = enabled;
+        if (shadow_controller)
+            shadow_controller->InvalidateStaticCache();
 
         if (!enabled)
         {
@@ -433,11 +435,21 @@ namespace hgl::ecs
             }
         }
 
-        // P3C baseline: ordinary depth and both card layers use the same
-        // cascade/frame configuration and full-cascade redraws. Static cache
-        // scrolling is reattached to the extra layers in P4A.
+        // P4A: ordinary depth and both card layers share the same cascade
+        // update decision (full / cache-hit / dirty strips). Recreated targets
+        // invalidate the controller so cached old contents are never treated as
+        // a complete snapshot.
         if (internal_card_shadow_partition_enabled)
-            shadow_controller->InvalidateStaticCache();
+        {
+            uint32_t valid_before = 0u;
+            for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
+                if (card_layer_targets[c].IsValid())
+                    valid_before |= (1u << c);
+            EnsureCardShadowLayerTargets();
+            for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
+                if (card_layer_targets[c].IsValid() && (valid_before & (1u << c)) == 0u)
+                    shadow_controller->InvalidateStaticCache();
+        }
 
         scene::CascadeUpdateResult updates[scene::kMaxShadowCascades];
         shadow_controller->Update(main_cam, aspect, light_dir_math, *shadow_info, updates);
@@ -484,6 +496,7 @@ namespace hgl::ecs
                     continue;
                 }
 
+                const bool full_update = (c == 0 || res.need_full_update);
                 const int mobility_filter = c == 0
                     ? (shadow_controller->GetConfig().c0_dynamic_overlay
                         ? static_cast<int>(Mobility::Movable) : -1)
@@ -513,10 +526,6 @@ namespace hgl::ecs
                 };
                 auto publish_unavailable = [&]()
                 {
-                    // Explicit fail-closed marker: card_depth_tex.x is a
-                    // non-zero sentinel with a deliberately missing owner pair.
-                    // Production shadow PCF validates the incomplete group first
-                    // and returns darkness without dereferencing the sentinel.
                     cascade.card_depth_tex = math::Vector4u(1u, 0u, 0u, 0u);
                     cascade.card_owner_tex = math::Vector4u(0);
                     card_partition_unavailable_mask |= bit;
@@ -532,13 +541,9 @@ namespace hgl::ecs
                 light_camera->custom_view = res.light_view_draw;
                 light_camera->custom_projection = res.light_proj;
 
-                auto render_full_shadow = [&](bool partition_flag, bool allow_render) -> bool
+                auto make_shadow_request = [&](TargetPassRequest &req) -> TargetPassRequest &
                 {
-                    if (!allow_render)
-                        return false;
-                    if (instance_pipeline)
-                        instance_pipeline->SetCardShadowPartitionEnabled(partition_flag);
-                    TargetPassRequest req;
+                    req = TargetPassRequest{};
                     req.target = rt;
                     req.camera = light_camera.get();
                     req.route = RenderPassRoute::ShadowMap;
@@ -549,7 +554,41 @@ namespace hgl::ecs
                     req.is_shadow_pass = true;
                     req.shadow_reference_camera = main_camera;
                     req.mobility_filter = mobility_filter;
-                    return context->RenderTo(req);
+                    return req;
+                };
+
+                auto render_ordinary_update = [&](bool partition_flag, bool full, bool allow_render) -> bool
+                {
+                    if (!allow_render)
+                        return false;
+                    if (instance_pipeline)
+                        instance_pipeline->SetCardShadowPartitionEnabled(partition_flag);
+                    if (full)
+                    {
+                        TargetPassRequest req;
+                        make_shadow_request(req);
+                        return context->RenderTo(req);
+                    }
+                    bool all_ok = true;
+                    for (uint32_t r = 0u; r < res.dirty_rect_count; ++r)
+                    {
+                        const auto &rect = res.dirty_rects[r];
+                        TargetPassRequest req;
+                        make_shadow_request(req);
+                        req.load_depth = true;
+                        req.use_scissor = true;
+                        req.scissor.offset = { static_cast<int32_t>(rect.x), static_cast<int32_t>(rect.y) };
+                        req.scissor.extent = { rect.width, rect.height };
+                        req.clear_scissor_depth = true;
+                        if (!context->RenderTo(req))
+                            all_ok = false;
+                    }
+                    return all_ok;
+                };
+
+                auto render_full_shadow = [&](bool partition_flag, bool allow_render) -> bool
+                {
+                    return render_ordinary_update(partition_flag, true, allow_render);
                 };
 
                 bool targets_ready = false;
@@ -591,7 +630,7 @@ namespace hgl::ecs
 
                 if (has_casters && resources_ready && identities_ready && targets_ready)
                 {
-                    bool ordinary_ok = render_full_shadow(true, true);
+                    bool ordinary_ok = render_ordinary_update(true, full_update, true);
                     bool layers_ok = ordinary_ok;
                     if (layers_ok)
                     {
@@ -601,20 +640,49 @@ namespace hgl::ecs
                         {
                             if ((forced_card_partition_failure_mask & (1u << (layer - 1u))) != 0u)
                                 return false;
-                            ++card_layer_pass_count;
-                            TargetPassRequest req;
-                            req.target = targets->GetTarget(layer);
-                            req.camera = light_camera.get();
-                            req.load_depth = false;
-                            req.use_scissor = false;
-                            req.clear_scissor_depth = false;
-                            req.cull_mode = CullMode::None;
-                            req.route = (layer == 1u)
-                                ? RenderPassRoute::CardShadowLayer1
-                                : RenderPassRoute::CardShadowLayer2;
-                            req.shadow_reference_camera = main_camera;
-                            req.mobility_filter = mobility_filter;
-                            return context->RenderTo(req);
+                            auto make_card_request = [&](TargetPassRequest &req) -> TargetPassRequest &
+                            {
+                                req = TargetPassRequest{};
+                                req.target = targets->GetTarget(layer);
+                                req.camera = light_camera.get();
+                                req.load_color = false;
+                                req.load_depth = false;
+                                req.use_scissor = false;
+                                req.clear_scissor_depth = false;
+                                req.clear_scissor_color = false;
+                                req.cull_mode = CullMode::None;
+                                req.route = (layer == 1u)
+                                    ? RenderPassRoute::CardShadowLayer1
+                                    : RenderPassRoute::CardShadowLayer2;
+                                req.shadow_reference_camera = main_camera;
+                                req.mobility_filter = mobility_filter;
+                                return req;
+                            };
+                            if (full_update)
+                            {
+                                ++card_layer_pass_count;
+                                TargetPassRequest req;
+                                make_card_request(req);
+                                return context->RenderTo(req);
+                            }
+                            bool all_ok = true;
+                            for (uint32_t r = 0u; r < res.dirty_rect_count; ++r)
+                            {
+                                const auto &rect = res.dirty_rects[r];
+                                ++card_layer_pass_count;
+                                TargetPassRequest req;
+                                make_card_request(req);
+                                req.load_color = true;
+                                req.load_depth = true;
+                                req.use_scissor = true;
+                                req.scissor.offset = { static_cast<int32_t>(rect.x), static_cast<int32_t>(rect.y) };
+                                req.scissor.extent = { rect.width, rect.height };
+                                req.clear_scissor_depth = true;
+                                req.clear_scissor_color = true;
+                                if (!context->RenderTo(req))
+                                    all_ok = false;
+                            }
+                            return all_ok;
                         };
                         layers_ok = render_card_layer(1u) && render_card_layer(2u);
                     }
@@ -635,8 +703,9 @@ namespace hgl::ecs
                         }
                     }
 
-                    // Partition failed after starting: only a freshly re-rendered
-                    // complete legacy map (including card proxies) may be published.
+                    // Any partial failure advances/targets are not trustworthy for
+                    // future cache hits: invalidate so next frame rebuilds fully.
+                    shadow_controller->InvalidateStaticCache();
                     const bool legacy_ok = render_full_shadow(false,
                         (forced_card_partition_failure_mask & 4u) == 0u);
                     if (legacy_ok)
@@ -648,8 +717,7 @@ namespace hgl::ecs
 
                 if (has_casters && resources_ready && !identities_ready)
                 {
-                    // Missing caster identity must not make the caster disappear:
-                    // choose the full legacy ordinary path for this cascade.
+                    shadow_controller->InvalidateStaticCache();
                     const bool legacy_ok = render_full_shadow(false,
                         (forced_card_partition_failure_mask & 4u) == 0u);
                     if (legacy_ok)
@@ -661,17 +729,17 @@ namespace hgl::ecs
 
                 if (has_casters && !resources_ready)
                 {
-                    // Legacy cannot draw the missing card resource either, so a
-                    // zero card-handle publication would pretend a complete map.
-                    render_full_shadow(true, true);
+                    render_ordinary_update(true, full_update, true);
+                    shadow_controller->InvalidateStaticCache();
                     publish_unavailable();
                     continue;
                 }
 
-                // No card casters: schedule no card layers and publish all-zero
-                // handles (complete legacy ordinary map).
-                if (!render_full_shadow(true, true))
+                if (!render_ordinary_update(true, full_update, true))
+                {
+                    shadow_controller->InvalidateStaticCache();
                     publish_unavailable();
+                }
             }
 
             if (instance_pipeline)

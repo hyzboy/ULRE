@@ -375,7 +375,9 @@ int main()
         }
 
         const uint64_t pass_count_before = shadow->GetCardShadowLayerPassCount();
-        ok = Check(pass_count_before >= 12u,
+        // P4A reattached cache reuse: cascade 0 stays full per frame while
+        // unchanged static cascade 1 hits cache after the first full rebuild.
+        ok = Check(pass_count_before >= 8u,
                    "card layer passes were not actually scheduled") && ok;
 
         // No card casters: no card layer dispatch, all-zero handles, ordinary

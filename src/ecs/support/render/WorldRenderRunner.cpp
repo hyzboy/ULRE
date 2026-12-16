@@ -1858,14 +1858,27 @@ namespace hgl::ecs
 
         vk::RenderPassOptions pass_options;
         pass_options.load_depth = req.load_depth;
+        pass_options.load_color = req.load_color;
         pass_options.use_scissor = req.use_scissor;
         pass_options.scissor = req.scissor;
         pass_options.clear_scissor_depth = req.clear_scissor_depth;
+        pass_options.clear_scissor_color = req.clear_scissor_color;
         pass_options.clear_depth_value = 0.0f;
         pass_options.cull_mode = static_cast<int>(req.cull_mode);
+        if (req.load_color)
+        {
+            if (auto *color_tex = rt->GetColorTexture(0))
+                pass_options.color_old_layout = color_tex->GetImageLayout();
+        }
+        if (req.load_depth)
+        {
+            if (auto *depth_tex = rt->GetDepthTexture())
+                pass_options.depth_old_layout = depth_tex->GetImageLayout();
+        }
 
         const vk::RenderPassOptions *p_options =
-            (req.load_depth || req.use_scissor || req.clear_scissor_depth
+            (req.load_depth || req.load_color || req.use_scissor
+             || req.clear_scissor_depth || req.clear_scissor_color
              || req.cull_mode != CullMode::Inherit) ? &pass_options : nullptr;
 
         bool ok = false;
