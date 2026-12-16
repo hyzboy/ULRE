@@ -31,6 +31,43 @@ class GPUParticleSimulationApp final : public ulre_example::ExampleAppBase
         return plan;
     }
 
+    static ParticleModulePlan MakeInfluencerPlan()
+    {
+        ParticleModulePlan plan;
+        ParticleModuleDesc gravity = MakeParticleModuleDesc(ParticleModuleKind::Gravity);
+        gravity.params[2] = -2.0f;
+        plan.Append(gravity);
+
+        ParticleModuleDesc wind = MakeParticleModuleDesc(ParticleModuleKind::Wind);
+        wind.params[0] = 1.5f;
+        plan.Append(wind);
+
+        ParticleModuleDesc attractor = MakeParticleModuleDesc(ParticleModuleKind::PointAttractor);
+        attractor.params[0] = 0.0f; attractor.params[1] = 0.0f; attractor.params[2] = 2.0f;
+        attractor.params[3] = 6.0f; attractor.params[4] = 5.0f;
+        plan.Append(attractor);
+
+        ParticleModuleDesc drag = MakeParticleModuleDesc(ParticleModuleKind::Drag);
+        drag.params[0] = 0.4f;
+        plan.Append(drag);
+
+        ParticleModuleDesc vortex = MakeParticleModuleDesc(ParticleModuleKind::Vortex);
+        vortex.params[2] = 2.0f; vortex.params[3] = 2.0f; vortex.params[4] = 6.0f;
+        vortex.params[7] = 1.0f;
+        plan.Append(vortex);
+
+        ParticleModuleDesc curl = MakeParticleModuleDesc(ParticleModuleKind::CurlNoise);
+        curl.params[0] = 1.2f; curl.params[1] = 1.0f;
+        plan.Append(curl);
+
+        ParticleModuleDesc clamp = MakeParticleModuleDesc(ParticleModuleKind::VelocityClamp);
+        clamp.params[0] = 6.0f;
+        plan.Append(clamp);
+
+        plan.Append(MakeParticleModuleDesc(ParticleModuleKind::IntegrateMotion));
+        return plan;
+    }
+
 public:
     GPUParticleSimulationApp()
     {
@@ -148,6 +185,58 @@ public:
             return false;
         }
         GLogInfo(u8"[GPUParticleSim] GPU 生命周期与积分对拍通过");
+
+        // Second scenario exercises all supported influencers in one deterministic plan.
+        const ParticleModulePlan influencer_plan = MakeInfluencerPlan();
+        float max_influencer_pos = 0.0f;
+        float max_influencer_vel = 0.0f;
+        for (uint32_t step = 100u; step < 160u; ++step)
+        {
+            const uint32_t spawn = (step % 7u) == 0u ? 4u : 0u;
+            if (!cpu.Step(dt, spawn, step, influencer_plan)
+             || !gpu.Step(dt, spawn, step, influencer_plan))
+            {
+                GLogError(u8"[GPUParticleSim] influencer step %u 执行失败", step);
+                return false;
+            }
+        }
+        ValueArray<ParticleState> inf_gpu;
+        ParticleSimulationControl inf_gpu_control{};
+        if (!gpu.Readback(inf_gpu, inf_gpu_control))
+            return false;
+        const ParticleSimulationControl &inf_cpu_control = cpu.GetControl();
+        if (inf_gpu_control.active_count != inf_cpu_control.active_count
+         || inf_gpu_control.overflow_count != inf_cpu_control.overflow_count
+         || inf_gpu_control.dead_count != inf_cpu_control.dead_count)
+        {
+            GLogError(u8"[GPUParticleSim] influencer control mismatch");
+            return false;
+        }
+        for (uint32_t i = 0u; i < inf_gpu_control.active_count; ++i)
+        {
+            const ParticleState &c = cpu.GetStates()[i];
+            const ParticleState &g = inf_gpu[i];
+            if (c.stable_id != g.stable_id)
+            {
+                GLogError(u8"[GPUParticleSim] influencer id mismatch index=%u", i);
+                return false;
+            }
+            for (int k = 0; k < 3; ++k)
+            {
+                const float pd = std::abs(c.position[k] - g.position[k]);
+                const float vd = std::abs(c.velocity[k] - g.velocity[k]);
+                if (pd > max_influencer_pos) max_influencer_pos = pd;
+                if (vd > max_influencer_vel) max_influencer_vel = vd;
+            }
+        }
+        GLogInfo(u8"[GPUParticleSim] influencer parity max_pos=%.7f max_vel=%.7f active=%u",
+                 max_influencer_pos, max_influencer_vel, inf_gpu_control.active_count);
+        if (max_influencer_pos > 5e-4f || max_influencer_vel > 5e-4f)
+        {
+            GLogError(u8"[GPUParticleSim] influencer 数值与 CPU 参考超出容差");
+            return false;
+        }
+        GLogInfo(u8"[GPUParticleSim] 全部基础影响器对拍通过");
         return true;
     }
 };

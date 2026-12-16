@@ -100,8 +100,20 @@ namespace hgl::scene::particle
     /// 当前 GPU compute 实现支持的模块种类；未支持的种类必须拒绝执行，不得静默跳过。
     inline bool IsSupportedParticleComputeKind(const ParticleModuleKind kind) noexcept
     {
-        return kind == ParticleModuleKind::Gravity
-            || kind == ParticleModuleKind::IntegrateMotion;
+        switch (kind)
+        {
+        case ParticleModuleKind::Gravity:
+        case ParticleModuleKind::Wind:
+        case ParticleModuleKind::PointAttractor:
+        case ParticleModuleKind::Drag:
+        case ParticleModuleKind::Vortex:
+        case ParticleModuleKind::CurlNoise:
+        case ParticleModuleKind::VelocityClamp:
+        case ParticleModuleKind::IntegrateMotion:
+            return true;
+        default:
+            return false;
+        }
     }
 
     inline bool ValidateComputeParticlePlan(const ParticleModulePlan &plan,

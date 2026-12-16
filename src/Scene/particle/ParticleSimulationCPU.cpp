@@ -32,6 +32,84 @@ namespace hgl::scene::particle
                     velocity.y += m.params[1] * dt;
                     velocity.z += m.params[2] * dt;
                 }
+                else if (m.kind == ParticleModuleKind::Wind)
+                {
+                    velocity.x += m.params[0] * dt;
+                    velocity.y += m.params[1] * dt;
+                    velocity.z += m.params[2] * dt;
+                }
+                else if (m.kind == ParticleModuleKind::Drag)
+                {
+                    const float factor = glm::max(0.0f, 1.0f - m.params[0] * dt);
+                    velocity *= factor;
+                }
+                else if (m.kind == ParticleModuleKind::PointAttractor)
+                {
+                    const glm::vec3 center(m.params[0], m.params[1], m.params[2]);
+                    const float strength = m.params[3];
+                    const float radius = m.params[4];
+                    const glm::vec3 delta = center - position;
+                    const float dist2 = glm::dot(delta, delta);
+                    if (dist2 > 1e-8f)
+                    {
+                        const float dist = std::sqrt(dist2);
+                        if (!(radius > 0.0f) || dist < radius)
+                        {
+                            const float falloff = (radius > 0.0f) ? (1.0f - dist / radius) : 1.0f;
+                            velocity += (delta / dist) * (strength * falloff * dt);
+                        }
+                    }
+                }
+                else if (m.kind == ParticleModuleKind::Vortex)
+                {
+                    glm::vec3 axis(m.params[5], m.params[6], m.params[7]);
+                    const float alen = glm::length(axis);
+                    if (!(alen > 1e-6f))
+                        axis = glm::vec3(0.0f, 0.0f, 1.0f);
+                    else
+                        axis /= alen;
+
+                    const glm::vec3 center(m.params[0], m.params[1], m.params[2]);
+                    const float strength = m.params[3];
+                    const float radius = m.params[4];
+                    const glm::vec3 rvec = position - center;
+                    const glm::vec3 radial = rvec - axis * glm::dot(rvec, axis);
+                    const float rlen = glm::length(radial);
+                    if (rlen > 1e-5f && (!(radius > 0.0f) || rlen < radius))
+                    {
+                        const glm::vec3 tangent = glm::normalize(glm::cross(axis, radial));
+                        const float falloff = (radius > 0.0f) ? (1.0f - rlen / radius) : 1.0f;
+                        velocity += tangent * (strength * falloff * dt);
+                    }
+                }
+                else if (m.kind == ParticleModuleKind::CurlNoise)
+                {
+                    const float k = (m.params[0] > 0.0f) ? m.params[0] : 1.0f;
+                    const float amp = m.params[1];
+                    const glm::vec3 p = position * k + glm::vec3(m.params[2]);
+                    const glm::vec3 curl(
+                        -std::sin(p.x) * std::sin(p.y) - std::cos(p.z) * std::cos(p.x),
+                        -std::sin(p.y) * std::sin(p.z) - std::cos(p.x) * std::cos(p.y),
+                        -std::sin(p.z) * std::sin(p.x) - std::cos(p.y) * std::cos(p.z));
+                    velocity += curl * (amp * k * dt);
+                }
+                else if (m.kind == ParticleModuleKind::VelocityClamp)
+                {
+                    const float max_speed = m.params[0];
+                    const float min_speed = m.params[1];
+                    const float speed = glm::length(velocity);
+                    if (speed > 1e-8f)
+                    {
+                        if (max_speed > 0.0f && speed > max_speed)
+                            velocity *= max_speed / speed;
+                        else if (min_speed > 0.0f && speed < min_speed)
+                            velocity *= min_speed / speed;
+                    }
+                    else if (min_speed > 0.0f)
+                    {
+                        velocity = glm::vec3(0.0f, 0.0f, min_speed);
+                    }
+                }
                 else if (m.kind == ParticleModuleKind::IntegrateMotion)
                 {
                     position += velocity * dt;

@@ -103,6 +103,84 @@ void main()
             velocity.y += m.params[1] * pc.dt;
             velocity.z += m.params[2] * pc.dt;
         }
+        else if (m.kind == 2u) // Wind
+        {
+            velocity.x += m.params[0] * pc.dt;
+            velocity.y += m.params[1] * pc.dt;
+            velocity.z += m.params[2] * pc.dt;
+        }
+        else if (m.kind == 4u) // Drag
+        {
+            float factor = max(0.0, 1.0 - m.params[0] * pc.dt);
+            velocity *= factor;
+        }
+        else if (m.kind == 3u) // PointAttractor / negative strength repels
+        {
+            vec3 center = vec3(m.params[0], m.params[1], m.params[2]);
+            float strength = m.params[3];
+            float radius = m.params[4];
+            vec3 delta = center - position;
+            float dist2 = dot(delta, delta);
+            if (dist2 > 1e-8)
+            {
+                float dist = sqrt(dist2);
+                if (!(radius > 0.0) || dist < radius)
+                {
+                    float falloff = (radius > 0.0) ? (1.0 - dist / radius) : 1.0;
+                    velocity += (delta / dist) * (strength * falloff * pc.dt);
+                }
+            }
+        }
+        else if (m.kind == 5u) // Vortex
+        {
+            vec3 axis = vec3(m.params[5], m.params[6], m.params[7]);
+            float alen = length(axis);
+            if (!(alen > 1e-6))
+                axis = vec3(0.0, 0.0, 1.0);
+            else
+                axis /= alen;
+
+            vec3 center = vec3(m.params[0], m.params[1], m.params[2]);
+            float strength = m.params[3];
+            float radius = m.params[4];
+            vec3 rvec = position - center;
+            vec3 radial = rvec - axis * dot(rvec, axis);
+            float rlen = length(radial);
+            if (rlen > 1e-5 && (!(radius > 0.0) || rlen < radius))
+            {
+                vec3 tangent = normalize(cross(axis, radial));
+                float falloff = (radius > 0.0) ? (1.0 - rlen / radius) : 1.0;
+                velocity += tangent * (strength * falloff * pc.dt);
+            }
+        }
+        else if (m.kind == 6u) // CurlNoise (divergence-free analytic field)
+        {
+            float k = (m.params[0] > 0.0) ? m.params[0] : 1.0;
+            float amp = m.params[1];
+            vec3 p = position * k + vec3(m.params[2]);
+            vec3 curl = vec3(
+                -sin(p.x) * sin(p.y) - cos(p.z) * cos(p.x),
+                -sin(p.y) * sin(p.z) - cos(p.x) * cos(p.y),
+                -sin(p.z) * sin(p.x) - cos(p.y) * cos(p.z));
+            velocity += curl * (amp * k * pc.dt);
+        }
+        else if (m.kind == 7u) // VelocityClamp
+        {
+            float max_speed = m.params[0];
+            float min_speed = m.params[1];
+            float speed = length(velocity);
+            if (speed > 1e-8)
+            {
+                if (max_speed > 0.0 && speed > max_speed)
+                    velocity *= max_speed / speed;
+                else if (min_speed > 0.0 && speed < min_speed)
+                    velocity *= min_speed / speed;
+            }
+            else if (min_speed > 0.0)
+            {
+                velocity = vec3(0.0, 0.0, min_speed);
+            }
+        }
         else if (m.kind == 8u) // IntegrateMotion
         {
             position += velocity * pc.dt;

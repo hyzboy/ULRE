@@ -125,8 +125,74 @@ static void TestCapacityOverflowAndDeathRecycle()
 
     // Unsupported influencer kinds must fail rather than silently skip.
     ParticleModulePlan unsupported;
-    unsupported.Append(MakeParticleModuleDesc(ParticleModuleKind::Wind));
+    unsupported.Append(MakeParticleModuleDesc(ParticleModuleKind::AgeCurves));
     CHECK(!sim.Step(0.1f, 0u, 0u, unsupported));
+}
+
+static void TestInfluencerModules()
+{
+    constexpr float dt = 0.1f;
+    const ParticleState base = MakeDefaultSpawnParticle(0u, 0u, 2u);
+
+    auto run = [&](ParticleModuleKind kind, float p0, float p1, float p2, float p3,
+                   float p4, float p5, float p6, float p7) -> ParticleState
+    {
+        ParticleSimulationCPU sim;
+        CHECK(sim.Initialize(2u));
+        ParticleModulePlan plan;
+        ParticleModuleDesc desc = MakeParticleModuleDesc(kind);
+        desc.params[0] = p0; desc.params[1] = p1; desc.params[2] = p2; desc.params[3] = p3;
+        desc.params[4] = p4; desc.params[5] = p5; desc.params[6] = p6; desc.params[7] = p7;
+        plan.Append(desc);
+        plan.Append(MakeParticleModuleDesc(ParticleModuleKind::IntegrateMotion));
+        CHECK(sim.Step(dt, 1u, 0u, plan));
+        return sim.GetStates()[0];
+    };
+
+    const ParticleState wind = run(ParticleModuleKind::Wind, 2.0f, 0.0f, 0.0f, 0, 0, 0, 0, 0);
+    CHECK(Near(wind.velocity[0], base.velocity[0] + 0.2f));
+    CHECK(Near(wind.velocity[1], base.velocity[1]));
+
+    const ParticleState drag = run(ParticleModuleKind::Drag, 2.0f, 0, 0, 0, 0, 0, 0, 0);
+    CHECK(Near(drag.velocity[0], base.velocity[0] * 0.8f));
+    CHECK(Near(drag.velocity[2], base.velocity[2] * 0.8f));
+
+    const ParticleState attract = run(ParticleModuleKind::PointAttractor,
+        base.position[0] - 2.0f, base.position[1], base.position[2], 4.0f, 4.0f, 0, 0, 0);
+    CHECK(Near(attract.velocity[0], base.velocity[0] - 0.2f));
+    const ParticleState repel = run(ParticleModuleKind::PointAttractor,
+        base.position[0] - 2.0f, base.position[1], base.position[2], -4.0f, 4.0f, 0, 0, 0);
+    CHECK(Near(repel.velocity[0], base.velocity[0] + 0.2f));
+    // Outside radius must produce no force.
+    const ParticleState out_of_range = run(ParticleModuleKind::PointAttractor,
+        base.position[0] + 5.0f, base.position[1], base.position[2], 100.0f, 1.0f, 0, 0, 0);
+    CHECK(Near(out_of_range.velocity[0], base.velocity[0]));
+
+    const ParticleState vortex = run(ParticleModuleKind::Vortex,
+        base.position[0] - 1.0f, base.position[1], base.position[2],
+        2.0f, 2.0f, 0.0f, 0.0f, 1.0f);
+    CHECK(Near(vortex.velocity[1], base.velocity[1] + 0.1f));
+
+    const float k = 0.7f, amp = 1.5f;
+    const glm::vec3 p(base.position[0] * k, base.position[1] * k, base.position[2] * k);
+    const float cx = -std::sin(p.x) * std::sin(p.y) - std::cos(p.z) * std::cos(p.x);
+    const float cy = -std::sin(p.y) * std::sin(p.z) - std::cos(p.x) * std::cos(p.y);
+    const float cz = -std::sin(p.z) * std::sin(p.x) - std::cos(p.y) * std::cos(p.z);
+    const ParticleState curl = run(ParticleModuleKind::CurlNoise, k, amp, 0, 0, 0, 0, 0, 0);
+    CHECK(Near(curl.velocity[0], base.velocity[0] + cx * amp * k * dt, 2e-4f));
+    CHECK(Near(curl.velocity[1], base.velocity[1] + cy * amp * k * dt, 2e-4f));
+    CHECK(Near(curl.velocity[2], base.velocity[2] + cz * amp * k * dt, 2e-4f));
+
+    const ParticleState clamp_max = run(ParticleModuleKind::VelocityClamp, 0.001f, 0, 0, 0, 0, 0, 0, 0);
+    const float speed_max = std::sqrt(clamp_max.velocity[0]*clamp_max.velocity[0]
+                                    + clamp_max.velocity[1]*clamp_max.velocity[1]
+                                    + clamp_max.velocity[2]*clamp_max.velocity[2]);
+    CHECK(Near(speed_max, 0.001f, 1e-5f));
+    const ParticleState clamp_min = run(ParticleModuleKind::VelocityClamp, 0.0f, 100.0f, 0, 0, 0, 0, 0, 0);
+    const float speed_min = std::sqrt(clamp_min.velocity[0]*clamp_min.velocity[0]
+                                    + clamp_min.velocity[1]*clamp_min.velocity[1]
+                                    + clamp_min.velocity[2]*clamp_min.velocity[2]);
+    CHECK(Near(speed_min, 100.0f, 1e-3f));
 }
 
 int main()
@@ -135,6 +201,7 @@ int main()
     TestSpawnAndLinearIntegration();
     TestGravityAndRotationIntegration();
     TestCapacityOverflowAndDeathRecycle();
+    TestInfluencerModules();
     if (g_fail > 0)
     {
         GLogError(u8"=== TestParticleSimulation: %d 项判据失败 ===", g_fail);

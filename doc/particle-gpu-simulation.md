@@ -28,5 +28,7 @@
 ## 明确边界
 
 - 当前 Spawn/Compact 为串行 invocation，Update 并行；并行前缀紧凑与并行出生槽分配留给性能优化任务。
-- 当前 GPU 模块支持 Gravity/IntegrateMotion；Wind/PointAttractor/Drag/Vortex/CurlNoise/VelocityClamp/AgeCurves 在下一工作包补齐后，两条 Validate 路径才声明全部支持。
+- 当前 GPU/CPU 模块支持基础影响器：Gravity、Wind、PointAttractor/Repulsor、Drag、Vortex、CurlNoise、VelocityClamp 与 IntegrateMotion；AgeCurves 留待外观曲线工作包。
+- 影响器参数约定（`ParticleModuleDesc::params`）：Gravity/Wind 使用 `[0..2]` 加速度；Drag 使用 `[0]` 阻尼系数；PointAttractor 使用 `[0..2]` 世界中心、`[3]` 强度（负值排斥）、`[4]` 半径（<=0 无截断），衰减为 `1-dist/radius`；Vortex 使用 `[0..2]` 中心、`[3]` 强度、`[4]` 半径、`[5..7]` 轴向；CurlNoise 使用 `[0]` 频率、`[1]` 加速度幅度、`[2]` 相位；VelocityClamp 使用 `[0]` 最大速度和 `[1]` 最小速度。
 - Indirect 参数已由 GPU Compact 生成并验证；将其直接绑定到图形间接绘制命令属于后续渲染集成工作。
+- 当前实机探针对拍还覆盖了 60 步全影响器组合计划：active=38，`max_pos=4.8e-6`、`max_vel=3.9e-6`，全部基础影响器与 CPU 参考一致。
