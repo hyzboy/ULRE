@@ -72,6 +72,19 @@ namespace hgl::scene
     {
         /// 整表关闭是宿主关闭仲裁的职责；测试需要验证「借用阻塞 → 计数 → 归还后收敛」。
         static bool Clear(FontSourceRegistry &registry) { return registry.Clear(); }
+
+        static void SetSlotFaultInjection(FontSourceRegistry &registry,
+                                          const bool acquire_failure,
+                                          const bool free_reserve_failure)
+        {
+            registry.slots.SetFaultInjectionForTesting(acquire_failure,
+                                                        free_reserve_failure, false);
+        }
+
+        static void FailNextEntryRegistration(FontSourceRegistry &registry)
+        {
+            registry.fail_next_entry_registration_for_testing = true;
+        }
     };
 }//namespace hgl::scene
 

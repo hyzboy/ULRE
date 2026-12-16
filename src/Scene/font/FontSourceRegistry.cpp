@@ -207,10 +207,7 @@ namespace hgl::scene
         const FontAggregateHandle handle = slots.Acquire(source);
 
         if (!handle.IsValid())
-        {
-            delete source;
-            return FontAggregateHandle();
-        }
+            return FontAggregateHandle();   // 失败：所有权仍在调用方
 
         Entry *entry = new Entry;
 
@@ -219,16 +216,24 @@ namespace hgl::scene
         entry->size       = size;
         entry->handle     = handle;
 
-        if (entries.Add(entry) < 0)
+        const bool fail_entry = fail_next_entry_registration_for_testing;
+        fail_next_entry_registration_for_testing = false;
+
+        if (fail_entry || entries.Add(entry) < 0)
         {
             FontSource *handed = nullptr;
-            slots.ReleaseSlot(handle, handed);
-
-            if (handed)
-                delete handed;      // 注册表是唯一所有者，失败即回滚本次创建
+            const FontAggregateSlotMap::ReleaseResult released =
+                slots.ReleaseSlotGuaranteed(handle, handed);
 
             delete entry;
-            return FontAggregateHandle();
+
+            if (released != FontAggregateSlotMap::ReleaseResult::Released || handed != source)
+            {
+                GLogError(u8"[FontSourceRegistry] 登记回滚未能归还新建聚合体，保留槽位所有权");
+                return FontAggregateHandle();
+            }
+
+            return FontAggregateHandle();   // 已撤销槽位：所有权交还调用方
         }
 
         return handle;
@@ -260,7 +265,13 @@ namespace hgl::scene
             return FontAggregateHandle();
         }
 
-        return Register(new FontSource(dfs), name, nullptr, size);
+        FontSource *source = new FontSource(dfs);
+        const FontAggregateHandle handle = Register(source, name, nullptr, size);
+
+        if (!handle.IsValid())
+            delete source;
+
+        return handle;
     }
 
     FontAggregateHandle FontSourceRegistry::RequestCJKFontSource(const os_char *latin,
@@ -297,7 +308,12 @@ namespace hgl::scene
 
         source->AddCJK(cjk_handle);
 
-        return Register(source, latin, cjk, size);
+        const FontAggregateHandle handle = Register(source, latin, cjk, size);
+
+        if (!handle.IsValid())
+            delete source;
+
+        return handle;
     }
 
     FontAggregateHandle FontSourceRegistry::AdoptDirectSource(FontDataSource *adopted, const char *tag)
@@ -327,7 +343,15 @@ namespace hgl::scene
         const FontAggregateHandle handle = Register(source, key.c_str(), nullptr, 0);
 
         if (!handle.IsValid())
+        {
+            // 聚合体包装尚未登记成功：撤销它对直连源的所有权，再销毁包装本身。
+            // 数据源所有权随失败完整交回调用方，不能由包装析构顺带销毁。
+            if (source->adopted_direct == adopted)
+                source->adopted_direct = nullptr;
+
+            delete source;
             GLogError(u8"[FontSourceRegistry] 直连源登记失败，已回滚本次接管");
+        }
 
         return handle;
     }

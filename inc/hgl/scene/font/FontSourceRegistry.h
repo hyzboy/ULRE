@@ -90,7 +90,9 @@ namespace hgl::scene
 
         Entry *FindEntry(const os_char *latin, const os_char *cjk, const uint32 size);
 
-        /// 统一入表点：两阶段登记，失败时聚合体所有权仍在调用方。
+        bool fail_next_entry_registration_for_testing = false;
+
+        /// 统一入表点：两阶段登记；失败时已创建槽位被回滚，聚合体所有权仍在调用方。
         FontAggregateHandle Register(FontSource *source,
                                      const os_char *latin, const os_char *cjk, const uint32 size);
 

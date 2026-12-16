@@ -56,6 +56,112 @@ namespace
         return OS_TEXT("res/font/VGA8.F16");
     }
 
+    class CountingDataSource final : public FontDataSource
+    {
+        int *alive;
+        int *destroyed;
+
+    public:
+        CountingDataSource(int *a, int *d) : alive(a), destroyed(d) { ++*alive; }
+        ~CountingDataSource() override { --*alive; ++*destroyed; }
+
+        FontBitmap *GetCharBitmap(const u32char &) override { return nullptr; }
+        const bool GetCharMetrics(CharMetricsInfo &, const u32char &) override { return false; }
+        int GetCharHeight() const override { return 11; }
+    };
+
+    void TestAdoptionFailureOwnership()
+    {
+        g_phase = 7;
+
+        FontSourceRegistry registry;
+        int alive = 0;
+        int destroyed = 0;
+
+        CountingDataSource *first = new CountingDataSource(&alive, &destroyed);
+        const FontAggregateHandle live = registry.AdoptDirectSource(first, "ReviewOwnershipLive");
+
+        if (!Check(live.IsValid(), "接管成功必须返回有效聚合体"))
+            return;
+
+        Check(alive == 1 && destroyed == 0, "接管成功后调用方不得销毁数据源");
+        Check(registry.Borrow(live)->GetCharHeight() == 11, "接管成功后数据源必须可访问");
+
+        CountingDataSource *duplicate = new CountingDataSource(&alive, &destroyed);
+        Check(!registry.AdoptDirectSource(duplicate, "ReviewOwnershipLive").IsValid(),
+              "重复标签必须在接管前被拒绝");
+        Check(alive == 2 && destroyed == 0, "重复标签失败后数据源仍归调用方所有");
+        DestroyUnadoptedDataSource(duplicate);
+        Check(alive == 1 && destroyed == 1, "重复标签失败后调用方必须且只能销毁一次");
+        Check(registry.Borrow(live)->GetCharHeight() == 11, "重复接管失败不得影响已有聚合体");
+
+        Check(registry.RequestRelease(live), "成功接管的聚合体必须可释放");
+        Check(alive == 0 && destroyed == 2, "释放聚合体必须精确销毁其数据源一次");
+        Check(registry.LiveCount() == 0 && registry.GetEntryCount() == 0,
+              "成功路径释放后不得残留槽位或键记录");
+
+        g_phase = 8;
+
+        FontSourceRegistry fault_registry;
+        CountingDataSource *slot_fail = new CountingDataSource(&alive, &destroyed);
+        FontSourceRegistryTestAccess::SetSlotFaultInjection(fault_registry, true, false);
+        const FontAggregateHandle failed_slot = fault_registry.AdoptDirectSource(slot_fail, "ReviewOwnershipSlot");
+        FontSourceRegistryTestAccess::SetSlotFaultInjection(fault_registry, false, false);
+
+        Check(!failed_slot.IsValid(), "槽位取得失败时接管必须失败");
+        Check(alive == 1 && destroyed == 2, "槽位失败后数据源仍归调用方所有");
+        DestroyUnadoptedDataSource(slot_fail);
+        Check(alive == 0 && destroyed == 3, "槽位失败后调用方必须且只能销毁一次");
+        Check(fault_registry.LiveCount() == 0 && fault_registry.GetEntryCount() == 0,
+              "槽位失败不得留下存活聚合体或键记录");
+
+        FontSourceRegistryTestAccess::SetSlotFaultInjection(fault_registry, true, false);
+        const FontAggregateHandle failed_request = fault_registry.RequestFontSource(ProbeFontName(), 31);
+        FontSourceRegistryTestAccess::SetSlotFaultInjection(fault_registry, false, false);
+        Check(!failed_request.IsValid(), "常规请求也必须传播槽位取得失败");
+        Check(fault_registry.LiveCount() == 0 && fault_registry.GetEntryCount() == 0,
+              "常规请求失败后不得残留聚合体");
+
+        const FontAggregateHandle recovered_request = fault_registry.RequestFontSource(ProbeFontName(), 31);
+        Check(recovered_request.IsValid(), "故障关闭后请求字体必须恢复");
+        fault_registry.RequestRelease(recovered_request);
+
+        g_phase = 9;
+
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            FontSourceRegistry entry_registry;
+            const bool fail_free = (pass != 0);
+            const char *tag = fail_free ? "ReviewOwnershipEntryFree" : "ReviewOwnershipEntry";
+            const int destroyed_before = destroyed;
+            CountingDataSource *entry_fail = new CountingDataSource(&alive, &destroyed);
+
+            FontSourceRegistryTestAccess::FailNextEntryRegistration(entry_registry);
+            FontSourceRegistryTestAccess::SetSlotFaultInjection(entry_registry, false, fail_free);
+
+            const FontAggregateHandle failed_entry = entry_registry.AdoptDirectSource(entry_fail, tag);
+
+            FontSourceRegistryTestAccess::SetSlotFaultInjection(entry_registry, false, false);
+
+            Check(!failed_entry.IsValid(), "键登记失败时接管必须失败");
+            Check(alive == 1 && destroyed == destroyed_before, "键登记失败后数据源仍归调用方所有");
+            Check(entry_registry.LiveCount() == 0 && entry_registry.GetEntryCount() == 0,
+                  "键登记失败必须撤销槽位，不得留下半条目");
+
+            DestroyUnadoptedDataSource(entry_fail);
+            Check(alive == 0 && destroyed == destroyed_before + 1,
+                  "键登记失败后调用方必须且只能销毁一次");
+
+            CountingDataSource *retry = new CountingDataSource(&alive, &destroyed);
+            const FontAggregateHandle recovered = entry_registry.AdoptDirectSource(retry, tag);
+
+            Check(recovered.IsValid(), "登记回滚后同标签必须可以重新接管");
+            Check(entry_registry.RequestRelease(recovered), "恢复后的聚合体必须可释放");
+            Check(alive == 0 && destroyed == destroyed_before + 2 && entry_registry.LiveCount() == 0,
+                  "恢复路径释放后必须精确销毁数据源一次");
+        }
+    }
+
     // ── FR-1 / FR-2：身份稳定与键隔离 ──────────────────────────────────────
     void TestIdentityAndKeyIsolation()
     {
@@ -224,6 +330,7 @@ int main()
     TestBorrowProtectsPayload();
     TestCloseArbitration();
     TestAdoptDirectSource();
+    TestAdoptionFailureOwnership();
 
     GLogInfo(u8"=== TestFontSourceRegistry: %d 通过, %d 失败 ===", g_passed, g_failed);
 
