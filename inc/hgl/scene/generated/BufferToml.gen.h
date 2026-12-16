@@ -379,6 +379,14 @@ namespace hgl::scene::generated
         {
             if (!detail::AsUnsignedArray(*v, &out.cache_valid_rect.x, 4)) return false;
         }
+        if (const toml::value *v = detail::Find(table, "card_depth_tex"))
+        {
+            if (!detail::AsUnsignedArray(*v, &out.card_depth_tex.x, 4)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "card_owner_tex"))
+        {
+            if (!detail::AsUnsignedArray(*v, &out.card_owner_tex.x, 4)) return false;
+        }
         return true;
     }
 
@@ -545,13 +553,13 @@ namespace hgl::scene::generated
         {
             if (!detail::AsUnsigned(*v, out.cull_diagnostic_capacity)) return false;
         }
-        if (const toml::value *v = detail::Find(table, "addr_bone_offset_out"))
-        {
-            if (!detail::AsUnsigned(*v, out.addr_bone_offset_out)) return false;
-        }
         if (const toml::value *v = detail::Find(table, "cull_diagnostic_reserved"))
         {
             if (!detail::AsUnsigned(*v, out.cull_diagnostic_reserved)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "addr_bone_offset_out"))
+        {
+            if (!detail::AsUnsigned(*v, out.addr_bone_offset_out)) return false;
         }
         return true;
     }
@@ -1440,6 +1448,8 @@ namespace hgl::scene::generated
         t["cache_origin"] = detail::FromFloatArray(&in.cache_origin.x, 4);
         t["cache_offset"] = detail::FromIntegerArray(&in.cache_offset.x, 4);
         t["cache_valid_rect"] = detail::FromIntegerArray(&in.cache_valid_rect.x, 4);
+        t["card_depth_tex"] = detail::FromIntegerArray(&in.card_depth_tex.x, 4);
+        t["card_owner_tex"] = detail::FromIntegerArray(&in.card_owner_tex.x, 4);
         return toml::value(std::move(t));
     }
 

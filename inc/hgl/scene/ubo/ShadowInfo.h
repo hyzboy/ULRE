@@ -5,6 +5,7 @@
 #include <hgl/graph/contracts/BufferAnnotation.h>
 #include <hgl/math/Vector.h>
 #include <hgl/math/Matrix.h>
+#include <cstddef>
 
 namespace hgl::scene
 {
@@ -57,6 +58,18 @@ namespace hgl::scene
     };
 
     static_assert(sizeof(ShadowCascadeInfo) == 208, "ShadowCascadeInfo size must be 208 bytes for std140 ABI");
+    static_assert(offsetof(ShadowCascadeInfo, shadow_vp) == 0
+               && offsetof(ShadowCascadeInfo, shadow_params) == 64
+               && offsetof(ShadowCascadeInfo, shadow_map_size) == 80
+               && offsetof(ShadowCascadeInfo, inv_shadow_map_size) == 88
+               && offsetof(ShadowCascadeInfo, shadow_tex) == 96
+               && offsetof(ShadowCascadeInfo, cascade_params) == 112
+               && offsetof(ShadowCascadeInfo, cache_origin) == 128
+               && offsetof(ShadowCascadeInfo, cache_offset) == 144
+               && offsetof(ShadowCascadeInfo, cache_valid_rect) == 160
+               && offsetof(ShadowCascadeInfo, card_depth_tex) == 176
+               && offsetof(ShadowCascadeInfo, card_owner_tex) == 192,
+                  "ShadowCascadeInfo offsets must match the std140 shader ABI");
 
     /**
      * CPU 侧的滚动缓存状态。
@@ -102,4 +115,9 @@ namespace hgl::scene
     };
 
     static_assert(sizeof(ShadowInfo) == 960, "ShadowInfo size must be 960 bytes for std140 ABI");
+    static_assert(offsetof(ShadowInfo, shadow_tex) == 96
+               && offsetof(ShadowInfo, csm_params) == 112
+               && offsetof(ShadowInfo, cascades) == 128
+               && sizeof(ShadowInfo::cascades) == kMaxShadowCascades * 208u,
+                  "ShadowInfo offsets must match the std140 shader ABI");
 }

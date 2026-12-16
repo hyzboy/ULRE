@@ -140,7 +140,7 @@ namespace hgl::mtl
     }
     static_assert(MeshDrawCommandLayoutValid(), "MeshDrawCommand 布局必须为 2×uint32 (8B)");
 
-    // 每个 draw item 的材质实例索引行（16B）。
+    // 每个 draw item 的材质实例索引行（24B）。
     // payload_index 指向全局池（PBRSurface / EmissiveSurface / TransmissionSurface）的行号；
     // texture_reference_index 指向每材质 MaterialTextureReferencePool 的行号。
     //

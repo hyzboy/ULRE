@@ -23,6 +23,8 @@ struct ShadowCascadeInfo
   cache_origin: [float:4];
   cache_offset: [uint:4];
   cache_valid_rect: [uint:4];
+  card_depth_tex: [uint:4];
+  card_owner_tex: [uint:4];
 }
 
 // ── table 数组字段的定长包装（元素类型 + 长度各一份） ──
@@ -66,14 +68,14 @@ struct ShadowCascadeInfo4
   v: [ShadowCascadeInfo:4];
 }
 
-struct UInt3
-{
-  v: [uint:3];
-}
-
 struct Float3
 {
   v: [float:3];
+}
+
+struct UInt3
+{
+  v: [uint:3];
 }
 
 struct UInt32
