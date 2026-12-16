@@ -207,7 +207,9 @@ namespace hgl::ecs
                 && config.size == scene::ssbo::InstanceSizeMode::World;
         }
 
-        /// Publishes a revision whenever any batch's shadow-relevant state changes.
+        /// Publishes a revision when a Static shadow-capable batch's drawable state,
+        /// effective shadow culling or resource content changes. Dynamic batch edits
+        /// and color-only culling are intentionally excluded from CSM static reuse.
         /// Must be queried before CSM decides static cache reuse for the frame.
         uint64_t GetShadowCasterRevision();
 

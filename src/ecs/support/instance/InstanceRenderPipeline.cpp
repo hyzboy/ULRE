@@ -675,7 +675,6 @@ namespace hgl::ecs
         record.warned_layer = false;
         record.draw_ready = false;
         record.coverage_mode = InstanceCoverageMode::Opaque;
-        ++shadow_caster_revision_;
         return true;
     }
 
@@ -694,7 +693,6 @@ namespace hgl::ecs
             return true;
         record.coverage_mode = mode;
         record.draw_ready = false;
-        ++shadow_caster_revision_;
         return true;
     }
 
@@ -708,7 +706,6 @@ namespace hgl::ecs
         if (index < static_cast<uint32_t>(batches_.GetCount()))
         {
             batches_[index]->enabled = enabled;
-            ++shadow_caster_revision_;
         }
     }
 
@@ -721,7 +718,6 @@ namespace hgl::ecs
          || !valid_threshold(config.shadow_enabled, config.shadow_min_shadow_pixels))
             return false;
         small_object_culling_ = config;
-        ++shadow_caster_revision_;
         return true;
     }
 
@@ -754,7 +750,8 @@ namespace hgl::ecs
             const scene::InstanceBatch &batch = record->batch;
             ShadowCasterSnapshot current;
             const auto &config = batch.GetConfig();
-            current.relevant = SupportsShadowCasting(config);
+            current.relevant = SupportsShadowCasting(config)
+                            && config.mobility == scene::ssbo::InstanceBatchMobility::Static;
 
             if (current.relevant)
             {

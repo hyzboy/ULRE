@@ -419,6 +419,91 @@ int main()
                            "restored static cascade probe missing") && ok;
             }
         }
+
+        // Dynamic instance edits and color-only culling must not invalidate the
+        // static cascade cache or replace its depth.
+        if (ok && cascade1 && controller && c1_batch)
+        {
+            ssbo::InstanceTransformBatchConfig dyn_cfg;
+            dyn_cfg.orientation = ssbo::InstanceOrientationMode::World;
+            dyn_cfg.size = ssbo::InstanceSizeMode::World;
+            dyn_cfg.mobility = ssbo::InstanceBatchMobility::Dynamic;
+            const uint32_t dyn_index = pipeline->CreateBatch(dyn_cfg, 1, "DynamicShadowIsolationProbe",
+                                                              true, InstancePrimitiveType::Cube);
+            InstanceBatch *dyn_batch = pipeline->GetBatch(dyn_index);
+            ssbo::InstanceTransformRow dyn_row;
+            dyn_row.position[0] = 4.0f;
+            dyn_row.scale[0] = dyn_row.scale[1] = dyn_row.scale[2] = 1.0f;
+            ok = Check(dyn_batch && dyn_batch->AddInstance(dyn_row) == 0u,
+                       "dynamic shadow isolation batch setup failed") && ok;
+            for (uint32_t i = 0; i < 3; ++i)
+                frame();
+
+            uint32_t static_pixels = 0u;
+            uint32_t dyn_pixels = 0u;
+            ok = Check(ReadShadowDepthCount(cascade1, 256, 256, static_pixels)
+                    && CountShadowDepth(cascade1, 256, 256, true),
+                       "static cascade baseline missing") && ok;
+            const uint32_t inv_base = controller->GetInvalidateCallCount();
+            const uint32_t full_base = controller->GetFullUpdateCallCount(1);
+            const uint32_t hit_base = controller->GetHitUpdateCallCount(1);
+
+            for (uint32_t step = 0u; step < 5u && dyn_batch; ++step)
+            {
+                ssbo::InstanceTransformRow moving = *dyn_batch->GetInstance(0);
+                moving.position[0] = 4.0f + static_cast<float>(step) * 0.75f;
+                moving.position[2] = static_cast<float>(step % 2u) * 0.5f;
+                ok = Check(dyn_batch->SetInstance(0u, moving), "dynamic instance edit failed") && ok;
+                frame();
+                ok = Check(controller->GetInvalidateCallCount() == inv_base
+                        && controller->GetFullUpdateCallCount(1) == full_base
+                        && ReadShadowDepthCount(cascade1, 256, 256, dyn_pixels)
+                        && dyn_pixels == static_pixels,
+                           "dynamic instance edit invalidated or changed static cascade") && ok;
+            }
+            ok = Check(controller->GetHitUpdateCallCount(1) > hit_base,
+                       "static cascade did not reuse its cache after dynamic edits") && ok;
+
+            pipeline->SetBatchEnabled(dyn_index, false);
+            for (uint32_t i = 0; i < 2; ++i)
+                frame();
+            ok = Check(controller->GetInvalidateCallCount() == inv_base
+                    && controller->GetFullUpdateCallCount(1) == full_base
+                    && ReadShadowDepthCount(cascade1, 256, 256, dyn_pixels)
+                    && dyn_pixels == static_pixels,
+                       "disabling dynamic batch invalidated static cascade") && ok;
+
+            pipeline->SetBatchEnabled(dyn_index, true);
+            for (uint32_t i = 0; i < 2; ++i)
+                frame();
+            ok = Check(controller->GetInvalidateCallCount() == inv_base
+                    && controller->GetFullUpdateCallCount(1) == full_base
+                    && ReadShadowDepthCount(cascade1, 256, 256, dyn_pixels)
+                    && dyn_pixels == static_pixels,
+                       "enabling dynamic batch invalidated static cascade") && ok;
+
+            InstanceRenderPipeline::SmallObjectCullingConfig color_cull;
+            color_cull.color_enabled = true;
+            color_cull.color_min_projected_pixels = 40.0f;
+            ok = Check(pipeline->SetSmallObjectCulling(color_cull),
+                       "color-only culling setup failed") && ok;
+            for (uint32_t i = 0; i < 2; ++i)
+                frame();
+            ok = Check(controller->GetInvalidateCallCount() == inv_base
+                    && controller->GetFullUpdateCallCount(1) == full_base
+                    && ReadShadowDepthCount(cascade1, 256, 256, dyn_pixels)
+                    && dyn_pixels == static_pixels,
+                       "color-only culling invalidated static cascade") && ok;
+
+            ok = Check(pipeline->SetSmallObjectCulling(InstanceRenderPipeline::SmallObjectCullingConfig{}),
+                       "color-only culling reset failed") && ok;
+            for (uint32_t i = 0; i < 2; ++i)
+                frame();
+            ok = Check(controller->GetInvalidateCallCount() == inv_base
+                    && controller->GetFullUpdateCallCount(1) == full_base
+                    && CountShadowDepth(cascade1, 256, 256, true),
+                       "color culling reset invalidated or changed cascade 1") && ok;
+        }
     }
 
     if (shadow)
