@@ -905,6 +905,8 @@ namespace hgl::ecs
             GLogWarning("[LineRenderPipeline] Render skipped: no active vk::RenderPass");
             return;
         }
+        if (context_->Runner().PassScope().IsCardShadowLayerPass())
+            return;
         if (active_pass->GetColorCount() == 0)
             return;
         if (pipeline_render_pass_ != active_pass)

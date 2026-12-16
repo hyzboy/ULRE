@@ -49,6 +49,8 @@ namespace hgl::ecs
     {
         if (!context || !cmdBuffer)
             return;
+        if (context->Runner().PassScope().IsCardShadowLayerPass())
+            return;
 
         auto& cache = context->Runner().FrameCache();
         if (cache.renderableCount == 0)

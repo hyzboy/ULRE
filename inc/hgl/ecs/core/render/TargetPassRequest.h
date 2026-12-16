@@ -1,6 +1,7 @@
 ﻿#pragma once
 
 #include<hgl/color/Color4f.h>
+#include<hgl/ecs/core/RenderPassScopeState.h>
 #include<vulkan/vulkan.h>
 #include <hgl/vk/VkFwd.h>
 
@@ -74,6 +75,11 @@ namespace hgl
             /// （不会因为目标是 depth-only 就自动翻面）。阴影 pass 用 CullMode::Front
             /// 实现“背面渲染”。材质显式声明双面（NONE）时，显式覆盖不生效，语义不被改写。
             CullMode cull_mode = CullMode::Inherit;
+
+            /// Explicit route; non-Color routes are shadow/caster passes. When
+            /// left Color, legacy is_shadow_pass / foreign-target rules above
+            /// preserve the historical behavior.
+            RenderPassRoute route = RenderPassRoute::Color;
 
             /// 可选：标记本 pass 是否为阴影贴图生成 pass（如 CSM / ShadowMap）。
             /// 为 true 时收集系统自动跳过 CanCastShadow()==false 的组件，

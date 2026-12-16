@@ -43,6 +43,7 @@ namespace hgl::ecs
 
         static const AnsiString kName;
         static constexpr uint32_t kMaxInstanceBatches = 256u;
+        static constexpr uint32_t kPassKindCount = 4u;
 
         enum class InstanceCoverageMode : uint8_t
         {
@@ -80,7 +81,7 @@ namespace hgl::ecs
         {
             scene::InstanceBatch batch;
             AnsiString name;
-            uint32_t draw_param_row_id[2] = { 0u, 0u }; // [0]=color, [1]=shadow
+            uint32_t draw_param_row_id[kPassKindCount] = {}; // color / shadow / card layer 1 / card layer 2
             uint32_t shader_mode = 0u;
             uint32_t frame_slot = 0u;
             InstancePrimitiveType primitive = InstancePrimitiveType::Square;
@@ -99,8 +100,8 @@ namespace hgl::ecs
             uint64_t draw_instance_addr = 0u;
             uint32_t draw_instance_count = 0u;
             /// Per-instance MaterialInstanceAddresses rows carrying receiver ShadowOwnerId.
-            BufferHandle material_rows_slots[2]{};
-            uint64_t material_rows_addr[2]{ 0u, 0u };
+            BufferHandle material_rows_slots[kPassKindCount]{};
+            uint64_t material_rows_addr[kPassKindCount]{};
             InstanceCoverageMode coverage_mode = InstanceCoverageMode::Opaque;
             scene::render::CardShadowProxyConfig card_shadow_proxy{};
             bool shadow_only = false; ///< Internal proxy draw: never enters color pass.

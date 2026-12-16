@@ -4,6 +4,17 @@
 
 namespace hgl::ecs
 {
+    /// Explicit pass route. Attachment count alone no longer identifies a pass:
+    /// ordinary CSM is depth-only, while card layers have color owner attachments.
+    enum class RenderPassRoute : uint8_t
+    {
+        Color = 0,
+        ShadowMap = 1,
+        CardShadowLayer1 = 2,
+        CardShadowLayer2 = 3,
+        GenericShadow = 4  ///< Foreign-target compatibility (historical IsShadowPass-only)
+    };
+
     /**
      * 当前渲染 Pass 的作用域状态（世界私有）。
      *
@@ -20,6 +31,7 @@ namespace hgl::ecs
         uint32_t active_camera_slot = 0;
         int mobility_filter = -1;       ///< -1 = 全部，0 = 仅静态，1 = 仅动态
 
+        RenderPassRoute route = RenderPassRoute::Color;
         bool is_shadow_pass = false;
         bool is_shadow_map_pass = false;
         bool has_shadow_origin = false;
@@ -32,20 +44,48 @@ namespace hgl::ecs
         void SetMobilityFilter(int filter) { mobility_filter = filter; }
         int GetMobilityFilter() const { return mobility_filter; }
 
-        /// 进入 pass：声明阴影身份并清掉可能的旧原点
-        void BeginShadow(bool shadow_pass, bool shadow_map_pass = false)
+        /// Enter a pass with an explicit route and clear any stale shadow origin.
+        void BeginRoute(RenderPassRoute in_route)
         {
-            is_shadow_pass = shadow_pass;
-            is_shadow_map_pass = shadow_map_pass;
+            route = in_route;
+            is_shadow_pass = in_route != RenderPassRoute::Color;
+            is_shadow_map_pass = in_route == RenderPassRoute::ShadowMap
+                              || in_route == RenderPassRoute::CardShadowLayer1
+                              || in_route == RenderPassRoute::CardShadowLayer2;
             has_shadow_origin = false;
         }
 
-        /// 退出 pass：阴影上下文回到"非阴影、无原点"
+        /// 进入 pass：兼容旧调用，转换为显式 route。
+        void BeginShadow(bool shadow_pass, bool shadow_map_pass = false)
+        {
+            BeginRoute(!shadow_pass ? RenderPassRoute::Color
+                                    : (shadow_map_pass ? RenderPassRoute::ShadowMap
+                                                       : RenderPassRoute::GenericShadow));
+        }
+
+        /// 退出 pass：回到普通颜色 route、无原点
         void ClearShadow()
         {
+            route = RenderPassRoute::Color;
             is_shadow_pass = false;
             is_shadow_map_pass = false;
             has_shadow_origin = false;
+        }
+
+        RenderPassRoute GetRoute() const { return route; }
+        bool IsOrdinaryShadowPass() const { return route == RenderPassRoute::ShadowMap; }
+        bool IsCardShadowLayerPass() const
+        {
+            return route == RenderPassRoute::CardShadowLayer1
+                || route == RenderPassRoute::CardShadowLayer2;
+        }
+        bool IsCardShadowLayer1Pass() const { return route == RenderPassRoute::CardShadowLayer1; }
+        bool IsCardShadowLayer2Pass() const { return route == RenderPassRoute::CardShadowLayer2; }
+        uint32_t GetCardShadowLayer() const
+        {
+            if (route == RenderPassRoute::CardShadowLayer1) return 1u;
+            if (route == RenderPassRoute::CardShadowLayer2) return 2u;
+            return 0u;
         }
 
         void SetShadowOrigin(const glm::vec3 &value)

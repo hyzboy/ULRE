@@ -1,5 +1,6 @@
 #include<hgl/scene/render/CardShadowProxyContract.h>
 #include<hgl/scene/render/InstanceBatch.h>
+#include<hgl/ecs/core/RenderPassScopeState.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
 #include<cmath>
@@ -126,6 +127,38 @@ static void TestOwnerIdentityNeverAliasesOrReuses()
     CHECK(CardShadowInstanceOwnerAllocator::AllocateFrom(near_instance_limit) == kInvalidShadowOwnerId);
 }
 
+static void TestExplicitRenderPassRoutes()
+{
+    hgl::ecs::RenderPassScopeState scope;
+    CHECK(scope.GetRoute() == hgl::ecs::RenderPassRoute::Color);
+    CHECK(!scope.IsShadowPass() && !scope.IsShadowMapPass() && !scope.IsOrdinaryShadowPass());
+
+    scope.BeginRoute(hgl::ecs::RenderPassRoute::ShadowMap);
+    CHECK(scope.IsShadowPass() && scope.IsShadowMapPass() && scope.IsOrdinaryShadowPass());
+    CHECK(!scope.IsCardShadowLayerPass() && scope.GetCardShadowLayer() == 0u);
+    scope.SetShadowOrigin(glm::vec3(1.0f));
+    scope.BeginRoute(hgl::ecs::RenderPassRoute::CardShadowLayer1);
+    CHECK(scope.IsShadowPass() && scope.IsShadowMapPass() && !scope.IsOrdinaryShadowPass());
+    CHECK(scope.IsCardShadowLayerPass() && scope.IsCardShadowLayer1Pass());
+    CHECK(!scope.IsCardShadowLayer2Pass() && scope.GetCardShadowLayer() == 1u);
+    CHECK(!scope.HasShadowOrigin());
+    scope.BeginRoute(hgl::ecs::RenderPassRoute::CardShadowLayer2);
+    CHECK(scope.IsCardShadowLayerPass() && scope.IsCardShadowLayer2Pass());
+    CHECK(scope.GetCardShadowLayer() == 2u);
+
+    scope.BeginRoute(hgl::ecs::RenderPassRoute::GenericShadow);
+    CHECK(scope.IsShadowPass() && !scope.IsShadowMapPass() && !scope.IsOrdinaryShadowPass());
+    CHECK(!scope.IsCardShadowLayerPass());
+
+    scope.BeginShadow(true, false);
+    CHECK(scope.GetRoute() == hgl::ecs::RenderPassRoute::GenericShadow && scope.IsShadowPass());
+    scope.BeginShadow(true, true);
+    CHECK(scope.GetRoute() == hgl::ecs::RenderPassRoute::ShadowMap && scope.IsOrdinaryShadowPass());
+    scope.ClearShadow();
+    CHECK(scope.GetRoute() == hgl::ecs::RenderPassRoute::Color);
+    CHECK(!scope.IsShadowPass() && !scope.IsShadowMapPass() && !scope.IsCardShadowLayerPass());
+}
+
 static void TestInstanceBatchOwnerSurvivesClearAndConfigure()
 {
     ssbo::InstanceTransformBatchConfig cfg;
@@ -194,6 +227,7 @@ int main()
     logger::InitLogger(OS_TEXT("TestCardShadowProxyContract"));
     TestDefaultAndSelection();
     TestCardRequiresCompleteResources();
+    TestExplicitRenderPassRoutes();
     TestOwnerIdentityNeverAliasesOrReuses();
     TestInstanceBatchOwnerSurvivesClearAndConfigure();
 

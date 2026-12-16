@@ -529,6 +529,9 @@ namespace hgl::ecs
         if (!cmd)
             return;
 
+        if (world && world->Runner().PassScope().IsCardShadowLayerPass())
+            return;
+
         // 深度专用 pass（CSM 级联等：vk::RenderPass 颜色附件数 0）里不得绘制文字。
         // 文字片元着色器静态写 outColor ⇒ Vulkan 硬性要求 VkRenderingInfo 有对应颜色附件
         // （VUID-interface 的 "writes to outColor but no pColorAttachment"）；即便管线

@@ -93,6 +93,22 @@ namespace hgl::ecs
         constexpr uint32_t kCircleSegments = 64u;
         constexpr uint32_t kCircleVertexCount = kCircleSegments * 3u;
 
+        constexpr uint32_t kInstancePassColor = 0u;
+        constexpr uint32_t kInstancePassShadow = 1u;
+        constexpr uint32_t kInstancePassCardLayer1 = 2u;
+        constexpr uint32_t kInstancePassCardLayer2 = 3u;
+
+        uint32_t ResolveInstancePassKind(const RenderPassScopeState &scope)
+        {
+            switch (scope.GetRoute())
+            {
+            case RenderPassRoute::ShadowMap: return kInstancePassShadow;
+            case RenderPassRoute::CardShadowLayer1: return kInstancePassCardLayer1;
+            case RenderPassRoute::CardShadowLayer2: return kInstancePassCardLayer2;
+            default: return kInstancePassColor;
+            }
+        }
+
         scene::GeometryVertexFormat MakeInstanceQuadVertexFormat()
         {
             scene::GeometryVertexFormat gvf{
@@ -536,14 +552,14 @@ namespace hgl::ecs
             }
         }
 
-        // Per-frame, per-pass-kind (0=color, 1=shadow) command/binding tables so
-        // same-frame shadow and color passes never overwrite each other's rows.
+        // Per-frame, per-pass-kind (color, shadow, card layer 1/2) command/binding
+        // tables so same-frame passes never overwrite each other's rows.
         const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
         const VkDeviceSize command_table_bytes =
-            static_cast<VkDeviceSize>(kMaxInstanceBatches) * ring_slots * 2u
+            static_cast<VkDeviceSize>(kMaxInstanceBatches) * ring_slots * kPassKindCount
             * sizeof(::hgl::mtl::MeshDrawCommand);
         const VkDeviceSize binding_table_bytes =
-            static_cast<VkDeviceSize>(kMaxInstanceBatches) * ring_slots * 2u
+            static_cast<VkDeviceSize>(kMaxInstanceBatches) * ring_slots * kPassKindCount
             * sizeof(InstanceTextureBindingGpu);
 
         mesh_draw_commands_ = device_->CreateSSBO("ECS:Instance:MeshDrawCommands", command_table_bytes);
@@ -1091,13 +1107,15 @@ namespace hgl::ecs
 
         auto *rt = context_->Environment().GetRenderTarget();
         vk::RenderPass *active_pass = rt ? rt->GetRenderPass() : nullptr;
-        const bool shadow_pass = active_pass && active_pass->GetColorCount() == 0
-                              && context_->Runner().PassScope().IsShadowMapPass();
-        const uint32_t pass_kind = shadow_pass ? 1u : 0u;
+        const RenderPassScopeState &scope = context_->Runner().PassScope();
+        const uint32_t pass_kind = ResolveInstancePassKind(scope);
+        if (pass_kind >= kInstancePassCardLayer1)
+            return; // Card owner-writing passes are recorded by their dedicated pass.
+        const bool shadow_pass = pass_kind == kInstancePassShadow;
         const uint32_t active_batches = GetBatchCount();
         const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
         const uint32_t frame_slot = context_->Runner().GetFrameIndex() % ring_slots;
-        const uint32_t ring_slot_base = frame_slot * 2u + pass_kind;
+        const uint32_t ring_slot_base = frame_slot * kPassKindCount + pass_kind;
         const VkDeviceSize command_slice_bytes =
             static_cast<VkDeviceSize>(kMaxInstanceBatches) * sizeof(::hgl::mtl::MeshDrawCommand);
         const VkDeviceSize binding_slice_bytes =
@@ -1590,8 +1608,12 @@ namespace hgl::ecs
         vk::RenderPass *active_pass = rt ? rt->GetRenderPass() : nullptr;
         if (!active_pass)
             return;
-        const bool shadow_pass = active_pass->GetColorCount() == 0;
-        if (shadow_pass && !context_->Runner().PassScope().IsShadowMapPass())
+        const RenderPassScopeState &scope = context_->Runner().PassScope();
+        const uint32_t pass_kind = ResolveInstancePassKind(scope);
+        const bool shadow_pass = pass_kind == kInstancePassShadow;
+        if (pass_kind >= kInstancePassCardLayer1)
+            return; // Card owner-writing passes are recorded by their dedicated pass.
+        if (active_pass->GetColorCount() == 0 && !scope.IsOrdinaryShadowPass())
             return;
 
         auto *gc = context_->Environment().GetGraphicsContext();
@@ -1611,7 +1633,6 @@ namespace hgl::ecs
             return;
         const uint64_t binding_gpu_addr = device_->GetBufferDeviceAddressAligned16(binding_gpu->GetVkDeviceBuffer());
 
-        const uint32_t pass_kind = shadow_pass ? 1u : 0u;
         const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
         const uint32_t active_batches = GetBatchCount();
         for (uint32_t i = 0; i < active_batches; ++i)
@@ -1817,7 +1838,7 @@ namespace hgl::ecs
             cmd->ApplyPipelineState(*draw_config);
             gc->BindGlobalDescriptorSets(cmd, draw_program->GetPipelineLayout());
 
-            const uint64_t ring_row = static_cast<uint64_t>(frame_slot * 2u + pass_kind) * kMaxInstanceBatches + i;
+            const uint64_t ring_row = static_cast<uint64_t>(frame_slot * kPassKindCount + pass_kind) * kMaxInstanceBatches + i;
             const uint64_t texture_binding_addr = textured
                 ? binding_gpu_addr + ring_row * sizeof(InstanceTextureBindingGpu)
                 : 0ul;
@@ -1901,7 +1922,7 @@ namespace hgl::ecs
                 record->batch.ReleaseGPU(buffer_manager_, "InstanceRenderPipeline shutdown");
             if (pool)
             {
-                for (uint32_t k = 0u; k < 2u; ++k)
+                for (uint32_t k = 0u; k < kPassKindCount; ++k)
                     if (record->draw_param_row_id[k] != 0u)
                         pool->ReleaseID(record->draw_param_row_id[k], UINT64_MAX);
             }

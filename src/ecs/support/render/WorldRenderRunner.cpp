@@ -1832,9 +1832,17 @@ namespace hgl::ecs
         const bool foreign_target =
             req.target && (req.target != saved_target);
 
-        pass_scope.BeginShadow(req.is_shadow_pass || foreign_target, req.is_shadow_pass);
+        RenderPassRoute route = req.route;
+        if (route == RenderPassRoute::Color)
+        {
+            route = req.is_shadow_pass
+                ? RenderPassRoute::ShadowMap
+                : (foreign_target ? RenderPassRoute::GenericShadow : RenderPassRoute::Color);
+        }
+        pass_scope.BeginRoute(route);
+        const bool shadow_route = pass_scope.IsShadowPass();
 
-        if (req.is_shadow_pass)
+        if (shadow_route)
         {
             if (req.shadow_reference_camera)
             {
@@ -1881,7 +1889,7 @@ namespace hgl::ecs
             // 证据缺口不能靠"只告警"补上（契约 §12.6）。
             bool shadow_uses_ok = true;
 
-            if (req.is_shadow_pass)
+            if (shadow_route)
             {
                 uint32_t shadow_use_refused = 0;
                 const vk::FrameDiag shadow_use_diag =
