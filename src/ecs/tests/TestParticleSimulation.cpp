@@ -123,9 +123,10 @@ static void TestCapacityOverflowAndDeathRecycle()
     CHECK(!sim.Step(0.0f, 0u, 0u, plan));
     CHECK(!sim.Step(0.3f, 0u, 0u, plan)); // > max 0.25 fixed-step guard
 
-    // Unsupported influencer kinds must fail rather than silently skip.
+    // Duplicate/unsupported plans must fail rather than silently skip work.
     ParticleModulePlan unsupported;
-    unsupported.Append(MakeParticleModuleDesc(ParticleModuleKind::AgeCurves));
+    unsupported.Append(MakeParticleModuleDesc(ParticleModuleKind::IntegrateMotion));
+    unsupported.Append(MakeParticleModuleDesc(ParticleModuleKind::IntegrateMotion));
     CHECK(!sim.Step(0.1f, 0u, 0u, unsupported));
 }
 
@@ -193,6 +194,31 @@ static void TestInfluencerModules()
                                     + clamp_min.velocity[1]*clamp_min.velocity[1]
                                     + clamp_min.velocity[2]*clamp_min.velocity[2]);
     CHECK(Near(speed_min, 100.0f, 1e-3f));
+
+    // Age curve: size/alpha interpolation and discrete texture-layer sequence.
+    uint32_t bad_index = UINT32_MAX;
+    CHECK(ValidateComputeParticlePlan(MakeBasicParticleUpdatePlan(), bad_index));
+    CHECK(bad_index == UINT32_MAX);
+
+    ParticleSimulationCPU curve_sim;
+    CHECK(curve_sim.Initialize(2u));
+    ParticleModulePlan curve_plan;
+    ParticleModuleDesc curves = MakeParticleModuleDesc(ParticleModuleKind::AgeCurves);
+    curves.params[0] = 30.0f; curves.params[1] = 20.0f; // start width/height
+    curves.params[2] = 10.0f; curves.params[3] = 8.0f;  // end width/height
+    curves.params[4] = 1.0f; curves.params[5] = 0.2f;   // alpha start/end
+    curves.params[6] = 2.0f; curves.params[7] = 3.0f;   // first layer / layer count
+    curve_plan.Append(curves);
+    curve_plan.Append(MakeParticleModuleDesc(ParticleModuleKind::IntegrateMotion));
+    CHECK(curve_sim.Step(dt, 1u, 0u, curve_plan));
+    const ParticleState &curved = curve_sim.GetStates()[0];
+    const float t = base.lifetime > 0.0f ? (0.1f / base.lifetime) : 1.0f;
+    CHECK(Near(curved.pixel_size[0], 30.0f + (10.0f - 30.0f) * t, 1e-3f));
+    CHECK(Near(curved.pixel_size[1], 20.0f + (8.0f - 20.0f) * t, 1e-3f));
+    CHECK(Near(curved.color[3], 1.0f + (0.2f - 1.0f) * t, 1e-3f));
+    CHECK(curved.texture_layer == 2u);
+    CHECK(curved.color[0] == base.color[0] && curved.color[1] == base.color[1]);
+    CHECK(curve_sim.GetControl().invalid_count == 0u);
 }
 
 int main()

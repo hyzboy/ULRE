@@ -5,6 +5,7 @@
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/particle/ParticleSimulation.h>
 #include<hgl/log/Log.h>
+#include<hgl/util/hash/FNV1a.h>
 #include "../Shared/ExampleAppBase.h"
 #include<cmath>
 
@@ -65,6 +66,13 @@ class GPUParticleSimulationApp final : public ulre_example::ExampleAppBase
         plan.Append(clamp);
 
         plan.Append(MakeParticleModuleDesc(ParticleModuleKind::IntegrateMotion));
+
+        ParticleModuleDesc curves = MakeParticleModuleDesc(ParticleModuleKind::AgeCurves);
+        curves.params[0] = 26.0f; curves.params[1] = 26.0f;
+        curves.params[2] = 8.0f;  curves.params[3] = 8.0f;
+        curves.params[4] = 1.0f;  curves.params[5] = 0.2f;
+        curves.params[6] = 0.0f;  curves.params[7] = 4.0f;
+        plan.Append(curves);
         return plan;
     }
 
@@ -216,9 +224,9 @@ public:
         {
             const ParticleState &c = cpu.GetStates()[i];
             const ParticleState &g = inf_gpu[i];
-            if (c.stable_id != g.stable_id)
+            if (c.stable_id != g.stable_id || c.texture_layer != g.texture_layer)
             {
-                GLogError(u8"[GPUParticleSim] influencer id mismatch index=%u", i);
+                GLogError(u8"[GPUParticleSim] influencer id/layer mismatch index=%u", i);
                 return false;
             }
             for (int k = 0; k < 3; ++k)
@@ -228,15 +236,33 @@ public:
                 if (pd > max_influencer_pos) max_influencer_pos = pd;
                 if (vd > max_influencer_vel) max_influencer_vel = vd;
             }
+            if (std::abs(c.pixel_size[0] - g.pixel_size[0]) > 5e-4f
+             || std::abs(c.pixel_size[1] - g.pixel_size[1]) > 5e-4f
+             || std::abs(c.color[3] - g.color[3]) > 5e-4f
+             || std::abs(c.rotation[3] - g.rotation[3]) > 5e-4f)
+            {
+                GLogError(u8"[GPUParticleSim] influencer curve mismatch index=%u", i);
+                return false;
+            }
         }
-        GLogInfo(u8"[GPUParticleSim] influencer parity max_pos=%.7f max_vel=%.7f active=%u",
-                 max_influencer_pos, max_influencer_vel, inf_gpu_control.active_count);
-        if (max_influencer_pos > 5e-4f || max_influencer_vel > 5e-4f)
+        GLogInfo(u8"[GPUParticleSim] influencer parity max_pos=%.7f max_vel=%.7f active=%u invalid=%u",
+                 max_influencer_pos, max_influencer_vel, inf_gpu_control.active_count,
+                 inf_gpu_control.invalid_count);
+        if (max_influencer_pos > 5e-4f || max_influencer_vel > 5e-4f
+         || inf_gpu_control.invalid_count != 0u)
         {
             GLogError(u8"[GPUParticleSim] influencer 数值与 CPU 参考超出容差");
             return false;
         }
-        GLogInfo(u8"[GPUParticleSim] 全部基础影响器对拍通过");
+
+        uint64 digest = hgl::hash::FNV1aInit<uint64>();
+        digest = hgl::hash::FNV1aAppendBytes(digest, inf_gpu.GetData(),
+                                             static_cast<size_t>(inf_gpu.GetCount()) * sizeof(ParticleState));
+        digest = hgl::hash::FNV1aAppendBytes(digest, &inf_gpu_control, sizeof(inf_gpu_control));
+        GLogInfo(u8"[GPUParticleSim] replay digest=%016llx active=%u overflow=%u dead=%u",
+                 static_cast<unsigned long long>(digest), inf_gpu_control.active_count,
+                 inf_gpu_control.overflow_count, inf_gpu_control.dead_count);
+        GLogInfo(u8"[GPUParticleSim] 全部基础影响器与外观曲线对拍通过");
         return true;
     }
 };

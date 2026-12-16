@@ -25,10 +25,19 @@
 - `TestParticleSimulation`（CPU 参考）覆盖出生、线性/重力积分、年龄死亡、容量溢出、Compact 回收、新 StableID 与非法计划拒绝。
 - `example/Instancing/GPUParticleSimulation.cpp` 为 Vulkan 实机有限帧探针（`GPSIM_FRAMES`，默认 4 帧）：执行 100 步 GPU Spawn/Update/Compact，验证死亡回收、活跃数/溢出数/indirect 参数与 CPU 参考一致，位置/速度/年龄/四元数在容差内对拍。实机测试结果：cpu/gpu active 与 overflow 完全一致，`max_pos=3.9e-5`、`max_vel=4.8e-6`、`max_rot=5e-7`。
 
+## 外观曲线、诊断与动态演示
+
+- `AgeCurves`（Update 阶段）将 `t=clamp(age/lifetime,0,1)` 映射到：`pixel_size` 起止绝对宽高线性插值、`color.a` 起止插值（RGB 保留）、`texture_layer` 从起始层开始的离散序列（`floor(t*layer_count)` 限幅）。全零参数为 no-op。
+- `ParticleSimulationControl.invalid_count` 为累计 NaN/Inf 诊断计数；Update 检测到非法属性后原子累加并把该粒子标记死亡，不再传播到后续阶段；CPU 参考实现同步检查。
+- 验证探针 `GPUParticleSimulation` 对全影响器+AgeCurves 计划输出 FNV-1a `replay digest`。相同设备、相同二进制连续两次运行得到相同 digest（实测两次均为 `55719799e8432bd6`，active=38、overflow=32、dead=1）。
+- 动态渲染演示 `GPUInstanceDynamicParticles`（`GCDP_FRAMES=90`）每帧在 GPU 执行 Spawn/Update/Compact（含 AgeCurves），将当前状态对拍桥接写入 `InstanceBatch` 动态 ring，使用 `VelocityAligned + FixedPixelSize` 与内置 Square 绘制。90 帧有限运行 rc=0、无 VUID；实测 step 90：active=190、overflow=37、dead=2，texture_layer 随年龄步进。该演示的 CPU 读回是当前阶段 GPU 模拟到通用实例渲染的桥接路径，不把该读回称为正式无停顿渲染路径。
+
 ## 明确边界
 
 - 当前 Spawn/Compact 为串行 invocation，Update 并行；并行前缀紧凑与并行出生槽分配留给性能优化任务。
-- 当前 GPU/CPU 模块支持基础影响器：Gravity、Wind、PointAttractor/Repulsor、Drag、Vortex、CurlNoise、VelocityClamp 与 IntegrateMotion；AgeCurves 留待外观曲线工作包。
+- 当前 GPU/CPU 模块支持全部契约内的模拟模块：Gravity、Wind、PointAttractor/Repulsor、Drag、Vortex、CurlNoise、VelocityClamp、IntegrateMotion 与 AgeCurves。
 - 影响器参数约定（`ParticleModuleDesc::params`）：Gravity/Wind 使用 `[0..2]` 加速度；Drag 使用 `[0]` 阻尼系数；PointAttractor 使用 `[0..2]` 世界中心、`[3]` 强度（负值排斥）、`[4]` 半径（<=0 无截断），衰减为 `1-dist/radius`；Vortex 使用 `[0..2]` 中心、`[3]` 强度、`[4]` 半径、`[5..7]` 轴向；CurlNoise 使用 `[0]` 频率、`[1]` 加速度幅度、`[2]` 相位；VelocityClamp 使用 `[0]` 最大速度和 `[1]` 最小速度。
+- AgeCurves 使用 `[0..1]` 起始像素宽高、`[2..3]` 结束像素宽高（按 `t=clamp(age/lifetime,0,1)` 线性插值；起始宽高均 >0 时启用），`[4..5]` alpha 起止（任一 >0 时启用，RGB 保留），`[6]` 起始图层、`[7]` 图层数量（>=1 时按 `floor(t*count)` 限幅取整序列）。全零参数为 no-op。
+- 诊断：`ParticleSimulationControl` 提供 active_count、overflow_count、dead_count、invalid_count；Update 对任何 NaN/Inf 属性执行原子计数并标记粒子死亡，`invalid_count` 为累计诊断值。GPU/CPU 参考均检查。
 - Indirect 参数已由 GPU Compact 生成并验证；将其直接绑定到图形间接绘制命令属于后续渲染集成工作。
-- 当前实机探针对拍还覆盖了 60 步全影响器组合计划：active=38，`max_pos=4.8e-6`、`max_vel=3.9e-6`，全部基础影响器与 CPU 参考一致。
+- 当前实机探针包含 60 步全影响器+AgeCurves 组合对拍，记录 FNV-1a replay digest 供相同设备/二进制重复运行比较；NaN/Inf 检测计数应为 0。

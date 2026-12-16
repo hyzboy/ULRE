@@ -110,6 +110,29 @@ namespace hgl::scene::particle
                         velocity = glm::vec3(0.0f, 0.0f, min_speed);
                     }
                 }
+                else if (m.kind == ParticleModuleKind::AgeCurves)
+                {
+                    const float t = (s.lifetime > 0.0f)
+                        ? glm::clamp(s.age / s.lifetime, 0.0f, 1.0f) : 1.0f;
+                    if (m.params[0] > 0.0f && m.params[1] > 0.0f)
+                    {
+                        s.pixel_size[0] = m.params[0] + (m.params[2] - m.params[0]) * t;
+                        s.pixel_size[1] = m.params[1] + (m.params[3] - m.params[1]) * t;
+                    }
+                    if (m.params[4] > 0.0f || m.params[5] > 0.0f)
+                    {
+                        s.color[3] = m.params[4] + (m.params[5] - m.params[4]) * t;
+                    }
+                    const uint32_t layer_count = (m.params[7] >= 1.0f)
+                        ? static_cast<uint32_t>(m.params[7]) : 0u;
+                    if (layer_count > 0u)
+                    {
+                        uint32_t layer_offset = static_cast<uint32_t>(t * static_cast<float>(layer_count));
+                        if (layer_offset >= layer_count)
+                            layer_offset = layer_count - 1u;
+                        s.texture_layer = static_cast<uint32_t>(m.params[6]) + layer_offset;
+                    }
+                }
                 else if (m.kind == ParticleModuleKind::IntegrateMotion)
                 {
                     position += velocity * dt;
@@ -186,7 +209,20 @@ namespace hgl::scene::particle
             s.age += dt;
             ApplyUpdateModulesCPU(s, plan, dt);
 
-            if (!(s.age < s.lifetime))
+            bool invalid = !std::isfinite(s.age);
+            for (int k = 0; k < 3; ++k)
+                invalid = invalid || !std::isfinite(s.position[k]) || !std::isfinite(s.velocity[k])
+                                || !std::isfinite(s.angular_velocity[k]);
+            for (int k = 0; k < 4; ++k)
+                invalid = invalid || !std::isfinite(s.rotation[k]) || !std::isfinite(s.color[k]);
+            invalid = invalid || !std::isfinite(s.pixel_size[0]) || !std::isfinite(s.pixel_size[1]);
+            if (invalid)
+            {
+                ++control_.invalid_count;
+                s.state_flags &= ~static_cast<uint32_t>(ParticleStateFlag::Alive);
+                s.state_flags |= static_cast<uint32_t>(ParticleStateFlag::DeadPendingRecycle);
+            }
+            else if (!(s.age < s.lifetime))
             {
                 s.state_flags &= ~static_cast<uint32_t>(ParticleStateFlag::Alive);
                 s.state_flags |= static_cast<uint32_t>(ParticleStateFlag::DeadPendingRecycle);

@@ -22,7 +22,8 @@ namespace hgl::scene::particle
         uint32_t overflow_count = 0u;    ///< 累计因容量不足丢弃的出生数
         uint32_t dead_count = 0u;        ///< 上一步死亡数
         uint32_t last_alive_count = 0u;  ///< 上一步 Compact 后的存活数
-        uint32_t _pad[2] = { 0u, 0u };
+        uint32_t invalid_count = 0u;     ///< 累计检测到的 NaN/Inf 粒子数（诊断）
+        uint32_t _pad = 0u;
     };
     static_assert(sizeof(ParticleSimulationControl) == 32u,
                   "ParticleSimulationControl GPU ABI must be 32 bytes");
@@ -110,6 +111,7 @@ namespace hgl::scene::particle
         case ParticleModuleKind::CurlNoise:
         case ParticleModuleKind::VelocityClamp:
         case ParticleModuleKind::IntegrateMotion:
+        case ParticleModuleKind::AgeCurves:
             return true;
         default:
             return false;

@@ -42,8 +42,8 @@ layout(buffer_reference, std430, buffer_reference_align=16) buffer ParticleContr
     uint overflow_count;
     uint dead_count;
     uint last_alive_count;
-    uint _pad0;
-    uint _pad1;
+    uint invalid_count;
+    uint _pad;
 };
 layout(buffer_reference, std430, buffer_reference_align=16) buffer ParticleIndirectRef { uint args[3]; };
 

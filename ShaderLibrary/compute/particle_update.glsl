@@ -54,8 +54,8 @@ layout(buffer_reference, std430, buffer_reference_align=16) buffer ParticleContr
     uint overflow_count;
     uint dead_count;
     uint last_alive_count;
-    uint _pad0;
-    uint _pad1;
+    uint invalid_count;
+    uint _pad;
 };
 layout(buffer_reference, std430, buffer_reference_align=16) buffer ParticleModuleRef { ParticleModule modules[]; };
 
@@ -181,6 +181,25 @@ void main()
                 velocity = vec3(0.0, 0.0, min_speed);
             }
         }
+        else if (m.kind == 9u) // AgeCurves
+        {
+            float t = (s.lifetime > 0.0) ? clamp(s.age / s.lifetime, 0.0, 1.0) : 1.0;
+            if (m.params[0] > 0.0 && m.params[1] > 0.0)
+            {
+                s.pixel_size[0] = m.params[0] + (m.params[2] - m.params[0]) * t;
+                s.pixel_size[1] = m.params[1] + (m.params[3] - m.params[1]) * t;
+            }
+            if (m.params[4] > 0.0 || m.params[5] > 0.0)
+                s.color[3] = m.params[4] + (m.params[5] - m.params[4]) * t;
+            uint layer_count = (m.params[7] >= 1.0) ? uint(m.params[7]) : 0u;
+            if (layer_count > 0u)
+            {
+                uint layer_offset = uint(t * float(layer_count));
+                if (layer_offset >= layer_count)
+                    layer_offset = layer_count - 1u;
+                s.texture_layer = uint(m.params[6]) + layer_offset;
+            }
+        }
         else if (m.kind == 8u) // IntegrateMotion
         {
             position += velocity * pc.dt;
@@ -206,7 +225,24 @@ void main()
     s.angular_velocity[1] = angular.y;
     s.angular_velocity[2] = angular.z;
 
-    if (!(s.age < s.lifetime))
+    bool invalid = isnan(s.age) || isinf(s.age);
+    for (int k = 0; k < 3; ++k)
+        invalid = invalid || isnan(s.position[k]) || isinf(s.position[k])
+                          || isnan(s.velocity[k]) || isinf(s.velocity[k])
+                          || isnan(s.angular_velocity[k]) || isinf(s.angular_velocity[k]);
+    for (int k = 0; k < 4; ++k)
+        invalid = invalid || isnan(s.rotation[k]) || isinf(s.rotation[k])
+                          || isnan(s.color[k]) || isinf(s.color[k]);
+    invalid = invalid || isnan(s.pixel_size[0]) || isinf(s.pixel_size[0])
+                      || isnan(s.pixel_size[1]) || isinf(s.pixel_size[1]);
+
+    if (invalid)
+    {
+        atomicAdd(ctl.invalid_count, 1u);
+        s.state_flags &= ~1u;
+        s.state_flags |= 4u;
+    }
+    else if (!(s.age < s.lifetime))
     {
         s.state_flags &= ~1u;
         s.state_flags |= 4u; // DeadPendingRecycle
@@ -215,6 +251,5 @@ void main()
     {
         s.state_flags &= ~2u; // clear JustSpawned
     }
-
     dst.instances[idx] = s;
 }
