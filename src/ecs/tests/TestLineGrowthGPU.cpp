@@ -85,7 +85,7 @@ namespace
     {
         uint32_t max_capacity = 0;
 
-        for (uint32_t slot = 0; slot < HGL_FRAME_SLOT_TOTAL; ++slot)
+        for (uint32_t slot = 0; slot < 1u; ++slot)
         {
             const uint32_t capacity = line->GetLineBufferCapacity(slot);
             if (capacity > max_capacity)
@@ -99,7 +99,7 @@ namespace
     {
         uint32_t count = 0;
 
-        for (uint32_t slot = 0; slot < HGL_FRAME_SLOT_TOTAL; ++slot)
+        for (uint32_t slot = 0; slot < 1u; ++slot)
             if (line->IsLineBufferLive(slot))
                 ++count;
 
@@ -182,7 +182,7 @@ int main()
     const size_t tracked_before_grow = device->GetTrackedObjectCount();
 
     // 每个帧槽各自扩容 ⇒ 推进一轮覆盖全部槽位。
-    for (uint32_t i = 0; i < HGL_FRAME_SLOT_TOTAL; ++i)
+    for (uint32_t i = 0; i < 1u; ++i)
         Frame(world, rt.get());
 
     const uint32_t cap_grown = MaxCapacity(line);
@@ -192,7 +192,7 @@ int main()
     Check(LiveSlotCount(line) >= 1u, "LG-2 扩容后必须持有新 GPU 资源");
 
     // 扩容是「先备后换」：旧资源在安装新缓冲的同一帧回收，因此不应成批堆积。
-    for (uint32_t i = 0; i < HGL_FRAME_SLOT_TOTAL; ++i)
+    for (uint32_t i = 0; i < 1u; ++i)
         Frame(world, rt.get());
 
     const size_t tracked_after_grow = device->GetTrackedObjectCount();
@@ -204,7 +204,7 @@ int main()
     // ── LG-3：容量不回退 ───────────────────────────────────────────────
     FillLines(lines, 8);
 
-    for (uint32_t i = 0; i < HGL_FRAME_SLOT_TOTAL; ++i)
+    for (uint32_t i = 0; i < 1u; ++i)
         Frame(world, rt.get());
 
     Check(MaxCapacity(line) == cap_grown,
@@ -215,7 +215,7 @@ int main()
     // 关闭必须等到设备证明完成再释放；推迟态只允许出现在「GPU 完成未证明」时。
     FillLines(lines, 4096);
 
-    for (uint32_t i = 0; i < HGL_FRAME_SLOT_TOTAL; ++i)
+    for (uint32_t i = 0; i < 1u; ++i)
         Frame(world, rt.get());
 
     const size_t tracked_before_shutdown = device->GetTrackedObjectCount();

@@ -47,8 +47,7 @@ namespace hgl::ecs
                 const uint64_t base = cull->GetMeshletWorkItemAddress();
                 if (!base)
                     return 0;
-                const uint32_t slot =
-                    Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
+                const uint32_t slot = 0u;
                 return base + uint64_t(slot)
                     * uint64_t(GPUCullSystem::kMeshletWorkItemCapacity)
                     * sizeof(scene::ssbo::MeshletWorkItem);
@@ -63,8 +62,7 @@ namespace hgl::ecs
                 const uint64_t base = cull->GetMeshletWorkItemCountAddress();
                 if (!base)
                     return 0;
-                const uint32_t slot =
-                    Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
+                const uint32_t slot = 0u;
                 return base + uint64_t(slot)
                     * uint64_t(GPUCullSystem::kMeshletWorkItemCountSlotBytes);
             }

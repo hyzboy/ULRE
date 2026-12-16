@@ -1116,7 +1116,7 @@ namespace hgl::ecs
                      "标签项=%u（应 == items）",
                      world ? world->GetName().c_str() : "<null>",
                      world ? world->Runner().GetFrameIndex() : 0u, (world && world->Runner().PassScope().IsShadowPass()) ? 1u : 0u,
-                     (world ? world->Runner().GetFrameIndex() : 0u) % HGL_FRAME_SLOT_TOTAL, geometry_batches,
+                     0u, geometry_batches,
                      pending_count, next_index, total_items, row_cursor, tagged_items);
 
         if (!gpu_cull_engaged_logged_)

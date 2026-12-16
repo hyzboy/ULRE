@@ -464,12 +464,8 @@ namespace hgl::ecs
         if (!buffer_manager)
             return;
 
-        // Use the render target's actual frame count so the ring matches
-        // the swapchain's in-flight frame count, avoiding over/under allocation.
-        uint32_t ring_frames = HGL_L2W_RING_FRAMES;
-        auto render_target = world->Environment().GetRenderTarget();
-        if (render_target)
-            ring_frames = render_target->GetFrameCount();
+        // 世界自身维护 current/previous 两个逻辑版本；不再由 RT 的全局槽数决定。
+        const uint32_t ring_frames = vk::RingLayout::kDefaultRingFrames;
 
         // 行预算的唯一真源是世界的变换存储（T10/B1a：声明式预算 + 预分配）。
         const TransformDataStorage *storage = world->Spatial().Transforms();

@@ -42,8 +42,7 @@ RenderTargetManager::RenderTargetManager(GraphicsContext *gc,RenderTargetObserve
     target_slots.BindDomain(
         GetResourceDomainRegistry().Allocate(ResourceDomainDesc::CpuOnly(ResourceKind::RenderTarget)));
 
-    // 离屏 RT 的 per-frame 数据槽带由 slot_bands 分配（带空间 = [HGL_FRAME_SLOT_MAIN,
-    // HGL_FRAME_SLOT_TOTAL)，见 OffscreenSlotBands.h）；Destroy 归还 ⇒ 带随 RT 生命周期回收。
+    // 离屏 RT 不再占用全局数据槽带；每个目标只管理自身私有的在途提交资源。
     // 回设到 GraphicsContext：其余 manager 由 module_manager->GetOrCreate 创建并
     // 赋给 GraphicsContext 成员；RTM 从外部接收目标观察者。
     // 若此处不回设，gc->GetRenderTargetManager() 恒为 nullptr。
@@ -240,43 +239,15 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
     vk::RenderTargetData *rtd = new vk::RenderTargetData{};
     rtd->device = device;       // Clear() 需在销毁同步对象前 WaitIdle
 
-    // ---- in-flight 槽（A7）----
-    // 每个槽独占一组 {cmd_buf, queue(1 fence), render_complete_semaphore}，按提交次数轮转
-    // （复用前等该槽 fence，见 RenderTargetData::BeginRender）；同时占一段 per-frame 数据槽带
-    // （主帧槽之上整带分配，见 RenderOptions.h 的槽划分）。
-    //
-    // 带分配 = `slot_bands` first-fit；`Destroy` 归还 ⇒ 带随 RT 生命周期回收（历史只增游标
-    // 让 CSM 一次 Enable 即耗尽、二次 Enable 必越界）。固定上限、不为极端场景预留增长：
-    // 分配失败即 fail-fast（属项目 bug，不是要扩容的场景）。
+    // ---- RT 私有在途提交槽 ----
+    // 每个槽独占一组 {cmd_buf, queue(1 fence)}；数量只由本 RT 自己的 slot_count 决定，
+    // 不再占用任何全引擎共享的数据槽带。
     const uint32_t slots = (slot_count > 0) ? slot_count : 1;
-
-    const uint32_t band_base = slot_bands.AcquireBand(slots);
-
-    if(band_base == OffscreenSlotBands::kInvalidBase)
-    {
-        GLogError("[RenderTargetManager] %s: in-flight 槽带耗尽（请求槽数=%u 带空间=[%u,%u) 已占=%u）"
-                 "—— 请减少该 RT 的 slot_count、及时 Destroy 不再使用的离屏 RT，或提高 HGL_FRAME_SLOT_TOTAL",
-                 name.c_str(), slots, OffscreenSlotBands::kBandBegin, OffscreenSlotBands::kBandEnd,
-                 slot_bands.GetOccupiedCount());
-        delete rtd;
-        return(nullptr);
-    }
 
     rtd->slot_count             = slots;
     rtd->slot_index             = slots - 1;              // 首次 BeginRender 前进后落在槽 0
-    rtd->data_slot_base         = band_base;
-    rtd->frame_slot_total       = HGL_FRAME_SLOT_TOTAL;
     rtd->per_frame_attachments  = per_frame_attachments;
     rtd->attachment_frame_count = per_frame_attachments ? slots : 1u;
-
-    // 带已在上面 AcquireBand 成功 ⇒ 本函数此后任一失败路径都必须归还，否则带泄漏
-    //（只增不还正是本改造要根除的病）。用 scope guard 收口：成功走到登记入册时 Dismiss。
-    struct BandGuard
-    {
-        OffscreenSlotBands *bands; uint32_t base; uint32_t slots; bool armed = true;
-        ~BandGuard(){ if(armed) bands->ReleaseBand(base, slots); }
-        void Dismiss(){ armed = false; }
-    } band_guard{ &slot_bands, band_base, slots };
 
     rtd->cmd_bufs                   = new vk::RenderCmdBuffer *[slots]();
     rtd->queues                     = new vk::Queue *[slots]();
@@ -332,15 +303,12 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
             rt->RegisterDebugCapture(name.c_str());
 
         // 登记入注册表：所有权归本 Manager，创建方拿到的只是 RenderTargetOwnership（释放意图凭证），
-        // 裸指针场景用 Destroy()，不得手动 delete。带信息一并登记 ⇒ Destroy 时归还。
+        // 裸指针场景用 Destroy()，不得手动 delete。
         RenderTargetEntry entry;
         entry.name       = name;
         entry.rt         = rt;
-        entry.slot_base  = band_base;
-        entry.slot_count = slots;
 
-        // 身份发放是登记的一部分：发放失败则不登记、不留半成品（带由 band_guard 归还，
-        // 目标对象在此销毁）。
+        // 身份发放是登记的一部分：发放失败则不登记、不留半成品（目标对象在此销毁）。
         entry.handle = target_slots.Acquire(rt);
 
         if(!entry.handle.IsValid())
@@ -351,8 +319,6 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
         }
 
         registry.Add(new RenderTargetEntry(entry));
-
-        band_guard.Dismiss();   // 带的所有权移交 registry（由 Destroy 归还）
 
         return rt;
     }
@@ -653,11 +619,6 @@ bool RenderTargetManager::ReleaseTargetEntry(vk::IRenderTarget *rt)
             --retire_requested_count_;
             it->retire_requested = false;
         }
-
-        // 归还本 RT 占用的数据槽带（erase 前先取带信息；带随 RT 生命周期回收——
-        // 历史只增游标不归还 ⇒ CSM 一次 Enable 即耗尽 4 带、二次 Enable 必越界）
-        if (it->slot_base != OffscreenSlotBands::kInvalidBase && it->slot_count > 0)
-            slot_bands.ReleaseBand(it->slot_base, it->slot_count);
 
         if (tex_manager)
         {
@@ -983,7 +944,6 @@ void RenderTargetManager::Release()
 
     // 全部 RT 已销毁 ⇒ 带记账整体归零（与逐条 ReleaseBand 等价；若漏掉这行，
     // Release 后管理器若被复用（理论上不会）会带着假占用的位图）
-    slot_bands.Reset();
 }
 
 void RenderTargetManager::DrainDeferredTargets()

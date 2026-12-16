@@ -66,9 +66,9 @@ bool ClusterSelectionSlot::Prepare(const ClusterSelectionPrepareInput &input,
         SetError(error, "选择槽仍在准备/在途/作废状态，禁止重新 Prepare");
         return false;
     }
-    if (input.frame_slot >= HGL_FRAME_SLOT_TOTAL)
+    if (input.frame_slot >= 1u)
     {
-        SetError(error, "帧槽号超出 HGL_FRAME_SLOT_TOTAL");
+        SetError(error, "帧槽号超出 1u");
         return false;
     }
     if (input.candidate_count > 0u && input.work_item_capacity == 0u)

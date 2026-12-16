@@ -822,7 +822,7 @@ namespace hgl::ecs
 
         SetCurrentRenderCmd(render_core->GetRenderCmd());
         auto *target = context->Environment().GetRenderTarget();
-        PrepareRenderPassSetup(target ? target->GetCurrentFrameIndex() : 0u, deltaTime);
+        PrepareRenderPassSetup(0u, deltaTime);
         frame_render_options = options ? *options : vk::RenderPassOptions{};
 
         // 帧作用域：身份与开关在进入时确定；提交结果在 EndManagedRenderFrame 收口。
@@ -838,7 +838,7 @@ namespace hgl::ecs
         snapshot_frame_token = vk::DebugSnapshotGPU::BeginFrame(
             GetRenderDiagnosticWorldID(), capture_epoch_id,
             render_frame_cache.frame_serial,
-            target ? target->GetCurrentFrameIndex() : 0u,
+            0u,
             render_core->GetRenderCmd());
 #endif
 
@@ -1767,6 +1767,7 @@ namespace hgl::ecs
             vk::IRenderTarget* saved_target;
             vk::IRenderTarget* current_rt;
             const hgl::Color4f saved_clear;
+            const uint32_t saved_frame_index;
             bool restore_clear;
             RenderTargetSystem* rts;
             vk::IRenderTarget* rts_saved;
@@ -1778,7 +1779,7 @@ namespace hgl::ecs
                 if (runner)
                 {
                     runner->OnSwapchainTargetChanged(saved_target);
-                    runner->SetFrameIndex(saved_target ? saved_target->GetCurrentFrameIndex() : 0u);
+                    runner->SetFrameIndex(saved_frame_index);
 
                     if (restore_clear && current_rt)
                         current_rt->SetClearColor(saved_clear);
@@ -1799,6 +1800,7 @@ namespace hgl::ecs
             saved_target,
             rt,
             saved_clear,
+            GetFrameIndex(),
             !req.use_target_clear,
             rts.get(),
             rts_saved,
@@ -1868,9 +1870,8 @@ namespace hgl::ecs
                 probe_begin_ns = PrepassTimingNow() - probe_begin_start;
 
             auto *current_target = context->Environment().GetRenderTarget();
-            SetFrameIndex(current_target ? current_target->GetCurrentFrameIndex() : 0u);
 
-            // 离屏目标的提交上下文由目标自身管理；相机绑定不再用全局槽号范围推断主帧。
+            // 离屏目标的提交上下文由目标自身管理；帧序号是世界提交序号，不是 RT 槽号。
             if (auto cs = context->GetSystem<CameraSystem>())
                 cs->PublishCamera(req.camera, frame_index);
 
@@ -2119,7 +2120,8 @@ namespace hgl::ecs
             }
         }
 
-        SetFrameIndex(frameIndex);
+        (void)frameIndex;
+        SetFrameIndex(GetFrameIndex() + 1u);
         render_frame_cache.BeginFrame();
 
         if (auto transform_system = context->GetSystem<TransformSystem>())

@@ -127,7 +127,7 @@ namespace hgl::ecs
         };
 
         // A slot may be reused only after its render target has waited for its previous submission.
-        LineBuffer line_buffers_[HGL_FRAME_SLOT_TOTAL];
+        LineBuffer line_buffers_[1];
         LineBuffer *current_line_buffer_ = nullptr;
 
         // ------- Per-frame collect state -------

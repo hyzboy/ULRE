@@ -778,7 +778,7 @@ public:
                 const bool late = phase != 0;
                 ClusterLodStats stats;
                 if (!cull->ReadClusterLodStats(
-                        ecs_context->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL, late, stats))
+                        0u, late, stats))
                 {
                     GLogError(u8"[LSLOD] Production selection diagnostics unavailable: phase=%u", phase);
                     RequestExit(1);

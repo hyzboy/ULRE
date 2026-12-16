@@ -470,6 +470,30 @@ int main()
                 break;
         }
 
+        // OS-4c：离屏 RT 数量不受旧的全局帧槽带（4 条）限制。
+        {
+            RenderTargetOwnership overflow_rt[6];
+            bool created_all = true;
+            for (uint32_t i = 0; i < 6; ++i)
+            {
+                overflow_rt[i] = rtm->Create(RenderTargetDesc::OffscreenColorOnly(
+                    16, 16, AnsiString("OffscreenUsesProbe.Extra") + AnsiString::numberOf(i)));
+                if (!overflow_rt[i] || !overflow_rt[i]->GetColorTexture(0))
+                    created_all = false;
+            }
+            Check(created_all, "OS-4c 超过旧 4 槽上限的多个离屏 RT 必须可同时创建");
+            for (uint32_t i = 0; i < 6; ++i)
+                overflow_rt[i].reset();
+            if (probe.device)
+                probe.device->WaitIdleResult();
+            {
+                TrackerCompletionOracle oracle(probe.device ? probe.device->GetSubmissionTracker() : nullptr);
+                rtm->PumpRenderTargetRetirement(&oracle);
+            }
+            if (!created_all)
+                break;
+        }
+
         // OS-5：带「已提交未回报」用途的目标直接销毁 ⇒ Clear 路径必须自己收敛。
         {
             GpuSubmissionToken token;

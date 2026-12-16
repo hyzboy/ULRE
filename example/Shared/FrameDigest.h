@@ -233,7 +233,7 @@ namespace ulre_example
 
                 printf("[%s] frame=%u image=%u %ux%u distinct=%u luma=%.4f fnv1a64=0x%016llX%s\n",
                                        tag, s_pf_frame,
-                                       static_cast<unsigned>(rt->GetCurrentFrameIndex()),
+                                       static_cast<unsigned>(rt->GetSwapchainImageIndex()),
                                        actual.width, actual.height,
                                        actual.distinct_byte_values,
                                        actual.mean_luma,

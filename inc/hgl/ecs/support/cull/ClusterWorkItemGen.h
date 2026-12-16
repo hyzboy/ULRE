@@ -1,6 +1,6 @@
 #pragma once
 
-#include <hgl/common/RenderOptions.h>      // HGL_FRAME_SLOT_TOTAL
+#include <hgl/common/RenderOptions.h>
 #include <hgl/core/ResourceHandle.h>
 #include <hgl/scene/ssbo/ClusterRows.h>
 #include <hgl/scene/ssbo/ClusterWorkItem.h>
@@ -49,7 +49,7 @@ namespace hgl::scene
 *
 * 可写状态的生命周期（§4.2h，两种模式）：
 *   · `Run()` —— 缓冲**每次调用私有**，派发完即销毁 ⇒ 天然不跨帧、不跨世界复用。
-*   · `Stream*()` —— 按帧槽（`HGL_FRAME_SLOT_TOTAL` 个）常驻，供「生成核 + cut 链」**同一次
+*   · `Stream*()` —— 单提交切片常驻，供「生成核 + cut 链」**同一次
 *     提交**消费。当前状态机只支持由本类提交的单次命令缓冲；必须通过 `StreamSubmit`
 *     提交、以原队列完成证明退役，不能通过其他途径提交或复用所录制命令。生产帧的
 *     提交绑定、共享几何寿命和关闭处理尚未完成，不可用于生产帧。
@@ -110,7 +110,7 @@ namespace hgl::ecs
         static constexpr uint32_t kMaxCandidates = 4096u;
 
         /// 常驻帧槽数：与在飞帧上限一致（§4.2h）
-        static constexpr uint32_t kStreamSlots = HGL_FRAME_SLOT_TOTAL;
+        static constexpr uint32_t kStreamSlots = 1u;
 
         /// 一行的字数（发射表按字预置哨兵）
         static constexpr uint32_t kEmittedWordsPerRow =

@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VKSemaphore.h>
@@ -22,13 +22,10 @@ namespace hgl::vk{
  * SwapchainRenderTarget 的 sync_slots）。slot_count==1 时行为与改造前一致
  * （每次提交前都等上一次提交完成，零重叠）。
  *
- * ## per-frame 数据槽
+ * ## 在途提交槽
  *
- * 本 RT 的每帧 CPU 数据（L2W ring / CameraInfo 行 / Viewport / 阴影 UBO）写在数据槽
- * `[data_slot_base, data_slot_base+slot_count)`，与交换链主帧槽 `[0, HGL_FRAME_SLOT_MAIN)`
- * **不相交**（见 RenderOptions.h 的槽划分）。这是 A1/A7 的关键：改造前离屏 RT 的
- * `GetCurrentFrameIndex()` 恒为 0，prepass 的每帧写会落在在途主帧的槽 0 上，只能靠
- * RenderTo 开头的全槽排空兜住（RenderSystemCore::BeginFrame 的 T10 注释）。
+ * `slot_count` / `slot_index` 仅表示本 RT 私有的在途提交槽，用于命令缓冲、队列与
+ * 附件集合策略；不再映射到任何全引擎共享的数据槽编号。
  */
 struct RenderTargetData
 {
@@ -61,11 +58,6 @@ struct RenderTargetData
     Semaphore *         lane                       = nullptr;
     uint64_t            lane_value                 = 0;         ///<最近一次已提交的信号值（0=未提交）
 
-    // ---- per-frame 数据槽空间 ----
-
-    uint32_t            data_slot_base   = 0;                       ///<本 RT 数据槽带起点
-    uint32_t            frame_slot_total = HGL_FRAME_SLOT_TOTAL;    ///<全局数据槽总数
-
     // ---- R3-C：帧提交事务（契约 §4.2/§4.5/§4.6；覆盖 A4/A5/A6/A7 离屏侧）----
 
     /**
@@ -95,12 +87,6 @@ public:
 
     uint32_t GetSlotCount() const { return slot_count; }
     uint32_t GetSlotIndex() const { return slot_index; }
-
-    /// 本帧使用的 per-frame 数据槽号（L2W ring / CameraInfo 行 / Viewport 槽按它取号）
-    uint32_t GetCurrentFrameIndex() const { return data_slot_base + slot_index; }
-
-    /// per-frame 数据槽总数（全局：主帧槽 + 离屏槽共用一段索引空间）
-    uint32_t GetFrameCount() const { return frame_slot_total; }
 
     RenderCmdBuffer *GetCmdBuffer() const { return cmd_bufs ? cmd_bufs[slot_index] : nullptr; }
     Queue *    GetQueue()     const { return queues   ? queues[slot_index]   : nullptr; }

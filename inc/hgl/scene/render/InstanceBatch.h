@@ -23,7 +23,7 @@ namespace hgl::scene
     public:
 
         static constexpr uint32_t InvalidInstanceIndex = UINT32_MAX;
-        static constexpr uint32_t kGPURingSlotCount = HGL_FRAME_SLOT_TOTAL;
+        static constexpr uint32_t kGPURingSlotCount = 1u;
 
     private:
 

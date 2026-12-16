@@ -490,13 +490,7 @@ namespace hgl::ecs
 
         current_line_buffer_ = nullptr;
         total_line_count_ = 0;
-        const uint32_t slot = context_->Runner().GetFrameIndex();
-        if (slot >= HGL_FRAME_SLOT_TOTAL)
-        {
-            GLogError("[SimpleLineRenderPipeline] Invalid render frame slot %u (limit=%u)",
-                      slot, static_cast<uint32_t>(HGL_FRAME_SLOT_TOTAL));
-            return false;
-        }
+        constexpr uint32_t slot = 0u;
 
         if (!initialized_ && !Initialize())
             return false;
@@ -680,7 +674,7 @@ namespace hgl::ecs
         scene::BufferManager *const line_bm = line_gc ? line_gc->GetBufferManager() : nullptr;
 
         if (!line_buffer_.EnsureCapacity(expected_total, device_, line_bm, frame_serial,
-                                         context_->Runner().GetFrameIndex(),
+                                         0u,
                                          detail::LineBufferRetireEpoch(
                                              context_->Environment().GetGraphicsSubmitSerial())))
         {

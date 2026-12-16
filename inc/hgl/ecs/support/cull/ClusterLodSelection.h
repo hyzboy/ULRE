@@ -56,7 +56,7 @@ namespace hgl::ecs
         static constexpr uint32_t kDataWords = 1024u * 1024u;
         static constexpr VkDeviceSize kSlotBytes =
             VkDeviceSize(kHeaderWords + 2u * kItemCapacity + kDataWords) * sizeof(uint32_t);
-        static constexpr uint32_t kSlots = 2u * HGL_FRAME_SLOT_TOTAL;
+        static constexpr uint32_t kSlots = 2u;
 
         bool Init(scene::GraphicsContext *graphics);
         bool Shutdown();
@@ -75,7 +75,7 @@ namespace hgl::ecs
         vk::Buffer *stats_[2]{};
         BufferHandle scratch_handle_[2], stats_handle_[2];
         uint64_t address_[2]{};
-        bool recorded_[2][HGL_FRAME_SLOT_TOTAL]{};
+        bool recorded_[2][1]{};
         vk::ComputePipeline *select_ = nullptr, *finalize_ = nullptr;
         PipelineHandle select_handle_, finalize_handle_;
         float pixel_threshold_ = 1.0f;

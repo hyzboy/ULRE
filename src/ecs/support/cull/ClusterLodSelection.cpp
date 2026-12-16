@@ -60,7 +60,7 @@ namespace hgl::ecs
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
                     | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT
                     | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                kSlotBytes * HGL_FRAME_SLOT_TOTAL, kSlotBytes * HGL_FRAME_SLOT_TOTAL, nullptr,
+                kSlotBytes * 1u, kSlotBytes * 1u, nullptr,
                 vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
             if (!scratch_[phase])
                 return false;
@@ -75,7 +75,7 @@ namespace hgl::ecs
             address_[phase] =
                 buffers_->GetDeviceBufferAddressAligned16(scratch_handle_[phase]).Resolve();
 
-            ClusterLodStats initial[HGL_FRAME_SLOT_TOTAL]{};
+            ClusterLodStats initial[1u]{};
             stats_[phase] = graphics->GetDevice()->CreateBuffer(
                 phase ? "ClusterLOD.LateStats" : "ClusterLOD.EarlyStats",
                 VK_BUFFER_USAGE_TRANSFER_DST_BIT,
@@ -138,14 +138,14 @@ namespace hgl::ecs
 
     uint64_t ClusterLodSelection::Address(const uint32_t slot, const bool late) const
     {
-        return slot < HGL_FRAME_SLOT_TOTAL && address_[late]
+        return slot < 1u && address_[late]
             ? address_[late] + VkDeviceSize(slot) * kSlotBytes : 0;
     }
 
     bool ClusterLodSelection::ReadStats(const uint32_t slot, const bool late,
                                        ClusterLodStats &result) const
     {
-        if (slot >= HGL_FRAME_SLOT_TOTAL || !stats_[late])
+        if (slot >= 1u || !stats_[late])
             return false;
         auto *gpu = stats_[late]->GetGPUBuffer();
         const void *mapped = gpu->Map(VkDeviceSize(slot) * sizeof(result), sizeof(result));
@@ -212,7 +212,7 @@ namespace hgl::ecs
     bool ClusterLodSelection::ReadSelection(const uint32_t slot, const bool late,
                                            ValueArray<uint32_t> &words) const
     {
-        return slot < HGL_FRAME_SLOT_TOTAL && scratch_[late]
+        return slot < 1u && scratch_[late]
             && words.Resize(static_cast<int>(kSlotBytes / sizeof(uint32_t)))
             && vk::ReadbackBuffer(scratch_[late], VkDeviceSize(slot) * kSlotBytes,
                                    kSlotBytes, words.GetData());
@@ -224,7 +224,7 @@ namespace hgl::ecs
             return false;
         const bool late = push.instance_offset != 0;
         const uint64_t offset = push.scratch - address_[late];
-        if (offset >= kSlotBytes * HGL_FRAME_SLOT_TOTAL || offset % kSlotBytes != 0)
+        if (offset >= kSlotBytes * 1u || offset % kSlotBytes != 0)
         {
             GLogError(u8"[ClusterLOD] Invalid phase/slot scratch address");
             return false;
@@ -269,7 +269,7 @@ namespace hgl::ecs
         constexpr auto access = VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT
                               | VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT
                               | VK_ACCESS_2_INDIRECT_COMMAND_READ_BIT;
-        return slot < HGL_FRAME_SLOT_TOTAL && scratch_[late] && stats_[late]
+        return slot < 1u && scratch_[late] && stats_[late]
             && scheduler.DeclareShadowBuffer(scratch_[late], VkDeviceSize(slot) * kSlotBytes,
                                              kSlotBytes, stages, access, true)
             && scheduler.DeclareShadowBuffer(stats_[late], VkDeviceSize(slot) * sizeof(ClusterLodStats),

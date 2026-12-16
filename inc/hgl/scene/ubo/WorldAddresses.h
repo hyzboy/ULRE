@@ -24,8 +24,7 @@ namespace hgl::scene
      *（主世界 + `OffscreenWorld` 子世界）。把它们放进全局表只能表达"最后一个世界"的地址
      * ⇒ 多世界同帧互踩（历史事故：L2W 曾注册进设备级全局域，第二个世界注册时静默顶掉第一个）。
      *
-     * 表按 **HGL_FRAME_SLOT_TOTAL 多份**（每帧只写本帧槽），pc_root 随之指向本帧槽的表地址，
-     * 与 GlobalAddresses 的槽机制同形（槽地址 = 基址 + 槽号 × 步长）。
+     * 世界地址表为单版本；CPU 更新前等待旧提交完成，pc_root 指向该单份表地址。
      */
     struct HGL_SSBO_BDA WorldAddresses
     {

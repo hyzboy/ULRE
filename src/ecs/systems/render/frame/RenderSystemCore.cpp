@@ -93,7 +93,7 @@ bool RenderSystemCore::BeginFrame() {
     // 依赖 RenderTo 开头的全槽排空（WaitFence all slots，见 Context.cpp 的
     // BeginManagedRenderFrame(false) 路径）——若为性能改为只等当前槽，离屏
     // 写会踩坏在途帧的 ring 槽 0，表现为偶发的顶点/矩阵错乱。
-    swapchain_image_index = render_target->GetCurrentFrameIndex();
+    swapchain_image_index = render_target->GetSwapchainImageIndex();
 
     frame_begun = true;
     render_pass_begun = false;

@@ -269,12 +269,6 @@ public: // Command Buffer
         return res;
     }
 
-    /// per-frame 数据槽号（L2W ring / CameraInfo 行 / Viewport 槽按它取号）
-    uint32_t            GetCurrentFrameIndex()const override{return data ? data->GetCurrentFrameIndex() : 0;}
-
-    /// per-frame 数据槽总数（全局，主帧 + 离屏共用一段索引空间）
-    uint32_t            GetFrameCount       ()const override{return data ? data->GetFrameCount() : 1;}
-
     bool                WaitQueue           ()override
     {
         Queue *q = GetQueue();

@@ -1338,7 +1338,7 @@ public:
         return GetBuffer(::hgl::scene::GlobalSSBOType::MeshDrawParams);
     }
 
-    // 相机行**已下沉世界级**（`CameraInfoStorage`，16 槽 × HGL_FRAME_SLOT_TOTAL 帧槽，0 号槽=本世界默认相机）：
+    // 相机行**已下沉世界级**（`CameraInfoStorage`，16 槽单版本，0 号槽=本世界默认相机）：
     // 本 registry 不再持有 `::hgl::scene::GlobalSSBOType::CameraInfo` 行池、全局相机号位图与 8 相机上限
     // （定稿见 doc/world-addresses-and-camera-model-plan.md §2；旧 API AcquireCamera / ReleaseCamera /
     //  CameraRow / WriteCameraRow / WriteCamera 已随之下线，改由 `CameraInfoStorage` 承担）。

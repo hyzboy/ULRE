@@ -284,10 +284,7 @@ public:
     RenderCmdBuffer*    BeginRender()                        override;
     void                EndRender()                          override;
 
-    uint32_t            GetCurrentFrameIndex()  const       override { return acquired_image; }
-    /// per-frame 数据槽总数：主帧槽与离屏槽共用同一段索引空间（见 RenderOptions.h），
-    /// ring 类缓冲一律按它分配；本 RT 自己的在途槽数是 slot_count（= image_count）。
-    uint32_t            GetFrameCount()         const       override { return HGL_FRAME_SLOT_TOTAL; }
+    uint32_t            GetSwapchainImageIndex() const override { return acquired_image; }
 
 };//class SwapchainRenderTarget
 

@@ -21,7 +21,7 @@ namespace hgl::ecs
      * 槽位/资源归世界级）：
      * - 行号 = `camera_slot * kFrameSlotCount + frame_slot`；shader 侧仍由 `pc_root.camera_row` 索引，
      *   地址由**世界表**（WorldAddresses.addr_camera_info）给出；
-     * - 容量 16 槽 × HGL_FRAME_SLOT_TOTAL 帧槽 = 128 行；超限报错返回 INVALID_SLOT，**不扩容**。
+     * - 容量 16 槽单版本 = 16 行；超限报错返回 INVALID_SLOT，**不扩容**。
      *
      * **槽账目（唯一真源）= `slot_owners[slot]` 弱引用：宿主生命期即槽占用期。**
      * - 0 号槽 = 本世界默认相机（三级解析的落点，含常驻 fallback），由 `ECSContext::SetDefaultCamera` 写入；

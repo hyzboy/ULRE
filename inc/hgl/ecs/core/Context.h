@@ -313,7 +313,7 @@ namespace hgl
             // 2026-10-10（审计 §1.1）：零调用者的 `GetActiveCameraID()` 已删除（活跃相机槽仍存在，
             // 但只经 `RenderPassScopeState` 读写，不再对外暴露裸成员）。
 
-            /// 当前相机的 CameraInfo 行号 = 槽号 * HGL_FRAME_SLOT_TOTAL + 本帧数据槽。
+            /// 当前相机的 CameraInfo 行号 = 世界内相机槽号（单版本表，不再乘全局帧槽）。
             /// 着色器端 `pc_root.camera_row` 收到的就是这个行号（scene_ubo.glsl 的 cameras[] 下标），
             /// 因此离屏 pass 与主帧各自的相机数据落在不相交的行上。
             uint32_t GetActiveCameraRow() const;

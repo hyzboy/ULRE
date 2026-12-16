@@ -72,10 +72,10 @@ namespace hgl::ecs
         // T3i（③ 多批）：值链走查需要「竞技场行 → 实体」的**精确**映射——多批
         // atomicAdd 交错下"第 k 行 = 第 k 个幸存者"不再成立（保序表在多批下作废）。
         // 映射走 **L2W 行号反查**：L2W 行空间 = 实体数 × 帧槽（每个 (实体, 帧槽)
-        // 一行），上限 = kMaxVisible × HGL_FRAME_SLOT_TOTAL。
+        // 一行），上限 = kMaxVisible。
         // ⚠ 行号可能来自**未挂载 Transform 的实体**（row[1] 为哨兵值）⇒ 填表/查表
         // 都必须先做界内判定（曾经的越界写 = 崩溃根因）。
-        static constexpr uint32_t kL2WRowCapacity = kMaxVisible * HGL_FRAME_SLOT_TOTAL;
+        static constexpr uint32_t kL2WRowCapacity = kMaxVisible;
 
         uint32_t l2w_row_to_entity_[kL2WRowCapacity] = {};
         const Entity* alive_owner_[kMaxVisible] = {};   ///< index → 实体指针（采样窗口重建）

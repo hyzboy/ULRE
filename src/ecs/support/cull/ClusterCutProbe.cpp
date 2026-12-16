@@ -1245,7 +1245,7 @@ bool ClusterCutProbe::RunGpuGenChain(ClusterWorkItemGen &gen,
     if (!gen.IsReady())
         return reject("生成核未初始化");
     if (slot >= ClusterWorkItemGen::kStreamSlots)
-        return reject("帧槽号超出 HGL_FRAME_SLOT_TOTAL");
+        return reject("帧槽号超出 1u");
     if (work_item_capacity == 0 || work_item_capacity > ClusterWorkItemGen::kMaxCandidates)
         return reject("发射表容量非法");
     if (pool_.addr_meta == 0)

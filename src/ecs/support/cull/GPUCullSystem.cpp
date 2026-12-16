@@ -224,7 +224,7 @@ namespace hgl::ecs
         // new 对应；fence/cmd 的最终归属由 Queue/vk::Buffer 析构链处理）
         // rh6-compute：关闭前收敛在飞提交的用途（阻塞等待证据，最多 1 秒/槽）。
         // 必须在释放 cull_queue_ 之前做——回报完成需要队列的证明链。
-        for (uint32_t i = 0; i < HGL_FRAME_SLOT_TOTAL; ++i)
+        for (uint32_t i = 0; i < kCullSubmissionSlots; ++i)
         {
             if (!cull_cmd_submitted_[i])
                 continue;
@@ -242,7 +242,7 @@ namespace hgl::ecs
         SAFE_CLEAR(cull_queue_);
         for (vk::ComputeCmdBuffer *&cmd : cull_cmds_)
             SAFE_CLEAR(cmd);
-        for (uint32_t i = 0; i < HGL_FRAME_SLOT_TOTAL; ++i)
+        for (uint32_t i = 0; i < kCullSubmissionSlots; ++i)
         {
             cull_cmd_submitted_[i] = false;
             cull_cmd_fence_slots_[i] = 0;
@@ -1070,7 +1070,7 @@ namespace hgl::ecs
         if(entity_table.kCapacity == 0)
             return true;
 
-        const uint32_t batch_slot = context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
+        const uint32_t batch_slot = context_->Runner().GetFrameIndex() % kCullSubmissionSlots;
 
         const CullOutputStream output_stream =
             phase_mode == CullPhaseMode::TwoPhaseLate
@@ -1606,7 +1606,7 @@ namespace hgl::ecs
             const VkDeviceSize item_bytes =
                 VkDeviceSize(kMeshletWorkItemCapacity) * sizeof(scene::ssbo::MeshletWorkItem);
             const VkDeviceSize work_item_bytes =
-                item_bytes * VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
+                item_bytes * VkDeviceSize(kCullSubmissionSlots);
             hgl::ValueArray<hgl::uint8> work_item_init;
             if (!work_item_init.Resize(static_cast<int>(work_item_bytes)))
                 return false;
@@ -1628,13 +1628,13 @@ namespace hgl::ecs
 
             hgl::ValueArray<uint32_t> meshlet_work_item_count_init;
             if (!meshlet_work_item_count_init.Resize(
-                    static_cast<int>(4u * HGL_FRAME_SLOT_TOTAL)))
+                    static_cast<int>(4u * kCullSubmissionSlots)))
                 return false;
             uint32_t *count_init =
                 meshlet_work_item_count_init.GetData();
             hgl::mem_fill(count_init, uint32_t(0),
                           static_cast<size_t>(meshlet_work_item_count_init.GetCount()));
-            for (uint32_t slot = 0; slot < HGL_FRAME_SLOT_TOTAL; ++slot)
+            for (uint32_t slot = 0; slot < kCullSubmissionSlots; ++slot)
             {
                 const int base = static_cast<int>(slot * 4u);
                 count_init[base + 2] = kMeshletWorkItemCapacity;
@@ -1645,8 +1645,8 @@ namespace hgl::ecs
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
                     | VK_BUFFER_USAGE_TRANSFER_DST_BIT
                     | (ULRE_DEBUG_ON(DebugBridge) ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : 0),
-                VkDeviceSize(kMeshletWorkItemCountSlotBytes) * HGL_FRAME_SLOT_TOTAL,
-                VkDeviceSize(kMeshletWorkItemCountSlotBytes) * HGL_FRAME_SLOT_TOTAL,
+                VkDeviceSize(kMeshletWorkItemCountSlotBytes) * kCullSubmissionSlots,
+                VkDeviceSize(kMeshletWorkItemCountSlotBytes) * kCullSubmissionSlots,
                 count_init,
                 vk::BufferAllocPolicy::Auto,
                 vk::SharingMode::Exclusive);
@@ -1663,7 +1663,7 @@ namespace hgl::ecs
                 VkDeviceSize(kLateMeshletWorkItemCapacity)
                 * sizeof(scene::ssbo::MeshletWorkItem);
             const VkDeviceSize work_item_bytes =
-                item_bytes * VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
+                item_bytes * VkDeviceSize(kCullSubmissionSlots);
             hgl::ValueArray<hgl::uint8> work_item_init;
             if(!work_item_init.Resize(static_cast<int>(work_item_bytes)))
                 return false;
@@ -1686,15 +1686,15 @@ namespace hgl::ecs
                 buffer_manager_->GetDeviceBufferAddressAligned16(late_meshlet_work_item_handle_).Resolve();
 
             hgl::ValueArray<uint32_t> count_init;
-            if(!count_init.Resize(static_cast<int>(4u * HGL_FRAME_SLOT_TOTAL)))
+            if(!count_init.Resize(static_cast<int>(4u * kCullSubmissionSlots)))
                 return false;
             hgl::mem_fill(count_init.GetData(),uint32_t(0),
                           static_cast<size_t>(count_init.GetCount()));
-            for(uint32_t slot=0;slot<HGL_FRAME_SLOT_TOTAL;++slot)
+            for(uint32_t slot=0;slot<kCullSubmissionSlots;++slot)
                 count_init[static_cast<int>(slot*4u+2u)] = kLateMeshletWorkItemCapacity;
 
             const VkDeviceSize count_bytes =
-                VkDeviceSize(kMeshletWorkItemCountSlotBytes) * HGL_FRAME_SLOT_TOTAL;
+                VkDeviceSize(kMeshletWorkItemCountSlotBytes) * kCullSubmissionSlots;
             late_meshlet_work_item_count_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.LateMeshletWorkItemCount",
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
@@ -1713,7 +1713,7 @@ namespace hgl::ecs
 
         {
             const VkDeviceSize diagnostic_bytes =
-                kCullDiagnosticSlotBytes * VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
+                kCullDiagnosticSlotBytes * VkDeviceSize(kCullSubmissionSlots);
             cull_diagnostic_buffer_ = device_->CreateBuffer(
                 "GPUCullSystem.CullDiagnostic",
                 VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
@@ -1755,7 +1755,7 @@ namespace hgl::ecs
         const VkDeviceSize info_slot_bytes    = VkDeviceSize(kArenaPasses * kBatchBlockStride) * sizeof(BatchLayoutStaging::Row);
         const VkDeviceSize counter_slot_bytes =
             VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
-        const VkDeviceSize batch_slots        = VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
+        const VkDeviceSize batch_slots        = VkDeviceSize(kCullSubmissionSlots);
 
         vk::BufferUsageFlags batch_usage =
             vk::BufferUsageFlagBits::eStorageBuffer | vk::BufferUsageFlagBits::eShaderDeviceAddress;
@@ -1806,18 +1806,18 @@ namespace hgl::ecs
 
         GLogInfo(u8"[GPUCullSystem] T3i batch buffers ready: tag=%p info=%p counter=%p（slots=%u, max_batches=%u）",
                  (void*)batch_tag_addr_, (void*)batch_info_addr_, (void*)batch_counter_addr_,
-                 uint32_t(HGL_FRAME_SLOT_TOTAL), kMaxBatches);
+                 uint32_t(kCullSubmissionSlots), kMaxBatches);
 
         // ── T3.1：GPU 模型展开竞技场（按帧槽分份；CPU 每帧写当前槽）──
         // 槽内容 = 头部（`scene::ModelExpansionArena`）+ 实体桶组基址表（u32 一行）。
         {
             const VkDeviceSize arena_slot_bytes = kExpansionSlotBytes;
-            const VkDeviceSize arena_bytes = arena_slot_bytes * VkDeviceSize(HGL_FRAME_SLOT_TOTAL);
+            const VkDeviceSize arena_bytes = arena_slot_bytes * VkDeviceSize(kCullSubmissionSlots);
             std::vector<uint8_t> arena_init(size_t(arena_bytes), 0);
 
             // 实体桶组基址表初值 = 哨兵（"该实体本帧未分配模板素材桶组"）
             // 二级组基址表同理（"该组本 pass 不参与渲染"）。
-            for (uint32_t s = 0; s < uint32_t(HGL_FRAME_SLOT_TOTAL); ++s)
+            for (uint32_t s = 0; s < uint32_t(kCullSubmissionSlots); ++s)
             {
                 uint8_t *slot_base = arena_init.data() + size_t(arena_slot_bytes) * s;
 
@@ -1848,7 +1848,7 @@ namespace hgl::ecs
             model_group_routes.Create();
 
             GLogInfo(u8"[GPUCullSystem] T3.1 model expansion arena ready: addr=%p（slots=%u, slot_bytes=%llu, bucket_base_rows=%u, group_slots=%u）",
-                     (void*)expansion_arena_addr_, uint32_t(HGL_FRAME_SLOT_TOTAL),
+                     (void*)expansion_arena_addr_, uint32_t(kCullSubmissionSlots),
                      (unsigned long long)arena_slot_bytes, scene::kModelExpansionMaxBucketBaseRows,
                      scene::kModelExpansionMaxGroupBucketSlots);
         }
@@ -1891,7 +1891,7 @@ namespace hgl::ecs
 
         // 槽步长在内部算好：本系统按**当前帧槽**给出地址，
         // 所以写表侧（ECSContext::SyncWorldAddresses）不需要知道槽步长。
-        const uint32_t slot = context_ ? (context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL) : 0u;
+        const uint32_t slot = context_ ? (context_->Runner().GetFrameIndex() % kCullSubmissionSlots) : 0u;
         return expansion_arena_addr_ + uint64_t(slot) * uint64_t(kExpansionSlotBytes);
     }
 
@@ -1901,7 +1901,7 @@ namespace hgl::ecs
             return 0u;
 
         const uint32_t slot = context_
-            ? context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL
+            ? context_->Runner().GetFrameIndex() % kCullSubmissionSlots
             : 0u;
         return cull_diagnostic_addr_
             + uint64_t(slot) * uint64_t(kCullDiagnosticSlotBytes);
@@ -2334,7 +2334,7 @@ namespace hgl::ecs
             return nullptr;
         }
 
-        const uint32_t slot = context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
+        const uint32_t slot = context_->Runner().GetFrameIndex() % kCullSubmissionSlots;
         if (!WaitForCullSlot(slot))
         {
             batch_layout.Abort(pass_index);
@@ -2389,7 +2389,7 @@ namespace hgl::ecs
             return false;
         }
 
-        const uint32_t slot = context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
+        const uint32_t slot = context_->Runner().GetFrameIndex() % kCullSubmissionSlots;
         if (!batch_tag_cpu_ || batch_tag_cpu_slot_ != slot
             || batch_tag_cpu_pass_ != pass_index || !batch_tag_buffer_)
         {
@@ -2438,7 +2438,7 @@ namespace hgl::ecs
 
     uint32_t GPUCullSystem::GetBatchCounterByteOffset(uint32_t pass_index, uint32_t batch_index) const
     {
-        const uint32_t slot = context_ ? (context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL) : 0u;
+        const uint32_t slot = context_ ? (context_->Runner().GetFrameIndex() % kCullSubmissionSlots) : 0u;
         const VkDeviceSize slot_bytes =
             VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
 
@@ -2474,7 +2474,7 @@ namespace hgl::ecs
             return nullptr;
         }
 
-        const uint32_t slot = context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
+        const uint32_t slot = context_->Runner().GetFrameIndex() % kCullSubmissionSlots;
         const VkDeviceSize slot_bytes =
             VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
         const VkDeviceSize block_off  = VkDeviceSize(BatchBlockBase(pass_index)) * sizeof(uint32_t);
@@ -2519,7 +2519,7 @@ namespace hgl::ecs
         checked = 0;
         if (!context_ || !SyncForParityReadback())
             return false;
-        const uint32_t slot = context_->Runner().GetFrameIndex() % HGL_FRAME_SLOT_TOTAL;
+        const uint32_t slot = context_->Runner().GetFrameIndex() % kCullSubmissionSlots;
         ValueArray<uint32_t> selection;
         ClusterLodStats header;
         auto *graphics = context_->Environment().GetGraphicsContext();
@@ -2527,7 +2527,7 @@ namespace hgl::ecs
         auto *target = context_->Environment().GetRenderTarget();
         auto *cameras = context_->RenderData().CameraRows();
         const auto *camera = cameras
-            ? cameras->GetCameraRow(context_->GetActiveCameraRow() / HGL_FRAME_SLOT_TOTAL, slot)
+            ? cameras->GetCameraRow(context_->GetActiveCameraRow() / kCullSubmissionSlots, slot)
             : nullptr;
         if (!registry || !target || !camera
             || !cluster_lod_.ReadStats(slot, late, header) || header.overflow || header.invalid
@@ -2671,7 +2671,7 @@ namespace hgl::ecs
         // 队列一份：fence 环深度 = 帧槽数；每个命令缓冲单独记住其提交 fence 槽，
         // 重录前等待该槽，而不是假设固定帧数后 GPU 必定完成。
         cull_queue_ = device_->CreateQueue("GPUCullSystem:Queue",
-                                           uint32_t(HGL_FRAME_SLOT_TOTAL), false);
+                                           uint32_t(kCullSubmissionSlots), false);
         if (!cull_queue_)
         {
             GLogError(u8"[GPUCullSystem] CreateDispatchResources: CreateQueue failed");
@@ -2683,9 +2683,9 @@ namespace hgl::ecs
             return false;
         }
 
-        // 命令缓冲环：一次性分配 HGL_FRAME_SLOT_TOTAL 个，按帧槽取用；Begin 前的
+        // 命令缓冲环：一次性分配 kCullSubmissionSlots 个，按帧槽取用；Begin 前的
         // fence wait 保证它不再处于 pending 状态，graphics pool 允许单独 reset。
-        for (uint32_t i = 0; i < HGL_FRAME_SLOT_TOTAL; ++i)
+        for (uint32_t i = 0; i < kCullSubmissionSlots; ++i)
         {
             const AnsiString name = AnsiString("GPUCullSystem.Cmd[") + AnsiString::numberOf(i) + "]";
             cull_cmds_[i] = device_->CreateComputeCommandBuffer(name);
@@ -2697,7 +2697,7 @@ namespace hgl::ecs
         }
 
         GLogInfo(u8"[GPUCullSystem] Dispatch resources created: queue + %u-slot cmd ring",
-                 uint32_t(HGL_FRAME_SLOT_TOTAL));
+                 uint32_t(kCullSubmissionSlots));
         return true;
     }
 
@@ -2790,7 +2790,7 @@ namespace hgl::ecs
             return true;
 
         const uint32_t frame_slot = context_->Runner().GetFrameIndex();
-        const uint32_t batch_slot = frame_slot % HGL_FRAME_SLOT_TOTAL;
+        const uint32_t batch_slot = frame_slot % kCullSubmissionSlots;
         const uint64_t world_addr =
             context_->GPUResources().GetWorldAddressesAddress();
         auto *gc = context_->Environment().GetGraphicsContext();
@@ -3138,7 +3138,7 @@ namespace hgl::ecs
         const uint64_t t_dispatch0 = s_dispatch_perf.on ? GetUptimeUs() : 0;
 
         // 命令缓冲按帧槽取用（T3g：环一次建好，这里只重录——旧版每帧 Create 是泄漏）
-        const uint32_t batch_slot = frame_slot % HGL_FRAME_SLOT_TOTAL;
+        const uint32_t batch_slot = frame_slot % kCullSubmissionSlots;
         vk::ComputeCmdBuffer *cmd = cull_cmds_[batch_slot];
         if (!cmd) return;
 
@@ -3745,7 +3745,7 @@ namespace hgl::ecs
             return;
 
         const uint32_t current_frame = context_->Runner().GetFrameIndex();
-        const uint32_t current_slot  = current_frame % HGL_FRAME_SLOT_TOTAL;
+        const uint32_t current_slot  = current_frame % kCullSubmissionSlots;
 
         GLogInfo(u8"========== [SSBO DUMP: %s] frame=%u (slot=%u) ==========",
                  stage_tag ? stage_tag : "INFO", current_frame, current_slot);
@@ -3759,13 +3759,13 @@ namespace hgl::ecs
         {
             const VkDeviceSize slot_bytes =
                 VkDeviceSize(kCullOutputStreamCount * kBatchBlockStride) * sizeof(uint32_t);
-            const VkDeviceSize total_counter_bytes = slot_bytes * HGL_FRAME_SLOT_TOTAL;
+            const VkDeviceSize total_counter_bytes = slot_bytes * kCullSubmissionSlots;
             ValueArray<uint32_t> counters;
             counters.Resize(static_cast<int>(total_counter_bytes / sizeof(uint32_t)));
 
             if (vk::ReadbackBuffer(batch_counter_buffer_, 0, total_counter_bytes, counters.GetData()))
             {
-                for (uint32_t s = 0; s < HGL_FRAME_SLOT_TOTAL; ++s)
+                for (uint32_t s = 0; s < kCullSubmissionSlots; ++s)
                 {
                     AnsiString main_info = "Main: [";
                     AnsiString shadow_info = "Shadow: [";

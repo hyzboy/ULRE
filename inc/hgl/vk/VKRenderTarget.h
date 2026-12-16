@@ -250,9 +250,6 @@ public:
     virtual RenderCmdBuffer *   BeginRender         ()=0;
     virtual void                EndRender           ()=0;
 
-    virtual uint32_t            GetCurrentFrameIndex()const{return 0;}
-    virtual uint32_t            GetFrameCount       ()const{return 1;}
-
     /// 是否为窗口交换链目标。
     ///
     /// 决定渲染结束时的附件最终布局：交换链颜色附件转 PRESENT_SRC_KHR 交呈现引擎，
@@ -292,6 +289,9 @@ public: // 附件访问窗口（新虚函数一律追加在末尾，避免平移
 
     virtual void                MarkManagedCapturePass(bool,float) {}
     virtual bool                IsRenderRecordingValid() const { return true; }
+
+    /// 交换链当前 acquired image 下标（仅 WSI 用；离屏目标恒为 0）。不是全局数据槽。
+    virtual uint32_t            GetSwapchainImageIndex() const { return 0u; }
 };//class IRenderTarget
 
 }//namespace hgl::vk

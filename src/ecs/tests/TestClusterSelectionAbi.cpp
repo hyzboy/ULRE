@@ -500,7 +500,7 @@ int main()
         {
             ClusterSelectionSlot slot;
             ClusterSelectionPrepareInput in{};
-            in.frame_slot = 1;
+            in.frame_slot = 0;
             in.candidate_count = 4;
             in.work_item_capacity = 4;
             in.max_cluster_count = 100;
@@ -572,7 +572,7 @@ int main()
             Check(!slot.Prepare(in, ClusterSelectionDispatchLimits{2, 1}, error),
                   "派发 y 超限必须拒绝");
 
-            in.frame_slot = HGL_FRAME_SLOT_TOTAL;
+            in.frame_slot = 1u;
             Check(!slot.Prepare(in, ClusterSelectionDispatchLimits{2, 4}, error),
                   "帧槽号越界必须拒绝");
 
@@ -635,8 +635,8 @@ int main()
 
         Check(ClusterWorkItemGen::kEmittedWordsPerRow == 12,
               "发射表一行的字数必须与 ClusterWorkItem 的 48B 一致");
-        Check(ClusterWorkItemGen::kStreamSlots == HGL_FRAME_SLOT_TOTAL,
-              "生成流的常驻槽数必须与在飞帧上限一致");
+        Check(ClusterWorkItemGen::kStreamSlots == 1u,
+              "生成流使用单提交切片，不再绑定全局帧槽");
 
         uint64_t v = 1;
         Check(ClusterWorkItemGen::WorstCaseSelectedCapacity(0, 1024, v) && v == 0,
