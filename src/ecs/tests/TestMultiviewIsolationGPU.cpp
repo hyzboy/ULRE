@@ -94,9 +94,10 @@ int main()
     {
         {
             EnsureCoreEcsSystems(world,host->GetRenderTarget());
-            auto *cam0=world->GetOrCreateCamera(world->CreateEntity<Entity>("ViewA"));
+            Entity *entity0=world->CreateEntity<Entity>("ViewA");
+            auto *cam0=world->GetOrCreateCamera(entity0);
             auto *cam1=world->GetOrCreateCamera(world->CreateEntity<Entity>("ViewB"));
-            ok=Check(cam0 && cam1,"cameras creation failed") && ok;
+            ok=Check(entity0 && cam0 && cam1,"cameras creation failed") && ok;
             if(ok)
             {
                 for(auto *cam : {cam0,cam1})
@@ -133,20 +134,95 @@ int main()
                             world->RenderTo(b);
                             world->RenderTo(b); // 重复视图顺序，检查 A 不被后一个视图覆盖
                         }
-                        uint64_t h0a=0,h1=0; uint32_t c0=0,c1=0;
-                        ok=Capture(rt0.get(),64,64,h0a,c0) && Capture(rt1.get(),96,80,h1,c1) && ok;
-                        ok=Check(c0>32 && c1>32,"views produced blank images") && ok;
+                        uint64_t refA=0,refB=0; uint32_t changedA=0,changedB=0;
+                        ok=Capture(rt0.get(),64,64,refA,changedA) && Capture(rt1.get(),96,80,refB,changedB) && ok;
+                        ok=Check(changedA>32 && changedB>32,"views produced blank images") && ok;
+                        ok=Check(refA!=refB,"different views must produce distinguishable reference summaries") && ok;
 
-                        world->RenderTo(b);
-                        uint64_t h0b=0; uint32_t c0b=0;
-                        ok=Capture(rt0.get(),64,64,h0b,c0b) && ok;
-                        ok=Check(h0a==h0b,"later view overwrote earlier RT") && ok;
+                        // 反序与重复视图：后一个视图不得改写前一个视图已提交的 RT。
+                        ok=world->RenderTo(b) && ok;
+                        uint64_t h0=0; uint32_t c0=0;
+                        ok=Capture(rt0.get(),64,64,h0,c0) && ok;
+                        ok=Check(refA==h0,"later view B overwrote view A RT") && ok;
+                        ok=world->RenderTo(a) && ok;
+                        uint64_t h1=0; uint32_t c1=0;
+                        ok=Capture(rt1.get(),96,80,h1,c1) && ok;
+                        ok=Check(refB==h1,"later view A overwrote view B RT") && ok;
 
-                        // 视图 A 再次渲染，检查 viewport/RT 变化不污染视图 B。
-                        ok=Check(world->RenderTo(a), "view A render failed") && ok;
-                        uint64_t h1b=0; uint32_t c1b=0;
-                        ok=Capture(rt1.get(),96,80,h1b,c1b) && ok;
-                        ok=Check(h1==h1b,"view A overwrote view B RT") && ok;
+                        // 批次启用/禁用：禁用后画面变化，恢复后回到参考摘要，且不影响另一视图。
+                        pipeline->SetBatchEnabled(batch,false);
+                        ok=world->RenderTo(a) && ok;
+                        uint64_t hDisabled=0; uint32_t cDisabled=0;
+                        ok=Capture(rt0.get(),64,64,hDisabled,cDisabled) && ok;
+                        ok=Check(hDisabled!=refA,"disabling instance batch did not change view A") && ok;
+                        ok=Capture(rt1.get(),96,80,h1,c1) && ok;
+                        ok=Check(h1==refB,"batch disable changed another view's RT") && ok;
+                        pipeline->SetBatchEnabled(batch,true);
+                        ok=world->RenderTo(a) && ok;
+                        uint64_t hRestored=0; uint32_t cRestored=0;
+                        ok=Capture(rt0.get(),64,64,hRestored,cRestored) && ok;
+                        ok=Check(hRestored==refA,"re-enabling batch did not restore view A") && ok;
+
+                        // 相机矩阵更新：只改变视图 B 的相机参数，不应污染视图 A。
+                        cam1->yaw=1.25f;
+                        cam1->distance=7.0f;
+                        cam1->matrix_dirty=true;
+                        ok=world->RenderTo(b) && ok;
+                        uint64_t refBChanged=0; uint32_t cBChanged=0;
+                        ok=Capture(rt1.get(),96,80,refBChanged,cBChanged) && ok;
+                        ok=Check(refBChanged!=refB && cBChanged>32,"camera matrix update did not refresh view B") && ok;
+                        ok=world->RenderTo(a) && ok;
+                        uint64_t hA=0; uint32_t cA=0;
+                        ok=Capture(rt0.get(),64,64,hA,cA) && ok;
+                        ok=Check(hA==refA,"view B camera update overwrote view A RT") && ok;
+                        ok=Capture(rt1.get(),96,80,h1,c1) && ok;
+                        ok=Check(h1==refBChanged,"view A render overwrote updated view B RT") && ok;
+                        refB=refBChanged;
+
+                        // 相机重建：销毁并重建视图 A 的宿主实体/相机，恢复同参数后与参考摘要一致。
+                        if(entity0)
+                        {
+                            world->DestroyEntity(entity0);
+                            entity0=nullptr;
+                        }
+                        Entity *rebuiltEntity=world->CreateEntity<Entity>("ViewA_Rebuilt");
+                        auto *cam0b=world->GetOrCreateCamera(rebuiltEntity);
+                        ok=Check(cam0b!=nullptr,"camera rebuild failed") && ok;
+                        if(cam0b)
+                        {
+                            cam0=cam0b;
+                            cam0->control_mode=CameraControlMode::ViewModel;
+                            cam0->target=math::Vector3f(0,0,0);
+                            cam0->distance=6.0f;
+                            cam0->yaw=0.0f; cam0->pitch=0.0f;
+                            cam0->matrix_dirty=true;
+                            cam0->viewport_info=host->GetRenderTarget()->GetViewportInfo();
+                            cam0->is_main_camera=true;
+                            a.camera=cam0;
+                            ok=world->RenderTo(a) && ok;
+                            uint64_t hRebuilt=0; uint32_t cRebuilt=0;
+                            ok=Capture(rt0.get(),64,64,hRebuilt,cRebuilt) && ok;
+                            ok=Check(hRebuilt==refA,"rebuilt camera did not reproduce reference view A") && ok;
+                            ok=Capture(rt1.get(),96,80,h1,c1) && ok;
+                            ok=Check(h1==refB,"camera rebuild overwrote view B RT") && ok;
+                        }
+
+                        // 单视图 RT resize：仅视图 B 改尺寸并更新 viewport，视图 A 保持原摘要与尺寸。
+                        ok=Check(rtm->Resize(rt1.get(),112,88),"single view RT resize failed") && ok;
+                        ok=Check(rt1->GetExtent().width==112 && rt1->GetExtent().height==88,"resized view extent mismatch") && ok;
+                        cam1->viewport_info=rt1->GetViewportInfo();
+                        cam1->matrix_dirty=true;
+                        ok=world->RenderTo(b) && ok;
+                        uint64_t refBResized=0; uint32_t cBResized=0;
+                        ok=Capture(rt1.get(),112,88,refBResized,cBResized) && ok;
+                        ok=Check(cBResized>32 && refBResized!=refB,"resized view B did not produce valid new content") && ok;
+                        ok=world->RenderTo(a) && ok;
+                        uint64_t hAAfterResize=0; uint32_t cAAfterResize=0;
+                        ok=Capture(rt0.get(),64,64,hAAfterResize,cAAfterResize) && ok;
+                        ok=Check(hAAfterResize==refA && rt0->GetExtent().width==64 && rt0->GetExtent().height==64,
+                                 "view B resize changed view A") && ok;
+                        ok=Capture(rt1.get(),112,88,h1,c1) && ok;
+                        ok=Check(h1==refBResized,"view A render overwrote resized view B RT") && ok;
                     }
                 }
             }
