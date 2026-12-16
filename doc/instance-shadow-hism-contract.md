@@ -53,7 +53,7 @@
 
 ## 阶段 D：静态 HISM 层级
 
-- `InstanceStaticHierarchy` 是批次内 CPU 静态空间层级：节点存保守聚合 AABB 与子树实例数，叶子保存原始实例索引（不修改外部行身份/纹理层），按最长质心跨度递归划分。
+- `InstanceStaticHierarchy` 是批次内 CPU 静态空间层级的实例适配器。底层使用 `CMMath` 的通用 `hgl::math::spatial::StaticBVH`：它自持紧凑有限包围盒、原始 ID 与节点数组，按最长质心跨度做确定性堆排序后均分；相同质心以原始 ID 决胜，因此重复输入不会退化成单侧划分。节点存保守聚合 AABB 与子树实例数，叶子保存原始实例索引（不修改外部行身份/纹理层）。
 - 仅当 HISM 启用、culling 启用、批次为 `Static` 且 `World + World` 时建树；树的尝试键包含 data revision、generation 与图元类型。实例增改清空后下一次查询重建；动态批次、构建失败/空数或无效边界走线性路径。`SetHISMEnabled` 可切换线性基准与层级路径。
 - 节点只有在其整体保守投影上界低于阈值时才剪枝（足以证明节点内所有实例均低于阈值）；否则下钻叶子并复用同一逐实例投影判据。沿用的同一阈值仍无量下迟滞。
 - `CullingStats` 记录透/影 pass 数、节点访问、叶子实例测试、线性实例测试、提交/剔除数量与层级构建/重建/回退；`ResetCullingStats` 用于基线对拍。GPU 测试验证线性与层级图像一致、实例编辑触发重建、动态批次线性回退，以及 40 个小实例簇节点剪枝使叶测试从 40 降到 0。
@@ -72,8 +72,18 @@
 - `TestInstanceShadowGPU` 覆盖：Opaque World Cube 写级联深度、禁用清陈旧深度、启用恢复；shadow 小物体剔除；AlphaTest/Dither 逐实例纹理层遮罩深度及覆盖切换后的静态缓存更新。
 - `TestInstanceVisibilityGPU` 覆盖：颜色小物体非连续实例身份映射、颜色/阴影阈值独立、线性与 HISM 输出一致、层级实例编辑重建、动态批次线性回退、40 实例簇节点剪枝（叶测试 40→0）、前向 AlphaTest 纹理层透明/不透明。
 - `TestInstanceTransformContract` 覆盖 ABI、批次 generation/revision、世界保守 AABB、投影尺寸与不可证明投影保留、可见性 key 与 ID 映射。既有 `TestOffscreenColorOnlyGPU` 与 `TestMultiWindowOffscreenGPU` 通过。
-- 已知基线问题：单独运行 `TestCSMIncrementalPass` 在 Test 27 因 `example\Geometry\LoadModel\LoadModel.cpp` 的扫描断言失败（与本任务修改文件无关）；其余已执行的 CSM 相关检查未报告由本改动引入的差异。
+- 原基线问题 `TestCSMIncrementalPass` Test 27 已修复：`LoadModel` 的取景/环境覆盖辅助函数改经 `GetOrCreateCamera` 取得相机，不再在示例源码中拼出组件类型名。完整运行（含 Test 28 及之后）退出码为 0，末尾输出 `All CSM Incremental Pass Contract Tests PASSED`。
+
+## Review 修复记录（R1-R8）
+
+- **字体所有权**：`Register()` 的槽位/键登记失败不再销毁已交给调用方的聚合体；键登记回滚使用无分配的 `ReleaseSlotGuaranteed`。直连源在聚合体包装销毁前撤销其独占权，重复标签、槽位取得失败、键登记失败（含释放预留失败注入）均由计数源证明精确析构一次。`TestFontSourceRegistry` 69 通过，`TestFontSourceOwnership`、`TestFontSourceRetirement`、`TestMonoBitmapFontSource` 通过。
+- **公共数学与包围体**：`CMMath/inc/hgl/math/NumericValidity.h` 统一标量、向量、四元数、矩阵和定长浮点数组的有限值检查；粒子契约和实例契约复用。`CMMath/inc/hgl/math/geometry/Bounds3.h` 提供轻量有限 `Bounds3f` 与保守仿射 AABB 变换，`ComputeWorldBounds` 不再复制四元数基转换。实例投影尺寸对 Vulkan RH_ZO 的 `clip.z<0` 跨近裁剪面及非有限矩阵返回不可判定（保留），测试改用 RH_ZO 投影并覆盖跨近面/overflow。
+- **静态 BVH**：`CMMath/inc/hgl/math/spatial/StaticBVH.h` 为独立静态 CPU 结构，节点紧凑、原始 ID 稳定、空/非法/非有限输入原子失败，支持 AABB 相交遍历。旧 `BVH.h` 未作为新实现基础；当前不提供动态 refit、射线或 GPU 遍历。堆排序加平衡划分的构建上界为 `O(n log² n)` 比较、`O(n)` 辅助空间，树高 `O(log n)`；10 万相同质心、单调输入、零体积及与线性参考的查询对拍通过。
+- **HISM 迁移**：`InstanceStaticHierarchy` 仅保留实例行到世界包围盒转换、`kLeafCapacity=4` 和失败清空；实例数据版本、静态/动态判断、线性回退、逐 ID 保守剔除及 GPU 输出由原管线负责。4097 个同质心实例验证原始 ID 恰一次、子树聚合包含及非法行原子失败；`TestInstanceVisibilityGPU` 通过。
+- **纹理实际状态**：`vk::Texture` 新增内容修订号，只在成功同步提交上传/内容修改后推进；`TextureManager` 的 2D/数组变更和相关生成路径发布它。实例管线在 CSM `Update` 前比较静态 caster 的启停、数据版本/代际、覆盖模式、实际阴影剔除阈值、纹理句柄/唯一 ID/可用性/层数及遮罩内容修订，Opaque 不因颜色纹理内容变化失效。级联 1 GPU 用例验证：就绪→不可用→恢复各仅失效一次且陈旧深度清除；原始数组内容透明→不透明→透明重写会清除/恢复深度；静态层切换与覆盖变化更新深度；稳定帧失效与全量更新计数不增长。
+- **动静隔离**：只有 Static 且支持阴影的批次进入实例静态阴影版本；动态批次逐帧修改、启停及仅颜色剔除配置变化不增长失效/级联 1 全量更新计数，级联 1 深度像素数不变。当前公开 API 只在 `CreateBatch` 配置 `mobility`，没有运行时 Static↔Dynamic 迁移入口；若未来增加迁移，必须同时清除迁出静态批次的旧深度并纳入此快照。
+- 本轮最终回归（Debug，先分别构建/重建相关目标）实际退出码均为 0：`TestMathBounds`、`TestStaticBVH`、`TestInstanceTransformContract`、`TestFontSourceRegistry`（69 通过）、`TestFontSourceOwnership`、`TestFontSourceRetirement`、`TestMonoBitmapFontSource`、完整 `TestCSMIncrementalPass`（Test 27 扫描 126 个示例文件零命中并执行到末尾全通过）、`TestInstanceVisibilityGPU`、`TestInstanceShadowGPU`、`TestOffscreenColorOnlyGPU`、`TestMultiWindowOffscreenGPU`。GPU 日志未命中 `Validation Error` / `VUID-`，未发生跳过；GPU 测试均使用有限帧数。
 
 ## 当前范围与未完成项
 
-- 阶段 A 只落契约、版本化修改边界和测试；B 接入 Opaque World 实例阴影；C 落线性小物体剔除；D 落静态 HISM；E 待确认 Billboard/多视图阴影策略，且遮罩语义独立跟进。
+- 阶段 A 只落契约、版本化修改边界和测试；B 接入 Opaque World 实例阴影；C 落线性小物体剔除；D 已迁移到通用静态 BVH；E 的 Opaque/AlphaTest/Dither 及纹理状态失效已完成，Billboard / FixedPixelSize 多视图阴影策略仍未确认。
