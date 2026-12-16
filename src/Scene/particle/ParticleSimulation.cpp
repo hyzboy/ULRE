@@ -1,0 +1,296 @@
+#include<hgl/scene/particle/ParticleSimulation.h>
+#include<hgl/scene/core/GraphicsContext.h>
+#include<hgl/scene/module/ShaderProgramManager.h>
+#include<hgl/mtl/ShaderLibrarySource.h>
+#include<hgl/vk/Device.h>
+#include<hgl/vk/CommandBuffer.h>
+#include<hgl/vk/Queue.h>
+#include<hgl/vk/buffer/Buffer.h>
+#include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include<hgl/vk/pipeline/VKComputePipeline.h>
+#include<hgl/log/Log.h>
+#include<cmath>
+#include<cstring>
+
+namespace hgl::scene::particle
+{
+    namespace
+    {
+        inline bool IsValidStep(const float dt)
+        {
+            return std::isfinite(dt) && dt > 0.0f && dt <= 0.25f;
+        }
+
+        vk::Buffer *CreateParticleBuffer(vk::Device *device, const char *name,
+                                         const VkBufferUsageFlags usage,
+                                         const VkDeviceSize bytes, const void *data)
+        {
+            return device->CreateBuffer(vk::ObjectNameBuilder(name), usage, bytes, bytes, data,
+                                        vk::BufferAllocPolicy::CPUVisible, vk::SharingMode::Exclusive);
+        }
+    }
+
+    GPUParticleSimulation::~GPUParticleSimulation()
+    {
+        Shutdown();
+    }
+
+    bool GPUParticleSimulation::Initialize(scene::GraphicsContext *graphics, const uint32_t capacity,
+                                           const uint32_t groups_x)
+    {
+        if (initialized_)
+            return true;
+        if (!graphics || capacity == 0u || groups_x == 0u)
+            return false;
+
+        graphics_ = graphics;
+        device_ = graphics->GetDevice();
+        shader_manager_ = graphics->GetMaterialManager();
+        if (!device_ || !shader_manager_)
+            return false;
+
+        capacity_ = capacity;
+        groups_x_ = groups_x;
+
+        const VkBufferUsageFlags storage_usage =
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT
+            | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+
+        const ParticleSimulationControl zero_control{};
+        state_a_ = CreateParticleBuffer(device_, "Particle.Simulation.StateA", storage_usage,
+                                        static_cast<VkDeviceSize>(capacity_) * sizeof(ParticleState), nullptr);
+        state_b_ = CreateParticleBuffer(device_, "Particle.Simulation.StateB", storage_usage,
+                                        static_cast<VkDeviceSize>(capacity_) * sizeof(ParticleState), nullptr);
+        control_ = CreateParticleBuffer(device_, "Particle.Simulation.Control", storage_usage,
+                                        sizeof(ParticleSimulationControl), &zero_control);
+        const uint32_t zero_indirect[3] = { groups_x_, 0u, 1u };
+        indirect_ = CreateParticleBuffer(device_, "Particle.Simulation.Indirect",
+                                         storage_usage | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT,
+                                         16u, zero_indirect);
+        modules_ = CreateParticleBuffer(device_, "Particle.Simulation.Modules", storage_usage,
+                                        static_cast<VkDeviceSize>(module_capacity_) * sizeof(ParticleModuleDesc), nullptr);
+
+        compute_cmd_ = device_->CreateComputeCommandBuffer("ParticleSimulation");
+        compute_queue_ = device_->CreateQueue("ParticleSimulation", 1u);
+        if (!state_a_ || !state_b_ || !control_ || !indirect_ || !modules_ || !compute_cmd_ || !compute_queue_)
+        {
+            GLogError(u8"[GPUParticleSimulation] 创建 GPU 模拟资源失败");
+            Shutdown();
+            return false;
+        }
+
+        const AnsiString spawn_src = ::hgl::mtl::LoadShaderLibrarySourceText("compute/particle_spawn.glsl");
+        const AnsiString update_src = ::hgl::mtl::LoadShaderLibrarySourceText("compute/particle_update.glsl");
+        const AnsiString compact_src = ::hgl::mtl::LoadShaderLibrarySourceText("compute/particle_compact.glsl");
+        if (spawn_src.IsEmpty() || update_src.IsEmpty() || compact_src.IsEmpty())
+        {
+            GLogError(u8"[GPUParticleSimulation] 无法加载粒子 compute shader 源码");
+            Shutdown();
+            return false;
+        }
+
+        spawn_pipeline_ = shader_manager_->CreateComputePipeline(
+            "ParticleSimulation.Spawn", spawn_src, sizeof(ParticleSimulationPush));
+        update_pipeline_ = shader_manager_->CreateComputePipeline(
+            "ParticleSimulation.Update", update_src, sizeof(ParticleSimulationPush));
+        compact_pipeline_ = shader_manager_->CreateComputePipeline(
+            "ParticleSimulation.Compact", compact_src, sizeof(ParticleSimulationPush));
+        if (!spawn_pipeline_ || !update_pipeline_ || !compact_pipeline_)
+        {
+            GLogError(u8"[GPUParticleSimulation] 创建粒子 compute pipeline 失败");
+            Shutdown();
+            return false;
+        }
+
+        initialized_ = true;
+        return true;
+    }
+
+    bool GPUParticleSimulation::Step(const float dt, const uint32_t spawn_count,
+                                     const uint32_t spawn_step_id, const ParticleModulePlan &plan)
+    {
+        if (!initialized_ || !IsValidStep(dt))
+            return false;
+        if (plan.GetCount() > module_capacity_)
+        {
+            GLogError(u8"[GPUParticleSimulation] 模块数 %u 超过容量 %u", plan.GetCount(), module_capacity_);
+            return false;
+        }
+        uint32_t bad_index = UINT32_MAX;
+        if (!ValidateComputeParticlePlan(plan, bad_index))
+        {
+            GLogError(u8"[GPUParticleSimulation] 计划无效或含未支持模块 index=%u", bad_index);
+            return false;
+        }
+
+        if (plan.GetCount() > 0u
+         && !modules_->Write(plan.modules.GetData(), 0u,
+                             static_cast<uint32_t>(plan.GetCount() * sizeof(ParticleModuleDesc))))
+        {
+            GLogError(u8"[GPUParticleSimulation] 上传模块计划失败");
+            return false;
+        }
+
+        ParticleSimulationPush pc{};
+        pc.state_a_addr = device_->GetBufferDeviceAddressAligned16(state_a_->GetBuffer());
+        pc.state_b_addr = device_->GetBufferDeviceAddressAligned16(state_b_->GetBuffer());
+        pc.control_addr = device_->GetBufferDeviceAddressAligned16(control_->GetBuffer());
+        pc.indirect_addr = device_->GetBufferDeviceAddressAligned16(indirect_->GetBuffer());
+        pc.module_addr = device_->GetBufferDeviceAddressAligned16(modules_->GetBuffer());
+        pc.capacity = capacity_;
+        pc.spawn_count = spawn_count;
+        pc.spawn_step_id = spawn_step_id;
+        pc.module_count = plan.GetCount();
+        pc.groups_x = groups_x_;
+        pc.dt = dt;
+        if (pc.state_a_addr == 0u || pc.state_b_addr == 0u || pc.control_addr == 0u
+         || pc.indirect_addr == 0u || pc.module_addr == 0u)
+        {
+            GLogError(u8"[GPUParticleSimulation] 粒子模拟缓冲 BDA 无效");
+            return false;
+        }
+
+        if (!compute_cmd_->Begin())
+            return false;
+
+        const VkBuffer state_a_vk = state_a_->GetBuffer();
+        const VkBuffer state_b_vk = state_b_->GetBuffer();
+        const VkBuffer control_vk = control_->GetBuffer();
+        const VkBuffer indirect_vk = indirect_->GetBuffer();
+
+        if (spawn_count > 0u)
+        {
+            auto *p = spawn_pipeline_;
+            compute_cmd_->BindPipeline(p);
+            graphics_->BindGlobalDescriptorSets(compute_cmd_, p->GetPipelineLayout());
+            compute_cmd_->PushConstants(p->GetPipelineLayout(), &pc, sizeof(pc));
+            compute_cmd_->Dispatch(1u, 1u, 1u); // deterministic serial Spawn pass (initial foundation)
+
+            compute_cmd_->BufferMemoryBarrier2(state_a_vk,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+            compute_cmd_->BufferMemoryBarrier2(control_vk,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+        }
+
+        {
+            auto *p = update_pipeline_;
+            compute_cmd_->BindPipeline(p);
+            graphics_->BindGlobalDescriptorSets(compute_cmd_, p->GetPipelineLayout());
+            compute_cmd_->PushConstants(p->GetPipelineLayout(), &pc, sizeof(pc));
+            compute_cmd_->Dispatch((capacity_ + 63u) / 64u, 1u, 1u);
+            compute_cmd_->BufferMemoryBarrier2(state_b_vk,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+        }
+
+        {
+            auto *p = compact_pipeline_;
+            compute_cmd_->BindPipeline(p);
+            graphics_->BindGlobalDescriptorSets(compute_cmd_, p->GetPipelineLayout());
+            compute_cmd_->PushConstants(p->GetPipelineLayout(), &pc, sizeof(pc));
+            compute_cmd_->Dispatch(1u, 1u, 1u);
+
+            // Make the compacted state and counters visible to host readback after fence.
+            compute_cmd_->BufferMemoryBarrier2(state_a_vk,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_HOST_READ_BIT);
+            compute_cmd_->BufferMemoryBarrier2(control_vk,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_HOST_READ_BIT);
+            compute_cmd_->BufferMemoryBarrier2(indirect_vk,
+                VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_HOST_BIT,
+                VK_ACCESS_2_SHADER_WRITE_BIT, VK_ACCESS_2_HOST_READ_BIT);
+        }
+
+        if (!compute_cmd_->End())
+            return false;
+        if (!compute_queue_->Submit(compute_cmd_, nullptr, 0, nullptr, 0))
+            return false;
+        return compute_queue_->WaitLastSubmitFence();
+    }
+
+    bool GPUParticleSimulation::Readback(ValueArray<ParticleState> &out_states,
+                                         ParticleSimulationControl &out_control) const
+    {
+        out_states.Clear();
+        if (!initialized_)
+            return false;
+
+        void *ctrl_map = control_->Map(0u, sizeof(ParticleSimulationControl));
+        if (!ctrl_map)
+            return false;
+        std::memcpy(&out_control, ctrl_map, sizeof(ParticleSimulationControl));
+        control_->Unmap();
+
+        const uint32_t count = out_control.active_count;
+        if (count > capacity_)
+        {
+            GLogError(u8"[GPUParticleSimulation] 活跃数 %u 超过容量 %u", count, capacity_);
+            return false;
+        }
+        if (count == 0u)
+            return true;
+
+        void *state_map = state_a_->Map(0u, static_cast<VkDeviceSize>(count) * sizeof(ParticleState));
+        if (!state_map)
+            return false;
+        out_states.Resize(static_cast<int>(count));
+        std::memcpy(out_states.GetData(), state_map,
+                    static_cast<size_t>(count) * sizeof(ParticleState));
+        state_a_->Unmap();
+        return true;
+    }
+
+    bool GPUParticleSimulation::ReadbackIndirect(uint32_t out_args[3]) const
+    {
+        if (!initialized_ || !out_args)
+            return false;
+        void *map = indirect_->Map(0u, 12u);
+        if (!map)
+            return false;
+        std::memcpy(out_args, map, 12u);
+        indirect_->Unmap();
+        return true;
+    }
+
+    void GPUParticleSimulation::Shutdown()
+    {
+        if (!device_)
+        {
+            initialized_ = false;
+            return;
+        }
+
+        if (compute_queue_)
+            compute_queue_->WaitLastSubmitFence();
+        device_->WaitIdle();
+
+        if (shader_manager_)
+        {
+            if (spawn_pipeline_)
+                shader_manager_->ReleaseComputePipeline(spawn_pipeline_);
+            if (update_pipeline_)
+                shader_manager_->ReleaseComputePipeline(update_pipeline_);
+            if (compact_pipeline_)
+                shader_manager_->ReleaseComputePipeline(compact_pipeline_);
+        }
+        spawn_pipeline_ = nullptr;
+        update_pipeline_ = nullptr;
+        compact_pipeline_ = nullptr;
+
+        if (state_a_) { vk::BufferLifecycleAccess::Destroy(state_a_); state_a_ = nullptr; }
+        if (state_b_) { vk::BufferLifecycleAccess::Destroy(state_b_); state_b_ = nullptr; }
+        if (control_) { vk::BufferLifecycleAccess::Destroy(control_); control_ = nullptr; }
+        if (indirect_) { vk::BufferLifecycleAccess::Destroy(indirect_); indirect_ = nullptr; }
+        if (modules_) { vk::BufferLifecycleAccess::Destroy(modules_); modules_ = nullptr; }
+
+        compute_cmd_ = nullptr;
+        compute_queue_ = nullptr;
+        shader_manager_ = nullptr;
+        device_ = nullptr;
+        graphics_ = nullptr;
+        initialized_ = false;
+    }
+}

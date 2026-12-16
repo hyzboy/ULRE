@@ -172,9 +172,14 @@ set(SG_RENDER_CORE_FILES    ${SG_INCLUDE_PATH}/render/RenderContext.h
                             ${SG_INCLUDE_PATH}/render/RenderTargetDesc.h
                             ${SG_INCLUDE_PATH}/render/InstanceBatch.h
                             ${SG_INCLUDE_PATH}/render/InstanceTransformMath.h
+                            ${SG_INCLUDE_PATH}/particle/ParticleAttributeContract.h
+                            ${SG_INCLUDE_PATH}/particle/ParticleStageContract.h
+                            ${SG_INCLUDE_PATH}/particle/ParticleSimulation.h
                             ${ROOT_INCLUDE_PATH}/hgl/vk/VKShaderProgram.h
                             render/RenderContext.cpp
                             render/InstanceBatch.cpp
+                            particle/ParticleSimulation.cpp
+                            particle/ParticleSimulationCPU.cpp
                             render/VKShaderProgram.cpp)
 
 source_group("04.Render\\Core" FILES ${SG_RENDER_CORE_FILES})

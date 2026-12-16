@@ -52,7 +52,10 @@ namespace hgl::scene::particle
         uint32_t writes = 0u;
         uint32_t emitter_index = 0u;
         float params[8] = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f };
+        uint32_t _pad[2] = { 0u, 0u };
     };
+    static_assert(sizeof(ParticleModuleDesc) == 64u, "ParticleModuleDesc GPU ABI must be 64 bytes");
+    static_assert(offsetof(ParticleModuleDesc, params) == 24u);
 
     inline bool IsValidParticleStage(const ParticleModuleStage stage) noexcept
     {
