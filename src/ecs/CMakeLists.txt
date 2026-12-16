@@ -951,6 +951,7 @@ add_ecs_test(TestNativeSyncObjectRetireGPU tests/TestNativeSyncObjectRetireGPU.c
 add_ecs_test(TestLineGrowthGPU tests/TestLineGrowthGPU.cpp)
 add_ecs_test(TestOffscreenColorOnlyGPU tests/TestOffscreenColorOnlyGPU.cpp)
 add_ecs_test(TestMultiWindowOffscreenGPU tests/TestMultiWindowOffscreenGPU.cpp)
+add_ecs_test(TestMultiviewIsolationGPU tests/TestMultiviewIsolationGPU.cpp)
 add_ecs_test(TestInstanceShadowGPU tests/TestInstanceShadowGPU.cpp)
 add_ecs_test(TestCardShadowGPU tests/TestCardShadowGPU.cpp)
 add_ecs_test(TestCardShadowLayersGPU tests/TestCardShadowLayersGPU.cpp)
@@ -1812,6 +1813,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestMultiWindowOffscreenGPU
         PROPERTIES LABELS "ecs;render;gpu;offscreen;multiwindow" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestMultiviewIsolationGPU
+        COMMAND TestMultiviewIsolationGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestMultiviewIsolationGPU
+        PROPERTIES LABELS "ecs;render;gpu;offscreen;multiview" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
         NAME TestCardShadowGPU
