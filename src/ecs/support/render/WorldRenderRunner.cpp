@@ -1930,10 +1930,13 @@ namespace hgl::ecs
         if (probe_down_begin != 0)
             probe_down_ns = PrepassTimingNow() - probe_down_begin;
 
-        if (ok)
+        if (ok && foreign_target)
             AddFrameLaneWait(rt->GetLane(), rt->GetLaneValue());
 
-        SetSubmitWaitsFromFrameLanes();
+        if (foreign_target)
+            SetSubmitWaitsFromFrameLanes();
+        else
+            ClearFrameLaneWaits();
 
         if (probe_t0 != 0)
         {

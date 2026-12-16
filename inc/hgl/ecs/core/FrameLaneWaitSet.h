@@ -37,6 +37,11 @@ namespace hgl::ecs
         /// 把帧车道累积提升为下一次提交的额外等待
         void SetSubmitWaitsFromFrameLanes();
 
+        /// 清空本帧车道累积（本世界主目标已提交，无需等待其它离屏车道时调用）
+        void ClearFrameLaneWaits() { frame_lane_wait_count = 0; }
+
+        uint32_t GetFrameLaneWaitCount() const { return frame_lane_wait_count; }
+
         /// 取走并清空下一次提交的等待列表；`is_main_frame` 为真时同时清空帧车道累积
         const vk::SemaphoreSubmit *TakeSubmitWaits(uint32_t &count, bool is_main_frame);
     };

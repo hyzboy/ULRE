@@ -115,6 +115,8 @@ namespace hgl::ecs
         void AddFrameLaneWait(vk::Semaphore *lane, uint64_t value)
         { lane_waits.AddFrameLaneWait(lane, value); }
         void SetSubmitWaitsFromFrameLanes() { lane_waits.SetSubmitWaitsFromFrameLanes(); }
+        void ClearFrameLaneWaits() { lane_waits.ClearFrameLaneWaits(); }
+        uint32_t GetFrameLaneWaitCount() const { return lane_waits.GetFrameLaneWaitCount(); }
         const vk::SemaphoreSubmit *TakeSubmitWaits(uint32_t &count, bool is_main_frame)
         { return lane_waits.TakeSubmitWaits(count, is_main_frame); }
 

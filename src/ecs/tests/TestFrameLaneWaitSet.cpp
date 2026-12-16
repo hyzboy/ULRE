@@ -132,6 +132,28 @@ int main()
         GLogInfo(u8"FrameLaneWaitSet: 超限截断通过");
     }
 
+    {
+        FrameLaneWaitSet waits;
+
+        waits.AddFrameLaneWait(FakeLane(6), 55);
+        waits.ClearFrameLaneWaits();
+        if (waits.GetFrameLaneWaitCount() != 0)
+        {
+            GLogError(u8"FrameLaneWaitSet: 清空帧车道累积失败");
+            return 9;
+        }
+
+        waits.SetSubmitWaitsFromFrameLanes();
+        uint32_t count = 0;
+        if (waits.TakeSubmitWaits(count, false) != nullptr || count != 0)
+        {
+            GLogError(u8"FrameLaneWaitSet: 清空后不得再提升等待");
+            return 10;
+        }
+
+        GLogInfo(u8"FrameLaneWaitSet: 显式清空帧车道累积通过");
+    }
+
     GLogInfo(u8"=== All FrameLaneWaitSet tests passed successfully! ===");
     return 0;
 }

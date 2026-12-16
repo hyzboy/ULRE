@@ -40,7 +40,7 @@ namespace hgl::ecs
 
         // 主帧提交即本帧收尾：清空累积，下一帧重新收集
         if (is_main_frame)
-            frame_lane_wait_count = 0;
+            ClearFrameLaneWaits();
 
         return count > 0 ? submit_waits : nullptr;
     }
