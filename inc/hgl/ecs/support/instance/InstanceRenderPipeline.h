@@ -20,6 +20,7 @@ namespace hgl::ecs
     {
         Square = 0, ///< Local XZ unit quad [-1,1] x [-1,1], +Y front.
         Circle = 1, ///< Local XZ unit disc, radius 1, +Y front (64 segments).
+        Cube = 2,   ///< Local cube [-1,1]^3, +Y front; 3D model shape validation primitive.
         Count
     };
 
@@ -50,8 +51,6 @@ namespace hgl::ecs
             uint32_t bindless_texture_handle = 0u;
             uint32_t texture_layer_count = 0u;
             uint64_t texture_unique_id = 0u;
-            uint64_t warned_unavailable_revision = 0u;
-            uint64_t warned_layer_revision = 0u;
             bool warned_unavailable = false;
             bool warned_layer = false;
             bool draw_ready = false;

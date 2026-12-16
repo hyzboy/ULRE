@@ -314,6 +314,70 @@ namespace hgl::ecs
             }
         }
 
+        // Built-in cube: non-planar 3D geometry to validate whole-model facing
+        // (local +Y is the front face; faces carry distinct colors for visibility).
+        {
+            static constexpr float kCubeFacePos[6][6][3] =
+            {
+                { {-1, 1,-1}, {-1, 1, 1}, { 1, 1,-1}, { 1, 1,-1}, {-1, 1, 1}, { 1, 1, 1} }, // +Y
+                { { 1,-1,-1}, { 1,-1, 1}, {-1,-1,-1}, {-1,-1,-1}, { 1,-1, 1}, {-1,-1, 1} }, // -Y
+                { { 1,-1,-1}, { 1, 1,-1}, { 1,-1, 1}, { 1,-1, 1}, { 1, 1,-1}, { 1, 1, 1} }, // +X
+                { {-1,-1,-1}, {-1,-1, 1}, {-1, 1,-1}, {-1,-1, 1}, {-1, 1, 1}, {-1, 1,-1} }, // -X
+                { {-1,-1, 1}, { 1,-1, 1}, {-1, 1, 1}, { 1,-1, 1}, { 1, 1, 1}, {-1, 1, 1} }, // +Z
+                { {-1,-1,-1}, {-1, 1,-1}, { 1,-1,-1}, { 1,-1,-1}, {-1, 1,-1}, { 1, 1,-1} }, // -Z
+            };
+            static constexpr float kCubeFaceColor[6][4] =
+            {
+                { 1.0f, 0.85f, 0.25f, 1.0f },
+                { 0.20f, 0.35f, 1.0f, 1.0f },
+                { 0.25f, 0.85f, 0.35f, 1.0f },
+                { 0.85f, 0.25f, 0.85f, 1.0f },
+                { 0.20f, 0.85f, 0.90f, 1.0f },
+                { 0.95f, 0.45f, 0.20f, 1.0f },
+            };
+            static constexpr float kFaceUv[6][2] =
+            {
+                { 0.0f, 1.0f }, { 0.0f, 0.0f }, { 1.0f, 1.0f },
+                { 1.0f, 1.0f }, { 0.0f, 0.0f }, { 1.0f, 0.0f }
+            };
+
+            ValueArray<float> cube_position;
+            ValueArray<float> cube_color;
+            ValueArray<float> cube_uv;
+            cube_position.Reserve(36 * 3);
+            cube_color.Reserve(36 * 4);
+            cube_uv.Reserve(36 * 2);
+            for (uint32_t face = 0u; face < 6u; ++face)
+            {
+                for (uint32_t v = 0u; v < 6u; ++v)
+                {
+                    cube_position.Add(kCubeFacePos[face][v], 3);
+                    cube_color.Add(kCubeFaceColor[face], 4);
+                    cube_uv.Add(kFaceUv[v], 2);
+                }
+            }
+
+            scene::GeometryCreater creater(device_, gvf, buffer_manager_);
+            if (!creater.Init("InstanceCube", 36u)
+             || !creater.WriteVAB(graph::VAN::Position, VF_V3F, cube_position.GetData())
+             || !creater.WriteVAB(graph::VAN::Color, VF_V4F, cube_color.GetData())
+             || !creater.WriteVAB(graph::VAN::TexCoord, VF_V2F, cube_uv.GetData()))
+            {
+                GLogError(u8"[InstanceRenderPipeline] 立方体图元创建失败");
+                ReleaseModeResources();
+                return false;
+            }
+
+            scene::Geometry *geometry = creater.Create();
+            geometries_[2] = geometry ? geometry_registry->AdoptRuntimeGeometry(
+                geometry, U8String(u8"runtime:InstancePipeline.Cube"), "[InstanceRenderPipeline]") : nullptr;
+            if (!geometries_[2])
+            {
+                ReleaseModeResources();
+                return false;
+            }
+        }
+
         // MeshDrawCommands table: one command row per batch; each draw pushes its own offset.
         mesh_draw_commands_ = device_->CreateSSBO(
             "ECS:Instance:MeshDrawCommands",

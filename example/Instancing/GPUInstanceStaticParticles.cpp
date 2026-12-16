@@ -12,7 +12,7 @@
 //   GSP_TEXTURE=0       不使用纹理数组（纯白图元，默认 1）
 //   GSP_ORTHO=0         透视相机；默认正交相机(1600x800, 20x10 世界单位)
 //   GSP_SEED=N          随机种子（默认 20261216）
-//   GSP_PRIMITIVE=1     使用圆形图元；默认方形
+//   GSP_PRIMITIVE=1/2   1=圆形，2=立方体(3D 验证)；默认方形
 //   GSP_SKIP_LAYER=K    模拟第 K 层提交失败（测试失败层跳过）
 //   GSP_FRAMES=N        有界运行帧数（未设置时默认 60 帧自动退出）
 //   GSP_DUMP=tag        导出指定帧原始图像（默认导出帧 40）
@@ -213,7 +213,8 @@ class GPUInstanceStaticParticlesApp final : public ulre_example::ExampleAppBase
         if (const char *primitive = getenv("GSP_PRIMITIVE"))
             primitive_env = static_cast<uint32_t>(atoi(primitive));
         const InstancePrimitiveType primitive = primitive_env == 1u
-            ? InstancePrimitiveType::Circle : InstancePrimitiveType::Square;
+            ? InstancePrimitiveType::Circle
+            : (primitive_env == 2u ? InstancePrimitiveType::Cube : InstancePrimitiveType::Square);
 
         batch_index = pipeline->CreateBatch(config, kParticleCount, "GPUInstanceStaticParticles",
                                            true, primitive);

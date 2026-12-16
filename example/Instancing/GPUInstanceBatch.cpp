@@ -121,7 +121,8 @@ public:
         if (primitive_env >= static_cast<uint32_t>(InstancePrimitiveType::Count))
             primitive_env = 0u;
         const InstancePrimitiveType primitive = primitive_env == 1u
-            ? InstancePrimitiveType::Circle : InstancePrimitiveType::Square;
+            ? InstancePrimitiveType::Circle
+            : (primitive_env == 2u ? InstancePrimitiveType::Cube : InstancePrimitiveType::Square);
 
         batch_index = pipeline->CreateBatch(config, kInstanceCount, "GPUInstanceBatch.Demo",
                                            true, primitive);
@@ -173,8 +174,10 @@ public:
             }
         }
 
+        const char *primitive_name = primitive_env == 1u ? "circle"
+                                   : (primitive_env == 2u ? "cube" : "square");
         GLogInfo(u8"[GPUInstanceBatch] mode=%u primitive=%s batches=1 instances=%u",
-                 mode, primitive_env == 1u ? "circle" : "square", kInstanceCount);
+                 mode, primitive_name, kInstanceCount);
         return true;
     }
 

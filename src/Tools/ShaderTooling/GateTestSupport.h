@@ -211,7 +211,11 @@ namespace gate
     /// 90 = 89 + `ambient_light_sh`（SH9 球谐天光 provider，唯一不读贴图的间接光实现）。
     // 99 = 98 + DebugAttribute 调试属性通道。
     // 99 → 100：Phase 3 GPU 蒙皮新增 vertex/stream_skin.glsl（LBS 顶点流模块）。
-    constexpr int kGlslModuleCount = 100;
+    // 100 → 105：通用 GPU 实例变换基础设施新增
+    //   transform_instance_{world,camera_facing,fixed_pixels}.glsl、
+    //   helpers/instance_transform_helpers.glsl、
+    //   descriptor/ssbo/instance_texture_binding.glsl。
+    constexpr int kGlslModuleCount = 105;
 
     // 仓库根路径（由 CMake 注入，避免硬编码盘符）
     static std::string RepoRootPath(const char *suffix)

@@ -52,20 +52,21 @@
 - `MeshDrawParams.addr_uv` 使用图元 TexCoord；着色器按 `texture_layer` 采样共享数组纹理。图元 UV 约定 `u=0..1` 左到右，`v=0` 对应模型顶部。
 - 纹理未就绪/非数组纹理时跳过该批绘制并告警；任一实例 `texture_layer >= array.layer_count` 时记录错误并跳过整批，不访问越界层；片元侧仍保留 `texture_layer < layer_count` 守卫。失败层由上层决定不加入批次（诊断并跳过该实例），不影响其余有效图层。
 
-### 内置 2D 图元
+### 内置图元
 
 `InstanceRenderPipeline::CreateBatch` 的 `primitive` 参数选择批次图元（同一通用实例路径，不引入独立变换系统）：
 
 - `Square`：本地 XZ 平面单位四边形 `[-1,1]×[-1,1]`，正面法线 `+Y`。
 - `Circle`：本地 XZ 平面单位圆盘（半径 1，64 段三角扇），正面法线 `+Y`。
+- `Cube`：本地立方体 `[-1,1]^3`，`+Y` 为正面，6 面 36 顶点带区分色（3D 几何整模型朝向验证用，非 2D 平铺）。
 
-两者本地参考范围均为 `(1,1)`，与 `FixedPixelSize` 的宽（X）/高（Z）映射一致；位置、朝向/尺寸策略和每实例数据契约完全相同。图元差异只影响几何与顶点数量，不拆分为独立材质或变换路径。
+`Square`/`Circle` 本地参考范围均为 `(1,1)`，与 `FixedPixelSize` 的宽（X）/高（Z）映射一致；位置、朝向/尺寸策略和每实例数据契约完全相同。图元差异只影响几何与顶点数量，不拆分为独立材质或变换路径。`Cube` 使用同一组顶点流/实例记录/Shader，用于验证“只启用朝向策略时保持 3D 模型形状”，不代表已实现通用模型资产实例化加载器。
 
 ## 3. 批次与索引规则
 
 - 朝向与尺寸策略是**批次/绘制级**选择，不是逐实例模式位。不同策略不合并到同一 draw。
 - 每实例 `texture_layer` 与变换数据位于同一条记录，使用同一实例索引取证，不通过逐实例材质配方拆分批次。
-- 实例索引 = 批次实例起始偏移 + 绘制实例号（实现时以现有 mesh draw 的真实 `first_instance` 语义核对，不硬编码假定）。
+- 每个批次持有独立实例缓冲，行号 = 本次 draw 的实例号（`gl_WorkGroupID.y`，0..count-1）。`mesh_draw_commands_` 每批一行，`PushRootAddresses` 传入该行偏移；`gl_DrawID` 查命令行得到 `MeshDrawParams` 行，`gl_InstanceIndex` 在 mesh shader 中展开为 `draw_params.first_instance + gl_WorkGroupID.y`。当前 `first_instance` 固定 0，因此实例索引与行号一致；若未来引入批次内嵌套偏移，需同步调整 `first_instance` 与纹理采样索引契约。
 - 空批次不提交 draw；越界访问、容量不足和非法 `pixel_size` 必须报错/跳过而非读取错误行。
 
 ## 4. 语义与退化规则
@@ -75,7 +76,41 @@
 - 实例四元数非单位时由 shader 归一化；零长度四元数使用单位四元数。
 - `pixel_size` 任一轴非正/NaN 视为非法实例，不生成有效绘制数据。
 - 固定像素尺寸保留实例中心的深度；不承诺相机近视场外/裁剪面上的完整屏幕尺寸，由常规裁剪处理。
+- 相机朝向顶点变换直接读取 `InstanceTransformBufferRef(draw_params.addr_instance_transforms).instances[gl_InstanceIndex]`；不生成每实例 CPU 4×4 矩阵。`transform_instance_*.glsl` 三个 Stage3 模块分别对应三种支持模式；程序构建键包含 transform mode、纹理域和配方编译宏，6 个变体（3 模式 × 无纹理/纹理数组）互不复用。
+- 带纹理数组的批次使用 `MaterialDomain::UnlitTexture3D` + 配方编译宏 `HGL_INSTANCE_TEXTURE_ARRAY`；片元通过 `fragDataIndexID`（= `gl_InstanceIndex`）读 `texture_layer`，使用共享 bindless 数组句柄采样，`texture_layer >= layer_count` 时返回诊断色且不采样，CPU 侧在绘制前已整批拒绝并记录错误。
 
-## 5. 与未来 Blender 导入的边界
+## 5. 使用流程与生命周期
+
+1. 系统注册：`InstanceRenderPipeline` 由 `DefaultSystems` 自动注册为 `"Instance"` 渲染管线，`InstanceBuildSystem`（`RenderBatch` 相位）驱动 `RunBuild`，`InstanceRenderSystem`（`RenderDrawSubmit` 相位）驱动 `Render`；不创建逐实例 ECS Entity/TransformAccessor，也不进入自适应系统组过滤。
+2. 创建批次：`pipeline->CreateBatch(config, capacity, debug_name, enabled=true, primitive=Square)` 返回批次索引；非法模式组合/参考范围/容量返回 `UINT32_MAX` 并记录诊断。`config` 是批次级 `InstanceTransformBatchConfig`。
+3. 填充：CPU staging `InstanceBatch::AddInstance/SetInstance/Clear`；越界、保留 `flags != 0`、FixedPixelSize 下非正 `pixel_size` 被拒绝并保持原状态。`data_revision` 单调递增。
+4. 纹理：可选 `pipeline->SetBatchTextureArray(index, TextureHandle)` 绑定共享 `Texture2DArray`；每帧 `ResolveTextureAsset` 检查 `IsReady()`，通过 `BindlessTextureManager::RegisterTexture` 取得/复用句柄。未就绪或类型不符时跳过该批并告警；纹理资产归 `TextureManager` 所有，管线只持句柄和借用指针。
+5. GPU 上传：`InstanceBatch::UploadToGPU(BufferManager*)` 通过 `BufferManager::CreateDeviceBuffer` 创建 storage + shader device address 缓冲，仅在 `data_revision` 变化或首次使用时整批上传；无变化静态帧不重复写入。`GetGPUAddress` 返回 16B 对齐 BDA 地址。**当前实现为单缓冲静态上传，未提供多帧 in-flight ring**；静态示例/预热后绘制安全，未来逐帧更新需要在粒子模拟任务中补 frame-slot ring 或外部同步，不得把当前路径误称为完整动态实例流。
+6. 绘制：`RunBuild` 逐批写 `MeshDrawParams` 行（含 `addr_uv`、实例地址、`instance_transform_flags`、`reference_extent`）和 `InstanceTextureBindingGpu`（`instance_transforms`/`texture_handle`/`layer_count`）；`Render` 登记 pipeline/geometry/命令表/纹理绑定表/实例缓冲的 Read 用途（登记失败放弃绘制），绑定全局 descriptor sets，按模式与实例数 `DrawMeshTasks(groups_x, instance_count, 1)`；顶点数超过 192 时 `groups_x` 向上取整。
+7. 关闭：`Shutdown` 先 `WaitIdle` 证明设备静默，释放实例缓冲和 `MeshDrawParams` 行，销毁命令表/纹理绑定表，释放 6 个 shader program；运行期几何由 `GeometryAssetRegistry` 在设备关闭静默点统一回收。已验证所有新示例有界运行正常退出，关闭状态 `Closed`、无 VUID/Validation Error。
+
+## 6. 与未来 Blender 导入的边界
+
+Blender 导入器另立任务，不属于本基建范围；本基建只提供导入器可直接映射的通用数据 contract：
+
+| Blender 来源/语义 | 映射到通用实例 contract |
+|---|---|
+| 对象/实例的位置、四元数旋转、缩放 | `InstanceTransformRow.position/rotation/scale`（导入器负责坐标轴与四元数分量顺序适配） |
+| 实例纹理/图集/层索引 | `InstanceTransformRow.texture_layer`（同一批次共享一个 `Texture2DArray` 句柄） |
+| billboard / 朝向策略 | 批次 `InstanceOrientationMode::FaceCameraLocalY`（资产约定本地 `+Y` 正面）或 `World` |
+| 固定尺寸/像素大小 | 批次 `InstanceSizeMode::FixedPixelSize` + 每实例 `pixel_size[2]` 与批次 `reference_extent` |
+| 静态粒子/散布实例 | 一次性写入 `InstanceBatch` 行并上传；不创建逐实体 ECS Transform |
+| 模拟/发射/生命周期/碰撞 | 不在本 contract 内；由未来粒子/导入任务产生每帧数据，本阶段不实现 |
 
 Blender 导入只负责把导入对象的位置/旋转/缩放映射到 `InstanceTransformRow`、把每实例纹理层映射到 `texture_layer`，并按需要创建批次配置。它不改变本 ABI，也不需理解粒子模拟；Blender 的 billboard/实例化语义通过选择批次朝向策略表达。
+
+## 7. 验证记录与边界
+
+- CPU ABI/契约：`TestInstanceTransformContract` 全部通过，覆盖 64B 布局/offset、模式校验、容量/非法数据拒绝、dirty revision、两种朝向数学（透视/正交及退化）、固定像素（正交/透视、viewport 变化、独立于 scale/朝向）与纹理层越界查询。
+- Shader/生成契约：重建并运行 `ShaderResourceSchemaRegressionGate`，58 项全部通过（含模块元数据/接口 parity、MeshDrawParams head parity、domain backend equivalence/cache）；`ShaderDocumentProductionRegression` 通过（105 个模块加载、0 error、smoke fixtures 通过）。
+- 既有回归：`TestMaterialTextureHandles`、`TestMaterialTextureFallback`、`TestTextureArraySpec`、`TestPrimitiveHandleLifecycle` 通过；`TestCSMIncrementalPass` Tests 1–26 通过，Test 27 为既有无关失败（`example/Geometry/LoadModel/LoadModel.cpp` 提及旧组件类型名，非本任务改动）。`Sprite2DShowcase`/`TextureArrayStreaming` 目标保持可编译；Sprite2D 层级同步实现未改动。
+- GPU 图像证据（Vulkan 实机，使用隔离 shader cache 从最新 GLSL 编译）：
+  - `GPUInstanceBatch`：Square/Circle/Cube 分别在 mode 0/1/2 绘制；正交 FixedPixel 下 24 个 Square 与 24 个 Circle 的屏幕包围盒宽高与每实例 `pixel_size` 逐一一致；Cube 在 World 模式显示完整三面 3D 体，在 FaceCameraLocalY 模式以本地 `+Y` 正面正对相机并保持 3D 几何。
+  - `GPUInstanceTextureArray`：50 个图标异步读盘、逐层上传并写入同一批次；单批绘制出 10×5 图层顺序一致的 50 个不同图标；纹理未就绪/失败/越界 batch 跳过逻辑与单元测试通过。
+  - `GPUInstanceStaticParticles`：默认 seed=20261216 一次生成 64 个随机位置/尺寸/图层的静态实例；相同 seed 两次渲染原始帧 SHA-256 完全一致；`GSP_FACING=1` 与 `GSP_FIXED_PIXEL=1` 可分别启用，二者同时启用明确报错退出（非零、不挂起）；`GSP_SKIP_LAYER=3` 时 49 成功/1 失败且其余 64 实例正常渲染；`GSP_TEXTURE=0` 可走无纹理批次。
+- 边界：本阶段不实现粒子模拟、逐帧实例更新 ring、Blender importer/粒子行为兼容、逐实例模式混合或 CameraFacing+FixedPixel 组合；这些留给后续任务并需先扩展 contract/测试。
