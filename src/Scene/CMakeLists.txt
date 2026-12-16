@@ -81,7 +81,6 @@ source_group("01.Core\\GraphicsContext" FILES ${SG_GRAPHICS_CONTEXT_FILES})
 set(SG_MODULE_FILES ${SG_INCLUDE_PATH}/module/GraphModule.h
                     ${SG_INCLUDE_PATH}/module/GraphModuleManager.h
                     ${SG_INCLUDE_PATH}/module/RenderPassManager.h
-                    ${SG_INCLUDE_PATH}/module/OffscreenSlotBands.h
                     ${SG_INCLUDE_PATH}/module/RenderTargetManager.h
                     ${SG_INCLUDE_PATH}/module/SwapchainModule.h
                     ${SG_INCLUDE_PATH}/module/TextureManager.h

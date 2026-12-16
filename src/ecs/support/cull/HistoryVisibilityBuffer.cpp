@@ -108,7 +108,7 @@ namespace hgl::ecs
         world_id_ = 0u;
         frame_serial_ = 0u;
         valid_ = false;
-        for (uint32_t slot = 0u; slot < HGL_FRAME_SLOT_TOTAL; ++slot)
+        for (uint32_t slot = 0u; slot < 2u; ++slot)
         {
             ring_[slot].Clear();
             ring_world_[slot] = 0u;
@@ -130,7 +130,7 @@ namespace hgl::ecs
         const uint32_t slot,
         const CullDiagnosticIdentity &identity) const
     {
-        if (slot >= HGL_FRAME_SLOT_TOTAL || !ring_valid_[slot])
+        if (slot >= 2u || !ring_valid_[slot])
             return false;
         for (int i = 0; i < ring_[slot].GetCount(); ++i)
             if (ring_[slot][i] == identity)
@@ -141,6 +141,6 @@ namespace hgl::ecs
     uint32_t HistoryVisibilityBuffer::GetRingSlot(
         const uint32_t frame_serial) const
     {
-        return frame_serial % HGL_FRAME_SLOT_TOTAL;
+        return frame_serial % 2u;
     }
 }

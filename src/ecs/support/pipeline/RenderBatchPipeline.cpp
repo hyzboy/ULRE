@@ -621,7 +621,7 @@ namespace hgl::ecs
         // 本批次的**世界表**（WorldAddresses）本帧槽地址：表内各列（相机行 / 实体 4-ID 表 / 光源行 …）
         // 都是世界私有地址 —— 多世界渲染只换这一个指针。表地址随世界、随帧槽 ⇒ 每批重取。
         batch.world_addresses_address = world
-            ? world->GPUResources().GetWorldAddressesAddress(world->Runner().GetFrameIndex()) : 0;
+            ? world->GPUResources().GetWorldAddressesAddress() : 0;
 
         for (auto *item : batch.items)
         {
@@ -1116,7 +1116,7 @@ namespace hgl::ecs
                      "标签项=%u（应 == items）",
                      world ? world->GetName().c_str() : "<null>",
                      world ? world->Runner().GetFrameIndex() : 0u, (world && world->Runner().PassScope().IsShadowPass()) ? 1u : 0u,
-                     (world ? world->Runner().GetFrameIndex() : 0u) % HGL_FRAME_SLOT_TOTAL, geometry_batches,
+                     0u, geometry_batches,
                      pending_count, next_index, total_items, row_cursor, tagged_items);
 
         if (!gpu_cull_engaged_logged_)

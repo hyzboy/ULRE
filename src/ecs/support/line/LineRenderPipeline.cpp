@@ -535,13 +535,7 @@ namespace hgl::ecs
 
         current_line_buffer_ = nullptr;
         total_line_count_ = 0;
-        const uint32_t slot = context_->Runner().GetFrameIndex();
-        if (slot >= HGL_FRAME_SLOT_TOTAL)
-        {
-            GLogError("[LineRenderPipeline] Invalid render frame slot %u (limit=%u)",
-                      slot, static_cast<uint32_t>(HGL_FRAME_SLOT_TOTAL));
-            return false;
-        }
+        constexpr uint32_t slot = 0u;
 
         if (!initialized_ && !Initialize())
             return false;
@@ -740,7 +734,7 @@ namespace hgl::ecs
         scene::BufferManager *const line_bm = line_gc ? line_gc->GetBufferManager() : nullptr;
 
         if (!line_buffer_.EnsureCapacity(expected_total, device_, line_bm, frame_serial,
-                                         context_->Runner().GetFrameIndex(),
+                                         0u,
                                          detail::LineBufferRetireEpoch(
                                              context_->Environment().GetGraphicsSubmitSerial())))
         {
@@ -971,15 +965,14 @@ namespace hgl::ecs
                 addr_gc = addr_rc->GetGraphicsContext();
         // 表按帧槽多份：用本批次所属帧槽（= active_cam_row 的低位）取本槽表地址。
         const uint64_t addr_global_addresses =
-            addr_gc ? addr_gc->GetGlobalAddressesAddress(
-                          scene::GlobalAddressesSlotFromCameraRow(active_cam_row)) : 0;
+            addr_gc ? addr_gc->GetGlobalAddressesAddress() : 0;
 
         scene::PushRootAddresses(
             cmd,
             device_,
             material_->GetPipelineLayout(),
             addr_global_addresses,
-            context_ ? context_->GPUResources().GetWorldAddressesAddress(context_->Runner().GetFrameIndex()) : 0,
+            context_ ? context_->GPUResources().GetWorldAddressesAddress() : 0,
             line_buffer_.mesh_draw_params
                 ? line_buffer_.mesh_draw_params->GetGPUBuffer() : nullptr,
             l2w_gpu,

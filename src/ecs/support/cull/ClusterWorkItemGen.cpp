@@ -485,7 +485,7 @@ bool ClusterWorkItemGen::RunWaitPending(uint64_t timeout_ns)
 //
 // 为什么需要「流」：`Run()` 每次自建自毁缓冲，cut 链**拿不到**它的发射表 —— 想在同一次
 // 提交里让 NF/闭包/cut 消费 GPU 生成的工作项，发射表就必须活到提交结束，且不能和在飞帧
-// 互相覆写。当前槽数为 `HGL_FRAME_SLOT_TOTAL`；通过本类提交的单次命令缓冲
+// 互相覆写。当前槽数为 `1u`；通过本类提交的单次命令缓冲
 // 须以原队列的 fence 证明完成后退役。生产帧和共享几何的寿命仍未接入。
 
 bool ClusterWorkItemGen::CheckDispatchBound(vk::Device *device, uint32_t group_count_x,

@@ -451,25 +451,25 @@ namespace
         // 4) 并账实现：键空间判别、主车道预留、失败只出声不改事实。
         if (!Check(SegmentContains(swap.text,
                      "int SwapchainRenderTarget::MergeAdvisoryBufferLeases",
-                     "void SwapchainRenderTarget::TxMarkEnd",
+                     "void SwapchainRenderTarget::TxYieldImageHolders()",
                      "IsUsableResourceIdentity(key)"),
                    "结构无效身份必须被排除，防其它来源冒充 buffer 引用"))
             ok = false;
         if (!Check(SegmentContains(swap.text,
                      "int SwapchainRenderTarget::MergeAdvisoryBufferLeases",
-                     "void SwapchainRenderTarget::TxMarkEnd",
+                     "void SwapchainRenderTarget::TxYieldImageHolders()",
                      "kAdvisoryBufferRefHeadroom"),
                    "必须给主车道留引用头寸，覆盖记账不能挤爆 PrepareSubmit"))
             ok = false;
         if (!Check(SegmentContains(swap.text,
                      "int SwapchainRenderTarget::MergeAdvisoryBufferLeases",
-                     "void SwapchainRenderTarget::TxMarkEnd",
+                     "void SwapchainRenderTarget::TxYieldImageHolders()",
                      "AcquireResource(key,owner,leases[i].usage,lease)"),
                    "覆盖必须以事务权威引用（AcquireResource）落账，不能只写计数器"))
             ok = false;
         if (!Check(SegmentContains(swap.text,
                      "int SwapchainRenderTarget::MergeAdvisoryBufferLeases",
-                     "void SwapchainRenderTarget::TxMarkEnd",
+                     "void SwapchainRenderTarget::TxYieldImageHolders()",
                      "if(refused>0)"),
                    "日志只在被拒时出声（正常帧不得刷屏、不得污染探针基线）"))
             ok = false;

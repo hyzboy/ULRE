@@ -93,6 +93,10 @@ namespace hgl::ecs
      */
     class GPUCullSystem : public System
     {
+        public:
+            /// 本系统自有的单提交切片数量；不再共享全局帧槽。
+            static constexpr uint32_t kCullSubmissionSlots = 1u;
+
         friend struct GPUCullBatchLayoutTestAccess;
 
     public:
@@ -679,15 +683,15 @@ namespace hgl::ecs
         // 队列一份：fence 环深度 = 帧槽数（Queue::Submit 自动轮转 fence）；
         // 与绘制共用 attr->graphics_queue；共享输出的重用和消费还必须通过 GPU 内存屏障排序。
         vk::Queue *cull_queue_ = nullptr;
-        // 命令缓冲环：槽号 = frame_index % HGL_FRAME_SLOT_TOTAL。重录前等待该 cmd
+        // 命令缓冲：单提交切片；重录前等待该 cmd
         // 上次提交对应的 fence 槽；帧槽与 fence 槽独立记账，避免跳过派发时错配。
-        vk::ComputeCmdBuffer *cull_cmds_[HGL_FRAME_SLOT_TOTAL] = {};
-        uint32_t cull_cmd_fence_slots_[HGL_FRAME_SLOT_TOTAL] = {};
-        bool cull_cmd_submitted_[HGL_FRAME_SLOT_TOTAL] = {};
+        vk::ComputeCmdBuffer *cull_cmds_[kCullSubmissionSlots] = {};
+        uint32_t cull_cmd_fence_slots_[kCullSubmissionSlots] = {};
+        bool cull_cmd_submitted_[kCullSubmissionSlots] = {};
         /// rh6-compute：本槽上次提交的凭据，槽位复用/关闭时据此向 use set 回报完成。
         /// 与 `cull_cmd_submitted_` 同步置位/清零——只有 fence 槽号不足以证明完成，
         /// 队列的 `IsSubmissionComplete` 需要 (queue_instance, submit_serial) 身份。
-        vk::GpuSubmissionToken cull_submit_tokens_[HGL_FRAME_SLOT_TOTAL] = {};
+        vk::GpuSubmissionToken cull_submit_tokens_[kCullSubmissionSlots] = {};
         uint32_t dispatch_count_ = 0;   ///< 成功派发帧数（IsDispatchSettled 判据）
         uint64_t draw_count_capture_id_ = 0;
         uint64_t draw_count_capture_serial_ = 0;

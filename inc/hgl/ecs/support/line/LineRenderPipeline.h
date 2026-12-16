@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 
 #include<hgl/mtl/MtlIncludes.h>
 
@@ -133,7 +133,7 @@ namespace hgl::ecs
         };
 
         // A slot may be reused only after its render target has waited for its previous submission.
-        LineBuffer line_buffers_[HGL_FRAME_SLOT_TOTAL];
+        LineBuffer line_buffers_[1];
         LineBuffer *current_line_buffer_ = nullptr;
 
         // ------- Per-frame collect state -------
@@ -175,18 +175,15 @@ namespace hgl::ecs
         // 观测。把判据收敛成两个只读访问器，用例不必依赖日志文本。
 
         /// 指定帧槽的 VAB 容量（线数）；该槽尚未建立缓冲 ⇒ 0。
-        uint32_t GetLineBufferCapacity(uint32_t frame_slot) const
+        uint32_t GetLineBufferCapacity(uint32_t /*frame_slot*/) const
         {
-            return frame_slot < HGL_FRAME_SLOT_TOTAL ? line_buffers_[frame_slot].gpu_capacity : 0;
+            return line_buffers_[0].gpu_capacity;
         }
 
         /// 指定帧槽是否仍持有 GPU 资源（扩容后被替换掉的旧资源必须归零）。
-        bool IsLineBufferLive(uint32_t frame_slot) const
+        bool IsLineBufferLive(uint32_t /*frame_slot*/) const
         {
-            if (frame_slot >= HGL_FRAME_SLOT_TOTAL)
-                return false;
-
-            const LineBuffer &buffer = line_buffers_[frame_slot];
+            const LineBuffer &buffer = line_buffers_[0];
             return buffer.geometry != nullptr || buffer.mesh_draw_params != nullptr;
         }
 

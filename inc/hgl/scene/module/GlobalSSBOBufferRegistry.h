@@ -474,11 +474,11 @@ public:
 
     /// 本帧槽的表地址（pc_root.addr_global_addresses 的取址来源；未初始化时为 0）。
     /// 槽号取模 —— 调用方直接送 Context::Runner().GetFrameIndex() 或 CameraRow % 槽总数。
-    uint64_t GetGlobalAddressesAddress(uint32_t frame_slot) const;
+    uint64_t GetGlobalAddressesAddress() const;
 
     /// 按「全局字段 + 该槽的 viewport 地址」组合并写入某帧槽（无变化则跳过）。
     /// 注：sky / shadow 已按 C2 随世界（写 `WorldAddresses`）⇒ 不再是本表的字段。
-    bool CommitSlot(uint32_t frame_slot);
+    bool CommitSlot();
     bool CommitAllSlots();
 
     /// viewport 是单份 buffer（内容按 pass/RT 覆盖写、地址恒定）⇒ 一个地址写满所有帧槽。
@@ -1338,7 +1338,7 @@ public:
         return GetBuffer(::hgl::scene::GlobalSSBOType::MeshDrawParams);
     }
 
-    // 相机行**已下沉世界级**（`CameraInfoStorage`，16 槽 × HGL_FRAME_SLOT_TOTAL 帧槽，0 号槽=本世界默认相机）：
+    // 相机行**已下沉世界级**（`CameraInfoStorage`，16 槽单版本，0 号槽=本世界默认相机）：
     // 本 registry 不再持有 `::hgl::scene::GlobalSSBOType::CameraInfo` 行池、全局相机号位图与 8 相机上限
     // （定稿见 doc/world-addresses-and-camera-model-plan.md §2；旧 API AcquireCamera / ReleaseCamera /
     //  CameraRow / WriteCameraRow / WriteCamera 已随之下线，改由 `CameraInfoStorage` 承担）。

@@ -205,12 +205,14 @@ SOURCE_GROUP("RenderPass" FILES ${VK_RENDER_PASS_FILES})
 
 # --- 9. Render Target Base ---
 SET(VK_RENDER_TARGET_FILES      ${VK_INCLUDE_PATH}/VKRenderTarget.h
+                                ${VK_INCLUDE_PATH}/VKMultiFrameRenderTarget.h
                                 ${VK_INCLUDE_PATH}/VKRenderTargetData.h
                                 ${VK_INCLUDE_PATH}/VKOffscreenRenderTarget.h
                                 ${VK_INCLUDE_PATH}/VKRenderTargetSwapchain.h
                                 ${VK_INCLUDE_PATH}/UploadLaneProvider.h
                                 ${VK_INCLUDE_PATH}/VKRenderbufferInfo.h
                                 VKRenderTarget.cpp
+                                VKMultiFrameRenderTarget.cpp
                                 VKRenderTargetData.cpp
                                 VKSwapchainRenderTarget.cpp)
 

@@ -14,9 +14,7 @@ namespace hgl::scene
      *（GLSL：#define global_addresses GlobalAddressesRef(pc_root.addr_global_addresses)），
      * 表内字段即「全局 / 长期有效」数据的 64 位 BDA 设备地址，着色器按需解引用。
      *
-     * 表按 **HGL_FRAME_SLOT_TOTAL 多份**（每帧只写本帧槽），pc_root 随之指向本帧槽的表地址。
-     * 为什么必须多份：绑定时代「每帧换绑定」由命令缓冲自带时序；地址进了共享表之后，
-     * 覆盖写会踩到仍在执行的在途帧 —— 按槽分份后每帧只写自己那一槽，回到无竞争。
+     * 全局地址表为设备稳定单份；pc_root 指向该表地址。
      *
      * 地址归口口径（三档，定稿见 doc/world-addresses-and-camera-model-plan.md）：
      *   ① **跨世界共享的资源池** → 本表（MeshDrawParams 池、PBR/Emissive/Transmission 行池、
@@ -61,8 +59,8 @@ uint64_t addr_cluster_geometry_base_pool = 0;  // C3-W5：**一号双表**（与
         uint64_t addr_bone_matrix_pool = 0;       // Phase 3：GPU 蒙皮矩阵池基址（行 = bone_palette_offset + joint）
     };
 
-    /// 表槽数 = per-frame 槽总数（每帧写自己那一槽，见文件头）。
-    inline constexpr uint32_t kGlobalAddressesSlotCount = HGL_FRAME_SLOT_TOTAL;
+    /// 全局地址表单份：稳定池地址共享，不再按帧槽复制。
+    inline constexpr uint32_t kGlobalAddressesSlotCount = 1u;
 
     /// 槽步长：**上界**，不是 sizeof —— 表内每个槽占这么多字节，槽地址 = 基址 + 槽号*步长。
     /// 取整到 16B 对齐（buffer_reference_align=16）；留出余量，后续往表里加字段不用改步长。
@@ -75,10 +73,4 @@ uint64_t addr_cluster_geometry_base_pool = 0;  // C3-W5：**一号双表**（与
     static_assert(kGlobalAddressesSlotStride % 16 == 0,
                   "槽步长必须 16B 对齐（buffer_reference_align=16 的取址要求）");
 
-    /// 相机行号 → 帧槽号：行号 = 槽号 * 槽总数 + 帧槽（CameraInfoStorage::CameraRow）。
-    /// push pc_root 时用它把「本批次所属帧槽」翻成表地址。
-    inline constexpr uint32_t GlobalAddressesSlotFromCameraRow(const uint32_t camera_row)
-    {
-        return camera_row % kGlobalAddressesSlotCount;
-    }
 }

@@ -470,7 +470,9 @@ void RenderTargetData::TxOpen(uint32_t slot)
     tx.MarkRecording();
 
     // 每个附件登记一次 Write 租约（Write/Snapshot/Present 互斥，同键第二次 Write 会被拒）。
-    const uint32_t expect = color_count + (depth_texture?1u:0u);
+    // PerFrame 附件模式下只登记本提交槽实际使用的那一组附件。
+    Texture2D *current_depth = GetDepthTexture();
+    const uint32_t expect = color_count + (current_depth?1u:0u);
     uint32_t       acquired = 0u;
 
     // 「本帧本应持有几个附件」必须被记住：SubmitDetailed 只能对**本来就没有附件**的
@@ -482,11 +484,12 @@ void RenderTargetData::TxOpen(uint32_t slot)
     {
         for(uint32_t i=0;i<color_count;i++)
         {
-            if(!color_textures[i])
+            Texture2D *color_texture = GetColorTextureAt(GetAttachmentFrameIndex(),i);
+            if(!color_texture)
                 continue;
 
             ResourceLease lease;
-            const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceIdentity(color_textures[i]),owner,
+            const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceIdentity(color_texture),owner,
                                                     ResourceUsage::Write,lease);
             if(ad.Ok())
             {
@@ -498,16 +501,16 @@ void RenderTargetData::TxOpen(uint32_t slot)
             {
                 LogWarning("[RenderTargetData] TxOpen 颜色附件引用被拒 slot=%u index=%u tex=%llu "
                            "status=%s reason=%s",
-                           slot,i,(unsigned long long)color_textures[i]->GetUniqueID(),
+                           slot,i,(unsigned long long)color_texture->GetUniqueID(),
                            FrameSubmitStatusName(ad.status),ad.reason);
             }
         }
     }
 
-    if(depth_texture)
+    if(current_depth)
     {
         ResourceLease lease;
-        const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceIdentity(depth_texture),owner,
+        const FrameDiag ad = tx.AcquireResource(MakeAttachmentResourceIdentity(current_depth),owner,
                                                 ResourceUsage::Write,lease);
         if(ad.Ok())
         {
@@ -518,7 +521,7 @@ void RenderTargetData::TxOpen(uint32_t slot)
         else
         {
             LogWarning("[RenderTargetData] TxOpen 深度附件引用被拒 slot=%u tex=%llu status=%s reason=%s",
-                       slot,(unsigned long long)depth_texture->GetUniqueID(),
+                       slot,(unsigned long long)current_depth->GetUniqueID(),
                        FrameSubmitStatusName(ad.status),ad.reason);
         }
     }
@@ -781,11 +784,13 @@ bool RenderTargetData::EndRender()
     // Ensure our tracked layout matches the render pass finalLayout (SRO).
     // This covers both cases: whether or not any draw happened, the render pass
     // transitions attachments to finalLayout. We avoid inserting extra barriers here.
+    const uint32_t attachment_frame = GetAttachmentFrameIndex();
+
     if (color_count > 0 && color_textures)
     {
         for (uint32_t i = 0; i < color_count; ++i)
         {
-            Texture2D *tex = color_textures[i];
+            Texture2D *tex = GetColorTextureAt(attachment_frame,i);
             if (!tex) continue;
 
             TextureData *td = tex->GetData();
@@ -797,7 +802,7 @@ bool RenderTargetData::EndRender()
     // 深度同理：EndRenderingPresent 已把深度转到 SHADER_READ_ONLY_OPTIMAL
     //（与采样侧 descriptor 的 imageLayout 一致）。
     // depth-only 目标（shadow map）没有颜色附件，这一步是它唯一需要同步的布局标记。
-    if (depth_texture)
+    if (Texture2D *depth_texture = GetDepthTextureAt(attachment_frame))
     {
         TextureData *td = depth_texture->GetData();
         if (td)
@@ -816,7 +821,16 @@ bool RenderTargetData::EndRender()
 void RenderTargetData::Clear()
 {
     LogDebug("[RenderTargetData] Clear");
-    SAFE_CLEAR(fbo);
+
+    if(fbos)
+    {
+        for(uint32_t i=0;i<attachment_frame_count;++i)
+            SAFE_CLEAR(fbos[i]);
+        delete[] fbos;
+        fbos = nullptr;
+    }
+    attachment_frame_count = 1;
+    per_frame_attachments = false;
 
     // 销毁同步对象前必须让**设备静默**。lane 不只被本 RT 的提交 signal，还被
     // **主帧提交 await**（Context.cpp 的 AddFrameLaneWait(rt->GetLane(),...)），
@@ -886,9 +900,12 @@ void RenderTargetData::Clear()
         delete[] color_textures;
         color_textures = nullptr;
     }
+    if(depth_textures)
+    {
+        delete[] depth_textures;
+        depth_textures = nullptr;
+    }
     color_count = 0;
-
-    depth_texture = nullptr;
 }
 
 }//namespace hgl::vk

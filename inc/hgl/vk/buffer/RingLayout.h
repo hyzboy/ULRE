@@ -19,7 +19,9 @@ namespace hgl::vk
         uint32_t frame_index;
 
     public:
-        explicit RingLayout(const uint32_t frames = HGL_L2W_RING_FRAMES)
+        static constexpr uint32_t kDefaultRingFrames = 2u;
+
+        explicit RingLayout(const uint32_t frames = kDefaultRingFrames)
             : ring_frames(frames ? frames : 1)
             , frame_index(0)
         {
@@ -34,6 +36,11 @@ namespace hgl::vk
         uint32_t GetFrameIndex() const
         {
             return frame_index;
+        }
+
+        uint32_t GetRingFrameCount() const
+        {
+            return ring_frames;
         }
 
         uint32_t GetPrevFrameIndex() const

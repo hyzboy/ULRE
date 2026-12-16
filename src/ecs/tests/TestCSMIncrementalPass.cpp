@@ -21,7 +21,6 @@ static_assert(hgl::scene::kMainLightRowIndex == 0, "主方向光恒为 0 号行�
 #include <hgl/ecs/support/storage/CameraInfoStorage.h>
 #include <hgl/ecs/support/storage/CameraSlotGuard.h>
 #include <hgl/scene/render/shadow/CascadedShadowController.h>
-#include <hgl/scene/module/OffscreenSlotBands.h>
 #include <hgl/vk/CommandBuffer.h>
 #include <hgl/io/FileInputStream.h>
 #include <hgl/filesystem/FileSystem.h>
@@ -3935,8 +3934,8 @@ int main(int argc, char** argv)
               "want.addr_camera_info = pick((camera_info_storage && camera_info_storage->IsReady())",
               "相机行地址不来自本世界存储（跨世界共用一份 ⇒ 同帧互相覆写）；2026-10-07 起同走 0 地址统一口径" },
             { "WorldGPUResources.cpp", OS_TEXT("src/ecs/support/render/WorldGPUResources.cpp"),
-              "frame_index % scene::kWorldAddressesSlotCount",
-              "世界表不再按帧槽轮转（在途帧之间会互踩）" },
+              "auto *dst = reinterpret_cast<scene::WorldAddresses *>(base);",
+              "世界地址表必须为单版本并由 CPU 更新前等待保护" },
             // ③ 相机行写入路径 = 本世界存储；pass 相机必须属本世界
             { "CameraSystem.cpp", OS_TEXT("src/ecs/systems/tick/CameraSystem.cpp"),
               "world->RenderData().CameraRows()",
@@ -6256,17 +6255,11 @@ int main(int argc, char** argv)
         static const SourceContract kMechanismContracts[] =
         {
             { "RenderOptions.h", OS_TEXT("inc/hgl/common/RenderOptions.h"),
-              "#define HGL_L2W_RING_FRAMES HGL_FRAME_SLOT_TOTAL",
-              "§9 M1：变换侧/L2W 环深度必须**单源** = 帧槽空间（低模不同源 ⇒ 离屏槽与主帧槽别名）" },
-
-            { "RenderOptions.h", OS_TEXT("inc/hgl/common/RenderOptions.h"),
-              "#define HGL_L2W_RING_FRAMES 3",
-              "§9 M1：环深度**不许**退回硬编码小数（历史的 3 曾致 prepass 覆写主帧在途矩阵）",
-              true },
+              "HGL_L2W_RING_FRAMES", "全局帧槽/L2W 帧槽宏不得重生", true },
 
             { "RingLayout.h", OS_TEXT("inc/hgl/vk/buffer/RingLayout.h"),
-              "const uint32_t frames = HGL_L2W_RING_FRAMES",
-              "§9 M1：RingLayout 的默认深度必须取单源常量，不许另写数字" },
+              "static constexpr uint32_t kDefaultRingFrames = 2u;",
+              "世界 L2W ring 使用自有版本深度，不绑定全局帧槽" },
 
             { "RenderBatchPipeline.cpp", OS_TEXT("src/ecs/support/pipeline/RenderBatchPipeline.cpp"),
               "row_cursor = (row_cursor + capacity + 3u) & ~3u;",
@@ -6385,167 +6378,30 @@ int main(int argc, char** argv)
     }
 
     // ─────────────────────────────────────────────────────────────
-    // Test 43: 离屏数据槽带分配器（OffscreenSlotBands）生命周期账
-    //
-    // 背景：历史实现是只增不还的游标（next_offscreen_slot_base）⇒ 离屏带只有 4 个
-    // （[HGL_FRAME_SLOT_MAIN, HGL_FRAME_SLOT_TOTAL)），CSM 一条级联占一带 ⇒ 一次
-    // EnableMainLightShadow 即耗尽 ⇒ 同会话二次 Enable 必报「槽带越界」（遗留缺陷
-    // C3① 的根因）。修法 = 占用位图 first-fit + Destroy 归还。
-    // 本测试无设备依赖（分配器是纯算术），直接实例化跑账；另配源码契约钉住
-    // RTM 的归还点与「游标禁复活」。
+    // Test 43: 全局帧槽/离屏槽带已废弃（目标只管理私有在途提交）
     // ─────────────────────────────────────────────────────────────
     {
-        using hgl::scene::OffscreenSlotBands;
-        OffscreenSlotBands bands;
-
-        // (a) 初始全空闲
-        if (bands.GetOccupiedCount() != 0 || bands.GetFreeCount() != OffscreenSlotBands::kBandCount)
+        static const SourceContract kNoGlobalSlotContracts[] =
         {
-            GLogError(u8"Test 43 Failed: 初始账不平（occupied=%u free=%u 应 0/%u）",
-                      bands.GetOccupiedCount(), bands.GetFreeCount(), OffscreenSlotBands::kBandCount);
-            return 43;
-        }
-
-        // (b) CSM 场景重放：4 条级联各占 1 带 ⇒ 恰好用满；第 5 个分配必须失败（fail-fast）
-        uint32_t cascade_bases[4] = {};
-        for (uint32_t c = 0; c < 4; ++c)
-        {
-            cascade_bases[c] = bands.AcquireBand(1);
-            if (cascade_bases[c] == OffscreenSlotBands::kInvalidBase
-             || cascade_bases[c] < OffscreenSlotBands::kBandBegin
-             || cascade_bases[c] >= OffscreenSlotBands::kBandEnd)
-            {
-                GLogError(u8"Test 43 Failed: 级联 %u 带分配非法（base=%u）", c, cascade_bases[c]);
-                return 43;
-            }
-        }
-        if (bands.GetOccupiedCount() != OffscreenSlotBands::kBandCount)
-        {
-            GLogError(u8"Test 43 Failed: 4 级联后应满占（occupied=%u）", bands.GetOccupiedCount());
-            return 43;
-        }
-        if (bands.AcquireBand(1) != OffscreenSlotBands::kInvalidBase)
-        {
-            GLogError(u8"Test 43 Failed: 带空间耗尽后分配必须失败（fail-fast，不许静默复用）");
-            return 43;
-        }
-
-        // (c) 归还全部（= DisableMainLightShadow 的 4 个 handle reset ⇒ Destroy ⇒ ReleaseBand）
-        for (uint32_t c = 0; c < 4; ++c)
-        {
-            if (!bands.ReleaseBand(cascade_bases[c], 1))
-            {
-                GLogError(u8"Test 43 Failed: 级联 %u 带归还失败（base=%u）", c, cascade_bases[c]);
-                return 43;
-            }
-        }
-        if (bands.GetOccupiedCount() != 0)
-        {
-            GLogError(u8"Test 43 Failed: 全归还后 occupied=%u 应为 0", bands.GetOccupiedCount());
-            return 43;
-        }
-
-        // (d) C3① 判据：二次 Enable 必须成功（first-fit 拿回同一批带）
-        for (uint32_t c = 0; c < 4; ++c)
-        {
-            const uint32_t again = bands.AcquireBand(1);
-            if (again == OffscreenSlotBands::kInvalidBase)
-            {
-                GLogError(u8"Test 43 Failed: 二次分配失败——归还没生效（C3① 复现）");
-                return 43;
-            }
-        }
-        bands.Reset();
-
-        // (e) 多槽带 + 空洞复用：占 [0,2) 与 [3,4)，释放前者后 2 槽分配必须落回低位空洞
-        {
-            const uint32_t b0 = bands.AcquireBand(2);
-            const uint32_t b1 = bands.AcquireBand(1);
-            (void)b1;
-            if (b0 == OffscreenSlotBands::kInvalidBase || b1 == OffscreenSlotBands::kInvalidBase
-             || b0 + 2 != b1)   // first-fit 连续推进
-            {
-                GLogError(u8"Test 43 Failed: 多槽带 first-fit 布局错（b0=%u b1=%u）", b0, b1);
-                return 43;
-            }
-            bands.ReleaseBand(b0, 2);
-            const uint32_t reuse = bands.AcquireBand(2);
-            if (reuse != b0)
-            {
-                GLogError(u8"Test 43 Failed: 空洞未复用（reuse=%u 应=%u）", reuse, b0);
-                return 43;
-            }
-            bands.Reset();
-        }
-
-        // (f) 非法入参：0 槽 / 超带空间 / 双重归还都必须拒绝
-        if (bands.AcquireBand(0) != OffscreenSlotBands::kInvalidBase
-         || bands.AcquireBand(OffscreenSlotBands::kBandCount + 1) != OffscreenSlotBands::kInvalidBase)
-        {
-            GLogError(u8"Test 43 Failed: 非法槽数分配未被拒绝");
-            return 43;
-        }
-        {
-            const uint32_t b = bands.AcquireBand(1);
-            if (!bands.ReleaseBand(b, 1))
-            {
-                GLogError(u8"Test 43 Failed: 正常归还被拒");
-                return 43;
-            }
-            // 双重归还必须失败（下面这条 GLogError 是**预期输出**，不是故障）
-            if (bands.ReleaseBand(b, 1))
-            {
-                GLogError(u8"Test 43 Failed: 双重归还未被拒绝（账已坏）");
-                return 43;
-            }
-            // 带空间外的 base 必须失败
-            if (bands.ReleaseBand(OffscreenSlotBands::kBandEnd, 1))
-            {
-                GLogError(u8"Test 43 Failed: 越界归还未被拒绝");
-                return 43;
-            }
-            bands.Reset();
-        }
-
-        // (g) 源码契约：RTM 的分配/归还接线在位 + 只增游标禁复活
-        static const SourceContract kBandContracts[] =
-        {
+            { "RenderOptions.h", OS_TEXT("inc/hgl/common/RenderOptions.h"),
+              "HGL_FRAME_SLOT_TOTAL", "全局帧槽宏不得重生", true },
+            { "RenderOptions.h", OS_TEXT("inc/hgl/common/RenderOptions.h"),
+              "HGL_FRAME_SLOT_MAIN", "主帧槽上限宏不得重生", true },
             { "RenderTargetManager.cpp", OS_TEXT("src/Scene/module/RenderTargetManager.cpp"),
-              "slot_bands.AcquireBand(slots)",
-              "§9 M10：离屏带必须经 OffscreenSlotBands first-fit 分配（勿复活只增游标）" },
-
+              "slot_bands.AcquireBand", "离屏 RT 不得再占用全局数据槽带", true },
             { "RenderTargetManager.cpp", OS_TEXT("src/Scene/module/RenderTargetManager.cpp"),
-              "slot_bands.ReleaseBand(it->slot_base, it->slot_count);",
-              "§9 M10：统一回收必须归还带（C3①「二次 Enable 越界」的根治点；删这条 = 带泄漏复发）" },
-
-            { "VKRenderTargetData.cpp", OS_TEXT("src/Vulkan/VKRenderTargetData.cpp"),
-              "if(device)\r\n    {\r\n        SubmissionTracker *tracker = device->GetSubmissionTracker();",
-              "§9 M11：销毁同步对象前必须设备静默（lane 有**外部**等待者——主帧提交 await 它；"
-              "当前实现须经 RunRawQueueOp 走审计记账后再 WaitIdleResult；"
-              "删这条 ⇒ 世界存活时 DisableMainLightShadow 重新报 vkDestroySemaphore in-use / VUID-…-05149）" },
-
-            { "VKRenderTargetData.cpp", OS_TEXT("src/Vulkan/VKRenderTargetData.cpp"),
-              "[this](){ return device->WaitIdleResult(); }",
-              "§9 M11：销毁前的设备静默必须真的调用 WaitIdleResult（拆掉则静默不再发生，"
-              "后续 TxRetireAll 会把在飞事务当成已收敛）" },
-
-            { "VKRenderTargetData.cpp", OS_TEXT("src/Vulkan/VKRenderTargetData.cpp"),
-              "TxRetireAll(\"device-idle\");",
-              "§9 M11：静默之后必须做事务收敛（TxRetireAll(\"device-idle\")），否则在飞事务的完成证据缺失" },
-
+              "next_offscreen_slot_base", "只增不还的槽带游标不得复活", true },
             { "RenderTargetManager.cpp", OS_TEXT("src/Scene/module/RenderTargetManager.cpp"),
-              "next_offscreen_slot_base",
-              "§9 M10 禁复活：只增不还的槽带游标（历史 C3① 根因；归还语义已由 slot_bands 接管）",
-              true },
+              "rtd->per_frame_attachments  = per_frame_attachments;",
+              "RT 只管理自身私有在途提交/附件策略" },
         };
 
-        if (const int failed = verify_source_contracts(43, kBandContracts,
-                                                       static_cast<uint>(sizeof(kBandContracts) /
-                                                                         sizeof(kBandContracts[0]))))
+        if (const int failed = verify_source_contracts(43, kNoGlobalSlotContracts,
+                                                       static_cast<uint>(sizeof(kNoGlobalSlotContracts) /
+                                                                         sizeof(kNoGlobalSlotContracts[0]))))
             return failed;
 
-        GLogInfo(u8"Test 43 Passed: 离屏槽带分配器成立（生命周期账 a-f + §9 M10 接线契约 + M11 销毁前设备静默；"
-                 u8"C3①「二次 Enable 槽带越界」与 C3②「Disable 信号量 in-use」均已根治）。");
+        GLogInfo(u8"Test 43 Passed: 全局帧槽/离屏槽带已移除，RT 仅维护私有在途提交。");
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -6884,7 +6740,7 @@ int main(int argc, char** argv)
               "T6b/P4：影子数据设备镜像不在世界（退回 profile ⇒ 两世界互踩）" },
 
             { "WorldGPUResources.h", OS_TEXT("inc/hgl/ecs/support/render/WorldGPUResources.h"),
-              "void CommitShadowInfo(const uint32_t frame_slot);",
+              "void CommitShadowInfo();",
               "T6b/P4：GPUResources 缺少影子数据提交口（写者/时序无单源）" },
 
             { "WorldGPUResources.cpp", OS_TEXT("src/ecs/support/render/WorldGPUResources.cpp"),
@@ -6896,11 +6752,11 @@ int main(int argc, char** argv)
               "T6b/P4：影子数据建表不与其余世界表同批（失败不中止 ⇒ 静默缺地址）" },
 
             { "WorldGPUResources.cpp", OS_TEXT("src/ecs/support/render/WorldGPUResources.cpp"),
-              "base[slot] = render_data->Shadow();",
-              "T6b/P4：提交写成了「单份」而非「本帧槽」（在飞帧会读到被覆写的数据）" },
+              "base[0] = render_data->Shadow();",
+              "T6b/P4：影子提交写入单版本世界表，由 CPU 更新前等待保护" },
 
             { "WorldGPUResources.cpp", OS_TEXT("src/ecs/support/render/WorldGPUResources.cpp"),
-              "base[slot] = render_data->Shadow();",
+              "base[0] = render_data->Shadow();",
               "T6b/P4：影子提交源不是本世界的 CPU 权威" },
 
             { "WorldGPUResources.cpp", OS_TEXT("src/ecs/support/render/WorldGPUResources.cpp"),
@@ -6909,8 +6765,8 @@ int main(int argc, char** argv)
 
             // ② 提交时序 + 写者
             { "ViewUBOCommitSystem.cpp", OS_TEXT("src/ecs/systems/render/buffer/ViewUBOCommitSystem.cpp"),
-              "context->GPUResources().CommitShadowInfo(rt->GetCurrentFrameIndex());",
-              "T6b/P4：影子数据提交点丢失（或不再按交换链帧的当前槽提交）" },
+              "context->GPUResources().CommitShadowInfo();",
+              "T6b/P4：影子数据提交点丢失" },
 
             { "MainLightShadowSystem.cpp", OS_TEXT("src/ecs/systems/render/light_shadow/MainLightShadowSystem.cpp"),
               "return context ? context->RenderData().EditShadow() : nullptr;",

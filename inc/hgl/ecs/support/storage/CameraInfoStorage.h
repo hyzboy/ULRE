@@ -21,7 +21,7 @@ namespace hgl::ecs
      * 槽位/资源归世界级）：
      * - 行号 = `camera_slot * kFrameSlotCount + frame_slot`；shader 侧仍由 `pc_root.camera_row` 索引，
      *   地址由**世界表**（WorldAddresses.addr_camera_info）给出；
-     * - 容量 16 槽 × HGL_FRAME_SLOT_TOTAL 帧槽 = 128 行；超限报错返回 INVALID_SLOT，**不扩容**。
+     * - 容量 16 槽单版本 = 16 行；超限报错返回 INVALID_SLOT，**不扩容**。
      *
      * **槽账目（唯一真源）= `slot_owners[slot]` 弱引用：宿主生命期即槽占用期。**
      * - 0 号槽 = 本世界默认相机（三级解析的落点，含常驻 fallback），由 `ECSContext::SetDefaultCamera` 写入；
@@ -42,8 +42,9 @@ namespace hgl::ecs
         // 槽形状的**唯一真源**在 `CameraComponent`（槽语义定义处）——这里只做别名 + parity 断言，
         // 避免两个常量各写一份而漂移。
         static constexpr uint32_t kSlotCapacity      = CameraComponent::kSlotCapacity;   ///< 世界相机槽上限（fail-fast）
-        static constexpr uint32_t kFrameSlotCount    = HGL_FRAME_SLOT_TOTAL;             ///< per-frame 帧槽数
-        static constexpr uint32_t kRowCount          = kSlotCapacity * kFrameSlotCount;  ///< 行空间（= 128）
+        /// 相机行不再乘全局帧槽：世界内相机槽直接对应一行（视图/提交使用自己的快照）。
+        static constexpr uint32_t kFrameSlotCount    = 1u;
+        static constexpr uint32_t kRowCount          = kSlotCapacity;
         static constexpr uint32_t kDefaultCameraSlot = CameraComponent::kDefaultSlot;    ///< 0 号槽 = 本世界默认相机专属
         static constexpr uint32_t INVALID_SLOT       = CameraComponent::kInvalidSlot;    ///< 未分配（≠ 0）
 
@@ -54,10 +55,10 @@ namespace hgl::ecs
         /// 合法槽号判定（写入 / 读取 / 行号算术的统一入口）
         static constexpr bool IsValidSlot(const uint32_t slot) { return slot < kSlotCapacity; }
 
-        /// 行号 = 相机槽 × 帧槽总数 + 帧槽
-        static constexpr uint32_t CameraRow(const uint32_t camera_slot, const uint32_t frame_slot)
+        /// 行号 = 相机槽（帧槽参数仅为过渡期调用兼容，不参与索引）
+        static constexpr uint32_t CameraRow(const uint32_t camera_slot, const uint32_t /*frame_slot*/ = 0u)
         {
-            return camera_slot * kFrameSlotCount + frame_slot;
+            return camera_slot;
         }
 
     public:

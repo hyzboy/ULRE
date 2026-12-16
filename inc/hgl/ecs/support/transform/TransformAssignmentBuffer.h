@@ -126,10 +126,7 @@ namespace hgl::ecs
         /// Shadow 的独立当前帧展开矩阵段基址。
         uint32_t GetModelExpansionShadowBaseIndex() const;
 
-        // 展开段的帧槽份数按 HGL_L2W_RING_FRAMES 算，而基址按 ring 的 frame_index 算 ⇒
-        // 两者必须同深，否则基址会越出缓冲（A5 已关闭这个不等：环深 == 帧槽总数）。
-        static_assert(HGL_L2W_RING_FRAMES == HGL_FRAME_SLOT_TOTAL,
-                      "展开段行数与帧槽必须同深（HGL_L2W_RING_FRAMES != HGL_FRAME_SLOT_TOTAL）");
+        // 展开段份数跟随世界自己的 L2W ring 深度（见 RingLayout::GetRingFrameCount）。
 
         void WriteStaticDirtyIndices(const TransformDataStorage& storage,
                          const ValueArray<TransformDataStorage::HandleID>& handles,

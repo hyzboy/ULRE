@@ -26,11 +26,9 @@ SwapchainRenderTarget::SwapchainRenderTarget(
     Swapchain* sc,
     SwapchainFrameSync* slots,
     uint32_t slot_cnt)
-    : IRenderTarget(dev, sc->extent)
+    : MultiFrameRenderTarget(dev, sc->extent, slot_cnt)
     , swapchain(sc)
     , sync_slots(slots)
-    , slot_count(slot_cnt)
-    , current_slot(0)
     , acquired_image(0)
 {
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -62,6 +60,14 @@ SwapchainRenderTarget::SwapchainRenderTarget(
 /// 需要时（主帧提交 signal / 离屏 prepass 询问 GetMainLane）才建。
 /// 车道是**单调递增值**：等"最新值"即可覆盖所有更早的在途主帧（同队列提交序 ⇒
 /// 值 N 完成蕴含 N-1… 已完成）⇒ 单个 timeline 车道足以保护跨帧共享的阴影纹理。
+Queue *SwapchainRenderTarget::GetFrameQueue(const uint32_t frame) const
+{
+    if(!sync_slots || frame>=slot_count)
+        return nullptr;
+
+    return sync_slots[frame].queue;
+}
+
 Semaphore *SwapchainRenderTarget::EnsureMainLane()
 {
     if (main_lane)
@@ -114,136 +120,6 @@ void SwapchainRenderTarget::CommitMainLaneSignalValue(const uint64_t value)
     main_lane_value = value;
 }
 
-CommandOwner SwapchainRenderTarget::TxOwner()
-{
-    if(tx_owner_id==0u)
-        tx_owner_id = TxAuditNextOwnerId();   // 从 1 起号，0 表示「无」
-
-    CommandOwner owner;
-    owner.id         = tx_owner_id;
-    owner.generation = tx_owner_gen;
-    return owner;
-}
-
-bool SwapchainRenderTarget::TxEnsure()
-{
-    if(txs && tx_slot_cap==slot_count)
-        return(true);
-
-    TxDestroy();
-
-    if(slot_count==0)
-        return(false);
-
-    txs = new FrameSubmission[slot_count];
-    tx_slot_cap = slot_count;
-    TxAuditAddLive((int64_t)slot_count);
-
-    if(tx_owner_id==0u)
-        tx_owner_id = TxAuditNextOwnerId();
-
-    // 重建数组即换代：上一代的 CommandOwner 不再能确认丢弃（防 ABA）
-    ++tx_owner_gen;
-    return(true);
-}
-
-bool SwapchainRenderTarget::TxRetireActiveRefs(FrameSubmission &tx,const char *why)
-{
-    for(int i=0;i<(int)kFrameSubmissionMaxRefs;i++)
-    {
-        const FrameSubmission::ResourceRef *ref = tx.PeekSlot(i);
-        if(!ref||!ref->active)
-            continue;
-
-        const ResourceIdentity key = ref->key;
-
-        const FrameDiag bd = tx.BeginRetire(key);
-        if(!bd.Ok())
-        {
-            LogError("[WSI] TxRetireActiveRefs BeginRetire 失败 domain=%llu kind=%u idx=%u gen=%u "
-                     "status=%s reason=%s (%s)",
-                     (unsigned long long)key.HighWord(),(unsigned)key.Kind(),(unsigned)key.Index(),key.Generation(),
-                     FrameSubmitStatusName(bd.status),bd.reason,why);
-            return(false);
-        }
-
-        ResourceLease lease;
-        lease.slot  = (uint32_t)i+1u;
-        lease.epoch = ref->epoch;
-
-        const RetireGateResult gate = tx.QueryRetireGate(lease);
-        if(!gate.IsReady())
-        {
-            LogError("[WSI] TxRetireActiveRefs 退休门未就绪 domain=%llu kind=%u idx=%u gen=%u "
-                     "gate=%s reason=%s pending_deps=%u bound=%u first_serial=%llu (%s)",
-                     (unsigned long long)key.HighWord(),(unsigned)key.Kind(),(unsigned)key.Index(),key.Generation(),
-                     RetireGateStatusName(gate.status),gate.reason,gate.pending_deps,gate.bound_count,
-                     (unsigned long long)gate.first_pending_serial,why);
-            return(false);
-        }
-
-        const FrameDiag cd = tx.ConfirmPayloadReleased(key);
-        if(!cd.Ok())
-        {
-            LogError("[WSI] TxRetireActiveRefs ConfirmPayloadReleased 失败 domain=%llu kind=%u idx=%u "
-                     "status=%s reason=%s (%s)",
-                     (unsigned long long)key.HighWord(),(unsigned)key.Kind(),(unsigned)key.Index(),FrameSubmitStatusName(cd.status),cd.reason,why);
-            return(false);
-        }
-
-        TxAuditAddRefs(-1);
-    }
-
-    return(tx.GetActiveRefCount()==0u);
-}
-
-bool SwapchainRenderTarget::TxProveSubmitted(uint32_t slot,const char *why)
-{
-    if(!txs||slot>=tx_slot_cap)
-        return(false);
-
-    FrameSubmission &tx = txs[slot];
-
-    /* 完成证明：调用方刚等过 `sync_slots[slot].queue` 的 last-submit fence。
-     * 每个交换链槽绑定**自己的**队列（SwapchainModule 按槽建队列），该队列的提交序号
-     * 单调递增且串行执行 ⇒ 比最近一次更早的依赖同样已完成（离屏 R3-C 同一论证）。
-     * 跨队列依赖在这里判不出来（我们没有等那条队列）⇒ 交由调用方硬阻塞。 */
-    const Queue *queue = sync_slots[slot].queue;
-    const uint64_t      qid  = queue ? queue->GetInstanceId() : 0u;
-
-    if(qid==0u)
-    {
-        LogError("[WSI] 槽缺少队列,无法证明完成 slot=%u (%s)",slot,why);
-        return(false);
-    }
-
-    hgl::ValueArray<DependencySnapshot> deps;
-    const int dep_count = tx.CollectDependencies(deps);
-
-    for(int i=0;i<dep_count;i++)
-    {
-        if(deps[i].queue_instance!=qid)
-        {
-            LogError("[WSI] 存在外来队列依赖 slot=%u dep_queue=%llu 本槽队列=%llu serial=%llu ⇒ 无法证明 (%s)",
-                     slot,(unsigned long long)deps[i].queue_instance,(unsigned long long)qid,
-                     (unsigned long long)deps[i].token.submit_serial,why);
-            return(false);
-        }
-
-        const FrameDiag rd = tx.ReportCompletion(qid,deps[i].token.submit_serial,
-                                                 DependencyCompletion::Complete);
-        if(!rd.Ok())
-        {
-            LogError("[WSI] ReportCompletion 被拒 slot=%u serial=%llu status=%s reason=%s",
-                     slot,(unsigned long long)deps[i].token.submit_serial,
-                     FrameSubmitStatusName(rd.status),rd.reason);
-            return(false);
-        }
-    }
-
-    return TxRetireActiveRefs(tx,why);
-}
-
 bool SwapchainRenderTarget::TxConvergeUseSet(RenderCmdBuffer *cmd,const char *why)
 {
     if(!cmd)
@@ -258,96 +134,6 @@ bool SwapchainRenderTarget::TxConvergeUseSet(RenderCmdBuffer *cmd,const char *wh
     }
 
     return(true);
-}
-
-bool SwapchainRenderTarget::TxConvergeForReuse(uint32_t slot)
-{
-    if(!txs||slot>=tx_slot_cap)
-        return(false);
-
-    FrameSubmission &tx = txs[slot];
-    const FrameSubmissionState st = tx.GetState();
-
-    if(st==FrameSubmissionState::Invalid)
-        return(true);            // 该槽尚未使用过（首帧）
-
-    if(st==FrameSubmissionState::Retired||st==FrameSubmissionState::DiscardConfirmed)
-        return(true);            // 已收敛，可直接重开
-
-    if(tx.IsFrozen())
-    {
-        // 冻结只能来自 Unknown/DeviceLost/未收敛关闭：引用永不退休 ⇒ 本槽必须硬阻塞，
-        // 否则会在 GPU 仍可能触碰的 image 上重录（恢复路径 = 重建交换链）。
-        AnsiString line;
-        tx.AppendReportLine(line);
-        LogError("[WSI] BeginRender 事务冻结⇒硬阻塞该槽 slot=%u state=%s reason=%s | %s",
-                 slot,FrameSubmissionStateName(st),tx.GetLastDiag().reason,line.c_str());
-        return(false);
-    }
-
-    if(st==FrameSubmissionState::Quarantined)
-    {
-        AnsiString line;
-        tx.AppendReportLine(line);
-        LogError("[WSI] BeginRender 事务已隔离⇒硬阻塞该槽 slot=%u | %s",slot,line.c_str());
-        return(false);
-    }
-
-    if(st==FrameSubmissionState::Submitted)
-    {
-        // NextFrame() 第 1 步刚等过本槽队列的 fence（跨槽持有者在其第 3 步等过）⇒ 证明成立
-        if(!TxProveSubmitted(slot,"slot-reuse"))
-        {
-            AnsiString line;
-            tx.AppendReportLine(line);
-            LogError("[WSI] BeginRender 引用未能退休⇒硬阻塞该槽 slot=%u | %s",slot,line.c_str());
-            return(false);
-        }
-
-        return(true);
-    }
-
-    // Open / Recording / Recorded / SubmitPrepared / DiscardPending：命令确定未提交
-    // ⇒ 走丢弃协议（§4.6）。确认延到「本槽 vkBeginCommandBuffer 成功」之后。
-    if(st==FrameSubmissionState::DiscardPending)
-        return(true);            // 已请求，等重置证据
-
-    const FrameDiag dd = tx.RequestDiscard("slot-reuse-unsubmitted");
-    if(!dd.Ok())
-    {
-        LogError("[WSI] BeginRender RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
-                 slot,FrameSubmissionStateName(st),FrameSubmitStatusName(dd.status),dd.reason);
-        return(false);
-    }
-
-    if(dd.status==FrameSubmitStatus::Ok)
-        TxAuditAddDiscards(1);              // Already（已在排队）不重复计数
-    return(true);
-}
-
-void SwapchainRenderTarget::TxConfirmPendingDiscard(uint32_t slot)
-{
-    if(!txs||slot>=tx_slot_cap)
-        return;
-
-    FrameSubmission &tx = txs[slot];
-    if(tx.GetState()!=FrameSubmissionState::DiscardPending)
-        return;
-
-    // 依据：vkBeginCommandBuffer 成功 ⇒ 该命令缓冲此前的录制内容已被重置且从未提交
-    //（RenderCmdBuffer::Begin 只在 vkBeginCommandBuffer 成功时置 cmd_begin）。
-    const FrameDiag cd = tx.ConfirmDiscard(TxOwner(),"cmdbuf-reset");
-    if(!cd.Ok())
-    {
-        LogError("[WSI] TxConfirmPendingDiscard 失败 slot=%u status=%s reason=%s",
-                 slot,FrameSubmitStatusName(cd.status),cd.reason);
-        return;
-    }
-
-    if(cd.status==FrameSubmitStatus::Ok)
-        TxAuditAddDiscards(-1);
-    if(cd.identity>0u)
-        TxAuditAddRefs(-(int64_t)cd.identity);   // diag.identity = 本次释放的引用数
 }
 
 void SwapchainRenderTarget::TxOpen(uint32_t slot)
@@ -582,57 +368,6 @@ int SwapchainRenderTarget::MergeAdvisoryBufferLeases(const SwapchainAdvisoryBuff
     return merged;
 }
 
-void SwapchainRenderTarget::TxMarkEnd(bool ended,const char *why)
-{
-    if(!txs||current_slot>=tx_slot_cap)
-        return;
-
-    FrameSubmission &tx = txs[current_slot];
-
-    if(ended)
-    {
-        const FrameDiag md = tx.MarkRecorded(TxOwner());
-        if(!md.Ok())
-        {
-            LogError("[WSI] TxMarkEnd MarkRecorded 失败 slot=%u state=%s status=%s reason=%s",
-                     current_slot,FrameSubmissionStateName(tx.GetState()),
-                     FrameSubmitStatusName(md.status),md.reason);
-        }
-        return;
-    }
-
-    // vkEndCommandBuffer 失败：命令缓冲状态不可信，也不能当作「已录制」。请求丢弃，
-    // 确认延到下一次 vkBeginCommandBuffer 成功（或析构）。
-    const FrameDiag dd = tx.RequestDiscard(why?why:"end-failed");
-    if(dd.status==FrameSubmitStatus::Ok)
-        TxAuditAddDiscards(1);
-    else if(dd.status!=FrameSubmitStatus::Already)
-    {
-        LogError("[WSI] TxMarkEnd RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
-                 current_slot,FrameSubmissionStateName(tx.GetState()),
-                 FrameSubmitStatusName(dd.status),dd.reason);
-    }
-}
-
-void SwapchainRenderTarget::TxRetireSubmittedSlots(const char *why)
-{
-    if(!txs)
-        return;
-
-    for(uint32_t slot=0;slot<tx_slot_cap;slot++)
-    {
-        if(txs[slot].GetState()!=FrameSubmissionState::Submitted)
-            continue;
-
-        if(!TxProveSubmitted(slot,why))
-        {
-            AnsiString line;
-            txs[slot].AppendReportLine(line);
-            LogWarning("[WSI] 排空后仍未退休 slot=%u（下次复用该槽时重试）| %s",slot,line.c_str());
-        }
-    }
-}
-
 void SwapchainRenderTarget::TxYieldImageHolders()
 {
     if(!txs||!swapchain||!swapchain->sc_image||acquired_image>=swapchain->image_count)
@@ -679,93 +414,6 @@ void SwapchainRenderTarget::TxYieldImageHolders()
         if(!TxProveSubmitted(slot,"image-reacquire"))
             LogWarning("[WSI] 该 image 的原持有槽未能退休 slot=%u 本槽=%u ⇒ 本帧将被独占阻塞",
                        slot,current_slot);
-    }
-}
-
-void SwapchainRenderTarget::TxRetireAll(const char *proof)
-{
-    if(!txs)
-        return;
-
-    const char *why = proof ? proof : "device-idle";
-
-    for(uint32_t slot=0;slot<tx_slot_cap;slot++)
-    {
-        FrameSubmission &tx = txs[slot];
-        const FrameSubmissionState st = tx.GetState();
-
-        if(st==FrameSubmissionState::Invalid||st==FrameSubmissionState::Retired||
-           st==FrameSubmissionState::DiscardConfirmed)
-            continue;
-
-        if(tx.IsFrozen()||st==FrameSubmissionState::Quarantined)
-        {
-            AnsiString line;
-            tx.AppendReportLine(line);
-            LogError("[WSI] 析构 事务无法收敛（冻结/隔离）slot=%u state=%s | %s",
-                     slot,FrameSubmissionStateName(st),line.c_str());
-            continue;
-        }
-
-        if(st==FrameSubmissionState::Submitted)
-        {
-            // 设备已静默 ⇒ 各队列的提交都已完成；但外来依赖的 serial 归属仍按同一
-            // 队列口径写，证明不了就保留事实（不凭空销账）。
-            const Queue *queue = sync_slots[slot].queue;
-            const uint64_t      qid  = queue ? queue->GetInstanceId() : 0u;
-            bool                proven = true;
-
-            hgl::ValueArray<DependencySnapshot> deps;
-            const int dep_count = tx.CollectDependencies(deps);
-
-            for(int i=0;proven && i<dep_count;i++)
-            {
-                if(deps[i].queue_instance!=qid)
-                {
-                    LogError("[WSI] 析构 存在外来队列依赖 slot=%u dep_queue=%llu (%s)",
-                             slot,(unsigned long long)deps[i].queue_instance,why);
-                    proven = false;
-                    break;
-                }
-
-                proven = tx.ReportCompletion(qid,deps[i].token.submit_serial,
-                                             DependencyCompletion::Complete).Ok();
-            }
-
-            if(proven)
-                proven = TxRetireActiveRefs(tx,why);
-
-            if(!proven)
-            {
-                AnsiString line;
-                tx.AppendReportLine(line);
-                LogError("[WSI] 析构 引用未退休 slot=%u | %s",slot,line.c_str());
-            }
-            continue;
-        }
-
-        // 未提交：设备已静默 ⇒ 命令缓冲不可能再被提交；随交换链销毁即「命令已丢弃」的证据
-        const FrameDiag dd = tx.RequestDiscard("rt-destroy-unsubmitted");
-        if(!dd.Ok())
-        {
-            LogError("[WSI] 析构 RequestDiscard 失败 slot=%u state=%s status=%s reason=%s",
-                     slot,FrameSubmissionStateName(tx.GetState()),
-                     FrameSubmitStatusName(dd.status),dd.reason);
-            continue;
-        }
-
-        const FrameDiag cd = tx.ConfirmDiscard(TxOwner(),"rt-destroy");
-        if(!cd.Ok())
-        {
-            LogError("[WSI] 析构 ConfirmDiscard 失败 slot=%u status=%s reason=%s",
-                     slot,FrameSubmitStatusName(cd.status),cd.reason);
-            continue;
-        }
-
-        if(cd.status==FrameSubmitStatus::Ok)
-            TxAuditAddDiscards(-1);
-        if(cd.identity>0u)
-            TxAuditAddRefs(-(int64_t)cd.identity);
     }
 }
 
@@ -830,37 +478,6 @@ bool SwapchainRenderTarget::ConvergeCommandUsesForClose(const char *why)
     }
 
     return(ok);
-}
-
-void SwapchainRenderTarget::TxDestroy(){
-    if(!txs)
-        return;
-
-    int64_t residual = 0;
-
-    for(uint32_t slot=0;slot<tx_slot_cap;slot++)
-    {
-        FrameSubmission &tx = txs[slot];
-
-        residual += (int64_t)tx.GetActiveRefCount();
-
-        if(tx.GetState()==FrameSubmissionState::DiscardPending)
-            TxAuditAddDiscards(-1);
-
-        tx.Close();   // 仍有活跃引用时按契约隔离 + 警告（不隐式释放）
-    }
-
-    if(residual>0)
-    {
-        // 未收敛就销毁：引用计数必须扣平，否则审计数永远挂着不属于任何事务的份额。
-        // 事实本身已经由上面 Close() 的警告暴露。
-        TxAuditAddRefs(-residual);
-    }
-
-    delete[] txs;
-    txs = nullptr;
-    TxAuditAddLive(-(int64_t)tx_slot_cap);
-    tx_slot_cap = 0;
 }
 
 SwapchainRenderTarget::~SwapchainRenderTarget()
@@ -1569,7 +1186,7 @@ void SwapchainRenderTarget::EndRender()
     /* R3-D：录制结束的结果要进事务。成功 ⇒ MarkRecorded（Submit 才允许 PrepareSubmit）；
      * 失败 ⇒ 请求丢弃（命令缓冲状态不可信，绝不能当作「已录制」提交出去）。 */
     const bool ended = cb->End();
-    TxMarkEnd(ended,ended ? nullptr : "end-failed");
+    TxMarkEnd(current_slot,ended,ended ? nullptr : "end-failed");
 }
 
 }//namespace hgl::vk

@@ -154,14 +154,15 @@ namespace hgl::ecs
                                            const uint32_t frame_slot,
                                            const graph::CameraInfo &info)
     {
-        if (camera_slot >= kSlotCapacity || frame_slot >= kFrameSlotCount)
+        (void)frame_slot;
+        if (camera_slot >= kSlotCapacity)
         {
-            GLogError("[CameraInfoStorage] WriteCameraRow 越界：camera_slot=%u frame_slot=%u（上限 %u x %u）",
-                      camera_slot, frame_slot, kSlotCapacity, kFrameSlotCount);
+            GLogError("[CameraInfoStorage] WriteCameraRow 越界：camera_slot=%u（上限 %u）",
+                      camera_slot, kSlotCapacity);
             return false;
         }
 
-        const uint32_t row = CameraRow(camera_slot, frame_slot);
+        const uint32_t row = CameraRow(camera_slot);
 
         void *dst = pool.RowCPU(row);
         if (!dst || pool.GetRowBytes() < sizeof(graph::CameraInfo))
@@ -177,10 +178,11 @@ namespace hgl::ecs
     const graph::CameraInfo *CameraInfoStorage::GetCameraRow(const uint32_t camera_slot,
                                                              const uint32_t frame_slot) const
     {
-        if (camera_slot >= kSlotCapacity || frame_slot >= kFrameSlotCount)
+        (void)frame_slot;
+        if (camera_slot >= kSlotCapacity)
             return nullptr;
 
-        const uint32_t row = CameraRow(camera_slot, frame_slot);
+        const uint32_t row = CameraRow(camera_slot);
 
         return static_cast<const graph::CameraInfo *>(pool.RowCPU(row));
     }

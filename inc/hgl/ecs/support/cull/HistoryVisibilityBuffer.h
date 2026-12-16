@@ -45,10 +45,10 @@ namespace hgl::ecs
         uint32_t GetRingSlot(uint32_t frame_serial) const;
 
         hgl::ValueArray<CullDiagnosticIdentity> visible_;
-        hgl::ValueArray<CullDiagnosticIdentity> ring_[HGL_FRAME_SLOT_TOTAL];
-        uint32_t ring_world_[HGL_FRAME_SLOT_TOTAL] = {};
-        uint32_t ring_frame_[HGL_FRAME_SLOT_TOTAL] = {};
-        bool ring_valid_[HGL_FRAME_SLOT_TOTAL] = {};
+        hgl::ValueArray<CullDiagnosticIdentity> ring_[2];
+        uint32_t ring_world_[2] = {};
+        uint32_t ring_frame_[2] = {};
+        bool ring_valid_[2] = {};
         uint32_t world_id_ = 0u;
         uint32_t frame_serial_ = 0u;
         bool valid_ = false;

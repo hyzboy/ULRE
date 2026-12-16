@@ -417,8 +417,7 @@ namespace hgl::ecs
                 scene::GraphicsContext *addr_gc =
                     render_context ? render_context->GetGraphicsContext() : nullptr;
                 const uint64_t addr_global_addresses =
-                    addr_gc ? addr_gc->GetGlobalAddressesAddress(
-                                  scene::GlobalAddressesSlotFromCameraRow(camera_row)) : 0;
+                    addr_gc ? addr_gc->GetGlobalAddressesAddress() : 0;
 
                 const MaterialBatch::GpuSlice &slice =
                     owner_batch->GetGpuSlice(cur_pass_index);

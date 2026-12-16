@@ -3,7 +3,6 @@
 #include<hgl/scene/SceneIncludes.h>
 
 #include<hgl/scene/module/GraphModule.h>
-#include<hgl/scene/module/OffscreenSlotBands.h>
 #include<hgl/scene/render/RenderTargetDesc.h>
 #include<hgl/scene/asset/RenderTargetAsset.h>
 #include<hgl/core/GenerationalSlotMap.h>
@@ -123,8 +122,6 @@ public:
         vk::IRenderTarget    *rt=nullptr;
         RenderTargetHandle handle;                                        ///<代际身份（槽表载荷 = rt 本身）
         RenderTargetDesc desc;
-        uint32_t         slot_base  = OffscreenSlotBands::kInvalidBase;  ///<本 RT 占用的数据槽带起点
-        uint32_t         slot_count = 0;                                 ///<带内槽数（Destroy 归还用）
         /// RT-1：已受理的退休请求。管理器对这一条负有**重试责任** —— 借用归零、
         /// 或拿到可判定凭据后必须由泵推进，调用方不再有第二次机会。
         bool             retire_requested = false;
@@ -201,11 +198,6 @@ private:
     /// 「我手里的指针还指向同一个目标吗」，resize/重建后同址复用会静默画错。
     RenderTargetSlotMap target_slots;
 
-    /// 离屏 RT 的 per-frame 数据槽带分配器（主帧槽之上整带分配，见 RenderOptions.h）。
-    /// first-fit 分配 + `Destroy` 归还 ⇒ 带随 RT 生命周期回收（历史只增游标让 CSM
-    /// 一次 Enable 即耗尽 4 带、二次 Enable 必越界——遗留缺陷 C3① 的根因，勿复活游标）。
-    OffscreenSlotBands slot_bands;
-
     /// RT-2：GPU 在飞保活的延迟退休队列。销毁不再用同步 `WaitIdle` 打断整个设备，
     /// 而是「身份立即失效 + 凭据完成证明到位后回收」。owner 恒为本管理器。
     vk::DeferredRetirementQueue retired_targets_;
@@ -213,7 +205,7 @@ private:
     /// 已受理但因「暂无可判定凭据」而等待的条目数（诊断与关闭报告用）。
     uint32_t retire_requested_count_ = 0;
 
-    /// 统一物理回收：归还槽带、解绑并销毁附件纹理、摘除登记、销毁目标本身。
+    /// 统一物理回收：解绑并销毁附件纹理、摘除登记、销毁目标本身。
     /// 三条路径（立即 / 泵 / 关闭）共用这一处顺序。
     bool ReleaseTargetEntry(vk::IRenderTarget *rt);
 
@@ -279,7 +271,8 @@ public: // 创建
                                              const AnsiString &name,
                                              const vk::FramebufferInfo *fbi,
                                              const uint32_t slot_count=1,
-                                             const bool register_debug_capture=true);
+                                             const bool register_debug_capture=true,
+                                             const bool per_frame_attachments=false);
 
 public: // 生命周期
 

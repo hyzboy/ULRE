@@ -24,8 +24,7 @@ namespace hgl::scene
      *（主世界 + `OffscreenWorld` 子世界）。把它们放进全局表只能表达"最后一个世界"的地址
      * ⇒ 多世界同帧互踩（历史事故：L2W 曾注册进设备级全局域，第二个世界注册时静默顶掉第一个）。
      *
-     * 表按 **HGL_FRAME_SLOT_TOTAL 多份**（每帧只写本帧槽），pc_root 随之指向本帧槽的表地址，
-     * 与 GlobalAddresses 的槽机制同形（槽地址 = 基址 + 槽号 × 步长）。
+     * 世界地址表为单版本；CPU 更新前等待旧提交完成，pc_root 指向该单份表地址。
      */
     struct HGL_SSBO_BDA WorldAddresses
     {
@@ -62,8 +61,8 @@ namespace hgl::scene
         uint64_t addr_bone_offset_out = 0;        // 逐实例骨骼调色板偏移输出（world-private；u32/实例，按 inst_row 索引）
     };
 
-    /// 表槽数 = per-frame 槽总数（每帧写自己那一槽）。
-    inline constexpr uint32_t kWorldAddressesSlotCount = HGL_FRAME_SLOT_TOTAL;
+    /// 世界地址表单份：单版本世界数据在同一提交内只读，旧提交完成前由 CPU 侧等待保护。
+    inline constexpr uint32_t kWorldAddressesSlotCount = 1u;
 
     /// 槽步长：与 GlobalAddresses 同形（**上界**，不是 sizeof；16B 对齐 + 留余量）。
     inline constexpr uint32_t kWorldAddressesSlotStride = 128;
@@ -73,9 +72,4 @@ namespace hgl::scene
     static_assert(kWorldAddressesSlotStride % 16 == 0,
                   "槽步长必须 16B 对齐（buffer_reference_align=16 的取址要求）");
 
-    /// 相机行号 → 帧槽号：行号 = 相机槽 × 槽总数 + 槽（等价于 row % 槽总数）。
-    inline constexpr uint32_t WorldAddressesSlotFromCameraRow(const uint32_t camera_row)
-    {
-        return camera_row % kWorldAddressesSlotCount;
-    }
 }

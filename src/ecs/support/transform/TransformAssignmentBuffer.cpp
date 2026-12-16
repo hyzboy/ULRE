@@ -130,7 +130,7 @@ namespace hgl::ecs
         , max_dynamic_rows(max_dynamic_rows)
         , transform_buffer_max_count(0)
         , transform_buffer(nullptr)
-        , ring_layout(ring_frames ? ring_frames : HGL_L2W_RING_FRAMES)
+        , ring_layout(ring_frames ? ring_frames : vk::RingLayout::kDefaultRingFrames)
     {
         if (buffer_manager)
         {
@@ -341,8 +341,8 @@ namespace hgl::ecs
 
         // T3.1：末尾再接**展开段**（每帧槽 `kModelExpansionRowsPerSlot` 行）——GPU 模型展开
         // 写合成矩阵的地方。行号口径见 GetModelExpansionBaseIndex()（同一算式 ⇒ 不漂移）。
-        // 份数用 HGL_L2W_RING_FRAMES：A5 起它与 HGL_FRAME_SLOT_TOTAL 恒等（下方 static_assert 兜底）。
-        row_count += kModelExpansionRowsPerSlot * uint32_t(HGL_L2W_RING_FRAMES);
+        // 份数跟随世界自己的 L2W 版本环深度，与全局帧槽无关。
+        row_count += kModelExpansionRowsPerSlot * ring_layout.GetRingFrameCount();
 
         if (MaxTransformCount && row_count > MaxTransformCount)
         {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include<hgl/vk/VKRenderTarget.h>
+#include<hgl/vk/VKMultiFrameRenderTarget.h>
 #include<hgl/vk/VKFrameSubmission.h>
 #include<hgl/vk/UploadLaneProvider.h>
 #include<hgl/vk/VKSwapchain.h>
@@ -48,15 +48,13 @@ struct SwapchainAdvisoryBufferLease
  * Frame-slot index (current_slot) and acquired swapchain image index (acquired_image) are
  * tracked independently so out-of-order image returns are handled correctly.
  */
-class SwapchainRenderTarget : public IRenderTarget
+class SwapchainRenderTarget : public MultiFrameRenderTarget
 {
     OBJECT_LOGGER
 
     Swapchain*          swapchain           = nullptr;
     PresentInfo         present_info;
 
-    uint32_t            slot_count          = 0;        ///< Number of in-flight frame slots
-    uint32_t            current_slot        = 0;        ///< Which slot is being processed this frame
     uint32_t            acquired_image      = 0;        ///< Image index from vkAcquireNextImageKHR
     bool                fatal_sync_error    = false;    ///< Stop WSI reuse after device loss / failed submit
 
@@ -87,27 +85,6 @@ class SwapchainRenderTarget : public IRenderTarget
     /// 帧内回读钩子（一次性；见 SetInFrameReadbackHook）
     std::function<void()> in_frame_readback_hook;
 
-    /* ── R3-D：交换链帧提交事务（§4.4/§4.6）───────────────────────────────
-     * 与离屏 `RenderTargetData`（R3-C）同一契约、同一实现模式、**同一套审计计数**
-     *（`TxAudit*`，见 VKFrameSubmission.h）。审计必须合并：关闭报告只有设备级的
-     * `rt_refs/rt_discards/rt_live` 三个口径，若两条路径各记各的，「离屏归零」会
-     * 掩盖「交换链仍有未退休引用」这种缺陷（A7 的正反面）。
-     *
-     * 槽位 = WSI 在途帧槽（`sync_slots`，== swapchain image_count）：一帧一个事务，
-     * 覆盖「acquire → begin → record → submit → present → 复用」整条链。
-     * 资源引用 = 本次 acquire 到的那个 image 的 color（`ResourceUsage::Present`）
-     * 与 depth（`ResourceUsage::Write`）——**按 image 取键**而非按槽，因为
-     * `current_slot` 与 `acquired_image` 独立推进（乱序返回），同一 image 可能被
-     * 不同槽先后使用。
-     *
-     * 关键红线：present 的成败/交换链重建**绝不改写**事务的「已提交」事实（A3）。
-     */
-    FrameSubmission *txs           = nullptr;
-    uint32_t         tx_slot_cap   = 0;   ///< 已分配事务对象数（== slot_count）
-    uint32_t         tx_frame_refs = 0;   ///< 本帧 TxOpen 期望/已获取的引用数
-    uint64_t         tx_frame_serial = 0; ///< 本 RT 自己的帧序号（非 submission serial）
-    uint64_t         tx_owner_id   = 0;   ///< 命令归属 id（换链/重建后换代）
-    uint32_t         tx_owner_gen  = 0;   ///< 命令归属代际（提升使旧租约失效）
     /// 本帧从 `FramePassScheduler` 建议性并入的租约数 / 被拒绝数（仅记账，见 MergeAdvisoryLeases）
     uint32_t         tx_merged_leases = 0;
     uint32_t         tx_refused_leases = 0;
@@ -121,31 +98,16 @@ class SwapchainRenderTarget : public IRenderTarget
     /// 最近一次 `vkQueuePresentKHR` 是否成功（与队列提交分开记账）
     bool             last_present_ok = false;
 
-    /// 惰性建立/重建事务槽（换链后 `slot_count` 变化 ⇒ 先销毁再重建，代际 +1）
-    bool             TxEnsure();
-    /// 槽复用前的收敛（等价 R3-C：已提交⇒同队列证明后退休；未提交⇒请求丢弃）
-    bool             TxConvergeForReuse(uint32_t slot);
-    /// 用「本槽队列的 last-submit fence 已等待」证明依赖完成并退休引用（false ⇒ 须硬阻塞）
-    bool             TxProveSubmitted(uint32_t slot,const char *why);
     /// 按 image 命令自身的 token 收敛，不能用独立推进的 sync slot 事务替代证据。
     bool             TxConvergeUseSet(RenderCmdBuffer *cmd,const char *why);
-    /// 全槽排空后顺手退休所有已提交槽（只动 Submitted，未提交的没有丢弃证据）
-    void             TxRetireSubmittedSlots(const char *why);
     /// 让「本帧这张 image」上仍持有引用的其它槽先收敛（乱序 acquire 时必然需要）
     void             TxYieldImageHolders();
     /// begin-record 之前开事务并 acquire 本帧 color/depth 引用
     void             TxOpen(uint32_t slot);
-    /// 逐引用过退休门并确认释放（返回是否已全部退休）
-    bool             TxRetireActiveRefs(FrameSubmission &tx,const char *why);
-    /// `vkBeginCommandBuffer` 成功 = 「旧命令已丢弃」的证据
-    void             TxConfirmPendingDiscard(uint32_t slot);
-    /// `EndRender` 结果：成功 ⇒ MarkRecorded；失败 ⇒ 请求丢弃
-    void             TxMarkEnd(bool ended,const char *why);
-    /// 设备静默/全槽排空后收敛全部槽（销毁路径的证据落地点）
-    void             TxRetireAll(const char *proof);
-    void             TxDestroy();
-    CommandOwner TxOwner();
     friend class ::hgl::scene::SwapchainModule;
+
+    Queue *GetFrameQueue(const uint32_t frame) const override;
+    const char *GetTxLogTag() const override { return "WSI"; }
 
     SwapchainRenderTarget(Device* dev,
                           Swapchain* sc,
@@ -316,19 +278,13 @@ public:
     /// 最近一次 present 是否成功（与队列提交分离，A3）
     bool                LastPresentOk() const override { return last_present_ok; }
 
-    /// 槽 `current_slot` 正在使用的事务（未建立时 nullptr）。只读用途：审计/调试桥。
-    FrameSubmission*    GetTx() { return (txs && current_slot<tx_slot_cap)? &txs[current_slot] : nullptr; }
-
     bool                WaitQueue()                          override;
     bool                WaitFence()                          override;
 
     RenderCmdBuffer*    BeginRender()                        override;
     void                EndRender()                          override;
 
-    uint32_t            GetCurrentFrameIndex()  const       override { return acquired_image; }
-    /// per-frame 数据槽总数：主帧槽与离屏槽共用同一段索引空间（见 RenderOptions.h），
-    /// ring 类缓冲一律按它分配；本 RT 自己的在途槽数是 slot_count（= image_count）。
-    uint32_t            GetFrameCount()         const       override { return HGL_FRAME_SLOT_TOTAL; }
+    uint32_t            GetSwapchainImageIndex() const override { return acquired_image; }
 
 };//class SwapchainRenderTarget
 

@@ -144,7 +144,7 @@ namespace hgl
             // 所以这里不缓存快照。sky / shadow 地址按它写本世界地址表。
             render_environment.ResetEnvProfile();
 
-            // 世界私有相机行存储（相机 = 世界级观察者数据）：16 槽 × HGL_FRAME_SLOT_TOTAL 帧槽，
+            // 世界私有相机行存储（相机 = 世界级观察者数据）：16 槽单版本，
             // 0 号槽恒为本世界默认相机。定稿见 doc/world-addresses-and-camera-model-plan.md §2。
             if (!render_data.InitializeDeviceResources(device, GetName()))
             {
