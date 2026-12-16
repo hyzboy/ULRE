@@ -34,11 +34,20 @@
 
 C4 基础缓存：卡片批次纳入静态阴影快照（实例数据、纹理就绪/内容版本、启用状态和卡片配置变化推进静态版本），卡片使用自己的缓冲与宽高并跳过小物体剔除；主光方向变化现在也失效静态级联，避免旧朝向或旧太阳方向的静态深度残留。`TestCardShadowGPU` 已验证禁用清空与重启用恢复；3D 模型实体路径和完整缓存矩阵仍待补齐。
 
-## E1 已执行的 GPU 算法原型
+## E1 已执行的真实光栅 GPU 原型与预算
 
-新增 `ShaderLibrary/compute/card_shadow_layers_probe.glsl` 和 `TestCardShadowLayersGPU`：在真实 Vulkan 设备上传 64 像素 × 12 候选（含无效行、同对象多片、等深度与不同对象），GPU 按 Reversed-Z 计算两层不同所属对象的深度与 64 位身份，读回与 C++ 参考逐像素对拍一致；分配一个输入缓冲、一个输出缓冲，命令/管线清理后退出码 0，无 validation 错误。
+在保留计算原型 `TestCardShadowLayersGPU`（GPU 按 CPU 候选扫描两层 owner 算法并与 CPU 参考一致）的基础上，新增 `TestCardShadowRasterGPU`（`src/ecs/tests/TestCardShadowRasterGPU.cpp`）：
 
-这是**算法与身份布局原型**，使用计算遍历候选，不是真实光栅化深度贴图/附件集成，也没有 PCF 每 tap、静态增量或显存/带宽测量结论。因此 E1 尚未完成，不能据此宣称生产自身排除已实现。
+- 使用独立离屏 Vulkan 光栅场景（64×64），真实渲染两个层：
+  - Pass 1：D32F（Reversed-Z、clear 0、GREATER_OR_EQUAL）+ RGBA32UI 颜色身份附件，写入最近深度及 owner 身份（低/高 32 位）。
+  - Pass 2：以 Pass 1 的 owner 图像为 storage image 输入，片元着色器丢弃与第一层 owner 相同的片元，再在独立 D32F + RGBA32UI 目标写入第二层最近的不同 owner 深度。使用独立目标与显式 image barrier 保证层间同步。
+- 覆盖 alpha discard（0.25 丢弃、0.75 通过）、同 owner 多片（只保留最近）、不同 owner 遮挡、等深度按绘制顺序决胜、无样本 clear 0。
+- 4096 像素两层深度/owner 读回与 CPU 线性参考逐像素一致（深度容差 1e-4，owner 精确匹配）。
+- 每 tap PCF 原型在 GPU 读回层上按接收者 owner 选择第一层或第二层深度后再 3×3 过滤，4 组接收者（含无身份接收者）全部与 CPU 参考一致；统计到 6885 次自身 owner 跳过、6804 次结果与单层 naive 不同，证明每 tap 选择确有必要且已生效。
+- 预算实测（AMD Radeon RX 6700 XT，Vulkan 1.4 validation 开启）：64×64 四附件合计 163840 字节，2 个 render pass、18 次 draw，提交+等待约 0.38–0.49 ms（单次测量，仅作原型量级参考，不构成生产性能承诺）。
+- `TestCardShadowRasterGPU` 退出码 0，日志无 Vulkan validation 错误。
+
+该原型验证了“整数身份颜色附件 + 深度附件、两次真实光栅化、PCF 每 tap 解析”的技术路线可行；尚未接入生产模型/实例材质、真实阴影 CSM 布局、滚动条带、静态缓存与退休链路，这些属于 E2。
 
 ## 接下来要验证的内容
 
