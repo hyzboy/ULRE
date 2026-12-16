@@ -1,0 +1,151 @@
+#pragma once
+
+#include<hgl/CoreType.h>
+#include<hgl/core/ResourceHandle.h>
+#include<hgl/scene/ssbo/InstanceTransform.h>
+#include<hgl/type/ValueArray.h>
+#include<cstdint>
+
+namespace hgl::scene
+{
+    class BufferManager;
+
+    /// 通用 GPU 批量实例批次。
+    ///
+    /// CPU 侧持有紧凑 InstanceTransformRow staging（唯一真源），GPU 侧只在
+    /// 首次使用时创建 storage buffer，并且仅在数据/数量变化后重新上传。
+    /// 批次不保存 CPU 生成的 4x4 世界矩阵；变换由 shader 的批次策略求值。
+    class InstanceBatch
+    {
+    public:
+
+        static constexpr uint32_t InvalidInstanceIndex = UINT32_MAX;
+
+    private:
+
+        ssbo::InstanceTransformBatchConfig config{};
+        uint32_t capacity = 0u;
+        ValueArray<ssbo::InstanceTransformRow> rows;
+
+        bool gpu_dirty = true;
+        uint64_t data_revision = 0u;
+
+        BufferHandle gpu_buffer{};
+        uint32_t uploaded_count = 0u;
+        uint64_t uploaded_revision = 0u;
+
+    public:
+
+        InstanceBatch() = default;
+        InstanceBatch(const InstanceBatch &) = delete;
+        InstanceBatch &operator=(const InstanceBatch &) = delete;
+        ~InstanceBatch() = default;
+
+        /// 配置批次模式与容量。非法组合/参考范围/容量返回 false，旧配置保持不变。
+        bool Configure(const ssbo::InstanceTransformBatchConfig &in_config,
+                       const uint32_t in_capacity)
+        {
+            if (in_capacity == 0u)
+                return false;
+
+            if (ssbo::ValidateInstanceTransformBatch(in_config)
+                != ssbo::InstanceTransformModeStatus::Ok)
+                return false;
+
+            // 已持有 GPU 缓冲时不能无释放地换配置/容量。
+            if (gpu_buffer.IsValid())
+                return false;
+
+            config = in_config;
+            capacity = in_capacity;
+            rows.Clear();
+            rows.Reserve(static_cast<int>(capacity));
+            gpu_dirty = true;
+            ++data_revision;
+            uploaded_count = 0u;
+            uploaded_revision = 0u;
+            return true;
+        }
+
+        const ssbo::InstanceTransformBatchConfig &GetConfig() const { return config; }
+        uint32_t GetCapacity() const { return capacity; }
+        uint32_t GetInstanceCount() const { return static_cast<uint32_t>(rows.GetCount()); }
+        const ssbo::InstanceTransformRow *GetRows() const { return rows.GetData(); }
+        ssbo::InstanceTransformRow *GetRows() { return rows.GetData(); }
+
+        bool IsEmpty() const { return rows.IsEmpty(); }
+
+        /// 新增一个实例；超出容量或固定像素模式下 pixel_size 非正时拒绝。
+        uint32_t AddInstance(const ssbo::InstanceTransformRow &row)
+        {
+            if (capacity == 0u || GetInstanceCount() >= capacity)
+                return InvalidInstanceIndex;
+
+            if (row.flags != 0u)
+                return InvalidInstanceIndex;
+
+            if (config.size == ssbo::InstanceSizeMode::FixedPixelSize
+             && !ssbo::IsValidInstancePixelSize(row))
+                return InvalidInstanceIndex;
+
+            const int index = rows.Add(row);
+            if (index < 0)
+                return InvalidInstanceIndex;
+
+            gpu_dirty = true;
+            ++data_revision;
+            return static_cast<uint32_t>(index);
+        }
+
+        /// 修改已存在实例。索引越界或数据非法时不修改、不置脏。
+        bool SetInstance(const uint32_t index, const ssbo::InstanceTransformRow &row)
+        {
+            if (index >= GetInstanceCount())
+                return false;
+
+            if (row.flags != 0u)
+                return false;
+
+            if (config.size == ssbo::InstanceSizeMode::FixedPixelSize
+             && !ssbo::IsValidInstancePixelSize(row))
+                return false;
+
+            rows.GetData()[index] = row;
+            gpu_dirty = true;
+            ++data_revision;
+            return true;
+        }
+
+        const ssbo::InstanceTransformRow *GetInstance(const uint32_t index) const
+        {
+            return (index < GetInstanceCount()) ? &rows.GetData()[index] : nullptr;
+        }
+
+        /// 清空实例（保留容量与 GPU 缓冲；下次上传会写入新数据）。
+        void Clear()
+        {
+            if (rows.IsEmpty())
+                return;
+
+            rows.Clear();
+            gpu_dirty = true;
+            ++data_revision;
+        }
+
+        uint64_t GetDataRevision() const { return data_revision; }
+        uint64_t GetUploadedRevision() const { return uploaded_revision; }
+        uint32_t GetUploadedCount() const { return uploaded_count; }
+        bool NeedsGPUUpload() const { return gpu_dirty; }
+        bool HasGPUResource() const { return gpu_buffer.IsValid(); }
+        BufferHandle GetGPUBufferHandle() const { return gpu_buffer; }
+
+        /// 按需创建/更新 GPU storage buffer（SHADER_DEVICE_ADDRESS + STORAGE）。
+        bool UploadToGPU(BufferManager *manager, const char *debug_name = nullptr);
+
+        /// 释放 GPU 缓冲（CPU staging 保留，之后可再次上传）。
+        bool ReleaseGPU(BufferManager *manager, const char *reason = nullptr);
+
+        /// 取得可供 shader BDA 使用的 16B 对齐地址；未上传/空批/失效返回 false。
+        bool GetGPUAddress(BufferManager *manager, uint64_t &out_address) const;
+    };
+}//namespace hgl::scene

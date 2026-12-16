@@ -170,8 +170,10 @@ set(SG_RENDER_CORE_FILES    ${SG_INCLUDE_PATH}/render/RenderContext.h
                             ${SG_INCLUDE_PATH}/render/RenderTargetObserver.h
                             ${SG_INCLUDE_PATH}/render/RenderItemDescriptor.h
                             ${SG_INCLUDE_PATH}/render/RenderTargetDesc.h
+                            ${SG_INCLUDE_PATH}/render/InstanceBatch.h
                             ${ROOT_INCLUDE_PATH}/hgl/vk/VKShaderProgram.h
                             render/RenderContext.cpp
+                            render/InstanceBatch.cpp
                             render/VKShaderProgram.cpp)
 
 source_group("04.Render\\Core" FILES ${SG_RENDER_CORE_FILES})
