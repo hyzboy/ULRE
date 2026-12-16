@@ -88,7 +88,8 @@ namespace
     }
 
     /// 完整合法的 MDL4 最小包：2 材质 + 2 图元共享 1 几何。
-    bool BuildModelPack(PayloadBuilder &builder, ModelPackHeader &header)
+    bool BuildModelPack(PayloadBuilder &builder, ModelPackHeader &header,
+                        bool with_skin_anim_refs = false)
     {
         PackedMaterial mats[2];
         std::memset(mats, 0, sizeof(mats));
@@ -129,6 +130,19 @@ namespace
         builder.AddTable(ModelTableType::PrimitiveTable, prims, sizeof(prims), sizeof(PackedPrimitive));
         builder.AddTable(ModelTableType::GeometryTable, &geo, sizeof(geo), sizeof(PackedGeometry));
         builder.AddTable(ModelTableType::StringPool, nullptr, 0, 1);
+        if (with_skin_anim_refs)
+        {
+            PackedSkeletonRef skel{};
+            skel.name_index = -1;
+            skel.skeleton_root_node = 0;
+            skel.skeleton_id = PackAssetID(TestID("55555555555575558000000000000005"));
+            PackedAnimRef anim{};
+            anim.name_index = -1;
+            anim.flags = 0;
+            anim.anim_id = PackAssetID(TestID("66666666666676668000000000000006"));
+            builder.AddTable(ModelTableType::SkeletonAssetTable, &skel, sizeof(skel), sizeof(PackedSkeletonRef));
+            builder.AddTable(ModelTableType::AnimAssetTable, &anim, sizeof(anim), sizeof(PackedAnimRef));
+        }
         builder.Finish(header);
         return true;
     }
@@ -274,6 +288,88 @@ namespace
             return false;
         }
 
+        return true;
+    }
+
+    bool TestSkeletonAnimationAssetRefs()
+    {
+        PayloadBuilder builder;
+        ModelPackHeader header;
+        if (!BuildModelPack(builder, header, true))
+            return false;
+
+        ModelPackView view;
+        ModelPackDiagnostic diag;
+        if (!ParseModelPack(&header, sizeof(header), builder.Data(), builder.Size(), view, &diag))
+        {
+            GLogError(u8"表 55/56 合法包解析失败: %s", GetModelPackErrorName(diag.code));
+            return false;
+        }
+        if (view.skeleton_ref_count != 1 || view.anim_ref_count != 1
+            || !view.skeleton_refs || !view.anim_refs
+            || UnpackAssetID(view.skeleton_refs[0].skeleton_id).ToString() != "55555555555575558000000000000005"
+            || UnpackAssetID(view.anim_refs[0].anim_id).ToString() != "66666666666676668000000000000006")
+        {
+            GLogError(u8"表 55/56 引用内容不符");
+            return false;
+        }
+
+        AssetLoadGraph graph;
+        int edges = -1;
+        if (!ExtractModelDependencies(&header, sizeof(header), builder.Data(), builder.Size(),
+                                      AnsiString("m/"), AnsiString("m/model.model"),
+                                      graph, &edges)
+            || edges != 6)
+        {
+            GLogError(u8"骨架/动画依赖边提取失败 edges=%d", edges);
+            return false;
+        }
+        AssetDepKey root;
+        NormalizeAssetRef(AnsiString("m/model.model"), asset::AssetType::Model, root);
+        if (CountKind(graph, root, AssetDepKind::Skeleton) != 1
+            || CountKind(graph, root, AssetDepKind::Animation) != 1)
+        {
+            GLogError(u8"骨架/动画依赖种类不符");
+            return false;
+        }
+
+        // 坏 ID / 非法 flags 必须被拒绝。
+        ValueArray<uint8_t> payload;
+        payload.Add(reinterpret_cast<const uint8_t *>(builder.Data()), static_cast<int>(builder.Size()));
+        const ModelTableDesc *dir = FindTableDesc(
+            reinterpret_cast<const ModelTableDesc *>(payload.GetData() + header.dir_offset),
+            header.dir_count, ModelTableType::SkeletonAssetTable);
+        if (!dir)
+            return false;
+        PackedSkeletonRef *skel = reinterpret_cast<PackedSkeletonRef *>(payload.GetData() + dir->offset);
+        const PackedAssetID saved_skel = skel->skeleton_id;
+        skel->skeleton_id = PackedAssetID{};
+        if (ParseModelPack(&header, sizeof(header), payload.GetData(),
+                           static_cast<uint32_t>(payload.GetCount()), view, &diag)
+            || diag.code != ModelPackError::BadExtension)
+            return false;
+        skel->skeleton_id = saved_skel;
+
+        const ModelTableDesc *adir = FindTableDesc(
+            reinterpret_cast<const ModelTableDesc *>(payload.GetData() + header.dir_offset),
+            header.dir_count, ModelTableType::AnimAssetTable);
+        if (!adir)
+            return false;
+        PackedAnimRef *anim = reinterpret_cast<PackedAnimRef *>(payload.GetData() + adir->offset);
+        const PackedAssetID saved_anim = anim->anim_id;
+        anim->anim_id = PackedAssetID{};
+        if (ParseModelPack(&header, sizeof(header), payload.GetData(),
+                           static_cast<uint32_t>(payload.GetCount()), view, &diag)
+            || diag.code != ModelPackError::BadExtension)
+            return false;
+        anim->anim_id = saved_anim;
+        const uint32_t saved_flags = anim->flags;
+        anim->flags = 1;
+        if (ParseModelPack(&header, sizeof(header), payload.GetData(),
+                           static_cast<uint32_t>(payload.GetCount()), view, &diag)
+            || diag.code != ModelPackError::BadExtension)
+            return false;
+        anim->flags = saved_flags;
         return true;
     }
 
@@ -644,6 +740,10 @@ int main()
     if(!TestModelIDDependencies())
     {
         GLogError(u8"TestModelIDDependencies failed");
+    }
+    else if(!TestSkeletonAnimationAssetRefs())
+    {
+        GLogError(u8"TestSkeletonAnimationAssetRefs failed");
     }
     else if(!TestMDL3Rejected())
     {

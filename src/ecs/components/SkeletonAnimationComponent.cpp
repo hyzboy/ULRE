@@ -2,6 +2,7 @@
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/core/ECSCoreContext.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
+#include <hgl/scene/asset/AssetSourceMount.h>
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/log/Log.h>
 
@@ -41,6 +42,45 @@ namespace hgl::ecs
         if (!scene::skeletal::LoadSkeletonAsset(skeletonPath, skeleton, error))
             return false;
         if (!scene::skeletal::LoadAnimClipAsset(animPath, clip, error))
+            return false;
+
+        clip_duration = ComputeClipDuration(clip);
+        animator.Initialize(skeleton);
+        animator.BindClip(&clip);
+        UpdatePose();
+        return true;
+    }
+
+    bool SkeletonAnimationComponent::InitializeFromAssetURIs(const OSString &skeletonURI,
+                                                            const OSString &animURI,
+                                                            AnsiString *error)
+    {
+        skeleton.Clear();
+        clip.Clear();
+        joint_world_matrices.Clear();
+        joint_skin_matrices.Clear();
+        current_time = 0.0f;
+        clip_duration = 0.0f;
+        pose_dirty = true;
+
+        io::InputStream *skeleton_stream = scene::OpenAssetInputStream(
+            skeletonURI, asset::AssetType::Skeleton, error);
+        if (!skeleton_stream)
+            return false;
+        const bool skeleton_ok = scene::skeletal::LoadSkeletonAssetFromStream(
+            skeleton_stream, skeleton, error);
+        delete skeleton_stream;
+        if (!skeleton_ok)
+            return false;
+
+        io::InputStream *anim_stream = scene::OpenAssetInputStream(
+            animURI, asset::AssetType::Animation, error);
+        if (!anim_stream)
+            return false;
+        const bool anim_ok = scene::skeletal::LoadAnimClipAssetFromStream(
+            anim_stream, clip, error);
+        delete anim_stream;
+        if (!anim_ok)
             return false;
 
         clip_duration = ComputeClipDuration(clip);

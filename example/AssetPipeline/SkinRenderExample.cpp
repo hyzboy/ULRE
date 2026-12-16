@@ -25,6 +25,8 @@
 #include <hgl/scene/mesh/StaticMesh.h>
 #include <hgl/scene/mesh/LoadStaticMesh.h>
 #include <hgl/scene/asset/AssetSourceMount.h>
+#include <hgl/asset/AssetURI.h>
+#include <hgl/asset/AssetID.h>
 #include <hgl/ecs/support/assembly/StaticMeshModelInstance.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/ecs/support/cull/GPUCullSystem.h>
@@ -285,33 +287,28 @@ private:
         if (!ecs_context)
             return false;
 
-        std::string dir;
-        std::string stem;
+        const auto &skeleton_refs = model_meta_.GetSkeletonAssetRefs();
+        const auto &anim_refs = model_meta_.GetAnimAssetRefs();
+        if (skeleton_refs.IsEmpty() || anim_refs.IsEmpty())
         {
-            hgl::OSString resolved;
-            hgl::scene::ResolveAssetPhysicalPath(hgl::ToOSString(ModelPackPath()), resolved);
-            const std::string physical(hgl::ToStdString(resolved));
-            const size_t slash = physical.find_last_of("/\\");
-            dir = slash == std::string::npos ? std::string() : physical.substr(0, slash);
-            std::string filename = slash == std::string::npos ? physical : physical.substr(slash + 1);
-            const size_t dot = filename.rfind('.');
-            stem = dot == std::string::npos ? filename : filename.substr(0, dot);
+            GLogWarning(u8"SkinRenderExample: 模型包未携带骨架/动画 GUID 引用");
+            return false;
         }
 
-        OSString skeleton_path;
-        OSString anim_path;
+        const hgl::asset::AssetURI model_uri =
+            hgl::asset::AssetURI::Parse(hgl::ToOSString(ModelPackPath()), hgl::asset::AssetType::Model);
+        if (!model_uri.IsMounted())
         {
-            const std::string rel = dir + "/" + stem + ".Armature.skeleton";
-            if (!asset_example::ResolveAssetPath(rel.c_str(), skeleton_path) &&
-                !hgl::filesystem::FileExist(skeleton_path))
-                return false;
+            GLogWarning(u8"SkinRenderExample: 骨架/动画 GUID 引用需要 mounted pack 模型 URI");
+            return false;
         }
-        {
-            const std::string rel = dir + "/" + stem + ".anim0.anim";
-            if (!asset_example::ResolveAssetPath(rel.c_str(), anim_path) &&
-                !hgl::filesystem::FileExist(anim_path))
-                return false;
-        }
+
+        const OSString skeleton_uri = hgl::asset::AssetURI::MakePackURI(
+            hgl::asset::AssetType::Skeleton, model_uri.pack_name,
+            hgl::ToOSString(hgl::asset::MakeAssetIDTarget(skeleton_refs[0].skeleton_id)));
+        const OSString anim_uri = hgl::asset::AssetURI::MakePackURI(
+            hgl::asset::AssetType::Animation, model_uri.pack_name,
+            hgl::ToOSString(hgl::asset::MakeAssetIDTarget(anim_refs[0].anim_id)));
 
         if (!ecs_context->GetSystem<SkeletalAnimationSystem>())
         {
@@ -338,7 +335,7 @@ private:
         }
 
         AnsiString err;
-        if (!skeleton_anim_->InitializeFromFiles(skeleton_path, anim_path, &err))
+        if (!skeleton_anim_->InitializeFromAssetURIs(skeleton_uri, anim_uri, &err))
         {
             GLogError(u8"SkinRenderExample: 骨架/动画加载失败: %s", err.c_str());
             skeleton_anim_ = nullptr;
@@ -358,7 +355,7 @@ private:
             if (root2)
             {
                 skeleton_anim2_ = root2->AddComponent<SkeletonAnimationComponent>();
-                if (skeleton_anim2_ && skeleton_anim2_->InitializeFromFiles(skeleton_path, anim_path, &err))
+                if (skeleton_anim2_ && skeleton_anim2_->InitializeFromAssetURIs(skeleton_uri, anim_uri, &err))
                 {
                     // 第二实例错开半个周期，验证调色板按实例独立且互不串扰。
                     if (IsSelfCheckEnabled())

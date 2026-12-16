@@ -49,6 +49,11 @@ namespace hgl::ecs
                                  const OSString &animPath,
                                  AnsiString *error = nullptr);
 
+        /// 通过资产 URI（如 `pack(res):id:<32 hex>`）取流装载；流由本方法负责关闭。
+        bool InitializeFromAssetURIs(const OSString &skeletonURI,
+                                     const OSString &animURI,
+                                     AnsiString *error = nullptr);
+
         /// 立即按当前 current_time 重新采样并更新世界/蒙皮矩阵。
         void UpdatePose();
 

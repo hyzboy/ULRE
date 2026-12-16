@@ -79,6 +79,10 @@ namespace hgl::scene::modelpack
         uint32_t simple_collider_count = 0;
         const PackedCollisionRef *collision_refs = nullptr;
         uint32_t collision_ref_count = 0;
+        const PackedSkeletonRef *skeleton_refs = nullptr;
+        uint32_t skeleton_ref_count = 0;
+        const PackedAnimRef *anim_refs = nullptr;
+        uint32_t anim_ref_count = 0;
     };
 
     const char *GetModelPackErrorName(ModelPackError code);

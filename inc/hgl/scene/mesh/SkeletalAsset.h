@@ -3,6 +3,7 @@
 #include <hgl/type/String.h>
 #include <hgl/type/ValueArray.h>
 #include <hgl/type/ManagedArray.h>
+#include <hgl/io/InputStream.h>
 #include <glm/glm.hpp>
 #include <cstdint>
 
@@ -112,7 +113,11 @@ namespace hgl::scene::skeletal
     };
 
     bool LoadSkeletonAsset(const OSString &path, SkeletonAsset &out, AnsiString *error = nullptr);
+    bool LoadSkeletonAssetFromBytes(const void *bytes, size_t size, SkeletonAsset &out, AnsiString *error = nullptr);
+    bool LoadSkeletonAssetFromStream(io::InputStream *stream, SkeletonAsset &out, AnsiString *error = nullptr);
     bool LoadAnimClipAsset(const OSString &path, AnimClipAsset &out, AnsiString *error = nullptr);
+    bool LoadAnimClipAssetFromBytes(const void *bytes, size_t size, AnimClipAsset &out, AnsiString *error = nullptr);
+    bool LoadAnimClipAssetFromStream(io::InputStream *stream, AnimClipAsset &out, AnsiString *error = nullptr);
     bool LoadSkinGeometry(const OSString &geometryPath, SkinGeometry &out, AnsiString *error = nullptr);
     bool LoadMorphAsset(const OSString &geometryPath, MorphAsset &out, AnsiString *error = nullptr);
 

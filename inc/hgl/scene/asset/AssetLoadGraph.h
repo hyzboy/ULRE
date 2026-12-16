@@ -41,6 +41,8 @@ namespace hgl::scene
         Model,              ///< `.model` 模型包（嵌套模型时作为边出现）
         Primitive,          ///< `.prim` 图元
         Environment,        ///< `.env` 环境配置
+        Skeleton,           ///< `.skeleton` 骨架资产
+        Animation,          ///< `.anim` 动画片段资产
     };
 
     const char *GetAssetDepKindName(AssetDepKind kind);

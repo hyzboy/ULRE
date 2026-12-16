@@ -185,6 +185,30 @@ static bool TryLoadModel(
         out_meta->bounds.sphere.radius = src.sphere_radius;
     }
 
+    if (out_meta && view.skeleton_refs)
+    {
+        for (uint32_t i = 0; i < view.skeleton_ref_count; ++i)
+        {
+            const PackedSkeletonRef &src = view.skeleton_refs[i];
+            ModelSkeletonAssetRef ref;
+            ref.name_index = src.name_index;
+            ref.skeleton_root_node = src.skeleton_root_node;
+            ref.skeleton_id = UnpackAssetID(src.skeleton_id);
+            out_meta->skeleton_asset_refs.Add(ref);
+        }
+    }
+    if (out_meta && view.anim_refs)
+    {
+        for (uint32_t i = 0; i < view.anim_ref_count; ++i)
+        {
+            const PackedAnimRef &src = view.anim_refs[i];
+            ModelAnimAssetRef ref;
+            ref.name_index = src.name_index;
+            ref.anim_id = UnpackAssetID(src.anim_id);
+            out_meta->anim_asset_refs.Add(ref);
+        }
+    }
+
     MLogInfo(LoadStaticMesh, OS_TEXT("[MDL4] ") + pack_path
         + OS_TEXT(" v") + OSString::numberOf(h.version_major)
         + OS_TEXT(".") + OSString::numberOf(h.version_minor)

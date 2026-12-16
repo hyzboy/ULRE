@@ -56,6 +56,8 @@ namespace hgl::scene::modelpack
         AnimationClipTable = 52, // PackedAnimClip：关键帧/帧动画片段描述（预留）
         AnimChannelTable   = 53, // PackedAnimChannel：TRS/Weights 动画通道（预留）
         AnimKeyframeBlob   = 54, // float[]：动画时间与关键帧值数据块（预留）
+        SkeletonAssetTable = 55, // PackedSkeletonRef：外部 .skeleton 资产的 GUID 引用
+        AnimAssetTable     = 56, // PackedAnimRef：外部 .anim 资产的 GUID 引用
     };
 
     // 扩展描述中的枚举均固定为 uint8_t，便于跨工具链与未来扩展。
@@ -350,6 +352,22 @@ namespace hgl::scene::modelpack
         uint32_t value_offset;       // float 元素下标
         uint32_t value_count;        // 值/切线 float 数量
     };
+
+    // SkeletonAssetTable(55)：外部骨架资产引用；skeleton_id 指向 .skeleton 资产 GUID。
+    struct PackedSkeletonRef
+    {
+        int32_t  name_index;         // NameTable 行号；-1 = 无名
+        int32_t  skeleton_root_node; // 模型节点下标；-1 = 无根
+        PackedAssetID skeleton_id;
+    };
+
+    // AnimAssetTable(56)：外部动画片段资产引用；anim_id 指向 .anim 资产 GUID。
+    struct PackedAnimRef
+    {
+        int32_t  name_index;         // NameTable 行号；-1 = 无名
+        uint32_t flags;              // 预留，必须为 0
+        PackedAssetID anim_id;
+    };
 #pragma pack(pop)
 
     static_assert(sizeof(PackedTRS) == 40, "PackedTRS size mismatch");
@@ -369,6 +387,8 @@ namespace hgl::scene::modelpack
     static_assert(sizeof(PackedJoint) == 72, "PackedJoint size mismatch");
     static_assert(sizeof(PackedAnimClip) == 24, "PackedAnimClip size mismatch");
     static_assert(sizeof(PackedAnimChannel) == 24, "PackedAnimChannel size mismatch");
+    static_assert(sizeof(PackedSkeletonRef) == 24, "PackedSkeletonRef size mismatch");
+    static_assert(sizeof(PackedAnimRef) == 24, "PackedAnimRef size mismatch");
 
     inline const ModelTableDesc *FindTableDesc(const ModelTableDesc *dir, uint32_t dir_count, ModelTableType type)
     {

@@ -6,6 +6,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <cmath>
+#include <cstring>
 
 namespace hgl::scene::skeletal
 {
@@ -48,21 +49,10 @@ namespace hgl::scene::skeletal
             ValueArray<int32_t> name_lengths;
         };
 
-        bool LoadPack(const OSString &path, PackView &pack, AnsiString *error)
+        bool ParsePackView(PackView &pack, AnsiString *error)
         {
-            pack.bytes.Clear(); pack.offsets.Clear(); pack.lengths.Clear();
-            pack.name_offsets.Clear(); pack.name_lengths.Clear(); pack.count = 0;
-            hgl::io::OpenFileInputStream in(path);
-            if (!in) { SetError(error, "cannot open pack file"); return false; }
-            const int64_t size = in->GetSize();
-            if (size < 20) { SetError(error, "pack too small"); return false; }
-            pack.bytes.Resize(static_cast<int>(size));
-            if (in->Read(pack.bytes.GetData(), static_cast<int>(size)) != size)
-            {
-                SetError(error, "read pack failed"); return false;
-            }
             const uint8_t *b = pack.bytes.GetData();
-            const int64_t total = size;
+            const int64_t total = static_cast<int64_t>(pack.bytes.GetCount());
             if (b[0] != 'M' || b[1] != 'i' || b[2] != 'n' || b[3] != 'i'
                 || b[4] != 'P' || b[5] != 'a' || b[6] != 'c' || b[7] != 'k')
             { SetError(error, "bad MiniPack magic"); return false; }
@@ -103,6 +93,38 @@ namespace hgl::scene::skeletal
             }
             pack.count = count;
             return true;
+        }
+
+        bool LoadPackFromBytes(const void *data, size_t size, PackView &pack, AnsiString *error)
+        {
+            pack.bytes.Clear(); pack.offsets.Clear(); pack.lengths.Clear();
+            pack.name_offsets.Clear(); pack.name_lengths.Clear(); pack.count = 0;
+            if (!data || size < 20 || size > static_cast<size_t>(0x7FFFFFFF))
+            { SetError(error, "pack too small or too large"); return false; }
+            pack.bytes.Resize(static_cast<int>(size));
+            memcpy(pack.bytes.GetData(), data, size);
+            return ParsePackView(pack, error);
+        }
+
+        bool LoadPackFromStream(hgl::io::InputStream *stream, PackView &pack, AnsiString *error)
+        {
+            pack.bytes.Clear(); pack.offsets.Clear(); pack.lengths.Clear();
+            pack.name_offsets.Clear(); pack.name_lengths.Clear(); pack.count = 0;
+            if (!stream) { SetError(error, "null pack stream"); return false; }
+            const int64_t size = stream->GetSize();
+            if (size < 20 || size > static_cast<int64_t>(0x7FFFFFFF))
+            { SetError(error, "pack too small or too large"); return false; }
+            pack.bytes.Resize(static_cast<int>(size));
+            if (stream->Read(pack.bytes.GetData(), static_cast<int>(size)) != size)
+            { SetError(error, "read pack failed"); return false; }
+            return ParsePackView(pack, error);
+        }
+
+        bool LoadPack(const OSString &path, PackView &pack, AnsiString *error)
+        {
+            hgl::io::OpenFileInputStream in(path);
+            if (!in) { SetError(error, "cannot open pack file"); return false; }
+            return LoadPackFromStream(in, pack, error);
         }
 
         const uint8_t *FindEntry(const PackView &pack, const char *name, uint32_t &size)
@@ -180,11 +202,11 @@ namespace hgl::scene::skeletal
         }
     }
 
-    bool LoadSkeletonAsset(const OSString &path, SkeletonAsset &out, AnsiString *error)
+    namespace
+    {
+    bool DecodeSkeleton(PackView &pack, SkeletonAsset &out, AnsiString *error)
     {
         out.Clear();
-        PackView pack;
-        if (!LoadPack(path, pack, error)) return false;
         uint32_t hs = 0, ps = 0, bs = 0, is = 0;
         const uint8_t *hdr = FindEntry(pack, "SkeletonHeader", hs);
         const uint8_t *parents = FindEntry(pack, "SkeletonParents", ps);
@@ -237,11 +259,9 @@ namespace hgl::scene::skeletal
         return true;
     }
 
-    bool LoadAnimClipAsset(const OSString &path, AnimClipAsset &out, AnsiString *error)
+    bool DecodeAnimClip(PackView &pack, AnimClipAsset &out, AnsiString *error)
     {
         out.Clear();
-        PackView pack;
-        if (!LoadPack(path, pack, error)) return false;
         uint32_t hs = 0;
         const uint8_t *hdr = FindEntry(pack, "AnimationHeader", hs);
         if (!hdr || hs < sizeof(AnimHeader)) { SetError(error, "missing AnimationHeader"); return false; }
@@ -294,6 +314,55 @@ namespace hgl::scene::skeletal
                 out.values.Add(ReadF32(vp + k * 4u));
         }
         return true;
+    }
+    }//anonymous namespace
+
+    bool LoadSkeletonAsset(const OSString &path, SkeletonAsset &out, AnsiString *error)
+    {
+        out.Clear();
+        PackView pack;
+        if (!LoadPack(path, pack, error)) return false;
+        return DecodeSkeleton(pack, out, error);
+    }
+
+    bool LoadSkeletonAssetFromBytes(const void *bytes, size_t size, SkeletonAsset &out, AnsiString *error)
+    {
+        out.Clear();
+        PackView pack;
+        if (!LoadPackFromBytes(bytes, size, pack, error)) return false;
+        return DecodeSkeleton(pack, out, error);
+    }
+
+    bool LoadSkeletonAssetFromStream(hgl::io::InputStream *stream, SkeletonAsset &out, AnsiString *error)
+    {
+        out.Clear();
+        PackView pack;
+        if (!LoadPackFromStream(stream, pack, error)) return false;
+        return DecodeSkeleton(pack, out, error);
+    }
+
+    bool LoadAnimClipAsset(const OSString &path, AnimClipAsset &out, AnsiString *error)
+    {
+        out.Clear();
+        PackView pack;
+        if (!LoadPack(path, pack, error)) return false;
+        return DecodeAnimClip(pack, out, error);
+    }
+
+    bool LoadAnimClipAssetFromBytes(const void *bytes, size_t size, AnimClipAsset &out, AnsiString *error)
+    {
+        out.Clear();
+        PackView pack;
+        if (!LoadPackFromBytes(bytes, size, pack, error)) return false;
+        return DecodeAnimClip(pack, out, error);
+    }
+
+    bool LoadAnimClipAssetFromStream(hgl::io::InputStream *stream, AnimClipAsset &out, AnsiString *error)
+    {
+        out.Clear();
+        PackView pack;
+        if (!LoadPackFromStream(stream, pack, error)) return false;
+        return DecodeAnimClip(pack, out, error);
     }
 
     bool LoadSkinGeometry(const OSString &geometryPath, SkinGeometry &out, AnsiString *error)

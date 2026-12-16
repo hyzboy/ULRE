@@ -189,6 +189,20 @@ namespace hgl::scene
             }
         }
 
+        // 3. External skeleton / animation asset GUID references.
+        for(uint32_t i = 0; i < view.skeleton_ref_count; ++i)
+        {
+            const AssetID id = UnpackAssetID(view.skeleton_refs[i].skeleton_id);
+            if(!PushIDEdge(edges, id, AssetType::Skeleton, AssetDepKind::Skeleton))
+                return false;
+        }
+        for(uint32_t i = 0; i < view.anim_ref_count; ++i)
+        {
+            const AssetID id = UnpackAssetID(view.anim_refs[i].anim_id);
+            if(!PushIDEdge(edges, id, AssetType::Animation, AssetDepKind::Animation))
+                return false;
+        }
+
         AssetDepKey root;
 
         if(!NormalizeAssetRef(scene_ref, AssetType::Model, root))

@@ -14,6 +14,7 @@
 #include<hgl/math/Vector.h>
 #include<hgl/math/Quaternion.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/asset/AssetID.h>
 
 namespace hgl::scene
 {
@@ -145,6 +146,21 @@ namespace hgl::scene
         uint32 value_count = 0;
     };
 
+    /// 外部骨架资产引用（来自 `SkeletonAssetTable(55)`）。
+    struct ModelSkeletonAssetRef
+    {
+        int32 name_index = -1;
+        int32 skeleton_root_node = -1;
+        asset::AssetID skeleton_id;
+    };
+
+    /// 外部动画片段资产引用（来自 `AnimAssetTable(56)`）。
+    struct ModelAnimAssetRef
+    {
+        int32 name_index = -1;
+        asset::AssetID anim_id;
+    };
+
     /**
      * `.model` 描述合集的运行时视图。
      *
@@ -170,6 +186,8 @@ namespace hgl::scene
         ValueArray<ModelAnimClipDesc> anim_clips;
         ValueArray<ModelAnimChannelDesc> anim_channels;
         ValueArray<float> anim_keyframe_data;
+        ValueArray<ModelSkeletonAssetRef> skeleton_asset_refs;
+        ValueArray<ModelAnimAssetRef> anim_asset_refs;
 
         void Clear()
         {
@@ -187,6 +205,8 @@ namespace hgl::scene
             anim_clips.Clear();
             anim_channels.Clear();
             anim_keyframe_data.Clear();
+            skeleton_asset_refs.Clear();
+            anim_asset_refs.Clear();
         }
 
         bool IsEmpty() const
@@ -204,7 +224,9 @@ namespace hgl::scene
                 && joints.IsEmpty()
                 && anim_clips.IsEmpty()
                 && anim_channels.IsEmpty()
-                && anim_keyframe_data.IsEmpty();
+                && anim_keyframe_data.IsEmpty()
+                && skeleton_asset_refs.IsEmpty()
+                && anim_asset_refs.IsEmpty();
         }
 
         const ModelBoundsSummary &                GetBounds              () const { return bounds; }
@@ -221,5 +243,7 @@ namespace hgl::scene
         const ValueArray<ModelAnimClipDesc> &      GetAnimClips          () const { return anim_clips; }
         const ValueArray<ModelAnimChannelDesc> &   GetAnimChannels       () const { return anim_channels; }
         const ValueArray<float> &                  GetAnimKeyframeData   () const { return anim_keyframe_data; }
+        const ValueArray<ModelSkeletonAssetRef> &  GetSkeletonAssetRefs  () const { return skeleton_asset_refs; }
+        const ValueArray<ModelAnimAssetRef> &      GetAnimAssetRefs      () const { return anim_asset_refs; }
     };
 }//namespace hgl::scene

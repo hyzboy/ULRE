@@ -23,6 +23,8 @@ namespace hgl::scene
             case AssetDepKind::Model:           return "model";
             case AssetDepKind::Primitive:       return "primitive";
             case AssetDepKind::Environment:     return "environment";
+            case AssetDepKind::Skeleton:        return "skeleton";
+            case AssetDepKind::Animation:       return "animation";
         }
 
         return "unknown";
@@ -85,6 +87,8 @@ namespace hgl::scene
             { ".model",          asset::AssetType::Model          },
             { ".prim",           asset::AssetType::Primitive      },
             { ".env",            asset::AssetType::Environment    },
+            { ".skeleton",       asset::AssetType::Skeleton       },
+            { ".anim",           asset::AssetType::Animation      },
         };
 
         inline int StrLen(const char *str)

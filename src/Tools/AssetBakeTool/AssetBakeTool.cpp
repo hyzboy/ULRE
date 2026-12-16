@@ -793,7 +793,8 @@ namespace
     }
 
     bool BuildNameTable(const serialize::Value *array, ValueArray<uint8_t> &out,
-                        AnsiString &error)
+                        AnsiString &error,
+                        const ManagedArray<AnsiString> *extra_names = nullptr)
     {
         ValueArray<uint8_t> lengths;
         ValueArray<uint8_t> text;
@@ -817,7 +818,24 @@ namespace
                 text.Add(reinterpret_cast<const uint8_t *>(name.c_str()), name.Length());
             text.Add(uint8_t(0));
         }
-        const uint32_t name_count = static_cast<uint32_t>(count);
+        if (extra_names)
+        {
+            for (int i = 0; i < extra_names->GetCount(); ++i)
+            {
+                const AnsiString *slot = (*extra_names)[i];
+                const AnsiString name = slot ? *slot : AnsiString();
+                if (name.Length() > 255)
+                {
+                    error = "overlong skeleton/animation name";
+                    return false;
+                }
+                lengths.Add(static_cast<uint8_t>(name.Length()));
+                if (name.Length() > 0)
+                    text.Add(reinterpret_cast<const uint8_t *>(name.c_str()), name.Length());
+                text.Add(uint8_t(0));
+            }
+        }
+        const uint32_t name_count = static_cast<uint32_t>(count + (extra_names ? extra_names->GetCount() : 0));
         out.Clear();
         out.Add(reinterpret_cast<const uint8_t *>(&name_count), sizeof(name_count));
         if (lengths.GetCount() > 0)
@@ -858,8 +876,96 @@ namespace
         ValueArray<PackedMaterial> material_table;
         ValueArray<PackedPrimitive> primitive_table;
         ValueArray<uint8_t> string_pool;
+        ValueArray<PackedSkeletonRef> skeleton_refs;
+        ValueArray<PackedAnimRef> anim_refs;
+        ManagedArray<AnsiString> extra_names;
 
-        if (!BuildNameTable(names, name_table, error))
+        const int base_name_count = names && names->IsArray() ? names->GetElementCount() : 0;
+
+        const serialize::Value *skeleton_rows = root.FindFieldExact("skeletons");
+        const int skeleton_count = skeleton_rows && skeleton_rows->IsArray()
+            ? skeleton_rows->GetElementCount() : 0;
+        for (int i = 0; i < skeleton_count; ++i)
+        {
+            const serialize::Value *item = skeleton_rows->GetElement(i);
+            PackedSkeletonRef row{};
+            if (!item || !item->IsTable()
+                || !FieldInt(item, "skeleton_root", row.skeleton_root_node))
+            {
+                error = "invalid skeletons table row";
+                return false;
+            }
+            const AnsiString ref_name = FieldString(item, "name");
+            const AnsiString file = FieldString(item, "file");
+            if (file.IsEmpty())
+            {
+                error = "skeletons table row requires file";
+                return false;
+            }
+            AssetID id;
+            if (!ResolveAssetID(file, AssetType::Skeleton, source_rel,
+                                mount, mounts, id, error))
+                return false;
+            row.skeleton_id = PackAssetID(id);
+            row.name_index = -1;
+            if (!ref_name.IsEmpty())
+            {
+                if (base_name_count + extra_names.GetCount() > INT32_MAX)
+                {
+                    error = "too many skeleton names";
+                    return false;
+                }
+                row.name_index = base_name_count + extra_names.GetCount();
+                AnsiString *slot = extra_names.Create();
+                if (!slot) { error = "out of memory for skeleton names"; return false; }
+                *slot = ref_name;
+            }
+            skeleton_refs.Add(row);
+        }
+
+        const serialize::Value *anim_rows = root.FindFieldExact("animations");
+        const int anim_count = anim_rows && anim_rows->IsArray()
+            ? anim_rows->GetElementCount() : 0;
+        for (int i = 0; i < anim_count; ++i)
+        {
+            const serialize::Value *item = anim_rows->GetElement(i);
+            PackedAnimRef row{};
+            row.flags = 0;
+            if (!item || !item->IsTable())
+            {
+                error = "invalid animations table row";
+                return false;
+            }
+            const AnsiString ref_name = FieldString(item, "name");
+            const AnsiString file = FieldString(item, "file");
+            if (file.IsEmpty())
+            {
+                error = "animations table row requires file";
+                return false;
+            }
+            AssetID id;
+            if (!ResolveAssetID(file, AssetType::Animation, source_rel,
+                                mount, mounts, id, error))
+                return false;
+            row.anim_id = PackAssetID(id);
+            row.name_index = -1;
+            if (!ref_name.IsEmpty())
+            {
+                if (base_name_count + extra_names.GetCount() > INT32_MAX)
+                {
+                    error = "too many animation names";
+                    return false;
+                }
+                row.name_index = base_name_count + extra_names.GetCount();
+                AnsiString *slot = extra_names.Create();
+                if (!slot) { error = "out of memory for animation names"; return false; }
+                *slot = ref_name;
+            }
+            anim_refs.Add(row);
+        }
+
+        if (!BuildNameTable(names, name_table, error,
+                            extra_names.GetCount() > 0 ? &extra_names : nullptr))
             return false;
 
         const int trs_count = trs && trs->IsArray() ? trs->GetElementCount() : 0;
@@ -1243,6 +1349,20 @@ namespace
             if (!writer.AddTable(ModelTableType::CollisionRefTable, collision_refs.GetData(),
                                  static_cast<uint32_t>(collision_refs.GetCount() * sizeof(PackedCollisionRef)),
                                  sizeof(PackedCollisionRef), &error))
+                return false;
+        }
+        if (skeleton_refs.GetCount() > 0)
+        {
+            if (!writer.AddTable(ModelTableType::SkeletonAssetTable, skeleton_refs.GetData(),
+                                 static_cast<uint32_t>(skeleton_refs.GetCount() * sizeof(PackedSkeletonRef)),
+                                 sizeof(PackedSkeletonRef), &error))
+                return false;
+        }
+        if (anim_refs.GetCount() > 0)
+        {
+            if (!writer.AddTable(ModelTableType::AnimAssetTable, anim_refs.GetData(),
+                                 static_cast<uint32_t>(anim_refs.GetCount() * sizeof(PackedAnimRef)),
+                                 sizeof(PackedAnimRef), &error))
                 return false;
         }
 

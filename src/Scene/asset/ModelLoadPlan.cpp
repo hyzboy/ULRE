@@ -68,6 +68,8 @@ namespace hgl::scene
                 case AssetType::Model:           return AssetDepKind::Model;
                 case AssetType::Primitive:       return AssetDepKind::Primitive;
                 case AssetType::Environment:     return AssetDepKind::Environment;
+                case AssetType::Skeleton:        return AssetDepKind::Skeleton;
+                case AssetType::Animation:       return AssetDepKind::Animation;
                 default:                         return AssetDepKind::Material;
             }
         }

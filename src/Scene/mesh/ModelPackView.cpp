@@ -62,6 +62,8 @@ namespace hgl::scene::modelpack
             { ModelTableType::AnimationClipTable, sizeof(PackedAnimClip), true, false },
             { ModelTableType::AnimChannelTable, sizeof(PackedAnimChannel), true, false },
             { ModelTableType::AnimKeyframeBlob, static_cast<uint32_t>(sizeof(float)), false, false },
+            { ModelTableType::SkeletonAssetTable, sizeof(PackedSkeletonRef), true, false },
+            { ModelTableType::AnimAssetTable, sizeof(PackedAnimRef), true, false },
         };
 
         const ExtensionSpec *FindExtensionSpec(uint32_t type)
@@ -527,7 +529,9 @@ namespace hgl::scene::modelpack
 
             if (td.type == static_cast<uint32_t>(ModelTableType::ModelBoundsSummary)
                 || td.type == static_cast<uint32_t>(ModelTableType::SimpleColliderTable)
-                || td.type == static_cast<uint32_t>(ModelTableType::CollisionRefTable))
+                || td.type == static_cast<uint32_t>(ModelTableType::CollisionRefTable)
+                || td.type == static_cast<uint32_t>(ModelTableType::SkeletonAssetTable)
+                || td.type == static_cast<uint32_t>(ModelTableType::AnimAssetTable))
             {
                 const uint8_t *p = nullptr;
                 uint32_t sz = 0;
@@ -540,10 +544,43 @@ namespace hgl::scene::modelpack
                     out.simple_colliders = reinterpret_cast<const PackedSimpleCollider *>(p);
                     out.simple_collider_count = sz / sizeof(PackedSimpleCollider);
                 }
-                else
+                else if (td.type == static_cast<uint32_t>(ModelTableType::CollisionRefTable))
                 {
                     out.collision_refs = reinterpret_cast<const PackedCollisionRef *>(p);
                     out.collision_ref_count = sz / sizeof(PackedCollisionRef);
+                }
+                else if (td.type == static_cast<uint32_t>(ModelTableType::SkeletonAssetTable))
+                {
+                    out.skeleton_refs = reinterpret_cast<const PackedSkeletonRef *>(p);
+                    out.skeleton_ref_count = sz / sizeof(PackedSkeletonRef);
+                    for (uint32_t r = 0; r < out.skeleton_ref_count; ++r)
+                    {
+                        const PackedSkeletonRef &ref = out.skeleton_refs[r];
+                        if (ref.name_index < -1
+                            || (ref.name_index >= 0 && static_cast<uint32_t>(ref.name_index) >= out.name_count))
+                            return FailDiag(diag, ModelPackError::BadIndex, td.type, r);
+                        if (ref.skeleton_root_node < -1
+                            || (ref.skeleton_root_node >= 0 && static_cast<uint32_t>(ref.skeleton_root_node) >= out.node_count))
+                            return FailDiag(diag, ModelPackError::BadIndex, td.type, r);
+                        if (UnpackAssetID(ref.skeleton_id).IsZero())
+                            return FailDiag(diag, ModelPackError::BadExtension, td.type, r);
+                    }
+                }
+                else
+                {
+                    out.anim_refs = reinterpret_cast<const PackedAnimRef *>(p);
+                    out.anim_ref_count = sz / sizeof(PackedAnimRef);
+                    for (uint32_t r = 0; r < out.anim_ref_count; ++r)
+                    {
+                        const PackedAnimRef &ref = out.anim_refs[r];
+                        if (ref.name_index < -1
+                            || (ref.name_index >= 0 && static_cast<uint32_t>(ref.name_index) >= out.name_count))
+                            return FailDiag(diag, ModelPackError::BadIndex, td.type, r);
+                        if (ref.flags != 0u)
+                            return FailDiag(diag, ModelPackError::BadExtension, td.type, r);
+                        if (UnpackAssetID(ref.anim_id).IsZero())
+                            return FailDiag(diag, ModelPackError::BadExtension, td.type, r);
+                    }
                 }
             }
         }
