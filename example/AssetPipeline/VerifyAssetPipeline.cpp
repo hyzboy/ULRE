@@ -13,6 +13,7 @@ namespace
     const char *kModelTokens[] = { "ModelPackHeader", "ModelPayload" };
     const char *kCollisionTokens[] = { "CollisionHeader", "CollisionVertices", "CollisionIndices", "CollisionHulls" };
     const char *kSkinTokens[] = { "skin_meta", "skin_joints", "skin_weights" };
+    const char *kSkinDgfTokens[] = { "skin_meta", "skin_joints", "skin_weights", "cluster_header", "cluster_descriptors", "cluster_dgf_blocks" };
     const char *kSkeletonTokens[] = { "SkeletonHeader", "SkeletonBindTRS", "SkeletonInverseBind" };
     const char *kAnimTokens[] = { "AnimationHeader", "channel_0_meta" };
     const char *kMorphTokens[] = { "morph_meta" };
@@ -21,7 +22,7 @@ namespace
         { "res/model/Duck.ModelAsset/Duck.model", kModelTokens, 2 },
         { "res/model/Duck.ModelAsset/Duck.collision", kCollisionTokens, 4 },
         { "res/model/SimpleCollision.ModelAsset/SimpleCollision.model", kModelTokens, 2 },
-        { "res/model/CesiumMan.ModelAsset/CesiumMan.geometry", kSkinTokens, 3 },
+        { "res/model/CesiumMan.ModelAsset/CesiumMan.geometry", kSkinDgfTokens, 6 },
         { "res/model/CesiumMan.ModelAsset/CesiumMan.Armature.skeleton", kSkeletonTokens, 3 },
         { "res/model/CesiumMan.ModelAsset/CesiumMan.anim0.anim", kAnimTokens, 2 },
         { "res/model/RiggedFigure.ModelAsset/RiggedFigure.geometry", kSkinTokens, 3 },
