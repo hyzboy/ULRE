@@ -1,6 +1,6 @@
 # 竖轴卡片阴影代理：自身排除契约与 GPU 原型状态
 
-当前状态：C1 已修正 Reversed-Z 契约。严格自身排除仍是待验证的 GPU 工作包（E1），不是已经证明不可行；基础卡片代理（C2–C4）不等待 E1。此前把“尚未开发”当作 P1 阻塞的结论已撤销。
+当前状态（2026-12-17）：C1–C4 已有基础提交；E1 只完成两层光栅与 CPU 参考对拍原型，不是 GPU shader 生产验收。严格自身排除尚未接入生产，`exclude_self=true` 仍被显式拒绝；后续按会话计划的 P1–P7 拆分为稳定 owner 身份、GPU shader 每 tap 采样、生产 CSM 多层接入、缓存/退休、公开启用和最终证据。此前把“尚未开发”当作 P1 阻塞的结论已撤销。
 
 ## 已确定的契约
 
@@ -26,11 +26,11 @@
 
 ## 基础卡片阴影绘制（C3 已落地的实例路径）
 
-新增 `ShaderLibrary/module/vertex/transform_instance_sun_facing.glsl`，只读取主方向光方向，不读取观察相机：本地 +Y 取主光水平分量，+Z 保持世界向上；接近竖直的主光用固定水平轴保持有限几何和可预期的细/空投影。`InstanceRenderPipeline` 为带纹理的实例批次创建独立 Alpha Test depth-only 程序，卡片专用缓冲按配置的世界锚点偏移与宽高生成，不改颜色 pass 的朝向或实例数据；选择卡片后不再走本体 caster。配置无效、纹理不匹配、非 0.5 截断或缓冲失败时明确跳过阴影，不回退本体。
+新增 `ShaderLibrary/module/vertex/transform_instance_sun_facing.glsl`，只读取主方向光方向，不读取观察相机：本地 +Y 取主光水平分量，+Z 保持世界向上；接近竖直的主光用固定水平轴保持有限几何和可预期的细/空投影。`InstanceRenderPipeline` 为带纹理的实例批次创建独立 Alpha Test depth-only 程序，卡片专用缓冲按配置的世界锚点偏移与宽高生成，不改颜色 pass 的朝向或实例数据；选择卡片后不再走本体 caster。配置无效、纹理不匹配或缓冲失败时明确跳过阴影，不回退本体；卡片可使用合法范围内的自定义 `alpha_cutoff`（非 0.5 时使用独立程序变体）。
 
 `TestCardShadowGPU` 使用颜色为 `AxisLocked` 的 2D Billboard 批次，验证主光级联写入深度、透明纹理层不写、禁用清除旧深度、重启用恢复，以及配置宽高替代本体缩放；实际运行退出码 0，日志未发现 Vulkan validation 错误。现有实例阴影和 CSM 契约回归也通过。
 
-当前范围限制：实例批次与普通实体 `ShadowProxy` 均可选择卡片表示。实例使用批次纹理数组和逐行 `texture_layer`；实体由 `InstanceRenderPipeline::SyncEntityCardProxies` 从存活实体变换、配置纹理与 `texture_layer` 自动生成仅参与阴影的内部批次，不进入颜色 pass；实体 `CanCastShadow` 返回 false 以抑制原本体 caster。实体销毁或配置变化会禁用/更新内部代理批次。卡片锚点是世界偏移，截断当前只接受 0.5，剔除对卡片保守跳过，内部代理批次目前共享上限与同步线性查找，尚无独立动态更新优化。
+当前范围限制：实例批次与普通实体 `ShadowProxy` 均可选择卡片表示。实例使用批次纹理数组和逐行 `texture_layer`；实体由 `InstanceRenderPipeline::SyncEntityCardProxies` 从存活实体变换、配置纹理与 `texture_layer` 自动生成仅参与阴影的内部批次，不进入颜色 pass；实体 `CanCastShadow` 返回 false 以抑制原本体 caster。实体销毁或配置变化会禁用/更新内部代理批次。卡片锚点是世界偏移，截断仅允许配置契约校验通过的范围，剔除对卡片保守跳过，内部代理批次目前共享上限与同步线性查找，尚无独立动态更新优化。
 
 C4 基础缓存：卡片批次纳入静态阴影快照（实例数据、纹理就绪/内容版本、启用状态和卡片配置变化推进静态版本），卡片使用自己的缓冲与宽高并跳过小物体剔除；主光方向变化现在也失效静态级联，避免旧朝向或旧太阳方向的静态深度残留。`TestCardShadowGPU` 已验证禁用清空与重启用恢复；3D 模型实体路径和完整缓存矩阵仍待补齐。
 
@@ -43,14 +43,19 @@ C4 基础缓存：卡片批次纳入静态阴影快照（实例数据、纹理�
   - Pass 2：以 Pass 1 的 owner 图像为 storage image 输入，片元着色器丢弃与第一层 owner 相同的片元，再在独立 D32F + RGBA32UI 目标写入第二层最近的不同 owner 深度。使用独立目标与显式 image barrier 保证层间同步。
 - 覆盖 alpha discard（0.25 丢弃、0.75 通过）、同 owner 多片（只保留最近）、不同 owner 遮挡、等深度按绘制顺序决胜、无样本 clear 0。
 - 4096 像素两层深度/owner 读回与 CPU 线性参考逐像素一致（深度容差 1e-4，owner 精确匹配）。
-- 每 tap PCF 原型在 GPU 读回层上按接收者 owner 选择第一层或第二层深度后再 3×3 过滤，4 组接收者（含无身份接收者）全部与 CPU 参考一致；统计到 6885 次自身 owner 跳过、6804 次结果与单层 naive 不同，证明每 tap 选择确有必要且已生效。
-- 预算实测（AMD Radeon RX 6700 XT，Vulkan 1.4 validation 开启）：64×64 四附件合计 163840 字节，2 个 render pass、18 次 draw，提交+等待约 0.38–0.49 ms（单次测量，仅作原型量级参考，不构成生产性能承诺）。
-- `TestCardShadowRasterGPU` 退出码 0，日志无 Vulkan validation 错误。
+- PCF 每 tap 选择的验证方式：先将 GPU 两层深度/owner **读回 CPU**，由 CPU 参考按接收者 owner 逐 tap 选择第一层或第二层深度后做 3×3 过滤；4 组接收者（含无身份接收者）与 CPU 参考一致，统计到 6885 次自身 owner 跳过、6804 次结果与单层 naive 不同。这只证明两层数据与逐 tap 选择算法，不是 GPU shader 内生产 PCF 路径的验收。
+- 原型开销口径（AMD Radeon RX 6700 XT，Vulkan 1.4 validation 开启）：64×64 四附件逻辑字节数合计 163840 字节、2 个 render pass、18 次 draw；0.38–0.49 ms 是 CPU 提交命令并等待结果的单次耗时，不是 GPU timestamp 或吞吐测量，也不是完整显存/带宽测量。
+- `TestCardShadowRasterGPU` 退出码 0，日志无 Vulkan validation 错误；同时保留 `TestCardShadowLayersGPU` 计算原型。
 
-该原型验证了“整数身份颜色附件 + 深度附件、两次真实光栅化、PCF 每 tap 解析”的技术路线可行；尚未接入生产模型/实例材质、真实阴影 CSM 布局、滚动条带、静态缓存与退休链路，这些属于 E2。
+该原型只验证了“整数身份颜色附件 + 深度附件、两次真实光栅化、两层深度/身份数据”可作为技术候选；尚未验证 GPU 片元着色器内整数 bindless 读取/每 tap PCF、生产模型/实例接收路径、真实 CSM 布局、滚动条带、静态/动态缓存与失败退休。
 
-## 接下来要验证的内容
+## 当前剩余工作包（详见会话计划）
 
-E1 先构建最小真实 GPU 场景，用两层不同所属对象深度及身份等候选方案验证设备格式、附件/资源、深度写入、读回、PCF 和实际成本。优先尝试最小资源方案，不把尚未实现的附件或身份支持直接判为阻塞；只有设备限制、原型失败或实测预算无法接受时，记录具体证据再调整方案。CPU 契约、Shader 编译或进程退出码不能替代图像和深度对拍。
+1. **P1 `shadow-owner-identity`**：固化逐实例 owner 身份；当前 `GetInstanceShadowOwner(index)` 由批次作用域与行索引组成，`Clear/Configure` 或重排/复用行号会造成身份复用，必须在生产接入前解决。
+2. **P2 `shadow-gpu-pcf`**：接收者身份送入片元着色器，验证整数 bindless 或经过设备验证的等价方案，在真实 GPU shader 内逐 tap 选层并与 CPU 参考对拍；不得用 CPU 读回后的过滤代替。
+3. **P3 `shadow-csm-layers`**：生产 CSM 目标与 caster 输出普通深度和卡片身份/多层；普通无身份 caster 仍保留遮挡；PCF 接入生产 `ShadowInfo`，此时尚不公开启用 `exclude_self`。
+4. **P4 `shadow-csm-cache-life`**：静/动态缓存失效、滚动条带、多级联、多帧在途与资源退休。
+5. **P5 `shadow-enable-exclusion`**：公开启用 `exclude_self=true` 并完成模型/2D 实例双路径 GPU 遮挡矩阵。
+6. **P6/P7**：有限帧综合示例，以及真实 GPU timestamp、实测资源/带宽、全量回归与最终文档交接。
 
-生产接入还须覆盖普通模型、2D 实例、卡片 caster 和接收者共享身份，静态/动态 CSM、增量条带、资源销毁重建与多帧在途。未完成前不得声称卡片代理已支持严格自身排除。
+在此之前不得声称卡片代理已支持严格自身排除；CPU 契约、Shader 编译、原型退出码或读回后由 CPU 计算 PCF 均不能替代 GPU 生产路径证据。
