@@ -24,4 +24,4 @@
 - CSM 四级阴影与额外多个离屏 RT 同时运行的压力回归。
 - 在途销毁、失败注入、交换链重建交错的专项 `TestMultiframeLifecycleGPU`。
 - 1/4/8 RT、在途数、Shared/PerFrame CPU 与等待时间的基线基准 `MultiframeSubmissionBench`。
-- 交互式多帧 RT / 同世界多视图示例。
+- 同世界多视图交互示例（多帧目标示例 `example/Offscreen/MultiframeTargets.cpp` 已提供，支持 `MFT_FRAMES` 有限帧并做真实读回）。

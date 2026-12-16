@@ -3,3 +3,4 @@
 CreateProject(RenderToTexture                RenderToTexture.cpp)
 CreateProject(RenderToTextureColorDepth      RenderToTextureColorDepth.cpp)
 CreateProject(MultiWindowRT                  MultiWindowRT.cpp)
+CreateProject(MultiframeTargets              MultiframeTargets.cpp)
