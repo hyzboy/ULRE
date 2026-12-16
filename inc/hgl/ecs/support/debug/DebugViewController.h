@@ -14,6 +14,8 @@ namespace hgl::ecs
      * 默认按 Partial 策略跳过不支持的 Scene 批次并标记结果不完整；可通过
      * SetPolicy(Strict) 要求整帧失败。2D/Text/Line 等辅助层不进入调试目标与抓帧，
      * 但会在成功显示后保留在主交换链。支持范围见诊断文档。
+     * Wireframe 使用真实 polygonMode=LINE（固定白色 1px 透视边线），设备不支持
+     * fillModeNonSolid/动态 polygon mode 时报告 wireframe_raster_unavailable。
      */
     class DebugViewController
     {

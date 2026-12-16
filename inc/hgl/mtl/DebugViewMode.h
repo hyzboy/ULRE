@@ -32,6 +32,9 @@
 //   · 不支持的 Scene 批次按 `DebugViewPolicy` 处理：默认 Partial 跳过并报告
 //     `complete=false` 与跳过统计，Strict 整帧失败。2D/Text/Line 等辅助层不进入
 //     调试离屏目标，成功 blit 后在主交换链上保留原有绘制。
+//   · `Wireframe` 使用真实 `VK_POLYGON_MODE_LINE` 输出固定白色边线（1px），不做
+//     实体深度预通道，因此是透视边线而非隐藏线剔除；依赖设备启用 fillModeNonSolid，
+//     不可用时报告 `wireframe_raster_unavailable`。
 //
 // `MeshletID` 与 `GeometryID` 都查同一份 256 色调色板，但取的是不同身份：
 //
@@ -59,8 +62,9 @@ namespace hgl::mtl
         MeshletID,      ///< Meshlet 全局 descriptor row 通过颜色调色板着色
         CullIdentity,   ///< Entity/generation/Part/Meshlet 的无空间剔除整数身份图
         GeometryID,     ///< 几何 id（MeshDrawParams 行号）调色板着色，两条几何路径同色
+        Wireframe,      ///< 真实 polygonMode=LINE 白色透视线框（固定 1px，无实体深度预通道）
 
-        ENUM_CLASS_RANGE(Off, GeometryID)
+        ENUM_CLASS_RANGE(Off, Wireframe)
     };
 
     constexpr uint32 DebugViewModeCount = static_cast<uint32>(DebugViewMode::RANGE_SIZE);

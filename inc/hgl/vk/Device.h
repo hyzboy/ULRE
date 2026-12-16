@@ -168,6 +168,8 @@ public:
                 VkCommandPool       GetTransferCommandPool()const{return attr->transfer_cmd_pool;}
 
                 bool                SupportDrawIndirectCount()const {return attr && attr->cmd_draw_mesh_tasks_indirect_count != nullptr;}
+                bool                SupportFillModeNonSolid()const {return attr && attr->fill_mode_non_solid;}
+                bool                SupportWireframeRaster()const {return attr && attr->fill_mode_non_solid && attr->cmd_set_polygon_mode != nullptr;}
                 bool                IsDescriptorBufferActive()const {return attr && attr->use_descriptor_buffer;}
 #if HGL_VK_DESCRIPTOR_POOL_FALLBACK
                 VkDescriptorPool    GetDescriptorPool   ()const {return attr ? attr->desc_pool : VK_NULL_HANDLE;}

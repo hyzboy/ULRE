@@ -28,7 +28,7 @@ namespace hgl::ecs
         // （8 UV0、9 世界坐标、0 剔除身份），1 恒为关闭。
         // 主键盘与小键盘数字键等价。
         //
-        // `Emissive` 有意不占槽位（理由见 ViewModeSystem.h::kUnboundModeMask）。
+        // `Emissive` 与 `Wireframe` 有意不占槽位（理由见 ViewModeSystem.h::kUnboundModeMask）。
         constexpr AltDigitBinding kAltBindings[] =
         {
             { 1, mtl::DebugViewMode::Off,           io::KeyboardButton::_1, io::KeyboardButton::Num1 },

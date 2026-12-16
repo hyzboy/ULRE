@@ -23,6 +23,7 @@ namespace hgl::mtl
             case DebugViewMode::MeshletID:    return "meshlet";
             case DebugViewMode::CullIdentity:return "cull_identity";
             case DebugViewMode::GeometryID:  return "geometry_id";
+            case DebugViewMode::Wireframe:   return "wireframe";
             default:                         return "unknown";
         }
     }
@@ -87,6 +88,7 @@ namespace hgl::mtl
             case DebugViewMode::MeshletID:    return "HGL_DEBUG_VIEW_MESHLET";
             case DebugViewMode::CullIdentity:return "HGL_DEBUG_VIEW_CULL_IDENTITY";
             case DebugViewMode::GeometryID:  return "HGL_DEBUG_VIEW_GEOMETRY_ID";
+            case DebugViewMode::Wireframe:   return "HGL_DEBUG_VIEW_WIREFRAME";
             default:                         return nullptr;
         }
     }

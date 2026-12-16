@@ -29,6 +29,8 @@ namespace hgl::vk
             uint32_t skipped_items=0;
             uint32_t skipped_reason_count=0;
             DebugViewSkipReason skipped_reasons[DebugViewReport::kMaxSkipReasons]{};
+            bool wire_raster_available=false;
+            char wire_raster_reason[96]{};
             char error[192]{};
             char error_detail[256]{};
             char last_error[192]{};
@@ -122,6 +124,25 @@ namespace hgl::vk
         return status.policy;
     }
 
+    const char *DebugViewState::EvaluateWireframeRaster(const bool fill_mode_non_solid,
+                                                         const bool polygon_mode_dynamic) noexcept
+    {
+        if(!fill_mode_non_solid)
+            return "fill_mode_non_solid_unavailable";
+        if(!polygon_mode_dynamic)
+            return "polygon_mode_dynamic_unavailable";
+        return nullptr;
+    }
+
+    void DebugViewState::SetWireRasterCapability(const bool available,const char *reason)
+    {
+        Status &status=SharedStatus();
+        hgl::MutexLock lock(&status.lock);
+        status.wire_raster_available=available;
+        CopyText(status.wire_raster_reason,sizeof(status.wire_raster_reason),
+                 available?nullptr:reason);
+    }
+
     AnsiString DebugViewState::GetLastError()
     {
         Status &status=SharedStatus();
@@ -139,6 +160,10 @@ namespace hgl::vk
         json+=::hgl::mtl::GetDebugViewModeName(status.requested);
         json+="\",\"policy\":\"";
         json+=::hgl::mtl::GetDebugViewPolicyName(status.policy);
+        json+="\",\"wire_raster_available\":";
+        json+=status.wire_raster_available?"true":"false";
+        json+=",\"wire_raster_reason\":\"";
+        json+=status.wire_raster_reason;
         json+="\",\"complete\":";
         json+=status.complete?"true":"false";
         json+=",\"target_id\":";

@@ -39,6 +39,7 @@ struct DeviceAttribute
     bool                                uint8_index_type    =false;
     bool                                uint32_index_type   =false;
     bool                                wide_lines          =false;
+    bool                                fill_mode_non_solid =false;
     bool                                use_descriptor_buffer =false;
 
     VkDevice                            device          =VK_NULL_HANDLE;

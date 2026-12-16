@@ -93,6 +93,36 @@ int main()
        || !ParseDebugViewMode("cull_identity",parsed_mode)
        || parsed_mode!=DebugViewMode::CullIdentity)
         return 24;
+    if(hgl::strcmp(GetDebugViewModeName(DebugViewMode::Wireframe),"wireframe")!=0
+       || hgl::strcmp(GetDebugViewCompileDefine(DebugViewMode::Wireframe),
+                      "HGL_DEBUG_VIEW_WIREFRAME")!=0
+       || !ParseDebugViewMode("wireframe",parsed_mode)
+       || parsed_mode!=DebugViewMode::Wireframe
+       || (ViewModeSystem::kUnboundModeMask
+           & (1u << static_cast<uint32_t>(DebugViewMode::Wireframe)))==0u)
+        return 48;
+    if(hgl::strcmp(hgl::vk::DebugViewState::EvaluateWireframeRaster(false,true),
+                   "fill_mode_non_solid_unavailable")!=0
+       || hgl::strcmp(hgl::vk::DebugViewState::EvaluateWireframeRaster(true,false),
+                      "polygon_mode_dynamic_unavailable")!=0
+       || hgl::vk::DebugViewState::EvaluateWireframeRaster(false,false)==nullptr
+       || hgl::vk::DebugViewState::EvaluateWireframeRaster(true,true)!=nullptr)
+        return 49;
+    hgl::vk::DebugViewState::SetWireRasterCapability(false,"fill_mode_non_solid_unavailable");
+    {
+        const hgl::AnsiString json=hgl::vk::DebugViewState::GetStatusJSON();
+        if(json.FindString(hgl::AnsiString("\"wire_raster_available\":false"))<0
+           || json.FindString(hgl::AnsiString(
+                  "\"wire_raster_reason\":\"fill_mode_non_solid_unavailable\""))<0)
+            return 50;
+    }
+    hgl::vk::DebugViewState::SetWireRasterCapability(true,nullptr);
+    {
+        const hgl::AnsiString json=hgl::vk::DebugViewState::GetStatusJSON();
+        if(json.FindString(hgl::AnsiString("\"wire_raster_available\":true"))<0
+           || json.FindString(hgl::AnsiString("\"wire_raster_reason\":\"\""))<0)
+            return 51;
+    }
 
     if(!hgl::vk::DebugViewState::SetPolicy(hgl::mtl::DebugViewPolicy::Partial)
        || hgl::vk::DebugViewState::GetPolicy()!=hgl::mtl::DebugViewPolicy::Partial)
@@ -242,6 +272,12 @@ int main()
     if(!ResolveMaterialFromRecipe(debug,resolved)
        || !resolved.vertex_varying.emit_cull_identity)
         return 26;
+    if(!BuildDebugViewRecipe(DebugViewMode::Wireframe,&meshlet_base,debug)
+       || debug.domain!=MaterialDomain::DebugAttribute
+       || debug.compile_defines.size()!=1
+       || hgl::strcmp(debug.compile_defines[0].c_str(),
+                      "HGL_DEBUG_VIEW_WIREFRAME")!=0)
+        return 52;
 
     {
         ECSContext input_world("ViewModeShortcuts");
@@ -438,6 +474,20 @@ int main()
            || !::strstr(rtm_hdr.c_str(),
                         "bool Destroy(vk::IRenderTarget *rt, const vk::GpuSubmissionToken *usage_token = nullptr);"))
             return 42;
+        if(!::strstr(debug_pass_src.c_str(),"debug_pipeline_config.wireframe=true;")
+           || !::strstr(debug_pass_src.c_str(),"debug_pipeline_config.line_width=1.0f;")
+           || !::strstr(debug_pass_src.c_str(),"&entry.pipeline_config")
+           || !::strstr(debug_pass_src.c_str(),"wireframe_raster_unavailable")
+           || !::strstr(debug_pass_src.c_str(),
+                        "EvaluateWireframeRaster(wire_fill_mode,wire_polygon_dynamic)"))
+            return 53;
+        hgl::AnsiString wire_shader_src;
+        if(!ReadSourceFile(OS_TEXT("ShaderLibrary/domain/debug_attribute/debug_attribute.frag"),
+                           wire_shader_src)
+           || !::strstr(wire_shader_src.c_str(),"defined(HGL_DEBUG_VIEW_WIREFRAME)")
+           || !::strstr(wire_shader_src.c_str(),"WriteMaterialOutput(vec4(1.0, 1.0, 1.0, 1.0));")
+           || !::strstr(wire_shader_src.c_str(),"HGLApplyAlpha(EvalAlpha(si, fragDataIndexID));"))
+            return 54;
     }
 
     return 0;

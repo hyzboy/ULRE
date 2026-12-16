@@ -216,6 +216,7 @@ public:
     const VkPhysicalDeviceMeshShaderPropertiesEXT &GetMeshShaderProperties()const{return mesh_shader_properties;}
 
     const VkBool32  SupportWideLines            ()const{return features.wideLines;}
+    const VkBool32  SupportFillModeNonSolid     ()const{return features.fillModeNonSolid;}
 
     // support != open, so please don't direct use GetFeatures().
     // open any features in CreateDevice()&SetDeviceFeatures() functions.

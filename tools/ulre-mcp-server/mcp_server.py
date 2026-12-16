@@ -238,14 +238,14 @@ TOOLS = [
     },
     {
         "name": "set_debug_view",
-        "description": "Request an isolated offscreen attribute view. Default policy is partial: unsupported scene batches are skipped and reported with complete=false, skipped_batches/items and skipped_reasons; unsupported output and capture remain scene-only while UI/text/lines stay on the swapchain. policy=strict fails the whole view with error=unsupported_scene_batch and error_detail. Alpha test supports PBRSurface and bound VF_V4F vertex color streams; dither and blending are unsupported. Read target_id, policy, complete and errors from get_debug_view.",
+        "description": "Request an isolated offscreen attribute view. wireframe is a real VK_POLYGON_MODE_LINE fixed-white x-ray wire view at 1px (no solid depth prepass, so hidden edges are not removed); it requires fillModeNonSolid and reports error=wireframe_raster_unavailable plus error_detail when unavailable. Default policy is partial: unsupported scene batches are skipped and reported with complete=false, skipped_batches/items and skipped_reasons; unsupported output and capture remain scene-only while UI/text/lines stay on the swapchain. policy=strict fails the whole view with error=unsupported_scene_batch and error_detail. Alpha test supports PBRSurface and bound VF_V4F vertex color streams; dither and blending are unsupported. Read target_id, policy, complete, wire_raster_available/wire_raster_reason and errors from get_debug_view.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "mode": {
                     "type": "string",
                     "enum": ["off", "world_normal", "shading_normal", "base_color", "surface", "emissive", "uv0", "cull_identity",
-                             "world_position", "meshlet", "geometry_id"],
+                                 "world_position", "meshlet", "geometry_id", "wireframe"],
                 },
                 "policy": {
                     "type": "string",
@@ -258,7 +258,7 @@ TOOLS = [
     },
     {
         "name": "get_debug_view",
-        "description": "Read the submitted offscreen debug view, target_id, policy, complete flag, skipped reason statistics and any error/error_detail.",
+        "description": "Read the submitted offscreen debug view, target_id, policy, complete flag, wire_raster_available/wire_raster_reason capability, skipped reason statistics and any error/error_detail.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {

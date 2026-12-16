@@ -23,8 +23,13 @@ namespace hgl::ecs
         /// DamagedHelmet 挂了这张贴图 ⇒ 按下去在几乎所有示例里都是黑屏，作为
         /// 快捷键没有排障价值。它仍然可用：MCP `set_debug_view emissive` 或
         /// 环境变量 `ULRE_DEBUG_VIEW=emissive`。
+        ///
+        /// `Wireframe` 是独立真实光栅模式；10 个 Alt+数字 槽位已满，因此也不绑
+        /// 热键。通过 MCP `set_debug_view wireframe`、环境变量
+        /// `ULRE_DEBUG_VIEW=wireframe` 或 DebugViewController API 请求。
         static constexpr uint32 kUnboundModeMask =
-            1u << static_cast<uint32>(::hgl::mtl::DebugViewMode::Emissive);
+            (1u << static_cast<uint32>(::hgl::mtl::DebugViewMode::Emissive))
+            | (1u << static_cast<uint32>(::hgl::mtl::DebugViewMode::Wireframe));
 
     private:
         InputSystem *input_system = nullptr;

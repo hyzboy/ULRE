@@ -144,7 +144,8 @@ generation-aware 实体观察，展示 collect、pending-resource observation �
   `policy`（`partial` 默认 / `strict`）、`complete`、`skipped_batches`、
   `skipped_items` 与 `skipped_reasons`；失败时返回稳定错误码 `error` 与具体
   `error_detail`（`last_error`/`last_error_detail` 保留最近失败证据）。开启请求
-  并不意味着本帧已成功。关闭后注销目标并释放资源。
+  并不意味着本帧已成功。状态还包含 `wire_raster_available` 与 `wire_raster_reason`，
+  反映最近处理的主设备是否满足 `Wireframe` 的真实光栅能力。关闭后注销目标并释放资源。
   开关是进程级，状态只反映最近处理的世界，不是世界选择接口；各世界的目标分别注册，
   多世界不能把全局状态当成指定世界的状态。环境变量 `ULRE_DEBUG_VIEW_POLICY=strict|partial`
   可设置初始策略；JSON-RPC `set_debug_view`/`set_offscreen_debug_view` 也接受可选
@@ -188,6 +189,19 @@ generation-aware 实体观察，展示 collect、pending-resource observation �
   身份）着色，Meshlet 与直发两条路径使用同一 ID 空间 ⇒ 同一块几何在两条路径上
   颜色一致，且没有棋盘格标记。要回答「这是哪块几何」用它，要回答「它有没有走
   Meshlet」用 `meshlet`。
+  `wireframe`（`DebugViewMode::Wireframe`）是独立的真实光栅线框模式：在调试管线
+  配置副本上设置 `wireframe=true`、`line_width=1.0`，通过 `VK_POLYGON_MODE_LINE`
+  光栅化三角形边线，片元输出固定白色 `vec4(1,1,1,1)`（RGBA8 目标）。它不做实体
+  深度预通道：沿用原批次 cull/depth 状态，三角形内部不写深度，因此是透视（x-ray）
+  边线，不保证隐藏线剔除，共享边可能被相邻三角形各光栅化一次；深度抓帧只代表被
+  画出的线片元/清屏，不能当作完整表面深度。第一版固定 1px，不依赖 `wideLines`。
+  该模式依赖逻辑设备已启用 `fillModeNonSolid` 且取得动态 `vkCmdSetPolygonModeEXT`
+  入口；不可用时视图失败为 `error=wireframe_raster_unavailable`，`error_detail` 为
+  `fill_mode_non_solid_unavailable` 或 `polygon_mode_dynamic_unavailable`，不绘制、
+  不 blit、不破坏主帧。  `wireframe` 仍只接受既有支持的 Scene 批次范围，输入批次的 alpha test 覆盖判定
+  沿用主场景 alpha 语义；不支持的 Scene 批次继续按
+  Partial/Strict 处理，2D/Text/Line 等辅助层不进入调试目标，成功 blit 后仍保留在
+  主交换链上。
   GPU 模型模板的每个 Shading Group 复用其材质运行行和顶点格式参与调试绘制；
   该视图仍是独立离屏目标，不替换主场景颜色。
   `Alt+1` 请求关闭调试视图，`Alt+2` 请求 `geometry_id`；其余模式同样绑在
@@ -209,6 +223,11 @@ generation-aware 实体观察，展示 collect、pending-resource observation �
   `emissive` 有意**不**占快捷键：它只有 `tex_emissive` 一个数据来源，而仓库里仅
   DamagedHelmet 绑定了这张贴图，按下去在绝大多数示例中是全黑。需要时走 MCP
   `set_debug_view emissive` 或环境变量 `ULRE_DEBUG_VIEW=emissive`。
+  `wireframe` 同样**不**占 `Alt+数字` 槽位（10 个槽位已全部占用），通过 MCP
+  `set_debug_view wireframe`、环境变量 `ULRE_DEBUG_VIEW=wireframe` 或
+  `DebugViewController::RequestMode(DebugViewMode::Wireframe)` 请求。其支持矩阵与
+  普通属性模式相同（仅 `StandardOpaque` Scene 批次），另外要求设备光栅能力，详见
+  上述 Wireframe 条目与 `wire_raster_available`/`wire_raster_reason` 状态字段。
 
   键位表在 `src/ecs/support/debug/ViewModeSystem.cpp::kAltBindings`，未绑键清单是
   `ViewModeSystem::kUnboundModeMask`，两者由 `static_assert` 要求「恰好覆盖全部

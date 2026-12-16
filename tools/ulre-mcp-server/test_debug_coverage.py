@@ -54,9 +54,42 @@ class DebugCoverageIntegrationTests(unittest.TestCase):
         self._run_scene(executable, artifact_dir, recipe, shared_cube=True,
                         vertex_geometry=True, bad_color_stride=True)
 
+    def test_wireframe_reports_capability_or_raster_error(self):
+        executable = Path(os.environ["ULRE_COVERAGE_FIXTURE_EXE"]).resolve(strict=True)
+        artifact_dir = Path(os.environ["ULRE_COVERAGE_ARTIFACT_DIR"]).resolve(strict=True)
+        self._run_scene(executable, artifact_dir, "AlphaModes.LitOpaque", wireframe=True)
+
+    def _verify_wireframe(self, process, log):
+        render_regression._bridge("set_debug_view", {"mode": "wireframe"})
+        deadline = time.monotonic() + 30
+        status = {}
+        while time.monotonic() < deadline:
+            status = render_regression._bridge("get_debug_view")
+            if (status.get("requested_mode") == "wireframe"
+                    and (status.get("mode") == "wireframe" or status.get("error"))):
+                break
+            time.sleep(0.05)
+        self.assertEqual(status.get("requested_mode"), "wireframe", status)
+        self.assertIsInstance(status.get("wire_raster_available"), bool, status)
+        self.assertIsInstance(status.get("wire_raster_reason"), str, status)
+        if status["wire_raster_available"]:
+            self.assertEqual(status.get("wire_raster_reason"), "", status)
+            self.assertEqual(status.get("mode"), "wireframe", status)
+            self.assertNotIn("error", status, status)
+            self.assertTrue(status.get("target_id"), status)
+            self.assertGreaterEqual(status.get("tracked_entities", 0), 4, status)
+        else:
+            self.assertEqual(status.get("error"), "wireframe_raster_unavailable", status)
+            self.assertEqual(status.get("mode"), "off", status)
+            self.assertIn(status.get("error_detail"),
+                          ("fill_mode_non_solid_unavailable", "polygon_mode_dynamic_unavailable"),
+                          status)
+        self._disable_view()
+        self._close(process)
+
     def _run_scene(self, executable, artifact_dir, recipe, without_normal_map=False, missing_normal=False,
                    shared_cube=False, vertex_geometry=False, vertex_alpha=False, instance_alpha=False,
-                   bad_color_stride=False):
+                   bad_color_stride=False, wireframe=False):
         with tempfile.TemporaryDirectory(prefix="coverage_", dir=artifact_dir) as temporary:
             directory = Path(temporary)
             render_regression._prepare(directory)
@@ -113,6 +146,9 @@ transform.rotation_angle_deg = 0.0
                                            stdout=output, stderr=subprocess.STDOUT)
                 try:
                     render_regression._wait_ready(process, log, "off", 120)
+                    if wireframe:
+                        self._verify_wireframe(process, log)
+                        return
                     if shared_cube:
                         self.assertRegex(log.read_text(encoding="utf-8", errors="replace"),
                                          r"\[T5\]\[BUCKETS\][^\n]*\b2x\d+")
@@ -151,6 +187,8 @@ transform.rotation_angle_deg = 0.0
                         status = render_regression._bridge("get_debug_view")
                         self.assertEqual(status["mode"], mode, status)
                         self.assertEqual(status.get("policy"), "partial", status)
+                        self.assertIsInstance(status.get("wire_raster_available"), bool, status)
+                        self.assertIsInstance(status.get("wire_raster_reason"), str, status)
                         self.assertIs(status.get("complete"), True, status)
                         self.assertEqual(status.get("skipped_batches"), 0, status)
                         self.assertGreaterEqual(status["tracked_entities"], 4)

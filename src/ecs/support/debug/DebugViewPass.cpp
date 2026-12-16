@@ -63,6 +63,7 @@ namespace hgl::ecs
             // 每种跳过原因每个世界只告警一次，避免逐帧刷屏。
             char logged_skip_reasons[8][96]{};
             uint32_t logged_skip_reason_count=0;
+            bool logged_wire_applied=false;
         };
 
         hgl::Mutex &WorldLock()
@@ -239,6 +240,8 @@ namespace hgl::ecs
             vk::Pipeline *pipeline=nullptr;
             // 绘制前要按本体身份登记管线 Read 用途（C03 门），裸 vk::Pipeline* 不够。
             PipelineHandle pipeline_handle;
+            // 调试绘制配置（Wireframe 为 batch 配置副本，不修改作者批次）。
+            mtl::MaterialPipelineConfig pipeline_config;
         };
 
         bool SameVertexFormat(const scene::GeometryVertexFormat &a,const scene::GeometryVertexFormat &b)
@@ -373,7 +376,14 @@ namespace hgl::ecs
                 return "debug_pass_profile_request_failed";
             scene::ShaderProgramManager *manager=graphics->GetMaterialManager();
             vk::ShaderProgram *program=manager?manager->AcquireShaderProgram(request):nullptr;
-            vk::Pipeline *pipeline=program?pass->CreatePipeline(program,batch->pipeline_config):nullptr;
+            mtl::MaterialPipelineConfig debug_pipeline_config=batch->pipeline_config;
+            if(mode==mtl::DebugViewMode::Wireframe)
+            {
+                debug_pipeline_config.wireframe=true;
+                debug_pipeline_config.line_width=1.0f;
+                debug_pipeline_config.dynamic_line_width=false;
+            }
+            vk::Pipeline *pipeline=program?pass->CreatePipeline(program,debug_pipeline_config):nullptr;
             if(!pipeline) return "pipeline_creation_failed";
             // 管线身份由所属 vk::RenderPass 分配；没有它，PipelineUseGate 会拒绝本次绘制，
             // 表现为「视图请求成功但屏幕/离屏结果为空」。
@@ -383,7 +393,7 @@ namespace hgl::ecs
             for(const auto &stage:program->GetStageList())
                 if(stage.stage==VK_SHADER_STAGE_MESH_BIT_EXT) mesh=true;
             if(!mesh) return "program_not_meshlet";
-            prepared={batch,program,pipeline,pipeline_handle};
+            prepared={batch,program,pipeline,pipeline_handle,debug_pipeline_config};
             return nullptr;
         }
 
@@ -417,7 +427,10 @@ namespace hgl::ecs
             replay_options.color_old_layout=color_tex->GetImageLayout();
             replay_options.bind_depth=swapchain->hasDepth();
             replay_options.load_depth=replay_options.bind_depth;
-            replay_options.depth_read_only=false;
+            // 主帧深度已包含全部场景与辅助层；回放只做只读深度测试，避免把
+            // swapchain 深度留在 ATTACHMENT_OPTIMAL（后续帧主 pass 仍预期
+            // READ_ONLY_OPTIMAL，会在提交时触发 VUID-vkCmdDraw-None-09600）。
+            replay_options.depth_read_only=replay_options.bind_depth;
             if(replay_options.bind_depth)
             {
                 vk::Texture2D *depth_tex=swapchain->GetDepthTexture();
@@ -621,6 +634,14 @@ namespace hgl::ecs
         auto *swapchain=dynamic_cast<vk::SwapchainRenderTarget *>(main);
         if(!swapchain) return;
         hgl::MutexLock world_lock(&WorldLock());
+        scene::GraphicsContext *graphics=world->Environment().GetGraphicsContext();
+        const vk::DeviceAttribute *dev_attr=graphics?graphics->GetDevAttr():nullptr;
+        const bool wire_fill_mode=dev_attr?dev_attr->fill_mode_non_solid:false;
+        const bool wire_polygon_dynamic=dev_attr?dev_attr->cmd_set_polygon_mode!=nullptr:false;
+        const char *wire_raster_reason=vk::DebugViewState::EvaluateWireframeRaster(wire_fill_mode,wire_polygon_dynamic);
+        if(graphics)
+            vk::DebugViewState::SetWireRasterCapability(wire_raster_reason==nullptr,wire_raster_reason);
+
         const mtl::DebugViewMode mode=vk::DebugViewState::GetRequestedMode();
         if(mode==mtl::DebugViewMode::Off)
         {
@@ -641,12 +662,32 @@ namespace hgl::ecs
         const bool capture_requested=(frame && capture_target_id);
 
         WorldState *state=Worlds().GetValuePointer(world);
+        if(mode==mtl::DebugViewMode::Wireframe && graphics && wire_raster_reason)
+        {
+            if(!state)
+            {
+                WorldState unavailable;
+                Worlds().Add(world,unavailable);
+                state=Worlds().GetValuePointer(world);
+            }
+            if(ShouldLogSkippedReason(state,wire_raster_reason))
+                GLogWarning(u8"[DebugView] Wireframe 不可用：%s",wire_raster_reason);
+#if ULRE_ENABLE_DEBUG_BRIDGE
+            if(capture_requested && state && state->target_id)
+                vk::DebugCaptureQueue::FailQueued(state->target_id,
+                                                  "wireframe_raster_unavailable",
+                                                  wire_raster_reason);
+#endif
+            SetStatus(world,mtl::DebugViewMode::Off,state?state->target_id:0,0,
+                      "wireframe_raster_unavailable",0,wire_raster_reason);
+            return;
+        }
         const VkFormat requested_format=mode==mtl::DebugViewMode::WorldPosition
             ?VK_FORMAT_R32G32B32A32_SFLOAT
             :mode==mtl::DebugViewMode::CullIdentity
                 ?VK_FORMAT_R32G32B32A32_UINT
                 :VK_FORMAT_R8G8B8A8_UNORM;
-        if(state && (state->color_format!=requested_format
+        if(state && state->target && (state->color_format!=requested_format
                      || state->target->GetExtent().width!=main->GetExtent().width
                      || state->target->GetExtent().height!=main->GetExtent().height))
         {
@@ -661,22 +702,27 @@ namespace hgl::ecs
             }
             state=nullptr;
         }
-        if(!state)
+        if(!state || !state->target)
         {
             WorldState fresh;
             const char *target_error=nullptr;
             if(!CreateTarget(world,main,mode,fresh,target_error))
             {
-                SetStatus(world,mtl::DebugViewMode::Off,0,0,target_error?target_error:"target_creation_failed");
+                SetStatus(world,mtl::DebugViewMode::Off,state?state->target_id:0,0,
+                          target_error?target_error:"target_creation_failed");
                 return;
             }
-            Worlds().Add(world,fresh);
-            state=Worlds().GetValuePointer(world);
+            if(state)
+                *state=fresh;
+            else
+            {
+                Worlds().Add(world,fresh);
+                state=Worlds().GetValuePointer(world);
+            }
         }
         state->recorded_frame=0;
         state->recorded_main=nullptr;
         state->recorded_report=vk::DebugViewReport{};
-        scene::GraphicsContext *graphics=world->Environment().GetGraphicsContext();
         vk::RenderPass *pass=state->target->GetRenderPass();
         ValueArray<PreparedBatch> prepared;
         ValueArray<MaterialBatch *> fallback_batches;
@@ -790,7 +836,8 @@ namespace hgl::ecs
             PipelineMaterialRenderer renderer(entry.program,entry.pipeline,entry.pipeline_handle);
             renderer.Render(cmd,entry.batch->transform_buffer,entry.batch,
                             world->Environment().GetRenderContext(),world->GetActiveCameraRow(),
-                            RenderPassSlot::Main);
+                            RenderPassSlot::Main,CullOutputStreamMask::EarlyOnly,
+                            &entry.pipeline_config);
         }
         cmd->EndRenderingPresent(state->target);
 
@@ -805,6 +852,13 @@ namespace hgl::ecs
         uint32_t total_entities=0;
         for(const PreparedBatch &entry:prepared)
             total_entities+=static_cast<uint32_t>(entry.batch->items.size());
+
+        if(mode==mtl::DebugViewMode::Wireframe && !state->logged_wire_applied)
+        {
+            state->logged_wire_applied=true;
+            GLogInfo(u8"[DebugView] Wireframe 已应用：真实 polygonMode=LINE，line_width=1.0，batches=%u，items=%u，complete=%s",
+                     prepared.GetCount(),total_entities,report.complete?"true":"false");
+        }
 
         state->recorded_frame=frame;
         state->recorded_main=main;

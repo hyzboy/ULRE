@@ -693,6 +693,9 @@ Device *DeviceCreator::CreateRenderDevice()
         device_attr->wide_lines = true;
     }
 
+    device_attr->fill_mode_non_solid =
+        features.fillModeNonSolid != VK_FALSE;
+
     // VK_EXT_mesh_shader：加载扩展函数指针（仅一次——mesh shader 为必用路径）
     {
         auto func_ptr=device_attr->GetDeviceProc<PFN_vkCmdDrawMeshTasksEXT>("vkCmdDrawMeshTasksEXT");

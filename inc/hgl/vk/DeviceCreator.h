@@ -127,6 +127,9 @@ public:
         fullDrawIndexUint32=SupportLevel::Want;
 
         wideLines = SupportLevel::Want;
+        // DebugView Wireframe 需要真实 polygonMode=LINE；设备不支持时只禁用该调试
+        // 模式，不阻塞普通设备创建（由 DebugView 能力门控报告原因）。
+        fillModeNonSolid = SupportLevel::Want;
 
         // bindless Cubemap 统一按 CUBE_ARRAY view 注册(单张=6层,Vulkan 1.1 核心特性)
         imageCubeArray=SupportLevel::Want;

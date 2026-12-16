@@ -37,6 +37,10 @@ namespace hgl::vk
         static ::hgl::mtl::DebugViewMode GetAppliedMode();
         static bool SetPolicy(::hgl::mtl::DebugViewPolicy);
         static ::hgl::mtl::DebugViewPolicy GetPolicy();
+        /// 返回 nullptr 表示 Wireframe 光栅可用；否则返回稳定不可用原因。
+        static const char *EvaluateWireframeRaster(bool fill_mode_non_solid,
+                                                   bool polygon_mode_dynamic) noexcept;
+        static void SetWireRasterCapability(bool available,const char *reason);
         static uint64_t GetTargetID();
         static uint32_t GetTrackedCount();
         /// 最近一次失败原因（深拷贝返回；不会被 ClearStatus 抹掉）。
