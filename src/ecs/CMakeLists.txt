@@ -586,6 +586,7 @@ endfunction()
 if(BUILD_TESTING AND ULRE_BUILD_ECS_TEST_TARGETS)
 add_ulre_unit_test(TestInstanceTransformContract tests/TestInstanceTransformContract.cpp)
 add_ulre_unit_test(TestMathBounds ../../../CMMath/tests/test_math_bounds.cpp)
+add_ulre_unit_test(TestStaticBVH ../../../CMMath/tests/test_static_bvh.cpp)
 add_ulre_unit_test(TestSpaceTransformContract tests/TestSpaceTransformContract.cpp)
 add_ulre_unit_test(TestParticleContract tests/TestParticleContract.cpp)
 add_ulre_unit_test(TestParticleSimulation tests/TestParticleSimulation.cpp
