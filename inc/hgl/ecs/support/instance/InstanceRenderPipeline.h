@@ -27,12 +27,11 @@ namespace hgl::ecs
     /// Generic GPU instance render pipeline.
     ///
     /// Batches are explicit compact records (InstanceBatch); no per-instance ECS
-    /// entity/TransformAccessor is created. The three supported first-phase modes
-    /// are separate shader/pipeline variants:
-    ///   0. InstanceWorld            + World
-    ///   1. InstanceFaceCameraLocalY + World
-    ///   2. InstanceWorld            + InstanceFixedPixelSize
-    /// Facing + fixed-pixel is rejected; orientation and size are independent.
+    /// entity/TransformAccessor is created. Orientation and size are independent;
+    /// each supported combination is a separate shader/pipeline variant indexed by
+    ///   mode = orientation_index * 2 + (FixedPixelSize ? 1 : 0)
+    /// with orientation_index: World=0, FaceCameraLocalY=1, ScreenParallel=2,
+    /// AxisLocked=3, VelocityAligned=4.
     class InstanceRenderPipeline final : public RenderPipelineBase
     {
     public:
@@ -78,7 +77,8 @@ namespace hgl::ecs
         bool shutdown_deferred_ = false;
 
         ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
-        ModeResources modes_[3][2]; // [transform mode][0=VertexColor, 1=Texture2DArray]
+        static constexpr uint32_t kTransformModeCount = 10u;
+        ModeResources modes_[kTransformModeCount][2]; // [transform mode][0=VertexColor, 1=Texture2DArray]
         ManagedArray<BatchRecord> batches_;
 
         bool Initialize();

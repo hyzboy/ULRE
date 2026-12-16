@@ -105,21 +105,18 @@ namespace hgl::ecs
             cfg.input = ::hgl::mtl::VertexInputMode::Vec3Position;
             cfg.position_mapping = ::hgl::mtl::PositionMappingMode::Passthrough3D;
             cfg.projection = ::hgl::mtl::ProjectionMode::WorldCameraVP;
-            if (mode == 0u)
+            const uint32_t orientation_index = mode / 2u;
+            switch (orientation_index)
             {
-                cfg.orientation = ::hgl::mtl::OrientationMode::InstanceWorld;
-                cfg.scale = ::hgl::mtl::ScaleMode::World;
+            case 1u: cfg.orientation = ::hgl::mtl::OrientationMode::InstanceFaceCameraLocalY; break;
+            case 2u: cfg.orientation = ::hgl::mtl::OrientationMode::InstanceScreenParallel; break;
+            case 3u: cfg.orientation = ::hgl::mtl::OrientationMode::InstanceAxisLocked; break;
+            case 4u: cfg.orientation = ::hgl::mtl::OrientationMode::InstanceVelocityAligned; break;
+            default: cfg.orientation = ::hgl::mtl::OrientationMode::InstanceWorld; break;
             }
-            else if (mode == 1u)
-            {
-                cfg.orientation = ::hgl::mtl::OrientationMode::InstanceFaceCameraLocalY;
-                cfg.scale = ::hgl::mtl::ScaleMode::World;
-            }
-            else
-            {
-                cfg.orientation = ::hgl::mtl::OrientationMode::InstanceWorld;
-                cfg.scale = ::hgl::mtl::ScaleMode::InstanceFixedPixelSize;
-            }
+            cfg.scale = ((mode & 1u) != 0u)
+                ? ::hgl::mtl::ScaleMode::InstanceFixedPixelSize
+                : ::hgl::mtl::ScaleMode::World;
             return cfg;
         }
     }//namespace
@@ -139,11 +136,17 @@ namespace hgl::ecs
 
     uint32_t InstanceRenderPipeline::ResolveShaderMode(const scene::ssbo::InstanceTransformBatchConfig &config)
     {
-        if (config.orientation == scene::ssbo::InstanceOrientationMode::FaceCameraLocalY)
-            return 1u;
-        if (config.size == scene::ssbo::InstanceSizeMode::FixedPixelSize)
-            return 2u;
-        return 0u;
+        uint32_t orientation_index = 0u;
+        switch (config.orientation)
+        {
+        case scene::ssbo::InstanceOrientationMode::FaceCameraLocalY: orientation_index = 1u; break;
+        case scene::ssbo::InstanceOrientationMode::ScreenParallel: orientation_index = 2u; break;
+        case scene::ssbo::InstanceOrientationMode::AxisLocked: orientation_index = 3u; break;
+        case scene::ssbo::InstanceOrientationMode::VelocityAligned: orientation_index = 4u; break;
+        default: orientation_index = 0u; break;
+        }
+        return orientation_index * 2u
+             + (config.size == scene::ssbo::InstanceSizeMode::FixedPixelSize ? 1u : 0u);
     }
 
     bool InstanceRenderPipeline::Initialize()
@@ -180,7 +183,7 @@ namespace hgl::ecs
 
         // Acquire independent shader program variants per transform mode, for
         // both plain VertexColor and per-instance Texture2DArray layer sampling.
-        for (uint32_t mode = 0u; mode < 3u; ++mode)
+        for (uint32_t mode = 0u; mode < kTransformModeCount; ++mode)
         {
             for (uint32_t textured = 0u; textured < 2u; ++textured)
             {
@@ -428,7 +431,7 @@ namespace hgl::ecs
 
     InstanceRenderPipeline::ModeResources *InstanceRenderPipeline::GetModeResources(uint32_t mode, bool textured)
     {
-        return (mode < 3u) ? &modes_[mode][textured ? 1u : 0u] : nullptr;
+        return (mode < kTransformModeCount) ? &modes_[mode][textured ? 1u : 0u] : nullptr;
     }
 
     bool InstanceRenderPipeline::PrepareFrame()
@@ -683,8 +686,10 @@ namespace hgl::ecs
             row.addr_uv = uv_addr;
             row.addr_color = color_addr;
             row.addr_instance_transforms = instance_addr;
-            row.instance_transform_flags = (record.shader_mode == 1u ? 1u : 0u)
-                                         | (record.shader_mode == 2u ? 2u : 0u);
+            // Low 3 bits carry orientation enum, bit 3 carries FixedPixelSize.
+            // Shader variants are selected by program key; these bits are diagnostic.
+            row.instance_transform_flags = (static_cast<uint32_t>(cfg.orientation) & 7u)
+                                         | (cfg.size == scene::ssbo::InstanceSizeMode::FixedPixelSize ? 8u : 0u);
             row.instance_reference_extent_x = cfg.reference_extent[0];
             row.instance_reference_extent_y = cfg.reference_extent[1];
 

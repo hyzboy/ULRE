@@ -34,16 +34,24 @@
    - `scale` 在 FixedPixelSize 下不作为屏幕尺寸来源（可用作几何自身形状参数由实现明确记录）。
    - 该项是通用实例能力，不限制于 2D 图元或粒子；任意 3D 几何只要给出其参考范围即可使用。
 
-### 首期支持的组合
+### 支持的组合
 
-| orientation | size | 支持 |
-|---|---|---|
-| World | World | 是（基础 TRS） |
-| FaceCameraLocalY | World | 是（仅面向屏幕，保持模型形状和世界尺寸） |
-| World | FixedPixelSize | 是（普通朝向 + 固定屏幕像素尺寸） |
-| FaceCameraLocalY | FixedPixelSize | 否（显式返回 `UnsupportedCombination`，后续单独评审） |
+朝向策略 5 种、尺寸策略 2 种完全正交，共 10 个 shader/pipeline 变体（`mode = orientation_index * 2 + fixed`）：
 
-`ValidateInstanceTransformBatch` 在创建批次/提交绘制前校验；非法组合和参考范围不得静默回退。
+| orientation | 语义 |
+|---|---|
+| World | 使用实例 rotation 四元数的普通世界朝向 |
+| FaceCameraLocalY | 本地 +Y 面向相机；透视逐实例朝相机位置，正交使用平行视线 |
+| ScreenParallel | 本地 +Y 对齐相机朝向，所有实例使用同一平行屏幕 basis |
+| AxisLocked | 圆柱 billboard：本地 +Y 水平朝向相机，本地 +Z 锁定世界 +Z；正顶视使用显式水平 fallback |
+| VelocityAligned | 本地 +Y 对齐每实例行进方向；方向向量写入 `rotation[0..2]`（`rotation[3]` 忽略），零向量退回朝向相机而非 NaN |
+
+| size | 语义 |
+|---|---|
+| World | 使用实例 scale |
+| FixedPixelSize | 使用 `pixel_size` 与批次 `reference_extent`；与任意朝向组合，按朝向 basis 的本地 X/Z 参考范围在实例中心深度换算 |
+
+`ValidateInstanceTransformBatch` 在创建批次/提交绘制前校验；非法组合和参考范围不得静默回退。`draw_params.instance_transform_flags` 保留诊断用位：低 3 位为朝向枚举，bit 3 表示 FixedPixelSize；最终程序选择仍由 program/pipeline key 决定。
 
 ### 逐实例 Texture2DArray 图层
 
@@ -76,7 +84,7 @@
 - 实例四元数非单位时由 shader 归一化；零长度四元数使用单位四元数。
 - `pixel_size` 任一轴非正/NaN 视为非法实例，不生成有效绘制数据。
 - 固定像素尺寸保留实例中心的深度；不承诺相机近视场外/裁剪面上的完整屏幕尺寸，由常规裁剪处理。
-- 相机朝向顶点变换直接读取 `InstanceTransformBufferRef(draw_params.addr_instance_transforms).instances[gl_InstanceIndex]`；不生成每实例 CPU 4×4 矩阵。`transform_instance_*.glsl` 三个 Stage3 模块分别对应三种支持模式；程序构建键包含 transform mode、纹理域和配方编译宏，6 个变体（3 模式 × 无纹理/纹理数组）互不复用。
+- 相机朝向顶点变换直接读取 `InstanceTransformBufferRef(draw_params.addr_instance_transforms).instances[gl_InstanceIndex]`；不生成每实例 CPU 4×4 矩阵。`transform_instance_*.glsl` 的 10 个 Stage3 模块对应 5 朝向 × 2 尺寸组合；程序构建键包含 transform mode、纹理域和配方编译宏，20 个变体（10 模式 × 无纹理/纹理数组）互不复用。
 - 带纹理数组的批次使用 `MaterialDomain::UnlitTexture3D` + 配方编译宏 `HGL_INSTANCE_TEXTURE_ARRAY`；片元通过 `fragDataIndexID`（= `gl_InstanceIndex`）读 `texture_layer`，使用共享 bindless 数组句柄采样，`texture_layer >= layer_count` 时返回诊断色且不采样，CPU 侧在绘制前已整批拒绝并记录错误。
 
 ## 5. 使用流程与生命周期
@@ -110,7 +118,7 @@ Blender 导入只负责把导入对象的位置/旋转/缩放映射到 `Instance
 - Shader/生成契约：重建并运行 `ShaderResourceSchemaRegressionGate`，58 项全部通过（含模块元数据/接口 parity、MeshDrawParams head parity、domain backend equivalence/cache）；`ShaderDocumentProductionRegression` 通过（105 个模块加载、0 error、smoke fixtures 通过）。
 - 既有回归：`TestMaterialTextureHandles`、`TestMaterialTextureFallback`、`TestTextureArraySpec`、`TestPrimitiveHandleLifecycle` 通过；`TestCSMIncrementalPass` Tests 1–26 通过，Test 27 为既有无关失败（`example/Geometry/LoadModel/LoadModel.cpp` 提及旧组件类型名，非本任务改动）。`Sprite2DShowcase`/`TextureArrayStreaming` 目标保持可编译；Sprite2D 层级同步实现未改动。
 - GPU 图像证据（Vulkan 实机，使用隔离 shader cache 从最新 GLSL 编译）：
-  - `GPUInstanceBatch`：Square/Circle/Cube 分别在 mode 0/1/2 绘制；正交 FixedPixel 下 24 个 Square 与 24 个 Circle 的屏幕包围盒宽高与每实例 `pixel_size` 逐一一致；Cube 在 World 模式显示完整三面 3D 体，在 FaceCameraLocalY 模式以本地 `+Y` 正面正对相机并保持 3D 几何。
+  - `GPUInstanceBatch`：支持 `GIB_MODE=0..9`（全部 10 种朝向×尺寸组合）与 `GIB_FRAMES=N` 有界运行；已实测 mode 3/5/7/9（FaceCamera+Fixed、ScreenParallel+Fixed、AxisLocked+Fixed、VelocityAligned+Fixed）有限帧退出 rc=0 且无 VUID。`TransformMath` CPU 单测覆盖 ScreenParallel、AxisLocked（含正顶视退化）、VelocityAligned（含零向量退化）与 FaceCamera+FixedPixelSize 屏幕跨度。
   - `GPUInstanceTextureArray`：50 个图标异步读盘、逐层上传并写入同一批次；单批绘制出 10×5 图层顺序一致的 50 个不同图标；纹理未就绪/失败/越界 batch 跳过逻辑与单元测试通过。
   - `GPUInstanceStaticParticles`：默认 seed=20261216 一次生成 64 个随机位置/尺寸/图层的静态实例；相同 seed 两次渲染原始帧 SHA-256 完全一致；`GSP_FACING=1` 与 `GSP_FIXED_PIXEL=1` 可分别启用，二者同时启用明确报错退出（非零、不挂起）；`GSP_SKIP_LAYER=3` 时 49 成功/1 失败且其余 64 实例正常渲染；`GSP_TEXTURE=0` 可走无纹理批次。
-- 边界：本阶段不实现粒子模拟、逐帧实例更新 ring、Blender importer/粒子行为兼容、逐实例模式混合或 CameraFacing+FixedPixel 组合；这些留给后续任务并需先扩展 contract/测试。
+- 边界：逐帧实例更新 ring 已完成（见 §5）。仍不实现 Blender importer/粒子行为兼容或逐实例模式混合；粒子模拟与影响器由后续工作包承担。

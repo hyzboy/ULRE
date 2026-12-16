@@ -55,9 +55,16 @@ static void TestBatchModeContract()
     cfg.size = InstanceSizeMode::FixedPixelSize;
     CHECK(ValidateInstanceTransformBatch(cfg) == InstanceTransformModeStatus::Ok);
 
-    // Combination is explicitly unsupported in the first phase.
+    // Orientation and size are orthogonal: facing + fixed pixel and every new
+    // orientation combine with both sizes.
     cfg.orientation = InstanceOrientationMode::FaceCameraLocalY;
-    CHECK(ValidateInstanceTransformBatch(cfg) == InstanceTransformModeStatus::UnsupportedCombination);
+    CHECK(ValidateInstanceTransformBatch(cfg) == InstanceTransformModeStatus::Ok);
+    cfg.orientation = InstanceOrientationMode::ScreenParallel;
+    CHECK(ValidateInstanceTransformBatch(cfg) == InstanceTransformModeStatus::Ok);
+    cfg.orientation = InstanceOrientationMode::AxisLocked;
+    CHECK(ValidateInstanceTransformBatch(cfg) == InstanceTransformModeStatus::Ok);
+    cfg.orientation = InstanceOrientationMode::VelocityAligned;
+    CHECK(ValidateInstanceTransformBatch(cfg) == InstanceTransformModeStatus::Ok);
 
     // Reference extent validation is independent of orientation.
     cfg.orientation = InstanceOrientationMode::World;
@@ -378,6 +385,105 @@ static void TestFixedPixelPerspectiveDepth()
     CHECK(Near(px_h, 50.0f, 2.0f));
 }
 
+static void TestExtendedOrientationModes()
+{
+    using namespace hgl::scene::ssbo;
+    using namespace hgl::scene;
+
+    const glm::vec3 cam(0, 10, 0);
+    const glm::vec3 up(0, 0, 1);
+    const glm::vec3 right(1, 0, 0);
+    const glm::vec3 view_line(0, -1, 0); // camera looks -Y; toward-camera is +Y
+
+    InstanceTransformRow row;
+    row.position[0] = 4.0f;
+    row.position[1] = 0.0f;
+    row.position[2] = 0.0f;
+
+    // ScreenParallel: all instances share the same camera basis even in perspective.
+    InstanceTransformBatchConfig sp;
+    sp.orientation = InstanceOrientationMode::ScreenParallel;
+    const glm::mat3 sp_basis = ComputeInstanceBasis(row, sp, cam, up, right, view_line,
+                                                     false, view_line);
+    CHECK(NearV3(sp_basis * glm::vec3(0, 1, 0), glm::vec3(0, 1, 0)));
+    CHECK(NearV3(sp_basis * glm::vec3(0, 0, 1), glm::vec3(0, 0, 1)));
+    CHECK(Near(glm::determinant(sp_basis), 1.0f));
+    const glm::vec3 sp_center = glm::vec3(0, 0, 0);
+    CHECK(NearV3(ComputeInstanceScreenParallelBasis(up, right, view_line, view_line)
+                 * glm::vec3(0, 1, 0), glm::vec3(0, 1, 0)));
+    (void)sp_center;
+
+    // AxisLocked: +Y horizontal toward camera, +Z stays world up.
+    InstanceTransformBatchConfig al;
+    al.orientation = InstanceOrientationMode::AxisLocked;
+    const glm::mat3 al_basis = ComputeInstanceBasis(row, al, cam, up, right, view_line,
+                                                     false, view_line);
+    CHECK(NearV3(al_basis * glm::vec3(0, 0, 1), glm::vec3(0, 0, 1)));
+    const glm::vec3 toward_cam = glm::normalize(cam - glm::vec3(4, 0, 0));
+    const glm::vec3 horizontal = glm::normalize(glm::vec3(toward_cam.x, toward_cam.y, 0));
+    CHECK(NearV3(al_basis * glm::vec3(0, 1, 0), horizontal));
+    CHECK(Near(glm::determinant(al_basis), 1.0f));
+
+    // Top-down axis locked uses fallback and never produces NaN.
+    const glm::mat3 top = ComputeInstanceAxisLockedBasis(glm::vec3(0), glm::vec3(0, 0, 10),
+                                                          right, glm::vec3(0, 0, -1),
+                                                          true, glm::vec3(0, 0, -1));
+    CHECK(Near(glm::determinant(top), 1.0f));
+    CHECK(NearV3(top * glm::vec3(0, 0, 1), glm::vec3(0, 0, 1)));
+
+    // VelocityAligned: +Y follows direction; zero direction falls back to facing.
+    InstanceTransformBatchConfig va;
+    va.orientation = InstanceOrientationMode::VelocityAligned;
+    SetInstanceVelocityDirection(row, glm::vec3(1, 0, 0));
+    row.position[0] = 0.0f;
+    const glm::mat3 va_basis = ComputeInstanceBasis(row, va, cam, up, right, view_line,
+                                                     false, view_line);
+    CHECK(NearV3(va_basis * glm::vec3(0, 1, 0), glm::vec3(1, 0, 0)));
+    CHECK(Near(glm::determinant(va_basis), 1.0f));
+
+    SetInstanceVelocityDirection(row, glm::vec3(0, 0, 0));
+    const glm::mat3 va_fallback = ComputeInstanceBasis(row, va, cam, up, right, view_line,
+                                                        false, view_line);
+    CHECK(NearV3(va_fallback * glm::vec3(0, 1, 0), glm::vec3(0, 1, 0)));
+    CHECK(Near(glm::determinant(va_fallback), 1.0f));
+}
+
+static void TestFacingWithFixedPixelSize()
+{
+    using namespace hgl::scene::ssbo;
+    using namespace hgl::scene;
+
+    InstanceTransformBatchConfig cfg;
+    cfg.orientation = InstanceOrientationMode::FaceCameraLocalY;
+    cfg.size = InstanceSizeMode::FixedPixelSize;
+    cfg.reference_extent[0] = 1.0f;
+    cfg.reference_extent[1] = 1.0f;
+    CHECK(ValidateInstanceTransformBatch(cfg) == InstanceTransformModeStatus::Ok);
+
+    InstanceTransformRow row;
+    row.position[0] = 0.0f; row.position[1] = 0.0f; row.position[2] = 0.0f;
+    row.pixel_size[0] = 64.0f; row.pixel_size[1] = 32.0f;
+    row.scale[0] = 50.0f; row.scale[1] = 50.0f; row.scale[2] = 50.0f;
+
+    const glm::vec3 cam(0, 10, 0);
+    const glm::vec3 up(0, 0, 1);
+    const glm::vec3 right(1, 0, 0);
+    const glm::vec2 viewport(800.0f, 600.0f);
+    const glm::mat4 proj = glm::ortho(-10.0f, 10.0f, -10.0f, 10.0f, 0.1f, 100.0f);
+    const glm::mat4 vp = proj * glm::lookAt(cam, glm::vec3(0), up);
+
+    // Quad lies in local XZ, facing +Y; facing basis maps X->right, Z->up.
+    const glm::vec4 a = ComputeInstanceClipPosition(
+        glm::vec4(-1, 0, -1, 1), row, cfg, cam, up, right, glm::vec3(0, -1, 0),
+        vp, proj, viewport, glm::vec3(0, -1, 0));
+    const glm::vec4 b = ComputeInstanceClipPosition(
+        glm::vec4( 1, 0,  1, 1), row, cfg, cam, up, right, glm::vec3(0, -1, 0),
+        vp, proj, viewport, glm::vec3(0, -1, 0));
+    // Camera at +Y looking -Y maps world +X to screen left; compare span magnitude.
+    CHECK(Near(std::abs((b.x - a.x) * 0.5f * viewport.x / b.w), 64.0f, 1e-2f));
+    CHECK(Near((b.y - a.y) * 0.5f * viewport.y / b.w, 32.0f, 1e-2f));
+}
+
 int main(int argc, char **argv)
 {
     (void)argc;
@@ -394,6 +500,8 @@ int main(int argc, char **argv)
     TestFacingBasisOrthographicParallel();
     TestFixedPixelSizeIndependentOfOrientation();
     TestFixedPixelPerspectiveDepth();
+    TestExtendedOrientationModes();
+    TestFacingWithFixedPixelSize();
 
     if (g_fail > 0)
     {

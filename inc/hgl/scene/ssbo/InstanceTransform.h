@@ -13,7 +13,8 @@ namespace hgl::scene::ssbo
     ///
     /// 字段语义：
     ///   position    : 实例原点世界坐标（xyz）
-    ///   rotation    : 四元数 (x,y,z,w)，World 朝向模式下使用；FaceCameraLocalY 模式下忽略
+    ///   rotation    : 四元数 (x,y,z,w)，World 朝向模式下使用；FaceCamera/ScreenParallel/AxisLocked
+    ///                 模式下忽略；VelocityAligned 模式下 xyz 表示行进方向向量，w 忽略
     ///   scale       : 本地三轴缩放；FixedPixelSize 模式尺寸由 pixel_size 决定
     ///   pixel_size  : 每实例二维像素宽高；仅 FixedPixelSize 模式有效
     ///   texture_layer: 可选的 Texture2DArray 层号（与实例一一对应）
@@ -44,8 +45,11 @@ namespace hgl::scene::ssbo
     /// 批次级朝向策略（与尺寸策略独立；不是逐实例配置）。
     enum class InstanceOrientationMode : uint32_t
     {
-        World = 0,          ///< 使用实例 rotation 的普通世界朝向
-        FaceCameraLocalY = 1 ///< 绕实例中心旋转，使模型本地 +Y 正面朝向相机
+        World = 0,              ///< 使用实例 rotation 的普通世界朝向
+        FaceCameraLocalY = 1,   ///< 绕实例中心旋转，使模型本地 +Y 正面朝向相机
+        ScreenParallel = 2,     ///< +Y 始终对齐相机朝向（所有实例平行于屏幕）
+        AxisLocked = 3,         ///< +Y 朝向相机在水平面的投影，本地 +Z 锁定世界 +Z
+        VelocityAligned = 4     ///< +Y 对齐每实例行进方向（写入 rotation[0..2] 向量）
     };
 
     /// 批次级尺寸策略（与朝向策略独立；不是逐实例配置）。
@@ -75,24 +79,25 @@ namespace hgl::scene::ssbo
         InvalidPixelSize
     };
 
-    /// 首期只承诺三个独立组合；朝向和尺寸策略同时启用不默认支持。
+    /// 朝向与尺寸策略正交；所有已知朝向均支持 World 与 FixedPixelSize 两种尺寸。
     inline bool IsSupportedInstanceTransformMode(
         const InstanceOrientationMode orientation,
         const InstanceSizeMode size) noexcept
     {
-        if (orientation == InstanceOrientationMode::World
-         && size == InstanceSizeMode::World)
-            return true;
+        if (size != InstanceSizeMode::World && size != InstanceSizeMode::FixedPixelSize)
+            return false;
 
-        if (orientation == InstanceOrientationMode::FaceCameraLocalY
-         && size == InstanceSizeMode::World)
+        switch (orientation)
+        {
+        case InstanceOrientationMode::World:
+        case InstanceOrientationMode::FaceCameraLocalY:
+        case InstanceOrientationMode::ScreenParallel:
+        case InstanceOrientationMode::AxisLocked:
+        case InstanceOrientationMode::VelocityAligned:
             return true;
-
-        if (orientation == InstanceOrientationMode::World
-         && size == InstanceSizeMode::FixedPixelSize)
-            return true;
-
-        return false;
+        default:
+            return false;
+        }
     }
 
     /// 验证批次模式和参数。非法模式/参数必须在创建批次或绘制前明确拒绝，

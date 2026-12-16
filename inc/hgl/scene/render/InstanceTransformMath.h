@@ -56,6 +56,117 @@ namespace hgl::scene
         return glm::mat3(X, F, U);
     }
 
+    inline glm::mat3 ComputeInstanceScreenParallelBasis(const glm::vec3 &camera_up,
+                                                        const glm::vec3 &camera_right,
+                                                        const glm::vec3 &camera_view_line,
+                                                        const glm::vec3 &fallback_forward) noexcept
+    {
+        glm::vec3 F = -camera_view_line;
+        float f2 = glm::dot(F, F);
+        if (!(f2 > 1e-12f))
+        {
+            F = fallback_forward;
+            f2 = glm::dot(F, F);
+        }
+        F = (f2 > 1e-12f) ? F * glm::inversesqrt(f2) : glm::vec3(0, 1, 0);
+
+        glm::vec3 U = camera_up - F * glm::dot(camera_up, F);
+        float u2 = glm::dot(U, U);
+        if (!(u2 > 1e-12f))
+        {
+            U = camera_right - F * glm::dot(camera_right, F);
+            u2 = glm::dot(U, U);
+        }
+        if (!(u2 > 1e-12f))
+        {
+            const glm::vec3 axis = (std::abs(F.z) < 0.9f) ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
+            U = axis - F * glm::dot(axis, F);
+            u2 = glm::dot(U, U);
+        }
+        U = (u2 > 1e-12f) ? U * glm::inversesqrt(u2) : glm::vec3(0, 0, 1);
+        const glm::vec3 X = glm::normalize(glm::cross(F, U));
+        return glm::mat3(X, F, U);
+    }
+
+    inline glm::mat3 ComputeInstanceAxisLockedBasis(const glm::vec3 &center,
+                                                    const glm::vec3 &camera_position,
+                                                    const glm::vec3 &camera_right,
+                                                    const glm::vec3 &fallback_forward,
+                                                    const bool orthographic = false,
+                                                    const glm::vec3 &camera_view_line = glm::vec3(0, 0, 1)) noexcept
+    {
+        // Cylindrical billboard: local +Y follows the horizontal direction toward
+        // the camera; local +Z is locked to world +Z.
+        const glm::vec3 lock_up(0, 0, 1);
+        glm::vec3 F = orthographic ? -camera_view_line : (camera_position - center);
+        glm::vec3 horizontal = F - lock_up * glm::dot(F, lock_up);
+        float h2 = glm::dot(horizontal, horizontal);
+        if (!(h2 > 1e-12f))
+        {
+            horizontal = fallback_forward - lock_up * glm::dot(fallback_forward, lock_up);
+            h2 = glm::dot(horizontal, horizontal);
+        }
+        if (!(h2 > 1e-12f))
+        {
+            horizontal = camera_right - lock_up * glm::dot(camera_right, lock_up);
+            h2 = glm::dot(horizontal, horizontal);
+        }
+        if (!(h2 > 1e-12f))
+            horizontal = glm::vec3(0, 1, 0);
+        else
+            horizontal *= glm::inversesqrt(h2);
+
+        const glm::vec3 X = glm::normalize(glm::cross(horizontal, lock_up));
+        return glm::mat3(X, horizontal, lock_up);
+    }
+
+    inline void SetInstanceVelocityDirection(ssbo::InstanceTransformRow &row,
+                                             const glm::vec3 &direction) noexcept
+    {
+        row.rotation[0] = direction.x;
+        row.rotation[1] = direction.y;
+        row.rotation[2] = direction.z;
+        row.rotation[3] = 0.0f;
+    }
+
+    inline glm::mat3 ComputeInstanceVelocityBasis(const ssbo::InstanceTransformRow &row,
+                                                  const glm::vec3 &center,
+                                                  const glm::vec3 &camera_position,
+                                                  const glm::vec3 &camera_up,
+                                                  const glm::vec3 &camera_right,
+                                                  const glm::vec3 &fallback_forward,
+                                                  const bool orthographic = false,
+                                                  const glm::vec3 &camera_view_line = glm::vec3(0, 0, 1)) noexcept
+    {
+        glm::vec3 F(row.rotation[0], row.rotation[1], row.rotation[2]);
+        float f2 = glm::dot(F, F);
+        if (!(f2 > 1e-12f))
+        {
+            // Zero velocity: fall back to the camera-facing orientation rather than NaN.
+            return ComputeInstanceFacingBasis(center, camera_position, camera_up,
+                                              camera_right, fallback_forward,
+                                              orthographic, camera_view_line);
+        }
+        F *= glm::inversesqrt(f2);
+
+        glm::vec3 U = camera_up - F * glm::dot(camera_up, F);
+        float u2 = glm::dot(U, U);
+        if (!(u2 > 1e-12f))
+        {
+            U = camera_right - F * glm::dot(camera_right, F);
+            u2 = glm::dot(U, U);
+        }
+        if (!(u2 > 1e-12f))
+        {
+            const glm::vec3 axis = (std::abs(F.z) < 0.9f) ? glm::vec3(0, 0, 1) : glm::vec3(1, 0, 0);
+            U = axis - F * glm::dot(axis, F);
+            u2 = glm::dot(U, U);
+        }
+        U = (u2 > 1e-12f) ? U * glm::inversesqrt(u2) : glm::vec3(0, 0, 1);
+        const glm::vec3 X = glm::normalize(glm::cross(F, U));
+        return glm::mat3(X, F, U);
+    }
+
     inline glm::mat3 ComputeInstanceBasis(const ssbo::InstanceTransformRow &row,
                                           const ssbo::InstanceTransformBatchConfig &config,
                                           const glm::vec3 &camera_position,
@@ -65,14 +176,27 @@ namespace hgl::scene
                                           const bool orthographic = false,
                                           const glm::vec3 &camera_view_line = glm::vec3(0, 0, 1)) noexcept
     {
-        if (config.orientation == ssbo::InstanceOrientationMode::FaceCameraLocalY)
+        const glm::vec3 center(row.position[0], row.position[1], row.position[2]);
+        switch (config.orientation)
         {
-            const glm::vec3 center(row.position[0], row.position[1], row.position[2]);
+        case ssbo::InstanceOrientationMode::FaceCameraLocalY:
             return ComputeInstanceFacingBasis(center, camera_position,
                                               camera_up, camera_right, fallback_forward,
                                               orthographic, camera_view_line);
+        case ssbo::InstanceOrientationMode::ScreenParallel:
+            return ComputeInstanceScreenParallelBasis(camera_up, camera_right,
+                                                      camera_view_line, fallback_forward);
+        case ssbo::InstanceOrientationMode::AxisLocked:
+            return ComputeInstanceAxisLockedBasis(center, camera_position, camera_right,
+                                                  fallback_forward, orthographic, camera_view_line);
+        case ssbo::InstanceOrientationMode::VelocityAligned:
+            return ComputeInstanceVelocityBasis(row, center, camera_position, camera_up,
+                                                camera_right, fallback_forward,
+                                                orthographic, camera_view_line);
+        case ssbo::InstanceOrientationMode::World:
+        default:
+            return InstanceQuatToBasis(row.rotation);
         }
-        return InstanceQuatToBasis(row.rotation);
     }
 
     inline glm::vec4 ComputeInstanceClipPosition(const glm::vec4 &local_pos,
@@ -101,7 +225,8 @@ namespace hgl::scene
             return view_projection * glm::vec4(center + basis * scaled, 1.0f);
         }
 
-        // FixedPixelSize (first phase supports World orientation only).
+        // FixedPixelSize applies to the orientation-selected basis; local X/Z span
+        // pixel_size at the instance center depth for every orientation mode.
         const glm::vec4 center_clip = view_projection * glm::vec4(center, 1.0f);
         if (!(center_clip.w > 1e-6f)
          || !(viewport_resolution.x > 0.0f) || !(viewport_resolution.y > 0.0f))

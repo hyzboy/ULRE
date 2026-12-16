@@ -1,9 +1,10 @@
 // GPUInstanceBatch —— 通用 GPU 批量实例变换演示（共享单位四边形）。
 //
-// 三种互相独立的批次模式：
-//   GIB_MODE=0 : InstanceWorld + World（普通实例 TRS）
-//   GIB_MODE=1 : InstanceFaceCameraLocalY + World（仅面向屏幕，保持世界尺寸）
-//   GIB_MODE=2 : InstanceWorld + InstanceFixedPixelSize（仅固定屏幕像素尺寸）
+// 朝向与尺寸正交，GIB_MODE = orientation_index*2 + (FixedPixelSize?1:0)：
+//   0 World+World, 1 World+Fixed, 2 FaceCamera+World, 3 FaceCamera+Fixed,
+//   4 ScreenParallel+World, 5 ScreenParallel+Fixed,
+//   6 AxisLocked+World, 7 AxisLocked+Fixed,
+//   8 VelocityAligned+World, 9 VelocityAligned+Fixed。
 //
 // 不创建逐实例 ECS Entity/TransformAccessor；CPU 只上传紧凑 InstanceTransformRow。
 // 使用 GIB_FRAMES=N 做有界运行。
@@ -107,13 +108,19 @@ public:
 
         if (const char *mode_env = getenv("GIB_MODE"))
             mode = static_cast<uint32_t>(atoi(mode_env));
-        if (mode > 2u)
+        if (mode > 9u)
             mode = 0u;
 
         ssbo::InstanceTransformBatchConfig config{};
-        if (mode == 1u)
-            config.orientation = ssbo::InstanceOrientationMode::FaceCameraLocalY;
-        else if (mode == 2u)
+        switch (mode / 2u)
+        {
+        case 1u: config.orientation = ssbo::InstanceOrientationMode::FaceCameraLocalY; break;
+        case 2u: config.orientation = ssbo::InstanceOrientationMode::ScreenParallel; break;
+        case 3u: config.orientation = ssbo::InstanceOrientationMode::AxisLocked; break;
+        case 4u: config.orientation = ssbo::InstanceOrientationMode::VelocityAligned; break;
+        default: config.orientation = ssbo::InstanceOrientationMode::World; break;
+        }
+        if ((mode & 1u) != 0u)
             config.size = ssbo::InstanceSizeMode::FixedPixelSize;
 
         if (const char *primitive = getenv("GIB_PRIMITIVE"))
@@ -140,31 +147,41 @@ public:
             const uint32_t row = i / 6u;
 
             ssbo::InstanceTransformRow instance{};
-            if (mode == 2u)
+            instance.position[0] = (static_cast<float>(col) - 2.5f) * 1.8f;
+            instance.position[1] = 0.0f;
+            instance.position[2] = (1.5f - static_cast<float>(row)) * 1.8f;
+            instance.scale[0] = 0.45f;
+            instance.scale[1] = 0.45f;
+            instance.scale[2] = 0.45f;
+            instance.pixel_size[0] = 34.0f + static_cast<float>((col * 7u + row * 5u) % 5u) * 14.0f;
+            instance.pixel_size[1] = 24.0f + static_cast<float>((col * 3u + row * 9u) % 4u) * 12.0f;
+            instance.texture_layer = i;
+
+            if (config.orientation == ssbo::InstanceOrientationMode::VelocityAligned)
             {
-                // Fixed-pixel mode: pixel_size controls final screen size; positions are world space.
-                instance.position[0] = (static_cast<float>(col) - 2.5f) * 1.8f;
-                instance.position[1] = 0.0f;
-                instance.position[2] = (1.5f - static_cast<float>(row)) * 1.8f;
-                instance.pixel_size[0] = 34.0f + static_cast<float>((col * 7u + row * 5u) % 5u) * 14.0f;
-                instance.pixel_size[1] = 24.0f + static_cast<float>((col * 3u + row * 9u) % 4u) * 12.0f;
-                instance.texture_layer = i;
+                // Velocity direction is stored in rotation[0..2]; a few zero vectors
+                // exercise the degenerate camera-facing fallback.
+                if (i % 5u != 4u)
+                {
+                    const float angle = static_cast<float>(i) * 0.37f;
+                    instance.rotation[0] = std::cos(angle);
+                    instance.rotation[1] = 0.35f;
+                    instance.rotation[2] = std::sin(angle);
+                }
+                instance.rotation[3] = 0.0f;
+                instance.scale[0] = 0.5f;
+                instance.scale[1] = 0.5f;
+                instance.scale[2] = 0.5f;
             }
-            else
+            else if (config.size == ssbo::InstanceSizeMode::World)
             {
-                instance.position[0] = (static_cast<float>(col) - 2.5f) * 1.8f;
-                instance.position[1] = 0.0f;
-                instance.position[2] = (1.5f - static_cast<float>(row)) * 1.8f;
-                instance.scale[0] = 0.45f;
-                instance.scale[1] = 0.45f;
-                instance.scale[2] = 0.45f;
                 instance.rotation[0] = 0.0f;
                 instance.rotation[1] = 0.0f;
                 instance.rotation[2] = 0.0f;
                 instance.rotation[3] = 1.0f;
-                instance.pixel_size[0] = 48.0f;
-                instance.pixel_size[1] = 32.0f;
-                instance.texture_layer = i;
+                instance.scale[0] = 0.45f;
+                instance.scale[1] = 0.45f;
+                instance.scale[2] = 0.45f;
             }
 
             if (batch->AddInstance(instance) == InstanceBatch::InvalidInstanceIndex)

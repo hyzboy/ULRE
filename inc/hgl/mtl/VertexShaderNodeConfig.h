@@ -65,8 +65,11 @@ namespace hgl::mtl
         CameraFacingAxisY,      // Billboard：朝向相机，Y 轴固定
         InstanceWorld,          // 批量实例：普通实例 TRS（位置/四元数/缩放），读实例记录
         InstanceFaceCameraLocalY, // 批量实例：绕实例中心旋转，使本地 +Y 朝向相机，保持几何形状
+        InstanceScreenParallel,   // 批量实例：+Y 平行相机视线，所有实例共面
+        InstanceAxisLocked,       // 批量实例：+Y 水平朝向相机，本地 +Z 锁世界 +Z
+        InstanceVelocityAligned,  // 批量实例：+Y 对齐 rotation[0..2] 行进方向
 
-        ENUM_CLASS_RANGE(World, InstanceFaceCameraLocalY)
+        ENUM_CLASS_RANGE(World, InstanceVelocityAligned)
     };
 
     // 名字↔值的唯一真源 = 本文件末尾的 `HGL_ENUM_BEGIN` 登记块（见 `EnumNameOf` / `EnumParse`）。
@@ -203,6 +206,9 @@ HGL_ENUM_BEGIN(hgl::mtl::OrientationMode)
     HGL_ENUM_ITEM(CameraFacingAxisY,  "Billboard：朝向相机，Y 轴固定")
         HGL_ENUM_ITEM(InstanceWorld, "批量实例：普通实例 TRS（读实例记录）")
         HGL_ENUM_ITEM(InstanceFaceCameraLocalY, "批量实例：模型本地 +Y 朝向相机，保持几何形状")
+        HGL_ENUM_ITEM(InstanceScreenParallel, "批量实例：本地 +Y 平行屏幕平面（共面 billboard）")
+        HGL_ENUM_ITEM(InstanceAxisLocked, "批量实例：本地 +Y 水平面向相机、+Z 锁定世界 +Z")
+        HGL_ENUM_ITEM(InstanceVelocityAligned, "批量实例：本地 +Y 对齐逐实例行进方向")
 HGL_ENUM_END(hgl::mtl::OrientationMode)
 
 HGL_ENUM_BEGIN(hgl::mtl::ScaleMode)

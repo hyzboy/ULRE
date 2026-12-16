@@ -61,6 +61,91 @@ mat3 InstanceFacingBasis(vec3 center, vec3 camera_pos, vec3 camera_up,
     return mat3(X, F, U);
 }
 
+mat3 InstanceScreenParallelBasis(vec3 camera_up, vec3 camera_right,
+                                 vec3 camera_view_line, vec3 fallback_forward)
+{
+    vec3 F = -camera_view_line;
+    float f2 = dot(F, F);
+    if (!(f2 > 1e-12))
+    {
+        F = fallback_forward;
+        f2 = dot(F, F);
+    }
+    F = (f2 > 1e-12) ? F * inversesqrt(f2) : vec3(0.0, 1.0, 0.0);
+
+    vec3 U = camera_up - F * dot(camera_up, F);
+    float u2 = dot(U, U);
+    if (!(u2 > 1e-12))
+    {
+        U = camera_right - F * dot(camera_right, F);
+        u2 = dot(U, U);
+    }
+    if (!(u2 > 1e-12))
+    {
+        vec3 axis = (abs(F.z) < 0.9) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+        U = axis - F * dot(axis, F);
+        u2 = dot(U, U);
+    }
+    U = (u2 > 1e-12) ? U * inversesqrt(u2) : vec3(0.0, 0.0, 1.0);
+    vec3 X = normalize(cross(F, U));
+    return mat3(X, F, U);
+}
+
+mat3 InstanceAxisLockedBasis(vec3 center, vec3 camera_pos, vec3 camera_right,
+                             vec3 fallback_forward, vec3 camera_view_line, bool orthographic)
+{
+    vec3 lock_up = vec3(0.0, 0.0, 1.0);
+    vec3 F = orthographic ? -camera_view_line : (camera_pos - center);
+    vec3 horizontal = F - lock_up * dot(F, lock_up);
+    float h2 = dot(horizontal, horizontal);
+    if (!(h2 > 1e-12))
+    {
+        horizontal = fallback_forward - lock_up * dot(fallback_forward, lock_up);
+        h2 = dot(horizontal, horizontal);
+    }
+    if (!(h2 > 1e-12))
+    {
+        horizontal = camera_right - lock_up * dot(camera_right, lock_up);
+        h2 = dot(horizontal, horizontal);
+    }
+    if (!(h2 > 1e-6))
+        horizontal = vec3(0.0, 1.0, 0.0);
+    else
+        horizontal *= inversesqrt(h2);
+
+    vec3 X = normalize(cross(horizontal, lock_up));
+    return mat3(X, horizontal, lock_up);
+}
+
+mat3 InstanceVelocityBasis(InstanceTransformData inst, vec3 center, vec3 camera_pos,
+                           vec3 camera_up, vec3 camera_right, vec3 fallback_forward,
+                           vec3 camera_view_line, bool orthographic)
+{
+    vec3 F = vec3(inst.rotation[0], inst.rotation[1], inst.rotation[2]);
+    float f2 = dot(F, F);
+    if (!(f2 > 1e-12))
+        return InstanceFacingBasis(center, camera_pos, camera_up, camera_right,
+                                   fallback_forward, camera_view_line, orthographic);
+    F *= inversesqrt(f2);
+
+    vec3 U = camera_up - F * dot(camera_up, F);
+    float u2 = dot(U, U);
+    if (!(u2 > 1e-12))
+    {
+        U = camera_right - F * dot(camera_right, F);
+        u2 = dot(U, U);
+    }
+    if (!(u2 > 1e-12))
+    {
+        vec3 axis = (abs(F.z) < 0.9) ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+        U = axis - F * dot(axis, F);
+        u2 = dot(U, U);
+    }
+    U = (u2 > 1e-12) ? U * inversesqrt(u2) : vec3(0.0, 0.0, 1.0);
+    vec3 X = normalize(cross(F, U));
+    return mat3(X, F, U);
+}
+
 vec3 InstancePosition(InstanceTransformData inst)
 {
     return vec3(inst.position[0], inst.position[1], inst.position[2]);
@@ -86,10 +171,10 @@ vec4 InstanceWorldClipPos(vec4 local_pos, InstanceTransformData inst,
 }
 
 // Fixed pixel path for a geometry whose local reference half-extent is
-// `reference_extent` (X/Y). Does not depend on inst.scale or inst.rotation;
-// `basis` must be the World-orientation basis (combination with facing is not
-// supported in this phase). Rotated geometry keeps its shape; the reference box
-// at center depth spans pixel_size pixels.
+// `reference_extent` (X/Y). Does not depend on inst.scale. `basis` is the
+// orientation-selected basis (World/FaceCamera/ScreenParallel/AxisLocked/
+// VelocityAligned); the local X/Z reference box at center depth spans pixel_size
+// pixels along those basis axes. The world scale remains independent.
 vec4 InstanceFixedPixelClipPos(vec4 local_pos, InstanceTransformData inst,
                                mat3 basis, vec2 reference_extent,
                                mat4 view_projection, mat4 projection,

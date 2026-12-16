@@ -215,7 +215,11 @@ namespace gate
     //   transform_instance_{world,camera_facing,fixed_pixels}.glsl、
     //   helpers/instance_transform_helpers.glsl、
     //   descriptor/ssbo/instance_texture_binding.glsl。
-    constexpr int kGlslModuleCount = 105;
+    // 105 → 112：正交朝向/尺寸策略新增
+    //   transform_instance_{facing_fixed_pixels,screen_parallel,
+    //   screen_parallel_fixed_pixels,axis_locked,axis_locked_fixed_pixels,
+    //   velocity_aligned,velocity_aligned_fixed_pixels}.glsl。
+    constexpr int kGlslModuleCount = 112;
 
     // 仓库根路径（由 CMake 注入，避免硬编码盘符）
     static std::string RepoRootPath(const char *suffix)

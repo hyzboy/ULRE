@@ -365,6 +365,29 @@ namespace gate
             require_module(
                 mtl::VertexNodeConfigResolver::GetStage3ModulePath(inst_fixed),
                 "World/InstanceFixedPixelSize");
+
+            mtl::VertexShaderNodeConfig inst_facing_fixed = inst_facing;
+            inst_facing_fixed.scale = mtl::ScaleMode::InstanceFixedPixelSize;
+            require_module(
+                mtl::VertexNodeConfigResolver::GetStage3ModulePath(inst_facing_fixed),
+                "InstanceFaceCameraLocalY/InstanceFixedPixelSize");
+
+            for (mtl::OrientationMode orientation : {
+                     mtl::OrientationMode::InstanceScreenParallel,
+                     mtl::OrientationMode::InstanceAxisLocked,
+                     mtl::OrientationMode::InstanceVelocityAligned })
+            {
+                mtl::VertexShaderNodeConfig cfg = mtl::MakeDefault3DNodeConfig();
+                cfg.orientation = orientation;
+                cfg.scale = mtl::ScaleMode::World;
+                require_module(
+                    mtl::VertexNodeConfigResolver::GetStage3ModulePath(cfg),
+                    hgl::serialize::EnumNameOf(orientation));
+                cfg.scale = mtl::ScaleMode::InstanceFixedPixelSize;
+                require_module(
+                    mtl::VertexNodeConfigResolver::GetStage3ModulePath(cfg),
+                    hgl::serialize::EnumNameOf(orientation));
+            }
         }
 
         // 图不同 ⇒ 选中的模块必须不同（否则「图」就是个摆设）。

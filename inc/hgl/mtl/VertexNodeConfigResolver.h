@@ -54,11 +54,40 @@ namespace hgl::mtl
 
         static const char *GetStage3ModulePath(const VertexShaderNodeConfig &cfg) noexcept
         {
-            // 批量实例变换：朝向策略与尺寸策略是独立选择，首期不组合。
+            // 批量实例变换：朝向策略与尺寸策略正交，所有朝向都支持世界/固定像素尺寸。
             if (cfg.orientation == OrientationMode::InstanceFaceCameraLocalY)
             {
                 if (cfg.scale == ScaleMode::World)
                     return "module/vertex/transform_instance_camera_facing.glsl";
+                if (cfg.scale == ScaleMode::InstanceFixedPixelSize)
+                    return "module/vertex/transform_instance_facing_fixed_pixels.glsl";
+                return nullptr;
+            }
+
+            if (cfg.orientation == OrientationMode::InstanceScreenParallel)
+            {
+                if (cfg.scale == ScaleMode::World)
+                    return "module/vertex/transform_instance_screen_parallel.glsl";
+                if (cfg.scale == ScaleMode::InstanceFixedPixelSize)
+                    return "module/vertex/transform_instance_screen_parallel_fixed_pixels.glsl";
+                return nullptr;
+            }
+
+            if (cfg.orientation == OrientationMode::InstanceAxisLocked)
+            {
+                if (cfg.scale == ScaleMode::World)
+                    return "module/vertex/transform_instance_axis_locked.glsl";
+                if (cfg.scale == ScaleMode::InstanceFixedPixelSize)
+                    return "module/vertex/transform_instance_axis_locked_fixed_pixels.glsl";
+                return nullptr;
+            }
+
+            if (cfg.orientation == OrientationMode::InstanceVelocityAligned)
+            {
+                if (cfg.scale == ScaleMode::World)
+                    return "module/vertex/transform_instance_velocity_aligned.glsl";
+                if (cfg.scale == ScaleMode::InstanceFixedPixelSize)
+                    return "module/vertex/transform_instance_velocity_aligned_fixed_pixels.glsl";
                 return nullptr;
             }
 
