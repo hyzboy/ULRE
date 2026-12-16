@@ -772,12 +772,10 @@ namespace hgl::ecs
         if (!device_ || !context_)
             return false;
 
-        // HZB 遮挡剔除专为主相机交换链主帧设计，绝不为离屏/阴影 Pass 创建或重建
-        if (context_->Runner().PassScope().IsShadowPass()
-            || context_->Runner().GetFrameIndex() >= HGL_FRAME_SLOT_MAIN)
-        {
+        // HZB 遮挡剔除专为主相机交换链主帧设计，绝不为离屏/阴影 Pass 创建或重建。
+        // 主帧身份只由目标与 pass 语义判定，不能依赖全局槽号范围。
+        if (context_->Runner().PassScope().IsShadowPass())
             return false;
-        }
 
         auto *render_target = context_->Environment().GetRenderTarget();
         if (!render_target || !render_target->IsSwapchain())
@@ -878,8 +876,7 @@ namespace hgl::ecs
             return false;
 
         if (!context_
-            || context_->Runner().PassScope().IsShadowPass()
-            || context_->Runner().GetFrameIndex() >= HGL_FRAME_SLOT_MAIN)
+            || context_->Runner().PassScope().IsShadowPass())
         {
             return false;
         }
@@ -3539,9 +3536,10 @@ namespace hgl::ecs
 #endif
 
         // ── HZB 压缩派发 ────────────────
+        vk::IRenderTarget *pass_target = context_ ? context_->Environment().GetRenderTarget() : nullptr;
         const bool is_main_pass = context_
                                && !context_->Runner().PassScope().IsShadowPass()
-                               && (frame_slot < HGL_FRAME_SLOT_MAIN);
+                               && pass_target && pass_target->IsSwapchain();
 #if ULRE_ENABLE_DEBUG_BRIDGE
         bool hzb_diagnostic_dispatch = false;
         const bool has_capture_req = is_main_pass && ULRE_DEBUG_ON(DebugBridge) && hzb_capture_id_ && vk::DebugCaptureQueue::HasQueued(hzb_capture_id_);

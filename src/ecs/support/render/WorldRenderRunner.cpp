@@ -1870,13 +1870,7 @@ namespace hgl::ecs
             auto *current_target = context->Environment().GetRenderTarget();
             SetFrameIndex(current_target ? current_target->GetCurrentFrameIndex() : 0u);
 
-            if (req.camera && frame_index < HGL_FRAME_SLOT_MAIN)
-            {
-                GLogError("[WorldRenderRunner::RenderTo] 离屏 pass 的相机行落在主帧槽带：frame_index=%u "
-                         "camera=\"%s\" slot=%u（主帧在途的相机行会被这个 pass 覆写）",
-                         frame_index, req.camera->GetName().c_str(), context->RenderData().GetCameraSlot(req.camera));
-            }
-
+            // 离屏目标的提交上下文由目标自身管理；相机绑定不再用全局槽号范围推断主帧。
             if (auto cs = context->GetSystem<CameraSystem>())
                 cs->PublishCamera(req.camera, frame_index);
 
