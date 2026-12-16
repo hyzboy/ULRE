@@ -92,9 +92,13 @@ static void TestOwnerIdentityNeverAliasesOrReuses()
     CHECK(entity != kInvalidShadowOwnerId && entity != first && entity != second && entity != other_world);
     CHECK(entity == MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 3u), 1u));
     CHECK(entity != MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 4u), 1u));
-    CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 0u)) == kInvalidShadowOwnerId);
-    CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID::Invalid()) == kInvalidShadowOwnerId);
-    CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 0x800000u)) == kInvalidShadowOwnerId);
+    CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 0u), 1u) == kInvalidShadowOwnerId);
+    CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID::Invalid(), 1u) == kInvalidShadowOwnerId);
+    CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 0x800000u), 1u) == kInvalidShadowOwnerId);
+    // Domain 0 is the exhausted-world sentinel and must reject in the encoder
+    // itself, not only in the GPU helper predicate below.
+    CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 3u), 0u) == kInvalidShadowOwnerId);
+    CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 0x7FFFFFu), 255u) != kInvalidShadowOwnerId);
     // Mirrors the GPU cull predicate: 23-bit generation and non-zero domain.
     CHECK(!IsValidShadowOwnerEntityGeneration(0u, 1u));
     CHECK(!IsValidShadowOwnerEntityGeneration(0x800000u, 1u));

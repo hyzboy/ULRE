@@ -82,6 +82,10 @@ namespace hgl
                     break;
             }
             shadow_world_domain_ = static_cast<uint8_t>(domain);
+            if (shadow_world_domain_ == 0u)
+            {
+                GLogError(u8"[ECSContext] card-shadow world domain 已耗尽（上限 255）；本世界实体不发布 owner 身份");
+            }
 
             // P2：主帧拓扑快照默认开启；宿主可用环境变量（opt-out，`=0` 关闭）或显式 setter 调整。
             render_runner.GetMainFrameTopology().SetSnapshotEnabled(GetMainFrameTopologySnapshotEnvDefault());

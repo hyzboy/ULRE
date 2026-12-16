@@ -33,25 +33,25 @@ namespace hgl::scene::render
         }
     };
 
-    /// Entity owner IDs occupy the bit-63 namespace with an 8-bit world domain
-    /// and 23-bit generation so distinct worlds or wrapped generations never alias.
-    inline ShadowOwnerId MakeShadowOwnerIdFromEntity(const hgl::ecs::EntityID id,
-                                                     const uint8_t world_domain = 0u) noexcept
-    {
-        if (!id.IsValid() || id.generation == 0u || id.generation > 0x7FFFFFu)
-            return kInvalidShadowOwnerId;
-        return (uint64_t(1) << 63u)
-             | (uint64_t(world_domain) << 55u)
-             | (uint64_t(id.generation) << 32u)
-             | uint64_t(id.index);
-    }
-
     /// GPU cull must use the same predicate: generation 0, generation above
     /// the 23-bit field, or a missing world domain (0) publishes no owner.
     inline bool IsValidShadowOwnerEntityGeneration(const uint32_t generation,
                                                    const uint8_t world_domain) noexcept
     {
         return generation != 0u && generation <= 0x7FFFFFu && world_domain != 0u;
+    }
+
+    /// Entity owner IDs occupy the bit-63 namespace with an 8-bit world domain
+    /// and 23-bit generation so distinct worlds or wrapped generations never alias.
+    inline ShadowOwnerId MakeShadowOwnerIdFromEntity(const hgl::ecs::EntityID id,
+                                                     const uint8_t world_domain) noexcept
+    {
+        if (!id.IsValid() || !IsValidShadowOwnerEntityGeneration(id.generation, world_domain))
+            return kInvalidShadowOwnerId;
+        return (uint64_t(1) << 63u)
+             | (uint64_t(world_domain) << 55u)
+             | (uint64_t(id.generation) << 32u)
+             | uint64_t(id.index);
     }
 
     /// Per-instance owner IDs occupy the bit-62 namespace (bit 63=0, bit 62=1)
