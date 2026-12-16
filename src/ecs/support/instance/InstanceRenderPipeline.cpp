@@ -32,6 +32,7 @@
 #include<hgl/common/RenderOptions.h>
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
+#include<cmath>
 
 namespace hgl::ecs
 {
@@ -61,6 +62,9 @@ namespace hgl::ecs
             1.0f, 1.0f, 1.0f, 1.0f,
             1.0f, 1.0f, 1.0f, 1.0f
         };
+
+        constexpr uint32_t kCircleSegments = 64u;
+        constexpr uint32_t kCircleVertexCount = kCircleSegments * 3u;
 
         scene::GeometryVertexFormat MakeInstanceQuadVertexFormat()
         {
@@ -181,24 +185,6 @@ namespace hgl::ecs
             }
         }
 
-        // Shared procedural unit quad geometry (6 vertices, no index).
-        scene::GeometryCreater gc_creator(device_, gvf, buffer_manager_);
-        if (!gc_creator.Init("InstanceQuad", 6)
-         || !gc_creator.WriteVAB(graph::VAN::Position, VF_V3F, kInstanceQuadPosition)
-         || !gc_creator.WriteVAB(graph::VAN::Color, VF_V4F, kInstanceQuadColor))
-        {
-            GLogError(u8"[InstanceRenderPipeline] 单位四边形创建失败");
-            ReleaseModeResources();
-            return false;
-        }
-
-        scene::Geometry *geometry = gc_creator.Create();
-        if (!geometry)
-        {
-            ReleaseModeResources();
-            return false;
-        }
-
         auto *geometry_registry = gc->GetGeometryAssetRegistry();
         if (!geometry_registry)
         {
@@ -206,12 +192,77 @@ namespace hgl::ecs
             return false;
         }
 
-        geometry_ = geometry_registry->AdoptRuntimeGeometry(
-            geometry, U8String(u8"runtime:InstancePipeline.Quad"), "[InstanceRenderPipeline]");
-        if (!geometry_)
+        // Built-in square: local XZ unit quad, +Y front.
         {
-            ReleaseModeResources();
-            return false;
+            scene::GeometryCreater creater(device_, gvf, buffer_manager_);
+            if (!creater.Init("InstanceSquare", 6u)
+             || !creater.WriteVAB(graph::VAN::Position, VF_V3F, kInstanceQuadPosition)
+             || !creater.WriteVAB(graph::VAN::Color, VF_V4F, kInstanceQuadColor))
+            {
+                GLogError(u8"[InstanceRenderPipeline] 方形四边形创建失败");
+                ReleaseModeResources();
+                return false;
+            }
+
+            scene::Geometry *geometry = creater.Create();
+            geometries_[0] = geometry ? geometry_registry->AdoptRuntimeGeometry(
+                geometry, U8String(u8"runtime:InstancePipeline.Square"), "[InstanceRenderPipeline]") : nullptr;
+            if (!geometries_[0])
+            {
+                ReleaseModeResources();
+                return false;
+            }
+        }
+
+        // Built-in circle: local XZ unit disc (radius 1), +Y front, 64 segments.
+        {
+            ValueArray<float> circle_position;
+            ValueArray<float> circle_color;
+            circle_position.Reserve(static_cast<int>(kCircleVertexCount * 3u));
+            circle_color.Reserve(static_cast<int>(kCircleVertexCount * 4u));
+
+            constexpr float kTwoPi = 6.28318530717958647692f;
+            for (uint32_t i = 0u; i < kCircleSegments; ++i)
+            {
+                const float a0 = kTwoPi * static_cast<float>(i) / static_cast<float>(kCircleSegments);
+                const float a1 = kTwoPi * static_cast<float>(i + 1u) / static_cast<float>(kCircleSegments);
+                const float p0x = cosf(a0);
+                const float p0z = sinf(a0);
+                const float p1x = cosf(a1);
+                const float p1z = sinf(a1);
+
+                // Counter-clockwise around +Y: center, p1, p0.
+                const float tri[9] = {
+                    0.0f, 0.0f, 0.0f,
+                    p1x,  0.0f, p1z,
+                    p0x,  0.0f, p0z
+                };
+                circle_position.Add(tri, 9);
+                for (uint32_t v = 0u; v < 3u; ++v)
+                {
+                    const float col[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+                    circle_color.Add(col, 4);
+                }
+            }
+
+            scene::GeometryCreater creater(device_, gvf, buffer_manager_);
+            if (!creater.Init("InstanceCircle", kCircleVertexCount)
+             || !creater.WriteVAB(graph::VAN::Position, VF_V3F, circle_position.GetData())
+             || !creater.WriteVAB(graph::VAN::Color, VF_V4F, circle_color.GetData()))
+            {
+                GLogError(u8"[InstanceRenderPipeline] 圆形图元创建失败");
+                ReleaseModeResources();
+                return false;
+            }
+
+            scene::Geometry *geometry = creater.Create();
+            geometries_[1] = geometry ? geometry_registry->AdoptRuntimeGeometry(
+                geometry, U8String(u8"runtime:InstancePipeline.Circle"), "[InstanceRenderPipeline]") : nullptr;
+            if (!geometries_[1])
+            {
+                ReleaseModeResources();
+                return false;
+            }
         }
 
         // MeshDrawCommands table: one command row per batch; each draw pushes its own offset.
@@ -258,8 +309,14 @@ namespace hgl::ecs
     uint32_t InstanceRenderPipeline::CreateBatch(const scene::ssbo::InstanceTransformBatchConfig &config,
                                                 uint32_t capacity,
                                                 const char *debug_name,
-                                                bool enabled)
+                                                bool enabled,
+                                                InstancePrimitiveType primitive)
     {
+        if (static_cast<uint32_t>(primitive) >= static_cast<uint32_t>(InstancePrimitiveType::Count))
+        {
+            GLogError(u8"[InstanceRenderPipeline] 非法图元类型 %u", static_cast<uint32_t>(primitive));
+            return UINT32_MAX;
+        }
         if (batches_.GetCount() >= static_cast<int>(kMaxInstanceBatches))
         {
             GLogError(u8"[InstanceRenderPipeline] 批次数超过上限 %u", kMaxInstanceBatches);
@@ -289,6 +346,7 @@ namespace hgl::ecs
                      ? AnsiString(debug_name)
                      : AnsiString("InstanceBatch") + AnsiString::numberOf(batches_.GetCount() - 1);
         record->shader_mode = ResolveShaderMode(config);
+        record->primitive = primitive;
         record->enabled = enabled;
         return static_cast<uint32_t>(batches_.GetCount() - 1);
     }
@@ -303,6 +361,12 @@ namespace hgl::ecs
     {
         return (index < static_cast<uint32_t>(batches_.GetCount()))
              ? &batches_[index]->batch : nullptr;
+    }
+
+    InstancePrimitiveType InstanceRenderPipeline::GetBatchPrimitive(uint32_t index) const
+    {
+        return (index < static_cast<uint32_t>(batches_.GetCount()))
+             ? batches_[index]->primitive : InstancePrimitiveType::Square;
     }
 
     void InstanceRenderPipeline::SetBatchEnabled(uint32_t index, bool enabled)
@@ -321,16 +385,8 @@ namespace hgl::ecs
 
         auto *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
         auto *pool = gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;
-        if (!gc || !pool || !geometry_)
+        if (!gc || !pool)
             return;
-
-        const auto *pos_vab = geometry_->GetVAB(graph::VertexSemantic::Position);
-        const auto *color_vab = geometry_->GetVAB(graph::VertexSemantic::Color);
-        if (!pos_vab || !color_vab)
-            return;
-
-        const uint64_t pos_addr = device_->GetBufferDeviceAddressAligned16(pos_vab->GetVkBuffer());
-        const uint64_t color_addr = device_->GetBufferDeviceAddressAligned16(color_vab->GetVkBuffer());
 
         ::hgl::mtl::MeshDrawCommand *commands = nullptr;
         vk::GPUBuffer *command_gpu = mesh_draw_commands_ ? mesh_draw_commands_->GetGPUBuffer() : nullptr;
@@ -351,6 +407,15 @@ namespace hgl::ecs
             if (!record.enabled || batch.IsEmpty())
                 continue;
 
+            scene::Geometry *geometry = geometries_[static_cast<uint32_t>(record.primitive)];
+            if (!geometry)
+                continue;
+
+            const auto *pos_vab = geometry->GetVAB(graph::VertexSemantic::Position);
+            const auto *color_vab = geometry->GetVAB(graph::VertexSemantic::Color);
+            if (!pos_vab || !color_vab)
+                continue;
+
             if (!batch.UploadToGPU(buffer_manager_, record.name.c_str()))
                 continue;
 
@@ -358,10 +423,14 @@ namespace hgl::ecs
             if (!batch.GetGPUAddress(buffer_manager_, instance_addr))
                 continue;
 
+            const uint64_t pos_addr = device_->GetBufferDeviceAddressAligned16(pos_vab->GetVkBuffer());
+            const uint64_t color_addr = device_->GetBufferDeviceAddressAligned16(color_vab->GetVkBuffer());
+            const uint32_t vertex_count = static_cast<uint32_t>(geometry->GetVertexCount());
+
             const scene::ssbo::InstanceTransformBatchConfig &cfg = batch.GetConfig();
             ::hgl::mtl::MeshDrawParams row{};
-            row.vertex_count = 6u;
-            row.data_vertex_count = 6u;
+            row.vertex_count = vertex_count;
+            row.data_vertex_count = vertex_count;
             row.is_indexed = 0u;
             row.index_count = 0u;
             row.first_instance = 0u;
@@ -425,6 +494,10 @@ namespace hgl::ecs
             if (!record.enabled || record.batch.IsEmpty() || record.draw_param_row_id == 0u)
                 continue;
 
+            scene::Geometry *geometry = geometries_[static_cast<uint32_t>(record.primitive)];
+            if (!geometry)
+                continue;
+
             ModeResources *mode = GetModeResources(record.shader_mode);
             if (!mode || !mode->program)
                 continue;
@@ -442,7 +515,7 @@ namespace hgl::ecs
             // Evidence gates: pipeline, geometry VABs, command table and instance buffer.
             if (!detail::RecordPipelineReadUse(cmd, mode->pipeline_handle, "instance-pipeline"))
                 continue;
-            if (!detail::RecordGeometryReadUses(cmd, geometry_))
+            if (!detail::RecordGeometryReadUses(cmd, geometry))
                 continue;
             if (!detail::RecordBufferReadUse(cmd, mesh_draw_commands_->GetResourceIdentity(),
                                              "Instance:mesh_draw_commands"))
@@ -473,8 +546,9 @@ namespace hgl::ecs
             if (instance_count == 0u)
                 continue;
 
-            // VertexPassthrough topology: 192 vertices per workgroup; our shared quad has 6.
-            const uint32_t groups_x = 1u;
+            // VertexPassthrough topology: up to 192 vertices per workgroup.
+            const uint32_t vertex_count = static_cast<uint32_t>(geometry->GetVertexCount());
+            const uint32_t groups_x = (vertex_count + 191u) / 192u;
             cmd->DrawMeshTasks(groups_x, instance_count, 1u);
         }
     }
@@ -519,9 +593,10 @@ namespace hgl::ecs
             mesh_draw_commands_ = nullptr;
         }
 
-        // Runtime geometry is owned by GeometryAssetRegistry and drained by its
-        // close sequence after device quiescence; only drop the borrowed view.
-        geometry_ = nullptr;
+        // Runtime geometries are owned by GeometryAssetRegistry and drained by
+        // its close sequence after device quiescence; only drop borrowed views.
+        for (auto *&geometry : geometries_)
+            geometry = nullptr;
 
         ReleaseModeResources();
         device_ = nullptr;

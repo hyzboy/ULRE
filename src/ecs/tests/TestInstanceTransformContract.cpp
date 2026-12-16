@@ -175,10 +175,10 @@ static void TestFacingBasisIndependentOfScale()
     // world units. Ortho height 20 maps to NDC height 2 -> delta 0.8.
     const glm::vec4 c0 = ComputeInstanceClipPosition(
         glm::vec4(0, 0, 0, 1), row, cfg, camera_pos, glm::vec3(0, 0, 1),
-        glm::vec3(1, 0, 0), fallback, vp, proj, glm::vec2(800, 600));
+        glm::vec3(1, 0, 0), fallback, vp, proj, glm::vec2(800, 600), glm::vec3(0, -1, 0));
     const glm::vec4 c1 = ComputeInstanceClipPosition(
         glm::vec4(0, 0, 2, 1), row, cfg, camera_pos, glm::vec3(0, 0, 1),
-        glm::vec3(1, 0, 0), fallback, vp, proj, glm::vec2(800, 600));
+        glm::vec3(1, 0, 0), fallback, vp, proj, glm::vec2(800, 600), glm::vec3(0, -1, 0));
 
     CHECK(Near(c1.y - c0.y, 0.8f));
     CHECK(!Near(c1.y - c0.y, 1.0f)); // not driven by pixel_size
@@ -200,6 +200,47 @@ static void TestFacingDegenerateFallback()
         center, glm::vec3(0, 10, 0), glm::vec3(0, 1, 0), glm::vec3(1, 0, 0), glm::vec3(0, 1, 0));
     CHECK(Near(glm::determinant(b2), 1.0f));
     CHECK(NearV3(b2 * glm::vec3(0, 1, 0), glm::vec3(0, 1, 0)));
+}
+
+static bool NearMat3(const glm::mat3 &a, const glm::mat3 &b, float eps = 1e-4f)
+{
+    for (int c = 0; c < 3; ++c)
+        if (!NearV3(a[c], b[c], eps))
+            return false;
+    return true;
+}
+
+static void TestFacingBasisOrthographicParallel()
+{
+    using namespace hgl::scene::ssbo;
+
+    const glm::vec3 cam(0.0f, -12.0f, 0.0f);
+    const glm::vec3 up(0.0f, 0.0f, 1.0f);
+    const glm::vec3 right(1.0f, 0.0f, 0.0f);
+    const glm::vec3 view_line(0.0f, 1.0f, 0.0f);
+    const glm::vec3 expected_forward(0.0f, -1.0f, 0.0f);
+
+    const glm::mat3 b1 = ComputeInstanceFacingBasis(
+        glm::vec3(-4.0f, 0.0f, -2.0f), cam, up, right, view_line, true, view_line);
+    const glm::mat3 b2 = ComputeInstanceFacingBasis(
+        glm::vec3( 4.0f, 0.0f,  2.0f), cam, up, right, view_line, true, view_line);
+
+    CHECK(NearV3(b1 * glm::vec3(0, 1, 0), expected_forward));
+    CHECK(NearV3(b2 * glm::vec3(0, 1, 0), expected_forward));
+    CHECK(NearV3(b1 * glm::vec3(0, 0, 1), glm::vec3(0, 0, 1)));
+    CHECK(NearMat3(b1, b2));
+    CHECK(Near(glm::determinant(b1), 1.0f));
+
+    // Orthographic path auto-detection from projection[3][3] == 1.
+    InstanceTransformBatchConfig cfg;
+    cfg.orientation = InstanceOrientationMode::FaceCameraLocalY;
+    InstanceTransformRow row;
+    row.position[0] = 4.0f; row.position[2] = 2.0f;
+    row.scale[0] = 1.0f; row.scale[1] = 1.0f; row.scale[2] = 1.0f;
+    const glm::mat4 proj = glm::ortho(-10.0f, 10.0f, -10.0f, 10.0f, 0.1f, 100.0f);
+    const glm::mat3 clip_basis = ComputeInstanceBasis(
+        row, cfg, cam, up, right, view_line, proj[3][3] > 0.5f, view_line);
+    CHECK(NearMat3(clip_basis, b2));
 }
 
 static void TestFixedPixelSizeIndependentOfOrientation()
@@ -317,6 +358,7 @@ int main(int argc, char **argv)
     TestStagingAndCapacity();
     TestFacingBasisIndependentOfScale();
     TestFacingDegenerateFallback();
+    TestFacingBasisOrthographicParallel();
     TestFixedPixelSizeIndependentOfOrientation();
     TestFixedPixelPerspectiveDepth();
 

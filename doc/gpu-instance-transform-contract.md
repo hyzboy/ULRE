@@ -21,7 +21,8 @@
 
 1. `orientation = World`：最终旋转为 `rotation`（四元数）；`scale` 决定世界尺寸。
 2. `orientation = FaceCameraLocalY`：绕实例中心求朝向旋转，使模型本地 `+Y` 指向相机。该模式**不改变世界尺寸**，也不要求启用固定像素尺寸。
-   - 目标方向 `F = normalize(camera_position - instance_position)`。
+   - 透视相机：目标方向 `F = normalize(camera_position - instance_position)`。
+   - 正交相机（`projection[3][3] > 0.5`）：视线为平行线，`F = normalize(-camera.view_line)`，使同屏实例平行面向屏幕平面，避免正交投影下逐实例向相机点汇聚产生倾斜。
    - 取相机 up 参考 `camera.camera_facing_up`，投影到垂直于 `F` 的屏幕平面得到 `U`。
    - 令 `X = normalize(cross(F, U))`，最终 rotation 矩阵列 `[X, F, U]`（保持右手系，本地 `+Z` 对应屏幕向上）。
    - 朝向策略为覆盖式旋转：`rotation` 字段在 FaceCameraLocalY 下不参与。资产默认正面为本地 `+Y`。
@@ -43,6 +44,15 @@
 | FaceCameraLocalY | FixedPixelSize | 否（显式返回 `UnsupportedCombination`，后续单独评审） |
 
 `ValidateInstanceTransformBatch` 在创建批次/提交绘制前校验；非法组合和参考范围不得静默回退。
+
+### 内置 2D 图元
+
+`InstanceRenderPipeline::CreateBatch` 的 `primitive` 参数选择批次图元（同一通用实例路径，不引入独立变换系统）：
+
+- `Square`：本地 XZ 平面单位四边形 `[-1,1]×[-1,1]`，正面法线 `+Y`。
+- `Circle`：本地 XZ 平面单位圆盘（半径 1，64 段三角扇），正面法线 `+Y`。
+
+两者本地参考范围均为 `(1,1)`，与 `FixedPixelSize` 的宽（X）/高（Z）映射一致；位置、朝向/尺寸策略和每实例数据契约完全相同。图元差异只影响几何与顶点数量，不拆分为独立材质或变换路径。
 
 ## 3. 批次与索引规则
 

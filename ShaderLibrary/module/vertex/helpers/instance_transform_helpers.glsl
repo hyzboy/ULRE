@@ -29,9 +29,10 @@ mat3 InstanceQuatToBasis(vec4 rotation)
 // the camera. U is camera up projected onto the plane perpendicular to F.
 // Degenerate camera/up directions use right/world-axis fallbacks; never NaN.
 mat3 InstanceFacingBasis(vec3 center, vec3 camera_pos, vec3 camera_up,
-                         vec3 camera_right, vec3 fallback_forward)
+                         vec3 camera_right, vec3 fallback_forward,
+                         vec3 camera_view_line, bool orthographic)
 {
-    vec3 F = camera_pos - center;
+    vec3 F = orthographic ? -camera_view_line : (camera_pos - center);
     float f2 = dot(F, F);
     if (f2 > 1e-12)
         F *= inversesqrt(f2);

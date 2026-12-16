@@ -21,9 +21,11 @@ namespace hgl::scene
                                                 const glm::vec3 &camera_position,
                                                 const glm::vec3 &camera_up,
                                                 const glm::vec3 &camera_right,
-                                                const glm::vec3 &fallback_forward) noexcept
+                                                const glm::vec3 &fallback_forward,
+                                                const bool orthographic = false,
+                                                const glm::vec3 &camera_view_line = glm::vec3(0, 0, 1)) noexcept
     {
-        glm::vec3 F = camera_position - center;
+        glm::vec3 F = orthographic ? -camera_view_line : (camera_position - center);
         float len2 = glm::dot(F, F);
         if (len2 > 1e-12f)
             F *= glm::inversesqrt(len2);
@@ -59,13 +61,16 @@ namespace hgl::scene
                                           const glm::vec3 &camera_position,
                                           const glm::vec3 &camera_up,
                                           const glm::vec3 &camera_right,
-                                          const glm::vec3 &fallback_forward) noexcept
+                                          const glm::vec3 &fallback_forward,
+                                          const bool orthographic = false,
+                                          const glm::vec3 &camera_view_line = glm::vec3(0, 0, 1)) noexcept
     {
         if (config.orientation == ssbo::InstanceOrientationMode::FaceCameraLocalY)
         {
             const glm::vec3 center(row.position[0], row.position[1], row.position[2]);
             return ComputeInstanceFacingBasis(center, camera_position,
-                                              camera_up, camera_right, fallback_forward);
+                                              camera_up, camera_right, fallback_forward,
+                                              orthographic, camera_view_line);
         }
         return InstanceQuatToBasis(row.rotation);
     }
@@ -79,11 +84,14 @@ namespace hgl::scene
                                                  const glm::vec3 &fallback_forward,
                                                  const glm::mat4 &view_projection,
                                                  const glm::mat4 &projection,
-                                                 const glm::vec2 &viewport_resolution) noexcept
+                                                 const glm::vec2 &viewport_resolution,
+                                                 const glm::vec3 &camera_view_line = glm::vec3(0, 0, 1)) noexcept
     {
         const glm::vec3 center(row.position[0], row.position[1], row.position[2]);
+        const bool orthographic = projection[3][3] > 0.5f;
         const glm::mat3 basis = ComputeInstanceBasis(row, config, camera_position,
-                                                     camera_up, camera_right, fallback_forward);
+                                                     camera_up, camera_right, fallback_forward,
+                                                     orthographic, camera_view_line);
 
         if (config.size == ssbo::InstanceSizeMode::World)
         {

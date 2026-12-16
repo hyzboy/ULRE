@@ -20,11 +20,16 @@ InstanceTransformData InstanceLoadTransform()
 
 mat3 InstanceCurrentFacingBasis(InstanceTransformData inst)
 {
+    // Orthographic cameras have parallel view rays: face the screen plane by
+    // camera direction. Perspective cameras face each instance's camera ray.
+    const bool orthographic = camera.projection[3][3] > 0.5;
     return InstanceFacingBasis(InstancePosition(inst),
                                camera.pos,
                                camera.camera_facing_up,
                                camera.camera_facing_right,
-                               camera.view_line);
+                               camera.view_line,
+                               camera.view_line,
+                               orthographic);
 }
 
 vec3 GetWorldPos(vec4 local_pos)

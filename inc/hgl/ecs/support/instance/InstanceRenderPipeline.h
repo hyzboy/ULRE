@@ -14,6 +14,14 @@ namespace hgl::ecs
 {
     class ECSContext;
 
+    /// Built-in 2D instance primitive shapes sharing the same transform/data path.
+    enum class InstancePrimitiveType : uint8_t
+    {
+        Square = 0, ///< Local XZ unit quad [-1,1] x [-1,1], +Y front.
+        Circle = 1, ///< Local XZ unit disc, radius 1, +Y front (64 segments).
+        Count
+    };
+
     /// Generic GPU instance render pipeline.
     ///
     /// Batches are explicit compact records (InstanceBatch); no per-instance ECS
@@ -36,6 +44,7 @@ namespace hgl::ecs
             AnsiString name;
             uint32_t draw_param_row_id = 0u;
             uint32_t shader_mode = 0u;
+            InstancePrimitiveType primitive = InstancePrimitiveType::Square;
             bool enabled = true;
         };
 
@@ -52,7 +61,7 @@ namespace hgl::ecs
         ECSContext *context_ = nullptr;
         vk::Device *device_ = nullptr;
         scene::BufferManager *buffer_manager_ = nullptr;
-        scene::Geometry *geometry_ = nullptr;
+        scene::Geometry *geometries_[static_cast<uint32_t>(InstancePrimitiveType::Count)]{};
         vk::Buffer *mesh_draw_commands_ = nullptr;
         bool initialized_ = false;
         bool shutdown_deferred_ = false;
@@ -87,10 +96,12 @@ namespace hgl::ecs
         uint32_t CreateBatch(const scene::ssbo::InstanceTransformBatchConfig &config,
                              uint32_t capacity,
                              const char *debug_name = nullptr,
-                             bool enabled = true);
+                             bool enabled = true,
+                             InstancePrimitiveType primitive = InstancePrimitiveType::Square);
 
         scene::InstanceBatch *GetBatch(uint32_t index);
         const scene::InstanceBatch *GetBatch(uint32_t index) const;
+        InstancePrimitiveType GetBatchPrimitive(uint32_t index) const;
         void SetBatchEnabled(uint32_t index, bool enabled);
         uint32_t GetBatchCount() const { return static_cast<uint32_t>(batches_.GetCount()); }
     };

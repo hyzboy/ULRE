@@ -42,6 +42,7 @@ class GPUInstanceBatchApp final : public ulre_example::ExampleAppBase
     InstanceRenderPipeline *pipeline = nullptr;
     uint32_t batch_index = UINT32_MAX;
     uint32_t mode = 0u;
+    uint32_t primitive_env = 0u;
 
     bool InitCamera()
     {
@@ -56,8 +57,25 @@ class GPUInstanceBatchApp final : public ulre_example::ExampleAppBase
         camera->yaw = 25.0f;
         camera->pitch = -20.0f;
         camera->is_main_camera = true;
-        camera->matrix_dirty = true;
         camera->viewport_info = GetViewportInfo();
+
+        if (getenv("GIB_ORTHO") && atoi(getenv("GIB_ORTHO")) != 0)
+        {
+            // 2D-style orthographic camera looking along +Y with world +Z as screen up.
+            camera->control_mode = CameraControlMode::Free;
+            camera->custom_matrices = true;
+            camera->yaw = 90.0f;
+            camera->pitch = 0.0f;
+            camera->position = math::Vector3f(0.0f, -12.0f, 0.0f);
+            camera->forward = math::Vector3f(0.0f, 1.0f, 0.0f);
+            camera->world_up = math::Vector3f(0.0f, 0.0f, 1.0f);
+            camera->custom_view = math::LookAtMatrix(camera->position,
+                                                      math::Vector3f(0.0f, 0.0f, 0.0f),
+                                                      camera->world_up);
+            camera->custom_projection = math::OrthoMatrix(-10.0f, 10.0f, -10.0f, 10.0f, 0.1f, 100.0f);
+        }
+
+        camera->matrix_dirty = true;
         return true;
     }
 
@@ -98,8 +116,17 @@ public:
         else if (mode == 2u)
             config.size = ssbo::InstanceSizeMode::FixedPixelSize;
 
-        batch_index = pipeline->CreateBatch(config, kInstanceCount, "GPUInstanceBatch.Demo");
-        if (batch_index == UINT32_MAX)
+        if (const char *primitive = getenv("GIB_PRIMITIVE"))
+            primitive_env = static_cast<uint32_t>(atoi(primitive));
+        if (primitive_env >= static_cast<uint32_t>(InstancePrimitiveType::Count))
+            primitive_env = 0u;
+        const InstancePrimitiveType primitive = primitive_env == 1u
+            ? InstancePrimitiveType::Circle : InstancePrimitiveType::Square;
+
+        batch_index = pipeline->CreateBatch(config, kInstanceCount, "GPUInstanceBatch.Demo",
+                                           true, primitive);
+        if (batch_index == UINT32_MAX
+         || pipeline->GetBatchPrimitive(batch_index) != primitive)
             return false;
 
         InstanceBatch *batch = pipeline->GetBatch(batch_index);
@@ -146,7 +173,8 @@ public:
             }
         }
 
-        GLogInfo(u8"[GPUInstanceBatch] mode=%u batches=1 instances=%u", mode, kInstanceCount);
+        GLogInfo(u8"[GPUInstanceBatch] mode=%u primitive=%s batches=1 instances=%u",
+                 mode, primitive_env == 1u ? "circle" : "square", kInstanceCount);
         return true;
     }
 
