@@ -3521,11 +3521,11 @@ namespace
         Check(CountOccurrences(sc, "bool SwapchainRenderTarget::ConvergeCommandUsesForClose(const char *why)") == 1,
               "BO-36 所有者关闭入口必须只实现一处");
         Check(SegmentContains(sc, "bool SwapchainRenderTarget::ConvergeCommandUsesForClose(const char *why)",
-                              "void SwapchainRenderTarget::TxDestroy()",
+                              "SwapchainRenderTarget::~SwapchainRenderTarget()",
                               "if(!TxConvergeUseSet(cmd,why))"),
               "BO-36 所有者关闭入口必须先按 image 证明在飞提交");
         Check(SegmentContains(sc, "if(!TxConvergeUseSet(cmd,why))",
-                              "void SwapchainRenderTarget::TxDestroy()",
+                              "SwapchainRenderTarget::~SwapchainRenderTarget()",
                               "cmd->ConfirmUseReset(why)"),
               "BO-36 所有者关闭入口必须由所有者收回用途槽");
     }
