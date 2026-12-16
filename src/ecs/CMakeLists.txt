@@ -945,6 +945,8 @@ add_ecs_test(TestLineUseGateGPU tests/TestLineUseGateGPU.cpp)# c17-native-sync-o
 add_ecs_test(TestNativeSyncObjectRetireGPU tests/TestNativeSyncObjectRetireGPU.cpp)
 # l3-line-growth-gpu：线条缓冲在飞扩容、容量不回退、在飞关闭收敛的真机验收。
 add_ecs_test(TestLineGrowthGPU tests/TestLineGrowthGPU.cpp)
+add_ecs_test(TestOffscreenColorOnlyGPU tests/TestOffscreenColorOnlyGPU.cpp)
+add_ecs_test(TestMultiWindowOffscreenGPU tests/TestMultiWindowOffscreenGPU.cpp)
 # c06-bare-render-path：裸 world->Render（交换链主帧）驱动 N 帧后关闭必须收敛。
 # 归因依赖 ResourceUseIndex::DescribeHolders（集合 label + 状态）。
 add_ecs_test(TestBareRenderCloseGPU tests/TestBareRenderCloseGPU.cpp)
@@ -1785,6 +1787,22 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestLineGrowthGPU
         PROPERTIES LABELS "ecs;render;gpu;line;lifecycle" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestOffscreenColorOnlyGPU
+        COMMAND TestOffscreenColorOnlyGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestOffscreenColorOnlyGPU
+        PROPERTIES LABELS "ecs;render;gpu;offscreen" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestMultiWindowOffscreenGPU
+        COMMAND TestMultiWindowOffscreenGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestMultiWindowOffscreenGPU
+        PROPERTIES LABELS "ecs;render;gpu;offscreen;multiwindow" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # c06-bare-render-path：裸主帧驱动后关闭收敛（主帧命令单元由所有者收回用途）
     add_test(

@@ -2,6 +2,8 @@
 #include <hgl/vk/VkFwd.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/module/GeometryManager.h>
+#include<hgl/scene/asset/GeometryAssetRegistry.h>
 #include<hgl/scene/asset/TextureURI.h>
 #include<hgl/ecs/core/Context.h>
 #include<hgl/vk/Device.h>
@@ -83,6 +85,22 @@ namespace hgl::world
             world_.reset();
         }
 
+        // Close above proves device quiescence. The shared managers must not
+        // retain this target's queue after the target destroys it.
+        vk::Queue *queue = rt_ ? rt_->GetQueue() : nullptr;
+        if(queue && gc_)
+        {
+            if(auto *textures = gc_->GetTextureManager())
+                if(textures->GetRetireClockQueue() == queue)
+                    textures->SetRetireClockQueue(nullptr);
+            if(auto *geometry = gc_->GetGeometryManager())
+                if(geometry->GetRetireClockQueue() == queue)
+                    geometry->SetRetireClockQueue(nullptr);
+            if(auto *assets = gc_->GetGeometryAssetRegistry())
+                if(assets->GetRetireClockQueue() == queue)
+                    assets->SetRetireClockQueue(nullptr);
+        }
+
         // 3. RT 最后释放
         rt_.reset();
 
@@ -115,16 +133,23 @@ namespace hgl::world
             return false;
         }
 
+        if(!desc.has_depth && (desc.depth_only || desc.depth_format != PF_UNDEFINED))
+        {
+            GLogError("[OffscreenWorld] color-only target cannot request depth-only or a depth format");
+            return false;
+        }
+
         // 声明式创建离屏 RT：颜色/深度格式的默认值由 Create() 按设备解析
-        scene::RenderTargetDesc rt_desc = desc.depth_only
-                                       ? scene::RenderTargetDesc::OffscreenDepthOnly(desc.width,
-                                                                             desc.height,
-                                                                             desc.resource_prefix.c_str(),
-                                                                             desc.depth_format)
-                                       : scene::RenderTargetDesc::OffscreenColorDepth(desc.width,
-                                                                              desc.height,
-                                                                              desc.resource_prefix.c_str(),
-                                                                              desc.depth_format);
+        scene::RenderTargetDesc rt_desc;
+        if(desc.depth_only)
+            rt_desc = scene::RenderTargetDesc::OffscreenDepthOnly(
+                desc.width, desc.height, desc.resource_prefix, desc.depth_format);
+        else if(desc.has_depth)
+            rt_desc = scene::RenderTargetDesc::OffscreenColorDepth(
+                desc.width, desc.height, desc.resource_prefix, desc.depth_format);
+        else
+            rt_desc = scene::RenderTargetDesc::OffscreenColorOnly(
+                desc.width, desc.height, desc.resource_prefix);
 
         rt_desc.clear_color = desc.clear_color;
         rt_desc.env_profile = desc.env_profile;
@@ -253,13 +278,14 @@ namespace hgl::world
 
     void OffscreenWorld::MarkContentReady()
     {
-        if(content_ready_)
-            return;
+        const bool first_ready = !content_ready_;
 
         content_ready_  = true;
         pending_frames_ = 0;
 
         // 把就绪位传播到 rt:<name>:<attachment> 句柄 —— 这是下游材质看到的唯一状态源。
+        // 句柄可能在内容首次产出后才创建（例如主窗口的合成 Sprite2D 晚于离屏首帧），
+        // 每次仍须传播；否则新句柄保持未就绪，永远跨不过 CanRender。
         if(scene::TextureManager *tm = gc_ ? gc_->GetTextureManager() : nullptr)
         {
             if(rt_name_.IsEmpty())
@@ -267,9 +293,10 @@ namespace hgl::world
 
             const int count = tm->MarkRenderTargetContentReady(rt_name_);
 
-            GLogInfo(OS_TEXT("[OffscreenWorld] 离屏输出就绪（rt:%s，%d 个句柄）"),
-                     rt_name_.c_str(),
-                     count);
+            if(first_ready)
+                GLogInfo(OS_TEXT("[OffscreenWorld] 离屏输出就绪（rt:%s，%d 个句柄）"),
+                         rt_name_.c_str(),
+                         count);
         }
     }
 

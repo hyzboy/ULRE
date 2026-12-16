@@ -377,6 +377,14 @@ BeginManagedRenderFrame(dt, /*need_swapchain_acquire=*/false, options)   ← 离
 `RenderPassOptions`（`inc/hgl/vk/VKCommandBuffer.h:116-125`）：`load_color` / `load_depth` / `depth_old_layout` / `use_scissor` + `scissor` / `clear_scissor_depth` / `clear_depth_value`（Reversed-Z 默认 0.0f）。
 实际调用者：`example/Shadow/ShadowMap.cpp:1097`、`example/Shadow/CascadeShadowMap.cpp:683,704`（`RenderTo(const TargetPassRequest&)`）；`src/WorldAssembly/module/OffscreenWorld.cpp` 走的是三参重载 `RenderTo(graph::IRenderTarget*, Color4f, float)`（`src/ecs/core/Context.cpp:549`）。
 
+`OffscreenWorldDesc` 默认创建颜色与深度附件；设置 `has_depth = false` 可创建仅颜色的离屏目标，适合按绘制顺序合成的 UI 等场景，不提供深度遮挡。该选项不能与 `depth_only` 或指定的 `depth_format` 同时使用；`depth_only = true` 仍创建仅深度目标。
+
+多窗口拼接示例：`example/Offscreen/MultiWindowRT.cpp`（构建目标 `MultiWindowRT`）创建 3 个独立纯颜色 `OffscreenWorld`，各自用固定种子绘制随机彩块；主世界为每个窗口挂 `Transform2DComponent` + `Sprite2DComponent`，以 `rt:<name>:color0` 按屏幕矩形并排合成。支持 `MWR_FRAMES=<n>` 有限帧退出、`MWR_SELFCHECK=1` 离屏读回自检、`MWR_DUMP=<tag>` 主窗口落盘。受离屏帧槽带限制，示例使用 3 个窗口并将第 4 个槽位留作后续中间表面；主机侧按顺序驱动各离屏世界，不声称并行执行，也不包含输入、透明排序、裁剪或脏矩形。
+
+RT 附件重建（`Resize`）会更换附件纹理：`RenderTargetManager` 先解绑旧附件再绑定新附件，`TextureManager` 的 RT 绑定修订号随之变化；`RenderCollectSystem` 检测到修订号变化后跳过收集快路径并提升物化 epoch，刷新 `rt:` 纹理的 bindless 句柄与材质纹理引用行，避免合成继续采样旧尺寸纹理。
+
+验收用例：`TestOffscreenColorOnlyGPU`（单纯颜色 RT 契约）与 `TestMultiWindowOffscreenGPU`（多窗口独立内容、主画面逐像素拼接、单窗口 resize 及关闭生命周期）已注册为 CTest（label 含 `gpu;offscreen`，后者含 `multiwindow`）。
+
 `RenderDrawOnly`（`src/ecs/core/Context.cpp:425-443`）本身不含相位逻辑，它只是 `RecordPreparedRenderPhaseRange(RenderCollect, RenderStat, dt, true, ...)`。
 
 ---

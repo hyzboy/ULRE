@@ -63,13 +63,18 @@ namespace hgl::world
         /// 可直接 GetDepthTexture() 绑定采样
         bool depth_only = false;
 
+        /// 是否创建深度附件。false 与 depth_only 不能同时使用；
+        /// 无深度时不进行深度遮挡，适用于按绘制顺序合成的 UI 等场景。
+        bool has_depth = true;
+
         /// 本世界 pass 的光栅化剔除模式（显式声明，引擎不做隐式推断）。
         /// @note 目标是否为深度-only 与剔除模式**无关**：深度用途若需要“渲染模型
         ///       背面”（阴影贴图），必须在这里显式写 ecs::CullMode::Front；
         ///       默认 Inherit 沿用材质配置。
         ecs::CullMode cull_mode = ecs::CullMode::Inherit;
 
-        /// 深度格式；PF_UNDEFINED 表示由设备默认深度格式决定
+        /// 深度格式；PF_UNDEFINED 表示由设备默认深度格式决定。
+        /// has_depth 为 false 时必须保持 PF_UNDEFINED。
         VkFormat depth_format = PF_UNDEFINED;
 
         bool register_input_system  = false;
