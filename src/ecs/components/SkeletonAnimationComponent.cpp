@@ -1,8 +1,10 @@
 #include <hgl/ecs/components/SkeletonAnimationComponent.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/core/ECSCoreContext.h>
+#include <hgl/ecs/core/Context.h>
 #include <hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include <hgl/scene/asset/AssetSourceMount.h>
+#include <hgl/scene/core/GraphicsContext.h>
 #include <hgl/scene/ssbo/GlobalSSBOTypes.h>
 #include <hgl/log/Log.h>
 
@@ -143,6 +145,19 @@ namespace hgl::ecs
                                       bone_palette_offset, bone_palette_count);
         bone_palette_offset = 0;
         bone_palette_count = 0;
+    }
+
+    void SkeletonAnimationComponent::OnDetach()
+    {
+        if (bone_palette_offset != 0 && owner)
+        {
+            if (auto *context = owner->GetContextAs<ECSContext>())
+            {
+                if (auto *graphics = context->Environment().GetGraphicsContext())
+                    ReleaseBonePalette(graphics->GetGlobalSSBOBufferRegistry());
+            }
+        }
+        ReleaseBonePalette(nullptr);
     }
 
     SkeletonAnimationComponent *GetSkeletonAnimation(Entity *owner)

@@ -363,12 +363,10 @@ public:
             }
         }
 
-        vk::Device *device = GetDevice();
-        if (device && device->GetTrackedObjectCount() > 0)
-        {
-            GLogWarning("[BufferManager::Release] WARNING: Found tracked Vulkan objects still alive before cleanup.");
-            device->DumpTrackedObjects();
-        }
+        // 不在这里检查 device->GetTrackedObjectCount()：BufferManager 只是模块树的一环，
+        // 此时 TextureManager / ShaderProgramManager / RenderPassManager 以及设备关闭
+        // 闸门保活的提交环 fence、显存池 Chunk 仍合法在册。设备级存活由
+        // Device::~Device() 在追踪器与显存池拆除后统一判定；这里只报告本模块责任。
     }
 
 public: // VAB/VAO

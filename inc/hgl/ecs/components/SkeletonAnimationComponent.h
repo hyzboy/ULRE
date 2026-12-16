@@ -61,6 +61,9 @@ namespace hgl::ecs
         bool UploadBonePalette(scene::GlobalSSBOBufferRegistry *registry);
         void ReleaseBonePalette(scene::GlobalSSBOBufferRegistry *registry);
 
+        /// 类型化池卸载钩子：实体销毁时归还 BoneMatrixPool 行区间，避免实例 churn 泄漏行。
+        void OnDetach();
+
         int JointCount() const { return skeleton.JointCount(); }
 
         static float ComputeClipDuration(const scene::skeletal::AnimClipAsset &clip);

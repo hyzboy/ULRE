@@ -1920,6 +1920,11 @@ namespace hgl::scene
 
         SAFE_CLEAR(bindless_texture_manager_)
 
+        // 设备级追踪存活诊断不能放在模块析构附近：BufferManager 早于 Texture/Shader/
+        // RenderPass 等模块释放，而提交环的 fence 与显存池 Chunk 还会刻意保活到设备
+        // 关闭闸门（见 DeviceAttribute::CloseVkObjects）。最终唯一权威检查点是
+        // Device::~Device() 在 tracker / memory pool 拆除后执行的 DumpTrackedObjects。
+
         // 本树已退休完毕：从设备注销贡献者，避免设备后续阶段再回调一棵拆完的树。
         // 以 registered 位为准（而不是 `device` 是否为空）：注销过一次就不再假装注销成功。
         if (close_contributor_registered_)
