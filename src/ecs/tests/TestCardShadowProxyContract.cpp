@@ -96,18 +96,20 @@ static void TestOwnerIdentityNeverAliasesOrReuses()
     CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID::Invalid()) == kInvalidShadowOwnerId);
     CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 0x800000u)) == kInvalidShadowOwnerId);
 
-    const ShadowOwnerId row0 = MakeShadowOwnerIdForBatchInstance(5u, 0u);
-    const ShadowOwnerId row1 = MakeShadowOwnerIdForBatchInstance(5u, 1u);
-    const ShadowOwnerId other_batch_row0 = MakeShadowOwnerIdForBatchInstance(6u, 0u);
-    CHECK(row0 != kInvalidShadowOwnerId && row0 != row1 && row0 != other_batch_row0);
-    CHECK(row0 != first && row0 != entity);
-    CHECK(MakeShadowOwnerIdForBatchInstance(0u, 0u) == kInvalidShadowOwnerId);
-    CHECK(MakeShadowOwnerIdForBatchInstance(0x40000000u, 0u) == kInvalidShadowOwnerId);
+    const ShadowOwnerId instance0 = CardShadowInstanceOwnerAllocator::Allocate();
+    const ShadowOwnerId instance1 = CardShadowInstanceOwnerAllocator::Allocate();
+    CHECK(instance0 != kInvalidShadowOwnerId && instance1 != kInvalidShadowOwnerId && instance0 != instance1);
+    CHECK((instance0 & CardShadowInstanceOwnerAllocator::kInstanceStateBit) != 0u);
+    CHECK((instance0 & (uint64_t(1) << 63u)) == 0u);
+    CHECK(instance0 != first && instance0 != second && instance0 != entity);
 
-    hgl::atom<uint64_t> near_scope_limit{ CardShadowBatchScopeAllocator::kMaxBatchScopeId };
-    CHECK(CardShadowBatchScopeAllocator::AllocateFrom(near_scope_limit) == CardShadowBatchScopeAllocator::kMaxBatchScopeId);
-    CHECK(CardShadowBatchScopeAllocator::AllocateFrom(near_scope_limit) == 0u);
-    CHECK(CardShadowBatchScopeAllocator::AllocateFrom(near_scope_limit) == 0u);
+    // Per-instance sequence overflow saturates instead of wrapping/reusing IDs.
+    hgl::atom<uint64_t> near_instance_limit{ CardShadowInstanceOwnerAllocator::kMaxInstanceSequence };
+    const ShadowOwnerId last_instance = CardShadowInstanceOwnerAllocator::AllocateFrom(near_instance_limit);
+    CHECK(last_instance != kInvalidShadowOwnerId && last_instance != instance0 && last_instance != instance1);
+    CHECK((last_instance & CardShadowInstanceOwnerAllocator::kInstanceStateBit) != 0u);
+    CHECK(CardShadowInstanceOwnerAllocator::AllocateFrom(near_instance_limit) == kInvalidShadowOwnerId);
+    CHECK(CardShadowInstanceOwnerAllocator::AllocateFrom(near_instance_limit) == kInvalidShadowOwnerId);
 }
 
 static void TestInstanceBatchOwnerSurvivesClearAndConfigure()
@@ -133,15 +135,44 @@ static void TestInstanceBatchOwnerSurvivesClearAndConfigure()
     CHECK(row0_owner != kInvalidShadowOwnerId && row1_owner != kInvalidShadowOwnerId);
     CHECK(row0_owner != row1_owner);
     CHECK(batch.GetInstanceShadowOwner(2u) == kInvalidShadowOwnerId);
+
+    // In-place logical updates keep each instance's identity.
+    CHECK(batch.SetInstance(0u, row_b));
     CHECK(batch.GetInstanceShadowOwner(0u) == row0_owner);
+    CHECK(batch.GetInstanceShadowOwner(1u) == row1_owner);
+    CHECK(batch.GetInstanceShadowOwner(2u) == kInvalidShadowOwnerId);
+
+    // Clear retires ids; a new instance reusing row 0 must not alias old rows.
     batch.Clear();
     CHECK(batch.GetShadowOwnerId() == owner);
     CHECK(batch.GetInstanceShadowOwner(0u) == kInvalidShadowOwnerId);
+    CHECK(batch.GetInstanceShadowOwner(1u) == kInvalidShadowOwnerId);
+    CHECK(batch.AddInstance(row_a) == 0u);
+    const ShadowOwnerId cleared_row0_owner = batch.GetInstanceShadowOwner(0u);
+    CHECK(cleared_row0_owner != kInvalidShadowOwnerId);
+    CHECK(cleared_row0_owner != row0_owner && cleared_row0_owner != row1_owner);
+
+    // Reconfigure also retires ids rather than resetting a per-row generation.
     CHECK(batch.Configure(cfg, 8u));
     CHECK(batch.GetShadowOwnerId() == owner);
+    CHECK(batch.GetInstanceShadowOwner(0u) == kInvalidShadowOwnerId);
+    CHECK(batch.AddInstance(row_a) == 0u);
+    const ShadowOwnerId reconfigured_row0_owner = batch.GetInstanceShadowOwner(0u);
+    CHECK(reconfigured_row0_owner != kInvalidShadowOwnerId);
+    CHECK(reconfigured_row0_owner != row0_owner
+       && reconfigured_row0_owner != row1_owner
+       && reconfigured_row0_owner != cleared_row0_owner);
 
     InstanceBatch other;
     CHECK(other.GetShadowOwnerId() != owner);
+    CHECK(other.Configure(cfg, 2u));
+    CHECK(other.AddInstance(row_a) == 0u);
+    const ShadowOwnerId other_row0_owner = other.GetInstanceShadowOwner(0u);
+    CHECK(other_row0_owner != kInvalidShadowOwnerId);
+    CHECK(other_row0_owner != row0_owner
+       && other_row0_owner != row1_owner
+       && other_row0_owner != cleared_row0_owner
+       && other_row0_owner != reconfigured_row0_owner);
 }
 
 int main()

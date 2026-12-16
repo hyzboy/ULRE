@@ -47,36 +47,27 @@ namespace hgl::scene::render
     }
 
     /// Per-instance owner IDs occupy the bit-62 namespace (bit 63=0, bit 62=1)
-    /// so rows inside a shared InstanceBatch can be distinguished in E2.
-    inline ShadowOwnerId MakeShadowOwnerIdForBatchInstance(const uint32_t batch_scope_id,
-                                                            const uint32_t instance_index) noexcept
+    /// with a process-wide monotonic 62-bit sequence. Each call allocates a new
+    /// identity for a logical instance; row indices are never part of the ID,
+    /// so a cleared/reconfigured/reused row can never alias an older instance.
+    struct CardShadowInstanceOwnerAllocator
     {
-        if (batch_scope_id == 0u || batch_scope_id > 0x3FFFFFFFu)
-            return kInvalidShadowOwnerId;
-        return (uint64_t(1) << 62u)
-             | (uint64_t(batch_scope_id) << 32u)
-             | uint64_t(instance_index);
-    }
+        static constexpr uint64_t kMaxInstanceSequence = (uint64_t(1) << 62u) - 1u;
+        static constexpr ShadowOwnerId kInstanceStateBit = uint64_t(1) << 62u;
 
-    /// Allocates a process-wide monotonic 30-bit batch scope id for per-instance
-    /// owner construction. Saturates to 0 on overflow instead of wrapping.
-    struct CardShadowBatchScopeAllocator
-    {
-        static constexpr uint64_t kMaxBatchScopeId = 0x3FFFFFFFu;
-
-        static uint32_t AllocateFrom(hgl::atom<uint64_t> &counter) noexcept
+        static ShadowOwnerId AllocateFrom(hgl::atom<uint64_t> &counter) noexcept
         {
             uint64_t cur = counter.load();
             for (;;)
             {
-                if (cur == 0u || cur > kMaxBatchScopeId)
-                    return 0u;
+                if (cur == 0u || cur > kMaxInstanceSequence)
+                    return kInvalidShadowOwnerId;
                 if (counter.compare_exchange_weak(cur, cur + 1u))
-                    return static_cast<uint32_t>(cur);
+                    return kInstanceStateBit | cur;
             }
         }
 
-        static uint32_t Allocate() noexcept
+        static ShadowOwnerId Allocate() noexcept
         {
             static hgl::atom<uint64_t> next{1u};
             return AllocateFrom(next);

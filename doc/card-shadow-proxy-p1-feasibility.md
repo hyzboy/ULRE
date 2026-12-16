@@ -51,7 +51,7 @@ C4 基础缓存：卡片批次纳入静态阴影快照（实例数据、纹理�
 
 ## 当前剩余工作包（详见会话计划）
 
-1. **P1 `shadow-owner-identity`**：固化逐实例 owner 身份；当前 `GetInstanceShadowOwner(index)` 由批次作用域与行索引组成，`Clear/Configure` 或重排/复用行号会造成身份复用，必须在生产接入前解决。
+1. **P1 `shadow-owner-identity`（已完成）**：逐实例 owner 改为每次 `AddInstance` 单调分配的 bit-62 身份，`SetInstance` 更新保持身份；`Clear/Configure` 使旧身份失效，复用行号得到新身份；生成号溢出饱和为无效，不回绕。批次级 owner 与实体 owner 原语义保留。
 2. **P2 `shadow-gpu-pcf`**：接收者身份送入片元着色器，验证整数 bindless 或经过设备验证的等价方案，在真实 GPU shader 内逐 tap 选层并与 CPU 参考对拍；不得用 CPU 读回后的过滤代替。
 3. **P3 `shadow-csm-layers`**：生产 CSM 目标与 caster 输出普通深度和卡片身份/多层；普通无身份 caster 仍保留遮挡；PCF 接入生产 `ShadowInfo`，此时尚不公开启用 `exclude_self`。
 4. **P4 `shadow-csm-cache-life`**：静/动态缓存失效、滚动条带、多级联、多帧在途与资源退休。

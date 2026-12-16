@@ -42,7 +42,9 @@ namespace hgl::scene
         uint64_t data_revision = 0u;
         uint64_t generation = 1u;
         render::ShadowOwnerId shadow_owner_id = render::CardShadowOwnerIdAllocator::Allocate();
-        uint32_t shadow_batch_scope_id = render::CardShadowBatchScopeAllocator::Allocate();
+        /// Parallel to rows: each logical instance receives a unique monotonic
+        /// owner on AddInstance and keeps it across SetInstance updates.
+        ValueArray<render::ShadowOwnerId> instance_shadow_owner_ids;
 
         static bool IsValidFrameSlot(const uint32_t frame_slot) noexcept
         {
@@ -75,6 +77,8 @@ namespace hgl::scene
             capacity = in_capacity;
             rows.Clear();
             rows.Reserve(static_cast<int>(capacity));
+            instance_shadow_owner_ids.Clear();
+            instance_shadow_owner_ids.Reserve(static_cast<int>(capacity));
             for (GPUSlot &slot : gpu_slots)
                 slot = GPUSlot{};
             ++generation;
@@ -85,12 +89,14 @@ namespace hgl::scene
         const ssbo::InstanceTransformBatchConfig &GetConfig() const { return config; }
         /// Stable across Clear/Configure and never reused by another batch.
         render::ShadowOwnerId GetShadowOwnerId() const noexcept { return shadow_owner_id; }
-        /// Distinct per-instance owner within this batch for E2 owner-aware
-        /// exclusion; out-of-range indices return the invalid owner id.
+        /// Stable per-instance owner for owner-aware exclusion; out-of-range
+        /// indices return the invalid owner id. Survives SetInstance, but a
+        /// new logical instance (including one reusing a cleared row) gets a
+        /// new identity and never aliases the retired owner.
         render::ShadowOwnerId GetInstanceShadowOwner(const uint32_t index) const noexcept
         {
-            return (index < GetInstanceCount())
-                ? render::MakeShadowOwnerIdForBatchInstance(shadow_batch_scope_id, index)
+            return (index < static_cast<uint32_t>(instance_shadow_owner_ids.GetCount()))
+                ? instance_shadow_owner_ids.GetData()[index]
                 : render::kInvalidShadowOwnerId;
         }
         uint32_t GetCapacity() const { return capacity; }
@@ -112,10 +118,15 @@ namespace hgl::scene
              && !ssbo::IsValidInstancePixelSize(row))
                 return InvalidInstanceIndex;
 
+            const render::ShadowOwnerId instance_owner = render::CardShadowInstanceOwnerAllocator::Allocate();
+            if (instance_owner == render::kInvalidShadowOwnerId)
+                return InvalidInstanceIndex;
+
             const int index = rows.Add(row);
             if (index < 0)
                 return InvalidInstanceIndex;
 
+            instance_shadow_owner_ids.Add(instance_owner);
             ++data_revision;
             return static_cast<uint32_t>(index);
         }
@@ -150,6 +161,7 @@ namespace hgl::scene
                 return;
 
             rows.Clear();
+            instance_shadow_owner_ids.Clear();
             ++generation;
             ++data_revision;
         }
