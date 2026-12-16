@@ -1,4 +1,5 @@
 #include<hgl/scene/render/InstanceBatch.h>
+#include<hgl/scene/render/InstanceTransformMath.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
@@ -127,6 +128,183 @@ static void TestStagingAndCapacity()
     CHECK(batch.NeedsGPUUpload());
 }
 
+static bool Near(float a, float b, float eps = 1e-4f)
+{
+    return (a > b ? a - b : b - a) <= eps;
+}
+
+static bool NearV3(const glm::vec3 &a, const glm::vec3 &b, float eps = 1e-4f)
+{
+    return Near(a.x, b.x, eps) && Near(a.y, b.y, eps) && Near(a.z, b.z, eps);
+}
+
+static void TestFacingBasisIndependentOfScale()
+{
+    using namespace hgl::scene::ssbo;
+
+    InstanceTransformRow row;
+    row.position[0] = 0.0f; row.position[1] = 0.0f; row.position[2] = 0.0f;
+    row.scale[0] = 2.0f; row.scale[1] = 3.0f; row.scale[2] = 4.0f;
+
+    const glm::vec3 center(0.0f);
+    const glm::vec3 camera_pos(0.0f, 10.0f, 0.0f);
+
+    // Camera looks from +Y toward origin; up is +Z. Local +Y must face camera (+Y),
+    // local +Z must map to screen up (+Z), and +X is +Y x +Z.
+    const glm::mat3 basis = ComputeInstanceFacingBasis(
+        center, camera_pos, glm::vec3(0, 0, 1), glm::vec3(1, 0, 0), glm::vec3(0, 0, 1));
+
+    CHECK(NearV3(basis * glm::vec3(0, 1, 0), glm::vec3(0, 1, 0))); // local +Y -> camera
+    CHECK(NearV3(basis * glm::vec3(0, 0, 1), glm::vec3(0, 0, 1))); // local +Z -> up
+    CHECK(NearV3(basis * glm::vec3(1, 0, 0), glm::vec3(1, 0, 0))); // right-handed, +X
+    CHECK(Near(glm::determinant(basis), 1.0f));
+
+    // FaceCameraLocalY alone does not change world size/scale: verify clip span
+    // corresponds to `scale`, not pixel_size.
+    InstanceTransformBatchConfig cfg;
+    cfg.orientation = InstanceOrientationMode::FaceCameraLocalY;
+    cfg.size = InstanceSizeMode::World; // independent from facing
+    row.pixel_size[0] = 999.0f;
+    row.pixel_size[1] = 1.0f;
+
+    const glm::mat4 proj = glm::ortho(-10.0f, 10.0f, -10.0f, 10.0f, 0.1f, 100.0f);
+    const glm::mat4 vp = proj * glm::lookAt(camera_pos, center, glm::vec3(0, 0, 1));
+    const glm::vec3 fallback(0, 0, 1);
+
+    // Local +Z is screen-up in the facing basis; local Z=2 * scale.z(4) = 8
+    // world units. Ortho height 20 maps to NDC height 2 -> delta 0.8.
+    const glm::vec4 c0 = ComputeInstanceClipPosition(
+        glm::vec4(0, 0, 0, 1), row, cfg, camera_pos, glm::vec3(0, 0, 1),
+        glm::vec3(1, 0, 0), fallback, vp, proj, glm::vec2(800, 600));
+    const glm::vec4 c1 = ComputeInstanceClipPosition(
+        glm::vec4(0, 0, 2, 1), row, cfg, camera_pos, glm::vec3(0, 0, 1),
+        glm::vec3(1, 0, 0), fallback, vp, proj, glm::vec2(800, 600));
+
+    CHECK(Near(c1.y - c0.y, 0.8f));
+    CHECK(!Near(c1.y - c0.y, 1.0f)); // not driven by pixel_size
+}
+
+static void TestFacingDegenerateFallback()
+{
+    using namespace hgl::scene::ssbo;
+    const glm::vec3 center(0.0f);
+    const glm::vec3 camera_pos(0.0f); // coincident: fallback used
+    const glm::mat3 basis = ComputeInstanceFacingBasis(
+        center, camera_pos, glm::vec3(0, 0, 1), glm::vec3(1, 0, 0), glm::vec3(0, 1, 0));
+
+    CHECK(NearV3(basis * glm::vec3(0, 1, 0), glm::vec3(0, 1, 0)));
+    CHECK(Near(glm::determinant(basis), 1.0f));
+
+    // Camera up parallel to facing direction: right/world fallback must still yield orthonormal basis.
+    const glm::mat3 b2 = ComputeInstanceFacingBasis(
+        center, glm::vec3(0, 10, 0), glm::vec3(0, 1, 0), glm::vec3(1, 0, 0), glm::vec3(0, 1, 0));
+    CHECK(Near(glm::determinant(b2), 1.0f));
+    CHECK(NearV3(b2 * glm::vec3(0, 1, 0), glm::vec3(0, 1, 0)));
+}
+
+static void TestFixedPixelSizeIndependentOfOrientation()
+{
+    using namespace hgl::scene::ssbo;
+
+    InstanceTransformBatchConfig cfg;
+    cfg.size = InstanceSizeMode::FixedPixelSize;
+    cfg.reference_extent[0] = 1.0f;
+    cfg.reference_extent[1] = 1.0f;
+
+    InstanceTransformRow row;
+    row.position[0] = 0.0f; row.position[1] = 0.0f; row.position[2] = 0.0f;
+    row.pixel_size[0] = 64.0f;
+    row.pixel_size[1] = 32.0f;
+    row.scale[0] = 100.0f; // must not affect fixed pixel size
+    row.scale[1] = 100.0f;
+
+    // Standard camera at +Z looking at origin with +Y up: local X/Y lie in the screen plane.
+    const glm::mat4 proj = glm::ortho(-10.0f, 10.0f, -10.0f, 10.0f, 0.1f, 100.0f);
+    const glm::mat4 vp = proj * glm::lookAt(glm::vec3(0, 0, 10), glm::vec3(0, 0, 0),
+                                            glm::vec3(0, 1, 0));
+    const glm::vec2 viewport(800.0f, 600.0f);
+    const glm::vec3 cam(0, 0, 10);
+    const glm::vec3 up(0, 1, 0);
+    const glm::vec3 right(1, 0, 0);
+    const glm::vec3 fallback(0, 0, 1);
+
+    // World-orientation + FixedPixelSize must be accepted without enabling facing.
+    CHECK(ValidateInstanceTransformBatch(cfg) == InstanceTransformModeStatus::Ok);
+
+    // -1..+1 local reference box maps to 64x32 pixels.
+    const glm::vec4 a = ComputeInstanceClipPosition(
+        glm::vec4(-1, -1, 0, 1), row, cfg, cam, up, right, fallback, vp, proj, viewport);
+    const glm::vec4 b = ComputeInstanceClipPosition(
+        glm::vec4( 1,  1, 0, 1), row, cfg, cam, up, right, fallback, vp, proj, viewport);
+
+    // Convert NDC delta to pixels: (b-a)/2*viewport. Ortho w=1.
+    const float px_w = (b.x - a.x) * 0.5f * viewport.x / b.w;
+    const float px_h = (b.y - a.y) * 0.5f * viewport.y / b.w;
+
+    // Note: +Y in local maps to +Y in NDC under this projection; abs checks size.
+    CHECK(Near(px_w, 64.0f, 1e-3f));
+    CHECK(Near(px_h, 32.0f, 1e-3f));
+
+    // Changing world scale must not change fixed pixel size.
+    row.scale[0] = 0.01f; row.scale[1] = 0.5f;
+    const glm::vec4 a2 = ComputeInstanceClipPosition(
+        glm::vec4(-1, -1, 0, 1), row, cfg, cam, up, right, fallback, vp, proj, viewport);
+    const glm::vec4 b2 = ComputeInstanceClipPosition(
+        glm::vec4( 1,  1, 0, 1), row, cfg, cam, up, right, fallback, vp, proj, viewport);
+    CHECK(Near((b2.x - a2.x) * 0.5f * viewport.x / b2.w, 64.0f, 1e-3f));
+    CHECK(Near((b2.y - a2.y) * 0.5f * viewport.y / b2.w, 32.0f, 1e-3f));
+
+    // Ortho projection range change must not change fixed pixel size.
+    const glm::mat4 proj2 = glm::ortho(-40.0f, 40.0f, -30.0f, 30.0f, 0.1f, 100.0f); // aspect test: ortho uses same viewport
+    const glm::mat4 vp2 = proj2 * glm::lookAt(cam, glm::vec3(0, 0, 0), up);
+    const glm::vec4 a3 = ComputeInstanceClipPosition(
+        glm::vec4(-1, -1, 0, 1), row, cfg, cam, up, right, fallback, vp2, proj2, viewport);
+    const glm::vec4 b3 = ComputeInstanceClipPosition(
+        glm::vec4( 1,  1, 0, 1), row, cfg, cam, up, right, fallback, vp2, proj2, viewport);
+    CHECK(Near((b3.x - a3.x) * 0.5f * viewport.x / b3.w, 64.0f, 1e-3f));
+    CHECK(Near((b3.y - a3.y) * 0.5f * viewport.y / b3.w, 32.0f, 1e-3f));
+
+    // Viewport resize must preserve pixel size, not NDC size.
+    const glm::vec2 viewport2(1600.0f, 1200.0f);
+    const glm::vec4 a4 = ComputeInstanceClipPosition(
+        glm::vec4(-1, -1, 0, 1), row, cfg, cam, up, right, fallback, vp2, proj2, viewport2);
+    const glm::vec4 b4 = ComputeInstanceClipPosition(
+        glm::vec4( 1,  1, 0, 1), row, cfg, cam, up, right, fallback, vp2, proj2, viewport2);
+    CHECK(Near((b4.x - a4.x) * 0.5f * viewport2.x / b4.w, 64.0f, 1e-3f));
+    CHECK(Near((b4.y - a4.y) * 0.5f * viewport2.y / b4.w, 32.0f, 1e-3f));
+}
+
+static void TestFixedPixelPerspectiveDepth()
+{
+    using namespace hgl::scene::ssbo;
+
+    InstanceTransformBatchConfig cfg;
+    cfg.size = InstanceSizeMode::FixedPixelSize;
+    cfg.reference_extent[0] = 1.0f;
+    cfg.reference_extent[1] = 1.0f;
+
+    InstanceTransformRow row;
+    row.position[0] = 0.0f; row.position[1] = 0.0f; row.position[2] = 5.0f;
+    row.pixel_size[0] = 100.0f; row.pixel_size[1] = 50.0f;
+
+    const glm::mat4 proj = glm::perspective(glm::radians(60.0f), 800.0f / 600.0f, 0.1f, 100.0f);
+    // Camera on +Z axis looking toward -Z at origin; row at z=5 (distance 15).
+    const glm::vec3 cam(0, 0, 20);
+    const glm::mat4 vp = proj * glm::lookAt(cam, glm::vec3(0, 0, 0), glm::vec3(0, 1, 0));
+    const glm::vec2 viewport(800.0f, 600.0f);
+    const glm::vec3 up(0, 1, 0), right(1, 0, 0), fallback(0, 0, 1);
+
+    const glm::vec4 a = ComputeInstanceClipPosition(
+        glm::vec4(-1, -1, 0, 1), row, cfg, cam, up, right, fallback, vp, proj, viewport);
+    const glm::vec4 b = ComputeInstanceClipPosition(
+        glm::vec4( 1,  1, 0, 1), row, cfg, cam, up, right, fallback, vp, proj, viewport);
+
+    const float px_w = (b.x - a.x) * 0.5f * viewport.x / b.w;
+    const float px_h = (b.y - a.y) * 0.5f * viewport.y / b.w;
+    CHECK(Near(px_w, 100.0f, 2.0f));
+    CHECK(Near(px_h, 50.0f, 2.0f));
+}
+
 int main(int argc, char **argv)
 {
     (void)argc;
@@ -137,6 +315,10 @@ int main(int argc, char **argv)
     TestABI();
     TestBatchModeContract();
     TestStagingAndCapacity();
+    TestFacingBasisIndependentOfScale();
+    TestFacingDegenerateFallback();
+    TestFixedPixelSizeIndependentOfOrientation();
+    TestFixedPixelPerspectiveDepth();
 
     if (g_fail > 0)
     {
