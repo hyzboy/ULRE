@@ -199,6 +199,46 @@ namespace hgl::ecs
             return recipe;
         }
 
+        bool BuildInstanceShadowReceiveRequest(
+            uint32_t shader_mode,
+            InstanceRenderPipeline::InstanceCoverageMode coverage,
+            ::hgl::mtl::MaterialBuildRequest &request)
+        {
+            request = {};
+            request.recipe = MakeInstanceCoverageRecipe(coverage, 0.5f);
+            request.recipe.recipe_name = coverage == InstanceRenderPipeline::InstanceCoverageMode::Opaque
+                ? "Instance.Texture2DArray.ShadowReceive"
+                : (coverage == InstanceRenderPipeline::InstanceCoverageMode::AlphaTest
+                    ? "Instance.Texture2DArray.ShadowReceive.AlphaTest"
+                    : "Instance.Texture2DArray.ShadowReceive.Dither");
+            request.recipe.compile_defines.push_back("HGL_INSTANCE_SHADOW_RECEIVE");
+            request.recipe.has_sampler_names = true;
+            request.recipe.sampler_names.push_back("Trilinear");
+            request.recipe.sampler_names.push_back("TrilinearClamp");
+            request.recipe.sampler_names.push_back("ShadowPCF");
+            request.primitive_type = graph::PrimitiveType::Triangles;
+            static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
+            request.geometry_vertex_format = &gvf;
+            request.has_vertex_node_config_override = true;
+            request.vertex_node_config_override = MakeInstanceNodeConfig(shader_mode);
+            ::hgl::mtl::PassProfileValidationDiagnostic diag{};
+            return ::hgl::mtl::ResolveScenePassProfileRequest(
+                ::hgl::mtl::PassProfileID::ForwardUnlit,
+                graph::ShaderStage::Fragment,
+                ::hgl::mtl::MakeForwardUnlitProfile(),
+                request.render_template_request, diag);
+        }
+
+        uint32_t InstanceCoverageIndex(InstanceRenderPipeline::InstanceCoverageMode coverage)
+        {
+            switch (coverage)
+            {
+            case InstanceRenderPipeline::InstanceCoverageMode::AlphaTest: return 1u;
+            case InstanceRenderPipeline::InstanceCoverageMode::Dither: return 2u;
+            default: return 0u;
+            }
+        }
+
         bool BuildInstanceCoverageRequest(bool shadow,
                                           uint32_t shader_mode,
                                           InstanceRenderPipeline::InstanceCoverageMode coverage,
@@ -619,6 +659,13 @@ namespace hgl::ecs
                     mat_mgr->Release(mode.program);
                 mode = ModeResources{};
             }
+        for (auto &row : shadow_receive_modes_)
+            for (auto &mode : row)
+            {
+                if (mat_mgr && mode.program)
+                    mat_mgr->Release(mode.program);
+                mode = ModeResources{};
+            }
         for (auto &mode : masked_shadow_modes_)
         {
             if (mat_mgr && mode.program)
@@ -719,7 +766,27 @@ namespace hgl::ecs
         record.warned_shadow_unsupported = false;
         record.draw_ready = false;
         record.coverage_mode = InstanceCoverageMode::Opaque;
+        if (!texture.IsValid())
+            record.shadow_receive = false;
         return true;
+    }
+
+    bool InstanceRenderPipeline::SetBatchShadowReceive(uint32_t index, bool enabled)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+            return false;
+        BatchRecord &record = *batches_[index];
+        if (enabled && !record.texture_array.IsValid())
+            return false;
+        record.shadow_receive = enabled;
+        return true;
+    }
+
+    bool InstanceRenderPipeline::GetBatchShadowReceive(uint32_t index) const
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+            return false;
+        return batches_[index]->shadow_receive;
     }
 
     bool InstanceRenderPipeline::SetBatchCoverage(uint32_t index, InstanceCoverageMode mode)
@@ -1764,6 +1831,36 @@ namespace hgl::ecs
                         continue;
                     mode = &masked_shadow_modes_[coverage == InstanceCoverageMode::AlphaTest ? 0u : 1u];
                 }
+            }
+            else if (record.shadow_receive)
+            {
+                if (!textured || record.shader_mode >= kTransformModeCount)
+                    continue;
+                mode = &shadow_receive_modes_[record.shader_mode][InstanceCoverageIndex(coverage)];
+                if (!mode->program && !mode->program_attempted)
+                {
+                    mode->program_attempted = true;
+                    auto *mat_mgr = gc->GetMaterialManager();
+                    ::hgl::mtl::MaterialBuildRequest request{};
+                    if (mat_mgr && BuildInstanceShadowReceiveRequest(record.shader_mode, coverage, request))
+                    {
+                        ::hgl::mtl::NormalizeRecipe(request.recipe);
+                        mode->recipe = request.recipe;
+                        mode->recipe_pipeline = true;
+                        mode->program = mat_mgr->AcquireShaderProgram(request);
+                    }
+                    if (!mode->program)
+                    {
+                        if (!record.warned_shadow_unsupported)
+                        {
+                            record.warned_shadow_unsupported = true;
+                            GLogError(u8"[InstanceRenderPipeline] 批次 %u 阴影接变体构建失败，跳过颜色绘制", i);
+                        }
+                        continue;
+                    }
+                }
+                if (!mode->program)
+                    continue;
             }
             else if (coverage == InstanceCoverageMode::Opaque || !textured)
             {

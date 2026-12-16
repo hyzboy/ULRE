@@ -92,6 +92,7 @@ namespace hgl::ecs
             bool warned_unavailable = false;
             bool warned_layer = false;
             bool warned_shadow_unsupported = false;
+            bool shadow_receive = false; ///< Explicit textured world-space shadow-receiving variant.
             bool draw_ready = false;
             bool enabled = true;
             ShadowCasterSnapshot shadow_snapshot{};
@@ -168,6 +169,7 @@ namespace hgl::ecs
         ModeResources modes_[kTransformModeCount][2]; // [transform mode][0=VertexColor, 1=Texture2DArray]
         ModeResources shadow_modes_[2]; // World + World only; [0=VertexColor, 1=Texture2DArray]
         ModeResources coverage_modes_[kTransformModeCount][2]; // textured AlphaTest / Dither
+        ModeResources shadow_receive_modes_[kTransformModeCount][3]; // textured Opaque/AlphaTest/Dither shadow receiver
         ModeResources masked_shadow_modes_[2]; // textured World+World AlphaTest / Dither
         ModeResources card_shadow_mode_;       // textured vertical-axis light-facing AlphaTest card
         ::hgl::mtl::MaterialPipelineConfig shadow_pipeline_config_{};
@@ -238,6 +240,14 @@ namespace hgl::ecs
         /// Masked coverage is only valid for a bound Texture2DArray; AlphaTest uses
         /// the engine default cutoff 0.5. Returns false and leaves mode unchanged.
         bool SetBatchCoverage(uint32_t index, InstanceCoverageMode mode);
+
+        /// Explicit optional shadow-receiving variant for textured world-space
+        /// billboards. Keeps unlit color/alpha semantics and multiplies only RGB
+        /// by the production shadow factor. Requires a bound Texture2DArray.
+        /// Receiving is independent from casting and from self exclusion; the
+        /// public path never enables exclude_self.
+        bool SetBatchShadowReceive(uint32_t index, bool enabled);
+        bool GetBatchShadowReceive(uint32_t index) const;
 
         void SetBatchEnabled(uint32_t index, bool enabled);
         /// Configure the scene element's shadow representation. Invalid configs

@@ -21,6 +21,9 @@
 #include "module/descriptor/ubo/scene_ubo.glsl"
 #include "module/interface/surface_interface.glsl"
 #include "module/interface/pass_environment_interface.glsl"
+#ifdef HGL_INSTANCE_SHADOW_RECEIVE
+#include "module/provider/shadow/shadow_pcf.glsl"
+#endif
 #include "module/provider/output_policy/output_policy_flat.glsl"
 #include "module/provider/material_source/material_source_texture.glsl"
 #include "module/provider/ntb/ntb_none.glsl"
@@ -40,6 +43,14 @@ void main()
     SurfaceInput si;
     si.worldPos = vec3(0.0);
     si.worldNormal = vec3(0.0, 0.0, 1.0);
+#ifdef HGL_INSTANCE_SHADOW_RECEIVE
+    si.worldPos = fragWorldPos;
+    const vec3 shadow_face_normal = cross(dFdx(fragWorldPos), dFdy(fragWorldPos));
+    const float shadow_face_len2 = dot(shadow_face_normal, shadow_face_normal);
+    if (shadow_face_len2 > 1e-12)
+        si.worldNormal = (gl_FrontFacing ? 1.0 : -1.0)
+                       * shadow_face_normal * inversesqrt(shadow_face_len2);
+#endif
     si.uv0 = vec2(0.0);
     si.uv1 = vec2(0.0);
     si.vertexColor = fragVertexColor;
@@ -73,8 +84,11 @@ void main()
     // 编译掉（dither 由 HGLApplyAlpha 内部的 HGL_ALPHA_DITHER 分支实现）。
     HGLApplyAlpha(EvalAlpha(si, materialDataIndex));
 #endif
-    const vec4 finalColor =
+    vec4 finalColor =
         EvalPassEnvironment(PassEnvironmentInput(si, surface, materialDataIndex));
+#ifdef HGL_INSTANCE_SHADOW_RECEIVE
+    finalColor.rgb *= GetShadowFactor(si, materialDataIndex);
+#endif
 #if defined(HGL_ALPHA_OUTPUT)
     // `alpha_blend` 的 SRC_ALPHA 取**输出 alpha**，不能写光照 alpha（恒为 1）。
     WriteMaterialOutput(vec4(finalColor.rgb, EvalAlpha(si, materialDataIndex)));

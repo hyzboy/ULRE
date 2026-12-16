@@ -422,7 +422,12 @@ bool ResolveMaterialFromRecipe(const MaterialRecipe &recipe,
         {
             // Only the integer identity view needs the additional per-primitive ABI.
             out_definition.vertex_varying.emit_cull_identity = true;
-            break;
+        }
+        else if (define == "HGL_INSTANCE_SHADOW_RECEIVE")
+        {
+            // Explicit unlit billboard shadow-receiving variant evaluates the
+            // production shadow provider at the interpolated world position.
+            out_definition.vertex_varying.emit_world_pos = true;
         }
     }
 
