@@ -21,7 +21,7 @@
 ## 仍待补齐的场景
 
 - 多帧离屏连续两帧不同内容：`TestMultiframeOffscreenGPU` 已覆盖 PerFrame/Shared 连续帧不同背景读回、帧间变化与跨目标不覆盖；图案级细节仍由既有离屏与合成测试覆盖。
-- CSM 四级阴影与额外多个离屏 RT 同时运行的压力回归。
-- 在途销毁、失败注入、交换链重建交错的专项 `TestMultiframeLifecycleGPU`。
+- 容量：`TestOffscreenUsesGPU` OS-4c 已验证 4 个与 CSM 级联同形的纯深度目标 + 2 个额外颜色离屏 RT 同时创建（超过旧 4 槽上限）；完整四级 CSM 逐级绘制与阴影输出联合压力未做成独立用例，由既有 CSM/阴影回归承担输出正确性。
+- 异常与生命周期（已完成覆盖）：`TestOffscreenUsesGPU` 覆盖未提交槽复用（OS-2）、幂等回报（OS-3）、未知凭据/零队列 fail-closed（OS-4）、PerFrame 双槽在途（OS-4b）、已提交未回报后销毁收敛与审计归零（OS-5）；交换链 acquire 失败/resize/重建由 `TestMainDrawUsesGPU` 覆盖。未另建重复的 `TestMultiframeLifecycleGPU` 二进制。
 - 基准 `example/Benchmark/MultiframeSubmissionBench.cpp` 已提供 1/4/8 RT、Shared/PerFrame 的 CPU 提交耗时基线；在途数细分与持久化基线报告仍待补。
 - 同世界多视图可运行示例 `example/Offscreen/MultiviewSharedWorld.cpp` 已提供（与 `TestMultiviewIsolationGPU` 同源，有限帧渲染并读回校验）；多帧目标示例 `example/Offscreen/MultiframeTargets.cpp` 支持 `MFT_FRAMES`。

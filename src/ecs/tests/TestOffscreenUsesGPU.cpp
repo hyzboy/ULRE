@@ -476,12 +476,23 @@ int main()
             bool created_all = true;
             for (uint32_t i = 0; i < 6; ++i)
             {
-                overflow_rt[i] = rtm->Create(RenderTargetDesc::OffscreenColorOnly(
-                    16, 16, AnsiString("OffscreenUsesProbe.Extra") + AnsiString::numberOf(i)));
-                if (!overflow_rt[i] || !overflow_rt[i]->GetColorTexture(0))
-                    created_all = false;
+                if (i < 4)
+                {
+                    // 四个与 CSM 级联同形的纯深度阴影目标。
+                    overflow_rt[i] = rtm->Create(RenderTargetDesc::OffscreenDepthOnly(
+                        16, 16, AnsiString("OffscreenUsesProbe.CsmCascade") + AnsiString::numberOf(i)));
+                    if (!overflow_rt[i] || !overflow_rt[i]->GetDepthTexture())
+                        created_all = false;
+                }
+                else
+                {
+                    overflow_rt[i] = rtm->Create(RenderTargetDesc::OffscreenColorOnly(
+                        16, 16, AnsiString("OffscreenUsesProbe.Extra") + AnsiString::numberOf(i)));
+                    if (!overflow_rt[i] || !overflow_rt[i]->GetColorTexture(0))
+                        created_all = false;
+                }
             }
-            Check(created_all, "OS-4c 超过旧 4 槽上限的多个离屏 RT 必须可同时创建");
+            Check(created_all, "OS-4c 四级 CSM 同形深度目标与额外离屏 RT 必须可同时创建（超旧 4 槽上限）");
             for (uint32_t i = 0; i < 6; ++i)
                 overflow_rt[i].reset();
             if (probe.device)
