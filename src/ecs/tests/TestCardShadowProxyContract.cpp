@@ -68,6 +68,11 @@ static void TestCardRequiresCompleteResources()
     CHECK(resolved.validation == CardShadowProxyValidation::Ok
        && resolved.projection == CardShadowProjection::SunFacingCard);
     CHECK(ResolveCardShadowProjection(false, config).projection == CardShadowProjection::Disabled);
+
+    config.exclude_self = true;
+    CHECK(ValidateCardShadowProxyConfig(config) == CardShadowProxyValidation::UnsupportedSelfExclusion);
+    CHECK(ResolveCardShadowProjection(true, config).validation == CardShadowProxyValidation::UnsupportedSelfExclusion);
+    CHECK(ResolveCardShadowProjection(true, config).projection == CardShadowProjection::Disabled);
 }
 
 static void TestOwnerIdentityNeverAliasesOrReuses()
@@ -76,13 +81,28 @@ static void TestOwnerIdentityNeverAliasesOrReuses()
     const ShadowOwnerId second = CardShadowOwnerIdAllocator::Allocate();
     CHECK(first != kInvalidShadowOwnerId && second != kInvalidShadowOwnerId && first != second);
 
-    const ShadowOwnerId entity = MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 3u));
-    CHECK(entity != kInvalidShadowOwnerId && entity != first && entity != second);
-    CHECK(entity == MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 3u)));
-    CHECK(entity != MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 4u)));
+    // Overflow must saturate to invalid rather than wrapping and reusing IDs.
+    hgl::atom<uint64_t> near_limit{ CardShadowOwnerIdAllocator::kMaxSingleOwnerId };
+    CHECK(CardShadowOwnerIdAllocator::AllocateFrom(near_limit) == CardShadowOwnerIdAllocator::kMaxSingleOwnerId);
+    CHECK(CardShadowOwnerIdAllocator::AllocateFrom(near_limit) == kInvalidShadowOwnerId);
+    CHECK(CardShadowOwnerIdAllocator::AllocateFrom(near_limit) == kInvalidShadowOwnerId);
+
+    const ShadowOwnerId entity = MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 3u), 1u);
+    const ShadowOwnerId other_world = MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 3u), 2u);
+    CHECK(entity != kInvalidShadowOwnerId && entity != first && entity != second && entity != other_world);
+    CHECK(entity == MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 3u), 1u));
+    CHECK(entity != MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 4u), 1u));
     CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 0u)) == kInvalidShadowOwnerId);
     CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID::Invalid()) == kInvalidShadowOwnerId);
-    CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 0x80000000u)) == kInvalidShadowOwnerId);
+    CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 0x800000u)) == kInvalidShadowOwnerId);
+
+    const ShadowOwnerId row0 = MakeShadowOwnerIdForBatchInstance(5u, 0u);
+    const ShadowOwnerId row1 = MakeShadowOwnerIdForBatchInstance(5u, 1u);
+    const ShadowOwnerId other_batch_row0 = MakeShadowOwnerIdForBatchInstance(6u, 0u);
+    CHECK(row0 != kInvalidShadowOwnerId && row0 != row1 && row0 != other_batch_row0);
+    CHECK(row0 != first && row0 != entity);
+    CHECK(MakeShadowOwnerIdForBatchInstance(0u, 0u) == kInvalidShadowOwnerId);
+    CHECK(MakeShadowOwnerIdForBatchInstance(0x40000000u, 0u) == kInvalidShadowOwnerId);
 }
 
 static void TestInstanceBatchOwnerSurvivesClearAndConfigure()

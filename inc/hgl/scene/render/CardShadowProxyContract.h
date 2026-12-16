@@ -5,31 +5,57 @@
 #include<hgl/scene/render/CardShadowExclusionContract.h>
 #include<hgl/ecs/core/entity/EntityHandle.h>
 #include<hgl/sync/Atomic.h>
-#include<limits>
 
 namespace hgl::scene::render
 {
     struct CardShadowOwnerIdAllocator
     {
+        static constexpr uint64_t kMaxSingleOwnerId = (uint64_t(1) << 62u) - 1u;
+
+        static ShadowOwnerId AllocateFrom(hgl::atom<uint64_t> &counter) noexcept
+        {
+            // One process-wide monotonic 62-bit namespace (bit 63=0, bit 62=0).
+            // Never wrap or reuse retired IDs on overflow.
+            uint64_t cur = counter.load();
+            for (;;)
+            {
+                if (cur == 0u || cur > kMaxSingleOwnerId)
+                    return kInvalidShadowOwnerId;
+                if (counter.compare_exchange_weak(cur, cur + 1u))
+                    return cur;
+            }
+        }
+
         static ShadowOwnerId Allocate() noexcept
         {
-            // One process-wide monotonic 63-bit namespace. Never reuse retired IDs.
             static hgl::atom<uint64_t> next{1u};
-            const uint64_t raw = next.fetch_add(1u);
-            const uint64_t masked = raw & ((uint64_t(1) << 63u) - 1u);
-            return masked != 0u ? masked : kInvalidShadowOwnerId;
+            return AllocateFrom(next);
         }
     };
 
-    /// Entity owner IDs occupy the high-bit namespace; generation zero or
-    /// overflowing 31 bits has no valid mapping instead of aliasing.
-    inline ShadowOwnerId MakeShadowOwnerIdFromEntity(const hgl::ecs::EntityID id) noexcept
+    /// Entity owner IDs occupy the bit-63 namespace with an 8-bit world domain
+    /// and 23-bit generation so distinct worlds or wrapped generations never alias.
+    inline ShadowOwnerId MakeShadowOwnerIdFromEntity(const hgl::ecs::EntityID id,
+                                                     const uint8_t world_domain = 0u) noexcept
     {
-        if (!id.IsValid() || id.generation == 0u || id.generation > 0x7FFFFFFFu)
+        if (!id.IsValid() || id.generation == 0u || id.generation > 0x7FFFFFu)
             return kInvalidShadowOwnerId;
         return (uint64_t(1) << 63u)
+             | (uint64_t(world_domain) << 55u)
              | (uint64_t(id.generation) << 32u)
              | uint64_t(id.index);
+    }
+
+    /// Per-instance owner IDs occupy the bit-62 namespace (bit 63=0, bit 62=1)
+    /// so rows inside a shared InstanceBatch can be distinguished in E2.
+    inline ShadowOwnerId MakeShadowOwnerIdForBatchInstance(const uint32_t batch_scope_id,
+                                                            const uint32_t instance_index) noexcept
+    {
+        if (batch_scope_id == 0u || batch_scope_id > 0x3FFFFFFFu)
+            return kInvalidShadowOwnerId;
+        return (uint64_t(1) << 62u)
+             | (uint64_t(batch_scope_id) << 32u)
+             | uint64_t(instance_index);
     }
 
     enum class CardShadowSelection : uint8_t
@@ -43,7 +69,9 @@ namespace hgl::scene::render
     struct CardShadowProxyConfig
     {
         CardShadowSelection selection = CardShadowSelection::Inherit;
-        bool exclude_self = true;
+        /// Self-exclusion is not yet wired into shadow_pcf (E2); requesting
+        /// true is explicitly rejected instead of silently pretending to work.
+        bool exclude_self = false;
         float anchor_local[3] = { 0.0f, 0.0f, 0.0f };
         float width = 0.0f;
         float height = 0.0f;
@@ -59,7 +87,8 @@ namespace hgl::scene::render
         InvalidAnchor,
         InvalidSize,
         InvalidAlphaCutoff,
-        MissingTexture
+        MissingTexture,
+        UnsupportedSelfExclusion
     };
 
     inline CardShadowProxyValidation ValidateCardShadowProxyConfig(const CardShadowProxyConfig &config) noexcept
@@ -71,6 +100,8 @@ namespace hgl::scene::render
             return CardShadowProxyValidation::InvalidSelection;
         if (config.selection != CardShadowSelection::SunFacingCard)
             return CardShadowProxyValidation::Ok;
+        if (config.exclude_self)
+            return CardShadowProxyValidation::UnsupportedSelfExclusion;
         if (!hgl::math::IsFiniteArray(config.anchor_local))
             return CardShadowProxyValidation::InvalidAnchor;
         if (!(config.width > 0.0f) || !(config.height > 0.0f)

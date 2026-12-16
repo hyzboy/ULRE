@@ -21,8 +21,13 @@ namespace hgl::ecs
 
     bool ShadowProxy::SetCardShadowProxy(const scene::render::CardShadowProxyConfig &config)
     {
-        if (scene::render::ValidateCardShadowProxyConfig(config) != scene::render::CardShadowProxyValidation::Ok)
+        const auto validation = scene::render::ValidateCardShadowProxyConfig(config);
+        if (validation != scene::render::CardShadowProxyValidation::Ok)
+        {
+            if (validation == scene::render::CardShadowProxyValidation::UnsupportedSelfExclusion)
+                GLogWarning(u8"[ShadowProxy] 卡片阴影暂不支持 exclude_self=true（待 E2 接入），配置已拒绝");
             return false;
+        }
         card_shadow_proxy = config;
         if (auto *context = owner ? owner->GetContextAs<ECSContext>() : nullptr)
         {

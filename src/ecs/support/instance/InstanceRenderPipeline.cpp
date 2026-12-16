@@ -739,8 +739,13 @@ namespace hgl::ecs
     {
         if (index >= static_cast<uint32_t>(batches_.GetCount()))
             return false;
-        if (scene::render::ValidateCardShadowProxyConfig(config) != scene::render::CardShadowProxyValidation::Ok)
+        const auto validation = scene::render::ValidateCardShadowProxyConfig(config);
+        if (validation != scene::render::CardShadowProxyValidation::Ok)
+        {
+            if (validation == scene::render::CardShadowProxyValidation::UnsupportedSelfExclusion)
+                GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 卡片阴影暂不支持 exclude_self=true（待 E2 接入），配置已拒绝", index);
             return false;
+        }
         BatchRecord &record = *batches_[index];
         record.card_shadow_proxy = config;
         record.warned_shadow_unsupported = false;
