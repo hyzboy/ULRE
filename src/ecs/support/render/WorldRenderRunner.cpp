@@ -2104,6 +2104,21 @@ namespace hgl::ecs
         if (!context || !context->IsActive())
             return;
 
+        // 单版本世界数据：CPU 即将重写静态共享表/L2W/相机地址，必须先证明此前提交
+        // 不再读取这些 GPU 数据。设备静默经 tracker 记账（可审计），不使用全局帧槽。
+        if (auto *device = context->Environment().GetGPUDevice())
+        {
+            const VkResult idle = vk::RunRawQueueOp(
+                device->GetSubmissionTracker(), device->GetGraphicsQueue(),
+                [device]() { return device->WaitIdleResult(); });
+            if (idle != VK_SUCCESS)
+            {
+                GLogError("[WorldRenderRunner] PrepareRenderPassSetup WaitIdle 失败 result=%d",
+                          static_cast<int>(idle));
+                return;
+            }
+        }
+
         SetFrameIndex(frameIndex);
         render_frame_cache.BeginFrame();
 

@@ -896,15 +896,14 @@ namespace hgl::ecs
                 addr_gc = addr_rc->GetGraphicsContext();
         // 表按帧槽多份：用本批次所属帧槽（= active_cam_row 的低位）取本槽表地址。
         const uint64_t addr_global_addresses =
-            addr_gc ? addr_gc->GetGlobalAddressesAddress(
-                          scene::GlobalAddressesSlotFromCameraRow(active_cam_row)) : 0;
+            addr_gc ? addr_gc->GetGlobalAddressesAddress() : 0;
 
         scene::PushRootAddresses(
             cmd,
             device_,
             material_->GetPipelineLayout(),
             addr_global_addresses,
-            context_ ? context_->GPUResources().GetWorldAddressesAddress(context_->Runner().GetFrameIndex()) : 0,
+            context_ ? context_->GPUResources().GetWorldAddressesAddress() : 0,
             line_buffer_.mesh_draw_params
                 ? line_buffer_.mesh_draw_params->GetGPUBuffer() : nullptr,
             l2w_gpu,

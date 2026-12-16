@@ -250,7 +250,7 @@ namespace hgl::ecs
         if (!InitializeShadowInfoTable())
             return false;
 
-        SyncWorldAddresses(0);
+        SyncWorldAddresses();
         return true;
     }
 
@@ -480,7 +480,7 @@ namespace hgl::ecs
         return true;
     }
 
-    void WorldGPUResources::CommitShadowInfo(const uint32_t frame_slot)
+    void WorldGPUResources::CommitShadowInfo()
     {
         if (!shadow_info_view || !render_data)
             return;
@@ -489,24 +489,16 @@ namespace hgl::ecs
         if (!base)
             return;
 
-        const uint32_t slot = frame_slot % scene::kWorldAddressesSlotCount;
-
-        base[slot] = render_data->Shadow();
+        base[0] = render_data->Shadow();
         shadow_info_view->Commit();
     }
 
-    uint64_t WorldGPUResources::GetWorldAddressesAddress(const uint32_t frame_slot) const
+    uint64_t WorldGPUResources::GetWorldAddressesAddress() const
     {
-        if (world_addresses_addr == 0)
-            return 0;
-
-        return world_addresses_addr
-             + uint64_t(frame_slot % scene::kWorldAddressesSlotCount)
-             * uint64_t(scene::kWorldAddressesSlotStride);
+        return world_addresses_addr;
     }
 
-    bool WorldGPUResources::SyncWorldAddresses(const uint32_t frame_index,
-                                               const uint64_t transform_address,
+    bool WorldGPUResources::SyncWorldAddresses(const uint64_t transform_address,
                                                const uint64_t model_expansion_address,
                                                const uint64_t meshlet_work_item_address,
                                                const uint64_t meshlet_work_item_count_address,
@@ -525,10 +517,9 @@ namespace hgl::ecs
         if (!base)
             return false;
 
-        const uint32_t slot = frame_index % scene::kWorldAddressesSlotCount;
+        const uint32_t slot = 0u;
 
-        auto *dst = reinterpret_cast<scene::WorldAddresses *>(
-            base + size_t(slot) * scene::kWorldAddressesSlotStride);
+        auto *dst = reinterpret_cast<scene::WorldAddresses *>(base);
 
         scene::WorldAddresses want{};
 

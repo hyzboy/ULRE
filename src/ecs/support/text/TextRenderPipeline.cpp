@@ -586,8 +586,7 @@ namespace hgl::ecs
             scene::GraphicsContext *addr_gc = addr_rc ? addr_rc->GetGraphicsContext() : nullptr;
             // 表按帧槽多份：用本批次所属帧槽（= active_cam_row 的低位）取本槽表地址。
             const uint64_t addr_global_addresses =
-                addr_gc ? addr_gc->GetGlobalAddressesAddress(
-                              scene::GlobalAddressesSlotFromCameraRow(active_cam_row)) : 0;
+                addr_gc ? addr_gc->GetGlobalAddressesAddress() : 0;
 
             // L3-4a：Text 的每张表都经 BDA push 给 shader，必须先登记 Read 用途。
             // 任一登记失败 ⇒ 放弃本字体层本帧的 draw，绝不发出依赖未登记用途的工作。
@@ -609,7 +608,7 @@ namespace hgl::ecs
                 frame_device,
                 res.material->GetPipelineLayout(),
                 addr_global_addresses,
-                world ? world->GPUResources().GetWorldAddressesAddress(world->Runner().GetFrameIndex()) : 0,
+                world ? world->GPUResources().GetWorldAddressesAddress() : 0,
                 res.mesh_draw_params ? res.mesh_draw_params->GetGPUBuffer() : nullptr,
                 nullptr, nullptr,
                 res.material_instance_addresses_buffer

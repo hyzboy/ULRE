@@ -92,9 +92,8 @@ namespace hgl::ecs
         void UploadEntityRenderIDDirtyRows();
         void UploadLightRowDirtyRows();
 
-        void CommitShadowInfo(const uint32_t frame_slot);
-        bool SyncWorldAddresses(const uint32_t frame_index,
-                                uint64_t transform_address = 0,
+        void CommitShadowInfo();
+        bool SyncWorldAddresses(uint64_t transform_address = 0,
                                 uint64_t model_expansion_address = 0,
                                 uint64_t meshlet_work_item_address = 0,
                                 uint64_t meshlet_work_item_count_address = 0,
@@ -106,7 +105,7 @@ namespace hgl::ecs
                                 uint32_t cull_diagnostic_capacity = 0,
                                 uint64_t bone_offset_out_address = 0);
 
-        uint64_t GetWorldAddressesAddress(const uint32_t frame_slot) const;
+        uint64_t GetWorldAddressesAddress() const;
 
         void Release(scene::BufferManager *bm);
 

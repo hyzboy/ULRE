@@ -2792,11 +2792,11 @@ namespace hgl::ecs
         const uint32_t frame_slot = context_->Runner().GetFrameIndex();
         const uint32_t batch_slot = frame_slot % HGL_FRAME_SLOT_TOTAL;
         const uint64_t world_addr =
-            context_->GPUResources().GetWorldAddressesAddress(frame_slot);
+            context_->GPUResources().GetWorldAddressesAddress();
         auto *gc = context_->Environment().GetGraphicsContext();
         auto *global_registry = gc ? gc->GetGlobalSSBOBufferRegistry() : nullptr;
         const uint64_t global_addr =
-            global_registry ? global_registry->GetGlobalAddressesAddress(frame_slot) : 0;
+            global_registry ? global_registry->GetGlobalAddressesAddress() : 0;
         if(world_addr == 0 || global_addr == 0)
         {
             GLogError(u8"[GPUCullSystem] inline cull missing frame address tables world=%llu global=%llu",
@@ -3119,7 +3119,7 @@ namespace hgl::ecs
 
         // 获取世界地址和全局地址的设备地址
         uint32_t frame_slot = context_->Runner().GetFrameIndex();
-        uint64_t world_addr = context_->GPUResources().GetWorldAddressesAddress(frame_slot);
+        uint64_t world_addr = context_->GPUResources().GetWorldAddressesAddress();
         if (world_addr == 0) return;
 
         // 全局地址表从 GlobalSSBOBufferRegistry 获取
@@ -3127,7 +3127,7 @@ namespace hgl::ecs
         if (!gc) return;
         auto* global_registry = gc->GetGlobalSSBOBufferRegistry();
         if (!global_registry) return;
-        uint64_t global_addr = global_registry->GetGlobalAddressesAddress(frame_slot);
+        uint64_t global_addr = global_registry->GetGlobalAddressesAddress();
         if (global_addr == 0) return;
 
         // gpu_dispatch = 派发录制的 CPU 侧成本（T3g 起 = record+submit，不再含 fence 等待与

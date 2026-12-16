@@ -31,7 +31,7 @@ namespace hgl::ecs
         if (auto *rt = context->Environment().GetRenderTarget())
         {
             if (!context->Runner().PassScope().IsShadowPass())
-                context->GPUResources().CommitShadowInfo(rt->GetCurrentFrameIndex());
+                context->GPUResources().CommitShadowInfo();
         }
     }
 }//namespace hgl::ecs

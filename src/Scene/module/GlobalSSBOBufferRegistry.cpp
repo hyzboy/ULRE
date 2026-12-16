@@ -414,11 +414,9 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
 
     // BDA：必须以 SHADER_DEVICE_ADDRESS usage 创建才拿得到设备地址（CreateUBO 的额外
     // usage 位是 0）；分配策略（ReBAR/暂存）由 usage 位派生，StructView 的写入路径不变。
-    // 表本体一份、**按帧槽切成 kGlobalAddressesSlotCount 份**：每帧只写自己那一槽
-    // （在途帧共享同一块表 ⇒ 单份会被覆盖写踩掉）。
+    // 全局地址表单份：只含设备级稳定池地址，不按帧槽复制。
     global_addresses_table_buffer =
-        bm->CreateSSBO("GlobalAddressesTable",
-                       VkDeviceSize(kGlobalAddressesSlotStride) * kGlobalAddressesSlotCount);
+        bm->CreateSSBO("GlobalAddressesTable", VkDeviceSize(kGlobalAddressesSlotStride));
     if (!global_addresses_table_buffer)
     {
         GLogError("[GlobalSSBOBufferRegistry] Failed to create GlobalAddressesTable buffer");
@@ -465,8 +463,7 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
     global_addresses_global.addr_bone_matrix_pool = GetGPUBase(::hgl::scene::GlobalSSBOType::BoneMatrixPool);
 
     // 每帧槽字段（sky / viewport / shadow）在各自 buffer 就绪后由 Set*Address 填；先整表清 0。
-    for (uint32_t slot = 0; slot < kGlobalAddressesSlotCount; ++slot)
-        global_addresses_slots[slot] = GlobalAddressesSlot{};
+    global_addresses_slots[0] = GlobalAddressesSlot{};
 
     CommitAllSlots();
 
@@ -479,16 +476,12 @@ bool GlobalSSBOBufferRegistry::InitializeGlobalAddressesTable()
     return true;
 }
 
-uint64_t GlobalSSBOBufferRegistry::GetGlobalAddressesAddress(uint32_t frame_slot) const
+uint64_t GlobalSSBOBufferRegistry::GetGlobalAddressesAddress() const
 {
-    if (global_addresses_addr == 0)
-        return 0;
-
-    return global_addresses_addr
-         + uint64_t(frame_slot % kGlobalAddressesSlotCount) * uint64_t(kGlobalAddressesSlotStride);
+    return global_addresses_addr;
 }
 
-bool GlobalSSBOBufferRegistry::CommitSlot(uint32_t frame_slot)
+bool GlobalSSBOBufferRegistry::CommitSlot()
 {
     if (!global_addresses_table)
         return false;
@@ -497,13 +490,10 @@ bool GlobalSSBOBufferRegistry::CommitSlot(uint32_t frame_slot)
     if (!base)
         return false;
 
-    const uint32_t slot = frame_slot % kGlobalAddressesSlotCount;
-
-    // 槽步长是上界（可能大于 sizeof）⇒ 按字节偏移取槽，不能写 slots[slot]。
-    auto *dst = reinterpret_cast<GlobalAddresses *>(base + size_t(slot) * kGlobalAddressesSlotStride);
+    auto *dst = reinterpret_cast<GlobalAddresses *>(base);
 
     GlobalAddresses want = global_addresses_global;
-    want.addr_viewport = global_addresses_slots[slot].viewport;
+    want.addr_viewport = global_addresses_slots[0].viewport;
 
     if (memcmp(dst, &want, sizeof(GlobalAddresses)) == 0)
         return false;
@@ -515,12 +505,7 @@ bool GlobalSSBOBufferRegistry::CommitSlot(uint32_t frame_slot)
 
 bool GlobalSSBOBufferRegistry::CommitAllSlots()
 {
-    bool any = false;
-
-    for (uint32_t slot = 0; slot < kGlobalAddressesSlotCount; ++slot)
-        any = CommitSlot(slot) || any;
-
-    return any;
+    return CommitSlot();
 }
 
 void GlobalSSBOBufferRegistry::UpdateColorPaletteAddress(uint64_t addr_color_palette)
@@ -536,16 +521,11 @@ void GlobalSSBOBufferRegistry::UpdateColorPaletteAddress(uint64_t addr_color_pal
 
 void GlobalSSBOBufferRegistry::SetViewportAddress(uint64_t addr)
 {
-    for (uint32_t slot = 0; slot < kGlobalAddressesSlotCount; ++slot)
-    {
-        GlobalAddressesSlot &s = global_addresses_slots[slot];
+    if (global_addresses_slots[0].viewport == addr)
+        return;
 
-        if (s.viewport == addr)
-            continue;
-
-        s.viewport = addr;
-        CommitSlot(slot);
-    }
+    global_addresses_slots[0].viewport = addr;
+    CommitSlot();
 }
 
 bool GlobalSSBOBufferRegistry::InitializePools()

@@ -92,7 +92,7 @@ namespace hgl::ecs
             }
 
             return gpu_resources.SyncWorldAddresses(
-                Runner().GetFrameIndex(), ResolveTransformDeviceAddress(),
+                ResolveTransformDeviceAddress(),
                 ResolveModelExpansionAddress(), ResolveMeshletWorkItemAddress(),
                 ResolveMeshletWorkItemCountAddress(),
                 hzb_depth_address, hzb_width, hzb_height, hzb_mip_count,

@@ -61,8 +61,8 @@ uint64_t addr_cluster_geometry_base_pool = 0;  // C3-W5：**一号双表**（与
         uint64_t addr_bone_matrix_pool = 0;       // Phase 3：GPU 蒙皮矩阵池基址（行 = bone_palette_offset + joint）
     };
 
-    /// 表槽数 = per-frame 槽总数（每帧写自己那一槽，见文件头）。
-    inline constexpr uint32_t kGlobalAddressesSlotCount = HGL_FRAME_SLOT_TOTAL;
+    /// 全局地址表单份：稳定池地址共享，不再按帧槽复制。
+    inline constexpr uint32_t kGlobalAddressesSlotCount = 1u;
 
     /// 槽步长：**上界**，不是 sizeof —— 表内每个槽占这么多字节，槽地址 = 基址 + 槽号*步长。
     /// 取整到 16B 对齐（buffer_reference_align=16）；留出余量，后续往表里加字段不用改步长。
@@ -75,10 +75,4 @@ uint64_t addr_cluster_geometry_base_pool = 0;  // C3-W5：**一号双表**（与
     static_assert(kGlobalAddressesSlotStride % 16 == 0,
                   "槽步长必须 16B 对齐（buffer_reference_align=16 的取址要求）");
 
-    /// 相机行号 → 帧槽号：行号 = 槽号 * 槽总数 + 帧槽（CameraInfoStorage::CameraRow）。
-    /// push pc_root 时用它把「本批次所属帧槽」翻成表地址。
-    inline constexpr uint32_t GlobalAddressesSlotFromCameraRow(const uint32_t camera_row)
-    {
-        return camera_row % kGlobalAddressesSlotCount;
-    }
 }

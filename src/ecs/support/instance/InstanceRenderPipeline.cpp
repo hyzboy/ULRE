@@ -1548,10 +1548,8 @@ namespace hgl::ecs
             return;
 
         const uint32_t active_cam_row = context_->GetActiveCameraRow();
-        const uint64_t addr_global = gc->GetGlobalAddressesAddress(
-            scene::GlobalAddressesSlotFromCameraRow(active_cam_row));
-        const uint64_t addr_world = context_->GPUResources().GetWorldAddressesAddress(
-            context_->Runner().GetFrameIndex());
+        const uint64_t addr_global = gc->GetGlobalAddressesAddress();
+        const uint64_t addr_world = context_->GPUResources().GetWorldAddressesAddress();
         vk::GPUBuffer *command_gpu = mesh_draw_commands_ ? mesh_draw_commands_->GetGPUBuffer() : nullptr;
         vk::GPUBuffer *binding_gpu = texture_bindings_ ? texture_bindings_->GetGPUBuffer() : nullptr;
         if (!command_gpu || !binding_gpu)
