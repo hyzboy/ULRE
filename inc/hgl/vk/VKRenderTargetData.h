@@ -34,14 +34,17 @@ struct RenderTargetData
 {
     OBJECT_LOGGER
 
-    Framebuffer *       fbo            = nullptr;
+    /// 附件集合：Shared 时 attachment_frame_count==1；PerFrame 时每个在途提交槽一组。
+    bool                per_frame_attachments  = false;
+    uint32_t            attachment_frame_count = 1;
+    Framebuffer **      fbos                   = nullptr;  ///<[attachment_frame_count]
     Device *      device         = nullptr;   ///<所属设备；销毁同步对象前必须 WaitIdle
                                                    ///<（lane 有**外部**等待者：主帧提交 await 它，
                                                    ///< 见 Context.cpp 的 AddFrameLaneWait）
 
-    uint32_t            color_count    = 0;         ///<颜色成分数量
-    Texture2D **        color_textures = nullptr;   ///<颜色成分纹理列表
-    Texture2D *         depth_texture  = nullptr;   ///<深度成分纹理
+    uint32_t            color_count    = 0;         ///<每个附件集合的颜色成分数量
+    Texture2D **        color_textures = nullptr;   ///<[attachment_frame_count * color_count]（帧优先排列）
+    Texture2D **        depth_textures = nullptr;   ///<[attachment_frame_count]，空项表示无深度
 
     // ---- in-flight 帧槽 ----
 
@@ -155,12 +158,52 @@ public:
     /// 关闭审计：存活事务对象数（== 在用的 RT 槽位总数）。
     static int64_t GetAuditLiveTransactions();
 
-    Texture2D *GetColorTexture(const uint32_t index)
+    /// 当前提交槽对应的附件集合下标；共享附件恒为 0。
+    uint32_t GetAttachmentFrameIndex() const
     {
-        if(index>=color_count)
+        if(!per_frame_attachments || attachment_frame_count==0u)
+            return 0u;
+
+        return slot_index % attachment_frame_count;
+    }
+
+    Texture2D *GetColorTextureAt(const uint32_t frame,const uint32_t index)
+    {
+        if(index>=color_count || !color_textures || frame>=attachment_frame_count)
             return(nullptr);
 
-        return color_textures[index];
+        return color_textures[size_t(frame)*color_count+index];
+    }
+
+    Texture2D *GetDepthTextureAt(const uint32_t frame)
+    {
+        if(!depth_textures || frame>=attachment_frame_count)
+            return(nullptr);
+
+        return depth_textures[frame];
+    }
+
+    Framebuffer *GetFramebufferAt(const uint32_t frame)
+    {
+        if(!fbos || frame>=attachment_frame_count)
+            return(nullptr);
+
+        return fbos[frame];
+    }
+
+    Texture2D *GetColorTexture(const uint32_t index)
+    {
+        return GetColorTextureAt(GetAttachmentFrameIndex(),index);
+    }
+
+    Texture2D *GetDepthTexture()
+    {
+        return GetDepthTextureAt(GetAttachmentFrameIndex());
+    }
+
+    Framebuffer *GetFramebuffer()
+    {
+        return GetFramebufferAt(GetAttachmentFrameIndex());
     }
 
     RenderCmdBuffer *BeginRender();

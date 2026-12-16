@@ -117,7 +117,9 @@ RenderTargetOwnership RenderTargetManager::Create(const RenderTargetDesc &desc)
     if(name.IsEmpty())
         name = "RT_" + AnsiString::numberOf(desc.width) + "x" + AnsiString::numberOf(desc.height);
 
-    vk::OffscreenRenderTarget *rt = CreateOffscreenRT(target_observer, name, &fbi, desc.slot_count);
+    vk::OffscreenRenderTarget *rt = CreateOffscreenRT(
+        target_observer, name, &fbi, desc.slot_count, true,
+        desc.attachment_mode==RenderTargetAttachmentMode::PerFrame);
 
     if(!rt)
         return(empty_handle);
@@ -216,7 +218,8 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
                                                               const AnsiString &name,
                                                               const vk::FramebufferInfo *fbi,
                                                               const uint32_t slot_count,
-                                                              const bool register_debug_capture)
+                                                              const bool register_debug_capture,
+                                                              const bool per_frame_attachments)
 {
     if(!fbi || !observer)
         return(nullptr);
@@ -259,10 +262,12 @@ vk::OffscreenRenderTarget *RenderTargetManager::CreateOffscreenRT(RenderTargetOb
         return(nullptr);
     }
 
-    rtd->slot_count       = slots;
-    rtd->slot_index       = slots - 1;              // 首次 BeginRender 前进后落在槽 0
-    rtd->data_slot_base   = band_base;
-    rtd->frame_slot_total = HGL_FRAME_SLOT_TOTAL;
+    rtd->slot_count             = slots;
+    rtd->slot_index             = slots - 1;              // 首次 BeginRender 前进后落在槽 0
+    rtd->data_slot_base         = band_base;
+    rtd->frame_slot_total       = HGL_FRAME_SLOT_TOTAL;
+    rtd->per_frame_attachments  = per_frame_attachments;
+    rtd->attachment_frame_count = per_frame_attachments ? slots : 1u;
 
     // 带已在上面 AcquireBand 成功 ⇒ 本函数此后任一失败路径都必须归还，否则带泄漏
     //（只增不还正是本改造要根除的病）。用 scope guard 收口：成功走到登记入册时 Dismiss。
@@ -358,100 +363,140 @@ bool RenderTargetManager::CreateAttachments(vk::RenderTargetData *data,const Ans
     if(!data || !fbi)
         return(false);
 
+    if(!tex_manager)
+        tex_manager = GetGraphicsContext() ? GetGraphicsContext()->GetTextureManager() : nullptr;
+    if(!rp_manager)
+        rp_manager = GetGraphicsContext() ? GetGraphicsContext()->GetRenderPassManager() : nullptr;
+
     if(!tex_manager || !rp_manager)
         return(false);
 
-    const uint32_t   color_count  = fbi->GetColorCount();
-    const VkExtent2D extent       = fbi->GetExtent();
-    const VkFormat   depth_format = fbi->GetDepthFormat();
+    const uint32_t color_count  = fbi->GetColorCount();
+    const VkExtent2D extent     = fbi->GetExtent();
+    const VkFormat depth_format = fbi->GetDepthFormat();
 
-    // depth-only RT 的 color_count 为 0，此时深度是唯一附件。
-    // 两者都为空意味着空附件，desc 校验已挡；此处再挡一次，
-    // 避免落到 CreateFBO 中"无 depth 时读 color_list[0]"的解引用路径。
-    if(color_count == 0 && depth_format == PF_UNDEFINED)
+    if(color_count==0 && depth_format==PF_UNDEFINED)
         return(false);
 
     vk::RenderPass *rp = rp_manager->AcquireRenderPass(fbi);
     if(!rp)
         return(false);
 
-    // 只存指针、不持所有权：纹理由 TextureManager 管理，失败路径通过
-    // Destory() 从管理器登记中移除并销毁，不能直接 delete。
-    // 长度至少 1：color_count 为 0 时循环不写这些数组，但要保证传给 CreateFBO
-    // 的附件数组参数不是空指针。
-    const uint32_t slot_count = (color_count > 0) ? color_count : 1;
+    const uint32_t frame_count = data->attachment_frame_count ? data->attachment_frame_count : 1u;
+    const uint32_t max_attachments = frame_count * color_count;
 
-    AutoDeleteArray<vk::Texture2D *> color_texture_list(slot_count);
-    AutoDeleteArray<vk::ImageView *> color_iv_list(slot_count);
+    AutoDeleteArray<vk::Texture2D *> frame_colors(color_count ? color_count : 1);
+    AutoDeleteArray<vk::ImageView *> frame_ivs(color_count ? color_count : 1);
 
-    vk::Texture2D **tp = color_texture_list;
-    vk::ImageView **iv = color_iv_list;
+    vk::Framebuffer **fbos = new vk::Framebuffer *[frame_count]();
+    vk::Texture2D **colors = max_attachments ? new vk::Texture2D *[max_attachments]() : nullptr;
+    vk::Texture2D **depths = new vk::Texture2D *[frame_count]();
 
-    uint32_t created_color_count = 0;
-
-    for(const VkFormat &fmt : fbi->GetColorFormatList())
+    if(!fbos || (max_attachments && !colors) || !depths)
     {
-        U8String tex_name = ToU8String(name + ":Color[" + AnsiString::numberOf(created_color_count) + "]");
-        vk::Texture2D *color_texture = tex_manager->CreateTexture2D(new vk::ColorAttachmentTextureCreateInfo(fmt, extent, tex_name));
-
-        if(!color_texture)
-        {
-            for(uint32_t i = 0; i < created_color_count; ++i)
-                tex_manager->Destory(color_texture_list[i]);
-
-            return(false);
-        }
-
-        *tp++ = color_texture;
-        *iv++ = color_texture->GetImageView();
-        created_color_count++;
-    }
-
-    vk::Texture2D *depth_texture = nullptr;
-
-    if(depth_format != PF_UNDEFINED)
-    {
-        U8String depth_name = ToU8String(name + ":Depth");
-        depth_texture = tex_manager->CreateTexture2D(new vk::DepthAttachmentTextureCreateInfo(depth_format, extent, depth_name));
-
-        if(!depth_texture)
-        {
-            for(uint32_t i = 0; i < created_color_count; ++i)
-                tex_manager->Destory(color_texture_list[i]);
-
-            return(false);
-        }
-    }
-
-    // 复用成员 CreateFBO（原先此处内联了一份逐行重复的 lambda 实现）
-    vk::Framebuffer *fb = CreateFBO(rp, color_iv_list, color_count, depth_texture ? depth_texture->GetImageView() : nullptr);
-
-    if(!fb)
-    {
-        for(uint32_t i = 0; i < created_color_count; ++i)
-            tex_manager->Destory(color_texture_list[i]);
-
-        if(depth_texture)
-            tex_manager->Destory(depth_texture);
-
+        delete[] fbos;
+        delete[] colors;
+        delete[] depths;
         return(false);
     }
 
-    data->fbo            = fb;
-    data->color_count    = color_count;
-    data->color_textures = new_copy<vk::Texture2D *>(color_texture_list.data(), color_count);
-    data->depth_texture  = depth_texture;
+    uint32_t created_colors = 0;
+    uint32_t created_depths = 0;
+    bool ok = true;
 
-    // 附件已就绪 ⇒ 把 (RT名, 附件名) 对应的纹理句柄推进 Resident。
-    // 材质侧只写 `rt:<name>:<attachment>`，因此 RT 重建后不需要任何一方重新装配材质；
-    // 句柄在 RT 创建之前就存在时（材质先于 RT 创建）同样在这里被接上。
+    for(uint32_t frame=0; frame<frame_count && ok; ++frame)
+    {
+        vk::Texture2D **tp = frame_colors;
+        vk::ImageView **iv = frame_ivs;
+
+        for(uint32_t c=0; c<color_count; ++c)
+        {
+            const AnsiString suffix = (frame_count>1)
+                ? AnsiString(":Color[") + AnsiString::numberOf(frame) + "][" + AnsiString::numberOf(c) + "]"
+                : AnsiString(":Color[") + AnsiString::numberOf(c) + "]";
+
+            vk::Texture2D *tex = tex_manager->CreateTexture2D(
+                new vk::ColorAttachmentTextureCreateInfo(fbi->GetColorFormatList().GetData()[c], extent, ToU8String(name + suffix)));
+
+            if(!tex)
+            {
+                ok = false;
+                break;
+            }
+
+            colors[frame*color_count+c] = tex;
+            ++created_colors;
+            *tp++ = tex;
+            *iv++ = tex->GetImageView();
+        }
+
+        if(!ok)
+            break;
+
+        vk::Texture2D *depth_texture = nullptr;
+
+        if(depth_format!=PF_UNDEFINED)
+        {
+            const AnsiString suffix = (frame_count>1)
+                ? AnsiString(":Depth[") + AnsiString::numberOf(frame) + "]"
+                : AnsiString(":Depth");
+
+            depth_texture = tex_manager->CreateTexture2D(
+                new vk::DepthAttachmentTextureCreateInfo(depth_format, extent, ToU8String(name + suffix)));
+
+            if(!depth_texture)
+            {
+                ok = false;
+                break;
+            }
+
+            depths[frame] = depth_texture;
+            ++created_depths;
+        }
+
+        vk::Framebuffer *fb = CreateFBO(rp, frame_ivs, color_count,
+                                        depth_texture ? depth_texture->GetImageView() : nullptr);
+
+        if(!fb)
+        {
+            ok = false;
+            break;
+        }
+
+        fbos[frame] = fb;
+    }
+
+    if(!ok)
+    {
+        for(uint32_t f=0; f<frame_count; ++f)
+        {
+            if(fbos[f]) delete fbos[f];
+            if(depths[f]) tex_manager->Destory(depths[f]);
+        }
+        for(uint32_t i=0; i<created_colors; ++i)
+            if(colors[i]) tex_manager->Destory(colors[i]);
+        delete[] fbos;
+        delete[] colors;
+        delete[] depths;
+        return(false);
+    }
+
+    data->fbos = fbos;
+    data->color_textures = colors;
+    data->depth_textures = depths;
+    data->color_count = color_count;
+
     const OSString rt_name = FromRenderTargetName(name);
 
-    for(uint32_t i = 0; i < created_color_count; ++i)
-        tex_manager->BindRenderTargetTextures(rt_name, color_texture_list[i], MakeColorAttachmentName(i));
-
-    if(depth_texture)
-        tex_manager->BindRenderTargetTextures(rt_name, depth_texture, OSString(kTextureURIAttachmentDepth));
+    // URI 寻址保留单附件语义：共享模式绑定唯一集合，PerFrame 模式绑定第 0 帧。
+    if(color_count>0 && colors)
+    {
+        for(uint32_t c=0; c<color_count; ++c)
+            if(colors[c])
+                tex_manager->BindRenderTargetTextures(rt_name, colors[c], MakeColorAttachmentName(c));
+    }
+    if(depths[0])
+        tex_manager->BindRenderTargetTextures(rt_name, depths[0], OSString(kTextureURIAttachmentDepth));
 
     return(true);
 }
@@ -504,23 +549,39 @@ bool RenderTargetManager::RebuildOffscreenRT(vk::OffscreenRenderTarget *rt,const
     // 否则句柄会继续指向已销毁的 Texture2D。重建成功后 CreateAttachments 会重新接上。
     tex_manager->UnbindRenderTargetTextures(FromRenderTargetName(name));
 
-    SAFE_CLEAR(data->fbo);
+    const uint32_t attachment_frames = data->attachment_frame_count;
+    const uint32_t attachment_colors = data->color_count;
 
-    for(uint32_t i = 0; i < data->color_count; ++i)
+    if(data->fbos)
     {
-        if(data->color_textures[i])
-            tex_manager->Destory(data->color_textures[i]);
+        for(uint32_t f=0; f<attachment_frames; ++f)
+            SAFE_CLEAR(data->fbos[f]);
+        delete[] data->fbos;
+        data->fbos = nullptr;
     }
 
-    if(data->depth_texture)
-        tex_manager->Destory(data->depth_texture);
+    if(data->color_textures)
+    {
+        for(uint32_t i=0; i<attachment_frames*attachment_colors; ++i)
+            if(data->color_textures[i])
+                tex_manager->Destory(data->color_textures[i]);
+        delete[] data->color_textures;
+        data->color_textures = nullptr;
+    }
+
+    if(data->depth_textures)
+    {
+        for(uint32_t f=0; f<attachment_frames; ++f)
+            if(data->depth_textures[f])
+                tex_manager->Destory(data->depth_textures[f]);
+        delete[] data->depth_textures;
+        data->depth_textures = nullptr;
+    }
 
     // queue / cmd_buf / render_complete_semaphore 由设备侧持有，保留复用；
     // 这里只替换随尺寸变化的附件与 framebuffer。
-    delete[] data->color_textures;
-    data->color_textures = nullptr;
-    data->color_count    = 0;
-    data->depth_texture  = nullptr;
+    data->color_count = 0;
+    data->attachment_frame_count = data->per_frame_attachments ? data->slot_count : 1u;
 
     // ---- 4. 按新尺寸与附件配置重建 ----
     const bool created=CreateAttachments(data, name, &fbi);
@@ -606,12 +667,30 @@ bool RenderTargetManager::ReleaseTargetEntry(vk::IRenderTarget *rt)
 
         ValueArray<vk::Texture2D *> attachments;
 
-        for (uint32_t i = 0; i < rt->GetColorCount(); ++i)
-            if (vk::Texture2D *texture = rt->GetColorTexture(i))
-                attachments.Add(texture);
+        if (auto *offscreen = dynamic_cast<vk::OffscreenRenderTarget *>(rt); offscreen && offscreen->data)
+        {
+            vk::RenderTargetData *const data = offscreen->data;
+            const uint32_t frames = data->attachment_frame_count;
 
-        if (vk::Texture2D *texture = rt->GetDepthTexture())
-            attachments.Add(texture);
+            for (uint32_t f = 0; f < frames; ++f)
+            {
+                for (uint32_t i = 0; i < data->color_count; ++i)
+                    if (vk::Texture2D *texture = data->GetColorTextureAt(f, i))
+                        attachments.Add(texture);
+
+                if (vk::Texture2D *texture = data->GetDepthTextureAt(f))
+                    attachments.Add(texture);
+            }
+        }
+        else
+        {
+            for (uint32_t i = 0; i < rt->GetColorCount(); ++i)
+                if (vk::Texture2D *texture = rt->GetColorTexture(i))
+                    attachments.Add(texture);
+
+            if (vk::Texture2D *texture = rt->GetDepthTexture())
+                attachments.Add(texture);
+        }
 
         registry.DeleteAt(it_index);
         delete rt;

@@ -279,7 +279,8 @@ public: // 创建
                                              const AnsiString &name,
                                              const vk::FramebufferInfo *fbi,
                                              const uint32_t slot_count=1,
-                                             const bool register_debug_capture=true);
+                                             const bool register_debug_capture=true,
+                                             const bool per_frame_attachments=false);
 
 public: // 生命周期
 

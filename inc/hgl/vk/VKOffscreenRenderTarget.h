@@ -39,7 +39,7 @@ protected:
     friend class ::hgl::scene::SwapchainModule;
     friend class ::hgl::scene::RenderTargetManager;
 
-    OffscreenRenderTarget(RenderTargetData *rtd):IRenderTarget(rtd->device,rtd->fbo->GetExtent())
+    OffscreenRenderTarget(RenderTargetData *rtd):IRenderTarget(rtd->device,rtd->GetFramebufferAt(0)->GetExtent())
     {
         data=rtd;
     }
@@ -153,15 +153,31 @@ public:
     void EnableManagedDebugCapture() {}
 #endif
 
-    Framebuffer *       GetFramebuffer      ()override{return data->fbo;}
-    RenderPass *        GetRenderPass       ()override{return data->fbo->GetRenderPass();}
+    Framebuffer *       GetFramebuffer      ()override{return data->GetFramebuffer();}
+    RenderPass *        GetRenderPass       ()override{return data->GetFramebufferAt(0)->GetRenderPass();}
 
     uint32_t            GetColorCount       ()override{return data->color_count;}
 
-    bool                hasDepth            ()override{return data->depth_texture;}
+    bool                hasDepth            ()override{return data->GetDepthTexture()!=nullptr;}
 
-    Texture2D *         GetColorTexture     (const int index=0) override{return data->GetColorTexture(index);}
-    Texture2D *         GetDepthTexture     ()                  override{return data->depth_texture;}
+    Texture2D *         GetColorTexture     (const int index=0) override{return data->GetColorTexture(uint32_t(index));}
+    Texture2D *         GetDepthTexture     ()                  override{return data->GetDepthTexture();}
+
+    /// 显式按在途提交槽取得结果附件；PerFrame 下不同槽是独立纹理。
+    Texture2D *         GetFrameColorTexture(const uint32_t frame,const int index=0)
+    {
+        return data ? data->GetColorTextureAt(data->per_frame_attachments?frame:0u,uint32_t(index)) : nullptr;
+    }
+
+    Texture2D *         GetFrameDepthTexture(const uint32_t frame)
+    {
+        return data ? data->GetDepthTextureAt(data->per_frame_attachments?frame:0u) : nullptr;
+    }
+
+    uint32_t            GetAttachmentFrameCount() const
+    {
+        return data ? data->attachment_frame_count : 1u;
+    }
 
 public: // Command Buffer
 

@@ -31,6 +31,12 @@ enum class RenderTargetKind : uint8
     Swapchain = 1,   ///< 窗口交换链（由 SwapchainModule 创建）
 };
 
+enum class RenderTargetAttachmentMode : uint8
+{
+    Shared   = 0,   ///< 所有在途提交共享同一组附件；写入/覆盖必须由真实依赖排序
+    PerFrame = 1,   ///< 每个在途提交槽独占一组建模后的附件，结果按槽隔离
+};
+
 struct RenderTargetDesc
 {
     // ---- 基本 ----
@@ -80,6 +86,9 @@ struct RenderTargetDesc
     ///
     /// 本值同时决定该 RT 占用的 per-frame 数据槽带宽度（见 RenderOptions.h 的槽划分）。
     uint32_t slot_count = 1;
+
+    /// 附件隔离策略：默认共享（保持既有离屏语义）；PerFrame 时附件数量与 slot_count 对齐。
+    RenderTargetAttachmentMode attachment_mode = RenderTargetAttachmentMode::Shared;
 
     // ---- 渲染参数（原散落在 WorkObject / ECSContext / RenderSystemCore 三处）----
 

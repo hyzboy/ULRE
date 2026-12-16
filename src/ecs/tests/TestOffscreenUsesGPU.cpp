@@ -41,6 +41,7 @@
 #include <hgl/vk/CommandBuffer.h>
 #include <hgl/vk/VKResourceUseSet.h>
 #include <hgl/vk/VKRenderTarget.h>
+#include <hgl/vk/VKOffscreenRenderTarget.h>
 #include <hgl/vk/VKRenderTargetData.h>
 #include <hgl/vk/VKTexture.h>
 #include <hgl/scene/core/GraphicsContext.h>
@@ -178,7 +179,8 @@ namespace
     bool RunUnreportedRound(IRenderTarget *rt, hgl::vk::Queue &queue, GpuSubmissionToken &token)
     {
         RenderCmdBuffer *cmd = rt->BeginRender();
-        if (!Check(cmd != nullptr, "OS-1 离屏目标必须可 BeginRender"))
+        hgl::vk::Queue *submit_queue = rt->GetQueue();
+        if (!Check(cmd != nullptr && submit_queue != nullptr, "OS-1 离屏目标必须可 BeginRender"))
             return false;
 
         ResourceUseSet &us = cmd->GetUseSet();
@@ -200,7 +202,7 @@ namespace
         const SubmitResult res = rt->SubmitDetailed();
         if (!Check(res.IsSubmitted() && res.token.IsValid(), "OS-1 离屏帧真实提交必须成功并带凭据"))
             return false;
-        if (!Check(WaitProven(queue, res.token), "OS-1 离屏提交必须可证明完成"))
+        if (!Check(WaitProven(*submit_queue, res.token), "OS-1 离屏提交必须可证明完成"))
             return false;
 
         token = res.token;
@@ -425,6 +427,48 @@ int main()
         if (!Check(PhaseUnknown(probe.device, rt.get(), queue->GetInstanceId()),
                    "OS-4 未知凭据必须 fail-closed 且不销账"))
             break;
+
+        // OS-4b：PerFrame 附件组：两个在途槽必须拥有独立附件，仍可正常轮转提交/收敛。
+        {
+            RenderTargetDesc per_frame_desc = RenderTargetDesc::OffscreenColorOnly(
+                32, 32, AnsiString("OffscreenUsesProbe.PerFrame"));
+            per_frame_desc.slot_count = 2;
+            per_frame_desc.attachment_mode = RenderTargetAttachmentMode::PerFrame;
+
+            RenderTargetOwnership per_frame_rt = rtm->Create(per_frame_desc);
+            auto *per_frame_target = per_frame_rt
+                ? dynamic_cast<OffscreenRenderTarget *>(per_frame_rt.get()) : nullptr;
+            if (!Check(per_frame_target && per_frame_target->GetAttachmentFrameCount() == 2u,
+                       "OS-4b PerFrame 目标必须创建两组附件"))
+                break;
+            if (!Check(per_frame_target->GetFrameColorTexture(0)
+                       && per_frame_target->GetFrameColorTexture(1)
+                       && per_frame_target->GetFrameColorTexture(0)
+                          != per_frame_target->GetFrameColorTexture(1),
+                       "OS-4b PerFrame 目标不同槽必须使用独立颜色纹理"))
+                break;
+
+            bool rounds_ok = true;
+            for (int round = 0; round < 4; ++round)
+            {
+                GpuSubmissionToken token;
+                if (!RunUnreportedRound(per_frame_rt.get(), *per_frame_rt->GetQueue(), token))
+                {
+                    rounds_ok = false;
+                    break;
+                }
+            }
+            Check(rounds_ok, "OS-4b PerFrame 目标多轮提交与槽复用必须成功");
+            per_frame_rt.reset();
+            if (probe.device)
+                probe.device->WaitIdleResult();
+            {
+                TrackerCompletionOracle oracle(probe.device ? probe.device->GetSubmissionTracker() : nullptr);
+                rtm->PumpRenderTargetRetirement(&oracle);
+            }
+            if (!rounds_ok)
+                break;
+        }
 
         // OS-5：带「已提交未回报」用途的目标直接销毁 ⇒ Clear 路径必须自己收敛。
         {
