@@ -175,6 +175,8 @@ namespace hgl::mtl
         /// 置位 = 该图元**不接收**阴影（着色时恒按全受光处理）。
         /// 不置位（含零初始化行）= 正常接收。
         kMaterialShadowFlagNoReceive = 1u << 0,
+        /// 置位 = 接收者请求排除自己的卡片阴影层；owner 为 0 时不排除任何卡片。
+        kMaterialShadowFlagExcludeSelf = 1u << 1,
     };
 
     struct MaterialInstanceAddresses

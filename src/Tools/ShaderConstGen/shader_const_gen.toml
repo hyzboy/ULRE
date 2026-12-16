@@ -590,6 +590,11 @@ legacy = "hgl::mtl::kMaterialShadowFlagNoReceive"
 message = "HGL_MATERIAL_SHADOW_FLAG_NO_RECEIVE 与 kMaterialShadowFlagNoReceive 漂移（阴影接收位错 ⇒ 逐图元恒受光/恒黑）"
 
 [[assert]]
+contract = "hgl::shader::contract::MaterialShadowFlag::ExcludeSelf"
+legacy = "hgl::mtl::kMaterialShadowFlagExcludeSelf"
+message = "HGL_MATERIAL_SHADOW_FLAG_EXCLUDE_SELF 与 kMaterialShadowFlagExcludeSelf 漂移（自身排除请求位错）"
+
+[[assert]]
 contract = "hgl::shader::contract::TextSdfSpread::Pixels"
 legacy = "hgl::scene::TEXT_SDF_SPREAD"
 message = "TEXT_SDF_SPREAD 与 FontSource.h 的 TEXT_SDF_SPREAD 漂移（距离场码率与勾边宽度同时偏移）"

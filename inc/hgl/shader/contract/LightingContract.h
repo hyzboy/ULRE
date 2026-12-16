@@ -38,6 +38,7 @@ namespace hgl::shader::contract
     enum class HGL_SHADER_ENUM MaterialShadowFlag : uint32_t
     {
         NoReceive = 1u << 0,   ///< 置位 = 该图元**不接收**阴影（不置位 = 正常接收）
+        ExcludeSelf = 1u << 1, ///< 置位 = 接收者请求排除自己的卡片阴影层
     };
 
     /// 阴影 PCF 采样参数默认值。

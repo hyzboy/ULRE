@@ -218,6 +218,9 @@
 #ifndef HGL_MATERIAL_SHADOW_FLAG_NO_RECEIVE
 #define HGL_MATERIAL_SHADOW_FLAG_NO_RECEIVE 1u
 #endif
+#ifndef HGL_MATERIAL_SHADOW_FLAG_EXCLUDE_SELF
+#define HGL_MATERIAL_SHADOW_FLAG_EXCLUDE_SELF 2u
+#endif
 
 // ── 文本距离场 ──
 // 真源：hgl::shader::contract::TextSdfSpread

@@ -56,6 +56,8 @@ static_assert(static_cast<int64_t>(hgl::shader::contract::LightFlag::CastShadow)
               "LIGHT_FLAG_CAST_SHADOW 与 kLightFlagCastShadow 漂移");
 static_assert(static_cast<int64_t>(hgl::shader::contract::MaterialShadowFlag::NoReceive) == static_cast<int64_t>(hgl::mtl::kMaterialShadowFlagNoReceive),
               "HGL_MATERIAL_SHADOW_FLAG_NO_RECEIVE 与 kMaterialShadowFlagNoReceive 漂移（阴影接收位错 ⇒ 逐图元恒受光/恒黑）");
+static_assert(static_cast<int64_t>(hgl::shader::contract::MaterialShadowFlag::ExcludeSelf) == static_cast<int64_t>(hgl::mtl::kMaterialShadowFlagExcludeSelf),
+              "HGL_MATERIAL_SHADOW_FLAG_EXCLUDE_SELF 与 kMaterialShadowFlagExcludeSelf 漂移（自身排除请求位错）");
 static_assert(static_cast<int64_t>(hgl::shader::contract::TextSdfSpread::Pixels) == static_cast<int64_t>(hgl::scene::TEXT_SDF_SPREAD),
               "TEXT_SDF_SPREAD 与 FontSource.h 的 TEXT_SDF_SPREAD 漂移（距离场码率与勾边宽度同时偏移）");
 static_assert(static_cast<int64_t>(hgl::shader::contract::ShadowPcfPoissonTaps::Count) == static_cast<int64_t>(hgl::mtl::DomainOptionsInput{}.shadow_pcf_poisson_taps),

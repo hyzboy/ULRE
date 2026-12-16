@@ -28,10 +28,6 @@
 #include "module/provider/shadow/shadow_poisson.glsl"
 #include "module/provider/shadow/shadow_owner_sampling.glsl"
 
-// Per-invocation receiver owner consumed by the cascade sampler. Set by
-// GetShadowFactor before EvalPCFShadowAt; compatibility entries leave it zero.
-uvec2 g_shadow_receiver_owner = uvec2(0u);
-
 #if HGL_SHADOW_PCF_POISSON_TAPS > 0
 // Poisson 磁盘 PCF：返回受光比例 ∈ [0,1]（未乘 darkness）。
 // wrap_uv = true 时对每次采样做 fract() 环形寻址（滚动缓存 Toroidal Clipmap，
@@ -137,6 +133,7 @@ vec3 ShadowNormalOffsetPosition(vec3 world_pos, vec3 world_normal, float strengt
 struct ShadowReceiveParams
 {
     bool  receive;
+    bool  exclude_self;
     float bias_multiplier;
     uvec2 owner;
 };
@@ -145,6 +142,7 @@ ShadowReceiveParams GetShadowReceiveParams(uint data_index)
 {
     ShadowReceiveParams params;
     params.receive         = true;
+    params.exclude_self    = false;
     params.bias_multiplier = 1.0;
     params.owner           = uvec2(0u);
 
@@ -155,6 +153,8 @@ ShadowReceiveParams GetShadowReceiveParams(uint data_index)
         MaterialInstanceAddressesRef(pc_root.addr_mtl_data_addrs).values[data_index];
 
     params.receive = (row.shadow_flags & HGL_MATERIAL_SHADOW_FLAG_NO_RECEIVE) == 0u;
+    params.exclude_self =
+        (row.shadow_flags & HGL_MATERIAL_SHADOW_FLAG_EXCLUDE_SELF) != 0u;
 
     // 越界/未配置（含未初始化）时回落 1.0，倍率 0 视为"不调节"
     params.bias_multiplier = row.shadow_bias_multiplier > 0.0
@@ -164,7 +164,7 @@ ShadowReceiveParams GetShadowReceiveParams(uint data_index)
     return params;
 }
 
-float EvalCascadePCF(uint c, vec3 light_ndc, vec2 shadow_uv, float bias_scale)
+float EvalCascadePCF(uint c, vec3 light_ndc, vec2 shadow_uv, float bias_scale, uvec2 receiver)
 {
     const vec2  texel      = shadow_info.cascades[c].inv_shadow_map_size;
     const float pcf_radius = shadow_info.cascades[c].shadow_params.y;
@@ -192,24 +192,25 @@ float EvalCascadePCF(uint c, vec3 light_ndc, vec2 shadow_uv, float bias_scale)
     const uvec4 card_depth = shadow_info.cascades[c].card_depth_tex;
     const uvec4 card_owner = shadow_info.cascades[c].card_owner_tex;
     float unshadowed = 0.0f;
-    bool card_resolved = false;
 
-    // Card-proxy layers are optional per cascade. When present, resolve the
-    // receiver's own card per tap and combine with the ordinary hardware PCF;
-    // malformed card data falls back to the ordinary single-layer result.
-    if (card_depth.x != 0u)
+    // All-zero card handles select the legacy single-layer path. Any other
+    // combination is a partition configuration: it must be complete, and
+    // malformed setup/data fails closed (dark) rather than dropping card shadows.
+    if (!IsLegacyCardShadowHandles(card_depth.x, card_owner.x,
+                                   card_depth.y, card_owner.y))
     {
         const int card_status = EvalCombinedShadowPCF(
             tex_handle, ShadowPCFSampler, uint(layer),
             card_depth.x, card_owner.x, card_depth.z,
             card_depth.y, card_owner.y, card_depth.w,
             phys_uv, texel, pcf_radius, current_depth, toroidal_wrap,
-            ShadowPoissonPhase(gl_FragCoord.xy), g_shadow_receiver_owner,
+            ShadowPoissonPhase(gl_FragCoord.xy), receiver,
             unshadowed);
-        card_resolved = card_status >= 0;
+        if (card_status < 0)
+            return shadow_info.cascades[c].shadow_params.z;
+        return mix(shadow_info.cascades[c].shadow_params.z, 1.0, unshadowed);
     }
 
-    if (!card_resolved)
     {
 #if HGL_SHADOW_PCF_POISSON_TAPS > 0
         unshadowed = EvalPoissonPCF(tex_handle, ShadowPCFSampler, phys_uv, texel,
@@ -248,7 +249,7 @@ float EvalCascadePCF(uint c, vec3 light_ndc, vec2 shadow_uv, float bias_scale)
 // UV 越界时按半纹素 clamp 采样，而不是回退 return 1.0：级联方框是包围球的
 // XY 外接方框，方框外的片元仍是可见几何体，直接把最近纹素的深度用上比判成
 // 全受光更接近真实，也不会产生整片"阴影消失"。
-float EvalCascadeShadowAt(uint c, vec3 worldPos, out float out_edge_dist, float bias_scale)
+float EvalCascadeShadowAt(uint c, vec3 worldPos, out float out_edge_dist, float bias_scale, uvec2 receiver)
 {
     out_edge_dist = -1.0;
 
@@ -271,7 +272,7 @@ float EvalCascadeShadowAt(uint c, vec3 worldPos, out float out_edge_dist, float 
 
     const vec2 uv = clamp(uv_raw, half_texel, vec2(1.0) - half_texel);
 
-    return EvalCascadePCF(c, light_ndc, uv, bias_scale);
+    return EvalCascadePCF(c, light_ndc, uv, bias_scale, receiver);
 }
 
 // 评估指定级联区间 [first_c, last_c] 内的阴影因子。
@@ -285,7 +286,7 @@ float EvalCascadeShadowAt(uint c, vec3 worldPos, out float out_edge_dist, float 
 //      "CSM 2 的内容出现在 CSM 1 的范围"，而且因为两张贴图画的是同一批静态物件，
 //      交接处看起来还是无缝的，极易误判为"映射错位"。
 //   3. 被屏蔽的级联**不得影响别的级联**：本级区间内的结果与本级之后各级的开关无关。
-float EvalCascadeChain(uint first_c, uint last_c, vec3 worldPos, float view_depth, float bias_scale)
+float EvalCascadeChain(uint first_c, uint last_c, vec3 worldPos, float view_depth, float bias_scale, uvec2 receiver)
 {
     uint selected = last_c;                 // 超出所有区间时由最后一级兜底
     for (uint c = first_c; c <= last_c; ++c)
@@ -308,7 +309,7 @@ float EvalCascadeChain(uint first_c, uint last_c, vec3 worldPos, float view_dept
     const float band = shadow_info.cascades[selected].cascade_params.w;
 
     float edge_dist = -1.0;
-    const float shadow_factor = EvalCascadeShadowAt(selected, worldPos, edge_dist, bias_scale);
+    const float shadow_factor = EvalCascadeShadowAt(selected, worldPos, edge_dist, bias_scale, receiver);
 
     // 交界带：与下一级取暗叠加(min)，本级始终保持整强度、不做淡出。
     // 这样交界处是"叠加"而不是"本级被下一级顶替"；下一级在此处无数据时返回 1.0，
@@ -319,7 +320,7 @@ float EvalCascadeChain(uint first_c, uint last_c, vec3 worldPos, float view_dept
         && view_depth > (split_far - band))
     {
         float next_edge = -1.0;
-        return min(shadow_factor, EvalCascadeShadowAt(selected + 1u, worldPos, next_edge, bias_scale));
+        return min(shadow_factor, EvalCascadeShadowAt(selected + 1u, worldPos, next_edge, bias_scale, receiver));
     }
 
     // 末级：在 max_distance 附近按比例带平滑淡出到受光，避免阴影范围边缘硬切
@@ -334,7 +335,7 @@ float EvalCascadeChain(uint first_c, uint last_c, vec3 worldPos, float view_dept
     return shadow_factor;
 }
 
-float EvalPCFShadowAt(vec3 worldPos, vec3 selectPos, float bias_scale)
+float EvalPCFShadowAt(vec3 worldPos, vec3 selectPos, float bias_scale, uvec2 receiver)
 {
     if (shadow_info.shadow_tex.x == 0u)
         return 1.0;
@@ -358,7 +359,7 @@ float EvalPCFShadowAt(vec3 worldPos, vec3 selectPos, float bias_scale)
         if (shadow_info.csm_params.y == 2u && cascade_count > 1u)
         {
             // 1. 静态层覆盖链（从级联 1 到最后一级，全场景静态阴影）
-            const float static_shadow = EvalCascadeChain(1u, cascade_count - 1u, worldPos, view_depth, bias_scale);
+            const float static_shadow = EvalCascadeChain(1u, cascade_count - 1u, worldPos, view_depth, bias_scale, receiver);
 
             // 2. 动态层（级联 0，仅在动态距离内求值并在远端淡出）
             float dynamic_shadow = 1.0;
@@ -366,7 +367,7 @@ float EvalPCFShadowAt(vec3 worldPos, vec3 selectPos, float bias_scale)
             if (shadow_info.cascades[0].shadow_tex.x != 0u && view_depth <= dyn_far)
             {
                 float dyn_edge = -1.0;
-                dynamic_shadow = EvalCascadeShadowAt(0u, worldPos, dyn_edge, bias_scale);
+                dynamic_shadow = EvalCascadeShadowAt(0u, worldPos, dyn_edge, bias_scale, receiver);
 
                 const float dyn_blend_w = shadow_info.cascades[0].cascade_params.z;
                 if (dyn_blend_w > 0.0 && dyn_edge >= 0.0)
@@ -389,7 +390,7 @@ float EvalPCFShadowAt(vec3 worldPos, vec3 selectPos, float bias_scale)
         }
 
         // 常规单链 CSM 模式
-        return EvalCascadeChain(0u, cascade_count - 1u, worldPos, view_depth, bias_scale);
+        return EvalCascadeChain(0u, cascade_count - 1u, worldPos, view_depth, bias_scale, receiver);
     }
 
     // 单级阴影回退路径（csm_params.x == 0）
@@ -448,7 +449,7 @@ float EvalPCFShadowAt(vec3 worldPos, vec3 selectPos, float bias_scale)
 /// 兼容入口：采样点与选级点相同；无逐图元覆盖（= 引擎默认倍率）。
 float EvalPCFShadow(vec3 worldPos)
 {
-    return EvalPCFShadowAt(worldPos, worldPos, 1.0);
+    return EvalPCFShadowAt(worldPos, worldPos, 1.0, uvec2(0u));
 }
 
 /// 逐图元阴影因子（D3）：
@@ -474,8 +475,10 @@ float GetShadowFactor(SurfaceInput surface, uint data_index)
                                                * receive_params.bias_multiplier);
 #endif
 
-    g_shadow_receiver_owner = receive_params.owner;
-    return EvalPCFShadowAt(sample_pos, surface.worldPos, receive_params.bias_multiplier);
+    const bool valid_owner = (receive_params.owner.x | receive_params.owner.y) != 0u;
+    const uvec2 receiver = (receive_params.exclude_self && valid_owner)
+        ? receive_params.owner : uvec2(0u);
+    return EvalPCFShadowAt(sample_pos, surface.worldPos, receive_params.bias_multiplier, receiver);
 }
 
 #endif // PCF_SHADOW_GLSL

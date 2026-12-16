@@ -1340,7 +1340,7 @@ int main(int argc, char** argv)
                 { "cos_theta <= 1.0e-3",
                   "back-facing early-out is missing (dark surfaces would be pushed off the caster)" },
                 { "SHADOW_NORMAL_OFFSET_MAX",        "tan() clamp is missing (grazing angle will diverge)" },
-                { "EvalPCFShadowAt(sample_pos, surface.worldPos, receive_params.bias_multiplier)",
+                { "EvalPCFShadowAt(sample_pos, surface.worldPos, receive_params.bias_multiplier, receiver)",
                   "offset must not leak into cascade selection (selectPos must stay un-offset)" },
                 { "shadow_info.cascades[selected].shadow_tex.x == 0u",
                   "masked cascade must yield LIT inside its own depth interval; letting selection "

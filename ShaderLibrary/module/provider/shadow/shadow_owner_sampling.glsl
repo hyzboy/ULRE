@@ -176,10 +176,18 @@ int EvalOwnerAwareShadowPCF(uint depth1_handle, uint owner1_handle, uint depth1_
     return 1;
 }
 
+bool IsLegacyCardShadowHandles(uint card_depth1, uint card_owner1,
+                               uint card_depth2, uint card_owner2)
+{
+    return (card_depth1 | card_owner1 | card_depth2 | card_owner2) == 0u;
+}
+
 // Production combined PCF: ordinary casters keep the existing hardware compare
 // filter (sampler2DArrayShadow) per tap; card layers are point-fetched and
 // resolved per tap before combining with the ordinary occlusion result.
-// Returns -1 on malformed card data (caller must not treat it as lit).
+// Returns -1 when the partition setup itself is unavailable/partial; the caller
+// must fail closed instead of silently falling back to the ordinary layer.
+// Once the setup is valid, malformed per-texel card data makes that tap occlude.
 int EvalCombinedShadowPCF(uint depth_handle, uint depth_samp_idx, uint depth_layer,
                           uint card_depth1, uint card_owner1, uint card_layer1,
                           uint card_depth2, uint card_owner2, uint card_layer2,
@@ -188,86 +196,84 @@ int EvalCombinedShadowPCF(uint depth_handle, uint depth_samp_idx, uint depth_lay
                           out float unshadowed)
 {
     unshadowed = 0.0f;
-    if (depth_handle == 0u)
-        return 1;
-
-    const ivec2 size = textureSize(
-        sampler2DArray(bindless_tex[nonuniformEXT(depth_handle - 1u)],
-                       bindless_samp[nonuniformEXT(depth_samp_idx)]), 0).xy;
-    if (size.x <= 0 || size.y <= 0)
+    if (depth_handle == 0u
+        || card_depth1 == 0u || card_owner1 == 0u
+        || card_depth2 == 0u || card_owner2 == 0u)
         return -1;
 
+    const ivec3 ordinary_size = textureSize(
+        sampler2DArray(bindless_tex[nonuniformEXT(depth_handle - 1u)],
+                       bindless_samp[nonuniformEXT(depth_samp_idx)]), 0);
+    if (ordinary_size.x <= 0 || ordinary_size.y <= 0 || ordinary_size.z <= 0
+        || depth_layer >= uint(ordinary_size.z))
+        return -1;
+
+    const ivec3 d1_size = textureSize(
+        sampler2DArray(bindless_tex[nonuniformEXT(card_depth1 - 1u)],
+                       bindless_samp[nonuniformEXT(depth_samp_idx)]), 0);
+    const ivec3 d2_size = textureSize(
+        sampler2DArray(bindless_tex[nonuniformEXT(card_depth2 - 1u)],
+                       bindless_samp[nonuniformEXT(depth_samp_idx)]), 0);
+    const ivec3 o1_size = textureSize(
+        sampler2DArray(bindless_tex[nonuniformEXT(card_owner1 - 1u)],
+                       bindless_samp[nonuniformEXT(depth_samp_idx)]), 0);
+    const ivec3 o2_size = textureSize(
+        sampler2DArray(bindless_tex[nonuniformEXT(card_owner2 - 1u)],
+                       bindless_samp[nonuniformEXT(depth_samp_idx)]), 0);
+    if (d1_size.xy != ordinary_size.xy || d2_size.xy != ordinary_size.xy
+        || o1_size.xy != ordinary_size.xy || o2_size.xy != ordinary_size.xy
+        || card_layer1 >= uint(d1_size.z) || card_layer1 >= uint(o1_size.z)
+        || card_layer2 >= uint(d2_size.z) || card_layer2 >= uint(o2_size.z))
+        return -1;
+
+    const ivec2 size = ordinary_size.xy;
     const float cos_phase = cos(phase);
     const float sin_phase = sin(phase);
     const vec2 scale = texel * radius;
-    const bool has_cards = card_depth1 != 0u;
     float lit = 0.0f;
     int samples = 0;
 
+    const int tap_count =
 #if HGL_SHADOW_PCF_POISSON_TAPS > 0
-    const int taps = min(HGL_SHADOW_PCF_POISSON_TAPS, 32);
-    for (int i = 0; i < taps; ++i)
+        min(HGL_SHADOW_PCF_POISSON_TAPS, 32);
+#else
+        9;
+#endif
+    for (int i = 0; i < tap_count; ++i)
     {
+        vec2 tap_uv;
+#if HGL_SHADOW_PCF_POISSON_TAPS > 0
         const vec2 p = ShadowPoissonDisk[i];
         const vec2 rotated = vec2(p.x * cos_phase - p.y * sin_phase,
                                   p.x * sin_phase + p.y * cos_phase);
-        vec2 tap_uv = uv + rotated * scale;
+        tap_uv = uv + rotated * scale;
+#else
+        const int dx = (i % 3) - 1;
+        const int dy = (i / 3) - 1;
+        const vec2 delta = vec2(float(dx) * cos_phase - float(dy) * sin_phase,
+                                float(dx) * sin_phase + float(dy) * cos_phase);
+        tap_uv = uv + delta * scale;
+#endif
         tap_uv = wrap_uv ? fract(tap_uv) : clamp(tap_uv, vec2(0.0), vec2(1.0));
         const float ordinary_lit = texture(
             sampler2DArrayShadow(bindless_tex[nonuniformEXT(depth_handle - 1u)],
                                  bindless_samp[nonuniformEXT(depth_samp_idx)]),
             vec4(tap_uv, float(depth_layer), ref_depth));
+        const ivec2 tc = clamp(ivec2(floor(tap_uv * vec2(size))), ivec2(0), size - 1);
+        const float d1 = LoadShadowDepthPoint(card_depth1, depth_samp_idx, tc, card_layer1);
+        const uvec2 o1 = LoadShadowOwnerPacked(card_owner1, depth_samp_idx, tc, card_layer1);
+        const float d2 = LoadShadowDepthPoint(card_depth2, depth_samp_idx, tc, card_layer2);
+        const uvec2 o2 = LoadShadowOwnerPacked(card_owner2, depth_samp_idx, tc, card_layer2);
+        float resolved = 0.0f;
+        const int status = ResolveOwnedShadowDepth(d1, o1, d2, o2, receiver, resolved);
         float tap_lit = ordinary_lit;
-        if (has_cards)
-        {
-            const ivec2 tc = clamp(ivec2(floor(tap_uv * vec2(size))), ivec2(0), size - 1);
-            const float d1 = LoadShadowDepthPoint(card_depth1, 0u, tc, card_layer1);
-            const uvec2 o1 = LoadShadowOwnerPacked(card_owner1, 0u, tc, card_layer1);
-            const float d2 = LoadShadowDepthPoint(card_depth2, 0u, tc, card_layer2);
-            const uvec2 o2 = LoadShadowOwnerPacked(card_owner2, 0u, tc, card_layer2);
-            float resolved = 0.0f;
-            const int status = ResolveOwnedShadowDepth(d1, o1, d2, o2, receiver, resolved);
-            if (status < 0)
-                return -1;
-            if (status == 1 && resolved > ref_depth)
-                tap_lit = 0.0f;
-        }
+        if (status < 0)
+            tap_lit = 0.0f; // malformed per-texel data: conservative occlusion
+        else if (status == 1 && resolved > ref_depth)
+            tap_lit = 0.0f;
         lit += tap_lit;
         ++samples;
     }
-#else
-    for (int dy = -1; dy <= 1; ++dy)
-    {
-        for (int dx = -1; dx <= 1; ++dx)
-        {
-            const vec2 delta = vec2(float(dx) * cos_phase - float(dy) * sin_phase,
-                                    float(dx) * sin_phase + float(dy) * cos_phase);
-            vec2 tap_uv = uv + delta * scale;
-            tap_uv = wrap_uv ? fract(tap_uv) : clamp(tap_uv, vec2(0.0), vec2(1.0));
-            const float ordinary_lit = texture(
-                sampler2DArrayShadow(bindless_tex[nonuniformEXT(depth_handle - 1u)],
-                                     bindless_samp[nonuniformEXT(depth_samp_idx)]),
-                vec4(tap_uv, float(depth_layer), ref_depth));
-            float tap_lit = ordinary_lit;
-            if (has_cards)
-            {
-                const ivec2 tc = clamp(ivec2(floor(tap_uv * vec2(size))), ivec2(0), size - 1);
-                const float d1 = LoadShadowDepthPoint(card_depth1, 0u, tc, card_layer1);
-                const uvec2 o1 = LoadShadowOwnerPacked(card_owner1, 0u, tc, card_layer1);
-                const float d2 = LoadShadowDepthPoint(card_depth2, 0u, tc, card_layer2);
-                const uvec2 o2 = LoadShadowOwnerPacked(card_owner2, 0u, tc, card_layer2);
-                float resolved = 0.0f;
-                const int status = ResolveOwnedShadowDepth(d1, o1, d2, o2, receiver, resolved);
-                if (status < 0)
-                    return -1;
-                if (status == 1 && resolved > ref_depth)
-                    tap_lit = 0.0f;
-            }
-            lit += tap_lit;
-            ++samples;
-        }
-    }
-#endif
     if (samples <= 0)
         return -1;
     unshadowed = lit / float(samples);
