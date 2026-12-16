@@ -86,6 +86,16 @@ ref_member = "lights"
 ref_array = 1
 note = "行步长 64 B 由 C++ 侧 alignas(64) + 显式 _pad 补齐；GLSL 的 scalar layout 不隐式补这个填充 ⇒ 末尾 _pad1[2] 必须保留。行数组下标 = 行号，主方向光恒为行 0。"
 
+[[struct]]
+name = "InstanceTransformRow"
+kind = "ssbo"
+file = "module/descriptor/ssbo/instance_transform.glsl"
+glsl_struct = "InstanceTransformData"
+glsl_ref = "InstanceTransformBufferRef"
+ref_member = "instances"
+ref_array = 1
+note = "通用批量实例变换行（64B）；位置/四元数/缩放/pixel_size/TextureArray layer/保留 flags。批次级朝向与尺寸策略不入行，由 shader/draw 配置选择。"
+
 # ── 材质行（SSBO arena 内容行 / 组件行） ─────────────────────────────────────
 [[struct]]
 name = "PBRSurfaceRow"

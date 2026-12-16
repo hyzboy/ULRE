@@ -177,6 +177,17 @@ table LightRow
   shadow_index: uint;
 }
 
+// inc/hgl/scene/ssbo/InstanceTransform.h → InstanceTransformRow
+table InstanceTransformRow
+{
+  position: Float3;
+  rotation: Float4;
+  scale: Float3;
+  pixel_size: Float2;
+  texture_layer: uint;
+  flags: uint;
+}
+
 // inc/hgl/scene/ssbo/MaterialDataRows.h → PBRSurfaceRow
 table PBRSurfaceRow
 {

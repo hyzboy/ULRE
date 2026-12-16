@@ -16,6 +16,7 @@
 #include <hgl/scene/ssbo/ClusterWorkItem.h>
 #include <hgl/scene/ssbo/DgfBlockRow.h>
 #include <hgl/scene/ssbo/InstanceCustomData.h>
+#include <hgl/scene/ssbo/InstanceTransform.h>
 #include <hgl/scene/ssbo/MaterialDataRows.h>
 #include <hgl/scene/ssbo/MeshletRows.h>
 #include <hgl/scene/ssbo/MeshletWorkItem.h>
@@ -189,6 +190,7 @@ namespace hgl::scene::generated
     inline bool ReadGlobalAddresses(const toml::value &table, hgl::scene::GlobalAddresses &out);
     inline bool ReadWorldAddresses(const toml::value &table, hgl::scene::WorldAddresses &out);
     inline bool ReadLightRow(const toml::value &table, hgl::scene::LightRow &out);
+    inline bool ReadInstanceTransformRow(const toml::value &table, hgl::scene::ssbo::InstanceTransformRow &out);
     inline bool ReadPBRSurfaceRow(const toml::value &table, hgl::scene::ssbo::PBRSurfaceRow &out);
     inline bool ReadEmissiveSurfaceRow(const toml::value &table, hgl::scene::ssbo::EmissiveSurfaceRow &out);
     inline bool ReadTransmissionSurfaceRow(const toml::value &table, hgl::scene::ssbo::TransmissionSurfaceRow &out);
@@ -220,6 +222,7 @@ namespace hgl::scene::generated
     inline toml::value WriteGlobalAddresses(const hgl::scene::GlobalAddresses &in);
     inline toml::value WriteWorldAddresses(const hgl::scene::WorldAddresses &in);
     inline toml::value WriteLightRow(const hgl::scene::LightRow &in);
+    inline toml::value WriteInstanceTransformRow(const hgl::scene::ssbo::InstanceTransformRow &in);
     inline toml::value WritePBRSurfaceRow(const hgl::scene::ssbo::PBRSurfaceRow &in);
     inline toml::value WriteEmissiveSurfaceRow(const hgl::scene::ssbo::EmissiveSurfaceRow &in);
     inline toml::value WriteTransmissionSurfaceRow(const hgl::scene::ssbo::TransmissionSurfaceRow &in);
@@ -580,6 +583,37 @@ namespace hgl::scene::generated
         if (const toml::value *v = detail::Find(table, "shadow_index"))
         {
             if (!detail::AsUnsigned(*v, out.shadow_index)) return false;
+        }
+        return true;
+    }
+
+    inline bool ReadInstanceTransformRow(const toml::value &table, hgl::scene::ssbo::InstanceTransformRow &out)
+    {
+        if (!table.is_table())
+            return false;
+        if (const toml::value *v = detail::Find(table, "position"))
+        {
+            if (!detail::AsFloatArray(*v, out.position, 3)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "rotation"))
+        {
+            if (!detail::AsFloatArray(*v, out.rotation, 4)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "scale"))
+        {
+            if (!detail::AsFloatArray(*v, out.scale, 3)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "pixel_size"))
+        {
+            if (!detail::AsFloatArray(*v, out.pixel_size, 2)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "texture_layer"))
+        {
+            if (!detail::AsUnsigned(*v, out.texture_layer)) return false;
+        }
+        if (const toml::value *v = detail::Find(table, "flags"))
+        {
+            if (!detail::AsUnsigned(*v, out.flags)) return false;
         }
         return true;
     }
@@ -1470,6 +1504,18 @@ namespace hgl::scene::generated
         t["color_angle"] = detail::FromFloatArray(&in.color_angle.x, 4);
         t["shadow_kind"] = detail::FromInteger(in.shadow_kind);
         t["shadow_index"] = detail::FromInteger(in.shadow_index);
+        return toml::value(std::move(t));
+    }
+
+    inline toml::value WriteInstanceTransformRow(const hgl::scene::ssbo::InstanceTransformRow &in)
+    {
+        toml::table t;
+        t["position"] = detail::FromFloatArray(in.position, 3);
+        t["rotation"] = detail::FromFloatArray(in.rotation, 4);
+        t["scale"] = detail::FromFloatArray(in.scale, 3);
+        t["pixel_size"] = detail::FromFloatArray(in.pixel_size, 2);
+        t["texture_layer"] = detail::FromInteger(in.texture_layer);
+        t["flags"] = detail::FromInteger(in.flags);
         return toml::value(std::move(t));
     }
 

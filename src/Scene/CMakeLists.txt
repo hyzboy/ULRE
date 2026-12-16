@@ -50,7 +50,8 @@ set(SG_GPU_LAYOUT_FILES ${SG_INCLUDE_PATH}/ubo/ColorPalette.h
                         ${SG_INCLUDE_PATH}/ssbo/MeshletRows.h
                         ${SG_INCLUDE_PATH}/ssbo/LitMaterialData.h
                         ${SG_INCLUDE_PATH}/ssbo/MaterialDataRows.h
-                        ${SG_INCLUDE_PATH}/ssbo/MaterialSSBOLayout.h)
+                        ${SG_INCLUDE_PATH}/ssbo/MaterialSSBOLayout.h
+                        ${SG_INCLUDE_PATH}/ssbo/InstanceTransform.h)
 
 source_group("00.Foundation\\GpuLayout" FILES ${SG_GPU_LAYOUT_FILES})
 
