@@ -125,6 +125,15 @@ namespace hgl::ecs
             ::hgl::mtl::MaterialPipelineConfig card_custom_resolved_config{};
             float card_custom_cutoff = 0.5f;
             bool card_custom_attempted = false;
+            // Dedicated card owner-layer writer variants (index 0=Layer1, 1=Layer2).
+            vk::ShaderProgram *card_layer_custom_program[2] = {};
+            vk::Pipeline *card_layer_custom_pipeline[2] = {};
+            vk::RenderPass *card_layer_custom_render_pass[2] = {};
+            PipelineHandle card_layer_custom_pipeline_handle[2]{};
+            ::hgl::mtl::MaterialRecipe card_layer_custom_recipe[2]{};
+            ::hgl::mtl::MaterialPipelineConfig card_layer_custom_resolved_config[2]{};
+            float card_layer_custom_cutoff = 0.5f;
+            bool card_layer_custom_attempted[2] = {};
         };
 
         struct CullingStats
@@ -172,6 +181,9 @@ namespace hgl::ecs
         ModeResources shadow_receive_modes_[kTransformModeCount][3]; // textured Opaque/AlphaTest/Dither shadow receiver
         ModeResources masked_shadow_modes_[2]; // textured World+World AlphaTest / Dither
         ModeResources card_shadow_mode_;       // textured vertical-axis light-facing AlphaTest card
+        ModeResources card_layer_modes_[2];    // dedicated owner writers: [0]=Layer1, [1]=Layer2
+        uint32_t card_layer_input_owner_handle_ = 0u; // Layer1 owner bindless texture for Layer2 read
+        vk::Texture2D *card_layer_input_owner_texture_ = nullptr; // read-use evidence for Layer2 sampling
         ::hgl::mtl::MaterialPipelineConfig shadow_pipeline_config_{};
         SmallObjectCullingConfig small_object_culling_{};
         bool hism_enabled_ = true;
@@ -205,6 +217,8 @@ namespace hgl::ecs
         static uint32_t ResolveShaderMode(const scene::ssbo::InstanceTransformBatchConfig &config);
 
     public:
+
+        friend struct InstanceRenderPipelineTestAccess;
 
         explicit InstanceRenderPipeline(ECSContext *context);
         ~InstanceRenderPipeline() override;
@@ -255,6 +269,16 @@ namespace hgl::ecs
         /// the individual shadow implementation, not implied by accepting config.
         bool SetBatchCardShadowProxy(uint32_t index, const scene::render::CardShadowProxyConfig &config);
         bool GetBatchCardShadowProxy(uint32_t index, scene::render::CardShadowProxyConfig &out) const;
+
+        /// Dedicated card-layer pass input: bindless handle and texture of Layer1's
+        /// rgba32f owner attachment, consumed by the Layer2 fragment shader.
+        /// handle 0 / null texture disables Layer2 output.
+        void SetCardShadowLayerInputOwner(uint32_t handle, vk::Texture2D *texture)
+        {
+            card_layer_input_owner_handle_ = handle;
+            card_layer_input_owner_texture_ = (handle != 0u) ? texture : nullptr;
+        }
+        uint32_t GetCardShadowLayerInputOwnerHandle() const { return card_layer_input_owner_handle_; }
         uint32_t GetBatchCount() const { return static_cast<uint32_t>(batches_.GetCount()); }
 
         /// Supported shadow-caster subset for the current opaque World baseline.

@@ -2,6 +2,7 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/support/lifecycle/PipelineUseGate.h>
 #include<hgl/ecs/support/line/LineBufferCommon.h>
+#include<hgl/ecs/support/render/ShadowPassUse.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/render/RenderContext.h>
 #include<hgl/scene/module/BufferManager.h>
@@ -86,9 +87,14 @@ namespace hgl::ecs
             uint64_t instance_transforms;
             uint32_t texture_handle;
             uint32_t layer_count;
+            uint32_t layer1_owner_tex_handle;
+            uint32_t _pad0;
+            uint64_t _pad1;
         };
-        static_assert(sizeof(InstanceTextureBindingGpu) == 16u,
+        static_assert(sizeof(InstanceTextureBindingGpu) == 32u,
                       "InstanceTextureBindingGpu must match GLSL scalar layout");
+        static_assert(offsetof(InstanceTextureBindingGpu, layer1_owner_tex_handle) == 16u,
+                      "InstanceTextureBindingGpu owner handle offset");
 
         constexpr uint32_t kCircleSegments = 64u;
         constexpr uint32_t kCircleVertexCount = kCircleSegments * 3u;
@@ -221,6 +227,39 @@ namespace hgl::ecs
             request.geometry_vertex_format = &gvf;
             request.has_vertex_node_config_override = true;
             request.vertex_node_config_override = MakeInstanceNodeConfig(shader_mode);
+            ::hgl::mtl::PassProfileValidationDiagnostic diag{};
+            return ::hgl::mtl::ResolveScenePassProfileRequest(
+                ::hgl::mtl::PassProfileID::ForwardUnlit,
+                graph::ShaderStage::Fragment,
+                ::hgl::mtl::MakeForwardUnlitProfile(),
+                request.render_template_request, diag);
+        }
+
+        bool BuildInstanceCardLayerRequest(
+            uint32_t layer_index,
+            float alpha_cutoff,
+            ::hgl::mtl::MaterialBuildRequest &request)
+        {
+            request = {};
+            request.recipe = MakeInstanceCoverageRecipe(
+                InstanceRenderPipeline::InstanceCoverageMode::AlphaTest, alpha_cutoff);
+            request.recipe.recipe_name = layer_index == 0u
+                ? "Instance.CardShadowLayer1"
+                : "Instance.CardShadowLayer2";
+            request.recipe.compile_defines.push_back("HGL_CARD_SHADOW_LAYER_WRITE");
+            if (layer_index == 1u)
+                request.recipe.compile_defines.push_back("HGL_CARD_SHADOW_LAYER2");
+            request.recipe.has_sampler_names = true;
+            request.recipe.sampler_names.push_back("Trilinear");
+            request.recipe.sampler_names.push_back("TrilinearClamp");
+            request.recipe.sampler_names.push_back("Nearest");
+            request.primitive_type = graph::PrimitiveType::Triangles;
+            static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
+            request.geometry_vertex_format = &gvf;
+            request.has_vertex_node_config_override = true;
+            request.vertex_node_config_override = MakeInstanceNodeConfig(0u);
+            request.vertex_node_config_override.orientation =
+                ::hgl::mtl::OrientationMode::InstanceSunFacingCard;
             ::hgl::mtl::PassProfileValidationDiagnostic diag{};
             return ::hgl::mtl::ResolveScenePassProfileRequest(
                 ::hgl::mtl::PassProfileID::ForwardUnlit,
@@ -675,6 +714,12 @@ namespace hgl::ecs
         if (mat_mgr && card_shadow_mode_.program)
             mat_mgr->Release(card_shadow_mode_.program);
         card_shadow_mode_ = ModeResources{};
+        for (auto &mode : card_layer_modes_)
+        {
+            if (mat_mgr && mode.program)
+                mat_mgr->Release(mode.program);
+            mode = ModeResources{};
+        }
     }
 
     InstanceRenderPipeline::ModeResources *InstanceRenderPipeline::GetModeResources(uint32_t mode, bool textured)
@@ -1178,9 +1223,14 @@ namespace hgl::ecs
         vk::RenderPass *active_pass = rt ? rt->GetRenderPass() : nullptr;
         const RenderPassScopeState &scope = context_->Runner().PassScope();
         const uint32_t pass_kind = ResolveInstancePassKind(scope);
-        if (pass_kind >= kInstancePassCardLayer1)
-            return; // Card owner-writing passes are recorded by their dedicated pass.
         const bool shadow_pass = pass_kind == kInstancePassShadow;
+        const bool card_layer_pass = pass_kind >= kInstancePassCardLayer1;
+        if (pass_kind == kInstancePassCardLayer2
+         && (card_layer_input_owner_handle_ == 0u || !card_layer_input_owner_texture_))
+        {
+            GLogError(u8"[InstanceRenderPipeline] 卡片 Layer2 缺少 Layer1 owner 输入，拒绝录制");
+            return;
+        }
         const uint32_t active_batches = GetBatchCount();
         const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
         const uint32_t frame_slot = context_->Runner().GetFrameIndex() % ring_slots;
@@ -1212,7 +1262,7 @@ namespace hgl::ecs
         const auto *viewport = rt ? rt->GetViewportInfo() : nullptr;
         const bool cull_enabled = shadow_pass
             ? small_object_culling_.shadow_enabled
-            : small_object_culling_.color_enabled;
+            : (card_layer_pass ? false : small_object_culling_.color_enabled);
         const float min_pixels = shadow_pass
             ? small_object_culling_.shadow_min_shadow_pixels
             : small_object_culling_.color_min_projected_pixels;
@@ -1225,13 +1275,16 @@ namespace hgl::ecs
             record.draw_ready = false;
             record.frame_slot = frame_slot;
             record.material_rows_addr[pass_kind] = 0u;
-            bindings[i] = { 0ul, 0u, 0u };
+            bindings[i] = {};
             if (!record.enabled || batch.IsEmpty())
                 continue;
-            if (record.shadow_only && !shadow_pass)
+            if (record.shadow_only && !shadow_pass && !card_layer_pass)
+                continue;
+            if (card_layer_pass
+             && record.card_shadow_proxy.selection != scene::render::CardShadowSelection::SunFacingCard)
                 continue;
 
-            const bool use_card_shadow = shadow_pass
+            const bool use_card_shadow = (shadow_pass || card_layer_pass)
                 && record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard;
             const InstancePrimitiveType effective_primitive =
                 use_card_shadow ? InstancePrimitiveType::Square : record.primitive;
@@ -1658,7 +1711,10 @@ namespace hgl::ecs
                 continue;
 
             if (textured)
-                bindings[i] = { draw_addr, texture_handle, layer_count };
+                bindings[i] = { draw_addr, texture_handle, layer_count,
+                                pass_kind == kInstancePassCardLayer2
+                                    ? card_layer_input_owner_handle_ : 0u,
+                                0u, 0ul };
 
             commands[i].geometry_id = record.draw_param_row_id[pass_kind];
             commands[i].first_instance = 0u;
@@ -1684,9 +1740,15 @@ namespace hgl::ecs
         const RenderPassScopeState &scope = context_->Runner().PassScope();
         const uint32_t pass_kind = ResolveInstancePassKind(scope);
         const bool shadow_pass = pass_kind == kInstancePassShadow;
-        if (pass_kind >= kInstancePassCardLayer1)
-            return; // Card owner-writing passes are recorded by their dedicated pass.
-        if (active_pass->GetColorCount() == 0 && !scope.IsOrdinaryShadowPass())
+        const bool card_layer_pass = pass_kind >= kInstancePassCardLayer1;
+        const bool shadow_like_pass = shadow_pass || card_layer_pass;
+        const uint32_t card_layer_index = pass_kind == kInstancePassCardLayer2 ? 1u : 0u;
+        if (pass_kind == kInstancePassCardLayer2
+         && (card_layer_input_owner_handle_ == 0u || !card_layer_input_owner_texture_))
+            return;
+        if (card_layer_pass && active_pass->GetColorCount() == 0)
+            return;
+        if (active_pass->GetColorCount() == 0 && !scope.IsOrdinaryShadowPass() && !card_layer_pass)
             return;
 
         auto *gc = context_->Environment().GetGraphicsContext();
@@ -1711,7 +1773,7 @@ namespace hgl::ecs
         for (uint32_t i = 0; i < active_batches; ++i)
         {
             BatchRecord &record = *batches_[i];
-            if (record.shadow_only && !shadow_pass)
+            if (record.shadow_only && !shadow_like_pass)
                 continue;
             if (!record.enabled || !record.draw_ready || record.batch.IsEmpty() || record.draw_param_row_id[pass_kind] == 0u)
                 continue;
@@ -1729,7 +1791,7 @@ namespace hgl::ecs
 
             const scene::ssbo::InstanceTransformBatchConfig &cfg = record.batch.GetConfig();
             bool card_shadow = false;
-            if (shadow_pass)
+            if (shadow_like_pass)
             {
                 const int mobility_filter = context_->Runner().PassScope().GetMobilityFilter();
                 if (mobility_filter >= 0 && mobility_filter != static_cast<int>(cfg.mobility))
@@ -1752,9 +1814,9 @@ namespace hgl::ecs
                     }
                     card_shadow = true;
                 }
-                else if (!SupportsShadowCasting(cfg))
+                else if (card_layer_pass || !SupportsShadowCasting(cfg))
                 {
-                    if (!record.warned_shadow_unsupported)
+                    if (!record.warned_shadow_unsupported && !card_layer_pass)
                     {
                         record.warned_shadow_unsupported = true;
                         GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 当前变换模式不支持阴影，已跳过 shadow pass", i);
@@ -1772,6 +1834,7 @@ namespace hgl::ecs
             const InstanceCoverageMode coverage = record.coverage_mode;
             ModeResources *mode = nullptr;
             bool custom_card_mode = false;
+            bool custom_card_layer_mode = false;
             if (shadow_pass)
             {
                 if (card_shadow)
@@ -1832,6 +1895,88 @@ namespace hgl::ecs
                     mode = &masked_shadow_modes_[coverage == InstanceCoverageMode::AlphaTest ? 0u : 1u];
                 }
             }
+            else if (card_layer_pass)
+            {
+                if (!textured || !card_shadow)
+                    continue;
+                const float cutoff = record.card_shadow_proxy.alpha_cutoff;
+                if (cutoff == 0.5f)
+                {
+                    mode = &card_layer_modes_[card_layer_index];
+                    if (!mode->program && !mode->program_attempted)
+                    {
+                        mode->program_attempted = true;
+                        auto *mat_mgr = gc->GetMaterialManager();
+                        ::hgl::mtl::MaterialBuildRequest request{};
+                        if (mat_mgr && BuildInstanceCardLayerRequest(card_layer_index, cutoff, request))
+                        {
+                            ::hgl::mtl::NormalizeRecipe(request.recipe);
+                            mode->recipe = request.recipe;
+                            mode->recipe_pipeline = true;
+                            mode->program = mat_mgr->AcquireShaderProgram(request);
+                        }
+                    }
+                    if (!mode->program)
+                    {
+                        if (!record.warned_shadow_unsupported)
+                        {
+                            record.warned_shadow_unsupported = true;
+                            GLogError(u8"[InstanceRenderPipeline] 批次 %u 卡片 owner 层 %u 写入程序构建失败，跳过绘制",
+                                      i, card_layer_index + 1u);
+                        }
+                        continue;
+                    }
+                }
+                else
+                {
+                    custom_card_layer_mode = true;
+                    if (record.card_layer_custom_cutoff != cutoff)
+                    {
+                        auto *mat_mgr = gc->GetMaterialManager();
+                        for (uint32_t layer = 0u; layer < 2u; ++layer)
+                        {
+                            if (mat_mgr && record.card_layer_custom_program[layer])
+                                mat_mgr->Release(record.card_layer_custom_program[layer]);
+                            record.card_layer_custom_program[layer] = nullptr;
+                            record.card_layer_custom_pipeline[layer] = nullptr;
+                            record.card_layer_custom_render_pass[layer] = nullptr;
+                            record.card_layer_custom_pipeline_handle[layer] = PipelineHandle{};
+                            record.card_layer_custom_attempted[layer] = false;
+                        }
+                        record.card_layer_custom_cutoff = cutoff;
+                    }
+                    vk::ShaderProgram *&prog = record.card_layer_custom_program[card_layer_index];
+                    if (!prog && !record.card_layer_custom_attempted[card_layer_index])
+                    {
+                        record.card_layer_custom_attempted[card_layer_index] = true;
+                        auto *mat_mgr = gc->GetMaterialManager();
+                        ::hgl::mtl::MaterialBuildRequest request{};
+                        if (mat_mgr && BuildInstanceCardLayerRequest(card_layer_index, cutoff, request))
+                        {
+                            ::hgl::mtl::NormalizeRecipe(request.recipe);
+                            record.card_layer_custom_recipe[card_layer_index] = request.recipe;
+                            prog = mat_mgr->AcquireShaderProgram(request);
+                        }
+                    }
+                    if (!prog)
+                        continue;
+                    if (record.card_layer_custom_render_pass[card_layer_index] != active_pass)
+                    {
+                        record.card_layer_custom_pipeline[card_layer_index] = active_pass->CreatePipeline(
+                            prog, record.card_layer_custom_recipe[card_layer_index],
+                            &record.card_layer_custom_resolved_config[card_layer_index]);
+                        if (record.card_layer_custom_pipeline[card_layer_index])
+                            record.card_layer_custom_resolved_config[card_layer_index].cull_mode =
+                                vk::CullModeFlagBits::eNone;
+                        record.card_layer_custom_render_pass[card_layer_index] =
+                            record.card_layer_custom_pipeline[card_layer_index] ? active_pass : nullptr;
+                        record.card_layer_custom_pipeline_handle[card_layer_index] =
+                            record.card_layer_custom_pipeline[card_layer_index]
+                                ? active_pass->HandleOfPipeline(record.card_layer_custom_pipeline[card_layer_index])
+                                : PipelineHandle{};
+                    }
+                }
+            }
             else if (record.shadow_receive)
             {
                 if (!textured || record.shader_mode >= kTransformModeCount)
@@ -1883,12 +2028,24 @@ namespace hgl::ecs
                     }
                 }
             }
-            vk::ShaderProgram *draw_program = custom_card_mode ? record.card_custom_program : (mode ? mode->program : nullptr);
-            vk::Pipeline *draw_pipeline = custom_card_mode ? record.card_custom_pipeline : (mode ? mode->pipeline : nullptr);
-            PipelineHandle draw_pipeline_handle = custom_card_mode ? record.card_custom_pipeline_handle : (mode ? mode->pipeline_handle : PipelineHandle{});
+            vk::ShaderProgram *draw_program = custom_card_mode
+                ? record.card_custom_program
+                : (custom_card_layer_mode
+                    ? record.card_layer_custom_program[card_layer_index]
+                    : (mode ? mode->program : nullptr));
+            vk::Pipeline *draw_pipeline = custom_card_mode
+                ? record.card_custom_pipeline
+                : (custom_card_layer_mode
+                    ? record.card_layer_custom_pipeline[card_layer_index]
+                    : (mode ? mode->pipeline : nullptr));
+            PipelineHandle draw_pipeline_handle = custom_card_mode
+                ? record.card_custom_pipeline_handle
+                : (custom_card_layer_mode
+                    ? record.card_layer_custom_pipeline_handle[card_layer_index]
+                    : (mode ? mode->pipeline_handle : PipelineHandle{}));
             const ::hgl::mtl::MaterialPipelineConfig *draw_config =
                 shadow_pass ? &shadow_pipeline_config_ : &pipeline_config_;
-            if (!custom_card_mode)
+            if (!custom_card_mode && !custom_card_layer_mode)
             {
                 if (!mode || !mode->program)
                     continue;
@@ -1911,9 +2068,13 @@ namespace hgl::ecs
                 if (mode->recipe_pipeline)
                     draw_config = &mode->resolved_config;
             }
-            else
+            else if (custom_card_mode)
             {
                 draw_config = &record.card_custom_resolved_config;
+            }
+            else
+            {
+                draw_config = &record.card_layer_custom_resolved_config[card_layer_index];
             }
             if (!draw_program || !draw_pipeline || !draw_pipeline_handle.IsValid())
                 continue;
@@ -1935,6 +2096,34 @@ namespace hgl::ecs
                 continue;
             if (!detail::RecordBufferReadUse(cmd, instance_borrow->GetResourceIdentity(),
                                              "Instance:transform_buffer"))
+                continue;
+
+            const bool requires_material_rows = card_layer_pass
+                || (!shadow_pass && record.shadow_receive);
+            if (requires_material_rows
+             && (record.material_rows_addr[pass_kind] == 0u
+              || !record.material_rows_slots[pass_kind].IsValid()))
+            {
+                if (!record.warned_shadow_unsupported)
+                {
+                    record.warned_shadow_unsupported = true;
+                    GLogError(u8"[InstanceRenderPipeline] 批次 %u 缺少材质 owner 行，跳过绘制", i);
+                }
+                continue;
+            }
+            vk::BufferBorrow material_rows_borrow;
+            if (record.material_rows_slots[pass_kind].IsValid())
+            {
+                material_rows_borrow = buffer_manager_->BorrowDeviceBuffer(
+                    record.material_rows_slots[pass_kind]);
+                if (!material_rows_borrow
+                 || !detail::RecordBufferReadUse(cmd, material_rows_borrow->GetResourceIdentity(),
+                                                 "Instance:material_owner_rows"))
+                    continue;
+            }
+            if (pass_kind == kInstancePassCardLayer2
+             && !RecordShadowAttachmentUse(cmd, card_layer_input_owner_texture_,
+                                           vk::ResourceUsage::Read).Ok())
                 continue;
 
             cmd->BindPipeline(draw_pipeline);
@@ -2032,6 +2221,13 @@ namespace hgl::ecs
             if (auto *mat_mgr = gc ? gc->GetMaterialManager() : nullptr; mat_mgr && record->card_custom_program)
                 mat_mgr->Release(record->card_custom_program);
             record->card_custom_program = nullptr;
+            if (auto *mat_mgr = gc ? gc->GetMaterialManager() : nullptr)
+                for (uint32_t layer = 0u; layer < 2u; ++layer)
+                {
+                    if (record->card_layer_custom_program[layer])
+                        mat_mgr->Release(record->card_layer_custom_program[layer]);
+                    record->card_layer_custom_program[layer] = nullptr;
+                }
         }
 
         batches_.ClearAndDeallocate();

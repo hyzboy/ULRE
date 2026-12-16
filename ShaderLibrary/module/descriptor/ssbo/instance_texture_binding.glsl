@@ -17,13 +17,21 @@ struct InstanceTextureBinding
     uint64_t instance_transforms;
     uint texture_handle;
     uint layer_count;
+    // Card-shadow Layer2 only: Layer1 owner texture bindless handle; 0 otherwise.
+    uint layer1_owner_tex_handle;
+    uint _pad0;
+    uint64_t _pad1;
 };
 
+// 32-byte stride keeps every per-batch row 16-byte aligned for buffer references.
 layout(buffer_reference, scalar, buffer_reference_align=16) buffer InstanceTextureBindingRef
 {
     uint64_t instance_transforms;
     uint texture_handle;
     uint layer_count;
+    uint layer1_owner_tex_handle;
+    uint _pad0;
+    uint64_t _pad1;
 };
 
 #endif // HGL_INSTANCE_TEXTURE_BINDING_GLSL

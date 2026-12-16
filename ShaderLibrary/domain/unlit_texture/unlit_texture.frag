@@ -84,6 +84,37 @@ void main()
     // 编译掉（dither 由 HGLApplyAlpha 内部的 HGL_ALPHA_DITHER 分支实现）。
     HGLApplyAlpha(EvalAlpha(si, materialDataIndex));
 #endif
+#if defined(HGL_CARD_SHADOW_LAYER_WRITE)
+    {
+        const MaterialInstanceAddresses owner_row =
+            MaterialInstanceAddressesRef(pc_root.addr_mtl_data_addrs).values[materialDataIndex];
+        const uvec2 owner = uvec2(owner_row.shadow_owner_lo, owner_row.shadow_owner_hi);
+        if (owner.x == 0u && owner.y == 0u)
+            discard;
+#if defined(HGL_CARD_SHADOW_LAYER2)
+        InstanceTextureBindingRef binding =
+            InstanceTextureBindingRef(pc_root.addr_texture_references);
+        if (binding.layer1_owner_tex_handle == 0u)
+            discard;
+        const vec4 first_packed = texelFetch(
+            sampler2DArray(bindless_tex[nonuniformEXT(binding.layer1_owner_tex_handle - 1u)],
+                           bindless_samp[NearestSampler]),
+            ivec3(ivec2(gl_FragCoord.xy), 0), 0);
+        const uvec4 first_chunks = uvec4(first_packed + 0.5);
+        const uvec2 first_owner = uvec2(
+            first_chunks.x | (first_chunks.y << 16u),
+            first_chunks.z | (first_chunks.w << 16u));
+        if (first_owner == owner)
+            discard;
+#endif
+        WriteMaterialOutput(vec4(
+            float(owner.x & 0xFFFFu),
+            float((owner.x >> 16u) & 0xFFFFu),
+            float(owner.y & 0xFFFFu),
+            float((owner.y >> 16u) & 0xFFFFu)));
+        return;
+    }
+#endif
     vec4 finalColor =
         EvalPassEnvironment(PassEnvironmentInput(si, surface, materialDataIndex));
 #ifdef HGL_INSTANCE_SHADOW_RECEIVE

@@ -961,6 +961,7 @@ add_ecs_test(TestCardShadowGpuPcf tests/TestCardShadowGpuPcf.cpp)
 add_ecs_test(TestCardShadowProductionPcf tests/TestCardShadowProductionPcf.cpp)
 add_ecs_test(TestInstanceVisibilityGPU tests/TestInstanceVisibilityGPU.cpp)
   add_ecs_test(TestInstanceShadowReceiveGPU tests/TestInstanceShadowReceiveGPU.cpp)
+  add_ecs_test(TestCardShadowLayerRasterProductionGPU tests/TestCardShadowLayerRasterProductionGPU.cpp)
 # c06-bare-render-path：裸 world->Render（交换链主帧）驱动 N 帧后关闭必须收敛。
 # 归因依赖 ResourceUseIndex::DescribeHolders（集合 label + 状态）。
 add_ecs_test(TestBareRenderCloseGPU tests/TestBareRenderCloseGPU.cpp)
@@ -1893,6 +1894,14 @@ if(BUILD_TESTING)
     set_tests_properties(
         TestInstanceShadowReceiveGPU
         PROPERTIES LABELS "ecs;render;gpu;instance;shadow;receiver" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
+        NAME TestCardShadowLayerRasterProductionGPU
+        COMMAND TestCardShadowLayerRasterProductionGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestCardShadowLayerRasterProductionGPU
+        PROPERTIES LABELS "ecs;render;gpu;shadow;card;layer;production" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     # c06-bare-render-path：裸主帧驱动后关闭收敛（主帧命令单元由所有者收回用途）
     add_test(
