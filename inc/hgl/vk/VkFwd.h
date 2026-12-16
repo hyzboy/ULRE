@@ -131,6 +131,7 @@ namespace hgl::vk
     class MultiQueueCompletionOracle;
     struct ObjectNameBuilder;
     class OffscreenRenderTarget;
+    class MultiFrameRenderTarget;
     class Pipeline;
     class PipelineResolver;
     struct PipelineShaderStageCreateInfo;
