@@ -83,6 +83,26 @@ namespace hgl::scene::render
         return { ShadowDepthValidity::Valid, layers.secondary_depth };
     }
 
+    /// Production E2 partition contract: ordinary casters stay in the existing
+    /// scene depth target, while card proxies live in two owner-labelled layers.
+    /// Only the receiver's own card layer is skipped; scene depth and other
+    /// owners' card depths still occlude. Reversed-Z: larger depth is nearer.
+    inline ShadowDepthResolution ResolveCombinedCardShadowDepth(
+        float scene_depth,
+        const ShadowDepthLayers &card_layers,
+        const ShadowOwnerId receiver) noexcept
+    {
+        if (!hgl::math::IsFiniteValue(scene_depth) || scene_depth < 0.0f || scene_depth > 1.0f)
+            return { ShadowDepthValidity::Invalid, 0.0f };
+        const ShadowDepthResolution cards = ResolveExcludedShadowDepth(card_layers, receiver);
+        if (cards.validity == ShadowDepthValidity::Invalid)
+            return { ShadowDepthValidity::Invalid, 0.0f };
+        if (scene_depth == 0.0f && cards.validity == ShadowDepthValidity::Empty)
+            return { ShadowDepthValidity::Empty, 0.0f };
+        const float card_depth = cards.validity == ShadowDepthValidity::Valid ? cards.depth : 0.0f;
+        return { ShadowDepthValidity::Valid, scene_depth > card_depth ? scene_depth : card_depth };
+    }
+
     /// Reference insertion for two nearest valid samples with distinct owners.
     /// Reversed-Z: replace only with a larger (nearer) depth. Rasterized GPU
     /// fragments are unordered, so production must not assume insertion order.

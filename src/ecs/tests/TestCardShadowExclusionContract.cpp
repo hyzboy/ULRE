@@ -129,6 +129,47 @@ static void TestInvalidLayerDataIsExplicit()
     CHECK(ResolveExcludedShadowDepth(secondary_nearer_than_nearest, 10u).validity == ShadowDepthValidity::Invalid);
 }
 
+static void TestCombinedSceneAndCardLayerResolution()
+{
+    ShadowDepthLayers cards;
+    InsertShadowLayerCandidate(cards, { 0.85f, 10u }); // own card nearest
+    InsertShadowLayerCandidate(cards, { 0.70f, 20u }); // other card
+
+    // Receiver 10 skips own 0.85 card, still sees other card at 0.70.
+    auto r = ResolveCombinedCardShadowDepth(0.40f, cards, 10u);
+    CHECK(r.validity == ShadowDepthValidity::Valid && r.depth == 0.70f);
+    // Receiver 20 skips own 0.70 card, sees receiver 10's card at 0.85.
+    r = ResolveCombinedCardShadowDepth(0.40f, cards, 20u);
+    CHECK(r.validity == ShadowDepthValidity::Valid && r.depth == 0.85f);
+    // Unassigned receiver gets nearest card 0.85.
+    r = ResolveCombinedCardShadowDepth(0.40f, cards, 0u);
+    CHECK(r.validity == ShadowDepthValidity::Valid && r.depth == 0.85f);
+    // Ordinary scene caster nearer than cards still wins.
+    r = ResolveCombinedCardShadowDepth(0.95f, cards, 10u);
+    CHECK(r.validity == ShadowDepthValidity::Valid && r.depth == 0.95f);
+
+    ShadowDepthLayers own_only;
+    InsertShadowLayerCandidate(own_only, { 0.80f, 10u });
+    // Own card only: scene caster behind it must still occlude receiver 10.
+    r = ResolveCombinedCardShadowDepth(0.50f, own_only, 10u);
+    CHECK(r.validity == ShadowDepthValidity::Valid && r.depth == 0.50f);
+    // Own card only + no scene caster => empty (receiver is lit).
+    r = ResolveCombinedCardShadowDepth(0.0f, own_only, 10u);
+    CHECK(r.validity == ShadowDepthValidity::Empty && r.depth == 0.0f);
+    // Empty cards + scene depth.
+    r = ResolveCombinedCardShadowDepth(0.60f, ShadowDepthLayers{}, 10u);
+    CHECK(r.validity == ShadowDepthValidity::Valid && r.depth == 0.60f);
+    // Invalid scene depth / invalid layers must propagate.
+    CHECK(ResolveCombinedCardShadowDepth(NAN, cards, 10u).validity == ShadowDepthValidity::Invalid);
+    CHECK(ResolveCombinedCardShadowDepth(1.5f, cards, 10u).validity == ShadowDepthValidity::Invalid);
+    ShadowDepthLayers broken;
+    broken.nearest_depth = 0.8f;
+    broken.nearest_owner = 10u;
+    broken.secondary_depth = 0.4f;
+    broken.secondary_owner = 10u;
+    CHECK(ResolveCombinedCardShadowDepth(0.5f, broken, 10u).validity == ShadowDepthValidity::Invalid);
+}
+
 int main()
 {
     logger::InitLogger(OS_TEXT("TestCardShadowExclusionContract"));
@@ -136,6 +177,7 @@ int main()
     TestInsertionOrderDoesNotChangeLayerMeaning();
     TestSameOwnerFragmentsAndEqualDepths();
     TestInvalidLayerDataIsExplicit();
+    TestCombinedSceneAndCardLayerResolution();
 
     if (g_fail)
     {
