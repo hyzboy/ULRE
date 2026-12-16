@@ -86,4 +86,10 @@ namespace hgl::ecs
         const ShadowProxy *proxy = GetShadowProxy(owner);
         return proxy ? proxy->GetBiasMultiplier() : 1.0f;
     }
+
+    bool GetShadowExcludeSelfRequest(const Entity *owner)
+    {
+        const ShadowProxy *proxy = GetShadowProxy(owner);
+        return proxy ? proxy->IsInternalShadowExcludeSelfRequested() : false;
+    }
 }//namespace hgl::ecs

@@ -87,7 +87,7 @@ namespace hgl
             //   bias_multiplier <= 0 ⇒ 行里留 0，着色侧视 0 为引擎默认 1.0
             //   receive = 0 ⇒ 消费端写 kMaterialShadowFlagNoReceive
             float  shadow_bias_multiplier = 0.0f;   ///< 局部 Bias 倍率事实（0 = 未上行/默认）
-            uint32_t shadow_receive       = 0;      ///< 1 = 接收阴影（CanReceiveShadow 事实位）
+            uint32_t shadow_receive       = 0;      ///< bit0 = 接收阴影（CanReceiveShadow）；bit1 = 内部测试排除自身请求
 
             // ── T3.1：GPU 模型模板引用事实（GPU 展开的入口判据）─────────────
             // 原尾部保留区再划出 12 B：**不新增字段承载组件行号**，只放事实

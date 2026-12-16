@@ -128,10 +128,14 @@ namespace hgl::ecs
                     "RenderCollectSystem#shadow-facts");
 #endif
 
+                uint32_t shadow_receive_fact =
+                    HasRenderNeed(shadow_needs, RenderNeed::ShadowReceiver) ? 1u : 0u;
+                if (shadow_receive_fact != 0u && GetShadowExcludeSelfRequest(shadow_owner))
+                    shadow_receive_fact |= 2u;
                 world->EntityRenderState().EntityGPU().SetShadowFacts(
                     entity_id,
                     NormalizeShadowBiasToRow(GetShadowBiasMultiplier(shadow_owner)),
-                    HasRenderNeed(shadow_needs,RenderNeed::ShadowReceiver) ? 1u : 0u);
+                    shadow_receive_fact);
 
                 // ECS #4 **(b)（2026-10-14 落地）**：每帧按权威**重算 ②**（实体行 `Visible` 位）。
                 // 为什么只刷这一处：这里正是"本项进批"判据点（4-ID 就在上面同一判据里发）⇒

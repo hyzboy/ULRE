@@ -3,6 +3,7 @@
 // @ulre kind Utility
 // @ulre priority 0
 // @ulre uses bindless_textures
+// @ulre uses shadow_poisson
 // @ulre end
 
 #ifndef SHADOW_OWNER_SAMPLING_GLSL

@@ -93,6 +93,10 @@ namespace hgl::ecs
             bool warned_layer = false;
             bool warned_shadow_unsupported = false;
             bool shadow_receive = false; ///< Explicit textured world-space shadow-receiving variant.
+            /// Internal/test-only receiver exclusion request carried into the
+            /// per-instance material row. Public SetBatchCardShadowProxy still
+            /// rejects exclude_self=true; default false preserves behavior.
+            bool shadow_exclude_self = false;
             bool draw_ready = false;
             bool enabled = true;
             ShadowCasterSnapshot shadow_snapshot{};

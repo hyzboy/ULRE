@@ -733,7 +733,8 @@ uint emit_bucket_instance(const uint blk,
         MtlRow(material_id,
                texture_id,
                entity.shadow_bias_multiplier,
-               entity.shadow_receive == 0u ? 1u : 0u,
+               (entity.shadow_receive == 0u ? 1u : 0u)
+                   | ((entity.shadow_receive >> 1u) << 1u),
                uint(shadow_owner & uint64_t(0xFFFFFFFF)),
                uint(shadow_owner >> uint64_t(32)));
 

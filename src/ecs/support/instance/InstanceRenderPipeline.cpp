@@ -1733,7 +1733,8 @@ namespace hgl::ecs
                                 : batch.GetInstanceShadowOwner(n));
                         ::hgl::mtl::MaterialInstanceAddresses row{};
                         row.shadow_bias_multiplier = 1.0f;
-                        row.shadow_flags = 0u;
+                        row.shadow_flags = record.shadow_exclude_self
+                            ? uint32_t(::hgl::mtl::kMaterialShadowFlagExcludeSelf) : 0u;
                         row.shadow_owner_lo = static_cast<uint32_t>(owner & 0xFFFFFFFFu);
                         row.shadow_owner_hi = static_cast<uint32_t>(owner >> 32u);
                         material_rows_.Add(row);

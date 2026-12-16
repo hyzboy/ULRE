@@ -230,8 +230,14 @@ namespace hgl::ecs
                 // 段一：CPU 真值（行字节归一式 = 唯一出处；与 collect 事实上行点同一套自由函数）
                 const Entity *owner = alive_owner_[entity_index];
                 const float bias_for_row = NormalizeShadowBiasToRow(GetShadowBiasMultiplier(owner));
-                const uint32_t flags_for_row = CanReceiveShadow(owner) ? 0u
+                const bool can_receive = CanReceiveShadow(owner);
+                const bool exclude_self = can_receive && GetShadowExcludeSelfRequest(owner);
+                uint32_t flags_for_row = can_receive ? 0u
                     : uint32_t(::hgl::mtl::kMaterialShadowFlagNoReceive);
+                if (exclude_self)
+                    flags_for_row |= uint32_t(::hgl::mtl::kMaterialShadowFlagExcludeSelf);
+                const uint32_t receive_fact_for_row = can_receive
+                    ? (1u | (exclude_self ? 2u : 0u)) : 0u;
 
                 const bool nondefault = (flags_for_row != 0u) || (bias_for_row != 1.0f);
 
@@ -254,9 +260,13 @@ namespace hgl::ecs
                 const uint64_t expected_owner = ::hgl::scene::render::MakeShadowOwnerIdFromEntity(
                     EntityID(entity_index, row->entity_generation),
                     context_->GetShadowOwnerWorldDomain());
+                const uint32_t row_shadow_flags =
+                    (row->shadow_receive == 0u
+                        ? uint32_t(::hgl::mtl::kMaterialShadowFlagNoReceive) : 0u)
+                    | ((row->shadow_receive >> 1u) << 1u);
                 if (row->shadow_bias_multiplier != bias_for_row
-                 || (row->shadow_receive == 0u ? ::hgl::mtl::kMaterialShadowFlagNoReceive : 0u)
-                 != flags_for_row
+                 || row->shadow_receive != receive_fact_for_row
+                 || row_shadow_flags != flags_for_row
                  || mtl_rows[r].shadow_bias_multiplier != bias_for_row
                  || mtl_rows[r].shadow_flags != flags_for_row
                  || actual_owner != expected_owner)
@@ -269,7 +279,7 @@ namespace hgl::ecs
                                     bias_for_row, row->shadow_bias_multiplier,
                                     mtl_rows[r].shadow_bias_multiplier,
                                     flags_for_row,
-                                    row->shadow_receive == 0u ? 1u : 0u,
+                                    row_shadow_flags,
                                     mtl_rows[r].shadow_flags);
                     if (actual_owner != expected_owner && bad < 5)
                         GLogWarning(u8"[CPUCullReferenceSystem] shadow owner mismatch: batch=%u r=%u idx=%u expected=0x%llX actual=0x%llX",

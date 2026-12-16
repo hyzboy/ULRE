@@ -7,6 +7,8 @@
 // @ulre uses surface_interface
 // @ulre uses bindless_textures
 // @ulre uses scene_ubo
+// @ulre uses shadow_poisson
+// @ulre uses shadow_owner_sampling
 // @ulre sampler_reference ShadowPCF
 // @ulre end
 
