@@ -482,8 +482,9 @@ private:
         scene_bound_radius_ = 0.5f * std::sqrt(dx*dx + dy*dy + dz*dz);
     }
 
-    void ApplyCameraEnvOverrides(hgl::ecs::CameraComponent *camera)
+    void ApplyCameraEnvOverrides()
     {
+        auto *camera = (ecs_context && camera_entity) ? ecs_context->GetOrCreateCamera(camera_entity) : nullptr;
         if (!camera)
             return;
 
@@ -505,8 +506,9 @@ private:
     }
 
     /// 按当前场景包围球取景；同时把中心/半径记进相机，F 键可随时重新聚焦
-    bool ApplyModelFraming(hgl::ecs::CameraComponent *camera)
+    bool ApplyModelFraming()
     {
+        auto *camera = (ecs_context && camera_entity) ? ecs_context->GetOrCreateCamera(camera_entity) : nullptr;
         if (!camera || scene_bound_radius_ <= 0.0f)
             return false;
 
@@ -531,14 +533,14 @@ private:
         // 先绑定视口，取景距离才能按实际投影宽高比计算
         camera->viewport_info = GetViewportInfo();
 
-        if (!ApplyModelFraming(camera))
+        if (!ApplyModelFraming())
         {
             // 异步加载尚未得到包围盒：先保持旧默认，骨架到位后再取景
             camera->target   = math::Vector3f(0.0f, 0.0f, 0.0f);
             camera->distance = 8.0f;
         }
 
-        ApplyCameraEnvOverrides(camera);
+        ApplyCameraEnvOverrides();
         camera->matrix_dirty = true;
 
         return true;
@@ -562,8 +564,8 @@ private:
         if (camera->user_controlled)
             return;
 
-        ApplyModelFraming(camera);
-        ApplyCameraEnvOverrides(camera);
+        ApplyModelFraming();
+        ApplyCameraEnvOverrides();
         camera->matrix_dirty = true;
     }
 
