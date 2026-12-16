@@ -1815,6 +1815,14 @@ if(BUILD_TESTING)
         PROPERTIES LABELS "ecs;render;gpu;offscreen;multiwindow" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 
     add_test(
+        NAME TestMultiviewIsolationGPU
+        COMMAND TestMultiviewIsolationGPU
+        WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(
+        TestMultiviewIsolationGPU
+        PROPERTIES LABELS "ecs;render;gpu;offscreen;multiview" TIMEOUT 180 RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+
+    add_test(
         NAME TestCardShadowGPU
         COMMAND TestCardShadowGPU
         WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
