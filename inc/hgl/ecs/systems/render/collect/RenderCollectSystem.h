@@ -62,13 +62,16 @@ namespace hgl::ecs
         /// P1：每帧一次的资格判定与统计（只观测，**不跳过任何逻辑**）。
         void ObserveCollectCacheEligibility();
 
+        /// 最近一次见到的 RT 附件绑定修订号。
+        uint64_t observed_texture_binding_revision = 0;
+
         /// P3：主帧收集快路径。
         ///
         /// 返回 true = 本 pass 已完成全部收集工作（调用方**必须立即 return**）；
         /// false = 未接管（任何一条前提不成立，或过程中发现不一致而主动回退），
         /// 调用方照原样跑完整收集。回退时不会留下半成品：`cache` 里已建的项会被
         /// 清掉，已发布的事实行写的都是权威值（完整路径会再写一遍同样的值）。
-        bool TryCachedMainFrameCollect(bool ambient_provider_changed);
+        bool TryCachedMainFrameCollect(bool ambient_provider_changed, bool texture_binding_changed);
 
         /// 发布一个已装配图元的**全部权威事实**。
         ///

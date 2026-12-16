@@ -1190,12 +1190,21 @@ TextureHandle TextureManager::GetOrCreateRenderTargetAsset(const OSString &targe
 
 int TextureManager::BindRenderTargetTextures(const OSString &target,vk::Texture *texture,const OSString &attachment)
 {
-    return texture_asset_table.BindRenderTarget(target,texture,attachment);
+    const int count = texture_asset_table.BindRenderTarget(target,texture,attachment);
+
+    if(count>0)
+        ++render_target_binding_revision;
+
+    return count;
 }
 
 void TextureManager::UnbindRenderTargetTextures(const OSString &target)
 {
+    if(target.IsEmpty())
+        return;
+
     texture_asset_table.UnbindRenderTarget(target);
+    ++render_target_binding_revision;
 }
 
 int TextureManager::MarkRenderTargetContentReady(const OSString &target)

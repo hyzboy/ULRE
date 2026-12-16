@@ -29,6 +29,7 @@
 #include<hgl/scene/mesh/GeometryDataBuffer.h>
 #include<hgl/scene/core/GraphicsContext.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
+#include<hgl/scene/module/TextureManager.h>
 #include<hgl/scene/module/SSBOBufferRegistry.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/scene/ssbo/ModelTemplateRows.h>
@@ -417,6 +418,20 @@ namespace hgl::ecs
             ambient_provider_changed = materialization.UpdateAmbientProvider(ambient_provider_hash);
         }
 
+        bool texture_binding_changed = false;
+        if (auto *gc = world->Environment().GetGraphicsContext())
+        {
+            if (auto *tm = gc->GetTextureManager())
+            {
+                const uint64_t revision = tm->GetRenderTargetBindingRevision();
+                texture_binding_changed = observed_texture_binding_revision != revision;
+                observed_texture_binding_revision = revision;
+            }
+        }
+
+        if (texture_binding_changed)
+            materialization.BumpEpoch();
+
         // P1-1: Global frame-level materialize gating.
         //
         // PrepareActivePlanResources and MaterializeRecipeRowsForPrimitive are
@@ -445,7 +460,7 @@ namespace hgl::ecs
         // P3：主帧收集快路径。命中即本 pass 的收集工作**全部完成** ⇒ 直接返回。
         // 未命中（任一前提不成立，或中途发现不一致而主动回退）⇒ 照原样跑完整收集，
         // 回退路径不留下任何半成品（见 `TryCachedMainFrameCollect` 的契约）。
-        if (TryCachedMainFrameCollect(ambient_provider_changed))
+        if (TryCachedMainFrameCollect(ambient_provider_changed, texture_binding_changed))
             return;
 
         PreparePrimitiveTemplates(primitives, active_mobility_filter, ambient_provider_changed, preparation);

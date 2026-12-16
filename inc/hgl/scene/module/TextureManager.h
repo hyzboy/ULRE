@@ -60,6 +60,9 @@ private:
     /// 按文件名 / 数组 URI / (target,attachment) 三种口径去重，明细见该类。
     TextureAssetTable texture_asset_table{this};
 
+    /// RT 附件重绑（创建/重建/销毁）的单调修订号：材质侧据此重取 bindless 句柄。
+    uint64_t render_target_binding_revision = 0;
+
     /**
      * 设备属性的寿命令牌：用途证据门用它取得索引。
      *
@@ -485,6 +488,9 @@ public: // TextureAsset
 
     /// 附件纹理即将销毁：把所有相关句柄退回 `MetaOnly`
     void UnbindRenderTargetTextures(const OSString &target);
+
+    /// RT 附件绑定修订号：变化后引用 `rt:` 纹理的材质必须重新物化绑定。
+    uint64_t GetRenderTargetBindingRevision()const{return render_target_binding_revision;}
 
     /**
      * 生产方声明「这个 RenderTarget 的内容已经画出来了」：把该目标下所有句柄的内容

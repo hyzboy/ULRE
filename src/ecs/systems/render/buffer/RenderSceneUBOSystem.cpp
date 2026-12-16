@@ -250,8 +250,14 @@ namespace hgl::ecs
             return 0;
 
         const uint32_t handle = bindless_mgr->RegisterTexture(tex);
-        if (handle != 0)
-            materialization_resource_handles.Add(AnsiString(rid.c_str()), handle);
+        if (handle == 0)
+            return 0;
+
+        const AnsiString key(rid.c_str());
+        if (uint32_t *existing = materialization_resource_handles.GetValuePointer(key))
+            *existing = handle;
+        else
+            materialization_resource_handles.Add(key, handle);
 
         return handle;
     }

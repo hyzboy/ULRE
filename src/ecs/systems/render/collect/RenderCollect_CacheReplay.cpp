@@ -20,7 +20,8 @@ namespace hgl::ecs
 {
     using namespace hgl::ecs::detail::render_collect;
 
-    bool RenderCollectSystem::TryCachedMainFrameCollect(const bool ambient_provider_changed)
+    bool RenderCollectSystem::TryCachedMainFrameCollect(const bool ambient_provider_changed,
+                                                        const bool texture_binding_changed)
     {
         if (!world)
             return false;
@@ -34,6 +35,10 @@ namespace hgl::ecs
 
         // ── 前提②：天光算法没热切（provider 变 ⇒ program 身份变 ⇒ 材质链必须重跑）──
         if (ambient_provider_changed)
+            return false;
+
+        // ── 前提②b：RT 附件没重绑（重建后纹理指针变化 ⇒ bindless 与纹例行必须重物化）──
+        if (texture_binding_changed)
             return false;
 
         // ── 前提③：上一帧主帧收集是稳态（无任何实例在等流式资源 / 重试失败）──
