@@ -17,7 +17,9 @@
 #include<hgl/scene/RootAddressPush.h>
 #include<hgl/scene/ubo/GlobalAddresses.h>
 #include<hgl/scene/render/InstanceTransformMath.h>
+#include<hgl/scene/render/InstanceVisibilityContract.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
+#include<hgl/graph/CameraInfo.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/mtl/MaterialResolver.h>
 #include <hgl/mtl/ScenePassProfileResolver.h>
@@ -130,6 +132,18 @@ namespace hgl::ecs
             recipe.domain = ::hgl::mtl::MaterialDomain::StandardOpaque;
             recipe.recipe_name = "Instance.ShadowOpaque";
             return recipe;
+        }
+
+        void GetPrimitiveLocalBounds(InstancePrimitiveType primitive,
+                                     glm::vec3 &out_min, glm::vec3 &out_max)
+        {
+            out_min = glm::vec3(-1.0f, 0.0f, -1.0f);
+            out_max = glm::vec3(1.0f, 0.0f, 1.0f);
+            if (primitive == InstancePrimitiveType::Cube)
+            {
+                out_min = glm::vec3(-1.0f);
+                out_max = glm::vec3(1.0f);
+            }
         }
 
         ::hgl::mtl::MaterialRecipe MakeInstanceMaterialRecipe(bool textured)
@@ -600,6 +614,19 @@ namespace hgl::ecs
         }
     }
 
+    bool InstanceRenderPipeline::SetSmallObjectCulling(const SmallObjectCullingConfig &config)
+    {
+        auto valid_threshold = [](bool enabled, float value) {
+            return !enabled || (std::isfinite(value) && value > 0.0f);
+        };
+        if (!valid_threshold(config.color_enabled, config.color_min_projected_pixels)
+         || !valid_threshold(config.shadow_enabled, config.shadow_min_shadow_pixels))
+            return false;
+        small_object_culling_ = config;
+        ++shadow_caster_revision_;
+        return true;
+    }
+
     uint64_t InstanceRenderPipeline::GetShadowCasterRevision()
     {
         for (int i = 0; i < batches_.GetCount(); ++i)
@@ -670,6 +697,18 @@ namespace hgl::ecs
 
         scene::TextureManager *tex_mgr = gc->GetTextureManager();
         vk::BindlessTextureManager *bindless = gc->GetBindlessTextureManager();
+        auto *rt = context_->Environment().GetRenderTarget();
+        vk::RenderPass *active_pass = rt ? rt->GetRenderPass() : nullptr;
+        const bool shadow_pass = active_pass && active_pass->GetColorCount() == 0
+                              && context_->Runner().PassScope().IsShadowMapPass();
+        const auto *camera_info = context_->GetActiveCameraInfo();
+        const auto *viewport = rt ? rt->GetViewportInfo() : nullptr;
+        const bool cull_enabled = shadow_pass
+            ? small_object_culling_.shadow_enabled
+            : small_object_culling_.color_enabled;
+        const float min_pixels = shadow_pass
+            ? small_object_culling_.shadow_min_shadow_pixels
+            : small_object_culling_.color_min_projected_pixels;
 
         bool any_visible = false;
         for (uint32_t i = 0; i < active_batches; ++i)
@@ -762,12 +801,91 @@ namespace hgl::ecs
             if (!batch.GetGPUAddress(buffer_manager_, instance_addr, frame_slot))
                 continue;
 
+            const scene::ssbo::InstanceTransformBatchConfig &cfg = batch.GetConfig();
+            uint64_t draw_addr = instance_addr;
+            BufferHandle draw_handle = batch.GetGPUBufferHandle(frame_slot);
+            uint32_t draw_count = batch.GetUploadedCount(frame_slot);
+            if (cull_enabled && SupportsShadowCasting(cfg) && camera_info && viewport)
+            {
+                if (shadow_pass)
+                    ++culling_stats_.shadow_passes;
+                else
+                    ++culling_stats_.color_passes;
+
+                glm::vec3 local_min, local_max;
+                GetPrimitiveLocalBounds(record.primitive, local_min, local_max);
+                compact_rows_.Clear();
+                const scene::ssbo::InstanceTransformRow *rows = batch.GetRows();
+                const uint32_t source_count = batch.GetInstanceCount();
+                const float viewport_w = static_cast<float>(viewport->GetViewportWidth());
+                const float viewport_h = static_cast<float>(viewport->GetViewportHeight());
+                auto below_threshold = [&](const scene::render::InstanceWorldBounds &bounds) {
+                    float projected_px = 0.0f;
+                    return bounds.valid
+                        && scene::render::ComputeConservativeProjectedPixelSize(
+                               bounds, camera_info->vp, camera_info->projection,
+                               viewport_w, viewport_h, projected_px)
+                        && projected_px < min_pixels;
+                };
+
+                for (uint32_t src = 0u; src < source_count; ++src)
+                {
+                    const scene::render::InstanceWorldBounds bounds =
+                        scene::render::ComputeWorldBounds(local_min, local_max, rows[src]);
+                    ++culling_stats_.linear_instance_tests;
+                    if (below_threshold(bounds))
+                    {
+                        ++culling_stats_.instances_culled;
+                        continue;
+                    }
+                    compact_rows_.Add(rows[src]);
+                }
+                culling_stats_.instances_submitted += static_cast<uint64_t>(compact_rows_.GetCount());
+                if (compact_rows_.IsEmpty())
+                    continue;
+
+                const uint32_t compact_count = static_cast<uint32_t>(compact_rows_.GetCount());
+                if (compact_count != draw_count)
+                {
+                    BufferHandle &compact = record.compact_slots[frame_slot];
+                    if (!compact.IsValid())
+                    {
+                        const vk::BufferUsageFlags usage =
+                            vk::BufferUsageFlagBits::eStorageBuffer
+                            | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+                        compact = buffer_manager_->CreateDeviceBuffer(
+                            usage,
+                            static_cast<VkDeviceSize>(batch.GetCapacity())
+                                * sizeof(scene::ssbo::InstanceTransformRow),
+                            nullptr,
+                            vk::BufferAllocPolicy::Auto,
+                            vk::SharingMode::Exclusive);
+                    }
+                    if (compact.IsValid()
+                     && buffer_manager_->WriteDeviceBuffer(
+                            compact, compact_rows_.GetData(), 0u,
+                            compact_count * static_cast<uint32_t>(sizeof(scene::ssbo::InstanceTransformRow))))
+                    {
+                        const uint64_t compact_addr =
+                            buffer_manager_->GetDeviceBufferAddressAligned16(compact).Resolve();
+                        if (compact_addr != 0u)
+                        {
+                            draw_addr = compact_addr;
+                            draw_handle = compact;
+                            draw_count = compact_count;
+                        }
+                    }
+                }
+            }
+            record.draw_instance_handle = draw_handle;
+            record.draw_instance_addr = draw_addr;
+            record.draw_instance_count = draw_count;
+
             const uint64_t pos_addr = device_->GetBufferDeviceAddressAligned16(pos_vab->GetVkBuffer());
             const uint64_t color_addr = device_->GetBufferDeviceAddressAligned16(color_vab->GetVkBuffer());
             const uint64_t uv_addr = device_->GetBufferDeviceAddressAligned16(uv_vab->GetVkBuffer());
             const uint32_t vertex_count = static_cast<uint32_t>(geometry->GetVertexCount());
 
-            const scene::ssbo::InstanceTransformBatchConfig &cfg = batch.GetConfig();
             ::hgl::mtl::MeshDrawParams row{};
             row.vertex_count = vertex_count;
             row.data_vertex_count = vertex_count;
@@ -777,7 +895,7 @@ namespace hgl::ecs
             row.addr_position = pos_addr;
             row.addr_uv = uv_addr;
             row.addr_color = color_addr;
-            row.addr_instance_transforms = instance_addr;
+            row.addr_instance_transforms = draw_addr;
             // Low 3 bits carry orientation enum, bit 3 carries FixedPixelSize.
             // Shader variants are selected by program key; these bits are diagnostic.
             row.instance_transform_flags = (static_cast<uint32_t>(cfg.orientation) & 7u)
@@ -794,7 +912,7 @@ namespace hgl::ecs
                 continue;
 
             if (textured)
-                bindings[i] = { instance_addr, texture_handle, layer_count };
+                bindings[i] = { draw_addr, texture_handle, layer_count };
 
             commands[i].geometry_id = record.draw_param_row_id;
             commands[i].first_instance = 0u;
@@ -852,11 +970,11 @@ namespace hgl::ecs
             if (frame_slot >= ring_slots)
                 continue;
 
-            // Host writes happen in RunBuild before this frame's vkQueueSubmit; Vulkan's
-            // queue submission makes them available to device reads. The ring guarantees
-            // prev-frame fence completion already retired reads of this frame slot.
-            const BufferHandle instance_handle = record.batch.GetGPUBufferHandle(frame_slot);
-            if (!instance_handle.IsValid())
+            // The build step has already resolved the compacted visible row buffer
+            // (or the full raw buffer when no instances were removed).
+            const BufferHandle instance_handle = record.draw_instance_handle;
+            if (!instance_handle.IsValid() || record.draw_instance_count == 0u
+             || record.draw_instance_addr == 0u)
                 continue;
 
             scene::Geometry *geometry = geometries_[static_cast<uint32_t>(record.primitive)];
@@ -910,9 +1028,6 @@ namespace hgl::ecs
                                                          "Instance:texture_binding"))
                 continue;
 
-            uint64_t instance_addr = 0u;
-            if (!record.batch.GetGPUAddress(buffer_manager_, instance_addr, frame_slot))
-                continue;
             vk::BufferBorrow instance_borrow = buffer_manager_->BorrowDeviceBuffer(instance_handle);
             if (!instance_borrow)
                 continue;
@@ -936,7 +1051,7 @@ namespace hgl::ecs
                 nullptr, nullptr, nullptr, active_cam_row,
                 ring_row * sizeof(::hgl::mtl::MeshDrawCommand));
 
-            const uint32_t instance_count = record.batch.GetUploadedCount(frame_slot);
+            const uint32_t instance_count = record.draw_instance_count;
             if (instance_count == 0u)
                 continue;
 
@@ -977,6 +1092,16 @@ namespace hgl::ecs
             if (!record)
                 continue;
 
+            if (buffer_manager_)
+            {
+                for (BufferHandle &compact : record->compact_slots)
+                {
+                    if (!compact.IsValid())
+                        continue;
+                    buffer_manager_->ReleaseDeviceBuffer(compact);
+                    compact = BufferHandle{};
+                }
+            }
             if (buffer_manager_ && record->batch.HasGPUResource())
                 record->batch.ReleaseGPU(buffer_manager_, "InstanceRenderPipeline shutdown");
             if (pool && record->draw_param_row_id != 0u)

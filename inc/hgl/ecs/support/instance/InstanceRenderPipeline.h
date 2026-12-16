@@ -39,6 +39,14 @@ namespace hgl::ecs
         static const AnsiString kName;
         static constexpr uint32_t kMaxInstanceBatches = 256u;
 
+        struct SmallObjectCullingConfig
+        {
+            bool color_enabled = false;
+            float color_min_projected_pixels = 0.0f;
+            bool shadow_enabled = false;
+            float shadow_min_shadow_pixels = 0.0f;
+        };
+
         struct BatchRecord
         {
             scene::InstanceBatch batch;
@@ -59,6 +67,21 @@ namespace hgl::ecs
             uint64_t shadow_seen_revision = 0u;
             uint64_t shadow_seen_generation = 0u;
             bool shadow_seen_enabled = false;
+            BufferHandle compact_slots[scene::InstanceBatch::kGPURingSlotCount]{};
+            BufferHandle draw_instance_handle{};
+            uint64_t draw_instance_addr = 0u;
+            uint32_t draw_instance_count = 0u;
+        };
+
+        struct CullingStats
+        {
+            uint64_t color_passes = 0u;
+            uint64_t shadow_passes = 0u;
+            uint64_t nodes_visited = 0u;
+            uint64_t leaf_instance_tests = 0u;
+            uint64_t linear_instance_tests = 0u;
+            uint64_t instances_submitted = 0u;
+            uint64_t instances_culled = 0u;
         };
 
     private:
@@ -85,6 +108,9 @@ namespace hgl::ecs
         ModeResources modes_[kTransformModeCount][2]; // [transform mode][0=VertexColor, 1=Texture2DArray]
         ModeResources shadow_modes_[2]; // World + World only; [0=VertexColor, 1=Texture2DArray]
         ::hgl::mtl::MaterialPipelineConfig shadow_pipeline_config_{};
+        SmallObjectCullingConfig small_object_culling_{};
+        CullingStats culling_stats_{};
+        ValueArray<scene::ssbo::InstanceTransformRow> compact_rows_;
         uint64_t shadow_caster_revision_ = 1u;
         ManagedArray<BatchRecord> batches_;
 
@@ -139,6 +165,14 @@ namespace hgl::ecs
         /// Publishes a revision whenever any batch's shadow-relevant state changes.
         /// Must be queried before CSM decides static cache reuse for the frame.
         uint64_t GetShadowCasterRevision();
+
+        /// Color and shadow small-object thresholds are independent and disabled
+        /// by default. Enabled thresholds must be finite and strictly positive.
+        bool SetSmallObjectCulling(const SmallObjectCullingConfig &config);
+        const SmallObjectCullingConfig &GetSmallObjectCulling() const { return small_object_culling_; }
+
+        const CullingStats &GetCullingStats() const { return culling_stats_; }
+        void ResetCullingStats() { culling_stats_ = CullingStats{}; }
     };
 }//namespace hgl::ecs
 

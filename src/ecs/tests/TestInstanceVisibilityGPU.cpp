@@ -1,0 +1,203 @@
+#include <hgl/app/AppFramework.h>
+#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/core/DefaultSystems.h>
+#include <hgl/ecs/core/entity/Entity.h>
+#include <hgl/ecs/components/CameraControlMode.h>
+#include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/ssbo/InstanceTransform.h>
+#include <hgl/vk/VKRenderTarget.h>
+#include <hgl/vk/VKTextureReadback.h>
+#include <hgl/world/assembly/OffscreenWorld.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+#include <hgl/type/Smart.h>
+
+using namespace hgl;
+using namespace hgl::app;
+using namespace hgl::ecs;
+using namespace hgl::scene;
+using namespace hgl::vk;
+using namespace hgl::world;
+
+namespace
+{
+    bool Check(bool value, const char *message)
+    {
+        if (!value)
+            GLogError("[InstanceVisibilityGPU] %s", message);
+        return value;
+    }
+
+    struct HalfCounts
+    {
+        uint32_t left = 0u;
+        uint32_t right = 0u;
+    };
+
+    bool CountChangedHalves(IRenderTarget *target, uint32_t width, uint32_t height, HalfCounts &out)
+    {
+        ValueArray<uint8_t> pixels;
+        TextureReadbackInfo info;
+        if (!Check(ReadbackColorTarget(target, pixels, 0, &info), "color readback failed")
+         || !Check(info.valid && info.width == width && info.height == height
+                   && info.pixel_size >= 3
+                   && pixels.GetCount() >= info.row_pitch * info.height,
+                   "unexpected readback dimensions"))
+            return false;
+
+        const uint8_t *data = pixels.GetData();
+        const uint8_t *bg = data;
+        for (uint32_t y = 0; y < height; ++y)
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                const uint8_t *p = data + y * info.row_pitch + x * info.pixel_size;
+                if (p[0] == bg[0] && p[1] == bg[1] && p[2] == bg[2])
+                    continue;
+                if (x < width / 2)
+                    ++out.left;
+                else
+                    ++out.right;
+            }
+        return true;
+    }
+}
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestInstanceVisibilityGPU"));
+    AppFramework app(OS_TEXT("TestInstanceVisibilityGPU"));
+    if (!app.Init(128, 128))
+    {
+        GLogWarning("[InstanceVisibilityGPU] no Vulkan device or window; skipping");
+        (void)app.Close();
+        return 77;
+    }
+
+    bool ok = true;
+    {
+        auto *graphics = app.GetECSContext()->Environment().GetGraphicsContext();
+        OffscreenWorldDesc desc;
+        desc.width = 128;
+        desc.height = 128;
+        desc.name = "InstanceVisibilityProbe";
+        desc.resource_prefix = "InstanceVisibilityProbe";
+        desc.has_depth = false;
+        AutoDelete<OffscreenWorld> offscreen(
+            OffscreenWorld::Create(graphics, app.GetECSContext(), desc).release());
+        ok = Check(offscreen && offscreen->GetRenderTarget(), "offscreen world creation failed");
+
+        InstanceRenderPipeline *pipeline = nullptr;
+        uint32_t batch_index = UINT32_MAX;
+        if (ok)
+        {
+            ECSContext *world = offscreen->GetWorld();
+            IRenderTarget *rt = offscreen->GetRenderTarget();
+            EnsureCoreEcsSystems(world, rt);
+            Entity *entity = world->CreateEntity<Entity>("VisibilityCamera");
+            auto *camera = entity ? world->GetOrCreateCamera(entity) : nullptr;
+            ok = Check(camera != nullptr, "camera creation failed");
+            if (camera)
+            {
+                camera->control_mode = CameraControlMode::Free;
+                camera->custom_matrices = true;
+                camera->position = math::Vector3f(0.0f, -10.0f, 0.0f);
+                camera->forward = math::Vector3f(0.0f, 1.0f, 0.0f);
+                camera->world_up = math::Vector3f(0.0f, 0.0f, 1.0f);
+                camera->custom_view = math::LookAtMatrix(camera->position,
+                                                         math::Vector3f(0.0f, 0.0f, 0.0f),
+                                                         camera->world_up);
+                camera->custom_projection = math::OrthoMatrix(-5.0f, 5.0f, -5.0f, 5.0f, 0.1f, 100.0f);
+                camera->is_main_camera = true;
+                camera->matrix_dirty = true;
+                camera->viewport_info = rt->GetViewportInfo();
+            }
+
+            pipeline = dynamic_cast<InstanceRenderPipeline *>(
+                world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+            ok = Check(pipeline != nullptr, "instance pipeline missing") && ok;
+            if (pipeline)
+            {
+                ssbo::InstanceTransformBatchConfig config;
+                config.orientation = ssbo::InstanceOrientationMode::World;
+                config.size = ssbo::InstanceSizeMode::World;
+                batch_index = pipeline->CreateBatch(config, 2, "VisibilityProbe");
+                InstanceBatch *batch = pipeline->GetBatch(batch_index);
+                ssbo::InstanceTransformRow tiny;
+                tiny.position[0] = -2.0f;
+                tiny.scale[0] = tiny.scale[1] = tiny.scale[2] = 0.3f;
+                ssbo::InstanceTransformRow large;
+                large.position[0] = 2.0f;
+                large.scale[0] = large.scale[1] = large.scale[2] = 1.5f;
+                ok = Check(batch
+                        && batch->AddInstance(tiny) == 0u
+                        && batch->AddInstance(large) == 1u,
+                        "instance batch creation failed") && ok;
+            }
+        }
+
+        if (ok)
+        {
+            const auto &initial = pipeline->GetSmallObjectCulling();
+            ok = Check(!initial.color_enabled && !initial.shadow_enabled,
+                       "culling must be disabled by default") && ok;
+
+            InstanceRenderPipeline::SmallObjectCullingConfig cull;
+            cull.color_enabled = true;
+            cull.color_min_projected_pixels = 15.0f;
+            ok = Check(pipeline->SetSmallObjectCulling(cull), "valid culling config rejected") && ok;
+
+            InstanceRenderPipeline::SmallObjectCullingConfig invalid = cull;
+            invalid.color_min_projected_pixels = 0.0f;
+            ok = Check(!pipeline->SetSmallObjectCulling(invalid), "zero threshold accepted") && ok;
+            invalid = cull;
+            invalid.shadow_enabled = true;
+            invalid.shadow_min_shadow_pixels = NAN;
+            ok = Check(!pipeline->SetSmallObjectCulling(invalid), "NaN shadow threshold accepted") && ok;
+
+            for (uint32_t i = 0; i < 3; ++i)
+                offscreen->Render(0.016f);
+            HalfCounts filtered;
+            ok = Check(CountChangedHalves(offscreen->GetRenderTarget(), 128, 128, filtered),
+                       "filtered readback failed") && ok;
+            ok = Check(filtered.left == 0u && filtered.right > 32u,
+                       "threshold did not remove only the non-contiguous tiny source instance") && ok;
+
+            pipeline->ResetCullingStats();
+            offscreen->Render(0.016f);
+            const auto linear_stats = pipeline->GetCullingStats();
+            ok = Check(linear_stats.linear_instance_tests == 2u
+                    && linear_stats.instances_culled == 1u
+                    && linear_stats.instances_submitted == 1u,
+                       "linear reference statistics unexpected") && ok;
+
+            cull.color_enabled = false;
+            cull.shadow_enabled = true;
+            cull.shadow_min_shadow_pixels = 100.0f;
+            ok = Check(pipeline->SetSmallObjectCulling(cull), "shadow-only config rejected") && ok;
+            offscreen->Render(0.016f);
+            HalfCounts color_unaffected;
+            ok = Check(CountChangedHalves(offscreen->GetRenderTarget(), 128, 128, color_unaffected),
+                       "unfiltered readback failed")
+              && Check(color_unaffected.left > 32u && color_unaffected.right > 32u,
+                       "shadow threshold affected color visibility") && ok;
+        }
+
+        const auto prepared = app.PrepareClose();
+        ok = Check(prepared.status == DeviceCloseStatus::GatePrepared,
+                   "application failed to prove quiescence") && ok;
+        if (offscreen)
+        {
+            AnsiString reason;
+            if (!offscreen->DestroyDependents(reason))
+            {
+                GLogError("[InstanceVisibilityGPU] close failed: %s", reason.c_str());
+                offscreen.Discard();
+                ok = false;
+            }
+        }
+    }
+
+    ok = Check(app.Close().IsTerminalSuccess(), "application close failed") && ok;
+    return ok ? 0 : 1;
+}

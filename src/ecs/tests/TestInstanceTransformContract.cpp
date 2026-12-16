@@ -4,6 +4,7 @@
 #include<hgl/scene/ssbo/InstanceTransform.h>
 #include<hgl/log/Log.h>
 #include<hgl/log/Logger.h>
+#include<glm/gtc/matrix_transform.hpp>
 
 using namespace hgl;
 using namespace hgl::scene;
@@ -176,6 +177,7 @@ static void TestTextureLayerValidation()
 }
 
 static bool NearV3(const glm::vec3 &a, const glm::vec3 &b, float eps);
+static bool Near(float a, float b, float eps);
 
 static void TestVisibilityContract()
 {
@@ -214,6 +216,31 @@ static void TestVisibilityContract()
     const uint32_t out_of_range[] = { 0u, 8u };
     CHECK(ValidateInstanceIdMap(out_of_range, 2u, 8u) == InstanceIdMapStatus::SourceOutOfRange);
     CHECK(ValidateInstanceIdMap(sparse, 1u, 0u) == InstanceIdMapStatus::InvalidSourceCount);
+
+    const InstanceWorldBounds cube = ComputeWorldBounds(
+        glm::vec3(-1.0f), glm::vec3(1.0f), InstanceTransformRow{});
+    const glm::mat4 ortho = glm::ortho(-5.0f, 5.0f, -5.0f, 5.0f, -10.0f, 10.0f);
+    float ortho_px = 0.0f;
+    CHECK(ComputeConservativeProjectedPixelSize(cube, ortho, ortho, 100.0f, 80.0f, ortho_px));
+    CHECK(Near(ortho_px, 20.0f, 1e-3f));
+    const glm::mat4 view = glm::lookAt(glm::vec3(0.0f, -10.0f, 0.0f),
+                                       glm::vec3(0.0f, 0.0f, 0.0f),
+                                       glm::vec3(0.0f, 0.0f, 1.0f));
+    const glm::mat4 persp = glm::perspective(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+    float near_px = 0.0f;
+    float far_px = 0.0f;
+    CHECK(ComputeConservativeProjectedPixelSize(cube, persp * view, persp, 100.0f, 100.0f, near_px));
+    CHECK(near_px > 4.0f);
+    InstanceWorldBounds far_bounds = cube;
+    far_bounds.min.y += 10.0f;
+    far_bounds.max.y += 10.0f;
+    CHECK(ComputeConservativeProjectedPixelSize(far_bounds, persp * view, persp, 100.0f, 100.0f, far_px));
+    CHECK(far_px > 0.0f && far_px < near_px);
+    InstanceWorldBounds behind = cube;
+    behind.min.y = -30.0f;
+    behind.max.y = -20.0f;
+    CHECK(!ComputeConservativeProjectedPixelSize(behind, persp * view, persp, 100.0f, 100.0f, far_px));
+    CHECK(!ComputeConservativeProjectedPixelSize(cube, ortho, ortho, 0.0f, 80.0f, ortho_px));
 
     InstanceVisibilityKey color;
     color.kind = InstanceVisibilityKind::Color;

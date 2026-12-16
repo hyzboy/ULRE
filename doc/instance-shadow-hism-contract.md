@@ -44,6 +44,13 @@
 - 阴影 pass 使用现有 `PassScope::mobility_filter`：静态批次作为静态 caster，动态批次按现有 CSM 过滤。`GetShadowCasterRevision()` 扫描批次数据版本/generation/启停及纹理绑定，`MainLightShadowSystem` 在控制更新前消费变化并使静态级联缓存失效。
 - `TestInstanceShadowGPU` 在真实 Vulkan 主窗口路径验证：静态 Cube 实例写入级联深度；禁用后旧深度清除；重新启用后深度恢复；同时运行 `TestOffscreenColorOnlyGPU` 验证纯颜色离屏实例回归。
 
+## 阶段 C：线性小物体可见性
+
+- `SmallObjectCullingConfig` 的颜色/阴影开关及阈值独立，默认均关闭；阈值必须有限且严格大于 0。颜色按当前观察相机与 viewport 的保守投影像素上界判断；阴影按当前 shadow pass 光源相机与级联目标分辨率的保守投影像素上界判断，属于明确的质量近似（不保证低角度接收面阴影视觉等价）。
+- 仅 World 朝向 + World 尺寸批次启用尺寸剔除；近裁剪/背向/无效矩阵等无法证明的投影保守保留。阈值使用单阈值，暂不提供时序迟滞/淡变。
+- 筛选结果为紧凑实例行并写入本帧槽的独立 buffer，draw 参数与纹理绑定共享同一紧凑地址，避免 `gl_InstanceIndex` 与原始行错位；空结果不绘制，容量/分配失败时回退原全量缓冲。
+- GPU 测试 `TestInstanceVisibilityGPU` 以非连续的“小实例 0 + 大实例 1”验证仅剔除小实例、大实例仍显示；关闭颜色关联合法阈值不影响颜色；同时覆盖非法阈值拒绝。
+
 ## 当前范围与未完成项
 
 - 阶段 A 只落契约、版本化修改边界和测试；B 接入 Opaque World 实例阴影；C 落线性小物体剔除；D 落静态 HISM；E 待确认 Billboard/多视图阴影策略，且遮罩语义独立跟进。

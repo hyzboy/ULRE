@@ -161,6 +161,27 @@ int main()
             frame();
         ok = Check(CountShadowDepth(cascade, 256, 256, true),
                    "shadow depth did not return after re-enabling") && ok;
+
+        InstanceRenderPipeline::SmallObjectCullingConfig cull;
+        cull.shadow_enabled = true;
+        cull.shadow_min_shadow_pixels = 40.0f;
+        ok = Check(pipeline->SetSmallObjectCulling(cull), "shadow culling config rejected") && ok;
+        pipeline->ResetCullingStats();
+        for (uint32_t i = 0; i < 3; ++i)
+            frame();
+        const auto stats = pipeline->GetCullingStats();
+        ok = Check(stats.shadow_passes > 0u && stats.instances_culled > 0u
+                && stats.instances_submitted == 0u,
+                   "shadow culling statistics unexpected")
+          && Check(CountShadowDepth(cascade, 256, 256, false),
+                   "small shadow caster was not culled from shadow depth") && ok;
+
+        ok = Check(pipeline->SetSmallObjectCulling(InstanceRenderPipeline::SmallObjectCullingConfig{}),
+                   "reset culling config failed") && ok;
+        for (uint32_t i = 0; i < 3; ++i)
+            frame();
+        ok = Check(CountShadowDepth(cascade, 256, 256, true),
+                   "shadow depth did not return after disabling culling") && ok;
     }
 
     if (shadow)
