@@ -82,6 +82,13 @@ namespace hgl::mtl
                 return nullptr;
             }
 
+            if (cfg.orientation == OrientationMode::InstanceSunFacingCard)
+            {
+                if (cfg.scale == ScaleMode::World)
+                    return "module/vertex/transform_instance_sun_facing.glsl";
+                return nullptr;
+            }
+
             if (cfg.orientation == OrientationMode::InstanceVelocityAligned)
             {
                 if (cfg.scale == ScaleMode::World)

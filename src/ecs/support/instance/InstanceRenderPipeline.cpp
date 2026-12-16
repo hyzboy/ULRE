@@ -183,7 +183,8 @@ namespace hgl::ecs
         bool BuildInstanceCoverageRequest(bool shadow,
                                           uint32_t shader_mode,
                                           InstanceRenderPipeline::InstanceCoverageMode coverage,
-                                          ::hgl::mtl::MaterialBuildRequest &request)
+                                          ::hgl::mtl::MaterialBuildRequest &request,
+                                          bool sun_facing_card = false)
         {
             request = {};
             request.recipe = MakeInstanceCoverageRecipe(coverage);
@@ -192,6 +193,9 @@ namespace hgl::ecs
             request.geometry_vertex_format = &gvf;
             request.has_vertex_node_config_override = true;
             request.vertex_node_config_override = MakeInstanceNodeConfig(shadow ? 0u : shader_mode);
+            if (sun_facing_card)
+                request.vertex_node_config_override.orientation =
+                    ::hgl::mtl::OrientationMode::InstanceSunFacingCard;
             ::hgl::mtl::PassProfileValidationDiagnostic diag{};
             if (shadow)
             {
@@ -353,6 +357,22 @@ namespace hgl::ecs
             if (!resolved || !(slot.program = mat_mgr->AcquireShaderProgram(request)))
             {
                 GLogError(u8"[InstanceRenderPipeline] masked shadow shader program build failed cov=%u", cov);
+                ReleaseModeResources();
+                return false;
+            }
+        }
+
+        {
+            ::hgl::mtl::MaterialBuildRequest request{};
+            const bool resolved = BuildInstanceCoverageRequest(
+                true, 0u, InstanceCoverageMode::AlphaTest, request, true);
+            ::hgl::mtl::NormalizeRecipe(request.recipe);
+            card_shadow_mode_.recipe = request.recipe;
+            card_shadow_mode_.recipe_pipeline = true;
+            card_shadow_mode_.program_attempted = true;
+            if (!resolved || !(card_shadow_mode_.program = mat_mgr->AcquireShaderProgram(request)))
+            {
+                GLogError(u8"[InstanceRenderPipeline] card shadow shader program build failed");
                 ReleaseModeResources();
                 return false;
             }
@@ -585,6 +605,9 @@ namespace hgl::ecs
                 mat_mgr->Release(mode.program);
             mode = ModeResources{};
         }
+        if (mat_mgr && card_shadow_mode_.program)
+            mat_mgr->Release(card_shadow_mode_.program);
+        card_shadow_mode_ = ModeResources{};
     }
 
     InstanceRenderPipeline::ModeResources *InstanceRenderPipeline::GetModeResources(uint32_t mode, bool textured)
@@ -673,6 +696,7 @@ namespace hgl::ecs
         record.texture_unique_id = 0u;
         record.warned_unavailable = false;
         record.warned_layer = false;
+        record.warned_shadow_unsupported = false;
         record.draw_ready = false;
         record.coverage_mode = InstanceCoverageMode::Opaque;
         return true;
@@ -717,6 +741,7 @@ namespace hgl::ecs
             return false;
         BatchRecord &record = *batches_[index];
         record.card_shadow_proxy = config;
+        record.warned_shadow_unsupported = false;
         if (record.batch.GetConfig().mobility == scene::ssbo::InstanceBatchMobility::Static)
             ++shadow_caster_revision_;
         return true;
@@ -771,8 +796,10 @@ namespace hgl::ecs
             const scene::InstanceBatch &batch = record->batch;
             ShadowCasterSnapshot current;
             const auto &config = batch.GetConfig();
-            current.relevant = SupportsShadowCasting(config)
-                            && config.mobility == scene::ssbo::InstanceBatchMobility::Static;
+            const bool card_shadow = record->card_shadow_proxy.selection
+                == scene::render::CardShadowSelection::SunFacingCard;
+            current.relevant = config.mobility == scene::ssbo::InstanceBatchMobility::Static
+                            && (SupportsShadowCasting(config) || card_shadow);
 
             if (current.relevant)
             {
@@ -781,9 +808,10 @@ namespace hgl::ecs
                 {
                     current.data_revision = batch.GetDataRevision();
                     current.generation = batch.GetGeneration();
-                    current.coverage = record->coverage_mode;
+                    current.coverage = card_shadow
+                        ? InstanceCoverageMode::AlphaTest : record->coverage_mode;
                     current.texture = record->texture_array;
-                    current.shadow_culling_enabled = small_object_culling_.shadow_enabled;
+                    current.shadow_culling_enabled = !card_shadow && small_object_culling_.shadow_enabled;
                     current.shadow_min_pixels = current.shadow_culling_enabled
                         ? small_object_culling_.shadow_min_shadow_pixels : 0.0f;
 
@@ -984,7 +1012,78 @@ namespace hgl::ecs
             uint64_t draw_addr = instance_addr;
             BufferHandle draw_handle = batch.GetGPUBufferHandle(frame_slot);
             uint32_t draw_count = batch.GetUploadedCount(frame_slot);
-            if (cull_enabled && SupportsShadowCasting(cfg) && camera_info && viewport)
+            bool card_shadow = false;
+            if (shadow_pass && record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard)
+            {
+                const auto validation = scene::render::ValidateCardShadowProxyConfig(record.card_shadow_proxy);
+                if (validation != scene::render::CardShadowProxyValidation::Ok || !textured
+                 || record.card_shadow_proxy.texture != record.texture_array
+                 || record.card_shadow_proxy.alpha_cutoff != 0.5f)
+                {
+                    if (!record.warned_shadow_unsupported)
+                    {
+                        record.warned_shadow_unsupported = true;
+                        GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 卡片阴影配置或纹理无效，明确跳过阴影而非回退本体", i);
+                    }
+                    continue;
+                }
+
+                const scene::ssbo::InstanceTransformRow *source_rows = batch.GetRows();
+                const uint32_t source_count = batch.GetInstanceCount();
+                record.card_shadow_rows.Clear();
+                record.card_shadow_rows.Reserve(static_cast<int>(source_count));
+                for (uint32_t n = 0u; n < source_count; ++n)
+                {
+                    scene::ssbo::InstanceTransformRow row = source_rows[n];
+                    row.position[0] += record.card_shadow_proxy.anchor_local[0];
+                    row.position[1] += record.card_shadow_proxy.anchor_local[1];
+                    row.position[2] += record.card_shadow_proxy.anchor_local[2];
+                    row.rotation[0] = 0.0f;
+                    row.rotation[1] = 0.0f;
+                    row.rotation[2] = 0.0f;
+                    row.rotation[3] = 1.0f;
+                    row.scale[0] = record.card_shadow_proxy.width * 0.5f;
+                    row.scale[1] = 1.0f;
+                    row.scale[2] = record.card_shadow_proxy.height * 0.5f;
+                    row.flags = 0u;
+                    record.card_shadow_rows.Add(row);
+                }
+
+                BufferHandle &slot = record.card_shadow_slots[frame_slot];
+                const VkDeviceSize byte_size = static_cast<VkDeviceSize>(source_count)
+                                             * sizeof(scene::ssbo::InstanceTransformRow);
+                if (!slot.IsValid())
+                {
+                    const vk::BufferUsageFlags usage = vk::BufferUsageFlagBits::eStorageBuffer
+                                                     | vk::BufferUsageFlagBits::eShaderDeviceAddress;
+                    const AnsiString slot_name = record.name + ".CardShadow.Slot" + AnsiString::numberOf(frame_slot);
+                    const vk::ObjectNameBuilder builder(slot_name.c_str());
+                    slot = buffer_manager_->CreateDeviceBuffer(
+                        builder, usage,
+                        static_cast<VkDeviceSize>(batch.GetCapacity()) * sizeof(scene::ssbo::InstanceTransformRow),
+                        record.card_shadow_rows.GetData(),
+                        vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
+                }
+                else if (!buffer_manager_->WriteDeviceBuffer(
+                             slot, record.card_shadow_rows.GetData(), 0u, static_cast<uint32_t>(byte_size)))
+                    slot = BufferHandle{};
+
+                if (!slot.IsValid())
+                {
+                    if (!record.warned_shadow_unsupported)
+                    {
+                        record.warned_shadow_unsupported = true;
+                        GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 卡片阴影缓冲分配或更新失败，跳过阴影", i);
+                    }
+                    continue;
+                }
+                draw_handle = slot;
+                draw_addr = buffer_manager_->GetDeviceBufferAddressAligned16(slot).Resolve();
+                draw_count = source_count;
+                card_shadow = true;
+            }
+
+            if (!card_shadow && cull_enabled && SupportsShadowCasting(cfg) && camera_info && viewport)
             {
                 if (shadow_pass)
                     ++culling_stats_.shadow_passes;
@@ -1237,12 +1336,32 @@ namespace hgl::ecs
 
             const bool textured = record.texture_array.IsValid();
             const scene::ssbo::InstanceTransformBatchConfig &cfg = record.batch.GetConfig();
+            bool card_shadow = false;
             if (shadow_pass)
             {
                 const int mobility_filter = context_->Runner().PassScope().GetMobilityFilter();
                 if (mobility_filter >= 0 && mobility_filter != static_cast<int>(cfg.mobility))
                     continue;
-                if (!SupportsShadowCasting(cfg))
+                const auto selection = record.card_shadow_proxy.selection;
+                if (selection == scene::render::CardShadowSelection::Disabled)
+                    continue;
+                if (selection == scene::render::CardShadowSelection::SunFacingCard)
+                {
+                    if (scene::render::ValidateCardShadowProxyConfig(record.card_shadow_proxy)
+                            != scene::render::CardShadowProxyValidation::Ok
+                     || !textured || record.card_shadow_proxy.texture != record.texture_array
+                     || record.card_shadow_proxy.alpha_cutoff != 0.5f)
+                    {
+                        if (!record.warned_shadow_unsupported)
+                        {
+                            record.warned_shadow_unsupported = true;
+                            GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 卡片阴影配置或纹理无效，已跳过 shadow pass", i);
+                        }
+                        continue;
+                    }
+                    card_shadow = true;
+                }
+                else if (!SupportsShadowCasting(cfg))
                 {
                     if (!record.warned_shadow_unsupported)
                     {
@@ -1256,7 +1375,9 @@ namespace hgl::ecs
             ModeResources *mode = nullptr;
             if (shadow_pass)
             {
-                if (coverage == InstanceCoverageMode::Opaque)
+                if (card_shadow)
+                    mode = &card_shadow_mode_;
+                else if (coverage == InstanceCoverageMode::Opaque)
                     mode = &shadow_modes_[textured ? 1u : 0u];
                 else
                 {
@@ -1394,6 +1515,13 @@ namespace hgl::ecs
                         continue;
                     buffer_manager_->ReleaseDeviceBuffer(compact);
                     compact = BufferHandle{};
+                }
+                for (BufferHandle &card_slot : record->card_shadow_slots)
+                {
+                    if (!card_slot.IsValid())
+                        continue;
+                    buffer_manager_->ReleaseDeviceBuffer(card_slot);
+                    card_slot = BufferHandle{};
                 }
             }
             if (buffer_manager_ && record->batch.HasGPUResource())

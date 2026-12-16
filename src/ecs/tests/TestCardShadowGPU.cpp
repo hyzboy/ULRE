@@ -1,0 +1,239 @@
+#include <hgl/app/AppFramework.h>
+#include <hgl/ecs/core/Context.h>
+#include <hgl/ecs/core/DefaultSystems.h>
+#include <hgl/ecs/core/entity/Entity.h>
+#include <hgl/ecs/components/CameraControlMode.h>
+#include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
+#include <hgl/ecs/systems/render/light_shadow/LightSystem.h>
+#include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
+#include <hgl/scene/render/shadow/CascadedShadowController.h>
+#include <hgl/scene/core/GraphicsContext.h>
+#include <hgl/scene/module/TextureManager.h>
+#include <hgl/scene/ssbo/InstanceTransform.h>
+#include <hgl/vk/VKRenderTarget.h>
+#include <hgl/vk/VKTextureReadback.h>
+#include <hgl/vk/buffer/detail/BufferLifecycleAccess.h>
+#include <hgl/vk/buffer/Buffer.h>
+#include <hgl/vk/Device.h>
+#include <hgl/log/Log.h>
+#include <hgl/log/Logger.h>
+#include <hgl/type/Smart.h>
+#include <functional>
+#include <cstring>
+
+using namespace hgl;
+using namespace hgl::app;
+using namespace hgl::ecs;
+using namespace hgl::scene;
+using namespace hgl::vk;
+
+namespace
+{
+    bool Check(bool value, const char *message)
+    {
+        if (!value)
+            GLogError("[CardShadowGPU] %s", message);
+        return value;
+    }
+
+    bool CountShadowPixels(IRenderTarget *target, uint32_t width, uint32_t height, uint32_t &non_zero)
+    {
+        non_zero = 0u;
+        ValueArray<uint8_t> pixels;
+        TextureReadbackInfo info;
+        if (!Check(ReadbackDepthTarget(target, pixels, &info), "depth readback failed")
+         || !Check(info.valid && info.width == width && info.height == height
+                   && pixels.GetCount() >= info.row_pitch * info.height,
+                   "unexpected depth readback dimensions"))
+            return false;
+        for (uint32_t y = 0u; y < height; ++y)
+            for (uint32_t x = 0u; x < width; ++x)
+            {
+                float depth = 0.0f;
+                const uint8_t *src = pixels.GetData() + y * info.row_pitch + x * info.pixel_size;
+                if (info.pixel_size >= sizeof(float))
+                {
+                    memcpy(&depth, src, sizeof(float));
+                    if (depth > 1.0e-5f)
+                        ++non_zero;
+                }
+            }
+        return true;
+    }
+
+    bool ExpectShadow(IRenderTarget *target, bool expected, const char *message)
+    {
+        uint32_t count = 0u;
+        if (!CountShadowPixels(target, 256u, 256u, count))
+            return false;
+        const bool ok = expected ? count > 16u : count == 0u;
+        if (!ok)
+            GLogError("[CardShadowGPU] %s (pixels=%u expected=%d)", message, count, expected ? 1 : 0);
+        return ok;
+    }
+}
+
+int main()
+{
+    hgl::logger::InitLogger(OS_TEXT("TestCardShadowGPU"));
+    AppFramework app(OS_TEXT("TestCardShadowGPU"));
+    if (!app.Init(192, 192))
+    {
+        GLogWarning("[CardShadowGPU] no Vulkan device or window; skipping");
+        (void)app.Close();
+        return 77;
+    }
+
+    bool ok = true;
+    ECSContext *world = app.GetECSContext();
+    MainLightShadowSystem *shadow = nullptr;
+    LightSystem *light = nullptr;
+    InstanceRenderPipeline *pipeline = nullptr;
+    if (Check(world != nullptr, "world missing"))
+    {
+        EnsureCoreEcsSystems(world, world->Environment().GetRenderTarget());
+        world->Runner().SetScenePipelineMode(ScenePipelineMode::StandardLitCSM);
+        shadow = world->GetSystem<MainLightShadowSystem>().get();
+        light = world->GetSystem<LightSystem>().get();
+        pipeline = dynamic_cast<InstanceRenderPipeline *>(
+            world->PipelineRegistry().Get(InstanceRenderPipeline::kName));
+        ok = Check(shadow && light && pipeline, "card shadow systems missing") && ok;
+    }
+
+    if (ok)
+    {
+        scene::LightRow row;
+        row.flags = scene::kLightFlagEnabled;
+        row.direction_intensity = math::Vector4f(0.3f, -0.4f, 1.0f, 1.0f);
+        row.color_angle = math::Vector4f(1.0f, 1.0f, 1.0f, 8.0f);
+        light->SetMainLight(row);
+
+        scene::CascadedShadowConfig cfg;
+        cfg.cascade_count = 1u;
+        cfg.shadow_map_size = 256.0f;
+        ok = Check(shadow->EnableMainLightShadow(cfg, 256u), "enable main light shadow failed") && ok;
+
+        Entity *camera_entity = world->CreateEntity<Entity>("CardShadowCamera");
+        auto *camera = camera_entity ? world->GetOrCreateCamera(camera_entity) : nullptr;
+        ok = Check(camera != nullptr, "camera creation failed") && ok;
+        if (camera)
+        {
+            camera->control_mode = CameraControlMode::ViewModel;
+            camera->target = math::Vector3f(0.0f, 0.0f, 0.0f);
+            camera->distance = 8.0f;
+            camera->yaw = 0.0f;
+            camera->pitch = -15.0f;
+            camera->is_main_camera = true;
+            camera->matrix_dirty = true;
+            camera->viewport_info = world->Environment().GetRenderTarget()->GetViewportInfo();
+        }
+    }
+
+    auto *gc = world ? world->Environment().GetGraphicsContext() : nullptr;
+    auto *tex_mgr = gc ? gc->GetTextureManager() : nullptr;
+    vk::Texture2DArray *array = tex_mgr
+        ? tex_mgr->CreateTexture2DArray(AnsiString("CardShadowProbeArray"), 4u, 4u, 2u, PF_RGBA8UN, 1u)
+        : nullptr;
+    TextureHandle array_handle = array ? tex_mgr->WrapTextureAsset(array) : TextureHandle{};
+    ok = Check(array && array_handle.IsValid(), "card texture array creation failed") && ok;
+    if (ok)
+    {
+        ValueArray<uint8_t> texels;
+        for (uint32_t layer = 0u; layer < 2u; ++layer)
+            for (uint32_t i = 0u; i < 4u * 4u; ++i)
+            {
+                const uint8_t pixel[4] = { 255u, 255u, 255u,
+                                           static_cast<uint8_t>(layer == 0u ? 0u : 255u) };
+                texels.Add(pixel, 4);
+            }
+        vk::Buffer *upload = app.GetDevice()->CreateSSBO(
+            AnsiString("CardShadowArrayUpload"),
+            static_cast<VkDeviceSize>(texels.GetCount()), texels.GetData(),
+            vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive,
+            vk::BufferUpdateClass::Default);
+        RectScope2ui scope;
+        scope.Width = 4u;
+        scope.Height = 4u;
+        ok = Check(upload && tex_mgr->ChangeTexture2DArray(array, upload, scope, 0u, 2u),
+                   "card texture upload failed") && ok;
+        if (upload)
+            vk::BufferLifecycleAccess::Destroy(upload);
+    }
+
+    uint32_t batch_index = UINT32_MAX;
+    InstanceBatch *batch = nullptr;
+    scene::render::CardShadowProxyConfig card;
+    if (ok)
+    {
+        ssbo::InstanceTransformBatchConfig config;
+        // Color is a view-dependent 2D billboard; the shadow card remains a
+        // world vertical-axis card and must not inherit a camera-facing basis.
+        config.orientation = ssbo::InstanceOrientationMode::AxisLocked;
+        config.size = ssbo::InstanceSizeMode::World;
+        config.mobility = ssbo::InstanceBatchMobility::Static;
+        batch_index = pipeline->CreateBatch(config, 2u, "CardShadowProbe", true,
+                                            InstancePrimitiveType::Square);
+        batch = pipeline->GetBatch(batch_index);
+        ok = Check(batch && pipeline->SetBatchTextureArray(batch_index, array_handle),
+                   "card batch setup failed") && ok;
+        ssbo::InstanceTransformRow instance;
+        instance.position[2] = 2.0f;
+        // Deliberately huge body scale: the card must use its configured width/height.
+        instance.scale[0] = instance.scale[1] = instance.scale[2] = 50.0f;
+        instance.texture_layer = 1u;
+        ok = Check(batch && batch->AddInstance(instance) == 0u, "card instance add failed") && ok;
+
+        card.selection = scene::render::CardShadowSelection::SunFacingCard;
+        card.exclude_self = true;
+        card.anchor_local[2] = -2.0f;
+        card.width = 4.0f;
+        card.height = 4.0f;
+        card.alpha_cutoff = 0.5f;
+        card.texture = array_handle;
+        ok = Check(pipeline->SetBatchCardShadowProxy(batch_index, card), "card config rejected") && ok;
+    }
+
+    auto frame = [&]() {
+        world->Tick(0.016f);
+        world->Render(0.016f, std::function<void(float)>());
+    };
+
+    if (ok)
+    {
+        IRenderTarget *cascade = shadow->GetCascadeRenderTarget(0u);
+        ok = Check(cascade != nullptr, "cascade target missing") && ok;
+        if (ok)
+        {
+            for (uint32_t i = 0u; i < 4u; ++i)
+                frame();
+            ok = ExpectShadow(cascade, true, "card did not write shadow depth") && ok;
+
+            ssbo::InstanceTransformRow row = *batch->GetInstance(0u);
+            row.texture_layer = 0u;
+            ok = Check(batch->SetInstance(0u, row), "transparent layer switch failed") && ok;
+            for (uint32_t i = 0u; i < 3u; ++i)
+                frame();
+            ok = ExpectShadow(cascade, false, "transparent card layer wrote shadow depth") && ok;
+
+            row.texture_layer = 1u;
+            ok = Check(batch->SetInstance(0u, row), "opaque layer switch failed") && ok;
+            card.selection = scene::render::CardShadowSelection::Disabled;
+            ok = Check(pipeline->SetBatchCardShadowProxy(batch_index, card), "disable card failed") && ok;
+            for (uint32_t i = 0u; i < 3u; ++i)
+                frame();
+            ok = ExpectShadow(cascade, false, "disabled card left stale shadow depth") && ok;
+
+            card.selection = scene::render::CardShadowSelection::SunFacingCard;
+            ok = Check(pipeline->SetBatchCardShadowProxy(batch_index, card), "re-enable card failed") && ok;
+            for (uint32_t i = 0u; i < 3u; ++i)
+                frame();
+            ok = ExpectShadow(cascade, true, "re-enabled card did not write shadow depth") && ok;
+        }
+    }
+
+    if (shadow)
+        shadow->DisableMainLightShadow();
+    ok = Check(app.Close().IsTerminalSuccess(), "application close failed") && ok;
+    GLogInfo(u8"[CardShadowGPU] %s", ok ? u8"PASSED" : u8"FAILED");
+    return ok ? 0 : 1;
+}

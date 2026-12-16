@@ -98,6 +98,8 @@ namespace hgl::ecs
             uint32_t draw_instance_count = 0u;
             InstanceCoverageMode coverage_mode = InstanceCoverageMode::Opaque;
             scene::render::CardShadowProxyConfig card_shadow_proxy{};
+            BufferHandle card_shadow_slots[scene::InstanceBatch::kGPURingSlotCount]{};
+            ValueArray<scene::ssbo::InstanceTransformRow> card_shadow_rows{};
             scene::render::InstanceStaticHierarchy hierarchy{};
             uint64_t hierarchy_attempt_revision = 0u;
             uint64_t hierarchy_attempt_generation = 0u;
@@ -148,6 +150,7 @@ namespace hgl::ecs
         ModeResources shadow_modes_[2]; // World + World only; [0=VertexColor, 1=Texture2DArray]
         ModeResources coverage_modes_[kTransformModeCount][2]; // textured AlphaTest / Dither
         ModeResources masked_shadow_modes_[2]; // textured World+World AlphaTest / Dither
+        ModeResources card_shadow_mode_;       // textured vertical-axis light-facing AlphaTest card
         ::hgl::mtl::MaterialPipelineConfig shadow_pipeline_config_{};
         SmallObjectCullingConfig small_object_culling_{};
         bool hism_enabled_ = true;

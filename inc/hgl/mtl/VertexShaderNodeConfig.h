@@ -68,8 +68,9 @@ namespace hgl::mtl
         InstanceScreenParallel,   // 批量实例：+Y 平行相机视线，所有实例共面
         InstanceAxisLocked,       // 批量实例：+Y 水平朝向相机，本地 +Z 锁世界 +Z
         InstanceVelocityAligned,  // 批量实例：+Y 对齐 rotation[0..2] 行进方向
+        InstanceSunFacingCard,    // 阴影专用：+Y 水平朝向主方向光，+Z 锁世界 +Z
 
-        ENUM_CLASS_RANGE(World, InstanceVelocityAligned)
+        ENUM_CLASS_RANGE(World, InstanceSunFacingCard)
     };
 
     // 名字↔值的唯一真源 = 本文件末尾的 `HGL_ENUM_BEGIN` 登记块（见 `EnumNameOf` / `EnumParse`）。
@@ -209,6 +210,7 @@ HGL_ENUM_BEGIN(hgl::mtl::OrientationMode)
         HGL_ENUM_ITEM(InstanceScreenParallel, "批量实例：本地 +Y 平行屏幕平面（共面 billboard）")
         HGL_ENUM_ITEM(InstanceAxisLocked, "批量实例：本地 +Y 水平面向相机、+Z 锁定世界 +Z")
         HGL_ENUM_ITEM(InstanceVelocityAligned, "批量实例：本地 +Y 对齐逐实例行进方向")
+        HGL_ENUM_ITEM(InstanceSunFacingCard, "Shadow card：本地 +Y 水平面向主光、+Z 锁世界 +Z")
 HGL_ENUM_END(hgl::mtl::OrientationMode)
 
 HGL_ENUM_BEGIN(hgl::mtl::ScaleMode)
