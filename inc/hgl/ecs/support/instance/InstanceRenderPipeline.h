@@ -7,6 +7,7 @@
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
 #include<hgl/scene/render/InstanceBatch.h>
 #include<hgl/scene/render/InstanceStaticHierarchy.h>
+#include<hgl/scene/render/CardShadowProxyContract.h>
 #include<hgl/mtl/PipelineConfig.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/vk/VkContractAliases.h>
@@ -96,6 +97,7 @@ namespace hgl::ecs
             uint64_t draw_instance_addr = 0u;
             uint32_t draw_instance_count = 0u;
             InstanceCoverageMode coverage_mode = InstanceCoverageMode::Opaque;
+            scene::render::CardShadowProxyConfig card_shadow_proxy{};
             scene::render::InstanceStaticHierarchy hierarchy{};
             uint64_t hierarchy_attempt_revision = 0u;
             uint64_t hierarchy_attempt_generation = 0u;
@@ -198,6 +200,11 @@ namespace hgl::ecs
         bool SetBatchCoverage(uint32_t index, InstanceCoverageMode mode);
 
         void SetBatchEnabled(uint32_t index, bool enabled);
+        /// Configure the scene element's shadow representation. Invalid configs
+        /// leave the previous state unchanged. Rendering support is tracked by
+        /// the individual shadow implementation, not implied by accepting config.
+        bool SetBatchCardShadowProxy(uint32_t index, const scene::render::CardShadowProxyConfig &config);
+        bool GetBatchCardShadowProxy(uint32_t index, scene::render::CardShadowProxyConfig &out) const;
         uint32_t GetBatchCount() const { return static_cast<uint32_t>(batches_.GetCount()); }
 
         /// Supported shadow-caster subset for the current opaque World baseline.

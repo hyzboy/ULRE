@@ -3,6 +3,7 @@
 #include<hgl/CoreType.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
+#include<hgl/scene/render/CardShadowProxyContract.h>
 #include<hgl/common/RenderOptions.h>
 #include<hgl/type/ValueArray.h>
 #include<cstdint>
@@ -40,6 +41,7 @@ namespace hgl::scene
         GPUSlot gpu_slots[kGPURingSlotCount]{};
         uint64_t data_revision = 0u;
         uint64_t generation = 1u;
+        render::ShadowOwnerId shadow_owner_id = render::CardShadowOwnerIdAllocator::Allocate();
 
         static bool IsValidFrameSlot(const uint32_t frame_slot) noexcept
         {
@@ -80,6 +82,8 @@ namespace hgl::scene
         }
 
         const ssbo::InstanceTransformBatchConfig &GetConfig() const { return config; }
+        /// Stable across Clear/Configure and never reused by another batch.
+        render::ShadowOwnerId GetShadowOwnerId() const noexcept { return shadow_owner_id; }
         uint32_t GetCapacity() const { return capacity; }
         uint32_t GetInstanceCount() const { return static_cast<uint32_t>(rows.GetCount()); }
         const ssbo::InstanceTransformRow *GetRows() const { return rows.GetData(); }

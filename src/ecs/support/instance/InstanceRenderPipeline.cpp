@@ -709,6 +709,27 @@ namespace hgl::ecs
         }
     }
 
+    bool InstanceRenderPipeline::SetBatchCardShadowProxy(uint32_t index, const scene::render::CardShadowProxyConfig &config)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+            return false;
+        if (scene::render::ValidateCardShadowProxyConfig(config) != scene::render::CardShadowProxyValidation::Ok)
+            return false;
+        BatchRecord &record = *batches_[index];
+        record.card_shadow_proxy = config;
+        if (record.batch.GetConfig().mobility == scene::ssbo::InstanceBatchMobility::Static)
+            ++shadow_caster_revision_;
+        return true;
+    }
+
+    bool InstanceRenderPipeline::GetBatchCardShadowProxy(uint32_t index, scene::render::CardShadowProxyConfig &out) const
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+            return false;
+        out = batches_[index]->card_shadow_proxy;
+        return true;
+    }
+
     bool InstanceRenderPipeline::SetSmallObjectCulling(const SmallObjectCullingConfig &config)
     {
         auto valid_threshold = [](bool enabled, float value) {

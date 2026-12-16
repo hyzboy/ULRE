@@ -19,6 +19,19 @@ namespace hgl::ecs
         }
     }
 
+    bool ShadowProxy::SetCardShadowProxy(const scene::render::CardShadowProxyConfig &config)
+    {
+        if (scene::render::ValidateCardShadowProxyConfig(config) != scene::render::CardShadowProxyValidation::Ok)
+            return false;
+        card_shadow_proxy = config;
+        if (auto *context = owner ? owner->GetContextAs<ECSContext>() : nullptr)
+        {
+            context->RenderData().InvalidateEntityRuntimePipeline(owner->GetEntityID());
+            context->Spatial().BumpStaticSceneRevision();
+        }
+        return true;
+    }
+
     void ShadowProxy::SetMaxDistance(const float distance)
     {
         if (max_cast_distance == distance)

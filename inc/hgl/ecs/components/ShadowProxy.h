@@ -2,6 +2,7 @@
 
 #include<hgl/ecs/core/entity/ComponentRow.h>
 #include<hgl/ecs/core/entity/Entity.h>
+#include<hgl/scene/render/CardShadowProxyContract.h>
 #include<cmath>
 #include<string>
 
@@ -25,6 +26,7 @@ namespace hgl::ecs
         float max_cast_distance  = 0.0f;   ///< 最大投射距离（米；<= 0.0f 代表不限/使用场景全局级联）
         bool  receive_shadow     = true;   ///< 是否接收阴影
         float bias_multiplier    = 1.0f;   ///< 局部 Bias 调节倍率（防止特异薄片物体阴影悬浮/acne）
+        scene::render::CardShadowProxyConfig card_shadow_proxy{};
 
     public:
 
@@ -48,6 +50,18 @@ namespace hgl::ecs
         // ── 局部偏差 ──
         float GetBiasMultiplier() const { return bias_multiplier; }
         void SetBiasMultiplier(float multiplier) { bias_multiplier = multiplier; }
+
+        // ── 阴影表示（不改变未配置时的默认本体投影）──
+        const scene::render::CardShadowProxyConfig &GetCardShadowProxy() const { return card_shadow_proxy; }
+        scene::render::CardShadowProxyValidation GetCardShadowProxyValidation() const noexcept
+        {
+            return scene::render::ValidateCardShadowProxyConfig(card_shadow_proxy);
+        }
+        scene::render::CardShadowProjectionResolution ResolveShadowProjection() const noexcept
+        {
+            return scene::render::ResolveCardShadowProjection(cast_shadow, card_shadow_proxy);
+        }
+        bool SetCardShadowProxy(const scene::render::CardShadowProxyConfig &config);
     };
 
     // ── 阴影访问器与缺省约定（**唯一出处**；未挂载 ⇒ 全局缺省）──
