@@ -130,7 +130,7 @@ public:
                   clip_t2, &pend_t2, nullptr, 2, 11);
 
         // ── 4) HUD（高图层，文本不变则不重写）──
-        hud = MakeLabel(U16_TEXT("Hierarchy2D Showcase"), math::Vector2f(60.0f, 940.0f), WHITE,
+        hud = MakeLabel(U16_TEXT("Hierarchy2D Showcase"), math::Vector2f(60.0f, 40.0f), WHITE,
                         nullptr, nullptr, nullptr, 9, 0);
 
         return true;
@@ -198,6 +198,10 @@ public:
             last_hud = text;
             hud->SetText(std::move(text));
         }
+
+        // 尾调基类：WorkObject::Tick 转发 ECSContext::Tick，
+        // 2D 层级求值等 tick 相位系统由此驱动（覆写不调基类会全停）。
+        WorkObject::Tick(delta_time);
     }
 };//class Hierarchy2DShowcaseApp:public WorkObject
 
