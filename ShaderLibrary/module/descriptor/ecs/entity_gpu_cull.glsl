@@ -123,7 +123,7 @@ CullDiagnosticGPURecordData make_cull_diagnostic_record(
         hzb_data.screen_texel_bounds.w,
         hzb_data.nearest_depth,
         hzb_data.extreme_depth,
-        pack_hzb_sampled_phase(hzb_data.sampled, pc.cull_phase_mode));
+        pack_hzb_sampled_phase(hzb_data.sampled, pc.cull_phase_mode & 0xFFu));
 }
 
 // 实体 4-ID 表的行镜像（T3d-3a）：**复用** RenderItemResolve.glsl 的 `RenderItemDescriptor`
@@ -715,9 +715,18 @@ uint emit_bucket_instance(const uint blk,
     else
         L2WIndexOutRef(pc.l2w_out_addr).values[inst_row] = transform_id;
 
-    const uint64_t shadow_owner = (entity.entity_generation == 0u)
+    // Must match CardShadowProxyContract.h MakeShadowOwnerIdFromEntity:
+    // bit63 | (world_domain << 55) | (generation << 32) | entity_index.
+    // Invalid / out-of-range generations and an exhausted world domain publish
+    // no owner (0) instead of aliasing another entity or world.
+    const uint world_domain = (pc.cull_phase_mode >> 8u) & 0xFFu;
+    const uint64_t shadow_owner =
+        (entity.entity_generation == 0u
+         || entity.entity_generation > 0x7FFFFFu
+         || world_domain == 0u)
         ? uint64_t(0)
         : (uint64_t(1) << uint64_t(63))
+        | (uint64_t(world_domain) << uint64_t(55))
         | (uint64_t(entity.entity_generation) << uint64_t(32))
         | uint64_t(entity_index);
     MtlRowsOutRef(pc.mtl_out_addr).values[inst_row] =
@@ -823,11 +832,11 @@ void expand_template_entity(const uint blk,
         (arena.history_flags & MODEL_EXPANSION_HISTORY_FLAG_VALID) != 0u;
     const bool two_phase_early =
         blk == 0u
-        && pc.cull_phase_mode == CULL_PHASE_TWO_PHASE_EARLY
+        && (pc.cull_phase_mode & 0xFFu) == CULL_PHASE_TWO_PHASE_EARLY
         && output_stream == CULL_OUTPUT_STREAM_MAIN_EARLY;
     const bool two_phase_late =
         blk == 0u
-        && pc.cull_phase_mode == CULL_PHASE_TWO_PHASE_LATE
+        && (pc.cull_phase_mode & 0xFFu) == CULL_PHASE_TWO_PHASE_LATE
         && output_stream == CULL_OUTPUT_STREAM_MAIN_LATE;
     const uint output_l2w_base_row =
         output_stream==CULL_OUTPUT_STREAM_MAIN_LATE
@@ -1339,11 +1348,12 @@ void main()
     // ── 块 0（主帧 pass）的可见表：口径与单块时代**逐字一致**（不以标签为条件）──
     // T4c2 起块 1（阴影 pass）也要写行，而它不看可见性 ⇒ 不能用早退收工，改用它做块 0 的开关。
     bool cull_ok = visible;
+    const uint main_cull_phase_mode = pc.cull_phase_mode & 0xFFu;
     const bool two_phase_main_early =
-        pc.cull_phase_mode == CULL_PHASE_TWO_PHASE_EARLY
+        main_cull_phase_mode == CULL_PHASE_TWO_PHASE_EARLY
         && pc.active_output_stream == CULL_OUTPUT_STREAM_MAIN_EARLY;
     const bool two_phase_main_late =
-        pc.cull_phase_mode == CULL_PHASE_TWO_PHASE_LATE
+        main_cull_phase_mode == CULL_PHASE_TWO_PHASE_LATE
         && pc.active_output_stream == CULL_OUTPUT_STREAM_MAIN_LATE;
     if (visible)
     {

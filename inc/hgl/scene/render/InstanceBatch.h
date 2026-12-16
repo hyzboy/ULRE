@@ -30,6 +30,8 @@ namespace hgl::scene
         struct GPUSlot
         {
             BufferHandle buffer{};
+            /// Per-instance ShadowOwnerId array (uint64_t), parallel to rows.
+            BufferHandle owner_buffer{};
             uint32_t uploaded_count = 0u;
             uint64_t uploaded_revision = 0u;
             bool uploaded = false;
@@ -195,18 +197,23 @@ namespace hgl::scene
             const GPUSlot &slot = gpu_slots[frame_slot];
             return !slot.uploaded
                 || slot.uploaded_revision != data_revision
-                || slot.uploaded_count != GetInstanceCount();
+                || slot.uploaded_count != GetInstanceCount()
+                || (GetInstanceCount() != 0u && !slot.owner_buffer.IsValid());
         }
         bool HasGPUResource() const
         {
             for (const GPUSlot &slot : gpu_slots)
-                if (slot.buffer.IsValid())
+                if (slot.buffer.IsValid() || slot.owner_buffer.IsValid())
                     return true;
             return false;
         }
         BufferHandle GetGPUBufferHandle(const uint32_t frame_slot = 0u) const
         {
             return IsValidFrameSlot(frame_slot) ? gpu_slots[frame_slot].buffer : BufferHandle{};
+        }
+        BufferHandle GetOwnerGPUBufferHandle(const uint32_t frame_slot = 0u) const
+        {
+            return IsValidFrameSlot(frame_slot) ? gpu_slots[frame_slot].owner_buffer : BufferHandle{};
         }
 
         /// 按需创建/更新指定帧槽的 GPU storage buffer（SHADER_DEVICE_ADDRESS + STORAGE）。
@@ -220,5 +227,9 @@ namespace hgl::scene
         /// 取得指定帧槽可供 shader BDA 使用的 16B 对齐地址；未上传/空批/失效返回 false。
         bool GetGPUAddress(BufferManager *manager, uint64_t &out_address,
                            const uint32_t frame_slot = 0u) const;
+
+        /// 16B-aligned BDA of the per-instance ShadowOwnerId array (uint64_t per row).
+        bool GetOwnerGPUAddress(BufferManager *manager, uint64_t &out_address,
+                                const uint32_t frame_slot = 0u) const;
     };
 }//namespace hgl::scene

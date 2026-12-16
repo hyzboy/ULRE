@@ -177,6 +177,16 @@ namespace hgl
             // 用不计数的 IsLiveRaw 完成，因此审计本身不会污染 stale_resolve/unleased_peek。
             uint64 reference_world_id = 0;
 
+            /// Process-unique 8-bit domain for card-shadow entity owner IDs.
+            /// 0 means the domain space is exhausted; GPU cull then publishes
+            /// no entity owner (fail-closed) instead of aliasing another world.
+            uint8_t shadow_world_domain_ = 0;
+
+        public:
+            uint8_t GetShadowOwnerWorldDomain() const noexcept { return shadow_world_domain_; }
+
+        private:
+
             /// 帧边界重读并发布本世界实体组件的句柄持有者（有界；超限如实标 truncated）
             void PublishEntityReferenceSnapshot();
 

@@ -95,6 +95,16 @@ static void TestOwnerIdentityNeverAliasesOrReuses()
     CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 0u)) == kInvalidShadowOwnerId);
     CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID::Invalid()) == kInvalidShadowOwnerId);
     CHECK(MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(42u, 0x800000u)) == kInvalidShadowOwnerId);
+    // Mirrors the GPU cull predicate: 23-bit generation and non-zero domain.
+    CHECK(!IsValidShadowOwnerEntityGeneration(0u, 1u));
+    CHECK(!IsValidShadowOwnerEntityGeneration(0x800000u, 1u));
+    CHECK(IsValidShadowOwnerEntityGeneration(0x7FFFFFu, 1u));
+    CHECK(!IsValidShadowOwnerEntityGeneration(1u, 0u));
+    // World domain occupies bits 55..62; generation bits 32..54.
+    const ShadowOwnerId domain7 = MakeShadowOwnerIdFromEntity(hgl::ecs::EntityID(9u, 5u), 7u);
+    CHECK(((domain7 >> 55u) & 0xFFu) == 7u);
+    CHECK(((domain7 >> 32u) & 0x7FFFFFu) == 5u);
+    CHECK((domain7 & 0xFFFFFFFFu) == 9u);
 
     const ShadowOwnerId instance0 = CardShadowInstanceOwnerAllocator::Allocate();
     const ShadowOwnerId instance1 = CardShadowInstanceOwnerAllocator::Allocate();

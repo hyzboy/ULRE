@@ -46,6 +46,7 @@
 #include<hgl/vk/CommandBuffer.h>
 #include<hgl/log/Log.h>
 #include<hgl/time/Time.h>
+#include<hgl/sync/Atomic.h>
 #include<algorithm>
 #include<cstdlib>
 #include<cstdio>
@@ -65,6 +66,22 @@ namespace hgl
         {
             // 空间域初始化（绑定 CoreContext/World 指针并注册观察者）
             spatial_state.Initialize(this, this);
+
+            // Card-shadow entity owner IDs carry an 8-bit process-unique world
+            // domain. Never reuse a retired domain: exhaustion fails closed.
+            static hgl::atom<uint32_t> next_shadow_world_domain{ 1u };
+            uint32_t domain = next_shadow_world_domain.load();
+            for (;;)
+            {
+                if (domain == 0u || domain > 255u)
+                {
+                    domain = 0u;
+                    break;
+                }
+                if (next_shadow_world_domain.compare_exchange_weak(domain, domain + 1u))
+                    break;
+            }
+            shadow_world_domain_ = static_cast<uint8_t>(domain);
 
             // P2：主帧拓扑快照默认开启；宿主可用环境变量（opt-out，`=0` 关闭）或显式 setter 调整。
             render_runner.GetMainFrameTopology().SetSnapshotEnabled(GetMainFrameTopologySnapshotEnvDefault());

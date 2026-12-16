@@ -46,6 +46,14 @@ namespace hgl::scene::render
              | uint64_t(id.index);
     }
 
+    /// GPU cull must use the same predicate: generation 0, generation above
+    /// the 23-bit field, or a missing world domain (0) publishes no owner.
+    inline bool IsValidShadowOwnerEntityGeneration(const uint32_t generation,
+                                                   const uint8_t world_domain) noexcept
+    {
+        return generation != 0u && generation <= 0x7FFFFFu && world_domain != 0u;
+    }
+
     /// Per-instance owner IDs occupy the bit-62 namespace (bit 63=0, bit 62=1)
     /// with a process-wide monotonic 62-bit sequence. Each call allocates a new
     /// identity for a logical instance; row indices are never part of the ID,

@@ -116,6 +116,9 @@ namespace hgl::ecs
             uint32_t batch_count;         // T3i：本帧主帧批数（0 = 无接管批）
             uint32_t batch_block_stride;  // T4c2：批行/计数每 pass 块的行数（= kBatchBlockStride）
             uint32_t batch_count_shadow;  // 本帧阴影批数（0 = 无阴影接管批）
+            /// Low 8 bits = CullPhaseMode; bits 8..15 = process-unique 8-bit
+            /// card-shadow world domain. Packed to preserve the 128-byte
+            /// Vulkan guaranteed push-constant ceiling.
             uint32_t cull_phase_mode;
             uint32_t active_output_stream;
         };
@@ -2844,7 +2847,8 @@ namespace hgl::ecs
         pc.batch_count = batch_layout.BatchCount(0);
         pc.batch_block_stride = kBatchBlockStride;
         pc.batch_count_shadow = batch_layout.BatchCount(1);
-        pc.cull_phase_mode = static_cast<uint32_t>(phase_mode);
+        pc.cull_phase_mode = (static_cast<uint32_t>(phase_mode) & 0xFFu)
+                           | (static_cast<uint32_t>(context_->GetShadowOwnerWorldDomain()) << 8u);
         pc.active_output_stream = static_cast<uint32_t>(output_stream);
 
         cmd->MemoryBarrier2(
@@ -3183,7 +3187,8 @@ namespace hgl::ecs
         pc.batch_count        = batch_layout.BatchCount(0);
         pc.batch_block_stride = kBatchBlockStride;
         pc.batch_count_shadow = batch_layout.BatchCount(1);
-        pc.cull_phase_mode = static_cast<uint32_t>(CullPhaseMode::TwoPhaseEarly);
+        pc.cull_phase_mode = (static_cast<uint32_t>(CullPhaseMode::TwoPhaseEarly) & 0xFFu)
+                           | (static_cast<uint32_t>(context_->GetShadowOwnerWorldDomain()) << 8u);
         const CullOutputStream active_output_stream = CullOutputStream::Shadow;
         pc.active_output_stream = static_cast<uint32_t>(active_output_stream);
         pc.draw_count_addr = draw_count_addr_
