@@ -166,7 +166,8 @@ namespace hgl::ecs
             return recipe;
         }
 
-        ::hgl::mtl::MaterialRecipe MakeInstanceCoverageRecipe(InstanceRenderPipeline::InstanceCoverageMode coverage)
+        ::hgl::mtl::MaterialRecipe MakeInstanceCoverageRecipe(InstanceRenderPipeline::InstanceCoverageMode coverage,
+                                                              float alpha_cutoff = 0.5f)
         {
             ::hgl::mtl::MaterialRecipe recipe = MakeInstanceMaterialRecipe(true);
             recipe.recipe_name = coverage == InstanceRenderPipeline::InstanceCoverageMode::Dither
@@ -176,7 +177,7 @@ namespace hgl::ecs
             overrides.has_alpha_test = true;
             overrides.alpha_test = coverage == InstanceRenderPipeline::InstanceCoverageMode::AlphaTest;
             overrides.has_alpha_cutoff = true;
-            overrides.alpha_cutoff = 0.5f;
+            overrides.alpha_cutoff = alpha_cutoff;
             overrides.has_dither = true;
             overrides.dither = coverage == InstanceRenderPipeline::InstanceCoverageMode::Dither;
             return recipe;
@@ -186,10 +187,11 @@ namespace hgl::ecs
                                           uint32_t shader_mode,
                                           InstanceRenderPipeline::InstanceCoverageMode coverage,
                                           ::hgl::mtl::MaterialBuildRequest &request,
-                                          bool sun_facing_card = false)
+                                          bool sun_facing_card = false,
+                                          float alpha_cutoff = 0.5f)
         {
             request = {};
-            request.recipe = MakeInstanceCoverageRecipe(coverage);
+            request.recipe = MakeInstanceCoverageRecipe(coverage, alpha_cutoff);
             request.primitive_type = graph::PrimitiveType::Triangles;
             static const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
             request.geometry_vertex_format = &gvf;
@@ -534,14 +536,14 @@ namespace hgl::ecs
             }
         }
 
-        // Per-frame command/binding tables: each frame slot owns its row region so a
-        // host update for frame N never overwrites a table still read by frame N-1.
+        // Per-frame, per-pass-kind (0=color, 1=shadow) command/binding tables so
+        // same-frame shadow and color passes never overwrite each other's rows.
         const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
         const VkDeviceSize command_table_bytes =
-            static_cast<VkDeviceSize>(kMaxInstanceBatches) * ring_slots
+            static_cast<VkDeviceSize>(kMaxInstanceBatches) * ring_slots * 2u
             * sizeof(::hgl::mtl::MeshDrawCommand);
         const VkDeviceSize binding_table_bytes =
-            static_cast<VkDeviceSize>(kMaxInstanceBatches) * ring_slots
+            static_cast<VkDeviceSize>(kMaxInstanceBatches) * ring_slots * 2u
             * sizeof(InstanceTextureBindingGpu);
 
         mesh_draw_commands_ = device_->CreateSSBO("ECS:Instance:MeshDrawCommands", command_table_bytes);
@@ -870,6 +872,80 @@ namespace hgl::ecs
         for (int i = 0; i < entity_card_bindings_.GetCount(); ++i)
             entity_card_bindings_[i].active = false;
 
+        auto same_config = [](const scene::render::CardShadowProxyConfig &a,
+                              const scene::render::CardShadowProxyConfig &b) {
+            return a.selection == b.selection && a.exclude_self == b.exclude_self
+                && a.anchor_local[0] == b.anchor_local[0]
+                && a.anchor_local[1] == b.anchor_local[1]
+                && a.anchor_local[2] == b.anchor_local[2]
+                && a.width == b.width && a.height == b.height
+                && a.alpha_cutoff == b.alpha_cutoff
+                && a.texture == b.texture && a.texture_layer == b.texture_layer;
+        };
+
+        auto sync_binding = [&](Entity *entity, int binding_index) {
+            const auto *proxy = entity->GetComponent<ShadowProxy>();
+            const scene::render::CardShadowProxyConfig &config = proxy->GetCardShadowProxy();
+            const EntityID entity_id = entity->GetEntityID();
+            EntityCardBinding &binding = entity_card_bindings_[binding_index];
+            BatchRecord &record = *batches_[binding.batch_index];
+            binding.entity_id = entity_id;
+            binding.active = true;
+
+            const bool config_changed = !same_config(binding.config, config);
+            if (config_changed)
+            {
+                if (!(binding.config.texture == config.texture))
+                    SetBatchTextureArray(binding.batch_index, config.texture);
+                // anchor_local is transformed into world space per entity below so
+                // RunBuild does not add the local offset a second time.
+                scene::render::CardShadowProxyConfig world_card_cfg = config;
+                world_card_cfg.anchor_local[0] = 0.0f;
+                world_card_cfg.anchor_local[1] = 0.0f;
+                world_card_cfg.anchor_local[2] = 0.0f;
+                if (!SetBatchCardShadowProxy(binding.batch_index, world_card_cfg))
+                    return;
+                binding.config = config;
+            }
+            record.enabled = true;
+
+            const TransformAccessor tf = context_->Spatial().GetTransformByEntity(entity_id);
+            const glm::mat4 world = tf.GetWorldMatrix();
+            const glm::vec4 anchor_world = world * glm::vec4(
+                config.anchor_local[0], config.anchor_local[1], config.anchor_local[2], 1.0f);
+            if (!std::isfinite(anchor_world.x) || !std::isfinite(anchor_world.y) || !std::isfinite(anchor_world.z))
+                return;
+
+            const uint64_t tf_ver = tf.IsValid() ? tf.GetVersion() : 0u;
+            if (!binding.has_row
+             || config_changed
+             || binding.last_texture_layer != config.texture_layer
+             || binding.last_transform_version != tf_ver
+             || binding.last_position[0] != anchor_world.x
+             || binding.last_position[1] != anchor_world.y
+             || binding.last_position[2] != anchor_world.z)
+            {
+                scene::ssbo::InstanceTransformRow row;
+                row.position[0] = anchor_world.x;
+                row.position[1] = anchor_world.y;
+                row.position[2] = anchor_world.z;
+                row.texture_layer = config.texture_layer;
+                if (record.batch.GetInstanceCount() == 0u)
+                    record.batch.AddInstance(row);
+                else if (!record.batch.SetInstance(0u, row))
+                    return;
+                binding.last_position[0] = anchor_world.x;
+                binding.last_position[1] = anchor_world.y;
+                binding.last_position[2] = anchor_world.z;
+                binding.last_texture_layer = config.texture_layer;
+                binding.last_transform_version = tf_ver;
+                binding.has_row = true;
+            }
+        };
+
+        // Phase 1: Match all still-alive entities that already own a binding
+        // so Phase 2 can never steal a slot from an unvisited alive entity.
+        ValueArray<Entity *> unmatched_entities;
         context_->ForEachAliveEntity([&](Entity *entity) {
             if (!entity)
                 return;
@@ -890,86 +966,67 @@ namespace hgl::ecs
                     binding_index = i;
                     break;
                 }
-            if (binding_index < 0)
-            {
-                for (int i = 0; i < entity_card_bindings_.GetCount(); ++i)
-                    if (!entity_card_bindings_[i].active && entity_card_bindings_[i].batch_index != UINT32_MAX)
-                    {
-                        binding_index = i;
-                        break;
-                    }
-                if (binding_index < 0)
-                {
-                    if (GetBatchCount() >= kMaxInstanceBatches)
-                        return;
-                    scene::ssbo::InstanceTransformBatchConfig batch_cfg;
-                    batch_cfg.orientation = scene::ssbo::InstanceOrientationMode::AxisLocked;
-                    batch_cfg.size = scene::ssbo::InstanceSizeMode::World;
-                    batch_cfg.mobility = scene::ssbo::InstanceBatchMobility::Static;
-                    const AnsiString name = AnsiString("EntityCardShadowProxy") + AnsiString::numberOf(GetBatchCount());
-                    const uint32_t new_index = CreateBatch(batch_cfg, 1u, name.c_str(), true, InstancePrimitiveType::Square);
-                    if (new_index == UINT32_MAX)
-                        return;
-                    batches_[new_index]->shadow_only = true;
-                    EntityCardBinding binding;
-                    binding.entity_id = entity_id;
-                    binding.batch_index = new_index;
-                    binding_index = entity_card_bindings_.Add(binding);
-                    if (binding_index < 0)
-                        return;
-                }
-            }
-
-            EntityCardBinding &binding = entity_card_bindings_[binding_index];
-            BatchRecord &record = *batches_[binding.batch_index];
-            binding.entity_id = entity_id;
-            binding.active = true;
-
-            auto same_config = [](const scene::render::CardShadowProxyConfig &a,
-                                  const scene::render::CardShadowProxyConfig &b) {
-                return a.selection == b.selection && a.exclude_self == b.exclude_self
-                    && a.anchor_local[0] == b.anchor_local[0]
-                    && a.anchor_local[1] == b.anchor_local[1]
-                    && a.anchor_local[2] == b.anchor_local[2]
-                    && a.width == b.width && a.height == b.height
-                    && a.alpha_cutoff == b.alpha_cutoff
-                    && a.texture == b.texture && a.texture_layer == b.texture_layer;
-            };
-
-            if (!same_config(binding.config, config))
-            {
-                if (!(binding.config.texture == config.texture))
-                {
-                    SetBatchTextureArray(binding.batch_index, config.texture);
-                }
-                if (!SetBatchCardShadowProxy(binding.batch_index, config))
-                    return;
-                binding.config = config;
-            }
-            record.enabled = true;
-
-            const glm::mat4 world = context_->Spatial().GetTransformByEntity(entity_id).GetWorldMatrix();
-            const float px = world[3][0];
-            const float py = world[3][1];
-            const float pz = world[3][2];
-            if (!binding.has_row || binding.last_position[0] != px
-             || binding.last_position[1] != py || binding.last_position[2] != pz)
-            {
-                scene::ssbo::InstanceTransformRow row;
-                row.position[0] = px;
-                row.position[1] = py;
-                row.position[2] = pz;
-                row.texture_layer = config.texture_layer;
-                if (record.batch.GetInstanceCount() == 0u)
-                    record.batch.AddInstance(row);
-                else if (!record.batch.SetInstance(0u, row))
-                    return;
-                binding.last_position[0] = px;
-                binding.last_position[1] = py;
-                binding.last_position[2] = pz;
-                binding.has_row = true;
-            }
+            if (binding_index >= 0)
+                sync_binding(entity, binding_index);
+            else
+                unmatched_entities.Add(entity);
         });
+
+        // Phase 2: Reuse genuinely inactive bindings or allocate new batches.
+        for (int u = 0; u < unmatched_entities.GetCount(); ++u)
+        {
+            Entity *entity = unmatched_entities[u];
+            int binding_index = -1;
+            for (int i = 0; i < entity_card_bindings_.GetCount(); ++i)
+                if (!entity_card_bindings_[i].active && entity_card_bindings_[i].batch_index != UINT32_MAX)
+                {
+                    binding_index = i;
+                    break;
+                }
+            if (binding_index >= 0)
+            {
+                EntityCardBinding &reused = entity_card_bindings_[binding_index];
+                reused.has_row = false;
+                reused.last_position[0] = reused.last_position[1] = reused.last_position[2] = 0.0f;
+                reused.last_texture_layer = UINT32_MAX;
+                reused.last_transform_version = 0u;
+                reused.config = scene::render::CardShadowProxyConfig{};
+                if (reused.batch_index < static_cast<uint32_t>(batches_.GetCount()))
+                {
+                    batches_[reused.batch_index]->warned_shadow_unsupported = false;
+                    batches_[reused.batch_index]->draw_ready = false;
+                }
+            }
+            else
+            {
+                if (GetBatchCount() >= kMaxInstanceBatches)
+                {
+                    if (!entity_card_capacity_warned_)
+                    {
+                        entity_card_capacity_warned_ = true;
+                        GLogError(u8"[InstanceRenderPipeline] 实体卡片代理批次数已达上限 %u，超出的实体将无阴影",
+                                  kMaxInstanceBatches);
+                    }
+                    break;
+                }
+                scene::ssbo::InstanceTransformBatchConfig batch_cfg;
+                batch_cfg.orientation = scene::ssbo::InstanceOrientationMode::AxisLocked;
+                batch_cfg.size = scene::ssbo::InstanceSizeMode::World;
+                batch_cfg.mobility = scene::ssbo::InstanceBatchMobility::Static;
+                const AnsiString name = AnsiString("EntityCardShadowProxy") + AnsiString::numberOf(GetBatchCount());
+                const uint32_t new_index = CreateBatch(batch_cfg, 1u, name.c_str(), true, InstancePrimitiveType::Square);
+                if (new_index == UINT32_MAX)
+                    continue;
+                batches_[new_index]->shadow_only = true;
+                EntityCardBinding binding;
+                binding.entity_id = entity->GetEntityID();
+                binding.batch_index = new_index;
+                binding_index = entity_card_bindings_.Add(binding);
+                if (binding_index < 0)
+                    continue;
+            }
+            sync_binding(entity, binding_index);
+        }
 
         for (int i = 0; i < entity_card_bindings_.GetCount(); ++i)
         {
@@ -1007,28 +1064,30 @@ namespace hgl::ecs
         if (!command_gpu || !binding_gpu)
             return;
 
+        auto *rt = context_->Environment().GetRenderTarget();
+        vk::RenderPass *active_pass = rt ? rt->GetRenderPass() : nullptr;
+        const bool shadow_pass = active_pass && active_pass->GetColorCount() == 0
+                              && context_->Runner().PassScope().IsShadowMapPass();
+        const uint32_t pass_kind = shadow_pass ? 1u : 0u;
         const uint32_t active_batches = GetBatchCount();
         const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
         const uint32_t frame_slot = context_->Runner().GetFrameIndex() % ring_slots;
-        const VkDeviceSize command_table_bytes =
-            static_cast<VkDeviceSize>(kMaxInstanceBatches) * ring_slots
-            * sizeof(::hgl::mtl::MeshDrawCommand);
-        const VkDeviceSize binding_table_bytes =
-            static_cast<VkDeviceSize>(kMaxInstanceBatches) * ring_slots
-            * sizeof(InstanceTextureBindingGpu);
+        const uint32_t ring_slot_base = frame_slot * 2u + pass_kind;
+        const VkDeviceSize command_slice_bytes =
+            static_cast<VkDeviceSize>(kMaxInstanceBatches) * sizeof(::hgl::mtl::MeshDrawCommand);
+        const VkDeviceSize binding_slice_bytes =
+            static_cast<VkDeviceSize>(kMaxInstanceBatches) * sizeof(InstanceTextureBindingGpu);
         const VkDeviceSize command_slot_offset =
-            static_cast<VkDeviceSize>(frame_slot) * kMaxInstanceBatches
-            * sizeof(::hgl::mtl::MeshDrawCommand);
+            static_cast<VkDeviceSize>(ring_slot_base) * command_slice_bytes;
         const VkDeviceSize binding_slot_offset =
-            static_cast<VkDeviceSize>(frame_slot) * kMaxInstanceBatches
-            * sizeof(InstanceTextureBindingGpu);
+            static_cast<VkDeviceSize>(ring_slot_base) * binding_slice_bytes;
 
         commands = static_cast<::hgl::mtl::MeshDrawCommand *>(
-            command_gpu->Map(command_slot_offset, command_table_bytes - command_slot_offset));
+            command_gpu->Map(command_slot_offset, command_slice_bytes));
         if (!commands)
             return;
         auto *bindings = static_cast<InstanceTextureBindingGpu *>(
-            binding_gpu->Map(binding_slot_offset, binding_table_bytes - binding_slot_offset));
+            binding_gpu->Map(binding_slot_offset, binding_slice_bytes));
         if (!bindings)
         {
             command_gpu->Unmap();
@@ -1037,10 +1096,6 @@ namespace hgl::ecs
 
         scene::TextureManager *tex_mgr = gc->GetTextureManager();
         vk::BindlessTextureManager *bindless = gc->GetBindlessTextureManager();
-        auto *rt = context_->Environment().GetRenderTarget();
-        vk::RenderPass *active_pass = rt ? rt->GetRenderPass() : nullptr;
-        const bool shadow_pass = active_pass && active_pass->GetColorCount() == 0
-                              && context_->Runner().PassScope().IsShadowMapPass();
         const auto *camera_info = context_->GetActiveCameraInfo();
         const auto *viewport = rt ? rt->GetViewportInfo() : nullptr;
         const bool cull_enabled = shadow_pass
@@ -1060,8 +1115,14 @@ namespace hgl::ecs
             bindings[i] = { 0ul, 0u, 0u };
             if (!record.enabled || batch.IsEmpty())
                 continue;
+            if (record.shadow_only && !shadow_pass)
+                continue;
 
-            scene::Geometry *geometry = geometries_[static_cast<uint32_t>(record.primitive)];
+            const bool use_card_shadow = shadow_pass
+                && record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard;
+            const InstancePrimitiveType effective_primitive =
+                use_card_shadow ? InstancePrimitiveType::Square : record.primitive;
+            scene::Geometry *geometry = geometries_[static_cast<uint32_t>(effective_primitive)];
             if (!geometry)
                 continue;
 
@@ -1071,12 +1132,14 @@ namespace hgl::ecs
             if (!pos_vab || !color_vab || !uv_vab)
                 continue;
 
-            const bool textured = record.texture_array.IsValid();
+            const hgl::TextureHandle active_texture_handle =
+                use_card_shadow ? record.card_shadow_proxy.texture : record.texture_array;
+            const bool textured = active_texture_handle.IsValid();
             uint32_t texture_handle = 0u;
             uint32_t layer_count = 0u;
             if (textured)
             {
-                const scene::TextureAsset *asset = tex_mgr ? tex_mgr->ResolveTextureAsset(record.texture_array) : nullptr;
+                const scene::TextureAsset *asset = tex_mgr ? tex_mgr->ResolveTextureAsset(active_texture_handle) : nullptr;
                 if (!asset || !asset->IsReady())
                 {
                     if (!record.warned_unavailable)
@@ -1114,24 +1177,45 @@ namespace hgl::ecs
                     continue;
                 }
 
-                const uint32_t invalid_index = batch.FindInvalidTextureLayer(layer_count);
-                if (invalid_index != scene::InstanceBatch::InvalidInstanceIndex)
+                const bool check_proxy_layer = use_card_shadow
+                    && (record.shadow_only || !(record.card_shadow_proxy.texture == record.texture_array));
+                if (check_proxy_layer)
                 {
-                    if (!record.warned_layer)
+                    if (record.card_shadow_proxy.texture_layer >= layer_count)
                     {
-                        record.warned_layer = true;
-                        GLogError(u8"[InstanceRenderPipeline] 批次 %u 实例 %u 的 texture_layer=%u 超出数组层数 %u，跳过整批绘制",
-                                  i, invalid_index,
-                                  batch.GetRows()[invalid_index].texture_layer, layer_count);
+                        if (!record.warned_layer)
+                        {
+                            record.warned_layer = true;
+                            GLogError(u8"[InstanceRenderPipeline] 批次 %u 卡片代理 texture_layer=%u 超出数组层数 %u，跳过整批绘制",
+                                      i, record.card_shadow_proxy.texture_layer, layer_count);
+                        }
+                        continue;
                     }
-                    continue;
+                }
+                else
+                {
+                    const uint32_t invalid_index = batch.FindInvalidTextureLayer(layer_count);
+                    if (invalid_index != scene::InstanceBatch::InvalidInstanceIndex)
+                    {
+                        if (!record.warned_layer)
+                        {
+                            record.warned_layer = true;
+                            GLogError(u8"[InstanceRenderPipeline] 批次 %u 实例 %u 的 texture_layer=%u 超出数组层数 %u，跳过整批绘制",
+                                      i, invalid_index,
+                                      batch.GetRows()[invalid_index].texture_layer, layer_count);
+                        }
+                        continue;
+                    }
                 }
 
                 record.warned_layer = false;
                 record.warned_unavailable = false;
-                record.bindless_texture_handle = texture_handle;
-                record.texture_layer_count = layer_count;
-                record.texture_unique_id = array_tex->GetUniqueID();
+                if (!use_card_shadow)
+                {
+                    record.bindless_texture_handle = texture_handle;
+                    record.texture_layer_count = layer_count;
+                    record.texture_unique_id = array_tex->GetUniqueID();
+                }
             }
 
             if (!batch.UploadToGPU(buffer_manager_, record.name.c_str(), frame_slot))
@@ -1146,12 +1230,10 @@ namespace hgl::ecs
             BufferHandle draw_handle = batch.GetGPUBufferHandle(frame_slot);
             uint32_t draw_count = batch.GetUploadedCount(frame_slot);
             bool card_shadow = false;
-            if (shadow_pass && record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard)
+            if (use_card_shadow)
             {
                 const auto validation = scene::render::ValidateCardShadowProxyConfig(record.card_shadow_proxy);
-                if (validation != scene::render::CardShadowProxyValidation::Ok || !textured
-                 || record.card_shadow_proxy.texture != record.texture_array
-                 || record.card_shadow_proxy.alpha_cutoff != 0.5f)
+                if (validation != scene::render::CardShadowProxyValidation::Ok || !textured)
                 {
                     if (!record.warned_shadow_unsupported)
                     {
@@ -1161,16 +1243,23 @@ namespace hgl::ecs
                     continue;
                 }
 
+                const bool override_layer =
+                    record.shadow_only || !(record.card_shadow_proxy.texture == record.texture_array);
                 const scene::ssbo::InstanceTransformRow *source_rows = batch.GetRows();
                 const uint32_t source_count = batch.GetInstanceCount();
                 record.card_shadow_rows.Clear();
                 record.card_shadow_rows.Reserve(static_cast<int>(source_count));
+                const glm::vec3 anchor_local(record.card_shadow_proxy.anchor_local[0],
+                                             record.card_shadow_proxy.anchor_local[1],
+                                             record.card_shadow_proxy.anchor_local[2]);
                 for (uint32_t n = 0u; n < source_count; ++n)
                 {
                     scene::ssbo::InstanceTransformRow row = source_rows[n];
-                    row.position[0] += record.card_shadow_proxy.anchor_local[0];
-                    row.position[1] += record.card_shadow_proxy.anchor_local[1];
-                    row.position[2] += record.card_shadow_proxy.anchor_local[2];
+                    const glm::quat rot(row.rotation[3], row.rotation[0], row.rotation[1], row.rotation[2]);
+                    const glm::vec3 world_offset = rot * anchor_local;
+                    row.position[0] += world_offset.x;
+                    row.position[1] += world_offset.y;
+                    row.position[2] += world_offset.z;
                     row.rotation[0] = 0.0f;
                     row.rotation[1] = 0.0f;
                     row.rotation[2] = 0.0f;
@@ -1178,6 +1267,8 @@ namespace hgl::ecs
                     row.scale[0] = record.card_shadow_proxy.width * 0.5f;
                     row.scale[1] = 1.0f;
                     row.scale[2] = record.card_shadow_proxy.height * 0.5f;
+                    if (override_layer)
+                        row.texture_layer = record.card_shadow_proxy.texture_layer;
                     row.flags = 0u;
                     record.card_shadow_rows.Add(row);
                 }
@@ -1194,14 +1285,12 @@ namespace hgl::ecs
                     slot = buffer_manager_->CreateDeviceBuffer(
                         builder, usage,
                         static_cast<VkDeviceSize>(batch.GetCapacity()) * sizeof(scene::ssbo::InstanceTransformRow),
-                        record.card_shadow_rows.GetData(),
+                        nullptr,
                         vk::BufferAllocPolicy::Auto, vk::SharingMode::Exclusive);
                 }
-                else if (!buffer_manager_->WriteDeviceBuffer(
-                             slot, record.card_shadow_rows.GetData(), 0u, static_cast<uint32_t>(byte_size)))
-                    slot = BufferHandle{};
-
-                if (!slot.IsValid())
+                if (!slot.IsValid()
+                 || !buffer_manager_->WriteDeviceBuffer(
+                        slot, record.card_shadow_rows.GetData(), 0u, static_cast<uint32_t>(byte_size)))
                 {
                     if (!record.warned_shadow_unsupported)
                     {
@@ -1389,18 +1478,18 @@ namespace hgl::ecs
             row.instance_reference_extent_x = cfg.reference_extent[0];
             row.instance_reference_extent_y = cfg.reference_extent[1];
 
-            if (record.draw_param_row_id == 0u)
-                record.draw_param_row_id = pool->Acquire(row);
-            else if (!pool->Write(record.draw_param_row_id, row))
+            if (record.draw_param_row_id[pass_kind] == 0u)
+                record.draw_param_row_id[pass_kind] = pool->Acquire(row);
+            else if (!pool->Write(record.draw_param_row_id[pass_kind], row))
                 continue;
 
-            if (record.draw_param_row_id == 0u)
+            if (record.draw_param_row_id[pass_kind] == 0u)
                 continue;
 
             if (textured)
                 bindings[i] = { draw_addr, texture_handle, layer_count };
 
-            commands[i].geometry_id = record.draw_param_row_id;
+            commands[i].geometry_id = record.draw_param_row_id[pass_kind];
             commands[i].first_instance = 0u;
             record.draw_ready = true;
             any_visible = true;
@@ -1444,6 +1533,7 @@ namespace hgl::ecs
             return;
         const uint64_t binding_gpu_addr = device_->GetBufferDeviceAddressAligned16(binding_gpu->GetVkDeviceBuffer());
 
+        const uint32_t pass_kind = shadow_pass ? 1u : 0u;
         const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
         const uint32_t active_batches = GetBatchCount();
         for (uint32_t i = 0; i < active_batches; ++i)
@@ -1451,7 +1541,7 @@ namespace hgl::ecs
             BatchRecord &record = *batches_[i];
             if (record.shadow_only && !shadow_pass)
                 continue;
-            if (!record.enabled || !record.draw_ready || record.batch.IsEmpty() || record.draw_param_row_id == 0u)
+            if (!record.enabled || !record.draw_ready || record.batch.IsEmpty() || record.draw_param_row_id[pass_kind] == 0u)
                 continue;
 
             const uint32_t frame_slot = record.frame_slot;
@@ -1465,11 +1555,6 @@ namespace hgl::ecs
              || record.draw_instance_addr == 0u)
                 continue;
 
-            scene::Geometry *geometry = geometries_[static_cast<uint32_t>(record.primitive)];
-            if (!geometry)
-                continue;
-
-            const bool textured = record.texture_array.IsValid();
             const scene::ssbo::InstanceTransformBatchConfig &cfg = record.batch.GetConfig();
             bool card_shadow = false;
             if (shadow_pass)
@@ -1484,8 +1569,7 @@ namespace hgl::ecs
                 {
                     if (scene::render::ValidateCardShadowProxyConfig(record.card_shadow_proxy)
                             != scene::render::CardShadowProxyValidation::Ok
-                     || !textured || record.card_shadow_proxy.texture != record.texture_array
-                     || record.card_shadow_proxy.alpha_cutoff != 0.5f)
+                     || !record.card_shadow_proxy.texture.IsValid())
                     {
                         if (!record.warned_shadow_unsupported)
                         {
@@ -1506,12 +1590,67 @@ namespace hgl::ecs
                     continue;
                 }
             }
+            const bool textured = card_shadow
+                ? record.card_shadow_proxy.texture.IsValid()
+                : record.texture_array.IsValid();
+            scene::Geometry *geometry = geometries_[static_cast<uint32_t>(
+                card_shadow ? InstancePrimitiveType::Square : record.primitive)];
+            if (!geometry)
+                continue;
             const InstanceCoverageMode coverage = record.coverage_mode;
             ModeResources *mode = nullptr;
+            bool custom_card_mode = false;
             if (shadow_pass)
             {
                 if (card_shadow)
-                    mode = &card_shadow_mode_;
+                {
+                    if (record.card_shadow_proxy.alpha_cutoff == 0.5f)
+                    {
+                        mode = &card_shadow_mode_;
+                    }
+                    else
+                    {
+                        custom_card_mode = true;
+                        if (record.card_custom_cutoff != record.card_shadow_proxy.alpha_cutoff)
+                        {
+                            if (auto *mat_mgr = gc->GetMaterialManager(); mat_mgr && record.card_custom_program)
+                                mat_mgr->Release(record.card_custom_program);
+                            record.card_custom_program = nullptr;
+                            record.card_custom_pipeline = nullptr;
+                            record.card_custom_render_pass = nullptr;
+                            record.card_custom_pipeline_handle = PipelineHandle{};
+                            record.card_custom_cutoff = record.card_shadow_proxy.alpha_cutoff;
+                            record.card_custom_attempted = false;
+                        }
+                        if (!record.card_custom_program && !record.card_custom_attempted)
+                        {
+                            record.card_custom_attempted = true;
+                            auto *mat_mgr = gc->GetMaterialManager();
+                            ::hgl::mtl::MaterialBuildRequest request{};
+                            if (mat_mgr && BuildInstanceCoverageRequest(
+                                    true, 0u, InstanceCoverageMode::AlphaTest, request,
+                                    true, record.card_shadow_proxy.alpha_cutoff))
+                            {
+                                ::hgl::mtl::NormalizeRecipe(request.recipe);
+                                record.card_custom_recipe = request.recipe;
+                                record.card_custom_program = mat_mgr->AcquireShaderProgram(request);
+                            }
+                        }
+                        if (!record.card_custom_program)
+                            continue;
+                        if (record.card_custom_render_pass != active_pass)
+                        {
+                            record.card_custom_pipeline = active_pass->CreatePipeline(
+                                record.card_custom_program, record.card_custom_recipe,
+                                &record.card_custom_resolved_config);
+                            if (record.card_custom_pipeline)
+                                record.card_custom_resolved_config.cull_mode = vk::CullModeFlagBits::eNone;
+                            record.card_custom_render_pass = record.card_custom_pipeline ? active_pass : nullptr;
+                            record.card_custom_pipeline_handle = record.card_custom_pipeline
+                                ? active_pass->HandleOfPipeline(record.card_custom_pipeline) : PipelineHandle{};
+                        }
+                    }
+                }
                 else if (coverage == InstanceCoverageMode::Opaque)
                     mode = &shadow_modes_[textured ? 1u : 0u];
                 else
@@ -1542,32 +1681,43 @@ namespace hgl::ecs
                     }
                 }
             }
-            if (!mode || !mode->program)
-                continue;
+            vk::ShaderProgram *draw_program = custom_card_mode ? record.card_custom_program : (mode ? mode->program : nullptr);
+            vk::Pipeline *draw_pipeline = custom_card_mode ? record.card_custom_pipeline : (mode ? mode->pipeline : nullptr);
+            PipelineHandle draw_pipeline_handle = custom_card_mode ? record.card_custom_pipeline_handle : (mode ? mode->pipeline_handle : PipelineHandle{});
             const ::hgl::mtl::MaterialPipelineConfig *draw_config =
                 shadow_pass ? &shadow_pipeline_config_ : &pipeline_config_;
-
-            if (mode->render_pass != active_pass)
+            if (!custom_card_mode)
             {
-                if (mode->recipe_pipeline)
+                if (!mode || !mode->program)
+                    continue;
+                if (mode->render_pass != active_pass)
                 {
-                    mode->pipeline = active_pass->CreatePipeline(mode->program, mode->recipe, &mode->resolved_config);
-                    if (mode->pipeline)
-                        mode->resolved_config.cull_mode = vk::CullModeFlagBits::eNone;
+                    if (mode->recipe_pipeline)
+                    {
+                        mode->pipeline = active_pass->CreatePipeline(mode->program, mode->recipe, &mode->resolved_config);
+                        if (mode->pipeline)
+                            mode->resolved_config.cull_mode = vk::CullModeFlagBits::eNone;
+                    }
+                    else
+                        mode->pipeline = active_pass->CreatePipeline(mode->program, *draw_config);
+                    mode->render_pass = mode->pipeline ? active_pass : nullptr;
+                    mode->pipeline_handle = mode->pipeline
+                        ? active_pass->HandleOfPipeline(mode->pipeline) : PipelineHandle{};
                 }
-                else
-                    mode->pipeline = active_pass->CreatePipeline(mode->program, *draw_config);
-                mode->render_pass = mode->pipeline ? active_pass : nullptr;
-                mode->pipeline_handle = mode->pipeline
-                    ? active_pass->HandleOfPipeline(mode->pipeline) : PipelineHandle{};
+                draw_pipeline = mode->pipeline;
+                draw_pipeline_handle = mode->pipeline_handle;
+                if (mode->recipe_pipeline)
+                    draw_config = &mode->resolved_config;
             }
-            if (!mode->pipeline || !mode->pipeline_handle.IsValid())
+            else
+            {
+                draw_config = &record.card_custom_resolved_config;
+            }
+            if (!draw_program || !draw_pipeline || !draw_pipeline_handle.IsValid())
                 continue;
-            if (mode->recipe_pipeline)
-                draw_config = &mode->resolved_config;
 
             // Evidence gates: pipeline, geometry VABs, command table, instance buffer, texture binding.
-            if (!detail::RecordPipelineReadUse(cmd, mode->pipeline_handle, "instance-pipeline"))
+            if (!detail::RecordPipelineReadUse(cmd, draw_pipeline_handle, "instance-pipeline"))
                 continue;
             if (!detail::RecordGeometryReadUses(cmd, geometry))
                 continue;
@@ -1585,17 +1735,17 @@ namespace hgl::ecs
                                              "Instance:transform_buffer"))
                 continue;
 
-            cmd->BindPipeline(mode->pipeline);
+            cmd->BindPipeline(draw_pipeline);
             cmd->ApplyPipelineState(*draw_config);
-            gc->BindGlobalDescriptorSets(cmd, mode->program->GetPipelineLayout());
+            gc->BindGlobalDescriptorSets(cmd, draw_program->GetPipelineLayout());
 
-            const uint64_t ring_row = static_cast<uint64_t>(frame_slot) * kMaxInstanceBatches + i;
+            const uint64_t ring_row = static_cast<uint64_t>(frame_slot * 2u + pass_kind) * kMaxInstanceBatches + i;
             const uint64_t texture_binding_addr = textured
                 ? binding_gpu_addr + ring_row * sizeof(InstanceTextureBindingGpu)
                 : 0ul;
 
             scene::PushRootAddresses(
-                cmd, device_, mode->program->GetPipelineLayout(),
+                cmd, device_, draw_program->GetPipelineLayout(),
                 addr_global, addr_world,
                 command_gpu, nullptr, nullptr, nullptr, texture_binding_addr,
                 nullptr, nullptr, nullptr, active_cam_row,
@@ -1661,8 +1811,15 @@ namespace hgl::ecs
             }
             if (buffer_manager_ && record->batch.HasGPUResource())
                 record->batch.ReleaseGPU(buffer_manager_, "InstanceRenderPipeline shutdown");
-            if (pool && record->draw_param_row_id != 0u)
-                pool->ReleaseID(record->draw_param_row_id, UINT64_MAX);
+            if (pool)
+            {
+                for (uint32_t k = 0u; k < 2u; ++k)
+                    if (record->draw_param_row_id[k] != 0u)
+                        pool->ReleaseID(record->draw_param_row_id[k], UINT64_MAX);
+            }
+            if (auto *mat_mgr = gc ? gc->GetMaterialManager() : nullptr; mat_mgr && record->card_custom_program)
+                mat_mgr->Release(record->card_custom_program);
+            record->card_custom_program = nullptr;
         }
 
         batches_.ClearAndDeallocate();

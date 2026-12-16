@@ -79,7 +79,7 @@ namespace hgl::ecs
         {
             scene::InstanceBatch batch;
             AnsiString name;
-            uint32_t draw_param_row_id = 0u;
+            uint32_t draw_param_row_id[2] = { 0u, 0u }; // [0]=color, [1]=shadow
             uint32_t shader_mode = 0u;
             uint32_t frame_slot = 0u;
             InstancePrimitiveType primitive = InstancePrimitiveType::Square;
@@ -107,6 +107,15 @@ namespace hgl::ecs
             uint64_t hierarchy_attempt_generation = 0u;
             uint32_t hierarchy_attempt_primitive = UINT32_MAX;
             bool hierarchy_attempted = false;
+            // Optional per-batch card shadow program when alpha_cutoff != 0.5f.
+            vk::ShaderProgram *card_custom_program = nullptr;
+            vk::Pipeline *card_custom_pipeline = nullptr;
+            vk::RenderPass *card_custom_render_pass = nullptr;
+            PipelineHandle card_custom_pipeline_handle{};
+            ::hgl::mtl::MaterialRecipe card_custom_recipe{};
+            ::hgl::mtl::MaterialPipelineConfig card_custom_resolved_config{};
+            float card_custom_cutoff = 0.5f;
+            bool card_custom_attempted = false;
         };
 
         struct CullingStats
@@ -169,9 +178,12 @@ namespace hgl::ecs
             bool active = false;
             bool has_row = false;
             float last_position[3] = { 0.0f, 0.0f, 0.0f };
+            uint32_t last_texture_layer = UINT32_MAX;
+            uint64_t last_transform_version = 0u;
             scene::render::CardShadowProxyConfig config{};
         };
         ValueArray<EntityCardBinding> entity_card_bindings_;
+        bool entity_card_capacity_warned_ = false;
         void SyncEntityCardProxies();
 
         bool Initialize();

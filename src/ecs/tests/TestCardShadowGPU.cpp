@@ -256,10 +256,85 @@ int main()
                 frame();
             ok = ExpectShadow(cascade, true, "entity card proxy did not write shadow depth") && ok;
 
+            // Changing only texture_layer on entity card proxy must update the shadow row.
+            card.texture_layer = 0u;
+            ok = Check(entity_proxy && entity_proxy->SetCardShadowProxy(card),
+                       "entity layer 0 config rejected") && ok;
+            for (uint32_t i = 0u; i < 3u; ++i)
+                frame();
+            ok = ExpectShadow(cascade, false, "entity transparent layer 0 wrote shadow") && ok;
+
+            card.texture_layer = 1u;
+            ok = Check(entity_proxy && entity_proxy->SetCardShadowProxy(card),
+                       "entity layer 1 config rejected") && ok;
+            for (uint32_t i = 0u; i < 3u; ++i)
+                frame();
+            ok = ExpectShadow(cascade, true, "entity opaque layer 1 did not restore shadow") && ok;
+
             entity_proxy->SetCastShadow(false);
             for (uint32_t i = 0u; i < 3u; ++i)
                 frame();
             ok = ExpectShadow(cascade, false, "disabled entity card proxy left stale shadow") && ok;
+
+            // Multi-entity binding reuse must not steal an active entity's slot.
+            Entity *entity_b = world->CreateEntity<Entity>("EntityCardShadowProbeB");
+            ShadowProxy *proxy_b = entity_b ? entity_b->AddComponent<ShadowProxy>() : nullptr;
+            if (entity_b)
+            {
+                world->Spatial().CreateTransform(entity_b->GetEntityID(), Mobility::Static);
+                world->Spatial().GetTransformByEntity(entity_b->GetEntityID())
+                    .SetLocalPosition(glm::vec3(0.0f, 0.0f, 2.0f));
+            }
+            Entity *entity_c = world->CreateEntity<Entity>("EntityCardShadowProbeC");
+            ShadowProxy *proxy_c = entity_c ? entity_c->AddComponent<ShadowProxy>() : nullptr;
+            if (entity_c)
+            {
+                world->Spatial().CreateTransform(entity_c->GetEntityID(), Mobility::Static);
+                world->Spatial().GetTransformByEntity(entity_c->GetEntityID())
+                    .SetLocalPosition(glm::vec3(10.0f, 0.0f, 2.0f));
+            }
+            card.texture_layer = 1u;
+            ok = Check(proxy_b && proxy_b->SetCardShadowProxy(card), "entity B config rejected") && ok;
+            ok = Check(proxy_c && proxy_c->SetCardShadowProxy(card), "entity C config rejected") && ok;
+            for (uint32_t i = 0u; i < 3u; ++i)
+                frame();
+            ok = ExpectShadow(cascade, true, "multi-entity reuse broke active entity B shadow") && ok;
+            if (proxy_b)
+                proxy_b->SetCastShadow(false);
+            if (proxy_c)
+                proxy_c->SetCastShadow(false);
+            for (uint32_t i = 0u; i < 3u; ++i)
+                frame();
+            ok = ExpectShadow(cascade, false, "multi-entity disable left stale shadow") && ok;
+
+            // Cube body batch with SunFacingCard + custom alpha_cutoff (0.25f).
+            ssbo::InstanceTransformBatchConfig cube_cfg;
+            cube_cfg.orientation = ssbo::InstanceOrientationMode::World;
+            cube_cfg.size = ssbo::InstanceSizeMode::World;
+            cube_cfg.mobility = ssbo::InstanceBatchMobility::Static;
+            const uint32_t cube_batch_idx = pipeline->CreateBatch(
+                cube_cfg, 1u, "CubeCardShadowProbe", true, InstancePrimitiveType::Cube);
+            InstanceBatch *cube_batch = pipeline->GetBatch(cube_batch_idx);
+            ssbo::InstanceTransformRow cube_row;
+            cube_row.position[2] = 2.0f;
+            cube_row.texture_layer = 1u;
+            ok = Check(cube_batch && cube_batch->AddInstance(cube_row) == 0u,
+                       "cube batch instance add failed") && ok;
+            scene::render::CardShadowProxyConfig cube_card;
+            cube_card.selection = scene::render::CardShadowSelection::SunFacingCard;
+            cube_card.exclude_self = false;
+            cube_card.anchor_local[2] = -2.0f;
+            cube_card.width = 4.0f;
+            cube_card.height = 4.0f;
+            cube_card.alpha_cutoff = 0.25f;
+            cube_card.texture = array_handle;
+            cube_card.texture_layer = 1u;
+            ok = Check(pipeline->SetBatchCardShadowProxy(cube_batch_idx, cube_card),
+                       "cube card config rejected") && ok;
+            for (uint32_t i = 0u; i < 3u; ++i)
+                frame();
+            ok = ExpectShadow(cascade, true, "cube batch card proxy did not write shadow depth") && ok;
+            pipeline->SetBatchEnabled(cube_batch_idx, false);
         }
     }
 
