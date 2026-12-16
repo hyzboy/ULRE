@@ -111,8 +111,10 @@ int main()
         light->SetMainLight(row);
 
         scene::CascadedShadowConfig cfg;
-        cfg.cascade_count = 1u;
+        cfg.cascade_count = 2u;
         cfg.shadow_map_size = 256.0f;
+        cfg.split_distances[0] = 20.0f;
+        cfg.split_distances[1] = 80.0f;
         ok = Check(shadow->EnableMainLightShadow(cfg, 256u), "enable main light shadow failed") && ok;
 
         Entity *camera_entity = world->CreateEntity<Entity>("CardShadowCamera");
@@ -335,6 +337,43 @@ int main()
                 frame();
             ok = ExpectShadow(cascade, true, "cube batch card proxy did not write shadow depth") && ok;
             pipeline->SetBatchEnabled(cube_batch_idx, false);
+            for (uint32_t i = 0u; i < 3u; ++i)
+                frame();
+
+            // Multi-cascade & mobility routing: Static entity writes static cascade 1;
+            // Movable entity writes dynamic cascade 0 and must not enter static cascade 1.
+            IRenderTarget *static_cascade = shadow->GetCascadeRenderTarget(1u);
+            ok = Check(static_cascade != nullptr, "static cascade 1 missing") && ok;
+            if (static_cascade)
+            {
+                if (proxy_b)
+                    proxy_b->SetCastShadow(true);
+                for (uint32_t i = 0u; i < 3u; ++i)
+                    frame();
+                ok = ExpectShadow(static_cascade, true, "static entity card did not write static cascade 1") && ok;
+                if (proxy_b)
+                    proxy_b->SetCastShadow(false);
+                for (uint32_t i = 0u; i < 3u; ++i)
+                    frame();
+                ok = ExpectShadow(static_cascade, false, "disabled static entity card left stale cascade 1") && ok;
+
+                Entity *movable_entity = world->CreateEntity<Entity>("MovableEntityCardProbe");
+                ShadowProxy *movable_proxy = movable_entity ? movable_entity->AddComponent<ShadowProxy>() : nullptr;
+                if (movable_entity)
+                {
+                    world->Spatial().CreateTransform(movable_entity->GetEntityID(), Mobility::Movable);
+                    world->Spatial().GetTransformByEntity(movable_entity->GetEntityID())
+                        .SetLocalPosition(glm::vec3(0.0f, 0.0f, 2.0f));
+                }
+                ok = Check(movable_proxy && movable_proxy->SetCardShadowProxy(card),
+                           "movable entity card config rejected") && ok;
+                for (uint32_t i = 0u; i < 3u; ++i)
+                    frame();
+                ok = ExpectShadow(cascade, true, "movable entity card did not write dynamic cascade 0") && ok;
+                ok = ExpectShadow(static_cascade, false, "movable entity card leaked into static cascade 1") && ok;
+                if (movable_proxy)
+                    movable_proxy->SetCastShadow(false);
+            }
         }
     }
 

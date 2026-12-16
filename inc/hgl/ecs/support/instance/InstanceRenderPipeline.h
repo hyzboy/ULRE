@@ -175,6 +175,7 @@ namespace hgl::ecs
         {
             hgl::ecs::EntityID entity_id{};
             uint32_t batch_index = UINT32_MAX;
+            scene::ssbo::InstanceBatchMobility mobility = scene::ssbo::InstanceBatchMobility::Static;
             bool active = false;
             bool has_row = false;
             float last_position[3] = { 0.0f, 0.0f, 0.0f };

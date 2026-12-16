@@ -778,6 +778,10 @@ namespace hgl::ecs
 
     uint64_t InstanceRenderPipeline::GetShadowCasterRevision()
     {
+        // Sync entity card proxies before CSM evaluates static cache invalidation
+        // so newly added/moved/disabled static entity proxies update on the same frame.
+        SyncEntityCardProxies();
+
         auto *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
         scene::TextureManager *tex_mgr = gc ? gc->GetTextureManager() : nullptr;
 
@@ -819,7 +823,8 @@ namespace hgl::ecs
                     current.generation = batch.GetGeneration();
                     current.coverage = card_shadow
                         ? InstanceCoverageMode::AlphaTest : record->coverage_mode;
-                    current.texture = record->texture_array;
+                    current.texture = card_shadow
+                        ? record->card_shadow_proxy.texture : record->texture_array;
                     current.shadow_culling_enabled = !card_shadow && small_object_culling_.shadow_enabled;
                     current.shadow_min_pixels = current.shadow_culling_enabled
                         ? small_object_culling_.shadow_min_shadow_pixels : 0.0f;
@@ -832,8 +837,12 @@ namespace hgl::ecs
                         if (array_tex)
                         {
                             const uint32_t layers = array_tex->GetLayer();
-                            if (layers > 0u
-                             && batch.FindInvalidTextureLayer(layers) == scene::InstanceBatch::InvalidInstanceIndex)
+                            const bool check_proxy_layer = card_shadow
+                                && (record->shadow_only || !(record->card_shadow_proxy.texture == record->texture_array));
+                            const bool layer_ok = check_proxy_layer
+                                ? (record->card_shadow_proxy.texture_layer < layers)
+                                : (batch.FindInvalidTextureLayer(layers) == scene::InstanceBatch::InvalidInstanceIndex);
+                            if (layers > 0u && layer_ok)
                             {
                                 current.texture_ready = true;
                                 current.texture_unique_id = array_tex->GetUniqueID();
@@ -944,8 +953,13 @@ namespace hgl::ecs
         };
 
         // Phase 1: Match all still-alive entities that already own a binding
-        // so Phase 2 can never steal a slot from an unvisited alive entity.
-        ValueArray<Entity *> unmatched_entities;
+        // with matching mobility so Phase 2 can never steal an active slot.
+        struct UnmatchedEntityCard
+        {
+            Entity *entity = nullptr;
+            scene::ssbo::InstanceBatchMobility mobility = scene::ssbo::InstanceBatchMobility::Static;
+        };
+        ValueArray<UnmatchedEntityCard> unmatched_entities;
         context_->ForEachAliveEntity([&](Entity *entity) {
             if (!entity)
                 return;
@@ -959,9 +973,16 @@ namespace hgl::ecs
                 return;
 
             const EntityID entity_id = entity->GetEntityID();
+            const TransformAccessor tf = context_->Spatial().GetTransformByEntity(entity_id);
+            const scene::ssbo::InstanceBatchMobility entity_mobility =
+                (tf.IsValid() && tf.IsMovable())
+                    ? scene::ssbo::InstanceBatchMobility::Dynamic
+                    : scene::ssbo::InstanceBatchMobility::Static;
+
             int binding_index = -1;
             for (int i = 0; i < entity_card_bindings_.GetCount(); ++i)
-                if (entity_card_bindings_[i].entity_id == entity_id)
+                if (entity_card_bindings_[i].entity_id == entity_id
+                 && entity_card_bindings_[i].mobility == entity_mobility)
                 {
                     binding_index = i;
                     break;
@@ -969,16 +990,19 @@ namespace hgl::ecs
             if (binding_index >= 0)
                 sync_binding(entity, binding_index);
             else
-                unmatched_entities.Add(entity);
+                unmatched_entities.Add({ entity, entity_mobility });
         });
 
-        // Phase 2: Reuse genuinely inactive bindings or allocate new batches.
+        // Phase 2: Reuse genuinely inactive bindings with matching mobility or allocate new batches.
         for (int u = 0; u < unmatched_entities.GetCount(); ++u)
         {
-            Entity *entity = unmatched_entities[u];
+            Entity *entity = unmatched_entities[u].entity;
+            const scene::ssbo::InstanceBatchMobility entity_mobility = unmatched_entities[u].mobility;
             int binding_index = -1;
             for (int i = 0; i < entity_card_bindings_.GetCount(); ++i)
-                if (!entity_card_bindings_[i].active && entity_card_bindings_[i].batch_index != UINT32_MAX)
+                if (!entity_card_bindings_[i].active
+                 && entity_card_bindings_[i].batch_index != UINT32_MAX
+                 && entity_card_bindings_[i].mobility == entity_mobility)
                 {
                     binding_index = i;
                     break;
@@ -1012,7 +1036,7 @@ namespace hgl::ecs
                 scene::ssbo::InstanceTransformBatchConfig batch_cfg;
                 batch_cfg.orientation = scene::ssbo::InstanceOrientationMode::AxisLocked;
                 batch_cfg.size = scene::ssbo::InstanceSizeMode::World;
-                batch_cfg.mobility = scene::ssbo::InstanceBatchMobility::Static;
+                batch_cfg.mobility = entity_mobility;
                 const AnsiString name = AnsiString("EntityCardShadowProxy") + AnsiString::numberOf(GetBatchCount());
                 const uint32_t new_index = CreateBatch(batch_cfg, 1u, name.c_str(), true, InstancePrimitiveType::Square);
                 if (new_index == UINT32_MAX)
@@ -1021,6 +1045,7 @@ namespace hgl::ecs
                 EntityCardBinding binding;
                 binding.entity_id = entity->GetEntityID();
                 binding.batch_index = new_index;
+                binding.mobility = entity_mobility;
                 binding_index = entity_card_bindings_.Add(binding);
                 if (binding_index < 0)
                     continue;

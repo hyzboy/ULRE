@@ -237,21 +237,35 @@ namespace hgl::ecs
 
         // 光行约定：direction 指向**光源**；CSM 解算要的是「光源到表面」的方向 ⇒ 取反
         const auto &to_light = light_row->direction_intensity;
+        const float len2 = to_light.x * to_light.x + to_light.y * to_light.y + to_light.z * to_light.z;
+        if (!std::isfinite(len2) || len2 <= 1.0e-12f)
+        {
+            if (!disabled_light_reported)
+            {
+                disabled_light_reported = true;
+                GLogWarning("[MainLightShadowSystem] 主方向光方向非法或为零向量 ⇒ 本帧跳过阴影解算");
+            }
+            return;
+        }
+        const float inv_len = 1.0f / std::sqrt(len2);
+        const float nx = to_light.x * inv_len;
+        const float ny = to_light.y * inv_len;
+        const float nz = to_light.z * inv_len;
         if (!consumed_shadow_light_valid
-         || consumed_shadow_light_dir[0] != to_light.x
-         || consumed_shadow_light_dir[1] != to_light.y
-         || consumed_shadow_light_dir[2] != to_light.z)
+         || std::fabs(consumed_shadow_light_dir[0] - nx) > 1.0e-5f
+         || std::fabs(consumed_shadow_light_dir[1] - ny) > 1.0e-5f
+         || std::fabs(consumed_shadow_light_dir[2] - nz) > 1.0e-5f)
         {
             // Static directional-light shadows depend on sun direction (including
             // sun-facing card orientation), not only on static transforms.
             if (consumed_shadow_light_valid && shadow_controller)
                 shadow_controller->InvalidateStaticCache();
-            consumed_shadow_light_dir[0] = to_light.x;
-            consumed_shadow_light_dir[1] = to_light.y;
-            consumed_shadow_light_dir[2] = to_light.z;
+            consumed_shadow_light_dir[0] = nx;
+            consumed_shadow_light_dir[1] = ny;
+            consumed_shadow_light_dir[2] = nz;
             consumed_shadow_light_valid = true;
         }
-        math::Vector3f light_dir_math(-to_light.x, -to_light.y, -to_light.z);
+        math::Vector3f light_dir_math(-nx, -ny, -nz);
 
         // 主相机当前视锥数据
         scene::Camera main_cam;
