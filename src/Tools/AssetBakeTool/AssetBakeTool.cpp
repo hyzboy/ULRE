@@ -13,6 +13,9 @@
 #include <hgl/mtl/MaterialDataBlockFlat.h>
 #include <hgl/mtl/MaterialRecipeFile.h>
 #include <hgl/scene/asset/MaterialDataBlockSpec.h>
+#include <hgl/scene/asset/PackSummaryFormat.h>
+#include <hgl/scene/texture/TextureLoader.h>
+#include <hgl/time/Time.h>
 #include <hgl/scene/mesh/ModelPackFormat.h>
 #include <hgl/scene/mesh/ModelPackView.h>
 #include <hgl/scene/mesh/ModelPackWriter.h>
@@ -29,6 +32,7 @@
 
 #include <climits>
 #include <cmath>
+#include <cstring>
 
 #include "ManifestOps.h"
 #include "MountTable.h"
@@ -44,6 +48,7 @@ namespace
     using namespace hgl::mtl;
     using namespace hgl::scene;
     using namespace hgl::scene::modelpack;
+    using namespace hgl::scene::pack_summary;
 
     char LowerAscii(const char c)
     {
@@ -1613,6 +1618,317 @@ namespace
                                  result.canonical_algo, &error);
     }
 
+    bool AnsiEndsWithNoCase(const AnsiString &text, const char *suffix)
+    {
+        const int suffix_len = static_cast<int>(strlen(suffix));
+        if (suffix_len <= 0 || text.Length() < suffix_len)
+            return false;
+        return EqualNoCase(text.c_str() + text.Length() - suffix_len, suffix, suffix_len);
+    }
+
+    uint16_t ClampU16(uint32_t value)
+    {
+        return value > 0xFFFFu ? static_cast<uint16_t>(0xFFFFu) : static_cast<uint16_t>(value);
+    }
+
+    bool ReadTextureSummaryEntry(const OSString &path, const AssetID &id,
+                                 TextureSummaryEntry &out, AnsiString &error)
+    {
+        out = TextureSummaryEntry{};
+        hgl::io::OpenFileInputStream input(path);
+        if (!input)
+        {
+            error = "cannot open texture file";
+            return false;
+        }
+        const int64 file_size = input->GetSize();
+        if (file_size < static_cast<int64>(TextureFileHeaderLength))
+        {
+            error = "texture file smaller than header";
+            return false;
+        }
+        uint8_t raw_header[TextureFileHeaderLength] = {};
+        if (input->Read(raw_header, TextureFileHeaderLength) != TextureFileHeaderLength)
+        {
+            error = "cannot read texture header";
+            return false;
+        }
+        TextureFileHeader header{};
+        memcpy(&header, raw_header, sizeof(header));
+
+        VkFormat format = VK_FORMAT_UNDEFINED;
+        uint32 zero_bytes = 0;
+        uint32 total_bytes = 0;
+        if (!DecodeTexture2DFromHeaderBytes(header, format, zero_bytes, total_bytes)
+            || total_bytes == 0)
+        {
+            error = "invalid texture header";
+            return false;
+        }
+        if (file_size < static_cast<int64>(TextureFileHeaderLength)
+                       + static_cast<int64>(total_bytes))
+        {
+            error = "texture pixel data truncated";
+            return false;
+        }
+
+        uint32 tail_offset = 0;
+        uint32 tail_size = 0;
+        if (!ComputeTexture2DTailMip(header.pixel_format, header.width, header.height,
+                                     zero_bytes, total_bytes, header.mipmaps,
+                                     tail_offset, tail_size))
+        {
+            error = "texture mip chain size inconsistent";
+            return false;
+        }
+
+        out.id = id;
+        out.view_type = header.type;
+        out.mipmaps = header.mipmaps;
+        out.reserved = 0;
+        out.width = header.width;
+        out.height = header.height;
+        out.depth_or_layers = header.layers;
+        out.pixel_format = header.pixel_format;
+        out.payload_bytes = total_bytes;
+        out.tail_mip_offset = tail_offset;
+        out.tail_mip_size = tail_size;
+        return true;
+    }
+
+    bool ReadModelSummaryEntry(const ValueArray<uint8_t> &bytes, const AssetID &id,
+                               ModelSummaryEntry &out, AnsiString &error)
+    {
+        out = ModelSummaryEntry{};
+        const uint8_t *b = bytes.GetData();
+        const int64 total = bytes.GetCount();
+        if (!b || total < 20 || memcmp(b, "MiniPack", 8) != 0)
+        {
+            error = "bad MiniPack magic";
+            return false;
+        }
+        const uint32 info_size = static_cast<uint32>(b[8]) | (static_cast<uint32>(b[9]) << 8)
+            | (static_cast<uint32>(b[10]) << 16) | (static_cast<uint32>(b[11]) << 24);
+        const uint32 count = static_cast<uint32>(b[16]) | (static_cast<uint32>(b[17]) << 8)
+            | (static_cast<uint32>(b[18]) << 16) | (static_cast<uint32>(b[19]) << 24);
+        if (count < 2 || count > 32)
+        {
+            error = "unexpected MiniPack entry count";
+            return false;
+        }
+        const int64 data_start = 12 + static_cast<int64>(info_size);
+        if (data_start < 20 || data_start > total)
+        {
+            error = "MiniPack info range invalid";
+            return false;
+        }
+
+        if (20 + static_cast<int64>(count) > total)
+        {
+            error = "MiniPack name table truncated";
+            return false;
+        }
+        int name_offsets[32] = {};
+        int64 pos = 20 + count;
+        const uint8_t *header_ptr = nullptr;
+        uint32 header_len = 0;
+        const uint8_t *payload_ptr = nullptr;
+        uint32 payload_len = 0;
+        for (uint32 i = 0; i < count; ++i)
+        {
+            const int name_len = b[20 + i];
+            if (pos + name_len + 1 > total)
+            {
+                error = "MiniPack names truncated";
+                return false;
+            }
+            const char *name = reinterpret_cast<const char *>(b + pos);
+            if (name_len == 15 && memcmp(name, "ModelPackHeader", 15) == 0)
+                name_offsets[i] = 1;
+            else if (name_len == 12 && memcmp(name, "ModelPayload", 12) == 0)
+                name_offsets[i] = 2;
+            else
+                name_offsets[i] = 0;
+            pos += name_len + 1;
+        }
+        if (pos + static_cast<int64>(count) * 8 > total)
+        {
+            error = "MiniPack directory truncated";
+            return false;
+        }
+        const uint8_t *dir = b + pos;
+        for (uint32 i = 0; i < count; ++i)
+        {
+            if (name_offsets[i] == 0)
+                continue;
+            const uint32 offset = static_cast<uint32>(dir[i * 4]) | (static_cast<uint32>(dir[i * 4 + 1]) << 8)
+                | (static_cast<uint32>(dir[i * 4 + 2]) << 16) | (static_cast<uint32>(dir[i * 4 + 3]) << 24);
+            const uint32 length = static_cast<uint32>(dir[count * 4 + i * 4])
+                | (static_cast<uint32>(dir[count * 4 + i * 4 + 1]) << 8)
+                | (static_cast<uint32>(dir[count * 4 + i * 4 + 2]) << 16)
+                | (static_cast<uint32>(dir[count * 4 + i * 4 + 3]) << 24);
+            const int64 begin = data_start + offset;
+            if (begin < 0 || begin + length > total)
+            {
+                error = "MiniPack entry range invalid";
+                return false;
+            }
+            if (name_offsets[i] == 1) { header_ptr = b + begin; header_len = length; }
+            else { payload_ptr = b + begin; payload_len = length; }
+        }
+        if (!header_ptr || !payload_ptr || header_len < sizeof(ModelPackHeader) || payload_len == 0)
+        {
+            error = "MiniPack missing ModelPackHeader/ModelPayload";
+            return false;
+        }
+
+        ModelPackView view;
+        ModelPackDiagnostic diag;
+        if (!ParseModelPack(header_ptr, header_len, payload_ptr, payload_len, view, &diag))
+        {
+            error = AnsiString("model pack invalid: ") + GetModelPackErrorName(diag.code);
+            return false;
+        }
+
+        out.id = id;
+        if (view.bounds_summary)
+        {
+            const PackedModelBoundsSummary &bnd = *view.bounds_summary;
+            for (int k = 0; k < 3; ++k)
+            {
+                out.local_aabb_min[k] = bnd.aabb_min[k];
+                out.local_aabb_max[k] = bnd.aabb_max[k];
+                out.sphere_center[k] = bnd.sphere_center[k];
+            }
+            out.sphere_radius = bnd.sphere_radius;
+            out.flags |= kModelSummaryFlagHasBounds;
+        }
+        out.geometry_count = ClampU16(view.geometry_count);
+        out.material_count = ClampU16(view.material_count);
+        out.skeleton_count = ClampU16(view.skeleton_ref_count);
+        out.anim_count = ClampU16(view.anim_ref_count);
+        if (out.skeleton_count > 0) out.flags |= kModelSummaryFlagHasSkeleton;
+        if (out.anim_count > 0) out.flags |= kModelSummaryFlagHasAnimation;
+        return true;
+    }
+
+    OSString ResolveModelSummaryPath(const MountWork &mount, const AssetIndexEntry &entry)
+    {
+        OSString source_rel, output_rel;
+        AssetType type = AssetType::Unknown;
+        if (GetBakePaths(entry, source_rel, output_rel, type) && type == AssetType::Model)
+        {
+            const OSString candidate =
+                hgl::filesystem::JoinPathWithFilename(mount.root, output_rel);
+            if (hgl::filesystem::FileCanRead(candidate))
+                return candidate;
+        }
+        const OSString physical_candidate =
+            hgl::filesystem::JoinPathWithFilename(mount.root, ToOS(entry.physical_path));
+        if (hgl::filesystem::FileCanRead(physical_candidate))
+            return physical_candidate;
+        return OSString();
+    }
+
+    bool BuildPackSummary(const Options &options, MountWork &mount, AnsiString &error)
+    {
+        ManagedArray<AssetIndexEntry> entries;
+        mount.index.GetAllEntries(entries);
+
+        ValueArray<TextureSummaryEntry> textures;
+        ValueArray<ModelSummaryEntry> models;
+        int skipped_textures = 0;
+        int skipped_models = 0;
+        uint64 total_pixels = 0;
+        uint64 total_payload_bytes = 0;
+
+        for (int i = 0; i < entries.GetCount(); ++i)
+        {
+            const AssetIndexEntry &entry = *entries[i];
+            if (entry.id.IsZero())
+                continue;
+
+            if (entry.type == AssetType::Texture)
+            {
+                const AnsiString relative = ToAnsi(entry.physical_path);
+                if (!AnsiEndsWithNoCase(relative, ".Tex2D"))
+                    continue;
+                const OSString path =
+                    hgl::filesystem::JoinPathWithFilename(mount.root, ToOS(entry.physical_path));
+                TextureSummaryEntry row{};
+                AnsiString row_error;
+                if (!ReadTextureSummaryEntry(path, entry.id, row, row_error))
+                {
+                    GLogWarning(u8"摘要跳过纹理 %s: %s", relative.c_str(), row_error.c_str());
+                    ++skipped_textures;
+                    continue;
+                }
+                total_pixels += static_cast<uint64>(row.width) * row.height;
+                total_payload_bytes += row.payload_bytes;
+                textures.Add(row);
+            }
+            else if (entry.type == AssetType::Model)
+            {
+                const OSString path = ResolveModelSummaryPath(mount, entry);
+                if (path.IsEmpty())
+                {
+                    GLogWarning(u8"摘要跳过模型（未找到已烘焙 .model）: %s",
+                                ToAnsi(entry.physical_path).c_str());
+                    ++skipped_models;
+                    continue;
+                }
+                ValueArray<uint8_t> bytes;
+                AnsiString read_error;
+                if (!ReadWholeFile(path, bytes, read_error))
+                {
+                    GLogWarning(u8"摘要跳过模型 %ls: %s", path.c_str(), read_error.c_str());
+                    ++skipped_models;
+                    continue;
+                }
+                ModelSummaryEntry row{};
+                AnsiString row_error;
+                if (!ReadModelSummaryEntry(bytes, entry.id, row, row_error))
+                {
+                    GLogWarning(u8"摘要跳过模型 %ls: %s", path.c_str(), row_error.c_str());
+                    ++skipped_models;
+                    continue;
+                }
+                models.Add(row);
+            }
+        }
+
+        SortTextureSummaryEntries(textures);
+        SortModelSummaryEntries(models);
+
+        GLogInfo(u8"摘要索引统计 [%s]: textures=%d models=%d skipped_tex=%d skipped_model=%d total_pixels=%llu payload_bytes=%llu",
+                 mount.name.c_str(), textures.GetCount(), models.GetCount(),
+                 skipped_textures, skipped_models,
+                 static_cast<unsigned long long>(total_pixels),
+                 static_cast<unsigned long long>(total_payload_bytes));
+
+        if (options.dry_run)
+            return true;
+
+        ValueArray<uint8_t> bytes;
+        PackSummaryError pack_error = PackSummaryError::Ok;
+        if (!BuildPackSummaryBytes(textures, models, hgl::GetUnixTimestampSec(),
+                                   bytes, &pack_error))
+        {
+            error = AnsiString("pack summary build failed: ") + GetPackSummaryErrorName(pack_error);
+            return false;
+        }
+
+        const OSString output =
+            hgl::filesystem::JoinPathWithFilename(mount.root, OS_TEXT(".asset_summary.bin"));
+        if (!WriteWholeFile(output, bytes.GetData(),
+                            static_cast<uint32_t>(bytes.GetCount()), error))
+            return false;
+
+        GLogInfo(u8"摘要索引已写出: %ls (%d bytes)",
+                 output.c_str(), bytes.GetCount());
+        return true;
+    }
+
     bool BakeMount(const Options &options, MountWorkArray &mounts,
                    MountWork &mount, BakeSummary &summary, AnsiString &error)
     {
@@ -1628,16 +1944,21 @@ namespace
             if (!BakeOne(options, mount, mounts, recipe_names, *entries[i], summary))
                 success = false;
 
-        if (success && !options.dry_run && summary.baked > baked_before)
+        if (success)
         {
-            if (!RefreshManifest(options, mount, error))
-                return false;
-            AssetIndexTable refreshed;
-            AssetManifestInfo manifest;
-            bool found = false;
-            if (!LoadPackManifest(mount.root, refreshed, manifest, found, &error) || !found)
-                return false;
-            mount.index.CopyFrom(refreshed);
+            if (!options.dry_run && summary.baked > baked_before)
+            {
+                if (!RefreshManifest(options, mount, error))
+                    return false;
+                AssetIndexTable refreshed;
+                AssetManifestInfo manifest;
+                bool found = false;
+                if (!LoadPackManifest(mount.root, refreshed, manifest, found, &error) || !found)
+                    return false;
+                mount.index.CopyFrom(refreshed);
+            }
+            if (!BuildPackSummary(options, mount, error))
+                success = false;
         }
         return success;
     }

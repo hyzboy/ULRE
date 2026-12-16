@@ -331,7 +331,10 @@ set(SG_ASSET_SCENE_FILES    ${SG_INCLUDE_PATH}/asset/AssetSourceMount.h
                             ${SG_INCLUDE_PATH}/asset/ModelAsset.h
                             ${SG_INCLUDE_PATH}/asset/LevelAssetRegistry.h
                             ${SG_INCLUDE_PATH}/asset/ModelTemplateManager.h
+                            ${SG_INCLUDE_PATH}/asset/PackSummaryFormat.h
+                            ${SG_INCLUDE_PATH}/asset/PackSummaryRegistry.h
                             asset/AssetSourceMount.cpp
+                            asset/PackSummaryRegistry.cpp
                             asset/AssetLoadGraph.cpp
                             asset/ModelDependencyExtractor.cpp
                             asset/ModelLoadPlan.cpp

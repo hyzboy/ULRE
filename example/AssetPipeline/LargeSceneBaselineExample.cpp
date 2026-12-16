@@ -25,7 +25,10 @@
 #include <hgl/scene/mesh/StaticMesh.h>
 #include <hgl/scene/mesh/LoadStaticMesh.h>
 #include <hgl/scene/asset/AssetSourceMount.h>
+#include <hgl/scene/asset/PackSummaryRegistry.h>
 #include <hgl/asset/AssetURI.h>
+#include <hgl/asset/AssetSource.h>
+#include <hgl/asset/AssetIndex.h>
 #include <hgl/asset/AssetID.h>
 #include <hgl/ecs/support/assembly/StaticMeshModelInstance.h>
 #include <hgl/ecs/support/transform/TransformAccessor.h>
@@ -212,6 +215,54 @@ public:
     }
 
 private:
+    void LogSummaryPrebudget()
+    {
+        int texture_hits = 0;
+        uint64_t total_texture_payload = 0;
+        if (asset::AssetSource *source = GetMountedAssetSource("res"))
+        {
+            ManagedArray<asset::AssetIndexEntry> texture_entries;
+            source->GetEntriesByType(asset::AssetType::Texture, texture_entries);
+            for (int i = 0; i < texture_entries.GetCount(); ++i)
+            {
+                const asset::AssetIndexEntry *entry = texture_entries[i];
+                if (!entry)
+                    continue;
+                pack_summary::TextureSummaryEntry row;
+                if (!TryGetTextureSummary(entry->id, row))
+                    continue;
+                ++texture_hits;
+                total_texture_payload += row.payload_bytes;
+            }
+        }
+
+        int model_hits = 0;
+        float max_model_radius = 0.0f;
+        for (int i = 0; i < model_resources_.GetCount(); ++i)
+        {
+            const ModelResource *res = model_resources_[i];
+            if (!res)
+                continue;
+            pack_summary::ModelSummaryEntry row;
+            if (!TryGetModelSummaryByURI(ToOSString(res->uri), row))
+                continue;
+            ++model_hits;
+            if (row.flags & pack_summary::kModelSummaryFlagHasBounds)
+            {
+                if (row.sphere_radius > max_model_radius)
+                    max_model_radius = row.sphere_radius;
+                GLogInfo(u8"[LSB] summary model[%d]=%s radius=%.4f aabb_min=(%.3f,%.3f,%.3f) aabb_max=(%.3f,%.3f,%.3f)",
+                         i, res->name, row.sphere_radius,
+                         row.local_aabb_min[0], row.local_aabb_min[1], row.local_aabb_min[2],
+                         row.local_aabb_max[0], row.local_aabb_max[1], row.local_aabb_max[2]);
+            }
+        }
+
+        GLogInfo(u8"[LSB] summary prebudget textures=%d texture_payload_bytes=%llu models=%d/%d max_model_radius=%.4f",
+                 texture_hits, static_cast<unsigned long long>(total_texture_payload),
+                 model_hits, model_resources_.GetCount(), max_model_radius);
+    }
+
     bool InitEnvironmentControl()
     {
         environment_system = ecs_context->GetSystem<hgl::ecs::EnvironmentSystem>();
@@ -674,6 +725,8 @@ public:
         GLogInfo(u8"[LSB] init grid=%d skin=%d mode=%s churn=%d frames=%u",
                  grid_n_, skin_count_, sync_mode_ ? "sync" : "staged",
                  churn_enabled_ ? 1 : 0, example_perf_frames);
+
+        LogSummaryPrebudget();
 
         if (sync_mode_)
         {

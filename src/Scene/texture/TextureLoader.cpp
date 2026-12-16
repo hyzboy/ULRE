@@ -257,23 +257,14 @@ namespace hgl::scene
         return VK_FORMAT_UNDEFINED;
     }
 
-    bool DecodeTexture2DFromFileBytes(const void *bytes,
-                                      int64 size,
-                                      TextureFileHeader &out_header,
-                                      VkFormat &out_format,
-                                      uint32 &out_mipmap_zero_bytes,
-                                      uint32 &out_total_bytes)
+    bool DecodeTexture2DFromHeaderBytes(const TextureFileHeader &header,
+                                        VkFormat &out_format,
+                                        uint32 &out_mipmap_zero_bytes,
+                                        uint32 &out_total_bytes)
     {
         out_format=VK_FORMAT_UNDEFINED;
         out_mipmap_zero_bytes=0;
         out_total_bytes=0;
-
-        if(!bytes||size<(int64)TextureFileHeaderLength)
-            return(false);
-
-        TextureFileHeader header;
-
-        memcpy(&header,bytes,sizeof(TextureFileHeader));
 
         constexpr char TEXTURE_FILE_HEADER[]="Texture";
         constexpr uint TEXTURE_FILE_HEADER_LENGTH=sizeof(TEXTURE_FILE_HEADER)-1;
@@ -311,7 +302,6 @@ namespace hgl::scene
             format=GetVulkanFormat(header.pixel_format);
         }
 
-        //2D 口径:0 级 mip 单图字节数与 Texture2DLoader::GetPixelsCount() 同式
         const uint32 pixels_count = header.width*header.height;
 
         uint32 zero_bytes, total;
@@ -321,20 +311,50 @@ namespace hgl::scene
         else
             zero_bytes = (pixels_count*header.pixel_format.pixel_bits())>>3;
 
-        //与 Texture2DLoader::GetTotalBytes() 同式
         if(header.mipmaps<=1)
             total=zero_bytes;
         else
             total=ComputeTexture2DMipmapChainBytes(header.pixel_format,header.width,header.height,zero_bytes,header.mipmaps);
 
+        out_format=format;
+        out_mipmap_zero_bytes=zero_bytes;
+        out_total_bytes=total;
+        return(true);
+    }
+
+    bool DecodeTexture2DFromFileBytes(const void *bytes,
+                                      int64 size,
+                                      TextureFileHeader &out_header,
+                                      VkFormat &out_format,
+                                      uint32 &out_mipmap_zero_bytes,
+                                      uint32 &out_total_bytes)
+    {
+        out_format=VK_FORMAT_UNDEFINED;
+        out_mipmap_zero_bytes=0;
+        out_total_bytes=0;
+
+        if(!bytes||size<(int64)TextureFileHeaderLength)
+            return(false);
+
+        TextureFileHeader header;
+
+        memcpy(&header,bytes,sizeof(TextureFileHeader));
+
+        uint32 zero_bytes=0,total=0;
+
+        if(!DecodeTexture2DFromHeaderBytes(header,out_format,zero_bytes,total))
+            return(false);
+
         if(size<(int64)(TextureFileHeaderLength+(int64)total))
         {
             GLogError(OS_TEXT("texture file data size error."));
+            out_format=VK_FORMAT_UNDEFINED;
+            out_mipmap_zero_bytes=0;
+            out_total_bytes=0;
             return(false);
         }
 
         out_header=header;
-        out_format=format;
         out_mipmap_zero_bytes=zero_bytes;
         out_total_bytes=total;
 

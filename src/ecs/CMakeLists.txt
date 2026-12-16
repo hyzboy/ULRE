@@ -1193,6 +1193,9 @@ add_ecs_test(TestAssetLoadGraph tests/TestAssetLoadGraph.cpp)
 # 阶段三判据：不装载也能抽出场景/配方依赖（内存内合成 MDL2 包与配方文本）
 add_ecs_test(TestModelDependencyExtractor tests/TestModelDependencyExtractor.cpp)
 
+# 包级二进制摘要索引（.asset_summary.bin）契约：写入/解析/二分/损坏拒绝
+add_ecs_test(TestPackSummary tests/TestPackSummary.cpp)
+
 # 阶段三判据：模型包 + 配方 → 任务单（去重 / 拓扑序 / 配方缺失降级 / 坏包拒绝）
 add_ecs_test(TestModelLoadPlan tests/TestModelLoadPlan.cpp)
 
@@ -2904,6 +2907,13 @@ if(BUILD_TESTING)
         COMMAND TestModelDependencyExtractor)
     set_tests_properties(
         TestModelDependencyExtractor
+        PROPERTIES LABELS "ecs;asset" TIMEOUT 60)
+
+    add_test(
+        NAME TestPackSummary
+        COMMAND TestPackSummary)
+    set_tests_properties(
+        TestPackSummary
         PROPERTIES LABELS "ecs;asset" TIMEOUT 60)
 
     add_test(

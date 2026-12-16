@@ -1,4 +1,5 @@
 #include<hgl/scene/asset/AssetSourceMount.h>
+#include<hgl/scene/asset/PackSummaryRegistry.h>
 
 #include<hgl/asset/AssetSource.h>
 #include<hgl/asset/AssetStream.h>
@@ -102,7 +103,13 @@ namespace hgl::scene
         SetMountRoot(config.name,config.root);
 
         if(index==nullptr)
+        {
             FLogWarning(u8"包裹 <%s> 未建索引，只能按物理路径取流",config.name.c_str());
+        }
+        else if(config.build_index)
+        {
+            LoadPackSummaryForMount(config.name,config.root);
+        }
 
         return true;
     }
@@ -268,6 +275,7 @@ namespace hgl::scene
             FLogInfo(u8"包裹 <%s> 已注销",name.c_str());
 
         RemoveMountRoot(name);
+        UnloadPackSummaryForMount(name);
     }
 
     void UnmountDefaultAssetSources()
@@ -286,6 +294,8 @@ namespace hgl::scene
 
         for(int i=0;i<mount_names.GetCount();i++)
             UnmountAssetSource(mount_names[i]);
+
+        ClearPackSummaries();
     }
 
     bool ResolveAssetPhysicalPath(const OSString &uri_text,asset::AssetType default_type,OSString &out_path)
