@@ -3,6 +3,7 @@
 #include<hgl/CoreType.h>
 #include<hgl/core/ResourceHandle.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
+#include<hgl/common/RenderOptions.h>
 #include<hgl/type/ValueArray.h>
 #include<cstdint>
 
@@ -12,27 +13,37 @@ namespace hgl::scene
 
     /// 通用 GPU 批量实例批次。
     ///
-    /// CPU 侧持有紧凑 InstanceTransformRow staging（唯一真源），GPU 侧只在
-    /// 首次使用时创建 storage buffer，并且仅在数据/数量变化后重新上传。
+    /// CPU 侧持有紧凑 InstanceTransformRow staging（唯一真源）；GPU 侧为每个帧槽
+    /// 持有一份独立 storage buffer（Frame-in-flight Ring）。同一帧槽只在其数据版本
+    /// 落后时上传，静态批次在全部帧槽各自首传一次后不再重传。
     /// 批次不保存 CPU 生成的 4x4 世界矩阵；变换由 shader 的批次策略求值。
     class InstanceBatch
     {
     public:
 
         static constexpr uint32_t InvalidInstanceIndex = UINT32_MAX;
+        static constexpr uint32_t kGPURingSlotCount = HGL_FRAME_SLOT_TOTAL;
 
     private:
+
+        struct GPUSlot
+        {
+            BufferHandle buffer{};
+            uint32_t uploaded_count = 0u;
+            uint64_t uploaded_revision = 0u;
+            bool uploaded = false;
+        };
 
         ssbo::InstanceTransformBatchConfig config{};
         uint32_t capacity = 0u;
         ValueArray<ssbo::InstanceTransformRow> rows;
-
-        bool gpu_dirty = true;
+        GPUSlot gpu_slots[kGPURingSlotCount]{};
         uint64_t data_revision = 0u;
 
-        BufferHandle gpu_buffer{};
-        uint32_t uploaded_count = 0u;
-        uint64_t uploaded_revision = 0u;
+        static bool IsValidFrameSlot(const uint32_t frame_slot) noexcept
+        {
+            return frame_slot < kGPURingSlotCount;
+        }
 
     public:
 
@@ -52,18 +63,17 @@ namespace hgl::scene
                 != ssbo::InstanceTransformModeStatus::Ok)
                 return false;
 
-            // 已持有 GPU 缓冲时不能无释放地换配置/容量。
-            if (gpu_buffer.IsValid())
+            // 已持有任一帧槽 GPU 缓冲时不能无释放地换配置/容量。
+            if (HasGPUResource())
                 return false;
 
             config = in_config;
             capacity = in_capacity;
             rows.Clear();
             rows.Reserve(static_cast<int>(capacity));
-            gpu_dirty = true;
+            for (GPUSlot &slot : gpu_slots)
+                slot = GPUSlot{};
             ++data_revision;
-            uploaded_count = 0u;
-            uploaded_revision = 0u;
             return true;
         }
 
@@ -92,7 +102,6 @@ namespace hgl::scene
             if (index < 0)
                 return InvalidInstanceIndex;
 
-            gpu_dirty = true;
             ++data_revision;
             return static_cast<uint32_t>(index);
         }
@@ -111,7 +120,6 @@ namespace hgl::scene
                 return false;
 
             rows.GetData()[index] = row;
-            gpu_dirty = true;
             ++data_revision;
             return true;
         }
@@ -128,7 +136,6 @@ namespace hgl::scene
                 return;
 
             rows.Clear();
-            gpu_dirty = true;
             ++data_revision;
         }
 
@@ -145,19 +152,45 @@ namespace hgl::scene
         }
 
         uint64_t GetDataRevision() const { return data_revision; }
-        uint64_t GetUploadedRevision() const { return uploaded_revision; }
-        uint32_t GetUploadedCount() const { return uploaded_count; }
-        bool NeedsGPUUpload() const { return gpu_dirty; }
-        bool HasGPUResource() const { return gpu_buffer.IsValid(); }
-        BufferHandle GetGPUBufferHandle() const { return gpu_buffer; }
+        uint64_t GetUploadedRevision(const uint32_t frame_slot = 0u) const
+        {
+            return IsValidFrameSlot(frame_slot) ? gpu_slots[frame_slot].uploaded_revision : 0u;
+        }
+        uint32_t GetUploadedCount(const uint32_t frame_slot = 0u) const
+        {
+            return IsValidFrameSlot(frame_slot) ? gpu_slots[frame_slot].uploaded_count : 0u;
+        }
+        bool NeedsGPUUpload(const uint32_t frame_slot = 0u) const
+        {
+            if (!IsValidFrameSlot(frame_slot))
+                return false;
+            const GPUSlot &slot = gpu_slots[frame_slot];
+            return !slot.uploaded
+                || slot.uploaded_revision != data_revision
+                || slot.uploaded_count != GetInstanceCount();
+        }
+        bool HasGPUResource() const
+        {
+            for (const GPUSlot &slot : gpu_slots)
+                if (slot.buffer.IsValid())
+                    return true;
+            return false;
+        }
+        BufferHandle GetGPUBufferHandle(const uint32_t frame_slot = 0u) const
+        {
+            return IsValidFrameSlot(frame_slot) ? gpu_slots[frame_slot].buffer : BufferHandle{};
+        }
 
-        /// 按需创建/更新 GPU storage buffer（SHADER_DEVICE_ADDRESS + STORAGE）。
-        bool UploadToGPU(BufferManager *manager, const char *debug_name = nullptr);
+        /// 按需创建/更新指定帧槽的 GPU storage buffer（SHADER_DEVICE_ADDRESS + STORAGE）。
+        /// frame_slot 由调用方按当前帧槽选择；同一帧槽已是最新数据版本时不做 GPU 写。
+        bool UploadToGPU(BufferManager *manager, const char *debug_name = nullptr,
+                         const uint32_t frame_slot = 0u);
 
-        /// 释放 GPU 缓冲（CPU staging 保留，之后可再次上传）。
+        /// 释放全部帧槽 GPU 缓冲（CPU staging 保留，之后可再次上传）。
         bool ReleaseGPU(BufferManager *manager, const char *reason = nullptr);
 
-        /// 取得可供 shader BDA 使用的 16B 对齐地址；未上传/空批/失效返回 false。
-        bool GetGPUAddress(BufferManager *manager, uint64_t &out_address) const;
+        /// 取得指定帧槽可供 shader BDA 使用的 16B 对齐地址；未上传/空批/失效返回 false。
+        bool GetGPUAddress(BufferManager *manager, uint64_t &out_address,
+                           const uint32_t frame_slot = 0u) const;
     };
 }//namespace hgl::scene

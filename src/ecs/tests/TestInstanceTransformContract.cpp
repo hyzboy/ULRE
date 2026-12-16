@@ -122,10 +122,18 @@ static void TestStagingAndCapacity()
     CHECK(!batch.SetInstance(9u, row));
     CHECK(batch.GetDataRevision() == rev0 + 1u);
 
+    CHECK(batch.NeedsGPUUpload(0u));
+    CHECK(batch.NeedsGPUUpload(InstanceBatch::kGPURingSlotCount - 1u));
+    CHECK(!batch.NeedsGPUUpload(InstanceBatch::kGPURingSlotCount));
+    CHECK(batch.GetUploadedCount(InstanceBatch::kGPURingSlotCount) == 0u);
+    CHECK(!batch.GetGPUBufferHandle(InstanceBatch::kGPURingSlotCount).IsValid());
+    CHECK(batch.GetUploadedRevision(InstanceBatch::kGPURingSlotCount) == 0u);
+
     batch.Clear();
     CHECK(batch.GetInstanceCount() == 0u);
     CHECK(batch.GetCapacity() == 2u);
     CHECK(batch.NeedsGPUUpload());
+    CHECK(batch.NeedsGPUUpload(InstanceBatch::kGPURingSlotCount - 1u));
 }
 
 static void TestTextureLayerValidation()

@@ -378,19 +378,24 @@ namespace hgl::ecs
             }
         }
 
-        // MeshDrawCommands table: one command row per batch; each draw pushes its own offset.
-        mesh_draw_commands_ = device_->CreateSSBO(
-            "ECS:Instance:MeshDrawCommands",
-            static_cast<VkDeviceSize>(kMaxInstanceBatches) * sizeof(::hgl::mtl::MeshDrawCommand));
+        // Per-frame command/binding tables: each frame slot owns its row region so a
+        // host update for frame N never overwrites a table still read by frame N-1.
+        const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
+        const VkDeviceSize command_table_bytes =
+            static_cast<VkDeviceSize>(kMaxInstanceBatches) * ring_slots
+            * sizeof(::hgl::mtl::MeshDrawCommand);
+        const VkDeviceSize binding_table_bytes =
+            static_cast<VkDeviceSize>(kMaxInstanceBatches) * ring_slots
+            * sizeof(InstanceTextureBindingGpu);
+
+        mesh_draw_commands_ = device_->CreateSSBO("ECS:Instance:MeshDrawCommands", command_table_bytes);
         if (!mesh_draw_commands_)
         {
             Shutdown();
             return false;
         }
 
-        texture_bindings_ = device_->CreateSSBO(
-            "ECS:Instance:TextureBindings",
-            static_cast<VkDeviceSize>(kMaxInstanceBatches) * sizeof(InstanceTextureBindingGpu));
+        texture_bindings_ = device_->CreateSSBO("ECS:Instance:TextureBindings", binding_table_bytes);
         if (!texture_bindings_)
         {
             Shutdown();
@@ -541,12 +546,27 @@ namespace hgl::ecs
             return;
 
         const uint32_t active_batches = GetBatchCount();
+        const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
+        const uint32_t frame_slot = context_->Runner().GetFrameIndex() % ring_slots;
+        const VkDeviceSize command_table_bytes =
+            static_cast<VkDeviceSize>(kMaxInstanceBatches) * ring_slots
+            * sizeof(::hgl::mtl::MeshDrawCommand);
+        const VkDeviceSize binding_table_bytes =
+            static_cast<VkDeviceSize>(kMaxInstanceBatches) * ring_slots
+            * sizeof(InstanceTextureBindingGpu);
+        const VkDeviceSize command_slot_offset =
+            static_cast<VkDeviceSize>(frame_slot) * kMaxInstanceBatches
+            * sizeof(::hgl::mtl::MeshDrawCommand);
+        const VkDeviceSize binding_slot_offset =
+            static_cast<VkDeviceSize>(frame_slot) * kMaxInstanceBatches
+            * sizeof(InstanceTextureBindingGpu);
+
         commands = static_cast<::hgl::mtl::MeshDrawCommand *>(
-            command_gpu->Map(0, static_cast<VkDeviceSize>(kMaxInstanceBatches) * sizeof(::hgl::mtl::MeshDrawCommand)));
+            command_gpu->Map(command_slot_offset, command_table_bytes - command_slot_offset));
         if (!commands)
             return;
         auto *bindings = static_cast<InstanceTextureBindingGpu *>(
-            binding_gpu->Map(0, static_cast<VkDeviceSize>(kMaxInstanceBatches) * sizeof(InstanceTextureBindingGpu)));
+            binding_gpu->Map(binding_slot_offset, binding_table_bytes - binding_slot_offset));
         if (!bindings)
         {
             command_gpu->Unmap();
@@ -562,6 +582,7 @@ namespace hgl::ecs
             BatchRecord &record = *batches_[i];
             scene::InstanceBatch &batch = record.batch;
             record.draw_ready = false;
+            record.frame_slot = frame_slot;
             bindings[i] = { 0ul, 0u, 0u };
             if (!record.enabled || batch.IsEmpty())
                 continue;
@@ -639,11 +660,11 @@ namespace hgl::ecs
                 record.texture_unique_id = array_tex->GetUniqueID();
             }
 
-            if (!batch.UploadToGPU(buffer_manager_, record.name.c_str()))
+            if (!batch.UploadToGPU(buffer_manager_, record.name.c_str(), frame_slot))
                 continue;
 
             uint64_t instance_addr = 0u;
-            if (!batch.GetGPUAddress(buffer_manager_, instance_addr))
+            if (!batch.GetGPUAddress(buffer_manager_, instance_addr, frame_slot))
                 continue;
 
             const uint64_t pos_addr = device_->GetBufferDeviceAddressAligned16(pos_vab->GetVkBuffer());
@@ -719,11 +740,23 @@ namespace hgl::ecs
             return;
         const uint64_t binding_gpu_addr = device_->GetBufferDeviceAddressAligned16(binding_gpu->GetVkDeviceBuffer());
 
+        const uint32_t ring_slots = scene::InstanceBatch::kGPURingSlotCount;
         const uint32_t active_batches = GetBatchCount();
         for (uint32_t i = 0; i < active_batches; ++i)
         {
             BatchRecord &record = *batches_[i];
             if (!record.enabled || !record.draw_ready || record.batch.IsEmpty() || record.draw_param_row_id == 0u)
+                continue;
+
+            const uint32_t frame_slot = record.frame_slot;
+            if (frame_slot >= ring_slots)
+                continue;
+
+            // Host writes happen in RunBuild before this frame's vkQueueSubmit; Vulkan's
+            // queue submission makes them available to device reads. The ring guarantees
+            // prev-frame fence completion already retired reads of this frame slot.
+            const BufferHandle instance_handle = record.batch.GetGPUBufferHandle(frame_slot);
+            if (!instance_handle.IsValid())
                 continue;
 
             scene::Geometry *geometry = geometries_[static_cast<uint32_t>(record.primitive)];
@@ -758,10 +791,9 @@ namespace hgl::ecs
                 continue;
 
             uint64_t instance_addr = 0u;
-            if (!record.batch.GetGPUAddress(buffer_manager_, instance_addr))
+            if (!record.batch.GetGPUAddress(buffer_manager_, instance_addr, frame_slot))
                 continue;
-            vk::BufferBorrow instance_borrow = buffer_manager_->BorrowDeviceBuffer(
-                record.batch.GetGPUBufferHandle());
+            vk::BufferBorrow instance_borrow = buffer_manager_->BorrowDeviceBuffer(instance_handle);
             if (!instance_borrow)
                 continue;
             if (!detail::RecordBufferReadUse(cmd, instance_borrow->GetResourceIdentity(),
@@ -772,8 +804,9 @@ namespace hgl::ecs
             cmd->ApplyPipelineState(pipeline_config_);
             gc->BindGlobalDescriptorSets(cmd, mode->program->GetPipelineLayout());
 
+            const uint64_t ring_row = static_cast<uint64_t>(frame_slot) * kMaxInstanceBatches + i;
             const uint64_t texture_binding_addr = textured
-                ? binding_gpu_addr + static_cast<uint64_t>(i) * sizeof(InstanceTextureBindingGpu)
+                ? binding_gpu_addr + ring_row * sizeof(InstanceTextureBindingGpu)
                 : 0ul;
 
             scene::PushRootAddresses(
@@ -781,9 +814,9 @@ namespace hgl::ecs
                 addr_global, addr_world,
                 command_gpu, nullptr, nullptr, nullptr, texture_binding_addr,
                 nullptr, nullptr, nullptr, active_cam_row,
-                static_cast<VkDeviceSize>(i) * sizeof(::hgl::mtl::MeshDrawCommand));
+                ring_row * sizeof(::hgl::mtl::MeshDrawCommand));
 
-            const uint32_t instance_count = record.batch.GetUploadedCount();
+            const uint32_t instance_count = record.batch.GetUploadedCount(frame_slot);
             if (instance_count == 0u)
                 continue;
 

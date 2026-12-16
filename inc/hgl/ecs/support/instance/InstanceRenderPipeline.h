@@ -46,6 +46,7 @@ namespace hgl::ecs
             AnsiString name;
             uint32_t draw_param_row_id = 0u;
             uint32_t shader_mode = 0u;
+            uint32_t frame_slot = 0u;
             InstancePrimitiveType primitive = InstancePrimitiveType::Square;
             hgl::TextureHandle texture_array{};
             uint32_t bindless_texture_handle = 0u;

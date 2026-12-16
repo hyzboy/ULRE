@@ -3,43 +3,52 @@
 #include<hgl/vk/Flags.h>
 #include<hgl/vk/VKObjectNameBuilder.h>
 #include<hgl/log/Log.h>
+#include<hgl/type/String.h>
 
 namespace hgl::scene
 {
-    bool InstanceBatch::UploadToGPU(BufferManager *manager, const char *debug_name)
+    bool InstanceBatch::UploadToGPU(BufferManager *manager, const char *debug_name,
+                                    const uint32_t frame_slot)
     {
         if (!manager)
         {
             GLogError(u8"[InstanceBatch] UploadToGPU: BufferManager 为空");
             return false;
         }
+        if (!IsValidFrameSlot(frame_slot))
+        {
+            GLogError(u8"[InstanceBatch] 无效帧槽 %u (总槽数 %u)",
+                      frame_slot, kGPURingSlotCount);
+            return false;
+        }
 
-        if (!gpu_dirty && gpu_buffer.IsValid())
+        GPUSlot &slot = gpu_slots[frame_slot];
+        if (!NeedsGPUUpload(frame_slot) && (!slot.buffer.IsValid() || GetInstanceCount() != 0u))
             return true;
 
         if (rows.IsEmpty())
         {
-            // 空批无需 GPU 资源；保留已有缓冲以便后续复用，仅记录本次数据版本。
-            uploaded_count = 0u;
-            uploaded_revision = data_revision;
-            gpu_dirty = false;
+            // 空批无需上传数据；记录本槽版本，保留已有缓冲供后续复用。
+            slot.uploaded_count = 0u;
+            slot.uploaded_revision = data_revision;
+            slot.uploaded = true;
             return true;
         }
 
         const uint32_t count = static_cast<uint32_t>(rows.GetCount());
         const uint32_t byte_size = count * static_cast<uint32_t>(sizeof(ssbo::InstanceTransformRow));
 
-        if (!gpu_buffer.IsValid())
+        if (!slot.buffer.IsValid())
         {
             const vk::BufferUsageFlags usage =
                 vk::BufferUsageFlagBits::eStorageBuffer
                 | vk::BufferUsageFlagBits::eShaderDeviceAddress;
 
-            const char *name = (debug_name && debug_name[0] != '\0')
-                             ? debug_name : "InstanceBatch.Transform";
-
-            const vk::ObjectNameBuilder builder(name);
-            gpu_buffer = manager->CreateDeviceBuffer(
+            const char *base_name = (debug_name && debug_name[0] != '\0')
+                                  ? debug_name : "InstanceBatch.Transform";
+            const AnsiString slot_name = AnsiString(base_name) + ".Slot" + AnsiString::numberOf(frame_slot);
+            const vk::ObjectNameBuilder builder(slot_name.c_str());
+            slot.buffer = manager->CreateDeviceBuffer(
                 builder,
                 usage,
                 static_cast<VkDeviceSize>(capacity) * sizeof(ssbo::InstanceTransformRow),
@@ -47,60 +56,67 @@ namespace hgl::scene
                 vk::BufferAllocPolicy::Auto,
                 vk::SharingMode::Exclusive);
 
-            if (!gpu_buffer.IsValid())
+            if (!slot.buffer.IsValid())
             {
-                GLogError(u8"[InstanceBatch] 创建实例 storage buffer 失败: %s count=%u",
-                          name, count);
+                GLogError(u8"[InstanceBatch] 创建实例 ring buffer 失败: %s slot=%u count=%u",
+                          base_name, frame_slot, count);
                 return false;
             }
         }
-        else
+        else if (!manager->WriteDeviceBuffer(slot.buffer, rows.GetData(), 0u, byte_size))
         {
-            if (!manager->WriteDeviceBuffer(gpu_buffer, rows.GetData(), 0u, byte_size))
-            {
-                GLogError(u8"[InstanceBatch] 更新实例 storage buffer 失败 count=%u bytes=%u",
-                          count, byte_size);
-                return false;
-            }
+            GLogError(u8"[InstanceBatch] 更新实例 ring buffer 失败 slot=%u count=%u bytes=%u",
+                      frame_slot, count, byte_size);
+            return false;
         }
 
-        uploaded_count = count;
-        uploaded_revision = data_revision;
-        gpu_dirty = false;
+        slot.uploaded_count = count;
+        slot.uploaded_revision = data_revision;
+        slot.uploaded = true;
         return true;
     }
 
     bool InstanceBatch::ReleaseGPU(BufferManager *manager, const char *reason)
     {
-        if (!manager || !gpu_buffer.IsValid())
+        if (!manager)
             return true;
 
-        const BufferReleaseStatus status =
-            manager->ReleaseDeviceBuffer(gpu_buffer);
-
-        if (status == BufferReleaseStatus::Failed)
+        bool all_ok = true;
+        for (uint32_t i = 0u; i < kGPURingSlotCount; ++i)
         {
-            GLogError(u8"[InstanceBatch] 释放实例 storage buffer 失败%s%s",
-                      reason ? ": " : "", reason ? reason : "");
-            return false;
-        }
+            GPUSlot &slot = gpu_slots[i];
+            if (!slot.buffer.IsValid())
+                continue;
 
-        // Released / Accepted：调用方不再持有该句柄（Accepted 由退休队列收尾）。
-        gpu_buffer = BufferHandle();
-        uploaded_count = 0u;
-        uploaded_revision = 0u;
-        gpu_dirty = true;
-        return true;
+            const BufferReleaseStatus status = manager->ReleaseDeviceBuffer(slot.buffer);
+            if (status == BufferReleaseStatus::Failed)
+            {
+                GLogError(u8"[InstanceBatch] 释放实例 ring buffer 失败 slot=%u%s%s",
+                          i, reason ? ": " : "", reason ? reason : "");
+                all_ok = false;
+                continue;
+            }
+
+            // Released / Accepted：调用方不再持有该句柄；Accepted 由退休队列收尾。
+            slot = GPUSlot{};
+        }
+        return all_ok;
     }
 
-    bool InstanceBatch::GetGPUAddress(BufferManager *manager, uint64_t &out_address) const
+    bool InstanceBatch::GetGPUAddress(BufferManager *manager, uint64_t &out_address,
+                                      const uint32_t frame_slot) const
     {
         out_address = 0u;
-
-        if (!manager || !gpu_buffer.IsValid() || gpu_dirty || uploaded_count == 0u)
+        if (!manager || !IsValidFrameSlot(frame_slot))
             return false;
 
-        out_address = manager->GetDeviceBufferAddressAligned16(gpu_buffer).Resolve();
+        const GPUSlot &slot = gpu_slots[frame_slot];
+        if (!slot.buffer.IsValid() || !slot.uploaded
+         || slot.uploaded_revision != data_revision
+         || slot.uploaded_count == 0u)
+            return false;
+
+        out_address = manager->GetDeviceBufferAddressAligned16(slot.buffer).Resolve();
         return out_address != 0u;
     }
 }//namespace hgl::scene
