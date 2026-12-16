@@ -58,6 +58,31 @@ namespace hgl::scene::render
              | uint64_t(instance_index);
     }
 
+    /// Allocates a process-wide monotonic 30-bit batch scope id for per-instance
+    /// owner construction. Saturates to 0 on overflow instead of wrapping.
+    struct CardShadowBatchScopeAllocator
+    {
+        static constexpr uint64_t kMaxBatchScopeId = 0x3FFFFFFFu;
+
+        static uint32_t AllocateFrom(hgl::atom<uint64_t> &counter) noexcept
+        {
+            uint64_t cur = counter.load();
+            for (;;)
+            {
+                if (cur == 0u || cur > kMaxBatchScopeId)
+                    return 0u;
+                if (counter.compare_exchange_weak(cur, cur + 1u))
+                    return static_cast<uint32_t>(cur);
+            }
+        }
+
+        static uint32_t Allocate() noexcept
+        {
+            static hgl::atom<uint64_t> next{1u};
+            return AllocateFrom(next);
+        }
+    };
+
     enum class CardShadowSelection : uint8_t
     {
         Inherit = 0,       ///< Existing behavior: cast shadow as body/disabled by cast_shadow.

@@ -103,6 +103,11 @@ static void TestOwnerIdentityNeverAliasesOrReuses()
     CHECK(row0 != first && row0 != entity);
     CHECK(MakeShadowOwnerIdForBatchInstance(0u, 0u) == kInvalidShadowOwnerId);
     CHECK(MakeShadowOwnerIdForBatchInstance(0x40000000u, 0u) == kInvalidShadowOwnerId);
+
+    hgl::atom<uint64_t> near_scope_limit{ CardShadowBatchScopeAllocator::kMaxBatchScopeId };
+    CHECK(CardShadowBatchScopeAllocator::AllocateFrom(near_scope_limit) == CardShadowBatchScopeAllocator::kMaxBatchScopeId);
+    CHECK(CardShadowBatchScopeAllocator::AllocateFrom(near_scope_limit) == 0u);
+    CHECK(CardShadowBatchScopeAllocator::AllocateFrom(near_scope_limit) == 0u);
 }
 
 static void TestInstanceBatchOwnerSurvivesClearAndConfigure()
@@ -116,6 +121,22 @@ static void TestInstanceBatchOwnerSurvivesClearAndConfigure()
     CHECK(batch.AddInstance(row) == 0u);
     batch.Clear();
     CHECK(batch.GetShadowOwnerId() == owner);
+    CHECK(batch.Configure(cfg, 8u));
+    CHECK(batch.GetShadowOwnerId() == owner);
+
+    ssbo::InstanceTransformRow row_a;
+    ssbo::InstanceTransformRow row_b;
+    CHECK(batch.AddInstance(row_a) == 0u);
+    CHECK(batch.AddInstance(row_b) == 1u);
+    const ShadowOwnerId row0_owner = batch.GetInstanceShadowOwner(0u);
+    const ShadowOwnerId row1_owner = batch.GetInstanceShadowOwner(1u);
+    CHECK(row0_owner != kInvalidShadowOwnerId && row1_owner != kInvalidShadowOwnerId);
+    CHECK(row0_owner != row1_owner);
+    CHECK(batch.GetInstanceShadowOwner(2u) == kInvalidShadowOwnerId);
+    CHECK(batch.GetInstanceShadowOwner(0u) == row0_owner);
+    batch.Clear();
+    CHECK(batch.GetShadowOwnerId() == owner);
+    CHECK(batch.GetInstanceShadowOwner(0u) == kInvalidShadowOwnerId);
     CHECK(batch.Configure(cfg, 8u));
     CHECK(batch.GetShadowOwnerId() == owner);
 
