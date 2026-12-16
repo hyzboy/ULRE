@@ -7,6 +7,8 @@
 #include<hgl/scene/module/BufferManager.h>
 #include<hgl/scene/module/GlobalSSBOBufferRegistry.h>
 #include<hgl/scene/module/ShaderProgramManager.h>
+#include<hgl/scene/module/TextureManager.h>
+#include<hgl/scene/asset/TextureAsset.h>
 #include<hgl/scene/asset/GeometryAssetRegistry.h>
 #include<hgl/scene/geo/GeometryCreater.h>
 #include<hgl/scene/geo/VKGeometry.h>
@@ -27,6 +29,8 @@
 #include<hgl/vk/buffer/Buffer.h>
 #include<hgl/vk/buffer/detail/BufferLifecycleAccess.h>
 #include<hgl/vk/CommandBuffer.h>
+#include<hgl/vk/VKBindlessTextureManager.h>
+#include<hgl/vk/VKTexture.h>
 #include<hgl/util/hash/FNV1a.h>
 #include<hgl/log/Log.h>
 #include<hgl/common/RenderOptions.h>
@@ -63,6 +67,25 @@ namespace hgl::ecs
             1.0f, 1.0f, 1.0f, 1.0f
         };
 
+        constexpr float kInstanceQuadTexCoord[6 * 2] =
+        {
+            0.0f, 1.0f,
+            0.0f, 0.0f,
+            1.0f, 1.0f,
+            1.0f, 1.0f,
+            0.0f, 0.0f,
+            1.0f, 0.0f
+        };
+
+        struct InstanceTextureBindingGpu
+        {
+            uint64_t instance_transforms;
+            uint32_t texture_handle;
+            uint32_t layer_count;
+        };
+        static_assert(sizeof(InstanceTextureBindingGpu) == 16u,
+                      "InstanceTextureBindingGpu must match GLSL scalar layout");
+
         constexpr uint32_t kCircleSegments = 64u;
         constexpr uint32_t kCircleVertexCount = kCircleSegments * 3u;
 
@@ -71,6 +94,7 @@ namespace hgl::ecs
             scene::GeometryVertexFormat gvf{
                 {graph::VertexSemantic::Position, VF_V3F},
                 {graph::VertexSemantic::Color, VF_V4F},
+                {graph::VertexSemantic::TexCoord, VF_V2F},
             };
             return gvf;
         }
@@ -154,34 +178,49 @@ namespace hgl::ecs
 
         const scene::GeometryVertexFormat gvf = MakeInstanceQuadVertexFormat();
 
-        // Acquire three independent shader program variants (one per supported mode).
+        // Acquire independent shader program variants per transform mode, for
+        // both plain VertexColor and per-instance Texture2DArray layer sampling.
         for (uint32_t mode = 0u; mode < 3u; ++mode)
         {
-            ::hgl::mtl::MaterialRecipe recipe{};
-            recipe.domain = ::hgl::mtl::MaterialDomain::VertexColor;
-            recipe.recipe_name = "Instance.VertexColor";
-
-            ::hgl::mtl::MaterialBuildRequest request{};
-            request.recipe = recipe;
-            request.primitive_type = graph::PrimitiveType::Triangles;
-            request.geometry_vertex_format = &gvf;
-            request.has_vertex_node_config_override = true;
-            request.vertex_node_config_override = MakeInstanceNodeConfig(mode);
-
-            ::hgl::mtl::PassProfileValidationDiagnostic diag{};
-            if (!::hgl::mtl::ResolveScenePassProfileRequest(
-                    ::hgl::mtl::PassProfileID::ForwardUnlit,
-                    graph::ShaderStage::Fragment,
-                    ::hgl::mtl::MakeForwardUnlitProfile(),
-                    request.render_template_request, diag))
-                return false;
-
-            modes_[mode].program = mat_mgr->AcquireShaderProgram(request);
-            if (!modes_[mode].program)
+            for (uint32_t textured = 0u; textured < 2u; ++textured)
             {
-                GLogError(u8"[InstanceRenderPipeline] shader program build failed mode=%u", mode);
-                ReleaseModeResources();
-                return false;
+                ::hgl::mtl::MaterialRecipe recipe{};
+                if (textured != 0u)
+                {
+                    recipe.domain = ::hgl::mtl::MaterialDomain::UnlitTexture3D;
+                    recipe.recipe_name = "Instance.Texture2DArray";
+                    recipe.has_compile_defines = true;
+                    recipe.compile_defines.push_back("HGL_INSTANCE_TEXTURE_ARRAY");
+                }
+                else
+                {
+                    recipe.domain = ::hgl::mtl::MaterialDomain::VertexColor;
+                    recipe.recipe_name = "Instance.VertexColor";
+                }
+
+                ::hgl::mtl::MaterialBuildRequest request{};
+                request.recipe = recipe;
+                request.primitive_type = graph::PrimitiveType::Triangles;
+                request.geometry_vertex_format = &gvf;
+                request.has_vertex_node_config_override = true;
+                request.vertex_node_config_override = MakeInstanceNodeConfig(mode);
+
+                ::hgl::mtl::PassProfileValidationDiagnostic diag{};
+                if (!::hgl::mtl::ResolveScenePassProfileRequest(
+                        ::hgl::mtl::PassProfileID::ForwardUnlit,
+                        graph::ShaderStage::Fragment,
+                        ::hgl::mtl::MakeForwardUnlitProfile(),
+                        request.render_template_request, diag))
+                    return false;
+
+                modes_[mode][textured].program = mat_mgr->AcquireShaderProgram(request);
+                if (!modes_[mode][textured].program)
+                {
+                    GLogError(u8"[InstanceRenderPipeline] shader program build failed mode=%u textured=%u",
+                              mode, textured);
+                    ReleaseModeResources();
+                    return false;
+                }
             }
         }
 
@@ -197,7 +236,8 @@ namespace hgl::ecs
             scene::GeometryCreater creater(device_, gvf, buffer_manager_);
             if (!creater.Init("InstanceSquare", 6u)
              || !creater.WriteVAB(graph::VAN::Position, VF_V3F, kInstanceQuadPosition)
-             || !creater.WriteVAB(graph::VAN::Color, VF_V4F, kInstanceQuadColor))
+             || !creater.WriteVAB(graph::VAN::Color, VF_V4F, kInstanceQuadColor)
+             || !creater.WriteVAB(graph::VAN::TexCoord, VF_V2F, kInstanceQuadTexCoord))
             {
                 GLogError(u8"[InstanceRenderPipeline] 方形四边形创建失败");
                 ReleaseModeResources();
@@ -218,8 +258,10 @@ namespace hgl::ecs
         {
             ValueArray<float> circle_position;
             ValueArray<float> circle_color;
+            ValueArray<float> circle_uv;
             circle_position.Reserve(static_cast<int>(kCircleVertexCount * 3u));
             circle_color.Reserve(static_cast<int>(kCircleVertexCount * 4u));
+            circle_uv.Reserve(static_cast<int>(kCircleVertexCount * 2u));
 
             constexpr float kTwoPi = 6.28318530717958647692f;
             for (uint32_t i = 0u; i < kCircleSegments; ++i)
@@ -238,6 +280,12 @@ namespace hgl::ecs
                     p0x,  0.0f, p0z
                 };
                 circle_position.Add(tri, 9);
+                const float uv[6] = {
+                    0.5f, 0.5f,
+                    (p1x + 1.0f) * 0.5f, (1.0f - p1z) * 0.5f,
+                    (p0x + 1.0f) * 0.5f, (1.0f - p0z) * 0.5f
+                };
+                circle_uv.Add(uv, 6);
                 for (uint32_t v = 0u; v < 3u; ++v)
                 {
                     const float col[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
@@ -248,7 +296,8 @@ namespace hgl::ecs
             scene::GeometryCreater creater(device_, gvf, buffer_manager_);
             if (!creater.Init("InstanceCircle", kCircleVertexCount)
              || !creater.WriteVAB(graph::VAN::Position, VF_V3F, circle_position.GetData())
-             || !creater.WriteVAB(graph::VAN::Color, VF_V4F, circle_color.GetData()))
+             || !creater.WriteVAB(graph::VAN::Color, VF_V4F, circle_color.GetData())
+             || !creater.WriteVAB(graph::VAN::TexCoord, VF_V2F, circle_uv.GetData()))
             {
                 GLogError(u8"[InstanceRenderPipeline] 圆形图元创建失败");
                 ReleaseModeResources();
@@ -275,6 +324,15 @@ namespace hgl::ecs
             return false;
         }
 
+        texture_bindings_ = device_->CreateSSBO(
+            "ECS:Instance:TextureBindings",
+            static_cast<VkDeviceSize>(kMaxInstanceBatches) * sizeof(InstanceTextureBindingGpu));
+        if (!texture_bindings_)
+        {
+            Shutdown();
+            return false;
+        }
+
         pipeline_config_ = ::hgl::mtl::MakeLineMeshConfig();
         initialized_ = true;
         return true;
@@ -285,20 +343,23 @@ namespace hgl::ecs
         scene::GraphicsContext *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
         auto *mat_mgr = gc ? gc->GetMaterialManager() : nullptr;
 
-        for (auto &mode : modes_)
+        for (auto &row : modes_)
         {
-            if (mat_mgr && mode.program)
-                mat_mgr->Release(mode.program);
-            mode.program = nullptr;
-            mode.pipeline = nullptr;
-            mode.render_pass = nullptr;
-            mode.pipeline_handle = PipelineHandle{};
+            for (auto &mode : row)
+            {
+                if (mat_mgr && mode.program)
+                    mat_mgr->Release(mode.program);
+                mode.program = nullptr;
+                mode.pipeline = nullptr;
+                mode.render_pass = nullptr;
+                mode.pipeline_handle = PipelineHandle{};
+            }
         }
     }
 
-    InstanceRenderPipeline::ModeResources *InstanceRenderPipeline::GetModeResources(uint32_t mode)
+    InstanceRenderPipeline::ModeResources *InstanceRenderPipeline::GetModeResources(uint32_t mode, bool textured)
     {
-        return (mode < 3u) ? &modes_[mode] : nullptr;
+        return (mode < 3u) ? &modes_[mode][textured ? 1u : 0u] : nullptr;
     }
 
     bool InstanceRenderPipeline::PrepareFrame()
@@ -369,6 +430,27 @@ namespace hgl::ecs
              ? batches_[index]->primitive : InstancePrimitiveType::Square;
     }
 
+    bool InstanceRenderPipeline::SetBatchTextureArray(uint32_t index, hgl::TextureHandle texture)
+    {
+        if (index >= static_cast<uint32_t>(batches_.GetCount()))
+            return false;
+
+        BatchRecord &record = *batches_[index];
+        record.texture_array = texture;
+        record.bindless_texture_handle = 0u;
+        record.texture_layer_count = 0u;
+        record.texture_unique_id = 0u;
+        record.warned_unavailable = false;
+        record.warned_layer = false;
+        record.draw_ready = false;
+        return true;
+    }
+
+    void InstanceRenderPipeline::ClearBatchTextureArray(uint32_t index)
+    {
+        SetBatchTextureArray(index, hgl::TextureHandle{});
+    }
+
     void InstanceRenderPipeline::SetBatchEnabled(uint32_t index, bool enabled)
     {
         if (index < static_cast<uint32_t>(batches_.GetCount()))
@@ -390,7 +472,8 @@ namespace hgl::ecs
 
         ::hgl::mtl::MeshDrawCommand *commands = nullptr;
         vk::GPUBuffer *command_gpu = mesh_draw_commands_ ? mesh_draw_commands_->GetGPUBuffer() : nullptr;
-        if (!command_gpu)
+        vk::GPUBuffer *binding_gpu = texture_bindings_ ? texture_bindings_->GetGPUBuffer() : nullptr;
+        if (!command_gpu || !binding_gpu)
             return;
 
         const uint32_t active_batches = GetBatchCount();
@@ -398,12 +481,24 @@ namespace hgl::ecs
             command_gpu->Map(0, static_cast<VkDeviceSize>(kMaxInstanceBatches) * sizeof(::hgl::mtl::MeshDrawCommand)));
         if (!commands)
             return;
+        auto *bindings = static_cast<InstanceTextureBindingGpu *>(
+            binding_gpu->Map(0, static_cast<VkDeviceSize>(kMaxInstanceBatches) * sizeof(InstanceTextureBindingGpu)));
+        if (!bindings)
+        {
+            command_gpu->Unmap();
+            return;
+        }
+
+        scene::TextureManager *tex_mgr = gc->GetTextureManager();
+        vk::BindlessTextureManager *bindless = gc->GetBindlessTextureManager();
 
         bool any_visible = false;
         for (uint32_t i = 0; i < active_batches; ++i)
         {
             BatchRecord &record = *batches_[i];
             scene::InstanceBatch &batch = record.batch;
+            record.draw_ready = false;
+            bindings[i] = { 0ul, 0u, 0u };
             if (!record.enabled || batch.IsEmpty())
                 continue;
 
@@ -413,8 +508,72 @@ namespace hgl::ecs
 
             const auto *pos_vab = geometry->GetVAB(graph::VertexSemantic::Position);
             const auto *color_vab = geometry->GetVAB(graph::VertexSemantic::Color);
-            if (!pos_vab || !color_vab)
+            const auto *uv_vab = geometry->GetVAB(graph::VertexSemantic::TexCoord);
+            if (!pos_vab || !color_vab || !uv_vab)
                 continue;
+
+            const bool textured = record.texture_array.IsValid();
+            uint32_t texture_handle = 0u;
+            uint32_t layer_count = 0u;
+            if (textured)
+            {
+                const scene::TextureAsset *asset = tex_mgr ? tex_mgr->ResolveTextureAsset(record.texture_array) : nullptr;
+                if (!asset || !asset->IsReady())
+                {
+                    if (!record.warned_unavailable)
+                    {
+                        record.warned_unavailable = true;
+                        GLogWarning(u8"[InstanceRenderPipeline] 批次 %u 的 Texture2DArray 尚未就绪，跳过绘制",
+                                    i);
+                    }
+                    continue;
+                }
+
+                auto *array_tex = dynamic_cast<vk::Texture2DArray *>(asset->GetTexture());
+                if (!array_tex)
+                {
+                    if (!record.warned_unavailable)
+                    {
+                        record.warned_unavailable = true;
+                        GLogError(u8"[InstanceRenderPipeline] 批次 %u 绑定的纹理不是 Texture2DArray，跳过绘制", i);
+                    }
+                    continue;
+                }
+
+                layer_count = array_tex->GetLayer();
+                if (!bindless || !bindless->IsValid())
+                    continue;
+
+                texture_handle = bindless->RegisterTexture(array_tex);
+                if (texture_handle == 0u || layer_count == 0u)
+                {
+                    if (!record.warned_unavailable)
+                    {
+                        record.warned_unavailable = true;
+                        GLogError(u8"[InstanceRenderPipeline] 批次 %u 的 Texture2DArray 无法注册 bindless 句柄", i);
+                    }
+                    continue;
+                }
+
+                const uint32_t invalid_index = batch.FindInvalidTextureLayer(layer_count);
+                if (invalid_index != scene::InstanceBatch::InvalidInstanceIndex)
+                {
+                    if (!record.warned_layer)
+                    {
+                        record.warned_layer = true;
+                        GLogError(u8"[InstanceRenderPipeline] 批次 %u 实例 %u 的 texture_layer=%u 超出数组层数 %u，跳过整批绘制",
+                                  i, invalid_index,
+                                  batch.GetRows()[invalid_index].texture_layer, layer_count);
+                    }
+                    continue;
+                }
+
+                record.warned_layer = false;
+                record.warned_unavailable = false;
+                record.bindless_texture_handle = texture_handle;
+                record.texture_layer_count = layer_count;
+                record.texture_unique_id = array_tex->GetUniqueID();
+            }
 
             if (!batch.UploadToGPU(buffer_manager_, record.name.c_str()))
                 continue;
@@ -425,6 +584,7 @@ namespace hgl::ecs
 
             const uint64_t pos_addr = device_->GetBufferDeviceAddressAligned16(pos_vab->GetVkBuffer());
             const uint64_t color_addr = device_->GetBufferDeviceAddressAligned16(color_vab->GetVkBuffer());
+            const uint64_t uv_addr = device_->GetBufferDeviceAddressAligned16(uv_vab->GetVkBuffer());
             const uint32_t vertex_count = static_cast<uint32_t>(geometry->GetVertexCount());
 
             const scene::ssbo::InstanceTransformBatchConfig &cfg = batch.GetConfig();
@@ -435,6 +595,7 @@ namespace hgl::ecs
             row.index_count = 0u;
             row.first_instance = 0u;
             row.addr_position = pos_addr;
+            row.addr_uv = uv_addr;
             row.addr_color = color_addr;
             row.addr_instance_transforms = instance_addr;
             row.instance_transform_flags = (record.shader_mode == 1u ? 1u : 0u)
@@ -450,11 +611,16 @@ namespace hgl::ecs
             if (record.draw_param_row_id == 0u)
                 continue;
 
+            if (textured)
+                bindings[i] = { instance_addr, texture_handle, layer_count };
+
             commands[i].geometry_id = record.draw_param_row_id;
             commands[i].first_instance = 0u;
+            record.draw_ready = true;
             any_visible = true;
         }
         command_gpu->Unmap();
+        binding_gpu->Unmap();
 
         if (!any_visible)
             return;
@@ -484,21 +650,24 @@ namespace hgl::ecs
         const uint64_t addr_world = context_->GPUResources().GetWorldAddressesAddress(
             context_->Runner().GetFrameIndex());
         vk::GPUBuffer *command_gpu = mesh_draw_commands_ ? mesh_draw_commands_->GetGPUBuffer() : nullptr;
-        if (!command_gpu)
+        vk::GPUBuffer *binding_gpu = texture_bindings_ ? texture_bindings_->GetGPUBuffer() : nullptr;
+        if (!command_gpu || !binding_gpu)
             return;
+        const uint64_t binding_gpu_addr = device_->GetBufferDeviceAddressAligned16(binding_gpu->GetVkDeviceBuffer());
 
         const uint32_t active_batches = GetBatchCount();
         for (uint32_t i = 0; i < active_batches; ++i)
         {
             BatchRecord &record = *batches_[i];
-            if (!record.enabled || record.batch.IsEmpty() || record.draw_param_row_id == 0u)
+            if (!record.enabled || !record.draw_ready || record.batch.IsEmpty() || record.draw_param_row_id == 0u)
                 continue;
 
             scene::Geometry *geometry = geometries_[static_cast<uint32_t>(record.primitive)];
             if (!geometry)
                 continue;
 
-            ModeResources *mode = GetModeResources(record.shader_mode);
+            const bool textured = record.texture_array.IsValid();
+            ModeResources *mode = GetModeResources(record.shader_mode, textured);
             if (!mode || !mode->program)
                 continue;
 
@@ -512,13 +681,16 @@ namespace hgl::ecs
             if (!mode->pipeline || !mode->pipeline_handle.IsValid())
                 continue;
 
-            // Evidence gates: pipeline, geometry VABs, command table and instance buffer.
+            // Evidence gates: pipeline, geometry VABs, command table, instance buffer, texture binding.
             if (!detail::RecordPipelineReadUse(cmd, mode->pipeline_handle, "instance-pipeline"))
                 continue;
             if (!detail::RecordGeometryReadUses(cmd, geometry))
                 continue;
             if (!detail::RecordBufferReadUse(cmd, mesh_draw_commands_->GetResourceIdentity(),
                                              "Instance:mesh_draw_commands"))
+                continue;
+            if (textured && !detail::RecordBufferReadUse(cmd, texture_bindings_->GetResourceIdentity(),
+                                                         "Instance:texture_binding"))
                 continue;
 
             uint64_t instance_addr = 0u;
@@ -534,11 +706,16 @@ namespace hgl::ecs
 
             cmd->BindPipeline(mode->pipeline);
             cmd->ApplyPipelineState(pipeline_config_);
+            gc->BindGlobalDescriptorSets(cmd, mode->program->GetPipelineLayout());
+
+            const uint64_t texture_binding_addr = textured
+                ? binding_gpu_addr + static_cast<uint64_t>(i) * sizeof(InstanceTextureBindingGpu)
+                : 0ul;
 
             scene::PushRootAddresses(
                 cmd, device_, mode->program->GetPipelineLayout(),
                 addr_global, addr_world,
-                command_gpu, nullptr, nullptr, nullptr, 0,
+                command_gpu, nullptr, nullptr, nullptr, texture_binding_addr,
                 nullptr, nullptr, nullptr, active_cam_row,
                 static_cast<VkDeviceSize>(i) * sizeof(::hgl::mtl::MeshDrawCommand));
 
@@ -555,7 +732,11 @@ namespace hgl::ecs
 
     void InstanceRenderPipeline::Shutdown()
     {
-        if (!initialized_ && modes_[0].program == nullptr && modes_[1].program == nullptr && modes_[2].program == nullptr)
+        bool any_mode = false;
+        for (const auto &row : modes_)
+            for (const auto &mode : row)
+                any_mode = any_mode || mode.program != nullptr;
+        if (!initialized_ && !any_mode)
             return;
 
         if (device_)
@@ -591,6 +772,12 @@ namespace hgl::ecs
         {
             vk::BufferLifecycleAccess::Destroy(mesh_draw_commands_);
             mesh_draw_commands_ = nullptr;
+        }
+
+        if (texture_bindings_)
+        {
+            vk::BufferLifecycleAccess::Destroy(texture_bindings_);
+            texture_bindings_ = nullptr;
         }
 
         // Runtime geometries are owned by GeometryAssetRegistry and drained by

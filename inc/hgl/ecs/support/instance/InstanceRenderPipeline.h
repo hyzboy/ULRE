@@ -3,6 +3,7 @@
 #include<hgl/type/ManagedArray.h>
 #include<hgl/type/String.h>
 #include<hgl/type/ValueArray.h>
+#include<hgl/core/ResourceHandle.h>
 #include<hgl/ecs/support/pipeline/RenderPipelineBase.h>
 #include<hgl/scene/render/InstanceBatch.h>
 #include<hgl/mtl/PipelineConfig.h>
@@ -45,6 +46,15 @@ namespace hgl::ecs
             uint32_t draw_param_row_id = 0u;
             uint32_t shader_mode = 0u;
             InstancePrimitiveType primitive = InstancePrimitiveType::Square;
+            hgl::TextureHandle texture_array{};
+            uint32_t bindless_texture_handle = 0u;
+            uint32_t texture_layer_count = 0u;
+            uint64_t texture_unique_id = 0u;
+            uint64_t warned_unavailable_revision = 0u;
+            uint64_t warned_layer_revision = 0u;
+            bool warned_unavailable = false;
+            bool warned_layer = false;
+            bool draw_ready = false;
             bool enabled = true;
         };
 
@@ -63,15 +73,16 @@ namespace hgl::ecs
         scene::BufferManager *buffer_manager_ = nullptr;
         scene::Geometry *geometries_[static_cast<uint32_t>(InstancePrimitiveType::Count)]{};
         vk::Buffer *mesh_draw_commands_ = nullptr;
+        vk::Buffer *texture_bindings_ = nullptr;
         bool initialized_ = false;
         bool shutdown_deferred_ = false;
 
         ::hgl::mtl::MaterialPipelineConfig pipeline_config_{};
-        ModeResources modes_[3];
+        ModeResources modes_[3][2]; // [transform mode][0=VertexColor, 1=Texture2DArray]
         ManagedArray<BatchRecord> batches_;
 
         bool Initialize();
-        ModeResources *GetModeResources(uint32_t mode);
+        ModeResources *GetModeResources(uint32_t mode, bool textured);
         void ReleaseModeResources();
         static uint32_t ResolveShaderMode(const scene::ssbo::InstanceTransformBatchConfig &config);
 
@@ -102,6 +113,12 @@ namespace hgl::ecs
         scene::InstanceBatch *GetBatch(uint32_t index);
         const scene::InstanceBatch *GetBatch(uint32_t index) const;
         InstancePrimitiveType GetBatchPrimitive(uint32_t index) const;
+
+        /// Bind one shared Texture2DArray to the batch. Per-instance rows carry
+        /// only the layer index (`texture_layer`); layer/pipeline is not split.
+        bool SetBatchTextureArray(uint32_t index, hgl::TextureHandle texture);
+        void ClearBatchTextureArray(uint32_t index);
+
         void SetBatchEnabled(uint32_t index, bool enabled);
         uint32_t GetBatchCount() const { return static_cast<uint32_t>(batches_.GetCount()); }
     };

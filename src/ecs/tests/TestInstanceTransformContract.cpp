@@ -128,6 +128,30 @@ static void TestStagingAndCapacity()
     CHECK(batch.NeedsGPUUpload());
 }
 
+static void TestTextureLayerValidation()
+{
+    using namespace hgl::scene;
+    using namespace hgl::scene::ssbo;
+
+    InstanceBatch batch;
+    InstanceTransformBatchConfig cfg;
+    CHECK(batch.Configure(cfg, 3u));
+
+    for (uint32_t layer : { 0u, 2u, 1u })
+    {
+        InstanceTransformRow row;
+        row.texture_layer = layer;
+        CHECK(batch.AddInstance(row) != InstanceBatch::InvalidInstanceIndex);
+    }
+
+    CHECK(batch.FindInvalidTextureLayer(3u) == InstanceBatch::InvalidInstanceIndex);
+    CHECK(batch.FindInvalidTextureLayer(2u) == 1u);
+    CHECK(batch.FindInvalidTextureLayer(0u) == 0u);
+
+    batch.Clear();
+    CHECK(batch.FindInvalidTextureLayer(0u) == InstanceBatch::InvalidInstanceIndex);
+}
+
 static bool Near(float a, float b, float eps = 1e-4f)
 {
     return (a > b ? a - b : b - a) <= eps;
@@ -356,6 +380,7 @@ int main(int argc, char **argv)
     TestABI();
     TestBatchModeContract();
     TestStagingAndCapacity();
+    TestTextureLayerValidation();
     TestFacingBasisIndependentOfScale();
     TestFacingDegenerateFallback();
     TestFacingBasisOrthographicParallel();

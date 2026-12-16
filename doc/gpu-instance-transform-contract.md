@@ -45,6 +45,13 @@
 
 `ValidateInstanceTransformBatch` 在创建批次/提交绘制前校验；非法组合和参考范围不得静默回退。
 
+### 逐实例 Texture2DArray 图层
+
+- 批次可通过 `InstanceRenderPipeline::SetBatchTextureArray` 绑定一张共享的 `Texture2DArray`（`TextureHandle` 跨帧身份，每帧 fail-closed 解析 `TextureAsset::IsReady()` 并注册 bindless 句柄）。
+- 数组图层由每条 `InstanceTransformRow.texture_layer` 提供；同一批次的全部实例共享一个 program/pipeline、一个网格和一个数组纹理句柄，不因图层不同拆批，也不创建逐实例 material recipe。
+- `MeshDrawParams.addr_uv` 使用图元 TexCoord；着色器按 `texture_layer` 采样共享数组纹理。图元 UV 约定 `u=0..1` 左到右，`v=0` 对应模型顶部。
+- 纹理未就绪/非数组纹理时跳过该批绘制并告警；任一实例 `texture_layer >= array.layer_count` 时记录错误并跳过整批，不访问越界层；片元侧仍保留 `texture_layer < layer_count` 守卫。失败层由上层决定不加入批次（诊断并跳过该实例），不影响其余有效图层。
+
 ### 内置 2D 图元
 
 `InstanceRenderPipeline::CreateBatch` 的 `primitive` 参数选择批次图元（同一通用实例路径，不引入独立变换系统）：

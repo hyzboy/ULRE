@@ -132,6 +132,18 @@ namespace hgl::scene
             ++data_revision;
         }
 
+        /// 返回首个 texture_layer >= layer_count 的实例索引；全部有效返回 InvalidInstanceIndex。
+        uint32_t FindInvalidTextureLayer(const uint32_t layer_count) const
+        {
+            const uint32_t count = GetInstanceCount();
+            for (uint32_t i = 0u; i < count; ++i)
+            {
+                if (rows.GetData()[i].texture_layer >= layer_count)
+                    return i;
+            }
+            return InvalidInstanceIndex;
+        }
+
         uint64_t GetDataRevision() const { return data_revision; }
         uint64_t GetUploadedRevision() const { return uploaded_revision; }
         uint32_t GetUploadedCount() const { return uploaded_count; }

@@ -8,6 +8,7 @@
 // @ulre sampler_reference Trilinear
 // @ulre uses material_source_interface
 // @ulre uses bindless_textures
+// @ulre uses instance_texture_binding
 // @ulre uses texture_projection_2d
 // @ulre end
 
@@ -15,6 +16,9 @@
 #define TEXTURE_SOURCE_GLSL
 #include "module/interface/material_source_interface.glsl"
 #include "module/descriptor/bindless_textures.glsl"
+#ifdef HGL_INSTANCE_TEXTURE_ARRAY
+#include "module/descriptor/ssbo/instance_texture_binding.glsl"
+#endif
 // 投影表示（2D / cubemap / 八面体展开图）的默认实现。若 frag_options 已经按配方
 // 里的资源类型选中了另一份 `TextureProjection_*`，三者共用同一个 include guard，
 // 这行 include 退化为空操作 —— 采样点的代码因此完全不变，也没有 #if 分支。
@@ -22,9 +26,27 @@
 
 vec4 SampleMaterialColor(MaterialSourceInput sourceInput)
 {
+#ifdef HGL_INSTANCE_TEXTURE_ARRAY
+    // Batch-level shared bindless handle + per-instance layer. sourceInput.dataIndex
+    // is fragDataIndexID (gl_InstanceIndex), i.e. the instance row index here.
+    InstanceTextureBindingRef binding = InstanceTextureBindingRef(pc_root.addr_texture_references);
+    if (binding.texture_handle == 0u
+     || binding.layer_count == 0u
+     || binding.instance_transforms == 0ul)
+        return vec4(1.0);
+
+    const InstanceTransformData inst =
+        InstanceTransformBufferRef(binding.instance_transforms).instances[sourceInput.dataIndex];
+    if (inst.texture_layer >= binding.layer_count)
+        return vec4(1.0, 0.0, 1.0, 1.0);
+
+    return Sample2DArray(binding.texture_handle, TrilinearSampler,
+                         sourceInput.surface.uv0, float(inst.texture_layer));
+#else
     const uvec2 texture_reference =
         MTL_TEX(sourceInput.dataIndex).tex_base_color;
     return SampleMaterialProjected(texture_reference, sourceInput.surface.uv0);
+#endif
 }
 
 MaterialSourceOutput EvalMaterialSource(MaterialSourceInput sourceInput)
