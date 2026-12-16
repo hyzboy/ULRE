@@ -79,6 +79,7 @@ namespace hgl::ecs
         const uint32_t cascade_count =
             (config.cascade_count > 0 && config.cascade_count <= scene::kMaxShadowCascades)
             ? config.cascade_count : scene::kMaxShadowCascades;
+        shadow_cascade_count = cascade_count;
 
         for (uint32_t c = 0; c < cascade_count; ++c)
         {
@@ -142,6 +143,11 @@ namespace hgl::ecs
         consumed_shadow_light_valid = false;
 
         shadow_enabled = true;
+        if (internal_card_shadow_partition_enabled)
+        {
+            if (!EnsureCardShadowLayerTargets())
+                GLogError("[MainLightShadowSystem] card partition targets unavailable after enable; partition will fail closed/fallback");
+        }
         GLogInfo("[MainLightShadowSystem] Main light shadow enabled successfully (4 cascades, size=%u)", shadow_map_size);
         return true;
     }
@@ -150,9 +156,23 @@ namespace hgl::ecs
     {
         for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
         {
+            card_layer_targets[c].Reset();
             cascade_rts[c].reset();
             cascade_handles[c] = 0;
             cascade_depth_range[c] = 0.0f;
+        }
+        card_partition_published_mask = 0;
+        card_partition_fallback_mask = 0;
+        card_partition_unavailable_mask = 0;
+        card_partition_fallback_logged_mask = 0;
+        card_partition_unavailable_logged_mask = 0;
+        card_layer_pass_count = 0;
+        shadow_cascade_count = 0;
+        if (context)
+        {
+            if (auto *pipeline = context->PipelineRegistry().Get(InstanceRenderPipeline::kName))
+                if (auto *instance = dynamic_cast<InstanceRenderPipeline *>(pipeline))
+                    instance->SetCardShadowPartitionEnabled(false);
         }
 
         shadow_controller.reset();
@@ -185,6 +205,109 @@ namespace hgl::ecs
         if (cascade_index < scene::kMaxShadowCascades)
             return cascade_rts[cascade_index].get();
         return nullptr;
+    }
+
+    void MainLightShadowSystem::SetInternalCardShadowPartitionEnabled(bool enabled)
+    {
+        if (internal_card_shadow_partition_enabled == enabled)
+            return;
+        internal_card_shadow_partition_enabled = enabled;
+
+        if (!enabled)
+        {
+            for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
+                card_layer_targets[c].Reset();
+            card_partition_published_mask = 0;
+            card_partition_fallback_mask = 0;
+            card_partition_unavailable_mask = 0;
+            card_partition_fallback_logged_mask = 0;
+            card_partition_unavailable_logged_mask = 0;
+            if (context)
+            {
+                if (auto *pipeline = context->PipelineRegistry().Get(InstanceRenderPipeline::kName))
+                    if (auto *instance = dynamic_cast<InstanceRenderPipeline *>(pipeline))
+                        instance->SetCardShadowPartitionEnabled(false);
+                if (auto *shadow_info = context->RenderData().EditShadow())
+                    for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
+                    {
+                        shadow_info->cascades[c].card_depth_tex = math::Vector4u(0);
+                        shadow_info->cascades[c].card_owner_tex = math::Vector4u(0);
+                    }
+            }
+            return;
+        }
+
+        if (shadow_enabled)
+        {
+            if (!EnsureCardShadowLayerTargets())
+                GLogError("[MainLightShadowSystem] card partition targets unavailable; partition will fail closed/fallback");
+        }
+        if (context)
+        {
+            if (auto *pipeline = context->PipelineRegistry().Get(InstanceRenderPipeline::kName))
+                if (auto *instance = dynamic_cast<InstanceRenderPipeline *>(pipeline))
+                    instance->SetCardShadowPartitionEnabled(true);
+        }
+    }
+
+    bool MainLightShadowSystem::EnsureCardShadowLayerTargets()
+    {
+        if (!context)
+            return false;
+        scene::GraphicsContext *gc = nullptr;
+        if (render_context)
+            gc = render_context->GetGraphicsContext();
+        if (!gc)
+            gc = context->Environment().GetGraphicsContext();
+        if (!gc)
+            return false;
+        auto *btm = gc->GetBindlessTextureManager();
+        if (!btm)
+            return false;
+
+        for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
+        {
+            if (!IsCascadeEnabled(c) || !cascade_rts[c].get())
+            {
+                card_layer_targets[c].Reset();
+                continue;
+            }
+            auto *rt = cascade_rts[c].get();
+            const VkExtent2D extent = rt->GetExtent();
+            if (extent.width == 0u || extent.height == 0u)
+                return false;
+            auto &targets = card_layer_targets[c];
+            if (targets.IsValid()
+             && targets.GetWidth() == extent.width
+             && targets.GetHeight() == extent.height)
+                continue;
+            if (!targets.Create(gc, extent.width, extent.height,
+                                AnsiString("CSM_CardLayer_") + AnsiString::numberOf(c)))
+            {
+                GLogError("[MainLightShadowSystem] failed to create card layer targets for cascade %u", c);
+                return false;
+            }
+            for (uint32_t layer = 1u; layer <= 2u; ++layer)
+            {
+                vk::IRenderTarget *layer_rt = targets.GetTarget(layer);
+                vk::Texture2D *owner = layer_rt ? layer_rt->GetColorTexture(0) : nullptr;
+                vk::Texture2D *depth = layer_rt ? layer_rt->GetDepthTexture() : nullptr;
+                if (!layer_rt || !owner || !depth
+                 || owner->GetFormat() != VK_FORMAT_R32G32B32A32_SFLOAT
+                 || depth->GetFormat() != VK_FORMAT_D32_SFLOAT
+                 || owner->GetWidth() != extent.width || owner->GetHeight() != extent.height
+                 || depth->GetWidth() != extent.width || depth->GetHeight() != extent.height
+                 || targets.GetOwnerHandle(layer) == 0u
+                 || targets.GetDepthHandle(layer) == 0u)
+                {
+                    GLogError("[MainLightShadowSystem] card layer %u format/view/handle validation failed for cascade %u",
+                              layer, c);
+                    targets.Reset();
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     void MainLightShadowSystem::InvalidateMainLightStaticShadowCache()
@@ -294,10 +417,13 @@ namespace hgl::ecs
             }
         }
 
+        InstanceRenderPipeline *instance_pipeline = nullptr;
         if (auto *pipeline = context->PipelineRegistry().Get(InstanceRenderPipeline::kName))
         {
             if (auto *instance = dynamic_cast<InstanceRenderPipeline *>(pipeline))
             {
+                instance_pipeline = instance;
+                instance->SetCardShadowPartitionEnabled(internal_card_shadow_partition_enabled);
                 const uint64_t instance_revision = instance->GetShadowCasterRevision();
                 if (instance_revision != consumed_instance_shadow_revision)
                 {
@@ -306,6 +432,12 @@ namespace hgl::ecs
                 }
             }
         }
+
+        // P3C baseline: ordinary depth and both card layers use the same
+        // cascade/frame configuration and full-cascade redraws. Static cache
+        // scrolling is reattached to the extra layers in P4A.
+        if (internal_card_shadow_partition_enabled)
+            shadow_controller->InvalidateStaticCache();
 
         scene::CascadeUpdateResult updates[scene::kMaxShadowCascades];
         shadow_controller->Update(main_cam, aspect, light_dir_math, *shadow_info, updates);
@@ -317,6 +449,8 @@ namespace hgl::ecs
         uint32_t active_global_tex = 0;
         for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
         {
+            shadow_info->cascades[c].card_depth_tex = math::Vector4u(0);
+            shadow_info->cascades[c].card_owner_tex = math::Vector4u(0);
             if (!IsCascadeEnabled(c))
             {
                 shadow_info->cascades[c].shadow_tex = math::Vector4u(0);
@@ -328,6 +462,225 @@ namespace hgl::ecs
         }
 
         shadow_info->shadow_tex.x = active_global_tex;
+
+        if (internal_card_shadow_partition_enabled)
+        {
+            card_partition_published_mask = 0;
+            card_partition_fallback_mask = 0;
+            card_partition_unavailable_mask = 0;
+
+            for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
+            {
+                if (c >= shadow_cascade_count || !IsCascadeEnabled(c))
+                    continue;
+                auto &cascade = shadow_info->cascades[c];
+                const auto &res = updates[c];
+                auto *rt = cascade_rts[c].get();
+                if (!rt)
+                {
+                    cascade.card_depth_tex = math::Vector4u(1u, 0u, 0u, 0u);
+                    cascade.card_owner_tex = math::Vector4u(0);
+                    card_partition_unavailable_mask |= (1u << c);
+                    continue;
+                }
+
+                const int mobility_filter = c == 0
+                    ? (shadow_controller->GetConfig().c0_dynamic_overlay
+                        ? static_cast<int>(Mobility::Movable) : -1)
+                    : static_cast<int>(Mobility::Static);
+
+                bool has_casters = false;
+                bool resources_ready = true;
+                bool identities_ready = true;
+                if (instance_pipeline)
+                    instance_pipeline->QueryCardShadowCasters(mobility_filter,
+                                                              has_casters,
+                                                              resources_ready,
+                                                              identities_ready);
+
+                const uint32_t bit = (1u << c);
+                auto publish_fallback = [&]()
+                {
+                    cascade.card_depth_tex = math::Vector4u(0);
+                    cascade.card_owner_tex = math::Vector4u(0);
+                    card_partition_fallback_mask |= bit;
+                    if ((card_partition_fallback_logged_mask & bit) == 0u)
+                    {
+                        card_partition_fallback_logged_mask |= bit;
+                        GLogError("[MainLightShadowSystem] cascade %u card partition fell back to complete legacy shadow map; owner exclusion inactive",
+                                  c);
+                    }
+                };
+                auto publish_unavailable = [&]()
+                {
+                    // Explicit fail-closed marker: card_depth_tex.x is a
+                    // non-zero sentinel with a deliberately missing owner pair.
+                    // Production shadow PCF validates the incomplete group first
+                    // and returns darkness without dereferencing the sentinel.
+                    cascade.card_depth_tex = math::Vector4u(1u, 0u, 0u, 0u);
+                    cascade.card_owner_tex = math::Vector4u(0);
+                    card_partition_unavailable_mask |= bit;
+                    if ((card_partition_unavailable_logged_mask & bit) == 0u)
+                    {
+                        card_partition_unavailable_logged_mask |= bit;
+                        GLogError("[MainLightShadowSystem] cascade %u card shadow partition unavailable; failing closed",
+                                  c);
+                    }
+                };
+
+                light_camera->custom_matrices = true;
+                light_camera->custom_view = res.light_view_draw;
+                light_camera->custom_projection = res.light_proj;
+
+                auto render_full_shadow = [&](bool partition_flag, bool allow_render) -> bool
+                {
+                    if (!allow_render)
+                        return false;
+                    if (instance_pipeline)
+                        instance_pipeline->SetCardShadowPartitionEnabled(partition_flag);
+                    TargetPassRequest req;
+                    req.target = rt;
+                    req.camera = light_camera.get();
+                    req.route = RenderPassRoute::ShadowMap;
+                    req.load_depth = false;
+                    req.use_scissor = false;
+                    req.clear_scissor_depth = false;
+                    req.cull_mode = CullMode::Front;
+                    req.is_shadow_pass = true;
+                    req.shadow_reference_camera = main_camera;
+                    req.mobility_filter = mobility_filter;
+                    return context->RenderTo(req);
+                };
+
+                bool targets_ready = false;
+                scene::render::CardShadowLayerTargets *targets = &card_layer_targets[c];
+                if (has_casters && resources_ready && identities_ready)
+                {
+                    if (EnsureCardShadowLayerTargets())
+                    {
+                        const VkExtent2D extent = rt->GetExtent();
+                        targets_ready = targets->IsValid()
+                            && targets->GetWidth() == extent.width
+                            && targets->GetHeight() == extent.height
+                            && targets->GetOwnerHandle(1u) != 0u
+                            && targets->GetOwnerHandle(2u) != 0u
+                            && targets->GetDepthHandle(1u) != 0u
+                            && targets->GetDepthHandle(2u) != 0u;
+                        if (targets_ready)
+                        {
+                            for (uint32_t layer = 1u; layer <= 2u; ++layer)
+                            {
+                                vk::IRenderTarget *layer_rt = targets->GetTarget(layer);
+                                vk::Texture2D *owner = layer_rt ? layer_rt->GetColorTexture(0) : nullptr;
+                                vk::Texture2D *depth = layer_rt ? layer_rt->GetDepthTexture() : nullptr;
+                                if (!layer_rt || !owner || !depth
+                                 || owner->GetFormat() != VK_FORMAT_R32G32B32A32_SFLOAT
+                                 || depth->GetFormat() != VK_FORMAT_D32_SFLOAT
+                                 || owner->GetWidth() != extent.width || owner->GetHeight() != extent.height
+                                 || depth->GetWidth() != extent.width || depth->GetHeight() != extent.height)
+                                {
+                                    targets_ready = false;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (!targets_ready)
+                        GLogError("[MainLightShadowSystem] cascade %u card targets incomplete; partition cannot publish", c);
+                }
+
+                if (has_casters && resources_ready && identities_ready && targets_ready)
+                {
+                    bool ordinary_ok = render_full_shadow(true, true);
+                    bool layers_ok = ordinary_ok;
+                    if (layers_ok)
+                    {
+                        instance_pipeline->SetCardShadowLayerInputOwner(
+                            targets->GetOwnerHandle(1u), targets->GetOwnerTexture(1u));
+                        auto render_card_layer = [&](uint32_t layer) -> bool
+                        {
+                            if ((forced_card_partition_failure_mask & (1u << (layer - 1u))) != 0u)
+                                return false;
+                            ++card_layer_pass_count;
+                            TargetPassRequest req;
+                            req.target = targets->GetTarget(layer);
+                            req.camera = light_camera.get();
+                            req.load_depth = false;
+                            req.use_scissor = false;
+                            req.clear_scissor_depth = false;
+                            req.cull_mode = CullMode::None;
+                            req.route = (layer == 1u)
+                                ? RenderPassRoute::CardShadowLayer1
+                                : RenderPassRoute::CardShadowLayer2;
+                            req.shadow_reference_camera = main_camera;
+                            req.mobility_filter = mobility_filter;
+                            return context->RenderTo(req);
+                        };
+                        layers_ok = render_card_layer(1u) && render_card_layer(2u);
+                    }
+
+                    if (layers_ok)
+                    {
+                        const uint32_t card_depth1 = targets->GetDepthHandle(1u);
+                        const uint32_t card_depth2 = targets->GetDepthHandle(2u);
+                        const uint32_t card_owner1 = targets->GetOwnerHandle(1u);
+                        const uint32_t card_owner2 = targets->GetOwnerHandle(2u);
+                        if (card_depth1 != 0u && card_depth2 != 0u
+                         && card_owner1 != 0u && card_owner2 != 0u)
+                        {
+                            cascade.card_depth_tex = math::Vector4u(card_depth1, card_depth2, 0u, 0u);
+                            cascade.card_owner_tex = math::Vector4u(card_owner1, card_owner2, 0u, 0u);
+                            card_partition_published_mask |= bit;
+                            continue;
+                        }
+                    }
+
+                    // Partition failed after starting: only a freshly re-rendered
+                    // complete legacy map (including card proxies) may be published.
+                    const bool legacy_ok = render_full_shadow(false,
+                        (forced_card_partition_failure_mask & 4u) == 0u);
+                    if (legacy_ok)
+                        publish_fallback();
+                    else
+                        publish_unavailable();
+                    continue;
+                }
+
+                if (has_casters && resources_ready && !identities_ready)
+                {
+                    // Missing caster identity must not make the caster disappear:
+                    // choose the full legacy ordinary path for this cascade.
+                    const bool legacy_ok = render_full_shadow(false,
+                        (forced_card_partition_failure_mask & 4u) == 0u);
+                    if (legacy_ok)
+                        publish_fallback();
+                    else
+                        publish_unavailable();
+                    continue;
+                }
+
+                if (has_casters && !resources_ready)
+                {
+                    // Legacy cannot draw the missing card resource either, so a
+                    // zero card-handle publication would pretend a complete map.
+                    render_full_shadow(true, true);
+                    publish_unavailable();
+                    continue;
+                }
+
+                // No card casters: schedule no card layers and publish all-zero
+                // handles (complete legacy ordinary map).
+                if (!render_full_shadow(true, true))
+                    publish_unavailable();
+            }
+
+            if (instance_pipeline)
+            {
+                instance_pipeline->SetCardShadowPartitionEnabled(true);
+                instance_pipeline->SetCardShadowLayerInputOwner(0u, nullptr);
+            }
+            return;
+        }
 
         for (uint32_t c = 0; c < scene::kMaxShadowCascades; ++c)
         {

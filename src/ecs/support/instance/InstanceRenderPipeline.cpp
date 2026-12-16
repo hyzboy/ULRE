@@ -904,6 +904,86 @@ namespace hgl::ecs
         return true;
     }
 
+    void InstanceRenderPipeline::QueryCardShadowCasters(int mobility_filter,
+                                                        bool &has_casters,
+                                                        bool &resources_ready,
+                                                        bool &identities_valid) const
+    {
+        has_casters = false;
+        resources_ready = true;
+        identities_valid = true;
+
+        if (!context_)
+            return;
+        auto *gc = context_->Environment().GetGraphicsContext();
+        auto *tex_mgr = gc ? gc->GetTextureManager() : nullptr;
+        auto *btm = gc ? gc->GetBindlessTextureManager() : nullptr;
+
+        for (int i = 0; i < batches_.GetCount(); ++i)
+        {
+            const BatchRecord *record = batches_[i];
+            if (!record || !record->enabled || record->batch.IsEmpty())
+                continue;
+            if (record->card_shadow_proxy.selection
+                != scene::render::CardShadowSelection::SunFacingCard)
+                continue;
+
+            const auto &batch_cfg = record->batch.GetConfig();
+            if (mobility_filter >= 0
+             && static_cast<int>(batch_cfg.mobility) != mobility_filter)
+                continue;
+
+            has_casters = true;
+            const auto validation =
+                scene::render::ValidateCardShadowProxyConfig(record->card_shadow_proxy);
+            if (validation != scene::render::CardShadowProxyValidation::Ok
+             || !record->card_shadow_proxy.texture.IsValid()
+             || !tex_mgr || !btm || !btm->IsValid())
+            {
+                resources_ready = false;
+                continue;
+            }
+
+            const scene::TextureAsset *asset =
+                tex_mgr->ResolveTextureAsset(record->card_shadow_proxy.texture);
+            auto *array_tex = (asset && asset->IsReady())
+                ? dynamic_cast<vk::Texture2DArray *>(asset->GetTexture()) : nullptr;
+            if (!array_tex || array_tex->GetLayer() == 0u)
+            {
+                resources_ready = false;
+                continue;
+            }
+
+            const uint32_t layers = array_tex->GetLayer();
+            const bool override_layer = record->shadow_only
+                || !(record->card_shadow_proxy.texture == record->texture_array);
+            const bool layer_ok = override_layer
+                ? (record->card_shadow_proxy.texture_layer < layers)
+                : (record->batch.FindInvalidTextureLayer(layers)
+                    == scene::InstanceBatch::InvalidInstanceIndex);
+            if (!layer_ok)
+            {
+                resources_ready = false;
+                continue;
+            }
+
+            const bool entity_owned = record->shadow_only
+                && record->entity_card_owner != scene::render::kInvalidShadowOwnerId;
+            const uint32_t count = record->batch.GetInstanceCount();
+            for (uint32_t n = 0u; n < count; ++n)
+            {
+                const scene::render::ShadowOwnerId owner = entity_owned
+                    ? record->entity_card_owner
+                    : record->batch.GetInstanceShadowOwner(n);
+                if (owner == scene::render::kInvalidShadowOwnerId)
+                {
+                    identities_valid = false;
+                    break;
+                }
+            }
+        }
+    }
+
     uint64_t InstanceRenderPipeline::GetShadowCasterRevision()
     {
         // Sync entity card proxies before CSM evaluates static cache invalidation
@@ -1286,6 +1366,8 @@ namespace hgl::ecs
 
             const bool use_card_shadow = (shadow_pass || card_layer_pass)
                 && record.card_shadow_proxy.selection == scene::render::CardShadowSelection::SunFacingCard;
+            if (shadow_pass && use_card_shadow && card_shadow_partition_enabled_)
+                continue;
             const InstancePrimitiveType effective_primitive =
                 use_card_shadow ? InstancePrimitiveType::Square : record.primitive;
             scene::Geometry *geometry = geometries_[static_cast<uint32_t>(effective_primitive)];
@@ -1813,6 +1895,8 @@ namespace hgl::ecs
                         continue;
                     }
                     card_shadow = true;
+                    if (shadow_pass && card_shadow_partition_enabled_)
+                        continue;
                 }
                 else if (card_layer_pass || !SupportsShadowCasting(cfg))
                 {

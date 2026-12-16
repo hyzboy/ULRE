@@ -5,6 +5,7 @@
 #include<hgl/scene/ubo/ShadowInfo.h>
 #include<hgl/scene/render/RenderTargetDesc.h>
 #include<hgl/scene/module/RenderTargetManager.h>
+#include<hgl/scene/render/CardShadowLayerTargets.h>
 #include<memory>
 
 namespace hgl::scene
@@ -66,6 +67,26 @@ namespace hgl
             /// 主光被禁用（光行 flags 无 enabled）时的**一次性**告警闩：不刷屏、也不静默。
             bool disabled_light_reported = false;
 
+            // P3C: per-cascade dedicated two-layer owner targets and internal
+            // partition publication diagnostics. Default disabled keeps the
+            // legacy ordinary-depth path and public exclude_self rejection.
+            scene::render::CardShadowLayerTargets card_layer_targets[scene::kMaxShadowCascades];
+            bool internal_card_shadow_partition_enabled = false;
+            uint32_t shadow_cascade_count = 0;
+            uint32_t card_partition_published_mask = 0;
+            uint32_t card_partition_fallback_mask = 0;
+            uint32_t card_partition_unavailable_mask = 0;
+            uint32_t card_partition_fallback_logged_mask = 0;
+            uint32_t card_partition_unavailable_logged_mask = 0;
+            uint64_t card_layer_pass_count = 0;
+
+            // Test-only fault injection bits: 0=Layer1, 1=Layer2, 2=legacy fallback.
+            uint32_t forced_card_partition_failure_mask = 0;
+
+            friend struct MainLightShadowSystemTestAccess;
+
+            bool EnsureCardShadowLayerTargets();
+
         public:
 
             MainLightShadowSystem(const std::string &name = "MainLightShadowSystem");
@@ -109,6 +130,27 @@ namespace hgl
 
             scene::CascadedShadowController *GetShadowController() const { return shadow_controller.get(); }
             vk::IRenderTarget *GetCascadeRenderTarget(uint32_t cascade_index) const;
+
+            /// Internal/test switch for the P3C CSM card partition path. Public
+            /// card-shadow policy remains legacy plus explicit exclude_self
+            /// rejection until the later cache/acceptance tasks. Enabling it
+            /// forces full cascade redraws for ordinary and card layers using
+            /// the same light matrices and mobility filter.
+            void SetInternalCardShadowPartitionEnabled(bool enabled);
+            bool IsInternalCardShadowPartitionEnabled() const
+            {
+                return internal_card_shadow_partition_enabled;
+            }
+            const scene::render::CardShadowLayerTargets *GetCardShadowLayerTargets(
+                uint32_t cascade_index) const
+            {
+                return (cascade_index < scene::kMaxShadowCascades)
+                    ? &card_layer_targets[cascade_index] : nullptr;
+            }
+            uint32_t GetCardShadowPartitionPublishedMask() const { return card_partition_published_mask; }
+            uint32_t GetCardShadowPartitionFallbackMask() const { return card_partition_fallback_mask; }
+            uint32_t GetCardShadowPartitionUnavailableMask() const { return card_partition_unavailable_mask; }
+            uint64_t GetCardShadowLayerPassCount() const { return card_layer_pass_count; }
             float GetCascadeDepthRange(uint32_t cascade_index) const
             {
                 return (cascade_index < scene::kMaxShadowCascades) ? cascade_depth_range[cascade_index] : 0.0f;

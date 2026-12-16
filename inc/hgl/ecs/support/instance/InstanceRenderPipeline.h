@@ -184,6 +184,7 @@ namespace hgl::ecs
         ModeResources card_layer_modes_[2];    // dedicated owner writers: [0]=Layer1, [1]=Layer2
         uint32_t card_layer_input_owner_handle_ = 0u; // Layer1 owner bindless texture for Layer2 read
         vk::Texture2D *card_layer_input_owner_texture_ = nullptr; // read-use evidence for Layer2 sampling
+        bool card_shadow_partition_enabled_ = false; // Internal CSM partition routing (legacy default false).
         ::hgl::mtl::MaterialPipelineConfig shadow_pipeline_config_{};
         SmallObjectCullingConfig small_object_culling_{};
         bool hism_enabled_ = true;
@@ -279,6 +280,26 @@ namespace hgl::ecs
             card_layer_input_owner_texture_ = (handle != 0u) ? texture : nullptr;
         }
         uint32_t GetCardShadowLayerInputOwnerHandle() const { return card_layer_input_owner_handle_; }
+
+        /// Internal CSM partition switch: when enabled, ordinary ShadowMap
+        /// passes skip SunFacingCard proxies (they render only to the dedicated
+        /// card owner layers). Default false preserves legacy ordinary-depth
+        /// card projection. External receiver policy is unchanged.
+        void SetCardShadowPartitionEnabled(bool enabled) { card_shadow_partition_enabled_ = enabled; }
+        bool IsCardShadowPartitionEnabled() const { return card_shadow_partition_enabled_; }
+
+        /// Inspect enabled SunFacingCard batches for a pass mobility filter.
+        /// has_casters is true when any such batch has instances. resources_ready
+        /// reports whether every card caster can be drawn (valid config, ready
+        /// Texture2DArray, layer in range, bindless manager available).
+        /// identities_valid reports whether every instance resolves to a non-zero
+        /// ShadowOwnerId (entity owner for entity-owned shadow_only proxies,
+        /// per-instance owner otherwise).
+        void QueryCardShadowCasters(int mobility_filter,
+                                    bool &has_casters,
+                                    bool &resources_ready,
+                                    bool &identities_valid) const;
+
         uint32_t GetBatchCount() const { return static_cast<uint32_t>(batches_.GetCount()); }
 
         /// Supported shadow-caster subset for the current opaque World baseline.
