@@ -1,5 +1,6 @@
 #pragma once
 
+#include<hgl/math/NumericValidity.h>
 #include<glm/glm.hpp>
 #include<glm/gtc/quaternion.hpp>
 #include<glm/gtc/matrix_transform.hpp>
@@ -28,12 +29,12 @@ namespace hgl::scene::particle
 
     inline bool IsFinite(const glm::vec3 &v) noexcept
     {
-        return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+        return hgl::math::IsFiniteValue(v);
     }
 
     inline bool IsFinite(const glm::quat &q) noexcept
     {
-        return std::isfinite(q.w) && std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z);
+        return hgl::math::IsFiniteValue(q);
     }
 
     /// 位置用齐次向量并包含平移；w=1 时得到点，w=0 时只应用线性部分。

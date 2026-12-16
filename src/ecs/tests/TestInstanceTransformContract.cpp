@@ -208,6 +208,14 @@ static void TestVisibilityContract()
     invalid.position[0] = NAN;
     CHECK(!ComputeWorldBounds(glm::vec3(0.0f), glm::vec3(1.0f), invalid).valid);
     CHECK(!ComputeWorldBounds(glm::vec3(2.0f), glm::vec3(1.0f), row).valid);
+    InstanceTransformRow infinite;
+    infinite.scale[1] = INFINITY;
+    CHECK(!ComputeWorldBounds(glm::vec3(0.0f), glm::vec3(1.0f), infinite).valid);
+    InstanceTransformRow huge;
+    huge.scale[0] = FLT_MAX;
+    huge.scale[1] = FLT_MAX;
+    huge.scale[2] = FLT_MAX;
+    CHECK(!ComputeWorldBounds(glm::vec3(-1.0f), glm::vec3(2.0f), huge).valid);
 
     const uint32_t sparse[] = { 0u, 3u, 7u };
     CHECK(ValidateInstanceIdMap(nullptr, 0u, 0u) == InstanceIdMapStatus::Ok);
@@ -220,14 +228,18 @@ static void TestVisibilityContract()
 
     const InstanceWorldBounds cube = ComputeWorldBounds(
         glm::vec3(-1.0f), glm::vec3(1.0f), InstanceTransformRow{});
-    const glm::mat4 ortho = glm::ortho(-5.0f, 5.0f, -5.0f, 5.0f, -10.0f, 10.0f);
+    const glm::mat4 ortho = glm::orthoRH_ZO(-5.0f, 5.0f, -5.0f, 5.0f, 0.1f, 100.0f);
+    const glm::mat4 ortho_view = glm::lookAt(glm::vec3(0.0f, 0.0f, 10.0f),
+                                             glm::vec3(0.0f, 0.0f, 0.0f),
+                                             glm::vec3(0.0f, 1.0f, 0.0f));
+    const glm::mat4 ortho_vp = ortho * ortho_view;
     float ortho_px = 0.0f;
-    CHECK(ComputeConservativeProjectedPixelSize(cube, ortho, ortho, 100.0f, 80.0f, ortho_px));
+    CHECK(ComputeConservativeProjectedPixelSize(cube, ortho_vp, ortho, 100.0f, 80.0f, ortho_px));
     CHECK(Near(ortho_px, 20.0f, 1e-3f));
     const glm::mat4 view = glm::lookAt(glm::vec3(0.0f, -10.0f, 0.0f),
                                        glm::vec3(0.0f, 0.0f, 0.0f),
                                        glm::vec3(0.0f, 0.0f, 1.0f));
-    const glm::mat4 persp = glm::perspective(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
+    const glm::mat4 persp = glm::perspectiveRH_ZO(glm::radians(60.0f), 1.0f, 0.1f, 100.0f);
     float near_px = 0.0f;
     float far_px = 0.0f;
     CHECK(ComputeConservativeProjectedPixelSize(cube, persp * view, persp, 100.0f, 100.0f, near_px));
@@ -241,7 +253,23 @@ static void TestVisibilityContract()
     behind.min.y = -30.0f;
     behind.max.y = -20.0f;
     CHECK(!ComputeConservativeProjectedPixelSize(behind, persp * view, persp, 100.0f, 100.0f, far_px));
-    CHECK(!ComputeConservativeProjectedPixelSize(cube, ortho, ortho, 0.0f, 80.0f, ortho_px));
+    CHECK(!ComputeConservativeProjectedPixelSize(cube, ortho_vp, ortho, 0.0f, 80.0f, ortho_px));
+
+    InstanceWorldBounds crossing_near = cube;
+    crossing_near.min.y = -11.0f;
+    crossing_near.max.y = -9.0f;
+    CHECK(!ComputeConservativeProjectedPixelSize(crossing_near, persp * view, persp, 100.0f, 100.0f, near_px));
+    InstanceWorldBounds ortho_crossing_near = cube;
+    ortho_crossing_near.min.z = 9.0f;
+    ortho_crossing_near.max.z = 12.0f;
+    CHECK(!ComputeConservativeProjectedPixelSize(ortho_crossing_near, ortho_vp, ortho, 100.0f, 80.0f, ortho_px));
+    glm::mat4 nonfinite_vp = persp * view;
+    nonfinite_vp[1][1] = NAN;
+    CHECK(!ComputeConservativeProjectedPixelSize(cube, nonfinite_vp, persp, 100.0f, 100.0f, near_px));
+    CHECK(!ComputeConservativeProjectedPixelSize(cube, persp * view, glm::mat4(NAN), 100.0f, 100.0f, near_px));
+    InstanceWorldBounds invalid_bounds = cube;
+    invalid_bounds.valid = false;
+    CHECK(!ComputeConservativeProjectedPixelSize(invalid_bounds, persp * view, persp, 100.0f, 100.0f, near_px));
 
     ValueArray<InstanceTransformRow> rows;
     for (uint32_t i = 0u; i < 9u; ++i)
