@@ -308,6 +308,58 @@ static void TestVisibilityContract()
             CHECK(l.subtree_count + r.subtree_count == node.subtree_count);
         }
     }
+    ValueArray<InstanceTransformRow> identical_rows;
+    for (uint32_t i = 0u; i < 4097u; ++i)
+    {
+        InstanceTransformRow r;
+        r.position[0] = 12.0f;
+        r.position[1] = -4.0f;
+        r.position[2] = 3.0f;
+        r.rotation[0] = 0.5f;
+        r.rotation[1] = 0.5f;
+        r.rotation[2] = 0.5f;
+        r.rotation[3] = 0.5f;
+        r.scale[0] = -2.0f;
+        r.scale[1] = 3.0f;
+        r.scale[2] = 0.25f;
+        identical_rows.Add(r);
+    }
+    CHECK(hierarchy.Build(identical_rows.GetData(), static_cast<uint32_t>(identical_rows.GetCount()),
+                          glm::vec3(-1.0f), glm::vec3(1.0f)));
+    CHECK(hierarchy.IsBuilt() && hierarchy.GetItemCount() == 4097u
+          && hierarchy.GetIndices().GetCount() == 4097
+          && hierarchy.GetNodes().GetCount() >= 2 && hierarchy.GetNodes().GetCount() <= 4097 * 2 - 1);
+    ValueArray<uint8_t> identical_seen;
+    for (uint32_t i = 0u; i < 4097u; ++i)
+        identical_seen.Add(0u);
+    bool all_original_ids_once = true;
+    for (int i = 0; i < hierarchy.GetIndices().GetCount(); ++i)
+    {
+        const uint32_t id = hierarchy.GetIndices()[i];
+        if (id >= 4097u || identical_seen[id] != 0u)
+            all_original_ids_once = false;
+        else
+            identical_seen[id] = 1u;
+    }
+    CHECK(all_original_ids_once);
+    for (int i = 0; i < hierarchy.GetNodes().GetCount(); ++i)
+    {
+        const auto &node = hierarchy.GetNodes()[i];
+        if (node.leaf)
+            for (uint32_t k = 0u; k < node.count; ++k)
+                CHECK(node.bounds.Contains(hierarchy.GetItemBounds()[hierarchy.GetIndices()[node.first + k]]));
+        else
+            CHECK(node.bounds.Contains(hierarchy.GetNodes()[node.left].bounds)
+                  && node.bounds.Contains(hierarchy.GetNodes()[node.right].bounds)
+                  && hierarchy.GetNodes()[node.left].subtree_count
+                   + hierarchy.GetNodes()[node.right].subtree_count == node.subtree_count);
+    }
+    identical_rows[2048].position[0] = NAN;
+    CHECK(!hierarchy.Build(identical_rows.GetData(), static_cast<uint32_t>(identical_rows.GetCount()),
+                           glm::vec3(-1.0f), glm::vec3(1.0f)));
+    CHECK(!hierarchy.IsBuilt() && hierarchy.GetNodes().GetCount() == 0
+          && hierarchy.GetIndices().GetCount() == 0 && hierarchy.GetItemCount() == 0u);
+    CHECK(hierarchy.Build(rows.GetData(), rows.GetCount(), glm::vec3(-1.0f), glm::vec3(1.0f)));
     hierarchy.Clear();
     CHECK(!hierarchy.IsBuilt() && hierarchy.GetNodes().GetCount() == 0);
 
