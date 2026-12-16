@@ -6,6 +6,12 @@
 #include<hgl/ecs/components/GeometryData.h>
 #include<hgl/ecs/support/material/ModelTemplateMaterialTable.h>
 #include<hgl/ecs/support/pipeline/PipelineMaterialRenderer.h>
+#include<hgl/ecs/support/primitive/PrimitiveOverlayRenderSystem.h>
+#include<hgl/ecs/support/primitive/PrimitiveUI2DRenderSystem.h>
+#include<hgl/ecs/support/text/TextRenderSystem.h>
+#include<hgl/ecs/support/text/TextOverlayRenderSystem.h>
+#include<hgl/ecs/support/line/LineRenderSystem.h>
+#include<hgl/ecs/support/line/SimpleLineRenderSystem.h>
 #include<hgl/scene/asset/PrimitiveAsset.h>
 #include<hgl/scene/geo/VKGeometry.h>
 #include<hgl/scene/core/GraphicsContext.h>
@@ -28,6 +34,7 @@
 #include<hgl/type/UnorderedMap.h>
 #include<hgl/type/ValueArray.h>
 #include<hgl/log/Log.h>
+#include<cstring>
 
 #include<hgl/mtl/MtlIncludes.h>
 
@@ -50,7 +57,12 @@ namespace hgl::ecs
             mtl::DebugViewMode recorded_mode=mtl::DebugViewMode::Off;
             uint32_t recorded_batches=0;
             uint32_t recorded_entities=0;
+            vk::DebugViewReport recorded_report;
             VkFormat color_format=VK_FORMAT_UNDEFINED;
+
+            // 每种跳过原因每个世界只告警一次，避免逐帧刷屏。
+            char logged_skip_reasons[8][96]{};
+            uint32_t logged_skip_reason_count=0;
         };
 
         hgl::Mutex &WorldLock()
@@ -66,12 +78,54 @@ namespace hgl::ecs
         }
 
         void SetStatus(ECSContext *world,mtl::DebugViewMode mode,uint64_t target_id,
-                       uint32_t batches,const char *error,uint32_t entities=0)
+                       uint32_t batches,const char *error,uint32_t entities=0,
+                       const char *error_detail=nullptr,
+                       const vk::DebugViewReport *report=nullptr)
         {
             if(mode==mtl::DebugViewMode::Off && error
                && vk::DebugViewState::GetRequestedMode()==mtl::DebugViewMode::CullIdentity)
                 vk::DebugViewState::RequestMode(mtl::DebugViewMode::Off);
-            vk::DebugViewState::SetStatus(world,mode,target_id,batches,error,entities);
+            vk::DebugViewState::SetStatus(world,mode,target_id,batches,error,entities,
+                                          error_detail,report);
+        }
+
+        void AddSkipReason(vk::DebugViewReport &report,const char *reason,uint32_t items)
+        {
+            if(!reason || !reason[0]) reason="unknown";
+            report.complete=false;
+            ++report.skipped_batches;
+            report.skipped_items+=items;
+
+            for(uint32_t i=0;i<report.skipped_reason_count;++i)
+            {
+                if(::strcmp(report.skipped_reasons[i].reason,reason)==0)
+                {
+                    ++report.skipped_reasons[i].batches;
+                    report.skipped_reasons[i].items+=items;
+                    return;
+                }
+            }
+
+            if(report.skipped_reason_count>=vk::DebugViewReport::kMaxSkipReasons)
+                return;
+
+            vk::DebugViewSkipReason &entry=report.skipped_reasons[report.skipped_reason_count++];
+            snprintf(entry.reason,sizeof(entry.reason),"%s",reason);
+            entry.batches=1;
+            entry.items=items;
+        }
+
+        bool ShouldLogSkippedReason(WorldState *state,const char *reason)
+        {
+            if(!state || !reason) return true;
+            for(uint32_t i=0;i<state->logged_skip_reason_count;++i)
+                if(::strcmp(state->logged_skip_reasons[i],reason)==0)
+                    return false;
+            if(state->logged_skip_reason_count>=sizeof(state->logged_skip_reasons)/sizeof(state->logged_skip_reasons[0]))
+                return false;
+            snprintf(state->logged_skip_reasons[state->logged_skip_reason_count++],
+                     sizeof(state->logged_skip_reasons[0]),"%s",reason);
+            return true;
         }
 
         bool DropWorld(ECSContext *world,const vk::GpuSubmissionToken *usage_token=nullptr,bool shutdown=false)
@@ -349,6 +403,64 @@ namespace hgl::ecs
             return true;
         }
 
+        void ReplayAuxiliaryLayers(ECSContext *world,vk::RenderCmdBuffer *cmd,vk::SwapchainRenderTarget *swapchain,
+                                   const ValueArray<MaterialBatch *> *fallback_batches=nullptr)
+        {
+            if(!world || !cmd || !swapchain) return;
+
+            vk::Texture2D *color_tex=swapchain->GetColorTexture(0);
+            if(!color_tex) return;
+
+            vk::RenderPassOptions replay_options;
+            replay_options.bind_color=true;
+            replay_options.load_color=true;
+            replay_options.color_old_layout=color_tex->GetImageLayout();
+            replay_options.bind_depth=swapchain->hasDepth();
+            replay_options.load_depth=replay_options.bind_depth;
+            replay_options.depth_read_only=false;
+            if(replay_options.bind_depth)
+            {
+                vk::Texture2D *depth_tex=swapchain->GetDepthTexture();
+                if(depth_tex) replay_options.depth_old_layout=depth_tex->GetImageLayout();
+            }
+            replay_options.pass_name="pass:debug_view_overlay_replay";
+
+            if(!cmd->BeginRendering(swapchain,&replay_options))
+            {
+                GLogError(u8"[DebugView] Failed to reopen swapchain for auxiliary layer replay");
+                return;
+            }
+
+            // Partial 跳过的原 Scene 批次仅回放到主交换链（不进入调试目标），
+            // 让屏上仍保留原有不支持内容的可见性；其遮挡由主深度继续控制。
+            if(fallback_batches)
+            {
+                for(MaterialBatch *batch : *fallback_batches)
+                {
+                    if(!batch || !batch->renderer || batch->items.empty()) continue;
+                    batch->renderer->Render(cmd,batch->transform_buffer,batch,
+                                            world->Environment().GetRenderContext(),
+                                            world->GetActiveCameraRow(),RenderPassSlot::Main);
+                }
+            }
+
+            auto replay=[&](auto *system)
+            {
+                if(system && system->IsEnabled())
+                    system->RenderOverlayReplay(cmd);
+            };
+
+            // 与主帧固定分段顺序一致：Line → Gizmo → UI2D 图元/Text → Overlay Text。
+            if(auto system=world->GetSystem<LineRenderSystem>()) replay(system.get());
+            if(auto system=world->GetSystem<SimpleLineRenderSystem>()) replay(system.get());
+            if(auto system=world->GetSystem<PrimitiveOverlayRenderSystem>()) replay(system.get());
+            if(auto system=world->GetSystem<PrimitiveUI2DRenderSystem>()) replay(system.get());
+            if(auto system=world->GetSystem<TextRenderSystem>()) replay(system.get());
+            if(auto system=world->GetSystem<TextOverlayRenderSystem>()) replay(system.get());
+
+            cmd->EndRenderingPresent(swapchain);
+        }
+
         bool BlitToSwapchain(vk::RenderCmdBuffer *cmd,vk::Texture2D *src_tex,vk::SwapchainRenderTarget *swapchain)
         {
             if(!cmd || !src_tex || !swapchain) return false;
@@ -451,6 +563,43 @@ namespace hgl::ecs
         return vk::DebugViewState::GetAppliedMode();
     }
 
+    bool DebugViewPass::SetPolicy(mtl::DebugViewPolicy policy)
+    {
+        return vk::DebugViewState::SetPolicy(policy);
+    }
+
+    mtl::DebugViewPolicy DebugViewPass::GetPolicy()
+    {
+        return vk::DebugViewState::GetPolicy();
+    }
+
+    DebugViewPass::BatchRejectClass DebugViewPass::ClassifyBatchReject(const char *reason) noexcept
+    {
+        if(!reason) return BatchRejectClass::Failed;
+
+        static const char *const kUnsupportedReasons[]=
+        {
+            "batch_not_gpu_driven_or_pipeline",
+            "template_material_binding_missing",
+            "item_missing_material_runtime_row",
+            "item_missing_geometry_format",
+            "domain_not_standard_opaque",
+            "material_rows_not_pbr_surface",
+            "recipe_not_plain_surface",
+            "vertex_format_missing_normal_uv",
+            "vertex_color_format_mismatch",
+            "non_triangle_primitive",
+            "cross_item_format_mismatch",
+            "identity_rejects_alpha_test",
+        };
+
+        for(const char *known:kUnsupportedReasons)
+            if(::strcmp(reason,known)==0)
+                return BatchRejectClass::Unsupported;
+
+        return BatchRejectClass::Failed;
+    }
+
     uint64_t DebugViewPass::GetTargetID()
     {
         return vk::DebugViewState::GetTargetID();
@@ -526,10 +675,15 @@ namespace hgl::ecs
         }
         state->recorded_frame=0;
         state->recorded_main=nullptr;
+        state->recorded_report=vk::DebugViewReport{};
         scene::GraphicsContext *graphics=world->Environment().GetGraphicsContext();
         vk::RenderPass *pass=state->target->GetRenderPass();
         ValueArray<PreparedBatch> prepared;
+        ValueArray<MaterialBatch *> fallback_batches;
         const char *error=nullptr;
+        const char *error_detail=nullptr;
+        const mtl::DebugViewPolicy policy=vk::DebugViewState::GetPolicy();
+        vk::DebugViewReport report;
         if(!graphics || !pass) error="render_context_unavailable";
         const graph::CameraInfo *camera=world->Runner().FrameCache().cameraInfo;
         if(!error && (!camera || camera->use_reversed_z>1
@@ -545,25 +699,64 @@ namespace hgl::ecs
                 PreparedBatch entry;
                 if(const char *reason=PrepareBatch(world,graphics,pass,batch,mode,entry))
                 {
-                    // D1/U11：把具体拒绝原因带进 Bridge 状态，不再压成单一字符串。
-                    static char reason_buf[128];
-                    snprintf(reason_buf,sizeof(reason_buf),"unsupported_scene_batch:%s",reason);
+                    const bool unsupported=(ClassifyBatchReject(reason)==BatchRejectClass::Unsupported);
+                    if(policy==mtl::DebugViewPolicy::Partial && unsupported)
+                    {
+                        AddSkipReason(report,reason,static_cast<uint32_t>(batch->items.size()));
+                        if(batch->renderer) fallback_batches.Add(batch);
+                        if(ShouldLogSkippedReason(state,reason))
+                        {
+                            const char *domain_name="unknown";
+                            const char *recipe_name="";
+                            if(!batch->items.empty())
+                            {
+                                const auto *primitive=dynamic_cast<const PrimitiveRenderItem *>(batch->items[0]);
+                                const MaterialRuntimeRow *row=primitive?primitive->GetMaterialRuntimeRow():nullptr;
+                                if(row)
+                                {
+                                    domain_name=GetMaterialDomainName(row->cached_normalized_recipe.domain);
+                                    recipe_name=row->cached_normalized_recipe.recipe_name.c_str();
+                                }
+                            }
+                            GLogWarning(u8"[DebugView] Partial 跳过不支持的场景批：%s（domain=%s recipe=%s items=%zu）",
+                                        reason,domain_name,recipe_name,batch->items.size());
+                        }
+                        continue;
+                    }
+
+                    if(unsupported)
+                    {
+                        error="unsupported_scene_batch";
+                        error_detail=reason;
+                    }
+                    else
+                    {
+                        error=reason;
+                    }
                     GLogError(u8"[DebugView] 场景批不合格：%s（items=%zu）",
                               reason,batch->items.size());
-                    error=reason_buf;
                     break;
                 }
                 prepared.Add(entry);
             }
+        if(!error && prepared.GetCount()==0)
+        {
+            error="no_supported_scene_batches";
+            report.complete=false;
+            if(report.skipped_reason_count>0)
+                error_detail=report.skipped_reasons[0].reason;
+        }
         if(!error && !main->GetDevice()->WaitIdle())
             error="device_wait_failed";
         if(error)
         {
+            report.complete=false;
 #if ULRE_ENABLE_DEBUG_BRIDGE
             if(capture_requested)
-                vk::DebugCaptureQueue::FailQueued(state->target_id,error);
+                vk::DebugCaptureQueue::FailQueued(state->target_id,error,error_detail);
 #endif
-            SetStatus(world,mtl::DebugViewMode::Off,state->target_id,0,error);
+            SetStatus(world,mtl::DebugViewMode::Off,state->target_id,0,error,0,
+                      error_detail,policy==mtl::DebugViewPolicy::Partial?&report:nullptr);
             return;
         }
 #if ULRE_ENABLE_DEBUG_BRIDGE
@@ -601,8 +794,13 @@ namespace hgl::ecs
         }
         cmd->EndRenderingPresent(state->target);
 
+        bool debug_blitted=false;
         if(mode!=mtl::DebugViewMode::CullIdentity)
-            BlitToSwapchain(cmd,state->target->GetColorTexture(0),swapchain);
+        {
+            debug_blitted=BlitToSwapchain(cmd,state->target->GetColorTexture(0),swapchain);
+            if(debug_blitted)
+                ReplayAuxiliaryLayers(world,cmd,swapchain,&fallback_batches);
+        }
 
         uint32_t total_entities=0;
         for(const PreparedBatch &entry:prepared)
@@ -613,6 +811,7 @@ namespace hgl::ecs
         state->recorded_mode=mode;
         state->recorded_batches=prepared.GetCount();
         state->recorded_entities=total_entities;
+        state->recorded_report=report;
 
         if(capture_requested)
         {
@@ -621,7 +820,8 @@ namespace hgl::ecs
         }
         else
         {
-            SetStatus(world,mode,state->target_id,prepared.GetCount(),nullptr,total_entities);
+            SetStatus(world,mode,state->target_id,prepared.GetCount(),nullptr,total_entities,
+                      nullptr,&report);
         }
     }
 
@@ -632,7 +832,7 @@ namespace hgl::ecs
         {
             if(state.recorded_main!=main || !frame_id || state.recorded_frame!=frame_id) continue;
             SetStatus(world,state.recorded_mode,state.target_id,state.recorded_batches,nullptr,
-                      state.recorded_entities);
+                      state.recorded_entities,nullptr,&state.recorded_report);
 #if ULRE_ENABLE_DEBUG_BRIDGE
             vk::DebugCaptureQueue::Process(state.target,state.target_id,frame_id);
 #endif

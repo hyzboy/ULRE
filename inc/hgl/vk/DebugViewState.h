@@ -8,6 +8,26 @@
 
 namespace hgl::vk
 {
+    /// 单条跳过原因的有界统计；文本由 DebugViewState 自有存储。
+    struct DebugViewSkipReason
+    {
+        char reason[96]{};
+        uint32_t batches=0;
+        uint32_t items=0;
+    };
+
+    /// Partial 策略下本次调试视图的覆盖报告。
+    struct DebugViewReport
+    {
+        static constexpr uint32_t kMaxSkipReasons=16;
+
+        bool complete=true;
+        uint32_t skipped_batches=0;
+        uint32_t skipped_items=0;
+        uint32_t skipped_reason_count=0;
+        DebugViewSkipReason skipped_reasons[kMaxSkipReasons]{};
+    };
+
     // Thread-safe bridge state; owner is an opaque identity, never dereferenced.
     class DebugViewState
     {
@@ -15,14 +35,17 @@ namespace hgl::vk
         static bool RequestMode(::hgl::mtl::DebugViewMode);
         static ::hgl::mtl::DebugViewMode GetRequestedMode();
         static ::hgl::mtl::DebugViewMode GetAppliedMode();
+        static bool SetPolicy(::hgl::mtl::DebugViewPolicy);
+        static ::hgl::mtl::DebugViewPolicy GetPolicy();
         static uint64_t GetTargetID();
         static uint32_t GetTrackedCount();
-        /// 最近一次失败原因；在下一次成功 SetStatus 之前一直保留，
-        /// 不会被 ClearStatus 抹掉（防止逐帧 Off 清理吞掉首错证据）。
-        static const char * GetLastError();
+        /// 最近一次失败原因（深拷贝返回；不会被 ClearStatus 抹掉）。
+        static AnsiString GetLastError();
         static AnsiString GetStatusJSON();
         static void SetStatus(const void *owner,::hgl::mtl::DebugViewMode,uint64_t target_id,
-                              uint32_t batches,const char *error,uint32_t entities=0);
+                              uint32_t batches,const char *error,uint32_t entities=0,
+                              const char *error_detail=nullptr,
+                              const DebugViewReport *report=nullptr);
         static void ClearStatus(const void *owner,bool reset_requested);
     };
 }

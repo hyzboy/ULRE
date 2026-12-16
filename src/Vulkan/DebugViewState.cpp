@@ -2,6 +2,8 @@
 #include<hgl/sync/Mutex.h>
 #include<hgl/log/Log.h>
 #include<stdlib.h>
+#include<cstdio>
+#include<cstring>
 #include<hgl/vk/VkContractAliases.h>
 
 #include<hgl/mtl/MtlIncludes.h>
@@ -17,13 +19,28 @@ namespace hgl::vk
             hgl::Mutex lock;
             DebugViewMode requested=DebugViewMode::Off;
             DebugViewMode applied=DebugViewMode::Off;
+            DebugViewPolicy policy=DebugViewPolicy::Partial;
+            bool complete=true;
             const void *owner=nullptr;
             uint64_t target_id=0;
             uint32_t batches=0;
             uint32_t entities=0;
-            const char *error=nullptr;
-            const char *last_error=nullptr;
+            uint32_t skipped_batches=0;
+            uint32_t skipped_items=0;
+            uint32_t skipped_reason_count=0;
+            DebugViewSkipReason skipped_reasons[DebugViewReport::kMaxSkipReasons]{};
+            char error[192]{};
+            char error_detail[256]{};
+            char last_error[192]{};
+            char last_error_detail[256]{};
         };
+
+        void CopyText(char *dst,const size_t size,const char *src)
+        {
+            if(!dst || !size) return;
+            if(!src) src="";
+            ::snprintf(dst,size,"%s",src);
+        }
 
         Status &SharedStatus()
         {
@@ -35,6 +52,15 @@ namespace hgl::vk
                 {
                     if(!ParseDebugViewMode(name,status.requested))
                         GLogWarning(u8"[DebugView] Invalid ULRE_DEBUG_VIEW: %s",name);
+                }
+                const char *policy=::getenv("ULRE_DEBUG_VIEW_POLICY");
+                if(policy && policy[0])
+                {
+                    if(!ParseDebugViewPolicy(policy,status.policy))
+                    {
+                        GLogWarning(u8"[DebugView] Invalid ULRE_DEBUG_VIEW_POLICY: %s",policy);
+                        status.policy=DebugViewPolicy::Partial;
+                    }
                 }
                 return true;
             }();
@@ -80,11 +106,27 @@ namespace hgl::vk
         return status.entities;
     }
 
-    const char * DebugViewState::GetLastError()
+    bool DebugViewState::SetPolicy(::hgl::mtl::DebugViewPolicy policy)
+    {
+        if(static_cast<uint32_t>(policy)>=::hgl::mtl::DebugViewPolicyCount) return false;
+        Status &status=SharedStatus();
+        hgl::MutexLock lock(&status.lock);
+        status.policy=policy;
+        return true;
+    }
+
+    ::hgl::mtl::DebugViewPolicy DebugViewState::GetPolicy()
     {
         Status &status=SharedStatus();
         hgl::MutexLock lock(&status.lock);
-        return status.last_error;
+        return status.policy;
+    }
+
+    AnsiString DebugViewState::GetLastError()
+    {
+        Status &status=SharedStatus();
+        hgl::MutexLock lock(&status.lock);
+        return AnsiString(status.last_error);
     }
 
     AnsiString DebugViewState::GetStatusJSON()
@@ -95,30 +137,66 @@ namespace hgl::vk
         json+=::hgl::mtl::GetDebugViewModeName(status.applied);
         json+="\",\"requested_mode\":\"";
         json+=::hgl::mtl::GetDebugViewModeName(status.requested);
-        json+="\",\"target_id\":";
+        json+="\",\"policy\":\"";
+        json+=::hgl::mtl::GetDebugViewPolicyName(status.policy);
+        json+="\",\"complete\":";
+        json+=status.complete?"true":"false";
+        json+=",\"target_id\":";
         json+=AnsiString::numberOf(status.target_id);
         json+=",\"batches\":";
         json+=AnsiString::numberOf(status.batches);
         json+=",\"tracked_entities\":";
         json+=AnsiString::numberOf(status.entities);
-        if(status.error)
+        json+=",\"skipped_batches\":";
+        json+=AnsiString::numberOf(status.skipped_batches);
+        json+=",\"skipped_items\":";
+        json+=AnsiString::numberOf(status.skipped_items);
+        json+=",\"skipped_reasons\":[";
+        for(uint32_t i=0;i<status.skipped_reason_count;++i)
+        {
+            if(i) json+=",";
+            json+="{\"reason\":\"";
+            json+=status.skipped_reasons[i].reason;
+            json+="\",\"batches\":";
+            json+=AnsiString::numberOf(status.skipped_reasons[i].batches);
+            json+=",\"items\":";
+            json+=AnsiString::numberOf(status.skipped_reasons[i].items);
+            json+="}";
+        }
+        json+="]";
+        if(status.error[0])
         {
             json+=",\"error\":\"";
             json+=status.error;
             json+="\"";
+            if(status.error_detail[0])
+            {
+                json+=",\"error_detail\":\"";
+                json+=status.error_detail;
+                json+="\"";
+            }
         }
-        if(status.last_error && status.last_error!=status.error)
+        if(status.last_error[0]
+           && (::strcmp(status.last_error,status.error)!=0
+               || ::strcmp(status.last_error_detail,status.error_detail)!=0))
         {
             json+=",\"last_error\":\"";
             json+=status.last_error;
             json+="\"";
+            if(status.last_error_detail[0])
+            {
+                json+=",\"last_error_detail\":\"";
+                json+=status.last_error_detail;
+                json+="\"";
+            }
         }
         json+="}";
         return json;
     }
 
     void DebugViewState::SetStatus(const void *owner,::hgl::mtl::DebugViewMode mode,uint64_t target_id,
-                                   uint32_t batches,const char *error,uint32_t entities)
+                                   uint32_t batches,const char *error,uint32_t entities,
+                                   const char *error_detail,const DebugViewReport *report)
     {
         Status &status=SharedStatus();
         hgl::MutexLock lock(&status.lock);
@@ -127,8 +205,25 @@ namespace hgl::vk
         status.target_id=target_id;
         status.batches=batches;
         status.entities=entities;
-        status.error=error;
-        status.last_error=error;    // 成功（error==nullptr）清桩；失败换上新桩
+        CopyText(status.error,sizeof(status.error),error);
+        CopyText(status.error_detail,sizeof(status.error_detail),error_detail);
+        CopyText(status.last_error,sizeof(status.last_error),error);
+        CopyText(status.last_error_detail,sizeof(status.last_error_detail),error_detail);
+        status.complete=error && error[0] ? false : (report?report->complete:true);
+        status.skipped_batches=report?report->skipped_batches:0;
+        status.skipped_items=report?report->skipped_items:0;
+        status.skipped_reason_count=0;
+        if(report)
+        {
+            uint32_t count=report->skipped_reason_count;
+            if(count>DebugViewReport::kMaxSkipReasons) count=DebugViewReport::kMaxSkipReasons;
+            for(uint32_t i=0;i<count;++i)
+            {
+                status.skipped_reasons[i]=report->skipped_reasons[i];
+                status.skipped_reasons[i].reason[sizeof(status.skipped_reasons[i].reason)-1]=0;
+            }
+            status.skipped_reason_count=count;
+        }
     }
 
     void DebugViewState::ClearStatus(const void *owner,bool reset_requested)
@@ -142,6 +237,11 @@ namespace hgl::vk
         status.target_id=0;
         status.batches=0;
         status.entities=0;
-        status.error=nullptr;
+        status.complete=true;
+        status.skipped_batches=0;
+        status.skipped_items=0;
+        status.skipped_reason_count=0;
+        status.error[0]=0;
+        status.error_detail[0]=0;
     }
 }

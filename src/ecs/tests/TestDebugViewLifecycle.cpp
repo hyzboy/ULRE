@@ -1,6 +1,7 @@
 #include<hgl/ecs/core/Context.h>
 #include<hgl/ecs/core/entity/Entity.h>
 #include<hgl/ecs/support/debug/DebugViewController.h>
+#include<hgl/ecs/support/debug/DebugViewPass.h>
 #include<hgl/ecs/support/cull/GPUCullSystem.h>
 #include<hgl/ecs/support/debug/ViewModeSystem.h>
 #include<hgl/ecs/support/material/MaterialAuthoringSideTable.h>
@@ -93,15 +94,57 @@ int main()
        || parsed_mode!=DebugViewMode::CullIdentity)
         return 24;
 
+    if(!hgl::vk::DebugViewState::SetPolicy(hgl::mtl::DebugViewPolicy::Partial)
+       || hgl::vk::DebugViewState::GetPolicy()!=hgl::mtl::DebugViewPolicy::Partial)
+        return 43;
+    {
+        hgl::mtl::DebugViewPolicy parsed_policy=hgl::mtl::DebugViewPolicy::Strict;
+        if(!hgl::mtl::ParseDebugViewPolicy("strict",parsed_policy)
+           || parsed_policy!=hgl::mtl::DebugViewPolicy::Strict
+           || !hgl::mtl::ParseDebugViewPolicy("partial",parsed_policy)
+           || parsed_policy!=hgl::mtl::DebugViewPolicy::Partial
+           || hgl::mtl::ParseDebugViewPolicy("unknown",parsed_policy)
+           || hgl::strcmp(hgl::mtl::GetDebugViewPolicyName(hgl::mtl::DebugViewPolicy::Partial),"partial")!=0)
+            return 44;
+    }
+
     int owner=0,other_owner=0;
     hgl::vk::DebugViewState::RequestMode(DebugViewMode::WorldPosition);
-    hgl::vk::DebugViewState::SetStatus(&owner,DebugViewMode::WorldNormal,42,3,"test_error",5);
+    {
+        char error_text[32];
+        char detail_text[32];
+        ::strcpy(error_text,"test_error");
+        ::strcpy(detail_text,"test_detail");
+        hgl::vk::DebugViewReport report;
+        report.complete=false;
+        report.skipped_batches=1;
+        report.skipped_items=2;
+        report.skipped_reason_count=1;
+        ::strcpy(report.skipped_reasons[0].reason,"domain_not_standard_opaque");
+        report.skipped_reasons[0].batches=1;
+        report.skipped_reasons[0].items=2;
+        hgl::vk::DebugViewState::SetStatus(&owner,DebugViewMode::WorldNormal,42,3,error_text,5,
+                                           detail_text,&report);
+        ::strcpy(error_text,"overwritten");
+        ::strcpy(detail_text,"overwritten");
+    }
     hgl::vk::DebugViewState::ClearStatus(&other_owner,true);
     if(hgl::vk::DebugViewState::GetRequestedMode()!=DebugViewMode::WorldPosition
        || hgl::vk::DebugViewState::GetAppliedMode()!=DebugViewMode::WorldNormal
        || hgl::vk::DebugViewState::GetTargetID()!=42
        || hgl::vk::DebugViewState::GetTrackedCount()!=5)
         return 13;
+    {
+        const hgl::AnsiString json=hgl::vk::DebugViewState::GetStatusJSON();
+        if(json.FindString(hgl::AnsiString("\"policy\":\"partial\""))<0
+           || json.FindString(hgl::AnsiString("\"complete\":false"))<0
+           || json.FindString(hgl::AnsiString("\"error\":\"test_error\""))<0
+           || json.FindString(hgl::AnsiString("\"error_detail\":\"test_detail\""))<0
+           || json.FindString(hgl::AnsiString("\"skipped_batches\":1"))<0
+           || json.FindString(hgl::AnsiString("\"skipped_items\":2"))<0
+           || json.FindString(hgl::AnsiString("domain_not_standard_opaque"))<0)
+            return 45;
+    }
     hgl::vk::DebugViewState::ClearStatus(&owner,true);
     if(hgl::vk::DebugViewState::GetRequestedMode()!=DebugViewMode::Off
        || hgl::vk::DebugViewState::GetAppliedMode()!=DebugViewMode::Off
@@ -109,27 +152,38 @@ int main()
        || hgl::vk::DebugViewState::GetTrackedCount()!=0)
         return 14;
 
+    if(hgl::ecs::DebugViewPass::ClassifyBatchReject("domain_not_standard_opaque")
+           !=hgl::ecs::DebugViewPass::BatchRejectClass::Unsupported
+       || hgl::ecs::DebugViewPass::ClassifyBatchReject("non_triangle_primitive")
+           !=hgl::ecs::DebugViewPass::BatchRejectClass::Unsupported
+       || hgl::ecs::DebugViewPass::ClassifyBatchReject("pipeline_creation_failed")
+           !=hgl::ecs::DebugViewPass::BatchRejectClass::Failed
+       || hgl::ecs::DebugViewPass::ClassifyBatchReject("debug_recipe_build_failed")
+           !=hgl::ecs::DebugViewPass::BatchRejectClass::Failed)
+        return 46;
+
     // D1(U11)：`cull_identity` 首错发生在建目标/批次阶段时，`SetStatus(Off, error)`
     // 会把 requested 复位；下一帧 Off 路径的 ClearStatus 又抹掉 error 与 target_id，
     // 桥接侧只能看到 off/0 而丢失原因。last_error 必须活过逐帧清理，直到下次成功。
     hgl::vk::DebugViewState::RequestMode(DebugViewMode::CullIdentity);
-    hgl::vk::DebugViewState::SetStatus(&owner,DebugViewMode::Off,0,0,"identity_format_unavailable");
-    if(hgl::vk::DebugViewState::GetLastError()==nullptr
-       || hgl::strcmp(hgl::vk::DebugViewState::GetLastError(),
-                      "identity_format_unavailable")!=0)
+    hgl::vk::DebugViewState::SetStatus(&owner,DebugViewMode::Off,0,0,"identity_format_unavailable",
+                                       0,"identity_format_unavailable_detail");
+    if(::strcmp(hgl::vk::DebugViewState::GetLastError().c_str(),
+                "identity_format_unavailable")!=0)
         return 28;
     hgl::vk::DebugViewState::ClearStatus(&owner,false);
     if(hgl::vk::DebugViewState::GetTargetID()!=0
-       || hgl::strcmp(hgl::vk::DebugViewState::GetLastError(),
-                      "identity_format_unavailable")!=0)
+       || ::strcmp(hgl::vk::DebugViewState::GetLastError().c_str(),
+                   "identity_format_unavailable")!=0)
         return 29;
     {
         const hgl::AnsiString json=hgl::vk::DebugViewState::GetStatusJSON();
-        if(json.FindString(hgl::AnsiString("\"last_error\":\"identity_format_unavailable\""))<0)
+        if(json.FindString(hgl::AnsiString("\"last_error\":\"identity_format_unavailable\""))<0
+           || json.FindString(hgl::AnsiString("\"last_error_detail\":\"identity_format_unavailable_detail\""))<0)
             return 30;
     }
     hgl::vk::DebugViewState::SetStatus(&owner,DebugViewMode::CullIdentity,9,1,nullptr,3);
-    if(hgl::vk::DebugViewState::GetLastError()!=nullptr
+    if(!hgl::vk::DebugViewState::GetLastError().IsEmpty()
        || hgl::vk::DebugViewState::GetTargetID()!=9)
         return 31;
     hgl::vk::DebugViewState::ClearStatus(&owner,true);
@@ -370,6 +424,13 @@ int main()
         if(CountOccurrences(debug_pass_src,
                             "DropWorld(world,&main->GetLastQueueSubmission())")!=2)
             return 41;
+        if(!::strstr(debug_pass_src.c_str(),"ReplayAuxiliaryLayers(world,cmd,swapchain")
+           || !::strstr(debug_pass_src.c_str(),"RenderOverlayReplay(cmd)")
+           || !::strstr(debug_pass_src.c_str(),"color_old_layout")
+           || !::strstr(debug_pass_src.c_str(),"world->GetSystem<LineRenderSystem>()")
+           || !::strstr(debug_pass_src.c_str(),"world->GetSystem<TextRenderSystem>()")
+           || !::strstr(debug_pass_src.c_str(),"world->GetSystem<PrimitiveUI2DRenderSystem>()"))
+            return 47;
         if(!SegmentContains(rtm_src,"bool RenderTargetManager::Destroy(","\n}",
                             "usage_token && usage_token->IsValid()")
            || !SegmentContains(rtm_src,"bool RenderTargetManager::Destroy(","\n}",

@@ -203,6 +203,23 @@ int main()
        || !result.error || ::strcmp(result.error,"unsupported_scene_batch")!=0
        || !DebugCaptureQueue::Release(failed))
         return 4;
+
+    const uint64_t detailed_failed=DebugCaptureQueue::Request(debug_target,DebugCaptureQueue::Attachment::Color);
+    {
+        char error_code[32];
+        char error_detail[64];
+        ::strcpy(error_code,"unsupported_scene_batch");
+        ::strcpy(error_detail,"domain_not_standard_opaque");
+        DebugCaptureQueue::FailQueued(debug_target,error_code,error_detail);
+        ::strcpy(error_code,"overwritten");
+        ::strcpy(error_detail,"overwritten");
+    }
+    if(!DebugCaptureQueue::GetResult(detailed_failed,result)
+       || result.state!=DebugCaptureQueue::State::Failed
+       || !result.error
+       || ::strcmp(result.error,"unsupported_scene_batch:domain_not_standard_opaque")!=0
+       || !DebugCaptureQueue::Release(detailed_failed))
+        return 4;
     DebugCaptureQueue::UnregisterTarget(debug_target);
     const uint64_t ambiguous=DebugCaptureQueue::Request(target_id,DebugCaptureQueue::Attachment::Color);
     DebugCaptureQueue::Process(&target,target_id,78);

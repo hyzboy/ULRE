@@ -20,6 +20,16 @@ namespace hgl::ecs
         return DebugViewPass::GetAppliedMode();
     }
 
+    bool DebugViewController::SetPolicy(::hgl::mtl::DebugViewPolicy policy)
+    {
+        return DebugViewPass::SetPolicy(policy);
+    }
+
+    ::hgl::mtl::DebugViewPolicy DebugViewController::GetPolicy()
+    {
+        return DebugViewPass::GetPolicy();
+    }
+
     uint32 DebugViewController::GetTrackedCount()
     {
         return DebugViewPass::GetTrackedCount();

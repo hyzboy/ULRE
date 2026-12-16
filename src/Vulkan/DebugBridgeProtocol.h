@@ -110,7 +110,7 @@ namespace hgl::vk::debug_bridge
                 // 注意：snapshot_id 不能进 string_keys——旧 compare_cull_diagnostic
                 // 用无符号数，新快照方法用十进制字符串，类型由各自处理器校验。
                 static const char *string_keys[]=
-                    {"mode","attachment","name","entity","id","cursor",
+                    {"mode","policy","attachment","name","entity","id","cursor",
                      "execution","cull_mode","capture_point","fault"};
                 int entity_aliases=0;
                 for(const char *key:string_keys)

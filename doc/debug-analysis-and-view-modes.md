@@ -140,10 +140,15 @@ generation-aware 实体观察，展示 collect、pending-resource observation �
   `set_offscreen_debug_view` 返回 `{"valid":false,"error":"debug_view_disabled"}`。
   开关口径详见[日志分类与 DEBUG 通道开关](debug-log-channels.md)。
 - `set_debug_view` 现在按需请求独立离屏 Pass，复用主帧 GPU 剔除结果，
-  不覆盖作者配方或主目标。`get_debug_view` 返回最近提交的模式和 `target_id`，
-  失败时返回 `error`；开启请求并不意味着本帧已成功。关闭后注销目标并释放资源。
+  不覆盖作者配方或主目标。`get_debug_view` 返回最近提交的模式、`target_id`、
+  `policy`（`partial` 默认 / `strict`）、`complete`、`skipped_batches`、
+  `skipped_items` 与 `skipped_reasons`；失败时返回稳定错误码 `error` 与具体
+  `error_detail`（`last_error`/`last_error_detail` 保留最近失败证据）。开启请求
+  并不意味着本帧已成功。关闭后注销目标并释放资源。
   开关是进程级，状态只反映最近处理的世界，不是世界选择接口；各世界的目标分别注册，
-  多世界不能把全局状态当成指定世界的状态。
+  多世界不能把全局状态当成指定世界的状态。环境变量 `ULRE_DEBUG_VIEW_POLICY=strict|partial`
+  可设置初始策略；JSON-RPC `set_debug_view`/`set_offscreen_debug_view` 也接受可选
+  `policy` 字段。
   启用期间每帧等待设备空闲后复用离屏附件，适合诊断而非性能测量；关闭会释放目标和附件，
   已创建的 shader、pipeline 和 render pass 由现有管理器缓存至其生命周期结束。
 - 支持范围是带 PBRSurface 行、Normal 和 TexCoord 的 GPU-driven `StandardOpaque`
@@ -151,10 +156,23 @@ generation-aware 实体观察，展示 collect、pending-resource observation �
   颜色附件与 transfer-source 用途，否则状态明确报告 `position_format_unavailable`
   或目标创建错误，不会降级为量化颜色。标准材质的 alpha test 复用主场景的
   PBRSurface 行 alpha、opacity_mask、顶点/实例颜色 alpha、阈值及采样路径。
-  不支持 dither、混合、非三角形、自定义顶点配置/表面模块/采样器/宏和不兼容批次，
-  遇到这些场景批次时整次视图失败（`unsupported_scene_batch`）。非 Scene 层不会被绘制，
-  纯 `Sky` 域批次会被有意排除，使天空背景不阻止对场景模型的诊断；其他不支持的
-  Scene 批次仍会使整次视图失败。因而 mask 不代表天空、UI 或所有场景内容。
+  不支持的 Scene 内容（dither、混合、非标准 domain、非三角形、自定义顶点配置/
+  表面模块/采样器/宏等）按策略处理：
+  - **Partial（默认）**：跳过不支持的 Scene 批次并继续绘制可用批次，状态
+    `complete=false`，累计 `skipped_batches`、`skipped_items` 和按原因聚合的
+    `skipped_reasons`；不改写作者配方。跳过的不透明几何不提供深度遮挡，结果
+    不得当作完整属性图。
+  - **Strict**：任意不支持的 Scene 批次使整次视图失败，返回
+    `error=unsupported_scene_batch` 与 `error_detail=<原因>`，不执行 blit。
+  - 视图级/内部错误（相机、目标创建、设备等待、管线/程序构建失败等）两种策略下
+    都整帧失败；若没有任何可支持批次，返回 `no_supported_scene_batches`，不绘制、
+    不清空主画面。
+  非 Scene 层不会被绘制进 Debug View 离屏目标，纯 `Sky` 域批次会被有意排除。
+  2D/UI2D、Text、Line、Gizmo 与 Overlay 不进入 `DebugAttribute`；当非 `CullIdentity`
+  调试视图成功 blit 时，引擎会在显示后重放这些原有辅助层到主交换链，使屏上仍保留
+  原有 2D/Text/Line，而 Debug View 离屏目标与抓帧仍只包含 Scene 调试内容。
+  因此 Debug View 目标/抓帧的 mask 不代表天空、UI 或所有场景内容；主交换链最终
+  颜色则包含保留的辅助层。`CullIdentity` 不 blit，主帧保持原样。
   `world_normal` 是变换并插值后的顶点
   世界法线（不含法线贴图，并非必然等于三角形面法线）；`shading_normal` 使用
   StandardOpaque 主着色器相同的 normal 纹理、normal_scale、UV 导数切线基与解码，

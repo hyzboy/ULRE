@@ -124,8 +124,13 @@ transform.rotation_angle_deg = 0.0
                     normals = {}
                     masks = {}
                     for mode in ("world_normal", "shading_normal", "world_position"):
-                        render_regression._bridge("set_debug_view", {"mode": mode})
-                        if recipe == "AlphaModes.LitAlphaDither" or missing_normal or bad_color_stride:
+                        unsupported_case = (recipe == "AlphaModes.LitAlphaDither"
+                                             or missing_normal or bad_color_stride)
+                        request = {"mode": mode}
+                        if unsupported_case:
+                            request["policy"] = "strict"
+                        render_regression._bridge("set_debug_view", request)
+                        if unsupported_case:
                             deadline = time.monotonic() + 30
                             while time.monotonic() < deadline:
                                 status = render_regression._bridge("get_debug_view")
@@ -133,13 +138,21 @@ transform.rotation_angle_deg = 0.0
                                     break
                                 time.sleep(0.05)
                             self.assertEqual(status.get("error"), "unsupported_scene_batch", status)
+                            self.assertTrue(status.get("error_detail"), status)
+                            if recipe == "AlphaModes.LitAlphaDither":
+                                self.assertEqual(status.get("error_detail"),
+                                                 "domain_not_standard_opaque", status)
                             self.assertEqual(status["mode"], "off", status)
+                            self.assertEqual(status.get("policy"), "strict", status)
                             self._disable_view()
                             self._close(process)
                             return
                         render_regression._wait_ready(process, log, mode, 120)
                         status = render_regression._bridge("get_debug_view")
                         self.assertEqual(status["mode"], mode, status)
+                        self.assertEqual(status.get("policy"), "partial", status)
+                        self.assertIs(status.get("complete"), True, status)
+                        self.assertEqual(status.get("skipped_batches"), 0, status)
                         self.assertGreaterEqual(status["tracked_entities"], 4)
                         main_request = self._request(main)
                         debug_request = self._request(status["target_id"])

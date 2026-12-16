@@ -2439,8 +2439,17 @@ namespace hgl::vk
     }
 
 
-    void DebugCaptureQueue::FailQueued(uint64_t target_id,const char *error)
+    void DebugCaptureQueue::FailQueued(uint64_t target_id,const char *error,const char *detail)
     {
+        if(!error) error="unknown_error";
+        char formatted[CaptureErrorText::kCapacity]{};
+        const char *message=error;
+        if(detail && detail[0])
+        {
+            snprintf(formatted,sizeof(formatted),"%s:%s",error,detail);
+            message=formatted;
+        }
+
         QueueState &queue=Queue();
         hgl::MutexLock lock(&queue.lock);
         for(uint32_t i=0;i<kMaxRequests;++i)
@@ -2448,11 +2457,11 @@ namespace hgl::vk
             Result &result=queue.requests[i];
             if(result.target_id!=target_id || result.state!=State::Queued) continue;
             result.state=State::Failed;
-            result.error=error;
+            result.error=message;
             if(result.is_group)
             {
                 queue.groups[i].state=State::Failed;
-                queue.groups[i].error=error;
+                queue.groups[i].error=message;
             }
         }
     }

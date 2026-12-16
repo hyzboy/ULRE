@@ -29,6 +29,9 @@
 //   · 世界级调度见 `hgl/ecs/support/debug/DebugViewPass.h`，不修改作者配方。
 //   · 常规通道复用主帧 GPU 剔除结果；`CullIdentity` 特例在主帧 GPU gather 阶段
 //     临时旁路 Entity/Part/Meshlet 空间剔除与 LOD，输出稳定整数身份到 RGBA32_UINT。
+//   · 不支持的 Scene 批次按 `DebugViewPolicy` 处理：默认 Partial 跳过并报告
+//     `complete=false` 与跳过统计，Strict 整帧失败。2D/Text/Line 等辅助层不进入
+//     调试离屏目标，成功 blit 后在主交换链上保留原有绘制。
 //
 // `MeshletID` 与 `GeometryID` 都查同一份 256 色调色板，但取的是不同身份：
 //
@@ -77,6 +80,18 @@ namespace hgl::mtl
     {
         return mode != DebugViewMode::Off;
     }
+
+    /// 不支持 Scene 批次的处理策略。
+    enum class DebugViewPolicy : uint8
+    {
+        Partial = 0,    ///< 跳过不支持的批并标记 complete=false（默认）
+        Strict          ///< 任意不支持的 Scene 批导致整帧失败
+    };
+
+    constexpr uint32 DebugViewPolicyCount = 2u;
+
+    const char *GetDebugViewPolicyName(DebugViewPolicy policy) noexcept;
+    bool ParseDebugViewPolicy(const char *name, DebugViewPolicy &out_policy) noexcept;
 
     // ── 调试配方合成 ────────────────────────────────────────────────────────────
     //

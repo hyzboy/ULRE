@@ -145,6 +145,10 @@ namespace hgl::ecs
         explicit RenderPipelineDrawSystem(const std::string& name = "RenderPipelineDrawSystem")
             : RenderPipelineSystem(name) {}
 
+        /// 仅重放绘制录制（不重新执行 Collect/Build/Sync）。供 DebugView 在
+        /// 覆盖交换链颜色后保留辅助显示层。
+        void RenderOverlayReplay(hgl::vk::RenderCmdBuffer *cmd, float dt = 0.0f);
+
     protected:
         void Render(hgl::vk::RenderCmdBuffer* cmd, float dt) override final;
 

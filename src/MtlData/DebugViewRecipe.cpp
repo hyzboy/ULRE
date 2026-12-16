@@ -46,6 +46,33 @@ namespace hgl::mtl
         return false;
     }
 
+    const char *GetDebugViewPolicyName(const DebugViewPolicy policy) noexcept
+    {
+        switch(policy)
+        {
+            case DebugViewPolicy::Partial: return "partial";
+            case DebugViewPolicy::Strict:  return "strict";
+            default:                       return "partial";
+        }
+    }
+
+    bool ParseDebugViewPolicy(const char *name,DebugViewPolicy &out_policy) noexcept
+    {
+        if(!name || !name[0]) return false;
+
+        if(hgl::strcmp(name,"partial")==0)
+        {
+            out_policy=DebugViewPolicy::Partial;
+            return true;
+        }
+        if(hgl::strcmp(name,"strict")==0)
+        {
+            out_policy=DebugViewPolicy::Strict;
+            return true;
+        }
+        return false;
+    }
+
     const char *GetDebugViewCompileDefine(const DebugViewMode mode) noexcept
     {
         switch(mode)

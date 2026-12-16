@@ -3,11 +3,40 @@
 #include<hgl/type/String.h>
 #include<hgl/vk/VK.h>
 #include<hgl/vk/VkContractAliases.h>
+#include<cstdio>
+#include<cstring>
 
 namespace hgl::vk
 {
     class IRenderTarget;
     class Buffer;
+
+    /// 捕获事务错误文本的自有存储：避免保存调用方栈/静态缓冲区裸指针。
+    struct CaptureErrorText
+    {
+        static constexpr uint32_t kCapacity=192;
+        char text[kCapacity]{};
+
+        CaptureErrorText()=default;
+        CaptureErrorText(const char *value) { Set(value); }
+        CaptureErrorText(const CaptureErrorText &)=default;
+        CaptureErrorText &operator=(const CaptureErrorText &)=default;
+
+        CaptureErrorText &operator=(const char *value) { Set(value); return *this; }
+        CaptureErrorText &operator=(decltype(nullptr)) { text[0]=0; return *this; }
+
+        CaptureErrorText &Set(const char *value)
+        {
+            if(!value) value="";
+            ::snprintf(text,sizeof(text),"%s",value);
+            return *this;
+        }
+
+        operator const char *() const { return text; }
+        const char *c_str() const { return text; }
+        explicit operator bool() const { return text[0]!=0; }
+        bool IsEmpty() const { return text[0]==0; }
+    };
 
     /// 缓冲注册表对快照模块暴露的身份/能力视图（值拷贝，脱离锁后仍可用）。
     /// owner_world=0 表示设备级全局资源；unavailable_reason 由资源所有者提供，
@@ -136,7 +165,7 @@ namespace hgl::vk
             uint64_t buffer_generation=0;
             char path[1024]{};
             char metadata_path[1024]{};
-            const char *error=nullptr;
+            CaptureErrorText error;
             CameraSnapshot camera;
             DeviceIdentity device;
             bool clear_depth_valid=false;
@@ -152,7 +181,7 @@ namespace hgl::vk
             bool published=false;             ///<本成员的两个文件是否已重命名落地
             char path[1024]{};
             char metadata_path[1024]{};
-            const char *error=nullptr;        ///<成员级失败原因（稳定串）
+            CaptureErrorText error;           ///<成员级失败原因（自有拷贝）
         };
 
         struct GroupResult
@@ -168,7 +197,7 @@ namespace hgl::vk
             uint32_t member_count=0;
             GroupMember members[kMaxGroupMembers];
             char manifest_path[1024]{};       ///<唯一可发现的发布点
-            const char *error=nullptr;
+            CaptureErrorText error;
         };
 
         static uint64_t RegisterTarget(bool color=true,bool depth=true,Source source=Source::Swapchain,
@@ -259,7 +288,7 @@ namespace hgl::vk
         static void RecordCamera(uint64_t target_id,const graph::CameraInfo *camera);
         static bool CopyCamera(uint64_t from_target,uint64_t to_target,uint64_t frame_id);
         static void Process(IRenderTarget *target,uint64_t target_id,uint64_t frame_id);
-        static void FailQueued(uint64_t target_id,const char *error);
+        static void FailQueued(uint64_t target_id,const char *error,const char *detail=nullptr);
         static void ResetAllTargets();
     };
 }

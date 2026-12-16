@@ -11,7 +11,9 @@ namespace hgl::ecs
 
     /**
      * 调试视图兼容入口。绘制在独立离屏目标，不修改作者材质或主帧。
-     * 通过抓帧目标列表取得结果；支持范围及不支持的材质见诊断文档。
+     * 默认按 Partial 策略跳过不支持的 Scene 批次并标记结果不完整；可通过
+     * SetPolicy(Strict) 要求整帧失败。2D/Text/Line 等辅助层不进入调试目标与抓帧，
+     * 但会在成功显示后保留在主交换链。支持范围见诊断文档。
      */
     class DebugViewController
     {
@@ -24,6 +26,10 @@ namespace hgl::ecs
 
         /// 最近成功提交的离屏视图模式。
         static ::hgl::mtl::DebugViewMode GetAppliedMode();
+
+        /// 不支持 Scene 批次的处理策略（默认 Partial）。
+        static bool SetPolicy(::hgl::mtl::DebugViewPolicy policy);
+        static ::hgl::mtl::DebugViewPolicy GetPolicy();
 
         /// 兼容旧调用：不再修改世界；离屏绘制由帧调度自动执行，恒返回 false。
         static bool Apply(ECSContext *world);

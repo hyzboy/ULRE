@@ -238,14 +238,19 @@ TOOLS = [
     },
     {
         "name": "set_debug_view",
-        "description": "Request an isolated offscreen attribute view. Alpha test supports PBRSurface and bound VF_V4F vertex color streams; dither and blending are unsupported. world_normal is the interpolated vertex normal; shading_normal includes StandardOpaque normal mapping. Read target_id and errors from get_debug_view.",
+        "description": "Request an isolated offscreen attribute view. Default policy is partial: unsupported scene batches are skipped and reported with complete=false, skipped_batches/items and skipped_reasons; unsupported output and capture remain scene-only while UI/text/lines stay on the swapchain. policy=strict fails the whole view with error=unsupported_scene_batch and error_detail. Alpha test supports PBRSurface and bound VF_V4F vertex color streams; dither and blending are unsupported. Read target_id, policy, complete and errors from get_debug_view.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "mode": {
                     "type": "string",
                     "enum": ["off", "world_normal", "shading_normal", "base_color", "surface", "emissive", "uv0", "cull_identity",
-                             "world_position"],
+                             "world_position", "meshlet", "geometry_id"],
+                },
+                "policy": {
+                    "type": "string",
+                    "enum": ["partial", "strict"],
+                    "description": "partial (default) skips unsupported scene batches and marks complete=false; strict fails the whole view.",
                 },
             },
             "required": ["mode"],
@@ -253,7 +258,7 @@ TOOLS = [
     },
     {
         "name": "get_debug_view",
-        "description": "Read the submitted offscreen debug view, target_id and any unsupported-scene error.",
+        "description": "Read the submitted offscreen debug view, target_id, policy, complete flag, skipped reason statistics and any error/error_detail.",
         "inputSchema": {"type": "object", "properties": {}},
     },
     {

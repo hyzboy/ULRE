@@ -122,14 +122,20 @@ bool RenderCmdBuffer::BeginRendering(IRenderTarget *rt, const RenderPassOptions 
         barriers[i].sType               =VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2;
         // The layout transition must be ordered after the acquire semaphore wait.
         const bool load_color = options && options->load_color;
-        barriers[i].srcStageMask        =load_color
-                                         ?VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
-                                         : (rt->IsSwapchain()
-                                             ?SemaphoreSubmit::SwapchainAcquireStage
-                                             :VK_PIPELINE_STAGE_2_NONE);
-        barriers[i].srcAccessMask       =load_color
-                                         ?VK_ACCESS_2_SHADER_READ_BIT
-                                         :VK_ACCESS_2_NONE;
+        const bool reopen_from_present = load_color
+                                      && options->color_old_layout==VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+        barriers[i].srcStageMask        =reopen_from_present
+                                         ?VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT
+                                         : (load_color
+                                             ?VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT
+                                             : (rt->IsSwapchain()
+                                                 ?SemaphoreSubmit::SwapchainAcquireStage
+                                                 :VK_PIPELINE_STAGE_2_NONE));
+        barriers[i].srcAccessMask       =reopen_from_present
+                                         ?(VK_ACCESS_2_MEMORY_READ_BIT|VK_ACCESS_2_MEMORY_WRITE_BIT)
+                                         : (load_color
+                                             ?VK_ACCESS_2_SHADER_READ_BIT
+                                             :VK_ACCESS_2_NONE);
         barriers[i].dstStageMask        =VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
         barriers[i].dstAccessMask       =VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
         barriers[i].oldLayout           =(load_color

@@ -94,7 +94,7 @@ static nlohmann::json MakeCameraViewportJSON()
         {"error","camera_viewport_contract_not_sampled"}};
 }
 
-static nlohmann::json SetDebugViewFromRequest(const char *mode_name)
+static nlohmann::json SetDebugViewFromRequest(const char *mode_name,const char *policy_name=nullptr)
 {
 #if ULRE_ENABLE_DEBUG_VIEW
     ::hgl::mtl::DebugViewMode mode;
@@ -102,10 +102,19 @@ static nlohmann::json SetDebugViewFromRequest(const char *mode_name)
     if(!::hgl::mtl::ParseDebugViewMode(mode_name,mode))
         return nlohmann::json{{"valid",false},{"error","unknown_debug_view_mode"}};
 
+    if(policy_name && policy_name[0])
+    {
+        ::hgl::mtl::DebugViewPolicy policy;
+        if(!::hgl::mtl::ParseDebugViewPolicy(policy_name,policy))
+            return nlohmann::json{{"valid",false},{"error","unknown_debug_view_policy"}};
+        DebugViewState::SetPolicy(policy);
+    }
+
     DebugViewState::RequestMode(mode);
     return MakeDebugViewJSON();
 #else
     (void)mode_name;
+    (void)policy_name;
     return nlohmann::json{{"valid",false},{"error","debug_view_disabled"}};
 #endif
 }
@@ -1429,6 +1438,8 @@ bool DebugBridgeServer::Execute()
     {
         const AnsiString &method=parsed.GetMethod();
         const AnsiString mode=parsed.GetParamString("mode");
+        const AnsiString policy=parsed.GetParamString("policy");
+        const bool has_policy=parsed.HasParam("policy");
         const AnsiString attachment=parsed.GetParamString("attachment");
         uint64_t target_id=0,request_id=0,resource_id=0,offset=0,size=0;
         uint64_t cull_run_id=0;
@@ -1479,7 +1490,7 @@ bool DebugBridgeServer::Execute()
                     parsed.GetEntity().c_str(),has_query_world_id?query_world_id:0,
                     has_query_frame_serial?static_cast<uint32_t>(query_frame_serial):0));
         else if(method=="set_debug_view")
-            result=SetDebugViewFromRequest(mode.c_str());
+            result=SetDebugViewFromRequest(mode.c_str(),has_policy?policy.c_str():nullptr);
         else if(method=="get_debug_view")
             result=MakeDebugViewJSON();
         else if(method=="set_offscreen_debug_view")
@@ -1490,8 +1501,23 @@ bool DebugBridgeServer::Execute()
                 result=nlohmann::json{{"valid",false},{"error","unknown_debug_view_mode"}};
             else
             {
-                DebugViewState::RequestMode(view_mode);
-                result=MakeDebugViewJSON();
+                bool policy_ok=true;
+                if(has_policy)
+                {
+                    ::hgl::mtl::DebugViewPolicy view_policy;
+                    if(!::hgl::mtl::ParseDebugViewPolicy(policy.c_str(),view_policy))
+                    {
+                        policy_ok=false;
+                        result=nlohmann::json{{"valid",false},{"error","unknown_debug_view_policy"}};
+                    }
+                    else
+                        DebugViewState::SetPolicy(view_policy);
+                }
+                if(policy_ok)
+                {
+                    DebugViewState::RequestMode(view_mode);
+                    result=MakeDebugViewJSON();
+                }
             }
 #else
             result=nlohmann::json{{"valid",false},{"error","debug_view_disabled"}};
