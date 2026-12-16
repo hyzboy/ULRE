@@ -17,6 +17,8 @@
 #include<hgl/scene/RootAddressPush.h>
 #include<hgl/scene/ubo/GlobalAddresses.h>
 #include<hgl/scene/render/InstanceTransformMath.h>
+#include<hgl/ecs/components/ShadowProxy.h>
+#include<hgl/ecs/support/transform/TransformAccessor.h>
 #include<hgl/scene/render/InstanceVisibilityContract.h>
 #include<hgl/scene/ssbo/InstanceTransform.h>
 #include<hgl/graph/CameraInfo.h>
@@ -855,12 +857,138 @@ namespace hgl::ecs
         return shadow_caster_revision_;
     }
 
-    void InstanceRenderPipeline::RunBuild()
+    void InstanceRenderPipeline::SyncEntityCardProxies()
     {
-        if (batches_.IsEmpty())
+        if (!context_)
             return;
 
+        for (int i = 0; i < entity_card_bindings_.GetCount(); ++i)
+            entity_card_bindings_[i].active = false;
+
+        context_->ForEachAliveEntity([&](Entity *entity) {
+            if (!entity)
+                return;
+            const auto *proxy = entity->GetComponent<ShadowProxy>();
+            if (!proxy)
+                return;
+            const scene::render::CardShadowProxyConfig &config = proxy->GetCardShadowProxy();
+            if (scene::render::ResolveCardShadowProjection(
+                    proxy->IsCastShadowEnabled(), config).projection
+                != scene::render::CardShadowProjection::SunFacingCard)
+                return;
+
+            const EntityID entity_id = entity->GetEntityID();
+            int binding_index = -1;
+            for (int i = 0; i < entity_card_bindings_.GetCount(); ++i)
+                if (entity_card_bindings_[i].entity_id == entity_id)
+                {
+                    binding_index = i;
+                    break;
+                }
+            if (binding_index < 0)
+            {
+                for (int i = 0; i < entity_card_bindings_.GetCount(); ++i)
+                    if (!entity_card_bindings_[i].active && entity_card_bindings_[i].batch_index != UINT32_MAX)
+                    {
+                        binding_index = i;
+                        break;
+                    }
+                if (binding_index < 0)
+                {
+                    if (GetBatchCount() >= kMaxInstanceBatches)
+                        return;
+                    scene::ssbo::InstanceTransformBatchConfig batch_cfg;
+                    batch_cfg.orientation = scene::ssbo::InstanceOrientationMode::AxisLocked;
+                    batch_cfg.size = scene::ssbo::InstanceSizeMode::World;
+                    batch_cfg.mobility = scene::ssbo::InstanceBatchMobility::Static;
+                    const AnsiString name = AnsiString("EntityCardShadowProxy") + AnsiString::numberOf(GetBatchCount());
+                    const uint32_t new_index = CreateBatch(batch_cfg, 1u, name.c_str(), true, InstancePrimitiveType::Square);
+                    if (new_index == UINT32_MAX)
+                        return;
+                    batches_[new_index]->shadow_only = true;
+                    EntityCardBinding binding;
+                    binding.entity_id = entity_id;
+                    binding.batch_index = new_index;
+                    binding_index = entity_card_bindings_.Add(binding);
+                    if (binding_index < 0)
+                        return;
+                }
+            }
+
+            EntityCardBinding &binding = entity_card_bindings_[binding_index];
+            BatchRecord &record = *batches_[binding.batch_index];
+            binding.entity_id = entity_id;
+            binding.active = true;
+
+            auto same_config = [](const scene::render::CardShadowProxyConfig &a,
+                                  const scene::render::CardShadowProxyConfig &b) {
+                return a.selection == b.selection && a.exclude_self == b.exclude_self
+                    && a.anchor_local[0] == b.anchor_local[0]
+                    && a.anchor_local[1] == b.anchor_local[1]
+                    && a.anchor_local[2] == b.anchor_local[2]
+                    && a.width == b.width && a.height == b.height
+                    && a.alpha_cutoff == b.alpha_cutoff
+                    && a.texture == b.texture && a.texture_layer == b.texture_layer;
+            };
+
+            if (!same_config(binding.config, config))
+            {
+                if (!(binding.config.texture == config.texture))
+                {
+                    SetBatchTextureArray(binding.batch_index, config.texture);
+                }
+                if (!SetBatchCardShadowProxy(binding.batch_index, config))
+                    return;
+                binding.config = config;
+            }
+            record.enabled = true;
+
+            const glm::mat4 world = context_->Spatial().GetTransformByEntity(entity_id).GetWorldMatrix();
+            const float px = world[3][0];
+            const float py = world[3][1];
+            const float pz = world[3][2];
+            if (!binding.has_row || binding.last_position[0] != px
+             || binding.last_position[1] != py || binding.last_position[2] != pz)
+            {
+                scene::ssbo::InstanceTransformRow row;
+                row.position[0] = px;
+                row.position[1] = py;
+                row.position[2] = pz;
+                row.texture_layer = config.texture_layer;
+                if (record.batch.GetInstanceCount() == 0u)
+                    record.batch.AddInstance(row);
+                else if (!record.batch.SetInstance(0u, row))
+                    return;
+                binding.last_position[0] = px;
+                binding.last_position[1] = py;
+                binding.last_position[2] = pz;
+                binding.has_row = true;
+            }
+        });
+
+        for (int i = 0; i < entity_card_bindings_.GetCount(); ++i)
+        {
+            EntityCardBinding &binding = entity_card_bindings_[i];
+            if (!binding.active && binding.batch_index != UINT32_MAX)
+            {
+                bool used = false;
+                for (int j = 0; j < entity_card_bindings_.GetCount(); ++j)
+                    if (j != i && entity_card_bindings_[j].active
+                     && entity_card_bindings_[j].batch_index == binding.batch_index)
+                        used = true;
+                if (!used)
+                    batches_[binding.batch_index]->enabled = false;
+            }
+        }
+    }
+
+    void InstanceRenderPipeline::RunBuild()
+    {
         if (!initialized_ && !Initialize())
+            return;
+
+        SyncEntityCardProxies();
+        if (batches_.IsEmpty())
             return;
 
         auto *gc = context_ ? context_->Environment().GetGraphicsContext() : nullptr;
@@ -1316,6 +1444,8 @@ namespace hgl::ecs
         for (uint32_t i = 0; i < active_batches; ++i)
         {
             BatchRecord &record = *batches_[i];
+            if (record.shadow_only && !shadow_pass)
+                continue;
             if (!record.enabled || !record.draw_ready || record.batch.IsEmpty() || record.draw_param_row_id == 0u)
                 continue;
 

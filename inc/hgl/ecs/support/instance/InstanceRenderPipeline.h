@@ -8,6 +8,7 @@
 #include<hgl/scene/render/InstanceBatch.h>
 #include<hgl/scene/render/InstanceStaticHierarchy.h>
 #include<hgl/scene/render/CardShadowProxyContract.h>
+#include<hgl/ecs/core/entity/EntityHandle.h>
 #include<hgl/mtl/PipelineConfig.h>
 #include<hgl/mtl/MaterialRecipe.h>
 #include<hgl/vk/VkContractAliases.h>
@@ -98,6 +99,7 @@ namespace hgl::ecs
             uint32_t draw_instance_count = 0u;
             InstanceCoverageMode coverage_mode = InstanceCoverageMode::Opaque;
             scene::render::CardShadowProxyConfig card_shadow_proxy{};
+            bool shadow_only = false; ///< Internal proxy draw: never enters color pass.
             BufferHandle card_shadow_slots[scene::InstanceBatch::kGPURingSlotCount]{};
             ValueArray<scene::ssbo::InstanceTransformRow> card_shadow_rows{};
             scene::render::InstanceStaticHierarchy hierarchy{};
@@ -159,6 +161,18 @@ namespace hgl::ecs
         ValueArray<uint32_t> node_stack_;
         uint64_t shadow_caster_revision_ = 1u;
         ManagedArray<BatchRecord> batches_;
+
+        struct EntityCardBinding
+        {
+            hgl::ecs::EntityID entity_id{};
+            uint32_t batch_index = UINT32_MAX;
+            bool active = false;
+            bool has_row = false;
+            float last_position[3] = { 0.0f, 0.0f, 0.0f };
+            scene::render::CardShadowProxyConfig config{};
+        };
+        ValueArray<EntityCardBinding> entity_card_bindings_;
+        void SyncEntityCardProxies();
 
         bool Initialize();
         ModeResources *GetModeResources(uint32_t mode, bool textured);

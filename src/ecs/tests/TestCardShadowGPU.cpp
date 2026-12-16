@@ -3,6 +3,8 @@
 #include <hgl/ecs/core/DefaultSystems.h>
 #include <hgl/ecs/core/entity/Entity.h>
 #include <hgl/ecs/components/CameraControlMode.h>
+#include <hgl/ecs/components/ShadowProxy.h>
+#include <hgl/ecs/support/transform/TransformAccessor.h>
 #include <hgl/ecs/support/instance/InstanceRenderPipeline.h>
 #include <hgl/ecs/systems/render/light_shadow/LightSystem.h>
 #include <hgl/ecs/systems/render/light_shadow/MainLightShadowSystem.h>
@@ -228,6 +230,33 @@ int main()
             for (uint32_t i = 0u; i < 3u; ++i)
                 frame();
             ok = ExpectShadow(cascade, true, "re-enabled card did not write shadow depth") && ok;
+
+            // Entity-owned card proxy path: no per-instance API call, only the
+            // scene element's ShadowProxy selection and world transform.
+            pipeline->SetBatchEnabled(batch_index, false);
+            for (uint32_t i = 0u; i < 3u; ++i)
+                frame();
+            ok = ExpectShadow(cascade, false, "instance card remained after disable") && ok;
+
+            Entity *card_entity = world->CreateEntity<Entity>("EntityCardShadowProbe");
+            ShadowProxy *entity_proxy = card_entity ? card_entity->AddComponent<ShadowProxy>() : nullptr;
+            if (card_entity)
+                world->Spatial().CreateTransform(card_entity->GetEntityID(), Mobility::Static);
+            if (card_entity)
+                world->Spatial().GetTransformByEntity(card_entity->GetEntityID())
+                    .SetLocalPosition(glm::vec3(0.0f, 0.0f, 2.0f));
+            card.anchor_local[2] = -2.0f;
+            card.texture_layer = 1u;
+            ok = Check(entity_proxy && entity_proxy->SetCardShadowProxy(card),
+                       "entity card config rejected") && ok;
+            for (uint32_t i = 0u; i < 4u; ++i)
+                frame();
+            ok = ExpectShadow(cascade, true, "entity card proxy did not write shadow depth") && ok;
+
+            entity_proxy->SetCastShadow(false);
+            for (uint32_t i = 0u; i < 3u; ++i)
+                frame();
+            ok = ExpectShadow(cascade, false, "disabled entity card proxy left stale shadow") && ok;
         }
     }
 

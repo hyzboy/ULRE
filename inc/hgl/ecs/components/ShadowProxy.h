@@ -36,6 +36,7 @@ namespace hgl::ecs
         ~ShadowProxy() = default;
 
         // ── 投射控制 (Caster) ──
+        bool IsCastShadowEnabled() const { return cast_shadow; }
         bool CanCastShadow() const
         {
             return scene::render::ResolveCardShadowProjection(cast_shadow, card_shadow_proxy).projection
